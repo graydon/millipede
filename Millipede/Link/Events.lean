@@ -32,7 +32,8 @@ def EnvKeeps (classes : ExternName → List String) (budgets : String → Budget
 agrees with the classification `classes` on the externs `f` calls and with `budgets` on the
 functions `f` calls. This is proof-only evidence, which the build's check of each function
 gives. -/
-public def FnChecked (classes : ExternName → List String) (budgets : String → Budgets) (f : Fn) : Prop :=
+public def FnChecked (classes : ExternName → List String) (budgets : String → Budgets) (f : Fn) :
+    Prop :=
   ∃ scope : Scope,
     scope.check f.body (budgets f.name) = true ∧
       (∀ name ∈ f.body.externs, ∀ cls ∈ classes name, cls ∈ scope.classesOf name) ∧
@@ -50,10 +51,18 @@ theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String
   | f :: fns, env, keeps, checked =>
     extendEnv_keeps fns
       (fun sym cls args world r called => by
-        dsimp only at called; split at called
+        dsimp only at called
+        split at called
         · next h =>
-            subst h; obtain ⟨_, chk, ext, cal⟩ := checked f (.head _)
-            exact fn_within chk ⟨ext, fun s m c => cal s m ▸ keeps s c⟩ cls called
+            subst h
+            obtain ⟨scope, chk, rest⟩ := checked f (.head _)
+            obtain ⟨ext, cal⟩ := rest
+            exact
+              fn_within chk
+                ⟨ext, fun s m c => by
+                  rw [cal s m]
+                  exact keeps s c⟩
+                cls called
         · exact keeps sym cls args world r called)
       fun g m => checked g (.tail _ m)
 
@@ -76,7 +85,7 @@ theorem Checked.keeps {width : Width} {classes : ExternName → List String}
     (checked : Checked width classes budgets meaning) (oracle : Oracle) :
     EnvKeeps classes budgets (meaning oracle) :=
   match checked with
-  | .empty => fun _ _ _ _ _ h => nomatch h
+  | .empty => fun _sym _cls _args _world _res called => nomatch called
   | .add module c fns => extendEnv_keeps module.fns (c.keeps oracle) fns
 
 /-- The budget of one reactor step for the class `cls`: the larger of the budgets of `init` and
@@ -87,33 +96,52 @@ public def stepBudget (budgets : String → Budgets) (entry : ProgramEntry) (cls
 /-- **Each step of the source reactor keeps the step's budget**, when the program's functions
 keep theirs: a step's events are a prefix of the events its call of `init` or `step` appends. -/
 theorem reactor_step_count_le {classes : ExternName → List String} {budgets : String → Budgets}
-    {exits : ExternCall → Bool} {env : Env} {entry : ProgramEntry} (cls : String)
-    (keeps : EnvKeeps classes budgets env) {state next : Reactor.State} {events : List Event}
-    (step : Reactor.transition exits env entry state = some { events, next }) :
-    World.count (counts classes cls) events ≤ stepBudget budgets entry cls :=
+    {env : Env} (keeps : EnvKeeps classes budgets env) :
+    ∀ {exits : ExternCall → Bool} {entry : ProgramEntry} (cls : String) {state next : Reactor.State}
+      {events : List Event},
+      Reactor.transition exits env entry state = some { events, next } →
+        World.count (counts classes cls) events ≤ stepBudget budgets entry cls := by
+  intro exits entry cls state next events step
   have callLe {sym root world}
     (called : Reactor.call exits env sym root world = some { events, next }) :
     World.count (counts classes cls) events ≤ (budgets sym).get cls := by
-    unfold Reactor.call at called; split at called <;> cases called
-    obtain ⟨appended, eq, le⟩ := keeps sym cls _ _ _ ‹_›; dsimp only at eq; rw [eq, List.drop_left]
+    unfold Reactor.call at called
+    split at called <;> cases called
+    obtain ⟨appended, eq, le⟩ := keeps sym cls _ _ _ ‹_›
+    dsimp only at eq
+    rw [eq, List.drop_left]
     exact Nat.le_trans (World.count_le_of_prefix (Reactor.cutAtExit_prefix exits appended)) le
   match state with
-  | .beforeInit _ _ => Nat.le_trans (callLe step) (Nat.le_max_left _ _)
-  | .running _ _ => Nat.le_trans (callLe step) (Nat.le_max_right _ _)
-  | .ended _ => by cases step
+  | .beforeInit _ _ => exact Nat.le_trans (callLe step) (Nat.le_max_left _ _)
+  | .running _ _ => exact Nat.le_trans (callLe step) (Nat.le_max_right _ _)
+  | .ended _ => cases step
 
 /-- A run of `n` steps, each of which emits at most `perStep` counted events, emits at most
 `n * perStep`. -/
 theorem StarN.count_le {sem : Semantics} {counted : ExternName → Bool} {perStep : Nat}
     (stepLe :
-      ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep)
-    {steps : Nat} {start last : sem.State} {trace : List Event}
-    (run : sem.StarN steps start trace last) : World.count counted trace ≤ steps * perStep := by
+      ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep) :
+    ∀ {steps : Nat} {start last : sem.State} {trace : List Event},
+      sem.StarN steps start trace last → World.count counted trace ≤ steps * perStep := by
+  intro steps start last trace run
   induction run with
   | refl => exact Nat.zero_le _
   | step head _ ih =>
     rw [World.count_append, Nat.succ_mul, Nat.add_comm _ perStep]
     exact Nat.add_le_add (stepLe _ _ _ head) ih
+
+/-- A machine trace bounded by the event budget of `n` source reactor steps. This is proof-only
+evidence. -/
+public structure EventBudgetBound (target : Target) (meaning : Oracle → Env) (entry : ProgramEntry)
+    (oracle : Oracle) (classes : ExternName → List String) (budgets : String → Budgets)
+    (sourceStart : Reactor.State) (cls : String) (trace : List Event) (n : Nat)
+    (longer : List Event) (last : Reactor.State) : Prop where
+  /-- the machine trace is a prefix of the source trace -/
+  isPrefix : trace <+: longer
+  /-- the source reactor reaches `last` in `n` steps emitting `longer` -/
+  sourceRun : (sourceReactor target meaning entry oracle).StarN n sourceStart longer last
+  /-- the count of `cls` events in `trace` is within `n` step budgets -/
+  within : World.count (counts classes cls) trace ≤ n * stepBudget budgets entry cls
 
 /-- **The machine keeps the program's event budget per reactor step.** Under the headline
 theorem's four properties for a run of a program whose functions pass their checks, every trace
@@ -121,24 +149,29 @@ the machine emits is a prefix of the trace of `n` reactor steps of the source, f
 holds at most `n` times the step's budget of events of the class `cls`. The machine's trace is a
 prefix of a trace of the source by the headline theorem, and the source's steps each keep the
 step's budget. -/
-public theorem Headline.events_within {target : Target} {meaning : Oracle → Env} {entry : ProgramEntry}
-    {oracle : Oracle} {classes : ExternName → List String} {budgets : String → Budgets}
-    (checked : Checked target.toolchain.width classes budgets meaning) {machine : Semantics}
-    {sourceStart : Reactor.State} {start : machine.State} {stackPointer : machine.State → Nat}
-    {stackTop : Nat} {stackBound stepBound : Option Nat}
-    (holds :
+public theorem Headline.events_within {target : Target} {meaning : Oracle → Env}
+    {classes : ExternName → List String} {budgets : String → Budgets}
+    (checked : Checked target.toolchain.width classes budgets meaning) :
+    ∀ {entry : ProgramEntry} {oracle : Oracle} {machine : Semantics} {sourceStart : Reactor.State}
+      {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
+      {stackBound stepBound : Option Nat},
       Headline.Holds (sourceReactor target meaning entry oracle) machine sourceStart start
-        stackPointer stackTop stackBound stepBound)
-    (cls : String) {steps : Nat} {trace : List Event} {state : machine.State}
-    (run : machine.StarN steps start trace state) :
-    ∃ (n : Nat) (longer : List Event) (last : Reactor.State),
-      trace <+: longer ∧
-        (sourceReactor target meaning entry oracle).StarN n sourceStart longer last ∧
-        World.count (counts classes cls) trace ≤ n * stepBudget budgets entry cls :=
-  let ⟨longer, isPrefix, last, n, sourceRun⟩ :=
+          stackPointer stackTop stackBound stepBound →
+        ∀ (cls : String) {steps : Nat} {trace : List Event} {state : machine.State},
+          machine.StarN steps start trace state →
+            ∃ (n : Nat) (longer : List Event) (last : Reactor.State),
+              EventBudgetBound target meaning entry oracle classes budgets sourceStart cls trace n
+                longer last := by
+  intro entry oracle machine sourceStart start stackPointer stackTop stackBound stepBound holds cls
+    steps trace state run
+  obtain ⟨longer, isPrefix, rest⟩ :=
     (holds.traces trace).mpr ⟨trace, List.prefix_refl _, state, steps, run⟩
-  ⟨n, longer, last, isPrefix, sourceRun,
-    Nat.le_trans (World.count_le_of_prefix isPrefix)
-      (StarN.count_le (fun _ _ _ => reactor_step_count_le cls (checked.keeps oracle)) sourceRun)⟩
+  obtain ⟨last, n, sourceRun⟩ := rest
+  exact
+    ⟨n, longer, last,
+      ⟨isPrefix, sourceRun,
+        Nat.le_trans (World.count_le_of_prefix isPrefix)
+          (StarN.count_le (fun _ _ _ => reactor_step_count_le (checked.keeps oracle) cls)
+            sourceRun)⟩⟩
 
 end Millipede.Link

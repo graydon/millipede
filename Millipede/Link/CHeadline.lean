@@ -55,6 +55,18 @@ public structure LinkTarget.CFacts (L : LinkTarget) : Prop where
   /-- the machine's call of C is Core's extern call -/
   ccall : Pending.CCall.Statement L
 
+/-- The table-linking hypotheses for a run with C calls: the call-site list covers every compile's
+extern calls, `cEntries` succeeds for `run.entries`, and the headline assumptions hold. This is
+proof-only evidence. -/
+public structure CTableRun (L : LinkTarget) (run : HeadlineRun) (calls : List (String × Core.Sig)) :
+    Prop where
+  /-- every compile's extern calls are listed in `calls` -/
+  sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls
+  /-- `cEntries` builds `run.entries` from `calls` -/
+  table : cEntries (run.built.cAddress L.toolchain run.config) calls L.width = .ok run.entries
+  /-- the headline assumptions hold for `run` -/
+  assumptions : run.Assumptions L.target
+
 /-- **A run whose machine holds the table's entries has what `CLinked` asks.** The machine is the
 loaded program's apart from its calls of C. No symbol a unit declares is at an entry's address,
 because each entry is at the address of a call's symbol, by `cEntries_facts`, a C function a unit
@@ -63,17 +75,16 @@ calls, by `CallSites`, which the link keeps apart from the units' symbols, by
 `CallSites`, so it has an entry at its symbol's address, alone there, which the target makes the
 C entry of the function at the call's signature. -/
 public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    {run : HeadlineRun} {calls : List (String × Core.Sig)}
-    (sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls)
-    (table : cEntries (run.built.cAddress L.toolchain run.config) calls L.width = .ok run.entries)
-    (assumptions : run.Assumptions L.target) : run.CLinked L := by
-  have facts := cEntries_facts table
+    {run : HeadlineRun} {calls : List (String × Core.Sig)} (ctable : CTableRun L run calls) :
+    run.CLinked L := by
+  have facts := cEntries_facts ctable.table
   -- each call's symbol is a C function a unit calls
   have imported : ∀ site ∈ calls, ∃ unit ∈ run.cUnits ++ run.units, site.1 ∈ unit.cImports := by
     intro site member
-    obtain ⟨steps, compiles, -⟩ := assumptions.compiles.steps
-    obtain ⟨step, stepMember, parts, partsOk, fn, fnMember, siteMember⟩ :=
-      ((sites steps compiles) site).mp member
+    obtain ⟨steps, compiles, -⟩ := ctable.assumptions.compiles.steps
+    obtain ⟨step, stepMember, rest⟩ := ((ctable.sites steps compiles) site).mp member
+    obtain ⟨parts, partsOk, rest⟩ := rest
+    obtain ⟨fn, fnMember, siteMember⟩ := rest
     obtain ⟨index, found⟩ := List.getElem?_of_mem stepMember
     obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
     obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)
@@ -94,13 +105,18 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
     obtain ⟨site, siteMember, siteAddr⟩ := facts.placed entry member
     obtain ⟨unit, unitMember, isImport⟩ := imported site siteMember
     exact
-      Build.cAddress_apart assumptions.links run.config sym declared unit unitMember site.1 isImport
-        addr placed (same ▸ siteAddr)
+      Build.cAddress_apart ctable.assumptions.links run.config sym declared unit unitMember site.1
+        isImport addr placed
+        (by
+          rw [← same]
+          exact siteAddr)
   · -- a C function a compile calls has its entry
     intro steps compiles step member parts partsOk fn fnMember site siteMember
     have called :=
-      ((sites steps compiles) site).mpr ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
-    obtain ⟨entry, entryMember, addrIs, below, ofSig⟩ := facts.site site called
+      ((ctable.sites steps compiles) site).mpr
+        ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
+    obtain ⟨entry, entryMember, entryFacts⟩ := facts.site site called
+    obtain ⟨addrIs, below, ofSig⟩ := entryFacts
     rw [L.width_bits proved.wordBits_eq] at below
     exact
       ⟨entry.addr, addrIs,
@@ -114,14 +130,13 @@ passes, the target's proof that its machine simulates the reactor and what it pr
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
 public theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
-    Headline.CStatement L := by
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   exact
     Compose.link_run proved reactorSim (run :=
       { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
               entries })
-      assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions)
+      assumptions (HeadlineRun.CLinked.of_table proved cProved ⟨sites, table, assumptions⟩)
 
 end Millipede.Link

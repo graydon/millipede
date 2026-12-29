@@ -35,8 +35,8 @@ open Sim
 /-- A machine of a Linux target is deterministic, whatever it runs against: the step is a
 function, the events of a step are the part of the world it appends, and an ended process takes no
 step. -/
-public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
-    (L.semanticsOn env).Deterministic
+public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts)
+    (env : L.Env) : (L.semanticsOn env).Deterministic
     where
   step := by
     intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
@@ -48,16 +48,18 @@ public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.F
     simp [proved.ended _ _ halted] at stepped
 
 /-- Whether a stack pointer lies within `bound` bytes below the top of the stack. -/
-@[expose] public def StackWithin (stackTop bound sp : Nat) : Prop :=
+@[expose]
+public def StackWithin (stackTop bound sp : Nat) : Prop :=
   stackTop - bound ≤ sp ∧ sp ≤ stackTop
 
 /-- A simulation of the source `source` by the machine `machine` that keeps the headline's bounds:
 it matches the source's start with the machine's, answers each source step within the step bound
 when there is one, and keeps the stack pointer within the stack bound when there is one, at every
 matched state and along every answer. This is proof-only evidence. -/
-@[expose] public def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start : machine.State)
-    (stackPointer : machine.State → Nat) (stackTop : Nat) (stackBound stepBound : Option Nat) :
-    Prop :=
+@[expose]
+public def BoundedSim (source machine : Semantics) (sourceStart : source.State)
+    (start : machine.State) (stackPointer : machine.State → Nat) (stackTop : Nat)
+    (stackBound stepBound : Option Nat) : Prop :=
   ∃ (sim : ForwardSim source machine) (index : sim.Index),
     sim.Match index sourceStart start ∧
       (∀ bound : Nat, stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
@@ -71,14 +73,17 @@ matched state and along every answer. This is proof-only evidence. -/
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
 simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
 `ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
-public theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
-    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
-    {stackBound stepBound : Option Nat}
-    (simulated :
-      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound)
-    (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
-    Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
-  obtain ⟨sim, index, matched, bounded, stack⟩ := simulated
+public theorem Compose.holds {source machine : Semantics} :
+    ∀ {sourceStart : source.State} {start : machine.State} {stackPointer : machine.State → Nat}
+      {stackTop : Nat} {stackBound stepBound : Option Nat},
+      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound →
+        machine.Deterministic →
+        source.Safe sourceStart →
+        Headline.Holds source machine sourceStart start stackPointer stackTop stackBound
+          stepBound := by
+  intro sourceStart start stackPointer stackTop stackBound stepBound simulated deterministic safe
+  obtain ⟨sim, index, simFacts⟩ := simulated
+  obtain ⟨matched, bounded, stack⟩ := simFacts
   refine
     ⟨sim.safe deterministic matched safe, sim.prefixTraces_iff deterministic matched safe, ?_, ?_⟩
   · -- the stack bound holds at matched states and along answers, so at every reachable state
@@ -87,9 +92,9 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
     exact ForwardSim.KeepsAlong.holds keeps deterministic atMatched steps index matched safe run
   · -- a costed source run is answered by a machine run of at most its cost
     intro bound hasBound trace last total costRun
-    obtain ⟨_, instructions, state, run, -, fewer⟩ :=
+    obtain ⟨result, answered⟩ :=
       ForwardSim.BoundedBy.costRun (bounded bound hasBound) matched costRun
-    exact ⟨instructions, state, run, fewer⟩
+    exact ⟨result.steps, result.state, answered.run, answered.within⟩
 
 /-! ## The passes of one function from Flat to the machine -/
 
@@ -97,8 +102,8 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
 its linearized form, selection and the assembler accept the result, and the patched bytes, placed
 at an address the code's alignment divides, are a piece of the loaded code at the placement's
 address. This is proof-only evidence, the facts the build and the loader establish for one part. -/
-public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
-    (env : L.Env) (placement : Backend.Placement) : Prop where
+public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
   backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
@@ -113,7 +118,8 @@ public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : L
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
 bytes there: the function returns `out`, its run adding the block's region at entry and removing
 it at return. -/
-@[expose] public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+@[expose]
+public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec L.wordBits) (machMem : Memory) (world : World)
     (args : List (BitVec L.wordBits)) (linMem : Memory) (outcome : CallOutcome L.wordBits) : Prop :=
   let frame : Backend.Frame L.Reg := L.frameOf allocated
@@ -125,17 +131,16 @@ it at return. -/
       outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
-    {addr need : Nat} {hiddenResult : Bool}
-    {weaker stronger :
-      BitVec L.wordBits →
-        Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop}
-    (sub :
-      ∀ sp machMem world args mem outcome,
-        weaker sp machMem world args mem outcome → stronger sp machMem world args mem outcome)
-    (realises : L.Realises env code addr need hiddenResult stronger) :
-    L.Realises env code addr need hiddenResult weaker :=
-  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+theorem realises_mono {L : LinkTarget} :
+    ∀ {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat} {hiddenResult : Bool}
+      {weaker stronger :
+        BitVec L.wordBits →
+          Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop},
+      (∀ sp machMem world args mem outcome,
+          weaker sp machMem world args mem outcome → stronger sp machMem world args mem outcome) →
+        L.Realises env code addr need hiddenResult stronger →
+        L.Realises env code addr need hiddenResult weaker :=
+  fun sub realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
   realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
     (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
 
@@ -144,17 +149,21 @@ symbols it calls realise theirs. Linearize keeps every return, by `Linearize.cor
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by the target's `SelectCorrect`. -/
-public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
-    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
-    {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees :
-      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-        allocated.hiddenCalls) :
-    L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
-      allocated.hiddenResult
-      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
-        allocated) := by
-  obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
+public theorem flat_realises {L : LinkTarget} (proved : L.Facts) :
+    ∀ {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env}
+      {placement : Backend.Placement} {calls : CallEnv L.wordBits},
+      FlatCompiled flatFn allocated env placement →
+        L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+          allocated.hiddenCalls →
+        L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
+          allocated.hiddenResult
+          (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
+            allocated) := by
+  intro flatFn allocated env placement calls compiled callees
+  obtain ⟨instrs, asm, rest⟩ := compiled.emitted
+  obtain ⟨bytes, selected, rest⟩ := rest
+  obtain ⟨assembled, aligned, rest⟩ := rest
+  obtain ⟨patched, placed⟩ := rest
   apply
     realises_mono _
       (proved.select allocated instrs asm env placement bytes calls selected assembled aligned

@@ -16,9 +16,11 @@ namespace Millipede.Link.ProgramBridge
 open Millipede.Core
 open Millipede.Meta
 
-private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List α} {p : α → Bool}
-    {n : Nat} (hf : ∀ i v, f i = some v → p v = true) (hm : (List.range n).mapM f = some xs) :
-    xs.length == n ∧ xs.all p = true := by
+private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {p : α → Bool}
+    (hf : ∀ i v, f i = some v → p v = true) :
+    ∀ {n : Nat} {xs : List α},
+      (List.range n).mapM f = some xs → xs.length == n ∧ xs.all p = true := by
+  intro n xs hm
   suffices h :
     ∀ (is : List Nat) (ys : List α), is.mapM f = some ys → ys.length = is.length ∧ ys.all p = true
     by
@@ -29,7 +31,8 @@ private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List
   | nil =>
     intro ys h
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
-    subst h; simp
+    subst h
+    simp
   | cons i rest ih =>
     intro ys h
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -38,6 +41,44 @@ private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List
     have ⟨hlen, hall⟩ := ih ys' hrest
     simp [hlen, hall, hf i y hy]
 
+/-- A slot cell decoded from bytes satisfies `Val.isSlotCell` whenever its element decoder produces
+admitted values. -/
+private theorem slotCell_admits {width : Width} {elem : Ty} {cell : List UInt8} {c : Val}
+    (elemOk : ∀ bs v, Ty.decode width elem bs = some v → Ty.admits width elem v = true)
+    (hc : Layout.slotCellOfBytes width (Ty.shape width elem) (Ty.decode width elem) cell = some c) :
+    Val.isSlotCell (Ty.admits width elem) c = true := by
+  change
+    (match Layout.bytesToNat (cell.take width.bytes) with
+      | 0 => some (.enum 0 .unit)
+      | 1 =>
+        (Ty.decode width elem
+              (cell.drop
+                (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem))))).map
+          (.enum 1)
+      | _ => none) =
+      some c at hc
+  cases hb : Layout.bytesToNat (cell.take width.bytes) with
+  | zero =>
+    rw [hb] at hc
+    cases hc
+    rfl
+  | succ b =>
+    rw [hb] at hc
+    cases b with
+    | zero =>
+      cases hd :
+        Ty.decode width elem
+          (cell.drop (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem)))) with
+      | none =>
+        rw [hd] at hc
+        cases hc
+      | some e =>
+        rw [hd] at hc
+        cases hc
+        change Ty.admits width elem e = true
+        exact elemOk _ e hd
+    | succ _ => cases hc
+
 mutual
 /-- Any Core value decoded by `Core.Ty.decode` is admitted at that type and word width. -/
 public theorem tyDecode_admits (width : Width) :
@@ -45,7 +86,8 @@ public theorem tyDecode_admits (width : Width) :
       Ty.decode width ty bs = some v → Ty.admits width ty v = true
   | .unit, bs, v, h => by
     simp only [Ty.decode, Option.some.injEq] at h
-    subst h; rfl
+    subst h
+    rfl
   | .scalar s, bs, v, h => by
     simp only [Ty.decode] at h
     by_cases hlt : Layout.bytesToNat (List.take (Scalar.bytes width s) bs) < Scalar.size width s
@@ -72,56 +114,16 @@ public theorem tyDecode_admits (width : Width) :
   | .slots elem len, bs, v, h => by
     simp only [Ty.decode, Option.map_eq_some_iff] at h
     rcases h with ⟨cells, hc, rfl⟩
-    have hcell :
-      ∀ i c,
-        Layout.slotCellOfBytes width (Ty.shape width elem) (Ty.decode width elem)
-              (Layout.window bs
-                (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
-                (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size) =
-            some c →
-          Val.isSlotCell (Ty.admits width elem) c = true := by
-      intro i c hc'
-      let cell :=
-        Layout.window bs
-          (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
-          (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size
-      change
-        (match Layout.bytesToNat (cell.take width.bytes) with
-          | 0 => some (.enum 0 .unit)
-          | 1 =>
-            (Ty.decode width elem
-                  (cell.drop
-                    (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem))))).map
-              (.enum 1)
-          | _ => none) =
-          some c at hc'
-      cases hb : Layout.bytesToNat (cell.take width.bytes) with
-      | zero =>
-        rw [hb] at hc'; cases hc'; rfl
-      | succ b =>
-        rw [hb] at hc'
-        cases b with
-        | zero =>
-          cases hd :
-            Ty.decode width elem
-              (cell.drop
-                (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem)))) with
-          | none =>
-            rw [hd] at hc'; cases hc'
-          | some e =>
-            rw [hd] at hc'
-            cases hc'
-            change Ty.admits width elem e = true
-            exact tyDecode_admits width elem _ e hd
-        | succ _ => cases hc'
-    have ⟨hlen, hall⟩ := mapM_range_admits hcell hc
+    have ⟨hlen, hall⟩ :=
+      mapM_range_admits (fun _ _ hc' => slotCell_admits (tyDecode_admits width elem) hc') hc
     simp [Ty.admits, hlen, hall]
 /-- Every field value decoded by `Core.TyList.decodeFields` is admitted by its field type. -/
 theorem tyListDecodeFields_admits (width : Width) :
     ∀ (fs : TyList) (bs : List UInt8) (off : Nat) (vs : List Val),
       TyList.decodeFields width fs bs off = some vs → TyList.admitsAll width fs vs = true
   | .nil, bs, off, vs, h => by
-    cases h; rfl
+    cases h
+    rfl
   | .cons t ts, bs, off, vs, h => by
     change
       (match
@@ -182,7 +184,8 @@ public theorem not_hasCharPrefix_of_disjoint {p q sym : String}
   exact hasCharPrefix_disjoint disjoint hp hq
 
 /-- Lift a Lean root invariant `inv : R → Prop` to a Core invariant over `Core.Val`. -/
-@[expose] public def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
+@[expose]
+public def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
   ∃ r : R, root = Data.toVal r ∧ inv r
 
 /-- Every initial Core value decoded by `Link.ProgramEntry.rootStart` is admitted by `entry.root`. -/
@@ -191,45 +194,56 @@ public theorem rootStart_admits {width : Width} {entry : Link.ProgramEntry} {v :
   tyDecode_admits width entry.root _ v h
 
 /-- Establish `Link.SourceObligations.initRequires` from root surjectivity and `initPre`. -/
-public theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
-    {contracts : String → Contract} {initPre : R → Prop}
-    (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
-    (hReq : ∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r])
-    (hPre : ∀ r : R, initPre r) {root : Val} (hStart : entry.rootStart width = some root) :
-    Ty.admits width entry.root root = true ∧ (contracts entry.init).requires width [root] := by
+public theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R] :
+    ∀ {contracts : String → Contract} {initPre : R → Prop},
+      (∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v) →
+        (∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r]) →
+        (∀ r : R, initPre r) →
+        ∀ {root : Val},
+          entry.rootStart width = some root →
+            Ty.admits width entry.root root = true ∧
+              (contracts entry.init).requires width [root] := by
+  intro contracts initPre surj hReq hPre root hStart
   have hadm := rootStart_admits hStart
   obtain ⟨r, hr⟩ := surj width root hadm
-  exact ⟨hadm, hr ▸ hReq r (hPre r)⟩
+  refine ⟨hadm, ?_⟩
+  rw [← hr]
+  exact hReq r (hPre r)
 
 /-- Establish `Link.SourceObligations.stepRequires` from `coreInvariant inv` and `stepPre`. -/
-public theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
-    {contracts : String → Contract} {inv stepPre : R → Prop}
-    (hReq : ∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r])
-    (hPre : ∀ r : R, inv r → stepPre r) {root : Val} (hInv : coreInvariant inv root) :
-    (contracts entry.step).requires width [root] := by
+public theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R] :
+    ∀ {contracts : String → Contract} {inv stepPre : R → Prop},
+      (∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r]) →
+        (∀ r : R, inv r → stepPre r) →
+        ∀ {root : Val}, coreInvariant inv root → (contracts entry.step).requires width [root] := by
+  intro contracts inv stepPre hReq hPre root hInv
   rcases hInv with ⟨r, rfl, hr⟩
   exact hReq r (hPre r hr)
 
 /-- Establish `Link.SourceObligations.initEstablishes` for a pure `init` function. -/
-public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
-    {R : Type} [Data R] {contracts : String → Contract} {inv initPre : R → Prop}
-    {initFn : R → Option (Unit × R)}
-    (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
-    (hPre : ∀ r : R, initPre r) (hSpec : ∀ r : R, initPre r → ∃ res, initFn r = some res)
-    (hEns :
-      ∀ {root : Val} {world : World} {res : CallResult},
-        (contracts entry.init).ensures width [root] world res →
-          ∀ (r : R),
-            [root] = [Data.toVal r] →
-              ∀ p,
-                initFn r = some p →
-                  res =
-                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
-    (hEst : ∀ r p, initFn r = some p → inv p.2) {root root' : Val} {world : World} {r : CallResult}
-    (hStart : entry.rootStart width = some root)
-    (hens : (contracts entry.init).ensures width [root] world r) (hfin : r.finals = [root'])
-    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
-    coreInvariant inv root' := by
+public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool}
+    {entry : Link.ProgramEntry} {R : Type} [Data R] :
+    ∀ {contracts : String → Contract} {inv initPre : R → Prop} {initFn : R → Option (Unit × R)},
+      (∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v) →
+        (∀ r : R, initPre r) →
+        (∀ r : R, initPre r → ∃ res, initFn r = some res) →
+        (∀ {root : Val} {world : World} {res : CallResult},
+          (contracts entry.init).ensures width [root] world res →
+            ∀ (r : R),
+              [root] = [Data.toVal r] →
+                ∀ p,
+                  initFn r = some p →
+                    res =
+                      { result := Data.toVal p.fst, finals := [Data.toVal p.snd],
+                        world := world }) →
+        (∀ r p, initFn r = some p → inv p.2) →
+        ∀ {root root' : Val} {world : World} {r : CallResult},
+          entry.rootStart width = some root →
+            (contracts entry.init).ensures width [root] world r →
+            r.finals = [root'] →
+            (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false →
+            coreInvariant inv root' := by
+  intro contracts inv initPre initFn surj hPre hSpec hEns hEst root root' world r hStart hens hfin _
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0)
   have hr := hEns hens r0 (by rw [hr0]) p hp
@@ -238,24 +252,28 @@ public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool
   exact ⟨p.2, hfin.symm, hEst r0 p hp⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for a pure `step` function. -/
-public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
-    {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
-    {stepFn : R → Option (Unit × R)} (hPre : ∀ r : R, inv r → stepPre r)
-    (hSpec : ∀ r : R, stepPre r → ∃ res, stepFn r = some res)
-    (hEns :
-      ∀ {root : Val} {world : World} {res : CallResult},
-        (contracts entry.step).ensures width [root] world res →
-          ∀ (r : R),
-            [root] = [Data.toVal r] →
-              ∀ p,
-                stepFn r = some p →
-                  res =
-                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
-    (hStep : ∀ r p, inv r → stepFn r = some p → inv p.2) {root root' : Val} {world : World}
-    {r : CallResult} (hInv : coreInvariant inv root)
-    (hens : (contracts entry.step).ensures width [root] world r) (hfin : r.finals = [root'])
-    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
-    coreInvariant inv root' := by
+public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool}
+    {entry : Link.ProgramEntry} {R : Type} [Data R] :
+    ∀ {contracts : String → Contract} {inv stepPre : R → Prop} {stepFn : R → Option (Unit × R)},
+      (∀ r : R, inv r → stepPre r) →
+        (∀ r : R, stepPre r → ∃ res, stepFn r = some res) →
+        (∀ {root : Val} {world : World} {res : CallResult},
+          (contracts entry.step).ensures width [root] world res →
+            ∀ (r : R),
+              [root] = [Data.toVal r] →
+                ∀ p,
+                  stepFn r = some p →
+                    res =
+                      { result := Data.toVal p.fst, finals := [Data.toVal p.snd],
+                        world := world }) →
+        (∀ r p, inv r → stepFn r = some p → inv p.2) →
+        ∀ {root root' : Val} {world : World} {r : CallResult},
+          coreInvariant inv root →
+            (contracts entry.step).ensures width [root] world r →
+            r.finals = [root'] →
+            (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false →
+            coreInvariant inv root' := by
+  intro contracts inv stepPre stepFn hPre hSpec hEns hStep root root' world r hInv hens hfin _
   rcases hInv with ⟨r0, rfl, hr0⟩
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0 hr0)
   have hr := hEns hens r0 rfl p hp
@@ -264,6 +282,7 @@ public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} 
   exact ⟨p.2, hfin.symm, hStep r0 p hr0 hp⟩
 
 /-- Establish `Link.SourceObligations.initEstablishes` for an effectful `init` function. -/
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
 public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
     {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
     {inv initPre : R → Prop} {initPost : R → Unit → R → World → List Event → Width → Prop}
@@ -288,7 +307,8 @@ public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bo
     (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
-  obtain ⟨b, events, henc, hworld, hpost⟩ := hEns hens r0 (by rw [hr0]) (hPre r0)
+  obtain ⟨b, events, rest⟩ := hEns hens r0 (by rw [hr0]) (hPre r0)
+  obtain ⟨henc, hworld, hpost⟩ := rest
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
   have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont
@@ -296,9 +316,10 @@ public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bo
   exact ⟨r1, hfin'.symm, hEst r0 r1 world events (hPre r0) hpost hcont'⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for an effectful `step` function. -/
-public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
-    {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
-    {stepPost : R → Unit → R → World → List Event → Width → Prop}
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
+public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool}
+    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
+    {inv stepPre : R → Prop} {stepPost : R → Unit → R → World → List Event → Width → Prop}
     (hPre : ∀ r : R, inv r → stepPre r)
     (hEns :
       ∀ {root : Val} {world : World} {res : CallResult},
@@ -319,7 +340,8 @@ public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool
     (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   rcases hInv with ⟨r0, rfl, hr0⟩
-  obtain ⟨b, events, henc, hworld, hpost⟩ := hEns hens r0 rfl (hPre r0 hr0)
+  obtain ⟨b, events, rest⟩ := hEns hens r0 rfl (hPre r0 hr0)
+  obtain ⟨henc, hworld, hpost⟩ := rest
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
   have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont

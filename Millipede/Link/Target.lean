@@ -27,7 +27,8 @@ open Millipede.Backend
 
 /-- The events of a step, cut where the process ends: none, or one event that ends the process
 exactly when the step leaves the process ended. -/
-@[expose] public def StepEvents (events : List Event) (ended : Bool) : Prop :=
+@[expose]
+public def StepEvents (events : List Event) (ended : Bool) : Prop :=
   Reactor.cutAtExit linuxExits events = (events, ended)
 
 /-- What the composition needs of a Linux target: the selector's machine and the link's data.
@@ -69,7 +70,8 @@ attribute [instance] LinkTarget.inhabited
 variable (L : LinkTarget)
 
 /-- The Core word width corresponding to `L.wordBits`. -/
-@[simp, expose] public def width (L : LinkTarget) : Core.Width :=
+@[simp, expose]
+public def width (L : LinkTarget) : Core.Width :=
   if L.wordBits = 32 then .w32 else .w64
 
 public theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
@@ -127,7 +129,8 @@ public abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : L
 
 /-- On the machine `env`, a step from a running state adds at most one event, the event of an
 extern call, which ends the process exactly when the step leaves it ended. -/
-@[expose] public def StepsAddEvent (env : L.Env) : Prop :=
+@[expose]
+public def StepsAddEvent (env : L.Env) : Prop :=
   ∀ state next,
     L.step env state = some next →
       L.exitStatus state = none ∧
@@ -135,13 +138,15 @@ extern call, which ends the process exactly when the step leaves it ended. -/
           L.world next = L.world state ++ events ∧ StepEvents events (L.exitStatus next).isSome
 
 /-- The machine model of a Linux target. -/
-@[expose] public def machineModel : MachineModel where
+@[expose]
+public def machineModel : MachineModel where
   semantics := L.semantics
   start _ loaded := L.start loaded
   stackPointer _ _ state := ((L.regs state L.sp).map BitVec.toNat).getD 0
 
 /-- The target of a Linux target's headline theorem. -/
-@[expose] public def target : Target :=
+@[expose]
+public def target : Target :=
   { toolchain := L.toolchain, machine := L.machineModel }
 
 /-- What the composition needs a Linux target to prove, beyond its data. This is proof-only
@@ -176,22 +181,26 @@ public structure Facts : Prop where
     ∀ env steps state next code,
       L.stepN env steps state = some next →
         L.CodeIn env (L.mem state) code → L.CodeIn env (L.mem next) code
-  /-- a loaded program's machine runs against its oracle and the system calls of Linux, fetches
-  from the executable regions of the loaded state, and has no entry of a C function -/
+  /-- a loaded program's machine runs against its oracle -/
   loadEnv_oracle : ∀ oracle loaded, L.oracle (L.loadEnv oracle loaded) = oracle
+  /-- a loaded program's machine uses Linux system calls -/
   loadEnv_syscalls : ∀ oracle loaded, L.syscalls (L.loadEnv oracle loaded) = SyscallSpec.linux
+  /-- a loaded program's machine fetches instructions from the executable regions of the loaded
+  state -/
   loadEnv_executable :
     ∀ oracle loaded addr count,
       L.executable (L.loadEnv oracle loaded) addr count =
         (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
+  /-- a loaded program's machine has no entry of a C function before `withC` adds any -/
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
   /-- placing no entry of a C function in a loaded program's machine leaves it as it is -/
   withC_nil : ∀ oracle loaded, L.withC (L.loadEnv oracle loaded) [] = L.loadEnv oracle loaded
-  /-- the call of a C entry only appends events to the world and keeps the accessible regions -/
+  /-- the call of a C entry only appends events to the world -/
   cCall_appends :
     ∀ env addr meaning,
       L.cCall env addr = some meaning →
         ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world
+  /-- the call of a C entry keeps the accessible memory regions unchanged -/
   cCall_keepsRegions :
     ∀ env addr meaning,
       L.cCall env addr = some meaning →
@@ -233,19 +242,26 @@ public theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrec
 
 /-- The loader's `stackMaxTop` fits in `L.wordBits`. -/
 public theorem Facts.stackMaxTop_lt {L : LinkTarget} (proved : L.Facts) :
-    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) <
+    (match L.textLayout.machine.width with
+      | .w32 => 2 ^ 32 - 1
+      | .w64 => 2 ^ 47) <
       2 ^ L.wordBits := by
   have hw := proved.machineWidth
   cases h : L.textLayout.machine.width <;> simp_all [Obj.WordWidth.bits] <;> rw [← hw] <;> decide
 
 /-- The loader's `stackMaxTop` is at most `2^47`. -/
 public theorem Facts.stackMaxTop_le_47 {L : LinkTarget} (_proved : L.Facts) :
-    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) ≤ 2 ^ 47 := by
+    (match L.textLayout.machine.width with
+      | .w32 => 2 ^ 32 - 1
+      | .w64 => 2 ^ 47) ≤
+      2 ^ 47 := by
   cases L.textLayout.machine.width <;> decide
 
 /-- The loader's segment upper bound is strictly below `2^L.wordBits`. -/
 public theorem Facts.mappingBound_lt {L : LinkTarget} (proved : L.Facts) :
-    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) <
+    (match L.textLayout.machine.width with
+      | .w32 => 2 ^ 32 - 1
+      | .w64 => 2 ^ 47) <
       2 ^ L.wordBits := by
   exact proved.stackMaxTop_lt
 
