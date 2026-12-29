@@ -178,14 +178,14 @@ _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctArithCompre
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest : <389 characters> #8502601272733798893 := fun ek dk m ct kTmp kRej =>   _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRejectionTest_body✝ ek dk m ct kTmp kRej #12096559658792362150
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1321 characters> #11820691538534297168
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRejectionTest.core     width Millipede.Tests.CryptoMlKem.ctKemRejectionTest.specs Millipede.Tests.CryptoMlKem.ctKemRejectionTest.coreSpec #3631506194712931329
-Millipede.Tests.CryptoMlKem.ctKemRejectionTest.CostLe : Prop #16206377925492777055 := <544 characters> #13763184534548704967
+Millipede.Tests.CryptoMlKem.ctKemRejectionTest.CostLe : Prop #16206377925492777055 := <540 characters> #15897391895684434725
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.DenoteEq : Prop #16206377925492777055 := <591 characters> #12946617469219647413
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.Post : <343 characters> #14613228175520166743 := fun ek dk m ct kTmp kRej result ek' ct' kTmp' kRej' => True #15328260162344598542
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.Pre : Millipede.Arr UInt8 1184 →   Millipede.Arr UInt8 2400 →     Millipede.Arr UInt8 32 → Millipede.Arr UInt8 1088 → Millipede.Arr UInt8 32 → Millipede.Arr UInt8 32 → Prop #6418058021804219794 := fun ek dk m ct kTmp kRej => True #2684142475893817630
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRejectionTest.core     width Millipede.Tests.CryptoMlKem.ctKemRejectionTest.specs Millipede.Tests.CryptoMlKem.ctKemRejectionTest.coreSpec #500189118275615979
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.contract : Millipede.Tests.CryptoMlKem.ctKemRejectionTest.Contract #9000976605514867785
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2454 characters> #10909483162954431177
-Millipede.Tests.CryptoMlKem.ctKemRejectionTest.cost : Nat #17138770655250818868 := 562949953421312 #1860313481476468792
+Millipede.Tests.CryptoMlKem.ctKemRejectionTest.cost : Nat #17138770655250818868 := 17592186044416 #466154766931710532
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.cost_le : Millipede.Tests.CryptoMlKem.ctKemRejectionTest.CostLe #12455510097456416266
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.denote_eq : Millipede.Tests.CryptoMlKem.ctKemRejectionTest.DenoteEq #2500477081795332457
 Millipede.Tests.CryptoMlKem.ctKemRejectionTest.pre_of_isSome : <386 characters> #10214785736695045361
@@ -200,14 +200,14 @@ _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRejectio
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest : <540 characters> #2785827668661059602 := fun d z m ekOut dkBuf ctOut kEnc kDec =>   _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRoundTripTest_body✝ d z m ekOut dkBuf ctOut     kEnc kDec #18286473224556142752
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1601 characters> #2943573795356488393
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.core     width Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.specs Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.coreSpec #2086003790944378245
-Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.CostLe : Prop #16206377925492777055 := <656 characters> #2716043077780077828
+Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.CostLe : Prop #16206377925492777055 := <650 characters> #11311238493931553420
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.DenoteEq : Prop #16206377925492777055 := <718 characters> #10528570729920249189
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.Post : <481 characters> #1592380323362522149 := fun d z m ekOut dkBuf ctOut kEnc kDec result ekOut' dkBuf' ctOut' kEnc' kDec' => True #18151133310732680247
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.Pre : Millipede.Arr UInt8 32 →   Millipede.Arr UInt8 32 →     Millipede.Arr UInt8 32 →       Millipede.Arr UInt8 1184 →         Millipede.Arr UInt8 2400 → Millipede.Arr UInt8 1088 → Millipede.Arr UInt8 32 → Millipede.Arr UInt8 32 → Prop #13779314089112671450 := fun d z m ekOut dkBuf ctOut kEnc kDec => True #7491642518921851761
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.CryptoMlKem.0.Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.core     width Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.specs Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.coreSpec #4968960406993391304
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.contract : Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.Contract #6405190925434554403
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.coreSpec : Millipede.Core.Spec #15653003677477802974 := <3123 characters> #10170808636339526041
-Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.cost : Nat #17138770655250818868 := 562949953421312 #1860313481476468792
+Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.cost : Nat #17138770655250818868 := 17592186044416 #466154766931710532
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.cost_le : Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.CostLe #6078467413952861799
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.denote_eq : Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.DenoteEq #7927968434391772410
 Millipede.Tests.CryptoMlKem.ctKemRoundTripTest.pre_of_isSome : <439 characters> #13557597875750154854

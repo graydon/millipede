@@ -2687,7 +2687,7 @@ public mp def serverStep (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
 mp program sshServer units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args,
   Millipede.Lib.Crypto.Sha256, Millipede.Lib.Crypto.Field25519, Millipede.Lib.Crypto.Ed25519,
-  Millipede.Lib.Crypto.MlKemNtt, Millipede.Lib.Crypto.MlKem,
+  Millipede.Lib.Crypto.Sha3, Millipede.Lib.Crypto.MlKemNtt, Millipede.Lib.Crypto.MlKem,
   Millipede.Lib.Crypto.CtA,
   Millipede.Lib.Crypto.X25519, Millipede.Lib.Crypto.Poly1305,
   Millipede.Lib.Crypto.Aead,
