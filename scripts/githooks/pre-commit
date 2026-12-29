@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 # Git runs this before every commit, against the index the commit will record (also for
 # `git commit -- <paths>`, whose temporary index git passes in GIT_INDEX_FILE). It refuses a commit
-# that adds a whole-program operation.
-exec bash "$(git rev-parse --show-toplevel)/scripts/precommit-modularity.sh"
+# that adds a whole-program operation or introduces Lean readability violations on changed
+# declarations.
+set -u
+root=$(git rev-parse --show-toplevel)
+hooks=$(cd "$(dirname "$0")" && pwd)
+bash "$root/scripts/precommit-modularity.sh" || exit $?
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMRT -- 'Millipede/*.lean' 'Millipede/**/*.lean')" ]; then
+  linter="$root/scripts/lib/lean-readability.py"
+  [ -f "$linter" ] || linter="$hooks/../lib/lean-readability.py"
+  python3 -I "$linter" --root "$root" --staged || exit $?
+fi

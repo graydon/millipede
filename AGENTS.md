@@ -1,33 +1,28 @@
 # Millipede
 
-Millipede is a verified compiler for a small, restricted systems language embedded in Lean 4. This
-repository starts its rewrite from an empty tree, and nothing from the previous implementation is
-carried over except through the documents in `doc/agents/`.
+Millipede is a verified compiler for a small, restricted systems language embedded in Lean 4. It
+compiles one module at a time to relocatable objects and links them into executables across six
+verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
+`arm64-macos`, and `x86_64-windows`).
 
-The previous implementation was abandoned because its proof of the compiler's correctness theorem
-did not converge. The documents in `doc/agents/` state the design and the rules the rewrite keeps,
-written without that implementation's history, and the rewrite follows them.
-
-Read the following documents before writing anything.
+Read the following documents before writing code or documentation.
 
 | file | contents |
 |---|---|
-| `doc/agents/DESIGN.md` | the design: the language, the embedding, modules and declarations, the compiler, the correctness theorem, targets, trust, the repository's layout |
-| `doc/agents/DECISIONS.md` | the owner's decisions that the rewrite keeps, each with its reason |
-| `doc/agents/STYLE.md` | how prose and Lean are written, with rewritten examples |
-| `doc/agents/WORKING.md` | the hard rules, the gate, how work is planned and handed to agents |
-| `doc/agents/style/` | the style references for prose and for Lean |
-| `doc/agents/OWNER_NOTES.md` | the owner's standing instructions on priorities, commits, merges, documents and explanations |
-| `doc/agents/WORKLIST.md` | the current plan: the state of main, the stopped and running work by branch, and the queue |
+| `doc/agents/DECISIONS.md` | the owner's normative design decisions, architecture, trust base, and repository layout |
+| `doc/agents/STYLE.md` | prose style, Lean readability rules, and checklist |
+| `doc/agents/WORKING.md` | hard rules, standing priorities, the gate, proof workflow, and agent rules |
+| `doc/agents/style/readable-lean-example.md` | worked before-and-after reference for readable Lean proofs and bundles |
+| `doc/agents/WORKLIST.md` | live runbook: state of `main`, active tracks, standing audits, cgroup rules, and queue |
+| `doc/agents/NEXT.md` | open compiler, cost, proof-automation, language, and deferred algebraic crypto backlog |
 
-Work in progress is resumed from `WORKLIST.md`, compiler/language backlog lives in
-`doc/agents/NEXT.md`, active and deferred project plans live in `doc/plans/`, and standing rules
-and design notes live in `doc/decisions.md` and `doc/decisions/`. A fresh clone must run
-`git config core.hooksPath scripts/githooks` so that the pre-commit checks run.
+Active and deferred project plans live in `doc/plans/`, and operational rules and feature notes
+live in `doc/decisions.md` and `doc/decisions/`. `doc/REFERENCE.md`, `doc/PROOFS.md`, and
+`doc/PHASES.md` are human-facing manuals that agents need not load unless editing them. A fresh
+clone must run `git config core.hooksPath scripts/githooks` so that the pre-commit checks run.
 
-`DESIGN.md` and `DECISIONS.md` are normative, and `STYLE.md` and `WORKING.md` bind every change
-from the first commit. The skeleton of the compiler and the statement of its headline theorem come
-before any proof work, as `WORKING.md` describes.
+`DECISIONS.md` is normative, and `STYLE.md` and `WORKING.md` bind every change. Never edit the
+top-level `README.md` or `NEWS`, which are written by the owner.
 
 `doc/agents/style/rust-reference-sample.texi` is the owner's own manual, marked all rights
 reserved. It is excluded from git, so a fresh clone does not have it, and it is never committed or

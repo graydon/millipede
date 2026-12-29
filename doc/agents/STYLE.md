@@ -1,19 +1,16 @@
 # Style
 
-This file holds the owner's standing rules for how Millipede's prose and Lean are written. They
-apply from the first commit of the new repository. The prose rules cover design documents,
-module and declaration docs, error messages, reports to the owner and replies. The Lean rules
-cover every source file.
+This file holds the standing rules for Millipede's prose and Lean. The prose rules cover design
+documents, module and declaration docs, error messages, reports to the owner, and replies. The
+Lean rules cover every source file.
 
-The reference for prose is the owner's Rust reference manual, `style/rust-reference-sample.texi`,
-together with three design documents the owner approved, `style/sample-language.md`,
-`style/sample-memory.md` and `style/sample-arenas.md`. Read the manual's reference chapter before
-writing a document. The three samples show the cadence wanted; where their content differs from
-`DESIGN.md`, `DESIGN.md` is right. The manual is the owner's own work, marked all rights reserved,
-so it is never committed or quoted at length in the repository.
+The reference for prose cadence is the owner's Rust reference manual,
+`style/rust-reference-sample.texi`, together with `doc/REFERENCE.md`. The manual is the owner's
+own work, marked all rights reserved, so it is excluded from git and never committed or quoted at
+length.
 
-The reference for Lean is `style/readable-lean-example.md`, a before-and-after of one theorem and
-its records that the owner approved.
+The worked reference for Lean is `style/readable-lean-example.md`, a before-and-after example of
+bundles and theorem presentation that the owner approved.
 
 ## Prose
 
@@ -23,25 +20,25 @@ Docs and comments are read by someone who knows Lean but not this project, and w
   sentence where it first matters, and then repeat the noun. Use nothing before it is defined.
 - Join a definition to its reason or consequence in one sentence, with "which", "so", "because"
   or "when". Sentences average about 18 words and vary in length. A run of one-fact sentences
-  reads as a list, and the owner finds that as hard to read as a run-on sentence.
+  reads as a list, and a run-on sentence is equally hard to read.
 - A paragraph is one to four sentences on one thing. Tell behaviour in the order it happens.
-  Introduce an example with one flat sentence, and take the example from a test, so that it is
+  Introduce an example with one flat sentence, and take the example from a test so that it is
   known to compile.
-- Leave out history: the phase that built a thing, what it replaced, what it used to be and who
+- Leave out history: the phase that built a thing, what it replaced, what it used to be, and who
   decided it. Git holds the history. Plans and their differences from what is built go to their
   own files, each with at most one closing pointer.
 - Leave out detail the reader does not need to use the thing. Lead with purpose and behaviour,
   and put mechanism in a later paragraph if a reader needs it.
 - Use no parenthetical asides, inline cross-references, slogans, triads, "X, not Y" antitheses,
-  colon-led openers, bold lead-ins, rhetorical questions or closing summaries. Headings are noun
+  colon-led openers, bold lead-ins, rhetorical questions, or closing summaries. Headings are noun
   phrases. A list is for things that are a list, and a sentence introduces it.
-- State only what the code and tests confirm today. Prefer deleting a qualifier to adding one;
-  a caveat that matters gets its own sentence.
+- State only what the code and tests confirm today. Prefer deleting a qualifier to adding one; a
+  caveat that matters gets its own sentence.
 - Present the project as an experiment with three hypotheses, and make no claim that its
   programs withstand attackers in general.
 
 Every document an agent writes is read cold by a second agent before it lands. The reader
-reports false or too-strong claims, forward references and the faults above.
+reports false or too-strong claims, forward references, and the faults above.
 
 ### Four faults, rewritten
 
@@ -67,11 +64,11 @@ rejects a use of a key after `free`."
 
 ## Reports to the owner
 
-The owner is a concrete thinker with a career in production compilers and little formal
-training, and a short span for long argument and lists of conjuncts. Reports are plain and
-high-level, in the prose style above. A report says what changed against the goals, and measures
-progress by the open assumptions of the headline theorem, not by commits or lines landed. It
-says plainly when something failed, when a statement turned out false, or when an estimate grew.
+The owner is a concrete thinker with a career in production compilers and little formal training,
+and a short span for long argument and lists of conjuncts. Reports are plain and high-level, in
+the prose style above. A report says what changed against the goals and measures progress by the
+open assumptions of the headline theorem, while commits and lines landed come second. It says
+plainly when something failed, when a statement turned out false, or when an estimate grew.
 
 ## Lean
 
@@ -98,103 +95,91 @@ says plainly when something failed, when a statement turned out false, or when a
      try `induction x <;> intro …` then `all_goals grind [f, g, …]`, listing the definitions to
      unfold. Write cases by hand only for what remains.
    - Pass definitions to `grind [...]` per call. Do not tag recursive definitions `@[grind]`
-     globally. A `grind` call that takes over a second is replaced by explicit rewrites.
-   - Compare candidate tactics before writing a chain of `have` and `rw`.
+     globally. Replace a `grind` call that takes over a second with explicit rewrites.
+   - Compare candidate tactics with `leanq try` before writing a chain of `have` and `rw`.
    - When a block of three or more lines repeats, write the general lemma before the second copy.
-   - Side conditions over instruction lists are discharged by `simp` with `@[simp]` lemmas per
-     instruction, not by enumerating cases.
+   - Discharge side conditions over instruction lists with `simp` and per-instruction `@[simp]`
+     lemmas rather than enumerating cases.
    - Do not `cases` or `subst` an equation with a large concrete term on one side. Prove an
      inversion lemma and rewrite with it.
-   - Bounds left as side goals are closed by `omega` and a targeted `simp only` before
-     `simp_all`, which halved the proof time of the AEAD's functions.
-   - A linear equality between sums is proved as a lemma over fresh `Nat` variables whose context
-     holds nothing else. `omega` reads every hypothesis, and with many equations of large
-     coefficients in the context it stalled for minutes on one column of a field product that
-     took a second as a lemma of its own.
+   - Close side bounds with `omega` and a targeted `simp only` before `simp_all`.
+   - Prove linear equalities between sums as small lemmas over fresh `Nat` variables with clean
+     contexts so `omega` does not scan unrelated hypotheses.
    - State lemmas and hypotheses in simp normal form.
-   - A proof over about 60 lines is a sign that a lemma is missing.
-   - Models use `List`, `Nat` and `BitVec`. Code over `ByteArray` is proved equal to the model.
-   - A recursive function over a large inductive pays several seconds to generate its equation
-     lemmas. Give it one arm per constructor without overlapping patterns, and generate its
-     equations once, in one module, rather than in each module that unfolds it.
+   - A proof over 60 lines is a sign that an abstraction or lemma is missing.
+   - Models use `List`, `Nat`, and `BitVec`; code over `ByteArray` is proved equal to the model.
+   - Give recursive functions over large inductives one non-overlapping arm per constructor, and
+     generate their equation lemmas once in one module rather than in every importing module.
 9. Program proofs use `Std.WP` with `vcgen`.
 10. What an `mp def` does is stated as its contract, `requires P ensures Q`, and a caller cites the
     callee's contract instead of unfolding it.
-    - A contract of a function that can fail says when it succeeds as well as what its success
-      means, so that a function that always fails does not meet it. The LZ4 encoder's first
-      contract, `result = ok k → …`, was met by `return err ()`.
-    - A contract states what the callee leaves unchanged that a caller relies on, such as a
-      writer's end, because a caller learns nothing that a contract does not say.
-    - Consecutive calls state their contracts as one relation, such as "appends these bytes", and
-      a `trans` lemma composes them, rather than each call's post having its own shape.
-12. Shape a program for its proof before proving it. Splitting code is cheap; a proof over code of
-    the wrong shape costs build time on every later edit.
-    - A loop whose body is a state machine is written as one `mp def` per state, each with a
-      contract stating that state's step of a pure function `step`. The loop's invariant says the
-      variables are the machine after the input read so far, and its proof cites one contract per
-      arm. Written as one body, the LZ4 decoder's proof took about 230 s; split, it takes 33 s.
-      WireGuard's reactor step, proved whole, ran past 20 minutes; split, each part takes seconds.
-    - A function with more than one effectful branch or loop in sequence is split before it is
-      proved, because its path goals multiply: `putLiterals`, with two `if`s and a loop, took 34 s
-      as one function and 23 s as two.
-    - A function makes at most two calls whose contracts are over the same large record, and a
-      loop over an array field of a record is a call to a proved helper over the array. WireGuard's
-      `netOnce`, with three such calls, ran over three minutes; split in two, it takes 4 s each.
-    - A callee is passed the sub-records it needs, not a record with many `Bool` fields, on which
-      `grind` splits every combination until it reaches its limit.
-    - A loop that writes its output byte by byte states its invariant as one predicate over the
-      whole output, such as "bytes below `i` are the input combined with the key stream", with a
-      lemma for one step, so each step's proof is one `refine`.
-    - Facts about the machine are lemmas over the pure model, with few parameters. One bridge
-      lemma relates the code's view, such as arrays, cursors and positions, to the model. A lemma
-      that takes both the code's arrays and the machine's fields is fusing the two layers, and its
-      argument list shows it.
-    - A loop invariant is a `Prop` structure. The part of it that covers an early return does not
-      depend on the loop index, so a return meets it over the whole range.
-    - A proof dispatches its path goals by name, `case <path> => exact lemma …`, and runs
-      automation only on side goals, guarded so that it does not spend seconds failing on a path
-      goal. Trying lemmas in turn with `first | apply a | apply b | …` is the enumeration of cases
-      that item 8 warns against.
-    - A specification of an external format is checked against the format's own document. The
-      producer's side is a serialiser that reads as the document, the parser is proved to invert
-      it on well-formed input, and the document's constraints are a `WellFormed` structure that the
-      producer is proved to meet. A round trip through a spec can pass while the spec accepts
-      what real implementations reject: the LZ4 spec omitted the format's end-of-block rules.
-11. Write Lean for a reader who knows compilers but not this proof.
-    - A theorem's doc states its claim first, in plain words that stand alone, and then the idea
-      of the proof.
-    - A structure's doc says whether it is data the compiler computes with, proof-only evidence,
-      or a mix, and which fields are which. Every field has a one-line doc.
-    - Things that travel together are a record passed explicitly, so each signature is
-      self-contained. A data bundle is a record the code itself takes or returns. More than three
-      or four hypotheses become a `Prop` structure grouped by meaning, and a conclusion of more
-      than two or three conjuncts becomes one too. **No long argument lists in functions, theorems
-      or constructors.**
-    - A function returns a named record, not a tuple read with `.1` and `.2`.
-    - Domain objects have descriptive names, never one letter or Greek. Project constants get a
-      descriptive name or a doc. Register names stay as the assembler spells them.
-    - Locals carry a short informative type ascription. Bundles are read by field, not
-      destructured into short names. No implicit argument appears only in the conclusion.
-    - Sections and `variable` are for truly ambient vocabulary only, one per line, each commented.
-    - A module doc names its headline theorems and which lemma feeds which.
-    - A proof over a few lines opens with a comment on its idea and has a comment per block.
-13. A Millipede program uses the language's own forms, which exist so that contracts state what
-    the code means rather than the bookkeeping of indices.
-    - A parser reads a slice through a cursor, whose window carries its bounds as facts, rather
-      than passing pairs of positions into a fixed array with inequalities such as `a ≤ b ∧ b ≤ n`
-      in every contract and loop invariant.
-    - A function that can fail returns `Result`, and one that writes its arguments only on success
-      is `atomic`. A sentinel number such as `0xFFFFFFFFFFFFFFFF` for "not a number" is not used.
-    - A byte that stands for a character is written as a character literal, `'='` rather than `61`,
-      and fixed text is a string literal.
-    - A size, limit, offset, message type or protocol constant is a named `abbrev` with a doc. A
-      bare numeral is for 0, 1 and values whose meaning is plain where they stand.
-    - Where a form is blocked, by a proof that does not converge or a check that refuses it, the
-      plain form carries a comment naming the block, and the block is reported. The WireGuard
-      configuration parser was first written as index arithmetic over ASCII codes, which no
-      check refused and which read as assembly.
+    - A contract of a fallible function says when it succeeds as well as what success means, so a
+      function that always fails cannot satisfy it.
+    - A contract states every unchanged quantity that a caller relies on, because callers learn
+      nothing a contract omits.
+    - Consecutive calls state their contracts as one relation, such as appending bytes, with a
+      `trans` lemma composing them instead of bespoke postconditions per call.
+11. Write Lean for a reader who knows compilers but not this proof, following
+    `style/readable-lean-example.md`.
+    - Every module doc opens with its purpose and theorem map. Every theorem doc states its claim
+      first in standalone plain words and then the proof idea. Every `structure` doc states
+      whether it holds data, proof-only evidence, or a mix, and every field carries a one-line
+      `/-- ... -/` doc comment.
+    - Group related inputs and hypotheses into named data and `Prop` structures. Keep theorem
+      signatures to at most 6 binder groups and at most 4 explicit hypotheses. Conclude one named
+      predicate or `∃ final, NamedOutcome ...` instead of an anonymous existential with three or
+      more conjuncts. Functions return named records instead of tuples read via `.1` and `.2`,
+      and no implicit argument appears only in the conclusion.
+    - Move repeated control-flow, slicing, and state-update plumbing into reusable layer-level
+      combinators instead of repeating raw PC or index arithmetic. Attach small
+      frame-preservation lemmas as methods on the bundle so callers avoid repeated projection
+      unfolding.
+    - Name domain objects descriptively, never one letter or Greek, while architectural register
+      names stay as the assembler spells them. Name intermediate states by stage, such as
+      `afterPre`, `afterBranch`, and `final`. Join branches into a post-branch outcome before a
+      shared tail instead of writing an inline universally quantified continuation.
+    - Keep proof bodies to 60 lines or fewer and write one tactic per line with no `; `-chained
+      tactic lines. Lift multi-line proof obligations to flat `have` bindings and read bundle
+      fields by name instead of `obtain ⟨...⟩` of 4 or more fields. Make index parameters
+      implicit to avoid runs of 4 or more `_` arguments, replace raw `▸` transport casts with
+      explicit `rw` or typed helpers, and open each stage or branch with a one-line comment.
+    - Restrict `section` and `variable` to vocabulary shared by every declaration in a file, one
+      commented line each.
+12. Shape a program for its proof before proving it. Splitting code is cheap; proving code of the
+    wrong shape costs build time on every later edit.
+    - Write a state-machine loop body as one `mp def` per state with a contract for that state's
+      step of a pure `step` function, so the loop invariant relates variables to the pure machine
+      and cites one contract per arm.
+    - Split functions with multiple effectful branches or sequential loops before proving them so
+      path goals do not multiply.
+    - Keep at most two calls whose contracts operate over the same large record in one function,
+      and factor loops over an array field into a proved helper over the array.
+    - Pass callees only the sub-records they need instead of large records with many `Bool`
+      fields, which cause `grind` to split excessively.
+    - State a byte-writing loop's invariant as one whole-output predicate with a one-step lemma so
+      each iteration closes by one `refine`.
+    - Keep machine facts as lemmas over the pure model with few parameters, connected to code
+      arrays and cursors by one bridge lemma instead of fusing both layers in one signature.
+    - Make loop invariants `Prop` structures whose early-return clause does not depend on the loop
+      index.
+    - Dispatch path goals by name, `case <path> => exact lemma …`, and guard automation to side
+      goals only. Avoid trying lemmas in sequence with `first | apply a | apply b | …`.
+    - Check external format specifications against the format's own document. State a
+      `WellFormed` predicate for the document's constraints, prove the producer meets it, and
+      prove the parser inverts the serialiser on well-formed input.
+13. Write Millipede programs in the language's own forms so contracts state meaning rather than
+    index bookkeeping.
+    - Parse slices through cursors whose window carries bounds as facts instead of passing raw
+      index pairs with `a ≤ b ∧ b ≤ n` in every contract.
+    - Return `Result` from fallible functions, mark write-only-on-success functions `atomic`, and
+      avoid sentinel integers.
+    - Write character bytes as character literals such as `'='` and fixed text as string literals.
+    - Name sizes, limits, offsets, message types, and protocol constants as documented `abbrev`s,
+      and reserve bare numerals for `0`, `1`, and self-evident values.
+    - When a language form is blocked by a proof or check failure, comment the fallback with the
+      blocker and report it.
 14. Factor shared structure and parameterise variation before writing a second copy. When two
     definitions, backends, object formats, passes, crypto routines, container operations, or
-    per-instruction/per-expression proofs differ only in a few constants, widths, offsets, types,
-    or lemmas, extract those differences into a small record, enum, or helper function and write
-    the logic and its proof once.
+    per-instruction or per-expression proofs differ only in constants, widths, offsets, types, or
+    lemmas, extract those differences into a small record, enum, or helper function and write the
+    logic and proof once.

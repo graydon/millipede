@@ -1,151 +1,200 @@
-# Evaluation: Implementing & Verifying a Slack Nebula Node in Millipede
+# Evaluation of a Slack Nebula node in Millipede
 
-Grounded in [Millipede/Examples/Wg/](../../Millipede/Examples/Wg) (7,327 LOC), [Millipede/Examples/Ssh/](../../Millipede/Examples/Ssh) (22,850 LOC), [Millipede/Lib/Crypto/](../../Millipede/Lib/Crypto) (20,378 LOC), [Millipede/Examples/Crypto/](../../Millipede/Examples/Crypto) (7,257 LOC), [Millipede/Lib/](../../Millipede/Lib), [scripts/examples/sys.c](../../scripts/examples/sys.c) (213 LOC), [theorem_shopping_list.md](theorem_shopping_list.md), and `slackhq/nebula` (including v1.10+ ASN.1 `cert/v2` and recent PQC PRs `#2124`, `#2126`, `#2131`).
+> Status: Deferred. Re-verify upstream `slackhq/nebula` post-quantum and hybrid wire formats
+> (`cert/v2`, `ix1_mlkem`, `hybrid-msg4`) against a tagged release before starting
+> implementation.
 
----
+This evaluation is grounded in [Millipede/Examples/Wg/](../../Millipede/Examples/Wg),
+[Millipede/Examples/Ssh/](../../Millipede/Examples/Ssh),
+[Millipede/Lib/Crypto/](../../Millipede/Lib/Crypto), [Millipede/Lib/](../../Millipede/Lib),
+[scripts/examples/sys.c](../../scripts/examples/sys.c), and `slackhq/nebula` v1.10+ with ASN.1
+`cert/v2` and PQC pull requests `#2124`, `#2126`, and `#2131`.
 
-## Key Protocol Notes & Spec-Stability Warnings (`slackhq/nebula`)
+## Protocol notes and spec-stability warnings
 
-Before scoping, four details from live `slackhq/nebula` matter materially for Millipede:
+Four details from `slackhq/nebula` shape how a Millipede implementation would be structured.
 
-1. **Header layout (`header/header.go`):** Fixed 16-byte binary header: `version:1` (`Version = 1`), `type:1` (`Handshake = 0`, `Message`, `RecvError`, `LightHouse`, `Test`, `CloseTunnel`), `subtype:1`, `reserved:1`, `remoteIndex:4` (big-endian), `messageCounter:8` (big-endian). *(Pin exact `MessageType`/`SubType` numeric ordinals directly against the target `slackhq/nebula` commit before coding.)*
-2. **`cert/v1` is Protobuf, whereas `cert/v2` (Nebula v1.10+) is ASN.1 DER — NOT Protobuf:**
-   - **v1 (`cert.proto`):** `RawNebulaCertificate { Details, Signature }` and `RawNebulaCertificateDetails { Name, Ips (packed BE uint32 IP/mask pairs, IPv4 only), Subnets, Groups, NotBefore, NotAfter, PublicKey, IsCA, Issuer (SHA-256) }`. Lacks canonical encoding.
-   - **v2 (ASN.1 DER):** Switched away from Protobuf specifically for canonical deterministic encoding, multi-IP / IPv6 CIDRs, and algorithm agility (with `details` wrapped as raw `OCTET STRING` so signature verification operates on the exact signed DER bytes). Supporting *both* v1 and v2 therefore requires **two** small codecs (minimal Protobuf for `handshake.proto` / `nebula.proto` / `cert/v1`, plus minimal ASN.1 DER for `cert/v2`).
-3. **Ongoing PQ / hybrid migration is actively moving (`slackhq/nebula` PRs `#2124`, `#2126`, `#2131`, branches `flynn-noise-mlkem`, `hybrid-msg4`):**
-   - Classical handshake is `ix_psk0` (Noise `IX` with `psk0`, X25519 + SHA-256 + `aes` [AES-256-GCM default] or `chachapoly` [ChaCha20-Poly1305]; `handshake_ix.go` stages 0/1/2; `handshake.proto` carries `NebulaHandshake` / `NebulaHandshakeDetails { Cert, InitiatorIndex, ResponderIndex, Cookie, Time }`).
-   - PQ/hybrid work adds a 4-message confirm handshake (`hybrid-msg4`), hybrid KEM protocols with adversarial fuzzers (`#2124`), configurable per-CA-verified-peer pending KEM responder caps (`#2126`), omitting signatures from v2 fingerprints for hybrid curves (`#2131`), `RecombineValidatedKey` to skip redundant KEM key validation, and candidate suites including `MLKEM1024_MLDSA87` (pure PQ, no classical component), hybrid `Ed25519_MLKEM768_MLDSA65`, and CNSA 2.0 `P384_MLKEM1024_MLDSA87` (`Noise_IX1` / `ix1_mlkem`).
-   - **Spec stability warning:** Wire framing, hybrid fingerprint definition (`#2131`), message count (`msg4`), responder DoS limits, and suite IDs are still shifting across PRs. Do not freeze Tier 3 proof obligations until targeting a tagged release commit.
-4. **Anti-replay & rekeying:** Circular `uint64`-word bitmap (`bits.go`); `ReplayWindow` was historically `1024` and expanded to `8192` in newer releases (vs WireGuard's `2048` byte-array window in [WgReplay.lean](../../Millipede/Examples/Wg/WgReplay.lean)).
+1. `header/header.go` defines a fixed 16-byte binary header: 1-byte `version` set to 1, 1-byte
+   `type` (`Handshake = 0`, `Message`, `RecvError`, `LightHouse`, `Test`, `CloseTunnel`), 1-byte
+   `subtype`, 1-byte `reserved`, big-endian 4-byte `remoteIndex`, and big-endian 8-byte
+   `messageCounter`. Exact numeric ordinals must be pinned against the target `slackhq/nebula`
+   commit before coding.
+2. `cert/v1` uses Protobuf, while `cert/v2` in Nebula v1.10+ uses ASN.1 DER. `cert/v1` carries
+   `RawNebulaCertificate` and `RawNebulaCertificateDetails` with packed big-endian IPv4 CIDR
+   pairs and lacks canonical encoding. `cert/v2` adopts ASN.1 DER for canonical deterministic
+   encoding, multi-IP and IPv6 CIDRs, and algorithm agility, wrapping `details` as a raw
+   `OCTET STRING` so signatures cover exact DER bytes. Supporting both versions requires a
+   minimal Protobuf codec for `handshake.proto`, `nebula.proto`, and `cert/v1`, plus a minimal
+   ASN.1 DER codec for `cert/v2`.
+3. Upstream post-quantum and hybrid migration is active across pull requests `#2124`, `#2126`,
+   and `#2131` and the `flynn-noise-mlkem` and `hybrid-msg4` branches. The classical handshake is
+   `ix_psk0`, using X25519, SHA-256, and either AES-256-GCM or ChaCha20-Poly1305 with
+   `handshake.proto`. The PQ work adds a 4-message confirm handshake, pending KEM responder caps,
+   signature-omitted v2 fingerprints for hybrid curves, and candidate suites including
+   `MLKEM1024_MLDSA87`, hybrid `Ed25519_MLKEM768_MLDSA65`, and CNSA 2.0
+   `P384_MLKEM1024_MLDSA87`. Wire framing, fingerprint rules, and suite IDs shift across PRs, so
+   Tier 3 proof obligations should wait for a tagged release commit.
+4. Anti-replay uses a circular `uint64`-word bitmap in `bits.go` whose `ReplayWindow` expanded
+   from 1024 to 8192 entries, compared with WireGuard's 2048-byte array in
+   [WgReplay.lean](../../Millipede/Examples/Wg/WgReplay.lean).
 
----
+## Implementation scope tiers
 
-## 1. Implementation Scope Tiers & Interop Targets
+The table below divides Nebula into three incremental implementation tiers.
 
-| Tier | Interop Target & Features | Explicitly Deferred / Out of Scope |
+| Tier | Interop target and features | Deferred or out of scope |
 |---|---|---|
-| **Tier 1 — MVP Peer** | `header` v1 parser/serializer; classical `Noise_IX_25519_ChaChaPoly_SHA256` (`ix_psk0`) with `chachapoly` cipher; `Curve25519` / `Ed25519` certs (`cert/v1` Protobuf **or** `cert/v2` ASN.1 DER — pick **v2 first** for canonical bytes + IPv6, add v1 only if legacy interop needed); CA signature + `notBefore`/`notAfter` + subnet/group containment + SHA-256 blocklist; minimal `handshake.proto`; static hostmap (`static_host_map`, fixed capacity); local-index lookup; replay window; basic TUN I/O + static allow-list firewall; `TestRequest`/`TestReply` + `CloseTunnel` + `RecvError`. | `AES-256-GCM`, Lighthouse protocol, NAT hole punching, relays, stateful conntrack, `P-256`, PQ/hybrid handshakes, live `SIGHUP` reload. |
-| **Tier 2 — Production Classical Peer** | Adds `AES-256-GCM` (`cipher: aes`, Nebula's default for stock-config interop); **Lighthouse client** (`nebula.proto`: `HostQuery`, `HostQueryReply`, `HostUpdateNotification`, `HostPunchNotification` with `VpnIp`/`IpAndPorts`); **`punchy`** NAT hole punching (`respond`, periodic UDP punches); **rehandshake/rekey** & tunnel teardown (`connection_manager`); **full stateful group-based L3/L4 host firewall** (`proto`/`port`/`host`/`group`/`groups` [AND]/`cidr`/`ca_name`/`ca_sha`/`any` + fixed-capacity `conntrack` with TCP/UDP/default timeouts); dual v1+v2 cert interop (`initiating_version`). | **Optional / separate add-ons:** Lighthouse *server* role (`am_lighthouse`), **relays** (`am_relay`, `relays`, `RelayVpnIp` forwarding), `P-256` FIPS mode, PQ/hybrid. |
-| **Tier 3 — PQ / Hybrid Peer** | Tracks `slackhq/nebula`'s PQ migration (`ix1_mlkem` / `hybrid-msg4` per `#2124`/`#2126`/`#2131`), **strongly favoring two sub-tiers**:<br>• **3a (Millipede-native crypto):** `Ed25519_MLKEM768_MLDSA65` or pure-PQ `MLKEM1024_MLDSA87` (reuses existing `Ed25519`, `X25519`, `MlKem`[+1024], `MlDsa`[`mlDsaVerify87`]).<br>• **3b (CNSA 2.0):** `P384_MLKEM1024_MLDSA87` (only if NIST P-384 interop is mandatory — adds large ECC work).<br>Includes pending-KEM-responder caps (`#2126`), hybrid v2 cert fingerprint rules (`#2131`), and strict no-fallback suite negotiation. | Relays unless needed; tracking unstable upstream drafts continuously (pin a release commit). |
+| Tier 1 MVP peer | 16-byte `header` codec; classical `Noise_IX_25519_ChaChaPoly_SHA256` (`ix_psk0`); `Curve25519` and `Ed25519` certs using `cert/v2` DER first or `cert/v1` Protobuf; CA signature, validity window, subnet/group containment, and SHA-256 blocklist; minimal `handshake.proto`; fixed-capacity static hostmap and local-index table; replay window; TUN I/O and static allow-list firewall; `TestRequest`, `TestReply`, `CloseTunnel`, and `RecvError`. | `AES-256-GCM`, Lighthouse protocol, NAT hole punching, relays, stateful conntrack, `P-256`, PQ/hybrid handshakes, live `SIGHUP` reload. |
+| Tier 2 production classical peer | Adds `AES-256-GCM` default cipher; Lighthouse client over `nebula.proto`; `punchy` NAT hole punching; rehandshake, rekey, and teardown; full stateful group-based L3/L4 host firewall with fixed-capacity `conntrack`; dual v1 and v2 cert interop. | Lighthouse server mode, `RelayVpnIp` transit relays, `P-256` FIPS mode, PQ/hybrid. |
+| Tier 3 PQ and hybrid peer | Tracks a pinned upstream PQ release in two sub-tiers: Tier 3a reuses Millipede-native crypto for `Ed25519_MLKEM768_MLDSA65` or `MLKEM1024_MLDSA87`; Tier 3b adds `P384_MLKEM1024_MLDSA87` only if CNSA 2.0 is mandatory. Includes pending-KEM responder caps, hybrid v2 fingerprint rules, and no-fallback suite negotiation. | Relays unless needed; tracking unpinned upstream drafts. |
 
-**Core vs. optional boundary:** Lighthouse *server* mode and relays are genuinely optional for an end-node client/peer, though keeping `RelayVpnIp` out of Tier 1/2 dramatically simplifies the anti-spoofing and firewall trust model (no transit forwarding of third-party overlay packets).
+Keeping Lighthouse server mode and transit relays out of Tier 1 and Tier 2 simplifies the
+anti-spoofing and firewall trust model because the node never forwards third-party overlay
+packets.
 
----
+## Building-blocks inventory
 
-## 2. Building-Blocks Inventory
+### Existing Millipede modules
 
-### A. Already Have (Ready or Minor Glue)
-| Component | Millipede Module | Status / Gap |
+| Component | Millipede module | Status |
 |---|---|---|
-| **SHA-256 & HMAC-SHA256** | [Sha256.lean](../../Millipede/Lib/Crypto/Sha256.lean) (823 LOC) | **Proved** vs FIPS 180-4 / RFC 2104 (`sha256`, `hmacSha256`). Used for Noise-SHA256, cert fingerprints, blocklist, HKDF. |
-| **SHA-512 & SHA-3 / SHAKE128/256** | [Sha512.lean](../../Millipede/Lib/Crypto/Sha512.lean) (736), [Sha3.lean](../../Millipede/Lib/Crypto/Sha3.lean) (1,604) | **Proved** vs FIPS 180-4 / FIPS 202. Backs Ed25519, ML-KEM, ML-DSA. |
-| **ChaCha20-Poly1305** | [Aead.lean](../../Millipede/Examples/Crypto/Aead.lean) (809), [AeadProof.lean](../../Millipede/Examples/Crypto/AeadProof.lean) (58), [Poly1305.lean](../../Millipede/Examples/Crypto/Poly1305.lean) (931), [Rfc8439.lean](../../Millipede/Examples/Crypto/Rfc8439.lean) (177) | **Proved** seal→open (`aeadSeal_opens`). Missing converse `aeadOpen_some_iff` + `out' = out` on failure (`theorem_shopping_list` **E5**). |
-| **X25519** | [X25519.lean](../../Millipede/Examples/Crypto/X25519.lean) (660), [Rfc7748.lean](../../Millipede/Examples/Crypto/Rfc7748.lean) (115), [Field25519.lean](../../Millipede/Examples/Crypto/Field25519.lean) (1,474) | **Proved** vs `Rfc7748` functional spec; **no DH commutativity** yet (**E3**). *(Note: separate [Lib/Crypto/Field25519.lean](../../Millipede/Lib/Crypto/Field25519.lean) [1,981 LOC] also exists.)* |
-| **Ed25519** | [Ed25519.lean](../../Millipede/Lib/Crypto/Ed25519.lean) (3,636) | **Proved** vs pure specs (`edDerivePk`, `edSign`, `edVerify`); **no group law / `edVerifySpec_edSignSpec`** yet (**E1**). |
-| **AES-256-CTR (block core)** | [Aes.lean](../../Millipede/Lib/Crypto/Aes.lean) (2,560) | **Proved** `aes256Expand`, `aes256Encrypt`, `aes256CtrXor` vs FIPS 197 / SP 800-38A. **No GHASH / GCM.** |
-| **ML-KEM-768** | [MlKem.lean](../../Millipede/Lib/Crypto/MlKem.lean) (1,557), [MlKemNtt.lean](../../Millipede/Lib/Crypto/MlKemNtt.lean) (2,692) | NTT round-trip & `compress_decompress_id` proved, but `mlKem{KeyGen,Encaps,Decaps}Internal` are **hardcoded to `k=3` (`1184`/`2400`/`1088` B) and have `ensures True`** (**E2**). |
-| **ML-DSA-44/65/87 (verify)** | [MlDsa.lean](../../Millipede/Lib/Crypto/MlDsa.lean) (4,789) | **`mlDsaVerify44`, `mlDsaVerify65`, `mlDsaVerify87` already implemented** with CT & overflow proofs + NTT/rounding sub-lemmas; **no top-level FIPS 204 `mlDsaVerifySpec` refinement** (**E4**). |
-| **Pure parsers & CT codecs** | [Parser.lean](../../Millipede/Lib/Parser.lean) (900 LOC, 71 thms), [Codec.lean](../../Millipede/Lib/Codec.lean) (3,451 LOC, 35 thms) | Ready for 16-byte `header`, varints, TLV/DER, L3/L4 header parsing, `ctEq`. Missing generic `Canonical` non-malleability theorem (**F4**). |
-| **Fixed-size containers** | [SortedVec.lean](../../Millipede/Lib/SortedVec.lean) (436), [Ring.lean](../../Millipede/Lib/Ring.lean) (187), [Links.lean](../../Millipede/Lib/Links.lean) (647), [Pool.lean](../../Millipede/Lib/Pool.lean) (107), [Map.lean](../../Millipede/Lib/Map.lean) (811) | Fixed-capacity tables work with zero heap, but `Lib/Map.lean` only has 3 `slotAt` wrap theorems and lacks functional `insert`/`lookup`/`delete` refinement (**F4**). |
-| **Syscall / TUN / UDP shims** | [Sys.lean](../../Millipede/Lib/Sys.lean) (472) + [sys.c](../../scripts/examples/sys.c) (213) | Already has `mp_open`, `mp_ioctl` (`TUNSETIFF`), `mp_nonblock`, `mp_poll`, `mp_clock_gettime`, `mp_getrandom`, `mp_recvfrom`, `mp_send`. **TCB gaps:** `mp_open` lacks `O_NOFOLLOW`/embedded-NUL check; `sys.c` unproved; `Wg.lean` targets **x86-64 only** right now. |
+| SHA-256 and HMAC-SHA256 | [Sha256.lean](../../Millipede/Lib/Crypto/Sha256.lean) | Proved against FIPS 180-4 and RFC 2104 for Noise-SHA256, cert fingerprints, blocklist, and HKDF. |
+| SHA-512 and SHA-3/SHAKE | [Sha512.lean](../../Millipede/Lib/Crypto/Sha512.lean), [Sha3.lean](../../Millipede/Lib/Crypto/Sha3.lean) | Proved against FIPS 180-4 and FIPS 202, backing Ed25519, ML-KEM, and ML-DSA. |
+| ChaCha20-Poly1305 | [Aead.lean](../../Millipede/Lib/Crypto/Aead.lean), [AeadProof.lean](../../Millipede/Lib/Crypto/AeadProof.lean), [Poly1305.lean](../../Millipede/Lib/Crypto/Poly1305.lean), [Rfc8439.lean](../../Millipede/Lib/Crypto/Rfc8439.lean) | Proved for both `aeadSeal_opens` and `aeadOpen_some_iff` with `out' = out` on tag mismatch. |
+| X25519 | [X25519.lean](../../Millipede/Lib/Crypto/X25519.lean), [Rfc7748.lean](../../Millipede/Lib/Crypto/Rfc7748.lean), [Field25519.lean](../../Millipede/Lib/Crypto/Field25519.lean) | Proved against `Rfc7748` functional specs; DH commutativity remains deferred in [NEXT.md](../agents/NEXT.md). |
+| Ed25519 | [Ed25519.lean](../../Millipede/Lib/Crypto/Ed25519.lean) | Proved against pure specs; algebraic group law and `edVerifySpec_edSignSpec` remain deferred in [NEXT.md](../agents/NEXT.md). |
+| AES-256-CTR | [Aes.lean](../../Millipede/Lib/Crypto/Aes.lean) | Proved against FIPS 197 and SP 800-38A; GHASH and GCM remain to be added. |
+| ML-KEM-768 | [MlKem.lean](../../Millipede/Lib/Crypto/MlKem.lean), [MlKemSpec.lean](../../Millipede/Lib/Crypto/MlKemSpec.lean), [MlKemNtt.lean](../../Millipede/Lib/Crypto/MlKemNtt.lean) | Proved against pure FIPS 203 specs including modulus check and implicit rejection; ML-KEM-1024 needs `k = 4`, and bounded-noise decapsulation remains deferred in [NEXT.md](../agents/NEXT.md). |
+| ML-DSA-44/65/87 verify | [MlDsa.lean](../../Millipede/Lib/Crypto/MlDsa.lean) | Proved against pure FIPS 204 verification specs with constant-time and overflow proofs. |
+| Pure parsers and CT codecs | [Parser.lean](../../Millipede/Lib/Parser.lean), [Codec.lean](../../Millipede/Lib/Codec.lean) | Ready for 16-byte headers, varints, TLV/DER, L3/L4 headers, `ctEq`, `WireCodec`, and `Canonical` non-malleability combinators. |
+| Fixed-size containers | [SortedVec.lean](../../Millipede/Lib/SortedVec.lean), [Ring.lean](../../Millipede/Lib/Ring.lean), [Links.lean](../../Millipede/Lib/Links.lean), [Pool.lean](../../Millipede/Lib/Pool.lean), [Map.lean](../../Millipede/Lib/Map.lean) | Fixed-capacity tables with zero heap, including `Map.toAssoc`. |
+| Syscall, TUN, and UDP shims | [Sys.lean](../../Millipede/Lib/Sys.lean) and [sys.c](../../scripts/examples/sys.c) | Direct `mp extern syscall`s for pure-slice Linux syscalls plus hardened `sys.c` with `copy_cstr`, `mp_open_beneath`, and `SysShimSpec`. |
 
-### B. Direct Reuse from `Examples/Wg/` (and `Examples/Ssh/`)
-- **From `Wg/`:**
-  - `Wg.lean` + `WgProto.lean` pattern: reactor loop (`poll` + `readClock` + batch UDP/TUN reads + `Trace.Monitor` lifted via `Headline.Holds.prefixTraces_of_invariant`).
-  - [WgReplay.lean](../../Millipede/Examples/Wg/WgReplay.lean) (140 LOC): proved `fresh` / `mark` / `clearFrom` circular window — widen constant `2048 → 8192` (or bit-pack `8192` bits = 128 `UInt64`s to match Nebula's `bits.go`).
-  - [WgRoute.lean](../../Millipede/Examples/Wg/WgRoute.lean) (436 LOC): CIDR longest-prefix match (`Routes`, `dstKey`, `srcKey`) — reuse for IPv4/IPv6 CIDR matching in cert containment and firewall rules (adding the unproved `addRoute`/`dstKey`/`srcKey` bit proofs).
-  - `WgText.lean` / `WgConfig.lean` / `WgSetup.lean` / `WgIo.lean` (2,362 LOC combined): config parsing, `openTun`, `openSocket`, `readClock`, `getrandom`, CLI handling.
-  - [WgTable.lean](../../Millipede/Examples/Wg/WgTable.lean) (500 LOC): copy-out / call / copy-back peer-table idiom + `AllInv` / `view_lift`.
-- **From `Ssh/`:**
-  - `Keys.lean` / `Base64.lean` pattern: PEM decoding (`-----BEGIN NEBULA CERTIFICATE-----`, etc.) and spec-vs-runtime codec proof style.
-  - `Crypto.lean` / `UserAuthCrypto.lean` / `Sftp.lean` patterns: hybrid KEX plumbing (`MlKem` + `X25519` + `Sha256`), `Ed25519` verification wiring, and `Lib/Codec` readers/writers.
-  - Note: **do not** copy `SshServer.lean`'s pattern of storing private/session keys in public `Arr UInt8 32` or skipping `mp.constantTime true`. Keep keys separated in a `Secret` root/struct.
+### Reusable patterns from existing examples
 
-### C. Must Build (New Modules)
-1. **`HkdfSha256` (~80–120 LOC):** `Examples/Crypto/Hkdf.lean` is BLAKE2s-only; wrap `Lib/Crypto/Sha256.hmacSha256` into `kdf1/2/3` for Noise `SHA256`.
-2. **`AES-256-GCM` GHASH (~600–900 LOC, Tier 2):** Constant-time `GF(2^128)` multiplication (no secret-indexed lookup tables) + `ghash` + J0/tag encryption reusing `Lib/Crypto/Aes.aes256Encrypt` and `aes256CtrXor`.
-3. **Minimal Protobuf wire codec (~400–700 LOC impl + 400–700 LOC canonicality/round-trip proofs):** Varint, length-delimited, packed `uint32` (BE pairs for v1 IPs/subnets), `int64`, `bool`, `bytes`, `string`, **rejecting duplicate/unknown/non-minimal/out-of-order fields** for signed `cert/v1` (and strict parsing for `handshake.proto` / `nebula.proto`).
-4. **Minimal ASN.1 DER codec (~500–800 LOC impl + 500–900 LOC canonicality/round-trip proofs):** Strict DER `SEQUENCE`, `OCTET STRING`, `BIT STRING`, `INTEGER`, `BOOLEAN`, `PRINTABLESTRING`, `OPTIONAL` — rejecting indefinite length, non-minimal lengths, non-zero unused bits, non-minimal integers, non-canonical `BOOLEAN` (`∉ {0x00, 0xff}`). *(Required for `cert/v2`, including PQ.)*
-5. **Nebula `header` (16 B) + `Noise_IX` / `ix_psk0` state machine (~700–1,100 LOC):** Handshake stages 0/1/2 (classical) + cert payload embedding + local/remote index allocation + `Test`/`CloseTunnel`/`RecvError` + rekey/cutover.
-6. **Cert validator & CA pool (~400–600 LOC):** Fixed-capacity CA pool (e.g., 8–16 CAs), blocklist table (e.g., 64–256 SHA-256 digests), validity timestamps, `isCA`, issuer fingerprint lookup, IP/subnet CIDR containment, group containment, curve check, PEM loader.
-7. **Fixed-capacity hostmap & pending-handshake table (no heap):** E.g., `maxPeers = 64` (or 16 like `Wg`), `maxLocalIdx = 128`, `maxPending = 32` (with per-CA-peer cap per PR `#2126`), **explicit eviction/rejection policy** when full.
-8. **Config loader (~500–800 LOC):** Simplified YAML subset or flat `Key = value` (like `WgConfig.lean`) — avoid a full YAML 1.2 parser in Millipede; a canonical flat config format (or pre-compiled config generator) saves >2K LOC of parser surface while keeping Nebula wire interop identical.
-9. **Tier 2 additions:**
-   - **Lighthouse client + `punchy` (~500–800 LOC):** `HostQuery`, `HostQueryReply`, `HostUpdateNotification`, `HostPunchNotification`, bounded query cache + rate-limited punch scheduler.
-   - **Stateful group-based L3/L4 firewall + fixed-capacity `conntrack` (~700–1,100 LOC):** IPv4/IPv6 + TCP/UDP/ICMP header parser, rule table (e.g., `maxRules = 64`, `maxGroupsPerPeer = 16`, fixed group-ID interning), `conntrack` table (e.g., `maxConns = 1024` or `4096`) using `Lib/Map.lean` (or `SortedVec`/linear ring) with TCP/UDP/default expiry and explicit full-table policy.
-10. **Tier 3 additions:**
-    - **`ML-KEM-1024` (~300–500 LOC delta):** Parameterize or instantiate `Lib/Crypto/MlKem.lean` for `k=4`, `η1=2`, `η2=2`, `du=11`, `dv=5`, `ek=1568 B`, `dk=3168 B`, `ct=1568 B`.
-    - **`Noise_IX1+mlkem` / `hybrid-msg4` (~600–1,000 LOC):** 4-message confirm handshake, pending KEM responder state slots (larger stack/root footprint: ~1.5–3.2 KB per pending slot), hybrid v2 fingerprint (`#2131`), suite negotiation lock.
-    - **If Tier 3b (`P-384`) or FIPS `P-256` is required:** **+3,000–6,000+ LOC** (constant-time prime-field `GF(p)`, short Weierstrass ECC, ECDH, ECDSA verify/sign, low-S canonicalization) — **none exists in Millipede today**. *(Note also: `MLKEM1024` + `MLDSA87` signatures/public keys exceed standard 1500 B UDP MTU, requiring fragmentation or larger buffers — verify how upstream `slackhq/nebula` handles UDP sizing/fragmentation in `#2124`.)*
-11. **Small `sys.c` / `Lib/Sys.lean` updates:** IPv6 UDP socket support if dual-stack underlay is needed (`Wg` is IPv4 underlay only), plus optional `openat2`/embedded-NUL hardening (**F5**).
+Patterns from `Examples/Wg/` and `Examples/Ssh/` carry over directly.
 
----
+- `Wg.lean` and `WgProto.lean` provide the reactor loop over `poll`, `readClock`, batch UDP and
+  TUN reads, and `Reactor.prefixInvariant` lifted via `Headline.Holds`.
+- [WgReplay.lean](../../Millipede/Examples/Wg/WgReplay.lean) provides a proved circular replay
+  window that can be widened from 2048 to 8192 entries or bit-packed into 128 `UInt64` words.
+- [WgRoute.lean](../../Millipede/Examples/Wg/WgRoute.lean) provides proved IPv4 and IPv6 CIDR
+  longest-prefix matching for certificate containment and firewall rules.
+- `WgText.lean`, `WgConfig.lean`, `WgSetup.lean`, `WgIo.lean`, and
+  [WgTable.lean](../../Millipede/Examples/Wg/WgTable.lean) provide configuration parsing, TUN and
+  socket setup, and the copy-out peer-table idiom.
+- `Ssh/Keys.lean`, `Base64.lean`, `Crypto.lean`, `UserAuthCrypto.lean`, and `Sftp.lean` provide
+  PEM decoding, `WireCodec` canonical proof patterns, hybrid ML-KEM+X25519 plumbing, and
+  per-field `Secret` key custody.
 
-## 3. Level-of-Effort Estimate (Calibrated to `Examples/Wg/` & `Examples/Ssh/`)
+### New modules required
 
-**Calibration anchors in this repo:**
-- `Examples/Wg/`: **7,327 LOC total** (17 files, 82 `public mp def`s, 138 `mp prove`s, 10 `public theorem`s) — full reactor, TUN/UDP I/O, config parser, replay proofs, routing proof, and `Headline.Holds` trace conformance (`wg_conforms`), but **no** Noise/cookie functional proofs and **no** PKI/firewall/discovery.
-- `Examples/Ssh/`: **22,850 LOC total** (12 files, 271 `public mp def`s, 133 `mp prove`s, 72 `public theorem`s) — heavy format specs/round-trips (`Keys` 5.1K, `Channel` 3.2K, `Sftp` 2.8K, `Transport` 2.6K, `Base64` 2.0K, `KexAuth` 1.9K) vs runtime reactors (`SshServer` 1.7K, `SshClient` 1.3K, `Session` 1.2K, crypto glue 1.2K).
+Eleven new modules or extensions would be needed across the three tiers.
 
-| Tier / Milestone | Impl + VC/CT LOC | Codec / Protocol / Trace Proof LOC | Subtotal (excl. Layer 1 Crypto Math) | Notes / Key Risks |
-|---|---|---|---|---|
-| **Tier 1 — MVP Peer** (`chachapoly`, `Curve25519`/`Ed25519`, `cert/v2` DER [*or* `v1` Protobuf], static hostmap, basic firewall) | ~3,500–4,500 | ~2,500–4,000 | **~6,000–8,500 LOC** *(~1× `Wg`)* | Add **+1,000–1,400 LOC** if supporting *both* `cert/v1` and `cert/v2` in Tier 1. Comparable to `Wg` because `Wg`'s scaffolding & crypto primitives already exist. |
-| **Tier 2 — Production Peer** (+ `AES-256-GCM`, Lighthouse client, `punchy`, rekey, full stateful group firewall + conntrack) | ~3,000–4,500 | ~2,800–4,500 | **+~5,800–9,000 LOC** *(cumul. **~12K–17.5K LOC**)* | `AES-256-GCM` GHASH (~700–1,000 LOC total) and firewall+conntrack trace theorem + `Lib/Map` refinement (~1.5K–2.5K LOC) dominate. |
-| **Tier 3a — PQ / Hybrid (`Ed25519_MLKEM768_MLDSA65` or `MLKEM1024_MLDSA87`)** | ~1,200–2,000 | ~1,200–2,200 | **+~2,400–4,200 LOC** *(cumul. **~14.5K–21.5K LOC**)* | Assumes pinned upstream spec; add **+500–1,000 LOC** if UDP fragmentation/reassembly is needed for oversized PQ certs/CTs. |
-| **Tier 3b — CNSA 2.0 (`P-384` / `P-256`)** | ~3,000–5,000 | ~2,500–4,500 | **+~5,500–9,500 LOC** | Dominated by constant-time NIST Weierstrass ECC + ECDSA + ECDH. |
-| **Optional Layer 1 Crypto Math** (shared with SSH/WG) | — | **E1** Ed25519 (0.8–1.5K), **E2** ML-KEM (1.3–2.1K), **E3** X25519 DH (0.7–1.2K), **E4** ML-DSA verify (0.8–1.4K), **E5** `aeadOpen_some_iff` + Poly1305 (0.5–0.8K) | **+~4,100–7,000 LOC** | **One-time shared investment** benefiting SSH, WireGuard, *and* Nebula simultaneously. |
+1. `HkdfSha256`, about 80 to 120 LOC, wrapping `Lib/Crypto/Sha256.hmacSha256` into `kdf1`, `kdf2`,
+   and `kdf3` for Noise SHA-256, since [Lib/Crypto/Hkdf.lean](../../Millipede/Lib/Crypto/Hkdf.lean)
+   uses BLAKE2s.
+2. `AES-256-GCM` GHASH for Tier 2, about 600 to 900 LOC, adding constant-time `GF(2^128)`
+   multiplication and J0/tag encryption over `Lib/Crypto/Aes.lean`.
+3. Minimal Protobuf wire codec, about 800 to 1,400 LOC including proofs, covering varints,
+   length-delimited fields, packed `uint32`, `int64`, `bool`, `bytes`, and `string`, while
+   rejecting duplicate, unknown, non-minimal, or out-of-order fields on signed `cert/v1`.
+4. Minimal ASN.1 DER codec, about 1,000 to 1,700 LOC including proofs, enforcing strict DER
+   encoding on `SEQUENCE`, `OCTET STRING`, `BIT STRING`, `INTEGER`, `BOOLEAN`,
+   `PRINTABLESTRING`, and `OPTIONAL` for `cert/v2`.
+5. Nebula 16-byte `header` and `Noise_IX` (`ix_psk0`) state machine, about 700 to 1,100 LOC,
+   including certificate payload embedding, index allocation, control frames, and rekey cutover.
+6. Certificate validator and fixed-capacity CA pool, about 400 to 600 LOC, covering CA pools,
+   SHA-256 blocklists, validity timestamps, `isCA`, issuer lookup, CIDR and group containment,
+   curve checks, and PEM loading.
+7. Fixed-capacity hostmap and pending-handshake tables with explicit full-table rejection or
+   eviction policies and per-CA-peer caps matching PR `#2126`.
+8. Flat configuration loader, about 500 to 800 LOC, avoiding a full YAML 1.2 parser while keeping
+   wire interoperability identical.
+9. Tier 2 Lighthouse client, `punchy` scheduler, and stateful L3/L4 group firewall with
+   fixed-capacity `conntrack` over `Lib/Map.lean`, about 1,200 to 1,900 LOC combined.
+10. Tier 3 `ML-KEM-1024` (`k = 4`, about 300 to 500 LOC) and `Noise_IX1+mlkem` / `hybrid-msg4`
+    state machine (about 600 to 1,000 LOC), plus 3,000 to 6,000+ LOC of constant-time prime-field
+    ECC if Tier 3b `P-384` or `P-256` is required.
+11. Small `sys.c` and `Lib/Sys.lean` additions for IPv6 UDP underlay sockets if dual-stack
+    underlay support is needed.
 
-**Suggested staging (vertical slices):**
-1. **M1:** `HkdfSha256` + `header` (16 B) + `cert/v2` DER (or `cert/v1` Protobuf) + cert validator + unit tests against `nebula-cert` vectors.
-2. **M2:** `Noise_IX` (`ix_psk0`) + `chachapoly` + static hostmap + replay window + `Wg`-style reactor loop interoperating with stock Go `nebula`.
-3. **M3:** Tier 1 `Headline.Holds` trace theorems (cert containment, IP anti-spoofing, replay, canonical cert non-malleability, bounded tables).
-4. **M4:** `AES-256-GCM` + full stateful group firewall + `conntrack` + firewall default-deny/conntrack trace theorem.
-5. **M5:** Lighthouse client + `punchy` + rekey + isolation/anti-amplification trace theorem.
-6. **M6:** Pin PQ `slackhq/nebula` release → `ML-KEM-1024` + `hybrid-msg4` / `ix1_mlkem` + downgrade-resistance & pending-KEM cap theorems.
-7. *(Parallelizable track)* Layer 1 crypto proofs (**E1–E5**) + `Lib/Map` (**F4**) + `sys.c` hardening (**F5**).
+## Level-of-effort estimate
 
----
+The table below calibrates each tier against `Examples/Wg/` and `Examples/Ssh/`.
 
-## 4. End-to-End Theorems Provable About a Millipede Nebula Node
+| Tier | Impl and VC/CT LOC | Codec, protocol, and trace proof LOC | Subtotal excl. deferred algebraic crypto | Key risks |
+|---|---:|---:|---:|---|
+| Tier 1 MVP peer | 3,500–4,500 | 2,500–4,000 | 6,000–8,500 LOC | Add 1,000–1,400 LOC to support both `cert/v1` and `cert/v2`. |
+| Tier 2 production peer | 3,000–4,500 | 2,800–4,500 | +5,800–9,000 LOC (12K–17.5K total) | `AES-256-GCM` GHASH and firewall plus conntrack trace theorems dominate. |
+| Tier 3a PQ/hybrid | 1,200–2,000 | 1,200–2,200 | +2,400–4,200 LOC (14.5K–21.5K total) | Assumes pinned upstream spec; add 500–1,000 LOC if oversized PQ certs need UDP fragmentation. |
+| Tier 3b CNSA 2.0 (`P-384`/`P-256`) | 3,000–5,000 | 2,500–4,500 | +5,500–9,500 LOC | Dominated by constant-time NIST Weierstrass ECC, ECDSA, and ECDH. |
 
-All trace theorems below lift cleanly via `Link.Headline.Holds.prefixTraces_of_invariant` ([Millipede/Link/Traces.lean](../../Millipede/Link/Traces.lean)) onto compiled machine traces — carrying the **same TCB** noted in [theorem_shopping_list.md](theorem_shopping_list.md) §0 (Lean kernel, target ISA/syscall model, `scripts/examples/sys.c` raw-syscall shims, `mp_getrandom` entropy oracle, and `LabelSound.statement` at Core — *not* compiler-level CT timing-leakage preservation, which remains an open compiler gap in [doc/agents/NEXT.md](../../doc/agents/NEXT.md)).
+Six vertical milestones stage the work cleanly.
 
-### A. Properties Shared with WireGuard (Direct Analogues of `theorem_shopping_list.md` C1–C5, D1–D3, F1)
-- **Transport nonce uniqueness & anti-replay (`Wg.wg_conforms` + C3):** Strictly increasing per-session `messageCounter` below reject threshold; every received counter marked **only after** AEAD open succeeds; no counter causes two TUN writes. *(Diff: Low–Med; reuses `WgReplay` / `WgProto`.)*
-- **AEAD seal/open soundness & no plaintext on wire (`E5` + `D1`):** `aeadOpen_some_iff` leaves `out` untouched on tag mismatch; via `LabelSound.statement` (avoiding `Wg`'s `storeKey` / `Ssh`'s `releaseArr32` anti-pattern by isolating `Secret` key state), private/session keys never leak to UDP/TUN/stderr/stdout. *(Diff: Med for `E5`, High for full `D1`.)*
-- **Handshake functional refinement & key agreement (`C1` + `E3`):** `Noise_IX_25519_*_SHA256` initiator/responder produce swapped identical transport keys (requires **E3** X25519 DH commutativity). *(Diff: High.)*
-- **Key expiry & ephemeral zeroization (`C5` + `D2`):** Rekey/close scrubs old session keys and handshake ephemeral `e`/shared-secret buffers (`∀ i < 32, buf'[i] = 0`); no dead-store elimination in Millipede. *(Diff: Low–Med for root fields, High for local stack frames.)*
-- **Two-peer compiled-binary coupling (`C5` / `A5`):** Two compiled Millipede Nebula peers over reordering UDP agree on session keys and every TUN packet delivered came from an authenticated peer. *(Diff: High.)*
-- **Declassification-minimization & `mp.constantTime` audit (`D3`):** Static Core call-graph check ensuring every crypto/key comparison lives under `mp.constantTime true` and only audited boundary wrappers call `declassify`. *(Diff: Low–Med.)*
+1. M1 builds `HkdfSha256`, the 16-byte header, `cert/v2` DER or `cert/v1` Protobuf, and the
+   certificate validator, tested against `nebula-cert` vectors.
+2. M2 adds `Noise_IX`, ChaCha20-Poly1305, static hostmap, replay window, and a reactor loop
+   interoperating with Go `nebula`.
+3. M3 lifts Tier 1 invariants onto `Headline.Holds` traces: certificate containment, IP
+   anti-spoofing, replay protection, canonical cert non-malleability, and bounded tables.
+4. M4 adds `AES-256-GCM`, the stateful group firewall, `conntrack`, and default-deny trace
+   theorems.
+5. M5 adds the Lighthouse client, `punchy`, rekeying, and untrusted-control-plane isolation
+   theorems.
+6. M6 pins a PQ `slackhq/nebula` release and adds `ML-KEM-1024`, `hybrid-msg4` or `ix1_mlkem`,
+   and downgrade-resistance plus pending-KEM cap theorems.
 
-### B. Properties Uniquely Compelling for Nebula
+## End-to-end theorems
 
-| # | Theorem | Concrete Statement / Guarantee | Diff. (per shopping list scale) | Layer / Deps |
-|---|---|---|---|---|
-| **N1** | **CA Certificate Chain & Constraint Containment Soundness** | Every peer record installed in `hostmap` (after `handshake_ix` succeeds) implies: (1) valid CA signature (under `Ed25519.edVerifySpec` / `MlDsa.mlDsaVerifySpec`) over exact raw cert bytes by a frozen root CA in `caPool` with `isCA = true` and matching `issuer` SHA-256; (2) `ca.notBefore ≤ cert.notBefore ∧ cert.notAfter ≤ ca.notAfter` and `cert.notBefore ≤ now ≤ cert.notAfter`; (3) every `ip`/`subnet` ∈ `cert` is CIDR-contained within CA `ips`/`subnets` (if CA specifies bounds); (4) `cert.groups ⊆ ca.groups` (if CA restricts groups); (5) `sha256(cert) ∉ blocklist` (including `disconnect_invalid` teardown). | **Medium** *(~400–600 LOC; unconditional on **E1**/**E4** for full algebraic meaning, immediate against pure verify specs)* | L2 (upgrades w/ L1 **E1**, **E4**) |
-| **N2** | **Canonical Protobuf (v1) & ASN.1 DER (v2) Non-Malleability on Signed Cert Bytes** | For `cert/v1` Protobuf and `cert/v2` ASN.1 DER: `decode b1 = some c → decode b2 = some c → b1 = b2` (no duplicate/out-of-order fields, trailing garbage, non-minimal lengths/integers, non-canonical `BOOLEAN`, or extra unused bits). **Eliminates Go-vs-Millipede parser differentials** *and* closes **blocklist-bypass malleability** (recall Nebula had to clamp P-256 signatures to low-S and PR `#2131` omits signatures from v2 hybrid fingerprints — prove fingerprint uniqueness matches the chosen canonical spec, and Ed25519 `S`-non-malleability via **E1**). | **Medium** *(~400–700 LOC per codec, accelerated by **F4** `Lib/Parser` `Canonical` combinator)* | L0 **F4** → L2 |
-| **N3** | **Certificate-Bound Overlay IP Anti-Spoofing (Stronger than WireGuard `AllowedIPs`)** | For every **inbound** TUN `write` event carrying packet `pkt`, `pkt` came from a freshly AEAD-opened `Message` frame of peer `p` whose **CA-verified cert** contains `srcIP(pkt) ∈ p.cert.ips ∪ p.cert.subnets` (and for outbound, `dstIP(pkt)` resolves uniquely via `Longest` to `p`, with `srcIP(pkt) ∈ self.cert.ips`). Unlike static WireGuard config, even a compromised peer holding a valid key cannot claim another peer's overlay IP unless the CA explicitly authorized it. | **Low–Medium** *(~250–400 LOC, reusing `WgRoute` + **C2** pattern)* | L2 (composes w/ **N1**, **C2**) |
-| **N4** | **Stateful Group-Based Firewall Default-Deny & Conntrack Soundness (`Headline.Holds`)** | Over **every prefix of the compiled binary trace**: an inbound IP packet `pkt` is written to the TUN device *only if* **either** (a) some explicit inbound rule `r ∈ cfg.inbound` (frozen via `mp guard`) matches `(proto/port(pkt), p.cert.ips, p.cert.groups, p.cert.caName, p.cert.caSha)` — honoring `groups` AND-semantics and `any` — **or** (b) an active, unexpired `conntrack` entry exists created by a previously *allowed* outbound packet matching the exact reversed 5-tuple `(dst, src, dport, sport, proto)` and owning peer cert `p`. Default-deny holds unconditionally (no rule match & no valid conntrack ⇒ packet dropped, **never** written to TUN); same symmetrically for outbound TUN → UDP. | **Medium–High** *(~600–1,000 LOC; biggest headline differentiator over stock WireGuard)* | L2–L4 (composes w/ **N1**, **N3**, **F4** `Lib/Map`) |
-| **N5** | **PQ / Hybrid Handshake Downgrade Resistance** | When policy requires PQ/hybrid mode (e.g., `minSuite = ix1_mlkem` / `MLKEM1024_MLDSA87` or `Ed25519_MLKEM768_MLDSA65`), **no trace prefix** accepts a classical `ix_psk0` message, installs transport keys without executing ML-KEM encaps/decaps bound into the Noise transcript hash `h` (plus `msg4` confirmation), or mixes a classical-only CA/leaf cert into a PQ session. Also checks suite identifier domain separation in the Noise protocol name hash (`h = SHA256(protocolName)`). | **Medium** *(~250–400 LOC on state machine; **High** if proving full ML-KEM-1024 FO/decaps soundness **E2**)* | L2–L4 (upgrades w/ **E2**, **E4**) |
-| **N6** | **Lighthouse & Hole-Punching Isolation (Untrusted Control Plane)** | Any `LightHouse` (`HostQueryReply`, `HostUpdateNotification`, `HostPunchNotification`) or `Test`/`RecvError` packet — even from a malicious/compromised lighthouse — **cannot**: (1) insert or overwrite a `hostmap` identity/cert/group/overlay-IP entry (only alter candidate underlay IP:port hints for handshakes); (2) bypass **N4** firewall rules or cause a TUN write; (3) exceed strict UDP amplification/rate bounds (at most `K_punch` fixed-size empty/probe datagrams per cooldown window, **zero** replies to unsolicited invalid `HostQueryReply`, no amplification on `HostPunchNotification`). | **Medium** *(~300–500 LOC)* | L2–L4 |
-| **N7** | **Fixed-Memory / Bounded-Table DoS Resilience Under Floods** | Static stack/memory bound (`Headline.Holds.stack`) + explicit table invariants across `hostmap`, `localIndex`, `pendingHandshakes`, `pendingKemResponders` (per-CA-verified-peer cap matching PR `#2126`), `conntrack`, and `lighthouseCache`: malformed/unauthenticated datagrams leave all established peer sessions, replay windows, and conntrack entries **completely untouched** (non-interference, mirroring **F1**); table saturation fails closed (rejects new entry or evicts only expired entries — never evicts an active authenticated session or silently bypasses firewall default-deny). | **Medium** *(~350–550 LOC)* | L2–L3 |
+All trace theorems lift onto compiled machine traces via `Link.Headline.Holds.prefixTraces_of_invariant`
+in [Millipede/Link/Traces.lean](../../Millipede/Link/Traces.lean) and `Reactor.prefixInvariant`.
+They share the standard trust base of the Lean kernel, target ISA and syscall models, remaining
+`scripts/examples/sys.c` shims, the `getrandom` entropy oracle, and Core `LabelSound` and
+`CtSound` until compiler-level constant-time preservation lands per
+[doc/agents/NEXT.md](../agents/NEXT.md).
 
-*(Note: **N1** [modulo E1/E4 algebraic backing], **N2**, **N3**, **N4**, **N5** [state-machine lock], **N6**, and **N7** do **not** block on the hard Layer 1 algebraic proofs E1–E4 — they can deliver compiled-binary guarantees directly on `Headline.Holds`.)*
+### Properties shared with WireGuard
 
----
+- Transport nonce uniqueness and anti-replay ensure strictly increasing per-session counters
+  below the reject threshold, marking received counters only after AEAD open succeeds so no
+  counter triggers two TUN writes.
+- AEAD soundness and zero-key-leakage combine `aeadOpen_some_iff`, per-field `Secret` key
+  custody, and `LabelSound.statement` to prevent private keys or unencrypted TUN packets from
+  reaching UDP, stdout, or stderr.
+- Handshake functional refinement proves `Noise_IX_25519_*_SHA256` initiator and responder derive
+  swapped identical transport keys, parameterised on X25519 Diffie–Hellman commutativity.
+- Key expiry and ephemeral zeroization prove that rekey and close scrub old session keys and
+  handshake ephemeral buffers to zero.
+- Two-peer compiled-binary coupling proves two compiled Nebula peers over reordering UDP agree on
+  session keys and deliver only authenticated TUN packets.
 
-## 5. Candid Comparison: Slack Nebula vs. Stock WireGuard in Millipede
+### Properties unique to Nebula
 
-| Dimension | Stock WireGuard (`Examples/Wg/`) | Slack Nebula (Millipede Target) |
+| ID | Theorem | Concrete guarantee | Difficulty |
+|---|---|---|---|
+| N1 | CA certificate chain and constraint containment | Every peer installed in `hostmap` carries a valid CA signature over exact raw cert bytes by a frozen root CA in `caPool` with `isCA = true`, matching issuer SHA-256, valid time window containment, CIDR containment, `cert.groups ⊆ ca.groups`, and `sha256(cert) ∉ blocklist`. | Medium, 400–600 LOC |
+| N2 | Canonical Protobuf and ASN.1 DER non-malleability | `decode b1 = some c → decode b2 = some c → b1 = b2`, rejecting duplicate or out-of-order fields, trailing garbage, non-minimal lengths or integers, non-canonical booleans, and extra unused bits to rule out parser differentials and blocklist bypasses. | Medium, 400–700 LOC per codec |
+| N3 | Certificate-bound overlay IP anti-spoofing | Every inbound TUN write came from a freshly AEAD-opened `Message` frame of peer `p` whose CA-verified cert authorizes `srcIP(pkt)`, and outbound `dstIP(pkt)` resolves uniquely via `Longest` to `p` with `srcIP(pkt)` authorized by `self.cert`. | Low–medium, 250–400 LOC |
+| N4 | Stateful group firewall default-deny and conntrack soundness | Over every compiled trace prefix, an inbound packet reaches TUN only when an explicit frozen inbound rule matches protocol, port, cert IPs, cert groups, and CA identity, or when an unexpired `conntrack` entry matches the exact reversed 5-tuple created by an allowed outbound packet, and symmetrically outbound. | Medium–high, 600–1,000 LOC |
+| N5 | PQ and hybrid handshake downgrade resistance | Under a PQ policy, no trace prefix accepts a classical `ix_psk0` message, installs transport keys without binding ML-KEM encaps/decaps into transcript hash `h` and `msg4`, or mixes a classical cert into a PQ session. | Medium, 250–400 LOC on state machine |
+| N6 | Lighthouse and hole-punching isolation | Malicious `LightHouse`, `Test`, or `RecvError` packets cannot insert or overwrite `hostmap` identities, certs, groups, or overlay IPs, cannot bypass firewall rules or trigger TUN writes, and cannot exceed UDP probe rate bounds. | Medium, 300–500 LOC |
+| N7 | Fixed-memory and bounded-table DoS resilience | Static stack bounds hold alongside non-interference across `hostmap`, `localIndex`, `pendingHandshakes`, `pendingKemResponders`, `conntrack`, and `lighthouseCache`, so malformed datagrams leave established sessions untouched and saturated tables fail closed. | Medium, 350–550 LOC |
+
+## Comparison with WireGuard
+
+| Dimension | WireGuard (`Examples/Wg/`) | Slack Nebula |
 |---|---|---|
-| **Protocol & attack surface** | **Tiny & frozen:** 1 binary format (no Protobuf/ASN.1), 1 Noise pattern (`IKpsk2`), 1 cipher (`ChaCha20-Poly1305`), 1 curve (`X25519`), 0 PKI, 0 discovery, 0 firewall. | **3–5× larger:** 16 B header + Protobuf (`handshake`, `nebula`, `cert/v1`) + ASN.1 DER (`cert/v2`) + PEM + CA pool/blocklist + 2 ciphers (`aes`/`chachapoly`) + discovery/hole-punching + stateful L3/L4 group firewall. |
-| **Spec stability** | Rock-solid (whitepaper unchanged for years). | Classical v1/v2 is stable (`v1.10+`); **PQ/hybrid (`ix1_mlkem` / `hybrid-msg4` / `#2124`–`#2131`) is a moving target.** |
-| **Implementation + proof size** | Already built at **7.3K LOC**; closing C2+C3+C4+F1 adds ~1.1–1.7K LOC (total ~8.5–9K LOC). | Tier 1: ~6–8.5K LOC new; Tier 2: ~12–17.5K LOC; Tier 3a: ~14.5–21.5K LOC (Tier 3b P-384 adds another ~5.5–9.5K LOC). |
-| **Crypto reuse / prerequisites** | Reuses 100% of existing `Examples/Crypto/`. Only missing **E3** (X25519 DH) for full `Noise_IKpsk2` round-trip. | Needs `HkdfSha256` (tiny), `AES-256-GCM` GHASH (Tier 2), `ML-KEM-1024` (Tier 3a), and huge P-384 ECC only if CNSA 2.0 is wanted. Shares **E1–E5** directly with SSH. |
-| **Real-world parser / config bugs caught** | Modest (fixed offsets, simple `setconf` text). | **Very high:** Go-vs-Millipede Protobuf/DER differentials, cert constraint/expiration/blocklist bugs, firewall rule/conntrack logic bugs, lighthouse/punch DoS bugs. |
-| **Flagship end-to-end security story** | Strong crypto + simple CryptoKey `AllowedIPs` + replay + UDP cookie anti-amplification. | **Significantly richer enterprise security theorem:** *"Zero-trust PKI-enforced, canonical-cert, default-deny stateful group firewall, untrusted-lighthouse-isolated, bounded-memory, PQ-hybrid downgrade-resistant VPN — down to compiled machine bytes."* |
+| Protocol surface | Compact and frozen: one binary format, Noise `IKpsk2`, ChaCha20-Poly1305, X25519, no PKI, no discovery, no firewall. | Three to five times larger: 16-byte header, Protobuf, ASN.1 DER, PEM, CA pool and blocklist, two ciphers, Lighthouse discovery, hole punching, and stateful L3/L4 group firewall. |
+| Spec stability | Stable whitepaper with no wire churn. | Classical v1 and v2 are stable in v1.10+, while PQ and hybrid drafts remain active upstream. |
+| Crypto reuse | Reuses `Lib/Crypto/` (`Aead`, `Blake2s`, `Hkdf`, `X25519`). | Adds `HkdfSha256`, `AES-256-GCM` GHASH in Tier 2, `ML-KEM-1024` in Tier 3a, and `P-384` ECC only for Tier 3b. |
+| Security guarantees | Authenticated tunnel with CryptoKey `AllowedIPs` routing, anti-replay, and UDP cookie anti-amplification, already built and proved. | Adds CA-enforced PKI containment, canonical certificate parsing, default-deny stateful group firewalling, untrusted-lighthouse isolation, and PQ-hybrid downgrade resistance over compiled machine traces. |
 
-### Bottom-Line Assessment
-- **WireGuard wins on verification ROI per LOC** and near-term certainty: finishing [theorem_shopping_list.md](theorem_shopping_list.md) **Bundle 2** (`C2 + C3 + C4 + F1`, ~1.1–1.7K LOC) yields a rock-solid, fully verified VPN peer immediately with zero spec churn.
-- **Nebula wins on real-world security significance of the theorem statement**: stock WireGuard has no PKI, no CA bounds, no group-based stateful firewall, no parser-differential surface between Protobuf/ASN.1 certs, and no native PQ-hybrid handshake — the exact places real-world overlay VPNs (and Nebula itself, cf. PRs `#2124`/`#2126`/`#2131` and P-256 low-S blocklist bypass) suffer security-critical bugs.
-- **Recommended strategy if pursuing Nebula:** (1) Land **F4** (`Lib/Parser` `Canonical` combinator + `Lib/Map` refinement) and WireGuard **C2** (`addRoute`/`dstKey`/`srcKey` bit proofs) first as shared infrastructure; (2) build **Nebula Tier 1 (`chachapoly` + `Curve25519`/`Ed25519` + `cert/v2` DER)** as the proof-of-concept (**~6–8.5K LOC**) targeting **N1–N3 + N7**; (3) expand to **Tier 2** (**N4** stateful group firewall — arguably the single highest-value theorem unique to Nebula — plus `AES-256-GCM` & **N6** lighthouse/punchy isolation); (4) defer **Tier 3a (`MLKEM1024_MLDSA87` / `Ed25519_MLKEM768_MLDSA65`)** until `slackhq/nebula` freezes its `hybrid-msg4` / `#2124`–`#2131` wire spec, and avoid **Tier 3b (`P-384`)** unless CNSA 2.0 compliance specifically requires it.
+## Strategy when resumed
+
+1. Build Tier 1 with `chachapoly`, `Curve25519` and `Ed25519`, and `cert/v2` DER, about 6,000 to
+   8,500 LOC, proving N1 through N3 and N7.
+2. Expand to Tier 2, adding N4 stateful group firewall verification, `AES-256-GCM`, and N6
+   Lighthouse and `punchy` isolation.
+3. Defer Tier 3a until `slackhq/nebula` freezes its `hybrid-msg4` wire specification, and omit
+   Tier 3b `P-384` unless CNSA 2.0 compliance is required.

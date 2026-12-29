@@ -1,344 +1,147 @@
-# The example programs
+# Example programs
 
-These notes cover the choices in the larger examples under `Millipede/Examples/`: what each proves,
-what is only tested, and the shapes the automation forced. `doc/status.md` lists which other
-implementations each is tested against.
+These notes cover design and proof-shaping choices in the live example programs under
+`Millipede/Examples/` and the cryptographic primitives they share in `Millipede/Lib/Crypto/`.
+`doc/status.md` lists which external implementations each program is tested against.
 
 ## LZ4
 
-- The decoder is one loop over the input bytes with a state number, because a generic function's
-  declared cost multiplies nested loop limits and only a flat loop gives a cost linear in the input.
-  A match's copy is the one nested loop, of 19 or 255 bytes per input byte. It is generic in the
-  input size `n` and output size `m`, and writes the whole array `&mut (Arr UInt8 m)`.
-- The decoder's state numbers the parts of a sequence with the `UInt64` constants of
-  `Decoder.Part` instead of an enum. With an enum and a `match` in `stepByte`, the facts of
-  `Lz4DecodeProof.lean` took 7 seconds instead of 25, while `stepByte`'s generated `safe` and
-  `contract` bridges case on the enum field of `Vars` once for each of the six callees, about 14
-  seconds each, taking 33 seconds in `stepByte`.
-- The format's numbers are named `abbrev`s at the top of `Lz4Spec.lean`: `nibbleMax`, `minMatch`,
-  `lastLiterals`, `matchLimit`, `extMore`, `offsetLimit` and `blockMax`. The definitions of `Spec`
-  keep numerals, which the proofs' arithmetic reads; a body's use of a name is replaced by its
-  number, so a proof of code that uses one is unchanged, and a contract that names one is proved
-  with the name unfolded.
-- The decoder tests before each write that the writer has room and that the offset reaches back no
-  further than what it has written, so an overlapping match copies the byte just written, and
+The LZ4 codec spans `Lz4Spec.lean`, `Lz4SpecFacts.lean`, `Lz4Decode.lean`, `Lz4Encode.lean`,
+`Lz4Frame.lean`, `Lz4RoundTrip.lean`, and `Lz4.lean`.
+
+- The decoder is one flat loop over the input bytes with a state number, because a generic
+  function's declared cost multiplies nested loop limits and only a flat loop yields a linear
+  cost. A match copy is the one nested loop, up to 19 or 255 bytes per input byte. The decoder is
+  generic in input size `n` and output size `m` and writes `&mut (Arr UInt8 m)`.
+- The decoder numbers sequence parts with `UInt64` constants from `Decoder.Part` instead of an
+  enum, so `stepByte`'s generated `safe` and `contract` bridges avoid casing on an enum field at
+  every callee.
+- Format numbers are named `abbrev`s at the top of `Lz4Spec.lean`: `nibbleMax`, `minMatch`,
+  `lastLiterals`, `matchLimit`, `extMore`, `offsetLimit`, and `blockMax`.
+- Before each write, the decoder checks that the writer has room and that the match offset does
+  not reach past what it has written, so overlapping matches copy newly written bytes and
   `decodeBlock.safe` covers every input.
-- `Lz4Spec.lean` states the block format over lists, and `Lz4SpecFacts.lean` holds the facts of
-  it that both directions read. `decodeBlock.spec` in `Lz4Decode.lean` says the decoder computes
-  exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4DecodeProof.lean` that
-  the loop invariant `Decoder.Tracks` ties to the variables. Each part of a sequence, from the
-  token to the extension of a match length, is its own `mp def` whose contract is that part of
-  `Decoder.step`, and `stepByte` dispatches a byte to them, so the loop's proof sees one call and
-  `Decoder.Tracks.next` carries the invariant over it. The decoder elaborates in about 35 seconds and its
-  facts in 20, where `Lz4Block`, which held both directions, took about 230.
-- A function that a non-generic caller passes a structure with `usize` fields needs a precondition
-  bounding those fields by `sizeMax`, or the call is not admitted; the parts of the decoder require
-  `v.pos ≤ sizeMax ∧ v.off ≤ sizeMax` for that reason, and the invariant's `Good.offFits` supplies
-  it.
-- The encoder is not generic: its input is at most 65536 bytes and its table 4096 entries, and its
-  nested loops would make a generic cost quadratic. It writes through a sticky writer and tests
-  once. `encodeBlock.spec` in `Lz4Encode.lean` says two things: an output of at least
-  `Spec.compressBound` of the input, liblz4's `n + n / 255 + 16`, always gets a block, and a block
-  it writes satisfies `Spec.Encodes`: it parses to sequences that keep `Spec.WellFormed`, the
-  format document's rules for the end of a block, and that decode to the input. The greedy encoder
-  needs only `n + n / 255 + 2` bytes; the bound is liblz4's so that callers can size buffers as
-  liblz4 documents.
-- Each part of the encoder appends what `Spec.format` writes for it, as `Enc.Appends` of
-  `Lz4EncodeProof.lean` states, and also says that a writer with room for the bytes keeps its
-  flag. `Lib.Writer.stickyPut` says the same of one byte and that the end stays, which the
-  encoder's proof of completeness needed. The loop invariant `Enc.Progress` is a structure read by
-  field, and `Progress.extend` and `Progress.close` carry it over a sequence and over the last
-  literals.
-- `Spec.WellFormed` states the rule of the last five bytes against the output's length, `min 5`,
-  so an output of under five bytes is all literals, which the document leaves implicit.
-  `Spec.parse (Spec.format seqs) = some seqs` holds for every well-formed run,
-  `Spec.parse_format`.
-- `Lz4RoundTrip.lean` proves `encode_decode` from the two postconditions alone. The frame format and
-  the reactors are tested rather than proved.
-- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
-  and not a mask.
+- `decodeBlock.spec` proves the decoder computes `Spec.decompress` through the byte machine
+  `Decoder.step` in `Lz4DecodeProof.lean`, tied to loop variables by `Decoder.Tracks`. Each
+  sequence part is its own `mp def` whose contract states one step of `Decoder.step`, and
+  `stepByte` dispatches to them.
+- The encoder accepts inputs up to 65536 bytes with a 4096-entry hash table, writes through a
+  sticky writer, and tests once. `encodeBlock.spec` proves that an output of at least
+  `Spec.compressBound`, which is `n + n / 255 + 16`, always succeeds and satisfies `Spec.Encodes`,
+  parsing to `Spec.WellFormed` sequences that decode back to the input.
+- Each encoder helper appends what `Spec.format` writes while preserving the sticky writer's flag
+  and end bound, as `Enc.Appends` states. The loop invariant `Enc.Progress` is a structure read
+  by field, carried by `Progress.extend` and `Progress.close`.
+- `Spec.WellFormed` states the last-five-bytes rule against `min 5` of output length, and
+  `Spec.parse_format` proves `Spec.parse (Spec.format seqs) = some seqs`.
+- `Lz4Frame.lean`, `Lz4RoundTrip.lean`, and `Lz4.lean` verify the frame codec and compiled CLI
+  reactors over `Headline.Holds`. They prove `pack_unpack_frame_runtime`, `lz4c_encodes`, and
+  `lz4d_decodes` using `Lz4.frameChunkCodec`, `Lz4Root.model`, `Lib/Crc32.lean`, `StdioEvent`,
+  and `Reactor.prefixInvariant`.
+- Masking with `0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a
+  remainder instead of a bitmask.
 
 ## DEFLATE and gzip
 
-- `Lib/BitReader.lean` reads bits least significant first into a 64-bit `BitBuf` with a sticky flag,
-  so a decoder checks once a part. `BitOut` keeps fewer than eight bits between calls, a ghost
-  field.
-- A Huffman code keeps a canonical code's counts and symbols, as zlib's `puff` does, and a table of
-  512 entries for the first nine bits, filled by calling the slow decoder on each value, so the fast
-  path agrees with the slow one by construction.
-- `inflate` does one part a call, a block header, a run of stored bytes, or one literal or copy, and
-  the caller's loop refills input and moves the window, so every function has a bounded body. Its
-  state is split into `Block`, `Codes` and `BitBuf`.
-- The gzip reader stops a step while fewer than 1024 bytes remain and input has not ended, since a
-  dynamic header is about 570 bytes. The window is 98304 bytes: 32768 of history and 65536 of new
-  output, which one call of the CRC-32 covers. One bit reader reads header, stream and trailer, so
-  multi-member files decode with no bytes pushed back.
-- The compressor writes fixed-Huffman blocks of at most 65535 bytes from a hash table of 16384
-  heads, falls back to a stored block, and reuses `Lz4.read4` and `Lz4.matchLength`. Its output is
-  about half again the size of `gzip -6`'s, and `gzip -dc` reads it.
-- The seeded link of `scripts/test-examples.sh` replaces `verdict` with one that accepts every
-  trailer, so some corrupted files must then pass.
-- The gzip encoder is proved end to end against `Deflate.Spec` and RFC 1952 in
-  `GzipEncodeProof.lean` and `GzipTool.lean`. `Deflate.packBlock`, `Deflate.fixedBlock`,
-  `Deflate.storedBlock`, and `Deflate.finishStream` meet the block-stream specification,
-  `crc32_of_crcFold` equates `Udp.crcFold` to `Deflate.Spec.crc32`, and `gzip_encodes` proves
-  `GzipTraceOk` over the reactor's emitted bytes.
-- `GzipRoot` carries a `done` field so `gzip_encodes` separates terminated streams reaching `exit`
-  from running prefixes, and `gzipStep` splits non-empty block compression in `gzipBlock` from
-  stream finalization in `gzipFinish` so the two paths keep separate proof obligations and
-  elaborate fast.
+The gzip tools span `DeflateSpec.lean`, `Deflate.lean`, `Huffman.lean`, `Inflate.lean`,
+`Gzip.lean`, and `GzipTool.lean`.
+
+- `Lib/BitReader.lean` reads bits least significant first into a 64-bit `BitBuf` with a sticky
+  flag so a decoder checks once per part. `BitOut` keeps fewer than eight bits between calls in a
+  ghost field.
+- A Huffman code keeps a canonical code's counts and symbols, as zlib's `puff` does, and fills a
+  512-entry nine-bit table by calling the slow decoder on each entry so both paths agree by
+  construction.
+- `inflate` handles one part per call, either a block header, a stored run, or one literal or
+  copy, while the caller's loop refills input and shifts the window. Its state splits into
+  `Block`, `Codes`, and `BitBuf`.
+- The gzip reader pauses a step when fewer than 1024 bytes remain and input has not ended, since a
+  dynamic header is about 570 bytes. Its 98304-byte window holds 32768 bytes of history and 65536
+  bytes of new output checked by one `Lib/Crc32.lean` call. One bit reader handles header,
+  stream, and trailer so multi-member files decode without pushing bytes back.
+- The compressor emits fixed-Huffman blocks up to 65535 bytes from a 16384-head hash table, falls
+  back to stored blocks, and reuses `Lz4.read4` and `Lz4.matchLength`.
+- Both `gzip` and `gunzip` are proved end to end against `Deflate.Spec` and RFC 1952 over
+  `Headline.Holds` in `GzipEncodeProof.lean`, `GzipDecodeProof.lean`, and `GzipTool.lean`. The
+  theorems `gzip_encodes` and `gunzip_decodes` use `GzipRoot.model`, `GunzipRoot.model`,
+  `Gzip.headerCodec`, `Gzip.trailerCodec`, `StdioEvent`, and `Reactor.prefixInvariant`.
+- `GzipRoot` carries a `done` field so `gzip_encodes` separates terminated streams from running
+  prefixes, and `gzipStep` splits `gzipBlock` from `gzipFinish` so the two paths elaborate fast.
 - On the decoding side, `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
-  `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against
-  `Deflate.Spec.decodeSymbol`, and `Examples/Gzip/InflateProof.lean` proves
-  `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff` and
-  `Deflate.inflate_runSliding_none_iff`, showing full equivalence between `Deflate.runSliding` and
-  `Deflate.Spec.inflate`. The gzip member reader `readMember` in `Examples/Gzip/Gzip.lean` is
-  proved safe rather than against `Deflate.Spec`.
+  `Deflate.Huffman.search_correct`, and `Deflate.Huffman.decode_correct`.
+  `Examples/Gzip/InflateProof.lean` proves `Deflate.inflate_runSliding_correct`,
+  `Deflate.inflate_runSliding_some_iff`, and `Deflate.inflate_runSliding_none_iff`.
 
-## ChaCha20-Poly1305
+## Cryptographic primitives
 
-- `Aead.lean` seals and opens as RFC 8439 section 2.8 specifies, in constant-time mode, and
-  `Rfc8439.lean` is the specification over lists of numbers. Every length is at most `maxLen`,
-  16384, the largest TLS plaintext, which keeps sums and the block counter in range; a longer input
-  gives `err`.
-- `aeadOpen` is atomic and decrypts into the front of the caller's slice; a failed tag or a short
-  `out` returns before the first write. For inputs of the right sizes its contract gives `ok
-  n` exactly when the specification's opening succeeds, with the plaintext in `out`; `err` also
-  covers a long input, a short `out` and a tag that is not 16 bytes. `AeadProof.lean` proves the
-  round trip for a 32-byte key and 12-byte nonce and joins it to `aeadSeal`'s contract.
-- The key and nonce are arrays of `LE4`, so byte order is in their types, entering the specification
-  through `fieldBytes`. The tags are compared by or-ing the exclusive or of their words and
-  releasing only `ctIsZero`, which matches a byte comparison only for 32-bit words, `tags_match`.
-- `chachaBlock` is proved against the specification. During the double rounds the state is a
-  structure of 16 word fields, `State`, rather than an array, and a quarter round is an inline
-  function on four words that gives a structure of four, `Quarter`. The backend keeps neither in
-  registers, but a field is a fixed offset, where an array's element is an index computed and
-  bounds-checked at every use; this took the block from 24.5 to 70 MB/s. The contract of a step
-  states it on the fields' list, `State.words`, and the specification's `doubleRound`. A
-  structure nested in `State` made terms the kernel could not check in time, so the fields are
-  flat.
-- Encryption and decryption combine a block of the key stream with the input a word at a time:
-  each word gives four bytes, written at their index of the output, and the bytes after the last
-  whole block are combined one at a time. `XorAt` in `AeadFacts.lean` says which bytes of the
-  output are encrypted so far, so a loop's invariant is one `XorAt` and the step is `xorAt_word`
-  or `xorAt_byte`. A writer, or a helper that takes the output as an exclusive slice, costs a
-  call and a reader's bounds per byte, and its reborrows give each step a pair of equations a
-  `rw` cannot use, because the slice's length is in a type.
-- Poly1305's `wordAt` reads a word with one `LE4` read when its four bytes are in the message,
-  and falls back to the byte-wise `wordPad` at the end.
-- Poly1305 keeps five 26-bit limbs; between blocks the second limb may reach `2^27`, and
-  `polyFinish` carries in full before subtracting the prime in constant time. `polyBlock` is proved
-  to multiply modulo `2^130 - 5`. `polyPadded` implements the padding of section 2.8 rather than the
-  general MAC of section 2.5.
-- `release` and `tagHolds` release one byte and one bit; they are the construction's trusted
-  functions, so the rest is checked over Core. The specification computes each key-stream block
-  once, so `decide +kernel` checks the RFC's vectors in `Tests/Programs/Aead.lean`.
-- `Record.lean` is a record layer in a second module: `openRecord` takes buffer and count as two
-  parameters and lends the free end of its receive buffer, cut at its count, to `aeadOpen`, and
-  `openRecord.atomic` is proved, so a short, long or forged record leaves buffer and count
-  unchanged.
-- `aeadSeal` of 16 KiB runs at 43 MB/s on x86-64, against 380 MB/s for OpenSSL without SIMD and
-  1200 MB/s with it. The key stream alone runs at 70 MB/s and Poly1305 at 370 MB/s. Under
-  callgrind the double rounds take half the time, the encryption of a block 13%, `polyBlock` 11%
-  and `wordAt` 9%, and what remains is in the backend, described in `compiler.md`.
+Shared cryptographic primitives live in `Millipede/Lib/Crypto/` and compile in constant-time mode.
 
-## WireGuard's primitives
+- `Aead.lean` implements RFC 8439 section 2.8 ChaCha20-Poly1305 and proves it against
+  `Rfc8439.lean` for lengths up to `maxLen`, 16384 bytes. `aeadOpen` is atomic and returns before
+  any write on a bad tag or short output. `AeadProof.lean` proves round-trip completeness via
+  `aeadSeal_opens` and the exact failure converse via `aeadOpen_some_iff`, which leaves `out`
+  unchanged on tag mismatch.
+- `chachaBlock` holds its state in a flat 16-word `State` structure and writes quarter rounds as
+  an inline function returning a 4-word `Quarter`, avoiding array bounds checks and nested record
+  terms that slow the kernel.
+- Key-stream XOR processes one 32-bit word at a time, with `XorAt` in `AeadFacts.lean` stating
+  the encrypted prefix so loop steps close by `xorAt_word` or `xorAt_byte`.
+- Poly1305 keeps five 26-bit limbs, carries in full in `polyFinish`, and proves `polyBlock`
+  multiplies modulo `2^130 - 5`.
+- `Blake2s.lean` and `Hkdf.lean` are generic over a secrecy label so one implementation serves
+  both public transcripts and secret keys, proved against `Rfc7693.lean`.
+- `Field25519.lean` and `X25519.lean` represent field elements in five 51-bit limbs and prove
+  `x25519`, `publicKey`, and `isZero` against `Rfc7748.lean`. `Ed25519.lean`, `Sha256.lean`,
+  `Sha512.lean`, `Sha3.lean`, `Aes.lean`, `MlKem.lean`, `MlKemSpec.lean`, and `MlDsa.lean` are
+  proved against pure RFC or FIPS specifications, while algebraic group laws and X25519
+  Diffie–Hellman commutativity remain deferred in `doc/agents/NEXT.md`.
 
-- BLAKE2s holds 32-bit words in `UInt64` and is generic over a label, so one hash serves a public
-  transcript and a secret key. `round` masks each schedule entry to four bits, so an index's bound
-  is a fact of the mask. A message is at most 65536 bytes. `hashInto` takes an array of up to 128
-  bytes followed by a slice, and keys are 32-byte arrays, because a secret computed inside the hash
-  cannot be passed as a slice.
-- `compress` is proved to compute RFC 7693's compression function; the block loop, padding and byte
-  loading are tested against `hashlib` and the RFC's vector.
-- An X25519 field element is five limbs of 51 bits. `feMul` takes each product of two limbs in two
-  words, `mulHi` for its bits from 53 up and the low word for the rest, with the second limb
-  shifted left by 11 bits for both, so that a column sums five of each in a word and its high sum
-  moves to the next column times 4. Limbs below `2^53` multiply this way, so sums and differences
-  of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`, `feAdd` and
-  `feSub` are proved modulo the prime, while inversion, encoding and the ladder are tested against
-  OpenSSL and RFC 7748 rather than proved. `ladder` takes its bit count as a parameter, because a
-  constant bound of 255 ran the kernel out of depth.
-- `releaseKey` and `isZero` are the only releases, each a small function, since a function that
-  declassifies is trusted rather than checked.
-- The crypto modules name their sizes, masks, rotations, initialisation vectors and clamps as
-  documented `abbrev`s. A named constant in a body is replaced by its value in the normal form, so
-  the proofs and the code are as they were. One in a contract or an invariant stays a name, which
-  `omega` does not unfold, so each proof that bounds by it lists it for `simp`: `round` needed
-  `roundCount`. The contracts that other modules cite, such as `aeadSeal`'s `pt.len + 16`, keep
-  their numerals.
+## WireGuard
 
-## WireGuard against boringtun
+`wg IFNAME CONFIG` in `Examples/Wg/Wg.lean` is a constant-time WireGuard endpoint for up to 16
+peers over a TUN device or inherited descriptor and IPv4 UDP.
 
-- `wg IFNAME CONFIG` of `Examples/Wg/Wg.lean` is a WireGuard endpoint for up to 16 peers, a tunnel
-  endpoint that runs until it is killed or its device is closed. `CONFIG` is in the format of
-  `wg setconf`, and a `wg-quick` file loads too, its extra keys ignored. The device is the TUN
-  interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the
-  key `MillipedeDeviceFd` names; past opening it the code is the same. It reads one IPv4 or IPv6
-  packet per `read` and writes one per `write`, in buffers of 2048 bytes. The datagrams travel over
-  IPv4 only: an IPv6 `Endpoint` is refused as a malformed line. As initiator `wg` takes a cookie
-  reply to its latest initiation and gives the initiations of the next 120 seconds the second MAC
-  under its cookie, which boringtun under load demands; as responder it neither checks the second
-  MAC nor sends a cookie reply, so it has no defence of its own under load; the UAPI socket,
-  reloading the configuration, dropping privileges, `recvmmsg` and `sendmmsg`, and other targets
-  than x86-64 are not built.
-- `wg` initiates to every peer with an `Endpoint` as it starts, and answers initiations from any
-  configured peer, found by the static key the initiation opens to, after its first MAC holds and
-  when its timestamp is later than that peer's last. The address an initiation comes from becomes
-  the peer's endpoint, and so does the address of any transport message that holds when a peer roams.
-  A session `wg` answered for waits in the peer's slot `next` and becomes current only when its
-  first transport message arrives, so the responder sends nothing in it before. When the two sides'
-  initiations cross, `wg` answers the peer's and stops resending its own but still takes its
-  response, as boringtun does. An incoming transport message is found by the receiver index of a
-  current, previous or waiting session of some peer, and the packet it carries is written to the
-  device only when the routing table gives its source to that peer.
-- The routing table of `WgRoute.lean` is the `AllowedIPs` of every peer, IPv4 and IPv6, 64 entries
-  of masked 128-bit keys. `lookup` is proved against a pure specification: it gives the peer of the
-  first entry that holds the key with the longest prefix, or `noPeer` when none does. Masks and
-  addresses are tested against boringtun through the harness rather than proved.
-- `WgProto` holds the pure monitor, `WgText` and `WgConfig` parse the configuration file, `WgRoute`
-  handles routing, `WgReplay` the replay window, `WgNoise`, `WgHandshake`, `WgResponder`,
-  `WgCookie` and `WgTransport` the protocol cryptography, `WgIo` the root's records, clock,
-  randomness and errors, `WgSend`, `WgRecv` and `WgTimers` one peer's state, `WgTable` the peer
-  table, `WgSetup` startup, and `Wg` the reactor. All but `WgProto` are checked in constant-time
-  mode, and they target x86-64 only because the primitives they call do.
-- The parser of `WgText` and `WgConfig` reads the file as a slice, and each line, key and value
-  through a reader over it, so its contracts name no positions. A value parser returns `Result`,
-  and one that writes its caller's place on success, such as `parseKey`, `parseEndpoint`,
-  `setSection` and the setters of `[Interface]`, is atomic. `setPeer` is not, because the
-  automation does not prove `atomic` of a function that lends a field of its parameter to an
-  atomic callee, so `setPeerValue` copies the peer and is atomic in its place. `parseNets` adds
-  each network as it reads it, since a malformed line ends the parse. `isBlank` compares with `||`
-  because a `match` on a scalar has no typed term, and `Opts.part` is a word rather than an enum
-  because the automation does not prove `safe` of a function that lends a record holding an enum
-  field. The loops of `parseNum`, `parseIp` and `readGroups` index the slice up to `textSize`,
-  because a loop over a slice's elements is costed at `sizeMax` iterations. `parseConf` gives
-  `err (.badLine n)` or `err .missingKey`.
-- The root is an interface record (descriptors, private and public key, the number of peers, limits,
-  the clock, the count of datagrams received, the routing table), a table of 16 peer records
-  (configuration, handshake, current, previous and waiting session, timers, the monitor's mirror
-  `mon`, and the last initiation's timestamp), the latest datagram and its source, the buffers and
-  the input. A function that works on one peer takes a copy of it and the table function writes the
-  copy back, because a reference to an element of an array is passed only as a call's sole
-  reference. A peer record is about 6.8 KB, most of it the windows of its three sessions, so the
-  copy in and out moves about 14 KB for each datagram or packet; the proof of each table function
-  took seconds, where the cost of proof had been the worry.
-- The limits are the WireGuard paper's: a new handshake after `2^60` messages or 120 seconds, no
-  message after `2^64 - 2^13 - 1` or 180 seconds, an initiation resent after 5 seconds and up to
-  255 random milliseconds with a new ephemeral key and index, given up after 90 seconds, and a
-  keepalive 10 seconds after a packet received with nothing sent. The configuration's
-  `Millipede*` keys lower them for tests.
-- Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer
-  of any peer, exits with 0 when `poll` reports the device closed (`POLLERR`, `POLLHUP` or
-  `POLLNVAL`), reads the clock, and drains up to 32 datagrams and 32 packets from the
-  non-blocking descriptors, one system call each. `recvmmsg` and `sendmmsg` are not used: the
-  monitor reads the count and first byte of one datagram from each event that receives, and the
-  slot of one peer from each that sends, so a batch needs a monitor that reads several.
-- With 1400-byte packets, 8000 each way in batches of 16 under `wg-harness --bench`, `wg` makes
-  2.2 system calls a packet under `strace`: a `recvfrom` or `read` and a `sendto` or `write` for
-  each, and for each step a `poll`, a `clock_gettime`, and the `recvfrom` and `read` that end the
-  drains with `EAGAIN`. It uses 47 us of CPU a packet, system calls included, where boringtun's
-  `encapsulate` and `decapsulate` alone take 3 to 4 us, with a load average of 25 on 72 cores.
-  Under callgrind 85% of the instructions are the AEAD's, half of them the ChaCha20 double rounds,
-  6% are `takeFor` and `sendFor` copying a peer record of about 6.8 KB in and out of the table,
-  and 4% `openData` releasing the packet a byte at a time.
-- The monitor `protocol` of `WgProto.lean` keeps a state per peer slot and the count and first byte
-  of the datagrams received. A datagram goes out through the C function `mp_send`, whose last
-  slice is the `sockaddr_in` followed by the peer's slot, so the monitor knows which peer it is for;
-  a session starts at the line `session PP R N` written to standard output, `PP` the slot and `R`
-  `i` or `r`. A session as initiator starts only after an initiation sent to that peer and a
-  datagram of a response's type received after it, once for each initiation; a session as
-  responder only after a response sent to that peer, which follows an initiation received, and a
-  datagram of a transport message's type received after it, once for each response; the counters
-  of one session's transport messages strictly increase from 0 and stay below
-  `rejectAfterMessages`. Each peer's functions are proved against `peerMon`, the monitor of that
-  peer alone with the datagrams received fixed, and `run_lift` lifts such a run to `protocol`, which
-  `view_lift` of `WgTable.lean` states for one slot of the table. The 180-second limit is checked
-  in the code rather than in the monitor, which sees no clock. That the responder sends nothing in a
-  session before its first transport message is a consequence of the session being current only
-  then, which the monitor states as "a responder's session starts only after a transport message's
-  type is received".
-- The monitor reads "a response" as "a datagram whose first byte is 2" rather than as a response
-  whose checks hold, because the trace cannot see whether `consume` held, and likewise for
-  initiations and transport messages. Each writer of a message whose first byte the monitor reads,
-  namely `sendKind`, `logSession` and `writeDev`, writes that byte again just before the write,
-  because the function that made the message has no contract on its output.
-- The cookie and handshake crypto in `WgCookie`, `WgResponder`, `WgHandshake` and `WgNoise` is
-  tested against boringtun and against `reference.py` rather than proved.
-- The window of `WgReplay.lean` keeps one byte per counter for the last 2048 counters instead of
-  one bit as RFC 6479 does, which the automation proves without bit arithmetic. `fresh` is true
-  exactly when the counter is not `Blocked`, and `mark` blocks the counter and keeps every counter
-  blocked that was, so a counter is accepted at most once in a session.
-- Each session's key is not expanded once and kept, because ChaCha20 has no key schedule to keep:
-  the per-packet cost of the key is reading 32 bytes into 8 words, and a secret array cannot live
-  in the root, which is public, so the words are read again for each packet.
-- Elaboration time sets the shapes of the peer's functions, which live in `WgSend`, `WgRecv` and
-  `WgTimers`. Putting a literal on the left of a wrapping operation, such as `180000 -% a`, slows
-  elaboration and kernel checking, so the code writes `(now -% b) +% a ≥ 180000`. A loop over the
-  2048 slots of a window inside a structure slows elaboration, so it calls `clearFrom`. Each
-  function joins at most two calls with contracts over the whole peer, as in `onDatagram`, `resend`
-  and `startWanted`, because joining three sent `simp` over three minutes. `wakeIn` takes the
-  handshake and the timers instead of the whole peer, because `grind` splits on each of a peer's
-  eight `Bool` fields until it reaches its limit. Because a loop that writes one field of a
-  structure parameter loses the other fields unless its invariant states them, `takeEph` copies the
-  key through an array parameter, and `sendCounted` and `sendInitiation` state the monitor's
-  bookkeeping over the session and `mon` alone.
-- The safety check of a call to a pure function asks that each `Bool` of its arguments be 0 or 1,
-  and `grind` splits on each; to avoid exhausting splits over the interface's 64 `Bool`s or a
-  peer's ten, `wakeIn` takes the clock and one limit instead of the interface, `start` clears the
-  peer in its own body, and `forNext` takes the three sessions instead of the peer.
-  `receiveTransport` makes the waiting session current after `takeTransport` returns, on a peer
-  variable, because `grind` did not match a callee's postcondition on a field-update record literal
-  in a four-branch function. Because `grind` does not instantiate a contract quantifying over
-  received datagrams unless a matching term is in the goal, `sendOn`, `initiateOn` and `peerTimers`
-  restate their callees' runs at `ctxOf iface rx` before `view_lift` lifts them. Because pure
-  functions given the 160-`Bool` table of peers fail the same way, only effectful functions take the
-  table, and `takeDatagram`, `wake` and `start` find, wake and set up the peers in their own
-  bodies. `receiveTransport` uses early returns joined by `||` instead of indexing an array after a
-  call under `&&`.
-- A variable has one label, so a structure with one secret field is secret throughout. The root
-  therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
-  derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,
-  `openEmpty`, which opens the response's empty AEAD whose AAD is a hash of the secret chain,
-  X25519's `publicKey`, `isZero` and `releaseKey`, and `openData`, which releases the packet it
-  opens. Releasing functions are trusted rather than checked, which is the weak point of the
-  design.
-- The functions lend root fields through the small wrappers `sendOut`, `receive`, `sealPacket`,
-  `openPacket` and `consumeResp`.
-- To avoid loops over bytes and `.toUInt8` truncations that slow elaboration, the code uses
-  straight-line code and `lowByte`, a proved `x % 256`.
+- `wg` parses `wg setconf` and `wg-quick` files, routes IPv4 and IPv6 packets by `AllowedIPs`,
+  follows roaming peers, manages timers and rekeying, and performs responder cookie load-shedding.
+- `WgRoute.lean` holds up to 64 masked 128-bit CIDR entries and proves `lookup` longest-prefix
+  matching alongside `addRoute`, `dstKey`, and `srcKey` address and prefix specifications.
+- `WgReplay.lean` stores one byte per counter across 2048 counters so `fresh`, `mark`, and
+  `clearFrom` prove without bit arithmetic, and `mark` runs only after AEAD authentication.
+- `WgCookie.lean` proves `hchacha20`, `xaeadSeal` and `xaeadOpen` via `xaeadOpen_xaeadSeal`,
+  cookie keys, and `mac1Ok` and `mac2Ok` using constant-time `Codec.ctEqMask`.
+- `WgNoise.lean`, `WgHandshake.lean`, and `WgResponder.lean` refine `Noise_IKpsk2` against pure
+  specifications via `noise_ikpsk2_roundtrip`, parameterised on X25519 Diffie–Hellman
+  commutativity, and prove strict TAI64N timestamp ordering via `stampAfterSpec`.
+- `WgProto.lean`, `Wg.lean`, and `WgCoupling.lean` model the endpoint over `WgRoot.model`,
+  `Wg.msgCodec`, and `WgEvent` via `Reactor.prefixInvariant`. They prove `wg_conforms`,
+  `wg_conforms_send4_bound`, `wg_routes_conforms`, `wg_stamp_monotonic`,
+  `wg_invalid_datagram_nonmutation`, `wg_table_exhaustion_fails_closed`, and `wg_session_coupled`.
+  Private and session keys use per-field `Secret` labels and explicit zeroization on expiry,
+  rekey, and exit.
+- `WgText.lean` and `WgConfig.lean` parse slices through cursors with `atomic` setters returning
+  `Result`. `WgTable.lean` copies one peer out and back to satisfy single-element array
+  borrowing, and peer helpers take narrow sub-records so `grind` avoids splitting over unrelated
+  `Bool` fields.
 
-## The key-value server
+## SSH and SFTP
 
-- The store is the LRU cache over the key's FNV-1a hash, with sixteen slots of a 16-byte key and a
-  32-byte value. A slot keeps its key and a read compares it, so a collision never returns another
-  key's value. A deletion writes a tombstone length. `handle` is atomic.
-- The server reads and writes one byte per extern call, so a request spans steps and is assembled in
-  the root; each step is four actions. `cfg` is frozen after `init`, and the request count is a
-  `Mono` counter.
-- The monitor has the phases owed, idle, reading and closed, a function `phaseOf` of the root. The
-  server greets first, so the monitor starts owing a response. The automation proves `act`, `kvStep`
-  and `kvInit` with no lemma about the monitor's moves.
-- `KvModel.lean` refines the store into 16 entries keyed by hash; two keys with one hash share an
-  entry, as they share a slot, so the refinement assumes nothing about collisions. `handle` states
-  the model only under the limits 16 and 32 that `init` sets. `parse` and `parseFrame` are proved by
-  hand, since `grind` does not follow a loop's prefix of a slice, and `greet` by hand.
-- The wire is a second monitor, `Spec.wire` of `KvWire.lean`, whose state is the model, the place in
-  the request stream and the bytes owed, so each contract states one step. `kv_serves` of
-  `KvServes.lean` says the bytes written, followed by those owed, are the greeting and the model's
-  responses to the frames read. The monitor starts from the root's request count, which `setup` does
-  not reset, so `kv_serves` quantifies over it.
-- `KvClient.lean` conforms to the client's projection of the global protocol, checks each response
-  against `respond`, and exits with 1 on a mismatch. `scripts/examples/kvpair.py` relays bytes
-  between client and server, and a byte it flips must make the client exit with 1.
+`Examples/Ssh/` implements an SSH-2.0 server in `SshServer.lean` and client in `SshClient.lean`.
 
-## The LRU cache
-
-- `LruModel.lean` is a list of entries from least to most recently used, over natural numbers, so
-  contracts and model meet without conversions. `Cache.view` reads the slots in order, and the
-  contracts of `lookup` and `put` carry `Cache.Placed`, which speaks only of slots, so the cache
-  does not import the model. `lruStep` states the model, `Served r r' 4`, because a step's contract
-  is all a later proof sees.
-- The program has no externs, so its trace says nothing; `lru_refines` is stated over a fold of the
-  step, `serveBatches`. The server writes 0 for a miss and for a put, so a cached 0 is
-  indistinguishable from a miss, in the theorem as in the program.
+- Both endpoints support hybrid `mlkem768x25519-sha256` key exchange, `ssh-ed25519`
+  authentication, `chacha20-poly1305` transport encryption, `strict-kex` prefix-truncation
+  protection, jailed SFTP v3, and interactive PTY and shell forwarding.
+- Both roots split into sub-structures of fewer than 18 fields each, with per-field `Secret` key
+  custody, explicit key zeroization, `mp.constantTime true`, and explicit key loading, using
+  `--test-keys` only for test opt-in.
+- `Base64.lean`, `Keys.lean`, `Transport.lean`, `KexAuth.lean`, `Channel.lean`, and `Sftp.lean`
+  prove round-trip and canonical `WireCodec` specifications, and `Sftp.lean` proves
+  `jailedPath_confined` and `getdents64` record parsing.
+- `Examples/Ssh/Theorems.lean` lifts `SshServerModel`, `SshClientModel`, and `SshEvent` via
+  `Reactor.prefixInvariant` onto `Headline.Holds`. Its theorems prove pre-auth filesystem
+  confinement via `sshServer_preAuth_step_no_fs`, KEX downgrade resistance and canonical parsing
+  via `ssh_kex_no_downgrade_and_canonical`, AEAD nonce monotonicity via
+  `ssh_aead_nonce_monotone_and_active`, SFTP path-jail and handle-table soundness via
+  `sshServer_sftp_path_jailed` and `sshServer_handle_table_sound`, key custody and zeroization
+  via `ssh_secret_custody_and_ct` and `ssh_zeroization_preserves_inv`, session-bound
+  authentication and key agreement via `ssh_auth_session_bound_and_host_pinned` and
+  `ssh_kex_session_id_and_keys_agree`, and two-party coupling via `ssh_session_coupled`.
