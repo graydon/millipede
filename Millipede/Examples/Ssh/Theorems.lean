@@ -15,7 +15,7 @@ discipline, and resource bounds (`A1`, `A3`, `A4`, `B1`, `B2`, `B3`, `D1`, `D2`,
 
 namespace Millipede.Examples.Ssh.Theorems
 
-open Millipede Millipede.Lib Millipede.Link Millipede.Sim
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Link Millipede.Sim
 open Millipede.Examples.Ssh
 open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.KexAuth
@@ -95,7 +95,6 @@ public theorem sshEvent_isPreAuthFsSafe_of_preAuthFsSafe {e : Event} (h : PreAut
   unfold SshEvent.ofEvent SshEvent.isPreAuthFsSafe
   cases hn : e.call.name with
   | syscall n =>
-    simp only [hn]
     rcases (by omega : n = 0 ∨ n = 1 ∨ (n ≠ 0 ∧ n ≠ 1)) with rfl | rfl | ⟨h0, h1⟩
     · rfl
     · rfl
@@ -269,6 +268,14 @@ derivation. -/
 public abbrev sshKeyDeriveLen32 : List Nat :=
   [0, 0, 0, 32]
 
+/-- RFC 4253 §7.2 key-derivation label `'A'` (client-to-server initial IV). -/
+public abbrev sshKeyLabelA : List Nat :=
+  ['A'.toNat]
+
+/-- RFC 4253 §7.2 key-derivation label `'B'` (server-to-client initial IV). -/
+public abbrev sshKeyLabelB : List Nat :=
+  ['B'.toNat]
+
 /-- RFC 4253 §7.2 key-derivation label `'C'` (client-to-server encryption key). -/
 public abbrev sshKeyLabelC : List Nat :=
   ['C'.toNat]
@@ -276,6 +283,304 @@ public abbrev sshKeyLabelC : List Nat :=
 /-- RFC 4253 §7.2 key-derivation label `'D'` (server-to-client encryption key). -/
 public abbrev sshKeyLabelD : List Nat :=
   ['D'.toNat]
+
+/-- RFC 4253 §7.2 key-derivation label `'E'` (client-to-server integrity key). -/
+public abbrev sshKeyLabelE : List Nat :=
+  ['E'.toNat]
+
+/-- RFC 4253 §7.2 key-derivation label `'F'` (server-to-client integrity key). -/
+public abbrev sshKeyLabelF : List Nat :=
+  ['F'.toNat]
+
+/-- All six RFC 4253 §7.2 session keys (`'A'`..`'F'`) plus the two OpenSSH
+`chacha20-poly1305@openssh.com` packet-length key-extension blocks (`K_1`). -/
+public structure SshSessionKeys where
+  /-- Initial IV client to server (`'A'`). -/
+  ivC2S : List Nat
+  /-- Initial IV server to client (`'B'`). -/
+  ivS2C : List Nat
+  /-- Encryption key client to server (`'C'`, `K_2` for ChaCha20-Poly1305). -/
+  encC2S : List Nat
+  /-- Encryption key server to client (`'D'`, `K_2` for ChaCha20-Poly1305). -/
+  encS2C : List Nat
+  /-- Integrity key client to server (`'E'`). -/
+  macC2S : List Nat
+  /-- Integrity key server to client (`'F'`). -/
+  macS2C : List Nat
+  /-- Extended packet-length encryption key client to server (`K_1 = HASH(K || H || K_2)`). -/
+  encLenC2S : List Nat
+  /-- Extended packet-length encryption key server to client (`K_1 = HASH(K || H || K_2)`). -/
+  encLenS2C : List Nat
+
+/-- Pure RFC 4253 §7.2 derivation of all six session keys (`'A'`..`'F'`) and the two OpenSSH
+ChaCha20-Poly1305 key-extension blocks for initial key exchange (`sessionId = H`). -/
+@[expose] public def deriveAllSessionKeysSpec (rawK h : List Nat) : SshSessionKeys :=
+  let encC2S := sshDeriveKeySpec rawK h 'C'.toNat h
+  let encS2C := sshDeriveKeySpec rawK h 'D'.toNat h
+  { ivC2S := sshDeriveKeySpec rawK h 'A'.toNat h
+    ivS2C := sshDeriveKeySpec rawK h 'B'.toNat h
+    encC2S := encC2S
+    encS2C := encS2C
+    macC2S := sshDeriveKeySpec rawK h 'E'.toNat h
+    macS2C := sshDeriveKeySpec rawK h 'F'.toNat h
+    encLenC2S := sshDeriveKeyExtSpec rawK h encC2S
+    encLenS2C := sshDeriveKeyExtSpec rawK h encS2C }
+
+/-- Compiled execution bundle for a two-party `mlkem768x25519-sha256` handshake across
+`clientKexInit`, `serverKexRespond`, and `clientKexFinish` over a shared transcript and
+unmodified wire shares `qcC` and `qsS`. -/
+public structure HybridKexHandshake where
+  /-- Client/server identification strings and `KEXINIT` payloads. -/
+  vc : Slice UInt8
+  vs : Slice UInt8
+  ic : Slice UInt8
+  is : Slice UInt8
+  /-- Server Ed25519 host keypair and peer randomness. -/
+  hostPk : Vector UInt8 32
+  hostSk : Vector UInt8 32
+  rand96 : Vector UInt8 96
+  rand64 : Vector UInt8 64
+  /-- Wire `SSH_MSG_KEX_HYBRID_INIT` and `SSH_MSG_KEX_HYBRID_REPLY` packets. -/
+  initPkt : Slice UInt8
+  replyPkt : Slice UInt8
+  /-- Outputs of compiled `clientKexInit`. -/
+  ekC : Vector UInt8 1184
+  dkC : Vector UInt8 2400
+  xSkC : Vector UInt8 32
+  qcC : Vector UInt8 1216
+  initOut : Vector UInt8 1920
+  resInit : Result Unit usize
+  /-- Outputs of compiled `serverKexRespond`. -/
+  ekS : Vector UInt8 1184
+  ctS : Vector UInt8 1088
+  qsS : Vector UInt8 1120
+  trS : Vector UInt8 3360
+  replyOut : Vector UInt8 1920
+  encS : Vector UInt8 32
+  decS : Vector UInt8 32
+  encLenS : Vector UInt8 32
+  decLenS : Vector UInt8 32
+  sessionIdS : Vector UInt8 32
+  replyLen : usize
+  /-- Outputs of compiled `clientKexFinish`. -/
+  ctC : Vector UInt8 1088
+  trC : Vector UInt8 3360
+  encC : Vector UInt8 32
+  decC : Vector UInt8 32
+  encLenC : Vector UInt8 32
+  decLenC : Vector UInt8 32
+  sessionIdC : Vector UInt8 32
+  /-- Compiled `clientKexInit` postcondition. -/
+  hInit : ∃ ek0 dk0 xSk0 qc0 init0,
+    clientKexInit.Post rand96 ek0 dk0 xSk0 qc0 init0 resInit ekC dkC xSkC qcC initOut
+  /-- Compiled `serverKexRespond` postcondition on the client's `qcC`. -/
+  hSrv : ∃ ek0 ct0 qc0 qs0 tr0 rep0 enc0 dec0 encLen0 decLen0 sid0,
+    serverKexRespond.Post vc vs ic is hostSk hostPk initPkt rand64
+      ek0 ct0 qc0 qs0 tr0 rep0 enc0 dec0 encLen0 decLen0 sid0
+      (ok replyLen) ekS ctS qcC qsS trS replyOut encS decS encLenS decLenS sessionIdS
+  /-- Compiled `clientKexFinish` postcondition on the server's `qsS`. -/
+  hCli : ∃ ct0 qs0 tr0 enc0 dec0 encLen0 decLen0 sid0,
+    clientKexFinish.Post vc vs ic is hostPk dkC xSkC qcC replyPkt
+      ct0 qs0 tr0 enc0 dec0 encLen0 decLen0 sid0
+      (ok ()) ctC qsS trC encC decC encLenC decLenC sessionIdC
+
+private theorem list_eq_of_map_toNat_eq :
+    ∀ {xs ys : List UInt8}, xs.map UInt8.toNat = ys.map UInt8.toNat → xs = ys
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | x :: xs, y :: ys, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    rw [UInt8.toNat_inj.mp h.1, list_eq_of_map_toNat_eq h.2]
+
+private theorem vector_eq_of_bytes8Arr_eq {n : Nat} {a b : Vector UInt8 n}
+    (h : Millipede.Lib.Crypto.Sha256.bytes8Arr a = Millipede.Lib.Crypto.Sha256.bytes8Arr b) :
+    a = b := by
+  have hlist : a.toList = b.toList := list_eq_of_map_toNat_eq h
+  cases a with | mk a ha =>
+  cases b with | mk b hb =>
+  cases a; cases b
+  simp only [Vector.toList] at hlist
+  subst hlist
+  rfl
+
+private theorem mlKemEncaps_and_rawK_of_hybridServerKexEncapsSpec {qc rand64 : List UInt8}
+    {srv : HybridServerKexEncapsSpec}
+    (h : hybridServerKexEncapsSpec qc rand64 = some srv) :
+    Millipede.Lib.Crypto.MlKem.mlKemEncapsInternalSpec (qc.take 1184) (rand64.take 32) =
+      some (srv.kPq, srv.ct) ∧
+    srv.rawK = hybridSharedSecretSpec srv.kPq srv.kCl := by
+  simp only [hybridServerKexEncapsSpec] at h
+  cases henc : Millipede.Lib.Crypto.MlKem.mlKemEncapsInternalSpec (qc.take 1184) (rand64.take 32) with
+  | none => rw [henc] at h; cases h
+  | some kem =>
+    rw [henc, Option.bind_some] at h
+    cases hzero : isAllZeroBytes
+        (Millipede.Lib.Crypto.Rfc7748.x25519 ((rand64.drop 32).map UInt8.toNat)
+          ((qc.drop 1184).map UInt8.toNat)) with
+    | true => rw [hzero] at h; simp at h
+    | false =>
+      rw [hzero] at h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      have hs := Option.some.inj h
+      have h1 : srv.kPq = kem.1 := congrArg HybridServerKexEncapsSpec.kPq hs.symm
+      have h2 : srv.ct = kem.2 := congrArg HybridServerKexEncapsSpec.ct hs.symm
+      have h3 : srv.kCl = _ := congrArg HybridServerKexEncapsSpec.kCl hs.symm
+      have h4 : srv.rawK = _ := congrArg HybridServerKexEncapsSpec.rawK hs.symm
+      refine ⟨?_, ?_⟩
+      · cases kem; simp only at h1 h2; rw [h1, h2]
+      · rw [h1, h3, h4]
+
+/-- `A2`: End-to-end compiled `mlkem768x25519-sha256` hybrid KEX refinement and agreement.
+Ties compiled `clientKexInit`, `serverKexRespond` (`serverKexEncaps`), and `clientKexFinish`
+(`clientKexDecaps`) to the pure FIPS 203 ML-KEM-768 + RFC 7748 X25519 + FIPS 180-4 SHA-256
+specifications. Parameterized on ML-KEM-768 correctness and X25519 DH commutativity, both peers
+derive identical hybrid shared secret `K = SHA-256(K_PQ || K_CL)`, identical exchange hash /
+session ID `H`, matching directional ChaCha20-Poly1305 keys, and identical RFC 4253 §7.2
+session keys (`'A'`..`'F'`) and key-extension blocks. -/
+public theorem ssh_hybrid_kex_mlkem_x25519_agreement (run : HybridKexHandshake)
+    (h_kem_correct : ∀ kPq ct,
+      MlKem.mlKemEncapsInternalSpec
+          (hybridClientKexInitSpec run.rand96.toList).ek (run.rand64.toList.take 32) =
+        some (kPq, ct) →
+      MlKem.mlKemDecapsInternalSpec
+          (hybridClientKexInitSpec run.rand96.toList).dk ct = some kPq)
+    (h_dh_comm :
+      Rfc7748.x25519 ((hybridClientKexInitSpec run.rand96.toList).xSk.map UInt8.toNat)
+          (Rfc7748.x25519 ((run.rand64.toList.drop 32).map UInt8.toNat) Rfc7748.basePoint) =
+        Rfc7748.x25519 ((run.rand64.toList.drop 32).map UInt8.toNat)
+          (Rfc7748.x25519 ((hybridClientKexInitSpec run.rand96.toList).xSk.map UInt8.toNat)
+            Rfc7748.basePoint)) :
+    ∃ (srvSpec : HybridServerKexEncapsSpec) (cliSpec : HybridClientKexDecapsSpec),
+      let initSpec := hybridClientKexInitSpec run.rand96.toList
+      let hSpec := Sha256.sha256Spec
+        (KexAuth.Spec.exchangeTranscript .mlkem768x25519
+          (run.vc.toList.map UInt8.toNat) (run.vs.toList.map UInt8.toNat)
+          (run.ic.toList.map UInt8.toNat) (run.is.toList.map UInt8.toNat)
+          ((Keys.encodeEd25519PubBlob run.hostPk.toList).map UInt8.toNat)
+          initSpec.qc srvSpec.qs srvSpec.rawK)
+      let keys := deriveAllSessionKeysSpec srvSpec.rawK hSpec
+      hybridServerKexEncapsSpec run.qcC.toList run.rand64.toList = some srvSpec ∧
+      hybridClientKexDecapsSpec initSpec.dk run.qsS.toList (initSpec.xSk.map UInt8.toNat) =
+        some cliSpec ∧
+      cliSpec.kPq = srvSpec.kPq ∧ cliSpec.kCl = srvSpec.kCl ∧
+      cliSpec.rawK = srvSpec.rawK ∧
+      cliSpec.rawK = hybridSharedSecretSpec srvSpec.kPq srvSpec.kCl ∧
+      run.sessionIdC = run.sessionIdS ∧ Sha256.bytes8Arr run.sessionIdC = hSpec ∧
+      run.encC = run.decS ∧ run.decC = run.encS ∧
+      run.encLenC = run.decLenS ∧ run.decLenC = run.encLenS ∧
+      Sha256.bytes8Arr run.encC = keys.encC2S ∧ Sha256.bytes8Arr run.decC = keys.encS2C ∧
+      Sha256.bytes8Arr run.encLenC = keys.encLenC2S ∧
+      Sha256.bytes8Arr run.decLenC = keys.encLenS2C ∧
+      deriveAllSessionKeysSpec cliSpec.rawK (Sha256.bytes8Arr run.sessionIdC) =
+        deriveAllSessionKeysSpec srvSpec.rawK (Sha256.bytes8Arr run.sessionIdS) := by
+  rcases run.hInit with ⟨_, _, _, _, _, hInit⟩
+  rcases run.hSrv with ⟨_, _, _, _, _, _, _, _, _, _, _, hSrv⟩
+  rcases run.hCli with ⟨_, _, _, _, _, _, _, _, hCli⟩
+  simp only [clientKexInit.Post, serverKexRespond.Post, clientKexFinish.Post] at hInit hSrv hCli
+  rcases hInit with ⟨_, _, hdkC, hxSkC, hqcEk, hqcXpk, hqcMap⟩
+  rcases hSrv run.replyLen rfl with
+    ⟨_, _, srvSpec, hSrvSpec, _, _, hqsCt, hqsXpk, hqsMap, hSidS, hEncS, hDecS, hEncLenS, hDecLenS⟩
+  rcases hCli trivial with ⟨_, cliSpec, hCliSpec, _, hSidC, hEncC, hDecC, hEncLenC, hDecLenC⟩
+  have ⟨hEncKem, hSrvRawK⟩ := mlKemEncaps_and_rawK_of_hybridServerKexEncapsSpec hSrvSpec
+  rw [hqcEk] at hEncKem
+  have hKemOk := h_kem_correct srvSpec.kPq srvSpec.ct hEncKem
+  have hAgree := hybridKex_shared_secret_agree run.rand96.toList run.rand64.toList
+    run.qcC.toList run.qsS.toList srvSpec hqcEk hqcXpk hSrvSpec hqsCt hqsXpk hKemOk h_dh_comm
+  rw [hdkC, hxSkC] at hCliSpec
+  have hCliEq : cliSpec = { kPq := srvSpec.kPq, kCl := srvSpec.kCl, rawK := srvSpec.rawK } :=
+    Option.some.inj (hCliSpec.symm.trans hAgree)
+  have hRawKEq : cliSpec.rawK = srvSpec.rawK := congrArg HybridClientKexDecapsSpec.rawK hCliEq
+  have hSidCEq : Sha256.bytes8Arr run.sessionIdC = Sha256.sha256Spec
+      (KexAuth.Spec.exchangeTranscript .mlkem768x25519
+        (run.vc.toList.map UInt8.toNat) (run.vs.toList.map UInt8.toNat)
+        (run.ic.toList.map UInt8.toNat) (run.is.toList.map UInt8.toNat)
+        ((Keys.encodeEd25519PubBlob run.hostPk.toList).map UInt8.toNat)
+        (hybridClientKexInitSpec run.rand96.toList).qc srvSpec.qs srvSpec.rawK) := by
+    rw [hSidC, hqcMap, hqsMap, hRawKEq]
+  have hSidSEq : Sha256.bytes8Arr run.sessionIdS = Sha256.sha256Spec
+      (KexAuth.Spec.exchangeTranscript .mlkem768x25519
+        (run.vc.toList.map UInt8.toNat) (run.vs.toList.map UInt8.toNat)
+        (run.ic.toList.map UInt8.toNat) (run.is.toList.map UInt8.toNat)
+        ((Keys.encodeEd25519PubBlob run.hostPk.toList).map UInt8.toNat)
+        (hybridClientKexInitSpec run.rand96.toList).qc srvSpec.qs srvSpec.rawK) := by
+    rw [hSidS, hqcMap, hqsMap]
+  have hSidVec : run.sessionIdC = run.sessionIdS :=
+    vector_eq_of_bytes8Arr_eq (hSidCEq.trans hSidSEq.symm)
+  have hEncCEq : Sha256.bytes8Arr run.encC =
+      (deriveAllSessionKeysSpec srvSpec.rawK (Sha256.bytes8Arr run.sessionIdC)).encC2S := by
+    simp only [deriveAllSessionKeysSpec]; exact hEncC.trans (by rw [hRawKEq]; rfl)
+  have hDecCEq : Sha256.bytes8Arr run.decC =
+      (deriveAllSessionKeysSpec srvSpec.rawK (Sha256.bytes8Arr run.sessionIdC)).encS2C := by
+    simp only [deriveAllSessionKeysSpec]; exact hDecC.trans (by rw [hRawKEq]; rfl)
+  have hEncVec : run.encC = run.decS :=
+    vector_eq_of_bytes8Arr_eq (by rw [hEncC, hDecS, hRawKEq, hSidVec])
+  have hDecVec : run.decC = run.encS :=
+    vector_eq_of_bytes8Arr_eq (by rw [hDecC, hEncS, hRawKEq, hSidVec])
+  have hEncLenVec : run.encLenC = run.decLenS :=
+    vector_eq_of_bytes8Arr_eq (by rw [hEncLenC, hDecLenS, hRawKEq, hSidVec, hEncVec])
+  have hDecLenVec : run.decLenC = run.encLenS :=
+    vector_eq_of_bytes8Arr_eq (by rw [hDecLenC, hEncLenS, hRawKEq, hSidVec, hDecVec])
+  refine ⟨srvSpec, cliSpec, hSrvSpec, hCliSpec,
+    congrArg HybridClientKexDecapsSpec.kPq hCliEq, congrArg HybridClientKexDecapsSpec.kCl hCliEq,
+    hRawKEq, hRawKEq.trans hSrvRawK, hSidVec, hSidCEq,
+    hEncVec, hDecVec, hEncLenVec, hDecLenVec, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [← hSidCEq]; exact hEncCEq
+  · rw [← hSidCEq]; exact hDecCEq
+  · simp only [deriveAllSessionKeysSpec]
+    rw [hEncLenC, hRawKEq, ← hSidCEq]
+    exact congrArg (sshDeriveKeyExtSpec srvSpec.rawK _) hEncCEq
+  · simp only [deriveAllSessionKeysSpec]
+    rw [hDecLenC, hRawKEq, ← hSidCEq]
+    exact congrArg (sshDeriveKeyExtSpec srvSpec.rawK _) hDecCEq
+  · rw [hRawKEq, hSidVec]
+
+/-- `A2`: Compiled FIPS 203 invalid-key rejection and Fujisaki-Okamoto implicit rejection lifted
+from `serverKexEncaps` and `clientKexDecaps`. -/
+public theorem ssh_hybrid_kex_invalid_key_and_fo_rejection :
+    (∀ (qc : Vector UInt8 1216) (rand64 : Vector UInt8 64)
+      (ek0 ek' : Vector UInt8 1184) (ct0 ct' : Vector UInt8 1088)
+      (qs0 qs' : Vector UInt8 1120) (rawK0 rawK' : Vector UInt8 32)
+      (res : Result Unit Unit),
+      serverKexEncaps.Post qc rand64 ek0 ct0 qs0 rawK0 res ek' ct' qs' rawK' →
+      Millipede.Lib.Crypto.MlKem.checkEkModulusSpec (qc.toList.take 1184) = false →
+      res = err ()) ∧
+    (∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
+      (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32)
+      (res : Result Unit Unit),
+      clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
+      Millipede.Lib.Crypto.MlKem.mlKemDecapsValidSpec dk.toList = false →
+      res = err ()) ∧
+    (∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
+      (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32)
+      (res : Result Unit Unit),
+      clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
+      Millipede.Lib.Crypto.MlKem.mlKemDecapsValidSpec dk.toList = true →
+      Millipede.Lib.Crypto.MlKem.kPkeEncryptSpec ((dk.toList.drop 1152).take 1184)
+          (Millipede.Lib.Crypto.MlKem.kPkeDecryptSpec (dk.toList.take 1152) (qs.toList.take 1088))
+          (((Millipede.Lib.Crypto.Sha3.sha3_512Spec
+            (Millipede.Lib.Crypto.MlKem.kPkeDecryptSpec (dk.toList.take 1152) (qs.toList.take 1088) ++
+              (dk.toList.drop 2336).take 32)).drop 32).take 32) ≠ qs.toList.take 1088 →
+      isAllZeroBytes (Millipede.Lib.Crypto.Rfc7748.x25519 (xSkC.toList.map UInt8.toNat)
+        ((qs.toList.drop 1088).map UInt8.toNat)) = false →
+      res = ok () ∧
+      Millipede.Lib.Crypto.Sha256.bytes8Arr rawK' =
+        hybridSharedSecretSpec
+          (Millipede.Lib.Crypto.Sha3.shake256Spec
+            ((dk.toList.drop 2368).take 32 ++ qs.toList.take 1088) 32)
+          (Millipede.Lib.Crypto.Rfc7748.x25519 (xSkC.toList.map UInt8.toNat)
+            ((qs.toList.drop 1088).map UInt8.toNat))) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro qc rand64 _ _ _ _ _ _ _ _ _ hpost hinvalid
+    exact hpost.1 (hybridServerKexEncapsSpec_none_of_invalid_ek qc.toList rand64.toList hinvalid)
+  · intro dk xSkC qs _ _ _ _ _ hpost hinvalid
+    exact hpost.1 (hybridClientKexDecapsSpec_none_of_invalid_dk
+      dk.toList qs.toList (xSkC.toList.map UInt8.toNat) hinvalid)
+  · intro dk xSkC qs _ _ _ _ _ hpost hvalid hneq hnz
+    have hfo := hybridClientKexDecapsSpec_fo_reject
+      dk.toList qs.toList (xSkC.toList.map UInt8.toNat) hvalid hneq hnz
+    rcases hpost.2 _ hfo with ⟨hres, _, hraw⟩
+    exact ⟨hres, hraw⟩
 
 /-- `A2`: Pure KEX agreement parameterized on X25519 Diffie-Hellman commutativity: when client
 and server share the same ML-KEM shared secret `kPq` and X25519 shared secret `kCl` (via DH
