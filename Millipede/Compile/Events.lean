@@ -30,11 +30,13 @@ public abbrev Budgets :=
   List (String × Nat)
 
 /-- The budget of a class, zero when the budgets do not name it. -/
-@[expose] public def Budgets.get (budgets : Budgets) (cls : String) : Nat :=
+@[expose]
+public def Budgets.get (budgets : Budgets) (cls : String) : Nat :=
   (budgets.lookup cls).getD 0
 
 /-- The classes of a dotted name and of each name it begins with, shortest first. -/
-@[expose] public def prefixes (cls : String) : List String :=
+@[expose]
+public def prefixes (cls : String) : List String :=
   let parts := cls.splitOn "."
   (List.range parts.length).map fun k => ".".intercalate (parts.take (k + 1))
 
@@ -48,27 +50,32 @@ public structure Scope where
   deriving Repr, Inhabited
 
 /-- The classes the scope gives an extern, none when it does not hold it. -/
-@[expose] public def Scope.classesOf (scope : Scope) (name : ExternName) : List String :=
+@[expose]
+public def Scope.classesOf (scope : Scope) (name : ExternName) : List String :=
   (scope.externs.lookup name).getD []
 
 /-- The budgets the scope gives a Millipede function, none when it does not hold it. -/
-@[expose] public def Scope.budgetsOf (scope : Scope) (sym : String) : Budgets :=
+@[expose]
+public def Scope.budgetsOf (scope : Scope) (sym : String) : Budgets :=
   (scope.callees.lookup sym).getD []
 
 /-- The classes the scope names, for which a term may have events. -/
-@[expose] public def Scope.classes (scope : Scope) : List String :=
+@[expose]
+public def Scope.classes (scope : Scope) : List String :=
   (scope.externs.flatMap (·.2) ++ scope.callees.flatMap (·.2.map (·.1))).eraseDups
 
 /-- The weight of a call in the inference for the class `cls`: a Millipede function's budget of
 the class, and one for an extern that lists it. -/
-@[expose] public def Scope.weight (scope : Scope) (cls : String) : Callee → Nat
+@[expose]
+public def Scope.weight (scope : Scope) (cls : String) : Callee → Nat
   | .fn sym => (scope.budgetsOf sym).get cls
   | .externC sym => if cls ∈ scope.classesOf (.cfn sym) then 1 else 0
   | .syscall number => if cls ∈ scope.classesOf (.syscall number) then 1 else 0
 
 /-- The budgets inferred for a function's body: the event bound of each class the scope names,
 leaving out the classes of which the body has no events. -/
-@[expose] public def Scope.infer (scope : Scope) (body : Exp) : Budgets :=
+@[expose]
+public def Scope.infer (scope : Scope) (body : Exp) : Budgets :=
   scope.classes.filterMap fun cls =>
     match body.eventBound (scope.weight cls) with
     | 0 => none
@@ -76,32 +83,48 @@ leaving out the classes of which the body has no events. -/
 
 /-- Whether `budgets` bound a function's body: the event bound of each class the scope names is
 at most the budget of that class. -/
-@[expose] public def Scope.check (scope : Scope) (body : Exp) (budgets : Budgets) : Bool :=
+@[expose]
+public def Scope.check (scope : Scope) (body : Exp) (budgets : Budgets) : Bool :=
   scope.classes.all fun cls => decide (body.eventBound (scope.weight cls) ≤ budgets.get cls)
 
 /-- Whether the classification `classes` lists the class `cls` for an extern, which is what an
 event of class `cls` is. -/
-@[expose] public def counts (classes : ExternName → List String) (cls : String) (name : ExternName) : Bool :=
+@[expose]
+public def counts (classes : ExternName → List String) (cls : String) (name : ExternName) : Bool :=
   (classes name).contains cls
 
-/-- A pair that a lookup finds is in the list. -/
-private theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {key : α} {value : β}
+/-- A pair that a string-keyed lookup finds is in the list. -/
+private theorem mem_of_str_lookup {β : Type} {l : List (String × β)} {key : String} {value : β}
     (found : l.lookup key = some value) : (key, value) ∈ l := by
-  obtain ⟨before, after, rfl, _⟩ := List.lookup_eq_some_iff.mp found
-  simp
+  induction l with
+  | nil => simp at found
+  | cons head tail ih =>
+    simp only [List.lookup] at found
+    split at found
+    · rename_i keyEq
+      cases found
+      have eq : key = head.1 := by simpa using keyEq
+      subst eq
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem head (ih found)
 
-/-- A class in the list that a lookup finds is in one of the list's lists. -/
-private theorem mem_flatMap_of_lookup {α : Type} [BEq α] [LawfulBEq α] {l : List (α × List String)}
-    {key : α} {cls : String} (found : cls ∈ (l.lookup key).getD []) : cls ∈ l.flatMap (·.2) := by
-  cases lookup : l.lookup key with
-  | none => simp [lookup] at found
-  | some list =>
-    simp only [lookup, Option.getD_some] at found
-    exact List.mem_flatMap.mpr ⟨(key, list), mem_of_lookup lookup, found⟩
+/-- A class in the list that an extern lookup finds is in one of the list's class lists. -/
+private theorem mem_flatMap_of_extern_lookup {l : List (ExternName × List String)}
+    {key : ExternName} {cls : String} (found : cls ∈ (l.lookup key).getD []) :
+    cls ∈ l.flatMap (·.2) := by
+  induction l with
+  | nil => simp at found
+  | cons head tail ih =>
+    simp only [List.lookup] at found
+    split at found
+    · simp only [Option.getD_some] at found
+      exact List.mem_flatMap.mpr ⟨head, List.mem_cons_self, found⟩
+    · obtain ⟨pair, inTail, inClasses⟩ := List.mem_flatMap.mp (ih found)
+      exact List.mem_flatMap.mpr ⟨pair, List.mem_cons_of_mem head inTail, inClasses⟩
 
 /-- A class the scope does not name weighs nothing. -/
-private theorem Scope.weight_of_not_mem {scope : Scope} {cls : String} (absent : cls ∉ scope.classes) :
-    scope.weight cls = fun _ => 0 := by
+private theorem Scope.weight_of_not_mem {scope : Scope} {cls : String}
+    (absent : cls ∉ scope.classes) : scope.weight cls = fun _ => 0 := by
   funext callee
   cases callee with
   | fn sym =>
@@ -110,25 +133,26 @@ private theorem Scope.weight_of_not_mem {scope : Scope} {cls : String} (absent :
     cases lookup : (scope.budgetsOf sym).lookup cls with
     | none => rfl
     | some n =>
-      have inBudgets := mem_of_lookup lookup
+      have inBudgets := mem_of_str_lookup lookup
       unfold Scope.budgetsOf at inBudgets
       cases callee : scope.callees.lookup sym with
       | none => simp [callee] at inBudgets
       | some budgets =>
         simp only [callee, Option.getD_some] at inBudgets
         have named : ∃ a b, (a, b) ∈ scope.callees ∧ ∃ x, (cls, x) ∈ b :=
-          ⟨sym, budgets, mem_of_lookup callee, n, inBudgets⟩
+          ⟨sym, budgets, mem_of_str_lookup callee, n, inBudgets⟩
         exact
           absent.elim
             (by
-              simp only [Scope.classes, List.mem_eraseDups]; simp [named])
+              simp only [Scope.classes, List.mem_eraseDups]
+              simp [named])
   | externC sym
   | syscall sym =>
     -- an extern's class is among the scope's
     simp only [Scope.weight]
     split
     · rename_i listed
-      have named := List.mem_flatMap.mp (mem_flatMap_of_lookup listed)
+      have named := List.mem_flatMap.mp (mem_flatMap_of_extern_lookup listed)
       exact absent.elim (by simp [Scope.classes, named])
     · rfl
 
@@ -144,11 +168,12 @@ public structure Agrees (classes : ExternName → List String) (scope : Scope) (
     ∀ sym ∈ f.body.callees,
       ∀ cls, Env.Budget (counts classes cls) ((scope.budgetsOf sym).get cls) ctx.env sym
 
-/-- **A function whose check passes keeps its budgets.** A call of a function whose body
+/-- A function whose check passes keeps its budgets. A call of a function whose body
 `Scope.check` accepts with `budgets` appends events to the world, at most `budgets.get cls` of
 each class `cls`, when the classification agrees with the scope and the callees keep their
 budgets. A class the scope names is bounded by the check and `Fn.meaning_budget`, and a class it
 does not name weighs nothing, so the body has no events of it. -/
+-- readability-allow: binders (public API called by Millipede/Link/Events.lean and Millipede/Meta/Events.lean)
 public theorem fn_within {classes : ExternName → List String} {scope : Scope} {ctx : Ctx} {f : Fn}
     {budgets : Budgets} (checked : scope.check f.body budgets = true)
     (agrees : Agrees classes scope ctx f) (cls : String) {args : List Val} {world : World}
