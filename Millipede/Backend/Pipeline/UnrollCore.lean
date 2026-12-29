@@ -107,7 +107,7 @@ public def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
 public def Loop.stepInstrs (lp : Loop) : List (Instr Nat) :=
   [.bin lp.counter .add (.loc lp.counter) (.imm 1), .jmp lp.lHead]
 
-/-- The full instruction sequence of `lp` (ending just before `.label lp.lExit`). -/
+/-- The full instruction sequence of `lp`, ending just before `.label lp.lExit`. -/
 @[expose]
 public def Loop.toInstrs (lp : Loop) : List (Instr Nat) :=
   lp.initInstrs ++ lp.guardInstrs ++ lp.body ++ lp.stepInstrs

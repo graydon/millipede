@@ -657,6 +657,28 @@ private theorem step_successor {L : Type} {setting : Setting L width} [Decidable
   refine ⟨instr, hi, ?_⟩
   cases instr <;> exact hSucc.1
 
+/-- Unpacked invariants for one accepted step of `checkHoistedSeq`. This is proof-only evidence. -/
+private structure HoistedConsSpec (remDefs liveHeader defined : List Nat) (y : Instr Nat)
+    (ys : List (Instr Nat)) (d : Nat) : Prop where
+  /-- `d` is not written in the remaining loop body -/
+  notRemDef : d ∉ remDefs
+  /-- no operand slot of `y` is written in the remaining loop body -/
+  usesNotRem : ∀ x ∈ usesOf y, x ∉ remDefs
+  /-- the remaining hoisted sequence passes `checkHoistedSeq` with `d` recorded as defined -/
+  restOk : checkHoistedSeq remDefs liveHeader (d :: defined) ys = true
+
+/-- Unpack one accepted cons step of `checkHoistedSeq` into `HoistedConsSpec`. -/
+private theorem checkHoistedSeq_cons_ok {remDefs liveHeader defined : List Nat} {y : Instr Nat}
+    {ys : List (Instr Nat)} {d : Nat} (hyd : dstOf y = some d)
+    (hok : checkHoistedSeq remDefs liveHeader defined (y :: ys) = true) :
+    HoistedConsSpec remDefs liveHeader defined y ys d := by
+  simp only [checkHoistedSeq, hyd, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hok
+  have hRem : remDefs.contains d = false := by grind
+  have hUses : ∀ x ∈ usesOf y, remDefs.contains x = false := by grind
+  exact
+    ⟨fun hm => Bool.false_ne_true (hRem.symm.trans (List.contains_iff_mem.mpr hm)), fun x hx hm =>
+      Bool.false_ne_true ((hUses x hx).symm.trans (List.contains_iff_mem.mpr hm)), hok.2⟩
+
 /-- Any valuation update leaving all slots defined in `loop'` unchanged preserves `HoistedHolds` for
 every hoisted instruction. -/
 private theorem hoisted_preserves_of_remDefs {setting : Setting Nat width} (hc : HoistCtx)
@@ -674,22 +696,17 @@ private theorem hoisted_preserves_of_remDefs {setting : Setting Nat width} (hc :
     induction xs generalizing defined with
     | nil => cases hm
     | cons y ys ih =>
-      simp only [checkHoistedSeq] at hok
       cases hyd : dstOf y with
-      | none =>
-        rw [hyd] at hok
-        cases hok
+      | none => simp [checkHoistedSeq, hyd] at hok
       | some d =>
-        simp only [hyd, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hok
+        have hSpec := checkHoistedSeq_cons_ok hyd hok
         rcases List.mem_cons.mp hm with rfl | hm
         · intro x hx
           simp only [List.mem_append, dstOf_defs hyd, List.mem_singleton] at hx
           rcases hx with rfl | hx
-          · exact fun hm =>
-              Bool.false_ne_true (hok.1.1.1.2.symm.trans (List.contains_iff_mem.mpr hm))
-          · exact fun hm =>
-              Bool.false_ne_true ((hok.1.2 x hx).1.symm.trans (List.contains_iff_mem.mpr hm))
-        · exact ih (d :: defined) hok.2 hm
+          · exact hSpec.notRemDef
+          · exact hSpec.usesNotRem x hx
+        · exact ih (d :: defined) hSpec.restOk hm
   exact fun h hm =>
     hoistedHolds_congr
       (fun x hx => agree x (walk [] (hoistedOf hc.code hc.plan) hc.chk.hoistedOk h hm x hx))
@@ -1533,21 +1550,19 @@ private theorem rank_drop_chain (rh : RankedHoist) (g : RankGap rh) :
     let P := (preOf rh.hc.code rh.hc.plan).length
     have hd1 : g.a + d < (loopOf rh.hc.code rh.hc.plan).length := by omega
     obtain ⟨ik, hik⟩ := Option.isSome_iff_exists.mp (isSome_getElem?_iff.mpr hd1)
-    have hprops :=
-      dstOf_isSome_props
-        (checkHoistedSeq_dsts rh.hc.chk.hoistedOk ik
-          (filterMask_get_false ⟨loopOf rh.hc.code rh.hc.plan, rh.hc.plan.mask, rh.hc.chk.maskLen⟩
-            hik (hgap (g.a + d) (by omega) (by omega))))
-    have hCh0 : ik.charge = 0 := by grind
-    have hSuccEq : ∀ c p, ik.succs c p = [p + 1] := by grind
+    have hDst :=
+      checkHoistedSeq_dsts rh.hc.chk.hoistedOk ik
+        (filterMask_get_false ⟨loopOf rh.hc.code rh.hc.plan, rh.hc.plan.mask, rh.hc.chk.maskLen⟩ hik
+          (hgap (g.a + d) (by omega) (by omega)))
     have hsucc : P + (g.a + d) + 1 ∈ ik.succs rh.hc.code (P + (g.a + d)) := by
-      rw [hSuccEq rh.hc.code (P + (g.a + d))]
+      rw [dstOf_isSome_succs hDst rh.hc.code (P + (g.a + d))]
       simp
     have hval : (rh.hc.code[P + (g.a + d) + 1]?).isSome := by
       rw [show P + (g.a + d) + 1 = P + (g.a + (d + 1)) by omega, code_get_loop rh.hc hlt]
       exact isSome_getElem?_iff.mpr hlt
     have hltStep :=
-      rh.ranked.falls (P + (g.a + d)) ik (by rw [code_get_loop rh.hc hd1, hik]) hCh0 _ hsucc hval
+      rh.ranked.falls (P + (g.a + d)) ik (by rw [code_get_loop rh.hc hd1, hik])
+        (dstOf_isSome_charge hDst) _ hsucc hval
     have hle := ih (fun k hk1 hk2 => hgap k hk1 (by omega)) (by omega)
     rw [show P + (g.a + (d + 1)) = P + (g.a + d) + 1 by omega]
     exact Nat.le_trans (Nat.le_of_lt hltStep) hle
@@ -1859,8 +1874,7 @@ private theorem ranked_hoisted (rh : RankedHoist) (e : RankEdge rh)
       e.atPc'] at hget
     exact List.mem_of_getElem? hget.symm
   have hq' := e.succ
-  rw [(dstOf_isSome_props (checkHoistedSeq_dsts rh.hc.chk.hoistedOk e.instr' hmem)).2.2.2
-      rh.hc.code' e.pc',
+  rw [dstOf_isSome_succs (checkHoistedSeq_dsts rh.hc.chk.hoistedOk e.instr' hmem) rh.hc.code' e.pc',
     List.mem_singleton] at hq'
   rw [hq', rh.sr_hoist hlo hhi]
   by_cases hnext :

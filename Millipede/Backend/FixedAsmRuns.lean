@@ -909,6 +909,72 @@ public theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : O
   simp only at h
   split at h <;> cases h <;> rfl
 
+/-- Unpacked fields of `SyscallAbi.Ready.numberReg`. This is proof-only evidence. -/
+private structure NumberRegSpec {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
+    (regs : R → Option (BitVec wordBits)) (number : BitVec wordBits) (native : Nat) : Prop where
+  /-- `native` fits in `wordBits` bits -/
+  lt : native < 2 ^ wordBits
+  /-- `abi.canonical` maps `native` to `number.toNat` -/
+  canon : abi.canonical native = some number.toNat
+  /-- `regs abi.numberReg` holds `native` -/
+  reg : regs abi.numberReg = some (BitVec.ofNat wordBits native)
+
+/-- Unpack an existential `numberReg` witness into `NumberRegSpec`. -/
+private theorem numberReg_spec {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
+    {regs : R → Option (BitVec wordBits)} {number : BitVec wordBits}
+    (h :
+      ∃ native,
+        native < 2 ^ wordBits ∧
+          abi.canonical native = some number.toNat ∧
+          regs abi.numberReg = some (BitVec.ofNat wordBits native)) :
+    ∃ native, NumberRegSpec abi regs number native := by
+  obtain ⟨native, hSpec⟩ := h
+  exact ⟨native, by grind, by grind, by grind⟩
+
+/-- Witness data unpacked from the existential input to `SyscallAbi.ready_of`. This is data. -/
+private structure GenericReadyWitness (wordBits : Nat) where
+  /-- canonical syscall number word -/
+  number : BitVec wordBits
+  /-- syscall argument words -/
+  rest : List (BitVec wordBits)
+  /-- kernel-native syscall number -/
+  native : Nat
+
+/-- Unpacked facts for `GenericReadyWitness` in `SyscallAbi.ready_of`. This is proof-only
+evidence. -/
+private structure GenericReadySpec {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
+    (regs : R → Option (BitVec wordBits)) (vals : List (BitVec wordBits))
+    (w : GenericReadyWitness wordBits) : Prop where
+  /-- `vals` splits into `w.number :: w.rest` -/
+  valsEq : vals = w.number :: w.rest
+  /-- `genericCanonical` maps `w.native` to `w.number.toNat` -/
+  generic : genericCanonical w.native = some w.number.toNat
+  /-- `regs abi.numberReg` holds `w.native` -/
+  reg : regs abi.numberReg = some (BitVec.ofNat wordBits w.native)
+  /-- `linuxSyscallArity` expects `w.rest.length` arguments -/
+  arity : linuxSyscallArity w.number.toNat = some w.rest.length
+  /-- each argument register holds the matching word in `w.rest` -/
+  args :
+    ∀ i (h : i < w.rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some w.rest[i]
+
+/-- Unpack the existential input of `SyscallAbi.ready_of` into `GenericReadyWitness` and
+`GenericReadySpec`. -/
+private theorem genericReady_spec {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
+    {regs : R → Option (BitVec wordBits)} {vals : List (BitVec wordBits)}
+    (h :
+      ∃ number rest native,
+        vals = number :: rest ∧
+          genericCanonical native = some number.toNat ∧
+          regs abi.numberReg = some (BitVec.ofNat wordBits native) ∧
+          linuxSyscallArity number.toNat = some rest.length ∧
+          ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length),
+            regs abi.argRegs[i] = some rest[i]) :
+    ∃ w : GenericReadyWitness wordBits, GenericReadySpec abi regs vals w :=
+  Exists.elim h fun number h1 =>
+    Exists.elim h1 fun rest h2 =>
+      Exists.elim h2 fun native hGen =>
+        ⟨⟨number, rest, native⟩, by grind, by grind, by grind, by grind, by grind⟩
+
 /-- From registers ready for a system call that the shared model makes, the kernel's call has the
 model's result, memory and world, and it ends the process exactly at an exit. -/
 -- readability-allow: binders (public SyscallAbi API called by Target/A64/SelLaws and Target/RV/SelLaws)
@@ -923,19 +989,16 @@ public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : Sysca
           exitStatus :=
             if linuxSyscallExits number.toNat then some ((rest.headD 0).toNat % 256)
             else none } := by
-  obtain ⟨native, hSpec⟩ := ready.numberReg
-  have hlt : native < 2 ^ wordBits := by grind
-  have hcanon : abi.canonical native = some number.toNat := by grind
-  have hreg : machine.regs abi.numberReg = some (BitVec.ofNat wordBits native) := by grind
+  obtain ⟨native, hNum⟩ := numberReg_spec ready.numberReg
   have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
     mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
       have hiBound : i < abi.argRegs.length := by
         simp at hi
         omega
       simpa using ready.args i hi' hiBound
-  simp only [SyscallAbi.perform, performService, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
-    hcanon, ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
-    Option.bind_some, Option.pure_def]
+  simp only [SyscallAbi.perform, performService, hNum.reg, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt hNum.lt, hNum.canon, ready.arity, hargs, BitVec.ofNat_toNat,
+    BitVec.setWidth_eq, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
   rw [perform_results h]
   rfl
 
@@ -953,25 +1016,17 @@ public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi
           linuxSyscallArity number.toNat = some rest.length ∧
           ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length),
             regs abi.argRegs[i] = some rest[i])
-    (h32 : 32 ≤ wordBits) : ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest :=
-  Exists.elim h fun number h1 =>
-    Exists.elim h1 fun rest h2 =>
-      Exists.elim h2 fun native hGen => by
-        have hvals : vals = number :: rest := by grind
-        have hgeneric : genericCanonical native = some number.toNat := by grind
-        have hreg : regs abi.numberReg = some (BitVec.ofNat wordBits native) := by grind
-        have harity : linuxSyscallArity number.toNat = some rest.length := by grind
-        have hargs :
-          ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length),
-            regs abi.argRegs[i] = some rest[i] := by
-          grind
-        have hlt32 : native < 2 ^ 32 := genericCanonical_lt hgeneric
-        have hlt : native < 2 ^ wordBits :=
-          Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) h32)
-        have hRestLe : rest.length ≤ 6 := (linuxSyscallArity_bounds harity).2
-        have hCanonEq : abi.canonical native = some number.toNat := by
-          rw [hcanon]
-          exact hgeneric
-        exact ⟨number, rest, hvals, ⟨native, hlt, hCanonEq, hreg⟩, harity, by omega, hargs⟩
+    (h32 : 32 ≤ wordBits) : ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
+  obtain ⟨w, hSpec⟩ := genericReady_spec h
+  have hlt32 : w.native < 2 ^ 32 := genericCanonical_lt hSpec.generic
+  have hlt : w.native < 2 ^ wordBits :=
+    Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) h32)
+  have hRestLe : w.rest.length ≤ 6 := (linuxSyscallArity_bounds hSpec.arity).2
+  have hCanonEq : abi.canonical w.native = some w.number.toNat := by
+    rw [hcanon]
+    exact hSpec.generic
+  exact
+    ⟨w.number, w.rest, hSpec.valsEq, ⟨w.native, hlt, hCanonEq, hSpec.reg⟩, hSpec.arity, by omega,
+      hSpec.args⟩
 
 end Millipede.Backend

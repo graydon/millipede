@@ -210,6 +210,8 @@ public structure Checked (code : List (Instr Nat)) (plan : LoopPlan) (code' : Li
         (hoistedOf code plan) =
       true
 
+/-- A guarded `Except` branch succeeding implies the guard is `true` and the continuation
+succeeds. -/
 private theorem ite_ok {α : Type} {c : Bool} {e : String} {x : Except String α} {v : α}
     (h : (if !c then .error e else x) = .ok v) : c = true ∧ x = .ok v := by cases c <;> simp_all
 
@@ -273,6 +275,30 @@ public theorem dstOf_isSome_props {instr : Instr Nat} (h : (dstOf instr).isSome 
     | exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
     | exact absurd h (by simp [dstOf])
 
+/-- A pure hoistable instruction defines no label. -/
+public theorem dstOf_isSome_labelOf {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
+    labelOf instr = none := by
+  cases instr <;>
+    first
+    | rfl
+    | exact absurd h (by simp [dstOf])
+
+/-- A pure hoistable instruction has zero tick charge. -/
+public theorem dstOf_isSome_charge {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
+    instr.charge = 0 := by
+  cases instr <;>
+    first
+    | rfl
+    | exact absurd h (by simp [dstOf])
+
+/-- A pure hoistable instruction has only the fallthrough successor `pc + 1`. -/
+public theorem dstOf_isSome_succs {instr : Instr Nat} (h : (dstOf instr).isSome = true)
+    (code : List (Instr Nat)) (pc : Nat) : instr.succs code pc = [pc + 1] := by
+  cases instr <;>
+    first
+    | rfl
+    | exact absurd h (by simp [dstOf])
+
 /-- Length sum of kept and hoisted slices equals the loop slice length. -/
 public theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool)
     (h : mask.length = xs.length) :
@@ -290,8 +316,7 @@ public theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool)
 public theorem filterMask_pure_false_none {xs : List (Instr Nat)} {mask : List Bool}
     (h : ∀ instr ∈ filterMask false xs mask, (dstOf instr).isSome) :
     ∀ instr ∈ filterMask false xs mask, labelOf instr = none ∧ instr.charge = 0 := fun instr hi =>
-  let p := dstOf_isSome_props (h instr hi);
-  ⟨p.1, p.2.1⟩
+  ⟨dstOf_isSome_labelOf (h instr hi), dstOf_isSome_charge (h instr hi)⟩
 
 /-- Every instruction accepted by `checkHoistedSeq` has `dstOf` defined. -/
 public theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs : List (Instr Nat)}

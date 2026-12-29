@@ -55,13 +55,13 @@ public structure RotState where
 public def lookupExpr (exprs : List (Nat × RotExpr)) (s : Nat) : Option RotExpr :=
   (exprs.find? (·.1 == s)).map (·.2)
 
-/-- Remove every fact mentioning `dst` (as defined slot or as expression source). -/
+/-- Remove every fact mentioning `dst` as a defined slot or as an expression source. -/
 @[expose]
 public def RotState.kill (st : RotState) (dst : Nat) : RotState :=
   { u32 := st.u32.filter (· != dst)
     exprs := st.exprs.filter fun p => p.1 != dst && p.2.src != dst }
 
-/-- Whether an operand is statically known to fit in 32 bits (`< 2 ^ 32`). -/
+/-- Whether an operand is statically known to fit below `2 ^ 32`. -/
 @[expose]
 public def u32Op (st : RotState) : Operand Nat → Bool
   | .imm m => m < 2 ^ 32
@@ -138,7 +138,7 @@ public def matchRot (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Optio
   | .bor => matchBorPair true st lhs rhs
   | _ => none
 
-/-- Rewrite one instruction under `st` (when `32 ≤ width`) and produce the next `RotState`. -/
+/-- Rewrite one instruction under `st` when `32 ≤ width` and produce the next `RotState`. -/
 @[expose]
 public def stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) : Instr Nat × RotState :=
   match instr with

@@ -212,7 +212,7 @@ public structure StepPairCtx (width : Nat) where
   /-- source instruction at `state.pc` -/
   instr : Instr Nat
 
-/-- The same instruction (up to label renaming `f`) at the index of each of two states, which
+/-- The same instruction up to label renaming `f` at the index of each of two states, which
 differ only in index and valuation and agree on what the instruction reads. This is proof-only
 evidence. -/
 public structure RenamedInstr (f : Nat → Nat) (code code' : List (Instr Nat))
