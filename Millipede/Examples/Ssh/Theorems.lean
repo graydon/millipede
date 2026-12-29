@@ -5,12 +5,11 @@ public import Millipede.Examples.Ssh.SshServer
 public import Millipede.Link.Traces
 
 /-!
-# End-to-End Security, Confinement & Resource Theorems for `sshServer` and `sshClient`
+# End-to-End Security, Confinement, and Resource Theorems for `sshServer` and `sshClient`
 
-Lifts the SSH-2.0 / SFTP v3 reactor invariants, pre-auth filesystem confinement, KEX / AEAD
-hardening, SFTP path-jail / handle / `getdents64` guarantees, secret zeroization, constant-time
-discipline, and resource bounds (`A1`, `A3`, `A4`, `B1`, `B2`, `B3`, `D1`, `D2`, `D3`, `F1` from
-`doc/plans/theorem_shopping_list.md`) onto `Headline.Holds` machine traces.
+This module lifts the SSH-2.0 and SFTP v3 reactor invariants, pre-auth filesystem confinement,
+key-exchange and AEAD hardening, SFTP path-jail, handle, and `getdents64` guarantees, secret
+zeroization, constant-time discipline, and resource bounds onto `Headline.Holds` machine traces.
 -/
 
 namespace Millipede.Examples.Ssh.Theorems

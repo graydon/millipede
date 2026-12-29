@@ -34,6 +34,10 @@ public abbrev bannerBodyMax : Nat :=
 public abbrev bannerLineBodyMax : Nat :=
   246
 
+/-- Byte length of `"SSH-2.0-"` plus the `\r\n` terminator. -/
+public abbrev bannerFrameOverhead : Nat :=
+  10
+
 /-- Minimum wire block alignment in bytes for SSH binary packets. -/
 public abbrev packetBlockSize : Nat :=
   8
@@ -41,6 +45,10 @@ public abbrev packetBlockSize : Nat :=
 /-- Minimum random padding byte length in an SSH binary packet. -/
 public abbrev minPaddingLen : Nat :=
   4
+
+/-- Maximum padding length returned by `minPadFor` (`minPaddingLen + packetBlockSize - 1`). -/
+public abbrev maxMinPaddingLen : Nat :=
+  11
 
 /-- Maximum random padding byte length in an SSH binary packet. -/
 public abbrev maxPaddingLen : Nat :=
@@ -66,6 +74,26 @@ public abbrev maxPacketLen : Nat :=
 public abbrev maxTagLen : Nat :=
   64
 
+/-- `SSH_MSG_IGNORE` (2). -/
+public abbrev sshMsgIgnore : UInt8 :=
+  2
+
+/-- `SSH_MSG_UNIMPLEMENTED` (3). -/
+public abbrev sshMsgUnimplemented : UInt8 :=
+  3
+
+/-- `SSH_MSG_DEBUG` (4). -/
+public abbrev sshMsgDebug : UInt8 :=
+  4
+
+/-- `SSH_MSG_SERVICE_REQUEST` (5). -/
+public abbrev sshMsgServiceRequest : UInt8 :=
+  5
+
+/-- `SSH_MSG_SERVICE_ACCEPT` (6). -/
+public abbrev sshMsgServiceAccept : UInt8 :=
+  6
+
 /-- `SSH_MSG_KEXINIT` (20). -/
 public abbrev msgKexInit : UInt8 :=
   20
@@ -74,9 +102,45 @@ public abbrev msgKexInit : UInt8 :=
 public abbrev msgNewKeys : UInt8 :=
   21
 
+/-- Lowest key-exchange method-specific message type (30). -/
+public abbrev sshMsgKexMethodMin : UInt8 :=
+  30
+
+/-- Highest key-exchange method-specific message type (49). -/
+public abbrev sshMsgKexMethodMax : UInt8 :=
+  49
+
+/-- `SSH_MSG_USERAUTH_REQUEST` (50). -/
+public abbrev sshMsgUserauthRequest : UInt8 :=
+  50
+
+/-- `SSH_MSG_USERAUTH_FAILURE` (51). -/
+public abbrev sshMsgUserauthFailure : UInt8 :=
+  51
+
 /-- `SSH_MSG_USERAUTH_SUCCESS` (52). -/
 public abbrev msgUserauthSuccess : UInt8 :=
   52
+
+/-- `SSH_MSG_USERAUTH_BANNER` (53). -/
+public abbrev sshMsgUserauthBanner : UInt8 :=
+  53
+
+/-- Lowest user-authentication method-specific message type (60). -/
+public abbrev sshMsgUserauthMethodMin : UInt8 :=
+  60
+
+/-- Highest user-authentication method-specific message type (79). -/
+public abbrev sshMsgUserauthMethodMax : UInt8 :=
+  79
+
+/-- Lowest SSH connection protocol message type (80). -/
+public abbrev sshMsgConnectionMin : UInt8 :=
+  80
+
+/-- Highest SSH connection protocol message type (127). -/
+public abbrev sshMsgConnectionMax : UInt8 :=
+  127
 
 /-- Phase of the SSH-2.0 transport state machine. This is data and proof-only vocabulary. -/
 public inductive TransportState where
@@ -175,20 +239,33 @@ public abbrev crByte : UInt8 :=
 public abbrev spaceByte : UInt8 :=
   0x20
 
+/-- Lowest printable non-space US-ASCII byte (`'!'`, `0x21`). -/
+public abbrev asciiExclam : UInt8 :=
+  0x21
+
+/-- ASCII hyphen-minus (`'-'`, `0x2d`), disallowed in `softwareversion`. -/
+public abbrev asciiHyphen : UInt8 :=
+  0x2d
+
+/-- Highest printable US-ASCII byte (`'~'`, `0x7e`). -/
+public abbrev asciiTilde : UInt8 :=
+  0x7e
+
 /-- The 8-byte `"SSH-2.0-"` prefix. -/
 @[expose]
 public def ssh20Prefix : List UInt8 :=
-  [0x53, 0x53, 0x48, 0x2d, 0x32, 0x2e, 0x30, 0x2d]
+  [('S').toNat.toUInt8, ('S').toNat.toUInt8, ('H').toNat.toUInt8, ('-').toNat.toUInt8,
+    ('2').toNat.toUInt8, ('.').toNat.toUInt8, ('0').toNat.toUInt8, ('-').toNat.toUInt8]
 
 /-- Printable US-ASCII without whitespace or `'-'` for `softwareversion`. -/
 @[expose]
 public def isSoftwareByte (b : UInt8) : Bool :=
-  0x21 ≤ b.toNat && b.toNat ≤ 0x7e && b.toNat != 0x2d
+  asciiExclam.toNat ≤ b.toNat && b.toNat ≤ asciiTilde.toNat && b.toNat != asciiHyphen.toNat
 
 /-- Printable US-ASCII including `' '` for optional banner comments. -/
 @[expose]
 public def isCommentByte (b : UInt8) : Bool :=
-  spaceByte.toNat ≤ b.toNat && b.toNat ≤ 0x7e
+  spaceByte.toNat ≤ b.toNat && b.toNat ≤ asciiTilde.toNat
 
 /-- Body byte sequence encoded after `"SSH-2.0-"` for a `BannerSpec`. -/
 @[expose]
@@ -255,7 +332,8 @@ private theorem all_no_space_of_software {l : List UInt8} (h : l.all isSoftwareB
   simp only [isSoftwareByte, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hs
   exact
     bne_iff_ne.mpr fun heq => by
-      subst heq; simp [spaceByte] at hs
+      subst heq
+      simp [spaceByte, asciiExclam] at hs
 
 private theorem takeWhile_len_le {α : Type} (p : α → Bool) (bs : List α) :
     (bs.takeWhile p).length ≤ bs.length := by
@@ -364,7 +442,9 @@ private theorem bannerBodyBytes_no_lf {b : BannerSpec} (hw : b.Wf) :
     rw [List.all_eq_true]
     intro x hx
     have hx20 := hl x hx
-    exact bne_iff_ne.mpr fun heq => by subst heq; simp [lfByte, spaceByte] at hx20
+    exact bne_iff_ne.mpr fun heq => by
+      subst heq
+      simp [lfByte, spaceByte] at hx20
   rcases hw with ⟨_, hsoft, hcomm, _⟩
   rw [List.all_eq_true] at hsoft
   apply hcheck
@@ -372,7 +452,8 @@ private theorem bannerBodyBytes_no_lf {b : BannerSpec} (hw : b.Wf) :
   simp only [bannerBodyBytes, List.mem_append] at hx
   rcases hx with hx | hx
   · have := hsoft x hx
-    simp only [isSoftwareByte, Bool.and_eq_true, decide_eq_true_eq] at this
+    simp only [isSoftwareByte, asciiExclam, asciiTilde, UInt8.reduceToNat,
+      Bool.and_eq_true, decide_eq_true_eq] at this
     simp only [spaceByte, UInt8.reduceToNat]
     omega
   · cases hc : b.comments with
@@ -478,7 +559,7 @@ public def bannerCodec : Codec.WireCodec BannerSpec where
 /-- Minimal RFC 4253 padding length (4..11) that aligns `5 + payloadLen + padLen` to 8 bytes. -/
 @[expose]
 public def minPadFor (payloadLen : Nat) : Nat :=
-  11 - payloadLen % 8
+  maxMinPaddingLen - payloadLen % packetBlockSize
 
 /-- Well-formedness of an SSH binary packet
 (`4..255` padding, 8-byte aligned, `minPacketLen..maxPacketLen`). -/
@@ -701,38 +782,43 @@ public def TransportState.rank : TransportState → Nat
 /-- Generic transport messages allowed after key exchange (`IGNORE`, `UNIMPLEMENTED`, `DEBUG`). -/
 @[expose]
 public def isGenericTransport (m : Nat) : Bool :=
-  m = 2 || m = 3 || m = 4
+  m = sshMsgIgnore.toNat || m = sshMsgUnimplemented.toNat || m = sshMsgDebug.toNat
 
 /-- Key-exchange method-specific messages (`30..49`). -/
 @[expose]
 public def isKexMethodMsg (m : Nat) : Bool :=
-  30 ≤ m && m ≤ 49
+  sshMsgKexMethodMin.toNat ≤ m && m ≤ sshMsgKexMethodMax.toNat
 
 /-- User authentication messages excluding `SSH_MSG_USERAUTH_SUCCESS` (`52`). -/
 @[expose]
 public def isUserauthMsg (m : Nat) : Bool :=
-  m = 6 || m = 50 || m = 51 || m = 53 || (60 ≤ m && m ≤ 79)
+  m = sshMsgServiceAccept.toNat ||
+    m = sshMsgUserauthRequest.toNat ||
+    m = sshMsgUserauthFailure.toNat ||
+    m = sshMsgUserauthBanner.toNat ||
+    (sshMsgUserauthMethodMin.toNat ≤ m && m ≤ sshMsgUserauthMethodMax.toNat)
 
 /-- Connection protocol messages (`80..127`). -/
 @[expose]
 public def isConnectionMsg (m : Nat) : Bool :=
-  80 ≤ m && m ≤ 127
+  sshMsgConnectionMin.toNat ≤ m && m ≤ sshMsgConnectionMax.toNat
 
 /-- Pure state transition relation of the SSH-2.0 transport state machine. -/
 @[expose]
 public def transportStepSpec (s : TransportState) (ev : TransportEvent) : Option TransportState :=
   match s, ev with
   | .init, .banner => some .bannerSent
-  | .bannerSent, .packet m => if m.toNat = 20 then some .kexInit else none
+  | .bannerSent, .packet m => if m.toNat = msgKexInit.toNat then some .kexInit else none
   | .kexInit, .packet m => if isKexMethodMsg m.toNat then some .kexExchange else none
   | .kexExchange, .packet m =>
     if isKexMethodMsg m.toNat then some .kexExchange
-    else if m.toNat = 21 then some .newKeys else none
+    else if m.toNat = msgNewKeys.toNat then some .newKeys else none
   | .newKeys, .packet m =>
-    if m.toNat = 5 || m.toNat = 6 then some .userAuth
+    if m.toNat = sshMsgServiceRequest.toNat || m.toNat = sshMsgServiceAccept.toNat then
+      some .userAuth
     else if isGenericTransport m.toNat then some .newKeys else none
   | .userAuth, .packet m =>
-    if m.toNat = 52 then some .connected
+    if m.toNat = msgUserauthSuccess.toNat then some .connected
     else if isUserauthMsg m.toNat || isGenericTransport m.toNat then some .userAuth else none
   | .connected, .packet m =>
     if isConnectionMsg m.toNat || isGenericTransport m.toNat then some .connected else none
@@ -768,7 +854,9 @@ public theorem transportStepSpec_rejects_preNewKeys_auth {s : TransportState} {m
     transportStepSpec s (.packet m) = none := by
   cases s <;> simp [TransportState.rank] at hs
   all_goals
-    simp only [transportStepSpec, isKexMethodMsg, Bool.and_eq_true, decide_eq_true_eq]
+    simp only [transportStepSpec, isKexMethodMsg, msgKexInit, msgNewKeys,
+      sshMsgKexMethodMin, sshMsgKexMethodMax, UInt8.reduceToNat,
+      Bool.and_eq_true, decide_eq_true_eq]
     repeat rw [ite_eq_right (by omega)]
 
 /-- Connection protocol messages (`80..127`) are rejected in every pre-connection state. -/
@@ -778,6 +866,10 @@ public theorem transportStepSpec_rejects_preAuth_conn {s : TransportState} {m : 
   cases s <;> try exact absurd rfl hs
   all_goals
     simp only [transportStepSpec, isKexMethodMsg, isUserauthMsg, isGenericTransport,
+      msgKexInit, msgNewKeys, msgUserauthSuccess, sshMsgIgnore, sshMsgUnimplemented, sshMsgDebug,
+      sshMsgServiceRequest, sshMsgServiceAccept, sshMsgKexMethodMin, sshMsgKexMethodMax,
+      sshMsgUserauthRequest, sshMsgUserauthFailure, sshMsgUserauthBanner,
+      sshMsgUserauthMethodMin, sshMsgUserauthMethodMax, UInt8.reduceToNat,
       Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
     repeat rw [ite_eq_right (by omega)]
 
@@ -1275,25 +1367,25 @@ private theorem all_range_iff (lo hi : UInt8) (l : List UInt8) :
 
 private theorem all_software_iff (l : List UInt8) :
     l.all isSoftwareByte = true ↔
-      l.all (fun b => decide (0x21 ≤ b ∧ b ≤ 0x7e)) = true ∧
-        (l.takeWhile (· != 0x2d)).length = l.length := by
+      l.all (fun b => decide (asciiExclam ≤ b ∧ b ≤ asciiTilde)) = true ∧
+        (l.takeWhile (· != asciiHyphen)).length = l.length := by
   rw [takeWhile_ne_eq_len_iff, all_range_iff]
-  simp only [List.all_eq_true, isSoftwareByte, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne]
+  simp only [List.all_eq_true, isSoftwareByte, asciiExclam, asciiTilde, asciiHyphen,
+    Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne]
   constructor
   · intro h
-    exact
-      ⟨fun b hb => (h b hb).1, fun b hb heq =>
-        (h b hb).2
-          (by
-            subst heq; rfl)⟩
+    refine ⟨fun b hb => (h b hb).1, fun b hb heq => (h b hb).2 ?_⟩
+    subst heq
+    rfl
   · rintro ⟨hr, hn⟩ b hb
     exact ⟨hr b hb, fun h45 => hn b hb (UInt8.toNat_inj.mp h45)⟩
 
 private theorem all_comment_iff (l : List UInt8) :
-    l.all isCommentByte = true ↔ l.all (fun b => decide (spaceByte ≤ b ∧ b ≤ 0x7e)) = true := by
+    l.all isCommentByte = true ↔
+      l.all (fun b => decide (spaceByte ≤ b ∧ b ≤ asciiTilde)) = true := by
   rw [all_range_iff]
-  simp only [List.all_eq_true, isCommentByte, spaceByte, Bool.and_eq_true, decide_eq_true_eq,
-    UInt8.reduceToNat]
+  simp only [List.all_eq_true, isCommentByte, spaceByte, asciiTilde, Bool.and_eq_true,
+    decide_eq_true_eq, UInt8.reduceToNat]
 
 private theorem bannerBodySpec_of_parts {body : List UInt8} {sp : Nat}
     (hlen : body.length ≤ bannerLineBodyMax) (hpos : 0 < sp)
@@ -1390,35 +1482,138 @@ private theorem bannerSpec_strip_some {wire : List UInt8} {x1 x2 tag : Slice UIn
   rw [htagEq] at htag
   exact bannerSpec_of_strip_tag hle hline htag
 
-private theorem bannerBodySpec_none_of_rest {d : List UInt8} {x y : Slice UInt8}
-    {l0 h0 l1 h1 sp : Nat} {w0 : Window l0 h0} {w1 : Window l1 h1}
-    (hsp : sp = ((Window.rest x w0).takeWhile (· != spaceByte)).length) (hx : x.toList = d)
-    (hy : y.toList = d) (hlo : w0.lo = w1.lo) (hhi : w0.hi = w1.hi)
-    (hbad :
-      sp = 0 ∨
-        ((Window.rest y w1).take sp).all isSoftwareByte = false ∨
-        (sp < (Window.rest y w1).length ∧
-          ((Window.rest y w1).drop (sp + 1)).all isCommentByte = false)) :
-    bannerBodySpec (Window.rest y w1) = none := by
-  rw [window_rest_eq_pair hx hy hlo hhi] at hsp
-  exact bannerBodySpec_none_of_bad hsp hbad
+/-- Validated banner body after `Codec.stripLineEnd` and `Codec.expectTag` succeed on `wire`.
+This is proof-only evidence. -/
+private structure ParsedBannerBody (wire body : List UInt8) : Prop where
+  /-- `bannerSpec wire` reduces to `bannerBodySpec body`. -/
+  specEq : bannerSpec wire = bannerBodySpec body
+  /-- The body fits within `bannerLineBodyMax`. -/
+  lenLe : body.length ≤ bannerLineBodyMax
+  /-- The body equals the slice of `wire` starting at `bannerPrefixLen`. -/
+  bodyEq : body = (wire.drop bannerPrefixLen).take body.length
 
-private theorem bannerBodySpec_of_rest {d : List UInt8} {x y : Slice UInt8} {l0 h0 l1 h1 sp : Nat}
-    {w0 : Window l0 h0} {w1 : Window l1 h1}
-    (hbodyMax : (Window.rest y w1).length ≤ bannerLineBodyMax) (hpos : 0 < sp)
-    (hsp : sp = ((Window.rest x w0).takeWhile (· != spaceByte)).length) (hx : x.toList = d)
-    (hy : y.toList = d) (hlo : w0.lo = w1.lo) (hhi : w0.hi = w1.hi)
-    (hsoft : ((Window.rest y w1).take sp).all isSoftwareByte = true)
-    (hcomm :
-      sp < (Window.rest y w1).length →
-        ((Window.rest y w1).drop (sp + 1)).all isCommentByte = true) :
-    bannerBodySpec (Window.rest y w1) =
-      some
-        ⟨(Window.rest y w1).take sp,
-          if sp < (Window.rest y w1).length then some ((Window.rest y w1).drop (sp + 1))
-          else none⟩ := by
-  rw [window_rest_eq_pair hx hy hlo hhi] at hsp
-  exact bannerBodySpec_of_parts hbodyMax hpos hsp hsoft hcomm
+private theorem ParsedBannerBody.of_strip_tag {wire line1 line2 tag body : List UInt8}
+    (hline : Parser.takeLine bannerMaxLen wire = some (line1, []))
+    (htag : Parser.tag tag line2 = some ((), body))
+    (hctx : wire.length ≤ bannerMaxLen ∧ tag = ssh20Prefix ∧ line1 = line2) :
+    ParsedBannerBody wire body := by
+  have ⟨hle, hteq, heq⟩ := hctx
+  subst hteq heq
+  have h := bannerSpec_of_strip_tag hle hline htag
+  exact ⟨h.1, h.2.1, h.2.2⟩
+
+private theorem ParsedBannerBody.spec_none_zero {wire body : List UInt8} {sp : Nat}
+    (hb : ParsedBannerBody wire body)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
+    (hzero : sp = 0) :
+    bannerSpec wire = none := by
+  rw [hb.specEq]
+  exact bannerBodySpec_none_of_bad hsp (Or.inl hzero)
+
+private theorem ParsedBannerBody.spec_none_soft_range {wire body : List UInt8} {sp : Nat}
+    (hb : ParsedBannerBody wire body)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
+    (hbad : (body.take sp).all (fun b => decide (asciiExclam ≤ b ∧ b ≤ asciiTilde)) = false) :
+    bannerSpec wire = none := by
+  rw [hb.specEq]
+  refine bannerBodySpec_none_of_bad hsp (Or.inr (Or.inl ?_))
+  refine Bool.eq_false_iff.mpr fun hs => ?_
+  have hr := ((all_software_iff _).mp hs).1
+  rw [hr] at hbad
+  cases hbad
+
+private theorem ParsedBannerBody.spec_none_soft_dash {wire body : List UInt8} {sp : Nat}
+    (hb : ParsedBannerBody wire body)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
+    (hbad : ((body.take sp).takeWhile (· != asciiHyphen)).length ≠ (body.take sp).length) :
+    bannerSpec wire = none := by
+  rw [hb.specEq]
+  refine bannerBodySpec_none_of_bad hsp (Or.inr (Or.inl ?_))
+  exact Bool.eq_false_iff.mpr fun hs => hbad ((all_software_iff _).mp hs).2
+
+private theorem ParsedBannerBody.spec_none_comment {wire body : List UInt8} {sp : Nat}
+    (hb : ParsedBannerBody wire body)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
+    (hlt : sp < body.length)
+    (hbad : (body.drop (sp + 1)).all (fun b => decide (spaceByte ≤ b ∧ b ≤ asciiTilde)) = false) :
+    bannerSpec wire = none := by
+  rw [hb.specEq]
+  refine bannerBodySpec_none_of_bad hsp (Or.inr (Or.inr ⟨hlt, ?_⟩))
+  refine Bool.eq_false_iff.mpr fun hc => ?_
+  have hr := (all_comment_iff _).mp hc
+  rw [hr] at hbad
+  cases hbad
+
+private theorem ParsedBannerBody.spec_ok {wire body : List UInt8} {span : BannerSpan}
+    (hb : ParsedBannerBody wire body)
+    (hsp : span.softLen = (body.takeWhile (· != spaceByte)).length ∧
+      span.bodyLen = body.length ∧ span.hasComments = decide (span.softLen < body.length))
+    (hsoft : (body.take span.softLen).all (fun b => decide (asciiExclam ≤ b ∧ b ≤ asciiTilde)) = true ∧
+      ((body.take span.softLen).takeWhile (· != asciiHyphen)).length = (body.take span.softLen).length)
+    (hcomm : span.softLen < body.length →
+      (body.drop (span.softLen + 1)).all (fun b => decide (spaceByte ≤ b ∧ b ≤ asciiTilde)) = true) :
+    ∃ b, bannerSpec wire = some b ∧ b = span.spec wire := by
+  have hpos : 0 < span.softLen := by
+    have := span.fits.1
+    omega
+  have hsoftLe : span.softLen ≤ body.length := by
+    have := span.fits.2.1
+    omega
+  rw [hb.specEq]
+  refine ⟨_, bannerBodySpec_of_parts hb.lenLe hpos hsp.1 ((all_software_iff _).mpr hsoft)
+    (fun hlt => (all_comment_iff _).mpr (hcomm hlt)), ?_⟩
+  rw [BannerSpan.spec]
+  simp only [hsp.2.1, hsp.2.2]
+  by_cases hlt : span.softLen < body.length
+  · simp only [hlt, decide_true, ite_true, BannerSpec.mk.injEq, Option.some.injEq]
+    exact ⟨by rw [hb.bodyEq, List.take_take, Nat.min_eq_left hsoftLe],
+      congrArg (List.drop (span.softLen + 1)) hb.bodyEq⟩
+  · simp only [hlt, decide_false, Bool.false_eq_true, ite_false, BannerSpec.mk.injEq, and_true]
+    rw [hb.bodyEq, List.take_take, Nat.min_eq_left hsoftLe]
+
+private theorem ParsedBannerBody.rest_len {wire : List UInt8} {x : Slice UInt8}
+    {w : Window 0 x.toList.length} {b : Window w.lo w.hi}
+    (_hb : ParsedBannerBody wire (Window.rest x b)) :
+    (Window.rest x b).length = b.hi - b.lo := by
+  have hw := w.inside
+  have hbi := b.inside
+  change ((x.toList.drop b.lo).take (b.hi - b.lo)).length = b.hi - b.lo
+  rw [List.length_take, List.length_drop]
+  omega
+
+private theorem ParsedBannerBody.align_sp {wire body body' : List UInt8} {sp : Nat}
+    (_hb : ParsedBannerBody wire body)
+    (hsp : sp = (body'.takeWhile (· != spaceByte)).length)
+    (heq : body' = body) :
+    sp = (body.takeWhile (· != spaceByte)).length := by
+  subst heq
+  exact hsp
+
+private theorem ParsedBannerBody.align_take_range {wire body body' : List UInt8}
+    {sp : Nat} {val : Bool}
+    (_hb : ParsedBannerBody wire body)
+    (hr : (body'.take sp).all (fun b => decide (asciiExclam ≤ b ∧ b ≤ asciiTilde)) = val)
+    (heq : body' = body) :
+    (body.take sp).all (fun b => decide (asciiExclam ≤ b ∧ b ≤ asciiTilde)) = val := by
+  subst heq
+  exact hr
+
+private theorem ParsedBannerBody.align_take_dash {wire body body' : List UInt8} {sp d : Nat}
+    (_hb : ParsedBannerBody wire body)
+    (hd : d = ((body'.take sp).takeWhile (· != asciiHyphen)).length)
+    (heq : body' = body) :
+    d = ((body.take sp).takeWhile (· != asciiHyphen)).length := by
+  subst heq
+  exact hd
+
+private theorem ParsedBannerBody.align_drop_range {wire body body' : List UInt8}
+    {k : Nat} {val : Bool}
+    (_hb : ParsedBannerBody wire body)
+    (hr : (body'.drop k).all (fun b => decide (spaceByte ≤ b ∧ b ≤ asciiTilde)) = val)
+    (heq : body' = body) :
+    (body.drop k).all (fun b => decide (spaceByte ≤ b ∧ b ≤ asciiTilde)) = val := by
+  subst heq
+  exact hr
 
 set_option mp.autoProve false in
 public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensures
@@ -1431,423 +1626,94 @@ public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensur
   try? Codec.stripLineEnd (&mut r) bannerMaxLen
   try? Codec.expectTag (&mut r) (&"SSH-2.0-")
   let bodyLen := r.len
-  let sp := Codec.findByte (&mut r) ' '
+  let sp := Codec.findByte (&mut r) spaceByte
   if sp == 0 then
     return err ()
   let mut soft := r.takeReader sp
-  if !Codec.allInRange (&mut soft) 0x21 0x7e then
+  if !Codec.allInRange (&mut soft) asciiExclam asciiTilde then
     return err ()
-  let dash := Codec.findByte (&mut soft) '-'
+  let dash := Codec.findByte (&mut soft) asciiHyphen
   if dash != soft.len then
     return err ()
   let hasComments := sp < bodyLen
   if hasComments then
     r.advance 1
-    if !Codec.allInRange (&mut r) spaceByte 0x7e then
+    if !Codec.allInRange (&mut r) spaceByte asciiTilde then
       return err ()
   out := ⟨sp, bodyLen, hasComments⟩
   return ok ()
 
 mp prove parseBanner by
   mp_vcgen
-  all_goals
-    try (
-        have hf := h_findByte.2.2
-        simp only [hf, Window.start_lo, Window.start_hi] at *)
-  all_goals
-    try (
-        have ha := h_allInRange.2
-        simp only [ha, Window.start_lo, Window.start_hi] at *)
-  all_goals
-    try (
-        have hf2 := h_findByte_2.2.2
-        simp only [hf2, Window.start_lo, Window.start_hi] at *)
-  all_goals
-    try (
-        have ha2 := h_allInRange_2.2
-        simp only [ha2, Window.start_lo, Window.start_hi] at *)
-  all_goals
-    try (
-        fail_if_success show parseBanner.Post _ _ _ _
-        fail_if_success show _ ∧ (_ → _)
-        simp only [Codec.stripLineEnd.Pre, Codec.expectTag.Pre, Codec.findByte.Pre,
-          Codec.allInRange.Pre, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-          Nat.sub_zero, Scalar.toNat, Scalar.bound, id_eq, and_self, ↓reduceIte, sizeMax_eq,
-          decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *)
-  all_goals
-    try (
-        fail_if_success show parseBanner.Post _ _ _ _
-        fail_if_success show _ ∧ (_ → _)
-        first
-        | exact trivial
-        | exact Codec.slice_le_max _
-        | exact Codec.slice_bounds_self _
-        | exact Codec.slice_bounds_zero_self _
-        | exact window_lo_le_hi _
-        | exact window_lo_hi_le _
-        | exact window_lo_hi_max _
-        | exact Codec.window_bounds_of_slice_eq _ (by assumption)
-        | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
-        | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
-        | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
-        | exact Codec.window_sub_bounds _ _
-        | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
-        | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
-        | exact Codec.slice_len_eq_pair (by assumption)
-        | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-        |
-          exact
-            (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption)
-              (by omega)
-        | (apply window_add_bounds _ _; omega)
-        | (apply window_add_bounds_sub _ _ _; omega)
-        | ( show Lean.Order.bot PUnit.unit
-            exfalso
-            first
-            | omega
-            | ( have hline := h_stripLineEnd.1.1 h_ok
-                have htag := h_expectTag.1.1 h_ok_2
-                rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-                obtain ⟨_, hbodyMax, _⟩ :=
-                  bannerSpec_strip_some
-                    (by
-                      unfold bannerMaxLen; omega)
-                    hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega)
-                    (by omega)
-                rw [window_rest_len_eq _ (by assumption)
-                    ((Codec.window_sub_bounds_of_slice_eq _ _
-                        (Eq.symm (by assumption))).2.2.1)] at hbodyMax
-                unfold bannerLineBodyMax at hbodyMax
-                omega))
-        | decide
-        | omega)
-  all_goals
-    try
-      simp only [parseBanner.Post, Codec.stripLineEnd.Post, Codec.expectTag.Post,
-        Codec.findByte.Post, Codec.allInRange.Post, BannerSpan.spec, bannerPrefixLen, Window.len,
-        Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, Scalar.toNat,
-        id_eq, and_true, and_self, ↓reduceIte, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
-  case post.else.ok.ok.else =>
-    have := window_lo_hi_max w
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  case post.else.ok.ok.else =>
-    try simp only [sizeMax_eq]
-    exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-  case
-    post.else.ok.ok.else.else =>
-    have htb := take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  case obligation.else.ok.ok.else.else.else.then.else =>
-    exfalso
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    obtain ⟨_, hbodyMax, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [window_rest_len_eq _ (by assumption)
-        ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hbodyMax
-    unfold bannerLineBodyMax at hbodyMax
-    try simp only [decide_eq_false_iff_not] at *
-    omega
-  case obligation.else.ok.ok.else.else.else.else =>
-    exfalso
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    obtain ⟨_, hbodyMax, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [window_rest_len_eq _ (by assumption)
-        ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hbodyMax
-    unfold bannerLineBodyMax at hbodyMax
-    try simp only [decide_eq_false_iff_not] at *
-    omega
-  case obligation.else.ok.ok.else =>
-    exfalso
-    have := window_lo_hi_max w
-    try simp only [Scalar.bound, sizeMax_eq] at *
-    omega
-  case obligation.else.ok.ok.else =>
-    exfalso
-    have := window_lo_hi_max w
-    try simp only [Scalar.bound, sizeMax_eq] at *
-    omega
-  case obligation.else.ok.ok =>
-    exfalso
-    have := window_lo_hi_max w
-    try simp only [Scalar.bound, sizeMax_eq] at *
-    omega
+  all_goals try exact fun _ h => Result.noConfusion h
+  all_goals try (have hf := h_findByte.2.2; simp only [hf, Window.start_lo, Window.start_hi] at *)
+  all_goals try (have ha := h_allInRange.2; simp only [ha, Window.start_lo, Window.start_hi] at *)
+  all_goals try (have hf2 := h_findByte_2.2.2; simp only [hf2, Window.start_lo, Window.start_hi] at *)
+  all_goals try (have ha2 := h_allInRange_2.2; simp only [ha2, Window.start_lo, Window.start_hi] at *)
+  all_goals try simp only [parseBanner.Post, Codec.stripLineEnd.Pre, Codec.expectTag.Pre,
+    Codec.findByte.Pre, Codec.allInRange.Pre, Codec.stripLineEnd.Post, Codec.expectTag.Post,
+    Codec.findByte.Post, Codec.allInRange.Post, Window.len, Slice.len, Slice.toList_toVector,
+    Nat.zero_add, Nat.add_zero, Nat.sub_zero, Scalar.toNat, Scalar.bound, id_eq, and_true,
+    and_self, ↓reduceIte, sizeMax_eq, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+  all_goals try (
+    fail_if_success show _ ∧ (_ → _); fail_if_success show (∀ _, _) ∧ _
+    fail_if_success show _ → _; fail_if_success show Lean.Order.bot _
+    first
+      | exact trivial | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
+      | exact (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption) (by omega)
+      | (have := window_lo_hi_max w; exact ⟨by omega, by omega, by omega, by omega⟩)
+      | (have htb := take_reader_bounds_0 _ (by assumption) (by assumption) (by omega); exact ⟨by omega, by omega, by omega, by omega⟩)
+      | (apply window_add_bounds _ _; omega) | (apply window_add_bounds_sub _ _ _; omega)
+      | omega | grind (splits := 0) only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax_eq])
+  all_goals try (
+    show Lean.Order.bot PUnit.unit; exfalso; try dsimp only at *
+    try simp only [Scalar.bound, Scalar.bound_usize, sizeMax_eq] at *
+    first | (have := window_lo_hi_max w; omega) | omega)
   case post.then =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    rw [bannerSpec,
-      ite_eq_right
-        (by
-          unfold bannerMaxLen; omega)]
+    exact ⟨⟨(fun h => nomatch h), fun _ => by rw [bannerSpec, ite_eq_right (by unfold bannerMaxLen; omega)]⟩, fun _ _ => trivial⟩
   case post.else.err =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hnone := h_stripLineEnd.1.2 h_err
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hnone
-    rw [bannerSpec,
-      ite_eq_left
-        (by
-          unfold bannerMaxLen; omega),
-      hnone]
+    have hnone := h_stripLineEnd.1.2 h_err; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hnone
+    exact ⟨⟨(fun h => nomatch h), fun _ => by rw [bannerSpec, ite_eq_left (by unfold bannerMaxLen; omega), hnone]⟩, fun _ _ => trivial⟩
   case post.else.ok.err =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.2 h_err
+    have hline := h_stripLineEnd.1.1 h_ok; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
+    exact ⟨⟨(fun h => nomatch h), fun _ => bannerSpec_strip_none (by unfold bannerMaxLen; omega)
+      hline (h_expectTag.1.2 h_err) (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)⟩, fun _ _ => trivial⟩
+  all_goals
+    have hline := h_stripLineEnd.1.1 h_ok; have htag := h_expectTag.1.1 h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    exact
-      bannerSpec_strip_none
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-  case post.else.ok.ok.then =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, _, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [hspec]
-    exact
-      bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
-        (Or.inl (by assumption))
-  case
-    post.else.ok.ok.else.then =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, _, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [hspec]
-    simp only [Bool.not_eq_true'] at h_then
-    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
-      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_then
-    refine
-      bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
-        (Or.inr
-          (Or.inl
-            (Bool.eq_false_iff.mpr fun hs =>
-              not_all_range_of_rest
-                (by
-                  first
-                  | rfl
-                  | assumption)
-                (by
-                  first
-                  | rfl
-                  | assumption)
-                (by omega) (by omega) h_then ((all_software_iff _).mp hs).1)))
-  case
-    post.else.ok.ok.else.else.then =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, _, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [hspec]
-    have hdash := h_findByte_2.2
-    rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash
-    refine
-      bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
-        (Or.inr
-          (Or.inl
-            (Bool.eq_false_iff.mpr fun hs => by
-              have htd :=
-                takeWhile_ne_eq_of_rest_len
-                  (by
-                    first
-                    | rfl
-                    | assumption)
-                  (by
-                    first
-                    | rfl
-                    | assumption)
-                  (by omega) (by omega)
-                  ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)
-                  (by omega) hdash ((all_software_iff _).mp hs).2
-              omega)))
-  case
-    post.else.ok.ok.else.else.else.then.then =>
-    refine ⟨⟨(fun h => nomatch h), fun _ => ?_⟩, fun _ _ => trivial⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, _, _⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [hspec]
-    simp only [Bool.not_eq_true'] at h_then_2
-    rw [h_allInRange_2, Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption),
-      window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption),
-      List.drop_drop] at h_then_2
-    refine
-      bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
-        (Or.inr
-          (Or.inr
-            ⟨by
-              rw [window_rest_len_eq _ (by assumption)
-                  ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)]
-              omega,
-              Bool.eq_false_iff.mpr fun hc =>
-                not_all_range_drop_of_rest
-                  (by
-                    first
-                    | rfl
-                    | assumption)
-                  (by
-                    first
-                    | rfl
-                    | assumption)
-                  (by omega) (by omega) h_then_2 ((all_comment_iff _).mp hc)⟩))
-  case
-    post.else.ok.ok.else.else.else.then.else =>
+    have hpb := ParsedBannerBody.of_strip_tag hline htag
+      ⟨by unfold bannerMaxLen; omega, by simp [ssh20Prefix, *], window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega)⟩
+    have hblen := hpb.rest_len
+  case obligation.else.ok.ok.else.else.else.then.else | obligation.else.ok.ok.else.else.else.else =>
+    exfalso
+    have hle := hpb.lenLe; rw [hblen] at hle; unfold bannerLineBodyMax at hle
+    try simp only [decide_eq_false_iff_not] at *
+    omega
+  all_goals
+    have hsp := hpb.align_sp h_findByte.2 (window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega))
+    try (rw [Codec.window_rest_eq_of_eq _ _ rfl (by assumption), Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_allInRange)
+    try (have hdash := h_findByte_2.2; rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash)
+    try (rw [Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption), window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption), List.drop_drop] at h_allInRange_2)
+  case post.else.ok.ok.then => exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_zero hsp (by assumption)⟩, fun _ _ => trivial⟩
+  case post.else.ok.ok.else.then =>
+    simp only [Bool.not_eq_true'] at h_then; rw [h_allInRange] at h_then
+    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_soft_range hsp (hpb.align_take_range h_then (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega)))⟩, fun _ _ => trivial⟩
+  case post.else.ok.ok.else.else.then =>
+    have hd := hpb.align_take_dash hdash (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_soft_dash hsp (by rw [List.length_take, hblen, Nat.min_eq_left (by omega), ← hd]; omega)⟩, fun _ _ => trivial⟩
+  case post.else.ok.ok.else.else.else.then.then =>
+    simp only [Bool.not_eq_true'] at h_then_2; rw [h_allInRange_2] at h_then_2
+    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_comment hsp (by omega) (hpb.align_drop_range h_then_2 (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega)))⟩, fun _ _ => trivial⟩
+  all_goals
     refine ⟨⟨fun _ => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, hbodyMax, hbodyEq⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    have hrange := eq_true_of_not_bang_eq h_else_3
-    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
-      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
-    have hdash := h_findByte_2.2
-    rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash
-    have hcrange := eq_true_of_not_bang_eq h_else_5
-    rw [h_allInRange_2, Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption),
-      window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption),
-      List.drop_drop] at hcrange
-    rw [hspec]
-    refine
-      ⟨_,
-        bannerBodySpec_of_rest hbodyMax (by omega) hsp (by assumption) (by assumption) (by omega)
-          (by omega) ?_ ?_,
-        ?_⟩
-    · exact
-        (all_software_iff _).mpr
-          ⟨all_range_of_rest
-              (by
-                first
-                | rfl
-                | assumption)
-              (by
-                first
-                | rfl
-                | assumption)
-              (by omega) (by omega) hrange,
-            takeWhile_ne_eq_of_rest_rev_len
-              (by
-                first
-                | rfl
-                | assumption)
-              (by
-                first
-                | rfl
-                | assumption)
-              (by omega) (by omega)
-              ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1) (by omega)
-              hdash (by omega)⟩
-    · intro _
-      exact
-        (all_comment_iff _).mpr
-          (all_range_drop_of_rest
-            (by
-              first
-              | rfl
-              | assumption)
-            (by
-              first
-              | rfl
-              | assumption)
-            (by omega) (by omega) hcrange)
-    · dsimp only at *
-      rw [window_rest_len_eq _ (by assumption)
-          (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
-      rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_pos (by omega), if_pos (by omega)]
-      simp only [bannerPrefixLen, BannerSpec.mk.injEq, Option.some.injEq, true_and]
-      exact drop_take_eq_of_eq (by omega)
-  case
-    post.else.ok.ok.else.else.else.else =>
-    refine ⟨⟨fun _ => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩
-    have hline := h_stripLineEnd.1.1 h_ok
-    have htag := h_expectTag.1.1 h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
-    have hsp := h_findByte.2
-    obtain ⟨hspec, hbodyMax, hbodyEq⟩ :=
-      bannerSpec_strip_some
-        (by
-          unfold bannerMaxLen; omega)
-        hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    have hrange := eq_true_of_not_bang_eq h_else_3
-    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
-      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
-    have hdash := h_findByte_2.2
-    rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash
-    rw [hspec]
-    refine
-      ⟨_,
-        bannerBodySpec_of_rest hbodyMax (by omega) hsp (by assumption) (by assumption) (by omega)
-          (by omega) ?_
-          (fun hlt => by
-            rw [window_rest_len_eq _ (by assumption)
-                ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hlt
-            omega),
-        ?_⟩
-    · exact
-        (all_software_iff _).mpr
-          ⟨all_range_of_rest
-              (by
-                first
-                | rfl
-                | assumption)
-              (by
-                first
-                | rfl
-                | assumption)
-              (by omega) (by omega) hrange,
-            takeWhile_ne_eq_of_rest_rev_len
-              (by
-                first
-                | rfl
-                | assumption)
-              (by
-                first
-                | rfl
-                | assumption)
-              (by omega) (by omega)
-              ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1) (by omega)
-              hdash (by omega)⟩
-    · dsimp only at *
-      rw [window_rest_len_eq _ (by assumption)
-          (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
-      rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_neg (by omega), if_neg (by omega)]
+    have hrange := eq_true_of_not_bang_eq h_else_3; rw [h_allInRange] at hrange
+    have hr := hpb.align_take_range hrange (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    have hd := hpb.align_take_dash hdash (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    refine hpb.spec_ok ⟨hsp, by dsimp only; omega, by dsimp only; simp only [hblen, decide_eq_decide]; omega⟩ ⟨hr, by dsimp only; rw [List.length_take, hblen, Nat.min_eq_left (by omega), ← hd]; omega⟩ ?_
+  case post.else.ok.ok.else.else.else.then.else =>
+    intro _; have hcrange := eq_true_of_not_bang_eq h_else_5; rw [h_allInRange_2] at hcrange
+    exact hpb.align_drop_range hcrange (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+  case post.else.ok.ok.else.else.else.else => intro hlt; dsimp only at hlt; omega
 
 private theorem slice_eq_vec_t {α : Type} {x : Slice α} {n m : Nat} {v1 : Vector α n}
     {v2 : Vector α m} (h1 : x.toList = v1.toList) (h2 : v1.toList = v2.toList) :
@@ -1879,35 +1745,6 @@ private theorem take_packet_of_writes {o a0 a1 a1' a2 a2' a3 a3' a4 : List UInt8
   rw [show 4 + (1 + pay'.length + pad'.length) = l4 by omega, hw4, hw3, hw2, hw1]
   simp [List.append_assoc]
 
-private theorem banner_pre_len {x p : Slice UInt8} {v : Vector UInt8 8} {lo hi : Nat}
-    (hx : x.toList = v.toList) (hlo : lo = 0) (hle : ¬hi < 10 + p.toList.length) :
-    lo + x.toList.length ≤ hi := by
-  have : x.toList.length = 8 := by rw [hx, Vector.length_toList]
-  omega
-
-private theorem banner_pre_2 {x p b : Slice UInt8} {v : Vector UInt8 8} {l0 l1 hi : Nat}
-    (h0 : l0 = 0) (hl : l1 = l0 + p.toList.length) (hp : p.toList = v.toList)
-    (hx : x.toList = b.toList) (hle : ¬hi < 10 + b.toList.length) : l1 + x.toList.length ≤ hi := by
-  have h8 : p.toList.length = 8 := by rw [hp, Vector.length_toList]
-  have hb := congrArg List.length hx
-  omega
-
-private theorem banner_pre_3 {p b body : Slice UInt8} {v : Vector UInt8 8} {l0 l1 l2 hi : Nat}
-    (h0 : l0 = 0) (h1 : l1 = l0 + p.toList.length) (h2 : l2 = l1 + b.toList.length)
-    (hp : p.toList = v.toList) (hb : b.toList = body.toList) (hle : ¬hi < 10 + body.toList.length) :
-    l2 + 1 ≤ hi := by
-  have h8 : p.toList.length = 8 := by rw [hp, Vector.length_toList]
-  have hbl := congrArg List.length hb
-  omega
-
-private theorem banner_pre_4 {p b body : Slice UInt8} {v : Vector UInt8 8} {l0 l1 l2 l3 hi : Nat}
-    (h0 : l0 = 0) (h1 : l1 = l0 + p.toList.length) (h2 : l2 = l1 + b.toList.length)
-    (h3 : l3 = l2 + 1) (hp : p.toList = v.toList) (hb : b.toList = body.toList)
-    (hle : ¬hi < 10 + body.toList.length) : l3 + 1 ≤ hi := by
-  have h8 : p.toList.length = 8 := by rw [hp, Vector.length_toList]
-  have hbl := congrArg List.length hb
-  omega
-
 private theorem banner_obl_false {body : Slice UInt8}
     (hpre : ∃ b : BannerSpec, b.Wf ∧ body.toList = bannerBodyBytes b)
     (h : ¬(id 10 + id body.toList.length < 4294967295 + 1)) : False := by
@@ -1929,9 +1766,9 @@ public mp def atomic formatBanner (body : &[UInt8]) (out : &mut [UInt8]) require
         n ≤ bannerMaxLen ∧
           ∃ b : BannerSpec,
             b.Wf ∧ body.toList = bannerBodyBytes b ∧ out'.toList.take n = encodeBannerSpec b) ∧
-    (result = err () → out.len < 10 + body.len) :
+    (result = err () → out.len < bannerFrameOverhead + body.len) :
   Result Unit usize := do
-  let total := 10 + body.len
+  let total := bannerFrameOverhead + body.len
   if out.len < total then
     return err ()
   let mut w := out.writer
@@ -1944,87 +1781,34 @@ public mp def atomic formatBanner (body : &[UInt8]) (out : &mut [UInt8]) require
 mp prove formatBanner by
   mp_vcgen
   all_goals
-    try
-      simp only [formatBanner.Pre, Codec.writeBytes.Pre, Codec.writeBytes.Post, Codec.writeU8.Pre,
-        Codec.writeU8.Post, Window.pos, Window.end, Slice.len, Slice.toList_toVector,
-        Slice.toList_ofVector, Vector.length_toList, Scalar.toNat, Scalar.bound, Nat.zero_add,
-        Nat.add_zero, Nat.sub_zero, sizeMax_eq, Nat.le_refl, Nat.zero_le, true_and, and_self,
-        ↓reduceIte, decide_eq_true_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.zero_le _
-      | exact Nat.le_refl _
-      | exact window_lo_le_hi _
-      | exact window_lo_hi_le _
-      | exact window_lo_hi_max _
-      | exact Slice.bounded _
-      | exact Codec.slice_le_max _
-      | exact Codec.slice_bounds_self _
-      | exact Codec.slice_bounds_zero_self _
-      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
-      | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
-      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
-      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
-      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
-      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds _ _
-      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
-      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
-      | exact Codec.slice_len_eq_pair (by assumption)
-      | exact Codec.slice_len_eq_vec _ (by assumption)
-      | exact Codec.slice_ofVector_bounds _ (by assumption)
-      | exact Codec.add_le_of_slice_eq (by assumption) (by omega)
-      | exact Codec.add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
-      | decide
-      | omega
+    try simp only [formatBanner.Pre, Codec.writeBytes.Pre, Codec.writeBytes.Post, Codec.writeU8.Pre,
+      Codec.writeU8.Post, Window.pos, Window.end, Slice.len, Slice.toList_toVector,
+      Slice.toList_ofVector, Vector.length_toList, Scalar.toNat, Scalar.bound, Nat.zero_add,
+      Nat.add_zero, Nat.sub_zero, sizeMax_eq, Nat.le_refl, Nat.zero_le, true_and, and_self,
+      ↓reduceIte, decide_eq_true_eq] at *
   all_goals
     try (
-        fail_if_success show formatBanner.Post _ _ _ _
-        fail_if_success show _ → _
-        fail_if_success show ∀ _, _
-        fail_if_success show (∀ _, _) ∧ _
-        first
-        | exact (Codec.window_bounds_of_slice_eq _ (by assumption)).2
-        | exact (Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))).2
-        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)).2
-        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2
-        | exact (Codec.window_bounds_of_vec_eq _ _ (by assumption)).2
-        | exact (Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)).2
-        | exact window_bounds_3_vec _ _ (by assumption)
-        | exact window_sub_bounds_3_vec _ _ _ (by assumption)
-        | exact slice_len_eq_of_vec _ (by assumption)
-        | exact window_lo_hi_max_vec3 _ _ (by assumption) (by assumption) (by assumption)
-        | exact slice_len_vec_to_out _ (by assumption) (by assumption) (by assumption)
-        | exact congrArg List.length (by assumption)
-        | ( rw [Slice.toList_ofVector, Vector.length_toList]
-            exact congrArg List.length (by assumption))
-        | exact banner_pre_len (by assumption) (by omega) (by omega)
-        | exact banner_pre_2 (by omega) (by omega) (by assumption) (by assumption) (by omega)
-        |
-          exact
-            banner_pre_3 (by omega) (by omega) (by omega) (by assumption) (by assumption) (by omega)
-        |
-          exact
-            banner_pre_4 (by omega) (by omega) (by omega) (by omega) (by assumption) (by assumption)
-              (by omega)
-        | ( exfalso
-            exact absurd trivial (by assumption))
-        | ( exfalso
-            exact banner_obl_false h_pre (by assumption))
-        | ( simp only [Vector.toList_mk] at *
-            have h8 :=
-              congrArg List.length
-                (by assumption : _ = ([83, 83, 72, 45, 50, 46, 48, 45] : List UInt8))
-            simp only [List.length_cons, List.length_nil] at h8
-            try have hb := congrArg List.length (by assumption : _ = body.toList)
-            omega))
+      fail_if_success show formatBanner.Post _ _ _ _
+      fail_if_success show _ ∧ (_ → _)
+      fail_if_success show (∀ _, _) ∧ _
+      fail_if_success show _ → _
+      fail_if_success show Lean.Order.bot _
+      first
+      | exact trivial
+      | omega
+      | grind (splits := 0) only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax_eq])
+  case obligation =>
+    exfalso
+    exact banner_obl_false h_pre (by assumption)
+  all_goals
+    try (
+      show Lean.Order.bot PUnit.unit
+      exfalso
+      first
+      | exact absurd trivial (by assumption)
+      | omega)
   case post.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => ?_⟩, fun _ _ => rfl⟩
-    omega
+    exact ⟨⟨(fun _ h => nomatch h), fun _ => by omega⟩, fun _ _ => rfl⟩
   case post.else =>
     obtain ⟨b, hwf, hbody⟩ := h_pre
     have hb := encodeBannerSpec_bounds hwf
@@ -2040,11 +1824,10 @@ mp prove formatBanner by
     have ⟨⟨hw4, hl4, _⟩, _⟩ := h_writeU8_2
     simp only [written] at hw1 hw2 hw3 hw4 hl1 hl2 hl3 hl4
     rw [encodeBannerSpec, ← hbody]
-    exact
-      take_banner_of_writes (by assumption) (by assumption) (by omega) hw1 hl1
-        (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw2 hl2
-        (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
-        (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
+    exact take_banner_of_writes (by assumption) (by assumption) (by omega) hw1 hl1
+      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw2 hl2
+      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
+      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
 
 /-! ## Binary packet codec implementations -/
 
@@ -2052,7 +1835,7 @@ mp prove formatBanner by
 -- for `payloadLen` bytes so the packet aligns to 8 bytes.
 set_option mp.autoProve false in
 public mp def minPadForLen (payloadLen : usize) requires payloadLen ≤ maxPayloadLen ensures
-  result = minPadFor payloadLen : usize := 11 - payloadLen % 8
+  result = minPadFor payloadLen : usize := maxMinPaddingLen - payloadLen % packetBlockSize
 
 mp prove minPadForLen by
   intro payloadLen
@@ -2103,74 +1886,29 @@ public mp def atomic encodePacket (payload : &[UInt8]) (padding : &[UInt8])
 mp prove encodePacket by
   mp_vcgen
   all_goals
-    try
-      simp only [Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
-        Codec.writeBytes.Pre, Codec.writeBytes.Post, Window.pos, Window.end, Slice.len,
-        Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Scalar.toNat,
-        Scalar.bound, id_eq, bne_iff_ne, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-        UInt64.toNat_ofNat', sizeMax_eq, Nat.le_refl, Nat.zero_le, true_and, and_self, ↓reduceIte,
-        decide_eq_true_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.zero_le _
-      | exact Nat.le_refl _
-      | exact window_lo_le_hi _
-      | exact window_lo_hi_le _
-      | exact window_lo_hi_max _
-      | exact Slice.bounded _
-      | exact Codec.slice_le_max _
-      | exact Codec.slice_bounds_self _
-      | exact Codec.slice_bounds_zero_self _
-      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
-      | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
-      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
-      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
-      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
-      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact Codec.window_sub_bounds _ _
-      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
-      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
-      | exact Codec.slice_len_eq_pair (by assumption)
-      | exact Codec.slice_len_eq_vec _ (by assumption)
-      | exact Codec.slice_ofVector_bounds _ (by assumption)
-      | exact Codec.add_le_of_slice_eq (by assumption) (by omega)
-      | exact Codec.add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
-      | decide
-      | omega
+    try simp only [Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+      Codec.writeBytes.Pre, Codec.writeBytes.Post, Window.pos, Window.end, Slice.len,
+      Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Scalar.toNat,
+      Scalar.bound, id_eq, bne_iff_ne, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+      UInt64.toNat_ofNat', sizeMax_eq, Nat.le_refl, Nat.zero_le, true_and, and_self, ↓reduceIte,
+      decide_eq_true_eq] at *
   all_goals
     try (
-        fail_if_success show encodePacket.Post _ _ _ _ _
-        fail_if_success show _ → _
-        fail_if_success show ∀ _, _
-        fail_if_success show (∀ _, _) ∧ _
-        first
-        | exact (Codec.window_bounds_of_slice_eq _ (by assumption)).2
-        | exact (Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))).2
-        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)).2
-        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2
-        | exact (Codec.window_bounds_of_vec_eq _ _ (by assumption)).2
-        | exact (Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)).2
-        | exact window_bounds_3_vec _ _ (by assumption)
-        | exact window_sub_bounds_3_vec _ _ _ (by assumption)
-        | exact slice_len_eq_of_vec _ (by assumption)
-        | exact window_lo_hi_max_vec3 _ _ (by assumption) (by assumption) (by assumption)
-        | exact slice_len_vec_to_out _ (by assumption) (by assumption) (by assumption)
-        | exact congrArg List.length (by assumption)
-        | ( rw [Slice.toList_ofVector, Vector.length_toList]
-            exact congrArg List.length (by assumption))
-        | ( exfalso
-            exact absurd trivial (by assumption))
-        | ( exfalso
-            omega)
-        | ( have h1 := congrArg List.length (by assumption : _ = payload.toList)
-            have h2 := congrArg List.length (by assumption : _ = padding.toList)
-            omega)
-        | ( simp only [Vector.toList_mk, List.length_cons, List.length_nil] at *
-            omega))
+      fail_if_success show encodePacket.Post _ _ _ _ _
+      fail_if_success show (∀ _, _) ∧ _
+      fail_if_success show _ → _
+      fail_if_success show Lean.Order.bot _
+      first
+      | exact trivial
+      | omega
+      | grind (splits := 0) only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax_eq])
+  all_goals
+    try (
+      show Lean.Order.bot PUnit.unit
+      exfalso
+      first
+      | exact absurd trivial (by assumption)
+      | omega)
   case post.else.else.else.else.else.else.else =>
     refine ⟨fun n hn => ?_, fun h => nomatch h⟩
     cases hn
@@ -2187,61 +1925,17 @@ mp prove encodePacket by
       Nat.mod_eq_of_lt (by omega : 1 + payload.toList.length + padding.toList.length < 2 ^ 64),
       UInt8.ofNat_toNat] at hw1 hw2 hw3 hw4
     rw [encodePacketSpec]
-    exact
-      take_packet_of_writes (by omega) hw1 hl1 (slice_eq_vec_t (by assumption) (by assumption))
-        (by omega) hw2 hl2 (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
-        (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
-        (by assumption) (by assumption)
-  case post.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
-  case post.else.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
-  case post.else.else.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
-  case post.else.else.else.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
-  case post.else.else.else.else.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
-  case post.else.else.else.else.else.then =>
-    exact
-      ⟨(fun _ h => nomatch h), fun _ =>
-        Or.inl
-          (by
-            simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
-              packetBlockSize]
-            omega)⟩
+    exact take_packet_of_writes (by omega) hw1 hl1 (slice_eq_vec_t (by assumption) (by assumption))
+      (by omega) hw2 hl2 (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
+      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
+      (by assumption) (by assumption)
   case post.else.else.else.else.else.else.then =>
     exact ⟨(fun _ h => nomatch h), fun _ => Or.inr (by omega)⟩
+  all_goals
+    exact ⟨(fun _ h => nomatch h), fun _ => Or.inl (by
+      simp only [PacketSpec.Wf, minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen,
+        packetBlockSize]
+      omega)⟩
 
 private theorem packetWireSpec_of_parts {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
     (hb :
@@ -2337,289 +2031,125 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
   let n := try? Codec.copyToSlice (&mut payReader) (&mut payloadOut)
   return ok n
 
+/-- Parsed packet header after `Codec.readBE4` and `Codec.readU8` succeed on `wire`.
+This is proof-only evidence. -/
+private structure DecodedPktHdr (wire : List UInt8) (pktLen : Nat) (padByte : UInt8)
+    (body : List UInt8) : Prop where
+  /-- Wire length meets RFC 4253 minimum, maximum, and block-alignment bounds. -/
+  wireOk : minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
+    wire.length % packetBlockSize = 0
+  /-- Big-endian length and padding byte parse from `wire`, leaving `body`. -/
+  parsed : Parser.be4 wire = some (pktLen, padByte :: body)
+
+private theorem DecodedPktHdr.body_len {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
+    (h : DecodedPktHdr wire pktLen padByte body) :
+    body.length = wire.length - 5 := by
+  have hdrop := congrArg List.length ((Parser.be4_eq_some _ _ _).mp h.parsed).2.2
+  rw [List.length_drop, List.length_cons] at hdrop
+  omega
+
+private theorem DecodedPktHdr.spec_none {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
+    (h : DecodedPktHdr wire pktLen padByte body)
+    (hbad : ¬(minPacketBodyLen ≤ pktLen ∧ 4 + pktLen = wire.length ∧
+      minPaddingLen ≤ padByte.toNat ∧ 1 + padByte.toNat ≤ pktLen)) :
+    packetWireSpec wire = none := by
+  rw [packetWireSpec_of_parts h.wireOk h.parsed, ite_eq_right hbad]
+
+private theorem DecodedPktHdr.spec_valid {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
+    (h : DecodedPktHdr wire pktLen padByte body)
+    (hcond : minPacketBodyLen ≤ pktLen ∧ 4 + pktLen = wire.length ∧
+      minPaddingLen ≤ padByte.toNat ∧ 1 + padByte.toNat ≤ pktLen) :
+    packetWireSpec wire =
+      some ⟨body.take (pktLen - 1 - padByte.toNat), body.drop (pktLen - 1 - padByte.toNat)⟩ ∧
+      (body.take (pktLen - 1 - padByte.toNat)).length = pktLen - 1 - padByte.toNat := by
+  have hbl := h.body_len
+  refine ⟨?_, ?_⟩
+  · rw [packetWireSpec_of_parts h.wireOk h.parsed, ite_eq_left hcond]
+  · rw [List.length_take, Nat.min_eq_left (by omega)]
+
+private theorem DecodedPktHdr.of_reads {wire mid1 mid2 body : List UInt8} {pktLen : Nat}
+    {padByte : UInt8}
+    (hbe4 : Parser.be4 wire = some (pktLen, mid1))
+    (hu8 : Parser.u8 mid2 = some (padByte, body))
+    (hctx : (minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
+      wire.length % packetBlockSize = 0) ∧ mid1 = mid2) :
+    DecodedPktHdr wire pktLen padByte body := by
+  have ⟨hwire, hmid⟩ := hctx
+  subst hmid
+  rw [(Parser.u8_eq_some _ _ _).mp hu8] at hbe4
+  exact ⟨hwire, hbe4⟩
+
+private theorem packetWireSpec_none_of_bad_len {wire : List UInt8}
+    (h : ¬(minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
+      wire.length % packetBlockSize = 0)) :
+    packetWireSpec wire = none := by
+  rw [packetWireSpec, ite_eq_right h]
+
+private theorem u64_lt_2_32_toNat {u : UInt64} (h : u < (2 ^ 32 : UInt64)) :
+    u.toNat < 4294967296 := by
+  have hlt := UInt64.lt_iff_toNat_lt.mp h
+  rw [show (2 ^ 32 : UInt64).toNat = 4294967296 from by decide] at hlt
+  exact hlt
+
 mp prove decodePacket by
   mp_vcgen
-  all_goals
-    try (
-        fail_if_success show decodePacket.Post _ _ _ _
-        fail_if_success show _ ∧ (_ → _)
-        simp only [Codec.readBE4.Pre, Codec.readU8.Pre, Codec.copyToSlice.Pre, Codec.readBE4.Post,
-          Codec.readU8.Post, Codec.copyToSlice.Post, Slice.len, Slice.toList_toVector,
-          Slice.toList_ofVector, Vector.length_toList, Window.rest_length_of_slice, Scalar.toNat,
-          id_eq, bne_iff_ne, Nat.zero_add, Nat.add_zero, Nat.sub_zero, sizeMax_eq, and_self,
-          ↓reduceIte, decide_eq_true_eq] at *
-        first
-        | exact trivial
-        | exact Codec.slice_le_max _
-        | exact Codec.slice_bounds_self _
-        | exact Codec.slice_bounds_zero_self _
-        | exact Codec.window_bounds_of_slice_eq _ (by assumption)
-        | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
-        | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
-        | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
-        | exact Codec.window_sub_bounds _ _
-        | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
-        | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
-        | exact Codec.slice_len_eq_pair (by assumption)
-        | exact Codec.slice_ofVector_bounds _ (by assumption)
-        | exact fun _ h => Result.noConfusion h
-        |
-          exact
-            (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption)
-              (by omega)
-        | (apply window_add_bounds _ _; omega)
-        | (apply window_add_bounds_sub _ _ _; omega)
-        | omega)
-  all_goals try simp only [Codec.readBE4.Pre, Codec.readU8.Pre, Codec.copyToSlice.Pre]
-  all_goals
-    try
-      simp only [decodePacket.Post, Codec.readBE4.Post, Codec.readU8.Post, Codec.copyToSlice.Post,
-        Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Window.rest_length_of_slice,
-        Scalar.toNat, id_eq, bne_iff_ne, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
-        ↓reduceIte, decide_eq_true_eq] at *
+  all_goals try exact fun _ h => Result.noConfusion h
+  all_goals try simp only [decodePacket.Post, Codec.readBE4.Pre, Codec.readU8.Pre,
+    Codec.copyToSlice.Pre, Codec.readBE4.Post, Codec.readU8.Post, Codec.copyToSlice.Post,
+    Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
+    Window.rest_length_of_slice, Scalar.toNat, id_eq, bne_iff_ne, Nat.zero_add, Nat.add_zero,
+    Nat.sub_zero, sizeMax_eq, and_self, ↓reduceIte, decide_eq_true_eq] at *
+  all_goals try (
+    fail_if_success show _ ∧ (_ → _); fail_if_success show (∀ _, _) ∧ _
+    fail_if_success show _ → _; fail_if_success show Lean.Order.bot _
+    first
+      | exact trivial | exact absurd u8_add_one_lt_bound (by assumption)
+      | exact (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption) (by omega)
+      | (apply window_add_bounds _ _; omega) | (apply window_add_bounds_sub _ _ _; omega)
+      | omega | grind (splits := 0) only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax_eq])
+  all_goals try (show Lean.Order.bot PUnit.unit; exfalso; first | omega | exact absurd u8_add_one_lt_bound (by assumption))
+  all_goals try exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (packetWireSpec_none_of_bad_len (by
+    simp only [minPacketLen, maxPacketLen, packetBlockSize]; omega))⟩, fun _ _ => trivial⟩
   case obligation.else.else.else.ok =>
-    exfalso
-    have hlt := UInt64.lt_iff_toNat_lt.mp (h_readBE4.1.1 _ h_ok).2
-    rw [show (2 ^ 32 : UInt64).toNat = 4294967296 from by decide] at hlt
-    simp only [sizeMax_eq] at *
-    omega
-  case obligation.else.else.else.ok.ok.else.else.else =>
-    exact absurd u8_add_one_lt_bound (by assumption)
-  case obligation.else.else.else.ok.ok.else.else.else.else.else =>
-    exfalso
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
+    exfalso; have := u64_lt_2_32_toNat (h_readBE4.1.1 _ h_ok).2; omega
+  case post.else.else.else.err =>
+    have hnone := h_readBE4.1.2 h_err; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hnone
+    exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (by rw [packetWireSpec, ite_eq_left
+      (by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩), hnone])⟩, fun _ _ => trivial⟩
+  case post.else.else.else.ok.err =>
+    have hbe4 := (h_readBE4.1.1 _ h_ok).1; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
+    exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (packetWireSpec_of_be4_u8_none
+      (by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩)
+      hbe4 (h_readU8.1.2 h_err) (by assumption) (by assumption) (by omega) (by omega))⟩, fun _ _ => trivial⟩
+  all_goals
+    have hbe4 := (h_readBE4.1.1 _ h_ok).1; have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
     have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    have := window_lo_hi_max w
-    simp only [Scalar.bound, sizeMax_eq] at *
-    omega
-  case obligation.else.else.else.ok.ok.else.else.else.else.else =>
-    exfalso
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    have := window_lo_hi_max w
-    simp only [Scalar.bound, sizeMax_eq] at *
-    omega
-  case post.else.else.else.ok.ok.else.else.else.else.else =>
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    have := window_lo_hi_max w
-    simp only [sizeMax_eq] at *
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  case post.else.else.else.ok.ok.else.else.else.else.else =>
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    have := window_lo_hi_max w
-    exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-  case post.else.else.else.ok.ok.else.else.else.else.else =>
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    exact window_in_sub_bounds (by assumption) (by assumption) (by assumption) (by omega)
-  case post.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    rw [packetWireSpec, ite_eq_right]
-    simp only [minPacketLen, maxPacketLen, packetBlockSize]
-    omega
-  case post.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    rw [packetWireSpec, ite_eq_right]
-    simp only [minPacketLen, maxPacketLen, packetBlockSize]
-    omega
-  case
-    post.else.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    rw [packetWireSpec, ite_eq_right]
-    simp only [minPacketLen, maxPacketLen, packetBlockSize]
-    omega
-  case
-    post.else.else.else.err =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hnone := h_readBE4.1.2 h_err
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hnone
-    rw [packetWireSpec, ite_eq_left, hnone]
-    simp only [minPacketLen, maxPacketLen, packetBlockSize]
-    exact ⟨by omega, by omega, by omega⟩
-  case
-    post.else.else.else.ok.err =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hnone := h_readU8.1.2 h_err
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    exact
-      packetWireSpec_of_be4_u8_none hb hbe4 hnone (by assumption) (by assumption) (by omega)
-        (by omega)
-  case
-    post.else.else.else.ok.ok.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-        (by omega)]
-    exact
-      ite_eq_right
-        (by
-          simp only [minPacketBodyLen, minPaddingLen]; omega)
-  case
-    post.else.else.else.ok.ok.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-        (by omega)]
-    exact
-      ite_eq_right
-        (by
-          simp only [minPacketBodyLen, minPaddingLen]; omega)
-  case
-    post.else.else.else.ok.ok.else.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-        (by omega)]
-    exact
-      ite_eq_right
-        (by
-          simp only [minPacketBodyLen, minPaddingLen]; omega)
-  case
-    post.else.else.else.ok.ok.else.else.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-        (by omega)]
-    exact
-      ite_eq_right
-        (by
-          simp only [minPacketBodyLen, minPaddingLen]; omega)
-  case
-    post.else.else.else.ok.ok.else.else.else.else.then =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inr ?_⟩, fun _ _ => trivial⟩
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨hbl, hw2len⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
-    refine
-      ⟨_, by
-        rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-            (by omega),
-          ite_eq_left
-            (by
-              simp only [minPacketBodyLen, minPaddingLen]
-              exact ⟨by omega, by omega, by omega, by omega⟩)],
-        ?_⟩
-    rw [List.length_take, Nat.min_eq_left (by omega)]
-    omega
-  case
-    post.else.else.else.ok.ok.else.else.else.else.else.err =>
-    refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inr ?_⟩, fun _ _ => ?_⟩
-    · have hcp := h_copyToSlice.1.2 h_err
-      have hbe4 := (h_readBE4.1.1 _ h_ok).1
-      have hu8 := h_readU8.1.1 _ h_ok_2
-      rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-      have ⟨_hbl, hw2len⟩ :=
-        be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
-      have hb :
-        minPacketLen ≤ wire.toList.length ∧
-          wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-        simp only [minPacketLen, maxPacketLen, packetBlockSize]
-        exact ⟨by omega, by omega, by omega⟩
-      refine
-        ⟨_, by
-          rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-              (by omega),
-            ite_eq_left
-              (by
-                simp only [minPacketBodyLen, minPaddingLen]
-                exact ⟨by omega, by omega, by omega, by omega⟩)],
-          ?_⟩
-      have hpLen := congrArg List.length (by assumption : _ = payloadOut.toList)
-      rw [List.length_take, Nat.min_eq_left (by omega)]
-      omega
-    · exact vec_eq_toVector (by assumption) (h_copyToSlice.2 _ h_err).2 (by assumption)
-  case
-    post.else.else.else.ok.ok.else.else.else.else.else.ok =>
-    refine ⟨⟨fun n hn => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩
-    cases hn
+    try first
+      | (exfalso; have := window_lo_hi_max w; simp only [Scalar.bound, sizeMax_eq] at *; omega)
+      | (have := window_lo_hi_max w; exact ⟨by omega, by omega, by omega, by omega⟩)
+      | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
+      | exact window_in_sub_bounds (by assumption) (by assumption) (by assumption) (by omega)
+  all_goals
+    have hdh := DecodedPktHdr.of_reads hbe4 hu8
+      ⟨by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩,
+        window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega)⟩
+    try exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (hdh.spec_none (by simp only [minPacketBodyLen, minPaddingLen]; omega))⟩, fun _ _ => trivial⟩
+  all_goals
+    have ⟨hspec, hplen⟩ := hdh.spec_valid (by simp only [minPacketBodyLen, minPaddingLen]; exact ⟨by omega, by omega, by omega, by omega⟩)
+  case post.else.else.else.ok.ok.else.else.else.else.then =>
+    exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inr ⟨_, hspec, by dsimp only; omega⟩⟩, fun _ _ => trivial⟩
+  case post.else.else.else.ok.ok.else.else.else.else.else.err =>
+    have hcp := h_copyToSlice.1.2 h_err; have hpLen := congrArg List.length (by assumption : _ = payloadOut.toList)
+    exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inr ⟨_, hspec, by dsimp only; omega⟩⟩,
+      fun _ _ => vec_eq_toVector (by assumption) (h_copyToSlice.2 _ h_err).2 (by assumption)⟩
+  case post.else.else.else.ok.ok.else.else.else.else.else.ok =>
+    refine ⟨⟨fun n hn => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩; cases hn
     have ⟨hnEq, hnLe, hout, _⟩ := h_copyToSlice.1.1 _ h_ok_3
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨hbl, hw2len⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hout
-    have hb :
-      minPacketLen ≤ wire.toList.length ∧
-        wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
-      simp only [minPacketLen, maxPacketLen, packetBlockSize]
-      exact ⟨by omega, by omega, by omega⟩
     have hpLen := congrArg List.length (by assumption : _ = payloadOut.toList)
-    refine
-      ⟨_, by
-        rw [packetWireSpec_of_be4_u8_some hb hbe4 hu8 (by assumption) (by assumption) (by omega)
-            (by omega),
-          ite_eq_left
-            (by
-              simp only [minPacketBodyLen, minPaddingLen]
-              exact ⟨by omega, by omega, by omega, by omega⟩)],
-        ?_, by omega, ?_⟩
-    · rw [List.length_take, Nat.min_eq_left (by omega)]
-      omega
-    · exact
-        take_list_eq_of_eq (by assumption) hout
-          (by
-            first
-            | rfl
-            | assumption)
-          (by
-            first
-            | rfl
-            | assumption)
-          (by omega) (by omega)
+    exact ⟨_, hspec, by dsimp only; omega, by omega, take_list_eq_of_eq (by assumption) hout
+      (by first | rfl | assumption) (by first | rfl | assumption) (by omega) (by omega)⟩
 
 /-- Decoding the slice produced by `encodePacket` recovers `payload` and its byte length. -/
 public theorem encodePacket_decodePacket {payload padding out wire payloadOut : Slice UInt8}
@@ -2640,33 +2170,35 @@ public theorem encodePacket_decodePacket {payload padding out wire payloadOut : 
 
 set_option mp.autoProve false in
 private mp def isGenericByte (b : UInt8) ensures result = isGenericTransport b : Bool := do
-  if b == 2 then
+  if b == sshMsgIgnore then
     return true
-  if b == 3 then
+  if b == sshMsgUnimplemented then
     return true
-  if b == 4 then
+  if b == sshMsgDebug then
     return true
   return false
 
 mp prove isGenericByte by
   mp_vcgen
-  all_goals simp_all [isGenericByte.Post, isGenericTransport, beq_iff_eq, ← UInt8.toNat_inj]
+  all_goals
+    simp_all [isGenericByte.Post, isGenericTransport, sshMsgIgnore, sshMsgUnimplemented,
+      sshMsgDebug, beq_iff_eq, ← UInt8.toNat_inj]
 
 set_option mp.autoProve false in
 private mp def isAuthBodyByte (b : UInt8) ensures
   result = (isUserauthMsg b || isGenericTransport b) : Bool := do
   if isGenericByte b then
     return true
-  if b == 6 then
+  if b == sshMsgServiceAccept then
     return true
-  if b == 50 then
+  if b == sshMsgUserauthRequest then
     return true
-  if b == 51 then
+  if b == sshMsgUserauthFailure then
     return true
-  if b == 53 then
+  if b == sshMsgUserauthBanner then
     return true
-  if 60 ≤ b then
-    if b ≤ 79 then
+  if sshMsgUserauthMethodMin ≤ b then
+    if b ≤ sshMsgUserauthMethodMax then
       return true
   return false
 
@@ -2674,7 +2206,10 @@ mp prove isAuthBodyByte by
   mp_vcgen
   all_goals
     simp_all [isAuthBodyByte.Post, isGenericByte.Pre, isGenericByte.Post, isUserauthMsg,
-      isGenericTransport, beq_iff_eq, ← UInt8.toNat_inj, UInt8.le_iff_toNat_le]
+      isGenericTransport, sshMsgServiceAccept, sshMsgUserauthRequest, sshMsgUserauthFailure,
+      sshMsgUserauthBanner, sshMsgUserauthMethodMin, sshMsgUserauthMethodMax,
+      sshMsgIgnore, sshMsgUnimplemented, sshMsgDebug,
+      beq_iff_eq, ← UInt8.toNat_inj, UInt8.le_iff_toNat_le]
     try omega
 
 -- Advance the SSH transport protocol state machine by one banner or packet message type.
@@ -2700,21 +2235,21 @@ public mp def stepTransport (state : TransportState) (isBanner : Bool) (msgType 
     else
       return err ()
   | .kexInit =>
-    if 30 ≤ msgType then
-      if msgType ≤ 49 then
+    if sshMsgKexMethodMin ≤ msgType then
+      if msgType ≤ sshMsgKexMethodMax then
         return ok TransportState.kexExchange
     return err ()
   | .kexExchange =>
-    if 30 ≤ msgType then
-      if msgType ≤ 49 then
+    if sshMsgKexMethodMin ≤ msgType then
+      if msgType ≤ sshMsgKexMethodMax then
         return ok TransportState.kexExchange
     if msgType == msgNewKeys then
       return ok TransportState.newKeys
     return err ()
   | .newKeys =>
-    if msgType == 5 then
+    if msgType == sshMsgServiceRequest then
       return ok TransportState.userAuth
-    if msgType == 6 then
+    if msgType == sshMsgServiceAccept then
       return ok TransportState.userAuth
     if isGenericByte msgType then
       return ok TransportState.newKeys
@@ -2728,8 +2263,8 @@ public mp def stepTransport (state : TransportState) (isBanner : Bool) (msgType 
   | .connected =>
     if isGenericByte msgType then
       return ok TransportState.connected
-    if 80 ≤ msgType then
-      if msgType ≤ 127 then
+    if sshMsgConnectionMin ≤ msgType then
+      if msgType ≤ sshMsgConnectionMax then
         return ok TransportState.connected
     return err ()
 
@@ -2739,7 +2274,12 @@ mp prove stepTransport by
     try
       simp_all [stepTransport.Post, isGenericByte.Pre, isGenericByte.Post, isAuthBodyByte.Pre,
         isAuthBodyByte.Post, transportStepSpec, isKexMethodMsg, isGenericTransport, isUserauthMsg,
-        isConnectionMsg, beq_iff_eq, ← UInt8.toNat_inj, UInt8.le_iff_toNat_le]
+        isConnectionMsg, msgKexInit, msgNewKeys, msgUserauthSuccess,
+        sshMsgIgnore, sshMsgUnimplemented, sshMsgDebug, sshMsgServiceRequest, sshMsgServiceAccept,
+        sshMsgKexMethodMin, sshMsgKexMethodMax, sshMsgUserauthRequest, sshMsgUserauthFailure,
+        sshMsgUserauthBanner, sshMsgUserauthMethodMin, sshMsgUserauthMethodMax,
+        sshMsgConnectionMin, sshMsgConnectionMax,
+        beq_iff_eq, ← UInt8.toNat_inj, UInt8.le_iff_toNat_le]
     try cases isBanner <;> simp_all
     try cases state <;> simp_all
   all_goals
