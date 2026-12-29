@@ -1153,8 +1153,9 @@ private structure BodyExecOut (c : LowerCtFn) (call : LowerCtCall) (q : BodyStag
   fB₂ : Nat
   /-- initial Core states satisfy `LabelSound.Rel` -/
   srel :
-    LabelSound.Rel c.lctx₁.labels
-      (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst')))
+    LabelSound.Rel
+      ⟨c.lctx₁.labels,
+        LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst'))⟩
       ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩
       ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩
   /-- first run body visits are well-typed -/
@@ -1262,10 +1263,15 @@ private theorem fn_body_ret_sameLeak {c : LowerCtFn} {call : LowerCtCall} (hc : 
     (q : BodyStageIn c call) (bo : BodyExecOut c call q) :
     SameLeak c.lctx₁ c.lctx₂ (seqs [q.p.bodyCode, q.p.ret]) q.fst₂₁ q.fst₂₂ := by
   have hlock :=
-    LabelSound.lock hc.ctPrem.envOk (LabelSound.externs_noninterfere .w64 c.lctx₁.labels) hc.hagree
-      (ctCheck_implies_check' q.hbody_chk) bo.srel bo.fnTyped₁ bo.fnTyped₂
-      (fun sym sg m own' inst'' hown => hc.ctPrem.callees sym sg m own' hown inst'') q.hm₁.evalBody
-      q.hm₂.evalBody
+    LabelSound.lock (s :=
+      ⟨⟨⟨c.lctx₁.labels, c.own.resTree.at q.inst'⟩, c.env, .w64, c.o₁, c.o₂⟩, c.fn.body,
+        LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst')), q.chkOut,
+        ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩,
+        ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩, q.out₁, q.out₂⟩)
+      (ctCheck_implies_check' q.hbody_chk) bo.srel
+      ⟨hc.ctPrem.envOk, LabelSound.externs_noninterfere .w64 c.lctx₁.labels, hc.hagree, bo.fnTyped₁,
+        bo.fnTyped₂, fun sym sg m own' inst'' hown => hc.ctPrem.callees sym sg m own' hown inst'',
+        q.hm₁.evalBody, q.hm₂.evalBody⟩
   have hsig_same := hlock.agree (ctCheck_exit_false' q.hbody_chk)
   obtain ⟨_, sigResult₁⟩ := q.hm₁.hasResult
   cases ho₁ : q.out₁ with
@@ -1345,13 +1351,17 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
         typed, tyIs, borrowOk, q.pre.pt, q.pre.pw, q.pre.inv₂, q.pre.dest₂⟩
   let cells := LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst'))
   have srel :
-    LabelSound.Rel c.lctx₁.labels cells ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩
+    LabelSound.Rel ⟨c.lctx₁.labels, cells⟩
+      ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩
       ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩ := by
     simpa [FnLabels.at, cells] using
-      LabelSound.start_rel (by simp [FnLabels.at, q.ptlen]) q.hpub
-        (ShapeAgree.congr (LabelSound.slicesFit_iff q.hslices) q.hshape)
-        (hcall.fit₁.mem fun _ _ h => h.refFree) (hcall.fit₂.mem fun _ _ h => h.refFree) q.hm₁.entry
-        q.hm₂.entry hcall.trace
+      LabelSound.start_rel (s :=
+        ⟨c.lctx₁.labels, c.fn.sig.params, (c.own.at q.inst').params, call.args₁, call.args₂, q.en₁,
+          q.en₂, call.w₁, call.w₂⟩)
+        ⟨by simp [FnLabels.at, q.ptlen], q.hpub,
+          ShapeAgree.congr (LabelSound.slicesFit_iff q.hslices) q.hshape,
+          hcall.fit₁.mem fun _ _ h => h.refFree, hcall.fit₂.mem fun _ _ h => h.refFree, q.hm₁.entry,
+          q.hm₂.entry, hcall.trace⟩
   have htyp₁ := fn_body_visits_typed (c := c) (o := c.o₁) (w := call.w₁) hc hcall.fit₁ q.hm₁.entry
   have htyp₂ := fn_body_visits_typed (c := c) (o := c.o₂) (w := call.w₂) hc hcall.fit₂ q.hm₂.entry
   let pe : PairEnv := ⟨⟨e₁.run, e₂.run, c.lctx₁, c.lctx₂⟩, c.env, c.o₁, c.o₂⟩

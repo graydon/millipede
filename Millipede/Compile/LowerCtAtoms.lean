@@ -82,7 +82,7 @@ public structure AtomPubOut (cs : CtState) (req : AtomPubReq) (fst₁' fst₂' :
 public theorem atomOperand_pub_eq {cs : CtState} {req : AtomPubReq} (ct : CtInv cs)
     (h : req.Ok cs) : ∃ fst₁' fst₂', AtomPubOut cs req fst₁' fst₂' := by
   have hev₂ : req.atom.eval .w64 cs.st₂.cells = some (.scalar req.scalar req.val) := by
-    rw [← Rel.atom_eq ct.rel h.labelOk h.pub, h.eval₁]
+    rw [← Rel.atom_eq (q := ⟨.w64, req.atom, req.label⟩) ct.rel ⟨h.labelOk, h.pub⟩, h.eval₁]
   obtain ⟨f₁, fst₁', hw₁⟩ := atomOperand_word ct.inv₁ h.lowered h.eval₁
   obtain ⟨f₂, fst₂', hw₂⟩ := atomOperand_word ct.inv₂ h.lowered hev₂
   have r₁ : Reaches cs.pr.lctx₁.ctx req.code cs.fst₁ fst₁' := ct.reach₁ ⟨f₁, hw₁.1⟩
@@ -229,8 +229,8 @@ public theorem slice_place_holds {cs : CtState} {req : SlicePlaceReq} (ct : CtIn
   cases hv₁ : req.val₁ <;> simp only [hv₁, Lower.Sim.Holds, h.placeEq, h.tyEq] at holds₁
   rename_i array start len
   rw [hv₁] at hst₁
-  have hlen₁ := ct.rel.holds₁.length
-  have hlen₂ := ct.rel.holds₂.length
+  have hlen₁ : cs.st₁.cells.length = cs.cells.length := ct.rel.holds₁.length
+  have hlen₂ : cs.st₂.cells.length = cs.cells.length := ct.rel.holds₂.length
   have hc_at :=
     List.getElem?_eq_getElem (l := cs.cells)
       (show cs.cells.length - 1 - req.bp.root < cs.cells.length by omega)
@@ -641,27 +641,26 @@ private theorem resolvePlace_index_sameLeak {cs : CtState} {req : IndexPlaceReq}
     exBind_ok
       (by simpa only [h.placeEq, Check.placeTy, Check.placeWritable.placeTy] using h.qOk.typed)
   obtain ⟨tb, hty₂⟩ := exBind_ok hty₁.2
-  obtain ⟨bl, li, hpi₀⟩ := placeLabel_index (by simpa [viewPlace] using h.viewEq)
-  obtain ⟨_, hpi⟩ := hpi₀
-  obtain ⟨hbi', hii'⟩ := Bool.or_eq_false_iff.1 (hpi.2.2.2.2.symm.trans h.pubIdx)
+  obtain ⟨info, hpi⟩ := placeLabel_index (by simpa [viewPlace] using h.viewEq)
+  obtain ⟨hbi', hii'⟩ := Bool.or_eq_false_iff.1 (hpi.indexEq.symm.trans h.pubIdx)
   have hres₁_sp := h.qOk.resolve₁
   simp only [h.placeEq, Core.Place.resolve] at hres₁_sp
   split at hres₁_sp
   case h_2 => simp at hres₁_sp
   rename_i bp iv hbp₁ hiv₁
   obtain ⟨fst₁_b, fst₂_b, pfb⟩ :=
-    ih ⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩ bl
-      ⟨⟨h.qOk.agrees, hstep₁.1, hty₂.1, hbp₁⟩, rfl, hpi.1, hbi'⟩
+    ih ⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩ info.view
+      ⟨⟨h.qOk.agrees, hstep₁.1, hty₂.1, hbp₁⟩, rfl, hpi.viewOk, hbi'⟩
   have hg₁ := grows_resolvePlace' hstep₁.1
   obtain ⟨fst₁_i, fst₂_i, ao⟩ :=
     atomOperand_pub_eq (ct.ofFresh hg₁ pfb.found₁.fresh pfb.found₂.fresh) (req :=
-      ⟨req.idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩)
-      ⟨hstep₂.1, hpi.2.1, hii', Atom.evalScalar_eval hiv₁⟩
+      ⟨req.idx, idxRes.1, idxRes.2, a₂, info.idxLabel, .usize, iv⟩)
+      ⟨hstep₂.1, hpi.idxOk, hii', Atom.evalScalar_eval hiv₁⟩
   have hiv₂ : req.idx.evalScalar .w64 cs.st₂.cells .usize = some iv := by
-    rwa [← Rel.atom_scalar (width := .w64) ct.rel hpi.2.1 hii']
+    rwa [← Rel.atom_scalar (q := ⟨.w64, req.idx, info.idxLabel⟩) ct.rel ⟨hpi.idxOk, hii'⟩]
   let step : IndexStep cs :=
-    ⟨⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩, ⟨req.idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩,
-      fst₁_b, fst₂_b, fst₁_i, fst₂_i⟩
+    ⟨⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩,
+      ⟨req.idx, idxRes.1, idxRes.2, a₂, info.idxLabel, .usize, iv⟩, fst₁_b, fst₂_b, fst₁_i, fst₂_i⟩
   cases hty_rb : rb.ty with
   | arr elem n =>
     cases hloc : rb.loc with
@@ -895,9 +894,9 @@ public theorem set_keeps_refs {cells : List LabelCheck.Cell} {st st' : Core.Stat
     KeepsRefs cells st st' := by
   intro idx c hc href
   obtain ⟨_, hlies⟩ := h.lies
-  obtain ⟨_, _, hli⟩ := hlies
-  have label := hli.1
-  have tref := hli.2.1
+  obtain ⟨_, hli⟩ := hlies
+  have label := hli.cell
+  have tref := hli.noRef
   unfold State.set at hs
   split at hs <;> try cases hs
   split at hs <;> cases hs
@@ -985,7 +984,9 @@ public theorem writeBack_keeps_refs {cells : List LabelCheck.Cell} {req : WriteB
               exact set_keeps_refs ⟨hh, _, hpt.2⟩ hwa
             · cases hwa
           have h2 :=
-            ih vs _ st_mid st' (hh.writeArg hpt.1 hpt.2 (hf final (List.mem_cons_self ..)) hwa).1
+            ih vs _ st_mid st'
+              (hh.writeArg (w := ⟨v, final, path, tree⟩)
+                  ⟨hpt.1, hpt.2, hf final (List.mem_cons_self ..)⟩ hwa).1
               later (fun f hm => hf f (List.mem_cons_of_mem _ hm)) hw'
           exact fun i c hc hr => (h2 i c hc hr).trans (h1 i c hc hr)
         · exact ih vs finals st st' hh later hf hw'

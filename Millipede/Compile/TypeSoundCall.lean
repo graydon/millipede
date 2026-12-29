@@ -707,8 +707,8 @@ public theorem unOp_ok {frame : TyFrame} (call : UnOpCall) (ok : UnOpOk frame.wi
     split at typed
     · rw [← Except.ok.inj typed]
       obtain ⟨n', hconv⟩ := UnOp.conv_word applied fitsA
-      rw [hconv.1]
-      exact valOk_scalar hconv.2.1
+      rw [hconv.eq]
+      exact valOk_scalar hconv.lt
     · exact nomatch typed
   case convW t =>
     rw [hop] at typed applied

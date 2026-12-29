@@ -196,8 +196,10 @@ private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} {exclusi
             obtain ⟨_, same, fits⟩ := finalInfo
             cases same
             obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
-            obtain ⟨elems', rfl, hArr⟩ := TypeSound.fits_arr.mp fits
-            have length := hArr.1
+            obtain ⟨elems', hArr⟩ := TypeSound.fits_arr.mp fits
+            have length := hArr.lengthEq
+            have hval := hArr.valEq
+            subst hval
             obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
             exact
               ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
