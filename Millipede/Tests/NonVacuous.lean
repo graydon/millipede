@@ -107,9 +107,14 @@ divides 16, which every frame's data block is aligned to, and its size is the fr
 def corePremisesCheck (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg)) :
     Bool :=
   (Lower.callSites f.body).isEmpty && (Lower.externSites f.body).isEmpty &&
-    (match Check.fn .w64 (Lower.callSites f.body) f with | .ok () => true | .error _ => false) &&
-    (match Borrow.fn .w64 f with | .ok () => true | .error _ => false) &&
-    16 % flatFn.dataAlign == 0 && flatFn.dataBytes == (X64.link.frameOf allocated).dataBytes
+    (match Check.fn .w64 (Lower.callSites f.body) f with
+    | .ok () => true
+    | .error _ => false) &&
+    (match Borrow.fn .w64 f with
+    | .ok () => true
+    | .error _ => false) &&
+    16 % flatFn.dataAlign == 0 &&
+    flatFn.dataBytes == (X64.link.frameOf allocated).dataBytes
 
 /-- The data block of a frame entered with an aligned stack is aligned to 16 bytes. -/
 theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64}
@@ -118,39 +123,94 @@ theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64}
     Backend.Frame.rbpOffset, Backend.Frame.bodyBytes, Backend.Frame.dataOffset, Backend.roundUp16]
   omega
 
-theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
-    {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : Backend.Placement}
-    (calls : CallEnv 64) (lowered : Lower.lowerFn .w64 f = .ok flatFn)
-    (flat : flatCompiledCheck flatFn placement = some allocated)
-    (check : corePremisesCheck f flatFn allocated = true) (width : core.width = .w64)
-    (oracle : env.oracle = core.oracle)
-    (syscalls : ∀ number sig, (number, sig) ∈ Lower.syscallSites f.body →
-      Lower.SyscallAgrees .w64 env.syscalls number sig) :
-    CoreCompiled (L := X64.link) (hbits := rfl) core f flatFn allocated env placement calls := by
-  simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at check
-  obtain ⟨⟨⟨⟨⟨noCalls, noExterns⟩, checked⟩, borrowed⟩, divides⟩, sameBytes⟩ := check
-  refine ⟨lowered, flatCompiled_of_check env flat, fun rsp aligned room noWrap => ?_⟩
-  have fits := stackBytes_le_stackNeed X64.link placement allocated
-  refine { sameWidth := width, sameOracle := oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
-           externs := ?_, syscalls := syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
+/-- Target, source, and lowering inputs checked by `coreCompiled_of_check`. This is data. -/
+structure CoreCompiledInputs where
+  /-- Core evaluation context -/
+  core : Core.Ctx
+  /-- source Core function -/
+  fn : Core.Fn
+  /-- lowered flat function -/
+  flatFn : Flat.Fn
+  /-- register-allocated linear function -/
+  allocated : Lin.Fn (Lin.Loc X64.Reg)
+  /-- machine environment -/
+  env : X64.MachEnv
+  /-- backend placement -/
+  placement : Backend.Placement
+  /-- call environment for machine calls -/
+  calls : CallEnv 64
+
+/-- Decidable checks and context premises discharged by `coreCompiled_of_check`. This is
+proof-only evidence. -/
+structure CoreCompiledChecks (inputs : CoreCompiledInputs) : Prop where
+  /-- lowering `inputs.fn` produced `inputs.flatFn` -/
+  lowered : Lower.lowerFn .w64 inputs.fn = .ok inputs.flatFn
+  /-- the flat-to-allocated check succeeded -/
+  flat : flatCompiledCheck inputs.flatFn inputs.placement = some inputs.allocated
+  /-- the Core premises check succeeded -/
+  check : corePremisesCheck inputs.fn inputs.flatFn inputs.allocated = true
+  /-- the Core context is 64-bit -/
+  width : inputs.core.width = .w64
+  /-- machine and Core oracles agree -/
+  oracle : inputs.env.oracle = inputs.core.oracle
+  /-- every syscall site agrees with `inputs.env.syscalls` -/
+  syscalls :
+    ∀ number sig,
+      (number, sig) ∈ Lower.syscallSites inputs.fn.body →
+        Lower.SyscallAgrees .w64 inputs.env.syscalls number sig
+
+/-- The decidable `corePremisesCheck` and `flatCompiledCheck` imply `CoreCompiled`. -/
+theorem coreCompiled_of_check (inputs : CoreCompiledInputs) (checks : CoreCompiledChecks inputs) :
+    CoreCompiled (L := X64.link) (hbits := rfl) inputs.core inputs.fn inputs.flatFn inputs.allocated
+      inputs.env inputs.placement inputs.calls := by
+  have hcheck := checks.check
+  simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hcheck
+  have noCalls := hcheck.1.1.1.1.1
+  have noExterns := hcheck.1.1.1.1.2
+  have checked := hcheck.1.1.1.2
+  have borrowed := hcheck.1.1.2
+  have divides := hcheck.1.2
+  have sameBytes := hcheck.2
+  refine
+    ⟨checks.lowered, flatCompiled_of_check inputs.env checks.flat, fun rsp aligned room noWrap =>
+      ?_⟩
+  have fits := stackBytes_le_stackNeed X64.link inputs.placement inputs.allocated
+  refine
+    { sameWidth := checks.width, sameOracle := checks.oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
+      externs := ?_, syscalls := checks.syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
   · -- the block is aligned to 16 bytes, which its alignment divides
-    have sixteen := dataAddrAt_aligned (frame := X64.link.frameOf allocated) aligned
-    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides)
-      (Nat.dvd_of_mod_eq_zero sixteen))
-  · exact fun _ above below => dataBlock_in_callStack fits room above (sameBytes ▸ below)
-  · have := dataBlock_below (L := X64.link) fits room noWrap
+    have sixteen := dataAddrAt_aligned (frame := X64.link.frameOf inputs.allocated) aligned
+    exact
+      Nat.mod_eq_zero_of_dvd
+        (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides) (Nat.dvd_of_mod_eq_zero sixteen))
+  · let inStack : FrameInStack X64.link :=
+      ⟨X64.link.frameOf inputs.allocated, rsp, X64.link.stackNeed inputs.placement inputs.allocated,
+        fits, room⟩
+    intro addr above below
+    rw [sameBytes] at below
+    exact dataBlock_in_callStack inStack above below
+  · let inStack : FrameInStack X64.link :=
+      ⟨X64.link.frameOf inputs.allocated, rsp, X64.link.stackNeed inputs.placement inputs.allocated,
+        fits, room⟩
+    have := dataBlock_below inStack noWrap
     have e8 : X64.target.retBytes = 8 := rfl
-    have frame : X64.target.frameOf allocated = X64.link.frameOf allocated := rfl
-    simp only [Backend.SelTarget.dataAddrAt, e8, frame] at this
+    have frame : X64.target.frameOf inputs.allocated = X64.link.frameOf inputs.allocated := rfl
+    simp only [Backend.SelTarget.dataAddrAt, e8] at this
     have hwb : X64.link.width.bits = X64.target.wordBits := rfl
-    rw [sameBytes]; simp only [Backend.SelTarget.dataAddrAt, e8, frame, hwb]; omega
-  · intro sym sig member; simp [noCalls] at member
-  · intro sym sig member; simp [noExterns] at member
+    rw [sameBytes]
+    simp only [Backend.SelTarget.dataAddrAt, e8, frame, hwb]
+    omega
+  · intro sym sig member
+    simp [noCalls] at member
+  · intro sym sig member
+    simp [noExterns] at member
   · split at checked
-    · rename_i ok; exact ok
+    · rename_i ok
+      exact ok
     · cases checked
   · split at borrowed
-    · rename_i ok; exact ok
+    · rename_i ok
+      exact ok
     · cases borrowed
   · intro sym member
     rw [← Driver.callSites_callees, noCalls] at member
@@ -170,24 +230,45 @@ def entryOkCheck (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (n
   let t := X64.target
   let regArgs := t.kit.conv.args
   state.rip == BitVec.ofNat 64 addr && state.exitStatus.isNone && state.regs .rsp == some rsp &&
-    (rsp.toNat + 8) % 16 == 0 && state.load 8 (X64.Sel.slotMem 0) == some retAddr &&
-    (List.range args.length).all (fun i =>
-      if h : i < regArgs.length then t.regs state regArgs[i] == some (args.getD i 0)
-      else t.wordAt state (rsp + BitVec.ofNat 64 t.retBytes) (8 * (i - regArgs.length)) == some (args.getD i 0)) &&
+    (rsp.toNat + 8) % 16 == 0 &&
+    state.load 8 (X64.Sel.slotMem 0) == some retAddr &&
+    (List.range args.length).all
+      (fun i =>
+        if h : i < regArgs.length then t.regs state regArgs[i] == some (args.getD i 0)
+        else
+          t.wordAt state (rsp + BitVec.ofNat 64 t.retBytes) (8 * (i - regArgs.length)) ==
+            some (args.getD i 0)) &&
     t.keptRegs.all (fun r => (t.regs state r).isSome) &&
-    decide (need ≤ rsp.toNat) && state.mem.writable (rsp.toNat + 8 - need) need &&
+    decide (need ≤ rsp.toNat) &&
+    state.mem.writable (rsp.toNat + 8 - need) need &&
     decide (rsp.toNat + 8 < 2 ^ 64)
 
-theorem entryOk_of_check {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64}
-    {need : Nat} {state : X64.MachState} {rsp : BitVec 64}
-    (check : entryOkCheck addr args retAddr need state rsp = true) :
-    X64.target.EntryOk addr false args retAddr need state rsp := by
+/-- Machine entry state and call-frame parameters checked by `entryOk_of_check`. This is data. -/
+structure EntryOkQuery where
+  /-- entry address -/
+  addr : Nat
+  /-- argument words passed at entry -/
+  args : List (BitVec 64)
+  /-- return address on the stack -/
+  retAddr : BitVec 64
+  /-- required stack budget in bytes -/
+  need : Nat
+  /-- machine state at entry -/
+  state : X64.MachState
+  /-- stack pointer value at entry -/
+  rsp : BitVec 64
+
+/-- The decidable `entryOkCheck` implies `X64.target.EntryOk`. -/
+theorem entryOk_of_check (q : EntryOkQuery)
+    (check : entryOkCheck q.addr q.args q.retAddr q.need q.state q.rsp = true) :
+    X64.target.EntryOk q.addr false q.args q.retAddr q.need q.state q.rsp := by
   simp only [entryOkCheck, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
     List.all_eq_true, List.mem_range, decide_eq_true_eq] at check
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨rip, running⟩, rspAt⟩, aligned⟩, retAt⟩, argsOk⟩, saved⟩, room⟩, writable⟩,
-    noWrap⟩ := check
-  refine ⟨rip, running, rspAt, aligned, retAt, ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, saved,
-    ⟨room, writable⟩, noWrap⟩
+  have argsOk := check.1.1.1.1.2
+  refine
+    ⟨check.1.1.1.1.1.1.1.1.1, check.1.1.1.1.1.1.1.1.2, check.1.1.1.1.1.1.1.2, check.1.1.1.1.1.1.2,
+      check.1.1.1.1.1.2, ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, check.1.1.1.2,
+      ⟨check.1.1.2, check.1.2⟩, check.2⟩
   · change i < X64.target.kit.conv.args.length at lt
     have := argsOk i lt'
     have hwb : X64.target.wordBits = 64 := rfl
@@ -199,10 +280,12 @@ theorem entryOk_of_check {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVe
     have hwb : X64.target.wordBits = 64 := rfl
     have hwb8 : X64.target.wordBytes = 8 := rfl
     simp only [Nat.not_lt.mpr ge, dite_false] at this
-    erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt, Option.getD_some] at this
-    change X64.target.wordAt state (rsp + BitVec.ofNat 64 X64.target.retBytes)
-        (8 * (i - X64.target.kit.conv.args.length)) =
-      some args[i]
+    erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt,
+      Option.getD_some] at this
+    change
+      X64.target.wordAt q.state (q.rsp + BitVec.ofNat 64 X64.target.retBytes)
+          (8 * (i - X64.target.kit.conv.args.length)) =
+        some q.args[i]
     rw [← hwb8] at this
     exact this
 
@@ -223,8 +306,7 @@ theorem memView_of_check {mem : Memory} {base count : Nat} {stack : Nat → Bool
   simp only [runViewCheck, List.all_eq_true, List.mem_range, Bool.and_eq_true,
     Bool.not_eq_true'] at check
   -- an address Lin may access lies in the run
-  have inRun : ∀ a, (runView mem base count).readable a 1 = true →
-      base ≤ a ∧ a < base + count := by
+  have inRun : ∀ a, (runView mem base count).readable a 1 = true → base ≤ a ∧ a < base + count := by
     intro a readable
     simpa [runView, Memory.readable, Region.contains] using readable
   refine ⟨fun _ _ => rfl, fun a readable => ?_, fun a writable => ?_⟩
@@ -251,8 +333,9 @@ def pieceOf (objects : List Obj.Object) (name : String) (instrs : List X64.Instr
     Option Backend.CodePiece := do
   let asm ← (X64.assemble instrs).toOption
   let base ← linkedAddr objects name
-  let bytes ← X64.patchedBytes
-    { codeBase := base, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0 } asm
+  let bytes ←
+    X64.patchedBytes
+        { codeBase := base, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0 } asm
   return ⟨base, bytes⟩
 
 /-- Run the machine until it is about to run the instruction at `target`. -/
@@ -298,9 +381,11 @@ def stepExample (calls : Nat) : Option Example := do
   let stub ← (X64.linuxToolchain.entryStub stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
   let built ← (Link.linkUnits X64.linuxToolchain units countdown.entry).toOption
-  if built.objects ≠ objects then none
-  let fnPieces ← compiled.allocated.fns.mapM fun fn => do
-    pieceOf objects fn.name (← (X64.select fn).toOption)
+  if built.objects ≠ objects then
+    none
+  let fnPieces ←
+    compiled.allocated.fns.mapM fun fn => do
+        pieceOf objects fn.name (← (X64.select fn).toOption)
   let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
   let flatFn ← (Lower.lowerFn .w64 countdownStep).toOption
   let base ← linkedAddr objects countdownStep.name
@@ -316,7 +401,8 @@ def stepExample (calls : Nat) : Option Example := do
   return { flatFn, placement, env, entry, rsp, retAddr, root }
 
 /-- The Core context of the example: no callee, and the machine's oracle. -/
-def exampleCore : Core.Ctx := { width := .w64, env := fun _ _ _ => none, oracle := zeroOracle }
+def exampleCore : Core.Ctx :=
+  { width := .w64, env := fun _ _ _ => none, oracle := zeroOracle }
 
 /-- Whether every premise of `core_realises`, and of `flat_realises` within it, and every premise
 of the `RealisesCore` it concludes holds on the example, at the `calls`-th call of
@@ -338,22 +424,27 @@ def premisesHold (calls root : Nat) : Bool :=
         codeInCheck ex.env ex.entry.mem ex.placement.code &&
         entryOkCheck ex.placement.codeBase [ex.root] ex.retAddr need ex.entry ex.rsp &&
         runViewCheck ex.entry.mem ex.root.toNat 8 stack &&
-        (List.range loadConfig.stackSize).all (fun i =>
-          !ex.entry.undef (loadConfig.stackTop - loadConfig.stackSize + i)) &&
+        (List.range loadConfig.stackSize).all
+          (fun i => !ex.entry.undef (loadConfig.stackTop - loadConfig.stackSize + i)) &&
         (match Lower.Convention.ofSig .w64 countdownStep.sig with
-          | .error _ => false
-          | .ok conv =>
-            (Lower.callView .w64 countdownStep.sig conv [.u64 root] [ex.root.toNat] linMem).represents
-              && (countdownStep.meaning exampleCore [.u64 root] ex.entry.world).isSome)
+        | .error _ => false
+        | .ok conv =>
+          (Lower.callView .w64 countdownStep.sig conv [.u64 root] [ex.root.toNat]
+                linMem).represents &&
+            (countdownStep.meaning exampleCore [.u64 root] ex.entry.world).isSome)
 
 #guard premisesHold 0 40
+
 #guard premisesHold 1 41
+
 #guard !premisesHold 0 41
 
 /-- The system calls `countdown_step` makes agree with Linux's model, the premise of `lower` that
 the guard cannot evaluate. -/
-theorem countdownStep_syscalls : ∀ number sig, (number, sig) ∈ Lower.syscallSites countdownStep.body →
-    Lower.SyscallAgrees .w64 SyscallSpec.linux number sig := by
+theorem countdownStep_syscalls :
+    ∀ number sig,
+      (number, sig) ∈ Lower.syscallSites countdownStep.body →
+        Lower.SyscallAgrees .w64 SyscallSpec.linux number sig := by
   intro number sig member
   simp [countdownStep, Lower.syscallSites] at member
   obtain ⟨rfl, rfl⟩ := member
@@ -362,12 +453,13 @@ theorem countdownStep_syscalls : ∀ number sig, (number, sig) ∈ Lower.syscall
 /-! ## A call of a function of the program -/
 
 /-- The functions of `bumper`. -/
-def bumperFns : List Core.Fn := bumperModule.fns
+def bumperFns : List Core.Fn :=
+  bumperModule.fns
 
 /-- The canonical call environment of `bumper`'s functions. -/
 def bumperCalls : CallEnv 64 :=
-  canonicalCalls .w64 (bumper.meaning zeroOracle)
-    fun sym => (bumperFns.find? (·.name = sym)).map (·.sig)
+  canonicalCalls .w64 (bumper.meaning zeroOracle) fun sym =>
+    (bumperFns.find? (·.name = sym)).map (·.sig)
 
 /-- The data of a real call of `bumper_bump` from `bumper_step`: where the caller's code sits,
 with each symbol's stack its compiled need, the machine, the state at the callee's entry, its
@@ -401,15 +493,16 @@ def callExample : Option CallExample := do
   let stub ← (X64.linuxToolchain.entryStub stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
   let built ← (Link.linkUnits X64.linuxToolchain units bumper.entry).toOption
-  if built.objects ≠ objects then none
-  let fnPieces ← compiled.allocated.fns.mapM fun fn => do
-    pieceOf objects fn.name (← (X64.select fn).toOption)
+  if built.objects ≠ objects then
+    none
+  let fnPieces ←
+    compiled.allocated.fns.mapM fun fn => do
+        pieceOf objects fn.name (← (X64.select fn).toOption)
   let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
   let caller ← compiled.allocated.fns.find? (·.name = bumperStep.name)
   let placement : Backend.Placement :=
     { codeBase := ← linkedAddr objects bumperStep.name, symbolAddr := linkedAddr objects,
-      symbolStack := fun sym =>
-        ((Core.Decl.find? unit.interface.exports sym).map (·.stack)).getD 0,
+      symbolStack := fun sym => ((Core.Decl.find? unit.interface.exports sym).map (·.stack)).getD 0,
       code := fnPieces ++ [stubPiece] }
   let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
@@ -437,9 +530,11 @@ def calleeFactsHold : Bool :=
     | some outcome =>
       ex.callerCalls.contains bump.name &&
         outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
-        ex.entry.world.isPrefixOf outcome.world && outcome.mem.regions == linMem.regions &&
+        ex.entry.world.isPrefixOf outcome.world &&
+        outcome.mem.regions == linMem.regions &&
         decide (8 ≤ ex.placement.symbolStack bump.name) &&
-        ex.final.rip == ex.retAddr && ex.final.exitStatus.isNone &&
+        ex.final.rip == ex.retAddr &&
+        ex.final.exitStatus.isNone &&
         ex.final.regs .rsp == some (ex.rsp + 8) &&
         (X64.Reg.rbp :: X64.calleeSaved).all (fun r => ex.final.regs r == ex.entry.regs r) &&
         ex.final.world == outcome.world &&
@@ -462,7 +557,6 @@ section SourceObligations
 
 open Core
 
-
 /-- The arguments of a call of a function of the reactor's signature: one `u64`. -/
 theorem args_of_admits {args : List Val}
     (admits : Sig.admitsArgs ⟨[.ref true .u64], .unit⟩ .w64 args = true) :
@@ -470,7 +564,8 @@ theorem args_of_admits {args : List Val}
   match args, admits with
   | [.scalar .u64 n], _ => exact ⟨n, rfl⟩
   | [], admits | _ :: _ :: _, admits => simp [Sig.admitsArgs, admitsArgList] at admits
-  | [v], admits =>
+  | [v],
+    admits =>
     cases v <;> simp [Sig.admitsArgs, admitsArgList, Ty.admitsPassed, Ty.admits] at admits
     rename_i s n
     cases s <;> simp at admits
@@ -483,7 +578,8 @@ theorem admits_u64 {n : Nat} (lt : n < 2 ^ 64) :
   exact decide_eq_true lt
 
 /-- The `exit` call `bumper_step` makes with the value `v`. -/
-def exitCall (v : Nat) : ExternCall := { name := .syscall 60, args := [v], bytesIn := [] }
+def exitCall (v : Nat) : ExternCall :=
+  { name := .syscall 60, args := [v], bytesIn := [] }
 
 /-- The contract of `bumper_init`: it sets the root to 40. -/
 def initContract : Contract :=
@@ -491,24 +587,24 @@ def initContract : Contract :=
 
 /-- The contract of `bumper_bump`: on a root below 42 it adds one and makes no extern call. -/
 def bumpContract : Contract :=
-  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42,
-   fun _ args world r => ∀ n, args = [.scalar .u64 n] →
-     r = { result := .unit, finals := [.scalar .u64 (n + 1)], world }⟩
+  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42, fun _ args world r =>
+    ∀ n, args = [.scalar .u64 n] → r = { result := .unit, finals := [.scalar .u64 (n + 1)], world }⟩
 
 /-- The contract of `bumper_step`: on a root below 42 it adds one, and when the sum reaches 42 it
 calls `exit`. -/
 def stepContract : Contract :=
-  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42,
-   fun _ args world r => ∀ n, args = [.scalar .u64 n] →
-     r.finals = [.scalar .u64 (n + 1)] ∧
-       (n + 1 < 42 ∨ ∃ answer, r.world = world ++ [{ call := exitCall (n + 1), answer }])⟩
+  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42, fun _ args world r =>
+    ∀ n,
+      args = [.scalar .u64 n] →
+        r.finals = [.scalar .u64 (n + 1)] ∧
+          (n + 1 < 42 ∨ ∃ answer, r.world = world ++ [{ call := exitCall (n + 1), answer }])⟩
 
 /-- The contracts of `bumper`'s functions. -/
 def bumperContracts (sym : String) : Contract :=
   if sym = bumperStep.name then stepContract
-  else if sym = bumperInit.name then initContract
-  else if sym = bump.name then bumpContract
-  else Contract.trivial
+  else
+    if sym = bumperInit.name then initContract
+    else if sym = bump.name then bumpContract else Contract.trivial
 
 /-- The specs and contracts of `bumper`, and its invariant: the root stays below 42. -/
 def bumperSpecs : ProgramSpecs where
@@ -523,10 +619,10 @@ theorem bump_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : World) (lt
   core_eval [small, bump, Width.w64]
 
 /-- A run of `bumper_step` on a root below 41, where `bumper_bump` adds one. -/
-theorem bumperStep_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : World)
-    (lt : n < 41)
-    (called : env "bumper_bump" [.scalar .u64 n] world =
-      some { result := .unit, finals := [.scalar .u64 (n + 1)], world }) :
+theorem bumperStep_meaning {env : Env} {oracle : Oracle} {n : Nat} {world : World} (lt : n < 41)
+    (called :
+      env "bumper_bump" [.scalar .u64 n] world =
+        some { result := .unit, finals := [.scalar .u64 (n + 1)], world }) :
     bumperStep.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 n] world =
       some { result := .unit, finals := [.scalar .u64 (n + 1)], world := world } := by
   have below : n + 1 < 42 := by omega
@@ -534,8 +630,9 @@ theorem bumperStep_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : Worl
 
 /-- A run of `bumper_step` on the root 41, which calls `exit`. -/
 theorem bumperStep_meaning_exit (env : Env) (oracle : Oracle) (world : World)
-    (called : env "bumper_bump" [.scalar .u64 41] world =
-      some { result := .unit, finals := [.scalar .u64 42], world }) :
+    (called :
+      env "bumper_bump" [.scalar .u64 41] world =
+        some { result := .unit, finals := [.scalar .u64 42], world }) :
     bumperStep.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 41] world =
       some
         { result := .unit, finals := [.scalar .u64 42],
@@ -573,11 +670,13 @@ theorem bumperStep_realizes :
   intro env oracle meets args world _ requires
   obtain ⟨n, rfl, lt⟩ := requires
   -- `bumper_bump` adds one, as its spec says
-  obtain ⟨r, called, -, ensures⟩ := meets "bumper_bump" (fnSpec bumperContracts bump) rfl
-    [.scalar .u64 n] world (admits_u64 (by omega)) ⟨n, rfl, lt⟩
+  obtain ⟨r, bumped⟩ :=
+    meets "bumper_bump" (fnSpec bumperContracts bump) rfl [.scalar .u64 n] world
+      (admits_u64 (by omega)) ⟨n, rfl, lt⟩
+  obtain ⟨called, -, ensures⟩ := bumped
   rw [ensures n rfl] at called
   by_cases below : n < 41
-  · refine ⟨_, bumperStep_meaning env oracle n world below called, ?_, fun m same => ?_⟩
+  · refine ⟨_, bumperStep_meaning below called, ?_, fun m same => ?_⟩
     · simp [fnSpec, bumperStep, Sig.admitsResult, Ty.admits, admitsFinalList, Ty.isExclusive,
         Ty.admitsPassed, Scalar.size]
       exact decide_eq_true (by omega)
@@ -593,9 +692,14 @@ theorem bumperStep_realizes :
 /-- The source obligations of `bumper` hold: each of its functions realises its spec against the
 specs of the functions before it, and `init` and `step` keep the root below 42. -/
 theorem bumper_obligations :
-    SourceObligations X64.linuxToolchain bumper.meaning bumper.entry bumperSpecs where
-  functions := .add bumperModule .empty (by intro sym spec found; cases found)
-    ⟨bump_realizes, bumperInit_realizes, bumperStep_realizes, trivial⟩
+    SourceObligations X64.linuxToolchain bumper.meaning bumper.entry bumperSpecs
+    where
+  functions :=
+    .add bumperModule .empty
+      (by
+        intro sym spec found
+        cases found)
+      ⟨bump_realizes, bumperInit_realizes, bumperStep_realizes, trivial⟩
   initSpec := rfl
   stepSpec := rfl
   initRequires root starts := by
@@ -607,7 +711,9 @@ theorem bumper_obligations :
     have := ensures.symm.trans finals
     simp only [List.cons.injEq, and_true] at this
     exact ⟨40, this.symm, by decide⟩
-  stepRequires _ known := let ⟨n, same, lt⟩ := known; ⟨n, by rw [same], lt⟩
+  stepRequires _ known :=
+    let ⟨n, same, lt⟩ := known;
+    ⟨n, by rw [same], lt⟩
   stepPreserves root root' world r known ensures finals continues := by
     obtain ⟨n, rfl, lt⟩ := known
     obtain ⟨finals', grows⟩ := ensures n rfl
@@ -616,8 +722,8 @@ theorem bumper_obligations :
     subst this
     rcases grows with below | ⟨answer, extended⟩
     · exact ⟨n + 1, rfl, below⟩
-    · simp [Reactor.Continues, extended, Reactor.cutAtExit, exitCall,
-        linuxSyscallExits, Backend.linuxExits] at continues
+    · simp [Reactor.Continues, extended, Reactor.cutAtExit, exitCall, linuxSyscallExits,
+        Backend.linuxExits] at continues
 
 /-- The source reactor of `bumper` never gets stuck, under every oracle. -/
 theorem bumper_safe (oracle : Oracle) :
@@ -640,7 +746,9 @@ def headlineAssumptionsHold (program : TestProgram) : Bool :=
       decide (built.codeStack ≤ loadConfig.stackSize)
 
 #guard headlineAssumptionsHold countdown
+
 #guard headlineAssumptionsHold bumper
+
 #guard headlineAssumptionsHold multi
 
 /-- The premise of the headline theorem that `bumper`'s module is compiled one at a time holds
@@ -650,11 +758,11 @@ theorem bumper_separate {unit : CompiledUnit} (compiled : bumper.units = .ok [un
   have compiledUnit : Driver.compileUnit X64.linuxToolchain [] bumperModule = .ok unit := by
     revert compiled
     simp only [bumper, TestProgram.single, TestProgram.units]
-    cases Driver.compileUnit X64.linuxToolchain [] bumperModule <;>
-      simp [Except.map]
-  exact .add { imports := [], module := bumperModule, unit } .empty
-    { imports := fun _ member => by simp [CompileStep.known] at member
-      compiles := .module rfl rfl compiledUnit }
+    cases Driver.compileUnit X64.linuxToolchain [] bumperModule <;> simp [Except.map]
+  exact
+    .add { imports := [], module := bumperModule, unit } .empty
+      { imports := fun _ member => by simp [CompileStep.known] at member
+        compiles := .module rfl rfl compiledUnit }
 
 /-- `bumper`'s one module compiles, so `bumper_separate` applies. -/
 def bumperCompiles : Bool :=
@@ -663,7 +771,6 @@ def bumperCompiles : Bool :=
   | _ => false
 
 #guard bumperCompiles
-
 
 /-! ## What the build places for the reactor
 
@@ -687,31 +794,51 @@ def entryCodeCheck (run : HeadlineRun) (placement : Backend.Placement) (stubStep
   placement.symbolAddr callee.sym == some callee.addr && decide (8 ≤ callee.need) &&
     decide (X64.reactorStack run.rootBytes + callee.need ≤ run.config.stackSize) &&
     (match run.built.stackBound with
-      | some bound => decide (X64.reactorStack run.rootBytes + callee.need ≤ bound)
-      | none => true) &&
+    | some bound => decide (X64.reactorStack run.rootBytes + callee.need ≤ bound)
+    | none => true) &&
     (match run.built.stepBound with
-    | some bound => match callee.cost with
+    | some bound =>
+      match callee.cost with
       | some cost => decide (stubSteps + cost ≤ bound)
       | none => false
     | none => true) &&
     (X64.link.cCall (run.env X64.link) callee.addr).isNone
 
-theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {stubSteps : Nat}
-    {callee : Callee} (check : entryCodeCheck run placement stubSteps callee = true)
-    (meaning : callee.meaning = run.meaning run.oracle callee.sym)
-    (realises : RealisesCore X64.link (hbits := rfl) (run.env X64.link) placement.code callee.addr callee.need callee.cost
-      run.entry.reactorSig callee.meaning) :
-    EntryCode X64.link run placement stubSteps callee := by
+/-- Run, placement, stub step count, and callee checked by `entryCode_of_check`. This is data. -/
+structure EntryCodeTarget where
+  /-- linked run -/
+  run : HeadlineRun
+  /-- backend placement -/
+  placement : Backend.Placement
+  /-- stub steps before entering the callee -/
+  stubSteps : Nat
+  /-- reactor entry callee -/
+  callee : Callee
+
+/-- The decidable `entryCodeCheck` together with `meaning` and `realises` implies `EntryCode`. -/
+theorem entryCode_of_check (target : EntryCodeTarget)
+    (check : entryCodeCheck target.run target.placement target.stubSteps target.callee = true)
+    (meaning : target.callee.meaning = target.run.meaning target.run.oracle target.callee.sym)
+    (realises :
+      RealisesCore
+        { env := target.run.env X64.link, code := target.placement.code, addr := target.callee.addr,
+          need := target.callee.need, sig := target.run.entry.reactorSig, hbits := rfl }
+        target.callee.cost target.callee.meaning) :
+    EntryCode X64.link target.run target.placement target.stubSteps target.callee := by
   simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
-  obtain ⟨⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩, noC⟩ := check
-  refine ⟨meaning, placed, rfl, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_,
-    Option.isNone_iff_eq_none.mp noC⟩
-  · have hrb : run.rootBytes (if X64.target.wordBits = 32 then Core.Width.w32 else Core.Width.w64) =
-        run.rootBytes := rfl
+  have stack := check.1.1.2
+  have steps := check.1.2
+  refine
+    ⟨meaning, check.1.1.1.1.1, rfl, realises, check.1.1.1.1.2, check.1.1.1.2, fun bound hasBound =>
+      ?_, fun bound hasBound => ?_, Option.isNone_iff_eq_none.mp check.2⟩
+  · have hrb :
+      target.run.rootBytes (if X64.target.wordBits = 32 then Core.Width.w32 else Core.Width.w64) =
+        target.run.rootBytes :=
+      rfl
     erw [hrb]
     simpa [hasBound] using stack
   · rw [hasBound] at steps
-    cases costIs : callee.cost with
+    cases costIs : target.callee.cost with
     | none => simp [costIs] at steps
     | some cost => exact ⟨cost, rfl, by simpa [costIs] using steps⟩
 
@@ -719,51 +846,60 @@ theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {
 `bytes`, a piece of the placement's code, which the memory holds, and at the entry. -/
 def stubPlacedCheck (run : HeadlineRun) (placement : Backend.Placement) (asm : X64.AsmOut)
     (bytes : List UInt8) : Bool :=
-  (X64.assemble (X64.reactorInstrs run.stub)).toOption == some asm && X64.patchedBytes placement asm == some bytes &&
+  (X64.assemble (X64.reactorInstrs run.stub)).toOption == some asm &&
+    X64.patchedBytes placement asm == some bytes &&
     decide ((⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code) &&
     Backend.SelTarget.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
     codeInCheck (run.env X64.link) run.loaded.memory placement.code
 
 theorem stubPlaced_of_check {run : HeadlineRun} {placement : Backend.Placement} {asm : X64.AsmOut}
     {bytes : List UInt8} (check : stubPlacedCheck run placement asm bytes = true) :
-    X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧ X64.patchedBytes placement asm = some bytes ∧
+    X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧
+      X64.patchedBytes placement asm = some bytes ∧
       (⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code ∧
       Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
       X64.target.CodeIn (run.env X64.link) run.loaded.memory placement.code := by
   simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
-  obtain ⟨⟨⟨⟨assembled, patched⟩, piece⟩, start⟩, code⟩ := check
-  refine ⟨?_, patched, piece, start, codeIn_of_check code⟩
+  have assembled := check.1.1.1.1
+  refine ⟨?_, check.1.1.1.2, check.1.1.2, check.1.2, codeIn_of_check check.2⟩
   revert assembled
   cases X64.assemble (X64.reactorInstrs run.stub) <;> simp [Except.toOption]
 
 /-- Whether every premise of `ReactorCode` but the realisations of `init` and `step` holds for a
 program under the test's load, its reactor placed as the link places it. The placement's code is
 the reactor's piece, read from the linked objects alone. -/
-def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
-  let units ← program.units.toOption
-  let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
-  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
-  let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
-    loaded, .ended [], [], [], []⟩
-  let objects := built.objects
-  let asm ← (X64.assemble (X64.reactorInstrs run.stub)).toOption
-  let codeBase ← linkedAddr objects "_start"
-  let placement : Backend.Placement :=
-    { codeBase := codeBase, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0 }
-  let bytes ← X64.patchedBytes placement asm
-  let placement := { placement with code := [⟨codeBase, bytes⟩] }
-  let decls := CompiledUnit.exports units
-  let init ← placedCallee objects decls (program.meaning zeroOracle program.entry.init)
-    program.entry.init
-  let step ← placedCallee objects decls (program.meaning zeroOracle program.entry.step)
-    program.entry.step
-  if stubPlacedCheck run placement asm bytes &&
-      entryCodeCheck run placement (X64.reactorSteps run.rootBytes).1 init &&
-      entryCodeCheck run placement (X64.reactorSteps run.rootBytes).2 step
-  then some () else none
+def reactorCodeHolds (program : TestProgram) : Bool :=
+  Option.isSome do
+    let units ← program.units.toOption
+    let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
+    let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
+    let run : HeadlineRun :=
+      ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig, loaded, .ended [], [],
+        [], []⟩
+    let objects := built.objects
+    let asm ← (X64.assemble (X64.reactorInstrs run.stub)).toOption
+    let codeBase ← linkedAddr objects "_start"
+    let placement : Backend.Placement :=
+      { codeBase := codeBase, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0 }
+    let bytes ← X64.patchedBytes placement asm
+    let placement := { placement with code := [⟨codeBase, bytes⟩] }
+    let decls := CompiledUnit.exports units
+    let init ←
+      placedCallee objects decls (program.meaning zeroOracle program.entry.init) program.entry.init
+    let step ←
+      placedCallee objects decls (program.meaning zeroOracle program.entry.step) program.entry.step
+    if
+        stubPlacedCheck run placement asm bytes &&
+          entryCodeCheck run placement (X64.reactorSteps run.rootBytes).1 init &&
+          entryCodeCheck run placement (X64.reactorSteps run.rootBytes).2 step then
+      some ()
+    else
+      none
 
 #guard reactorCodeHolds countdown
+
 #guard reactorCodeHolds bumper
+
 #guard reactorCodeHolds multi
 
 end Millipede.Tests.NonVacuous

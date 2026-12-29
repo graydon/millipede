@@ -142,8 +142,10 @@ public structure Callee.Ok (code : ReactorCode L run) (callee : Callee) : Prop w
   hbits : L.width.bits = L.wordBits
   /-- the code realises the meaning -/
   realises :
-    RealisesCore L hbits (run.env L) code.placement.code callee.addr callee.need callee.cost
-      run.entry.reactorSig callee.meaning
+    RealisesCore
+      { env := run.env L, code := code.placement.code, addr := callee.addr, need := callee.need,
+        sig := run.entry.reactorSig, hbits := hbits }
+      callee.cost callee.meaning
   /-- the root passes by reference -/
   conv : Lower.Convention.ofSig L.width run.entry.reactorSig = .ok reactorConvention
 
@@ -518,14 +520,14 @@ private theorem call_answers {code : ReactorCode L run} {callee : Callee} {ret :
     Lower.callView L.width run.entry.reactorSig reactorConvention [ctx.root] [run.rootAddr L]
         linMem =
       ⟨true, [⟨run.rootAddr L, ctx.bytes.length, true⟩]⟩ :=
-    callView_root ctx.encoded ((Memory.readBytes_congr fun _ _ => rfl).trans ctx.held)
-      (by simp [linMem, rootView, Memory.writable, Region.contains, length])
-      (by
+    callView_root
+      ⟨run.entry.root, ctx.root, ctx.bytes, linMem, run.rootAddr L, ctx.encoded,
+        (Memory.readBytes_congr fun _ _ => rfl).trans ctx.held, by
+        simp [linMem, rootView, Memory.writable, Region.contains, length], by
         rw [length, L.width_bits ctx.proved.wordBits_eq]
-        omega)
+        omega⟩
   have notHidden : Lower.Convention.hiddenOf L.width run.entry.reactorSig = false := by
-    unfold Lower.Convention.hiddenOf
-    rw [ctx.ok.conv]
+    simp only [Lower.Convention.hiddenOf, ctx.ok.conv]
     rfl
   have entryOk' :
     L.EntryOk callee.addr (Lower.Convention.hiddenOf L.width run.entry.reactorSig)
@@ -538,10 +540,7 @@ private theorem call_answers {code : ReactorCode L run} {callee : Callee} {ret :
       ctx.entered.defined ctx.ok.conv (by rw [argsNat, viewIs]) ctx.called
   obtain ⟨final, hBody⟩ := hRun
   have represents := hBody.1
-  have ran := hBody.2.1
-  have exit := hBody.2.2.1
   have within := hBody.2.2.2.1
-  have cost := hBody.2.2.2.2
   rw [argsNat, viewIs] at represents
   rw [spNat, Nat.sub_add_cancel (by omega : L.retBytes ≤ run.rootAddr L)] at within
   have repWorld : outcome.world = r.world := by
@@ -553,10 +552,10 @@ private theorem call_answers {code : ReactorCode L run} {callee : Callee} {ret :
     simpa only [cast_outcome_mem, ProgramEntry.reactorSig] using represents.finals
   exact
     ⟨steps, final,
-      ⟨ran, cost, within,
+      ⟨hBody.2.1, hBody.2.2.2.2, within,
         callEnds_of_exit
-          ⟨ctx.proved, entry, steps, ctx.bytes, outcome, ctx.entered, spNat, ⟨hRoom, by omega⟩, ran,
-            repWorld, repFinals, exit⟩⟩⟩
+          ⟨ctx.proved, entry, steps, ctx.bytes, outcome, ctx.entered, spNat, ⟨hRoom, by omega⟩,
+            hBody.2.1, repWorld, repFinals, hBody.2.2.1⟩⟩⟩
 
 /-! ## The simulation -/
 
@@ -798,7 +797,8 @@ private theorem answers_beforeInit (ctx : AnswerCtx L run) {root : Core.Val} {wo
   have initLow : code.lowest ≤ run.rootAddr L - code.init.need :=
     Nat.sub_le_sub_left (Nat.le_max_left _ _) _
   obtain ⟨rfl, rfl, zero⟩ := matched
-  obtain ⟨root', world', callInfo⟩ := Reactor.call_some stepped
+  obtain ⟨root', world', callInfo⟩ :=
+    Reactor.call_some ⟨Backend.linuxExits, run.meaning run.oracle, run.entry.init, root, []⟩ stepped
   obtain ⟨called, tr⟩ := callInfo
   cases tr
   have started := runs.start assumptions
@@ -940,7 +940,9 @@ private theorem answers_running (ctx : AnswerCtx L run) {root : Core.Val} {world
   have atLoop := matched.2.1
   have atWorld := matched.2.2.1
   obtain ⟨bytes, encoded, held⟩ := matched.2.2.2
-  obtain ⟨root', world', callInfo⟩ := Reactor.call_some stepped
+  obtain ⟨root', world', callInfo⟩ :=
+    Reactor.call_some ⟨Backend.linuxExits, run.meaning run.oracle, run.entry.step, root, world⟩
+      stepped
   obtain ⟨called, tr⟩ := callInfo
   cases tr
   have stepOk := callee_ok assumptions code code.stepCode

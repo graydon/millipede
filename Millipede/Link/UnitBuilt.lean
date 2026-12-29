@@ -95,18 +95,31 @@ public theorem eq_of_key {α β : Type} {key : α → β} :
       | exact absurd same (distinct.1 _ aIn)
       | exact eq_of_key distinct.2 aIn bIn same
 
+/-- Evidence that `item` is uniquely picked out from `items` by `test` via a distinct key
+projection `key : α → β`. This is a mix: `key` is data, while `distinct`, `member`, and `holds` are
+proof-only evidence. -/
+public structure UniqueKeyMatch {α β : Type} (test : α → Bool) (items : List α) (item : α) where
+  /-- projection extracting the unique key -/
+  key : α → β
+  /-- keys of `items` are pairwise distinct -/
+  distinct : (items.map key).Nodup
+  /-- `item` is an element of `items` -/
+  member : item ∈ items
+  /-- `test` accepts exactly elements with `item`'s key -/
+  holds : ∀ other, test other = true ↔ key other = key item
+
 /-- In a list whose keys are distinct, `find?` of a test that holds exactly at one element's key
 finds that element. -/
--- readability-allow: binders (public API consumed by Target/X64/WindowsProgram.lean and Target/A64/MacosProofs.lean)
-public theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} {items : List α} {item : α}
-    (distinct : (items.map key).Nodup) (member : item ∈ items)
-    (holds : ∀ other, test other = true ↔ key other = key item) : items.find? test = some item := by
+public theorem find?_key {α β : Type} {test : α → Bool} {items : List α} {item : α}
+    (matched : UniqueKeyMatch (β := β) test items item) : items.find? test = some item := by
   cases found : items.find? test with
   | none =>
-    exact absurd ((holds item).2 rfl) (by simpa using List.find?_eq_none.mp found item member)
+    exact
+      absurd ((matched.holds item).2 rfl)
+        (by simpa using List.find?_eq_none.mp found item matched.member)
   | some other =>
-    rw [eq_of_key distinct (List.mem_of_find?_eq_some found) member
-        ((holds other).1 (List.find?_some found))]
+    rw [eq_of_key matched.distinct (List.mem_of_find?_eq_some found) matched.member
+        ((matched.holds other).1 (List.find?_some found))]
 
 /-- A list with, at each position of `items`, an element that `rel` relates to the element there,
 when `rel` relates some element to each. -/
@@ -445,8 +458,9 @@ public theorem at_ (setting : UnitSetting program step) (compiled : Compiled ste
     parts.rewritten.fns[index]? = some (inlinedAt step.imports step.module.fns index src) := by
     simp [compiled.rewritten, inlined, List.getElem?_mapIdx, found]
   have core :=
-    find?_key (compiled.distinct setting) (List.mem_of_getElem? rewrittenAt) (test :=
-      (·.name == src.name)) fun other => by simp [inlinedAt]
+    find?_key (test := (·.name == src.name))
+      ⟨Core.Fn.name, compiled.distinct setting, List.mem_of_getElem? rewrittenAt, fun other => by
+        simp [inlinedAt]⟩
   exact
     ⟨⟨src, fn, own, decl, found, hFields.1, hFields.2.1, hFields.2.2.1, hFields.2.2.2,
         Option.some.inj ((Driver.compiledFn_facts hFields.1).core.symm.trans core)⟩,
@@ -684,10 +698,12 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
   obtain rfl : fnAt.fn.allocated = allocated :=
     Option.some.inj (allocatedAt.symm.trans allocatedAt')
   obtain ⟨g, gMem, gLowered⟩ := Linker.mapM_ok_result (lower_fns lowered) _ (List.getElem_mem lt)
+  let runInput : RunFnInput L.Reg :=
+    ⟨L.kit.conv, Linearize.fn flatModule.fns[pos], fnAt.fn.allocated, L.wordBits⟩
   obtain rfl : g = fnAt.fn.core :=
     eq_of_key (compiled.distinct setting) gMem coreMem
       (by
-        rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runOk).1]
+        rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runInput runOk).1]
         rfl)
   obtain ⟨pc⟩ :=
     unpack_placedCode (setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem)
@@ -705,7 +721,7 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
             pc.piece⟩
         dataAligned := fun sp spAligned =>
           dataAddrAt_aligned _ spAligned (checkDataAlign_mem hLow.1 _ (List.getElem_mem lt))
-        dataFits := Nat.le_of_eq (runFn_keeps runOk).2.symm }⟩
+        dataFits := Nat.le_of_eq (runFn_keeps runInput runOk).2.symm }⟩
 
 /-- Every call site in `fnAt.fn.core.body` agrees with the program's signature table. -/
 private theorem fnBuild_callSigs (setting : UnitSetting program step)
@@ -760,7 +776,8 @@ private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index : Nat}
   rcases
     (checkCodeCalls_linux facts.calls sym member).imp
       (ctx.compiled.core_callees ctx.setting fnAt sym)
-      (Driver.cImports_externs ctx.compiled.stepFacts.cImports ctx.coreMem) with
+      (fun h =>
+        Driver.cImports_externs ctx.compiled.stepFacts.cImports ⟨fnAt.fn.core, ctx.coreMem, h⟩) with
     defined | extern
   · obtain ⟨d, found⟩ := ctx.setting.known_of (defined.imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
     rw [found]

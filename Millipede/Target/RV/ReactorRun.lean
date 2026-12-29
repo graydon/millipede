@@ -806,9 +806,10 @@ private theorem reactor_enter_of {spec : TargetSpec} {cfg : LinkTargetSpec spec}
     rw [ctx.ready.instrsEq]
     exact cready.getCall
   obtain ⟨entry, callOut⟩ :=
-    ReactorCode.call_enters (L := cfg.linkTarget) hlaws ctx.pat s.code fits cready.reaches
-      (reactor_rootAligned cready.assumptions s.code) (by simp [LinkTargetSpec.linkTarget])
-      loadOut.frame loadOut.pc hcallAt ⟨.a0, rfl, loadOut.arg⟩
+    ReactorCode.call_enters (L := cfg.linkTarget)
+      ⟨hlaws, ctx.pat, fits, reactor_rootAligned cready.assumptions s.code, by
+        simp [LinkTargetSpec.linkTarget]⟩
+      s.code ⟨cready.reaches, loadOut.frame, loadOut.pc, hcallAt, ⟨.a0, rfl, loadOut.arg⟩⟩
   have hbelow : run.rootAddr cfg.linkTarget < 2 ^ spec.xlen := by
     have hb : run.config.stackTop < 2 ^ spec.xlen := by
       simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits

@@ -868,9 +868,10 @@ private theorem reactor_enter {run : HeadlineRun} (assumptions : run.Assumptions
             rfl (by simp [target, mid0, execPlain, sp])).within
         (spIn _ sp) (spIn _ frameMid.sp))
   obtain ⟨entry, callOut⟩ :=
-    ReactorCode.call_enters Sel.laws Sel.patterns code fits ready.reaches
-      (reactor_aligned assumptions code) (by decide) frameMid rfl ready.getCall
-      ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩
+    ReactorCode.call_enters
+      ⟨Sel.laws, Sel.patterns, fits, reactor_aligned assumptions code, by decide⟩ code
+      ⟨ready.reaches, frameMid, rfl, ready.getCall,
+        ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩⟩
   have hf := movOut.fewer
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, callOut.memKept,

@@ -195,7 +195,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     { s.state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr windowsLink)) with
       rip := Backend.SelTarget.codeAddr code.placement code.asm (s.pc + 2) }
   have sp : s.state.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr windowsLink)) := ready.frame.sp
-  have frameMid : code.InFrame mid := windows_enter_frameMid ready.frame
+  have frameMid := windows_enter_frameMid ready.frame
   have spIn :
     ∀ st : MachState,
       st.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr windowsLink)) →
@@ -220,16 +220,17 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
             rfl movExec).within
         (spIn _ sp) (spIn _ frameMid.sp))
   obtain ⟨entry, callOut⟩ :=
-    Link.ReactorCode.call_enters windows_laws windows_patterns code hFits ready.reaches
-      (windows_reactor_aligned assumptions code) (by decide) frameMid rfl
-      (by
+    Link.ReactorCode.call_enters
+      ⟨windows_laws, windows_patterns, hFits, windows_reactor_aligned assumptions code, by decide⟩
+      code
+      ⟨ready.reaches, frameMid, rfl, by
         change (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[s.pc + 2]? = _
         rw [List.getElem?_cons_succ]
-        exact ready.getCall)
-      ⟨.rdi, rfl, by
-        show mid.regs .rdi = _
-        simp [mid, MachState.setReg]
-        rfl⟩
+        exact ready.getCall,
+        ⟨.rdi, rfl, by
+          show mid.regs .rdi = _
+          simp [mid, MachState.setReg]
+          rfl⟩⟩
   have hf := movOut.fewer
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, fun a above =>
@@ -931,13 +932,16 @@ private theorem windows_callView_root {run : Link.HeadlineRun}
     simp [Nat.mod_eq_of_lt (show run.rootAddr windowsLink < 2 ^ 64 by omega)]
   rw [argsNat]
   exact
-    Link.callView_root ready.encoded ((Link.Memory.readBytes_congr fun _ _ => rfl).trans ready.held)
-      (by simp [Link.rootView, Memory.writable, Region.contains, length])
-      (by
+    Link.callView_root
+      ⟨run.entry.root, s.root, s.bytes,
+        Link.rootView (windowsLink.mem s.entry) (run.rootAddr windowsLink) run.rootBytes,
+        run.rootAddr windowsLink, ready.encoded,
+        (Link.Memory.readBytes_congr fun _ _ => rfl).trans ready.held, by
+        simp [Link.rootView, Memory.writable, Region.contains, length], by
         rw [length]
         have hwb : Core.Width.w64.bits = 64 := rfl
         rw [hwb]
-        omega)
+        omega⟩
 
 /-- Named witness unpacked from `Link.RealisesCore` for one Windows reactor call. This is proof-only
 evidence. -/
@@ -1297,7 +1301,9 @@ private theorem windows_answers_init {run : Link.HeadlineRun} (ctx : WindowsAnsw
         some { events := t.events, next := t.next }) :
     ∃ (steps : Nat) (state' : MachState), WindowsAnswerOut ctx t steps state' := by
   obtain ⟨hstate, hworld, zero⟩ := matched
-  obtain ⟨root', world', hcall⟩ := Link.Reactor.call_some stepped
+  obtain ⟨root', world', hcall⟩ :=
+    Link.Reactor.call_some
+      ⟨Backend.linuxExits, run.meaning run.oracle, run.entry.init, rw0.root, rw0.world⟩ stepped
   obtain ⟨called, tr⟩ := hcall
   have initOk := windows_callee_ok ctx.assumptions ctx.code ctx.code.initCode
   obtain ⟨steps1, entry, initEnt⟩ := windows_initEnters ctx.assumptions ctx.code initOk.reaches
@@ -1542,7 +1548,9 @@ private theorem runningStepCall_of {run : Link.HeadlineRun} {t : WindowsStepTarg
           (.running rw0.root rw0.world) =
         some { events := t.events, next := t.next }) :
     ∃ root' world', RunningStepCallOut run t rw0 root' world' := by
-  obtain ⟨root', world', hcall⟩ := Link.Reactor.call_some stepped
+  obtain ⟨root', world', hcall⟩ :=
+    Link.Reactor.call_some
+      ⟨Backend.linuxExits, run.meaning run.oracle, run.entry.step, rw0.root, rw0.world⟩ stepped
   exact ⟨root', world', hcall.1, congrArg (·.events) hcall.2, congrArg (·.next) hcall.2⟩
 
 /-- The Windows machine simulates one `running` reactor transition. -/
@@ -1707,7 +1715,17 @@ private theorem x64_windows_holds (run : HeadlineRun)
           X64.windows_answers ctx (t := ⟨src, nxt, state, ev⟩) matched stepped
         exact ⟨(), steps, state', out.star, out.matched, Or.inl out.positive⟩ }
   refine
-    Compose.holds ⟨sim, (), ?_, fun bound hasBound => ?_, fun bound hasBound => ⟨?_, ?_⟩⟩
+    Compose.holds
+      { source := sourceReactor X64.windows run.meaning run.entry run.oracle
+        machine := run.machine X64.windowsLink
+        sourceStart := run.sourceStart
+        start := X64.windowsLink.start run.loaded
+        stackPointer := fun state =>
+          ((X64.windowsLink.regs state X64.windowsLink.sp).map BitVec.toNat).getD 0
+        stackTop := run.config.stackTop
+        stackBound := run.built.stackBound
+        stepBound := run.built.stepBound }
+      ⟨sim, (), ?_, fun bound hasBound => ?_, fun bound hasBound => ⟨?_, ?_⟩⟩
       (X64.windows_deterministic (run.env X64.windowsLink)) assumptions.safe
   · obtain ⟨_, rc⟩ := linkUnits_root assumptions.links
     have starts := assumptions.starts

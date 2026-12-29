@@ -43,19 +43,29 @@ public structure PlacedFnMatches (layout : Backend.TextLayout) (obj : Obj.Object
   /-- the function is placed in `obj` -/
   placed : FnPlaced layout obj fn
 
+/-- An object built by `placeObject` from target-assembled functions. This is a mix: the first
+three fields are data, and the last two are proof-only evidence. -/
+public structure AssembledObject (L : LinkTarget) where
+  /-- the assembled functions placed in the object -/
+  assembled : List (String × Backend.AsmOut)
+  /-- the external symbol names referenced by the object -/
+  externs : List String
+  /-- the resulting object file -/
+  obj : Obj.Object
+  /-- `placeObject` succeeded with `obj` -/
+  placed : placeObject L.textLayout assembled externs = .ok obj
+  /-- every function in `assembled` came from `L.assemble` -/
+  assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2
+
 /-- An object of assembled functions holds each of them as `FnPlaced` says, when the target's
 assembled code has relocations that fit it. -/
--- readability-allow: binders (public API called from target program and stub proofs)
-public theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
-    {assembled : List (String × Backend.AsmOut)} {externs : List String} {obj : Obj.Object}
-    (ok : placeObject L.textLayout assembled externs = .ok obj)
-    (assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2) {name : String}
-    {asm : Backend.AsmOut} (member : (name, asm) ∈ assembled) :
-    ∃ fn : PlacedFn, PlacedFnMatches L.textLayout obj name asm fn := by
+public theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts) (built : AssembledObject L)
+    {name : String} {asm : Backend.AsmOut} (member : (name, asm) ∈ built.assembled) :
+    ∃ fn : PlacedFn, PlacedFnMatches L.textLayout built.obj name asm fn := by
   obtain ⟨fn, hFn⟩ :=
-    Backend.placeObject_fn ok proved.fnAlign_pos
+    Backend.placeObject_fn built.placed proved.fnAlign_pos
       (fun item itemMem reloc relocMem => by
-        obtain ⟨instrs, assembled⟩ := assembledOk item itemMem
+        obtain ⟨instrs, assembled⟩ := built.assembledOk item itemMem
         exact (proved.relocs instrs _ assembled reloc relocMem).2)
       member
   exact ⟨fn, hFn.nameEq, hFn.asmEq, hFn.placed⟩
@@ -71,16 +81,26 @@ public structure EmittedFnFacts (L : LinkTarget) (obj : Obj.Object) (f : Lin.Fn 
   /-- the object places a matching `PlacedFn` -/
   placed : ∃ fn : PlacedFn, PlacedFnMatches L.textLayout obj f.name asm fn
 
+/-- An emitted linear module together with the object produced by `L.toolchain.emit`. This is a
+mix: `mod` and `obj` are data, and `emitted` is proof-only evidence. -/
+public structure EmittedModule (L : LinkTarget) where
+  /-- the register-allocated linear module -/
+  mod : Lin.Module (Lin.Loc L.Reg)
+  /-- the emitted object file -/
+  obj : Obj.Object
+  /-- proof that `L.toolchain.emit` produced `obj` -/
+  emitted : L.toolchain.emit mod = .ok obj
+
 /-- The object of a module holds each of its functions, selected and assembled, as `FnPlaced`
 says. -/
--- readability-allow: binders (public API called from target program proofs)
-public theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin.Loc L.Reg)}
-    {obj : Obj.Object} (emitted : L.toolchain.emit mod = .ok obj) {f : Lin.Fn (Lin.Loc L.Reg)}
-    (member : f ∈ mod.fns) :
-    ∃ (instrs : List L.Instr) (asm : Backend.AsmOut), EmittedFnFacts L obj f instrs asm := by
+public theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) (emitted : EmittedModule L)
+    {f : Lin.Fn (Lin.Loc L.Reg)} (member : f ∈ emitted.mod.fns) :
+    ∃ (instrs : List L.Instr) (asm : Backend.AsmOut),
+      EmittedFnFacts L emitted.obj f instrs asm := by
+  have hEmitted := emitted.emitted
   simp only [Backend.emitModule, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
-    exists_false, and_false, false_or] at emitted
-  obtain ⟨assembled, assembledOk, hPlaced⟩ := emitted
+    exists_false, and_false, false_or] at hEmitted
+  obtain ⟨assembled, assembledOk, hPlaced⟩ := hEmitted
   have each {g item}
     (ok :
       (do
@@ -97,11 +117,11 @@ public theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Modu
   obtain ⟨item, itemMem, itemOk⟩ := mapM_ok_mem assembledOk f member
   obtain ⟨instrs, selected, hItem⟩ := each itemOk
   obtain ⟨fn, hmatch⟩ :=
-    placeObject_fn_of proved hPlaced.2
-      (fun other otherMem =>
+    placeObject_fn_of proved
+      ⟨assembled, _, emitted.obj, hPlaced.2, fun other otherMem =>
         let ⟨_, _, gOk⟩ := mapM_ok_result assembledOk other otherMem
         let ⟨instrs, hEach⟩ := each gOk
-        ⟨instrs, hEach.2.1⟩)
+        ⟨instrs, hEach.2.1⟩⟩
       (by simpa using itemMem)
   exact
     ⟨instrs, item.2, selected, hItem.1, fn, hmatch.nameEq.trans hItem.2, hmatch.asmEq,
@@ -752,6 +772,29 @@ private theorem fn_patchedBytes {layout : Backend.TextLayout} (ctx : FnPatchCtx 
         relative written
     simp only [target, Option.bind_some, Option.bind_eq_bind, place, moved, Except.toOption]
 
+/-- A function inside one input object of a loaded link together with its placement and alignment
+preconditions. This is a mix: the first three fields are data, and the last five are proof-only
+evidence. -/
+public structure PlacedFnQuery (l : LoadedLink) (layout : Backend.TextLayout) where
+  /-- index of the input object in `l.objects` -/
+  position : Nat
+  /-- the input object containing `fn` -/
+  obj : Obj.Object
+  /-- the placed function inside `obj` -/
+  fn : PlacedFn
+  /-- `obj` sits at `position` in `l.objects` -/
+  found : l.objects[position]? = some obj
+  /-- `fn` is placed in `obj` under `layout` -/
+  placed : FnPlaced layout obj fn
+  /-- every relocation of `fn` is relative and fits within its bytes -/
+  relocsOk :
+    ∀ reloc ∈ fn.asm.relocs,
+      reloc.kind.isAbsolute = false ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length
+  /-- function alignment is positive -/
+  positive : 0 < layout.fnAlign
+  /-- function alignment divides the ELF page size -/
+  dividesPage : layout.fnAlign ∣ Elf.pageSize
+
 /-- The link and the loader place a function an object holds at its symbol's address, so memory
 there holds a part of a segment of code, which is the function's bytes patched as `patchedBytes`
 patches them where the loaded image places its symbols, and the address is a multiple of the
@@ -762,16 +805,11 @@ part of the patched section is its bytes patched by its own fixes, by `window_pa
 field the linker writes is the one `patchedBytes` writes, because the bias moves the symbol and
 the field's place alike. The address is the bias, a multiple of the page size, plus the section's
 address, a multiple of its alignment by `placeRun_aligned`, plus the function's offset. -/
--- readability-allow: binders (public API called from target PeLink and MacosProofs)
-public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object}
-    {fn : PlacedFn} (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
-    (relocsOk :
-      ∀ reloc ∈ fn.asm.relocs,
-        reloc.kind.isAbsolute = false ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
-    (positive : 0 < layout.fnAlign) (dividesPage : layout.fnAlign ∣ Elf.pageSize) :
-    ∃ addr bytes, FnAt l layout.fnAlign fn addr bytes := by
-  obtain ⟨w⟩ := fn_section_witness found placed
-  let winCtx : FnWindowCtx l layout := ⟨position, obj, fn, found, placed, w, relocsOk⟩
+public theorem fn_placed {layout : Backend.TextLayout} (query : PlacedFnQuery l layout) :
+    ∃ addr bytes, FnAt l layout.fnAlign query.fn addr bytes := by
+  obtain ⟨w⟩ := fn_section_witness query.found query.placed
+  let winCtx : FnWindowCtx l layout :=
+    ⟨query.position, query.obj, query.fn, query.found, query.placed, w, query.relocsOk⟩
   obtain ⟨own, fixesOwn, hwin⟩ := fn_window_patchAll winCtx
   have patched := fn_patchedBytes ⟨winCtx, own, fixesOwn, hwin.ownOk, hwin.ownFixesOk⟩
   have bytesLength := linkedSection_length w.linked
@@ -780,17 +818,19 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
   have hSegFits := w.segFits
   have hSegBelow := w.segBelow
   have inside :
-    w.sec.addr - w.segment.vaddr + fn.offset + fn.asm.bytes.length ≤ w.segment.bytes.length := by
+    w.sec.addr - w.segment.vaddr + query.fn.offset + query.fn.asm.bytes.length ≤
+      w.segment.bytes.length := by
     omega
   have piece := mem_textCode w.segMem (w.segKind.trans w.isText) inside
   have bytesAt :
-    (w.segment.bytes.drop (w.sec.addr - w.segment.vaddr + fn.offset)).take fn.asm.bytes.length =
-      (w.bytes.drop fn.offset).take fn.asm.bytes.length := by
+    (w.segment.bytes.drop (w.sec.addr - w.segment.vaddr + query.fn.offset)).take
+        query.fn.asm.bytes.length =
+      (w.bytes.drop query.fn.offset).take query.fn.asm.bytes.length := by
     rw [← w.slice, List.drop_take, List.take_take, List.drop_drop, Nat.min_eq_left (by omega)]
   rw [bytesAt, hwin.window,
     show
-      l.bias + w.segment.vaddr + (w.sec.addr - w.segment.vaddr + fn.offset) =
-        l.bias + (w.sec.addr + fn.offset)
+      l.bias + w.segment.vaddr + (w.sec.addr - w.segment.vaddr + query.fn.offset) =
+        l.bias + (w.sec.addr + query.fn.offset)
       by omega] at piece
   have inPlaced :
     w.sec ∈
@@ -803,15 +843,16 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
       placeRun_aligned inPlaced
         (by
           rw [w.secIsText]
-          exact positive)
+          exact query.positive)
     rwa [w.secIsText] at hAlign
-  have symbolIs : l.symbolAddr fn.name = some (l.bias + (w.sec.addr + fn.offset)) := by
+  have symbolIs : l.symbolAddr query.fn.name = some (l.bias + (w.sec.addr + query.fn.offset)) := by
     simp only [symbolAddr, Option.map_eq_some_iff]
     exact ⟨w.ex, w.exFound, by rw [w.exIs]⟩
+  have dividesPage := query.dividesPage
   refine ⟨_, _, symbolIs, ?_, patched, piece⟩
   exact
     Nat.dvd_add (Nat.dvd_trans dividesPage (Nat.dvd_of_mod_eq_zero l.bias_aligned))
-      (Nat.dvd_add sectionAligned placed.aligned)
+      (Nat.dvd_add sectionAligned query.placed.aligned)
 
 end LoadedLink
 
@@ -1082,7 +1123,7 @@ theorem find_decl (link : RunLink L run steps) {decl : Core.Decl}
     Core.Decl.find? (CompiledUnit.exports run.units) decl.name = some decl := by
   have distinct := link.distinct
   rw [declaredSymbols, link.exports_eq] at distinct
-  exact find?_key (key := Core.Decl.name) distinct member fun other => by simp
+  exact find?_key ⟨Core.Decl.name, distinct, member, fun other => by simp⟩
 
 /-- The address of a symbol in the program is the one `Build.cAddress` reads from the build. -/
 theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
@@ -1162,8 +1203,9 @@ private theorem fn_code (proved : L.Facts) (ctx : FnCodeCtx link) :
       List.getElem?_map, unitFound]
     rfl
   obtain ⟨addr, bytes, here⟩ :=
-    link.link.fn_placed objectFound ctx.placed ctx.relocsOk proved.fnAlign_pos
-      proved.fnAlign_dvd_page
+    link.link.fn_placed
+      ⟨run.cUnits.length + ctx.index, ctx.step.unit.object, ctx.fn, objectFound, ctx.placed,
+        ctx.relocsOk, proved.fnAlign_pos, proved.fnAlign_dvd_page⟩
   exact
     ⟨addr, bytes,
       ⟨here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned, here.patched _ rfl rfl,
@@ -1186,10 +1228,11 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
     have partsOk' := stepFacts.partsOk
     rw [partsOk] at partsOk'
     cases partsOk'
-    obtain ⟨instrs, asm, hem⟩ := emitModule_fn proved stepFacts.facts.emitted member
+    obtain ⟨instrs, asm, hem⟩ :=
+      emitModule_fn proved ⟨parts.allocated, parts.object, stepFacts.facts.emitted⟩ member
     obtain ⟨fn, hmatch⟩ := hem.placed
     have asmEq := hmatch.asmEq
-    have placed := hmatch.placed
+    have placed : FnPlaced L.textLayout parts.object fn := hmatch.placed
     subst asmEq
     rw [← stepFacts.object] at placed
     obtain ⟨addr, bytes, hcode⟩ :=
@@ -1331,15 +1374,18 @@ private theorem stubPlacement_of {L : LinkTarget} (proved : L.Facts) {run : Head
     and_false, false_or] at stubOk
   obtain ⟨-, asm, hStub⟩ := stubOk
   obtain ⟨fn, hmatch⟩ :=
-    placeObject_fn_of proved hStub.2 (by simpa using ⟨_, hStub.1⟩) List.mem_cons_self
+    placeObject_fn_of proved
+      ⟨[("_start", asm)], _, link.linux.stub, hStub.2, by simpa using ⟨_, hStub.1⟩⟩
+      List.mem_cons_self
   have asmEq := hmatch.asmEq
   subst asmEq
   have stubFound : link.link.objects[(run.cUnits ++ run.units).length]? = some link.linux.stub := by
     rw [link.objects]
     simp
   obtain ⟨addr, bytes, here⟩ :=
-    link.link.fn_placed stubFound hmatch.placed (proved.relocs _ _ hStub.1) proved.fnAlign_pos
-      proved.fnAlign_dvd_page
+    link.link.fn_placed
+      ⟨(run.cUnits ++ run.units).length, link.linux.stub, fn, stubFound, hmatch.placed,
+        proved.relocs _ _ hStub.1, proved.fnAlign_pos, proved.fnAlign_dvd_page⟩
   have symbolIs := here.symbol
   simp only [LoadedLink.symbolAddr, hmatch.nameEq, Option.map_eq_some_iff] at symbolIs
   obtain ⟨start', startFound', rfl⟩ := symbolIs
@@ -1459,25 +1505,35 @@ private theorem programBuilt_steps {L : LinkTarget} {run : HeadlineRun} {steps :
     simp only [HeadlineRun.rootBytes]
     omega
 
+/-- Proof-only premises of `programBuilt` for a linked run and its compile steps. -/
+public structure ProgramBuiltPremises (L : LinkTarget) (run : HeadlineRun)
+    (steps : List CompileStep) : Prop where
+  /-- the target's soundness facts hold -/
+  proved : L.Facts
+  /-- the run satisfies the headline assumptions -/
+  assumptions : run.Assumptions L.target
+  /-- the run satisfies the C-linking contract -/
+  linked : run.CLinked L
+  /-- the run's units come from `steps` -/
+  compiles : Steps L.toolchain run.units steps
+
 /-- The link and the loader give every run of a linked program what `ProgramBuilt` lists. The
 link of a Linux target links the C units' objects, the units' and the reactor's, `linkUnits_linux`,
 and the loader starts the image in its state, by `elf_verified`, so `fn_placed` places each function
 of each unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry
 symbol, which is the loader's entry. The stacks of `init` and `step` are within the code's stack,
 which fits the loader's stack region, and within the stack bound when there is one. -/
--- readability-allow: binders (public API guarded by Millipede/Tests/LinkScope.lean)
-public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
-    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
-    (compiles : Steps L.toolchain run.units steps) : Nonempty (ProgramBuilt L run steps) := by
-  obtain ⟨link⟩ := runLink_of proved assumptions compiles
-  obtain ⟨stub⟩ := stubPlacement_of proved link
+public theorem programBuilt {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
+    (premises : ProgramBuiltPremises L run steps) : Nonempty (ProgramBuilt L run steps) := by
+  obtain ⟨link⟩ := runLink_of premises.proved premises.assumptions premises.compiles
+  obtain ⟨stub⟩ := stubPlacement_of premises.proved link
   have hSteps := programBuilt_steps link
   refine
     ⟨{  program := link.program
         env := rfl
         core := rfl
         units := fun step member =>
-          link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec
+          link.unitPlaced premises.proved premises.linked (List.getElem?_of_mem member).choose_spec
         placement := stub.placement
         asm := stub.asm
         bytes := stub.bytes
@@ -1488,7 +1544,7 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
         start := stub.start
         code := stub.code
         symbols := stub.symbols
-        codeIn := link.codeIn linked
+        codeIn := link.codeIn premises.linked
         addrs := link.symbolAddr_eq
         cStack := fun sym absent => by
           have none : Core.Decl.find? (CompiledUnit.exports run.units) sym = none :=
@@ -1497,7 +1553,8 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
                 rw [← show decl.name = sym by simpa using named]
                 exact List.mem_map_of_mem (f := Core.Decl.name) member
           simp [RunLink.program, none]
-        entries := programBuilt_entries ⟨proved, assumptions, linked, link⟩
+        entries :=
+          programBuilt_entries ⟨premises.proved, premises.assumptions, premises.linked, link⟩
         initSteps := hSteps.1
         stepSteps := hSteps.2 }⟩
 

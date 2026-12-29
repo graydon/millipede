@@ -53,23 +53,53 @@ most `calls.entry` and `calls.perTick` for each unit of cost. This is data. -/
 public def machineBound (ticks span length maxInstrLen : Nat) (calls : Lin.CallBound) : Nat :=
   2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry + calls.perTick * ticks
 
+/-- Step counts and bounds of one compiled function execution used to derive `machineBound`. This
+is a mix: the numeric fields and `callBound` are data, and the last three fields are proof-only
+evidence. -/
+public structure MachineStepInputs where
+  /-- actual machine steps executed -/
+  steps : Nat
+  /-- Lin execution steps -/
+  linSteps : Nat
+  /-- ticks charged during execution -/
+  outCost : Nat
+  /-- upper bound on ticks charged -/
+  ticks : Nat
+  /-- maximum Lin steps per tick span -/
+  span : Nat
+  /-- selected code instruction count -/
+  instrLen : Nat
+  /-- maximum machine instructions per Lin instruction -/
+  maxInstrLen : Nat
+  /-- entry potential and per-tick callee budget -/
+  callBound : Lin.CallBound
+  /-- machine steps bounded by `SelectCorrectWithin` -/
+  selBound :
+    steps ≤
+      2 * instrLen + linSteps * (2 * maxInstrLen) + callBound.entry + callBound.perTick * outCost +
+        0 * linSteps
+  /-- Lin steps bounded by `Lin.tickSpan` -/
+  linBound : linSteps ≤ (outCost + 1) * span
+  /-- charged ticks bounded by `ticks` -/
+  costBound : outCost ≤ ticks
+
 /-- From `SelectCorrectWithin`'s step bound, `Lin.tickSpan`'s step-per-tick bound, and
-`Lin.callBound`'s entry potential, `steps` is at most
-`machineBound ticks span instrLen maxInstrLen callBound`. -/
--- readability-allow: binders (public arithmetic lemma consumed by Target/X64/WindowsFlat.lean and Target/A64/MacosProofs.lean)
-public theorem steps_le_machineBound
-    {steps linSteps outCost ticks span instrLen maxInstrLen pot0 perTick : Nat}
-    {callBound : Lin.CallBound}
-    (hSel :
-      steps ≤ 2 * instrLen + linSteps * (2 * maxInstrLen) + pot0 + perTick * outCost + 0 * linSteps)
-    (hLin : linSteps ≤ (outCost + 1) * span) (hCost : outCost ≤ ticks)
-    (hPot : pot0 = callBound.entry) (hPerTick : perTick = callBound.perTick) :
-    steps ≤ machineBound ticks span instrLen maxInstrLen callBound := by
-  have hTicks : (outCost + 1) * span ≤ (ticks + 1) * span := Nat.mul_le_mul_right _ (by omega)
-  have hSteps : linSteps * (2 * maxInstrLen) ≤ (ticks + 1) * span * (2 * maxInstrLen) :=
+`Lin.callBound`'s entry potential, `input.steps` is at most
+`machineBound input.ticks input.span input.instrLen input.maxInstrLen input.callBound`. -/
+public theorem steps_le_machineBound (input : MachineStepInputs) :
+    input.steps ≤
+      machineBound input.ticks input.span input.instrLen input.maxInstrLen input.callBound := by
+  have hSel := input.selBound
+  have hLin := input.linBound
+  have hCost := input.costBound
+  have hTicks : (input.outCost + 1) * input.span ≤ (input.ticks + 1) * input.span :=
+    Nat.mul_le_mul_right _ (by omega)
+  have hSteps :
+    input.linSteps * (2 * input.maxInstrLen) ≤
+      (input.ticks + 1) * input.span * (2 * input.maxInstrLen) :=
     Nat.mul_le_mul_right _ (Nat.le_trans hLin hTicks)
-  have hPer : callBound.perTick * outCost ≤ callBound.perTick * ticks := Nat.mul_le_mul_left _ hCost
-  subst hPot hPerTick
+  have hPer : input.callBound.perTick * input.outCost ≤ input.callBound.perTick * input.ticks :=
+    Nat.mul_le_mul_left _ hCost
   unfold machineBound
   omega
 
@@ -194,11 +224,14 @@ private theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) (input 
   obtain rfl : input.bound = b := Option.some.inj hb
   -- the callees cost at most the potential at the entry and `perTick` for each unit of cost
   obtain ⟨potential, bounded, entryIs⟩ := Lin.callBound_bounded premises.callsChecked
+  have hSel :=
+    selFacts.2.2.2 input.callCost potential input.callBound.perTick 0 premises.costsLe bounded
+  rw [entryIs] at hSel
   exact
     Nat.le_trans
       (steps_le_machineBound
-        (selFacts.2.2.2 input.callCost potential input.callBound.perTick 0 premises.costsLe bounded)
-        linLe costLe entryIs rfl)
+        ⟨steps, linSteps, out.cost, input.ticks, input.span, em.instrs.length,
+          L.kit.maxInstrLen input.allocated, input.callBound, hSel, linLe, costLe⟩)
       (premises.boundHolds em.instrs em.selected)
 
 /-- Inputs for `core_realises_within`. It bundles the Core function, its lowered and allocated
@@ -263,9 +296,11 @@ bounded by its units of cost. The steps of a call are at most `machineBound` of
 `flat_realises_within` gives. -/
 public theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     (input : CoreCostInput L) (premises : CoreCostPremises proved input) :
-    RealisesCoreAt L (L.width_bits proved.wordBits_eq) input.env input.placement.code
-      input.placement.codeBase (L.stackNeed input.placement input.allocated)
-      (fun vals => some (input.bound vals)) input.f.sig (input.f.meaning input.core) :=
+    RealisesCoreAt
+      { env := input.env, code := input.placement.code, addr := input.placement.codeBase,
+        need := L.stackNeed input.placement input.allocated, sig := input.f.sig,
+        hbits := L.width_bits proved.wordBits_eq }
+      (fun vals => some (input.bound vals)) (input.f.meaning input.core) :=
   core_realises_of_flat lower
     ⟨input.core, input.f, input.flatFn, input.allocated, input.env, input.placement, input.calls,
       fun vals => some (input.bound vals)⟩
@@ -428,20 +463,33 @@ public structure DeclareBoundFacts (toolchain : Toolchain) (known : List Core.De
         calls ≤
       bound
 
+/-- A compiled function together with its accepted declaration against `known`. This is a mix: the
+first three fields are data, and `declared` is proof-only evidence. -/
+public structure _root_.Millipede.Driver.DeclaredFn (toolchain : Toolchain) where
+  /-- declarations visible when declaring `fn` -/
+  known : List Core.Decl
+  /-- the compiled function -/
+  fn : Driver.CompiledFn toolchain
+  /-- the accepted declaration -/
+  decl : Core.Decl
+  /-- proof that `Driver.declare` accepted `fn` with `decl` -/
+  declared : Driver.declare toolchain known fn = .ok decl
+
 /-- What a declaration that bounds a call by a number says of the driver's bounds: every function
 the code calls has a declaration that bounds a call by a number, and the cost of a call is at least
 `machineBound` of the selected code's length and the bound `Lin.callBound` finds for the calls
 against those numbers. -/
--- readability-allow: binders (public API called from target program proofs and Link/Realise.lean)
 public theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain}
-    {known : List Core.Decl} {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {bound : Nat}
-    (declared : Driver.declare toolchain known fn = .ok decl) (isBound : decl.bound = some bound) :
-    ∃ length flatFn calls, DeclareBoundFacts toolchain known fn bound length flatFn calls := by
-  obtain ⟨bounds, boundsOk, rfl⟩ := declare_bounds_ok declared
+    (declaredFn : Driver.DeclaredFn toolchain) {bound : Nat}
+    (isBound : declaredFn.decl.bound = some bound) :
+    ∃ length flatFn calls,
+      DeclareBoundFacts toolchain declaredFn.known declaredFn.fn bound length flatFn calls := by
+  obtain ⟨bounds, boundsOk, declEq⟩ := declare_bounds_ok declaredFn.declared
   obtain ⟨w, hw⟩ := Driver.bounds_ok boundsOk
   have boundsEq := hw.boundsEq
   dsimp only at boundsEq
   subst boundsEq
+  rw [declEq] at isBound
   simp only [Core.Decl.bound, Driver.roundLin, List.map_eq_nil_iff, List.isEmpty_iff,
     Bool.and_eq_true, List.all_eq_true, Option.any_eq_true, List.mem_map, List.flatMap_eq_nil_iff,
     forall_exists_index, and_imp, forall_apply_eq_imp_iff₂] at isBound
@@ -528,13 +576,12 @@ public structure DeclareSizedFacts (toolchain : Toolchain) (known : List Core.De
 it bounds a call by a number, and the cost of a call at arguments `vals` is at least
 `machineBound` of the selected code's length, the bound `Lin.callBound` finds for the calls and
 the units of cost `Lower.tickBoundAt` allows at `vals`. -/
--- readability-allow: binders (public API called from target program proofs and Link/Realise.lean)
 public theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain}
-    {known : List Core.Decl} {fn : Driver.CompiledFn toolchain} {decl : Core.Decl}
-    {sized : Core.SizeLin} (declared : Driver.declare toolchain known fn = .ok decl)
-    (isSized : decl.sizeCost = some sized) :
-    ∃ length flatFn calls, DeclareSizedFacts toolchain known fn sized length flatFn calls := by
-  obtain ⟨bounds, boundsOk, declIs⟩ := declare_bounds_ok declared
+    (declaredFn : Driver.DeclaredFn toolchain) {sized : Core.SizeLin}
+    (isSized : declaredFn.decl.sizeCost = some sized) :
+    ∃ length flatFn calls,
+      DeclareSizedFacts toolchain declaredFn.known declaredFn.fn sized length flatFn calls := by
+  obtain ⟨bounds, boundsOk, declIs⟩ := declare_bounds_ok declaredFn.declared
   have isSized' := isSized
   rw [declIs] at isSized'
   simp only at isSized'
@@ -544,10 +591,10 @@ public theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain}
   rename_i isBounded
   cases isSized'
   simp only [Bool.and_eq_true, List.isEmpty_iff] at isBounded
-  have isBound : decl.bound = some decl.cost.const := by
+  have isBound : declaredFn.decl.bound = some declaredFn.decl.cost.const := by
     rw [declIs]
     simp [Core.Decl.bound, Driver.roundLin, isBounded.1, isBounded.2]
-  obtain ⟨_, hBound⟩ := Driver.declare_bound declared isBound
+  obtain ⟨_, hBound⟩ := Driver.declare_bound declaredFn isBound
   obtain ⟨_, _, boundFacts⟩ := hBound
   have found := boundFacts.calleesBounded
   obtain ⟨w, hw⟩ := Driver.bounds_ok boundsOk

@@ -888,10 +888,9 @@ public theorem fn_placed_in {idx : Nat} {obj : Obj.Object} {fn : PlacedFn}
     ∃ addr bytes, m.PeFnPlaced fn addr bytes := by
   obtain ⟨addr, bytes, hfat⟩ :=
     m.link.fn_placed (layout := X64.link.textLayout)
-      (by
+      ⟨idx + 1, obj, fn, by
         rw [m.objectsEq]
-        exact hobj : m.link.objects[idx + 1]? = some obj)
-      hfn hrelocs (by decide) (by decide)
+        exact hobj, hfn, hrelocs, by decide, by decide⟩
   obtain ⟨secBytes, hsecs, _⟩ := hfn.text
   obtain ⟨symIdx, hsymIdx, hsymEq⟩ := List.mem_iff_getElem.mp hfn.symbol
   have hsymAbove :=

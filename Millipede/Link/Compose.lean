@@ -69,18 +69,37 @@ public def BoundedSim (source machine : Semantics) (sourceStart : source.State)
               sim.Match index source state → StackWithin stackTop bound (stackPointer state)) ∧
             sim.KeepsAlong fun state => StackWithin stackTop bound (stackPointer state)
 
-/-- **The four properties of a run follow from a bounded simulation.** When the machine is
+/-- The source and machine semantics, starting states, stack layout, and optional resource bounds
+for one run checked by the headline theorem. This is data. -/
+public structure RunSpec where
+  /-- the source semantics -/
+  source : Semantics
+  /-- the target machine semantics -/
+  machine : Semantics
+  /-- the starting source state -/
+  sourceStart : source.State
+  /-- the starting machine state -/
+  start : machine.State
+  /-- reads the stack pointer from a machine state -/
+  stackPointer : machine.State → Nat
+  /-- the top of the stack -/
+  stackTop : Nat
+  /-- optional upper bound on stack usage in bytes -/
+  stackBound : Option Nat
+  /-- optional upper bound on steps per source step -/
+  stepBound : Option Nat
+
+/-- The four properties of a run follow from a bounded simulation. When the machine is
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
 simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
 `ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
--- readability-allow: binders (public headline composition API consumed by X64/WindowsHeadline.lean and A64/MacosProofs.lean)
-public theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
-    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
-    {stackBound stepBound : Option Nat}
+public theorem Compose.holds (spec : RunSpec)
     (simulated :
-      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound)
-    (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
-    Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
+      BoundedSim spec.source spec.machine spec.sourceStart spec.start spec.stackPointer
+        spec.stackTop spec.stackBound spec.stepBound)
+    (deterministic : spec.machine.Deterministic) (safe : spec.source.Safe spec.sourceStart) :
+    Headline.Holds spec.source spec.machine spec.sourceStart spec.start spec.stackPointer
+      spec.stackTop spec.stackBound spec.stepBound := by
   obtain ⟨sim, index, simFacts⟩ := simulated
   obtain ⟨matched, bounded, stack⟩ := simFacts
   refine
@@ -93,7 +112,7 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
     intro bound hasBound trace last total costRun
     obtain ⟨result, answered⟩ :=
       ForwardSim.BoundedBy.costRun (bounded bound hasBound)
-        ⟨index, sourceStart, last, start, trace, total, matched, costRun⟩
+        ⟨index, spec.sourceStart, last, spec.start, trace, total, matched, costRun⟩
     exact ⟨result.steps, result.state, answered.run, answered.within⟩
 
 /-! ## The passes of one function from Flat to the machine -/

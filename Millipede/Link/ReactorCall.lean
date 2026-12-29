@@ -182,42 +182,66 @@ private theorem call_enters_entered {code : ReactorCode L run} {callee : Callee}
   · rw [ctx.entrySpNat]
     omega
 
-/-- **The reactor's call enters its callee.** From a state in the reactor's frame at a `call` of
-the callee's symbol, whose first argument register holds the root's address, one step reaches the
+/-- Target and stack preconditions for executing one reactor `call` instruction. This is
+proof-only evidence. -/
+public structure CallEntersEnv (L : LinkTarget) (run : HeadlineRun) : Prop where
+  /-- the target's machine laws -/
+  laws : L.Laws
+  /-- the target's instruction patterns -/
+  patterns : L.Patterns
+  /-- the stack layout fits the root and address space -/
+  fits : StackFits L run
+  /-- `rootAddr` is 16-byte aligned -/
+  aligned : run.rootAddr L % 16 = 0
+  /-- `retBytes` fits in one 64-bit word -/
+  retBytes_le : L.retBytes ≤ 8
+
+/-- Call-site preconditions at instruction index `pc` for entering `callee` from `state`. This is
+proof-only evidence. -/
+public structure CallEntersSite (code : ReactorCode L run) (callee : Callee) (state : L.State)
+    (pc : Nat) : Prop where
+  /-- the reactor's code reaches `callee` -/
+  reaches : code.CallReaches callee
+  /-- `state` is in the reactor's frame -/
+  frame : code.InFrame state
+  /-- the program counter is at instruction `pc` -/
+  atCall : L.pc state = codeAddr code.placement code.asm pc L.wordBits
+  /-- instruction `pc` is a `call` to `callee.sym` -/
+  getAt : (L.reactorInstrs (run.stub L.width))[pc]? = some (L.kit.call callee.sym)
+  /-- the first argument register holds the root's address -/
+  argument :
+    ∃ r,
+      L.kit.conv.args[0]? = some r ∧
+        L.regs state r = some (BitVec.ofNat L.wordBits (run.rootAddr L))
+
+/-- The reactor's call enters its callee. From a state in the reactor's frame at a `call` of the
+callee's symbol, whose first argument register holds the root's address, one step reaches the
 callee's entry under the C convention, with the root's address as the one argument word and the
 instruction after the call as the return address. The step keeps the events and every byte from
 the root up, and the stack pointer stays between the callee's entry and the root. -/
--- readability-allow: binders (public API called from target ReactorRun and headline proofs)
-public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
-    (fits : StackFits L run) {callee : Callee} (reaches : code.CallReaches callee)
-    (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8) {state : L.State} {pc : Nat}
-    (frame : code.InFrame state)
-    (atCall : L.pc state = codeAddr code.placement code.asm pc L.wordBits)
-    (getAt : (L.reactorInstrs (run.stub L.width))[pc]? = some (L.kit.call callee.sym))
-    (argument :
-      ∃ r,
-        L.kit.conv.args[0]? = some r ∧
-          L.regs state r = some (BitVec.ofNat L.wordBits (run.rootAddr L))) :
+public theorem call_enters (env : CallEntersEnv L run) (code : ReactorCode L run) {callee : Callee}
+    {state : L.State} {pc : Nat} (site : CallEntersSite code callee state pc) :
     ∃ entry, CallEntersOutcome code callee state pc entry := by
-  have belowBits := fits.belowBits
-  have rootFits := fits.root
-  have room := reaches.room
-  have calleeFits := reaches.fits
-  have stackAbove := reaches.above
+  have belowBits := env.fits.belowBits
+  have rootFits := env.fits.root
+  have room := site.reaches.room
+  have calleeFits := site.reaches.fits
+  have stackAbove := site.reaches.above
+  have retBytes_le := env.retBytes_le
   have rootNat : (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L := by
     simp only [BitVec.toNat_ofNat]
     rw [Nat.mod_eq_of_lt (by omega)]
   have placed :
     L.Placed (run.env L) code.placement (L.reactorInstrs (run.stub L.width)) code.asm
       (L.mem state) :=
-    ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, frame.code⟩
+    ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, site.frame.code⟩
   have writable :
     (L.mem state).writable ((BitVec.ofNat L.wordBits (run.rootAddr L)).toNat - L.retBytes)
         L.retBytes =
       true := by
     rw [rootNat]
     exact
-      Backend.SelTarget.writable_sub frame.stack
+      Backend.SelTarget.writable_sub site.frame.stack
         (by
           simp only [HeadlineRun.stackLow] at *
           omega)
@@ -225,30 +249,33 @@ public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : React
           simp only [HeadlineRun.stackLow] at *
           omega)
   obtain ⟨entry, hStep⟩ :=
-    patterns.call_step (run.env L) code.placement _ code.asm state pc callee.sym callee.addr
-      (BitVec.ofNat L.wordBits (run.rootAddr L)) placed getAt atCall frame.running reaches.placed
-      reaches.noC frame.sp
+    env.patterns.call_step (run.env L) code.placement _ code.asm state pc callee.sym callee.addr
+      (BitVec.ofNat L.wordBits (run.rootAddr L)) placed site.getAt site.atCall site.frame.running
+      site.reaches.placed site.reaches.noC site.frame.sp
       (by
         rw [rootNat]
-        exact aligned)
+        exact env.aligned)
       (by
         rw [rootNat]
         omega)
-      writable frame.defined
+      writable site.frame.defined
   let out : CallStepOut code callee state pc :=
     { entry := entry, stepped := hStep.1, pcEntry := hStep.2.1, spEntry := hStep.2.2.1,
       retAt := hStep.2.2.2.1, keptRegs := hStep.2.2.2.2.1 false, bytes := hStep.2.2.2.2.2.1,
       regions := hStep.2.2.2.2.2.2.1, defined := hStep.2.2.2.2.2.2.2.1,
       world := hStep.2.2.2.2.2.2.2.2.1, exit := hStep.2.2.2.2.2.2.2.2.2 }
-  obtain ⟨argReg, argAt, argHeld⟩ := argument
+  obtain ⟨argReg, argAt, argHeld⟩ := site.argument
   have entrySpNat : (run.entrySp L).toNat = run.rootAddr L - L.retBytes := by
     simp only [HeadlineRun.entrySp]
     rw [ofNat_sub_ofNat (by omega) (by omega), BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
   refine
     ⟨entry, out.stepped,
       call_enters_entered
-        ⟨laws, fits, reaches, retBytes_le, frame, argReg, argAt, argHeld, entrySpNat, aligned⟩ out,
-      out.world, ?_, call_enters_spWithin out.stepped frame.sp out.spEntry ⟨rootNat, entrySpNat⟩⟩
+        ⟨env.laws, env.fits, site.reaches, env.retBytes_le, site.frame, argReg, argAt, argHeld,
+          entrySpNat, env.aligned⟩
+        out,
+      out.world, ?_,
+      call_enters_spWithin out.stepped site.frame.sp out.spEntry ⟨rootNat, entrySpNat⟩⟩
   intro a aboveRoot
   rw [out.bytes a
       (by

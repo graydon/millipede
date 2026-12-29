@@ -196,7 +196,7 @@ private structure CanonicalCallData where
   result : Core.CallResult
 
 /-- Inputs of a canonical call lookup. This is data. -/
-private structure CanonicalCallQuery (width : Core.Width) where
+public structure CanonicalCallQuery (width : Core.Width) where
   /-- Core function environment -/
   core : Core.Env
   /-- declared signatures table -/
@@ -265,24 +265,24 @@ private theorem canonicalOutcome_facts {width : Core.Width} (a : CanonicalOutcom
         (writeFinals_regions writtenOk)⟩
 
 /-- A call of the canonical environment keeps the regions of the memory it starts from. -/
--- readability-allow: binders (public theorem consumed by Target/X64/WindowsProgram.lean, Target/A64/MacosProofs.lean, and Link/Realise.lean)
-public theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World}
-    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
-    (call : canonicalCalls width core sigs sym world args mem = some outcome) :
-    outcome.mem.regions = mem.regions := by
-  obtain ⟨data, -, h⟩ := canonicalCalls_some ⟨core, sigs, sym, world, args, mem⟩ call
-  exact (canonicalOutcome_facts ⟨data.sig, data.conv, _, mem, _, data.result⟩ h).2
+public theorem canonicalCalls_keepsRegions {width : Core.Width} (query : CanonicalCallQuery width)
+    {outcome : CallOutcome width.bits}
+    (call :
+      canonicalCalls width query.core query.sigs query.sym query.world query.args query.mem =
+        some outcome) :
+    outcome.mem.regions = query.mem.regions := by
+  obtain ⟨data, -, h⟩ := canonicalCalls_some query call
+  exact (canonicalOutcome_facts ⟨data.sig, data.conv, _, query.mem, _, data.result⟩ h).2
 
 /-- A call of the canonical environment extends the world it starts from. -/
--- readability-allow: binders (public theorem consumed by Target/X64/WindowsProgram.lean, Target/A64/MacosProofs.lean, and Link/Realise.lean)
-public theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World}
-    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
-    (call : canonicalCalls width core sigs sym world args mem = some outcome) :
-    world <+: outcome.world := by
-  obtain ⟨data, extending, h⟩ := canonicalCalls_some ⟨core, sigs, sym, world, args, mem⟩ call
-  rw [(canonicalOutcome_facts ⟨data.sig, data.conv, _, mem, _, data.result⟩ h).1]
+public theorem canonicalCalls_appends {width : Core.Width} (query : CanonicalCallQuery width)
+    {outcome : CallOutcome width.bits}
+    (call :
+      canonicalCalls width query.core query.sigs query.sym query.world query.args query.mem =
+        some outcome) :
+    query.world <+: outcome.world := by
+  obtain ⟨data, extending, h⟩ := canonicalCalls_some query call
+  rw [(canonicalOutcome_facts ⟨data.sig, data.conv, _, query.mem, _, data.result⟩ h).1]
   exact extending
 
 /-! ## Reading back what a call represents -/

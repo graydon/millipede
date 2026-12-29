@@ -168,7 +168,8 @@ public theorem ProgramBuilt.cFn (build : LinkedBuild)
   have cImpEq : site.step.unit.cImports = Driver.cImports site.parts.rewritten := by
     rw [partsEq]
     exact stepFacts.cImports
-  have imported := Driver.cImports_externs cImpEq site.fnMem (List.mem_map_of_mem site.inBody)
+  have imported :=
+    Driver.cImports_externs cImpEq ⟨site.fn, site.fnMem, List.mem_map_of_mem site.inBody⟩
   refine ⟨?_, ⟨meaning, isC⟩, ?_, ?_⟩
   · intro addr' h
     have addrEq : addr = addr' := Option.some.inj (placed.symm.trans h)
@@ -204,7 +205,7 @@ public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : Headline
   refine Nat.strongRecOn index fun index ih step found f fMember plain => ?_
   have member := List.mem_of_getElem? found
   obtain ⟨parts, stepFacts⟩ := (linked.compiles.compile index step found).compiles.facts
-  have concrete := stepFacts.concrete fMember plain
+  have concrete := stepFacts.concrete ⟨f, fMember, plain⟩
   have means : UnitMeans built.program step :=
     { own := fun g gMem => built.own linked member g gMem (concrete g gMem)
       published := fun decl declMem body pub =>
@@ -287,10 +288,21 @@ public theorem ProgramBuilt.entryCode (build : LinkedBuild) (req : EntryRequest 
   have plain := hFn.2
   have realised := realise_steps build.proved build.built build.linked step stepMem f fMem plain
   rw [named] at realised
+  have kind :
+    build.built.program.hiddenResult req.sym =
+      Lower.Convention.hiddenOf build.target.width build.run.entry.reactorSig := by
+    simp [ProgramCode.hiddenResult, sigOf]
+  have codeCanon := realised.codeCanonical placed
+  simp only [RealisesWithin] at codeCanon
+  rw [kind] at codeCanon
   have core :=
-    canonical_realisesCore (hbits := build.built.program.hbits) sigOf
-      ((realised.typed _ sigOf).representable build.target.width)
-      (by simp [ProgramCode.hiddenResult, sigOf]) realised.appends (realised.codeCanonical placed)
+    canonical_realisesCore (site :=
+      { env := build.built.program.env, code := build.built.program.code, addr := addr,
+        need := build.built.program.symbolStack req.sym, sig := build.run.entry.reactorSig,
+        hbits := build.built.program.hbits })
+      ⟨build.built.program.core, build.built.program.sigs, req.sym, sigOf,
+        (realised.typed _ sigOf).representable build.target.width⟩
+      realised.appends codeCanon
   simp only [build.built.env, build.built.core, ← build.built.code] at core
   have symPlaced : build.built.placement.symbolAddr req.sym = some addr := by
     rw [build.built.symbols]
@@ -316,13 +328,13 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCo
     exact (List.nodup_append.mp d).2.1
   have linked : StepsLinked L run steps :=
     ⟨compiles, mean declared, declared, fun step member sym imported isDeclared =>
-      (compiles.cDefined assumptions.links step member sym imported).1
+      (compiles.cDefined ⟨run.entry, run.built, assumptions.links⟩ step member sym imported).1
         (by
           simp only [declaredSymbols, CompiledUnit.exports, List.flatMap_append, List.map_append,
             List.mem_append] at isDeclared ⊢
           exact Or.inr isDeclared),
       cLinked⟩
-  obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
+  obtain ⟨built⟩ := programBuilt ⟨proved, assumptions, cLinked, compiles⟩
   let linkedBuild : LinkedBuild := ⟨L, proved, run, steps, built, linked⟩
   obtain ⟨initAddr, initCode⟩ :=
     ProgramBuilt.entryCode linkedBuild
@@ -353,7 +365,13 @@ public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
       run.built.stackBound run.built.stepBound :=
-  Compose.holds (reactorSim (reactorCode_holds proved) run assumptions linked)
+  Compose.holds
+    { source := sourceReactor L.target run.meaning run.entry run.oracle, machine := run.machine L,
+      sourceStart := run.sourceStart, start := L.start run.loaded,
+      stackPointer := fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0,
+      stackTop := run.config.stackTop, stackBound := run.built.stackBound,
+      stepBound := run.built.stepBound }
+    (reactorSim (reactorCode_holds proved) run assumptions linked)
     (LinkTarget.semantics_deterministic proved _) assumptions.safe
 
 /-- A run without C functions has what `CLinked` asks, by the target's facts: its machine, with
@@ -381,7 +399,8 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
     have cImpEq : step.unit.cImports = Driver.cImports parts.rewritten := by
       rw [partsEq]
       exact stepFacts.cImports
-    rw [Driver.cImports_none cImpEq (compiles.noC links step member) fn fnMember] at site
+    rw [Driver.cImports_none cImpEq (compiles.noC ⟨run.entry, run.built, links⟩ step member) fn
+        fnMember] at site
     cases site
   · intro addr sym sig meaning core free made called
     rw [env, proved.loadEnv_noC] at called
