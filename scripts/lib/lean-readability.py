@@ -36,8 +36,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Wave 5 directory ratchet: directories listed here are checked in full by `--enforced` and on
-# every staged change touching them. Starts empty until Wave 0/1 directories are migrated.
-ENFORCED_DIRS: list[str] = []
+# every staged change touching them.
+ENFORCED_DIRS: list[str] = [
+    "Millipede/Object",
+]
 
 SKIP_DIRS = {".lake", "build", ".git", ".claude", "scratch", "Scratch"}
 
