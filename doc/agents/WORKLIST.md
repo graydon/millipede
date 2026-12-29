@@ -59,10 +59,14 @@ Three recurring checks monitor the workspace.
   (`6cd5bcfe..4b3ae369`, iter 2): `lean-readability.py --diff` 0 findings, `lean-code.pl` 0
   findings, `test-readability.sh` green; all readability, Meta speedup, and LowerCt merges in the
   range passed independent cold-reader / soundness reviews before landing.
-- Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `6cd5bcfe`
-  (`f68ec89e..6cd5bcfe`): all scripts passed (`modularity`, `ref-guard`, `scan-seeds`, `meta-audit`,
-  580 modules audited, 0 findings), 0 whole-program violations, 0 guard weakenings, 0 `Meta/`
-  sealing gaps; all 4 low-severity internal-`public` hygiene findings resolved in `72a47888`.
+- Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `6d3805a6`
+  (`6cd5bcfe..6d3805a6`, iter 3): all scripts passed (`modularity: ok`, `ref-guard: ok`,
+  `scan-seeds: ok` 10/10, `test-meta-audit: ok`, 587 modules audited, 0 findings); independent
+  review of `78` commits (`379` files, including `1.0-InlineTransitiveAndCrypto`,
+  `Perf-ElabProfileAndSpeedup`, `NEXT-CT-Lower-V2`, and all 7 readability waves) confirmed 0
+  whole-program violations, 0 Meta sealing gaps, 0 guard weakenings (`ENFORCED_DIRS` ratcheted
+  `0/8 -> 7/8`), and 1 minor internal-`public` hygiene item (`Backend/Pipeline/LicmCheck.lean:279`
+  `dstOf_isSome_labelOf`, queued to narrow to `private`).
 
 ## Resource cap and merges
 
