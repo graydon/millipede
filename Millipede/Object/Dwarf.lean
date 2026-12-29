@@ -396,7 +396,8 @@ private theorem decodeSleb128Aux_encodeSleb128Aux :
         | succ _ => exact Nat.succ_pos _
         | zero =>
           simp only [cond, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at stop
-          simp at lowBound highBound; omega
+          simp at lowBound highBound
+          omega
       have powStep : (2 ^ (7 * (fuel + 1) - 1) : Int) = 128 * (2 ^ (7 * fuel - 1) : Int) := by
         rw [show 7 * (fuel + 1) - 1 = 7 * fuel - 1 + 7 by omega, Int.pow_add,
           show (2 : Int) ^ 7 = 128 by decide, Int.mul_comm]
@@ -631,18 +632,28 @@ public theorem specialOpcode_decodes {deltaAddr : Nat} {deltaLine : Int} {byte :
       (((byte.toNat - defaultOpcodeBase) % defaultLineRange : Nat) : Int) + defaultLineBase =
         deltaLine := by
   unfold specialOpcode? at someOp
-  split at someOp <;> try (cases someOp; done)
-  rename_i inRange; dsimp only at someOp
-  split at someOp <;> try (cases someOp; done)
-  rename_i fits; cases someOp
+  split at someOp <;>
+    try
+      cases someOp
+      done
+  rename_i inRange
+  dsimp only at someOp
+  split at someOp <;>
+    try
+      cases someOp
+      done
+  rename_i fits
+  cases someOp
   have lineOffLt : (deltaLine - defaultLineBase).toNat < defaultLineRange := by
-    simp only [defaultLineBase, defaultLineRange] at inRange ⊢; omega
+    simp only [defaultLineBase, defaultLineRange] at inRange ⊢
+    omega
   rw [uint8_toNat_ofNat_lt fits, Nat.add_sub_cancel_left]
   refine ⟨by omega, ?_, ?_⟩
   · rw [Nat.mul_comm, Nat.add_mul_div_right _ _ (by decide : 0 < defaultLineRange),
       Nat.div_eq_of_lt lineOffLt, Nat.zero_add]
   · rw [Nat.mul_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt lineOffLt]
-    simp only [defaultLineBase] at inRange ⊢; omega
+    simp only [defaultLineBase] at inRange ⊢
+    omega
 
 /-- Encode one file entry of the `.debug_line` header file-names table. -/
 @[expose] public def encodeDebugFile (file : DebugFile) : List UInt8 :=
@@ -769,12 +780,16 @@ public theorem encodeDebugLine_header_reads (prog : LineProgram) (relocate : Boo
     let bytes := (encodeDebugLine prog relocate).bytes
     readLe bytes 0 4 = bytes.length - 4 ∧
       readLe bytes 4 2 = dwarfVersion ∧ readLe bytes 6 4 = (debugLinePrologue prog).length := by
-  dsimp only; unfold encodeDebugLine at fits ⊢
+  dsimp only
+  unfold encodeDebugLine at fits ⊢
   simp only [List.length_append, length_le, List.append_assoc] at fits ⊢
-  exact ⟨by rw [readLe_here_le (by omega)]; omega,
-    by simp only [readLe_skip_le, Nat.le_refl, Nat.sub_self]; exact readLe_here_le (by decide),
-    by simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-       exact readLe_here_le (by omega)⟩
+  refine ⟨?_, ?_, ?_⟩
+  · rw [readLe_here_le (by omega)]
+    omega
+  · simp only [readLe_skip_le, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by decide)
+  · simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by omega)
 
 /-! ## `.debug_info`, types, and subprograms -/
 
@@ -893,8 +908,11 @@ private theorem encodeTypeDie_length_indep (r₁ r₂ : Nat → Nat) (ty : Debug
     have hFields : (fields.map (encodeFieldDie r₁)).flatten.length =
         (fields.map (encodeFieldDie r₂)).flatten.length := by
       simp [List.length_flatten, List.map_map, Function.comp_def, encodeFieldDie, length_le]
-    dsimp only [encodeTypeDie]; split <;> simp [hFields]
-  | array _ _ _ => dsimp only [encodeTypeDie]; split <;> simp [length_le]
+    dsimp only [encodeTypeDie]
+    split <;> simp [hFields]
+  | array _ _ _ =>
+    dsimp only [encodeTypeDie]
+    split <;> simp [length_le]
 
 /-- Compute the CU-relative byte offset of each type DIE starting from `pos`. -/
 @[expose] public def typeDieOffsetsAux (pos : Nat) : List DebugType → List Nat
@@ -910,7 +928,9 @@ private theorem typeDieOffsetsAux_length (pos : Nat) (types : List DebugType) :
 bounds `offsets[i]` and yields `encodeTypeDie r types[i]` followed by the remaining bytes. -/
 private theorem drop_typeDieOffsetsAux (r : Nat → Nat) :
     ∀ (types : List DebugType) (pos i : Nat) (below : i < types.length) (back : List UInt8),
-      let off := (typeDieOffsetsAux pos types)[i]'(by rw [typeDieOffsetsAux_length]; exact below)
+      let off := (typeDieOffsetsAux pos types)[i]'(by
+        rw [typeDieOffsetsAux_length]
+        exact below)
       pos ≤ off ∧ off < pos + (types.map (encodeTypeDie r)).flatten.length + 1 ∧
         ∃ tail, ((types.map (encodeTypeDie r)).flatten ++ back).drop (off - pos) =
           encodeTypeDie r types[i] ++ tail
@@ -921,14 +941,18 @@ private theorem drop_typeDieOffsetsAux (r : Nat → Nat) :
     exact ⟨Nat.le_refl _, by omega, _, rfl⟩
   | ty :: rest, pos, i + 1, below, back => by
     have stepLen := encodeTypeDie_length_indep r (fun _ => 0) ty
-    have below' : i < rest.length := by simp at below; omega
-    obtain ⟨hGe, hLt, tail, hTail⟩ :=
+    have below' : i < rest.length := by
+      simp at below
+      omega
+    obtain ⟨hGe, hLt, hEx⟩ :=
       drop_typeDieOffsetsAux r rest (pos + (encodeTypeDie (fun _ => 0) ty).length) i below' back
+    obtain ⟨tail, hTail⟩ := hEx
     simp only [typeDieOffsetsAux, List.getElem_cons_succ, List.map_cons, List.flatten_cons,
       List.length_append, List.append_assoc] at hGe hLt ⊢
     refine ⟨by omega, by omega, tail, ?_⟩
     let off := (typeDieOffsetsAux (pos + (encodeTypeDie (fun _ => 0) ty).length) rest)[i]'(by
-      rw [typeDieOffsetsAux_length]; exact below')
+      rw [typeDieOffsetsAux_length]
+      exact below')
     rw [show off - pos = (encodeTypeDie r ty).length +
         (off - (pos + (encodeTypeDie (fun _ => 0) ty).length)) by omega,
       List.drop_length_add_append]
@@ -991,14 +1015,18 @@ public theorem encodeDebugInfo_header_reads (unit : DebugUnit) (relocate : Bool)
     readLe bytes 0 4 = bytes.length - 4 ∧
       readLe bytes 4 2 = dwarfVersion ∧
       readLe bytes 6 4 = 0 ∧ readLe bytes 10 1 = dwarfAddrSize := by
-  dsimp only; unfold encodeDebugInfo at fits ⊢
+  dsimp only
+  unfold encodeDebugInfo at fits ⊢
   simp only [List.length_append, length_le, List.append_assoc] at fits ⊢
-  exact ⟨by rw [readLe_here_le (by omega)]; omega,
-    by simp only [readLe_skip_le, Nat.le_refl, Nat.sub_self]; exact readLe_here_le (by decide),
-    by simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-       exact readLe_here_le (by decide),
-    by simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-       exact readLe_here_le (by decide)⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [readLe_here_le (by omega)]
+    omega
+  · simp only [readLe_skip_le, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by decide)
+  · simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by decide)
+  · simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by decide)
 
 /-- Each type offset recorded by `typeDieOffsets` starts at `≥ debugInfoHeaderSize` and lies
 strictly before the trailing null terminator of `.debug_info`. -/
@@ -1006,7 +1034,10 @@ private theorem typeDieOffsets_in_bounds (unit : DebugUnit) (relocate : Bool) {i
     (below : i < unit.types.length) :
     let offsets := typeDieOffsets unit relocate
     let offset :=
-      offsets[i]'(by dsimp only [offsets, typeDieOffsets]; rw [typeDieOffsetsAux_length]; exact below)
+      offsets[i]'(by
+        dsimp only [offsets, typeDieOffsets]
+        rw [typeDieOffsetsAux_length]
+        exact below)
     debugInfoHeaderSize ≤ offset ∧ offset < (encodeDebugInfo unit relocate).bytes.length := by
   dsimp only [typeDieOffsets]
   let typesStart := debugInfoHeaderSize + (encodeCuDie unit relocate).bytes.length
@@ -1025,29 +1056,37 @@ public theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bo
     let offsets := typeDieOffsets unit relocate
     let resolve (idx : Nat) : Nat := offsets.getD idx 0
     let offset :=
-      offsets[i]'(by dsimp only [offsets, typeDieOffsets]; rw [typeDieOffsetsAux_length]; exact below)
+      offsets[i]'(by
+        dsimp only [offsets, typeDieOffsets]
+        rw [typeDieOffsetsAux_length]
+        exact below)
     ∃ tail,
       (encodeDebugInfo unit relocate).bytes.drop offset =
         encodeTypeDie resolve unit.types[i] ++ tail := by
   dsimp only [typeDieOffsets]
   let typesStart := debugInfoHeaderSize + (encodeCuDie unit relocate).bytes.length
   let resolveFn := fun idx => (typeDieOffsetsAux typesStart unit.types).getD idx 0
-  let off := (typeDieOffsetsAux typesStart unit.types)[i]'(by rw [typeDieOffsetsAux_length]; exact below)
+  let off := (typeDieOffsetsAux typesStart unit.types)[i]'(by
+    rw [typeDieOffsetsAux_length]
+    exact below)
   let subs := encodeSubprograms resolveFn relocate
     (typesStart + (unit.types.map (encodeTypeDie resolveFn)).flatten.length) unit.subprograms
-  obtain ⟨hGe, _, tail, hDrop⟩ :=
+  obtain ⟨hGe, _, hEx⟩ :=
     drop_typeDieOffsetsAux resolveFn unit.types typesStart i below (subs.bytes ++ [0])
+  obtain ⟨tail, hDrop⟩ := hEx
   let front : List UInt8 :=
     le 4 (le 2 dwarfVersion ++ le 4 0 ++ le 1 dwarfAddrSize ++ (encodeCuDie unit relocate).bytes ++
         (unit.types.map (encodeTypeDie resolveFn)).flatten ++ subs.bytes ++ [0]).length ++
       (le 2 dwarfVersion ++ le 4 0 ++ le 1 dwarfAddrSize) ++ (encodeCuDie unit relocate).bytes
   have frontLen : front.length = typesStart := by
-    simp [front, typesStart, debugInfoHeaderSize, length_le]; omega
+    simp [front, typesStart, debugInfoHeaderSize, length_le]
+    omega
   refine ⟨tail, ?_⟩
   change (encodeDebugInfo unit relocate).bytes.drop off = encodeTypeDie resolveFn unit.types[i] ++ tail
   rw [show (encodeDebugInfo unit relocate).bytes =
       front ++ ((unit.types.map (encodeTypeDie resolveFn)).flatten ++ (subs.bytes ++ [0])) by
-      unfold encodeDebugInfo; simp only [front, subs, typesStart, resolveFn, List.append_assoc],
+      unfold encodeDebugInfo
+      simp only [front, subs, typesStart, resolveFn, List.append_assoc],
     show off = front.length + (off - typesStart) by omega, List.drop_length_add_append]
   exact hDrop
 
@@ -1431,8 +1470,13 @@ private theorem slice_eq_after_header {h1 h2 body trailer : List UInt8} {off n :
     lhs
     rw [List.append_assoc, show off = h1.length + (off - h2.length) by omega,
       List.drop_length_add_append, List.drop_append_of_le_length (by omega),
-      List.take_append_of_le_length (by simp; omega)]
-  conv => rhs; rw [show off = h2.length + (off - h2.length) by omega, List.drop_length_add_append]
+      List.take_append_of_le_length
+        (by
+          simp
+          omega)]
+  conv =>
+    rhs
+    rw [show off = h2.length + (off - h2.length) by omega, List.drop_length_add_append]
 
 /-- Two files with equal-length headers sharing `body` agree on every 64-bit program header inside
 `body`. -/
@@ -1444,7 +1488,8 @@ private theorem readProgramHeader64_eq_after_header {h1 h2 body trailer : List U
   have hField (d k : Nat) (hdk : d + k ≤ 48) :
       readLe (h1 ++ body ++ trailer) (off + d) k = readLe (h2 ++ body) (off + d) k := by
     rw [readLe_eq, readLe_eq, slice_eq_after_header hLen (by omega) (by omega)]
-  have h0 := hField 0 4 (by decide); simp only [Nat.add_zero] at h0
+  have h0 := hField 0 4 (by decide)
+  simp only [Nat.add_zero] at h0
   simp only [Elf.readProgramHeader, h0, hField 4 4 (by decide), hField 8 8 (by decide),
     hField 16 8 (by decide), hField 32 8 (by decide), hField 40 8 (by decide)]
 
@@ -1470,34 +1515,52 @@ private theorem list_forIn_congr {α β : Type} {xs : List α} {s : β}
       | done _ => rfl
       | yield _ => exact ih (fun x hx st => h x (List.mem_cons_of_mem _ hx) st)
 
+/-- Evidence that two ELF64 files agree on every header field, program header, segment file bound,
+and segment mapping inspected by `Elf.load`. This is proof-only evidence. -/
+private structure ElfLoadAgree (config : Loader.LoadConfig) (f1 f2 : List UInt8) : Prop where
+  /-- both files carry the same 8-byte ELF identification prefix -/
+  magic : f1.take 8 = f2.take 8
+  /-- both files have the same ELF file type -/
+  fileType : readLe f1 16 2 = readLe f2 16 2
+  /-- both files have the same ELF machine number -/
+  machine : readLe f1 18 2 = readLe f2 18 2
+  /-- both files have the same entry address -/
+  entry : readLe f1 24 8 = readLe f2 24 8
+  /-- both files have the same program header entry size -/
+  phentsize : readLe f1 54 2 = readLe f2 54 2
+  /-- both files have the same program header count -/
+  phnum : readLe f1 56 2 = readLe f2 56 2
+  /-- both files decode the same program header list -/
+  progHeaders :
+    (List.range (readLe f2 56 2)).map
+        (fun i => Elf.readProgramHeader .w64 f1 (readLe f1 32 8 + i * Elf.programHeaderSize .w64)) =
+      (List.range (readLe f2 56 2)).map
+        (fun i => Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64))
+  /-- every loadable program header's file range fits in both files -/
+  bounds :
+    let loads := ((List.range (readLe f2 56 2)).map fun i =>
+      Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)).filter
+      (fun hdr => hdr.type = Elf.ptLoad)
+    ∀ hdr ∈ loads, hdr.offset + hdr.fileSize ≤ f1.length ∧ hdr.offset + hdr.fileSize ≤ f2.length
+  /-- every loadable program header maps to the same segment mapping -/
+  mappings :
+    let loads := ((List.range (readLe f2 56 2)).map fun i =>
+      Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)).filter
+      (fun hdr => hdr.type = Elf.ptLoad)
+    let bias := if readLe f2 16 2 = 3 then config.loadBias else 0
+    loads.map (Elf.segmentMapping f1 bias) = loads.map (Elf.segmentMapping f2 bias)
+
 /-- Two ELF64 files that agree on all loader-inspected header fields, program headers, segment
 bounds, and segment slices produce identical `Elf.load` results. -/
-private theorem elfLoad_congr {machine : Machine} (h64 : machine.width = .w64)
-    (config : Loader.LoadConfig) {f1 f2 : List UInt8}
-    (hM : f1.take 8 = f2.take 8) (hF : readLe f1 16 2 = readLe f2 16 2)
-    (hMc : readLe f1 18 2 = readLe f2 18 2) (hE : readLe f1 24 8 = readLe f2 24 8)
-    (hPe : readLe f1 54 2 = readLe f2 54 2) (hPn : readLe f1 56 2 = readLe f2 56 2)
-    (hPh :
-      (List.range (readLe f2 56 2)).map
-          (fun i => Elf.readProgramHeader .w64 f1 (readLe f1 32 8 + i * Elf.programHeaderSize .w64)) =
-        (List.range (readLe f2 56 2)).map
-          (fun i => Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)))
-    (hB :
-      let loads := ((List.range (readLe f2 56 2)).map fun i =>
-        Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)).filter
-        (fun hdr => hdr.type = Elf.ptLoad)
-      ∀ hdr ∈ loads, hdr.offset + hdr.fileSize ≤ f1.length ∧ hdr.offset + hdr.fileSize ≤ f2.length)
-    (hMp :
-      let loads := ((List.range (readLe f2 56 2)).map fun i =>
-        Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)).filter
-        (fun hdr => hdr.type = Elf.ptLoad)
-      let bias := if readLe f2 16 2 = 3 then config.loadBias else 0
-      loads.map (Elf.segmentMapping f1 bias) = loads.map (Elf.segmentMapping f2 bias)) :
+private theorem elfLoad_congr {machine : Machine} {config : Loader.LoadConfig}
+    {f1 f2 : List UInt8} (h64 : machine.width = .w64) (agree : ElfLoadAgree config f1 f2) :
     Elf.load machine config f1 = Elf.load machine config f2 := by
+  have hB := agree.bounds
+  have hMp := agree.mappings
   dsimp only at hB hMp
   simp only [Elf.load, h64, Elf.phoffOffset, Elf.phnumOffset, Elf.phentsizeOffset, Elf.wordBytes,
-    Elf.addrMax, Elf.checkElfIdent, hM, hF, hMc, hE, hPe, hPn, hPh, bind, Except.bind, pure,
-    Except.pure]
+    Elf.addrMax, Elf.checkElfIdent, agree.magic, agree.fileType, agree.machine, agree.entry,
+    agree.phentsize, agree.phnum, agree.progHeaders, bind, Except.bind, pure, Except.pure]
   apply congrArg (Except.bind _) (funext fun _ => ?_)
   repeat (apply congrArg (ite _ _))
   exact congr
@@ -1513,12 +1576,134 @@ private theorem executableBytes_load_bounds {image : Image} (h64 : image.machine
         header.offset + header.fileSize ≤ (Elf.executableBytes image).length := by
   intro header mem
   obtain ⟨placed, placedMem, rfl⟩ := List.mem_map.mp mem
-  obtain ⟨_, _, split, hOff⟩ := Elf.executableBytes_segment (h64 ▸ placedMem)
-  obtain ⟨before, _, _, hStartOff⟩ := segmentBodies_split (by decide) placedMem
+  have placedMemW : placed ∈ Elf.placedSegments image.machine.width image := by
+    rw [h64]
+    exact placedMem
+  obtain ⟨_, _, hSplit⟩ := Elf.executableBytes_segment placedMemW
+  obtain ⟨before, _, hBody⟩ := segmentBodies_split (by decide) placedMem
   have hStartGe : Elf.fileHeaderSize .w64 ≤ Elf.segmentsStart .w64 image := by
     simp [Elf.segmentsStart]
-  have hLen := congrArg List.length split
-  simp only [PlacedSegment.header, List.length_append] at hLen ⊢; omega
+  have hOff := hSplit.2
+  have hStartOff := hBody.2
+  have hLen := congrArg List.length hSplit.1
+  simp only [PlacedSegment.header, List.length_append] at hLen ⊢
+  omega
+
+/-- The loadable program headers of an ELF64 executable are its placed segments' headers. -/
+private theorem executableBytes_loads_eq {image : Image} (h64 : image.machine.width = .w64)
+    (fits : Elf.ImageFits image) :
+    let h0 : Elf.FileHeader := Elf.executableHeader .w64 image
+    let body : List UInt8 :=
+      ((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
+        Elf.stackHeaderBytes .w64 ++
+        segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)
+    let f0 := h0.bytes .w64 ++ body
+    (((List.range (readLe f0 56 2)).map fun i =>
+        Elf.readProgramHeader .w64 f0 (readLe f0 32 8 + i * Elf.programHeaderSize .w64)).filter
+      fun hdr => hdr.type = Elf.ptLoad) =
+    (Elf.placedSegments .w64 image).map PlacedSegment.header := by
+  intro h0 body f0
+  have hBaseEq : Elf.executableBytes image = f0 := by
+    simp [Elf.executableBytes, h64, f0, h0, body]
+  have hPhoffFits : h0.phoff < 256 ^ Elf.wordBytes .w64 := by
+    simp [h0, Elf.executableHeader, Elf.fileHeaderSize, Elf.wordBytes]
+  have hBasePhnum : readLe f0 56 2 = image.segments.length + 1 :=
+    Elf.FileHeader.read_phnum h0 .w64 body fits.count
+  have hBasePhoff : readLe f0 32 8 = Elf.fileHeaderSize .w64 :=
+    Elf.FileHeader.read_phoff h0 .w64 body hPhoffFits
+  rw [hBasePhnum, hBasePhoff, ← hBaseEq]
+  have hProg := Elf.programHeaders_executableBytes fits
+  simp only [h64] at hProg
+  rw [hProg]
+  simp [List.filter_append, Elf.stackHeader, Elf.ptLoad, Elf.ptGnuStack, PlacedSegment.header]
+
+/-- The section-header overrides and trailing debug bytes appended by `Dwarf.executableBytes`.
+This is data. -/
+private structure DwarfTrailer where
+  /-- section header table file offset -/
+  shoff : Nat
+  /-- total number of section headers -/
+  shnum : Nat
+  /-- index of `.shstrtab` -/
+  shstrndx : Nat
+  /-- debug sections, alignment padding, and section header table -/
+  bytes : List UInt8
+
+/-- Appending a `DwarfTrailer` with updated section-header fields preserves all program headers,
+segment bounds, and segment mappings read by `Elf.load`. -/
+private theorem executableBytes_body_agree {config : Loader.LoadConfig} {image : Image}
+    (h64 : image.machine.width = .w64) (fits : Elf.ImageFits image) (trail : DwarfTrailer) :
+    let h0 : Elf.FileHeader := Elf.executableHeader .w64 image
+    let hD : Elf.FileHeader :=
+      { h0 with shoff := trail.shoff, shnum := trail.shnum, shstrndx := trail.shstrndx }
+    let body : List UInt8 :=
+      ((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
+        Elf.stackHeaderBytes .w64 ++
+        segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)
+    let f1 := hD.bytes .w64 ++ body ++ trail.bytes
+    let f2 := h0.bytes .w64 ++ body
+    let loads := ((List.range (readLe f2 56 2)).map fun i =>
+      Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64)).filter
+      (fun hdr => hdr.type = Elf.ptLoad)
+    let bias := if readLe f2 16 2 = 3 then config.loadBias else 0
+    ((List.range (readLe f2 56 2)).map
+        (fun i => Elf.readProgramHeader .w64 f1 (readLe f1 32 8 + i * Elf.programHeaderSize .w64)) =
+      (List.range (readLe f2 56 2)).map
+        (fun i => Elf.readProgramHeader .w64 f2 (readLe f2 32 8 + i * Elf.programHeaderSize .w64))) ∧
+      (∀ hdr ∈ loads, hdr.offset + hdr.fileSize ≤ f1.length ∧ hdr.offset + hdr.fileSize ≤ f2.length) ∧
+      loads.map (Elf.segmentMapping f1 bias) = loads.map (Elf.segmentMapping f2 bias) := by
+  intro h0 hD body f1 f2 loads bias
+  have hBaseEq : Elf.executableBytes image = f2 := by
+    simp [Elf.executableBytes, h64, f2, h0, body]
+  have hLen1 : (hD.bytes .w64).length = (h0.bytes .w64).length := by
+    simp [Elf.FileHeader.bytes_length]
+  have hLen0 : (h0.bytes .w64).length = Elf.fileHeaderSize .w64 := Elf.FileHeader.bytes_length _ .w64
+  have hPhoffFits : h0.phoff < 256 ^ Elf.wordBytes .w64 := by
+    simp [h0, Elf.executableHeader, Elf.fileHeaderSize, Elf.wordBytes]
+  have hBasePhnum : readLe f2 56 2 = image.segments.length + 1 :=
+    Elf.FileHeader.read_phnum h0 .w64 body fits.count
+  have hBasePhoff : readLe f2 32 8 = Elf.fileHeaderSize .w64 :=
+    Elf.FileHeader.read_phoff h0 .w64 body hPhoffFits
+  have hDwarfPhoff : readLe f1 32 8 = Elf.fileHeaderSize .w64 := by
+    dsimp only [f1]
+    rw [List.append_assoc]
+    exact Elf.FileHeader.read_phoff hD .w64 (body ++ trail.bytes) hPhoffFits
+  have hLoadsEq := executableBytes_loads_eq h64 fits
+  have hPfxLen : Elf.segmentsStart .w64 image ≤ Elf.fileHeaderSize .w64 + body.length := by
+    have hPre := Elf.executablePrefix_length .w64 image
+    simp only [Elf.executablePrefix, List.length_append, Elf.FileHeader.bytes_length] at hPre
+    simp only [body, List.length_append]
+    omega
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hBasePhnum, hBasePhoff, hDwarfPhoff]
+    apply List.map_congr_left
+    intro i hi
+    have hi' := List.mem_range.mp hi
+    have hMul := Nat.mul_le_mul_right (Elf.programHeaderSize .w64)
+      (by omega : i + 1 ≤ image.segments.length + 1)
+    simp only [Elf.segmentsStart, Nat.succ_mul, Elf.programHeaderSize] at hMul hPfxLen
+    exact readProgramHeader64_eq_after_header hLen1 (by omega)
+      (by
+        simp only [hLen0, Elf.programHeaderSize]
+        omega)
+  · dsimp only [loads]
+    rw [hLoadsEq]
+    intro hdr mem
+    have ⟨_, hFit⟩ := executableBytes_load_bounds h64 hdr mem
+    rw [hBaseEq] at hFit
+    simp only [f1, f2, List.length_append, Elf.FileHeader.bytes_length] at hFit ⊢
+    exact ⟨by omega, hFit⟩
+  · dsimp only [loads]
+    rw [hLoadsEq]
+    apply List.map_congr_left
+    intro hdr mem
+    have ⟨hGe, hFit⟩ := executableBytes_load_bounds h64 hdr mem
+    rw [hBaseEq] at hFit
+    simp only [f2, List.length_append] at hFit
+    have hGe0 : (h0.bytes .w64).length ≤ hdr.offset := by
+      rw [hLen0]
+      exact hGe
+    simp only [f1, f2, Elf.segmentMapping, slice_eq_after_header hLen1 hGe0 hFit]
 
 /-- `Elf.load` produces the exact same result on `executableBytes image debug` as on
 `Elf.executableBytes image` whenever `image` fits `Elf.ImageFits`. -/
@@ -1531,73 +1716,47 @@ private theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Im
     ((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
       Elf.stackHeaderBytes .w64 ++
       segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)
-  obtain ⟨shoff, shnum, shstrndx, trailer, hDwarfEq⟩ :
-      ∃ shoff shnum shstrndx trailer,
+  obtain ⟨trail, hDwarfEq⟩ :
+      ∃ trail : DwarfTrailer,
         executableBytes image debug =
-          ({ h0 with shoff, shnum, shstrndx } : Elf.FileHeader).bytes .w64 ++ body ++ trailer :=
-    ⟨_, _, _, _, rfl⟩
-  let hD : Elf.FileHeader := { h0 with shoff, shnum, shstrndx }
-  change executableBytes image debug = hD.bytes .w64 ++ body ++ trailer at hDwarfEq
+          ({ h0 with shoff := trail.shoff, shnum := trail.shnum, shstrndx := trail.shstrndx } :
+            Elf.FileHeader).bytes .w64 ++ body ++ trail.bytes :=
+    ⟨⟨_, _, _, _⟩, rfl⟩
+  let hD : Elf.FileHeader :=
+    { h0 with shoff := trail.shoff, shnum := trail.shnum, shstrndx := trail.shstrndx }
+  change executableBytes image debug = hD.bytes .w64 ++ body ++ trail.bytes at hDwarfEq
   have hBaseEq : Elf.executableBytes image = h0.bytes .w64 ++ body := by
     simp [Elf.executableBytes, h64, h0, body]
-  have hLen1 : (hD.bytes .w64).length = (h0.bytes .w64).length := by
-    simp [Elf.FileHeader.bytes_length]
-  have hLen0 : (h0.bytes .w64).length = Elf.fileHeaderSize .w64 := Elf.FileHeader.bytes_length _ .w64
-  have hFt : h0.fileType < 2 ^ 16 := by simp [h0, Elf.executableHeader]; split <;> decide
-  have hPhoffFits : h0.phoff < 256 ^ Elf.wordBytes .w64 := by
-    simp [h0, Elf.executableHeader, Elf.fileHeaderSize, Elf.wordBytes]
+  have hFt : h0.fileType < 2 ^ 16 := by
+    simp [h0, Elf.executableHeader]
+    split <;> decide
   have hEntryFits : h0.entry < 256 ^ Elf.wordBytes .w64 := by
-    have := fits.entry; simpa [h0, Elf.executableHeader, Elf.wordBound, Elf.wordBytes, h64] using this
-  have hBasePhnum : readLe (h0.bytes .w64 ++ body) 56 2 = image.segments.length + 1 :=
-    Elf.FileHeader.read_phnum h0 .w64 body fits.count
-  have hBasePhoff : readLe (h0.bytes .w64 ++ body) 32 8 = Elf.fileHeaderSize .w64 :=
-    Elf.FileHeader.read_phoff h0 .w64 body hPhoffFits
-  have hDwarfPhoff : readLe (hD.bytes .w64 ++ body ++ trailer) 32 8 = Elf.fileHeaderSize .w64 := by
-    rw [List.append_assoc]; exact Elf.FileHeader.read_phoff hD .w64 (body ++ trailer) hPhoffFits
-  have hLoadsEq :
-      (((List.range (readLe (h0.bytes .w64 ++ body) 56 2)).map fun i =>
-          Elf.readProgramHeader .w64 (h0.bytes .w64 ++ body)
-            (readLe (h0.bytes .w64 ++ body) 32 8 + i * Elf.programHeaderSize .w64)).filter
-        fun hdr => hdr.type = Elf.ptLoad) =
-      (Elf.placedSegments .w64 image).map PlacedSegment.header := by
-    rw [hBasePhnum, hBasePhoff, ← hBaseEq]
-    have hProg := Elf.programHeaders_executableBytes fits; simp only [h64] at hProg
-    rw [hProg]
-    simp [List.filter_append, Elf.stackHeader, Elf.ptLoad, Elf.ptGnuStack, PlacedSegment.header]
-  have hPfxLen : Elf.segmentsStart .w64 image ≤ Elf.fileHeaderSize .w64 + body.length := by
-    have hPre := Elf.executablePrefix_length .w64 image
-    simp only [Elf.executablePrefix, List.length_append, Elf.FileHeader.bytes_length] at hPre
-    simp only [body, List.length_append]; omega
+    have := fits.entry
+    simpa [h0, Elf.executableHeader, Elf.wordBound, Elf.wordBytes, h64] using this
+  have hBody := executableBytes_body_agree (config := config) h64 fits trail
   rw [hDwarfEq, hBaseEq]
-  refine elfLoad_congr h64 config
-    (by rw [List.append_assoc, Elf.FileHeader.read_magic, Elf.FileHeader.read_magic])
-    (by rw [List.append_assoc, Elf.FileHeader.read_fileType hD .w64 _ hFt, Elf.FileHeader.read_fileType h0 .w64 _ hFt])
-    (by rw [List.append_assoc, Elf.FileHeader.read_machine, Elf.FileHeader.read_machine])
-    (by rw [List.append_assoc]
-        have h1 := Elf.FileHeader.read_entry hD .w64 (body ++ trailer) hEntryFits
+  refine elfLoad_congr h64
+    { magic := by rw [List.append_assoc, Elf.FileHeader.read_magic, Elf.FileHeader.read_magic]
+      fileType := by
+        rw [List.append_assoc, Elf.FileHeader.read_fileType hD .w64 _ hFt,
+          Elf.FileHeader.read_fileType h0 .w64 _ hFt]
+      machine := by rw [List.append_assoc, Elf.FileHeader.read_machine, Elf.FileHeader.read_machine]
+      entry := by
+        rw [List.append_assoc]
+        have h1 := Elf.FileHeader.read_entry hD .w64 (body ++ trail.bytes) hEntryFits
         have h2 := Elf.FileHeader.read_entry h0 .w64 body hEntryFits
-        simp only [Elf.wordBytes] at h1 h2; rw [h1, h2])
-    (by rw [List.append_assoc, fileHeader_read_phentsize, fileHeader_read_phentsize])
-    (by rw [List.append_assoc]
-        have h1 := Elf.FileHeader.read_phnum hD .w64 (body ++ trailer) fits.count
+        simp only [Elf.wordBytes] at h1 h2
+        rw [h1, h2]
+      phentsize := by rw [List.append_assoc, fileHeader_read_phentsize, fileHeader_read_phentsize]
+      phnum := by
+        rw [List.append_assoc]
+        have h1 := Elf.FileHeader.read_phnum hD .w64 (body ++ trail.bytes) fits.count
         have h2 := Elf.FileHeader.read_phnum h0 .w64 body fits.count
-        simp only [Elf.phnumOffset] at h1 h2; rw [h1, h2])
-    ?_ ?_ ?_
-  · rw [hBasePhnum, hBasePhoff, hDwarfPhoff]
-    apply List.map_congr_left; intro i hi
-    have hi' := List.mem_range.mp hi
-    have hMul := Nat.mul_le_mul_right (Elf.programHeaderSize .w64) (by omega : i + 1 ≤ image.segments.length + 1)
-    simp only [Elf.segmentsStart, Nat.succ_mul, Elf.programHeaderSize] at hMul hPfxLen
-    exact readProgramHeader64_eq_after_header hLen1 (by omega)
-      (by simp only [hLen0, Elf.programHeaderSize]; omega)
-  · dsimp only; rw [hLoadsEq]; intro hdr mem
-    have ⟨_, hFit⟩ := executableBytes_load_bounds h64 hdr mem
-    rw [hBaseEq] at hFit; simp only [List.length_append, Elf.FileHeader.bytes_length] at hFit ⊢
-    exact ⟨by omega, hFit⟩
-  · dsimp only; rw [hLoadsEq]; apply List.map_congr_left; intro hdr mem
-    have ⟨hGe, hFit⟩ := executableBytes_load_bounds h64 hdr mem
-    rw [hBaseEq, List.length_append] at hFit
-    simp only [Elf.segmentMapping, slice_eq_after_header hLen1 (hLen0 ▸ hGe) hFit]
+        simp only [Elf.phnumOffset] at h1 h2
+        rw [h1, h2]
+      progHeaders := hBody.1
+      bounds := hBody.2.1
+      mappings := hBody.2.2 }
 
 /-- Loading an ELF64 executable with DWARF debug info produces `Loader.Loaded.ofImage config image`
 whenever the image fits `Elf.ImageFits`. -/
@@ -1660,14 +1819,16 @@ private theorem relocatableDebugTail_not_loaded (obj : Object) (debug : DebugUni
           refine ⟨by simp [Elf.isLoaded, Elf.shtRela, Elf.shtProgbits, Elf.shtNobits], ?_,
             by decide, by simp [Elf.wordBytes], by omega, by omega, by simp [Elf.wordBytes], rfl⟩
           intro ⟨_, hCont⟩
-          simp only [List.contains_iff_mem, List.mem_map, List.mem_range] at hCont; omega
+          simp only [List.contains_iff_mem, List.mem_map, List.mem_range] at hCont
+          omega
 
 /-- Reading back a relocatable ELF64 file with minimal DWARF sections ignores all non-`SHF_ALLOC`
 debug sections and `.rela.debug_*` sections, returning `Elf.normalize obj`. -/
 public theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUnit}
     (fits : RelocatableFits obj debug) :
     Elf.readRelocatable (relocatableBytes obj debug) = .ok (Elf.normalize obj) := by
-  have hCount := fits.wellFormed.count; have hRelocs := Elf.withRelocs_length_le obj
+  have hCount := fits.wellFormed.count
+  have hRelocs := Elf.withRelocs_length_le obj
   have hPref : relocatablePrefixSections obj debug =
       obj.sections.map Elf.objectSection ++ (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
         (Elf.tailSections .w64 obj).take 3 ++ relocatableDebugTail obj debug := by
@@ -1675,17 +1836,23 @@ public theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUni
         (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
         (Elf.tailSections .w64 obj).take 3).length =
         obj.sections.length + (Elf.withRelocs obj).length + 3 := by
-      simp [Elf.tailSections, List.length_append, List.length_map]; omega
+      simp [Elf.tailSections, List.length_append, List.length_map]
+      omega
     simp only [relocatablePrefixSections, relocatableDebugTail, debugSections, Elf.tailSections,
       Elf.wordAlign, List.take_succ_cons, List.take_zero] at hBase ⊢
-    rw [hBase]; simp only [List.append_assoc]
+    rw [hBase]
+    simp only [List.append_assoc]
   exact Elf.RelocatableLayout.readRelocatable_eq
     { extra := relocatableDebugTail obj debug, sections := relocatableSections obj debug
       names := relocatableSectionNames obj debug, placed := placedRelocatable obj debug
       headersOffset := relocatableHeadersOffset obj debug, headerTable := relocatableHeaderTable obj debug
       header := relocatableHeader obj debug, bytes := relocatableBytes obj debug
-      sections_eq := by rw [← hPref]; rfl
-      names_eq := by unfold relocatableSectionNames relocatableSections; simp [List.map_append]
+      sections_eq := by
+        rw [← hPref]
+        rfl
+      names_eq := by
+        unfold relocatableSectionNames relocatableSections
+        simp [List.map_append]
       placed_eq := rfl, headersOffset_eq := rfl, headerTable_eq := rfl, header_eq := rfl, bytes_eq := rfl }
     { width := fits.h64, wellFormed := fits.wellFormed, sectionCount := fits.sectionCount
       fileSize := fits.fileSize

@@ -191,13 +191,16 @@ public theorem stackPlaced_ofSegments {residue : Nat} {config : LoadConfig} {max
     (checked : checkStack residue config maxTop = .ok ()) (segments : List Mapping) (entry : Nat) :
     StackPlaced residue config (Loaded.ofSegments config segments entry) maxTop := by
   simp only [checkStack] at checked
-  repeat (split at checked; · cases checked)
+  repeat
+    split at checked
+    · cases checked
   refine ⟨by omega, by omega, ⟨by omega, by omega⟩, rfl, ?_⟩
   simp only [Loaded.ofSegments, Memory.writable, List.all_eq_true, List.mem_range, List.any_eq_true,
     List.mem_map, List.mem_append, List.mem_singleton]
   intro i lt
   exact
     ⟨_, ⟨_, Or.inr rfl, rfl⟩, by
-      simp [stackMapping, Region.contains]; omega⟩
+      simp [stackMapping, Region.contains]
+      omega⟩
 
 end Millipede.Loader

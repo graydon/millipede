@@ -134,12 +134,15 @@ public theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segme
             (placeSegments page (congruentOffset page pos segment.vaddr + segment.bytes.length)
               rest),
           by simp only [placeSegments, segmentBodies], by
-          simp [zeros]; omega⟩
-    · obtain ⟨before, tail, split, length⟩ := ih mem
+            simp [zeros]
+            omega⟩
+    · obtain ⟨before, tail, hSplit⟩ := ih mem
       refine
         ⟨zeros (congruentOffset page pos segment.vaddr - pos) ++ segment.bytes ++ before, tail, by
-          simp only [placeSegments, segmentBodies, split, List.append_assoc], ?_⟩
-      simp [zeros]; omega
+          simp only [placeSegments, segmentBodies, hSplit.1, List.append_assoc], ?_⟩
+      have length := hSplit.2
+      simp [zeros]
+      omega
 
 /-- The segments' part of the file is at most a page longer per segment than their bytes. -/
 public theorem segmentBodies_length_le {bound page : Nat} (positive : 0 < page) (pos : Nat)
