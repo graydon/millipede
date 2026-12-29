@@ -199,54 +199,63 @@ public structure SlicePlaceOut (cs : CtState) (req : SlicePlaceReq) (array : Pat
 `CtInv`-related states. -/
 public theorem slice_place_holds {cs : CtState} {req : SlicePlaceReq} (ct : CtInv cs)
     (h : req.Ok cs) : ∃ array start len, SlicePlaceOut cs req array start len := by
-  rcases req with ⟨⟨rt, sl⟩, c, ex, elem, f, v₁⟩
-  have hsel := h.selNil
-  have hc₁ := h.cellEq
-  have cplace := h.placeEq
-  have cty := h.tyEq
+  have hbp : req.bp = ⟨req.bp.root, []⟩ := by
+    cases h' : req.bp with
+    | mk rt sl =>
+      have hsel := h.selNil
+      simp only [h'] at hsel
+      simp [hsel]
   have hg₁ := h.get₁
-  dsimp only at hsel hc₁ cplace cty hg₁
-  subst hsel
-  have hlt₁ : rt < cs.st₁.cells.length := by
+  have hlt₁ : req.bp.root < cs.st₁.cells.length := by
+    rw [hbp] at hg₁
+    clear hbp
     simp only [State.get, State.cellAt] at hg₁
     split at hg₁ <;> simp_all
-  have hst₁ : cs.st₁.cells[cs.st₁.cells.length - 1 - rt]? = some v₁ := by
+  have hst₁ : cs.st₁.cells[cs.st₁.cells.length - 1 - req.bp.root]? = some req.val₁ := by
     rw [← cellAt_eq hlt₁]
-    cases hv : cs.st₁.cellAt rt <;> simp [State.get, Val.get, hv] at hg₁
+    rw [hbp] at hg₁
+    cases hv : cs.st₁.cellAt req.bp.root <;> simp [State.get, Val.get, hv] at hg₁
     rw [hg₁]
-  have hc₁' : (cellsOf cs.pr.run₁ cs.scope)[cs.st₁.cells.length - 1 - rt]? = some c := by
-    rw [show cs.st₁.cells.length - 1 - rt = (cellsOf cs.pr.run₁ cs.scope).length - 1 - rt
+  have hc₁' :
+    (cellsOf cs.pr.run₁ cs.scope)[cs.st₁.cells.length - 1 - req.bp.root]? = some req.cell := by
+    rw [show
+        cs.st₁.cells.length - 1 - req.bp.root =
+          (cellsOf cs.pr.run₁ cs.scope).length - 1 - req.bp.root
         by
         have := ct.inv₁.cells.1
         omega]
-    exact (cellAt_index hc₁).2
+    exact (cellAt_index h.cellEq).2
   have holds₁ := ct.inv₁.cells.2 _ _ _ hc₁' hst₁
-  cases v₁ <;> simp only [Lower.Sim.Holds, cplace, cty] at holds₁
+  cases hv₁ : req.val₁ <;> simp only [hv₁, Lower.Sim.Holds, h.placeEq, h.tyEq] at holds₁
   rename_i array start len
+  rw [hv₁] at hst₁
   have hlen₁ := ct.rel.holds₁.length
   have hlen₂ := ct.rel.holds₂.length
   have hc_at :=
     List.getElem?_eq_getElem (l := cs.cells)
-      (show cs.cells.length - 1 - rt < cs.cells.length by omega)
-  have href : cs.cells[cs.cells.length - 1 - rt].ref = true := by
-    cases hcr : cs.cells[cs.cells.length - 1 - rt].ref
+      (show cs.cells.length - 1 - req.bp.root < cs.cells.length by omega)
+  have href : cs.cells[cs.cells.length - 1 - req.bp.root].ref = true := by
+    cases hcr : cs.cells[cs.cells.length - 1 - req.bp.root].ref
     · have hrf := (ct.rel.holds₁.cell _ _ _ hc_at (by rwa [← hlen₁])).1 hcr
       simp [Borrow.NoAlias.refFree, Borrow.NoAlias.pointsBelow] at hrf
     · rfl
-  have hst₂ : cs.st₂.cells[cs.st₂.cells.length - 1 - rt]? = some (.slice array start len) := by
+  have hst₂ :
+    cs.st₂.cells[cs.st₂.cells.length - 1 - req.bp.root]? = some (.slice array start len) := by
     rw [hlen₂]
     exact (ct.refAgree _ _ hc_at href).symm.trans (by rwa [← hlen₁])
-  have hc₂' : (cellsOf cs.pr.run₂ cs.scope)[cs.st₂.cells.length - 1 - rt]? = some c := by
+  have hc₂' :
+    (cellsOf cs.pr.run₂ cs.scope)[cs.st₂.cells.length - 1 - req.bp.root]? = some req.cell := by
     rwa [← ct.cellsOf_eq, hlen₂, ← hlen₁]
   have holds₂ := ct.inv₂.cells.2 _ _ _ hc₂' hst₂
-  simp only [Lower.Sim.Holds, cplace, cty] at holds₂
+  simp only [Lower.Sim.Holds, h.placeEq, h.tyEq] at holds₂
   obtain ⟨_, _, hhm₁⟩ := holds₁
   obtain ⟨_, _, hhm₂⟩ := holds₂
   rw [congrFun ct.homeIn_eq array, hhm₂.1] at hhm₁
   obtain rfl := Option.some.inj hhm₁.1
   exact
-    ⟨array, start, len, rfl, by
-      simp [State.get, cellAt_eq (show rt < cs.st₂.cells.length by omega), hst₂, Val.get],
+    ⟨array, start, len, hv₁, by
+      rw [hbp]
+      simp [State.get, cellAt_eq (show req.bp.root < cs.st₂.cells.length by omega), hst₂, Val.get],
       hhm₁.2.2.2.2.2.1.trans hhm₂.2.2.2.2.2.1.symm⟩
 
 /-- Inputs specifying one place-resolution check. This is data. -/
@@ -366,11 +375,21 @@ private structure IndexFinishReq (cs : CtState) where
   /-- byte offset inside the element -/
   off : Nat
 
+/-- Proof-only preconditions for `resolvePlace_index_finish`. -/
+private structure IndexFinishOk {cs : CtState} (req : IndexFinishReq cs) : Prop where
+  /-- the outer place query satisfies `PlaceQuery.Ok` -/
+  qOk : req.q.Ok cs
+  /-- the base-and-index step succeeded -/
+  stepOk : req.step.Ok
+  /-- the second Core run resolves the indexed place to `req.q.path` -/
+  resolve₂ : req.q.place.resolve .w64 cs.st₂ = some req.q.path
+  /-- both post-index frames hold the same base address in `req.baseSlot` -/
+  slotEq : req.step.fst₁_i.frame.slots req.baseSlot = req.step.fst₂_i.frame.slots req.baseSlot
+
 /-- Once `indexAddr` and the second Core path are established, an indexed place resolution
 produces `PlaceOk`. -/
 private theorem resolvePlace_index_finish {cs : CtState} {req : IndexFinishReq cs} (ct : CtInv cs)
-    (h : req.q.Ok cs ∧ req.step.Ok ∧ req.q.place.resolve .w64 cs.st₂ = some req.q.path)
-    (heq : req.step.fst₁_i.frame.slots req.baseSlot = req.step.fst₂_i.frame.slots req.baseSlot)
+    (h : IndexFinishOk req)
     (rest :
       (do
             let (addrCode, t) ←
@@ -381,16 +400,14 @@ private theorem resolvePlace_index_finish {cs : CtState} {req : IndexFinishReq c
           req.step.idxReq.after =
         .ok (req.q.res, req.q.mid)) :
     ∃ fst₁' fst₂', PlaceOk cs req.q fst₁' fst₂' := by
-  have hq := h.1
-  have hs := h.2.1
-  have hres₂ := h.2.2
-  refine finishPlace ct hq hres₂ fun {fst₁' fst₂'} pf₁ pf₂ => ?_
+  have hs := h.stepOk
+  refine finishPlace ct h.qOk h.resolve₂ fun {fst₁' fst₂'} pf₁ pf₂ => ?_
   obtain ⟨addrRes, a₃, haddr⟩ := mBind_ok rest
   rcases addrRes with ⟨acode, t⟩
   obtain ⟨hresEq, _⟩ := M.pure_ok.1 haddr.2
   have hcode : req.q.res.code = seqs [req.step.baseQ.res.code, req.step.idxReq.code, acode] := by
     rw [← hresEq]
-  have ct₁ := ct.ofFresh hs.grows ⟨hs.baseOk.found₁.fresh, hs.baseOk.found₂.fresh⟩
+  have ct₁ := ct.ofFresh hs.grows hs.baseOk.found₁.fresh hs.baseOk.found₂.fresh
   have hr₁ :
     Reaches cs.pr.lctx₁.ctx (seqs [req.step.baseQ.res.code, req.step.idxReq.code, acode]) cs.fst₁
       fst₁' := by
@@ -412,10 +429,10 @@ private theorem resolvePlace_index_finish {cs : CtState} {req : IndexFinishReq c
   have hsf :=
     (safe_indexAddr (s :=
         ⟨(SlotSet.ofSlot req.baseSlot).or (.ofOp req.step.idxReq.op), req.step.idxReq.after, a₃⟩)
-        ⟨by simp, by cases req.step.idxReq.op <;> simp⟩ haddr.1).1
+        (by simp) (by cases req.step.idxReq.op <;> simp) haddr.1).1
   exact
     (hsf.reaches (r := ⟨cs.pr.lctx₁, cs.pr.lctx₂, req.step.fst₁_i, req.step.fst₂_i, fst₁', fst₂'⟩)
-        ⟨(FrameAgree.ofSlot hda heq).or
+        ⟨(FrameAgree.ofSlot hda h.slotEq).or
             (FrameAgree.ofOp hda (hs.idxOk.word₁.trans hs.idxOk.word₂.symm)),
           prAddr.run₁, prAddr.run₂⟩).1
 
@@ -568,74 +585,107 @@ private structure IndexPlaceReq where
   /-- label assigned by `viewPlace` -/
   pl : PlaceLabel
 
+/-- Proof-only evidence that a `PlaceQuery` matches `p` and has public index labels under
+`viewPlace`. -/
+public structure PlaceQuery.ViewOk (cs : CtState) (q : PlaceQuery) (p : Core.Place)
+    (pl : PlaceLabel) : Prop where
+  /-- the place query satisfies `PlaceQuery.Ok` -/
+  qOk : q.Ok cs
+  /-- the queried place equals `p` -/
+  placeEq : q.place = p
+  /-- `viewPlace` assigns label `pl` to `p` -/
+  viewEq : viewPlace cs.cells p = .ok pl
+  /-- all index expressions in `p` are public -/
+  pubIdx : pl.index = false
+
+/-- Finishing the array-base branch of `resolvePlace_index_sameLeak`, handling both literal and
+computed indices. -/
+private theorem resolvePlace_index_arr_finish {cs : CtState} {req : IndexFinishReq cs}
+    (ct : CtInv cs) (h : IndexFinishOk req)
+    (hrest :
+      (match req.step.idxReq.atom with
+          | .lit _ v =>
+            pure
+              (Resolved.mk req.step.baseQ.res.code
+                (.mem req.baseSlot (req.off + v * req.elem.size .w64)) req.elem)
+          | _ => do
+            let (addrCode, t) ←
+              indexAddr (.slot req.baseSlot) req.step.idxReq.op (req.elem.size .w64)
+            pure
+                (Resolved.mk (seqs [req.step.baseQ.res.code, req.step.idxReq.code, addrCode])
+                  (.mem t req.off) req.elem))
+          req.step.idxReq.after =
+        .ok (req.q.res, req.q.mid)) :
+    ∃ fst₁' fst₂', PlaceOk cs req.q fst₁' fst₂' := by
+  cases hidx : req.step.idxReq.atom with
+  | lit _ _ =>
+    rw [hidx] at hrest
+    obtain ⟨hrEq, _⟩ := M.pure_ok.1 hrest
+    exact
+      finishPlace ct h.qOk h.resolve₂ fun _ _ => by simpa [← hrEq] using h.stepOk.baseOk.sameLeak
+  | _ =>
+    rw [hidx] at hrest
+    exact resolvePlace_index_finish ct h hrest
+
 /-- Place resolution for an array or slice index expression with a public index atom. -/
 private theorem resolvePlace_index_sameLeak {cs : CtState} {req : IndexPlaceReq} (ct : CtInv cs)
-    (h :
-      req.q.Ok cs ∧
-        req.q.place = .index req.base req.idx ∧
-        viewPlace cs.cells req.q.place = .ok req.pl ∧ req.pl.index = false)
+    (h : PlaceQuery.ViewOk cs req.q (.index req.base req.idx) req.pl)
     (ih :
       ∀ (qb : PlaceQuery) (bl : PlaceLabel),
-        qb.place = req.base →
-          qb.Ok cs →
-          viewPlace cs.cells req.base = .ok bl → bl.index = false → ∃ f₁ f₂, PlaceOk cs qb f₁ f₂) :
+        PlaceQuery.ViewOk cs qb req.base bl → ∃ f₁ f₂, PlaceOk cs qb f₁ f₂) :
     ∃ fst₁' fst₂', PlaceOk cs req.q fst₁' fst₂' := by
-  rcases req with ⟨q, base, idx, pl⟩
-  have hq := h.1
-  have hp : q.place = .index base idx := h.2.1
-  obtain ⟨rb, a₁, hstep₁⟩ := mBind_ok (by simpa only [hp, resolvePlace] using hq.lowered)
+  obtain ⟨rb, a₁, hstep₁⟩ := mBind_ok (by simpa only [h.placeEq, resolvePlace] using h.qOk.lowered)
   obtain ⟨idxRes, a₂, hstep₂⟩ := mBind_ok hstep₁.2
   have rest := hstep₂.2
   obtain ⟨_, hty₁⟩ :=
-    exBind_ok (by simpa only [hp, Check.placeTy, Check.placeWritable.placeTy] using hq.typed)
+    exBind_ok
+      (by simpa only [h.placeEq, Check.placeTy, Check.placeWritable.placeTy] using h.qOk.typed)
   obtain ⟨tb, hty₂⟩ := exBind_ok hty₁.2
-  obtain ⟨bl, li, hpi₀⟩ := placeLabel_index (by simpa [hp, viewPlace] using h.2.2.1)
+  obtain ⟨bl, li, hpi₀⟩ := placeLabel_index (by simpa [viewPlace] using h.viewEq)
   obtain ⟨_, hpi⟩ := hpi₀
-  obtain ⟨hbi', hii'⟩ := Bool.or_eq_false_iff.1 (hpi.2.2.2.2.symm.trans h.2.2.2)
-  have hres₁_sp := hq.resolve₁
-  simp only [hp, Core.Place.resolve] at hres₁_sp
+  obtain ⟨hbi', hii'⟩ := Bool.or_eq_false_iff.1 (hpi.2.2.2.2.symm.trans h.pubIdx)
+  have hres₁_sp := h.qOk.resolve₁
+  simp only [h.placeEq, Core.Place.resolve] at hres₁_sp
   split at hres₁_sp
   case h_2 => simp at hres₁_sp
   rename_i bp iv hbp₁ hiv₁
   obtain ⟨fst₁_b, fst₂_b, pfb⟩ :=
-    ih ⟨q.ctx, base, rb, a₁, tb, bp⟩ bl rfl ⟨hq.agrees, hstep₁.1, hty₂.1, hbp₁⟩ hpi.1 hbi'
+    ih ⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩ bl
+      ⟨⟨h.qOk.agrees, hstep₁.1, hty₂.1, hbp₁⟩, rfl, hpi.1, hbi'⟩
   have hg₁ := grows_resolvePlace' hstep₁.1
   obtain ⟨fst₁_i, fst₂_i, ao⟩ :=
-    atomOperand_pub_eq (ct.ofFresh hg₁ ⟨pfb.found₁.fresh, pfb.found₂.fresh⟩) (req :=
-      ⟨idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩)
+    atomOperand_pub_eq (ct.ofFresh hg₁ pfb.found₁.fresh pfb.found₂.fresh) (req :=
+      ⟨req.idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩)
       ⟨hstep₂.1, hpi.2.1, hii', Atom.evalScalar_eval hiv₁⟩
-  have hiv₂ : idx.evalScalar .w64 cs.st₂.cells .usize = some iv := by
+  have hiv₂ : req.idx.evalScalar .w64 cs.st₂.cells .usize = some iv := by
     rwa [← Rel.atom_scalar (width := .w64) ct.rel hpi.2.1 hii']
   let step : IndexStep cs :=
-    ⟨⟨q.ctx, base, rb, a₁, tb, bp⟩, ⟨idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩, fst₁_b, fst₂_b,
-      fst₁_i, fst₂_i⟩
+    ⟨⟨req.q.ctx, req.base, rb, a₁, tb, bp⟩, ⟨req.idx, idxRes.1, idxRes.2, a₂, li, .usize, iv⟩,
+      fst₁_b, fst₂_b, fst₁_i, fst₂_i⟩
   cases hty_rb : rb.ty with
   | arr elem n =>
     cases hloc : rb.loc with
     | mem a
       o =>
       obtain ⟨hres₂, haEq⟩ :=
-        resolvePlace_index_arr_eq (req := ⟨q, step, elem, n, a, o⟩) ct ⟨hg₁, pfb, ao, rfl⟩
-          ⟨hp, hq.resolve₁, hbp₁, ⟨hiv₁, hiv₂⟩, ⟨hty_rb, hloc⟩⟩
+        resolvePlace_index_arr_eq (req := ⟨req.q, step, elem, n, a, o⟩) ct ⟨hg₁, pfb, ao, rfl⟩
+          ⟨h.placeEq, h.qOk.resolve₁, hbp₁, ⟨hiv₁, hiv₂⟩, ⟨hty_rb, hloc⟩⟩
       simp only [hty_rb, hloc, ct.inv₁.scopeWidth] at rest
-      split at rest
-      · obtain ⟨hrEq, _⟩ := M.pure_ok.1 rest
-        exact finishPlace ct hq hres₂ fun _ _ => by simpa [← hrEq] using pfb.sameLeak
-      · exact
-          resolvePlace_index_finish (req := ⟨q, step, elem, a, o⟩) ct
-            ⟨hq, ⟨hg₁, pfb, ao, rfl⟩, hres₂⟩ haEq rest
+      exact
+        resolvePlace_index_arr_finish (req := ⟨req.q, step, elem, a, o⟩) ct
+          ⟨h.qOk, ⟨hg₁, pfb, ao, rfl⟩, hres₂, haEq⟩ rest
     | _ => simp [hty_rb, hloc, M.refuse_ok] at rest
   | slice ex elem =>
     cases hloc : rb.loc with
     | pair
       f =>
       obtain ⟨hres₂, hfEq⟩ :=
-        resolvePlace_index_slice_eq (req := ⟨q, step, ex, elem, f⟩) ct ⟨hg₁, pfb, ao, rfl⟩
-          ⟨hp, hq.resolve₁, hbp₁, ⟨hiv₁, hiv₂⟩, ⟨hty_rb, hloc⟩⟩
+        resolvePlace_index_slice_eq (req := ⟨req.q, step, ex, elem, f⟩) ct ⟨hg₁, pfb, ao, rfl⟩
+          ⟨h.placeEq, h.qOk.resolve₁, hbp₁, ⟨hiv₁, hiv₂⟩, ⟨hty_rb, hloc⟩⟩
       simp only [hty_rb, hloc, ct.inv₁.scopeWidth] at rest
       exact
-        resolvePlace_index_finish (req := ⟨q, step, elem, f, 0⟩) ct ⟨hq, ⟨hg₁, pfb, ao, rfl⟩, hres₂⟩
-          hfEq rest
+        resolvePlace_index_finish (req := ⟨req.q, step, elem, f, 0⟩) ct
+          ⟨h.qOk, ⟨hg₁, pfb, ao, rfl⟩, hres₂, hfEq⟩ rest
     | _ => simp [hty_rb, hloc, M.refuse_ok] at rest
   | _ => cases rb.loc <;> simp [hty_rb, M.refuse_ok] at rest
 
@@ -676,13 +726,11 @@ private theorem resolvePlace_var_sameLeak {cs : CtState} {q : PlaceQuery} {idx :
         ⟨⟨ct.dataAddrEq, fun _ => False.elim⟩, ct.reach₁ pf₁.reach, ct.reach₂ pf₂.reach⟩).1
 
 /-- A dereference of a reference variable resolves identically across two `CtInv`-related states. -/
-private theorem deref_var_resolve_eq {cs : CtState} {idx : Nat} {pl : PlaceLabel} {path : Path}
-    (ct : CtInv cs)
-    (h :
-      viewPlace cs.cells (.deref (.var idx)) = .ok pl ∧
-        (Core.Place.deref (.var idx)).resolve .w64 cs.st₁ = some path) :
+private theorem deref_var_resolve_eq {cs : CtState} {idx pl path} (ct : CtInv cs)
+    (hl : viewPlace cs.cells (.deref (.var idx)) = .ok pl)
+    (hr : (Core.Place.deref (.var idx)).resolve .w64 cs.st₁ = some path) :
     idx < cs.st₁.cells.length ∧ (Core.Place.deref (.var idx)).resolve .w64 cs.st₂ = some path := by
-  obtain ⟨_, href_ok, _⟩ := bind_eq_ok (by simpa only [viewPlace, placeLabel] using h.1)
+  obtain ⟨_, href_ok, _⟩ := bind_eq_ok (by simpa only [viewPlace, placeLabel] using hl)
   simp only [refLabel] at href_ok
   cases hc : cs.cells[idx]? with
   | none => simp [hc, LabelCheck.refuse] at href_ok
@@ -696,26 +744,24 @@ private theorem deref_var_resolve_eq {cs : CtState} {idx : Nat} {pl : PlaceLabel
     exact
       ⟨hlt₁, by
         simpa only [Core.Place.resolve, hlt₁, hlt₂, ↓reduceIte, get_var hlt₁, get_var hlt₂,
-          ct.refAgree idx c hc href] using h.2⟩
+          ct.refAgree idx c hc href] using hr⟩
 
 /-- Place resolution for a dereference `.deref base`. -/
-private theorem resolvePlace_deref_sameLeak {cs : CtState} {q : PlaceQuery} {base : Core.Place}
-    {pl : PlaceLabel} (ct : CtInv cs)
-    (h : q.Ok cs ∧ q.place = .deref base ∧ viewPlace cs.cells q.place = .ok pl) :
-    ∃ fst₁' fst₂', PlaceOk cs q fst₁' fst₂' := by
-  have hq := h.1
-  have hp := h.2.1
-  have hl := h.2.2
+private theorem resolvePlace_deref_sameLeak {cs : CtState} {q base pl} (ct : CtInv cs)
+    (h : PlaceQuery.ViewOk cs q (.deref base) pl) : ∃ fst₁' fst₂', PlaceOk cs q fst₁' fst₂' := by
+  have hq := h.qOk
+  have hp := h.placeEq
+  have hl := h.viewEq
   have hlow := hq.lowered
   have hty := hq.typed
   have hres₁ := hq.resolve₁
-  rw [hp] at hlow hty hl hres₁
+  rw [hp] at hlow hty hres₁
   cases base with
   | field _ _
   | index _ _
   | deref _ => simp [viewPlace, placeLabel, LabelCheck.refuse] at hl
   | var idx =>
-    obtain ⟨hlt₁, hres₂'⟩ := deref_var_resolve_eq ct ⟨hl, hres₁⟩
+    obtain ⟨hlt₁, hres₂'⟩ := deref_var_resolve_eq ct hl hres₁
     have hres₂ : q.place.resolve .w64 cs.st₂ = some q.path := by rwa [hp]
     obtain ⟨rb, a₁, hstep⟩ := mBind_ok (by simpa only [resolvePlace] using hlow)
     obtain ⟨tb, htyStep⟩ :=
@@ -765,36 +811,32 @@ private theorem resolvePlace_deref_sameLeak {cs : CtState} {q : PlaceQuery} {bas
 
 /-- Resolving any well-typed Core place with public indices across two `CtInv`-related states
 yields `PlaceOk`. The proof proceeds by structural recursion on `p`. -/
-public theorem resolvePlace_sameLeak {cs : CtState} (p : Core.Place) {q : PlaceQuery}
-    (ct : CtInv cs) (hq : q.Ok cs ∧ q.place = p)
-    (hl : ∃ pl, viewPlace cs.cells p = .ok pl ∧ pl.index = false) :
-    ∃ fst₁' fst₂', PlaceOk cs q fst₁' fst₂' := by
-  obtain ⟨pl, hl₁, hl₂⟩ := hl
-  rcases q with ⟨ctx, qp, r, mid, ty, path⟩
-  have hp : qp = p := hq.2
-  subst qp
-  have hq' := hq.1
+public theorem resolvePlace_sameLeak {cs : CtState} (p : Core.Place) {q pl} (ct : CtInv cs)
+    (h : PlaceQuery.ViewOk cs q p pl) : ∃ fst₁' fst₂', PlaceOk cs q fst₁' fst₂' := by
+  have hq' := h.qOk
+  have hp := h.placeEq
+  have hl₁ := h.viewEq
+  have hl₂ := h.pubIdx
   cases p with
-  | var idx => exact resolvePlace_var_sameLeak ct hq' rfl
+  | var idx => exact resolvePlace_var_sameLeak ct hq' hp
   | field base
     k =>
-    obtain ⟨rb, a₁, hstep⟩ := mBind_ok (by simpa only [resolvePlace] using hq'.lowered)
+    obtain ⟨rb, a₁, hstep⟩ := mBind_ok (by simpa only [hp, resolvePlace] using hq'.lowered)
     obtain ⟨tb, htyStep⟩ :=
-      exBind_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using hq'.typed)
+      exBind_ok (by simpa only [hp, Check.placeTy, Check.placeWritable.placeTy] using hq'.typed)
     obtain ⟨bl, hbl, hpl_rest⟩ := bind_eq_ok (by simpa only [viewPlace, placeLabel] using hl₁)
     have hbi : bl.index = false := by
       simp only [pure, Except.pure, Except.ok.injEq] at hpl_rest
       subst hpl_rest
       exact hl₂
     have hres₁ := hq'.resolve₁
-    simp only [Core.Place.resolve] at hres₁
+    simp only [hp, Core.Place.resolve] at hres₁
     split at hres₁ <;> simp only [Option.some.injEq, reduceCtorEq] at hres₁
     rename_i bp hbp₁
-    subst hres₁
     obtain ⟨_, _, pfb⟩ :=
-      resolvePlace_sameLeak base (q := ⟨ctx, base, rb, a₁, tb, bp⟩) ct
-        ⟨⟨hq'.agrees, hstep.1, htyStep.1, hbp₁⟩, rfl⟩ ⟨bl, viewPlace_of_placeLabel' hbl, hbi⟩
-    have hcode : r.code = rb.code := by
+      resolvePlace_sameLeak base (q := ⟨q.ctx, base, rb, a₁, tb, bp⟩) ct
+        ⟨⟨hq'.agrees, hstep.1, htyStep.1, hbp₁⟩, rfl, viewPlace_of_placeLabel' hbl, hbi⟩
+    have hcode : q.res.code = rb.code := by
       have rest := hstep.2
       cases hty_rb : rb.ty with
       | struct fs _ =>
@@ -807,15 +849,14 @@ public theorem resolvePlace_sameLeak {cs : CtState} (p : Core.Place) {q : PlaceQ
         | _ => simp [hty_rb, hloc, M.refuse_ok] at rest
       | _ => simp [hty_rb, M.refuse_ok] at rest
     exact
-      finishPlace ct hq' (by simp [Core.Place.resolve, pfb.resolve₂]) fun _ _ => by
+      finishPlace ct hq' (by simp [hp, Core.Place.resolve, pfb.resolve₂, hres₁]) fun _ _ => by
         rw [hcode]
         exact pfb.sameLeak
-  | deref base => exact resolvePlace_deref_sameLeak ct ⟨hq', rfl, hl₁⟩
+  | deref base => exact resolvePlace_deref_sameLeak ct h
   | index base idx =>
     exact
-      resolvePlace_index_sameLeak (req := ⟨⟨ctx, .index base idx, r, mid, ty, path⟩, base, idx, pl⟩)
-        ct ⟨hq', rfl, hl₁, hl₂⟩ fun qb bl hbp hqb hbl hbi =>
-        resolvePlace_sameLeak base ct ⟨hqb, hbp⟩ ⟨bl, hbl, hbi⟩
+      resolvePlace_index_sameLeak (req := ⟨q, base, idx, pl⟩) ct h fun qb bl hb =>
+        resolvePlace_sameLeak base ct hb
 
 /-! ## Reference-cell preservation for Core writes -/
 
@@ -899,12 +940,6 @@ public structure WriteBackOk (cells : List LabelCheck.Cell) (req : WriteBackReq)
 on the parameter and argument lists. -/
 public theorem writeBack_keeps_refs {cells : List LabelCheck.Cell} {req : WriteBackReq}
     (h : WriteBackOk cells req) : KeepsRefs cells req.st req.st' := by
-  rcases req with ⟨tys, vals, finals, st, st'⟩
-  have hholds := h.holds
-  have hargs := h.exclTargets
-  have hfree := h.finalsFree
-  have hw := h.wbEq
-  dsimp only at *
   have go :
     ∀ tys vals finals st st',
       LabelSound.Holds cells st →
@@ -954,6 +989,6 @@ public theorem writeBack_keeps_refs {cells : List LabelCheck.Cell} {req : WriteB
               later (fun f hm => hf f (List.mem_cons_of_mem _ hm)) hw'
           exact fun i c hc hr => (h2 i c hc hr).trans (h1 i c hc hr)
         · exact ih vs finals st st' hh later hf hw'
-  exact go tys vals finals st st' hholds hargs hfree hw
+  exact go req.tys req.vals req.finals req.st req.st' h.holds h.exclTargets h.finalsFree h.wbEq
 
 end Millipede.LowerCt

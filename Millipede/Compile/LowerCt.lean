@@ -1,22 +1,24 @@
 module
 
-public import Millipede.Compile.LowerCtExpr
+public import Millipede.Compile.LowerCtCheck
+import Millipede.Compile.LowerCtBase
+import Millipede.Compile.LowerCtAtoms
+import Millipede.Compile.LowerCtExpr
 
 /-!
 # Constant-time lowering soundness for Core functions
 
-Proves `lowerFn_ct_sound`: if a function passes Core's constant-time checks (`CtPremises` and
-`ctLowerFnOk`), lowering it with `lowerFn .w64` preserves constant-time leakage noninterference
-at the Flat level.
+Proves `lowerFn_ct_sound`: when a function satisfies Core's `CtPremises` and passes `ctLowerFnOk`,
+lowering it with `lowerFn .w64` preserves constant-time leakage noninterference at the Flat level.
 
 ## Theorem map
 
-* **Public theorem bundles**: `LowerCtFn`, `LowerCtFn.Ok`, `LowerCtCall`, `LowerCtCall.Ok`,
+* Public theorem bundles: `LowerCtFn`, `LowerCtFn.Ok`, `LowerCtCall`, `LowerCtCall.Ok`,
   `lowerFn_ct_sound`.
-* **Entry-frame and instantiation lemmas**: `enterFrame_of_free`, `leakTrace_of_fnLeak`,
+* Entry-frame and instantiation lemmas: `enterFrame_of_free`, `leakTrace_of_fnLeak`,
   `ct_inst_congr`, `targetCells_eq_of_shapeAgree`, `entryCells_ref_val_eq`,
   `argsView_spans_length`, `fn_hidden_targets_eq`.
-* **Function prologue and epilogue**: `entry_init_dest`, `entry_preamble`, `entry_before`,
+* Function prologue and epilogue: `entry_init_dest`, `entry_preamble`, `entry_before`,
   `fn_body_ret_sameLeak`, `unpack_lowerFn`, `unpack_meaning`.
 -/
 
@@ -59,8 +61,6 @@ evidence. -/
 public structure LowerCtFn.Ok (c : LowerCtFn) : Prop where
   /-- both Flat leakage contexts share the same callee label map -/
   hsl : c.lctx₁.labels = c.lctx₂.labels
-  /-- Core environments agree across both oracles -/
-  henv : c.env c.o₁ = c.env c.o₂
   /-- both oracles agree on public observations -/
   hagree : OraclesAgree c.lctx₁.labels c.o₁ c.o₂
   /-- `lowerFn .w64` produces `c.flatFn` -/
@@ -356,17 +356,15 @@ private theorem targetCells_eq_of_shapeAgree (p : PassedPair) (spans : List Span
         | _ => exact ih spans vs₁ vs₂ ht hf₁.2 hf₂.2
 
 /-- Shape-agreeing passed arguments produce identical by-ref parameter cells in `Core.entryCells`. -/
-private theorem entryCells_params_ref_eq (p : PassedPair) {next : Nat} {en₁ en₂ : EntryCells}
+private theorem entryCells_params_ref_eq (p : PassedPair) {next en₁ en₂}
     (hsa : ShapeAgree (p.tys.map Inline.isSlice) p.vals₁ p.vals₂)
-    (hen :
-      Core.entryCells p.tys p.vals₁ next = some en₁ ∧
-        Core.entryCells p.tys p.vals₂ next = some en₂) :
+    (h₁ : Core.entryCells p.tys p.vals₁ next = some en₁)
+    (h₂ : Core.entryCells p.tys p.vals₂ next = some en₂) :
     en₁.params.length = p.tys.length ∧
       en₂.params.length = p.tys.length ∧
       ∀ i : Nat,
         (p.tys[i]?.map Ty.isByRef).getD false = true → en₁.params[i]? = en₂.params[i]? := by
   rcases p with ⟨tys, vals₁, vals₂⟩
-  obtain ⟨h₁, h₂⟩ := hen
   dsimp only at hsa h₁ h₂ ⊢
   induction tys generalizing vals₁ vals₂ next en₁ en₂ with
   | nil =>
@@ -427,7 +425,7 @@ private theorem entryCells_ref_val_eq {w₁ w₂ : World} (p : PassedPair) (secr
     RefAgree (LabelCheck.entryCells p.tys secret) ⟨en₁.params.reverse ++ en₁.targets.reverse, w₁, 0⟩
       ⟨en₂.params.reverse ++ en₂.targets.reverse, w₂, 0⟩ := by
   intro i c hc href
-  obtain ⟨lp₁, lp₂, hpar⟩ := entryCells_params_ref_eq p h.shape ⟨h.en₁Ok, h.en₂Ok⟩
+  obtain ⟨lp₁, lp₂, hpar⟩ := entryCells_params_ref_eq p h.shape h.en₁Ok h.en₂Ok
   have hpc :
     ((p.tys.zip secret).map fun x => (⟨x.2, x.1.isByRef⟩ : LabelCheck.Cell)).length =
       p.tys.length := by
@@ -1218,12 +1216,13 @@ private theorem fn_body_epilogue_emitOk {c : LowerCtFn} {call : LowerCtCall}
 
 /-- Normal-exit epilogue stage for `fn_body_ret_sameLeak`. -/
 private theorem fn_body_normal_epilogue {c call v₁ v₂ st₁ st₂} (q : BodyStageIn c call)
-    (bo : BodyExecOut c call q) (h : q.out₁ = ⟨.normal v₁, st₁⟩ ∧ q.out₂ = ⟨.normal v₂, st₂⟩) :
+    (bo : BodyExecOut c call q) (heq₁ : q.out₁ = ⟨.normal v₁, st₁⟩)
+    (heq₂ : q.out₂ = ⟨.normal v₂, st₂⟩) :
     SameLeak c.lctx₁ c.lctx₂ (seqs [q.p.bodyCode, q.p.ret]) q.fst₂₁ q.fst₂₂ := by
   have fin₁ := bo.fin₁
   have fin₂ := bo.fin₂
-  rw [h.1] at fin₁
-  rw [h.2] at fin₂
+  rw [heq₁] at fin₁
+  rw [heq₂] at fin₂
   obtain ⟨fstB₁, fn₁⟩ :=
     finish_normal_inv
       ⟨(c.entry₁ call).run, q.p.scope c.fn c.conv, q.p.a₂, bo.tyB, q.p.dest, q.fst₂₁⟩ fin₁
@@ -1278,7 +1277,7 @@ private theorem fn_body_ret_sameLeak {c : LowerCtFn} {call : LowerCtCall} (hc : 
       cases sig₁ with
       | normal v₁ =>
         cases sig₂ with
-        | normal v₂ => exact fn_body_normal_epilogue q bo ⟨ho₁, ho₂⟩
+        | normal v₂ => exact fn_body_normal_epilogue q bo ho₁ ho₂
         | _ => simp [LabelSound.Agree] at hsig_same
       | brk
       | cont => simp [Signal.result] at sigResult₁
@@ -1309,22 +1308,19 @@ private theorem fn_body_ret_sameLeak {c : LowerCtFn} {call : LowerCtCall} (hc : 
         | _ => simp [LabelSound.Agree] at hsig_same
 
 /-- Function body visits under `PassedFits` arguments are well-typed. -/
-private theorem fn_body_visits_typed {c : LowerCtFn} {o : Oracle} {args : List Val} {w : World}
-    {en : EntryCells}
-    (h :
-      c.Ok ∧
-        TypeSound.Each TypeSound.PassedFits c.fn.sig.params args ∧
-        Core.entryCells c.fn.sig.params args 0 = some en) :
+private theorem fn_body_visits_typed {c : LowerCtFn} {o args w en} (hc : c.Ok)
+    (hfit : TypeSound.Each TypeSound.PassedFits c.fn.sig.params args)
+    (hen : Core.entryCells c.fn.sig.params args 0 = some en) :
     ∀
       x ∈
         Borrow.NoAlias.visits ⟨.w64, c.env o, o⟩ c.fn.body
           ⟨en.params.reverse ++ en.targets.reverse, w, 0⟩,
       TypeSound.Typed ⟨.w64, c.env o, o⟩ x := by
-  simpa only [Borrow.NoAlias.fnVisits, h.2.2] using
+  simpa only [Borrow.NoAlias.fnVisits, hen] using
     TypeSound.fn_typed (ctx := ⟨.w64, c.env o, o⟩)
-      ⟨h.1.ctPrem.checked, h.1.ctPrem.borrowed, fun s sg m => h.1.ctPrem.fits s sg m o, fun s _ =>
-        h.1.ctPrem.envOk.refFree s o⟩
-      h.2.1
+      ⟨hc.ctPrem.checked, hc.ctPrem.borrowed, fun s sg m => hc.ctPrem.fits s sg m o, fun s _ =>
+        hc.ctPrem.envOk.refFree s o⟩
+      hfit
 
 /-- Body-plus-epilogue stage of `lowerFn_ct_sound`, from post-prologue states to `SameLeak`
 on `[q.p.bodyCode, q.p.ret]`. -/
@@ -1356,10 +1352,8 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
         (ShapeAgree.congr (LabelSound.slicesFit_iff q.hslices) q.hshape)
         (hcall.fit₁.mem fun _ _ h => h.refFree) (hcall.fit₂.mem fun _ _ h => h.refFree) q.hm₁.entry
         q.hm₂.entry hcall.trace
-  have htyp₁ :=
-    fn_body_visits_typed (c := c) (o := c.o₁) (w := call.w₁) ⟨hc, hcall.fit₁, q.hm₁.entry⟩
-  have htyp₂ :=
-    fn_body_visits_typed (c := c) (o := c.o₂) (w := call.w₂) ⟨hc, hcall.fit₂, q.hm₂.entry⟩
+  have htyp₁ := fn_body_visits_typed (c := c) (o := c.o₁) (w := call.w₁) hc hcall.fit₁ q.hm₁.entry
+  have htyp₂ := fn_body_visits_typed (c := c) (o := c.o₂) (w := call.w₂) hc hcall.fit₂ q.hm₂.entry
   let pe : PairEnv := ⟨⟨e₁.run, e₂.run, c.lctx₁, c.lctx₂⟩, c.env, c.o₁, c.o₂⟩
   have ⟨_, sl_body⟩ :=
     lowerExp_sameLeak (pe := pe) c.fn.body
@@ -1386,45 +1380,25 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
   exact fn_body_ret_sameLeak hc q ⟨tyB, fB₁, fB₂, srel, htyp₁, htyp₂, fin₁, fin₂, sl_body⟩
 
 /-- Statement-level leakage and `ExecOk` extracted from one valid entry call. -/
-private theorem entry_leak_ok {e : Lower.Sim.Entry .w64} {lctx : Flat.LeakCtx 64} {fuel : Nat}
-    {tr : Flat.LeakTrace}
-    (h :
-      e.Ok ∧
-        e.flat = lctx.ctx ∧
-        e.flatFn.params = e.conv.argWords ∧
-        Flat.Fn.leak lctx e.flatFn fuel e.dataAddr e.world (e.words.map (BitVec.ofNat 64)) e.mem =
-          some tr) :
+private theorem entry_leak_ok {e : Lower.Sim.Entry .w64} {lctx : Flat.LeakCtx 64} {fuel tr}
+    (ok : e.Ok) (hpar : e.flatFn.params = e.conv.argWords)
+    (hlk :
+      Flat.Fn.leak lctx e.flatFn fuel e.dataAddr e.world (e.words.map (BitVec.ofNat 64)) e.mem =
+        some tr) :
     Flat.Stmt.leak lctx fuel e.flatFn.body e.start = some tr ∧
-      ExecOk lctx.ctx fuel e.flatFn.body e.start := by
-  have ⟨ok, _, hpar, hlk⟩ := h
-  exact
-    leakTrace_of_fnLeak
-      ⟨lctx, e.flatFn, fuel, e.dataAddr, e.world, e.words, e.mem, tr,
-        (List.length_map _).trans (ok.parts.1.trans hpar.symm),
-        enterFrame_of_free e.mem e.dataAddr e.flatFn.dataBytes fun a lo hi =>
-          ok.free a (ok.block a lo hi),
-        hlk⟩
+      ExecOk lctx.ctx fuel e.flatFn.body e.start :=
+  leakTrace_of_fnLeak
+    ⟨lctx, e.flatFn, fuel, e.dataAddr, e.world, e.words, e.mem, tr,
+      (List.length_map _).trans (ok.parts.1.trans hpar.symm),
+      enterFrame_of_free e.mem e.dataAddr e.flatFn.dataBytes fun a lo hi =>
+        ok.free a (ok.block a lo hi),
+      hlk⟩
 
-/-- Lowering a constant-time checked function to Flat preserves leakage noninterference. -/
-public theorem lowerFn_ct_sound (c : LowerCtFn) (call : LowerCtCall) (hc : c.Ok)
-    (hcall : call.Ok c) : call.tr₁ = call.tr₂ := by
-  have hinst := ct_inst_congr c hc call.inst
-  have hpub := hcall.pub
-  have hshape := hcall.shape
-  rw [hinst.atCongr] at hpub hshape
-  obtain ⟨_, hbody_chk⟩ := hinst.bodyChk
-  have hlow_at := hinst.bodyLow
-  generalize (fun v => ((List.range c.own.vars).map call.inst).getD v false) =
-    inst' at hpub hshape hbody_chk hlow_at
-  obtain ⟨p, pok⟩ := unpack_lowerFn hc.convOk hc.lowered
-  obtain ⟨en₁, out₁, hm₁⟩ := unpack_meaning hcall.m₁
-  obtain ⟨en₂, out₂, hm₂⟩ := unpack_meaning hcall.m₂
-  have ok₁ : (c.entry₁ call).Ok :=
-    ⟨hc.prem₁.sameWidth, hc.convOk, hcall.small₁, hcall.view₁, hcall.freeOk₁, hc.prem₁.placed.2.1,
-      hc.prem₁.placed.2.2⟩
-  have ok₂ : (c.entry₂ call).Ok :=
-    ⟨hc.prem₂.sameWidth, hc.convOk, hcall.small₂, hcall.view₂, hcall.freeOk₂, hc.prem₂.placed.2.1,
-      hc.prem₂.placed.2.2⟩
+/-- Intermediate allocator states in `LowerFnPieces` fit inside `c.flatFn.dataBytes`. -/
+private theorem lowerFn_stage_fits {c : LowerCtFn} {p : LowerFnPieces}
+    (pok : p.Ok c.fn c.flatFn c.conv) :
+    p.a₁.dataMax ≤ c.flatFn.dataBytes ∧
+      p.a₂.dataMax ≤ c.flatFn.dataBytes ∧ p.a₃.dataMax ≤ c.flatFn.dataBytes := by
   have g₁ :=
     grows_lowerParams .w64 c.fn.body c.fn.sig.params c.conv.params
       (match c.conv.result with
@@ -1443,24 +1417,54 @@ public theorem lowerFn_ct_sound (c : LowerCtFn) (call : LowerCtCall) (hc : c.Ok)
           (by
             simp only at al
             omega))
+  exact ⟨fitsAt _ (g₂.trans (g₃.trans g₄)), fitsAt _ (g₃.trans g₄), fitsAt _ g₄⟩
+
+/-- Lowering a constant-time checked function to Flat preserves leakage noninterference. The proof
+specializes the label checks to `call.inst`, steps both entry frames through the parameter-copy and
+result-home prologue via `entry_preamble`, runs `lowerFn_body_stage` on `[bodyCode, ret]`, and
+extracts `call.tr₁ = call.tr₂` from the resulting `SameLeak` trace equality. -/
+public theorem lowerFn_ct_sound (c : LowerCtFn) (call : LowerCtCall) (hc : c.Ok)
+    (hcall : call.Ok c) : call.tr₁ = call.tr₂ := by
+  -- Specialize polymorphic label checks to a finite instantiation of `call.inst`.
+  have hinst := ct_inst_congr c hc call.inst
+  have hpub := hcall.pub
+  have hshape := hcall.shape
+  rw [hinst.atCongr] at hpub hshape
+  obtain ⟨chkOut, hbody_chk⟩ := hinst.bodyChk
+  have hlow_at := hinst.bodyLow
+  generalize (fun v => ((List.range c.own.vars).map call.inst).getD v false) =
+    inst' at hpub hshape hbody_chk hlow_at
+  -- Unpack lowered function pieces, Core meanings, entry validity, and stack-size bounds.
+  obtain ⟨p, pok⟩ := unpack_lowerFn hc.convOk hc.lowered
+  obtain ⟨en₁, out₁, hm₁⟩ := unpack_meaning hcall.m₁
+  obtain ⟨en₂, out₂, hm₂⟩ := unpack_meaning hcall.m₂
+  have ok₁ : (c.entry₁ call).Ok :=
+    ⟨hc.prem₁.sameWidth, hc.convOk, hcall.small₁, hcall.view₁, hcall.freeOk₁, hc.prem₁.placed.2.1,
+      hc.prem₁.placed.2.2⟩
+  have ok₂ : (c.entry₂ call).Ok :=
+    ⟨hc.prem₂.sameWidth, hc.convOk, hcall.small₂, hcall.view₂, hcall.freeOk₂, hc.prem₂.placed.2.1,
+      hc.prem₂.placed.2.2⟩
+  obtain ⟨fits₁, fits₂, fits₃⟩ := lowerFn_stage_fits pok
+  -- Step both calls through the prologue and extract statement-level leakage witnesses.
   obtain ⟨hhidden, htargets⟩ := fn_hidden_targets_eq hcall ⟨ok₁, ok₂, hinst.slicesOk, hshape⟩
-  obtain ⟨_, _, pre⟩ :=
+  obtain ⟨fst₂₁, fst₂₂, pre⟩ :=
     entry_preamble (c := c) (call := call)
-      ⟨p, en₁, en₂, ok₁, ok₂, hm₁.entry, hm₂.entry, pok, fitsAt _ (g₂.trans (g₃.trans g₄)),
-        fitsAt _ (g₃.trans g₄)⟩
-  obtain ⟨lkStmt₁, hok₁⟩ := entry_leak_ok (e := c.entry₁ call) ⟨ok₁, rfl, pok.hparams, hcall.lk₁⟩
-  obtain ⟨lkStmt₂, hok₂⟩ := entry_leak_ok (e := c.entry₂ call) ⟨ok₂, rfl, pok.hparams, hcall.lk₂⟩
+      ⟨p, en₁, en₂, ok₁, ok₂, hm₁.entry, hm₂.entry, pok, fits₁, fits₂⟩
+  obtain ⟨lkStmt₁, hok₁⟩ := entry_leak_ok (e := c.entry₁ call) ok₁ pok.hparams hcall.lk₁
+  obtain ⟨lkStmt₂, hok₂⟩ := entry_leak_ok (e := c.entry₂ call) ok₂ pok.hparams hcall.lk₂
   obtain ⟨hs₁, hs₂⟩ := pre.step hok₁ hok₂
   obtain ⟨fE₁, hbe₁⟩ := hs₁
   obtain ⟨fE₂, hbe₂⟩ := hs₂
+  -- Combine body-and-epilogue `SameLeak` with the prologue wrapper to equate both traces.
+  let stage : BodyStageIn c call :=
+    { inst' := inst', p := p, en₁ := en₁, en₂ := en₂, out₁ := out₁, out₂ := out₂, fst₂₁ := fst₂₁,
+      fst₂₂ := fst₂₂, chkOut := chkOut, fE₁ := fE₁, fE₂ := fE₂, pok := pok, hm₁ := hm₁, hm₂ := hm₂,
+      pre := pre, ptlen := hinst.ptLen, hslices := hinst.slicesOk, hpub := hpub, hshape := hshape,
+      hbody_chk := hbody_chk, hlow_at := hlow_at, hhidden := hhidden, htargets := htargets,
+      fitsB := fits₃, hok₁ := hbe₁, hok₂ := hbe₂ }
   have htr :=
-    (pre.wrap
-          (lowerFn_body_stage hc hcall
-            ⟨inst', p, en₁, en₂, out₁, out₂, _, _, _, fE₁, fE₂, pok, hm₁, hm₂, pre, hinst.ptLen,
-              hinst.slicesOk, hpub, hshape, hbody_chk, hlow_at, hhidden, htargets, fitsAt _ g₄,
-              hbe₁, hbe₂⟩)).leak_eq
-      (f₁ := call.fuel₁) (f₂ := call.fuel₂)
-      ⟨Option.isSome_iff_exists.2 ⟨_, lkStmt₁⟩, Option.isSome_iff_exists.2 ⟨_, lkStmt₂⟩⟩
+    (pre.wrap (lowerFn_body_stage hc hcall stage)).leak_eq (f₁ := call.fuel₁) (f₂ := call.fuel₂)
+      (Option.isSome_iff_exists.2 ⟨_, lkStmt₁⟩) (Option.isSome_iff_exists.2 ⟨_, lkStmt₂⟩)
   exact Option.some.inj ((lkStmt₁.symm.trans htr).trans lkStmt₂)
 
 end Millipede.LowerCt

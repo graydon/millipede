@@ -12,16 +12,16 @@ This module proves `lowerExp_sameLeak` by structural induction over Core express
 
 ## Theorem map
 
-* **Core bundles and helpers**: `PairEnv`, `CtRunCtx`, `RunSpec`, `OneRun`, `ExpCtx`,
+* Core bundles and helpers: `PairEnv`, `CtRunCtx`, `RunSpec`, `OneRun`, `ExpCtx`,
   `SameLeakHyp`, `FinishCtx`, `FinishNormal`, `TwoAtomOut`, `HomePrep`, `PrepHomeOut`.
-* **Pure `SafeFlat` leaves**: `safeFlat_leaf_sameLeak`, `mk_sameLeak`, `ctor_sameLeak`.
-* **Operations, reads, and `refBound`**: `bin_sameLeak`, `checked_sameLeak`, `read_sameLeak`,
+* Pure `SafeFlat` leaves: `safeFlat_leaf_sameLeak`, `mk_sameLeak`, `ctor_sameLeak`.
+* Operations, reads, and `refBound`: `bin_sameLeak`, `checked_sameLeak`, `read_sameLeak`,
   `refBound_slice_sameLeak`, `refBound_sameLeak`.
-* **Structured control flow**: `seq_sameLeak`, `ite_sameLeak`, `assign_sameLeak`,
+* Structured control flow: `seq_sameLeak`, `ite_sameLeak`, `assign_sameLeak`,
   `letIn_sameLeak`.
-* **Multi-way branches**: `switch_sameLeak`, `matchEnum_sameLeak`.
-* **Loops**: `loop_iter_sameLeak`, `loop_sameLeak` using `Lower.Sim.LoopRun`.
-* **Calls and dispatch**: `callStmt_sameLeak`, `call_sameLeak`, `lowerExp_sameLeak`.
+* Multi-way branches: `switch_sameLeak`, `matchEnum_sameLeak`.
+* Loops: `loop_iter_sameLeak`, `loop_sameLeak` using `Lower.Sim.LoopRun`.
+* Calls and dispatch: `callStmt_sameLeak`, `call_sameLeak`, `lowerExp_sameLeak`.
 -/
 
 namespace Millipede.LowerCt
@@ -290,23 +290,23 @@ private theorem OneRun.execOk {rs : RunSpec} {lctx : Flat.LeakCtx 64} (r : OneRu
   exact ⟨f, hne.1, hne.2⟩
 
 /-- A normal-terminating `OneRun` reaches some final Flat state. -/
-private theorem OneRun.reachesNormal {rs : RunSpec} {lctx : Flat.LeakCtx 64} {v : Val}
-    {st' : Core.State} (r : OneRun rs) (h : rs.out = ⟨.normal v, st'⟩ ∧ rs.run.flat = lctx.ctx) :
+private theorem OneRun.reachesNormal {rs : RunSpec} {lctx : Flat.LeakCtx 64} {v st'} (r : OneRun rs)
+    (hout : rs.out = ⟨.normal v, st'⟩) (hctx : rs.run.flat = lctx.ctx) :
     ∃ fst', Reaches lctx.ctx rs.low.code rs.fst fst' := by
   obtain ⟨f, fin⟩ := r.finish
-  rw [h.1] at fin
+  rw [hout] at fin
   obtain ⟨fst', fn⟩ :=
     finish_normal_inv ⟨rs.run, rs.low.scope, rs.low.before, rs.chk.ty, rs.low.dest, rs.fst⟩ fin
   have heq := fn.eq
-  rw [h.2] at heq
+  rw [hctx] at heq
   exact ⟨fst', f, heq⟩
 
 /-- Leaf expressions that leave `state.cells` unchanged preserve `RefAgree`. -/
 private theorem leaf_refAgree {cs : CtState} {out₁ out₂ : Core.Outcome} (ct : CtInv cs)
-    (h : out₁.state.cells = cs.st₁.cells ∧ out₂.state.cells = cs.st₂.cells) :
+    (h₁ : out₁.state.cells = cs.st₁.cells) (h₂ : out₂.state.cells = cs.st₂.cells) :
     RefAgree cs.cells out₁.state out₂.state := by
   intro i c hc hr
-  rw [h.1, h.2]
+  rw [h₁, h₂]
   exact ct.refAgree i c hc hr
 
 /-- Paired non-stuck execution assumptions for deriving `SameLeak` from `SafeFlat`. This is
@@ -371,9 +371,9 @@ private theorem CtInv.update {cs cs' : CtState} (ct : CtInv cs) (hu : CtUpdateOk
       simpa [← hu.prEq] using ct.freeEq⟩
 
 /-- Peeling `.tick 1` off two reaching runs reduces `SameLeak` to the ticked body. -/
-private theorem sameLeak_tick_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {code body : Flat.Stmt}
-    {fst₁ fst₂ : Flat.State 64} (hcode : code = .seq (.tick 1) body)
-    (hr : (∃ f₁, Reaches lctx₁.ctx code fst₁ f₁) ∧ (∃ f₂, Reaches lctx₂.ctx code fst₂ f₂))
+private theorem sameLeak_tick_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {code body fst₁ fst₂}
+    (hcode : code = .seq (.tick 1) body) (hr₁ : ∃ f₁, Reaches lctx₁.ctx code fst₁ f₁)
+    (hr₂ : ∃ f₂, Reaches lctx₂.ctx code fst₂ f₂)
     (hbody :
       ∀ f₁ f₂,
         PairReaches lctx₁.ctx lctx₂.ctx body { fst₁ with cost := fst₁.cost + 1 }
@@ -381,8 +381,8 @@ private theorem sameLeak_tick_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {code bod
           SameLeak lctx₁ lctx₂ body { fst₁ with cost := fst₁.cost + 1 }
             { fst₂ with cost := fst₂.cost + 1 }) :
     SameLeak lctx₁ lctx₂ code fst₁ fst₂ := by
-  obtain ⟨f₁, r₁⟩ := hr.1
-  obtain ⟨f₂, r₂⟩ := hr.2
+  obtain ⟨f₁, r₁⟩ := hr₁
+  obtain ⟨f₂, r₂⟩ := hr₂
   subst hcode
   exact SameLeak.tick_tail ⟨r₁, r₂⟩ (hbody f₁ f₂)
 
@@ -618,7 +618,7 @@ private theorem twoAtom_pub_reaches {cs : CtState} (ct : CtInv cs) (req : TwoAto
   let r₁ : AtomPubReq := ⟨req.lhs, req.c1, req.a, req.a₁, req.ll, req.ty, req.v₁⟩
   obtain ⟨m₁₁, m₂₁, out₁⟩ :=
     atomOperand_pub_eq (req := r₁) ct ⟨req.low₁, req.lab₁, req.pub₁, Atom.evalScalar_eval req.eval₁⟩
-  have ct₁ := ct.ofFresh hg₁ ⟨out₁.fresh₁, out₁.fresh₂⟩
+  have ct₁ := ct.ofFresh hg₁ out₁.fresh₁ out₁.fresh₂
   let r₂ : AtomPubReq := ⟨req.rhs, req.c2, req.b, req.a₂, req.lr, req.ty, req.v₂⟩
   obtain ⟨m₁₂, m₂₂, out₂⟩ :=
     atomOperand_pub_eq (req := r₂) ct₁
@@ -628,8 +628,8 @@ private theorem twoAtom_pub_reaches {cs : CtState} (ct : CtInv cs) (req : TwoAto
     rw [hk] at hlow
     exact atomOperand_below ct.inv₁ hlow
   have hd₂ :=
-    (req.destAgree.of_onlyFresh hg₁ ⟨out₁.fresh₁, out₁.fresh₂⟩).of_onlyFresh hg₂
-      ⟨out₂.fresh₁, out₂.fresh₂⟩
+    (req.destAgree.of_onlyFresh hg₁ out₁.fresh₁ out₁.fresh₂).of_onlyFresh hg₂ out₂.fresh₁
+      out₂.fresh₂
   have hda := out₂.fresh₁.dataAddr.trans (ct₁.dataAddrEq.trans out₂.fresh₂.dataAddr.symm)
   refine
     ⟨⟨m₁₁, m₂₁, m₁₂, m₂₂⟩, out₁.reach₁, out₁.reach₂, out₁.sameLeak, out₂.reach₁, out₂.reach₂,
@@ -660,31 +660,36 @@ private theorem twoAtom_pub_reaches {cs : CtState} (ct : CtInv cs) (req : TwoAto
       dsimp only [r₁, CtState.withFresh] at hw ⊢
       simpa [ha, Flat.Operand.eval] using hw
 
+/-- Proof-only premises for `resolve_pub_frame`. -/
+private structure ResolveFrameIn (cs : CtState) (dest : Dest) (pq : PlaceQuery)
+    (m₁ m₂ : Flat.State 64) : Prop where
+  /-- destination agrees before resolving `pq` -/
+  destAgree : DestAgree cs.alloc dest cs.fst₁ cs.fst₂
+  /-- allocator grows across `resolvePlace` -/
+  grows : Alloc.Grows cs.alloc pq.mid
+  /-- paired place-resolution outcome -/
+  pok : PlaceOk cs.tick pq m₁ m₂
+
 /-- `DestAgree` and a resolved place's base slot combine into a bounded `FrameAgree`. -/
-private theorem resolve_pub_frame {cs : CtState} {mid dest res path m₁ m₂} (ct : CtInv cs)
-    (h :
-      DestAgree cs.alloc dest cs.fst₁ cs.fst₂ ∧
-        Alloc.Grows cs.alloc mid ∧
-        PlaceFound cs.pr.run₁ cs.scope cs.alloc mid res { cs.fst₁ with cost := cs.fst₁.cost + 1 } m₁
-          path ∧
-        PlaceFound cs.pr.run₂ cs.scope cs.alloc mid res { cs.fst₂ with cost := cs.fst₂.cost + 1 } m₂
-          path ∧
-        ∀ a o, res.loc = .mem a o → m₁.frame.slots a = m₂.frame.slots a) :
-    let pub := (SlotSet.ofDest dest).or (.ofLoc res.loc)
-    pub.Bounded mid.nextSlot ∧ FrameAgree pub m₁ m₂ := by
+private theorem resolve_pub_frame {cs : CtState} {pq : PlaceQuery} {dest m₁ m₂} (ct : CtInv cs)
+    (h : ResolveFrameIn cs dest pq m₁ m₂) :
+    let pub := (SlotSet.ofDest dest).or (.ofLoc pq.res.loc)
+    pub.Bounded pq.mid.nextSlot ∧ FrameAgree pub m₁ m₂ := by
   have hd₁ :=
     DestAgree.of_onlyFresh (fst₁ := { cs.fst₁ with cost := cs.fst₁.cost + 1 }) (fst₂ :=
-      { cs.fst₂ with cost := cs.fst₂.cost + 1 }) h.1 h.2.1 ⟨h.2.2.1.fresh, h.2.2.2.1.fresh⟩
-  have hda := h.2.2.1.fresh.dataAddr.trans (ct.dataAddrEq.trans h.2.2.2.1.fresh.dataAddr.symm)
+      { cs.fst₂ with cost := cs.fst₂.cost + 1 }) h.destAgree h.grows h.pok.found₁.fresh
+      h.pok.found₂.fresh
+  have hda :=
+    h.pok.found₁.fresh.dataAddr.trans (ct.dataAddrEq.trans h.pok.found₂.fresh.dataAddr.symm)
   refine
     ⟨fun k hk => hk.elim (hd₁.bounded k) fun hk' => ?_,
       (hd₁.frameAgree hda).or ⟨hda, fun k hk => ?_⟩⟩
-  · cases hloc : res.loc <;> simp [hloc] at hk'
+  · cases hloc : pq.res.loc <;> simp [hloc] at hk'
     subst hk'
-    exact (h.2.2.1.below _ (by simp [hloc, locSlots])).1
-  · cases hloc : res.loc <;> simp [hloc] at hk
+    exact (h.pok.found₁.below _ (by simp [hloc, locSlots])).1
+  · cases hloc : pq.res.loc <;> simp [hloc] at hk
     subst hk
-    exact h.2.2.2.2 _ _ hloc
+    exact h.pok.memEq _ _ hloc
 
 /-- Data and proof premises for stop propagation from a `LabelSound.Agree` signal relation. This
 is data and proof. -/
@@ -838,7 +843,7 @@ private structure BranchIn {pe e} (g : ExpCtx pe e) where
 /-- An induction hypothesis applies to any branch subexpression after fresh-slot setup. -/
 private theorem runBranch {pe e} {g : ExpCtx pe e} (hg : g.Ok) (b : BranchIn g) :
     RefAgree g.cells b.outS₁.state b.outS₂.state ∧ SameLeak pe.lctx₁ pe.lctx₂ b.sc b.m₁ b.m₂ := by
-  have ctS := hg.ct.tick.ofFresh b.gA ⟨b.of₁, b.of₂⟩
+  have ctS := hg.ct.tick.ofFresh b.gA b.of₁ b.of₂
   let gS : ExpCtx pe b.sub :=
     ⟨g.retTree, g.cells, b.oS, ⟨g.low.scope, g.low.dest, b.a₀, b.a₁, b.sc⟩,
       ⟨g.chk.ctx, b.tyS, g.chk.loans, g.chk.liveAfter⟩, g.st₁.tick, g.st₂.tick, b.m₁, b.m₂, b.outS₁,
@@ -860,7 +865,7 @@ private theorem runBranch {pe e} {g : ExpCtx pe e} (hg : g.Ok) (b : BranchIn g) 
             b.hv2⟩,
         b.hoS, b.hlS,
         DestAgree.of_onlyFresh (fst₁ := { g.fst₁ with cost := g.fst₁.cost + 1 }) (fst₂ :=
-          { g.fst₂ with cost := g.fst₂.cost + 1 }) hg.hd b.gA ⟨b.of₁, b.of₂⟩,
+          { g.fst₂ with cost := g.fst₂.cost + 1 }) hg.hd b.gA b.of₁ b.of₂,
         hg.hnc⟩
 
 /-- Data and proof premises for building a `OneRun` under one newly pushed variable. This is data
@@ -951,7 +956,7 @@ private theorem safe_atom_code {cs : CtState} {low : Lowered} {a : Atom} (ct : C
   obtain ⟨hcode, _⟩ := M.pure_ok.1 hcp.2
   have hso :=
     safe_atomSrc_step (s := ⟨⟨ctPub cs.scope low.dest, cs.alloc, a₁⟩, cs.scope⟩)
-      (ctPub_bounded ⟨ct.inv₁.allocated, hd⟩) hsrc.1
+      (ctPub_bounded ct.inv₁.allocated hd) hsrc.1
   have hcp64 : Lower.copy .w64 ty src low.dest a₁ = .ok (c₂, a₂) := by
     rw [← hsw]
     exact hcp.1
@@ -978,44 +983,53 @@ private theorem safe_atom_code {cs : CtState} {low : Lowered} {a : Atom} (ct : C
               hcp64))).weaken_post
       fun k ⟨hk, hne⟩ => ⟨hso.le k hk, hne⟩
 
+/-- Data and proof premises for `safe_un_toDest`. This is data and proof. -/
+private structure SafeUnStep (s : SafeScopeIn) (dest : Dest) (outTy : Core.Scalar)
+    (code : Flat.Stmt) where
+  /-- lowered operand setup statement -/
+  c : Flat.Stmt
+  /-- per-slot unary operation emitter -/
+  make : Nat → Flat.Stmt
+  /-- intermediate allocator after operand setup -/
+  mid : Alloc
+  /-- per-slot unary operation is `SafeFlat` -/
+  makeSafe : ∀ t, SafeFlat s.pub (make t) (s.pub.set t False)
+  /-- operand setup preserves `s.pub` -/
+  cSafe : SafeFlat s.pub c s.pub
+  /-- operand setup does not decrease `nextSlot` -/
+  slotsLe : s.alloc.nextSlot ≤ mid.nextSlot
+  /-- destination emission produces `code` -/
+  tailOk :
+    (do
+          return seqs [.tick 1, c, ← toDest s.scope.width (.scalar outTy) dest make] : M Flat.Stmt)
+        mid =
+      .ok (code, s.after)
+
 /-- Helper combining `atomOperand` safety with `toDest` safety for `safe_un_code`. -/
-private theorem safe_un_toDest {s : SafeScopeIn} {dest : Dest} {outTy : Core.Scalar}
-    {c code : Flat.Stmt} {make : Nat → Flat.Stmt}
-    (h :
-      s.Ok ∧
-        s.pub = ctPub s.scope dest ∧
-        (∀ t, SafeFlat s.pub (make t) (s.pub.set t False)) ∧
-        ∃ mid,
-          SafeFlat s.pub c s.pub ∧
-            s.alloc.nextSlot ≤ mid.nextSlot ∧
-            (do
-                  return seqs [.tick 1, c, ← toDest s.scope.width (.scalar outTy) dest make] :
-                  M Flat.Stmt)
-                mid =
-              .ok (code, s.after)) :
+private theorem safe_un_toDest {s : SafeScopeIn} {dest outTy code} (hs : s.Ok)
+    (hpub : s.pub = ctPub s.scope dest) (u : SafeUnStep s dest outTy code) :
     SafeFlat s.pub code (s.pub.clear (destWrites dest)) := by
-  have ⟨hs, hpub, hmake, mid, hcsf, hle, hl⟩ := h
-  obtain ⟨td, a₂, htd⟩ := mBind_ok hl
+  obtain ⟨td, a₂, htd⟩ := mBind_ok u.tailOk
   obtain ⟨hcd, _⟩ := M.pure_ok.1 htd.2
-  have htd64 : Lower.toDest .w64 (.scalar outTy) dest make mid = .ok (td, a₂) := by
+  have htd64 : Lower.toDest .w64 (.scalar outTy) dest u.make u.mid = .ok (td, a₂) := by
     rw [← hs.width]
     exact htd.1
   rw [← hcd]
   exact
     .seq .tick
-      (.seq hcsf
-        (safe_toDest (s := ⟨s.pub, mid, a₂⟩) (req := ⟨.scalar outTy, dest, make⟩)
-          ⟨SlotSet.bounded_mono hs.bounded hle, fun _ _ hd => by
+      (.seq u.cSafe
+        (safe_toDest (s := ⟨s.pub, u.mid, a₂⟩) (req := ⟨.scalar outTy, dest, u.make⟩)
+          ⟨SlotSet.bounded_mono hs.bounded u.slotsLe, fun _ _ hd => by
             dsimp only at hd
-            simp [hpub, hd], hmake⟩
+            simp [hpub, hd], u.makeSafe⟩
           htd64))
 
 /-- Lowered code of `.un op ty a` is `SafeFlat` into `ctPub` cleared of destination writes. -/
-private theorem safe_un_code {s : SafeScopeIn} {dest code op ty atom}
-    (hs : s.Ok ∧ s.pub = ctPub s.scope dest)
+private theorem safe_un_code {s : SafeScopeIn} {dest code op ty atom} (hs : s.Ok)
+    (hpub : s.pub = ctPub s.scope dest)
     (hlow : lowerExp s.scope (.un op ty atom) dest s.alloc = .ok (code, s.after)) :
     SafeFlat s.pub code (s.pub.clear (destWrites dest)) := by
-  have hsw := hs.1.width
+  have hsw := hs.width
   have hnw : ∀ sc : Core.Scalar, ¬(s.scope.width.bytes < sc.bytes s.scope.width) := fun sc => by
     rw [hsw]
     cases sc <;> decide
@@ -1024,8 +1038,7 @@ private theorem safe_un_code {s : SafeScopeIn} {dest code op ty atom}
   rcases res with ⟨c, opA⟩
   have htail := hop.2
   simp only [hnw, ↓reduceIte] at htail
-  have hcsf :=
-    safe_atomOperand (s := ⟨⟨s.pub, s.alloc, mid⟩, s.scope⟩) ⟨hs.1.width, hs.1.bounded⟩ hop.1
+  have hcsf := safe_atomOperand (s := ⟨⟨s.pub, s.alloc, mid⟩, s.scope⟩) ⟨hs.width, hs.bounded⟩ hop.1
   have hle := (grows_atomOperand' hop.1).slots
   have hrun :
     ∀ {outTy : Core.Scalar} {make : Nat → Flat.Stmt},
@@ -1036,7 +1049,7 @@ private theorem safe_un_code {s : SafeScopeIn} {dest code op ty atom}
             mid =
           .ok (code, s.after) →
         SafeFlat s.pub code (s.pub.clear (destWrites dest)) :=
-    fun hmake hl => safe_un_toDest ⟨hs.1, hs.2, hmake, mid, hcsf, hle, hl⟩
+    fun hmake hl => safe_un_toDest hs hpub ⟨c, _, mid, hmake, hcsf, hle, hl⟩
   have hmov : ∀ t, SafeFlat s.pub (.mov t opA) (s.pub.set t False) := fun t =>
     SafeFlatBr.mov.weaken_post fun k hk => by
       by_cases h : k = t <;> simp [h] at hk ⊢
@@ -1070,13 +1083,13 @@ private theorem safe_un_code {s : SafeScopeIn} {dest code op ty atom}
             htail
 
 /-- Lowered code of `.len p` is `SafeFlat` into `ctPub` cleared of destination writes. -/
-private theorem safe_len_code {s : SafeScopeIn} {dest : Dest} {code : Flat.Stmt} {p : Core.Place}
-    (hs : s.Ok ∧ s.pub = ctPub s.scope dest)
+private theorem safe_len_code {s : SafeScopeIn} {dest code p} (hs : s.Ok)
+    (hpub : s.pub = ctPub s.scope dest)
     (hlow : lowerExp s.scope (.len p) dest s.alloc = .ok (code, s.after)) :
     SafeFlat s.pub code (s.pub.clear (destWrites dest)) := by
-  have hsw := hs.1.width
-  have hb := hs.1.bounded
-  rw [hs.2] at hb ⊢
+  have hsw := hs.width
+  have hb := hs.bounded
+  rw [hpub] at hb ⊢
   let pub := ctPub s.scope dest
   have hdest : DestPub pub dest := fun _ _ h => by simp [pub, h]
   obtain ⟨r, mid, hres⟩ := mBind_ok (by simpa only [lowerExp_len, lowerLen] using hlow)
@@ -1128,12 +1141,12 @@ private theorem safeFlat_leaf_sameLeak {pe : PairEnv} {e : Exp}
     ⟨by
       rcases hcase with rfl | rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ <;>
         exact
-          leaf_refAgree hg.ct
-            ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+          leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1
+            (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   let pub := ctPub g.low.scope g.low.dest
   have hsw := hg.ct.inv₁.scopeWidth
-  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded ⟨hg.ct.inv₁.allocated, hg.hd⟩
+  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded hg.ct.inv₁.allocated hg.hd
   have hlow := hg.r₁.before.lowered
   have hle : LeafExec g.ctState g.low.dest g.low.code :=
     ⟨hg.ct, hg.hd, hg.r₁.execOk hg.ct.ctx₁, hg.r₂.execOk hg.ct.ctx₂⟩
@@ -1176,10 +1189,10 @@ private theorem safeFlat_leaf_sameLeak {pe : PairEnv} {e : Exp}
     exact sameLeak_of_safeFlat hle hsf
   · exact
       sameLeak_of_safeFlat hle
-        (safe_un_code (s := ⟨⟨pub, g.low.before, g.low.after⟩, g.low.scope⟩) ⟨⟨hsw, hb⟩, rfl⟩ hlow)
+        (safe_un_code (s := ⟨⟨pub, g.low.before, g.low.after⟩, g.low.scope⟩) ⟨hsw, hb⟩ rfl hlow)
   · exact
       sameLeak_of_safeFlat hle
-        (safe_len_code (s := ⟨⟨pub, g.low.before, g.low.after⟩, g.low.scope⟩) ⟨⟨hsw, hb⟩, rfl⟩ hlow)
+        (safe_len_code (s := ⟨⟨pub, g.low.before, g.low.after⟩, g.low.scope⟩) ⟨hsw, hb⟩ rfl hlow)
 
 /-- One field write inside `.mk` preserves `s.pub` and grows `nextSlot`. -/
 private theorem safe_mk_field {s : SafeScopeIn} {pty addr off arg code} (hs : s.Ok)
@@ -1216,12 +1229,11 @@ private theorem safe_mk_field {s : SafeScopeIn} {pty addr off arg code} (hs : s.
 private theorem mk_sameLeak {pe : PairEnv} {ty : Ty} {args : List Atom} :
     SameLeakHyp pe (.mk ty args) := fun g hg => by
   refine
-    ⟨leaf_refAgree hg.ct
-        ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+    ⟨leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1 (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   let pub := ctPub g.low.scope g.low.dest
   have hsw := hg.ct.inv₁.scopeWidth
-  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded ⟨hg.ct.inv₁.allocated, hg.hd⟩
+  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded hg.ct.inv₁.allocated hg.hd
   have hlow := hg.r₁.before.lowered
   have hle : LeafExec g.ctState g.low.dest g.low.code :=
     ⟨hg.ct, hg.hd, hg.r₁.execOk hg.ct.ctx₁, hg.r₂.execOk hg.ct.ctx₂⟩
@@ -1284,12 +1296,11 @@ private theorem mk_sameLeak {pe : PairEnv} {ty : Ty} {args : List Atom} :
 private theorem ctor_sameLeak {pe : PairEnv} {ty : Ty} {tag : Nat} {pay : Atom} :
     SameLeakHyp pe (.ctor ty tag pay) := fun g hg => by
   refine
-    ⟨leaf_refAgree hg.ct
-        ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+    ⟨leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1 (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   let pub := ctPub g.low.scope g.low.dest
   have hsw := hg.ct.inv₁.scopeWidth
-  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded ⟨hg.ct.inv₁.allocated, hg.hd⟩
+  have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded hg.ct.inv₁.allocated hg.hd
   have hlow := hg.r₁.before.lowered
   have hle : LeafExec g.ctState g.low.dest g.low.code :=
     ⟨hg.ct, hg.hd, hg.r₁.execOk hg.ct.ctx₁, hg.r₂.execOk hg.ct.ctx₂⟩
@@ -1374,8 +1385,7 @@ private theorem ctor_sameLeak {pe : PairEnv} {ty : Ty} {tag : Nat} {pay : Atom} 
 private theorem bin_sameLeak {pe : PairEnv} {op : Core.BinOp} {ty : Core.Scalar} {lhs rhs : Atom} :
     SameLeakHyp pe (.bin op ty lhs rhs) := fun g hg => by
   refine
-    ⟨leaf_refAgree hg.ct
-        ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+    ⟨leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1 (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   have hsw := hg.ct.inv₁.scopeWidth
   have hnw : ¬(g.low.scope.width.bytes < ty.bytes g.low.scope.width) := by
@@ -1419,21 +1429,20 @@ private theorem bin_sameLeak {pe : PairEnv} {op : Core.BinOp} {ty : Core.Scalar}
         ⟨ta.bounded, fun _ _ h => by
           dsimp only at h
           simp [pub, h], fun t =>
-          (safe_binCode (op := op) (ty := ty) (t := t) a b fun _ =>
-                ⟨ta.readsA, ta.readsB⟩).weaken_post
+          (safe_binCode (op := op) (ty := ty) (t := t) a b (fun _ => ta.readsA)
+                (fun _ => ta.readsB)).weaken_post
             fun k hk => by
             by_cases h : k = t <;> simp [h] at hk ⊢
             exact hk⟩
         h3_64
     exact
-      sameLeak_tick_tail hcode.symm
-        ⟨hg.r₁.reachesNormal ⟨hout₁.symm, hg.ct.ctx₁⟩, hg.r₂.reachesNormal ⟨hout₂.symm, hg.ct.ctx₂⟩⟩
-        fun _ _ hr =>
+      sameLeak_tick_tail hcode.symm (hg.r₁.reachesNormal hout₁.symm hg.ct.ctx₁)
+        (hg.r₂.reachesNormal hout₂.symm hg.ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail ⟨ta.r₁₁, ta.r₂₁, ta.sl₁⟩ hr fun hr =>
           SameLeak.seq_tail ⟨ta.r₁₂, ta.r₂₂, ta.sl₂⟩ hr fun hr =>
             (hsf.reaches (r := ⟨pe.lctx₁, pe.lctx₂, _, _, _, _⟩) ⟨ta.agree, hr.run₁, hr.run₂⟩).1
   · let pub := ctPub g.low.scope g.low.dest
-    have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded ⟨hg.ct.inv₁.allocated, hg.hd⟩
+    have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded hg.ct.inv₁.allocated hg.hd
     have hb₁ := SlotSet.bounded_mono hb (grows_atomOperand' h1.1).slots
     have hsf : SafeFlat pub g.low.code (pub.clear (destWrites g.low.dest)) := by
       rw [← hcode]
@@ -1446,8 +1455,8 @@ private theorem bin_sameLeak {pe : PairEnv} {op : Core.BinOp} {ty : Core.Scalar}
                 ⟨SlotSet.bounded_mono hb₁ (grows_atomOperand' h2.1).slots, fun _ _ h => by
                   dsimp only at h
                   simp [pub, h], fun t =>
-                  (safe_binCode (op := op) (ty := ty) (t := t) a b fun hv =>
-                        absurd hv hvl).weaken_post
+                  (safe_binCode (op := op) (ty := ty) (t := t) a b (fun hv => absurd hv hvl)
+                        (fun hv => absurd hv hvl)).weaken_post
                     fun k hk => by
                     by_cases h : k = t <;> simp [h] at hk ⊢
                     exact hk⟩
@@ -1468,10 +1477,8 @@ private structure CheckedCompOut (a b : Flat.Operand) (addr off : Nat) (a₂ aft
 
 /-- The checked-arithmetic computation block is `SafeFlat` when both operands are public. -/
 private theorem checked_comp_safe {op : CheckedOp} {ty : Core.Scalar}
-    {a b addr off a₂ after code cont}
-    (hr :
-      Operand.readsIn (twoAtomPub (.mem addr off) a b) a ∧
-        Operand.readsIn (twoAtomPub (.mem addr off) a b) b)
+    {a b addr off a₂ after code cont} (ha : Operand.readsIn (twoAtomPub (.mem addr off) a b) a)
+    (hb : Operand.readsIn (twoAtomPub (.mem addr off) a b) b)
     (hlow :
       (match op with
           | .add =>
@@ -1505,20 +1512,20 @@ private theorem checked_comp_safe {op : CheckedOp} {ty : Core.Scalar}
           { a₂ with nextSlot := a₂.nextSlot + 2 } =
         Except.ok ((code : Flat.Stmt), (after : Alloc))) :
     ∃ comp a₆, CheckedCompOut a b addr off a₂ after code cont comp a₆ := by
-  have ha1 := Operand.readsIn_add a₂.nextSlot hr.1
-  have hb1 := Operand.readsIn_add a₂.nextSlot hr.2
+  have ha1 := Operand.readsIn_add a₂.nextSlot ha
+  have hb1 := Operand.readsIn_add a₂.nextSlot hb
   cases op with
   | add =>
     refine
-      ⟨_, _, .seq (SafeFlatBr.bin_pub hr) ?_, by
+      ⟨_, _, .seq (SafeFlatBr.bin_pub ha hb) ?_, by
         dsimp only
         omega, mPure_bind_ok hlow⟩
     split
-    · exact SafeFlatBr.bin_pub ⟨by simp, ha1⟩
-    · exact SafeFlatBr.bin_pub ⟨by simp, by simp⟩
+    · exact SafeFlatBr.bin_pub (by simp) ha1
+    · exact SafeFlatBr.bin_pub (by simp) (by simp)
   | sub =>
     exact
-      ⟨_, _, .seq (SafeFlatBr.bin_pub hr) (SafeFlatBr.bin_pub ⟨ha1, hb1⟩), by
+      ⟨_, _, .seq (SafeFlatBr.bin_pub ha hb) (SafeFlatBr.bin_pub ha1 hb1), by
         dsimp only
         omega, mPure_bind_ok hlow⟩
   | mul =>
@@ -1528,13 +1535,13 @@ private theorem checked_comp_safe {op : CheckedOp} {ty : Core.Scalar}
       have hnz := freshSlot_bind_ok hq
       refine
         ⟨_, _,
-          (SafeFlatBr.seq (SafeFlatBr.bin_pub hr)
-                (.seq (SafeFlatBr.bin_pub ⟨by simp, ha1⟩)
-                  (.seq (SafeFlatBr.bin_pub ⟨by simp, Operand.readsIn_add _ hb1⟩)
+          (SafeFlatBr.seq (SafeFlatBr.bin_pub ha hb)
+                (.seq (SafeFlatBr.bin_pub (by simp) ha1)
+                  (.seq (SafeFlatBr.bin_pub (by simp) (Operand.readsIn_add _ hb1))
                     (.seq
-                      (SafeFlatBr.bin_pub
-                        ⟨Operand.readsIn_add _ (Operand.readsIn_add _ ha1), by simp⟩)
-                      (SafeFlatBr.bin_pub ⟨by simp, by simp⟩))))).weaken_post
+                      (SafeFlatBr.bin_pub (Operand.readsIn_add _ (Operand.readsIn_add _ ha1))
+                        (by simp))
+                      (SafeFlatBr.bin_pub (by simp) (by simp)))))).weaken_post
             fun k hk =>
             hk.elim (fun h => .inl h) fun h =>
               h.elim (fun h => .inr (.inr (.inr (.inr (.inl h))))) fun h =>
@@ -1543,27 +1550,26 @@ private theorem checked_comp_safe {op : CheckedOp} {ty : Core.Scalar}
           dsimp only
           omega, mPure_bind_ok hnz⟩
     · exact
-        ⟨_, _, .seq (SafeFlatBr.bin_pub hr) (SafeFlatBr.bin_pub ⟨by simp, by simp⟩), by
+        ⟨_, _, .seq (SafeFlatBr.bin_pub ha hb) (SafeFlatBr.bin_pub (by simp) (by simp)), by
           dsimp only
           omega, mPure_bind_ok hlow⟩
 
 /-- The checked-arithmetic memory-result tail is `SafeFlat`. -/
-private theorem checked_mem_tail_safe {ty a b addr off a₂ a₆ a₇ a₉ comp zero cp tw}
-    (hb : (twoAtomPub (.mem addr off) a b).Bounded (a₂ : Alloc).nextSlot)
-    (hc :
-      a₂.nextSlot + 2 ≤ (a₆ : Alloc).nextSlot ∧
-        SafeFlat (twoAtomPub (.mem addr off) a b) comp
-          (((twoAtomPub (.mem addr off) a b).add a₂.nextSlot).add (a₂.nextSlot + 1)))
-    (hl :
+private theorem checked_mem_tail_safe {a₂ : Alloc}
+    {ty a b addr off a₆ a₇ a₉ comp zero cp tw after code cont}
+    (hb : (twoAtomPub (.mem addr off) a b).Bounded a₂.nextSlot)
+    (hco : CheckedCompOut a b addr off a₂ after code cont comp a₆)
+    (hzero :
       zeroBytes Width.w64.bytes ((Ty.result .unit (.scalar ty)).size .w64) addr off a₆ =
-          .ok (zero, (a₇ : Alloc)) ∧
-        copy .w64 (.scalar ty) (.word (.slot a₂.nextSlot))
-            (.mem addr
-              (off +
-                Layout.payloadOffset .w64
-                  (TyList.shapes .w64 (.cons (.scalar ty) (.cons .unit .nil)))))
-            a₇ =
-          .ok (cp, (a₉ : Alloc))) :
+        .ok (zero, (a₇ : Alloc)))
+    (hcp :
+      copy .w64 (.scalar ty) (.word (.slot a₂.nextSlot))
+          (.mem addr
+            (off +
+              Layout.payloadOffset .w64
+                (TyList.shapes .w64 (.cons (.scalar ty) (.cons .unit .nil)))))
+          a₇ =
+        .ok (cp, (a₉ : Alloc))) :
     SafeFlat (twoAtomPub (.mem addr off) a b)
       (seqs
         [comp, zero,
@@ -1574,7 +1580,7 @@ private theorem checked_mem_tail_safe {ty a b addr off a₂ a₆ a₇ a₉ comp 
   let pub' := ((twoAtomPub (.mem addr off) a b).add a₂.nextSlot).add (a₂.nextSlot + 1)
   have hb_pub' : pub'.Bounded a₆.nextSlot :=
     SlotSet.bounded_mono
-      (SlotSet.bounded_add (SlotSet.bounded_add hb (Nat.le_refl _)) (Nat.le_refl _)) hc.1
+      (SlotSet.bounded_add (SlotSet.bounded_add hb (Nat.le_refl _)) (Nat.le_refl _)) hco.slotsGe
   have haddr' : pub' addr := by simp [pub', twoAtomPub]
   have hcp_sf :=
     safe_copy (s := ⟨pub', a₇, a₉⟩) (req :=
@@ -1583,27 +1589,26 @@ private theorem checked_mem_tail_safe {ty a b addr off a₂ a₆ a₇ a₉ comp 
           (off +
             Layout.payloadOffset .w64
               (TyList.shapes .w64 (.cons (.scalar ty) (.cons .unit .nil))))⟩)
-      ⟨SlotSet.bounded_mono hb_pub' (grows_zeroBytes' hl.1).slots, by rintro _ _ ⟨⟩, fun _ _ heq =>
+      ⟨SlotSet.bounded_mono hb_pub' (grows_zeroBytes' hzero).slots, by rintro _ _ ⟨⟩, fun _ _ heq =>
         by
         cases heq
         exact haddr', fun _ _ _ heq _ => nomatch heq⟩
-      hl.2
+      hcp
   exact
-    .seq hc.2
+    .seq hco.safe
       (.seq
         (safe_zeroBytes (s := ⟨pub', a₆, a₇⟩) haddr'
-          (by simpa [show Width.w64.bytes = 8 by rfl] using hl.1))
+          (by simpa [show Width.w64.bytes = 8 by rfl] using hzero))
         (.ite (by simp [pub'])
-          ⟨(SafeFlatBr.store (show Operand.readsIn pub' (.slot addr) from haddr')).weaken_post
-              fun _ h' => h'.1,
-            .seq (.store (show Operand.readsIn pub' (.slot addr) from haddr')) hcp_sf⟩))
+          ((SafeFlatBr.store (show Operand.readsIn pub' (.slot addr) from haddr')).weaken_post
+            fun _ h' => h'.1)
+          (.seq (.store (show Operand.readsIn pub' (.slot addr) from haddr')) hcp_sf)))
 
 /-- Checked arithmetic `.checked op ty lhs rhs` preserves `RefAgree` and `SameLeak`. -/
 private theorem checked_sameLeak {pe : PairEnv} {op : CheckedOp} {ty : Core.Scalar}
     {lhs rhs : Atom} : SameLeakHyp pe (.checked op ty lhs rhs) := fun g hg => by
   refine
-    ⟨leaf_refAgree hg.ct
-        ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+    ⟨leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1 (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   have hsw := hg.ct.inv₁.scopeWidth
   have hnw : ¬(g.low.scope.width.bytes < ty.bytes g.low.scope.width) := by
@@ -1631,7 +1636,7 @@ private theorem checked_sameLeak {pe : PairEnv} {op : CheckedOp} {ty : Core.Scal
     simp only [hdest] at h2
     obtain ⟨hcode, _⟩ := M.pure_ok.1 h2.2
     let pub := ctPub g.low.scope g.low.dest
-    have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded ⟨hg.ct.inv₁.allocated, hg.hd⟩
+    have hb : pub.Bounded g.low.before.nextSlot := ctPub_bounded hg.ct.inv₁.allocated hg.hd
     have hsf : SafeFlat pub g.low.code pub := by
       rw [← hcode]
       exact
@@ -1664,18 +1669,16 @@ private theorem checked_sameLeak {pe : PairEnv} {op : CheckedOp} {ty : Core.Scal
         ⟨a₁, a₂, .mem addr off, lhs, rhs, c1, c2, a, b, ty, ll, lr, _, _, hdM, h1.1, h2.1, hll, hlr,
           hns.1, hns.2, ha₁, hb₁⟩
     obtain ⟨comp, a₆, hco⟩ :=
-      checked_comp_safe (op := op) (ty := ty) (a₂ := a₂) (cont := _) ⟨ta.readsA, ta.readsB⟩ hlow
+      checked_comp_safe (op := op) (ty := ty) (a₂ := a₂) (cont := _) ta.readsA ta.readsB hlow
     obtain ⟨zero, a₇, hzero⟩ := mBind_ok hco.contOk
     obtain ⟨tw, a₈, hacc⟩ := mBind_ok hzero.2
     obtain ⟨cp, a₉, hcp⟩ := mBind_ok hacc.2
     obtain ⟨hcode, _⟩ := M.pure_ok.1 hcp.2
     obtain ⟨_, rfl⟩ := accessOf_ok hacc.1
-    have hrest_sf :=
-      checked_mem_tail_safe (tw := tw) ta.bounded ⟨hco.slotsGe, hco.safe⟩ ⟨hzero.1, hcp.1⟩
+    have hrest_sf := checked_mem_tail_safe (tw := tw) ta.bounded hco hzero.1 hcp.1
     exact
-      sameLeak_tick_tail hcode.symm
-        ⟨hg.r₁.reachesNormal ⟨hout₁.symm, hg.ct.ctx₁⟩, hg.r₂.reachesNormal ⟨hout₂.symm, hg.ct.ctx₂⟩⟩
-        fun _ _ hr =>
+      sameLeak_tick_tail hcode.symm (hg.r₁.reachesNormal hout₁.symm hg.ct.ctx₁)
+        (hg.r₂.reachesNormal hout₂.symm hg.ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail ⟨ta.r₁₁, ta.r₂₁, ta.sl₁⟩ hr fun hr =>
           SameLeak.seq_tail ⟨ta.r₁₂, ta.r₂₂, ta.sl₂⟩ hr fun hr =>
             (hrest_sf.reaches (r := ⟨pe.lctx₁, pe.lctx₂, _, _, _, _⟩)
@@ -1741,11 +1744,8 @@ private theorem read_core_sameLeak {cs : CtState} (ct : CtInv cs) (req : ReadCor
   obtain ⟨m₁, m₂, pok⟩ :=
     resolvePlace_sameLeak (q := pq) req.place ct.tick
       ⟨⟨hag_s, hres.1, hpty, (Core.Place.resolve_addSteps _ cs.st₁ 1 req.place).trans req.resolve₁⟩,
-        rfl⟩
-      ⟨req.pl, req.viewOk, req.idxPub⟩
-  obtain ⟨hb_pub, hag⟩ :=
-    resolve_pub_frame ct
-      ⟨req.destAgree, grows_resolvePlace' hres.1, pok.found₁, pok.found₂, pok.memEq⟩
+        rfl, req.viewOk, req.idxPub⟩
+  obtain ⟨hb_pub, hag⟩ := resolve_pub_frame ct ⟨req.destAgree, grows_resolvePlace' hres.1, pok⟩
   have hcp64 : Lower.copy .w64 r.ty r.loc.src req.low.dest mid = .ok (cp, a₂) := by
     have hc := hcp.1
     rw [hsw] at hc
@@ -1765,8 +1765,8 @@ private theorem read_core_sameLeak {cs : CtState} (ct : CtInv cs) (req : ReadCor
         exact req.pairDisj hres.1 pok.found₁ hloc hdg⟩
       hcp64
   exact
-    sameLeak_tick_tail hcode.symm
-      ⟨req.r₁.reachesNormal ⟨rfl, ct.ctx₁⟩, req.r₂.reachesNormal ⟨rfl, ct.ctx₂⟩⟩ fun _ _ hr =>
+    sameLeak_tick_tail hcode.symm (req.r₁.reachesNormal rfl ct.ctx₁)
+      (req.r₂.reachesNormal rfl ct.ctx₂) fun _ _ hr =>
       SameLeak.seq_tail ⟨ct.reach₁ pok.found₁.reach, ct.reach₂ pok.found₂.reach, pok.sameLeak⟩ hr
         fun hr =>
         (hsf.reaches (r := ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) ⟨hag, hr.run₁, hr.run₂⟩).1
@@ -1775,8 +1775,7 @@ private theorem read_core_sameLeak {cs : CtState} (ct : CtInv cs) (req : ReadCor
 private theorem read_sameLeak {pe : PairEnv} {p : Core.Place} : SameLeakHyp pe (.read p) :=
   fun g hg => by
   refine
-    ⟨leaf_refAgree hg.ct
-        ⟨(Exp.eval_leaf trivial hg.r₁.eval).1, (Exp.eval_leaf trivial hg.r₂.eval).1⟩,
+    ⟨leaf_refAgree hg.ct (Exp.eval_leaf trivial hg.r₁.eval).1 (Exp.eval_leaf trivial hg.r₂.eval).1,
       ?_⟩
   obtain ⟨pl, hpl, hchk⟩ := bind_eq_ok (by simpa only [LabelCheck.ctCheck] using hg.hchk)
   split at hchk
@@ -2015,11 +2014,11 @@ private theorem refBound_slice_tail {cs : CtState} {d : SliceDispReq cs} (ct : C
       subst heq
       exact t.bLt
   obtain ⟨hac_sf, _⟩ :=
-    safe_indexAddr (s := ⟨t.pub₄, t.a₄, a₅⟩)
-      ⟨by simpa using t.bsPub, by
+    safe_indexAddr (s := ⟨t.pub₄, t.a₄, a₅⟩) (by simpa using t.bsPub)
+      (by
         cases hlo : d.l with
         | imm _ => trivial
-        | slot sl => exact t.pubLe sl (by simp [twoAtomPub, hlo])⟩
+        | slot sl => exact t.pubLe sl (by simp [twoAtomPub, hlo]))
       hac.1
   have hc3_64 :
     copy .w64 (.slice false t.el) (.pair (a₅.nextSlot + 1)) d.req.low.dest
@@ -2036,9 +2035,9 @@ private theorem refBound_slice_tail {cs : CtState} {d : SliceDispReq cs} (ct : C
       (pub₃.clear (destWrites d.req.low.dest)) :=
     .seq t.bcSafe
       (.seq (hac_sf.drop_add.weaken_post t.pubLe)
-        (.seq ((SafeFlatBr.bin_nvl rfl).drop_noBr ⟨hb₃, hle5⟩)
-          (.seq (SafeFlatBr.mov.drop_noBr ⟨hb₃, by omega⟩)
-            (.seq (SafeFlatBr.mov.drop_noBr ⟨hb₃, by omega⟩)
+        (.seq ((SafeFlatBr.bin_nvl rfl).drop_noBr hb₃ hle5)
+          (.seq (SafeFlatBr.mov.drop_noBr hb₃ (by omega))
+            (.seq (SafeFlatBr.mov.drop_noBr hb₃ (by omega))
               (safe_copy (s := ⟨pub₃, { a₅ with nextSlot := a₅.nextSlot + 3 }, a₉⟩) (req :=
                 ⟨.slice false t.el, .pair (a₅.nextSlot + 1), d.req.low.dest⟩)
                 ⟨SlotSet.bounded_mono hb₃ (Nat.le_trans hle5 (Nat.le_add_right _ 3)), by
@@ -2048,9 +2047,8 @@ private theorem refBound_slice_tail {cs : CtState} {d : SliceDispReq cs} (ct : C
                 hc3_64)))))
   exact
     ⟨t.val,
-      sameLeak_tick_tail hcode.symm
-        ⟨hd.base.r₁.reachesNormal ⟨t.val₁, ct.ctx₁⟩, hd.base.r₂.reachesNormal ⟨t.val₂, ct.ctx₂⟩⟩
-        fun _ _ hr =>
+      sameLeak_tick_tail hcode.symm (hd.base.r₁.reachesNormal t.val₁ ct.ctx₁)
+        (hd.base.r₂.reachesNormal t.val₂ ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail
           ⟨ct.reach₁ hd.pok.found₁.reach, ct.reach₂ hd.pok.found₂.reach, hd.pok.sameLeak⟩ hr
           fun hr =>
@@ -2075,8 +2073,8 @@ private theorem slice_place_res {cs : CtState} {req : SlicePlaceReq} (ct : CtInv
   have ⟨arr, s₀, len₀, spo⟩ := slice_place_holds ct h
   exact ⟨⟨arr, s₀, len₀⟩, spo⟩
 
-/-- Array-base witness for `refBound_slice_arr`. This is data. -/
-private structure ArrBase where
+/-- Array-base witness for `refBound_slice_arr`. This is data and proof. -/
+private structure ArrBase (res : Resolved) where
   /-- array element type -/
   elem : Ty
   /-- array element count -/
@@ -2085,42 +2083,49 @@ private structure ArrBase where
   addr : Nat
   /-- byte offset -/
   off : Nat
+  /-- resolved place type is the array type -/
+  tyEq : res.ty = .arr elem len
+  /-- resolved place location is the memory slot and offset -/
+  locEq : res.loc = .mem addr off
 
-/-- Slice-base witness for `refBound_slice_slice`. This is data. -/
-private structure SliceBase where
+/-- Slice-base witness for `refBound_slice_slice`. This is data and proof. -/
+private structure SliceBase (res : Resolved) where
   /-- exclusivity flag of source slice -/
   ex : Bool
   /-- slice element type -/
   elem : Ty
   /-- pair base slot -/
   slot : Nat
+  /-- resolved place type is the slice type -/
+  tyEq : res.ty = .slice ex elem
+  /-- resolved place location is the pair slot -/
+  locEq : res.loc = .pair slot
 
 /-- Array-base branch of `refBound_slice_dispatch`. -/
-private theorem refBound_slice_arr {cs : CtState} {q : SliceDispReq cs} {b : ArrBase}
-    (ct : CtInv cs) (hq : q.Ok)
-    (hty : q.res.ty = .arr b.elem b.len ∧ q.res.loc = .mem b.addr b.off) :
-    ∃ v, RefBoundOut cs q.req v := by
+private theorem refBound_slice_arr {cs : CtState} {q : SliceDispReq cs} (ct : CtInv cs) (hq : q.Ok)
+    (b : ArrBase q.res) : ∃ v, RefBoundOut cs q.req v := by
   have htail := hq.tail
   have ev₁ := hq.ev₁
   have ev₂ := hq.ev₂
   have hat₁ := hq.pok.found₁.at_
   have hat₂ := hq.pok.found₂.at_
-  rw [hty.2] at hat₁ hat₂
+  rw [b.locEq] at hat₁ hat₂
   obtain ⟨eh₁, hh₁, h1⟩ := hat₁
   obtain ⟨eh₂, hh₂, h2⟩ := hat₂
   obtain ⟨_, gv₁, hl₁⟩ :=
     arr_len_eq (q := ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁, q.path, eh₁, b.elem, b.len⟩)
-      ⟨ct.inv₁, hh₁, h1.1.trans hty.1⟩
+      ⟨ct.inv₁, hh₁, h1.1.trans b.tyEq⟩
   obtain ⟨_, gv₂, hl₂⟩ :=
     arr_len_eq (q := ⟨cs.pr.run₂, cs.scope, cs.alloc, cs.st₂, cs.fst₂, q.path, eh₂, b.elem, b.len⟩)
-      ⟨ct.inv₂, hh₂, h2.1.trans hty.1⟩
+      ⟨ct.inv₂, hh₂, h2.1.trans b.tyEq⟩
   simp only [sliceEvalAt, gv₁, hl₁] at ev₁
   simp only [sliceEvalAt, gv₂, hl₂] at ev₂
   split at ev₁ <;> simp only [Option.some.injEq, reduceCtorEq] at ev₁
   rename_i hcond
   simp only [hcond, true_and, ↓reduceIte, Option.some.injEq] at ev₂
-  have ha_lt : b.addr < q.a₁.nextSlot := (hq.pok.found₁.below b.addr (by simp [hty.2, locSlots])).1
-  simp only [hty.1, hty.2] at htail
+  have ha_lt : b.addr < q.a₁.nextSlot :=
+    (hq.pok.found₁.below b.addr (by simp [b.locEq, locSlots])).1
+  simp only [b.tyEq, b.locEq] at htail
   have h2' := mPure_bind_ok (freshSlot_bind_ok htail)
   let pub₃ := (((SlotSet.ofDest q.req.low.dest).or (.ofOp q.l)).or (.ofOp q.h)).or (.ofSlot b.addr)
   exact
@@ -2129,19 +2134,18 @@ private theorem refBound_slice_arr {cs : CtState} {q : SliceDispReq cs} {b : Arr
         Flat.Stmt.bin q.a₃.nextSlot .add (.slot b.addr) (.imm b.off), b.addr, q.a₃.nextSlot, b.elem,
         _, pub₃.add q.a₃.nextSlot, Nat.lt_of_lt_of_le ha_lt hq.g12.slots, by
         rw [hq.ta.of₁.slots _ ha_lt, hq.ta.of₂.slots _ ha_lt]
-        exact hq.pok.memEq _ b.off hty.2, h2',
-        SafeFlatBr.bin_pub (pub := pub₃) ⟨by simp [pub₃], by simp⟩, SlotSet.le_add _, by simp,
+        exact hq.pok.memEq _ b.off b.locEq, h2',
+        SafeFlatBr.bin_pub (pub := pub₃) (by simp [pub₃]) (by simp), SlotSet.le_add _, by simp,
         Nat.le_succ _, ev₁.symm, ev₂.symm⟩
 
 /-- Slice-base branch of `refBound_slice_dispatch`. -/
-private theorem refBound_slice_slice {cs : CtState} {q : SliceDispReq cs} {b : SliceBase}
-    (ct : CtInv cs) (hq : q.Ok) (hty : q.res.ty = .slice b.ex b.elem ∧ q.res.loc = .pair b.slot) :
-    ∃ v, RefBoundOut cs q.req v := by
+private theorem refBound_slice_slice {cs : CtState} {q : SliceDispReq cs} (ct : CtInv cs)
+    (hq : q.Ok) (b : SliceBase q.res) : ∃ v, RefBoundOut cs q.req v := by
   have htail := hq.tail
   have ev₁ := hq.ev₁
   have ev₂ := hq.ev₂
   have hat₁ := hq.pok.found₁.at_
-  rw [hty.2] at hat₁
+  rw [b.locEq] at hat₁
   obtain ⟨hsel, c, hrest⟩ := hat₁
   obtain ⟨hc₁, cplace, cty⟩ := hrest
   simp only [cellPlaceOf, Option.some.injEq] at cplace
@@ -2151,7 +2155,7 @@ private theorem refBound_slice_slice {cs : CtState} {q : SliceDispReq cs} {b : S
     v₁ =>
     obtain ⟨_, spo⟩ :=
       slice_place_res (req := ⟨q.path, c, b.ex, b.elem, b.slot, v₁⟩) ct
-        ⟨hsel, hc₁, cplace.symm, cty.trans hty.1, hg₁'⟩
+        ⟨hsel, hc₁, cplace.symm, cty.trans b.tyEq, hg₁'⟩
     have hv₁ := spo.val₁
     dsimp only at hv₁
     rw [hv₁] at hg₁'
@@ -2165,7 +2169,7 @@ private theorem refBound_slice_slice {cs : CtState} {q : SliceDispReq cs} {b : S
           (List.mem_flatMap.2
             ⟨c, List.mem_of_getElem? (cellAt_index hc₁).2, by
               simp [Lower.Sim.Cell.slots, ← cplace]⟩)).1
-    simp only [hty.1, hty.2] at htail
+    simp only [b.tyEq, b.locEq] at htail
     let pub₃ :=
       (((SlotSet.ofDest q.req.low.dest).or (.ofOp q.l)).or (.ofOp q.h)).or (.ofSlot b.slot)
     exact
@@ -2185,13 +2189,13 @@ private theorem refBound_slice_dispatch {cs : CtState} {q : SliceDispReq cs} (ct
   cases hty : q.res.ty with
   | arr elem n =>
     cases hloc : q.res.loc with
-    | mem a o => exact refBound_slice_arr (b := ⟨elem, n, a, o⟩) ct hq ⟨hty, hloc⟩
+    | mem a o => exact refBound_slice_arr ct hq ⟨elem, n, a, o, hty, hloc⟩
     | _ =>
       simp only [hty, hloc] at htail
       exact (mRefuse_bind_ok htail).elim
   | slice sx elem =>
     cases hloc : q.res.loc with
-    | pair f => exact refBound_slice_slice (b := ⟨sx, elem, f⟩) ct hq ⟨hty, hloc⟩
+    | pair f => exact refBound_slice_slice ct hq ⟨sx, elem, f, hty, hloc⟩
     | _ =>
       simp only [hty, hloc] at htail
       exact (mRefuse_bind_ok htail).elim
@@ -2200,22 +2204,29 @@ private theorem refBound_slice_dispatch {cs : CtState} {q : SliceDispReq cs} (ct
       ( simp only [hty, hloc] at htail
         exact (mRefuse_bind_ok htail).elim)
 
+/-- Proof-only premises for `refBound_sameLeak` and its initializer helpers. -/
+private structure RefBoundInitOk (cs : CtState) (req : RefBoundReq) : Prop where
+  /-- execution premises for `req.bound` -/
+  base : req.Ok cs
+  /-- `refBound` succeeds on `req.bound` -/
+  rb : ∃ cell direct, refBound cs.cells req.bound = some (.ok (cell, direct))
+  /-- any borrow or slice initializer has a public index path -/
+  idxOk :
+    ∀ p,
+      (req.bound = .borrow false p ∨
+          req.bound = .borrow true p ∨ ∃ ex lo hi, req.bound = .slice ex p lo hi) →
+        ∃ pl, placeLabel cs.cells p = .ok pl ∧ pl.index = false
+
 /-- Reference-bound slice initializers emit equal leakage traces and identical slice values. -/
-private theorem refBound_slice_sameLeak {cs : CtState} {ex place lo hi} {req : RefBoundReq}
-    (ct : CtInv cs)
-    (hq :
-      req.Ok cs ∧
-        req.bound = .slice ex place lo hi ∧
-        (∃ cell direct, refBound cs.cells (.slice ex place lo hi) = some (.ok (cell, direct))) ∧
-        ∃ pl, placeLabel cs.cells place = .ok pl ∧ pl.index = false) :
+private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex place lo hi}
+    (ct : CtInv cs) (hreq : RefBoundInitOk cs req) (hb : req.bound = .slice ex place lo hi) :
     ∃ v, RefBoundOut cs req v := by
   rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  have hbase := hq.1
-  have hbeq := hq.2.1
-  dsimp only at hbeq
-  subst hbeq
-  obtain ⟨_, _, hrb'⟩ := hq.2.2.1
-  obtain ⟨pl, hpl', hpi⟩ := hq.2.2.2
+  dsimp only at hb
+  subst hb
+  have hbase := hreq.base
+  obtain ⟨_, _, hrb'⟩ := hreq.rb
+  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (.inr (.inr ⟨ex, lo, hi, rfl⟩))
   obtain ⟨_, _, hrb1⟩ := exBind_ok (by simpa only [refBound, Option.some.injEq] using hrb')
   obtain ⟨llo, hllo, hrb2⟩ := exBind_ok hrb1
   obtain ⟨lhi, hlhi, hrb3⟩ := exBind_ok hrb2
@@ -2246,8 +2257,8 @@ private theorem refBound_slice_sameLeak {cs : CtState} {ex place lo hi} {req : R
   have hrty := resolvePlace_ty hag place hres.1 hpty
   obtain ⟨m₁₀, m₂₀, pok⟩ :=
     resolvePlace_sameLeak (q := ⟨chk.ctx, place, r, a₁, r.ty, path⟩) place ct.tick
-      ⟨⟨hag, hres.1, by rwa [hrty], (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl⟩
-      ⟨pl, viewPlace_of_placeLabel' hpl', hpi⟩
+      ⟨⟨hag, hres.1, by rwa [hrty], (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl,
+        viewPlace_of_placeLabel' hpl', hpi⟩
   have hp₂' : place.resolve .w64 cs.st₂ = some path :=
     (Core.Place.resolve_addSteps _ cs.st₂ 1 place).symm.trans pok.resolve₂
   have hlo₂ : lo.evalScalar .w64 cs.st₂.cells .usize = some lv := by
@@ -2256,11 +2267,11 @@ private theorem refBound_slice_sameLeak {cs : CtState} {ex place lo hi} {req : R
     rw [← Rel.atom_scalar ct.rel hlhi hnb.2, hhi₁]
   have hg_r := grows_resolvePlace' hres.1
   obtain ⟨states, ta⟩ :=
-    twoAtom_pub_reaches (ct.tick.ofFresh hg_r ⟨pok.found₁.fresh, pok.found₂.fresh⟩)
+    twoAtom_pub_reaches (ct.tick.ofFresh hg_r pok.found₁.fresh pok.found₂.fresh)
       ⟨a₂, a₃, low.dest, lo, hi, rl.1, rh.1, rl.2, rh.2, .usize, llo, lhi, lv, hv,
         DestAgree.of_onlyFresh (fst₁ := { cs.fst₁ with cost := cs.fst₁.cost + 1 }) (fst₂ :=
-          { cs.fst₂ with cost := cs.fst₂.cost + 1 }) hbase.destAgree hg_r
-          ⟨pok.found₁.fresh, pok.found₂.fresh⟩,
+          { cs.fst₂ with cost := cs.fst₂.cost + 1 }) hbase.destAgree hg_r pok.found₁.fresh
+          pok.found₂.fresh,
         hl_ok.1, hh_ok.1, hllo, hlhi, hnb.1, hnb.2, hlo₁, hhi₁⟩
   simp only [hp₂', hlo₂, hhi₂] at ev₂
   exact
@@ -2270,80 +2281,92 @@ private theorem refBound_slice_sameLeak {cs : CtState} {ex place lo hi} {req : R
       ⟨hbase, rfl, pok, ta, hg_r, (grows_atomOperand' hl_ok.1).trans (grows_atomOperand' hh_ok.1),
         hh_ok.2, ev₁, ev₂⟩
 
-/-- Reference-bound variable reads emit equal leakage traces and identical values. -/
-private theorem refBound_read_sameLeak {cs : CtState} {idx : Nat} {req : RefBoundReq}
-    (ct : CtInv cs) (hreq : req.Ok cs ∧ req.bound = .read (.var idx))
-    (hc : ∃ c, cs.cells[idx]? = some c ∧ c.ref = true) : ∃ v, RefBoundOut cs req v := by
-  rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  obtain ⟨hreq, rfl⟩ := hreq
-  obtain ⟨c, hc', href⟩ := hc
-  have hlt := (List.getElem?_eq_some_iff.1 hc').1
-  have hlt₁ : idx < cs.st₁.cells.length := by
-    rw [ct.rel.holds₁.length]
-    exact hlt
-  have hlt₂ : idx < cs.st₂.cells.length := by
-    rw [ct.rel.holds₂.length]
-    exact hlt
-  have ev₁ := hreq.r₁.eval
-  have ev₂ := hreq.r₂.eval
-  simp only [Exp.eval, Core.Place.resolve, hlt₁, hlt₂, ↓reduceIte, get_var hlt₁, get_var hlt₂,
-    ct.refAgree idx c hc' href] at ev₁ ev₂
-  cases hv : cs.st₂.cells[idx]? <;> simp [hv] at ev₁ ev₂
-  rename_i v
-  have r₁' :
-    OneRun ⟨cs.pr.run₁, low, chk, .read (.var idx), cs.st₁, cs.fst₁, ⟨.normal v, cs.st₁.tick⟩⟩ := by
-    have hr := hreq.r₁
-    rwa [← ev₁] at hr
-  have r₂' :
-    OneRun ⟨cs.pr.run₂, low, chk, .read (.var idx), cs.st₂, cs.fst₂, ⟨.normal v, cs.st₂.tick⟩⟩ := by
-    have hr := hreq.r₂
-    rwa [← ev₂] at hr
-  refine
-    ⟨v,
-      read_core_sameLeak ct
-        ⟨low, chk, .var idx, ⟨c.label, false, some (idx, [])⟩, ⟨cs.st₁.cells.length - 1 - idx, []⟩,
-          v, v, hreq.scopeEq, hreq.beforeEq, r₁', r₂', by simp [viewPlace, viewLabel, hc'], rfl, by
-          simp [Core.Place.resolve, hlt₁], hreq.destAgree, fun {r _ a _ g _} hres _ hloc hdg => by
-          have hglt := hreq.destAgree.2 g hdg
-          simp only [resolvePlace] at hres
-          cases hv' : cs.scope.vars[idx]? with
-          | none => simp [hv', M.refuse_ok] at hres
-          | some vr =>
-            simp only [hv'] at hres
-            cases hh : vr.home with
-            | none =>
-              obtain ⟨rfl, _⟩ := M.pure_ok.1 (by simpa only [hh] using hres)
-              simp at hloc
-            | slot _ =>
-              rw [hh, ct.inv₁.scopeWidth] at hres
-              simp only [not_isWide_w64, Bool.false_eq_true, ↓reduceIte] at hres
-              cases hvt : vr.ty <;>
-                ( obtain ⟨rfl, _⟩ := M.pure_ok.1 (by simpa only [hvt] using hres)
-                  simp at hloc)
-            | frame
-              _ =>
-              have h1 :=
-                freshSlot_bind_ok
-                  (by simpa only [hh, Functor.map, Functor.mapConst, StateT.map] using hres)
-              obtain ⟨rfl, _⟩ := M.pure_ok.1 h1
-              simp at hloc
-              omega⟩,
-      ev₁.symm, ev₂.symm⟩
+/-- Resolving `.var idx` never produces a memory base slot equal to a `.pair` destination below
+`cs.alloc.nextSlot`. -/
+private theorem resolvePlace_var_pairDisj {cs : CtState} {idx r mid a o g}
+    (hsw : cs.scope.width = .w64) (hres : resolvePlace cs.scope (.var idx) cs.alloc = .ok (r, mid))
+    (hloc : r.loc = .mem a o) (hglt : g < cs.alloc.nextSlot) : a ≠ g := by
+  simp only [resolvePlace] at hres
+  cases hv' : cs.scope.vars[idx]? with
+  | none => simp [hv', M.refuse_ok] at hres
+  | some vr =>
+    simp only [hv'] at hres
+    cases hh : vr.home with
+    | none =>
+      obtain ⟨rfl, _⟩ := M.pure_ok.1 (by simpa only [hh] using hres)
+      simp at hloc
+    | slot _ =>
+      rw [hh, hsw] at hres
+      simp only [not_isWide_w64, Bool.false_eq_true, ↓reduceIte] at hres
+      cases hvt : vr.ty <;>
+        ( obtain ⟨rfl, _⟩ := M.pure_ok.1 (by simpa only [hvt] using hres)
+          simp at hloc)
+    | frame
+      _ =>
+      have h1 :=
+        freshSlot_bind_ok (by simpa only [hh, Functor.map, Functor.mapConst, StateT.map] using hres)
+      obtain ⟨rfl, _⟩ := M.pure_ok.1 h1
+      simp at hloc
+      omega
 
-/-- Reference-bound borrows emit equal leakage traces and identical pointer values. -/
-private theorem refBound_borrow_sameLeak {cs : CtState} {ex : Bool} {place : Core.Place}
-    {req : RefBoundReq} (ct : CtInv cs)
-    (hq :
-      req.Ok cs ∧
-        req.bound = .borrow ex place ∧
-        ∃ pl, placeLabel cs.cells place = .ok pl ∧ pl.index = false) :
+/-- Reference-bound variable reads emit equal leakage traces and identical values. -/
+private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundReq} {idx} (ct : CtInv cs)
+    (hreq : RefBoundInitOk cs req) (hb : req.bound = .read (.var idx)) :
     ∃ v, RefBoundOut cs req v := by
   rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  have hbase := hq.1
-  have hbeq := hq.2.1
-  dsimp only at hbeq
-  subst hbeq
-  obtain ⟨pl, hpl', hpi⟩ := hq.2.2
+  dsimp only at hb
+  subst hb
+  have hbase := hreq.base
+  obtain ⟨_, _, hrb'⟩ := hreq.rb
+  simp only [refBound] at hrb'
+  cases hc' : cs.cells[idx]? with
+  | none => simp [hc'] at hrb'
+  | some c =>
+    simp only [hc'] at hrb'
+    split at hrb' <;> simp at hrb'
+    rename_i href
+    have hlt := (List.getElem?_eq_some_iff.1 hc').1
+    have hlt₁ : idx < cs.st₁.cells.length := by
+      rw [ct.rel.holds₁.length]
+      exact hlt
+    have hlt₂ : idx < cs.st₂.cells.length := by
+      rw [ct.rel.holds₂.length]
+      exact hlt
+    have ev₁ := hbase.r₁.eval
+    have ev₂ := hbase.r₂.eval
+    simp only [Exp.eval, Core.Place.resolve, hlt₁, hlt₂, ↓reduceIte, get_var hlt₁, get_var hlt₂,
+      ct.refAgree idx c hc' href] at ev₁ ev₂
+    cases hv : cs.st₂.cells[idx]? <;> simp [hv] at ev₁ ev₂
+    rename_i v
+    have r₁' :
+      OneRun
+        ⟨cs.pr.run₁, low, chk, .read (.var idx), cs.st₁, cs.fst₁, ⟨.normal v, cs.st₁.tick⟩⟩ := by
+      have hr := hbase.r₁
+      rwa [← ev₁] at hr
+    have r₂' :
+      OneRun
+        ⟨cs.pr.run₂, low, chk, .read (.var idx), cs.st₂, cs.fst₂, ⟨.normal v, cs.st₂.tick⟩⟩ := by
+      have hr := hbase.r₂
+      rwa [← ev₂] at hr
+    refine
+      ⟨v,
+        read_core_sameLeak ct
+          ⟨low, chk, .var idx, ⟨c.label, false, some (idx, [])⟩,
+            ⟨cs.st₁.cells.length - 1 - idx, []⟩, v, v, hbase.scopeEq, hbase.beforeEq, r₁', r₂', by
+            simp [viewPlace, viewLabel, hc'], rfl, by simp [Core.Place.resolve, hlt₁],
+            hbase.destAgree, fun hres _ hloc hdg =>
+            resolvePlace_var_pairDisj ct.inv₁.scopeWidth hres hloc (hbase.destAgree.2 _ hdg)⟩,
+        ev₁.symm, ev₂.symm⟩
+
+/-- Reference-bound borrows emit equal leakage traces and identical pointer values. -/
+private theorem refBound_borrow_sameLeak {cs : CtState} {req : RefBoundReq} {ex place}
+    (ct : CtInv cs) (hreq : RefBoundInitOk cs req) (hb : req.bound = .borrow ex place) :
+    ∃ v, RefBoundOut cs req v := by
+  rcases req with ⟨bound, low, chk, out₁, out₂⟩
+  dsimp only at hb
+  subst hb
+  have hbase := hreq.base
+  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (by cases ex <;> simp)
   have hlow := hbase.r₁.before.lowered
   rw [hbase.scopeEq, hbase.beforeEq] at hlow
   obtain ⟨r, mid, hres⟩ := mBind_ok (by simpa only [lowerExp_borrow, lowerBorrow] using hlow)
@@ -2364,13 +2387,11 @@ private theorem refBound_borrow_sameLeak {cs : CtState} {ex : Bool} {place : Cor
   let pq : PlaceQuery := ⟨chk.ctx, place, r, mid, pty, path⟩
   obtain ⟨m₁, m₂, pok⟩ :=
     resolvePlace_sameLeak (q := pq) place ct.tick
-      ⟨⟨hag_s, hres.1, hpty, (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl⟩
-      ⟨pl, viewPlace_of_placeLabel' hpl', hpi⟩
+      ⟨⟨hag_s, hres.1, hpty, (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl,
+        viewPlace_of_placeLabel' hpl', hpi⟩
   simp only [(Core.Place.resolve_addSteps _ cs.st₂ 1 place).symm.trans pok.resolve₂,
     Option.map_some, Option.some.injEq] at ev₂
-  obtain ⟨hb_pub, hag⟩ :=
-    resolve_pub_frame ct
-      ⟨hbase.destAgree, grows_resolvePlace' hres.1, pok.found₁, pok.found₂, pok.memEq⟩
+  obtain ⟨hb_pub, hag⟩ := resolve_pub_frame ct ⟨hbase.destAgree, grows_resolvePlace' hres.1, pok⟩
   have htd64 :
     Lower.toDest .w64 (.ref ex r.ty) low.dest (fun t => .bin t .add (.slot a) (.imm o)) mid =
       .ok (c, a₂) := by
@@ -2386,37 +2407,20 @@ private theorem refBound_borrow_sameLeak {cs : CtState} {ex : Bool} {place : Cor
       htd64
   exact
     ⟨.ref path,
-      sameLeak_tick_tail hcode.symm
-        ⟨hbase.r₁.reachesNormal ⟨ev₁.symm, ct.ctx₁⟩, hbase.r₂.reachesNormal ⟨ev₂.symm, ct.ctx₂⟩⟩
-        fun _ _ hr =>
+      sameLeak_tick_tail hcode.symm (hbase.r₁.reachesNormal ev₁.symm ct.ctx₁)
+        (hbase.r₂.reachesNormal ev₂.symm ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail ⟨ct.reach₁ pok.found₁.reach, ct.reach₂ pok.found₂.reach, pok.sameLeak⟩ hr
           fun hr =>
           (hsf.reaches (r := ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) ⟨hag, hr.run₁, hr.run₂⟩).1,
       ev₁.symm, ev₂.symm⟩
 
-/-- Proof-only premises for `refBound_sameLeak`. -/
-private structure RefBoundInitOk (cs : CtState) (req : RefBoundReq) : Prop where
-  /-- execution premises for `req.bound` -/
-  base : req.Ok cs
-  /-- `refBound` succeeds on `req.bound` -/
-  rb : ∃ cell direct, refBound cs.cells req.bound = some (.ok (cell, direct))
-  /-- any borrow or slice initializer has a public index path -/
-  idxOk :
-    ∀ p,
-      (req.bound = .borrow false p ∨
-          req.bound = .borrow true p ∨ ∃ ex lo hi, req.bound = .slice ex p lo hi) →
-        ∃ pl, placeLabel cs.cells p = .ok pl ∧ pl.index = false
-
 /-- Any reference-bound initializer produces equal leakage traces and identical values. -/
 private theorem refBound_sameLeak {cs : CtState} {req : RefBoundReq} (ct : CtInv cs)
     (hreq : RefBoundInitOk cs req) : ∃ v, RefBoundOut cs req v := by
-  obtain ⟨cell, direct, hrb'⟩ := hreq.rb
-  rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  have hbase := hreq.base
-  have hidx := hreq.idxOk
-  dsimp only at hrb' hbase hidx ⊢
-  cases bound with
+  cases hbound : req.bound with
   | atom a =>
+    obtain ⟨_, _, hrb'⟩ := hreq.rb
+    rw [hbound] at hrb'
     cases a with
     | unit
     | lit _ _ => simp [refBound] at hrb'
@@ -2428,12 +2432,13 @@ private theorem refBound_sameLeak {cs : CtState} {req : RefBoundReq} (ct : CtInv
         simp only [hc] at hrb'
         split at hrb' <;> simp at hrb'
         rename_i href
+        have hbase := hreq.base
         have ev₁ := hbase.r₁.eval
         have ev₂ := hbase.r₂.eval
-        simp only [Exp.eval, Atom.eval, ct.refAgree idx c hc href] at ev₁ ev₂
+        simp only [hbound, Exp.eval, Atom.eval, ct.refAgree idx c hc href] at ev₁ ev₂
         cases hv : cs.st₂.cells[idx]? <;> simp [hv] at ev₁ ev₂
         have hlow := hbase.r₁.before.lowered
-        rw [hbase.scopeEq, hbase.beforeEq] at hlow
+        rw [hbase.scopeEq, hbase.beforeEq, hbound] at hlow
         exact
           ⟨_,
             sameLeak_of_safeFlat
@@ -2442,24 +2447,19 @@ private theorem refBound_sameLeak {cs : CtState} {req : RefBoundReq} (ct : CtInv
             ev₁.symm, ev₂.symm⟩
   | read p =>
     cases p with
+    | var idx => exact refBound_read_sameLeak ct hreq hbound
     | field _ _
     | index _ _
-    | deref _ => simp [refBound] at hrb'
-    | var idx =>
-      simp only [refBound] at hrb'
-      cases hc : cs.cells[idx]? with
-      | none => simp [hc] at hrb'
-      | some c =>
-        simp only [hc] at hrb'
-        split at hrb' <;> simp at hrb'
-        rename_i href
-        exact refBound_read_sameLeak ct ⟨hbase, rfl⟩ ⟨c, hc, href⟩
-  | borrow ex p => exact refBound_borrow_sameLeak ct ⟨hbase, rfl, hidx p (by cases ex <;> simp)⟩
-  | slice ex p lo hi =>
-    exact
-      refBound_slice_sameLeak ct
-        ⟨hbase, rfl, ⟨cell, direct, hrb'⟩, hidx p (.inr (.inr ⟨ex, lo, hi, rfl⟩))⟩
-  | _ => simp [refBound] at hrb'
+    | deref _ =>
+      obtain ⟨_, _, hrb'⟩ := hreq.rb
+      rw [hbound] at hrb'
+      simp [refBound] at hrb'
+  | borrow ex p => exact refBound_borrow_sameLeak ct hreq hbound
+  | slice ex p lo hi => exact refBound_slice_sameLeak ct hreq hbound
+  | _ =>
+    obtain ⟨_, _, hrb'⟩ := hreq.rb
+    rw [hbound] at hrb'
+    simp [refBound] at hrb'
 
 /-! ## Structured control flow: `seq`, `ite`, `assign`, `letIn` -/
 
@@ -2675,7 +2675,7 @@ private structure PrepHomeOut {pe e} (g : ExpCtx pe e) (q : PrepHomeReq) (s : Pr
 /-- Preparing a fresh home for `q.nv` yields both `OneRun`s and `Finish`es for `q.part`. -/
 private theorem prepIntoHome {pe e} {g : ExpCtx pe e} {q : PrepHomeReq} (hg : g.Ok) (hq : q.Ok g) :
     ∃ s : PrepHomeStates, PrepHomeOut g q s := by
-  have ct₀ := hg.ct.tick.ofFresh hq.g₀ ⟨OnlyFresh.refl _ _, OnlyFresh.refl _ _⟩
+  have ct₀ := hg.ct.tick.ofFresh hq.g₀ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
   obtain ⟨fstH₁, fstH₂, hp⟩ :=
     homeShape_sameLeak ct₀ ⟨q.aPart, q.nv, q.hc, q.hdH, hq.shape, hq.fitsH₁, hq.fitsH₂⟩
   have ctP :=
@@ -2888,7 +2888,7 @@ private theorem seq_normal_sameLeak {pe e₁ e₂} {g : ExpCtx pe (.seq e₁ e�
           (SameLeak.seq_normal ⟨hg.ct.reach₁ ⟨sq.f₁, fn₁.eq⟩, hg.ct.reach₂ ⟨sq.f₂, fn₂.eq⟩, hsq.sl₁⟩
             sl₂)⟩
 
-/-- Dispatch after `e₁` finishes in `.seq e₁ e₂`, continuing to `e₂` or stopping early. -/
+/-- After `e₁` finishes in `.seq e₁ e₂`, control either continues to `e₂` or stops early. -/
 private theorem seq_after_fst {pe e₁ e₂} {g : ExpCtx pe (.seq e₁ e₂)} {sq : SeqStage} (hg : g.Ok)
     (hsq : sq.Ok g) : g.Goal := by
   have ev₁ := hg.r₁.eval
@@ -3003,18 +3003,17 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
         hlowOk.2⟩
 
 /-- Visits during either selected branch of `.ite cond tExp eExp` are visits of the conditional. -/
-private theorem ite_branch_visits {run : Run .w64} {cond : Atom} {tExp eExp branch : Exp}
-    {st : Core.State} {b : Nat}
-    (h :
-      run.core.width = .w64 ∧
-        cond.evalScalar .w64 st.cells .bool = some b ∧
-        (b = 0 ∧ branch = eExp ∨ b = 1 ∧ branch = tExp)) :
+private theorem ite_branch_visits {run : Run .w64} {cond tExp eExp branch st b}
+    (hw : run.core.width = .w64) (hc : cond.evalScalar .w64 st.cells .bool = some b)
+    (hbool : b = 0 ∨ b = 1) (hbr : branch = if b = 0 then eExp else tExp) :
     ∀ v ∈ Borrow.NoAlias.visits run.core branch st.tick,
       v ∈ Borrow.NoAlias.visits run.core (.ite cond tExp eExp) st := by
   intro _ mv
   rw [Borrow.NoAlias.visits.eq_def]
-  rcases h.2.2 with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    exact List.mem_cons_of_mem _ (by simp [h.1, h.2.1, mv])
+  rcases hbool with rfl | rfl <;>
+    ( simp only [↓reduceIte, show (1 : Nat) ≠ 0 by decide] at hbr
+      subst hbr
+      exact List.mem_cons_of_mem _ (by simp [hw, hc, mv]))
 
 /-- Data and proof premises for `ite_branch_sameLeak`. This is data and proof. -/
 private structure IteBranchIn {pe cond tExp eExp} (g : ExpCtx pe (.ite cond tExp eExp)) where
@@ -3096,8 +3095,9 @@ private theorem ite_branch_sameLeak {pe cond tExp eExp} {g : ExpCtx pe (.ite con
         ⟨q.oE, eExp, q.m₂, g.low.after, q.ec, q.tyE, q.fst₁', q.fst₂', g.out₁, g.out₂,
           q.gC.trans (grows_lowerExp' q.hT), Alloc.Grows.refl _, q.aout.fresh₁, q.aout.fresh₂,
           q.ihE, q.hE, q.typedE, q.bothE, q.bE, by sites_within, ev₁, ev₂,
-          ite_branch_visits ⟨hg.ct.inv₁.runOk.coreWidth, q.hc₁, .inl ⟨hb0, rfl⟩⟩,
-          ite_branch_visits ⟨hg.ct.inv₂.runOk.coreWidth, q.hc₂, .inl ⟨hb0, rfl⟩⟩, q.hoE, hlowOk.2⟩
+          ite_branch_visits hg.ct.inv₁.runOk.coreWidth q.hc₁ (.inl hb0) (by simp [hb0]),
+          ite_branch_visits hg.ct.inv₂.runOk.coreWidth q.hc₂ (.inl hb0) (by simp [hb0]), q.hoE,
+          hlowOk.2⟩
     exact
       ⟨href, by
         rw [← q.hcode]
@@ -3105,13 +3105,14 @@ private theorem ite_branch_sameLeak {pe cond tExp eExp} {g : ExpCtx pe (.ite con
           SameLeak.tick_seq
             (SameLeak.seq_normal ⟨q.aout.reach₁, q.aout.reach₂, q.aout.sameLeak⟩
               (SameLeak.ite_false
-                ⟨by
+                (by
                   rw [q.aout.word₁, hb0]
                   dsimp only
-                  decide, by
+                  decide)
+                (by
                   rw [q.aout.word₂, hb0]
                   dsimp only
-                  decide⟩
+                  decide)
                 slE))⟩
   · have hb1 : q.b = 1 := by
       have := hg.ct.inv₁.tick.atom_lt (Atom.evalScalar_eval q.hc₁)
@@ -3123,8 +3124,9 @@ private theorem ite_branch_sameLeak {pe cond tExp eExp} {g : ExpCtx pe (.ite con
         ⟨q.oT, tExp, q.m₁, q.m₂, q.tc, q.tyT, q.fst₁', q.fst₂', g.out₁, g.out₂, q.gC,
           grows_lowerExp' q.hE, q.aout.fresh₁, q.aout.fresh₂, q.ihT, q.hT, q.typedT, q.bothT, q.bT,
           by sites_within, ev₁, ev₂,
-          ite_branch_visits ⟨hg.ct.inv₁.runOk.coreWidth, q.hc₁, .inr ⟨hb1, rfl⟩⟩,
-          ite_branch_visits ⟨hg.ct.inv₂.runOk.coreWidth, q.hc₂, .inr ⟨hb1, rfl⟩⟩, q.hoT, hlowOk.1⟩
+          ite_branch_visits hg.ct.inv₁.runOk.coreWidth q.hc₁ (.inr hb1) (by simp [hb1]),
+          ite_branch_visits hg.ct.inv₂.runOk.coreWidth q.hc₂ (.inr hb1) (by simp [hb1]), q.hoT,
+          hlowOk.1⟩
     exact
       ⟨href, by
         rw [← q.hcode]
@@ -3132,13 +3134,14 @@ private theorem ite_branch_sameLeak {pe cond tExp eExp} {g : ExpCtx pe (.ite con
           SameLeak.tick_seq
             (SameLeak.seq_normal ⟨q.aout.reach₁, q.aout.reach₂, q.aout.sameLeak⟩
               (SameLeak.ite_true
-                ⟨by
+                (by
                   rw [q.aout.word₁, hb1]
                   dsimp only
-                  decide, by
+                  decide)
+                (by
                   rw [q.aout.word₂, hb1]
                   dsimp only
-                  decide⟩
+                  decide)
                 slT))⟩
 
 /-- Conditionals `.ite cond tExp eExp` preserve `RefAgree` and `SameLeak`. -/
@@ -3334,14 +3337,14 @@ private theorem assign_post_rhs {pe p rhs} {g : ExpCtx pe (.assign p rhs)} {asg 
         simpa [nt.np.eq₁, nt.np.eq₂] using ha.hrefR⟩
   obtain ⟨fstP₁, fstP₂, pok⟩ :=
     resolvePlace_sameLeak (q := ⟨g.chk.ctx, p, asg.res, asg.a₄, asg.tyP, nt.path⟩) p ctR'
-      ⟨⟨hg.r₁.before.agrees, ha.rOk, ha.typedP, nt.hp₁⟩, rfl⟩
-      ⟨asg.pl, viewPlace_of_placeLabel' ha.hpl, ha.hpi⟩
+      ⟨⟨hg.r₁.before.agrees, ha.rOk, ha.typedP, nt.hp₁⟩, rfl, viewPlace_of_placeLabel' ha.hpl,
+        ha.hpi⟩
   have hdP :=
     (destAgree_of_keeps
           ⟨asg.a₂, asg.a₃, asg.tyR, asg.td, asg.td, asg.ps.fstH₁, asg.ps.fstH₂, fstR₁, fstR₂,
             ha.po.hp.hdA, ha.po.hp.hnc, ha.g₃, fn₁.keeps, fn₂.keeps, fun a o heq => by
             simp [heq, destWrites]⟩).of_onlyFresh
-      ha.g₄ ⟨pok.found₁.fresh, pok.found₂.fresh⟩
+      ha.g₄ pok.found₁.fresh pok.found₂.fresh
   have hdaP :=
     pok.found₁.fresh.dataAddr.trans (ctR'.dataAddrEq.trans pok.found₂.fresh.dataAddr.symm)
   have hagP : FrameAgree ((SlotSet.ofDest asg.td).or (.ofLoc asg.res.loc)) fstP₁ fstP₂ :=
@@ -3353,11 +3356,9 @@ private theorem assign_post_rhs {pe p rhs} {g : ExpCtx pe (.assign p rhs)} {asg 
   exact ⟨⟨fstR₁, fstR₂, fstP₁, fstP₂, fn₁, fn₂, pok, hagP, hdP⟩⟩
 
 /-- The final copy statement in an assignment `.assign p rhs` is `SafeFlat`. -/
-private theorem assign_copy_safe {pe p rhs} {g : ExpCtx pe (.assign p rhs)} {asg : AssignStage}
-    {nt : AssignNormTarget p asg} (h : g.Ok ∧ asg.Ok g) (post : AssignPostRhs g asg nt) :
+private theorem assign_copy_safe {pe p rhs g asg nt}
+    (post : AssignPostRhs (pe := pe) (p := p) (rhs := rhs) g asg nt) (hg : g.Ok) (ha : asg.Ok g) :
     ∃ postSet, SafeFlat ((SlotSet.ofDest asg.td).or (.ofLoc asg.res.loc)) asg.cc postSet := by
-  have hg := h.1
-  have ha := h.2
   have hts_mem : ∀ a o, asg.ts = .mem a o → asg.td = .mem a o := fun a o hs => by
     rcases ha.srcIs with ⟨h1, h2⟩ | ⟨_, h1, h2⟩ | ⟨_, h1, h2⟩ | ⟨_, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
       rw [h2] at hs <;>
@@ -3412,7 +3413,7 @@ private theorem assign_normal_sameLeak {pe p rhs} {g : ExpCtx pe (.assign p rhs)
   cases hp₁ : p.resolve .w64 np.st₁ <;> simp [hp₁] at ev₁
   rename_i path
   obtain ⟨post⟩ := assign_post_rhs hg ha ⟨np, path, hp₁⟩
-  obtain ⟨_, hcc_sf⟩ := assign_copy_safe ⟨hg, ha⟩ post
+  obtain ⟨_, hcc_sf⟩ := assign_copy_safe post hg ha
   obtain ⟨st₁', hset₁, hout₁⟩ := ev₁
   simp only [post.pok.resolve₂, Option.map_eq_some_iff] at ev₂
   obtain ⟨st₂', hset₂, hout₂⟩ := ev₂
@@ -3426,9 +3427,8 @@ private theorem assign_normal_sameLeak {pe p rhs} {g : ExpCtx pe (.assign p rhs)
         hrefR.of_keepsRefs
           (set_keeps_refs ⟨hrelR.holds₁, ⟨_, hrelR.holds₁.resolve ha.hpl hp₁⟩⟩ hset₁)
           (set_keeps_refs ⟨hrelR.holds₂, ⟨_, hrelR.holds₂.resolve ha.hpl post.pok.resolve₂⟩⟩ hset₂),
-      sameLeak_tick_tail ha.hcode.symm
-        ⟨hg.r₁.reachesNormal ⟨hout₁.symm, hg.ct.ctx₁⟩, hg.r₂.reachesNormal ⟨hout₂.symm, hg.ct.ctx₂⟩⟩
-        fun _ _ hr =>
+      sameLeak_tick_tail ha.hcode.symm (hg.r₁.reachesNormal hout₁.symm hg.ct.ctx₁)
+        (hg.r₂.reachesNormal hout₂.symm hg.ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail ⟨ha.po.hp.r₁, ha.po.hp.r₂, ha.po.hp.sl⟩ hr fun hr =>
           SameLeak.seq_tail
             ⟨hg.ct.reach₁ ⟨asg.ps.f₁P, post.fn₁.eq⟩, hg.ct.reach₂ ⟨asg.ps.f₂P, post.fn₂.eq⟩,
@@ -3441,7 +3441,8 @@ private theorem assign_normal_sameLeak {pe p rhs} {g : ExpCtx pe (.assign p rhs)
               (hcc_sf.reaches (r := ⟨pe.lctx₁, pe.lctx₂, _, _, _, _⟩)
                   ⟨post.hagP, hr.run₁, hr.run₂⟩).1⟩
 
-/-- Dispatch after `rhs` finishes in `.assign p rhs`, storing or propagating early exit. -/
+/-- After `rhs` finishes in `.assign p rhs`, execution either stores to `p` or propagates early
+exit. -/
 private theorem assign_after_rhs {pe p rhs} {g : ExpCtx pe (.assign p rhs)} {asg : AssignStage}
     (hg : g.Ok) (ha : asg.Ok g) : g.Goal := by
   have ev₁ := hg.r₁.eval
@@ -3957,17 +3958,32 @@ private theorem refAgree_push_nonref {cells : List LabelCheck.Cell} {st₁ st₂
     simp at hr
   | succ k => exact h k c hc hr
 
+/-- Early-exit data and proofs for `letIn_free_stop`. This is data and proof. -/
+private structure LetFreeStop {pe ty bound body} (lc : LetCtx pe ty bound body) where
+  /-- first early-exit signal -/
+  sig₁ : Signal
+  /-- second early-exit signal -/
+  sig₂ : Signal
+  /-- first Core state after `bound` -/
+  stB₁ : Core.State
+  /-- second Core state after `bound` -/
+  stB₂ : Core.State
+  /-- first `bound` outcome equals `⟨sig₁, stB₁⟩` -/
+  eq₁ : lc.outB₁ = ⟨sig₁, stB₁⟩
+  /-- second `bound` outcome equals `⟨sig₂, stB₂⟩` -/
+  eq₂ : lc.outB₂ = ⟨sig₂, stB₂⟩
+  /-- first signal is non-normal -/
+  nonNormal : ∀ v, sig₁ ≠ .normal v
+  /-- signals agree under some label tree -/
+  agree : ∃ tr, LabelSound.Agree ⟨pe.lctx₁.labels, lc.g.retTree⟩ tr sig₁ sig₂
+  /-- reference cells agree after `bound` -/
+  href : RefAgree lc.g.cells stB₁ stB₂
+  /-- uncharged `SameLeak` for `bound` -/
+  slB : SameLeak pe.lctx₁ pe.lctx₂ lc.boundCode lc.ps.fstH₁ lc.ps.fstH₂
+
 /-- Early-exit branch of `letIn_free_branch`. -/
 private theorem letIn_free_stop {pe ty bound body} (lc : LetCtx pe ty bound body) (hlc : lc.Ok)
-    {sig₁ sig₂ : Signal} {stB₁ stB₂ : Core.State}
-    (h :
-      lc.outB₁ = ⟨sig₁, stB₁⟩ ∧
-        lc.outB₂ = ⟨sig₂, stB₂⟩ ∧
-        (∀ v, sig₁ ≠ .normal v) ∧
-        (∃ tr, LabelSound.Agree ⟨pe.lctx₁.labels, lc.g.retTree⟩ tr sig₁ sig₂) ∧
-        RefAgree lc.g.cells stB₁ stB₂ ∧
-        SameLeak pe.lctx₁ pe.lctx₂ lc.boundCode lc.ps.fstH₁ lc.ps.fstH₂) :
-    lc.g.Goal := by
+    (fs : LetFreeStop lc) : lc.g.Goal := by
   have ev₁ := hlc.gok.r₁.eval
   have ev₂ := hlc.gok.r₂.eval
   have fin₁ :=
@@ -3976,38 +3992,38 @@ private theorem letIn_free_stop {pe ty bound body} (lc : LetCtx pe ty bound body
   have fin₂ :=
     finish_uncharge_exec ⟨pe.run₂, lc.g.low.scope, lc.aBound, lc.tyB, lc.hdH, lc.ps.fstH₂⟩
       hlc.po.fin₂
-  rw [h.1] at fin₁
-  rw [h.2.1] at fin₂
-  simp only [Exp.eval, hlc.hev₁, hlc.hev₂, h.1, h.2.1] at ev₁ ev₂
-  obtain ⟨tr, hag⟩ := h.2.2.2.1
+  rw [fs.eq₁] at fin₁
+  rw [fs.eq₂] at fin₂
+  simp only [Exp.eval, hlc.hev₁, hlc.hev₂, fs.eq₁, fs.eq₂] at ev₁ ev₂
+  obtain ⟨tr, hag⟩ := fs.agree
   have hst :=
     stop_sameLeak_of_lock
-      ⟨lc.aBound, lc.tyB, lc.hdH, lc.boundCode, lc.bodyCode, stB₁, stB₂, lc.ps.fstH₁, lc.ps.fstH₂,
-        sig₁, sig₂, lc.ps.f₁P, lc.ps.f₂P, hlc.gok.ct.ctx₁, hlc.gok.ct.ctx₂, ⟨_, tr, hag⟩, h.2.2.1,
-        by
-        cases hs : sig₁ with
-        | normal v => exact (h.2.2.1 v hs).elim
+      ⟨lc.aBound, lc.tyB, lc.hdH, lc.boundCode, lc.bodyCode, fs.stB₁, fs.stB₂, lc.ps.fstH₁,
+        lc.ps.fstH₂, fs.sig₁, fs.sig₂, lc.ps.f₁P, lc.ps.f₂P, hlc.gok.ct.ctx₁, hlc.gok.ct.ctx₂,
+        ⟨_, tr, hag⟩, fs.nonNormal, by
+        cases hs : fs.sig₁ with
+        | normal v => exact (fs.nonNormal v hs).elim
         | brk
         | cont
         | ret _ =>
           simp only [hs, Option.some.injEq] at ev₁
           exact congrArg Core.Outcome.state ev₁.symm,
         by
-        cases sig₂ with
+        cases h2 : fs.sig₂ with
         | normal _ =>
-          cases hs : sig₁ with
-          | normal v => exact (h.2.2.1 v hs).elim
+          cases hs : fs.sig₁ with
+          | normal v => exact (fs.nonNormal v hs).elim
           | brk
           | cont
           | ret _ =>
-            rw [hs] at hag
+            rw [hs, h2] at hag
             simp [LabelSound.Agree] at hag
         | brk
         | cont
         | ret _ =>
-          simp only [Option.some.injEq] at ev₂
+          simp only [h2, Option.some.injEq] at ev₂
           exact congrArg Core.Outcome.state ev₂.symm,
-        fin₁, fin₂, h.2.2.2.2.1, h.2.2.2.2.2⟩
+        fin₁, fin₂, fs.href, fs.slB⟩
   exact
     ⟨hst.1, by
       rw [← hlc.hcode]
@@ -4133,7 +4149,9 @@ private theorem letIn_free_branch {pe ty bound body} (lc : LetCtx pe ty bound bo
       | brk
       | cont
       | ret _ =>
-        exact letIn_free_stop lc hlc ⟨ho₁, ho₂, fun _ => by simp, ⟨_, hag'⟩, hrefB', slB_c.uncharge⟩
+        exact
+          letIn_free_stop lc hlc
+            ⟨_, sig₂, stB₁, stB₂, ho₁, ho₂, fun _ => by simp, ⟨_, hag'⟩, hrefB', slB_c.uncharge⟩
 
 /-- The `refBound = some (.ok ...)` branch of `.letIn ty bound body` preserves `RefAgree` and
 `SameLeak`. -/
@@ -4288,43 +4306,38 @@ private theorem sameLeakArmsHyp_at {pe : PairEnv} {arms : ExpList} {k : Nat} {ar
     | succ k' => exact sameLeakArmsHyp_at h.2 a
 
 /-- `LabelCheck.ctCheckArms` projects to the `k`-th arm. -/
-private theorem ctCheckArms_at {lscope : LabelCheck.Scope} {cells : List LabelCheck.Cell}
-    {arms : ExpList} {k : Nat} {arm : Exp}
-    (h :
-      (∃ oa, LabelCheck.ctCheckArms lscope cells false arms = .ok oa) ∧ armAt arms k = some arm) :
-    ∃ o, LabelCheck.ctCheck lscope cells false arm = .ok o := by
-  obtain ⟨⟨oa, hok⟩, a⟩ := h
+private theorem ctCheckArms_at {lscope cells arms k arm oa}
+    (hok : LabelCheck.ctCheckArms lscope cells false arms = .ok oa)
+    (hat : armAt arms k = some arm) : ∃ o, LabelCheck.ctCheck lscope cells false arm = .ok o := by
   cases arms with
-  | nil => cases a
+  | nil => cases hat
   | cons hd tl =>
     cases k with
     | zero =>
-      cases a
+      cases hat
       obtain ⟨o, ho, _⟩ := exBind_ok (by simpa only [LabelCheck.ctCheckArms] using hok)
       exact ⟨o, ho⟩
     | succ
       k' =>
       obtain ⟨_, _, h1⟩ := exBind_ok (by simpa only [LabelCheck.ctCheckArms] using hok)
-      obtain ⟨oa', hr, _⟩ := exBind_ok h1
-      exact ctCheckArms_at ⟨⟨oa', hr⟩, a⟩
+      obtain ⟨_, hr, _⟩ := exBind_ok h1
+      exact ctCheckArms_at hr hat
 
 /-- `ctLowerOkArms` projects to the `k`-th arm. -/
-private theorem ctLowerOkArms_at {lscope : LabelCheck.Scope} {cells : List LabelCheck.Cell}
-    {arms : ExpList} {k : Nat} {arm : Exp}
-    (h : ctLowerOkArms lscope cells false arms = true ∧ armAt arms k = some arm) :
+private theorem ctLowerOkArms_at {lscope cells arms k arm}
+    (hok : ctLowerOkArms lscope cells false arms = true) (hat : armAt arms k = some arm) :
     ctLowerOk lscope cells false arm = true := by
-  obtain ⟨hok, a⟩ := h
   cases arms with
-  | nil => cases a
+  | nil => cases hat
   | cons hd tl =>
     cases k with
     | zero =>
-      cases a
+      cases hat
       simp only [ctLowerOkArms, Bool.and_eq_true] at hok
       exact hok.1
     | succ k' =>
       simp only [ctLowerOkArms, Bool.and_eq_true] at hok
-      exact ctLowerOkArms_at ⟨hok.2, a⟩
+      exact ctLowerOkArms_at hok.2 hat
 
 /-- Data and proof premises for `sameLeak_testEq_ite`. This is data and proof. -/
 private structure TestEqIn (lctx₁ lctx₂ : Flat.LeakCtx 64) (fst₁ fst₂ : Flat.State 64)
@@ -4386,10 +4399,8 @@ private theorem sameLeak_testEq_ite {lctx₁ lctx₂ : Flat.LeakCtx 64} {fst₁ 
     rw [q.w₁, q.w₂]
     have hs : BitVec.ofNat 64 q.n = BitVec.ofNat 64 q.c := congrArg (BitVec.ofNat 64) same
     exact
-      SameLeak.ite_true
-        ⟨by simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs], by
-          simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs]⟩
-        slT
+      SameLeak.ite_true (by simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs])
+        (by simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs]) slT
   · obtain ⟨hp, slF⟩ := q.hF same
     have hv0 : Flat.BinOp.eval .eq (BitVec.ofNat 64 q.n) (BitVec.ofNat 64 q.c) = 0#64 :=
       ite_eq_right_iff.2 fun heq => absurd ((ofNat_eq_iff q.n q.c q.hn q.hc).1 heq) same
@@ -4397,11 +4408,12 @@ private theorem sameLeak_testEq_ite {lctx₁ lctx₂ : Flat.LeakCtx 64} {fst₁ 
     rw [q.w₁, q.w₂]
     exact
       SameLeak.ite_false
-        ⟨by
+        (by
           simp only [Flat.Operand.eval, Flat.Frame.set, ↓reduceIte]
-          exact hv0, by
+          exact hv0)
+        (by
           simp only [Flat.Operand.eval, Flat.Frame.set, ↓reduceIte]
-          exact hv0⟩
+          exact hv0)
         slF
 
 /-- Static parameters fixed across a `cases_sameLeak` walk. This is data. -/
@@ -4689,7 +4701,8 @@ private theorem switch_chain_arm {pe scrut cases arms dflt}
   have ev₂ := hg.r₂.eval
   simp only [Exp.eval, hg.width₁, hg.width₂, hn₁, hn₂, a.hfirst, ar.eval] at ev₁ ev₂
   obtain ⟨tyArm, armTyped, same⟩ := casesTy_at q.ts.armsTyped a.hat
-  obtain ⟨oArm, hoA⟩ := ctCheckArms_at ⟨q.hoa, a.hat⟩
+  obtain ⟨_, hoa⟩ := q.hoa
+  obtain ⟨oArm, hoA⟩ := ctCheckArms_at hoa a.hat
   obtain ⟨_, hba⟩ := q.borrowArms
   have g12 := q.g₀.trans ((grows_atomOperand' q.h₁).trans (grows_lowerExp' q.h₂))
   exact
@@ -4708,7 +4721,7 @@ private theorem switch_chain_arm {pe scrut cases arms dflt}
         by
         rw [Borrow.NoAlias.visits.eq_def]
         exact List.mem_cons_of_mem _ (by simp [hg.width₂, hn₂, a.hfirst, ar.visit, mv]), hoA,
-        ctLowerOkArms_at ⟨hlowOk.1, a.hat⟩⟩
+        ctLowerOkArms_at hlowOk.1 a.hat⟩
 
 /-- Dispatching the lowered `switch` case chain on a public scrutinee preserves `RefAgree` and
 `SameLeak`. -/
@@ -4720,7 +4733,7 @@ private theorem switch_chain_sameLeak {pe scrut cases arms dflt}
   have g₂ := grows_lowerExp' q.h₂
   have g₃ :=
     lowerCases_grows arms g.low.scope cases q.dfltCode q.op g.low.dest q.m₂ q.chain g.low.after q.h₃
-  have ct₀ := hg.ct.tick.ofFresh q.g₀ ⟨OnlyFresh.refl _ _, OnlyFresh.refl _ _⟩
+  have ct₀ := hg.ct.tick.ofFresh q.g₀ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
   have ew₁ := q.aout.word₁
   have ew₂ := q.aout.word₂
   rw [Scalar.word_of_ne .w64 q.ts.notI32] at ew₁ ew₂
@@ -4773,9 +4786,9 @@ private theorem switch_chain_sameLeak {pe scrut cases arms dflt}
         switch_chain_arm hg q⟩
 
 /-- Switches `.switch scrut cases arms dflt` preserve `RefAgree` and `SameLeak`. -/
-private theorem switch_sameLeak {pe : PairEnv} {scrut : Atom} {cases : List Nat} {arms : ExpList}
-    {dflt : Exp} (ih : SameLeakArmsHyp pe arms ∧ SameLeakHyp pe dflt) :
-    SameLeakHyp pe (.switch scrut cases arms dflt) := fun g hg => by
+private theorem switch_sameLeak {pe scrut cases arms dflt} (ihArms : SameLeakArmsHyp pe arms)
+    (ihDflt : SameLeakHyp pe dflt) : SameLeakHyp pe (.switch scrut cases arms dflt) := fun g hg =>
+  by
   obtain ⟨r0, m₀, h₀⟩ := mBind_ok (by simpa only [lowerExp_switch] using hg.r₁.before.lowered)
   rcases r0 with ⟨_, _, scrutTyL⟩
   have hnw : Ty.isWide g.low.scope.width scrutTyL = false := by
@@ -4816,14 +4829,14 @@ private theorem switch_sameLeak {pe : PairEnv} {scrut : Atom} {cases : List Nat}
   have vScrut₂ : scrut.eval .w64 g.st₂.cells = some (.scalar sd.scalar n) := by
     rw [← Rel.atom_eq hg.ct.rel hla hla0, vScrut₁]
   have g₀ := grows_atomSrc' h₀.1
-  have ct₀ := hg.ct.tick.ofFresh g₀ ⟨OnlyFresh.refl _ _, OnlyFresh.refl _ _⟩
+  have ct₀ := hg.ct.tick.ofFresh g₀ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
   obtain ⟨fst₁', fst₂', aout⟩ :=
     atomOperand_pub_eq (req := ⟨scrut, c₁, op, m₁, la, sd.scalar, n⟩) ct₀ ⟨h₁.1, hla, hla0, vScrut₁⟩
   obtain ⟨href, slChain⟩ :=
     switch_chain_sameLeak hg
-      ⟨sd, n, la, m₀, m₁, m₂, c₁, dfltCode, chain, op, fst₁', fst₂', hod_out, ih.1, ih.2, g₀, h₁.1,
-        h₂.1, h₃', hts, ⟨rB_arms, borrowArms⟩, ⟨rB_dflt, borrowDflt⟩, ⟨hoa_out, hoa⟩, hod, vScrut₁,
-        vScrut₂, aout⟩
+      ⟨sd, n, la, m₀, m₁, m₂, c₁, dfltCode, chain, op, fst₁', fst₂', hod_out, ihArms, ihDflt, g₀,
+        h₁.1, h₂.1, h₃', hts, ⟨rB_arms, borrowArms⟩, ⟨rB_dflt, borrowDflt⟩, ⟨hoa_out, hoa⟩, hod,
+        vScrut₁, vScrut₂, aout⟩
   exact
     ⟨href, by
       rw [← hcode]
@@ -5387,19 +5400,27 @@ private structure MatchArmCopyPair {pe scrut arms} {mc : MatchCtx pe scrut arms}
   /-- payload copy emits equal Flat leakage traces -/
   slBind : SameLeak pe.lctx₁ pe.lctx₂ q.bindCode q.fstH₁ q.fstH₂
 
+/-- Proof-only premises for `matchEnum_arm_visits`. -/
+private structure MatchVisitIn {pe scrut arms} (mc : MatchCtx pe scrut arms) (run : Run .w64)
+    (st : Core.State) : Prop where
+  /-- selected arm matches `mc.tag` -/
+  hat : armAt arms mc.tag = some mc.arm
+  /-- scrutinee resolves to `mc.path` in `st` -/
+  hres : scrut.resolve .w64 st = some mc.path
+  /-- `mc.path` holds the matched enum value in `st` -/
+  hget : st.get mc.path = some (.enum mc.tag mc.payload)
+  /-- Core run width is 64-bit -/
+  hw : run.core.width = .w64
+
 /-- Visits during the selected `matchEnum` arm are visits during `.matchEnum scrut arms`. -/
 private theorem matchEnum_arm_visits {pe scrut arms} {mc : MatchCtx pe scrut arms} {run : Run .w64}
-    {st : Core.State}
-    (h :
-      armAt arms mc.tag = some mc.arm ∧
-        scrut.resolve .w64 st = some mc.path ∧
-        st.get mc.path = some (.enum mc.tag mc.payload) ∧ run.core.width = .w64) :
+    {st : Core.State} (h : MatchVisitIn mc run st) :
     ∀ v ∈ Borrow.NoAlias.visits run.core mc.arm (st.tick.push mc.payload),
       v ∈ Borrow.NoAlias.visits run.core (.matchEnum scrut arms) st :=
   fun _ mv => by
-  have ar := armAt_some h.1
+  have ar := armAt_some h.hat
   rw [Borrow.NoAlias.visits.eq_def]
-  exact List.mem_cons_of_mem _ (by simp [h.2.2.2, h.2.1, h.2.2.1, ar.visit, mv])
+  exact List.mem_cons_of_mem _ (by simp [h.hw, h.hres, h.hget, ar.visit, mv])
 
 /-- Copying the active enum payload across both runs produces `MatchArmCopyPair`. -/
 private theorem matchEnum_arm_copy_pair {pe scrut arms} {mc : MatchCtx pe scrut arms} (hmc : mc.Ok)
@@ -5438,7 +5459,7 @@ private theorem matchEnum_arm_body {pe scrut arms} {mc : MatchCtx pe scrut arms}
     borrowArms_at_ok
       ⟨mc.g.chk.ctx, mc.g.chk.loans, mc.g.chk.liveAfter, mc.payloads, arms, mc.tag, mc.arm, q.pty⟩
       br hmc.hat q.hk
-  obtain ⟨oArm, hoArm⟩ := ctCheckArms_at ⟨⟨_, hmc.hoa⟩, hmc.hat⟩
+  obtain ⟨oArm, hoArm⟩ := ctCheckArms_at hmc.hoa hmc.hat
   obtain ⟨fstB₁, fstB₂, cp⟩ := matchEnum_arm_copy_pair hmc q
   have swArm : SitesWithin mc.arm (.matchEnum scrut arms) :=
     ⟨fun _ m => by simpa [callSites] using ar.calls _ m, fun _ m => by
@@ -5479,7 +5500,7 @@ private theorem matchEnum_arm_body {pe scrut arms} {mc : MatchCtx pe scrut arms}
             q.work₂, q.bodyOk, typedArm, same, ⟨_, borrowArm⟩, swArm, hmc.evalA₂,
             matchEnum_arm_visits (mc := mc)
               ⟨hmc.hat, hmc.hres₂, hmc.hget₂, hmc.gok.ct.inv₂.runOk.coreWidth⟩⟩,
-        hoArm, ctLowerOkArms_at ⟨hmc.hlowOk, hmc.hat⟩,
+        hoArm, ctLowerOkArms_at hmc.hlowOk hmc.hat,
         destAgree_of_keeps
           ⟨mc.g.low.before, q.aBind, none, .none, mc.g.low.dest, mc.g.fst₁, mc.g.fst₂, fstB₁, fstB₂,
             hmc.gok.hd, hmc.gok.hnc, fh₁.grows, cp.mc₁.keeps, cp.mc₂.keeps, by simp [destWrites]⟩,
@@ -5625,7 +5646,7 @@ private theorem matchEnum_arm_sameLeak {pe scrut arms} {mc : MatchCtx pe scrut a
   have freshA₂ :=
     (q.pok.found₂.fresh.trans (OnlyFresh.set q.g₁.slots (BitVec.ofNat 64 mc.tag))).trans
       (a.freshT₂.mono gM.slots)
-  have ctA := hmc.gok.ct.tick.ofFresh gM₀ ⟨freshA₁, freshA₂⟩
+  have ctA := hmc.gok.ct.tick.ofFresh gM₀ freshA₁ freshA₂
   have fits₁ : aBody.dataMax ≤ pe.run₁.dataBytes := by
     simpa [haBody, ← htopA, hwithin_top] using Nat.le_trans a.g₁'.size hmc.gok.r₁.before.fits
   have fits₂ : aBody.dataMax ≤ pe.run₂.dataBytes := by
@@ -5745,16 +5766,24 @@ private theorem holds_resolve_out {cells st place pl path} (h : LabelSound.Holds
   have ⟨tc, lt, htc, tref, htr⟩ := h.resolve hpl hres
   exact ⟨tc, lt, htc, tref, htr⟩
 
+/-- Proof-only premises for `matchEnum_get_eq`. -/
+private structure MatchGetIn (cells : List LabelCheck.Cell) (st₁ : Core.State) (scrut : Core.Place)
+    (path : Path) (tag : Nat) (payload : Val) (pl : PlaceLabel) : Prop where
+  /-- scrutinee place label succeeds -/
+  hpl : placeLabel cells scrut = .ok pl
+  /-- scrutinee enum tag and payload are public -/
+  hpub : pl.tree.isSecret = false
+  /-- scrutinee resolves to `path` in `st₁` -/
+  hres₁ : scrut.resolve .w64 st₁ = some path
+  /-- `path` holds `.enum tag payload` in `st₁` -/
+  hget₁ : st₁.get path = some (.enum tag payload)
+
 /-- In `matchEnum`, a public scrutinee evaluates to the same enum value in both states. -/
-private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payload}
+private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payload pl}
     (rel : LabelSound.Rel labels cells st₁ st₂)
-    (h :
-      (∃ pl, placeLabel cells scrut = .ok pl ∧ pl.tree.isSecret = false) ∧
-        scrut.resolve .w64 st₁ = some path ∧ st₁.get path = some (.enum tag payload)) :
+    (h : MatchGetIn cells st₁ scrut path tag payload pl) :
     st₂.get path = some (.enum tag payload) := by
-  obtain ⟨hpub, hres₁, hget₁⟩ := h
-  obtain ⟨pl, hpl, hsec⟩ := hpub
-  obtain ⟨tc, hres⟩ := holds_resolve_out rel.holds₁ hpl hres₁
+  obtain ⟨tc, hres⟩ := holds_resolve_out rel.holds₁ h.hpl h.hres₁
   have hgt₁ :=
     LabelSound.get_eq (st := st₁)
       (by
@@ -5767,6 +5796,7 @@ private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payloa
         exact hres.lt)
   rw [rel.holds₁.length] at hgt₁
   rw [rel.holds₂.length] at hgt₂
+  have hget₁ := h.hget₁
   rw [hgt₁] at hget₁
   rw [hgt₂]
   cases hc₁ : st₁.cells[cells.length - 1 - path.root]? <;> simp [hc₁] at hget₁
@@ -5782,7 +5812,7 @@ private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payloa
       ValAgree.get_eq_of_not_isSecret ((rel.same _ _ hres.atCell).2 hres.nonRef c₁ c₂ hc₁ hc₂)
         (by
           rw [hres.treeEq]
-          exact hsec),
+          exact h.hpub),
       hget₁]
 
 /-- Unpacked constant-time check evidence for `.matchEnum scrut arms`. This is proof-only
@@ -5931,7 +5961,7 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
   cases v₁ <;> simp only [reduceCtorEq, Option.map_eq_some_iff] at ev₁
   rename_i tag payload
   obtain ⟨outArm₁, evalArms₁, hout₁⟩ := ev₁
-  have hget₂ := matchEnum_get_eq hg.ct.rel ⟨⟨pl, mct.plOk, mct.pub⟩, hres₁, hget₁⟩
+  have hget₂ := matchEnum_get_eq hg.ct.rel ⟨mct.plOk, mct.pub, hres₁, hget₁⟩
   simp only [hres₂, hget₂, Option.map_eq_some_iff] at ev₂
   obtain ⟨outArm₂, evalArms₂, hout₂⟩ := ev₂
   obtain ⟨arm, hat, evalA₁⟩ := evalArm_some evalArms₁
@@ -5945,8 +5975,7 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
           dsimp only [pq]
           rw [hrty]
           exact typedP', (Core.Place.resolve_addSteps .w64 g.st₁ 1 scrut).trans hres₁⟩,
-        rfl⟩
-      ⟨pl, viewPlace_of_placeLabel' mct.plOk, mct.idx⟩
+        rfl, viewPlace_of_placeLabel' mct.plOk, mct.idx⟩
   have g₁ := grows_resolvePlace' rOk.1
   have rest := rOk.2
   rcases r with ⟨rcode, loc, rty⟩
@@ -5980,14 +6009,12 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
 /-! ## Loops using `Lower.Sim.LoopRun` -/
 
 /-- Lowering `.loop` succeeds with a `LoopCode` satisfying `LoopCode.Ok`. -/
-private theorem loop_lowered_ok {low : Lowered} {ty : Core.Scalar} {lo hi : Atom} {limit : Nat}
-    {body : Exp}
-    (h :
-      ¬(low.scope.width.bytes < ty.bytes low.scope.width) ∧
-        lowerExp low.scope (.loop ty lo hi limit body) low.dest low.before =
-          .ok (low.code, low.after)) :
+private theorem loop_lowered_ok {low : Lowered} {ty lo hi limit body}
+    (hnw : ¬(low.scope.width.bytes < ty.bytes low.scope.width))
+    (hlow :
+      lowerExp low.scope (.loop ty lo hi limit body) low.dest low.before =
+        .ok (low.code, low.after)) :
     ∃ c : LoopCode, c.Ok low.scope ty lo hi body low := by
-  obtain ⟨hnw, hlow⟩ := h
   obtain ⟨rlo, afterLo, loOk⟩ :=
     mBind_ok (by simpa only [lowerExp_loop, hnw, ↓reduceIte] using hlow)
   rcases rlo with ⟨loCode, loOp⟩
@@ -6100,8 +6127,8 @@ private theorem loop_iter_exit {lctx₁ lctx₂ : Flat.LeakCtx 64} {c : LoopCode
     simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, Frame.set_slots, IsSeqStop]
   exact
     SameLeak.seq_stop ⟨⟨2, ⟨hs₁⟩⟩, ⟨2, ⟨hs₂⟩⟩⟩
-      (SameLeak.ite_false
-        ⟨by simp [Flat.Operand.eval, Frame.set_slots], by simp [Flat.Operand.eval, Frame.set_slots]⟩
+      (SameLeak.ite_false (by simp [Flat.Operand.eval, Frame.set_slots])
+        (by simp [Flat.Operand.eval, Frame.set_slots])
         ⟨1, 1, rfl, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple]⟩)
 
 /-- Data and proof premises for `loop_body_cont`. This is data and proof. -/
@@ -6201,8 +6228,8 @@ private structure LoopSideIn (lr : LoopRun .w64) (ctx : Flat.Ctx 64) where
       (Flat.exec lr.run.flat fB lr.code.inner fstS)
 
 /-- A `brk` or `ret` loop-body `Finish` unpacks into `LoopStopOut` via `LoopRun.Head.prefix`. -/
-private theorem loop_body_stop {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : LoopSideIn lr ctx)
-    (h : q.idx < lr.upper ∧ (q.sig = .brk ∨ ∃ v, q.sig = .ret v)) :
+private theorem loop_body_stop {lr : LoopRun .w64} {ctx} (q : LoopSideIn lr ctx)
+    (hbelow : q.idx < lr.upper) (hsig : q.sig = .brk ∨ ∃ v, q.sig = .ret v) :
     ∃ fb o, LoopStopOut lr ctx q.f q.fstS fb o := by
   have wrap :
     ∀ {o},
@@ -6213,7 +6240,7 @@ private theorem loop_body_stop {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : Loop
     have hno : o ≠ .outOfFuel := by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp
     have hstop : ∀ mid, o ≠ .normal mid := by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp
     have hends :=
-      q.head.prefix q.ok h.1 q.store (rest :=
+      q.head.prefix q.ok hbelow q.store (rest :=
         [.bin lr.code.counter .add (.slot lr.code.counter) (.imm 1), .br 0])
         (Ends.seqs_stop ⟨hno, q.fB + 1, eb⟩ hstop)
     obtain ⟨fi, hfi⟩ := hends.2
@@ -6222,7 +6249,7 @@ private theorem loop_body_stop {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : Loop
   have fin := q.fin
   cases h' : Flat.exec lr.run.flat q.fB lr.code.inner q.fstS with
   | branch d m =>
-    rcases h.2 with hsig | ⟨_, hsig⟩
+    rcases hsig with hsig | ⟨_, hsig⟩
     · rw [h', hsig] at fin
       rcases fin.2.1 with ⟨_, rfl⟩ | ⟨hbad, _⟩
       · have eb : Flat.exec lr.run.flat (q.fB + 1) (.block lr.code.inner) q.fstS = .branch 1 m := by
@@ -6236,7 +6263,7 @@ private theorem loop_body_stop {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : Loop
     · rw [h', hsig] at fin
       simp [Finish] at fin
   | ret vs m =>
-    rcases h.2 with hsig | ⟨_, hsig⟩
+    rcases hsig with hsig | ⟨_, hsig⟩
     · rw [h', hsig] at fin
       simp [Finish] at fin
     have eb : Flat.exec lr.run.flat (q.fB + 1) (.block lr.code.inner) q.fstS = .ret vs m := by
@@ -6246,7 +6273,7 @@ private theorem loop_body_stop {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : Loop
         have hctx := q.hctx
         rw [hctx] at eb
         exact eb, .inr ⟨vs, m, rfl⟩, wrap eb (.inr ⟨vs, m, rfl⟩)⟩
-  | _ => rcases h.2 with hsig | ⟨_, hsig⟩ <;> simp [h', hsig, Finish] at fin
+  | _ => rcases hsig with hsig | ⟨_, hsig⟩ <;> simp [h', hsig, Finish] at fin
 
 /-- Shared paired loop context built on `ExpCtx` and two `Lower.Sim.LoopRun`s. This is data. -/
 private structure LoopCtx (pe : PairEnv) (ty : Core.Scalar) (lo hi : Atom) (limit : Nat)
@@ -6455,19 +6482,26 @@ private structure LoopNextOut (lr : LoopRun .w64) (ctx : Flat.Ctx 64) (i : Nat) 
     lr.Head (i + 1) stB.pop
       { fstB with frame := fstB.frame.set lr.code.counter (BitVec.ofNat 64 (i + 1)) }
 
+/-- Proof-only premises for `loop_step_next`. -/
+private structure LoopStepNextIn {lr : LoopRun .w64} {ctx : Flat.Ctx 64} (q : LoopSideIn lr ctx)
+    (rem : Nat) : Prop where
+  /-- remaining iterations equal `rem + 1` -/
+  remEq : lr.upper - q.idx = rem + 1
+  /-- body entry invariant holds at `q.fstS` -/
+  ent : lr.Entered q.idx q.st q.fstS
+  /-- body evaluation produces `⟨q.sig, q.stB⟩` -/
+  eval : lr.body.eval lr.run.core (q.st.push (.scalar lr.ty q.idx)) = some ⟨q.sig, q.stB⟩
+  /-- body signal continues the loop -/
+  sigOk : q.sig = .cont ∨ ∃ v, q.sig = .normal v
+
 /-- One continuing iteration advances `LoopRun.Head` from `q.idx` to `q.idx + 1`. -/
-private theorem loop_step_next {lr : LoopRun .w64} {ctx : Flat.Ctx 64} {rem : Nat}
-    (q : LoopSideIn lr ctx)
-    (h :
-      lr.upper - q.idx = rem + 1 ∧
-        lr.Entered q.idx q.st q.fstS ∧
-        lr.body.eval lr.run.core (q.st.push (.scalar lr.ty q.idx)) = some ⟨q.sig, q.stB⟩ ∧
-        (q.sig = .cont ∨ ∃ v, q.sig = .normal v)) :
-    ∃ fstB, LoopNextOut lr ctx q.idx q.stB q.f q.fstS fstB := by
-  have ⟨hn, ent, hev, hsig⟩ := h
-  have below : q.idx < lr.upper := by omega
-  obtain ⟨fstB, lco⟩ := loop_body_cont ⟨lr, q.tyBody, q.fstS, q.sig, q.stB, q.fB, q.fin, hsig⟩
-  have atL := ent.leave q.ok q.head ⟨lco.keeps, lco.inv⟩
+private theorem loop_step_next {lr : LoopRun .w64} {ctx rem} (q : LoopSideIn lr ctx)
+    (h : LoopStepNextIn q rem) : ∃ fstB, LoopNextOut lr ctx q.idx q.stB q.f q.fstS fstB := by
+  have below : q.idx < lr.upper := by
+    have := h.remEq
+    omega
+  obtain ⟨fstB, lco⟩ := loop_body_cont ⟨lr, q.tyBody, q.fstS, q.sig, q.stB, q.fB, q.fin, h.sigOk⟩
+  have atL := h.ent.leave q.ok q.head ⟨lco.keeps, lco.inv⟩
   let fstN : Flat.State 64 :=
     { fstB with frame := fstB.frame.set lr.code.counter (BitVec.ofNat 64 (q.idx + 1)) }
   have rInc :
@@ -6481,14 +6515,16 @@ private theorem loop_step_next {lr : LoopRun .w64} {ctx : Flat.Ctx 64} {rem : Na
       [.bin lr.code.counter .add (.slot lr.code.counter) (.imm 1), .br 0])
       (Ends.seqs_cons lco.reach (Ends.seqs_cons rInc (Ends.br fstN 0)))
   obtain ⟨fe, hfe⟩ := hends.2
-  have hrem : lr.upper - (q.idx + 1) = rem := by omega
+  have hrem : lr.upper - (q.idx + 1) = rem := by
+    have := h.remEq
+    omega
   have hiter :
     Exp.iterate lr.step (lr.upper - (q.idx + 1)) (q.idx + 1) q.stB.pop = some lr.out := by
     have hit := q.head.iterate
-    rw [hn] at hit
-    simp only [Exp.iterate, LoopRun.step, hev, Option.map_some, Outcome.pop] at hit
+    rw [h.remEq] at hit
+    simp only [Exp.iterate, LoopRun.step, h.eval, Option.map_some, Outcome.pop] at hit
     rw [hrem]
-    rcases hsig with hsig | ⟨_, hsig⟩ <;> simp [hsig] at hit ⊢ <;> exact hit
+    rcases h.sigOk with hsig | ⟨_, hsig⟩ <;> simp [hsig] at hit ⊢ <;> exact hit
   have hsd :
     ∀
       v ∈
@@ -6497,11 +6533,11 @@ private theorem loop_step_next {lr : LoopRun .w64} {ctx : Flat.Ctx 64} {rem : Na
       VisitOk .w64 lr.run.core v := by
     intro v mv
     apply q.head.sound v
-    rw [hn]
-    simp only [Borrow.NoAlias.visitIterate, LoopRun.step, hev, Option.map_some, Outcome.pop,
+    rw [h.remEq]
+    simp only [Borrow.NoAlias.visitIterate, LoopRun.step, h.eval, Option.map_some, Outcome.pop,
       List.mem_append]
     rw [hrem] at mv
-    rcases hsig with hsig | ⟨_, hsig⟩ <;> simp [hsig, mv]
+    rcases h.sigOk with hsig | ⟨_, hsig⟩ <;> simp [hsig, mv]
   exact
     ⟨fstB, Reaches.of_ctx q.hctx lco.reach,
       ⟨fe, by
@@ -6519,49 +6555,6 @@ private theorem loop_step_next {lr : LoopRun .w64} {ctx : Flat.Ctx 64} {rem : Na
         by
         have := q.ok.upper
         omega, hiter, hsd⟩⟩
-
-/-- Wrapping one loop iteration's tail with the comparison, branch, and store preserves
-`SameLeak`. -/
-private theorem loop_iter_prefix {pe ty lo hi limit body lc rem hs} {tail : Flat.Stmt} (hlc : lc.Ok)
-    (hok :
-      hs.Ok (pe := pe) (ty := ty) (lo := lo) (hi := hi) (limit := limit) (body := body) lc
-        (rem + 1))
-    (s : LoopStepState lc hs)
-    (hsl :
-      SameLeak pe.lctx₁ pe.lctx₂ lc.c.store { hs.f₁ with frame := hs.f₁.frame.set lc.c.test 1 }
-          { hs.f₂ with frame := hs.f₂.frame.set lc.c.test 1 } ∧
-        SameLeak pe.lctx₁ pe.lctx₂ tail s.fstS₁ s.fstS₂) :
-    SameLeak pe.lctx₁ pe.lctx₂
-      (.seq (.bin lc.c.test .ult (.slot lc.c.counter) (.slot lc.c.bound))
-        (.seq (.ite (.slot lc.c.test) .skip (.br 1)) (.seq lc.c.store tail)))
-      hs.f₁ hs.f₂ := by
-  have below : hs.idx < lc.upper := by
-    have := hok.rem
-    omega
-  have hsm : hs.idx < 2 ^ 64 := hok.head₁.small
-  have hup : lc.upper < 2 ^ 64 := hlc.ok₁.upper
-  have hult : Flat.BinOp.eval .ult (BitVec.ofNat 64 hs.idx) (BitVec.ofNat 64 lc.upper) = 1#64 := by
-    simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hsm, Nat.mod_eq_of_lt hup, below]
-  refine SameLeak.bin_nvl_seq (b := ⟨lc.c.test, .ult, .slot lc.c.counter, .slot lc.c.bound⟩) rfl ?_
-  have hc₁ : hs.f₁.frame.slots lc.c.counter = BitVec.ofNat 64 hs.idx := hok.head₁.counter
-  have hb₁ : hs.f₁.frame.slots lc.c.bound = BitVec.ofNat 64 lc.upper := hok.head₁.bound
-  have hc₂ : hs.f₂.frame.slots lc.c.counter = BitVec.ofNat 64 hs.idx := hok.head₂.counter
-  have hb₂ : hs.f₂.frame.slots lc.c.bound = BitVec.ofNat 64 lc.upper := hok.head₂.bound
-  simp only [Flat.Operand.eval, hc₁, hb₁, hc₂, hb₂, hult]
-  have rIte :
-    ∀ (ctx : Flat.Ctx 64) (f : Flat.State 64),
-      Reaches ctx (.ite (.slot lc.c.test) .skip (.br 1))
-        { f with frame := f.frame.set lc.c.test 1#64 }
-        { f with frame := f.frame.set lc.c.test 1#64 } :=
-    fun _ _ => ⟨2, by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, Frame.set_slots]⟩
-  exact
-    SameLeak.seq_normal
-      ⟨rIte _ _, rIte _ _,
-        SameLeak.ite_true
-          ⟨by simp [Flat.Operand.eval, Frame.set_slots], by
-            simp [Flat.Operand.eval, Frame.set_slots]⟩
-          ⟨1, 1, rfl, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple]⟩⟩
-      (SameLeak.seq_normal ⟨hlc.gok.ct.reach₁ s.store₁, hlc.gok.ct.reach₂ s.store₂, hsl.1⟩ hsl.2)
 
 /-- Inductive hypothesis for `loop_iter_sameLeak` at remaining iteration count `k`. -/
 private abbrev LoopIH {pe ty lo hi limit body} (lc : LoopCtx pe ty lo hi limit body) (k : Nat) :
@@ -6588,6 +6581,44 @@ private structure LoopAfterBodyIn {pe ty lo hi limit body}
   slS :
     SameLeak pe.lctx₁ pe.lctx₂ lc.c.store { hs.f₁ with frame := hs.f₁.frame.set lc.c.test 1 }
       { hs.f₂ with frame := hs.f₂.frame.set lc.c.test 1 }
+
+/-- Wrapping one loop iteration's tail with the comparison, branch, and store preserves
+`SameLeak`. -/
+private theorem loop_iter_prefix {pe ty lo hi limit body} {lc : LoopCtx pe ty lo hi limit body}
+    {tail} (hlc : lc.Ok) (q : LoopAfterBodyIn lc)
+    (hslTail : SameLeak pe.lctx₁ pe.lctx₂ tail q.step.fstS₁ q.step.fstS₂) :
+    SameLeak pe.lctx₁ pe.lctx₂
+      (.seq (.bin lc.c.test .ult (.slot lc.c.counter) (.slot lc.c.bound))
+        (.seq (.ite (.slot lc.c.test) .skip (.br 1)) (.seq lc.c.store tail)))
+      q.hs.f₁ q.hs.f₂ := by
+  have below : q.hs.idx < lc.upper := by
+    have := q.headOk.rem
+    omega
+  have hsm : q.hs.idx < 2 ^ 64 := q.headOk.head₁.small
+  have hup : lc.upper < 2 ^ 64 := hlc.ok₁.upper
+  have hult :
+    Flat.BinOp.eval .ult (BitVec.ofNat 64 q.hs.idx) (BitVec.ofNat 64 lc.upper) = 1#64 := by
+    simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hsm, Nat.mod_eq_of_lt hup, below]
+  refine SameLeak.bin_nvl_seq (b := ⟨lc.c.test, .ult, .slot lc.c.counter, .slot lc.c.bound⟩) rfl ?_
+  have hc₁ : q.hs.f₁.frame.slots lc.c.counter = BitVec.ofNat 64 q.hs.idx := q.headOk.head₁.counter
+  have hb₁ : q.hs.f₁.frame.slots lc.c.bound = BitVec.ofNat 64 lc.upper := q.headOk.head₁.bound
+  have hc₂ : q.hs.f₂.frame.slots lc.c.counter = BitVec.ofNat 64 q.hs.idx := q.headOk.head₂.counter
+  have hb₂ : q.hs.f₂.frame.slots lc.c.bound = BitVec.ofNat 64 lc.upper := q.headOk.head₂.bound
+  simp only [Flat.Operand.eval, hc₁, hb₁, hc₂, hb₂, hult]
+  have rIte :
+    ∀ (ctx : Flat.Ctx 64) (f : Flat.State 64),
+      Reaches ctx (.ite (.slot lc.c.test) .skip (.br 1))
+        { f with frame := f.frame.set lc.c.test 1#64 }
+        { f with frame := f.frame.set lc.c.test 1#64 } :=
+    fun _ _ => ⟨2, by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, Frame.set_slots]⟩
+  exact
+    SameLeak.seq_normal
+      ⟨rIte _ _, rIte _ _,
+        SameLeak.ite_true (by simp [Flat.Operand.eval, Frame.set_slots])
+          (by simp [Flat.Operand.eval, Frame.set_slots])
+          ⟨1, 1, rfl, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple]⟩⟩
+      (SameLeak.seq_normal ⟨hlc.gok.ct.reach₁ q.step.store₁, hlc.gok.ct.reach₂ q.step.store₂, q.slS⟩
+        hslTail)
 
 /-- Paired loop body outcomes whose signals satisfy `P`. This is data and proof. -/
 private structure LoopSigPair (P : Core.Signal → Prop) (o₁ o₂ : Core.Outcome) where
@@ -6637,12 +6668,12 @@ private theorem loop_iter_stop_branch {pe ty lo hi limit body} {lc : LoopCtx pe 
     loop_body_stop
       ⟨lc.tyBody, q.hs.idx, q.hs.s₁, hstop.stB₁, q.hs.f₁, q.step.fstS₁, f₁B, hstop.sig₁, hct.ctx₁,
         hlc.ok₁, q.headOk.head₁, q.step.store₁, by simpa [hstop.eq₁] using fin₁B⟩
-      ⟨below, hstop.ok₁⟩
+      below hstop.ok₁
   obtain ⟨fb₂, o₂, ls₂⟩ :=
     loop_body_stop
       ⟨lc.tyBody, q.hs.idx, q.hs.s₂, hstop.stB₂, q.hs.f₂, q.step.fstS₂, f₂B, hstop.sig₂, hct.ctx₂,
         hlc.ok₂, q.headOk.head₂, q.step.store₂, by simpa [hstop.eq₂] using fin₂B⟩
-      ⟨below, hstop.ok₂⟩
+      below hstop.ok₂
   obtain ⟨fi₁, ei₁⟩ := ls₁.execIter
   obtain ⟨fi₂, ei₂⟩ := ls₂.execIter
   exact
@@ -6656,18 +6687,17 @@ private theorem loop_iter_stop_branch {pe ty lo hi limit body} {lc : LoopCtx pe 
             ⟨by
               rw [ei₂]
               exact .inr ls₂.stop⟩⟩⟩
-        (loop_iter_prefix hlc q.headOk q.step
-          ⟨q.slS,
-            SameLeak.seq_stop
-              ⟨⟨fb₁,
-                  ⟨by
-                    rw [ls₁.execBlk]
-                    exact ls₁.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩,
-                ⟨fb₂,
-                  ⟨by
-                    rw [ls₂.execBlk]
-                    exact ls₂.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩⟩
-              q.bo.sl.block⟩)⟩
+        (loop_iter_prefix hlc q
+          (SameLeak.seq_stop
+            ⟨⟨fb₁,
+                ⟨by
+                  rw [ls₁.execBlk]
+                  exact ls₁.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩,
+              ⟨fb₂,
+                ⟨by
+                  rw [ls₂.execBlk]
+                  exact ls₂.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩⟩
+            q.bo.sl.block))⟩
 
 /-- The `normal` and `cont` branch of `loop_iter_after_body`. -/
 private theorem loop_iter_cont_branch {pe ty lo hi limit body} {lc : LoopCtx pe ty lo hi limit body}
@@ -6715,14 +6745,13 @@ private theorem loop_iter_cont_branch {pe ty lo hi limit body} {lc : LoopCtx pe 
   exact
     ⟨hrefRest,
       SameLeak.loop_step ⟨ln₁.execIter, ln₂.execIter⟩
-        (loop_iter_prefix hlc q.headOk q.step (tail :=
+        (loop_iter_prefix hlc q (tail :=
           .seq (.block lc.c.inner)
             (.seq (.bin lc.c.counter .add (.slot lc.c.counter) (.imm 1)) (.br 0)))
-          ⟨q.slS,
-            SameLeak.seq_normal ⟨ln₁.reachBlk, ln₂.reachBlk, q.bo.sl.block⟩
-              (SameLeak.bin_nvl_seq (b := ⟨lc.c.counter, .add, .slot lc.c.counter, .imm 1⟩) rfl
-                ⟨1, 1, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple], by
-                  simp [Flat.Stmt.leak, Flat.Stmt.leakSimple]⟩)⟩)
+          (SameLeak.seq_normal ⟨ln₁.reachBlk, ln₂.reachBlk, q.bo.sl.block⟩
+            (SameLeak.bin_nvl_seq (b := ⟨lc.c.counter, .add, .slot lc.c.counter, .imm 1⟩) rfl
+              ⟨1, 1, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple], by
+                simp [Flat.Stmt.leak, Flat.Stmt.leakSimple]⟩)))
         slRest⟩
 
 /-- Dispatching the body outcome inside one loop iteration preserves `RefAgree` and `SameLeak`. -/
@@ -6981,13 +7010,21 @@ private structure LoopBoundsIn {pe ty lo hi limit body}
         l g.st₂.tick =
       some g.out₂
 
+/-- Proof-only premises for `loop_visits_mem`. -/
+private structure LoopBoundsOk (ty : Core.Scalar) (lo hi : Atom) (limit : Nat) (run : Run .w64)
+    (st : Core.State) (l h : Nat) : Prop where
+  /-- Core run width is 64-bit -/
+  width : run.core.width = .w64
+  /-- lower bound evaluates to `l` -/
+  hlo : lo.evalScalar .w64 st.cells ty = some l
+  /-- upper bound evaluates to `h` -/
+  hhi : hi.evalScalar .w64 st.cells ty = some h
+  /-- trip count `h - l` is within `limit` -/
+  within : h - l ≤ limit
+
 /-- Visits generated during `Exp.iterate` of a loop body are visits of the enclosing `.loop`. -/
-private theorem loop_visits_mem {pe ty lo hi limit body} {g : ExpCtx pe (.loop ty lo hi limit body)}
-    {run : Run .w64} {st : Core.State} {l h : Nat}
-    (hb :
-      run.core.width = .w64 ∧
-        lo.evalScalar .w64 st.cells ty = some l ∧
-        hi.evalScalar .w64 st.cells ty = some h ∧ h - l ≤ limit) :
+private theorem loop_visits_mem {ty lo hi limit body run st l h}
+    (hb : LoopBoundsOk ty lo hi limit run st l h) :
     ∀
       x ∈
         Borrow.NoAlias.visitIterate
@@ -6996,9 +7033,8 @@ private theorem loop_visits_mem {pe ty lo hi limit body} {g : ExpCtx pe (.loop t
           st.tick,
       x ∈ Borrow.NoAlias.visits run.core (.loop ty lo hi limit body) st :=
   fun _ mx => by
-  let _ := g
   rw [Borrow.NoAlias.visits.eq_def]
-  simp only [hb.1, hb.2.1, hb.2.2.1, hb.2.2.2, ↓reduceIte]
+  simp only [hb.width, hb.hlo, hb.hhi, hb.within, ↓reduceIte]
   exact List.mem_cons_of_mem _ mx
 
 /-- Running the lowered loop once both public bounds are evaluated yields `g.Goal`. -/
@@ -7008,7 +7044,7 @@ private theorem loop_bounds_sameLeak {pe ty lo hi limit body}
   obtain ⟨fstL₁, fstL₂, aLo⟩ :=
     atomOperand_pub_eq (req := ⟨lo, q.c.loCode, q.c.loOp, q.c.afterLo, q.llo, ty, q.l⟩) hg.ct.tick
       ⟨q.codeOk.lo, q.lct.loOk, q.lct.loPub, Atom.evalScalar_eval q.hlo₁⟩
-  have ctLo := hg.ct.tick.ofFresh (grows_atomOperand' q.codeOk.lo) ⟨aLo.fresh₁, aLo.fresh₂⟩
+  have ctLo := hg.ct.tick.ofFresh (grows_atomOperand' q.codeOk.lo) aLo.fresh₁ aLo.fresh₂
   obtain ⟨fstH₁, fstH₂, aHi⟩ :=
     atomOperand_pub_eq (req := ⟨hi, q.c.hiCode, q.c.hiOp, q.c.afterHi, q.lhi, ty, q.h⟩) ctLo
       ⟨q.codeOk.hi, q.lct.hiOk, q.lct.hiPub, Atom.evalScalar_eval q.hhi₁⟩
@@ -7034,9 +7070,11 @@ private theorem loop_bounds_sameLeak {pe ty lo hi limit body}
       simp only [ctLowerOk, q.hoB, Bool.and_eq_true] at hl
       exact hl.1⟩
   have hv₁ :=
-    loop_visits_mem (g := g) (run := pe.run₁) (st := g.st₁) ⟨hg.width₁, q.hlo₁, q.hhi₁, q.within⟩
+    loop_visits_mem (body := body) (run := pe.run₁) (st := g.st₁)
+      ⟨hg.width₁, q.hlo₁, q.hhi₁, q.within⟩
   have hv₂ :=
-    loop_visits_mem (g := g) (run := pe.run₂) (st := g.st₂) ⟨hg.width₂, q.hlo₂, q.hhi₂, q.within⟩
+    loop_visits_mem (body := body) (run := pe.run₂) (st := g.st₂)
+      ⟨hg.width₂, q.hlo₂, q.hhi₂, q.within⟩
   have hsc := Scalar.word_of_ne .w64 notI32
   have head₁ :=
     loop_mkInit
@@ -7068,7 +7106,7 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
   have hnw : ¬(g.low.scope.width.bytes < ty.bytes g.low.scope.width) := by
     rw [hg.ct.inv₁.scopeWidth]
     cases ty <;> decide
-  obtain ⟨c, codeOk⟩ := loop_lowered_ok ⟨hnw, hg.r₁.before.lowered⟩
+  obtain ⟨c, codeOk⟩ := loop_lowered_ok hnw hg.r₁.before.lowered
   have htl := typed_loop hg.r₁.before.typed
   obtain ⟨tyBody, typedBody⟩ := htl.2.2
   obtain ⟨_, borrowBody⟩ :
@@ -7113,12 +7151,10 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
 /-! ## Calls and top-level dispatch -/
 
 /-- Equal public traces before and after appending one event imply equal public events. -/
-private theorem extern_world_eq {labels : Core.Callee → Option Core.FnLabels}
-    {w₁ w₂ w₁' w₂' : World} {ev₁ ev₂ : Event} (hpre : publicTrace labels w₁ = publicTrace labels w₂)
-    (hpost : publicTrace labels w₁' = publicTrace labels w₂')
-    (ha : w₁' = w₁ ++ [ev₁] ∧ w₂' = w₂ ++ [ev₂]) :
-    publicEvent labels ev₁ = publicEvent labels ev₂ := by
-  obtain ⟨ha₁, ha₂⟩ := ha
+private theorem extern_world_eq {labels w₁ w₂ w₁' w₂' ev₁ ev₂}
+    (hpre : publicTrace labels w₁ = publicTrace labels w₂)
+    (hpost : publicTrace labels w₁' = publicTrace labels w₂') (ha₁ : w₁' = w₁ ++ [ev₁])
+    (ha₂ : w₂' = w₂ ++ [ev₂]) : publicEvent labels ev₁ = publicEvent labels ev₂ := by
   subst ha₁ ha₂
   simp only [publicTrace, List.map_append, List.map_cons, List.map_nil] at hpre hpost
   rw [hpre] at hpost
@@ -7220,14 +7256,14 @@ private theorem finishCall_normal_eq {w : Nat} {st st' : Flat.State w} {dsts : L
 
 /-- `hiddenOf` modifies only fresh slots above `a₁` and prepends hidden words dropped by
 `paramWords`. -/
-private theorem hidden_onlyFresh {ctx : Flat.Ctx 64} {scope a₁ a₂ sig conv dest hidden fst fst'}
-    (h : scope.width = .w64 ∧ hiddenOf scope sig conv.result dest a₁ = .ok (hidden, a₂))
-    (reach : Reaches ctx hidden.code fst fst') :
+private theorem hidden_onlyFresh {ctx scope a₁ a₂ sig conv dest hidden fst fst'}
+    (hsw : (scope : Lower.Scope).width = .w64)
+    (lowered : hiddenOf scope sig (conv : Convention).result dest a₁ = .ok ((hidden : Hidden), a₂))
+    (reach : Reaches (ctx : Flat.Ctx 64) hidden.code fst fst') :
     OnlyFresh a₁ fst fst' ∧
       ∀ ws : List Nat,
         Lower.paramWords conv (hidden.words.map (fun op => (op.eval fst'.frame).toNat) ++ ws) =
           ws := by
-  obtain ⟨hsw, lowered⟩ := h
   cases hr : conv.result with
   | hidden
     _ =>
@@ -7516,19 +7552,21 @@ private structure ExtEventOut (pe : PairEnv) (w1' w2' : World) (ev₁' ev₂' : 
 
 /-- Paired one-event world-append evidence for `callStmt_extEvent`. This is proof-only
 evidence. -/
-private structure WorldAppendPair (w₁ w₂ w₁' w₂' : World) : Prop where
+private structure WorldAppendPair (w₁ w₂ rc₁w rc₂w w1' w2' : World) : Prop where
+  /-- first output world equals `rc₁w` -/
+  hw₁ : w1' = rc₁w
+  /-- second output world equals `rc₂w` -/
+  hw₂ : w2' = rc₂w
   /-- first world appends one event -/
-  app₁ : ∃ ev, w₁' = w₁ ++ [ev]
+  app₁ : ∃ ev, rc₁w = w₁ ++ [ev]
   /-- second world appends one event -/
-  app₂ : ∃ ev, w₂' = w₂ ++ [ev]
+  app₂ : ∃ ev, rc₂w = w₂ ++ [ev]
 
 /-- Extern and syscall steps that append one event produce matching public events. -/
-private theorem callStmt_extEvent {pe callee sig args g q w1' w2'}
-    (h : (g : ExpCtx pe (.call callee sig args)).Ok ∧ (q : CallExecReq).Ok g)
-    (hw : w1' = q.rc₁.world ∧ w2' = q.rc₂.world)
-    (happ : WorldAppendPair g.st₁.world g.st₂.world q.rc₁.world q.rc₂.world) :
+private theorem callStmt_extEvent {pe callee sig args w1' w2'}
+    {g : ExpCtx pe (.call callee sig args)} {q : CallExecReq} (hg : g.Ok) (hq : q.Ok g)
+    (happ : WorldAppendPair g.st₁.world g.st₂.world q.rc₁.world q.rc₂.world w1' w2') :
     ∃ ev₁' ev₂', ExtEventOut pe w1' w2' ev₁' ev₂' := by
-  have ⟨hg, hq⟩ := h
   obtain ⟨ev₁', hev₁⟩ := happ.app₁
   obtain ⟨ev₂', hev₂⟩ := happ.app₂
   have houtW₁ : g.out₁.state.world = q.rc₁.world := by
@@ -7546,8 +7584,8 @@ private theorem callStmt_extEvent {pe callee sig args g q w1' w2'}
       ⟨g.retTree, g.cells, g.ctOut, g.st₁, g.st₂, g.out₁, g.out₂, hg.hchk, hg.ct.rel, hg.r₁.typed,
         hg.r₂.typed, fun _ _ m => m, hg.r₁.eval, hg.r₂.eval⟩
   have hw_eq :=
-    extern_world_eq hg.ct.rel.world (by simpa [houtW₁, houtW₂] using lkk.rel.world) ⟨hev₁, hev₂⟩
-  exact ⟨ev₁', ev₂', by simp [hw.1, hev₁], by simp [hw.2, hev₂], by rw [← hg.ct.hsl, hw_eq]⟩
+    extern_world_eq hg.ct.rel.world (by simpa [houtW₁, houtW₂] using lkk.rel.world) hev₁ hev₂
+  exact ⟨ev₁', ev₂', by simp [happ.hw₁, hev₁], by simp [happ.hw₂, hev₂], by rw [← hg.ct.hsl, hw_eq]⟩
 
 /-- Extern or syscall statement data and proofs for `callStmt_sameLeak_ext`. This is data and
 proof. -/
@@ -7597,10 +7635,9 @@ private structure CallExtIn {pe callee sig args} {g : ExpCtx pe (.call callee si
   ha₂ : ∃ ev', q.rc₂.world = g.st₂.world ++ [ev']
 
 /-- Extern and syscall statements that append a public event emit equal Flat leakage traces. -/
-private theorem callStmt_sameLeak_ext {pe callee sig args g q} {ci : CallStmtIn g q}
-    (h : g.Ok ∧ q.Ok g)
-    (e : CallExtIn (pe := pe) (callee := callee) (sig := sig) (args := args) ci) :
-    SameLeak pe.lctx₁ pe.lctx₂ q.callStmt ci.f₁ ci.f₂ := by
+private theorem callStmt_sameLeak_ext {pe callee sig args g q ci}
+    (e : CallExtIn (pe := pe) (callee := callee) (sig := sig) (args := args) (g := g) (q := q) ci)
+    (hg : g.Ok) (hq : q.Ok g) : SameLeak pe.lctx₁ pe.lctx₂ q.callStmt ci.f₁ ci.f₂ := by
   obtain ⟨n₁, hf₁⟩ := ci.r₁
   obtain ⟨n₂, hf₂⟩ := ci.r₂
   rw [e.hstmt] at hf₁ hf₂ ⊢
@@ -7621,8 +7658,8 @@ private theorem callStmt_sameLeak_ext {pe callee sig args g q} {ci : CallStmtIn 
           have fc₁ := finishCall_normal_eq (by rwa [he₁] at h1)
           have fc₂ := finishCall_normal_eq (by rwa [he₂] at h2)
           obtain ⟨ev₁', ev₂', eo⟩ :=
-            callStmt_extEvent h ⟨fc₁.world.symm.trans ci.hw₁_out, fc₂.world.symm.trans ci.hw₂_out⟩
-              ⟨e.ha₁, e.ha₂⟩
+            callStmt_extEvent hg hq
+              ⟨fc₁.world.symm.trans ci.hw₁_out, fc₂.world.symm.trans ci.hw₂_out, e.ha₁, e.ha₂⟩
           have lk₁ := e.hlk₁ n₁ out₁ ev₁' he₁ fc₁.len eo.head₁
           have lk₂ := e.hlk₂ n₂ out₂ ev₂' he₂ fc₂.len eo.head₂
           rw [eo.pubEq] at lk₂
@@ -7634,7 +7671,7 @@ private theorem callStmt_sameLeak_extern {pe sym sig args}
     (ci : CallStmtIn g q) : SameLeak pe.lctx₁ pe.lctx₂ q.callStmt ci.f₁ ci.f₂ := by
   obtain ⟨hstmt, _⟩ := M.pure_ok.1 hq.stmtOk
   exact
-    callStmt_sameLeak_ext ⟨hg, hq⟩
+    callStmt_sameLeak_ext
       ⟨.call sym (q.hidden.words ++ q.words) q.dsts true, q.dsts, .call sym,
         pe.lctx₁.ctx.env sym ci.f₁.world ((q.hidden.words ++ q.words).map (·.eval ci.f₁.frame))
           ci.f₁.mem,
@@ -7647,6 +7684,7 @@ private theorem callStmt_sameLeak_extern {pe sym sig args}
         simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he, hl, ↓reduceIte, hh],
         callExtern_world_append (by simpa [Core.Ctx.call] using hq.hc₁),
         callExtern_world_append (by simpa [Core.Ctx.call] using hq.hc₂)⟩
+      hg hq
 
 /-- A lowered syscall statement writes a single destination slot at or above `q.a₄.nextSlot`. -/
 private theorem callStmt_syscall_dst {pe number sig args}
@@ -7673,7 +7711,7 @@ private theorem callStmt_sameLeak_syscall {pe number sig args}
     (ci : CallStmtIn g q) : SameLeak pe.lctx₁ pe.lctx₂ q.callStmt ci.f₁ ci.f₂ := by
   obtain ⟨d, _, hsc⟩ := callStmt_syscall_dst hq
   exact
-    callStmt_sameLeak_ext ⟨hg, hq⟩
+    callStmt_sameLeak_ext
       ⟨.syscall (.imm number :: q.words) d, [d], .syscall,
         pe.lctx₁.ctx.syscalls.perform pe.lctx₁.ctx.oracle ci.f₁.world ci.f₁.mem
           ((Flat.Operand.imm number :: q.words).map (·.eval ci.f₁.frame)),
@@ -7686,6 +7724,7 @@ private theorem callStmt_sameLeak_syscall {pe number sig args}
         simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he, show _ = 1 from hl, ↓reduceIte, hh],
         callExtern_world_append (by simpa [Core.Ctx.call] using hq.hc₁),
         callExtern_world_append (by simpa [Core.Ctx.call] using hq.hc₂)⟩
+      hg hq
 
 /-- Any lowered call statement emits equal Flat leakage traces. -/
 private theorem callStmt_sameLeak {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
@@ -7697,13 +7736,12 @@ private theorem callStmt_sameLeak {pe callee sig args} {g : ExpCtx pe (.call cal
   | syscall _ => exact callStmt_sameLeak_syscall hg hq ci
 
 /-- One run of a lowered call statement preserves `dataAddr` and every slot below `q.a₄.nextSlot`. -/
-private theorem callStmt_step_frame {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
-    {q : CallExecReq} {ctx : Flat.Ctx 64} {f f' : Flat.State 64}
-    (h : q.Ok g ∧ Reaches ctx q.callStmt f f') :
+private theorem callStmt_step_frame {pe callee sig args ctx f f'}
+    {g : ExpCtx pe (.call callee sig args)} {q : CallExecReq} (hq : q.Ok g)
+    (hreach : Reaches (w := 64) ctx q.callStmt f f') :
     f'.frame.dataAddr = f.frame.dataAddr ∧
       ∀ k < q.a₄.nextSlot, f'.frame.slots k = f.frame.slots k := by
-  have hq := h.1
-  obtain ⟨n, hn⟩ := h.2
+  obtain ⟨n, hn⟩ := hreach
   cases n with
   | zero => simp [Flat.exec] at hn
   | succ _ =>
@@ -7744,15 +7782,15 @@ private theorem callStmt_step_frame {pe callee sig args} {g : ExpCtx pe (.call c
               omega⟩
 
 /-- A lowered call statement preserves `FrameAgree` on every public slot below `q.a₄.nextSlot`. -/
-private theorem callStmt_frameAgree {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
-    {q : CallExecReq} {pub : SlotSet} {r : FlatPairRun}
-    (h : q.Ok g ∧ pub.Bounded q.a₄.nextSlot ∧ r.SafeReaches pub q.callStmt) :
+private theorem callStmt_frameAgree {pe callee sig args pub r}
+    {g : ExpCtx pe (.call callee sig args)} {q : CallExecReq} (hq : q.Ok g)
+    (hb : pub.Bounded q.a₄.nextSlot) (hr : FlatPairRun.SafeReaches r pub q.callStmt) :
     FrameAgree pub r.fst₁' r.fst₂' := by
-  obtain ⟨hda₁, hsl₁⟩ := callStmt_step_frame ⟨h.1, h.2.2.reach₁⟩
-  obtain ⟨hda₂, hsl₂⟩ := callStmt_step_frame ⟨h.1, h.2.2.reach₂⟩
+  obtain ⟨hda₁, hsl₁⟩ := callStmt_step_frame hq hr.reach₁
+  obtain ⟨hda₂, hsl₂⟩ := callStmt_step_frame hq hr.reach₂
   exact
-    ⟨hda₁.trans (h.2.2.agree.1.trans hda₂.symm), fun k hk =>
-      (hsl₁ k (h.2.1 k hk)).trans ((h.2.2.agree.2 k hk).trans (hsl₂ k (h.2.1 k hk)).symm)⟩
+    ⟨hda₁.trans (hr.agree.1.trans hda₂.symm), fun k hk =>
+      (hsl₁ k (hb k hk)).trans ((hr.agree.2 k hk).trans (hsl₂ k (hb k hk)).symm)⟩
 
 /-- Allocating `n` fresh slots yields `[a.nextSlot, ..., a.nextSlot + n - 1]`. -/
 private theorem freshSlots_range (n : Nat) {a a' : Alloc} {ds : List Nat}
@@ -7911,7 +7949,7 @@ private theorem call_mkView {pe callee sig args g q}
   have hrH' : Reaches v.run.flat q.hidden.code fstA' v.fstH := by
     rw [← hfstA]
     exact v.rH
-  obtain ⟨freshH, hpw⟩ := hidden_onlyFresh ⟨hg.ct.inv₁.scopeWidth, hq.hidOk⟩ hrH'
+  obtain ⟨freshH, hpw⟩ := hidden_onlyFresh hg.ct.inv₁.scopeWidth hq.hidOk hrH'
   have sound := (v.before.sound _ (visits_self _ _ _)).1
   simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true, v.hv] at sound
   have hwords :
@@ -7944,19 +7982,16 @@ private theorem call_mkView {pe callee sig args g q}
   simpa only [List.map_append, hpw'] using hcv'.1.1.2
 
 /-- The post-call mask, result-store, and hidden copy-out tail is `SafeFlat`. -/
-private theorem call_tail_safe {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
-    {q : CallExecReq} {pub pub' : SlotSet}
-    (h : q.Ok g ∧ SafeHiddenOut pub pub' q.a₄ g.low.dest q.hidden ∧ q.a₅.nextSlot ≤ q.a₆.nextSlot) :
+private theorem call_tail_safe {pe callee sig args pub pub'} {g : ExpCtx pe (.call callee sig args)}
+    {q : CallExecReq} (hq : q.Ok g) (sho : SafeHiddenOut pub pub' q.a₄ g.low.dest q.hidden)
+    (hle : q.a₅.nextSlot ≤ q.a₆.nextSlot) :
     SafeFlat pub' (seqs [maskOf .w64 sig.result q.dsts, q.resultCode, q.hidden.copyOut])
       (pub'.clear (destWrites g.low.dest)) := by
-  have hq := h.1
-  have sho := h.2.1
   refine
     (safe_maskOf (ty := sig.result) sho.bounded hq.dstsGe).seq
       ((safe_resultCodeOf (s := ⟨pub', q.a₆, q.a₇⟩) (req :=
             ⟨sig.result, q.conv.result, q.dsts, q.hidden.dest⟩)
-            ⟨SlotSet.bounded_mono sho.bounded (Nat.le_trans hq.le45 h.2.2), sho.destPub⟩
-            hq.resOk).seq
+            (SlotSet.bounded_mono sho.bounded (Nat.le_trans hq.le45 hle)) sho.destPub hq.resOk).seq
         ?_)
   have hidOk := hq.hidOk
   cases hcr : q.conv.result with
@@ -7969,8 +8004,8 @@ private theorem call_tail_safe {pe callee sig args} {g : ExpCtx pe (.call callee
       obtain ⟨hh, _⟩ := M.pure_ok.1 hc.2
       rw [← hh]
     exact
-      sho.safeCopyOut.weaken
-        ⟨fun k hk => ⟨hk, by simp [hhd, destWrites]⟩, fun _ _ h' => h', fun _ h' => h'⟩
+      sho.safeCopyOut.weaken (fun k hk => ⟨hk, by simp [hhd, destWrites]⟩) (fun _ _ h' => h')
+        fun _ h' => h'
   | none
   | words _ _ =>
     obtain ⟨hh, _⟩ := M.pure_ok.1 (by simpa [hiddenOf, hcr] using hidOk)
@@ -8020,26 +8055,26 @@ private structure CallLeakChain {pe callee sig args} (g : ExpCtx pe (.call calle
 
 /-- Rewriting a call's reaching derivation along `q.codeEq` and `q.callEq` exposes the 7-stage
 sequence. -/
-private theorem call_exec_reaches_seqs {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
-    {q : CallExecReq} {ctx : Flat.Ctx 64} {fst fstEnd : Flat.State 64}
-    (h : q.Ok g ∧ Reaches ctx g.low.code fst fstEnd) :
+private theorem call_exec_reaches_seqs {pe callee sig args ctx fst fstEnd}
+    {g : ExpCtx pe (.call callee sig args)} {q : CallExecReq} (hq : q.Ok g)
+    (hreach : Reaches (w := 64) ctx g.low.code fst fstEnd) :
     Reaches ctx
       (seqs
         [.tick 1, q.argCode, q.hidden.code, q.callStmt, maskOf .w64 sig.result q.dsts, q.resultCode,
           q.hidden.copyOut])
       fst fstEnd := by
-  have hce := h.1.callEq
+  have hce := hq.callEq
   simp only [seqs] at hce ⊢
-  rw [hce, h.1.codeEq]
-  exact h.2
+  rw [hce, hq.codeEq]
+  exact hreach
 
 /-- Chained Flat leakage equivalence across the 6-stage call body once argument, hidden, and
 tail safety proofs are assembled. -/
 private theorem call_exec_leak_chain {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
     {q : CallExecReq} (hg : g.Ok) (hq : q.Ok g) (ch : CallLeakChain g q) :
     SameLeak pe.lctx₁ pe.lctx₂ g.low.code g.fst₁ g.fst₂ := by
-  have rAll₁ := call_exec_reaches_seqs ⟨hq, ch.rE₁⟩
-  have rAll₂ := call_exec_reaches_seqs ⟨hq, ch.rE₂⟩
+  have rAll₁ := call_exec_reaches_seqs hq ch.rE₁
+  have rAll₂ := call_exec_reaches_seqs hq ch.rE₂
   rw [← hq.codeEq, ← hq.callEq]
   simp only [seqs] at rAll₁ rAll₂ ⊢
   exact
@@ -8070,8 +8105,8 @@ private theorem call_exec_leak_chain {pe callee sig args} {g : ExpCtx pe (.call 
                     rC₁, rC₂⟩⟩
               (SafeFlatBr.reaches (r := ⟨pe.lctx₁, pe.lctx₂, _, _, _, _⟩) ch.sfTail
                   ⟨callStmt_frameAgree (g := g) (q := q) (r :=
-                      ⟨pe.lctx₁, pe.lctx₂, fstH₁, fstH₂, fstC₁, fstC₂⟩)
-                      ⟨hq, ch.sho.bounded, ⟨hagH, rC₁, rC₂⟩⟩,
+                      ⟨pe.lctx₁, pe.lctx₂, fstH₁, fstH₂, fstC₁, fstC₂⟩) hq ch.sho.bounded
+                      ⟨hagH, rC₁, rC₂⟩,
                     rTail₁, rTail₂⟩).1
 
 /-- Executing the lowered call sequence once Core arguments, call, and write-back succeed yields
@@ -8103,7 +8138,7 @@ private theorem call_exec_sameLeak {pe callee sig args} {g : ExpCtx pe (.call ca
         dsimp only at hdp
         simp [hdp], fun x hdp => Nat.lt_of_lt_of_le (hg.hd.2 x hdp) gArgs.slots⟩
       hq.hidOk
-  have sfTail := call_tail_safe ⟨hq, sho, gStmt.slots⟩
+  have sfTail := call_tail_safe hq sho gStmt.slots
   exact
     ⟨call_exec_refAgree hg hq,
       call_exec_leak_chain hg hq
@@ -8196,7 +8231,7 @@ private theorem exp_sameLeak {pe : PairEnv} (e : Exp) : SameLeakHyp pe e := by
   | letIn _ty bound body => exact letIn_sameLeak (exp_sameLeak bound) (exp_sameLeak body)
   | matchEnum _scrut arms => exact matchEnum_sameLeak (arms_sameLeak_all arms)
   | switch _scrut _cases arms dflt =>
-    exact switch_sameLeak ⟨arms_sameLeak_all arms, exp_sameLeak dflt⟩
+    exact switch_sameLeak (arms_sameLeak_all arms) (exp_sameLeak dflt)
   | loop _ty _lo _hi _lim body => exact loop_sameLeak (exp_sameLeak body)
 /-- Structural induction lifts `exp_sameLeak` over `ExpList` arms. -/
 private theorem arms_sameLeak_all {pe : PairEnv} : (arms : ExpList) → SameLeakArmsHyp pe arms
