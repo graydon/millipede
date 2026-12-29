@@ -938,16 +938,19 @@ private theorem runSteps_skipNops {width : Nat} (setting : Setting Nat width)
     have hget : code[s]? = some code[s] := List.getElem?_eq_getElem hs
     cases hci : code[s] with
     | label _ =>
-      rw [runSteps, step_label setting (hci ▸ hget)]
+      rw [hci] at hget
+      rw [runSteps, step_label setting hget]
       simpa [State.next, Nat.add_assoc, Nat.add_comm 1 d] using hnext
     | tick n =>
       rcases n with _ | _
-      · rw [runSteps, step_tick setting (hci ▸ hget)]
+      · rw [hci] at hget
+        rw [runSteps, step_tick setting hget]
         simpa [State.next, Nat.add_assoc, Nat.add_comm 1 d] using hnext
       · simp [hci] at hall
     | mov dst src =>
       rcases dst with _ | _ <;> rcases src with (_ | _) | _ <;> simp only [hci] at hall
-      · rw [runSteps, step_mov setting (hci ▸ hget)]
+      · rw [hci] at hget
+        rw [runSteps, step_mov setting hget]
         simpa [State.next, Operand.eval, setVal_self, Nat.add_assoc, Nat.add_comm 1 d] using hnext
       all_goals cases hall.1
     | _ => simp [hci] at hall
@@ -977,7 +980,7 @@ private theorem invertedPair_none_of_same {code code' : List (Instr Nat)} {pc : 
   unfold invertedPairTargets
   simp only [List.getElem?_toArray, hsame]
   split
-  · next cmp _ _ _ _ _ _ _ _ h1 _ h2 _ =>
+  · next cmp a b l1 l2 cmp' a' b' l2' h1 _ h2 _ =>
     cases h1.symm.trans h2
     simp [Ne.symm (invertCmp_ne cmp)]
   · rfl
@@ -1023,15 +1026,16 @@ private theorem notSecond_of_findLabel {code code' : List (Instr Nat)} {l q : Na
     simp only [List.getElem?_toArray, Nat.add_sub_cancel, findLabel_get hf]
     split <;> first | simp_all | rfl
 
-private theorem runSteps_invertJcmp {width : Nat} (setting : Setting Nat width)
-    {code code' : List (Instr Nat)} (hfl : ∀ l, findLabel code' l = findLabel code l)
-    {out : Returned width} {s : Nat} {st : State Nat width}
-    (ih : ∀ m, m < s + 1 → ∀ st', NotSecond code code' st'.pc →
+private theorem runSteps_invertJcmp {width s : Nat} {code code' : List (Instr Nat)}
+    {out : Returned width} {st : State Nat width} (setting : Setting Nat width) :
+    (∀ l, findLabel code' l = findLabel code l) →
+    (∀ m, m < s + 1 → ∀ st', NotSecond code code' st'.pc →
       runSteps setting code m (.running st') = some (.returned out) →
-      ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out))
-    (hp : (invertedPairTargets code.toArray code'.toArray code' st.pc).isSome = true)
-    (hrun : runSteps setting code (s + 1) (.running st) = some (.returned out)) :
+      ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out)) →
+    (invertedPairTargets code.toArray code'.toArray code' st.pc).isSome = true →
+    runSteps setting code (s + 1) (.running st) = some (.returned out) →
     ∃ steps', runSteps setting code' steps' (.running st) = some (.returned out) := by
+  intro hfl ih hp hrun
   unfold invertedPairTargets at hp
   simp only [List.getElem?_toArray] at hp
   split at hp
@@ -1039,7 +1043,9 @@ private theorem runSteps_invertJcmp {width : Nat} (setting : Setting Nat width)
     split at hp
     · rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hft⟩ := hc
+      obtain ⟨hc12, hft⟩ := hc
+      obtain ⟨hc1', rfl⟩ := hc12
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hc1'
       simp only [runSteps, step_jcmp setting h1] at hrun
       by_cases hc' : cmp.eval (Operand.eval st.vals a') (Operand.eval st.vals b') = true
       · rw [ite_eq_left hc'] at hrun
@@ -1072,15 +1078,17 @@ private theorem runSteps_invertJcmp {width : Nat} (setting : Setting Nat width)
     · cases hp
   · cases hp
 
-private theorem runSteps_sameStep {width : Nat} (setting : Setting Nat width)
-    {code code' : List (Instr Nat)} (hfl : ∀ l, findLabel code' l = findLabel code l)
-    {out : Returned width} {s : Nat} {st : State Nat width} {instr : Instr Nat}
-    (ih : ∀ m, m < s + 1 → ∀ st', NotSecond code code' st'.pc →
+private theorem runSteps_sameStep {width s : Nat} {code code' : List (Instr Nat)}
+    {out : Returned width} {st : State Nat width} {instr : Instr Nat}
+    (setting : Setting Nat width) :
+    (∀ l, findLabel code' l = findLabel code l) →
+    (∀ m, m < s + 1 → ∀ st', NotSecond code code' st'.pc →
       runSteps setting code m (.running st') = some (.returned out) →
-      ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out))
-    (hi : code[st.pc]? = some instr) (hsame : code'[st.pc]? = some instr)
-    (hrun : runSteps setting code (s + 1) (.running st) = some (.returned out)) :
+      ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out)) →
+    code[st.pc]? = some instr → code'[st.pc]? = some instr →
+    runSteps setting code (s + 1) (.running st) = some (.returned out) →
     ∃ steps', runSteps setting code' steps' (.running st) = some (.returned out) := by
+  intro hfl ih hi hsame hrun
   have hstep := step_congr setting (by rw [hsame, hi]) hfl
   simp only [runSteps] at hrun
   cases hs : step setting code st with
@@ -1095,7 +1103,9 @@ private theorem runSteps_sameStep {width : Nat} (setting : Setting Nat width)
     | running nxt =>
       have hnsNxt : NotSecond code code' nxt.pc := by
         rcases step_pc setting hs with hpc | ⟨_, hf⟩
-        · exact .inr (hpc ▸ invertedPair_none_of_same (hsame.trans hi.symm))
+        · right
+          rw [hpc]
+          exact invertedPair_none_of_same (hsame.trans hi.symm)
         · exact notSecond_of_findLabel hf
       obtain ⟨ns, hns⟩ := ih s (Nat.lt_succ_self s) nxt hnsNxt hrun
       exact ⟨ns + 1, by simp [runSteps, hstep, hs, hns]⟩
