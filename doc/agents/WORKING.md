@@ -31,10 +31,11 @@ Every change obeys the following rules.
   representation details behind small local refinement lemmas.
 - Docs keep no history, and a status line names the theorem, test file, or script that is its
   evidence.
-- Keep the compiler under 150,000 lines of code, excluding `Millipede/Lib/`, as `scripts/loc.sh`
-  counts them after formatting with `lean-fmt`, and keep a clean build under about five minutes.
-  Whenever compiler LOC approaches 150,000, focus effort on line-count reduction through
-  higher-level abstractions and shorter proofs.
+- Keep the compiler under 220,000 lines of code, excluding `Millipede/Lib/`, as `scripts/loc.sh`
+  counts them after formatting with `lean-fmt` (temporary ceiling raised from 150,000 during the
+  readability and `lean-fmt` rollout, to be revisited afterward), and keep a clean build under about
+  five minutes. Whenever compiler LOC approaches 220,000, focus effort on line-count reduction
+  through higher-level abstractions and shorter proofs.
 
 ## Standing priorities
 
