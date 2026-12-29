@@ -8,29 +8,34 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `b31ef124` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+At `f5732fd4` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports 136,437 compiler LOC against the 150,000 budget, 43,028
-stdlib LOC, 61,759 examples LOC, and 18,155 test LOC. All six verified targets, `x86_64-linux`,
+are green. `scripts/loc.sh` reports 136,833 compiler LOC against the 150,000 budget, 43,028
+stdlib LOC, 61,759 examples LOC, and 18,270 test LOC. All six verified targets, `x86_64-linux`,
 `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, and `x86_64-windows`, have
-three-axiom headline and `CHeadline` theorems with zero open claims. Wave 0 of the proof
-readability plan (`lean-readability.py` + `Backend/SelRuns.lean` + `Target/X64/SelOk{Bin,Div}.lean`)
-and the human-manual refresh (`doc/{REFERENCE,PROOFS,PHASES}.md`) are landed.
+three-axiom headline and `CHeadline` theorems with zero open claims. `lean-fmt` 4.35.0
+(`jcreinhold/lean-fmt`, `line-width = 100` in `lean-fmt.toml`) is installed in `~/.local/bin` and
+wired into `.devcontainer/Dockerfile`, rolling out directory by directory alongside the readability
+waves whenever LOC headroom allows (never blocking merges).
 
 ## Active tracks
 
-The following tracks are in flight on disjoint 12-core slices.
+The following tracks are in flight or queued for merge.
 
-- `Track Hygiene-Iter13-Ssh` runs on `--mem 32G --cpus 0-11`, naming remaining SSH protocol/ASCII
-  constants and splitting long `mp prove` blocks in `Examples/Ssh/Transport.lean`.
-- `Track 1.0-CodegenAllocAndLoopOpt` runs on `--mem 32G --cpus 12-23`, finishing Pass 2 readability
-  cleanup after landing `ctEqBytes` `-54%`, `chachaBlock` `-11%`, `doubleRound` `0.97x` gcc -O1
-  instrs, and `blake2sInto` `0.95x` gcc -O1 instrs in `Backend/{RegAlloc,Pipeline/*}.lean`.
+- `Track Hygiene-Iter13-Ssh` is queued for merge (`fc8fb192`, `-326` LOC, 0 warnings, 0 readability
+  findings, SSH E2E pass).
+- `Track Readability-W1a-BackendSel` runs on `--mem 32G --cpus 0-11`, refactoring all 16
+  `Backend/Sel*.lean` + `SelectKit.lean` files (`934 -> 0` findings + `lean-fmt` + target-generic
+  `PatSite`/`BinDoneSite`).
+- `Track 1.0-InlineTransitiveAndCrypto` runs on `--mem 32G --cpus 12-23`, adding bounded multi-pass
+  intra-module inlining in `Compile/Inline*.lean` and hot helper inlining in
+  `Lib/Crypto/{CtA,Blake2s,Sha256}.lean` to close the remaining `sha256` and `blake2s` runtime gap.
 - `Track Perf-ElabProfileAndSpeedup` runs on `--mem 32G --cpus 24-35`, implementing
   `Millipede/Meta/` elaboration speedups (specialized `O(k)` VC splitter, pre-`grind` cheap closer,
   eliminating cross-`mp def` async snapshot blocking).
-- `Track Readability-W4-Object` runs on `--mem 32G --cpus 36-47`, refactoring `Millipede/Object/`
-  from 601 `lean-readability.py` findings to 0.
+- `Track Readability-W4-Object` runs cold-reader polish + `lean-fmt` on `Millipede/Object/*.lean`.
+- `Track Readability-W4-Link` runs on `--mem 32G --cpus 36-47`, refactoring `Millipede/Link/*.lean`
+  (`687 -> 0` findings + `lean-fmt`).
 - `Track NEXT-CT-Lower-V2` runs on `--mem 32G --cpus 48-59`, exposing shared `LowerSim*` helpers
   and running Pass 2 readability cleanup across `Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`,
   and `Tests/LowerCt.lean`.

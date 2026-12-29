@@ -53,3 +53,8 @@ RUN curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-ini
 
 # Keep ~/.local/bin ahead of ~/.elan/bin so the cgroup shims wrap direct lake/lean calls.
 ENV PATH="/home/vscode/.local/bin:/home/vscode/.elan/bin:${PATH}"
+
+# Build and install lean-fmt matching lean-toolchain (v4.35.0) into ~/.local/bin.
+RUN git clone --depth 1 --branch v4.35.0 https://github.com/jcreinhold/lean-fmt.git /tmp/lean-fmt \
+    && make -C /tmp/lean-fmt install PREFIX=/home/vscode/.local \
+    && rm -rf /tmp/lean-fmt
