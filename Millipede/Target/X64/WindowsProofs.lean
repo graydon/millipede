@@ -1227,7 +1227,7 @@ private structure SysCallRwSite where
   env : MachEnv
   /-- current machine state -/
   state : MachState
-  /-- Linux syscall number (`0` or `1`) -/
+  /-- Linux syscall number, `0` or `1` -/
   num : Nat
   /-- stream descriptor index -/
   fd : BitVec 64
@@ -1304,12 +1304,12 @@ private structure TransferSysSite where
   buf : BitVec 64
   /-- transfer length -/
   len : BitVec 64
-  /-- Linux syscall number (0 or 1) -/
+  /-- Linux syscall number, 0 or 1 -/
   num : Nat
 
 /-- Preconditions for `transfer_systemCall`. This is proof-only evidence. -/
 private structure TransferSysReady (t : TransferSysSite) : Prop where
-  /-- `t.num` is 0 (`read`) or 1 (`write`) -/
+  /-- `t.num` is 0 for `read` or 1 for `write` -/
   num01 : t.num = 0 ∨ t.num = 1
   /-- `t.env` uses `SyscallSpec.linux` -/
   syscalls : t.env.syscalls = SyscallSpec.linux

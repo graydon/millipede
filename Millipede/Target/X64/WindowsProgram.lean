@@ -129,19 +129,9 @@ private theorem step_declared_out {r : StepFnRef}
     (facts : Link.StepFacts windowsToolchain r.step r.parts)
     (hsrc : r.step.module.fns[r.index]? = some r.src) (hplain : r.src.params.isEmpty = true) :
     Nonempty (StepDeclOut r.step r.parts r.index r.src) := by
-  have h := facts.declared r.index r.src hsrc hplain
-  refine
-    Classical.byContradiction fun hne => by
-      have hall :
-        ∀ fn own decl,
-          Driver.compiledFn windowsToolchain r.parts r.src = .ok fn →
-            r.step.unit.interface.exports[r.index]? = some decl →
-            Driver.declare windowsToolchain
-                (r.step.unit.interface.exports.take r.index ++ r.step.known) fn =
-              .ok own →
-            ¬Driver.DeclCovers own decl :=
-        fun fn own decl hc he hd hcov => hne ⟨⟨fn, own, decl, hc, he, hd, hcov⟩⟩
-      grind
+  obtain ⟨fn, own, hdecl⟩ := facts.declared r.index r.src hsrc hplain
+  obtain ⟨decl, hbody⟩ := hdecl
+  refine ⟨⟨fn, own, decl, ?_, ?_, ?_, ?_⟩⟩ <;> simp_all
 
 /-- Per-function compilation, placement, and layout witness inside `WindowsCProgCtx`. This mixes
 data and proofs. -/
@@ -620,14 +610,10 @@ private structure FnRelocsPiece (obj : Obj.Object) (pfn : Backend.PlacedFn) wher
 /-- `Backend.FnPlaced.relocs` unpacks into `FnRelocsPiece`. -/
 private theorem fnRelocsPiece_of {obj : Obj.Object} {pfn : Backend.PlacedFn}
     (h : Backend.FnPlaced X64.link.textLayout obj pfn) : Nonempty (FnRelocsPiece obj pfn) := by
-  have hr := h.relocs
-  refine
-    Classical.byContradiction fun hne => by
-      have hall :
-        ∀ before own after,
-          obj.relocs = before ++ own ++ after → Backend.fnRelocs obj.symbols pfn ≠ .ok own :=
-        fun before own after hrel hok => hne ⟨⟨before, own, after, hrel, hok⟩⟩
-      grind
+  obtain ⟨before, own, hafter⟩ := h.relocs
+  obtain ⟨after, hbody⟩ := hafter
+  have ⟨objRelocs, fnRelocsOk, _⟩ := hbody
+  exact ⟨⟨before, own, after, objRelocs, fnRelocsOk⟩⟩
 
 /-- Every symbol called by `fn.fn.allocated.code` produces a relocation in `fn.step.unit.object`. -/
 private theorem WindowsFn.callSym_in_object {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
@@ -1232,7 +1218,7 @@ private structure WindowsStubInfo where
   sym : String
   /-- linked entry address of the stub -/
   addr : Nat
-  /-- Linux syscall number (`0`, `1`, or `60`) -/
+  /-- Linux syscall number, `0`, `1`, or `60` -/
   svcNum : Nat
 
 /-- A placed runtime stub inside `windowsProgram` satisfies `ServiceStubReady`. -/
@@ -2627,15 +2613,10 @@ private theorem callSite_witness {steps : List Link.CompileStep} {site : String 
           Driver.compileUnitParts windowsToolchain step.imports step.module = .ok parts ∧
             ∃ fn ∈ parts.rewritten.fns, site ∈ Lower.externSites fn.body) :
     Nonempty (CallSiteWitness steps site) := by
-  refine
-    Classical.byContradiction fun hne => by
-      have hall :
-        ∀ step parts fn,
-          step ∈ steps →
-            Driver.compileUnitParts windowsToolchain step.imports step.module = .ok parts →
-            fn ∈ parts.rewritten.fns → site ∉ Lower.externSites fn.body :=
-        fun step parts fn hs hp hf hsite => hne ⟨⟨step, parts, fn, hs, hp, hf, hsite⟩⟩
-      grind
+  obtain ⟨step, stepMem, hparts⟩ := h
+  obtain ⟨parts, partsOk, hfn⟩ := hparts
+  obtain ⟨fn, fnMem, siteMem⟩ := hfn
+  exact ⟨⟨step, parts, fn, stepMem, partsOk, fnMem, siteMem⟩⟩
 
 /-- Every site in `t.calls` is imported as a C symbol by some compiled unit of `run`. -/
 private theorem windows_table_imported {run : Link.HeadlineRun} (t : WindowsTableInputs run) :

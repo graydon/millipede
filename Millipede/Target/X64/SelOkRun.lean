@@ -79,7 +79,7 @@ private theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr 
         simp [MachState.setReg, Ne.symm keeps])
     | (split <;> simp [MachState.setReg, Ne.symm keeps])
 
-/-- Run instructions one after another as `exec` runs each, leaving `rip` as it is. -/
+/-- `run` executes a list of plain instructions in order, leaving `rip` unchanged. -/
 @[expose]
 public def run : List Instr → MachState → Option MachState
   | [], state => some state

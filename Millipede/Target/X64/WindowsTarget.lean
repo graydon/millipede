@@ -1109,8 +1109,8 @@ public def windowsServiceCalls (oracle : Oracle) (calls : CallEnv 64) (sym : Str
     else none
   | none => calls sym world args mem
 
-/-- Data and proofs showing that a Windows runtime function (`__mp_read`, `__mp_write`, or
-`__mp_exit`) is placed in `code` at `placement.codeBase` with its kernel32 calls resolved to
+/-- Data and proofs showing that a Windows runtime function, `__mp_read`, `__mp_write`, or
+`__mp_exit`, is placed in `code` at `placement.codeBase` with its kernel32 calls resolved to
 `loaded.imports`. This mixes data and proofs. -/
 public structure RuntimeStubPlaced (loaded : Loader.Loaded) (code : List CodePiece)
     (placement : Placement) (number : Nat) where
@@ -1242,7 +1242,7 @@ public structure ServiceStubSite where
   code : List CodePiece
   /-- placement of the runtime stub -/
   rtPlacement : Placement
-  /-- Linux syscall number (`0`, `1`, or `60`) -/
+  /-- Linux syscall number, `0`, `1`, or `60` -/
   number : Nat
   /-- underlying call environment for non-service symbols -/
   calls : CallEnv 64

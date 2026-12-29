@@ -306,15 +306,10 @@ private theorem linkImports_pe_data {objects : List Obj.Object} {rtObj : Obj.Obj
     Nonempty (LinkedImportsData objects (Pe.linkOptions [rtObj] opts) image) := by
   rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ | ⟨_, h⟩
   · simp [Pe.linkOptions, Pe.kernel32Imports] at hnoImp
-  · refine
-      Classical.byContradiction fun hne => by
-        have hall :
-          ∀ thunk baseImage resolution runs code slots,
-            ¬Linker.LinkedImports objects (Pe.linkOptions [rtObj] opts) image thunk baseImage
-                resolution runs code slots :=
-          fun thunk baseImage resolution runs code slots ok =>
-          hne ⟨⟨thunk, baseImage, resolution, runs, code, slots, ok⟩⟩
-        grind
+  · obtain ⟨thunk, baseImage, h⟩ := h
+    obtain ⟨resolution, runs, h⟩ := h
+    obtain ⟨code, slots, ok⟩ := h
+    exact ⟨⟨thunk, baseImage, resolution, runs, code, slots, ok⟩⟩
 
 /-- Input parameters for constructing a `PeLoadedLink` from `ObjectFormat.pe` linking and loading.
 This is data. -/
@@ -794,17 +789,10 @@ private theorem textCodePiece_of (m : PeLoadedLink objects opts image config loa
     {piece : CodePiece} (htc : piece ∈ m.link.textCode) : Nonempty (TextCodePiece m piece) := by
   simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
     List.mem_range, beq_iff_eq] at htc
-  refine
-    Classical.byContradiction fun hne => by
-      have hall :
-        ∀ seg low count,
-          seg ∈ m.link.image.segments →
-            seg.kind = .text →
-            low < seg.bytes.length + 1 →
-            count < seg.bytes.length - low + 1 →
-            piece ≠ ⟨m.link.bias + seg.vaddr + low, List.take count (List.drop low seg.bytes)⟩ :=
-        fun seg low count hs hk hl hc hpe => hne ⟨⟨seg, low, count, hs, hk, hl, hc, hpe⟩⟩
-      grind
+  obtain ⟨seg, hseg, hlow⟩ := htc
+  obtain ⟨low, lowLt, hcount⟩ := hlow
+  obtain ⟨count, countLt, pieceEq⟩ := hcount
+  exact ⟨⟨seg, low, count, hseg.1, hseg.2, lowLt, by omega, pieceEq.symm⟩⟩
 
 /-- Every piece of `m.userCode` is placed and executable under `windowsTarget` on `(env,
 loaded)`. -/

@@ -725,7 +725,7 @@ private theorem windows_stepN_star_events {env : windowsTarget.Env}
 /-- Parameters describing a reactor call to `init` or `step` on Windows. This is data. -/
 private structure WindowsCallSite (run : Link.HeadlineRun)
     (code : Link.ReactorCode windowsLink run) where
-  /-- called reactor entry (`init` or `step`) -/
+  /-- called reactor entry, `init` or `step` -/
   callee : Link.Callee
   /-- machine state at entry to `callee` -/
   entry : MachState
@@ -987,28 +987,10 @@ private theorem coreCallOut_of {run : Link.HeadlineRun} {code : Link.ReactorCode
             ((run.entrySp windowsLink).toNat + windowsLink.retBytes) ∧
           ∀ bound, s.callee.cost = some bound → steps ≤ bound) :
     ∃ r : WindowsCallRetOut, CoreCallOut s linMem r := by
-  refine
-    Classical.byContradiction fun hne => by
-      have hall :
-        ∀ outcome steps final,
-          Lower.Represents windowsLink.width
-              (Link.callStack windowsLink (run.entrySp windowsLink) s.callee.need)
-              run.entry.reactorSig Link.reactorConvention
-              ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem
-              (Lower.callView windowsLink.width run.entry.reactorSig Link.reactorConvention [s.root]
-                  ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem).spans
-              s.result outcome →
-            windowsLink.stepN (run.env windowsLink) steps s.entry = some final →
-            (windowsLink.ExitOk s.entry (run.entrySp windowsLink) s.ret s.callee.need
-                (fun _ => false) outcome final ∨
-              windowsLink.ExitedEarly outcome final) →
-            windowsLink.SpWithin (run.env windowsLink) s.entry steps
-              ((run.entrySp windowsLink).toNat + windowsLink.retBytes - s.callee.need)
-              ((run.entrySp windowsLink).toNat + windowsLink.retBytes) →
-            ¬(∀ bound, s.callee.cost = some bound → steps ≤ bound) :=
-        fun outcome steps final hrep hran hexit hwithin hcost =>
-        hne ⟨⟨outcome, steps, final⟩, ⟨hrep, hran, hexit, hwithin, hcost⟩⟩
-      grind
+  obtain ⟨outcome, h⟩ := h
+  obtain ⟨steps, final, hbody⟩ := h
+  refine ⟨⟨outcome, steps, final⟩, ?_⟩
+  constructor <;> simp_all <;> rfl
 
 /-- A Windows reactor callee runs from `s.entry` to return or early exit. -/
 private theorem windows_callRuns {run : Link.HeadlineRun}
@@ -1316,30 +1298,28 @@ private theorem windows_answers_init {run : Link.HeadlineRun} (ctx : WindowsAnsw
     ∃ (steps : Nat) (state' : MachState), WindowsAnswerOut ctx t steps state' := by
   obtain ⟨hstate, hworld, zero⟩ := matched
   obtain ⟨root', world', hcall⟩ := Link.Reactor.call_some stepped
+  obtain ⟨called, tr⟩ := hcall
+  have initOk := windows_callee_ok ctx.assumptions ctx.code ctx.code.initCode
+  obtain ⟨steps1, entry, initEnt⟩ := windows_initEnters ctx.assumptions ctx.code initOk.reaches
+  obtain ⟨steps2, final, callOut⟩ :=
+    windows_callRuns ctx.assumptions (s :=
+      ⟨ctx.code.init, entry, winLoopAddr ctx.code, rw0.root, List.replicate run.rootBytes 0,
+        (windowsLink.start run.loaded).world, ⟨.unit, [root'], world'⟩⟩)
+      { ok := initOk
+        entered := initEnt.entered
+        worldEq := initEnt.world
+        encoded := zero
+        held := by
+          rw [List.length_replicate]
+          exact initEnt.rootZero
+        called := by
+          rw [ctx.code.initCode.meaning, ctx.code.initSym]
+          rw [hworld] at called
+          exact called }
   exact
-    hcall.elim fun called tr => by
-      have initOk := windows_callee_ok ctx.assumptions ctx.code ctx.code.initCode
-      obtain ⟨steps1, entry, initEnt⟩ := windows_initEnters ctx.assumptions ctx.code initOk.reaches
-      obtain ⟨steps2, final, callOut⟩ :=
-        windows_callRuns ctx.assumptions (s :=
-          ⟨ctx.code.init, entry, winLoopAddr ctx.code, rw0.root, List.replicate run.rootBytes 0,
-            (windowsLink.start run.loaded).world, ⟨.unit, [root'], world'⟩⟩)
-          { ok := initOk
-            entered := initEnt.entered
-            worldEq := initEnt.world
-            encoded := zero
-            held := by
-              rw [List.length_replicate]
-              exact initEnt.rootZero
-            called := by
-              rw [ctx.code.initCode.meaning, ctx.code.initSym]
-              rw [hworld] at called
-              exact called }
-      exact
-        ⟨steps1 + steps2, final,
-          windows_init_finish ctx (d := ⟨root', world', steps1, steps2, entry, final⟩)
-            ⟨hstate, hworld, congrArg (·.events) tr, congrArg (·.next) tr, initOk, initEnt,
-              callOut⟩⟩
+    ⟨steps1 + steps2, final,
+      windows_init_finish ctx (d := ⟨root', world', steps1, steps2, entry, final⟩)
+        ⟨hstate, hworld, congrArg (·.events) tr, congrArg (·.next) tr, initOk, initEnt, callOut⟩⟩
 
 /-- State carried across the call-and-return half of `windows_answers_running`. This is data. -/
 private structure WindowsRunningMid where
