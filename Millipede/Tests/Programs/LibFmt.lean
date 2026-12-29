@@ -189,17 +189,19 @@ private theorem slice_toVector_toList {α : Type} (s : Slice α) :
     s.toVector.toList = s.toList := by
   simp [Slice.toVector]
 
-private theorem reborrow_take_eq {α : Type} {n m : Nat} {a : Vector α n} {b : Vector α m}
-    {s : Slice α} {k : Nat} {out : List α}
-    (hab : a.toList = b.toList)
+private theorem reborrow_take_eq {n m k : Nat} {a : Vector UInt8 n} {b : Vector UInt8 m}
+    {s : Slice UInt8}
     (hite : if True ∧ k = n then s.toList = a.toList else s.toList = a.toList.take k)
-    (htake : b.toList.take k = out) : s.toList = out := by
+    (hab : a.toList = b.toList) :
+    s.toList = b.toList.take k := by
   simp only [true_and] at hite
   split at hite
   · rename_i heq
-    have hlen : b.toList.length = n := by rw [← hab]; simp
-    rw [hite, hab, ← htake, heq, List.take_of_length_le (by omega)]
-  · rw [hite, hab, htake]
+    have hlen : b.toList.length = n := by
+      rw [← hab]
+      simp
+    rw [hite, hab, heq, List.take_of_length_le (by omega)]
+  · rw [hite, hab]
 
 -- Round-trip an unsigned 64-bit integer through `formatDecU64` and `parseDecU64`.
 set_option mp.autoProve false in
@@ -229,8 +231,8 @@ mp prove roundTripDecU64 by
     simp only [Slice.len, Slice.toList_ofVector, Nat.sub_zero, List.drop_zero,
       and_self, ↓reduceIte, UInt64.ofNat_toNat] at *
     have hrt := parseDecU64Spec_formatDecU64Spec (‹UInt64›)
-    have hsub : x.toList = formatDecU64Spec (‹UInt64›) :=
-      reborrow_take_eq (by assumption) (by assumption) htake
+    have hsub : x.toList = formatDecU64Spec (‹UInt64›) := by
+      rw [reborrow_take_eq (by assumption) (by assumption), htake]
     cases hr : r with
     | err u =>
       cases u
@@ -283,8 +285,8 @@ mp prove roundTripDecI64 by
     simp only [Slice.len, Slice.toList_ofVector, Nat.sub_zero, List.drop_zero,
       and_self, ↓reduceIte, Int64.ofInt_toInt] at *
     have hrt := parseDecI64Spec_formatDecI64Spec (‹Int64›)
-    have hsub : x.toList = formatDecI64Spec (‹Int64›) :=
-      reborrow_take_eq (by assumption) (by assumption) htake
+    have hsub : x.toList = formatDecI64Spec (‹Int64›) := by
+      rw [reborrow_take_eq (by assumption) (by assumption), htake]
     cases hr : r with
     | err u =>
       cases u
@@ -345,7 +347,8 @@ mp prove roundTripHex by
     simp only [Nat.zero_add, Nat.sub_zero, List.drop_zero, and_self, ↓reduceIte,
       Slice.toList_ofVector, Slice.len, slice_toVector_toList] at *
     have hrt := parseHexBytesSpec_formatHexBytesSpec src.toList
-    have hsub := reborrow_take_eq (by assumption) (by assumption) htake
+    have hsub := reborrow_take_eq (by assumption) (by assumption)
+    rw [htake] at hsub
     have hhex : parseHexBytesSpec (formatHexBytesSpec src.toList) = some out := by
       simp_all
     rw [hrt] at hhex
