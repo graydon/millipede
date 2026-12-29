@@ -43,6 +43,7 @@ ENFORCED_DIRS: list[str] = [
     "Millipede/Link",
     "Millipede/Meta",
     "Millipede/Object",
+    "Millipede/Target",
     "Millipede/Translate",
 ]
 
