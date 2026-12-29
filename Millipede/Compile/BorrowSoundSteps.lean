@@ -18,14 +18,16 @@ namespace Millipede.Borrow.NoAlias
 open Millipede.Core
 
 /-- Every function a term calls gives back a result and final values that hold no reference. -/
-@[expose] public def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
+@[expose]
+public def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
   ∀ sym ∈ e.callees,
     ∀ passed world r,
       (∀ v ∈ passed, refFree v = true) →
         ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- A term keeps the invariant: from a good visit, its run's visits and its outcome are good. -/
-@[expose] public def Keeps (ctx : Ctx) (e : Exp) : Prop :=
+@[expose]
+public def Keeps (ctx : Ctx) (e : Exp) : Prop :=
   ∀ (g : Ghost) (st : State),
     CallsRefFree ctx e →
       CVisit.good ⟨⟨e, st⟩, g⟩ = true →
@@ -33,7 +35,8 @@ open Millipede.Core
         ∀ out, e.eval ctx st = some out → g.post e out = true
 
 /-- Every term of a list keeps the invariant. -/
-@[expose] public def KeepsArms (ctx : Ctx) : ExpList → Prop
+@[expose]
+public def KeepsArms (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => Keeps ctx arm ∧ KeepsArms ctx rest
 
@@ -52,7 +55,8 @@ public theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}
 
 /-- A term that leaves at once, with the state ticked, keeps the invariant when the variables
 it uses are only live at it. -/
-private theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
+private theorem keeps_of_exit {ctx : Ctx} {e : Exp}
+    (hvisits : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
     (heval :
       ∀ st out,
         e.eval ctx st = some out →
@@ -66,7 +70,9 @@ private theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits
     Ghost.inv_mono (fun h hh => List.mem_append_left _ hh) hgood.1.1
   rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, this]
 
-public theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
+/-- `break`, `continue`, and `return` all keep the invariant. -/
+public theorem exit_keeps (ctx : Ctx) :
+    Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
   refine
       ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_,
         keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, fun a =>
@@ -75,7 +81,9 @@ public theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ �
     simp only [Exp.eval, Option.map_eq_some_iff, Option.some.injEq] at h
   all_goals
     first
-    | (subst h; simp)
-    | (obtain ⟨v, _, rfl⟩ := h; exact ⟨rfl, v, by simp⟩)
+    | ( subst h
+        simp)
+    | ( obtain ⟨v, _, rfl⟩ := h
+        exact ⟨rfl, v, by simp⟩)
 
 end Millipede.Borrow.NoAlias
