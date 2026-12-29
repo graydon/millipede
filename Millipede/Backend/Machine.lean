@@ -26,7 +26,8 @@ public structure MachEnv where
   oracle : Oracle
 
 /-- The entry of a C function at `addr` that a call of it reaches, if any. -/
-@[expose] public def MachEnv.cEntryAt (env : MachEnv) (addr : Nat) (wordBits : Nat := 64) : Option CEntry :=
+@[expose]
+public def MachEnv.cEntryAt (env : MachEnv) (addr : Nat) (wordBits : Nat := 64) : Option CEntry :=
   env.cEntries.find? fun entry => entry.addr == (BitVec.ofNat wordBits addr).toNat
 
 /-- The entry a call of an address reaches does not depend on the address's representation. -/
@@ -36,7 +37,8 @@ public theorem MachEnv.cEntryAt_ofNat (env : MachEnv) (addr : Nat) (wordBits : N
   simp [MachEnv.cEntryAt]
 
 /-- The environment with the entries of C functions `entries` in place of its own. -/
-@[expose] public def MachEnv.withC (env : MachEnv) (entries : List CEntry) : MachEnv :=
+@[expose]
+public def MachEnv.withC (env : MachEnv) (entries : List CEntry) : MachEnv :=
   { env with cEntries := entries }
 
 /-- The entry at an address below `2^wordBits` of an environment with `entries` is the first of
@@ -55,6 +57,7 @@ public theorem MachEnv.cEntryAt_withC_none (env : MachEnv) {entries : List CEntr
   exact List.find?_eq_none.mpr fun entry member same => absent entry member (by simpa using same)
 
 /-- An entry alone at its address below `2^wordBits` is the entry there. -/
+-- readability-allow: binders (public MachEnv API called by Target/{A64,RV32,RV64}/CHeadline and MacosProofs)
 public theorem MachEnv.cEntryAt_withC_alone (env : MachEnv) {entries : List CEntry} {entry : CEntry}
     (member : entry ∈ entries) (alone : ∀ other ∈ entries, other.addr = entry.addr → other = entry)
     (wordBits : Nat := 64) (below : entry.addr < 2 ^ wordBits) :
@@ -66,12 +69,14 @@ public theorem MachEnv.cEntryAt_withC_alone (env : MachEnv) {entries : List CEnt
     rw [alone other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)]
 
 /-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
-@[expose] public def MachEnv.executable (env : MachEnv) (addr count : Nat) : Bool :=
+@[expose]
+public def MachEnv.executable (env : MachEnv) (addr count : Nat) : Bool :=
   (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)
 
 /-- The four bytes at `pc`, when `pc` is a multiple of four and they are executable. -/
-@[expose] public def MachEnv.fetchBytes (env : MachEnv) (mem : Memory) {wordBits : Nat} (pc : BitVec wordBits) :
-    Option (List UInt8) :=
+@[expose]
+public def MachEnv.fetchBytes (env : MachEnv) (mem : Memory) {wordBits : Nat}
+    (pc : BitVec wordBits) : Option (List UInt8) :=
   if pc.toNat % 4 != 0 || !env.executable pc.toNat 4 then none else some (mem.readBytes pc.toNat 4)
 
 end Millipede.Backend

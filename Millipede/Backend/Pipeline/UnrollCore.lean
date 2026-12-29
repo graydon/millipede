@@ -34,16 +34,19 @@ public abbrev maxTotalGrowth : Nat :=
   1024
 
 /-- The labels defined in a list of instructions, in order. -/
-@[expose] public def labelsOf (code : List (Instr Nat)) : List Nat :=
+@[expose]
+public def labelsOf (code : List (Instr Nat)) : List Nat :=
   code.filterMap Backend.labelOf
 
 /-- The labels an instruction may jump to. -/
-@[expose] public def jumpTargetsInstr : Instr Nat → List Nat
+@[expose]
+public def jumpTargetsInstr : Instr Nat → List Nat
   | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
   | _ => []
 
 /-- All jump targets appearing in a code slice, in order. -/
-@[expose] public def jumpTargets (code : List (Instr Nat)) : List Nat :=
+@[expose]
+public def jumpTargets (code : List (Instr Nat)) : List Nat :=
   code.flatMap jumpTargetsInstr
 
 /-- Apply `f` to every label defined or targeted by an instruction. -/
@@ -53,33 +56,46 @@ public abbrev renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat :=
 /-- A constant-bound loop slice in Lin after the branch pass: initialization, guard, body and
 exit label. All fields are data. -/
 public structure Loop where
+  /-- optional register holding the constant upper bound -/
   bound : Option Nat
+  /-- loop counter slot incremented by one on each iteration -/
   counter : Nat
+  /-- temporary slot receiving the guard comparison result -/
   test : Nat
+  /-- initial constant value of the loop counter -/
   lo : Nat
+  /-- exclusive upper bound tested by the loop guard -/
   hi : Nat
+  /-- label at the loop header -/
   lHead : Nat
+  /-- label at the entry of the loop body -/
   lThen : Nat
+  /-- optional intermediate join label between the guard and body -/
   lAfter : Option Nat
+  /-- label immediately following the loop back-edge -/
   lExit : Nat
+  /-- instructions forming the loop body between the guard and increment -/
   body : List (Instr Nat)
   deriving DecidableEq, Repr
 
 /-- The bound operand tested by the loop guard. -/
-@[expose] public def Loop.boundOp (lp : Loop) : Operand Nat :=
+@[expose]
+public def Loop.boundOp (lp : Loop) : Operand Nat :=
   match lp.bound with
   | some b => .loc b
   | none => .imm lp.hi
 
 /-- The initialization instructions of `lp`. -/
-@[expose] public def Loop.initInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose]
+public def Loop.initInstrs (lp : Loop) : List (Instr Nat) :=
   (match lp.bound with
     | some b => [.mov b (.imm lp.hi)]
     | none => []) ++
     [.mov lp.counter (.imm lp.lo)]
 
 /-- The guard instructions of `lp`. -/
-@[expose] public def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose]
+public def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
   [.label lp.lHead, .bin lp.test .ult (.loc lp.counter) lp.boundOp,
       .jcmp .ult (.loc lp.counter) lp.boundOp lp.lThen, .jmp lp.lExit] ++
     match lp.lAfter with
@@ -87,15 +103,18 @@ public structure Loop where
     | none => [.label lp.lThen]
 
 /-- The step instructions at the end of `lp`'s body. -/
-@[expose] public def Loop.stepInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose]
+public def Loop.stepInstrs (lp : Loop) : List (Instr Nat) :=
   [.bin lp.counter .add (.loc lp.counter) (.imm 1), .jmp lp.lHead]
 
-/-- The full instruction sequence of `lp` (ending just before `.label lp.lExit`). -/
-@[expose] public def Loop.toInstrs (lp : Loop) : List (Instr Nat) :=
+/-- The full instruction sequence of `lp`, ending just before `.label lp.lExit`. -/
+@[expose]
+public def Loop.toInstrs (lp : Loop) : List (Instr Nat) :=
   lp.initInstrs ++ lp.guardInstrs ++ lp.body ++ lp.stepInstrs
 
 /-- Split at the first matching loop back-edge followed immediately by `.label lExit`. -/
-@[expose] public def splitLoopEnd (counter lHead lExit : Nat) :
+@[expose]
+public def splitLoopEnd (counter lHead lExit : Nat) :
     List (Instr Nat) → Option (List (Instr Nat) × List (Instr Nat))
   | [] => none
   | i :: rest =>
@@ -108,8 +127,9 @@ public structure Loop where
     | _, _ => fallback
 
 /-- Parse the guard tail, body and exit label of a constant-bound loop. -/
-@[expose] public def parseAfterInit (bound : Option Nat) (counter test lo hi lHead : Nat) (boundOp : Operand Nat) :
-    List (Instr Nat) → Option (Loop × List (Instr Nat))
+@[expose]
+public def parseAfterInit (bound : Option Nat) (counter test lo hi lHead : Nat)
+    (boundOp : Operand Nat) : List (Instr Nat) → Option (Loop × List (Instr Nat))
   |
   .jcmp .ult (.loc c2) bop2 lThen ::
       .jmp lExit :: .jmp la :: .label lThen2 :: .label la2 :: after =>
@@ -125,7 +145,8 @@ public structure Loop where
   | _ => none
 
 /-- Try to match a constant-bound loop at the front of `code`. -/
-@[expose] public def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
+@[expose]
+public def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
   |
   .mov b (.imm hi) ::
       .mov counter (.imm lo) :: .label lHead :: .bin test .ult (.loc c1) (.loc b1) :: rest =>
@@ -135,6 +156,51 @@ public structure Loop where
     if c1 == counter then parseAfterInit none counter test lo hi lHead (.imm hi) rest else none
   | _ => none
 
+/-- Header fields parsed from the initialization and guard prefix before `parseAfterInit`. All
+fields are data. -/
+private structure InitHeader where
+  /-- optional register holding the constant upper bound -/
+  bound : Option Nat
+  /-- loop counter slot -/
+  counter : Nat
+  /-- guard comparison destination slot -/
+  test : Nat
+  /-- initial constant counter value -/
+  lo : Nat
+  /-- constant upper bound -/
+  hi : Nat
+  /-- loop header label -/
+  lHead : Nat
+
+/-- The guard bound operand determined by `hdr`. -/
+private def InitHeader.boundOp (hdr : InitHeader) : Operand Nat :=
+  match hdr.bound with
+  | some b => .loc b
+  | none => .imm hdr.hi
+
+/-- Decomposition produced by `parseAfterInit` when it matches a loop. All fields are proofs. -/
+private structure AfterInitOut (hdr : InitHeader) (rest : List (Instr Nat)) (lp : Loop)
+    (post : List (Instr Nat)) : Prop where
+  /-- the guard prefix and `rest` reconstruct the parsed guard, body, step, and suffix -/
+  codeEq :
+    [.label hdr.lHead, .bin hdr.test .ult (.loc hdr.counter) hdr.boundOp] ++ rest =
+      lp.guardInstrs ++ lp.body ++ lp.stepInstrs ++ post
+  /-- the parsed bound slot matches `hdr.bound` -/
+  boundEq : lp.bound = hdr.bound
+  /-- the parsed counter slot matches `hdr.counter` -/
+  counterEq : lp.counter = hdr.counter
+  /-- the parsed test slot matches `hdr.test` -/
+  testEq : lp.test = hdr.test
+  /-- the parsed lower bound matches `hdr.lo` -/
+  loEq : lp.lo = hdr.lo
+  /-- the parsed upper bound matches `hdr.hi` -/
+  hiEq : lp.hi = hdr.hi
+  /-- the parsed header label matches `hdr.lHead` -/
+  lHeadEq : lp.lHead = hdr.lHead
+  /-- the remaining suffix begins with `lp.lExit` -/
+  hasExit : ∃ tail, post = .label lp.lExit :: tail
+
+/-- A successful `splitLoopEnd` splits `xs` around the back-edge before `.label lExit`. -/
 private theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr Nat)}
     (h : splitLoopEnd counter lHead lExit xs = some (body, post)) :
     xs = body ++ [.bin counter .add (.loc counter) (.imm 1), .jmp lHead] ++ post ∧
@@ -149,78 +215,84 @@ private theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List
         i :: rest = body ++ [.bin counter .add (.loc counter) (.imm 1), .jmp lHead] ++ post ∧
           ∃ tail, post = .label lExit :: tail :=
       fun hm => by
-      obtain ⟨⟨b, p⟩, hp, hEq⟩ := Option.map_eq_some_iff.mp hm
+      obtain ⟨pair, hp, hEq⟩ := Option.map_eq_some_iff.mp hm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
       exact ⟨by simp [(ih hp).1], (ih hp).2⟩
     split at h
     · split at h
       · rename_i hcond
+        cases h
         simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-        rcases hcond with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; cases h; exact ⟨rfl, _, rfl⟩
+        refine ⟨by simp [hcond], _, by rw [hcond.2]⟩
       · exact hfb h
     · exact hfb h
 
-private theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
-    {boundOp : Operand Nat} {rest : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
-    (hbop :
-      (match bound with
-        | some b => Operand.loc b
-        | none => .imm hi) =
-        boundOp)
-    (h : parseAfterInit bound counter test lo hi lHead boundOp rest = some (lp, post)) :
-    [.label lHead, .bin test .ult (.loc counter) boundOp] ++ rest =
-        lp.guardInstrs ++ lp.body ++ lp.stepInstrs ++ post ∧
-      lp.bound = bound ∧
-      lp.counter = counter ∧
-      lp.test = test ∧
-      lp.lo = lo ∧ lp.hi = hi ∧ lp.lHead = lHead ∧ ∃ tail, post = .label lp.lExit :: tail := by
+/-- A successful `parseAfterInit` reconstructs the guard, body, step, and exit suffix. -/
+private theorem parseAfterInit_eq {hdr : InitHeader} {rest : List (Instr Nat)} {lp : Loop}
+    {post : List (Instr Nat)}
+    (h :
+      parseAfterInit hdr.bound hdr.counter hdr.test hdr.lo hdr.hi hdr.lHead hdr.boundOp rest =
+        some (lp, post)) :
+    AfterInitOut hdr rest lp post := by
   unfold parseAfterInit at h
   split at h <;> (try simp at h)
-  · obtain ⟨⟨⟨⟨rfl, hb⟩, rfl⟩, rfl⟩, b, hp, rfl⟩ := h
-    obtain ⟨rfl, t, rfl⟩ := splitLoopEnd_eq hp
-    exact
-      ⟨by simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc], rfl,
-        rfl, rfl, rfl, rfl, rfl, t, rfl⟩
-  · obtain ⟨⟨⟨rfl, hb⟩, rfl⟩, b, hp, rfl⟩ := h
-    obtain ⟨rfl, t, rfl⟩ := splitLoopEnd_eq hp
-    exact
-      ⟨by simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc], rfl,
-        rfl, rfl, rfl, rfl, rfl, t, rfl⟩
+  all_goals
+    have hcond := h.1
+    obtain ⟨b, hp, hlp⟩ := h.2
+    subst hlp
+    obtain ⟨hsplit, tail, rfl⟩ := splitLoopEnd_eq hp
+    refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl, tail, rfl⟩
+    simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, InitHeader.boundOp, hcond, hsplit,
+      List.append_assoc]
 
+/-- A successful `parseLoop` splits `code` into `lp.toInstrs` followed by a suffix starting at
+`lp.lExit`. -/
 public theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) :
     code = lp.toInstrs ++ post ∧ ∃ tail, post = .label lp.lExit :: tail := by
   unfold parseLoop at h
   split at h <;> (try simp at h)
-  all_goals
-    first
-    | (obtain ⟨⟨rfl, rfl⟩, hp⟩ := h)
-    | (obtain ⟨rfl, hp⟩ := h)
-    obtain ⟨hcode, h1, h2, _, h4, h5, _, ht⟩ := parseAfterInit_eq rfl hp
-    exact
-      ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
+  · rename_i b hi counter lo lHead test c1 b1 rest
+    obtain ⟨hcond, hp⟩ := h
+    obtain ⟨rfl, rfl⟩ := hcond
+    have out := parseAfterInit_eq (hdr := ⟨some b1, c1, test, lo, hi, lHead⟩) hp
+    refine ⟨?_, out.hasExit⟩
+    simpa [Loop.toInstrs, Loop.initInstrs, InitHeader.boundOp, out.boundEq, out.counterEq, out.loEq,
+      out.hiEq, List.append_assoc] using out.codeEq
+  · rename_i counter lo lHead test c1 hi rest
+    obtain ⟨rfl, hp⟩ := h
+    have out := parseAfterInit_eq (hdr := ⟨none, c1, test, lo, hi, lHead⟩) hp
+    refine ⟨?_, out.hasExit⟩
+    simpa [Loop.toInstrs, Loop.initInstrs, InitHeader.boundOp, out.boundEq, out.counterEq, out.loEq,
+      out.hiEq, List.append_assoc] using out.codeEq
 
+/-- A parsed loop consumes at least one instruction, so `post` is strictly shorter than `code`. -/
 public theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) : post.length < code.length := by
   obtain ⟨rfl, _⟩ := parseLoop_eq h
-  simp [Loop.toInstrs, Loop.initInstrs, Loop.guardInstrs, Loop.stepInstrs]; omega
+  simp [Loop.toInstrs, Loop.initInstrs, Loop.guardInstrs, Loop.stepInstrs]
+  omega
 
 /-! ## Safety and unrolling -/
 
 /-- The guard slots `lp` uses internally and hides from the body and surroundings. -/
-@[expose] public def guardRegs (lp : Loop) : List Nat :=
+@[expose]
+public def guardRegs (lp : Loop) : List Nat :=
   [lp.test] ++ lp.bound.toList
 
-/-- All slots owned by `lp` (the counter plus its guard slots). -/
-@[expose] public def scratch (lp : Loop) : List Nat :=
+/-- All slots owned by `lp`, combining the counter and its guard slots. -/
+@[expose]
+public def scratch (lp : Loop) : List Nat :=
   lp.counter :: guardRegs lp
 
 /-- Internal control labels introduced by `lp`'s guard. -/
-@[expose] public def loopLabels (lp : Loop) : List Nat :=
+@[expose]
+public def loopLabels (lp : Loop) : List Nat :=
   [lp.lHead, lp.lThen] ++ lp.lAfter.toList
 
 /-- Whether `body` contains a backward jump to an earlier label defined in `body`. -/
-@[expose] public def hasBackEdge (body : List (Instr Nat)) : Bool :=
+@[expose]
+public def hasBackEdge (body : List (Instr Nat)) : Bool :=
   go [] body
 where go (seen : List Nat) : List (Instr Nat) → Bool
     | [] => false
@@ -228,8 +300,9 @@ where go (seen : List Nat) : List (Instr Nat) → Bool
     | i :: rest => (jumpTargetsInstr i).any (seen.contains ·) || go seen rest
 
 /-- Check that `lp` is safely isolated from `done`, `post` and its own body, and fits `width`. -/
-@[expose] public def loopSafeOk (width : Nat) (done : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
-    Bool :=
+@[expose]
+public def loopSafeOk (width : Nat) (done : List (Instr Nat)) (lp : Loop)
+    (post : List (Instr Nat)) : Bool :=
   let gr := guardRegs lp
   let sc := scratch lp
   let ll := loopLabels lp
@@ -250,47 +323,65 @@ where go (seen : List Nat) : List (Instr Nat) → Bool
         (jumpTargetsInstr i).all (fun t => decide (t ∉ ll ∧ t ∉ internal)))
 
 /-- Semantic isolation conditions checked by `loopSafeOk`. All fields are proofs. -/
-public structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
-    Prop where
+public structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop)
+    (post : List (Instr Nat)) : Prop where
+  /-- the initial counter fits in `width` bits -/
   loLt : lp.lo < 2 ^ width
+  /-- the exclusive upper bound fits in `width` bits -/
   hiLt : lp.hi < 2 ^ width
+  /-- the counter slot and guard test slot are distinct -/
   counterNeTest : lp.counter ≠ lp.test
+  /-- any bound slot is distinct from both the counter and guard test slots -/
   boundNe : ∀ b, lp.bound = some b → b ≠ lp.counter ∧ b ≠ lp.test
+  /-- the loop body contains no call instructions -/
   bodyNoCall :
     ∀ i ∈ lp.body,
       match i with
       | .call _ _ _ _ => False
       | _ => True
+  /-- no body instruction reads a guard slot -/
   bodyUses : ∀ i ∈ lp.body, ∀ r ∈ Backend.usesOf i, r ∉ guardRegs lp
+  /-- no body instruction writes a loop scratch slot -/
   bodyDefs : ∀ i ∈ lp.body, ∀ r ∈ Backend.defsOf i, r ∉ scratch lp
+  /-- no body instruction jumps to an internal guard label -/
   bodyJumps : ∀ i ∈ lp.body, ∀ t ∈ jumpTargetsInstr i, t ∉ loopLabels lp
+  /-- no surrounding instruction reads a loop scratch slot -/
   outerUses : ∀ i ∈ pre ++ post, ∀ r ∈ Backend.usesOf i, r ∉ scratch lp
+  /-- no surrounding instruction jumps into the loop guard or body -/
   outerJumps : ∀ i ∈ pre ++ post, ∀ t ∈ jumpTargetsInstr i, t ∉ loopLabels lp ∧ t ∉ labelsOf lp.body
 
+/-- A passing `loopSafeOk` check implies the semantic `LoopSafe` conditions. -/
 public theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
     {post : List (Instr Nat)} (h : loopSafeOk width pre lp post = true) :
     LoopSafe width pre lp post := by
   simp only [loopSafeOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hlo, hhi⟩, hct⟩, hb⟩, hbody⟩, houter⟩ := h
   refine
-    ⟨hlo, hhi, hct, fun b hbeq => by
-      rw [hbeq] at hb; simpa using hb, fun i hi => ?_, fun i hi r hr => (hbody i hi).1.1.2 r hr,
-      fun i hi r hr => (hbody i hi).1.2 r hr, fun i hi t ht => (hbody i hi).2 t ht, fun i hi r hr =>
-      (houter i hi).1 r hr, fun i hi t ht => (houter i hi).2 t ht⟩
-  have hnc := (hbody i hi).1.1.1
-  cases i <;>
-    first
-    | exact trivial
-    | exact absurd hnc Bool.false_ne_true
+    { loLt := by simp [h]
+      hiLt := by simp [h]
+      counterNeTest := by simp [h]
+      boundNe := fun b hbeq => by
+        have hb := h.1.1.2
+        rw [hbeq] at hb
+        simpa using hb
+      bodyNoCall := fun i hi => by
+        have hbi := h.1.2 i hi
+        cases i <;> simp_all
+      bodyUses := fun i hi r hr => by simp [h.1.2 i hi, hr]
+      bodyDefs := fun i hi r hr => by simp [h.1.2 i hi, hr]
+      bodyJumps := fun i hi t ht => by simp [h.1.2 i hi, ht]
+      outerUses := fun i hi r hr => by simp [h.2 i hi, hr]
+      outerJumps := fun i hi t ht => by simp [h.2 i hi, ht] }
 
 /-- Map labels in `internal` to `base + idx`, keeping external labels unchanged. -/
-@[expose] public def renameForBase (internal : List Nat) (base l : Nat) : Nat :=
+@[expose]
+public def renameForBase (internal : List Nat) (base l : Nat) : Nat :=
   match internal.idxOf? l with
   | some idx => base + idx
   | none => l
 
 /-- Emit iterations `k .. k + rem - 1` of `lp` with fresh labels starting at `fresh`. -/
-@[expose] public def unrollFromIter (lp : Loop) (internal : List Nat) (fresh k : Nat) : Nat → List (Instr Nat)
+@[expose]
+public def unrollFromIter (lp : Loop) (internal : List Nat) (fresh k : Nat) : Nat → List (Instr Nat)
   | 0 => []
   | rem + 1 =>
     let f := renameForBase internal (fresh + k * internal.length)
@@ -298,13 +389,16 @@ public theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loo
       unrollFromIter lp internal fresh (k + 1) rem
 
 /-- Count instructions other than `tick` in a list. -/
-@[expose] public def nonTickCount (code : List (Instr Nat)) : Nat :=
+@[expose]
+public def nonTickCount (code : List (Instr Nat)) : Nat :=
   (code.filter fun
       | .tick _ => false
       | _ => true).length
 
 /-- Unroll eligible constant-bound loops in `xs` given previously scanned code `done`. -/
-@[expose] public def unrollScan (width fresh extraUsed : Nat) (done xs : List (Instr Nat)) : List (Instr Nat) :=
+@[expose]
+public def unrollScan (width fresh extraUsed : Nat) (done xs : List (Instr Nat)) :
+    List (Instr Nat) :=
   match xs with
   | [] => []
   | i :: rest =>
@@ -333,7 +427,8 @@ decreasing_by
   · simp_all
 
 /-- Unroll small loops with constant bounds in `code` for word width `width`. -/
-@[expose] public def unrollCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose]
+public def unrollCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
   if !(labelsOf code).Nodup then code
   else
     let fresh := (labelsOf code ++ jumpTargets code).foldl max 0 + 1
@@ -343,7 +438,8 @@ decreasing_by
 
 /-- `UnrollBody lp k f slice` says `slice` is iteration `k` of `lp` with internal labels
 renamed by `f`, leaving labels outside `labelsOf lp.body` unchanged. -/
-@[expose] public def UnrollBody (lp : Loop) (k : Nat) (f : Nat → Nat) (slice : List (Instr Nat)) : Prop :=
+@[expose]
+public def UnrollBody (lp : Loop) (k : Nat) (f : Nat → Nat) (slice : List (Instr Nat)) : Prop :=
   slice = .mov lp.counter (.imm (lp.lo + k)) :: lp.body.map (renameInstrLabels f) ∧
     (∀ l, l ∉ labelsOf lp.body → f l = l) ∧ ((labelsOf lp.body).map f).Nodup
 
@@ -357,7 +453,9 @@ public inductive UnrollTail (lp : Loop) : Nat → Nat → List (Instr Nat) → P
     UnrollTail lp k count (body ++ rest)
 
 /-- Check that `xs` consists of iterations `k .. count - 1` of `lp`. -/
-@[expose] public def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) : Except String Unit :=
+@[expose]
+public def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) :
+    Except String Unit :=
   if _hk : count ≤ k then
     if xs == [] then .ok () else .error "trailing instructions in unrolled loop"
   else
@@ -378,13 +476,17 @@ public inductive UnrollTail (lp : Loop) : Nat → Nat → List (Instr Nat) → P
     | _ => .error "missing counter assignment in unrolled iteration"
 termination_by count - k
 
+/-- A passing `checkUnrollTail` check establishes the inductive `UnrollTail` specification. -/
 public theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)}
     (h : checkUnrollTail lp k count xs = .ok ()) : UnrollTail lp k count xs := by
-  unfold checkUnrollTail at h; dsimp only at h
+  unfold checkUnrollTail at h
+  dsimp only at h
   split at h
   · rename_i hk
     split at h <;> (try contradiction)
-    rename_i heq; rw [beq_iff_eq.mp heq]; exact .done k count hk
+    rename_i heq
+    rw [beq_iff_eq.mp heq]
+    exact .done k count hk
   · rename_i hk
     have hlt : k < count := Nat.lt_of_not_ge hk
     iterate 4 (split at h <;> try contradiction)
@@ -400,7 +502,8 @@ public theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Ins
 termination_by count - k
 
 /-- Check that `unrolled` is a valid unrolling of `lp` surrounded by `done` and `post`. -/
-@[expose] public def checkLoopStep (width : Nat) (done : List (Instr Nat)) (lp : Loop)
+@[expose]
+public def checkLoopStep (width : Nat) (done : List (Instr Nat)) (lp : Loop)
     (post unrolled : List (Instr Nat)) : Except String Unit :=
   if _hsafe : loopSafeOk width done lp post = true then
     let oldLabels := labelsOf (done ++ lp.toInstrs ++ post)
@@ -413,7 +516,8 @@ termination_by count - k
   else .error "loop is not isolated for unrolling"
 
 /-- Check `oldRest` against `newRest` given already-verified prefix `done`. -/
-@[expose] public def checkFrom (width : Nat) (done oldRest newRest : List (Instr Nat)) : Except String Unit :=
+@[expose]
+public def checkFrom (width : Nat) (done oldRest newRest : List (Instr Nat)) : Except String Unit :=
   match oldRest, newRest with
   | [], [] => .ok ()
   | [], _ :: _ => .error "extra instructions after loop unrolling"
@@ -439,7 +543,9 @@ decreasing_by
   · exact parseLoop_length_lt _hParse
 
 /-- Validate that `code'` is a sound unrolling of `fn.code` for word width `width`. -/
-@[expose] public def checkUnroll (width : Nat) (fn : Fn Nat) (code' : List (Instr Nat)) : Except String Unit :=
+@[expose]
+public def checkUnroll (width : Nat) (fn : Fn Nat) (code' : List (Instr Nat)) :
+    Except String Unit :=
   if code' == fn.code then .ok ()
   else
     if !(labelsOf fn.code).Nodup then .error "the function defines duplicate labels"

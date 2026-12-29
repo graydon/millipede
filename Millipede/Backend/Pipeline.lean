@@ -35,11 +35,13 @@ open Millipede.Lin
 variable {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
 
 /-- The locations a function over locations names, its parameters included. -/
-@[expose] public def locsOf {L : Type} (fn : Fn L) : List L :=
+@[expose]
+public def locsOf {L : Type} (fn : Fn L) : List L :=
   fn.params ++ fn.code.flatMap fun instr => usesOf instr ++ defsOf instr
 
 /-- Check that every location of an allocated function is one the allocator may assign. -/
-@[expose] public def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) : Except String Unit :=
+@[expose]
+public def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) : Except String Unit :=
   match (locsOf fn).find? fun loc => !conv.assignable fn.stackSlots loc with
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
@@ -50,7 +52,8 @@ target whose register convention `conv` enables its target-specific passes: targ
 takes indexed loads and stores run `fuseIndexPass`, and the others run strength reduction of loop
 addresses; targets whose selector supports `rol32` run `Rotate.pass`. Each pass is proved or
 validated, and `Opt.optimise_keeps` covers the list. -/
-@[expose] public def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
+@[expose]
+public def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
   [ConstFold.pass width, Unroll.pass width, ConstFold.pass width, FrameMem.pass width,
       { name := "copies", run := fun fn => propagateCopies fn.code,
         trust := .proved fun fn => propagateCopies_keeps fn },
@@ -62,7 +65,8 @@ validated, and `Opt.optimise_keeps` covers the list. -/
 
 /-- The backend's passes over one Lin function: branches, the optimiser at words of `width` bits,
 allocation for `conv`, and checks. -/
-@[expose] public def runFn (conv : RegConv R) (width : Nat) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
+@[expose]
+public def runFn (conv : RegConv R) (width : Nat) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
   let optimised : Fn Nat := Opt.optimise (passes conv width) branched
@@ -73,11 +77,14 @@ allocation for `conv`, and checks. -/
 omit [DecidableEq R] [Repr R] [Inhabited R] in
 /-- What each of the optimiser's passes did to a function after the branch pass, one line per
 pass. -/
-@[expose] public def optReport (conv : RegConv R) (width : Nat) (fn : Fn Nat) : List String :=
+@[expose]
+public def optReport (conv : RegConv R) (width : Nat) (fn : Fn Nat) : List String :=
   Opt.report (passes conv width) (branchFn fn)
 
 /-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
-@[expose] public def runFns (conv : RegConv R) (width : Nat) : List (Fn Nat) → Except String (List (Fn (Loc R)))
+@[expose]
+public def runFns (conv : RegConv R) (width : Nat) :
+    List (Fn Nat) → Except String (List (Fn (Loc R)))
   | [] => .ok []
   | fn :: fns =>
     match runFn conv width fn with
@@ -85,19 +92,22 @@ pass. -/
     | .error msg => .error s!"{fn.name}: {msg}"
 
 /-- The backend's passes over Lin on a module. -/
-@[expose] public def run (conv : RegConv R) (width : Nat) (mod : Module Nat) : Except String (Module (Loc R)) := do
+@[expose]
+public def run (conv : RegConv R) (width : Nat) (mod : Module Nat) :
+    Except String (Module (Loc R)) := do
   let fns ← runFns conv width mod.fns
   return { name := mod.name, fns, externs := mod.externs }
 
 /-- When the backend accepts a list of functions, it gives at each index what `runFn` gives. -/
-private theorem runFns_ok {conv : RegConv R} {width : Nat} {fns : List (Fn Nat)} {fns' : List (Fn (Loc R))}
-    (ok : runFns conv width fns = .ok fns') :
+private theorem runFns_ok {conv : RegConv R} {width : Nat} {fns : List (Fn Nat)}
+    {fns' : List (Fn (Loc R))} (ok : runFns conv width fns = .ok fns') :
     fns'.length = fns.length ∧
       ∀ (i : Nat) (fn : Fn Nat),
         fns[i]? = some fn → ∃ fn', fns'[i]? = some fn' ∧ runFn conv width fn = .ok fn' := by
   induction fns generalizing fns' with
   | nil =>
-    cases ok; simp
+    cases ok
+    simp
   | cons fn fns ih =>
     simp only [runFns] at ok
     split at ok <;> cases hrest : runFns conv width fns <;> simp [hrest, Except.map] at ok

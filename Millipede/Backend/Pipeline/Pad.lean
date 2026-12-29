@@ -63,28 +63,36 @@ public theorem unpad_padded {fits : Instr Nat → Instr Nat → Bool} :
     · exact ⟨.keep instr pad, by simp [len]⟩
     · exact ⟨.pad pad, by simp [len]⟩
 
+/-- Result of inverting `Padded (instr :: rest) padded`. This is proof-only evidence. -/
+private structure ConsInvOut (padded : List (Instr Nat)) (instr : Instr Nat)
+    (rest : List (Instr Nat)) (n : Nat) (rest' : List (Instr Nat)) : Prop where
+  /-- `padded` consists of `n` leading `tick 0` instructions followed by `instr :: rest'` -/
+  paddedEq : padded = List.replicate n (.tick 0) ++ instr :: rest'
+  /-- the tails `rest` and `rest'` remain padded -/
+  restPad : Padded rest rest'
+
 /-- An instruction of the old code is the next one of the padded code after some `tick 0`. -/
 private theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded code padded) :
     ∀ {instr : Instr Nat} {rest : List (Instr Nat)},
       code = instr :: rest →
-        ∃ (n : Nat) (rest' : List (Instr Nat)),
-          padded = List.replicate n (.tick 0) ++ instr :: rest' ∧ Padded rest rest' := by
+        ∃ (n : Nat) (rest' : List (Instr Nat)), ConsInvOut padded instr rest n rest' := by
   induction pad with
   | nil =>
-    intro _ _ h; cases h
+    intro _ _ h
+    cases h
   | keep instr pad _ =>
     intro _ _ h
     cases h
-    exact ⟨0, _, rfl, pad⟩
+    exact ⟨0, _, ⟨rfl, pad⟩⟩
   | pad _ ih =>
     intro _ _ h
-    obtain ⟨n, rest', rfl, pad'⟩ := ih h
-    exact ⟨n + 1, rest', by simp [List.replicate_succ], pad'⟩
+    obtain ⟨n, rest', out⟩ := ih h
+    exact ⟨n + 1, rest', ⟨by simp [List.replicate_succ, out.paddedEq], out.restPad⟩⟩
 
 /-- A label the old code finds is found in the padded code where the rest of the codes are padded
 alike. -/
-public theorem Padded.findLabel {code padded : List (Instr Nat)} (pad : Padded code padded) {l p : Nat}
-    (found : findLabel code l = some p) :
+public theorem Padded.findLabel {code padded : List (Instr Nat)} (pad : Padded code padded)
+    {l p : Nat} (found : findLabel code l = some p) :
     ∃ j, Lin.findLabel padded l = some j ∧ Padded (code.drop p) (padded.drop j) := by
   induction pad generalizing p with
   | nil => simp [Lin.findLabel] at found
@@ -146,16 +154,21 @@ public theorem setVals_agree {vals vals' after after' : Nat → Word width} {dst
       intro x hx
       refine ih h h' x ?_
       by_cases hd : x = dst
-      · subst hd; left; simp only [setVal, ↓reduceIte]
+      · subst hd
+        left
+        simp only [setVal, ↓reduceIte]
       · simp only [List.mem_cons, hd, false_or] at hx
         rcases hx with same | mem
-        · left; simp only [setVal, hd, ↓reduceIte, same]
-        · right; exact mem
+        · left
+          simp only [setVal, hd, ↓reduceIte, same]
+        · right
+          exact mem
 
 /-- Two configurations that one instruction leaves from two states: the same return, or running
 states that differ from each other only in index and valuation, agree on `agree`, and are both
 after the instruction or both at a label mapped by `f`. This is a `Prop`. -/
-@[expose] public def StepsAlikeWith (f : Nat → Nat) (code code' : List (Instr Nat)) (pc pc' : Nat)
+@[expose]
+public def StepsAlikeWith (f : Nat → Nat) (code code' : List (Instr Nat)) (pc pc' : Nat)
     (agree : Nat → Prop) : Config Nat width → Config Nat width → Prop
   | .returned out, .returned out' => out' = out
   | .running state, .running state' =>
@@ -170,7 +183,8 @@ after the instruction or both at a label mapped by `f`. This is a `Prop`. -/
 /-- Two configurations that one instruction leaves from two states: the same return, or running
 states that differ from each other only in index and valuation, agree on `agree`, and are both
 after the instruction or both at a label. This is a `Prop`. -/
-@[expose] public def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → Prop) :
+@[expose]
+public def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → Prop) :
     Config Nat width → Config Nat width → Prop
   | .returned out, .returned out' => out' = out
   | .running state, .running state' =>
@@ -182,8 +196,25 @@ after the instruction or both at a label. This is a `Prop`. -/
         ∃ l, Lin.findLabel code l = some state.pc ∧ Lin.findLabel code' l = some state'.pc)
   | _, _ => False
 
-/-- The same instruction (up to label renaming `f`) at the index of each of two states, which
-differ only in index and valuation and agree on what the instruction reads. -/
+/-- Two codes and two states executing one matching instruction under a shared `setting`. This is
+data. -/
+public structure StepPairCtx (width : Nat) where
+  /-- execution setting shared by both runs -/
+  setting : Setting Nat width
+  /-- source instruction list -/
+  code : List (Instr Nat)
+  /-- target instruction list -/
+  code' : List (Instr Nat)
+  /-- source state before the step -/
+  state : State Nat width
+  /-- target state before the step -/
+  state' : State Nat width
+  /-- source instruction at `state.pc` -/
+  instr : Instr Nat
+
+/-- The same instruction up to label renaming `f` at the index of each of two states, which
+differ only in index and valuation and agree on what the instruction reads. This is proof-only
+evidence. -/
 public structure RenamedInstr (f : Nat → Nat) (code code' : List (Instr Nat))
     (state state' : State Nat width) (instr : Instr Nat) : Prop where
   /-- the instruction of the first code -/
@@ -201,8 +232,8 @@ public structure RenamedInstr (f : Nat → Nat) (code code' : List (Instr Nat))
   labels :
     ∀ l p,
       (match instr with
-      | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
-      | _ => False) →
+        | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
+        | _ => False) →
         Lin.findLabel code l = some p → ∃ p', Lin.findLabel code' (f l) = some p'
 
 /-- The same instruction at the index of each of two states, which differ only in index and
@@ -223,187 +254,339 @@ public structure SameInstr (code code' : List (Instr Nat)) (state state' : State
   /-- the second code has every label the first has -/
   labels : ∀ l p, Lin.findLabel code l = some p → ∃ p', Lin.findLabel code' l = some p'
 
-/-- **One instruction (up to label renaming `f`) run from two states that agree on what it reads
-leaves states alike**. -/
-public theorem step_renamed (f : Nat → Nat) (setting : Setting Nat width)
-    {code code' : List (Instr Nat)} {state state' : State Nat width} {instr : Instr Nat}
-    (same : RenamedInstr f code code' state state' instr) {config : Config Nat width}
-    (h : step setting code state = some config) :
+/-- Operand evaluation agrees across two states that agree on `usesOf instr`. -/
+private theorem eval_eq {state state' : State Nat width} {instr : Instr Nat}
+    (reads : ∀ x ∈ usesOf instr, state'.vals x = state.vals x) (op : Operand Nat)
+    (sub : ∀ x ∈ operandLocs op, x ∈ usesOf instr) :
+    Operand.eval state'.vals op = Operand.eval state.vals op :=
+  Operand.eval_agree fun x hx => reads x (sub x hx)
+
+/-- Operand list evaluation agrees across two states that agree on `usesOf instr`. -/
+private theorem evalList_eq {state state' : State Nat width} {instr : Instr Nat}
+    (reads : ∀ x ∈ usesOf instr, state'.vals x = state.vals x) (ops : List (Operand Nat))
+    (sub : ∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf instr) :
+    Operand.evalList state'.vals ops = Operand.evalList state.vals ops :=
+  Operand.evalList_agree fun x hx => reads x (sub x hx)
+
+/-- Setting one destination `dst` to the same value preserves slot agreement across both states. -/
+private theorem set1_agree {state state' : State Nat width} {instr : Instr Nat} (dst : Nat)
+    (value : Word width) (defs : defsOf instr = [dst]) :
+    ∀ x,
+      (state'.vals x = state.vals x ∨ x ∈ defsOf instr) →
+        setVal state'.vals dst value x = setVal state.vals dst value x := by
+  intro x hx
+  rw [defs] at hx
+  simp only [setVal]
+  split
+  · rfl
+  · rename_i hd
+    rcases hx with hx | hx
+    · exact hx
+    · exact absurd (List.mem_singleton.mp hx) hd
+
+/-- An instruction with no definitions preserves existing slot agreement. -/
+private theorem nodef_agree {state state' : State Nat width} {instr : Instr Nat}
+    (nodefs : defsOf instr = []) :
+    ∀ x, (state'.vals x = state.vals x ∨ x ∈ defsOf instr) → state'.vals x = state.vals x := by
+  intro x hx
+  rcases hx with hx | hx
+  · exact hx
+  · simp only [nodefs, List.not_mem_nil] at hx
+
+/-- Evidence that `ctx.instr` jumps to label `l` without defining any slots. This is proof-only
+evidence. -/
+private structure JumpAlikeOk (ctx : StepPairCtx width) (l : Nat) (config : Config Nat width) :
+    Prop where
+  /-- `ctx.instr` defines no slots -/
+  nodefs : defsOf ctx.instr = []
+  /-- `l` is the jump target of `ctx.instr` -/
+  target :
+    match ctx.instr with
+    | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
+    | _ => False
+  /-- the jump succeeds to `config` in `ctx.code` -/
+  jumped : ctx.state.jump ctx.code l = some config
+
+/-- Jumping to label `l` in `ctx.code` matches jumping to `f l` in `ctx.code'`. -/
+private theorem jumpAlike {f : Nat → Nat} (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr) {l : Nat}
+    {config : Config Nat width} (ok : JumpAlikeOk ctx l config) :
     ∃ config',
-      step setting code' state' = some config' ∧
-        StepsAlikeWith f code code' state.pc state'.pc
-          (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
-  obtain ⟨old, new, rest, reads, labels⟩ := same
-  -- every operand the instruction reads has the same word in both states
-  have ev :
-    ∀ op : Operand Nat,
-      (∀ x ∈ operandLocs op, x ∈ usesOf instr) →
-        Operand.eval state'.vals op = Operand.eval state.vals op :=
-    fun op sub => Operand.eval_agree fun x hx => reads x (sub x hx)
-  have evs :
-    ∀ ops : List (Operand Nat),
-      (∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf instr) →
-        Operand.evalList state'.vals ops = Operand.evalList state.vals ops :=
-    fun ops sub => Operand.evalList_agree fun x hx => reads x (sub x hx)
-  -- a jump of the old code to a label is one of the new code to the renamed label
-  have jump :
-    ∀ l config,
-      defsOf instr = [] →
-        (match instr with
-        | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
-        | _ => False) →
-        state.jump code l = some config →
-        ∃ config',
-          state'.jump code' (f l) = some config' ∧
-            StepsAlikeWith f code code' state.pc state'.pc
-              (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
-    intro l config nodefs hl hj
-    obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp hj
-    obtain ⟨p', hp'⟩ := labels l p hl hp
-    refine ⟨.running { state' with pc := p' }, by simp only [State.jump, hp', Option.map_some], ?_⟩
-    refine ⟨by rw [rest], fun x hx => ?_, Or.inr ⟨l, hp, hp'⟩⟩
-    rcases hx with hx | hx
-    · exact hx
-    · simp only [nodefs, List.not_mem_nil] at hx
-  -- an instruction that goes on to the next one
-  have next :
-    ∀ (vals : Nat → Word width) (vals' : Nat → Word width),
-      (∀ x, (state'.vals x = state.vals x ∨ x ∈ defsOf instr) → vals' x = vals x) →
-        StepsAlikeWith f code code' state.pc state'.pc
-          (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) (state.next vals)
-          (state'.next vals') :=
-    fun _ _ agree => ⟨by rw [rest], agree, Or.inl ⟨rfl, rfl⟩⟩
-  -- setting one destination keeps the agreement
-  have set1 :
-    ∀ (dst : Nat) (value : Word width),
-      defsOf instr = [dst] →
-        ∀ x,
-          (state'.vals x = state.vals x ∨ x ∈ defsOf instr) →
-            setVal state'.vals dst value x = setVal state.vals dst value x := by
-    intro dst value defs x hx
-    rw [defs] at hx
-    simp only [setVal]
-    split
-    · rfl
-    · rename_i hd
-      rcases hx with hx | hx
-      · exact hx
-      · exact absurd (List.mem_singleton.mp hx) hd
-  have mem' : state'.mem = state.mem := by rw [rest]
-  have world' : state'.world = state.world := by rw [rest]
-  have cost' : state'.cost = state.cost := by rw [rest]
-  have calls' : state'.calls = state.calls := by rw [rest]
-  -- an instruction that writes nothing keeps the agreement
-  have nodef :
-    defsOf instr = [] →
-      ∀ x, (state'.vals x = state.vals x ∨ x ∈ defsOf instr) → state'.vals x = state.vals x := by
-    intro nodefs x hx
-    rcases hx with hx | hx
-    · exact hx
-    · simp only [nodefs, List.not_mem_nil] at hx
-  cases instr with
+      ctx.state'.jump ctx.code' (f l) = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp ok.jumped
+  obtain ⟨p', hp'⟩ := same.labels l p ok.target hp
+  refine
+    ⟨.running { ctx.state' with pc := p' }, by simp only [State.jump, hp', Option.map_some], ?_⟩
+  exact ⟨by rw [same.rest], nodef_agree ok.nodefs, Or.inr ⟨l, hp, hp'⟩⟩
+
+/-- Arithmetic and address-producing instructions step alike under `RenamedInstr`. -/
+private theorem step_renamed_arith {f : Nat → Nat} (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr)
+    {config : Config Nat width} (h : step ctx.setting ctx.code ctx.state = some config)
+    (hKind :
+      match ctx.instr with
+      | .mov .. | .bin .. | .frameAddr .. => True
+      | _ => False) :
+    ∃ config',
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  have hold := same.old
+  have hnew := same.new
+  have hreads := same.reads
+  cases hI : ctx.instr with
   | mov dst src =>
-    rw [step_mov setting old] at h; cases h
-    refine ⟨_, step_mov setting new, ?_⟩
-    rw [ev src fun _ hx => hx]
-    exact next _ _ (set1 dst _ rfl)
+    rw [hI] at hold hnew hreads
+    rw [step_mov ctx.setting hold] at h
+    cases h
+    refine ⟨_, step_mov ctx.setting hnew, ?_⟩
+    rw [eval_eq hreads src fun _ hx => hx]
+    exact ⟨by rw [same.rest], set1_agree dst _ rfl, Or.inl ⟨rfl, rfl⟩⟩
   | bin dst op lhs rhs =>
-    rw [step_bin setting old] at h; cases h
-    refine ⟨_, step_bin setting new, ?_⟩
-    rw [ev lhs (fun _ => List.mem_append_left _), ev rhs (fun _ => List.mem_append_right _)]
-    exact next _ _ (set1 dst _ rfl)
+    rw [hI] at hold hnew hreads
+    rw [step_bin ctx.setting hold] at h
+    cases h
+    refine ⟨_, step_bin ctx.setting hnew, ?_⟩
+    rw [eval_eq hreads lhs (fun _ => List.mem_append_left _),
+      eval_eq hreads rhs (fun _ => List.mem_append_right _)]
+    exact ⟨by rw [same.rest], set1_agree dst _ rfl, Or.inl ⟨rfl, rfl⟩⟩
   | frameAddr dst offset =>
-    rw [step_frameAddr setting old] at h; cases h
-    exact ⟨_, step_frameAddr setting new, next _ _ (set1 dst _ rfl)⟩
+    rw [hI] at hold hnew
+    rw [step_frameAddr ctx.setting hold] at h
+    cases h
+    exact
+      ⟨_, step_frameAddr ctx.setting hnew, by rw [same.rest], set1_agree dst _ rfl,
+        Or.inl ⟨rfl, rfl⟩⟩
+  | _ =>
+    rw [hI] at hKind
+    exact False.elim hKind
+
+/-- Load and store instructions step alike under `RenamedInstr`. -/
+private theorem step_renamed_mem {f : Nat → Nat} (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr)
+    {config : Config Nat width} (h : step ctx.setting ctx.code ctx.state = some config)
+    (hKind :
+      match ctx.instr with
+      | .load .. | .store .. | .loadIdx .. | .storeIdx .. => True
+      | _ => False) :
+    ∃ config',
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  have mem' : ctx.state'.mem = ctx.state.mem := by rw [same.rest]
+  have world' : ctx.state'.world = ctx.state.world := by rw [same.rest]
+  have cost' : ctx.state'.cost = ctx.state.cost := by rw [same.rest]
+  have calls' : ctx.state'.calls = ctx.state.calls := by rw [same.rest]
+  have hold := same.old
+  have hnew := same.new
+  have hreads := same.reads
+  cases hI : ctx.instr with
   | load dst w addr offset =>
-    rw [step_load setting old] at h
+    rw [hI] at hold hnew hreads
+    rw [step_load ctx.setting hold] at h
     obtain ⟨value, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [step_load setting new, ev addr fun _ hx => hx, mem', hv, Option.map_some]
-    exact ⟨_, rfl, next _ _ (set1 dst _ rfl)⟩
+    rw [step_load ctx.setting hnew, eval_eq hreads addr fun _ hx => hx, mem', hv, Option.map_some]
+    exact ⟨_, rfl, by rw [same.rest], set1_agree dst _ rfl, Or.inl ⟨rfl, rfl⟩⟩
   | store w addr offset src =>
-    rw [step_store setting old] at h
+    rw [hI] at hold hnew hreads
+    rw [step_store ctx.setting hold] at h
     obtain ⟨mem, hm, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [step_store setting new, ev addr (fun _ => List.mem_append_left _),
-      ev src (fun _ => List.mem_append_right _), mem', hm, Option.map_some]
-    exact ⟨_, rfl, by rw [world', cost', calls'], nodef rfl, Or.inl ⟨rfl, rfl⟩⟩
-  | loadIdx dst w base index scale offset =>
-    rw [step_loadIdx setting old] at h
+    rw [step_store ctx.setting hnew, eval_eq hreads addr (fun _ => List.mem_append_left _),
+      eval_eq hreads src (fun _ => List.mem_append_right _), mem', hm, Option.map_some]
+    exact ⟨_, rfl, by rw [world', cost', calls'], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
+  | loadIdx dst w base index scale
+    offset =>
+    rw [hI] at hold hnew hreads
+    rw [step_loadIdx ctx.setting hold] at h
     obtain ⟨value, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [step_loadIdx setting new, ev base (fun _ => List.mem_append_left _),
-      ev index (fun _ => List.mem_append_right _), mem', hv, Option.map_some]
-    exact ⟨_, rfl, next _ _ (set1 dst _ rfl)⟩
-  | storeIdx w base index scale offset src =>
-    rw [step_storeIdx setting old] at h
+    rw [step_loadIdx ctx.setting hnew, eval_eq hreads base (fun _ => List.mem_append_left _),
+      eval_eq hreads index (fun _ => List.mem_append_right _), mem', hv, Option.map_some]
+    exact ⟨_, rfl, by rw [same.rest], set1_agree dst _ rfl, Or.inl ⟨rfl, rfl⟩⟩
+  | storeIdx w base index scale offset
+    src =>
+    rw [hI] at hold hnew hreads
+    rw [step_storeIdx ctx.setting hold] at h
     obtain ⟨mem, hm, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [step_storeIdx setting new,
-      ev base (fun _ hx => List.mem_append_left _ (List.mem_append_left _ hx)),
-      ev index (fun _ hx => List.mem_append_left _ (List.mem_append_right _ hx)),
-      ev src (fun _ => List.mem_append_right _), mem', hm, Option.map_some]
-    exact ⟨_, rfl, by rw [world', cost', calls'], nodef rfl, Or.inl ⟨rfl, rfl⟩⟩
-  | call sym args dsts =>
-    rw [step_call setting old] at h
+    rw [step_storeIdx ctx.setting hnew,
+      eval_eq hreads base (fun _ hx => List.mem_append_left _ (List.mem_append_left _ hx)),
+      eval_eq hreads index (fun _ hx => List.mem_append_left _ (List.mem_append_right _ hx)),
+      eval_eq hreads src (fun _ => List.mem_append_right _), mem', hm, Option.map_some]
+    exact ⟨_, rfl, by rw [world', cost', calls'], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
+  | _ =>
+    rw [hI] at hKind
+    exact False.elim hKind
+
+/-- Call and syscall instructions step alike under `RenamedInstr`. -/
+private theorem step_renamed_call {f : Nat → Nat} (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr)
+    {config : Config Nat width} (h : step ctx.setting ctx.code ctx.state = some config)
+    (hKind :
+      match ctx.instr with
+      | .call .. | .syscall .. => True
+      | _ => False) :
+    ∃ config',
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  have mem' : ctx.state'.mem = ctx.state.mem := by rw [same.rest]
+  have world' : ctx.state'.world = ctx.state.world := by rw [same.rest]
+  have cost' : ctx.state'.cost = ctx.state.cost := by rw [same.rest]
+  have calls' : ctx.state'.calls = ctx.state.calls := by rw [same.rest]
+  have hold := same.old
+  have hnew := same.new
+  have hreads := same.reads
+  cases hI : ctx.instr with
+  | call sym args dsts cCall =>
+    rw [hI] at hold hnew hreads
+    rw [step_call ctx.setting hold] at h
     obtain ⟨outcome, ho, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨vals, hv, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨vals', hv'⟩ :=
       setVals_isSome
-        (fun l => if setting.clobbered l then setting.junk (state.calls + 1) l else state'.vals l)
+        (fun l =>
+          if ctx.setting.clobbered l then ctx.setting.junk (ctx.state.calls + 1) l
+          else ctx.state'.vals l)
         dsts outcome.results (setVals_lengths hv)
-    rw [step_call setting new, evs args fun _ hx => hx, world', mem', ho, Option.bind_some, calls',
-      hv', Option.map_some]
+    rw [step_call ctx.setting hnew, evalList_eq hreads args fun _ hx => hx, world', mem', ho,
+      Option.bind_some, calls', hv', Option.map_some]
     exact
       ⟨_, rfl, by rw [cost'], fun x hx =>
         setVals_agree hv hv' x (hx.imp (fun h => by simp only [h]) id), Or.inl ⟨rfl, rfl⟩⟩
   | syscall args dst =>
-    rw [step_syscall setting old] at h
+    rw [hI] at hold hnew hreads
+    rw [step_syscall ctx.setting hold] at h
     obtain ⟨outcome, ho, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨vals, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨vals', hv'⟩ := setVals_isSome state'.vals [dst] outcome.results (setVals_lengths hv)
-    rw [step_syscall setting new, evs args fun _ hx => hx, world', mem', ho, Option.bind_some, hv',
-      Option.map_some]
+    obtain ⟨vals', hv'⟩ := setVals_isSome ctx.state'.vals [dst] outcome.results (setVals_lengths hv)
+    rw [step_syscall ctx.setting hnew, evalList_eq hreads args fun _ hx => hx, world', mem', ho,
+      Option.bind_some, hv', Option.map_some]
     exact ⟨_, rfl, by rw [cost', calls'], fun x hx => setVals_agree hv hv' x hx, Or.inl ⟨rfl, rfl⟩⟩
+  | _ =>
+    rw [hI] at hKind
+    exact False.elim hKind
+
+/-- Control-flow, label, return, and tick instructions step alike under `RenamedInstr`. -/
+private theorem step_renamed_ctl {f : Nat → Nat} (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr)
+    {config : Config Nat width} (h : step ctx.setting ctx.code ctx.state = some config)
+    (hKind :
+      match ctx.instr with
+      | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => True
+      | _ => False) :
+    ∃ config',
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  have hold := same.old
+  have hnew := same.new
+  have hreads := same.reads
+  cases hI : ctx.instr with
   | label l =>
-    rw [step_label setting old] at h; cases h
-    exact ⟨_, step_label setting new, next _ _ (nodef rfl)⟩
+    rw [hI] at hold hnew
+    rw [step_label ctx.setting hold] at h
+    cases h
+    exact ⟨_, step_label ctx.setting hnew, by rw [same.rest], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
   | jmp l =>
-    rw [step_jmp setting old] at h
-    rw [step_jmp setting new]
-    exact jump l _ rfl rfl h
+    rw [hI] at hold hnew
+    rw [step_jmp ctx.setting hold] at h
+    rw [step_jmp ctx.setting hnew, ← hI]
+    exact jumpAlike ctx same ⟨by simp [hI, defsOf], by rw [hI], h⟩
   | jnz cond l =>
-    rw [step_jnz setting old] at h
-    rw [step_jnz setting new, ev cond fun _ hx => hx]
-    by_cases c : Operand.eval state.vals cond = 0
+    rw [hI] at hold hnew hreads
+    rw [step_jnz ctx.setting hold] at h
+    rw [step_jnz ctx.setting hnew, eval_eq hreads cond fun _ hx => hx]
+    by_cases c : Operand.eval ctx.state.vals cond = 0
     · simp only [c, ne_eq, not_true_eq_false, ↓reduceIte] at h ⊢
-      cases h; exact ⟨_, rfl, next _ _ (nodef rfl)⟩
-    · simp only [c, ne_eq, not_false_eq_true, ↓reduceIte] at h ⊢; exact jump l _ rfl rfl h
+      cases h
+      exact ⟨_, rfl, by rw [same.rest], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
+    · simp only [c, ne_eq, not_false_eq_true, ↓reduceIte] at h ⊢
+      rw [← hI]
+      exact jumpAlike ctx same ⟨by simp [hI, defsOf], by rw [hI], h⟩
   | jcmp cmp lhs rhs l =>
-    rw [step_jcmp setting old] at h
-    rw [step_jcmp setting new, ev lhs (fun _ => List.mem_append_left _),
-      ev rhs (fun _ => List.mem_append_right _)]
-    by_cases c : cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs)
-    · simp only [c, ↓reduceIte] at h ⊢; exact jump l _ rfl rfl h
-    · simp only [c] at h ⊢; cases h; exact ⟨_, rfl, next _ _ (nodef rfl)⟩
+    rw [hI] at hold hnew hreads
+    rw [step_jcmp ctx.setting hold] at h
+    rw [step_jcmp ctx.setting hnew, eval_eq hreads lhs (fun _ => List.mem_append_left _),
+      eval_eq hreads rhs (fun _ => List.mem_append_right _)]
+    by_cases c : cmp.eval (Operand.eval ctx.state.vals lhs) (Operand.eval ctx.state.vals rhs)
+    · simp only [c, ↓reduceIte] at h ⊢
+      rw [← hI]
+      exact jumpAlike ctx same ⟨by simp [hI, defsOf], by rw [hI], h⟩
+    · simp only [c] at h ⊢
+      cases h
+      exact ⟨_, rfl, by rw [same.rest], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
   | ret vals =>
-    rw [step_ret setting old] at h; cases h
-    refine ⟨_, step_ret setting new, ?_⟩
-    rw [evs vals fun _ hx => hx, rest]
+    rw [hI] at hold hnew hreads
+    rw [step_ret ctx.setting hold] at h
+    cases h
+    refine ⟨_, step_ret ctx.setting hnew, ?_⟩
+    rw [evalList_eq hreads vals fun _ hx => hx, same.rest]
     rfl
   | tick n =>
-    rw [step_tick setting old] at h; cases h
-    exact ⟨_, step_tick setting new, by rw [rest], nodef rfl, Or.inl ⟨rfl, rfl⟩⟩
+    rw [hI] at hold hnew
+    rw [step_tick ctx.setting hold] at h
+    cases h
+    exact ⟨_, step_tick ctx.setting hnew, by rw [same.rest], nodef_agree rfl, Or.inl ⟨rfl, rfl⟩⟩
+  | _ =>
+    rw [hI] at hKind
+    exact False.elim hKind
 
-/-- **One instruction run from two states that agree on what it reads leaves states alike**: the
-same return, or states that agree where the old ones agreed and on what the instruction writes,
-both after it or both at the same label. -/
-public theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
-    {state state' : State Nat width} {instr : Instr Nat}
-    (same : SameInstr code code' state state' instr) {config : Config Nat width}
-    (h : step setting code state = some config) :
+/-- One instruction whose labels are renamed by `f`, run from two states that agree on what it
+reads, leaves states alike. -/
+public theorem step_renamed (f : Nat → Nat) (ctx : StepPairCtx width)
+    (same : RenamedInstr f ctx.code ctx.code' ctx.state ctx.state' ctx.instr)
+    {config : Config Nat width} (h : step ctx.setting ctx.code ctx.state = some config) :
     ∃ config',
-      step setting code' state' = some config' ∧
-        StepsAlike code code' state.pc state'.pc
-          (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlikeWith f ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
+  cases hI : ctx.instr <;> rw [← hI] <;>
+    first
+    |
+      exact
+        step_renamed_arith ctx same h
+          (by
+            rw [hI]
+            trivial)
+    |
+      exact
+        step_renamed_mem ctx same h
+          (by
+            rw [hI]
+            trivial)
+    |
+      exact
+        step_renamed_call ctx same h
+          (by
+            rw [hI]
+            trivial)
+    |
+      exact
+        step_renamed_ctl ctx same h
+          (by
+            rw [hI]
+            trivial)
+
+/-- One instruction run from two states that agree on what it reads leaves states alike: the same
+return, or states that agree where the old ones agreed and on what the instruction writes, both
+after it or both at the same label. -/
+public theorem step_same (ctx : StepPairCtx width)
+    (same : SameInstr ctx.code ctx.code' ctx.state ctx.state' ctx.instr) {config : Config Nat width}
+    (h : step ctx.setting ctx.code ctx.state = some config) :
+    ∃ config',
+      step ctx.setting ctx.code' ctx.state' = some config' ∧
+        StepsAlike ctx.code ctx.code' ctx.state.pc ctx.state'.pc
+          (fun x => ctx.state'.vals x = ctx.state.vals x ∨ x ∈ defsOf ctx.instr) config
+          config' := by
   simpa [StepsAlike, StepsAlikeWith] using
-    step_renamed id setting
+    step_renamed id ctx
       ⟨same.old, by simpa using same.new, same.rest, same.reads, fun l p _ hp => same.labels l p hp⟩
       h
 
@@ -416,15 +599,15 @@ section Keeps
 variable {width : Nat}
 
 /-- A function's entry state is at index 0. -/
-private theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {args : List (Word width)}
-    {mem : Memory} {world : World} {state : State Nat width}
-    (h : fn.entry setting args mem world = some state) : state.pc = 0 := by
+private theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {call : CallInputs width}
+    {state : State Nat width} (h : fn.entry setting call.args call.mem call.world = some state) :
+    state.pc = 0 := by
   unfold Lin.Fn.entry at h
   obtain ⟨entryMem, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨vals, -, rfl⟩ := Option.map_eq_some_iff.mp h
   rfl
 
-/-- **A function keeps what it returns with new code** when every run of its code from a state at
+/-- A function keeps what it returns with new code when every run of its code from a state at
 index 0 that returns has a run of the new code from the same state that returns the same. The
 entry and the return leave the frame the same way for both codes. -/
 public theorem keeps_of_runSteps {fn : Fn Nat} {code' : List (Instr Nat)}
@@ -465,29 +648,29 @@ public theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : 
     ∃ n, PadsBefore padded j n instr ∧ Padded (code.drop (p + 1)) (padded.drop (j + n + 1)) := by
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
   have split : code.drop p = instr :: code.drop (p + 1) := by rw [List.drop_eq_getElem_cons lt, eq]
-  obtain ⟨n, rest', hrest, pad'⟩ := pad.cons_inv split
+  obtain ⟨n, rest', out⟩ := pad.cons_inv split
   have get : ∀ i, padded[j + i]? = (List.replicate n (Instr.tick 0) ++ instr :: rest')[i]? := by
-    intro i; rw [← hrest, List.getElem?_drop]
+    intro i
+    rw [← out.paddedEq, List.getElem?_drop]
   refine ⟨n, ⟨fun i lt => ?_, ?_⟩, ?_⟩
-  · rw [get,
-      List.getElem?_append_left
-        (by
-          rw [List.length_replicate]; exact lt),
-      List.getElem?_replicate, ite_eq_left (by omega)]
-  · rw [get,
-      List.getElem?_append_right
-        (by
-          rw [List.length_replicate]; exact Nat.le_refl _),
-      List.length_replicate, Nat.sub_self]
+  · have hLt : i < (List.replicate n (Instr.tick 0 : Instr Nat)).length := by
+      rw [List.length_replicate]
+      exact lt
+    rw [get, List.getElem?_append_left hLt, List.getElem?_replicate, ite_eq_left (by omega)]
+  · have hLe : (List.replicate n (Instr.tick 0 : Instr Nat)).length ≤ n := by
+      rw [List.length_replicate]
+      exact Nat.le_refl _
+    rw [get, List.getElem?_append_right hLe, List.length_replicate, Nat.sub_self]
     rfl
   · have dropN : (padded.drop j).drop (n + 1) = rest' := by
-      rw [hrest, ← List.drop_drop, List.drop_left' (List.length_replicate ..)]; rfl
+      rw [out.paddedEq, ← List.drop_drop, List.drop_left' (List.length_replicate ..)]
+      rfl
     rw [Nat.add_assoc j n 1, ← List.drop_drop (l := padded), dropN]
-    exact pad'
+    exact out.restPad
 
-/-- **A run of the old code that returns has a run of the padded code that returns the same**,
-from the same state at the index of the padded code where the rest of the codes are padded alike.
-Each old step is the padded code's steps over the `tick 0` before it and then the same step. -/
+/-- A run of the old code that returns has a run of the padded code that returns the same, from
+the same state at the index of the padded code where the rest of the codes are padded alike. Each
+old step is the padded code's steps over the `tick 0` before it and then the same step. -/
 private theorem runSteps_padded (setting : Setting Nat width) {code padded : List (Instr Nat)}
     (pad : Padded code padded) {out : Returned width} :
     ∀ (steps : Nat) (state : State Nat width) (j : Nat),
@@ -511,7 +694,8 @@ private theorem runSteps_padded (setting : Setting Nat width) {code padded : Lis
         have same : SameInstr code padded state { state with pc := j + n } instr :=
           ⟨hc, pads.at_, rfl, fun _ _ => rfl, fun l p hp =>
             (pad.findLabel hp).imp fun _ found => found.1⟩
-        obtain ⟨config', hstep', alike⟩ := step_same setting same hstep
+        obtain ⟨config', hstep', alike⟩ :=
+          step_same ⟨setting, code, padded, state, { state with pc := j + n }, instr⟩ same hstep
         cases config with
         | returned returned =>
           cases config' with
@@ -520,9 +704,12 @@ private theorem runSteps_padded (setting : Setting Nat width) {code padded : Lis
             cases alike
             simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at h
             subst h
-            exact
-              ⟨n + 1, by
-                rw [runSteps_add, ticks]; simp only [Option.bind_some, runSteps, hstep']⟩
+            have hRun :
+              runSteps setting padded (n + 1) (.running { state with pc := j }) =
+                some (.returned returned) := by
+              rw [runSteps_add, ticks]
+              simp only [Option.bind_some, runSteps, hstep']
+            exact ⟨n + 1, hRun⟩
         | running next =>
           cases config' with
           | returned _ => cases alike
@@ -532,7 +719,8 @@ private theorem runSteps_padded (setting : Setting Nat width) {code padded : Lis
             -- the rest of the codes are padded alike after the step
             have rest'' : Padded (code.drop next.pc) (padded.drop next'.pc) := by
               rcases moved with ⟨fall, fall'⟩ | ⟨l, found, found'⟩
-              · rw [fall, fall']; exact rest'
+              · rw [fall, fall']
+                exact rest'
               · obtain ⟨j', hj', padded'⟩ := pad.findLabel found
                 rw [found'] at hj'
                 cases hj'
@@ -544,9 +732,9 @@ private theorem runSteps_padded (setting : Setting Nat width) {code padded : Lis
             rw [hrest, vals]
             exact h'
 
-/-- **Padding a function's code keeps what it returns.** -/
-public theorem padded_keeps (fn : Fn Nat) {padded : List (Instr Nat)} (pad : Padded fn.code padded) :
-    Opt.Keeps width fn (Opt.withCode fn padded) :=
+/-- Padding a function's code keeps what it returns. -/
+public theorem padded_keeps (fn : Fn Nat) {padded : List (Instr Nat)}
+    (pad : Padded fn.code padded) : Opt.Keeps width fn (Opt.withCode fn padded) :=
   keeps_of_runSteps fun setting state steps _ pc h => by
     obtain ⟨steps', h'⟩ := runSteps_padded setting pad steps state 0 (by simpa [pc] using pad) h
     exact ⟨steps', by simpa [← pc] using h'⟩

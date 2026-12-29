@@ -34,19 +34,22 @@ public structure PlacedFn where
   asm : AsmOut
 
 /-- Place assembled functions from offset `start` on, each at a multiple of `fnAlign`. -/
-@[expose] public def placeFns (fnAlign : Nat) : Nat → List (String × AsmOut) → List PlacedFn
+@[expose]
+public def placeFns (fnAlign : Nat) : Nat → List (String × AsmOut) → List PlacedFn
   | _, [] => []
   | start, (name, asm) :: rest =>
     let offset := (start + fnAlign - 1) / fnAlign * fnAlign
     { name, offset, asm } :: placeFns fnAlign (offset + asm.bytes.length) rest
 
 /-- The bytes of `.text`: each function's bytes at its offset, padded with `padByte`. -/
-@[expose] public def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
+@[expose]
+public def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
   placed.foldl
     (fun bytes fn => bytes ++ List.replicate (fn.offset - bytes.length) padByte ++ fn.asm.bytes) []
 
 /-- The symbols of a module: a global one per function, then an undefined one per extern. -/
-@[expose] public def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
+@[expose]
+public def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
   placed.map
       (fun fn =>
         { name := fn.name, def? := some (0, fn.offset), global := true,
@@ -55,7 +58,8 @@ public structure PlacedFn where
 
 /-- The relocations of one placed function, against the symbol of each call. A call of a symbol
 that is neither a function of the module nor an extern is refused. -/
-@[expose] public def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List Obj.Reloc) :=
+@[expose]
+public def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List Obj.Reloc) :=
   fn.asm.relocs.mapM fun reloc =>
     match symbols.findIdx? (·.name == reloc.symbol) with
     | some symbol =>
@@ -68,8 +72,9 @@ that is neither a function of the module nor an extern is refused. -/
         declared extern"
 
 /-- The object of assembled functions in one `.text` section, with a symbol for each extern. -/
-@[expose] public def placeObject (layout : TextLayout) (assembled : List (String × AsmOut)) (externs : List String) :
-    Except String Obj.Object := do
+@[expose]
+public def placeObject (layout : TextLayout) (assembled : List (String × AsmOut))
+    (externs : List String) : Except String Obj.Object := do
   let placed := placeFns layout.fnAlign 0 assembled
   let symbols := moduleSymbols placed externs
   let relocs ← placed.flatMapM (fnRelocs symbols)
@@ -81,8 +86,10 @@ that is neither a function of the module nor an extern is refused. -/
 
 /-- The relocatable object of a Lin module after register allocation, with the target's selection
 and assembly of one function given as an argument. -/
-@[expose] public def emitModule {L : Type} (layout : TextLayout) (assembleFn : Lin.Fn L → Except String AsmOut)
-    (mod : Lin.Module L) : Except String Obj.Object := do
+@[expose]
+public def emitModule {L : Type} (layout : TextLayout)
+    (assembleFn : Lin.Fn L → Except String AsmOut) (mod : Lin.Module L) :
+    Except String Obj.Object := do
   let assembled ←
     mod.fns.mapM fun fn => do
         let asm ← assembleFn fn

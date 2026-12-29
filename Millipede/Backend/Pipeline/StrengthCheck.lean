@@ -50,11 +50,13 @@ public structure Fact where
   deriving DecidableEq, Repr
 
 /-- The slots a fact's right side reads. -/
-@[expose] public def Fact.reads (fact : Fact) : List Nat :=
+@[expose]
+public def Fact.reads (fact : Fact) : List Nat :=
   fact.idx :: fact.base.toList
 
 /-- Whether a fact names a slot. -/
-@[expose] public def Fact.mentions (fact : Fact) (x : Nat) : Bool :=
+@[expose]
+public def Fact.mentions (fact : Fact) (x : Nat) : Bool :=
   fact.dst == x || fact.reads.contains x
 
 /-- A step `slot := slot + amount` of a slot by a constant. This is data. -/
@@ -65,13 +67,15 @@ public structure SlotStep where
   amount : Nat
 
 /-- The step an instruction makes, if it adds a constant to a slot in place. -/
-@[expose] public def slotStep : Instr Nat → Option SlotStep
+@[expose]
+public def slotStep : Instr Nat → Option SlotStep
   | .bin dst .add (.loc lhs) (.imm amount) => if lhs = dst then some ⟨dst, amount⟩ else none
   | _ => none
 
 /-- What a fact becomes after an instruction: moved along by a step of its slot or its index, kept
 when the instruction writes nothing it names, and otherwise lost. A call may destroy any slot. -/
-@[expose] public def Fact.after (instr : Instr Nat) (fact : Fact) : Option Fact :=
+@[expose]
+public def Fact.after (instr : Instr Nat) (fact : Fact) : Option Fact :=
   match instr with
   | .call _ _ _ _ => none
   | _ =>
@@ -91,7 +95,8 @@ when the instruction writes nothing it names, and otherwise lost. A call may des
 
 /-- The facts that `dst := lhs op rhs` establishes about `dst`, given the facts before it: a product
 of a slot and a constant, and a sum of a base and a slot, which a fact about that slot carries. -/
-@[expose] public def genBin (dst : Nat) (op : BinOp) (lhs : Nat) (rhs : Operand Nat) (facts : List Fact) :
+@[expose]
+public def genBin (dst : Nat) (op : BinOp) (lhs : Nat) (rhs : Operand Nat) (facts : List Fact) :
     List Fact :=
   match op, rhs with
   | .mul, .imm scale => if lhs ≠ dst then [⟨dst, none, lhs, scale, 0⟩] else []
@@ -106,12 +111,14 @@ of a slot and a constant, and a sum of a base and a slot, which a fact about tha
   | _, _ => []
 
 /-- The facts an instruction establishes about its destination, when `track` holds of it. -/
-@[expose] public def gen (track : Nat → Bool) (facts : List Fact) : Instr Nat → List Fact
+@[expose]
+public def gen (track : Nat → Bool) (facts : List Fact) : Instr Nat → List Fact
   | .bin dst op (.loc lhs) rhs => if track dst then genBin dst op lhs rhs facts else []
   | _ => []
 
 /-- The facts after an instruction, given those before it. -/
-@[expose] public def transfer (track : Nat → Bool) (facts : List Fact) (instr : Instr Nat) : List Fact :=
+@[expose]
+public def transfer (track : Nat → Bool) (facts : List Fact) (instr : Instr Nat) : List Fact :=
   facts.filterMap (Fact.after instr) ++ gen track facts instr
 
 /-! ## The state of the analysis -/
@@ -128,16 +135,19 @@ public structure Abs where
   deriving DecidableEq, Repr
 
 /-- Whether `b` knows less than `a`: more slots may differ and fewer facts hold. -/
-@[expose] public def Abs.le (a b : Abs) : Bool :=
+@[expose]
+public def Abs.le (a b : Abs) : Bool :=
   a.diverged.all (· ∈ b.diverged) && b.old.all (· ∈ a.old) && b.new.all (· ∈ a.new)
 
 /-- What both of `a` and `b` know. -/
-@[expose] public def Abs.join (a b : Abs) : Abs :=
+@[expose]
+public def Abs.join (a b : Abs) : Abs :=
   { diverged := a.diverged ++ b.diverged.filter (· ∉ a.diverged), old := a.old.filter (· ∈ b.old),
     new := a.new.filter (· ∈ b.new) }
 
 /-- The destination of an instruction that only sets it and cannot get stuck. -/
-@[expose] public def pureDst : Instr Nat → Option Nat
+@[expose]
+public def pureDst : Instr Nat → Option Nat
   | .mov dst _ => some dst
   | .bin dst _ _ _ => some dst
   | .frameAddr dst _ => some dst
@@ -147,7 +157,8 @@ public structure Abs where
 are not a pair the checker allows: the same instruction, which reads no slot that may differ; an
 inserted instruction against a `tick 0`; or a `tick 0` against a dropped instruction, whose
 destination agrees when a fact of the new run gives it the old run's word. -/
-@[expose] public def post (track : Nat → Bool) (abs : Abs) (old new : Instr Nat) : Option Abs :=
+@[expose]
+public def post (track : Nat → Bool) (abs : Abs) (old new : Instr Nat) : Option Abs :=
   if new = old then
     if (usesOf old).any (· ∈ abs.diverged) then none
     else
@@ -175,7 +186,8 @@ destination agrees when a fact of the new run gives it the old run's word. -/
 /-! ## The analysis and its check -/
 
 /-- Join the state `abs` into the state at index `q`, and say whether it changed. -/
-@[expose] public def pushTo (states : Array (Option Abs)) (q : Nat) (abs : Abs) : Array (Option Abs) × Bool :=
+@[expose]
+public def pushTo (states : Array (Option Abs)) (q : Nat) (abs : Abs) : Array (Option Abs) × Bool :=
   match states[q]? with
   | some (some known) =>
     if abs.le known then (states, false) else (states.set! q (some (known.join abs)), true)
@@ -183,7 +195,8 @@ destination agrees when a fact of the new run gives it the old run's word. -/
   | none => (states, false)
 
 /-- One pass of the analysis over the indices, pushing each state to the indices after it. -/
-@[expose] public def analyseRound (track : Nat → Bool) (old : List (Instr Nat))
+@[expose]
+public def analyseRound (track : Nat → Bool) (old : List (Instr Nat))
     (pairs : Array (Instr Nat × Instr Nat)) (states : Array (Option Abs)) :
     Array (Option Abs) × Bool :=
   (List.range pairs.size).foldl (init := (states, false)) fun (states, changed) j =>
@@ -198,7 +211,8 @@ destination agrees when a fact of the new run gives it the old run's word. -/
     | _, _ => (states, changed)
 
 /-- Iterate the analysis until nothing changes, at most `fuel` times. -/
-@[expose] public def analyseIter (track : Nat → Bool) (old : List (Instr Nat))
+@[expose]
+public def analyseIter (track : Nat → Bool) (old : List (Instr Nat))
     (pairs : Array (Instr Nat × Instr Nat)) : Nat → Array (Option Abs) → Array (Option Abs)
   | 0, states => states
   | fuel + 1, states =>
@@ -206,15 +220,17 @@ destination agrees when a fact of the new run gives it the old run's word. -/
     if changed then analyseIter track old pairs fuel states' else states'
 
 /-- The states of the analysis of the old code `old` against the new code `new`. -/
-@[expose] public def analyse (track : Nat → Bool) (old new : List (Instr Nat)) : Array (Option Abs) :=
+@[expose]
+public def analyse (track : Nat → Bool) (old new : List (Instr Nat)) : Array (Option Abs) :=
   let pairs : Array (Instr Nat × Instr Nat) := (old.zip new).toArray
   let start : Array (Option Abs) := (Array.replicate pairs.size none).set! 0 (some ⟨[], [], []⟩)
   analyseIter track old pairs 32 start
 
 /-- Check the states at one index: the pair is allowed, defines the same label, and the state after
 it is below the state at every index it may continue at. -/
-@[expose] public def verifyAt (track : Nat → Bool) (old : List (Instr Nat)) (states : Array (Option Abs)) (j : Nat)
-    (instr instr' : Instr Nat) : Bool :=
+@[expose]
+public def verifyAt (track : Nat → Bool) (old : List (Instr Nat)) (states : Array (Option Abs))
+    (j : Nat) (instr instr' : Instr Nat) : Bool :=
   labelOf instr' == labelOf instr &&
     match states[j]? with
     | some (some abs) =>
@@ -229,7 +245,8 @@ it is below the state at every index it may continue at. -/
     | _ => true
 
 /-- Check every index of two codes of the same length. -/
-@[expose] public def verifyFrom (check : Nat → Instr Nat → Instr Nat → Bool) :
+@[expose]
+public def verifyFrom (check : Nat → Instr Nat → Instr Nat → Bool) :
     Nat → List (Instr Nat) → List (Instr Nat) → Bool
   | j, instr :: rest, instr' :: rest' => check j instr instr' && verifyFrom check (j + 1) rest rest'
   | _, [], [] => true
@@ -237,7 +254,9 @@ it is below the state at every index it may continue at. -/
 
 /-- Check the states of the analysis of `old` against `new`: the entry knows no facts, and every
 index is checked. -/
-@[expose] public def verify (track : Nat → Bool) (old new : List (Instr Nat)) (states : Array (Option Abs)) : Bool :=
+@[expose]
+public def verify (track : Nat → Bool) (old new : List (Instr Nat)) (states : Array (Option Abs)) :
+    Bool :=
   (old.isEmpty ||
       match states[0]? with
       | some (some abs) => abs.old.isEmpty && abs.new.isEmpty
@@ -246,17 +265,20 @@ index is checked. -/
 
 /-- The slots facts are kept about: those the new code writes where it differs from the old, and
 those the old code reads or writes there. -/
-@[expose] public def trackOf (old new : List (Instr Nat)) : List Nat :=
+@[expose]
+public def trackOf (old new : List (Instr Nat)) : List Nat :=
   (old.zip new).flatMap fun (instr, instr') =>
     if instr' = instr then [] else defsOf instr' ++ usesOf instr ++ defsOf instr
 
 /-- Whether a new instruction stands for an old one: the same, or a `tick 0` for an instruction
 the checker may drop. -/
-@[expose] public def fits (instr instr' : Instr Nat) : Bool :=
+@[expose]
+public def fits (instr instr' : Instr Nat) : Bool :=
   instr' == instr || (instr' == .tick 0 && (pureDst instr).isSome)
 
 /-- Check the code `code'` that strength reduction made of the function `fn`. -/
-@[expose] public def check (fn : Fn Nat) (code' : List (Instr Nat)) : Except String Unit :=
+@[expose]
+public def check (fn : Fn Nat) (code' : List (Instr Nat)) : Except String Unit :=
   match unpad fits fn.code code' with
   | none => .error "the new code does not line up with the old"
   | some padded =>

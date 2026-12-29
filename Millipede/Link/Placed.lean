@@ -52,13 +52,13 @@ public theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
     (assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2) {name : String}
     {asm : Backend.AsmOut} (member : (name, asm) ∈ assembled) :
     ∃ fn : PlacedFn, PlacedFnMatches L.textLayout obj name asm fn := by
-  obtain ⟨fn, fnName, hFn⟩ :=
+  obtain ⟨fn, hFn⟩ :=
     Backend.placeObject_fn ok proved.fnAlign_pos
       (fun item itemMem reloc relocMem => by
         obtain ⟨instrs, assembled⟩ := assembledOk item itemMem
         exact (proved.relocs instrs _ assembled reloc relocMem).2)
       member
-  exact ⟨fn, fnName, hFn.1, hFn.2⟩
+  exact ⟨fn, hFn.nameEq, hFn.asmEq, hFn.placed⟩
 
 /-- Proof-only evidence that an emitted module object contains the selected, assembled, and placed
 code of `f`. -/
@@ -658,8 +658,8 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} (ctx : FnWindow
     have widthIs : fix.field.length = fieldWidth reloc.kind :=
       relocField_length (relocFix_ok fixed).2
     have hfit := (ctx.relocsOk r rMem).2
-    have hOff := hR.2.1
-    rw [hR.2.2] at widthIs
+    have hOff := hR.offset
+    rw [hR.kind] at widthIs
     omega
   have othersOutside :=
     fn_fixes_outside (l := l)

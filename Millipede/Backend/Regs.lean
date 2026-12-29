@@ -43,7 +43,8 @@ variable {R : Type} [DecidableEq R]
 
 /-- The registers that carry the first argument words of a call of a function whose result goes
 through a hidden pointer, `true`, or not, `false`. -/
-@[expose] public def RegConv.argRegs (conv : RegConv R) : Bool → List R
+@[expose]
+public def RegConv.argRegs (conv : RegConv R) : Bool → List R
   | true => conv.hiddenArgs.getD conv.args
   | false => conv.args
 
@@ -67,12 +68,14 @@ public theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R}
 
 /-- Whether a call destroys the word at a location: a caller-saved register loses it, and a
 register the call keeps and a stack slot do not. -/
-@[expose] public def RegConv.callClobbers (conv : RegConv R) : Loc R → Bool
+@[expose]
+public def RegConv.callClobbers (conv : RegConv R) : Loc R → Bool
   | .reg r => conv.callerSaved.contains r
   | .stack _ => false
 
 /-- Whether the allocator may place a value at a location that has to survive calls. -/
-@[expose] public def RegConv.keptByCalls (conv : RegConv R) (loc : Loc R) : Bool :=
+@[expose]
+public def RegConv.keptByCalls (conv : RegConv R) (loc : Loc R) : Bool :=
   !conv.callClobbers loc
 
 /-- Whether a location is one the allocator may assign in a function with `stackSlots` spill

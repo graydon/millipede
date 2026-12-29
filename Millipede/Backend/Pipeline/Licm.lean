@@ -32,37 +32,44 @@ public structure NatSet where
   extra : List Nat
 
 /-- An empty `NatSet` backed by `cap` fast array flags. -/
-@[expose] public def NatSet.empty (cap : Nat) : NatSet :=
+@[expose]
+public def NatSet.empty (cap : Nat) : NatSet :=
   { flags := Array.replicate cap false, extra := [] }
 
 /-- Membership test for `NatSet`. -/
-@[expose] public def NatSet.contains (s : NatSet) (x : Nat) : Bool :=
+@[expose]
+public def NatSet.contains (s : NatSet) (x : Nat) : Bool :=
   if h : x < s.flags.size then s.flags[x] else s.extra.contains x
 
 /-- Insert `x` into `s`. -/
-@[expose] public def NatSet.insert (s : NatSet) (x : Nat) : NatSet :=
+@[expose]
+public def NatSet.insert (s : NatSet) (x : Nat) : NatSet :=
   if h : x < s.flags.size then if s.flags[x] then s else { s with flags := s.flags.set x true }
   else if s.extra.contains x then s else { s with extra := x :: s.extra }
 
 /-- Insert every element of `xs` into `s`. -/
-@[expose] public def NatSet.insertAll (s : NatSet) (xs : List Nat) : NatSet :=
+@[expose]
+public def NatSet.insertAll (s : NatSet) (xs : List Nat) : NatSet :=
   xs.foldl NatSet.insert s
 
 /-- Record `pc` as the maximum back-edge for header `hdr` in an association list. -/
-@[expose] public def upsertMaxBack (hdr pc : Nat) : List (Nat × Nat) → List (Nat × Nat)
+@[expose]
+public def upsertMaxBack (hdr pc : Nat) : List (Nat × Nat) → List (Nat × Nat)
   | [] => [(hdr, pc)]
   | (h, b) :: rest =>
     if h == hdr then (h, max b pc) :: rest else (h, b) :: upsertMaxBack hdr pc rest
 
 /-- Insert `(hdr, back)` into a list sorted by span `back - hdr` ascending. -/
-@[expose] public def insertLoopSorted (hdr back : Nat) : List (Nat × Nat) → List (Nat × Nat)
+@[expose]
+public def insertLoopSorted (hdr back : Nat) : List (Nat × Nat) → List (Nat × Nat)
   | [] => [(hdr, back)]
   | (h, b) :: rest =>
     if back - hdr ≤ b - h then (hdr, back) :: (h, b) :: rest
     else (h, b) :: insertLoopSorted hdr back rest
 
 /-- Lookup the first index of label `l` using an array cache when possible. -/
-@[expose] public def lookupLabelPc (code : List (Instr Nat)) (cache : Array Nat) (l : Nat) : Option Nat :=
+@[expose]
+public def lookupLabelPc (code : List (Instr Nat)) (cache : Array Nat) (l : Nat) : Option Nat :=
   if h : l < cache.size then
     let idx := cache[l]
     if idx < code.length then some idx else none
@@ -70,7 +77,8 @@ public structure NatSet where
 
 /-- Discover candidate loop intervals `(headerPc, backPc)`, sorted from smallest span to largest
 so inner loops are processed before enclosing loops. -/
-@[expose] public def findLoops (code : List (Instr Nat)) : List (Nat × Nat) :=
+@[expose]
+public def findLoops (code : List (Instr Nat)) : List (Nat × Nat) :=
   let len := code.length
   let maxLab :=
     code.foldl
@@ -101,12 +109,14 @@ so inner loops are processed before enclosing loops. -/
   grouped.foldl (fun sorted (h, b) => insertLoopSorted h b sorted) []
 
 /-- Check whether `[headerPc, backPc]` contains at least one pure hoistable instruction. -/
-@[expose] public def hasPureCandidate (code : List (Instr Nat)) (headerPc backPc : Nat) : Bool :=
+@[expose]
+public def hasPureCandidate (code : List (Instr Nat)) (headerPc backPc : Nat) : Bool :=
   let loop := (code.drop headerPc).take (backPc + 1 - headerPc)
   loop.any fun instr => (dstOf instr).isSome
 
 /-- Increment the loop definition count of slot `x`. -/
-@[expose] public def addDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) :
+@[expose]
+public def addDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) :
     Array Nat × List (Nat × Nat) :=
   if h : x < small.size then (small.set x (small[x] + 1), large)
   else
@@ -116,7 +126,8 @@ so inner loops are processed before enclosing loops. -/
     (small, inc large)
 
 /-- Query the loop definition count of slot `x`. -/
-@[expose] public def getDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) : Nat :=
+@[expose]
+public def getDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) : Nat :=
   if h : x < small.size then small[x]
   else
     match large.find? (fun p => p.1 == x) with
@@ -124,7 +135,8 @@ so inner loops are processed before enclosing loops. -/
     | none => 0
 
 /-- Perform one forward sweep over the loop mask, marking unhoistable candidates as kept. -/
-@[expose] public def refineRound (loopArr : Array (Instr Nat)) (liveSet : NatSet) (mask : Array Bool)
+@[expose]
+public def refineRound (loopArr : Array (Instr Nat)) (liveSet : NatSet) (mask : Array Bool)
     (remSet defined : NatSet) : Nat → Bool → Array Bool × NatSet × Bool
   | 0, changed => (mask, remSet, changed)
   | n + 1, changed =>
@@ -147,7 +159,8 @@ so inner loops are processed before enclosing loops. -/
     else (mask, remSet, changed)
 
 /-- Iterate `refineRound` to a fixpoint under structural fuel `fuel`. -/
-@[expose] public def refineFixpoint (loopArr : Array (Instr Nat)) (liveSet : NatSet) (cap : Nat) :
+@[expose]
+public def refineFixpoint (loopArr : Array (Instr Nat)) (liveSet : NatSet) (cap : Nat) :
     Nat → Array Bool → NatSet → Array Bool
   | 0, mask, _ => mask
   | fuel + 1, mask, remSet =>
@@ -156,7 +169,8 @@ so inner loops are processed before enclosing loops. -/
     if changed then refineFixpoint loopArr liveSet cap fuel mask' remSet' else mask'
 
 /-- Propose a `LoopPlan` for `[headerPc, backPc]`, or `none` when nothing can be hoisted. -/
-@[expose] public def planLoop (live : List (List Nat)) (code : List (Instr Nat)) (headerPc backPc : Nat) :
+@[expose]
+public def planLoop (live : List (List Nat)) (code : List (Instr Nat)) (headerPc backPc : Nat) :
     Option LoopPlan :=
   if !(headerPc < backPc ∧ backPc < code.length) then none
   else
@@ -207,14 +221,16 @@ so inner loops are processed before enclosing loops. -/
 
 /-- Validate `plan` via `LicmCheck.checkStep` and return the hoisted code, falling back to `code`
 on refusal. -/
-@[expose] public def applyStep (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose]
+public def applyStep (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   match checkStep code plan with
   | .ok code' => code'
   | .error _ => code
 
 /-- Apply `planLoop` + `applyStep` to each loop interval in turn, recomputing `liveness` only when
 a hoisting step modifies the code and further loops remain. -/
-@[expose] public def licmSteps (code : List (Instr Nat)) (live : List (List Nat)) :
+@[expose]
+public def licmSteps (code : List (Instr Nat)) (live : List (List Nat)) :
     List (Nat × Nat) → List (Instr Nat)
   | [] => code
   | (headerPc, backPc) :: rest =>
@@ -228,13 +244,15 @@ a hoisting step modifies the code and further loops remain. -/
         licmSteps code' live' rest
 
 /-- Hoist loop-invariant pure instructions out of all qualifying loops in `code`. -/
-@[expose] public def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose]
+public def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
   match findLoops code with
   | [] => code
   | loops =>
     if !(loops.any fun (h, b) => hasPureCandidate code h b) then code
     else licmSteps code (liveness code) loops
 
+/-- `applyStep` preserves any reflexive relation preserved by every accepted `checkStep`. -/
 private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat))
     (plan : LoopPlan) : R code (applyStep code plan) := by
@@ -243,6 +261,7 @@ private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Pro
   | ok code' => exact hstep code plan code' ok
   | error _ => exact hrefl code
 
+/-- `licmSteps` preserves any preorder preserved by every accepted `checkStep`. -/
 private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (htrans : ∀ {a b c}, R a b → R b c → R a c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') :
@@ -259,6 +278,7 @@ private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Pro
       · exact
           htrans (applyStep_rel hrefl hstep code plan) (licmSteps_rel hrefl htrans hstep rest _ _)
 
+/-- `licmCode` preserves any preorder preserved by every accepted `checkStep`. -/
 private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (htrans : ∀ {a b c}, R a b → R b c → R a c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat)) :
@@ -272,25 +292,26 @@ private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop
     · exact hrefl code
     · exact licmSteps_rel hrefl htrans hstep _ code (liveness code)
 
-/-- **Loop-invariant code motion keeps every outcome a function returns.** -/
+/-- Loop-invariant code motion keeps every outcome a function returns. -/
 public theorem licmFn_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (licmCode fn.code)) :=
   licmCode_rel (R := fun c c' => Opt.Keeps width (Opt.withCode fn c) (Opt.withCode fn c'))
     (fun c => Opt.Keeps.refl width (Opt.withCode fn c)) (fun h1 h2 => Opt.Keeps.trans h1 h2)
     (fun c plan c' ok => checkStep_keeps (Opt.withCode fn c) plan c' ok) fn.code
 
-/-- **Loop-invariant code motion preserves `Lin.Ranked`.** -/
+/-- Loop-invariant code motion preserves `Lin.Ranked`. -/
 public theorem licmFn_ranked {code : List (Instr Nat)} {rank : Nat → Nat} {span : Nat}
     (h : Ranked code rank span) : ∃ rank' span', Ranked (licmCode code) rank' span' :=
   licmCode_rel (R := fun c c' => ∀ r s, Ranked c r s → ∃ r' s', Ranked c' r' s')
     (fun _ r s h => ⟨r, s, h⟩)
     (fun h1 h2 r s h =>
-      let ⟨r', s', h'⟩ := h1 r s h;
+      let ⟨r', s', h'⟩ := h1 r s h
       h2 r' s' h')
     (fun _ _ _ ok _ _ h => checkStep_ranked ok h) code rank span h
 
 /-- Loop-invariant code motion preserves every nonzero `tick` in order. -/
-private theorem licmFn_ticks (code : List (Instr Nat)) : Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
+private theorem licmFn_ticks (code : List (Instr Nat)) :
+    Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
   licmCode_rel (R := fun c c' => Opt.ticksOf c' = Opt.ticksOf c) (fun _ => rfl)
     (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_ticks) code
 
@@ -300,7 +321,8 @@ private theorem licmFn_length (code : List (Instr Nat)) : (licmCode code).length
     (fun _ _ _ => checkStep_length) code
 
 /-- The optimiser pass for loop-invariant code motion over Lin. -/
-@[expose] public def pass (width : Nat) : Opt.Pass width :=
+@[expose]
+public def pass (width : Nat) : Opt.Pass width :=
   { name := "licm"
     run := fun fn => licmCode fn.code
     trust := .proved fun fn => licmFn_keeps width fn }
