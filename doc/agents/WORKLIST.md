@@ -8,58 +8,51 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `4b3ae369` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+At `7e46249b` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh --breakdown` reports 164,445 compiler LOC (15,406 `Struct/Ifc`, 40,492
-`Defs/Code`, 30,261 `ThmStmts`, 78,152 `Proofs`, 47.6% proof lines), 43,440 stdlib LOC, 61,344
-examples LOC, and 18,573 test LOC. All six verified targets (`x86_64-linux`, `aarch64-linux`,
-`riscv64-linux`, `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have all 12/12 three-axiom
-headline and `CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims.
-All 6 benchmark kernels run within `1.04x–2.61x` of `gcc -O1` (`crc32` `1.04x`, `doubleRound`
-`1.06x`, `chachaBlock` `1.14x`, `ctEqBytes` `1.38x`, `sha256` `2.13x`, `blake2s` `2.61x`).
-`Perf-ElabProfileAndSpeedup` landed with a `4.29x` combined elaboration speedup on the critical
-path (`SshClient` `19m30s -> 3m36s = 5.40x`, `Session` `8m38s -> 2m20s = 3.70x`, `Codec`
-`4m53s -> 1m22s = 3.59x`, `Wg` `1m19s -> 42s = 1.88x`, `test-elab-time` `Line` `28.6s -> 16.5s`).
-`NEXT-CT-Lower-V2` (Core-to-Flat leakage-trace noninterference, `lowerFn_ct_sound`, 0 findings,
-`lean-fmt`) and `Readability-W3b-CompileBorrow` (all 17 `Compile/Borrow*.lean` files, `694 -> 0`,
-`lean-fmt`) also landed. Four of eight compiler directories (`Millipede/Core`, `Millipede/Link`,
-`Millipede/Object`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability
-findings and 100% `lean-fmt` compliance, along with `Backend/Sel*`, `Compile/Borrow*`, and
+are green. `scripts/loc.sh --breakdown` reports 171,393 compiler LOC (17,518 `Struct/Ifc`, 41,686
+`Defs/Code`, 30,226 `ThmStmts`, 81,829 `Proofs`, 47.8% proof lines) against the temporary 220,000
+rollout ceiling, 43,440 stdlib LOC, 61,344 examples LOC, and 18,573 test LOC. All six verified
+targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
+`x86_64-windows`) have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
+`Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
+`1.04x–2.61x` of `gcc -O1`. Six of eight compiler directories (`Millipede/Backend`,
+`Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`, `Millipede/Translate`)
+are ratcheted into `ENFORCED_DIRS` at 0 readability findings and 100% `lean-fmt` compliance, along
+with all 59 `Millipede/Target/{RV,RV32,RV64}/*.lean` files, `Compile/Borrow*`, and
 `Compile/LowerCt*`.
 
 ## Active tracks
 
-The following tracks are in flight.
+The following tracks are in flight or queued `CLEAN` for merge.
 
-- `Track Readability-W1c-BackendRest` runs on `--mem 32G --cpus 0-11`, finishing post-merge
-  verification of all 40 remaining `Millipede/Backend/` files (`985 -> 0` findings + `lean-fmt`)
-  on top of `6970a8ad`.
-- `Track Readability-W3a-CompileChecks` runs on `--mem 24G --cpus 12-23`, applying cold-reader
-  fixes across 17 `Millipede/Compile/` checker/type/label/CT/CCall/events files (`0` findings +
-  `lean-fmt`).
-- `Track Readability-W1b-TargetX64` runs on `--mem 24G --cpus 12-23`, refactoring all 44
-  `Millipede/Target/X64/*.lean` files (`0` findings + `lean-fmt` + `SelTarget` bundles).
-- `Track Readability-W4-Meta` runs on `--mem 28G --cpus 24-35`, refactoring all `Millipede/Meta/`
-  files (`172 -> 0` findings + `lean-fmt` + `test-meta-audit` + `test-generated`).
-- `Track Readability-W1b-TargetA64` runs on `--mem 24G --cpus 36-47`, refactoring all 22
-  `Millipede/Target/A64/*.lean` files (`0` findings + `lean-fmt` + `SelTarget` bundles).
-- `Track Readability-W1b-TargetRV` runs on `--mem 24G --cpus 48-59`, finishing final verification
-  of all 59 `Millipede/Target/{RV,RV32,RV64}/*.lean` files (`352 -> 0` + `lean-fmt` + `SelTarget`
-  bundles).
+- `Track Readability-W3a-CompileChecks` is `CLEAN` and queued for merge (`d990ecce`, all 17
+  `Compile/` checker/type/label/CT/CCall/events files `0` findings + `lean-fmt` + synced with
+  `LowerCt*` and `Link/Fits`).
+- `Track Readability-W1b-TargetX64` (`fe95064f`, all 44 `Target/X64/*.lean` files `1578 -> 0`,
+  0 escapes, `lean-fmt`) is in cold-reader spot-check (`7a7be6b8`).
+- `Track Readability-W1b-TargetA64` runs on `--mem 24G --cpus 36-47`, finishing cold-reader
+  fixes on all 22 `Millipede/Target/A64/*.lean` files (`0` findings + `lean-fmt`).
+- `Track Readability-W3c-CompileInlineLin` runs on `--mem 24G --cpus 60-71`, finishing
+  cold-reader fixes on 23 `Millipede/Compile/{Inline*,Linearize*,Lower,LowerScalar,...}` files.
+- `Track Readability-W3d-LowerSimBase` runs on `--mem 24G --cpus 0-11`, refactoring the 15
+  lower-level `Millipede/Compile/LowerSim*.lean` files (`0` findings + `lean-fmt`).
+- `Track Readability-W3e-LowerSimExpr` runs on `--mem 24G --cpus 48-59`, refactoring the 15
+  upper-level `Millipede/Compile/LowerSim*.lean` files (`0` findings + `lean-fmt`).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Merge `Readability-W1c-BackendRest` and ratchet `Millipede/Backend` into `ENFORCED_DIRS` (5/8).
-2. Merge `Readability-W1b-Target{X64,A64,RV}` and ratchet `Millipede/Target` into `ENFORCED_DIRS`
-   (6/8).
-3. Proof readability Wave 3c/3d (remaining 53 `Compile/{Inline*,Linearize*,Lower*,LowerSim*,...}`
-   files, split into Inline/Linearize/Front and `LowerSim*`), merge with `W3a-CompileChecks`, and
-   ratchet `Millipede/Compile` into `ENFORCED_DIRS` (7/8).
-4. Merge `Readability-W4-Meta` and ratchet `Millipede/Meta` into `ENFORCED_DIRS` (8/8 compiler
-   directories enforced).
-5. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+1. Merge `W1b-TargetX64`, `W1b-TargetA64`, and `W3a-CompileChecks`, and ratchet `Millipede/Target`
+   into `ENFORCED_DIRS` (7/8).
+2. Merge `W3c-CompileInlineLin`, `W3d-LowerSimBase`, and `W3e-LowerSimExpr`, and ratchet
+   `Millipede/Compile` into `ENFORCED_DIRS` (8/8 compiler directories enforced).
+3. Post-8/8 consolidation pass: dead-declaration sweep (removing orphaned helpers like
+   `UnOp.conv_word_bits`), cross-directory public-interface bundling (driving
+   `-- readability-allow: binders` down near zero), and revisiting the compiler LOC ceiling and
+   `<= 3` explicit-premise tightening.
+4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons
