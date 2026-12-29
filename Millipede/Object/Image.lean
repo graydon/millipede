@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Object.Obj
 public import Millipede.Object.Bytes
+public import Millipede.Object.Obj
 
 /-!
 # Executable images
@@ -69,13 +69,15 @@ public structure PlacedSegment where
   offset : Nat
 
 /-- The first file offset at or above `pos` that is congruent to `vaddr` modulo `page`. -/
-@[expose] public def congruentOffset (page pos vaddr : Nat) : Nat :=
+@[expose]
+public def congruentOffset (page pos vaddr : Nat) : Nat :=
   let candidate : Nat := pos / page * page + vaddr % page
   if pos ≤ candidate then candidate else candidate + page
 
 /-- Place segments one after another from `pos`, each at a file offset congruent to its address
 modulo `page`. -/
-@[expose] public def placeSegments (page pos : Nat) : List Segment → List PlacedSegment
+@[expose]
+public def placeSegments (page pos : Nat) : List Segment → List PlacedSegment
   | [] => []
   | segment :: rest =>
     let offset : Nat := congruentOffset page pos segment.vaddr
@@ -83,7 +85,8 @@ modulo `page`. -/
       placeSegments page (offset + segment.bytes.length) rest
 
 /-- The bytes of placed segments from `pos`, with the padding before each. -/
-@[expose] public def segmentBodies (pos : Nat) : List PlacedSegment → List UInt8
+@[expose]
+public def segmentBodies (pos : Nat) : List PlacedSegment → List UInt8
   | [] => []
   | placed :: rest =>
     zeros (placed.offset - pos) ++ placed.segment.bytes ++
@@ -134,8 +137,8 @@ public theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segme
             (placeSegments page (congruentOffset page pos segment.vaddr + segment.bytes.length)
               rest),
           by simp only [placeSegments, segmentBodies], by
-            simp [zeros]
-            omega⟩
+          simp [zeros]
+          omega⟩
     · obtain ⟨before, tail, hSplit⟩ := ih mem
       refine
         ⟨zeros (congruentOffset page pos segment.vaddr - pos) ++ segment.bytes ++ before, tail, by

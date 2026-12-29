@@ -44,8 +44,8 @@ theorem sectionBodies_split {pos : Nat} {sections : List Section} {placed : Plac
           sectionBodies (alignUp pos sec.align + sec.bytes.length)
             (placeSections (alignUp pos sec.align + sec.bytes.length) rest),
           by simp only [placeSections, sectionBodies], by
-            simp [zeros]
-            omega⟩
+          simp [zeros]
+          omega⟩
     · obtain ⟨before, tail, hSplit⟩ := ih mem
       have length := hSplit.2
       refine
@@ -147,7 +147,7 @@ public theorem relocatable_parts (obj : Object) : FileParts obj := by
     exact
       List.drop_left'
         (by
-          rw [List.length_append, objectCommands_length];
+          rw [List.length_append, objectCommands_length]
           simp [headerBytes, length_le, layout, headerSize])
   have relocs :
     (relocatableBytes obj).drop (layout obj).relStart =
@@ -259,8 +259,7 @@ theorem objectSegment_fits {obj : Object} (wellFormed : WellFormed obj) :
   refine
     ⟨by
       simp [objectSegment]
-      omega,
-      by simp [objectSegment], ?_, ?_⟩
+      omega, by simp [objectSegment], ?_, ?_⟩
   · simp only [objectSegment, List.length_map, List.length_range]
     have := wellFormed.count
     omega
@@ -342,7 +341,8 @@ public theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Na
 /-! ## Symbols read back -/
 
 /-- A symbol reads the same from the bytes after its offset. -/
-public theorem readSymbol_drop (file strings : List UInt8) (headers : List SectionHeader) (offset : Nat) :
+public theorem readSymbol_drop (file strings : List UInt8) (headers : List SectionHeader)
+    (offset : Nat) :
     readSymbol file strings headers offset = readSymbol (file.drop offset) strings headers 0 := by
   simp only [readSymbol, readLe_drop, Nat.add_zero]
 
@@ -414,8 +414,7 @@ public theorem readSymbol_bytes {record : SymbolRecord} (fits : record.Fits) (re
         have addr := hDef.2.2.1
         have addrFits := hDef.2.2.2
         simp only [Nat.reducePow] at addrFits
-        have header : headers[place.1]? = some headers[place.1] :=
-          List.getElem?_eq_getElem inRange
+        have header : headers[place.1]? = some headers[place.1] := List.getElem?_eq_getElem inRange
         have ty :
           (if global then 0x0f else 0x0e) < 256 ^ 1 ∧
             (if global then 0x0f else 0x0e) / 32 = 0 ∧
@@ -485,7 +484,8 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     simpa using inRange
   rw [readSymbol_drop, ← List.drop_drop, (relocatable_parts obj).symbols, symbolTable, Nat.mul_comm,
     drop_flatten_records
-      (fun entry => symbolBytes_length (layout obj).placed ((symbolNames obj).offset entry.1) entry.2)
+      (fun entry =>
+        symbolBytes_length (layout obj).placed ((symbolNames obj).offset entry.1) entry.2)
       items]
   simp only [List.getElem_zip, List.getElem_range]
   -- the symbol's record fits: its name is the `j`-th of the string table
@@ -497,7 +497,8 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   rw [readSymbol_bytes (record :=
       ⟨(layout obj).placed, (List.range obj.sections.length).map (objectSectionHeader obj),
         paddedTable (symbolNames obj), (symbolNames obj).offset j, (orderedSymbols obj)[j]⟩)
-      ⟨show (symbolNames obj).offset j < 2 ^ 32 by
+      ⟨show (symbolNames obj).offset j < 2 ^ 32
+          by
           simp only [symbolNames] at *
           omega,
         ⟨tail ++ zeros (alignUp (symbolNames obj).bytes.length 8 - (symbolNames obj).bytes.length),
@@ -538,7 +539,8 @@ public theorem readReloc_drop (file : List UInt8) (sections : List Section) (nsy
 patches that section, its symbol's place in the symbol table and its offset fit, and it is a
 `call26` with addend zero or an `abs64` whose patched word holds its addend. This is proof-only
 evidence. -/
-public structure RelocFits (obj : Object) (sections : List Section) (reloc : Reloc) (k : Nat) : Prop where
+public structure RelocFits (obj : Object) (sections : List Section) (reloc : Reloc) (k : Nat) :
+    Prop where
   /-- the relocation patches section `k` -/
   same : reloc.sectionIdx = k
   /-- its symbol's place in the symbol table is one of fewer than `2^24` -/
@@ -600,12 +602,14 @@ public theorem readReloc_bytes {obj : Object} {sections : List Section} {reloc :
     exact back
 
 /-- A section as the writer stores it: named for its kind, with its alignment a power of two. -/
-@[expose] public def normalSection (sec : Section) : Section :=
+@[expose]
+public def normalSection (sec : Section) : Section :=
   { sec with
     name := sectName sec.kind, align := 2 ^ Nat.log2 sec.align }
 
 /-- A relocation of an object with its symbol renumbered in the symbol table's order. -/
-@[expose] public def renumber (obj : Object) (reloc : Reloc) : Reloc :=
+@[expose]
+public def renumber (obj : Object) (reloc : Reloc) : Reloc :=
   { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol }
 
 /-- The sections of a well-formed object read back in the writer's form. -/

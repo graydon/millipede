@@ -80,31 +80,36 @@ public structure Loaded where
 
 /-- The bytes at every address after the mappings' file bytes are placed over a background, with
 the rest of each mapping zero. -/
-@[expose] public def placeBytes (background : Nat → UInt8) : List Mapping → Nat → UInt8
+@[expose]
+public def placeBytes (background : Nat → UInt8) : List Mapping → Nat → UInt8
   | [] => background
   | mapping :: rest => fun addr =>
     if mapping.region.contains addr then mapping.bytes.getD (addr - mapping.region.base) 0
     else placeBytes background rest addr
 
 /-- Whether two regions share an address. -/
-@[expose] public def regionsOverlap (region other : Region) : Bool :=
+@[expose]
+public def regionsOverlap (region other : Region) : Bool :=
   region.size ≠ 0 && other.size ≠ 0 && region.base < other.base + other.size &&
     other.base < region.base + region.size
 
 /-- Whether no two regions of a list share an address. -/
-@[expose] public def disjointRegions : List Region → Bool
+@[expose]
+public def disjointRegions : List Region → Bool
   | [] => true
   | region :: rest => rest.all (fun other => !regionsOverlap region other) && disjointRegions rest
 
 /-- The regions instructions may be fetched from. -/
-@[expose] public def Loaded.executableRegions (loaded : Loaded) : List Region :=
+@[expose]
+public def Loaded.executableRegions (loaded : Loaded) : List Region :=
   (loaded.mappings.filter Mapping.executable).map Mapping.region
 
 /-- Check the stack the configuration places, as every operating system Millipede targets gives
 it: its top `residue` above a multiple of 16, as the system leaves the stack pointer at the entry,
 which is 8 on x86-64 Windows, which calls the entry, and 0 elsewhere, and the whole region above
 the first page, the 4096 bytes from address zero, and at or below `maxTop`. -/
-@[expose] public def checkStack (residue : Nat) (config : LoadConfig) (maxTop : Nat := 2 ^ 47) :
+@[expose]
+public def checkStack (residue : Nat) (config : LoadConfig) (maxTop : Nat := 2 ^ 47) :
     Except String Unit := do
   if config.stackSize > config.stackTop then
     throw "the stack region starts below address zero"
@@ -116,7 +121,8 @@ the first page, the 4096 bytes from address zero, and at or below `maxTop`. -/
     throw s!"the stack lies above {maxTop}"
 
 /-- The mapping of the stack region, below the stack top. -/
-@[expose] public def stackMapping (config : LoadConfig) : Mapping :=
+@[expose]
+public def stackMapping (config : LoadConfig) : Mapping :=
   {
     region :=
       { base := config.stackTop - config.stackSize, size := config.stackSize, writable := true },
@@ -124,7 +130,9 @@ the first page, the 4096 bytes from address zero, and at or below `maxTop`. -/
 
 /-- The state a loader gives from the mappings of the segments, the stack below the stack top and
 the entry address. -/
-@[expose] public def Loaded.ofSegments (config : LoadConfig) (segments : List Mapping) (entry : Nat) : Loaded :=
+@[expose]
+public def Loaded.ofSegments (config : LoadConfig) (segments : List Mapping) (entry : Nat) :
+    Loaded :=
   { mappings := segments ++ [stackMapping config],
     memory :=
       { bytes := placeBytes config.background segments,
@@ -134,7 +142,8 @@ the entry address. -/
 /-- The mapping a segment of an image gets when the image is loaded at `bias`: its region starts
 at its address plus the bias and covers its memory size, it is writable when it holds data and
 executable when it holds code, and it holds the segment's bytes. -/
-@[expose] public def imageMapping (bias : Nat) (segment : Segment) : Mapping :=
+@[expose]
+public def imageMapping (bias : Nat) (segment : Segment) : Mapping :=
   {
     region :=
       { base := bias + segment.vaddr, size := segment.memSize,
@@ -142,11 +151,13 @@ executable when it holds code, and it holds the segment's bytes. -/
     executable := segment.kind == .text, bytes := segment.bytes }
 
 /-- Whether an address lies in the word of an import at a bias, which the system's loader writes. -/
-@[expose] public def inSlot (bias : Nat) (imp : ImageImport) (addr : Nat) : Bool :=
+@[expose]
+public def inSlot (bias : Nat) (imp : ImageImport) (addr : Nat) : Bool :=
   bias + imp.slot ≤ addr && addr < bias + imp.slot + 8
 
 /-- The bytes of memory with the words of the imports at a bias taken from the background. -/
-@[expose] public def slotBytes (config : LoadConfig) (bias : Nat) (imports : List ImageImport)
+@[expose]
+public def slotBytes (config : LoadConfig) (bias : Nat) (imports : List ImageImport)
     (bytes : Nat → UInt8) : Nat → UInt8 := fun addr =>
   if imports.any fun imp => inSlot bias imp addr then config.background addr else bytes addr
 
@@ -156,7 +167,8 @@ region below the stack top, the stack pointer at the stack top and the program c
 entry plus the bias. Each import is at its thunk plus the bias, and the word its thunk reads
 holds whatever the system's loader wrote there, which the model takes from the background. Every
 format's loader is proved to start the file written for an image in this state. -/
-@[expose] public def Loaded.ofImage (config : LoadConfig) (image : Image) : Loaded :=
+@[expose]
+public def Loaded.ofImage (config : LoadConfig) (image : Image) : Loaded :=
   let bias : Nat := if image.positionIndependent then config.loadBias else 0
   let loaded : Loaded :=
     Loaded.ofSegments config (image.segments.map (imageMapping bias)) (bias + image.entry)
@@ -178,7 +190,8 @@ public theorem Loaded.ofImage_of_imports {config : LoadConfig} {image : Image}
 /-- What every loader guarantees of the stack it gives: the top is `residue` above a multiple of
 16 and above the stack's size, the region lies above the first page and at or below `maxTop`, the
 stack pointer starts at the top, and the region may be written. -/
-@[expose] public def StackPlaced (residue : Nat) (config : LoadConfig) (loaded : Loaded)
+@[expose]
+public def StackPlaced (residue : Nat) (config : LoadConfig) (loaded : Loaded)
     (maxTop : Nat := 2 ^ 47) : Prop :=
   config.stackTop % 16 = residue ∧
     config.stackSize ≤ config.stackTop ∧

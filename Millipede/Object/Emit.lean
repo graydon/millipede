@@ -19,8 +19,8 @@ public def writeObjectFile (path : System.FilePath) (obj : Object)
   IO.FS.writeBinFile path ⟨(format.writeObject obj).toArray⟩
 
 /-- Read a relocatable file of a format, ELF unless another is given, as an object. -/
-public def readObjectFile (path : System.FilePath) (format : ObjectFormat := .elf .x86_64) : IO Object :=
-  do
+public def readObjectFile (path : System.FilePath) (format : ObjectFormat := .elf .x86_64) :
+    IO Object := do
   match format.readObject (← IO.FS.readBinFile path).toList with
   | .ok obj =>
     pure obj

@@ -49,8 +49,8 @@ public structure SectionHeader.Fits (header : SectionHeader) : Prop where
   count : header.relocCount < 2 ^ 16
 
 /-- A section header reads back, whatever bytes follow it, when its numbers fit. -/
-public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (rest : List UInt8) :
-    readSectionHeader (header.bytes ++ rest) 0 = header := by
+public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits)
+    (rest : List UInt8) : readSectionHeader (header.bytes ++ rest) 0 = header := by
   have name := fits.name
   have narrow := fits.narrow
   have count := fits.count
@@ -64,8 +64,8 @@ public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.F
 
 /-- A table of section headers that fit reads back from any offset of a file. Each header is found
 with `drop_flatten_records`. -/
-public theorem readSectionHeaders {headers : List SectionHeader} (fits : ∀ header ∈ headers, header.Fits)
-    (front rest : List UInt8) :
+public theorem readSectionHeaders {headers : List SectionHeader}
+    (fits : ∀ header ∈ headers, header.Fits) (front rest : List UInt8) :
     (List.range headers.length).map
         (fun k =>
           readSectionHeader (front ++ ((headers.map SectionHeader.bytes).flatten ++ rest))
@@ -258,7 +258,8 @@ public theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed 
 /-! ## The sections read back -/
 
 /-- A section as the writer stores it: named for its kind, with its alignment a power of two. -/
-@[expose] public def normalSection (sec : Section) : Section :=
+@[expose]
+public def normalSection (sec : Section) : Section :=
   { sec with
     name := sectName sec.kind, align := 2 ^ Nat.log2 sec.align }
 
@@ -294,7 +295,8 @@ public theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Na
 /-- What makes one symbol's record read back: its name is at its offset of the string table and
 has no zero byte, the offset fits in 32 bits, and its section is one of the `nsections` sections,
 which number fewer than `2^15`, at an offset that fits in 32 bits. This is proof-only evidence. -/
-public structure SymbolFits (strings : List UInt8) (nsections nameOffset : Nat) (sym : Symbol) : Prop where
+public structure SymbolFits (strings : List UInt8) (nsections nameOffset : Nat) (sym : Symbol) :
+    Prop where
   /-- the name's offset fits in 32 bits -/
   offset : nameOffset < 2 ^ 32
   /-- the name, with its ending zero, is at its offset of the string table -/
@@ -363,9 +365,9 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   rw [show ∀ (f s : List UInt8) n o, readSymbol f s n o = readSymbol (f.drop o) s n 0 from
       fun f s n o => by simp [readSymbol, readLe_drop],
     ← List.drop_drop, (relocatable_parts obj).symbols, symbolTable, Nat.mul_comm,
-    drop_flatten_records
-      (enc := fun entry : Nat × Symbol => symbolBytes ((symbolNames obj).offset entry.1) entry.2)
-      (fun entry => symbolBytes_length _ _) items]
+    drop_flatten_records (enc := fun entry : Nat × Symbol =>
+      symbolBytes ((symbolNames obj).offset entry.1) entry.2) (fun entry => symbolBytes_length _ _)
+      items]
   simp only [List.getElem_zip, List.getElem_range]
   obtain ⟨placed, noZero⟩ := wellFormed.symbols _ (List.getElem_mem mem)
   obtain ⟨tail, named⟩ := holds.2 j (by simpa using mem)
@@ -373,9 +375,7 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   rw [readSymbol_bytes
       ⟨by
         simp only [symbolNames] at *
-        omega,
-        ⟨tail, by simpa [symbolNames] using named⟩, noZero,
-        fun place defined =>
+        omega, ⟨tail, by simpa [symbolNames] using named⟩, noZero, fun place defined =>
         ⟨(placed place defined).1, wellFormed.count.1, (placed place defined).2⟩⟩]
   simp [List.getD_eq_getElem?_getD, mem]
 
@@ -405,7 +405,8 @@ public theorem readReloc_bytes {sections : List Section} {nsyms k : Nat} {reloc 
   have offset := fits.offset
   have inPlace := fits.inPlace
   cases reloc with
-  | mk sectionIdx at' sym kind addend =>
+  | mk sectionIdx at' sym kind
+    addend =>
     simp only at same symbol offset inPlace ⊢
     subst same
     simp only [Nat.reducePow] at offset count

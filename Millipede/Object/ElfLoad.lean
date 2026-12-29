@@ -35,8 +35,8 @@ public structure ProgramHeader where
   deriving DecidableEq, Repr
 
 /-- The ELF program header for `w` at `offset` of a file. -/
-@[expose] public def readProgramHeader (w : WordWidth) (file : List UInt8) (offset : Nat) :
-    ProgramHeader :=
+@[expose]
+public def readProgramHeader (w : WordWidth) (file : List UInt8) (offset : Nat) : ProgramHeader :=
   match w with
   | .w32 =>
     { type := readLe file offset 4, flags := readLe file (offset + 24) 4,
@@ -48,9 +48,10 @@ public structure ProgramHeader where
       fileSize := readLe file (offset + 32) 8, memSize := readLe file (offset + 40) 8 }
 
 /-- The mapping of a loadable segment of a file at a load bias. -/
-@[expose] public def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) :
-    Mapping :=
-  { region :=
+@[expose]
+public def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : Mapping :=
+  {
+    region :=
       { base := bias + header.vaddr, size := header.memSize, writable := header.flags / 2 % 2 = 1 },
     executable := header.flags % 2 = 1, bytes := (file.drop header.offset).take header.fileSize }
 
@@ -59,7 +60,8 @@ describes: it must be an ELF32 or ELF64 little-endian executable for that machin
 segments fit in the file, lie below `2^32` (for 32-bit) or `2^47` (for 64-bit) and overlap neither
 each other nor the stack, and whose stack is not executable, and the stack must pass
 `checkStack`. -/
-@[expose] public def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
+@[expose]
+public def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
     Except String Loaded := do
   let w := machine.width
   let wb := wordBytes w
@@ -85,9 +87,10 @@ each other nor the stack, and whose stack is not executable, and the stack must 
     if header.memSize < header.fileSize then
       throw "a segment is smaller than its file bytes"
     if addrMax w < bias + header.vaddr + header.memSize then
-      throw (match w with
-        | .w32 => "a segment lies at or above 2^32"
-        | .w64 => "a segment lies above 2^47")
+      throw
+          (match w with
+          | .w32 => "a segment lies at or above 2^32"
+          | .w64 => "a segment lies above 2^47")
   if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
     throw "the stack is executable"
   checkStack 0 config (addrMax w)
@@ -99,7 +102,8 @@ each other nor the stack, and whose stack is not executable, and the stack must 
 
 /-- Whether the numbers of an image fit the fields of the ELF executable written for it, which
 imports nothing. -/
-@[expose] public def imageFits (image : Image) : Bool :=
+@[expose]
+public def imageFits (image : Image) : Bool :=
   let w := image.machine.width
   let bound := wordBound image.machine
   image.imports.isEmpty && decide (image.entry < bound) &&
@@ -108,7 +112,8 @@ imports nothing. -/
     | .w32 =>
       decide
         ((image.segments.map fun segment => segment.bytes.length + pageSize).sum +
-            fileHeaderSize .w32 + (image.segments.length + 1) * programHeaderSize .w32 <
+            fileHeaderSize .w32 +
+            (image.segments.length + 1) * programHeaderSize .w32 <
           2 ^ 32)
     | .w64 => true) &&
     image.segments.all fun segment =>
@@ -123,7 +128,8 @@ namespace Millipede
 
 /-- The object format of Linux on a machine: ELF32 or ELF64 files, Millipede's linker, which
 refuses an image that does not fit an ELF executable, and the loader model of Linux. -/
-@[expose] public def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
+@[expose]
+public def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   name :=
     match machine.width with
     | .w32 => "ELF32"

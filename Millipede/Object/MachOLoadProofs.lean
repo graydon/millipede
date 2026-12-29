@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Object.MachOProofs
 public import Millipede.Object.MachOLoad
+public import Millipede.Object.MachOProofs
 import Millipede.Object.MachOReadProofs
 
 /-!
@@ -71,7 +71,8 @@ public theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
     ∃ code rest, ImageFits image code rest := by
   cases segments : image.segments with
   | nil => simp [imageFits, segments] at fits
-  | cons code rest =>
+  | cons code
+    rest =>
     simp only [imageFits, segments, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
       List.all_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, List.isEmpty_iff] at fits
     have pie := fits.1.1.1.1.1.1.1.1.1.1
@@ -83,8 +84,9 @@ public theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
     have commands := fits.1.1.2
     have file := fits.1.2
     have imports := fits.2
-    refine ⟨code, rest, ⟨segments, text, others⟩, pie, fun seg mem => ?_, ⟨base, entry⟩,
-      commands, file, ?_⟩
+    refine
+      ⟨code, rest, ⟨segments, text, others⟩, pie, fun seg mem => ?_, ⟨base, entry⟩, commands, file,
+        ?_⟩
     · rw [segments] at mem
       have hSeg := each seg mem
       exact ⟨hSeg.1.1, hSeg.1.2, fun k => by simpa [k] using hSeg.2⟩
@@ -210,11 +212,9 @@ theorem imageSegmentCommand_fits {image : Image} {index : Nat} {placed : PlacedS
   refine
     ⟨by
       simp only [imageSegmentCommand]
-      split <;> split <;> omega,
-      by
-        simp only [imageSegmentCommand]
-        cases placed.segment.kind <;> decide,
-      ?_, segmentSections_fits fits⟩
+      split <;> split <;> omega, by
+      simp only [imageSegmentCommand]
+      cases placed.segment.kind <;> decide, ?_, segmentSections_fits fits⟩
   simp only [imageSegmentCommand]
   unfold segmentSections
   split
@@ -223,8 +223,8 @@ theorem imageSegmentCommand_fits {image : Image} {index : Nat} {placed : PlacedS
 
 /-- Preconditions for reading back one placed segment's `LC_SEGMENT_64` command as `imageMapping`.
 This is proof-only evidence. -/
-private structure SegmentMappingSpec (image : Image) (placed : PlacedSegment)
-    (file : List UInt8) : Prop where
+private structure SegmentMappingSpec (image : Image) (placed : PlacedSegment) (file : List UInt8) :
+    Prop where
   /-- the segment's section headers and sizes fit Mach-O fields -/
   fits : PlacedFits image.imports.length placed
   /-- a zero-initialised segment carries no file bytes -/
@@ -282,7 +282,8 @@ theorem segmentSections_length (count : Nat) (placed : PlacedSegment) :
 
 /-- What follows an executable's load commands: the rest of the first page, the segments and
 `__LINKEDIT`. -/
-@[expose] public def executableTail (image : Image) : List UInt8 :=
+@[expose]
+public def executableTail (image : Image) : List UInt8 :=
   zeros (pageSize - headerSize - (executableCommands image).flatten.length) ++
     (segmentBodies pageSize (placedImage image) ++
       (zeros
@@ -412,8 +413,8 @@ theorem editSuffixes_segments (image : Image) :
     ⟨(linkEditCommand image).bytes ++
         (((linkEditCommands image).drop 1).flatten ++ executableTail image),
       ?_, by
-        rw [(shape _).2.2]
-        simp [linkEditCommand]⟩
+      rw [(shape _).2.2]
+      simp [linkEditCommand]⟩
   simp only [editSuffixes, linkEditCommands, suffixes, List.filter_cons, List.filter_nil,
     List.drop_succ_cons, List.drop_zero, fun r => (shape r).1, symtabCommand, Dysymtab.bytes,
     buildVersionCommand, read_command_mod, lcSegment64, lcDyldInfoOnly, lcSymtab, lcDysymtab,
@@ -565,8 +566,7 @@ public theorem mappings_image {image : Image} {code : Segment} {rest : List Segm
       segmentMapping_image
         { fits := placedFits fits mem
           bss := (fits.each _ inImage).2.2
-          split := executableBytes_segment fits.commands mem }
-        slide tail
+          split := executableBytes_segment fits.commands mem } slide tail
 
 /-! ## The stubs and the words of the imports -/
 
@@ -638,14 +638,15 @@ theorem placedImage_first {image : Image} {code : Segment} {rest : List Segment}
   | cons first others =>
     rw [placedImage] at shape
     rw [shape, fits.segments.1, List.map_cons, List.cons.injEq] at placed
-    exact ⟨first, others, ⟨by
-      rw [placedImage]
-      exact shape, placed.1, placed.2⟩⟩
+    exact
+      ⟨first, others,
+        ⟨by
+          rw [placedImage]
+          exact shape, placed.1, placed.2⟩⟩
 
 /-- Description of the symbol-stubs section found in an image's placed segments. This is proof-only
 evidence. -/
-private structure StubsSection (image : Image) (code : Segment) (first : PlacedSegment) :
-    Prop where
+private structure StubsSection (image : Image) (code : Segment) (first : PlacedSegment) : Prop where
   /-- `first` is the head of `placedImage image` -/
   head : (placedImage image).head? = some first
   /-- `first` holds the code segment -/
@@ -660,8 +661,7 @@ private structure StubsSection (image : Image) (code : Segment) (first : PlacedS
 /-- An image's executable has one section of stubs, at the start of its code, when the image
 imports something, and none otherwise. -/
 theorem stubs_image {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) :
-    ∃ first, StubsSection image code first := by
+    (fits : ImageFits image code rest) : ∃ first, StubsSection image code first := by
   obtain ⟨first, others, hFirst⟩ := placedImage_first fits
   refine ⟨first, ⟨by simp [hFirst.placed], hFirst.isCode, ?_⟩⟩
   rw [hFirst.placed, List.filter_flatMap, List.flatMap_cons, (segmentSections_filter _ _).1,
@@ -698,7 +698,8 @@ theorem got_image {image : Image} {code data : Segment} (importsFit : ImportsFit
 /-! ## The imports' names -/
 
 /-- The tables the loader names an image's imports with, where the writer puts them. -/
-@[expose] public def importTables (image : Image) : ImportTables :=
+@[expose]
+public def importTables (image : Image) : ImportTables :=
   let symoff : Nat := linkEditOffset image + (linkEdit image).bind.length
   let stroff : Nat := symoff + (linkEdit image).symbols.length
   { file := executableBytes image,
@@ -746,8 +747,7 @@ private structure FittedImports (image : Image) (code data : Segment) (rest : Li
 /-- The loader names each import of an image that fits by its indirect symbol, its symbol and
 its name. -/
 theorem importName_image {image : Image} {code data : Segment} {rest : List Segment}
-    (fitted : FittedImports image code data rest) {i : Nat}
-    (inRange : i < image.imports.length) :
+    (fitted : FittedImports image code data rest) {i : Nat} (inRange : i < image.imports.length) :
     (importTables image).name i = .ok image.imports[i].symbol := by
   have edit := linkEdit_drop fitted.imageFits.commands
   have file := fitted.imageFits.file
@@ -793,7 +793,8 @@ theorem importName_image {image : Image} {code data : Segment} {rest : List Segm
     omega
   simp only [ImportTables.name, show (importTables image).file = executableBytes image from rfl,
     symbol,
-    show (importTables image).strings = (linkEdit image).strings by
+    show (importTables image).strings = (linkEdit image).strings
+        by
         simp only [importTables] at stringsAt ⊢
         rw [stringsAt]
         simp]
@@ -826,7 +827,8 @@ theorem stubImports_image {image : Image} {code data : Segment} {rest : List Seg
     (isCode : first.segment = code) :
     ∀ slide : Nat,
       stubImports (importTables image) slide (stubsHeader image.imports.length first) =
-        .ok (image.imports.map fun imp => { symbol := imp.symbol, entry := slide + imp.thunk }) := by
+        .ok
+          (image.imports.map fun imp => { symbol := imp.symbol, entry := slide + imp.thunk }) := by
   intro slide
   have hStub := stubsHeader_fields image.imports.length first
   rw [stubImports, hStub.2.1, hStub.2.2.1, hStub.2.2.2, hStub.1, isCode,
@@ -892,8 +894,8 @@ private theorem find?_cmd_eq {c cmd : Nat} (eq : cmd % 2 ^ 32 = c) {fields : Lis
       some (command cmd fields ++ (ks.flatten ++ r)) := by
   simp only [suffixes, List.find?_cons, read_command_mod, eq, decide_true]
 
-/-- `load` finds the entry, the symbol table and its index among the commands of an executable
-that fits. -/
+/-- Reading a little-endian integer field inside a Mach-O load command payload recovers the encoded
+value. -/
 private theorem read_cmd_here {cmd offset count val : Nat} {fields pre tail rest : List UInt8}
     (atOff : offset = 8 + pre.length) (shape : fields = pre ++ le count val ++ tail)
     (small : val < 256 ^ count) : readLe (command cmd fields ++ rest) offset count = val := by
@@ -947,16 +949,17 @@ theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
         find?_cmd_eq (by decide)]
     · exact
         ⟨read_cmd_here (pre := []) rfl rfl
-          (by
-            simp only [importTables, Nat.reducePow]
-            omega),
+            (by
+              simp only [importTables, Nat.reducePow]
+              omega),
           read_cmd_here (pre := le 4 (importTables image).symoff ++ le 4 image.imports.length)
             (tail := le 4 (linkEdit image).strings.length) (by simp [length_le])
             (by simp [importTables, List.append_assoc])
             (by
               simp only [importTables, Nat.reducePow]
               omega),
-          read_cmd_here (pre := le 4 (importTables image).symoff ++ le 4 image.imports.length ++
+          read_cmd_here (pre :=
+            le 4 (importTables image).symoff ++ le 4 image.imports.length ++
               le 4 ((importTables image).symoff + (linkEdit image).symbols.length))
             (tail := []) (by simp [length_le]) (by simp [importTables, List.append_assoc])
             (by
@@ -968,13 +971,14 @@ theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
         List.drop_succ_cons, List.drop_succ_cons, List.drop_zero]
       dsimp only [symtabCommand, Dysymtab.bytes]
       rw [find?_cmd_ne (by decide), find?_cmd_eq (by decide)]
-    · exact read_cmd_here (pre := le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++
-          le 4 image.imports.length ++ zeros 24)
-        (tail := le 4 (2 * image.imports.length) ++ zeros 16) (by simp [length_le, zeros])
-        (by simp [importTables, List.append_assoc])
-        (by
-          simp only [importTables, Nat.reducePow]
-          omega)
+    · exact
+        read_cmd_here (pre :=
+          le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 image.imports.length ++ zeros 24)
+          (tail := le 4 (2 * image.imports.length) ++ zeros 16) (by simp [length_le, zeros])
+          (by simp [importTables, List.append_assoc])
+          (by
+            simp only [importTables, Nat.reducePow]
+            omega)
 
 /-- The first of an executable's segment commands named `__TEXT` is the code's, whose address is
 that of the header. -/
@@ -1045,16 +1049,19 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
     (mapped.filterMap (segmentProblem file config.loadBias)).head? = none
   /-- the `__TEXT` segment command was found -/
   textFound :
-    let segments := (commands file (readLe file 16 4) headerSize).filter (readLe · 0 4 = lcSegment64)
+    let segments :=
+      (commands file (readLe file 16 4) headerSize).filter (readLe · 0 4 = lcSegment64)
     segments.find? (fun cmd => (cmd.drop 8).take 16 = field16 textSegment) = some lc.text
   /-- the `LC_MAIN` command was found -/
-  mainFound : (commands file (readLe file 16 4) headerSize).find? (readLe · 0 4 = lcMain) = some lc.main
+  mainFound :
+    (commands file (readLe file 16 4) headerSize).find? (readLe · 0 4 = lcMain) = some lc.main
   /-- the `LC_SYMTAB` command was found -/
   symtabFound :
     (commands file (readLe file 16 4) headerSize).find? (readLe · 0 4 = lcSymtab) = some lc.symtab
   /-- the `LC_DYSYMTAB` command was found -/
   dysymtabFound :
-    (commands file (readLe file 16 4) headerSize).find? (readLe · 0 4 = lcDysymtab) = some lc.dysymtab
+    (commands file (readLe file 16 4) headerSize).find? (readLe · 0 4 = lcDysymtab) =
+      some lc.dysymtab
   /-- the stack check succeeded -/
   stackChecked : checkStack 0 config = .ok ()
   /-- the base mappings' regions are pairwise disjoint -/
@@ -1071,8 +1078,7 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
     let mapped := (cmds.filter (readLe · 0 4 = lcSegment64)).filter (readLe · 64 4 ≠ 0)
     ((mapped.flatMap sectionHeaders).filter (·.flags % 256 = sSymbolStubs)).mapM
         (stubImports
-          (ImportTables.mk file
-            ((file.drop (readLe lc.symtab 16 4)).take (readLe lc.symtab 20 4))
+          (ImportTables.mk file ((file.drop (readLe lc.symtab 16 4)).take (readLe lc.symtab 20 4))
             (readLe lc.symtab 8 4) (readLe lc.dysymtab 56 4))
           config.loadBias) =
       .ok lc.imports
@@ -1097,9 +1103,9 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
                   base.memory.bytes },
           imports := lc.imports.flatten }
 
+/-- A successful `MachO.load` yields the extracted load commands and satisfies `LoadParts`. -/
 private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
-    (loads : load config file = .ok loaded) :
-    ∃ lc : LoadCmds, LoadParts config file loaded lc := by
+    (loads : load config file = .ok loaded) : ∃ lc : LoadCmds, LoadParts config file loaded lc := by
   unfold load at loads
   simp only [guard_eq_ok, ne_eq, Classical.not_not] at loads
   have aligned := loads.2.2.2.2.1
@@ -1126,7 +1132,8 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
         disjoint := by simpa using disjoint
         importsOk
         loadedEq := by
-          by_cases emp : imports.flatten.isEmpty <;> simp [emp] at hLoaded ⊢ <;> exact hLoaded.symm }⟩
+          by_cases emp : imports.flatten.isEmpty <;> simp [emp] at hLoaded ⊢ <;>
+            exact hLoaded.symm }⟩
 
 /-- Shape of the Mach-O load commands of an executable written for `image`. This is proof-only
 evidence. -/
@@ -1146,24 +1153,26 @@ private structure ImageCmdsShape (image : Image) (zero edit : List UInt8) : Prop
     (zero :: (imageSuffixes image ++ [edit])).filter (fun x => decide ¬readLe x 64 4 = 0) =
       imageSuffixes image
 
+/-- A fitting Mach-O executable has the expected load command count and segment command layout. -/
 private theorem image_cmds_shape {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) :
-    ∃ zero edit, ImageCmdsShape image zero edit := by
+    (fits : ImageFits image code rest) : ∃ zero edit, ImageCmdsShape image zero edit := by
   have commands := fits.commands
-  have header : HeaderReadsBack (executableBytes image) mhExecute
-      (executableCommands image).length executableFlags := by
+  have header :
+    HeaderReadsBack (executableBytes image) mhExecute (executableCommands image).length
+      executableFlags := by
     rw [executableBytes_split image]
-    exact headerBytes_readsBack (fileType := mhExecute) (ncmds := (executableCommands image).length)
-      (sizeofcmds := (executableCommands image).flatten.length) (flags := executableFlags)
-      ⟨by decide, by
-        have :=
-          length_le_flatten (lists := executableCommands image)
-            (fun cmd mem => by
-              have := (executableCommands_sized image cmd mem).2
-              omega)
-        simp only [pageSize, headerSize] at commands
-        omega, by decide⟩
-      ((executableCommands image).flatten ++ executableTail image)
+    exact
+      headerBytes_readsBack (fileType := mhExecute) (ncmds := (executableCommands image).length)
+        (sizeofcmds := (executableCommands image).flatten.length) (flags := executableFlags)
+        ⟨by decide, by
+          have :=
+            length_le_flatten (lists := executableCommands image)
+              (fun cmd mem => by
+                have := (executableCommands_sized image cmd mem).2
+                omega)
+          simp only [pageSize, headerSize] at commands
+          omega, by decide⟩
+        ((executableCommands image).flatten ++ executableTail image)
   obtain ⟨mapped, hZeroEdit⟩ := executable_mapped image
   obtain ⟨zero, edit, hSegs⟩ := hZeroEdit
   exact
@@ -1177,7 +1186,8 @@ private theorem image_cmds_shape {image : Image} {code : Segment} {rest : List S
 
 /-- Loading the file the writer gives for an image that `imageFits` accepts gives the state
 `Loaded.ofImage`. The proof reads every command and table `load` looks at back from the file. -/
-public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : imageFits image = true) :
+public theorem load_executableBytes {config : LoadConfig} {image : Image}
+    (fits : imageFits image = true) :
     ∀ loaded,
       load config (executableBytes image) = .ok loaded → loaded = Loaded.ofImage config image := by
   intro loaded loads
@@ -1222,8 +1232,8 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits 
   have nonempty : image.imports.isEmpty = false :=
     List.isEmpty_eq_false_iff.mpr fun h => nothing (by simp [h])
   simp only [nothing, ne_eq, not_false_eq_true, ite_true, List.mapM_cons, List.mapM_nil,
-    stubImports_image ⟨fit, importsFit⟩ stubs.isCode, bind_eq_ok, pure, Except.pure, Except.ok.injEq,
-    gotEq, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    stubImports_image ⟨fit, importsFit⟩ stubs.isCode, bind_eq_ok, pure, Except.pure,
+    Except.ok.injEq, gotEq, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     pointerSlots_image importsFit isData] at importsOk loadedEq
   obtain ⟨_, hImpHead, hImpTail⟩ := importsOk
   obtain ⟨_, hImpNil, hImpEq⟩ := hImpTail
@@ -1365,11 +1375,11 @@ public theorem load_mappings {config : LoadConfig} {image : Image} {loaded : Loa
             rfl⟩)
     have noProblem := problems _ suffixMem
     dsimp only [segmentProblem] at noProblem
-    iterate 2
+    iterate 2 
       split at noProblem
       · cases noProblem
     rename_i notOutside
-    iterate 2
+    iterate 2 
       split at noProblem
       · cases noProblem
     have read :=

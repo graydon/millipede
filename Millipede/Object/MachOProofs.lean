@@ -35,7 +35,8 @@ public theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ 
 
 /-- Each command of a list as the bytes from its start to the end of the file, `rest` after the
 last. -/
-@[expose] public def suffixes : List (List UInt8) → List UInt8 → List (List UInt8)
+@[expose]
+public def suffixes : List (List UInt8) → List UInt8 → List (List UInt8)
   | [], _ => []
   | cmd :: later, rest => (cmd ++ (later.flatten ++ rest)) :: suffixes later rest
 
@@ -116,8 +117,8 @@ public theorem SectionHeader.bytes_length (header : SectionHeader) :
   simp [SectionHeader.bytes, length_le, field16_length, sectionHeaderSize]
 
 /-- A section header reads back, whatever bytes follow it, when its numbers fit. -/
-public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (rest : List UInt8) :
-    readSectionHeader (header.bytes ++ rest) 0 = header := by
+public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits)
+    (rest : List UInt8) : readSectionHeader (header.bytes ++ rest) 0 = header := by
   have sectname := fits.names.1
   have segname := fits.names.2
   have wide := fits.wide
@@ -180,7 +181,8 @@ public theorem SegmentCommand.sized {seg : SegmentCommand} (count : seg.sections
   omega
 
 /-- The fields of a segment command after its type and size. -/
-@[expose] public def SegmentCommand.fields (seg : SegmentCommand) (tail : List UInt8) : List UInt8 :=
+@[expose]
+public def SegmentCommand.fields (seg : SegmentCommand) (tail : List UInt8) : List UInt8 :=
   field16 seg.segname ++
     (le 8 seg.vmaddr ++
       (le 8 seg.vmsize ++
@@ -208,8 +210,8 @@ theorem SegmentCommand.read_fields {seg : SegmentCommand} {rest tail : List UInt
 
 /-- The type, name and number of sections of a segment command read back, whatever its other
 numbers, when it has fewer than `2^24` sections. -/
-public theorem SegmentCommand.read_shape {seg : SegmentCommand} (count : seg.sections.length < 2 ^ 24)
-    (rest : List UInt8) :
+public theorem SegmentCommand.read_shape {seg : SegmentCommand}
+    (count : seg.sections.length < 2 ^ 24) (rest : List UInt8) :
     readLe (seg.bytes ++ rest) 0 4 = lcSegment64 ∧
       ((seg.bytes ++ rest).drop 8).take 16 = field16 seg.segname ∧
       readLe (seg.bytes ++ rest) 64 4 = seg.sections.length := by
@@ -227,8 +229,8 @@ public theorem SegmentCommand.read_shape {seg : SegmentCommand} (count : seg.sec
 /-- Every field of a segment command the loader reads and its section headers read back,
 whatever bytes follow it, when its numbers fit. Each section header is found with
 `drop_flatten_records`. -/
-public theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest : List UInt8) :
-    seg.ReadsBack (seg.bytes ++ rest) := by
+public theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits)
+    (rest : List UInt8) : seg.ReadsBack (seg.bytes ++ rest) := by
   have wide := fits.wide
   have prot := fits.prot
   obtain ⟨isSegment, segname, nsects⟩ := SegmentCommand.read_shape fits.count rest
