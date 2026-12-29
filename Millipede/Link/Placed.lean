@@ -281,14 +281,13 @@ structure LinkOkOut (objects : List Obj.Object) (opts : LinkOptions) (image : Im
   /-- image has no dynamic imports -/
   noImports : image.imports = []
 
-/-- `Linker.link_ok` unpacks into a named `LinkOkOut` record. -/
+/-- `Linker.link_spec` unpacks into a named `LinkOkOut` record. -/
 theorem unpack_link_ok {objects : List Obj.Object} {opts : LinkOptions} {image : Image}
     (linked : link objects opts = .ok image) : Nonempty (LinkOkOut objects opts image) := by
-  obtain ⟨checked, resolution, h1⟩ := link_ok ⟨objects, opts, image, linked⟩
-  obtain ⟨resolved, _, h2⟩ := h1
-  obtain ⟨-, start, h3⟩ := h2
-  obtain ⟨startFound, -, h4⟩ := h3
-  exact ⟨⟨checked, resolution, resolved, start, startFound, h4.1, h4.2.2⟩⟩
+  obtain ⟨data, spec⟩ := link_spec ⟨objects, opts, image, linked⟩
+  exact
+    ⟨⟨spec.checked, data.resolution, spec.resolved, data.entryExport, spec.entryFound,
+        spec.imageEntry, spec.noImports⟩⟩
 
 /-- The loader maps each segment of the image at the bias, over the background, and the stack. -/
 public theorem loaded_eq :
@@ -486,17 +485,18 @@ private structure LinkSectionOut (l : LoadedLink) (run : KindRun) (sec : Linker.
   /-- `segment` holds `bytes` at `sec.addr - segment.vaddr` -/
   slice : (segment.bytes.drop (sec.addr - segment.vaddr)).take bytes.length = bytes
 
-/-- `Linker.link_section` unpacks into a named `LinkSectionOut` record. -/
+/-- `Linker.link_section_spec` unpacks into a named `LinkSectionOut` record. -/
 private theorem unpack_link_section {run : KindRun} {sec : Linker.Placed}
     (runMem : run ∈ imageLayout l.objects l.opts) (notBss : run.kind ≠ .bss)
     (inRun : sec ∈ run.placed) : Nonempty (LinkSectionOut l run sec) := by
-  obtain ⟨resolution, resolved, hSeg⟩ := link_section ⟨_, _, _, l.linked⟩ runMem notBss inRun
-  obtain rfl : resolution = l.resolution := Except.ok.inj (resolved.symm.trans l.resolved)
-  obtain ⟨segment, segMem, hKind⟩ := hSeg
-  obtain ⟨bytes, linked, hSlice⟩ := hKind.2.2
+  obtain ⟨data, out⟩ := link_section_spec ⟨_, _, _, l.linked⟩ runMem notBss inRun
+  have hres : data.resolution = l.resolution := Except.ok.inj (out.resolved.symm.trans l.resolved)
+  have hlinked := out.sectionLinked
+  rw [hres] at hlinked
   exact
-    ⟨{ segment, segMem, segKind := hKind.1, segBelow := hKind.2.1, bytes, linked,
-       segFits := hSlice.1, slice := hSlice.2 }⟩
+    ⟨{ segment := data.segment, segMem := out.segMem, segKind := out.kindEq,
+       segBelow := out.vaddrLe, bytes := data.bytes, linked := hlinked, segFits := out.endLe,
+       slice := out.sliceEq }⟩
 
 /-- A `PlacedFn` in a `LoadedLink` object has a `FnSectionWitness` linking its export, placed
 section, and image segment. -/
@@ -505,8 +505,9 @@ private theorem fn_section_witness {layout : Backend.TextLayout} {position : Nat
     Nonempty (FnSectionWitness l layout position obj fn) := by
   obtain ⟨text, sections, hText⟩ := placed.text
   obtain ⟨index, symFound⟩ := List.getElem?_of_mem placed.symbol
-  obtain ⟨ex, exFound, hEx⟩ := resolve_find l.resolved found symFound rfl
-  obtain ⟨base, baseIs, exIs⟩ := hEx.2 _ rfl
+  obtain ⟨ex, hEx⟩ := resolve_find l.resolved found symFound rfl
+  have exFound := hEx.found
+  obtain ⟨base, baseIs, exIs⟩ := hEx.ofDef _ rfl
   simp only [Nat.zero_add, sectionAddress, Option.map_eq_some_iff] at baseIs
   obtain ⟨sec, secFound, rfl⟩ := baseIs
   have secIs := List.find?_some secFound
@@ -644,14 +645,14 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} (ctx : FnWindow
   obtain ⟨after, relocsIs, hOwn⟩ := hRel
   rw [relocsIs] at fixesOk
   obtain ⟨front, fixesAfter, hAfter⟩ := mapM_append_ok fixesOk
-  obtain ⟨fixesBefore, fixesOwn, hBefore⟩ := mapM_append_ok hAfter.1
-  have hFixEq : fixes = (fixesBefore ++ fixesOwn) ++ fixesAfter := by rw [hAfter.2.2, hBefore.2.2]
+  obtain ⟨fixesBefore, fixesOwn, hBefore⟩ := mapM_append_ok hAfter.frontOk
+  have hFixEq : fixes = (fixesBefore ++ fixesOwn) ++ fixesAfter := by rw [hAfter.eq, hBefore.eq]
   have ownInside :
     ∀ fix ∈ fixesOwn,
       ctx.fn.offset ≤ fix.offset ∧
         fix.offset + fix.field.length ≤ ctx.fn.offset + ctx.fn.asm.bytes.length := by
     intro fix member
-    obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result hBefore.2.1 fix member
+    obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result hBefore.backOk fix member
     obtain ⟨r, rMem, hR⟩ := Backend.fnRelocs_mem hOwn.1 reloc relocMem
     have offsetIs : fix.offset = reloc.offset := (relocFix_ok fixed).1
     have widthIs : fix.field.length = fieldWidth reloc.kind :=
@@ -662,7 +663,8 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} (ctx : FnWindow
     omega
   have othersOutside :=
     fn_fixes_outside (l := l)
-      ⟨ctx.w.sec, ctx.fn, before, after, fixesBefore, fixesAfter, hBefore.1, hAfter.2.1, hOwn.2⟩
+      ⟨ctx.w.sec, ctx.fn, before, after, fixesBefore, fixesAfter, hBefore.frontOk, hAfter.backOk,
+        hOwn.2⟩
   have outsideNone {list : List Fix} (sub : ∀ fix ∈ list, fix ∈ fixesBefore ++ fixesAfter) :
     list.filterMap (Fix.shiftIn ctx.fn.offset ctx.fn.asm.bytes.length) = [] :=
     List.filterMap_eq_nil_iff.mpr fun fix member => by
@@ -673,7 +675,7 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} (ctx : FnWindow
         first
         | rfl
         | omega
-  refine ⟨own, fixesOwn, ⟨hOwn.1, hBefore.2.1, ?_⟩⟩
+  refine ⟨own, fixesOwn, ⟨hOwn.1, hBefore.backOk, ?_⟩⟩
   rw [bytesIs, hFixEq,
     window_patchAll
       (fun fix member => by
@@ -721,10 +723,11 @@ private theorem fn_patchedBytes {layout : Backend.TextLayout} (ctx : FnPatchCtx 
   rename_i symIdx symIs
   obtain ⟨symLt, named, -⟩ := List.findIdx?_eq_some_iff_getElem.mp symIs
   simp only [beq_iff_eq] at named
-  obtain ⟨ex', ex'Found, hEx'⟩ :=
+  obtain ⟨ex', hEx'⟩ :=
     resolve_find l.resolved ctx.win.found (List.getElem?_eq_getElem symLt)
       (ctx.win.placed.global _ (List.getElem_mem symLt))
-  have ex'Addr := hEx'.1
+  have ex'Found := hEx'.found
+  have ex'Addr := hEx'.addr
   obtain ⟨offsetIs, written⟩ := relocFix_ok fixed
   obtain ⟨relative, fits⟩ := ctx.win.relocsOk r rMem
   simp only [SectionPatch.request, fieldRequest, PatchContext.sectionPatch, ctx.win.w.secObj,
