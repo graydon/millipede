@@ -903,6 +903,63 @@ def effectAdmitSetup (info : FnDecl) (callees : List Name) (atAll : Bool) :
       `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $adm:ident)
   return (admitArgs, #[← `(tactic| mp_admitted_args), simpTac])
 
+/-- Whether `e` contains any constant in `names`, visiting each shared DAG node at most once. -/
+def exprHasAnyConst (e : Expr) (names : Array Name) : MetaM Bool := do
+  let found ← IO.mkRef false
+  e.forEach' fun sub => do
+    if ← found.get then return false
+    if let .const n _ := sub then
+      if names.contains n then
+        found.set true
+        return false
+    return true
+  found.get
+
+/-- Run `tac` only when the main goal's target mentions at least one of the listed constants. -/
+syntax (name := mpIfGoalHas) "mp_if_goal_has " "[" ident,* "]" tactic : tactic
+
+@[tactic mpIfGoalHas] def evalMpIfGoalHas : Tactic.Tactic := fun stx => do
+  let goal ← Tactic.getMainGoal
+  let names ← stx[2].getSepArgs.mapM fun id => realizeGlobalConstNoOverload id
+  let has ← goal.withContext do
+    let ty ← instantiateMVars (← goal.getType)
+    exprHasAnyConst ty names
+  if has then
+    Tactic.evalTactic stx[4]
+
+/-- Close `goal` in pure `MetaM` if it is `True`, a syntactic reflexivity `a = a`, a conjunction
+of such trivial goals, or matched by a local assumption — at near-zero heartbeat cost on failure,
+so it never erodes `grind`'s heartbeat budget on hard verification conditions. -/
+partial def tryCloseTrivialExpr (ty : Expr) : MetaM (Option Expr) := do
+  let ty ← instantiateMVars ty
+  if ty.isConstOf ``True then
+    return some (Lean.mkConst ``True.intro)
+  if let some (_, lhs, rhs) := ty.eq? then
+    if lhs == rhs then
+      return some (← mkEqRefl lhs)
+  if ty.isAppOfArity ``And 2 then
+    let (a, b) := (ty.appFn!.appArg!, ty.appArg!)
+    if let some pa ← tryCloseTrivialExpr a then
+      if let some pb ← tryCloseTrivialExpr b then
+        return some (mkApp4 (Lean.mkConst ``And.intro) a b pa pb)
+  return none
+
+/-- Close a trivial verification condition (`True`, syntactic `rfl`, conjunctions thereof, or a
+local assumption) in pure `MetaM` without invoking `grind`. -/
+syntax (name := mpFastClose) "mp_fast_close" : tactic
+
+@[tactic mpFastClose] def evalMpFastClose : Tactic.Tactic := fun _ => do
+  let goal ← Tactic.getMainGoal
+  let closed ← goal.withContext do
+    if let some prf ← tryCloseTrivialExpr (← goal.getType) then
+      goal.assign prf
+      return true
+    goal.assumptionCore
+  if closed then
+    Tactic.replaceMainGoal []
+  else
+    throwError "`mp_fast_close` did not close the goal"
+
 /-- Build the effectful closing tactic sequence for `autoTactic`. -/
 def effectAutoTactic (info : FnDecl) (callees : List Name) (post joinW loopW : Ident)
     (fxIds : Array Ident) (invTerms : Array Term)
@@ -918,12 +975,23 @@ def effectAutoTactic (info : FnDecl) (callees : List Name) (post joinW loopW : I
   let (admitArgs, admitSetup) ← effectAdmitSetup info callees (atAll := true)
   let invChecks ← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))
   let close ← `(tactic| all_goals (
-    (try clear $fxIds* $joinW $loopW $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
-    (try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds,
-      Millipede.Guard.Admits.holds, $worldIds,*]) <;>
-    (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
-    (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
-    (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;> $finish:tactic))
+    (try clear $fxIds* $joinW $loopW $(mkIdent `__mp_meets)) <;>
+    (first
+      | mp_fast_close
+      | (mp_split_hyps <;>
+          (first
+            | mp_fast_close
+            | ((try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds,
+                  Millipede.Guard.Admits.holds, $worldIds,*]) <;>
+               (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
+               (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
+               (try mp_if_goal_has [Millipede.Trace.Monitor.run, Millipede.Trace.Monitor.step,
+                  Millipede.Trace.Always] monitor_step) <;>
+               (try mp_if_goal_has [Millipede.Core.Sig.admitsArgs, Millipede.Core.Sig.admitsResult,
+                  Millipede.Core.Ty.admits, Millipede.Core.Ty.admitsPassed, Millipede.Data.Admitted,
+                  Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds]
+                  (simp (disch := mp_admits_disch) only [$admitArgs,*])) <;>
+               (first | mp_fast_close | $finish:tactic)))))))
   let introCtx ←
     `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets) $(mkIdent `__mp_world))
   let tacs := #[introCtx, ← `(tactic| intros)] ++ admitSetup ++ fxSetup ++ haves ++ carry ++
@@ -932,13 +1000,13 @@ def effectAutoTactic (info : FnDecl) (callees : List Name) (post joinW loopW : I
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
-of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of
-the function and of its `callees`. `vcgen` reads each `if` followed by more statements with
-`Spec.bind_ite`, so the conditions grow linearly with the number of `if`s in sequence, and `grind`
-gets `joinFacts` and the facts of `effectHyps`. The tactic stops at the first condition that
-`grind` cannot prove. `grind` leaves its proofs in place rather than in auxiliary theorems, whose
-statements would name the callees of an `if`'s result, which `checkSealed` refuses. A loop that
-carries the world carries it first. -/
+of the `loops` loops, or with `invariants?` when it is given, then a fast local/arithmetic
+discharger before falling back to `grind` with the contracts of the function and of its `callees`.
+`vcgen` reads each `if` followed by more statements with `Spec.bind_ite`, so the conditions grow
+linearly with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of
+`effectHyps`. The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its
+proofs in place rather than in auxiliary theorems, whose statements would name the callees of an
+`if`'s result, which `checkSealed` refuses. A loop that carries the world carries it first. -/
 def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     (invariants? : Option (Array Term) := none)
     (autoMuts : List (Array (Name × List Name)) := []) : TermElabM (TSyntax `tactic) := do
@@ -990,9 +1058,13 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   if info.effectful then
     return ← effectAutoTactic info callees post joinW loopW fxIds invTerms
       fxSetup haves carry autoLoopTacs vc finish
-  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $finish:tactic))]
-  `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) |
-    mp_first_error ($tacs;*)))
+  let pureFinish ← `(tactic| first | mp_fast_close | $finish:tactic)
+  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $pureFinish:tactic))]
+  if info.params.isEmpty && info.generic.isEmpty then
+    `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) |
+      mp_first_error ($tacs;*)))
+  else
+    `(tactic| (intros; mp_first_error ($tacs;*)))
 
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice
 of triples, as `open Std.WP` would. -/
@@ -1066,23 +1138,102 @@ def checkReservedName (name : Name) : CoreM (Option MessageData) := do
       is reserved for a contract theorem of `{name.getPrefix}`"
   return none
 
-/-- Wait for any pending async proofs of `fns` and expose their proved `spec`, `safe`, and
-`contract` constants on the main environment. -/
+/-- Register `specName` in `VCGen.SpecAttr` with the right module export visibility: public
+specifications are exported so importing modules' `vcgen` sees them, and private specifications
+stay private to the current module. -/
+def registerSpecAttr (specName : Name) : CommandElabM Unit :=
+  withStdWP <| liftTermElabM <| withExporting (isExporting := !isPrivateName specName) do
+    Lean.Elab.Tactic.VCGen.SpecAttr.specAttr.addSpecTheoremFromConst specName
+      (eval_prio default) .global
+
+/-- Transitive closure of `roots` over local callees currently pending in `pendingProofsExt`,
+returned in module definition order so every callee is installed before any caller whose proof
+references it. -/
+def pendingClosureOrdered (env : Environment) (roots : List Name) : List Name :=
+  let pending := pendingProofsExt.getState env
+  let needed := Id.run do
+    let mut seen : NameSet := {}
+    let mut stack := roots
+    while !stack.isEmpty do
+      match stack with
+      | [] => break
+      | fn :: rest =>
+        stack := rest
+        if seen.contains fn || !pending.contains fn then continue
+        seen := seen.insert fn
+        let callees := (findLocal? env fn).map (·.callees) |>.getD []
+        stack := callees ++ stack
+    return seen
+  if needed.isEmpty then []
+  else
+    let ordered := (moduleFns env).filterMap fun info =>
+      if needed.contains info.name then some info.name else none
+    let inOrdered := ordered.foldl (·.insert ·) ({} : NameSet)
+    ordered ++ roots.filter fun fn => needed.contains fn && !inOrdered.contains fn
+
+/-- Install one constant `ci` produced by an async proof snapshot into the current environment
+via `addDecl`, preserving public/private visibility and keeping `env.checked` monotonically
+extended. -/
+def installPendingConst (ci : ConstantInfo) : CommandElabM Bool := do
+  if ((← getEnv).setExporting false).contains ci.name then
+    return false
+  let decl? : Option Declaration := match ci with
+    | .defnInfo d => some (.defnDecl d)
+    | .thmInfo t => some (.thmDecl t)
+    | _ => none
+  let some decl := decl? | return false
+  liftTermElabM <| withExporting (isExporting := !isPrivateName ci.name) do
+    addDecl decl
+    enableRealizationsForConst ci.name
+  return true
+
+/-- Exact subset of topologically ordered `consts` needed inside an async caller worker: the
+transitive dependencies of `keeps`, `atomic`, and `spec`, excluding `safe`, `contract`, and their
+private helpers unless referenced by `keeps`, `atomic`, or `spec`. -/
+def workerNeededNames (fn : Name) (consts : Array ConstantInfo) : NameSet := Id.run do
+  let mut need : NameSet := ({} : NameSet)
+    |>.insert (fn ++ `keeps) |>.insert (fn ++ `atomic) |>.insert (fn ++ `spec)
+  for ci in consts.reverse do
+    if need.contains ci.name then
+      for n in ci.type.getUsedConstants do
+        need := need.insert n
+      if let some v := ci.value? (allowOpaque := true) then
+        for n in v.getUsedConstants do
+          need := need.insert n
+  return need
+
+/-- Wait for any pending async proofs of `fns` (and their transitive pending local callees, in
+definition order) and install their proved constants, auxiliary private lemmas, `@[spec]` tags,
+`contractExt` records, and proof status into the current environment. Inside an async worker for
+a different function, only the transitive dependencies of `keeps`, `atomic`, and `spec` are
+installed, and `contractExt` records only constants present in `env`. -/
 def commitPendingFor (fns : List Name) : CommandElabM Unit := do
-  for fn in fns do
+  let ordered := pendingClosureOrdered (← getEnv) fns
+  if ordered.isEmpty then return
+  let inWorker := inAsyncProofExt.getState (← getEnv)
+  let owner := currentAsyncOwnerExt.getState (← getEnv)
+  for fn in ordered do
     let some task := (pendingProofsExt.getState (← getEnv)).find? fn | continue
-    for ci in task.get do
-      if !((← getEnv).setExporting false).contains ci.name then
-        let isPub := !isPrivateName ci.name
-        let exportedKind? := if isPub then some ConstantKind.axiom else none
-        let exportedInfo? :=
-          if isPub then some (.axiomInfo { ci.toConstantVal with isUnsafe := false }) else none
-        let res ← (← getEnv).addConstAsync (reportExts := false) ci.name .thm exportedKind?
-        res.commitSignature ci.toConstantVal
-        res.commitConst (← getEnv) (info? := some ci) (exportedInfo? := exportedInfo?)
-        setEnv res.mainEnv
-        if ci.name == fn ++ `spec then
-          withStdWP <| elabGenerated (← `(attribute [spec] $(mkCIdent ci.name)))
+    let pending := task.get
+    let need? : Option NameSet :=
+      if inWorker && fn != owner then
+        some (workerNeededNames fn pending.consts)
+      else
+        none
+    for ci in pending.consts do
+      if let some need := need? then
+        if !need.contains ci.name then continue
+      let added ← installPendingConst ci
+      if added && ci.name == fn ++ `spec then
+        registerSpecAttr ci.name
+    for (thm, thmOwner) in pending.contracts do
+      let envNow := (← getEnv).setExporting false
+      if envNow.contains thm &&
+          ((contractExt.getState (asyncMode := .local) envNow).find? thm).isNone then
+        modifyEnv (recordContract · thm thmOwner)
+    if !inWorker then
+      if let some (proved, openClaims) := pending.status? then
+        modifyEnv (proofStatusExt.addEntry · (fn, proved, openClaims))
     modifyEnv (pendingProofsExt.modifyState · (·.erase fn))
 
 /-- Wait for all pending async proofs on the main environment. -/
@@ -1485,7 +1636,7 @@ def proveSpec (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (Option Mes
   if let some msg ← tryProve specName (specStatement info) tac
       (some (specStatement info (hiddenName (← getEnv) info.name))) then
     return some msg
-  elabGenerated (← `(attribute [spec] $(mkCIdent specName)))
+  registerSpecAttr specName
   return none
 
 /-- Prove `f.denote_eq` of a function with a typed body: `Typed.Exp.agrees` at the body, which
@@ -1513,9 +1664,9 @@ def elabStaticNat (t : Term) (what : String) (own : List FnDecl := []) : Command
 /-- Infer the bound on the instructions of one call of a function from its Core term, with the
 callees' declared bounds for their calls, a C function's being what its `cost` clause declares,
 and check a written bound against it. Defines `f.cost`, the declared bound, and `f.CostLe`, the
-statement that the inferred bound is at most the declared one, and proves it as `f.cost_le`. The
-statement names the callees, so `f.CostLe` is public by name only. -/
-def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn := do
+statement that the inferred bound is at most the declared one, returning the statement so
+`proveCostLe` can prove `f.cost_le` asynchronously without stalling the main thread. -/
+def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM (LocalFn × Expr) := do
   let env ← getEnv
   let calleeCost (sym : String) : Nat :=
     ((findSym? env sym).map (·.costBound) <|>
@@ -1535,7 +1686,12 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
     let stmt ← costStatement info (bound.terms.toArray.map fun (sym, _) => (sym, calleeCost sym))
     addStatement costLe (mkSort .zero) stmt (expose := false)
     return stmt
-  let _ ← proveByTerm (info.name ++ `cost_le) (mkConst costLe) (mkDecideProof stmt)
-  return { info with costBound := declared }
+  return ({ info with costBound := declared }, stmt)
+
+/-- Prove `f.cost_le` from the `CostLe` statement returned by `declareCost`. -/
+def proveCostLe (name : Name) (stmt : Expr) : CommandElabM Unit := do
+  if let some msg ← proveByTerm (name ++ `cost_le) (mkConst (name ++ `CostLe))
+      (mkDecideProof stmt) then
+    logError msg
 
 end Millipede.Meta

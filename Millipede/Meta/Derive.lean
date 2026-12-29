@@ -235,7 +235,11 @@ def factInstances (decl : Name) : CommandElabM Unit := do
   let (a, b, h) := (mkIdent `a, mkIdent `b, mkIdent `h)
   derivedFact decl `instDataInj ``Millipede.Data.Inj `a (← `(tactic|
     (intro $b:ident $h:ident; cases $a:ident <;> cases $b:ident <;>
-      (try simp only [$injLemmas,*] at $h:ident) <;> simp_all)))
+      first
+      | rfl
+      | exact (Nat.ne_of_beq_eq_false rfl
+          (congrArg (fun | Millipede.Core.Val.enum t _ => t | _ => 0) $h:ident)).elim
+      | ((try simp only [$injLemmas,*] at $h:ident) <;> simp_all))))
   let fitsLemmas ← lemmas ([decl ++ `layout_ty] ++ enc ++ [``Millipede.Data.admits_struct,
     ``Millipede.Data.admitsAll_cons, ``Millipede.Data.admitsAll_nil, ``Millipede.Data.admits_enum,
     ``Millipede.Data.admitsAt_zero, ``Millipede.Data.admitsAt_succ, ``Millipede.Data.admits_unit,

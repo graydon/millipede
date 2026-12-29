@@ -200,7 +200,10 @@ def lendTo (fn : Name) (p : Pl) : StateT GuardScan MetaM Unit := do
     if decl.writesFrozen then
       modify ({ · with writesFrozen := true })
     else
-      unless env.contains (fn ++ `keeps) do
+      let pendingKeeps :=
+        (pendingProofsExt.getState env).contains fn &&
+          (findLocal? env fn).any (·.hasKeeps)
+      unless env.contains (fn ++ `keeps) || pendingKeeps do
         throwError "`{placeText p}` holds guarded data, but `{fn}` publishes no relation for it: \
         it is not one of the operations of the guard of {p.ty.display}, and its declaration \
         has no `keeps`"

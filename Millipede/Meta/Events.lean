@@ -120,16 +120,16 @@ def declaredBudgets (clause : TSyntax ``mpEvents) (own : FnDecl) :
 /-- Infer the event budgets of a function from its Core term and its callees' budgets, check the
 budgets its `events` clause declares against them, and publish the declared budget of each class
 it declares and the inferred one of every other. Defines `f.budgets`, the published budgets, and
-`f.EventsLe`, the statement that `Events.Scope.check` accepts them, and proves it as
-`f.events_le`. -/
+`f.EventsLe`, the statement that `Events.Scope.check` accepts them, returning the statement so
+`proveEventsLe` can prove `f.events_le` asynchronously without stalling the main thread. -/
 def declareEvents (info : LocalFn) (clause? : Option (TSyntax ``mpEvents)) :
-    CommandElabM LocalFn := do
+    CommandElabM (LocalFn × Option Expr) := do
   let env ← getEnv
   let some scope := if info.generic.isEmpty then eventScope env info else none
     | if let some clause := clause? then
         throwErrorAt clause "`{info.name}` has no event budget, because it is generic or calls a \
           generic function that reaches the world"
-      return { info with budgets? := if info.effects.isEmpty then some [] else none }
+      return ({ info with budgets? := if info.effects.isEmpty then some [] else none }, none)
   let body : Exp := info.body.body
   let declared ← match clause? with
     | some clause => declaredBudgets clause info.toFnDecl
@@ -154,8 +154,12 @@ def declareEvents (info : LocalFn) (clause? : Option (TSyntax ``mpEvents)) :
       (toExpr true)
     addStatement eventsLe (mkSort .zero) stmt (expose := false)
     return stmt
-  if let some msg ← proveByTerm (info.name ++ `events_le) (mkConst eventsLe) (mkDecideProof stmt) then
-    throwError msg
-  return { info with budgets? := some budgets }
+  return ({ info with budgets? := some budgets }, some stmt)
+
+/-- Prove `f.events_le` from the `EventsLe` statement returned by `declareEvents`. -/
+def proveEventsLe (name : Name) (stmt : Expr) : CommandElabM Unit := do
+  if let some msg ← proveByTerm (name ++ `events_le) (mkConst (name ++ `EventsLe))
+      (mkDecideProof stmt) then
+    logError msg
 
 end Millipede.Meta
