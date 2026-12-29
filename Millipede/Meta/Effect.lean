@@ -120,8 +120,8 @@ public def spec {α β : Type} (sig : Sig) (vals : α → List Val) (pre : α �
               enc b = (r.result, r.finals) ∧
                 r.world = world ++ events ∧ post width xs b world events }
 
-/-- Specification data of an effectful function: its Core signature, argument encoder,
-precondition, result encoder, and postcondition. This is data. -/
+/-- Core signature, argument and result encoders, precondition, and postcondition of an effectful
+function. This is data. -/
 public structure FnSpec (α β : Type) where
   /-- the function's Core signature -/
   sig : Sig
@@ -134,8 +134,8 @@ public structure FnSpec (α β : Type) where
   /-- Lean postcondition relating width, arguments, result, prior world, and new events -/
   post : Width → α → β → World → List Event → Prop
 
-/-- Inputs of one call site to an effectful function: evaluation context, symbol name, Lean
-arguments, and world before the call. This is data. -/
+/-- Evaluation context, callee symbol, Lean arguments, and prior world of one effectful function
+call. This is data. -/
 public structure FnCall (α : Type) where
   /-- the Core evaluation context -/
   ctx : Ctx
@@ -146,9 +146,9 @@ public structure FnCall (α : Type) where
   /-- the world before the call -/
   world : World
 
-/-- Hypotheses for `call_spec`: the environment's meaning satisfies `fs`, the result encoder is
-injective, the encoded arguments fit `fs.sig`, and the precondition holds. This is proof-only
-evidence. -/
+/-- Preconditions for `call_spec`, stating that the environment's meaning satisfies `fs`, the
+result encoder is injective, the encoded arguments fit `fs.sig`, and the Lean precondition holds.
+This is proof-only evidence. -/
 public structure CallSpecPre {α β : Type} (fs : FnSpec α β) (c : FnCall α) : Prop where
   /-- the environment's meaning for `c.sym` satisfies the Core contract -/
   holds : (spec fs.sig fs.vals fs.pre fs.enc fs.post).Holds c.ctx.width (c.ctx.env c.sym)
@@ -159,9 +159,9 @@ public structure CallSpecPre {α β : Type} (fs : FnSpec α β) (c : FnCall α) 
   /-- the Lean precondition holds -/
   preHolds : fs.pre c.args
 
-/-- Outcome of calling an effectful function whose Core meaning satisfies `fs`: the normal-form
-call returns `res` with an extended world meeting `fs.post`, and the encoded return value fits the
-signature. This is proof-only evidence. -/
+/-- Result of calling an effectful function whose Core meaning satisfies `fs`, stating that the
+normal-form call returns `res` with an extended world meeting `fs.post` and that the encoded
+result fits `fs.sig`. This is proof-only evidence. -/
 public structure CallSpecOutcome {α β : Type} (fs : FnSpec α β) (c : FnCall α) (res : β)
     (events : List Event) : Prop where
   /-- the normal-form call returns `res` and appends `events` to `c.world` -/
@@ -181,17 +181,19 @@ call that meet the postcondition, and what it gives back fits the signature. -/
 public theorem call_spec {α β : Type} {fs : FnSpec α β} {c : FnCall α} (pre : CallSpecPre fs c) :
     ∃ res events, CallSpecOutcome fs c res events := by
   obtain ⟨r, hr, hres⟩ := pre.holds (fs.vals c.args) c.world pre.admits ⟨c.args, rfl, pre.preHolds⟩
-  obtain ⟨res, events, hpost⟩ := hres.2 c.args rfl pre.preHolds
+  have ⟨fits, ens⟩ := hres
+  obtain ⟨res, events, hpost⟩ := ens c.args rfl pre.preHolds
+  have ⟨henc, hworld, hpostHolds⟩ := hpost
   refine ⟨res, events, ?_⟩
   refine
     { called :=
         call_of_core (c := ⟨c.ctx, .fn c.sym, fs.sig, fs.vals c.args, c.world, fs.enc⟩) pre.exact ?_
-      postHolds := hpost.2.2
+      postHolds := hpostHolds
       admitsResult := ?_ }
   · dsimp only
-    rw [Ctx.call, hr, hpost.1, ← hpost.2.1]
-  · rw [hpost.1, ← hpost.2.1]
-    exact hres.1
+    rw [Ctx.call, hr, henc, ← hworld]
+  · rw [henc, ← hworld]
+    exact fits
 
 /-- An extern's result of type `Unit` is `()`, whatever the answer. -/
 public theorem externResult_unit (width : Width) (answer : ExternAnswer) (rest : List UInt8) :
@@ -381,9 +383,9 @@ public theorem admitsPassed_slice {α : Type} [Data α] [Data.Fits α] {width : 
 
 /-! ## Extern contracts -/
 
-/-- The oracle's answer to an extern call with parameter words `words` and input bytes `bytesIn`
-matches `r`: the world appends the answered event and decoding the answer yields `r.result`.
-This is proof-only evidence. -/
+/-- Evidence that the oracle's answer to an extern call with parameter words `words` and input
+bytes `bytesIn` appends the answered event to the world and decodes to `r.result`. This is
+proof-only evidence. -/
 public structure ExternReply (ctx : Ctx) (name : ExternName) (sig : Sig) (world : World)
     (words : List Nat) (bytesIn rest : List UInt8) (r : CallResult) : Prop where
   /-- the world after the call appends the event answered by the oracle -/
@@ -391,6 +393,55 @@ public structure ExternReply (ctx : Ctx) (name : ExternName) (sig : Sig) (world 
   /-- decoding the oracle's answer with trailing bytes `rest` gives `r.result` -/
   resultOk :
     externResult ctx.width sig.result (ctx.oracle world ⟨name, words, bytesIn⟩) rest = some r.result
+
+/-- Core inputs of one extern call site. This is data. -/
+private structure ExternCallSite where
+  /-- Core evaluation context -/
+  ctx : Ctx
+  /-- extern name being invoked -/
+  name : ExternName
+  /-- Core signature of the extern -/
+  sig : Sig
+  /-- Core argument values passed to the extern -/
+  passed : List Val
+  /-- world before the call -/
+  world : World
+
+/-- Decoded parameters and byte slices extracted from a successful `Ctx.callExtern`. This is
+data. -/
+private structure ExternAnswerData where
+  /-- decoded extern parameters -/
+  params : List ExternParam
+  /-- input bytes passed to the extern -/
+  bytesIn : List UInt8
+  /-- trailing bytes left after decoding the extern result -/
+  restBytes : List UInt8
+
+/-- Proof that `ans` witnesses a `Ctx.callExtern` returning `r`. This is proof-only evidence. -/
+private structure ExternAnswerWitness (site : ExternCallSite) (r : CallResult)
+    (ans : ExternAnswerData) : Prop where
+  /-- parameter decoding succeeds with `ans.params` -/
+  paramsOk : externParams site.ctx.width site.sig.params site.passed = some ans.params
+  /-- the oracle's answer matches `r`'s world and result -/
+  reply :
+    ExternReply site.ctx site.name site.sig site.world (ans.params.flatMap (·.words)) ans.bytesIn
+      ans.restBytes r
+
+/-- An extern call that returns `r` yields an `ExternAnswerData` and `ExternAnswerWitness`. -/
+private theorem callExtern_answered_witness {site : ExternCallSite} {r : CallResult}
+    (h : site.ctx.callExtern site.name site.sig site.passed site.world = some r) :
+    ∃ ans, ExternAnswerWitness site r ans :=
+  match site, h with
+  | { ctx, name, sig, passed, world }, h => by
+    unfold Ctx.callExtern at h
+    cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
+      first
+      | ( obtain rfl := Option.some.inj h
+          exact
+            ⟨⟨_, _, _⟩,
+              { paramsOk := by assumption
+                reply := { worldEq := rfl, resultOk := by assumption } }⟩)
+      | cases h
 
 /-- An extern call appends one event, the call of its name with the words of the passed values,
 answered by the oracle. -/
@@ -400,12 +451,8 @@ public theorem callExtern_answered {ctx : Ctx} {name : ExternName} {sig : Sig} {
     ∃ (params : List ExternParam) (bytesIn : List UInt8) (rest : List UInt8),
       externParams ctx.width sig.params passed = some params ∧
         ExternReply ctx name sig world (params.flatMap (·.words)) bytesIn rest r := by
-  unfold Ctx.callExtern at h
-  cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
-    first
-    | ( obtain rfl := Option.some.inj h
-        exact ⟨_, _, _, by assumption, rfl, by assumption⟩)
-    | cases h
+  obtain ⟨ans, w⟩ := callExtern_answered_witness (site := ⟨ctx, name, sig, passed, world⟩) h
+  exact ⟨ans.params, ans.bytesIn, ans.restBytes, w.paramsOk, w.reply⟩
 
 /-- The event `e` answers as the contract `post` of the extern `name` says: when `e` is a call of
 `name`, then at every width at which the values `passed` cross the call as `e`'s words and the
@@ -449,17 +496,17 @@ private theorem answers_of_called_aux {β : Type} {c : ExternContractCall β} {f
           ((), w') r) :
     ∀ e, w' = c.world ++ [e] → Answers c.name c.sig c.enc c.post e → c.post c.passed res := by
   obtain ⟨r, hmatch⟩ := called
-  obtain ⟨params, bytesIn, rest⟩ := callExtern_answered hmatch.called
-  obtain ⟨restBytes, hparams, reply⟩ := rest
+  obtain ⟨ans, w⟩ :=
+    callExtern_answered_witness (site := ⟨c.ctx, c.name, c.sig, c.passed, c.world⟩) hmatch.called
   intro e he answers
-  have same := List.append_inj_right' (he.symm.trans (hmatch.worldEq.trans reply.worldEq)) rfl
+  have same := List.append_inj_right' (he.symm.trans (hmatch.worldEq.trans w.reply.worldEq)) rfl
   simp only [List.cons.injEq, and_true] at same
   subst same
   have henc := hmatch.encoded
   simp only [Prod.mk.injEq] at henc
   exact
-    answers rfl c.ctx.width c.passed params res hparams rfl
-      ⟨restBytes, by rw [reply.resultOk, henc.1]⟩
+    answers rfl c.ctx.width c.passed ans.params res w.paramsOk rfl
+      ⟨ans.restBytes, by rw [w.reply.resultOk, henc.1]⟩
 
 /-- A call of an extern gives back a result that meets the extern's contract when its event
 answers as the contract says. The triple of an extern with a contract states this, so a caller's

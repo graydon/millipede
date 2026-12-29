@@ -41,10 +41,30 @@ public def Always (p : Event → Prop) (trace : List Event) : Prop :=
 public def Eventually (p : Event → Prop) (trace : List Event) : Prop :=
   ∃ e ∈ trace, p e
 
-/-- Some event of the trace meets `q`, and every event before the first such meets `p`. -/
+/-- Split of a trace around one witness event. This is data. -/
+public structure TraceSplit where
+  /-- events before the witness event -/
+  before : List Event
+  /-- witness event -/
+  event : Event
+  /-- events after the witness event -/
+  after : List Event
+
+/-- Proof that `split` breaks `trace` around an event meeting `q` preceded only by events meeting
+`p`. This is proof-only evidence. -/
+public structure UntilWitness (p q : Event → Prop) (trace : List Event) (split : TraceSplit) :
+    Prop where
+  /-- the trace equals `split.before ++ split.event :: split.after` -/
+  eq : trace = split.before ++ split.event :: split.after
+  /-- the witness event meets `q` -/
+  meetsQ : q split.event
+  /-- every event before the witness meets `p` -/
+  beforeP : Always p split.before
+
+/-- Some event of the trace meets `q`, and every event before it meets `p`. -/
 @[expose]
 public def Until (p q : Event → Prop) (trace : List Event) : Prop :=
-  ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p before
+  ∃ split, UntilWitness p q trace split
 
 /-- A property of traces that holds of every prefix of a trace it holds of. -/
 @[expose]
@@ -94,23 +114,22 @@ public theorem eventually_append {p : Event → Prop} {s t : List Event} :
 /-- `Until` holds of an extension of a trace it holds of. -/
 public theorem Until.append {p q : Event → Prop} {s : List Event} (h : Until p q s)
     (t : List Event) : Until p q (s ++ t) := by
-  obtain ⟨before, e, rest⟩ := h
-  obtain ⟨after, rfl, holds⟩ := rest
-  exact ⟨before, e, after ++ t, by simp, holds.1, holds.2⟩
+  obtain ⟨split, w⟩ := h
+  refine ⟨{ split with after := split.after ++ t }, ?_⟩
+  exact { eq := by simp [w.eq], meetsQ := w.meetsQ, beforeP := w.beforeP }
 
 /-- `Until` holds of a trace with an earlier part that meets `p`. -/
 public theorem Until.prepend {p q : Event → Prop} {s t : List Event} (hs : Always p s)
     (h : Until p q t) : Until p q (s ++ t) := by
-  obtain ⟨before, e, rest⟩ := h
-  obtain ⟨after, rfl, holds⟩ := rest
-  exact ⟨s ++ before, e, after, by simp, holds.1, always_append.mpr ⟨hs, holds.2⟩⟩
+  obtain ⟨split, w⟩ := h
+  refine ⟨{ split with before := s ++ split.before }, ?_⟩
+  exact { eq := by simp [w.eq], meetsQ := w.meetsQ, beforeP := always_append.mpr ⟨hs, w.beforeP⟩ }
 
 /-- A trace on which `p` holds until `q` holds has an event that meets `q`. -/
 public theorem Until.eventually {p q : Event → Prop} {t : List Event} (h : Until p q t) :
     Eventually q t := by
-  obtain ⟨before, e, rest⟩ := h
-  obtain ⟨after, rfl, holds⟩ := rest
-  exact ⟨e, by simp, holds.1⟩
+  obtain ⟨split, w⟩ := h
+  exact ⟨split.event, by simp [w.eq], w.meetsQ⟩
 
 /-- What a trace invariant `inv` over a root and the trace gives: the property `P`, which is closed
 under prefixes, holds of the empty trace and holds of every trace in which the invariant holds of

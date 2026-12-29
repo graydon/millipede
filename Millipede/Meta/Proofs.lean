@@ -428,20 +428,21 @@ def callEncoding (resTy : Term) (finalTys : Array Term) (b : Ident) : TermElabM 
   let finalVals ← outs[1:].toArray.mapM fun t => `(Millipede.Data.toVal $t)
   return (outTy, ← `(fun ($b : $outTy) => (Millipede.Data.toVal $(outs[0]!), [$finalVals,*])))
 
-/-- Parts needed to build `Effect.extern_triple` for extern `c` (`none` if `g` is not an extern).
+/-- Metadata and syntax terms used to build `Effect.extern_triple` for one extern declaration.
 This is data. -/
 structure ExternSetup where
   /-- syntax term for the `Core.Callee` of the extern -/
   calleeTerm : Term
   /-- syntax term for the `ExternName` of the extern -/
   name : Term
-  /-- whether the extern reads all bytes of its slice arguments (C externs vs syscalls) -/
+  /-- whether the extern reads all bytes of its slice arguments, which holds for C externs and not
+  syscalls -/
   readsAll : Bool
   /-- encoded argument value terms `Data.toVal y` -/
   vals : Array Term
   /-- parameter identifiers for exclusive byte-slice arguments -/
   finals : Array Ident
-  /-- encoding lambda mapping the Lean return tuple to Core `(result, finals)` -/
+  /-- encoding lambda mapping the Lean return tuple to Core result and final values -/
   enc : Term
   /-- instantiated `Effect.extern_triple` proof term -/
   generic : Term
