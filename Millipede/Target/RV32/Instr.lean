@@ -15,24 +15,6 @@ namespace Millipede.RV32
 public abbrev Reg :=
   RV.Reg
 
-public abbrev Reg.num (r : Reg) : Nat :=
-  RV.Reg.num r
-
-public abbrev Reg.ofNum :=
-  RV.Reg.ofNum
-
-public abbrev Cond :=
-  RV.Cond
-
-public abbrev Cond.invert (c : Cond) : Cond :=
-  RV.Cond.invert c
-
-public abbrev RegOp :=
-  RV.RegOp
-
-public abbrev ImmOp :=
-  RV.ImmOp
-
 /-- `MemWidth` enumerates the RV32 memory-access widths of 1, 2, or 4 bytes. -/
 public inductive MemWidth where
   | w1

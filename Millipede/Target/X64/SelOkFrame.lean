@@ -17,19 +17,6 @@ open Millipede.Backend.SelTarget (Writes)
 
 /-! ## Tools -/
 
-/-- A run within bounds is a run because `exec` is deterministic. -/
-private theorem run_of_runsIn {low high : Nat} {code : List target.Instr}
-    {state final : target.State} (ran : target.RunsIn low high code state final) :
-    run code state = some final := by
-  induction ran with
-  | nil => rfl
-  | cons i rest s0 s1 s2 _ _ step _ ih =>
-    exact
-      (show (execPlain s0 s0.rip i).bind (run rest) = some s2
-        by
-        rw [show execPlain s0 s0.rip i = some s1 from step]
-        exact ih)
-
 /-- `rsp` holding a number between the bounds lies in `SpIn`. -/
 public theorem spIn_ofNat {low high n : Nat} {state : MachState}
     (held : state.regs .rsp = some (BitVec.ofNat 64 n)) (fits : n < 2 ^ 64) (lo : low ≤ n)

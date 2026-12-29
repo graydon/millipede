@@ -26,16 +26,6 @@ public abbrev Form :=
 public def Shape.fields : Shape → BitVec 32 :=
   RV.Shape.fieldsWith true
 
-/-- The bits a form fixes, every bit outside its fields. -/
-@[expose]
-public def Shape.mask (shape : Shape) : BitVec 32 :=
-  RV.Shape.maskWith true shape
-
-/-- Every form, in the order the decoder tries them. -/
-@[expose]
-public def Form.all : List Form :=
-  RV.Form.allOf [.w1, .w2, .w4, .w8]
-
 /-- `loadPattern` returns the RV64 opcode and `funct3` bits for `lbu`, `lhu`, `lwu`, and `ld`. -/
 @[expose]
 public def loadPattern : Flat.Width → BitVec 32
@@ -60,50 +50,10 @@ public abbrev Form.shape (form : Form) : Shape :=
 public def Form.pattern : Form → BitVec 32 :=
   RV.Form.patternWith loadPattern storePattern
 
-/-- The bits a form fixes. -/
-@[expose]
-public def Form.mask (form : Form) : BitVec 32 :=
-  RV.Form.maskWith true form
-
-public abbrev Reg.bits :=
-  RV.Reg.bits
-
-public abbrev place :=
-  @RV.place
-
-public abbrev packR :=
-  RV.packR
-
-public abbrev packI :=
-  RV.packI
-
-public abbrev packShift :=
-  @RV.packShift 6
-
-public abbrev packS :=
-  RV.packS
-
-public abbrev packB :=
-  RV.packB
-
-public abbrev packU :=
-  RV.packU
-
-public abbrev packJ :=
-  RV.packJ
-
-/-- The word of a plain instruction, or `none` for a jump, call, label or operand out of range. -/
-@[expose]
-public def encodeInstr : Instr → Option (BitVec 32) :=
-  RV.encodeInstrWith true loadPattern storePattern
-
 /-- The word of a machine instruction, if any; a jump or branch holds its offset in halfwords. -/
 @[expose]
 public def encode : MachInstr → Option (BitVec 32) :=
   RV.encodeWith true loadPattern storePattern
-
-public abbrev instrLength :=
-  RV.instrLength
 
 /-- The bytes of a machine instruction, or `none` when it has no word. -/
 @[expose]

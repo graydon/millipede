@@ -192,14 +192,6 @@ public theorem setReg_exitStatus {xlen : Nat} (state : MachState xlen) (reg : Re
   unfold setReg
   split <;> rfl
 
-/-- `setReg_regs` expands the register map produced by `setReg`. -/
-public theorem setReg_regs {xlen : Nat} (state : MachState xlen) (reg : Reg) (value : BitVec xlen) :
-    (state.setReg reg value).regs =
-      if reg = .zero then state.regs
-      else fun other => if other = reg then some value else state.regs other := by
-  unfold setReg
-  split <;> rfl
-
 /-- Rebuilding a `MachState` with the `regs` of `state.setReg reg value` and the unchanged fields of
 `state` equals `state.setReg reg value`. -/
 @[simp]

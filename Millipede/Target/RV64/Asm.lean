@@ -11,9 +11,6 @@ One-pass fixed-width assembler for RV64, delegating to `Millipede.RV.Asm`.
 
 namespace Millipede.RV64
 
-public abbrev machInstrsAt :=
-  @RV.machInstrsAt Flat.Width
-
 /-- The assembler of RISC-V as a fixed-width assembler, with long branches when `long` holds. -/
 @[expose]
 public def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr :=

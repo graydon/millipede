@@ -286,34 +286,6 @@ public structure ResultReady (site : target.PatSite) (plan : ResultPlan) : Prop 
     execBasic plan.middle plan.middle.pc plan.instr =
       some (plan.middle.setReg (resultReg site.dst) plan.value)
 
-/-- The result register of a valid Lin destination satisfies `moveTo_runs`'s scratch-source
-condition. -/
-private theorem resultReg_src_ok {ctx : SelCtx} {dst : Loc Reg} {spot : Spot}
-    (dstEq : spot = ctx.spot dst) (locOk : target.LocOk ctx.frame dst) :
-    ∀ r,
-      (Lin.Operand.loc (.reg (resultReg spot)) : Src) = .loc (.reg r) →
-        r ∈ target.kit.conv.scratch → r = target.kit.temp ∨ r = target.kit.moveScratch := by
-  intro r hr hs
-  cases hr
-  cases hloc : dst with
-  | reg
-    d =>
-    have hd : spot = .reg d := by
-      rw [dstEq, hloc]
-      rfl
-    rw [hd] at hs
-    have halloc : d ∈ regConv.allocatable := by
-      rw [hloc] at locOk
-      exact locOk
-    exact absurd hs ((by decide : ∀ reg ∈ regConv.allocatable, reg ∉ regConv.scratch) d halloc)
-  | stack
-    n =>
-    have hd : spot = .slot (ctx.frame.spillOffset n) := by
-      rw [dstEq, hloc]
-      rfl
-    rw [hd]
-    exact .inl rfl
-
 /-- Code that ends by computing a word into the destination's register and then storing it leaves
 the word in the destination and satisfies `StraightBin`. -/
 public theorem Runs.result {site : target.PatSite} {plan : ResultPlan}

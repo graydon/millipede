@@ -17,27 +17,9 @@ namespace RV64
 public def textLayout : Backend.TextLayout :=
   RV.textLayoutWith .riscv64
 
-public abbrev zeroedRegs :=
-  RV.zeroedRegs
-
-@[expose]
-public def zeroStores : Flat.Width → Nat → Nat → List Instr :=
-  RV.zeroStoresWith 64 6 Flat.Width.bytes
-
-@[expose]
-public def zeroRoot : Nat → List Instr :=
-  RV.zeroRootWith 64 6 Flat.Width.bytes .w8 .w1 8
-
-@[expose]
-public def reactorPrefix : Nat → List Instr :=
-  RV.reactorPrefixWith 64 6 Flat.Width.bytes .w8 .w1 8
-
 @[expose]
 public def reactorInstrs : ReactorStub → List Instr :=
   RV.reactorInstrsWith 64 6 Flat.Width.bytes .w8 .w1 8
-
-public abbrev reactorStack :=
-  RV.reactorStack
 
 @[expose]
 public def reactorSteps : Nat → Nat × Nat :=
