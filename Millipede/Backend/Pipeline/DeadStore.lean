@@ -42,7 +42,7 @@ reads memory, jumps, calls or sets the location `addr` reads. -/
         overwritten width addr offset rest
     | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ =>
       decide (addr ≠ .loc dst) && overwritten width addr offset rest
-    | .tick _ => overwritten width addr offset rest
+    | .tick _ | .label _ => overwritten width addr offset rest
     | _ => false
 
 /-- The instruction `instr` followed by `rest`, with a store `overwritten` finds replaced by
@@ -324,6 +324,13 @@ private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {
       rw [step_tick setting hi] at h; cases h
       refine ⟨_, step_tick setting hj,
         ⟨by simp only [agree.pc], agree.vals, agree.world, by simp only [agree.cost],
+          agree.calls, agree.regions, fun a ne =>
+          pending_next (fun w addr offset over => by rw [drop_of_get hi] at over; exact ⟨over, rfl⟩)
+            (agree.bytes a ne)⟩⟩
+    case label _ =>
+      rw [step_label setting hi] at h; cases h
+      refine ⟨_, step_label setting hj,
+        ⟨by simp only [agree.pc], agree.vals, agree.world, agree.cost,
           agree.calls, agree.regions, fun a ne =>
           pending_next (fun w addr offset over => by rw [drop_of_get hi] at over; exact ⟨over, rfl⟩)
             (agree.bytes a ne)⟩⟩
