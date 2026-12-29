@@ -38,6 +38,7 @@ from pathlib import Path
 # Wave 5 directory ratchet: directories listed here are checked in full by `--enforced` and on
 # every staged change touching them.
 ENFORCED_DIRS: list[str] = [
+    "Millipede/Backend",
     "Millipede/Core",
     "Millipede/Link",
     "Millipede/Meta",
