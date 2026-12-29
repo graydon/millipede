@@ -621,7 +621,7 @@ def seedBadDebugLineVersion (file : List UInt8) : List UInt8 :=
 /-- info: 'Millipede.Dwarf.encodeDebugInfo_header_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Dwarf.encodeDebugInfo_header_reads
 
-/-- info: 'Millipede.Dwarf.encodeDebugInfo_drop_typeOffset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Millipede.Dwarf.encodeDebugInfo_drop_typeOffset' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Dwarf.encodeDebugInfo_drop_typeOffset
 
 /-- info: 'Millipede.Dwarf.load_executableBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
