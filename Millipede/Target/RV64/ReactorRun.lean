@@ -18,13 +18,6 @@ public import Millipede.Target.RV.ReactorRun
 
 namespace Millipede.RV64
 
-/-- The RISC-V 64 reactor prologue runs from a state whose registers other than `sp` are undefined
-and leaves the root buffer zeroed and all callee-saved registers defined. -/
-public theorem prologue_state {start : MachState} {top stackLow rb : Nat}
-    (req : RV.PrologueReq (spec := spec) start top stackLow rb) :
-    ∃ final, RV.PrologueOut (spec := spec) start final top rb :=
-  RV.prologue_state_of spec req
-
 /-- RISC-V 64 runs its own reactor loop. -/
 public def reactorRun : Link.ReactorRun link :=
   RV.reactorRun_of lawsSpec patterns (cfg := linkCfg) ⟨rfl, rfl, rfl, link_facts⟩

@@ -10,9 +10,6 @@ public import Millipede.Target.RV.Target
 
 namespace Millipede.RV64
 
-public abbrev trapReady :=
-  @RV.trapReady 64
-
 /-- RISC-V under its standard convention, as the statement and the proof of selection see it. -/
 public abbrev target : Backend.SelTarget :=
   RV.targetWith 64 .w8 8 Flat.Width.bytes decode assemble kit

@@ -17,27 +17,9 @@ namespace RV32
 public def textLayout : Backend.TextLayout :=
   RV.textLayoutWith .riscv32
 
-public abbrev zeroedRegs :=
-  RV.zeroedRegs
-
-@[expose]
-public def zeroStores : MemWidth → Nat → Nat → List Instr :=
-  RV.zeroStoresWith 32 3 MemWidth.bytes
-
-@[expose]
-public def zeroRoot : Nat → List Instr :=
-  RV.zeroRootWith 32 3 MemWidth.bytes .w4 .w1 4
-
-@[expose]
-public def reactorPrefix : Nat → List Instr :=
-  RV.reactorPrefixWith 32 3 MemWidth.bytes .w4 .w1 4
-
 @[expose]
 public def reactorInstrs : ReactorStub → List Instr :=
   RV.reactorInstrsWith 32 3 MemWidth.bytes .w4 .w1 4
-
-public abbrev reactorStack :=
-  RV.reactorStack
 
 @[expose]
 public def reactorSteps : Nat → Nat × Nat :=
