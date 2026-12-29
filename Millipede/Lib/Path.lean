@@ -931,7 +931,7 @@ private theorem pathDfaRun_append_byte (bs : List UInt8) (b : UInt8) :
 /-! ## Last-slash specification and relation to `parentRelPathSpec` and `basenameSpec` -/
 
 /-- Return the index of the last `'/'` (`0x2F`) byte in `bs`, or `none` if `bs` contains no `'/'`. -/
-@[expose] public def lastSlashIdx : List UInt8 → Option Nat
+private def lastSlashIdx : List UInt8 → Option Nat
   | [] => none
   | b :: rest =>
     match lastSlashIdx rest with

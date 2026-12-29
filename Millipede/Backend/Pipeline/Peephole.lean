@@ -289,17 +289,23 @@ private theorem labelOf_emitMov (st : PeepState) (dst : Nat) (src : Operand Nat)
     labelOf (emitMov st dst src).1 = none := by
   simp only [emitMov]; split <;> rfl
 
-public theorem labelOf_stepInstr (width : Nat) (st : PeepState) (instr : Instr Nat) :
+private theorem labelOf_stepInstr (width : Nat) (st : PeepState) (instr : Instr Nat) :
     labelOf (stepInstr width st instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr]
   · exact labelOf_emitMov st _ _
-  · split; exact labelOf_emitMov st _ _; rfl
-  · rename_i cond _; cases cond
-    · simp only; split; (split <;> rfl); rfl
+  · split
+    · exact labelOf_emitMov st _ _
+    · rfl
+  · rename_i cond _
+    cases cond
+    · simp only
+      split
+      · split <;> rfl
+      · rfl
     · rfl
   all_goals rfl
 
-public theorem rewriteFrom_findLabel (width : Nat) (st : PeepState) (code : List (Instr Nat)) (l : Nat) :
+private theorem rewriteFrom_findLabel (width : Nat) (st : PeepState) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteFrom width st code) l = findLabel code l :=
   findLabel_congr (Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) st code) l
 
@@ -308,11 +314,11 @@ public def KnownHold {width : Nat} (vals : Nat → Word width) (known : Known) :
   ∀ p ∈ known, vals p.1 = Operand.eval vals p.2
 
 /-- Every tracked comparison `(dst, cmp, lhs, rhs)` holds as a 0/1 word under `vals`. -/
-public def CmpHold {width : Nat} (vals : Nat → Word width) (cmps : Cmps) : Prop :=
+private def CmpHold {width : Nat} (vals : Nat → Word width) (cmps : Cmps) : Prop :=
   ∀ p ∈ cmps, vals p.1 = if p.2.1.eval (Operand.eval vals p.2.2.1) (Operand.eval vals p.2.2.2) then 1 else 0
 
 /-- Combined block invariant for `PeepState`. -/
-public structure StateHold {width : Nat} (vals : Nat → Word width) (st : PeepState) : Prop where
+private structure StateHold {width : Nat} (vals : Nat → Word width) (st : PeepState) : Prop where
   /-- tracked equalities hold -/
   known : KnownHold vals st.known
   /-- tracked comparisons hold -/
@@ -497,90 +503,181 @@ private theorem step_emitMov {width : Nat} (setting : Setting Nat width)
     | imm _ => simp at hc
     | loc s => exact hold.cmps (s, c, l, r) (lookup_mem hc)
 
-public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' : List (Instr Nat))
-    (state : State Nat width) (st : PeepState) (hold : StateHold state.vals st)
-    (hlabels : ∀ l, findLabel code' l = findLabel code l) {instr : Instr Nat}
-    (hget : code[state.pc]? = some instr)
-    (hget' : code'[state.pc]? = some (stepInstr width st instr).1) :
-    step setting code' state = step setting code state ∧
+/-- Data bundle for one forward peephole step between `code` and `code'`. -/
+private structure PeepStepCtx (width : Nat) where
+  /-- Machine setting used to evaluate instructions. -/
+  setting : Setting Nat width
+  /-- Original function instruction list. -/
+  code : List (Instr Nat)
+  /-- Forward-rewritten instruction list. -/
+  code' : List (Instr Nat)
+  /-- Machine state before executing the current instruction. -/
+  state : State Nat width
+  /-- Forward peephole facts tracked before the current instruction. -/
+  st : PeepState
+  /-- Instruction fetched at `state.pc` in `code`. -/
+  instr : Instr Nat
+
+/-- Proof-only preconditions for one forward peephole step. -/
+private structure PeepStepPre {width : Nat} (ctx : PeepStepCtx width) : Prop where
+  /-- Tracked slot equalities and comparisons hold in `ctx.state.vals`. -/
+  hold : StateHold ctx.state.vals ctx.st
+  /-- Rewriting preserves every label target index. -/
+  hlabels : ∀ l, findLabel ctx.code' l = findLabel ctx.code l
+  /-- `ctx.code` contains `ctx.instr` at `ctx.state.pc`. -/
+  hget : ctx.code[ctx.state.pc]? = some ctx.instr
+  /-- `ctx.code'` contains the rewritten instruction at `ctx.state.pc`. -/
+  hget' : ctx.code'[ctx.state.pc]? = some (stepInstr width ctx.st ctx.instr).1
+
+private theorem step_stepInstr_jnz_loc {width : Nat} (ctx : PeepStepCtx width)
+    (pre : PeepStepPre ctx) {c l : Nat} (hinstr : ctx.instr = .jnz (.loc c) l) :
+    step ctx.setting ctx.code' ctx.state = step ctx.setting ctx.code ctx.state ∧
       ∀ next,
-        step setting code state = some (.running next) →
-          (∃ l, code[next.pc]? = some (.label l)) ∨
-            (next.pc = state.pc + 1 ∧ StateHold next.vals (stepInstr width st instr).2) := by
+        step ctx.setting ctx.code ctx.state = some (.running next) →
+          (∃ lbl, ctx.code[next.pc]? = some (.label lbl)) ∨
+            (next.pc = ctx.state.pc + 1 ∧
+              StateHold next.vals (stepInstr width ctx.st ctx.instr).2) := by
   have hEmpty : ∀ {vals : Nat → Word width}, StateHold vals {} :=
     ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  have hget := pre.hget
+  have hget' := pre.hget'
+  rw [hinstr] at hget hget' ⊢
+  simp only [stepInstr] at hget' ⊢
+  by_cases hw : 0 < width
+  · simp only [hw, ↓reduceIte] at hget' ⊢
+    cases hlk : lookupCmp ctx.st.cmps c with
+    | none =>
+      simp only [hlk] at hget'
+      exact Opt.step_unchanged_empty pre.hlabels hget hget' fun _ => hEmpty
+    | some p =>
+      rcases p with ⟨cmp, lhs, rhs⟩
+      simp only [hlk] at hget'
+      have hcond : (Operand.eval ctx.state.vals (.loc c) ≠ 0) ↔
+          cmp.eval (Operand.eval ctx.state.vals lhs) (Operand.eval ctx.state.vals rhs) = true := by
+        simp only [Operand.eval, pre.hold.cmps (c, cmp, lhs, rhs) (lookup_mem hlk)]
+        exact cmp_ite_ne_zero hw _
+      have hstep : step ctx.setting ctx.code' ctx.state = step ctx.setting ctx.code ctx.state := by
+        rw [step_jcmp ctx.setting hget', step_jnz ctx.setting hget]
+        by_cases hb :
+            cmp.eval (Operand.eval ctx.state.vals lhs) (Operand.eval ctx.state.vals rhs) = true
+        · rw [ite_eq_left hb, ite_eq_left (hcond.mpr hb)]
+          simp [State.jump, pre.hlabels]
+        · rw [ite_eq_right hb, ite_eq_right fun h => hb (hcond.mp h)]
+      refine ⟨hstep, fun next h => ?_⟩
+      rcases step_pc ctx.setting h with hpc | ⟨l', hfind⟩
+      · exact .inr ⟨hpc, hEmpty⟩
+      · exact .inl ⟨l', findLabel_get hfind⟩
+  · simp only [hw, ↓reduceIte] at hget' ⊢
+    exact Opt.step_unchanged_empty pre.hlabels hget hget' fun _ => hEmpty
+
+private theorem step_stepInstr_bin {width dst : Nat} {op : BinOp} {lhs rhs : Operand Nat}
+    (ctx : PeepStepCtx width) (pre : PeepStepPre ctx) (hinstr : ctx.instr = .bin dst op lhs rhs) :
+    step ctx.setting ctx.code' ctx.state = step ctx.setting ctx.code ctx.state ∧
+      ∀ next,
+        step ctx.setting ctx.code ctx.state = some (.running next) →
+          (∃ lbl, ctx.code[next.pc]? = some (.label lbl)) ∨
+            (next.pc = ctx.state.pc + 1 ∧
+              StateHold next.vals (stepInstr width ctx.st ctx.instr).2) := by
+  have hget := pre.hget
+  have hget' := pre.hget'
+  rw [hinstr] at hget hget' ⊢
+  simp only [stepInstr] at hget' ⊢
+  cases hsim : simplifyBin width op lhs rhs with
+  | none =>
+    simp only [hsim] at hget'
+    refine ⟨by rw [step_bin ctx.setting hget, step_bin ctx.setting hget'], fun next h => ?_⟩
+    rw [step_bin ctx.setting hget] at h
+    cases h
+    refine .inr ⟨rfl, pre.hold.known.kill dst _, pre.hold.cmps.push dst _ _ fun c l r hc => ?_⟩
+    obtain ⟨c', hc', heq⟩ := Option.map_eq_some_iff.mp hc
+    cases heq
+    exact cmpOfOp_eval hc' _ _
+  | some res =>
+    simp only [hsim] at hget'
+    obtain ⟨hstep, hhold⟩ := step_emitMov ctx.setting ctx.code' ctx.state ctx.st pre.hold hget'
+    have hbin : step ctx.setting ctx.code' ctx.state = step ctx.setting ctx.code ctx.state := by
+      rw [step_bin ctx.setting hget, hstep, simplifyBin_eval ctx.state.vals hsim]
+    refine ⟨hbin, fun next h => ?_⟩
+    rw [step_bin ctx.setting hget] at h
+    cases h
+    rw [simplifyBin_eval ctx.state.vals hsim]
+    exact .inr ⟨rfl, hhold⟩
+
+private theorem step_stepInstr {width : Nat} (ctx : PeepStepCtx width) (pre : PeepStepPre ctx) :
+    step ctx.setting ctx.code' ctx.state = step ctx.setting ctx.code ctx.state ∧
+      ∀ next,
+        step ctx.setting ctx.code ctx.state = some (.running next) →
+          (∃ l, ctx.code[next.pc]? = some (.label l)) ∨
+            (next.pc = ctx.state.pc + 1 ∧
+              StateHold next.vals (stepInstr width ctx.st ctx.instr).2) := by
+  have hEmpty : ∀ {vals : Nat → Word width}, StateHold vals {} :=
+    ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
+  rcases ctx with ⟨setting, code, code', state, st, instr⟩
+  rcases pre with ⟨hold, hlabels, hget, hget'⟩
+  dsimp only at hold hlabels hget hget' ⊢
   cases instr with
   | mov dst src =>
     simp only [stepInstr] at hget' ⊢
     obtain ⟨hstep, hhold⟩ := step_emitMov setting code' state st hold hget'
     refine ⟨by rw [step_mov setting hget, hstep], fun next h => ?_⟩
-    rw [step_mov setting hget] at h; cases h; exact .inr ⟨rfl, hhold⟩
+    rw [step_mov setting hget] at h
+    cases h
+    exact .inr ⟨rfl, hhold⟩
   | bin dst op lhs rhs =>
-    simp only [stepInstr] at hget' ⊢
-    cases hsim : simplifyBin width op lhs rhs with
-    | none =>
-      simp only [hsim] at hget'
-      refine ⟨by rw [step_bin setting hget, step_bin setting hget'], fun next h => ?_⟩
-      rw [step_bin setting hget] at h; cases h
-      refine .inr ⟨rfl, hold.known.kill dst _, hold.cmps.push dst _ _ fun c l r hc => ?_⟩
-      obtain ⟨c', hc', heq⟩ := Option.map_eq_some_iff.mp hc
-      cases heq; exact cmpOfOp_eval hc' _ _
-    | some res =>
-      simp only [hsim] at hget'
-      obtain ⟨hstep, hhold⟩ := step_emitMov setting code' state st hold hget'
-      refine ⟨by rw [step_bin setting hget, hstep, simplifyBin_eval state.vals hsim], fun next h => ?_⟩
-      rw [step_bin setting hget] at h; cases h; rw [simplifyBin_eval state.vals hsim]; exact .inr ⟨rfl, hhold⟩
+    exact step_stepInstr_bin ⟨setting, code, code', state, st, .bin dst op lhs rhs⟩
+      ⟨hold, hlabels, hget, hget'⟩ rfl
   | jnz cond l =>
     cases cond with
     | imm _ => exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
     | loc c =>
-      simp only [stepInstr] at hget' ⊢
-      by_cases hw : 0 < width
-      · simp only [hw, ↓reduceIte] at hget' ⊢
-        cases hlk : lookupCmp st.cmps c with
-        | none => simp only [hlk] at hget'; exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
-        | some p =>
-          rcases p with ⟨cmp, lhs, rhs⟩; simp only [hlk] at hget'
-          have hcond : (Operand.eval state.vals (.loc c) ≠ 0) ↔
-              cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) = true := by
-            simp only [Operand.eval, hold.cmps (c, cmp, lhs, rhs) (lookup_mem hlk)]
-            exact cmp_ite_ne_zero hw _
-          have hstep : step setting code' state = step setting code state := by
-            rw [step_jcmp setting hget', step_jnz setting hget]
-            by_cases hb : cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) = true
-            · rw [ite_eq_left hb, ite_eq_left (hcond.mpr hb)]; simp [State.jump, hlabels]
-            · rw [ite_eq_right hb, ite_eq_right fun h => hb (hcond.mp h)]
-          exact ⟨hstep, fun next h => by
-            rcases step_pc setting h with hpc | ⟨l', hfind⟩
-            · exact .inr ⟨hpc, hEmpty⟩
-            · exact .inl ⟨l', findLabel_get hfind⟩⟩
-      · simp only [hw, ↓reduceIte] at hget' ⊢
-        exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
-  | frameAddr dst _ | load dst _ _ _ | loadIdx dst _ _ _ _ _ =>
+      exact step_stepInstr_jnz_loc ⟨setting, code, code', state, st, .jnz (.loc c) l⟩
+        ⟨hold, hlabels, hget, hget'⟩ rfl
+  | frameAddr dst _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
-      first
-      | (rw [step_frameAddr setting hget] at h; cases h)
-      | (rw [step_load setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h)
-      | (rw [step_loadIdx setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h)
+      rw [step_frameAddr setting hget] at h
+      cases h
       exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
-  | tick _ | store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
+  | load dst w addr off =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
-      first
-      | (rw [step_tick setting hget] at h; cases h; exact hold)
-      | (rw [step_store setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
-      | (rw [step_storeIdx setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
-  | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jcmp _ _ _ _ | ret _ =>
+      rw [step_load setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
+  | loadIdx dst w base idx sc off =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_loadIdx setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
+  | tick _ =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_tick setting hget] at h
+      cases h
+      exact hold
+  | store w addr off src =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_store setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact hold
+  | storeIdx w base idx sc off src =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_storeIdx setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact hold
+  | label _ | call sym args dsts cCall | syscall args dst | jmp _ | jcmp cmp a b l | ret _ =>
     exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
 
 /-- Forward peephole and branch fusion preserves function behavior. -/
-public theorem forwardCode_keeps (width : Nat) (fn : Fn Nat) :
+private theorem forwardCode_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (forwardCode width fn.code)) :=
   Opt.forwardRewrite_keeps (fun st k => StateHold st.vals k) {}
     (fun _ => ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩)
     (stepInstr width) (fun _ _ => rfl)
-    (fun setting code state k _instr hold hget hget' =>
-      step_stepInstr setting code (rewriteFrom width {} code) state k hold
-        (rewriteFrom_findLabel width {} code) hget hget')
+    (fun setting code state k instr hold hget hget' =>
+      step_stepInstr ⟨setting, code, rewriteFrom width {} code, state, k, instr⟩
+        ⟨hold, rewriteFrom_findLabel width {} code, hget, hget'⟩)
     fn
 
 /-! ## Soundness of `dropDeadDefs` -/
@@ -908,9 +1005,10 @@ private theorem runSteps_deadDefs {width : Nat} (setting : Setting Nat width)
         | (cases hagr; simpa [hs] using h)
 
 /-- Validated dead-definition elimination preserves function behavior. -/
-public theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
+private theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (dropDeadDefs fn.code)) := by
-  simp only [dropDeadDefs]; split
+  simp only [dropDeadDefs]
+  split
   · rename_i ok
     exact Opt.keeps_of_runSteps fun setting state steps out _ hrun =>
       ⟨steps, runSteps_deadDefs setting ok out steps state state
@@ -1149,7 +1247,7 @@ private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
           rw [runSteps_add, hrft]
           exact hns
 
-public theorem cleanCfg_keeps {width : Nat} (fn : Fn Nat) :
+private theorem cleanCfg_keeps {width : Nat} (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (cleanCfg fn.code)) := by
   refine (maskDead_keeps fn).trans ?_
   dsimp only [cleanCfg]

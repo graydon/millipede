@@ -1008,16 +1008,16 @@ public abbrev sftpFxFailure : UInt64 := 4
 public abbrev sftpFxOpUnsupported : UInt64 := 8
 
 /-- Handle access-mode bitmask for read-only SFTP handles. -/
-public abbrev sftpHandleModeRead : UInt8 := 1
+private abbrev sftpHandleModeRead : UInt8 := 1
 
 /-- Handle access-mode bitmask for write-only SFTP handles. -/
-public abbrev sftpHandleModeWrite : UInt8 := 2
+private abbrev sftpHandleModeWrite : UInt8 := 2
 
 /-- Handle access-mode bitmask for read-write SFTP handles. -/
-public abbrev sftpHandleModeRdwr : UInt8 := 3
+private abbrev sftpHandleModeRdwr : UInt8 := 3
 
 /-- Default POSIX creation mode for newly created SFTP files (`0644`). -/
-public abbrev sftpDefaultFileMode : UInt64 := 0o644
+private abbrev sftpDefaultFileMode : UInt64 := 0o644
 
 /- Build `SSH_MSG_CHANNEL_DATA` wrapping `sftpPayload` in `kexOutBuf`. -/
 public mp def serverBuildLargeChannelDataPayload (sftpPayload : &[UInt8])
@@ -1314,7 +1314,7 @@ public mp def encodeSftpReaddirName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : 
   return total
 
 /-- Byte length of an `FXP_NAME` reply body for `FXP_REALPATH` `"."`. -/
-public abbrev sftpRealpathNameBodyLen : UInt64 :=
+private abbrev sftpRealpathNameBodyLen : UInt64 :=
   23
 
 /-- Single-dot path (`"."`) used in `FXP_REALPATH` replies. -/
