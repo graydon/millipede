@@ -199,7 +199,7 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
   so untouched legacy proofs in the same file do not block commits, and `scripts/audit.sh` runs
   `scripts/lib/lean-readability.py --enforced` over directories added to its enforced list
   (ratcheted directory by directory as readability waves land: `Millipede/Core`, `Millipede/Link`,
-  `Millipede/Object`, and `Millipede/Translate`).
+  `Millipede/Meta`, `Millipede/Object`, and `Millipede/Translate`).
   `scripts/test-readability.sh` verifies every rule and escape hatch against seeded inputs.
 - The guard that matters is the git `reference-transaction` hook, which runs for every branch update
   however it is made and which no option skips. `scripts/test-ref-guard.sh` checks a plain commit, a

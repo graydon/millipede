@@ -40,6 +40,7 @@ from pathlib import Path
 ENFORCED_DIRS: list[str] = [
     "Millipede/Core",
     "Millipede/Link",
+    "Millipede/Meta",
     "Millipede/Object",
     "Millipede/Translate",
 ]
