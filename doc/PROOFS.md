@@ -5,12 +5,13 @@ explains what the headline theorem says, what it rests on, how the proofs of the
 and which statements are still open. It follows the argument and leaves out most lemmas, and it
 names the file that holds each step.
 
-Millipede is an experiment with three hypotheses, set out in `doc/agents/DESIGN.md`. The proofs
+Millipede is an experiment with three hypotheses, set out in `doc/agents/DECISIONS.md`. The proofs
 described here test the second one, that a verified implementation can ensure that a program is
 compiled as written, down to the bytes of the executable. The elaborator's proofs bear on the third,
 that embedding the language in a proof assistant makes proofs about programs practical. Every
-theorem named below is in the library and checked by Lean's kernel, and every open statement is a
-definition of type `Prop` without a proof, listed in `doc/claims/` with what blocks it.
+theorem named below is in the library and checked by Lean's kernel. Named statements ending in
+`Statement` are tracked in `doc/claims/` by `scripts/audit.sh`, and the repository has zero open
+claims.
 
 A program is written in Lean with the command `mp def`, which builds for each function a term of
 Core, Millipede's own term language, whose meaning `Core.Exp.eval` gives. The compiler takes one
@@ -18,7 +19,7 @@ module of Core functions at a time through the following stages:
 
 ```
 Core ──checks──▶ Core ──inline──▶ Core ──lower──▶ Flat ──linearize──▶ Lin
-  ──branch, allocate──▶ Lin over registers ──select──▶ instructions ──assemble──▶ object
+  ──branch, optimise, allocate──▶ Lin over registers ──select──▶ instructions ──assemble──▶ object
 ```
 
 Flat has untyped words in numbered frame slots, byte memory and structured control, and Lin has the
@@ -133,19 +134,44 @@ X64.link.Facts`. AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.rea
 ReactorRun A64.link`, and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts :
 A64.link.Facts`. RISC-V 64 has `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun :
 ReactorRun RV64.link`, and `Target/RV64/LinkFacts.lean`, which proves `RV64.link_facts :
-RV64.link.Facts`. Each target's `link` is defined in its `Toolchain.lean`, and its `linuxToolchain`
-and `linux` are its `toolchain` and `target`.
+RV64.link.Facts`. RISC-V 32 has `Target/RV32/ReactorRun.lean`, which proves `RV32.reactorRun :
+ReactorRun RV32.link`, and `Target/RV32/LinkFacts.lean`, which proves `RV32.link_facts :
+RV32.link.Facts`. Both RISC-V targets instantiate shared proofs in `Target/RV/ReactorRun.lean` and
+`Target/RV/LinkFacts.lean`. Each Linux target's `link` is defined in its `Toolchain.lean`, and its
+`linuxToolchain` and `linux` are its `toolchain` and `target`. On arm64 macOS and x86-64 Windows,
+`A64.macos` in `Target/A64/Macos.lean` and `X64.windows` in `Target/X64/Windows.lean` pair the
+AArch64 and x86-64 backends with the Mach-O and PE object formats and OS call models, proved in
+`Target/A64/MacosProofs.lean`, `Target/X64/WindowsProofs.lean` and
+`Target/X64/WindowsHeadline.lean`.
 
-### The theorems for the three Linux targets
+### The theorems for the six targets
 
 `Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
 for a `LinkTarget` `L` from `L.Facts` and a proof that the machine simulates the reactor given
-`ReactorCode.Holds L`. `Link.Compose.x64_headline` in `Millipede/Target/X64/ReactorRun.lean` is
-its instance, `Headline.Statement X64.linux`, `Link.Compose.a64_headline` in
-`Millipede/Target/A64/ReactorRun.lean` is `Headline.Statement A64.linux`, and
-`Link.Compose.rv64_headline` in `Millipede/Target/RV64/ReactorRun.lean` is
-`Headline.Statement RV64.linux`, each with no hypothesis. The last two depend on the axioms that `bv_decide` adds for the encoding lemmas of
-their targets, which `Tests/Axioms.lean` lists in full. The proof is the following chain:
+`ReactorCode.Holds L`. Six targets prove the headline theorem and its C-calling form:
+
+- x86-64 Linux: `Link.Compose.x64_headline` in `Target/X64/ReactorRun.lean` proves
+  `Headline.Statement X64.linux`, and `Link.Compose.x64_cheadline` in `Target/X64/CHeadline.lean`
+  proves `Headline.CStatement X64.link`;
+- AArch64 Linux: `Link.Compose.a64_headline` in `Target/A64/ReactorRun.lean` proves
+  `Headline.Statement A64.linux`, and `Link.Compose.a64_cheadline` in `Target/A64/CHeadline.lean`
+  proves `Headline.CStatement A64.link`;
+- RISC-V 64 Linux: `Link.Compose.rv64_headline` in `Target/RV64/ReactorRun.lean` proves
+  `Headline.Statement RV64.linux`, and `Link.Compose.rv64_cheadline` in
+  `Target/RV64/CHeadline.lean` proves `Headline.CStatement RV64.link`;
+- RISC-V 32 Linux: `Link.Compose.rv32_headline` in `Target/RV32/ReactorRun.lean` proves
+  `Headline.Statement RV32.linux`, and `Link.Compose.rv32_cheadline` in
+  `Target/RV32/CHeadline.lean` proves `Headline.CStatement RV32.link`;
+- arm64 macOS: `Link.Compose.a64_macos_headline` in `Target/A64/MacosProofs.lean` proves
+  `Headline.Statement A64.macos`, and `Link.Compose.a64_macos_cheadline` proves
+  `A64.macosCStatement`;
+- x86-64 Windows: `Link.Compose.x64_windows_headline` in `Target/X64/WindowsHeadline.lean` proves
+  `Headline.Holds` for `X64.windows` under `X64.WindowsIO`, and
+  `Link.Compose.x64_windows_cheadline` proves `X64.windowsCStatement`.
+
+All twelve headline and C-headline theorems depend only on Lean's three standard axioms, `propext`,
+`Classical.choice` and `Quot.sound`, with zero `bv_decide` uses in the repository. For each Linux
+`LinkTarget`, the proof is the following chain:
 
 ```
 L.Facts
@@ -180,11 +206,10 @@ in its own section below. That a checked function gives results of
 its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the section on the
 checks describes.
 
-`Tests/Axioms.lean` prints the axioms of `Compose.x64_headline`, `Compose.x64_cheadline` and the
-main theorems beneath them, and the build fails if the list differs from `propext`,
-`Classical.choice` and `Quot.sound`. It prints those of the AArch64 and RISC-V 64 headlines too,
-which also rest on the axioms `bv_decide` adds for the lemmas on the encodings of their
-instructions, twelve for AArch64.
+`Tests/Axioms.lean` prints the axioms of the headline theorems, C-headline theorems and the main
+theorems beneath them, and the build fails if any list differs from `propext`, `Classical.choice`
+and `Quot.sound`. It currently pins ten of the twelve headline and C-headline theorems, while
+`a64_macos_headline` and `a64_macos_cheadline` remain to be added there.
 
 ## The trusted base
 
@@ -210,7 +235,8 @@ the bytes are not executable or not an instruction of the subset, when an access
 accessible memory, when an instruction reads an undefined register or flag, and on a division by
 zero. A register or flag is undefined where the processor leaves it unspecified or the model does
 not track it, so code that never gets stuck never depends on such a value. The AArch64 and RISC-V
-models in `Target/A64/Sem.lean` and `Target/RV64/Sem.lean` follow the same rules.
+models in `Target/A64/Sem.lean`, `Target/RV64/Sem.lean` and `Target/RV32/Sem.lean`, built on
+`Target/RV/Sem.lean`, follow the same rules.
 
 A system call is one step of the machine. On x86-64 Linux the step reads the buffers that
 `SyscallSpec.linux` of `Millipede/Compile/Syscall.lean` names for the call's number, asks the
@@ -225,28 +251,24 @@ The loader model of an object format gives the state a process starts in. For EL
 `Millipede/Object/ElfLoad.lean`, which maps each loadable segment at its address plus the load bias
 with the permissions its program header gives, and checks the stack the configuration asks for.
 
-A call of a C function is one step of the machine model that makes one extern call against the oracle. It trusts `DECISIONS.md` 31: the function returns, keeps callee-saved registers, writes only passed memory, and stays within its declared `cost` and `stack` bounds, which the ledger lists. `cCallMeaning` of `Compile/CCall.lean` models this call, and `ProgramCode.CFn` of `Link/Realise.lean` states the assumption per target using `LinkTarget.cMade`, `cCall`, and `Lower.RealisesC`.
+A call of a C function is one step of the machine model that makes one extern call against the oracle. It trusts `DECISIONS.md` 34: the function returns, keeps callee-saved registers, writes only passed memory, and stays within its declared `cost` and `stack` bounds, which the ledger lists. `cCallMeaning` of `Compile/CCall.lean` models this call, and `ProgramCode.CFn` of `Link/Realise.lean` states the assumption per target using `LinkTarget.cMade`, `cCall`, and `Lower.RealisesC`.
 
-`Pending.CCall.Statement` claims that the model's call agrees with Core's, which `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean` proves over references, slices, hidden result pointers, and one- or two-word results. `Compose.x64_ccall`, `Compose.a64_ccall`, and `Compose.rv64_ccall` instantiate it via `Pending.CCall.of_table`, so `CFn.of_claim` leaves only the trusted loader's table of C entries, which `Tests/CCallRealises.lean` evaluates on concrete calls.
+`Pending.CCall.Statement` claims that the model's call agrees with Core's, which `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean` proves over references, slices, hidden result pointers, and one- or two-word results. `Compose.x64_ccall`, `Compose.a64_ccall`, `Compose.rv64_ccall`, and `Compose.rv32_ccall` instantiate it via `Pending.CCall.of_table`, so `CFn.of_claim` leaves only the trusted loader's table of C entries, which `Tests/CCallRealises.lean` evaluates on concrete calls.
 
-Millipede's linker does not parse or relocate C objects; the system linker combines them in `scripts/test-abi.sh`, and the theorem sees C through `LinkOptions.cSymbols`, `cEntries`, `CEntry.ofSig`, and `Build.cAddress`, with `Build.cAddress_apart` checking that C addresses are apart from Millipede's code. `X64.withC` adds C entries to `X64.machEnv`, giving `LinkTarget.semanticsC`. `Headline.CStatement` is proved for the three Linux targets by `Compose.x64_cheadline`, `Compose.a64_cheadline`, and `Compose.rv64_cheadline`, with `Steps.noC`, `Steps.cDefined`, and `Tests/CLink.lean` covering presence and execution of C units.
+Millipede's linker does not parse or relocate C objects; the system linker combines them in `scripts/test-abi.sh`, and the theorem sees C through `LinkOptions.cSymbols`, `cEntries`, `CEntry.ofSig`, and `Build.cAddress`, with `Build.cAddress_apart` checking that C addresses are apart from Millipede's code. `X64.withC` adds C entries to `X64.machEnv`, giving `LinkTarget.semanticsC`. `Headline.CStatement` is proved for all four Linux targets by `Compose.x64_cheadline`, `Compose.a64_cheadline`, `Compose.rv64_cheadline`, and `Compose.rv32_cheadline`, with `A64.macosCStatement` and `X64.windowsCStatement` proved by `Compose.a64_macos_cheadline` and `Compose.x64_windows_cheadline`, and `Steps.noC`, `Steps.cDefined`, and `Tests/CLink.lean` covering presence and execution of C units.
 
-Each target supplies a machine step for C entries, `X64.callC`, `A64.callC`, and `RV64.callC`, along with `SelTarget.cCall`, `ccall_step`, `LinkTarget.cMade`, and `cCall_appends` and `cCall_keepsRegions` proved by `cCallMeaning_outcome`. On AArch64 and RISC-V 64, `bl` or `jal ra` to `Backend.MachEnv.cEntries` passes arguments in `x0`–`x7` or `a0`–`a7` and on the stack, returns in `x0`–`x1` or `a0`–`a1`, clobbers caller-saved registers, and keeps `sp` and callee-saved registers; `A64.ccall_step` and `RV64.ccall_step` prove this from `SelTarget.cCallMeaning_view` and `ExitOk.of_cCall` in `Backend/FixedCCall.lean`.
+Each target supplies a machine step for C entries, `X64.callC`, `A64.callC`, `RV64.callC`, and `RV32.callC`, along with `SelTarget.cCall`, `ccall_step`, `LinkTarget.cMade`, and `cCall_appends` and `cCall_keepsRegions` proved by `cCallMeaning_outcome`. On AArch64 and RISC-V, `bl` or `jal ra` to `Backend.MachEnv.cEntries` passes arguments in `x0`–`x7` or `a0`–`a7` and on the stack, returns in `x0`–`x1` or `a0`–`a1`, clobbers caller-saved registers, and keeps `sp` and callee-saved registers; `A64.ccall_step`, `RV64.ccall_step`, and `RV32.ccall_step` prove this from `SelTarget.cCallMeaning_view` and `ExitOk.of_cCall` in `Backend/FixedCCall.lean`.
 
-Functions returning through a hidden pointer use `RegConv.argRegs` with `hiddenArgs`, which passes `x8` then `x0`–`x7` on A64, `a0`–`a7` on RV64, and is unchanged on x86-64, parameterising `SelTarget.ArgsAt`, `EntryOk`, `Realises`, and `RealisesWithin`. `lower` computes `hiddenResult` and `hiddenCalls` via `Lower.hiddenCalls`, Linearize and the backend keep them, and the selector emits `selectCallHidden` for listed callees. `SelTarget.hcall_runs` and `call_pattern` prove it from `hccall_step`, proved by `A64.hccall_step`, `RV64.hccall_step`, and `ExitOk.of_cCallHidden`, and from `call_runs`, while `CalleesRealise.hiddenAt` is discharged by `FnBuild.calleesWithin` from `FnFacts.externs` and `cHidden_made`, with `CodeSite` carrying the kind from `ProgramCode.site`. Beyond `DECISIONS.md` 31, the models trust that compiled C keeps each convention, which `scripts/test-abi.sh` checks against gcc on x86-64 and AArch64 and clang on RISC-V, including 64-bit sign-extension on RISC-V, and `Tests/CCallTargets.lean` runs on each model.
+Functions returning through a hidden pointer use `RegConv.argRegs` with `hiddenArgs`, which passes `x8` then `x0`–`x7` on A64, `a0`–`a7` on RISC-V, and is unchanged on x86-64, parameterising `SelTarget.ArgsAt`, `EntryOk`, `Realises`, and `RealisesWithin`. `lower` computes `hiddenResult` and `hiddenCalls` via `Lower.hiddenCalls`, Linearize and the backend keep them, and the selector emits `selectCallHidden` for listed callees. `SelTarget.hcall_runs` and `call_pattern` prove it from `hccall_step`, proved by `A64.hccall_step`, `RV64.hccall_step`, `RV32.hccall_step`, and `ExitOk.of_cCallHidden`, and from `call_runs`, while `CalleesRealise.hiddenAt` is discharged by `FnBuild.calleesWithin` from `FnFacts.externs` and `cHidden_made`, with `CodeSite` carrying the kind from `ProgramCode.site`. Beyond `DECISIONS.md` 34, the models trust that compiled C keeps each convention, which `scripts/test-abi.sh` checks against gcc on x86-64 and AArch64 and clang on RISC-V, including 64-bit sign-extension on RISC-V, and `Tests/CCallTargets.lean` runs on each model.
 
-`bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
-encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
-also rest on the axioms that `bv_decide` adds, which trust Lean's compiler to run its proof checker,
-and so do `A64.select_correct` and `RV64.select_correct`, whose proofs that a patched call field
-holds the call's encoding use them, and `Compose.a64_headline`, which rests on `A64.select_correct`.
-The x86-64 headline does not depend on them.
-
-Tests back each model, and `scripts/gate.sh` runs them. `scripts/test-x64-exec.sh` compares the
-x86-64 semantics with the host processor and with `qemu-x86_64` on generated code,
-`scripts/test-x64-encode.sh` compares the encoder with `objdump`, `scripts/test-elf.sh` reads the
-object files back with `readelf` and `objdump`, and `scripts/test-abi.sh` runs compiled code against
-gcc-compiled C in both directions. Each of them also catches bugs seeded into what it checks.
+Tests back each model, and `scripts/gate.sh` runs them. `scripts/test-x64-exec.sh`,
+`scripts/test-a64-exec.sh`, `scripts/test-rv64-exec.sh` and `scripts/test-rv32-exec.sh` compare the
+four Linux ISA semantics with hardware and qemu on generated code, `scripts/test-x64-encode.sh`
+compares the encoder with `objdump`, `scripts/test-elf.sh` reads object files back with `readelf`
+and `objdump`, `scripts/test-pe.sh` runs Windows executables under wine, `scripts/test-macho.sh`
+checks arm64 macOS objects and executables with LLVM tools, and `scripts/test-abi.sh` runs compiled
+code against C compiled by gcc or clang in both directions. Each script also catches bugs seeded
+into what it checks.
 
 ## The composition, one module at a time
 
@@ -438,10 +460,12 @@ never gets stuck under any oracle.
 
 `mp def` proves `Fn.Safe` and `Fn.Satisfies` of each function, as the next section describes, and
 when `init` and `step` have normal forms, `mp program` states that `init` establishes the invariant
-and `step` preserves it. `mp def` does not prove `Fn.Typed`, and no theorem yet assembles a
-program's `SourceObligations` from what the commands prove. `Tests/NonVacuous.lean` proves them by
-hand for the program `bumper`, whose `step` calls a function of its own module and sees it only
-through its spec.
+and `step` preserves it. The command `mp obligations p`, implemented in
+`Millipede/Meta/ProgramObligations.lean` and `Millipede/Link/ProgramBridge.lean`, assembles
+`p.sources` and `p.sourceObligations_of` from the program's proved unit bridges and invariants, so
+a program's `SourceObligations` discharges directly into the headline theorem without hand-built
+Core proofs, as demonstrated in `Tests/Programs/HeadlineBridge.lean`. `Tests/NonVacuous.lean` also
+proves `SourceObligations` for `bumper` and checks non-vacuity on `countdown`, `bumper` and `multi`.
 
 ## The elaborator's proofs
 
@@ -505,7 +529,7 @@ body.
 
 ### The seal on bodies
 
-`checkSealed` in `Millipede/Meta/Command.lean` checks each proof that `mp def` or `mp prove` makes
+`checkSealed` in `Millipede/Meta/Sealed.lean` checks each proof that `mp def` or `mp prove` makes
 again in the kernel, in an environment where the bodies of the module's other functions are opaque
 constants. A proof may cite another function only through the contract theorems `mp` made for it or
 through statements that hold by definition with the bodies sealed. Any other route to another
@@ -535,7 +559,8 @@ that may precede an `err` and gives `vcgen` an invariant for each loop. The kern
 `f.atomic`, so a wrong check would leave it unproved. An effectful function may be atomic too, and
 its clause speaks of memory alone, since an event already made stays made. An exclusive slice gives
 back an array of its length, and a caller may lend a cut slice `buf[a...<b]` to an atomic callee and
-see the buffer unchanged on failure. A reader cannot be lent to an atomic function.
+see the buffer unchanged on failure. `atomic` also covers `&mut Reader`, `&mut Writer` and
+`&mut StickyWriter` parameters, tested in `Tests/MetaErgonomics.lean`.
 
 ### Relations across steps
 
@@ -606,8 +631,7 @@ a slice by `TypeSound.Typed.call_slice`, and a call passes what fits its paramet
 `TypeSound.Typed.passed`. `LabelSound` uses those three facts to give every slice a public length.
 
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
-it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
-of runs of random accepted functions.
+it, and of accepted ones, which keep it.
 
 ## The label check and noninterference
 
@@ -638,10 +662,14 @@ public condition and whose visits are typed end in stores that agree on their pu
 the lengths of any slices their cells hold.
 
 The headline gives the machine the source's traces under every oracle, so the machine makes the
-events whose public part the theorem fixes. No theorem yet joins the guarantees of a program's
-functions into one about the program's traces. Constant-time mode refuses secret branch
-conditions, indices and operands of instructions whose latency varies, and it has no theorem, so
-`Tests/MetaLabels.lean` instead compares the step counts of Core runs on pairs of secrets.
+events whose public part the theorem fixes. No theorem yet joins the label guarantees of a
+program's functions into one about the program's traces. For constant-time mode,
+`CtSound.ctCheck_sound` in `Compile/CtSound.lean` proves that any Core function accepted by
+`CtSound.ctFnOk` together with Core's type and borrow checks produces identical constant-time
+leakage traces `Fn.leak` on secret-equivalent inputs, using `ctCheck_implies_check`,
+`ctCheck_exit_false` and `LabelSound.lock`, and `Tests/CtSound.lean` and `Tests/MetaLabels.lean`
+test it. Carrying leakage-trace preservation through `lower` and the backend to machine code
+remains open.
 
 ## The inliner
 
@@ -850,7 +878,13 @@ freshness and iteration shape, and `Unroll.checkUnroll_sound` in `Backend/Pipeli
 proves by a whole-loop simulation `Rel` that accepted code preserves every return and exact
 charged `tick` cost.
 
-After the second constant fold, `propagateCopies` of `Backend/Pipeline/CopyProp.lean` propagates
+After the second constant fold, `FrameMem.pass` of `Backend/Pipeline/FrameMem.lean` tracks known
+offsets from `frameAddr 0` within each basic block, forwards stored or loaded values to later loads
+from the same offset, rebases derived frame accesses onto `frameAddr 0` so dead-store elimination
+sees aliased overwrites, and simplifies zero identities. `FrameMem.rewriteCode_keeps` proves that
+the rewritten code steps in lockstep with identical machine state, length, labels and ticks.
+
+Next, `propagateCopies` of `Backend/Pipeline/CopyProp.lean` propagates
 copies. After `mov d s`, until either slot is written or a call runs, an instruction that reads `d`
 reads `s` instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
 instruction, meeting at a label those of its predecessors when they all come earlier, and
@@ -869,6 +903,13 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
+After a third `ConstFold`, `Peephole.pass` of `Backend/Pipeline/Peephole.lean` runs two stages: a
+forward basic-block pass `forwardCode` that simplifies algebraic identities, drops redundant moves
+and fuses `jnz` into `jcmp` across intervening non-clobbering instructions, and a validated
+backward pass `dropDeadDefs` that replaces dead pure instructions by `mov dst 0` for allocation to
+drop. `Peephole.rewriteCode_keeps` joins `forwardCode_keeps` and `dropDeadDefs_keeps` to prove that
+every return, index, label and nonzero tick is preserved.
+
 Next, `Licm.licmCode` of `Backend/Pipeline/Licm.lean` hoists pure instructions `mov`, `bin` and
 `frameAddr` out of loops before their header labels. An unproved loop finder and fixpoint planner
 propose one loop slice at a time from innermost to outermost, and `LicmCheck.checkStep` of
@@ -879,7 +920,7 @@ prove by a forward simulation `SimState` and a scaled ranking function that each
 returns, `Ranked`, code length and nonzero ticks, giving `licmFn_keeps` and `licmFn_ranked`.
 
 For a target whose `RegConv` has `indexed`, which are x86-64 and AArch64, `fuseIndexPass` of
-`Backend/Pipeline/IndexAddr.lean` runs last. Its `fuseIndex` replaces a load or store through a
+`Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
 location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
 before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
 instructions, so the code keeps its indices and labels, and the allocator drops them when `t` and
@@ -899,6 +940,9 @@ new code are then compared index by index under a dataflow of the slots whose wo
 of facts `dst = base + (idx + add) * scale` of each run, and `Strength.check_sound` proves that
 whatever the checker accepts returns what the function returns, by `lockstep_keeps` over
 `post_sound`, with the facts kept by `transfer_holds`.
+
+Finally, when `conv.hasRot` holds, `Rotate.pass` of `Backend/Pipeline/Rotate.lean` fuses straight-line
+32-bit shift-and-or masks into `rol32`, proved in lockstep by `Rotate.rewriteCode_keeps`.
 
 The allocator itself is unproved, since `checkAlloc` validates its output. It prefers the location
 of a move's other side, the register a call or a return passes a slot in, and the location of an
@@ -939,8 +983,9 @@ x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, wi
 and stores, and `X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for
 `X64.target`, which the linker's proofs read. AArch64 proves `A64.loadIdx_runs` and
 `A64.storeIdx_runs` in `Target/A64/SelPatternsIdx.lean` for register-offset accesses and their
-`addrIdx` fallback, and AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct`
-the same way. No open claim states what selection achieves.
+`addrIdx` fallback, and AArch64, RISC-V 64 and RISC-V 32 prove `A64.select_correct`,
+`RV64.select_correct` and `RV32.select_correct` the same way, with the two RISC-V proofs sharing
+`Target/RV/SelProof.lean`. No open claim states what selection achieves.
 
 The x86-64 patterns of an ALU operation and of a multiplication compute in the destination's
 register when the destination is a register that the right operand does not read, and in `r11`
@@ -974,9 +1019,10 @@ running the patched bytes of a placed function steps from each instruction's off
 instruction list says, which turns selection's proof about instruction lists into a fact about bytes
 in memory.
 
-AArch64 and RISC-V encode each instruction as one 32-bit word, and `A64.decode_encode` and
-`RV64.decode_encode` prove their round trips, with `decode_encodeBytes` for the four bytes followed
-by any others. The lemmas on the packing of each shape are proved by `bv_decide`.
+AArch64, RISC-V 64 and RISC-V 32 encode each instruction as one 32-bit word, and
+`A64.decode_encode`, `RV64.decode_encode` and `RV32.decode_encode` prove their round trips purely
+in Lean without `bv_decide`, with `decode_encodeBytes` for the four bytes followed by any others
+and shared RISC-V proofs in `Target/RV/RoundTrip.lean`.
 
 ## Objects, the linker and the loader
 
@@ -1041,13 +1087,15 @@ stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.rea
 `Target/X64/ReactorRun.lean` builds them from `X64.prologue_state`, counted by
 `SelTarget.RunsIn.machine_le` from `X64.Sel.oneStep`, and from `X64.reactor_enter`, which is the
 target's `call_step` read at the reactor's code by `ReactorCode.call_enters`.
-`RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
-prologue `reactor_prologue`, which runs the instructions that zero the registers, push the frame
-record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
-`RV64.oneStep`, the call `reactor_enter` of `init` or `step`, which is the target's `call_step` read
-at the reactor's code by `ReactorCode.call_enters` of `Link/ReactorCall.lean`, and the jump back
-to the loop `j_step` of `Target/RV64/SelLaws.lean`. A target of another machine proves its own
-stub's runs and states them so.
+`RV64.reactorRun` in `Target/RV64/ReactorRun.lean` and `RV32.reactorRun` in
+`Target/RV32/ReactorRun.lean` build them through the shared proof in `Target/RV/ReactorRun.lean`:
+the prologue `prologue_state`, which runs the instructions that zero the registers, push the frame
+record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le`, the call of `init`
+or `step` read at the reactor's code by `ReactorCode.call_enters` of `Link/ReactorCall.lean`, and
+the jump back to the loop. On macOS and Windows, `Target/A64/MacosProofs.lean` and
+`Target/X64/WindowsHeadline.lean` run the Mach-O and PE reactor stubs on `A64.macosStep` and
+`X64.windowsStep`, with `X64.runtimeCall_holds` in `Target/X64/WindowsProofs.lean` proving the
+Windows `__mp_read`, `__mp_write` and `__mp_exit` runtime thunks.
 
 `Target/A64/ReactorRun.lean` does this for AArch64, whose stub is straight-line code: a `movz` of
 zero into every register but `sp`, the frame record and the reservation of the root, which are the
@@ -1118,7 +1166,7 @@ than an argument, so a loop over a slice parameter counts its length rather than
 of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at the
 call's arguments, and the driver declares `Core.Decl.sizeCost`, which
 `Link.FnBuild.coreWithinSized` proves the function's code keeps. The CRC-32 of
-`Examples/Net/Udp.lean` declares `2^30` steps, and `32768 + 16384 * s.len` in the sizes.
+`Lib/Crc32.lean` declares `2^27` steps, and `4096 + 2048 * s.len` in the sizes.
 
 A caller charges such a callee at the static bounds of what its calls pass, `Core.Fn.allowed`, which
 a literal, a variable whose bound is a constant or a slice that ends at one gives. The headline
@@ -1148,8 +1196,8 @@ budgets as `f.events_le`, and `Link.Checked.keeps` of `Link/Events.lean` proves 
 that every function of a program keeps its budgets. `Headline.events_within` carries the bound to
 the machine, since every trace of the machine is a prefix of the trace of some `n` reactor steps of
 the source, and so holds at most `n` times a step's budget of events of the class. It assumes one
-classification of externs for the whole program, which the elaborator does not yet check across
-modules.
+classification of externs for the whole program, which `mp program` checks across its units via
+`checkExternAgreement` in `Meta/Events.lean`, tested in `Tests/Programs/CrossExtern.lean`.
 
 An extern's contract, `mp extern … ensures Q`, is an assumption about the world that no theorem of
 the compiler takes as a fact about every oracle. It defines `f.Assumption`, that an event of `f`
@@ -1168,116 +1216,141 @@ the root determines, `Trace.Monitor.Conforms`. The contracts of a reactor's func
 each call moves the monitor, and `monitor_step` of `Meta/MonitorStep.lean` rewrites a run of the
 monitor over known events into one step per event, so `grind` proves those contracts.
 
-## Functional correctness of the examples
+## Functional correctness of the library and examples
 
-Several examples prove what they compute, beyond safety and the movement of data.
-`Examples.Kv.kv_conforms` of `Examples/Kv/KvServer.lean` proves that every prefix of the trace of
-the compiled key-value server is accepted by its protocol's monitor, whatever the client sends: the
-server answers each request with one response, and after it closes it only exits. The theorem
-assumes the headline's conclusion for the program, its `SourceObligations`, that the contracts of
-its `init` and `step` are those of `kvInit` and `kvStep`, that the source reactor starts, and that
-the oracle meets the program's assumptions, `kv.Assumed`, which include the contract of
-`readByte`. `Examples.Lru.lru_refines` of `Examples/Lru/LruServer.lean` proves that from `init`, the
-LRU cache server answers every sequence of requests as a list model of capacity 16 that evicts the
-least recently used key, `Examples/Lru/LruModel.lean`, with 0 for a miss. The server makes no extern
-call, so this theorem is about the normal form of its step rather than about a trace.
+The standard library in `Millipede/Lib/` and the live programs in `Millipede/Examples/` prove what
+they compute against pure specifications, and lift protocol and end-to-end stream properties onto
+`Headline.Holds`.
 
-`Examples.Kv.kv_serves` of `Examples/Kv/KvServes.lean` goes further than `kv_conforms`: under the
-same hypotheses, every prefix of the server's trace writes the greeting and then the responses of a
-model of the store, `Examples/Kv/KvModel.lean`, to the frames it has read, in order. The contracts
-of the store, the parser and the server state each step in the model's terms, a second monitor
-whose state is the model and the bytes still owed carries them over the trace, and one induction
-turns a run of that monitor into the statement over the stream. `Examples.Kv.kv_session` of
-`Examples/Kv/KvSession.lean` joins the server's conformance to that of the client of
-`Examples/Kv/KvClient.lean`, both projected from one global protocol, by `Monitor.project_coupled`:
-over a channel that delivers each direction in order, the bytes the two exchange merge into a
-transcript the global protocol accepts.
+### Standard library and cryptographic primitives
 
-The contracts of the AEAD's `aeadSeal` and `aeadOpen` in `Examples/Crypto/Aead.lean` state that they
-compute RFC 8439's sealing and opening, `Examples/Crypto/Rfc8439.lean`, and `Aead.aeadSeal_opens` of
-`Examples/Crypto/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contract of
-LZ4's `decodeBlock` in `Examples/Lz4/Lz4Decode.lean` says that it computes exactly the decompression
-of a list-level specification of the block format, `Examples/Lz4/Lz4Spec.lean`, and that of
-`encodeBlock` in `Examples/Lz4/Lz4Encode.lean` that it writes a block whenever its output has the
-room of liblz4's `compressBound`, and that the block parses to sequences that keep the format's
-rules for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_decode` of
-`Examples/Lz4/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input.
-BLAKE2s's compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and the field
-operations of `Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over
-blocks and the X25519 ladder are tested against Python and OpenSSL rather than proved.
+`Lib/Utf8.lean` proves RFC 3629 UTF-8 validation, scalar decoding and encoding against pure list
+specifications via `decodeScalarSpec_encodeScalarSpec` and `isValidUtf8Spec_iff_decodeAllSpec`, and
+`Lib/Path.lean` proves safe relative POSIX path validation, basename, parent and join operations
+against `SafeRelPath`. `Lib/Parser.lean` and `Lib/Codec.lean` prove pure byte-format round trips
+and executable refinement over readers and writers, and `Lib/Crc32.lean` proves IEEE 802.3 CRC-32
+over a generated table.
 
-DEFLATE and gzip are specified per RFC 1951 and 1952 in `Examples/Gzip/DeflateSpec.lean` and `Examples/Gzip/GzipSpec.lean`, and `Tests/Programs/Deflate.lean` checks the specification against zlib streams by kernel evaluation. On the writing side, `Deflate.Spec.inflate_stream` in `Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks with valid backward copies decodes to its expanded tokens, resting on `decodeSymbol_symbolBits`, `decodeSymbol_fixedLit`, `decodeSymbol_fixedDist`, `blocks_fixed`, and `blocks_stored`. `BitOut.put` and `BitOut.flush` in `Lib/BitReader.lean` and `Deflate.BitAppends` in `Examples/Gzip/DeflateWriteProof.lean` relate written bytes to appended bits, so `Deflate.putSymbol` and `Deflate.putCopy` with `TablesOk` tables emit `tokenBits`.
+The shared constant-time cryptography in `Millipede/Lib/Crypto/` proves each primitive against a
+pure RFC or FIPS specification:
 
-`Deflate.fixedBlock` via `fixedSearch` and `fixedTail`, `Deflate.storedBlock`, `Deflate.packBlock`, and `Deflate.finishStream` produce valid blocks and the eight-byte trailer. `Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold`, equating `Examples/Net/Udp.lean`'s CRC-32 to `Deflate.Spec.crc32`, and `Deflate.member_of_gzipStream` shows that the header, `BodyOk` blocks, and trailer satisfy `Deflate.Spec.MemberWellFormed` and decode via `Deflate.Spec.gunzip`. In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the prefix-closed `GzipTraceOk` property.
+- ChaCha20-Poly1305 in `Lib/Crypto/CtA.lean`, `Poly1305.lean`, `Aead.lean`, `Rfc8439.lean` and
+  `AeadProof.lean`: `aeadSeal` and `aeadOpen` refine RFC 8439 section 2.8, `aeadSeal_opens` proves
+  round-trip completeness and `aeadOpen_some_iff` proves the exact failure converse;
+- BLAKE2s and HMAC/HKDF in `Lib/Crypto/Blake2s.lean`, `Hkdf.lean` and `Rfc7693.lean`, generic over
+  a secrecy label;
+- X25519 in `Lib/Crypto/Field25519.lean`, `X25519.lean` and `Rfc7748.lean`, proving field
+  arithmetic modulo `2^255 - 19`, `x25519`, `publicKey` and `isZero` against RFC 7748;
+- SHA-256 and HMAC-SHA256 in `Lib/Crypto/Sha256.lean`, SHA-512 in `Lib/Crypto/Sha512.lean`, SHA-3
+  and SHAKE in `Lib/Crypto/Sha3.lean`, AES-256-CTR in `Lib/Crypto/Aes.lean`, and Ed25519 in
+  `Lib/Crypto/Ed25519.lean`;
+- ML-KEM-768 in `Lib/Crypto/MlKemNtt.lean`, `MlKemSpec.lean` and `MlKem.lean`, proving FIPS 203
+  NTT arithmetic, compression round trips, modulus validation and implicit rejection, and
+  ML-DSA-44/65/87 verification in `Lib/Crypto/MlDsa.lean`.
 
-On the decoding side, `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths` using `Deflate.Spec.fits` and `Deflate.Models`, `Deflate.Huffman.search_correct`, and `Deflate.Huffman.decode_correct` against `Deflate.Spec.decodeSymbol`. `Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against a `Deflate.Phase` machine preserving `Deflate.StateInv` and `Deflate.Phase.eval` with decreasing `Deflate.Phase.measure`. `Examples/Gzip/InflateProof.lean` proves `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff`, and `Deflate.inflate_runSliding_none_iff` for `Deflate.start` and `Deflate.runSliding` against `Deflate.Spec.inflate` on every byte slice, and `Deflate.inflate_run_sound` and `Deflate.inflate_run_correct` for `Deflate.run` up to `98046` bytes; `readMember` in `Examples/Gzip/Gzip.lean` is proved safe rather than against `Deflate.Spec`.
+Algebraic group laws and X25519 Diffie-Hellman commutativity remain deferred in
+`doc/agents/NEXT.md`.
+
+### LZ4 and gzip
+
+The contract of LZ4's `decodeBlock` in `Examples/Lz4/Lz4Decode.lean` says that it computes exactly
+the decompression of a list-level specification of the block format, `Examples/Lz4/Lz4Spec.lean`,
+and that of `encodeBlock` in `Examples/Lz4/Lz4Encode.lean` that it writes a block whenever its
+output has the room of liblz4's `compressBound`, and that the block parses to sequences that keep
+the format's rules for the end of a block, `Spec.WellFormed`, and decode to its input.
+`Lz4.encode_decode` of `Examples/Lz4/Lz4RoundTrip.lean` proves block round-tripping, and
+`Examples/Lz4/Lz4Frame.lean` and `Examples/Lz4/Lz4.lean` prove end-to-end frame and CLI reactor
+correctness over `Headline.Holds` via `pack_unpack_frame_runtime`, `lz4c_encodes` and
+`lz4d_decodes`.
+
+DEFLATE and gzip are specified per RFC 1951 and 1952 in `Examples/Gzip/DeflateSpec.lean` and
+`Examples/Gzip/GzipSpec.lean`, and `Tests/Programs/Deflate.lean` checks the specification against
+zlib streams by kernel evaluation. On the writing side, `Deflate.Spec.inflate_stream` in
+`Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks with valid
+backward copies decodes to its expanded tokens, resting on `decodeSymbol_symbolBits`,
+`decodeSymbol_fixedLit`, `decodeSymbol_fixedDist`, `blocks_fixed`, and `blocks_stored`.
+`BitOut.put` and `BitOut.flush` in `Lib/BitReader.lean` and `Deflate.BitAppends` in
+`Examples/Gzip/DeflateWriteProof.lean` relate written bytes to appended bits, so `Deflate.putSymbol`
+and `Deflate.putCopy` with `TablesOk` tables emit `tokenBits`.
+
+`Deflate.fixedBlock` via `fixedSearch` and `fixedTail`, `Deflate.storedBlock`, `Deflate.packBlock`,
+and `Deflate.finishStream` produce valid blocks and the eight-byte trailer.
+`Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold`, equating `Lib/Crc32.lean`'s
+CRC-32 to `Deflate.Spec.crc32`, and `Deflate.member_of_gzipStream` shows that the header, `BodyOk`
+blocks, and trailer satisfy `Deflate.Spec.MemberWellFormed` and decode via `Deflate.Spec.gunzip`.
+On the decoding side, `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
+`Deflate.Huffman.search_correct`, and `Deflate.Huffman.decode_correct` against
+`Deflate.Spec.decodeSymbol`. `Examples/Gzip/Inflate.lean` and `Examples/Gzip/InflateProof.lean`
+prove `Deflate.inflate`, `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff`,
+and `Deflate.inflate_runSliding_none_iff` against `Deflate.Spec.inflate`, and
+`Examples/Gzip/GzipDecodeProof.lean` and `Examples/Gzip/GzipTool.lean` lift both tools onto
+`Headline.Holds` via `Deflate.gzip_traceObligations`, `Deflate.gzip_encodes`,
+`Deflate.gunzip_traceObligations`, and `Deflate.gunzip_decodes`.
+
+### WireGuard
 
 `Examples.Wg.wg_conforms` of `Examples/Wg/Wg.lean` proves that every prefix of the trace of the
 compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of
-`Examples/Wg/WgProto.lean`, whatever the network sends, under hypotheses of the same kind as
-`kv_conforms`. `wg` keeps up to
-16 peers, each in a numbered slot of a table. A session is the pair of keys that one handshake
-derives, and the program writes a line to standard output as it starts one. The monitor keeps a
-state for each slot, and it reads a datagram sent by its type, its counter and the slot of the
-peer it goes to, and a datagram received by its type alone. It accepts a session as initiator only
-after an initiation sent and then a datagram of a response's type received, and a session as
-responder only after a response sent and then a datagram of a transport message's type received,
-each at most once for each handshake message sent. It accepts a transport message only in a
-session, and the counters of one session must strictly increase from 0 and stay below
-`rejectAfterMessages`, the limit of the WireGuard paper, so no nonce repeats under a session's keys.
+`Examples/Wg/WgProto.lean`, whatever the network sends. `wg` keeps up to 16 peers, each in a
+numbered slot of a table, and the monitor checks that each session starts only after the expected
+handshake exchange and that transport counters strictly increase from 0 and stay below
+`rejectAfterMessages`, so no nonce repeats under a session's keys.
 
-The contracts of `wgInit` and `wgStep` state the monitor's run over the events of each call, from
-the state that `phaseOf` reads of the root before the call to the state it reads after, and
+The contracts of `wgInit` and `wgStep` state the monitor's run over the events of each call, and
 `wg_traceObligations` proves the program's trace invariant from them. A function that serves one
 peer states the run of that peer's own monitor, `peerMon`, which `run_lift` and `view_lift` carry to
-a run of `protocol` that moves that peer alone. The contract of `sealData` in
-`Examples/Wg/WgTransport.lean` says that a transport message begins with the header that holds its
-counter, which is what the monitor reads.
+a run of `protocol` that moves that peer alone. `Examples/Wg/WgTransport.lean` proves that
+`sealData` places the counter in the transport header, `Examples/Wg/WgCookie.lean` proves
+`hchacha20`, `xaeadSeal`, `xaeadOpen`, `xaeadOpen_xaeadSeal` and cookie MAC checks, and
+`Examples/Wg/WgNoise.lean`, `WgHandshake.lean` and `WgResponder.lean` prove `Noise_IKpsk2`
+refinement via `noise_ikpsk2_roundtrip`. `lookup` in `Examples/Wg/WgRoute.lean` proves longest-prefix
+CIDR routing via `lookup.contract` and `Longest.unique`, and `fresh` and `mark` in
+`Examples/Wg/WgReplay.lean` prove the sliding replay window. On top of `Headline.Holds`,
+`Examples/Wg/Wg.lean` proves `wg_conforms`, `wg_conforms_send4_bound`, `wg_routes_conforms`,
+`wg_stamp_monotonic`, `wg_invalid_datagram_nonmutation` and `wg_table_exhaustion_fails_closed`,
+and `Examples/Wg/WgCoupling.lean` proves two-peer coupling `wg_session_coupled` over a reordering
+and dropping UDP channel. A Rust harness also tests `wg` against boringtun.
 
-Two more functions of `wg` have contracts that state what they compute. `lookup` in
-`Examples/Wg/WgRoute.lean` finds the peer to which a packet's address is routed. Its contract,
-proved as `lookup.contract`, says that the result is the peer of the network of the table that
-holds the address with the longest prefix, the first in the table when several have that length,
-and `noPeer` when no network holds the address. The loop over the table keeps `Scanned`, the best
-entry among those scanned, which `scanned_take` and `scanned_skip` preserve, and `Longest.unique`
-proves that the longest match is unique. The window of `Examples/Wg/WgReplay.lean` records the
-counters of a session received. The contract of its `fresh` says that it accepts exactly the
-counters that the window does not block, and that of `mark` that the counter it records is blocked
-afterwards and that every counter blocked before stays blocked, so the window refuses a counter
-once it has been marked. `wg` checks a transport message's counter with `fresh` before it opens the
-message and marks it after, and no theorem states that it does.
+### SSH and SFTP
 
-The rest of `wg` beyond the primitives above is tested rather than proved. `wg` runs against
-boringtun, an implementation of WireGuard, which tests its handshake, its cookies, its sealing and
-opening of transport messages, the masks of the networks it reads from its configuration and the
-addresses it reads from packets. The
-cookies' HChaCha20 and XChaCha20-Poly1305 are also tested against the vectors of
-draft-irtf-cfrg-xchacha-03.
+`Examples/Ssh/` implements `sshServer` in `SshServer.lean` and `sshClient` in `SshClient.lean`, an
+SSH-2.0 client and server over TCP with hybrid `mlkem768x25519-sha256` key exchange, `ssh-ed25519`
+authentication, `chacha20-poly1305` transport encryption, `strict-kex` prefix-truncation
+protection, jailed SFTP v3, and PTY and shell forwarding. `Base64.lean`, `Keys.lean`,
+`Transport.lean`, `KexAuth.lean`, `Channel.lean` and `Sftp.lean` prove canonical wire codecs and
+`jailedPath_confined`. `Examples/Ssh/Theorems.lean` lifts the end-to-end properties onto
+`Headline.Holds`: `sshServer_headline_invariant`, `sshClient_headline_invariant`,
+`sshServer_preAuth_step_no_fs`, `ssh_kex_no_downgrade_and_canonical`,
+`ssh_aead_nonce_monotone_and_active`, `sshServer_sftp_path_jailed`,
+`sshServer_handle_table_sound`, `ssh_secret_custody_and_ct`, `ssh_zeroization_preserves_inv`,
+`ssh_auth_session_bound_and_host_pinned`, `ssh_kex_session_id_and_keys_agree`, and two-party
+coupling `ssh_session_coupled`.
 
 ## Open claims
 
 The library defines each statement it needs as a definition ending in `Statement` of type `Prop`,
-lists each one in `doc/claims/` with what blocks it, and `scripts/audit.sh` checks that the list and
-the library name the same nine. Five are proved and stay definitions: `Lower.Statement` by
-`Lower.statement`, `Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`, `Inline.Statement` by
-`Inline.statement`, `Inline.Call.Statement` by `Inline.call_statement` and `LabelSound.Statement` by
-`LabelSound.statement`. Three are stated for every target and proved for x86-64, AArch64 and RISC-V
-64 Linux: `Link.Headline.Statement`, `Link.Headline.CStatement` and `Link.Pending.CCall.Statement`.
+tracks every one in `doc/claims/`, and `scripts/audit.sh` checks that the directory and the library
+match. Today there are zero open claims:
 
-One claim is open. `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime
-every Windows executable carries, which turns `read`, `write` and `exit` into calls of kernel32,
-runs to the event of the system call and returns as the System V convention says. It is blocked by
-a proof that runs the runtime's instructions on `X64.windowsStep`, and it does not bear on the
-headlines for Linux.
+- five compiler pass statements are proved and stay definitions because tests evaluate them:
+  `Lower.Statement` by `Lower.statement`, `Borrow.NoAlias.Statement` by
+  `Borrow.NoAlias.statement`, `Inline.Statement` by `Inline.statement`, `Inline.Call.Statement` by
+  `Inline.call_statement`, and `LabelSound.Statement` by `LabelSound.statement`;
+- `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean`, for the Windows runtime thunks
+  `__mp_read`, `__mp_write` and `__mp_exit`, is proved by `X64.runtimeCall_holds` in
+  `Target/X64/WindowsProofs.lean`;
+- `Link.Headline.Statement`, `Link.Headline.CStatement` and `Link.Pending.CCall.Statement` are
+  proved for all four Linux targets, `x64`, `a64`, `rv64` and `rv32`, while arm64 macOS and x86-64
+  Windows prove `a64_macos_headline`, `a64_macos_cheadline`, `x64_windows_headline` under
+  `X64.WindowsIO`, and `x64_windows_cheadline`.
 
-The headline also has limits that no claim states. A C function enters it as an entry of the
+The headline still has limits that no claim states. A C function enters it as an entry of the
 machine whose call is one step, so the theorem says nothing of the C code's own instructions. A
 function that calls a C function that declares less than both its cost and its stack has unbounded
 bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline does not
-cover a module that defines both generic functions and others. A program's `SourceObligations` are
-not yet assembled from what `mp def` proves, so the theorems about a program's traces take them as
-a hypothesis. No theorem joins the label guarantees of a program's functions, and constant time
-has no theorem.
+cover a module that defines both generic functions and others. No theorem yet joins the label
+guarantees of a program's functions across a whole program, and carrying `CtSound.ctCheck_sound`
+from Core through `lower` and the backend to machine code remains open.
 
 ## Statements that were false
 
@@ -1286,7 +1359,7 @@ Several statements turned out false when they were evaluated on examples, which
 checks, the compiler or the statement, and the counterexamples stay in the tests, where each acts as
 a seeded bug for the change that fixed it.
 
-`Tests/LowerSimCounter.lean` keeps five programs on which `Lower.Statement` failed. On `dangle` a
+`Tests/FrontLowerCorrect.lean` keeps the programs on which `Lower.Statement` failed. On `dangle` a
 reference outlives the variable it borrows, so Core returns a reference where the signature promises
 a `UInt64`, and no words represent it. The borrow checker now refuses a reference that outlives its
 variable. On `late` the right side of an assignment changes the index of the assigned place, and
@@ -1354,17 +1427,22 @@ under `Millipede/` that holds each.
 | `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux |
 | `Link.Compose.a64_cheadline`, `A64.link_cfacts` | `Target/A64/CHeadline.lean` | the headline with C for AArch64 Linux |
 | `Link.Compose.rv64_cheadline`, `RV64.link_cfacts` | `Target/RV64/CHeadline.lean` | the headline with C for RISC-V 64 Linux |
+| `Link.Compose.rv32_cheadline`, `RV32.link_cfacts` | `Target/RV32/CHeadline.lean` | the headline with C for RISC-V 32 Linux |
 | `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux |
 | `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux |
+| `Link.Compose.rv64_headline` | `Target/RV64/ReactorRun.lean` | the headline for RISC-V 64 Linux |
+| `Link.Compose.rv32_headline` | `Target/RV32/ReactorRun.lean` | the headline for RISC-V 32 Linux |
+| `Link.Compose.a64_macos_headline`, `a64_macos_cheadline` | `Target/A64/MacosProofs.lean` | the headline and C headline for arm64 macOS |
+| `Link.Compose.x64_windows_headline`, `x64_windows_cheadline` | `Target/X64/WindowsHeadline.lean` | the headline and C headline for x86-64 Windows |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
+| `RV64.link_facts`, `RV32.link_facts` | `Target/RV64/LinkFacts.lean`, `Target/RV32/LinkFacts.lean` | what the composition needs of RISC-V 64 and RISC-V 32 |
 | `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
 | `A64.reactorRun` | `Target/A64/ReactorRun.lean` | AArch64 runs its own reactor |
-| `Link.Compose.rv64_headline` | `Target/RV64/ReactorRun.lean` | the headline for RISC-V 64 Linux |
-| `RV64.link_facts` | `Target/RV64/LinkFacts.lean` | what the composition needs of RISC-V 64 |
-| `RV64.reactorRun` | `Target/RV64/ReactorRun.lean` | RISC-V 64 runs its own reactor |
+| `RV64.reactorRun`, `RV32.reactorRun` | `Target/RV64/ReactorRun.lean`, `Target/RV32/ReactorRun.lean` | RISC-V 64 and RISC-V 32 run their own reactors |
+| `X64.runtimeCall_holds` | `Target/X64/WindowsProofs.lean` | proves `X64.RuntimeCall.Statement` for Windows runtime calls |
 | `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise, for a `LinkTarget` |
 | `Sim.ForwardSim.prefixTraces_iff`, `safe` | `Link/Simulation.lean` | traces and safety from a simulation |
 | `Link.LinkTarget.semantics_deterministic` | `Link/Compose.lean` | a machine that is a step function is deterministic |
@@ -1374,8 +1452,8 @@ under `Millipede/` that holds each.
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
 | `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
-| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
-| `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall`, `rv32_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
+| `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 34 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
 | `Tests.CCallTargets` | `Tests/CCallTargets.lean` | a selected call of C with stack words, run on the AArch64 and RISC-V 64 models |
@@ -1389,7 +1467,7 @@ under `Millipede/` that holds each.
 | `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
 | `Core.Exp.eval_steps_le` | `Core/Cost.lean` | a Core run stays within its step bound |
 | `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body |
-| `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
+| `checkSealed` | `Meta/Sealed.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
 | `TypeSound.fn_typed`, `Typed.within`, `Typed.call_slice` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, slice arguments hold slices, and slices lie within their arrays |
@@ -1410,12 +1488,15 @@ under `Millipede/` that holds each.
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.Unroll.checkUnroll_sound` | `Backend/Pipeline/Unroll.lean` | loop unrolling keeps returns and exact tick cost |
+| `Backend.FrameMem.rewriteCode_keeps` | `Backend/Pipeline/FrameMem.lean` | local frame store-load forwarding keeps runs |
 | `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.Peephole.rewriteCode_keeps` | `Backend/Pipeline/Peephole.lean` | local peephole, branch fusion and dead-definition elimination keep runs |
 | `Backend.Licm.licmFn_keeps`, `licmFn_ranked` | `Backend/Pipeline/Licm.lean` | loop-invariant code motion keeps returns and ranking |
 | `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
 | `Backend.padded_keeps` | `Backend/Pipeline/Pad.lean` | padding code with `tick 0` keeps returns |
 | `Backend.Strength.check_sound` | `Backend/Pipeline/StrengthSound.lean` | what the strength checker accepts keeps returns |
+| `Backend.Rotate.rewriteCode_keeps` | `Backend/Pipeline/Rotate.lean` | 32-bit rotate fusion keeps runs |
 | `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `A64.loadIdx_runs`, `storeIdx_runs` | `Target/A64/SelPatternsIdx.lean` | AArch64's register-offset loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
@@ -1423,10 +1504,10 @@ under `Millipede/` that holds each.
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
 | `X64.Sel.binQuick_runs`, `quick_runs` | `Target/X64/SelOk.lean` | x86-64's patterns of binary operations |
 | `X64.Sel.bin_div`, `sign_fix` | `Target/X64/SelOkDiv.lean` | x86-64's division, signed or not |
-| `A64.select_correct`, `RV64.select_correct` | `Target/A64/SelProof.lean`, `Target/RV64/SelProof.lean` | selection for AArch64 and RISC-V |
+| `A64.select_correct`, `RV64.select_correct`, `RV32.select_correct` | `Target/A64/SelProof.lean`, `Target/RV64/SelProof.lean`, `Target/RV32/SelProof.lean` | selection for AArch64 and RISC-V |
 | `X64.decode_encode` | `Target/X64/RoundTrip.lean` | the x86-64 decoder inverts the encoder |
 | `X64.assemble_holds`, `assembledRuns` | `Target/X64/Asm.lean`, `Target/X64/AsmRuns.lean` | assembled bytes run as their instructions |
-| `A64.decode_encode`, `RV64.decode_encode` | `Target/A64/RoundTrip.lean`, `Target/RV64/RoundTrip.lean` | the 32-bit round trips |
+| `A64.decode_encode`, `RV64.decode_encode`, `RV32.decode_encode` | `Target/A64/RoundTrip.lean`, `Target/RV64/RoundTrip.lean`, `Target/RV32/RoundTrip.lean` | the 32-bit instruction round trips |
 | `Linker.link_section`, `resolve_find` | `Object/LinkProofs.lean` | the image holds each section patched at its address |
 | `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
@@ -1437,21 +1518,19 @@ under `Millipede/` that holds each.
 | `Core.Fn.steps_le_sized`, `Link.FnBuild.coreWithinSized` | `Core/CostSizedProofs.lean`, `Link/Realise.lean` | a function's cost in the sizes of its arguments |
 | `Core.Fn.meaning_restrict`, `Link.FnBuild.coreWithinBy` | `Core/CostCalls.lean`, `Link/Realise.lean` | callees charged at the bounds of what calls pass |
 | `LabelSound.statement`, `run`, `lock` | `Compile/LabelSoundFn.lean`, `Compile/LabelSoundRun.lean`, `Compile/LabelSoundLock.lean` | the label check gives noninterference |
+| `CtSound.ctCheck_sound` | `Compile/CtSound.lean` | Core constant-time check gives leakage-trace noninterference |
 | `Link.Checked.keeps`, `Link.Headline.events_within` | `Link/Events.lean` | event budgets, kept on the machine |
 | `Link.Headline.Holds.prefixTraces_of`, `prefixTraces_of_invariant`, `TraceObligations.ofReactor` | `Link/Traces.lean` | trace properties and invariants reach the machine |
 | `Guard.triple_of_spec`, `Runs.rel`, `Runs.recall` | `Meta/Guard.lean` | relations across calls and steps |
 | `Atomic.post_and`, `Atomic.keeps` | `Meta/AtomicRules.lean` | failure atomicity in a caller's proof |
-| `Examples.Kv.kv_conforms` | `Examples/Kv/KvServer.lean` | the key-value server conforms to its protocol |
-| `Examples.Lru.lru_refines` | `Examples/Lru/LruServer.lean` | the LRU cache server refines its model |
-| `Examples.Kv.kv_serves` | `Examples/Kv/KvServes.lean` | the key-value server answers as its model |
 | `Trace.Monitor.project_coupled` | `Meta/TwoParty.lean` | two conforming parties agree on the bytes |
-| `Examples.Aead.aeadSeal_opens` | `Examples/Crypto/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
-| `Examples.Deflate.gzip_encodes`, `gzip_traceObligations` | `Examples/Gzip/GzipTool.lean` | every emitted stream of the gzip reactor decodes under RFC 1952 |
-| `Examples.Lz4.encode_decode` | `Examples/Lz4/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
-| `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg/Wg.lean` | the WireGuard endpoint conforms to its monitor |
-| `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/Wg/WgRoute.lean` | routing by the longest prefix |
-| `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/Wg/WgReplay.lean` | the window refuses a counter once marked |
+| `Lib.Crypto.Aead.aeadSeal_opens`, `aeadOpen_some_iff` | `Lib/Crypto/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
+| `Examples.Deflate.gzip_encodes`, `gunzip_decodes` | `Examples/Gzip/GzipTool.lean` | gzip and gunzip reactors match RFC 1951 and RFC 1952 |
 | `Examples.Deflate.Huffman.search_correct`, `Huffman.decode_correct` | `Examples/Gzip/Huffman.lean` | canonical Huffman lookup and stream decoding match `Spec.decodeSymbol` |
 | `Examples.Deflate.inflate_runSliding_correct`, `inflate_runSliding_some_iff`, `inflate_runSliding_none_iff` | `Examples/Gzip/InflateProof.lean` | the DEFLATE decoder matches `Deflate.Spec.inflate` on every byte slice |
-| `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
+| `Examples.Lz4.encode_decode`, `lz4c_encodes`, `lz4d_decodes` | `Examples/Lz4/Lz4RoundTrip.lean`, `Examples/Lz4/Lz4.lean` | LZ4 block round trip and frame CLI reactors |
+| `Examples.Wg.wg_conforms`, `wg_routes_conforms`, `wg_session_coupled` | `Examples/Wg/Wg.lean`, `Examples/Wg/WgCoupling.lean` | WireGuard protocol conformance, routing and two-peer coupling |
+| `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/Wg/WgRoute.lean` | routing by the longest prefix |
+| `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/Wg/WgReplay.lean` | the window refuses a counter once marked |
+| `Examples.Ssh.sshServer_preAuth_step_no_fs`, `ssh_kex_no_downgrade_and_canonical`, `ssh_session_coupled` | `Examples/Ssh/Theorems.lean` | SSH-2.0 and SFTP security invariants and two-party coupling |
 

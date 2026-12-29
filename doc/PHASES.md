@@ -236,18 +236,19 @@ its object in the private level.
 | `Import`, `IRPhases`, the meaning of `meta` and `all` | the toolchain's `src/lean/Lean/Setup.lean` |
 | the levels of an `.olean` | `OLeanLevel` in the toolchain's `src/lean/Lean/Environment.lean` |
 | the module system in this build | `experimental.module = true` in `lakefile.toml` |
-| `withStandardAxioms`, `defineNormalForm` | `Millipede/Meta/Command.lean` |
+| `withStandardAxioms`, `defineNormalForm` | `Millipede/Meta/Statements.lean` |
 | `localExt`, `unitExt` | `Millipede/Meta/Registry.lean`, `Millipede/Meta/Unit.lean` |
 
 ## The compiler's build
 
 The compiler's proofs are checked when the compiler is built, before any program is compiled. Lake
 builds the library `Millipede`, so Lean elaborates the compiler's source and the kernel checks every
-proof in it, including the headline theorem. `scripts/quick.sh` and `scripts/audit.sh` also build
-`Millipede/Tests/Axioms.lean`, which checks that the x86-64 headline rests on Lean's three standard
-axioms alone and that the AArch64 and RISC-V 64 headlines add only those of `bv_decide`. The
-headline is proved for x86-64, AArch64 and RISC-V 64 Linux, for programs with and
-without C, and `doc/PROOFS.md` lists what it does not cover.
+proof in it, including the headline theorems. `scripts/quick.sh` and `scripts/audit.sh` also build
+`Millipede/Tests/Axioms.lean`, which checks that the headline theorems, C-headline theorems and
+supporting pass theorems rest only on Lean's three standard axioms, `propext`, `Classical.choice`
+and `Quot.sound`, with zero `bv_decide` uses in the repository. All six targets, `x86_64-linux`,
+`aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos` and `x86_64-windows`, prove both
+the headline theorem and its C-calling form, and `doc/PROOFS.md` lists what they cover.
 
 Lean's compiler then turns the library's computable definitions into native code, because the
 library sets `precompileModules`. When a program module imports Millipede, Lean loads that shared
@@ -263,7 +264,7 @@ whenever one of its bodies changed.
 |---|---|
 | `Driver.compileUnit` | `Millipede/Compile/Driver.lean` |
 | the check of the headline's axioms | `Millipede/Tests/Axioms.lean`, built by `scripts/quick.sh` |
-| the open claims | `doc/PROOFS.md`, `doc/claims/` |
+| the claims and proofs | `doc/PROOFS.md`, `doc/claims/` |
 
 ## The elaboration of one function
 
@@ -528,7 +529,7 @@ the proofs, lives only while the module is elaborated and is written to no `.ole
 
 | name | where |
 |---|---|
-| `checkSealed`, the sealing | `Millipede/Meta/Command.lean` |
+| `checkSealed`, the sealing | `Millipede/Meta/Sealed.lean` |
 | `FnDecl`, `LocalFn` | `Millipede/Meta/Registry.lean` |
 
 ## The compile of one module
@@ -545,14 +546,14 @@ semantics of its source and its target.
 
 ```
 Core ──checks──▶ Core ──inline──▶ Core ──lower──▶ Flat ──linearize──▶ Lin
-  ──branch, allocate──▶ Lin over registers ──select──▶ instructions ──assemble──▶ object
+  ──branch, optimise, allocate──▶ Lin over registers ──select──▶ instructions ──assemble──▶ object
 ```
 
 Information leaves at these boundaries as it does in a conventional compiler. The checks type the
 Core term and check its borrows, and then `lower` lays every value out in memory by its type, turns
 references into pointers and erases ghost data, the fields that exist only for proofs, so Flat and
-Lin hold only untyped machine words. The inliner substitutes only the bodies of callees marked
-`inline`, which their declarations publish.
+Lin hold only untyped machine words. The inliner substitutes callees marked `inline`, whose bodies
+their declarations publish, and small concrete private functions within their own module.
 
 The compiler never sees a typed term. Core's syntax carries types as data and has no indices, and
 the typing of Core is extrinsic, since the checker `Check.fn` is a function over terms without
@@ -569,7 +570,7 @@ the pass.
 | `Driver.compileUnit` | `Millipede/Compile/Driver.lean` |
 | `CompiledUnit` | `Millipede/Compile/Unit.lean` |
 | `Check.fn`, `TypeSound.fn_fits` | `Millipede/Compile/Check.lean`, `Millipede/Compile/TypeSoundFn.lean` |
-| the stages | `doc/agents/DESIGN.md`, the section on the compiler's stages |
+| the stages | `doc/agents/DECISIONS.md`, item 45 |
 
 ## The module boundary
 
@@ -618,7 +619,7 @@ importer reads only declarations. `mp` commands refuse to run in a module that u
 | `Core.Decl`, `Core.Interface` | `Millipede/Core/Decl.lean` |
 | the tests of what an importer sees | `Millipede/Examples/Features/MultiImporter.lean`, `scripts/test-multimodule.sh` |
 | what an importer sees, and what a proof may cite | the module doc of `Millipede/Meta/Command.lean` |
-| the design of modules and declarations | `doc/agents/DESIGN.md`, the section on modules and declarations |
+| the design of modules and declarations | `doc/agents/DECISIONS.md`, the section on separate compilation |
 | the refusal of `import all` | `doc/decisions.md`, Modularity |
 
 ## Facts checked before the compile
@@ -657,7 +658,7 @@ do.
 | name | where |
 |---|---|
 | `Labeled`, the elaborator's check of labels | `Millipede/Meta/Labeled.lean`, `Millipede/Meta/Label.lean` |
-| `LabelCheck.module`, `LabelSound.statement` | `Millipede/Compile/LabelCheck.lean`, `Millipede/Compile/LabelSoundFn.lean` |
+| `LabelCheck.module`, `LabelSound.statement`, `CtSound.ctCheck_sound` | `Millipede/Compile/LabelCheck.lean`, `Millipede/Compile/LabelSoundFn.lean`, `Millipede/Compile/CtSound.lean` |
 | event budgets | `Millipede/Meta/Events.lean`, `Millipede/Compile/Events.lean`, `Millipede/Link/Events.lean` |
 | extern contracts, `p.Assumed`, trace invariants | `Millipede/Meta/Foreign.lean`, `Millipede/Meta/Program.lean`, `Millipede/Meta/Trace.lean` |
 | guards and `f.keeps`, `f.atomic` | `Millipede/Meta/Guard.lean`, `Millipede/Meta/Relation.lean`, `Millipede/Meta/Atomic.lean` |
@@ -682,7 +683,7 @@ proofs assume of the world, and the bounds on stack and instructions. The comman
 
 | name | where |
 |---|---|
-| `mp program`, `mp build` | `Millipede/Meta/Program.lean` |
+| `mp program`, `mp obligations`, `mp build` | `Millipede/Meta/Program.lean`, `Millipede/Meta/ProgramObligations.lean` |
 | `mp emit` | `Millipede/Meta/Unit.lean` |
 | `millipede-link` | `Millipede/Object/Main.lean` |
 | `Build.ledger`, the ledger `mp build` writes | `Millipede/Link/Program.lean` |

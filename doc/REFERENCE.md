@@ -30,9 +30,9 @@ joins the objects into one executable. The program is a reactor, which holds one
 called the root, builds it once with a function `init`, and then calls a function `step` on it
 again and again. Every loop is bounded and no function calls itself, so every call of `step` ends,
 and when the C functions the program calls declare their costs, a step has bounds on time and stack
-computed before the program runs. The language has no heap, recursion, stored references,
-closures, global variables, exceptions or floating point, and a program is sequential. It reaches
-the outside world only through externs, which are Linux system calls and C functions.
+computed before the program runs. The language has no heap, recursion, stored references, closures, global variables, exceptions or
+floating point, and a program is sequential. It reaches the outside world only through externs,
+which are system calls and C functions.
 
 The compiler's correctness theorem, called the headline theorem, says that the machine's run of a
 compiled program never gets stuck, has the traces of the source reactor and keeps its stack and
@@ -237,12 +237,13 @@ for a character, which is encoded in UTF-8, so `"\xff"` is the two bytes of `ÿ`
 the escape `\xff` is the byte 255.
 
 Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
-With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond` of
-`Examples/Small/Http.lean` writes a fixed status line by lending a string literal to `writeText`,
-which writes the bytes of a slice one at a time:
+With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. A call may lend a string
+literal directly where a shared byte slice is expected, as `sizeOf` of
+`Millipede/Tests/MetaLiterals.lean` does:
 
 ```lean
-    writeText (&"HTTP/1.0 200 OK\r\n\r\n")
+mp def size (s : &[UInt8]) : usize := s.len
+mp def sizeOf (u : Unit) : usize := size (&"abc")
 ```
 
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
@@ -324,15 +325,14 @@ mp def spend (t : Token) : UInt64 := do
 ```
 
 The statement `let old := replace p e` moves the value out of the place `p`, a variable or a part
-of one such as `r.tok` whose indices are variables or numerals, and writes `e` there in the same
-statement, so a linear value is taken out of a field while the field keeps a value. The reactor of
-`Examples/Small/Tokens.lean` spends one token of its root `r` at each step:
+of one such as `h.tok` whose indices are variables or numerals, and writes `e` there in the same
+statement, so a linear value is taken out of a field while the field keeps a value. `swapToken` of
+`Millipede/Tests/MetaIndices.lean` replaces and spends one token of a `Holder`:
 
 ```lean
-mp def tokStep (r : &mut TokRoot) : Unit := do
-  let old := replace r.tok ⟨r.next⟩
-  r.next := r.next +% 1
-  r.spent := r.spent +% spend old
+mp def swapToken (h : &mut Holder) : UInt64 := do
+  let old := replace h.tok ⟨h.count⟩
+  spend old
 ```
 
 ## Functions and bodies
@@ -378,6 +378,10 @@ A block may contain the following statements:
 - `for` is a loop, `break` leaves the innermost loop and `continue` ends its current iteration.
 - `return e` leaves the function with the value `e`, and `return` alone leaves a function whose
   result is `Unit`.
+- `try? e`, `let x := try? e`, `let mut x : T := try? e` and `let _ := try? e` unwrap a `Result`
+  in a function that returns a `Result` with the same error type, returning `err e` early when the
+  expression fails and continuing with the `ok` value otherwise, as `tryChain` of
+  `Millipede/Tests/MetaErgonomics.lean` does.
 - A call of a function whose result is `Unit` is a statement of its own.
 
 An expression `if c then a else b` gives a value, and `min e N` is the smaller of a run-time value
@@ -444,9 +448,9 @@ the type of `e` when the upper bound is `min e N`, so a loop over words starts a
 ### Forms that are refused
 
 The following forms of Lean's `do` notation are refused with a message at their position: `while`
-and `repeat`, `try`, `←`, `unless`, `let … | …`, `if let`, `if h : c`, a nested `do` block, a `for`
-over anything but a range or the elements of an array or a slice, `for h : x in`, and the clause
-`decreasing` of a loop.
+and `repeat`, Lean's `try … catch`, `←`, `unless`, `let … | …`, `if let`, `if h : c`, a nested `do`
+block, a `for` over anything but a range or the elements of an array or a slice, `for h : x in`,
+and the clause `decreasing` of a loop.
 
 ## References and borrowing
 
@@ -492,7 +496,28 @@ live, the borrow checker restricts the use of every place that overlaps the borr
 - one call is not passed the same exclusive reference twice.
 
 Two fields of a structure do not overlap, so `swap (&mut p.cur) (&mut p.max)` is accepted. Two
-elements of one array overlap unless their indices are different numerals.
+elements of one array overlap for separate borrows unless their indices are different numerals.
+
+A double mutable borrow borrows two places exclusively at once and carries the obligation that the
+two places differ. It is written `let (x, y) := &mut (p, q)`, `let (x, y) := (&mut p, &mut q)`, or
+as two exclusive arguments in one call such as `swapWords (&mut a[i]) (&mut a[j])`, and it applies
+to elements of an array or an exclusive slice, to separate arrays and to fields of a structure, as
+in `Millipede/Tests/MetaBorrow2.lean`:
+
+```lean
+mp def swapViaLet (a : &mut Arr UInt64 4) (i j : usize)
+    requires i < 4 ∧ j < 4 ∧ i ≠ j
+    ensures a'[i]! = a[j]! ∧ a'[j]! = a[i]! : Unit := do
+  let (x, y) := &mut (a[i], a[j])
+  let t := x
+  x := y
+  y := t
+```
+
+Both `x` and `y` are ordinary exclusive references. Each index of either place must be a numeral
+or an immutable variable bound by `let`, the two names `x` and `y` must differ, a syntactically
+identical place is refused, and a mutable borrow cannot also index another mutable borrow in the
+same call.
 
 The borrow checker runs on the core term when `mp unit` compiles the module. Its refusals name the
 function and give a variable as a number counted back from the most recently bound one, as in
@@ -728,7 +753,7 @@ it comes from:
 A goal reached through branches has the branches it takes appended to its name, in order. An arm
 of a `match` on the result of a call is named by the callee's last name and the constructor, as
 `find_ok`, an arm of any other `match` by the constructor alone, and the branches of an `if` are
-`then` and `else`, so a postcondition of `Cache.put` in `Examples/Lru/LruCache.lean` is
+`then` and `else`, giving structured names such as
 `post.find_err.else.popFront_ok.remove_ok.insert_ok`. A goal's name does not depend on the goals
 before it, so an edit before a loop or inside one arm leaves the proofs of the others as they were.
 
@@ -737,9 +762,7 @@ callee's last name, so a call of `Map.find` gives `h_find`, and the equation of 
 the test of an `if` takes its branch's name, as `h_find_ok : r = ok s` or
 `h_then : decide (c.used < 16) = true`. The function's own precondition is `h_pre`. A name that
 comes again on one path is numbered from its second time on, so a second call of `Map.find` gives
-`h_find_2`. A goal with a hypothesis `False`, or with a hypothesis and its negation, is closed. In
-that goal of `Cache.put`, the eviction is proved by
-`h_pre.evict h_else h_find h_popFront.2 h_remove.1 h_remove.2 h_insert.1 h_insert.2 h_pushBack`.
+`h_find_2`. A goal with a hypothesis `False`, or with a hypothesis and its negation, is closed.
 
 A goal of `loop_step.i` has in scope the lists the clause names, the counter `i`, the fact `hsplit`
 that splits the range there, the carried variables under their primed names, `result` first when
@@ -917,6 +940,48 @@ The reader and sticky-writer combinators of `Millipede.Lib.Codec` are not checke
 slice, window, and `takeReader` bridge lemmas for refinement proofs, and
 `Millipede/Tests/LibCodec.lean` tests both modules.
 
+### Declarative binary codecs
+
+The command `mp codec Name where …` in `Millipede/Meta/Codec.lean` declares a fixed binary record
+structure `Name` together with its pure specification and verified reader and writer functions.
+Each item is either a literal `tag` byte sequence or a typed field `name : kind`, where `kind` is
+one of `u8`, `be2`, `le2`, `be4`, `le4`, `be8`, or `le8`, as in
+`Millipede/Tests/Programs/MetaCodec.lean`:
+
+```lean
+public mp codec Header where
+  tag #b"MP\x01\x00"
+  kind : u8
+  seq : be4
+  len : le2
+  ts : be8
+```
+
+The command defines the structure `Name`, its well-formedness predicate `Name.wf`, its fixed byte
+length `Name.byteLen`, its pure parser and encoder `Name.parseSpec` and `Name.encodeSpec`, the
+round-trip theorem `Name.parseSpec_encodeSpec`, and verified `Name.decode` and `Name.encode`
+functions over `Reader UInt8` and `Writer UInt8`. A tactic block is refused in a `tag` item.
+
+### Standard library modules
+
+Beside the arenas, containers, byte-order fields, parsers and codecs, `Millipede/Lib/` provides
+verified library modules written in Millipede:
+
+- `Millipede/Lib/Crc32.lean` computes IEEE 802.3 CRC-32 over a generated table;
+- `Millipede/Lib/Utf8.lean` validates, decodes and encodes RFC 3629 UTF-8 over slices and readers;
+- `Millipede/Lib/Path.lean` validates and joins normalized safe relative POSIX paths, rejecting
+  absolute paths, trailing slashes, empty segments, NUL bytes and dot or dot-dot traversal;
+- `Millipede/Lib/Sys.lean`, `Millipede/Lib/Io.lean`, `Millipede/Lib/BufIo.lean` and
+  `Millipede/Lib/Args.lean` provide Linux system-call wrappers, buffered descriptor I/O and
+  `/proc/self/cmdline` argument reading;
+- `Millipede/Lib/Crypto/` provides constant-time implementations proved against pure RFC or FIPS
+  specifications: ChaCha20-Poly1305 in `CtA.lean`, `Poly1305.lean`, `Aead.lean` and
+  `AeadProof.lean`, BLAKE2s and HMAC/HKDF in `Blake2s.lean` and `Hkdf.lean`, X25519 in
+  `Field25519.lean` and `X25519.lean`, SHA-256 in `Sha256.lean`, SHA-512 in `Sha512.lean`, SHA-3
+  and SHAKE in `Sha3.lean`, AES-256-CTR in `Aes.lean`, Ed25519 in `Ed25519.lean`, ML-KEM-768 in
+  `MlKem.lean`, `MlKemNtt.lean` and `MlKemSpec.lean`, and ML-DSA-44/65/87 verification in
+  `MlDsa.lean`.
+
 ## Types that carry facts
 
 ### Type indices
@@ -1031,16 +1096,14 @@ few shifts and no call. A field is written whole, as `h.totalLen := BE2.of v`.
 
 The command `mp bitfield T : C where f : w …` declares a structure `T` of one field `bits` of type
 `C`, which is `UInt8` or `UInt64`. Its fields of `w` bits each are listed from the most significant
-bit down and must cover the whole word, so reserved bits are a named field. The flags and fragment
-offset of an IPv4 header are declared so in `Examples/Net/Ipv4.lean`:
+bit down and must cover the whole word, so reserved bits are a named field. A control byte is
+declared so in `Millipede/Tests/MetaTypes.lean`:
 
 ```lean
-mp bitfield Frag : UInt64 where
-  unused : 48
-  reserved : 1
-  dontFrag : 1
-  moreFrags : 1
-  offset : 13
+mp bitfield Ctl : UInt8 where
+  enable : 1
+  mode : 3
+  level : 4
 ```
 
 For each field `f` the command makes the model `T.f : T → Nat`, the inline getter `T.getF`, which
@@ -1064,12 +1127,13 @@ iteration must be structural, as with `Nat.repeat`. It defines the Lean constant
 `spec`, the theorem `t.get : t[i] = f i` when `spec` is `Arr.ofFn f`, and the function `t.make ()`,
 which builds the table from literals and ensures `result = t`. A program has no read-only data, so
 it makes the table once and lends it to a function that requires it to be the table, as the CRC-32
-of `Examples/Net/Udp.lean` does, whose proof cites `crcTab.get` and never reasons about the entries:
+of `Millipede/Lib/Crc32.lean` does, whose proof cites `crcTab.get` and never reasons about the
+entries:
 
 ```lean
 mp table crcTab : Arr UInt64 256 := Arr.ofFn crcStep
 
-mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
+public mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
     requires tab = crcTab ∧ s.len ≤ crcMax
     ensures result = (crcFold init.toUInt64 s.toList).toNat : UInt64 := do
   let mut c := init
@@ -1220,7 +1284,7 @@ mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
 
 `let n := fdRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block` and returns the count or, on error, the negated error number, so a program tests `n < 0` before calling `n.toUsize`. The event records the bytes of each shared slice a system call passes and of every slice a C function passes, and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as address then length: `read`, `write`, `connect`, `sendto`, and `bind`. Because a count or descriptor comes from the oracle, a program compares a count with the slice's length before using it.
 
-`Millipede/Lib/Sys.lean` declares these externs answering `Int64`, such as `fdRead`, alongside `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom`, and `sysExit`, which answer a word or size where errors are at least `2^63`. It also declares C wrappers in `scripts/examples/sys.c` for system calls whose arguments a slice does not give: `openAt`, `socketRecvFrom` and `recvFrom`, `clockGet`, `fdPoll` and `fdIoctl`, and `fdNonblock`. `Millipede/Lib/Io.lean` writes a slice, reads a block, and buffers bytes, and `Millipede/Lib/Args.lean` reads `/proc/self/cmdline`.
+`Millipede/Lib/Sys.lean` declares these externs answering `Int64`, such as `fdRead`, alongside `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom`, and `sysExit`, which answer a word or size where errors are at least `2^63`. It also declares C wrappers in `scripts/examples/sys.c` for system calls whose arguments a slice does not give: `openAt`, `socketRecvFrom` and `recvFrom`, `clockGet`, `fdPoll` and `fdIoctl`, and `fdNonblock`. `Millipede/Lib/Io.lean` writes a slice, reads a block, and buffers bytes, `Millipede/Lib/BufIo.lean` provides 4096-byte descriptor buffers, and `Millipede/Lib/Args.lean` reads `/proc/self/cmdline`.
 
 The clause `ensures Q` states a contract of the extern over its parameters and its `result`, which
 is a word, an `Int64`, a byte or `Unit`. The oracle may answer anything, so the contract is an assumption about
@@ -1288,9 +1352,8 @@ root, so the state costs nothing at run time:
     else none
 ```
 
-A function's contract states the monitor's run over the events of a call, as the step of
-`Examples/Kv/KvServer.lean` does with
-`Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')`.
+A function's contract states the monitor's run over the events of a call, as `wgInit` and `wgStep`
+of `Millipede/Examples/Wg/Wg.lean` do against `protocol` of `Millipede/Examples/Wg/WgProto.lean`.
 For an effectful function the automation runs the tactic `monitor_step` on each goal before
 `grind`, which rewrites a run over known events into one step per event and unfolds the step of a
 constant monitor, so such a contract is proved once the functions the monitor reads of the root are
@@ -1306,26 +1369,19 @@ and a payload; `Trace.Chunk` is the payload of a byte stream, a byte, the end of
 list of payloads it sends or receives, or `none` for an event that has no place in it.
 `global.project port .server` is the server's monitor: it reads each of the server's events through
 the port as the messages the server sends and receives, and runs the global monitor over them.
-`Examples/Kv/KvProto.lean` defines the key-value protocol as `kvGlobal` and both ends from it:
-
-```lean
-@[expose] public def protocol : Trace.Monitor Phase := kvGlobal.project kvPort .server
-@[expose] public def clientProtocol : Trace.Monitor Phase := kvGlobal.project kvPort .client
-```
-
-`monitor_step` unfolds a projection as it does any monitor, so the server's step and the client in
-`Examples/Kv/KvClient.lean` are each proved to conform to their projection with no proof written.
-`Monitor.project_coupled` then says that two traces conforming to the two projections agree: the
-data each party sends and receives merge into one transcript the global monitor accepts. It needs
-three conditions:
+`Monitor.project_coupled` of `Millipede/Meta/TwoParty.lean` then says that two traces conforming to
+the two projections agree: the data each party sends and receives merge into one transcript the
+global monitor accepts. It needs three conditions:
 - `OneSpeaker`: in each state of the global monitor only one party may send data;
 - `EndsFinal`: no data passes after the end of a stream;
 - `InOrder`: each party's reads are a prefix of the other's writes, which a pipe or a TCP stream
   gives.
 
-The theorem couples data only. It does not include the ends of the streams, since a server may close
-after answering a quit while the client is still sending, and the key-value protocol accepts
-neither order. More than two parties are not supported.
+`Examples/Ssh/Theorems.lean` applies this coupling in `ssh_session_coupled` to `sshServer` and
+`sshClient` over `sshGlobalFull`, while `Examples/Wg/WgCoupling.lean` proves `wg_session_coupled`
+for two `wg` endpoints over a reordering and dropping UDP channel without `InOrder`. The
+`Monitor.project_coupled` theorem couples data only and does not include stream ends, and more than
+two parties are not supported.
 
 ### Effect sets
 
@@ -1351,24 +1407,18 @@ capability token whose class covers each of them. A token has the type `Cap c` f
 as a string, such as `Cap "stdio.out"`, and a function holds one by taking a parameter of type
 `Cap c` or `&Cap c`. A body never builds a token, but `mp program` grants `init` and `step` the
 tokens they take, and `Cap.narrow t` derives a token of a narrower class from a token `t` held. A
-token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩ := t`, exactly once. In
-`Examples/Small/CapUpper.lean`, whose externs `capRead`, `capWrite` and `capExit` declare the
-classes `stdio.in`, `stdio.out` and `proc`, the step lends `put` only the right to write:
+token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩ := t`, exactly once.
+In `Millipede/Tests/MetaEffect.lean`, whose externs `putByte` and `getByte` declare `stdio.out`
+and `stdio.in`, `greet` narrows a `stdio` token to `stdio.out` for `say` and drops it:
 
 ```lean
-mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
-  let _ := capWrite stdoutFd b
+mp def stdoutOf (io : &Cap "stdio") : Cap "stdio.out" := Cap.narrow io
 
-mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
-    Unit := do
-  let c := capRead stdinFd
-  if c ≥ endOfInput then
-    let _ := capExit (r.lines % statusRange)
-  else
-    if c == '\n' then r.lines := r.lines +% 1
-    let out : Cap "stdio.out" := Cap.narrow io
-    put (&out) (capUpperOf c)
-    let ⟨_⟩ := out
+public mp def greet (io : &Cap "stdio") : Unit := do
+  let out := stdoutOf (&io)
+  say (&out) 104
+  say (&out) 105
+  let ⟨_⟩ := out
 ```
 
 The elaborator erases tokens before the core term and the normal form, so a token costs nothing at
@@ -1403,8 +1453,9 @@ A declared budget below the inferred one is refused. `f.budgets` lists a functio
 `mp def` proves as `f.events_le`, and the link bounds the events of each class in one reactor step
 by the larger budget of `init` and `step`, which the headline theorem carries to the machine. A
 generic function that reaches the world has no budget, so its callers publish none and refuse an
-`events` clause. Two declarations of one extern with different classes are not refused, and a
-program that has them is outside the theorem.
+`events` clause. `mp program` checks across its units that any two declarations of one extern agree
+on their event-budget classes and C bounds, and refuses a conflict, as tested in
+`Millipede/Tests/Programs/CrossExtern.lean`.
 
 ## Failure atomicity
 
@@ -1431,15 +1482,17 @@ A check refuses a body in which a write of an exclusive parameter may be followe
 callee's `ok` path, so a `match` that returns the callee's `err` unchanged is accepted. When the
 automation fails, `mp prove f` proves the whole postcondition, the clause included.
 
-An atomic function returns a `Result` and has an exclusive parameter. An exclusive
-slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]`, a field
-`&mut r.f` or a nested field of an exclusive parameter lent to an atomic callee leaves the whole
-parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
-where a forged record leaves the buffer as it was. The automation hands `grind` the structure
-extensionality rules of the parameter's record types so rebuilt records match the original
-parameter. `Map.insert`, `Map.update` and `Map.remove` of the containers are atomic. A function
-that calls an extern may be atomic, and its clause then speaks only of the memory it is lent, since
-the events before the `err` stay in the trace. A generic function may be atomic when it calls no
+An atomic function returns a `Result` and has an exclusive parameter, including `&mut Reader`,
+`&mut Writer` and `&mut StickyWriter` parameters as well as exclusive references and slices. An
+exclusive slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]`, a
+field `&mut r.f` or a nested field of an exclusive parameter lent to an atomic callee leaves the
+whole parameter unchanged when the callee fails, as in `aeadOpen` of
+`Millipede/Lib/Crypto/Aead.lean`, where a forged tag leaves the output buffer as it was. The
+automation hands `grind` the structure extensionality rules of the parameter's record types so
+rebuilt records match the original parameter. `Map.insert`, `Map.update` and `Map.remove` of the
+containers, and the reader combinators of `Millipede/Lib/Codec.lean`, are atomic. A function that
+calls an extern may be atomic, and its clause then speaks only of the memory it is lent, since the
+events before the `err` stay in the trace. A generic function may be atomic when it calls no
 extern.
 
 ## Guarded places
@@ -1474,21 +1527,13 @@ mp guard Mono ops [Mono.incr, Mono.raise] rel fun a b => a.val.toNat ≤ b.val.t
 
 A function lent a `Mono` therefore publishes that the counter did not fall, so an identifier taken
 from it before an increment is below every later value of it. An enum with a transition relation
-states the moves of a state machine, as in `Examples/Servers/ConnA.lean`, which guards the state of
-a connection and the structure that holds it:
+states the moves of a state machine, as in `Millipede/Tests/MetaRelation.lean`, which guards `Door`
+with `Door.Step` and the structure `Room` that holds it:
 
 ```lean
-inductive ConnState.Step : ConnState → ConnState → Prop where
-  | accept : Step .idle .synRcvd
-  | ack : Step .synRcvd .established
-  | reset : Step .synRcvd .closed
-  | fin : Step .established .finWait
-  | abort : Step .established .closed
-  | done : Step .finWait .closed
+mp guard Door step Door.Step
 
-mp guard ConnState step ConnState.Step
-
-mp guard Conn
+mp guard Room
 ```
 
 ### What a guard checks
@@ -1509,9 +1554,10 @@ field of the root holds what `init` set for the whole run.
 When the root's type is guarded, `mp program p` states `p.StepKeeps`, that a step relates the root
 before it to the root after it, and proves it as `p.step_keeps`. The theorem `Runs.recall` carries
 any predicate that the relation keeps from one step to every later one, whatever the world answers,
-so `Examples/Servers/ConnB.lean` proves in a few lines that a closed connection stays closed. The
-relation of an effectful function is part of its postcondition too, so a proof about a program's
-trace reads it without unfolding the step.
+so a program whose root has a guarded or frozen field proves persistence across steps in a few
+lines, as `ticker` of `Millipede/Tests/MetaRelation.lean` does. The relation of an effectful
+function is part of its postcondition too, so a proof about a program's trace reads it without
+unfolding the step.
 
 ### Limits of guards
 
@@ -1534,10 +1580,12 @@ a type without a label has the least one. The library gives `Secrecy`, with the 
 `secret` and the abbreviations `Secret T` and `Public T`, and `Trust`, an integrity lattice of
 `trusted` and `untrusted`.
 
-`mp def` reads the labels written on parameters, results, `let`s and externs, and refuses a flow of
-information to a lower label. Any other variable takes the join of everything assigned to it and of
-the conditions under which it is assigned, so `let mut acc := 0` becomes secret when a secret is
-folded into it. A `return`, `break` or `continue` under a secret condition raises the label of
+`mp def` reads the labels written on parameters, results, `let`s, structure fields and externs, and
+refuses a flow of information to a lower label. A structure may mark individual fields `Secret`, as
+the key structures of `Millipede/Examples/Ssh/` and `Millipede/Examples/Wg/` do for secret byte
+arrays while keeping public headers unlabelled. Any other variable takes the join of everything
+assigned to it and of the conditions under which it is assigned, so `let mut acc := 0` becomes
+secret when a secret is folded into it. A `return`, `break` or `continue` under a secret condition raises the label of
 everything after it, and a call that reaches the world is refused under a secret condition, because
 its event shows that the call was made. The labels of one function come from one lattice, a label
 on a type ascription is refused, and an extern's labels are trusted as its contract is. A refusal
@@ -1552,15 +1600,11 @@ in `Millipede.Examples.Ct.sendKey`, argument 1 of `Millipede.Examples.Ct.netSend
 
 `declassify e` gives `e` at the least label of a secrecy lattice, and `endorse e` gives `e` at the
 least label of an integrity lattice, and each refuses the other kind. When a lattice names a class
-of capability, a release takes a token of that class first, as `declassify t e`. `checkTag` of
-`Examples/Crypto/CtB.lean` compares two tags in constant time and releases only the answer:
+of capability, a release takes a token of that class first, as `declassify t e`. `reveal` of
+`Millipede/Tests/MetaLabels.lean` releases a single secret word:
 
 ```lean
-mp def checkTag (key : &Arr (Secret UInt64) 8) (nonce : &Arr UInt64 3) (msg : &[UInt8])
-    (received : &Arr UInt8 8) : Bool := do
-  let mut expected : Arr (Secret UInt8) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
-  macTag (&key) (&nonce) msg (&mut expected)
-  declassify (ctEqBytes (&expected) (&received)) != 0
+mp def reveal (k : Secret UInt64) : UInt64 := declassify (mix k 1)
 ```
 
 A function that releases is trusted, because its body is not checked over the core term, though
@@ -1571,15 +1615,17 @@ its callers check its published labels. A program therefore keeps its releases i
 A function may be generic over labels. A label variable is a section variable of a lattice,
 `variable {ℓ : Secrecy}`, which the signature names, and a call instantiates it as the join of the
 labels of the arguments at the parameters that name it. A label variable flows only to a label that
-names it, since it may be secret. The helpers of `Examples/Crypto/CtA.lean` give a public result
-from public arguments and a secret one from a secret argument:
+names it, since it may be secret. The helpers of `Millipede/Lib/Crypto/CtA.lean` give a public
+result from public arguments and a secret one from a secret argument:
 
 ```lean
 variable {ℓ : Secrecy}
 
-mp def ctIsZero (x : Labeled ℓ UInt64) : Labeled ℓ UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
+public mp def ctIsZero (x : Labeled ℓ UInt64) ensures result = if x = 0 then 2 ^ 64 - 1 else 0 :
+    Labeled ℓ UInt64 :=
+  ((x ||| (0 -% x)) >>> 63) -% 1
 
-mp def ctEqBytes (a b : &[Labeled ℓ UInt8]) : Labeled ℓ UInt64 := do
+public mp def ctEqBytes (a b : &[Labeled ℓ UInt8]) : Labeled ℓ UInt64 := do
   if a.len != b.len || 4096 < a.len then
     return 0
   let mut acc := 0
@@ -1626,8 +1672,13 @@ leak. Two runs whose public arguments agree and whose slice arguments have the s
 lengths, from worlds that agree on public events and against oracles that agree on public calls,
 give the same public events, result and final values, and the headline theorem carries this to the
 machine's traces. A function generic over `n` label variables is checked once for each of the
-`2 ^ n` instantiations. Constant-time mode has no theorem, and its evidence is a test that runs core
-terms on pairs of secrets and compares their step counts.
+`2 ^ n` instantiations.
+
+In constant-time mode, `Millipede.CtSound.ctCheck_sound` in `Millipede/Compile/CtSound.lean` proves
+that any Core function accepted by Core's constant-time, type and borrow checks produces identical
+leakage traces `Fn.leak` on secret-equivalent inputs, tested in `Millipede/Tests/CtSound.lean` and
+`Millipede/Tests/MetaLabels.lean`. Carrying leakage-trace preservation through `lower` and the
+backend to machine code remains open.
 
 ## Programs and building
 
@@ -1653,25 +1704,21 @@ that has no value whose bytes are all zero. The program ends when it makes the `
 `mp program` defines `p.Invariant`, the invariant as a predicate on the root. When neither `init`
 nor `step` is effectful it also states `p.InitEstablishes` and `p.StepPreserves`, that `init`
 establishes the invariant and every call of `step` preserves it, which the programmer may prove as
-Lean theorems, though building does not require them.
+Lean theorems, though building does not require them. The command `mp obligations p` then assembles
+`p.sources` and `p.sourceObligations_of` from the program's proved unit bridges and invariants,
+discharging `Link.SourceObligations` directly into the headline theorem, as demonstrated in
+`Millipede/Tests/Programs/HeadlineBridge.lean`.
 
 The clause `trace T` states an invariant `T : R → List Event → Prop` of the root and the trace so
 far, for a program whose `init` and `step` are both effectful. It defines `p.TraceObligations`,
 that `init` establishes `T` from the empty trace, that `step` preserves it, and that it gives
 `step`'s precondition, each from the contracts of `init` and `step` and under `p.Assumed`, which
-the programmer proves as a Lean theorem. The line server's invariant is conformance to its
-protocol:
-
-```lean
-mp program lineServer units [Millipede.Examples.Servers.LineProto] (root : LineRoot) init lineInit
-  step lineStep trace (protocol.Conforms phaseOf) invariant fun _ => True
-```
-
-`Link.Headline.Holds.prefixTraces_of_invariant` carries a property that `T` gives, closed under
-prefixes, to the machine's traces. So `lineServer_conforms` of `Examples/Servers/LineServer.lean`
-proves that, where the headline theorem holds of the program and its functions meet their
-obligations, the protocol accepts every prefix of the compiled program's trace, for every oracle
-that meets `p.Assumed`.
+the programmer proves as a Lean theorem. `Link.Headline.Holds.prefixTraces_of_invariant` carries a
+property that `T` gives, closed under prefixes, to the machine's traces. `wg_conforms` of
+`Millipede/Examples/Wg/Wg.lean`, `gzip_encodes` and `gunzip_decodes` of
+`Millipede/Examples/Gzip/GzipTool.lean`, `lz4c_encodes` and `lz4d_decodes` of
+`Millipede/Examples/Lz4/Lz4.lean`, and `sshServer_headline_invariant` of
+`Millipede/Examples/Ssh/Theorems.lean` prove trace conformance of compiled programs this way.
 
 ### Building
 
@@ -1690,15 +1737,20 @@ commands:
 The examples are linked this way by `scripts/test-examples.sh`:
 
 ```lean
-import Millipede.Examples.Small.Http
-mp build Millipede.Examples.http "out/http.run" c ["sys.o"]
+import Millipede.Examples.Wg.Wg
+mp build Millipede.Examples.Wg.wg "out/wg.run" c ["sys.o"]
 ```
 
 A module whose theorems are not all proved compiles with a warning that names the functions left,
 and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path" unproved`, which
 builds an executable that no theorem covers.
 
-Within each function, the backend runs constant folding, loop unrolling, copy propagation, dead-store elimination, loop-invariant code motion, and target-specific scaled indexing or strength reduction. `set_option mp.optReport true` before `mp unit` reports, for each function on the first target, the Lin instruction counts after each optimiser pass, after register allocation, and after instruction selection.
+Within each function, the backend runs constant folding, loop unrolling, frame store-load
+forwarding, copy propagation, dead-store elimination, peephole and dead-definition elimination,
+loop-invariant code motion, target-specific scaled indexing or strength reduction, and 32-bit
+rotate fusion. `set_option mp.optReport true` before `mp unit` reports, for each function on the
+first target, the Lin instruction counts after each optimiser pass, after register allocation, and
+after instruction selection.
 
 The ledger has one entry per line, so two ledgers compare with `diff`. It lists the C functions the
 program can call with their declared cost and stack, the stack bound, the bound on the instructions
@@ -1708,22 +1760,25 @@ proof of the headline.
 
 ### Targets
 
-The compiler builds for five targets from the same modules, named `x86_64-linux`, `aarch64-linux`,
-`riscv64-linux`, `arm64-macos` and `x86_64-windows`, and every target has a 64-bit word. The
-commands `mp unit`, `mp emit` and `mp build` work for x86-64 Linux unless told otherwise. A module
-lists its targets with `set_option mp.targets "x86_64-linux aarch64-linux"` before `mp unit`, which
-compiles it once per target, so every module of a program lists the targets the program is built
-for. A build names its target with a clause, as in `mp build p "path" target "aarch64-linux"`, and
-refuses a module that was not compiled for it, and `mp emit` writes the object of the first listed
-target. The targets differ in what is proved and tested:
+The compiler builds for six targets from the same modules, named `x86_64-linux`, `aarch64-linux`,
+`riscv64-linux`, `riscv32-linux`, `arm64-macos` and `x86_64-windows`. `riscv32-linux` has a 32-bit
+word, and the other five have 64-bit words. The commands `mp unit`, `mp emit` and `mp build` work
+for x86-64 Linux unless told otherwise. A module lists its targets with
+`set_option mp.targets "x86_64-linux aarch64-linux"` before `mp unit`, which compiles it once per
+target, so every module of a program lists the targets the program is built for. A build names its
+target with a clause, as in `mp build p "path" target "aarch64-linux"`, and refuses a module that
+was not compiled for it, and `mp emit` writes the object of the first listed target. All six
+targets are covered by both the headline theorem and its C-calling form, resting only on Lean's
+three standard axioms with no `bv_decide` uses:
 
-- x86-64, AArch64 and RISC-V 64 Linux are covered by the headline theorem, which on AArch64 and
-  RISC-V rests also on the axioms that `bv_decide` adds for their encoding lemmas. Programs on
-  AArch64 and RISC-V run under qemu and are compared with their x86-64 runs.
-- arm64 macOS makes its system calls through libSystem, and its Mach-O files are checked with the
-  LLVM tools, since no macOS machine runs the tests.
-- x86-64 Windows makes its system calls through kernel32, and its PE executables are run under
-  wine. On macOS and Windows a system call that the system's table of functions lacks is refused.
+- `x86_64-linux`, `aarch64-linux`, `riscv64-linux` and `riscv32-linux` make raw Linux system calls,
+  prove `x64_headline`, `a64_headline`, `rv64_headline` and `rv32_headline` together with their
+  C-calling forms, and run on the host or under qemu against hardware and differential ISA tests.
+- `arm64-macos` makes its system calls through libSystem, proves `a64_macos_headline` and
+  `a64_macos_cheadline`, and checks its Mach-O objects and executables with LLVM tools.
+- `x86_64-windows` makes its system calls through kernel32, proves `x64_windows_headline` under
+  `X64.WindowsIO` together with `x64_windows_cheadline`, and runs its PE executables under wine.
+  On macOS and Windows a system call that the system's table of functions lacks is refused.
 
 The code differs too. On x86-64 an element of an array or slice at a variable index, of 1, 2, 4
 or 8 bytes, is read in one instruction or written in one instruction when its word sits in a
@@ -1738,10 +1793,9 @@ every target, so a trace means the same everywhere.
 
 C calls a public Millipede function through its symbol, which is the function's Lean name. Every
 function of a unit follows the target's C calling convention for its signature, so C declares it
-under that symbol, as `scripts/examples/harness.c` declares `kindOf` and a reader parser:
+under that symbol, as `scripts/examples/harness.c` declares a reader parser:
 
 ```c
-extern uint64_t kind_of(uint64_t c) __asm__("Millipede.Examples.kindOf");
 struct window { uint64_t lo; uint64_t hi; };
 extern uint64_t reader_number(const uint8_t *data, uint64_t len, struct window *w)
     __asm__("Millipede.Examples.Reader.number");
@@ -1755,11 +1809,12 @@ registers. A wider result goes through a hidden pointer that the caller passes a
 says, as the first argument on x86-64, which the callee also gives back, as the first argument on
 RISC-V, and in `x8` on AArch64.
 
-The headline theorem's form for programs that call C, `Link.Headline.CStatement`, is proved for the
-three Linux targets. It models a call of C as one machine step that makes one extern call, so the C
-code is trusted to follow its convention and the theorem says nothing of its instructions. The link
-refuses a C function that no object defines. `scripts/test-abi.sh` runs calls in both directions
-against C compiled by gcc on the three targets.
+The headline theorem's form for programs that call C is proved for all six targets:
+`Link.Headline.CStatement` for the four Linux targets, `A64.macosCStatement` for arm64 macOS, and
+`X64.windowsCStatement` for x86-64 Windows. Each models a call of C as one machine step that makes
+one extern call, so the C code is trusted to follow its convention and the theorem says nothing of
+its instructions. The link refuses a C function that no object defines. `scripts/test-abi.sh` runs
+calls in both directions against C compiled by gcc or clang on the Linux targets.
 
 ## Resource bounds
 
@@ -1789,14 +1844,14 @@ cost linear in the sizes
 of its arguments, where a size is a scalar's number or an array's or slice's length. A call whose
 arguments have static bounds, such as a literal, a constant or a slice cut to a literal length,
 charges the callee its cost at those bounds when that is less than its declared cost, which reaches
-one level of calls. `crc32` declares `2^30` instructions and `32768 + 16384 * len` in the length of
-its slice, so this function of `Examples/Net/CrcRecords.lean`, which passes it 64 bytes, is charged
-`16384 * 66` for the call and declares `2^30` instead of rounding above `2^30`:
+one level of calls. `crc32` of `Millipede/Lib/Crc32.lean` declares `2^27` instructions and `4096 + 2048 * len` in the
+length of its slice, so `crcOf` of `Millipede/Tests/Programs/CostCalls.lean`, which passes it 64
+bytes, is charged `2048 * 66` for the call and stays within `2^27`:
 
 ```lean
-mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
-  let tab := Udp.crcTab.make ()
-  Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
+mp def crcOf (buf : &(Arr UInt8 65536)) : UInt64 := do
+  let tab := Lib.crcTab.make ()
+  Lib.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
 ```
 
 A loop over the elements of a slice has `sizeMax` as its static `f.cost` bound, while the linear
@@ -1818,15 +1873,16 @@ stack has neither bound.
 
 The design of the language includes the following, which are not built today:
 
-- the double borrow `let (x, y) := &mut (a[i], a[j])` of two elements of one array;
 - the storage primitive `Slots T n`, whose cells may be empty, which the core language has;
 - the checked forms `a[i]?`, `a /? b` and `a %? b`, and a checked construction of a value with ghost
   data that would test its proposition at run time;
 - generators, functions that yield places or values to a loop over them;
-- parsers derived from format descriptions, and a table indexed by an enum;
+- general parsers derived from format descriptions beyond fixed `mp codec` records, and a table
+  indexed by an enum;
 - exclusive slices that may only permute their elements;
-- 32-bit targets, and the `requires Word.max = 2^64 - 1` by which a function would ask for 64-bit
-  sizes, so a size is at most `2^32 - 1` on every target today;
+- 32-bit x86 and arm32 targets, and the `requires Word.max = 2^64 - 1` by which a function would
+  ask for 64-bit sizes, so a size is at most `2^32 - 1` on every target today;
 - the operator `wrap`, by which a contract would state arithmetic modulo the width of a word;
 - a `stack` clause on `mp def`, so a function's stack bound is always the inferred one;
-- a theorem of constant time, and a check of the classes of one extern across modules.
+- surface syntax on `mp build` to pass fixed-address C symbols;
+- carrying the Core constant-time leakage theorem through `lower` and the backend to machine code.
