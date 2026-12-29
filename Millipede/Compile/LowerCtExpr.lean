@@ -3631,7 +3631,7 @@ private theorem letIn_refBound_ok {lscope cells ty bound body cell ctOut}
     LetRefBoundOut lscope cells bound body cell ctOut := by
   obtain ⟨direct, hrb⟩ := hrb
   have hchkBody : LabelCheck.ctCheck lscope (cell :: cells) false body = .ok ctOut := by
-    simp only [LabelCheck.ctCheck, hrb, bind, Except.bind] at hchk
+    simp only [LabelCheck.ctCheck, LabelCheck.checkLetRef, hrb, bind, Except.bind] at hchk
     cases hbd : LabelCheck.ctCheck lscope (cell :: cells) false body with
     | ok _ =>
       simp [unbind, hbd] at hchk
@@ -4280,7 +4280,7 @@ private theorem letIn_sameLeak {pe : PairEnv} {ty : Ty} {bound body : Exp}
     cases label with
     | error _ =>
       have hk := hg.hchk
-      simp [LabelCheck.ctCheck, hrb, bind, Except.bind] at hk
+      simp [LabelCheck.ctCheck, LabelCheck.checkLetRef, hrb, bind, Except.bind] at hk
     | ok cd =>
       rcases cd with ⟨_, _⟩
       exact letIn_refBound_branch lc hlc hrb
