@@ -10,6 +10,7 @@ public import Millipede.Tests.Programs.GenericHeadline
 public import Millipede.Tests.Programs.HeadlineBridge
 public import Millipede.Tests.Programs.GenericViews
 public import Millipede.Tests.Programs.Inline
+public import Millipede.Tests.Programs.LibFmt
 public import Millipede.Tests.Programs.LibUtf8Path
 public import Millipede.Tests.Programs.Lz4
 public import Millipede.Tests.Programs.MapLinks
