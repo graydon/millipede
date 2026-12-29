@@ -97,12 +97,10 @@ public theorem eq_of_key {α β : Type} {key : α → β} :
 
 /-- In a list whose keys are distinct, `find?` of a test that holds exactly at one element's key
 finds that element. -/
-public theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} :
-    ∀ {items : List α} {item : α},
-      (items.map key).Nodup →
-        item ∈ items →
-        (∀ other, test other = true ↔ key other = key item) → items.find? test = some item := by
-  intro items item distinct member holds
+-- readability-allow: binders (public API consumed by Target/X64/WindowsProgram.lean and Target/A64/MacosProofs.lean)
+public theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} {items : List α} {item : α}
+    (distinct : (items.map key).Nodup) (member : item ∈ items)
+    (holds : ∀ other, test other = true ↔ key other = key item) : items.find? test = some item := by
   cases found : items.find? test with
   | none =>
     exact absurd ((holds item).2 rfl) (by simpa using List.find?_eq_none.mp found item member)
@@ -821,9 +819,9 @@ private theorem fnBuild_envMeans (setting : UnitSetting program step) {index : N
   · exact setting.means.published d im g pub
   · exact setting.means.own g (List.mem_of_getElem? f)
 
-/-- **The build of one function of a module.** The function at a position of a concrete module
-has a `FnBuild`, read off its compile: its stages are found by its position, its code is placed
-where the setting places its symbol, and its declaration is the unit's at the position. -/
+/-- The function at a position of a concrete module has a `FnBuild`, read off its compile: its
+stages are found by its position, its code is placed where the setting places its symbol, and its
+declaration is the unit's at the position. -/
 theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
     (compiled : Compiled step parts) {index : Nat} (fnAt : Compiled.At step parts index) :
     ∃ fn : FnBuild program, fn.src = fnAt.src ∧ fn.At step parts index := by

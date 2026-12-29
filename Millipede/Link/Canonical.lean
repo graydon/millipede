@@ -339,46 +339,45 @@ private theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} (p
     (classSize : ∀ bytes, p.cls = .word bytes → bytes = p.ty.size width)
     (represents : (paramView width mem p.cls p.ty p.value p.words).represents = true) :
     decodeParam width mem p.cls p.ty p.words = some p.value := by
-  rcases p with ⟨cls, ty, value, words⟩
-  dsimp only at classSize represents ⊢
   unfold paramView at represents
   split at represents
-  · simp only [beq_iff_eq] at represents
-    simp [decodeParam, represents]
-  · rename_i size word
+  · rename_i hCls hWords
+    simp only [beq_iff_eq] at represents
+    simp [decodeParam, hCls, hWords, represents]
+  · rename_i size word hCls hWords
     split at represents
     · rename_i bytes encoded
       simp only [beq_iff_eq] at represents
-      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width ty value bytes encoded
-      have sized : size = ty.size width := classSize size rfl
-      simp only [decodeParam, sized, ite_true]
+      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width p.ty p.value bytes encoded
+      have sized : size = p.ty.size width := classSize size hCls
+      simp only [decodeParam, hCls, hWords, sized, ite_true]
       rw [← natToBytes_mod, ← sized, represents, sized, ← length, natToBytes_bytesToNat, decoded]
     · cases represents
   · -- a scalar of two words: the words' low bytes are the encoding's two halves
-    rename_i low high
+    rename_i low high hCls hWords
     split at represents
     · rename_i bytes encoded
       simp only [Bool.and_eq_true, beq_iff_eq] at represents
       obtain ⟨⟨length, lowIs⟩, highIs⟩ := represents
-      obtain ⟨-, decoded⟩ := Core.Layout.roundTrip width ty value bytes encoded
+      obtain ⟨-, decoded⟩ := Core.Layout.roundTrip width p.ty p.value bytes encoded
       have lowBytes := natToBytes_bytesToNat (bytes.take width.bytes)
       have highBytes := natToBytes_bytesToNat (bytes.drop width.bytes)
       simp only [List.length_take, List.length_drop, length,
         show min width.bytes (2 * width.bytes) = width.bytes by omega,
         show 2 * width.bytes - width.bytes = width.bytes by omega] at lowBytes highBytes
-      rw [decodeParam, ← natToBytes_mod, lowIs, lowBytes, ← natToBytes_mod, highIs, highBytes,
-        List.take_append_drop, decoded]
+      rw [hCls, hWords, decodeParam, ← natToBytes_mod, lowIs, lowBytes, ← natToBytes_mod, highIs,
+        highBytes, List.take_append_drop, decoded]
     · cases represents
-  · rename_i exclusive target addr
+  · rename_i exclusive target addr hCls hTy hWords
     split at represents
     · rename_i bytes encoded
-      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width target value bytes encoded
+      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width target p.value bytes encoded
       simp only [Lower.holdsBytes, Bool.and_eq_true, beq_iff_eq] at represents
-      simp only [decodeParam, ← length, represents.1.1, decoded]
+      simp only [hCls, hTy, hWords, decodeParam, ← length, represents.1.1, decoded]
     · cases represents
-  · rename_i exclusive elem addr len
+  · rename_i exclusive elem addr len hCls hTy hWords
     split at represents
-    · rename_i elems
+    · rename_i elems hVal
       split at represents
       · rename_i bytes encoded
         obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width _ _ bytes encoded
@@ -386,7 +385,7 @@ private theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} (p
         have sameLength : elems.length = len := represents.1.1.symm
         have held : mem.readBytes addr bytes.length = bytes := represents.1.2.1
         subst sameLength
-        simp only [decodeParam, ← length, held, decoded]
+        simp only [hCls, hTy, hWords, decodeParam, ← length, held, decoded]
       · cases represents
     · cases represents
   · cases represents

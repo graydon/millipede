@@ -33,18 +33,19 @@ private theorem paramView_plain {width : Core.Width} {mem : Memory} (p : PlainPa
     (plain : p.ty.isByRef = false) (unit : p.cls = .none → p.ty = .unit)
     (represents : (paramView width mem p.cls p.ty p.v p.words).represents = true) :
     Fits p.ty p.v width ∧ (paramView width mem p.cls p.ty p.v p.words).span = none := by
-  rcases p with ⟨cls, ty, v, words⟩
-  dsimp only at plain unit represents ⊢
   unfold paramView at represents ⊢
   split at represents
-  · obtain rfl := unit rfl
+  · rename_i hCls _
+    have hTy : p.ty = .unit := unit hCls
     simp only [beq_iff_eq] at represents
-    subst represents
+    rw [hTy, represents]
     exact ⟨rfl, rfl⟩
   · split at represents <;> simp_all [Fits]
   · split at represents <;> simp_all [Fits]
-  · simp [Core.Ty.isByRef] at plain
-  · simp [Core.Ty.isByRef] at plain
+  · rename_i hTy _
+    simp [hTy, Core.Ty.isByRef] at plain
+  · rename_i hTy _
+    simp [hTy, Core.Ty.isByRef] at plain
   · simp at represents
 
 /-- A parameter with class `ParamClass.none` has type `Core.Ty.unit`. -/
@@ -107,34 +108,38 @@ private theorem argsView_fits_ref {width : Core.Width} {mem : Memory} {exclusive
                   finals =
                 some writes ∧
               ∀ write ∈ writes, write.bytes.length = write.span.len := by
-  rcases s with ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩
   have lengthOf :
     ∀ {t : Core.Ty} {x : Core.Val} {bytes : List UInt8},
       t.encode width x = some bytes → bytes.length = t.size width :=
     fun enc => (Core.Ty.encode_roundTrip width _ _ _ enc).1
-  obtain rfl : cls = .ref := by
+  have hCls : s.cls = .ref := by
+    have classOk := s.classOk
     cases h : Ty.holdsRef target <;> simp [ParamClass.ofTy, h] at classOk
     exact classOk.symm
-  rcases words with _ | ⟨addr, words'⟩
-  · simp [paramView, ParamClass.wordCount] at here
-  simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
-    List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
-  cases enc : target.encode width v with
-  | none => simp [enc] at here
-  | some
-    bytes =>
-    simp only [enc, Option.toList_some, List.cons_append, List.nil_append] at here ⊢
-    refine ⟨⟨by simp [PassedFits, Fits, enc], restFit⟩, fun finals extra fit => ?_⟩
-    cases exclusive
-    · simpa [finalWrites] using restWrites finals extra fit
-    · obtain ⟨final, finals', hFit⟩ := fit
-      obtain ⟨rfl, fits, fitTail⟩ := hFit
-      obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
-      obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
-      exact
-        ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
-          simp [finalWrites, enc', made, bind, Option.bind, pure],
-          List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
+  have here := s.here
+  have restWrites := s.restWrites
+  cases hWords : s.words with
+  | nil => simp [hCls, hWords, paramView, ParamClass.wordCount] at here
+  | cons addr
+    words' =>
+    simp only [hCls, hWords, paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
+      List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
+    cases enc : target.encode width s.v with
+    | none => simp [enc] at here
+    | some
+      bytes =>
+      simp only [enc, Option.toList_some, List.cons_append, List.nil_append] at here ⊢
+      refine ⟨⟨by simp [PassedFits, Fits, enc], s.restFit⟩, fun finals extra fit => ?_⟩
+      cases exclusive
+      · simpa [finalWrites] using restWrites finals extra fit
+      · obtain ⟨final, finals', hFit⟩ := fit
+        obtain ⟨rfl, fits, fitTail⟩ := hFit
+        obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
+        obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
+        exact
+          ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
+            simp [finalWrites, enc', made, bind, Option.bind, pure],
+            List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
 
 /-- Inductive step of `argsView_fits` for a slice parameter. -/
 private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} {exclusive : Bool}
@@ -153,45 +158,52 @@ private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} {exclusi
                   finals =
                 some writes ∧
               ∀ write ∈ writes, write.bytes.length = write.span.len := by
-  rcases s with ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩
-  dsimp only at small
   have lengthOf :
     ∀ {t : Core.Ty} {x : Core.Val} {bytes : List UInt8},
       t.encode width x = some bytes → bytes.length = t.size width :=
     fun enc => (Core.Ty.encode_roundTrip width _ _ _ enc).1
-  obtain rfl : cls = .slice := by
+  have hCls : s.cls = .slice := by
+    have classOk := s.classOk
     cases h : Ty.holdsRef elem <;> simp [ParamClass.ofTy, h] at classOk
     exact classOk.symm
-  rcases words with _ | ⟨addr, _ | ⟨len, words'⟩⟩
-  · simp [paramView, ParamClass.wordCount] at here
-  · simp [paramView, ParamClass.wordCount] at here
-  simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
-    List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
-  cases v with
-  | agg elems =>
-    cases enc : (Core.Ty.arr elem elems.length).encode width (.agg elems) with
-    | none => simp [enc] at here
-    | some bytes =>
-      simp only [enc, Bool.and_eq_true, beq_iff_eq] at here
-      obtain ⟨⟨rfl, -⟩, -⟩ := here
-      have lenSmall : elems.length < 2 ^ width.bits := small _ (by simp)
-      simp only [enc, Option.toList_some, List.cons_append, List.nil_append]
-      refine ⟨⟨⟨elems, rfl, lenSmall, by simp [Fits, enc]⟩, restFit⟩, fun finals extra fit => ?_⟩
-      cases exclusive
-      · simpa [finalWrites] using restWrites finals extra fit
-      · obtain ⟨final, finals', hFit⟩ := fit
-        obtain ⟨rfl, finalInfo, fitTail⟩ := hFit
-        obtain ⟨_, same, fits⟩ := finalInfo
-        cases same
-        obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
-        obtain ⟨elems', rfl, hArr⟩ := TypeSound.fits_arr.mp fits
-        have length := hArr.1
-        obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
-        exact
-          ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
-            simp [finalWrites, length, enc', made, bind, Option.bind, pure],
-            List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
-  | _ => simp at here
+  have here := s.here
+  have restWrites := s.restWrites
+  cases hWords : s.words with
+  | nil => simp [hCls, hWords, paramView, ParamClass.wordCount] at here
+  | cons addr tail =>
+    cases tail with
+    | nil => simp [hCls, hWords, paramView, ParamClass.wordCount] at here
+    | cons len
+      words' =>
+      simp only [hCls, hWords, paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
+        List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
+      cases hV : s.v with
+      | agg elems =>
+        simp only [hV] at here ⊢
+        cases enc : (Core.Ty.arr elem elems.length).encode width (.agg elems) with
+        | none => simp [enc] at here
+        | some bytes =>
+          simp only [enc, Bool.and_eq_true, beq_iff_eq] at here
+          obtain ⟨⟨rfl, -⟩, -⟩ := here
+          have lenSmall : elems.length < 2 ^ width.bits := small _ (by simp [hWords])
+          simp only [Option.toList_some, List.cons_append, List.nil_append]
+          refine
+            ⟨⟨⟨elems, rfl, lenSmall, by simp [Fits, enc]⟩, s.restFit⟩, fun finals extra fit => ?_⟩
+          cases exclusive
+          · simpa [finalWrites] using restWrites finals extra fit
+          · obtain ⟨final, finals', hFit⟩ := fit
+            obtain ⟨rfl, finalInfo, fitTail⟩ := hFit
+            obtain ⟨_, same, fits⟩ := finalInfo
+            cases same
+            obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
+            obtain ⟨elems', rfl, hArr⟩ := TypeSound.fits_arr.mp fits
+            have length := hArr.1
+            obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
+            exact
+              ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
+                simp [finalWrites, length, enc', made, bind, Option.bind, pure],
+                List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
+      | _ => simp [hV] at here
 
 /-- The arguments an input represents fit the parameters, and final values that fit the
 exclusive parameters encode at the sizes of the spans the input passes for them. -/

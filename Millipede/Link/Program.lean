@@ -290,6 +290,8 @@ def insertFirstExport (map : Std.HashMap String Nat) (ex : Linker.Export) :
 def buildExportMap (exports : List Linker.Export) : Std.HashMap String Nat :=
   exports.foldl insertFirstExport {}
 
+/-- Folding `insertFirstExport` over `exports` maps `sym` to its existing entry or its first export
+address. -/
 private theorem foldl_insertFirstExport_getElem? (exports : List Linker.Export)
     (map : Std.HashMap String Nat) (sym : String) :
     (exports.foldl insertFirstExport map)[sym]? =
@@ -329,6 +331,8 @@ def collectUnitCAddrs (addrMap : Std.HashMap String Nat) (set : Std.HashSet Nat)
       | none => s)
     set
 
+/-- `collectUnitCAddrs` contains `addr` when `set` contains it or `unit` imports a C symbol at
+`addr`. -/
 private theorem foldl_collectUnitCAddrs_contains (addrMap : Std.HashMap String Nat)
     (unit : CompiledUnit) (set : Std.HashSet Nat) (addr : Nat) :
     (collectUnitCAddrs addrMap set unit).contains addr =
@@ -344,6 +348,8 @@ private theorem foldl_collectUnitCAddrs_contains (addrMap : Std.HashMap String N
       rw [Std.HashSet.contains_insert]
       simp [Bool.or_left_comm, Bool.or_assoc]
 
+/-- Folding `collectUnitCAddrs` over `units` contains `addr` when `set` contains it or any unit
+imports a C symbol at `addr`. -/
 private theorem foldl_units_cAddrs_contains (addrMap : Std.HashMap String Nat)
     (units : List CompiledUnit) (set : Std.HashSet Nat) (addr : Nat) :
     (units.foldl (collectUnitCAddrs addrMap) set).contains addr =
@@ -356,6 +362,8 @@ private theorem foldl_units_cAddrs_contains (addrMap : Std.HashMap String Nat)
     rw [List.foldl_cons, ih, List.any_cons, foldl_collectUnitCAddrs_contains]
     simp [Bool.or_assoc]
 
+/-- Checking `sym`'s address against the hash set of C import addresses agrees with scanning every
+unit's C imports. -/
 private theorem symbolApart_hashMap_eq {addrMap : Std.HashMap String Nat}
     {units : List CompiledUnit} (cAddrs : Std.HashSet Nat)
     (hContains :
@@ -398,6 +406,7 @@ def symbolsApartFast (syms : List String) (units : List CompiledUnit) (objects :
           | none => true
           | some addr => !cAddrs.contains addr
 
+/-- `symbolsApart` holds when no unit imports any C function. -/
 private theorem symbolsApart_noC {syms : List String} {units : List CompiledUnit}
     {addrOf : String → Option Nat} (noC : units.all (·.cImports.isEmpty) = true) :
     symbolsApart syms units addrOf = true := by
@@ -406,10 +415,13 @@ private theorem symbolsApart_noC {syms : List String} {units : List CompiledUnit
   have emptyC : unit.cImports = [] := List.isEmpty_iff.mp (List.all_eq_true.mp noC unit unitMem)
   simp [emptyC]
 
+/-- Every symbol has address `none` when `symbolExports` returns `none`. -/
 private theorem symbolAddress_none_of_exports {objects : List Obj.Object}
     {opts : Linker.LinkOptions} (hExp : symbolExports objects opts = none) (s : String) :
     symbolAddress objects opts s = none := by simp [symbolAddress, exportAddress, hExp]
 
+/-- When `symbolExports` returns `exports`, `symbolAddress` agrees with lookup in
+`buildExportMap exports`. -/
 private theorem symbolAddress_eq_map {objects : List Obj.Object} {opts : Linker.LinkOptions}
     {exports} (hExp : symbolExports objects opts = some exports) (s : String) :
     symbolAddress objects opts s = (buildExportMap exports)[s]? := by

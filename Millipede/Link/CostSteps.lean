@@ -53,8 +53,8 @@ most `calls.entry` and `calls.perTick` for each unit of cost. This is data. -/
 public def machineBound (ticks span length maxInstrLen : Nat) (calls : Lin.CallBound) : Nat :=
   2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry + calls.perTick * ticks
 
-/-- **Shared step-bound arithmetic.** From `SelectCorrectWithin`'s step bound, `Lin.tickSpan`'s
-step-per-tick bound, and `Lin.callBound`'s entry potential, `steps` is at most
+/-- From `SelectCorrectWithin`'s step bound, `Lin.tickSpan`'s step-per-tick bound, and
+`Lin.callBound`'s entry potential, `steps` is at most
 `machineBound ticks span instrLen maxInstrLen callBound`. -/
 -- readability-allow: binders (public arithmetic lemma consumed by Target/X64/WindowsFlat.lean and Target/A64/MacosProofs.lean)
 public theorem steps_le_machineBound
@@ -298,8 +298,8 @@ public theorem machineBound_mono {ticks ticks' : Nat} (span length maxInstrLen :
   have perTick : calls.perTick * ticks ≤ calls.perTick * ticks' := Nat.mul_le_mul_left _ le
   omega
 
-/-- The witnesses computed inside `Driver.bounds`: code length, lowered Flat function, and call
-bound. This is data. -/
+/-- The code length, lowered Flat function, and call bound computed inside `Driver.bounds`. This
+is data. -/
 public structure DriverBoundsWitness where
   /-- the checked length of the selected instruction list -/
   length : Nat

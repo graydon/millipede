@@ -65,19 +65,23 @@ public def finalWrites (width : Core.Width) :
 public def applyWrites (mem : Memory) (writes : List SpanWrite) : Memory :=
   writes.foldl (fun mem write => mem.writeBytes write.span.addr write.bytes) mem
 
+/-- Applying no writes leaves memory unchanged. -/
 @[simp]
 theorem applyWrites_nil (mem : Memory) : applyWrites mem [] = mem :=
   rfl
 
+/-- Applying a write followed by more writes applies the first write and then the rest. -/
 theorem applyWrites_cons (mem : Memory) (write : SpanWrite) (writes : List SpanWrite) :
     applyWrites mem (write :: writes) =
       applyWrites (mem.writeBytes write.span.addr write.bytes) writes :=
   rfl
 
+/-- Applying concatenated write lists applies the first list and then the second. -/
 theorem applyWrites_append (mem : Memory) (writes more : List SpanWrite) :
     applyWrites mem (writes ++ more) = applyWrites (applyWrites mem writes) more := by
   simp [applyWrites, List.foldl_append]
 
+/-- Applying writes preserves the memory's regions. -/
 @[simp]
 theorem applyWrites_regions (mem : Memory) :
     ∀ writes : List SpanWrite, (applyWrites mem writes).regions = mem.regions
@@ -595,31 +599,57 @@ theorem map_toNat_inj {wordBits : Nat} :
     simp only [List.map_cons, List.cons.injEq] at h
     rw [BitVec.eq_of_toNat_eq h.1, map_toNat_inj h.2]
 
+/-- Two lists of result words representing the same Core result under the same result class.
+This is a mix of data and proof-only evidence. -/
+private structure ResultPair (width : Core.Width) where
+  /-- result class under which both word lists represent `val` -/
+  cls : ResultClass
+  /-- Core result type -/
+  ty : Core.Ty
+  /-- Core result value -/
+  val : Core.Val
+  /-- argument words passed to the call -/
+  words : List Nat
+  /-- first result word list -/
+  mine : List (BitVec width.bits)
+  /-- second result word list -/
+  theirs : List (BitVec width.bits)
+  /-- memory for the first representation -/
+  mem : Memory
+  /-- memory for the second representation -/
+  mem' : Memory
+  /-- `mine` represents `val` in `mem` -/
+  represents : resultRepresents width cls ty val words (mine.map BitVec.toNat) mem = true
+  /-- `theirs` represents `val` in `mem'` -/
+  represents' : resultRepresents width cls ty val words (theirs.map BitVec.toNat) mem' = true
+
 /-- Two lists of result words that represent the same result under the same class are equal. -/
-theorem results_agree {width : Core.Width} {cls : ResultClass} {ty : Core.Ty} {v : Core.Val} :
-    ∀ {words : List Nat} {mine theirs : List (BitVec width.bits)} {mem mem' : Memory},
-      resultRepresents width cls ty v words (mine.map BitVec.toNat) mem = true →
-        resultRepresents width cls ty v words (theirs.map BitVec.toNat) mem' = true →
-        mine = theirs := by
-  intro words mine theirs mem mem' represents represents'
+private theorem results_agree {width : Core.Width} (p : ResultPair width) : p.mine = p.theirs := by
   apply map_toNat_inj
-  cases cls with
+  have h1 := p.represents
+  have h2 := p.represents'
+  cases hCls : p.cls with
   | none =>
-    simp only [resultRepresents, Bool.and_eq_true, List.isEmpty_iff,
-      List.map_eq_nil_iff] at represents represents'
-    rw [represents.1, represents'.1]
+    simp only [hCls, resultRepresents, Bool.and_eq_true, List.isEmpty_iff,
+      List.map_eq_nil_iff] at h1 h2
+    rw [h1.1, h2.1]
   | words count
     size =>
-    cases encoded : ty.encode width v <;>
-      simp only [resultRepresents, encoded, beq_iff_eq,
-        Bool.false_eq_true] at represents represents'
-    rw [represents, represents']
-  | hidden
-    size =>
-    cases encoded : ty.encode width v <;> rcases words with _ | ⟨addr, rest⟩ <;>
-      simp only [resultRepresents, encoded, Bool.and_eq_true, beq_iff_eq,
-        Bool.false_eq_true] at represents represents'
-    rw [represents.1, represents'.1]
+    cases encoded : p.ty.encode width p.val <;>
+      simp only [hCls, resultRepresents, encoded, beq_iff_eq, Bool.false_eq_true] at h1 h2
+    rw [h1, h2]
+  | hidden size =>
+    cases encoded : p.ty.encode width p.val with
+    | none =>
+      cases hWords : p.words <;>
+        simp only [hCls, hWords, resultRepresents, encoded, Bool.false_eq_true] at h1
+    | some bytes =>
+      cases hWords : p.words with
+      | nil => simp only [hCls, hWords, resultRepresents, encoded, Bool.false_eq_true] at h1
+      | cons addr
+        rest =>
+        simp only [hCls, hWords, resultRepresents, encoded, Bool.and_eq_true, beq_iff_eq] at h1 h2
+        rw [h1.1, h2.1]
 
 /-- The writes of a call's outcome, with the facts the proofs below read off them: they are made at
 exactly the call's exclusive spans, which keeps them apart, and each is as long as its span. This
@@ -807,7 +837,8 @@ public theorem represents_agree {width : Core.Width} {call : CallSite} {r : Core
   rw [outIs, Option.some.injEq] at hCan
   rw [← hCan] at mine ⊢
   refine
-    ⟨pair.represents.world, results_agree pair.represents.result mine.result, by
+    ⟨pair.represents.world,
+      results_agree ⟨_, _, _, _, _, _, _, _, pair.represents.result, mine.result⟩, by
       simp [pair.represents.untouched.1], fun addr notFree => ?_⟩
   have held :
     ∀ write ∈ allWrites call writes.finals r width,

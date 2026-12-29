@@ -74,9 +74,11 @@ variable (L : LinkTarget)
 public def width (L : LinkTarget) : Core.Width :=
   if L.wordBits = 32 then .w32 else .w64
 
+/-- The bit width of `L.width` equals `L.wordBits` for 32-bit and 64-bit targets. -/
 public theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
   rcases h with h | h <;> simp [width, h] <;> rfl
 
+/-- The byte width of `L.width` equals `L.wordBytes` for 32-bit and 64-bit targets. -/
 theorem width_bytes (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bytes = L.wordBytes := by
   rcases h with h | h <;> simp [width, h, Core.Width.bytes, SelTarget.wordBytes] <;> rfl
 

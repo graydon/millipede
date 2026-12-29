@@ -182,8 +182,6 @@ private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R] (
       r.allocated.dataBytes = r.fn.dataBytes ∧
       r.allocated.hiddenResult = r.fn.hiddenResult ∧
       r.allocated.hiddenCalls = r.fn.hiddenCalls := by
-  rcases r with ⟨conv, fn, allocated, wordBits⟩
-  dsimp only at ok ⊢
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok
   · cases ok
@@ -192,7 +190,7 @@ private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R] (
   rename_i allocatedOk
   split at ok
   · cases ok
-  cases ok
+  have hAlloc := Except.ok.inj ok
   simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure, throw, throwThe,
     MonadExceptOf.throw] at allocatedOk
   split at allocatedOk
@@ -201,8 +199,9 @@ private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R] (
   · cases allocatedOk
   split at allocatedOk
   · cases allocatedOk
-  cases allocatedOk
-  have h := Backend.Opt.optimise_header (Backend.passes conv wordBits) (Backend.branchFn fn)
+  have hCheck := Except.ok.inj allocatedOk
+  have h := Backend.Opt.optimise_header (Backend.passes r.conv r.wordBits) (Backend.branchFn r.fn)
+  rw [← hAlloc, ← hCheck]
   exact
     ⟨congrArg Lin.Fn.name h, congrArg Lin.Fn.dataBytes h, congrArg Lin.Fn.hiddenResult h,
       congrArg Lin.Fn.hiddenCalls h⟩

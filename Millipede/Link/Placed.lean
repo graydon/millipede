@@ -749,7 +749,7 @@ private theorem fn_patchedBytes {layout : Backend.TextLayout} (ctx : FnPatchCtx 
         relative written
     simp only [target, Option.bind_some, Option.bind_eq_bind, place, moved, Except.toOption]
 
-/-- **The link and the loader place a function an object holds at its symbol's address**: memory
+/-- The link and the loader place a function an object holds at its symbol's address, so memory
 there holds a part of a segment of code, which is the function's bytes patched as `patchedBytes`
 patches them where the loaded image places its symbols, and the address is a multiple of the
 alignment of functions when that divides the page size. The function's section is placed in the
@@ -1456,7 +1456,7 @@ private theorem programBuilt_steps {L : LinkTarget} {run : HeadlineRun} {steps :
     simp only [HeadlineRun.rootBytes]
     omega
 
-/-- **The link and the loader give every run of a linked program what `ProgramBuilt` lists.** The
+/-- The link and the loader give every run of a linked program what `ProgramBuilt` lists. The
 link of a Linux target links the C units' objects, the units' and the reactor's, `linkUnits_linux`,
 and the loader starts the image in its state, by `elf_verified`, so `fn_placed` places each function
 of each unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry

@@ -219,7 +219,7 @@ theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
 
 /-- The declaration `decl` a caller reads of a function covers the declaration `own` that `declare`
 computes from its code: it has the same name and signature, at least its stack, and, when it bounds
-a call by a number, `own` does too, by a number no larger. This is a `Prop`. -/
+a call by a number, `own` does too, by a number no larger. This is proof-only evidence. -/
 public structure DeclCovers (own decl : Decl) : Prop where
   /-- the same name -/
   name : decl.name = own.name
@@ -415,42 +415,52 @@ private structure InstCompileArgs (toolchain : Toolchain) (step : CompileStep) w
 /-- An instance compiled by `Driver.compileInstance` satisfies `StepFacts`. -/
 private theorem compiles_inst_facts {toolchain : Toolchain} {step : CompileStep}
     (args : InstCompileArgs toolchain step) : ∃ parts, StepFacts toolchain step parts := by
-  rcases args with ⟨owner, request, generic, held, moduleIs, noInstances, compiled⟩
-  rcases step with ⟨imports, module, instances, unit⟩
-  simp only at moduleIs noInstances compiled ⊢
-  obtain ⟨build, rfl⟩ := Driver.compileInstance_ok compiled
+  obtain ⟨build, unitEq⟩ := Driver.compileInstance_ok args.compiled
   obtain ⟨genericDecl, hInst⟩ := Core.Decl.instantiate_ok build.instantiated
   have promisedIs := hInst.2.2
-  have sameGeneric : build.generic = generic := by
+  have sameGeneric : build.generic = args.generic := by
+    have held := args.held
     rw [build.held] at held
     exact Option.some.inj held
-  have named : build.promised.name = request.symbol := by
+  have named : build.promised.name = args.request.symbol := by
     have hName := build.name
     simpa [Driver.InstanceBuild.instFn, Driver.instanceFn] using hName
-  have moduleIs' : module = Driver.instanceModule build.instFn := by
-    rw [moduleIs, Driver.InstanceBuild.instFn, sameGeneric, named]
+  have moduleIs' : step.module = Driver.instanceModule build.instFn := by
+    rw [args.moduleIs, Driver.InstanceBuild.instFn, sameGeneric, named]
   have concrete : build.instFn.params.isEmpty = true := by
     simp [Driver.InstanceBuild.instFn, Driver.instanceFn, Core.Fn.renameCalls, Core.Fn.inst]
   have partsFacts := Driver.compileUnitParts_facts build.compiled
   have rewritten := instanceModule_rewritten concrete partsFacts
-  subst moduleIs' noInstances
   refine
-    ⟨build.parts, build.compiled, partsFacts, rfl, by
-      simp [CompileStep.separable, Driver.instanceModule, concrete], rfl, rfl, build.defines, ?_,
-      ?_, ?_, ?_⟩
-  · simp [Driver.instanceModule, Driver.InstanceBuild.instFn, Driver.instanceFn]
+    ⟨build.parts, by
+      rw [moduleIs']
+      exact build.compiled, by
+      rw [moduleIs']
+      exact partsFacts, by
+      rw [moduleIs', args.noInstances]
+      rfl, by simp [moduleIs', CompileStep.separable, Driver.instanceModule, concrete], by
+      simp [unitEq], by simp [unitEq], by
+      rw [unitEq]
+      exact build.defines, ?_, ?_, ?_, ?_⟩
+  · rw [unitEq, moduleIs']
+    simp [Driver.instanceModule, Driver.InstanceBuild.instFn, Driver.instanceFn]
   · intro decl member body found
+    rw [unitEq] at member
     simp only [List.mem_singleton] at member
     subst member
     rw [promisedIs] at found
     cases found
   · intro index decl found _
+    rw [unitEq] at found
     cases index with
-    | zero => exact ⟨build.instFn, rfl, concrete⟩
+    | zero =>
+      rw [moduleIs']
+      exact ⟨build.instFn, rfl, concrete⟩
     | succ index =>
       simp only [List.getElem?_cons_succ, List.getElem?_nil] at found
       cases found
   · intro index src found _
+    rw [moduleIs'] at found
     cases index with
     | succ
       index =>
@@ -459,16 +469,17 @@ private theorem compiles_inst_facts {toolchain : Toolchain} {step : CompileStep}
     | zero =>
       simp only [Driver.instanceModule, List.getElem?_cons_zero, Option.some.injEq] at found
       subst found
+      rw [unitEq]
       exact
         ⟨build.fn, build.own, build.promised, build.compiledFn, rfl, by
-          simpa [CompileStep.known] using build.ownDeclared,
+          simpa [CompileStep.known, args.noInstances] using build.ownDeclared,
           instanceBuild_declCovers build rewritten⟩
 
-/-- **What a compile gives**, as `StepFacts` lists it, for a module and for an instance. A
-module's unit is read back by `Driver.compileUnit_facts`, and its declarations by
-`Driver.declareFns_decls` and `Driver.declareFns_at`. An instance's is read back by
-`Driver.compileInstance_ok`: the module of its one function declares it by the declaration its
-callers read, whose stack and cost the compile checked against the code's. -/
+/-- What a compile gives, as `StepFacts` lists it, for a module and for an instance. A module's
+unit is read back by `Driver.compileUnit_facts`, and its declarations by `Driver.declareFns_decls`
+and `Driver.declareFns_at`. An instance's is read back by `Driver.compileInstance_ok`: the module
+of its one function declares it by the declaration its callers read, whose stack and cost the
+compile checked against the code's. -/
 public theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List CompiledUnit}
     {step : CompileStep} (compiles : step.Compiles toolchain units) :
     ∃ parts, StepFacts toolchain step parts := by
