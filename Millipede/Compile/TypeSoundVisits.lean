@@ -168,7 +168,7 @@ public theorem Typed.call_not_ref_of_slice {ctx : Ctx} {call : CallSite} {vals :
     exact got
   exact go (at_.run.ok.args checked gotScope) conflict.paramEq conflict.valEq
 
-/-- Looks up an argument atom's checked type from `Check.checkArgs`. -/
+/-- Every argument accepted by `Check.checkArgs` checks to its corresponding parameter type. -/
 private theorem checkArgs_at {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom},
       Check.checkArgs ctx tys args = .ok () →

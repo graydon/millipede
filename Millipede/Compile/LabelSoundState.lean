@@ -256,6 +256,7 @@ public theorem LabelTree.not_allSecret_of_not_isSecret :
     simp [LabelTree.allSecret, LabelTree.allSecretList,
       LabelTree.not_allSecret_of_not_isSecret ht.1]
 
+/-- A label tree whose leaves are all secret has `isSecret = true`. -/
 private theorem isSecret_of_allSecret : ∀ {t : LabelTree}, t.allSecret = true → t.isSecret = true
   | .leaf true, _ => rfl
   | .node true _, _ => rfl
@@ -304,6 +305,7 @@ public theorem LabelTree.allSecret_of_le :
     exact hle
 
 mutual
+/-- Value agreement is monotone with respect to `LabelTree.le`. -/
 public theorem ValAgree.mono :
     ∀ {a b : LabelTree} {v₁ v₂ : Val}, LabelTree.le a b = true → ValAgree a v₁ v₂ → ValAgree b v₁ v₂
   | .leaf false, b, _, _, _, h => by
@@ -387,6 +389,7 @@ public theorem ValAgree.join :
         exact fun h => by cases h
     · simp only [LabelTree.join, h1, Bool.true_or, ite_true]
       exact fun h => by cases h
+/-- Two element-wise value agreements combine under `LabelTree.joinList`. -/
 public theorem ValAgreeList.join :
     ∀ {xs ys : List LabelTree} {es₁ es₂ : List Val},
       ValAgreeList xs es₁ es₂ →
@@ -404,6 +407,7 @@ public theorem ValAgreeList.join :
     ⟨ValAgree.join ha1 hb1, ValAgreeList.join ha2 hb2⟩
 end
 
+/-- Raising a label tree preserves value agreement. -/
 public theorem ValAgree.raise {t : LabelTree} {pc : Bool} {v₁ v₂ : Val} (h : ValAgree t v₁ v₂) :
     ValAgree (t.raise pc) v₁ v₂ := by
   cases pc with
@@ -412,11 +416,13 @@ public theorem ValAgree.raise {t : LabelTree} {pc : Bool} {v₁ v₂ : Val} (h :
     apply ValAgree.of_allSecret
     cases t <;> simp [LabelTree.raise, LabelTree.allSecret]
 
+/-- Raising a label tree by `true` yields an all-secret tree. -/
 public theorem LabelTree.allSecret_raise (t : LabelTree) {pc : Bool} (hpc : pc = true) :
     (t.raise pc).allSecret = true := by
   subst hpc
   cases t <;> simp [LabelTree.raise, LabelTree.allSecret]
 
+/-- Raising a label tree by `false` leaves it unchanged. -/
 public theorem LabelTree.raise_false (t : LabelTree) : t.raise false = t := by
   cases t <;> simp [LabelTree.raise]
 
@@ -429,6 +435,7 @@ public theorem LabelTree.allSecret_raise_tree (t : LabelTree) (pc : Bool)
     · simpa [LabelTree.raise, LabelTree.allSecret] using ht
     · simp [LabelTree.raise, LabelTree.allSecret]
 
+/-- Joining an all-secret tree on the left yields an all-secret tree. -/
 public theorem LabelTree.allSecret_join_left :
     ∀ {a b : LabelTree}, a.allSecret = true → (a.join b).allSecret = true
   | .leaf true, b, _ => by
@@ -610,6 +617,7 @@ public theorem LabelTree.leList_raiseAtList :
     simpa [LabelTree.raiseAtList] using hrec
 end
 
+/-- Element-wise value agreement yields agreement at matching list indices. -/
 private theorem ValAgreeList.getElem :
     ∀ {fs : List LabelTree} {es₁ es₂ : List Val} {k : Nat} {x₁ x₂ : Val},
       ValAgreeList fs es₁ es₂ →
@@ -653,17 +661,15 @@ private structure AggFieldPair where
 private theorem ValAgree.field {t : LabelTree} (p : AggFieldPair)
     (h : ValAgree t (.agg p.elems₁) (.agg p.elems₂)) (h₁ : p.elems₁[p.index]? = some p.val₁)
     (h₂ : p.elems₂[p.index]? = some p.val₂) : ValAgree (t.field p.index) p.val₁ p.val₂ := by
-  rcases p with ⟨k, es₁, es₂, x₁, x₂⟩
-  dsimp only at h h₁ h₂ ⊢
   cases t with
   | leaf s =>
     cases s with
     | true => exact ValAgree.of_allSecret rfl
     | false =>
-      have he := h rfl
-      cases he
-      rw [h₁] at h₂
-      cases h₂
+      have he : p.elems₁ = p.elems₂ := Val.agg.inj (h rfl)
+      rw [← he, h₁] at h₂
+      have hv : p.val₁ = p.val₂ := Option.some.inj h₂
+      rw [hv]
       exact ValAgree.refl _ _
   | node s fs =>
     cases hall : LabelTree.allSecret (.node s fs) with
@@ -674,6 +680,7 @@ private theorem ValAgree.field {t : LabelTree} (p : AggFieldPair)
       simp only [LabelTree.field, hall, List.getD_eq_getElem?_getD]
       exact ValAgreeList.getElem (h hall) h₁ h₂
 
+/-- Selecting a path inside an all-secret label tree yields an all-secret tree. -/
 private theorem allSecret_atPath :
     ∀ (sel : List Nat) (t : LabelTree), t.allSecret = true → (t.atPath sel).allSecret = true
   | [], t, ht => ht
@@ -684,11 +691,13 @@ private theorem allSecret_atPath :
     simp only [LabelTree.atPath, LabelTree.field, ht, ite_true]
     exact allSecret_atPath ks (.leaf true) rfl
 
+/-- Every path into a public leaf remains not all-secret. -/
 private theorem allSecret_atPath_leaf_false :
     ∀ (sel : List Nat), (LabelTree.atPath (.leaf false) sel).allSecret = false
   | [] => rfl
   | _ :: ks => allSecret_atPath_leaf_false ks
 
+/-- Value agreement at a tree yields agreement at any selected sub-path. -/
 public theorem ValAgree.atPath :
     ∀ {t : LabelTree} {sel : List Nat} {v₁ v₂ x₁ x₂ : Val},
       ValAgree t v₁ v₂ → v₁.get sel = some x₁ → v₂.get sel = some x₂ → ValAgree (t.atPath sel) x₁ x₂
@@ -727,6 +736,7 @@ public theorem ValAgree.atPath :
             cases this
     | _ => simp [Val.get] at h₁
 
+/-- Matching list elements with a public sub-path select identical sub-values. -/
 private theorem ValAgreeList.get_eq_of_not_isSecret :
     ∀ {fs : List LabelTree} {es₁ es₂ : List Val} {k : Nat} {ks : List Nat},
       ValAgreeList fs es₁ es₂ →
@@ -786,6 +796,7 @@ public theorem ValAgree.get_eq_of_not_isSecret :
       ValAgree t v₁ v₂ → (t.atPath sel).isSecret = false → v₁.get sel = v₂.get sel :=
   ValAgreeList.get_eq_of_not_isSecret.ValAgree.get_eq_of_not_isSecret
 
+/-- Setting an element of a list to its existing value leaves the list unchanged. -/
 private theorem list_set_eq_self {α : Type} :
     ∀ {l : List α} {k : Nat} {x : α}, l[k]? = some x → l.set k x = l
   | [], _, _, h => by simp at h
@@ -797,6 +808,7 @@ private theorem list_set_eq_self {α : Type} :
     simp only [List.getElem?_cons_succ] at h
     simp [List.set, list_set_eq_self h]
 
+/-- Updating one list element with an agreeing replacement preserves `ValAgreeList`. -/
 private theorem ValAgreeList.set_one :
     ∀ {fs : List LabelTree} {es : List Val} {k : Nat} {el sub : Val},
       es[k]? = some el →
@@ -845,6 +857,7 @@ public theorem ValAgree.set_secret :
           exact ValAgreeList.set_one hget (ValAgree.set_secret ht' hsub)
     | _ => simp [Val.set] at hset
 
+/-- Updating matching list elements with agreeing values preserves `ValAgreeList`. -/
 private theorem ValAgreeList.set_two :
     ∀ {fs : List LabelTree} {es₁ es₂ : List Val} {k : Nat} {el₁ el₂ sub₁ sub₂ : Val},
       ValAgreeList fs es₁ es₂ →
@@ -869,11 +882,13 @@ private theorem ValAgreeList.set_two :
   | _ :: _, _ :: _, _ :: _, k + 1, _, _, _, _, ⟨h1, h2⟩, hx₁, hx₂, hsub =>
     ⟨h1, ValAgreeList.set_two h2 hx₁ hx₂ hsub⟩
 
+/-- Selecting any path inside a public leaf yields `.leaf false`. -/
 private theorem atPath_leaf_false :
     ∀ (sel : List Nat), LabelTree.atPath (.leaf false) sel = .leaf false
   | [] => rfl
   | _ :: ks => atPath_leaf_false ks
 
+/-- Updating two agreeing values along a path with agreeing values preserves `ValAgree`. -/
 public theorem ValAgree.set_agree :
     ∀ {t : LabelTree} {sel : List Nat} {old₁ old₂ new₁ new₂ val₁ val₂ : Val},
       ValAgree t old₁ old₂ →
@@ -935,6 +950,7 @@ public theorem ValAgree.set_agree :
             cases this
       | _ => simp [Val.set] at hs1
 
+/-- `Keeps` is reflexive on any store. -/
 public theorem Keeps.refl (cells : List Cell) (st : State) : Keeps cells st st :=
   ⟨rfl, fun _ c _ =>
     ⟨fun _ => rfl, fun _ _ _ h₁ h₂ => by
@@ -1011,34 +1027,42 @@ private theorem index_of_level {n root : Nat} (lt : root < n) : n - 1 - (n - 1 -
 
 /-! ## Ticks, pushes and pops -/
 
+/-- Advancing a store's tick leaves its cells unchanged. -/
 @[simp]
 private theorem tick_cells (st : State) : st.tick.cells = st.cells :=
   rfl
 
+/-- Advancing a store's tick leaves its world unchanged. -/
 @[simp]
 private theorem tick_world (st : State) : st.tick.world = st.world :=
   rfl
 
+/-- Pushing a value onto a store prepends it to the store's cells. -/
 @[simp]
 private theorem push_cells (st : State) (v : Val) : (st.push v).cells = v :: st.cells :=
   rfl
 
+/-- Pushing a value onto a store leaves its world unchanged. -/
 @[simp]
 private theorem push_world (st : State) (v : Val) : (st.push v).world = st.world :=
   rfl
 
+/-- Popping a store drops the head of its cells. -/
 @[simp]
 private theorem pop_cells (st : State) : st.pop.cells = st.cells.tail :=
   rfl
 
+/-- Popping a store leaves its world unchanged. -/
 @[simp]
 private theorem pop_world (st : State) : st.pop.world = st.world :=
   rfl
 
+/-- Advancing the store tick preserves `Holds`. -/
 public theorem Holds.tick {cells : List Cell} {st : State} (h : Holds cells st) :
     Holds cells st.tick :=
   ⟨h.length, h.cell⟩
 
+/-- Advancing both store ticks preserves `Rel`. -/
 public theorem Rel.tick {env : RelEnv} {st₁ st₂ : State} (rel : Rel env st₁ st₂) :
     Rel env st₁.tick st₂.tick :=
   ⟨rel.holds₁.tick, rel.holds₂.tick, rel.same, rel.sliceLen, rel.world⟩
@@ -1268,16 +1292,17 @@ public structure FreePush where
   val₂ : Val
 
 /-- Premises for pushing two reference-free values `p`. This is proof-only evidence. -/
-public structure FreePushOk (p : FreePush) : Prop where
+public structure FreePushOk (p : FreePush) (tracked : Bool := true) : Prop where
   /-- the first pushed value is reference-free -/
   free₁ : refFree p.val₁ = true
   /-- the second pushed value is reference-free -/
   free₂ : refFree p.val₂ = true
   /-- the two pushed values agree at `p.tree` -/
   agree : ValAgree p.tree p.val₁ p.val₂
-  /-- when `p.fixedLen` is true, aggregate values have equal length -/
+  /-- when tracking is active and `p.fixedLen` is true, aggregate values have equal length -/
   arrLen :
-    p.fixedLen = true → ∀ es₁ es₂, p.val₁ = .agg es₁ → p.val₂ = .agg es₂ → es₁.length = es₂.length
+    tracked = true →
+      p.fixedLen = true → ∀ es₁ es₂, p.val₁ = .agg es₁ → p.val₂ = .agg es₂ → es₁.length = es₂.length
 
 /-- Pushing two reference-free values satisfying `FreePushOk` preserves `RelLens`. -/
 public theorem RelLens.push_free {env : LensEnv} {st₁ st₂ : State} {p : FreePush}
@@ -1290,7 +1315,7 @@ public theorem RelLens.push_free {env : LensEnv} {st₁ st₂ : State} {p : Free
         dsimp only at h
         rw [h] at hf
         simp [pointsBelow] at hf⟩,
-      fun hb _ => ok.arrLen hb, nofun, nofun⟩
+      fun hb _ => ok.arrLen rfl hb, nofun, nofun⟩
 
 /-- Popping the top cell and fixed-length flag preserves `RelLens`. -/
 public theorem RelLens.pop {env : LensEnv} {st₁ st₂ : State} {c : Cell} {b : Bool}
@@ -1329,6 +1354,8 @@ public theorem RelLens.pop {env : LensEnv} {st₁ st₂ : State} {c : Cell} {b :
     rw [hidx] at htgt
     exact ⟨hlt', hsel, htgt⟩
 
+/-- Popping a store that kept public cells above a pushed cell keeps the enclosing store's public
+cells. -/
 public theorem Keeps.push {cells : List Cell} {st st' : State} {c : Cell} {v : Val}
     (k : Keeps (c :: cells) (st.push v) st') : Keeps cells st st'.pop := by
   refine
@@ -1507,6 +1534,7 @@ public theorem get_var {st : State} {idx : Nat} (lt : idx < st.cells.length) :
   simp only [index_of_level lt]
   cases st.cells[idx]? <;> rfl
 
+/-- A succeeding `State.get` implies its path root lies within `st.cells`. -/
 private theorem get_lt {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     path.root < st.cells.length := by
   simp only [State.get, State.cellAt] at h
@@ -1671,6 +1699,7 @@ public theorem placeLabel_index {cells : List Cell} {base : Place} {i : Atom} {l
     exact ⟨⟨view, li, _⟩, ⟨hv, hi, ht, rfl, rfl⟩⟩
   · cases hl
 
+/-- Appending a single field index to a path composes `LabelTree.atPath` with `LabelTree.field`. -/
 private theorem atPath_append (t : LabelTree) (sel : List Nat) (k : Nat) :
     t.atPath (sel ++ [k]) = (t.atPath sel).field k := by
   induction sel generalizing t with
@@ -1700,20 +1729,19 @@ public structure PlaceResolveOk (cells : List Cell) (st : State) (q : PlaceQuery
 private theorem Holds.resolve_var {cells : List Cell} {st : State} {q : PlaceQuery} {idx : Nat}
     (h : Holds cells st) (ok : PlaceResolveOk cells st { q with place := .var idx }) :
     LiesIn cells q.path q.label.tree := by
-  rcases q with ⟨width, _, l, path⟩
   have hl := ok.checked
   have hr := ok.resolved
-  dsimp only at hl hr ⊢
+  dsimp only at hl hr
   simp only [placeLabel] at hl
   rcases hc : cells[idx]? with _ | c <;> rw [hc] at hl
   · cases hl
   cases hcr : c.ref <;>
     simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true, reduceCtorEq,
       Except.ok.injEq] at hl
-  subst hl
   simp only [Place.resolve] at hr
-  split at hr <;> cases hr
+  split at hr <;> try simp only [reduceCtorEq] at hr
   rename_i lt
+  have hpath : ⟨st.cells.length - 1 - idx, []⟩ = q.path := Option.some.inj hr
   have lt' : idx < cells.length := by
     rw [← h.length]
     exact lt
@@ -1722,6 +1750,7 @@ private theorem Holds.resolve_var {cells : List Cell} {st : State} {q : PlaceQue
   have hrootLt : st.cells.length - 1 - idx < cells.length := by
     have := h.length
     omega
+  rw [← hpath, ← hl]
   refine ⟨c, ⟨hrootLt, ?_, hcr, rfl⟩⟩
   show cells[cells.length - 1 - (st.cells.length - 1 - idx)]? = _
   rw [at_]
@@ -1739,7 +1768,7 @@ private structure IndexPlaceQuery where
   /-- the resolved store path -/
   path : Path
 
-/-- Converts an `IndexPlaceQuery` to a `PlaceQuery`. -/
+/-- `IndexPlaceQuery.toPlaceQuery` embeds an indexed place query as a `PlaceQuery`. -/
 private abbrev IndexPlaceQuery.toPlaceQuery (q : IndexPlaceQuery) : PlaceQuery :=
   ⟨q.width, .index q.base q.idx, q.label, q.path⟩
 
@@ -1752,14 +1781,13 @@ private theorem Holds.resolve_index {cells : List Cell} {st : State} {q : IndexP
         placeLabel cells q.base = .ok lb →
           q.base.resolve q.width st = some pb → LiesIn cells pb lb.tree) :
     LiesIn cells q.path q.label.tree := by
-  rcases q with ⟨width, base, i, l, path⟩
   have hl := ok.checked
   have hr := ok.resolved
-  dsimp only at hl hr ih ⊢
+  dsimp only [IndexPlaceQuery.toPlaceQuery] at hl hr
   obtain ⟨info, idxOk⟩ := placeLabel_index hl
   rw [idxOk.labelTree]
   simp only [Place.resolve] at hr
-  split at hr <;> try cases hr
+  split at hr <;> try simp only [reduceCtorEq] at hr
   rename_i bp n hbp hn
   have views :
     ∀ v,
@@ -1768,28 +1796,39 @@ private theorem Holds.resolve_index {cells : List Cell} {st : State} {q : IndexP
           (∀ array start len,
             v = .slice array start len → LiesIn cells array (.leaf info.secret)) := by
     intro v got
-    cases base with
+    cases hbase : q.base with
     | var idx =>
+      rw [hbase] at hbp
+      have hvo := idxOk.viewOk
+      rw [hbase] at hvo
       simp only [Place.resolve] at hbp
       split at hbp <;> cases hbp
-      simpa [idxOk.viewTree] using
-        h.resolve_view (q := ⟨idx, info.view, v⟩) ⟨idxOk.viewOk, ‹_›, got⟩
+      simpa [idxOk.viewTree] using h.resolve_view (q := ⟨idx, info.view, v⟩) ⟨hvo, ‹_›, got⟩
     | _ =>
-      have lies := ih idxOk.viewOk hbp
+      have hvo := idxOk.viewOk
+      rw [hbase] at hvo
+      have lies :=
+        ih
+          (by
+            rw [hbase]
+            exact hvo)
+          hbp
       refine ⟨fun _ _ => ?_, fun _ _ _ hv => ?_⟩
       · rw [← idxOk.viewTree]
         exact lies
       · have hfree := h.get_free (pr := ⟨bp, info.view.tree, v⟩) lies got
         subst hv
         simp [pointsBelow] at hfree
-  split at hr <;> try cases hr
+  split at hr <;> try simp only [reduceCtorEq] at hr
   · rename_i elems hget
-    split at hr <;> cases hr
+    split at hr <;> try simp only [reduceCtorEq] at hr
+    rw [← Option.some.inj hr]
     obtain ⟨tc, at_⟩ := (views _ hget).1 _ rfl
     exact
       ⟨tc, ⟨at_.rootLt, at_.cell, at_.noRef, by simp [atPath_append, at_.labelEq, LabelTree.field]⟩⟩
   · rename_i array start len hget
-    split at hr <;> cases hr
+    split at hr <;> try simp only [reduceCtorEq] at hr
+    rw [← Option.some.inj hr]
     obtain ⟨tc, at_⟩ := (views _ hget).2 array start len rfl
     exact
       ⟨tc, ⟨at_.rootLt, at_.cell, at_.noRef, by simp [atPath_append, at_.labelEq, LabelTree.field]⟩⟩
@@ -1798,17 +1837,16 @@ private theorem Holds.resolve_index {cells : List Cell} {st : State} {q : IndexP
 private theorem Holds.resolve_deref {cells : List Cell} {st : State} {q : PlaceQuery} {base : Place}
     (h : Holds cells st) (ok : PlaceResolveOk cells st { q with place := .deref base }) :
     LiesIn cells q.path q.label.tree := by
-  rcases q with ⟨width, _, l, path⟩
   have hl := ok.checked
   have hr := ok.resolved
-  dsimp only at hl hr ⊢
+  dsimp only at hl hr
   cases base with
   | var idx =>
     simp only [placeLabel, bind, Except.bind] at hl
     split at hl
     · cases hl
     rename_i lr hlr
-    cases hl
+    have hlab := Except.ok.inj hl
     simp only [refLabel] at hlr
     rcases hc : cells[idx]? with _ | c <;> rw [hc] at hlr
     · cases hlr
@@ -1820,13 +1858,14 @@ private theorem Holds.resolve_deref {cells : List Cell} {st : State} {q : PlaceQ
     by_cases lt : idx < st.cells.length
     case neg => simp [lt] at hr
     simp only [lt, ite_true] at hr
-    split at hr <;> cases hr
+    split at hr <;> try simp only [reduceCtorEq] at hr
     rename_i target hget
+    have hpath := Option.some.inj hr
     rw [get_var lt] at hget
     obtain ⟨rtgt, rt⟩ := (h.cell idx c _ hc hget).2 hcr
     have ht := rt.points
     simp only [Val.target, Option.some.injEq] at ht
-    rw [ht]
+    rw [← hpath, ← hlab, ht]
     exact rt.liesIn
   | _ => cases hl
 

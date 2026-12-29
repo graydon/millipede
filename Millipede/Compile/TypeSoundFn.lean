@@ -85,8 +85,9 @@ private theorem entry_ok {width : Width} :
         ⟨.of_refOk ⟨noRef, ⟨lt0, target, found 0 target rfl, by simp [Ty.select]⟩⟩,
           params' tys bound (targetTys_cons_shift found) leRest⟩
     | slice exclusive elem =>
-      obtain ⟨elems, rfl, rest⟩ := each.1
-      obtain ⟨short, fits⟩ := rest
+      obtain ⟨elems, hVal, hSlice⟩ := each.1
+      subst hVal
+      obtain ⟨short, fits⟩ := hSlice
       simp only [entryCells, Option.map_eq_some_iff] at made
       obtain ⟨later, laterIs, rfl⟩ := made
       have noRef : Lower.Ty.holdsRef elem = false := by simpa [paramTyOk] using tyOk
@@ -165,7 +166,7 @@ private structure FinalsByRefPremises (s : FinalsByRefSite) : Prop where
   /-- a fitting target cell value yields `FinalFits` for the head parameter -/
   mkHead : ∀ w, Fits s.targetTy w s.width → FinalFits s.ty s.val w s.width
 
-/-- Establishes `FinalsFit` for a by-reference head parameter from `FinalsByRefPremises`. -/
+/-- `FinalsByRefPremises` implies `FinalsFit` for a by-reference head parameter. -/
 private theorem finals_fit_byRef {s : FinalsByRefSite} (pre : FinalsByRefPremises s) :
     FinalsFit (s.ty :: s.params) (s.val :: s.passed) s.finals s.width := by
   have read := pre.read

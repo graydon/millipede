@@ -173,7 +173,7 @@ private structure ParamHead where
   /-- the parameter's encoded extern parameter -/
   param : ExternParam
 
-/-- Prepends `head` to `tail`, starting at argument word `index`. -/
+/-- The extended `ParamTail` with `head` prepended to `tail` starting at argument word `index`. -/
 private def ParamHead.cons (head : ParamHead) (index : Nat) (tail : ParamTail) : ParamTail :=
   { index
     tys := head.ty :: tail.tys
@@ -189,24 +189,23 @@ private theorem paramBuffers_none (ctx : ArgCtx) (index : Nat) (classes : List P
   rfl
 
 /-- A one-word non-reference, non-slice parameter adds no buffers and advances `index` by one. -/
-private theorem paramBuffers_word (ctx : ArgCtx) {index size : Nat} {classes : List ParamClass}
-    {ty : Ty} {tys : List Ty}
-    (notRefSlice : (∀ ex t, ty ≠ .ref ex t) ∧ (∀ ex t, ty ≠ .slice ex t)) :
-    paramBuffers ctx.width ctx.words index (.word size :: classes) (ty :: tys) =
-      paramBuffers ctx.width ctx.words (index + 1) classes tys := by
+private theorem paramBuffers_word (ctx : ArgCtx) {index size : Nat} {tail : ParamTail} {ty : Ty}
+    (notRef : ∀ ex t, ty ≠ .ref ex t) (notSlice : ∀ ex t, ty ≠ .slice ex t) :
+    paramBuffers ctx.width ctx.words index (.word size :: tail.classes) (ty :: tail.tys) =
+      paramBuffers ctx.width ctx.words (index + 1) tail.classes tail.tys := by
   cases ty with
-  | ref => exact absurd rfl (notRefSlice.1 _ _)
-  | slice => exact absurd rfl (notRefSlice.2 _ _)
+  | ref => exact absurd rfl (notRef _ _)
+  | slice => exact absurd rfl (notSlice _ _)
   | _ => rfl
 
 /-- A two-word non-reference, non-slice parameter adds no buffers and advances `index` by two. -/
-private theorem paramBuffers_wide (ctx : ArgCtx) {index : Nat} {classes : List ParamClass} {ty : Ty}
-    {tys : List Ty} (notRefSlice : (∀ ex t, ty ≠ .ref ex t) ∧ (∀ ex t, ty ≠ .slice ex t)) :
-    paramBuffers ctx.width ctx.words index (.wide :: classes) (ty :: tys) =
-      paramBuffers ctx.width ctx.words (index + 2) classes tys := by
+private theorem paramBuffers_wide (ctx : ArgCtx) {index : Nat} {tail : ParamTail} {ty : Ty}
+    (notRef : ∀ ex t, ty ≠ .ref ex t) (notSlice : ∀ ex t, ty ≠ .slice ex t) :
+    paramBuffers ctx.width ctx.words index (.wide :: tail.classes) (ty :: tail.tys) =
+      paramBuffers ctx.width ctx.words (index + 2) tail.classes tail.tys := by
   cases ty with
-  | ref => exact absurd rfl (notRefSlice.1 _ _)
-  | slice => exact absurd rfl (notRefSlice.2 _ _)
+  | ref => exact absurd rfl (notRef _ _)
+  | slice => exact absurd rfl (notSlice _ _)
   | _ => rfl
 
 /-- A reference parameter prepends one buffer at `index` and advances `index` by one. -/
@@ -428,57 +427,52 @@ private theorem externParam_unit {width : Width} {v : Val} {here : ExternParam}
   simp only [externParam] at h
   split at h <;> simp_all
 
-/-- Outcome of encoding a one-word parameter for an extern call. This is proof-only evidence. -/
-private structure WordParamEncoded (width : Width) (ty : Ty) (v : Val) (here : ExternParam)
-    (size : Nat) (bytes : List UInt8) : Prop where
+/-- Outcome of encoding a pure word-passed parameter for an extern call. This is proof-only
+evidence. -/
+private structure PureParamEncoded (width : Width) (ty : Ty) (v : Val) (here : ExternParam)
+    (size : Nat) (words : List Nat) (bytes : List UInt8) : Prop where
   /-- the value encodes to `bytes` -/
   encoded : ty.encode width v = some bytes
   /-- the encoded byte count equals `size` -/
   lengthEq : bytes.length = size
-  /-- the extern parameter carries the encoded bytes as one word -/
-  paramEq : here = ⟨[Layout.bytesToNat bytes], none, [], false⟩
+  /-- the extern parameter carries `words` with no buffer -/
+  paramEq : here = ⟨words, none, [], false⟩
 
 /-- A scalar or an aggregate of one word crosses an extern call in the number of its bytes. -/
 private theorem externParam_word {width : Width} {size : Nat} {head : ParamHead}
     (info : WordTyInfo width head.ty size)
     (h : externParam width head.ty head.val = some head.param) :
-    ∃ bytes, WordParamEncoded width head.ty head.val head.param size bytes := by
-  rcases head with ⟨stepW, clsW, ty, v, here⟩
-  dsimp only at info h ⊢
-  have key : ∀ bytes, ty.encode width v = some bytes → bytes.length = size := fun bytes enc =>
-    (Layout.roundTrip width ty v bytes enc).1.trans info.sized
-  cases ty with
-  | unit => exact absurd rfl info.notUnit
-  | ref ex t => exact absurd rfl (info.notRef ex t)
-  | slice ex e => exact absurd rfl (info.notSlice ex e)
+    ∃ bytes,
+      PureParamEncoded width head.ty head.val head.param size [Layout.bytesToNat bytes] bytes := by
+  have key : ∀ bytes, head.ty.encode width head.val = some bytes → bytes.length = size :=
+    fun bytes enc => (Layout.roundTrip width head.ty head.val bytes enc).1.trans info.sized
+  cases hty : head.ty with
+  | unit => exact absurd hty info.notUnit
+  | ref ex t => exact absurd hty (info.notRef ex t)
+  | slice ex e => exact absurd hty (info.notSlice ex e)
   | scalar s =>
-    obtain ⟨bytes, enc, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨bytes, ⟨enc, key bytes enc, by simp [scalarWords, key bytes enc, info.small]⟩⟩
+    rw [hty] at h key info
+    obtain ⟨bytes, enc, hparam⟩ := Option.map_eq_some_iff.1 h
+    exact
+      ⟨bytes,
+        ⟨by simpa [hty] using enc, key bytes enc, by
+          simp [← hparam, scalarWords, key bytes enc, info.small]⟩⟩
   | _ =>
+    rw [hty] at h key
     simp only [externParam] at h
     split at h
-    · split at h <;> cases h
-      exact ⟨_, ⟨‹_›, key _ ‹_›, rfl⟩⟩
-    · cases h
-
-/-- Outcome of encoding a two-word scalar parameter for an extern call. This is proof-only
-evidence. -/
-private structure WideParamEncoded (width : Width) (s : Scalar) (v : Val) (here : ExternParam)
-    (bytes : List UInt8) : Prop where
-  /-- the scalar value encodes to `bytes` -/
-  encoded : (Ty.scalar s).encode width v = some bytes
-  /-- the encoded byte count equals two words -/
-  lengthEq : bytes.length = 2 * width.bytes
-  /-- the extern parameter carries the low and high words -/
-  paramEq :
-    here =
-      ⟨[Layout.bytesToNat (bytes.take width.bytes), Layout.bytesToNat (bytes.drop width.bytes)],
-        none, [], false⟩
+    · split at h
+      · exact ⟨_, ⟨by simpa [hty] using ‹_›, key _ ‹_›, (Option.some.inj h).symm⟩⟩
+      · exact nomatch h
+    · exact nomatch h
 
 /-- A wide scalar crosses an extern call in its low and high words. -/
 private theorem externParam_wide {width : Width} {s : Scalar} {v : Val} {here : ExternParam}
     (info : WideTyInfo width (.scalar s) s) (h : externParam width (.scalar s) v = some here) :
-    ∃ bytes, WideParamEncoded width s v here bytes := by
+    ∃ bytes,
+      PureParamEncoded width (.scalar s) v here (2 * width.bytes)
+        [Layout.bytesToNat (bytes.take width.bytes), Layout.bytesToNat (bytes.drop width.bytes)]
+        bytes := by
   obtain ⟨bytes, enc, rfl⟩ := Option.map_eq_some_iff.1 h
   have len : bytes.length = 2 * width.bytes :=
     (Layout.roundTrip width (.scalar s) v bytes enc).1.trans info.sized
@@ -609,7 +603,8 @@ private structure PrependAccessPremises (ctx : ArgCtx) (later : SyscallBuffers)
   /-- the buffer length equals `n` -/
   lenEq : len = n
 
-/-- Prepending a readable (or writable when exclusive) buffer preserves `SyscallBuffers.accessible`. -/
+/-- Prepending a readable buffer, or a writable buffer when exclusive, preserves
+`SyscallBuffers.accessible`. -/
 private theorem cAgree_access {ctx : ArgCtx} {later : SyscallBuffers} {index len addr n : Nat}
     {ex : Bool} (pre : PrependAccessPremises ctx later index len addr n ex) :
     ({ later with
@@ -681,7 +676,7 @@ private structure DropTwo (words : List Nat) (index : Nat) (tw : TwoWords) : Pro
   /-- word `index + 1` equals `tw.second` -/
   get1 : words.getD (index + 1) 0 = tw.second
 
-/-- Builds `DropTwo` from `words.drop index = w0 :: w1 :: rest`. -/
+/-- Splitting `words.drop index = w0 :: w1 :: rest` yields `DropTwo words index ⟨w0, w1, rest⟩`. -/
 private theorem dropTwo_of {words : List Nat} {index w0 w1 : Nat} {rest : List Nat}
     (hws : words.drop index = w0 :: w1 :: rest) : DropTwo words index ⟨w0, w1, rest⟩ := by
   obtain ⟨hdrop1, hget0⟩ := drop_cons hws
@@ -897,8 +892,8 @@ private theorem not_in_dropped (k : Nat) {dropped : List Nat} {inputs : List Buf
     let ⟨b, hb, eq⟩ := hd mem
     hne b hb eq
 
-/-- Evidence for prepending a non-buffer parameter (unit, word, or wide scalar) to an agreed tail.
-This is proof-only evidence. -/
+/-- Evidence for prepending a unit, word, or wide scalar parameter without buffers to an agreed
+tail. This is proof-only evidence. -/
 private structure SkipStep (ctx : ArgCtx) (head : ParamHead) (index : Nat) (tail : ParamTail)
     (ws : List Nat) : Prop where
   /-- the tail index equals `index + head.step` -/
@@ -994,23 +989,22 @@ private structure OneParamOk (d : OneParamData) : Prop where
   ih : CAgree d.ctx d.tail
 
 /-- A wide scalar parameter preserves `CAgree`. -/
-private theorem cAgree_wide {d : OneParamData} (isWide : d.head.cls = .wide ∧ d.head.step = 2)
+private theorem cAgree_wide {d : OneParamData} (hCls : d.head.cls = .wide) (hStep : d.head.step = 2)
     (step : OneParamOk d) : CAgree d.ctx (d.head.cons d.index d.tail) := by
-  rcases d with ⟨ctx, ⟨stepW, clsW, ty, v, here⟩, index, pos, tail⟩
-  dsimp only at isWide
-  rcases isWide with ⟨rfl, rfl⟩
-  have tailIdx : tail.index = index + 2 := step.tailIndex
-  obtain ⟨s, info⟩ := ofTy_wide step.clsOk
-  have eqScalar := info.eqScalar
-  subst eqScalar
-  obtain ⟨bytes, encInfo⟩ := externParam_wide info step.hereOk
-  have notRS : (∀ ex t, Ty.scalar s ≠ .ref ex t) ∧ (∀ ex e, Ty.scalar s ≠ .slice ex e) :=
-    ⟨info.notRef, info.notSlice⟩
-  have hb :=
-    paramBuffers_wide ctx (index := index) (classes := tail.classes) (tys := tail.tys) notRS
+  have tailIdx : d.tail.index = d.index + 2 := by rw [step.tailIndex, hStep]
+  have clsOk := step.clsOk
+  rw [hCls] at clsOk
+  obtain ⟨s, info⟩ := ofTy_wide clsOk
+  have hty : d.head.ty = .scalar s := info.eqScalar
+  have infoS : WideTyInfo d.ctx.width (.scalar s) s := by rwa [hty] at info
+  have hereS : externParam d.ctx.width (.scalar s) d.head.val = some d.head.param := by
+    rw [← hty]
+    exact step.hereOk
+  obtain ⟨bytes, encInfo⟩ := externParam_wide infoS hereS
   have view := step.viewOk
-  obtain ⟨tw, htwo⟩ : ∃ tw : TwoWords, DropTwo ctx.words index tw := by
-    cases h : ctx.words.drop index with
+  rw [hCls, hStep, hty] at view
+  obtain ⟨tw, htwo⟩ : ∃ tw : TwoWords, DropTwo d.ctx.words d.index tw := by
+    cases h : d.ctx.words.drop d.index with
     | nil => simp [paramView, h] at view
     | cons w0 r =>
       cases r with
@@ -1020,103 +1014,104 @@ private theorem cAgree_wide {d : OneParamData} (isWide : d.head.cls = .wide ∧ 
     Bool.and_eq_true, beq_iff_eq] at view
   obtain ⟨⟨-, hw0⟩, hw1⟩ := view
   have hspans :
-    (argsView ctx.width ctx.mem (.wide :: tail.classes) (.scalar s :: tail.tys) (v :: tail.vals)
-          (ctx.words.drop index)).spans =
-      (argsView ctx.width ctx.mem tail.classes tail.tys tail.vals
-          (ctx.words.drop tail.index)).spans := by
-    simp [argsView, paramView, encInfo.encoded, htwo.dropEq, htwo.drop2Eq, tailIdx,
+    (argsView d.ctx.width d.ctx.mem (d.head.cls :: d.tail.classes) (d.head.ty :: d.tail.tys)
+          (d.head.val :: d.tail.vals) (d.ctx.words.drop d.index)).spans =
+      (argsView d.ctx.width d.ctx.mem d.tail.classes d.tail.tys d.tail.vals
+          (d.ctx.words.drop d.tail.index)).spans := by
+    simp [hCls, hty, argsView, paramView, encInfo.encoded, htwo.dropEq, htwo.drop2Eq, tailIdx,
       ParamClass.wordCount]
-  have shape := paramBuffers_shape ctx.width ctx.words (index + 2) tail.classes tail.tys
+  have shape := paramBuffers_shape d.ctx.width d.ctx.words (d.index + 2) d.tail.classes d.tail.tys
   have hbTail :
-    paramBuffers ctx.width ctx.words index (.wide :: tail.classes) (.scalar s :: tail.tys) =
-      paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys := by
-    rw [tailIdx]
-    exact hb
+    paramBuffers d.ctx.width d.ctx.words d.index (d.head.cls :: d.tail.classes)
+        (d.head.ty :: d.tail.tys) =
+      paramBuffers d.ctx.width d.ctx.words d.tail.index d.tail.classes d.tail.tys := by
+    rw [hCls, tailIdx]
+    exact paramBuffers_wide d.ctx info.notRef info.notSlice
   refine
-    cAgree_skip ⟨tailIdx, encInfo.paramEq, step.ih, notRS, hbTail, hspans, fun dropped hd => ?_⟩
-  dsimp only at hd ⊢
+    cAgree_skip
+      ⟨step.tailIndex, encInfo.paramEq, step.ih, ⟨info.notRef, info.notSlice⟩, hbTail, hspans,
+        fun dropped hd => ?_⟩
   have f0 :=
-    not_in_dropped index
+    not_in_dropped d.index
       (fun b hbm => by
-        have hge := shape.addrGe b hbm
+        have := shape.addrGe b hbm
         omega)
-      fun m => by simpa [hb] using (hd index (Nat.le_refl _)).1 m
+      fun m => by simpa [hbTail, tailIdx] using (hd d.index (Nat.le_refl _)).1 m
   have f1 :=
-    not_in_dropped (index + 1)
+    not_in_dropped (d.index + 1)
       (fun b hbm => by
-        have hge := shape.addrGe b hbm
+        have := shape.addrGe b hbm
         omega)
-      fun m => by simpa [hb] using (hd (index + 1) (by omega)).1 m
+      fun m => by simpa [hbTail, tailIdx] using (hd (d.index + 1) (by omega)).1 m
   have ihEvt :=
-    step.ih.events dropped
-      (fun x hx => by
-        rw [tailIdx] at hx ⊢
-        simpa [hb] using hd x (by omega))
+    step.ih.events dropped fun x hx => by
+      rw [tailIdx] at hx ⊢
+      simpa [hbTail, tailIdx] using hd x (by omega)
   rw [tailIdx, htwo.drop2Eq] at ihEvt
-  simpa [paramBytes_wide, maskWords, htwo.dropEq, keepWords, f0, f1, hw0, hw1] using ihEvt
+  simpa [hCls, paramBytes_wide, maskWords, htwo.dropEq, keepWords, f0, f1, hw0, hw1] using ihEvt
 
 /-- A one-word parameter preserves `CAgree`. -/
-private theorem cAgree_word {d : OneParamData} {size : Nat}
-    (isWord : d.head.cls = .word size ∧ d.head.step = 1) (step : OneParamOk d) :
+private theorem cAgree_word {d : OneParamData} {size : Nat} (hCls : d.head.cls = .word size)
+    (hStep : d.head.step = 1) (step : OneParamOk d) :
     CAgree d.ctx (d.head.cons d.index d.tail) := by
-  rcases d with ⟨ctx, ⟨stepW, clsW, ty, v, here⟩, index, pos, tail⟩
-  dsimp only at isWord
-  rcases isWord with ⟨rfl, rfl⟩
-  have tailIdx : tail.index = index + 1 := step.tailIndex
-  have info := ofTy_wordInfo step.clsOk
-  obtain ⟨bytes, encInfo⟩ :=
-    externParam_word (head := ⟨1, .word size, ty, v, here⟩) info step.hereOk
-  have notRS : (∀ ex t, ty ≠ .ref ex t) ∧ (∀ ex e, ty ≠ .slice ex e) := ⟨info.notRef, info.notSlice⟩
+  have tailIdx : d.tail.index = d.index + 1 := by rw [step.tailIndex, hStep]
+  have clsOk := step.clsOk
+  rw [hCls] at clsOk
+  have info := ofTy_wordInfo clsOk
+  obtain ⟨bytes, encInfo⟩ := externParam_word info step.hereOk
   have hb :=
-    paramBuffers_word ctx (index := index) (size := size) (classes := tail.classes) (tys :=
-      tail.tys) notRS
+    paramBuffers_word d.ctx (index := d.index) (tail := d.tail) (size := size) info.notRef
+      info.notSlice
   have view := step.viewOk
-  obtain ⟨w, rest, hws⟩ : ∃ w rest, ctx.words.drop index = w :: rest := by
-    cases h : ctx.words.drop index with
+  rw [hCls, hStep] at view
+  obtain ⟨w, rest, hws⟩ : ∃ w rest, d.ctx.words.drop d.index = w :: rest := by
+    cases h : d.ctx.words.drop d.index with
     | nil => simp [paramView, h] at view
     | cons w rest => exact ⟨w, rest, rfl⟩
   obtain ⟨hdrop, -⟩ := drop_cons hws
   have pvWord :
-    paramView ctx.width ctx.mem (.word size) ty v [w] =
+    paramView d.ctx.width d.ctx.mem (.word size) d.head.ty d.head.val [w] =
       ⟨w % 2 ^ (8 * size) == Layout.bytesToNat bytes, none⟩ := by
-    cases ty with
-    | ref ex t => exact absurd rfl (notRS.1 ex t)
-    | slice ex e => exact absurd rfl (notRS.2 ex e)
-    | _ => simp only [paramView, encInfo.encoded]
+    cases hty : d.head.ty with
+    | ref ex t => exact absurd hty (info.notRef ex t)
+    | slice ex e => exact absurd hty (info.notSlice ex e)
+    | _ => simp only [paramView, ← hty, encInfo.encoded]
   simp only [hws, List.take_succ_cons, List.take_zero, pvWord, beq_iff_eq] at view
   have hspans :
-    (argsView ctx.width ctx.mem (.word size :: tail.classes) (ty :: tail.tys) (v :: tail.vals)
-          (ctx.words.drop index)).spans =
-      (argsView ctx.width ctx.mem tail.classes tail.tys tail.vals
-          (ctx.words.drop tail.index)).spans := by
-    simp [argsView, pvWord, hws, hdrop, tailIdx, ParamClass.wordCount]
-  have shape := paramBuffers_shape ctx.width ctx.words (index + 1) tail.classes tail.tys
+    (argsView d.ctx.width d.ctx.mem (d.head.cls :: d.tail.classes) (d.head.ty :: d.tail.tys)
+          (d.head.val :: d.tail.vals) (d.ctx.words.drop d.index)).spans =
+      (argsView d.ctx.width d.ctx.mem d.tail.classes d.tail.tys d.tail.vals
+          (d.ctx.words.drop d.tail.index)).spans := by
+    simp [hCls, argsView, pvWord, hws, hdrop, tailIdx, ParamClass.wordCount]
+  have shape := paramBuffers_shape d.ctx.width d.ctx.words (d.index + 1) d.tail.classes d.tail.tys
   have hbTail :
-    paramBuffers ctx.width ctx.words index (.word size :: tail.classes) (ty :: tail.tys) =
-      paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys := by
-    rw [tailIdx]
+    paramBuffers d.ctx.width d.ctx.words d.index (d.head.cls :: d.tail.classes)
+        (d.head.ty :: d.tail.tys) =
+      paramBuffers d.ctx.width d.ctx.words d.tail.index d.tail.classes d.tail.tys := by
+    rw [hCls, tailIdx]
     exact hb
   refine
-    cAgree_skip ⟨tailIdx, encInfo.paramEq, step.ih, notRS, hbTail, hspans, fun dropped hd => ?_⟩
-  dsimp only at hd ⊢
+    cAgree_skip
+      ⟨step.tailIndex, encInfo.paramEq, step.ih, ⟨info.notRef, info.notSlice⟩, hbTail, hspans,
+        fun dropped hd => ?_⟩
   have f0 :=
-    not_in_dropped index
+    not_in_dropped d.index
       (fun b hbm => by
         have hge := shape.addrGe b hbm
         omega)
-      fun m => by simpa [hb] using (hd index (Nat.le_refl _)).1 m
+      fun m => by simpa [hbTail, tailIdx] using (hd d.index (Nat.le_refl _)).1 m
   have ihEvt :=
     step.ih.events dropped
       (fun x hx => by
         rw [tailIdx] at hx ⊢
-        simpa [hb] using hd x (by omega))
+        simpa [hbTail, tailIdx] using hd x (by omega))
   rw [tailIdx, hdrop] at ihEvt
-  simpa [Convention.paramBytes, maskWords, hws, keepWords, f0, view] using ihEvt
+  simpa [hCls, Convention.paramBytes, maskWords, hws, keepWords, f0, view] using ihEvt
 
 /-- Final-value preservation for a reference parameter with `BufStepData` and `BufTailStep`. -/
-private theorem cAgree_ref_finals {d : BufStepData} {ex : Bool} {t : Ty} (step : BufTailStep d)
-    (isRef : d.head.ty = .ref ex t ∧ d.exclusive = ex)
-    (paramEq : d.head.param = ⟨[], some t, d.bytes, ex⟩) :
+private theorem cAgree_ref_finals {d : BufStepData} {t : Ty} (step : BufTailStep d)
+    (hTy : d.head.ty = .ref d.exclusive t)
+    (paramEq : d.head.param = ⟨[], some t, d.bytes, d.exclusive⟩) :
     ∀ (out : List UInt8) (written : ExternFinals) (mem' : Memory),
       externFinals d.ctx.width (d.head.param :: d.tail.params) out = some written →
         Laid mem' d.ctx.mem d.ctx.words
@@ -1137,11 +1132,11 @@ private theorem cAgree_ref_finals {d : BufStepData} {ex : Bool} {t : Ty} (step :
   intro out written mem' h laid
   rw [step.spansEq, step.bufEq]
   rw [step.bufEq] at laid
-  simp only [paramEq, isRef.1, isRef.2] at h laid ⊢
-  cases ex
-  · simp only [externFinals, Bool.false_eq_true, ↓reduceIte] at h laid ⊢
+  simp only [paramEq, hTy] at h laid ⊢
+  cases hex : d.exclusive
+  · simp only [hex, externFinals, Bool.false_eq_true, ↓reduceIte] at h laid ⊢
     simpa [finalsRepresent] using step.ih.finals out written mem' h laid
-  · simp only [externFinals, ↓reduceIte] at h laid ⊢
+  · simp only [hex, externFinals, ↓reduceIte] at h laid ⊢
     split at h
     · rename_i final later' finalOk laterOk'
       cases h
@@ -1169,9 +1164,9 @@ private theorem cAgree_ref_finals {d : BufStepData} {ex : Bool} {t : Ty} (step :
     · cases h
 
 /-- Event-word preservation for a reference parameter at `d.index`. -/
-private theorem cAgree_ref_events {d : BufStepData} {w : Nat} {rest : List Nat}
-    (step : BufTailStep d) (isRef : d.head.cls = .ref ∧ d.head.step = 1)
-    (hws : d.ctx.words.drop d.index = w :: rest) :
+private theorem cAgree_ref_events {d : BufStepData} (step : BufTailStep d)
+    (hCls : d.head.cls = .ref) (hStep : d.head.step = 1)
+    (hws : ∃ w rest, d.ctx.words.drop d.index = w :: rest) :
     ∀ dropped : List Nat,
       (∀ x,
           d.index ≤ x →
@@ -1186,8 +1181,9 @@ private theorem cAgree_ref_events {d : BufStepData} {w : Nat} {rest : List Nat}
               (d.ctx.words.drop d.index)) =
           d.tail.params.flatMap (·.words) := by
   intro dropped hd
+  obtain ⟨w, rest, hws⟩ := hws
   obtain ⟨hdrop, -⟩ := drop_cons hws
-  have hti : d.tail.index = d.index + 1 := by rw [step.tailIndex, isRef.2]
+  have hti : d.tail.index = d.index + 1 := by rw [step.tailIndex, hStep]
   have inD : d.index ∈ dropped :=
     (hd d.index (Nat.le_refl _)).2 ⟨⟨d.index, d.len⟩, by simp [step.bufEq], rfl⟩
   have hdTail :
@@ -1215,66 +1211,60 @@ private theorem cAgree_ref_events {d : BufStepData} {w : Nat} {rest : List Nat}
     simpa only [hti] using hd''
   have ihEvt := step.ih.events dropped hdTail
   rw [hti, hdrop] at ihEvt
-  simp [isRef.1, paramBytes_ref, maskWords, hws, keepWords, inD, ihEvt]
+  simp [hCls, paramBytes_ref, maskWords, hws, keepWords, inD, ihEvt]
 
 /-- A reference parameter preserves `CAgree`. -/
-private theorem cAgree_ref {d : OneParamData} (isRef : d.head.cls = .ref ∧ d.head.step = 1)
+private theorem cAgree_ref {d : OneParamData} (hCls : d.head.cls = .ref) (hStep : d.head.step = 1)
     (step : OneParamOk d) : CAgree d.ctx (d.head.cons d.index d.tail) := by
-  rcases d with ⟨ctx, ⟨stepW, clsW, ty, v, here⟩, index, pos, tail⟩
-  dsimp only at isRef
-  rcases isRef with ⟨rfl, rfl⟩
-  have tailIdx : tail.index = index + 1 := step.tailIndex
-  obtain ⟨ex, t, rfl⟩ := ofTy_ref step.clsOk
-  obtain ⟨bytes, enc, rfl⟩ := externParam_ref step.hereOk
-  have blen : bytes.length = t.size ctx.width := (Layout.roundTrip ctx.width t v bytes enc).1
-  have hb := paramBuffers_ref ctx (index := index) (classes := tail.classes) (tys := tail.tys) ex t
+  have tailIdx : d.tail.index = d.index + 1 := by rw [step.tailIndex, hStep]
+  obtain ⟨ex, t, hty⟩ :=
+    ofTy_ref
+      (by
+        rw [← hCls]
+        exact step.clsOk)
+  obtain ⟨bytes, enc, hparam⟩ :=
+    externParam_ref
+      (by
+        rw [← hty]
+        exact step.hereOk)
+  have blen : bytes.length = t.size d.ctx.width :=
+    (Layout.roundTrip d.ctx.width t d.head.val bytes enc).1
   have view := step.viewOk
-  obtain ⟨w, rest, hws⟩ : ∃ w rest, ctx.words.drop index = w :: rest := by
-    cases h : ctx.words.drop index with
+  rw [hCls, hStep, hty] at view
+  obtain ⟨w, rest, hws⟩ : ∃ w rest, d.ctx.words.drop d.index = w :: rest := by
+    cases h : d.ctx.words.drop d.index with
     | nil => simp [paramView, h] at view
     | cons w rest => exact ⟨w, rest, rfl⟩
   obtain ⟨hdrop, hget⟩ := drop_cons hws
   simp only [hws, List.take_succ_cons, List.take_zero, paramView, enc, Bool.and_eq_true,
     decide_eq_true_eq] at view
   have held2 :
-    ctx.mem.readBytes w bytes.length = bytes ∧
-      (if ex = true then ctx.mem.writable w bytes.length else ctx.mem.readable w bytes.length) =
+    d.ctx.mem.readBytes w bytes.length = bytes ∧
+      (if ex = true then d.ctx.mem.writable w bytes.length else d.ctx.mem.readable w bytes.length) =
         true := by
     simpa [holdsBytes] using view.1
   have spansEq :
-    (argsView ctx.width ctx.mem (.ref :: tail.classes) (.ref ex t :: tail.tys) (v :: tail.vals)
-          (ctx.words.drop index)).spans =
+    (argsView d.ctx.width d.ctx.mem (d.head.cls :: d.tail.classes) (d.head.ty :: d.tail.tys)
+          (d.head.val :: d.tail.vals) (d.ctx.words.drop d.index)).spans =
       ⟨w, bytes.length, ex⟩ ::
-        (argsView ctx.width ctx.mem tail.classes tail.tys tail.vals
-            (ctx.words.drop tail.index)).spans := by
-    simp [argsView, paramView, hws, hdrop, tailIdx, enc, ParamClass.wordCount]
-  have shape := paramBuffers_shape ctx.width ctx.words (index + 1) tail.classes tail.tys
-  have noOut :
-    (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).output = none := by
-    rw [tailIdx]
-    exact shape.noOutput
-  have hb' :
-    paramBuffers ctx.width ctx.words index (.ref :: tail.classes) (.ref ex t :: tail.tys) =
-      { paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys with
-        inputs :=
-          ⟨index, t.size ctx.width⟩ ::
-            (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).inputs,
-        outputs :=
-          if ex then
-            ⟨index, t.size ctx.width⟩ ::
-              (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).outputs
-          else (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).outputs } := by
-    rw [tailIdx]
-    exact hb
-  let bData : BufStepData :=
-    ⟨ctx, ⟨1, .ref, .ref ex t, v, ⟨[], some t, bytes, ex⟩⟩, index, t.size ctx.width, w, ex, bytes,
-      tail⟩
+        (argsView d.ctx.width d.ctx.mem d.tail.classes d.tail.tys d.tail.vals
+            (d.ctx.words.drop d.tail.index)).spans := by
+    simp [hCls, hty, argsView, paramView, hws, hdrop, tailIdx, enc, ParamClass.wordCount]
+  have shape := paramBuffers_shape d.ctx.width d.ctx.words (d.index + 1) d.tail.classes d.tail.tys
+  let bData : BufStepData := ⟨d.ctx, d.head, d.index, t.size d.ctx.width, w, ex, bytes, d.tail⟩
+  have hnoOut := shape.noOutput
+  rw [← tailIdx] at hnoOut
   have bStep : BufTailStep bData :=
-    ⟨tailIdx, step.ih, hb', noOut, hget, blen.symm, held2.1, held2.2, spansEq⟩
+    ⟨step.tailIndex, step.ih, by
+      rw [hCls, hty, tailIdx]
+      exact paramBuffers_ref d.ctx ex t, hnoOut, hget, blen.symm, held2.1, held2.2, spansEq⟩
   have facts := cAgree_buf_tail bStep
   exact
-    ⟨cAgree_ref_events bStep ⟨rfl, rfl⟩ hws, facts.bytesIn, facts.access, facts.spans,
-      cAgree_ref_finals bStep ⟨rfl, rfl⟩ rfl⟩
+    ⟨fun dropped hd => by
+      simpa [ParamHead.cons, hparam] using
+        cAgree_ref_events bStep hCls hStep ⟨w, rest, hws⟩ dropped hd,
+      by simpa [ParamHead.cons, hparam] using facts.bytesIn, facts.access, facts.spans,
+      cAgree_ref_finals bStep hty hparam⟩
 
 /-- Extra slice-specific equalities attached to a `BufStepData` for a slice parameter. This is
 proof-only evidence. -/
@@ -1460,7 +1450,7 @@ private structure SliceViewFacts (v : SliceViewInput) (tw : TwoWords) : Prop whe
       else v.ctx.mem.readable tw.first v.bytes.length) =
       true
 
-/-- Extracts `SliceViewFacts` from `paramView` acceptance of a slice parameter. -/
+/-- A `paramView`-accepted slice parameter yields a `SliceViewFacts` witness. -/
 private theorem slice_view_facts {v : SliceViewInput}
     (enc : (Ty.arr v.elem v.elems.length).encode v.ctx.width (.agg v.elems) = some v.bytes)
     (view :
@@ -1492,64 +1482,53 @@ private theorem slice_view_facts {v : SliceViewInput}
 
 /-- A slice parameter preserves `CAgree`. -/
 private theorem cAgree_slice {d : OneParamData}
-    (bounded : ∀ w ∈ d.ctx.words, w < 2 ^ d.ctx.width.bits)
-    (isSlice : d.head.cls = .slice ∧ d.head.step = 2) (step : OneParamOk d) :
+    (bounded : ∀ w ∈ d.ctx.words, w < 2 ^ d.ctx.width.bits) (hCls : d.head.cls = .slice)
+    (hStep : d.head.step = 2) (step : OneParamOk d) :
     CAgree d.ctx (d.head.cons d.index d.tail) := by
-  rcases d with ⟨ctx, ⟨stepW, clsW, ty, v, here⟩, index, pos, tail⟩
-  dsimp only at bounded isSlice
-  rcases isSlice with ⟨rfl, rfl⟩
-  have tailIdx : tail.index = index + 2 := step.tailIndex
-  obtain ⟨ex, elem, rfl⟩ := ofTy_slice step.clsOk
-  obtain ⟨elems, bytes, encInfo⟩ := externParam_slice step.hereOk
-  have valEq := encInfo.valEq
-  have paramEq := encInfo.paramEq
-  subst valEq
-  subst paramEq
-  have blen : bytes.length = elems.length * elem.size ctx.width :=
-    (Layout.roundTrip ctx.width (.arr elem elems.length) (.agg elems) bytes encInfo.encoded).1
-  obtain ⟨tw, sv⟩ :=
-    slice_view_facts (v := ⟨ctx, index, ex, elem, elems, bytes⟩) encInfo.encoded step.viewOk
+  have tailIdx : d.tail.index = d.index + 2 := by rw [step.tailIndex, hStep]
+  have clsOk := step.clsOk
+  rw [hCls] at clsOk
+  obtain ⟨ex, elem, hty⟩ := ofTy_slice clsOk
+  have hereS := step.hereOk
+  rw [hty] at hereS
+  obtain ⟨elems, bytes, encInfo⟩ := externParam_slice hereS
+  have hEnc : (Ty.arr elem elems.length).encode d.ctx.width (.agg elems) = some bytes := by
+    simpa [encInfo.valEq] using encInfo.encoded
+  have blen : bytes.length = elems.length * elem.size d.ctx.width :=
+    (Layout.roundTrip d.ctx.width (.arr elem elems.length) (.agg elems) bytes hEnc).1
+  have view := step.viewOk
+  rw [hCls, hStep, hty, encInfo.valEq] at view
+  obtain ⟨tw, sv⟩ := slice_view_facts (v := ⟨d.ctx, d.index, ex, elem, elems, bytes⟩) hEnc view
   have spansEq :
-    (argsView ctx.width ctx.mem (.slice :: tail.classes) (.slice ex elem :: tail.tys)
-          (.agg elems :: tail.vals) (ctx.words.drop index)).spans =
+    (argsView d.ctx.width d.ctx.mem (d.head.cls :: d.tail.classes) (d.head.ty :: d.tail.tys)
+          (d.head.val :: d.tail.vals) (d.ctx.words.drop d.index)).spans =
       ⟨tw.first, bytes.length, ex⟩ ::
-        (argsView ctx.width ctx.mem tail.classes tail.tys tail.vals
-            (ctx.words.drop tail.index)).spans := by
-    simp [argsView, paramView, sv.dropTwo.dropEq, sv.dropTwo.drop2Eq, tailIdx, encInfo.encoded,
-      ParamClass.wordCount]
-  have lenB : tw.second * elem.size ctx.width = bytes.length := by rw [blen, sv.lenEq]
-  have shape := paramBuffers_shape ctx.width ctx.words (index + 2) tail.classes tail.tys
-  have noOut :
-    (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).output = none := by
-    rw [tailIdx]
-    exact shape.noOutput
+        (argsView d.ctx.width d.ctx.mem d.tail.classes d.tail.tys d.tail.vals
+            (d.ctx.words.drop d.tail.index)).spans := by
+    simp [hCls, hty, encInfo.valEq, argsView, paramView, sv.dropTwo.dropEq, sv.dropTwo.drop2Eq,
+      tailIdx, hEnc, ParamClass.wordCount]
+  have lenB : tw.second * elem.size d.ctx.width = bytes.length := by rw [blen, sv.lenEq]
+  have shape := paramBuffers_shape d.ctx.width d.ctx.words (d.index + 2) d.tail.classes d.tail.tys
   have hb :=
-    paramBuffers_slice ctx (index := index) (classes := tail.classes) (tys := tail.tys) ex elem
+    paramBuffers_slice d.ctx (index := d.index) (classes := d.tail.classes) (tys := d.tail.tys) ex
+      elem
   simp only [sv.dropTwo.get1] at hb
-  have hb' :
-    paramBuffers ctx.width ctx.words index (.slice :: tail.classes) (.slice ex elem :: tail.tys) =
-      { paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys with
-        inputs :=
-          ⟨index, tw.second * elem.size ctx.width⟩ ::
-            (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).inputs,
-        outputs :=
-          if ex then
-            ⟨index, tw.second * elem.size ctx.width⟩ ::
-              (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).outputs
-          else (paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys).outputs } := by
-    rw [tailIdx]
-    exact hb
+  have hnoOut := shape.noOutput
+  rw [← tailIdx] at hnoOut
   let bData : BufStepData :=
-    ⟨ctx,
-      ⟨2, .slice, .slice ex elem, .agg elems,
-        ⟨[elems.length], some (.arr elem elems.length), bytes, ex⟩⟩,
-      index, tw.second * elem.size ctx.width, tw.first, ex, bytes, tail⟩
+    ⟨d.ctx, d.head, d.index, tw.second * elem.size d.ctx.width, tw.first, ex, bytes, d.tail⟩
   have bStep : BufTailStep bData :=
-    ⟨tailIdx, step.ih, hb', noOut, sv.dropTwo.get0, lenB, sv.readEq, sv.accessOk, spansEq⟩
+    ⟨step.tailIndex, step.ih, by
+      rw [hCls, hty, tailIdx]
+      exact hb, hnoOut, sv.dropTwo.get0, lenB, sv.readEq, sv.accessOk, spansEq⟩
   have facts := cAgree_buf_tail bStep
   exact
-    ⟨cAgree_slice_events ⟨bStep, rfl, rfl, sv.dropTwo, sv.lenEq, bounded tw.second sv.lenMem⟩,
-      facts.bytesIn, facts.access, facts.spans, cAgree_slice_finals bStep ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+    ⟨fun dropped hd => by
+      simpa [ParamHead.cons, encInfo.paramEq] using
+        cAgree_slice_events ⟨bStep, hCls, hStep, sv.dropTwo, sv.lenEq, bounded tw.second sv.lenMem⟩
+          dropped hd,
+      by simpa [ParamHead.cons, encInfo.paramEq] using facts.bytesIn, facts.access, facts.spans,
+      cAgree_slice_finals bStep ⟨hCls, hStep, hty, rfl, encInfo.paramEq⟩⟩
 
 /-- Splitting `paramClasses` on a non-empty type list yields the head class and tail classes.
 This is proof-only evidence. -/
@@ -1562,12 +1541,13 @@ private structure ParamClassCons (width : Width) (k : Nat) (ty : Ty) (tys : List
   /-- `classes` is `cls :: rest` -/
   eq : classes = cls :: rest
 
-/-- Invert `paramClasses width k (ty :: tys) = .ok classes`. -/
+/-- A succeeding `paramClasses` call on `ty :: tys` yields `ParamClassCons`. -/
 private theorem paramClasses_cons {width : Width} {k : Nat} {ty : Ty} {tys : List Ty}
     {classes : List ParamClass} (h : paramClasses width k (ty :: tys) = .ok classes) :
     ∃ cls rest, ParamClassCons width k ty tys classes cls rest := by
   simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq] at h
-  rcases h with ⟨cls, headOk, rest, tailOk, eq⟩
+  obtain ⟨cls, headOk, hTail⟩ := h
+  obtain ⟨rest, tailOk, eq⟩ := hTail
   exact ⟨cls, rest, ⟨headOk, tailOk, eq.symm⟩⟩
 
 /-- Base case of `cAgree` for an empty parameter list. -/
@@ -1577,54 +1557,66 @@ private theorem cAgree_nil {ctx : ArgCtx} {t : ParamTail} (hNil : t.tys = [])
       (argsView ctx.width ctx.mem t.classes t.tys t.vals (ctx.words.drop t.index)).represents =
         true)
     (extern : externParams ctx.width t.tys t.vals = some t.params) : CAgree ctx t := by
-  rcases t with ⟨index, tys, classes, vals, ps⟩
-  dsimp only at hNil classesOk view extern
-  subst hNil
-  simp only [paramClasses, Except.ok.injEq] at classesOk
-  subst classesOk
-  cases vals with
-  | cons => simp [argsView] at view
+  rw [hNil] at classesOk view extern
+  have hcls : t.classes = [] := by
+    simp only [paramClasses, Except.ok.injEq] at classesOk
+    exact classesOk.symm
+  cases hv : t.vals with
+  | cons => simp [hcls, hv, argsView] at view
   | nil =>
-    simp only [externParams, Option.some.injEq] at extern
-    subst extern
-    cases hw : ctx.words.drop index with
-    | cons => simp [argsView, hw] at view
+    have hps : t.params = [] := by
+      simp only [hv, externParams, Option.some.injEq] at extern
+      exact extern.symm
+    cases hw : ctx.words.drop t.index with
+    | cons => simp [hcls, hv, argsView, hw] at view
     | nil =>
       refine
-        ⟨fun _ _ => by simp [Convention.paramBytes, maskWords, keepWords, hw], by
-          simp [paramBuffers], by
-          simp [paramBuffers, SyscallBuffers.accessible, SyscallBuffers.writes], by
-          simp [paramBuffers, argsView, hw], fun _ _ _ h _ => ?_⟩
-      simp only [externFinals, Option.some.injEq] at h
+        ⟨fun _ _ => by simp [hcls, hps, Convention.paramBytes, maskWords, keepWords, hw], by
+          simp [hNil, hcls, hps, paramBuffers], by
+          simp [hNil, hcls, paramBuffers, SyscallBuffers.accessible, SyscallBuffers.writes], by
+          simp [hNil, hcls, hv, paramBuffers, argsView, hw], fun _ _ _ h _ => ?_⟩
+      simp only [hps, externFinals, Option.some.injEq] at h
       subst h
-      simp [finalsRepresent, paramBuffers]
+      simp [hNil, hcls, finalsRepresent, paramBuffers]
 
 /-- Zero-word unit-parameter step of `cAgree`. -/
 private theorem cAgree_none {d : OneParamData} (hCls : d.head.cls = .none) (hStep : d.head.step = 0)
     (step : OneParamOk d) : CAgree d.ctx (d.head.cons d.index d.tail) := by
-  rcases d with ⟨ctx, ⟨stepW, clsW, ty, v, here⟩, index, pos, tail⟩
-  dsimp only at hCls hStep
-  subst hCls hStep
-  have tailIdx : tail.index = index := by simpa using step.tailIndex
-  obtain rfl := ofTy_none step.clsOk
-  obtain rfl := externParam_unit step.hereOk
-  have hb := paramBuffers_none ctx index tail.classes tail.tys
+  have tailIdx : d.tail.index = d.index := by simpa [hStep] using step.tailIndex
+  have hty : d.head.ty = .unit :=
+    ofTy_none
+      (by
+        rw [← hCls]
+        exact step.clsOk)
+  have hparam : d.head.param = ⟨[], none, [], false⟩ :=
+    externParam_unit
+      (by
+        rw [← hty]
+        exact step.hereOk)
+  have hb := paramBuffers_none d.ctx d.index d.tail.classes d.tail.tys
   have hbTail :
-    paramBuffers ctx.width ctx.words index (.none :: tail.classes) (.unit :: tail.tys) =
-      paramBuffers ctx.width ctx.words tail.index tail.classes tail.tys := by
-    rw [tailIdx]
+    paramBuffers d.ctx.width d.ctx.words d.index (d.head.cls :: d.tail.classes)
+        (d.head.ty :: d.tail.tys) =
+      paramBuffers d.ctx.width d.ctx.words d.tail.index d.tail.classes d.tail.tys := by
+    rw [hCls, hty, tailIdx]
     exact hb
   have hspans :
-    (argsView ctx.width ctx.mem (.none :: tail.classes) (.unit :: tail.tys) (v :: tail.vals)
-          (ctx.words.drop index)).spans =
-      (argsView ctx.width ctx.mem tail.classes tail.tys tail.vals
-          (ctx.words.drop tail.index)).spans := by
-    simp [argsView, paramView, ParamClass.wordCount, tailIdx]
+    (argsView d.ctx.width d.ctx.mem (d.head.cls :: d.tail.classes) (d.head.ty :: d.tail.tys)
+          (d.head.val :: d.tail.vals) (d.ctx.words.drop d.index)).spans =
+      (argsView d.ctx.width d.ctx.mem d.tail.classes d.tail.tys d.tail.vals
+          (d.ctx.words.drop d.tail.index)).spans := by
+    simp [hCls, hty, argsView, paramView, ParamClass.wordCount, tailIdx]
+  have notRS : (∀ ex t, d.head.ty ≠ .ref ex t) ∧ (∀ ex e, d.head.ty ≠ .slice ex e) :=
+    ⟨(fun _ _ h => by
+        rw [hty] at h
+        cases h),
+      (fun _ _ h => by
+        rw [hty] at h
+        cases h)⟩
   exact
-    cAgree_skip (head := ⟨0, .none, .unit, v, ⟨[], none, [], false⟩⟩)
-      ⟨step.tailIndex, rfl, step.ih, ⟨fun _ _ => nofun, fun _ _ => nofun⟩, hbTail, hspans,
-        fun dropped hd => by
-        simpa [hbTail, tailIdx, Convention.paramBytes] using
+    cAgree_skip
+      ⟨step.tailIndex, hparam, step.ih, notRS, hbTail, hspans, fun dropped hd => by
+        simpa [hCls, hbTail, tailIdx, Convention.paramBytes] using
           step.ih.events dropped (by simpa [hbTail, tailIdx] using hd)⟩
 
 /-- Well-typed, represented argument words for a parameter list satisfy `CAgree`. -/
@@ -1655,7 +1647,7 @@ private theorem cAgree (ctx : ArgCtx) (bounded : ∀ w ∈ ctx.words, w < 2 ^ ct
         cases cls with
         | wide =>
           exact
-            cAgree_wide (d := ⟨ctx, ⟨2, .wide, ty, v, here⟩, index, k, _⟩) ⟨rfl, rfl⟩
+            cAgree_wide (d := ⟨ctx, ⟨2, .wide, ty, v, here⟩, index, k, _⟩) rfl rfl
               ⟨rfl, hcons.headOk, hereOk, by
                 simpa [ParamClass.wordCount, List.drop_drop] using view.1, ih⟩
         | none =>
@@ -1665,16 +1657,16 @@ private theorem cAgree (ctx : ArgCtx) (bounded : ∀ w ∈ ctx.words, w < 2 ^ ct
                 simpa [ParamClass.wordCount, List.drop_drop] using view.1, ih⟩
         | word size =>
           exact
-            cAgree_word (d := ⟨ctx, ⟨1, .word size, ty, v, here⟩, index, k, _⟩) ⟨rfl, rfl⟩
+            cAgree_word (d := ⟨ctx, ⟨1, .word size, ty, v, here⟩, index, k, _⟩) rfl rfl
               ⟨rfl, hcons.headOk, hereOk, by
                 simpa [ParamClass.wordCount, List.drop_drop] using view.1, ih⟩
         | ref =>
           exact
-            cAgree_ref (d := ⟨ctx, ⟨1, .ref, ty, v, here⟩, index, k, _⟩) ⟨rfl, rfl⟩
+            cAgree_ref (d := ⟨ctx, ⟨1, .ref, ty, v, here⟩, index, k, _⟩) rfl rfl
               ⟨rfl, hcons.headOk, hereOk, view.1, ih⟩
         | slice =>
           exact
-            cAgree_slice (d := ⟨ctx, ⟨2, .slice, ty, v, here⟩, index, k, _⟩) bounded ⟨rfl, rfl⟩
+            cAgree_slice (d := ⟨ctx, ⟨2, .slice, ty, v, here⟩, index, k, _⟩) bounded rfl rfl
               ⟨rfl, hcons.headOk, hereOk, view.1, ih⟩
 
 /-! ## The result -/
@@ -1762,7 +1754,7 @@ private structure WordResultSite where
   val : Val
   /-- the raw answer integer returned by the oracle -/
   raw : Nat
-  /-- the number of result words (1 or 2) -/
+  /-- the number of result words, either one or two -/
   count : Nat
   /-- the byte size of the result -/
   bytes : Nat
@@ -1770,6 +1762,40 @@ private structure WordResultSite where
   words : List Nat
   /-- the memory after the call -/
   mem : Memory
+
+/-- One-word case of `result_words` when the result is a 32-bit scalar. -/
+private theorem result_words_one_w32 (site : WordResultSite)
+    (hsize : site.sig.result.size site.width = site.bytes) (small : site.bytes ≤ site.width.bytes)
+    (w32 : site.sig.result = .scalar .i32 ∨ site.sig.result = .scalar .u32) :
+    resultWordsFor site.width site.sig.result (Memory.natBytes site.raw site.bytes) 1 =
+      (cutResults site.width site.sig [BitVec.ofNat site.width.bits site.raw]).map (·.toNat) := by
+  have h4le : 4 ≤ site.width.bytes := by
+    rcases site.width.valid with hw | hw <;> simp [Width.bytes, hw]
+  have hsz : site.bytes = 4 := by
+    rcases w32 with h | h <;> rw [h] at hsize <;>
+      simpa [Ty.size, Ty.shape, Scalar.bytes] using hsize.symm
+  rw [hsz] at hsize small ⊢
+  have lt32 : site.raw % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  rcases site.width.valid with hw | hw
+  · simp only [resultWordsFor, hw, w32, true_and, resultWords_one site.width site.raw 4 small,
+      cutResults, hsize, List.mapIdx_cons, List.mapIdx_nil, List.map_cons, List.map_nil,
+      BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero, show min site.width.bytes 4 = 4 by omega,
+      show (256 : Nat) ^ 4 = 2 ^ 32 by decide]
+    simp [Nat.mod_eq_of_lt lt32]
+  · have hw' : site.width = .w64 := by
+      cases hwidth : site.width
+      simp [hwidth] at hw
+      subst hw
+      rfl
+    have lt64 : Scalar.word .w64 .i32 (site.raw % 2 ^ 32) < 2 ^ 64 := by
+      dsimp [Scalar.word]
+      split <;> omega
+    rw [hw'] at hsize ⊢
+    simp only [resultWordsFor, cutResults, hsize, w64_bits, w64_bytes, w32,
+      Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide, List.mapIdx_cons,
+      List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
+      show min 8 4 = 4 by decide, true_and, ↓reduceIte, List.cons.injEq, and_true]
+    rw [Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), Nat.mod_eq_of_lt lt64]
 
 /-- A result of one or two words, which a C function returns in the result registers with
 whatever it leaves above the result's bytes, is read from them as the result's encoding. -/
@@ -1786,62 +1812,41 @@ private theorem result_words (site : WordResultSite)
           (·.toNat))
         site.mem =
       true := by
-  rcases site with ⟨width, sig, v, n, count, bytes, words, mem⟩
-  dsimp only at cls enc ⊢
   obtain ⟨hsize, pos, hc⟩ := resultClass_words cls
-  have hpow : (256 : Nat) ^ width.bytes = 2 ^ width.bits := by
-    rcases width.valid with hw | hw <;> simp [Width.bytes, hw] <;> decide
-  have h4le : 4 ≤ width.bytes := by rcases width.valid with hw | hw <;> simp [Width.bytes, hw]
+  have hpow : (256 : Nat) ^ site.width.bytes = 2 ^ site.width.bits := by
+    rcases site.width.valid with hw | hw <;> simp [Width.bytes, hw] <;> decide
+  have h4le : 4 ≤ site.width.bytes := by
+    rcases site.width.valid with hw | hw <;> simp [Width.bytes, hw]
   simp only [resultRepresents, enc, beq_iff_eq]
-  rcases hc with ⟨rfl, small⟩ | ⟨rfl, big, le⟩
-  · by_cases w32 : sig.result = .scalar .i32 ∨ sig.result = .scalar .u32
-    · have hsz : bytes = 4 := by
-        rcases w32 with h | h <;> rw [h] at hsize <;>
-          simpa [Ty.size, Ty.shape, Scalar.bytes] using hsize.symm
-      subst hsz
-      have lt32 : n % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-      rcases width.valid with hw | hw
-      · simp only [resultWordsFor, hw, w32, true_and, ↓reduceIte, resultWords_one width n 4 small,
-          cutResults, hsize, show (1 : Nat) ≠ 2 by omega, List.take_succ_cons, List.take_zero,
-          List.mapIdx_cons, List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat,
-          Nat.mul_zero, Nat.sub_zero, show min width.bytes 4 = 4 by omega,
-          show (256 : Nat) ^ 4 = 2 ^ 32 by decide]
-        simp [Nat.mod_eq_of_lt lt32]
-      · have hw' : width = .w64 := by
-          cases width
-          simp at hw
-          subst hw
-          rfl
-        have lt64 : Scalar.word .w64 .i32 (n % 2 ^ 32) < 2 ^ 64 := by
-          dsimp [Scalar.word]
-          split <;> omega
-        rw [hw'] at hsize ⊢
-        simp only [resultWordsFor, cutResults, hsize, w64_bits, w64_bytes, w32,
-          Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
-          show (1 : Nat) ≠ 2 by omega, List.take_succ_cons, List.take_zero, List.mapIdx_cons,
-          List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero,
-          Nat.sub_zero, show min 8 4 = 4 by decide, true_and, ↓reduceIte, List.cons.injEq, and_true]
-        rw [Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), Nat.mod_eq_of_lt lt64]
-    · simp only [resultWordsFor, w32, and_false, ↓reduceIte, resultWords_one width n bytes small,
-        cutResults, hsize, List.take_succ_cons, List.take_zero, List.mapIdx_cons, List.mapIdx_nil,
-        List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
-        show (1 : Nat) ≠ 2 by omega, ↓reduceIte, List.cons.injEq, and_true,
-        show min width.bytes bytes = bytes by omega, Nat.pow_mul]
-      simpa [Nat.pow_mul] using mod_mod_lt_bits width n small
-  · obtain ⟨s, rfl⟩ : ∃ s, bytes = width.bytes + s := ⟨bytes - width.bytes, by omega⟩
-    have nw32 : ¬(sig.result = .scalar .i32 ∨ sig.result = .scalar .u32) := by
+  rcases hc with ⟨hcount, small⟩ | ⟨hcount, big, le⟩
+  · rw [hcount]
+    by_cases w32 : site.sig.result = .scalar .i32 ∨ site.sig.result = .scalar .u32
+    · simpa [show (1 : Nat) ≠ 2 by omega] using (result_words_one_w32 site hsize small w32).symm
+    · simp only [resultWordsFor, w32, and_false, ↓reduceIte,
+        resultWords_one site.width site.raw site.bytes small, cutResults, hsize,
+        List.take_succ_cons, List.take_zero, List.mapIdx_cons, List.mapIdx_nil, List.map_cons,
+        List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero, show (1 : Nat) ≠ 2 by omega,
+        ↓reduceIte, List.cons.injEq, and_true,
+        show min site.width.bytes site.bytes = site.bytes by omega, Nat.pow_mul]
+      simpa [Nat.pow_mul] using mod_mod_lt_bits site.width site.raw small
+  · rw [hcount]
+    obtain ⟨s, hs⟩ : ∃ s, site.bytes = site.width.bytes + s :=
+      ⟨site.bytes - site.width.bytes, by omega⟩
+    rw [hs] at hsize big le ⊢
+    have nw32 : ¬(site.sig.result = .scalar .i32 ∨ site.sig.result = .scalar .u32) := by
       rintro (h | h) <;> rw [h] at hsize <;> simp [Ty.size, Ty.shape, Scalar.bytes] at hsize <;>
         omega
     simp only [resultWordsFor, show (2 : Nat) ≠ 1 by omega, ↓reduceIte,
-      resultWords_two width n s (by omega), cutResults, hsize, nw32, and_false, List.mapIdx_cons,
-      List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
-      List.cons.injEq, and_true, show width.bytes + s - width.bytes * (0 + 1) = s by omega,
-      show min width.bytes (width.bytes + s) = width.bytes by omega,
-      show min width.bytes s = s by omega, hpow,
+      resultWords_two site.width site.raw s (by omega), cutResults, hsize, nw32, and_false,
+      List.mapIdx_cons, List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat,
+      Nat.mul_zero, Nat.sub_zero, List.cons.injEq, and_true,
+      show site.width.bytes + s - site.width.bytes * (0 + 1) = s by omega,
+      show min site.width.bytes (site.width.bytes + s) = site.width.bytes by omega,
+      show min site.width.bytes s = s by omega, hpow,
       show (256 : Nat) ^ s = 2 ^ (8 * s) by rw [Nat.pow_mul]]
-    have hbits : 8 * width.bytes = width.bits := by
-      rcases width.valid with hw | hw <;> simp [Width.bytes, hw]
-    refine ⟨?_, mod_mod_lt_bits width (n / 2 ^ width.bits) (by omega)⟩
+    have hbits : 8 * site.width.bytes = site.width.bits := by
+      rcases site.width.valid with hw | hw <;> simp [Width.bytes, hw]
+    refine ⟨?_, mod_mod_lt_bits site.width (site.raw / 2 ^ site.width.bits) (by omega)⟩
     rw [hbits]
     simp
 
@@ -2042,7 +2047,7 @@ private theorem CCallSetup.finish (S : CCallSetup) (writes : List Buffer) (spans
     rw [ev.spansEq] at outside
     exact wf.2 a outside
 
-/-- Establishes `resultRepresents` for a non-hidden result after writing the parameter outputs. -/
+/-- A non-hidden result satisfies `resultRepresents` after writing the parameter outputs. -/
 private theorem CCallSetup.no_hidden_result_rep (S : CCallSetup)
     (nh : ∀ b, S.conv.result ≠ .hidden b) :
     resultRepresents S.width S.conv.result S.sig.result S.result S.words
@@ -2081,7 +2086,7 @@ private theorem CCallSetup.no_hidden_result_rep (S : CCallSetup)
     simpa [cResults, CCallSetup.entry, ResultClass.isHidden, Convention.resultWords,
       ResultClass.wordCount, hr] using rep
 
-/-- Establishes `CCallRealised` when the result is returned without a hidden result pointer. -/
+/-- A C call satisfies `CCallRealised` when the result is returned without a hidden pointer. -/
 private theorem CCallSetup.realises_no_hidden (S : CCallSetup)
     (nh : ∀ b, S.conv.result ≠ .hidden b) : ∃ out, CCallRealised S out := by
   have noHiddenParts :
@@ -2152,7 +2157,7 @@ private structure HiddenBufferFacts (S : CCallSetup) (h0 : Nat) (ws : List Nat) 
   /-- all buffers including the hidden result buffer are accessible -/
   accessible : (cBuffers S.width S.sig S.conv (h0 :: ws)).accessible (h0 :: ws) S.mem = true
 
-/-- Derives `HiddenBufferFacts` from parameter accessibility and hidden-span writability. -/
+/-- Parameter accessibility and hidden-span writability yield `HiddenBufferFacts`. -/
 private theorem CCallSetup.hidden_buffer_facts (S : CCallSetup) {h0 b : Nat} {ws : List Nat}
     (hr : S.conv.result = .hidden b)
     (paramAcc :
@@ -2206,8 +2211,8 @@ private structure HiddenResultPremises (S : CCallSetup) (h0 b : Nat) (ws : List 
       S.outc.answer.bytesOut.drop
         ((paramBuffers S.width (h0 :: ws) 1 S.conv.params S.sig.params).outputs.map (·.len)).sum
 
-/-- Establishes `resultRepresents` for a hidden-pointer result after writing the answer bytes over
-the parameter outputs and the trailing hidden result buffer. -/
+/-- Writing the answer bytes over parameter outputs and the trailing hidden result buffer yields
+`resultRepresents`. -/
 private theorem CCallSetup.hidden_result_rep {S : CCallSetup} {h0 b : Nat} {ws : List Nat}
     (pre : HiddenResultPremises S h0 b ws) :
     resultRepresents S.width S.conv.result S.sig.result S.result (h0 :: ws)
@@ -2282,7 +2287,7 @@ private structure HiddenUnpacked (S : CCallSetup) (h0 b : Nat) (ws : List Nat) :
   /-- the hidden result span is writable in entry memory -/
   hiddenWrite : S.mem.writable h0 b = true
 
-/-- Unpacks the leading hidden-pointer word and hidden-span preconditions from `S`. -/
+/-- A hidden-pointer result convention on `S` yields `HiddenUnpacked` preconditions. -/
 private theorem CCallSetup.unpack_hidden (S : CCallSetup) {b : Nat}
     (hr : S.conv.result = .hidden b) : ∃ h0 ws, HiddenUnpacked S h0 b ws := by
   obtain ⟨h0, ws, hw⟩ : ∃ h0 ws, S.words = h0 :: ws := by
@@ -2321,8 +2326,8 @@ private theorem CCallSetup.unpack_hidden (S : CCallSetup) {b : Nat}
     exact h.1
   exact ⟨h0, ws, ⟨hw, pw, hs, hbuf, argsRep, apartOk, hiddenWrite⟩⟩
 
-/-- Establishes `CCallRealised` when the result is returned through a hidden pointer at argument
-word `0`. -/
+/-- A C call satisfies `CCallRealised` when the result is returned through a hidden pointer at
+argument word `0`. -/
 private theorem CCallSetup.realises_hidden (S : CCallSetup) {b : Nat}
     (hr : S.conv.result = .hidden b) : ∃ out, CCallRealised S out := by
   obtain ⟨h0, ws, u⟩ := S.unpack_hidden hr
@@ -2420,12 +2425,15 @@ private structure CallViewOk (v : CallViewSite) : Prop where
           (hiddenSpan v.conv v.words).toList) =
       true
 
-/-- Decompose `(callView ...).represents = true` into named fields. -/
+/-- A represented `callView` satisfies `CallViewOk`. -/
 private theorem callView_ok {v : CallViewSite}
     (represents : (callView v.width v.sig v.conv v.vals v.words v.mem).represents = true) :
     CallViewOk v := by
   simp only [callView, Bool.and_eq_true, beq_iff_eq] at represents
-  exact ⟨represents.1.1.1, represents.1.1.2, represents.1.2, represents.2⟩
+  have ⟨hPrefix, apartOk⟩ := represents
+  have ⟨hCore, hiddenOk⟩ := hPrefix
+  have ⟨lenOk, argsRep⟩ := hCore
+  exact ⟨lenOk, argsRep, hiddenOk, apartOk⟩
 
 /-- A machine's call of the C entry that `CEntry.ofSig` makes from a signature realises Core's
 extern call of the function. Both answer from the oracle, and the machine's outcome, with its

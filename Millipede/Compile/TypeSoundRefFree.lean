@@ -94,8 +94,8 @@ returns. -/
 public theorem RetFrom.part {s : RetPartSite} (innerGhost : Ghost)
     (pre : RetPartPremises s innerGhost) :
     ∃ cv ∈ s.cvs, ∃ a, RetVisit s.ctx s.outerGhost s.val cv a := by
-  obtain ⟨cv, member, rest⟩ := pre.ok innerGhost s.st s.val s.outSt pre.returned
-  obtain ⟨a, rv⟩ := rest
+  obtain ⟨cv, member, hWitness⟩ := pre.ok innerGhost s.st s.val s.outSt pre.returned
+  obtain ⟨a, rv⟩ := hWitness
   exact ⟨cv, pre.within cv member, a, ⟨rv.isRet, rv.evals, rv.sameResult.trans pre.sameResult⟩⟩
 
 /-- `RetFrom` for `.letIn`. -/
@@ -221,15 +221,8 @@ private theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
       exact List.mem_cons_of_mem _ m
     · rfl
 
-/-- Scrutinee atom and case-value list of a `switch` expression for `switch_retFrom`. This is data. -/
-private structure SwitchRetHead where
-  /-- the scrutinee atom -/
-  scrut : Atom
-  /-- the case numerals matched by the arms -/
-  cases : List Nat
-
 /-- `RetFrom` for `.switch`. -/
-private theorem switch_retFrom {ctx : Ctx} {hd : SwitchRetHead} {arms : ExpList} {dflt : Exp}
+private theorem switch_retFrom {ctx : Ctx} {hd : SwitchHead} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsRetFrom ctx arms) (okDflt : RetFrom ctx dflt) :
     RetFrom ctx (.switch hd.scrut hd.cases arms dflt) := by
   intro g st v st' returned
@@ -411,7 +404,7 @@ private structure FnRefFreeSite where
   /-- the store at body completion -/
   st : State
 
-/-- Normal-completion case of `fn_refFree`: target cells and the returned value hold no
+/-- In the normal-completion case of `fn_refFree`, target cells and the returned value hold no
 reference. -/
 private theorem fn_refFree_normal {s : FnRefFreeSite} (chk : CheckedFn s.ctx.width s.fn s.tyB)
     (post :
@@ -420,56 +413,57 @@ private theorem fn_refFree_normal {s : FnRefFreeSite} (chk : CheckedFn s.ctx.wid
         true) :
     (∀ lvl < s.entry.targets.length, (s.st.cellAt lvl).all refFree = true) ∧
       refFree s.val = true := by
-  rcases s with ⟨ctx, fn, tyB, entry, world, val, st⟩
-  dsimp only at chk post ⊢
-  let g := Ghost.entry ctx.width (callSites fn.body) fn entry.targets.length
-  have sameCtx : g.ctx = entryCheck fn ctx.width := by simp [g, Ghost.entry, entryCheck]
-  obtain ⟨ty, targets, rest⟩ := Borrow.NoAlias.post_normal.mp post
-  have typedB := rest.1
-  have inv := rest.2.2
+  let g := Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length
+  have sameCtx : g.ctx = entryCheck s.fn s.ctx.width := by simp [g, Ghost.entry, entryCheck]
+  obtain ⟨ty, targets, hNormal⟩ := Borrow.NoAlias.post_normal.mp post
+  obtain ⟨typedB, -, inv⟩ := hNormal
   rw [sameCtx, chk.bodyTyped] at typedB
-  cases typedB
-  cases chk.resultEq ty rfl
+  have resEq : ty = s.fn.sig.result := chk.resultEq ty (Except.ok.inj typedB)
+  have noRef : Lower.Ty.holdsRef ty = false := by
+    rw [resEq]
+    exact chk.resultNoRef
   have len := inv.len
   simp [Ghost.value, Ghost.pushed, Ghost.pushVar, State.push, Check.Ctx.push, Ghost.entry] at len
   refine
     ⟨fun lvl lt => ?_,
-      Borrow.NoAlias.refFree_of_shapeOk chk.resultNoRef
-        (inv.shapes _ _ val (Ghost.varTy_pushed_top g _) ?_)⟩
+      Borrow.NoAlias.refFree_of_shapeOk noRef
+        (inv.shapes _ _ s.val (Ghost.varTy_pushed_top g _) ?_)⟩
   · have h := inv.targets lvl lt
-    have ne : lvl ≠ st.cells.length := by omega
+    have ne : lvl ≠ s.st.cells.length := by omega
     rwa [Borrow.NoAlias.cellAt_push, ite_eq_right ne] at h
   · simp [Borrow.NoAlias.cellAt_push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, g,
       Ghost.entry]
     omega
 
-/-- Early-return case of `fn_refFree`: target cells and the returned value hold no reference. -/
+/-- In the early-return case of `fn_refFree`, target cells and the returned value hold no
+reference. -/
 private theorem fn_refFree_ret {s : FnRefFreeSite} (chk : CheckedFn s.ctx.width s.fn s.tyB)
-    (keeps :
-      (∀
-          cv ∈
-            Borrow.NoAlias.cvisits s.ctx
-              (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length) s.fn.body
-              ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩,
-          cv.good = true) ∧
-        ∀ out,
-          s.fn.body.eval s.ctx ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩ =
-              some out →
-            (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length).post
-                s.fn.body out =
-              true)
+    (goodAll :
+      ∀
+        cv ∈
+          Borrow.NoAlias.cvisits s.ctx
+            (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length) s.fn.body
+            ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩,
+        cv.good = true)
+    (postAll :
+      ∀ out,
+        s.fn.body.eval s.ctx ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩ =
+            some out →
+          (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length).post s.fn.body
+              out =
+            true)
     (evalBody :
       s.fn.body.eval s.ctx ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩ =
         some ⟨.ret s.val, s.st⟩) :
     (∀ lvl < s.entry.targets.length, (s.st.cellAt lvl).all refFree = true) ∧
       refFree s.val = true := by
   let g := Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length
-  have post := keeps.2 ⟨.ret s.val, s.st⟩ evalBody
+  have post := postAll ⟨.ret s.val, s.st⟩ evalBody
   have inv := Ghost.inv_iff.mp (by rwa [Borrow.NoAlias.post_exit (by simp)] at post)
   refine ⟨inv.targets, ?_⟩
   obtain ⟨cv, member, hret⟩ := ret_from s.ctx s.fn.body g _ s.val s.st evalBody
   obtain ⟨a, rv⟩ := hret
-  have good := Borrow.NoAlias.good_iff.mp (keeps.1 cv member)
+  have good := Borrow.NoAlias.good_iff.mp (goodAll cv member)
   obtain ⟨_, typedRet⟩ := good.typed
   rw [rv.isRet] at typedRet
   have atomTy := Lower.Sim.typed_ret typedRet
@@ -509,7 +503,7 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
       exact fn_refFree_normal (s := ⟨ctx, f, tyB, entry, world, v, st⟩) chk (keeps.2 _ evalBody)
     case ret v =>
       subst resultIs
-      exact fn_refFree_ret (s := ⟨ctx, f, tyB, entry, world, v, st⟩) chk keeps evalBody
+      exact fn_refFree_ret (s := ⟨ctx, f, tyB, entry, world, v, st⟩) chk keeps.1 keeps.2 evalBody
   refine ⟨resultFree, finalValues_refFree (fun k lt => ?_) finalsIs⟩
   rw [Nat.zero_add]
   have ltTgt : k < entry.targets.length := by

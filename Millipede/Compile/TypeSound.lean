@@ -370,20 +370,19 @@ public structure RefPairOk (frame : TyFrame) (ty : Ty) (v : Val) (pair : RefPair
   /-- the second component is a well-typed reference or slice -/
   secondOk : RefOk frame pair.tyB pair.valB
 
-/-- A value is of its type in `frame`: a value of a type without references fits it, and one of a
-type that holds references is a reference or a slice of its type, or a pair of them from a double
-borrow. This is a `Prop`. -/
+/-- A value of a reference-free type fits its type in `frame`, while a value of a reference-bearing
+type is a reference, a slice, or a pair of them from a double borrow. This is a `Prop`. -/
 public def ValOk (frame : TyFrame) (ty : Ty) (v : Val) : Prop :=
   if Lower.Ty.holdsRef ty then RefOk frame ty v ∨ ∃ pair : RefPair, RefPairOk frame ty v pair
   else Fits ty v frame.width
 
-/-- Unfolds `ValOk` when the type holds references. -/
+/-- `ValOk` on a reference-bearing type reduces to `RefOk` or a `RefPairOk` witness. -/
 public theorem valOk_ref {frame : TyFrame} {ty : Ty} {v : Val}
     (holds : Lower.Ty.holdsRef ty = true) :
     ValOk frame ty v ↔ RefOk frame ty v ∨ ∃ pair : RefPair, RefPairOk frame ty v pair := by
   simp only [ValOk, holds, ↓reduceIte]
 
-/-- Unfolds `ValOk` when the type holds no reference. -/
+/-- `ValOk` on a reference-free type reduces to `Fits`. -/
 private theorem valOk_fits {frame : TyFrame} {ty : Ty} {v : Val}
     (noRef : Lower.Ty.holdsRef ty = false) : ValOk frame ty v ↔ Fits ty v frame.width := by
   simp only [ValOk, noRef, Bool.false_eq_true, ↓reduceIte]
@@ -599,7 +598,7 @@ public theorem StoreOk.get {env : TyEnv} {st : State} {path : Path} {ty : Ty}
     omega
   exact ⟨w, by simp [State.get, cellIs, got], ok.move ⟨rfl, .inl hle, fun _ _ => rfl⟩⟩
 
-/-- A write target in the store: the path written, its target type, and the new value. This is
+/-- A store write target holding the destination path, its target type, and the new value. This is
 data. -/
 public structure StoreWrite where
   /-- the path being written -/
@@ -739,11 +738,11 @@ public abbrev Scope.env (scope : Scope) : TyEnv :=
 public abbrev Scope.top (scope : Scope) : TyFrame :=
   scope.env.top
 
-/-- Pushes one variable onto both the checker context and the cell types of `scope`. -/
+/-- `Scope.push` adds one variable onto both the checker context and the cell types of `scope`. -/
 public abbrev Scope.push (scope : Scope) (var : Check.Var) : Scope :=
   ⟨scope.check.push var.ty var.binder, scope.tys ++ [var.ty]⟩
 
-/-- Sets the `inLoop` flag on `scope`'s checker context. -/
+/-- `Scope.withLoop` sets the `inLoop` flag on `scope`'s checker context. -/
 public abbrev Scope.withLoop (scope : Scope) (flag : Bool) : Scope :=
   ⟨{ scope.check with inLoop := flag }, scope.tys⟩
 
@@ -905,8 +904,6 @@ private theorem Scope.Ok.place_index {scope : Scope} {st : State} {p : IndexPlac
   have ok := pre.ok
   have typed := pre.typed
   have resolved := pre.resolved
-  rcases p with ⟨base, a, ty, path⟩
-  dsimp only at ih typed resolved ⊢
   simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
   obtain ⟨baseTy, baseTyped, typed⟩ :=
     Borrow.NoAlias.bind_eq_ok (Borrow.NoAlias.expectAtom_bind typed)
@@ -918,21 +915,23 @@ private theorem Scope.Ok.place_index {scope : Scope} {st : State} {p : IndexPlac
   obtain ⟨root, found, selected⟩ := to.selected
   split at typed <;> try exact absurd typed Borrow.NoAlias.throw_ne_ok
   · rename_i elem len
-    cases Borrow.NoAlias.pure_eq_ok typed
+    have hty : p.ty = elem := Borrow.NoAlias.pure_eq_ok typed
     rw [got] at resolved
     rcases okW.cases with ⟨-, fits⟩ | ref | ⟨_, pairOk⟩
     · obtain ⟨es, arr⟩ := fits_arr.mp fits
       rw [arr.valEq] at resolved
       simp only at resolved
-      split at resolved <;> cases resolved
+      split at resolved <;> try cases resolved
       rename_i ilt
+      have hpath : ⟨basePath.root, basePath.sel ++ [i]⟩ = p.path := Option.some.inj resolved
       have iLtLen : i < len := by
         rw [← arr.lengthEq]
         exact ilt
+      rw [← hpath, hty]
       exact ⟨to.rootLt, root, found, by simp [select_append, selected, Ty.select, iLtLen]⟩
     · simp [RefOk] at ref
     · cases pairOk.tyEq
-  · cases Borrow.NoAlias.pure_eq_ok typed
+  · have hty := Borrow.NoAlias.pure_eq_ok typed
     rw [got] at resolved
     have ref := okW.asSlice
     cases w <;> simp only [RefOk] at ref
@@ -940,7 +939,9 @@ private theorem Scope.Ok.place_index {scope : Scope} {st : State} {p : IndexPlac
     rename_i array start len
     obtain ⟨n, fits, arrTo⟩ := ref.inArray
     obtain ⟨arrRoot, arrFound, arrSelected⟩ := arrTo.selected
-    split at resolved <;> cases resolved
+    split at resolved <;> try cases resolved
+    have hpath : ⟨array.root, array.sel ++ [start + i]⟩ = p.path := Option.some.inj resolved
+    rw [← hpath, hty]
     exact
       ⟨arrTo.rootLt, arrRoot, arrFound, by
         simp only [select_append, arrSelected, Option.bind_some, Ty.select,
@@ -993,5 +994,21 @@ public theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     simp only at resolved
     cases resolved
     exact ref.2
+
+/-- Scrutinee atom and case-value list of a `switch` expression. This is data. -/
+public structure SwitchHead where
+  /-- the scrutinee atom -/
+  scrut : Atom
+  /-- the case numerals matched by the arms -/
+  cases : List Nat
+
+/-- A `switch` expression bundled into its header, case arms, and default branch. This is data. -/
+public structure SwitchExpr where
+  /-- the scrutinee atom and case list -/
+  head : SwitchHead
+  /-- the case arms -/
+  arms : ExpList
+  /-- the default branch -/
+  dflt : Exp
 
 end Millipede.TypeSound

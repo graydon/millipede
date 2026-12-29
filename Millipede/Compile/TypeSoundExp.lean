@@ -195,7 +195,7 @@ public structure TickSubOk (ctx : Ctx) (parent : RunTarget) (e' : Exp) : Prop wh
   /-- every call site of `e'` is a call site of `parent.exp` -/
   calls : ∀ x ∈ callSites e', x ∈ callSites parent.exp
 
-/-- Restricts a `Run` to a sub-expression evaluated in the same scope after one tick. -/
+/-- A `Run` restricts to a sub-expression evaluated in the same scope after one tick. -/
 public theorem Run.tickSub {ctx : Ctx} {scope : Scope} {e e' : Exp} {st : State}
     (run : Run ctx scope e st) (sub : TickSubOk ctx ⟨scope, e, st⟩ e') : Run ctx scope e' st.tick :=
   run.sub (parent := ⟨scope, e, st⟩) (child := ⟨scope, e', st.tick⟩)
@@ -484,8 +484,8 @@ private theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
 private theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk ty args) := by
   intro scope st t out run typed eval
   have mk := Lower.Sim.typed_mk typed
-  obtain ⟨rfl, noRef, rest⟩ := mk
-  obtain ⟨tys, checked, shape⟩ := rest
+  obtain ⟨rfl, noRef, mkArgs⟩ := mk
+  obtain ⟨tys, checked, shape⟩ := mkArgs
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨vs, got, rfl⟩ := eval
   have each := run.ok.args checked got
@@ -513,10 +513,10 @@ private theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
     rename_i hlt
     omega
   have ctor := Lower.Sim.typed_ctor typed
-  obtain ⟨rfl, noRef, r1⟩ := ctor
-  obtain ⟨payloads, name, r2⟩ := r1
-  obtain ⟨pty, rfl, r3⟩ := r2
-  obtain ⟨found, typedP⟩ := r3
+  obtain ⟨rfl, noRef, hEnum⟩ := ctor
+  obtain ⟨payloads, name, hPayload⟩ := hEnum
+  obtain ⟨pty, rfl, hChecked⟩ := hPayload
+  obtain ⟨found, typedP⟩ := hChecked
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨v, got, rfl⟩ := eval
   have ptyNoRef := holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) found
@@ -694,13 +694,13 @@ private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : 
               tb = some tv → tv = ty ∧ Check.typeOf (scope.push ⟨ty, .local⟩).check body = .ok t) ∧
             Run ctx scope bound st.tick :=
     fun run typed => by
-    obtain ⟨tb, typedB, rest⟩ := Lower.Sim.typed_let typed
+    obtain ⟨tb, typedB, hLet⟩ := Lower.Sim.typed_let typed
     exact
-      ⟨tb, typedB, rest.2,
+      ⟨tb, typedB, hLet.2,
         run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [callSites, m]⟩⟩
   refine ⟨fun scope st t out run typed eval => ?_, fun scope st t run typed x member => ?_⟩
-  · obtain ⟨tb, typedB, rest⟩ := setup run typed
-    obtain ⟨someB, runB⟩ := rest
+  · obtain ⟨tb, typedB, hBound⟩ := setup run typed
+    obtain ⟨someB, runB⟩ := hBound
     simp only [Exp.eval] at eval
     cases evalB : bound.eval ctx st.tick with
     | none => simp [evalB] at eval
@@ -724,8 +724,8 @@ private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : 
         simp only [evalB, Option.some.injEq] at eval
         subst eval
         exact postB.ofExit nofun
-  · obtain ⟨tb, typedB, rest⟩ := setup run typed
-    obtain ⟨someB, runB⟩ := rest
+  · obtain ⟨tb, typedB, hBound⟩ := setup run typed
+    obtain ⟨someB, runB⟩ := hBound
     simp only [visits, List.mem_cons, List.mem_append] at member
     rcases member with (rfl | member) | member
     · exact ⟨scope, t, ⟨run, typed⟩⟩
@@ -752,7 +752,7 @@ private structure AssignTyped (c : Check.Ctx) (p : Place) (rhs : Exp) (ty : Opti
   /-- whenever `rhs` finishes with `r`, `r = targetTy` and `ty = some .unit` -/
   someRhs : ∀ r, rhsTy = some r → r = targetTy ∧ ty = some .unit
 
-/-- Unpacks `Check.typeOf c (.assign p rhs) = .ok ty` into `AssignTyped`. -/
+/-- A checked assignment `.assign p rhs` yields an `AssignTyped` witness. -/
 private theorem unpack_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {ty : Option Ty}
     (typed : Check.typeOf c (.assign p rhs) = .ok ty) : ∃ t tyR, AssignTyped c p rhs ty t tyR := by
   simp only [Check.typeOf] at typed
@@ -994,8 +994,8 @@ public theorem matchEnum_arm_run {s : MatchArmStep} (pre : MatchArmPremises s) :
   rw [pre.got] at got'
   cases got'
   obtain ⟨noRef, fits⟩ := okW.plain (fun _ => by simp [RefOk]) nofun
-  obtain ⟨_, _, rest⟩ := fits_enum.mp fits
-  obtain ⟨pty, ef⟩ := rest
+  obtain ⟨_, _, hEnum⟩ := fits_enum.mp fits
+  obtain ⟨pty, ef⟩ := hEnum
   have same := ef.valEq
   cases same
   obtain ⟨tk, typedArm, joined⟩ := Lower.Sim.armsTy_at typed' pre.found ef.payloadAt
@@ -1046,13 +1046,6 @@ private theorem matchEnum_sound {ctx : Ctx} {scrut : Place} {arms : ExpList}
           ⟨run, typed, resolved, got, found⟩
       exact (okArms.at found).2 _ _ tk ready.armRun ready.armTyped x member
 
-/-- Scrutinee atom and case-value list of a `switch` expression. This is data. -/
-private structure SwitchHead where
-  /-- the scrutinee atom -/
-  scrut : Atom
-  /-- the case numerals matched by the arms -/
-  cases : List Nat
-
 /-- Unpacked arm and default branch types of a checked `switch` expression. This is proof-only
 evidence. -/
 private structure SwitchTypes (c : Check.Ctx) (n : Nat) (arms : ExpList) (dflt : Exp)
@@ -1066,7 +1059,8 @@ private structure SwitchTypes (c : Check.Ctx) (n : Nat) (arms : ExpList) (dflt :
   /-- a normal default type equals `ty` -/
   joinDflt : ∀ t, dfltT = some t → ty = some t
 
-/-- Extracts `SwitchTypes` directly from a checked `.switch` expression. -/
+/-- A checked `.switch` expression yields a `SwitchTypes` witness for its arms and default
+branch. -/
 private theorem unpack_switch {c : Check.Ctx} {hd : SwitchHead} {arms : ExpList} {dflt : Exp}
     {ty : Option Ty} (typed : Check.typeOf c (.switch hd.scrut hd.cases arms dflt) = .ok ty) :
     ∃ armsT dfltT, SwitchTypes c hd.cases.length arms dflt ty armsT dfltT := by
@@ -1139,8 +1133,8 @@ private theorem switch_sound {ctx : Ctx} {hd : SwitchHead} {arms : ExpList} {dfl
             ⟨fun _ m => by simp [visits, gotN, none, m], fun _ m => by simp [callSites, m]⟩)
           sw.dfltTyped x member
 
-/-- Context for proving loop iteration soundness in `iterate_sound`. This is data. -/
-private structure LoopIterCtx where
+/-- Context for proving loop iteration soundness. This is data. -/
+public structure LoopIterCtx where
   /-- the Core execution context -/
   ctx : Ctx
   /-- the scope enclosing the loop -/
@@ -1152,12 +1146,9 @@ private structure LoopIterCtx where
   /-- the exclusive upper bound of the loop -/
   hi : Nat
 
-/-- Premises for `iterate_sound`. This is proof-only evidence. -/
-private structure LoopIterPremises (c : LoopIterCtx) : Prop where
-  /-- the loop body satisfies `ExpSound` -/
-  okBody : ExpSound c.ctx c.body
-  /-- the upper bound fits in `c.scalar` -/
-  hiLt : c.hi < c.scalar.size c.scope.check.width
+/-- Body typing and per-iteration `Run` facts shared across loop iteration proofs. This is
+proof-only evidence. -/
+public structure LoopIterBodyOk (c : LoopIterCtx) : Prop where
   /-- each in-bounds iteration satisfies `Run` -/
   runBody :
     ∀ i st,
@@ -1172,7 +1163,8 @@ private structure LoopIterPremises (c : LoopIterCtx) : Prop where
       Check.typeOf ((c.scope.push ⟨.scalar c.scalar, .counter⟩).withLoop true).check c.body = .ok tb
 
 /-- The iterations of a loop keep the types and have typed visits. -/
-private theorem iterate_sound {c : LoopIterCtx} (pre : LoopIterPremises c) :
+private theorem iterate_sound {c : LoopIterCtx} (okBody : ExpSound c.ctx c.body)
+    (bodyOk : LoopIterBodyOk c) :
     ∀ count counter st,
       count = 0 ∨ counter + count ≤ c.hi →
         StoreOk c.scope.env st →
@@ -1200,22 +1192,22 @@ private theorem iterate_sound {c : LoopIterCtx} (pre : LoopIterPremises c) :
       exact ⟨store, _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩, fun x member => by
       simp [visitIterate] at member⟩
   | count + 1, counter, st, within, store, below => by
-    obtain ⟨tb, typed⟩ := pre.typedBody
+    obtain ⟨tb, typed⟩ := bodyOk.typedBody
     simp only [visitIterate, List.mem_append] at below
-    have run := pre.runBody counter st (by omega) store (fun x member => below x (.inl member))
+    have run := bodyOk.runBody counter st (by omega) store (fun x member => below x (.inl member))
     refine ⟨fun out iterated => ?_, fun x member => ?_⟩
     · simp only [Exp.iterate] at iterated
       cases evalBody : c.body.eval c.ctx (st.push (.scalar c.scalar counter)) with
       | none => simp [evalBody] at iterated
       | some outBody =>
-        obtain ⟨store', post⟩ := pre.okBody.1 _ _ tb outBody run typed evalBody
+        obtain ⟨store', post⟩ := okBody.1 _ _ tb outBody run typed evalBody
         rcases outBody with ⟨signal, st'⟩
         cases signal with
         | normal _
         | cont =>
           simp only [evalBody, Option.map_some, Outcome.pop] at iterated below post
           exact
-            (iterate_sound pre count (counter + 1) _ (by omega) store'.pop
+            (iterate_sound okBody bodyOk count (counter + 1) _ (by omega) store'.pop
                   (fun x member => below x (.inr member))).1
               out iterated
         | brk =>
@@ -1228,18 +1220,18 @@ private theorem iterate_sound {c : LoopIterCtx} (pre : LoopIterPremises c) :
           exact ⟨store'.pop, post⟩
     · simp only [visitIterate, List.mem_append] at member
       rcases member with member | member
-      · exact pre.okBody.2 _ _ tb run typed x member
+      · exact okBody.2 _ _ tb run typed x member
       cases evalBody : c.body.eval c.ctx (st.push (.scalar c.scalar counter)) with
       | none => simp [evalBody] at member
       | some outBody =>
-        obtain ⟨store', -⟩ := pre.okBody.1 _ _ tb outBody run typed evalBody
+        obtain ⟨store', -⟩ := okBody.1 _ _ tb outBody run typed evalBody
         rcases outBody with ⟨signal, st'⟩
         cases signal with
         | normal _
         | cont =>
           simp only [evalBody, Option.map_some, Outcome.pop] at below member
           exact
-            (iterate_sound pre count (counter + 1) _ (by omega) store'.pop
+            (iterate_sound okBody bodyOk count (counter + 1) _ (by omega) store'.pop
                   (fun x member => below x (.inr member))).2
               x member
         | brk
@@ -1298,7 +1290,7 @@ public structure LoopBodyReady (s : LoopBodyStep) : Prop where
         Run s.ctx ((s.scope.push ⟨.scalar s.scalar, .counter⟩).withLoop true) s.body
           (st'.push (.scalar s.scalar i))
 
-/-- Unpacks a checked `loop` into `LoopBodyReady`. -/
+/-- A checked `loop` yields a `LoopBodyReady` witness for its body and iterations. -/
 public theorem loop_body_run {s : LoopBodyStep} (pre : LoopBodyPremises s) : LoopBodyReady s := by
   obtain ⟨tyUnit, -, typedBody⟩ := Lower.Sim.typed_loop pre.typed
   have typedHi : Check.atomTy s.scope.check s.hi = .ok (.scalar s.scalar) := by
@@ -1334,9 +1326,8 @@ private theorem loop_sound {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat}
     rw [hty]
     have hBound : h - l = 0 ∨ l + (h - l) ≤ h := by omega
     exact
-      (iterate_sound (c := ⟨ctx, scope, s, body, h⟩)
-            ⟨okBody, ready.hiLt, ready.runBody, ready.typedBody⟩ (h - l) l st.tick hBound
-            (run.ok.cells (st' := st.tick) rfl).store
+      (iterate_sound (c := ⟨ctx, scope, s, body, h⟩) okBody ⟨ready.runBody, ready.typedBody⟩ (h - l)
+            l st.tick hBound (run.ok.cells (st' := st.tick) rfl).store
             (fun x member =>
               run.below x (by simp [visits, run.width, gotL, gotH, small, member]))).1
         out eval
@@ -1351,9 +1342,8 @@ private theorem loop_sound {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat}
       loop_body_run (s := ⟨ctx, scope, s, lo, hi, limit, body, st, ty, h⟩) ⟨run, typed, gotH⟩
     have hBound : h - l = 0 ∨ l + (h - l) ≤ h := by omega
     exact
-      (iterate_sound (c := ⟨ctx, scope, s, body, h⟩)
-            ⟨okBody, ready.hiLt, ready.runBody, ready.typedBody⟩ (h - l) l st.tick hBound
-            (run.ok.cells (st' := st.tick) rfl).store
+      (iterate_sound (c := ⟨ctx, scope, s, body, h⟩) okBody ⟨ready.runBody, ready.typedBody⟩ (h - l)
+            l st.tick hBound (run.ok.cells (st' := st.tick) rfl).store
             (fun x member =>
               run.below x (by simp [visits, run.width, gotL, gotH, small, member]))).2
         x member
