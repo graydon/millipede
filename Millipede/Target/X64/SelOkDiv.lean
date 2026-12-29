@@ -12,7 +12,7 @@ discharge the `udiv`, `urem`, `sdiv`, `srem`, and `mulhu` arms of `SelTarget.Pat
 
 ## Theorem map
 
-The proof is organized into four layers, each feeding the next.
+The proof builds from register-save helpers up to the two public pattern theorems.
 
 - `run_saves` and `run_restores` save and restore the live subset of `{rax, rdx}` in frame save
   slots.
