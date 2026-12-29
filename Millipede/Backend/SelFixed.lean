@@ -173,65 +173,118 @@ public def FixedTrapReady (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg
       linuxSyscallArity number.toNat = some rest.length ∧
       ∀ i (h : i < rest.length) (h' : i < argRegs.length), t.regs state argRegs[i] = some rest[i]
 
-/-- **The setup of a system call puts its number and arguments in their registers**, changing
-only registers of the save order and scratch registers: the parallel move of
-`parallelMove_runs` between the argument registers and the operands' spots, then the number. -/
+/-- Unpacked result of `SetupFacts.accepts` split into the syscall number and remaining argument
+operands. This holds both data and proof-only evidence. -/
+private structure SetupAccepted {t : SelTarget} (argRegs : List t.Reg)
+    (numCode : Nat → List t.Instr) (ctx : SelCtx t.Reg) (args : List (Lin.Operand (Loc t.Reg)))
+    (code : List t.Instr) where
+  /-- generic syscall number -/
+  number : Nat
+  /-- first Lin operand carrying the syscall number -/
+  first : Lin.Operand (Loc t.Reg)
+  /-- remaining Lin argument operands -/
+  rest : List (Lin.Operand (Loc t.Reg))
+  /-- target-native syscall number -/
+  native : Nat
+  /-- emitted parallel-move instructions for `rest` -/
+  argCode : List t.Instr
+  /-- `args` begins with `first` followed by `rest` -/
+  argsEq : args = first :: rest
+  /-- `first` lowers to the immediate `number` -/
+  firstSrc : ctx.src first = .imm number
+  /-- `native` maps canonically to `number` -/
+  canonical : genericCanonical native = some number
+  /-- `number` fits in 32 bits -/
+  small : number < 2 ^ 32
+  /-- `rest` has the expected syscall arity -/
+  arity : linuxSyscallArity number = some rest.length
+  /-- `parallelMove` emits `argCode` for `rest` -/
+  moved : t.kit.parallelMove t.kit.temp (regMoves argRegs (rest.map ctx.src)) = .ok argCode
+  /-- `code` concatenates `argCode` and `numCode native` -/
+  codeEq : code = argCode ++ numCode native
+
+/-- Inputs to `SetupFacts.accepts_split`: the selection context, Lin argument operands, emitted
+setup code, and acceptance proof. This holds both data and proof-only evidence. -/
+private structure SetupAcceptReq (t : SelTarget) where
+  /-- selection context for the enclosing function -/
+  ctx : SelCtx t.Reg
+  /-- Lin argument operands of the syscall -/
+  args : List (Lin.Operand (Loc t.Reg))
+  /-- emitted syscall setup instructions -/
+  code : List t.Instr
+  /-- `syscallSetup` accepted the lowered operands with `code` -/
+  selected : t.kit.syscallSetup ctx (args.map ctx.src) = .ok code
+
+/-- An accepted syscall setup unpacks into a named `SetupAccepted` witness. -/
+private theorem SetupFacts.accepts_split {t : SelTarget} {argRegs : List t.Reg} {numReg : t.Reg}
+    {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode)
+    (req : SetupAcceptReq t) :
+    Nonempty (SetupAccepted argRegs numCode req.ctx req.args req.code) := by
+  match facts.accepts req.ctx _ req.code req.selected with
+  |
+  ⟨number, _, native, argCode, hargs, hnative, arity, moved,
+      codeEq⟩ =>
+    obtain ⟨canonical, small⟩ := genericNumber_canonical hnative
+    match List.map_eq_cons_iff.mp hargs with
+    |
+    ⟨first, rest, argsEq, firstSrc, restEq⟩ =>
+      subst restEq
+      exact
+        ⟨{ number, first, rest, native, argCode, argsEq, firstSrc, canonical, small,
+           arity := by simpa [List.length_map] using arity, moved, codeEq }⟩
+
+/-- The setup of a system call puts its number and arguments in their registers, changing only
+registers of the save order and scratch registers, via the parallel move of `parallelMove_runs`
+between the argument registers and the operands' spots followed by the number. -/
 public theorem SetupFacts.runs {t : SelTarget} {argRegs : List t.Reg} {numReg : t.Reg}
     {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode) :
     t.SetupRunsFor (t.FixedTrapReady argRegs numReg) := by
   intro ctx base state args code vals hwb selected body argsOk held
-  match facts.accepts ctx _ code selected with
-  |
-  ⟨number, srcs, native, argCode, hargs, hnative, arity, moved,
-      hcodeEq⟩ =>
-    subst hcodeEq
-    obtain ⟨canonical, small⟩ := genericNumber_canonical hnative
-    match List.map_eq_cons_iff.mp hargs with
-    |
-    ⟨first, rest, hargsEq, hfirst, hrestEq⟩ =>
-      subst hargsEq
-      subst hrestEq
-      simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at held
-      rw [hfirst] at held
-      simp only [srcValue, Option.bind_some] at held
-      cases hrestVals : (rest.map ctx.src).mapM (t.srcValue state) with
-      | none => simp [hrestVals] at held
-      | some restVals =>
-        simp only [hrestVals, Option.bind_some, Option.some.injEq] at held
-        subst held
-        obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
-        simp only [List.length_map] at lengths arity
-        let rc : t.RegMovesCtx := ⟨ctx, base, state, argRegs, rest, restVals, argCode⟩
-        obtain ⟨moved', regOut⟩ :=
-          regMoves_run facts.moveLaws (c := rc)
-            { alloc := facts.alloc
-              hwb
-              body
-              nodup := facts.nodup
-              dstAlloc := fun r h => (facts.regsOk r h).1
-              argsOk := fun arg h => argsOk arg (List.mem_cons_of_mem _ h)
-              len := lengths
-              held := fun i hi hi' => by
-                have hitem := each i (by simpa using hi) hi'
-                simpa [rc, List.getElem_map] using hitem
-              hcode := moved }
-        obtain ⟨regs, writes, which⟩ := regOut.writes
-        obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
-        have hltNum : number < 2 ^ t.wordBits := by
-          have h32 : number < 2 ^ 32 := small
-          rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
-        refine
-          ⟨next, regOut.straight.append runNum.straight,
-            ⟨_, restVals, native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using canonical, numHeld,
-              by simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using arity, fun i h h' => ?_⟩,
-            regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp),
-            fun r hr => ?_⟩
-        · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
-          exact regOut.regsHeld i h' h
-        · rcases List.mem_append.mp hr with hr | hr
-          · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
-          · cases List.mem_singleton.mp hr
-            exact .inl facts.numSaved
+  obtain ⟨acc⟩ := facts.accepts_split ⟨ctx, args, code, selected⟩
+  dsimp only at acc
+  rw [acc.codeEq]
+  rw [acc.argsEq] at argsOk held
+  simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at held
+  rw [acc.firstSrc] at held
+  simp only [srcValue, Option.bind_some] at held
+  cases hrestVals : (acc.rest.map ctx.src).mapM (t.srcValue state) with
+  | none => simp [hrestVals] at held
+  | some restVals =>
+    simp only [hrestVals, Option.bind_some, Option.some.injEq] at held
+    subst held
+    obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
+    simp only [List.length_map] at lengths
+    let rc : t.RegMovesCtx := ⟨ctx, base, state, argRegs, acc.rest, restVals, acc.argCode⟩
+    obtain ⟨moved', regOut⟩ :=
+      regMoves_run facts.moveLaws (c := rc)
+        { alloc := facts.alloc
+          hwb
+          body
+          nodup := facts.nodup
+          dstAlloc := fun r h => (facts.regsOk r h).1
+          argsOk := fun arg h => argsOk arg (List.mem_cons_of_mem _ h)
+          len := lengths
+          held := fun i hi hi' => by
+            have hitem := each i (by simpa using hi) hi'
+            simpa [rc, List.getElem_map] using hitem
+          hcode := acc.moved }
+    obtain ⟨regs, writes, which⟩ := regOut.writes
+    obtain ⟨next, runNum, numHeld⟩ := facts.number acc.native moved'
+    have hltNum : acc.number < 2 ^ t.wordBits := by
+      have h32 : acc.number < 2 ^ 32 := acc.small
+      rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
+    refine
+      ⟨next, regOut.straight.append runNum.straight,
+        ⟨_, restVals, acc.native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using acc.canonical,
+          numHeld, by simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using acc.arity, fun i h h' => ?_⟩,
+        regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp), fun r hr =>
+        ?_⟩
+    · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
+      exact regOut.regsHeld i h' h
+    · rcases List.mem_append.mp hr with hr | hr
+      · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
+      · cases List.mem_singleton.mp hr
+        exact .inl facts.numSaved
 
 /-! ## The prologue and the epilogue -/
 

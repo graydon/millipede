@@ -681,6 +681,40 @@ private structure ReturnFinishReq (t : SelTarget) (c : ReturnFinishCtx t) : Prop
   /-- the moves and epilogue ran to `c.prefData.left` -/
   prefixOut : ReturnPrefixOut t c.pre c.prefData
 
+/-- One machine `ret` step from `c.prefData.left` unpacks into a `RetStepOut` bundle. -/
+private theorem return_ret_step {t : SelTarget} (tp : t.TargetProof) {c : ReturnFinishCtx t}
+    (req : ReturnFinishReq t c) :
+    ∃ final,
+      t.step c.pre.image.env
+            (t.withPc c.prefData.left
+              (codeAddr c.pre.image.placement c.pre.image.asm
+                (t.patternStart c.pre.image.fn c.pre.lin.pc + c.pre.code.length +
+                  (t.kit.leave (t.frameOf c.pre.image.fn)).length)
+                t.wordBits)) =
+          some final ∧
+        RetStepOut t c.pre.run c.prefData.left final := by
+  have leftMem : t.mem c.prefData.left = t.mem c.pre.mach :=
+    req.prefixOut.epilogue.mem.trans req.prefixOut.moves.writes.choose_spec.1.mem_eq
+  have hret :=
+    tp.patterns.ret_step c.pre.image.env c.pre.image.placement c.pre.image.instrs c.pre.image.asm _
+      _ c.pre.run.retAddr _
+      (by
+        rw [tp.laws.mem_withPc, leftMem]
+        exact req.placed.placedIn req.at_.codeIn)
+      req.retAt (tp.laws.pc_withPc _ _) (by rw [tp.laws.exitStatus_withPc, req.prefixOut.exitLeft])
+      ((tp.laws.retAt_withPc _ _ _).mpr req.prefixOut.retLeft)
+      (by
+        rw [tp.laws.regs_withPc]
+        exact req.prefixOut.spLeft)
+  match hret with
+  |
+  ⟨final, stepRet, pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal,
+      exitFinal⟩ =>
+    simp only [tp.laws.regs_withPc, tp.laws.mem_withPc, tp.laws.undef_withPc,
+      tp.laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
+    exact
+      ⟨final, stepRet, ⟨pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩⟩
+
 /-- The `ret` instruction completes the return sequence from `c.prefData.left`. -/
 private theorem return_finish_step {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {c : ReturnFinishCtx t} (req : ReturnFinishReq t c) :
@@ -689,55 +723,37 @@ private theorem return_finish_step {t : SelTarget} (laws : t.Laws) (patterns : t
   have stackLe := req.at_.agrees.stackWritable.1
   have frameTop := req.at_.agrees.frameTop
   simp only [ctxOf_frame, EntryRun.frameAt] at frameTop stackLe noWrap
-  have leftMem : t.mem c.prefData.left = t.mem c.pre.mach :=
-    req.prefixOut.epilogue.mem.trans req.prefixOut.moves.writes.choose_spec.1.mem_eq
-  have hret :=
-    patterns.ret_step c.pre.image.env c.pre.image.placement c.pre.image.instrs c.pre.image.asm _ _
-      c.pre.run.retAddr _
-      (by
-        rw [laws.mem_withPc, leftMem]
-        exact req.placed.placedIn req.at_.codeIn)
-      req.retAt (laws.pc_withPc _ _) (by rw [laws.exitStatus_withPc, req.prefixOut.exitLeft])
-      ((laws.retAt_withPc _ _ _).mpr req.prefixOut.retLeft)
-      (by
-        rw [laws.regs_withPc]
-        exact req.prefixOut.spLeft)
-  match hret with
-  |
-  ⟨final, stepRet, pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal,
-      exitFinal⟩ =>
-    simp only [laws.regs_withPc, laws.mem_withPc, laws.undef_withPc,
-      laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
-    have spTopNat :
-      (c.pre.run.sp + BitVec.ofNat t.wordBits t.retBytes).toNat =
-        c.pre.run.sp.toNat + t.retBytes := by
-      rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
-    have hcountLe := req.prefixOut.countLe
-    have patLength := req.patLength
-    refine ⟨c.prefData.count + 1, final, ?_, ?_, ?_, ?_⟩
-    · simp at patLength hcountLe ⊢
+  obtain ⟨final, stepRet, retOut⟩ := return_ret_step ⟨laws, patterns⟩ req
+  have spTopNat :
+    (c.pre.run.sp + BitVec.ofNat t.wordBits t.retBytes).toNat =
+      c.pre.run.sp.toNat + t.retBytes := by
+    rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
+  have hcountLe := req.prefixOut.countLe
+  have patLength := req.patLength
+  refine ⟨c.prefData.count + 1, final, ?_, ?_, ?_, ?_⟩
+  · simp at patLength hcountLe ⊢
+    omega
+  · rw [stepN_add, req.prefixOut.ran, Option.bind_some]
+    simp [stepN, stepRet]
+  · refine
+      req.prefixOut.within.append req.prefixOut.ran
+        (SpWithin.one (req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
+          ⟨_, retOut.sp, ?_, ?_⟩)
+    · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [spTopNat]
       omega
-    · rw [stepN_add, req.prefixOut.ran, Option.bind_some]
-      simp [stepN, stepRet]
-    · refine
-        req.prefixOut.within.append req.prefixOut.ran
-          (SpWithin.one (req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
-            ⟨_, spFinal, ?_, ?_⟩)
-      · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-        rw [spTopNat]
-        omega
-      · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-        rw [spTopNat]
-        omega
-    · exact
-        return_exitOk laws (c :=
-          ⟨c.pre.image, c.pre.run, c.pre.need, c.pre.headed, c.pre.lin, c.pre.mach,
-            c.prefData.moved, c.prefData.left, final, c.pre.vals, c.out⟩)
-          { agrees := req.at_.agrees
-            retStep := req.retStep
-            moves := req.prefixOut.moves
-            epilogue := req.prefixOut.epilogue
-            ret := ⟨pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩ }
+    · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [spTopNat]
+      omega
+  · exact
+      return_exitOk laws (c :=
+        ⟨c.pre.image, c.pre.run, c.pre.need, c.pre.headed, c.pre.lin, c.pre.mach, c.prefData.moved,
+          c.prefData.left, final, c.pre.vals, c.out⟩)
+        { agrees := req.at_.agrees
+          retStep := req.retStep
+          moves := req.prefixOut.moves
+          epilogue := req.prefixOut.epilogue
+          ret := retOut }
 
 /-- Parameters for `selectReturn`. This is data. -/
 public structure SelectReturnCtx (t : SelTarget) where
