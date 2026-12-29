@@ -525,7 +525,7 @@ def importDecls (env : Environment) (target : String) (coreModule : Core.Module)
 
 /-- The current module's functions whose theorems are not all proved. -/
 def unprovedFns (env : Environment) : List Name :=
-  (moduleFns env).filter (!·.proved) |>.map (·.name)
+  (moduleFnsWithStatus env).filter (!·.proved) |>.map (·.name)
 
 /-- Compile the current module's own functions for a target against the declarations of the
 functions they import for it. -/

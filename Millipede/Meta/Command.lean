@@ -219,8 +219,10 @@ def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
     throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with the `all` \
       modifier, which sees the bodies of its functions; {link}"
   refuseForeignSyntax ref cmd
-  if cmd != "mp def" then
+  if cmd != "mp def" && cmd != "mp prove" then
     commitPendingAll
+  else
+    drainFinishedPending
 
 /-- Run the command `x` so that it records nothing when it fails: the environment is restored to
 what it was before `x`, so a failed `mp` command leaves no record of a function, a contract or a
@@ -404,15 +406,93 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
       | some t => some <$> appendConjunct t b
       | none => pure (some b)
 
-/-- Register `anchors` theorem signatures asynchronously on the main environment, run `act` in an
-async proof snapshot when `Elab.async` is enabled and `anchors` is non-empty, and commit the
-proved theorems and extension updates back to the main environment. `deferredNames` (`spec`,
-`safe`, `contract`) are recorded in `pendingProofsExt` only when they succeed. -/
+/-- Collect auxiliary private constants created between `envBefore` and `finalEnv` that `consts`
+depend on, in topological dependency order, excluding constants already in `consts` or `skip`. -/
+def collectPendingAux (envBefore finalEnv : Environment) (consts : Array ConstantInfo)
+    (skip : NameSet) : Array ConstantInfo :=
+  Id.run do
+    let before := envBefore.setExporting false
+    let after := finalEnv.setExporting false
+    let mut seen := skip
+    let mut order : Array ConstantInfo := #[]
+    for ci in consts do
+      if let some v := ci.value? (allowOpaque := true) then
+        if let some (s, o) := newConstants before after v (seen, order) then
+          seen := s
+          order := o
+      if let some (s, o) := newConstants before after ci.type (seen, order) then
+        seen := s
+        order := o
+    return order
+
+/-- Order `consts` so any constant referenced by another constant's type or value appears first
+(e.g. `spec` before `keeps` when `keeps` is derived from `spec`, or `keeps` before `spec` when
+`spec` cites `keeps`). -/
+def orderPendingConsts (consts : Array ConstantInfo) : Array ConstantInfo := Id.run do
+  let names : NameSet := consts.foldl (fun s ci => s.insert ci.name) {}
+  let mut done : NameSet := {}
+  let mut out : Array ConstantInfo := #[]
+  let mut remaining := consts.toList
+  for _ in [:consts.size] do
+    let (ready, later) := remaining.partition fun ci =>
+      let valUsed := (ci.value? (allowOpaque := true)).map (·.getUsedConstants) |>.getD #[]
+      (ci.type.getUsedConstants ++ valUsed).all fun n =>
+        n == ci.name || !names.contains n || done.contains n
+    if ready.isEmpty then
+      out := out ++ later.toArray
+      break
+    for ci in ready do
+      out := out.push ci
+      done := done.insert ci.name
+    remaining := later
+  return out
+
+/-- Package the deferred constants, private auxiliary lemmas, contract records, and proof status
+produced by an async worker into a `PendingProofs` value, merging with `prevTask?` when a later
+`mp prove` extends a prior `mp def` task. -/
+def buildPendingProofs (asyncOwner : Name) (anchorNames deferredNames : Array Name)
+    (envBaseForAux finalEnv : Environment) (prevTask? : Option (Task PendingProofs)) :
+    PendingProofs := Id.run do
+  let mut consts : Array ConstantInfo := #[]
+  let mut skip : NameSet := {}
+  for thmName in anchorNames do
+    skip := skip.insert thmName
+  for d in deferredNames do
+    skip := skip.insert d
+    if !(envBaseForAux.setExporting false).contains d then
+      if let some ci := (finalEnv.setExporting false).find? d then
+        consts := consts.push ci
+  consts := orderPendingConsts consts
+  let auxConsts := collectPendingAux envBaseForAux finalEnv consts skip
+  let localContracts := contractExt.getState (asyncMode := .local) finalEnv
+  let mut contracts : Array (Name × Name) := #[]
+  for n in anchorNames ++ deferredNames do
+    if let some owner := localContracts.find? n then
+      contracts := contracts.push (n, owner)
+  let status? := (proofStatusExt.getState (asyncMode := .local) finalEnv).find? asyncOwner
+  return match prevTask? with
+  | some pt =>
+    let prev := pt.get
+    { auxConsts := prev.auxConsts ++ auxConsts
+      consts := prev.consts ++ consts
+      contracts := prev.contracts ++ contracts
+      status? := status? <|> prev.status? : PendingProofs }
+  | none => { auxConsts, consts, contracts, status? : PendingProofs }
+
+/-- Register `anchors` theorem signatures asynchronously on the main environment, run `anchorAct`
+and commit `anchors` to the main kernel environment immediately, then await `waitFns` inside the
+worker and run `bodyAct` to produce `deferredNames` (`spec`, `safe`, `contract`, `keeps`, `atomic`).
+Splitting `anchorAct` from `waitFns` ensures `commitCheckEnv` never imports callee theorems into
+the main kernel environment before `commitPendingFor` installs them on the main thread. -/
 def runProofsAsync (desc : String) (asyncOwner : Name) (isPublic : Bool)
     (anchors : Array (Name × Expr)) (deferredNames : Array Name)
-    (act : CommandElabM Unit) : CommandElabM Unit := do
-  if !(Elab.async.get (← getOptions)) || anchors.isEmpty then
-    act
+    (anchorAct : CommandElabM Unit) (waitFns : List Name) (bodyAct : CommandElabM Unit)
+    (stx? : Option Syntax := none)
+    (prevTask? : Option (Task PendingProofs) := none) : CommandElabM Unit := do
+  if !(Elab.async.get (← getOptions)) then
+    anchorAct
+    commitPendingFor waitFns
+    bodyAct
     return
   let envBefore ← getEnv
   let mut anchorResults : Array (Name × Expr × Environment.AddConstAsyncResult) := #[]
@@ -422,31 +502,78 @@ def runProofsAsync (desc : String) (asyncOwner : Name) (isPublic : Bool)
     res.commitSignature { name := thmName, levelParams := [], type := stmtTy }
     setEnv res.mainEnv
     anchorResults := anchorResults.push (thmName, stmtTy, res)
-  let provedPromise ← IO.Promise.new (α := Array ConstantInfo)
-  modifyEnv (pendingProofsExt.modifyState · (·.insert asyncOwner (provedPromise.resultD #[])))
+  let provedPromise ← IO.Promise.new (α := PendingProofs)
+  modifyEnv (pendingProofsExt.modifyState · (·.insert asyncOwner (provedPromise.resultD {})))
   let cancelTk ← IO.CancelToken.new
+  let commitAnchors (aEnv : Environment) : IO Unit := do
+    for (thmName, stmtTy, res) in anchorResults do
+      if ((aEnv.setExporting false).find? thmName).isSome then
+        let exportedInfo? :=
+          if isPublic then
+            some (.axiomInfo
+              { name := thmName, levelParams := [], type := stmtTy, isUnsafe := false })
+          else none
+        res.commitConst aEnv (exportedInfo? := exportedInfo?)
+        res.commitCheckEnv aEnv
   let snapAct ← Command.wrapAsyncAsSnapshot (cancelTk? := cancelTk) (desc := desc) fun () => do
     setEnv (currentAsyncOwnerExt.setState (inAsyncProofExt.setState envBefore true) asyncOwner)
+    let anchorsCommittedRef ← IO.mkRef false
+    let envBaseRef ← IO.mkRef envBefore
     try
-      act
+      anchorAct
+      commitAnchors (← getEnv)
+      anchorsCommittedRef.set true
+      commitPendingFor waitFns
+      envBaseRef.set (← getEnv)
+      bodyAct
     finally
       let finalEnv ← getEnv
-      let mut proved : Array ConstantInfo := #[]
-      for d in deferredNames do
-        if let some ci := (finalEnv.setExporting false).find? d then
-          proved := proved.push ci
-      provedPromise.resolve proved
-      for (thmName, stmtTy, res) in anchorResults do
-        if ((finalEnv.setExporting false).find? thmName).isSome then
-          let exportedInfo? :=
-            if isPublic then
-              some (.axiomInfo
-                { name := thmName, levelParams := [], type := stmtTy, isUnsafe := false })
-            else none
-          res.commitConst finalEnv (exportedInfo? := exportedInfo?)
-          res.commitCheckEnv finalEnv
+      unless ← anchorsCommittedRef.get do
+        commitAnchors finalEnv
+      let pending := buildPendingProofs asyncOwner (anchors.map (·.1)) deferredNames
+        (← envBaseRef.get) finalEnv prevTask?
+      provedPromise.resolve pending
   let task ← BaseIO.asTask (snapAct ())
-  Command.logSnapshotTask { stx? := none, task, cancelTk? := cancelTk }
+  Command.logSnapshotTask { stx? := stx?, task, cancelTk? := cancelTk }
+
+/-- Collect all identifier string components appearing in `stx` and whether `stx` mentions a
+tactic (`vcgen`, `mp_vcgen`, `mp_vc`) or command (`attribute`) that reads `@[spec]` globally. -/
+partial def scanDeclRefs (stx : Syntax) : Std.HashSet String × Bool :=
+  go stx ({}, false)
+where
+  go (s : Syntax) (acc : Std.HashSet String × Bool) : Std.HashSet String × Bool :=
+    match s with
+    | .ident _ _ val _ =>
+      let (names, needsAll) := acc
+      let rec addParts (n : Name) (set : Std.HashSet String) : Std.HashSet String :=
+        match n with
+        | .str p part => addParts p (set.insert part)
+        | _ => set
+      let short := match val with | .str _ s => s | _ => ""
+      let needsAll := needsAll || short == "vcgen" || short == "mp_vcgen" || short == "mp_vc"
+      (addParts val names, needsAll)
+    | .atom _ val =>
+      let (names, needsAll) := acc
+      let needsAll := needsAll || val == "vcgen" || val == "mp_vcgen" || val == "mp_vc"
+      (names, needsAll)
+    | .node _ _ args => args.foldl (fun a child => go child a) acc
+    | .missing => acc
+
+/-- Flush only the pending async proofs that a Lean declaration `stx` may reference (or all of
+them when `stx` invokes `vcgen` / `mp_vcgen` / `mp_vc`). -/
+def commitPendingForDecl (stx : Syntax) : CommandElabM Unit := do
+  let pending := (pendingProofsExt.getState (← getEnv)).toList.map (·.1)
+  if pending.isEmpty then return
+  let (refs, needsAll) := scanDeclRefs stx
+  if needsAll then
+    commitPendingFor pending
+    return
+  let needed := pending.filter fun fn =>
+    match privateToUserName fn with
+    | .str _ s => refs.contains s
+    | _ => true
+  unless needed.isEmpty do
+    commitPendingFor needed
 
 /-- Flush all pending async proofs before `#check` so checks of `f.spec` / `f.safe` see the exact
 proved or unproved state. -/
@@ -455,11 +582,22 @@ def elabMpCheck : CommandElab := fun stx => do
   commitPendingAll
   Lean.Elab.Command.elabCheck stx
 
-/-- Flush all pending async proofs before Lean declarations (`theorem`, `def`, `example`) that
-may cite `f.spec`, `f.safe`, or `f.contract`. -/
+/-- Flush all pending async proofs before `#print` and `#print axioms` so inspections of
+`f.spec` / `f.safe` / `f.keeps` see the committed constants. -/
+@[command_elab Lean.Parser.Command.print]
+def elabMpPrint : CommandElab := fun stx => do
+  commitPendingAll
+  Lean.Elab.Command.elabPrint stx
+
+@[command_elab Lean.Parser.Command.printAxioms]
+def elabMpPrintAxioms : CommandElab := fun stx => do
+  commitPendingAll
+  Lean.Elab.Command.elabPrintAxioms stx
+
+/-- Flush only pending async proofs referenced by a Lean declaration (`theorem`, `def`, `example`). -/
 @[command_elab Lean.Parser.Command.declaration]
 def elabMpDeclaration : CommandElab := fun stx => do
-  commitPendingAll
+  commitPendingForDecl stx
   Lean.Elab.Command.elabDeclaration stx
 
 /-- Flush all pending async proofs at end of file so `attribute [spec]` and proved constants are
@@ -507,21 +645,31 @@ def elabMpDefContracts (view : MpDefView) (info : LocalFn)
           refusePrivateMention view.id "postcondition" post
         addMpDef (name ++ `Post) (← inferType post) post (expose := true)
 
-/-- Launch the asynchronous proof-attempt task for an `mp def`, proving `denote_eq`,
-`pre_of_isSome`, `keeps`, `atomic`, `spec`, and the Core statements. -/
-def proveMpDefBody (view : MpDefView) (info : LocalFn) (body : List St)
+/-- Launch the asynchronous proof-attempt task for an `mp def`, proving `cost_le`, `events_le`,
+`denote_eq`, `pre_of_isSome`, and then (after awaiting direct callees' pending proofs inside the
+worker) `keeps`, `atomic`, `spec`, and the Core statements. -/
+def proveMpDefBody (stx : Syntax) (view : MpDefView) (info : LocalFn) (body : List St)
     (hints : Array Atomic.LoopHint) (typed? : Option (Translate.Body × Expr × Expr))
-    (stated hasKeeps tryAuto : Bool) (anchors : Array (Name × Expr)) : CommandElabM Unit := do
+    (costStmt? eventsStmt? : Option Expr) (stated hasKeeps tryAuto : Bool)
+    (anchors : Array (Name × Expr)) : CommandElabM Unit := do
   let id := view.id
   let name := info.name
   let deferredNames := #[name ++ `keeps, name ++ `atomic, name ++ `spec, name ++ `safe,
     name ++ `contract]
-  runProofsAsync s!"elaborating proofs of {name}" name view.isPublic anchors deferredNames do
-    if info.hasNormalForm && stated then
-      if let some (b, _) := typed? then
-        proveTypedDenote info b
-    if stated then
-      provePreOfSome info
+  runProofsAsync s!"elaborating proofs of {name}" name view.isPublic anchors deferredNames
+      (anchorAct := do
+        if let some stmt := costStmt? then
+          proveCostLe name stmt
+        if let some stmt := eventsStmt? then
+          proveEventsLe name stmt
+        if info.hasNormalForm && stated then
+          if let some (b, _) := typed? then
+            proveTypedDenote info b
+        if stated then
+          provePreOfSome info)
+      (waitFns := info.callees)
+      (stx? := some stx)
+      (bodyAct := do
     -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
     -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
     -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
@@ -565,7 +713,7 @@ def proveMpDefBody (view : MpDefView) (info : LocalFn) (body : List St)
         logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
       else
         unless deferred do
-          logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+          logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}")
 
 @[command_elab mpDef]
 def elabMpDef : CommandElab := fun stx =>
@@ -588,7 +736,6 @@ def elabMpDef : CommandElab := fun stx =>
           checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
     let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
     let instanceCalls ← liftCoreM takeInstances
-    commitPendingFor info.callees
     -- the writes to guarded places, and whether the function writes a frozen field
     let scan ← withRef id <| liftTermElabM (scanGuarded body)
     let info : LocalFn :=
@@ -654,27 +801,33 @@ def elabMpDef : CommandElab := fun stx =>
     let cost? := view.cost?
     if !generic.isEmpty && cost?.isSome then
       throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
-    let info ←
+    let (info, costStmt?) ←
       if generic.isEmpty then
-        declareCost info cost?
+        let (info, stmt) ← declareCost info cost?
+        pure (info, some stmt)
       else
-        pure { info with genericCost := genericCostOf (← getEnv) info }
-    let info ← declareEvents info view.events?
+        pure ({ info with genericCost := genericCostOf (← getEnv) info }, none)
+    let (info, eventsStmt?) ← declareEvents info view.events?
     let stated := coreStated (← getEnv) info
     if stated then
       withNamedQuotContext name "statements" (defineCoreStatements info)
     if info.hasNormalForm && stated then
       withNamedQuotContext name "denote" (liftTermElabM (defineDenoteStatement info))
+    let hasKeeps ← liftTermElabM (publishesKeeps info.toFnDecl)
+    let info := { info with hasKeeps }
     modifyEnv fun env => addLocalFn env info
     let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
-    let hasKeeps ← liftTermElabM (publishesKeeps info.toFnDecl)
     let mut anchors : Array (Name × Expr) := #[]
+    if costStmt?.isSome then
+      anchors := anchors.push (name ++ `cost_le, mkConst (name ++ `CostLe))
+    if eventsStmt?.isSome then
+      anchors := anchors.push (name ++ `events_le, mkConst (name ++ `EventsLe))
     if info.hasNormalForm && stated && typed?.isSome then
       anchors := anchors.push (name ++ `denote_eq, mkConst (name ++ `DenoteEq))
     if stated && !info.effectful then
       anchors := anchors.push
         (name ++ `pre_of_isSome, ← withStdWP <| liftTermElabM (preOfSomeStatement info.toFnDecl))
-    proveMpDefBody view info body hints typed? stated hasKeeps tryAuto anchors
+    proveMpDefBody stx view info body hints typed? costStmt? eventsStmt? stated hasKeeps tryAuto anchors
     sealBodies info.toFnDecl
     setGenericScope []
 
@@ -697,30 +850,35 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
   let `(mp prove $id:ident by $proof:tacticSeq) := stx | throwUnsupportedSyntax
   let some decl ← liftCoreM (resolveFn? id)
     | throwErrorAt id "`{id.getId}` is not a Millipede function"
-  commitPendingFor [decl.name]
   let some info := findLocal? (← getEnv) decl.name
     | throwErrorAt id "`{decl.name}` is defined in another module, which proves its theorems"
   let name := info.name
   let tac ← `(tactic| ($(⟨← withBodyIdent info.toFnDecl proof⟩):tacticSeq))
-  setGenericScope info.generic
-  withOwnBodies info.toFnDecl do
-    if !info.hasNormalForm || (info.effectful && (← hasTheorem (name ++ `spec))) then
-      -- a function without a normal form, or an effectful one whose specification is proved, has
-      -- its safety goal proved directly
-      if let some msg ← tryProve (name ++ `safe) (pure (Lean.mkConst (name ++ `SafeGoal))) tac then
-        throwErrorAt id msg
-    else
-      if ← hasTheorem (name ++ `spec) then
-        throwErrorAt id "the specification of `{name}` is already proved"
-      if let some msg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl tac) then
-        throwErrorAt id msg
-    let msgs ← if coreStated (← getEnv) info then proveCore info info.callees
-      else recordUnstated info
-    unless msgs.isEmpty do
-      if ← safeLeftWithSpec info then
-        logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+  let prevTask? := (pendingProofsExt.getState (← getEnv)).find? name
+  let deferredNames := #[name ++ `spec, name ++ `safe, name ++ `contract]
+  runProofsAsync s!"elaborating mp prove of {name}" name (!isPrivateName name) #[] deferredNames
+      (anchorAct := pure ())
+      (waitFns := name :: info.callees)
+      (stx? := some stx) (prevTask? := prevTask?) (bodyAct := do
+    setGenericScope info.generic
+    withOwnBodies info.toFnDecl do
+      if !info.hasNormalForm || (info.effectful && (← hasTheorem (name ++ `spec))) then
+        -- a function without a normal form, or an effectful one whose specification is proved, has
+        -- its safety goal proved directly
+        if let some msg ← tryProve (name ++ `safe) (pure (Lean.mkConst (name ++ `SafeGoal))) tac then
+          throwErrorAt id msg
       else
-        logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
-  setGenericScope []
+        if ← hasTheorem (name ++ `spec) then
+          throwErrorAt id "the specification of `{name}` is already proved"
+        if let some msg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl tac) then
+          throwErrorAt id msg
+      let msgs ← if coreStated (← getEnv) info then proveCore info info.callees
+        else recordUnstated info
+      unless msgs.isEmpty do
+        if ← safeLeftWithSpec info then
+          logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+        else
+          logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
+    setGenericScope [])
 
 end Millipede.Meta

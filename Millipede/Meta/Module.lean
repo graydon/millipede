@@ -67,8 +67,9 @@ syntax (name := mpOpen) "#mp_open" : command
 
 @[command_elab mpOpen]
 def elabMpOpen : CommandElab := fun stx => do
+  commitPendingAll
   let lines :=
-    (moduleFns (← getEnv)).filterMap fun info =>
+    (moduleFnsWithStatus (← getEnv)).filterMap fun info =>
       if info.openClaims.isEmpty then none
       else some m!"{info.name}: {info.openClaims.map (info.name ++ ·)}"
   if lines.isEmpty then
