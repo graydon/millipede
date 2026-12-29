@@ -47,17 +47,11 @@ public theorem placedBodies_split {pos : Nat} {entries : List SectionEntry} {pla
   | nil => simp [placeSections] at mem
   | cons entry rest ih =>
     have above := le_alignUp pos entry.align
-    simp only [placeSections, List.mem_cons] at mem
-    rcases mem with rfl | mem
-    · exact
-        ⟨zeros (alignUp pos entry.align - pos), _, by
-          simp only [placeSections, placedBodies]; rfl, by
-          simp [zeros]; omega⟩
+    rcases List.mem_cons.mp (by simpa [placeSections] using mem) with rfl | mem
+    · exact ⟨zeros (alignUp pos entry.align - pos), _, rfl, by simp [zeros]; omega⟩
     · obtain ⟨before, tail, split, length⟩ := ih mem
-      exact
-        ⟨zeros (alignUp pos entry.align - pos) ++ entry.body ++ before, tail, by
-          simp only [placeSections, placedBodies, split, List.append_assoc], by
-          simp [zeros]; omega⟩
+      exact ⟨zeros (alignUp pos entry.align - pos) ++ entry.body ++ before, tail,
+        by simp only [placeSections, placedBodies, split, List.append_assoc], by simp [zeros]; omega⟩
 
 /-! ## Section headers -/
 
@@ -236,38 +230,38 @@ public theorem symbolTable_length (w : WordWidth) (obj : Object) :
   | .w32 => 2 ^ 24
   | .w64 => 2 ^ 32
 
+/-- Every machine's `wordBound` equals `256 ^ wordBytes m.width`. -/
+private theorem wordBound_eq (m : Machine) : wordBound m = 256 ^ wordBytes m.width := by
+  cases m <;> decide
+
+private abbrev symtabEntry (w : WordWidth) (obj : Object) : SectionEntry :=
+  { name := ".symtab", type := shtSymtab, flags := 0,
+    link := obj.sections.length + (withRelocs obj).length + 3,
+    info := 1 + localCount obj, align := wordAlign w, entsize := symEntrySize w,
+    body := symbolTable w obj, size := (symbolTable w obj).length }
+
+private abbrev strtabEntry (obj : Object) : SectionEntry :=
+  { name := ".strtab", type := shtStrtab, flags := 0, align := 1,
+    body := (symbolNames obj).bytes, size := (symbolNames obj).bytes.length }
+
 /-- A well-formed object has fewer than `relocSymBound obj.machine.width` symbols. -/
-theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
+private theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     obj.symbols.length < relocSymBound obj.machine.width := by
   cases h : obj.machine.width
   · simpa [relocSymBound, h] using wellFormed.symCount h
-  · have hFile := wellFormed.file
-    have hMem :
-        ({ name := ".symtab", type := shtSymtab, flags := 0,
-           link := obj.sections.length + (withRelocs obj).length + 3,
-           info := 1 + localCount obj, align := wordAlign .w64, entsize := symEntrySize .w64,
-           body := symbolTable .w64 obj, size := (symbolTable .w64 obj).length } : SectionEntry) ∈
-          fileSections .w64 obj := by
-      simp [fileSections, tailSections]
-    have hPlaced :
-        ∃ placed ∈ placedFile .w64 obj, placed.entry.body = symbolTable .w64 obj := by
-      rw [← placeSections_entries (fileHeaderSize .w64) (fileSections .w64 obj)] at hMem
-      obtain ⟨p, hp, hEq⟩ := List.mem_map.mp hMem
-      exact ⟨p, hp, by rw [hEq]⟩
-    obtain ⟨p, hp, hBody⟩ := hPlaced
-    obtain ⟨before, tail, hSplit, _⟩ := placedBodies_split hp
+  · have hIn : symtabEntry .w64 obj ∈ (placedFile .w64 obj).map PlacedSection.entry := by
+      rw [placedFile, placeSections_entries]; simp [fileSections, tailSections, symtabEntry]
+    obtain ⟨p, hp, hEq⟩ := List.mem_map.mp hIn
+    obtain ⟨_, _, hSplit, _⟩ := placedBodies_split hp
     have hLen : (symbolTable .w64 obj).length ≤ (relocatableBytes obj).length := by
-      rw [relocatableBytes, h, placedFile, hSplit, hBody]
-      simp
-      omega
-    rw [symbolTable_length, symEntrySize] at hLen
-    simp only [relocSymBound]
-    omega
+      rw [relocatableBytes, h, placedFile, hSplit, hEq]; simp; omega
+    have := wellFormed.file; rw [symbolTable_length, symEntrySize] at hLen
+    simp only [relocSymBound]; omega
 
 /-! ## The sections read back -/
 
 /-- An object's section keeps its name in the file. -/
-theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
+private theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
   unfold objectSection; split <;> rfl
 
 /-- Reading one loaded object section back from a file's header and section-name table. -/
@@ -290,19 +284,17 @@ public theorem readRelocatableSection_eq {obj : Object} (wellFormed : WellFormed
         Except String Section) =
       .ok { obj.sections[k] with align := max obj.sections[k].align 1 } := by
   obtain ⟨noZero, -, -, zeroed⟩ := wellFormed.sections _ (List.getElem_mem own)
+  rw [hHeader] at hContents ⊢
   cases kind : obj.sections[k].kind
   case bss =>
     have zerosEq : zeros obj.sections[k].bytes.length = obj.sections[k].bytes :=
       (List.eq_replicate_iff.mpr ⟨rfl, zeroed kind⟩).symm
-    rw [hHeader]
     simp [readName_of_drop hNamed noZero, sectionKind, objectSection, kind, sectionFlags, shtNobits,
       zerosEq, pure, Except.pure, bind, Except.bind]
   all_goals
-    have hCont := hContents (by simp [kind])
-    rw [hHeader] at hCont ⊢
-    rw [hCont]
-    simp [readName_of_drop hNamed noZero, sectionKind, objectSection, kind, sectionFlags, shtNobits,
-      shtProgbits, pure, Except.pure, bind, Except.bind]
+    rw [hContents (by simp [kind])]
+    simp [readName_of_drop hNamed noZero, sectionKind, objectSection,
+      kind, sectionFlags, shtNobits, shtProgbits, pure, Except.pure, bind, Except.bind]
 
 /-! ## Symbols and relocations read back -/
 
@@ -421,6 +413,17 @@ theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
     (try split) <;>
     decide
 
+/-- Two's-complement decoding recovers any signed integer within the signed `wordBytes w` range. -/
+private theorem decodeSigned_mod (w : WordWidth) {x : Int}
+    (lo : -(2 ^ (8 * wordBytes w - 1) : Int) ≤ x) (hi : x < 2 ^ (8 * wordBytes w - 1)) :
+    let u := (x % (256 ^ wordBytes w : Int)).toNat
+    u < 256 ^ wordBytes w ∧
+      (if u < 2 ^ (8 * wordBytes w - 1) then (u : Int) else (u : Int) - 256 ^ wordBytes w) = x := by
+  by_cases hS : (x % (256 ^ wordBytes w : Int)).toNat < 2 ^ (8 * wordBytes w - 1) <;>
+    cases w <;>
+    (simp only [wordBytes, Nat.reducePow, Nat.reduceMul, Nat.reduceSub, Int.reducePow] at lo hi hS ⊢
+     exact ⟨by omega, by simp [hS]; omega⟩)
+
 /-- The entry the writer gives a relocation of a well-formed object reads back as the relocation
 with its symbol renumbered in the order of the symbol table, whatever bytes follow it. -/
 public theorem readReloc_bytes {w : WordWidth} {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
@@ -432,71 +435,45 @@ public theorem readReloc_bytes {w : WordWidth} {obj : Object} {reloc : Reloc} {s
   intro rest
   obtain ⟨⟨-, named, offset, low, high⟩, symbols, rfl, hasKind, hWidth⟩ := entryFits
   have position := symbolOrder_length obj ▸ List.idxOf_lt_length_of_mem (mem_symbolOrder named)
-  have hType := (relocKindOf_relocType hasKind).2
-  rw [hWidth] at hType
-  have hRelocBytes :
-      relocBytes w obj reloc =
-        le (wordBytes w) reloc.offset ++
-          le (wordBytes w) (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) ++
-          le (wordBytes w) (reloc.addend % (256 ^ wordBytes w : Int)).toNat := by
+  have hType := hWidth ▸ (relocKindOf_relocType hasKind).2
+  have hOff : reloc.offset < 256 ^ wordBytes w := hWidth ▸ wordBound_eq obj.machine ▸ offset
+  have hInfo : elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc <
+      256 ^ wordBytes w := by
+    cases w <;> simp only [relocSymBound, relocSymShift, wordBytes, elfSymbolIndex] at symbols hType ⊢ <;>
+      omega
+  have hAddBounds : -(2 ^ (8 * wordBytes w - 1) : Int) ≤ reloc.addend ∧
+      reloc.addend < 2 ^ (8 * wordBytes w - 1) := by
+    cases w <;> simp only [addendBound, wordBytes, hWidth] at low high ⊢ <;> exact ⟨low, high⟩
+  obtain ⟨hAdd, hSigned⟩ := decodeSigned_mod w hAddBounds.1 hAddBounds.2
+  have hRelocBytes : relocBytes w obj reloc =
+      le (wordBytes w) reloc.offset ++
+        le (wordBytes w) (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) ++
+        le (wordBytes w) (reloc.addend % (256 ^ wordBytes w : Int)).toNat := by
     cases w <;> rfl
-  have hBounds :
-      reloc.offset < 256 ^ wordBytes w ∧
-        elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc < 256 ^ wordBytes w ∧
-        (reloc.addend % (256 ^ wordBytes w : Int)).toNat < 256 ^ wordBytes w ∧
-        (if (reloc.addend % (256 ^ wordBytes w : Int)).toNat < 2 ^ (8 * wordBytes w - 1) then
-            ((reloc.addend % (256 ^ wordBytes w : Int)).toNat : Int)
-          else ((reloc.addend % (256 ^ wordBytes w : Int)).toNat : Int) - 2 ^ (8 * wordBytes w)) =
-          reloc.addend := by
-    cases w <;>
-      simp only [wordBound, addendBound, relocSymBound, relocSymShift, wordBytes, hWidth,
-        elfSymbolIndex, Nat.reducePow, Nat.reduceMul, Nat.reduceSub, Int.reducePow]
-        at offset low high symbols hType ⊢
-    · refine ⟨offset, by omega, by omega, ?_⟩
-      by_cases hS : (reloc.addend % 4294967296).toNat < 2147483648 <;> simp [hS] <;> omega
-    · refine ⟨offset, by omega, by omega, ?_⟩
-      by_cases hS : (reloc.addend % 18446744073709551616).toNat < 9223372036854775808 <;>
-        simp [hS] <;> omega
-  obtain ⟨hOff, hInfo, hAdd, hSigned⟩ := hBounds
   have hFields :
       readLe (relocBytes w obj reloc ++ rest) 0 (wordBytes w) = reloc.offset ∧
         readLe (relocBytes w obj reloc ++ rest) (wordBytes w) (wordBytes w) =
           elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc ∧
         readLe (relocBytes w obj reloc ++ rest) (2 * wordBytes w) (wordBytes w) =
           (reloc.addend % (256 ^ wordBytes w : Int)).toNat := by
-    rw [hRelocBytes]
-    have h1 : wordBytes w ≤ wordBytes w := Nat.le_refl _
-    have h2 : wordBytes w ≤ 2 * wordBytes w := by omega
-    have hAddNat : (reloc.addend % (256 ^ wordBytes w : Int)).toNat < 256 ^ wordBytes w := by
-      cases w <;> simp [wordBytes] at hAdd ⊢ <;> exact hAdd
-    simp [readLe_eq, drop_le_append, take_le_append, leValue_le, Nat.two_mul,
-      Nat.mod_eq_of_lt hOff, Nat.mod_eq_of_lt hInfo, Nat.mod_eq_of_lt hAddNat]
+    rw [hRelocBytes]; simp only [List.append_assoc]
+    refine ⟨readLe_here_le hOff,
+      by rw [readLe_skip_le (Nat.le_refl _), Nat.sub_self]; exact readLe_here_le hInfo,
+      by rw [readLe_skip_le (by omega), readLe_skip_le (by omega), show 2 * wordBytes w - wordBytes w - wordBytes w = 0 by omega]
+         exact readLe_here_le hAdd⟩
   have hShiftPos : 0 < relocSymShift w := by cases w <;> decide
-  have hDiv :
-      (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) / relocSymShift w =
-        (symbolOrder obj).idxOf reloc.symbol + 1 := by
+  have hDiv : (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) /
+      relocSymShift w = (symbolOrder obj).idxOf reloc.symbol + 1 := by
     simp only [elfSymbolIndex]
     rw [Nat.mul_comm _ (relocSymShift w), Nat.mul_add_div hShiftPos, Nat.div_eq_of_lt hType,
       Nat.add_zero, Nat.add_comm]
-  have hMod :
-      (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) % relocSymShift w =
-        relocType obj reloc := by
+  have hMod : (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) %
+      relocSymShift w = relocType obj reloc := by
     rw [Nat.mul_comm _ (relocSymShift w), Nat.mul_add_mod, Nat.mod_eq_of_lt hType]
-  have hSigned' :
-      (if (reloc.addend % (256 ^ wordBytes w : Int)).toNat < 2 ^ (8 * wordBytes w - 1) then
-          ((reloc.addend % (256 ^ wordBytes w : Int)).toNat : Int)
-        else ((reloc.addend % (256 ^ wordBytes w : Int)).toNat : Int) - 256 ^ wordBytes w) =
-        reloc.addend := by
-    have hPow : (2 : Int) ^ (8 * wordBytes w) = (256 ^ wordBytes w : Int) := by
-      cases w <;> decide
-    simpa only [hPow] using hSigned
   simp only [readReloc, readRawReloc, Nat.zero_add, hFields, hDiv, hMod,
     (relocKindOf_relocType hasKind).1, idxOf_succ_range position,
-    show
-        ((List.range obj.symbols.length).map (· + 1)).contains
-            ((symbolOrder obj).idxOf reloc.symbol + 1) =
-          true
-        by simp; omega,
+    show ((List.range obj.symbols.length).map (· + 1)).contains
+        ((symbolOrder obj).idxOf reloc.symbol + 1) = true by simp; omega,
     Bool.not_true, Bool.false_eq_true, ite_false]
   cases w <;> simp_all [wordBytes] <;> rfl
 
@@ -526,17 +503,12 @@ public theorem readSymbolTable_eq {obj : Object} (wellFormed : WellFormed obj)
   have count := wellFormed.count
   have sectionsLt : obj.sections.length < 2 ^ 15 := by omega
   have symSizePos : 0 < symEntrySize obj.machine.width := by cases obj.machine.width <;> decide
-  rw [hStr,
-    show
-        (List.range (symtab.size / symEntrySize obj.machine.width)).drop 1 =
-          (List.range obj.symbols.length).map (· + 1)
-      by
-      simp only [hSize, symbolTable_length, Nat.mul_div_cancel _ symSizePos,
-        List.range_succ_eq_map, List.drop_one, List.tail_cons]]
-  apply filterMapM_ok_of_mem
-  simp only [List.mem_map, List.mem_range]; rintro _ ⟨j, below, rfl⟩
-  have ordered : j < (orderedSymbols obj).length := by
-    simpa [orderedSymbols, symbolOrder_length] using below
+  rw [hStr, show (List.range (symtab.size / symEntrySize obj.machine.width)).drop 1 =
+      (List.range obj.symbols.length).map (· + 1) by
+    simp only [hSize, symbolTable_length, Nat.mul_div_cancel _ symSizePos,
+      List.range_succ_eq_map, List.drop_one, List.tail_cons]]
+  apply filterMapM_ok_of_mem; simp only [List.mem_map, List.mem_range]; rintro _ ⟨j, below, rfl⟩
+  have ordered : j < (orderedSymbols obj).length := by simpa [orderedSymbols, symbolOrder_length] using below
   rw [readSymbol_drop, Nat.succ_mul, Nat.add_comm (j * _), ← Nat.add_assoc, ← List.drop_drop, ←
     List.drop_drop, hDrop, symbolTable, List.append_assoc,
     List.drop_left' (by simp [zeros, List.length_replicate]),
@@ -547,21 +519,14 @@ public theorem readSymbolTable_eq {obj : Object} (wellFormed : WellFormed obj)
   simp only [List.getElem_zip, List.getElem_range]
   have holds := StringTable.build_holds ((orderedSymbols obj).map Symbol.name)
   obtain ⟨tail, named⟩ := holds.2 j (by simpa using ordered)
-  have hSym := wellFormed.symbols (orderedSymbols obj)[j]
-    (by
-      have := symbolOrder_lt (List.getElem_mem (by simpa [orderedSymbols] using ordered))
-      simp [orderedSymbols, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem this])
-  have hSymW :
-      (∀ place,
-          (orderedSymbols obj)[j].def? = some place →
-            place.1 < obj.sections.length ∧ place.2 < 256 ^ wordBytes obj.machine.width) ∧
-        (orderedSymbols obj)[j].size < 256 ^ wordBytes obj.machine.width ∧
-          0 ∉ (orderedSymbols obj)[j].name.toUTF8.toList := by
-    cases h : obj.machine.width <;> simp only [wordBound, wordBytes, h] at hSym ⊢ <;> exact hSym
+  have hSym := wellFormed.symbols (orderedSymbols obj)[j] (by
+    have := symbolOrder_lt (List.getElem_mem (by simpa [orderedSymbols] using ordered))
+    simp [orderedSymbols, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem this])
+  rw [wordBound_eq] at hSym
   rw [readSymbol_bytes obj.machine.width
       ⟨obj, (orderedSymbols obj)[j], (symbolNames obj).bytes, (symbolNames obj).offset j⟩
       ⟨Nat.lt_trans (StringTable.offset_lt holds j (by simpa using ordered)) hStrLen,
-        ⟨tail, by simpa [symbolNames] using named⟩, hSymW, sectionsLt⟩]
+        ⟨tail, by simpa [symbolNames] using named⟩, hSym, sectionsLt⟩]
   simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
 
 /-- The relocations of an object that patch section `sectionIdx`, as the reader gives them back,
@@ -596,30 +561,25 @@ public theorem readRelocs_eq {obj : Object} (wellFormed : WellFormed obj)
       .ok
         ((List.range (withRelocs obj).length).map fun j =>
           relocsOf obj ((withRelocs obj).getD j default).1) := by
-  rw [List.mapM_map]; apply mapM_ok_of_mem
-  simp only [List.mem_range, Function.comp]; intro j below
+  rw [List.mapM_map]; apply mapM_ok_of_mem; simp only [List.mem_range, Function.comp]; intro j below
   obtain ⟨hInfo, hSize, rest, table⟩ := hSlice j below
   have relaSizePos : 0 < relaEntrySize obj.machine.width := by cases obj.machine.width <;> decide
   rw [hInfo, objectIndex_succ (withRelocs_getD_lt below), hSize,
     length_flatten_records _ (relocBytes_length obj.machine.width obj),
     Nat.mul_div_cancel _ relaSizePos]
   simp only [bind, Except.bind]
-  let secRelocs :=
-    obj.relocs.filter fun reloc => reloc.sectionIdx = ((withRelocs obj).getD j default).1
+  let secRelocs := obj.relocs.filter fun reloc => reloc.sectionIdx = ((withRelocs obj).getD j default).1
   rw [mapM_ok_of_mem (g := fun i =>
-      { secRelocs.getD i default with
-        symbol := (symbolOrder obj).idxOf (secRelocs.getD i default).symbol })]
+      { secRelocs.getD i default with symbol := (symbolOrder obj).idxOf (secRelocs.getD i default).symbol })]
   · simp only [Except.ok.injEq, relocsOf, secRelocs]
-    (conv => rhs; rw [← map_range_getD (List.filter _ obj.relocs)])
+    conv => rhs; rw [← map_range_getD (List.filter _ obj.relocs)]
     simp only [List.map_map]; rfl
   · simp only [List.mem_range]; intro i inside
     rw [readReloc_drop, ← List.drop_drop, table,
       drop_flatten_records _ (relocBytes_length obj.machine.width obj) _ _ (by simpa using inside)]
-    have chosen :=
-      List.mem_filter.mp (List.getElem_mem (l := secRelocs) (by simpa [secRelocs] using inside))
-    rw [readReloc_bytes
-        ⟨wellFormed.relocs _ chosen.1, symbols_lt wellFormed, by simpa using chosen.2,
-          wellFormed.relocKinds _ chosen.1, rfl⟩]
+    have chosen := List.mem_filter.mp (List.getElem_mem (l := secRelocs) (by simpa [secRelocs] using inside))
+    rw [readReloc_bytes ⟨wellFormed.relocs _ chosen.1, symbols_lt wellFormed,
+      by simpa using chosen.2, wellFormed.relocKinds _ chosen.1, rfl⟩]
     simp only [List.getD_eq_getElem?_getD] at inside
     simp [secRelocs, List.getD_eq_getElem?_getD, inside]
 
@@ -628,28 +588,19 @@ public theorem relocsOf_withRelocs (obj : Object) :
     ((List.range (withRelocs obj).length).map fun j =>
           relocsOf obj ((withRelocs obj).getD j default).1).flatten =
       (List.range obj.sections.length).flatMap (relocsOf obj) := by
-  have indices :
-    (withRelocs obj).map Prod.fst =
-      (List.range obj.sections.length).filter
-        (fun idx => obj.relocs.any fun reloc => reloc.sectionIdx = idx) := by
+  have indices : (withRelocs obj).map Prod.fst =
+      (List.range obj.sections.length).filter (fun idx => obj.relocs.any fun r => r.sectionIdx = idx) := by
     rw [withRelocs]
-    conv =>
-      rhs
-      rw [← List.map_fst_zip (l₁ := List.range obj.sections.length) (l₂ := obj.sections) (by simp)]
+    conv => rhs; rw [← List.map_fst_zip (l₁ := List.range obj.sections.length) (l₂ := obj.sections) (by simp)]
     rw [List.filter_map]; rfl
-  have dropped :
-    ∀ (indices : List Nat),
-      (indices.filter (fun idx => obj.relocs.any fun reloc => reloc.sectionIdx = idx)).flatMap
-          (relocsOf obj) =
-        indices.flatMap (relocsOf obj) := by
-    intro indices
-    induction indices with
+  have dropped : ∀ (is : List Nat),
+      (is.filter (fun idx => obj.relocs.any fun r => r.sectionIdx = idx)).flatMap (relocsOf obj) =
+        is.flatMap (relocsOf obj) := by
+    intro is; induction is with
     | nil => rfl
-    | cons idx rest ih =>
-      by_cases some : obj.relocs.any fun reloc => reloc.sectionIdx = idx <;>
+    | cons idx rest ih => by_cases some : obj.relocs.any fun r => r.sectionIdx = idx <;>
         simp_all [relocsOf, List.filter_eq_nil_iff]
-  have regroup :
-    (List.range (withRelocs obj).length).map
+  have regroup : (List.range (withRelocs obj).length).map
         (fun j => relocsOf obj ((withRelocs obj).getD j default).1) =
       ((withRelocs obj).map Prod.fst).map (relocsOf obj) := by
     conv => rhs; rw [← map_range_getD (withRelocs obj)]
@@ -726,32 +677,27 @@ public theorem readRelocatableOf_eq_normalize {obj : Object} {file : List UInt8}
     readRelocatableOf obj.machine.width file = .ok (normalize obj) := by
   have hIdent : checkElfIdent obj.machine.width file = .ok () := by
     cases hw : obj.machine.width <;> simp [checkElfIdent, hMagic, hw] <;> rfl
-  have hBind :
-      ∀ {α : Type} (k : Except String α),
-        (Bind.bind (Except.ok () : Except String Unit) (fun _ => k)) = k := fun _ => rfl
-  simp only [readRelocatableOf, hIdent, hBind, hFileType, hMachine, Machine.ofNumber_number,
-    hShoff, hShnum, hShstrndx, hHeaders, hNames, hLoaded, ne_eq, not_true_eq_false, ite_false]
+  simp only [readRelocatableOf, hIdent, hFileType, hMachine, Machine.ofNumber_number, hShoff,
+    hShnum, hShstrndx, hHeaders, hNames, hLoaded, ne_eq, not_true_eq_false, ite_false]
   rw [mapM_ok_of_mem (g := fun i =>
       { obj.sections.getD (i - 1) default with
         align := max (obj.sections.getD (i - 1) default).align 1 })
-      (by
-        simp only [List.mem_map, List.mem_range]; rintro _ ⟨k, own, rfl⟩
-        simp only [Nat.add_sub_cancel, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem own,
-          Option.getD_some]
-        exact hSections own)]
-  rw [hSymtab, hRela]
+      (by simp only [List.mem_map, List.mem_range]; rintro _ ⟨k, own, rfl⟩
+          simp only [Nat.add_sub_cancel, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem own,
+            Option.getD_some]; exact hSections own),
+    hSymtab, hRela]
   dsimp only; rw [hSyms]
   simp only [bind, Except.bind, List.map_map, Function.comp_def] at hRelocs ⊢
   simp only [hRelocs, relocsOf_withRelocs, pure, Except.pure, Except.ok.injEq, normalize,
     Nat.add_sub_cancel, Object.mk.injEq]
   refine ⟨?_, ?_, rfl, trivial⟩
-  · (conv => rhs; rw [← map_range_getD obj.sections])
+  · conv => rhs; rw [← map_range_getD obj.sections]
     simp only [List.map_map]; rfl
   · have ordered : (orderedSymbols obj).length = obj.symbols.length := by
       simp [orderedSymbols, symbolOrder_length]
     calc
       _ = (orderedSymbols obj).map (fun sym => { sym with global := elfGlobal sym }) := by
-        (conv => rhs; rw [← map_range_getD (orderedSymbols obj)])
+        conv => rhs; rw [← map_range_getD (orderedSymbols obj)]
         rw [ordered]; simp only [List.map_map]; rfl
       _ = _ := by simp only [orderedSymbols, List.map_map]; rfl
 
@@ -849,32 +795,24 @@ private theorem RelocatableLayout.placed_length {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) :
     layout.placed.length =
       obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length + 1 := by
-  rw [← layout.sections_length, layout.sections_eq]
-  simp [tailSections]; omega
+  rw [← layout.sections_length, layout.sections_eq]; simp [tailSections]; omega
 
 private theorem RelocatableLayout.placed_entry {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) {k : Nat} (inRange : k < layout.placed.length) :
     layout.placed[k].entry = layout.sections.getD k default := by
-  have := congrArg (·[k]?) (placeSections_entries (fileHeaderSize w) layout.sections)
-  have inRange' : k < (placeSections (fileHeaderSize w) layout.sections).length :=
-    layout.placed_eq ▸ inRange
-  rw [List.getElem?_map, List.getElem?_eq_getElem inRange'] at this
-  rw [List.getD_eq_getElem?_getD, ← this]
-  simp [layout.placed_eq]
+  have h := congrArg (·[k]?) (placeSections_entries (fileHeaderSize w) layout.sections)
+  rw [List.getElem?_map, List.getElem?_eq_getElem (layout.placed_eq ▸ inRange)] at h
+  rw [List.getD_eq_getElem?_getD, ← h]; simp [layout.placed_eq]
 
 private theorem RelocatableLayout.bytes_section {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) {placed : PlacedSection} (mem : placed ∈ layout.placed) :
     ∃ before tail : List UInt8,
       layout.bytes = before ++ placed.entry.body ++ tail ∧ before.length = placed.offset := by
   obtain ⟨before, tail, split, length⟩ := placedBodies_split (layout.placed_eq ▸ mem)
-  refine
-    ⟨layout.header.bytes w ++ before,
-      tail ++
-        (zeros (layout.headersOffset - placedEnd (fileHeaderSize w) layout.placed) ++
-          layout.headerTable),
-      ?_, ?_⟩
-  · rw [layout.bytes_eq, layout.placed_eq, split]; simp
-  · simp [FileHeader.bytes_length]; omega
+  exact ⟨layout.header.bytes w ++ before,
+    tail ++ (zeros (layout.headersOffset - placedEnd (fileHeaderSize w) layout.placed) ++ layout.headerTable),
+    by rw [layout.bytes_eq, layout.placed_eq, split]; simp,
+    by simp [FileHeader.bytes_length]; omega⟩
 
 private theorem RelocatableLayout.bytes_drop_headers {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) :
@@ -892,76 +830,6 @@ private theorem RelocatableLayout.body_le {w : WordWidth} {obj : Object}
   obtain ⟨before, tail, split, _⟩ := layout.bytes_section (List.getElem_mem inRange)
   rw [← layout.placed_entry inRange, split]; simp; omega
 
-private theorem RelocatableLayout.sections_getD_own {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) {k : Nat} (own : k < obj.sections.length) :
-    layout.sections.getD k default = objectSection (obj.sections.getD k default) := by
-  rw [layout.sections_eq]; simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_left (by simp [own])]; simp [own]
-
-private theorem RelocatableLayout.sections_getD_rela {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) {j : Nat} (below : j < (withRelocs obj).length) :
-    layout.sections.getD (obj.sections.length + j) default =
-      relaEntry w obj ((withRelocs obj).getD j default) := by
-  rw [layout.sections_eq]; simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right (by simp), List.getElem?_append_left (by simp [below])]; simp [below]
-
-private theorem RelocatableLayout.sections_getD_rela_at {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) {k : Nat} (ge : obj.sections.length ≤ k)
-    (lt : k < obj.sections.length + (withRelocs obj).length) :
-    layout.sections.getD k default =
-      relaEntry w obj ((withRelocs obj).getD (k - obj.sections.length) default) := by
-  have h := layout.sections_getD_rela (j := k - obj.sections.length) (by omega)
-  rwa [Nat.add_sub_cancel' ge] at h
-
-private theorem RelocatableLayout.sections_getD_tail {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) (t : Nat) :
-    layout.sections.getD (obj.sections.length + (withRelocs obj).length + t) default =
-      ((tailSections w obj).take 3 ++ layout.extra ++
-            ([{ name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-                body := layout.names.bytes, size := layout.names.bytes.length }] :
-              List SectionEntry)).getD t default := by
-  rw [layout.sections_eq]; simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right (by simp; omega), List.getElem?_append_right (by simp; omega)]
-  simp only [List.length_map]
-  rw [show obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
-      (withRelocs obj).length = t by omega]
-
-private theorem RelocatableLayout.sections_getD_symtab {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) :
-    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 1) default =
-      { name := ".symtab", type := shtSymtab, flags := 0,
-        link := obj.sections.length + (withRelocs obj).length + 3,
-        info := 1 + localCount obj, align := wordAlign w, entsize := symEntrySize w,
-        body := symbolTable w obj, size := (symbolTable w obj).length } := by
-  rw [layout.sections_getD_tail]; simp [tailSections]
-
-private theorem RelocatableLayout.sections_getD_strtab {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) :
-    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 2) default =
-      { name := ".strtab", type := shtStrtab, flags := 0, align := 1,
-        body := (symbolNames obj).bytes, size := (symbolNames obj).bytes.length } := by
-  rw [layout.sections_getD_tail]; simp [tailSections]
-
-private theorem RelocatableLayout.sections_getD_extra {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) {d : Nat} (hd : d < layout.extra.length) :
-    layout.sections.getD (obj.sections.length + (withRelocs obj).length + (d + 3)) default =
-      layout.extra.getD d default := by
-  rw [layout.sections_getD_tail]; simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right (by simp [tailSections]),
-    List.getElem?_append_left (by simp [tailSections, hd])]; simp [tailSections]
-
-private theorem RelocatableLayout.sections_getD_shstrtab {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) :
-    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length) default =
-      { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-        body := layout.names.bytes, size := layout.names.bytes.length } := by
-  rw [show obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length =
-      obj.sections.length + (withRelocs obj).length + (3 + layout.extra.length) by omega,
-    layout.sections_getD_tail]
-  simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right (by simp [tailSections]), List.getElem?_append_right (by simp [tailSections])]
-  simp [tailSections]
-
 private theorem RelocatableLayout.names_holds {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) :
     layout.names.Holds (layout.sections.map SectionEntry.name) := by
@@ -977,164 +845,173 @@ private theorem RelocatableLayout.header_eq_at {w : WordWidth} {obj : Object}
   rw [← layout.placed_entry inRange]
   simp [RelocatableLayout.headers, List.getD_eq_getElem?_getD, inRange, PlacedSection.header]
 
-private theorem RelocatableLayout.tail_spec {w : WordWidth} {obj : Object}
-    (layout : RelocatableLayout w obj) (fits : layout.Fits) {k : Nat}
-    (ge : obj.sections.length + (withRelocs obj).length ≤ k)
-    (lt : k < layout.placed.length) :
-    let sec := layout.sections.getD k default
-    isLoaded
-          { name := layout.names.offset k, type := sec.type, flags := sec.flags,
-            offset := layout.placed[k].offset, size := sec.size, link := sec.link,
-            info := sec.info, align := max sec.align 1 } =
-        false ∧
-      ¬(sec.type = shtRela ∧ ((List.range obj.sections.length).map (· + 1)).contains sec.info) ∧
-      sec.type < 2 ^ 32 ∧
-      sec.flags < 256 ^ wordBytes w ∧
-      sec.link < 2 ^ 32 ∧
-      max sec.align 1 < 256 ^ wordBytes w ∧
-      sec.size = sec.body.length ∧
-      (k ≠ obj.sections.length + (withRelocs obj).length + 1 → sec.info < 2 ^ 32) := by
+/-- Indexing into an appended list splits by the left list's length. -/
+private theorem getD_append {α : Type} [Inhabited α] (xs ys : List α) (k : Nat) :
+    (xs ++ ys).getD k default =
+      if k < xs.length then xs.getD k default else ys.getD (k - xs.length) default := by
+  simp only [List.getD_eq_getElem?_getD]
+  split
+  · rw [List.getElem?_append_left (by omega)]
+  · rw [List.getElem?_append_right (by omega)]
+
+private abbrev RelocatableLayout.shstrEntry {w : WordWidth} {obj : Object}
+    (layout : RelocatableLayout w obj) : SectionEntry :=
+  { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
+    body := layout.names.bytes, size := layout.names.bytes.length }
+
+/-- Semantic classification of section index `k` in a `RelocatableLayout`: each index falls into
+one of the seven regions (object sections, `.rela.*`, `.note.GNU-stack`, `.symtab`, `.strtab`,
+`extra`, `.shstrtab`), eliminating repeated index-splitting across layout proofs. -/
+private inductive SectionSlot {w : WordWidth} {obj : Object} (layout : RelocatableLayout w obj)
+    (k : Nat) : Prop where
+  | own (hk : k < obj.sections.length)
+      (eq : layout.sections.getD k default = objectSection obj.sections[k])
+  | rela (hge : obj.sections.length ≤ k) (hlt : k < obj.sections.length + (withRelocs obj).length)
+      (eq : layout.sections.getD k default =
+        relaEntry w obj ((withRelocs obj).getD (k - obj.sections.length) default))
+  | gnuStack (heq : k = obj.sections.length + (withRelocs obj).length)
+      (eq : layout.sections.getD k default =
+        { name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [], size := 0 })
+  | symtab (heq : k = obj.sections.length + (withRelocs obj).length + 1)
+      (eq : layout.sections.getD k default = symtabEntry w obj)
+  | strtab (heq : k = obj.sections.length + (withRelocs obj).length + 2)
+      (eq : layout.sections.getD k default = strtabEntry obj)
+  | extra (hge : obj.sections.length + (withRelocs obj).length + 3 ≤ k)
+      (hlt : k < obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length)
+      (mem : layout.sections.getD k default ∈ layout.extra)
+  | shstrtab (heq : k = obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length)
+      (eq : layout.sections.getD k default = layout.shstrEntry)
+
+private theorem RelocatableLayout.slot_at {w : WordWidth} {obj : Object}
+    (layout : RelocatableLayout w obj) {k : Nat} (inRange : k < layout.placed.length) :
+    SectionSlot layout k := by
   have lenPlaced := layout.placed_length
-  have count := fits.wellFormed.count
-  have relocs := withRelocs_length_le obj
-  have hZero : (0 : Nat) < 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
-  have hOne : (1 : Nat) < 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
-  have hAlign : max (wordAlign w) 1 < 256 ^ wordBytes w := by cases w <;> simp [wordAlign, wordBytes]
-  dsimp only
-  by_cases hGnu : k = obj.sections.length + (withRelocs obj).length
-  · subst hGnu; have hSec := layout.sections_getD_tail 0; rw [Nat.add_zero] at hSec; rw [hSec]
-    simp [tailSections, isLoaded, shtProgbits, shtRela, hZero, hOne] <;> omega
-  · by_cases hSym : k = obj.sections.length + (withRelocs obj).length + 1
-    · subst hSym; rw [layout.sections_getD_symtab]
-      simp [isLoaded, shtSymtab, shtProgbits, shtNobits, shtRela, symbolTable_length, hZero, hAlign] <;>
-        omega
-    · by_cases hStr : k = obj.sections.length + (withRelocs obj).length + 2
-      · subst hStr; rw [layout.sections_getD_strtab]
-        simp [isLoaded, shtStrtab, shtProgbits, shtNobits, shtRela, hZero, hOne] <;> omega
-      · by_cases hExtra : k < obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length
-        · let d := k - (obj.sections.length + (withRelocs obj).length + 3)
-          have dLt : d < layout.extra.length := by omega
-          have hSec := layout.sections_getD_extra dLt
-          rw [show obj.sections.length + (withRelocs obj).length + (d + 3) = k by omega] at hSec
-          rw [hSec]
-          obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := fits.extraOk (layout.extra.getD d default)
-            (by rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem dLt]; exact List.getElem_mem dLt)
-          exact ⟨by simpa [isLoaded] using h1, h2, h3, h4, h5, h7, h8, fun _ => h6⟩
-        · have hSh : k = obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length := by
+  have hSec : layout.sections.getD k default =
+      (obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry w obj) ++
+        ((tailSections w obj).take 3 ++ (layout.extra ++ [layout.shstrEntry])))).getD k default := by
+    rw [layout.sections_eq]; simp only [List.append_assoc, RelocatableLayout.shstrEntry]
+  simp only [getD_append, List.length_map, List.length_take, tailSections, List.length_cons,
+    List.length_nil] at hSec
+  split at hSec
+  · rename_i hk; refine .own hk (by rw [hSec]; simp [List.getD_eq_getElem?_getD, hk])
+  · split at hSec
+    · rename_i h1 h2; have hj : k - obj.sections.length < (withRelocs obj).length := by omega
+      refine .rela (by omega) (by omega) (by rw [hSec]; simp [List.getD_eq_getElem?_getD, hj])
+    · split at hSec
+      · rename_i h1 h2 h3
+        have ht : k - obj.sections.length - (withRelocs obj).length = 0 ∨
+            k - obj.sections.length - (withRelocs obj).length = 1 ∨
+            k - obj.sections.length - (withRelocs obj).length = 2 := by omega
+        rcases ht with ht | ht | ht <;> rw [ht] at hSec
+        · exact .gnuStack (by omega) (by simpa using hSec)
+        · exact .symtab (by omega) (by simpa [symtabEntry] using hSec)
+        · exact .strtab (by omega) (by simpa [strtabEntry] using hSec)
+      · split at hSec
+        · rename_i h1 h2 h3 h4
+          have hd : k - obj.sections.length - (withRelocs obj).length - min 3 4 < layout.extra.length := by
             omega
-          subst hSh; rw [layout.sections_getD_shstrtab]
-          simp [isLoaded, shtStrtab, shtProgbits, shtNobits, shtRela, hZero, hOne] <;> omega
+          refine .extra (by omega) (by omega) ?_
+          rw [hSec, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hd]
+          exact List.getElem_mem hd
+        · rename_i h1 h2 h3 h4
+          have h0 : k - obj.sections.length - (withRelocs obj).length - min 3 4 - layout.extra.length = 0 := by
+            omega
+          rw [h0] at hSec; exact .shstrtab (by omega) (by simpa using hSec)
+
+private theorem RelocatableLayout.sections_getD_symtab {w : WordWidth} {obj : Object}
+    (layout : RelocatableLayout w obj) :
+    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 1) default = symtabEntry w obj := by
+  have := layout.placed_length
+  rcases layout.slot_at (k := obj.sections.length + (withRelocs obj).length + 1) (by omega) with
+    ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ | ⟨_, h⟩ | ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ <;> first | exact h | omega
+
+private theorem RelocatableLayout.sections_getD_strtab {w : WordWidth} {obj : Object}
+    (layout : RelocatableLayout w obj) :
+    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 2) default = strtabEntry obj := by
+  have := layout.placed_length
+  rcases layout.slot_at (k := obj.sections.length + (withRelocs obj).length + 2) (by omega) with
+    ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, h⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ <;> first | exact h | omega
+
+private theorem RelocatableLayout.sections_getD_shstrtab {w : WordWidth} {obj : Object}
+    (layout : RelocatableLayout w obj) :
+    layout.sections.getD (obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length) default =
+      layout.shstrEntry := by
+  have := layout.placed_length
+  rcases layout.slot_at (k := obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length) (by omega) with
+    ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, h⟩ <;> first | exact h | omega
 
 private theorem RelocatableLayout.headers_fit {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) {k : Nat}
     (inRange : k < layout.placed.length) :
     (layout.placed[k].header (layout.names.offset k)).Fits w := by
-  have wellFormed := fits.wellFormed
-  have relocsLe := withRelocs_length_le obj
-  have lenPlaced := layout.placed_length
-  have count := wellFormed.count
-  have fileLt := fits.fileSize
+  have lenPlaced := layout.placed_length; have count := fits.wellFormed.count
+  have relocsLe := withRelocs_length_le obj; have fileLt := fits.fileSize
   have h2_32 : 2 ^ 32 ≤ 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
-  have fileLeWord : layout.bytes.length < 256 ^ wordBytes w := by omega
-  have symBound : obj.symbols.length < 2 ^ 32 := by
-    cases hW : obj.machine.width
-    · have := wellFormed.symCount hW; omega
-    · have hSymMul : obj.symbols.length + 1 ≤ (obj.symbols.length + 1) * symEntrySize w :=
-        Nat.le_mul_of_pos_right _ (by cases w <;> decide)
-      have symLe := layout.body_le (k := obj.sections.length + (withRelocs obj).length + 1) (by omega)
-      rw [layout.sections_getD_symtab, symbolTable_length] at symLe
-      omega
-  have shstrLe := layout.body_le
-    (k := obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length) (by omega)
-  rw [layout.sections_getD_shstrtab] at shstrLe
-  dsimp only at shstrLe
+  have hAlignW : max (wordAlign w) 1 < 256 ^ wordBytes w := by cases w <;> simp [wordAlign, wordBytes]
+  have shstrLe := layout.body_le (k := obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length) (by omega)
+  rw [layout.sections_getD_shstrtab] at shstrLe; dsimp only at shstrLe
   have inFile := layout.body_le inRange
-  have nameIn :=
-    StringTable.offset_lt layout.names_holds k
-      (by rw [List.length_map, layout.sections_length]; exact inRange)
+  have nameIn := StringTable.offset_lt layout.names_holds k
+    (by rw [List.length_map, layout.sections_length]; exact inRange)
   simp only [SectionHeader.Fits, PlacedSection.header, layout.placed_entry inRange]
   refine ⟨by omega, ?_⟩
-  by_cases hOwn : k < obj.sections.length
-  · rw [layout.sections_getD_own hOwn] at inFile ⊢
-    have eq : obj.sections.getD k default = obj.sections[k] := by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hOwn]; rfl
-    obtain ⟨-, align, size, -⟩ := wellFormed.sections _ (List.getElem_mem hOwn)
-    have alignLt : obj.sections[k].align < 256 ^ wordBytes w := by
-      have hB : ∀ m : Machine, wordBound m = 256 ^ wordBytes m.width := fun m => by cases m <;> decide
-      rw [← fits.width]; exact (hB obj.machine) ▸ align
-    have hAlignMax : max obj.sections[k].align 1 < 256 ^ wordBytes w := by
-      have h1 : 1 < 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
-      omega
-    have hKind :=
-      (fun x : SectionKind => by cases x <;> decide :
-          ∀ x, shtNobits < 2 ^ 32 ∧ shtProgbits < 2 ^ 32 ∧ sectionFlags x < 2 ^ 32)
-        obj.sections[k].kind
-    have hFlags : sectionFlags obj.sections[k].kind < 256 ^ wordBytes w := by
-      cases w <;> simp [wordBytes] <;> omega
-    simp only [objectSection, eq] at inFile ⊢
-    split <;> dsimp only <;>
-      exact ⟨by first | exact hKind.1 | exact hKind.2.1, hFlags, by omega, by omega, by decide,
-        by decide, hAlignMax⟩
-  · by_cases hRela : k < obj.sections.length + (withRelocs obj).length
-    · rw [layout.sections_getD_rela_at (by omega) hRela] at inFile ⊢
-      have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
-      have hAlign : max (wordAlign w) 1 < 256 ^ wordBytes w := by
-        cases w <;> simp [wordAlign, wordBytes]
-      have hRelaFlag : (0x40 : Nat) < 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
-      simp only [relaEntry, shtRela] at inFile ⊢
-      exact ⟨by decide, hRelaFlag, by omega, by omega, by omega, by omega, hAlign⟩
-    · obtain ⟨_, _, ht, hf, hl, ha, hs, hi⟩ := layout.tail_spec fits (by omega) inRange
-      rw [hs]
-      by_cases hSym : k = obj.sections.length + (withRelocs obj).length + 1
-      · subst hSym; rw [layout.sections_getD_symtab] at inFile hf ha ⊢
-        dsimp only at hf ha
-        have := List.length_filter_le (fun sym => !elfGlobal sym) obj.symbols
-        simp only [shtSymtab, localCount, symbolTable_length] at inFile this ⊢
-        have hSymSize : 1 ≤ symEntrySize w := by cases w <;> decide
-        have hSymMul : obj.symbols.length + 1 ≤ (obj.symbols.length + 1) * symEntrySize w :=
-          Nat.le_mul_of_pos_right _ hSymSize
-        exact ⟨by decide, hf, by omega, by omega, by omega, by omega, ha⟩
-      · exact ⟨ht, hf, by omega, by omega, hl, hi hSym, ha⟩
+  cases layout.slot_at inRange with
+  | own hk hEq =>
+    obtain ⟨-, align, size, -⟩ := fits.wellFormed.sections _ (List.getElem_mem hk)
+    have hAlign : obj.sections[k].align < 256 ^ wordBytes w := fits.width ▸ wordBound_eq obj.machine ▸ align
+    have hKind : shtNobits < 2 ^ 32 ∧ shtProgbits < 2 ^ 32 ∧ sectionFlags obj.sections[k].kind < 2 ^ 32 := by
+      cases obj.sections[k].kind <;> decide
+    rw [hEq] at inFile ⊢; simp only [objectSection] at inFile ⊢
+    split <;> dsimp only at inFile ⊢ <;>
+      exact ⟨by omega, by omega, by omega, by omega, by decide, by decide, by omega⟩
+  | rela hge hlt hEq =>
+    have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
+    rw [hEq] at inFile ⊢; simp only [relaEntry, shtRela] at inFile ⊢
+    exact ⟨by decide, by omega, by omega, by omega, by omega, by omega, hAlignW⟩
+  | gnuStack _ hEq | strtab _ hEq | shstrtab _ hEq =>
+    rw [hEq] at inFile ⊢; dsimp only at inFile ⊢
+    exact ⟨by decide, by omega, by omega, by omega, by decide, by decide, by omega⟩
+  | symtab _ hEq =>
+    rw [hEq] at inFile ⊢; dsimp only at inFile ⊢
+    have hLoc := List.length_filter_le (fun sym => !elfGlobal sym) obj.symbols
+    have hMul : obj.symbols.length + 1 ≤ (obj.symbols.length + 1) * symEntrySize w :=
+      Nat.le_mul_of_pos_right _ (by cases w <;> decide)
+    simp only [shtSymtab, localCount, symbolTable_length] at inFile hLoc ⊢
+    exact ⟨by decide, by omega, by omega, by omega, by omega, by omega, hAlignW⟩
+  | extra _ _ mem =>
+    obtain ⟨_, _, ht, hf, hl, hi, ha, hs⟩ := fits.extraOk _ mem
+    exact ⟨ht, hf, by omega, by rw [hs]; omega, hl, hi, ha⟩
 
 private theorem RelocatableLayout.isLoaded_eq {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) {k : Nat}
     (inRange : k < layout.placed.length) :
     isLoaded (layout.headers.getD k default) = decide (k < obj.sections.length) := by
   rw [layout.header_eq_at inRange]
-  by_cases hOwn : k < obj.sections.length
-  · rw [layout.sections_getD_own hOwn]
-    have h1 :=
-      ((fun x : SectionKind => by cases x <;> decide : ∀ x, sectionFlags x / 2 % 2 = 1)
-        (obj.sections.getD k default).kind)
-    simp only [isLoaded, objectSection, hOwn, decide_true, List.getD_eq_getElem?_getD] at h1 ⊢
-    split <;> simp [h1]
-  · simp only [hOwn, decide_false]
-    by_cases hRela : k < obj.sections.length + (withRelocs obj).length
-    · rw [layout.sections_getD_rela_at (by omega) hRela]
-      simp [isLoaded, relaEntry, shtRela, shtProgbits, shtNobits]
-    · exact (layout.tail_spec fits (by omega) inRange).1
+  cases layout.slot_at inRange with
+  | own hk hEq =>
+    have h1 : sectionFlags obj.sections[k].kind / 2 % 2 = 1 := by cases obj.sections[k].kind <;> decide
+    rw [hEq]; simp only [isLoaded, objectSection, hk, decide_true]; split <;> simp [h1]
+  | extra _ _ mem => simpa [show ¬k < obj.sections.length by omega, isLoaded] using (fits.extraOk _ mem).1
+  | rela _ _ hEq | gnuStack _ hEq | symtab _ hEq | strtab _ hEq | shstrtab _ hEq =>
+    rw [hEq]; simp [show ¬k < obj.sections.length by omega, isLoaded, relaEntry, shtRela,
+      shtProgbits, shtNobits, shtSymtab, shtStrtab]
 
 private theorem RelocatableLayout.find_symtab {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) :
     (default :: layout.headers).find? (fun header => header.type = shtSymtab) =
       some (layout.headers.getD (obj.sections.length + (withRelocs obj).length + 1) default) := by
   have lenPlaced := layout.placed_length
-  have symtabInRange : obj.sections.length + (withRelocs obj).length + 1 < layout.placed.length := by omega
+  have symIdx : obj.sections.length + (withRelocs obj).length + 1 < layout.placed.length := by omega
   rw [List.find?_cons]; conv => lhs; rw [← map_range_getD layout.headers]
   rw [show layout.headers.length = layout.placed.length by simp [RelocatableLayout.headers],
-    List.find?_map, find?_range symtabInRange]
+    List.find?_map, find?_range symIdx]
   · simp [show decide ((default : SectionHeader).type = shtSymtab) = false by decide]
-  · simp only [Function.comp, layout.header_eq_at symtabInRange, layout.sections_getD_symtab]; decide
-  · intro k hk
-    simp only [Function.comp, layout.header_eq_at (by omega : k < layout.placed.length)]
-    by_cases hOwn : k < obj.sections.length
-    · rw [layout.sections_getD_own hOwn]
-      simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtSymtab]
-    · by_cases hRela : k < obj.sections.length + (withRelocs obj).length
-      · rw [layout.sections_getD_rela_at (by omega) hRela]; simp [relaEntry, shtRela, shtSymtab]
-      · have hGnu : k = obj.sections.length + (withRelocs obj).length := by omega
-        subst hGnu; have hSec := layout.sections_getD_tail 0
-        rw [Nat.add_zero] at hSec; rw [hSec]; simp [tailSections, shtProgbits, shtSymtab]
+  · simp only [Function.comp, layout.header_eq_at symIdx, layout.sections_getD_symtab]; decide
+  · intro k hk; simp only [Function.comp, layout.header_eq_at (by omega : k < layout.placed.length)]
+    cases layout.slot_at (by omega : k < layout.placed.length) with
+    | own _ hEq => rw [hEq]; simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtSymtab]
+    | rela _ _ hEq | gnuStack _ hEq => rw [hEq]; simp [relaEntry, shtRela, shtProgbits, shtSymtab]
+    | _ => omega
 
 private theorem RelocatableLayout.filter_rela {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
@@ -1149,21 +1026,22 @@ private theorem RelocatableLayout.filter_rela {w : WordWidth} {obj : Object}
     List.filter_map,
     filter_range_interval (m := obj.sections.length) (r := (withRelocs obj).length) (by omega)]
   · simp [show decide ((default : SectionHeader).type = shtRela) = false by decide, Function.comp_def]
-  · intro k inRange
-    simp only [Function.comp, layout.header_eq_at inRange]
-    by_cases hOwn : k < obj.sections.length
-    · rw [layout.sections_getD_own hOwn]
-      simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtRela] <;> omega
-    · by_cases hRela : k < obj.sections.length + (withRelocs obj).length
-      · rw [layout.sections_getD_rela_at (by omega) hRela]
-        have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
-        simp only [List.getD_eq_getElem?_getD] at this; simp [relaEntry, this]; omega
-      · have hNoRela := (layout.tail_spec fits (by omega) inRange).2.1
-        simp only [show ¬(obj.sections.length ≤ k ∧ k < obj.sections.length + (withRelocs obj).length) by omega,
-          decide_false, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-        by_cases ht : (layout.sections.getD k default).type = shtRela
-        · exact .inr (Bool.eq_false_of_ne_true fun hCont => hNoRela ⟨ht, hCont⟩)
-        · exact .inl ht
+  · intro k inRange; simp only [Function.comp, layout.header_eq_at inRange]
+    cases layout.slot_at inRange with
+    | own hk hEq => rw [hEq]; simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtRela] <;> omega
+    | rela hge hlt hEq =>
+      have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
+      rw [hEq]; simp only [List.getD_eq_getElem?_getD] at this; simp [relaEntry, this]; omega
+    | gnuStack _ hEq | symtab _ hEq | strtab _ hEq | shstrtab _ hEq =>
+      rw [hEq]; simp [show ¬(obj.sections.length ≤ k ∧ k < obj.sections.length + (withRelocs obj).length) by omega,
+        shtProgbits, shtSymtab, shtStrtab, shtRela]
+    | extra hge _ mem =>
+      have hNoRela := (fits.extraOk _ mem).2.1
+      simp only [show ¬(obj.sections.length ≤ k ∧ k < obj.sections.length + (withRelocs obj).length) by omega,
+        decide_false, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      by_cases ht : (layout.sections.getD k default).type = shtRela
+      · exact .inr (Bool.eq_false_of_ne_true fun hCont => hNoRela ⟨ht, hCont⟩)
+      · exact .inl ht
 
 private theorem RelocatableLayout.drop_section {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) {k : Nat} (inRange : k < layout.placed.length) :
@@ -1171,9 +1049,9 @@ private theorem RelocatableLayout.drop_section {w : WordWidth} {obj : Object}
       layout.bytes.drop (layout.headers.getD k default).offset =
         (layout.sections.getD k default).body ++ rest := by
   obtain ⟨before, tail, split, length⟩ := layout.bytes_section (List.getElem_mem inRange)
-  refine ⟨tail, ?_⟩
-  rw [layout.header_eq_at inRange, ← layout.placed_entry inRange, split, ← length,
-    List.append_assoc, List.drop_left]
+  exact ⟨tail, by
+    rw [layout.header_eq_at inRange, ← layout.placed_entry inRange, split, ← length,
+      List.append_assoc, List.drop_left]⟩
 
 private theorem RelocatableLayout.contents_eq {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) {k : Nat} (inRange : k < layout.placed.length)
@@ -1196,15 +1074,13 @@ private theorem RelocatableLayout.sec_read {w : WordWidth} {obj : Object}
                 else contents layout.bytes header } :
         Except String Section) =
       .ok { obj.sections[k] with align := max obj.sections[k].align 1 } := by
-  have lenPlaced := layout.placed_length
-  have inRange : k < layout.placed.length := by omega
-  have secEq := layout.sections_getD_own own
+  have inRange : k < layout.placed.length := by have := layout.placed_length; omega
+  have secEq : layout.sections.getD k default = objectSection obj.sections[k] := by
+    rcases layout.slot_at inRange with ⟨_, h⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ <;>
+      first | exact h | omega
   obtain ⟨tail, named⟩ :=
     layout.names_holds.2 k (by rw [List.length_map, layout.sections_length]; exact inRange)
-  have objK : obj.sections.getD k default = obj.sections[k] := by
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem own]; rfl
-  rw [List.getElem_map, List.getElem_eq_getD default, secEq, objK, objectSection_name] at named
-  rw [objK] at secEq
+  rw [List.getElem_map, List.getElem_eq_getD default, secEq, objectSection_name] at named
   refine readRelocatableSection_eq fits.wellFormed own (offset := layout.placed[k].offset)
     (by rw [layout.header_eq_at inRange]; exact ⟨tail, by simpa [cString, List.append_assoc] using named⟩)
     (by rw [layout.header_eq_at inRange, secEq]; simp [objectSection]; split <;> simp)
@@ -1230,28 +1106,21 @@ private theorem RelocatableLayout.syms_read {w : WordWidth} {obj : Object}
           global := elfGlobal ((orderedSymbols obj).getD (i - 1) default) })) := by
   intro symtab
   have lenPlaced := layout.placed_length
-  have symtabInRange : obj.sections.length + (withRelocs obj).length + 1 < layout.placed.length := by omega
-  have strtabInRange : obj.sections.length + (withRelocs obj).length + 2 < layout.placed.length := by omega
-  have hSymHdr :
-      symtab =
-        { name := layout.names.offset (obj.sections.length + (withRelocs obj).length + 1),
-          type := shtSymtab, flags := 0,
-          offset := layout.placed[obj.sections.length + (withRelocs obj).length + 1].offset,
-          size := (symbolTable w obj).length, link := obj.sections.length + (withRelocs obj).length + 3,
-          info := 1 + localCount obj, align := max (wordAlign w) 1 } := by
-    simp only [symtab, layout.header_eq_at symtabInRange, layout.sections_getD_symtab]
+  have symIdx : obj.sections.length + (withRelocs obj).length + 1 < layout.placed.length := by omega
+  have strIdx : obj.sections.length + (withRelocs obj).length + 2 < layout.placed.length := by omega
+  have hSymHdr := layout.header_eq_at symIdx; rw [layout.sections_getD_symtab] at hSymHdr
   have hStrContents : contents layout.bytes ((default :: layout.headers).getD symtab.link default) =
       (symbolNames obj).bytes := by
-    rw [hSymHdr, List.getD_cons_succ]
-    have hStr := layout.contents_eq strtabInRange (by rw [layout.sections_getD_strtab])
+    dsimp only [symtab]; rw [hSymHdr]; dsimp only; rw [List.getD_cons_succ]
+    have hStr := layout.contents_eq strIdx (by rw [layout.sections_getD_strtab])
     rwa [layout.sections_getD_strtab] at hStr
-  obtain ⟨restSym, tableDrop⟩ := layout.drop_section symtabInRange
+  obtain ⟨restSym, tableDrop⟩ := layout.drop_section symIdx
   rw [layout.sections_getD_symtab] at tableDrop
-  have strtabLe := layout.body_le strtabInRange; rw [layout.sections_getD_strtab] at strtabLe
-  dsimp only at strtabLe; have fileLt := fits.fileSize
-  have hRead := readSymbolTable_eq fits.wellFormed (headers := layout.headers) (symtab := symtab)
-    (rest := restSym) hStrContents (fits.width.symm ▸ tableDrop) (by simp [hSymHdr, fits.width]) (by omega)
-  simpa only [fits.width] using hRead
+  have strtabLe := layout.body_le strIdx; rw [layout.sections_getD_strtab] at strtabLe; dsimp only at strtabLe
+  have fileLt := fits.fileSize
+  simpa only [fits.width] using
+    readSymbolTable_eq fits.wellFormed (headers := layout.headers) (symtab := symtab) (rest := restSym)
+      hStrContents (fits.width.symm ▸ tableDrop) (by dsimp only [symtab]; rw [hSymHdr]; simp [fits.width]) (by omega)
 
 private theorem RelocatableLayout.relocs_read {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
@@ -1268,34 +1137,31 @@ private theorem RelocatableLayout.relocs_read {w : WordWidth} {obj : Object}
         ((List.range (withRelocs obj).length).map fun j =>
           relocsOf obj ((withRelocs obj).getD j default).1) := by
   have lenPlaced := layout.placed_length
-  have hRead := readRelocs_eq fits.wellFormed
-    (file := layout.bytes) (headers := layout.headers)
-    fun j below => by
+  simpa only [fits.width] using
+    readRelocs_eq fits.wellFormed (file := layout.bytes) (headers := layout.headers) fun j below => by
       have inRange : obj.sections.length + j < layout.placed.length := by omega
-      have entryEq := layout.sections_getD_rela below
+      have entryEq : layout.sections.getD (obj.sections.length + j) default =
+          relaEntry w obj ((withRelocs obj).getD j default) := by
+        rcases layout.slot_at inRange with ⟨_, _⟩ | ⟨_, _, h⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _, _⟩ | ⟨_, _⟩ <;>
+          first | simpa using h | omega
       have hHdr := layout.header_eq_at inRange
       obtain ⟨restRela, tableRela⟩ := layout.drop_section inRange
-      rw [entryEq] at hHdr tableRela
-      simp only [relaEntry, fits.width] at hHdr tableRela ⊢
+      rw [entryEq] at hHdr tableRela; simp only [relaEntry, fits.width] at hHdr tableRela ⊢
       exact ⟨by rw [hHdr], by rw [hHdr], restRela, by simpa [hHdr] using tableRela⟩
-  simpa only [fits.width] using hRead
 
 private theorem RelocatableLayout.readRelocatableOf_eq {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
     readRelocatableOf w layout.bytes = .ok (normalize obj) := by
-  have lenPlaced := layout.placed_length
-  have count := fits.sectionCount
-  have fileLt := fits.fileSize
+  have lenPlaced := layout.placed_length; have count := fits.sectionCount; have fileLt := fits.fileSize
   have shstrIdx : obj.sections.length + (withRelocs obj).length + 3 + layout.extra.length <
       layout.placed.length := by omega
   have hHeadersLen : layout.headers.length = layout.placed.length := by simp [RelocatableLayout.headers]
   have hMagic : layout.bytes.take 8 = (ident w).take 8 := by rw [layout.bytes_eq, FileHeader.read_magic]
   have hShoffFits : layout.headersOffset < 256 ^ wordBytes w := by
     have h := congrArg List.length layout.bytes_drop_headers
-    simp only [layout.headerTable_eq, List.length_append, zeros, List.length_replicate,
-      List.length_drop] at h
-    have hSecPos : 0 < sectionHeaderSize w := by cases w <;> decide
-    have h232 : 2 ^ 32 ≤ 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
+    simp only [layout.headerTable_eq, List.length_append, zeros, List.length_replicate, List.length_drop] at h
+    have : 0 < sectionHeaderSize w := by cases w <;> decide
+    have : 2 ^ 32 ≤ 256 ^ wordBytes w := by cases w <;> simp [wordBytes]
     omega
   have hLoaded :
       (List.range (layout.headers.length + 1)).filter
@@ -1318,18 +1184,12 @@ private theorem RelocatableLayout.readRelocatableOf_eq {w : WordWidth} {obj : Ob
         FileHeader.read_shnum layout.header w _ (by rw [layout.header_eq]; exact count))
     (by rw [layout.bytes_eq, hHeadersLen]; simpa [shstrndxOffset, fits.width, layout.header_eq] using
         FileHeader.read_shstrndx layout.header w _ (by rw [layout.header_eq]; dsimp; omega))
-    (by
-      rw [hHeadersLen]
-      have hTbl : (List.range (layout.placed.length + 1)).map (fun i =>
-          readSectionHeader w layout.bytes (layout.headersOffset + i * sectionHeaderSize w)) =
-          default :: layout.headers :=
+    (by rw [hHeadersLen]; simpa only [fits.width, RelocatableLayout.headers] using
         readSectionHeaders_of_table (layout.headerTable_eq ▸ layout.bytes_drop_headers)
-          (fun _ inRange => layout.headers_fit fits inRange)
-      simpa only [fits.width] using hTbl)
-    (by
-      rw [hHeadersLen, lenPlaced, List.getD_cons_succ]
-      have h := layout.contents_eq shstrIdx (by rw [layout.sections_getD_shstrtab])
-      rwa [layout.sections_getD_shstrtab] at h)
+          (fun _ inRange => layout.headers_fit fits inRange))
+    (by rw [hHeadersLen, lenPlaced, List.getD_cons_succ]
+        have h := layout.contents_eq shstrIdx (by rw [layout.sections_getD_shstrtab])
+        rwa [layout.sections_getD_shstrtab] at h)
     hLoaded (layout.sec_read fits) layout.find_symtab (layout.filter_rela fits)
     (by simpa only [← fits.width] using layout.syms_read fits)
     (by simpa only [← fits.width] using layout.relocs_read fits)
@@ -1358,12 +1218,8 @@ private def elfLayout (obj : Object) : RelocatableLayout obj.machine.width obj w
   headerTable := headerTable obj.machine.width obj
   header := relocatableHeader obj.machine.width obj
   bytes := relocatableBytes obj
-  sections_eq := by
-    unfold fileSections tailSections
-    simp [List.append_assoc]
-  names_eq := by
-    unfold sectionNames fileSections tailSections
-    simp [List.map_append, List.append_assoc]
+  sections_eq := by unfold fileSections tailSections; simp [List.append_assoc]
+  names_eq := by unfold sectionNames fileSections tailSections; simp [List.map_append, List.append_assoc]
   placed_eq := rfl
   headersOffset_eq := rfl
   headerTable_eq := rfl
@@ -1373,14 +1229,8 @@ private def elfLayout (obj : Object) : RelocatableLayout obj.machine.width obj w
 private theorem elfLayout_fits {obj : Object} (wellFormed : WellFormed obj) :
     (elfLayout obj).Fits := by
   have hLen := (elfLayout obj).placed_length
-  have hCount := wellFormed.count
-  have hRelocs := withRelocs_length_le obj
-  exact
-    { width := rfl
-      wellFormed
-      sectionCount := by dsimp [elfLayout] at hLen ⊢; omega
-      fileSize := wellFormed.file
-      extraOk := by simp [elfLayout] }
+  have hCount := wellFormed.count; have hRelocs := withRelocs_length_le obj
+  exact ⟨rfl, wellFormed, by dsimp [elfLayout] at hLen ⊢; omega, wellFormed.file, by simp [elfLayout]⟩
 
 /-- The contents of each placed section lie in an object's ELF file at the section's offset. -/
 public theorem relocatableBytes_section {obj : Object} {placed : PlacedSection}
