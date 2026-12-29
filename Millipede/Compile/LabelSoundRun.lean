@@ -459,6 +459,20 @@ public structure LoopChecked where
   /-- the outcome of the first body check -/
   bodyOut : Out
 
+/-- Exit-branch evidence for a checked `.loop` expression. This is proof-only evidence. -/
+public inductive LoopExitBranch (ce : CheckEnv) (body : Exp) (out : Out) (res : LoopChecked) :
+    Prop where
+  /-- the loop returns `res.bodyOut.exit` and never exits under a public inner counter -/
+  |
+  quiet (outEq : out = .at ce.pc (.leaf false) res.bodyOut.exit)
+    (noExit :
+      (ce.pc || res.loTree.isSecret || res.hiTree.isSecret) = false → res.bodyOut.exit = false)
+  /-- the inner counter is public and the body was re-checked under a secret counter -/
+  |
+  recheck (o' : Out) (innerFalse : (ce.pc || res.loTree.isSecret || res.hiTree.isSecret) = false)
+    (rechecked : (ce.enter true).check body = .ok o')
+    (outEq : out = .at ce.pc (.leaf false) o'.exit)
+
 /-- Evidence linking `LoopChecked` to a checked `loop`. This is proof-only evidence. -/
 public structure LoopCheckedOk (ce : CheckEnv) (hd : LoopHead) (body : Exp) (out : Out)
     (res : LoopChecked) : Prop where
@@ -472,12 +486,7 @@ public structure LoopCheckedOk (ce : CheckEnv) (hd : LoopHead) (body : Exp) (out
     (ce.enter innerPc).check body = .ok res.bodyOut
   /-- either the body never exits early under a public inner counter or it was re-checked under
   a secret counter -/
-  exitBranch :
-    let innerPc := ce.pc || res.loTree.isSecret || res.hiTree.isSecret
-    (out = .at ce.pc (.leaf false) res.bodyOut.exit ∧
-        (innerPc = false → res.bodyOut.exit = false)) ∨
-      (innerPc = false ∧
-        ∃ o', (ce.enter true).check body = .ok o' ∧ out = .at ce.pc (.leaf false) o'.exit)
+  exitBranch : LoopExitBranch ce body out res
 
 /-- Inversion lemma for `checkMode` on `.loop`. -/
 public theorem checkMode_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp} {out : Out}
@@ -493,16 +502,16 @@ public theorem checkMode_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp} {out 
         ⟨⟨llo, lhi, o⟩,
           ⟨hll, hlh, by
             simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .inr
-              ⟨by simp_all, o', by
+            .recheck o' (by simp_all)
+              (by
                 simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using
-                  unbind_ok ho',
-                (Except.ok.inj h).symm⟩⟩⟩
+                  unbind_ok ho')
+              (Except.ok.inj h).symm⟩⟩
     · exact
         ⟨⟨llo, lhi, o⟩,
           ⟨hll, hlh, by
             simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .inl ⟨(Except.ok.inj h).symm, fun hin => by cases hx : o.exit <;> simp_all⟩⟩⟩
+            .quiet (Except.ok.inj h).symm fun hin => by cases hx : o.exit <;> simp_all⟩⟩
   · obtain ⟨llo, hll, h⟩ := bind_eq_ok h
     obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -512,16 +521,16 @@ public theorem checkMode_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp} {out 
         ⟨⟨llo, lhi, o⟩,
           ⟨hll, hlh, by
             simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .inr
-              ⟨by simp_all, o', by
+            .recheck o' (by simp_all)
+              (by
                 simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using
-                  unbind_ok ho',
-                (Except.ok.inj h).symm⟩⟩⟩
+                  unbind_ok ho')
+              (Except.ok.inj h).symm⟩⟩
     · exact
         ⟨⟨llo, lhi, o⟩,
           ⟨hll, hlh, by
             simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .inl ⟨(Except.ok.inj h).symm, fun hin => by cases hx : o.exit <;> simp_all⟩⟩⟩
+            .quiet (Except.ok.inj h).symm fun hin => by cases hx : o.exit <;> simp_all⟩⟩
 
 /-- Header components of a `.call` expression. This is data. -/
 public structure CallHead where
@@ -711,9 +720,13 @@ public theorem checkMode_bounded :
           (checkMode_bounded dflt _ _ ok.dfltOk).exit)
   | .loop ty lo hi limit body, ce, _, h => by
     obtain ⟨res, ok⟩ := checkMode_loop (hd := ⟨ty, lo, hi, limit⟩) h
-    rcases ok.exitBranch with ⟨rfl, -⟩ | ⟨-, o', ho', rfl⟩
-    · exact Bounded.at (checkMode_bounded body _ _ ok.bodyOk).exit
-    · exact Bounded.at (checkMode_bounded body _ _ ho').exit
+    cases ok.exitBranch with
+    | quiet outEq _ =>
+      rw [outEq]
+      exact Bounded.at (checkMode_bounded body _ _ ok.bodyOk).exit
+    | recheck _ _ rechecked outEq =>
+      rw [outEq]
+      exact Bounded.at (checkMode_bounded body _ _ rechecked).exit
   | .brk, ce, _, h | .cont, ce, _, h => by
     obtain ⟨ok, rfl⟩ := checkMode_exit (by simp) h
     exact Bounded.at ok
@@ -875,28 +888,45 @@ private theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ct
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.atom_free (q := ⟨ctx.width, a, l⟩) ⟨hl, hv⟩)
 
+/-- Witness that an expression is a binary, checked, or unary scalar operation. This is proof-only
+evidence. -/
+public inductive ArithExp : Exp → Prop where
+  /-- a binary arithmetic operation -/
+  | bin (op : BinOp) (ty : Scalar) (a b : Atom) : ArithExp (.bin op ty a b)
+  /-- a checked arithmetic operation -/
+  | checked (op : CheckedOp) (ty : Scalar) (a b : Atom) : ArithExp (.checked op ty a b)
+  /-- a unary scalar operation -/
+  | un (op : UnOp) (ty : Scalar) (a : Atom) : ArithExp (.un op ty a)
+
 /-- An operation on scalars gives a scalar or a `Result` of one, which holds no reference. -/
-private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
-    (arith :
-      (∃ op ty a b, e = .bin op ty a b) ∨
-        (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
+private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp) (arith : ArithExp e) :
     RunOk scope ctx e := by
   intro ce out st r _ _ holds ev
-  rcases arith with ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, rfl⟩ <;>
-    simp only [Exp.eval] at ev <;>
-    split at ev <;>
-    (try cases ev) <;>
-    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev <;>
+  cases arith with
+  | bin op ty a b =>
+    simp only [Exp.eval] at ev
+    split at ev <;> try cases ev
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
     refine Ran.value holds ?_
-  · cases op <;> simp only [BinOp.apply, BinOp.applyNat, BinOp.applySigned, Scalar.result] at hv <;>
+    cases op <;> simp only [BinOp.apply, BinOp.applyNat, BinOp.applySigned, Scalar.result] at hv <;>
       (repeat' split at hv) <;>
       cases hv <;>
       rfl
-  · simp only [CheckedOp.apply] at hv
+  | checked op ty a b =>
+    simp only [Exp.eval] at ev
+    split at ev <;> try cases ev
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
+    refine Ran.value holds ?_
+    simp only [CheckedOp.apply] at hv
     split at hv <;> cases op <;> simp only [Option.some.injEq, reduceCtorEq] at hv <;> subst hv <;>
       split <;>
       rfl
-  · cases op <;> simp only [UnOp.apply] at hv <;> (try split at hv) <;> cases hv <;> rfl
+  | un op ty a =>
+    simp only [Exp.eval] at ev
+    split at ev <;> try cases ev
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
+    refine Ran.value holds ?_
+    cases op <;> simp only [UnOp.apply] at hv <;> (try split at hv) <;> cases hv <;> rfl
 
 /-- Evaluating a checked place read preserves `Ran`. -/
 private theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
@@ -965,13 +995,20 @@ private theorem ctor_run {scope : Scope} {ctx : Ctx} (ty : Ty) (tag : Nat) (a : 
   exact
     Ran.value holds (by simpa [pointsBelow] using holds.atom_free (q := ⟨ctx.width, a, l⟩) ⟨hl, hv⟩)
 
+/-- Witness that an expression creates a reference or slice. This is proof-only evidence. -/
+public inductive RefExp : Exp → Prop where
+  /-- a single-place borrow -/
+  | borrow (ex : Bool) (p : Place) : RefExp (.borrow ex p)
+  /-- a simultaneous two-place borrow -/
+  | borrow2 (p q : Place) : RefExp (.borrow2 p q)
+  /-- a sub-slice expression -/
+  | slice (ex : Bool) (p : Place) (lo hi : Atom) : RefExp (.slice ex p lo hi)
+
 /-- A reference made outside a `let` is refused. -/
-private theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp)
-    (ref :
-      (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
+private theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp) (ref : RefExp e) :
     RunOk scope ctx e := by
   intro ce out st r hsc h
-  rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
+  cases ref <;>
     (cases hmode : ce.mode <;>
         simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
         cases h)
@@ -1530,7 +1567,11 @@ private theorem loop_run {scope : Scope} {ctx : Ctx} {hd : LoopHead} {body : Exp
       ⟨rfl, fun e => by
         dsimp only at e
         simp [innerPc, e], fun e x => ?_⟩
-  rcases ok.exitBranch with ⟨rfl, -⟩ | ⟨off, -⟩ <;> simp_all [Out.at, innerPc]
+  cases ok.exitBranch with
+  | quiet outEq _ =>
+    rw [outEq]
+    simp_all [Out.at, innerPc]
+  | recheck _ off _ _ => simp_all [Out.at, innerPc]
 
 /-! ## Calls -/
 
@@ -2085,13 +2126,13 @@ term. -/
 private theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) : (e : Exp) → RunOk scope ⟨width, env o, o⟩ e
   | .atom a => atom_run _ _ a
-  | .bin op ty a b => arith_run _ _ _ (.inl ⟨op, ty, a, b, rfl⟩)
-  | .checked op ty a b => arith_run _ _ _ (.inr (.inl ⟨op, ty, a, b, rfl⟩))
-  | .un op ty a => arith_run _ _ _ (.inr (.inr ⟨op, ty, a, rfl⟩))
+  | .bin op ty a b => arith_run _ _ _ (.bin op ty a b)
+  | .checked op ty a b => arith_run _ _ _ (.checked op ty a b)
+  | .un op ty a => arith_run _ _ _ (.un op ty a)
   | .read p => read_run _ _ p
-  | .borrow x p => ref_run _ _ _ (.inl ⟨x, p, rfl⟩)
-  | .borrow2 p q => ref_run _ _ _ (.inr (.inl ⟨p, q, rfl⟩))
-  | .slice x p lo hi => ref_run _ _ _ (.inr (.inr ⟨x, p, lo, hi, rfl⟩))
+  | .borrow x p => ref_run _ _ _ (.borrow x p)
+  | .borrow2 p q => ref_run _ _ _ (.borrow2 p q)
+  | .slice x p lo hi => ref_run _ _ _ (.slice x p lo hi)
   | .len p => len_run _ _ p
   | .mk ty args => mk_run _ _ ty args
   | .ctor ty tag a => ctor_run ty tag a

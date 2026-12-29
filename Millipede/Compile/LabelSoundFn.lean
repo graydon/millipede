@@ -1441,19 +1441,24 @@ private theorem externFinals_agree {width : Width} :
     simp only [externFinals, Option.some.injEq] at h₁ h₂
     subst h₁ h₂
     exact ⟨rfl, rfl, by simp [exclusiveLabels]⟩
-  | ty :: _, s :: _, ⟨w₁, pp, b₁, ex₁⟩ :: _, ⟨w₂, qp, b₂, ex₂⟩ :: _, _, _, _, ag, h₁, h₂ => by
+  | ty :: _, s :: _, p :: _, q :: _, _, _, _, ag, h₁, h₂ => by
     obtain ⟨head, rest⟩ := ag
-    have e₁ : ex₁ = ty.isExclusive := head.excl₁
-    have e₂ : ex₂ = ty.isExclusive := head.excl₂
-    have passes : pp = qp := head.passesEq
-    have len : b₁.length = b₂.length := head.bytesLenEq
-    subst passes e₁ e₂
+    have e₁ : p.exclusive = ty.isExclusive := head.excl₁
+    have e₂ : q.exclusive = ty.isExclusive := head.excl₂
+    have passes : p.passes = q.passes := head.passesEq
+    have len : p.bytes.length = q.bytes.length := head.bytesLenEq
     cases ex : ty.isExclusive
-    · simp only [exclusiveLabels, ex, Bool.false_eq_true, ite_false]
-      simp only [externFinals, ex] at h₁ h₂
-      cases pp <;> exact externFinals_agree rest h₁ h₂
-    · obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.mp (head.exclSome ex)
-      simp only [externFinals, ex] at h₁ h₂
+    · rw [ex] at e₁ e₂
+      simp only [exclusiveLabels, ex, Bool.false_eq_true, ite_false]
+      simp only [externFinals, e₁, e₂] at h₁ h₂
+      cases hp : p.passes <;>
+        · rw [hp] at h₁ passes
+          rw [← passes] at h₂
+          exact externFinals_agree rest h₁ h₂
+    · rw [ex] at e₁ e₂
+      obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (head.exclSome ex)
+      have hqt : q.passes = some t := passes.symm.trans ht
+      simp only [externFinals, e₁, e₂, ht, hqt] at h₁ h₂
       split at h₁ <;> try cases h₁
       rename_i _ _ hf₁ hl₁
       split at h₂ <;> try cases h₂
@@ -1465,8 +1470,8 @@ private theorem externFinals_agree {width : Width} :
       cases s
       · intro _
         have hpeq := head.publicEq rfl
-        have hbeq : b₁ = b₂ := congrArg ExternParam.bytes hpeq
-        subst hbeq
+        have hbeq : p.bytes = q.bytes := congrArg ExternParam.bytes hpeq
+        rw [hbeq] at hf₁
         rw [hf₂, Option.some.injEq] at hf₁
         exact hf₁.symm
       · exact ValAgree.of_allSecret rfl
@@ -1483,14 +1488,17 @@ private theorem externFinals_length {width : Width} :
     simp only [externFinals, Option.some.injEq] at h
     subst h
     rfl
-  | ⟨_, pp, _, pe⟩ :: _, _, _, passes, h => by
+  | p :: _, _, _, passes, h => by
     have rest := fun q hq => passes q (.tail _ hq)
-    cases pe
-    · cases pp <;> simpa using externFinals_length rest h
-    · obtain ⟨_, rfl⟩ := Option.isSome_iff_exists.mp (passes _ (.head _) rfl)
-      dsimp only [externFinals] at h
+    cases hpe : p.exclusive
+    · simp only [externFinals, hpe] at h
+      cases hp : p.passes <;>
+        · rw [hp] at h
+          simpa [hpe] using externFinals_length rest h
+    · obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (passes p (.head _) hpe)
+      simp only [externFinals, hpe, ht] at h
       split at h <;> try cases h
-      simp [externFinals_length rest ‹_›]
+      simp [hpe, externFinals_length rest ‹_›]
 
 /-- `externParam` sets `exclusive` from `ty.isExclusive` and populates `passes` for exclusive
 parameters. -/

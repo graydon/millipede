@@ -1394,16 +1394,12 @@ private theorem atom_lock (lc : LockCtx) (a : Atom) : LockOk lc (.atom a) := by
     lock_value (le := le.withOut _) rel (rel.rel.atom_agree (q := ⟨lc.width, a, l⟩) ⟨hl, hv₁, hv₂⟩)
 
 /-- Binary, checked, and unary arithmetic expressions lock. -/
-private theorem arith_lock (lc : LockCtx) (e : Exp)
-    (arith :
-      (∃ op ty a b, e = .bin op ty a b) ∨
-        (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
-    LockOk lc e := by
+private theorem arith_lock (lc : LockCtx) (e : Exp) (arith : ArithExp e) : LockOk lc e := by
   intro le st₁ st₂ r₁ r₂ _ h rel _ _ _ ev₁ ev₂
-  rcases arith with ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, rfl⟩ <;>
+  cases arith with
+  | bin op ty a b
+  | checked op ty a b =>
     simp only [Exp.eval] at ev₁ ev₂
-  case inl |
-    inr.inl =>
     have h' : checkBinOp le.cells false a b = .ok le.out := by
       cases hmode : le.mode <;>
         simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
@@ -1420,8 +1416,8 @@ private theorem arith_lock (lc : LockCtx) (e : Exp)
     have sa := rel.rel.atom_scalar (q := ⟨lc.width, a, la⟩) (ty := ty) ⟨ha, h1⟩
     have sb := rel.rel.atom_scalar (q := ⟨lc.width, b, lb⟩) (ty := ty) ⟨hb, h2⟩
     simp_all
-  case
-    inr.inr =>
+  | un op ty a =>
+    simp only [Exp.eval] at ev₁ ev₂
     have h' : checkUnOp le.cells false a = .ok le.out := by
       cases hmode : le.mode <;>
         simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
@@ -1962,12 +1958,9 @@ private theorem ctor_lock (lc : LockCtx) (ty : Ty) (tag : Nat) (a : Atom) :
   simp_all
 
 /-- A reference made outside a `let` is refused by the check. -/
-private theorem ref_lock (lc : LockCtx) (e : Exp)
-    (ref :
-      (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
-    LockOk lc e := by
+private theorem ref_lock (lc : LockCtx) (e : Exp) (ref : RefExp e) : LockOk lc e := by
   intro le st₁ st₂ r₁ r₂ hsc h rel vis₁ vis₂ calls ev₁ ev₂
-  rcases ref with ⟨x, p, rfl⟩ | ⟨p, q, rfl⟩ | ⟨x, p, lo, hi, rfl⟩ <;>
+  cases ref <;>
     (cases hmode : le.mode <;>
         simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
         cases h)
@@ -4319,18 +4312,9 @@ private theorem loop_public_lock {c : LoopLockCase} {lc' : LoopChecked}
       rw [hl, hu]
       simp only [fits, ite_true]
       exact .tail _ mv
-  have step :
-    ∀ i s₁ s₂ r₁ r₂,
-      RelMode c.le.modeEnv s₁ s₂ →
-        VisitsOk c.lc.ctx₁ c.le.mode (visits c.lc.ctx₁ c.body (s₁.push (.scalar c.hd.ty i))) →
-        VisitsOk c.lc.ctx₂ c.le.mode (visits c.lc.ctx₂ c.body (s₂.push (.scalar c.hd.ty i))) →
-        loopBody c.lc.ctx₁ c.hd.ty c.body i s₁ = some r₁ →
-        loopBody c.lc.ctx₂ c.hd.ty c.body i s₂ = some r₂ →
-        LockMode (c.le.withOut lc'.bodyOut) r₁ r₂ :=
-    fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
-    loop_public_step (s := ⟨i, s₁, s₂, r₁, r₂⟩) ok ⟨okBody, run, rel, v₁, v₂, k₁, k₂⟩
-  rcases ok.checked.exitBranch with ⟨hout, quiet⟩ | ⟨-, o', ho', hout⟩
-  · rw [c.le.eq_withOut hout]
+  cases ok.checked.exitBranch with
+  | quiet hout quiet =>
+    rw [c.le.eq_withOut hout]
     exact
       iterate_lock (s :=
         ⟨c.lc, c.le, lc'.bodyOut.exit, lc'.bodyOut, fun i s =>
@@ -4338,14 +4322,15 @@ private theorem loop_public_lock {c : LoopLockCase} {lc' : LoopChecked}
           visits c.lc.ctx₂ c.body (s.push (.scalar c.hd.ty i)), loopBody c.lc.ctx₁ c.hd.ty c.body,
           loopBody c.lc.ctx₂ c.hd.ty c.body⟩)
         ⟨fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
-          ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel, fun e =>
-            ((step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).agree e).mono fun _ _ _ =>
-              ValAgree.of_allSecret rfl⟩,
+          let lk :=
+            loop_public_step (s := ⟨i, s₁, s₂, r₁, r₂⟩) ok ⟨okBody, run, rel, v₁, v₂, k₁, k₂⟩
+          ⟨lk.rel, fun e => (lk.agree e).mono fun _ _ _ => ValAgree.of_allSecret rfl⟩,
           fun e => by simp [quiet (by simp [hlo, hhi])] at e, fun e => by
           simp [quiet (by simp [hlo, hhi])] at e, fun _ _ _ st r => iterate_agg_len_eq,
           fun _ _ _ st r => iterate_agg_len_eq⟩
         (u - l) l c.st₁.tick c.st₂.tick c.r₁ c.r₂ run.rel.tick ivis₁ ivis₂ ev₁ ev₂
-  · rw [c.le.eq_withOut hout]
+  | recheck o' _ ho' hout =>
+    rw [c.le.eq_withOut hout]
     exact
       loop_public_recheck_lock (r := ⟨l, u, o'⟩)
         ⟨envOk, okBody, run, ok, ho', ivis₁, ivis₂, ev₁, ev₂⟩
@@ -4359,8 +4344,9 @@ private theorem loop_secret_lock {c : LoopLockCase} {lc' : LoopChecked}
     have hb := chk.bodyOk
     simp only [CheckEnv.enter, Bool.false_or, inner] at hb
     exact hb
-  rcases chk.exitBranch with ⟨hout, -⟩ | ⟨off, -⟩
-  · rw [c.le.eq_withOut hout]
+  cases chk.exitBranch with
+  | quiet hout _ =>
+    rw [c.le.eq_withOut hout]
     have hraised :
       (c.le.checkEnv true).check (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) =
         .ok (.at true (.leaf false) lc'.bodyOut.exit) := by
@@ -4382,7 +4368,7 @@ private theorem loop_secret_lock {c : LoopLockCase} {lc' : LoopChecked}
             loop_unit (s := ⟨c.lc.ctx₂, c.hd, c.body, c.st₂, c.r₂, v₂⟩) run.ev₂ h₂
           rw [hv₁, hv₂]
           exact ValAgree.refl _ _⟩
-  · simp [inner] at off
+  | recheck _ off _ _ => simp [inner] at off
 
 /-- Loop expressions `.loop ty lo hi limit body` lock. -/
 private theorem loop_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.env)
@@ -4838,9 +4824,14 @@ private structure PassArgQuery where
   path : Path
   /-- the label tree at `path` -/
   tree : LabelTree
+  /-- the passed argument value in the first run -/
+  arg₁ : Val
+  /-- the passed argument value in the second run -/
+  arg₂ : Val
 
 /-- Premises for `Rel.passArg_agree`. This is proof-only evidence. -/
-private structure PassArgAgreeOk (cells : List Cell) (q : PassArgQuery) : Prop where
+private structure PassArgAgreeOk (cells : List Cell) (st₁ st₂ : State) (q : PassArgQuery) :
+    Prop where
   /-- `q.ty` is passed by reference -/
   byRef : q.ty.isByRef = true
   /-- `q.val` targets `q.path` -/
@@ -4849,17 +4840,20 @@ private structure PassArgAgreeOk (cells : List Cell) (q : PassArgQuery) : Prop w
   lies : LiesIn cells q.path q.tree
   /-- if `q.val` is a slice, `q.tree` is a leaf label -/
   sliceLeaf : ∀ a s n, q.val = .slice a s n → ∃ b, q.tree = .leaf b
+  /-- passing `q.val` in `st₁` yields `q.arg₁` -/
+  pass₁ : st₁.passArg q.ty q.val = some q.arg₁
+  /-- passing `q.val` in `st₂` yields `q.arg₂` -/
+  pass₂ : st₂.passArg q.ty q.val = some q.arg₂
 
 /-- Two related runs pass values that agree at `q.tree` for a reference or slice into a cell of
 label `q.tree` with a leaf label on slices. -/
 private theorem Rel.passArg_agree {env : RelEnv} {st₁ st₂ : State} {q : PassArgQuery}
-    (rel : Rel env st₁ st₂) (ok : PassArgAgreeOk env.cells q) :
-    ∀ w₁ w₂,
-      st₁.passArg q.ty q.val = some w₁ →
-        st₂.passArg q.ty q.val = some w₂ → ValAgree q.tree w₁ w₂ := by
-  intro w₁ w₂ p₁ p₂
+    (rel : Rel env st₁ st₂) (ok : PassArgAgreeOk env.cells st₁ st₂ q) :
+    ValAgree q.tree q.arg₁ q.arg₂ := by
   have byRef := ok.byRef
   have points := ok.points
+  have p₁ := ok.pass₁
+  have p₂ := ok.pass₂
   cases hv : q.val with
   | ref p =>
     rw [hv] at points p₁ p₂
@@ -4888,8 +4882,7 @@ private theorem Rel.passArg_agree {env : RelEnv} {st₁ st₂ : State} {q : Pass
       have heq := rel.get_same (pt := ⟨a, .leaf false⟩) hlies rfl
       rw [hg₁, hg₂, Option.some.injEq, Val.agg.injEq] at heq
       subst heq
-      cases p₁
-      cases p₂
+      rw [← p₁, ← p₂]
       exact ValAgree.refl _ _
   | _ =>
     rw [hv] at points
@@ -4987,7 +4980,7 @@ public theorem Rel.passed_agree {env : RelEnv} {st₁ st₂ : State} {ctx₂ : C
       rw [← hlEq] at fl
       exact
         ValAgree.mono fl
-          (rel.passArg_agree (q := ⟨s.sig.params[k], s.vals₂[k], p₁, res.label⟩)
+          (rel.passArg_agree (q := ⟨s.sig.params[k], s.vals₂[k], p₁, res.label, w₁, w₂⟩)
             ⟨hb, t₁, rp.lies₁, fun a' s' n' hs =>
               argLabel_slice_leaf (call := ⟨s.callee, s.sig, s.args, st₂⟩) (q :=
                 ⟨env.cells, s.vals₂, k, s.sig.params[k], res.atom, res.label⟩) ok.typed₂ vals₂Ctx
@@ -4995,8 +4988,8 @@ public theorem Rel.passed_agree {env : RelEnv} {st₁ st₂ : State} {ctx₂ : C
                   ⟨⟨a', s', n'⟩, by
                     rw [← hs]
                     exact h₂⟩,
-                  hb, asOk.argLabelOk⟩⟩
-            w₁ w₂ hw₁ hw₂)
+                  hb, asOk.argLabelOk⟩,
+              hw₁, hw₂⟩)
   · exact ValAgree.of_allSecret nas
 
 /-- Call data for proving `ShapeAgree` on passed arguments across two related runs. This is
@@ -5778,13 +5771,13 @@ mutual
 induction on the term. -/
 private theorem locks {lc : LockCtx} (assm : LockEnvAssumptions lc) : (e : Exp) → LockOk lc e
   | .atom a => atom_lock lc a
-  | .bin op ty a b => arith_lock lc _ (.inl ⟨op, ty, a, b, rfl⟩)
-  | .checked op ty a b => arith_lock lc _ (.inr (.inl ⟨op, ty, a, b, rfl⟩))
-  | .un op ty a => arith_lock lc _ (.inr (.inr ⟨op, ty, a, rfl⟩))
+  | .bin op ty a b => arith_lock lc _ (.bin op ty a b)
+  | .checked op ty a b => arith_lock lc _ (.checked op ty a b)
+  | .un op ty a => arith_lock lc _ (.un op ty a)
   | .read p => read_lock lc p
-  | .borrow x p => ref_lock lc _ (.inl ⟨x, p, rfl⟩)
-  | .borrow2 p q => ref_lock lc _ (.inr (.inl ⟨p, q, rfl⟩))
-  | .slice x p lo hi => ref_lock lc _ (.inr (.inr ⟨x, p, lo, hi, rfl⟩))
+  | .borrow x p => ref_lock lc _ (.borrow x p)
+  | .borrow2 p q => ref_lock lc _ (.borrow2 p q)
+  | .slice x p lo hi => ref_lock lc _ (.slice x p lo hi)
   | .len p => len_lock lc p
   | .mk ty args => mk_lock lc ty args
   | .ctor ty tag a => ctor_lock lc ty tag a
