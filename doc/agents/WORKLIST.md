@@ -9,7 +9,7 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `d56913b6` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `138,807` LOC
+At `01a38b9f` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `136,829` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `37,164` LOC, `examples` is `60,838` LOC, and
 `tests` is `17,621` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
@@ -202,12 +202,13 @@ forwarding).
   - **Track 1.0-CostSizedExcl (`8586c8e7` -> `d56913b6`):** landed on `main` (`+282` compiler LOC, `<= 110` lines/decl; preserves `Core.Exp.sized` across `&mut` calls/arithmetic/per-field writes, `BufIo.compactSlice` `2^41 -> 2048 + 512·len`, `generated.txt` `+242/-0`; `gate: green` 29/29)
   - **Track 1.0-CompileLabelAbstractions (`174eb893` -> `d56913b6`):** landed on `main` (`-669` compiler LOC across `LabelCheck`/`LabelSoundLock`/`LabelSoundFn`, max decl `94` lines; `gate: green` 29/29)
   - **Track 1.0-MacosProofsAbstractions (`ffd7dff8` -> `d56913b6`):** landed on `main` (`-1,033` compiler LOC in `Target/A64/MacosProofs.lean`, max decl `98` lines; `gate: green` 29/29)
-  - **Track 1.0-WindowsProofsAbstractions (`baebe89c`):** complete (`-1,067` compiler LOC across `Target/X64/Windows*.lean`, max decl `114` lines, `test-pe` + Wine green) — entering 3-way merge gate
-  - **Track 1.0-ObjectDwarfAbstractions (`22c3900b`):** complete (`-446` compiler LOC across `Object/Dwarf.lean` + `ElfReadProofs.lean`, max decl `79`/`95` lines, removed `Classical.choice` from `encodeDebugInfo_drop_typeOffset`) — entering 3-way merge gate
-  - **Track 1.0-MetaProgramSplit (`c5d3cea5`):** complete (`-465` compiler LOC; `Meta/Program.lean` `1,856 -> 452` lines with `ProgramSurj` + `ProgramObligations`, max decl `63` lines, `test-generated` 0-diff) — entering 3-way merge gate
+  - **Track 1.0-WindowsProofsAbstractions (`baebe89c` -> `01a38b9f`):** landed on `main` (`-1,067` compiler LOC across `Target/X64/Windows*.lean`, max decl `114` lines, `test-pe` + Wine green; `gate: green` 29/29)
+  - **Track 1.0-ObjectDwarfAbstractions (`22c3900b` -> `01a38b9f`):** landed on `main` (`-446` compiler LOC across `Object/Dwarf.lean` + `ElfReadProofs.lean`, max decl `79`/`95` lines, removed `Classical.choice` from `encodeDebugInfo_drop_typeOffset`; `gate: green` 29/29)
+  - **Track 1.0-MetaProgramSplit (`c5d3cea5` -> `01a38b9f`):** landed on `main` (`-465` compiler LOC; `Meta/Program.lean` `1,856 -> 452` lines with `ProgramSurj` + `ProgramObligations`, max decl `63` lines, `test-generated` 0-diff; `gate: green` 29/29)
+  - **Track 1.0-MetaTranslateAndProofs (`1f24d8aa`):** complete (`-353` compiler LOC across `Meta/Translate.lean` + `Proofs.lean`, max decl `66` lines including split `viewCallee`, `test-generated` 0-diff) — entering merge gate
+  - **Track Hygiene-Iter13 (`cg-run --mem 32G --cpus 24-35`):** 6h audit iter 13 cleanups (`Lib/Crypto/MlKem{,Spec}.lean`, `MlDsa.decompose_u64`, `scripts/{a64,rv64,x64}` fuzz generators, 3 dead private theorems) — running
   - **Track 1.0-TranslateSoundAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Translate/Sound.lean` (`3,499` lines) + `SoundScalar.lean` proof abstraction & compaction (budget `<= -500` compiler LOC) — running
   - **Track 1.0-StdlibUtf8AndPath (`cg-run --mem 32G --cpus 12-23`):** verified `Lib/Utf8.lean` (RFC 3629) and `Lib/Path.lean` (safe relative POSIX paths) + `Tests/Programs/LibUtf8Path.lean` — running
-  - **Track 1.0-MetaTranslateAndProofs (`cg-run --mem 32G --cpus 24-35`):** `Meta/Translate.lean` + `Meta/Proofs.lean` factoring & compaction (`viewCallee` split to 66L, `-353` compiler LOC, running final verification) — running
   - **Track 1.0-SshMlKemRefinement (`cg-run --mem 32G --cpus 36-47`):** lift FIPS 203 `MlKemSpec` into SSH hybrid KEX (`Examples/Ssh/Crypto.lean` + `Theorems.lean`) — running
   - **Track 1.0-Borrow2Surface (`ed20e493` -> `f788b77f`):** landed on `main` (`+589` compiler LOC, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split, `generated.txt` updated; `gate: green` 28/28)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
