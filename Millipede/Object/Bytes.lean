@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Core.Memory
 public import Millipede.Core.Layout
 import Millipede.Core.LayoutProofs
+public import Millipede.Core.Memory
 
 /-!
 # Bytes of files
@@ -20,27 +20,33 @@ namespace Millipede.Bytes
 /-! ## Writing -/
 
 /-- The little-endian bytes of the low `count` bytes of a number. -/
-@[expose] public def le (count value : Nat) : List UInt8 :=
+@[expose]
+public def le (count value : Nat) : List UInt8 :=
   Memory.natBytes value count
 
 /-- A signed number as 8 little-endian bytes in two's complement. -/
-@[expose] public def leInt64 (value : Int) : List UInt8 :=
+@[expose]
+public def leInt64 (value : Int) : List UInt8 :=
   le 8 (value % (2 ^ 64 : Int)).toNat
 
 /-- A signed number as 4 little-endian bytes in two's complement. -/
-@[expose] public def leInt32 (value : Int) : List UInt8 :=
+@[expose]
+public def leInt32 (value : Int) : List UInt8 :=
   le 4 (value % (2 ^ 32 : Int)).toNat
 
 /-- The smallest multiple of `align` at or above `pos`, where an alignment of zero means one. -/
-@[expose] public def alignUp (pos align : Nat) : Nat :=
+@[expose]
+public def alignUp (pos align : Nat) : Nat :=
   if align ≤ 1 then pos else (pos + align - 1) / align * align
 
 /-- `count` zero bytes. -/
-@[expose] public def zeros (count : Nat) : List UInt8 :=
+@[expose]
+public def zeros (count : Nat) : List UInt8 :=
   List.replicate count 0
 
 /-- The bytes of a name followed by the zero that ends it in a string table. -/
-@[expose] public def cString (name : String) : List UInt8 :=
+@[expose]
+public def cString (name : String) : List UInt8 :=
   name.toUTF8.toList ++ [0]
 
 /-- A string table and where each of its names starts. This is data. -/
@@ -52,29 +58,34 @@ public structure StringTable where
 
 /-- The string table of a list of names after the bytes `start`, which ELF and Mach-O begin with
 the empty name and COFF with the table's length. -/
-@[expose] public def StringTable.buildFrom (start : List UInt8) (names : List String) : StringTable :=
+@[expose]
+public def StringTable.buildFrom (start : List UInt8) (names : List String) : StringTable :=
   names.foldl
     (fun (table : StringTable) (name : String) =>
       { bytes := table.bytes ++ cString name, offsets := table.offsets ++ [table.bytes.length] })
     { bytes := start, offsets := [] }
 
 /-- The string table of a list of names, starting with the empty name. -/
-@[expose] public def StringTable.build (names : List String) : StringTable :=
+@[expose]
+public def StringTable.build (names : List String) : StringTable :=
   StringTable.buildFrom [0] names
 
 /-- The offset of the `index`-th name of a string table. -/
-@[expose] public def StringTable.offset (table : StringTable) (index : Nat) : Nat :=
+@[expose]
+public def StringTable.offset (table : StringTable) (index : Nat) : Nat :=
   table.offsets.getD index 0
 
 /-! ## Reading -/
 
 /-- The little-endian number in `count` bytes of a file from `offset`, with bytes past the end of
 the file read as zero. -/
-@[expose] public def readLe (file : List UInt8) (offset count : Nat) : Nat :=
+@[expose]
+public def readLe (file : List UInt8) (offset count : Nat) : Nat :=
   (List.range count).foldr (fun i acc => acc * 256 + (file.getD (offset + i) 0).toNat) 0
 
 /-- The name that starts at `offset` of a string table. -/
-@[expose] public def readName (table : List UInt8) (offset : Nat) : Except String String :=
+@[expose]
+public def readName (table : List UInt8) (offset : Nat) : Except String String :=
   let bytes : List UInt8 := (table.drop offset).takeWhile (· ≠ 0)
   match String.fromUTF8? ⟨bytes.toArray⟩ with
   | some name => pure name
@@ -96,7 +107,8 @@ public theorem length_le (count value : Nat) : (le count value).length = count :
   simp [le, Memory.natBytes]
 
 /-- A field of one byte is the byte. -/
-public theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by simp [le, Memory.natBytes]
+public theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by
+  simp [le, Memory.natBytes]
 
 /-- Aligning a position up never lowers it. -/
 public theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
@@ -139,9 +151,11 @@ public theorem readLe_eq (file : List UInt8) (offset count : Nat) :
       simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega : file.length ≤ offset),
         List.drop_eq_nil_of_le (by omega : file.length ≤ offset + 1), Core.Layout.bytesToNat]
     · have next : file.drop (offset + 1) = rest := by
-        rw [← List.drop_drop, h]; rfl
+        rw [← List.drop_drop, h]
+        rfl
       have first : file[offset]? = some byte := by
-        rw [← List.head?_drop, h]; rfl
+        rw [← List.head?_drop, h]
+        rfl
       simp [next, first, Core.Layout.bytesToNat]
 
 /-- Reading from the bytes after `pos` is reading `pos` bytes further into the file. -/
@@ -155,7 +169,8 @@ public theorem readLe_append_left {front back : List UInt8} {offset count : Nat}
   rw [readLe_eq, readLe_eq, List.drop_append_of_le_length (by omega),
     List.take_append_of_le_length
       (by
-        simp; omega)]
+        simp
+        omega)]
 
 /-- Dropping `n` bytes from a field of `count` bytes and what follows it, when `count ≤ n`. -/
 public theorem drop_le_append {count n : Nat} (value : Nat) (rest : List UInt8) (h : count ≤ n) :
@@ -195,11 +210,12 @@ public theorem length_flatten_records {α : Type} {size : Nat} (enc : α → Lis
   | cons item items ih => simp_all [Nat.succ_mul, Nat.add_comm]
 
 /-- The `i`-th record of a table starts `i * size` bytes into it. -/
-public theorem drop_flatten_records {α : Type} {size : Nat} (enc : α → List UInt8)
-    (sized : ∀ item, (enc item).length = size) (items : List α) (rest : List UInt8) {i : Nat}
-    (hi : i < items.length) :
-    ((items.map enc).flatten ++ rest).drop (i * size) =
-      enc items[i] ++ (((items.drop (i + 1)).map enc).flatten ++ rest) := by
+public theorem drop_flatten_records {α : Type} {size i : Nat} {enc : α → List UInt8}
+    {items : List α} (sized : ∀ item, (enc item).length = size) (hi : i < items.length) :
+    ∀ rest : List UInt8,
+      ((items.map enc).flatten ++ rest).drop (i * size) =
+        enc items[i] ++ (((items.drop (i + 1)).map enc).flatten ++ rest) := by
+  intro rest
   induction items generalizing i with
   | nil => simp at hi
   | cons item items ih =>
@@ -217,7 +233,8 @@ public theorem drop_flatten_records {α : Type} {size : Nat} (enc : α → List 
 public theorem map_range_getD {α : Type} [Inhabited α] (items : List α) :
     (List.range items.length).map (fun k => items.getD k default) = items := by
   apply List.ext_getElem (by simp)
-  intro k _ _; simp_all [List.getD_eq_getElem?_getD]
+  intro k _ _
+  simp_all [List.getD_eq_getElem?_getD]
 
 /-! ## Tables ended by a zero record -/
 
@@ -232,42 +249,62 @@ public structure RecordShape where
   width : Nat
 
 /-- The number of records from `pos` before the first whose key is zero, of at most `fuel`. -/
-@[expose] public def countRecords (shape : RecordShape) (bytes : List UInt8) : Nat → Nat → Nat
+@[expose]
+public def countRecords (shape : RecordShape) (bytes : List UInt8) : Nat → Nat → Nat
   | 0, _ => 0
   | fuel + 1, pos =>
     if readLe bytes (pos + shape.key) shape.width = 0 then 0
     else countRecords shape bytes fuel (pos + shape.size) + 1
 
+/-- Evidence that `bytes` at `pos` holds fixed-size records with nonzero keys followed by `rest`
+whose key is zero, with `fuel` strictly greater than the record count. This is proof-only
+evidence. -/
+public structure RecordTable (shape : RecordShape) (bytes rest : List UInt8) (fuel pos : Nat)
+    (records : List (List UInt8)) : Prop where
+  /-- every record has `shape.size` bytes and a nonzero key regardless of trailing bytes -/
+  each :
+    ∀ record ∈ records,
+      record.length = shape.size ∧ ∀ tail, readLe (record ++ tail) shape.key shape.width ≠ 0
+  /-- the trailing bytes start with a zero key -/
+  ends : readLe rest shape.key shape.width = 0
+  /-- the fuel exceeds the number of records -/
+  enough : records.length < fuel
+  /-- `bytes` from `pos` consists of the flattened records followed by `rest` -/
+  table : bytes.drop pos = records.flatten ++ rest
+
 /-- Records of a shape whose keys are not zero, followed by bytes whose key is zero, count as
 many as they are, when the fuel exceeds their number. -/
-public theorem countRecords_flatten {shape : RecordShape} {records : List (List UInt8)}
-    (each :
-      ∀ record ∈ records,
-        record.length = shape.size ∧ ∀ tail, readLe (record ++ tail) shape.key shape.width ≠ 0)
-    {bytes rest : List UInt8} (ends : readLe rest shape.key shape.width = 0) {fuel pos : Nat}
-    (enough : records.length < fuel) (table : bytes.drop pos = records.flatten ++ rest) :
+public theorem countRecords_flatten {shape : RecordShape} {bytes rest : List UInt8} {fuel pos : Nat}
+    {records : List (List UInt8)} (spec : RecordTable shape bytes rest fuel pos records) :
     countRecords shape bytes fuel pos = records.length := by
   induction records generalizing pos fuel with
   | nil =>
     obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 :=
       ⟨fuel - 1, by
-        simp at enough; omega⟩
-    simp [countRecords, ← readLe_drop, table, ends]
+        have enough := spec.enough
+        simp at enough
+        omega⟩
+    simp [countRecords, ← readLe_drop, spec.table, spec.ends]
   | cons record later
     ih =>
     obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 :=
       ⟨fuel - 1, by
-        simp at enough; omega⟩
-    obtain ⟨sized, keyed⟩ := each record List.mem_cons_self
+        have enough := spec.enough
+        simp at enough
+        omega⟩
+    obtain ⟨sized, keyed⟩ := spec.each record List.mem_cons_self
     have next :=
-      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)) (fuel := fuel) (pos :=
-        pos + shape.size)
-        (by
-          simp at enough; omega)
-        (by
-          rw [← List.drop_drop, table, List.flatten_cons, List.append_assoc, ← sized,
-            List.drop_left])
-    simp [countRecords, ← readLe_drop, table, keyed, next]
+      ih (fuel := fuel) (pos := pos + shape.size)
+        { each := fun other mem => spec.each other (List.mem_cons_of_mem _ mem)
+          ends := spec.ends
+          enough := by
+            have enough := spec.enough
+            simp at enough
+            omega
+          table := by
+            rw [← List.drop_drop, spec.table, List.flatten_cons, List.append_assoc, ← sized,
+              List.drop_left] }
+    simp [countRecords, ← readLe_drop, spec.table, keyed, next]
 
 /-! ## Names -/
 
@@ -279,13 +316,15 @@ theorem byteArray_toList (bytes : ByteArray) : bytes.toList = bytes.data.toList 
     | case1 i r inside
       ih =>
       have inData : i < bytes.data.toList.length := by
-        rw [Array.length_toList]; exact inside
+        rw [Array.length_toList]
+        exact inside
       rw [ih, List.drop_eq_getElem_cons (l := bytes.data.toList) inData]
       simp [ByteArray.get!, inside]
     | case2 i r
       outside =>
       have past : bytes.data.toList.length ≤ i := by
-        rw [Array.length_toList]; exact Nat.le_of_not_lt outside
+        rw [Array.length_toList]
+        exact Nat.le_of_not_lt outside
       simp [List.drop_eq_nil_of_le past]
   simp [ByteArray.toList, loop]
 
@@ -303,12 +342,17 @@ public theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : Stri
   have before : (cString name ++ rest).takeWhile (· ≠ 0) = name.toUTF8.toList := by
     rw [cString, List.append_assoc, List.takeWhile_append_of_pos]
     · simp
-    · intro byte mem; simp only [ne_eq, decide_eq_true_eq]; rintro rfl; exact noZero mem
+    · intro byte mem
+      simp only [ne_eq, decide_eq_true_eq]
+      rintro rfl
+      exact noZero mem
   simp only [readName, found]
-  rw [before, fromUTF8_toUTF8]; rfl
+  rw [before, fromUTF8_toUTF8]
+  rfl
 
 /-- Every name of a table holds its bytes followed by a zero at its offset. -/
-@[expose] public def StringTable.Holds (table : StringTable) (names : List String) : Prop :=
+@[expose]
+public def StringTable.Holds (table : StringTable) (names : List String) : Prop :=
   table.offsets.length = names.length ∧
     ∀ i (inRange : i < names.length),
       ∃ rest, table.bytes.drop (table.offset i) = cString names[i] ++ rest
@@ -334,12 +378,15 @@ theorem StringTable.holds_foldl (names : List String) {table : StringTable} {don
     by_cases old : i < done.length
     · obtain ⟨rest, found⟩ := holds.2 i old
       have inside : table.offset i < table.bytes.length := by
-        have := congrArg List.length found; simp [cString] at this; omega
+        have := congrArg List.length found
+        simp [cString] at this
+        omega
       refine ⟨rest ++ cString name, ?_⟩
       simp only [StringTable.offset, List.getD_eq_getElem?_getD] at found inside ⊢
       rw [List.getElem?_append_left
           (by
-            rw [holds.1]; exact old),
+            rw [holds.1]
+            exact old),
         List.drop_append_of_le_length (Nat.le_of_lt inside), found, List.getElem_append_left old]
       simp
     · have last : i = done.length := by omega
@@ -353,7 +400,8 @@ public theorem StringTable.buildFrom_holds (start : List UInt8) (names : List St
   StringTable.holds_foldl names (done := []) ⟨rfl, fun _ inRange => by simp at inRange⟩
 
 /-- A string table holds the names it is built from. -/
-public theorem StringTable.build_holds (names : List String) : (StringTable.build names).Holds names :=
+public theorem StringTable.build_holds (names : List String) :
+    (StringTable.build names).Holds names :=
   StringTable.buildFrom_holds [0] names
 
 /-- Each name of a string table starts inside it. -/
@@ -362,7 +410,8 @@ public theorem StringTable.offset_lt {table : StringTable} {names : List String}
   intro k inRange
   obtain ⟨rest, found⟩ := holds.2 k inRange
   have := congrArg List.length found
-  simp [cString] at this; omega
+  simp [cString] at this
+  omega
 
 /-! ## Reading without error -/
 
@@ -375,12 +424,11 @@ public theorem ite_eq_ok {ε α : Type} {c : Prop} [Decidable c] {a b : Except �
     (if c then a else b) = .ok y ↔ (c ∧ a = .ok y) ∨ (¬c ∧ b = .ok y) := by split <;> simp_all
 
 /-- A throw never succeeds. -/
-public theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} : (throw e : Except ε α) = .ok y ↔ False := by
-  simp [throw, throwThe, MonadExceptOf.throw]
+public theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} :
+    (throw e : Except ε α) = .ok y ↔ False := by simp [throw, throwThe, MonadExceptOf.throw]
 
 /-- A guarded continuation succeeds when the guard is false and the continuation succeeds. -/
-public theorem guard_eq_ok {ε β : Type} {c : Prop} [Decidable c] {e : ε} {k : Except ε β}
-    {y : β} :
+public theorem guard_eq_ok {ε β : Type} {c : Prop} [Decidable c] {e : ε} {k : Except ε β} {y : β} :
     (if c then ((throw e : Except ε PUnit) >>= fun _ => k) else k) = .ok y ↔ ¬c ∧ k = .ok y := by
   by_cases h : c <;> simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
 
@@ -418,7 +466,8 @@ public theorem forIn_each_ok {α ε : Type} {items : List α}
     ∀ item ∈ items, ∃ result, body item PUnit.unit = .ok result := by
   induction items with
   | nil =>
-    intro _ member; cases member
+    intro _ member
+    cases member
   | cons first rest ih =>
     simp only [List.forIn_cons] at ok
     cases firstOk : body first PUnit.unit with

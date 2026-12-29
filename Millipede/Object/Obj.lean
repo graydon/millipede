@@ -32,24 +32,28 @@ public inductive WordWidth where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of bits in a `WordWidth`: `32` or `64`. -/
-@[expose] public def WordWidth.bits : WordWidth → Nat
+@[expose]
+public def WordWidth.bits : WordWidth → Nat
   | .w32 => 32
   | .w64 => 64
 
 /-- The address width of a machine. -/
-@[expose] public def Machine.width : Machine → WordWidth
+@[expose]
+public def Machine.width : Machine → WordWidth
   | .x86_64 | .aarch64 | .riscv64 => .w64
   | .riscv32 => .w32
 
 /-- The ELF machine number of a machine. -/
-@[expose] public def Machine.number : Machine → Nat
+@[expose]
+public def Machine.number : Machine → Nat
   | .x86_64 => 62
   | .aarch64 => 183
   | .riscv64 => 243
   | .riscv32 => 243
 
 /-- The machine of an address width with an ELF machine number, if it is one Millipede knows. -/
-@[expose] public def Machine.ofNumber : WordWidth → Nat → Option Machine
+@[expose]
+public def Machine.ofNumber : WordWidth → Nat → Option Machine
   | .w64, 62 => some .x86_64
   | .w64, 183 => some .aarch64
   | .w64, 243 => some .riscv64
@@ -57,8 +61,7 @@ public inductive WordWidth where
   | _, _ => none
 
 public theorem Machine.ofNumber_number {machine : Machine} :
-    Machine.ofNumber machine.width machine.number = some machine := by
-  cases machine <;> rfl
+    Machine.ofNumber machine.width machine.number = some machine := by cases machine <;> rfl
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
 public inductive SectionKind where
@@ -116,12 +119,14 @@ public inductive RelocKind where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Whether a relocation writes an absolute address rather than a relative offset or branch. -/
-@[expose] public def RelocKind.isAbsolute : RelocKind → Bool
+@[expose]
+public def RelocKind.isAbsolute : RelocKind → Bool
   | .abs32 | .abs64 => true
   | .pc32 | .call26 | .jal => false
 
 /-- Whether a machine has a relocation of a kind: `call26` is AArch64's and `jal` is RISC-V's. -/
-@[expose] public def Machine.hasReloc : Machine → RelocKind → Bool
+@[expose]
+public def Machine.hasReloc : Machine → RelocKind → Bool
   | .x86_64, .call26 | .x86_64, .jal | .x86_64, .abs32 => false
   | .aarch64, .jal | .aarch64, .abs32 => false
   | .riscv64, .call26 | .riscv64, .abs32 => false
@@ -156,7 +161,8 @@ public structure Object where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The names of the global symbols an object defines, to which the linker resolves imports. -/
-@[expose] public def Object.definedGlobals (obj : Object) : List String :=
+@[expose]
+public def Object.definedGlobals (obj : Object) : List String :=
   (obj.symbols.filter fun sym => sym.global && sym.def?.isSome).map (·.name)
 
 end Millipede.Obj
