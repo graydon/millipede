@@ -159,35 +159,59 @@ structure CoreCompiledChecks (inputs : CoreCompiledInputs) : Prop where
       (number, sig) ∈ Lower.syscallSites inputs.fn.body →
         Lower.SyscallAgrees .w64 inputs.env.syscalls number sig
 
+/-- Unpacked clauses of `corePremisesCheck f flatFn allocated = true`. This is proof-only
+evidence. -/
+private structure CorePremisesChecked (f : Core.Fn) (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc X64.Reg)) : Prop where
+  /-- the function makes no source calls -/
+  noCalls : Lower.callSites f.body = []
+  /-- the function makes no extern calls -/
+  noExterns : Lower.externSites f.body = []
+  /-- Core type checking accepts `f` -/
+  checked : Check.fn .w64 (Lower.callSites f.body) f = .ok ()
+  /-- Core borrow checking accepts `f` -/
+  borrowed : Borrow.fn .w64 f = .ok ()
+  /-- the frame data alignment divides 16 -/
+  divides : 16 % flatFn.dataAlign = 0
+  /-- lowered and allocated data block sizes match -/
+  sameBytes : flatFn.dataBytes = (X64.link.frameOf allocated).dataBytes
+
+/-- Unpack a passing `corePremisesCheck` into named clauses. -/
+private theorem CorePremisesChecked.of_check {f : Core.Fn} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc X64.Reg)} (check : corePremisesCheck f flatFn allocated = true) :
+    CorePremisesChecked f flatFn allocated := by
+  simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at check
+  exact
+    { noCalls := by simp_all
+      noExterns := by simp_all
+      checked := by cases h : Check.fn .w64 (Lower.callSites f.body) f <;> simp_all
+      borrowed := by cases h : Borrow.fn .w64 f <;> simp_all
+      divides := by simp_all
+      sameBytes := by simp_all }
+
 /-- The decidable `corePremisesCheck` and `flatCompiledCheck` imply `CoreCompiled`. -/
 theorem coreCompiled_of_check (inputs : CoreCompiledInputs) (checks : CoreCompiledChecks inputs) :
     CoreCompiled (L := X64.link) (hbits := rfl) inputs.core inputs.fn inputs.flatFn inputs.allocated
       inputs.env inputs.placement inputs.calls := by
-  have hcheck := checks.check
-  simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hcheck
-  have noCalls := hcheck.1.1.1.1.1
-  have noExterns := hcheck.1.1.1.1.2
-  have checked := hcheck.1.1.1.2
-  have borrowed := hcheck.1.1.2
-  have divides := hcheck.1.2
-  have sameBytes := hcheck.2
+  have premises := CorePremisesChecked.of_check checks.check
   refine
     ⟨checks.lowered, flatCompiled_of_check inputs.env checks.flat, fun rsp aligned room noWrap =>
       ?_⟩
   have fits := stackBytes_le_stackNeed X64.link inputs.placement inputs.allocated
   refine
     { sameWidth := checks.width, sameOracle := checks.oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
-      externs := ?_, syscalls := checks.syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
+      externs := ?_, syscalls := checks.syscalls, checked := ⟨premises.checked, premises.borrowed⟩,
+      calleesRefFree := ?_ }
   · -- the block is aligned to 16 bytes, which its alignment divides
     have sixteen := dataAddrAt_aligned (frame := X64.link.frameOf inputs.allocated) aligned
     exact
       Nat.mod_eq_zero_of_dvd
-        (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides) (Nat.dvd_of_mod_eq_zero sixteen))
+        (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero premises.divides) (Nat.dvd_of_mod_eq_zero sixteen))
   · let inStack : FrameInStack X64.link :=
       ⟨X64.link.frameOf inputs.allocated, rsp, X64.link.stackNeed inputs.placement inputs.allocated,
         fits, room⟩
     intro addr above below
-    rw [sameBytes] at below
+    rw [premises.sameBytes] at below
     exact dataBlock_in_callStack inStack above below
   · let inStack : FrameInStack X64.link :=
       ⟨X64.link.frameOf inputs.allocated, rsp, X64.link.stackNeed inputs.placement inputs.allocated,
@@ -197,23 +221,15 @@ theorem coreCompiled_of_check (inputs : CoreCompiledInputs) (checks : CoreCompil
     have frame : X64.target.frameOf inputs.allocated = X64.link.frameOf inputs.allocated := rfl
     simp only [Backend.SelTarget.dataAddrAt, e8] at this
     have hwb : X64.link.width.bits = X64.target.wordBits := rfl
-    rw [sameBytes]
+    rw [premises.sameBytes]
     simp only [Backend.SelTarget.dataAddrAt, e8, frame, hwb]
     omega
   · intro sym sig member
-    simp [noCalls] at member
+    simp [premises.noCalls] at member
   · intro sym sig member
-    simp [noExterns] at member
-  · split at checked
-    · rename_i ok
-      exact ok
-    · cases checked
-  · split at borrowed
-    · rename_i ok
-      exact ok
-    · cases borrowed
+    simp [premises.noExterns] at member
   · intro sym member
-    rw [← Driver.callSites_callees, noCalls] at member
+    rw [← Driver.callSites_callees, premises.noCalls] at member
     cases member
 
 /-- Linux's model of `exit` agrees with Core's view of a call that passes one word. -/
@@ -258,34 +274,84 @@ structure EntryOkQuery where
   /-- stack pointer value at entry -/
   rsp : BitVec 64
 
-/-- The decidable `entryOkCheck` implies `X64.target.EntryOk`. -/
-theorem entryOk_of_check (q : EntryOkQuery)
-    (check : entryOkCheck q.addr q.args q.retAddr q.need q.state q.rsp = true) :
-    X64.target.EntryOk q.addr false q.args q.retAddr q.need q.state q.rsp := by
+/-- Unpacked clauses of `entryOkCheck` for `query`. This is proof-only evidence. -/
+private structure EntryOkChecked (query : EntryOkQuery) : Prop where
+  /-- program counter equals the entry address -/
+  rip : query.state.rip = BitVec.ofNat 64 query.addr
+  /-- machine has not exited -/
+  running : query.state.exitStatus = none
+  /-- stack pointer register holds `query.rsp` -/
+  rspAt : query.state.regs .rsp = some query.rsp
+  /-- stack pointer satisfies the 16-byte ABI alignment at call entry -/
+  aligned : (query.rsp.toNat + 8) % 16 = 0
+  /-- return address sits at the top of the stack -/
+  retAt : query.state.load 8 (X64.Sel.slotMem 0) = some query.retAddr
+  /-- every argument word sits in its register or stack slot -/
+  argsOk :
+    ∀ i < query.args.length,
+      (if h : i < X64.target.kit.conv.args.length then
+          X64.target.regs query.state X64.target.kit.conv.args[i] == some (query.args.getD i 0)
+        else
+          X64.target.wordAt query.state (query.rsp + BitVec.ofNat 64 X64.target.retBytes)
+              (8 * (i - X64.target.kit.conv.args.length)) ==
+            some (query.args.getD i 0)) =
+        true
+  /-- every callee-saved register is defined -/
+  saved : ∀ r ∈ X64.target.keptRegs, (X64.target.regs query.state r).isSome = true
+  /-- stack budget fits below `query.rsp` -/
+  room : query.need ≤ query.rsp.toNat
+  /-- stack frame bytes are writable -/
+  writable : query.state.mem.writable (query.rsp.toNat + 8 - query.need) query.need = true
+  /-- return slot does not wrap the 64-bit address space -/
+  noWrap : query.rsp.toNat + 8 < 2 ^ 64
+
+/-- Unpack a passing `entryOkCheck` into named clauses. -/
+private theorem EntryOkChecked.of_check {query : EntryOkQuery}
+    (check :
+      entryOkCheck query.addr query.args query.retAddr query.need query.state query.rsp = true) :
+    EntryOkChecked query := by
   simp only [entryOkCheck, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
     List.all_eq_true, List.mem_range, decide_eq_true_eq] at check
-  have argsOk := check.1.1.1.1.2
+  exact
+    { rip := by simp_all
+      running := by simp_all
+      rspAt := by simp_all
+      aligned := by simp_all
+      retAt := by simp_all
+      argsOk := by simp_all
+      saved := by simp_all
+      room := by simp_all
+      writable := by simp_all
+      noWrap := by simp_all }
+
+/-- The decidable `entryOkCheck` implies `X64.target.EntryOk`. -/
+theorem entryOk_of_check (query : EntryOkQuery)
+    (check :
+      entryOkCheck query.addr query.args query.retAddr query.need query.state query.rsp = true) :
+    X64.target.EntryOk query.addr false query.args query.retAddr query.need query.state
+      query.rsp := by
+  have checked := EntryOkChecked.of_check check
   refine
-    ⟨check.1.1.1.1.1.1.1.1.1, check.1.1.1.1.1.1.1.1.2, check.1.1.1.1.1.1.1.2, check.1.1.1.1.1.1.2,
-      check.1.1.1.1.1.2, ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, check.1.1.1.2,
-      ⟨check.1.1.2, check.1.2⟩, check.2⟩
+    ⟨checked.rip, checked.running, checked.rspAt, checked.aligned, checked.retAt,
+      ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, checked.saved, ⟨checked.room, checked.writable⟩,
+      checked.noWrap⟩
   · change i < X64.target.kit.conv.args.length at lt
-    have := argsOk i lt'
+    have := checked.argsOk i lt'
     have hwb : X64.target.wordBits = 64 := rfl
     simp only [lt, dite_true] at this
     erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt'] at this
     exact this
   · change X64.target.kit.conv.args.length ≤ i at ge
-    have := argsOk i lt
+    have := checked.argsOk i lt
     have hwb : X64.target.wordBits = 64 := rfl
     have hwb8 : X64.target.wordBytes = 8 := rfl
     simp only [Nat.not_lt.mpr ge, dite_false] at this
     erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt,
       Option.getD_some] at this
     change
-      X64.target.wordAt q.state (q.rsp + BitVec.ofNat 64 X64.target.retBytes)
+      X64.target.wordAt query.state (query.rsp + BitVec.ofNat 64 X64.target.retBytes)
           (8 * (i - X64.target.kit.conv.args.length)) =
-        some q.args[i]
+        some query.args[i]
     rw [← hwb8] at this
     exact this
 
@@ -612,7 +678,8 @@ def bumperSpecs : ProgramSpecs where
   specs := extendSpecs bumperContracts (fun _ => none) bumperModule.fns
   invariant root := ∃ n, root = .scalar .u64 n ∧ n < 42
 
-theorem bump_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : World) (lt : n < 42) :
+/-- A run of `bumper_bump` on a root below 42 adds one in place. -/
+theorem bump_meaning {env : Env} {oracle : Oracle} {n : Nat} {world : World} (lt : n < 42) :
     bump.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 n] world =
       some { result := .unit, finals := [.scalar .u64 (n + 1)], world := world } := by
   have small : n + 1 < 18446744073709551616 := by omega
@@ -645,7 +712,7 @@ theorem bump_realizes :
       (fnSpec bumperContracts bump) := by
   intro env oracle _ args world _ requires
   obtain ⟨n, rfl, lt⟩ := requires
-  refine ⟨_, bump_meaning env oracle n world lt, ?_, fun m same => ?_⟩
+  refine ⟨_, bump_meaning lt, ?_, fun m same => ?_⟩
   · simp [fnSpec, bump, Sig.admitsResult, Ty.admits, admitsFinalList, Ty.isExclusive,
       Ty.admitsPassed, Scalar.size]
     exact decide_eq_true (by omega)
@@ -670,11 +737,10 @@ theorem bumperStep_realizes :
   intro env oracle meets args world _ requires
   obtain ⟨n, rfl, lt⟩ := requires
   -- `bumper_bump` adds one, as its spec says
-  obtain ⟨r, bumped⟩ :=
+  obtain ⟨r, called, bumpPost⟩ :=
     meets "bumper_bump" (fnSpec bumperContracts bump) rfl [.scalar .u64 n] world
       (admits_u64 (by omega)) ⟨n, rfl, lt⟩
-  obtain ⟨called, -, ensures⟩ := bumped
-  rw [ensures n rfl] at called
+  rw [bumpPost.2 n rfl] at called
   by_cases below : n < 41
   · refine ⟨_, bumperStep_meaning below called, ?_, fun m same => ?_⟩
     · simp [fnSpec, bumperStep, Sig.admitsResult, Ty.admits, admitsFinalList, Ty.isExclusive,
@@ -815,6 +881,46 @@ structure EntryCodeTarget where
   /-- reactor entry callee -/
   callee : Callee
 
+/-- Unpacked clauses of `entryCodeCheck` for `target`. This is proof-only evidence. -/
+private structure EntryCodeChecked (target : EntryCodeTarget) : Prop where
+  /-- the placement assigns `target.callee.sym` to `target.callee.addr` -/
+  placed : target.placement.symbolAddr target.callee.sym = some target.callee.addr
+  /-- the callee stack budget covers at least the return address -/
+  room : 8 ≤ target.callee.need
+  /-- reactor stack plus callee stack fits in `stackSize` -/
+  fits : X64.reactorStack target.run.rootBytes + target.callee.need ≤ target.run.config.stackSize
+  /-- declared stack bound check passed -/
+  stack :
+    (match target.run.built.stackBound with
+      | some bound => decide (X64.reactorStack target.run.rootBytes + target.callee.need ≤ bound)
+      | none => true) =
+      true
+  /-- declared step bound check passed -/
+  steps :
+    (match target.run.built.stepBound with
+      | some bound =>
+        match target.callee.cost with
+        | some cost => decide (target.stubSteps + cost ≤ bound)
+        | none => false
+      | none => true) =
+      true
+  /-- the callee address is not a C entry -/
+  noC : X64.link.cCall (target.run.env X64.link) target.callee.addr = none
+
+/-- Unpack a passing `entryCodeCheck` into named clauses. -/
+private theorem EntryCodeChecked.of_check {target : EntryCodeTarget}
+    (check : entryCodeCheck target.run target.placement target.stubSteps target.callee = true) :
+    EntryCodeChecked target := by
+  simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+    Option.isNone_iff_eq_none] at check
+  exact
+    { placed := by simp_all
+      room := by simp_all
+      fits := by simp_all
+      stack := by simp_all
+      steps := by simp_all
+      noC := by simp_all }
+
 /-- The decidable `entryCodeCheck` together with `meaning` and `realises` implies `EntryCode`. -/
 theorem entryCode_of_check (target : EntryCodeTarget)
     (check : entryCodeCheck target.run target.placement target.stubSteps target.callee = true)
@@ -825,19 +931,18 @@ theorem entryCode_of_check (target : EntryCodeTarget)
           need := target.callee.need, sig := target.run.entry.reactorSig, hbits := rfl }
         target.callee.cost target.callee.meaning) :
     EntryCode X64.link target.run target.placement target.stubSteps target.callee := by
-  simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
-  have stack := check.1.1.2
-  have steps := check.1.2
+  have checked := EntryCodeChecked.of_check check
   refine
-    ⟨meaning, check.1.1.1.1.1, rfl, realises, check.1.1.1.1.2, check.1.1.1.2, fun bound hasBound =>
-      ?_, fun bound hasBound => ?_, Option.isNone_iff_eq_none.mp check.2⟩
+    ⟨meaning, checked.placed, rfl, realises, checked.room, checked.fits, fun bound hasBound => ?_,
+      fun bound hasBound => ?_, checked.noC⟩
   · have hrb :
       target.run.rootBytes (if X64.target.wordBits = 32 then Core.Width.w32 else Core.Width.w64) =
         target.run.rootBytes :=
       rfl
     erw [hrb]
-    simpa [hasBound] using stack
-  · rw [hasBound] at steps
+    simpa [hasBound] using checked.stack
+  · have steps := checked.steps
+    rw [hasBound] at steps
     cases costIs : target.callee.cost with
     | none => simp [costIs] at steps
     | some cost => exact ⟨cost, rfl, by simpa [costIs] using steps⟩
@@ -852,6 +957,33 @@ def stubPlacedCheck (run : HeadlineRun) (placement : Backend.Placement) (asm : X
     Backend.SelTarget.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
     codeInCheck (run.env X64.link) run.loaded.memory placement.code
 
+/-- Unpacked clauses of `stubPlacedCheck`. This is proof-only evidence. -/
+private structure StubPlacedChecked (run : HeadlineRun) (placement : Backend.Placement)
+    (asm : X64.AsmOut) (bytes : List UInt8) : Prop where
+  /-- assembling the reactor stub produced `asm` -/
+  assembled : (X64.assemble (X64.reactorInstrs run.stub)).toOption = some asm
+  /-- patching `asm` against `placement` produced `bytes` -/
+  patched : X64.patchedBytes placement asm = some bytes
+  /-- the patched code piece belongs to `placement.code` -/
+  piece : (⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code
+  /-- instruction 0 lies at the loaded entry point -/
+  start : Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry
+  /-- memory holds the placement's code pieces -/
+  code : codeInCheck (run.env X64.link) run.loaded.memory placement.code = true
+
+/-- Unpack a passing `stubPlacedCheck` into named clauses. -/
+private theorem StubPlacedChecked.of_check {run : HeadlineRun} {placement : Backend.Placement}
+    {asm : X64.AsmOut} {bytes : List UInt8}
+    (check : stubPlacedCheck run placement asm bytes = true) :
+    StubPlacedChecked run placement asm bytes := by
+  simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
+  exact
+    { assembled := by simp_all
+      patched := by simp_all
+      piece := by simp_all
+      start := by simp_all
+      code := by simp_all }
+
 theorem stubPlaced_of_check {run : HeadlineRun} {placement : Backend.Placement} {asm : X64.AsmOut}
     {bytes : List UInt8} (check : stubPlacedCheck run placement asm bytes = true) :
     X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧
@@ -859,9 +991,9 @@ theorem stubPlaced_of_check {run : HeadlineRun} {placement : Backend.Placement} 
       (⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code ∧
       Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
       X64.target.CodeIn (run.env X64.link) run.loaded.memory placement.code := by
-  simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
-  have assembled := check.1.1.1.1
-  refine ⟨?_, check.1.1.1.2, check.1.1.2, check.1.2, codeIn_of_check check.2⟩
+  have checked := StubPlacedChecked.of_check check
+  refine ⟨?_, checked.patched, checked.piece, checked.start, codeIn_of_check checked.code⟩
+  have assembled := checked.assembled
   revert assembled
   cases X64.assemble (X64.reactorInstrs run.stub) <;> simp [Except.toOption]
 
