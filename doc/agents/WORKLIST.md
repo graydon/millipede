@@ -8,55 +8,50 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `c61e212b` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+At `be072611` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports 138,848 compiler LOC against the 150,000 budget, 43,028
-stdlib LOC, 61,316 examples LOC, and 18,270 test LOC. All six verified targets, `x86_64-linux`,
-`aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, and `x86_64-windows`, have
-three-axiom headline and `CHeadline` theorems with zero open claims. `lean-fmt` 4.35.0
-(`jcreinhold/lean-fmt`, `line-width = 100` in `lean-fmt.toml`) is installed in `~/.local/bin` and
-wired into `.devcontainer/Dockerfile`. `Millipede/Object/` is the first directory ratcheted into
-`ENFORCED_DIRS` in `scripts/lib/lean-readability.py` (all 28 files at 0 readability findings, 0
-escape hatches, and 0 `lean-fmt` drift).
+are green. `scripts/loc.sh` reports 150,959 compiler LOC (12,492 `Struct/Ifc`, 39,674 `Defs/Code`,
+28,897 `ThmStmts`, 69,763 `Proofs`, 46.3% proof lines), 43,440 stdlib LOC, 61,344 examples LOC,
+and 18,277 test LOC. All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`riscv32-linux`, `arm64-macos`, `x86_64-windows`) have all 12/12 three-axiom headline and
+`CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims. All 6
+benchmark kernels run within `1.04x–2.61x` of `gcc -O1` (`crc32` `1.04x`, `doubleRound` `1.06x`,
+`chachaBlock` `1.14x`, `ctEqBytes` `1.38x`, `sha256` `2.13x`, `blake2s` `2.61x`). Four of eight
+compiler directories (`Millipede/Core`, `Millipede/Link`, `Millipede/Object`, `Millipede/Translate`)
+are ratcheted into `ENFORCED_DIRS` at 0 readability findings and 100% `lean-fmt` compliance, along
+with all 16 `Millipede/Backend/Sel*.lean` + `SelectKit.lean` files.
 
 ## Active tracks
 
-The following tracks are in flight across cores `0-59`.
+The following tracks are in flight or queued `CLEAN` for merge.
 
-- `Track Readability-W1a-BackendSel` runs on `--mem 32G --cpus 0-11`, refactoring all 16
-  `Backend/Sel*.lean` + `SelectKit.lean` files (`934 -> 0` findings + `lean-fmt` + target-generic
-  `PatSite`/`BinDoneSite`).
-- `Track 1.0-InlineTransitiveAndCrypto` runs on `--mem 32G --cpus 12-23`, adding bounded multi-pass
-  intra-module inlining in `Compile/Inline*.lean` and hot helper inlining in
-  `Lib/Crypto/{CtA,Blake2s,Sha256}.lean` to close the remaining `sha256` and `blake2s` runtime gap.
-- `Track Perf-ElabProfileAndSpeedup` runs on `--mem 32G --cpus 24-35`, implementing
-  `Millipede/Meta/` elaboration speedups (`Codec` 3.66x, `Session` 3.08x, `Wg` 2.14x faster so far;
-  finishing capped `mp_fast_close` + `SshClient` verification).
-- `Track Readability-W2-Translate` runs on `--mem 32G --cpus 36-47`, refactoring
-  `Millipede/Translate/*.lean` (`459 -> 0` findings + `lean-fmt`).
-- `Track Readability-W4-Link` runs cold-reader fixes on `Millipede/Link/*.lean` (`687 -> 0`
-  findings + `lean-fmt`).
-- `Track Readability-W2-Core` runs on `--mem 32G --cpus 48-59`, refactoring `Millipede/Core/*.lean`
-  (`614 -> 0` findings + `lean-fmt`).
-- `Track NEXT-CT-Lower-V2` runs Pass 2b readability cleanup + `lean-fmt` on `Backend/FlatLeakage.lean`,
-  `Compile/LowerCt*.lean`, and `Tests/LowerCt.lean`.
+- `Track Readability-W3b-CompileBorrow` is `CLEAN` and queued for merge (`b99ce198`, all 17
+  `Compile/Borrow*.lean` files `694 -> 0` findings + `lean-fmt`).
+- `Track NEXT-CT-Lower-V2` is `CLEAN` and queued for merge (`07ea01fa`, Core-to-Flat leakage-trace
+  noninterference, 0 readability findings, 0 escape hatches, `7/7` `lean-fmt`).
+- `Track Readability-W1c-BackendRest` runs on `--mem 24G --cpus 0-11`, refactoring all 40 remaining
+  `Millipede/Backend/` files (`985 -> 0` findings + `lean-fmt`).
+- `Track Readability-W3a-CompileChecks` runs on `--mem 32G --cpus 12-23`, refactoring 17
+  `Millipede/Compile/` checker/type/label/CT/CCall/events files (`0` findings + `lean-fmt`).
+- `Track Perf-ElabProfileAndSpeedup` runs on `--mem 32G --cpus 24-35`, finishing final verification
+  of the 3 Meta soundness fixes on top of the `4.11x` elaboration speedup (`SshClient` `4.96x`,
+  `Session` `3.48x`, `Codec` `3.66x`, `Wg` `2.19x`).
+- `Track Readability-W1b-TargetA64` runs on `--mem 24G --cpus 36-47`, refactoring
+  `Millipede/Target/A64/*.lean` (`0` findings + `lean-fmt` + `SelTarget` bundles).
+- `Track Readability-W1b-TargetRV` runs on `--mem 24G --cpus 48-59`, refactoring
+  `Millipede/Target/{RV,RV32,RV64}/*.lean` (`0` findings + `lean-fmt` + `SelTarget` bundles).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Proof readability Wave 1b ports `Target/{X64,A64,RV,RV32,RV64}/` onto `Backend/Sel*` bundles
-   and `lean-fmt`, plus pins `a64_macos_{headline,cheadline}` in `Tests/Axioms.lean`.
-2. Proof readability Wave 3 introduces shared state, environment, relational, and call-frame
-   bundles across `Compile/` (plus remaining `Backend/Pipeline/` files).
-3. Proof readability Wave 4 finishes `Meta/` after `Perf-ElabProfileAndSpeedup` lands.
-4. Proof readability Wave 5 ratchets each completed directory (`Link`, `Translate`, `Core`,
-   `Backend`, `Target`, `Compile`, `Meta`) into `ENFORCED_DIRS` in `scripts/lib/lean-readability.py`.
-5. Visibility & stdlib hygiene cleanup from the 12h modularity and 6h readability audits:
-   demote internal `public` helpers in `MlKemSpec.lean`, `Backend/Pipeline/Peephole.lean`,
-   `Lib/Path.lean`, and `Examples/Ssh/{Session,SshServer}.lean`, and clear the 161 pre-linter
-   readability findings in `MlKemSpec.lean` / `Examples/Ssh/Crypto.lean`.
-6. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+1. Proof readability Wave 1b (`Target/X64/*.lean`) and ratcheting `Backend` + `Target` into
+   `ENFORCED_DIRS`.
+2. Proof readability Wave 3c (remaining `Compile/{Inline*,Lower*,Front}.lean`) and ratcheting
+   `Compile` into `ENFORCED_DIRS`.
+3. Proof readability Wave 4 (`Millipede/Meta/*.lean`) after `Perf-ElabProfileAndSpeedup` lands,
+   and ratcheting `Meta` into `ENFORCED_DIRS` (completing 8/8 compiler directories).
+4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons
