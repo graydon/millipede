@@ -739,16 +739,12 @@ public abbrev authKeyByte : UInt8 :=
 public abbrev testHostKeyByte : UInt8 :=
   0x31
 
-/-- Non-zero padding fill byte written into outbound SSH binary packets (`'Z'`, `0x5a`). -/
-public abbrev sessionPadFillByte : UInt8 :=
-  ('Z').toNat.toUInt8
-
 /-- Byte length of the `"ssh-userauth"` service name string. -/
 public abbrev sshUserauthServiceLen : usize :=
   12
 
 /-- Byte length of the `"ssh-ed25519"` algorithm name string. -/
-public abbrev sshEd25519AlgNameLen : usize :=
+private abbrev sshEd25519AlgNameLen : usize :=
   11
 
 /-- Byte length of the `"sftp"` subsystem name string. -/
@@ -828,11 +824,11 @@ public abbrev asciiNine : UInt8 :=
   0x39
 
 /-- ASCII colon `':'` (`0x3a`). -/
-public abbrev asciiColon : UInt8 :=
+private abbrev asciiColon : UInt8 :=
   0x3a
 
 /-- Maximum valid TCP port number (`65535`). -/
-public abbrev maxTcpPort : usize :=
+private abbrev maxTcpPort : usize :=
   65535
 
 /-- Exclusive upper bound on valid TCP port numbers (`65536`). -/
@@ -1246,7 +1242,7 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   let padLen := minPadForLen payload.len
   if padLen > aeadTagLen then
     return err ()
-  let padBuf : Arr UInt8 aeadTagLen := .replicate _ 'Z' -- non-zero padding fill (`sessionPadFillByte`)
+  let padBuf : Arr UInt8 aeadTagLen := .replicate _ 'Z' -- non-zero padding fill byte ('Z')
   let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
     (&mut io.wire[0...<sessionWireMax])
   if wireLen < packetBlockSize || wireLen > sessionWireMax - aeadTagLen then

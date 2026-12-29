@@ -389,53 +389,103 @@ mp prove expandSchedule by
   all_goals omega
 
 set_option mp.autoProve false in
--- Execute one round of SHA-256 compression on working state `st`.
-mp def inline compressRound (st : &mut Arr (Labeled ℓ UInt32) 8) (wt kt : Labeled ℓ UInt32)
-    ensures nats32 st' = sha256Round (nats32 st) wt kt : Unit := do
-  let a := st[0]; let b := st[1]; let c := st[2]; let d := st[3]
-  let e := st[4]; let f := st[5]; let g := st[6]; let h := st[7]
-  let s1 := mpRotr32 e 6 ^^^ mpRotr32 e 11 ^^^ mpRotr32 e 25
-  let s0 := mpRotr32 a 2 ^^^ mpRotr32 a 13 ^^^ mpRotr32 a 22
-  let t1 := h +% s1 +% ((e &&& f) ^^^ (~~~e &&& g)) +% kt +% wt
-  let t2 := s0 +% ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
-  st[0] := t1 +% t2; st[1] := a; st[2] := b; st[3] := c; st[4] := d +% t1; st[5] := e; st[6] := f; st[7] := g
+-- Upper-case `Sigma_0` of FIPS 180-4 section 4.1.2.
+mp def inline mpBigSigma0 (x : Labeled ℓ UInt32) ensures result = bigSigma0 x : Labeled ℓ UInt32 :=
+  mpRotr32 x 2 ^^^ mpRotr32 x 13 ^^^ mpRotr32 x 22
 
-mp prove compressRound by
+mp prove mpBigSigma0 by
   mp_vcgen
   mp_case post =>
-    simp only [compressRound.Post, mpRotr32.Post, nats32_set] at *; rw [nats32_eight]
-    simp [sha256Round, bigSigma1, bigSigma0, ch32, maj32, not32, -UInt32.toNat_add, toNat_add32, UInt32.toNat_xor, UInt32.toNat_and, UInt32.toNat_not, word32, *]
+    simp only [mpBigSigma0.Post, mpRotr32.Post] at *
+    simp only [bigSigma0, UInt32.toNat_xor, show (2 : UInt32).toNat = 2 from rfl,
+      show (13 : UInt32).toNat = 13 from rfl, show (22 : UInt32).toNat = 22 from rfl, *]
   all_goals simp_all [mpRotr32.Pre]
+
+set_option mp.autoProve false in
+-- Upper-case `Sigma_1` of FIPS 180-4 section 4.1.2.
+mp def inline mpBigSigma1 (x : Labeled ℓ UInt32) ensures result = bigSigma1 x : Labeled ℓ UInt32 :=
+  mpRotr32 x 6 ^^^ mpRotr32 x 11 ^^^ mpRotr32 x 25
+
+mp prove mpBigSigma1 by
+  mp_vcgen
+  mp_case post =>
+    simp only [mpBigSigma1.Post, mpRotr32.Post] at *
+    simp only [bigSigma1, UInt32.toNat_xor, show (6 : UInt32).toNat = 6 from rfl,
+      show (11 : UInt32).toNat = 11 from rfl, show (25 : UInt32).toNat = 25 from rfl, *]
+  all_goals simp_all [mpRotr32.Pre]
+
+/-- Updating the eight words of `h` by adding the final round words yields `List.zipWith add32`. -/
+private theorem nats32_add_eight (h : Vector UInt32 8) (a b c d e f g hh : UInt32) :
+    nats32 ((((((((h.set 0 (h[0] + a)).set 1 (h[1] + b)).set 2 (h[2] + c)).set 3 (h[3] + d)).set
+      4 (h[4] + e)).set 5 (h[5] + f)).set 6 (h[6] + g)).set 7 (h[7] + hh)) =
+      List.zipWith add32 (nats32 h)
+        [a.toNat, b.toNat, c.toNat, d.toNat, e.toNat, f.toNat, g.toNat, hh.toNat] := by
+  simp only [nats32_set]
+  rw [nats32_eight h]
+  simp only [List.set_cons_zero, List.set_cons_succ, List.zipWith_cons_cons, List.zipWith_nil_left,
+    toNat_add32]
 
 set_option mp.autoProve false in
 -- Compress the expanded 64-word schedule `w` into the 8-word hash state `h`.
 public mp def compress (h : &mut Arr (Labeled ℓ UInt32) 8)
     (w : &Arr (Labeled ℓ UInt32) roundCount) (k : &Arr UInt64 roundCount) requires k = kTab
     ensures nats32 h' = List.zipWith add32 (nats32 h) (sha256Rounds (nats32 w) 64 (nats32 h)) : Unit := do
-  let mut st : Arr (Labeled ℓ UInt32) 8 := h
-  for t in 0...<roundCount invariant pref _ => nats32 st' = sha256Rounds (nats32 w) pref.length (nats32 h) do
-    compressRound (&mut st) w[t] k[t].toUInt32
-  for i in 0...<8 invariant pref _ => ∀ j (hj : j < 8), h'[j] = if j < pref.length then h[j] +% st[j] else h[j] do
-    h[i] := h[i] +% st[i]
+  let mut a := h[0]
+  let mut b := h[1]
+  let mut c := h[2]
+  let mut d := h[3]
+  let mut e := h[4]
+  let mut f := h[5]
+  let mut g := h[6]
+  let mut hh := h[7]
+  for t in 0...<roundCount invariant pref _ =>
+      [a'.toNat, b'.toNat, c'.toNat, d'.toNat, e'.toNat, f'.toNat, g'.toNat, hh'.toNat] =
+        sha256Rounds (nats32 w) pref.length (nats32 h) do
+    let s1 := mpBigSigma1 e
+    let s0 := mpBigSigma0 a
+    let t1 := hh +% s1 +% ((e &&& f) ^^^ (~~~e &&& g)) +% k[t].toUInt32 +% w[t]
+    let t2 := s0 +% ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
+    hh := g
+    g := f
+    f := e
+    e := d +% t1
+    d := c
+    c := b
+    b := a
+    a := t1 +% t2
+  h[0] := h[0] +% a
+  h[1] := h[1] +% b
+  h[2] := h[2] +% c
+  h[3] := h[3] +% d
+  h[4] := h[4] +% e
+  h[5] := h[5] +% f
+  h[6] := h[6] +% g
+  h[7] := h[7] +% hh
 
 mp prove compress by
   mp_vcgen
-  mp_case loop_entry.t => rfl
-  mp_case loop_step.t =>
-    obtain ⟨ht, _⟩ := Range.split_usize hsplit; simp only [compressRound.Post, compress.Pre] at *
+  mp_case loop_entry =>
+    rw [List.length_nil, sha256Rounds, nats32_eight]
+  mp_case loop_step =>
+    obtain ⟨ht, _⟩ := Range.split_usize hsplit
+    simp only [compress.Pre, mpBigSigma0.Post, mpBigSigma1.Post] at *
     first
       | (exfalso; omega)
       | (exfalso; subst_vars; have := kTab_lt _ (by omega); omega)
-      | rw [‹nats32 _ = sha256Round _ _ _›, hinv, List.length_append, List.length_singleton,
-          sha256Rounds, toNat32_getElem, UInt64.toNat_toUInt32, ‹k = kTab›, Nat.mod_eq_of_lt (kTab_lt _ (by omega)), kTab_toNat _ (by omega), ht]
-  mp_case loop_entry.i => simp
-  mp_case loop_step.i =>
-    obtain ⟨rfl, _⟩ := Range.split_usize hsplit
-    first | (exfalso; omega) | (intro j hj; have := hinv j hj; have := hinv _ ‹_ < 8›; simp only [Vector.getElem_set, List.length_append, List.length_singleton]; grind)
+      | (rw [List.length_append, List.length_singleton, sha256Rounds, ← hinv, sha256Round]
+         simp only [word32, List.getD_cons_zero, List.getD_cons_succ, toNat32_getElem,
+           UInt64.toNat_toUInt32, ‹k = kTab›, ht, ch32, maj32, not32, -UInt32.toNat_add,
+           toNat_add32, UInt32.toNat_xor, UInt32.toNat_and, UInt32.toNat_not,
+           h_mpBigSigma0, h_mpBigSigma1]
+         rw [Nat.mod_eq_of_lt (kTab_lt _ (by omega)), kTab_toNat _ (by omega)])
   mp_case loop_exit =>
-    simp only [compress.Post, length_range_usize] at *
-    rw [nats32_eq_zipWith fun j hj => by simpa [hj] using hinv j hj, ‹nats32 st' = sha256Rounds (nats32 w) 64 (nats32 h)›]
-  mp_case pre => exact True.intro
+    simp only [compress.Post, length_range_usize, Vector.getElem_set, Nat.reduceEqDiff,
+      ↓reduceIte] at *
+    rw [nats32_add_eight, hinv]
+  all_goals first
+    | (simp_all [compress.Pre, mpBigSigma0.Pre, mpBigSigma1.Pre]; done)
+    | (obtain ⟨rfl, _⟩ := Range.split_usize hsplit; simp only [compress.Pre] at *; subst_vars;
+       have := kTab_lt pref.length (by omega); omega)
 
 /-! ## Byte stream, padding, SHA-256, and HMAC-SHA256 -/
 
@@ -601,6 +651,56 @@ private theorem u64_sh56 (n : Nat) (hn : n < 8) : (56 - 8 * UInt64.ofNat n).toNa
   rw [UInt64.toNat_sub_of_le 56 _ (by rw [UInt64.le_iff_toNat_le, u64_mul8 n hn]; simp; omega), u64_mul8 n hn]; simp; omega
 
 set_option mp.autoProve false in
+-- Decode 16 big-endian words directly from `src` at `off`, expand the schedule, and compress into `h`.
+mp def compressSliceBlock (h : &mut Arr (Labeled ℓ UInt32) 8)
+    (src : &[Labeled ℓ UInt8]) (off : usize) (k : &Arr UInt64 roundCount)
+    requires k = kTab ∧ off + blockLen ≤ src.len
+    ensures nats32 h' = sha256Compress (nats32 h) (beWords4 (((bytes8 src).drop off).take 64)) : Unit := do
+  let mut w : Arr (Labeled ℓ UInt32) roundCount := Vector.replicate 64 0
+  for j in 0...<16 invariant pref _ => ∀ q, q < pref.length → word32 (nats32 w') q =
+      beNum [(bytes8 src).getD (off + 4 * q) 0, (bytes8 src).getD (off + 4 * q + 1) 0,
+        (bytes8 src).getD (off + 4 * q + 2) 0, (bytes8 src).getD (off + 4 * q + 3) 0] do
+    let p := off + 4 * j
+    let b0 := src[p]; let b1 := src[p + 1]; let b2 := src[p + 2]; let b3 := src[p + 3]
+    w[j] := (((b0.toUInt32 <<< 8 ||| b1.toUInt32) <<< 8 ||| b2.toUInt32) <<< 8) ||| b3.toUInt32
+  expandSchedule (&mut w); compress (&mut h) (&w) (&k)
+
+mp prove compressSliceBlock by
+  mp_vcgen
+  mp_case loop_entry => simp only [List.length_nil] at *; omega
+  mp_case loop_step =>
+    intro q hq; obtain ⟨rfl, _⟩ := Range.split_usize hsplit; simp only [List.length_append, List.length_singleton] at hq
+    by_cases hqc : q = pref.length
+    · subst hqc
+      simp only [compressSliceBlock.Pre, Slice.len, Scalar.toNat_usize] at *
+      rw [word32, nats32_set, List.getD_eq_getElem?_getD, List.getElem?_set_self (by simp [nats32]; omega),
+        Option.getD_some, toNat_be32, ← getD_bytes8 src _ (by omega), ← getD_bytes8 src _ (by omega),
+        ← getD_bytes8 src _ (by omega), ← getD_bytes8 src _ (by omega)]
+      simp only [Nat.zero_add, Nat.add_assoc]
+    · have h1 := hinv q (by omega); simp only [word32, List.getD_eq_getElem?_getD, nats32_set, List.getElem?_set_ne (Ne.symm hqc)] at *; exact h1
+  mp_case loop_exit =>
+    simp only [compressSliceBlock.Post, compressSliceBlock.Pre, compress.Post, expandSchedule.Post,
+      length_range_usize, Slice.len] at *
+    have hlen : (((bytes8 src).drop off).take 64).length = 64 := by simp; omega
+    rw [h_compress, h_expandSchedule _ (length_beWords4 16 _ hlen) fun j hj => by
+      rw [hinv j hj, getD_beWords4 _ hlen j hj]
+      have hg : ∀ r, r < 4 → (((bytes8 src).drop off).take 64).getD (4 * j + r) 0 =
+          (bytes8 src).getD (off + (4 * j + r)) 0 := fun r hr => by
+        rw [List.getD_eq_getElem?_getD, List.getElem?_take, ite_eq_left (by omega),
+          List.getElem?_drop, ← List.getD_eq_getElem?_getD]
+      have h0 : (((bytes8 src).drop off).take 64).getD (4 * j) 0 = (bytes8 src).getD (off + 4 * j) 0 := by
+        simpa using hg 0 (by decide)
+      simp only [h0, hg 1 (by decide), hg 2 (by decide), hg 3 (by decide), Nat.add_assoc]]; rfl
+  mp_case pre => first | exact h_pre.1 | trivial
+  first | done | all_goals (
+    (try have := src.bounded)
+    (try obtain ⟨rfl, _⟩ := Range.split_usize hsplit)
+    (try obtain ⟨rfl, _⟩ := Range.split_eq hsplit)
+    (try simp only [compressSliceBlock.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u32,
+      Scalar.bound_usize, sizeMax, show (8 : UInt32).toNat = 8 from rfl] at *)
+    omega)
+
+set_option mp.autoProve false in
 -- Write an 8-byte big-endian bit length `8 * total` into the last 8 bytes of `blk`.
 mp def writeBe64 (blk : &mut Arr (Labeled ℓ UInt8) blockLen) (total : UInt64) requires total ≤ maxLen + headCap
     ensures bytes8Arr blk' = (bytes8Arr blk).take 56 ++ beBytes 8 (8 * total) : Unit := do
@@ -674,9 +774,12 @@ public mp def sha256Into (head tail : &[Labeled ℓ UInt8]) (out : &mut Arr (Lab
   let total := head.len + tail.len; let fullBlocks := total / blockLen; let rem := total % blockLen; let base := fullBlocks * blockLen
   for b in 0...<min fullBlocks 16385 invariant pref _ => nats32 h' = sha256Blocks (min pref.length fullBlocks) (bytes8 head ++ bytes8 tail) iv256 do
     let blkOff := b * blockLen
-    for i0 in 0...<blockLen invariant prefI _ => ∀ q, q < prefI.length → (bytes8Arr blk').getD q 0 = (bytes8 head ++ bytes8 tail).getD (blkOff + q) 0 do
-      let pos := blkOff + i0; blk[i0] := if pos < head.len then head[pos] else tail[pos - head.len]
-    compressBlock (&mut h) (&blk) (&k)
+    if head.len == 0 then
+      compressSliceBlock (&mut h) tail blkOff (&k)
+    else
+      for i0 in 0...<blockLen invariant prefI _ => ∀ q, q < prefI.length → (bytes8Arr blk').getD q 0 = (bytes8 head ++ bytes8 tail).getD (blkOff + q) 0 do
+        let pos := blkOff + i0; blk[i0] := if pos < head.len then head[pos] else tail[pos - head.len]
+      compressBlock (&mut h) (&blk) (&k)
   for i1 in 0...<blockLen invariant pref _ => ∀ q, q < pref.length → (bytes8Arr blk').getD q 0 =
       if q < rem then (bytes8 head ++ bytes8 tail).getD (base + q) 0 else if q = rem then 0x80 else 0 do
     let pos := base + i1; blk[i1] := if i1 < rem then (if pos < head.len then head[pos] else tail[pos - head.len]) else if i1 == rem then 0x80 else 0
@@ -700,6 +803,20 @@ mp prove sha256Into by
   mp_case loop_step.b.then =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit; simp only [sha256Into.Pre, Slice.len, Scalar.toNat_usize, decide_eq_true_eq, length_range_usize] at *
     rw [hinv, show min pref.length ((head.toList.length + tail.toList.length) / 64) = min 16385 ((head.toList.length + tail.toList.length) / 64) by omega]
+  mp_case loop_step.b.else.then =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    first
+      | (simp only [sha256Into.Pre, Slice.len, Scalar.toNat_usize, beq_iff_eq, decide_eq_true_eq,
+           sizeMax] at *; omega)
+      | (simp only [sha256Into.Pre, compressSliceBlock.Post, Slice.len, Scalar.toNat_usize,
+           beq_iff_eq, decide_eq_true_eq, List.length_append, List.length_singleton, and_self,
+           ↓reduceIte, Slice.toList_toVector] at *
+         have hnil : bytes8 head = [] := by simp [bytes8, List.eq_nil_of_length_eq_zero ‹head.toList.length = 0›]
+         have hx : bytes8 x = bytes8 tail := by simp [bytes8, ‹x.toList = tail.toList›]
+         rw [h_compressSliceBlock, hx, hinv, hnil, List.nil_append,
+           show min pref.length ((head.toList.length + tail.toList.length) / 64) = pref.length by omega,
+           show min (pref.length + 1) ((head.toList.length + tail.toList.length) / 64) = pref.length + 1 by omega,
+           Nat.mul_comm pref.length 64, ← sha256Blocks_succ])
   mp_case loop_step.i0 =>
     intro q hq; obtain ⟨rfl, _⟩ := Range.split_usize hsplit; simp only [List.length_append, List.length_singleton, Scalar.toNat_usize, decide_eq_true_eq] at *
     refine bytes8Arr_set_step blk' _ ‹_› _ hq hinv ?_
@@ -738,6 +855,12 @@ mp prove sha256Into by
          rw [h_putDigest, h_compressBlock, h_writeBe64, show nats32 h' = sha256Blocks (min 16385 ((bytes8 head ++ bytes8 tail).length / 64)) (bytes8 head ++ bytes8 tail) iv256 by simpa [htot] using ‹nats32 h' = _›]
          exact sha256Into_tail1 _ blk' (by omega) (by omega) (by simpa [htot] using hinv) _ (UInt64.toNat_ofNat_of_lt' (by change _ < 2 ^ 64; omega) |>.trans htot.symm))
   mp_case pre.Millipede.Lib.Crypto.Sha256.writeBe64 => simp only [sha256Into.Pre, writeBe64.Pre, Slice.len] at *; rw [UInt64.toNat_ofNat_of_lt' (by change _ < 2 ^ 64; omega)]; omega
+  mp_case pre.Millipede.Lib.Crypto.Sha256.compressSliceBlock =>
+    obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+    simp only [sha256Into.Pre, compressSliceBlock.Pre, Slice.len, Scalar.toNat_usize, beq_iff_eq,
+      decide_eq_true_eq, and_self, ↓reduceIte, Slice.toList_toVector] at *
+    have hlen := congrArg List.length ‹x.toList = tail.toList›
+    exact ⟨h_make, by omega⟩
   mp_case pre => first | exact h_make | trivial
   first | done | all_goals ((try obtain ⟨rfl, _⟩ := Range.split_usize hsplit); (try obtain ⟨rfl, _⟩ := Range.split_eq hsplit); (try simp only [sha256Into.Pre, Scalar.toNat_usize, Scalar.bound_usize, sizeMax, Slice.len, decide_eq_true_eq] at *); omega)
 

@@ -26,8 +26,9 @@ a slice only when it is exclusive and comes before every reference parameter, so
 the slice's elements back before any reference's value, as the substitute writes them in place
 before its write-backs, and the two end alike even when a reference points into the slice's
 array. `Millipede.Compile.InlineShape` says which bodies and parameters the inliner can
-substitute, and a call of any other function stays a call. The inliner substitutes once, so a
-call inside a substituted body stays a call.
+substitute, and a call of any other function stays a call. The inliner substitutes transitively up
+to `inlineDepth` levels deep, so a small helper called inside a substituted body is also inlined
+within its module without risking unbounded expansion.
 
 `Inline.Statement` says that the pass keeps the meaning of every function, and
 `Inline.statement` of `Millipede.Compile.InlineCall` proves it: a substitute runs as the call it
@@ -93,11 +94,13 @@ through the reference in parameter order, and the value is the body's. -/
         (writeBacks count more (j + 1))
     else writeBacks count more (j + 1)
 
-/-- The substitute for a call of `g` with arguments `args`: the call's copy-in, the body with its
-tail `return`s made values, and the call's write-back, or `none` when `g` cannot be substituted. -/
-@[expose] public def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
+/-- The substitute for a call of `g` with arguments `args`, applying `transform` to `g.body`
+before converting its tail `return`s to values: the call's copy-in, the transformed body, and the
+call's write-back, or `none` when `g` cannot be substituted. -/
+@[expose] public def substituteFnWith (transform : Exp → Exp) (g : Fn) (args : List Atom) :
+    Option Exp := do
   guard (args.length == g.sig.params.length && (refusal g).isNone)
-  let body ← tailValue g.body
+  let body ← tailValue (transform g.body)
   let refs := refArgs g.sig.params args
   let tys := refs.map (·.1)
   let count := refs.length
@@ -106,10 +109,19 @@ tail `return`s made values, and the call's write-back, or `none` when `g` cannot
     if tys.any writesBack then .letIn g.sig.result call (writeBacks count tys 0) else call
   return bindRefs (bindCopies inner count tys) refs 0
 
+/-- The substitute for a call of `g` with arguments `args`: the call's copy-in, the body with its
+tail `return`s made values, and the call's write-back, or `none` when `g` cannot be substituted. -/
+@[expose] public def substituteFn (g : Fn) (args : List Atom) : Option Exp :=
+  substituteFnWith id g args
+
 /-- The most Core AST nodes a private function without an `inline` mark may have for the inliner
 to inline its calls automatically within its module. -/
 public def autoInlineLimit : Nat :=
   32
+
+/-- The maximum nesting depth of transitive inlining within one function body. -/
+public def inlineDepth : Nat :=
+  2
 
 /-- Whether `sym` names a private function of its module, whose name Lean places under `_private.`
 and whose body no module interface publishes. -/
@@ -137,33 +149,50 @@ public def canInline (g : Fn) : Bool :=
     (isPrivateSym g.name && g.params.isEmpty && (refusal g).isNone &&
       expNodes g.body ≤ autoInlineLimit)
 
-/-- The substitute for a call of an inlinable function among `inlinable`, if there is one. -/
-@[expose] public def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) : Option Exp :=
-  do
+/-- The substitute for a call of an inlinable function among `inlinable`, applying `transform` to
+the callee's tail-valued body, if there is one. -/
+@[expose] public def substituteWith (transform : Exp → Exp) (inlinable : List Fn) (sym : String)
+    (sig : Sig) (args : List Atom) : Option Exp := do
   let g ← inlinable.find? fun g => canInline g && g.name == sym
   guard (g.sig == sig)
-  substituteFn g args
+  substituteFnWith transform g args
+
+/-- The substitute for a call of an inlinable function among `inlinable`, if there is one. -/
+@[expose] public def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) :
+    Option Exp :=
+  substituteWith id inlinable sym sig args
 
 mutual
-/-- A term with every call of an inlinable function replaced by its substitute. -/
-@[expose] public def inlineExp (inlinable : List Fn) : Exp → Exp
-  | e@(.call (.fn sym) sig args) => (substitute inlinable sym sig args).getD e
-  | .letIn ty bound body => .letIn ty (inlineExp inlinable bound) (inlineExp inlinable body)
-  | .assign p rhs => .assign p (inlineExp inlinable rhs)
-  | .seq a b => .seq (inlineExp inlinable a) (inlineExp inlinable b)
-  | .ite c a b => .ite c (inlineExp inlinable a) (inlineExp inlinable b)
-  | .matchEnum p arms => .matchEnum p (inlineArms inlinable arms)
+/-- One pass replacing every call of an inlinable function with its substitute, applying `step` to
+each substituted callee's tail-valued body. -/
+@[expose] public def inlineExpStep (step : Exp → Exp) (inlinable : List Fn) : Exp → Exp
+  | e@(.call (.fn sym) sig args) => (substituteWith step inlinable sym sig args).getD e
+  | .letIn ty bound body =>
+    .letIn ty (inlineExpStep step inlinable bound) (inlineExpStep step inlinable body)
+  | .assign p rhs => .assign p (inlineExpStep step inlinable rhs)
+  | .seq a b => .seq (inlineExpStep step inlinable a) (inlineExpStep step inlinable b)
+  | .ite c a b => .ite c (inlineExpStep step inlinable a) (inlineExpStep step inlinable b)
+  | .matchEnum p arms => .matchEnum p (inlineArmsStep step inlinable arms)
   | .switch a cases arms dflt =>
-    .switch a cases (inlineArms inlinable arms) (inlineExp inlinable dflt)
-  | .loop ty lo hi limit body => .loop ty lo hi limit (inlineExp inlinable body)
+    .switch a cases (inlineArmsStep step inlinable arms) (inlineExpStep step inlinable dflt)
+  | .loop ty lo hi limit body => .loop ty lo hi limit (inlineExpStep step inlinable body)
   | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..) |
     e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) |
     e@(.call (.externC _) ..) | e@(.call (.syscall _) ..) | e@.brk | e@.cont | e@(.ret _) => e
-/-- The arms with every call of an inlinable function replaced. -/
-@[expose] public def inlineArms (inlinable : List Fn) : ExpList → ExpList
+/-- One pass over match arms replacing calls using `step` on each substituted callee body. -/
+@[expose] public def inlineArmsStep (step : Exp → Exp) (inlinable : List Fn) : ExpList → ExpList
   | .nil => .nil
-  | .cons arm rest => .cons (inlineExp inlinable arm) (inlineArms inlinable rest)
+  | .cons arm rest => .cons (inlineExpStep step inlinable arm) (inlineArmsStep step inlinable rest)
 end
+
+/-- A term with calls of inlinable functions replaced up to `depth` nesting levels deep. -/
+@[expose] public def inlineExpFuel (inlinable : List Fn) : Nat → Exp → Exp
+  | 0 => id
+  | depth + 1 => inlineExpStep (inlineExpFuel inlinable depth) inlinable
+
+/-- A term with calls of inlinable functions replaced up to `inlineDepth` nesting levels deep. -/
+@[expose] public def inlineExp (inlinable : List Fn) : Exp → Exp :=
+  inlineExpFuel inlinable inlineDepth
 
 /-- The bodies the inliner may substitute into a function: those that the declarations
 `imports` publish, and those of the functions `earlier` in the module that `canInline` accepts.
@@ -181,10 +210,19 @@ small private function. -/
     fns :=
       m.fns.mapIdx fun i f => { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
 
-/-- The functions among `inlinable` that `canInline` accepts and that the body of `f` calls,
-which are the only ones whose bodies inlining into `f` substitutes. -/
+/-- The symbols reachable from `syms` through up to `depth` steps of inlinable calls. -/
+@[expose] public def reachableSyms (inlinable : List Fn) : Nat → List String → List String
+  | 0, syms => syms
+  | depth + 1, syms =>
+    let next := (inlinable.filter fun g => canInline g && syms.contains g.name).flatMap (·.body.callees)
+    reachableSyms inlinable depth (syms ++ next)
+
+/-- The functions among `inlinable` that `canInline` accepts and that the body of `f` calls
+directly or through up to `inlineDepth` levels of inlining, which are the only ones whose bodies
+inlining into `f` substitutes. -/
 @[expose] public def callees (inlinable : List Fn) (f : Fn) : List Fn :=
-  inlinable.filter fun g => canInline g && f.body.callees.contains g.name
+  let syms := reachableSyms inlinable (inlineDepth - 1) f.body.callees
+  inlinable.filter fun g => canInline g && syms.contains g.name
 
 /-- A function passes every check: its types and signature, and its linearity and borrows. -/
 @[expose] public def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=

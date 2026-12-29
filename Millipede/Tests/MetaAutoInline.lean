@@ -214,8 +214,7 @@ _private.Millipede.Tests.MetaAutoInline.0.MetaNames.quadruple: [_private.Millipe
  _private.Millipede.Tests.MetaAutoInline.0.MetaNames.Lib.double] before inlining, [] after
 _private.Millipede.Tests.MetaAutoInline.0.MetaNames.putTwice: [] before inlining, [] after
 _private.Millipede.Tests.MetaAutoInline.0.MetaNames.octuple: [_private.Millipede.Tests.MetaAutoInline.0.MetaNames.quadruple,
- _private.Millipede.Tests.MetaAutoInline.0.MetaNames.Lib.double] before inlining, [_private.Millipede.Tests.MetaAutoInline.0.MetaNames.Lib.double,
- _private.Millipede.Tests.MetaAutoInline.0.MetaNames.Lib.double] after
+ _private.Millipede.Tests.MetaAutoInline.0.MetaNames.Lib.double] before inlining, [] after
 _private.Millipede.Tests.MetaAutoInline.0.MetaNames.countTo5: [] before inlining, [] after
 _private.Millipede.Tests.MetaAutoInline.0.MetaNames.min: [] before inlining, [] after
 _private.Millipede.Tests.MetaAutoInline.0.MetaNames.useOwnMin: [_private.Millipede.Tests.MetaAutoInline.0.MetaNames.min] before inlining, [] after
