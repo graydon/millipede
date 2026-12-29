@@ -8,33 +8,34 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `22957797` on `main`, `scripts/gate.sh` passes 29/29 checks and `test-rv32` and
-`test-rv32-exec` are green. `scripts/loc.sh` reports 136,476 compiler LOC against the 150,000
-budget, 40,834 stdlib LOC, 60,838 examples LOC, and 17,852 test LOC. All six verified targets,
-`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, and
-`x86_64-windows`, have three-axiom headline and `CHeadline` theorems with zero open claims.
+At `a0c3b4b5` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+`MillipedeLib` + `MillipedeMulti` build cleanly (616 jobs), and `test-rv32` and `test-rv32-exec`
+are green. `scripts/loc.sh` reports 135,919 compiler LOC against the 150,000 budget, 40,592
+stdlib LOC, 61,759 examples LOC, and 17,852 test LOC. All six verified targets, `x86_64-linux`,
+`aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, and `x86_64-windows`, have
+three-axiom headline and `CHeadline` theorems with zero open claims.
 
 ## Active tracks
 
-The following tracks are in flight or in the merge queue.
+The following tracks are in flight or ready for the next merge batch.
 
-- `Track 1.0-TranslateSoundAbstractions` is in the merge gate, compacting `Translate/Sound.lean`
-  and `SoundScalar.lean` with a budget of `-500` compiler LOC.
-- `Track 1.0-SshMlKemRefinement` is queued for merge, lifting FIPS 203 `MlKemSpec` into SSH
-  hybrid KEX in `Examples/Ssh/Crypto.lean` and `Theorems.lean`.
-- `Track NEXT-CT-Lower-V2` runs on `--mem 32G --cpus 48-59`, compacting Core-to-Flat
-  leakage-trace noninterference in `Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`, and
-  `Tests/LowerCt.lean` from checkpoint `717599fb` to at most 3,000 LOC.
-- `Track Hygiene-Iter13` runs on `--mem 32G --cpus 24-35`, cleaning `Lib/Crypto/MlKem{,Spec}.lean`,
-  `MlDsa.decompose_u64`, `scripts/{a64,rv64,x64}` fuzz generators, and three dead private
-  theorems.
+- `Track 1.0-StdlibFmt` is ready for merge (`19968a8a`, 0 compiler LOC, 0 `lean-readability.py`
+  findings), adding verified ASCII decimal/hex formatting and parsing in `Millipede/Lib/Fmt.lean`
+  and `Millipede/Tests/Programs/LibFmt.lean`.
+- `Track Readability-W0-Pilot` runs on `--mem 32G --cpus 36-47`, finishing cold-reader polish on
+  `Backend/SelRuns.lean` and `Target/X64/SelOk{Bin,Div}.lean`.
+- `Track Perf-ElabProfileAndSpeedup` runs on `--mem 32G --cpus 24-35`, implementing
+  `Millipede/Meta/` elaboration speedups (specialized `O(k)` VC splitter, pre-`grind` cheap closer,
+  eliminating cross-`mp def` async snapshot blocking).
 - `Track 1.0-CodegenAllocAndLoopOpt` runs on `--mem 32G --cpus 12-23`, closing the `sha256` and
   `blake2s` runtime gap against `gcc -O1` in `Backend/Alloc.lean` and `Backend/Pipeline/`.
-- `Track 1.0-StdlibFmt` runs stdlib formatting and hex library work in `Millipede/Lib/`.
-- `Track Readability-W0-Linter` adds `scripts/lib/lean-readability.py` in diff-only pre-commit
-  and audit mode.
-- `Track Readability-W0-Pilot` lands selection control-flow combinators in `Backend/SelRuns.lean`
-  and migrates `Target/X64/SelOk{Bin,Div}.lean`.
+- `Track NEXT-CT-Lower-V2` runs on `--mem 32G --cpus 48-59`, compacting Core-to-Flat
+  leakage-trace noninterference in `Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`, and
+  `Tests/LowerCt.lean` to at most 3,000 LOC.
+- `Track Docs-HumanManualRefresh` updates `doc/REFERENCE.md`, `doc/PROOFS.md`, and `doc/PHASES.md`
+  to the six-target, three-axiom baseline.
+- `Track Hygiene-Iter13-Ssh` runs on `--mem 32G --cpus 0-11`, naming remaining SSH protocol/ASCII
+  constants and splitting long `mp prove` blocks in `Examples/Ssh/Transport.lean`.
 
 ## Live queue
 
