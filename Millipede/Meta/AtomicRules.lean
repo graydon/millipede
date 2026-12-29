@@ -54,6 +54,8 @@ public theorem keeps {ε α σ : Type} {inv : σ → Prop} {r : Result ε α} {s
   cases r with
   | ok a => exact hok a rfl
   | err e =>
-    intro h; rw [hatomic e rfl]; exact h
+    intro h
+    rw [hatomic e rfl]
+    exact h
 
 end Millipede.Atomic

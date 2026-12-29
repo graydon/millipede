@@ -390,14 +390,24 @@ partial def pieces? (stx : Term) (inner : Bool := false) : CheckM (Option (List 
     let some k := n.raw.isNatLit? | throwErrorAt n "the count of `replicate` is a numeral or `_`"
     return some [.elems (Array.replicate k x) false]
   match stx with
-  | `(#v[$xs,*]) => return if inner then some [.elems xs.getElems false] else none
-  | `(.$f:ident $n $x) => if f.getId == `replicate then fill n x else return none
-  | `($f:ident $n $x) => if f.getId == `Vector.replicate then fill n x else return none
+  | `(#v[$xs,*]) =>
+    return if inner then some [.elems xs.getElems false] else none
+  | `(.$f:ident $n $x) =>
+    if f.getId == `replicate then
+      fill n x
+    else
+      return none
+  | `($f:ident $n $x) =>
+    if f.getId == `Vector.replicate then
+      fill n x
+    else
+      return none
   | `($a ++ $b) =>
     let (some pa, some pb) := (← pieces? a true, ← pieces? b true)
       | throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
     return some (pa ++ pb)
-  | _ => return none
+  | _ =>
+    return none
 
 /-- A numeral of scalar type `s`, checked to be below the type's bound. -/
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
@@ -478,8 +488,7 @@ def refLet? (stx : Syntax) : Option (Name × Option Term × Term) := do
 `let (x, y) := (&mut p, &mut q)`. -/
 def refPairLet? (stx : Syntax) : Option (Name × Name × Term × Term) :=
   match stx with
-  | `(doElem| let ($x:ident, $y:ident) := &mut ($p:term, $q:term)) =>
-    some (x.getId, y.getId, p, q)
+  | `(doElem| let ($x:ident, $y:ident) := &mut ($p:term, $q:term)) => some (x.getId, y.getId, p, q)
   | `(doElem| let ($x:ident, $y:ident) := (&mut $p:term, &mut $q:term)) =>
     some (x.getId, y.getId, p, q)
   | _ => none
@@ -491,11 +500,10 @@ partial def samePl : Pl → Pl → Bool
   | .index b1 i1 _, .index b2 i2 _ => samePl b1 b2 && sameIdx i1 i2
   | .deref b1 _, .deref b2 _ => samePl b1 b2
   | _, _ => false
-where
-  sameIdx : Ex → Ex → Bool
-  | .var id1 _ _, .var id2 _ _ => id1 == id2
-  | .lit s1 v1, .lit s2 v2 => s1 == s2 && v1 == v2
-  | _, _ => false
+where sameIdx : Ex → Ex → Bool
+    | .var id1 _ _, .var id2 _ _ => id1 == id2
+    | .lit s1 v1, .lit s2 v2 => s1 == s2 && v1 == v2
+    | _, _ => false
 
 /-- Refuse a call that borrows the same place exclusively twice, or borrows a variable
 exclusively while a later exclusive borrow in the same call uses that variable as an index. -/
@@ -535,8 +543,10 @@ of target word width, leaving operations whose obligation fails unfolded. -/
 def foldBin? (op : BinOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   let (va, vb) ← concretePair? s a b
   match Core.BinOp.apply .w32 op s va vb with
-  | some (.scalar rs rv) => some (.lit rs rv)
-  | _ => none
+  | some (.scalar rs rv) =>
+    some (.lit rs rv)
+  | _ =>
+    none
 
 /-- Fold a checked operation on two constant literals when the result does not depend on target
 word width (`usize` addition and multiplication are left unfolded when they would overflow `usize`
@@ -547,9 +557,12 @@ def foldChecked? (op : CheckedOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   | some (.ok (.scalar _ v)) =>
     some (.ctor (.result .unit (.scalar s)) 0 ``Millipede.Result.ok (.lit s v))
   | some (.err .unit) =>
-    if s == .usize && op != .sub then none
-    else some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
-  | _ => none
+    if s == .usize && op != .sub then
+      none
+    else
+      some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
+  | _ =>
+    none
 
 /-- Build a scalar conversion unary expression, folding concrete constant operands when Core defines
 the conversion and its result fits the target scalar type. -/
@@ -583,16 +596,18 @@ partial def needsExpected (stx : Term) : Bool :=
 /-- Scalar conversion member table: member name, target scalar, and narrowing `UnOp` when any. -/
 def scalarConvTable : List (Name × Core.Scalar × Option UnOp) :=
   [(`toUsize, .usize, some .toUsize), (`toUInt64, .u64, some .toU64), (`toUInt8, .u8, some .toU8),
-   (`toInt64, .i64, none), (`toUInt32, .u32, none), (`toInt32, .i32, none)]
+    (`toInt64, .i64, none), (`toUInt32, .u32, none), (`toInt32, .i32, none)]
 
 /-- The scalar conversion for member `f` on scalar `s`: `some none` when `toUsize` is a no-op on
 `usize`, `some (some (op, target))` for a supported conversion, or `none` otherwise. -/
 def scalarConv? (f : Name) (s : Core.Scalar) : Option (Option (UnOp × Core.Scalar)) := do
   guard (s != .bool)
-  if f == `toUsize && s == .usize then return none
+  if f == `toUsize && s == .usize then
+    return none
   let (_, target, narrow?) ← scalarConvTable.find? (·.1 == f)
   guard (s != target)
-  let op := match narrow?, s with
+  let op :=
+    match narrow?, s with
     | some op, .usize | some op, .u64 | some op, .u8 => op
     | _, _ => .conv target
   return some (op, target)
@@ -627,13 +642,14 @@ def binOpMap : NameMap BinForm :=
 /-- Require a non-Bool scalar type, throwing `what` or an arithmetic-on-Bool error at `ref`. -/
 def expectNonBoolScalar (ref : Syntax) (ty : MTy) (what : String) : CheckM Core.Scalar := do
   let s ← expectScalar ref ty what
-  if s == .bool then throwErrorAt ref "arithmetic does not apply to Bool"
+  if s == .bool then
+    throwErrorAt ref "arithmetic does not apply to Bool"
   return s
 
 /-- Bit-preserving scalar reinterpretation functions and their source/target scalar types. -/
 def bitsConvTable : List (Name × Core.Scalar × Core.Scalar) :=
   [(``Millipede.bitsToInt64, .u64, .i64), (``Millipede.bitsToUInt64, .i64, .u64),
-   (``Millipede.bitsToInt32, .u32, .i32), (``Millipede.bitsToUInt32, .i32, .u32)]
+    (``Millipede.bitsToInt32, .u32, .i32), (``Millipede.bitsToUInt32, .i32, .u32)]
 
 mutual
 
@@ -1111,7 +1127,8 @@ def regLoopName (ctx : CheckCtx) (clause? : Option Syntax) (tag dflt : Name) : C
 /-- Extract `e` from `try? e` (`mpTry`, directly or wrapped in `doExpr`). -/
 def bareTryExpr? (stx : Syntax) : Option Term :=
   if stx.isOfKind ``Millipede.Syntax.mpTry then some ⟨stx[1]⟩
-  else match stx with
+  else
+    match stx with
     | `(doElem| $e:term) =>
       if e.raw.isOfKind ``Millipede.Syntax.mpTry then some ⟨e.raw[1]⟩ else none
     | _ => none
@@ -1135,7 +1152,8 @@ def bindFieldReads (ctx : CheckCtx) (base : Pl) (fields : List (Name × MTy))
   for (((f, fty), k), x?) in fields.zipIdx.zip binders do
     let some name := x?.orElse (fun _ => if keepUnused then some `_unused else none) | continue
     let (v, ctx') ← bindVar ctx name fty false
-    if name != `_unused then ctx := ctx'
+    if name != `_unused then
+      ctx := ctx'
     reads := reads.push (.letDecl v.id name fty false (.read (.field base k f fty)))
   return (reads.toList, ctx)
 

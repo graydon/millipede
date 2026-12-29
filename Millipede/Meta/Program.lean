@@ -63,7 +63,12 @@ open Millipede.Core
 
 /-- Elaborate and check a generated public definition `defName : ty := value`. -/
 def defineCheckedPublic (defName : Name) (ty value : Term) : CommandElabM Unit := do
-  elabGenerated (← `(public def $(rootIdent defName) : $ty := $value)) [defName]
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent defName) : $ty :=
+$value))
+      [defName]
   checkGenerated defName #[] value ty
 
 /-- The `stack` clause of a C function: the stack bytes it uses besides its return address. -/
@@ -101,18 +106,19 @@ def defineExternContract (decl : FnDecl) (contract : Term) : CommandElabM Unit :
     throwErrorAt contract "the result of an extern with a contract is a word, a byte or `Unit`"
   let name := decl.name
   liftTermElabM do
-    let post ← elabContract (decl.params ++ [(`result, decl.result)]) (some contract)
-    addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+      let post ← elabContract (decl.params ++ [(`result, decl.result)]) (some contract)
+      addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let ys := (Array.range decl.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
-  let binders ← (ys.zip decl.params.toArray).mapM fun (y, (_, ty)) => do
-    `(bracketedBinder| ($y : $(← liftTermElabM ty.lean)))
+  let binders ←
+    (ys.zip decl.params.toArray).mapM fun (y, (_, ty)) => do
+        `(bracketedBinder| ($y : $(← liftTermElabM ty.lean)))
   let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
   let resultTy ← liftTermElabM decl.result.lean
   let value ←
     `(Millipede.Effect.Answers $(← externNameTerm decl.callee) $(mkCIdent (name ++ `sig))
-        (fun (__mp_v : $resultTy) => Millipede.Data.toVal __mp_v)
-        (fun (__mp_passed : List Millipede.Core.Val) (__mp_b : $resultTy) =>
-          ∀ $binders *, __mp_passed = [$vals,*] → $(mkCIdent (name ++ `Post)) $ys* __mp_b))
+          (fun (__mp_v : $resultTy) => Millipede.Data.toVal __mp_v)
+          (fun (__mp_passed : List Millipede.Core.Val) (__mp_b : $resultTy) =>
+            ∀ $binders *,__mp_passed= [ $vals,*] → $(mkCIdent (name ++ `Post)) $ys* __mp_b))
   defineCheckedPublic (name ++ `Assumption) (← `(Millipede.Event → Prop)) value
 
 /-- The contracts of the externs that a program whose functions have the effect classes `reached`
@@ -130,12 +136,15 @@ def externContracts (env : Environment) (reached : List Name) : List FnDecl :=
 
 /-- The ledger's entry of an extern's contract: the extern and the statement of `f.Post`. -/
 def ledgerContract (info : FnDecl) : CommandElabM Ledger.ExternContract := do
-  let what := match info.extern? with
+  let what :=
+    match info.extern? with
     | some (.syscall n) => s!"system call {n}"
     | _ => info.sym
   let some (.defnInfo post) := (← getEnv).find? (info.name ++ `Post)
     | throwError "the contract `{info.name ++ `Post}` is not visible"
-  let statement ← liftTermElabM do return toString (← ppExpr post.value)
+  let statement ←
+    liftTermElabM do
+        return toString (← ppExpr post.value)
   return { callee := s!"{what} ({info.name})", statement }
 
 /-- Register the extern that `stx` declares. An extern that declares no classes has the class of
@@ -272,10 +281,12 @@ def defineAssumed (name : Name) (contracts : List FnDecl) : CommandElabM Unit :=
   let e := mkIdent `__mp_e
   let parts ← contracts.toArray.mapM fun info => `($(mkCIdent (info.name ++ `Assumption)) $e)
   let body ←
-    if parts.isEmpty then `(True)
-    else parts.pop.foldrM (init := parts.back!) fun part acc => `($part ∧ $acc)
+    if parts.isEmpty then
+      `(True)
+    else
+      parts.pop.foldrM (init := parts.back!) fun part acc => `($part ∧ $acc)
   defineCheckedPublic (name ++ `Assumed) (← `(Millipede.Event → Prop))
-    (← `(fun ($e : Millipede.Event) => $body))
+      (← `(fun ($e : Millipede.Event) => $body))
 
 /-- Define the trace invariant `p.TraceInvariant` of the program `p`, over its root of Lean type
 `rootTy` and its trace, and the statement of its obligations, `p.TraceObligations`, over the
@@ -287,14 +298,14 @@ def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : F
     unless f.effectful && f.hasNormalForm do
       throwError "a trace invariant needs `{f.name}` to call an extern and state its trace \
         contract"
-  defineCheckedPublic (name ++ `TraceInvariant)
-    (← `($rootTy → List Millipede.Event → Prop)) traceInv
+  defineCheckedPublic (name ++ `TraceInvariant) (← `($rootTy → List Millipede.Event → Prop))
+      traceInv
   let contract (f : FnDecl) : CommandElabM Term :=
     `(({ pre := $(mkCIdent (f.name ++ `Pre)), post := $(mkCIdent (f.name ++ `Post)) } :
         Millipede.Effect.ReactorContract $rootTy))
   let obligations ←
     `(Millipede.Effect.ReactorTraces $(← contract init) $(← contract step)
-        $(mkCIdent (name ++ `Assumed)) $(mkCIdent (name ++ `TraceInvariant)))
+          $(mkCIdent (name ++ `Assumed)) $(mkCIdent (name ++ `TraceInvariant)))
   defineCheckedPublic (name ++ `TraceObligations) (← `(Prop)) obligations
 
 /-- Assemble the `Sources` and `SourceObligations` bridge for a declared program `name`. -/
@@ -306,7 +317,10 @@ def buildProgramBridge (name : Name) : CommandElabM Unit := do
 @[command_elab mpObligations]
 def elabMpObligations : CommandElab := fun stx => do
   requireModule stx "mp obligations"
-  let `(mp obligations $id:ident) := stx | throwUnsupportedSyntax
+  let
+    `(
+mp obligations $id:ident) :=
+    stx | throwUnsupportedSyntax
   buildProgramBridge (← liftCoreM (realizeGlobalConstNoOverload id))
 
 @[command_elab mpProgram]
@@ -314,16 +328,22 @@ def elabMpProgram : CommandElab := fun stx =>
   failClosed do
     requireModule stx "mp program"
     liftCoreM (refuseTacticBlocks stx "mp program")
-    let `(mp program $id:ident$[$unitsClause:mpUnits]?($_:ident : $rootStx) init $initId:ident step
-          $stepId:ident$[$traceClause:mpTrace]? invariant $inv) := stx
+    let
+      `(
+mp program $id:ident$[$unitsClause:mpUnits]?($_:ident : $rootStx) init $initId:ident step
+$stepId:ident$[$traceClause:mpTrace]? invariant $inv) :=
+      stx
       | throwUnsupportedSyntax
     let name := (← getCurrNamespace) ++ id.getId
     refuseTaken
-      [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves,
-        name ++ `Assumed, name ++ `TraceInvariant, name ++ `TraceObligations]
-      m!"the names of the program `{name}` and of its invariant's statements"
+        [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves,
+          name ++ `Assumed, name ++ `TraceInvariant, name ++ `TraceObligations]
+        m!"the names of the program `{name}` and of its invariant's statements"
     let listed : Array Ident :=
-      (unitsClause.map fun | `(mpUnits| units [$modules,*]) => modules.getElems | _ => #[]).getD #[]
+      (unitsClause.map fun
+            | `(mpUnits| units [$modules,*]) => modules.getElems
+            | _ => #[]).getD
+        #[]
     let root ← liftTermElabM <| withSealedBodies <| (checkType rootStx).run' 0
     let init ← reactorFn initId root
     let step ← reactorFn stepId root
@@ -346,11 +366,13 @@ def elabMpProgram : CommandElab := fun stx =>
     if !init.effectful && !step.effectful then
       let invId := mkCIdent (name ++ `Invariant)
       defineCheckedPublic (name ++ `InitEstablishes) (← `(Prop))
-        (← `(∀ (r : $rootTy) (r' : Unit × $rootTy),
-              $(mkCIdent init.name) r = some r' → $invId r'.2))
+          (←
+            `(∀ (r : $rootTy) (r' : Unit × $rootTy),
+                  $(mkCIdent init.name) r = some r' → $invId r'.2))
       defineCheckedPublic (name ++ `StepPreserves) (← `(Prop))
-        (← `(∀ (r : $rootTy) (r' : Unit × $rootTy),
-              $invId r → $(mkCIdent step.name) r = some r' → $invId r'.2))
+          (←
+            `(∀ (r : $rootTy) (r' : Unit × $rootTy),
+                  $invId r → $(mkCIdent step.name) r = some r' → $invId r'.2))
     -- the relation of the root's guards, which every step keeps
     programRelation name root rootTy step
     let contracts := externContracts (← getEnv) (init.effects ++ step.effects)
@@ -360,7 +382,7 @@ def elabMpProgram : CommandElab := fun stx =>
       defineTraceObligations name rootTy traceInv init step
     let externContracts ← contracts.mapM ledgerContract
     liftTermElabM do
-      addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
+        addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
     let declared : DeclaredProgram :=
       { entry, units, externContracts, root, initName := init.name, stepName := step.name }
     modifyEnv fun env => programExt.addEntry env (name, declared)
@@ -383,11 +405,12 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
-  | some
+  |
+  some
       { interface, unproved, object := some object, generics, genericCalls, instances, cImports,
         imports, privateSyms, .. } =>
     return ({ interface, object, generics, genericCalls, instances, cImports, imports }, unproved,
-      privateSyms)
+        privateSyms)
 
 /-- Refuse a link in which a unit imports a private function of another unit, which no compile
 makes, since an importer sees no declaration of a private function: each private function's

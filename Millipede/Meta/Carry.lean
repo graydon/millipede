@@ -51,7 +51,8 @@ public instance Admits.prod {α β : Type} [Admits α] [Admits β] : Admits (α 
 
 /-- The width of a run tracks the values that a state carries after the world: they are
 admitted, as `Admits` says. A state that does not start with the world is tracked by nothing. -/
-public instance (priority := high) Tracks.world {β : Type} [Admits β] : Tracks Core.Width (World × β) :=
+public instance (priority := high) Tracks.world {β : Type} [Admits β] :
+    Tracks Core.Width (World × β) :=
   ⟨fun width x => Admits.holds width x.2⟩
 
 open Std.WP in
@@ -60,8 +61,10 @@ back the world before it followed by events, with values that `p` tracks, and wh
 it from every such result the join gives. `mp def` hands this rule to `vcgen` with the run's width
 for `p`, so a value that a branch's call gave back may be passed to a call after the join, and the
 goals after it hold the world as the world before the join followed by events. -/
-public theorem bindJoin_world_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
-    {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop} {epost : Unit → Prop} :
+-- readability-allow: binders (vcgen join rule; flat binders required for vcgen unification)
+public theorem bindJoin_world_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)]
+    {w : World} {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop}
+    {epost : Unit → Prop} :
     Triple (Effect.bindJoin w x k)
       (Lean.Order.meet (wp x (fun r => (∃ events, r.1 = w ++ events) ∧ Tracks.holds p r) epost)
         (∀ events a,
@@ -83,10 +86,11 @@ open Std.WP Lean.Order in
 exit, when the state it carries stays tracked by `p` as well. It is `Loop.runWith_spec` with the
 invariant `Tracks.holds p s.2 ∧ inv`, which `vcgen` uses when the proof hands it this rule: the
 proof of `f.keeps` tracks the places lent, and an effectful function the run's width. -/
-public theorem runWith_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
-    {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
-    {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
-    {epost : Unit → Prop}
+-- readability-allow: binders (vcgen loop rule; flat binders required for vcgen unification and subgoals)
+public theorem runWith_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
+    {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
+    {names : Loop.Names} {inv : List α → List α → Option ρ × β → Prop} {pre : Prop}
+    {post : Option ρ × β → Prop} {epost : Unit → Prop}
     (limitOk :
       Loop.Origin names "loop_limit" → pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
     (entry :
@@ -113,10 +117,11 @@ open Std.WP Lean.Order in
 gives, when each iteration keeps the state tracked. It is `Loop.runWith_spec` with the invariant
 `Tracks.holds p s.2` in place of the clause, which the proof of a pure function's `f.keeps` uses,
 since that proof has no precondition to establish the clause from. -/
-public theorem runWith_only {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
-    {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
-    {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
-    {epost : Unit → Prop}
+-- readability-allow: binders (vcgen loop rule; flat binders required for vcgen unification and subgoals)
+public theorem runWith_only {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
+    {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
+    {names : Loop.Names} {inv : List α → List α → Option ρ × β → Prop} {pre : Prop}
+    {post : Option ρ × β → Prop} {epost : Unit → Prop}
     (limitOk :
       Loop.Origin names "loop_limit" → pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
     (entry : Loop.Origin names "loop_entry" → pre → Tracks.holds p init)
@@ -142,9 +147,10 @@ tracked fact give at its exit, when each iteration keeps them. The loop's normal
 read its invariant, so this is `runWith_tracks` with the conjuncts that name the events dropped.
 The proof of an effectful function's `f.keeps` uses it, since no precondition names the world,
 and the monitors such conjuncts run are costly for `grind`. -/
-public theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
-    {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
-    {kept : List α → List α → Option ρ × β → Prop}
+-- readability-allow: binders (vcgen loop rule; flat binders required for vcgen unification and subgoals)
+public theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
+    {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
+    {names : Loop.Names} {kept : List α → List α → Option ρ × β → Prop}
     {named : List α → List α → Option ρ × β → List Event → Prop} {pre : Prop}
     {post : Option ρ × β → Prop} {epost : Unit → Prop}
     (limitOk :
@@ -175,11 +181,11 @@ public theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α
 open Std.WP Lean.Order in
 /-- A loop without an `invariant` clause meets any postcondition that its synthesized invariant
 `inv` gives at its exit, when the state it carries stays tracked by `p` as well. -/
+-- readability-allow: binders (vcgen loop rule; flat binders required for vcgen unification and subgoals)
 public theorem runAuto_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
     {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
     {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
-    {epost : Unit → Prop}
-    (limitOk : pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
+    {epost : Unit → Prop} (limitOk : pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
     (entry : pre → Tracks.holds p init ∧ inv [] range.toList (none, init))
     (step :
       ∀ (pref : List α) (cur : α) (suff : List α) (_split : range.toList = pref ++ cur :: suff)
@@ -193,7 +199,7 @@ public theorem runAuto_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α
             epost)
     (exit : ∀ s, Tracks.holds p s.2 ∧ inv range.toList [] s → post s) :
     pre ⊑ wp (Loop.runAuto range limit init body inv) post epost :=
-  Loop.runAuto_spec (inv := fun pref suff s => Tracks.holds p s.2 ∧ inv pref suff s)
-    limitOk entry step exit
+  Loop.runAuto_spec (inv := fun pref suff s => Tracks.holds p s.2 ∧ inv pref suff s) limitOk entry
+    step exit
 
 end Millipede.Guard

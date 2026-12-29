@@ -20,7 +20,8 @@ word.
 namespace Millipede
 
 /-- The field of `w` bits at bit `o` of `n`. -/
-@[expose] public def bitsAt (n o w : Nat) : Nat :=
+@[expose]
+public def bitsAt (n o w : Nat) : Nat :=
   n / 2 ^ o % 2 ^ w
 
 /-- Bit `i` of a field is bit `o + i` of the word, below the field's width. -/
@@ -34,7 +35,8 @@ theorem testBit_of_lt {v w i : Nat} (hv : v < 2 ^ w) (hi : w ≤ i) : v.testBit 
 
 /-- `clear` has bit `i` of an `size`-bit word set exactly when `i` is not in the field of `w`
 bits at bit `o`. A declaration checks it of each mask by `decide`. -/
-@[expose] public def ClearMask (clear o w size : Nat) : Prop :=
+@[expose]
+public def ClearMask (clear o w size : Nat) : Prop :=
   ∀ i, i < size → clear.testBit i = !(decide (o ≤ i) && decide (i < o + w))
 
 public instance (clear o w size : Nat) : Decidable (ClearMask clear o w size) :=
@@ -52,8 +54,9 @@ public theorem bitsAt_setField_same {n clear v o w size : Nat} (hclear : ClearMa
   · simp [hi, testBit_of_lt hv (by omega : w ≤ i)]
 
 /-- A field that does not overlap the setter's reads back unchanged. -/
-public theorem bitsAt_setField_other {n clear v o w o' w' size : Nat} (hclear : ClearMask clear o w size)
-    (hv : v < 2 ^ w) (hfit : o' + w' ≤ size) (hapart : o' + w' ≤ o ∨ o + w ≤ o') :
+public theorem bitsAt_setField_other {n clear v o w o' w' size : Nat}
+    (hclear : ClearMask clear o w size) (hv : v < 2 ^ w) (hfit : o' + w' ≤ size)
+    (hapart : o' + w' ≤ o ∨ o + w ≤ o') :
     bitsAt ((n &&& clear) ||| (v <<< o)) o' w' = bitsAt n o' w' := by
   apply Nat.eq_of_testBit_eq
   intro i
@@ -69,16 +72,28 @@ public theorem bitsAt_setField_other {n clear v o w o' w' size : Nat} (hclear : 
   · simp [hi]
 
 /-- A getter's word is its field: the word shifted down to the field and masked to its width. -/
-public theorem toNat_getField (b o m : UInt64) (w : Nat) (ho : o.toNat < 64) (hm : m.toNat = 2 ^ w - 1) :
-    ((b >>> o) &&& m).toNat = bitsAt b.toNat o.toNat w := by
+public theorem toNat_getField (b o m : UInt64) (w : Nat) (ho : o.toNat < 64)
+    (hm : m.toNat = 2 ^ w - 1) : ((b >>> o) &&& m).toNat = bitsAt b.toNat o.toNat w := by
   simp only [UInt64.toNat_and, UInt64.toNat_shiftRight, Nat.mod_eq_of_lt ho, hm,
     Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow, bitsAt]
 
+/-- Bounds ensuring that writing a `w`-bit value `v` at bit offset `o` stays within a 64-bit word.
+This is proof-only evidence. -/
+public structure FieldWriteBounds (v o : UInt64) (w : Nat) : Prop where
+  /-- the written value fits in `w` bits -/
+  valLt : v.toNat < 2 ^ w
+  /-- the bit offset lies within a 64-bit word -/
+  offLt : o.toNat < 64
+  /-- the field does not extend past bit 64 -/
+  fits : o.toNat + w ≤ 64
+
 /-- A setter's word, as a number: the old word with the field cleared, and the value shifted into
 it, which does not reach past the word. -/
-public theorem toNat_setField (b clear v o : UInt64) (w : Nat) (hv : v.toNat < 2 ^ w) (ho : o.toNat < 64)
-    (hfit : o.toNat + w ≤ 64) :
+public theorem toNat_setField (b clear v o : UInt64) (w : Nat) (bounds : FieldWriteBounds v o w) :
     ((b &&& clear) ||| (v <<< o)).toNat = (b.toNat &&& clear.toNat) ||| (v.toNat <<< o.toNat) := by
+  have hv : v.toNat < 2 ^ w := bounds.valLt
+  have ho : o.toNat < 64 := bounds.offLt
+  have hfit : o.toNat + w ≤ 64 := bounds.fits
   have hlt : v.toNat <<< o.toNat < 2 ^ 64 := by
     rw [Nat.shiftLeft_eq]
     calc
@@ -117,12 +132,14 @@ public class FlagEnum (E : Type) where
   idx_inj : ∀ a b, idx a = idx b → a = b
 
 @[expose] public section
+
 /-- A set of values of the enum `E`, a word with the bit of each value it holds. `E` is a type
 index, so a set of one enum is not a set of another. This is data. -/
 structure Flags (E : Type) where
   /-- the word, with the bit `FlagEnum.idx e` set for each `e` in the set -/
   bits : UInt64
   deriving DecidableEq
+
 end
 
 /-- A flag set is laid out as the structure of its word, whatever its enum. -/
@@ -132,7 +149,8 @@ public instance {E : Type} : Data (Flags E) where
 
 /-- The encoding of a flag set, which the proofs of `f.denote_eq` rewrite with. -/
 @[simp]
-public theorem Flags.toVal_eq {E : Type} (s : Flags E) : Data.toVal s = Core.Val.agg [Data.toVal s.bits] :=
+public theorem Flags.toVal_eq {E : Type} (s : Flags E) :
+    Data.toVal s = Core.Val.agg [Data.toVal s.bits] :=
   (rfl)
 
 namespace Flags
@@ -140,12 +158,13 @@ namespace Flags
 variable {E : Type} [FlagEnum E]
 
 /-- The set as a predicate: whether it holds `e`, which the contracts of a set's functions state. -/
-@[expose] public def model (s : Flags E) (e : E) : Bool :=
+@[expose]
+public def model (s : Flags E) (e : E) : Bool :=
   s.bits.toNat.testBit (FlagEnum.idx e)
 
 /-- The bit of `e` is bit `i` exactly when `e` has index `i`. -/
 theorem idx_eq_iff (e y : E) : FlagEnum.idx e = FlagEnum.idx y ↔ y = e :=
-  ⟨fun h => (FlagEnum.idx_inj _ _ h).symm, fun h => h ▸ rfl⟩
+  ⟨fun h => (FlagEnum.idx_inj _ _ h).symm, fun h => congrArg FlagEnum.idx h.symm⟩
 
 /-- The empty set, `⟨0⟩`, holds nothing. -/
 public theorem model_zero (y : E) : model (⟨0⟩ : Flags E) y = false := by simp [model]
@@ -156,13 +175,13 @@ public theorem model_single [DecidableEq E] (e : E) (m : UInt64) (hm : m.toNat =
   simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
 
 /-- Setting the bit of `e` adds `e`. -/
-public theorem model_insert [DecidableEq E] (s : Flags E) (e : E) (m : UInt64)
+public theorem model_insert [DecidableEq E] (s : Flags E) {e : E} {m : UInt64}
     (hm : m.toNat = 2 ^ FlagEnum.idx e) (y : E) :
     model (⟨s.bits ||| m⟩ : Flags E) y = (s.model y || decide (y = e)) := by
   simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
 
 /-- Clearing the bit of `e` removes `e`. -/
-public theorem model_erase [DecidableEq E] (s : Flags E) (e : E) (m : UInt64)
+public theorem model_erase [DecidableEq E] (s : Flags E) {e : E} {m : UInt64}
     (hm : ∀ i, i < 64 → m.toNat.testBit i = !decide (i = FlagEnum.idx e)) (y : E) :
     model (⟨s.bits &&& m⟩ : Flags E) y = (s.model y && !decide (y = e)) := by
   simp [model, hm _ (FlagEnum.idx_lt y), idx_eq_iff, eq_comm]
@@ -182,7 +201,8 @@ public theorem contains_eq (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 
   · have hzero : s.bits &&& m = 0 :=
       UInt64.toNat_inj.mp
         (Nat.eq_of_testBit_eq fun i => by
-          rw [hbits]; simp [hbit])
+          rw [hbits]
+          simp [hbit])
     simp [hzero]
   · have hne : s.bits &&& m ≠ 0 := fun h => by
       have := hbits (FlagEnum.idx e)
@@ -203,7 +223,8 @@ end Flags
 
 /-- The array of `f 0`, …, `f (n - 1)`, built by structural recursion so that the kernel evaluates
 it, which `mp table` checks its table against. -/
-@[expose] public def Arr.ofFn {α : Type} {n : Nat} (f : Nat → α) : Arr α n :=
+@[expose]
+public def Arr.ofFn {α : Type} {n : Nat} (f : Nat → α) : Arr α n :=
   ⟨((List.range n).map f).toArray, by simp⟩
 
 /-- Element `i` of `Arr.ofFn f` is `f i`. -/

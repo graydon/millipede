@@ -39,7 +39,8 @@ public class Linear (α : Type) : Prop
 /-- The old value of a place that `let x := replace p e` binds to `x`, putting `e` in its place,
 which is how a body takes a linear value out of a structure or a reference. `mp def` recognises a
 call of this function on the right of a `let`. -/
-@[expose] public def replace {α : Type} (old _new : α) : α :=
+@[expose]
+public def replace {α : Type} (old _new : α) : α :=
   old
 
 public instance : Data UInt64 :=
@@ -194,29 +195,37 @@ public class Data.Fits (α : Type) [Data α] : Prop where
 
 /-- A value of a type that fits is admitted at the type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, discharging the equation of the types by `rfl`. -/
-public theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width} {ty : Core.Ty}
-    (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true :=
-  same ▸ Data.Fits.fits width a
+-- readability-allow: binders (public simp rewrite rule with typeclass instances; consumed by external proofs)
+public theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width}
+    {ty : Core.Ty} (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true := by
+  rw [← same]
+  exact Data.Fits.fits width a
 
 /-- The value `a` fits its Core type at the width `width`, which a caller knows of a value an
 effectful call gave back, since the callee's signature admits it, and needs when it passes the
 value to another call. It is a definition of its own, so the automation reads it only as a
 hypothesis. This is proof-only. -/
-@[expose] public def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
+@[expose]
+public def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
   (Data.ty α).admits width (Data.toVal a) = true
 
 /-- A value admitted at a Core type equal to its own type is `Data.Admitted`. -/
+-- readability-allow: binders (public rewrite rule with typeclass instance; consumed by Meta/Proofs.lean)
 public theorem Data.admitted_of_same {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} {a : α}
     (same : Data.ty α = ty) (h : ty.admits width (Data.toVal a) = true) :
     Data.Admitted width a := by
-  unfold Data.Admitted; rw [same]; exact h
+  unfold Data.Admitted
+  rw [same]
+  exact h
 
 /-- A value that is `Data.Admitted` is admitted at its type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, as it does with `admits_of_fits`. -/
-public theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} (a : α)
-    (same : Data.ty α = ty) (h : Data.Admitted width a) :
+-- readability-allow: binders (public simp rewrite rule with typeclass instance; consumed by Meta/Proofs.lean)
+public theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty}
+    (a : α) (same : Data.ty α = ty) (h : Data.Admitted width a) :
     ty.admits width (Data.toVal a) = true := by
-  rw [← same]; exact h
+  rw [← same]
+  exact h
 
 /-! The admission of a structure's fields and of an enum's payload, one rule per shape, which the
 proof of a derived `Data.Fits` reads without unfolding `Ty.admits` at its fields. -/
@@ -226,27 +235,28 @@ public theorem Data.admits_struct {width : Core.Width} {fields : Core.TyList} {l
     (Core.Ty.struct fields linear).admits width (.agg elems) = fields.admitsAll width elems :=
   rfl
 
-public theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val}
-    {vs : List Core.Val} :
+public theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList}
+    {v : Core.Val} {vs : List Core.Val} :
     (Core.TyList.cons ty tys).admitsAll width (v :: vs) =
       (ty.admits width v && tys.admitsAll width vs) :=
   rfl
 
-public theorem Data.admitsAll_nil {width : Core.Width} : Core.TyList.nil.admitsAll width [] = true :=
+public theorem Data.admitsAll_nil {width : Core.Width} :
+    Core.TyList.nil.admitsAll width [] = true :=
   rfl
 
-public theorem Data.admits_enum {width : Core.Width} {payloads : Core.TyList} {linear : Bool} {tag : Nat}
-    {payload : Core.Val} :
+public theorem Data.admits_enum {width : Core.Width} {payloads : Core.TyList} {linear : Bool}
+    {tag : Nat} {payload : Core.Val} :
     (Core.Ty.enum payloads linear).admits width (.enum tag payload) =
       payloads.admitsAt width tag payload :=
   rfl
 
-public theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val} :
-    (Core.TyList.cons ty tys).admitsAt width 0 v = ty.admits width v :=
+public theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList}
+    {v : Core.Val} : (Core.TyList.cons ty tys).admitsAt width 0 v = ty.admits width v :=
   rfl
 
-public theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {tag : Nat}
-    {v : Core.Val} :
+public theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList}
+    {tag : Nat} {v : Core.Val} :
     (Core.TyList.cons ty tys).admitsAt width (tag + 1) v = tys.admitsAt width tag v :=
   rfl
 
@@ -287,7 +297,8 @@ public instance : Data.Fits Unit :=
 public instance {α : Type} {n : Nat} [Data α] [Data.Fits α] : Data.Fits (Arr α n) :=
   ⟨fun w a => by simp [Data.ty, Core.Ty.admits, Data.Fits.fits]⟩
 
-public instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] : Data.Fits (Result ε α) :=
+public instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] :
+    Data.Fits (Result ε α) :=
   ⟨fun w r => by
     cases r <;>
       simp [Data.ty, Core.Ty.admits, Data.admitsAt_zero, Data.admitsAt_succ, Data.Fits.fits]⟩
@@ -299,7 +310,8 @@ public instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β]
 /-- The cost model of declared bounds: a generous number of instructions for every node of a
 Core term and for a function's entry and exit, so that the bound covers what the backend
 emits for any node. The build checks the compiled code against the declared number. -/
-@[expose] public def declaredCostModel : Core.CostModel :=
+@[expose]
+public def declaredCostModel : Core.CostModel :=
   ⟨fun _ _ => 16, 64⟩
 
 end Millipede

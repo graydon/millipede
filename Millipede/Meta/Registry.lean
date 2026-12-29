@@ -290,7 +290,7 @@ initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
 /-- Proof completion status `(fn, proved, openClaims)` updated inside async proof snapshots and
 merged synchronously at `mp unit` and `#mp_open`. -/
 initialize proofStatusExt :
-    SimplePersistentEnvExtension (Name × Bool × List Name) (NameMap (Bool × List Name)) ←
+  SimplePersistentEnvExtension (Name × Bool × List Name) (NameMap (Bool × List Name)) ←
   registerSimplePersistentEnvExtension
       { addEntryFn := fun m (name, proved, openClaims) => m.insert name (proved, openClaims)
         addImportedFn := fun _ => {}
@@ -319,15 +319,14 @@ def contractFn? (env : Environment) (thm : Name) : Option Name :=
   match (contractExt.getState (asyncMode := .local) env).find? thm with
   | some fn => some fn
   | none =>
-    if !inAsyncProofExt.getState env then
-      (contractExt.getState (asyncMode := .sync) env).find? thm
+    if !inAsyncProofExt.getState env then (contractExt.getState (asyncMode := .sync) env).find? thm
     else
       let owner := currentAsyncOwnerExt.getState env
-      if (owner == .anonymous || thm.getPrefix != owner) &&
-          ((env.setExporting false).findAsync? thm).isSome then
+      if
+          (owner == .anonymous || thm.getPrefix != owner) &&
+            ((env.setExporting false).findAsync? thm).isSome then
         (contractExt.getState (asyncMode := .sync) env).find? thm
-      else
-        none
+      else none
 
 /-- The declaration record of the Millipede function `name`, if there is one. -/
 def findFn? (env : Environment) (name : Name) : Option FnDecl :=
@@ -384,7 +383,9 @@ def moduleFnsWithStatus (env : Environment) : List LocalFn :=
   let status := proofStatusExt.getState (asyncMode := .sync) env
   (moduleFns env).map fun info =>
     match status.find? info.name with
-    | some (proved, openClaims) => { info with proved, openClaims }
+    | some (proved, openClaims) =>
+      { info with
+        proved, openClaims }
     | none => info
 
 /-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is

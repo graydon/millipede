@@ -171,7 +171,7 @@ def elabBitfieldDecl (ref : Syntax) (doc? : Option (TSyntax ``Lean.Parser.Comman
         fun i => `(Lean.Parser.Tactic.simpLemma| $i:ident)
     let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.simpLemma| UInt64.toNat_toUInt8),
       ← `(Lean.Parser.Tactic.simpLemma|
-        Millipede.toNat_setField $word $clear $v $o $w $hv (by decide) (by decide)),
+        Millipede.toNat_setField $word $clear $v $o $w ⟨$hv, by decide, by decide⟩),
       ← `(Lean.Parser.Tactic.simpLemma| UInt8.toNat_toUInt64),
       ← `(Lean.Parser.Tactic.simpLemma| UInt64.reduceToNat)]
     elabCommand (← `(
@@ -257,14 +257,14 @@ def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (se
   mpProve (← `(mp prove $(name `insert) by
     intro $s:ident $e:ident
     vcgen [$(name `insert):ident]
-    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_insert $s _ _ (by decide) _)))
+    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_insert $s (by decide) _)))
   let body ← byFlag fun k => `(⟨$bits &&& $(numLit (2 ^ 64 - 1 - 2 ^ k))⟩)
   mpDef (← `(public mp def inline $(name `erase):ident ($s : $S) ($e : $E)
       ensures ∀ $y:ident, $(← model result) = ($(← model s) && !decide ($y = $e)) : $S := $body))
   mpProve (← `(mp prove $(name `erase) by
     intro $s:ident $e:ident
     vcgen [$(name `erase):ident]
-    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_erase $s _ _ (by decide) _)))
+    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_erase $s (by decide) _)))
   -- testing a flag tests its bit
   let body ← byFlag fun k => `($bits &&& $(numLit (2 ^ k)) != 0)
   mpDef (← `(public mp def inline $(name `contains):ident ($s : $S) ($e : $E)

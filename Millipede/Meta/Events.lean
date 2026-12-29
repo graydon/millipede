@@ -56,12 +56,13 @@ def externModuleName (env : Environment) (decl : FnDecl) : Name :=
 
 /-- Check that two extern declarations with the same `Callee` from different modules agree on
 their event-budget classes and, for C functions, their declared cost and stack bounds. -/
-def checkExternPair (env : Environment) (ref : Syntax) (d1 d2 : FnDecl) :
-    CommandElabM Unit := do
+def checkExternPair (env : Environment) (ref : Syntax) (d1 d2 : FnDecl) : CommandElabM Unit := do
   let some c1 := d1.extern? | return ()
   let some c2 := d2.extern? | return ()
-  unless c1 == c2 do return ()
-  unless externModuleName env d1 != externModuleName env d2 do return ()
+  unless c1 == c2 do
+    return ()
+  unless externModuleName env d1 != externModuleName env d2 do
+    return ()
   if let .externC csym := c1 then
     if d1.declaredCost? != d2.declaredCost? || d1.declaredStack? != d2.declaredStack? then
       throwErrorAt ref "the C function `{csym}` is declared with conflicting bounds across \
@@ -76,8 +77,9 @@ def checkExternPair (env : Environment) (ref : Syntax) (d1 d2 : FnDecl) :
 classes and C symbol bounds. -/
 def checkExternAgreement (env : Environment) (ref : Syntax) (units : List Name) :
     CommandElabM Unit := do
-  let externs := (declExt.getState env).toList.filterMap fun (_, d) =>
-    if d.extern?.isSome && units.contains (externModuleName env d) then some d else none
+  let externs :=
+    (declExt.getState env).toList.filterMap fun (_, d) =>
+      if d.extern?.isSome && units.contains (externModuleName env d) then some d else none
   let rec go : List FnDecl → CommandElabM Unit
     | [] => pure ()
     | d :: rest => do
@@ -126,40 +128,47 @@ def declareEvents (info : LocalFn) (clause? : Option (TSyntax ``mpEvents)) :
     CommandElabM (LocalFn × Option Expr) := do
   let env ← getEnv
   let some scope := if info.generic.isEmpty then eventScope env info else none
-    | if let some clause := clause? then
-        throwErrorAt clause "`{info.name}` has no event budget, because it is generic or calls a \
+    |
+    if let some clause := clause? then
+      throwErrorAt clause "`{info.name}` has no event budget, because it is generic or calls a \
           generic function that reaches the world"
-      return ({ info with budgets? := if info.effects.isEmpty then some [] else none }, none)
+    return ({ info with budgets? := if info.effects.isEmpty then some [] else none }, none)
   let body : Exp := info.body.body
-  let declared ← match clause? with
-    | some clause => declaredBudgets clause info.toFnDecl
-    | none => pure []
+  let declared ←
+    match clause? with
+    | some clause =>
+      declaredBudgets clause info.toFnDecl
+    | none =>
+      pure []
   for (cls, n, stx) in declared do
     let inferred := body.eventBound (scope.weight cls)
     unless inferred ≤ n do
       throwErrorAt stx "the declared budget {n} of `{cls}` events is below the inferred bound \
         {inferred}"
-  let budgets : Events.Budgets := declared.map (fun (cls, n, _) => (cls, n)) ++
-    (scope.infer body).filter fun (cls, _) => !declared.any (·.1 == cls)
+  let budgets : Events.Budgets :=
+    declared.map (fun (cls, n, _) => (cls, n)) ++
+      (scope.infer body).filter fun (cls, _) => !declared.any (·.1 == cls)
   -- the published budgets, which callers' inference reads from the record
   let budgetsName := info.name ++ `budgets
   liftTermElabM (addMpDef budgetsName (toTypeExpr Events.Budgets) (toExpr budgets) (expose := true))
   -- the kernel decides the check, which holds because each budget is at least the inferred one
   let eventsLe := info.name ++ `EventsLe
-  let stmt ← liftTermElabM do
-    let scopeExpr := mkApp2 (mkConst ``Events.Scope.mk) (toExpr scope.externs)
-      (toExpr scope.callees)
-    let coreBody := mkApp (mkConst ``Core.Fn.body) (mkConst (coreName env info.name))
-    let stmt ← mkEq (mkApp3 (mkConst ``Events.Scope.check) scopeExpr coreBody (mkConst budgetsName))
-      (toExpr true)
-    addStatement eventsLe (mkSort .zero) stmt (expose := false)
-    return stmt
+  let stmt ←
+    liftTermElabM do
+        let scopeExpr :=
+          mkApp2 (mkConst ``Events.Scope.mk) (toExpr scope.externs) (toExpr scope.callees)
+        let coreBody := mkApp (mkConst ``Core.Fn.body) (mkConst (coreName env info.name))
+        let stmt ←
+          mkEq (mkApp3 (mkConst ``Events.Scope.check) scopeExpr coreBody (mkConst budgetsName))
+              (toExpr true)
+        addStatement eventsLe (mkSort .zero) stmt (expose := false)
+        return stmt
   return ({ info with budgets? := some budgets }, some stmt)
 
 /-- Prove `f.events_le` from the `EventsLe` statement returned by `declareEvents`. -/
 def proveEventsLe (name : Name) (stmt : Expr) : CommandElabM Unit := do
-  if let some msg ← proveByTerm (name ++ `events_le) (mkConst (name ++ `EventsLe))
-      (mkDecideProof stmt) then
+  if let some msg←
+      proveByTerm (name ++ `events_le) (mkConst (name ++ `EventsLe)) (mkDecideProof stmt) then
     logError msg
 
 end Millipede.Meta

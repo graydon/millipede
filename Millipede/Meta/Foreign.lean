@@ -37,10 +37,13 @@ def admitsSyntaxOf (mod : Name) : Bool :=
 
 /-- What the imports hold, read once per file: the names of the modules, by index, what the
 modules that `mp` does not admit add to the tables, and the bindings that the admitted modules
-make, global or scoped, each as its table, its key and its declaration. -/
+make, global or scoped, each as its table, its key and its declaration. This is data. -/
 structure ImportedSyntax where
+  /-- imported module names indexed by module index -/
   modules : Array Name
+  /-- diagnostic messages for syntax extensions added by non-admitted imported modules -/
   foreign : Array MessageData
+  /-- bindings `(table, key, decl)` contributed by admitted imported modules -/
   bound : Std.HashSet (String × Name × Name)
 
 /-- Where the declaration `n` of a syntax extension comes from, when `mp` does not admit it: a

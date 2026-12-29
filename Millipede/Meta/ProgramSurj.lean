@@ -28,14 +28,16 @@ public class DataSurj (α : Type) [Data α] : Prop where
 /-- Build a `DataSurj` instance for a scalar type whose Core type is `.scalar s`. -/
 private theorem DataSurj.ofScalar {α : Type} [Data α] {s : Core.Scalar}
     (hty : Data.ty α = .scalar s)
-    (mk : ∀ (w : Width) (n : Nat), n < s.size w → ∃ a : α, Data.toVal a = .scalar s n) :
-    DataSurj α where
+    (mk : ∀ (w : Width) (n : Nat), n < s.size w → ∃ a : α, Data.toVal a = .scalar s n) : DataSurj α
+    where
   surj {w v} h := by
     rw [hty] at h
     cases v with
-    | scalar s' n =>
+    | scalar s'
+      n =>
       simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-      exact h.1 ▸ mk w n h.2
+      rw [← h.1]
+      exact mk w n h.2
     | _ => simp [Ty.admits] at h
 
 public instance : DataSurj Unit where
@@ -52,8 +54,8 @@ public instance : DataSurj Bool :=
 
 public instance : DataSurj UInt8 :=
   DataSurj.ofScalar rfl fun _ n hlt =>
-    ⟨UInt8.ofNat n,
-      by simp [Data.toVal, Val.u8, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
+    ⟨UInt8.ofNat n, by
+      simp [Data.toVal, Val.u8, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
 
 public instance : DataSurj UInt32 :=
   DataSurj.ofScalar rfl fun _ n hlt =>
@@ -61,24 +63,23 @@ public instance : DataSurj UInt32 :=
 
 public instance : DataSurj UInt64 :=
   DataSurj.ofScalar rfl fun _ n hlt =>
-    ⟨UInt64.ofNat n,
-      by simp [Data.toVal, Val.u64, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
+    ⟨UInt64.ofNat n, by
+      simp [Data.toVal, Val.u64, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
 
 public instance : DataSurj Int32 :=
   DataSurj.ofScalar rfl fun _ n hlt =>
-    ⟨Int32.ofBitVec (BitVec.ofNat 32 n),
-      by simp [Data.toVal, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
+    ⟨Int32.ofBitVec (BitVec.ofNat 32 n), by
+      simp [Data.toVal, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
 
 public instance : DataSurj Int64 :=
   DataSurj.ofScalar rfl fun _ n hlt =>
-    ⟨Int64.ofBitVec (BitVec.ofNat 64 n),
-      by simp [Data.toVal, Val.i64, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
+    ⟨Int64.ofBitVec (BitVec.ofNat 64 n), by
+      simp [Data.toVal, Val.i64, Nat.mod_eq_of_lt (by simpa [Scalar.size] using hlt)]⟩
 
 public instance : DataSurj usize :=
   DataSurj.ofScalar rfl fun _ n _ => ⟨n, rfl⟩
 
-public instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] :
-    DataSurj (α × β) where
+public instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] : DataSurj (α × β) where
   surj {width v} h := by
     cases v with
     | agg vs =>
@@ -96,14 +97,17 @@ public instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] :
 private theorem vec_surj {α : Type} [Data α] [DataSurj α] {width : Width} :
     ∀ {n : Nat} {vs : List Val},
       vs.length = n →
-      vs.all (Ty.admits width (Data.ty α)) = true →
-      ∃ xs : Vector α n, xs.toList.map Data.toVal = vs
+        vs.all (Ty.admits width (Data.ty α)) = true →
+        ∃ xs : Vector α n, xs.toList.map Data.toVal = vs
   | 0, [], _, _ => ⟨#v[], rfl⟩
   | n + 1, v :: vs, hlen, hall => by
     simp only [List.all_cons, Bool.and_eq_true] at hall
     obtain ⟨x, hx⟩ := DataSurj.surj hall.1
     obtain ⟨xs, hxs⟩ := vec_surj (Nat.succ.inj hlen) hall.2
-    exact ⟨⟨#[x] ++ xs.toArray, by simp; omega⟩, by simpa [Vector.toList, hx] using hxs⟩
+    have hsz : (#[x] ++ xs.toArray).size = n + 1 := by
+      simp
+      omega
+    exact ⟨⟨#[x] ++ xs.toArray, hsz⟩, by simpa [Vector.toList, hx] using hxs⟩
   | 0, _ :: _, hlen, _ | _ + 1, [], hlen, _ => by simp at hlen
 
 public instance {α : Type} {n : Nat} [Data α] [DataSurj α] : DataSurj (Arr α n) where
@@ -147,8 +151,9 @@ def mkSurjGoalTy (tyLean dataInst coreTy : Expr) : TermElabM Expr :=
   withLocalDeclD `__mp_w (tc ``Core.Width) fun w =>
     withLocalDeclD `__mp_v (tc ``Core.Val) fun v => do
       let hTy ← mkEq (mkApp3 (tc ``Core.Ty.admits) w coreTy v) (tc ``Bool.true)
-      let exPred ← withLocalDeclD `__mp_a tyLean fun a => do
-        mkLambdaFVars #[a] (← mkEq (mkApp3 (tc ``Data.toVal) tyLean dataInst a) v)
+      let exPred ←
+        withLocalDeclD `__mp_a tyLean fun a => do
+            mkLambdaFVars #[a] (← mkEq (mkApp3 (tc ``Data.toVal) tyLean dataInst a) v)
       mkForallFVars #[w, v] (fnArrow hTy (← mkAppM ``Exists #[exPred]))
 
 /-- Collect deduplicated `layout_ty` simp lemmas for `ty`. -/
@@ -164,11 +169,15 @@ def proveWithArgs (goalTy : Expr) (argPrefix : String) (args : Array Expr)
     if h : idx < args.size then
       let name := Name.mkSimple s!"{argPrefix}{idx}"
       withLocalDeclD name (← inferType args[idx]) fun v =>
-        go (idx + 1) (vars.push v) (ids.push (mkIdent name))
+          go (idx + 1) (vars.push v) (ids.push (mkIdent name))
     else
       let tac ← mkTac ids
       let fullGoal ← mkForallFVars vars goalTy
-      let fullTac ← if ids.isEmpty then pure tac else `(tactic| (intro $ids*; $tac:tactic))
+      let fullTac ←
+        if ids.isEmpty then
+          pure tac
+        else
+          `(tactic| (intro $ids*; $tac:tactic))
       proveByTacticOpt fullGoal fullTac
   return (← go 0 #[] #[]).map (mkAppN · args)
 

@@ -238,14 +238,14 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
 def addDefWithEqns (name : Name) (type value : Expr) (hints : ReducibilityHints)
     (expose compile noncomputable_ eqnLemmas : Bool) : TermElabM Unit := do
   withExporting (isExporting := expose) do
-    let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
-    if noncomputable_ then
-      addDecl decl
-      modifyEnv (addNoncomputable · name)
-    else if compile then
-      addAndCompile decl
-    else
-      addDecl decl
+      let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
+      if noncomputable_ then
+        addDecl decl
+        modifyEnv (addNoncomputable · name)
+      else if compile then
+        addAndCompile decl
+      else
+        addDecl decl
   if expose || eqnLemmas || (name matches .str _ "core") then
     enableRealizationsForConst name
     unless expose do
@@ -260,8 +260,8 @@ def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile
     (unfoldLast := false) (eqnLemmas : Bool := false) : TermElabM Unit :=
   -- a definition with opaque hints is unfolded after any other, so that the kernel compares a
   -- call of a function by its arguments before it looks into the function's body
-  addDefWithEqns name type value (if unfoldLast then .opaque else .abbrev)
-    expose compile false eqnLemmas
+  addDefWithEqns name type value (if unfoldLast then .opaque else .abbrev) expose compile false
+    eqnLemmas
 
 /-- An identifier for the declaration with the full name `name`, which a generated command
 defines at that name whatever namespace is open. -/
@@ -485,8 +485,8 @@ regular hints, compiled unless it is noncomputable, and with its realizations en
 importing module sees its value only when `expose` holds, and the equation lemmas of a definition
 it does not see are added as private theorems. It has no declaration range, which would change
 with the text of the body. -/
-def addStatement (name : Name) (type value : Expr) (expose : Bool)
-    (noncomputable_ : Bool := false) (eqnLemmas : Bool := false) : TermElabM Unit := do
+def addStatement (name : Name) (type value : Expr) (expose : Bool) (noncomputable_ : Bool := false)
+    (eqnLemmas : Bool := false) : TermElabM Unit := do
   let hints : ReducibilityHints := .regular (getMaxHeight (← getEnv) value + 1)
   addDefWithEqns name type value hints expose (!noncomputable_) noncomputable_ eqnLemmas
 
@@ -524,11 +524,11 @@ def contractTripleStatement (info : FnDecl) (fn : Name)
     if info.effectful then
       return ← effectStatement info fn fxPost
     withGenericVars info false fun gs =>
-      withParamVars info.params fun xs => do
-        let triple ←
-          tripleExpr (← appExpr (Lean.mkConst fn) xs)
-            (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs) (purePost xs) (← pureValueType?)
-        mkForallFVars (gs ++ xs) triple
+        withParamVars info.params fun xs => do
+          let triple ←
+            tripleExpr (← appExpr (Lean.mkConst fn) xs)
+                (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs) (purePost xs) (← pureValueType?)
+          mkForallFVars (gs ++ xs) triple
 
 /-- The statement `f.spec` of a function: for all arguments, and for every value of the
 parameters of a generic function, the normal form meets the postcondition when the precondition
@@ -538,18 +538,18 @@ world before the call, and says that the world after the call extends it by the 
 postcondition names. -/
 def specStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
   let post := Lean.mkConst (info.name ++ `Post)
-  contractTripleStatement info fn
-    (purePost := fun xs r => do appExpr post (xs ++ (← tuplePartExprs r info.finals.length)))
-    (fxPost := fun ctx world xs r => do
-      let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
-      let parts ← tuplePartExprs r (info.finals.length + 1)
-      let events ←
-        withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
+  contractTripleStatement info fn (purePost := fun xs r => do
+    appExpr post (xs ++ (← tuplePartExprs r info.finals.length))) (fxPost := fun ctx world xs r =>
+    do
+    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+    let parts ← tuplePartExprs r (info.finals.length + 1)
+    let events ←
+      withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
           let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
           let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
           mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
-      mkAppM ``Exists #[events])
-    (pureValueType? := if info.finals.isEmpty then some <$> info.nfResultExpr else pure none)
+    mkAppM ``Exists #[events]) (pureValueType? :=
+    if info.finals.isEmpty then some <$> info.nfResultExpr else pure none)
 
 /-- The statement `f.pre_of_isSome`: where the normal form `f` gives a result, the precondition
 `f.Pre` held of the arguments. A caller reads a callee's contract at a call with it. -/
@@ -587,13 +587,11 @@ advanced. -/
 def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
   let mkPost (xs parts : Array Expr) (atomic : Expr) : Expr :=
     (mkAppN atomic (xs ++ parts)).headBeta
-  contractTripleStatement info fn
-    (purePost := fun xs r => do
-      let atomic ← atomicClause info
-      return mkPost xs (← tuplePartExprs r info.finals.length) atomic)
-    (fxPost := fun _ _ xs r => do
-      let atomic ← atomicClause info
-      return mkPost xs (← tuplePartExprs r (info.finals.length + 1)).pop atomic)
+  contractTripleStatement info fn (purePost := fun xs r => do
+    let atomic ← atomicClause info
+    return mkPost xs (← tuplePartExprs r info.finals.length) atomic) (fxPost := fun _ _ xs r => do
+    let atomic ← atomicClause info
+    return mkPost xs (← tuplePartExprs r (info.finals.length + 1)).pop atomic)
 
 /-- The statement `f.keeps` that `keepsStatement` gives, which a generic function's states for
 every value of its parameters. -/
@@ -814,7 +812,7 @@ def defineObligations (info : LocalFn) : TermElabM Unit := do
                             #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
         return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Specs), ← mkLambdaFVars gs specs)
   addStatement (name ++ `specs) specsTy specs (expose := false) (noncomputable_ := true)
-    (eqnLemmas := true)
+      (eqnLemmas := true)
   let core := Lean.mkConst (coreName env name)
   for (part, pred) in
     [(`SafeGoal, ``Millipede.Core.Fn.Safe), (`Contract, ``Millipede.Core.Fn.Satisfies)] do

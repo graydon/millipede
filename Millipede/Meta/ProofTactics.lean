@@ -18,83 +18,27 @@ namespace Millipede.Meta.ProofTactics
 
 /-! ## Curated simp sets -/
 
-attribute [mp_slice]
-  Millipede.Slice.len
-  Millipede.Slice.toVector
-  Millipede.Slice.toList_ofVector
-  Millipede.Slice.toList_toVector
-  Vector.length_toList
-  Vector.getElem_mk
-  Vector.getElem_set_self
-  Vector.getElem_set_ne
-  Vector.toList_set
-  List.getElem_toArray
-  List.length_take
-  List.length_drop
-  List.length_append
-  List.length_cons
-  List.length_nil
-  List.append_assoc
-  List.nil_append
-  List.append_nil
-  Millipede.length_range_usize
-  Millipede.list_drop_take_drop
-  Millipede.list_take_take_sub
-  Millipede.written_zero
-  Millipede.written_set
-  Millipede.written_map
-  Millipede.written_put_bytes
-  Millipede.written_append_bytes
-  Millipede.length_written
+attribute [mp_slice] Millipede.Slice.len Millipede.Slice.toVector Millipede.Slice.toList_ofVector
+  Millipede.Slice.toList_toVector Vector.length_toList Vector.getElem_mk Vector.getElem_set_self
+  Vector.getElem_set_ne Vector.toList_set List.getElem_toArray List.length_take List.length_drop
+  List.length_append List.length_cons List.length_nil List.append_assoc List.nil_append
+  List.append_nil Millipede.length_range_usize Millipede.list_drop_take_drop
+  Millipede.list_take_take_sub Millipede.written_zero Millipede.written_set Millipede.written_map
+  Millipede.written_put_bytes Millipede.written_append_bytes Millipede.length_written
 
-attribute [mp_scalar]
-  Millipede.Scalar.toNat
-  Millipede.Scalar.toNat_usize
-  Millipede.Scalar.toNat_u64
-  Millipede.Scalar.toNat_u32
-  Millipede.Scalar.toNat_u8
-  Millipede.Scalar.bound
-  Millipede.Scalar.bound_usize
-  Millipede.Scalar.bound_u64
-  Millipede.Scalar.bound_u32
-  Millipede.Scalar.bound_u8
-  Millipede.sizeMax_eq
-  UInt64.toNat_ofNat'
-  UInt8.toNat_ofNat'
-  UInt8.lt_iff_toNat_lt
-  UInt32.lt_iff_toNat_lt
-  UInt64.lt_iff_toNat_lt
-  UInt8.le_iff_toNat_le
-  UInt32.le_iff_toNat_le
-  UInt64.le_iff_toNat_le
-  UInt64.toNat_sub_of_le
-  UInt64.toNat_mod
-  Nat.zero_add
-  Nat.add_zero
-  Nat.sub_zero
-  id_eq
+attribute [mp_scalar] Millipede.Scalar.toNat Millipede.Scalar.toNat_usize Millipede.Scalar.toNat_u64
+  Millipede.Scalar.toNat_u32 Millipede.Scalar.toNat_u8 Millipede.Scalar.bound
+  Millipede.Scalar.bound_usize Millipede.Scalar.bound_u64 Millipede.Scalar.bound_u32
+  Millipede.Scalar.bound_u8 Millipede.sizeMax_eq UInt64.toNat_ofNat' UInt8.toNat_ofNat'
+  UInt8.lt_iff_toNat_lt UInt32.lt_iff_toNat_lt UInt64.lt_iff_toNat_lt UInt8.le_iff_toNat_le
+  UInt32.le_iff_toNat_le UInt64.le_iff_toNat_le UInt64.toNat_sub_of_le UInt64.toNat_mod Nat.zero_add
+  Nat.add_zero Nat.sub_zero id_eq
 
-attribute [mp_state]
-  Millipede.Window.pos
-  Millipede.Window.end
-  Millipede.Window.len
-  Millipede.Window.start_lo
-  Millipede.Window.start_hi
-  Millipede.Window.rest_start
-  Millipede.Window.rest_empty
-  Millipede.Window.rest_whole
-  Millipede.Window.rest_length
-  Millipede.Window.rest_length_of_slice
-  and_self
-  true_and
-  and_true
-  decide_eq_true_eq
-  decide_eq_false_iff_not
-  Bool.not_eq_true'
-  Bool.not_eq_false
-  beq_iff_eq
-  bne_iff_ne
-  Nat.not_lt
+attribute [mp_state] Millipede.Window.pos Millipede.Window.end Millipede.Window.len
+  Millipede.Window.start_lo Millipede.Window.start_hi Millipede.Window.rest_start
+  Millipede.Window.rest_empty Millipede.Window.rest_whole Millipede.Window.rest_length
+  Millipede.Window.rest_length_of_slice and_self true_and and_true decide_eq_true_eq
+  decide_eq_false_iff_not Bool.not_eq_true' Bool.not_eq_false beq_iff_eq bne_iff_ne Nat.not_lt
   Nat.not_le
 
 /-! ## Internal compiler tactics -/

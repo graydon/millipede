@@ -43,6 +43,7 @@ public abbrev Labeled {L : Type} (_label : L) (T : Type) : Type :=
   T
 
 @[expose] public section
+
 /-- The two labels of secrecy. -/
 inductive Secrecy where
   /-- what every observer may see -/
@@ -50,16 +51,19 @@ inductive Secrecy where
   /-- what only the program may see -/
   | secret
   deriving DecidableEq, Repr
+
 end
 
 /-- `public` flows to everything, and `secret` only to itself. -/
-@[expose] public def Secrecy.le : Secrecy → Secrecy → Bool
+@[expose]
+public def Secrecy.le : Secrecy → Secrecy → Bool
   | .public, _ => true
   | .secret, .secret => true
   | .secret, .public => false
 
 /-- The join of two labels of secrecy. -/
-@[expose] public def Secrecy.join : Secrecy → Secrecy → Secrecy
+@[expose]
+public def Secrecy.join : Secrecy → Secrecy → Secrecy
   | .public, b => b
   | .secret, _ => .secret
 
@@ -77,6 +81,7 @@ public abbrev Public (T : Type) : Type :=
   Labeled Secrecy.public T
 
 @[expose] public section
+
 /-- The two labels of integrity. -/
 inductive Trust where
   /-- what the program computed or checked -/
@@ -84,16 +89,19 @@ inductive Trust where
   /-- what came from outside unchecked -/
   | untrusted
   deriving DecidableEq, Repr
+
 end
 
 /-- `trusted` flows to everything, and `untrusted` only to itself. -/
-@[expose] public def Trust.le : Trust → Trust → Bool
+@[expose]
+public def Trust.le : Trust → Trust → Bool
   | .trusted, _ => true
   | .untrusted, .untrusted => true
   | .untrusted, .trusted => false
 
 /-- The join of two labels of integrity. -/
-@[expose] public def Trust.join : Trust → Trust → Trust
+@[expose]
+public def Trust.join : Trust → Trust → Trust
   | .trusted, b => b
   | .untrusted, _ => .untrusted
 
@@ -105,18 +113,21 @@ public instance : LabelLattice Trust where
 
 /-- `x` released at the least label of a secrecy lattice. `mp def` reads a call of this function
 as `declassify x`, or `declassify (&t) x` with a capability `t` when the lattice names a class. -/
-@[expose] public def declassify {T : Type} (x : T) : T :=
+@[expose]
+public def declassify {T : Type} (x : T) : T :=
   x
 
 /-- `x` trusted at the least label of an integrity lattice, which `mp def` reads as `declassify`
 reads its call. -/
-@[expose] public def endorse {T : Type} (x : T) : T :=
+@[expose]
+public def endorse {T : Type} (x : T) : T :=
   x
 
 /-- The operations whose time some target makes depend on their operands, which constant-time
 mode refuses on a secret operand: the union of the targets' lists, `Toolchain.variableLatency`,
 which `Millipede/Tests/MetaLabels.lean` checks. -/
-@[expose] public def ctVariableLatency : List Core.BinOp :=
+@[expose]
+public def ctVariableLatency : List Core.BinOp :=
   [.div, .mod]
 
 end Millipede

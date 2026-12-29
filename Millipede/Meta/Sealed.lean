@@ -369,14 +369,15 @@ def checkSealed (owner : Name) (type value : Expr) (auxThms : NameSet := {})
   let cache := if cache.key == key then cache else { key }
   let ownerKey := (owner, hash ((moduleFns env).map (·.name)))
   let ownerPassed := if cache.ownerKey == ownerKey then cache.ownerPassed else {}
-  let ownerSet : NameSet := Id.run do
-    let mut s : NameSet := {}
-    for part in [Name.anonymous, `Agrees, `DenoteEq, `SafeGoal, `Contract, `CostLe] do
-      s := s.insert (owner ++ part)
-    if let some d := findFn? env owner then
-      for c in bodyConsts env d do
-        s := s.insert c
-    return s
+  let ownerSet : NameSet :=
+    Id.run do
+      let mut s : NameSet := {}
+      for part in [Name.anonymous, `Agrees, `DenoteEq, `SafeGoal, `Contract, `CostLe] do
+        s := s.insert (owner ++ part)
+      if let some d := findFn? env owner then
+        for c in bodyConsts env d do
+          s := s.insert c
+      return s
   let mut known : Mentions :=
     { known := cache.mentionsNone.foldl (init := {}) fun m c => m.insert c none }
   let mut passed : Array Name := #[]
@@ -392,8 +393,10 @@ def checkSealed (owner : Name) (type value : Expr) (auxThms : NameSet := {})
     next := next + 1
     if ownerSet.contains c then
       usesOwner := true
-    if seen.contains c || isLeanConst env c || cache.passed.contains c ||
-        cache.universalPassed.contains c || ownerPassed.contains c then
+    if
+        seen.contains c || isLeanConst env c || cache.passed.contains c ||
+          cache.universalPassed.contains c ||
+          ownerPassed.contains c then
       continue
     seen := seen.insert c
     if hidden.contains c then
@@ -479,13 +482,11 @@ def checkSealed (owner : Name) (type value : Expr) (auxThms : NameSet := {})
   let mentionsNone :=
     known.known.foldl (init := cache.mentionsNone) fun s c fn? =>
       if fn?.isNone && cacheable c then s.insert c else s
-  let ownerPassed' :=
-    if usesSealed then ownerPassed else localPassed.foldl (·.insert ·) ownerPassed
+  let ownerPassed' := if usesSealed then ownerPassed else localPassed.foldl (·.insert ·) ownerPassed
   let universalPassed' :=
     if !usesSealed && !usesOwner && auxThms.isEmpty then
       localPassed.foldl (·.insert ·) cache.universalPassed
-    else
-      cache.universalPassed
+    else cache.universalPassed
   modifyEnv
       (sealedCacheExt.setState ·
         { cache with

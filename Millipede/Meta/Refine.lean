@@ -40,7 +40,8 @@ rest gives that value. The decision of the proposition is found by unification, 
 constructor's instance need not be the one instance search finds where the lemma is used. -/
 public theorem ghost_eq_some {α : Type} {p : Prop} {inst : Decidable p} {k : p → Option α} {c : α} :
     @ghost α p inst k = some c ↔ ∃ h : p, k h = some c := by
-  unfold ghost; split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  unfold ghost
+  split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 end Op
 

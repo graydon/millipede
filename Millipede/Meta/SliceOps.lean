@@ -58,7 +58,8 @@ public theorem getElem_eq {α : Type} (s : Slice α) (i : Nat) (h : i < s.len) :
   rfl
 
 /-- The elements of an exclusive slice parameter as the array the body writes. -/
-@[expose] public def toVector {α : Type} (s : Slice α) : Arr α s.len :=
+@[expose]
+public def toVector {α : Type} (s : Slice α) : Arr α s.len :=
   ⟨s.toList.toArray, by simp⟩
 
 @[simp]
@@ -69,7 +70,8 @@ end Slice
 
 /-- The elements of an array of a slice's length as a slice, the final value of an exclusive slice
 parameter seen by a caller. -/
-@[expose] public def Slice.ofVector {α : Type} {s : Slice α} (a : Arr α s.len) : Slice α :=
+@[expose]
+public def Slice.ofVector {α : Type} {s : Slice α} (a : Arr α s.len) : Slice α :=
   ⟨a.toList, by simpa using s.bounded⟩
 
 @[simp, grind =]
@@ -122,7 +124,8 @@ public theorem Data.toVal_window {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) :
 
 /-- The window `lo...<hi` between `lo₀` and `hi₀`, defined when it lies between them. `vcgen`
 reads it by `Window.mk?_spec` rather than by its definition. -/
-@[expose] public def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
+@[expose]
+public def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
   Op.ghost _ fun h => pure ⟨lo, hi, h⟩
 
 set_option experimental.vcgen true in
@@ -142,17 +145,20 @@ public theorem Window.mk?_spec {lo₀ hi₀ : Nat} (lo hi : usize) :
 /-- A reader over a slice of `α`: the slice it reads and its window into it. `mp def` recognises
 this type in a parameter `(r : &mut Reader α)`, which stands for the slice and the window as two
 parameters. -/
-@[expose] public def Reader (α : Type) : Type :=
+@[expose]
+public def Reader (α : Type) : Type :=
   (data : Slice α) × Window 0 data.len
 
 /-- A window as the bounds of the windows it narrows to, which a function that takes a reader
 starts from. -/
-@[expose] public def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
+@[expose]
+public def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
   ⟨w.lo, w.hi, by grind⟩
 
 /-- Pass the window `w` to `k` as a window between `lo₀` and `hi₀`, where it lies between them,
 as a call passes a reader's window at the callee's bounds and gives it back at the caller's. -/
-@[expose] public def Window.recastK {lo hi lo₀ hi₀ : Nat} {A : Type} (w : Window lo hi)
+@[expose]
+public def Window.recastK {lo hi lo₀ hi₀ : Nat} {A : Type} (w : Window lo hi)
     (k : Window lo₀ hi₀ → Option A) : Option A :=
   bind (Window.mk? w.lo w.hi) k
 
@@ -173,9 +179,13 @@ public theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.
   rfl
 
 @[ext, grind ext]
-public theorem Window.ext {lo₀ hi₀ : Nat} {a b : Window lo₀ hi₀} (hlo : a.lo = b.lo) (hhi : a.hi = b.hi) :
-    a = b := by
-  cases a; cases b; cases hlo; cases hhi; rfl
+public theorem Window.ext {lo₀ hi₀ : Nat} {a b : Window lo₀ hi₀} (hlo : a.lo = b.lo)
+    (hhi : a.hi = b.hi) : a = b := by
+  cases a
+  cases b
+  cases hlo
+  cases hhi
+  rfl
 
 /-- The elements of `d` that a window over it views. -/
 public abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
@@ -185,13 +195,15 @@ public abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Wi
 position of the next write and whose `hi` is its end. `mp def` recognises this type in a parameter
 `(w : &mut Writer α)`, which stands for the exclusive slice `w_data` and the window `w` as two
 parameters, so a writer is a reader whose slice is exclusive. -/
-@[expose] public def Writer (α : Type) : Type :=
+@[expose]
+public def Writer (α : Type) : Type :=
   Reader α
 
 /-- A writer with sticky failure: a writer and a flag `ok`, which a write past the end clears. A
 parameter `(w : &mut StickyWriter α)` stands for the writer's two parameters and the flag `w_ok`.
 -/
-@[expose] public def StickyWriter (α : Type) : Type :=
+@[expose]
+public def StickyWriter (α : Type) : Type :=
   Writer α × Bool
 
 /-- The position of a writer, where it writes next, which is the low bound of its window. -/
@@ -215,9 +227,11 @@ grind_pattern Window.rest_start => Window.rest d w.start
 
 /-- Two slices with the same elements and two windows with the same bounds have the same
 `Window.rest`. -/
-public theorem Window.rest_congr {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} {d d' : Slice α} {w : Window lo₀ hi₀}
-    {w' : Window lo₁ hi₁} (hd : d'.toList = d.toList) (hlo : w'.lo = w.lo) (hhi : w'.hi = w.hi) :
-    Window.rest d' w' = Window.rest d w := by simp only [Window.rest, hd, hlo, hhi]
+-- readability-allow: binders (public congruence lemma consumed by external proofs)
+public theorem Window.rest_congr {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} {d d' : Slice α}
+    {w : Window lo₀ hi₀} {w' : Window lo₁ hi₁} (hd : d'.toList = d.toList) (hlo : w'.lo = w.lo)
+    (hhi : w'.hi = w.hi) : Window.rest d' w' = Window.rest d w := by
+  simp only [Window.rest, hd, hlo, hhi]
 
 /-- A window whose low and high bounds meet views no elements. -/
 public theorem Window.rest_empty {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
@@ -242,7 +256,8 @@ public theorem Window.rest_length_of_slice {α : Type} (d : Slice α) (w : Windo
 grind_pattern Window.rest_length_of_slice => Window.rest d w
 
 /-- The number of elements in `Window.rest d w` in general. -/
-public theorem Window.rest_length_min {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) :
+public theorem Window.rest_length_min {α : Type} {lo₀ hi₀ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) :
     (Window.rest d w).length = min (w.hi - w.lo) (d.toList.length - w.lo) := by
   simp [Window.rest, List.length_take, List.length_drop]
 
@@ -265,38 +280,55 @@ theorem list_take_append_drop_sub {α : Type} (l : List α) (lo hi n : Nat) (hn 
     List.take_append_drop]
 
 /-- Advancing a reader's window by `n` drops `n` elements from `Window.rest`. -/
-public theorem Window.rest_advance {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
-    (w' : Window lo₁ hi₁) (n : Nat) (hlo : w'.lo = w.lo + n) (hhi : w'.hi = w.hi) :
-    Window.rest d w' = (Window.rest d w).drop n := by
+-- readability-allow: binders (public API consumed by external codec and SSH proofs)
+public theorem Window.rest_advance {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁) (n : Nat) (hlo : w'.lo = w.lo + n)
+    (hhi : w'.hi = w.hi) : Window.rest d w' = (Window.rest d w).drop n := by
   simp only [Window.rest, hlo, hhi, list_drop_take_drop]
 
 /-- Dropping `n` elements from the back of a reader's window takes the first `w.len - n`
 elements of `Window.rest`. -/
-public theorem Window.rest_dropBack {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
-    (w' : Window lo₁ hi₁) (n : Nat) (hlo : w'.lo = w.lo) (hhi : w'.hi = w.hi - n) :
-    Window.rest d w' = (Window.rest d w).take (w.len - n) := by
+-- readability-allow: binders (public API consumed by Millipede/Lib/Codec.lean)
+public theorem Window.rest_dropBack {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁) (n : Nat) (hlo : w'.lo = w.lo)
+    (hhi : w'.hi = w.hi - n) : Window.rest d w' = (Window.rest d w).take (w.len - n) := by
   simp only [Window.rest, Window.len, hlo, hhi]
   exact (list_take_take_sub d.toList w.lo w.hi n).symm
 
 /-- The `n` elements taken from `d` starting at `w.lo` equal `(Window.rest d w).take n` when
 `n ≤ w.len`. -/
-public theorem Window.rest_take_eq {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) (n : Nat)
-    (hn : n ≤ w.len) : (d.toList.drop w.lo).take n = (Window.rest d w).take n := by
+public theorem Window.rest_take_eq {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
+    (n : Nat) (hn : n ≤ w.len) : (d.toList.drop w.lo).take n = (Window.rest d w).take n := by
   simp only [Window.rest, Window.len] at *
   rw [List.take_take, Nat.min_eq_left hn]
 
+/-- Evidence that window `w'` advances window `w` forward by `step` elements within `w.len`.
+This is proof-only evidence. -/
+public structure Window.Advance {lo₀ hi₀ lo₁ hi₁ : Nat} (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁)
+    (step : Nat) : Prop where
+  /-- the step does not exceed the remaining elements of `w` -/
+  inBounds : step ≤ w.len
+  /-- `w'` starts `step` elements after `w` -/
+  loEq : w'.lo = w.lo + step
+  /-- `w'` shares the same upper bound as `w` -/
+  hiEq : w'.hi = w.hi
+
 /-- Splitting a reader's window at `n` from the front joins the `n` taken elements and the
 remaining window's `Window.rest` into `Window.rest d w`. -/
-public theorem Window.rest_take_split {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
-    (w' : Window lo₁ hi₁) (n : Nat) (hn : n ≤ w.len) (hlo : w'.lo = w.lo + n) (hhi : w'.hi = w.hi) :
+public theorem Window.rest_take_split {α : Type} {lo₀ hi₀ lo₁ hi₁ n : Nat} (d : Slice α)
+    {w : Window lo₀ hi₀} {w' : Window lo₁ hi₁} (adv : Window.Advance w w' n) :
     (d.toList.drop w.lo).take n ++ Window.rest d w' = Window.rest d w := by
   have hinside := w.inside
+  have hn : n ≤ w.len := adv.inBounds
+  have hlo : w'.lo = w.lo + n := adv.loEq
+  have hhi : w'.hi = w.hi := adv.hiEq
   simp only [Window.rest, Window.len, hlo, hhi] at *
   exact list_take_append_drop_sub d.toList w.lo w.hi n (by omega)
 
 /-- The elements a writer over `d` has written when its position is `pos`, which are those of `d`
 before `pos`. A contract names them `w.bytes` at element type or `w.written` as natural numbers. -/
-@[expose] public def written {α : Type} (d : List α) (pos : Nat) : List α :=
+@[expose]
+public def written {α : Type} (d : List α) (pos : Nat) : List α :=
   d.take pos
 
 /-- At position zero, a writer has written no elements. -/
@@ -325,26 +357,29 @@ grind_pattern written_append_bytes => written (d.take pos ++ bs) (pos + bs.lengt
 /-- A write at a writer's position appends to what it has written, as a contract reads each
 element by `f`. -/
 @[grind =]
+-- readability-allow: binders (public @[grind =] lemma consumed by Millipede/Lib/Crypto/Aead.lean)
 public theorem written_put {α β : Type} {n : Nat} (d : Arr α n) (f : α → β) (pos : Nat) (b : α)
     (h : pos < n) :
     written ((d.set pos b h).toList.map f) (pos + 1) = written (d.toList.map f) pos ++ [f b] := by
   simp only [written, Vector.toList_set, List.map_set]
+  have hlen : ((d.toList.map f).take pos).length ≤ pos := by
+    simp
+    omega
   rw [List.take_add_one, List.getElem?_set_self (by simpa using h), List.take_set,
-    List.set_eq_of_length_le
-      (by
-        simp; omega)]
+    List.set_eq_of_length_le hlen]
   rfl
 
 /-- A write at or after a writer's position leaves what it has written as it was. -/
 @[grind =]
-public theorem written_put_after {α β : Type} {n : Nat} (d : Arr α n) (f : α → β) (pos i : Nat) (b : α)
-    (h : i < n) (le : pos ≤ i) :
+-- readability-allow: binders (public @[grind =] rewrite rule for writer prefix preservation)
+public theorem written_put_after {α β : Type} {n : Nat} (d : Arr α n) (f : α → β) (pos i : Nat)
+    (b : α) (h : i < n) (le : pos ≤ i) :
     written ((d.set i b h).toList.map f) pos = written (d.toList.map f) pos := by
   simp only [written, Vector.toList_set, List.map_set, List.take_set]
-  exact
-    List.set_eq_of_length_le
-      (by
-        simp; omega)
+  have hlen : ((d.toList.map f).take pos).length ≤ i := by
+    simp
+    omega
+  exact List.set_eq_of_length_le hlen
 
 /-- A writer has written as many elements as its position, when the position is in its slice, so
 a contract that states what a call writes states where the position ends. -/
@@ -363,8 +398,9 @@ public theorem written_set {α : Type} {n : Nat} (d : Arr α n) (pos : Nat) (b :
 /-- A write at or after a writer's position leaves what it has written as it was, as a contract
 reads elements of a type other than a byte or a word. -/
 @[grind =]
-public theorem written_set_after {α : Type} {n : Nat} (d : Arr α n) (pos i : Nat) (b : α) (h : i < n)
-    (le : pos ≤ i) : written (d.set i b h).toList pos = written d.toList pos := by
+-- readability-allow: binders (public @[grind =] rewrite rule for writer prefix preservation)
+public theorem written_set_after {α : Type} {n : Nat} (d : Arr α n) (pos i : Nat) (b : α)
+    (h : i < n) (le : pos ≤ i) : written (d.set i b h).toList pos = written d.toList pos := by
   simpa using written_put_after d id pos i b h le
 
 /-- What a writer has written, each element read by `f`, is what it has written read by `f`, so a
@@ -379,13 +415,15 @@ attribute [grind =] Slice.toList_toVector
 /-- Core passes all of a slice as the first `l.length` of its encoded elements, which are all of
 them. -/
 @[simp]
-public theorem take_length_map {α β : Type} (f : α → β) (l : List α) : (l.map f).take l.length = l.map f :=
+public theorem take_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).take l.length = l.map f :=
   List.take_of_length_le (by simp)
 
 /-- Core writes the final value of all of a slice back before the elements from `l.length`, of
 which there are none. -/
 @[simp]
-public theorem drop_length_map {α β : Type} (f : α → β) (l : List α) : (l.map f).drop l.length = [] :=
+public theorem drop_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).drop l.length = [] :=
   List.drop_of_length_le (by simp)
 
 namespace Op
@@ -393,7 +431,8 @@ namespace Op
 /-- The elements `lo...<hi` of a list of at most `sizeMax`, which are at most `sizeMax`. -/
 public theorem slice_bounded {α : Type} {l : List α} {lo hi : usize} (h : l.length ≤ sizeMax) :
     ((l.drop lo).take (hi - lo)).length ≤ sizeMax := by
-  simp; grind
+  simp
+  grind
 
 /-- `&s[lo...<hi]` of a slice, defined when `lo ≤ hi ≤ s.len`. -/
 @[spec, expose]
@@ -416,7 +455,8 @@ public def sliceArr {α : Type} {n : Nat} (a : Arr α n) (lo hi : usize) : Optio
 public theorem splice_size {α : Type} {n m : Nat} {a : Arr α n} {lo hi : usize} {new : Arr α m}
     (h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo) :
     (a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray.size = n := by
-  simp; grind
+  simp
+  grind
 
 /-- The array `a` with the elements `lo...<hi` replaced by `new`, the final value of an exclusive
 slice `&mut a[lo...<hi]` that a call gives back, defined when `new` has `hi - lo` elements. -/
@@ -446,18 +486,22 @@ public def spanIdx {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (i : usize) 
 /-- The array `a` with element `i` of its span `sp` replaced by `v`, defined when `i < sp.len` and
 the element is in `a`. -/
 @[spec, expose]
-public def spanSet {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (i : usize) (v : α) : Option (Arr α n) :=
+public def spanSet {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (i : usize) (v : α) :
+    Option (Arr α n) :=
   if i < sp.len then set a (sp.start + i) v else throw ()
 
 /-- The elements of the span `sp` of the array `a`, which a call passes for a slice. `vcgen` reads
 it by `spanElems_spec` rather than by its definition. -/
-@[expose] public def spanElems {α : Type} {n : Nat} (a : Arr α n) (sp : Span) : Option (Slice α) :=
+@[expose]
+public def spanElems {α : Type} {n : Nat} (a : Arr α n) (sp : Span) : Option (Slice α) :=
   sliceArr a sp.start (sp.start + sp.len)
 
 /-- The array `a` with the elements of its span `sp` replaced by those of `new`, which a call gives
 back for an exclusive slice, defined when `new` has as many. `vcgen` reads it by `spanWrite_spec`
 rather than by its definition. -/
-@[expose] public def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) : Option (Arr α n) :=
+@[expose]
+public def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
+    Option (Arr α n) :=
   splice a sp.start (sp.start + sp.len) new.toVector
 
 set_option experimental.vcgen true in
@@ -507,7 +551,8 @@ public theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice 
   unfold sliceArr
   by_cases h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax <;> simp [h, throw, throwThe, MonadExceptOf.throw]
 
-public theorem splice_eq_some {α : Type} {n m : Nat} {a c : Arr α n} {lo hi : usize} {new : Arr α m} :
+public theorem splice_eq_some {α : Type} {n m : Nat} {a c : Arr α n} {lo hi : usize}
+    {new : Arr α m} :
     splice a lo hi new = some c ↔
       ∃ h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo,
         (⟨(a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray, splice_size h⟩ : Arr α n) =
