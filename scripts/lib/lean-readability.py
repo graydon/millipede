@@ -38,7 +38,10 @@ from pathlib import Path
 # Wave 5 directory ratchet: directories listed here are checked in full by `--enforced` and on
 # every staged change touching them.
 ENFORCED_DIRS: list[str] = [
+    "Millipede/Core",
+    "Millipede/Link",
     "Millipede/Object",
+    "Millipede/Translate",
 ]
 
 SKIP_DIRS = {".lake", "build", ".git", ".claude", "scratch", "Scratch"}

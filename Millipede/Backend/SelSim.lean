@@ -39,23 +39,28 @@ namespace FrameAt
 variable {t : SelTarget}
 
 /-- Whether an address is in the data block of the frame. -/
-@[expose] public def inData (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose]
+public def inData (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   inRange (frameAt.sp.toNat + frame.dataOffset) frame.dataBytes addr
 
 /-- Whether an address is in the stack the call may use. -/
-@[expose] public def inStack (frameAt : t.FrameAt) (addr : Nat) : Bool :=
+@[expose]
+public def inStack (frameAt : t.FrameAt) (addr : Nat) : Bool :=
   inRange frameAt.low (frameAt.top - frameAt.low) addr
 
 /-- The addresses Lin may not see: the call's stack but the data block, and what the caller hides. -/
-@[expose] public def hidden (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose]
+public def hidden (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   if frameAt.inStack addr then !frameAt.inData frame addr else frameAt.callerHidden addr
 
 /-- Whether an address is in the saved area at the top of the frame, which the prologue writes. -/
-@[expose] public def savedArea (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose]
+public def savedArea (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   inRange (frameAt.sp.toNat + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes) addr
 
 /-- Whether the `t.wordBytes` bytes at `w` lie in the frame below its data block, which Lin does not see. -/
-@[expose] public def Private (frameAt : t.FrameAt) (frame : Frame t.Reg) (w : Nat) : Prop :=
+@[expose]
+public def Private (frameAt : t.FrameAt) (frame : Frame t.Reg) (w : Nat) : Prop :=
   frameAt.sp.toNat ≤ w ∧ w + t.wordBytes ≤ frameAt.sp.toNat + frame.dataOffset
 
 /-- The facts of the entry that the epilogue needs to give the caller's registers and stack back.
@@ -137,7 +142,8 @@ public structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameA
   entered : frameAt.Entered ctx.frame
 
 /-- The Lin setting of a selected function whose frame is at `frameAt`. -/
-@[expose] public def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
+@[expose]
+public def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
     (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits) :
     Lin.Setting (Loc t.Reg) t.wordBits :=
   { oracle := t.oracle env, syscalls := t.syscalls env, calls, junk,
@@ -160,7 +166,8 @@ public structure EntryRun (t : SelTarget) where
   junk : Nat → Loc t.Reg → Word t.wordBits
 
 /-- The frame of `frame` that a run's entry places, using `need` bytes of stack. -/
-@[expose] public def EntryRun.frameAt {t : SelTarget} (run : t.EntryRun) (frame : Frame t.Reg) (need : Nat)
+@[expose]
+public def EntryRun.frameAt {t : SelTarget} (run : t.EntryRun) (frame : Frame t.Reg) (need : Nat)
     (headed : t.State) : t.FrameAt :=
   { sp := BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - frame.stackBytes),
     top := run.sp.toNat + t.retBytes, low := run.sp.toNat + t.retBytes - need,
@@ -203,13 +210,15 @@ public structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
 
 /-- Every symbol the function calls has a cost, at most what `callCost` gives it, so a call of one
 takes at most that many steps. -/
-@[expose] public def SelImage.CostsLe {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) : Prop :=
+@[expose]
+public def SelImage.CostsLe {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) : Prop :=
   ∀ sym ∈ callSyms image.fn.code, ∃ bound, image.cost sym = some bound ∧ bound ≤ callCost sym
 
 /-- The machine steps the instruction at `pc` may take besides its own pattern's: `callCost` of
 its callee when it is a call. -/
-@[expose] public def SelImage.callCharge {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) (pc : Nat) :
-    Nat :=
+@[expose]
+public def SelImage.callCharge {t : SelTarget} (image : t.SelImage) (callCost : String → Nat)
+    (pc : Nat) : Nat :=
   ((image.fn.code[pc]?).map (·.callCharge callCost)).getD 0
 
 /-- A placed image is `Placed` in every memory that holds the code. -/

@@ -431,20 +431,26 @@ def autoModule : Core.Module :=
 #guard (Inline.module [] autoModule).fns.map (·.body.callees) ==
   [[], [], [], [autoSmallPub.name, autoBigPriv.name]]
 
--- inlining is single-pass on the original bodies of `m.fns.take i`, so chained calls of small
--- private helpers do not cascade exponentially
+-- inlining is bounded to `inlineDepth` (2) passes on the original bodies of `m.fns.take i`, so
+-- two-hop chains inline completely while deeper chains stop at the bound
 def autoChainMid : Fn :=
   { name := "_private.Tests.0.autoChainMid", sig := ⟨[.u64], .u64⟩,
     body := .call (.fn autoSmallPriv.name) autoSmallPriv.sig [.var 0] }
 
 def autoChainTop : Fn :=
-  { name := "autoChainTop", sig := ⟨[.u64], .u64⟩,
+  { name := "_private.Tests.0.autoChainTop", sig := ⟨[.u64], .u64⟩,
     body := .call (.fn autoChainMid.name) autoChainMid.sig [.var 0] }
 
-def autoChainModule : Core.Module :=
-  { name := "Chain", imports := [], fns := [autoSmallPriv, autoChainMid, autoChainTop] }
+def autoChainDeep : Fn :=
+  { name := "autoChainDeep", sig := ⟨[.u64], .u64⟩,
+    body := .call (.fn autoChainTop.name) autoChainTop.sig [.var 0] }
 
-#guard (Inline.module [] autoChainModule).fns.map (·.body.callees) == [[], [], [autoSmallPriv.name]]
+def autoChainModule : Core.Module :=
+  { name := "Chain", imports := [],
+    fns := [autoSmallPriv, autoChainMid, autoChainTop, autoChainDeep] }
+
+#guard (Inline.module [] autoChainModule).fns.map (·.body.callees) ==
+  [[], [], [], [autoSmallPriv.name]]
 
 def autoCtx : Ctx :=
   { aliasCtx with

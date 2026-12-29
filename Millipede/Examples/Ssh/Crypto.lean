@@ -151,6 +151,7 @@ public theorem hybridClientKexDecapsSpec_none_of_invalid_dk (dk qs : List UInt8)
 /-- FIPS 203 §7.3 FO implicit rejection in `hybridClientKexDecapsSpec`: when `dk` is valid,
 re-encryption mismatches `ct`, and the X25519 shared secret is nonzero, the client binds its
 hybrid shared secret to the implicit rejection key `J(z || ct)`. -/
+-- readability-allow: binders (pre-existing public signature called by Ssh.Theorems)
 public theorem hybridClientKexDecapsSpec_fo_reject (dk qs : List UInt8) (xSkC : List Nat)
     (hvalid : MlKem.mlKemDecapsValidSpec dk = true)
     (hneq : MlKem.kPkeEncryptSpec ((dk.drop 1152).take 1184)
@@ -169,6 +170,7 @@ public theorem hybridClientKexDecapsSpec_fo_reject (dk qs : List UInt8) (xSkC : 
 /-- Pure hybrid shared-secret agreement: when ML-KEM-768 decapsulation recovers the encapsulated
 key and X25519 Diffie-Hellman commutes, client decapsulation and server encapsulation produce
 identical `(kPq, kCl, rawK)`. -/
+-- readability-allow: binders (pre-existing public signature called by Ssh.Theorems)
 public theorem hybridKex_shared_secret_agree
     (rand96 rand64 qc qs : List UInt8) (srv : HybridServerKexEncapsSpec)
     (hqc_ek : qc.take 1184 = (hybridClientKexInitSpec rand96).ek)
@@ -194,7 +196,8 @@ public theorem hybridKex_shared_secret_agree
   have hxpkC : (hybridClientKexInitSpec rand96).xPk =
       Rfc7748.x25519 ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat)
         Rfc7748.basePoint := by
-    rw [hxsk_eq]; simp only [hybridClientKexInitSpec]
+    rw [hxsk_eq]
+    simp only [hybridClientKexInitSpec]
   rw [hxpkC] at hsrv
   generalize (hybridClientKexInitSpec rand96).ek = ek at hsrv
   generalize (hybridClientKexInitSpec rand96).dk = dk at h_kem_ok ⊢
@@ -203,11 +206,15 @@ public theorem hybridKex_shared_secret_agree
   generalize Rfc7748.x25519 xSkS (Rfc7748.x25519 xSkC Rfc7748.basePoint) = kClS at hsrv h_dh_comm
   generalize Rfc7748.x25519 xSkS Rfc7748.basePoint = xPkS at hsrv h_dh_comm
   cases henc : MlKem.mlKemEncapsInternalSpec ek (rand64.take 32) with
-  | none => rw [henc] at hsrv; cases hsrv
+  | none =>
+    rw [henc] at hsrv
+    cases hsrv
   | some kem =>
     rw [henc, Option.bind_some] at hsrv
     cases hdec : isAllZeroBytes kClS with
-    | true => rw [hdec] at hsrv; simp at hsrv
+    | true =>
+      rw [hdec] at hsrv
+      simp at hsrv
     | false =>
       rw [hdec] at hsrv
       simp only [Bool.false_eq_true, ↓reduceIte] at hsrv
@@ -216,7 +223,8 @@ public theorem hybridKex_shared_secret_agree
       have hkpq : srv.kPq = kem.1 := congrArg HybridServerKexEncapsSpec.kPq hs.symm
       have hkcl : srv.kCl = kClS := congrArg HybridServerKexEncapsSpec.kCl hs.symm
       have hraw : srv.rawK = hybridSharedSecretSpec srv.kPq srv.kCl := by
-        rw [hkpq, hkcl]; exact congrArg HybridServerKexEncapsSpec.rawK hs.symm
+        rw [hkpq, hkcl]
+        exact congrArg HybridServerKexEncapsSpec.rawK hs.symm
       simp only [hybridClientKexDecapsSpec]
       rw [hqs_ct, hqs_xpk, h_kem_ok, Option.bind_some, hxpk, h_dh_comm, hdec]
       simp only [Bool.false_eq_true, ↓reduceIte, hkcl, hraw]
@@ -248,43 +256,66 @@ public theorem hybridKex_shared_secret_agree
     ctBuf'.toList = qs.toList.take 1088 ∧
     Sha256.bytes8Arr rawKOut' = spec.rawK)
 
-private theorem list_set_copy_step {α : Type} (dst src : List α) (dstOff srcOff k : Nat)
+private theorem list_set_copy_step {α : Type} {dst src l : List α} {dstOff srcOff k : Nat}
     (hd : dstOff + k < dst.length) (hs : srcOff + k < src.length)
-    (l : List α)
     (hl : l = dst.take dstOff ++ (src.drop srcOff).take k ++ dst.drop (dstOff + k)) :
     l.set (dstOff + k) src[srcOff + k] =
       dst.take dstOff ++ (src.drop srcOff).take (k + 1) ++ dst.drop (dstOff + (k + 1)) := by
   subst hl
   have hlen1 : (dst.take dstOff).length = dstOff := List.length_take_of_le (by omega)
-  have hlen2 : ((src.drop srcOff).take k).length = k := by simp; omega
-  have hlen2' : ((src.drop srcOff).take (k + 1)).length = k + 1 := by simp; omega
-  refine List.ext_getElem (by simp; omega) ?_
+  have hlen2 : ((src.drop srcOff).take k).length = k := by
+    simp only [List.length_take, List.length_drop]
+    omega
+  have hlen2' : ((src.drop srcOff).take (k + 1)).length = k + 1 := by
+    simp only [List.length_take, List.length_drop]
+    omega
+  have hlenEq : (dst.take dstOff ++ (src.drop srcOff).take k ++ dst.drop (dstOff + k)).length =
+      (dst.take dstOff ++ (src.drop srcOff).take (k + 1) ++ dst.drop (dstOff + (k + 1))).length := by
+    simp only [List.length_append, hlen1, hlen2, hlen2', List.length_drop]
+    omega
+  refine List.ext_getElem (by rw [List.length_set, hlenEq]) ?_
   intro j hj1 _
-  have hj : j < dst.length := by simp at hj1; omega
+  have hj : j < dst.length := by
+    simp only [List.length_set, List.length_append, hlen1, hlen2, List.length_drop] at hj1
+    omega
+  have hltL : ∀ {m}, m < dstOff + k → m < (dst.take dstOff ++ (src.drop srcOff).take k).length := by
+    intro m hm
+    rw [List.length_append, hlen1, hlen2]
+    exact hm
+  have hltR : ∀ {m}, m < dstOff + (k + 1) →
+      m < (dst.take dstOff ++ (src.drop srcOff).take (k + 1)).length := by
+    intro m hm
+    rw [List.length_append, hlen1, hlen2']
+    exact hm
   rw [List.getElem_set]
   by_cases hlt1 : j < dstOff
   · rw [ite_eq_right (by omega)]
-    rw [List.getElem_append_left (by simp [hlen1, hlen2]; omega),
+    rw [List.getElem_append_left (hltL (by omega)),
       List.getElem_append_left (by omega : j < (dst.take dstOff).length),
-      List.getElem_append_left (by simp [hlen1, hlen2']; omega),
+      List.getElem_append_left (hltR (by omega)),
       List.getElem_append_left (by omega : j < (dst.take dstOff).length)]
   · by_cases hlt2 : j < dstOff + k
     · rw [ite_eq_right (by omega)]
-      rw [List.getElem_append_left (by simp [hlen1, hlen2]; omega),
+      rw [List.getElem_append_left (hltL hlt2),
         List.getElem_append_right (by omega),
-        List.getElem_append_left (by simp [hlen1, hlen2']; omega),
+        List.getElem_append_left (hltR (by omega)),
         List.getElem_append_right (by omega)]
       simp only [hlen1, List.getElem_take, List.getElem_drop]
     · by_cases heq : j = dstOff + k
       · subst heq
         rw [ite_eq_left rfl]
-        rw [List.getElem_append_left (by rw [List.length_append, hlen1, hlen2']; omega),
+        rw [List.getElem_append_left (hltR (by omega)),
           List.getElem_append_right (by omega)]
         simp only [hlen1, List.getElem_take, List.getElem_drop,
           show srcOff + (dstOff + k - dstOff) = srcOff + k by omega]
-      · rw [ite_eq_right (by omega)]
-        rw [List.getElem_append_right (by simp [hlen1, hlen2]; omega),
-          List.getElem_append_right (by simp [hlen1, hlen2']; omega)]
+      · have hgeL : (dst.take dstOff ++ (src.drop srcOff).take k).length ≤ j := by
+          rw [List.length_append, hlen1, hlen2]
+          omega
+        have hgeR : (dst.take dstOff ++ (src.drop srcOff).take (k + 1)).length ≤ j := by
+          rw [List.length_append, hlen1, hlen2']
+          omega
+        rw [ite_eq_right (by omega)]
+        rw [List.getElem_append_right hgeL, List.getElem_append_right hgeR]
         simp only [List.length_append, hlen1, hlen2, hlen2', List.getElem_drop,
           show dstOff + k + (j - (dstOff + k)) = j by omega,
           show dstOff + (k + 1) + (j - (dstOff + (k + 1))) = j by omega]
@@ -295,12 +326,14 @@ private theorem list_slice_full {α : Type} (src dst : List α) (srcOff n : Nat)
   simp [List.drop_eq_nil_iff.mpr (Nat.le_of_eq hd)]
 
 private theorem bool_eq_false_of_not_eq_true {b : Bool} (h : (!b) = true) : b = false := by
-  cases b <;> cases h; rfl
+  cases b with
+  | false => rfl
+  | true => cases h
 
 private theorem bool_eq_true_of_not_not_eq_true {b : Bool} (h : ¬(!b) = true) : b = true := by
   cases b <;> simp at h ⊢
 
-private theorem list_slice_concat {α : Type} (a b out : List α) (n1 n2 : Nat)
+private theorem list_slice_concat {α : Type} {a b out : List α} {n1 n2 : Nat}
     (ha : a.length = n1) (hb : b.length = n2) (ho : out.length = n1 + n2) :
     (out.take 0 ++ (a.drop 0).take n1 ++ out.drop (0 + n1)).take n1 ++
       (b.drop 0).take n2 ++
@@ -340,7 +373,7 @@ private theorem allZero_eq_false_of_isZero {k : Vector UInt8 keyLen} {r : Bool}
     unfold isAllZeroBytes at h
     rw [List.all_eq_true] at h
     have hmem : k[i].toNat ∈ k.toList.map UInt8.toNat :=
-      List.mem_map.mpr ⟨k[i], List.getElem_mem (by simp; omega), rfl⟩
+      List.mem_map.mpr ⟨k[i], List.getElem_mem (by simpa using hi), rfl⟩
     have h0 := beq_iff_eq.mp (h _ hmem)
     exact UInt8.toNat_inj.mp (by simpa using h0)
 
@@ -814,8 +847,7 @@ mp prove copySlice by
     rw [Nat.min_eq_left (by omega : pref.length ≤ n)] at hinv
     have hsrc : src.toVector[srcOff + pref.length] = src.toList[srcOff + pref.length] := rfl
     rw [hsrc]
-    exact list_set_copy_step dst.toList src.toList dstOff srcOff pref.length
-      (by omega) (by omega) dst'.toList hinv
+    exact list_set_copy_step (by omega) (by omega) hinv
   case loop_exit.i =>
     rw [Nat.min_eq_right (by omega : n ≤ 1280)] at hinv
     exact hinv
@@ -933,7 +965,7 @@ mp prove concatQc by
     omega)
   all_goals try (first | trivial | omega)
   · simp_all only [copySlice.Post]
-    exact list_slice_concat ek.toList xPkC.toList qc.toList 1184 32 (by simp) (by simp) (by simp)
+    exact list_slice_concat (by simp) (by simp) (by simp)
 
 set_option mp.autoProve false in
 mp def splitQs (qs : &Arr UInt8 1120) (ct : &mut Arr UInt8 1088) (xPkS : &mut Arr UInt8 32)
@@ -974,7 +1006,7 @@ mp prove concatQs by
     omega)
   all_goals try (first | trivial | omega)
   · simp_all only [copySlice.Post]
-    exact list_slice_concat ct.toList xPkS.toList qs.toList 1088 32 (by simp) (by simp) (by simp)
+    exact list_slice_concat (by simp) (by simp) (by simp)
 
 set_option mp.autoProve false in
 public mp def serverKexEncaps (qc : &Arr UInt8 1216) (rand64 : &Arr UInt8 64)

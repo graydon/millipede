@@ -32,7 +32,8 @@ public structure Visit where
 
 /-- The visits of `count` iterations of a loop body from counter value `counter`, given the
 visits and the outcome of one iteration, as `Core.Exp.iterate` runs them. -/
-@[expose] public def visitIterate {α : Type} (visitBody : Nat → State → List α)
+@[expose]
+public def visitIterate {α : Type} (visitBody : Nat → State → List α)
     (body : Nat → State → Option Outcome) : Nat → Nat → State → List α
   | 0, _, _ => []
   | count + 1, counter, st =>
@@ -44,7 +45,8 @@ visits and the outcome of one iteration, as `Core.Exp.iterate` runs them. -/
 
 mutual
 /-- The visits of a run of a term from a state, the term's own first. -/
-@[expose] public def visits (ctx : Ctx) : Exp → State → List Visit
+@[expose]
+public def visits (ctx : Ctx) : Exp → State → List Visit
   | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st |
     e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st |
     e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st => [⟨e, st⟩]
@@ -91,7 +93,8 @@ mutual
         else []
       | _, _ => []
 /-- The visits of a run of arm `k` of a list of arms. -/
-@[expose] public def visitArm (ctx : Ctx) : ExpList → Nat → State → List Visit
+@[expose]
+public def visitArm (ctx : Ctx) : ExpList → Nat → State → List Visit
   | .nil, _, _ => []
   | .cons arm rest, k, st =>
     match k with
@@ -100,7 +103,8 @@ mutual
 end
 
 /-- The visits of a run of a function's body, from the state `Core.Fn.meaning` starts it in. -/
-@[expose] public def fnVisits (ctx : Ctx) (f : Fn) (args : List Val) (world : World) : List Visit :=
+@[expose]
+public def fnVisits (ctx : Ctx) (f : Fn) (args : List Val) (world : World) : List Visit :=
   match entryCells f.sig.params args 0 with
   | some entry =>
     visits ctx f.body { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 }
@@ -118,43 +122,50 @@ public structure Span where
   deriving DecidableEq, Repr
 
 /-- The span of an argument value, when it is a reference or a slice. -/
-@[expose] public def Span.ofVal : Val → Option Span
+@[expose]
+public def Span.ofVal : Val → Option Span
   | .ref path => some ⟨path, none⟩
   | .slice array start len => some ⟨array, some (start, len)⟩
   | _ => none
 
 /-- Whether a span has an element at selector `index` below its path; a reference has all. -/
-@[expose] public def Span.hasElem (s : Span) (index : Nat) : Bool :=
+@[expose]
+public def Span.hasElem (s : Span) (index : Nat) : Bool :=
   match s.run with
   | none => true
   | some (start, len) => start ≤ index && index < start + len
 
 /-- Whether a span passes anything at all; only an empty slice passes nothing. -/
-@[expose] public def Span.nonempty (s : Span) : Bool :=
+@[expose]
+public def Span.nonempty (s : Span) : Bool :=
   match s.run with
   | none => true
   | some (_, len) => 0 < len
 
 /-- Whether two spans whose paths are equal share a place. -/
-@[expose] public def Span.meetAtPath (a b : Span) : Bool :=
+@[expose]
+public def Span.meetAtPath (a b : Span) : Bool :=
   match a.run, b.run with
   | some (s, n), some (t, m) => s < t + m && t < s + n
   | _, _ => a.nonempty && b.nonempty
 
 /-- Whether span `b`, whose path extends `a`'s, shares a place with `a`. -/
-@[expose] public def Span.meetBelow (a b : Span) : Bool :=
+@[expose]
+public def Span.meetBelow (a b : Span) : Bool :=
   match b.path.sel.drop a.path.sel.length with
   | [] => a.meetAtPath b
   | index :: _ => a.hasElem index && b.nonempty
 
 /-- Whether two spans share a place. -/
-@[expose] public def Span.overlaps (a b : Span) : Bool :=
+@[expose]
+public def Span.overlaps (a b : Span) : Bool :=
   a.path.root == b.path.root &&
     ((a.path.sel.isPrefixOf b.path.sel && a.meetBelow b) ||
       (b.path.sel.isPrefixOf a.path.sel && b.meetBelow a))
 
 /-- The spans of a call's arguments passed by reference, each with whether it is exclusive. -/
-@[expose] public def argSpans : List Ty → List Val → List (Span × Bool)
+@[expose]
+public def argSpans : List Ty → List Val → List (Span × Bool)
   | ty :: tys, v :: vs =>
     let rest := argSpans tys vs
     if ty.isByRef then
@@ -165,7 +176,8 @@ public structure Span where
   | _, _ => []
 
 /-- Whether no exclusive span of a list shares a place with another span of it. -/
-@[expose] public def apart : List (Span × Bool) → Bool
+@[expose]
+public def apart : List (Span × Bool) → Bool
   | [] => true
   | (span, exclusive) :: rest =>
     rest.all (fun other => !(exclusive || other.2) || !span.overlaps other.1) && apart rest
@@ -174,14 +186,16 @@ public structure Span where
 
 mutual
 /-- Whether every reference and slice a value holds names a cell below level `lvl`. -/
-@[expose] public def pointsBelow (lvl : Nat) : Val → Bool
+@[expose]
+public def pointsBelow (lvl : Nat) : Val → Bool
   | .unit | .scalar .. => true
   | .agg elems => allPointBelow lvl elems
   | .enum _ payload => pointsBelow lvl payload
   | .ref target => target.root < lvl
   | .slice array _ _ => array.root < lvl
 /-- Whether every reference and slice a list of values holds names a cell below level `lvl`. -/
-@[expose] public def allPointBelow (lvl : Nat) : List Val → Bool
+@[expose]
+public def allPointBelow (lvl : Nat) : List Val → Bool
   | [] => true
   | v :: vs => pointsBelow lvl v && allPointBelow lvl vs
 end
@@ -191,7 +205,8 @@ public abbrev refFree (v : Val) : Bool :=
   pointsBelow 0 v
 
 /-- Whether every reference and slice in a state's cells names a cell older than its own. -/
-@[expose] public def pointsDown (st : State) : Bool :=
+@[expose]
+public def pointsDown (st : State) : Bool :=
   (List.range st.cells.length).all fun lvl =>
     match st.cellAt lvl with
     | some v => pointsBelow lvl v
@@ -201,7 +216,8 @@ public abbrev refFree (v : Val) : Bool :=
 
 /-- Whether a visit keeps the borrow checker's guarantee: its state's references point at older
 cells, and a call's exclusive arguments passed by reference overlap no other such argument. -/
-@[expose] public def Visit.sound (width : Width) (visit : Visit) : Bool :=
+@[expose]
+public def Visit.sound (width : Width) (visit : Visit) : Bool :=
   pointsDown visit.state &&
     match visit.exp with
     | .call _ sig args =>
@@ -227,13 +243,15 @@ public structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn)
           ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- The borrow checker is sound: every visit of a run of a checked function is `Visit.sound`. -/
-@[expose] public def Statement : Prop :=
+@[expose]
+public def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.sound ctx.width
 
 /-- Whether a visit that finishes normally gives a value that points below the cells of its
 state, so that it holds no reference to a variable that a `let` or a `match` arm drops. -/
-@[expose] public def Visit.valueBelow (ctx : Ctx) (visit : Visit) : Prop :=
+@[expose]
+public def Visit.valueBelow (ctx : Ctx) (visit : Visit) : Prop :=
   ∀ w st',
     visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
       pointsBelow visit.state.cells.length w = true

@@ -35,8 +35,8 @@ open Sim
 /-- A machine of a Linux target is deterministic, whatever it runs against: the step is a
 function, the events of a step are the part of the world it appends, and an ended process takes no
 step. -/
-public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
-    (L.semanticsOn env).Deterministic
+public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts)
+    (env : L.Env) : (L.semanticsOn env).Deterministic
     where
   step := by
     intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
@@ -48,16 +48,18 @@ public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.F
     simp [proved.ended _ _ halted] at stepped
 
 /-- Whether a stack pointer lies within `bound` bytes below the top of the stack. -/
-@[expose] public def StackWithin (stackTop bound sp : Nat) : Prop :=
+@[expose]
+public def StackWithin (stackTop bound sp : Nat) : Prop :=
   stackTop - bound ≤ sp ∧ sp ≤ stackTop
 
 /-- A simulation of the source `source` by the machine `machine` that keeps the headline's bounds:
 it matches the source's start with the machine's, answers each source step within the step bound
 when there is one, and keeps the stack pointer within the stack bound when there is one, at every
 matched state and along every answer. This is proof-only evidence. -/
-@[expose] public def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start : machine.State)
-    (stackPointer : machine.State → Nat) (stackTop : Nat) (stackBound stepBound : Option Nat) :
-    Prop :=
+@[expose]
+public def BoundedSim (source machine : Semantics) (sourceStart : source.State)
+    (start : machine.State) (stackPointer : machine.State → Nat) (stackTop : Nat)
+    (stackBound stepBound : Option Nat) : Prop :=
   ∃ (sim : ForwardSim source machine) (index : sim.Index),
     sim.Match index sourceStart start ∧
       (∀ bound : Nat, stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
@@ -71,6 +73,7 @@ matched state and along every answer. This is proof-only evidence. -/
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
 simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
 `ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
+-- readability-allow: binders (public headline composition API consumed by X64/WindowsHeadline.lean and A64/MacosProofs.lean)
 public theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
     {stackBound stepBound : Option Nat}
@@ -78,7 +81,8 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
       BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound)
     (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
     Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
-  obtain ⟨sim, index, matched, bounded, stack⟩ := simulated
+  obtain ⟨sim, index, simFacts⟩ := simulated
+  obtain ⟨matched, bounded, stack⟩ := simFacts
   refine
     ⟨sim.safe deterministic matched safe, sim.prefixTraces_iff deterministic matched safe, ?_, ?_⟩
   · -- the stack bound holds at matched states and along answers, so at every reachable state
@@ -87,9 +91,9 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
     exact ForwardSim.KeepsAlong.holds keeps deterministic atMatched steps index matched safe run
   · -- a costed source run is answered by a machine run of at most its cost
     intro bound hasBound trace last total costRun
-    obtain ⟨_, instructions, state, run, -, fewer⟩ :=
+    obtain ⟨result, answered⟩ :=
       ForwardSim.BoundedBy.costRun (bounded bound hasBound) matched costRun
-    exact ⟨instructions, state, run, fewer⟩
+    exact ⟨result.steps, result.state, answered.run, answered.within⟩
 
 /-! ## The passes of one function from Flat to the machine -/
 
@@ -97,8 +101,8 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
 its linearized form, selection and the assembler accept the result, and the patched bytes, placed
 at an address the code's alignment divides, are a piece of the loaded code at the placement's
 address. This is proof-only evidence, the facts the build and the loader establish for one part. -/
-public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
-    (env : L.Env) (placement : Backend.Placement) : Prop where
+public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
   backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
@@ -113,7 +117,8 @@ public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : L
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
 bytes there: the function returns `out`, its run adding the block's region at entry and removing
 it at return. -/
-@[expose] public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+@[expose]
+public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec L.wordBits) (machMem : Memory) (world : World)
     (args : List (BitVec L.wordBits)) (linMem : Memory) (outcome : CallOutcome L.wordBits) : Prop :=
   let frame : Backend.Frame L.Reg := L.frameOf allocated
@@ -124,26 +129,42 @@ it at return. -/
         .returned out ∧
       outcome = out.outcome
 
-/-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
-    {addr need : Nat} {hiddenResult : Bool}
-    {weaker stronger :
-      BitVec L.wordBits →
-        Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop}
-    (sub :
-      ∀ sp machMem world args mem outcome,
-        weaker sp machMem world args mem outcome → stronger sp machMem world args mem outcome)
-    (realises : L.Realises env code addr need hiddenResult stronger) :
-    L.Realises env code addr need hiddenResult weaker :=
-  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-  realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
-    (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
+/-- Selected, assembled, and patched bytes for a compiled function. This is a mix of data and
+proofs. -/
+public structure EmittedCode (L : LinkTarget) (allocated : Lin.Fn (Lin.Loc L.Reg))
+    (placement : Backend.Placement) where
+  /-- selected target instructions -/
+  instrs : List L.Instr
+  /-- assembled machine code and relocations -/
+  asm : Backend.AsmOut
+  /-- patched bytes at the placement address -/
+  bytes : List UInt8
+  /-- instruction selection succeeds -/
+  selected : L.kit.select allocated = .ok instrs
+  /-- assembly succeeds -/
+  assembled : L.assemble instrs = .ok asm
+  /-- placement base is aligned to `L.codeAlign` -/
+  aligned : placement.codeBase % L.codeAlign = 0
+  /-- relocation patching succeeds -/
+  patched : L.patch placement asm = some bytes
+  /-- patched bytes appear in the loaded code pieces -/
+  placed : ⟨placement.codeBase, bytes⟩ ∈ placement.code
+
+/-- `FlatCompiled.emitted` yields an `EmittedCode` witness. -/
+public theorem emittedCode_of {L : LinkTarget} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    (compiled : FlatCompiled flatFn allocated env placement) :
+    Nonempty (EmittedCode L allocated placement) := by
+  obtain ⟨instrs, asm, hBytes⟩ := compiled.emitted
+  obtain ⟨bytes, selected, hTail⟩ := hBytes
+  exact ⟨⟨instrs, asm, bytes, selected, hTail.1, hTail.2.1, hTail.2.2.1, hTail.2.2.2⟩⟩
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by the target's `SelectCorrect`. -/
+-- readability-allow: binders (public theorem consumed by Link/CoreChain.lean and Tests/Axioms.lean)
 public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
@@ -154,20 +175,21 @@ public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
       allocated.hiddenResult
       (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
         allocated) := by
-  obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
-  apply
-    realises_mono _
-      (proved.select allocated instrs asm env placement bytes calls selected assembled aligned
-        patched placed callees)
+  obtain ⟨em⟩ := emittedCode_of compiled
+  have hSel :=
+    proved.select allocated em.instrs em.asm env placement em.bytes calls em.selected em.assembled
+      em.aligned em.patched em.placed callees
+  intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+  apply hSel entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
-  rintro sp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
+  rcases holds with ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
   exact
     Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
       ⟨_, _,
         { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
           dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, world⟩ out
-      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
+      ⟨args, _, L.world entry⟩ out
+      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

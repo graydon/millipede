@@ -31,7 +31,8 @@ open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock cal
 each of their functions means the function, the units declare distinct symbols, the C functions they
 call are declared by none of them, and the run's machine and C functions are as `CLinked` says. This
 is proof-only evidence. -/
-public structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop where
+public structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) :
+    Prop where
   /-- the compiles are the program's -/
   compiles : Steps L.toolchain run.units steps
   /-- each function's symbol means the function -/
@@ -43,6 +44,7 @@ public structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List 
   /-- the run's machine and C functions -/
   linked : run.CLinked L
 
+/-- Every compile step in `Steps` has `StepFacts` for some `UnitParts`. -/
 private theorem steps_facts {L : LinkTarget} {units : List CompiledUnit} {steps : List CompileStep}
     (compiles : Steps L.toolchain units steps) {step : CompileStep} (mem : step ∈ steps) :
     ∃ parts, StepFacts L.toolchain step parts :=
@@ -57,66 +59,94 @@ public theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps 
   have d := linked.declared
   rw [linked.compiles.units,
     declaredSymbols_steps fun s m =>
-      have ⟨i, f⟩ := List.getElem?_of_mem m;
+      have ⟨i, f⟩ := List.getElem?_of_mem m
       ⟨_, linked.compiles.compile i s f⟩] at d
   exact
     (List.sublist_flatten_of_mem (List.mem_map_of_mem member)).nodup
       (by simpa [stepNames, List.flatMap] using d)
 
+/-- Inputs identifying a declaration imported by `steps[index]?`. This is data and proof-only
+evidence bundled together. -/
+private structure StepImportCtx (steps : List CompileStep) where
+  /-- position of the importing step -/
+  index : Nat
+  /-- the importing step -/
+  step : CompileStep
+  /-- `steps[index]? = some step` -/
+  found : steps[index]? = some step
+  /-- the imported declaration -/
+  decl : Core.Decl
+  /-- `decl` belongs to `step.known` -/
+  member : decl ∈ step.known
+
 /-- A declaration a compile is made against is one of an earlier compile. -/
-theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
-    (linked : StepsLinked L run steps) {index : Nat} {step : CompileStep}
-    (found : steps[index]? = some step) {decl : Core.Decl} (member : decl ∈ step.known) :
-    ∃ earlier < index,
-      ∃ step', steps[earlier]? = some step' ∧ decl ∈ step'.unit.interface.exports := by
+private theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun}
+    {steps : List CompileStep} (linked : StepsLinked L run steps) (ctx : StepImportCtx steps) :
+    ∃ earlier < ctx.index,
+      ∃ step', steps[earlier]? = some step' ∧ ctx.decl ∈ step'.unit.interface.exports := by
   obtain ⟨u, um, dm⟩ :=
-    List.mem_flatMap.mp ((linked.compiles.compile index step found).imports decl member)
+    List.mem_flatMap.mp
+      ((linked.compiles.compile ctx.index ctx.step ctx.found).imports ctx.decl ctx.member)
   obtain ⟨s', sm, rfl⟩ := List.mem_map.mp um
   obtain ⟨e, fe⟩ := List.getElem?_of_mem sm
-  have lt : e < index :=
+  have lt : e < ctx.index :=
     Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp fe).1 (List.length_take_le ..)
-  exact ⟨e, lt, s', List.getElem?_take_of_lt lt ▸ fe, dm⟩
+  rw [List.getElem?_take_of_lt lt] at fe
+  exact ⟨e, lt, s', fe, dm⟩
 
 /-- In the setting of a run, the symbol of each function of a compile that is not generic means
 the function. -/
 public theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
-    (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps) {step : CompileStep}
-    (member : step ∈ steps) :
-    ∀ f ∈ step.module.fns,
-      f.params.isEmpty = true → built.program.core f.name = f.meaning built.program.coreCtx :=
-  fun f fm plain => by
+    (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps) :
+    ∀ {step : CompileStep},
+      step ∈ steps →
+        ∀ f ∈ step.module.fns,
+          f.params.isEmpty = true → built.program.core f.name = f.meaning built.program.coreCtx :=
+  fun {step} member f fm plain => by
   rw [ProgramCode.coreCtx, built.core, built.env, linked.linked.oracle]
   exact linked.means.self run.oracle step member f fm plain
 
 /-- **A C function a function of a compile calls is one of the program's**, at the signature of the
 call: the run's machine has the entry the table makes for it at its symbol's address, whose call is
 Core's extern call, and its stack holds its return address, because no unit declares it. -/
+-- readability-allow: binders (public dot-notation method on ProgramBuilt)
 public theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps)
     {step : CompileStep} (member : step ∈ steps) {parts : Driver.UnitParts L.toolchain}
     (partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts)
     {fn : Core.Fn} (fnMember : fn ∈ parts.rewritten.fns) {sym : String} {sig : Core.Sig}
     (site : (sym, sig) ∈ Lower.externSites fn.body) : built.program.CFn sym sig := by
-  obtain ⟨addr, placed, made, meaning, called⟩ :=
+  obtain ⟨addr, placed, hSite⟩ :=
     linked.linked.sites steps linked.compiles step member parts partsOk fn fnMember _ site
-  rw [← built.addrs] at placed; rw [← built.env] at made called
+  have made := hSite.1
+  obtain ⟨meaning, called⟩ := hSite.2
+  rw [← built.addrs] at placed
+  have made' : L.cMade built.program.env addr sym sig := by
+    rw [built.env]
+    exact made
+  have called' : L.cCall built.program.env addr = some meaning := by
+    rw [built.env]
+    exact called
   have isC : built.program.cMeaning sym = some meaning := by
-    simp [ProgramCode.cMeaning, placed, called]
+    simp [ProgramCode.cMeaning, placed, called']
   obtain ⟨_, stepFacts⟩ := steps_facts linked.compiles member
-  have imported :=
-    Driver.cImports_externs
-      (Except.ok.inj (partsOk.symm.trans stepFacts.partsOk) ▸ stepFacts.cImports) fnMember
-      (List.mem_map_of_mem site)
-  refine
-    ⟨fun _ h => Option.some.inj (placed.symm.trans h) ▸ made, ⟨meaning, isC⟩, fun _ h free =>
-      Option.some.inj (isC.symm.trans h) ▸
-        (by
-          have :=
-            linked.linked.agrees addr sym sig meaning built.program.core free (built.env ▸ made)
-              (built.env ▸ called)
-          rwa [← built.env] at this),
-      built.cStack sym (linked.cImports step member sym imported) ▸
-        Nat.le_trans proved.retBytes_le (by decide)⟩
+  have partsEq : parts = _ := Except.ok.inj (partsOk.symm.trans stepFacts.partsOk)
+  have cImpEq : step.unit.cImports = Driver.cImports parts.rewritten := by
+    rw [partsEq]
+    exact stepFacts.cImports
+  have imported := Driver.cImports_externs cImpEq fnMember (List.mem_map_of_mem site)
+  refine ⟨?_, ⟨meaning, isC⟩, ?_, ?_⟩
+  · intro addr' h
+    have addrEq : addr = addr' := Option.some.inj (placed.symm.trans h)
+    rw [← addrEq]
+    exact made'
+  · intro meaning' h free
+    have meanEq : meaning = meaning' := Option.some.inj (isC.symm.trans h)
+    rw [← meanEq]
+    have agreed := linked.linked.agrees addr sym sig meaning built.program.core free made called
+    rwa [← built.env] at agreed
+  · rw [built.cStack sym (linked.cImports step member sym imported)]
+    exact Nat.le_trans proved.retBytes_le (by decide)
 
 /-- **The link composes the theorems of the modules.** Every function of every compile of a
 linked program that is not generic realises its declaration. The proof is by induction on a
@@ -126,7 +156,8 @@ and the compile's own symbols mean its functions by `Separate.steps`, so `UnitBu
 applies to the build `unitBuilt` gives. A compile with a function that is not generic has no
 generic function, as `StepFacts.concrete` says. -/
 public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
-    {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps) :
+    {steps : List CompileStep} (built : ProgramBuilt L run steps)
+    (linked : StepsLinked L run steps) :
     ∀ step ∈ steps,
       ∀ f ∈ step.module.fns, f.params.isEmpty = true → built.program.Realises f.name :=
   fun step member => by
@@ -141,26 +172,31 @@ public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : Headline
     { own := fun g gMem => built.own linked member g gMem (concrete g gMem)
       published := fun decl declMem body pub =>
         have ⟨_, _, step', found', exp⟩ :=
-          linked.import_earlier found (List.mem_append_left _ declMem)
+          linked.import_earlier ⟨index, step, found, decl, List.mem_append_left _ declMem⟩
         have ⟨_, facts'⟩ := (linked.compiles.compile _ step' found').compiles.facts
         have ⟨bm, bp⟩ := facts'.published decl exp body pub
         built.own linked (List.mem_of_getElem? found') body bm bp }
-  have imports : ∀ decl ∈ step.known, decl.generic = none → built.program.Realises decl.name :=
-    fun decl declMem declPlain =>
-      have ⟨earlier, lt, step', found', exp⟩ := linked.import_earlier found declMem
-      have ⟨_, facts'⟩ := (linked.compiles.compile earlier step' found').compiles.facts
-      have ⟨pos, declAt⟩ := List.getElem?_of_mem exp
-      have ⟨g, gFound, gPlain⟩ := facts'.generic pos decl declAt declPlain
-      (by
-        have := congrArg (·[pos]?) facts'.names; simpa [declAt, gFound] using this.symm :
-        g.name = decl.name) ▸
-      ih earlier lt step' found' g (List.mem_of_getElem? gFound) gPlain
+  have imports : ∀ decl ∈ step.known, decl.generic = none → built.program.Realises decl.name := by
+    intro decl declMem declPlain
+    obtain ⟨earlier, lt, hEarlier⟩ := linked.import_earlier ⟨index, step, found, decl, declMem⟩
+    obtain ⟨step', found', exp⟩ := hEarlier
+    obtain ⟨_, facts'⟩ := (linked.compiles.compile earlier step' found').compiles.facts
+    obtain ⟨pos, declAt⟩ := List.getElem?_of_mem exp
+    obtain ⟨g, gFound, gPlain⟩ := facts'.generic pos decl declAt declPlain
+    have nameEq : g.name = decl.name := by
+      have h := congrArg (·[pos]?) facts'.names
+      simpa [declAt, gFound] using h.symm
+    rw [← nameEq]
+    exact ih earlier lt step' found' g (List.mem_of_getElem? gFound) gPlain
   obtain ⟨unit, rfl⟩ :=
     unitBuilt
       { compiles := ⟨parts, stepFacts⟩, concrete, distinct := linked.distinct step member,
         cStack := fun sym imp => built.cStack sym (linked.cImports step member sym imp),
         placed := built.units _ member, means }
-  obtain ⟨fn, fnMem, rfl⟩ := List.mem_map.mp (unit.srcs ▸ List.mem_filter.mpr ⟨fMember, plain⟩)
+  have fFiltered : f ∈ (unit.fns.map (·.src)) := by
+    rw [unit.srcs]
+    exact List.mem_filter.mpr ⟨fMember, plain⟩
+  obtain ⟨fn, fnMem, rfl⟩ := List.mem_map.mp fFiltered
   exact
     unit.realises proved
       { externs := fun p po fn fm sym sig s => built.cFn proved linked member po fm s,
@@ -172,12 +208,14 @@ namespace ProgramBuilt
 variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 
 /-- The callee of the reactor that `init` or `step` is, as the build gives it. -/
-@[expose] public def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Callee :=
+@[expose]
+public def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Callee :=
   { sym, addr, need := built.program.symbolStack sym, cost := built.program.symbolCost sym,
     meaning := run.meaning run.oracle sym }
 
 /-- `init` or `step` realises its Core meaning where the build places it, within its stack and its
 cost, by `realise_steps` and `canonical_realisesCore`. -/
+-- readability-allow: binders (public dot-notation method on ProgramBuilt)
 public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) {sym : String}
     (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
@@ -186,18 +224,31 @@ public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
         run.built.stepBound = some bound →
           ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound) :
     ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
-  obtain ⟨⟨step, stepMem, f, fMem, named, plain⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
-    built.entries sym isEntry
+  have entryInfo := built.entries sym isEntry
+  obtain ⟨step, stepMem, hStepFn⟩ := entryInfo.1
+  obtain ⟨f, fMem, hFn⟩ := hStepFn
+  obtain ⟨addr, placed⟩ := entryInfo.2.1
+  have sigOf := entryInfo.2.2.1
+  have fits := entryInfo.2.2.2.1
+  have stack := entryInfo.2.2.2.2
+  have named := hFn.1
+  have plain := hFn.2
   subst named
   have realised := realise_steps proved built linked step stepMem f fMem plain
   have core :=
     canonical_realisesCore (hbits := built.program.hbits) sigOf
-      ((realised.typed _ sigOf).representable L.width)
-      (by simp [ProgramCode.hiddenResult, sigOf]) realised.appends (realised.codeCanonical placed)
+      ((realised.typed _ sigOf).representable L.width) (by simp [ProgramCode.hiddenResult, sigOf])
+      realised.appends (realised.codeCanonical placed)
   simp only [built.env, built.core, ← built.code] at core
+  have symPlaced : built.placement.symbolAddr f.name = some addr := by
+    rw [built.symbols]
+    exact placed
+  have noCAt : L.cCall (run.env L) addr = none := by
+    rw [← built.env]
+    exact realised.noC addr placed
   exact
-    ⟨addr, rfl, built.symbols ▸ placed, built.program.hbits, core, realised.stackRoom addr placed,
-      fits, stack, stepsFit, built.env ▸ realised.noC addr placed⟩
+    ⟨addr, rfl, symPlaced, built.program.hbits, core, realised.stackRoom addr placed, fits, stack,
+      stepsFit, noCAt⟩
 
 end ProgramBuilt
 
@@ -206,8 +257,7 @@ end ProgramBuilt
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
-    ReactorCode.Holds L := by
+public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCode.Holds L := by
   intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
   have declared : (declaredSymbols run.units).Nodup := by
@@ -219,18 +269,21 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
       (compiles.cDefined assumptions.links step member sym imported).1
         (by
           simp only [declaredSymbols, CompiledUnit.exports, List.flatMap_append, List.map_append,
-            List.mem_append] at isDeclared ⊢;
+            List.mem_append] at isDeclared ⊢
           exact Or.inr isDeclared),
       cLinked⟩
   obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
   obtain ⟨initAddr, initCode⟩ := built.entryCode proved linked (Or.inl rfl) built.initSteps
   obtain ⟨stepAddr, stepCode⟩ := built.entryCode proved linked (Or.inr rfl) built.stepSteps
+  have placedCodeIn : L.CodeIn (run.env L) run.loaded.memory built.placement.code := by
+    rw [built.code]
+    exact built.codeIn
   exact
     ⟨{ placement := built.placement, asm := built.asm, bytes := built.bytes,
        init := built.callee run.entry.init initAddr, step := built.callee run.entry.step stepAddr,
        assembled := built.assembled, aligned := built.aligned, patched := built.patched,
-       piece := built.piece, start := built.start, codeIn := built.code ▸ built.codeIn,
-       initSym := rfl, stepSym := rfl, initCode := initCode, stepCode := stepCode }⟩
+       piece := built.piece, start := built.start, codeIn := placedCodeIn, initSym := rfl,
+       stepSym := rfl, initCode := initCode, stepCode := stepCode }⟩
 
 /-- **The headline theorem for one run of a Linux target**, from the theorems of the passes and the
 target's proof that its machine simulates the reactor: the build and the loader place the reactor
@@ -259,31 +312,38 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
     rw [HeadlineRun.env, noEntries, proved.withC_nil]
   rw [noUnits, List.nil_append] at links
   refine
-    ⟨by rw [env, proved.loadEnv_oracle], by rw [env, proved.loadEnv_syscalls], fun _ _ => by
-      rw [env, proved.loadEnv_executable], env ▸ proved.stepEvents _ _, fun _ _ _ _ _ => by
-      rw [env, proved.loadEnv_noC],
+    ⟨by rw [env, proved.loadEnv_oracle], by rw [env, proved.loadEnv_syscalls], fun addr count => by
+      rw [env, proved.loadEnv_executable], ?_, ?_,
       fun steps compiles step member parts partsOk fn fnMember _ site => ?_,
-      L.width_bits proved.wordBits_eq, fun _ _ _ _ _ _ _ called => by
-      rw [env, proved.loadEnv_noC] at called; cases called⟩
-  obtain ⟨_, stepFacts⟩ := steps_facts compiles member
-  rw [Driver.cImports_none
-      (Except.ok.inj (partsOk.symm.trans stepFacts.partsOk) ▸ stepFacts.cImports)
-      (compiles.noC links step member) fn fnMember] at site;
-  cases site
+      L.width_bits proved.wordBits_eq, ?_⟩
+  · rw [env]
+    exact proved.stepEvents run.oracle run.loaded
+  · intro sym declared addr placed below
+    rw [env]
+    exact proved.loadEnv_noC run.oracle run.loaded addr
+  · obtain ⟨_, stepFacts⟩ := steps_facts compiles member
+    have partsEq : parts = _ := Except.ok.inj (partsOk.symm.trans stepFacts.partsOk)
+    have cImpEq : step.unit.cImports = Driver.cImports parts.rewritten := by
+      rw [partsEq]
+      exact stepFacts.cImports
+    rw [Driver.cImports_none cImpEq (compiles.noC links step member) fn fnMember] at site
+    cases site
+  · intro addr sym sig meaning core free made called
+    rw [env, proved.loadEnv_noC] at called
+    cases called
 
 /-- **The headline theorem of a Linux target**, from the theorems of the passes and the target's
 proof that its machine simulates the reactor: it is `Compose.link_run` for a run without C
 functions, whose machine is the loaded program's. -/
 public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
-    Headline.Statement L.target := by
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.Statement L.target := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   have holds :=
     Compose.link_run proved reactorSim (run :=
       { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],
         cSymbols := [], entries := [] })
       assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
-  dsimp only [LinkTarget.semanticsC, HeadlineRun.machine, HeadlineRun.env] at holds;
+  dsimp only [LinkTarget.semanticsC, HeadlineRun.machine, HeadlineRun.env] at holds
   rwa [proved.withC_nil] at holds
 
 end Millipede.Link

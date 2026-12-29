@@ -200,6 +200,8 @@ structure LocalFn extends FnDecl where
   /-- the calls of those instances, one for each instance, with the arguments as the checks see
   them -/
   instanceCalls : List InstanceCall := []
+  /-- whether `mp def` schedules a `keeps` theorem for this function -/
+  hasKeeps : Bool := false
   deriving Inhabited
 
 /-- Whether the constant `n` is defined by the imported module `m`. -/
@@ -257,17 +259,40 @@ when `mp prove` may read theorems proved by the preceding `mp def`. -/
 initialize currentAsyncOwnerExt : EnvExtension Name ←
   registerEnvExtension (pure .anonymous) (asyncMode := .local)
 
-/-- Pending async proof tasks keyed by function name, yielding the `ConstantInfo`s of `spec`,
-`safe`, and `contract` theorems that succeeded so later callers or `#check` can expose them on
-the main environment. -/
-initialize pendingProofsExt : EnvExtension (NameMap (Task (Array ConstantInfo))) ←
+/-- Theorems and auxiliary private lemmas proved by an asynchronous `mp def` or `mp prove` task,
+in unified topological dependency order, ready to commit into a caller's worker environment or
+onto the main environment. This is data. -/
+structure PendingProofs where
+  /-- New theorem and auxiliary private constants created by the proof task, in topological
+  dependency order so every constant appears after all new constants it references. -/
+  consts : Array ConstantInfo := #[]
+  /-- Contract theorem entries `(thm, fn)` to record in `contractExt`. -/
+  contracts : Array (Name × Name) := #[]
+  /-- Final `(proved, openClaims)` status recorded by `proveCore` for the owning function. -/
+  status? : Option (Bool × List Name) := none
+  deriving Inhabited
+
+/-- Pending async proof tasks keyed by function name, yielding the `PendingProofs` of theorems
+that succeeded so later callers, `mp prove`, or `#check` can install them cleanly. -/
+initialize pendingProofsExt : EnvExtension (NameMap (Task PendingProofs)) ←
   registerEnvExtension (pure {}) (asyncMode := .local)
 
-/-- The extension of local records, of the current module's functions only. It exports nothing,
-so no importer sees a body through it. -/
+/-- The extension of local records, of the current module's functions only. It is written only on
+the main thread by `addLocalFn` and exports nothing, so reading it never blocks on async proof
+snapshots and no importer sees a body through it. -/
 initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
   registerSimplePersistentEnvExtension
       { addEntryFn := fun m info => m.insert info.name info
+        addImportedFn := fun _ => {}
+        exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
+        asyncMode := .local }
+
+/-- Proof completion status `(fn, proved, openClaims)` updated inside async proof snapshots and
+merged synchronously at `mp unit` and `#mp_open`. -/
+initialize proofStatusExt :
+    SimplePersistentEnvExtension (Name × Bool × List Name) (NameMap (Bool × List Name)) ←
+  registerSimplePersistentEnvExtension
+      { addEntryFn := fun m (name, proved, openClaims) => m.insert name (proved, openClaims)
         addImportedFn := fun _ => {}
         exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
         asyncMode := .sync }
@@ -337,27 +362,30 @@ def FnDecl.callee (info : FnDecl) : Callee :=
 def addLocalFn (env : Environment) (info : LocalFn) : Environment :=
   localExt.addEntry (declExt.addEntry env info.toFnDecl) info
 
-/-- Update only the local record of a function of the current module, which is safe in async proof
-snapshots where `declExt` stays main-thread-only. -/
+/-- Update the proof status of a function of the current module in `proofStatusExt`, which is safe
+in async proof snapshots and never causes main-thread reads of `localExt` to block. -/
 def updateLocalFn (env : Environment) (info : LocalFn) : Environment :=
-  localExt.addEntry env info
-
-/-- Whether `localExt` should be read locally (inside an async proof snapshot) or synced across
-all prior proof branches (on the main thread). -/
-def localAsyncMode (env : Environment) : EnvExtension.AsyncMode :=
-  if inAsyncProofExt.getState env then .local else .sync
+  proofStatusExt.addEntry env (info.name, info.proved, info.openClaims)
 
 /-- The local record of the current module's function `name`, if there is one. -/
 def findLocal? (env : Environment) (name : Name) : Option LocalFn :=
-  (localExt.getState (asyncMode := localAsyncMode env) env).find? name
+  (localExt.getState (asyncMode := .local) env).find? name
 
-/-- The local records of the current module's functions, in order of definition. Only the last
-record of a function counts, because `mp prove` adds a new record when it proves a
-specification. -/
+/-- The local records of the current module's functions, in order of definition. This reads only
+main-thread-registered records and never blocks on pending async proof snapshots. -/
 def moduleFns (env : Environment) : List LocalFn :=
-  let mode := localAsyncMode env
-  let names := ((localExt.getEntries (asyncMode := mode) env).reverse.map (·.name)).eraseDups
+  let names := ((localExt.getEntries (asyncMode := .local) env).reverse.map (·.name)).eraseDups
   names.filterMap (findLocal? env)
+
+/-- The local records of the current module's functions with their proof status overlaid from
+`proofStatusExt`. Call only after flushing pending async proofs (such as at `mp unit` or
+`#mp_open`). -/
+def moduleFnsWithStatus (env : Environment) : List LocalFn :=
+  let status := proofStatusExt.getState (asyncMode := .sync) env
+  (moduleFns env).map fun info =>
+    match status.find? info.name with
+    | some (proved, openClaims) => { info with proved, openClaims }
+    | none => info
 
 /-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is
 private to that module, so that no importer can name it or evaluate it. -/

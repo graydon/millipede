@@ -54,7 +54,7 @@ private theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 mutual
 /-- Every term simulates. The proof is by structural induction on the term, applying the theorem
 of each construct to its parts. -/
-private theorem expSim (width : Width) : (e : Exp) → ExpSim width e
+public theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .atom a => atom_sim width a
   | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
   | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
@@ -74,12 +74,12 @@ private theorem expSim (width : Width) : (e : Exp) → ExpSim width e
     ite_sim width (expSim width thenBranch) (expSim width elseBranch)
   | .matchEnum _ arms => matchEnum_sim width (armsSim width arms)
   | .switch _ _ arms dflt => switch_sim width (armsSim width arms) (expSim width dflt)
-  | .loop _ _ _ _ body => loop_sim width (expSim width body)
+  | .loop _ty _lo _hi _lim body => loop_sim width (expSim width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
   | .ret a => ret_sim width a
 /-- Every arm of a list simulates. -/
-private theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
+public theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .nil => trivial
   | .cons arm rest => ⟨expSim width arm, armsSim width rest⟩
 end

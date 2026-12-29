@@ -452,4 +452,106 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
         | _ => exact (M.refuse_ok.1 rest).elim
       | _ => cases loc <;> exact (M.refuse_ok.1 rest).elim
 
+/-- Decoded tag and payload byte layout of an enum held in memory under `Inv`. This is proof-only
+evidence exposed for downstream lowering proofs. -/
+public structure EnumAtInfo {width : Width} (run : Run width) (scope : Scope)
+    (fst : Flat.State width.bits) (home : PathHome) (payloads : TyList) (tag : Nat)
+    (payload : Val) (pty : Ty) (pb : List UInt8) : Prop where
+  /-- the tag fits in a target word -/
+  small : tag < 2 ^ width.bits
+  /-- the enum occupies at least one target word -/
+  sizeGe : width.bytes ≤ home.ty.size width
+  /-- the tag bytes sit at the start of `home` -/
+  tagRead : fst.mem.readBytes home.addr width.bytes = Memory.natBytes tag width.bytes
+  /-- `payloads.get? tag = some pty` -/
+  getTy : payloads.get? tag = some pty
+  /-- `pb` is the encoding of `payload` at `pty` -/
+  penc : Ty.encodeIn width (homeIn run scope) pty payload = some pb
+  /-- the payload bytes lie within the enum's size -/
+  payIn : Layout.payloadOffset width (payloads.shapes width) + pb.length ≤ home.ty.size width
+  /-- memory at the payload offset reads back `pb` -/
+  payRead : fst.mem.readBytes (home.addr + Layout.payloadOffset width (payloads.shapes width))
+    pb.length = pb
+  /-- memory at the payload offset is readable -/
+  payRd : fst.mem.readable (home.addr + Layout.payloadOffset width (payloads.shapes width))
+    pb.length = true
+
+/-- Inputs specifying an enum value held at a Core path in a lowered state. This is data,
+collecting the state, path, memory home, and enum value for `Inv.enumAtInfo`. -/
+public structure EnumAtQuery {width : Width} (run : Run width) (scope : Scope) where
+  /-- allocator state at the lookup point -/
+  alloc : Alloc
+  /-- Core state holding the enum -/
+  st : State
+  /-- Flat state matching `st` -/
+  fst : Flat.State width.bits
+  /-- Core path pointing to the enum -/
+  path : Core.Path
+  /-- lowered memory home of `path` -/
+  home : PathHome
+  /-- variant payload types of the enum -/
+  payloads : TyList
+  /-- linearity flag of the enum type -/
+  lin : Bool
+  /-- active variant tag -/
+  tag : Nat
+  /-- active variant payload value -/
+  payload : Val
+
+/-- Evidence that an `EnumAtQuery` refers to a valid enum stored under `Inv`. This is proof-only
+evidence. -/
+public structure EnumAtQuery.Ok {width : Width} {run : Run width} {scope : Scope}
+    (q : EnumAtQuery run scope) : Prop where
+  /-- the Flat state satisfies `Inv` for `q.st` -/
+  inv : Inv run scope q.alloc q.st q.fst
+  /-- `q.home` is the lowered memory home of `q.path` -/
+  homeEq : homeIn run scope q.path = some q.home
+  /-- the home has the enum type with payloads `q.payloads` -/
+  tyEq : q.home.ty = .enum q.payloads q.lin
+  /-- reading `q.path` in Core yields the enum with `q.tag` and `q.payload` -/
+  getEq : q.st.get q.path = some (.enum q.tag q.payload)
+
+/-- Reading an enum through `Inv` yields its tag and payload byte layout as `EnumAtInfo`. -/
+public theorem Inv.enumAtInfo {width : Width} {run : Run width} {scope : Scope}
+    (q : EnumAtQuery run scope) (hq : q.Ok) :
+    ∃ pty pb, EnumAtInfo run scope q.fst q.home q.payloads q.tag q.payload pty pb := by
+  have h := hq.inv.enumAt hq.homeEq hq.tyEq hq.getEq
+  obtain ⟨pty, pb, hpay⟩ := h.2.2.2
+  exact ⟨pty, pb, {
+    small := h.1
+    sizeGe := h.2.1
+    tagRead := h.2.2.1
+    getTy := hpay.1
+    penc := hpay.2.1
+    payIn := hpay.2.2.1
+    payRead := hpay.2.2.2.1
+    payRd := hpay.2.2.2.2
+  }⟩
+
+/-- Inputs locating one arm inside a borrow-checked enum match. This is data. -/
+public structure BorrowArmQuery where
+  /-- typing context outside the match -/
+  ctx : Check.Ctx
+  /-- active borrow loans -/
+  loans : List Borrow.Loan
+  /-- live variable levels after the match -/
+  live : List Nat
+  /-- payload types of the enum variants -/
+  payloads : TyList
+  /-- match arm expressions -/
+  arms : ExpList
+  /-- index of the selected arm -/
+  idx : Nat
+  /-- selected arm expression -/
+  arm : Exp
+  /-- payload type of the selected variant -/
+  pty : Ty
+
+/-- Borrow checking a list of match arms implies borrow checking the selected arm succeeds. -/
+public theorem borrowArms_at_ok (q : BorrowArmQuery) {r : List Borrow.Target}
+    (h : Borrow.borrowArms q.ctx q.loans q.live q.payloads q.arms = .ok r)
+    (hat : armAt q.arms q.idx = some q.arm) (hpty : q.payloads.get? q.idx = some q.pty) :
+    ∃ r', Borrow.borrowExp (q.ctx.push q.pty .payload) q.loans q.live q.arm = .ok r' :=
+  borrowArms_at h hat hpty
+
 end Millipede.Lower.Sim

@@ -130,9 +130,14 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
     joins := joins ++ fxIds
     intro ← `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets) $(mkIdent `__mp_world) $xs* $(mkIdent `__mp_admits) $(mkIdent `__mp_pre))
     let worldArgs ← simpArgs worldLemmas
-    finish := #[← `(tactic| all_goals mp_split_hyps),
-      ← `(tactic| all_goals (try simp only [↓ List.append_assoc, $worldArgs,*])),
-      ← `(tactic| all_goals (try simp (disch := mp_admits_disch) only [$admitArgs,*]))]
+    finish := #[← `(tactic| all_goals (
+      first | exact True.intro | rfl | assumption | (
+        mp_split_hyps <;>
+        (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
+        (try mp_if_goal_has [Millipede.Core.Sig.admitsArgs, Millipede.Core.Sig.admitsResult,
+          Millipede.Core.Ty.admits, Millipede.Core.Ty.admitsPassed, Millipede.Data.Admitted,
+          Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds]
+          (simp (disch := mp_admits_disch) only [$admitArgs,*])))))]
     grindArgs := grindArgs ++ (← grindParams (((info.name ++ `Pre) :: calleeContracts env callees).toArray.map mkCIdent))
   let eraseWith ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Loop.runWith_spec):ident)
   let eraseAuto ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Loop.runAuto_spec):ident)
@@ -142,7 +147,8 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
     if loops == 0 then pure #[]
     else pure #[← autoLoopRewriteTac f autoMuts "" none (some guardedNames)]
   let vc ← `(tactic| vcgen [$vcArgs,*])
-  let grind ← `(tactic| grind (abstractProof := true) [$grindArgs,*])
+  let grind ← `(tactic| first | mp_fast_close |
+    grind (abstractProof := true) [$grindArgs,*])
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
     autoLoopTacs ++ #[vc,
       ← `(tactic| all_goals

@@ -191,13 +191,16 @@ def nameGoal (goal : MVarId) : MetaM MVarId :=
     -- the hypotheses of an outer loop are named first, so an inner loop's shadow them
     for o in origins do
       goal ← nameHyps goal o
+    let mut toClear : Array FVarId := #[]
     for o in origins do
-      goal ← goal.clear o.decl.fvarId
+      toClear := toClear.push o.decl.fvarId
     for (d, _) in taken do
-      goal ← goal.clear d.fvarId
+      toClear := toClear.push d.fvarId
     for d in decls do
       if (← instantiateMVars d.type).isAppOf ``Lean.Order.top then
-        goal ← goal.tryClear d.fvarId
+        toClear := toClear.push d.fvarId
+    unless toClear.isEmpty do
+      goal ← goal.tryClearMany toClear
     goal.setTag tag
     return goal
 
@@ -206,14 +209,19 @@ say whether it was closed. The test is syntactic, so it costs little on large co
 def closeContradiction (goal : MVarId) : MetaM Bool :=
   goal.withContext do
     let decls := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
-    let types ← decls.mapM fun d => instantiateMVars d.type
-    for (d, ty) in decls.zip types do
+    let mut seen : Std.HashMap Expr Expr := {}
+    let mut negs : Array (Expr × Expr) := #[]
+    for d in decls do
+      let ty ← instantiateMVars d.type
       if ty.isConstOf ``False then
-        goal.assign (← mkFalseElim (← goal.getType) d.toExpr);
+        goal.assign (← mkFalseElim (← goal.getType) d.toExpr)
         return true
-      let some p := ty.not? | continue
-      if let some i := types.findIdx? (· == p) then
-        goal.assign (← mkAbsurd (← goal.getType) decls[i]!.toExpr d.toExpr);
+      seen := seen.insert ty d.toExpr
+      if let some p := ty.not? then
+        negs := negs.push (p, d.toExpr)
+    for (p, hNot) in negs do
+      if let some hPos := seen[p]? then
+        goal.assign (← mkAbsurd (← goal.getType) hPos hNot)
         return true
     return false
 

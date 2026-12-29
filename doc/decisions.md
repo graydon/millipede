@@ -198,7 +198,8 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
   under `Millipede/`. The linter enforces the proof readability rules on touched declarations alone,
   so untouched legacy proofs in the same file do not block commits, and `scripts/audit.sh` runs
   `scripts/lib/lean-readability.py --enforced` over directories added to its enforced list
-  (ratcheted directory by directory as readability waves land, starting with `Millipede/Object`).
+  (ratcheted directory by directory as readability waves land: `Millipede/Core`, `Millipede/Link`,
+  `Millipede/Object`, and `Millipede/Translate`).
   `scripts/test-readability.sh` verifies every rule and escape hatch against seeded inputs.
 - The guard that matters is the git `reference-transaction` hook, which runs for every branch update
   however it is made and which no option skips. `scripts/test-ref-guard.sh` checks a plain commit, a
@@ -283,10 +284,12 @@ change that adds to it adds a line.
 
 ## Budgets
 
-- The compiler stays under 150,000 lines of code, proofs included (raised from 100,000 by owner
-  decision on 2026-12-24 to allow honest `lean-fmt` formatting at `line-width = 100`), as
-  `scripts/loc.sh` counts them: code as `tokei` counts it, leaving out blanks, comments, the
-  standard library (`Millipede/Lib/`, reported separately as `stdlib`), the examples and the tests. The build
+- The compiler stays under 220,000 lines of code, proofs included (temporary ceiling raised from
+  150,000 by owner decision on 2026-12-29 while the directory-by-directory readability and
+  `lean-fmt` rollout finishes alongside `LowerCt`, to be revisited once all 8/8 compiler
+  directories are enforced), as `scripts/loc.sh` counts them: code as `tokei` counts it, leaving
+  out blanks, comments, the standard library (`Millipede/Lib/`, reported separately as `stdlib`),
+  the examples and the tests. The build
   cycle stays under five minutes, which a clean build, at about 590 s, does not meet yet;
   `doc/decisions/elaborator.md` says what sets its length. Proofs are factored, lean on automation,
   and state only the facts a theorem needs, because many near-copies of lemmas were the failure of
