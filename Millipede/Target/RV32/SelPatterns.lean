@@ -12,7 +12,10 @@ Instantiates `Millipede.RV.SelPatterns` with `RV32.spec`.
 namespace Millipede.RV32
 
 /-- The `RV.TargetSpec` for RV32. -/
-@[expose] public def spec : RV.TargetSpec MemWidth 32 where
+@[expose]
+public def spec : RV.TargetSpec where
+  W := MemWidth
+  xlen := 32
   nDigits := 3
   wordWidth := .w4
   byteWidth := .w1
@@ -20,7 +23,8 @@ namespace Millipede.RV32
   wBytes := MemWidth.bytes
   decodeBytes := decode
   assemble := assemble
-  toWidth ctx w := match MemWidth.ofFlat? w with
+  toWidth ctx w :=
+    match MemWidth.ofFlat? w with
     | some mw => .ok mw
     | none => ctx.refuse "an 8-byte memory access on RV32"
   rol32Code := rol32Code
@@ -35,36 +39,76 @@ namespace Millipede.RV32
     split at h <;> cases h
     exact MemWidth.ofFlat?_bytes ‹_›
 
-public theorem target_eq : target = spec.target := rfl
-public theorem kit_eq : kit = spec.kit := rfl
+public theorem target_eq : target = spec.target :=
+  rfl
 
-public abbrev Runs := RV.Runs spec
+public theorem kit_eq : kit = spec.kit :=
+  rfl
+
+public abbrev Runs :=
+  RV.Runs spec
 
 namespace MachState
 
-public abbrev get_zero := @RV.MachState.get_zero 32
-public abbrev get_setReg := @RV.MachState.get_setReg 32
-public abbrev setReg_pc := @RV.MachState.setReg_pc 32
-public abbrev setReg_mem := @RV.MachState.setReg_mem 32
-public abbrev setReg_world := @RV.MachState.setReg_world 32
-public abbrev setReg_exitStatus := @RV.MachState.setReg_exitStatus 32
-public abbrev setReg_withPc := @RV.MachState.setReg_withPc 32
+public abbrev get_zero :=
+  @RV.MachState.get_zero 32
+
+public abbrev get_setReg :=
+  @RV.MachState.get_setReg 32
+
+public abbrev setReg_pc :=
+  @RV.MachState.setReg_pc 32
+
+public abbrev setReg_mem :=
+  @RV.MachState.setReg_mem 32
+
+public abbrev setReg_world :=
+  @RV.MachState.setReg_world 32
+
+public abbrev setReg_exitStatus :=
+  @RV.MachState.setReg_exitStatus 32
+
+public abbrev setReg_withPc :=
+  @RV.MachState.setReg_withPc 32
 
 end MachState
 
-public abbrev allocatable_ne := @RV.allocatable_ne
-public abbrev movImm_runs := @RV.movImm_runs _ _ spec
-public abbrev spotValue_slot := RV.spotValue_slot spec
-public abbrev addressFor_runs := @RV.addressFor_runs _ _ spec
-public abbrev loadAt_runs := @RV.loadAt_runs _ _ spec
-public abbrev storeAt_runs := @RV.storeAt_runs _ _ spec
-public abbrev storeSlot_runs := @RV.storeSlot_runs _ _ spec
-public abbrev loadSlot_runs := @RV.loadSlot_runs _ _ spec
-public abbrev toReg_runs := @RV.toReg_runs _ _ spec
-public theorem moveTo_runs : target.MoveToRuns := RV.moveTo_runs spec
+public abbrev allocatable_ne :=
+  @RV.allocatable_ne
 
-public abbrev NoLabel := @RV.NoLabel MemWidth
-public abbrev NoLabel.noLabels := @RV.NoLabel.noLabels _ _ spec
+public abbrev movImm_runs :=
+  @RV.movImm_runs spec
+
+public abbrev spotValue_slot :=
+  RV.spotValue_slot spec
+
+public abbrev addressFor_runs :=
+  @RV.addressFor_runs spec
+
+public abbrev loadAt_runs :=
+  @RV.loadAt_runs spec
+
+public abbrev storeAt_runs :=
+  @RV.storeAt_runs spec
+
+public abbrev storeSlot_runs :=
+  @RV.storeSlot_runs spec
+
+public abbrev loadSlot_runs :=
+  @RV.loadSlot_runs spec
+
+public abbrev toReg_runs :=
+  @RV.toReg_runs spec
+
+public theorem moveTo_runs : target.MoveToRuns :=
+  RV.moveTo_runs spec
+
+public abbrev NoLabel :=
+  @RV.NoLabel MemWidth
+
+public abbrev NoLabel.noLabels :=
+  @RV.NoLabel.noLabels spec
+
 public theorem moveTo_noLabels (dst : Spot) (src : Src) :
     target.NoLabels (target.kit.moveTo dst src) :=
   RV.moveTo_noLabels spec dst src

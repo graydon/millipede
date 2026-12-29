@@ -11,7 +11,8 @@ public import Millipede.Target.RV.SelLaws
 namespace Millipede.RV64
 
 /-- The `RV.LawsSpec` for RV64. -/
-@[expose] public def lawsSpec : RV.LawsSpec spec where
+@[expose]
+public def lawsSpec : RV.LawsSpec spec where
   name := "rv64"
   shamt6 := true
   loadPat := loadPattern
@@ -26,10 +27,16 @@ public theorem laws : target.Laws :=
 public theorem fixedAsm_sound (long : Bool) : (fixedAsm long).Sound :=
   RV.fixedAsm_sound lawsSpec long
 
-public abbrev ret_step := RV.ret_step lawsSpec
-public abbrev call_step := RV.call_step lawsSpec
-public abbrev ccall_step := RV.ccall_step lawsSpec
-public abbrev hccall_step := RV.hccall_step lawsSpec
-public abbrev trap_step := RV.trap_step lawsSpec
+public abbrev ret_step :=
+  @RV.ret_step spec lawsSpec
+
+public abbrev call_step :=
+  @RV.call_step spec lawsSpec
+
+public abbrev ccall_step :=
+  @RV.ccall_step_aux spec lawsSpec
+
+public abbrev trap_step :=
+  @RV.trap_step spec lawsSpec
 
 end Millipede.RV64

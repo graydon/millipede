@@ -18,42 +18,30 @@ public import Millipede.Target.RV.ReactorRun
 
 namespace Millipede.RV64
 
-private theorem target_eq' : target = spec.target := by
-  simp only [target, RV.TargetSpec.target, spec, RV.TargetSpec.kit, kit]
+/-- The RISC-V 64 reactor prologue runs from a state whose registers other than `sp` are undefined
+and leaves the root buffer zeroed and all callee-saved registers defined. -/
+public theorem prologue_state {start : MachState} {top stackLow rb : Nat}
+    (req : RV.PrologueReq (spec := spec) start top stackLow rb) :
+    ∃ final, RV.PrologueOut (spec := spec) start final top rb :=
+  RV.prologue_state_of spec req
 
-/-- **The reactor's prologue runs** from a state whose registers but `sp` are undefined. -/
-public theorem prologue_state {start : MachState} {T stackLow rb : Nat}
-    (sp : start.get .sp = some (BitVec.ofNat 64 T)) (frame : stackLow + reactorStack rb ≤ T)
-    (below : T ≤ 2 ^ 47) (writable : start.mem.writable stackLow (T - stackLow) = true) :
-    ∃ final regs words,
-      target.RunsIn (T - reactorStack rb) T (reactorPrefix rb) start final ∧
-        target.Writes regs words start final ∧
-        final.get .sp = some (BitVec.ofNat 64 (T - reactorStack rb)) ∧
-        (∀ r ∈ target.keptRegs, (final.get r).isSome) ∧
-        final.mem.readBytes (T - reactorStack rb) rb = List.replicate rb 0 :=
-  RV.prologue_state_of spec target_eq' rfl sp frame (Nat.lt_of_le_of_lt below (by decide)) writable
-
-/-- **RISC-V runs its own reactor.** -/
+/-- RISC-V 64 runs its own reactor loop. -/
 public def reactorRun : Link.ReactorRun link :=
-  RV.reactorRun_of lawsSpec target_eq' patterns "riscv64-linux" textLayout reactorInstrs rfl
-    reactorSteps rfl codeLength
-    "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
-    startState rfl link_facts
+  RV.reactorRun_of lawsSpec patterns (cfg := linkCfg) ⟨rfl, rfl, rfl, link_facts⟩
 
 end Millipede.RV64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of RISC-V 64 Linux**: it is
-`Compose.link_headline` for `RV64.link`, whose machine `reactorSim` proves simulates the source
-reactor. -/
+/-- The headline theorem of RISC-V 64 Linux follows from `Compose.link_headline` for `RV64.link`,
+using `reactorSim` to simulate the source reactor. -/
 public theorem Compose.rv64_headline : Headline.Statement RV64.linux :=
   Compose.link_headline RV64.link_facts (fun h => reactorSim RV64.link_facts RV64.reactorRun h)
 
-/-- **The machine's call of C on RISC-V 64 is Core's extern call.** The entry the table marks at an
-address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
-`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+/-- The machine's call of C on RISC-V 64 matches Core's extern call, because every table entry is
+built with `CEntry.ofSig` and executed by `cCallMeaning`. -/
 public theorem Compose.rv64_ccall : Pending.CCall.Statement RV64.link :=
-  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl)
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _env _addr _sym _sig made => made)
+    (fun _ _ => rfl)
 
 end Millipede.Link

@@ -51,11 +51,13 @@ public inductive Reg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-@[expose] public def Reg.num (reg : Reg) : Nat :=
+@[expose]
+public def Reg.num (reg : Reg) : Nat :=
   reg.ctorIdx
 
 /-- The register with a number from 0 to 31; a larger number gives `t6`. -/
-@[expose] public def Reg.ofNum (n : Nat) : Reg :=
+@[expose]
+public def Reg.ofNum (n : Nat) : Reg :=
   Reg.ofNat n
 
 /-- The condition of a conditional branch, which compares two registers. -/
@@ -71,7 +73,8 @@ public inductive Cond where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The condition that holds exactly when this one does not. -/
-@[expose] public def Cond.invert : Cond → Cond
+@[expose]
+public def Cond.invert : Cond → Cond
   | .eq => .ne
   | .ne => .eq
   | .ltu => .geu

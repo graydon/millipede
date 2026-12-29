@@ -12,18 +12,17 @@ public import Millipede.Target.RV.SelProof
 
 namespace Millipede.RV64
 
-private theorem target_eq' : target = spec.target := by
-  simp only [target, RV.TargetSpec.target, spec, RV.TargetSpec.kit, kit]
-
-/-- **Each piece of RISC-V selection runs on the model** as `Backend.SelTarget.Patterns` asks. -/
+/-- Each piece of RISC-V 64 selection runs on the model as `Backend.SelTarget.Patterns` asks. -/
 public theorem patterns : target.Patterns :=
-  RV.patternsOf lawsSpec target_eq'
-    (fun hx hy h0 hsp ht5 ht4l ht4r => RV.rol32_runs_64 spec rfl hx hy h0 hsp ht5 ht4l ht4r)
-    (fun _ _ _ => by simp [spec, rol32Code])
+  RV.patternsOf lawsSpec rol32_runs (fun _ _ _ => by simp [spec, rol32Code])
 
-/-- **RISC-V selection is correct**: the patched bytes of a selected and assembled Lin function
-realise its Lin meaning, provided the symbols it calls realise theirs. -/
+/-- Combined target laws and pattern soundness for RV64. -/
+public theorem targetProof : target.TargetProof :=
+  RV.targetProof_of lawsSpec rol32_runs (fun _ _ _ => by simp [spec, rol32Code])
+
+/-- The patched bytes of a selected and assembled Lin function on RISC-V 64 realise its Lin meaning
+whenever the symbols it calls realise theirs. -/
 public theorem select_correct : target.SelectCorrect :=
-  RV.select_correct_of lawsSpec target_eq' patterns
+  RV.select_correct_of lawsSpec patterns
 
 end Millipede.RV64
