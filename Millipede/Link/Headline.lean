@@ -251,25 +251,43 @@ public structure ReactorCallOutcome (width : Core.Width) (entry : ProgramEntry)
   ensures :
     contract.ensures width [root] world { result := .unit, finals := [root'], world := world' }
 
+/-- Inputs to one call of a reactor function, either `init` or `step`, on a root value and world.
+This is data. -/
+public structure ReactorCallInput where
+  /-- target word width -/
+  width : Core.Width
+  /-- program entry metadata giving the root type and reactor signature -/
+  entry : ProgramEntry
+  /-- contract of the reactor function being called -/
+  contract : Core.Contract
+  /-- Core meaning of the reactor function -/
+  meaning : Core.FnMeaning
+  /-- root value passed to the call -/
+  root : Core.Val
+  /-- world before the call -/
+  world : World
+
 /-- What a call of a function whose spec has the reactor's signature gives back on a root of the
 root's type that meets its precondition: a unit result, one final root of the root's type, and
 an outcome that meets its postcondition. -/
--- readability-allow: binders (public theorem consumed by Link/Headline.lean and Link/Traces.lean)
-public theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
-    {contract : Core.Contract} {meaning : Core.FnMeaning}
-    (holds : Core.Spec.Holds { sig := entry.reactorSig, contract } width meaning) {root : Core.Val}
-    {world : World} (admits : entry.root.admits width root = true)
-    (requires : contract.requires width [root]) :
-    ∃ root' world', ReactorCallOutcome width entry contract meaning root world root' world' := by
+public theorem reactorCall_of_holds (input : ReactorCallInput)
+    (holds :
+      Core.Spec.Holds { sig := input.entry.reactorSig, contract := input.contract } input.width
+        input.meaning)
+    (admits : input.entry.root.admits input.width input.root = true)
+    (requires : input.contract.requires input.width [input.root]) :
+    ∃ root' world',
+      ReactorCallOutcome input.width input.entry input.contract input.meaning input.root input.world
+        root' world' := by
   obtain ⟨callRes, called, hSpec⟩ :=
-    holds [root] world
+    holds [input.root] input.world
       (by
         simpa [Core.Sig.admitsArgs, ProgramEntry.reactorSig, Core.admitsArgList,
           Core.Ty.admitsPassed] using admits)
       requires
   rcases callRes with ⟨result, finals, world'⟩
   obtain ⟨typed, ensures⟩ := hSpec
-  have unitEq : Core.Ty.admits width .unit result = (result == .unit) := rfl
+  have unitEq : Core.Ty.admits input.width .unit result = (result == .unit) := rfl
   simp only [Core.Sig.admitsResult, ProgramEntry.reactorSig, unitEq, Bool.and_eq_true,
     beq_iff_eq] at typed
   obtain ⟨rfl, typedFinals⟩ := typed
@@ -319,7 +337,10 @@ public theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Ora
             SourceObligations.AtState toolchain entry program next := by
     intro sym root world spec admits requires keeps
     obtain ⟨root', world', callOut⟩ :=
-      reactorCall_of_holds (meets sym _ spec) (world := world) admits requires
+      reactorCall_of_holds
+        ⟨toolchain.width, entry, program.contracts sym, meaning oracle sym, root, world⟩
+        (meets sym _ spec) admits requires
+    dsimp only at callOut
     let cut := Reactor.cutAtExit toolchain.exits (world'.drop world.length)
     refine ⟨cut.1, if cut.2 then .ended (world ++ cut.1) else .running root' world', ?_, ?_⟩
     · simp only [Reactor.call, callOut.called]

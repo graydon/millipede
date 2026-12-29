@@ -106,35 +106,69 @@ public theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun} {steps : Li
   rw [ProgramCode.coreCtx, built.core, built.env, linked.linked.oracle]
   exact linked.means.self run.oracle step member f fm plain
 
+/-- A linked program build together with its target facts and step-link evidence. This is a mix
+of data and proof-only evidence. -/
+public structure LinkedBuild where
+  /-- the target being linked for -/
+  target : LinkTarget
+  /-- target correctness facts -/
+  proved : target.Facts
+  /-- the headline run inputs -/
+  run : HeadlineRun
+  /-- the separate-compilation steps of the program -/
+  steps : List CompileStep
+  /-- the built program placement and symbol evidence -/
+  built : ProgramBuilt target run steps
+  /-- the steps link together with matching C externs -/
+  linked : StepsLinked target run steps
+
+/-- An extern call site occurring inside a compiled unit's rewritten Core function within a
+program's compile steps. This is a mix of data and proof-only evidence. -/
+public structure ExternSiteIn (L : LinkTarget) (steps : List CompileStep) where
+  /-- the compile step containing the call site -/
+  step : CompileStep
+  /-- `step` is one of the program's compile steps -/
+  stepMem : step ∈ steps
+  /-- the compiled unit parts of `step` -/
+  parts : Driver.UnitParts L.toolchain
+  /-- compiling `step` succeeds with `parts` -/
+  partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts
+  /-- the rewritten Core function containing the call site -/
+  fn : Core.Fn
+  /-- `fn` belongs to `parts.rewritten.fns` -/
+  fnMem : fn ∈ parts.rewritten.fns
+  /-- the called extern symbol -/
+  sym : String
+  /-- the called extern signature -/
+  sig : Core.Sig
+  /-- `(sym, sig)` is an extern call site in `fn.body` -/
+  inBody : (sym, sig) ∈ Lower.externSites fn.body
+
 /-- **A C function a function of a compile calls is one of the program's**, at the signature of the
 call: the run's machine has the entry the table makes for it at its symbol's address, whose call is
 Core's extern call, and its stack holds its return address, because no unit declares it. -/
--- readability-allow: binders (public dot-notation method on ProgramBuilt)
-public theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
-    {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps)
-    {step : CompileStep} (member : step ∈ steps) {parts : Driver.UnitParts L.toolchain}
-    (partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts)
-    {fn : Core.Fn} (fnMember : fn ∈ parts.rewritten.fns) {sym : String} {sig : Core.Sig}
-    (site : (sym, sig) ∈ Lower.externSites fn.body) : built.program.CFn sym sig := by
+public theorem ProgramBuilt.cFn (build : LinkedBuild)
+    (site : ExternSiteIn build.target build.steps) : build.built.program.CFn site.sym site.sig := by
   obtain ⟨addr, placed, hSite⟩ :=
-    linked.linked.sites steps linked.compiles step member parts partsOk fn fnMember _ site
+    build.linked.linked.sites build.steps build.linked.compiles site.step site.stepMem site.parts
+      site.partsOk site.fn site.fnMem _ site.inBody
   have made := hSite.1
   obtain ⟨meaning, called⟩ := hSite.2
-  rw [← built.addrs] at placed
-  have made' : L.cMade built.program.env addr sym sig := by
-    rw [built.env]
+  rw [← build.built.addrs] at placed
+  have made' : build.target.cMade build.built.program.env addr site.sym site.sig := by
+    rw [build.built.env]
     exact made
-  have called' : L.cCall built.program.env addr = some meaning := by
-    rw [built.env]
+  have called' : build.target.cCall build.built.program.env addr = some meaning := by
+    rw [build.built.env]
     exact called
-  have isC : built.program.cMeaning sym = some meaning := by
+  have isC : build.built.program.cMeaning site.sym = some meaning := by
     simp [ProgramCode.cMeaning, placed, called']
-  obtain ⟨_, stepFacts⟩ := steps_facts linked.compiles member
-  have partsEq : parts = _ := Except.ok.inj (partsOk.symm.trans stepFacts.partsOk)
-  have cImpEq : step.unit.cImports = Driver.cImports parts.rewritten := by
+  obtain ⟨_, stepFacts⟩ := steps_facts build.linked.compiles site.stepMem
+  have partsEq : site.parts = _ := Except.ok.inj (site.partsOk.symm.trans stepFacts.partsOk)
+  have cImpEq : site.step.unit.cImports = Driver.cImports site.parts.rewritten := by
     rw [partsEq]
     exact stepFacts.cImports
-  have imported := Driver.cImports_externs cImpEq fnMember (List.mem_map_of_mem site)
+  have imported := Driver.cImports_externs cImpEq site.fnMem (List.mem_map_of_mem site.inBody)
   refine ⟨?_, ⟨meaning, isC⟩, ?_, ?_⟩
   · intro addr' h
     have addrEq : addr = addr' := Option.some.inj (placed.symm.trans h)
@@ -143,10 +177,13 @@ public theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : Headl
   · intro meaning' h free
     have meanEq : meaning = meaning' := Option.some.inj (isC.symm.trans h)
     rw [← meanEq]
-    have agreed := linked.linked.agrees addr sym sig meaning built.program.core free made called
-    rwa [← built.env] at agreed
-  · rw [built.cStack sym (linked.cImports step member sym imported)]
-    exact Nat.le_trans proved.retBytes_le (by decide)
+    have agreed :=
+      build.linked.linked.agrees addr site.sym site.sig meaning build.built.program.core free made
+        called
+    rwa [← build.built.env] at agreed
+  · rw [build.built.cStack site.sym
+        (build.linked.cImports site.step site.stepMem site.sym imported)]
+    exact Nat.le_trans build.proved.retBytes_le (by decide)
 
 /-- **The link composes the theorems of the modules.** Every function of every compile of a
 linked program that is not generic realises its declaration. The proof is by induction on a
@@ -199,7 +236,10 @@ public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : Headline
   obtain ⟨fn, fnMem, rfl⟩ := List.mem_map.mp fFiltered
   exact
     unit.realises proved
-      { externs := fun p po fn fm sym sig s => built.cFn proved linked member po fm s,
+      {
+        externs := fun p po fn fm sym sig s =>
+          ProgramBuilt.cFn ⟨L, proved, run, steps, built, linked⟩
+            ⟨unit.step, member, p, po, fn, fm, sym, sig, s⟩,
         syscalls := (built.units _ member).syscalls, means, imports }
       fn fnMem
 
@@ -213,18 +253,30 @@ public def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat)
   { sym, addr, need := built.program.symbolStack sym, cost := built.program.symbolCost sym,
     meaning := run.meaning run.oracle sym }
 
+end ProgramBuilt
+
+/-- Specification of a reactor entry point, either `init` or `step`, and its step-bound check for
+`ProgramBuilt.entryCode`. This is a mix of data and proof-only evidence. -/
+public structure EntryRequest (build : LinkedBuild) where
+  /-- the entry symbol name, either `init` or `step` -/
+  sym : String
+  /-- `sym` is either `init` or `step` -/
+  isEntry : sym = build.run.entry.init ∨ sym = build.run.entry.step
+  /-- instruction count of the reactor stub calling `sym` -/
+  stubSteps : Nat
+  /-- the stub plus `sym`'s declared cost fits within the program's step bound -/
+  stepsFit :
+    ∀ bound,
+      build.run.built.stepBound = some bound →
+        ∃ cost, build.built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound
+
 /-- `init` or `step` realises its Core meaning where the build places it, within its stack and its
 cost, by `realise_steps` and `canonical_realisesCore`. -/
--- readability-allow: binders (public dot-notation method on ProgramBuilt)
-public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
-    (linked : StepsLinked L run steps) {sym : String}
-    (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
-    (stepsFit :
-      ∀ bound,
-        run.built.stepBound = some bound →
-          ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound) :
-    ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
-  have entryInfo := built.entries sym isEntry
+public theorem ProgramBuilt.entryCode (build : LinkedBuild) (req : EntryRequest build) :
+    ∃ addr,
+      EntryCode build.target build.run build.built.placement req.stubSteps
+        (build.built.callee req.sym addr) := by
+  have entryInfo := build.built.entries req.sym req.isEntry
   obtain ⟨step, stepMem, hStepFn⟩ := entryInfo.1
   obtain ⟨f, fMem, hFn⟩ := hStepFn
   obtain ⟨addr, placed⟩ := entryInfo.2.1
@@ -233,24 +285,22 @@ public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
   have stack := entryInfo.2.2.2.2
   have named := hFn.1
   have plain := hFn.2
-  subst named
-  have realised := realise_steps proved built linked step stepMem f fMem plain
+  have realised := realise_steps build.proved build.built build.linked step stepMem f fMem plain
+  rw [named] at realised
   have core :=
-    canonical_realisesCore (hbits := built.program.hbits) sigOf
-      ((realised.typed _ sigOf).representable L.width) (by simp [ProgramCode.hiddenResult, sigOf])
-      realised.appends (realised.codeCanonical placed)
-  simp only [built.env, built.core, ← built.code] at core
-  have symPlaced : built.placement.symbolAddr f.name = some addr := by
-    rw [built.symbols]
+    canonical_realisesCore (hbits := build.built.program.hbits) sigOf
+      ((realised.typed _ sigOf).representable build.target.width)
+      (by simp [ProgramCode.hiddenResult, sigOf]) realised.appends (realised.codeCanonical placed)
+  simp only [build.built.env, build.built.core, ← build.built.code] at core
+  have symPlaced : build.built.placement.symbolAddr req.sym = some addr := by
+    rw [build.built.symbols]
     exact placed
-  have noCAt : L.cCall (run.env L) addr = none := by
-    rw [← built.env]
+  have noCAt : build.target.cCall (build.run.env build.target) addr = none := by
+    rw [← build.built.env]
     exact realised.noC addr placed
   exact
-    ⟨addr, rfl, symPlaced, built.program.hbits, core, realised.stackRoom addr placed, fits, stack,
-      stepsFit, noCAt⟩
-
-end ProgramBuilt
+    ⟨addr, rfl, symPlaced, build.built.program.hbits, core, realised.stackRoom addr placed, fits,
+      stack, req.stepsFit, noCAt⟩
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step`**, as
 `ReactorCode` says, by the theorems of the passes. The link and the loader give the run what
@@ -273,8 +323,13 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCo
           exact Or.inr isDeclared),
       cLinked⟩
   obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
-  obtain ⟨initAddr, initCode⟩ := built.entryCode proved linked (Or.inl rfl) built.initSteps
-  obtain ⟨stepAddr, stepCode⟩ := built.entryCode proved linked (Or.inr rfl) built.stepSteps
+  let linkedBuild : LinkedBuild := ⟨L, proved, run, steps, built, linked⟩
+  obtain ⟨initAddr, initCode⟩ :=
+    ProgramBuilt.entryCode linkedBuild
+      ⟨run.entry.init, Or.inl rfl, (L.stubSteps (run.rootBytes L.width)).1, built.initSteps⟩
+  obtain ⟨stepAddr, stepCode⟩ :=
+    ProgramBuilt.entryCode linkedBuild
+      ⟨run.entry.step, Or.inr rfl, (L.stubSteps (run.rootBytes L.width)).2, built.stepSteps⟩
   have placedCodeIn : L.CodeIn (run.env L) run.loaded.memory built.placement.code := by
     rw [built.code]
     exact built.codeIn

@@ -309,17 +309,6 @@ public theorem licmFn_ranked {code : List (Instr Nat)} {rank : Nat → Nat} {spa
       h2 r' s' h')
     (fun _ _ _ ok _ _ h => checkStep_ranked ok h) code rank span h
 
-/-- Loop-invariant code motion preserves every nonzero `tick` in order. -/
-private theorem licmFn_ticks (code : List (Instr Nat)) :
-    Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
-  licmCode_rel (R := fun c c' => Opt.ticksOf c' = Opt.ticksOf c) (fun _ => rfl)
-    (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_ticks) code
-
-/-- Loop-invariant code motion preserves code length. -/
-private theorem licmFn_length (code : List (Instr Nat)) : (licmCode code).length = code.length :=
-  licmCode_rel (R := fun c c' => c'.length = c.length) (fun _ => rfl) (fun h1 h2 => h2.trans h1)
-    (fun _ _ _ => checkStep_length) code
-
 /-- The optimiser pass for loop-invariant code motion over Lin. -/
 @[expose]
 public def pass (width : Nat) : Opt.Pass width :=

@@ -193,17 +193,6 @@ public theorem labelOf_stepInstr (width : Nat) (st : RotState) (instr : Instr Na
     | rfl
     | (split <;> rfl)
 
-/-- `rewriteFrom` preserves the instruction count of `code`. -/
-public theorem rewriteFrom_length (width : Nat) (st : RotState) (code : List (Instr Nat)) :
-    (rewriteFrom width st code).length = code.length :=
-  Opt.forwardRewrite_length (stepInstr width) st code
-
-/-- Each entry of `rewriteFrom` is the instruction rewritten at `stateAt`. -/
-public theorem rewriteFrom_get (width : Nat) (st : RotState) (pos : Opt.CodeAt) :
-    (rewriteFrom width st pos.code)[pos.pc]? =
-      some (stepInstr width (stateAt width st pos.code pos.pc) pos.instr).1 :=
-  Opt.forwardRewrite_get (stepInstr width) st pos
-
 /-- `rewriteFrom` preserves the label map of `code`. -/
 public theorem rewriteFrom_labels (width : Nat) (st : RotState) (code : List (Instr Nat)) :
     (rewriteFrom width st code).map labelOf = code.map labelOf :=
@@ -213,12 +202,6 @@ public theorem rewriteFrom_labels (width : Nat) (st : RotState) (code : List (In
 public theorem rewriteFrom_findLabel (width : Nat) (st : RotState) (code : List (Instr Nat))
     (l : Nat) : findLabel (rewriteFrom width st code) l = findLabel code l :=
   findLabel_congr (rewriteFrom_labels width st code) l
-
-/-- `stateAt` advances across one instruction using `stepInstr`. -/
-public theorem stateAt_succ (width : Nat) (st : RotState) (pos : Opt.CodeAt) :
-    stateAt width st pos.code (pos.pc + 1) =
-      (stepInstr width (stateAt width st pos.code pos.pc) pos.instr).2 :=
-  Opt.forwardStateAt_succ (stepInstr width) st pos
 
 /-! ## Simulation -/
 
@@ -730,16 +713,6 @@ private def rotSim (width : Nat) (h32 : 32 ≤ width) : Opt.ForwardSim width Rot
   Hold := fun _ st k => RotHold width st.vals k
   holdEmpty := fun _ st => RotHold.empty h32 st.vals
   labelReset := fun _ _ => rfl
-
-/-- Multi-step lockstep simulation for `rewriteFrom` when `32 ≤ width`. -/
-public theorem runSteps_rewriteFrom {width : Nat} (h32 : 32 ≤ width) (setting : Setting Nat width)
-    (code : List (Instr Nat)) :
-    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
-      RotHold width state.vals (activeState width code state.pc) →
-        runSteps setting code steps (.running state) = some cfg →
-        runSteps setting (rewriteFrom width {} code) steps (.running state) = some cfg :=
-  Opt.runSteps_forwardRewrite (rotSim width h32) setting code fun state k instr hold hget hget' =>
-    step_stepInstr ⟨setting, code, state, k, instr, hold, hget, hget'⟩
 
 /-- Local 32-bit rotate fusion preserves function behavior. -/
 public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :

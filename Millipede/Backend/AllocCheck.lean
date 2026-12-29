@@ -13,7 +13,7 @@ source, that a slot live across a call sits where calls keep it, and that the pa
 distinct locations.
 
 `AllocCheck.sound` says that when the checker accepts, the new function returns whatever the old
-one returns. The proof is a forward simulation, `runSteps_sim`, in which each location holds the
+one returns. The proof is a forward simulation, `runSteps_sim_out`, in which each location holds the
 word of every live slot assigned to it, and `AllocCheck.run_sim` states it for whole functions.
 -/
 
@@ -1368,7 +1368,9 @@ private structure SimStepsOut (sim : CheckedSim M width) (tstate : State M width
   /-- `config'` matches `config` under `sim.alloc` -/
   matched : ConfigMatches sim.alloc config config'
 
-/-- Bundled-outcome version of `runSteps_sim`. -/
+/-- Every run of the old function from a state corresponds to a run of the new function from a
+matching state, which reaches a matching configuration. Each step of the old function is no step
+or one step of the new one, by `alloc_step_drop` and `alloc_step_kept`. -/
 private theorem runSteps_sim_out (sim : CheckedSim M width) {state : State Nat width}
     {tstate : State M width} {config : Config Nat width} (m : Matches sim.alloc state tstate)
     (ran : ∃ steps, runSteps sim.src sim.fn.code steps (.running state) = some config) :
@@ -1422,18 +1424,6 @@ private theorem runSteps_sim_out (sim : CheckedSim M width) {state : State Nat w
             rw [runSteps_add, hStep.ran]
             exact hTail.ran
           exact ⟨k + k', c'', hAdd, hTail.matched⟩
-
-/-- Every run of the old function from a state corresponds to a run of the new function from a
-matching state, which reaches a matching configuration. Each step of the old function is no step
-or one step of the new one, by `alloc_step_drop` and `alloc_step_kept`. -/
-public theorem runSteps_sim (sim : CheckedSim M width) {state : State Nat width}
-    {tstate : State M width} {config : Config Nat width} (m : Matches sim.alloc state tstate)
-    (ran : ∃ steps, runSteps sim.src sim.fn.code steps (.running state) = some config) :
-    ∃ steps' config',
-      runSteps sim.dst (sim.alloc.code.filterMap id) steps' (.running tstate) = some config' ∧
-        ConfigMatches sim.alloc config config' := by
-  obtain ⟨steps', config', out⟩ := runSteps_sim_out sim m ran
-  exact ⟨steps', config', out.ran, out.matched⟩
 
 /-- The entries of the old and the new function match: the parameters' locations hold the
 arguments, and every slot live at the entry is a parameter. -/

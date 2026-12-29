@@ -267,41 +267,6 @@ public theorem callServiceFn_findLabel {table : List (Nat × String)} {fn fn' : 
     findLabel fn'.code label = findLabel fn.code label :=
   (findLabel_congr (callServiceFn_labels ok) label).symm
 
-/-- `callServiceFn` preserves any valid cycle-cost ranking `Lin.Ranked`. -/
-private theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
-    (ok : callServiceFn table fn = .ok fn') {rank : Nat → Nat} {span : Nat}
-    (ranked : Ranked fn.code rank span) : Ranked fn'.code rank span
-    where
-  below pc instr' found' := by
-    obtain ⟨instr, found, _⟩ := callServiceFn_code_getElem?_rev ok found'
-    exact ranked.below pc instr found
-  falls pc instr' found' free target succ valid := by
-    obtain ⟨instr, found, stepOk⟩ := callServiceFn_code_getElem?_rev ok found'
-    have chargeEq : instr'.charge = instr.charge := by
-      rcases callService_match stepOk with ⟨_, hRew⟩ | ⟨_, rfl⟩
-      · rw [hRew.srcEq, hRew.dstEq]
-        rfl
-      · rfl
-    have succEq : instr'.succs fn'.code pc = instr.succs fn.code pc := by
-      rcases callService_match stepOk with ⟨_, hRew⟩ | ⟨_, rfl⟩
-      · rw [hRew.srcEq, hRew.dstEq]
-        rfl
-      · cases instr' <;> simp [Instr.succs, callServiceFn_findLabel ok]
-    have validSrc : (fn.code[target]?).isSome := by
-      rw [Option.isSome_iff_exists] at valid ⊢
-      obtain ⟨_, htarget⟩ := valid
-      have hLt : target < fn.code.length := by
-        rw [← callServiceFn_code_length ok]
-        exact (List.getElem?_eq_some_iff.mp htarget).1
-      exact ⟨_, List.getElem?_eq_getElem hLt⟩
-    have hFreeSrc : instr.charge = 0 := by
-      rw [← chargeEq]
-      exact free
-    have hSuccSrc : target ∈ instr.succs fn.code pc := by
-      rw [← succEq]
-      exact succ
-    exact ranked.falls pc instr found hFreeSrc target hSuccSrc validSrc
-
 /-! ## Soundness of system call lowering -/
 
 /-- What a run of a Lin function before and after `callServiceFn` requires of the source and target
@@ -431,7 +396,8 @@ private theorem step_callService {wordBits : Nat} (sim : ServiceLowerSim wordBit
       | call sym args dsts
         cCall =>
         rw [step_call sim.src found, noClobber_vals sim.agree.srcKeeps] at hstep
-        rw [step_call sim.dst found', sim.agreeCode sym (mem_callSyms found),
+        rw [step_call sim.dst found',
+          sim.agreeCode sym (mem_callSyms (List.mem_of_getElem? found) rfl),
           noClobber_vals sim.agree.dstKeeps]
         exact hstep
       | syscall _ _ => exact absurd rfl (notSyscall _ _)
@@ -512,20 +478,5 @@ private theorem callServiceFn_sound {wordBits : Nat} (sim : ServiceLowerSim word
       ⟨inner,
         runSteps_callService sim run.steps entryState inner (syscallsOk entryState hentry) hrun, by
         simpa [sim.agree.dataAddr, callServiceFn_dataBytes sim.ok] using hleave⟩
-
-/-- When `sim.fn` returns `out` under `sim.src` and every step-bounded execution returning `out`
-satisfies `sim.Allowed`, `sim.fn'` returns `out` under `sim.dst` as well. -/
-private theorem callServiceFn_runs {wordBits : Nat} (sim : ServiceLowerSim wordBits)
-    (call : CallInputs wordBits) {out : Returned wordBits}
-    (runs : sim.fn.Runs sim.src call.args call.mem call.world out)
-    (syscallsOk :
-      ∀ steps,
-        sim.fn.run sim.src call.args call.mem call.world steps = some (.returned out) →
-          SyscallsAllowed sim.Allowed sim.src sim.fn call steps) :
-    sim.fn'.Runs sim.dst call.args call.mem call.world out := by
-  obtain ⟨⟨steps, hrun⟩, hres⟩ := runs
-  refine ⟨⟨steps, callServiceFn_sound sim ⟨call, steps, out⟩ hrun (syscallsOk steps hrun)⟩, ?_⟩
-  rw [callServiceFn_results sim.ok]
-  exact hres
 
 end Millipede.Backend

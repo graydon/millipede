@@ -423,18 +423,6 @@ public theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledU
     subst symEq
     exact Or.inr ⟨addr, inC⟩
 
-/-- What `linkUnits` checks of the C functions' bounds: any two units that call a C function
-were compiled against the same declared bounds for it. -/
-public theorem linkUnits_cBounds {toolchain : Toolchain} {units : List CompiledUnit}
-    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
-    (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    ∀ unit ∈ units,
-      ∀ other ∈ units,
-        ∀ sym ∈ unit.cImports,
-          sym ∈ other.cImports → cImportBounds other sym = cImportBounds unit sym :=
-  fun unit unitMem other otherMem sym symIn symInOther =>
-  (checkSymbols_ok links).2 unit unitMem sym symIn |>.2.2 other otherMem symInOther
-
 /-- A true `symbolsApart` check implies no symbol in `syms` shares an address with any C import
 of `units`. -/
 private theorem apart_of_all {addrOf : String → Option Nat} {syms : List String}

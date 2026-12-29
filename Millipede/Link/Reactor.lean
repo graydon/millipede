@@ -679,7 +679,7 @@ public structure StepAnswer (code : ReactorCode L run) (runs : ReactorRun L) (st
 
 /-- Shared context for answering a source reactor transition from a matched state. This is data
 and proof-only evidence bundled together. -/
-private structure AnswerCtx (L : LinkTarget) (run : HeadlineRun) where
+public structure AnswerCtx (L : LinkTarget) (run : HeadlineRun) where
   /-- placed reactor code -/
   code : ReactorCode L run
   /-- target reactor run proofs -/
@@ -986,29 +986,16 @@ private theorem answers_running (ctx : AnswerCtx L run) {root : Core.Val} {world
 `init` or `step` is answered by a run of at least one step with the call's events, cut at the
 first that ends the process, to matched states, within the step bound, keeping the stack pointer
 between the lowest the program reaches and the top of the stack. -/
--- readability-allow: binders (public dot-notation method on ReactorCode)
-public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (assumptions : run.Assumptions L.target) (code : ReactorCode L run)
-    {source next : Reactor.State} {state : L.State} {events : List Event}
-    (matched : code.Match (runs.loopAddr code) source state)
-    (stepped :
-      Reactor.transition Backend.linuxExits (run.meaning run.oracle) run.entry source =
-        some { events, next }) :
-    ∃ (steps : Nat) (state' : L.State), StepAnswer code runs state events next steps state' := by
-  cases source with
-  | ended => simp [Reactor.transition] at stepped
-  | beforeInit root world =>
-    exact
-      answers_beforeInit
-        ⟨code, runs, .beforeInit root world, state, events, next, proved, adds, assumptions,
-          matched, stepped⟩
-        rfl
-  | running root world =>
-    exact
-      answers_running
-        ⟨code, runs, .running root world, state, events, next, proved, adds, assumptions, matched,
-          stepped⟩
-        rfl
+public theorem answers (ctx : AnswerCtx L run) :
+    ∃ (steps : Nat) (state' : L.State),
+      StepAnswer ctx.code ctx.runs ctx.state ctx.events ctx.next steps state' := by
+  cases hSrc : ctx.source with
+  | ended =>
+    have hStep := ctx.stepped
+    rw [hSrc] at hStep
+    simp [Reactor.transition] at hStep
+  | beforeInit root world => exact answers_beforeInit ctx hSrc
+  | running root world => exact answers_running ctx hSrc
 
 /-- The simulation of the source reactor by the machine, with one index: a matched pair answers
 each step with at least one step of the machine. -/
@@ -1019,8 +1006,10 @@ public def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : R
     where
   Index := Unit; order _ _ := False; wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
   Match _ := code.Match (runs.loopAddr code); halted := fun matched ⟨_, eq⟩ => (eq ▸ matched).1
-  step := fun matched stepped =>
-    let ⟨steps, state', ans⟩ := code.answers proved adds runs assumptions matched stepped
+  step := fun {_ source next state events} matched stepped =>
+    let ⟨steps, state', ans⟩ :=
+      ReactorCode.answers
+        ⟨code, runs, source, state, events, next, proved, adds, assumptions, matched, stepped⟩
     ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos⟩
 
 /-- Context for reading stack-pointer bounds off a matched reactor state. This is data and
@@ -1086,14 +1075,18 @@ public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun
     rw [← starts]
     exact ⟨rfl, rfl, rootChk.encoded⟩
   · intro bound hasBound idx src next tgt evs matched stepped
-    obtain ⟨steps, state', ans⟩ := code.answers proved adds runs assumptions matched stepped
+    obtain ⟨steps, state', ans⟩ :=
+      ReactorCode.answers
+        ⟨code, runs, src, tgt, evs, next, proved, adds, assumptions, matched, stepped⟩
     exact ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, ans.withinBound bound hasBound⟩
   · intro bound hasBound
     refine ⟨fun {idx src state} matched => ?_, fun {idx src next tgt evs} matched stepped => ?_⟩
     · exact
         code.stackWithin_of_spIn hasBound
           (ReactorCode.match_spIn ⟨proved, runs, assumptions, code⟩ matched)
-    · obtain ⟨steps, state', ans⟩ := code.answers proved adds runs assumptions matched stepped
+    · obtain ⟨steps, state', ans⟩ :=
+        ReactorCode.answers
+          ⟨code, runs, src, tgt, evs, next, proved, adds, assumptions, matched, stepped⟩
       exact
         ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, fun k _ reached le star =>
           code.stackWithin_of_spIn hasBound (ans.withinStack k reached le (stepN_of_starN star))⟩

@@ -12,8 +12,8 @@ an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`, in wh
 of the image is mapped at its address plus the slide, execution starts at the image's entry plus
 the slide, each import is at its stub plus the slide and the word dyld writes for it comes from
 the background. `ObjectFormat.macho_verified` then proves `ObjectFormat.Verified` for Mach-O.
-`load_disjoint`, `load_bias_aligned`, `load_mappings` and `slotOverlay_outside` record the
-disjointness, alignment, size and address bounds, and non-slot byte preservation of the loader.
+`load_disjoint`, `load_bias_aligned` and `load_mappings` record the disjointness, alignment, and
+size and address bounds of the loader.
 
 The proof follows the loader through the file. `executable_commands` walks the load commands,
 `mapped_commands` finds the image's segment commands among them, `segmentMapping_image` reads
@@ -1260,16 +1260,6 @@ public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loade
   · exact placed _ _
   · simp only [StackPlaced, Loaded.ofSegments, Memory.writable] at placed ⊢
     exact placed _ 0
-
-/-- At any address outside every `slot..slot+8` interval, `slotOverlay` returns the original byte. -/
-theorem slotOverlay_outside {background : Nat → UInt8} {slots : List Nat} {bytes : Nat → UInt8}
-    {addr : Nat} (outside : ∀ slot ∈ slots, addr < slot ∨ slot + 8 ≤ addr) :
-    slotOverlay background slots bytes addr = bytes addr := by
-  suffices slots.any (fun slot => slot ≤ addr && addr < slot + 8) = false by
-    simp [slotOverlay, this]
-  simpa [not_and] using fun slot mem => by
-    have := outside slot mem
-    omega
 
 /-- The Mach-O loader refuses a slide that is not a multiple of the page size, so every
 successful load has a page-aligned load bias. -/

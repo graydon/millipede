@@ -124,27 +124,46 @@ public theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.
   | refl => omega
   | step head _ => exact Or.inr ⟨_, _, head⟩
 
+/-- A finished run of `sem` starting from `first`. This is a mix of data and proof-only
+evidence. -/
+public structure RunFrom (sem : Semantics) (first : sem.State) where
+  /-- number of steps taken -/
+  steps : Nat
+  /-- emitted event trace -/
+  trace : List Event
+  /-- final state reached -/
+  last : sem.State
+  /-- derivation of the run -/
+  run : sem.StarN steps first trace last
+
 /-- Two runs of a deterministic semantics from one state agree, so the shorter one is a prefix of
 the longer. The longer goes on from where the shorter stops, and its trace extends the shorter's. -/
--- readability-allow: binders (public theorem on deterministic StarN runs)
-public theorem StarN.prefix {sem : Semantics} (det : sem.Deterministic) {short long : Nat}
-    {first lastShort lastLong : sem.State} {traceShort traceLong : List Event}
-    (runShort : sem.StarN short first traceShort lastShort)
-    (runLong : sem.StarN long first traceLong lastLong) (le : short ≤ long) :
+public theorem StarN.prefix {sem : Semantics} (det : sem.Deterministic) {first : sem.State}
+    (shortRun longRun : RunFrom sem first) (le : shortRun.steps ≤ longRun.steps) :
     ∃ rest : List Event,
-      sem.StarN (long - short) lastShort rest lastLong ∧ traceLong = traceShort ++ rest := by
-  induction runShort generalizing long traceLong with
-  | refl => exact ⟨traceLong, by simpa using runLong, rfl⟩
-  | step headShort _ ih =>
-    cases runLong with
-    | refl => omega
-    | step headLong tailLong =>
-      -- the first steps agree, so the rest follows from the runs after them
-      obtain ⟨sameEvents, sameNext⟩ := det.step headShort headLong
-      subst sameEvents sameNext
-      obtain ⟨rest, restRun, restTrace⟩ := ih tailLong (by omega)
-      refine ⟨rest, by simpa [Nat.add_sub_add_right] using restRun, ?_⟩
-      simp [restTrace]
+      sem.StarN (longRun.steps - shortRun.steps) shortRun.last rest longRun.last ∧
+        longRun.trace = shortRun.trace ++ rest := by
+  have go :
+    ∀ {short long : Nat} {first lastShort lastLong : sem.State} {traceShort traceLong : List Event},
+      sem.StarN short first traceShort lastShort →
+        sem.StarN long first traceLong lastLong →
+        short ≤ long →
+        ∃ rest : List Event,
+          sem.StarN (long - short) lastShort rest lastLong ∧ traceLong = traceShort ++ rest := by
+    intro short long first lastShort lastLong traceShort traceLong runShort runLong hle
+    induction runShort generalizing long traceLong with
+    | refl => exact ⟨traceLong, by simpa using runLong, rfl⟩
+    | step headShort _ ih =>
+      cases runLong with
+      | refl => omega
+      | step headLong tailLong =>
+        -- the first steps agree, so the rest follows from the runs after them
+        obtain ⟨sameEvents, sameNext⟩ := det.step headShort headLong
+        subst sameEvents sameNext
+        obtain ⟨rest, restRun, restTrace⟩ := ih tailLong (by omega)
+        refine ⟨rest, by simpa [Nat.add_sub_add_right] using restRun, ?_⟩
+        simp [restTrace]
+  exact go shortRun.run longRun.run le
 
 /-- A halted state of a deterministic semantics has only the empty run. -/
 theorem StarN.of_halted {sem : Semantics} {steps : Nat} {first last : sem.State}
@@ -366,7 +385,10 @@ theorem catchUp {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Dete
       · obtain ⟨ans, hAns⟩ := stepAnswer ⟨index, source, next, target, events, matched, step⟩
         by_cases within : ans.steps ≤ steps
         · -- the answer is a prefix of the given run: catch up from the new matched pair
-          obtain ⟨remaining, remainingRun, traceEq⟩ := StarN.prefix det hAns.run run within
+          obtain ⟨remaining, remainingRun, traceEq⟩ :=
+            StarN.prefix det ⟨ans.steps, events, ans.state, hAns.run⟩ ⟨steps, trace, last, run⟩
+              within
+          dsimp only at remainingRun traceEq
           have recurse : ∃ meet : MeetPoint sim, sim.CaughtUp next last remaining meet := by
             by_cases zero : ans.steps = 0
             · rw [zero, Nat.sub_zero] at remainingRun
@@ -381,7 +403,10 @@ theorem catchUp {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Dete
           refine ⟨meet, ⟨⟨sourceSteps + 1, ?_⟩, caught.targetRun, caught.matched⟩⟩
           simpa [traceEq] using StarN.step step sourceRun
         · -- the answer runs past the end of the given run, and there they meet
-          obtain ⟨rest, restRun, eventsEq⟩ := StarN.prefix det run hAns.run (by omega)
+          obtain ⟨rest, restRun, eventsEq⟩ :=
+            StarN.prefix det ⟨steps, trace, last, run⟩ ⟨ans.steps, events, ans.state, hAns.run⟩
+              (show steps ≤ ans.steps by omega)
+          dsimp only at restRun eventsEq
           exact
             ⟨⟨ans.index, next, ans.state, rest⟩,
               ⟨⟨1, by
@@ -623,28 +648,56 @@ public structure CostRunAnswer {src tgt : Semantics} (sim : ForwardSim src tgt) 
   /-- the target step count stays within the total source cost -/
   within : result.steps ≤ total
 
+/-- A costed source run starting from a state matched with a target state. This is a mix of data
+and proof-only evidence. -/
+public structure MatchedCostRun {src tgt : Semantics} (sim : ForwardSim src tgt)
+    (cost : src.State → Nat) where
+  /-- simulation index at the start of the run -/
+  index : sim.Index
+  /-- starting source state -/
+  source : src.State
+  /-- ending source state -/
+  last : src.State
+  /-- starting target state -/
+  target : tgt.State
+  /-- trace emitted by the source run -/
+  trace : List Event
+  /-- total source cost of the run -/
+  total : Nat
+  /-- starting states match -/
+  matched : sim.Match index source target
+  /-- derivation of the costed source run -/
+  run : CostRun src cost source trace last total
+
 /-- A source run of total cost `total` is answered by a target run of at most `total` steps
 that ends matched, when the simulation is bounded by the cost. This carries a per-step bound
 computed from the source to the target. -/
--- readability-allow: binders (public theorem consumed by Link/Compose.lean)
 public theorem BoundedBy.costRun {src tgt : Semantics} {sim : ForwardSim src tgt}
-    {cost : src.State → Nat} (bounded : sim.BoundedBy cost) {index : sim.Index}
-    {source last : src.State} {target : tgt.State} {trace : List Event} {total : Nat}
-    (matched : sim.Match index source target) (run : CostRun src cost source trace last total) :
-    ∃ result : TargetEnd sim, sim.CostRunAnswer last target trace total result := by
-  induction run generalizing index target with
-  | refl => exact ⟨⟨index, 0, target⟩, ⟨StarN.refl _, matched, Nat.zero_le _⟩⟩
-  | step head _
-    ih =>
-    obtain ⟨first, firstAns⟩ := boundedStepAnswer bounded ⟨index, _, _, target, _, matched, head⟩
-    obtain ⟨rest, restAns⟩ := ih firstAns.matched
-    exact
-      ⟨⟨rest.index, first.steps + rest.steps, rest.state⟩,
-        ⟨StarN.trans firstAns.run restAns.run, restAns.matched, by
-          have h1 := firstAns.within
-          have h2 := restAns.within
-          dsimp only at h1 ⊢
-          omega⟩⟩
+    {cost : src.State → Nat} (bounded : sim.BoundedBy cost) (matchedRun : MatchedCostRun sim cost) :
+    ∃ result : TargetEnd sim,
+      sim.CostRunAnswer matchedRun.last matchedRun.target matchedRun.trace matchedRun.total
+        result := by
+  have go :
+    ∀ {index : sim.Index} {source last : src.State} {target : tgt.State} {trace : List Event}
+      {total : Nat},
+      sim.Match index source target →
+        CostRun src cost source trace last total →
+        ∃ result : TargetEnd sim, sim.CostRunAnswer last target trace total result := by
+    intro index source last target trace total matched run
+    induction run generalizing index target with
+    | refl => exact ⟨⟨index, 0, target⟩, ⟨StarN.refl _, matched, Nat.zero_le _⟩⟩
+    | step head _
+      ih =>
+      obtain ⟨first, firstAns⟩ := boundedStepAnswer bounded ⟨index, _, _, target, _, matched, head⟩
+      obtain ⟨rest, restAns⟩ := ih firstAns.matched
+      exact
+        ⟨⟨rest.index, first.steps + rest.steps, rest.state⟩,
+          ⟨StarN.trans firstAns.run restAns.run, restAns.matched, by
+            have h1 := firstAns.within
+            have h2 := restAns.within
+            dsimp only at h1 ⊢
+            omega⟩⟩
+  exact go matchedRun.matched matchedRun.run
 
 /-- Each source run from a matched pair of `n` steps is answered by a target run of at most
 `n * bound` steps, when each source step is answered by at most `bound` steps. This is the step
@@ -679,14 +732,26 @@ private theorem BoundedBy.starMatch {src tgt : Semantics} {sim : ForwardSim src 
         omega
   exact go r.matched r.run
 
+/-- Two composable forward simulations from `first` through `middle` to `last`. This is a mix of
+data and proof-only evidence. -/
+public structure SimChain where
+  /-- source semantics of the first simulation -/
+  first : Semantics
+  /-- intermediate semantics shared by both simulations -/
+  middle : Semantics
+  /-- target semantics of the second simulation -/
+  last : Semantics
+  /-- forward simulation from `first` to `middle` -/
+  sim₁ : ForwardSim first middle
+  /-- forward simulation from `middle` to `last` -/
+  sim₂ : ForwardSim middle last
+
 /-- Step bounds compose under `ForwardSim.comp`. When the first simulation answers a step from
 `source` with at most `cost source` middle steps and the second answers each middle step with at
 most `bound` steps, their composition answers it with at most `cost source * bound` steps. -/
--- readability-allow: binders (public theorem on composed BoundedBy simulations)
-public theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim first middle}
-    {sim₂ : ForwardSim middle last} {cost : first.State → Nat} {bound : Nat}
-    (bounded₁ : sim₁.BoundedBy cost) (bounded₂ : sim₂.BoundedBy fun _ => bound) :
-    (sim₁.comp sim₂).BoundedBy fun source => cost source * bound := by
+public theorem BoundedBy.comp (chain : SimChain) {cost : chain.first.State → Nat} {bound : Nat}
+    (bounded₁ : chain.sim₁.BoundedBy cost) (bounded₂ : chain.sim₂.BoundedBy fun _ => bound) :
+    (chain.sim₁.comp chain.sim₂).BoundedBy fun source => cost source * bound := by
   rintro ⟨index₂, index₁⟩ source next target events ⟨between, matched₁, matched₂⟩ step
   obtain ⟨mid, midAns⟩ :=
     boundedStepAnswer bounded₁ ⟨index₁, source, next, between, events, matched₁, step⟩
@@ -776,7 +841,10 @@ public theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt}
         · -- the state lies on the answer
           exact hAns.along steps trace last within run
         · -- the answer is a prefix of the given run: go on from the next matched pair
-          obtain ⟨remaining, remainingRun, -⟩ := StarN.prefix det hAns.run run (by omega)
+          obtain ⟨remaining, remainingRun, -⟩ :=
+            StarN.prefix det ⟨ans.steps, events, ans.state, hAns.run⟩ ⟨steps, trace, last, run⟩
+              (show ans.steps ≤ steps by omega)
+          dsimp only at remainingRun
           by_cases zero : ans.steps = 0
           · rw [zero, Nat.sub_zero] at remainingRun
             exact

@@ -354,17 +354,30 @@ public def ExpList.externs : ExpList → List ExternName
   | .cons arm rest => arm.externs ++ rest.externs
 end
 
+/-- Inputs to one extern call evaluated in a Core context. This is data. -/
+public structure ExternCallSite where
+  /-- the evaluation context -/
+  ctx : Ctx
+  /-- the extern being called -/
+  name : ExternName
+  /-- the extern's signature -/
+  sig : Sig
+  /-- the argument values passed to the extern -/
+  passed : List Val
+  /-- the world before the call -/
+  world : World
+
 /-- An extern call appends one event, a call of that extern. -/
--- readability-allow: binders (public API matching Ctx.callExtern's 5-argument signature)
-public theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
-    {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
-    ∃ event : Event, event.call.name = name ∧ r.world = world ++ [event] := by
-  unfold Ctx.callExtern at h
-  cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
+public theorem Ctx.callExtern_event (site : ExternCallSite) {result : CallResult}
+    (called : site.ctx.callExtern site.name site.sig site.passed site.world = some result) :
+    ∃ event : Event, event.call.name = site.name ∧ result.world = site.world ++ [event] := by
+  unfold Ctx.callExtern at called
+  cases hName : site.name <;> simp only [hName, Bool.true_or, Bool.false_or] at called <;>
+    (repeat' split at called) <;>
     first
-    | ( obtain rfl := Option.some.inj h
+    | ( obtain rfl := Option.some.inj called
         exact ⟨_, rfl, rfl⟩)
-    | cases h
+    | cases called
 
 /-- Iterating a loop body that keeps a relation of worlds keeps it. -/
 private theorem Exp.iterate_keeps {keep : World → World → Prop} (order : WorldOrder keep)
@@ -569,7 +582,7 @@ public theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : 
     (called : f.meaning ctx args world = some r) : world <+: r.world :=
   Fn.meaning_keeps ⟨List.prefix_refl, List.IsPrefix.trans⟩ appends
     (fun name _ sig passed w res h => by
-      obtain ⟨_, _, eq⟩ := Ctx.callExtern_event h
+      obtain ⟨_, _, eq⟩ := Ctx.callExtern_event ⟨ctx, name, sig, passed, w⟩ h
       rw [eq]
       exact List.prefix_append _ _)
     called
@@ -599,7 +612,7 @@ public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx
     World.AppendsOnly allowed world r.world :=
   Fn.meaning_keeps (World.appendsOnly_order allowed) fns
     (fun name member sig passed w res h => by
-      obtain ⟨event, named, eq⟩ := Ctx.callExtern_event h
+      obtain ⟨event, named, eq⟩ := Ctx.callExtern_event ⟨ctx, name, sig, passed, w⟩ h
       exact ⟨[event], eq, by simp [named, externs name member]⟩)
     called
 

@@ -81,11 +81,24 @@ public theorem AgreeAccessible.holdsBytes {mem mem' : Memory} (agree : AgreeAcce
     · simp [agree.writable, writable]
     · simp [agree.writable, writable, agree.readBytes (Memory.readable_of_writable writable)]
 
+/-- Inputs of a single parameter view in `Lower.paramView`. This is data. -/
+public structure ParamViewInput where
+  /-- target word width -/
+  width : Core.Width
+  /-- calling-convention class of the parameter -/
+  cls : ParamClass
+  /-- Core type of the parameter -/
+  ty : Core.Ty
+  /-- Core argument value -/
+  val : Core.Val
+  /-- machine words passed for the parameter -/
+  words : List Nat
+
 /-- A parameter's view is the same in two memories that agree where the first is accessible. -/
--- readability-allow: binders (public theorem preserving existing positional argument order)
 public theorem AgreeAccessible.paramView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
-    (width : Core.Width) (cls : ParamClass) (ty : Core.Ty) (v : Core.Val) (words : List Nat) :
-    Lower.paramView width mem' cls ty v words = Lower.paramView width mem cls ty v words := by
+    (input : ParamViewInput) :
+    Lower.paramView input.width mem' input.cls input.ty input.val input.words =
+      Lower.paramView input.width mem input.cls input.ty input.val input.words := by
   unfold Lower.paramView
   split <;> simp only [agree.holdsBytes]
 
@@ -99,7 +112,9 @@ public theorem AgreeAccessible.argsView {mem mem' : Memory} (agree : AgreeAccess
   | [], [], [], [] => rfl
   | [], [], [], _ :: _ => rfl
   | cls :: classes, ty :: tys, v :: vals, words => by
-    simp only [Lower.argsView, agree.paramView, agree.argsView width classes tys vals]
+    simp only [Lower.argsView,
+      agree.paramView ⟨width, cls, ty, v, words.take (ParamClass.wordCount cls)⟩,
+      agree.argsView width classes tys vals]
   | [], _ :: _, _, _ => by simp [Lower.argsView]
   | [], [], _ :: _, _ => by simp [Lower.argsView]
   | _ :: _, [], _, _ => by simp [Lower.argsView]
@@ -613,27 +628,48 @@ public theorem core_realises_of_flat {L : LinkTarget} {hbits : L.width.bits = L.
     Represents.of_agree (mem := linMem) (mem' := flatMem) rfl memFacts.outside outRepresents
   simpa only [castOutcome, cast_cast_symm hbits out] using hrep
 
+/-- Inputs and compilation premises for `core_realises`. This is a mix of data and proof-only
+evidence. -/
+public structure CoreCompileSite (L : LinkTarget) (proved : L.Facts) where
+  /-- Core evaluation context -/
+  core : Core.Ctx
+  /-- Core function being compiled -/
+  fn : Core.Fn
+  /-- lowered Flat function -/
+  flatFn : Flat.Fn
+  /-- register-allocated Lin function -/
+  allocated : Lin.Fn (Lin.Loc L.Reg)
+  /-- target machine environment -/
+  env : L.Env
+  /-- linked placement of code and symbols -/
+  placement : Backend.Placement
+  /-- call environment for callee meanings -/
+  calls : CallEnv L.wordBits
+  /-- the function passes lowering, backend passes, and emission -/
+  compiled :
+    CoreCompiled (L.width_bits proved.wordBits_eq) core fn flatFn allocated env placement calls
+  /-- every called symbol in `allocated.code` realises its meaning -/
+  callees :
+    L.CalleesRealise env placement calls (Backend.callSyms allocated.code) allocated.hiddenCalls
+
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
 symbols it calls realise theirs. It is `core_realises_of_flat` with the machine run `flat_realises`
 gives. -/
--- readability-allow: binders (public API checked by Axioms.lean)
 public theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
-    {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
-    (compiled :
-      CoreCompiled (L.width_bits proved.wordBits_eq) core f flatFn allocated env placement calls)
-    (callees :
-      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-        allocated.hiddenCalls) :
-    RealisesCore L (L.width_bits proved.wordBits_eq) env placement.code placement.codeBase
-      (L.stackNeed placement allocated) none f.sig (f.meaning core) :=
-  core_realises_of_flat lower ⟨core, f, flatFn, allocated, env, placement, calls, fun _ => none⟩
-    compiled
+    (site : CoreCompileSite L proved) :
+    RealisesCore L (L.width_bits proved.wordBits_eq) site.env site.placement.code
+      site.placement.codeBase (L.stackNeed site.placement site.allocated) none site.fn.sig
+      (site.fn.meaning site.core) :=
+  core_realises_of_flat lower
+    ⟨site.core, site.fn, site.flatFn, site.allocated, site.env, site.placement, site.calls, fun _ =>
+      none⟩
+    site.compiled
     fun _ entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined ran _ =>
     by
     obtain ⟨steps, final, hFlat⟩ :=
-      flat_realises proved compiled.compiled callees entry sp retAddr args linMem hidden out codeIn
-        entryOk view defined ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
+      flat_realises ⟨L, site.flatFn, site.allocated, site.env, site.placement, site.calls⟩ proved
+        site.compiled.compiled site.callees entry sp retAddr args linMem hidden out codeIn entryOk
+        view defined ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
     exact ⟨steps, final, ⟨hFlat.1, hFlat.2.1, hFlat.2.2, fun _ none => by cases none⟩⟩
 
 end Millipede.Link

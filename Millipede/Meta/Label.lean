@@ -1136,10 +1136,4 @@ def auditConstantTime (env : Environment) (roots : List Name) : Except String (L
     audited := audited.push fn
   return audited.toList
 
-/-- Run both `auditReleases` and `auditConstantTime` over the transitive closure of `roots`. -/
-def auditProgram (env : Environment) (roots releaseAllowlist : List Name) :
-    Except String (List Name) := do
-  auditReleases env roots releaseAllowlist
-  auditConstantTime env roots
-
 end Millipede.Meta
