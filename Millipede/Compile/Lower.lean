@@ -1644,15 +1644,18 @@ public theorem lowerExp_atom (scope : Scope) (a : Atom) (dest : Dest) :
         return seqs [.tick 1, code, ← copy scope.width ty src dest]) :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a binary operation. -/
 public theorem lowerExp_bin {scope : Scope} {op : BinOp} {ty : Scalar} {lhs rhs : Atom}
     {dest : Dest} : lowerExp scope (.bin op ty lhs rhs) dest = lowerBin scope op ty lhs rhs dest :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a checked arithmetic operation. -/
 public theorem lowerExp_checked {scope : Scope} {op : CheckedOp} {ty : Scalar} {lhs rhs : Atom}
     {dest : Dest} :
     lowerExp scope (.checked op ty lhs rhs) dest = lowerChecked scope op ty lhs rhs dest :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a unary operation. -/
 public theorem lowerExp_un {scope : Scope} {op : UnOp} {ty : Scalar} {arg : Atom} {dest : Dest} :
     lowerExp scope (.un op ty arg) dest = lowerUn scope op ty arg dest :=
   rfl
@@ -1677,6 +1680,7 @@ public theorem lowerExp_borrow2 (scope : Scope) (p q : Place) (dest : Dest) :
     lowerExp scope (.borrow2 p q) dest = lowerBorrow2 scope p q dest :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a slice expression. -/
 public theorem lowerExp_slice {scope : Scope} {mut_ : Bool} {p : Place} {lo hi : Atom}
     {dest : Dest} : lowerExp scope (.slice mut_ p lo hi) dest = lowerSlice scope p lo hi dest :=
   rfl
@@ -1689,10 +1693,12 @@ public theorem lowerExp_mk (scope : Scope) (ty : Ty) (args : List Atom) (dest : 
     lowerExp scope (.mk ty args) dest = lowerMk scope ty args dest :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on an enum constructor. -/
 public theorem lowerExp_ctor {scope : Scope} {ty : Ty} {tag : Nat} {payload : Atom} {dest : Dest} :
     lowerExp scope (.ctor ty tag payload) dest = lowerCtor scope ty tag payload dest :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a function, extern C, or system call. -/
 public theorem lowerExp_call {scope : Scope} {callee : Callee} {sig : Sig} {args : List Atom}
     {dest : Dest} :
     lowerExp scope (.call callee sig args) dest =
@@ -1752,6 +1758,7 @@ public theorem lowerExp_matchEnum (scope : Scope) (scrut : Place) (arms : ExpLis
           refuse "a match on a value that is not an enum in memory") :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a `switch` expression. -/
 public theorem lowerExp_switch {scope : Scope} {scrut : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} {dest : Dest} :
     lowerExp scope (.switch scrut cases arms dflt) dest =
@@ -1769,6 +1776,7 @@ public theorem lowerExp_switch {scope : Scope} {scrut : Atom} {cases : List Nat}
           return seqs [.tick 1, c, chain]) :=
   rfl
 
+/-- Unfolding equation for `lowerExp` on a `loop` expression. -/
 public theorem lowerExp_loop {scope : Scope} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     {dest : Dest} :
     lowerExp scope (.loop ty lo hi limit body) dest =
@@ -1864,11 +1872,13 @@ public theorem lowerExp_ret (scope : Scope) (a : Atom) (dest : Dest) :
         return seqs [.tick 1, c, ← emitReturn scope src]) :=
   rfl
 
+/-- Unfolding equation for `lowerArms` on an empty arm list. -/
 public theorem lowerArms_nil {scope : Scope} {payloads : TyList} {k : Nat} {tag : Flat.Operand}
     {payload : Src} {dest : Dest} :
     lowerArms scope payloads .nil k tag payload dest = refuse "a match without arms" :=
   rfl
 
+/-- Unfolding equation for `lowerArms` on a non-empty arm list. -/
 -- readability-allow: binders (equation lemma for 7-argument mutual function lowerArms used by LowerSim* and LowerCtExpr)
 public theorem lowerArms_cons {scope : Scope} {payloads : TyList} {arm : Exp} {rest : ExpList}
     {k : Nat} {tag : Flat.Operand} {payload : Src} {dest : Dest} :
@@ -1896,22 +1906,26 @@ public theorem lowerArms_cons {scope : Scope} {payloads : TyList} {arm : Exp} {r
           return seqs [tc, .ite test armCode others]) :=
   rfl
 
+/-- Unfolding equation for `lowerCases` when both case values and arms are empty. -/
 public theorem lowerCases_nil_nil (scope : Scope) (dflt : Flat.Stmt) (op : Flat.Operand)
     (dest : Dest) : lowerCases scope [] .nil dflt op dest = return dflt :=
   rfl
 
+/-- Unfolding equation for `lowerCases` when case values are exhausted before arms. -/
 public theorem lowerCases_nil_cons {scope : Scope} {arm : Exp} {rest : ExpList} {dflt : Flat.Stmt}
     {op : Flat.Operand} {dest : Dest} :
     lowerCases scope [] (.cons arm rest) dflt op dest =
       refuse "a switch with different numbers of cases and arms" :=
   rfl
 
+/-- Unfolding equation for `lowerCases` when arms are exhausted before case values. -/
 public theorem lowerCases_cons_nil {scope : Scope} {c : Nat} {cs : List Nat} {dflt : Flat.Stmt}
     {op : Flat.Operand} {dest : Dest} :
     lowerCases scope (c :: cs) .nil dflt op dest =
       refuse "a switch with different numbers of cases and arms" :=
   rfl
 
+/-- Unfolding equation for `lowerCases` on a matching head case value and arm. -/
 -- readability-allow: binders (equation lemma for 7-argument mutual function lowerCases used by LowerSim* and LowerCtExpr)
 public theorem lowerCases_cons_cons {scope : Scope} {c : Nat} {cs : List Nat} {arm : Exp}
     {rest : ExpList} {dflt : Flat.Stmt} {op : Flat.Operand} {dest : Dest} :

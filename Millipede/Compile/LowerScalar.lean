@@ -234,45 +234,57 @@ private theorem word_i32_mod64 {b : Nat} (hb : b < 32) :
   simp only [Scalar.word, h64]
   split <;> omega
 
-/-- Inputs for an `Int32` binary operation on a 64-bit target. This is data. -/
-private structure I32BinCase where
+/-- Inputs for a binary operation on any single-word scalar type. This is data. -/
+private structure ScalarBinCase where
   /-- the Core binary operator -/
   op : Core.BinOp
+  /-- the operand scalar type -/
+  ty : Scalar
   /-- the left operand's natural number -/
-  a : Nat
+  lhs : Nat
   /-- the right operand's natural number -/
-  b : Nat
+  rhs : Nat
   /-- the Core result value -/
-  v : Val
+  result : Val
 
-/-- Both operands of an `Int32` binary operation lie below `2 ^ 32`. This is proof-only evidence. -/
-private structure I32BinBounds (c : I32BinCase) : Prop where
-  /-- the left operand fits in 32 bits -/
-  ha : c.a < 2 ^ 32
-  /-- the right operand fits in 32 bits -/
-  hb : c.b < 2 ^ 32
+/-- Both operands of a binary operation lie below the scalar type's modulus. This is proof-only
+evidence. -/
+private structure OperandBounds (width : Width) (ty : Scalar) (bin : ScalarBinCase) : Prop where
+  /-- the left operand lies below the scalar's modulus -/
+  lhsLt : bin.lhs < ty.size width
+  /-- the right operand lies below the scalar's modulus -/
+  rhsLt : bin.rhs < ty.size width
+
+/-- Side conditions for a single-word binary operation that is not 32-bit signed on 64-bit. This
+is proof-only evidence. -/
+private structure ScalarBinBounds (width : Width) (bin : ScalarBinCase) : Prop extends
+    OperandBounds width bin.ty bin where
+  /-- the type is not `Int32` on a 64-bit target -/
+  notNarrowSigned : ¬(bin.ty = .i32 ∧ width.bits = 64)
+  /-- the scalar fits in one machine word -/
+  fitsWord : bin.ty.bytes width ≤ width.bytes
 
 /-- Signed 32-bit addition, subtraction, and multiplication on 64-bit words match Core. -/
-private theorem binWord_i32_arith (c : I32BinCase) (hop : c.op = .add ∨ c.op = .sub ∨ c.op = .mul)
-    (h : c.op.applySigned .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
+private theorem binWord_i32_arith (bin : ScalarBinCase)
+    (hop : bin.op = .add ∨ bin.op = .sub ∨ bin.op = .mul)
+    (h : bin.op.applySigned .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
   have h_ofNat :
     ∀ (s : Scalar) (n : Nat),
       BitVec.ofNat Width.w64.bits (s.word .w64 n) = BitVec.ofInt Width.w64.bits (s.toInt .w64 n) :=
     ofNat_word64
-  rcases c with ⟨op, a, b, v⟩
-  dsimp only at hop h ⊢
-  rcases hop with rfl | rfl | rfl
+  rcases hop with hop | hop | hop
   all_goals
+    rw [hop] at h ⊢
     simp only [BinOp.applySigned, Scalar.result] at h
     split at h
     rotate_left
     · cases h
     rename_i hc
-    obtain rfl := Option.some.inj h
+    rw [← Option.some.inj h]
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval]
     rw [h_ofNat, h_ofNat, h_ofNat, Scalar.toInt_ofInt hc]
   · exact (BitVec.ofInt_add _ _).symm
@@ -280,12 +292,12 @@ private theorem binWord_i32_arith (c : I32BinCase) (hop : c.op = .add ∨ c.op =
   · exact (BitVec.ofInt_mul _ _).symm
 
 /-- Signed division, remainder, and arithmetic right shift on sign-extended 64-bit `Int32` words. -/
-private theorem binWord_i32_divModShr (c : I32BinCase) (bnds : I32BinBounds c)
-    (hop : c.op = .div ∨ c.op = .mod ∨ c.op = .shr)
-    (h : c.op.applySigned .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
+private theorem binWord_i32_divModShr (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (hop : bin.op = .div ∨ bin.op = .mod ∨ bin.op = .shr)
+    (h : bin.op.applySigned .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
   have hb64 : Width.bytes .w64 = 8 := rfl
   have hlt48 : (4 < 8) ↔ True := by decide
@@ -297,37 +309,37 @@ private theorem binWord_i32_divModShr (c : I32BinCase) (bnds : I32BinBounds c)
     canonWord_i32
   have h_toNat_mod32 : ∀ w : BitVec Width.w64.bits, w.toNat % 2 ^ 32 = (w.toInt % 2 ^ 32).toNat :=
     toNat_mod32
-  rcases c with ⟨op, a, b, v⟩
-  have ha : a < 2 ^ 32 := bnds.ha
-  have hb : b < 2 ^ 32 := bnds.hb
-  clear bnds
-  dsimp only at hop h ⊢
+  have ha : bin.lhs < 2 ^ 32 := bounds.lhsLt
+  have hb : bin.rhs < 2 ^ 32 := bounds.rhsLt
   have xa :
-    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a)).toInt = Scalar.toInt .w64 .i32 a :=
-    toInt_word_i32 a ha
+    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs)).toInt =
+      Scalar.toInt .w64 .i32 bin.lhs :=
+    toInt_word_i32 bin.lhs ha
   have xb :
-    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)).toInt = Scalar.toInt .w64 .i32 b :=
-    toInt_word_i32 b hb
-  have y0 : Scalar.toInt .w64 .i32 b ≠ 0 → b ≠ 0 := fun hne hz => by
-    subst hz
+    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)).toInt =
+      Scalar.toInt .w64 .i32 bin.rhs :=
+    toInt_word_i32 bin.rhs hb
+  have y0 : Scalar.toInt .w64 .i32 bin.rhs ≠ 0 → bin.rhs ≠ 0 := fun hne hz => by
+    rw [hz] at hne
     simp [toInt_i32] at hne
   have hite {f : BitVec Width.w64.bits → BitVec Width.w64.bits → BitVec Width.w64.bits}
-    (hb0 : b ≠ 0) :
-    (if BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b) = 0 then 0
+    (hb0 : bin.rhs ≠ 0) :
+    (if BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs) = 0 then 0
       else
-        f (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a))
-          (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b))) =
-      f (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) :=
+        f (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+          (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs))) =
+      f (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) :=
     ite_eq_right (word_i32_ne_zero hb hb0)
-  rcases hop with rfl | rfl | rfl
+  rcases hop with hop | hop | hop
   all_goals
+    rw [hop] at h ⊢
     simp only [BinOp.applySigned, Scalar.result] at h
     split at h
     rotate_left
     · cases h
     rename_i hc
-    obtain rfl := Option.some.inj h
+    rw [← Option.some.inj h]
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, hsgn, Scalar.bytes, hb64,
       hlt48, ↓reduceIte]
     rw [hcw]
@@ -340,40 +352,55 @@ private theorem binWord_i32_divModShr (c : I32BinCase) (bnds : I32BinBounds c)
   · simp only [bne_iff_ne, ne_eq] at hc
     rw [hite (f := BitVec.srem) (y0 hc), h_toNat_mod32, BitVec.toInt_srem, xa, xb]
     rfl
-  · have hsh : (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)).toNat % Width.w64.bits = b :=
+  · have hsh :
+      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)).toNat % Width.w64.bits =
+        bin.rhs :=
       word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true hc)
     rw [hsh, h_toNat_mod32, BitVec.toInt_sshiftRight, xa]
     rfl
 
 /-- On a 64-bit target the Flat code of a signed operation on two `Int32` words leaves the word of
 the Core result. -/
-private theorem binWord_i32_signed (c : I32BinCase) (bnds : I32BinBounds c)
-    (hs : c.op.isSigned = true) (h : c.op.applySigned .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
+private theorem binWord_i32_signed (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (hs : bin.op.isSigned = true)
+    (h : bin.op.applySigned .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
-  rcases c with ⟨op, a, b, v⟩
-  have ha : a < 2 ^ 32 := bnds.ha
-  have hb : b < 2 ^ 32 := bnds.hb
-  dsimp only at hs h ⊢
-  cases op <;> simp only [BinOp.isSigned] at hs <;> try cases hs
-  case add => exact binWord_i32_arith ⟨.add, a, b, v⟩ (.inl rfl) h
-  case sub => exact binWord_i32_arith ⟨.sub, a, b, v⟩ (.inr (.inl rfl)) h
-  case mul => exact binWord_i32_arith ⟨.mul, a, b, v⟩ (.inr (.inr rfl)) h
-  case div => exact binWord_i32_divModShr ⟨.div, a, b, v⟩ bnds (.inl rfl) h
-  case mod => exact binWord_i32_divModShr ⟨.mod, a, b, v⟩ bnds (.inr (.inl rfl)) h
-  case shr => exact binWord_i32_divModShr ⟨.shr, a, b, v⟩ bnds (.inr (.inr rfl)) h
+  have ha : bin.lhs < 2 ^ 32 := bounds.lhsLt
+  have hb : bin.rhs < 2 ^ 32 := bounds.rhsLt
+  cases hop : bin.op <;> simp only [hop, BinOp.isSigned] at hs <;> try cases hs
+  case add =>
+    rw [← hop]
+    exact binWord_i32_arith bin (.inl hop) h
+  case sub =>
+    rw [← hop]
+    exact binWord_i32_arith bin (.inr (.inl hop)) h
+  case mul =>
+    rw [← hop]
+    exact binWord_i32_arith bin (.inr (.inr hop)) h
+  case div =>
+    rw [← hop]
+    exact binWord_i32_divModShr bin bounds (.inl hop) h
+  case mod =>
+    rw [← hop]
+    exact binWord_i32_divModShr bin bounds (.inr (.inl hop)) h
+  case shr =>
+    rw [← hop]
+    exact binWord_i32_divModShr bin bounds (.inr (.inr hop)) h
   case lt | le =>
-    clear bnds
+    rw [hop] at h
     have xa :
-      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a)).toInt = Scalar.toInt .w64 .i32 a :=
-      toInt_word_i32 a ha
+      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs)).toInt =
+        Scalar.toInt .w64 .i32 bin.lhs :=
+      toInt_word_i32 bin.lhs ha
     have xb :
-      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)).toInt = Scalar.toInt .w64 .i32 b :=
-      toInt_word_i32 b hb
+      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)).toInt =
+        Scalar.toInt .w64 .i32 bin.rhs :=
+      toInt_word_i32 bin.rhs hb
     simp only [BinOp.applySigned, Option.some.injEq] at h
-    subst h
+    rw [← h]
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed, ↓reduceIte,
       ne_eq, reduceCtorEq, not_false_eq_true, Scalar.word_of_ne]
     split <;> rename_i hc <;> (try rw [BitVec.slt_iff_toInt_lt, xa, xb] at hc) <;>
@@ -383,38 +410,40 @@ private theorem binWord_i32_signed (c : I32BinCase) (bnds : I32BinBounds c)
 
 /-- On a 64-bit target the Flat code of `eq` or `ne` on two `Int32` words leaves the word of the
 Core result. -/
-private theorem binWord_i32_eq (c : I32BinCase) (bnds : I32BinBounds c)
-    (he : c.op = .eq ∨ c.op = .ne) (h : c.op.applyNat .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
+private theorem binWord_i32_eq (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (he : bin.op = .eq ∨ bin.op = .ne)
+    (h : bin.op.applyNat .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
-  rcases c with ⟨op, a, b, v⟩
-  have la := word_i32_lt bnds.ha
-  have lb := word_i32_lt bnds.hb
-  clear bnds
-  dsimp only at he h ⊢
-  have hne : (Scalar.word .w64 .i32 a = Scalar.word .w64 .i32 b) ↔ a = b := by
+  have la := word_i32_lt bounds.lhsLt
+  have lb := word_i32_lt bounds.rhsLt
+  have hne :
+    (Scalar.word .w64 .i32 bin.lhs = Scalar.word .w64 .i32 bin.rhs) ↔ bin.lhs = bin.rhs := by
+    have ha : bin.lhs < 2 ^ 32 := bounds.lhsLt
+    have hb : bin.rhs < 2 ^ 32 := bounds.rhsLt
     simp only [Scalar.word, h64]
     split <;> split <;> omega
   have heq :
-    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a) =
-        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) ↔
-      a = b :=
+    (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs) =
+        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) ↔
+      bin.lhs = bin.rhs :=
     (ofNat_eq_iff (w := 64) _ _ la lb).trans hne
-  rcases he with rfl | rfl <;>
-    ( simp only [BinOp.applyNat, Option.some.injEq] at h
-      subst h
+  rcases he with he | he <;>
+    ( rw [he] at h ⊢
+      simp only [BinOp.applyNat, Option.some.injEq] at h
+      rw [← h]
       simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, ne_eq, reduceCtorEq,
         not_false_eq_true, Scalar.word_of_ne]
-      by_cases hab : a = b)
+      by_cases hab : bin.lhs = bin.rhs)
   all_goals
     first
-    | ( subst hab
+    | ( rw [hab]
         simp)
     | ( have hc :
-          ¬(BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a) =
-              BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) :=
+          ¬(BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs) =
+              BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) :=
           mt heq.mp hab
         simp [hab, hc])
 
@@ -433,25 +462,21 @@ private theorem canonWord_i32_and (w : BitVec Width.w64.bits) :
     Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
 
 /-- Bitwise operations on sign-extended 64-bit `Int32` words match Core. -/
-private theorem binWord_i32_bits (c : I32BinCase) (bnds : I32BinBounds c)
-    (hop : c.op = .band ∨ c.op = .bor ∨ c.op = .bxor)
-    (h : c.op.applyNat .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
+private theorem binWord_i32_bits (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (hop : bin.op = .band ∨ bin.op = .bor ∨ bin.op = .bxor)
+    (h : bin.op.applyNat .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
-  rcases c with ⟨op, a, b, v⟩
-  have ha : a < 2 ^ 32 := bnds.ha
-  have hb : b < 2 ^ 32 := bnds.hb
-  clear bnds
-  dsimp only at hop h ⊢
-  have wa := word_i32_mod ha
-  have wb := word_i32_mod hb
-  have la := word_i32_lt ha
-  have lb := word_i32_lt hb
-  rcases hop with rfl | rfl | rfl <;>
-    ( simp only [BinOp.applyNat, Scalar.result, Scalar.hasBits, ↓reduceIte, Option.some.injEq] at h
-      subst h
+  have wa := word_i32_mod bounds.lhsLt
+  have wb := word_i32_mod bounds.rhsLt
+  have la := word_i32_lt bounds.lhsLt
+  have lb := word_i32_lt bounds.rhsLt
+  rcases hop with hop | hop | hop <;>
+    ( rw [hop] at h ⊢
+      simp only [BinOp.applyNat, Scalar.result, Scalar.hasBits, ↓reduceIte, Option.some.injEq] at h
+      rw [← h]
       simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
         Scalar.bytes, Width.bytes, h64, ↓reduceIte, show (4 : Nat) < 8 from by decide]
       rw [show
@@ -468,31 +493,30 @@ private theorem binWord_i32_bits (c : I32BinCase) (bnds : I32BinBounds c)
       Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb, wa, wb]
 
 /-- Left shift and wrapping arithmetic on `Int32` on a 64-bit target. -/
-private theorem binWord_i32_wrap (c : I32BinCase) (bnds : I32BinBounds c)
-    (hop : c.op = .shl ∨ c.op = .addW ∨ c.op = .subW ∨ c.op = .mulW)
-    (h : c.op.applyNat .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
-  rcases c with ⟨op, a, b, v⟩
+private theorem binWord_i32_wrap (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (hop : bin.op = .shl ∨ bin.op = .addW ∨ bin.op = .subW ∨ bin.op = .mulW)
+    (h : bin.op.applyNat .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
   have h64 : Width.w64.bits = 64 := rfl
-  have wa := word_i32_mod bnds.ha
-  have wb := word_i32_mod bnds.hb
-  have la := word_i32_lt bnds.ha
-  have lb := word_i32_lt bnds.hb
+  have wa := word_i32_mod bounds.lhsLt
+  have wb := word_i32_mod bounds.rhsLt
+  have la := word_i32_lt bounds.lhsLt
+  have lb := word_i32_lt bounds.rhsLt
   have size : Scalar.size .w64 .i32 = 2 ^ 32 := rfl
-  clear bnds
-  dsimp only at wa wb la lb hop h ⊢
-  rcases hop with rfl | rfl | rfl | rfl <;>
-    simp only [BinOp.applyNat, Scalar.result, Scalar.hasWrap, ↓reduceIte, Option.some.injEq,
-      Bool.true_and] at h
+  rcases hop with hop | hop | hop | hop <;>
+    ( rw [hop] at h ⊢
+      simp only [BinOp.applyNat, Scalar.result, Scalar.hasWrap, ↓reduceIte, Option.some.injEq,
+        Bool.true_and] at h)
   case' inl =>
     split at h
     rotate_left
     · cases h
     simp only [Option.some.injEq] at h
   all_goals
-    obtain ⟨n, hn, rfl⟩ : ∃ n, _ = n ∧ Val.scalar .i32 n = v := ⟨_, rfl, h⟩
+    obtain ⟨n, hn, hres⟩ : ∃ n, _ = n ∧ Val.scalar .i32 n = bin.result := ⟨_, rfl, h⟩
+    rw [← hres]
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed, Scalar.bytes,
       Width.bytes, h64, ↓reduceIte, show (4 : Nat) < 8 from by decide]
     try rw [canonWord_i32_and]
@@ -502,49 +526,65 @@ private theorem binWord_i32_wrap (c : I32BinCase) (bnds : I32BinBounds c)
             canonWord .w64 .i32 w =
               BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32))
           from canonWord_i32]
-    refine congrArg (fun n => BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 n)) ?_
+    refine congrArg (fun m => BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 m)) ?_
     rw [← hn]
-  · have hmod64 : (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)).toNat % 64 = b :=
+  · have hmod64 :
+      (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)).toNat % 64 = bin.rhs :=
       word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true ‹_›)
     rw [size, hmod64, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
       Nat.shiftLeft_eq, Nat.shiftLeft_eq, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa,
       Nat.mul_mod_mod]
   · rw [size, BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
+      Nat.mod_eq_of_lt lb, Nat.mod_mod_of_dvd _ (by decide), Nat.add_mod, wa, wb]
+  · clear bounds
+    rw [size, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
       Nat.mod_eq_of_lt lb]
-    simp only [Nat.reducePow]
-    omega
-  · rw [size, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
-      Nat.mod_eq_of_lt lb]
-    simp only [Nat.reducePow]
+    simp only [Nat.reducePow] at wa wb la lb ⊢
     omega
   · rw [size, BitVec.toNat_mul, BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
       Nat.mod_eq_of_lt lb, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa, wb]
 
 /-- On a 64-bit target the Flat code of an operation on two `Int32` words leaves the word of
 the Core result. -/
-private theorem binWord_i32 (c : I32BinCase) (bnds : I32BinBounds c)
-    (h : c.op.apply .w64 .i32 c.a c.b = some c.v) :
-    binWord .w64 c.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.a))
-        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 c.b)) =
-      BitVec.ofNat Width.w64.bits ((binResult c.op .i32).word .w64 (valNumber c.v)) := by
-  by_cases hs : c.op.isSigned = true
+private theorem binWord_i32 (bin : ScalarBinCase) (bounds : OperandBounds .w64 .i32 bin)
+    (h : bin.op.apply .w64 .i32 bin.lhs bin.rhs = some bin.result) :
+    binWord .w64 bin.op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.lhs))
+        (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 bin.rhs)) =
+      BitVec.ofNat Width.w64.bits ((binResult bin.op .i32).word .w64 (valNumber bin.result)) := by
+  by_cases hs : bin.op.isSigned = true
   · simp only [BinOp.apply, hs, Scalar.signed, Bool.and_self, ↓reduceIte] at h
-    exact binWord_i32_signed c bnds hs h
-  rcases c with ⟨op, a, b, v⟩
-  dsimp only at hs h ⊢
+    exact binWord_i32_signed bin bounds hs h
   simp only [BinOp.apply, Bool.eq_false_iff.mpr hs, Bool.and_false, Bool.false_eq_true,
     ↓reduceIte] at h
-  cases op <;> simp only [BinOp.isSigned] at hs <;> try exact absurd trivial hs
-  case eq => exact binWord_i32_eq ⟨.eq, a, b, v⟩ bnds (Or.inl rfl) h
-  case ne => exact binWord_i32_eq ⟨.ne, a, b, v⟩ bnds (Or.inr rfl) h
-  case band => exact binWord_i32_bits ⟨.band, a, b, v⟩ bnds (.inl rfl) h
-  case bor => exact binWord_i32_bits ⟨.bor, a, b, v⟩ bnds (.inr (.inl rfl)) h
-  case bxor => exact binWord_i32_bits ⟨.bxor, a, b, v⟩ bnds (.inr (.inr rfl)) h
-  case shl => exact binWord_i32_wrap ⟨.shl, a, b, v⟩ bnds (.inl rfl) h
-  case addW => exact binWord_i32_wrap ⟨.addW, a, b, v⟩ bnds (.inr (.inl rfl)) h
-  case subW => exact binWord_i32_wrap ⟨.subW, a, b, v⟩ bnds (.inr (.inr (.inl rfl))) h
-  case mulW => exact binWord_i32_wrap ⟨.mulW, a, b, v⟩ bnds (.inr (.inr (.inr rfl))) h
-  case mulHi => simp [BinOp.applyNat, Scalar.result] at h
+  cases hop : bin.op <;> simp only [hop, BinOp.isSigned] at hs <;> try exact absurd trivial hs
+  case eq =>
+    rw [← hop]
+    exact binWord_i32_eq bin bounds (Or.inl hop) h
+  case ne =>
+    rw [← hop]
+    exact binWord_i32_eq bin bounds (Or.inr hop) h
+  case band =>
+    rw [← hop]
+    exact binWord_i32_bits bin bounds (.inl hop) h
+  case bor =>
+    rw [← hop]
+    exact binWord_i32_bits bin bounds (.inr (.inl hop)) h
+  case bxor =>
+    rw [← hop]
+    exact binWord_i32_bits bin bounds (.inr (.inr hop)) h
+  case shl =>
+    rw [← hop]
+    exact binWord_i32_wrap bin bounds (.inl hop) h
+  case addW =>
+    rw [← hop]
+    exact binWord_i32_wrap bin bounds (.inr (.inl hop)) h
+  case subW =>
+    rw [← hop]
+    exact binWord_i32_wrap bin bounds (.inr (.inr (.inl hop))) h
+  case mulW =>
+    rw [← hop]
+    exact binWord_i32_wrap bin bounds (.inr (.inr (.inr hop))) h
+  case mulHi => simp [hop, BinOp.applyNat, Scalar.result] at h
 
 /-- On any full-word or unsigned type the Flat code of a binary operation is the operation, then
 its mask. -/
@@ -570,31 +610,6 @@ private theorem binWord_of_ne {width : Width} {op : Core.BinOp} {ty : Scalar}
           · exact absurd ⟨rfl, hw⟩ hfull
         cases op <;> simp [binOpOf, Scalar.bytes, Width.bytes, hw] at hm
 
-/-- Inputs for a binary operation on any single-word scalar type. This is data. -/
-private structure ScalarBinCase where
-  /-- the Core binary operator -/
-  op : Core.BinOp
-  /-- the operand scalar type -/
-  ty : Scalar
-  /-- the left operand's natural number -/
-  a : Nat
-  /-- the right operand's natural number -/
-  b : Nat
-  /-- the Core result value -/
-  v : Val
-
-/-- Side conditions for a single-word binary operation that is not 32-bit signed on 64-bit. This
-is proof-only evidence. -/
-private structure ScalarBinBounds (width : Width) (c : ScalarBinCase) : Prop where
-  /-- the type is not `Int32` on a 64-bit target -/
-  hfull : ¬(c.ty = .i32 ∧ width.bits = 64)
-  /-- the scalar fits in one machine word -/
-  small : c.ty.bytes width ≤ width.bytes
-  /-- the left operand lies below the scalar's modulus -/
-  ha : c.a < c.ty.size width
-  /-- the right operand lies below the scalar's modulus -/
-  hb : c.b < c.ty.size width
-
 /-- A signed scalar type that fits in one word and is not `Int32` on a 64-bit target is full-word. -/
 private theorem full_signed_ty {width : Width} {ty : Scalar}
     (hfull : ¬(ty = .i32 ∧ width.bits = 64)) (small : ty.bytes width ≤ width.bytes)
@@ -607,98 +622,97 @@ private theorem full_signed_ty {width : Width} {ty : Scalar}
 
 /-- The Flat code of a signed operation on a full-word signed type (`Int64` on 64-bit or `Int32`
 on 32-bit) leaves the Core result's number. -/
-private theorem binWord_signed {width : Width} (c : ScalarBinCase) (bnds : ScalarBinBounds width c)
-    (signed : (c.ty.signed && c.op.isSigned) = true)
-    (h : c.op.applySigned width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  rcases c with ⟨op, ty, a, b, v⟩
+private theorem binWord_signed {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin) (signed : (bin.ty.signed && bin.op.isSigned) = true)
+    (h : bin.op.applySigned width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
   have hsgn_and := Bool.and_eq_true_iff.mp signed
-  have hty := full_signed_ty bnds.hfull bnds.small hsgn_and.1
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.ha (scalar_size_le bnds.small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.hb (scalar_size_le bnds.small)
-  rw [binWord_of_ne bnds.hfull]
-  clear bnds
-  dsimp only at signed h hsgn_and hty ⊢
-  have hb0 : b ≠ 0 → ¬BitVec.ofNat width.bits b = 0 := fun hne hz =>
-    hne ((ofNat_eq_iff b 0 hb' (Nat.two_pow_pos _)).1 hz)
-  have hshift : ty.shiftBits = width.bits := by
-    rcases hty with ⟨rfl, hw⟩ | ⟨rfl, hw⟩ <;> simp [Scalar.shiftBits, hw]
-  have hlt : ¬(ty.bytes width < width.bytes) := by
-    rcases hty with ⟨rfl, hw⟩ | ⟨rfl, hw⟩ <;> simp [Scalar.bytes, Width.bytes, hw]
-  have hsgn : ty.signed = true := hsgn_and.1
-  cases op <;> simp only [BinOp.isSigned, Bool.and_true, Bool.and_false, reduceCtorEq] at signed <;>
-    simp only [BinOp.applySigned, Scalar.result] at h <;>
+  have hty := full_signed_ty bounds.notNarrowSigned bounds.fitsWord hsgn_and.1
+  have ha' : bin.lhs < 2 ^ width.bits :=
+    Nat.lt_of_lt_of_le bounds.lhsLt (scalar_size_le bounds.fitsWord)
+  have hb' : bin.rhs < 2 ^ width.bits :=
+    Nat.lt_of_lt_of_le bounds.rhsLt (scalar_size_le bounds.fitsWord)
+  rw [binWord_of_ne bounds.notNarrowSigned]
+  have hb0 : bin.rhs ≠ 0 → ¬BitVec.ofNat width.bits bin.rhs = 0 := fun hne hz =>
+    hne ((ofNat_eq_iff bin.rhs 0 hb' (Nat.two_pow_pos _)).1 hz)
+  have hshift : bin.ty.shiftBits = width.bits := by
+    rcases hty with ⟨ht, hw⟩ | ⟨ht, hw⟩ <;> simp [ht, Scalar.shiftBits, hw]
+  have hlt : ¬(bin.ty.bytes width < width.bytes) := by
+    rcases hty with ⟨ht, hw⟩ | ⟨ht, hw⟩ <;> simp [ht, Scalar.bytes, Width.bytes, hw]
+  have hsgn : bin.ty.signed = true := hsgn_and.1
+  cases hop : bin.op <;>
+    simp only [hop, BinOp.isSigned, Bool.and_true, Bool.and_false, reduceCtorEq] at signed <;>
+    simp only [hop, BinOp.applySigned, Scalar.result] at h <;>
     (try split at h) <;>
     (try simp only [reduceCtorEq] at h) <;>
-    (try obtain rfl := Option.some.inj h) <;>
+    (try rw [← Option.some.inj h]) <;>
     simp only [binOpOf, Flat.BinOp.eval, valNumber, hlt, hsgn, ↓reduceIte, ofNat_ofInt_full hty,
-      BitVec.ofInt_add, BitVec.ofInt_mul, ← ofNat_eq_ofInt_full hty a ha',
-      ← ofNat_eq_ofInt_full hty b hb']
+      BitVec.ofInt_add, BitVec.ofInt_mul, ← ofNat_eq_ofInt_full hty bin.lhs ha',
+      ← ofNat_eq_ofInt_full hty bin.rhs hb']
   case lt |
     le =>
-    simp only [BitVec.slt_iff_toInt_lt, BitVec.sle_iff_toInt_le, toInt_ofNat_full hty a ha',
-      toInt_ofNat_full hty b hb']
+    simp only [BitVec.slt_iff_toInt_lt, BitVec.sle_iff_toInt_le, toInt_ofNat_full hty bin.lhs ha',
+      toInt_ofNat_full hty bin.rhs hb']
     split <;> rename_i hc <;> simp [hc]
   case div.isTrue hc | mod.isTrue
     hc =>
-    have hbne : ¬BitVec.ofNat width.bits b = 0 :=
+    have hbne : ¬BitVec.ofNat width.bits bin.rhs = 0 :=
       hb0 fun hz => by
-        subst hz
+        rw [hz] at hc
         simp [Scalar.toInt] at hc
     simp only [hbne, ↓reduceIte]
     first
     | ( apply BitVec.eq_of_toInt_eq
-        simp [BitVec.toInt_sdiv, BitVec.toInt_ofInt, toInt_ofNat_full hty a ha',
-          toInt_ofNat_full hty b hb']
+        simp [BitVec.toInt_sdiv, BitVec.toInt_ofInt, toInt_ofNat_full hty bin.lhs ha',
+          toInt_ofNat_full hty bin.rhs hb']
         done)
     |
-      rw [← toInt_ofNat_full hty a ha', ← toInt_ofNat_full hty b hb', ← BitVec.toInt_srem,
-        BitVec.ofInt_toInt]
+      rw [← toInt_ofNat_full hty bin.lhs ha', ← toInt_ofNat_full hty bin.rhs hb', ←
+        BitVec.toInt_srem, BitVec.ofInt_toInt]
   case shr.isTrue
     hc =>
-    have hc : b < width.bits := by simpa [hshift] using of_decide_eq_true hc
-    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt hc, ← toInt_ofNat_full hty a ha',
-      ← BitVec.toInt_sshiftRight, BitVec.ofInt_toInt]
+    have hc : bin.rhs < width.bits := by simpa [hshift] using of_decide_eq_true hc
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt hc, ←
+      toInt_ofNat_full hty bin.lhs ha', ← BitVec.toInt_sshiftRight, BitVec.ofInt_toInt]
   case sub =>
     exact
       BitVec.eq_of_toInt_eq
         (by
-          simp [BitVec.toInt_sub, BitVec.toInt_ofInt, toInt_ofNat_full hty a ha',
-            toInt_ofNat_full hty b hb'])
+          simp [BitVec.toInt_sub, BitVec.toInt_ofInt, toInt_ofNat_full hty bin.lhs ha',
+            toInt_ofNat_full hty bin.rhs hb'])
 
 /-- Wrapping arithmetic on single-word types whose words are their numbers matches Core. -/
-private theorem binWord_number_wrap {width : Width} (c : ScalarBinCase)
-    (bnds : ScalarBinBounds width c) (hop : c.op = .addW ∨ c.op = .subW ∨ c.op = .mulW)
-    (h : c.op.applyNat width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  rcases c with ⟨op, ty, a, b, v⟩
-  have small : ty.bytes width ≤ width.bytes := bnds.small
-  have ha : a < ty.size width := bnds.ha
-  have hb : b < ty.size width := bnds.hb
-  have hfull : ¬(ty = .i32 ∧ width.bits = 64) := bnds.hfull
-  clear bnds
-  dsimp only at hop h ⊢
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le ha (scalar_size_le small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le hb (scalar_size_le small)
-  rw [binWord_of_ne hfull]
-  rcases hop with rfl | rfl | rfl <;>
-    ( simp only [BinOp.applyNat, Scalar.result] at h
+private theorem binWord_number_wrap {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin) (hop : bin.op = .addW ∨ bin.op = .subW ∨ bin.op = .mulW)
+    (h : bin.op.applyNat width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  have small : bin.ty.bytes width ≤ width.bytes := bounds.fitsWord
+  have ha : bin.lhs < bin.ty.size width := bounds.lhsLt
+  have hb : bin.rhs < bin.ty.size width := bounds.rhsLt
+  have ha' : bin.lhs < 2 ^ width.bits := Nat.lt_of_lt_of_le ha (scalar_size_le small)
+  have hb' : bin.rhs < 2 ^ width.bits := Nat.lt_of_lt_of_le hb (scalar_size_le small)
+  rw [binWord_of_ne bounds.notNarrowSigned]
+  rcases hop with hop | hop | hop <;>
+    ( rw [hop] at h ⊢
+      simp only [BinOp.applyNat, Scalar.result] at h
       split at h
       · rename_i hc
-        obtain rfl := Option.some.inj h
+        rw [← Option.some.inj h]
         simp only [binOpOf, Flat.BinOp.eval, valNumber]
-        rcases width.valid with hw | hw <;> cases ty <;>
-          simp only [Scalar.hasWrap, reduceCtorEq] at hc <;>
-          simp only [Scalar.bytes, Width.bytes, Scalar.size, hw, Nat.mul_one, ↓reduceIte,
+        rcases width.valid with hw | hw <;> cases hty : bin.ty <;>
+          simp only [hty, Scalar.hasWrap, reduceCtorEq] at hc <;>
+          simp only [hty, Scalar.bytes, Width.bytes, Scalar.size, hw, Nat.mul_one, ↓reduceIte,
             Nat.lt_irrefl, show (1 : Nat) < 8 from by decide, show (4 : Nat) < 8 from by decide,
             show (1 : Nat) < 4 from by decide] at small ha hb ⊢ <;>
           (try omega) <;>
           (first
             | rw [BitVec.ofNat_add_ofNat]
             | rw [BitVec.ofNat_mul_ofNat]
-            | rw [ofNat_sub a b ha' hb']) <;>
+            | rw [ofNat_sub bin.lhs bin.rhs ha' hb']) <;>
           (try rw [hw] at ha' hb' ⊢) <;>
           first
           | rw [ofNat_mod]
@@ -713,43 +727,42 @@ private theorem binWord_number_wrap {width : Width} (c : ScalarBinCase)
       · cases h)
 
 /-- Unsigned shifts on single-word types whose words are their numbers match Core. -/
-private theorem binWord_number_shift {width : Width} (c : ScalarBinCase)
-    (bnds : ScalarBinBounds width c) (hop : c.op = .shl ∨ (c.op = .shr ∧ c.ty.signed = false))
-    (h : c.op.applyNat width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  rcases c with ⟨op, ty, a, b, v⟩
-  have small : ty.bytes width ≤ width.bytes := bnds.small
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.ha (scalar_size_le small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.hb (scalar_size_le small)
-  have hfull : ¬(ty = .i32 ∧ width.bits = 64) := bnds.hfull
-  clear bnds
-  dsimp only at hop h ⊢
-  rw [binWord_of_ne hfull]
-  rcases hop with rfl | ⟨rfl, unsigned⟩ <;>
-    ( simp only [BinOp.applyNat, Scalar.result] at h
+private theorem binWord_number_shift {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin)
+    (hop : bin.op = .shl ∨ (bin.op = .shr ∧ bin.ty.signed = false))
+    (h : bin.op.applyNat width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  have small : bin.ty.bytes width ≤ width.bytes := bounds.fitsWord
+  have ha' : bin.lhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.lhsLt (scalar_size_le small)
+  have hb' : bin.rhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.rhsLt (scalar_size_le small)
+  rw [binWord_of_ne bounds.notNarrowSigned]
+  rcases hop with hop | ⟨hop, unsigned⟩ <;>
+    ( rw [hop] at h ⊢
+      simp only [BinOp.applyNat, Scalar.result] at h
       split at h
       · rename_i hc
-        obtain rfl := Option.some.inj h
+        rw [← Option.some.inj h]
         simp only [binOpOf, Flat.BinOp.eval, valNumber]
         try simp only [unsigned, Bool.false_eq_true, ↓reduceIte]
-        rcases width.valid with hw | hw <;> cases ty <;>
-          simp only [Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
+        rcases width.valid with hw | hw <;> cases hty : bin.ty <;>
+          simp only [hty, Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
             Bool.true_and] at hc
         all_goals
           have hbw := of_decide_eq_true hc
           rw [hw] at ha' hb' ⊢
-          simp only [Scalar.bytes, Width.bytes, Scalar.size, hw, Nat.mul_one, ↓reduceIte,
+          simp only [hty, Scalar.bytes, Width.bytes, Scalar.size, hw, Nat.mul_one, ↓reduceIte,
             Nat.lt_irrefl, show (1 : Nat) < 8 from by decide, show (4 : Nat) < 8 from by decide,
             show (1 : Nat) < 4 from by decide] at small ⊢
           first
           | omega
           | ( simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb']
               try
-                have hbm32 : b % 32 = b := Nat.mod_eq_of_lt (by omega)
+                have hbm32 : bin.rhs % 32 = bin.rhs := Nat.mod_eq_of_lt (by omega)
                 rw [hbm32]
               try
-                have hbm64 : b % 64 = b := Nat.mod_eq_of_lt (by omega)
+                have hbm64 : bin.rhs % 64 = bin.rhs := Nat.mod_eq_of_lt (by omega)
                 rw [hbm64]
               first
               | ( rw [ofNat_shiftLeft]
@@ -757,42 +770,45 @@ private theorem binWord_number_shift {width : Width} (c : ScalarBinCase)
                   | rw [ofNat_mod]
                   | rw [mask_ofNat _ 8 (by omega)]
                   | rw [mask_ofNat _ 32 (by omega)])
-              | rw [ofNat_shiftRight a b ha'])
+              | rw [ofNat_shiftRight bin.lhs bin.rhs ha'])
       · cases h)
 
 /-- Comparisons on single-word types whose words are their numbers match Core. -/
-private theorem binWord_number_cmp {width : Width} (c : ScalarBinCase)
-    (bnds : ScalarBinBounds width c)
-    (hop : c.op = .eq ∨ c.op = .ne ∨ (c.op = .lt ∨ c.op = .le) ∧ c.ty.signed = false)
-    (h : c.op.applyNat width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  rcases c with ⟨op, ty, a, b, v⟩
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.ha (scalar_size_le bnds.small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.hb (scalar_size_le bnds.small)
-  have hfull : ¬(ty = .i32 ∧ width.bits = 64) := bnds.hfull
-  clear bnds
-  simp only at hop h ⊢
-  rw [binWord_of_ne hfull]
-  rcases hop with rfl | rfl | ⟨rfl | rfl, unsigned⟩
-  · simp only [BinOp.applyNat, Option.some.injEq] at h
-    subst h
+private theorem binWord_number_cmp {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin)
+    (hop : bin.op = .eq ∨ bin.op = .ne ∨ (bin.op = .lt ∨ bin.op = .le) ∧ bin.ty.signed = false)
+    (h : bin.op.applyNat width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  have ha' : bin.lhs < 2 ^ width.bits :=
+    Nat.lt_of_lt_of_le bounds.lhsLt (scalar_size_le bounds.fitsWord)
+  have hb' : bin.rhs < 2 ^ width.bits :=
+    Nat.lt_of_lt_of_le bounds.rhsLt (scalar_size_le bounds.fitsWord)
+  rw [binWord_of_ne bounds.notNarrowSigned]
+  rcases hop with hop | hop | ⟨hop | hop, unsigned⟩
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Option.some.injEq] at h
+    rw [← h]
     simp only [binOpOf, Flat.BinOp.eval, valNumber]
-    by_cases hab : a = b <;> simp [hab, ofNat_eq_iff a b ha' hb']
-  · simp only [BinOp.applyNat, Option.some.injEq] at h
-    subst h
+    by_cases hab : bin.lhs = bin.rhs <;> simp [hab, ofNat_eq_iff bin.lhs bin.rhs ha' hb']
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Option.some.injEq] at h
+    rw [← h]
     simp only [binOpOf, Flat.BinOp.eval, valNumber]
-    by_cases hab : a = b <;> simp [hab, ofNat_eq_iff a b ha' hb']
-  · simp only [BinOp.applyNat, Option.some.injEq] at h
-    subst h
+    by_cases hab : bin.lhs = bin.rhs <;> simp [hab, ofNat_eq_iff bin.lhs bin.rhs ha' hb']
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Option.some.injEq] at h
+    rw [← h]
     simp only [binOpOf, Flat.BinOp.eval, valNumber, unsigned, Bool.false_eq_true, ↓reduceIte,
       BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
-    by_cases hab : a < b <;> simp [hab]
-  · simp only [BinOp.applyNat, Option.some.injEq] at h
-    subst h
+    by_cases hab : bin.lhs < bin.rhs <;> simp [hab]
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Option.some.injEq] at h
+    rw [← h]
     simp only [binOpOf, Flat.BinOp.eval, valNumber, unsigned, Bool.false_eq_true, ↓reduceIte,
       BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
-    by_cases hab : a ≤ b <;> simp [hab]
+    by_cases hab : bin.lhs ≤ bin.rhs <;> simp [hab]
 
 /-- When `ty` is not `Int32` on 64-bit, `binOpOf`'s optional signed-narrow mask is always `none`. -/
 private theorem signed_narrow_mask_none {width : Width} {ty : Scalar}
@@ -809,103 +825,129 @@ private theorem signed_narrow_mask_none {width : Width} {ty : Scalar}
     | exact absurd ⟨rfl, hw⟩ hfull
 
 /-- Unsigned division, remainder, and `mulHi` on single-word types whose words are their numbers. -/
-private theorem binWord_number_divMulHi {width : Width} (c : ScalarBinCase)
-    (bnds : ScalarBinBounds width c)
-    (hop : (c.op = .div ∨ c.op = .mod) ∧ c.ty.signed = false ∨ c.op = .mulHi)
-    (h : c.op.applyNat width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  rcases c with ⟨op, ty, a, b, v⟩
-  have hfull : ¬(ty = .i32 ∧ width.bits = 64) := bnds.hfull
-  have small : ty.bytes width ≤ width.bytes := bnds.small
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.ha (scalar_size_le small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.hb (scalar_size_le small)
-  clear bnds
-  simp only at hop h ⊢
-  rw [binWord_of_ne hfull]
-  have hb0 : b ≠ 0 → ¬BitVec.ofNat width.bits b = 0 := fun hne hz =>
-    hne ((ofNat_eq_iff b 0 hb' (Nat.two_pow_pos _)).1 hz)
-  rcases hop with ⟨rfl | rfl, unsigned⟩ | rfl
-  · simp only [BinOp.applyNat, Scalar.result] at h
+private theorem binWord_number_divMulHi {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin)
+    (hop : (bin.op = .div ∨ bin.op = .mod) ∧ bin.ty.signed = false ∨ bin.op = .mulHi)
+    (h : bin.op.applyNat width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  have small : bin.ty.bytes width ≤ width.bytes := bounds.fitsWord
+  have ha' : bin.lhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.lhsLt (scalar_size_le small)
+  have hb' : bin.rhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.rhsLt (scalar_size_le small)
+  rw [binWord_of_ne bounds.notNarrowSigned]
+  have hb0 : bin.rhs ≠ 0 → ¬BitVec.ofNat width.bits bin.rhs = 0 := fun hne hz =>
+    hne ((ofNat_eq_iff bin.rhs 0 hb' (Nat.two_pow_pos _)).1 hz)
+  rcases hop with ⟨hop | hop, unsigned⟩ | hop
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Scalar.result] at h
     split at h
     · rename_i hc
-      obtain rfl := Option.some.inj h
+      rw [← Option.some.inj h]
       simp only [Bool.and_eq_true, bne_iff_ne] at hc
       simp only [binOpOf, Flat.BinOp.eval, valNumber, unsigned, Bool.false_eq_true, ↓reduceIte,
-        hb0 hc.2, ofNat_div a b ha' hb']
+        hb0 hc.2, ofNat_div bin.lhs bin.rhs ha' hb']
     · cases h
-  · simp only [BinOp.applyNat, Scalar.result] at h
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Scalar.result] at h
     split at h
     · rename_i hc
-      obtain rfl := Option.some.inj h
+      rw [← Option.some.inj h]
       simp only [Bool.and_eq_true, bne_iff_ne] at hc
       simp only [binOpOf, Flat.BinOp.eval, valNumber, unsigned, Bool.false_eq_true, ↓reduceIte,
-        hb0 hc.2, ofNat_umod a b ha' hb']
+        hb0 hc.2, ofNat_umod bin.lhs bin.rhs ha' hb']
     · cases h
-  · simp only [BinOp.applyNat, Scalar.result] at h
+  · rw [hop] at h ⊢
+    simp only [BinOp.applyNat, Scalar.result] at h
     split at h
     · rename_i hc
-      obtain rfl := Option.some.inj h
-      cases ty <;> simp only [reduceCtorEq, beq_iff_eq] at hc
+      rw [← Option.some.inj h]
+      cases hty : bin.ty <;> simp only [hty, reduceCtorEq, beq_iff_eq] at hc
       rcases width.valid with hw | hw
-      · simp [Scalar.bytes, Width.bytes, hw] at small
+      · simp [hty, Scalar.bytes, Width.bytes, hw] at small
       · rw [hw] at ha' hb' ⊢
         simp only [binOpOf, Flat.BinOp.eval, valNumber, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha',
           Nat.mod_eq_of_lt hb', Scalar.size]
     · cases h
 
-/-- A binary operation's Flat code on any single-word type not sign-extended (`¬(ty = .i32 ∧
-width.bits = 64)`), whose words are its numbers, leaves the Core result's number. -/
-private theorem binWord_number {width : Width} (c : ScalarBinCase) (bnds : ScalarBinBounds width c)
-    (h : c.op.apply width c.ty c.a c.b = some c.v) :
-    binWord width c.op c.ty (BitVec.ofNat width.bits c.a) (BitVec.ofNat width.bits c.b) =
-      BitVec.ofNat width.bits (valNumber c.v) := by
-  by_cases signed : (c.ty.signed && c.op.isSigned) = true
-  · exact binWord_signed c bnds signed (by simpa [BinOp.apply, signed] using h)
-  rw [BinOp.apply_of_nat (by simpa using signed)] at h
-  rcases c with ⟨op, ty, a, b, v⟩
-  have hfull : ¬(ty = .i32 ∧ width.bits = 64) := bnds.hfull
-  have small : ty.bytes width ≤ width.bytes := bnds.small
-  have ha' : a < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.ha (scalar_size_le small)
-  have hb' : b < 2 ^ width.bits := Nat.lt_of_lt_of_le bnds.hb (scalar_size_le small)
-  simp only at signed h ⊢
-  have unsigned : op.isSigned = true → ty.signed = false := fun hop => by simpa [hop] using signed
-  cases op
-  case addW => exact binWord_number_wrap ⟨.addW, ty, a, b, v⟩ bnds (.inl rfl) h
-  case subW => exact binWord_number_wrap ⟨.subW, ty, a, b, v⟩ bnds (.inr (.inl rfl)) h
-  case mulW => exact binWord_number_wrap ⟨.mulW, ty, a, b, v⟩ bnds (.inr (.inr rfl)) h
-  case shl => exact binWord_number_shift ⟨.shl, ty, a, b, v⟩ bnds (.inl rfl) h
-  case shr => exact binWord_number_shift ⟨.shr, ty, a, b, v⟩ bnds (.inr ⟨rfl, unsigned rfl⟩) h
-  case eq => exact binWord_number_cmp ⟨.eq, ty, a, b, v⟩ bnds (.inl rfl) h
-  case ne => exact binWord_number_cmp ⟨.ne, ty, a, b, v⟩ bnds (.inr (.inl rfl)) h
-  case lt =>
-    exact binWord_number_cmp ⟨.lt, ty, a, b, v⟩ bnds (.inr (.inr ⟨.inl rfl, unsigned rfl⟩)) h
-  case le =>
-    exact binWord_number_cmp ⟨.le, ty, a, b, v⟩ bnds (.inr (.inr ⟨.inr rfl, unsigned rfl⟩)) h
-  case div =>
-    exact binWord_number_divMulHi ⟨.div, ty, a, b, v⟩ bnds (.inl ⟨.inl rfl, unsigned rfl⟩) h
-  case mod =>
-    exact binWord_number_divMulHi ⟨.mod, ty, a, b, v⟩ bnds (.inl ⟨.inr rfl, unsigned rfl⟩) h
-  case mulHi => exact binWord_number_divMulHi ⟨.mulHi, ty, a, b, v⟩ bnds (.inr rfl) h
+/-- Plain arithmetic and bitwise operations on single-word types whose words are their numbers
+match Core. -/
+private theorem binWord_number_plain {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin)
+    (hop :
+      bin.op = .add ∨
+        bin.op = .sub ∨ bin.op = .mul ∨ bin.op = .band ∨ bin.op = .bor ∨ bin.op = .bxor)
+    (h : bin.op.applyNat width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  have hfull : ¬(bin.ty = .i32 ∧ width.bits = 64) := bounds.notNarrowSigned
+  have small : bin.ty.bytes width ≤ width.bytes := bounds.fitsWord
+  have ha' : bin.lhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.lhsLt (scalar_size_le small)
+  have hb' : bin.rhs < 2 ^ width.bits := Nat.lt_of_lt_of_le bounds.rhsLt (scalar_size_le small)
+  rcases hop with hop | hop | hop | hop | hop | hop
   all_goals
-    clear bnds
+    rw [hop] at h ⊢
     rw [binWord_of_ne hfull]
     simp only [BinOp.applyNat, Scalar.result] at h
     split at h
     rotate_left
     · cases h
-    obtain rfl := Option.some.inj h
+    rw [← Option.some.inj h]
     simp only [binOpOf, Flat.BinOp.eval, valNumber, signed_narrow_mask_none hfull small]
-  case neg.add.isTrue => exact BitVec.ofNat_add_ofNat a b
-  case neg.mul.isTrue => exact BitVec.ofNat_mul_ofNat a b
-  case neg.band.isTrue => exact BitVec.ofNat_and.symm
-  case neg.bor.isTrue => exact BitVec.ofNat_or.symm
-  case neg.bxor.isTrue => exact BitVec.ofNat_xor.symm
-  case neg.sub.isTrue hc =>
-    rw [ofNat_sub a b ha' hb', ← ofNat_mod]
+  · exact BitVec.ofNat_add_ofNat bin.lhs bin.rhs
+  · rename_i hc
+    rw [ofNat_sub bin.lhs bin.rhs ha' hb', ← ofNat_mod]
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    rw [show a + 2 ^ width.bits - b = (a - b) + 2 ^ width.bits by omega, Nat.add_mod_right,
-      ofNat_mod]
+    rw [show bin.lhs + 2 ^ width.bits - bin.rhs = (bin.lhs - bin.rhs) + 2 ^ width.bits by omega,
+      Nat.add_mod_right, ofNat_mod]
+  · exact BitVec.ofNat_mul_ofNat bin.lhs bin.rhs
+  · exact BitVec.ofNat_and.symm
+  · exact BitVec.ofNat_or.symm
+  · exact BitVec.ofNat_xor.symm
+
+/-- A binary operation's Flat code on any single-word type not sign-extended, whose words are its
+numbers, leaves the Core result's number. -/
+private theorem binWord_number {width : Width} (bin : ScalarBinCase)
+    (bounds : ScalarBinBounds width bin)
+    (h : bin.op.apply width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits bin.lhs)
+        (BitVec.ofNat width.bits bin.rhs) =
+      BitVec.ofNat width.bits (valNumber bin.result) := by
+  by_cases signed : (bin.ty.signed && bin.op.isSigned) = true
+  · exact binWord_signed bin bounds signed (by simpa [BinOp.apply, signed] using h)
+  rw [BinOp.apply_of_nat (by simpa using signed)] at h
+  have unsigned : ∀ {op}, bin.op = op → op.isSigned = true → bin.ty.signed = false := fun eq hs =>
+    by simpa [eq, hs] using signed
+  cases hop : bin.op
+  case add => simpa only [hop] using binWord_number_plain bin bounds (.inl hop) h
+  case sub => simpa only [hop] using binWord_number_plain bin bounds (.inr (.inl hop)) h
+  case mul => simpa only [hop] using binWord_number_plain bin bounds (.inr (.inr (.inl hop))) h
+  case band =>
+    simpa only [hop] using binWord_number_plain bin bounds (.inr (.inr (.inr (.inl hop)))) h
+  case bor =>
+    simpa only [hop] using binWord_number_plain bin bounds (.inr (.inr (.inr (.inr (.inl hop))))) h
+  case bxor =>
+    simpa only [hop] using binWord_number_plain bin bounds (.inr (.inr (.inr (.inr (.inr hop))))) h
+  case addW => simpa only [hop] using binWord_number_wrap bin bounds (.inl hop) h
+  case subW => simpa only [hop] using binWord_number_wrap bin bounds (.inr (.inl hop)) h
+  case mulW => simpa only [hop] using binWord_number_wrap bin bounds (.inr (.inr hop)) h
+  case shl => simpa only [hop] using binWord_number_shift bin bounds (.inl hop) h
+  case shr =>
+    simpa only [hop] using binWord_number_shift bin bounds (.inr ⟨hop, unsigned hop rfl⟩) h
+  case eq => simpa only [hop] using binWord_number_cmp bin bounds (.inl hop) h
+  case ne => simpa only [hop] using binWord_number_cmp bin bounds (.inr (.inl hop)) h
+  case lt =>
+    simpa only [hop] using
+      binWord_number_cmp bin bounds (.inr (.inr ⟨.inl hop, unsigned hop rfl⟩)) h
+  case le =>
+    simpa only [hop] using
+      binWord_number_cmp bin bounds (.inr (.inr ⟨.inr hop, unsigned hop rfl⟩)) h
+  case div =>
+    simpa only [hop] using binWord_number_divMulHi bin bounds (.inl ⟨.inl hop, unsigned hop rfl⟩) h
+  case mod =>
+    simpa only [hop] using binWord_number_divMulHi bin bounds (.inl ⟨.inr hop, unsigned hop rfl⟩) h
+  case mulHi => simpa only [hop] using binWord_number_divMulHi bin bounds (.inr hop) h
 
 /-- The result type of an operation on any type but `Int32` is not `Int32`. -/
 private theorem binResult_ne (op : Core.BinOp) {ty : Scalar} (hty : ty ≠ .i32) :
@@ -926,7 +968,7 @@ public theorem binWord_correct {width : Width} (op : Core.BinOp) (ty : Scalar) (
       cases width
       subst hw
       rfl
-    exact binWord_i32 ⟨op, a, b, v⟩ ⟨ha, hb⟩ h
+    exact binWord_i32 ⟨op, .i32, a, b, v⟩ ⟨ha, hb⟩ h
   have h1 : ty.word width a = a := by
     by_cases h32 : ty = .i32
     · subst h32
@@ -955,7 +997,7 @@ public theorem binWord_correct {width : Width} (op : Core.BinOp) (ty : Scalar) (
       simp [Scalar.word, hw]
     · exact Scalar.word_of_ne width h32 _
   rw [h1, h2, h3]
-  exact binWord_number ⟨op, ty, a, b, v⟩ ⟨hty, small, ha, hb⟩ h
+  exact binWord_number ⟨op, ty, a, b, v⟩ ⟨⟨ha, hb⟩, hty, small⟩ h
 
 /-- Setting a slot to the value it holds leaves the frame as it was. -/
 public theorem Frame.set_same {w : Nat} (frame : Flat.Frame w) (r : Nat) :

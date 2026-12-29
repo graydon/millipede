@@ -239,6 +239,32 @@ private theorem option_bind_pure {α β : Type} {x : Option α} {f : α → β} 
   simpa only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] using h
 
+/-- Evidence from a successful two-step `Option` bind followed by `pure`. This is proof-only
+evidence. -/
+private structure OptionBind2 {α β γ : Type} (x : Option α) (y : Option β) (f : α → β → γ) (z : γ)
+    (a : α) (b : β) : Prop where
+  /-- the first option produces `a` -/
+  fst : x = some a
+  /-- the second option produces `b` -/
+  snd : y = some b
+  /-- combining `a` and `b` yields `z` -/
+  eq : f a b = z
+
+/-- A two-step `Option` bind followed by `pure` succeeds only when both operands succeed. -/
+private theorem option_bind2_pure {α β γ : Type} {x : Option α} {y : Option β} {f : α → β → γ}
+    {z : γ} (h : (x >>= fun a => y >>= fun b => pure (f a b)) = some z) :
+    ∃ a b, OptionBind2 x y f z a b := by
+  cases hx : x with
+  | none => simp [hx] at h
+  | some a =>
+    cases hy : y with
+    | none => simp [hx, hy] at h
+    | some
+      b =>
+      simp only [hx, hy, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+        Option.some.injEq] at h
+      exact ⟨a, b, rfl, rfl, h⟩
+
 mutual
 /-- A term with its tail `return`s made values runs as the term, ending normally where the
 term returned. The parts of the term that are not in tail position have no `return`, so they
@@ -262,14 +288,12 @@ public theorem tailValue_eval (ctx : Ctx) :
     obtain ⟨b', tail', rfl⟩ := option_bind_pure tail
     exact tail_step (noRet_eval ctx a st.tick plain) fun _ _ _ => tailValue_eval ctx b b' _ tail'
   | .ite c a b, e', st, h => by
-    simp only [tailValue, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨a', tailA, hRest⟩ := h
-    obtain ⟨b', tailB, rfl⟩ := hRest
+    obtain ⟨a', b', inv⟩ := option_bind2_pure (by simpa only [tailValue] using h)
+    rw [← inv.eq]
     simp only [Exp.eval]
     split
-    · exact tailValue_eval ctx a a' _ tailA
-    · exact tailValue_eval ctx b b' _ tailB
+    · exact tailValue_eval ctx a a' _ inv.fst
+    · exact tailValue_eval ctx b b' _ inv.snd
     · rfl
   | .matchEnum p arms, e', st, h => by
     obtain ⟨arms', tail, rfl⟩ := option_bind_pure (by simpa only [tailValue] using h)
@@ -281,15 +305,13 @@ public theorem tailValue_eval (ctx : Ctx) :
       · rfl
     · rfl
   | .switch a cases arms dflt, e', st, h => by
-    simp only [tailValue, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨arms', tailArms', hRest⟩ := h
-    obtain ⟨dflt', tailDflt, rfl⟩ := hRest
+    obtain ⟨arms', dflt', inv⟩ := option_bind2_pure (by simpa only [tailValue] using h)
+    rw [← inv.eq]
     simp only [Exp.eval]
     split
     · split
-      · exact tailArms_eval ctx arms arms' _ _ tailArms'
-      · exact tailValue_eval ctx dflt dflt' _ tailDflt
+      · exact tailArms_eval ctx arms arms' _ _ inv.fst
+      · exact tailValue_eval ctx dflt dflt' _ inv.snd
     · rfl
   | .assign p rhs, e', st, h => by
     obtain ⟨plain, rfl⟩ := tail_guard_self (by simpa only [tailValue] using h)
@@ -313,13 +335,11 @@ private theorem tailArms_eval (ctx : Ctx) :
     subst h
     rfl
   | .cons arm rest, arms', k, st, h => by
-    simp only [tailArms, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨arm', tailArm, hRest⟩ := h
-    obtain ⟨rest', tailRest, rfl⟩ := hRest
+    obtain ⟨arm', rest', inv⟩ := option_bind2_pure (by simpa only [tailArms] using h)
+    rw [← inv.eq]
     cases k with
-    | zero => exact tailValue_eval ctx arm arm' st tailArm
-    | succ k => exact tailArms_eval ctx rest rest' k st tailRest
+    | zero => exact tailValue_eval ctx arm arm' st inv.fst
+    | succ k => exact tailArms_eval ctx rest rest' k st inv.snd
 end
 
 /-! ## Runs of the inlined term -/
@@ -359,24 +379,24 @@ private structure StepCtx where
   inlinable : List Fn
 
 /-- Each substitute the inliner makes for a call of `sym`, transforming the callee's tail-valued
-body with `sc.step`, runs as the call does from a state in which the call passes what the
+body with `stepCtx.step`, runs as the call does from a state in which the call passes what the
 substitute reads, to the same signal, cells and world. This is a `Prop`. -/
-private def CallSim (sc : StepCtx) (sym : String) : Prop :=
+private def CallSim (stepCtx : StepCtx) (sym : String) : Prop :=
   ∀ (sig : Sig) (args : List Atom) (e : Exp),
-    substituteWith sc.step sc.inlinable sym sig args = some e →
+    substituteWith stepCtx.step stepCtx.inlinable sym sig args = some e →
       ∀ (st : State) (out : Core.Outcome),
-        ArgsPassed sc.ctx.width st sig args →
-          (Exp.call (.fn sym) sig args).eval sc.ctx st = some out →
-          ∃ out', e.eval sc.ctx st = some out' ∧ out.Same out'
+        ArgsPassed stepCtx.ctx.width st sig args →
+          (Exp.call (.fn sym) sig args).eval stepCtx.ctx st = some out →
+          ∃ out', e.eval stepCtx.ctx st = some out' ∧ out.Same out'
 
 /-- What a run gives the inliner, for the symbols `syms` its term calls and the visits `run` of
 its run: each substitute for a call of those symbols runs as the call, and each call passes what
 a substitute reads. This is proof-only evidence. -/
-private structure Sound (sc : StepCtx) (syms : List String) (run : List Visit) : Prop where
+private structure Sound (stepCtx : StepCtx) (syms : List String) (run : List Visit) : Prop where
   /-- each substitute for a call of the symbols runs as the call -/
-  calls : ∀ sym ∈ syms, CallSim sc sym
+  calls : ∀ sym ∈ syms, CallSim stepCtx sym
   /-- each call of the run passes what a substitute reads -/
-  args : ∀ visit ∈ run, passesArgs sc.ctx.width visit
+  args : ∀ visit ∈ run, passesArgs stepCtx.ctx.width visit
 
 private theorem sameTick {a b : State} (same : a.Same b) : a.tick.Same b.tick :=
   same
@@ -463,10 +483,10 @@ private theorem iterate_same {small large : Nat → State → Option Core.Outcom
         cases h
         exact ⟨_, rfl, rfl, sameS⟩
 
-private theorem Sound.sub {sc : StepCtx} {syms syms' : List String} {run run' : List Visit}
-    (s : Sound sc syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms) (hRun : ∀ v ∈ run', v ∈ run) :
-    Sound sc syms' run' :=
-  ⟨fun sym m => s.calls sym (hSyms sym m), fun v m => s.args v (hRun v m)⟩
+private theorem Sound.sub {stepCtx : StepCtx} {syms syms' : List String} {run run' : List Visit}
+    (sound : Sound stepCtx syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms)
+    (hRun : ∀ v ∈ run', v ∈ run) : Sound stepCtx syms' run' :=
+  ⟨fun sym m => sound.calls sym (hSyms sym m), fun v m => sound.args v (hRun v m)⟩
 
 private theorem inlineExp_step {x x' : Option Core.Outcome}
     {k k' : Val → State → Option Core.Outcome} {out : Core.Outcome}
@@ -494,7 +514,7 @@ private theorem inlineExp_step {x x' : Option Core.Outcome}
 /-- State and outcome data shared by one case of `inlineExpStep_eval`. This is data. -/
 private structure StepGoal where
   /-- the inlining pass context -/
-  sc : StepCtx
+  stepCtx : StepCtx
   /-- the source state before evaluating the term -/
   st : State
   /-- the matching state before evaluating the inlined term -/
@@ -502,382 +522,330 @@ private structure StepGoal where
   /-- the outcome produced by the source term -/
   out : Core.Outcome
 
-/-- Helper for the `assign` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_assign {g : StepGoal} {p : Place} {rhs : Exp}
+/-- Same-state, soundness, and evaluation hypotheses for `e` at a `StepGoal`. This is proof-only
+evidence. -/
+private structure StepPrem (goal : StepGoal) (e : Exp) : Prop where
+  /-- the two starting states share cells and world -/
+  same : goal.st.Same goal.st'
+  /-- `e` is sound under `goal.stepCtx` -/
+  sound : Sound goal.stepCtx e.callees (visits goal.stepCtx.ctx e goal.st)
+  /-- `e` evaluates from `goal.st` to `goal.out` -/
+  eval : e.eval goal.stepCtx.ctx goal.st = some goal.out
+
+/-- One inlining pass preserves assignment evaluation when it preserves the right-hand side. -/
+private theorem inlineExpStep_assign {goal : StepGoal} {p : Place} {rhs : Exp}
+    (prem : StepPrem goal (.assign p rhs))
     (hRhs :
-      ∀ o,
-        rhs.eval g.sc.ctx g.st.tick = some o →
-          ∃ o',
-            (inlineExpStep g.sc.step g.sc.inlinable rhs).eval g.sc.ctx g.st'.tick = some o' ∧
-              o.Same o')
-    (h : (Exp.assign p rhs).eval g.sc.ctx g.st = some g.out) :
+      Sound goal.stepCtx rhs.callees (visits goal.stepCtx.ctx rhs goal.st.tick) →
+        ∀ o,
+          rhs.eval goal.stepCtx.ctx goal.st.tick = some o →
+            ∃ o',
+              (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable rhs).eval goal.stepCtx.ctx
+                    goal.st'.tick =
+                  some o' ∧
+                o.Same o') :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.assign p rhs)).eval g.sc.ctx g.st' = some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.assign p rhs)).eval goal.stepCtx.ctx
+            goal.st' =
+          some out' ∧
+        goal.out.Same out' := by
+  have h := prem.eval
   simp only [Exp.eval, inlineExpStep] at h ⊢
-  refine inlineExp_step hRhs h fun v s s' _ sameS h => ?_
+  refine
+    inlineExp_step (hRhs (prem.sound.sub (fun _ m => m) (fun _ m => by simp [visits, m]))) h
+      fun v s s' _ sameS h => ?_
   rw [resolve_same sameS]
-  cases res : p.resolve sc.ctx.width s with
+  cases res : p.resolve goal.stepCtx.ctx.width s with
   | none => simp [res] at h
   | some path =>
     simp only [res, Option.map_eq_some_iff] at h ⊢
-    obtain ⟨s2, written, rfl⟩ := h
+    obtain ⟨s2, written, hEq⟩ := h
     obtain ⟨s2', written', same2⟩ := set_same sameS path v s2 written
+    rw [← hEq]
     exact ⟨_, ⟨s2', written', rfl⟩, rfl, same2⟩
 
-/-- Helper for the `matchEnum` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_matchEnum {g : StepGoal} {scrut : Place} {arms : ExpList}
-    (same : g.st.Same g.st')
+/-- One inlining pass preserves enum-match evaluation when it preserves the matched arm. -/
+private theorem inlineExpStep_matchEnum {goal : StepGoal} {scrut : Place} {arms : ExpList}
+    (prem : StepPrem goal (.matchEnum scrut arms))
     (hArms :
       ∀ path tag payload o,
-        scrut.resolve g.sc.ctx.width g.st = some path →
-          g.st.get path = some (.enum tag payload) →
-          arms.evalArm g.sc.ctx tag (g.st.tick.push payload) = some o →
+        Sound goal.stepCtx arms.callees
+            (visitArm goal.stepCtx.ctx arms tag (goal.st.tick.push payload)) →
+          scrut.resolve goal.stepCtx.ctx.width goal.st = some path →
+          goal.st.get path = some (.enum tag payload) →
+          arms.evalArm goal.stepCtx.ctx tag (goal.st.tick.push payload) = some o →
           ∃ o',
-            (inlineArmsStep g.sc.step g.sc.inlinable arms).evalArm g.sc.ctx tag
-                  (g.st'.tick.push payload) =
+            (inlineArmsStep goal.stepCtx.step goal.stepCtx.inlinable arms).evalArm goal.stepCtx.ctx
+                  tag (goal.st'.tick.push payload) =
                 some o' ∧
-              o.Same o')
-    (h : (Exp.matchEnum scrut arms).eval g.sc.ctx g.st = some g.out) :
+              o.Same o') :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.matchEnum scrut arms)).eval g.sc.ctx g.st' =
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.matchEnum scrut arms)).eval
+            goal.stepCtx.ctx goal.st' =
           some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  dsimp only at same hArms h ⊢
-  simp only [Exp.eval, inlineExpStep, resolve_same same] at h ⊢
+        goal.out.Same out' := by
+  have h := prem.eval
+  simp only [Exp.eval, inlineExpStep, resolve_same prem.same] at h ⊢
   split at h
   · rename_i path resolved
-    rw [show st'.get path = st.get path by simp only [State.get, State.cellAt, same.1]]
+    rw [show goal.st'.get path = goal.st.get path by
+        simp only [State.get, State.cellAt, prem.same.1]]
     split at h
     · rename_i tag payload got
-      obtain ⟨o, ran, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨o', ran', sameO⟩ := hArms path tag payload o resolved got ran
+      obtain ⟨o, ran, hEq⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨o', ran', sameO⟩ :=
+        hArms path tag payload o
+          (prem.sound.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m])) resolved
+          got ran
+      rw [← hEq]
       exact ⟨o'.pop, by simp only [ran', Option.map_some], samePop sameO⟩
     · cases h
   · cases h
 
-/-- A `switch` term's syntactic fields for `inlineExpStep_switch`. This is data. -/
-private structure SwitchArgs where
-  /-- the scrutinee atom -/
-  scrut : Atom
-  /-- the case branch keys -/
-  brs : List Nat
-  /-- the branch arm expressions -/
-  arms : ExpList
-  /-- the default branch expression -/
-  dflt : Exp
-
-/-- The `Exp.switch` expression built from `SwitchArgs`. -/
-private def SwitchArgs.toExp (sw : SwitchArgs) : Exp :=
-  .switch sw.scrut sw.brs sw.arms sw.dflt
-
-/-- Helper for the `switch` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_switch {g : StepGoal} {sw : SwitchArgs} (same : g.st.Same g.st')
-    (hArms :
-      ∀ n k,
-        sw.scrut.evalNat g.sc.ctx.width g.st.cells = some n →
-          firstCase sw.brs n = some k →
-          sw.arms.evalArm g.sc.ctx k g.st.tick = some g.out →
-          ∃ out',
-            (inlineArmsStep g.sc.step g.sc.inlinable sw.arms).evalArm g.sc.ctx k g.st'.tick =
-                some out' ∧
-              g.out.Same out')
-    (hDflt :
-      ∀ n,
-        sw.scrut.evalNat g.sc.ctx.width g.st.cells = some n →
-          firstCase sw.brs n = none →
-          sw.dflt.eval g.sc.ctx g.st.tick = some g.out →
-          ∃ out',
-            (inlineExpStep g.sc.step g.sc.inlinable sw.dflt).eval g.sc.ctx g.st'.tick = some out' ∧
-              g.out.Same out')
-    (h : sw.toExp.eval g.sc.ctx g.st = some g.out) :
-    ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable sw.toExp).eval g.sc.ctx g.st' = some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  rcases sw with ⟨scrut, brs, arms, dflt⟩
-  dsimp only [SwitchArgs.toExp] at same hArms hDflt h ⊢
-  simp only [Exp.eval, inlineExpStep, ← same.1] at h ⊢
-  split at h
-  · rename_i n found
-    cases picked : firstCase brs n with
-    | some k => exact hArms n k found picked (by simpa [picked] using h)
-    | none => exact hDflt n found picked (by simpa [picked] using h)
-  · cases h
-
-/-- A `loop` term's syntactic fields for `inlineExpStep_loop`. This is data. -/
-private structure LoopArgs where
-  /-- the loop index scalar type -/
-  ty : Scalar
-  /-- the lower bound atom -/
-  lo : Atom
-  /-- the upper bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
-/-- The `Exp.loop` expression built from `LoopArgs`. -/
-private def LoopArgs.toExp (l : LoopArgs) : Exp :=
-  .loop l.ty l.lo l.hi l.limit l.body
-
-/-- Helper for the `loop` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_loop {g : StepGoal} {l : LoopArgs} (same : g.st.Same g.st')
-    (sound : Sound g.sc l.toExp.callees (visits g.sc.ctx l.toExp g.st))
-    (hBody :
-      ∀ (i : Nat) (s s' : State) (o : Core.Outcome),
-        (∀ visit ∈ visits g.sc.ctx l.body (s.push (.scalar l.ty i)),
-            passesArgs g.sc.ctx.width visit) →
-          l.body.eval g.sc.ctx (s.push (.scalar l.ty i)) = some o →
-          s.Same s' →
-          ∃ o',
-            (inlineExpStep g.sc.step g.sc.inlinable l.body).eval g.sc.ctx
-                  (s'.push (.scalar l.ty i)) =
-                some o' ∧
-              o.Same o')
-    (h : l.toExp.eval g.sc.ctx g.st = some g.out) :
-    ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable l.toExp).eval g.sc.ctx g.st' = some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  rcases l with ⟨ty, lo, hi, limit, body⟩
-  dsimp only [LoopArgs.toExp] at same sound hBody h ⊢
-  simp only [Exp.eval, inlineExpStep, ← same.1] at sound h ⊢
-  split at h
-  · rename_i loVal hiVal lOk uOk
-    split at h
-    · rename_i fits
-      rw [ite_eq_left fits]
-      refine
-        iterate_same (good := passesArgs sc.ctx.width) (fun i s o goodBody ran s' sameS => ?_)
-          (hiVal - loVal) loVal st.tick out
-          (fun _ m =>
-            sound.args _
-              (by simpa only [visits, List.mem_cons, lOk, uOk, fits, ↓reduceIte] using Or.inr m))
-          h st'.tick (sameTick same)
-      obtain ⟨o', ranB, rfl⟩ := Option.map_eq_some_iff.mp ran
-      obtain ⟨o'', ran', sameO⟩ := hBody i s s' o' goodBody ranB sameS
-      exact ⟨o''.pop, by simp only [ran', Option.map_some], samePop sameO⟩
-    · cases h
-  · cases h
-
-/-- Helper for the `letIn` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_letIn {g : StepGoal} {ty : Ty} {bound body : Exp}
+/-- One inlining pass preserves `let` evaluation when it preserves both the bound term and body. -/
+private theorem inlineExpStep_letIn {goal : StepGoal} {ty : Ty} {bound body : Exp}
+    (prem : StepPrem goal (.letIn ty bound body))
     (hBound :
-      ∀ o,
-        bound.eval g.sc.ctx g.st.tick = some o →
-          ∃ o',
-            (inlineExpStep g.sc.step g.sc.inlinable bound).eval g.sc.ctx g.st'.tick = some o' ∧
-              o.Same o')
+      Sound goal.stepCtx bound.callees (visits goal.stepCtx.ctx bound goal.st.tick) →
+        ∀ o,
+          bound.eval goal.stepCtx.ctx goal.st.tick = some o →
+            ∃ o',
+              (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable bound).eval goal.stepCtx.ctx
+                    goal.st'.tick =
+                  some o' ∧
+                o.Same o')
     (hBody :
-      ∀ v s s' o2,
-        bound.eval g.sc.ctx g.st.tick = some ⟨.normal v, s⟩ →
+      ∀ (v : Val) (s s' : State) (o2 : Core.Outcome),
+        Sound goal.stepCtx body.callees (visits goal.stepCtx.ctx body (s.push v)) →
           s.Same s' →
-          body.eval g.sc.ctx (s.push v) = some o2 →
+          body.eval goal.stepCtx.ctx (s.push v) = some o2 →
           ∃ o2',
-            (inlineExpStep g.sc.step g.sc.inlinable body).eval g.sc.ctx (s'.push v) = some o2' ∧
-              o2.Same o2')
-    (h : (Exp.letIn ty bound body).eval g.sc.ctx g.st = some g.out) :
+            (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable body).eval goal.stepCtx.ctx
+                  (s'.push v) =
+                some o2' ∧
+              o2.Same o2') :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.letIn ty bound body)).eval g.sc.ctx g.st' =
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.letIn ty bound body)).eval
+            goal.stepCtx.ctx goal.st' =
           some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
+        goal.out.Same out' := by
+  have h := prem.eval
   simp only [Exp.eval, inlineExpStep] at h ⊢
-  refine inlineExp_step hBound h fun v s s' found sameS h => ?_
-  obtain ⟨o2, ran2, rfl⟩ := Option.map_eq_some_iff.mp h
-  obtain ⟨o2', ran2', same2⟩ := hBody v s s' o2 found sameS ran2
+  refine
+    inlineExp_step
+      (hBound
+        (prem.sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])))
+      h fun v s s' found sameS h => ?_
+  obtain ⟨o2, ran2, hEq⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨o2', ran2', same2⟩ :=
+    hBody v s s' o2
+      (prem.sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+      sameS ran2
+  rw [← hEq]
   exact ⟨o2'.pop, by simp only [ran2', Option.map_some], samePop same2⟩
 
-/-- A `call (.fn sym)` expression's fields for `inlineExpStep_call`. This is data. -/
-private structure FnCallArgs where
-  /-- the callee symbol name -/
-  sym : String
-  /-- the callee signature -/
-  sig : Sig
-  /-- the call arguments -/
-  args : List Atom
-
-/-- Helper for the `call (.fn sym)` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_call {g : StepGoal} {c : FnCallArgs}
-    (sound :
-      Sound g.sc (Exp.call (.fn c.sym) c.sig c.args).callees
-        (visits g.sc.ctx (.call (.fn c.sym) c.sig c.args) g.st))
-    (same : g.st.Same g.st')
-    (h : (Exp.call (.fn c.sym) c.sig c.args).eval g.sc.ctx g.st = some g.out) :
+/-- One inlining pass preserves direct function calls by applying the callee's `CallSim`
+hypothesis when substituted and `Exp.eval_same` otherwise. -/
+private theorem inlineExpStep_call {goal : StepGoal} {sym : String} {sig : Sig} {args : List Atom}
+    (prem : StepPrem goal (.call (.fn sym) sig args)) :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.call (.fn c.sym) c.sig c.args)).eval g.sc.ctx
-            g.st' =
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.call (.fn sym) sig args)).eval
+            goal.stepCtx.ctx goal.st' =
           some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  rcases c with ⟨sym, sig, args⟩
-  rcases sound with ⟨calls, good⟩
-  dsimp only at calls good same h ⊢
+        goal.out.Same out' := by
   simp only [inlineExpStep]
-  cases found : substituteWith sc.step sc.inlinable sym sig args with
-  | none => exact Exp.eval_same same h
+  cases found : substituteWith goal.stepCtx.step goal.stepCtx.inlinable sym sig args with
+  | none => exact Exp.eval_same prem.same prem.eval
   | some
     e =>
-    have refs : ArgsPassed sc.ctx.width st sig args := by
-      simpa [passesArgs] using good ⟨.call (.fn sym) sig args, st⟩ (by simp [visits])
-    obtain ⟨out', ran, sameO⟩ := calls sym (by simp [Exp.callees]) sig args e found st out refs h
-    obtain ⟨out'', ran', sameO'⟩ := Exp.eval_same same ran
+    have refs : ArgsPassed goal.stepCtx.ctx.width goal.st sig args := by
+      simpa [passesArgs] using
+        prem.sound.args ⟨.call (.fn sym) sig args, goal.st⟩ (by simp [visits])
+    obtain ⟨out', ran, sameO⟩ :=
+      prem.sound.calls sym (by simp [Exp.callees]) sig args e found goal.st goal.out refs prem.eval
+    obtain ⟨out'', ran', sameO'⟩ := Exp.eval_same prem.same ran
     exact ⟨out'', ran', sameO.trans sameO'⟩
 
-/-- An `ite` expression's fields for `inlineExpStep_ite`. This is data. -/
-private structure IteArgs where
-  /-- the condition atom -/
-  cond : Atom
-  /-- the true branch -/
-  thenBr : Exp
-  /-- the false branch -/
-  elseBr : Exp
-
-/-- Same-state and soundness hypotheses for evaluating `e` at a `StepGoal`. This is proof-only
-evidence. -/
-private structure StepPrem (g : StepGoal) (e : Exp) : Prop where
-  /-- the two starting states share cells and world -/
-  same : g.st.Same g.st'
-  /-- `e` is sound under `g.sc` -/
-  sound : Sound g.sc e.callees (visits g.sc.ctx e g.st)
-
-/-- Helper for the `ite` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_ite {g : StepGoal} {it : IteArgs}
-    (prem : StepPrem g (.ite it.cond it.thenBr it.elseBr))
+/-- One inlining pass preserves conditional evaluation when it preserves both branches. -/
+private theorem inlineExpStep_ite {goal : StepGoal} {cond : Atom} {thenBr elseBr : Exp}
+    (prem : StepPrem goal (.ite cond thenBr elseBr))
     (hTrue :
-      Sound g.sc it.thenBr.callees (visits g.sc.ctx it.thenBr g.st.tick) →
-        it.thenBr.eval g.sc.ctx g.st.tick = some g.out →
+      Sound goal.stepCtx thenBr.callees (visits goal.stepCtx.ctx thenBr goal.st.tick) →
+        thenBr.eval goal.stepCtx.ctx goal.st.tick = some goal.out →
         ∃ out',
-          (inlineExpStep g.sc.step g.sc.inlinable it.thenBr).eval g.sc.ctx g.st'.tick = some out' ∧
-            g.out.Same out')
+          (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable thenBr).eval goal.stepCtx.ctx
+                goal.st'.tick =
+              some out' ∧
+            goal.out.Same out')
     (hFalse :
-      Sound g.sc it.elseBr.callees (visits g.sc.ctx it.elseBr g.st.tick) →
-        it.elseBr.eval g.sc.ctx g.st.tick = some g.out →
+      Sound goal.stepCtx elseBr.callees (visits goal.stepCtx.ctx elseBr goal.st.tick) →
+        elseBr.eval goal.stepCtx.ctx goal.st.tick = some goal.out →
         ∃ out',
-          (inlineExpStep g.sc.step g.sc.inlinable it.elseBr).eval g.sc.ctx g.st'.tick = some out' ∧
-            g.out.Same out')
-    (h : (Exp.ite it.cond it.thenBr it.elseBr).eval g.sc.ctx g.st = some g.out) :
+          (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable elseBr).eval goal.stepCtx.ctx
+                goal.st'.tick =
+              some out' ∧
+            goal.out.Same out') :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.ite it.cond it.thenBr it.elseBr)).eval g.sc.ctx
-            g.st' =
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.ite cond thenBr elseBr)).eval
+            goal.stepCtx.ctx goal.st' =
           some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  rcases it with ⟨cond, a, b⟩
-  obtain ⟨same, sound⟩ := prem
-  dsimp only at same sound hTrue hFalse h ⊢
-  simp only [Exp.eval, inlineExpStep, ← same.1] at h ⊢
+        goal.out.Same out' := by
+  have h := prem.eval
+  simp only [Exp.eval, inlineExpStep, ← prem.same.1] at h ⊢
   split at h <;> try cases h
-  · exact hTrue (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, *])) h
   · exact
-      hFalse (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, *])) h
+      hTrue (prem.sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, *]))
+        h
+  · exact
+      hFalse (prem.sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, *]))
+        h
 
-/-- Helper for the `seq` case of `inlineExpStep_eval`. -/
-private theorem inlineExpStep_seq {g : StepGoal} {first second : Exp}
-    (sound : Sound g.sc (Exp.seq first second).callees (visits g.sc.ctx (.seq first second) g.st))
+/-- One inlining pass preserves sequential composition when it preserves both subterms. -/
+private theorem inlineExpStep_seq {goal : StepGoal} {first second : Exp}
+    (prem : StepPrem goal (.seq first second))
     (hFirst :
-      Sound g.sc first.callees (visits g.sc.ctx first g.st.tick) →
+      Sound goal.stepCtx first.callees (visits goal.stepCtx.ctx first goal.st.tick) →
         ∀ o,
-          first.eval g.sc.ctx g.st.tick = some o →
+          first.eval goal.stepCtx.ctx goal.st.tick = some o →
             ∃ o',
-              (inlineExpStep g.sc.step g.sc.inlinable first).eval g.sc.ctx g.st'.tick = some o' ∧
+              (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable first).eval goal.stepCtx.ctx
+                    goal.st'.tick =
+                  some o' ∧
                 o.Same o')
     (hSecond :
       ∀ (s s' : State),
-        Sound g.sc second.callees (visits g.sc.ctx second s) →
+        Sound goal.stepCtx second.callees (visits goal.stepCtx.ctx second s) →
           s.Same s' →
-          second.eval g.sc.ctx s = some g.out →
+          second.eval goal.stepCtx.ctx s = some goal.out →
           ∃ out',
-            (inlineExpStep g.sc.step g.sc.inlinable second).eval g.sc.ctx s' = some out' ∧
-              g.out.Same out')
-    (h : (Exp.seq first second).eval g.sc.ctx g.st = some g.out) :
+            (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable second).eval goal.stepCtx.ctx
+                  s' =
+                some out' ∧
+              goal.out.Same out') :
     ∃ out',
-      (inlineExpStep g.sc.step g.sc.inlinable (.seq first second)).eval g.sc.ctx g.st' = some out' ∧
-        g.out.Same out' := by
-  rcases g with ⟨sc, st, st', out⟩
-  dsimp only at sound hFirst hSecond h ⊢
+      (inlineExpStep goal.stepCtx.step goal.stepCtx.inlinable (.seq first second)).eval
+            goal.stepCtx.ctx goal.st' =
+          some out' ∧
+        goal.out.Same out' := by
+  have h := prem.eval
   simp only [Exp.eval, inlineExpStep] at h ⊢
   exact
     inlineExp_step
-      (hFirst (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))) h
-      fun _ s s' found sameS h =>
+      (hFirst
+        (prem.sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])))
+      h fun _ s s' found sameS h =>
       hSecond s s'
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+        (prem.sound.sub (fun _ m => by simp [Exp.callees, m])
+          (fun _ m => by simp [visits, found, m]))
         sameS h
 
-/-- Sub-expression soundness helper for `letIn`, `assign`, `matchEnum`, and `switch`. -/
-private theorem Sound.of_mem {sc : StepCtx} {syms syms' : List String} {run run' : List Visit}
-    (s : Sound sc syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms) (hRun : ∀ v ∈ run', v ∈ run) :
-    Sound sc syms' run' :=
-  s.sub hSyms hRun
+/-- Iterating an inlined loop body runs alike when each iteration of the body does. -/
+private theorem iterate_same_loop {stepCtx : StepCtx} {ty : Scalar} {body : Exp}
+    (hBody :
+      ∀ (i : Nat) (s : State) (o : Core.Outcome),
+        (∀ visit ∈ visits stepCtx.ctx body (s.push (.scalar ty i)),
+            passesArgs stepCtx.ctx.width visit) →
+          body.eval stepCtx.ctx (s.push (.scalar ty i)) = some o →
+          ∀ s',
+            s.Same s' →
+              ∃ o',
+                (inlineExpStep stepCtx.step stepCtx.inlinable body).eval stepCtx.ctx
+                      (s'.push (.scalar ty i)) =
+                    some o' ∧
+                  o.Same o') :
+    ∀ (count counter : Nat) (st : State) (out : Core.Outcome),
+      (∀
+          visit ∈
+            visitIterate (fun i s => visits stepCtx.ctx body (s.push (.scalar ty i)))
+              (fun i s => (body.eval stepCtx.ctx (s.push (.scalar ty i))).map Outcome.pop) count
+              counter st,
+          passesArgs stepCtx.ctx.width visit) →
+        Exp.iterate (fun i s => (body.eval stepCtx.ctx (s.push (.scalar ty i))).map Outcome.pop)
+            count counter st =
+          some out →
+        ∀ st',
+          st.Same st' →
+            ∃ out',
+              Exp.iterate
+                    (fun i s =>
+                      ((inlineExpStep stepCtx.step stepCtx.inlinable body).eval stepCtx.ctx
+                            (s.push (.scalar ty i))).map
+                        Outcome.pop)
+                    count counter st' =
+                  some out' ∧
+                out.Same out' :=
+  iterate_same fun i st out goodBody ran st' same => by
+    obtain ⟨o', ranB, rfl⟩ := Option.map_eq_some_iff.mp ran
+    obtain ⟨o'', ran', sameO⟩ := hBody i st o' goodBody ranB st' same
+    exact ⟨o''.pop, by simp only [ran', Option.map_some], samePop sameO⟩
 
 mutual
 /-- One inlining pass preserves term meaning. A term whose calls pass valid arguments and
 whose substituted calls run as their substitutes runs after `inlineExpStep` from any state with
 the same cells and world to an outcome with the same signal, cells and world. -/
-private theorem inlineExpStep_eval (sc : StepCtx) :
+private theorem inlineExpStep_eval (stepCtx : StepCtx) :
     ∀ (e : Exp) (st : State) (out : Core.Outcome),
-      Sound sc e.callees (visits sc.ctx e st) →
-        e.eval sc.ctx st = some out →
+      Sound stepCtx e.callees (visits stepCtx.ctx e st) →
+        e.eval stepCtx.ctx st = some out →
         ∀ st',
           st.Same st' →
             ∃ out',
-              (inlineExpStep sc.step sc.inlinable e).eval sc.ctx st' = some out' ∧ out.Same out'
+              (inlineExpStep stepCtx.step stepCtx.inlinable e).eval stepCtx.ctx st' = some out' ∧
+                out.Same out'
   | .call (.fn sym) sig args, st, out, sound, h, st', same =>
-    inlineExpStep_call (g := ⟨sc, st, st', out⟩) (c := ⟨sym, sig, args⟩) sound same h
+    inlineExpStep_call (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩
   | .letIn ty bound body, st, out, sound, h, st', same =>
-    inlineExpStep_letIn (g := ⟨sc, st, st', out⟩)
-      (fun _ f =>
-        inlineExpStep_eval sc bound _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])) f _
-          (sameTick same))
-      (fun v _ _ _ f ss r =>
-        inlineExpStep_eval sc body _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, f, m])) r _
-          (samePush ss v))
-      h
+    inlineExpStep_letIn (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩
+      (fun sub _ f => inlineExpStep_eval stepCtx bound _ _ sub f _ (sameTick same))
+      (fun v _ _ _ sub ss r => inlineExpStep_eval stepCtx body _ _ sub r _ (samePush ss v))
   | .assign p rhs, st, out, sound, h, st', same =>
-    inlineExpStep_assign (g := ⟨sc, st, st', out⟩)
-      (fun _ f =>
-        inlineExpStep_eval sc rhs _ _ (sound.sub (fun _ m => m) (fun _ m => by simp [visits, m])) f
-          _ (sameTick same))
-      h
+    inlineExpStep_assign (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩ fun sub _ f =>
+      inlineExpStep_eval stepCtx rhs _ _ sub f _ (sameTick same)
   | .seq first second, st, out, sound, h, st', same =>
-    inlineExpStep_seq (g := ⟨sc, st, st', out⟩) sound
-      (fun s _ f => inlineExpStep_eval sc first _ _ s f _ (sameTick same))
-      (fun _ _ s ss r => inlineExpStep_eval sc second _ _ s r _ ss) h
+    inlineExpStep_seq (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩
+      (fun sub _ f => inlineExpStep_eval stepCtx first _ _ sub f _ (sameTick same))
+      (fun _ _ sub ss r => inlineExpStep_eval stepCtx second _ _ sub r _ ss)
   | .ite cond a b, st, out, sound, h, st', same =>
-    inlineExpStep_ite (g := ⟨sc, st, st', out⟩) (it := ⟨cond, a, b⟩) ⟨same, sound⟩
-      (fun s r => inlineExpStep_eval sc a _ _ s r _ (sameTick same))
-      (fun s r => inlineExpStep_eval sc b _ _ s r _ (sameTick same)) h
+    inlineExpStep_ite (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩
+      (fun sub r => inlineExpStep_eval stepCtx a _ _ sub r _ (sameTick same))
+      (fun sub r => inlineExpStep_eval stepCtx b _ _ sub r _ (sameTick same))
   | .matchEnum scrut arms, st, out, sound, h, st', same =>
-    inlineExpStep_matchEnum (g := ⟨sc, st, st', out⟩) same
-      (fun _ _ pl _ res got r =>
-        inlineArmsStep_eval sc arms _ _ _
-          (sound.sub (fun _ m => m) (fun _ m => by simp [visits, res, got, m])) r _
-          (samePush (sameTick same) pl))
-      h
-  | .switch scrut brs arms dflt, st, out, sound, h, st', same =>
-    inlineExpStep_switch (g := ⟨sc, st, st', out⟩) (sw := ⟨scrut, brs, arms, dflt⟩) same
-      (fun _ k f p r =>
-        inlineArmsStep_eval sc arms k _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, f, p, m])) r
-          _ (sameTick same))
-      (fun _ f p r =>
-        inlineExpStep_eval sc dflt _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, f, p, m])) r
-          _ (sameTick same))
-      h
-  | .loop ty lo hi limit body, st, out, sound, h, st', same =>
-    inlineExpStep_loop (g := ⟨sc, st, st', out⟩) (l := ⟨ty, lo, hi, limit, body⟩) same sound
-      (fun _ _ _ o gb r ss =>
-        inlineExpStep_eval sc body _ o ⟨fun _ m => sound.calls _ (by simp [Exp.callees, m]), gb⟩ r _
-          (samePush ss _))
-      h
+    inlineExpStep_matchEnum (goal := ⟨stepCtx, st, st', out⟩) ⟨same, sound, h⟩
+      fun _ _ pl _ sub _ _ r =>
+      inlineArmsStep_eval stepCtx arms _ _ _ sub r _ (samePush (sameTick same) pl)
+  | .switch scrut brs arms dflt, st, out, sound, h, st', same => by
+    simp only [Exp.eval, inlineExpStep, ← same.1] at h ⊢
+    split at h <;> try cases h
+    rename_i n found
+    cases picked : firstCase brs n with
+    | some k =>
+      exact
+        inlineArmsStep_eval stepCtx arms k _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, found, picked, m]))
+          (by simpa [picked] using h) _ (sameTick same)
+    | none =>
+      exact
+        inlineExpStep_eval stepCtx dflt _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, found, picked, m]))
+          (by simpa [picked] using h) _ (sameTick same)
+  | .loop ty lo hi limit body, st, out, sound, h, st', same => by
+    simp only [Exp.eval, inlineExpStep, ← same.1] at sound h ⊢
+    split at h <;> try cases h
+    rename_i loVal hiVal lOk uOk
+    split at h <;> try cases h
+    rename_i fits
+    rw [ite_eq_left fits]
+    refine
+      iterate_same_loop (fun i _ o gb r _ ss => ?_) (hiVal - loVal) loVal st.tick out
+        (fun _ m =>
+          sound.args _
+            (by simpa only [visits, List.mem_cons, lOk, uOk, fits, ↓reduceIte] using Or.inr m))
+        h st'.tick (sameTick same)
+    exact
+      inlineExpStep_eval stepCtx body _ o ⟨fun _ m => sound.calls _ (by simp [Exp.callees, m]), gb⟩
+        r _ (samePush ss (.scalar ty i))
   | .atom _, _, _, _, h, _, same | .bin .., _, _, _, h, _, same | .checked .., _, _, _, h, _, same |
     .un .., _, _, _, h, _, same | .read _, _, _, _, h, _, same | .borrow .., _, _, _, h, _, same |
     .borrow2 .., _, _, _, h, _, same | .slice .., _, _, _, h, _, same | .len _, _, _, _, h, _,
@@ -885,14 +853,15 @@ private theorem inlineExpStep_eval (sc : StepCtx) :
     .cont, _, _, _, h, _, same | .ret _, _, _, _, h, _, same | .call (.externC _) .., _, _, _, h, _,
     same | .call (.syscall _) .., _, _, _, h, _, same => Exp.eval_same same h
 /-- One inlining pass over match arms preserves arm meaning. -/
-private theorem inlineArmsStep_eval (sc : StepCtx) :
+private theorem inlineArmsStep_eval (stepCtx : StepCtx) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Core.Outcome),
-      Sound sc arms.callees (visitArm sc.ctx arms k st) →
-        arms.evalArm sc.ctx k st = some out →
+      Sound stepCtx arms.callees (visitArm stepCtx.ctx arms k st) →
+        arms.evalArm stepCtx.ctx k st = some out →
         ∀ st',
           st.Same st' →
             ∃ out',
-              (inlineArmsStep sc.step sc.inlinable arms).evalArm sc.ctx k st' = some out' ∧
+              (inlineArmsStep stepCtx.step stepCtx.inlinable arms).evalArm stepCtx.ctx k st' =
+                  some out' ∧
                 out.Same out'
   | .nil, _, _, _, _, h, _, _ => by simp [ExpList.evalArm] at h
   | .cons arm rest, k, st, out, sound, h, st', same => by
@@ -900,12 +869,12 @@ private theorem inlineArmsStep_eval (sc : StepCtx) :
     cases k with
     | zero =>
       exact
-        inlineExpStep_eval sc arm _ _
+        inlineExpStep_eval stepCtx arm _ _
           (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) h
           _ same
     | succ k =>
       exact
-        inlineArmsStep_eval sc rest k _ _
+        inlineArmsStep_eval stepCtx rest k _ _
           (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) h
           _ same
 end
@@ -1002,34 +971,67 @@ private structure InlineCtx where
 
 /-- Premises needed to inline `depth` levels deep from a set of callee symbols `syms`. This is a
 `Prop`. -/
-private def FuelPremises (ic : InlineCtx) (depth : Nat) (syms : List String) : Prop :=
-  let reach := reachableSyms ic.inlinable (depth - 1) syms
-  (∀ g ∈ ic.inlinable,
+private def FuelPremises (inlineCtx : InlineCtx) (depth : Nat) (syms : List String) : Prop :=
+  let reach := reachableSyms inlineCtx.inlinable (depth - 1) syms
+  (∀ g ∈ inlineCtx.inlinable,
       canInline g = true →
         g.name ∈ reach →
-        ic.ctx.env g.name = g.meaning ic.ctx ∧ ∃ calls, checked ic.ctx.width calls g) ∧
+        inlineCtx.ctx.env g.name = g.meaning inlineCtx.ctx ∧
+          ∃ calls, checked inlineCtx.ctx.width calls g) ∧
     ∀
       sym ∈
         syms ++
-          (ic.inlinable.filter fun g => canInline g && reach.contains g.name).flatMap
+          (inlineCtx.inlinable.filter fun g => canInline g && reach.contains g.name).flatMap
             (·.body.callees),
-      RefFree (ic.ctx.env sym)
+      RefFree (inlineCtx.ctx.env sym)
 
-/-- Stepping from a caller at depth `d + 2` into a direct inlinable callee `g` gives
-`FuelPremises` at depth `d + 1` for `g.body.callees`. -/
-private theorem fuelPremises_step {ic : InlineCtx} {d : Nat} {syms : List String} {g : Fn}
-    (p : FuelPremises ic (d + 2) syms) (h : InlinableCall ic.inlinable syms g) :
-    FuelPremises ic (d + 1) g.body.callees :=
-  ⟨fun f fm fc fs => p.1 f fm fc (reachableSyms_step h f.name fs), fun sym ms =>
-    p.2 sym
+/-- Stepping from a caller at depth `d + 2` into a direct inlinable callee `callee` gives
+`FuelPremises` at depth `d + 1` for `callee.body.callees`. -/
+private theorem fuelPremises_step {inlineCtx : InlineCtx} {d : Nat} {syms : List String}
+    {callee : Fn} (prem : FuelPremises inlineCtx (d + 2) syms)
+    (direct : InlinableCall inlineCtx.inlinable syms callee) :
+    FuelPremises inlineCtx (d + 1) callee.body.callees :=
+  ⟨fun f fm fc fs => prem.1 f fm fc (reachableSyms_step direct f.name fs), fun sym ms =>
+    prem.2 sym
       (by
         simp only [List.mem_append, List.mem_flatMap, List.mem_filter, Bool.and_eq_true,
           List.contains_iff_mem] at ms ⊢
         exact
           ms.elim
-            (fun gs => .inr ⟨g, ⟨⟨h.mem, h.can, mem_reachableSyms_self (d + 1) h.called⟩, gs⟩⟩)
+            (fun gs =>
+              .inr
+                ⟨callee,
+                  ⟨⟨direct.mem, direct.can, mem_reachableSyms_self (d + 1) direct.called⟩, gs⟩⟩)
             (fun ⟨f, ⟨⟨fm, fc, fs⟩, fcall⟩⟩ =>
-              .inr ⟨f, ⟨⟨fm, fc, reachableSyms_step h f.name fs⟩, fcall⟩⟩))⟩
+              .inr ⟨f, ⟨⟨fm, fc, reachableSyms_step direct f.name fs⟩, fcall⟩⟩))⟩
+
+/-- Decomposed witness for a successful `substituteWith` lookup. This is proof-only evidence. -/
+private structure SubstituteHit (stepCtx : StepCtx) (sym : String) (sig : Sig) (args : List Atom)
+    (e : Exp) (callee : Fn) : Prop where
+  /-- `callee` belongs to the inlinable list -/
+  mem : callee ∈ stepCtx.inlinable
+  /-- `callee` passes `canInline` -/
+  can : canInline callee = true
+  /-- `callee`'s name equals `sym` -/
+  nameEq : callee.name = sym
+  /-- `callee`'s signature equals `sig` -/
+  sigEq : callee.sig = sig
+  /-- `substituteFnWith` produces `e` -/
+  sub : substituteFnWith stepCtx.step callee args = some e
+
+/-- A successful `substituteWith` lookup identifies an eligible callee in `stepCtx.inlinable`. -/
+private theorem substituteWith_inv {stepCtx : StepCtx} {sym : String} {sig : Sig} {args : List Atom}
+    {e : Exp} (h : substituteWith stepCtx.step stepCtx.inlinable sym sig args = some e) :
+    ∃ callee, SubstituteHit stepCtx sym sig args e callee := by
+  simp only [substituteWith] at h
+  cases picked : stepCtx.inlinable.find? (fun g => canInline g && g.name == sym) with
+  | none => simp [picked] at h
+  | some callee =>
+    simp only [picked, Option.bind_eq_bind, Option.bind_some] at h
+    obtain ⟨sameSig, sub⟩ := tail_guard_bind h
+    have chosen := List.find?_some picked
+    simp only [Bool.and_eq_true, beq_iff_eq] at chosen sameSig
+    exact ⟨callee, List.mem_of_find?_eq_some picked, chosen.1, chosen.2, sameSig, sub⟩
 
 /-- Every call in a run of a checked function passes what a substitute reads, by
 `Borrow.NoAlias.callArgs`. -/
@@ -1043,47 +1045,48 @@ public theorem fnVisits_pass {ctx : Ctx} {callable : List (String × Sig)} {f : 
   · trivial
 
 /-- Bounded transitive inlining preserves term evaluation, by induction on the fuel `depth`. -/
-private theorem eval_fuel (call : Call.Statement) (ic : InlineCtx) :
+private theorem eval_fuel (call : Call.Statement) (inlineCtx : InlineCtx) :
     ∀ (depth : Nat) (e : Exp) (st : State) (out : Core.Outcome),
-      FuelPremises ic depth e.callees →
-        (∀ visit ∈ visits ic.ctx e st, passesArgs ic.ctx.width visit) →
-        e.eval ic.ctx st = some out →
+      FuelPremises inlineCtx depth e.callees →
+        (∀ visit ∈ visits inlineCtx.ctx e st, passesArgs inlineCtx.ctx.width visit) →
+        e.eval inlineCtx.ctx st = some out →
         ∀ st',
           st.Same st' →
-            ∃ out', (inlineExpFuel ic.inlinable depth e).eval ic.ctx st' = some out' ∧ out.Same out'
+            ∃ out',
+              (inlineExpFuel inlineCtx.inlinable depth e).eval inlineCtx.ctx st' = some out' ∧
+                out.Same out'
   | 0, _, _, _, _, _, ran, _, same => Exp.eval_same same ran
   | d + 1, e, st, out, prem, good, ran, st', same => by
-    refine
-      inlineExpStep_eval ⟨ic.ctx, inlineExpFuel ic.inlinable d, ic.inlinable⟩ e st out ⟨?_, good⟩
-        ran st' same
+    let stepCtx : StepCtx :=
+      ⟨inlineCtx.ctx, inlineExpFuel inlineCtx.inlinable d, inlineCtx.inlinable⟩
+    refine inlineExpStep_eval stepCtx e st out ⟨?_, good⟩ ran st' same
     intro sym called sig args' subExp found stC outC refs ranCall
-    simp only [substituteWith, Option.bind_eq_bind, Option.bind_eq_some_iff] at found
-    obtain ⟨g, picked, rest⟩ := found
-    obtain ⟨_, sameSig, sub⟩ := rest
-    have gMem := List.mem_of_find?_eq_some picked
-    have chosen := List.find?_some picked
-    simp only [Bool.and_eq_true, beq_iff_eq] at chosen
-    obtain rfl : g.name = sym := chosen.2
-    obtain rfl : g.sig = sig := by simpa using guard_some sameSig
-    have gReach := mem_reachableSyms_self (inlinable := ic.inlinable) d called
-    obtain ⟨gMeans, calls, gChecked⟩ := prem.1 g gMem chosen.1 gReach
-    refine
-      call ic.ctx calls (inlineExpFuel ic.inlinable d) g gChecked gMeans
-        (fun s ms =>
-          (List.mem_cons.mp ms).elim
-            (fun h => by simpa only [h] using prem.2 g.name (List.mem_append_left _ called))
-            (fun ms =>
-              prem.2 s
-                (List.mem_append_right _
-                  (List.mem_flatMap.mpr
-                    ⟨g, List.mem_filter.mpr ⟨gMem, by simp [chosen.1, gReach]⟩, ms⟩))))
-        (fun stB outB visB ranB =>
-          match d with
-          | 0 => Exp.eval_same (State.Same.refl stB) ranB
-          | d' + 1 =>
-            eval_fuel call ic (d' + 1) g.body stB outB
-              (fuelPremises_step prem ⟨gMem, chosen.1, called⟩) visB ranB stB (State.Same.refl stB))
-        args' subExp sub stC outC refs ranCall
+    obtain ⟨callee, hit⟩ := substituteWith_inv (stepCtx := stepCtx) found
+    have calleeCalled : callee.name ∈ e.callees := by rwa [hit.nameEq]
+    have gReach := mem_reachableSyms_self (inlinable := inlineCtx.inlinable) d calleeCalled
+    obtain ⟨gMeans, calls, gChecked⟩ := prem.1 callee hit.mem hit.can gReach
+    have callRefFree : ∀ s ∈ callee.name :: callee.body.callees, RefFree (inlineCtx.ctx.env s) :=
+      fun s ms =>
+      (List.mem_cons.mp ms).elim
+        (fun h => by simpa only [h, hit.nameEq] using prem.2 sym (List.mem_append_left _ called))
+        (fun ms =>
+          prem.2 s
+            (List.mem_append_right _
+              (List.mem_flatMap.mpr
+                ⟨callee, List.mem_filter.mpr ⟨hit.mem, by simp [hit.can, gReach]⟩, ms⟩)))
+    have transformOk : TransformSound inlineCtx.ctx (inlineExpFuel inlineCtx.inlinable d) callee :=
+      fun stB outB visB ranB =>
+      match d with
+      | 0 => Exp.eval_same (State.Same.refl stB) ranB
+      | d' + 1 =>
+        eval_fuel call inlineCtx (d' + 1) callee.body stB outB
+          (fuelPremises_step prem ⟨hit.mem, hit.can, calleeCalled⟩) visB ranB stB
+          (State.Same.refl stB)
+    rw [← hit.sigEq] at refs ranCall
+    rw [← hit.nameEq] at ranCall
+    exact
+      call inlineCtx.ctx calls (inlineExpFuel inlineCtx.inlinable d) callee gChecked gMeans
+        callRefFree transformOk args' subExp hit.sub stC outC refs ranCall
 
 /-- The inliner keeps the meaning of a function, when every transformed substitute runs as the
 call it replaces. The run of the inlined body follows the run of the body by `eval_fuel` at

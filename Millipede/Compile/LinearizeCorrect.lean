@@ -282,9 +282,9 @@ public structure LinCode (width : Nat) where
   /-- the linearized function's code -/
   code : List (Instr Nat)
 
-/-- The simulation environment for linearize: the Lin code and setting together with the enclosing
+/-- The simulation environment for linearize, combining the Lin code and setting with the enclosing
 block and loop branch target labels. This is data. -/
-public structure SimEnv (width : Nat) where
+private structure SimEnv (width : Nat) where
   /-- the linearized function's code and Lin setting -/
   lin : LinCode width
   /-- the enclosing `block` and `loop` branch target labels, innermost first -/
@@ -311,7 +311,7 @@ public theorem Reaches.single {lin : LinCode width} {state : Lin.State Nat width
 /-- What the Lin code from `start` does when the Flat statement whose code ends at `pcEnd` has
 the outcome `outcome`: it reaches the corresponding state at `pcEnd`, at the label of the branch's
 target, or at the return, with the data block in place. A stuck or unfuelled run claims nothing. -/
-public def Matches (env : SimEnv width) (start : Lin.State Nat width) (pcEnd : Nat) :
+private def Matches (env : SimEnv width) (start : Lin.State Nat width) (pcEnd : Nat) :
     Flat.Outcome width → Prop
   | .normal st' =>
     st'.frame.dataAddr = env.lin.setting.dataAddr ∧
@@ -330,7 +330,7 @@ public def Matches (env : SimEnv width) (start : Lin.State Nat width) (pcEnd : N
   | .outOfFuel => True
 
 /-- A run that first reaches `middle` and then does what an outcome says does what it says. -/
-public theorem Matches.pre {env : SimEnv width} {start middle : Lin.State Nat width} {pcEnd : Nat}
+private theorem Matches.pre {env : SimEnv width} {start middle : Lin.State Nat width} {pcEnd : Nat}
     {outcome : Flat.Outcome width} (first : Reaches env.lin (.running start) (.running middle))
     (rest : Matches env middle pcEnd outcome) : Matches env start pcEnd outcome := by
   cases outcome with
@@ -405,15 +405,13 @@ private theorem matches_finishCall {env : SimEnv width} {result : Option (CallOu
                   calls := step.calls + 1 }) :
     Matches env (toLin step.st step.pc step.calls) (step.pc + 1)
       (Flat.finishCall step.st step.dsts result) := by
-  rcases step with ⟨st, pc, calls, dsts⟩
-  simp only at addr stepEq
   cases result with
   | none => trivial
   | some out =>
     simp only [Flat.finishCall]
     split
     · next same =>
-        refine ⟨by simp [addr], calls + 1, Reaches.single ?_⟩
+        refine ⟨by simp [addr], step.calls + 1, Reaches.single ?_⟩
         rw [stepEq out rfl same, setVals_eq_setAll _ _ _ same]
         rfl
     · trivial
@@ -427,7 +425,7 @@ private theorem Matches.congr_pc {env : SimEnv width} {start : Lin.State Nat wid
 
 /-- When the code from `pcMid` reaches `pcEnd` without changing the state, an outcome that
 falls through at `pcMid` falls through at `pcEnd`, and every other outcome is unchanged. -/
-public theorem Matches.post {env : SimEnv width} {start : Lin.State Nat width} {pcMid pcEnd : Nat}
+private theorem Matches.post {env : SimEnv width} {start : Lin.State Nat width} {pcMid pcEnd : Nat}
     {outcome : Flat.Outcome width} (rest : Matches env start pcMid outcome)
     (after :
       ∀ (st' : Flat.State width) (calls : Nat),
@@ -668,75 +666,123 @@ private theorem exec_sim_seq {site : SimSite width} {first second : Stmt} {fuel 
     exact Matches.congr_pc endEq (Matches.pre reach (secondSim st' calls' addr'))
   | _ => exact firstSim
 
-/-- When the code of a statement lies at index `pc` of a function's code whose labels are
-distinct, the Lin code from `pc` does what the Flat statement's outcome says, for every fuel.
+/-- The function-level parameters fixed across `exec_sim`: the Flat context, the frame data
+address, and the linearized code list. This is data. -/
+private structure SimProg (width : Nat) where
+  /-- the Flat evaluation context -/
+  ctx : Flat.Ctx width
+  /-- the stack data address for the current frame -/
+  dataAddr : Nat
+  /-- the linearized function code -/
+  code : List (Instr Nat)
+
+/-- The induction-varying state of a statement simulation: enclosing branch targets, next fresh
+label, Flat state, Lin program counter, and Lin call count. This is data. -/
+private structure SimPos (width : Nat) where
+  /-- the enclosing branch target labels -/
+  targets : List Nat
+  /-- the next fresh label number -/
+  next : Nat
+  /-- the Flat state before the statement -/
+  st : Flat.State width
+  /-- the starting program counter in the linearized code -/
+  pc : Nat
+  /-- the call counter in the Lin state -/
+  calls : Nat
+
+/-- Every non-control Flat statement simulates in one Lin step, or zero steps for `skip`. -/
+private theorem exec_sim_simple {prog : SimProg width} {pos : SimPos width} {statement : Stmt}
+    (isSimple :
+      (match statement with
+        | .br _ | .seq .. | .ite .. | .block _ | .loop _ => false
+        | _ => true) =
+        true)
+    (hat : At prog.code pos.pc (stmt statement pos.targets pos.next).code)
+    (addr : pos.st.frame.dataAddr = prog.dataAddr) :
+    Matches ⟨⟨setting prog.ctx prog.dataAddr, prog.code⟩, pos.targets⟩
+      (toLin pos.st pos.pc pos.calls) (pos.pc + (stmt statement pos.targets pos.next).code.length)
+      (Flat.execSimple prog.ctx pos.st statement) := by
+  cases statement <;>
+    first
+    | ( cases isSimple
+        done)
+    | ( simp only [stmt, Flat.execSimple] at hat ⊢
+        try split
+        all_goals
+          first
+          | trivial
+          | ( apply matches_finishCall ⟨pos.st, pos.pc, pos.calls, _⟩ addr
+              intro out hout _
+              simp [Lin.step, toLin, hat.head, setting, hout])
+          | ( apply Reaches.single
+              simp [Lin.step, toLin, hat.head])
+          | ( refine ⟨addr, pos.calls, Reaches.single ?_⟩
+              simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
+          | exact ⟨addr, pos.calls, 0, rfl⟩)
+
+/-- When the code of a statement lies at index `pos.pc` of a function's code whose labels are
+distinct, the Lin code from `pos.pc` does what the Flat statement's outcome says, for every fuel.
 
 The proof is by induction on the fuel. An instruction that is not control takes one Lin step, and
 an `ite` takes its `jnz`. A `block` turns a branch to its own label into falling through, and a
 `loop` turns one into a run of the whole loop again, by the induction hypothesis. -/
-private theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat))
-    (distinct : (labelsOf code).Nodup) :
-    ∀ (fuel : Nat) (s : Stmt) (targets : List Nat) (next : Nat) (st : Flat.State width)
-      (pc calls : Nat),
-      At code pc (stmt s targets next).code →
-        st.frame.dataAddr = dataAddr →
-        Matches ⟨⟨setting ctx dataAddr, code⟩, targets⟩ (toLin st pc calls)
-          (pc + (stmt s targets next).code.length) (Flat.exec ctx fuel s st) := by
-  intro fuel
+private theorem exec_sim (prog : SimProg width) (distinct : (labelsOf prog.code).Nodup)
+    (fuel : Nat) :
+    ∀ (statement : Stmt) (pos : SimPos width),
+      At prog.code pos.pc (stmt statement pos.targets pos.next).code →
+        pos.st.frame.dataAddr = prog.dataAddr →
+        Matches ⟨⟨setting prog.ctx prog.dataAddr, prog.code⟩, pos.targets⟩
+          (toLin pos.st pos.pc pos.calls)
+          (pos.pc + (stmt statement pos.targets pos.next).code.length)
+          (Flat.exec prog.ctx fuel statement pos.st) := by
   induction fuel with
   | zero =>
     intros
     simp [Flat.exec, Matches]
   | succ fuel ih =>
-    intro s targets next st pc calls hat addr
-    let site : SimSite width := ⟨ctx, dataAddr, code, targets, next, st, pc, calls⟩
-    cases s with
+    intro statement pos hat addr
+    let site : SimSite width :=
+      ⟨prog.ctx, prog.dataAddr, prog.code, pos.targets, pos.next, pos.st, pos.pc, pos.calls⟩
+    cases statement with
     | br depth =>
       simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      refine ⟨addr, fun label target hl hp => ⟨calls, Reaches.single ?_⟩⟩
+      refine ⟨addr, fun label target hl hp => ⟨pos.calls, Reaches.single ?_⟩⟩
       simp only [hl] at hat
       simp [Lin.step, toLin, hat.head, Lin.State.jump, hp]
     | seq first second =>
-      have firstSim := ih first targets next st pc calls hat.left addr
+      have firstSim := ih first pos hat.left addr
       exact
         exec_sim_seq (site := site) firstSim fun st' calls' addr' =>
-          ih second targets _ st' _ calls' hat.right addr'
+          ih second
+            ⟨pos.targets, (stmt first pos.targets pos.next).next, st',
+              pos.pc + (stmt first pos.targets pos.next).code.length, calls'⟩
+            hat.right addr'
     | ite cond thenBranch elseBranch =>
       have hatIte := hat
       simp only [stmt] at hat
-      have elseSim := ih elseBranch targets (next + 2) st (pc + 1) calls hat.tail.left addr
+      have elseSim :=
+        ih elseBranch ⟨pos.targets, pos.next + 2, pos.st, pos.pc + 1, pos.calls⟩ hat.tail.left addr
       have thenSim :=
-        ih thenBranch targets (stmt elseBranch targets (next + 2)).next st
-          (pc + 1 + (stmt elseBranch targets (next + 2)).code.length + 1 + 1) calls
+        ih thenBranch
+          ⟨pos.targets, (stmt elseBranch pos.targets (pos.next + 2)).next, pos.st,
+            pos.pc + 1 + (stmt elseBranch pos.targets (pos.next + 2)).code.length + 1 + 1,
+            pos.calls⟩
           hat.tail.right.tail.tail.left addr
       exact exec_sim_ite (site := site) ⟨distinct, hatIte, elseSim, thenSim⟩
     | block
       body =>
-      have bodySim := ih body (next :: targets) (next + 1) st pc calls hat.left addr
+      have bodySim :=
+        ih body ⟨pos.next :: pos.targets, pos.next + 1, pos.st, pos.pc, pos.calls⟩ hat.left addr
       exact exec_sim_block (site := site) ⟨distinct, hat, bodySim⟩
     | loop
       body =>
-      have bodySim := ih body (next :: targets) (next + 1) st (pc + 1) calls hat.tail addr
+      have bodySim :=
+        ih body ⟨pos.next :: pos.targets, pos.next + 1, pos.st, pos.pc + 1, pos.calls⟩ hat.tail addr
       exact
         exec_sim_loop (site := site)
           ⟨distinct, hat, bodySim, fun st' calls' addr' =>
-            ih (.loop body) targets next st' pc calls' hat addr'⟩
-    | _ =>
-      -- an instruction that is not control takes one step, or none for `skip`
-      clear ih
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      try split
-      all_goals
-        first
-        | trivial
-        | ( apply matches_finishCall ⟨st, pc, calls, _⟩ addr
-            intro out hout _
-            simp [Lin.step, toLin, hat.head, setting, hout])
-        | ( apply Reaches.single
-            simp [Lin.step, toLin, hat.head])
-        | ( refine ⟨addr, calls, Reaches.single ?_⟩
-            simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
-        | exact ⟨addr, calls, 0, rfl⟩
+            ih (.loop body) ⟨pos.targets, pos.next, st', pos.pc, calls'⟩ hat addr'⟩
+    | _ => exact exec_sim_simple rfl hat addr
 
 /-! ## The simulation of functions -/
 
@@ -823,8 +869,8 @@ public theorem correct : Correctness := by
   have distinct : (labelsOf (fn flatFn).code).Nodup := by
     simpa [fn, labelOf?] using (stmt_labels flatFn.body [] 0).nodup
   have sim :=
-    exec_sim ctx dataAddr (fn flatFn).code distinct fuel flatFn.body [] 0
-      { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 } 0 0
+    exec_sim ⟨ctx, dataAddr, (fn flatFn).code⟩ distinct fuel flatFn.body
+      ⟨[], 0, { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }, 0, 0⟩
       (fun i hi => by simp [fn, List.getElem?_append_left hi]) rfl
   split at ran <;> (try split at ran) <;> cases ran <;> rename_i st' outcome _ <;>
     rw [outcome] at sim

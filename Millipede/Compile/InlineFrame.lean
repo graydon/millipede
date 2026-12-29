@@ -685,20 +685,43 @@ private structure EmbedScope where
   /-- the window's cell lies below the `k` in-scope variables -/
   room : embed.Room k small
 
-private theorem EmbedScope.atom (s : EmbedScope) {a : Atom} {v : Val}
-    (scope : inScopeAtom s.k a = true) (h : a.eval s.width s.small.cells = some v) :
-    a.eval s.width s.big.cells = some (s.embed.val v) := by
-  obtain ⟨low, cells, _⟩ := s.holds.cells
+/-- Decomposed witness for `List.mapM` succeeding on a cons list. This is proof-only evidence. -/
+private structure MapMCons {α β : Type} (f : α → Option β) (a : α) (as : List α) (vs : List β)
+    (v : β) (rest : List β) : Prop where
+  /-- evaluating the head produces `v` -/
+  head : f a = some v
+  /-- mapping over the tail produces `rest` -/
+  tail : as.mapM f = some rest
+  /-- `vs` is `v :: rest` -/
+  eq : vs = v :: rest
+
+/-- A `List.mapM` on a cons list succeeds only when both the head and tail succeed. -/
+private theorem mapM_cons_inv {α β : Type} {f : α → Option β} {a : α} {as : List α} {vs : List β}
+    (h : (a :: as).mapM f = some vs) : ∃ v rest, MapMCons f a as vs v rest := by
+  simp only [List.mapM_cons] at h
+  cases ha : f a <;>
+    simp only [ha, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
+  cases has : as.mapM f <;>
+    simp only [has, Option.bind_none, Option.bind_some, Option.pure_def, Option.some.injEq,
+      reduceCtorEq] at h
+  exact ⟨_, _, ha, has, h.symm⟩
+
+/-- An atom in scope evaluates in the caller's store to the moved value of its evaluation in the
+frame. -/
+private theorem EmbedScope.atom (scope : EmbedScope) {a : Atom} {v : Val}
+    (inSc : inScopeAtom scope.k a = true) (h : a.eval scope.width scope.small.cells = some v) :
+    a.eval scope.width scope.big.cells = some (scope.embed.val v) := by
+  obtain ⟨low, cells, _⟩ := scope.holds.cells
   cases a with
   | var idx =>
-    simp only [inScopeAtom, decide_eq_true_eq] at scope
+    simp only [inScopeAtom, decide_eq_true_eq] at inSc
     simp only [Atom.eval] at h ⊢
     have lt := (List.getElem?_eq_some_iff.mp h).1
-    have hlt : idx < (s.embed.frame s.small.cells).length := by
+    have hlt : idx < (scope.embed.frame scope.small.cells).length := by
       simp only [frame_length]
       omega
-    rw [cells, List.getElem?_append_left hlt, frame_getElem s.embed _ _ _ h]
-    simp only [at?_var s.room scope, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    rw [cells, List.getElem?_append_left hlt, frame_getElem scope.embed _ _ _ h]
+    simp only [at?_var scope.room inSc, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
   | lit ty value =>
     simp only [Atom.eval] at h ⊢
     split at h <;> cases h
@@ -708,38 +731,41 @@ private theorem EmbedScope.atom (s : EmbedScope) {a : Atom} {v : Val}
     cases h
     rfl
 
-private theorem EmbedScope.scalar (s : EmbedScope) {a : Atom} {ty : Scalar} {n : Nat}
-    (scope : inScopeAtom s.k a = true) (h : a.evalScalar s.width s.small.cells ty = some n) :
-    a.evalScalar s.width s.big.cells ty = some n := by
+/-- A scalar atom in scope evaluates to the same natural number in the caller's store. -/
+private theorem EmbedScope.scalar (scope : EmbedScope) {a : Atom} {ty : Scalar} {n : Nat}
+    (inSc : inScopeAtom scope.k a = true)
+    (h : a.evalScalar scope.width scope.small.cells ty = some n) :
+    a.evalScalar scope.width scope.big.cells ty = some n := by
   simp only [Atom.evalScalar] at h ⊢
   split at h <;> try cases h
-  rw [s.atom scope ‹_›]
+  rw [scope.atom inSc ‹_›]
   simp only [val]
   exact h
 
-private theorem EmbedScope.nat (s : EmbedScope) {a : Atom} {n : Nat}
-    (scope : inScopeAtom s.k a = true) (h : a.evalNat s.width s.small.cells = some n) :
-    a.evalNat s.width s.big.cells = some n := by
+/-- A natural-number atom in scope evaluates to the same value in the caller's store. -/
+private theorem EmbedScope.nat (scope : EmbedScope) {a : Atom} {n : Nat}
+    (inSc : inScopeAtom scope.k a = true) (h : a.evalNat scope.width scope.small.cells = some n) :
+    a.evalNat scope.width scope.big.cells = some n := by
   simp only [Atom.evalNat] at h ⊢
   split at h <;> cases h
-  rw [s.atom scope ‹_›]
+  rw [scope.atom inSc ‹_›]
   rfl
 
-private theorem EmbedScope.mapM (s : EmbedScope) :
+/-- A list of atoms in scope evaluates in the caller's store to the list of moved values. -/
+private theorem EmbedScope.mapM (scope : EmbedScope) :
     ∀ {as : List Atom} {vs : List Val},
-      as.all (inScopeAtom s.k) = true →
-        as.mapM (Atom.eval s.width s.small.cells) = some vs →
-        as.mapM (Atom.eval s.width s.big.cells) = some (vs.map s.embed.val)
+      as.all (inScopeAtom scope.k) = true →
+        as.mapM (Atom.eval scope.width scope.small.cells) = some vs →
+        as.mapM (Atom.eval scope.width scope.big.cells) = some (vs.map scope.embed.val)
   | [], vs, _, h => by
     cases h
     rfl
-  | a :: as, vs, scope, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at scope
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h ⊢
-    obtain ⟨v, found, hRest⟩ := h
-    obtain ⟨rest, more, rfl⟩ := hRest
-    exact ⟨_, s.atom scope.1 found, _, s.mapM scope.2 more, rfl⟩
+  | a :: as, vs, inSc, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at inSc
+    obtain ⟨v, rest, inv⟩ := mapM_cons_inv h
+    rw [inv.eq]
+    simp only [List.mapM_cons, scope.atom inSc.1 inv.head, scope.mapM inSc.2 inv.tail,
+      Option.bind_eq_bind, Option.bind_some, Option.pure_def, List.map_cons]
 
 /-! ### Values the frame holds -/
 
@@ -752,6 +778,7 @@ private structure FineState where
   /-- no cell in `st` names the window's cell as a whole -/
   fine : embed.Fine st
 
+/-- Every cell value read from a fine state satisfies `okVal`. -/
 private theorem fine_cellAt {embed : Embed} {st : State} (fine : embed.Fine st) {level : Nat}
     {v : Val} (h : st.cellAt level = some v) : embed.okVal v = true := by
   simp only [State.cellAt] at h
@@ -759,6 +786,7 @@ private theorem fine_cellAt {embed : Embed} {st : State} (fine : embed.Fine st) 
   · exact fine v (List.mem_of_getElem? h)
   · cases h
 
+/-- Every value read through a path in a fine state satisfies `okVal`. -/
 private theorem fine_get {embed : Embed} {st : State} (fine : embed.Fine st) {p : Path} {v : Val}
     (h : st.get p = some v) : embed.okVal v = true := by
   simp only [State.get] at h
@@ -766,10 +794,11 @@ private theorem fine_get {embed : Embed} {st : State} (fine : embed.Fine st) {p 
   · exact okVal_get embed _ _ _ (fine_cellAt fine ‹_›) h
   · cases h
 
-private theorem fine_atom (fs : FineState) {width : Width} {a : Atom} {v : Val}
-    (h : a.eval width fs.st.cells = some v) : fs.embed.okVal v = true := by
+/-- Every value produced by evaluating an atom in a fine state satisfies `okVal`. -/
+private theorem fine_atom (fineState : FineState) {width : Width} {a : Atom} {v : Val}
+    (h : a.eval width fineState.st.cells = some v) : fineState.embed.okVal v = true := by
   cases a with
-  | var idx => exact fs.fine v (List.mem_of_getElem? h)
+  | var idx => exact fineState.fine v (List.mem_of_getElem? h)
   | lit ty value =>
     simp only [Atom.eval] at h
     split at h <;> cases h
@@ -789,14 +818,16 @@ public theorem Fine.push {embed : Embed} {st : State} (fine : embed.Fine st) {v 
 public theorem Fine.pop {embed : Embed} {st : State} (fine : embed.Fine st) : embed.Fine st.pop :=
   fun x member => fine x (List.mem_of_mem_tail member)
 
-private theorem FineState.set (fs : FineState) {st' : State} {p : Path} {v : Val}
-    (ok : fs.embed.okVal v = true) (h : fs.st.set p v = some st') : fs.embed.Fine st' := by
+/-- Writing a value that satisfies `okVal` into a fine state keeps the state fine. -/
+private theorem FineState.set (fineState : FineState) {st' : State} {p : Path} {v : Val}
+    (ok : fineState.embed.okVal v = true) (h : fineState.st.set p v = some st') :
+    fineState.embed.Fine st' := by
   obtain ⟨cell, cell', res⟩ := State.cellAt_set_self h
   intro x member
   rw [res.cells] at member
   rcases List.mem_or_eq_of_mem_set member with member | rfl
-  · exact fs.fine x member
-  · exact okVal_set fs.embed p.sel cell v x (fine_cellAt fs.fine res.found) ok res.set
+  · exact fineState.fine x member
+  · exact okVal_set fineState.embed p.sel cell v x (fine_cellAt fineState.fine res.found) ok res.set
 
 /-! ### Paths -/
 
@@ -918,43 +949,47 @@ private structure WindowAccess (embed : Embed) where
   /-- the remaining selector inside that element -/
   rest : List Nat
 
-private theorem HoldsPair.getWindow (hp : HoldsPair) (wa : WindowAccess hp.embed) {v : Val}
-    (h : hp.small.get ⟨wa.w.level, wa.k :: wa.rest⟩ = some v) :
-    hp.big.get (hp.embed.path ⟨wa.w.level, wa.k :: wa.rest⟩) = some (hp.embed.val v) := by
-  obtain ⟨low, cells, lowOk⟩ := hp.holds.cells
-  simp only [Low, wa.hw] at lowOk
-  obtain ⟨elems, arr, lw⟩ := lowOk
-  simp only [State.get, lw.cell, Val.get] at h
-  cases found : elems[wa.k]? <;> simp only [found, reduceCtorEq] at h
+/-- Reading an element inside the window cell in the frame reads the moved value from the
+caller's backing array. -/
+private theorem HoldsPair.getWindow (pair : HoldsPair) (access : WindowAccess pair.embed) {v : Val}
+    (h : pair.small.get ⟨access.w.level, access.k :: access.rest⟩ = some v) :
+    pair.big.get (pair.embed.path ⟨access.w.level, access.k :: access.rest⟩) =
+      some (pair.embed.val v) := by
+  obtain ⟨low, cells, lowOk⟩ := pair.holds.cells
+  simp only [Low, access.hw] at lowOk
+  obtain ⟨elems, arr, win⟩ := lowOk
+  simp only [State.get, win.cell, Val.get] at h
+  cases found : elems[access.k]? <;> simp only [found, reduceCtorEq] at h
   have klt := (List.getElem?_eq_some_iff.mp found).1
-  have sle : wa.w.start ≤ arr.length := by
-    have hlen := lw.len
-    rcases lw.fits with z | le <;> omega
-  have atw : hp.embed.at? wa.w.level = some wa.w := at?_eq_some.mpr ⟨wa.hw, rfl⟩
+  have sle : access.w.start ≤ arr.length := by
+    have hlen := win.len
+    rcases win.fits with z | le <;> omega
+  have atw : pair.embed.at? access.w.level = some access.w := at?_eq_some.mpr ⟨access.hw, rfl⟩
   simp only [path, atw, shiftSel]
-  refine get_above (st := ⟨low, [], 0⟩) (above := hp.embed.frame hp.small.cells) cells ?_
-  rw [State.get_append, State.get_set_self lw.set]
+  refine get_above (st := ⟨low, [], 0⟩) (above := pair.embed.frame pair.small.cells) cells ?_
+  rw [State.get_append, State.get_set_self win.set]
   simp only [Option.bind_some, Val.get]
-  rw [getElem?_run (mid := elems.map hp.embed.val) sle (by simpa only [List.length_map] using klt)]
+  rw [getElem?_run (mid := elems.map pair.embed.val) sle
+      (by simpa only [List.length_map] using klt)]
   simp only [List.getElem?_map, found, Option.map_some, get_val, h]
 
 /-- Specification for replacing the window cell's elements with `elems'` in `small'`. This is a
 mix of data and proof. -/
-private structure WindowReplace (hp : HoldsPair) (small' : State) where
+private structure WindowReplace (pair : HoldsPair) (small' : State) where
   /-- the active window -/
   w : Window
-  /-- `hp.embed.window` is `some w` -/
-  hw : hp.embed.window = some w
+  /-- `pair.embed.window` is `some w` -/
+  hw : pair.embed.window = some w
   /-- the window cell's old elements -/
   elems : List Val
-  /-- the caller's array in `hp.embed.below` -/
+  /-- the caller's array in `pair.embed.below` -/
   arr : List Val
   /-- the window cell's replacement elements -/
   elems' : List Val
-  /-- the window cell held `elems` in `hp.small` -/
-  cell : hp.small.cellAt w.level = some (.agg elems)
-  /-- the caller's array in `hp.embed.below` holds `arr` -/
-  got : (⟨hp.embed.below, [], 0⟩ : State).get w.array = some (.agg arr)
+  /-- the window cell held `elems` in `pair.small` -/
+  cell : pair.small.cellAt w.level = some (.agg elems)
+  /-- the caller's array in `pair.embed.below` holds `arr` -/
+  got : (⟨pair.embed.below, [], 0⟩ : State).get w.array = some (.agg arr)
   /-- the window run fits in `arr`, or is empty -/
   fits : w.len = 0 ∨ w.start + w.len ≤ arr.length
   /-- the window cell holds `elems'` in `small'` -/
@@ -962,95 +997,108 @@ private structure WindowReplace (hp : HoldsPair) (small' : State) where
   /-- `elems'` has length `w.len` -/
   len' : elems'.length = w.len
   /-- `small'.cells` updates only the window's cell -/
-  cells' : small'.cells = hp.small.cells.set (hp.small.cells.length - 1 - w.level) (.agg elems')
+  cells' : small'.cells = pair.small.cells.set (pair.small.cells.length - 1 - w.level) (.agg elems')
   /-- the world is unchanged -/
-  world' : small'.world = hp.small.world
+  world' : small'.world = pair.small.world
   /-- the step count is unchanged -/
-  steps' : small'.steps = hp.small.steps
+  steps' : small'.steps = pair.small.steps
 
-private theorem HoldsPair.replaceWindow {hp : HoldsPair} {small' : State}
-    (wr : WindowReplace hp small') :
+/-- Replacing the window cell's elements updates the caller's backing array in `below` and keeps
+`Embed.Holds`. -/
+private theorem HoldsPair.replaceWindow {pair : HoldsPair} {small' : State}
+    (repl : WindowReplace pair small') :
     ∃ low'',
-      (⟨hp.embed.below, [], 0⟩ : State).set wr.w.array
+      (⟨pair.embed.below, [], 0⟩ : State).set repl.w.array
             (.agg
-              (wr.arr.take wr.w.start ++ wr.elems'.map hp.embed.val ++
-                wr.arr.drop (wr.w.start + wr.w.len))) =
+              (repl.arr.take repl.w.start ++ repl.elems'.map pair.embed.val ++
+                repl.arr.drop (repl.w.start + repl.w.len))) =
           some ⟨low'', [], 0⟩ ∧
-        hp.embed.Holds small' { hp.big with cells := hp.embed.frame hp.small.cells ++ low'' } := by
+        pair.embed.Holds small'
+          { pair.big with cells := pair.embed.frame pair.small.cells ++ low'' } := by
   obtain ⟨stLow, setRes⟩ :=
-    State.set_of_get wr.got
+    State.set_of_get repl.got
       (.agg
-        (wr.arr.take wr.w.start ++ wr.elems'.map hp.embed.val ++
-          wr.arr.drop (wr.w.start + wr.w.len)))
+        (repl.arr.take repl.w.start ++ repl.elems'.map pair.embed.val ++
+          repl.arr.drop (repl.w.start + repl.w.len)))
   rcases stLow with ⟨low'', world'', steps''⟩
   have hw'' : world'' = [] := setRes.world
   have hs'' : steps'' = 0 := setRes.steps
   subst hw'' hs''
   refine
     ⟨low'', setRes.set,
-      ⟨⟨low'', ?_, ?_⟩, by simp only [wr.world', hp.holds.world], by
-        simp only [wr.steps', hp.holds.steps]⟩⟩
-  · have lt := cellAt_lt wr.cell
-    have atw : hp.embed.at? wr.w.level = some wr.w := at?_eq_some.mpr ⟨wr.hw, rfl⟩
-    have hidx : hp.small.cells.length - 1 - wr.w.level < hp.small.cells.length := by omega
+      ⟨⟨low'', ?_, ?_⟩, by simp only [repl.world', pair.holds.world], by
+        simp only [repl.steps', pair.holds.steps]⟩⟩
+  · have lt := cellAt_lt repl.cell
+    have atw : pair.embed.at? repl.w.level = some repl.w := at?_eq_some.mpr ⟨repl.hw, rfl⟩
+    have hidx : pair.small.cells.length - 1 - repl.w.level < pair.small.cells.length := by omega
     have hatw :
-      (hp.embed.at? (hp.small.cells.length - 1 - (hp.small.cells.length - 1 - wr.w.level))).isSome =
+      (pair.embed.at?
+            (pair.small.cells.length - 1 - (pair.small.cells.length - 1 - repl.w.level))).isSome =
         true := by
-      rw [show hp.small.cells.length - 1 - (hp.small.cells.length - 1 - wr.w.level) = wr.w.level by
-          omega,
+      rw [show
+          pair.small.cells.length - 1 - (pair.small.cells.length - 1 - repl.w.level) = repl.w.level
+          by omega,
         atw]
       rfl
-    rw [wr.cells', frame_set_window hidx hatw]
-  · simp only [Low, wr.hw]
-    exact ⟨_, wr.arr, ⟨wr.got', wr.len', wr.got, wr.fits, setRes.set⟩⟩
+    rw [repl.cells', frame_set_window hidx hatw]
+  · simp only [Low, repl.hw]
+    exact ⟨_, repl.arr, ⟨repl.got', repl.len', repl.got, repl.fits, setRes.set⟩⟩
 
-private theorem HoldsPair.setWindow (hp : HoldsPair) (wa : WindowAccess hp.embed) {small' : State}
-    {v : Val} (h : hp.small.set ⟨wa.w.level, wa.k :: wa.rest⟩ v = some small') :
+/-- Writing an element inside the window cell updates the corresponding element of the caller's
+backing array and preserves `Embed.Holds`. -/
+private theorem HoldsPair.setWindow (pair : HoldsPair) (access : WindowAccess pair.embed)
+    {small' : State} {v : Val}
+    (h : pair.small.set ⟨access.w.level, access.k :: access.rest⟩ v = some small') :
     ∃ big',
-      hp.big.set (hp.embed.path ⟨wa.w.level, wa.k :: wa.rest⟩) (hp.embed.val v) = some big' ∧
-        hp.embed.Holds small' big' := by
-  obtain ⟨low, cells, lowOk⟩ := hp.holds.cells
-  simp only [Low, wa.hw] at lowOk
-  obtain ⟨elems, arr, lw⟩ := lowOk
+      pair.big.set (pair.embed.path ⟨access.w.level, access.k :: access.rest⟩) (pair.embed.val v) =
+          some big' ∧
+        pair.embed.Holds small' big' := by
+  obtain ⟨low, cells, lowOk⟩ := pair.holds.cells
+  simp only [Low, access.hw] at lowOk
+  obtain ⟨elems, arr, win⟩ := lowOk
   obtain ⟨c, c', res⟩ := State.cellAt_set_self h
   have hfound := res.found
-  simp only [lw.cell, Option.some.injEq] at hfound
+  simp only [win.cell, Option.some.injEq] at hfound
   subst hfound
   obtain ⟨e, e', vres⟩ := Val.set_cons_some res.set
   have hceq := vres.eq
   subst hceq
   have klt := (List.getElem?_eq_some_iff.mp vres.found).1
-  have sle : wa.w.start ≤ arr.length := by
-    have hlen := lw.len
-    rcases lw.fits with z | le <;> omega
-  have atw : hp.embed.at? wa.w.level = some wa.w := at?_eq_some.mpr ⟨wa.hw, rfl⟩
-  let wr : WindowReplace hp small' :=
-    { w := wa.w, hw := wa.hw, elems, arr, elems' := elems.set wa.k e', cell := lw.cell,
-      got := lw.got, fits := lw.fits, got' := res.got,
-      len' := by simp only [List.length_set, lw.len], cells' := res.cells, world' := res.world,
+  have sle : access.w.start ≤ arr.length := by
+    have hlen := win.len
+    rcases win.fits with z | le <;> omega
+  have atw : pair.embed.at? access.w.level = some access.w := at?_eq_some.mpr ⟨access.hw, rfl⟩
+  let repl : WindowReplace pair small' :=
+    { w := access.w, hw := access.hw, elems, arr, elems' := elems.set access.k e', cell := win.cell,
+      got := win.got, fits := win.fits, got' := res.got,
+      len' := by simp only [List.length_set, win.len], cells' := res.cells, world' := res.world,
       steps' := res.steps }
-  obtain ⟨low'', set'', holds'⟩ := hp.replaceWindow wr
+  obtain ⟨low'', set'', holds'⟩ := pair.replaceWindow repl
   have lowSet :
-    (⟨low, [], 0⟩ : State).set ⟨wa.w.array.root, wa.w.array.sel ++ (wa.w.start + wa.k) :: wa.rest⟩
-        (hp.embed.val v) =
+    (⟨low, [], 0⟩ : State).set
+        ⟨access.w.array.root, access.w.array.sel ++ (access.w.start + access.k) :: access.rest⟩
+        (pair.embed.val v) =
       some ⟨low'', [], 0⟩ := by
-    have klt' : wa.k < (elems.map hp.embed.val).length := by simpa only [List.length_map] using klt
-    rw [State.set_append, State.get_set_self lw.set]
+    have klt' : access.k < (elems.map pair.embed.val).length := by
+      simpa only [List.length_map] using klt
+    rw [State.set_append, State.get_set_self win.set]
     simp only [Option.bind_some, Val.set]
     rw [getElem?_run sle klt']
     simp only [List.getElem?_map, vres.found, Option.map_some, set_val, vres.set, Option.bind_some]
-    rw [set_run sle klt', ← List.map_set, State.set_set_self lw.set, ← set'']
+    rw [set_run sle klt', ← List.map_set, State.set_set_self win.set, ← set'']
   refine ⟨_, ?_, holds'⟩
   simp only [path, atw, shiftSel]
   exact set_above (st := ⟨low, [], 0⟩) cells lowSet
 
-private theorem HoldsPair.get (hp : HoldsPair) {p : Path} {v : Val} (h : hp.small.get p = some v)
-    (notWhole : hp.embed.whole p = false) :
-    hp.big.get (hp.embed.path p) = some (hp.embed.val v) := by
-  cases atp : hp.embed.at? p.root with
+/-- Reading any path that does not name the window cell as a whole yields the moved value in the
+caller's store. -/
+private theorem HoldsPair.get (pair : HoldsPair) {p : Path} {v : Val}
+    (h : pair.small.get p = some v) (notWhole : pair.embed.whole p = false) :
+    pair.big.get (pair.embed.path p) = some (pair.embed.val v) := by
+  cases atp : pair.embed.at? p.root with
   | none =>
-    simp only [path, atp, State.get, hp.holds.cellAt atp] at h ⊢
-    cases found : hp.small.cellAt p.root with
+    simp only [path, atp, State.get, pair.holds.cellAt atp] at h ⊢
+    cases found : pair.small.cellAt p.root with
     | none => simp only [found, reduceCtorEq] at h
     | some cell =>
       simp only [found] at h
@@ -1064,34 +1112,39 @@ private theorem HoldsPair.get (hp : HoldsPair) {p : Path} {v : Val} (h : hp.smal
     | nil =>
       simp only [whole, atp, Option.isSome_some, List.isEmpty_nil, Bool.and_self,
         Bool.true_eq_false] at notWhole
-    | cons k rest => exact hp.getWindow ⟨w, hw, k, rest⟩ h
+    | cons k rest => exact pair.getWindow ⟨w, hw, k, rest⟩ h
 
-private theorem HoldsPair.set (hp : HoldsPair) {small' : State} {p : Path} {v : Val}
-    (h : hp.small.set p v = some small') (notWhole : hp.embed.whole p = false) :
+/-- Writing any path that does not name the window cell as a whole updates the caller's store
+and preserves `Embed.Holds`. -/
+private theorem HoldsPair.set (pair : HoldsPair) {small' : State} {p : Path} {v : Val}
+    (h : pair.small.set p v = some small') (notWhole : pair.embed.whole p = false) :
     ∃ big',
-      hp.big.set (hp.embed.path p) (hp.embed.val v) = some big' ∧ hp.embed.Holds small' big' := by
-  cases atp : hp.embed.at? p.root with
+      pair.big.set (pair.embed.path p) (pair.embed.val v) = some big' ∧
+        pair.embed.Holds small' big' := by
+  cases atp : pair.embed.at? p.root with
   | none =>
-    obtain ⟨low, cells, lowOk⟩ := hp.holds.cells
+    obtain ⟨low, cells, lowOk⟩ := pair.holds.cells
     have lowLen := lowOk.length
     obtain ⟨cell, cell', res⟩ := State.cellAt_set_self h
     have lt := cellAt_lt res.found
-    have bigAt := hp.holds.cellAt atp
+    have bigAt := pair.holds.cellAt atp
     rw [res.found] at bigAt
     simp only [path, atp, State.set, bigAt, Option.map_some, set_val, res.set]
     refine
       ⟨_, rfl, ⟨low, ?_, lowOk.congr fun w hw => State.cellAt_set_ne h ?_⟩, by
-        simp only [res.world, hp.holds.world], by simp only [res.steps, hp.holds.steps]⟩
+        simp only [res.world, pair.holds.world], by simp only [res.steps, pair.holds.steps]⟩
     · simp only [cells, res.cells, List.length_append, frame_length, lowLen]
-      have hsub : hp.small.cells.length - 1 - p.root < (hp.embed.frame hp.small.cells).length := by
+      have hsub :
+        pair.small.cells.length - 1 - p.root < (pair.embed.frame pair.small.cells).length := by
         simp only [frame_length]
         omega
       rw [show
-          hp.small.cells.length + hp.embed.below.length - 1 - (p.root + hp.embed.below.length) =
-            hp.small.cells.length - 1 - p.root
+          pair.small.cells.length + pair.embed.below.length - 1 -
+              (p.root + pair.embed.below.length) =
+            pair.small.cells.length - 1 - p.root
           by omega,
-        List.set_append_left _ _ hsub, frame_set hp.embed _ _ _ (by omega),
-        show hp.small.cells.length - 1 - (hp.small.cells.length - 1 - p.root) = p.root by omega,
+        List.set_append_left _ _ hsub, frame_set pair.embed _ _ _ (by omega),
+        show pair.small.cells.length - 1 - (pair.small.cells.length - 1 - p.root) = p.root by omega,
         atp]
       rfl
     · intro same
@@ -1106,7 +1159,7 @@ private theorem HoldsPair.set (hp : HoldsPair) {small' : State} {p : Path} {v : 
     | nil =>
       simp only [whole, atp, Option.isSome_some, List.isEmpty_nil, Bool.and_self,
         Bool.true_eq_false] at notWhole
-    | cons k rest => exact hp.setWindow ⟨w, hw, k, rest⟩ h
+    | cons k rest => exact pair.setWindow ⟨w, hw, k, rest⟩ h
 
 /-- A place in scope resolves in the caller's store to the moved path, which never names the
 window's cell as a whole. -/
@@ -1274,9 +1327,11 @@ private structure WindowSlicePrem (hp : HoldsPair) (array : Path) (start len : N
   /-- reading `array` in `hp.small` yields `elems` -/
   got : hp.small.get array = some (.agg elems)
 
-private theorem HoldsPair.windowArray {hp : HoldsPair} {array : Path} {start len : Nat}
-    {elems : List Val} (prem : WindowSlicePrem hp array start len elems) :
-    ∃ a, WindowArray hp array start len elems a := by
+/-- A whole-window slice read unpacks into the active window, the caller's low store, and the
+backing array elements. -/
+private theorem HoldsPair.windowArray {pair : HoldsPair} {array : Path} {start len : Nat}
+    {elems : List Val} (prem : WindowSlicePrem pair array start len elems) :
+    ∃ a, WindowArray pair array start len elems a := by
   obtain ⟨root, sel⟩ := array
   have wh := prem.wh
   have ok := prem.ok
@@ -1286,50 +1341,49 @@ private theorem HoldsPair.windowArray {hp : HoldsPair} {array : Path} {start len
   obtain ⟨hw, lvl⟩ := at?_eq_some.mp atw
   subst lvl selNil
   simp only [okVal, atw, decide_eq_true_eq] at ok
-  obtain ⟨low, cells, lowOk⟩ := hp.holds.cells
+  obtain ⟨low, cells, lowOk⟩ := pair.holds.cells
   simp only [Low, hw] at lowOk
-  obtain ⟨elems', arr, lw⟩ := lowOk
-  have hcell := lw.cell
+  obtain ⟨elems', arr, win⟩ := lowOk
+  have hcell := win.cell
   simp only [State.get, hcell, Val.get, Option.some.injEq, Val.agg.injEq] at got
   subst got
-  exact ⟨⟨w, low, arr⟩, ⟨hw, rfl, atw, ok, lw.len, hcell, cells, lw.got, lw.fits, lw.set⟩⟩
+  exact ⟨⟨w, low, arr⟩, ⟨hw, rfl, atw, ok, win.len, hcell, cells, win.got, win.fits, win.set⟩⟩
 
-private theorem HoldsPair.passArg (hp : HoldsPair) {ty : Ty} {v x : Val}
-    (ok : hp.embed.okVal v = true) (h : hp.small.passArg ty v = some x) :
-    hp.big.passArg ty (hp.embed.val v) = some (hp.embed.val x) := by
+/-- Passing a single argument in the caller's store produces the moved value of passing it in the
+frame. -/
+private theorem HoldsPair.passArg (pair : HoldsPair) {ty : Ty} {v x : Val}
+    (ok : pair.embed.okVal v = true) (h : pair.small.passArg ty v = some x) :
+    pair.big.passArg ty (pair.embed.val v) = some (pair.embed.val x) := by
   cases byRef : ty.isByRef
   · simp only [State.passArg, byRef, Option.some.injEq] at h ⊢
     rw [h]
   cases v with
   | ref target =>
     simp only [State.passArg, byRef, val] at h ⊢
-    exact hp.get h (by simpa [okVal] using ok)
+    exact pair.get h (by simpa [okVal] using ok)
   | slice array start len =>
     simp only [State.passArg, byRef, val] at h ⊢
     split at h
     case h_2 => cases h
     rename_i elems got
     cases h
-    cases wh : hp.embed.whole array
-    · rw [hp.get got wh, offset_of_whole wh]
+    cases wh : pair.embed.whole array
+    · rw [pair.get got wh, offset_of_whole wh]
       simp only [val, vals_eq, Nat.zero_add, List.map_drop, List.map_take]
-    obtain ⟨a, wa⟩ := hp.windowArray ⟨ok, wh, got⟩
-    rcases a with ⟨w, low, arr⟩
-    have hArrEq := wa.arrEq
+    obtain ⟨arrInfo, win⟩ := pair.windowArray ⟨ok, wh, got⟩
+    have hArrEq := win.arrEq
     subst hArrEq
-    have wholeArr : (⟨low, [], 0⟩ : State).get w.array = some _ := State.get_set_self wa.set
-    simp only [path, offset, wa.atw, shiftSel, List.append_nil]
-    rw [get_above (st := ⟨low, [], 0⟩) wa.cells wholeArr]
+    have wholeArr : (⟨arrInfo.low, [], 0⟩ : State).get arrInfo.w.array = some _ :=
+      State.get_set_self win.set
+    simp only [path, offset, win.atw, shiftSel, List.append_nil]
+    rw [get_above (st := ⟨arrInfo.low, [], 0⟩) win.cells wholeArr]
     simp only [val, vals_eq, Option.some.injEq, Val.agg.injEq]
-    have hIn := wa.inWindow
-    have hLen := wa.lenEq
-    dsimp only at hIn hLen
-    rcases wa.fits with z | le
-    · dsimp only at z
-      have : len = 0 := by omega
+    have hIn := win.inWindow
+    have hLen := win.lenEq
+    rcases win.fits with z | le
+    · have : len = 0 := by omega
       simp only [this, List.take_zero, List.map_nil]
-    · dsimp only at le
-      have hInside : start + len ≤ (elems.map hp.embed.val).length := by
+    · have hInside : start + len ≤ (elems.map pair.embed.val).length := by
         simp only [List.length_map]
         omega
       rw [take_drop_run (by omega) hInside, List.map_take, List.map_drop]
@@ -1382,19 +1436,19 @@ private structure WriteResult (embed : Embed) (small' big' : State) : Prop where
   /-- no cell in `small'` names the window as a whole -/
   fine : embed.Fine small'
 
-/-- Validity hypotheses for `HoldsPair.writeArg`: `hp.small` is fine and both the argument and
-its final value are well-formed. This is proof-only evidence. -/
-private structure WriteArgOk (hp : HoldsPair) (v final : Val) : Prop where
-  /-- no cell in `hp.small` names the window as a whole -/
-  fine : hp.embed.Fine hp.small
+/-- Well-formedness hypotheses for writing back an exclusive argument in `HoldsPair.writeArg`.
+This is proof-only evidence. -/
+private structure WriteArgOk (pair : HoldsPair) (v final : Val) : Prop where
+  /-- no cell in `pair.small` names the window as a whole -/
+  fine : pair.embed.Fine pair.small
   /-- the argument value is well-formed -/
-  okV : hp.embed.okVal v = true
+  okV : pair.embed.okVal v = true
   /-- the final value written back is well-formed -/
-  okF : hp.embed.okVal final = true
+  okF : pair.embed.okVal final = true
 
 /-- Parameters for writing back a slice that names the window cell as a whole. This is a mix of
 data and proof. -/
-private structure WindowSliceWrite (hp : HoldsPair) (small' : State) where
+private structure WindowSliceWrite (pair : HoldsPair) (small' : State) where
   /-- the slice's array path -/
   array : Path
   /-- the slice's starting index -/
@@ -1406,84 +1460,95 @@ private structure WindowSliceWrite (hp : HoldsPair) (small' : State) where
   /-- the replacement slice elements -/
   new : List Val
   /-- the slice value is well-formed -/
-  okV : hp.embed.okVal (.slice array start len) = true
+  okV : pair.embed.okVal (.slice array start len) = true
   /-- `array` names the window cell as a whole -/
-  wh : hp.embed.whole array = true
-  /-- reading `array` in `hp.small` yields `elems` -/
-  got : hp.small.get array = some (.agg elems)
+  wh : pair.embed.whole array = true
+  /-- reading `array` in `pair.small` yields `elems` -/
+  got : pair.small.get array = some (.agg elems)
   /-- `new` matches the slice's length -/
   newLen : new.length = len
-  /-- writing the spliced aggregate in `hp.small` yields `small'` -/
+  /-- writing the spliced aggregate in `pair.small` yields `small'` -/
   set :
-    hp.small.set array (.agg (elems.take start ++ new ++ elems.drop (start + len))) = some small'
+    pair.small.set array (.agg (elems.take start ++ new ++ elems.drop (start + len))) = some small'
 
-private theorem HoldsPair.writeArgWindow (hp : HoldsPair) {small' : State}
-    (ws : WindowSliceWrite hp small') (fine' : hp.embed.Fine small') :
+/-- Writing back a slice that names the window cell as a whole splices the replacement elements
+into the caller's backing array and preserves `WriteResult`. -/
+private theorem HoldsPair.writeArgWindow (pair : HoldsPair) {small' : State}
+    (write : WindowSliceWrite pair small') (fine' : pair.embed.Fine small') :
     ∃ big',
-      hp.big.writeArg (hp.embed.val (.slice ws.array ws.start ws.len))
-            (hp.embed.val (.agg ws.new)) =
+      pair.big.writeArg (pair.embed.val (.slice write.array write.start write.len))
+            (pair.embed.val (.agg write.new)) =
           some big' ∧
-        WriteResult hp.embed small' big' := by
-  rcases ws with ⟨array, start, len, elems, new, okV, wh, got, newLen, h⟩
-  obtain ⟨a, wa⟩ := hp.windowArray ⟨okV, wh, got⟩
-  rcases a with ⟨w, low, arr⟩
-  have hArrEq := wa.arrEq
-  subst hArrEq
-  obtain ⟨_, _, res⟩ := State.cellAt_set_self h
+        WriteResult pair.embed small' big' := by
+  obtain ⟨arrInfo, win⟩ := pair.windowArray ⟨write.okV, write.wh, write.got⟩
+  have hSet := write.set
+  rw [win.arrEq] at hSet
+  obtain ⟨_, _, res⟩ := State.cellAt_set_self hSet
   have hSetCell := res.set
   simp only [Val.set, Option.some.injEq] at hSetCell
-  subst hSetCell
-  have hIn := wa.inWindow
-  have hLen := wa.lenEq
-  dsimp only at hIn hLen
-  have hElemsLen : (elems.take start ++ new ++ elems.drop (start + len)).length = w.len := by
-    simp only [List.length_append, List.length_take, List.length_drop]
+  have hIn := win.inWindow
+  have hLen := win.lenEq
+  have hElemsLen :
+    (write.elems.take write.start ++ write.new ++
+          write.elems.drop (write.start + write.len)).length =
+      arrInfo.w.len := by
+    simp only [List.length_append, List.length_take, List.length_drop, write.newLen]
     omega
+  have hGot := res.got
+  have hCells := res.cells
+  rw [← hSetCell] at hGot hCells
   obtain ⟨low'', set'', holds'⟩ :=
-    hp.replaceWindow
-      { w, hw := wa.hw, elems, arr, elems' := elems.take start ++ new ++ elems.drop (start + len),
-        cell := wa.cell, got := wa.gotA, fits := wa.fits, got' := res.got, len' := hElemsLen,
-        cells' := res.cells, world' := res.world, steps' := res.steps }
-  have hFitsRun : (elems.map hp.embed.val).length = 0 ∨ w.start ≤ arr.length := by
-    rcases wa.fits with z | le
-    · dsimp only at z
-      refine .inl ?_
+    pair.replaceWindow
+      { w := arrInfo.w, hw := win.hw, elems := write.elems, arr := arrInfo.arr,
+        elems' :=
+          write.elems.take write.start ++ write.new ++ write.elems.drop (write.start + write.len),
+        cell := win.cell, got := win.gotA, fits := win.fits, got' := hGot, len' := hElemsLen,
+        cells' := hCells, world' := res.world, steps' := res.steps }
+  have hFitsRun :
+    (write.elems.map pair.embed.val).length = 0 ∨ arrInfo.w.start ≤ arrInfo.arr.length := by
+    rcases win.fits with z | le
+    · refine .inl ?_
       rw [List.length_map]
       omega
-    · dsimp only at le
-      exact .inr (by omega)
-  have hInsideRun : start + len ≤ (elems.map hp.embed.val).length := by
+    · exact .inr (by omega)
+  have hInsideRun : write.start + write.len ≤ (write.elems.map pair.embed.val).length := by
     simp only [List.length_map]
     omega
   have lowSet :
-    (⟨low, [], 0⟩ : State).set w.array
+    (⟨arrInfo.low, [], 0⟩ : State).set arrInfo.w.array
         (.agg
-          ((arr.take w.start ++ elems.map hp.embed.val ++ arr.drop (w.start + w.len)).take
-              (w.start + start) ++
-            new.map hp.embed.val ++
-            (arr.take w.start ++ elems.map hp.embed.val ++ arr.drop (w.start + w.len)).drop
-              (w.start + start + len))) =
+          ((arrInfo.arr.take arrInfo.w.start ++ write.elems.map pair.embed.val ++
+                  arrInfo.arr.drop (arrInfo.w.start + arrInfo.w.len)).take
+              (arrInfo.w.start + write.start) ++
+            write.new.map pair.embed.val ++
+            (arrInfo.arr.take arrInfo.w.start ++ write.elems.map pair.embed.val ++
+                  arrInfo.arr.drop (arrInfo.w.start + arrInfo.w.len)).drop
+              (arrInfo.w.start + write.start + write.len))) =
       some ⟨low'', [], 0⟩ := by
-    rw [splice_run hFitsRun hInsideRun (by simpa only [List.length_map] using newLen),
-      State.set_set_self wa.set, ← set'']
+    rw [splice_run hFitsRun hInsideRun (by simpa only [List.length_map] using write.newLen),
+      State.set_set_self win.set, ← set'']
     simp only [List.map_append, List.map_take, List.map_drop]
-  refine ⟨{ hp.big with cells := hp.embed.frame hp.small.cells ++ low'' }, ?_, ⟨holds', fine'⟩⟩
-  simp only [State.writeArg, val, vals_eq, path, offset, wa.atw, shiftSel, List.append_nil]
-  rw [get_above (st := ⟨low, [], 0⟩) wa.cells (State.get_set_self wa.set)]
-  simp only [List.length_map, newLen, ↓reduceIte, Nat.add_assoc]
+  refine
+    ⟨{ pair.big with cells := pair.embed.frame pair.small.cells ++ low'' }, ?_, ⟨holds', fine'⟩⟩
+  rw [win.arrEq]
+  simp only [State.writeArg, val, vals_eq, path, offset, win.atw, shiftSel, List.append_nil]
+  rw [get_above (st := ⟨arrInfo.low, [], 0⟩) win.cells (State.get_set_self win.set)]
+  simp only [List.length_map, write.newLen, ↓reduceIte, Nat.add_assoc]
   rw [← Nat.add_assoc]
-  exact set_above (st := ⟨low, [], 0⟩) wa.cells lowSet
+  exact set_above (st := ⟨arrInfo.low, [], 0⟩) win.cells lowSet
 
-private theorem HoldsPair.writeArg (hp : HoldsPair) {small' : State} {v final : Val}
-    (ok : WriteArgOk hp v final) (h : hp.small.writeArg v final = some small') :
+/-- Writing back a single exclusive argument in the caller's store produces a state preserving
+`WriteResult`. -/
+private theorem HoldsPair.writeArg (pair : HoldsPair) {small' : State} {v final : Val}
+    (ok : WriteArgOk pair v final) (h : pair.small.writeArg v final = some small') :
     ∃ big',
-      hp.big.writeArg (hp.embed.val v) (hp.embed.val final) = some big' ∧
-        WriteResult hp.embed small' big' := by
+      pair.big.writeArg (pair.embed.val v) (pair.embed.val final) = some big' ∧
+        WriteResult pair.embed small' big' := by
   cases v with
   | ref _ =>
     simp only [State.writeArg] at h
-    obtain ⟨big', set, holds'⟩ := hp.set h (by simpa [okVal] using ok.okV)
-    exact ⟨big', set, ⟨holds', FineState.set ⟨hp.embed, hp.small, ok.fine⟩ ok.okF h⟩⟩
+    obtain ⟨big', set, holds'⟩ := pair.set h (by simpa [okVal] using ok.okV)
+    exact ⟨big', set, ⟨holds', FineState.set ⟨pair.embed, pair.small, ok.fine⟩ ok.okF h⟩⟩
   | slice array start len =>
     cases final with
     | agg new =>
@@ -1493,17 +1558,19 @@ private theorem HoldsPair.writeArg (hp : HoldsPair) {small' : State} {v final : 
       split at h <;> (try cases h)
       rename_i newLen
       have fine' :=
-        FineState.set ⟨hp.embed, hp.small, ok.fine⟩ (okVal_splice (fine_get ok.fine got) ok.okF) h
-      cases wh : hp.embed.whole array
-      · obtain ⟨big', set, holds'⟩ := hp.set h wh
+        FineState.set ⟨pair.embed, pair.small, ok.fine⟩ (okVal_splice (fine_get ok.fine got) ok.okF)
+          h
+      cases wh : pair.embed.whole array
+      · obtain ⟨big', set, holds'⟩ := pair.set h wh
         refine ⟨big', ?_, ⟨holds', fine'⟩⟩
-        simp only [State.writeArg, val, vals_eq, hp.get got wh, offset_of_whole wh, Nat.zero_add,
+        simp only [State.writeArg, val, vals_eq, pair.get got wh, offset_of_whole wh, Nat.zero_add,
           List.length_map, newLen, ↓reduceIte]
         simpa only [val, vals_eq, List.map_append, List.map_take, List.map_drop] using set
-      · exact hp.writeArgWindow ⟨array, start, len, elems, new, ok.okV, wh, got, newLen, h⟩ fine'
+      · exact pair.writeArgWindow ⟨array, start, len, elems, new, ok.okV, wh, got, newLen, h⟩ fine'
     | _ => simp only [State.writeArg, reduceCtorEq] at h
   | _ => simp only [State.writeArg, reduceCtorEq] at h
 
+/-- Writing back all exclusive arguments of a call in the caller's store preserves `WriteResult`. -/
 private theorem Holds.writeBack {embed : Embed} :
     ∀ (tys : List Ty) (vs finals : List Val) (small big small' : State),
       embed.Holds small big →
@@ -1529,13 +1596,14 @@ private theorem Holds.writeBack {embed : Embed} :
         simp only [List.map_cons]
         cases wrote : small.writeArg v final <;> simp only [wrote, reduceCtorEq] at h
         rename_i s1
-        let hp : HoldsPair := ⟨embed, small, big, holds⟩
-        obtain ⟨b1, wrote', res1⟩ := hp.writeArg ⟨fine, okVs.1, okFs.1⟩ wrote
+        let pair : HoldsPair := ⟨embed, small, big, holds⟩
+        obtain ⟨b1, wrote', res1⟩ := pair.writeArg ⟨fine, okVs.1, okFs.1⟩ wrote
         rw [wrote']
         exact Holds.writeBack tys vs rest s1 b1 small' res1.holds res1.fine okVs.2 okFs.2 h
   | [], [], _ :: _, _, _, _, _, _, _, _, h | [], _ :: _, _, _, _, _, _, _, _, _, h | _ :: _, [], _,
     _, _, _, _, _, _, _, h => by cases h
 
+/-- Passing all arguments of a call in the caller's store yields the list of moved passed values. -/
 private theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds small big) :
     ∀ (tys : List Ty) (vs passed : List Val),
       embed.okVals vs = true →
@@ -1555,6 +1623,7 @@ private theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embe
     have hOne := HoldsPair.passArg ⟨embed, small, big, holds⟩ ok.1 one
     simp only [List.map_cons, State.passArgs, hOne, Holds.passArgs holds tys vs _ ok.2 rest]
 
+/-- Evaluating a list of atoms in a fine state produces values that all satisfy `okVal`. -/
 private theorem fine_mapM {embed : Embed} {st : State} (fine : embed.Fine st) {width : Width} :
     ∀ {as : List Atom} {vs : List Val},
       as.mapM (Atom.eval width st.cells) = some vs → embed.okVals vs = true
@@ -1562,11 +1631,9 @@ private theorem fine_mapM {embed : Embed} {st : State} (fine : embed.Fine st) {w
     cases h
     rfl
   | a :: as, vs, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨v, found, hRest⟩ := h
-    obtain ⟨rest, more, rfl⟩ := hRest
-    simp only [okVals, fine_atom ⟨embed, st, fine⟩ found, fine_mapM fine more, Bool.and_self]
+    obtain ⟨v, rest, inv⟩ := mapM_cons_inv h
+    rw [inv.eq]
+    simp only [okVals, fine_atom ⟨embed, st, fine⟩ inv.head, fine_mapM fine inv.tail, Bool.and_self]
 
 private theorem okVal_slice {embed : Embed} {array : Path} (h : embed.whole array = false)
     (start len : Nat) : embed.okVal (.slice array start len) = true := by
@@ -1653,21 +1720,26 @@ private structure RanPair where
   /-- the embedding relation between `out` and `out'` -/
   ran : embed.Ran out out'
 
-/-- A run that ends as it started, and its outcome. -/
-private theorem RanPair.fits (rp : RanPair) {k : Nat} {small : State} (room : rp.embed.Room k small)
-    (len : rp.out.state.cells.length = small.cells.length) :
-    rp.embed.Fits k rp.out.state rp.out'.state :=
-  ⟨rp.ran.holds, rp.ran.fine, room.grow (j := 0) len⟩
+/-- A run that ends with the same cell depth as it started preserves `Embed.Fits`. -/
+private theorem RanPair.fits (ranPair : RanPair) {k : Nat} {small : State}
+    (room : ranPair.embed.Room k small)
+    (len : ranPair.out.state.cells.length = small.cells.length) :
+    ranPair.embed.Fits k ranPair.out.state ranPair.out'.state :=
+  ⟨ranPair.ran.holds, ranPair.ran.fine, room.grow (j := 0) len⟩
 
-private theorem RanPair.pop (rp : RanPair) {small : State} {v : Val} (room : rp.embed.Room 0 small)
-    (len : rp.out.state.cells.length = (small.push v).cells.length) :
-    rp.embed.Ran rp.out.pop rp.out'.pop := by
-  have nonempty : rp.out.state.cells ≠ [] := by
+/-- Popping the top cell after a body run preserves `Embed.Ran`. -/
+private theorem RanPair.pop (ranPair : RanPair) {small : State} {v : Val}
+    (room : ranPair.embed.Room 0 small)
+    (len : ranPair.out.state.cells.length = (small.push v).cells.length) :
+    ranPair.embed.Ran ranPair.out.pop ranPair.out'.pop := by
+  have nonempty : ranPair.out.state.cells ≠ [] := by
     intro empty
     simp [empty, State.push] at len
   exact
-    ⟨rp.ran.signal, rp.ran.holds.pop (room.grow (j := 1) len) nonempty, rp.ran.fine.pop, rp.ran.ok⟩
+    ⟨ranPair.ran.signal, ranPair.ran.holds.pop (room.grow (j := 1) len) nonempty,
+      ranPair.ran.fine.pop, ranPair.ran.ok⟩
 
+/-- Producing a single well-formed value after one tick satisfies `Embed.Ran`. -/
 private theorem ran_value {embed : Embed} {k : Nat} {small big : State}
     (fits : embed.Fits k small big) {v : Val} (ok : embed.okVal v = true) :
     embed.Ran (Outcome.value v small.tick) (Outcome.value (embed.val v) big.tick) :=
@@ -1760,10 +1832,11 @@ private theorem iterate_embed {env : EvalEnv} {body : Nat → State → Option C
             eo.visits v
               (by simpa only [visitIterate, found', Embed.signal, List.append_nil] using mv)⟩
 
+/-- Restricting `Movable` to a subset of callees and a subset of visits preserves movability. -/
 private theorem Movable.sub {ctx : Ctx} {syms syms' : List String} {run run' : List Visit}
-    (m : Movable ctx syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms) (hRun : ∀ v ∈ run', v ∈ run) :
+    (mov : Movable ctx syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms) (hRun : ∀ v ∈ run', v ∈ run) :
     Movable ctx syms' run' :=
-  ⟨fun sym h => m.1 sym (hSyms sym h), fun v h => m.2 v (hRun v h)⟩
+  ⟨fun sym h => mov.1 sym (hSyms sym h), fun v h => mov.2 v (hRun v h)⟩
 
 /-- Shared state and outcome data for one case of `eval_embed`. This is data. -/
 private structure EmbedGoal where
@@ -1776,18 +1849,18 @@ private structure EmbedGoal where
   /-- the outcome produced in the frame -/
   out : Core.Outcome
 
-private theorem embed_ran_scalar_apply {g : EmbedGoal}
-    (fits : g.env.embed.Fits g.env.k g.small g.big) {o : Option Val}
-    (h : o.map (Outcome.value · g.small.tick) = some g.out)
+/-- Applying a ref-free scalar operation in the caller's store satisfies `Embed.Ran`. -/
+private theorem embed_ran_scalar_apply {goal : EmbedGoal}
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big) {o : Option Val}
+    (h : o.map (Outcome.value · goal.small.tick) = some goal.out)
     (free : ∀ v, o = some v → refFree v = true) :
-    ∃ out', o.map (Outcome.value · g.big.tick) = some out' ∧ g.env.embed.Ran g.out out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  dsimp only at fits h ⊢
-  obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
-  rw [found, Option.map_some]
+    ∃ out',
+      o.map (Outcome.value · goal.big.tick) = some out' ∧ goal.env.embed.Ran goal.out out' := by
+  obtain ⟨v, found, hEq⟩ := Option.map_eq_some_iff.mp h
+  rw [found, Option.map_some, ← hEq]
   refine ⟨_, rfl, ?_⟩
-  simpa [Embed.val_free embed v (free v found)] using
-    Embed.ran_value fits (Embed.okVal_free embed v (free v found))
+  simpa [Embed.val_free goal.env.embed v (free v found)] using
+    Embed.ran_value fits (Embed.okVal_free goal.env.embed v (free v found))
 
 /-- Context for wrapping a leaf or head visit into `Embed.EvalOut`. This is data. -/
 private structure VisitHead where
@@ -1800,24 +1873,28 @@ private structure VisitHead where
   /-- the caller store state at the head visit -/
   big : State
 
-private theorem evalOut_leaf {vh : VisitHead} {r : Option Core.Outcome} {out : Core.Outcome}
-    (h : ∃ out', r = some out' ∧ vh.embed.Ran out out')
-    (hLeaf : visits vh.ctx vh.e vh.big = [⟨vh.e, vh.big⟩])
-    (hOk : passesArgs vh.ctx.width ⟨vh.e, vh.big⟩) :
-    ∃ out', r = some out' ∧ vh.embed.EvalOut vh.ctx out (visits vh.ctx vh.e vh.big) out' :=
+/-- Lifting a leaf `Embed.Ran` result to `Embed.EvalOut` records its single valid head visit. -/
+private theorem evalOut_leaf {head : VisitHead} {r : Option Core.Outcome} {out : Core.Outcome}
+    (h : ∃ out', r = some out' ∧ head.embed.Ran out out')
+    (hLeaf : visits head.ctx head.e head.big = [⟨head.e, head.big⟩])
+    (hOk : passesArgs head.ctx.width ⟨head.e, head.big⟩) :
+    ∃ out',
+      r = some out' ∧ head.embed.EvalOut head.ctx out (visits head.ctx head.e head.big) out' :=
   let ⟨out', ev, ran⟩ := h
   ⟨out', ev, ran, fun _ mv => by
     simpa only [List.mem_singleton.mp (by rwa [hLeaf] at mv)] using hOk⟩
 
-private theorem evalOut_cons {vh : VisitHead} {out out' : Core.Outcome} {rest : List Visit}
-    (hOk : passesArgs vh.ctx.width ⟨vh.e, vh.big⟩) (eo : vh.embed.EvalOut vh.ctx out rest out') :
-    vh.embed.EvalOut vh.ctx out (⟨vh.e, vh.big⟩ :: rest) out' :=
-  ⟨eo.ran, fun v mv =>
-    (List.mem_cons.mp mv).elim (fun h => by simpa only [h] using hOk) (eo.visits v)⟩
+/-- Prepending a valid head visit to an `Embed.EvalOut` keeps `Embed.EvalOut`. -/
+private theorem evalOut_cons {head : VisitHead} {out out' : Core.Outcome} {rest : List Visit}
+    (hOk : passesArgs head.ctx.width ⟨head.e, head.big⟩)
+    (evalOut : head.embed.EvalOut head.ctx out rest out') :
+    head.embed.EvalOut head.ctx out (⟨head.e, head.big⟩ :: rest) out' :=
+  ⟨evalOut.ran, fun v mv =>
+    (List.mem_cons.mp mv).elim (fun h => by simpa only [h] using hOk) (evalOut.visits v)⟩
 
 /-- Continuation specification for a two-stage expression evaluation under an embedding. This is
 data. -/
-private structure StepSpec (g : EmbedGoal) where
+private structure StepSpec (goal : EmbedGoal) where
   /-- the enclosing compound expression -/
   outer : Exp
   /-- the first subexpression to evaluate -/
@@ -1829,73 +1906,77 @@ private structure StepSpec (g : EmbedGoal) where
   /-- the visits produced by the embedded continuation -/
   vcont : Val → State → List Visit
 
-private theorem eval_embed_step {g : EmbedGoal} {sp : StepSpec g}
-    (fits : g.env.embed.Fits g.env.k g.small g.big)
+/-- Evaluating a two-stage expression in the caller's store preserves `Embed.EvalOut` when both
+stages do. -/
+private theorem eval_embed_step {goal : EmbedGoal} {spec : StepSpec goal}
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big)
     (ih :
-      passesArgs g.env.ctx.width ⟨sp.outer, g.big⟩ ∧
+      passesArgs goal.env.ctx.width ⟨spec.outer, goal.big⟩ ∧
         ∀ o,
-          sp.first.eval g.env.ctx g.small.tick = some o →
+          spec.first.eval goal.env.ctx goal.small.tick = some o →
             ∃ o',
-              sp.first.eval g.env.ctx g.big.tick = some o' ∧
-                g.env.embed.EvalOut g.env.ctx o (visits g.env.ctx sp.first g.big.tick) o')
+              spec.first.eval goal.env.ctx goal.big.tick = some o' ∧
+                goal.env.embed.EvalOut goal.env.ctx o (visits goal.env.ctx spec.first goal.big.tick)
+                  o')
     (h :
-      (match sp.first.eval g.env.ctx g.small.tick with
-        | some ⟨.normal v, s⟩ => sp.cont v s
+      (match spec.first.eval goal.env.ctx goal.small.tick with
+        | some ⟨.normal v, s⟩ => spec.cont v s
         | some ⟨sig, s⟩ => some ⟨sig, s⟩
         | none => none) =
-        some g.out)
+        some goal.out)
     (hk :
       ∀ v s s',
-        sp.first.eval g.env.ctx g.small.tick = some ⟨.normal v, s⟩ →
-          g.env.embed.Fits g.env.k s s' →
-          g.env.embed.okVal v = true →
-          sp.cont v s = some g.out →
+        spec.first.eval goal.env.ctx goal.small.tick = some ⟨.normal v, s⟩ →
+          goal.env.embed.Fits goal.env.k s s' →
+          goal.env.embed.okVal v = true →
+          spec.cont v s = some goal.out →
           ∃ out',
-            sp.cont' (g.env.embed.val v) s' = some out' ∧
-              g.env.embed.EvalOut g.env.ctx g.out (sp.vcont (g.env.embed.val v) s') out') :
+            spec.cont' (goal.env.embed.val v) s' = some out' ∧
+              goal.env.embed.EvalOut goal.env.ctx goal.out (spec.vcont (goal.env.embed.val v) s')
+                out') :
     ∃ out',
-      (match sp.first.eval g.env.ctx g.big.tick with
-          | some ⟨.normal v, s⟩ => sp.cont' v s
+      (match spec.first.eval goal.env.ctx goal.big.tick with
+          | some ⟨.normal v, s⟩ => spec.cont' v s
           | some ⟨sig, s⟩ => some ⟨sig, s⟩
           | none => none) =
           some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out
-          (⟨sp.outer, g.big⟩ ::
-            (visits g.env.ctx sp.first g.big.tick ++
-              match sp.first.eval g.env.ctx g.big.tick with
-              | some ⟨.normal v, s⟩ => sp.vcont v s
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (⟨spec.outer, goal.big⟩ ::
+            (visits goal.env.ctx spec.first goal.big.tick ++
+              match spec.first.eval goal.env.ctx goal.big.tick with
+              | some ⟨.normal v, s⟩ => spec.vcont v s
               | _ => []))
           out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases sp with ⟨outer, e, cont, cont', vcont⟩
-  dsimp only at fits ih h hk ⊢
-  cases found : e.eval ctx small.tick with
+  cases found : spec.first.eval goal.env.ctx goal.small.tick with
   | none => simp [found] at h
   | some o =>
     rw [found] at h
-    obtain ⟨o', found', eo⟩ := ih.2 o found
+    obtain ⟨o', found', evalOut⟩ := ih.2 o found
     rw [found']
     rcases o with ⟨sig, s⟩
     rcases o' with ⟨sig', s'⟩
-    obtain rfl : sig' = embed.signal sig := eo.ran.signal
+    obtain rfl : sig' = goal.env.embed.signal sig := evalOut.ran.signal
     cases sig
     case normal v =>
-      let rp : Embed.RanPair := ⟨embed, _, _, eo.ran⟩
-      obtain ⟨out', ran', eo2⟩ :=
-        hk v s s' found (rp.fits fits.tick.room (Exp.eval_length ctx e _ _ found)) eo.ran.ok h
+      let ranPair : Embed.RanPair := ⟨goal.env.embed, _, _, evalOut.ran⟩
+      obtain ⟨out', ran', evalOut2⟩ :=
+        hk v s s' found
+          (ranPair.fits fits.tick.room (Exp.eval_length goal.env.ctx spec.first _ _ found))
+          evalOut.ran.ok h
       exact
         ⟨out', ran',
-          evalOut_cons (vh := ⟨ctx, embed, outer, big⟩) ih.1
-            ⟨eo2.ran, fun vis mv =>
-              (List.mem_append.mp (by simpa only [Embed.signal] using mv)).elim (eo.visits vis)
-                (eo2.visits vis)⟩⟩
+          evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, spec.outer, goal.big⟩) ih.1
+            ⟨evalOut2.ran, fun vis mv =>
+              (List.mem_append.mp (by simpa only [Embed.signal] using mv)).elim (evalOut.visits vis)
+                (evalOut2.visits vis)⟩⟩
     all_goals
-      cases h
+      have hEq := Option.some.inj h
+      rw [← hEq]
       exact
         ⟨_, rfl,
-          evalOut_cons (vh := ⟨ctx, embed, outer, big⟩) ih.1
-            ⟨eo.ran, fun vis mv =>
-              eo.visits vis (by simpa only [Embed.signal, List.append_nil] using mv)⟩⟩
+          evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, spec.outer, goal.big⟩) ih.1
+            ⟨evalOut.ran, fun vis mv =>
+              evalOut.visits vis (by simpa only [Embed.signal, List.append_nil] using mv)⟩⟩
 
 /-- A `slice` expression's fields for `eval_embed_slice`. This is data. -/
 private structure SliceExp where
@@ -1909,43 +1990,57 @@ private structure SliceExp where
   hi : Atom
 
 /-- The `Exp.slice` term built from `SliceExp`. -/
-private abbrev SliceExp.toExp (s : SliceExp) : Exp :=
-  .slice s.exclusive s.place s.lo s.hi
+private abbrev SliceExp.toExp (slice : SliceExp) : Exp :=
+  .slice slice.exclusive slice.place slice.lo slice.hi
 
 open Embed in
-private theorem eval_embed_slice {g : EmbedGoal} {s : SliceExp}
-    (scope : inScope g.env.k s.toExp = true) (fits : g.env.embed.Fits g.env.k g.small g.big)
-    (h : s.toExp.eval g.env.ctx g.small = some g.out) :
-    ∃ out', s.toExp.eval g.env.ctx g.big = some out' ∧ g.env.embed.Ran g.out out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases s with ⟨exclusive, p, lo, hi⟩
-  dsimp only [SliceExp.toExp] at scope fits h ⊢
+/-- Evaluating a `slice` expression in the caller's store satisfies `Embed.Ran`. -/
+private theorem eval_embed_slice {goal : EmbedGoal} {slice : SliceExp}
+    (scope : inScope goal.env.k slice.toExp = true)
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big)
+    (h : slice.toExp.eval goal.env.ctx goal.small = some goal.out) :
+    ∃ out',
+      slice.toExp.eval goal.env.ctx goal.big = some out' ∧ goal.env.embed.Ran goal.out out' := by
+  dsimp only [SliceExp.toExp] at scope h ⊢
   simp only [inScope, Bool.and_eq_true] at scope
   simp only [Exp.eval] at h ⊢
   split at h <;> try cases h
   rename_i path l u resolved lOk uOk
-  obtain ⟨resolved', notWhole⟩ := (fits.scope ctx.width).resolve fits.fine scope.1.1 resolved
-  rw [resolved', (fits.scope ctx.width).scalar scope.1.2 lOk,
-    (fits.scope ctx.width).scalar scope.2 uOk]
+  obtain ⟨resolved', notWhole⟩ :=
+    (fits.scope goal.env.ctx.width).resolve fits.fine scope.1.1 resolved
+  rw [resolved', (fits.scope goal.env.ctx.width).scalar scope.1.2 lOk,
+    (fits.scope goal.env.ctx.width).scalar scope.2 uOk]
   dsimp only
   split at h <;> try cases h
   · rename_i elems got
     rw [fits.pair.get got notWhole]
     simp only [val, vals_eq, List.length_map]
-    split at h <;> cases h
-    rw [ite_eq_left ‹_›]
+    split at h <;> (try cases h)
+    rw [ite_eq_left ‹_›, ← Option.some.inj h]
     have ran := ran_value fits (okVal_slice notWhole l (u - l))
     rw [val_slice notWhole] at ran
     exact ⟨_, rfl, ran⟩
   · rename_i array start len got
     rw [fits.pair.get got notWhole]
     simp only [val]
-    split at h <;> cases h
+    split at h <;> (try cases h)
     rename_i bounds
-    rw [ite_eq_left bounds]
+    rw [ite_eq_left bounds, ← Option.some.inj h]
     have ran := ran_value fits (okVal_subslice (fine_get fits.fine got) bounds.1 bounds.2)
     simp only [val, ← Nat.add_assoc] at ran
     exact ⟨_, rfl, ran⟩
+
+/-- Movability, scope, frame-fitting, and evaluation hypotheses for `e` at `goal`. This is
+proof-only evidence. -/
+private structure EvalPrem (goal : EmbedGoal) (e : Exp) : Prop where
+  /-- callees are ref-free and visited calls pass valid arguments -/
+  mov : Movable goal.env.ctx e.callees (visits goal.env.ctx e goal.small)
+  /-- `e` is in scope of `goal.env.k` variables -/
+  scope : inScope goal.env.k e = true
+  /-- `goal.big` holds the frame `goal.small` at scope depth `goal.env.k` -/
+  fits : goal.env.embed.Fits goal.env.k goal.small goal.big
+  /-- `e` evaluates from `goal.small` to `goal.out` -/
+  eval : e.eval goal.env.ctx goal.small = some goal.out
 
 /-- A `loop` expression's fields for `eval_embed_loop`. This is data. -/
 private structure LoopExp where
@@ -1961,88 +2056,93 @@ private structure LoopExp where
   body : Exp
 
 /-- The `Exp.loop` term built from `LoopExp`. -/
-private def LoopExp.toExp (l : LoopExp) : Exp :=
-  .loop l.ty l.lo l.hi l.limit l.body
+private abbrev LoopExp.toExp (loop : LoopExp) : Exp :=
+  .loop loop.ty loop.lo loop.hi loop.limit loop.body
 
 open Embed in
-private theorem eval_embed_loop {g : EmbedGoal} {l : LoopExp}
-    (prem :
-      Movable g.env.ctx l.toExp.callees (visits g.env.ctx l.toExp g.small) ∧
-        inScope g.env.k l.toExp = true ∧ g.env.embed.Fits g.env.k g.small g.big)
+/-- A `loop` expression runs alike in the caller's store when its body does across iterations. -/
+private theorem eval_embed_loop {goal : EmbedGoal} {loop : LoopExp}
+    (prem : EvalPrem goal loop.toExp)
     (step :
       ∀ (i : Nat) (s b : State) (o : Core.Outcome),
-        (∀ v ∈ visits g.env.ctx l.body (s.push (.scalar l.ty i)), passesArgs g.env.ctx.width v) →
-          g.env.embed.Fits (g.env.k + 1) (s.push (.scalar l.ty i)) (b.push (.scalar l.ty i)) →
-          l.body.eval g.env.ctx (s.push (.scalar l.ty i)) = some o →
+        (∀ v ∈ visits goal.env.ctx loop.body (s.push (.scalar loop.ty i)),
+            passesArgs goal.env.ctx.width v) →
+          goal.env.embed.Fits (goal.env.k + 1) (s.push (.scalar loop.ty i))
+            (b.push (.scalar loop.ty i)) →
+          loop.body.eval goal.env.ctx (s.push (.scalar loop.ty i)) = some o →
           ∃ o',
-            l.body.eval g.env.ctx (b.push (.scalar l.ty i)) = some o' ∧
-              g.env.embed.EvalOut g.env.ctx o (visits g.env.ctx l.body (b.push (.scalar l.ty i)))
-                o')
-    (h : l.toExp.eval g.env.ctx g.small = some g.out) :
+            loop.body.eval goal.env.ctx (b.push (.scalar loop.ty i)) = some o' ∧
+              goal.env.embed.EvalOut goal.env.ctx o
+                (visits goal.env.ctx loop.body (b.push (.scalar loop.ty i))) o') :
     ∃ out',
-      l.toExp.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx l.toExp g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases l with ⟨ty, lo, hi, limit, body⟩
-  obtain ⟨mov, scope, fits⟩ := prem
-  dsimp only [LoopExp.toExp] at mov scope fits step h ⊢
+      loop.toExp.eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx loop.toExp goal.big)
+          out' := by
+  have scope := prem.scope
+  have h := prem.eval
+  dsimp only [LoopExp.toExp] at scope h ⊢
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   split at h <;> (try cases h)
   rename_i l u lOk uOk
-  have lB := (fits.scope ctx.width).scalar scope.1.1 lOk
-  have uB := (fits.scope ctx.width).scalar scope.1.2 uOk
+  have lB := (prem.fits.scope goal.env.ctx.width).scalar scope.1.1 lOk
+  have uB := (prem.fits.scope goal.env.ctx.width).scalar scope.1.2 uOk
   simp only [lB, uB]
   split at h <;> (try cases h)
   rename_i bounded
   rw [ite_eq_left bounded]
   obtain ⟨out', iter', iout⟩ :=
-    iterate_embed (env := ⟨ctx, embed, k⟩)
+    iterate_embed (env := goal.env)
       (fun _ _ _ ran => by
         obtain ⟨_, ran2, rfl⟩ := Option.map_eq_some_iff.mp ran
-        simp [Outcome.pop, State.pop, Exp.eval_length ctx body _ _ ran2, State.push])
+        simp [Outcome.pop, State.pop, Exp.eval_length goal.env.ctx loop.body _ _ ran2, State.push])
       (fun i s b o goodBody fitsI ran => by
         obtain ⟨o2, ran2, rfl⟩ := Option.map_eq_some_iff.mp ran
-        obtain ⟨o2', ran2', eo⟩ := step i s b o2 goodBody (fitsI.push (v := .scalar ty i) rfl) ran2
-        let rp : RanPair := ⟨embed, o2, o2', eo.ran⟩
+        obtain ⟨o2', ran2', evalOut⟩ :=
+          step i s b o2 goodBody (fitsI.push (v := .scalar loop.ty i) rfl) ran2
+        let ranPair : RanPair := ⟨goal.env.embed, o2, o2', evalOut.ran⟩
         exact
-          ⟨_, by simp only [ran2', Option.map_some, rp],
-            rp.pop (fitsI.room.le (Nat.zero_le k)) (Exp.eval_length ctx body _ _ ran2), eo.visits⟩)
-      (u - l) l small.tick big.tick out
+          ⟨_, by simp only [ran2', Option.map_some, ranPair],
+            ranPair.pop (fitsI.room.le (Nat.zero_le goal.env.k))
+              (Exp.eval_length goal.env.ctx loop.body _ _ ran2),
+            evalOut.visits⟩)
+      (u - l) l goal.small.tick goal.big.tick goal.out
       (fun _ m =>
-        mov.args _
+        prem.mov.args _
           (by simpa only [visits, List.mem_cons, lOk, uOk, bounded, ↓reduceIte] using Or.inr m))
-      fits.tick h
+      prem.fits.tick h
   exact
     ⟨out', iter', iout.ran, fun v mv =>
       (List.mem_cons.mp (by simpa only [visits, lB, uB, bounded, ↓reduceIte] using mv)).elim
         (fun hEq => by simp [hEq, passesArgs]) (iout.visits v)⟩
 
-/-- A `call` expression's fields for `eval_embed_call`. This is data. -/
-private structure CallExp where
-  /-- the callee target, whether internal function, extern C, or syscall -/
-  callee : Callee
-  /-- the callee's signature -/
-  sig : Sig
-  /-- the call's argument atoms -/
-  args : List Atom
-
-/-- The `Exp.call` term built from `CallExp`. -/
-private def CallExp.toExp (c : CallExp) : Exp :=
-  .call c.callee c.sig c.args
+/-- Embedding a slice value preserves its slice form with shifted path and offset. -/
+private theorem embed_val_slice_exists {embed : Embed} {v : Val}
+    (h : ∃ array start len, v = .slice array start len) :
+    ∃ array start len, embed.val v = .slice array start len := by
+  cases v with
+  | slice array start len => exact ⟨embed.path array, embed.offset array + start, len, rfl⟩
+  | _ =>
+    exfalso
+    cases h with
+    | intro _ h =>
+      cases h with
+      | intro _ h =>
+        cases h with
+        | intro _ h => cases h
 
 open Embed in
-private theorem eval_embed_call {g : EmbedGoal} {c : CallExp}
-    (mov : Movable g.env.ctx c.toExp.callees (visits g.env.ctx c.toExp g.small))
-    (scope : inScope g.env.k c.toExp = true) (fits : g.env.embed.Fits g.env.k g.small g.big)
-    (h : c.toExp.eval g.env.ctx g.small = some g.out) :
+/-- A call expression runs alike in the caller's store when its arguments are ref-free and its
+callee gives back no reference. -/
+private theorem eval_embed_call {goal : EmbedGoal} {callee : Callee} {sig : Sig} {args : List Atom}
+    (prem : EvalPrem goal (.call callee sig args)) :
     ∃ out',
-      c.toExp.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx c.toExp g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases c with ⟨callee, sig, args⟩
-  dsimp only [CallExp.toExp] at mov scope fits h ⊢
-  have passes : ArgsPassed ctx.width small sig args :=
-    mov.args ⟨.call callee sig args, small⟩ (by simp only [visits, List.mem_singleton])
+      (Exp.call callee sig args).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (visits goal.env.ctx (.call callee sig args) goal.big) out' := by
+  have scope := prem.scope
+  have h := prem.eval
+  have passes : ArgsPassed goal.env.ctx.width goal.small sig args :=
+    prem.mov.args ⟨.call callee sig args, goal.small⟩ (by simp only [visits, List.mem_singleton])
   simp only [inScope, Exp.eval] at scope h ⊢
   split at h <;> (try cases h)
   rename_i vals found
@@ -2056,42 +2156,42 @@ private theorem eval_embed_call {g : EmbedGoal} {c : CallExp}
     cases callee with
     | fn sym =>
       exact
-        mov.refFree sym (by simp only [Exp.callees, List.mem_singleton]) passed small.world r free
-          called
+        prem.mov.refFree sym (by simp only [Exp.callees, List.mem_singleton]) passed
+          goal.small.world r free called
     | externC _
     | syscall _ => exact Borrow.NoAlias.callExtern_refFree (by simpa only [Ctx.call] using called)
-  obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
-  have okArgs := fine_mapM fits.fine found
+  obtain ⟨st', written, hEq⟩ := Option.map_eq_some_iff.mp h
+  have okArgs := fine_mapM prem.fits.fine found
   obtain ⟨big', written', hWb⟩ :=
-    Holds.writeBack sig.params vals r.finals small big st' fits.holds fits.fine okArgs
-      ((okVals_iff embed _).mpr fun v m => okVal_free embed v (back.2 v m)) written
-  have mapB := (fits.scope ctx.width).mapM scope found
-  have passB := fits.holds.passArgs sig.params vals passed okArgs passedFound
-  simp only [mapB, passB, vals_free' free, fits.holds.world, called]
-  rw [← vals_free' (embed := embed) back.2, written', Option.map_some]
+    Holds.writeBack sig.params vals r.finals goal.small goal.big st' prem.fits.holds prem.fits.fine
+      okArgs ((okVals_iff goal.env.embed _).mpr fun v m => okVal_free goal.env.embed v (back.2 v m))
+      written
+  have mapB := (prem.fits.scope goal.env.ctx.width).mapM scope found
+  have passB := prem.fits.holds.passArgs sig.params vals passed okArgs passedFound
+  simp only [mapB, passB, vals_free' free, prem.fits.holds.world, called]
+  rw [← vals_free' (embed := goal.env.embed) back.2, written', Option.map_some, ← hEq]
   obtain ⟨lowWb, cellsWb, lowOkWb⟩ := hWb.holds.cells
   refine
-    evalOut_leaf (vh := ⟨ctx, embed, .call callee sig args, big⟩)
+    evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .call callee sig args, goal.big⟩)
       ⟨_, rfl,
-        ⟨by simp only [Outcome.value, signal, val_free embed _ back.1],
+        ⟨by simp only [Outcome.value, signal, val_free goal.env.embed _ back.1],
           ⟨⟨lowWb, cellsWb, lowOkWb.congr fun _ _ => rfl⟩, rfl, by
-            simp only [Outcome.value, fits.holds.steps]⟩,
-          hWb.fine, okVal_free embed _ back.1⟩⟩
+            simp only [Outcome.value, prem.fits.holds.steps]⟩,
+          hWb.fine, okVal_free goal.env.embed _ back.1⟩⟩
       rfl fun vals' found' => ?_
   rw [mapB] at found'
   cases found'
   refine ⟨fun i ex target v' hty hv' => ?_, fun i ex target v' hty hv' => ?_, fun passed' hp' => ?_⟩
   · obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp (by simpa only [List.getElem?_map] using hv')
     obtain ⟨p, rfl⟩ := pAll.1 i ex target v hty hv
-    exact ⟨embed.path p, rfl⟩
+    exact ⟨goal.env.embed.path p, rfl⟩
   · obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp (by simpa only [List.getElem?_map] using hv')
-    obtain ⟨a, s, hRest⟩ := pAll.2.1 i ex target v hty hv
-    obtain ⟨n, rfl⟩ := hRest
-    exact ⟨embed.path a, _, n, rfl⟩
+    exact embed_val_slice_exists (pAll.2.1 i ex target v hty hv)
   · rw [passB, vals_free' free] at hp'
     cases hp'
     exact free
 
+/-- Appending an empty continuation visit list leaves a visit list unchanged. -/
 private theorem append_nil_match (xs : List Visit) :
     ∀ o : Option Core.Outcome,
       xs ++
@@ -2103,403 +2203,396 @@ private theorem append_nil_match (xs : List Visit) :
   | some ⟨.normal _, _⟩ | some ⟨.brk, _⟩ | some ⟨.cont, _⟩ | some ⟨.ret _, _⟩ => List.append_nil xs
 
 open Embed in
-/-- Helper for leaf expressions that evaluate atoms, constructors, control signals, or aggregates. -/
-private theorem eval_embed_atom {g : EmbedGoal} {e : Exp}
+/-- Leaf expressions that evaluate atoms, constructors, control signals, or aggregates run alike
+in the caller's store. -/
+private theorem eval_embed_atom {goal : EmbedGoal} {e : Exp}
     (isAtom :
       (match e with
         | .atom _ | .ctor .. | .ret _ | .brk | .cont | .mk .. => true
         | _ => false) =
         true)
-    (scope : inScope g.env.k e = true) (fits : g.env.embed.Fits g.env.k g.small g.big)
-    (h : e.eval g.env.ctx g.small = some g.out) :
+    (scope : inScope goal.env.k e = true)
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big)
+    (h : e.eval goal.env.ctx goal.small = some goal.out) :
     ∃ out',
-      e.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx e g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  dsimp only at scope fits h ⊢
-  let fs : FineState := ⟨embed, small, fits.fine⟩
+      e.eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx e goal.big) out' := by
+  let fineState : FineState := ⟨goal.env.embed, goal.small, fits.fine⟩
   cases e with
   | atom a =>
-    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v, found, hEq⟩ := Option.map_eq_some_iff.mp h
+    rw [← hEq]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .atom a, big⟩)
-        ⟨_, by simp only [Exp.eval, (fits.scope ctx.width).atom scope found, Option.map_some],
-          ran_value fits (fine_atom fs found)⟩
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .atom a, goal.big⟩)
+        ⟨_, by
+          simp only [Exp.eval, (fits.scope goal.env.ctx.width).atom scope found, Option.map_some],
+          ran_value fits (fine_atom fineState found)⟩
         rfl trivial
   | ctor ty tag a =>
-    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v, found, hEq⟩ := Option.map_eq_some_iff.mp h
+    rw [← hEq]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .ctor ty tag a, big⟩)
-        ⟨_, by simp only [Exp.eval, (fits.scope ctx.width).atom scope found, Option.map_some, val],
-          ran_value fits (v := .enum tag v) (by simpa only [okVal] using fine_atom fs found)⟩
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .ctor ty tag a, goal.big⟩)
+        ⟨_, by
+          simp only [Exp.eval, (fits.scope goal.env.ctx.width).atom scope found, Option.map_some,
+            val],
+          ran_value fits (v := .enum tag v) (by simpa only [okVal] using fine_atom fineState found)⟩
         rfl trivial
   | ret a =>
-    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v, found, hEq⟩ := Option.map_eq_some_iff.mp h
+    rw [← hEq]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .ret a, big⟩)
-        ⟨⟨.ret (embed.val v), big.tick⟩, by
-          simp only [Exp.eval, (fits.scope ctx.width).atom scope found, Option.map_some,
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .ret a, goal.big⟩)
+        ⟨⟨.ret (goal.env.embed.val v), goal.big.tick⟩, by
+          simp only [Exp.eval, (fits.scope goal.env.ctx.width).atom scope found, Option.map_some,
             State.tick],
-          ⟨rfl, fits.holds.tick, fits.fine, fine_atom fs found⟩⟩
+          ⟨rfl, fits.holds.tick, fits.fine, fine_atom fineState found⟩⟩
         rfl trivial
   | brk
   | cont =>
-    cases h
+    rw [← Option.some.inj h]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, _, big⟩) ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, rfl⟩⟩ rfl
-        trivial
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, _, goal.big⟩)
+        ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, rfl⟩⟩ rfl trivial
   | mk ty args =>
-    obtain ⟨vs, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨vs, found, hEq⟩ := Option.map_eq_some_iff.mp h
+    rw [← hEq]
     have ran :=
       ran_value fits (v := .agg vs) (by simpa only [okVal] using fine_mapM fits.fine found)
     simp only [val, vals_eq] at ran
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .mk ty args, big⟩)
-        ⟨_, by simp only [Exp.eval, (fits.scope ctx.width).mapM scope found, Option.map_some], ran⟩
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .mk ty args, goal.big⟩)
+        ⟨_, by
+          simp only [Exp.eval, (fits.scope goal.env.ctx.width).mapM scope found, Option.map_some],
+          ran⟩
         rfl trivial
   | _ => cases isAtom
 
 open Embed in
-/-- Helper for leaf expressions that apply binary, checked, or unary scalar operators. -/
-private theorem eval_embed_op {g : EmbedGoal} {e : Exp}
+/-- Binary, checked, and unary scalar operator expressions run alike in the caller's store. -/
+private theorem eval_embed_op {goal : EmbedGoal} {e : Exp}
     (isOp :
       (match e with
         | .bin .. | .checked .. | .un .. => true
         | _ => false) =
         true)
-    (scope : inScope g.env.k e = true) (fits : g.env.embed.Fits g.env.k g.small g.big)
-    (h : e.eval g.env.ctx g.small = some g.out) :
+    (scope : inScope goal.env.k e = true)
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big)
+    (h : e.eval goal.env.ctx goal.small = some goal.out) :
     ∃ out',
-      e.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx e g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  dsimp only at scope fits h ⊢
+      e.eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx e goal.big) out' := by
   cases e with
   | bin op ty a b =>
     simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
     split at h <;> try cases h
     rename_i va vb ha hb
-    rw [(fits.scope ctx.width).scalar scope.1 ha, (fits.scope ctx.width).scalar scope.2 hb]
+    rw [(fits.scope goal.env.ctx.width).scalar scope.1 ha,
+      (fits.scope goal.env.ctx.width).scalar scope.2 hb]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .bin op ty a b, big⟩)
-        (embed_ran_scalar_apply (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) fits h
-          (fun _ => refFree_of_apply.1 ctx.width op ty va vb))
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .bin op ty a b, goal.big⟩)
+        (embed_ran_scalar_apply (goal := goal) fits h
+          (fun _ => refFree_of_apply.1 goal.env.ctx.width op ty va vb))
         rfl trivial
   | checked op ty a b =>
     simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
     split at h <;> try cases h
     rename_i va vb ha hb
-    rw [(fits.scope ctx.width).scalar scope.1 ha, (fits.scope ctx.width).scalar scope.2 hb]
+    rw [(fits.scope goal.env.ctx.width).scalar scope.1 ha,
+      (fits.scope goal.env.ctx.width).scalar scope.2 hb]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .checked op ty a b, big⟩)
-        (embed_ran_scalar_apply (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) fits h
-          (fun _ => refFree_of_apply.2.1 ctx.width op ty va vb))
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .checked op ty a b, goal.big⟩)
+        (embed_ran_scalar_apply (goal := goal) fits h
+          (fun _ => refFree_of_apply.2.1 goal.env.ctx.width op ty va vb))
         rfl trivial
   | un op ty a =>
     simp only [inScope, Exp.eval] at scope h ⊢
     split at h <;> try cases h
     rename_i va ha
-    rw [(fits.scope ctx.width).scalar scope ha]
+    rw [(fits.scope goal.env.ctx.width).scalar scope ha]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .un op ty a, big⟩)
-        (embed_ran_scalar_apply (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) fits h
-          (fun _ => refFree_of_apply.2.2 ctx.width op ty va))
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .un op ty a, goal.big⟩)
+        (embed_ran_scalar_apply (goal := goal) fits h
+          (fun _ => refFree_of_apply.2.2 goal.env.ctx.width op ty va))
         rfl trivial
   | _ => cases isOp
 
 open Embed in
-/-- Helper for leaf expressions that resolve and read, borrow, slice, or measure places. -/
-private theorem eval_embed_place {g : EmbedGoal} {e : Exp}
+/-- Place expressions that read, borrow, slice, or measure lengths run alike in the caller's
+store. -/
+private theorem eval_embed_place {goal : EmbedGoal} {e : Exp}
     (isPlace :
       (match e with
         | .read _ | .borrow .. | .borrow2 .. | .slice .. | .len _ => true
         | _ => false) =
         true)
-    (scope : inScope g.env.k e = true) (fits : g.env.embed.Fits g.env.k g.small g.big)
-    (h : e.eval g.env.ctx g.small = some g.out) :
+    (scope : inScope goal.env.k e = true)
+    (fits : goal.env.embed.Fits goal.env.k goal.small goal.big)
+    (h : e.eval goal.env.ctx goal.small = some goal.out) :
     ∃ out',
-      e.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx e g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  dsimp only at scope fits h ⊢
+      e.eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx e goal.big) out' := by
   cases e with
   | read p =>
     simp only [inScope, Exp.eval] at scope h ⊢
     split at h <;> (try cases h)
-    obtain ⟨resolved', notWhole⟩ := (fits.scope ctx.width).resolve fits.fine scope ‹_›
+    obtain ⟨resolved', notWhole⟩ := (fits.scope goal.env.ctx.width).resolve fits.fine scope ‹_›
     simp only [resolved']
-    obtain ⟨v, got, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v, got, hEq⟩ := Option.map_eq_some_iff.mp h
+    rw [← hEq]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .read p, big⟩)
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .read p, goal.big⟩)
         ⟨_, by simp only [fits.pair.get got notWhole, Option.map_some],
           ran_value fits (fine_get fits.fine got)⟩
         rfl trivial
   | borrow ex p =>
-    obtain ⟨path, resolved, rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨resolved', notWhole⟩ := (fits.scope ctx.width).resolve fits.fine scope resolved
+    obtain ⟨path, resolved, hEq⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨resolved', notWhole⟩ := (fits.scope goal.env.ctx.width).resolve fits.fine scope resolved
+    rw [← hEq]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .borrow ex p, big⟩)
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .borrow ex p, goal.big⟩)
         ⟨_, by simp only [Exp.eval, resolved', Option.map_some, val],
           ran_value fits (v := .ref path) (by simp only [okVal, notWhole, Bool.not_false])⟩
         rfl trivial
   | borrow2 p q =>
     simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
     split at h <;> try cases h
-    obtain ⟨rp', np⟩ := (fits.scope ctx.width).resolve fits.fine scope.1 ‹_›
-    obtain ⟨rq', nq⟩ := (fits.scope ctx.width).resolve fits.fine scope.2 ‹_›
+    obtain ⟨rp', np⟩ := (fits.scope goal.env.ctx.width).resolve fits.fine scope.1 ‹_›
+    obtain ⟨rq', nq⟩ := (fits.scope goal.env.ctx.width).resolve fits.fine scope.2 ‹_›
     simp only [rp', rq']
-    split at h <;> cases h
-    rw [ite_eq_left (fits.pair.disjoint np nq ‹_›)]
+    split at h <;> (try cases h)
+    rw [ite_eq_left (fits.pair.disjoint np nq ‹_›), ← Option.some.inj h]
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .borrow2 p q, big⟩)
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .borrow2 p q, goal.big⟩)
         ⟨_, rfl,
           ran_value fits (v := .agg [.ref _, .ref _])
             (by simp only [okVal, okVals, np, nq, Bool.not_false, Bool.and_self])⟩
         rfl trivial
   | slice ex p lo hi =>
     exact
-      evalOut_leaf (vh := ⟨ctx, embed, .slice ex p lo hi, big⟩)
-        (eval_embed_slice (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (s := ⟨ex, p, lo, hi⟩) scope
-          fits h)
-        rfl trivial
+      evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .slice ex p lo hi, goal.big⟩)
+        (eval_embed_slice (goal := goal) (slice := ⟨ex, p, lo, hi⟩) scope fits h) rfl trivial
   | len p =>
     simp only [inScope, Exp.eval] at scope h ⊢
     split at h <;> try cases h
-    obtain ⟨resolved', notWhole⟩ := (fits.scope ctx.width).resolve fits.fine scope ‹_›
+    obtain ⟨resolved', notWhole⟩ := (fits.scope goal.env.ctx.width).resolve fits.fine scope ‹_›
     simp only [resolved']
     split at h <;> try cases h
-    · exact
-        evalOut_leaf (vh := ⟨ctx, embed, .len p, big⟩)
+    · rw [← Option.some.inj h]
+      exact
+        evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .len p, goal.big⟩)
           ⟨_, by simp only [fits.pair.get ‹_› notWhole, val], ran_value fits rfl⟩ rfl trivial
-    · exact
-        evalOut_leaf (vh := ⟨ctx, embed, .len p, big⟩)
+    · rw [← Option.some.inj h]
+      exact
+        evalOut_leaf (head := ⟨goal.env.ctx, goal.env.embed, .len p, goal.big⟩)
           ⟨_, by simp only [fits.pair.get ‹_› notWhole, val, vals_eq, List.length_map],
             ran_value fits rfl⟩
           rfl trivial
   | _ => cases isPlace
 
-/-- Movability, scope, and frame-fitting hypotheses for evaluating `e` at `g`. This is proof-only
-evidence. -/
-private structure EvalPrem (g : EmbedGoal) (e : Exp) : Prop where
-  /-- callees are ref-free and visited calls pass valid arguments -/
-  mov : Movable g.env.ctx e.callees (visits g.env.ctx e g.small)
-  /-- `e` is in scope of `g.env.k` variables -/
-  scope : inScope g.env.k e = true
-  /-- `g.big` holds the frame `g.small` at scope depth `g.env.k` -/
-  fits : g.env.embed.Fits g.env.k g.small g.big
-
-/-- A `letIn` expression's fields for `eval_embed_letIn`. This is data. -/
-private structure LetInExp where
-  /-- the bound variable's type -/
-  ty : Ty
-  /-- the bound expression -/
-  bound : Exp
-  /-- the body expression -/
-  body : Exp
-
-/-- The `Exp.letIn` term built from `LetInExp`. -/
-private abbrev LetInExp.toExp (l : LetInExp) : Exp :=
-  .letIn l.ty l.bound l.body
-
 open Embed in
-/-- Helper for the `letIn` case of `eval_embed`. -/
-private theorem eval_embed_letIn {g : EmbedGoal} {l : LetInExp} (p : EvalPrem g l.toExp)
+/-- A `let` expression runs alike in the caller's store when both its bound term and its body do. -/
+private theorem eval_embed_letIn {goal : EmbedGoal} {ty : Ty} {bound body : Exp}
+    (prem : EvalPrem goal (.letIn ty bound body))
     (boundStep :
       ∀ o,
-        Movable g.env.ctx l.bound.callees (visits g.env.ctx l.bound g.small.tick) →
-          inScope g.env.k l.bound = true →
-          g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-          l.bound.eval g.env.ctx g.small.tick = some o →
+        Movable goal.env.ctx bound.callees (visits goal.env.ctx bound goal.small.tick) →
+          inScope goal.env.k bound = true →
+          goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+          bound.eval goal.env.ctx goal.small.tick = some o →
           ∃ o',
-            l.bound.eval g.env.ctx g.big.tick = some o' ∧
-              g.env.embed.EvalOut g.env.ctx o (visits g.env.ctx l.bound g.big.tick) o')
+            bound.eval goal.env.ctx goal.big.tick = some o' ∧
+              goal.env.embed.EvalOut goal.env.ctx o (visits goal.env.ctx bound goal.big.tick) o')
     (bodyStep :
       ∀ (v : Val) (s b : State) (o2 : Core.Outcome),
-        Movable g.env.ctx l.body.callees (visits g.env.ctx l.body (s.push v)) →
-          inScope (g.env.k + 1) l.body = true →
-          g.env.embed.Fits (g.env.k + 1) (s.push v) (b.push (g.env.embed.val v)) →
-          l.body.eval g.env.ctx (s.push v) = some o2 →
+        Movable goal.env.ctx body.callees (visits goal.env.ctx body (s.push v)) →
+          inScope (goal.env.k + 1) body = true →
+          goal.env.embed.Fits (goal.env.k + 1) (s.push v) (b.push (goal.env.embed.val v)) →
+          body.eval goal.env.ctx (s.push v) = some o2 →
           ∃ o2',
-            l.body.eval g.env.ctx (b.push (g.env.embed.val v)) = some o2' ∧
-              g.env.embed.EvalOut g.env.ctx o2
-                (visits g.env.ctx l.body (b.push (g.env.embed.val v))) o2')
-    (h : l.toExp.eval g.env.ctx g.small = some g.out) :
+            body.eval goal.env.ctx (b.push (goal.env.embed.val v)) = some o2' ∧
+              goal.env.embed.EvalOut goal.env.ctx o2
+                (visits goal.env.ctx body (b.push (goal.env.embed.val v))) o2') :
     ∃ out',
-      l.toExp.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx l.toExp g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases l with ⟨ty, bound, body⟩
-  obtain ⟨mov, scope, fits⟩ := p
-  dsimp only [LetInExp.toExp] at mov scope fits boundStep bodyStep h ⊢
+      (Exp.letIn ty bound body).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (visits goal.env.ctx (.letIn ty bound body) goal.big) out' := by
+  have scope := prem.scope
+  have h := prem.eval
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   exact
-    eval_embed_step (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (sp :=
-      ⟨.letIn ty bound body, bound, fun v s => (body.eval ctx (s.push v)).map Outcome.pop,
-        fun v s => (body.eval ctx (s.push v)).map Outcome.pop, fun v s =>
-        visits ctx body (s.push v)⟩)
-      fits
+    eval_embed_step (goal := goal) (spec :=
+      ⟨.letIn ty bound body, bound, fun v s => (body.eval goal.env.ctx (s.push v)).map Outcome.pop,
+        fun v s => (body.eval goal.env.ctx (s.push v)).map Outcome.pop, fun v s =>
+        visits goal.env.ctx body (s.push v)⟩)
+      prem.fits
       ⟨trivial, fun o found =>
-        boundStep o (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
-          scope.1 fits.tick found⟩
+        boundStep o
+          (prem.mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
+          scope.1 prem.fits.tick found⟩
       h fun v s b found fits' ok h => by
       dsimp only at found h ⊢
-      obtain ⟨o2, ran2, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨o2', ran2', eo2⟩ :=
+      obtain ⟨o2, ran2, hEq⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨o2', ran2', evalOut2⟩ :=
         bodyStep v s b o2
-          (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+          (prem.mov.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, found, m]))
           scope.2 (fits'.push ok) ran2
-      let rp : RanPair := ⟨embed, o2, o2', eo2.ran⟩
+      let ranPair : RanPair := ⟨goal.env.embed, o2, o2', evalOut2.ran⟩
+      rw [← hEq]
       exact
-        ⟨_, by simp only [ran2', Option.map_some, rp],
-          rp.pop (fits'.room.le (Nat.zero_le k)) (Exp.eval_length ctx body _ _ ran2), eo2.visits⟩
+        ⟨_, by simp only [ran2', Option.map_some, ranPair],
+          ranPair.pop (fits'.room.le (Nat.zero_le goal.env.k))
+            (Exp.eval_length goal.env.ctx body _ _ ran2),
+          evalOut2.visits⟩
 
 open Embed in
-/-- Helper for the `seq` case of `eval_embed`. -/
-private theorem eval_embed_seq {g : EmbedGoal} {first second : Exp}
-    (p : EvalPrem g (.seq first second))
+/-- A sequential composition runs alike in the caller's store when both subexpressions do. -/
+private theorem eval_embed_seq {goal : EmbedGoal} {first second : Exp}
+    (prem : EvalPrem goal (.seq first second))
     (firstStep :
       ∀ o,
-        Movable g.env.ctx first.callees (visits g.env.ctx first g.small.tick) →
-          inScope g.env.k first = true →
-          g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-          first.eval g.env.ctx g.small.tick = some o →
+        Movable goal.env.ctx first.callees (visits goal.env.ctx first goal.small.tick) →
+          inScope goal.env.k first = true →
+          goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+          first.eval goal.env.ctx goal.small.tick = some o →
           ∃ o',
-            first.eval g.env.ctx g.big.tick = some o' ∧
-              g.env.embed.EvalOut g.env.ctx o (visits g.env.ctx first g.big.tick) o')
+            first.eval goal.env.ctx goal.big.tick = some o' ∧
+              goal.env.embed.EvalOut goal.env.ctx o (visits goal.env.ctx first goal.big.tick) o')
     (secondStep :
       ∀ (s b : State),
-        Movable g.env.ctx second.callees (visits g.env.ctx second s) →
-          inScope g.env.k second = true →
-          g.env.embed.Fits g.env.k s b →
-          second.eval g.env.ctx s = some g.out →
+        Movable goal.env.ctx second.callees (visits goal.env.ctx second s) →
+          inScope goal.env.k second = true →
+          goal.env.embed.Fits goal.env.k s b →
+          second.eval goal.env.ctx s = some goal.out →
           ∃ out',
-            second.eval g.env.ctx b = some out' ∧
-              g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx second b) out')
-    (h : (Exp.seq first second).eval g.env.ctx g.small = some g.out) :
+            second.eval goal.env.ctx b = some out' ∧
+              goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx second b) out') :
     ∃ out',
-      (Exp.seq first second).eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx (.seq first second) g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  obtain ⟨mov, scope, fits⟩ := p
-  dsimp only at mov scope fits firstStep secondStep h ⊢
+      (Exp.seq first second).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (visits goal.env.ctx (.seq first second) goal.big) out' := by
+  have scope := prem.scope
+  have h := prem.eval
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   exact
-    eval_embed_step (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (sp :=
-      ⟨.seq first second, first, fun _ s => second.eval ctx s, fun _ s => second.eval ctx s,
-        fun _ s => visits ctx second s⟩)
-      fits
+    eval_embed_step (goal := goal) (spec :=
+      ⟨.seq first second, first, fun _ s => second.eval goal.env.ctx s, fun _ s =>
+        second.eval goal.env.ctx s, fun _ s => visits goal.env.ctx second s⟩)
+      prem.fits
       ⟨trivial, fun o found =>
-        firstStep o (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
-          scope.1 fits.tick found⟩
+        firstStep o
+          (prem.mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
+          scope.1 prem.fits.tick found⟩
       h fun _ s b found fits' _ h =>
       secondStep s b
-        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+        (prem.mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
         scope.2 fits' h
 
-/-- An `ite` expression's fields for `eval_embed_ite`. This is data. -/
-private structure IteExp where
-  /-- the condition atom -/
-  cond : Atom
-  /-- the true branch expression -/
-  thenBr : Exp
-  /-- the false branch expression -/
-  elseBr : Exp
-
-/-- The `Exp.ite` term built from `IteExp`. -/
-private abbrev IteExp.toExp (i : IteExp) : Exp :=
-  .ite i.cond i.thenBr i.elseBr
-
 open Embed in
-/-- Helper for the `ite` case of `eval_embed`. -/
-private theorem eval_embed_ite {g : EmbedGoal} {it : IteExp} (p : EvalPrem g it.toExp)
+/-- A conditional expression runs alike in the caller's store when both branches do. -/
+private theorem eval_embed_ite {goal : EmbedGoal} {cond : Atom} {thenBr elseBr : Exp}
+    (prem : EvalPrem goal (.ite cond thenBr elseBr))
     (trueStep :
-      Movable g.env.ctx it.thenBr.callees (visits g.env.ctx it.thenBr g.small.tick) →
-        inScope g.env.k it.thenBr = true →
-        g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-        it.thenBr.eval g.env.ctx g.small.tick = some g.out →
+      Movable goal.env.ctx thenBr.callees (visits goal.env.ctx thenBr goal.small.tick) →
+        inScope goal.env.k thenBr = true →
+        goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+        thenBr.eval goal.env.ctx goal.small.tick = some goal.out →
         ∃ out',
-          it.thenBr.eval g.env.ctx g.big.tick = some out' ∧
-            g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx it.thenBr g.big.tick) out')
+          thenBr.eval goal.env.ctx goal.big.tick = some out' ∧
+            goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx thenBr goal.big.tick)
+              out')
     (falseStep :
-      Movable g.env.ctx it.elseBr.callees (visits g.env.ctx it.elseBr g.small.tick) →
-        inScope g.env.k it.elseBr = true →
-        g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-        it.elseBr.eval g.env.ctx g.small.tick = some g.out →
+      Movable goal.env.ctx elseBr.callees (visits goal.env.ctx elseBr goal.small.tick) →
+        inScope goal.env.k elseBr = true →
+        goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+        elseBr.eval goal.env.ctx goal.small.tick = some goal.out →
         ∃ out',
-          it.elseBr.eval g.env.ctx g.big.tick = some out' ∧
-            g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx it.elseBr g.big.tick) out')
-    (h : it.toExp.eval g.env.ctx g.small = some g.out) :
+          elseBr.eval goal.env.ctx goal.big.tick = some out' ∧
+            goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx elseBr goal.big.tick)
+              out') :
     ∃ out',
-      it.toExp.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx it.toExp g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases it with ⟨cond, a, b⟩
-  obtain ⟨mov, scope, fits⟩ := p
-  dsimp only [IteExp.toExp] at mov scope fits trueStep falseStep h ⊢
+      (Exp.ite cond thenBr elseBr).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (visits goal.env.ctx (.ite cond thenBr elseBr) goal.big) out' := by
+  have scope := prem.scope
+  have h := prem.eval
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   split at h <;> try cases h
   · rename_i isTrue
-    have hB := (fits.scope ctx.width).scalar scope.1.1 isTrue
+    have hB := (prem.fits.scope goal.env.ctx.width).scalar scope.1.1 isTrue
     rw [hB]
-    obtain ⟨out', ev, eo⟩ :=
+    obtain ⟨out', ev, evalOut⟩ :=
       trueStep
-        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isTrue, m]))
-        scope.1.2 fits.tick h
+        (prem.mov.sub (fun _ m => by simp [Exp.callees, m])
+          (fun _ m => by simp [visits, isTrue, m]))
+        scope.1.2 prem.fits.tick h
     simpa only [visits, hB] using
-      ⟨out', ev, evalOut_cons (vh := ⟨ctx, embed, .ite cond a b, big⟩) trivial eo⟩
+      ⟨out', ev,
+        evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, .ite cond thenBr elseBr, goal.big⟩)
+          trivial evalOut⟩
   · rename_i isFalse
-    have hB := (fits.scope ctx.width).scalar scope.1.1 isFalse
+    have hB := (prem.fits.scope goal.env.ctx.width).scalar scope.1.1 isFalse
     rw [hB]
-    obtain ⟨out', ev, eo⟩ :=
+    obtain ⟨out', ev, evalOut⟩ :=
       falseStep
-        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isFalse, m]))
-        scope.2 fits.tick h
+        (prem.mov.sub (fun _ m => by simp [Exp.callees, m])
+          (fun _ m => by simp [visits, isFalse, m]))
+        scope.2 prem.fits.tick h
     simpa only [visits, hB] using
-      ⟨out', ev, evalOut_cons (vh := ⟨ctx, embed, .ite cond a b, big⟩) trivial eo⟩
+      ⟨out', ev,
+        evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, .ite cond thenBr elseBr, goal.big⟩)
+          trivial evalOut⟩
 
 open Embed in
-/-- Helper for the `matchEnum` case of `eval_embed`. -/
-private theorem eval_embed_matchEnum {g : EmbedGoal} {scrut : Place} {arms : ExpList}
-    (p : EvalPrem g (.matchEnum scrut arms))
+/-- An enum match expression runs alike in the caller's store when its matched arm does. -/
+private theorem eval_embed_matchEnum {goal : EmbedGoal} {scrut : Place} {arms : ExpList}
+    (prem : EvalPrem goal (.matchEnum scrut arms))
     (armStep :
       ∀ (tag : Nat) (payload : Val) (o : Core.Outcome),
-        Movable g.env.ctx arms.callees (visitArm g.env.ctx arms tag (g.small.tick.push payload)) →
-          inScopeArms (g.env.k + 1) arms = true →
-          g.env.embed.Fits (g.env.k + 1) (g.small.tick.push payload)
-            (g.big.tick.push (g.env.embed.val payload)) →
-          arms.evalArm g.env.ctx tag (g.small.tick.push payload) = some o →
+        Movable goal.env.ctx arms.callees
+            (visitArm goal.env.ctx arms tag (goal.small.tick.push payload)) →
+          inScopeArms (goal.env.k + 1) arms = true →
+          goal.env.embed.Fits (goal.env.k + 1) (goal.small.tick.push payload)
+            (goal.big.tick.push (goal.env.embed.val payload)) →
+          arms.evalArm goal.env.ctx tag (goal.small.tick.push payload) = some o →
           ∃ o',
-            arms.evalArm g.env.ctx tag (g.big.tick.push (g.env.embed.val payload)) = some o' ∧
-              g.env.embed.EvalOut g.env.ctx o
-                (visitArm g.env.ctx arms tag (g.big.tick.push (g.env.embed.val payload))) o')
-    (h : (Exp.matchEnum scrut arms).eval g.env.ctx g.small = some g.out) :
+            arms.evalArm goal.env.ctx tag (goal.big.tick.push (goal.env.embed.val payload)) =
+                some o' ∧
+              goal.env.embed.EvalOut goal.env.ctx o
+                (visitArm goal.env.ctx arms tag (goal.big.tick.push (goal.env.embed.val payload)))
+                o') :
     ∃ out',
-      (Exp.matchEnum scrut arms).eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx (.matchEnum scrut arms) g.big)
-          out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  obtain ⟨mov, scope, fits⟩ := p
-  dsimp only at mov scope fits armStep h ⊢
+      (Exp.matchEnum scrut arms).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out
+          (visits goal.env.ctx (.matchEnum scrut arms) goal.big) out' := by
+  have scope := prem.scope
+  have h := prem.eval
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   split at h <;> (try cases h)
   rename_i path resolved
-  obtain ⟨resolved', notWhole⟩ := (fits.scope ctx.width).resolve fits.fine scope.1 resolved
+  obtain ⟨resolved', notWhole⟩ :=
+    (prem.fits.scope goal.env.ctx.width).resolve prem.fits.fine scope.1 resolved
   simp only [resolved']
   split at h <;> (try cases h)
   rename_i tag payload got
-  have hG := fits.pair.get got notWhole
+  have hG := prem.fits.pair.get got notWhole
   simp only [hG, val]
-  obtain ⟨o, ran, rfl⟩ := Option.map_eq_some_iff.mp h
-  obtain ⟨o', ran', eo⟩ :=
-    armStep tag payload o (mov.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m]))
-      scope.2 (fits.tick.push (by simpa only [okVal] using fine_get fits.fine got)) ran
-  let rp : RanPair := ⟨embed, o, o', eo.ran⟩
+  obtain ⟨o, ran, hEq⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨o', ran', evalOut⟩ :=
+    armStep tag payload o
+      (prem.mov.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m])) scope.2
+      (prem.fits.tick.push (by simpa only [okVal] using fine_get prem.fits.fine got)) ran
+  let ranPair : RanPair := ⟨goal.env.embed, o, o', evalOut.ran⟩
+  rw [← hEq]
   exact
     ⟨o'.pop, by simp only [ran', Option.map_some], by
       simpa only [visits, resolved', hG, val] using
-        evalOut_cons (vh := ⟨ctx, embed, .matchEnum scrut arms, big⟩) trivial
-          ⟨rp.pop (fits.tick.room.le (Nat.zero_le k)) (ExpList.evalArm_length ctx arms _ _ _ ran),
-            eo.visits⟩⟩
+        evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, .matchEnum scrut arms, goal.big⟩)
+          trivial
+          ⟨ranPair.pop (prem.fits.tick.room.le (Nat.zero_le goal.env.k))
+              (ExpList.evalArm_length goal.env.ctx arms _ _ _ ran),
+            evalOut.visits⟩⟩
 
 /-- A `switch` expression's fields for `eval_embed_switch`. This is data. -/
 private structure SwitchExp where
@@ -2513,124 +2606,135 @@ private structure SwitchExp where
   dflt : Exp
 
 /-- The `Exp.switch` term built from `SwitchExp`. -/
-private abbrev SwitchExp.toExp (sw : SwitchExp) : Exp :=
-  .switch sw.scrut sw.cases sw.arms sw.dflt
+private abbrev SwitchExp.toExp (switch : SwitchExp) : Exp :=
+  .switch switch.scrut switch.cases switch.arms switch.dflt
 
 open Embed in
-/-- Helper for the `switch` case of `eval_embed`. -/
-private theorem eval_embed_switch {g : EmbedGoal} {sw : SwitchExp} (p : EvalPrem g sw.toExp)
+/-- A `switch` expression runs alike in the caller's store when its matching arm and default
+branch do. -/
+private theorem eval_embed_switch {goal : EmbedGoal} {switch : SwitchExp}
+    (prem : EvalPrem goal switch.toExp)
     (armStep :
       ∀ (i : Nat),
-        Movable g.env.ctx sw.arms.callees (visitArm g.env.ctx sw.arms i g.small.tick) →
-          inScopeArms g.env.k sw.arms = true →
-          g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-          sw.arms.evalArm g.env.ctx i g.small.tick = some g.out →
+        Movable goal.env.ctx switch.arms.callees
+            (visitArm goal.env.ctx switch.arms i goal.small.tick) →
+          inScopeArms goal.env.k switch.arms = true →
+          goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+          switch.arms.evalArm goal.env.ctx i goal.small.tick = some goal.out →
           ∃ out',
-            sw.arms.evalArm g.env.ctx i g.big.tick = some out' ∧
-              g.env.embed.EvalOut g.env.ctx g.out (visitArm g.env.ctx sw.arms i g.big.tick) out')
+            switch.arms.evalArm goal.env.ctx i goal.big.tick = some out' ∧
+              goal.env.embed.EvalOut goal.env.ctx goal.out
+                (visitArm goal.env.ctx switch.arms i goal.big.tick) out')
     (dfltStep :
-      Movable g.env.ctx sw.dflt.callees (visits g.env.ctx sw.dflt g.small.tick) →
-        inScope g.env.k sw.dflt = true →
-        g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-        sw.dflt.eval g.env.ctx g.small.tick = some g.out →
+      Movable goal.env.ctx switch.dflt.callees (visits goal.env.ctx switch.dflt goal.small.tick) →
+        inScope goal.env.k switch.dflt = true →
+        goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+        switch.dflt.eval goal.env.ctx goal.small.tick = some goal.out →
         ∃ out',
-          sw.dflt.eval g.env.ctx g.big.tick = some out' ∧
-            g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx sw.dflt g.big.tick) out')
-    (h : sw.toExp.eval g.env.ctx g.small = some g.out) :
+          switch.dflt.eval goal.env.ctx goal.big.tick = some out' ∧
+            goal.env.embed.EvalOut goal.env.ctx goal.out
+              (visits goal.env.ctx switch.dflt goal.big.tick) out') :
     ∃ out',
-      sw.toExp.eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx sw.toExp g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  rcases sw with ⟨scrut, cases, arms, dflt⟩
-  obtain ⟨mov, scope, fits⟩ := p
-  dsimp only [SwitchExp.toExp] at mov scope fits armStep dfltStep h ⊢
+      switch.toExp.eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx switch.toExp goal.big)
+          out' := by
+  have scope := prem.scope
+  have h := prem.eval
+  dsimp only [SwitchExp.toExp] at scope h ⊢
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
   split at h <;> (try cases h)
   rename_i n found
-  have hN := (fits.scope ctx.width).nat scope.1.1 found
+  have hN := (prem.fits.scope goal.env.ctx.width).nat scope.1.1 found
   simp only [hN]
   split at h
   · rename_i i picked
-    obtain ⟨out', ev, eo⟩ :=
+    obtain ⟨out', ev, evalOut⟩ :=
       armStep i
-        (mov.sub (fun _ m => by simp [Exp.callees, m])
+        (prem.mov.sub (fun _ m => by simp [Exp.callees, m])
           (fun _ m => by simp [visits, found, picked, m]))
-        scope.1.2 fits.tick h
+        scope.1.2 prem.fits.tick h
     simpa only [visits, hN, picked] using
-      ⟨out', ev, evalOut_cons (vh := ⟨ctx, embed, .switch scrut cases arms dflt, big⟩) trivial eo⟩
+      ⟨out', ev,
+        evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, switch.toExp, goal.big⟩) trivial
+          evalOut⟩
   · rename_i none'
-    obtain ⟨out', ev, eo⟩ :=
+    obtain ⟨out', ev, evalOut⟩ :=
       dfltStep
-        (mov.sub (fun _ m => by simp [Exp.callees, m])
+        (prem.mov.sub (fun _ m => by simp [Exp.callees, m])
           (fun _ m => by simp [visits, found, none', m]))
-        scope.2 fits.tick h
+        scope.2 prem.fits.tick h
     simpa only [visits, hN, none'] using
-      ⟨out', ev, evalOut_cons (vh := ⟨ctx, embed, .switch scrut cases arms dflt, big⟩) trivial eo⟩
+      ⟨out', ev,
+        evalOut_cons (head := ⟨goal.env.ctx, goal.env.embed, switch.toExp, goal.big⟩) trivial
+          evalOut⟩
 
 open Embed in
-/-- Helper for the `assign` case of `eval_embed`. -/
-private theorem eval_embed_assign {g : EmbedGoal} {p : Place} {rhs : Exp}
-    (prem : EvalPrem g (.assign p rhs))
+/-- An assignment runs alike in the caller's store when its right-hand side does. -/
+private theorem eval_embed_assign {goal : EmbedGoal} {p : Place} {rhs : Exp}
+    (prem : EvalPrem goal (.assign p rhs))
     (rhsStep :
       ∀ o,
-        Movable g.env.ctx rhs.callees (visits g.env.ctx rhs g.small.tick) →
-          inScope g.env.k rhs = true →
-          g.env.embed.Fits g.env.k g.small.tick g.big.tick →
-          rhs.eval g.env.ctx g.small.tick = some o →
+        Movable goal.env.ctx rhs.callees (visits goal.env.ctx rhs goal.small.tick) →
+          inScope goal.env.k rhs = true →
+          goal.env.embed.Fits goal.env.k goal.small.tick goal.big.tick →
+          rhs.eval goal.env.ctx goal.small.tick = some o →
           ∃ o',
-            rhs.eval g.env.ctx g.big.tick = some o' ∧
-              g.env.embed.EvalOut g.env.ctx o (visits g.env.ctx rhs g.big.tick) o')
-    (h : (Exp.assign p rhs).eval g.env.ctx g.small = some g.out) :
+            rhs.eval goal.env.ctx goal.big.tick = some o' ∧
+              goal.env.embed.EvalOut goal.env.ctx o (visits goal.env.ctx rhs goal.big.tick) o') :
     ∃ out',
-      (Exp.assign p rhs).eval g.env.ctx g.big = some out' ∧
-        g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx (.assign p rhs) g.big) out' := by
-  rcases g with ⟨⟨ctx, embed, k⟩, small, big, out⟩
-  obtain ⟨mov, scope, fits⟩ := prem
-  dsimp only at mov scope fits rhsStep h ⊢
+      (Exp.assign p rhs).eval goal.env.ctx goal.big = some out' ∧
+        goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx (.assign p rhs) goal.big)
+          out' := by
+  have scope := prem.scope
+  have h := prem.eval
   simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
-  rw [visits, ← append_nil_match (visits ctx rhs big.tick) (rhs.eval ctx big.tick)]
+  rw [visits, ←
+    append_nil_match (visits goal.env.ctx rhs goal.big.tick) (rhs.eval goal.env.ctx goal.big.tick)]
   exact
-    eval_embed_step (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (sp :=
+    eval_embed_step (goal := goal) (spec :=
       ⟨.assign p rhs, rhs, fun v s =>
-        match p.resolve ctx.width s with
+        match p.resolve goal.env.ctx.width s with
         | some path => (s.set path v).map (Outcome.value .unit)
         | none => none,
         fun v s =>
-        match p.resolve ctx.width s with
+        match p.resolve goal.env.ctx.width s with
         | some path => (s.set path v).map (Outcome.value .unit)
         | none => none,
         fun _ _ => []⟩)
-      fits
+      prem.fits
       ⟨trivial, fun o found =>
-        rhsStep o (mov.sub (fun _ m => m) (fun _ m => by simp [visits, m])) scope.2 fits.tick found⟩
+        rhsStep o (prem.mov.sub (fun _ m => m) (fun _ m => by simp [visits, m])) scope.2
+          prem.fits.tick found⟩
       h fun v s s' _ fits' ok h => by
       dsimp only at h ⊢
-      cases res : p.resolve ctx.width s <;> simp only [res, reduceCtorEq] at h
+      cases res : p.resolve goal.env.ctx.width s <;> simp only [res, reduceCtorEq] at h
       rename_i path
-      obtain ⟨resolved', notWhole⟩ := (fits'.scope ctx.width).resolve fits'.fine scope.1 res
+      obtain ⟨resolved', notWhole⟩ :=
+        (fits'.scope goal.env.ctx.width).resolve fits'.fine scope.1 res
       simp only [resolved']
-      obtain ⟨s2, written, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨s2, written, hEq⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨b2, written', holds2⟩ := fits'.pair.set written notWhole
+      rw [← hEq]
       exact
         ⟨Outcome.value .unit b2, by simp only [written', Option.map_some],
-          ⟨rfl, holds2, FineState.set ⟨embed, s, fits'.fine⟩ ok written, rfl⟩, fun _ m => by
-          cases m⟩
+          ⟨rfl, holds2, FineState.set ⟨goal.env.embed, s, fits'.fine⟩ ok written, rfl⟩, fun _ m =>
+          by cases m⟩
 
 open Embed in
-/-- Dispatch helper for all non-recursive leaf expressions. -/
-private theorem eval_embed_leaf {g : EmbedGoal} :
+/-- Every non-recursive leaf expression runs alike in the caller's store. -/
+private theorem eval_embed_leaf {goal : EmbedGoal} :
     ∀ {e : Exp},
       (match e with
           | .atom _ | .ctor .. | .ret _ | .brk | .cont | .mk .. | .bin .. | .checked .. | .un .. |
             .read _ | .borrow .. | .borrow2 .. | .slice .. | .len _ => true
           | _ => false) =
           true →
-        inScope g.env.k e = true →
-        g.env.embed.Fits g.env.k g.small g.big →
-        e.eval g.env.ctx g.small = some g.out →
+        inScope goal.env.k e = true →
+        goal.env.embed.Fits goal.env.k goal.small goal.big →
+        e.eval goal.env.ctx goal.small = some goal.out →
         ∃ out',
-          e.eval g.env.ctx g.big = some out' ∧
-            g.env.embed.EvalOut g.env.ctx g.out (visits g.env.ctx e g.big) out'
+          e.eval goal.env.ctx goal.big = some out' ∧
+            goal.env.embed.EvalOut goal.env.ctx goal.out (visits goal.env.ctx e goal.big) out'
   | .atom _, _, scope, fits, h | .ctor .., _, scope, fits, h | .ret _, _, scope, fits, h | .brk, _,
     scope, fits, h | .cont, _, scope, fits, h | .mk .., _, scope, fits, h =>
     eval_embed_atom rfl scope fits h
@@ -2657,37 +2761,35 @@ public theorem eval_embed (ctx : Ctx) (embed : Embed) :
         e.eval ctx small = some out →
         ∃ out', e.eval ctx big = some out' ∧ embed.EvalOut ctx out (visits ctx e big) out'
   | .call callee sig args, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_call (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (c := ⟨callee, sig, args⟩) mov scope
-      fits h
+    eval_embed_call (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
   | .letIn ty bound body, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_letIn (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (l := ⟨ty, bound, body⟩)
-      ⟨mov, scope, fits⟩ (fun o => eval_embed ctx embed bound k _ _ o)
-      (fun _ _ _ o => eval_embed ctx embed body (k + 1) _ _ o) h
+    eval_embed_letIn (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
+      (fun o => eval_embed ctx embed bound k _ _ o)
+      (fun _ _ _ o => eval_embed ctx embed body (k + 1) _ _ o)
   | .assign p rhs, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_assign (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits⟩
-      (fun o => eval_embed ctx embed rhs k _ _ o) h
+    eval_embed_assign (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
+      (fun o => eval_embed ctx embed rhs k _ _ o)
   | .seq first second, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_seq (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits⟩
+    eval_embed_seq (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
       (fun o => eval_embed ctx embed first k _ _ o)
-      (fun s b => eval_embed ctx embed second k s b out) h
+      (fun s b => eval_embed ctx embed second k s b out)
   | .ite cond a b, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_ite (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (it := ⟨cond, a, b⟩) ⟨mov, scope, fits⟩
-      (eval_embed ctx embed a k _ _ out) (eval_embed ctx embed b k _ _ out) h
+    eval_embed_ite (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
+      (eval_embed ctx embed a k _ _ out) (eval_embed ctx embed b k _ _ out)
   | .matchEnum scrut arms, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_matchEnum (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits⟩
-      (fun tag _ o => evalArm_embed ctx embed arms tag (k + 1) _ _ o) h
+    eval_embed_matchEnum (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) ⟨mov, scope, fits, h⟩
+      (fun tag _ o => evalArm_embed ctx embed arms tag (k + 1) _ _ o)
   | .switch scrut cases arms dflt, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_switch (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (sw := ⟨scrut, cases, arms, dflt⟩)
-      ⟨mov, scope, fits⟩ (fun i => evalArm_embed ctx embed arms i k _ _ out)
-      (eval_embed ctx embed dflt k _ _ out) h
+    eval_embed_switch (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (switch :=
+      ⟨scrut, cases, arms, dflt⟩) ⟨mov, scope, fits, h⟩
+      (fun i => evalArm_embed ctx embed arms i k _ _ out) (eval_embed ctx embed dflt k _ _ out)
   | .loop ty lo hi limit body, k, small, big, out, mov, scope, fits, h =>
-    eval_embed_loop (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (l := ⟨ty, lo, hi, limit, body⟩)
-      ⟨mov, scope, fits⟩
+    eval_embed_loop (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) (loop := ⟨ty, lo, hi, limit, body⟩)
+      ⟨mov, scope, fits, h⟩
       (fun _ _ _ o gb fp r =>
         eval_embed ctx embed body (k + 1) _ _ o
           ⟨fun _ m => mov.refFree _ (by simp [Exp.callees, m]), gb⟩
           ((Bool.and_eq_true _ _).mp scope).2 fp r)
-      h
   | .atom _, k, small, big, out, _, scope, fits, h | .ctor .., k, small, big, out, _, scope, fits,
     h | .ret _, k, small, big, out, _, scope, fits, h | .brk, k, small, big, out, _, scope, fits,
     h | .cont, k, small, big, out, _, scope, fits, h | .mk .., k, small, big, out, _, scope, fits,
@@ -2696,7 +2798,7 @@ public theorem eval_embed (ctx : Ctx) (embed : Embed) :
     fits, h | .borrow .., k, small, big, out, _, scope, fits, h | .borrow2 .., k, small, big, out,
     _, scope, fits, h | .slice .., k, small, big, out, _, scope, fits, h | .len _, k, small, big,
     out, _, scope, fits, h =>
-    eval_embed_leaf (g := ⟨⟨ctx, embed, k⟩, small, big, out⟩) rfl scope fits h
+    eval_embed_leaf (goal := ⟨⟨ctx, embed, k⟩, small, big, out⟩) rfl scope fits h
 /-- Arms run the same way in the caller's store, as `eval_embed` says of a term. -/
 private theorem evalArm_embed (ctx : Ctx) (embed : Embed) :
     ∀ (arms : ExpList) (i k : Nat) (small big : State) (out : Core.Outcome),

@@ -121,11 +121,10 @@ private structure RankedRun (setting : Setting L width) (code : List (Instr L)) 
 of a ranked code, a run that returns takes at most as many steps as lets them and the cost already
 charged, in spans, stay within the cost the run leaves, plus the state's rank and one. -/
 private theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat}
-    (ranked : Ranked code rank span) (setting : Setting L width) :
-    ∀ (fuel : Nat) (state : State L width) (out : Returned width),
+    (ranked : Ranked code rank span) (setting : Setting L width) (fuel : Nat) :
+    ∀ (state : State L width) (out : Returned width),
       runSteps setting code fuel (.running state) = some (.returned out) →
         RankedRun setting code rank span state out := by
-  intro fuel
   induction fuel with
   | zero =>
     intro state out h
@@ -178,6 +177,68 @@ private theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {sp
             exact ranked.below _ _ hi
           omega
 
+/-- The inputs to a `Fn.run` or `Fn.entry` call. This is data. -/
+private structure RunInput (L : Type) (width : Nat) where
+  /-- the function being invoked -/
+  fn : Fn L
+  /-- the machine setting -/
+  setting : Setting L width
+  /-- the argument words -/
+  args : List (Word width)
+  /-- the caller memory -/
+  mem : Memory
+  /-- the external world -/
+  world : World
+
+/-- Decomposed facts from a returning `Fn.run`: the entry state, the pre-leave returned outcome,
+the `Config.leave` equation, and the entry state's initial pc and cost. This is proof-only
+evidence. -/
+private structure FnRunInv (input : RunInput L width) (fuel : Nat) (out : Returned width)
+    (state : State L width) (raw : Returned width) : Prop where
+  /-- `Fn.entry` succeeds with `state` -/
+  entry : input.fn.entry input.setting input.args input.mem input.world = some state
+  /-- `runSteps` returns `raw` from `state` -/
+  ran : runSteps input.setting input.fn.code fuel (.running state) = some (.returned raw)
+  /-- leaving the frame turns `raw` into `out` -/
+  leave :
+    Config.leave input.setting.dataAddr input.fn.dataBytes (.returned raw) =
+      (Config.returned out : Config L width)
+  /-- the entry state begins at program counter `0` with zero cost -/
+  pcCost : state.pc = 0 ∧ state.cost = 0
+
+/-- An entry state produced by `Fn.entry` begins at program counter `0` with zero cost. -/
+private theorem fn_entry_pc_cost {input : RunInput L width} {state : State L width}
+    (h : input.fn.entry input.setting input.args input.mem input.world = some state) :
+    state.pc = 0 ∧ state.cost = 0 := by
+  simp only [Fn.entry] at h
+  cases hmem : enterFrame input.mem input.setting.dataAddr input.fn.dataBytes with
+  | none => simp [hmem] at h
+  | some entryMem =>
+    simp only [hmem, Option.bind_some] at h
+    cases hvals : setVals (input.setting.junk 0) input.fn.params input.args with
+    | none => simp [hvals] at h
+    | some vals =>
+      simp only [hvals, Option.map_some, Option.some.injEq] at h
+      subst h
+      exact ⟨rfl, rfl⟩
+
+/-- A returning `Fn.run` decomposes into an entry state and a pre-leave returned outcome. -/
+private theorem fn_run_returned_inv {input : RunInput L width} {fuel : Nat} {out : Returned width}
+    (h : input.fn.run input.setting input.args input.mem input.world fuel = some (.returned out)) :
+    ∃ state raw, FnRunInv input fuel out state raw := by
+  simp only [Fn.run] at h
+  cases hentry : input.fn.entry input.setting input.args input.mem input.world with
+  | none => simp [hentry] at h
+  | some state =>
+    simp only [hentry, Option.bind_some] at h
+    cases hrun : runSteps input.setting input.fn.code fuel (.running state) with
+    | none => simp [hrun] at h
+    | some config =>
+      simp only [hrun, Option.map_some, Option.some.injEq] at h
+      cases config with
+      | running _ => simp [Config.leave] at h
+      | returned raw => exact ⟨state, raw, hentry, hrun, h, fn_entry_pc_cost hentry⟩
+
 /-- A function of ranked code that returns does so in at most `cost + 1` spans of steps, where
 `cost` is the cost it charges. -/
 -- readability-allow: binders (public API called by Link/CostSteps.lean and guarded by Tests/Axioms.lean)
@@ -188,31 +249,28 @@ public theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
       steps ≤ (out.cost + 1) * span ∧
         fn.run setting args mem world steps = some (.returned out) := by
   obtain ⟨⟨fuel, ran⟩, -⟩ := h
-  simp only [Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at ran
-  obtain ⟨state, hentry, hrest⟩ := ran
-  obtain ⟨config, hconfig, hleave⟩ := hrest
-  cases config with
-  | running _ => simp [Config.leave] at hleave
-  | returned out' =>
-    simp only [Config.leave, Config.returned.injEq] at hleave
-    subst hleave
-    have pc : state.pc = 0 ∧ state.cost = 0 := by
-      simp only [Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hentry
-      obtain ⟨_, _, hvals⟩ := hentry
-      obtain ⟨_, _, rfl⟩ := hvals
-      exact ⟨rfl, rfl⟩
-    have ranSteps := ranked.steps_le setting fuel state out' hconfig
-    obtain ⟨steps, bound, hruns⟩ := ranSteps.bounded
-    have below : rank state.pc < span := by
-      obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp ranSteps.validPc
-      exact ranked.below _ _ hi
-    refine ⟨steps, ?_, ?_⟩
-    · rw [pc.2, Nat.zero_mul, Nat.add_zero] at bound
-      rw [Nat.add_mul, Nat.one_mul]
-      show steps ≤ out'.cost * span + span
-      omega
-    · simp only [Fn.run, hentry, Option.bind_some, hruns]
-      rfl
+  let input : RunInput L width := ⟨fn, setting, args, mem, world⟩
+  obtain ⟨state, raw, inv⟩ := fn_run_returned_inv (input := input) ran
+  have hleave :
+    out =
+      { raw with
+        outcome :=
+          { raw.outcome with
+            mem := leaveFrame raw.outcome.mem setting.dataAddr fn.dataBytes } } := by
+    simpa [Config.leave, input] using inv.leave.symm
+  have ranSteps := ranked.steps_le setting fuel state raw inv.ran
+  obtain ⟨steps, bound, hruns⟩ := ranSteps.bounded
+  have below : rank state.pc < span := by
+    obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp ranSteps.validPc
+    exact ranked.below _ _ hi
+  refine ⟨steps, ?_, ?_⟩
+  · rw [inv.pcCost.2, Nat.zero_mul, Nat.add_zero] at bound
+    rw [hleave, Nat.add_mul, Nat.one_mul]
+    show steps ≤ raw.cost * span + span
+    omega
+  · simp only [Fn.run, show fn.entry setting args mem world = some state from inv.entry,
+      Option.bind_some, hruns, Option.map_some]
+    exact congrArg some inv.leave
 
 /-! ## The check -/
 
