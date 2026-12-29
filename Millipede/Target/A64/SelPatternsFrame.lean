@@ -255,53 +255,6 @@ public theorem setup_runs : target.SetupRunsFor target.trapReady :=
       alloc := by decide
       number := fun n st => ⟨_, Runs.movImm (by decide) st n, by simp⟩ }
 
-/-- Proof-only outcome of running `syscallSetup` on AArch64. -/
-public structure SetupOut (code : List Instr) (vals : List (BitVec 64)) (state next : MachState)
-    (regs : List Reg) : Prop where
-  /-- the setup code runs straight from `state` to `next` -/
-  run : target.Straight code state next
-  /-- the syscall registers hold `vals` in `next` -/
-  ready : target.trapReady next vals
-  /-- only `regs` are written and memory is untouched -/
-  writes : target.Writes regs [] state next
-  /-- every written register is in `saveOrder` or scratch -/
-  regsOk : ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch
-
-/-- Bundled inputs for `setup_out`. This is a mix of data and proof-only evidence. -/
-public structure SetupSite where
-  /-- selector context -/
-  ctx : SelCtx
-  /-- stack base address -/
-  base : BitVec 64
-  /-- starting machine state -/
-  state : MachState
-  /-- Lin operand list passed to the syscall -/
-  args : List (Lin.Operand (Loc Reg))
-  /-- selected setup instructions -/
-  code : List Instr
-  /-- evaluated syscall number and arguments -/
-  vals : List (BitVec 64)
-  /-- the frame word size matches `target.wordBytes` -/
-  wordBytesOk : ctx.frame.wordBytes = target.wordBytes
-  /-- `kit.syscallSetup` produced `code` -/
-  selected : target.kit.syscallSetup ctx (args.map ctx.src) = .ok code
-  /-- `state` lies in the body of the frame -/
-  body : InBody target base ctx.frame.stackBytes state
-  /-- every operand in `args` is valid in `ctx.frame` -/
-  argsOk : ∀ a ∈ args, target.OperandOk ctx.frame a
-  /-- evaluating `args` in `state` yields `vals` -/
-  valsEq : (args.map ctx.src).mapM (target.srcValue state) = some vals
-
-/-- Running `syscallSetup` produces a structured `SetupOut` witness. -/
-public theorem setup_out (s : SetupSite) :
-    ∃ next regs, SetupOut s.code s.vals s.state next regs := by
-  have h :=
-    setup_runs s.ctx s.base s.state s.args s.code s.vals s.wordBytesOk s.selected s.body s.argsOk
-      s.valsEq
-  obtain ⟨next, hNext⟩ := h
-  obtain ⟨regs, hRegs⟩ := hNext.2.2
-  exact ⟨next, regs, hNext.1, hNext.2.1, hRegs.1, hRegs.2⟩
-
 /-! ## Labels -/
 
 /-- A move has no label instruction. -/
