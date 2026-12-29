@@ -20,12 +20,12 @@ private theorem cEntryAt_withC {env : MachEnv} {entries : List CEntry} {addr : N
     cEntryAt (withC env entries) addr = entries.find? (·.addr == addr) := by
   simp [cEntryAt, withC, Nat.mod_eq_of_lt below]
 
-/-- **What x86-64 proves of the entries of C functions in its machine.** -/
+/-- X86-64 proofs for the C function entries placed in its machine. -/
 private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
-  executable _ _ _ _ := rfl
-  stepEvents _ _ _ _ _ stepped := step_events stepped
+  executable oracle loaded addr len := rfl
+  stepEvents oracle loaded _ _ _ stepped := step_events stepped
   noC _ _ entries addr below absent := by
     show (cEntryAt _ addr).map _ = none
     rw [cEntryAt_withC below,
@@ -41,17 +41,18 @@ private theorem link_cfacts : link.CFacts where
         have same :=
           unique other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)
         rw [same]
-    exact
-      ⟨⟨entry, found, ofSig⟩, _, by
-        show (cEntryAt _ _).map _ = _; rw [found]; rfl⟩
+    refine ⟨⟨entry, found, ofSig⟩, cCallMeaning oracle entry, ?_⟩
+    show (cEntryAt _ _).map _ = _
+    rw [found]
+    rfl
   ccall := Link.Compose.x64_ccall
 
 end Millipede.X64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of x86-64 Linux for programs that call C**: it is `Compose.link_cheadline` for `X64.link`, whose machine `reactorSim` proves simulates
-the source reactor and whose entries of C functions `X64.link_cfacts` proves what it needs of. -/
+/-- Headline theorem of x86-64 Linux for programs that call C, given by `Compose.link_cheadline`
+for `X64.link` with `reactorSim` and `X64.link_cfacts`. -/
 public theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
   Compose.link_cheadline X64.link_facts X64.link_cfacts
     (fun h => reactorSim X64.link_facts X64.reactorRun h)

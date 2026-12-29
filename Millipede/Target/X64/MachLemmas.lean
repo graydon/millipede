@@ -41,7 +41,8 @@ namespace X64
 namespace MachState
 
 /-- The state a store of a defined word leaves: the bytes written and marked defined. -/
-@[expose] public def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
+@[expose]
+public def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
   { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
 
 @[simp]
@@ -99,12 +100,13 @@ public theorem loadAt_congr {state state' : MachState} {count addr : Nat}
   simp [loadAt, loadWord, (Backend.SelTarget.access_of_regions regions _ _).1,
     Backend.SelTarget.readNat_congr bytes, undef]
 
-/-- **A load of the word just stored reads it.** -/
+/-- A load of the word just stored reads it. -/
 public theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr 8 = true) :
     (state.stored 8 addr value).loadAt 8 addr = some (some value) := by
   have undef : (state.stored 8 addr value).anyUndef addr 8 = false := by
-    simp [anyUndef, stored_undef]; omega
+    simp [anyUndef, stored_undef]
+    omega
   simp [loadAt, Backend.loadWord_writeNat writable value, undef]
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
@@ -113,7 +115,8 @@ public theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs
     state.addr { base := .rsp, disp := (offset : Int) } = some (rsp.toNat + offset) := by
   simp only [addr, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq]
   rw [show BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset from by
-      apply BitVec.eq_of_toNat_eq; simp]
+      apply BitVec.eq_of_toNat_eq
+      simp]
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 

@@ -16,17 +16,20 @@ undefined. The calls modelled are those `linuxSyscallArity` lists.
 namespace Millipede.X64
 
 /-- The registers that carry the arguments of a Linux system call, in order. -/
-@[expose] public def syscallArgRegs : List Reg :=
+@[expose]
+public def syscallArgRegs : List Reg :=
   [.rdi, .rsi, .rdx, .r10, .r8, .r9]
 
 /-- The registers that selection moves a system call's number and arguments into at once: `rax`
 and then those of `syscallArgRegs`, with `rcx` for the scratch register `r10`. -/
-@[expose] public def syscallStageRegs : List Reg :=
+@[expose]
+public def syscallStageRegs : List Reg :=
   [.rax, .rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
 /-- The registers that carry the first six argument words of a C function under the System V
 convention, in order. They differ from a system call's in the fourth, which is `rcx`. -/
-@[expose] public def cArgRegs : List Reg :=
+@[expose]
+public def cArgRegs : List Reg :=
   [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
 /-- What a system call leaves behind on the machine: the result word for `rax`, the memory and
@@ -47,7 +50,8 @@ public structure SyscallEffect where
 
 /-- Make the Linux system call whose number and argument registers `reg` gives, or `none` when
 the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
-@[expose] public def linuxSyscall (spec : SyscallSpec) (oracle : Oracle) (world : World) (mem : Memory)
+@[expose]
+public def linuxSyscall (spec : SyscallSpec) (oracle : Oracle) (world : World) (mem : Memory)
     (reg : Reg → Option (BitVec 64)) : Option SyscallEffect := do
   let number ← reg .rax
   let arity ← linuxSyscallArity number.toNat
