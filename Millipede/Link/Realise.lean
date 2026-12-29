@@ -1130,6 +1130,37 @@ theorem realises_charged (fn : FnBuild program) {sym : String} (realised : progr
             rw [Core.Env.restrict, narrowing, charge] at h
             exact h
 
+/-- Proof obligations about a function build and the callees it calls in `program`. This is
+proof-only evidence. -/
+public structure FnEnv (program : ProgramCode L) (fn : FnBuild program) : Prop where
+  /-- the function's own compilation and typing facts -/
+  facts : FnFacts program fn
+  /-- every source callee of `fn` realises its specification in `program` -/
+  callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym
+
+/-- Evidence that `fn`'s compiled code length and call-cost bounds stay within `bound`. This is a
+mix of data and proof-only evidence. -/
+public structure CoreWithinBound (program : ProgramCode L) (fn : FnBuild program)
+    (bound : List Core.Val → Nat) where
+  /-- static instruction-length bound reported by `codeLength` -/
+  length : Nat
+  /-- call-cost bound reported by `Lin.callBound` -/
+  calls : Lin.CallBound
+  /-- the toolchain's `codeLength` check succeeds with `length` -/
+  lengthOk : L.toolchain.codeLength fn.allocated = .ok length
+  /-- every called symbol in the allocated code has a constant cost bound in `fn.known` -/
+  found :
+    ∀ sym ∈ Backend.callSyms fn.allocated.code,
+      ∃ callee, Core.Decl.find? fn.known sym = some callee ∧ callee.bound = some callee.cost.const
+  /-- `Lin.callBound` succeeds against `Driver.chargedCost` -/
+  callsOk : Lin.callBound fn.allocated.code (Driver.chargedCost fn.known fn.core) = some calls
+  /-- `machineBound` is at most `bound` at every argument list -/
+  le :
+    ∀ vals,
+      machineBound (Lower.tickBoundAt L.width fn.core fn.flatFn vals)
+          ((Lin.tickSpan fn.allocated.code).getD 0) length (L.kit.maxInstrLen fn.allocated) calls ≤
+        bound vals
+
 /-- A function's code realises the meaning of its body after the inliner within `bound` at each
 call's arguments, when every callee its code calls has a declaration that bounds a call by a
 number and `bound` is at least `machineBound` of the selected code's length, of the bound
@@ -1137,31 +1168,18 @@ number and `bound` is at least `machineBound` of the selected code's length, of 
 `Lower.tickBoundAt` at the arguments. The code realises the meaning in the program as the function
 sees it, `charged`, where it is the same by `Core.Fn.meaning_restrict`, since each call the
 function makes passes values within its site's static bounds. -/
--- readability-allow: binders (public theorem preserving existing positional argument order)
-public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) {bound : List Core.Val → Nat}
-    {length : Nat} {calls : Lin.CallBound}
-    (lengthOk : L.toolchain.codeLength fn.allocated = .ok length)
-    (found :
-      ∀ sym ∈ Backend.callSyms fn.allocated.code,
-        ∃ callee,
-          Core.Decl.find? fn.known sym = some callee ∧ callee.bound = some callee.cost.const)
-    (callsOk : Lin.callBound fn.allocated.code (Driver.chargedCost fn.known fn.core) = some calls)
-    (le :
-      ∀ vals,
-        machineBound (Lower.tickBoundAt L.width fn.core fn.flatFn vals)
-            ((Lin.tickSpan fn.allocated.code).getD 0) length (L.kit.maxInstrLen fn.allocated)
-            calls ≤
-          bound vals) :
+public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (env : FnEnv program fn)
+    {bound : List Core.Val → Nat} (within : CoreWithinBound program fn bound) :
     RealisesCoreAt L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
       (L.stackNeed (program.placementAt fn.addr) fn.allocated) (fun vals => some (bound vals))
       fn.core.sig (fn.core.meaning program.coreCtx) := by
   have callees' : ∀ sym ∈ fn.sourceCalls, fn.charged.Realises sym := fun sym m =>
-    fn.realises_charged (callees sym m)
+    fn.realises_charged (env.callees sym m)
   obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
-  simp only [checked, Option.getD_some] at le
-  let narrowCtx : NarrowFnCtx program := ⟨fn, _, _, facts, callees'⟩
+  have hLe := within.le
+  simp only [checked, Option.getD_some] at hLe
+  let narrowCtx : NarrowFnCtx program := ⟨fn, _, _, env.facts, callees'⟩
   let costInput : CoreCostInput L :=
     { core := fn.charged.coreCtx
       f := fn.core
@@ -1174,7 +1192,7 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
       span := span
       bound := bound
       callCost := Driver.chargedCost fn.known fn.core
-      callBound := calls }
+      callBound := within.calls }
   have costPremises : CoreCostPremises proved costInput :=
     { compiled := coreCompiled narrowCtx
       callees :=
@@ -1182,7 +1200,7 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
           callee_of_code narrowCtx sym (List.mem_append_left _ m)
       checked := checked
       costsLe := fun sym member => by
-        obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
+        obtain ⟨callee, isCallee, calleeBound⟩ := within.found sym member
         dsimp only [costInput]
         cases charge : Driver.sizedCharge fn.known fn.core sym with
         | none =>
@@ -1191,12 +1209,12 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
               rw [charges, charge, Option.none_or, fn.knownCost sym callee isCallee, calleeBound],
               by simp [Driver.chargedCost, charge, Driver.declaredCost, isCallee]⟩
         | some c => exact ⟨c, by simp [charges, charge], by simp [Driver.chargedCost, charge]⟩
-      callsChecked := callsOk
+      callsChecked := within.callsOk
       boundHolds := fun vals instrs selected =>
         Nat.le_trans
-          (machineBound_mono_length _ span (L.kit.maxInstrLen fn.allocated) calls
-            (proved.codeLength_ge fn.allocated length instrs lengthOk selected))
-          (le vals) }
+          (machineBound_mono_length _ span (L.kit.maxInstrLen fn.allocated) within.calls
+            (proved.codeLength_ge fn.allocated within.length instrs within.lengthOk selected))
+          (hLe vals) }
   refine
     RealisesCoreAt.narrow (fun vals _ _ free called => ⟨?_, fun b' h => ⟨b', h, Nat.le_refl b'⟩⟩)
       (core_realises_within proved Lower.statement costInput costPremises)
@@ -1222,9 +1240,18 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
   | none =>
     let narrowCtx : NarrowFnCtx program := ⟨fn, program.core, program.symbolCost, facts, callees⟩
     exact
-      core_realises proved Lower.statement (coreCompiled narrowCtx)
-        (calleesWithin proved narrowCtx fun sym m =>
-            callee_of_code narrowCtx sym (List.mem_append_left _ m)).toRealise
+      core_realises proved Lower.statement
+        { core := (program.narrow narrowCtx.core narrowCtx.cost).coreCtx
+          fn := fn.core
+          flatFn := fn.flatFn
+          allocated := fn.allocated
+          env := program.env
+          placement := program.placementAt fn.addr
+          calls := (program.narrow narrowCtx.core narrowCtx.cost).calls
+          compiled := coreCompiled narrowCtx
+          callees :=
+            (calleesWithin proved narrowCtx fun sym m =>
+                callee_of_code narrowCtx sym (List.mem_append_left _ m)).toRealise }
   | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
     obtain ⟨length, flatFn, hEx⟩ := Driver.declare_bound fn.declared isBound
@@ -1236,21 +1263,19 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
           ⟨bound, rfl, by
             cases h
             exact boundLe⟩)
-        (coreWithinBy proved fn facts callees hbound.lengthOk hbound.calleesBounded hbound.callsOk
-          fun vals =>
-          Nat.le_trans
-            (machineBound_mono ((Lin.tickSpan fn.allocated.code).getD 0) length
-              (L.kit.maxInstrLen fn.allocated) calls
-              (Lower.tickBoundAt_le L.width fn.core fn.flatFn vals))
-            hbound.leBound)
+        (coreWithinBy proved fn ⟨facts, callees⟩
+          ⟨length, calls, hbound.lengthOk, hbound.calleesBounded, hbound.callsOk, fun vals =>
+            Nat.le_trans
+              (machineBound_mono ((Lin.tickSpan fn.allocated.code).getD 0) length
+                (L.kit.maxInstrLen fn.allocated) calls
+                (Lower.tickBoundAt_le L.width fn.core fn.flatFn vals))
+              hbound.leBound⟩)
 
 /-- **A function's code keeps its cost in the sizes of its arguments.** When the declaration of a
 function has a bound in the sizes of its arguments, its code realises the meaning of its body after
 the inliner within that bound at the sizes of each call's arguments, by `coreWithinBy` with
 `Driver.declare_sized`. -/
--- readability-allow: binders (public API referenced by CostSized.lean)
-public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program)
-    (facts : FnFacts program fn) (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym)
+public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program) (env : FnEnv program fn)
     {sized : Core.SizeLin} (isSized : fn.decl.sizeCost = some sized) :
     RealisesCoreAt L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
@@ -1261,8 +1286,8 @@ public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program)
   obtain ⟨calls, hsized⟩ := hEx
   obtain rfl : flatFn = fn.flatFn := Except.ok.inj (hsized.lowered.symm.trans fn.lowered)
   exact
-    coreWithinBy proved fn facts callees hsized.lengthOk hsized.calleesBounded hsized.callsOk
-      hsized.leSized
+    coreWithinBy proved fn env
+      ⟨length, calls, hsized.lengthOk, hsized.calleesBounded, hsized.callsOk, hsized.leSized⟩
 
 /-- Inputs for converting a `RealisesCore` proof for `fn` into a `RealisesWithin` proof for its
 canonical calls. This is data and proof-only evidence bundled together. -/
@@ -1361,7 +1386,7 @@ private theorem realises_sized (proved : L.Facts) (ctx : SizedRealiseCtx program
   intro b isSized addr found allowed n le
   have sameSig : ctx.fn.core.sig = ctx.fn.src.sig := by rw [ctx.fn.inlined]
   obtain ⟨own, isOwn, ownLe⟩ := ctx.fn.sized b isSized
-  have hsized := ctx.fn.coreWithinSized proved ctx.facts ctx.callees isOwn
+  have hsized := ctx.fn.coreWithinSized proved ⟨ctx.facts, ctx.callees⟩ isOwn
   rw [sameSig] at hsized
   have narrowed :
     RealisesCore L program.hbits program.env (program.placementAt ctx.fn.addr).code

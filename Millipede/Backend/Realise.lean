@@ -66,12 +66,19 @@ public def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
     | .call sym _ _ _ => some sym
     | _ => none
 
+/-- The callee symbol of a `call` instruction, or `none` for any other instruction. -/
+@[expose]
+public def callSym? {L : Type} : Lin.Instr L → Option String
+  | .call sym _ _ _ => some sym
+  | _ => none
+
 /-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
--- readability-allow: binders (public Realise API with 7 distinct implicit types called by SelCall and SelCompose)
-public theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
-    {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
-    (found : code[pc]? = some (.call sym args dsts cCall)) : sym ∈ callSyms code :=
-  List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
+public theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {instr : Lin.Instr L}
+    {sym : String} (mem : instr ∈ code) (isCall : callSym? instr = some sym) :
+    sym ∈ callSyms code := by
+  cases instr <;> simp only [callSym?, reduceCtorEq, Option.some.injEq] at isCall
+  subst isCall
+  exact List.mem_filterMap.mpr ⟨_, mem, rfl⟩
 
 /-- The bytes of an assembled function with each call's relocation applied as the linker applies
 it, against the symbol's address in the placement, or `none` when a symbol has no address or

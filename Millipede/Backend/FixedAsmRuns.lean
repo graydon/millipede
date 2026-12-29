@@ -629,12 +629,24 @@ public structure Placed [Repr I] (asm : FixedAsm I M) (env : MachEnv) (mem : Mem
   placed :
     ∃ bytes, patchedBytes placement out = some bytes ∧ BytesPlaced env mem placement.codeBase bytes
 
+/-- A four-byte word sitting at a four-byte-aligned offset inside a placed byte list. This is
+proof-only evidence. -/
+public structure WordAt (bytes : List UInt8) (offset : Nat) (word : List UInt8) : Prop where
+  /-- the offset is a multiple of four -/
+  aligned : offset % 4 = 0
+  /-- `word` is a prefix of `bytes` starting at `offset` -/
+  isPrefix : word <+: bytes.drop offset
+  /-- `word` is four bytes long -/
+  lengthEq : word.length = 4
+
 /-- The machine fetches four bytes that the placed bytes hold at a multiple of four. -/
--- readability-allow: binders (public FixedAsm API called by SelTarget and Target/{A64,RV})
-public theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base : Nat} {bytes : List UInt8}
-    (placed : BytesPlaced env mem base bytes) {at_ : Nat} (aligned : at_ % 4 = 0)
-    {word : List UInt8} (hword : word <+: bytes.drop at_) (hlen : word.length = 4) :
+public theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base at_ : Nat}
+    {bytes word : List UInt8} (placed : BytesPlaced env mem base bytes)
+    (wordAt : WordAt bytes at_ word) :
     env.fetchBytes mem (BitVec.ofNat 64 (base + at_)) = some word := by
+  have hAlignedAt := wordAt.aligned
+  have hword := wordAt.isPrefix
+  have hlen := wordAt.lengthEq
   have hInside : word.length ≤ bytes.length - at_ := by
     simpa [List.length_drop] using hword.length_le
   have hAligned := placed.aligned
@@ -679,11 +691,12 @@ public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sou
     omega
   exact
     ⟨word, henc,
-      hplaced.fetch hMod
-        (List.prefix_iff_getElem?.mpr fun q hq => by
-          rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
-          simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq)
-        hfour⟩
+      hplaced.fetch
+        ⟨hMod,
+          List.prefix_iff_getElem?.mpr fun q hq => by
+            rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
+            simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq,
+          hfour⟩⟩
 
 /-- A symbol an accepted function's instruction relocates against has an address in every
 placement whose patch succeeds, since patching looks every relocation's symbol up. -/
@@ -733,7 +746,7 @@ public theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sou
     ⟨field,
       { patched := ⟨target, htarget, hok⟩
         offsetEq := hRelocSound.offsetEq
-        fetched := hplaced.fetch (offset_mod sound placed.assembled i) hfield hLen }⟩
+        fetched := hplaced.fetch ⟨offset_mod sound placed.assembled i, hfield, hLen⟩ }⟩
 
 end FixedAsm
 

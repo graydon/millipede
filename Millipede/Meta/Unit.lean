@@ -178,23 +178,6 @@ public theorem fnsRealize_cons {width : Core.Width} {contracts : String → Core
     UnitFnsRealize width contracts callees (f :: fns) :=
   ⟨head, tail⟩
 
-/-- Extending `before` by `[f]` updates only `f.name`. -/
-public theorem extendSpecs_single (contracts : String → Core.Contract) (before : Core.Specs)
-    (f : Core.Fn) (sym : String) :
-    unitExtendSpecs contracts before [f] sym =
-      if sym = f.name then some (unitFnSpec contracts f) else before sym := by
-  rfl
-
-/-- Appending `[f]` on the right of `fns` in `unitExtendSpecs` updates `sym = f.name` and falls
-back to `unitExtendSpecs contracts before fns` otherwise. -/
-public theorem extendSpecs_snoc {contracts : String → Core.Contract} {before : Core.Specs}
-    (fns : List Core.Fn) (f : Core.Fn) (sym : String) :
-    unitExtendSpecs contracts before (fns ++ [f]) sym =
-      if sym = f.name then some (unitFnSpec contracts f)
-      else unitExtendSpecs contracts before fns sym := by
-  rw [unitExtendSpecs, List.foldl_append]
-  rfl
-
 /-- Unfold one entry of `unitImportSpecs` for a concrete `(sym', sig') :: rest` import list. -/
 -- readability-allow: binders (fixed mkAppOptM ABI constructed in Unit.lean)
 public theorem importSpecs_cons {contracts : String → Core.Contract} {specs : Core.Specs}
@@ -331,18 +314,10 @@ public theorem ne_of_ne_eq {sym a b : String} (hne : sym ≠ a) (heq : a = b) : 
   rw [← heq]
   exact hne
 
-/-- Deduce `¬ a = b` from `b ≠ a` for `ite_str_neg` over `sym = f.name` vs `f.name = sym`. -/
-public theorem ne_symm_str {a b : String} (h : a ≠ b) : b ≠ a :=
-  h.symm
-
 /-- Construct `UnitFnsRealize` at the empty list. -/
 public theorem fnsRealize_nil {width : Core.Width} {contracts : String → Core.Contract}
     {callees : Core.Specs} : UnitFnsRealize width contracts callees [] :=
   trivial
-
-/-- Extending `before` by `[]` is `before`. -/
-public theorem extendSpecs_nil (contracts : String → Core.Contract) (before : Core.Specs) :
-    unitExtendSpecs contracts before [] = before := by rfl
 
 /-- Unfold `Core.admitsFinalList` at empty lists. -/
 public theorem admitsFinalList_nil {width : Core.Width} {vs : List Core.Val} :
@@ -658,16 +633,6 @@ def conjProjs (e : Expr) (total : Nat) : TermElabM (Array Expr) := do
     out := out.push (← mkAppM ``And.left #[cur])
     cur ← mkAppM ``And.right #[cur]
   return out.push cur
-
-/-- Project the `idx`-th component out of a right-nested conjunction of `total` components. -/
-partial def conjProj (e : Expr) (idx total : Nat) : TermElabM Expr := do
-  if idx == 0 then
-    if total ≤ 1 then
-      pure e
-    else
-      mkAppM ``And.left #[e]
-  else
-    conjProj (← mkAppM ``And.right #[e]) (idx - 1) (total - 1)
 
 /-- Collect `decl.layout_ty` theorems in `env` for every struct or enum type in `ty`. -/
 partial def collectLayoutLemmas (env : Environment) : MTy → List Name

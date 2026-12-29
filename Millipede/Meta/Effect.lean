@@ -395,7 +395,7 @@ public structure ExternReply (ctx : Ctx) (name : ExternName) (sig : Sig) (world 
     externResult ctx.width sig.result (ctx.oracle world ⟨name, words, bytesIn⟩) rest = some r.result
 
 /-- Core inputs of one extern call site. This is data. -/
-private structure ExternCallSite where
+public structure ExternCallSite where
   /-- Core evaluation context -/
   ctx : Ctx
   /-- extern name being invoked -/
@@ -508,31 +508,46 @@ private theorem answers_of_called_aux {β : Type} {c : ExternContractCall β} {f
     answers rfl c.ctx.width c.passed ans.params res w.paramsOk rfl
       ⟨ans.restBytes, by rw [w.reply.resultOk, henc.1]⟩
 
+/-- Encoding of an extern call's result value and exclusive-slice final values into Core values.
+This is data. -/
+public structure ExternFinalsEncoder (β γ : Type) where
+  /-- encodes the Lean return value as a Core value -/
+  enc : β → Val
+  /-- encodes the final values of exclusive slices as Core values -/
+  fin : γ → List Val
+
 /-- A call of an extern gives back a result that meets the extern's contract when its event
 answers as the contract says. The triple of an extern with a contract states this, so a caller's
 proof uses the contract wherever it assumes it of the call's event. -/
--- readability-allow: binders (elaborator proof helper whose implicits are inferred from called in Meta/Proofs.lean)
-public theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
-    {passed : List Val} {world : World} {enc : β → Val} {post : List Val → β → Prop} {v : β × World}
-    (called : ∃ r, ExternResultMatch ctx name sig passed world (fun b => (enc b, [])) v r) :
-    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1 := by
+public theorem answers_of_called {β : Type} (site : ExternCallSite) {enc : β → Val}
+    {post : List Val → β → Prop} {v : β × World}
+    (called :
+      ∃ r,
+        ExternResultMatch site.ctx site.name site.sig site.passed site.world (fun b => (enc b, []))
+          v r) :
+    ∀ e,
+      v.2 = site.world ++ [e] → Answers site.name site.sig enc post e → post site.passed v.1 := by
   obtain ⟨r, h⟩ := called
   exact
-    answers_of_called_aux (c := ⟨ctx, name, sig, passed, world, enc, post⟩) (finals := []) (res :=
-      v.1) (w' := v.2) ⟨r, h.called, h.encoded, h.worldEq⟩
+    answers_of_called_aux (c := ⟨site.ctx, site.name, site.sig, site.passed, site.world, enc, post⟩)
+      (finals := []) (res := v.1) (w' := v.2) ⟨r, h.called, h.encoded, h.worldEq⟩
 
 /-- `answers_of_called` for an extern that gives back final values of exclusive slices after its
 result, which the contract does not read. -/
--- readability-allow: binders (elaborator proof helper whose implicits are inferred from called in Meta/Proofs.lean)
-public theorem answers_of_called_finals {β γ : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
-    {passed : List Val} {world : World} {enc : β → Val} {fin : γ → List Val}
-    {post : List Val → β → Prop} {v : (β × γ) × World}
-    (called : ∃ r, ExternResultMatch ctx name sig passed world (fun b => (enc b.1, fin b.2)) v r) :
-    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1.1 := by
+public theorem answers_of_called_finals {β γ : Type} (site : ExternCallSite)
+    (encode : ExternFinalsEncoder β γ) {post : List Val → β → Prop} {v : (β × γ) × World}
+    (called :
+      ∃ r,
+        ExternResultMatch site.ctx site.name site.sig site.passed site.world
+          (fun b => (encode.enc b.1, encode.fin b.2)) v r) :
+    ∀ e,
+      v.2 = site.world ++ [e] →
+        Answers site.name site.sig encode.enc post e → post site.passed v.1.1 := by
   obtain ⟨r, h⟩ := called
   exact
-    answers_of_called_aux (c := ⟨ctx, name, sig, passed, world, enc, post⟩) (finals := fin v.1.2)
-      (res := v.1.1) (w' := v.2) ⟨r, h.called, h.encoded, h.worldEq⟩
+    answers_of_called_aux (c :=
+      ⟨site.ctx, site.name, site.sig, site.passed, site.world, encode.enc, post⟩) (finals :=
+      encode.fin v.1.2) (res := v.1.1) (w' := v.2) ⟨r, h.called, h.encoded, h.worldEq⟩
 
 /-! ## Reactors -/
 

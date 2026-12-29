@@ -166,7 +166,8 @@ private theorem Ctx.call_count_le (budget : EventBudgetCtx) {step : CallStep} {r
         World.count budget.counted r.world ≤
           World.count budget.counted step.world + budget.weight step.callee := by
     intro name named h
-    obtain ⟨event, eventName, eq⟩ := Ctx.callExtern_event h
+    obtain ⟨event, eventName, eq⟩ :=
+      Ctx.callExtern_event ⟨budget.ctx, name, step.sig, step.passed, step.world⟩ h
     have hge :=
       weighs.externs step.callee name named
         (by cases hcal : step.callee <;> rw [hcal] at named <;> cases named <;> simp [Exp.externs])

@@ -78,10 +78,6 @@ public def width (L : LinkTarget) : Core.Width :=
 public theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
   rcases h with h | h <;> simp [width, h] <;> rfl
 
-/-- The byte width of `L.width` equals `L.wordBytes` for 32-bit and 64-bit targets. -/
-theorem width_bytes (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bytes = L.wordBytes := by
-  rcases h with h | h <;> simp [width, h, Core.Width.bytes, SelTarget.wordBytes] <;> rfl
-
 /-- The toolchain of a Linux target: the backend's passes against the selector's convention, the
 selector and the assembler, the ELF format of the object's machine, and the reactor's object, which
 holds the assembled reactor as `_start` and imports `init` and `step`. -/

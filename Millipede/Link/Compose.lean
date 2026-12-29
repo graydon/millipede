@@ -92,7 +92,8 @@ public theorem Compose.holds {source machine : Semantics} {sourceStart : source.
   · -- a costed source run is answered by a machine run of at most its cost
     intro bound hasBound trace last total costRun
     obtain ⟨result, answered⟩ :=
-      ForwardSim.BoundedBy.costRun (bounded bound hasBound) matched costRun
+      ForwardSim.BoundedBy.costRun (bounded bound hasBound)
+        ⟨index, sourceStart, last, start, trace, total, matched, costRun⟩
     exact ⟨result.steps, result.state, answered.run, answered.within⟩
 
 /-! ## The passes of one function from Flat to the machine -/
@@ -159,26 +160,41 @@ public theorem emittedCode_of {L : LinkTarget} {flatFn : Flat.Fn}
   obtain ⟨bytes, selected, hTail⟩ := hBytes
   exact ⟨⟨instrs, asm, bytes, selected, hTail.1, hTail.2.1, hTail.2.2.1, hTail.2.2.2⟩⟩
 
+/-- Inputs of a compiled Flat function placed in a linked target environment. This is data. -/
+public structure FlatCompileSite where
+  /-- the target being compiled for -/
+  target : LinkTarget
+  /-- the Flat function before linearization and backend passes -/
+  flatFn : Flat.Fn
+  /-- the register-allocated Lin function -/
+  allocated : Lin.Fn (Lin.Loc target.Reg)
+  /-- the target machine environment -/
+  env : target.Env
+  /-- the linked placement of code and symbols -/
+  placement : Backend.Placement
+  /-- the call environment for callee meanings -/
+  calls : CallEnv target.wordBits
+
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by the target's `SelectCorrect`. -/
--- readability-allow: binders (public theorem consumed by Link/CoreChain.lean and Tests/Axioms.lean)
-public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
-    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
-    {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
+public theorem flat_realises (site : FlatCompileSite) (proved : site.target.Facts)
+    (compiled : FlatCompiled site.flatFn site.allocated site.env site.placement)
     (callees :
-      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-        allocated.hiddenCalls) :
-    L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
-      allocated.hiddenResult
-      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
-        allocated) := by
+      site.target.CalleesRealise site.env site.placement site.calls
+        (Backend.callSyms site.allocated.code) site.allocated.hiddenCalls) :
+    site.target.Realises site.env site.placement.code site.placement.codeBase
+      (site.target.stackNeed site.placement site.allocated) site.allocated.hiddenResult
+      (flatMeaning site.target
+        { env := site.calls, oracle := site.target.oracle site.env,
+          syscalls := site.target.syscalls site.env }
+        site.flatFn site.allocated) := by
   obtain ⟨em⟩ := emittedCode_of compiled
   have hSel :=
-    proved.select allocated em.instrs em.asm env placement em.bytes calls em.selected em.assembled
-      em.aligned em.patched em.placed callees
+    proved.select site.allocated em.instrs em.asm site.env site.placement em.bytes site.calls
+      em.selected em.assembled em.aligned em.patched em.placed callees
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
   apply hSel entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
@@ -189,7 +205,8 @@ public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
       ⟨_, _,
         { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
           dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, L.world entry⟩ out
-      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
+      ⟨args, _, site.target.world entry⟩ out
+      (Linearize.correct site.target.wordBits ⟨_, _, ⟨args, _, site.target.world entry⟩⟩ site.flatFn
+        fuel out ran)
 
 end Millipede.Link

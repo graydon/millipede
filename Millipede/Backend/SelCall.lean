@@ -1746,8 +1746,8 @@ private theorem call_sym_room {t : SelTarget} (laws : t.Laws) {c : t.CallRunCtx}
     apply Nat.add_le_add_left
     exact le_foldr_max (List.mem_map.mpr ⟨_, List.mem_of_getElem? base.hget, rfl⟩)
   have room :=
-    base.at_.placed.callees.stackRoom c.sym (mem_callSyms base.hget) addr c.lin.world
-      (Lin.Operand.evalList c.lin.vals c.args) c.lin.mem c.outcome haddr base.meaning
+    base.at_.placed.callees.stackRoom c.sym (mem_callSyms (List.mem_of_getElem? base.hget) rfl) addr
+      c.lin.world (Lin.Operand.evalList c.lin.vals c.args) c.lin.mem c.outcome haddr base.meaning
   exact
     ⟨addr, haddr, room, by omega, writable_sub agrees.stackWritable.2 (by omega) (by omega),
       fun _ _ _ h => by
@@ -2071,7 +2071,7 @@ private theorem call_runs_lin {t : SelTarget} (cp : t.TargetProof) {c : t.CallRu
       CallRunOut t c.image c.frameAt c.index c.sym c.state c.outcome c.outcome steps final := by
   have placed := req.base.at_.placed
   have agrees := req.base.call.agrees
-  have called := mem_callSyms req.base.hget
+  have called := mem_callSyms (List.mem_of_getElem? req.base.hget) rfl
   have frameTop : c.frameAt.sp.toNat + (t.frameOf c.image.fn).stackBytes = c.frameAt.top :=
     agrees.frameTop
   have spGeRet : t.retBytes ≤ c.frameAt.sp.toNat :=
@@ -2137,7 +2137,7 @@ public theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       CallRunOut t c.image c.frameAt c.index c.sym c.state c.outcome c.outcome steps final := by
   have placed := base.at_.placed
   have agrees := base.call.agrees
-  have called := mem_callSyms base.hget
+  have called := mem_callSyms (List.mem_of_getElem? base.hget) rfl
   obtain ⟨addr, sr⟩ := call_sym_room laws base
   have symLe : c.image.placement.symbolStack c.sym ≤ c.frameAt.sp.toNat :=
     Nat.le_trans (Nat.le_add_left _ _) sr.below
@@ -2203,7 +2203,7 @@ public theorem hcall_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
   have isHidden := hidden.isHidden
   have placed := base.at_.placed
   have agrees := base.call.agrees
-  have called := mem_callSyms base.hget
+  have called := mem_callSyms (List.mem_of_getElem? base.hget) rfl
   obtain ⟨addr, sr⟩ := call_sym_room laws base
   cases hc : t.cCall c.image.env addr with
   | none =>
@@ -2838,8 +2838,8 @@ private theorem call_ordinary_middle {t : SelTarget} (laws : t.Laws) (patterns :
     call_dsts_ok (c := c)
       ⟨placed.selected, agrees, mr.req.hget, mr.req.pAt.selected, mr.req.pAt.at_, mr.req.pAt.next⟩
   have regions :=
-    placed.callees.keepsRegions c.call.sym (mem_callSyms mr.req.hget) c.lin.world
-      (Lin.Operand.evalList c.lin.vals c.call.args) c.lin.mem m.outcome mr.linCall.call
+    placed.callees.keepsRegions c.call.sym (mem_callSyms (List.mem_of_getElem? mr.req.hget) rfl)
+      c.lin.world (Lin.Operand.evalList c.lin.vals c.call.args) c.lin.mem m.outcome mr.linCall.call
   let preLen :=
     (t.kit.stackArgCode t.kit.conv.args (c.call.args.map (t.kit.ctxOf c.image.fn).src) ++
         m.argCode).length
@@ -3090,8 +3090,8 @@ private theorem call_hidden_middle {t : SelTarget} (laws : t.Laws) (patterns : t
     call_dsts_ok (c := c)
       ⟨placed.selected, agrees, mr.req.hget, mr.req.pAt.selected, mr.req.pAt.at_, mr.req.pAt.next⟩
   have regions :=
-    placed.callees.keepsRegions c.call.sym (mem_callSyms mr.req.hget) c.lin.world
-      (Lin.Operand.evalList c.lin.vals c.call.args) c.lin.mem m.outcome mr.linCall.call
+    placed.callees.keepsRegions c.call.sym (mem_callSyms (List.mem_of_getElem? mr.req.hget) rfl)
+      c.lin.world (Lin.Operand.evalList c.lin.vals c.call.args) c.lin.mem m.outcome mr.linCall.call
   have isHid : c.image.fn.hiddenCalls.contains c.call.sym = true := mr.req.hcase.isHidden
   have argsMid :
     t.ArgsAt (c.image.fn.hiddenCalls.contains c.call.sym) m.mid c.frameAt.sp

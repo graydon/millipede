@@ -12,8 +12,9 @@ gives for a well-formed object gives the object in the form the writer stores it
 The proof follows the reader through the file generically over `WordWidth`:
 `sectionHeaders_relocatableBytes` reads back the section header table, whose fields fit by
 `fileHeaders_fit`; the loaded sections are the object's own, by `loaded_relocatableBytes`, and
-each reads back by `section_read`; `symbols_read` and `relocs_read` read the entries of the tables
-that `find_symtab` and `filter_rela` find.
+each reads back by `RelocatableLayout.sec_read`; `RelocatableLayout.syms_read` and
+`RelocatableLayout.relocs_read` read the entries of the tables that `find_symtab` and `filter_rela`
+find.
 -/
 
 namespace Millipede.Elf
@@ -1742,86 +1743,6 @@ private theorem elfLayout_fits {obj : Object} (wellFormed : WellFormed obj) :
   refine ⟨rfl, wellFormed, ?_, wellFormed.file, by simp [elfLayout]⟩
   dsimp [elfLayout] at hLen ⊢
   omega
-
-/-- The contents of each placed section lie in an object's ELF file at the section's offset. -/
-public theorem relocatableBytes_section {obj : Object} {placed : PlacedSection}
-    (mem : placed ∈ placedFile obj.machine.width obj) :
-    ∃ before tail : List UInt8,
-      relocatableBytes obj = before ++ placed.entry.body ++ tail ∧ before.length = placed.offset :=
-  (elfLayout obj).bytes_section mem
-
-/-- An object's ELF section header table starts at the offset its file header names. -/
-public theorem relocatableBytes_drop_headers (obj : Object) :
-    (relocatableBytes obj).drop (headersOffset obj.machine.width obj) =
-      headerTable obj.machine.width obj :=
-  (elfLayout obj).bytes_drop_headers
-
-/-- The bytes of an object's ELF file from a section's offset start with the section's contents. -/
-public theorem drop_section {obj : Object} {k : Nat}
-    (inRange : k < (placedFile obj.machine.width obj).length) :
-    ∃ rest,
-      (relocatableBytes obj).drop ((fileHeaders obj.machine.width obj).getD k default).offset =
-        ((fileSections obj.machine.width obj).getD k default).body ++ rest :=
-  (elfLayout obj).drop_section inRange
-
-/-- Each section of an object reads back with its name, kind, bytes and alignment at least 1. -/
-public theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
-    (own : k < obj.sections.length) :
-    let header : SectionHeader := (fileHeaders obj.machine.width obj).getD k default
-    (do
-        let name ← readName (sectionNames obj.machine.width obj).bytes header.name
-        pure
-            { name := name, kind := sectionKind header, align := header.align,
-              bytes :=
-                if header.type = shtNobits then zeros header.size
-                else contents (relocatableBytes obj) header } :
-        Except String Section) =
-      .ok { obj.sections[k] with align := max obj.sections[k].align 1 } :=
-  (elfLayout obj).sec_read (elfLayout_fits wellFormed) own
-
-/-- The symbol table reads back as each symbol in order, from one, with its ELF binding. -/
-public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
-    let symtab : SectionHeader :=
-      (fileHeaders obj.machine.width obj).getD (obj.sections.length + (withRelocs obj).length + 1)
-        default
-    List.filterMapM
-        (fun i => do
-          let sym ←
-            readSymbol obj.machine.width (relocatableBytes obj)
-                (contents (relocatableBytes obj)
-                  ((default :: fileHeaders obj.machine.width obj).getD symtab.link default))
-                ((List.range obj.sections.length).map (· + 1))
-                (symtab.offset + i * symEntrySize obj.machine.width)
-          pure (sym.map ((i, ·))))
-        ((List.range (symtab.size / symEntrySize obj.machine.width)).drop 1) =
-      .ok
-        (((List.range obj.symbols.length).map (· + 1)).map fun i =>
-          (i,
-            { (orderedSymbols obj).getD (i - 1) default with
-              global := elfGlobal ((orderedSymbols obj).getD (i - 1) default) })) :=
-  (elfLayout obj).syms_read (elfLayout_fits wellFormed)
-
-/-- Each relocation section reads back as the relocations of its section. -/
-public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
-    List.mapM
-        (fun rela => do
-          let sectionIdx ← objectIndex ((List.range obj.sections.length).map (· + 1)) rela.info
-          (List.range (rela.size / relaEntrySize obj.machine.width)).mapM fun i =>
-              readReloc obj.machine.width obj.machine (relocatableBytes obj)
-                ((List.range obj.symbols.length).map (· + 1)) sectionIdx
-                (rela.offset + i * relaEntrySize obj.machine.width))
-        ((List.range (withRelocs obj).length).map fun j =>
-          (fileHeaders obj.machine.width obj).getD (obj.sections.length + j) default) =
-      .ok
-        ((List.range (withRelocs obj).length).map fun j =>
-          relocsOf obj ((withRelocs obj).getD j default).1) :=
-  (elfLayout obj).relocs_read (elfLayout_fits wellFormed)
-
-/-- Reading the relocatable file the writer gives for a well-formed object with `readRelocatableOf`
-gives the object in the form the writer stores it. -/
-public theorem readRelocatableOf_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
-    readRelocatableOf obj.machine.width (relocatableBytes obj) = .ok (normalize obj) :=
-  (elfLayout obj).readRelocatableOf_eq (elfLayout_fits wellFormed)
 
 /-- **Reading the ELF relocatable file the writer gives for a well-formed object gives the object
 in the form the writer stores it**: local symbols first, imports global, relocations grouped by

@@ -22,13 +22,11 @@ only.
 Theorem map:
 - `decodeUleb128_encodeUleb128` and `decodeSleb128_encodeSleb128` prove LEB128 round-trip
   correctness for all 64-bit unsigned and signed integers.
-- `decodeAbbrevTable_standard` and `standardAbbrevBytes_ends_zero` prove well-formedness of
-  `.debug_abbrev`.
+- `decodeAbbrevTable_standard` proves well-formedness of `.debug_abbrev`.
 - `encodeDebugLine_header_reads` and `specialOpcode_decodes` prove `.debug_line` v4 header
   layout and special-opcode compression.
-- `encodeDebugInfo_header_reads`, `encodeDebugInfo_drop_typeOffset`, and
-  `typeDieOffsets_in_bounds` prove `.debug_info` v4 header layout and exact `DW_FORM_ref4` type
-  DIE offsets.
+- `encodeDebugInfo_header_reads` and `encodeDebugInfo_drop_typeOffset` prove `.debug_info` v4
+  header layout and exact `DW_FORM_ref4` type DIE offsets.
 - `load_executableBytes_eq` and `load_executableBytes` prove that `Elf.load` produces the exact
   same `Loader.Loaded` state on DWARF-annotated executables as on plain `Elf.executableBytes`.
 - `readRelocatable_relocatableBytes` proves that `Elf.readRelocatable` ignores the debug
@@ -642,23 +640,10 @@ public def decodeAbbrevTableAux :
         let tail ← decodeAbbrevTableAux entryFuel attrFuel entry.rest
         .ok { value := decl :: tail.value, rest := tail.rest }
 
-/-- Whether an abbreviation declaration has nonzero code, valid tag, and nonzero 64-bit
-attribute pairs. -/
-@[expose]
-public def AbbrevDecl.WellFormed (decl : AbbrevDecl) : Prop :=
-  0 < decl.code ∧
-    decl.code < 2 ^ 64 ∧
-    decl.tag < 2 ^ 64 ∧
-    ∀ spec ∈ decl.attrs, 0 < spec.attr ∧ spec.attr < 2 ^ 64 ∧ 0 < spec.form ∧ spec.form < 2 ^ 64
-
 /-- The standard `.debug_abbrev` table decodes back identically to `standardAbbrevs`. -/
 public theorem decodeAbbrevTable_standard :
     decodeAbbrevTableAux 16 16 standardAbbrevBytes = .ok { value := standardAbbrevs, rest := [] } :=
   (rfl)
-
-/-- The standard `.debug_abbrev` byte stream is nonempty and ends with the `0` terminator. -/
-private theorem standardAbbrevBytes_ends_zero :
-    standardAbbrevBytes ≠ [] ∧ standardAbbrevBytes.getLast? = some 0 := by decide
 
 /-! ## `.debug_line` -/
 
@@ -1159,27 +1144,6 @@ public theorem encodeDebugInfo_header_reads (unit : DebugUnit) (relocate : Bool)
   · simp only [readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
     exact readLe_here_le (by decide)
 
-/-- Each type offset recorded by `typeDieOffsets` starts at `≥ debugInfoHeaderSize` and lies
-strictly before the trailing null terminator of `.debug_info`. -/
-private theorem typeDieOffsets_in_bounds (unit : DebugUnit) (relocate : Bool) {i : Nat}
-    (below : i < unit.types.length) :
-    let offsets := typeDieOffsets unit relocate
-    let offset :=
-      offsets[i]'(by
-          dsimp only [offsets, typeDieOffsets]
-          rw [typeDieOffsetsAux_length]
-          exact below)
-    debugInfoHeaderSize ≤ offset ∧ offset < (encodeDebugInfo unit relocate).bytes.length := by
-  dsimp only [typeDieOffsets]
-  let typesStart := debugInfoHeaderSize + (encodeCuDie unit relocate).bytes.length
-  let resolveFn := fun idx => (typeDieOffsetsAux typesStart unit.types).getD idx 0
-  have ⟨hGe, hLt, _⟩ := drop_typeDieOffsetsAux resolveFn unit.types typesStart i below []
-  dsimp only [typesStart, resolveFn] at hGe hLt
-  unfold encodeDebugInfo
-  simp only [List.length_append, length_le, List.length_cons, List.length_nil,
-    debugInfoHeaderSize] at hGe hLt ⊢
-  omega
-
 /-- Each type DIE in `encodeDebugInfo` starts at the exact CU-relative offset recorded for it in
 `typeDieOffsets`, so every `DW_FORM_ref4` points to the exact start of its target DIE. -/
 public theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bool) {i : Nat}
@@ -1527,11 +1491,6 @@ public def relocatableBytes (obj : Object) (debug : DebugUnit) : List UInt8 :=
     (Elf.placedBodies (Elf.fileHeaderSize .w64) placed ++
       zeros (relocatableHeadersOffset obj debug - Elf.placedEnd (Elf.fileHeaderSize .w64) placed) ++
       relocatableHeaderTable obj debug)
-
-/-- Emit an ELF64 relocatable object with DWARF debug info as a `ByteArray`. -/
-@[expose]
-public def writeRelocatable (obj : Object) (debug : DebugUnit) : ByteArray :=
-  ⟨(relocatableBytes obj debug).toArray⟩
 
 /-! ### Executable ELF files with DWARF (`ET_EXEC` / `ET_DYN`) -/
 

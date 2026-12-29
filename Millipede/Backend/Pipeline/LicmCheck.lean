@@ -266,15 +266,6 @@ public theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' :
 
 /-! ## Structural lemmas for `filterMask`, `keptBefore`, `origIndex`, and `findLabel` -/
 
-/-- Pure hoistable instructions define no label, charge nothing, never call, and fall through. -/
-public theorem dstOf_isSome_props {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
-    labelOf instr = none ∧
-      instr.charge = 0 ∧ noCall instr = true ∧ ∀ code pc, instr.succs code pc = [pc + 1] := by
-  cases instr <;>
-    first
-    | exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
-    | exact absurd h (by simp [dstOf])
-
 /-- A pure hoistable instruction defines no label. -/
 public theorem dstOf_isSome_labelOf {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
     labelOf instr = none := by

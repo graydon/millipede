@@ -11,9 +11,8 @@ an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`, in wh
 of the image is mapped at its address plus the base, execution starts at the image's entry plus
 the base, each import is at its thunk plus the base and the word Windows writes for it comes from
 the background. `ObjectFormat.pe_verified` then proves `ObjectFormat.Verified` for PE.
-`load_mappings`, `load_bias_aligned`, `load_stdHandles` and `slotBytes_outside` record the
-disjointness, size and address bounds, base alignment, standard handles and non-slot byte
-preservation of the loader.
+`load_mappings`, `load_bias_aligned` and `load_stdHandles` record the disjointness, size and
+address bounds, base alignment and standard handles of the loader.
 
 The proof follows the loader through the file. `header_reads` reads the fields of the headers it
 uses, `readSectionHeaders` the section table, `mapping_image` each segment's mapping, and
@@ -741,19 +740,6 @@ its sections, with only the bytes of the imports' words and the imports changed.
 public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : StackPlaced 8 config loaded :=
   (load_parts loads).stackPlaced
-
-/-- At any address outside every `bias + imp.slot .. bias + imp.slot + 8` interval, `slotBytes`
-returns the original byte. -/
-theorem slotBytes_outside {config : LoadConfig} {bias : Nat} {imports : List ImageImport}
-    {bytes : Nat → UInt8} {addr : Nat}
-    (outside : ∀ imp ∈ imports, addr < bias + imp.slot ∨ bias + imp.slot + 8 ≤ addr) :
-    slotBytes config bias imports bytes addr = bytes addr := by
-  have notIn : (imports.any fun imp => inSlot bias imp addr) = false := by
-    simp only [List.any_eq_false, inSlot, Bool.and_eq_true, decide_eq_true_eq, not_and]
-    intro imp mem
-    have := outside imp mem
-    omega
-  simp [slotBytes, notIn]
 
 /-- The PE loader refuses a base that is not a multiple of 64 KiB, so every successful load has
 a load bias divisible by `0x10000` and therefore by `pageSize`. -/

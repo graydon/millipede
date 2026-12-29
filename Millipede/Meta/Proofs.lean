@@ -563,9 +563,11 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let proved ← if !contract then pure event else
     let ans ← match finEnc? with
       | some fin => `(Millipede.Effect.answers_of_called_finals
-          (enc := fun __mp_x => Millipede.Data.toVal __mp_x) (fin := $fin)
+          ⟨$ctx, $name, $(mkCIdent (c ++ `sig)), [$vals,*], __mp_w⟩
+          ⟨fun __mp_x => Millipede.Data.toVal __mp_x, $fin⟩
           __mp_hv $e __mp_he __mp_ha $ys* rfl)
       | none => `(Millipede.Effect.answers_of_called
+          ⟨$ctx, $name, $(mkCIdent (c ++ `sig)), [$vals,*], __mp_w⟩
           (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl)
     `(⟨$event, fun $e:ident __mp_he __mp_ha => $ans⟩)
   let proof ← `(fun ($ctx : Millipede.Core.Ctx) $(← externBinders g ys)*

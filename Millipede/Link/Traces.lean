@@ -236,8 +236,11 @@ private theorem reactorCall_keeps_trace {ctx : TraceStepCtx} (call : ReactorCall
     TraceObligations.AtState ctx.inv ctx.P call.next ∧
       call.next.world = call.world ++ call.events := by
   obtain ⟨root', world', callOut⟩ :=
-    reactorCall_of_holds (ctx.obligations.functions.meets ctx.oracle call.sym _ call.spec) (world :=
-      call.world) call.admits call.requires
+    reactorCall_of_holds
+      ⟨ctx.toolchain.width, ctx.entry, ctx.program.contracts call.sym,
+        ctx.meaning ctx.oracle call.sym, call.root, call.world⟩
+      (ctx.obligations.functions.meets ctx.oracle call.sym _ call.spec) call.admits call.requires
+  dsimp only at callOut
   obtain ⟨added, rfl, good⟩ :=
     Sources.appendsMeeting ctx call.sym [call.root] call.world _ callOut.called
   have kept := call.keeps root' _ added call.requires callOut.ensures rfl rfl good

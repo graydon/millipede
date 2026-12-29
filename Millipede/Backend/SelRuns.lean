@@ -274,14 +274,6 @@ public theorem CodeStepsIn.widen {t : SelTarget} {code : List t.Instr}
 public def PieceAt {I : Type} (code piece : List I) (start : Nat) : Prop :=
   ∀ i (h : i < piece.length), code[start + i]? = some piece[i]
 
-/-- A piece that sits in a list is no longer than the list. -/
-public theorem PieceAt.length_le {I : Type} {code piece : List I} {start : Nat}
-    (at_ : PieceAt code piece start) : piece.length ≤ code.length := by
-  by_cases empty : piece.length = 0
-  · omega
-  have hlt := (List.getElem?_eq_some_iff.mp (at_ (piece.length - 1) (by omega))).1
-  omega
-
 /-- The parts of a piece that sits in a list sit there too. -/
 public theorem PieceAt.append {I : Type} {code first second : List I} {start : Nat}
     (at_ : PieceAt code (first ++ second) start) :

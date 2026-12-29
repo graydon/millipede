@@ -61,8 +61,8 @@ private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {c : StepWor
       | exact List.prefix_refl _
       |
         exact
-          appends _ (mem_callSyms found) c.state.world (Lin.Operand.evalList c.state.vals _)
-            c.state.mem _ ‹_›
+          appends _ (mem_callSyms (List.mem_of_getElem? found) rfl) c.state.world
+            (Lin.Operand.evalList c.state.vals _) c.state.mem _ ‹_›
       | ( obtain ⟨_, hu⟩ :=
             perform_unpacked (c :=
               ⟨c.setting.syscalls, c.setting.oracle, c.state.world, c.state.mem,

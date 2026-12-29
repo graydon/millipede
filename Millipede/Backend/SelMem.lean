@@ -31,11 +31,6 @@ public theorem writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : N
     (apart : a < addr ∨ addr + count ≤ a) : (mem.writeNat addr count value).bytes a = mem.bytes a :=
   Memory.writeNat_bytes_apart mem value apart
 
-/-- Reading `count + 1` bytes reads the byte at `addr` as the low byte and the rest after it. -/
-public theorem readNat_succ (mem : Memory) (addr count : Nat) :
-    mem.readNat addr (count + 1) = mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat :=
-  Memory.readNat_succ mem addr count
-
 /-- A read depends only on the bytes it reads. -/
 public theorem readNat_congr {mem mem' : Memory} {addr count : Nat}
     (same : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :

@@ -381,15 +381,6 @@ public theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s
   have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
   cases s <;> simp only [Scalar.word, h64, Scalar.size] at * <;> (try split) <;> omega
 
-/-- The word of a number of a single-word scalar is below `2 ^ width.bits`. -/
-public theorem Scalar.word_lt_bits {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width)
-    (hs : s ≠ .u64 ∧ s ≠ .i64) : s.word width x < 2 ^ width.bits := by
-  rcases width.valid with hw | hw <;> cases s <;> simp only [Scalar.word, Scalar.size, hw] at * <;>
-    (try exact absurd rfl hs.1) <;>
-    (try exact absurd rfl hs.2) <;>
-    (try split) <;>
-    omega
-
 /-- The number that holds the integer a number stands for, in a type of any size, is the number's
 word modulo that size: the integer and the word differ by a multiple of `2^64`. -/
 public theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
@@ -450,31 +441,6 @@ public theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
   have := Scalar.word_lt lt
   have := Scalar.word_lt hx
   exact ⟨_, rfl, lt, by omega⟩
-
--- readability-allow: binders (public conversion lemma extending UnOp.conv_word with 32-bit scalar bounds)
-/-- A conversion that keeps the integer keeps the target-width word when both types fit in a word. -/
-public theorem UnOp.conv_word_bits {width : Width} {t s : Scalar} {x : Nat} {v : Val}
-    (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width) (hs : s ≠ .u64 ∧ s ≠ .i64)
-    (ht : t ≠ .u64 ∧ t ≠ .i64) : ∃ y, UnOp.ConvWord width width s t x v y := by
-  obtain ⟨y, cw⟩ := UnOp.conv_word h hx
-  refine ⟨y, cw.eq, cw.lt, ?_⟩
-  have h1 := Scalar.word_lt_bits hx hs
-  have h2 := Scalar.word_lt_bits cw.lt ht
-  rcases width.valid with hw | hw
-  · have h64 : Width.w64.bits = 64 := rfl
-    have mod32 : ∀ (s : Scalar) (n : Nat), s.word width n % 2 ^ 32 = s.word .w64 n % 2 ^ 32 := by
-      intro s n
-      cases s <;> simp only [Scalar.word, hw, h64] <;> try rfl
-      split <;> omega
-    have e : t.word width y % 2 ^ 32 = s.word width x % 2 ^ 32 := by rw [mod32, cw.word, ← mod32]
-    rw [Nat.mod_eq_of_lt (by simpa [hw] using h2), Nat.mod_eq_of_lt (by simpa [hw] using h1)] at e
-    exact e
-  · have h64 : width = .w64 := by
-      cases width
-      subst hw
-      rfl
-    subst h64
-    exact cw.word
 
 /-- A conversion that wraps keeps the word modulo the target's size. -/
 public theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}

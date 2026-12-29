@@ -598,15 +598,6 @@ section Keeps
 
 variable {width : Nat}
 
-/-- A function's entry state is at index 0. -/
-private theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {call : CallInputs width}
-    {state : State Nat width} (h : fn.entry setting call.args call.mem call.world = some state) :
-    state.pc = 0 := by
-  unfold Lin.Fn.entry at h
-  obtain ⟨entryMem, -, h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨vals, -, rfl⟩ := Option.map_eq_some_iff.mp h
-  rfl
-
 /-- A function keeps what it returns with new code when every run of its code from a state at
 index 0 that returns has a run of the new code from the same state that returns the same. The
 entry and the return leave the frame the same way for both codes. -/

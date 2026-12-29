@@ -303,11 +303,6 @@ public theorem stage_ok {α : Type} {name : String} {result : Except String α} 
   split at ok <;> cases ok
   rfl
 
-/-- A `stage` call succeeds if and only if its inner computation succeeds. -/
-private theorem stage_eq_ok {α : Type} {name : String} {x : Except String α} {y : α} :
-    stage name x = .ok y ↔ x = .ok y :=
-  ⟨stage_ok, fun h => by simp [stage, h]⟩
-
 /-- The compile of a Flat module allocates its linearized form and emits the allocated module. -/
 theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Module}
     {allocated : Lin.Module (Lin.Loc toolchain.Reg)} {object : Obj.Object}
