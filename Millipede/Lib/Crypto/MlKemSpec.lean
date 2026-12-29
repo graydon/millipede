@@ -18,6 +18,44 @@ namespace Millipede.Lib.Crypto.MlKem
 
 open Millipede
 
+/-! ## FIPS 203 ML-KEM-768 sizes and offsets -/
+
+/-- Byte length of ML-KEM-768 seeds, messages, hashes, and shared secrets. -/
+public abbrev seedBytes : Nat := 32
+
+/-- Byte length of a 4-bit compressed 256-coefficient polynomial (`ByteEncode_4`). -/
+public abbrev poly4Bytes : Nat := 128
+
+/-- Byte length of a 10-bit compressed 256-coefficient polynomial (`ByteEncode_10`). -/
+public abbrev poly10Bytes : Nat := 320
+
+/-- Byte length of a 12-bit encoded 256-coefficient polynomial (`ByteEncode_12`). -/
+public abbrev poly12Bytes : Nat := 384
+
+/-- Byte offset of the `c2` component inside a serialized ML-KEM-768 ciphertext (`3 * poly10Bytes`). -/
+public abbrev ctVOff : Nat := 960
+
+/-- Byte length of a FIPS 203 ML-KEM-768 ciphertext (`ctVOff + poly4Bytes`). -/
+public abbrev ctBytes : Nat := 1088
+
+/-- Byte length of a FIPS 203 K-PKE.768 decryption key (`3 * poly12Bytes`). -/
+public abbrev dkPkeBytes : Nat := 1152
+
+/-- Byte length of a FIPS 203 ML-KEM-768 encapsulation key (`dkPkeBytes + seedBytes`). -/
+public abbrev ekBytes : Nat := 1184
+
+/-- Byte offset of `H(ek)` inside a serialized ML-KEM-768 decapsulation key (`dkPkeBytes + ekBytes`). -/
+public abbrev dkHOff : Nat := 2336
+
+/-- Byte offset of the implicit-rejection seed `z` inside a decapsulation key (`dkHOff + seedBytes`). -/
+public abbrev dkZOff : Nat := 2368
+
+/-- Byte length of a FIPS 203 ML-KEM-768 decapsulation key (`dkZOff + seedBytes`). -/
+public abbrev dkBytes : Nat := 2400
+
+/-- Final SHAKE128 multi-rate padding byte (`0x80`) XORed at the last byte of the rate block. -/
+public abbrev shakePadFinalByte : UInt8 := 0x80
+
 /-! ## Generic list and vector helpers -/
 
 public theorem and_ff_lt (w : UInt64) : (w &&& 0xFF).toNat < 256 := by
@@ -166,7 +204,7 @@ public theorem list_eq_of_forall_getElem? {α : Type _} (l spec : List α) (n : 
 public theorem compressSpec_lt (d x : Nat) : compressSpec d x < 2 ^ d :=
   Nat.mod_lt _ (Nat.two_pow_pos d)
 
-/-- Decompressed values for `d ≤ 12` are reduced modulo `3329`. -/
+/-- Decompressed values for `d ≤ 12` are reduced modulo `q`. -/
 public theorem decompressSpec_lt {d y : Nat} (hd12 : d ≤ 12) (hy : y < 2 ^ d) :
     decompressSpec d y < q := by
   unfold decompressSpec q
@@ -180,10 +218,10 @@ public theorem decompressSpec_lt {d y : Nat} (hd12 : d ≤ 12) (hy : y < 2 ^ d) 
 @[expose] public def zeroPolySpec : Vector Nat 256 := Vector.replicate 256 0
 
 @[expose] public def polyAddSpec (a b : Vector Nat 256) : Vector Nat 256 :=
-  Vector.ofFn fun i => (a[i] + b[i]) % 3329
+  Vector.ofFn fun i => (a[i] + b[i]) % q
 
 @[expose] public def polySubSpec (a b : Vector Nat 256) : Vector Nat 256 :=
-  Vector.ofFn fun i => (a[i] + 3329 - b[i]) % 3329
+  Vector.ofFn fun i => (a[i] + q - b[i]) % q
 
 @[expose] public def byteEncode12Pair (t0 t1 : Nat) (rem : Nat) : UInt8 :=
   match rem with
@@ -191,16 +229,18 @@ public theorem decompressSpec_lt {d y : Nat} (hd12 : d ≤ 12) (hy : y < 2 ^ d) 
   | 1 => UInt8.ofNat ((t0 / 256) % 16 + (t1 % 16) * 16)
   | _ => UInt8.ofNat ((t1 / 16) % 256)
 
-private theorem byteEncode12Pair_inv (t0 t1 : Nat) (ht0 : t0 < 3329) (ht1 : t1 < 3329) :
+private theorem byteEncode12Pair_inv (t0 t1 : Nat) (ht0 : t0 < q) (ht1 : t1 < q) :
     let b0 := (byteEncode12Pair t0 t1 0).toNat
     let b1 := (byteEncode12Pair t0 t1 1).toNat
     let b2 := (byteEncode12Pair t0 t1 2).toNat
     b0 + (b1 % 16) * 256 = t0 ∧ b1 / 16 + b2 * 16 = t1 := by
+  unfold q at ht0 ht1
   simp only [byteEncode12Pair, UInt8.toNat_ofNat', show (2 : Nat) ^ 8 = 256 from rfl]
   omega
 
 @[expose] public def byteEncode12Spec (f : Vector Nat 256) : List UInt8 :=
-  List.ofFn (n := 384) fun k =>
+  List.ofFn (n := poly12Bytes) fun k =>
+    have hk : k.val < 384 := k.isLt
     let i := k.val / 3
     byteEncode12Pair f[2 * i] f[2 * i + 1] (k.val % 3)
 
@@ -213,54 +253,56 @@ private theorem byteEncode12Pair_inv (t0 t1 : Nat) (ht0 : t0 < 3329) (ht1 : t1 <
   else b1 / 16 + b2 * 16
 
 @[expose] public def byteDecode12Spec (bs : List UInt8) : Vector Nat 256 :=
-  Vector.ofFn fun k => byteDecode12RawAt bs k.val % 3329
+  Vector.ofFn fun k => byteDecode12RawAt bs k.val % q
 
 @[expose] public def checkEkModulusSpec (ek : List UInt8) : Bool :=
   (List.range 3).all fun i =>
     (List.range 256).all fun j =>
-      decide (byteDecode12RawAt ((ek.drop (384 * i)).take 384) j < 3329)
+      decide (byteDecode12RawAt ((ek.drop (poly12Bytes * i)).take poly12Bytes) j < q)
 
 public theorem byteDecode12Spec_get (bs : List UInt8) (k : Nat) (_hk : k < 256) :
-    (byteDecode12Spec bs)[k] = byteDecode12RawAt bs k % 3329 := by
+    (byteDecode12Spec bs)[k] = byteDecode12RawAt bs k % q := by
   simp only [byteDecode12Spec, Vector.getElem_ofFn]
 
-public theorem byteEncode12Spec_len (f : Vector Nat 256) : (byteEncode12Spec f).length = 384 := by
+public theorem byteEncode12Spec_len (f : Vector Nat 256) : (byteEncode12Spec f).length = poly12Bytes := by
   simp only [byteEncode12Spec, List.length_ofFn]
 
-public theorem byteEncode12Spec_getElem (f : Vector Nat 256) (k : Nat) (hk : k < 384) :
+public theorem byteEncode12Spec_getElem (f : Vector Nat 256) (k : Nat) (hk : k < poly12Bytes) :
     (byteEncode12Spec f)[k]'(by rw [byteEncode12Spec_len]; exact hk) =
-      byteEncode12Pair f[2 * (k / 3)] f[2 * (k / 3) + 1] (k % 3) := by
+      byteEncode12Pair (f[2 * (k / 3)]'(by unfold poly12Bytes at hk; omega))
+        (f[2 * (k / 3) + 1]'(by unfold poly12Bytes at hk; omega)) (k % 3) := by
   simp only [byteEncode12Spec, List.getElem_ofFn]
 
-private theorem byteEncode12_byteDecode12_iff (bs : List UInt8) (hbs : bs.length = 384) :
+private theorem byteEncode12_byteDecode12_iff (bs : List UInt8) (hbs : bs.length = poly12Bytes) :
     byteEncode12Spec (byteDecode12Spec bs) = bs ↔
-      ∀ (j : Nat) (_hj : j < 256), byteDecode12RawAt bs j < 3329 := by
+      ∀ (j : Nat) (_hj : j < 256), byteDecode12RawAt bs j < q := by
+  unfold poly12Bytes at hbs
   have hlist_get : ∀ i j (_hi : i < bs.length) (_hj : j < bs.length), i = j → bs[i] = bs[j] :=
     fun i j _ _ h => by subst h; rfl
   constructor
   · intro heq j hj
-    have h0_eq : (byteDecode12Spec bs)[2 * (j / 2)] = byteDecode12RawAt bs (2 * (j / 2)) % 3329 :=
+    have h0_eq : (byteDecode12Spec bs)[2 * (j / 2)] = byteDecode12RawAt bs (2 * (j / 2)) % q :=
       byteDecode12Spec_get bs (2 * (j / 2)) (by omega)
-    have h1_eq : (byteDecode12Spec bs)[2 * (j / 2) + 1] = byteDecode12RawAt bs (2 * (j / 2) + 1) % 3329 :=
+    have h1_eq : (byteDecode12Spec bs)[2 * (j / 2) + 1] = byteDecode12RawAt bs (2 * (j / 2) + 1) % q :=
       byteDecode12Spec_get bs (2 * (j / 2) + 1) (by omega)
     generalize byteDecode12Spec bs = f at heq h0_eq h1_eq
     have hget3 : ∀ r (_hr : r < 3),
-        byteEncode12Pair (byteDecode12RawAt bs (2 * (j / 2)) % 3329)
-          (byteDecode12RawAt bs (2 * (j / 2) + 1) % 3329) r =
+        byteEncode12Pair (byteDecode12RawAt bs (2 * (j / 2)) % q)
+          (byteDecode12RawAt bs (2 * (j / 2) + 1) % q) r =
           bs[3 * (j / 2) + r]'(by omega) := by
       intro r hr
       have h := congrArg (fun l => l[3 * (j / 2) + r]?) heq
       have hlen : 3 * (j / 2) + r < (byteEncode12Spec f).length := by
-        rw [byteEncode12Spec_len]; omega
-      rw [List.getElem?_eq_getElem hlen, byteEncode12Spec_getElem f _ (by omega)] at h
+        rw [byteEncode12Spec_len]; unfold poly12Bytes; omega
+      rw [List.getElem?_eq_getElem hlen, byteEncode12Spec_getElem f _ (by unfold poly12Bytes; omega)] at h
       rw [List.getElem?_eq_getElem (by omega)] at h
       injection h with h
       have hdiv : (3 * (j / 2) + r) / 3 = j / 2 := by omega
       have hmod : (3 * (j / 2) + r) % 3 = r := by omega
       simp only [hdiv, hmod, h0_eq, h1_eq] at h
       exact h
-    have ht0 : byteDecode12RawAt bs (2 * (j / 2)) % 3329 < 3329 := Nat.mod_lt _ (by decide)
-    have ht1 : byteDecode12RawAt bs (2 * (j / 2) + 1) % 3329 < 3329 := Nat.mod_lt _ (by decide)
+    have ht0 : byteDecode12RawAt bs (2 * (j / 2)) % q < q := Nat.mod_lt _ (by decide)
+    have ht1 : byteDecode12RawAt bs (2 * (j / 2) + 1) % q < q := Nat.mod_lt _ (by decide)
     have hinv := byteEncode12Pair_inv _ _ ht0 ht1
     rw [hget3 0 (by omega), hget3 1 (by omega), hget3 2 (by omega)] at hinv
     simp only [Nat.add_zero] at hinv
@@ -278,12 +320,12 @@ private theorem byteEncode12_byteDecode12_iff (bs : List UInt8) (hbs : bs.length
     apply List.ext_getElem
     · rw [byteEncode12Spec_len, hbs]
     · intro k hk1 hk2
-      have hk384 : k < 384 := by omega
+      have hk384 : k < poly12Bytes := by unfold poly12Bytes; omega
       have hb0 : bs[3 * (k / 3)]? = some (bs[3 * (k / 3)]'(by omega)) := List.getElem?_eq_getElem (by omega)
       have hb1 : bs[3 * (k / 3) + 1]? = some (bs[3 * (k / 3) + 1]'(by omega)) := List.getElem?_eq_getElem (by omega)
       have hb2 : bs[3 * (k / 3) + 2]? = some (bs[3 * (k / 3) + 2]'(by omega)) := List.getElem?_eq_getElem (by omega)
-      have hlt0 : byteDecode12RawAt bs (2 * (k / 3)) < 3329 := hbound (2 * (k / 3)) (by omega)
-      have hlt1 : byteDecode12RawAt bs (2 * (k / 3) + 1) < 3329 := hbound (2 * (k / 3) + 1) (by omega)
+      have hlt0 : byteDecode12RawAt bs (2 * (k / 3)) < q := hbound (2 * (k / 3)) (by omega)
+      have hlt1 : byteDecode12RawAt bs (2 * (k / 3) + 1) < q := hbound (2 * (k / 3) + 1) (by omega)
       have hd0 : (byteDecode12Spec bs)[2 * (k / 3)] =
           (bs[3 * (k / 3)]'(by omega)).toNat + ((bs[3 * (k / 3) + 1]'(by omega)).toNat % 16) * 256 := by
         rw [byteDecode12Spec_get _ _ (by omega), Nat.mod_eq_of_lt hlt0]
@@ -309,20 +351,20 @@ private theorem byteEncode12_byteDecode12_iff (bs : List UInt8) (hbs : bs.length
 
 /-- FIPS 203 §7.2 encapsulation key modulus check equivalence: `checkEkModulusSpec ek = true`
 holds if and only if `ByteEncode_12(ByteDecode_12(ek_i)) = ek_i` for each of the 3 blocks. -/
-public theorem checkEkModulusSpec_iff_encode_decode (ek : List UInt8) (hek : ek.length = 1184) :
+public theorem checkEkModulusSpec_iff_encode_decode (ek : List UInt8) (hek : ek.length = ekBytes) :
     checkEkModulusSpec ek = true ↔
       ∀ (i : Nat), i < 3 →
-        byteEncode12Spec (byteDecode12Spec ((ek.drop (384 * i)).take 384)) =
-          (ek.drop (384 * i)).take 384 := by
+        byteEncode12Spec (byteDecode12Spec ((ek.drop (poly12Bytes * i)).take poly12Bytes)) =
+          (ek.drop (poly12Bytes * i)).take poly12Bytes := by
   simp only [checkEkModulusSpec, List.all_eq_true, List.mem_range, decide_eq_true_eq]
   constructor
   · intro h i hi
-    have hlen : ((ek.drop (384 * i)).take 384).length = 384 := by
-      simp only [List.length_take, List.length_drop, hek]; omega
+    have hlen : ((ek.drop (poly12Bytes * i)).take poly12Bytes).length = poly12Bytes := by
+      simp only [List.length_take, List.length_drop, hek]; unfold ekBytes poly12Bytes; omega
     exact (byteEncode12_byteDecode12_iff _ hlen).mpr (h i hi)
   · intro h i hi j hj
-    have hlen : ((ek.drop (384 * i)).take 384).length = 384 := by
-      simp only [List.length_take, List.length_drop, hek]; omega
+    have hlen : ((ek.drop (poly12Bytes * i)).take poly12Bytes).length = poly12Bytes := by
+      simp only [List.length_take, List.length_drop, hek]; unfold ekBytes poly12Bytes; omega
     exact (byteEncode12_byteDecode12_iff _ hlen).mp (h i hi) j hj
 
 @[expose] public def encodeCompress10Quad (c0 c1 c2 c3 : Nat) (rem : Nat) : UInt8 :=
@@ -334,7 +376,8 @@ public theorem checkEkModulusSpec_iff_encode_decode (ek : List UInt8) (hek : ek.
   | _ => UInt8.ofNat (c3 / 4)
 
 @[expose] public def encodeCompress10Spec (f : Vector Nat 256) : List UInt8 :=
-  List.ofFn (n := 320) fun k =>
+  List.ofFn (n := poly10Bytes) fun k =>
+    have hk : k.val < 320 := k.isLt
     let i := k.val / 5
     encodeCompress10Quad
       (compressSpec 10 f[4 * i])
@@ -344,7 +387,7 @@ public theorem checkEkModulusSpec_iff_encode_decode (ek : List UInt8) (hek : ek.
       (k.val % 5)
 
 public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
-    (encodeCompress10Spec f).length = 320 := by
+    (encodeCompress10Spec f).length = poly10Bytes := by
   simp only [encodeCompress10Spec, List.length_ofFn]
 
 @[expose] public def decodeDecompress10Spec (bs : List UInt8) : Vector Nat 256 :=
@@ -364,7 +407,8 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
     decompressSpec 10 y
 
 @[expose] public def encodeCompress4Spec (f : Vector Nat 256) : List UInt8 :=
-  List.ofFn (n := 128) fun i =>
+  List.ofFn (n := poly4Bytes) fun i =>
+    have hi : i.val < 128 := i.isLt
     let c0 := compressSpec 4 f[2 * i.val]
     let c1 := compressSpec 4 f[2 * i.val + 1]
     UInt8.ofNat (c0 + c1 * 16)
@@ -376,7 +420,8 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
     decompressSpec 4 y
 
 @[expose] public def encodeCompress1Spec (f : Vector Nat 256) : List UInt8 :=
-  List.ofFn (n := 32) fun i =>
+  List.ofFn (n := seedBytes) fun i =>
+    have hi : i.val < 32 := i.isLt
     UInt8.ofNat
       ((List.finRange 8).foldl (fun acc (j : Fin 8) =>
         acc ||| ((compressSpec 1 f[8 * i.val + j.val]) <<< j.val)) 0)
@@ -388,7 +433,7 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
     decompressSpec 1 bit
 
 @[expose] public def sampleNTTPushSpec (a : Vector Nat 256) (p cand : Nat) : Vector Nat 256 × Nat :=
-  if cand < 3329 then
+  if cand < q then
     if h : p < 256 then (a.set p cand, p + 1) else (a, p)
   else (a, p)
 
@@ -404,16 +449,16 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
     sampleNTTPushSpec st1.1 st1.2 d2) (a, p)
 
 @[expose] public def sampleNTTSpec (rho : List UInt8) (j i : UInt8) : Vector Nat 256 :=
-  let stream := Sha3.shake128Spec (rho ++ [j, i]) 2688
+  let stream := Sha3.shake128Spec (rho ++ [j, i]) (16 * Sha3.shake128Rate)
   let res := (List.range 16).foldl (fun (st : Vector Nat 256 × Nat) b =>
     if st.2 < 256 then
-      let blk := (stream.drop (168 * b)).take 168
+      let blk := (stream.drop (Sha3.shake128Rate * b)).take Sha3.shake128Rate
       sampleNTTBlockSpec blk st.1 st.2
     else st) (zeroPolySpec, 0)
   res.1
 
 @[expose] public def samplePolyCBD2Spec (sigma : List UInt8) (n : UInt8) : Vector Nat 256 :=
-  let buf := Sha3.shake256Spec (sigma ++ [n]) 128
+  let buf := Sha3.shake256Spec (sigma ++ [n]) poly4Bytes
   Vector.ofFn fun k =>
     let i := k.val / 4
     let j := k.val % 4
@@ -421,7 +466,7 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
     let d := (w >>> (4 * j)) &&& 0x0F
     let x := (d &&& 1) + ((d >>> 1) &&& 1)
     let y := ((d >>> 2) &&& 1) + ((d >>> 3) &&& 1)
-    (x + 3329 - y) % 3329
+    (x + q - y) % q
 
 @[expose] public def matRowNTTSpec (rho : List UInt8) (trans : Bool) (r : UInt8)
     (vec : Vector (Vector Nat 256) 3) : Vector Nat 256 :=
@@ -444,8 +489,8 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
 /-- Pure FIPS 203 Algorithm 13 (`K-PKE.KeyGen`). -/
 @[expose] public def kPkeKeyGenSpec (d : List UInt8) : List UInt8 × List UInt8 :=
   let gOut := Sha3.sha3_512Spec (d ++ [3])
-  let rho := gOut.take 32
-  let sigma := (gOut.drop 32).take 32
+  let rho := gOut.take seedBytes
+  let sigma := (gOut.drop seedBytes).take seedBytes
   let s := sampleVecCBD2Spec sigma 0
   let e := sampleVecCBD2Spec sigma 3
   let tHat := matVecMulNTTSpec rho false s
@@ -456,8 +501,8 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
 
 /-- Pure FIPS 203 Algorithm 14 (`K-PKE.Encrypt`). -/
 @[expose] public def kPkeEncryptSpec (ekPke m r : List UInt8) : List UInt8 :=
-  let t := Vector.ofFn fun (i : Fin 3) => byteDecode12Spec ((ekPke.drop (384 * i.val)).take 384)
-  let rho := (ekPke.drop 1152).take 32
+  let t := Vector.ofFn fun (i : Fin 3) => byteDecode12Spec ((ekPke.drop (poly12Bytes * i.val)).take poly12Bytes)
+  let rho := (ekPke.drop dkPkeBytes).take seedBytes
   let y := sampleVecCBD2Spec r 0
   let uHat := matVecMulNTTSpec rho true y
   let c1 := ((List.finRange 3).map fun (i : Fin 3) =>
@@ -473,10 +518,10 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
 /-- Pure FIPS 203 Algorithm 15 (`K-PKE.Decrypt`). -/
 @[expose] public def kPkeDecryptSpec (dkPke ct : List UInt8) : List UInt8 :=
   let acc := (List.finRange 3).foldl (fun acc (i : Fin 3) =>
-    let u := nttSpec (decodeDecompress10Spec ((ct.drop (320 * i.val)).take 320))
-    let s := byteDecode12Spec ((dkPke.drop (384 * i.val)).take 384)
+    let u := nttSpec (decodeDecompress10Spec ((ct.drop (poly10Bytes * i.val)).take poly10Bytes))
+    let s := byteDecode12Spec ((dkPke.drop (poly12Bytes * i.val)).take poly12Bytes)
     polyAddSpec acc (mulNttsSpec s u)) zeroPolySpec
-  let v := decodeDecompress4Spec ((ct.drop 960).take 128)
+  let v := decodeDecompress4Spec ((ct.drop ctVOff).take poly4Bytes)
   let w := polySubSpec v (invNttSpec acc)
   encodeCompress1Spec w
 
@@ -491,32 +536,32 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
   if checkEkModulusSpec ek then
     let h := Sha3.sha3_256Spec ek
     let kr := Sha3.sha3_512Spec (m ++ h)
-    let k := kr.take 32
-    let r := (kr.drop 32).take 32
+    let k := kr.take seedBytes
+    let r := (kr.drop seedBytes).take seedBytes
     some (k, kPkeEncryptSpec ek m r)
   else
     none
 
 /-- Decapsulation key hash and embedded encapsulation-key modulus validation predicate. -/
 @[expose] public def mlKemDecapsValidSpec (dk : List UInt8) : Bool :=
-  let ekPub := (dk.drop 1152).take 1184
+  let ekPub := (dk.drop dkPkeBytes).take ekBytes
   let hCalc := Sha3.sha3_256Spec ekPub
-  let hStored := (dk.drop 2336).take 32
+  let hStored := (dk.drop dkHOff).take seedBytes
   decide (hCalc = hStored) && checkEkModulusSpec ekPub
 
 /-- Pure FIPS 203 Algorithm 18 (`ML-KEM.Decaps_internal`) with FO implicit rejection. -/
 @[expose] public def mlKemDecapsInternalSpec (dk ct : List UInt8) : Option (List UInt8) :=
   if mlKemDecapsValidSpec dk then
-    let dkPke := dk.take 1152
-    let ekPub := (dk.drop 1152).take 1184
-    let hStored := (dk.drop 2336).take 32
-    let z := (dk.drop 2368).take 32
+    let dkPke := dk.take dkPkeBytes
+    let ekPub := (dk.drop dkPkeBytes).take ekBytes
+    let hStored := (dk.drop dkHOff).take seedBytes
+    let z := (dk.drop dkZOff).take seedBytes
     let mPrime := kPkeDecryptSpec dkPke ct
     let kr := Sha3.sha3_512Spec (mPrime ++ hStored)
-    let kPrime := kr.take 32
-    let rPrime := (kr.drop 32).take 32
+    let kPrime := kr.take seedBytes
+    let rPrime := (kr.drop seedBytes).take seedBytes
     let ctPrime := kPkeEncryptSpec ekPub mPrime rPrime
-    let kBar := Sha3.shake256Spec (z ++ ct) 32
+    let kBar := Sha3.shake256Spec (z ++ ct) seedBytes
     some (if ctPrime == ct then kPrime else kBar)
   else
     none
@@ -524,10 +569,10 @@ public theorem encodeCompress10Spec_len (f : Vector Nat 256) :
 /-- FIPS 203 §7.3 FO implicit rejection: when `ct' ≠ ct`, `mlKemDecapsInternalSpec` returns `J(z || ct)`. -/
 public theorem mlKemDecapsInternalSpec_reject (dk ct : List UInt8)
     (hvalid : mlKemDecapsValidSpec dk = true)
-    (hneq : kPkeEncryptSpec ((dk.drop 1152).take 1184)
-        (kPkeDecryptSpec (dk.take 1152) ct)
-        (((Sha3.sha3_512Spec (kPkeDecryptSpec (dk.take 1152) ct ++ (dk.drop 2336).take 32)).drop 32).take 32) ≠ ct) :
-    mlKemDecapsInternalSpec dk ct = some (Sha3.shake256Spec ((dk.drop 2368).take 32 ++ ct) 32) := by
+    (hneq : kPkeEncryptSpec ((dk.drop dkPkeBytes).take ekBytes)
+        (kPkeDecryptSpec (dk.take dkPkeBytes) ct)
+        (((Sha3.sha3_512Spec (kPkeDecryptSpec (dk.take dkPkeBytes) ct ++ (dk.drop dkHOff).take seedBytes)).drop seedBytes).take seedBytes) ≠ ct) :
+    mlKemDecapsInternalSpec dk ct = some (Sha3.shake256Spec ((dk.drop dkZOff).take seedBytes ++ ct) seedBytes) := by
   simp only [mlKemDecapsInternalSpec, hvalid, ↓reduceIte]
   rw [ite_eq_right (by simpa [beq_iff_eq] using hneq)]
 
@@ -677,9 +722,10 @@ public theorem nat_or_shiftLeft_eq_add (a b k : Nat) (ha : a < 2 ^ k) :
         Nat.div_eq_of_lt ha, Nat.zero_add]
     simp [hk, ha0, hdiv]
 
-public theorem byteEncode12Spec_getElem? (f : Vector Nat 256) (k : Nat) (hk : k < 384) :
+public theorem byteEncode12Spec_getElem? (f : Vector Nat 256) (k : Nat) (hk : k < poly12Bytes) :
     (byteEncode12Spec f)[k]? =
-      some (byteEncode12Pair f[2 * (k / 3)] f[2 * (k / 3) + 1] (k % 3)) := by
+      some (byteEncode12Pair (f[2 * (k / 3)]'(by unfold poly12Bytes at hk; omega))
+        (f[2 * (k / 3) + 1]'(by unfold poly12Bytes at hk; omega)) (k % 3)) := by
   simp only [byteEncode12Spec, List.getElem?_ofFn, hk, ↓reduceDIte]
 
 public theorem byteEncode12_byte0 (t0 : UInt64) {t1 : Nat} :
@@ -732,21 +778,27 @@ public theorem u64_t1_eq (b1 b2 : UInt8) :
     exact Nat.mod_eq_of_lt (by omega)
   rw [UInt64.toNat_or, h1, h2, nat_or_shiftLeft_eq_add _ _ 4 (by omega)]
 
-public theorem byteDecode12RawAt_ek (ek : Vector UInt8 1184) (polyIdx i : Nat)
+public theorem byteDecode12RawAt_ek (ek : Vector UInt8 ekBytes) (polyIdx i : Nat)
     (hp : polyIdx < 3) (hi : i < 128) :
-    byteDecode12RawAt ((ek.toList.drop (384 * polyIdx)).take 384) (2 * i) =
-      ek[384 * polyIdx + 3 * i].toNat + (ek[384 * polyIdx + 3 * i + 1].toNat % 16) * 256 ∧
-    byteDecode12RawAt ((ek.toList.drop (384 * polyIdx)).take 384) (2 * i + 1) =
-      ek[384 * polyIdx + 3 * i + 1].toNat / 16 + ek[384 * polyIdx + 3 * i + 2].toNat * 16 := by
-  have hget : ∀ off (hoff : off < 384),
-      ((ek.toList.drop (384 * polyIdx)).take 384)[off]? = some (ek[384 * polyIdx + off]'(by omega)) := by
+    byteDecode12RawAt ((ek.toList.drop (poly12Bytes * polyIdx)).take poly12Bytes) (2 * i) =
+      (ek[poly12Bytes * polyIdx + 3 * i]'(by unfold ekBytes poly12Bytes; omega)).toNat +
+        ((ek[poly12Bytes * polyIdx + 3 * i + 1]'(by unfold ekBytes poly12Bytes; omega)).toNat % 16) * 256 ∧
+    byteDecode12RawAt ((ek.toList.drop (poly12Bytes * polyIdx)).take poly12Bytes) (2 * i + 1) =
+      (ek[poly12Bytes * polyIdx + 3 * i + 1]'(by unfold ekBytes poly12Bytes; omega)).toNat / 16 +
+        (ek[poly12Bytes * polyIdx + 3 * i + 2]'(by unfold ekBytes poly12Bytes; omega)).toNat * 16 := by
+  have hget : ∀ off (hoff : off < poly12Bytes),
+      ((ek.toList.drop (poly12Bytes * polyIdx)).take poly12Bytes)[off]? =
+        some (ek[poly12Bytes * polyIdx + off]'(by unfold ekBytes poly12Bytes at *; omega)) := by
     intro off hoff
-    rw [List.getElem?_take_of_lt hoff, List.getElem?_drop, List.getElem?_eq_getElem (by simp; omega)]
+    rw [List.getElem?_take_of_lt hoff, List.getElem?_drop,
+      List.getElem?_eq_getElem (by simp; unfold ekBytes poly12Bytes at *; omega)]
     rfl
   simp only [byteDecode12RawAt, show (2 * i) / 2 = i by omega, show (2 * i + 1) / 2 = i by omega,
     show ((2 * i % 2) == 0) = true by rw [Nat.mul_mod_right]; rfl,
     show ((2 * i + 1) % 2 == 0) = false by simp [Nat.add_mod], ite_true, Bool.false_eq_true, ite_false]
-  rw [hget (3 * i) (by omega), hget (3 * i + 1) (by omega), hget (3 * i + 2) (by omega)]
+  rw [hget (3 * i) (by unfold poly12Bytes; omega),
+    hget (3 * i + 1) (by unfold poly12Bytes; omega),
+    hget (3 * i + 2) (by unfold poly12Bytes; omega)]
   simp only [Option.getD_some]
   exact ⟨rfl, rfl⟩
 
@@ -795,7 +847,7 @@ public theorem encodeCompress10_byte4 (c3 : Nat) (hc3 : c3 < 1024) :
 
 /-- One-step invariant preservation for `encodeCompress10` (5 byte writes per quad of coefficients). -/
 public theorem encodeCompress10_step_spec {n : Nat} (f : Vector UInt64 256) (out : Vector UInt8 n)
-    (i : Nat) (hi : i < 64) (hn : n = 320)
+    (i : Nat) (hi : i < 64) (hn : n = poly10Bytes)
     (c0 c1 c2 c3 : UInt64) (b0 b1 b2 b3 b4 : UInt8)
     (hc0 : c0.toNat = compressSpec 10 f[4 * i].toNat)
     (hc1 : c1.toNat = compressSpec 10 f[4 * i + 1].toNat)
@@ -807,8 +859,8 @@ public theorem encodeCompress10_step_spec {n : Nat} (f : Vector UInt64 256) (out
     (hb3 : b3.toNat = (((c2 >>> 4) ||| (c3 <<< 6)) &&& 0xFF).toNat)
     (hb4 : b4.toNat = ((c3 >>> 2) &&& 0xFF).toNat)
     (hinv : ∀ k (_hk : k < 5 * i), out.toList[k]? = (encodeCompress10Spec (polyCoeffs f))[k]?) :
-    let out' := ((((out.set (5 * i) b0 (by omega)).set (5 * i + 1) b1 (by omega)).set (5 * i + 2) b2 (by omega)).set (5 * i + 3) b3 (by omega)).set (5 * i + 4) b4 (by omega)
-    out'.toList.length = 320 ∧
+    let out' := ((((out.set (5 * i) b0 (by unfold poly10Bytes at hn; omega)).set (5 * i + 1) b1 (by unfold poly10Bytes at hn; omega)).set (5 * i + 2) b2 (by unfold poly10Bytes at hn; omega)).set (5 * i + 3) b3 (by unfold poly10Bytes at hn; omega)).set (5 * i + 4) b4 (by unfold poly10Bytes at hn; omega)
+    out'.toList.length = poly10Bytes ∧
       ∀ k (_hk : k < 5 * (i + 1)), out'.toList[k]? = (encodeCompress10Spec (polyCoeffs f))[k]? := by
   subst hn
   have hlt0 : compressSpec 10 f[4 * i].toNat < 1024 := compressSpec_lt 10 _
@@ -894,19 +946,19 @@ public theorem and_0x3ff_lt (w : UInt64) : (w &&& 0x3FF).toNat < 2 ^ 10 := by
 
 /-- One-step invariant preservation for `decodeDecompress10` (4 coefficient writes per 5-byte block). -/
 public theorem decodeDecompress10_step_spec {n : Nat} (inp : Vector UInt8 n) (f : Vector UInt64 256)
-    (i : Nat) (hi : i < 64) (hn : n = 320)
+    (i : Nat) (hi : i < 64) (hn : n = poly10Bytes)
     (r0 r1 r2 r3 : UInt64)
     (hpb : PolyBound f)
     (hinv : ∀ k < 4 * i, f[k]!.toNat = (decodeDecompress10Spec inp.toList)[k]!)
     (hr0_lt : r0.toNat < q) (hr1_lt : r1.toNat < q) (hr2_lt : r2.toNat < q) (hr3_lt : r3.toNat < q)
     (hr0 : r0.toNat = decompressSpec 10
-      (((inp[5 * i]'(by omega)).toUInt64 ||| ((inp[5 * i + 1]'(by omega)).toUInt64 <<< 8)) &&& 0x3FF).toNat)
+      (((inp[5 * i]'(by unfold poly10Bytes at hn; omega)).toUInt64 ||| ((inp[5 * i + 1]'(by unfold poly10Bytes at hn; omega)).toUInt64 <<< 8)) &&& 0x3FF).toNat)
     (hr1 : r1.toNat = decompressSpec 10
-      ((((inp[5 * i + 1]'(by omega)).toUInt64 >>> 2) ||| ((inp[5 * i + 2]'(by omega)).toUInt64 <<< 6)) &&& 0x3FF).toNat)
+      ((((inp[5 * i + 1]'(by unfold poly10Bytes at hn; omega)).toUInt64 >>> 2) ||| ((inp[5 * i + 2]'(by unfold poly10Bytes at hn; omega)).toUInt64 <<< 6)) &&& 0x3FF).toNat)
     (hr2 : r2.toNat = decompressSpec 10
-      ((((inp[5 * i + 2]'(by omega)).toUInt64 >>> 4) ||| ((inp[5 * i + 3]'(by omega)).toUInt64 <<< 4)) &&& 0x3FF).toNat)
+      ((((inp[5 * i + 2]'(by unfold poly10Bytes at hn; omega)).toUInt64 >>> 4) ||| ((inp[5 * i + 3]'(by unfold poly10Bytes at hn; omega)).toUInt64 <<< 4)) &&& 0x3FF).toNat)
     (hr3 : r3.toNat = decompressSpec 10
-      ((((inp[5 * i + 3]'(by omega)).toUInt64 >>> 6) ||| ((inp[5 * i + 4]'(by omega)).toUInt64 <<< 2)) &&& 0x3FF).toNat) :
+      ((((inp[5 * i + 3]'(by unfold poly10Bytes at hn; omega)).toUInt64 >>> 6) ||| ((inp[5 * i + 4]'(by unfold poly10Bytes at hn; omega)).toUInt64 <<< 2)) &&& 0x3FF).toNat) :
     let f' := (((f.set (4 * i) r0 (by omega)).set (4 * i + 1) r1 (by omega)).set (4 * i + 2) r2 (by omega)).set (4 * i + 3) r3 (by omega)
     PolyBound f' ∧ ∀ k < 4 * (i + 1), f'[k]!.toNat = (decodeDecompress10Spec inp.toList)[k]! := by
   subst hn
@@ -929,7 +981,8 @@ public theorem decodeDecompress10_step_spec {n : Nat} (inp : Vector UInt8 n) (f 
     · simp only [Vector.getElem_set, show 4 * i + 3 ≠ k by omega,
         show 4 * i + 2 ≠ k by omega, show 4 * i + 1 ≠ k by omega, show 4 * i ≠ k by omega, ↓reduceIte]
       have h := hinv k hk_old; rwa [getElem!_pos f k hk256] at h
-    · have hget : ∀ off (hoff : off < 5),
+    · have h320 : poly10Bytes = 320 := rfl
+      have hget : ∀ off (hoff : off < 5),
           inp.toList[5 * i + off]? = some (inp[5 * i + off]'(by omega)) := fun off hoff => by
         rw [List.getElem?_eq_getElem (by simp; omega), Vector.getElem_toList]
       have hshr0 : ∀ w : UInt64, w >>> UInt64.ofNat 0 = w := fun w =>
@@ -1089,7 +1142,7 @@ private theorem bit_le1 (x : UInt64) : (x &&& (1 : UInt64)).toNat ≤ 1 := by
 public theorem cbd2_diff_lt (d : UInt64) :
     let x := (d &&& (1 : UInt64)) + ((d >>> 1) &&& (1 : UInt64))
     let y := ((d >>> 2) &&& (1 : UInt64)) + ((d >>> 3) &&& (1 : UInt64))
-    ((x + (3329 : UInt64)) - y).toNat < 2 * q := by
+    ((x + qU64) - y).toNat < 2 * q := by
   intro x y
   have hx0 := bit_le1 d
   have hx1 := bit_le1 (d >>> 1)
@@ -1103,11 +1156,11 @@ public theorem cbd2_diff_lt (d : UInt64) :
     dsimp only [x]; rw [hadd1 _ _ hx0 hx1]; omega
   have hy : y.toNat ≤ 2 := by
     dsimp only [y]; rw [hadd1 _ _ hy0 hy1]; omega
-  have hxq : (x + (3329 : UInt64)).toNat = x.toNat + 3329 := by
-    rw [UInt64.toNat_add, show (3329 : UInt64).toNat = 3329 from rfl, Nat.mod_eq_of_lt (by omega)]
-  have hxqy : ((x + (3329 : UInt64)) - y).toNat = x.toNat + 3329 - y.toNat := by
-    rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [hxq]; omega)), hxq]
-  unfold q; omega
+  have hxq : (x + qU64).toNat = x.toNat + q := by
+    unfold q; rw [UInt64.toNat_add, show qU64.toNat = 3329 from rfl, Nat.mod_eq_of_lt (by omega)]
+  have hxqy : ((x + qU64) - y).toNat = x.toNat + q - y.toNat := by
+    rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [hxq]; unfold q; omega)), hxq]
+  unfold q at *; omega
 
 public theorem cbd2_coeff_eq (b0 b1 : UInt8) (j : Nat) (hj : j < 4) :
     let w : UInt64 := b0.toUInt64 ||| (b1.toUInt64 <<< 8)
@@ -1118,7 +1171,7 @@ public theorem cbd2_coeff_eq (b0 b1 : UInt8) (j : Nat) (hj : j < 4) :
     let dn := (wn >>> (4 * j)) &&& 0x0F
     let xn := (dn &&& 1) + ((dn >>> 1) &&& 1)
     let yn := ((dn >>> 2) &&& 1) + ((dn >>> 3) &&& 1)
-    ((x +% qU64) -% y).toNat % q = (xn + 3329 - yn) % 3329 := by
+    ((x +% qU64) -% y).toNat % q = (xn + q - yn) % q := by
   intro w d x y wn dn xn yn
   have hw : w.toNat = wn := by
     dsimp only [w, wn]
@@ -1297,22 +1350,23 @@ private theorem squeezeStream_drop_take (rate : Nat) :
 
 /-- Block `m < 16` of the 2688-byte SHAKE128 stream equals `stateBytes` after `m` extra permutations. -/
 public theorem shake128Spec_block_eq (msg : List UInt8) (m : Nat) (hm : m < 16) :
-    ((Sha3.shake128Spec msg 2688).drop (168 * m)).take 168 =
-      Sha3.stateBytes (Nat.repeat Sha3.keccakF1600Spec m (Sha3.absorbSpec 168 0x1f msg)) 168 := by
+    ((Sha3.shake128Spec msg (16 * Sha3.shake128Rate)).drop (Sha3.shake128Rate * m)).take Sha3.shake128Rate =
+      Sha3.stateBytes (Nat.repeat Sha3.keccakF1600Spec m
+        (Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain msg)) Sha3.shake128Rate := by
   unfold Sha3.shake128Spec Sha3.spongeSpec Sha3.squeezeBytes Sha3.shake128Rate Sha3.shakeDomain
-  have h16 : (2688 + 168 - 1) / 168 = 16 := rfl
+  have h16 : (16 * 168 + 168 - 1) / 168 = 16 := rfl
   rw [h16]
-  have hlen : (Sha3.squeezeStream 168 16 (Sha3.absorbSpec 168 0x1f msg)).length = 2688 := by
+  have hlen : (Sha3.squeezeStream 168 16 (Sha3.absorbSpec 168 0x1f msg)).length = 16 * 168 := by
     rw [len_squeezeStream]
   rw [List.take_of_length_le (Nat.le_of_eq hlen)]
   exact squeezeStream_drop_take 168 16 m _ hm
 
 /-- Extract 8 bytes from `rho` in little-endian order at offset `8 * w`. -/
-@[expose] public def le64OfRho (rho : Vector UInt8 32) (w : Nat) : UInt64 :=
+@[expose] public def le64OfRho (rho : Vector UInt8 seedBytes) (w : Nat) : UInt64 :=
   (List.range 8).foldl (fun acc b =>
     acc ||| ((rho.toList.getD (8 * w + b) 0).toUInt64 <<< UInt64.ofNat (8 * b))) 0
 
-private theorem le64OfRho_eq_le64OfBytes (rho : Vector UInt8 32) (w : Nat) :
+private theorem le64OfRho_eq_le64OfBytes (rho : Vector UInt8 seedBytes) (w : Nat) :
     le64OfRho rho w = Sha3.le64OfBytes rho.toList (8 * w) := by
   unfold le64OfRho Sha3.le64OfBytes
   simp only [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl, List.foldl_cons, List.foldl_nil,
@@ -1321,21 +1375,22 @@ private theorem le64OfRho_eq_le64OfBytes (rho : Vector UInt8 32) (w : Nat) :
   rfl
 
 /-- Pre-permutation 25-lane SHAKE128 state for `SampleNTT(rho, j, i)`. -/
-@[expose] public def sampleNTTInitLanes (rho : Vector UInt8 32) (j i : UInt8) : List UInt64 :=
+@[expose] public def sampleNTTInitLanes (rho : Vector UInt8 seedBytes) (j i : UInt8) : List UInt64 :=
   (List.range 25).map fun k =>
     if k < 4 then le64OfRho rho k
-    else if k = 4 then j.toUInt64 ||| (i.toUInt64 <<< 8) ||| ((0x1F : UInt64) <<< 16)
-    else if k = 20 then (0x80 : UInt64) <<< 56
+    else if k = 4 then j.toUInt64 ||| (i.toUInt64 <<< 8) ||| (Sha3.shakeDomain.toUInt64 <<< 16)
+    else if k = 20 then shakePadFinalByte.toUInt64 <<< 56
     else 0
 
-private theorem padTail_sampleNTT_getD (rho : Vector UInt8 32) (j i : UInt8) (idx : Nat) :
-    (Sha3.padTail (rho.toList ++ [j, i]) 168 0x1f).getD idx 0 =
-      if idx < 32 then rho.toList.getD idx 0
-      else if idx = 32 then j
-      else if idx = 33 then i
-      else if idx = 34 then 0x1f
-      else if idx = 167 then 0x80
+private theorem padTail_sampleNTT_getD (rho : Vector UInt8 seedBytes) (j i : UInt8) (idx : Nat) :
+    (Sha3.padTail (rho.toList ++ [j, i]) Sha3.shake128Rate Sha3.shakeDomain).getD idx 0 =
+      if idx < seedBytes then rho.toList.getD idx 0
+      else if idx = seedBytes then j
+      else if idx = seedBytes + 1 then i
+      else if idx = seedBytes + 2 then Sha3.shakeDomain
+      else if idx = Sha3.shake128Rate - 1 then shakePadFinalByte
       else 0 := by
+  dsimp only [seedBytes, Sha3.shake128Rate, Sha3.shakeDomain, shakePadFinalByte]
   have hlen : (rho.toList ++ [j, i]).length = 34 := by simp
   unfold Sha3.padTail Sha3.padFinalBit
   rw [hlen]
@@ -1366,12 +1421,14 @@ private theorem padTail_sampleNTT_getD (rho : Vector UInt8 32) (j i : UInt8) (id
             split <;> rfl
 
 /-- Absorbing `rho ++ [j, i]` into SHAKE128 equals permuting `sampleNTTInitLanes rho j i`. -/
-public theorem absorbSpec_sampleNTT (rho : Vector UInt8 32) (j i : UInt8) :
-    Sha3.absorbSpec 168 0x1f (rho.toList ++ [j, i]) =
+public theorem absorbSpec_sampleNTT (rho : Vector UInt8 seedBytes) (j i : UInt8) :
+    Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain (rho.toList ++ [j, i]) =
       Sha3.keccakF1600Spec (sampleNTTInitLanes rho j i) := by
+  have hseed : seedBytes = 32 := rfl
+  have hrate : Sha3.shake128Rate = 168 := rfl
   have hlen : (rho.toList ++ [j, i]).length = 34 := by simp
   unfold Sha3.absorbSpec
-  rw [hlen, show (34 : Nat) / 168 = 0 from rfl]
+  rw [hlen, show (34 : Nat) / Sha3.shake128Rate = 0 from rfl]
   dsimp only
   rw [Sha3.absorbFullSpec.eq_def, Nat.zero_mul, List.drop_zero]
   dsimp only
@@ -1382,13 +1439,14 @@ public theorem absorbSpec_sampleNTT (rho : Vector UInt8 32) (j i : UInt8) :
   simp only [List.mem_range] at hk
   have hlane0 : Sha3.lane (List.replicate 25 0) k = 0 := by
     unfold Sha3.lane; rw [List.getD_eq_getElem?_getD, List.getElem?_replicate]; simp [hk]
-  rw [hlane0, UInt64.zero_xor, show (168 : Nat) / 8 = 21 from rfl, Nat.zero_add]
+  rw [hlane0, UInt64.zero_xor, show Sha3.shake128Rate / 8 = 21 from rfl, Nat.zero_add]
   by_cases hk21 : k < 21
   · rw [ite_eq_left hk21]
     by_cases hk4 : k < 4
     · rw [ite_eq_left hk4, le64OfRho_eq_le64OfBytes, Sha3.le64OfBytes, Sha3.le64OfBytes]
       dsimp only
-      have hg : ∀ b, b < 8 → (Sha3.padTail (rho.toList ++ [j, i]) 168 0x1f).getD (k * 8 + b) 0 =
+      have hg : ∀ b, b < 8 →
+          (Sha3.padTail (rho.toList ++ [j, i]) Sha3.shake128Rate Sha3.shakeDomain).getD (k * 8 + b) 0 =
           rho.toList.getD (8 * k + b) 0 := fun b hb => by
         rw [padTail_sampleNTT_getD, ite_eq_left (by omega), Nat.mul_comm]
       simp only [hg 0 (by omega), hg 1 (by omega), hg 2 (by omega), hg 3 (by omega),
@@ -1398,18 +1456,19 @@ public theorem absorbSpec_sampleNTT (rho : Vector UInt8 32) (j i : UInt8) :
       · subst he4
         rw [ite_eq_left rfl, Sha3.le64OfBytes]
         dsimp only
-        simp only [padTail_sampleNTT_getD]
+        simp only [padTail_sampleNTT_getD, seedBytes, Sha3.shake128Rate, Sha3.shakeDomain, shakePadFinalByte]
         simp
       · rw [ite_eq_right he4]
         by_cases he20 : k = 20
         · subst he20
           rw [ite_eq_left rfl, Sha3.le64OfBytes]
           dsimp only
-          simp only [padTail_sampleNTT_getD]
+          simp only [padTail_sampleNTT_getD, seedBytes, Sha3.shake128Rate, Sha3.shakeDomain, shakePadFinalByte]
           simp
         · rw [ite_eq_right he20, Sha3.le64OfBytes]
           dsimp only
-          have hg : ∀ b, b < 8 → (Sha3.padTail (rho.toList ++ [j, i]) 168 0x1f).getD (k * 8 + b) 0 = 0 :=
+          have hg : ∀ b, b < 8 →
+              (Sha3.padTail (rho.toList ++ [j, i]) Sha3.shake128Rate Sha3.shakeDomain).getD (k * 8 + b) 0 = 0 :=
             fun b hb => by
               rw [padTail_sampleNTT_getD, ite_eq_right (by omega), ite_eq_right (by omega),
                 ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
@@ -1428,5 +1487,113 @@ public theorem stateByte_eq_mask (st : Vector UInt64 25) (w b : Nat) (hw : w < 2
     List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by simp; omega),
     Option.getD_some, Vector.getElem_toList, Nat.mul_comm b 8]
   rw [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt (and_ff_lt _), hout]
+
+/-! ## K-PKE 3-polynomial encode/flatten exit lemmas -/
+
+/-- Flattening a 3-element map over `List.range 3` equals flattening over `List.finRange 3`. -/
+public theorem flatten_range3_eq_finRange3 {α : Type _} (f : Nat → List α) :
+    ((List.range 3).map f).flatten = ((List.finRange 3).map fun (i : Fin 3) => f i.val).flatten := by
+  rw [show List.range 3 = [0, 1, 2] by decide, show List.finRange 3 = [0, 1, 2] by decide]
+  rfl
+
+/-- Pure exit lemma for `kpkeKeyGen`, assembling `(ekPke, dkPke) = kPkeKeyGenSpec d`. -/
+public theorem kpkeKeyGen_exit
+    (d rho sigma : Vector UInt8 seedBytes) (gOut : Vector UInt8 64)
+    (s e t0 t : Vector (Poly Secrecy.secret) 3)
+    (ek0 ek : Vector UInt8 ekBytes) (dk : Vector UInt8 dkPkeBytes)
+    (hg : gOut.toList = Sha3.sha3_512Spec (d.toList ++ [3]))
+    (hrho : rho.toList.take seedBytes = gOut.toList.take seedBytes)
+    (hsigma : sigma.toList.take seedBytes = (gOut.toList.drop seedBytes).take seedBytes)
+    (hs : (Vector.ofFn fun i => polyCoeffs s[i]) = sampleVecCBD2Spec sigma.toList 0)
+    (he : (Vector.ofFn fun i => polyCoeffs e[i]) = sampleVecCBD2Spec sigma.toList 3)
+    (ht0 : (Vector.ofFn fun i => polyCoeffs t0[i]) =
+      matVecMulNTTSpec rho.toList false (Vector.ofFn fun i => polyCoeffs s[i]))
+    (ht : ∀ r (hr : r < 3), polyCoeffs t[r] =
+      if r < 3 then polyAddSpec (polyCoeffs t0[r]) (polyCoeffs e[r]) else polyCoeffs t0[r])
+    (hdk : dk.toList.take (poly12Bytes * 3) =
+      ((List.range 3).map fun j => byteEncode12Spec (polyCoeffs s[j]!)).flatten)
+    (hek0 : ek0.toList.take (poly12Bytes * 3) =
+      ((List.range 3).map fun j => byteEncode12Spec (polyCoeffs t[j]!)).flatten)
+    (hek_lo : ek.toList.take dkPkeBytes = ek0.toList.take dkPkeBytes)
+    (hek_hi : (ek.toList.drop dkPkeBytes).take seedBytes = rho.toList.take seedBytes) :
+    (ek.toList, dk.toList) = kPkeKeyGenSpec d.toList := by
+  have hrho_eq : rho.toList = (Sha3.sha3_512Spec (d.toList ++ [3])).take seedBytes := by
+    rw [← List.take_of_length_le (show rho.toList.length ≤ seedBytes by rw [Vector.length_toList]; exact Nat.le_refl _), hrho, hg]
+  have hsigma_eq : sigma.toList = ((Sha3.sha3_512Spec (d.toList ++ [3])).drop seedBytes).take seedBytes := by
+    rw [← List.take_of_length_le (show sigma.toList.length ≤ seedBytes by rw [Vector.length_toList]; exact Nat.le_refl _), hsigma, hg]
+  have hs_at : ∀ i : Fin 3, polyCoeffs s[i.val]! = (sampleVecCBD2Spec sigma.toList 0)[i.val] := fun i => by
+    rw [getElem!_pos _ i.val i.isLt, ← hs, Vector.getElem_ofFn]; rfl
+  have ht_at : ∀ i : Fin 3, polyCoeffs t[i.val]! =
+      polyAddSpec (matVecMulNTTSpec rho.toList false (sampleVecCBD2Spec sigma.toList 0))[i.val]
+        (sampleVecCBD2Spec sigma.toList 3)[i.val] := fun i => by
+    rw [getElem!_pos _ i.val i.isLt, ht i.val i.isLt, ite_eq_left i.isLt, ← hs, ← he, ← ht0,
+      Vector.getElem_ofFn, Vector.getElem_ofFn]; rfl
+  unfold kPkeKeyGenSpec
+  simp only [Prod.mk.injEq]
+  refine ⟨?_, ?_⟩
+  · have hek_drop : ek.toList.drop dkPkeBytes = (ek.toList.drop dkPkeBytes).take seedBytes :=
+      (List.take_of_length_le (by rw [List.length_drop, Vector.length_toList]; decide)).symm
+    have hrho_take : rho.toList.take seedBytes = rho.toList :=
+      List.take_of_length_le (by rw [Vector.length_toList]; exact Nat.le_refl _)
+    have hek0' : ek0.toList.take dkPkeBytes =
+        ((List.range 3).map fun j => byteEncode12Spec (polyCoeffs t[j]!)).flatten := hek0
+    rw [← List.take_append_drop dkPkeBytes ek.toList, hek_lo, hek_drop, hek_hi, hrho_take,
+      hek0', flatten_range3_eq_finRange3, ← hrho_eq, ← hsigma_eq]
+    exact congrArg (· ++ rho.toList) (congrArg List.flatten
+      (List.map_congr_left fun i _ => by simp only [Vector.getElem_ofFn, ht_at i]))
+  · have hdk_take : dk.toList = dk.toList.take (poly12Bytes * 3) :=
+      (List.take_of_length_le (by rw [Vector.length_toList]; decide)).symm
+    rw [hdk_take, hdk, flatten_range3_eq_finRange3, ← hsigma_eq]
+    exact congrArg List.flatten (List.map_congr_left fun i _ => by rw [hs_at i])
+
+/-- Pure exit lemma for `kpkeEncrypt`, assembling `ct = kPkeEncryptSpec ekPke m r`. -/
+public theorem kpkeEncrypt_exit
+    (ekPke : Vector UInt8 ekBytes) (m r rho : Vector UInt8 seedBytes)
+    (t y u : Vector (Poly Secrecy.secret) 3) (ct0 ct : Vector UInt8 ctBytes) (c2 : List UInt8)
+    (ht : ∀ j (hj : j < 3), j < 3 →
+      polyCoeffs t[j] = byteDecode12Spec ((ekPke.toList.drop (poly12Bytes * j)).take poly12Bytes))
+    (hrho : rho.toList.take seedBytes = (ekPke.toList.drop dkPkeBytes).take seedBytes)
+    (hy : (Vector.ofFn fun i => polyCoeffs y[i]) = sampleVecCBD2Spec r.toList 0)
+    (hu : (Vector.ofFn fun i => polyCoeffs u[i]) =
+      matVecMulNTTSpec rho.toList true (Vector.ofFn fun i => polyCoeffs y[i]))
+    (hc1 : ct0.toList.take (poly10Bytes * 3) =
+      ((List.range 3).map fun j => encodeCompress10Spec
+        (polyAddSpec (invNttSpec (polyCoeffs u[j]!))
+          (samplePolyCBD2Spec r.toList (UInt8.ofNat (3 + j))))).flatten)
+    (hct : ct.toList = ct0.toList.take ctVOff ++ c2 ++ ct0.toList.drop (ctVOff + (ctBytes - ctVOff)))
+    (hc2 : c2 = encodeCompress4Spec (polyAddSpec (polyAddSpec
+      (invNttSpec (innerProdNTTSpec (Vector.ofFn fun i => polyCoeffs t[i])
+        (Vector.ofFn fun i => polyCoeffs y[i])))
+      (samplePolyCBD2Spec r.toList 6)) (decodeDecompress1Spec m.toList))) :
+    ct.toList = kPkeEncryptSpec ekPke.toList m.toList r.toList := by
+  have hrho_eq : rho.toList = (ekPke.toList.drop dkPkeBytes).take seedBytes := by
+    rw [← List.take_of_length_le (show rho.toList.length ≤ seedBytes by rw [Vector.length_toList]; exact Nat.le_refl _), hrho]
+  have ht_eq : (Vector.ofFn fun i => polyCoeffs t[i]) =
+      Vector.ofFn fun (i : Fin 3) => byteDecode12Spec ((ekPke.toList.drop (poly12Bytes * i.val)).take poly12Bytes) :=
+    Vector.ext fun j hj => by simpa [Vector.getElem_ofFn] using ht j hj hj
+  unfold kPkeEncryptSpec
+  dsimp only
+  rw [hct, List.drop_of_length_le (by rw [Vector.length_toList]; decide), List.append_nil, hc2, ht_eq, hy]
+  refine congrArg2 (· ++ ·) ?_ rfl
+  rw [show ctVOff = poly10Bytes * 3 from rfl, hc1, flatten_range3_eq_finRange3, ← hrho_eq]
+  exact congrArg List.flatten (List.map_congr_left fun i _ => by
+    rw [getElem!_pos _ i.val i.isLt, ← hy, ← hu, Vector.getElem_ofFn]; rfl)
+
+/-- Pure exit lemma for `kpkeDecrypt`, assembling `mOut = kPkeDecryptSpec dkPke ct`. -/
+public theorem kpkeDecrypt_exit
+    (dkPke : Vector UInt8 dkPkeBytes) (ct : Vector UInt8 ctBytes) (mOut : Vector UInt8 seedBytes)
+    (acc accInv v w : Poly Secrecy.secret) (ctSecV : List UInt8)
+    (hacc : polyCoeffs acc = (List.range 3).foldl (fun a j =>
+      polyAddSpec a (mulNttsSpec
+        (byteDecode12Spec ((dkPke.toList.drop (poly12Bytes * j)).take poly12Bytes))
+        (nttSpec (decodeDecompress10Spec ((ct.toList.drop (poly10Bytes * j)).take poly10Bytes))))) zeroPolySpec)
+    (hinv : polyCoeffs accInv = invNttSpec (polyCoeffs acc))
+    (hv_slice : ctSecV = (ct.toList.drop ctVOff).take poly4Bytes)
+    (hv : polyCoeffs v = decodeDecompress4Spec ctSecV)
+    (hw : polyCoeffs w = polySubSpec (polyCoeffs v) (polyCoeffs accInv))
+    (hm : mOut.toList = encodeCompress1Spec (polyCoeffs w)) :
+    mOut.toList = kPkeDecryptSpec dkPke.toList ct.toList := by
+  unfold kPkeDecryptSpec
+  rw [hm, hw, hv, hv_slice, hinv, hacc, ← foldl_finRange3_eq_range3]
 
 end Millipede.Lib.Crypto.MlKem

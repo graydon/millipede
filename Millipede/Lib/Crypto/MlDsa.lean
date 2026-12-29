@@ -1092,6 +1092,34 @@ private theorem decompose_tail_u64 (r a1 twoG : UInt64) (hr : r.toNat < qNat)
         Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt (by omega)]
       split <;> omega
 
+private theorem u64_mul_add_shr (t m b sh : UInt64)
+    (hsum : t.toNat * m.toNat + b.toNat < 2 ^ 64) (hsh : sh.toNat < 64) :
+    ((t * m + b) >>> sh).toNat = (t.toNat * m.toNat + b.toNat) / 2 ^ sh.toNat := by
+  rw [UInt64.toNat_shiftRight, UInt64.toNat_add, UInt64.toNat_mul,
+    Nat.mod_eq_of_lt (by omega : t.toNat * m.toNat < 2 ^ 64), Nat.mod_eq_of_lt hsum,
+    Nat.mod_eq_of_lt hsh, Nat.shiftRight_eq_div_pow]
+
+private theorem decompose_finish (r a1 twoG : UInt64) (g : Nat) (hr : r.toNat < qNat)
+    (hg : g = 95232 ∨ g = 261888) (htwoG : twoG.toNat = 2 * g)
+    (ha1 : a1.toNat = (decomposeSpec r.toNat g).high)
+    (hlow : (if 4190208 < (r.toNat : Int) - (a1.toNat : Int) * twoG.toNat then
+        (r.toNat : Int) - (a1.toNat : Int) * twoG.toNat - qNat
+      else (r.toNat : Int) - (a1.toNat : Int) * twoG.toNat) = (decomposeSpec r.toNat g).low) :
+    let raw := r - a1 * twoG
+    let wrapMask := (0 : UInt64) - ((qHalf - raw) >>> 63)
+    a1.toNat = (decomposeSpec r.toNat g).high ∧
+      (bitsToInt64 (raw - (q &&& wrapMask))).toInt = (decomposeSpec r.toNat g).low := by
+  have hdec := decompose_correct r.toNat g hr hg
+  have htwoG' : twoG.toNat = 190464 ∨ twoG.toNat = 523776 := by rcases hg with rfl | rfl <;> omega
+  have ha1B : a1.toNat ≤ 44 := by
+    rw [ha1]; have h1 := hdec.1; unfold qNat at h1; rcases hg with rfl | rfl <;> omega
+  have hlo : -(twoG.toNat / 2 : Int) ≤ (r.toNat : Int) - (a1.toNat : Int) * twoG.toNat ∧
+      (r.toNat : Int) - (a1.toNat : Int) * twoG.toNat < qNat := by
+    have hh := hdec.2.1; unfold qNat at hr hlow hh ⊢
+    rw [← hlow] at hh; rw [htwoG] at hh ⊢
+    rcases hg with rfl | rfl <;> (split at hh <;> omega)
+  exact ⟨ha1, (decompose_tail_u64 r a1 twoG hr htwoG' ha1B hlo).trans hlow⟩
+
 private theorem decompose_u64 (r gamma2 : UInt64) (hr : r.toNat < qNat)
     (hg : gamma2.toNat = 95232 ∨ gamma2.toNat = 261888) :
     let t := (r + 127) >>> 7
@@ -1108,117 +1136,46 @@ private theorem decompose_u64 (r gamma2 : UInt64) (hr : r.toNat < qNat)
   have ht : ((r + 127) >>> 7).toNat = (r.toNat + 127) / 128 := by
     rw [UInt64.toNat_shiftRight, UInt64.toNat_add, show (127 : UInt64).toNat = 127 from rfl,
       Nat.mod_eq_of_lt (by omega), show (7 : UInt64).toNat % 64 = 7 by decide,
-          Nat.shiftRight_eq_div_pow]
+      Nat.shiftRight_eq_div_pow]
   have htLe : (r.toNat + 127) / 128 ≤ 65472 := by omega
   by_cases hg95 : gamma2 = 95232
   · rw [hg95]
     simp only [beq_self_eq_true, ↓reduceIte, show (95232 : UInt64).toNat = 95232 from rfl]
     let q0 := (((r + 127) >>> 7) * 11275 + 8388608) >>> 24
-    have hmulLt : ((r + 127) >>> 7).toNat * 11275 < 2 ^ 64 := by
-      rw [ht]
-      exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_right 11275 htLe) (by decide)
-    have hmulEq : (((r + 127) >>> 7) * 11275).toNat = (r.toNat + 127) / 128 * 11275 := by
-      rw [UInt64.toNat_mul, show (11275 : UInt64).toNat = 11275 from rfl, Nat.mod_eq_of_lt hmulLt,
-        ht]
-    have haddLt : (r.toNat + 127) / 128 * 11275 + 8388608 < 2 ^ 64 :=
-      Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.mul_le_mul_right 11275 htLe) 8388608)
-          (by decide)
     have hq0 : q0.toNat = ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) / 2 ^ 24 := by
-      dsimp only [q0]
-      rw [UInt64.toNat_shiftRight, UInt64.toNat_add, hmulEq,
-        show (8388608 : UInt64).toNat = 8388608 from rfl, Nat.mod_eq_of_lt haddLt,
-        show (24 : UInt64).toNat % 64 = 24 by decide, Nat.shiftRight_eq_div_pow]
-    have hct := decompose_ct_95232_eq r.toNat hr
-    have hdec := decompose_correct r.toNat 95232 hr (Or.inl rfl)
-    dsimp only [qNat] at hct hdec
+      have h := u64_mul_add_shr ((r + 127) >>> 7) 11275 8388608 24
+        (by rw [ht]; exact Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.mul_le_mul_right _ htLe) _) (by decide))
+        (by decide)
+      rw [ht] at h; exact h
     have hq0B : q0.toNat ≤ 44 := by
-      rw [hq0]
-      have hm := Nat.div_add_mod ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) (2 ^ 24)
-      have h128 := Nat.div_add_mod (r.toNat + 127) 128
-      omega
+      rw [hq0]; have := Nat.mul_le_mul_right 11275 htLe; omega
     have hbit : (((43 : UInt64) - q0) >>> 63).toNat = if q0.toNat < 44 then 0 else 1 := by
       rw [UInt64.toNat_shiftRight, UInt64.toNat_sub, show (43 : UInt64).toNat = 43 from rfl,
         show (63 : UInt64).toNat % 64 = 63 by decide, Nat.shiftRight_eq_div_pow]
       split
       · rw [show 2 ^ 64 - q0.toNat + 43 = 43 - q0.toNat + 1 * 2 ^ 64 by omega,
-          Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt (by omega)]
-        omega
-      · rw [Nat.mod_eq_of_lt (by omega)]
-        omega
-    let a1Nat := if ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) / 2 ^ 24 < 44 then
-        ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) / 2 ^ 24 else 0
-    have ha1Eq : (q0 &&& ~~~((0 : UInt64) - ((43 : UInt64) - q0) >>> 63)).toNat = a1Nat := by
-      rw [u64_and_not_mask _ (by
-        rw [hbit]
-        split <;> simp), hbit, hq0]
-      dsimp only [a1Nat]
-      split <;> simp [*]
-    have ha1Lt : a1Nat < 44 := by
-      dsimp only [a1Nat]
-      rw [hct.1]
-      exact hdec.1
-    have hlo : -95232 ≤ (r.toNat : Int) - (a1Nat : Int) * 190464 ∧
-        (r.toNat : Int) - (a1Nat : Int) * 190464 < qNat := by
-      have hh := hdec.2.1
-      dsimp only [qNat]
-      rw [← hct.2] at hh
-      dsimp only [a1Nat]
-      split at hh <;> omega
-    have hlo' : -((190464 : UInt64).toNat / 2 : Int) ≤ (r.toNat : Int) -
-        ((q0 &&& ~~~((0 : UInt64) - ((43 : UInt64) - q0) >>> 63)).toNat : Int) *
-            (190464 : UInt64).toNat ∧
-        (r.toNat : Int) - ((q0 &&& ~~~((0 : UInt64) - ((43 : UInt64) - q0) >>> 63)).toNat : Int) *
-          (190464 : UInt64).toNat < qNat := by
-      rw [ha1Eq]
-      exact hlo
-    have htail := decompose_tail_u64 r _ 190464 hr (Or.inl rfl) (by
-      rw [ha1Eq]
-      omega) hlo'
-    refine ⟨
-      by
-        rw [ha1Eq]
-        exact hct.1,
-      ?_⟩
-    rw [htail, ha1Eq]
-    exact hct.2
-  · have hg26 : gamma2.toNat = 261888 := by
-      rcases hg with h1 | h2
-      · exact absurd (UInt64.toNat_inj.mp h1) hg95
-      · exact h2
+          Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt (by omega)]; omega
+      · rw [Nat.mod_eq_of_lt (by omega)]; omega
+    have ha1Eq : (q0 &&& ~~~((0 : UInt64) - ((43 : UInt64) - q0) >>> 63)).toNat =
+        if ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) / 2 ^ 24 < 44 then
+          ((r.toNat + 127) / 128 * 11275 + 2 ^ 23) / 2 ^ 24 else 0 := by
+      rw [u64_and_not_mask _ (by rw [hbit]; split <;> simp), hbit, hq0]; split <;> simp [*]
+    have hct := decompose_ct_95232_eq r.toNat hr
+    exact decompose_finish r _ 190464 95232 hr (Or.inl rfl) rfl (ha1Eq.trans hct.1)
+      (by rw [ha1Eq, show (190464 : UInt64).toNat = 190464 from rfl]; exact hct.2)
+  · have hg26 : gamma2.toNat = 261888 :=
+      hg.resolve_left (fun h => hg95 (UInt64.toNat_inj.mp h))
     have hbeq : (gamma2 == 95232) = false := Bool.eq_false_iff.mpr (fun h => hg95 (beq_iff_eq.mp h))
     simp only [hbeq, Bool.false_eq_true, ↓reduceIte, hg26]
-    have hmulLt : ((r + 127) >>> 7).toNat * 1025 < 2 ^ 64 := by
-      rw [ht]
-      exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_right 1025 htLe) (by decide)
-    have hmulEq : (((r + 127) >>> 7) * 1025).toNat = (r.toNat + 127) / 128 * 1025 := by
-      rw [UInt64.toNat_mul, show (1025 : UInt64).toNat = 1025 from rfl, Nat.mod_eq_of_lt hmulLt, ht]
-    have haddLt : (r.toNat + 127) / 128 * 1025 + 2097152 < 2 ^ 64 :=
-      Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.mul_le_mul_right 1025 htLe) 2097152) (by decide)
     have ha1Nat : ((((r + 127) >>> 7) * 1025 + 2097152) >>> 22 &&& 15).toNat =
         ((r.toNat + 127) / 128 * 1025 + 2 ^ 21) / 2 ^ 22 &&& 15 := by
-      rw [UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.toNat_add, hmulEq,
-        show (2097152 : UInt64).toNat = 2097152 from rfl, Nat.mod_eq_of_lt haddLt,
-        show (22 : UInt64).toNat % 64 = 22 by decide,
-        Nat.shiftRight_eq_div_pow, show (15 : UInt64).toNat = 15 from rfl]
+      rw [UInt64.toNat_and, show (15 : UInt64).toNat = 15 from rfl,
+        u64_mul_add_shr ((r + 127) >>> 7) 1025 2097152 22
+          (by rw [ht]; exact Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.mul_le_mul_right _ htLe) _) (by decide))
+          (by decide), ht]; rfl
     have hct := decompose_ct_261888_eq r.toNat hr
-    have hdec := decompose_correct r.toNat 261888 hr (Or.inr rfl)
-    dsimp only [qNat] at hct hdec
-    have ha1Lt : ((((r + 127) >>> 7) * 1025 + 2097152) >>> 22 &&& 15).toNat < 16 := by
-      rw [ha1Nat, hct.1]
-      exact hdec.1
-    have hlo : -261888 ≤ (r.toNat : Int) -
-        (((((r + 127) >>> 7) * 1025 + 2097152) >>> 22 &&& 15).toNat : Int) * 523776 ∧
-        (r.toNat : Int) -
-            (((((r + 127) >>> 7) * 1025 + 2097152) >>> 22 &&& 15).toNat : Int) * 523776 < qNat := by
-      rw [ha1Nat, hct.1]
-      unfold qNat
-      have := hdec.2.1
-      rw [← hct.2] at this
-      split at this <;> omega
-    have htail := decompose_tail_u64 r _ 523776 hr (Or.inr rfl) (by omega) hlo
-    refine ⟨by rw [ha1Nat, hct.1], ?_⟩
-    rw [htail, ha1Nat]
-    exact hct.2
+    exact decompose_finish r _ 523776 261888 hr (Or.inr rfl) rfl (ha1Nat.trans hct.1)
+      (by rw [ha1Nat, show (523776 : UInt64).toNat = 523776 from rfl]; exact hct.2)
 
 private theorem makeHint_s1_u64 (z : Int64) (r gamma2 : UInt64)
     (h : r.toNat < qNat ∧ (gamma2.toNat = 95232 ∨ gamma2.toNat = 261888) ∧
