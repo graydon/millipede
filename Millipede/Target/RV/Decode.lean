@@ -88,13 +88,13 @@ public def Form.tableOf {W : Type} (shamt6 : Bool) (widths : List W)
   { forms := Form.allOf widths, pattern := Form.patternWith loadPat storePat,
     mask := Form.maskWith shamt6 }
 
-/-- Decode one word using the given form table and shift width. -/
+/-- `decodeWordWith` decodes one 32-bit word using the given form table and shift width. -/
 @[expose]
 public def decodeWordWith {W : Type} (shamtBits : Nat) (table : Backend.FormTable (Form W))
     (word : BitVec 32) : Option (MachInstr W) :=
   (table.find? word).map (·.readWith shamtBits word)
 
-/-- Decode the instruction at the front of `bytes`. -/
+/-- `decodeWith` decodes the instruction at the front of `bytes`. -/
 @[expose]
 public def decodeWith {W : Type} (shamtBits : Nat) (table : Backend.FormTable (Form W))
     (bytes : List UInt8) : Option (MachInstr W) :=

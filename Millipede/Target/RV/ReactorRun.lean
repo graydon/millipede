@@ -650,10 +650,10 @@ private structure StackInfo (config : Loader.LoadConfig) (loaded : Loader.Loaded
 
 /-- `load_stack` gives `StackInfo` for `run`. -/
 private theorem stackInfo_of {spec : TargetSpec} {cfg : LinkTargetSpec spec} {run : HeadlineRun}
-    (assumptions : run.Assumptions cfg.linkTarget.target) : StackInfo run.config run.loaded := by
-  obtain ⟨aligned, sized, hrest⟩ := load_stack (L := cfg.linkTarget) assumptions.loads
-  obtain ⟨hbounds, spEq, writable⟩ := hrest
-  exact ⟨aligned, sized, hbounds.1, spEq, writable⟩
+    (assumptions : run.Assumptions cfg.linkTarget.target) : StackInfo run.config run.loaded :=
+  match load_stack (L := cfg.linkTarget) assumptions.loads with
+  | .intro aligned (.intro sized (.intro (.intro low _) (.intro spEq writable))) =>
+    ⟨aligned, sized, low, spEq, writable⟩
 
 /-- The reactor's root address is 16-byte aligned. -/
 private theorem reactor_rootAligned {spec : TargetSpec} {cfg : LinkTargetSpec spec}

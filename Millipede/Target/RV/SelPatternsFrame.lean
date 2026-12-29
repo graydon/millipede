@@ -23,7 +23,7 @@ open Millipede.Lin (Loc)
 open Millipede.Backend (SelTarget Spot Src regMoves Move)
 
 /-- Decoded components of an accepted `syscallSetupWith` invocation. This is data. -/
-public structure SyscallSetupParts (spec : TargetSpec) where
+private structure SyscallSetupParts (spec : TargetSpec) where
   /-- generic Linux system call number -/
   number : Nat
   /-- argument operands after the system call number -/
@@ -35,7 +35,7 @@ public structure SyscallSetupParts (spec : TargetSpec) where
 
 /-- Evidence relating `SyscallSetupParts` to the `syscallSetupWith` arguments and output code.
 This is proof-only evidence. -/
-public structure SyscallSetupOut (spec : TargetSpec) (args : List Src) (code : List (Instr spec.W))
+private structure SyscallSetupOut (spec : TargetSpec) (args : List Src) (code : List (Instr spec.W))
     (parts : SyscallSetupParts spec) : Prop where
   /-- `args` starts with the immediate system call number followed by `parts.rest` -/
   argsEq : args = .imm parts.number :: parts.rest
@@ -53,7 +53,7 @@ public structure SyscallSetupOut (spec : TargetSpec) (args : List Src) (code : L
 
 /-- An accepted `syscallSetupWith` call starts with a supported immediate system call number of
 matching arity and emits its parallel argument moves followed by the `a7` immediate load. -/
-public theorem syscallSetup_ok (spec : TargetSpec) {ctx : SelCtx} {args : List Src}
+private theorem syscallSetup_ok (spec : TargetSpec) {ctx : SelCtx} {args : List Src}
     {code : List (Instr spec.W)}
     (h : syscallSetupWith spec.xlen spec.nDigits spec.wordWidth ctx args = .ok code) :
     ∃ parts, SyscallSetupOut spec args code parts := by
@@ -111,18 +111,21 @@ public theorem setup_runs (spec : TargetSpec) : spec.target.SetupRunsFor spec.ta
 
 /-! ## Labels -/
 
+/-- Bringing a source operand into a register emits no labels. -/
 @[simp]
 private theorem toReg_noLabel {W : Type} (xlen nDigits : Nat) (wordWidth : W) (scratch : Reg)
     (src : Src) : NoLabel (toRegWith xlen nDigits wordWidth scratch src).code := by
   unfold toRegWith
   split <;> (try split) <;> simp
 
+/-- Adjusting the stack pointer emits no labels. -/
 @[simp]
 public theorem moveSp_noLabel {W : Type} (xlen nDigits : Nat) (down : Bool) (bytes : Nat) :
     NoLabel (moveSpWith (W := W) xlen nDigits down bytes) := by
   unfold moveSpWith
   split <;> (try split) <;> simp
 
+/-- Storing a pattern result back to its destination emits no labels. -/
 @[simp]
 private theorem finish_noLabel {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Spot) :
     NoLabel (finishWith xlen nDigits wordWidth dst) := by simp [finishWith]

@@ -8,16 +8,16 @@ public import Millipede.Backend.FixedCCall
 # Shared laws and machine steps of RISC-V selection
 
 This module proves `SelTarget.Laws` and the machine-level control-transfer steps (`ret_step`,
-`call_step`, `ccall_step`, `hccall_step`, and `trap_step`) once for any RISC-V `LawsSpec`.
+`call_step`, `ccall_step_aux`, and `trap_step`) once for any RISC-V `LawsSpec`.
 
 ## Theorem map
 
 - `fixedAsm_sound` and `placedFixed` connect RISC-V assembly to `Backend.FixedAsm`.
-- `At.step`, `step0`, `plain_step`, `j_step`, `branch_runs`, and `assembledRuns` show that
-  placed machine bytes step identically to `SelTarget.stepCode`.
+- `step0`, `plain_step`, `j_step`, `branch_runs`, and `assembledRuns_aux` show that placed machine
+  bytes step identically to `SelTarget.stepCode`.
 - `execBasic_kept`, `callC_outcome`, `step_kept_law`, and `laws` establish `SelTarget.Laws`.
-- `ret_step`, `call_step`, `ccall_step`, `hccall_step`, and `trap_step` prove the control-flow
-  and syscall machine steps consumed by `SelProof.patternsOf`.
+- `ret_step`, `call_step`, `ccall_step_aux`, and `trap_step` prove the control-flow and syscall
+  machine steps consumed by `SelProof.patternsOf`.
 -/
 
 namespace Millipede.RV
@@ -277,7 +277,7 @@ public structure At {spec : TargetSpec} (ls : LawsSpec spec) (site : AtSite spec
 
 /-- Evidence that `site.instr` sits at `site.pc`, expands without a relocation to `machInstrs`,
 and `site.sub` is in bounds. This is proof-only evidence. -/
-public structure PlainMach {spec : TargetSpec} (ls : LawsSpec spec) (site : AtSite spec)
+private structure PlainMach {spec : TargetSpec} (ls : LawsSpec spec) (site : AtSite spec)
     (machInstrs : List (MachInstr spec.W)) : Prop where
   /-- `site.fn.instrs[site.pc]` is `site.instr` -/
   get : site.fn.instrs[site.pc]? = some site.instr
@@ -311,7 +311,7 @@ private theorem placed_lt_xlen {spec : TargetSpec} (ls : LawsSpec spec) {site : 
 
 /-- At sub-instruction `site.sub` of an instruction without a relocation, the machine executes
 `machInstrs[site.sub]`. -/
-public theorem At.step {spec : TargetSpec} {ls : LawsSpec spec} {site : AtSite spec}
+private theorem At.step {spec : TargetSpec} {ls : LawsSpec spec} {site : AtSite spec}
     {machInstrs : List (MachInstr spec.W)} (at_ : At ls site) (pm : PlainMach ls site machInstrs) :
     step spec.xlen spec.wBytes spec.wordWidth spec.wordBytes spec.decodeBytes site.fn.env
         site.state =
@@ -605,10 +605,11 @@ private theorem branch_runs {spec : TargetSpec} (ls : LawsSpec spec) (b : Branch
     simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf, bind, Except.bind] at h
   | ok found =>
     obtain ⟨taken, hholds, hstep⟩ := Option.bind_eq_some_iff.mp hstep
-    obtain ⟨lv, hl, hrest⟩ := Option.bind_eq_some_iff.mp hholds
-    obtain ⟨rv, hr, htakenEq⟩ := Option.bind_eq_some_iff.mp hrest
-    have htaken : Cond.eval spec.xlen b.cond lv rv = taken := Option.some.inj htakenEq
-    subst htaken
+    cases hl : b.state.get b.lhs <;> cases hr : b.state.get b.rhs <;>
+      simp only [hl, hr, bind, Option.bind_none, Option.bind_some, pure, Option.some.injEq,
+        reduceCtorEq] at hholds
+    rename_i lv rv
+    subst hholds
     have hmach :
       (ls.fixedAsm (asmLong ls b.fn.instrs)).machInstrsAt b.fn.asm.labels
           (.branch b.cond b.lhs b.rhs b.label) (b.fn.asm.offsets.getD b.pc 0) =
@@ -701,13 +702,21 @@ private theorem assembledRuns_aux {spec : TargetSpec} (ls : LawsSpec spec) (a : 
         (plain_step ls (site := ⟨a.fn, a.state, a.pc, 0, _⟩)
           ⟨req.placed, req.running, req.pcAt, hget, rfl, hafter⟩)
 
+/-- Invariants preserved by a plain RISC-V instruction. This is proof-only evidence. -/
+public structure BasicKept {spec : TargetSpec} (state after : MachState spec.xlen) : Prop where
+  /-- world events are unchanged -/
+  world : after.world = state.world
+  /-- exit status is unchanged -/
+  exitStatus : after.exitStatus = state.exitStatus
+  /-- memory regions and read-only bytes are unchanged -/
+  mem : SelTarget.MemKept state.mem after.mem
+
 /-- A plain instruction keeps the world, the exit status, the regions, and every read-only byte.
 -/
 public theorem execBasic_kept {spec : TargetSpec} {state after : MachState spec.xlen}
     {next : BitVec spec.xlen} {instr : Instr spec.W}
     (h : execBasic spec.xlen spec.wBytes state next instr = some after) :
-    after.world = state.world ∧
-      after.exitStatus = state.exitStatus ∧ SelTarget.MemKept state.mem after.mem := by
+    BasicKept state after := by
   cases instr with
   | label
   | j
@@ -716,21 +725,23 @@ public theorem execBasic_kept {spec : TargetSpec} {state after : MachState spec.
   | ecall => cases h
   | store width src base
     off =>
-    simp only [execBasic, MachState.store, Option.bind_eq_bind, Option.pure_def,
-      Option.bind_eq_some_iff] at h
-    obtain ⟨_, -, h1⟩ := h
-    obtain ⟨_, h2, h3⟩ := h1
-    obtain ⟨_, -, h4⟩ := h2
-    obtain ⟨_, hs, hmem⟩ := h4
-    cases Option.some.inj hmem
-    cases Option.some.inj h3
-    exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hs⟩
-  | reg op dst lhs
-    rhs =>
-    simp only [execBasic, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff] at h
-    obtain ⟨_, -, h1⟩ := h
-    obtain ⟨_, -, h2⟩ := h1
-    cases Option.some.inj h2
+    simp only [execBasic, MachState.store, bind, pure] at h
+    cases hv : state.get src with
+    | none => simp [hv] at h
+    | some v =>
+      cases ha : state.addr base off with
+      | none => simp [hv, ha] at h
+      | some a =>
+        cases hs : storeWord state.mem (spec.wBytes width) a v with
+        | none => simp [hv, ha, hs] at h
+        | some m =>
+          simp only [hv, ha, hs, Option.bind_some, Option.some.injEq] at h
+          subst h
+          exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hs⟩
+  | reg op dst lhs rhs =>
+    simp only [execBasic, bind, pure] at h
+    cases hl : state.get lhs <;> cases hr : state.get rhs <;> simp [hl, hr] at h
+    subst h
     exact ⟨by simp, by simp, ⟨by simp, fun _ _ => by simp⟩⟩
   | imm op dst src imm
   | slli dst src shamt
@@ -744,10 +755,14 @@ public theorem execBasic_kept {spec : TargetSpec} {state after : MachState spec.
     cases Option.some.inj h
     exact ⟨by simp, by simp, ⟨by simp, fun _ _ => by simp⟩⟩
 
+/-- `Reg.ofNum` inverts `Reg.num` on every RISC-V register. -/
 private theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
 
+/-- Every RISC-V register number is strictly below 32. -/
 private theorem regNum_lt_32 (r : Reg) : r.num < 32 := by cases r <;> decide
 
+/-- A Boolean predicate that holds on `Reg.ofNum 0` through `Reg.ofNum 31` holds on all registers.
+-/
 private theorem reg_all {p : Reg → Bool} (h : (List.range 32).all (fun i => p (Reg.ofNum i)) = true)
     (r : Reg) : p r = true := by
   rw [← Reg.ofNum_num r]
@@ -791,15 +806,29 @@ public theorem callC_outcome {spec : TargetSpec} {params : CallCParams spec}
           state.returned
             (if params.entry.hiddenResult then { outcome with results := [] } else outcome)
             params.nextPc := by
-  simp only [callC, bind, Option.bind_eq_some_iff, pure] at h
-  obtain ⟨_, _, h1⟩ := h
-  split at h1
-  · cases h1
-  obtain ⟨regArgs, _, h2⟩ := Option.bind_eq_some_iff.mp h1
-  obtain ⟨stackArgs, _, h3⟩ := Option.bind_eq_some_iff.mp h2
-  obtain ⟨outcome, hcall, hret⟩ := Option.bind_eq_some_iff.mp h3
-  cases hret
-  exact ⟨regArgs ++ stackArgs, outcome, hcall, rfl⟩
+  simp only [callC, bind, pure] at h
+  cases hsp : state.get .sp with
+  | none => simp [hsp] at h
+  | some sp =>
+    simp only [hsp, Option.bind_some] at h
+    split at h
+    · cases h
+    cases hreg : (cArgRegs.take params.entry.arity).mapM state.get with
+    | none => simp [hreg] at h
+    | some regArgs =>
+      cases hstk :
+        (List.range (params.entry.arity - cArgRegs.length)).mapM fun i =>
+          state.load spec.wBytes spec.wordWidth .sp (spec.wordBytes * (i : Nat) : Int) with
+      | none => simp [hreg, hstk] at h
+      | some stackArgs =>
+        cases hcall :
+          _root_.Millipede.cCallMeaning params.env.oracle params.entry state.world
+            (regArgs ++ stackArgs) state.mem with
+        | none => simp [hreg, hstk, hcall] at h
+        | some outcome =>
+          simp only [hreg, hstk, hcall, Option.bind_some, Option.some.injEq] at h
+          subst h
+          exact ⟨regArgs ++ stackArgs, outcome, hcall, rfl⟩
 
 /-- One step of the RISC-V machine keeps memory regions and every read-only byte. -/
 private theorem step_kept_law {spec : TargetSpec} (env : MachEnv) (state next : MachState spec.xlen)
@@ -819,7 +848,7 @@ private theorem step_kept_law {spec : TargetSpec} (env : MachEnv) (state next : 
         simp [hp] at hexec
       cases hexec
       exact SelTarget.MemKept.of_perform hp
-    all_goals exact (execBasic_kept hexec).2.2
+    all_goals exact (execBasic_kept hexec).mem
   | jalRel _ _ =>
     simp only [exec] at hexec
     split at hexec
@@ -829,13 +858,10 @@ private theorem step_kept_law {spec : TargetSpec} (env : MachEnv) (state next : 
       split <;> exact SelTarget.MemKept.of_cCallMeaning hc
     · cases hexec
       exact ⟨by simp, fun _ _ => by simp⟩
-  | branchRel cond lhs rhs
-    offset =>
-    simp only [exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at hexec
-    obtain ⟨_, -, hrest⟩ := hexec
-    obtain ⟨_, -, hfinal⟩ := hrest
-    cases hfinal
+  | branchRel cond lhs rhs offset =>
+    simp only [exec, bind, pure] at hexec
+    cases hl : state.get lhs <;> cases hr : state.get rhs <;> simp [hl, hr] at hexec
+    subst hexec
     exact SelTarget.MemKept.refl _
 
 /-- RISC-V's machine and registers obey `SelTarget.Laws`. -/
@@ -852,8 +878,8 @@ public theorem laws {spec : TargetSpec} (ls : LawsSpec spec) : spec.target.Laws 
     cases instr <;> simp [TargetSpec.target] at h
     rcases h with ⟨rfl, rfl⟩
     rfl
-  case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).2.1
-  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2.2
+  case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).exitStatus
+  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).mem
   case step_kept => exact step_kept_law
   case assembledRuns =>
     exact fun env placement instrs asm state pc next placed running pcAt stepped =>
@@ -932,6 +958,20 @@ public structure RetStepOut {spec : TargetSpec} (site : AtSite spec) (retAddr sp
   world : spec.target.world next = spec.target.world site.state
   /-- the machine remains running -/
   running : spec.target.exitStatus next = none
+
+/-- `RetStepOut` unpacks into the conjunction required by `SelTarget.Patterns.ret_step`. -/
+public theorem RetStepOut.toPost {spec : TargetSpec} {site : AtSite spec}
+    {retAddr sp : BitVec spec.xlen} {next : MachState spec.xlen}
+    (out : RetStepOut site retAddr sp next) :
+    spec.target.step site.fn.env site.state = some next ∧
+      spec.target.pc next = retAddr ∧
+      spec.target.regs next spec.target.sp =
+        some (sp + BitVec.ofNat spec.xlen spec.target.retBytes) ∧
+      (∀ r, r ≠ spec.target.sp → spec.target.regs next r = spec.target.regs site.state r) ∧
+      spec.target.mem next = spec.target.mem site.state ∧
+      spec.target.undef next = spec.target.undef site.state ∧
+      spec.target.world next = spec.target.world site.state ∧ spec.target.exitStatus next = none :=
+  ⟨out.stepped, out.pc, out.sp, out.otherRegs, out.mem, out.undef, out.world, out.running⟩
 
 /-- At `ret`, the machine branches to the even address in `ra` and changes nothing else. -/
 public theorem ret_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite spec}
@@ -1084,6 +1124,27 @@ public structure CallStepOut {spec : TargetSpec} (ct : CallTarget spec)
   world : spec.target.world next = spec.target.world ct.site.state
   /-- the machine remains running -/
   running : spec.target.exitStatus next = none
+
+/-- `CallStepOut` unpacks into the conjunction required by `SelTarget.Patterns.call_step`. -/
+public theorem CallStepOut.toPost {spec : TargetSpec} {ct : CallTarget spec}
+    {next : MachState spec.xlen} (out : CallStepOut ct next) :
+    spec.target.step ct.site.fn.env ct.site.state = some next ∧
+      spec.target.pc next = BitVec.ofNat spec.xlen ct.callee ∧
+      spec.target.regs next spec.target.sp =
+        some (ct.sp - BitVec.ofNat spec.xlen spec.target.retBytes) ∧
+      spec.target.retAt next (ct.site.fn.addr (ct.site.pc + 1)) ∧
+      (∀ hiddenResult r,
+        r ∈ spec.target.kit.conv.argRegs hiddenResult ∨ r ∈ spec.target.keptRegs →
+          spec.target.regs next r = spec.target.regs ct.site.state r) ∧
+      (∀ a,
+        inRange (ct.sp.toNat - spec.target.retBytes) spec.target.retBytes a = false →
+          (spec.target.mem next).bytes a = (spec.target.mem ct.site.state).bytes a) ∧
+      (spec.target.mem next).regions = (spec.target.mem ct.site.state).regions ∧
+      (∀ a, spec.target.undef next a = false) ∧
+      spec.target.world next = spec.target.world ct.site.state ∧
+      spec.target.exitStatus next = none :=
+  ⟨out.stepped, out.pc, out.sp, out.retAt, out.keptRegs, out.memBytes, out.regions, out.defined,
+    out.world, out.running⟩
 
 /-- At a call to a non-C symbol, `jal ra` jumps to `ct.callee` with the return address in `ra`. -/
 public theorem call_step {spec : TargetSpec} (ls : LawsSpec spec) {ct : CallTarget spec}
@@ -1264,13 +1325,20 @@ public structure CCallStepReq {spec : TargetSpec} (d : CCallStepData spec) : Pro
   /-- `d.meaning` succeeds with `d.outcome` -/
   meaningOk : d.meaning (spec.target.world d.site.state) d.args d.linMem = some d.outcome
 
+/-- Registers and status preserved by `MachState.returned`. This is proof-only evidence. -/
+private structure ReturnedRegsOk {spec : TargetSpec} (state : MachState spec.xlen)
+    (sp pc' : BitVec spec.xlen) (o : CallOutcome spec.xlen) : Prop where
+  /-- the returned state remains running -/
+  running : (state.returned o pc').exitStatus = none
+  /-- `sp` keeps its value `sp` -/
+  sp : (state.returned o pc').get .sp = some sp
+  /-- every callee-saved register keeps its pre-call value -/
+  saved : ∀ r ∈ Reg.s0 :: regConv.calleeSaved, (state.returned o pc').get r = state.get r
+
 /-- `MachState.returned` keeps `exitStatus`, `sp`, and every callee-saved register intact. -/
 private theorem returned_regs_preserved {spec : TargetSpec} {state : MachState spec.xlen}
     {sp pc' : BitVec spec.xlen} (running : state.exitStatus = none) (spAt : state.get .sp = some sp)
-    (o : CallOutcome spec.xlen) :
-    (state.returned o pc').exitStatus = none ∧
-      (state.returned o pc').get .sp = some sp ∧
-      ∀ r ∈ Reg.s0 :: regConv.calleeSaved, (state.returned o pc').get r = state.get r :=
+    (o : CallOutcome spec.xlen) : ReturnedRegsOk state sp pc' o :=
   ⟨(returned_exitStatus state o pc').trans running,
     (returned_get state o pc' (by decide : Reg.sp ∉ callerSavedRegs)).trans spAt, fun r hr =>
     returned_get state o pc'
@@ -1323,7 +1391,8 @@ public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCal
       simp only [hhid, Bool.false_eq_true, ite_false]
       have hk := hkept machOut
       exact
-        SelTarget.ExitOk.of_cCall spec.target rfl req.view hmeaning machine rfl hk.1 hk.2.1 hk.2.2
+        SelTarget.ExitOk.of_cCall spec.target rfl req.view hmeaning machine rfl hk.running hk.sp
+          hk.saved
           (fun j h h' =>
             have hj : j < 2 := by
               simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv] using h'
@@ -1334,8 +1403,8 @@ public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCal
       simp only [hhid, ite_true]
       have hk := hkept { machOut with results := [] }
       exact
-        SelTarget.ExitOk.of_cCallHidden spec.target rfl req.view hmeaning machine rfl hk.1 hk.2.1
-          hk.2.2 rfl rfl fun _ => rfl
+        SelTarget.ExitOk.of_cCallHidden spec.target rfl req.view hmeaning machine rfl hk.running
+          hk.sp hk.saved rfl rfl fun _ => rfl
 
 /-- Preconditions for stepping an `ecall` instruction at `site`. This is proof-only evidence. -/
 public structure TrapStepReq {spec : TargetSpec} (site : AtSite spec)
@@ -1360,6 +1429,10 @@ public structure TrapStepReq {spec : TargetSpec} (site : AtSite spec)
 proof-only evidence. -/
 public structure TrapContinueOut {spec : TargetSpec} (site : AtSite spec)
     (outcome : CallOutcome spec.xlen) (next final : MachState spec.xlen) : Prop where
+  /-- the post-syscall state remains running -/
+  nextRunning : spec.target.exitStatus next = none
+  /-- `pc` advances to `site.fn.addr (site.pc + 1)` -/
+  nextPc : spec.target.pc next = site.fn.addr (site.pc + 1)
   /-- `trapPost` runs straight from `next` to `final` -/
   straight : spec.target.Straight spec.target.kit.trapPost next final
   /-- `resultScratch` holds the syscall result word -/
@@ -1395,9 +1468,25 @@ public structure TrapStepOut {spec : TargetSpec} (site : AtSite spec)
   /-- a non-exiting syscall advances `pc` and runs `trapPost` with `TrapContinueOut` -/
   continues :
     linuxSyscallExits (vals.headD 0).toNat = false →
-      spec.target.exitStatus next = none ∧
-        spec.target.pc next = site.fn.addr (site.pc + 1) ∧
-        ∃ final, TrapContinueOut site outcome next final
+      ∃ final, TrapContinueOut site outcome next final
+
+/-- `TrapContinueOut` unpacks into the post-`trapPost` conjunction required by
+`SelTarget.Patterns.trap_step`. -/
+public theorem TrapContinueOut.toPost {spec : TargetSpec} {site : AtSite spec}
+    {outcome : CallOutcome spec.xlen} {next final : MachState spec.xlen}
+    (cont : TrapContinueOut site outcome next final) :
+    spec.target.Straight spec.target.kit.trapPost next final ∧
+      spec.target.regs final spec.target.kit.resultScratch = outcome.results.head? ∧
+      (∀ r,
+        r ∉ spec.target.kit.saveOrder →
+          r ∉ spec.target.kit.conv.scratch →
+          spec.target.regs final r = spec.target.regs site.state r) ∧
+      (∀ r, (spec.target.regs site.state r).isSome → (spec.target.regs final r).isSome) ∧
+      spec.target.mem final = outcome.mem ∧
+      (∀ a, spec.target.undef final a = false) ∧
+      spec.target.world final = outcome.world ∧ spec.target.exitStatus final = none :=
+  ⟨cont.straight, cont.result, cont.kept, cont.defRegs, cont.mem, cont.defined, cont.world,
+    cont.running⟩
 
 /-- Helper proving `TrapContinueOut` for the `addi t5, a0, 0` instruction in `trapPost` after a
 non-exiting system call. -/
@@ -1422,7 +1511,9 @@ private theorem trap_continue_out {spec : TargetSpec} {site : AtSite spec}
       exitStatus }
   refine ⟨next.setReg scratch0 (outcome.results.headD 0), ?_⟩
   refine
-    { straight :=
+    { nextRunning := hexit
+      nextPc := rfl
+      straight :=
         SelTarget.Straight.cons (t := spec.target) (.imm .addi scratch0 .a0 0) [] next
           (next.setReg scratch0 (outcome.results.headD 0))
           (next.setReg scratch0 (outcome.results.headD 0)) rfl
@@ -1490,6 +1581,6 @@ public theorem trap_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite
               none := by
             simp at hexit
             simp [hexit]
-          exact ⟨hexitNone, rfl, trap_continue_out (perform_results req.performed) hexitNone⟩ }⟩
+          exact trap_continue_out (perform_results req.performed) hexitNone }⟩
 
 end Millipede.RV

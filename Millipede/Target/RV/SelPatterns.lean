@@ -88,7 +88,7 @@ public theorem TargetSpec.xlen_pos (spec : TargetSpec) : 0 < spec.xlen := by
   rcases spec.xlen_eq with hx | hx <;> omega
 
 /-- The word size in bytes of any RISC-V target specification is positive. -/
-public theorem TargetSpec.wordBytes_pos (spec : TargetSpec) : 0 < spec.wordBytes := by
+private theorem TargetSpec.wordBytes_pos (spec : TargetSpec) : 0 < spec.wordBytes := by
   rw [spec.wordBytes_eq]
   rcases spec.xlen_eq with hx | hx <;> omega
 
@@ -102,66 +102,88 @@ public theorem TargetSpec.wordBytes_lt_2048 (spec : TargetSpec) : spec.wordBytes
   have hle := spec.wordBytes_le_8
   omega
 
+/-- The word bit width of `spec.target` is `spec.xlen`. -/
 @[simp]
 public theorem TargetSpec.target_wordBits (spec : TargetSpec) : spec.target.wordBits = spec.xlen :=
   rfl
 
+/-- The word byte size of `spec.target` is `spec.wordBytes`. -/
 @[simp]
 public theorem TargetSpec.target_wordBytes (spec : TargetSpec) :
     spec.target.wordBytes = spec.wordBytes := by
   simp [Backend.SelTarget.wordBytes, spec.wordBytes_eq]
 
+/-- Register reads on `spec.target` use `MachState.get`. -/
 @[simp]
 public theorem TargetSpec.target_regs (spec : TargetSpec) : spec.target.regs = MachState.get :=
   rfl
 
+/-- Memory projection on `spec.target` returns `state.mem`. -/
 @[simp]
 public theorem TargetSpec.target_mem (spec : TargetSpec) (state : MachState spec.xlen) :
     spec.target.mem state = state.mem :=
   rfl
 
+/-- No byte is undefined in the RISC-V machine model. -/
 @[simp]
 public theorem TargetSpec.target_undef (spec : TargetSpec) (state : MachState spec.xlen)
     (addr : Nat) : spec.target.undef state addr = false :=
   rfl
 
+/-- World projection on `spec.target` returns `state.world`. -/
 @[simp]
 public theorem TargetSpec.target_world (spec : TargetSpec) (state : MachState spec.xlen) :
     spec.target.world state = state.world :=
   rfl
 
+/-- Exit status projection on `spec.target` returns `state.exitStatus`. -/
 @[simp]
 public theorem TargetSpec.target_exitStatus (spec : TargetSpec) (state : MachState spec.xlen) :
     spec.target.exitStatus state = state.exitStatus :=
   rfl
 
+/-- The stack pointer register of `spec.target` is `Reg.sp`. -/
 @[simp]
 public theorem TargetSpec.target_sp (spec : TargetSpec) : spec.target.sp = .sp :=
   rfl
 
+/-- The frame pointer register of `spec.target` is `Reg.s0`. -/
 @[simp]
 public theorem TargetSpec.target_fp (spec : TargetSpec) : spec.target.fp = .s0 :=
   rfl
 
+/-- The selection kit of `spec.target` is `spec.kit`. -/
 @[simp]
 public theorem TargetSpec.target_kit (spec : TargetSpec) : spec.target.kit = spec.kit :=
   rfl
 
+/-- Single-instruction execution on `spec.target` uses `execBasic`. -/
 @[simp]
 public theorem TargetSpec.target_exec (spec : TargetSpec) (state : MachState spec.xlen)
     (instr : Instr spec.W) :
     spec.target.exec state instr = execBasic spec.xlen spec.wBytes state state.pc instr :=
   rfl
 
+/-- Evidence that an allocatable register is neither `zero`, `sp`, nor a scratch register. This is
+proof-only evidence. -/
+public structure AllocatableReg (r : Reg) : Prop where
+  /-- the register is not hardwired to zero -/
+  notZero : r ≠ .zero
+  /-- the register is not the stack pointer -/
+  notSp : r ≠ .sp
+  /-- the register is not a scratch register -/
+  notScratch : r ∉ regConv.scratch
+
 /-- An allocatable register is neither `zero`, `sp`, nor any scratch register. -/
-public theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
-    r ≠ .zero ∧ r ≠ .sp ∧ r ∉ regConv.scratch := by
-  simpa [and_assoc] using
-    List.all_eq_true.mp
-      (by decide :
-        regConv.allocatable.all (fun r => r != .zero && r != .sp && !regConv.scratch.contains r) =
-          true)
-      r h
+public theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) : AllocatableReg r := by
+  have hall : r ≠ .zero ∧ r ≠ .sp ∧ r ∉ regConv.scratch := by
+    simpa [and_assoc] using
+      List.all_eq_true.mp
+        (by decide :
+          regConv.allocatable.all (fun r => r != .zero && r != .sp && !regConv.scratch.contains r) =
+            true)
+        r h
+  exact ⟨hall.1, hall.2.1, hall.2.2⟩
 
 /-- Evidence that register `r` can be written as a general destination without touching `zero` or
 `sp`. This is proof-only evidence. -/
@@ -178,7 +200,7 @@ public structure ScratchReg (r : Reg) : Prop where
   isScratch : r = .t5 ∨ r = .t6
 
 /-- Every operand scratch register is writable. -/
-public theorem ScratchReg.writable {r : Reg} (h : ScratchReg r) : WritableReg r := by
+private theorem ScratchReg.writable {r : Reg} (h : ScratchReg r) : WritableReg r := by
   rcases h.isScratch with rfl | rfl <;> exact ⟨by decide, by decide⟩
 
 /-! ## Runs of straight code -/
@@ -236,7 +258,7 @@ public structure ImmStep.Ok {spec : TargetSpec} (step : ImmStep spec)
   notSp : step.dst ≠ .sp
 
 /-- Specification of a single load instruction step. This is data. -/
-public structure LoadStep (spec : TargetSpec) where
+private structure LoadStep (spec : TargetSpec) where
   /-- memory width to load -/
   width : spec.W
   /-- destination register -/
@@ -341,7 +363,7 @@ public theorem imm {spec : TargetSpec} {state : MachState spec.xlen} {step : Imm
     rfl (by simp [execBasic, ok.srcHeld]) ok.notSp
 
 /-- Executing a single load instruction writes only `step.dst`. -/
-public theorem load {spec : TargetSpec} {state : MachState spec.xlen} {step : LoadStep spec}
+private theorem load {spec : TargetSpec} {state : MachState spec.xlen} {step : LoadStep spec}
     (hload : state.load spec.wBytes step.width step.base step.offset = some step.value)
     (notSp : step.dst ≠ .sp) :
     Runs spec [.load step.width step.dst step.base step.offset] [step.dst] [] state
@@ -949,7 +971,7 @@ private theorem moveTo_core {spec : TargetSpec} {state : MachState spec.xlen}
   | reg d =>
     rw [hdst] at dstOk
     have w : WritableReg d :=
-      dstOk.elim (fun ok => ⟨(allocatable_ne ok).1, (allocatable_ne ok).2.1⟩)
+      dstOk.elim (fun ok => ⟨(allocatable_ne ok).notZero, (allocatable_ne ok).notSp⟩)
         (fun h => by
           rw [h]
           exact ⟨show Reg.t5 ≠ .zero by decide, show Reg.t5 ≠ .sp by decide⟩)
@@ -1015,18 +1037,22 @@ public theorem moveTo_runs (spec : TargetSpec) : spec.target.MoveToRuns := by
 public def NoLabel {W : Type} (code : List (Instr W)) : Prop :=
   ∀ instr ∈ code, ∀ l, instr ≠ .label l
 
+/-- The empty instruction list contains no labels. -/
 @[simp]
 public theorem noLabel_nil {W : Type} : NoLabel (W := W) [] := by simp [NoLabel]
 
+/-- A cons list contains no labels iff its head is not a label and its tail contains no labels. -/
 @[simp]
 public theorem noLabel_cons {W : Type} (instr : Instr W) (code : List (Instr W)) :
     NoLabel (instr :: code) ↔ (∀ l, instr ≠ .label l) ∧ NoLabel code := by simp [NoLabel]
 
+/-- An appended list contains no labels iff both halves contain no labels. -/
 @[simp]
 public theorem noLabel_append {W : Type} (first second : List (Instr W)) :
     NoLabel (first ++ second) ↔ NoLabel first ∧ NoLabel second := by
   simp [NoLabel, or_imp, forall_and]
 
+/-- A flat-mapped list contains no labels iff every generated sublist contains no labels. -/
 @[simp]
 public theorem noLabel_flatMap {W α : Type} (items : List α) (code : α → List (Instr W)) :
     NoLabel (items.flatMap code) ↔ ∀ item ∈ items, NoLabel (code item) :=
@@ -1034,6 +1060,7 @@ public theorem noLabel_flatMap {W α : Type} (items : List α) (code : α → Li
     let ⟨a, ha, hmem⟩ := List.mem_flatMap.mp hi
     h a ha instr hmem⟩
 
+/-- A conditional instruction list contains no labels iff the selected branch contains no labels. -/
 @[simp]
 public theorem noLabel_ite {W : Type} (c : Prop) [Decidable c] (yes no : List (Instr W)) :
     NoLabel (if c then yes else no) ↔ (c → NoLabel yes) ∧ (¬c → NoLabel no) := by split <;> simp_all
@@ -1045,18 +1072,21 @@ public theorem NoLabel.noLabels {spec : TargetSpec} {code : List (Instr spec.W)}
   cases instr <;> simp [TargetSpec.target] at hctl
   exact none _ mem _ rfl
 
+/-- Constant materialization emits no labels. -/
 @[simp]
 public theorem movImm_noLabel {W : Type} (xlen nDigits : Nat) (dst : Reg) (value : Nat) :
     NoLabel (movImmWith (W := W) xlen nDigits dst value) := by
   simp only [movImmWith]
   split <;> (try split) <;> (try simp) <;> (try split) <;> simp
 
+/-- Address computation emits no labels. -/
 @[simp]
 public theorem addressFor_noLabel {W : Type} (xlen nDigits : Nat) (base : Reg) (offset : Nat) :
     NoLabel (addressForWith (W := W) xlen nDigits base offset).code := by
   unfold addressForWith
   split <;> simp
 
+/-- Word movement emits no labels. -/
 @[simp]
 public theorem moveTo_noLabel {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Spot)
     (src : Src) : NoLabel (moveToWith xlen nDigits wordWidth dst src) := by

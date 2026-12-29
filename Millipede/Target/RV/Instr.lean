@@ -11,10 +11,9 @@ parameterized by the memory-access width type (`Flat.Width` for RV64, `RV32.MemW
 
 namespace Millipede.RV
 
-/-- A register, by its name in the standard calling convention, in the order of its number:
-`zero`, the return address `ra`, the stack pointer `sp`, the global and thread pointers `gp` and
-`tp`, the temporaries `t0` to `t6`, the saved registers `s0` to `s11`, of which `s0` is the frame
-pointer, and the argument registers `a0` to `a7`. -/
+/-- `Reg` enumerates the 32 RISC-V registers in encoding order, naming `zero`, `ra`, `sp`, `gp`,
+`tp`, temporaries `t0` to `t6`, saved registers `s0` to `s11` with `s0` as the frame pointer, and
+argument registers `a0` to `a7`. -/
 public inductive Reg where
   | zero
   | ra
@@ -64,7 +63,7 @@ public def Reg.ofNum (n : Nat) : Reg :=
 public inductive Cond where
   /-- `beq`, equal -/
   | eq
-  /-- `bne`, not equal -/
+  /-- `bne`, unequal -/
   | ne
   /-- `bltu`, unsigned lower -/
   | ltu
@@ -91,7 +90,7 @@ public inductive RegOp where
   | sll
   /-- `srl`, a logical right shift by the low XLEN-log2 bits of the second operand -/
   | srl
-  /-- `sltu`: 1 when the first operand is below the second, unsigned, else 0 -/
+  /-- `sltu` returns 1 when the first operand is below the second unsigned, and 0 otherwise -/
   | sltu
   /-- `mul`, the low XLEN bits of the product -/
   | mul
@@ -103,7 +102,7 @@ public inductive RegOp where
   | remu
   /-- `sra`, an arithmetic right shift by the low XLEN-log2 bits of the second operand -/
   | sra
-  /-- `slt`: 1 when the first operand is below the second, signed, else 0 -/
+  /-- `slt` returns 1 when the first operand is below the second signed, and 0 otherwise -/
   | slt
   /-- `div`, signed division truncating toward zero, which gives all ones for a zero divisor -/
   | div
@@ -115,7 +114,8 @@ public inductive RegOp where
 public inductive ImmOp where
   | addi
   | xori
-  /-- `sltiu`: 1 when the register is below the sign-extended immediate, unsigned, else 0 -/
+  /-- `sltiu` returns 1 when the register is below the sign-extended immediate unsigned, and 0
+  otherwise -/
   | sltiu
   deriving DecidableEq, Repr, Inhabited
 
@@ -130,7 +130,7 @@ public inductive Instr (W : Type) where
   | imm (op : ImmOp) (dst src : Reg) (imm : Int)
   /-- `slli dst, src, shamt` -/
   | slli (dst src : Reg) (shamt : Nat)
-  /-- `lui dst, imm`: `dst := imm * 4096`, `imm` signed 20-bit -/
+  /-- `lui dst, imm` sets `dst` to `imm * 4096` for a signed 20-bit immediate `imm` -/
   | lui (dst : Reg) (imm : Int)
   /-- a load of `width` bytes at `base + offset` -/
   | load (width : W) (dst base : Reg) (offset : Int)

@@ -36,14 +36,14 @@ public def Shape.mask (shape : Shape) : BitVec 32 :=
 public def Form.all : List Form :=
   RV.Form.allOf [.w1, .w2, .w4]
 
-/-- The load opcode/funct3 pattern for each width on RV32 (`lbu`, `lhu`, `lw`). -/
+/-- `loadPattern` returns the RV32 opcode and `funct3` bits for `lbu`, `lhu`, and `lw`. -/
 @[expose]
 public def loadPattern : MemWidth → BitVec 32
   | .w1 => 0x00004003
   | .w2 => 0x00005003
   | .w4 => 0x00002003
 
-/-- The store opcode/funct3 pattern for each width on RV32 (`sb`, `sh`, `sw`). -/
+/-- `storePattern` returns the RV32 opcode and `funct3` bits for `sb`, `sh`, and `sw`. -/
 @[expose]
 public def storePattern : MemWidth → BitVec 32
   | .w1 => 0x00000023
@@ -53,7 +53,7 @@ public def storePattern : MemWidth → BitVec 32
 public abbrev Form.shape (form : Form) : Shape :=
   RV.Form.shape form
 
-/-- The bits a form fixes, as its word holds them: the opcode, `funct3` and `funct7`. -/
+/-- `Form.pattern` returns the fixed opcode, `funct3`, and `funct7` bits of a form. -/
 @[expose]
 public def Form.pattern : Form → BitVec 32 :=
   RV.Form.patternWith loadPattern storePattern

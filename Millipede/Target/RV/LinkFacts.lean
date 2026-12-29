@@ -97,8 +97,10 @@ public theorem step_events_of (spec : TargetSpec) {env : MachEnv} {state next : 
             | rfl
             | exact absurd rfl isEcall
         rw [plain] at executed
-        obtain ⟨world, exit, -⟩ := execBasic_kept (spec := spec) executed
-        exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
+        have kept := execBasic_kept (spec := spec) executed
+        exact
+          ⟨[], by rw [kept.world, List.append_nil],
+            stepEvents_nil (by rw [kept.exitStatus, running])⟩
     | jalRel rd offset =>
       simp only [exec] at executed
       split at executed
@@ -115,12 +117,10 @@ public theorem step_events_of (spec : TargetSpec) {env : MachEnv} {state next : 
       · simp only [pure, Option.some.injEq] at executed
         subst executed
         exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
-    | branchRel cond lhs rhs
-      offset =>
-      simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
-      obtain ⟨_, -, hrest⟩ := executed
-      obtain ⟨_, -, hnext⟩ := hrest
-      subst hnext
+    | branchRel cond lhs rhs offset =>
+      simp only [exec, bind, pure] at executed
+      cases hl : state.get lhs <;> cases hr : state.get rhs <;> simp [hl, hr] at executed
+      subst executed
       exact ⟨[], by simp, stepEvents_nil running⟩
 
 /-- Target-specific link configuration paired with a `TargetSpec`. This is data. -/

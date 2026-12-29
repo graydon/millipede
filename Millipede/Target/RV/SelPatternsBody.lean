@@ -63,10 +63,10 @@ private theorem locOk_spot {spec : TargetSpec} {ctx : SelCtx} {loc : Loc Reg}
     have h := allocatable_ne ok
     exact
       { dstOk := .inl ok
-        resultWritable := ⟨h.1, h.2.1⟩
+        resultWritable := ⟨h.notZero, h.notSp⟩
         notScratch := fun _ e => by
           cases e
-          exact h.2.2 }
+          exact h.notScratch }
   | stack n =>
     have hwb := spec.wordBytes_le_8
     have hspill := ctx.frame.spill_below_data n ok
@@ -89,7 +89,7 @@ private theorem toReg_not_mem (spec : TargetSpec) {scratch : Reg} {src : Src}
     (toRegWith spec.xlen spec.nDigits spec.wordWidth scratch src).reg ∉ regs := fun mem => by
   have other := others _ mem
   rcases src with (r | _) | _
-  · exact (allocatable_ne (regOk r rfl)).2.2 (mem_scratch spec other.1)
+  · exact (allocatable_ne (regOk r rfl)).notScratch (mem_scratch spec other.1)
   · exact other.2 rfl
   · simp only [toRegWith] at other
     split at other
@@ -1127,12 +1127,6 @@ public theorem load_runs_site {spec : TargetSpec} (site : spec.target.PatSite)
 /-- Inputs to `store_runs_site` bundle the memory width, address and source operands, offset, emitted
 code, entry words, and updated memory. This is data. -/
 public structure StoreSiteTask (spec : TargetSpec) where
-  /-- selection context -/
-  ctx : SelCtx
-  /-- stack pointer at the bottom of the frame body -/
-  base : BitVec spec.xlen
-  /-- entry machine state -/
-  state : MachState spec.xlen
   /-- Flat memory width -/
   width : Width
   /-- Lin address operand -/
@@ -1150,34 +1144,35 @@ public structure StoreSiteTask (spec : TargetSpec) where
   /-- expected memory after the store -/
   mem : Memory
 
-/-- Preconditions for `store_runs_site`. This is proof-only evidence. -/
-public structure StoreSiteTask.Ready {spec : TargetSpec} (task : StoreSiteTask spec) : Prop where
+/-- Preconditions for `store_runs_site` at `site`. This is proof-only evidence. -/
+public structure StoreSiteTask.Ready {spec : TargetSpec} (site : spec.target.PatSite)
+    (task : StoreSiteTask spec) : Prop where
   /-- `kit.store` accepts the store and produces `task.code` -/
   selected :
-    spec.target.kit.store task.ctx task.width (task.ctx.src task.addr) task.offset
-        (task.ctx.src task.src) =
+    spec.target.kit.store site.ctx task.width (site.ctx.src task.addr) task.offset
+        (site.ctx.src task.src) =
       .ok task.code
-  /-- `task.state` lies in the frame body -/
-  body : spec.target.InBody task.base task.ctx.frame.stackBytes task.state
+  /-- `site.state` lies in the frame body -/
+  body : spec.target.InBody site.base site.ctx.frame.stackBytes site.state
   /-- `task.addr` is accepted by the frame -/
-  addrOk : spec.target.OperandOk task.ctx.frame task.addr
+  addrOk : spec.target.OperandOk site.ctx.frame task.addr
   /-- `task.src` is accepted by the frame -/
-  srcOk : spec.target.OperandOk task.ctx.frame task.src
+  srcOk : spec.target.OperandOk site.ctx.frame task.src
   /-- `task.addr` holds `task.addrVal` -/
-  addrHeld : spec.target.srcValue task.state (task.ctx.src task.addr) = some task.addrVal
+  addrHeld : spec.target.srcValue site.state (site.ctx.src task.addr) = some task.addrVal
   /-- `task.src` holds `task.srcVal` -/
-  srcHeld : spec.target.srcValue task.state (task.ctx.src task.src) = some task.srcVal
+  srcHeld : spec.target.srcValue site.state (site.ctx.src task.src) = some task.srcVal
   /-- `storeWord` updates memory to `task.mem` -/
   stored :
-    storeWord (spec.target.mem task.state) task.width.bytes (effectiveAddr task.addrVal task.offset)
+    storeWord (spec.target.mem site.state) task.width.bytes (effectiveAddr task.addrVal task.offset)
         task.srcVal =
       some task.mem
 
-/-- Postcondition of a selected store pattern. This is proof-only evidence. -/
-public structure StorePatOut {spec : TargetSpec} (task : StoreSiteTask spec)
-    (next : MachState spec.xlen) : Prop where
-  /-- the store code runs straight from `task.state` to `next` -/
-  straight : spec.target.Straight task.code task.state next
+/-- Postcondition of a selected store pattern at `site`. This is proof-only evidence. -/
+public structure StorePatOut {spec : TargetSpec} (site : spec.target.PatSite)
+    (task : StoreSiteTask spec) (next : MachState spec.xlen) : Prop where
+  /-- the store code runs straight from `site.state` to `next` -/
+  straight : spec.target.Straight task.code site.state next
   /-- memory matches `task.mem` -/
   memEq : spec.target.mem next = task.mem
   /-- no byte is marked undefined -/
@@ -1185,27 +1180,37 @@ public structure StorePatOut {spec : TargetSpec} (task : StoreSiteTask spec)
   /-- only scratch registers were modified -/
   regWrites :
     ∃ regs,
-      spec.target.RegWrites regs task.state next ∧ ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch
+      spec.target.RegWrites regs site.state next ∧ ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch
+
+/-- `StorePatOut` unpacks into the conjunction required by `SelTarget.Patterns.store_runs`. -/
+public theorem StorePatOut.toPost {spec : TargetSpec} {site : spec.target.PatSite}
+    {task : StoreSiteTask spec} {next : MachState spec.xlen} (out : StorePatOut site task next) :
+    spec.target.Straight task.code site.state next ∧
+      spec.target.mem next = task.mem ∧
+      (∀ a, spec.target.undef next a = false) ∧
+      ∃ regs,
+        spec.target.RegWrites regs site.state next ∧ ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch :=
+  ⟨out.straight, out.memEq, out.defined, out.regWrites⟩
 
 /-- Executing a selected store updates memory to `task.mem` and modifies only scratch registers. -/
-public theorem store_runs_site {spec : TargetSpec} (task : StoreSiteTask spec)
-    (ready : task.Ready) : ∃ next, StorePatOut task next := by
+public theorem store_runs_site {spec : TargetSpec} (site : spec.target.PatSite)
+    (task : StoreSiteTask spec) (ready : task.Ready site) : ∃ next, StorePatOut site task next := by
   have hcode := ready.selected
   simp only [TargetSpec.target, TargetSpec.kit, kitWith, bind, Except.bind, pure,
     Except.pure] at hcode
-  cases htw : spec.toWidth task.ctx task.width with
+  cases htw : spec.toWidth site.ctx task.width with
   | error e => simp [htw] at hcode
   | ok mw =>
     simp only [htw, Except.ok.injEq] at hcode
     obtain ⟨writable, hmemEq⟩ := SelTarget.storeWord_some.mp ready.stored
     obtain ⟨both, twoOut⟩ :=
-      toReg_two ⟨.t6, .t5, task.ctx.src task.src, task.ctx.src task.addr, task.srcVal, task.addrVal⟩
+      toReg_two ⟨.t6, .t5, site.ctx.src task.src, site.ctx.src task.addr, task.srcVal, task.addrVal⟩
         { scratch := .inr ⟨rfl, rfl⟩
           lhsReg := operandOk_reg ready.srcOk
           rhsReg := operandOk_reg ready.addrOk
           lhsHeld := ready.srcHeld
           rhsHeld := ready.addrHeld }
-    have hmem : both.mem = task.state.mem := twoOut.ran.writes.mem_eq
+    have hmem : both.mem = site.state.mem := twoOut.ran.writes.mem_eq
     have hw := spec.toWidth_bytes htw
     have hwritable :
       both.mem.writable (task.addrVal + BitVec.ofNat spec.xlen task.offset).toNat (spec.wBytes mw) =
@@ -1214,8 +1219,8 @@ public theorem store_runs_site {spec : TargetSpec} (task : StoreSiteTask spec)
       exact writable
     obtain ⟨next, store, memNext⟩ :=
       storeAt_runs
-        ⟨mw, (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (task.ctx.src task.addr)).reg,
-          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (task.ctx.src task.src)).reg,
+        ⟨mw, (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (site.ctx.src task.addr)).reg,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (site.ctx.src task.src)).reg,
           task.addrVal, task.srcVal, task.offset⟩
         { baseNotT4 := toReg_not_mem spec (operandOk_reg ready.addrOk) (by decide)
           srcNotT4 := toReg_not_mem spec (operandOk_reg ready.srcOk) (by decide)

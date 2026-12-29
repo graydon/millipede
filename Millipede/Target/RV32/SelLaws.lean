@@ -21,9 +21,11 @@ public def lawsSpec : RV.LawsSpec spec where
   decode_encodeBytes h rest := decode_encodeBytes h rest
   jal_field h := jal_field h
 
+/-- RV32's machine and registers satisfy `SelTarget.Laws`. -/
 public theorem laws : target.Laws :=
   RV.laws lawsSpec
 
+/-- The RV32 fixed-width assembler is sound for both short and long branch modes. -/
 public theorem fixedAsm_sound (long : Bool) : (fixedAsm long).Sound :=
   RV.fixedAsm_sound lawsSpec long
 

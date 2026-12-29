@@ -21,16 +21,18 @@ open Millipede.Backend (MoveKit SelKit InReg wordOf regMoves)
 public abbrev Spot :=
   Backend.Spot Reg
 
-/-- A source of a word: a spot, or an immediate taken modulo `2^xlen`. -/
+/-- A `Src` is either a spot or an immediate taken modulo `2^xlen`. -/
 public abbrev Src :=
   Backend.Src Spot
 
-/-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
+/-- `scratch0` is the first scratch register for operands or results not in a register, and breaks
+move cycles. -/
 @[expose]
 public def scratch0 : Reg :=
   .t5
 
-/-- The second scratch register: a second operand, or a move between two frame words. -/
+/-- `scratch1` is the second scratch register for a second operand or a move between two frame
+words. -/
 @[expose]
 public def scratch1 : Reg :=
   .t6
@@ -57,9 +59,9 @@ public def low12 (value : Int) : Int :=
 public def digits11 (nDigits : Nat) (word : Nat) : List Nat :=
   ((List.range nDigits).reverse.map fun i => word / 2 ^ (11 * i) % 2 ^ 11).dropWhile (· == 0)
 
-/-- Build a constant in a register: `addi` from `zero` when it fits a signed 12-bit immediate,
-`lui` and `addi` when it fits a signed 32-bit number, and otherwise its digits in base `2^11`,
-each shifted in with `slli` and added with `addi`. -/
+/-- `movImmWith` materializes a constant in a register using `addi` from `zero` when it fits a
+signed 12-bit immediate, `lui` and `addi` when it fits a signed 32-bit number, and otherwise its
+digits in base `2^11` shifted in with `slli` and added with `addi`. -/
 @[expose]
 public def movImmWith {W : Type} (xlen nDigits : Nat) (dst : Reg) (value : Nat) : List (Instr W) :=
   let word : Nat := wordOf value xlen
@@ -86,7 +88,8 @@ public structure Addressed (W : Type) where
   /-- the offset from the base -/
   offset : Int
 
-/-- Address `base + offset`, computing it into `t4` when the offset does not fit 12 signed bits. -/
+/-- `addressForWith` addresses `base + offset`, computing the base into `t4` when the offset does
+not fit 12 signed bits. -/
 @[expose]
 public def addressForWith {W : Type} (xlen nDigits : Nat) (base : Reg) (offset : Nat) :
     Addressed W :=
@@ -97,21 +100,22 @@ public def addressForWith {W : Type} (xlen nDigits : Nat) (base : Reg) (offset :
         movImmWith xlen nDigits addrScratch offset ++ [.reg .add addrScratch base addrScratch],
       base := addrScratch, offset := 0 }
 
-/-- Load the word of the frame at `offset` from `sp` into `dst`. -/
+/-- `loadSlotWith` loads the frame word at `offset` from `sp` into `dst`. -/
 @[expose]
 public def loadSlotWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Reg) (offset : Nat) :
     List (Instr W) :=
   let at_ := addressForWith xlen nDigits .sp offset
   at_.code ++ [.load wordWidth dst at_.base at_.offset]
 
-/-- Store `src` to the word of the frame at `offset` from `sp`. -/
+/-- `storeSlotWith` stores `src` to the frame word at `offset` from `sp`. -/
 @[expose]
 public def storeSlotWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (src : Reg)
     (offset : Nat) : List (Instr W) :=
   let at_ := addressForWith xlen nDigits .sp offset
   at_.code ++ [.store wordWidth src at_.base at_.offset]
 
-/-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot. -/
+/-- `moveSpWith` adjusts `sp` by `bytes`, down when `down` holds, going through `t4` when `addi`
+cannot encode the offset. -/
 @[expose]
 public def moveSpWith {W : Type} (xlen nDigits : Nat) (down : Bool) (bytes : Nat) :
     List (Instr W) :=
@@ -124,8 +128,8 @@ public def moveSpWith {W : Type} (xlen nDigits : Nat) (down : Bool) (bytes : Nat
 
 /-! ## Moves -/
 
-/-- Move a word from `src` to `dst`. A move from memory to memory or of a nonzero immediate to
-memory goes through `t6`, and a move of a spot to itself is no code. -/
+/-- `moveToWith` moves a word from `src` to `dst`, going through `t6` for memory-to-memory or
+nonzero immediate-to-memory moves and emitting nothing for a self-move. -/
 @[expose]
 public def moveToWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Spot) (src : Src) :
     List (Instr W) :=
@@ -144,8 +148,8 @@ public def moveToWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Spo
     else
       movImmWith xlen nDigits scratch1 value ++ storeSlotWith xlen nDigits wordWidth scratch1 offset
 
-/-- Bring a source into a register: a register source stays where it is, the constant 0 is
-`zero`, and any other source is loaded into `scratch`. -/
+/-- `toRegWith` brings a source into a register, leaving register sources in place, using `zero` for
+the constant 0, and loading any other source into `scratch`. -/
 @[expose]
 public def toRegWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (scratch : Reg) :
     Src → InReg Reg (Instr W)
@@ -155,18 +159,19 @@ public def toRegWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (scratch : 
     else { code := moveToWith xlen nDigits wordWidth (.reg scratch) src, reg := scratch }
   | src => { code := moveToWith xlen nDigits wordWidth (.reg scratch) src, reg := scratch }
 
-/-- How RISC-V moves words: through `t6` into a frame word. -/
+/-- `movesWith` configures RISC-V word moves through `t6` into frame words. -/
 @[expose]
 public def movesWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) : MoveKit Reg (Instr W) :=
   { conv := regConv, moveScratch := scratch1, moveTo := moveToWith xlen nDigits wordWidth }
 
-/-- The register a pattern computes in: the destination's, or `t5` for one in memory. -/
+/-- `resultReg` returns the destination's register when it is a register, or `t5` for a memory
+destination. -/
 @[expose]
 public def resultReg : Spot → Reg
   | .reg r => r
   | .slot _ => scratch0
 
-/-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
+/-- `finishWith` stores the result held in `resultReg dst` back to `dst` at the end of a pattern. -/
 @[expose]
 public def finishWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (dst : Spot) :
     List (Instr W) :=
@@ -204,8 +209,8 @@ public def divRemOpOf : BinOp → Option RegOp
   | .srem => some .rem
   | _ => none
 
-/-- The immediate that adds the constant `rhs` for `op`, when there is one: the constant itself
-for an addition and its negation for a subtraction, when `addi` can take it. -/
+/-- `addImm?` returns the signed 12-bit `addi` immediate for adding or subtracting a small constant
+`rhs`, or `none` when `addi` does not apply. -/
 @[expose]
 public def addImmOfWith (xlen : Nat) (op : BinOp) (rhs : Src) : Option Int :=
   match op, rhs with
@@ -234,8 +239,9 @@ public def binOpCodeWith {W : Type} (rol32Code : Reg → Reg → Reg → List (I
       | .rol32 => rol32Code target lhs rhs
       | _ => [.reg .sltu target lhs rhs]
 
-/-- The pattern of a binary operation: the operands into registers, the operation, and the result
-to the destination. An addition or subtraction of a small constant takes `addi`. -/
+/-- `selectBinWith` selects a binary operation by bringing its operands into registers, emitting the
+operation, and moving the result to the destination, using `addi` for a small constant add or
+subtract. -/
 @[expose]
 public def selectBinWith {W : Type} (xlen nDigits : Nat) (wordWidth : W)
     (rol32Code : Reg → Reg → Reg → List (Instr W)) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
@@ -309,15 +315,15 @@ public def syscallSetupWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (ctx
     (movesWith xlen nDigits wordWidth).parallelMove scratch0 (regMoves syscallArgRegs (args.drop 1))
   return argCode ++ movImmWith xlen nDigits .a7 native
 
-/-- The start of the prologue: push the frame record of `s0` and `ra` and point `s0` at the
-caller's `sp`. -/
+/-- `pushRecordWith` pushes the frame record of `s0` and `ra` and points `s0` at the caller's `sp`.
+-/
 @[expose]
 public def pushRecordWith {W : Type} (wordWidth : W) (wordBytes : Nat) : List (Instr W) :=
   [.imm .addi .sp .sp (-16), .store wordWidth .s0 .sp 0, .store wordWidth .ra .sp wordBytes,
     .imm .addi .s0 .sp 16]
 
-/-- The head of the prologue: push the frame record, point `s0` at the caller's `sp`, reserve the
-rest of the frame and save the callee-saved registers the function writes at its top. -/
+/-- `enterWith` emits the prologue head, pushing the frame record, pointing `s0` at the caller's
+`sp`, reserving the rest of the frame, and saving written callee-saved registers at its top. -/
 @[expose]
 public def enterWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (wordBytes : Nat)
     (frame : Frame) : List (Instr W) :=
@@ -326,8 +332,8 @@ public def enterWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (wordBytes 
     frame.savedRegs.zipIdx.flatMap
       (fun (r, i) => storeSlotWith xlen nDigits wordWidth r (frame.bodyBytes + wordBytes * i))
 
-/-- The epilogue but its return: restore the saved registers, release the frame and pop its
-record. -/
+/-- `leaveWith` emits the epilogue before `ret`, restoring saved registers, releasing the frame, and
+popping its record. -/
 @[expose]
 public def leaveWith {W : Type} (xlen nDigits : Nat) (wordWidth : W) (wordBytes : Nat)
     (frame : Frame) : List (Instr W) :=

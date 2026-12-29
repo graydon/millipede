@@ -36,9 +36,11 @@ public def spec : RV.TargetSpec where
     cases h
     rfl
 
+/-- `RV64.target` is definitionally equal to `spec.target`. -/
 public theorem target_eq : target = spec.target :=
   rfl
 
+/-- `RV64.kit` is definitionally equal to `spec.kit`. -/
 public theorem kit_eq : kit = spec.kit :=
   rfl
 
@@ -97,6 +99,7 @@ public abbrev loadSlot_runs :=
 public abbrev toReg_runs :=
   @RV.toReg_runs spec
 
+/-- RV64 moves satisfy `SelTarget.MoveToRuns`. -/
 public theorem moveTo_runs : target.MoveToRuns :=
   RV.moveTo_runs spec
 
@@ -106,6 +109,7 @@ public abbrev NoLabel :=
 public abbrev NoLabel.noLabels :=
   @RV.NoLabel.noLabels spec
 
+/-- An RV64 move defines no label. -/
 public theorem moveTo_noLabels (dst : Spot) (src : Src) :
     target.NoLabels (target.kit.moveTo dst src) :=
   RV.moveTo_noLabels spec dst src

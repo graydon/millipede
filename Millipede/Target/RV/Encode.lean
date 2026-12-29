@@ -16,7 +16,8 @@ namespace Millipede.RV
 
 open Millipede.Backend (immField simmField scaledField wordBytes)
 
-/-- A machine instruction: plain, never a label, jump, branch or call, or a jump or branch. -/
+/-- A machine instruction is either a plain instruction, a relative jump, or a relative conditional
+branch. -/
 public inductive MachInstr (W : Type) where
   /-- an instruction other than a label, jump, branch or call -/
   | plain (instr : Instr W)
@@ -28,27 +29,29 @@ public inductive MachInstr (W : Type) where
 
 /-! ## Shapes and forms -/
 
-/-- Where a form's fields lie: five-bit `rd` at bit 7, `rs1` at bit 15 and `rs2` at bit 20. -/
+/-- Instruction shapes specify where fields lie, with five-bit `rd` at bit 7, `rs1` at bit 15, and
+`rs2` at bit 20. -/
 public inductive Shape where
-  /-- R: `rd`, `rs1` and `rs2` -/
+  /-- R format with `rd`, `rs1`, and `rs2` -/
   | r
-  /-- I: `rd`, `rs1` and a 12-bit immediate at bit 20 -/
+  /-- I format with `rd`, `rs1`, and a 12-bit immediate at bit 20 -/
   | i
-  /-- the I format of a shift: `rd`, `rs1` and a 5-bit or 6-bit amount at bit 20 -/
+  /-- shift I format with `rd`, `rs1`, and a 5-bit or 6-bit amount at bit 20 -/
   | shift
-  /-- S: `rs1`, `rs2` and a 12-bit immediate in bits 7 to 11 and 25 to 31 -/
+  /-- S format with `rs1`, `rs2`, and a 12-bit immediate in bits 7 to 11 and 25 to 31 -/
   | s
-  /-- B: `rs1`, `rs2` and a 12-bit offset in halfwords in bits 7 to 11 and 25 to 31 -/
+  /-- B format with `rs1`, `rs2`, and a 12-bit offset in halfwords in bits 7 to 11 and 25 to 31 -/
   | b
-  /-- U: `rd` and a 20-bit immediate at bit 12 -/
+  /-- U format with `rd` and a 20-bit immediate at bit 12 -/
   | u
-  /-- J: `rd` and a 20-bit offset in halfwords in bits 12 to 31 -/
+  /-- J format with `rd` and a 20-bit offset in halfwords in bits 12 to 31 -/
   | j
-  /-- no field -/
+  /-- format with no operand fields -/
   | fixed
   deriving DecidableEq, Repr
 
-/-- The bits of a shape's fields; `shamt6` selects a 6-bit shift field (`RV64`) or 5-bit (`RV32`). -/
+/-- `Shape.fieldsWith` returns the bit mask of a shape's fields; `shamt6` selects a 6-bit shift
+field on RV64 or a 5-bit shift field on RV32. -/
 @[expose]
 public def Shape.fieldsWith (shamt6 : Bool) : Shape → BitVec 32
   | .r => 0x01FF8F80
@@ -65,7 +68,8 @@ public def Shape.fieldsWith (shamt6 : Bool) : Shape → BitVec 32
 public def Shape.maskWith (shamt6 : Bool) (shape : Shape) : BitVec 32 :=
   ~~~(shape.fieldsWith shamt6)
 
-/-- A form: one instruction, with its operation, width or condition where several share a shape. -/
+/-- A `Form` identifies one encoded instruction together with its operation, memory width, or branch
+condition. -/
 public inductive Form (W : Type) where
   | reg (op : RegOp)
   | imm (op : ImmOp)
@@ -168,14 +172,14 @@ public def packShift {k : Nat} (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt 
     BitVec 32 :=
   pattern ||| place rd 7 ||| place rs1 15 ||| place shamt 20
 
-/-- The word of shape S: the immediate's bits 4 to 0 at bit 7 and 11 to 5 at bit 25. -/
+/-- `packS` encodes shape S with immediate bits 4 to 0 at bit 7 and bits 11 to 5 at bit 25. -/
 @[expose]
 public def packS (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| place rs1 15 ||| place rs2 20 ||| place (imm.extractLsb' 0 5) 7 |||
     place (imm.extractLsb' 5 7) 25
 
-/-- The word of shape B, whose field holds bits 12 to 1 of the offset: offset bit 11 at bit 7,
-bits 4 to 1 at bit 8, bits 10 to 5 at bit 25 and bit 12 at bit 31. -/
+/-- `packB` encodes shape B with offset bit 11 at bit 7, bits 4 to 1 at bit 8, bits 10 to 5 at bit
+25, and bit 12 at bit 31. -/
 @[expose]
 public def packB (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| place rs1 15 ||| place rs2 20 ||| place (imm.extractLsb' 10 1) 7 |||
@@ -188,8 +192,8 @@ public def packB (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : 
 public def packU (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place imm 12
 
-/-- The word of shape J, whose field holds bits 20 to 1 of the offset: bits 19 to 12 at bit 12,
-bit 11 at bit 20, bits 10 to 1 at bit 21 and bit 20 at bit 31. -/
+/-- `packJ` encodes shape J with offset bits 19 to 12 at bit 12, bit 11 at bit 20, bits 10 to 1 at
+bit 21, and bit 20 at bit 31. -/
 @[expose]
 public def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place (imm.extractLsb' 11 8) 12 ||| place (imm.extractLsb' 10 1) 20 |||

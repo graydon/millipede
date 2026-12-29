@@ -16,10 +16,6 @@ namespace Millipede.RV64
 public theorem patterns : target.Patterns :=
   RV.patternsOf lawsSpec rol32_runs (fun _ _ _ => by simp [spec, rol32Code])
 
-/-- Combined target laws and pattern soundness for RV64. -/
-public theorem targetProof : target.TargetProof :=
-  RV.targetProof_of lawsSpec rol32_runs (fun _ _ _ => by simp [spec, rol32Code])
-
 /-- The patched bytes of a selected and assembled Lin function on RISC-V 64 realise its Lin meaning
 whenever the symbols it calls realise theirs. -/
 public theorem select_correct : target.SelectCorrect :=

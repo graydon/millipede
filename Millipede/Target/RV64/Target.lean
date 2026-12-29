@@ -17,10 +17,12 @@ public abbrev trapReady :=
 public abbrev target : Backend.SelTarget :=
   RV.targetWith 64 .w8 8 Flat.Width.bytes decode assemble kit
 
+/-- The word width of `RV64.target` is 64 bits. -/
 @[simp]
 public theorem target_wordBits : target.wordBits = 64 :=
   rfl
 
+/-- The word size of `RV64.target` is 8 bytes. -/
 @[simp]
 public theorem target_wordBytes : target.wordBytes = 8 :=
   rfl

@@ -59,7 +59,8 @@ public def Cond.eval (xlen : Nat) (cond : Cond) (lhs rhs : BitVec xlen) : Bool :
 public def syscallArgRegs : List Reg :=
   [.a0, .a1, .a2, .a3, .a4, .a5]
 
-/-- How RISC-V Linux takes a system call: the generic number in `a7`, arguments from `a0`. -/
+/-- The RISC-V Linux system call convention places the generic number in `a7` and arguments starting
+at `a0`. -/
 @[expose]
 public def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .a7, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
@@ -69,13 +70,13 @@ public def syscallAbi : Backend.SyscallAbi Reg :=
 public def cArgRegs : List Reg :=
   [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7]
 
-/-- The registers that a call of C may change, besides those that hold its results: the
-caller-saved registers of the psABI, and the link register. -/
+/-- A C call may overwrite the psABI caller-saved registers and the link register in addition to
+the result registers. -/
 @[expose]
 public def callerSavedRegs : List Reg :=
   [.ra, .t0, .t1, .t2, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t3, .t4, .t5, .t6]
 
-/-- The state of the machine: registers, program counter, memory, the world of events so far, and
+/-- A RISC-V machine state stores registers, the program counter, memory, world events so far, and
 the exit status once the process has ended. This is data. -/
 public structure MachState (xlen : Nat) where
   /-- each register's value, or `none` when it is undefined; `zero` is read through `get` -/
@@ -91,7 +92,7 @@ public structure MachState (xlen : Nat) where
 
 namespace MachState
 
-/-- The value of a register: 0 for `zero`, and otherwise what the state holds. -/
+/-- `MachState.get` returns 0 for `zero` and otherwise the value held in `state.regs`. -/
 @[expose]
 public def get {xlen : Nat} (state : MachState xlen) (reg : Reg) : Option (BitVec xlen) :=
   if reg = .zero then some 0 else state.regs reg
@@ -126,9 +127,9 @@ public def store {xlen : Nat} {W : Type} (wBytes : W → Nat) (state : MachState
   let mem ← storeWord state.mem (wBytes width) (← state.addr base offset) value
   return { state with mem }
 
-/-- The state after a call of C returns to `next` with `outcome`: the result words are in `a0` and
-`a1`, the other caller-saved registers and the link register are undefined, and the memory and the
-events are the outcome's. -/
+/-- `MachState.returned` installs the C call's result words in `a0` and `a1`, clears the other
+caller-saved registers and `ra`, updates `mem` and `world` from `outcome`, and sets `pc` to `next`.
+-/
 @[expose]
 public def returned {xlen : Nat} (state : MachState xlen) (outcome : CallOutcome xlen)
     (next : BitVec xlen) : MachState xlen :=
@@ -141,10 +142,12 @@ public def returned {xlen : Nat} (state : MachState xlen) (outcome : CallOutcome
   { withResults with
     pc := next, mem := outcome.mem, world := outcome.world }
 
+/-- Reading `zero` always yields 0. -/
 @[simp]
 public theorem get_zero {xlen : Nat} (state : MachState xlen) : state.get .zero = some 0 :=
   rfl
 
+/-- `forgetRegs` clears every nonzero register listed in `regs` and leaves all others unchanged. -/
 @[simp]
 public theorem get_forgetRegs {xlen : Nat} (state : MachState xlen) (regs : List Reg) (reg : Reg) :
     (state.forgetRegs regs).get reg =
@@ -152,6 +155,7 @@ public theorem get_forgetRegs {xlen : Nat} (state : MachState xlen) (regs : List
   unfold forgetRegs get
   by_cases hz : reg = .zero <;> by_cases hc : regs.contains reg <;> simp [hz]
 
+/-- `setReg` updates `reg` when `reg` is not `zero` and leaves every other register unchanged. -/
 @[simp]
 public theorem get_setReg {xlen : Nat} (state : MachState xlen) (reg other : Reg)
     (value : BitVec xlen) :
@@ -160,30 +164,35 @@ public theorem get_setReg {xlen : Nat} (state : MachState xlen) (reg other : Reg
   unfold setReg get
   by_cases h : reg = .zero <;> by_cases h' : other = reg <;> simp_all
 
+/-- `setReg` leaves the program counter unchanged. -/
 @[simp]
 public theorem setReg_pc {xlen : Nat} (state : MachState xlen) (reg : Reg) (value : BitVec xlen) :
     (state.setReg reg value).pc = state.pc := by
   unfold setReg
   split <;> rfl
 
+/-- `setReg` leaves memory unchanged. -/
 @[simp]
 public theorem setReg_mem {xlen : Nat} (state : MachState xlen) (reg : Reg) (value : BitVec xlen) :
     (state.setReg reg value).mem = state.mem := by
   unfold setReg
   split <;> rfl
 
+/-- `setReg` leaves world events unchanged. -/
 @[simp]
 public theorem setReg_world {xlen : Nat} (state : MachState xlen) (reg : Reg)
     (value : BitVec xlen) : (state.setReg reg value).world = state.world := by
   unfold setReg
   split <;> rfl
 
+/-- `setReg` leaves the exit status unchanged. -/
 @[simp]
 public theorem setReg_exitStatus {xlen : Nat} (state : MachState xlen) (reg : Reg)
     (value : BitVec xlen) : (state.setReg reg value).exitStatus = state.exitStatus := by
   unfold setReg
   split <;> rfl
 
+/-- `setReg_regs` expands the register map produced by `setReg`. -/
 public theorem setReg_regs {xlen : Nat} (state : MachState xlen) (reg : Reg) (value : BitVec xlen) :
     (state.setReg reg value).regs =
       if reg = .zero then state.regs
@@ -191,6 +200,8 @@ public theorem setReg_regs {xlen : Nat} (state : MachState xlen) (reg : Reg) (va
   unfold setReg
   split <;> rfl
 
+/-- Rebuilding a `MachState` with the `regs` of `state.setReg reg value` and the unchanged fields of
+`state` equals `state.setReg reg value`. -/
 @[simp]
 public theorem setReg_withPc {xlen : Nat} (state : MachState xlen) (reg : Reg)
     (value : BitVec xlen) :
@@ -201,6 +212,7 @@ public theorem setReg_withPc {xlen : Nat} (state : MachState xlen) (reg : Reg)
   unfold setReg
   split <;> rfl
 
+/-- Updating `pc` commutes with `setReg`. -/
 public theorem setReg_withPc' {xlen : Nat} (state : MachState xlen) (pc : BitVec xlen) (r : Reg)
     (v : BitVec xlen) : ({ state with pc }.setReg r v) = { state.setReg r v with pc } := by
   unfold setReg
@@ -208,8 +220,7 @@ public theorem setReg_withPc' {xlen : Nat} (state : MachState xlen) (pc : BitVec
 
 end MachState
 
-/-- The environment a machine runs against: executable memory, C entries, system calls and
-oracle. -/
+/-- `MachEnv` bundles the executable memory, C entries, system calls, and oracle for the machine. -/
 public abbrev MachEnv :=
   Backend.MachEnv
 
@@ -252,8 +263,8 @@ public def execPlain (xlen : Nat) {W : Type} (wBytes : W → Nat) (env : MachEnv
         pc := next, mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus }
   | instr => execBasic xlen wBytes state next instr
 
-/-- A call of C at `entry` takes one step: it checks `sp` alignment, reads arguments, runs
-`cCallMeaning`, and returns to `next`. -/
+/-- `callC` checks `sp` alignment, reads register and stack arguments, runs `cCallMeaning`, and
+returns to `next`. -/
 @[expose]
 public def callC (xlen : Nat) {W : Type} (wBytes : W → Nat) (wordWidth : W) (wordBytes : Nat)
     (env : MachEnv) (state : MachState xlen) (entry : CEntry) (next : BitVec xlen) :
@@ -291,7 +302,7 @@ public def fetch {xlen : Nat} {W : Type} (decodeBytes : List UInt8 → Option (M
     (env : MachEnv) (state : MachState xlen) : Option (MachInstr W) :=
   (env.fetchBytes state.mem state.pc).bind decodeBytes
 
-/-- One step of the machine: fetch the instruction at `pc` and run it. -/
+/-- `step` fetches the instruction at `state.pc` and executes it when the process is running. -/
 @[expose]
 public def step (xlen : Nat) {W : Type} (wBytes : W → Nat) (wordWidth : W) (wordBytes : Nat)
     (decodeBytes : List UInt8 → Option (MachInstr W)) (env : MachEnv) (state : MachState xlen) :

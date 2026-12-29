@@ -51,12 +51,12 @@ public def Form.read : Form → BitVec 32 → MachInstr :=
 public abbrev Form.table : Backend.FormTable Form :=
   RV.Form.tableOf true [.w1, .w2, .w4, .w8] loadPattern storePattern
 
-/-- Decode one word: the instruction of the form it matches, if any. -/
+/-- `decodeWord` decodes one word into the instruction of the form it matches, if any. -/
 @[expose]
 public def decodeWord : BitVec 32 → Option MachInstr :=
   RV.decodeWordWith 6 Form.table
 
-/-- Decode the instruction at the front of `bytes`. -/
+/-- `decode` decodes the instruction at the front of `bytes`. -/
 @[expose]
 public def decode : List UInt8 → Option MachInstr :=
   RV.decodeWith 6 Form.table

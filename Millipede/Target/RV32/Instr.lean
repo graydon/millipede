@@ -33,7 +33,7 @@ public abbrev RegOp :=
 public abbrev ImmOp :=
   RV.ImmOp
 
-/-- The width of a memory access on RV32: 1, 2, or 4 bytes. -/
+/-- `MemWidth` enumerates the RV32 memory-access widths of 1, 2, or 4 bytes. -/
 public inductive MemWidth where
   | w1
   | w2
@@ -47,7 +47,7 @@ public def MemWidth.bytes : MemWidth → Nat
   | .w2 => 2
   | .w4 => 4
 
-/-- Convert a `Flat.Width` to an RV32 memory width, refusing 8-byte accesses. -/
+/-- `MemWidth.ofFlat?` converts a `Flat.Width` to an RV32 memory width, refusing 8-byte accesses. -/
 @[expose]
 public def MemWidth.ofFlat? : Flat.Width → Option MemWidth
   | .w1 => some .w1

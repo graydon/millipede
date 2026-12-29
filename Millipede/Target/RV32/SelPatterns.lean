@@ -39,9 +39,11 @@ public def spec : RV.TargetSpec where
     split at h <;> cases h
     exact MemWidth.ofFlat?_bytes ‹_›
 
+/-- `RV32.target` is definitionally equal to `spec.target`. -/
 public theorem target_eq : target = spec.target :=
   rfl
 
+/-- `RV32.kit` is definitionally equal to `spec.kit`. -/
 public theorem kit_eq : kit = spec.kit :=
   rfl
 
@@ -100,6 +102,7 @@ public abbrev loadSlot_runs :=
 public abbrev toReg_runs :=
   @RV.toReg_runs spec
 
+/-- RV32 moves satisfy `SelTarget.MoveToRuns`. -/
 public theorem moveTo_runs : target.MoveToRuns :=
   RV.moveTo_runs spec
 
@@ -109,6 +112,7 @@ public abbrev NoLabel :=
 public abbrev NoLabel.noLabels :=
   @RV.NoLabel.noLabels spec
 
+/-- An RV32 move defines no label. -/
 public theorem moveTo_noLabels (dst : Spot) (src : Src) :
     target.NoLabels (target.kit.moveTo dst src) :=
   RV.moveTo_noLabels spec dst src

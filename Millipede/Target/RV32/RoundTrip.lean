@@ -20,6 +20,7 @@ private abbrev codecSpec : RV.CodecSpec :=
     loadPat := loadPattern
     storePat := storePattern }
 
+/-- Every distinct pair of RV32 instruction forms has disjoint fixed bit patterns. -/
 private theorem Form.all_apart : Form.table.forms.Pairwise Form.table.Apart := by decide
 
 /-- A form's pattern holds no bit of its shape's fields. -/

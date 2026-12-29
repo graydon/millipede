@@ -79,27 +79,12 @@ private theorem runsIn_setSp {spec : TargetSpec} {state : MachState spec.xlen}
       (spIn_of (value := step.after) (by simp)
         (Nat.lt_of_le_of_lt ready.afterIn.leHigh ready.highLt) ready.afterIn))
 
-/-- Outcome of running `moveSpWith` by `bytes` in direction `down` within `[low, low + bytes]`.
-This is proof-only evidence. -/
-public structure MoveSpOut (spec : TargetSpec) (down : Bool) (low bytes : Nat)
-    (state next : MachState spec.xlen) : Prop where
+/-- Outcome of running a stack-pointer adjustment sequence `code` by `bytes` in direction `down`
+within `[low, low + bytes]`. This is proof-only evidence. -/
+public structure MoveSpOut (spec : TargetSpec) (code : List (Instr spec.W)) (down : Bool)
+    (low bytes : Nat) (state next : MachState spec.xlen) : Prop where
   /-- the sequence runs without jumps and keeps `sp` within `[low, low + bytes]` -/
-  runsIn :
-    spec.target.RunsIn low (low + bytes) (moveSpWith spec.xlen spec.nDigits down bytes) state next
-  /-- only `sp` and `t4` are modified, and no memory -/
-  writes : spec.target.Writes [.sp, .t4] [] state next
-  /-- `sp` ends at `low` when moving down or `low + bytes` when moving up -/
-  spHeld : next.get .sp = some (BitVec.ofNat spec.xlen (if down then low else low + bytes))
-
-/-- Outcome of the large-offset `moveSp` sequence via `t4`. This is proof-only evidence. -/
-private structure MoveSpLargeOut (spec : TargetSpec) (down : Bool) (low bytes : Nat)
-    (state next : MachState spec.xlen) : Prop where
-  /-- the large-offset sequence runs without jumps and keeps `sp` within `[low, low + bytes]` -/
-  runsIn :
-    spec.target.RunsIn low (low + bytes)
-      (movImmWith spec.xlen spec.nDigits addrScratch bytes ++
-        [.reg (if down then .sub else .add) .sp .sp addrScratch])
-      state next
+  runsIn : spec.target.RunsIn low (low + bytes) code state next
   /-- only `sp` and `t4` are modified, and no memory -/
   writes : spec.target.Writes [.sp, .t4] [] state next
   /-- `sp` ends at `low` when moving down or `low + bytes` when moving up -/
@@ -110,7 +95,11 @@ from `sp`. -/
 private theorem moveSp_large_runs (spec : TargetSpec) {state : MachState spec.xlen} {down : Bool}
     {low bytes : Nat} (fits : low + bytes < 2 ^ spec.xlen)
     (sp : state.get .sp = some (BitVec.ofNat spec.xlen (if down then low + bytes else low))) :
-    ∃ next : MachState spec.xlen, MoveSpLargeOut spec down low bytes state next := by
+    ∃ next : MachState spec.xlen,
+      MoveSpOut spec
+        (movImmWith spec.xlen spec.nDigits addrScratch bytes ++
+          [.reg (if down then .sub else .add) .sp .sp addrScratch])
+        down low bytes state next := by
   have start : spec.target.SpIn low (low + bytes) state :=
     spIn_of sp (by cases down <;> simp <;> omega) ⟨by cases down <;> simp, by cases down <;> simp⟩
   have afterBounds : SpBounds low (low + bytes) (if down then low else low + bytes) :=
@@ -145,7 +134,8 @@ writing only `sp` and `t4`. -/
 public theorem moveSp_runs (spec : TargetSpec) {state : MachState spec.xlen} {down : Bool}
     {low bytes : Nat} (fits : low + bytes < 2 ^ spec.xlen)
     (sp : state.get .sp = some (BitVec.ofNat spec.xlen (if down then low + bytes else low))) :
-    ∃ next : MachState spec.xlen, MoveSpOut spec down low bytes state next := by
+    ∃ next : MachState spec.xlen,
+      MoveSpOut spec (moveSpWith spec.xlen spec.nDigits down bytes) down low bytes state next := by
   have start : spec.target.SpIn low (low + bytes) state :=
     spIn_of sp (by cases down <;> simp <;> omega) ⟨by cases down <;> simp, by cases down <;> simp⟩
   have afterBounds : SpBounds low (low + bytes) (if down then low else low + bytes) :=
@@ -198,15 +188,20 @@ private def frameCode (spec : TargetSpec) : spec.target.FrameCode :=
     store := storeSlotWith spec.xlen spec.nDigits spec.wordWidth
     load := loadSlotWith spec.xlen spec.nDigits spec.wordWidth }
 
-/-- RISC-V's frame code satisfies `SelTarget.FrameCode.Facts` for both the prologue and epilogue.
--/
-private theorem frameFacts (spec : TargetSpec) : (frameCode spec).Facts :=
+/-- `spec.target.kit.enter` expands to the `frameCode` prologue sequence. -/
+private theorem frameFacts_enter (spec : TargetSpec) (frame : Frame) :
+    spec.target.kit.enter frame =
+      (frameCode spec).moveSp true 16 ++
+        ([spec.target.fp, (frameCode spec).ra].zipIdx.flatMap fun (r, i) =>
+          (frameCode spec).store r (0 + spec.target.wordBytes * i)) ++
+        (frameCode spec).setFp ++
+        (frameCode spec).moveSp true
+          (frame.bodyBytes + spec.target.wordBytes * frame.savedRegs.length) ++
+        (frame.savedRegs.zipIdx).flatMap fun (r, i) =>
+          (frameCode spec).store r (frame.bodyBytes + spec.target.wordBytes * i) := by
   have hwbLt := spec.wordBytes_lt_2048
   have h16m :
     moveSpWith (W := spec.W) spec.xlen spec.nDigits true 16 = [.imm .addi .sp .sp (-16)] := by
-    simp [moveSpWith]
-  have h16p :
-    moveSpWith (W := spec.W) spec.xlen spec.nDigits false 16 = [.imm .addi .sp .sp 16] := by
     simp [moveSpWith]
   have h0s :
     storeSlotWith spec.xlen spec.nDigits spec.wordWidth .s0 0 =
@@ -216,6 +211,27 @@ private theorem frameFacts (spec : TargetSpec) : (frameCode spec).Facts :=
     storeSlotWith spec.xlen spec.nDigits spec.wordWidth .ra spec.wordBytes =
       [.store spec.wordWidth .ra .sp spec.wordBytes] := by
     simp [storeSlotWith, addressForWith, hwbLt]
+  rw [TargetSpec.target_wordBytes]
+  dsimp only [frameCode, TargetSpec.target, TargetSpec.kit, kitWith, enterWith, pushRecordWith]
+  simp only [List.flatMap_cons, List.flatMap_nil, List.zipIdx_cons, List.zipIdx_nil, Nat.mul_zero,
+    Nat.mul_one, Nat.zero_add, List.append_nil]
+  rw [h16m, h0s, h1s]
+  simp only [List.cons_append, List.nil_append]
+
+/-- `spec.target.kit.leave` expands to the `frameCode` epilogue sequence. -/
+private theorem frameFacts_leave (spec : TargetSpec) (frame : Frame) :
+    spec.target.kit.leave frame =
+      (frame.savedRegs.zipIdx).flatMap
+          (fun (r, i) => (frameCode spec).load r (frame.bodyBytes + spec.target.wordBytes * i)) ++
+        (frameCode spec).moveSp false
+          (frame.bodyBytes + spec.target.wordBytes * frame.savedRegs.length) ++
+        (([spec.target.fp, (frameCode spec).ra].zipIdx.flatMap fun (r, i) =>
+            (frameCode spec).load r (0 + spec.target.wordBytes * i)) ++
+          (frameCode spec).moveSp false 16) := by
+  have hwbLt := spec.wordBytes_lt_2048
+  have h16p :
+    moveSpWith (W := spec.W) spec.xlen spec.nDigits false 16 = [.imm .addi .sp .sp 16] := by
+    simp [moveSpWith]
   have h0l :
     loadSlotWith spec.xlen spec.nDigits spec.wordWidth .s0 0 =
       [.load spec.wordWidth .s0 .sp 0] := by
@@ -224,22 +240,18 @@ private theorem frameFacts (spec : TargetSpec) : (frameCode spec).Facts :=
     loadSlotWith spec.xlen spec.nDigits spec.wordWidth .ra spec.wordBytes =
       [.load spec.wordWidth .ra .sp spec.wordBytes] := by
     simp [loadSlotWith, addressForWith, hwbLt]
-  { enter := fun frame _ => by
-      dsimp only
-      rw [TargetSpec.target_wordBytes]
-      dsimp only [frameCode, TargetSpec.target, TargetSpec.kit, kitWith, enterWith, pushRecordWith]
-      simp only [List.flatMap_cons, List.flatMap_nil, List.zipIdx_cons, List.zipIdx_nil,
-        Nat.mul_zero, Nat.mul_one, Nat.zero_add, List.append_nil]
-      rw [h16m, h0s, h1s]
-      simp only [List.cons_append, List.nil_append]
-    leave := fun frame _ => by
-      dsimp only
-      rw [TargetSpec.target_wordBytes]
-      dsimp only [frameCode, TargetSpec.target, TargetSpec.kit, kitWith, leaveWith]
-      simp only [List.flatMap_cons, List.flatMap_nil, List.zipIdx_cons, List.zipIdx_nil,
-        Nat.mul_zero, Nat.mul_one, Nat.zero_add, List.append_nil]
-      rw [h16p, h0l, h1l]
-      simp only [List.cons_append, List.nil_append, List.append_assoc]
+  rw [TargetSpec.target_wordBytes]
+  dsimp only [frameCode, TargetSpec.target, TargetSpec.kit, kitWith, leaveWith]
+  simp only [List.flatMap_cons, List.flatMap_nil, List.zipIdx_cons, List.zipIdx_nil, Nat.mul_zero,
+    Nat.mul_one, Nat.zero_add, List.append_nil]
+  rw [h16p, h0l, h1l]
+  simp only [List.cons_append, List.nil_append, List.append_assoc]
+
+/-- RISC-V's frame code satisfies `SelTarget.FrameCode.Facts` for both the prologue and epilogue.
+-/
+private theorem frameFacts (spec : TargetSpec) : (frameCode spec).Facts :=
+  { enter := fun frame _ => frameFacts_enter spec frame
+    leave := fun frame _ => frameFacts_leave spec frame
     retBytes := rfl
     retAt := fun _ _ h => h.1
     wordBytes_le := by
