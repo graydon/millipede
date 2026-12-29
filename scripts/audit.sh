@@ -2,6 +2,8 @@
 # The audit of the gate. It fails when
 # - a Lean file outside a scratch directory uses `sorry`, `admit`, `native_decide` or declares an
 #   `axiom`, or uses `bv_decide` outside the encoding lemmas of a target (scripts/lib/forbidden.py);
+# - a Lean file in an enforced readability directory violates the readability checks
+#   (scripts/lib/lean-readability.py --enforced);
 # - a definition `…Statement : Prop` of the library is missing from doc/claims, or doc/claims
 #   names a claim the library does not define (scripts/lib/Statements.lean);
 # - a theorem the headline rests on depends on an axiom other than `propext`, `Quot.sound` and
@@ -15,6 +17,11 @@ status=0
 
 echo "audit: forbidden tactics and declarations"
 if ! python3 -I scripts/lib/forbidden.py "$root"; then
+  status=1
+fi
+
+echo "audit: Lean readability (enforced directories)"
+if ! python3 -I scripts/lib/lean-readability.py --root "$root" --enforced; then
   status=1
 fi
 

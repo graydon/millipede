@@ -193,6 +193,12 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
   `scripts/lib/modularity-patterns.sh`, the lakefile patterns, and `lean-code.pl` over each Lean
   file the change touches. Every diff is read with `--text --no-textconv --no-ext-diff`, over Lean,
   shell, Python, TOML, Markdown and JSON files outside `doc/agents/`.
+- After `scripts/precommit-modularity.sh` passes, `scripts/githooks/pre-commit` runs
+  `scripts/lib/lean-readability.py --staged` when the staged index adds or modifies any Lean file
+  under `Millipede/`. The linter enforces the proof readability rules on touched declarations alone,
+  so untouched legacy proofs in the same file do not block commits, and `scripts/audit.sh` runs
+  `scripts/lib/lean-readability.py --enforced` over directories added to its enforced list.
+  `scripts/test-readability.sh` verifies every rule and escape hatch against seeded inputs.
 - The guard that matters is the git `reference-transaction` hook, which runs for every branch update
   however it is made and which no option skips. `scripts/test-ref-guard.sh` checks a plain commit, a
   commit that skips the hooks and a clean commit, in a clone that has `main`.
@@ -319,8 +325,9 @@ change that adds to it adds a line.
 `scripts/loc.sh --breakdown` and `scripts/lib/Statements.lean --surface`.
 
 - `scripts/loc.sh --breakdown` classifies non-comment Lean lines per compiler directory into
-  definitions and code, theorem statements, and proof bodies, and counts non-private and private
-  theorems. Default `scripts/loc.sh` keeps its single-column output for `scripts/gate.sh`.
+  structures and interfaces, other definitions and code, theorem statements, and proof bodies, and
+  counts non-private and private theorems. Default `scripts/loc.sh` keeps its single-column output
+  for `scripts/gate.sh`.
 - `scripts/lib/Statements.lean --surface` loads `Millipede` read-only and walks the transitive
   statement-type closure from the nine headline theorems in `Millipede.Link.Compose`, skipping
   proof bodies of theorems and opaque constants. It exists to measure the types, definitions, and

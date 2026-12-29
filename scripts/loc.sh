@@ -17,6 +17,9 @@ DIRS = ["Backend", "Compile", "Core", "Link", "Meta", "Object", "Target", "Trans
 THM_RE = re.compile(
     r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*(?:theorem|lemma)\b"
 )
+STRUCT_IFC_RE = re.compile(
+    r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*(?:structure|class|inductive)\b"
+)
 PRIV_RE = re.compile(r"\bprivate\b")
 PUB_RE = re.compile(r"\bpublic\b")
 PUB_SEC_RE = re.compile(r"^(?:@\[[^\]]*\]\s+)*public\s+(?:meta\s+)?section\b")
@@ -117,16 +120,17 @@ def scan_depth_and_split(line: str, depth: int) -> tuple[int, bool]:
     return depth, found_split
 
 
-def count_file(path: Path) -> tuple[int, int, int, int, int]:
-    """Return (defs_code, thm_stmts, proofs, non_priv_thms, priv_thms) for one Lean file."""
+def count_file(path: Path) -> tuple[int, int, int, int, int, int]:
+    """Return (struct_ifc, defs_code, thm_stmts, proofs, non_priv_thms, priv_thms) for one Lean file."""
     lines = strip_comments(path.read_text(encoding="utf-8"))
+    struct_ifc = 0
     defs_code = 0
     thm_stmts = 0
     proofs = 0
     non_priv = 0
     priv = 0
     state = "code"
-    thm_indent = 0
+    decl_indent = 0
     depth = 0
     pending_attr = False
     is_module = False
@@ -139,20 +143,31 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
         indent = len(raw) - len(raw.lstrip(" \t"))
 
         if state == "proof":
-            if indent <= thm_indent and not stripped.startswith(("|", ":=", "where")) and DECL_START_RE.match(stripped):
+            if indent <= decl_indent and not stripped.startswith(("|", ":=", "where")) and DECL_START_RE.match(stripped):
                 state = "code"
             else:
                 proofs += 1
                 continue
 
         if state == "thm_stmt":
-            if indent <= thm_indent and not stripped.startswith(("|", ":=", "where", "→", "∧", "∨", ")", "]", "}")) and DECL_START_RE.match(stripped):
+            if indent <= decl_indent and not stripped.startswith(("|", ":=", "where", "→", "∧", "∨", ")", "]", "}")) and DECL_START_RE.match(stripped):
                 state = "code"
             else:
                 thm_stmts += 1
                 depth, split = scan_depth_and_split(stripped, depth)
                 if split:
                     state = "proof"
+                continue
+
+        if state == "struct_ifc":
+            if stripped.startswith("deriving"):
+                struct_ifc += 1
+                state = "code"
+                continue
+            if indent <= decl_indent and not stripped.startswith(("|", ":=", "where", "extends", "→", "∧", "∨", ")", "]", "}")) and DECL_START_RE.match(stripped):
+                state = "code"
+            else:
+                struct_ifc += 1
                 continue
 
         is_attr_only = stripped.startswith("@[") and stripped.endswith("]")
@@ -166,9 +181,14 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
             else:
                 non_priv += 1
             thm_stmts += 1
-            thm_indent = indent
+            decl_indent = indent
             depth, split = scan_depth_and_split(stripped, 0)
             state = "proof" if split else "thm_stmt"
+            pending_attr = False
+        elif STRUCT_IFC_RE.match(stripped):
+            struct_ifc += 1
+            decl_indent = indent
+            state = "struct_ifc"
             pending_attr = False
         else:
             if stripped == "module":
@@ -182,34 +202,36 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
             defs_code += 1
             pending_attr = is_attr_only
 
-    return defs_code, thm_stmts, proofs, non_priv, priv
+    return struct_ifc, defs_code, thm_stmts, proofs, non_priv, priv
 
 
-print(f"{'Dir':<10} {'Defs/Code':>9} {'ThmStmts':>9} {'Proofs':>9} {'Total':>9} {'Proof%':>7}  {'NonPriv':>7} {'Priv':>6}")
-print("-" * 74)
-tot_d = tot_s = tot_p = tot_np = tot_pr = 0
+print(f"{'Dir':<10} {'Struct/Ifc':>10} {'Defs/Code':>9} {'ThmStmts':>9} {'Proofs':>9} {'Total':>9} {'Proof%':>7}  {'NonPriv':>7} {'Priv':>6}")
+print("-" * 85)
+tot_si = tot_d = tot_s = tot_p = tot_np = tot_pr = 0
 for d in DIRS:
-    d_sum = s_sum = p_sum = np_sum = pr_sum = 0
+    si_sum = d_sum = s_sum = p_sum = np_sum = pr_sum = 0
     for f in sorted(Path("Millipede", d).rglob("*.lean")):
-        dc, ts, prf, np_c, pr_c = count_file(f)
+        si, dc, ts, prf, np_c, pr_c = count_file(f)
+        si_sum += si
         d_sum += dc
         s_sum += ts
         p_sum += prf
         np_sum += np_c
         pr_sum += pr_c
-    total = d_sum + s_sum + p_sum
+    total = si_sum + d_sum + s_sum + p_sum
     pct = (100.0 * p_sum / total) if total else 0.0
-    print(f"{d:<10} {d_sum:>9} {s_sum:>9} {p_sum:>9} {total:>9} {pct:>6.1f}%  {np_sum:>7} {pr_sum:>6}")
+    print(f"{d:<10} {si_sum:>10} {d_sum:>9} {s_sum:>9} {p_sum:>9} {total:>9} {pct:>6.1f}%  {np_sum:>7} {pr_sum:>6}")
+    tot_si += si_sum
     tot_d += d_sum
     tot_s += s_sum
     tot_p += p_sum
     tot_np += np_sum
     tot_pr += pr_sum
 
-grand = tot_d + tot_s + tot_p
+grand = tot_si + tot_d + tot_s + tot_p
 gpct = (100.0 * tot_p / grand) if grand else 0.0
-print("-" * 74)
-print(f"{'compiler':<10} {tot_d:>9} {tot_s:>9} {tot_p:>9} {grand:>9} {gpct:>6.1f}%  {tot_np:>7} {tot_pr:>6}")
+print("-" * 85)
+print(f"{'compiler':<10} {tot_si:>10} {tot_d:>9} {tot_s:>9} {tot_p:>9} {grand:>9} {gpct:>6.1f}%  {tot_np:>7} {tot_pr:>6}")
 PY
   exit 0
 fi
