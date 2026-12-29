@@ -32,7 +32,8 @@ public inductive Reg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 15. -/
-@[expose] public def Reg.num : Reg → Nat
+@[expose]
+public def Reg.num : Reg → Nat
   | .rax => 0
   | .rcx => 1
   | .rdx => 2

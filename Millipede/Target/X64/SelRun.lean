@@ -11,7 +11,8 @@ public import Millipede.Target.X64.Sem
 namespace Millipede.X64
 
 /-- The index of the first `label l` in a list of instructions. -/
-@[expose] public def labelIndex (code : List Instr) (l : Nat) : Option Nat :=
+@[expose]
+public def labelIndex (code : List Instr) (l : Nat) : Option Nat :=
   code.findIdx? (· == .label l)
 
 /-- The next instruction's index and the state after a step of `stepCode`. This is data. -/
@@ -23,7 +24,8 @@ public structure CodeStep where
 
 /-- Run the instruction at index `pc` of `code`: a plain one as `execPlain` gives it, a label as
 nothing, and a jump to its label's index; `none` when stuck and at a call, system call or return. -/
-@[expose] public def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeStep :=
+@[expose]
+public def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeStep :=
   match code[pc]? with
   | none => none
   | some (.label _) => some { pc := pc + 1, state }

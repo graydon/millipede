@@ -14,8 +14,8 @@ stack `target.stackNeed` gives, provided the symbols its calls name realise thei
 
 namespace Millipede.X64
 
-/-- **x86-64 selection is correct**: the patched bytes of a selected and assembled Lin function
-realise its Lin meaning, provided the symbols it calls realise theirs. -/
+/-- The patched bytes of a selected and assembled x86-64 Lin function realise its Lin meaning,
+provided the symbols it calls realise theirs. -/
 public theorem select_correct : target.SelectCorrect :=
   Backend.select_correct target Sel.laws Sel.patterns
 

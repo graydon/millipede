@@ -15,17 +15,15 @@ namespace Millipede.X64
 
 open Millipede.Backend
 
-/-! ## Runs of the machine -/
-
 /-! ## Code stays placed -/
 
 /-- A change of memory that keeps the code, as `SelTarget.MemKept` says. -/
 public abbrev MemKept :=
   SelTarget.MemKept
 
-/-- A store, defined or not, keeps the code and the exit status. -/
-public theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
-    (hstore : state.storeAt count addr value = some next) :
+/-- A store, defined or not, keeps the code, the exit status, and the world. -/
+public theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat}
+    {value : Option (BitVec 64)} (hstore : state.storeAt count addr value = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   unfold MachState.storeAt storeWord at hstore
   split at hstore <;> (try split at hstore) <;>
@@ -35,10 +33,12 @@ public theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {v
     | ( obtain ⟨_, rfl, rfl⟩ := hstore
         exact
           ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl, rfl⟩)
-    | (obtain ⟨_, h, _⟩ := hstore; exact h.elim)
-    | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩)
+    | ( obtain ⟨_, h, _⟩ := hstore
+        exact h.elim)
+    | ( subst hstore
+        exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩)
 
-/-- A push keeps the code, the exit status and the world. -/
+/-- A push keeps the code, the exit status, and the world. -/
 public theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
     (hpush : state.pushOpt value = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
@@ -47,25 +47,40 @@ public theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitV
   have kept := MemKept.of_storeAt hstored
   exact kept
 
-/-- A plain instruction keeps the code, the exit status and the world. -/
+/-- A plain instruction keeps the code, the exit status, and the world. -/
 public theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   cases instr <;>
     simp only [execPlain, MachState.store, MachState.pop, MachState.setReg, MachState.setRegOpt,
       bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
-  case div =>
-    split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;>
-      split at hif <;>
-      cases hif <;>
+  case div src =>
+    split at hexec
+    · cases hrax : state.regs .rax <;> simp [hrax] at hexec
+    · cases hsrc : state.regs src <;> simp [hsrc] at hexec
+      cases hrax : state.regs .rax <;> simp [hrax] at hexec
+      obtain ⟨_, rfl⟩ := hexec
       exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
+/-- Inputs to `SyscallSpec.perform` at word width `width`. This is data. -/
+private structure PerformInput (width : Nat) where
+  /-- system call specification -/
+  spec : SyscallSpec
+  /-- oracle answering external calls -/
+  oracle : Oracle
+  /-- event log before the call -/
+  world : World
+  /-- memory before the call -/
+  mem : Memory
+  /-- system call number and argument words -/
+  args : List (Word width)
+
 /-- A system call as the shared model makes it keeps the code. -/
-private theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
-    {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
-    (hperform : spec.perform oracle world mem args = some out) : MemKept mem out.mem := by
+private theorem MemKept.of_perform {width : Nat} {inp : PerformInput width}
+    {out : CallOutcome width}
+    (hperform : inp.spec.perform inp.oracle inp.world inp.mem inp.args = some out) :
+    MemKept inp.mem out.mem := by
   unfold SyscallSpec.perform at hperform
   split at hperform
   · cases hperform
@@ -82,13 +97,30 @@ private theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : 
             (List.length_take_le _ _)
     · cases hperform
 
+/-- Inputs to `linuxSyscall` on x86-64. This is data. -/
+public structure SyscallInput where
+  /-- system call specification -/
+  spec : SyscallSpec
+  /-- oracle answering external calls -/
+  oracle : Oracle
+  /-- event log before the system call -/
+  world : World
+  /-- memory before the system call -/
+  mem : Memory
+  /-- register file before the system call -/
+  regs : Reg → Option (BitVec 64)
+
 /-- A system call on the machine keeps the code. -/
-public theorem MemKept.of_linuxSyscall {spec : SyscallSpec} {oracle : Oracle} {world : World}
-    {mem : Memory} {regs : Reg → Option (BitVec 64)} {effect : SyscallEffect}
-    (hcall : linuxSyscall spec oracle world mem regs = some effect) : MemKept mem effect.mem := by
+public theorem MemKept.of_linuxSyscall {inp : SyscallInput} {effect : SyscallEffect}
+    (hcall : linuxSyscall inp.spec inp.oracle inp.world inp.mem inp.regs = some effect) :
+    MemKept inp.mem effect.mem := by
   simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcall
-  obtain ⟨_, _, _, _, _, _, out, hout, _, _, rfl⟩ := hcall
-  exact MemKept.of_perform hout
+  obtain ⟨_, _, h1⟩ := hcall
+  obtain ⟨_, _, h2⟩ := h1
+  obtain ⟨_, _, h3⟩ := h2
+  obtain ⟨out, hout, h4⟩ := h3
+  obtain ⟨_, _, rfl⟩ := h4
+  exact MemKept.of_perform (inp := ⟨inp.spec, inp.oracle, inp.world, inp.mem, _⟩) hout
 
 /-- Writing the answer of a call of C over buffers that may be written keeps the code. -/
 private theorem MemKept.of_writeBuffers (args : List Nat) :
@@ -115,7 +147,10 @@ private theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry
     {nextRip : BitVec 64} (hcall : callC env state entry nextRip = some next) :
     MemKept state.mem next.mem := by
   simp only [callC, bind, Option.bind_eq_some_iff, pure] at hcall
-  obtain ⟨rsp, -, regArgs, -, stackArgs, -, pushed, hpushed, hrest⟩ := hcall
+  obtain ⟨rsp, -, h1⟩ := hcall
+  obtain ⟨regArgs, -, h2⟩ := h1
+  obtain ⟨stackArgs, -, h3⟩ := h2
+  obtain ⟨pushed, hpushed, hrest⟩ := h3
   split at hrest
   · cases hrest
   · rename_i hok
@@ -142,12 +177,16 @@ public theorem MemKept.of_step {env : MachEnv} {state next : MachState}
   split at hexec <;> try simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
   · obtain ⟨effect, heffect, hrest⟩ := hexec
     split at hrest <;> cases hrest
-    exact MemKept.of_linuxSyscall heffect
+    exact
+      MemKept.of_linuxSyscall (inp :=
+        ⟨env.syscalls, env.oracle, state.world, state.mem, state.regs⟩) heffect
   · exact (MemKept.of_execPlain hexec).1
   all_goals
     first
-    | (subst hexec; exact SelTarget.MemKept.refl _)
-    | (obtain ⟨_, _, rfl⟩ := hexec; exact SelTarget.MemKept.refl _)
+    | ( subst hexec
+        exact SelTarget.MemKept.refl _)
+    | ( obtain ⟨_, _, rfl⟩ := hexec
+        exact SelTarget.MemKept.refl _)
     | skip
   split at hexec
   · exact MemKept.of_callC hexec
@@ -176,12 +215,19 @@ public theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (ins
   all_goals
     first
     | rfl
-    |
-      (simp only [execPlain, MachState.store, MachState.storeAt, MachState.pop, MachState.addr,
-         bind, Option.bind_assoc];
-       rfl)
-    | (simp only [execPlain, bind]; congr 1; funext a; congr 1; funext b; split <;> rfl)
-    | (simp only [execPlain, bind]; congr 1; funext a; split <;> rfl)
+    | ( simp only [execPlain, MachState.store, MachState.storeAt, MachState.pop, MachState.addr,
+          bind, Option.bind_assoc]
+        rfl)
+    | ( simp only [execPlain, bind]
+        congr 1
+        funext a
+        congr 1
+        funext b
+        split <;> rfl)
+    | ( simp only [execPlain, bind]
+        congr 1
+        funext a
+        split <;> rfl)
 
 /-- A push keeps the exit status. -/
 public theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (BitVec 64)}

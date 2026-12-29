@@ -21,7 +21,8 @@ namespace Millipede.X64
 open Millipede.Backend (RegConv)
 
 /-- The registers of x86-64 under the System V convention, as register allocation sees them. -/
-@[expose] public def regConv : RegConv Reg where
+@[expose]
+public def regConv : RegConv Reg where
   allocatable := [.rdi, .rsi, .rdx, .rcx, .r8, .r9, .rax, .rbx, .r12, .r13, .r14, .r15]
   calleeSaved := calleeSaved
   callerSaved := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11]

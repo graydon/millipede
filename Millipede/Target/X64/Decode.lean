@@ -20,7 +20,8 @@ public structure Parsed (α : Type) where
   rest : List UInt8
 
 /-- The register with a number from 0 to 15. -/
-@[expose] public def Reg.ofNum : Nat → Reg
+@[expose]
+public def Reg.ofNum : Nat → Reg
   | 0 => .rax
   | 1 => .rcx
   | 2 => .rdx
@@ -39,7 +40,8 @@ public structure Parsed (α : Type) where
   | _ => .r15
 
 /-- The condition with a number, among those of the subset. -/
-@[expose] public def Cond.ofCode : Nat → Option Cond
+@[expose]
+public def Cond.ofCode : Nat → Option Cond
   | 2 => some .b
   | 3 => some .ae
   | 4 => some .e
@@ -51,7 +53,8 @@ public structure Parsed (α : Type) where
   | _ => none
 
 /-- The operation of the subset that a reg field selects in the immediate forms. -/
-@[expose] public def AluOp.ofExt : Nat → Option AluOp
+@[expose]
+public def AluOp.ofExt : Nat → Option AluOp
   | 0 => some .add
   | 1 => some .or
   | 4 => some .and
@@ -61,7 +64,8 @@ public structure Parsed (α : Type) where
   | _ => none
 
 /-- The operation of the subset with an `op r/m64, r64` opcode. -/
-@[expose] public def AluOp.ofOpcodeRM : Nat → Option AluOp
+@[expose]
+public def AluOp.ofOpcodeRM : Nat → Option AluOp
   | 0x01 => some .add
   | 0x09 => some .or
   | 0x21 => some .and
@@ -71,21 +75,24 @@ public structure Parsed (α : Type) where
   | _ => none
 
 /-- The shift that a reg field selects in the shift group. -/
-@[expose] public def ShiftOp.ofExt : Nat → Option ShiftOp
+@[expose]
+public def ShiftOp.ofExt : Nat → Option ShiftOp
   | 4 => some .shl
   | 5 => some .shr
   | 7 => some .sar
   | _ => none
 
 /-- The little-endian number in the first `count` bytes. -/
-@[expose] public def readLE : Nat → List UInt8 → Option (Parsed Nat)
+@[expose]
+public def readLE : Nat → List UInt8 → Option (Parsed Nat)
   | 0, bytes => some { value := 0, rest := bytes }
   | _ + 1, [] => none
   | count + 1, byte :: bytes =>
     (readLE count bytes).map fun high => { high with value := byte.toNat + 256 * high.value }
 
 /-- The two's complement number in the first `count` bytes. -/
-@[expose] public def readSigned (count : Nat) (bytes : List UInt8) : Option (Parsed Int) :=
+@[expose]
+public def readSigned (count : Nat) (bytes : List UInt8) : Option (Parsed Int) :=
   (readLE count bytes).map fun raw =>
     { raw with
       value :=
@@ -127,7 +134,8 @@ public structure ModRM where
   operand : Operand
 
 /-- Read the REX prefix, if the first byte is one. -/
-@[expose] public def readRex : List UInt8 → Parsed Rex
+@[expose]
+public def readRex : List UInt8 → Parsed Rex
   | byte :: rest =>
     if byte.toNat / 16 = 4 then
       {
@@ -139,7 +147,8 @@ public structure ModRM where
   | [] => { value := { present := false, w := 0, r := 0, x := 0, b := 0 }, rest := [] }
 
 /-- Read the prefixes. -/
-@[expose] public def readPrefixes : List UInt8 → Parsed Prefixes
+@[expose]
+public def readPrefixes : List UInt8 → Parsed Prefixes
   | byte :: rest =>
     if byte.toNat = 0x66 then
       let rex := readRex rest
@@ -152,7 +161,8 @@ public structure ModRM where
 /-- The base, the index and the bytes after them that the rm field `rm` in mode `mode` names: the
 base alone, or a SIB byte's base and index when `rm` is 4. A SIB index of 4 without REX.X means
 no index. The forms without a base, and RIP-relative addressing, are refused. -/
-@[expose] public def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
+@[expose]
+public def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
     Option (Reg × Option (Reg × Nat) × List UInt8) :=
   if rm = 4 then
     match rest with
@@ -171,7 +181,8 @@ no index. The forms without a base, and RIP-relative addressing, are refused. -/
 
 /-- Read a ModRM byte and the SIB byte and displacement that follow it. RIP-relative addressing
 is refused. -/
-@[expose] public def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
+@[expose]
+public def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
   | [] => none
   | byte :: rest =>
     let mode := byte.toNat / 64
@@ -190,7 +201,8 @@ is refused. -/
               rest := disp.rest }
 
 /-- A plain instruction followed by the bytes after it. -/
-@[expose] public def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
+@[expose]
+public def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
   some { value := .plain instr, rest }
 
 /-- An opcode with a ModRM byte, after `0x0F` when `twoByte` holds. This is data. -/
@@ -202,7 +214,8 @@ public structure Opcode where
 
 /-- Decode an instruction of the subset with a ModRM byte in register-direct mode, whose rm field
 names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. -/
-@[expose] public def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Reg) :
+@[expose]
+public def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Reg) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte
   let rest := modrm.rest
@@ -260,7 +273,8 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
                     plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 
 /-- Decode an instruction with the memory operand `mem` from its opcode and parsed ModRM byte. -/
-@[expose] public def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
+@[expose]
+public def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte
   let rest := modrm.rest
@@ -285,7 +299,9 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
             else none
 
 /-- Decode `setcc`'s second half, `movzx dst32, dst8`, when it names the register the first set. -/
-@[expose] public def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose]
+public def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) :
+    Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with
   | op1 :: op2 :: tail =>
@@ -304,13 +320,15 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
   | _ => none
 
 /-- Whether the bytes start with a ModRM byte that names `[rip + disp32]`: mode 0 and rm 5. -/
-@[expose] public def isRipModRM : List UInt8 → Bool
+@[expose]
+public def isRipModRM : List UInt8 → Bool
   | modrm :: _ => modrm.toNat / 64 = 0 && modrm.toNat % 8 = 5
   | [] => false
 
 /-- Decode `div src` after its leading `xor edx, edx`, or `idiv src` after its leading `cqo` when
 `signed` holds. -/
-@[expose] public def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose]
+public def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with
   | op :: tail =>
@@ -330,7 +348,8 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
   | _ => none
 
 /-- Decode the instruction after the prefixes. -/
-@[expose] public def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
+@[expose]
+public def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
   | [] => none
   | opByte :: rest =>
     let op := opByte.toNat
@@ -445,7 +464,8 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
                                   decodeMemForm pre { twoByte := false, byte := op } modrm mem
 
 /-- Decode one instruction from the front of `bytes`, giving it and the bytes after it. -/
-@[expose] public def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose]
+public def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
   match bytes with
   | first :: second :: rest =>
     if first.toNat = 0x31 && second.toNat = 0xD2 then decodeDivTail false rest
@@ -453,7 +473,8 @@ names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. 
   | _ => decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
 
 /-- The longest x86-64 instruction, in bytes. -/
-@[expose] public def maxInstrLength : Nat :=
+@[expose]
+public def maxInstrLength : Nat :=
   15
 
 /-- A decoded instruction and the number of bytes it takes. This is data. -/
@@ -465,7 +486,8 @@ public structure Decoded where
   deriving DecidableEq, Repr
 
 /-- Decode one instruction from the front of `bytes`, giving it and its length. -/
-@[expose] public def decode (bytes : List UInt8) : Option Decoded :=
+@[expose]
+public def decode (bytes : List UInt8) : Option Decoded :=
   (decodeParsed bytes).map fun parsed =>
     { instr := parsed.value, length := bytes.length - parsed.rest.length }
 

@@ -23,14 +23,16 @@ open Millipede.Lin (Loc)
 /-! ## Machine runs -/
 
 /-- Run `steps` machine steps, or `none` when a step is stuck. -/
-@[expose] public def stepN (env : MachEnv) : Nat → MachState → Option MachState
+@[expose]
+public def stepN (env : MachEnv) : Nat → MachState → Option MachState
   | 0, state => some state
   | steps + 1, state => (step env state).bind (stepN env steps)
 
 /-! ## Placing code -/
 
 /-- One patch of `patchedBytes`. -/
-@[expose] public def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
+@[expose]
+public def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
     Option (List UInt8) := do
   let target ← placement.symbolAddr reloc.symbol
   let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
@@ -44,12 +46,13 @@ open Millipede.Lin (Loc)
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
 symbol's address plus the addend, less the address of the field, as a signed 32-bit number, or
 `none` when a symbol has no address or the field does not fit, as a linker refuses it. -/
-@[expose] public def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
+@[expose]
+public def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
   asm.relocs.foldlM (patchStep placement) asm.bytes
 
 /-- The patched bytes of a function lie in executable memory at its address. -/
-public structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (bytes : List UInt8) :
-    Prop where
+public structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement)
+    (bytes : List UInt8) : Prop where
   /-- the bytes are in memory at the function's address -/
   bytesAt : mem.readBytes placement.codeBase bytes.length = bytes
   /-- the machine may fetch them -/
@@ -63,7 +66,8 @@ public structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placemen
 
 /-- The C entry the machine finds at the target of a call of `addr`, if any. A call of such an
 address is one step of the machine, `callC`, rather than a run of code. -/
-@[expose] public def cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
+@[expose]
+public def cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
   env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat)
 
 end Millipede.X64
