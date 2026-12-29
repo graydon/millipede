@@ -44,6 +44,25 @@ mp prove toByteMask by
     | (simp only [toByteMask.Post]; rw [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt (and_ff_lt w)]; rfl)
     | (exfalso; have := and_ff_lt w; contradiction)
 
+private theorem slice_copy_skip_of_split {α : Type} {n : Nat} {dst : Vector α n} {src : List α}
+    {pref suff : List Nat} {i : Nat}
+    (hsplit : ({ lo := 0, hi := 2048 } : Range usize).toList = pref ++ i :: suff)
+    (hlen : src.length = n) (hge : n ≤ i)
+    (hinv : dst.toList.take pref.length = src.take pref.length) :
+    dst.toList.take ({ lo := 0, hi := 2048 } : Range usize).toList.length =
+      src.take ({ lo := 0, hi := 2048 } : Range usize).toList.length := by
+  rcases Range.split_usize hsplit with ⟨rfl, _⟩
+  exact list_take_ge_eq _ _ pref.length _ (by simp; omega) (by omega) hinv
+
+private theorem slice_copy_step_of_split {α : Type} {n : Nat} {dst : Vector α n} {src : List α}
+    {pref suff : List Nat} {i : Nat}
+    (hsplit : ({ lo := 0, hi := 2048 } : Range usize).toList = pref ++ i :: suff)
+    (hi : i < n) (his : i < src.length) (x : α) (hx : x = src[i])
+    (hinv : dst.toList.take pref.length = src.take pref.length) :
+    (dst.set i x).toList.take (pref ++ [i]).length = src.take (pref ++ [i]).length := by
+  rcases Range.split_usize hsplit with ⟨rfl, _⟩
+  simpa [List.length_append] using slice_copy_step dst src pref.length hi his x hx hinv
+
 set_option mp.autoProve false in
 -- Copy bytes between same-length slices (`≤ 2048` bytes).
 mp def copySlice (dst : &mut [Labeled ℓ UInt8]) (src : &[Labeled ℓ UInt8])
@@ -55,24 +74,12 @@ mp def copySlice (dst : &mut [Labeled ℓ UInt8]) (src : &[Labeled ℓ UInt8])
 
 mp prove copySlice by
   mp_vcgen
-  try mp_case obligation =>
-    exfalso
-    try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [copySlice.Pre, Slice.len, decide_eq_true_eq] at *
-    omega
-  mp_case loop_entry.i => try simp [List.take_zero]
-  mp_case loop_step.i.then =>
-    have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [copySlice.Pre, Slice.len, decide_eq_true_eq, length_range_usize] at *
-    exact list_take_ge_eq _ _ pref.length _ (by simp only [Vector.length_toList]; omega) (by omega) hinv
-  mp_case loop_step.i.else =>
-    rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
-    try simp only [copySlice.Pre, Slice.len, decide_eq_true_eq, Nat.zero_add,
-      List.length_append, List.length_singleton] at *
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
-  mp_case loop_exit =>
-    try simp only [copySlice.Pre, copySlice.Post, Slice.len, length_range_usize] at *
-    exact slice_copy_exit _ _ (by omega) (by omega) hinv
+  all_goals try simp only [copySlice.Pre, copySlice.Post, Slice.len, decide_eq_true_eq, Nat.zero_add] at *
+  mp_case obligation => exfalso; try have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
+  mp_case loop_entry.i => simp [List.take_zero]
+  mp_case loop_step.i.then => exact slice_copy_skip_of_split ‹_› (by omega) (by omega) hinv
+  mp_case loop_step.i.else => exact slice_copy_step_of_split ‹_› (by omega) (by omega) _ rfl hinv
+  mp_case loop_exit => exact slice_copy_exit _ _ (by omega) (by omega) (by simpa [length_range_usize] using hinv)
 
 set_option mp.autoProve false in
 -- Promote public slice bytes into a secret slice (`≤ 2048` bytes).
@@ -86,24 +93,12 @@ mp def widenSlice (dst : &mut [Secret UInt8]) (src : &[UInt8])
 
 mp prove widenSlice by
   mp_vcgen
-  try mp_case obligation =>
-    exfalso
-    try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [widenSlice.Pre, Slice.len, decide_eq_true_eq] at *
-    omega
-  mp_case loop_entry.i => try simp [List.take_zero]
-  mp_case loop_step.i.then =>
-    have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [widenSlice.Pre, Slice.len, decide_eq_true_eq, length_range_usize] at *
-    exact list_take_ge_eq _ _ pref.length _ (by simp only [Vector.length_toList]; omega) (by omega) hinv
-  mp_case loop_step.i.else =>
-    rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
-    try simp only [widenSlice.Pre, Slice.len, decide_eq_true_eq, Nat.zero_add,
-      List.length_append, List.length_singleton] at *
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
-  mp_case loop_exit =>
-    try simp only [widenSlice.Pre, widenSlice.Post, Slice.len, length_range_usize] at *
-    exact slice_copy_exit _ _ (by omega) (by omega) hinv
+  all_goals try simp only [widenSlice.Pre, widenSlice.Post, Slice.len, decide_eq_true_eq, Nat.zero_add] at *
+  mp_case obligation => exfalso; try have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
+  mp_case loop_entry.i => simp [List.take_zero]
+  mp_case loop_step.i.then => exact slice_copy_skip_of_split ‹_› (by omega) (by omega) hinv
+  mp_case loop_step.i.else => exact slice_copy_step_of_split ‹_› (by omega) (by omega) _ rfl hinv
+  mp_case loop_exit => exact slice_copy_exit _ _ (by omega) (by omega) (by simpa [length_range_usize] using hinv)
 
 set_option mp.autoProve false in
 -- Declassify secret bytes into a public output slice (ciphertext or public key per FIPS 203).
@@ -116,30 +111,68 @@ mp def declassifySlice (dst : &mut [UInt8]) (src : &[Secret UInt8])
 
 mp prove declassifySlice by
   mp_vcgen
-  try mp_case obligation =>
-    exfalso
-    try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [declassifySlice.Pre, Slice.len, decide_eq_true_eq] at *
-    omega
-  mp_case loop_entry.i => try simp [List.take_zero]
-  mp_case loop_step.i.then =>
-    have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp only [declassifySlice.Pre, Slice.len, decide_eq_true_eq, length_range_usize] at *
-    exact list_take_ge_eq _ _ pref.length _ (by simp only [Vector.length_toList]; omega) (by omega) hinv
-  mp_case loop_step.i.else =>
-    rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
-    try simp only [declassifySlice.Pre, Slice.len, decide_eq_true_eq, Nat.zero_add,
-      List.length_append, List.length_singleton] at *
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
-  mp_case loop_exit =>
-    try simp only [declassifySlice.Pre, declassifySlice.Post, Slice.len, length_range_usize] at *
-    exact slice_copy_exit _ _ (by omega) (by omega) hinv
+  all_goals try simp only [declassifySlice.Pre, declassifySlice.Post, Slice.len, decide_eq_true_eq, Nat.zero_add] at *
+  mp_case obligation => exfalso; try have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
+  mp_case loop_entry.i => simp [List.take_zero]
+  mp_case loop_step.i.then => exact slice_copy_skip_of_split ‹_› (by omega) (by omega) hinv
+  mp_case loop_step.i.else => exact slice_copy_step_of_split ‹_› (by omega) (by omega) _ rfl hinv
+  mp_case loop_exit => exact slice_copy_exit _ _ (by omega) (by omega) (by simpa [length_range_usize] using hinv)
 
-/-! ## FIPS 202 wrappers via `Millipede.Lib.Crypto.Sha3` -/
+/-! ## Zero-initialized buffer allocators -/
+
+set_option maxRecDepth 16384 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 128-byte secret buffer for 4-bit compressed ciphertext blocks.
+private mp def zeroSec128 (_u : Unit) ensures True : Arr (Secret UInt8) poly4Bytes := do
+  let a : Arr (Secret UInt8) poly4Bytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 16384 in
+mp prove zeroSec128 by mp_vcgen; all_goals first | trivial | simp [zeroSec128.Post]
+
+set_option maxRecDepth 32768 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 320-byte secret buffer for 10-bit compressed polynomial blocks.
+private mp def zeroSec320 (_u : Unit) ensures True : Arr (Secret UInt8) poly10Bytes := do
+  let a : Arr (Secret UInt8) poly10Bytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 32768 in
+mp prove zeroSec320 by mp_vcgen; all_goals first | trivial | simp [zeroSec320.Post]
+
+set_option maxRecDepth 32768 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 384-byte secret buffer for 12-bit encoded polynomial blocks.
+private mp def zeroSec384 (_u : Unit) ensures True : Arr (Secret UInt8) poly12Bytes := do
+  let a : Arr (Secret UInt8) poly12Bytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 32768 in
+mp prove zeroSec384 by mp_vcgen; all_goals first | trivial | simp [zeroSec384.Post]
 
 set_option maxRecDepth 65536 in
 set_option mp.autoProve false in
--- Allocate a zeroed 1153-byte buffer (strictly larger than `32 + 1120` so slicing never hits full length).
+-- Allocate a zeroed 1088-byte secret ciphertext buffer.
+private mp def zeroSec1088 (_u : Unit) ensures True : Arr (Secret UInt8) ctBytes := do
+  let a : Arr (Secret UInt8) ctBytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 65536 in
+mp prove zeroSec1088 by mp_vcgen; all_goals first | trivial | simp [zeroSec1088.Post]
+
+set_option maxRecDepth 65536 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 1152-byte secret K-PKE decryption-key buffer.
+private mp def zeroSec1152 (_u : Unit) ensures True : Arr (Secret UInt8) dkPkeBytes := do
+  let a : Arr (Secret UInt8) dkPkeBytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 65536 in
+mp prove zeroSec1152 by mp_vcgen; all_goals first | trivial | simp [zeroSec1152.Post]
+
+set_option maxRecDepth 65536 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 1153-byte buffer (strictly larger than `seedBytes + 1120` so slicing never hits full length).
 private mp def zeroLab1153 (_u : Unit) ensures True : Arr (Labeled ℓ UInt8) 1153 := do
   let a : Arr (Labeled ℓ UInt8) 1153 := .replicate _ 0
   return a
@@ -147,20 +180,32 @@ private mp def zeroLab1153 (_u : Unit) ensures True : Arr (Labeled ℓ UInt8) 11
 set_option maxRecDepth 65536 in
 mp prove zeroLab1153 by mp_vcgen; all_goals first | trivial | simp [zeroLab1153.Post]
 
+set_option maxRecDepth 65536 in
+set_option mp.autoProve false in
+-- Allocate a zeroed 1184-byte public encapsulation-key buffer.
+private mp def zeroPub1184 (_u : Unit) ensures True : Arr UInt8 ekBytes := do
+  let a : Arr UInt8 ekBytes := .replicate _ 0
+  return a
+
+set_option maxRecDepth 65536 in
+mp prove zeroPub1184 by mp_vcgen; all_goals first | trivial | simp [zeroPub1184.Post]
+
+/-! ## FIPS 202 wrappers via `Millipede.Lib.Crypto.Sha3` -/
+
 -- Two-part SHA3-512 hash (`G` in FIPS 203).
 set_option maxRecDepth 65536 in
 set_option mp.autoProve false in
 mp def sha3_512Two (in1 in2 : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) 64)
-    requires in1.len = 32 ∧ in2.len ≤ 64
+    requires in1.len = seedBytes ∧ in2.len ≤ 64
     ensures out'.toList = Sha3.sha3_512Spec (in1.toList ++ in2.toList) : Unit := do
   let mut buf : Arr (Labeled ℓ UInt8) 128 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
+  for i in 0...<seedBytes invariant pref _ =>
       buf'.toList.take pref.length = in1.toList.take pref.length do
     buf[i] := in1[i]
   for j in 0...<min in2.len 64 invariant pref _ =>
-      buf'.toList.take (32 + min pref.length in2.len) = in1.toList ++ in2.toList.take (min pref.length in2.len) do
-    buf[32 + j] := in2[j]
-  Sha3.sha3_512 (&buf[0...<32 + in2.len]) (&mut out)
+      buf'.toList.take (seedBytes + min pref.length in2.len) = in1.toList ++ in2.toList.take (min pref.length in2.len) do
+    buf[seedBytes + j] := in2[j]
+  Sha3.sha3_512 (&buf[0...<seedBytes + in2.len]) (&mut out)
 
 set_option maxRecDepth 65536 in
 mp prove sha3_512Two by
@@ -192,7 +237,7 @@ mp prove sha3_512Two by
     try simp only [sha3_512Two.Pre, Slice.len, decide_eq_true_eq, Nat.zero_add,
       List.length_append, List.length_singleton] at *
     try rw [Nat.min_eq_left (by omega)] at *
-    exact concat_two_step buf' 32 in1.toList in2.toList (by omega) pref.length (by omega) (by omega) _ rfl ‹_›
+    exact concat_two_step buf' seedBytes in1.toList in2.toList (by unfold seedBytes; omega) pref.length (by unfold seedBytes; omega) (by omega) _ rfl ‹_›
   mp_case pre =>
     try simp only [sha3_512Two.Pre, Sha3.sha3_512.Pre, Slice.len,
       Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
@@ -214,16 +259,16 @@ mp prove sha3_512Two by
 set_option maxRecDepth 65536 in
 set_option mp.autoProve false in
 mp def shake256Two (in1 in2 : &[Labeled ℓ UInt8]) (out : &mut [Labeled ℓ UInt8])
-    requires in1.len = 32 ∧ in2.len ≤ 1120 ∧ out.len ≤ 136
+    requires in1.len = seedBytes ∧ in2.len ≤ 1120 ∧ out.len ≤ 136
     ensures out'.toList = Sha3.shake256Spec (in1.toList ++ in2.toList) out.len : Unit := do
   let mut buf := zeroLab1153 ()
-  for i in 0...<32 invariant pref _ =>
+  for i in 0...<seedBytes invariant pref _ =>
       buf'.toList.take pref.length = in1.toList.take pref.length do
     buf[i] := in1[i]
   for j in 0...<min in2.len 1120 invariant pref _ =>
-      buf'.toList.take (32 + min pref.length in2.len) = in1.toList ++ in2.toList.take (min pref.length in2.len) do
-    buf[32 + j] := in2[j]
-  Sha3.shake256 (&buf[0...<32 + in2.len]) out
+      buf'.toList.take (seedBytes + min pref.length in2.len) = in1.toList ++ in2.toList.take (min pref.length in2.len) do
+    buf[seedBytes + j] := in2[j]
+  Sha3.shake256 (&buf[0...<seedBytes + in2.len]) out
 
 set_option maxRecDepth 65536 in
 mp prove shake256Two by
@@ -255,7 +300,7 @@ mp prove shake256Two by
     try simp only [shake256Two.Pre, Slice.len, decide_eq_true_eq, Nat.zero_add,
       List.length_append, List.length_singleton] at *
     try rw [Nat.min_eq_left (by omega)] at *
-    exact concat_two_step buf' 32 in1.toList in2.toList (by omega) pref.length (by omega) (by omega) _ rfl ‹_›
+    exact concat_two_step buf' seedBytes in1.toList in2.toList (by unfold seedBytes; omega) pref.length (by unfold seedBytes; omega) (by omega) _ rfl ‹_›
   mp_case pre =>
     first
     | trivial
@@ -353,10 +398,10 @@ mp prove zeroPoly by
 set_option mp.autoProve false in
 -- Encode a polynomial in 12-bit form (`ByteEncode_12`).
 public mp def byteEncode12 (f : &Poly ℓ) (out : &mut [Labeled ℓ UInt8])
-    requires out.len == 384
+    requires out.len == poly12Bytes
     ensures out'.toList = byteEncode12Spec (polyCoeffs f) : Unit := do
   for i in 0...<128 invariant pref _ =>
-      out'.toList.length = 384 ∧
+      out'.toList.length = poly12Bytes ∧
       ∀ k (_hk : k < 3 * pref.length), out'.toList[k]? = (byteEncode12Spec (polyCoeffs f))[k]? do
     let t0 := f[2 * i]
     let t1 := f[2 * i + 1]
@@ -380,7 +425,7 @@ mp prove byteEncode12 by
     simp only [toByteMask.Post] at h_toByteMask h_toByteMask_2 h_toByteMask_3
     simp only [List.getElem?_set]
     split
-    · subst_vars; rw [if_pos (by try simp only [List.length_set, hlen]; omega), byteEncode12Spec_getElem? _ _ (by omega)]
+    · subst_vars; rw [if_pos (by try simp only [List.length_set, hlen]; omega), byteEncode12Spec_getElem? _ _ (by unfold poly12Bytes; omega)]
       simp only [polyCoeffs, Vector.getElem_map,
         show (3 * pref.length + 2) / 3 = pref.length by omega,
         show (3 * pref.length + 2) % 3 = 2 by omega]
@@ -388,7 +433,7 @@ mp prove byteEncode12 by
       rw [h_toByteMask_3, ← byteEncode12_byte2 _, UInt8.toNat_ofNat',
           Nat.mod_eq_of_lt (by rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_lt _ (by decide))]
     · split
-      · subst_vars; rw [if_pos (by try simp only [List.length_set, hlen]; omega), byteEncode12Spec_getElem? _ _ (by omega)]
+      · subst_vars; rw [if_pos (by try simp only [List.length_set, hlen]; omega), byteEncode12Spec_getElem? _ _ (by unfold poly12Bytes; omega)]
         simp only [polyCoeffs, Vector.getElem_map,
           show (3 * pref.length + 1) / 3 = pref.length by omega,
           show (3 * pref.length + 1) % 3 = 1 by omega]
@@ -396,7 +441,7 @@ mp prove byteEncode12 by
         rw [h_toByteMask_2, ← byteEncode12_byte1 _ _, UInt8.toNat_ofNat',
             Nat.mod_eq_of_lt (by rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]; exact Nat.mod_lt _ (by decide))]
       · split
-        · subst_vars; rw [if_pos (by try simp only [hlen]; omega), byteEncode12Spec_getElem? _ _ (by omega)]
+        · subst_vars; rw [if_pos (by try simp only [hlen]; omega), byteEncode12Spec_getElem? _ _ (by unfold poly12Bytes; omega)]
           simp only [polyCoeffs, Vector.getElem_map,
             show (3 * pref.length) / 3 = pref.length by omega,
             show (3 * pref.length) % 3 = 0 by omega]
@@ -414,13 +459,13 @@ mp prove byteEncode12 by
     | (exfalso; omega)
     | omega
     | (refine ⟨by simp only [Vector.length_toList]; exact ‹_›, fun k hk => by simp only [List.length_nil] at hk; omega⟩)
-    | (exact list_eq_of_forall_getElem? _ _ 384 hinv.1 (byteEncode12Spec_len _) hinv.2)
+    | (exact list_eq_of_forall_getElem? _ _ poly12Bytes hinv.1 (byteEncode12Spec_len _) hinv.2)
     | assumption
 
 set_option mp.autoProve false in
 -- Decode a 12-bit polynomial (`ByteDecode_12`), reducing modulo `q` cleanly via `condSubQ`.
 public mp def byteDecode12 (inp : &[Labeled ℓ UInt8]) (f : &mut Poly ℓ)
-    requires inp.len == 384
+    requires inp.len == poly12Bytes
     ensures PolyBound f' ∧ polyCoeffs f' = byteDecode12Spec inp.toList : Unit := do
   zeroPoly (&mut f)
   for i in 0...<128 invariant pref _ =>
@@ -492,17 +537,17 @@ mp prove byteDecode12 by
 
 set_option mp.autoProve false in
 -- Validate the FIPS 203 public encapsulation key modulus check (`ek` coefficients `< q`).
-public mp def checkEkModulus (ek : &Arr UInt8 1184)
+public mp def checkEkModulus (ek : &Arr UInt8 ekBytes)
     ensures result = checkEkModulusSpec ek.toList : Bool := do
   for polyIdx in 0...<3 invariant pref _ =>
       (∀ b, result = some b → b = false ∧ checkEkModulusSpec ek.toList = false) ∧
       (result = none → ∀ i (_hi : i < pref.length), ∀ j (_hj : j < 256),
-        byteDecode12RawAt ((ek.toList.drop (384 * i)).take 384) j < 3329) do
-    let base := 384 * polyIdx
+        byteDecode12RawAt ((ek.toList.drop (poly12Bytes * i)).take poly12Bytes) j < q) do
+    let base := poly12Bytes * polyIdx
     for i in 0...<128 invariant pref2 _ =>
         (∀ b, result = some b → b = false ∧ checkEkModulusSpec ek.toList = false) ∧
         (result = none → ∀ j (_hj : j < 2 * pref2.length),
-          byteDecode12RawAt ((ek.toList.drop (384 * polyIdx)).take 384) j < 3329) do
+          byteDecode12RawAt ((ek.toList.drop (poly12Bytes * polyIdx)).take poly12Bytes) j < q) do
       let b0 := ek[base + 3 * i].toUInt64
       let b1 := ek[base + 3 * i + 1].toUInt64
       let b2 := ek[base + 3 * i + 2].toUInt64
@@ -538,6 +583,7 @@ mp prove checkEkModulus by
     have hlt := h polyIdx (by omega) (2 * i) (by omega)
     have hdec := byteDecode12RawAt_ek ek polyIdx i (by omega) (by omega)
     have ht0 := u64_t0_eq ek[384 * polyIdx + 3 * i] ek[384 * polyIdx + 3 * i + 1]
+    dsimp only [poly12Bytes, ekBytes, q] at hdec hlt
     rw [hdec.1, ← ht0] at hlt; omega
   mp_case loop_step.i.else.then =>
     have := Range.split_usize (n := 3) ‹_ = _ ++ _ :: _›
@@ -553,6 +599,7 @@ mp prove checkEkModulus by
     have hlt := h polyIdx (by omega) (2 * i + 1) (by omega)
     have hdec := byteDecode12RawAt_ek ek polyIdx i (by omega) (by omega)
     have ht1 := u64_t1_eq ek[384 * polyIdx + 3 * i + 1] ek[384 * polyIdx + 3 * i + 2]
+    dsimp only [poly12Bytes, ekBytes, q] at hdec hlt
     rw [hdec.2, ← ht1] at hlt; omega
   mp_case loop_step.i.else.else =>
     have := Range.split_usize (n := 3) ‹_ = _ ++ _ :: _›
@@ -564,6 +611,7 @@ mp prove checkEkModulus by
     have hdec := byteDecode12RawAt_ek ek polyIdx i (by omega) (by omega)
     have ht0 := u64_t0_eq ek[384 * polyIdx + 3 * i] ek[384 * polyIdx + 3 * i + 1]
     have ht1 := u64_t1_eq ek[384 * polyIdx + 3 * i + 1] ek[384 * polyIdx + 3 * i + 2]
+    dsimp only [poly12Bytes, ekBytes] at hdec
     rcases (by omega : j < 2 * pref2.length ∨ j = 2 * pref2.length ∨ j = 2 * pref2.length + 1) with hjlt | rfl | rfl
     · exact hinv.2.2 (hinv.1 (by simp)) j hjlt
     · rw [show 2 * pref2.length = 2 * i by omega, hdec.1, ← ht0]; try omega
@@ -599,10 +647,10 @@ mp prove checkEkModulus by
 set_option mp.autoProve false in
 -- Compress `f` (`d = 10`) and encode into 320 bytes (`ByteEncode_10 ∘ Compress_10`).
 public mp def encodeCompress10 (f : &Poly ℓ) (out : &mut [Labeled ℓ UInt8])
-    requires PolyBound f ∧ out.len == 320
+    requires PolyBound f ∧ out.len == poly10Bytes
     ensures out'.toList = encodeCompress10Spec (polyCoeffs f) : Unit := do
   for i in 0...<64 invariant pref _ =>
-      out'.toList.length = 320 ∧
+      out'.toList.length = poly10Bytes ∧
       ∀ k (_hk : k < 5 * pref.length), out'.toList[k]? = (encodeCompress10Spec (polyCoeffs f))[k]? do
     let c0 := compressD 10 (f[4 * i])
     let c1 := compressD 10 (f[4 * i + 1])
@@ -635,7 +683,7 @@ mp prove encodeCompress10 by
       h_toByteMask h_toByteMask_2 h_toByteMask_3 h_toByteMask_4 h_toByteMask_5 hinv.2
   mp_case loop_exit.i =>
     simp only [encodeCompress10.Post, length_range_usize] at *
-    exact list_eq_of_forall_getElem? _ _ 320 hinv.1 (encodeCompress10Spec_len _) hinv.2
+    exact list_eq_of_forall_getElem? _ _ poly10Bytes hinv.1 (encodeCompress10Spec_len _) hinv.2
   mp_case pre.Millipede.Lib.Crypto.MlKem.compressD =>
     have := Range.split_usize (n := 64) ‹_ = _ ++ _ :: _›
     simp only [encodeCompress10.Pre, compressD.Pre, Scalar.toNat, Scalar.bound, sizeMax, id_eq] at *
@@ -650,7 +698,7 @@ mp prove encodeCompress10 by
 set_option mp.autoProve false in
 -- Decode 320 bytes and decompress (`Decompress_10 ∘ ByteDecode_10`).
 public mp def decodeDecompress10 (inp : &[Labeled ℓ UInt8]) (f : &mut Poly ℓ)
-    requires inp.len == 320
+    requires inp.len == poly10Bytes
     ensures PolyBound f' ∧ polyCoeffs f' = decodeDecompress10Spec inp.toList : Unit := do
   zeroPoly (&mut f)
   for i in 0...<64 invariant pref _ =>
@@ -703,10 +751,10 @@ mp prove decodeDecompress10 by
 set_option mp.autoProve false in
 -- Compress `f` (`d = 4`) and encode into 128 bytes (`ByteEncode_4 ∘ Compress_4`).
 public mp def encodeCompress4 (f : &Poly ℓ) (out : &mut [Labeled ℓ UInt8])
-    requires PolyBound f ∧ out.len == 128
+    requires PolyBound f ∧ out.len == poly4Bytes
     ensures out'.toList = encodeCompress4Spec (polyCoeffs f) : Unit := do
-  for i in 0...<128 invariant pref _ =>
-      out'.toList.length = 128 ∧
+  for i in 0...<poly4Bytes invariant pref _ =>
+      out'.toList.length = poly4Bytes ∧
       ∀ k (_hk : k < pref.length), out'.toList[k]? = (encodeCompress4Spec (polyCoeffs f))[k]? do
     let c0 := compressD 4 (f[2 * i])
     let c1 := compressD 4 (f[2 * i + 1])
@@ -746,13 +794,13 @@ mp prove encodeCompress4 by
       rw [UInt8.toNat_ofNat', show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
     simp only [List.getElem?_set]
     split
-    · subst_vars; rw [if_pos (by try simp [hlen']; try omega), encodeCompress4Spec, List.getElem?_eq_getElem (by simp only [List.length_ofFn]; omega), List.getElem_ofFn]
+    · subst_vars; rw [if_pos (by try simp [hlen']; try omega), encodeCompress4Spec, List.getElem?_eq_getElem (by simp only [List.length_ofFn, poly4Bytes]; omega), List.getElem_ofFn]
       simp only [getElem_polyCoeffs]
       congr 1; apply UInt8.toNat_inj.mp; rw [h_toByteMask, hmod8]; exact congrArg UInt8.toNat (encodeCompress4_byte _ _ hc0_lt hc1_lt).symm
     · exact hinv k (by omega)
   mp_case loop_exit.i =>
     simp only [encodeCompress4.Post, length_range_usize] at *
-    exact list_eq_of_forall_getElem? _ _ 128 hinv.1 (by simp only [encodeCompress4Spec, List.length_ofFn]) hinv.2
+    exact list_eq_of_forall_getElem? _ _ poly4Bytes hinv.1 (by simp only [encodeCompress4Spec, List.length_ofFn]) hinv.2
   all_goals try have := Range.split_usize (n := 128) ‹_ = _ ++ _ :: _›
   all_goals try simp only [encodeCompress4.Pre, Slice.len, beq_iff_eq,
     Scalar.bound, Scalar.toNat, sizeMax, id_eq] at *
@@ -766,10 +814,10 @@ mp prove encodeCompress4 by
 set_option mp.autoProve false in
 -- Decode 128 bytes and decompress (`Decompress_4 ∘ ByteDecode_4`).
 public mp def decodeDecompress4 (inp : &[Labeled ℓ UInt8]) (f : &mut Poly ℓ)
-    requires inp.len == 128
+    requires inp.len == poly4Bytes
     ensures PolyBound f' ∧ polyCoeffs f' = decodeDecompress4Spec inp.toList : Unit := do
   zeroPoly (&mut f)
-  for i in 0...<128 invariant pref _ =>
+  for i in 0...<poly4Bytes invariant pref _ =>
       PolyBound f' ∧
       (∀ k < 2 * pref.length, f'[k]!.toNat = (decodeDecompress4Spec inp.toList)[k]!) do
     let b := inp[i].toUInt64
@@ -835,10 +883,10 @@ mp prove decodeDecompress4 by
 
 set_option mp.autoProve false in
 -- Compress `f` (`d = 1`) and encode into 32 message bytes (`ByteEncode_1 ∘ Compress_1`).
-public mp def encodeCompress1 (f : &Poly ℓ) (out : &mut Arr (Labeled ℓ UInt8) 32)
+public mp def encodeCompress1 (f : &Poly ℓ) (out : &mut Arr (Labeled ℓ UInt8) seedBytes)
     requires PolyBound f
     ensures out'.toList = encodeCompress1Spec (polyCoeffs f) : Unit := do
-  for i in 0...<32 invariant pref _ =>
+  for i in 0...<seedBytes invariant pref _ =>
       ∀ k (_hk : k < pref.length), out'.toList[k]? = (encodeCompress1Spec (polyCoeffs f))[k]? do
     let mut acc : Labeled ℓ UInt8 := 0
     for j in 0...<8 invariant jpref acc' =>
@@ -897,7 +945,7 @@ mp prove encodeCompress1 by
     intro k hk
     by_cases heq : pref.length = k
     · rw [if_pos heq, if_pos (by omega)]; subst heq; rw [encodeCompress1Spec,
-        List.getElem?_eq_getElem (by simp only [List.length_ofFn]; omega), List.getElem_ofFn]
+        List.getElem?_eq_getElem (by simp only [List.length_ofFn, seedBytes]; omega), List.getElem_ofFn]
       congr 1; apply UInt8.toNat_inj.mp
       simp only [UInt8.toNat_ofNat']
       have hfold : (List.finRange 8).foldl (fun acc (j : Fin 8) =>
@@ -911,7 +959,7 @@ mp prove encodeCompress1 by
       exact hinv k (by omega)
   mp_case loop_exit.i =>
     simp only [encodeCompress1.Post, length_range_usize] at *
-    exact list_eq_of_forall_getElem? _ _ 32 (by simp) (by rw [encodeCompress1Spec, List.length_ofFn]) hinv
+    exact list_eq_of_forall_getElem? _ _ seedBytes (by simp) (by rw [encodeCompress1Spec, List.length_ofFn]) hinv
   mp_case pre.Millipede.Lib.Crypto.MlKem.compressD =>
     obtain ⟨rfl, _hi_lt⟩ := Range.split_usize (n := 32) ‹_›
     obtain ⟨rfl, _hj_lt⟩ := Range.split_usize (n := 8) ‹_›
@@ -927,10 +975,10 @@ mp prove encodeCompress1 by
 
 set_option mp.autoProve false in
 -- Decode 32 message bytes and decompress (`Decompress_1 ∘ ByteDecode_1`).
-public mp def decodeDecompress1 (inp : &Arr (Labeled ℓ UInt8) 32) (f : &mut Poly ℓ)
+public mp def decodeDecompress1 (inp : &Arr (Labeled ℓ UInt8) seedBytes) (f : &mut Poly ℓ)
     ensures PolyBound f' ∧ polyCoeffs f' = decodeDecompress1Spec inp.toList : Unit := do
   zeroPoly (&mut f)
-  for i in 0...<32 invariant pref _ =>
+  for i in 0...<seedBytes invariant pref _ =>
       PolyBound f' ∧
       (∀ k < 8 * pref.length, f'[k]!.toNat = (decodeDecompress1Spec inp.toList)[k]!) do
     let b := inp[i].toUInt64
@@ -1050,7 +1098,7 @@ mp prove sampleNTTPush by
       split
       · unfold q; omega
       · exact hpb m hm
-    · simp only [sampleNTTPushSpec, show cand.toNat < 3329 from h_then, ↓reduceIte,
+    · simp only [sampleNTTPushSpec, show cand.toNat < q from h_then, ↓reduceIte,
         show p < 256 from h_then_2, ↓reduceDIte, Prod.mk.injEq, and_true]
       exact Vector.ext fun m hm => by
         simp only [getElem_polyCoeffs _ m hm, Vector.getElem_set]
@@ -1058,7 +1106,7 @@ mp prove sampleNTTPush by
   mp_case post.then.else =>
     rcases h_pre with ⟨hp, hpb, _⟩
     refine ⟨by omega, hpb, ?_⟩
-    simp only [sampleNTTPushSpec, show cand.toNat < 3329 from h_then, ↓reduceIte,
+    simp only [sampleNTTPushSpec, show cand.toNat < q from h_then, ↓reduceIte,
       dif_neg h_else]
   mp_case post.else =>
     rcases h_pre with ⟨hp, hpb, _⟩
@@ -1068,7 +1116,7 @@ mp prove sampleNTTPush by
 
 set_option mp.autoProve false in
 -- Rejection-sample up to 112 candidate coefficients from a single 168-byte SHAKE128 block.
-mp def sampleNTTBlock (blk : &Arr UInt8 168) (a : &mut Poly Secrecy.public) (p : usize)
+mp def sampleNTTBlock (blk : &Arr UInt8 Sha3.shake128Rate) (a : &mut Poly Secrecy.public) (p : usize)
     requires p ≤ 256 ∧ PolyBound a
     ensures result ≤ 256 ∧ PolyBound a' ∧
       (polyCoeffs a', result) = sampleNTTBlockSpec blk.toList (polyCoeffs a) p : usize := do
@@ -1139,8 +1187,8 @@ mp prove sampleNTTBlock by
 
 set_option mp.autoProve false in
 -- Absorb `rho || j || i` with SHAKE128 padding into a 25-lane Keccak state and permute.
-private mp def sampleNTTInit (rho : &Arr UInt8 32) (j i : UInt8) (st : &mut Arr UInt64 25)
-    ensures st'.toList = Sha3.absorbSpec 168 0x1f (rho.toList ++ [UInt8.ofNat j, UInt8.ofNat i]) : Unit := do
+private mp def sampleNTTInit (rho : &Arr UInt8 seedBytes) (j i : UInt8) (st : &mut Arr UInt64 25)
+    ensures st'.toList = Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain (rho.toList ++ [UInt8.ofNat j, UInt8.ofNat i]) : Unit := do
   for k in 0...<25 invariant pref _ =>
       ∀ m (_hm : m < pref.length), st'[m]! = 0 do
     st[k] := 0
@@ -1152,8 +1200,8 @@ private mp def sampleNTTInit (rho : &Arr UInt8 32) (j i : UInt8) (st : &mut Arr 
           acc ||| ((rho.toList.getD (8 * w + t) 0).toUInt64 <<< UInt64.ofNat (8 * t))) 0 do
       lane := lane ||| (rho[8 * w + b].toUInt64 <<< (8 * b).toUInt64)
     st[w] := lane
-  st[4] := j.toUInt64 ||| (i.toUInt64 <<< 8) ||| ((0x1F : UInt64) <<< 16)
-  st[20] := (0x80 : UInt64) <<< 56
+  st[4] := j.toUInt64 ||| (i.toUInt64 <<< 8) ||| (Sha3.shakeDomain.toUInt64 <<< 16)
+  st[20] := shakePadFinalByte.toUInt64 <<< 56
   Sha3.keccakF1600 (&mut st)
 
 mp prove sampleNTTInit by
@@ -1222,15 +1270,15 @@ mp prove sampleNTTInit by
 
 set_option mp.autoProve false in
 -- Extract one 168-byte SHAKE128 output block from the first 21 lanes of Keccak state `st`.
-private mp def keccakExtract168 (st : &Arr UInt64 25) (blk : &mut Arr UInt8 168)
-    ensures blk'.toList = Sha3.stateBytes st.toList 168 : Unit := do
+private mp def keccakExtract168 (st : &Arr UInt64 25) (blk : &mut Arr UInt8 Sha3.shake128Rate)
+    ensures blk'.toList = Sha3.stateBytes st.toList Sha3.shake128Rate : Unit := do
   for w in 0...<21 invariant pref _ =>
-      ∀ k (_hk : k < 8 * pref.length), blk'.toList[k]? = (Sha3.stateBytes st.toList 168)[k]? do
+      ∀ k (_hk : k < 8 * pref.length), blk'.toList[k]? = (Sha3.stateBytes st.toList Sha3.shake128Rate)[k]? do
     let lane := st[w]
     for b in 0...<8 invariant bpref _ =>
-        (∀ k (_hk : k < 8 * w), blk'.toList[k]? = (Sha3.stateBytes st.toList 168)[k]?) ∧
+        (∀ k (_hk : k < 8 * w), blk'.toList[k]? = (Sha3.stateBytes st.toList Sha3.shake128Rate)[k]?) ∧
         (∀ k, 8 * w ≤ k → k < 8 * w + bpref.length →
-          blk'.toList[k]? = (Sha3.stateBytes st.toList 168)[k]?) do
+          blk'.toList[k]? = (Sha3.stateBytes st.toList Sha3.shake128Rate)[k]?) do
       blk[8 * w + b] := toByteMask (lane >>> (8 * b).toUInt64)
 
 mp prove keccakExtract168 by
@@ -1271,26 +1319,26 @@ mp prove keccakExtract168 by
     · exact hinv.2 k (by omega) (by rw [length_range_usize]; omega)
   mp_case loop_exit.w =>
     simp only [keccakExtract168.Post, length_range_usize] at *
-    exact list_eq_of_forall_getElem? _ _ 168 (by simp) (by simp [Sha3.stateBytes]) hinv
+    exact list_eq_of_forall_getElem? _ _ Sha3.shake128Rate (by simp) (by simp [Sha3.stateBytes]) hinv
   all_goals try simp only [toByteMask.Pre] at *
   all_goals first | trivial | decide | omega | (exfalso; omega)
 
 set_option maxRecDepth 8192 in
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 7 (`SampleNTT`): rejection sample 256 NTT coefficients from public `SHAKE128(rho || j || i)`.
-public mp def sampleNTT (rho : &Arr UInt8 32) (j i : UInt8) (a : &mut Poly Secrecy.public)
+public mp def sampleNTT (rho : &Arr UInt8 seedBytes) (j i : UInt8) (a : &mut Poly Secrecy.public)
     ensures PolyBound a' ∧ polyCoeffs a' = sampleNTTSpec rho.toList (UInt8.ofNat j) (UInt8.ofNat i) : Unit := do
   zeroPoly (&mut a)
   let mut st : Arr UInt64 25 := .replicate _ 0
   sampleNTTInit (&rho) j i (&mut st)
-  let mut blk : Arr UInt8 168 := .replicate _ 0
+  let mut blk : Arr UInt8 Sha3.shake128Rate := .replicate _ 0
   let mut idx : usize := 0
   for b in 0...<16 invariant pref _ => idx' ≤ 256 ∧ PolyBound a' ∧
       (idx' < 256 → st'.toList = Nat.repeat Sha3.keccakF1600Spec pref.length
-        (Sha3.absorbSpec 168 0x1f (rho.toList ++ [j, i]))) ∧
+        (Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain (rho.toList ++ [j, i]))) ∧
       (polyCoeffs a', idx') = (List.range pref.length).foldl (fun (acc : Vector Nat 256 × Nat) m =>
         if acc.2 < 256 then
-          let bslice := ((Sha3.shake128Spec (rho.toList ++ [j, i]) 2688).drop (168 * m)).take 168
+          let bslice := ((Sha3.shake128Spec (rho.toList ++ [j, i]) (16 * Sha3.shake128Rate)).drop (Sha3.shake128Rate * m)).take Sha3.shake128Rate
           sampleNTTBlockSpec bslice acc.1 acc.2
         else acc) (zeroPolySpec, 0) do
     if idx < 256 then
@@ -1343,15 +1391,15 @@ mp prove sampleNTT by
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 8 (`SamplePolyCBD_2`): constant-time centered binomial sampling from `PRF_2(sigma, n)`.
-public mp def samplePolyCBD2 (sigma : &Arr (Labeled ℓ UInt8) 32) (n : UInt8) (f : &mut Poly ℓ)
+public mp def samplePolyCBD2 (sigma : &Arr (Labeled ℓ UInt8) seedBytes) (n : UInt8) (f : &mut Poly ℓ)
     ensures PolyBound f' ∧ polyCoeffs f' = samplePolyCBD2Spec sigma.toList (UInt8.ofNat n) : Unit := do
   zeroPoly (&mut f)
   let nArr : Arr UInt8 1 := #v[n]
   let mut nLab : Arr (Labeled ℓ UInt8) 1 := .replicate _ 0
   let n0 : Labeled ℓ UInt8 := nArr[0]
   nLab[0] := n0
-  let mut buf : Arr (Labeled ℓ UInt8) 128 := .replicate _ 0
-  shake256Two (&sigma[0...<32]) (&nLab[0...<1]) (&mut buf[0...<128])
+  let mut buf : Arr (Labeled ℓ UInt8) poly4Bytes := .replicate _ 0
+  shake256Two (&sigma[0...<seedBytes]) (&nLab[0...<1]) (&mut buf[0...<poly4Bytes])
   for i in 0...<64 invariant pref _ => PolyBound f' ∧
       (∀ k (hk : k < 256), k < 4 * pref.length →
         f'[k].toNat = (samplePolyCBD2Spec sigma.toList n)[k]!) do
@@ -1398,8 +1446,8 @@ mp prove samplePolyCBD2 by
     have hsig : _ = sigma.toList := ‹_›
     have hn : _ = ((_ : Vector UInt8 1).set 0 _ _).toList := ‹_›
     have hbuf : a.toList = (Slice.ofVector _).toList := ‹_›
-    have hspec_buf : a.toList = Sha3.shake256Spec (sigma.toList ++ [n]) 128 := by
-      have hx_len : x.toList.length = 128 := by
+    have hspec_buf : a.toList = Sha3.shake256Spec (sigma.toList ++ [n]) poly4Bytes := by
+      have hx_len : x.toList.length = poly4Bytes := by
         have hx := ‹x.toList = (Vector.mk _ _).toList›
         rw [hx, Vector.length_toList]
       rw [hbuf, Slice.toList_ofVector, hs, ← hsig, hn, Slice.len, hx_len]
@@ -1425,11 +1473,11 @@ mp prove samplePolyCBD2 by
         rw [h_condSubQ.2]
         have hidx_div : (4 * pref.length + jpref.length) / 4 = pref.length := by omega
         have hidx_mod : (4 * pref.length + jpref.length) % 4 = jpref.length := by omega
-        have hb0 : (Sha3.shake256Spec (sigma.toList ++ [n]) 128)[2 * pref.length]?.getD 0 =
+        have hb0 : (Sha3.shake256Spec (sigma.toList ++ [n]) poly4Bytes)[2 * pref.length]?.getD 0 =
             a[2 * pref.length] := by
           rw [← hspec_buf, List.getElem?_eq_getElem (by rw [Vector.length_toList]; omega),
             Option.getD_some, Vector.getElem_toList]
-        have hb1 : (Sha3.shake256Spec (sigma.toList ++ [n]) 128)[2 * pref.length + 1]?.getD 0 =
+        have hb1 : (Sha3.shake256Spec (sigma.toList ++ [n]) poly4Bytes)[2 * pref.length + 1]?.getD 0 =
             a[2 * pref.length + 1] := by
           rw [← hspec_buf, List.getElem?_eq_getElem (by rw [Vector.length_toList]; omega),
             Option.getD_some, Vector.getElem_toList]
@@ -1453,27 +1501,27 @@ mp prove samplePolyCBD2 by
     first
     | decide
     | (try simp only [shake256Two.Pre, Slice.len, true_and, ↓reduceIte] at *
-       have hlen32 : ∀ (s : Slice UInt8), s.toList = sigma.toList → s.toList.length = 32 :=
+       have hlen32 : ∀ (s : Slice UInt8), s.toList = sigma.toList → s.toList.length = seedBytes :=
          fun s h => by rw [h, Vector.length_toList]
        have hlen1 : ∀ (s : Slice UInt8) (v : Vector UInt8 1) (i : Nat) (hi : i < 1) (val : UInt8),
            s.toList = (v.set i val hi).toList → s.toList.length = 1 :=
          fun s v i hi val h => by rw [h, Vector.length_toList]
-       have hlen128 : ∀ (s : Slice UInt8) (a : Array UInt8) (ha : a.size = 128),
-           s.toList = (Vector.mk a ha).toList → s.toList.length = 128 :=
+       have hlen128 : ∀ (s : Slice UInt8) (a : Array UInt8) (ha : a.size = poly4Bytes),
+           s.toList = (Vector.mk a ha).toList → s.toList.length = poly4Bytes :=
          fun s a ha h => by rw [h, Vector.length_toList]
        refine ⟨by apply hlen32 _ (by assumption), ?_, ?_⟩
        · apply Nat.le_trans _ (by decide : 1 ≤ 1120)
          apply Nat.le_of_eq
          apply hlen1 _ _ _ _ _ (by assumption)
-       · apply Nat.le_trans _ (by decide : 128 ≤ 136)
+       · apply Nat.le_trans _ (by decide : poly4Bytes ≤ 136)
          apply Nat.le_of_eq
          apply hlen128 _ _ _ (by assumption))
   mp_case post =>
     first
     | decide
     | (try simp only [Slice.toList_ofVector, Vector.length_toList]
-       have hlen128 : ∀ (s : Slice UInt8) (a : Array UInt8) (ha : a.size = 128),
-           s.toList = (Vector.mk a ha).toList → s.toList.length = 128 :=
+       have hlen128 : ∀ (s : Slice UInt8) (a : Array UInt8) (ha : a.size = poly4Bytes),
+           s.toList = (Vector.mk a ha).toList → s.toList.length = poly4Bytes :=
          fun s a ha h => by rw [h, Vector.length_toList]
        refine ⟨by decide, ?_⟩
        apply hlen128 _ _ _ (by assumption))
@@ -1503,129 +1551,6 @@ mp prove newZeroPoly by
   mp_vcgen
   all_goals try simp only [newZeroPoly.Post, zeroPoly.Pre] at *
   all_goals first | trivial | exact h_zeroPoly.1
-
-set_option maxRecDepth 32768 in
-set_option mp.autoProve false in
--- Allocate a zeroed 320-byte secret buffer.
-mp def zeroSec320 (_u : Unit) ensures True : Arr (Secret UInt8) 320 := do
-  let a : Arr (Secret UInt8) 320 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 32768 in
-mp prove zeroSec320 by mp_vcgen; all_goals first | trivial | simp [zeroSec320.Post]
-
-set_option maxRecDepth 32768 in
-set_option mp.autoProve false in
--- Allocate a zeroed 384-byte secret buffer.
-mp def zeroSec384 (_u : Unit) ensures True : Arr (Secret UInt8) 384 := do
-  let a : Arr (Secret UInt8) 384 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 32768 in
-mp prove zeroSec384 by mp_vcgen; all_goals first | trivial | simp [zeroSec384.Post]
-
-set_option maxRecDepth 65536 in
-set_option mp.autoProve false in
--- Allocate a zeroed 1088-byte secret ciphertext buffer.
-mp def zeroSec1088 (_u : Unit) ensures True : Arr (Secret UInt8) 1088 := do
-  let a : Arr (Secret UInt8) 1088 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 65536 in
-mp prove zeroSec1088 by mp_vcgen; all_goals first | trivial | simp [zeroSec1088.Post]
-
-set_option maxRecDepth 65536 in
-set_option mp.autoProve false in
--- Allocate a zeroed 1152-byte secret PKE decapsulation-key buffer.
-mp def zeroSec1152 (_u : Unit) ensures True : Arr (Secret UInt8) 1152 := do
-  let a : Arr (Secret UInt8) 1152 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 65536 in
-mp prove zeroSec1152 by mp_vcgen; all_goals first | trivial | simp [zeroSec1152.Post]
-
-set_option maxRecDepth 65536 in
-set_option mp.autoProve false in
--- Allocate a zeroed 1184-byte public encapsulation-key buffer.
-private mp def zeroPub1184 (_u : Unit) ensures True : Arr UInt8 1184 := do
-  let a : Arr UInt8 1184 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 65536 in
-mp prove zeroPub1184 by mp_vcgen; all_goals first | trivial | simp [zeroPub1184.Post]
-
-set_option mp.autoProve false in
--- Constant-time equality check over two 32-byte arrays (`1` iff equal, `0` otherwise).
-mp def ctEq32 (a b : &Arr (Secret UInt8) 32)
-    ensures result = if a.toList = b.toList then 1 else 0 : Secret UInt8 := do
-  let mut diff : Secret UInt8 := 0
-  for i in 0...<32 invariant pref _ => (diff' = 0 ↔ ∀ k < pref.length, a[k]! = b[k]!) do
-    diff := diff ||| (a[i] ^^^ b[i])
-  let dw : Secret UInt64 := diff.toUInt64
-  let nz : Secret UInt64 := ((dw ||| (0 -% dw)) >>> 63) &&& 1
-  return (1 -% nz).toUInt8
-
-mp prove ctEq32 by
-  mp_vcgen
-  mp_case obligation =>
-    all_goals try have := Range.split_usize (n := 32) (by with_reducible assumption)
-    all_goals try simp only [ctEq32.Pre] at *
-    all_goals
-      first
-      | trivial
-      | (exfalso; omega)
-      | omega
-      | exact False.elim (not_one_sub_and_1_lt_256 ‹_›)
-  mp_case loop_entry.i =>
-    constructor
-    · intro _ k hk; exfalso; try simp only [List.length_nil] at hk; omega
-    · intro _; rfl
-  mp_case loop_step.i =>
-    rcases Range.split_usize (n := 32) ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
-    try simp only [List.length_append, List.length_singleton, u8_or_eq_zero, u8_xor_eq_zero] at *
-    constructor
-    · rintro ⟨hd, heq⟩ k hk
-      by_cases hk_lt : k < pref.length
-      · exact hinv.mp hd k hk_lt
-      · have : k = pref.length := by omega
-        subst this
-        rw [getElem!_pos _ pref.length (by omega), getElem!_pos _ pref.length (by omega)]
-        exact heq
-    · intro h
-      refine ⟨hinv.mpr (fun k hk => h k (by omega)), ?_⟩
-      have hp := h pref.length (by omega)
-      rw [getElem!_pos _ pref.length (by omega), getElem!_pos _ pref.length (by omega)] at hp
-      exact hp
-  mp_case loop_exit.i =>
-    try simp only [ctEq32.Post]
-    rw [u64_nz_u8]
-    have h_all : diff' = 0 ↔ a.toList = b.toList := by
-      rw [hinv]; constructor
-      · intro h
-        exact list_eq_of_forall_getElem? a.toList b.toList 32 Vector.length_toList Vector.length_toList fun k hk => by
-          have h32 : k < 32 := by rw [length_range_usize] at h; omega
-          rw [Vector.getElem?_toList, Vector.getElem?_toList, Vector.getElem?_eq_getElem h32, Vector.getElem?_eq_getElem h32]
-          congr 1
-          have hk' := h k (by rw [length_range_usize]; omega)
-          rw [getElem!_pos _ k h32, getElem!_pos _ k h32] at hk'
-          exact hk'
-      · intro h k hk
-        rw [length_range_usize] at hk
-        rw [getElem!_pos _ k hk, getElem!_pos _ k hk]
-        have h' := congrArg (fun l => l[k]?) h
-        rw [Vector.getElem?_toList, Vector.getElem?_toList, Vector.getElem?_eq_getElem hk, Vector.getElem?_eq_getElem hk] at h'
-        injection h'
-    by_cases h1 : diff' = 0
-    · rw [if_pos h1, if_pos (h_all.mp h1)]; decide
-    · rw [if_neg h1, if_neg (fun heq => h1 (h_all.mpr heq))]; decide
-  all_goals try have := Range.split_usize (n := 32) (by with_reducible assumption)
-  all_goals try simp only [ctEq32.Pre] at *
-  all_goals
-    first
-    | trivial
-    | (exfalso; omega)
-    | omega
-    | exact False.elim (not_one_sub_and_1_lt_256 ‹_›)
 
 set_option mp.autoProve false in
 -- Constant-time byte-slice inequality check (`1` iff any byte differs, `0` iff equal).
@@ -1701,20 +1626,10 @@ mp prove ctNeqSlice by
     by_cases h1 : diff' = 0
     · rw [ite_eq_left h1, ite_eq_left (h_all.mp h1)]; decide
     · rw [ite_eq_right h1, ite_eq_right (fun heq => h1 (h_all.mpr heq))]; decide
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals try simp only [ctNeqSlice.Pre, Slice.len, decide_eq_true_eq] at *
-  all_goals
-    first
-    | trivial
-    | (exfalso; omega)
-    | omega
-    | exact False.elim (not_and_1_lt_256 ‹_›)
-
-
 
 set_option mp.autoProve false in
 -- Compute row `row` of `(A * vec)` (`trans = false`) or `(A^T * vec)` (`trans = true`) in NTT domain.
-mp def matRowNTT (rho : &Arr UInt8 32) (trans : Bool) (row : UInt8)
+mp def matRowNTT (rho : &Arr UInt8 seedBytes) (trans : Bool) (row : UInt8)
     (vec : &Arr (Poly Secrecy.secret) 3) (acc : &mut Poly Secrecy.secret)
     requires ∀ c (hc : c < 3), PolyBound vec[c]
     ensures PolyBound acc' ∧
@@ -1846,7 +1761,7 @@ mp prove matRowNTT by
 
 set_option mp.autoProve false in
 -- Matrix-vector NTT multiplication `out := A * vec` (`trans = false`) or `A^T * vec` (`trans = true`).
-mp def matVecMulNTT (rho : &Arr UInt8 32) (trans : Bool)
+mp def matVecMulNTT (rho : &Arr UInt8 seedBytes) (trans : Bool)
     (vec : &Arr (Poly Secrecy.secret) 3) (out : &mut Arr (Poly Secrecy.secret) 3)
     requires ∀ r (hr : r < 3), PolyBound vec[r]
     ensures (∀ r (hr : r < 3), PolyBound out'[r]) ∧
@@ -1904,7 +1819,7 @@ mp prove matVecMulNTT by
 
 set_option mp.autoProve false in
 -- Sample a 3-polynomial noise vector via `SamplePolyCBD_2` and forward-NTT each polynomial.
-mp def sampleVecCBD2 (sigma : &Arr (Secret UInt8) 32) (off : UInt8)
+mp def sampleVecCBD2 (sigma : &Arr (Secret UInt8) seedBytes) (off : UInt8)
     (v : &mut Arr (Poly Secrecy.secret) 3)
     requires off ≤ 3
     ensures (∀ r (hr : r < 3), PolyBound v'[r]) ∧
@@ -2017,21 +1932,21 @@ mp prove innerProdNTT by
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 13 (`K-PKE.KeyGen`).
-public mp def kpkeKeyGen (d : &Arr (Secret UInt8) 32)
-    (ekPke : &mut Arr UInt8 1184) (dkPke : &mut Arr (Secret UInt8) 1152)
+public mp def kpkeKeyGen (d : &Arr (Secret UInt8) seedBytes)
+    (ekPke : &mut Arr UInt8 ekBytes) (dkPke : &mut Arr (Secret UInt8) dkPkeBytes)
     ensures (ekPke'.toList, dkPke'.toList) = kPkeKeyGenSpec d.toList : Unit := do
   let kThree : Secret UInt8 := 3
   let kArr : Arr (Secret UInt8) 1 := #v[kThree]
   let mut gOut : Arr (Secret UInt8) 64 := .replicate _ 0
-  sha3_512Two (&d[0...<32]) (&kArr[0...<1]) (&mut gOut)
-  let mut rho : Arr UInt8 32 := .replicate _ 0
-  let mut sigma : Arr (Secret UInt8) 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
+  sha3_512Two (&d[0...<seedBytes]) (&kArr[0...<1]) (&mut gOut)
+  let mut rho : Arr UInt8 seedBytes := .replicate _ 0
+  let mut sigma : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  for i in 0...<seedBytes invariant pref _ =>
       rho'.toList.take pref.length = gOut.toList.take pref.length ∧
-      sigma'.toList.take pref.length = (gOut.toList.drop 32).take pref.length do
+      sigma'.toList.take pref.length = (gOut.toList.drop seedBytes).take pref.length do
     -- `rho` is explicitly published in `ekPke` per FIPS 203.
     rho[i] := declassify (gOut[i])
-    sigma[i] := gOut[32 + i]
+    sigma[i] := gOut[seedBytes + i]
   let zeroP := newZeroPoly ()
   let mut s : Arr (Poly Secrecy.secret) 3 := #v[zeroP, zeroP, zeroP]
   let mut e : Arr (Poly Secrecy.secret) 3 := #v[zeroP, zeroP, zeroP]
@@ -2050,19 +1965,19 @@ public mp def kpkeKeyGen (d : &Arr (Secret UInt8) 32)
     t[i] := tmp
   let mut tEnc := zeroSec384 ()
   for i in 0...<3 invariant pref _ =>
-      dkPke'.toList.take (384 * pref.length) =
+      dkPke'.toList.take (poly12Bytes * pref.length) =
         ((List.range pref.length).map fun j => byteEncode12Spec (polyCoeffs s[j]!)).flatten ∧
-      ekPke'.toList.take (384 * pref.length) =
+      ekPke'.toList.take (poly12Bytes * pref.length) =
         ((List.range pref.length).map fun j => byteEncode12Spec (polyCoeffs t[j]!)).flatten do
     let si := s[i]
     let ti := t[i]
-    byteEncode12 (&si) (&mut dkPke[384 * i...<384 * (i + 1)])
-    byteEncode12 (&ti) (&mut tEnc[0...<384])
-    declassifySlice (&mut ekPke[384 * i...<384 * (i + 1)]) (&tEnc[0...<384])
-  for i in 0...<32 invariant pref _ =>
-      ekPke'.toList.take 1152 = ekPke.toList.take 1152 ∧
-      (ekPke'.toList.drop 1152).take pref.length = rho.toList.take pref.length do
-    ekPke[1152 + i] := rho[i]
+    byteEncode12 (&si) (&mut dkPke[poly12Bytes * i...<poly12Bytes * (i + 1)])
+    byteEncode12 (&ti) (&mut tEnc[0...<poly12Bytes])
+    declassifySlice (&mut ekPke[poly12Bytes * i...<poly12Bytes * (i + 1)]) (&tEnc[0...<poly12Bytes])
+  for i in 0...<seedBytes invariant pref _ =>
+      ekPke'.toList.take dkPkeBytes = ekPke.toList.take dkPkeBytes ∧
+      (ekPke'.toList.drop dkPkeBytes).take pref.length = rho.toList.take pref.length do
+    ekPke[dkPkeBytes + i] := rho[i]
 
 set_option mp.proofHeartbeats 1200000 in
 set_option maxHeartbeats 800000 in
@@ -2079,189 +1994,90 @@ mp prove kpkeKeyGen by
     Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_nil] at *
   mp_case loop_entry.i =>
     first
-    | (exfalso; omega)
-    | omega
-    | trivial
-    | exact ⟨rfl, rfl⟩
-    | (refine ⟨h_matVecMulNTT.1, fun r hr => ?_⟩ <;> rw [if_neg (by omega)])
+    | (exfalso; omega) | omega | trivial | exact ⟨rfl, rfl⟩
+    | (refine ⟨h_matVecMulNTT.1, fun r hr => ?_⟩ <;> rw [ite_eq_right (by omega)])
     | (simp only [List.take_zero] <;> exact ⟨rfl, rfl⟩)
   mp_case loop_step.i =>
     first
-    | (exfalso; omega)
-    | omega
-    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> omega)
-    | (have hlen := congrArg List.length (by assumption : _ = ekTmp'.toList)
-       rw [hlen, Vector.length_toList]; omega)
-    | (have hlen := congrArg List.length
-         (by assumption : _ = List.take (320 * (i + 1) - 320 * i) (List.drop (320 * i) ct'.toList))
-       rw [hlen, List.length_take, List.length_drop, Vector.length_toList, Nat.min_def]
-       (try split) <;> omega)
-    | (have hsp_i := Range.split_usize (n := 32)
-         (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
+    | (exfalso; omega) | omega
+    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> (try unfold poly12Bytes at *) <;> omega)
+    | (rcases Range.split_usize (n := 32) (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _) with ⟨rfl, _⟩
        simp only [List.length_append, List.length_singleton]
        refine ⟨slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _ (by simp [Vector.getElem_toList]) hinv.1,
          slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _ ?_ hinv.2⟩ <;>
        simp [List.getElem_drop, Vector.getElem_toList])
-    | (have hsp_i := Range.split_usize (n := 32)
-         (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
+    | (rcases Range.split_usize (n := 32) (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _) with ⟨rfl, _⟩
        simp only [List.length_append, List.length_singleton]
        refine ⟨?_, ?_⟩
        · rw [list_take_set_ge _ _ 1152 (by omega) _ (by omega), hinv.1]
        · rw [list_drop_take_set_succ _ 1152 pref.length (by omega), hinv.2,
            List.take_succ_eq_append_getElem (by simp [Vector.length_toList]; omega), Vector.getElem_toList])
-    | (have hsp_i := Range.split_usize (n := 3)
-         (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       refine ⟨fun r hr => ?_, fun r hr => ?_⟩
-       · simp only [Vector.getElem_set]
-         split
-         · exact h_polyAdd.1
-         · exact hinv.1 r hr
-       · simp only [Vector.getElem_set, List.length_append, List.length_singleton]
-         split
-         case isTrue h_eq =>
-           have h_ti := hinv.2 i (by omega)
-           have h_neg : ¬ (i < pref.length) := by omega
-           rw [if_neg h_neg] at h_ti
-           have h_pos : r < pref.length + 1 := by omega
-           rw [if_pos h_pos]
-           have h_ri : r = i := by omega
-           subst h_ri
-           rw [polyCoeffs_polyAdd (ℓ := Secrecy.secret) h_polyAdd.2]
-           try (congr 1 <;> first | exact h_ti | rfl)
-         case isFalse h_ne =>
-           have h_tr := hinv.2 r hr
-           by_cases hr' : r < pref.length
-           · have h_pos : r < pref.length + 1 := by omega
-             rw [if_pos hr'] at h_tr
-             rw [if_pos h_pos]
-             try exact h_tr
-           · have h_neg : ¬ (r < pref.length + 1) := by omega
-             rw [if_neg hr'] at h_tr
-             rw [if_neg h_neg]
-             try exact h_tr)
+    | (have hsp_i := Range.split_usize (n := 3) (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _)
+       have : i = pref.length := hsp_i.1
+       refine ⟨fun r hr => by simp only [Vector.getElem_set]; split; exact h_polyAdd.1; exact hinv.1 r hr, fun r hr => ?_⟩
+       simp only [Vector.getElem_set, List.length_append, List.length_singleton]
+       split
+       · rename_i h_eq; subst h_eq
+         have h_ti := hinv.2 i (by omega)
+         rw [ite_eq_right (by omega)] at h_ti
+         rw [ite_eq_left (by omega), polyCoeffs_polyAdd (ℓ := Secrecy.secret) h_polyAdd.2, h_ti]
+       · have h_tr := hinv.2 r hr
+         by_cases hr' : r < pref.length
+         · rw [ite_eq_left hr'] at h_tr; rw [ite_eq_left (by omega)]; exact h_tr
+         · rw [ite_eq_right hr'] at h_tr; rw [ite_eq_right (by omega)]; exact h_tr)
     | (refine ⟨?_, ?_⟩ <;> first
         | exact hinv.1 _ (by omega)
         | exact (‹∀ r (hr : r < 3), PolyBound _› _ (by omega))
         | omega
         | ((try clear hinv); simp only [*, List.length_take, List.length_drop, Vector.length_toList] <;> omega))
     | ((try clear hinv); omega)
-    | (have hsp_i := Range.split_usize (n := 3)
-         (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       have _hlen_i : pref.length + suff.length + 1 = 3 := hsp_i.2
-       subst hi_eq
+    | (rcases Range.split_usize (n := 3) (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _) with ⟨rfl, _⟩
        simp only [List.length_append, List.length_singleton, Nat.mul_add, Nat.mul_one,
          List.range_succ, List.map_append, List.flatten_append, List.map_singleton, List.flatten_singleton]
        refine ⟨?_, ?_⟩
        · refine slice_write_chunk_step _ _ (384 * pref.length) 384 _ _ (byteEncode12Spec_len _)
-           (by omega) hinv.1
-           (flatten_map_len _ 384 _ fun _ => byteEncode12Spec_len _) ?_
+           (by omega) hinv.1 (flatten_map_len _ 384 _ fun _ => byteEncode12Spec_len _) ?_
          refine Eq.trans (‹_ = List.take (384 * pref.length) dkPke'.toList ++ _ ++ _›) ?_
          congr 1
-         · congr 1
-           rw [getElem!_pos _ pref.length (by omega)]
-           exact h_byteEncode12
-         · congr 2
-           (try simp only [List.length_take, List.length_drop, Vector.length_toList]) <;> omega
+         · congr 1; rw [getElem!_pos _ pref.length (by omega)]; exact h_byteEncode12
+         · congr 2; (try simp only [List.length_take, List.length_drop, Vector.length_toList]) <;> omega
        · refine slice_write_chunk_step _ _ (384 * pref.length) 384 _ _ (byteEncode12Spec_len _)
-           (by omega) hinv.2
-           (flatten_map_len _ 384 _ fun _ => byteEncode12Spec_len _) ?_
+           (by omega) hinv.2 (flatten_map_len _ 384 _ fun _ => byteEncode12Spec_len _) ?_
          refine Eq.trans (‹_ = List.take (384 * pref.length) ekPke'.toList ++ _ ++ _›) ?_
          congr 1
-         · congr 1
-           rw [getElem!_pos _ pref.length (by omega)]
-           apply Eq.trans h_declassifySlice
-           apply Eq.trans (by assumption)
-           apply Eq.trans (by assumption)
-           exact h_byteEncode12_2
-         · congr 2
-           (try simp only [List.length_take, List.length_drop, Vector.length_toList, byteEncode12Spec_len]) <;> omega)
+         · congr 1; rw [getElem!_pos _ pref.length (by omega)]
+           apply Eq.trans h_declassifySlice; apply Eq.trans (by assumption); apply Eq.trans (by assumption); exact h_byteEncode12_2
+         · congr 2; (try simp only [List.length_take, List.length_drop, Vector.length_toList, byteEncode12Spec_len]) <;> omega)
   mp_case loop_exit.i =>
-    simp only [kpkeKeyGen.Post, kPkeKeyGenSpec, length_range_usize] at *
+    simp only [kpkeKeyGen.Post, length_range_usize] at *
     have hinv_rs : List.take 32 rho'.toList = _ ∧ List.take 32 sigma'.toList = _ := ‹_›
-    have h_rho : rho'.toList = (Sha3.sha3_512Spec (d.toList ++ [3])).take 32 := by
-      have hrho_take : rho'.toList = rho'.toList.take 32 :=
-        (List.take_of_length_le (by simp [Vector.length_toList])).symm
-      have hx1 : _ = d.toList := ‹_›
-      have hx2 : _ = (Vector.mk { toList := [3] } rfl : Vector UInt8 1).toList := ‹_›
-      rw [hrho_take, hinv_rs.1, h_sha3_512Two, hx1, hx2]
-      rfl
-    have h_sigma : sigma'.toList = ((Sha3.sha3_512Spec (d.toList ++ [3])).drop 32).take 32 := by
-      have hsigma_take : sigma'.toList = sigma'.toList.take 32 :=
-        (List.take_of_length_le (by simp [Vector.length_toList])).symm
-      have hx1 : _ = d.toList := ‹_›
-      have hx2 : _ = (Vector.mk { toList := [3] } rfl : Vector UInt8 1).toList := ‹_›
-      rw [hsigma_take, hinv_rs.2, h_sha3_512Two, hx1, hx2]
-      rfl
     have hinv_enc : List.take (384 * 3) dkPke'.toList = _ ∧ _ := ‹_›
     have hinv_t : (∀ r (hr : r < 3), PolyBound t'[r]) ∧ ∀ r (hr : r < 3), polyCoeffs t'[r] = _ := ‹_›
-    have hdk_fin : dkPke'.toList =
-        ((List.finRange 3).map fun (i : Fin 3) =>
-          byteEncode12Spec (sampleVecCBD2Spec ((Sha3.sha3_512Spec (d.toList ++ [3])).drop 32 |>.take 32) 0)[i.val]).flatten := by
-      have hdk_take : dkPke'.toList = dkPke'.toList.take 1152 :=
-        (List.take_of_length_le (by simp [Vector.length_toList])).symm
-      rw [hdk_take, show List.take 1152 dkPke'.toList = List.take (384 * 3) dkPke'.toList from rfl,
-        hinv_enc.1, show List.range 3 = [0, 1, 2] from by decide,
-        show List.finRange 3 = [0, 1, 2] from by decide]
-      have hs0 := h_sampleVecCBD2.2
-      change _ = sampleVecCBD2Spec sigma'.toList 0 at hs0
-      simp only [List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil]
-      rw [getElem!_pos _ 0 (by decide), getElem!_pos _ 1 (by decide), getElem!_pos _ 2 (by decide)]
-      rw [← h_sigma, ← hs0]
-      try simp only [Vector.getElem_ofFn]
-      rfl
-    have hek_fin : ekPke'.toList =
-        ((List.finRange 3).map fun (i : Fin 3) =>
-          byteEncode12Spec (Vector.ofFn (n := 3) fun (i : Fin 3) =>
-            polyAddSpec (matVecMulNTTSpec ((Sha3.sha3_512Spec (d.toList ++ [3])).take 32) false
-              (sampleVecCBD2Spec ((Sha3.sha3_512Spec (d.toList ++ [3])).drop 32 |>.take 32) 0))[i.val]
-              (sampleVecCBD2Spec ((Sha3.sha3_512Spec (d.toList ++ [3])).drop 32 |>.take 32) 3)[i.val])[i.val]).flatten ++
-          (Sha3.sha3_512Spec (d.toList ++ [3])).take 32 := by
-      have hdrop : ekPke'.toList.drop 1152 = (ekPke'.toList.drop 1152).take 32 :=
-        (List.take_of_length_le (by simp [Vector.length_toList])).symm
-      have hrho32 : rho'.toList.take 32 = rho'.toList :=
-        List.take_of_length_le (by simp [Vector.length_toList])
-      rw [← List.take_append_drop 1152 ekPke'.toList, hinv.1, hdrop, hinv.2, hrho32, h_rho,
-        show (1152 : Nat) = 384 * 3 from rfl, hinv_enc.2,
-        show List.range 3 = [0, 1, 2] from by decide,
-        show List.finRange 3 = [0, 1, 2] from by decide]
-      simp only [List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil]
-      rw [getElem!_pos _ 0 (by decide), getElem!_pos _ 1 (by decide), getElem!_pos _ 2 (by decide)]
-      have hs0 := h_sampleVecCBD2.2
-      change _ = sampleVecCBD2Spec sigma'.toList 0 at hs0
-      have he0 := h_sampleVecCBD2_2.2
-      change _ = sampleVecCBD2Spec sigma'.toList 3 at he0
-      have hm0 := h_matVecMulNTT.2
-      rw [hinv_t.2 0 (by decide), hinv_t.2 1 (by decide), hinv_t.2 2 (by decide),
-        if_pos (by decide), if_pos (by decide), if_pos (by decide),
-        ← h_rho, ← h_sigma, ← hs0, ← he0, ← hm0]
-      try simp only [Vector.getElem_ofFn]
-      rfl
-    exact Prod.ext hek_fin hdk_fin
+    have hg : ∀ (g : Vector UInt8 64) (x1 x2 : Slice UInt8),
+        g.toList = Sha3.sha3_512Spec (x1.toList ++ x2.toList) →
+        x1.toList = d.toList →
+        x2.toList = (Vector.mk { toList := [3] } rfl : Vector UInt8 1).toList →
+        g.toList = Sha3.sha3_512Spec (d.toList ++ [3]) :=
+      fun _ _ _ h1 h2 h3 => by rw [h1, h2, h3]; rfl
+    exact kpkeKeyGen_exit d rho' sigma' _ _ _ _ t' _ ekPke' dkPke'
+      (hg _ _ _ h_sha3_512Two (by assumption) (by assumption))
+      hinv_rs.1 hinv_rs.2 h_sampleVecCBD2.2 h_sampleVecCBD2_2.2 h_matVecMulNTT.2 hinv_t.2
+      hinv_enc.1 hinv_enc.2 hinv.1 hinv.2
   all_goals
     first
-    | trivial
-    | decide
-    | (exfalso; omega)
-    | omega
+    | trivial | decide | (exfalso; omega) | omega
     | (simp only [sampleVecCBD2.Pre] <;> decide)
-    | (intro r hr
-       rcases (by omega : r = 0 ∨ r = 1 ∨ r = 2) with rfl | rfl | rfl <;> exact h_newZeroPoly)
+    | (intro r hr; rcases (by omega : r = 0 ∨ r = 1 ∨ r = 2) with rfl | rfl | rfl <;> exact h_newZeroPoly)
     | (intro r hr; exact (‹∀ r (hr : r < 3), PolyBound _› r hr))
     | (simp only [polyAdd.Pre] <;> exact ⟨hinv.1 _ (by omega), h_sampleVecCBD2_2.1 _ (by omega)⟩)
     | ((try clear hinv); (try simp only [Vector.length_toList, List.length_take, List.length_drop,
-         byteEncode12Spec_len, Nat.min_def, *]) <;> (try repeat split) <;>
-         first | trivial | decide | omega)
+         byteEncode12Spec_len, Nat.min_def, *]) <;> (try unfold poly12Bytes at *) <;>
+         (try repeat split) <;> first | trivial | decide | omega)
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 14 (`K-PKE.Encrypt`): encrypts secret `m` under public `ekPke` with randomness `r`.
-public mp def kpkeEncrypt (ekPke : &Arr UInt8 1184) (m r : &Arr (Secret UInt8) 32)
-    (ct : &mut Arr (Secret UInt8) 1088)
+public mp def kpkeEncrypt (ekPke : &Arr UInt8 ekBytes) (m r : &Arr (Secret UInt8) seedBytes)
+    (ct : &mut Arr (Secret UInt8) ctBytes)
     ensures ct'.toList = kPkeEncryptSpec ekPke.toList m.toList r.toList : Unit := do
   let zeroP := newZeroPoly ()
   let mut t : Arr (Poly Secrecy.secret) 3 := #v[zeroP, zeroP, zeroP]
@@ -2269,21 +2085,21 @@ public mp def kpkeEncrypt (ekPke : &Arr UInt8 1184) (m r : &Arr (Secret UInt8) 3
   let mut ekTmp := zeroSec384 ()
   for i in 0...<3 invariant pref _ =>
       (∀ j (hj : j < 3), PolyBound t'[j]) ∧
-      ∀ j (hj : j < 3), j < pref.length → polyCoeffs t'[j] = byteDecode12Spec ((ekPke.toList.drop (384 * j)).take 384) do
-    widenSlice (&mut ekTmp[0...<384]) (&ekPke[384 * i...<384 * (i + 1)])
-    byteDecode12 (&ekTmp[0...<384]) (&mut tmp)
+      ∀ j (hj : j < 3), j < pref.length → polyCoeffs t'[j] = byteDecode12Spec ((ekPke.toList.drop (poly12Bytes * j)).take poly12Bytes) do
+    widenSlice (&mut ekTmp[0...<poly12Bytes]) (&ekPke[poly12Bytes * i...<poly12Bytes * (i + 1)])
+    byteDecode12 (&ekTmp[0...<poly12Bytes]) (&mut tmp)
     t[i] := tmp
-  let mut rho : Arr UInt8 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
-      rho'.toList.take pref.length = (ekPke.toList.drop 1152).take pref.length do
-    rho[i] := ekPke[1152 + i]
+  let mut rho : Arr UInt8 seedBytes := .replicate _ 0
+  for i in 0...<seedBytes invariant pref _ =>
+      rho'.toList.take pref.length = (ekPke.toList.drop dkPkeBytes).take pref.length do
+    rho[i] := ekPke[dkPkeBytes + i]
   let mut y : Arr (Poly Secrecy.secret) 3 := #v[zeroP, zeroP, zeroP]
   sampleVecCBD2 (&r) 0 (&mut y)
   let mut u : Arr (Poly Secrecy.secret) 3 := #v[zeroP, zeroP, zeroP]
   matVecMulNTT (&rho) true (&y) (&mut u)
   let mut uSum := newZeroPoly ()
   for i in 0...<3 invariant pref _ =>
-      ct'.toList.take (320 * pref.length) =
+      ct'.toList.take (poly10Bytes * pref.length) =
         ((List.range pref.length).map fun j =>
           encodeCompress10Spec (polyAddSpec (invNttSpec (polyCoeffs u[j]!))
             (samplePolyCBD2Spec r.toList (UInt8.ofNat (3 + j))))).flatten do
@@ -2291,7 +2107,7 @@ public mp def kpkeEncrypt (ekPke : &Arr UInt8 1184) (m r : &Arr (Secret UInt8) 3
     invNtt (&mut ui)
     samplePolyCBD2 (&r) ((3 + i).toUInt8) (&mut tmp)
     polyAdd (&ui) (&tmp) (&mut uSum)
-    encodeCompress10 (&uSum) (&mut ct[320 * i...<320 * (i + 1)])
+    encodeCompress10 (&uSum) (&mut ct[poly10Bytes * i...<poly10Bytes * (i + 1)])
   let mut accV := newZeroPoly ()
   innerProdNTT (&t) (&y) (&mut accV)
   invNtt (&mut accV)
@@ -2303,7 +2119,7 @@ public mp def kpkeEncrypt (ekPke : &Arr UInt8 1184) (m r : &Arr (Secret UInt8) 3
   let accFin := accV
   polyAdd (&accFin) (&e2) (&mut tmp)
   polyAdd (&tmp) (&mu) (&mut vSum)
-  encodeCompress4 (&vSum) (&mut ct[960...<1088])
+  encodeCompress4 (&vSum) (&mut ct[ctVOff...<ctBytes])
 
 set_option mp.proofHeartbeats 1200000 in
 set_option maxHeartbeats 800000 in
@@ -2323,143 +2139,91 @@ mp prove kpkeEncrypt by
     sizeMax, List.length_nil] at *
   mp_case loop_entry.i =>
     first
-    | (exfalso; omega)
-    | omega
+    | (exfalso; omega) | omega
     | (refine ⟨fun j hj => ?_, fun j hj hlt => by omega⟩; rw [getElem_rep3]; exact h_newZeroPoly)
     | exact rfl
     | (simp only [Nat.mul_zero, List.take_zero, List.range_zero, List.map_nil, List.flatten_nil]; rfl)
   mp_case loop_step.i =>
     first
-    | (exfalso; omega)
-    | omega
-    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> omega)
+    | (exfalso; omega) | omega
+    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> (try unfold poly12Bytes at *) <;> omega)
     | (have hlen := congrArg List.length (by assumption : _ = ekTmp'.toList)
        rw [hlen, Vector.length_toList]; omega)
     | (have hlen := congrArg List.length
          (by assumption : _ = List.take (320 * (i + 1) - 320 * i) (List.drop (320 * i) ct'.toList))
        rw [hlen, List.length_take, List.length_drop, Vector.length_toList, Nat.min_def]
        (try split) <;> omega)
-    | (have hsp_i := Range.split_usize (n := 3)
-         (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
-       refine ⟨fun j hj => ?_, fun j hj hlt => ?_⟩
-       · simp only [Vector.getElem_set]; split
-         · exact h_byteDecode12.1
-         · exact hinv.1 j hj
-       · simp only [Vector.getElem_set, List.length_append, List.length_singleton] at *
-         split
-         case isTrue h_eq =>
-           have h_ji : j = pref.length := by omega
-           subst h_ji
-           rw [h_byteDecode12.2]
-           congr 1
-           have h_ekslice : _ = List.take (384 * (pref.length + 1) - 384 * pref.length)
-               (List.drop (384 * pref.length) ekPke.toList) := ‹_›
-           apply Eq.trans (by assumption)
-           apply Eq.trans (by assumption)
-           apply Eq.trans h_widenSlice
-           rw [h_ekslice, show 384 * (pref.length + 1) - 384 * pref.length = 384 by omega]
-         · exact hinv.2 j hj (by omega))
-    | (cases (Range.split_usize (n := 32)
-         (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _)).1
+    | (rcases Range.split_usize (n := 3) (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _) with ⟨rfl, _⟩
+       refine ⟨fun j hj => by simp only [Vector.getElem_set]; split; exact h_byteDecode12.1; exact hinv.1 j hj, fun j hj hlt => ?_⟩
+       simp only [Vector.getElem_set, List.length_append, List.length_singleton] at *
+       split
+       · rename_i h_eq; subst h_eq; rw [h_byteDecode12.2]; congr 1
+         have h_ekslice : _ = List.take (384 * (pref.length + 1) - 384 * pref.length)
+             (List.drop (384 * pref.length) ekPke.toList) := ‹_›
+         apply Eq.trans (by assumption); apply Eq.trans (by assumption); apply Eq.trans h_widenSlice
+         rw [h_ekslice, show 384 * (pref.length + 1) - 384 * pref.length = 384 by omega]
+       · exact hinv.2 j hj (by omega))
+    | (cases (Range.split_usize (n := 32) (by with_reducible assumption : ({ lo := 0, hi := 32 } : Range usize).toList = _ ++ _ :: _)).1
        (try simp only [List.length_append, List.length_singleton])
        exact slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _
          (by simp [List.getElem_drop, Vector.getElem_toList]) hinv)
-    | (have hsp_i := Range.split_usize (n := 3)
-         (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
+    | (rcases Range.split_usize (n := 3) (by with_reducible assumption : ({ lo := 0, hi := 3 } : Range usize).toList = _ ++ _ :: _) with ⟨rfl, _⟩
        (try simp only [List.length_append, List.length_singleton, Nat.mul_add, Nat.mul_one,
          List.range_succ, List.map_append, List.flatten_append, List.map_singleton, List.flatten_singleton])
        refine slice_write_chunk_step _ _ (320 * pref.length) 320 (encodeCompress10Spec _) _
          (encodeCompress10Spec_len _) (by omega) hinv
          (flatten_map_len _ 320 _ fun _ => encodeCompress10Spec_len _) ?_
-       rw [if_neg (by decide)]
+       rw [ite_eq_right (by decide)]
        refine Eq.trans (‹_ = List.take (320 * pref.length) ct'.toList ++ _ ++ _›) ?_
        refine congrArg2 (· ++ ·) (congrArg2 (· ++ ·) rfl ?_) (congrArg (fun k => List.drop k ct'.toList) (by omega))
        rw [h_encodeCompress10, polyCoeffs_polyAdd (ℓ := Secrecy.secret) h_polyAdd.2, h_invNtt.2, h_samplePolyCBD2.2]
-       refine congrArg encodeCompress10Spec (congrArg2 polyAddSpec ?_ ?_)
-       · refine congrArg invNttSpec (congrArg polyCoeffs ?_)
-         rw [getElem!_pos _ pref.length (by omega)]
-       · rw [UInt8.ofNat_toNat])
+       refine congrArg encodeCompress10Spec (congrArg2 polyAddSpec ?_ (by rw [UInt8.ofNat_toNat]))
+       exact congrArg invNttSpec (congrArg polyCoeffs (getElem!_pos _ pref.length (by omega)).symm))
   mp_case loop_exit.i =>
     first
-    | decide
-    | omega
+    | decide | omega
     | (refine ⟨by decide, ?_⟩
-       have hlen := congrArg List.length
-         (by assumption : _ = List.take (1088 - 960) (List.drop 960 _))
+       have hlen := congrArg List.length (by assumption : _ = List.take (1088 - 960) (List.drop 960 _))
        rw [hlen, List.length_take, List.length_drop, Vector.length_toList, Nat.min_def]
        (try split) <;> omega)
-    | (try simp only [length_range_usize] at *
+    | (simp only [kpkeEncrypt.Post, length_range_usize] at *
        have hinv_t : (∀ j (hj : j < 3), PolyBound t'[j]) ∧
            ∀ j (hj : j < 3), j < 3 → polyCoeffs t'[j] = byteDecode12Spec ((ekPke.toList.drop (384 * j)).take 384) := ‹_›
        have hinv_rho : List.take 32 rho'.toList = List.take 32 (List.drop 1152 ekPke.toList) := ‹_›
-       have h_rho : rho'.toList = (ekPke.toList.drop 1152).take 32 := by
-         rw [← hinv_rho]
-         exact (List.take_of_length_le (by simp [Vector.length_toList])).symm
-       have ht_eq : (Vector.ofFn fun i => polyCoeffs t'[i]) =
-           Vector.ofFn fun (i : Fin 3) => byteDecode12Spec ((ekPke.toList.drop (384 * i.val)).take 384) :=
-         Vector.ext fun j hj => by simpa [Vector.getElem_ofFn] using hinv_t.2 j hj (by omega)
-       try simp only [kpkeEncrypt.Post, kPkeEncryptSpec]
        have h_fin_ct : _ = List.take 960 ct'.toList ++ _ ++ List.drop (960 + (1088 - 960)) ct'.toList := ‹_›
-       rw [h_fin_ct]
-       rw [List.drop_of_length_le (by simp [Vector.length_toList]), List.append_nil]
-       refine congrArg2 (· ++ ·) ?_ ?_
-       · rw [show (960 : Nat) = 320 * 3 from rfl, hinv,
-           show List.range 3 = [0, 1, 2] from by decide,
-           show List.finRange 3 = [0, 1, 2] from by decide]
-         simp only [List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil]
-         rw [getElem!_pos _ 0 (by decide), getElem!_pos _ 1 (by decide), getElem!_pos _ 2 (by decide)]
-         have hs0 := h_sampleVecCBD2.2
-         change _ = sampleVecCBD2Spec _ 0 at hs0
-         rw [← h_rho, ← hs0, ← h_matVecMulNTT.2]
-         try simp only [Vector.getElem_ofFn,
-           show UInt8.ofNat (3 + 0) = 3 from rfl,
-           show UInt8.ofNat (3 + 1) = 4 from rfl,
-           show UInt8.ofNat (3 + 2) = 5 from rfl]
-         refine congrArg2 (· ++ ·) ?_ (congrArg2 (· ++ ·) ?_ (congrArg2 (· ++ ·) ?_ rfl)) <;>
-           refine congrArg encodeCompress10Spec (congrArg2 polyAddSpec ?_ rfl) <;>
-           exact congrArg invNttSpec (congrArg polyCoeffs (by rfl))
-       · rw [h_encodeCompress4, polyCoeffs_polyAdd (ℓ := Secrecy.secret) h_polyAdd_2.2,
-           polyCoeffs_polyAdd (ℓ := Secrecy.secret) h_polyAdd.2,
-           h_invNtt.2, h_innerProdNTT.2, h_samplePolyCBD2.2, h_decodeDecompress1.2, ht_eq, h_sampleVecCBD2.2]
-         simp only [show UInt8.toNat 0 = 0 from rfl, show UInt8.ofNat (UInt8.toNat 6) = 6 from rfl])
+       have hc2 : ∀ (b1 b2 b3 b4 b5 b6 : Poly Secrecy.secret) (c2 : List UInt8)
+           (tVec yVec : Vector (Poly Secrecy.secret) 3) (rv : Vector UInt8 32),
+           c2 = encodeCompress4Spec (polyCoeffs b1) →
+           (∀ (i : Nat) (hi : i < 256), b1[i].toNat = (b2[i].toNat + b3[i].toNat) % 3329) →
+           (∀ (i : Nat) (hi : i < 256), b2[i].toNat = (b5[i].toNat + b4[i].toNat) % 3329) →
+           polyCoeffs b5 = invNttSpec (polyCoeffs b6) →
+           polyCoeffs b6 = innerProdNTTSpec (Vector.ofFn fun i => polyCoeffs tVec[i]) (Vector.ofFn fun i => polyCoeffs yVec[i]) →
+           polyCoeffs b4 = samplePolyCBD2Spec rv.toList (UInt8.ofNat (UInt8.toNat 6)) →
+           polyCoeffs b3 = decodeDecompress1Spec m.toList →
+           c2 = encodeCompress4Spec (polyAddSpec (polyAddSpec
+             (invNttSpec (innerProdNTTSpec (Vector.ofFn fun i => polyCoeffs tVec[i]) (Vector.ofFn fun i => polyCoeffs yVec[i])))
+             (samplePolyCBD2Spec rv.toList 6)) (decodeDecompress1Spec m.toList)) :=
+         fun _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 => by
+           rw [h1, polyCoeffs_polyAdd (ℓ := Secrecy.secret) h2, polyCoeffs_polyAdd (ℓ := Secrecy.secret) h3,
+             h4, h5, h6, h7]; rfl
+       exact kpkeEncrypt_exit ekPke m _ rho' t' _ _ ct' _ _ hinv_t.2 hinv_rho h_sampleVecCBD2.2 h_matVecMulNTT.2
+         hinv h_fin_ct (hc2 _ _ _ _ _ _ _ _ _ _ h_encodeCompress4 h_polyAdd_2.2 h_polyAdd.2
+           h_invNtt.2 h_innerProdNTT.2 h_samplePolyCBD2.2 h_decodeDecompress1.2))
   all_goals
     first
-    | trivial
-    | decide
-    | (exfalso; omega)
-    | omega
-    | assumption
+    | trivial | decide | (exfalso; omega) | omega | assumption
     | (exact ‹∀ r (hr : r < 3), PolyBound _› _ (by omega))
-    | (exact h_invNtt.1)
-    | (exact ⟨h_invNtt.1, h_samplePolyCBD2.1⟩)
-    | (exact ⟨h_polyAdd.1, h_decodeDecompress1.1⟩)
-    | (exact ⟨‹PolyBound _›, by assumption⟩)
-    | (exact ⟨hinv_1.1, ‹∀ r (hr : r < 3), PolyBound _›⟩)
-    | (refine ⟨h_polyAdd.1, ?_⟩
-       simp only [Vector.length_toList, List.length_take, List.length_drop, *]; omega)
-    | (refine ⟨h_polyAdd_2.1, ?_⟩
-       simp only [Vector.length_toList, List.length_take, List.length_drop, *]; omega)
+    | (exact h_invNtt.1) | (exact ⟨h_invNtt.1, h_samplePolyCBD2.1⟩) | (exact ⟨h_polyAdd.1, h_decodeDecompress1.1⟩)
+    | (exact ⟨‹PolyBound _›, by assumption⟩) | (exact ⟨hinv_1.1, ‹∀ r (hr : r < 3), PolyBound _›⟩)
+    | (refine ⟨h_polyAdd.1, ?_⟩; simp only [Vector.length_toList, List.length_take, List.length_drop, *]; omega)
+    | (refine ⟨h_polyAdd_2.1, ?_⟩; simp only [Vector.length_toList, List.length_take, List.length_drop, *]; omega)
     | ((try clear hinv); (try simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.min_def, *]) <;>
          (try split) <;> first | trivial | decide | omega)
 
-set_option maxRecDepth 16384 in
-set_option mp.autoProve false in
--- Allocate a zeroed 128-byte secret buffer.
-mp def zeroSec128 (_u : Unit) ensures True : Arr (Secret UInt8) 128 := do
-  let a : Arr (Secret UInt8) 128 := .replicate _ 0
-  return a
-
-set_option maxRecDepth 16384 in
-mp prove zeroSec128 by mp_vcgen; all_goals first | trivial | simp [zeroSec128.Post]
-
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 15 (`K-PKE.Decrypt`): constant-time decryption.
-public mp def kpkeDecrypt (dkPke : &Arr (Secret UInt8) 1152) (ct : &Arr UInt8 1088)
-    (mOut : &mut Arr (Secret UInt8) 32)
+public mp def kpkeDecrypt (dkPke : &Arr (Secret UInt8) dkPkeBytes) (ct : &Arr UInt8 ctBytes)
+    (mOut : &mut Arr (Secret UInt8) seedBytes)
     ensures mOut'.toList = kPkeDecryptSpec dkPke.toList ct.toList : Unit := do
   let mut ctSecU := zeroSec320 ()
   let mut ctSecV := zeroSec128 ()
@@ -2472,19 +2236,19 @@ public mp def kpkeDecrypt (dkPke : &Arr (Secret UInt8) 1152) (ct : &Arr UInt8 10
       PolyBound acc' ∧
       polyCoeffs acc' = (List.range pref.length).foldl (fun a j =>
         polyAddSpec a (mulNttsSpec
-          (byteDecode12Spec ((dkPke.toList.drop (384 * j)).take 384))
-          (nttSpec (decodeDecompress10Spec ((ct.toList.drop (320 * j)).take 320))))) zeroPolySpec do
-    widenSlice (&mut ctSecU[0...<320]) (&ct[320 * i...<320 * (i + 1)])
-    decodeDecompress10 (&ctSecU[0...<320]) (&mut u)
+          (byteDecode12Spec ((dkPke.toList.drop (poly12Bytes * j)).take poly12Bytes))
+          (nttSpec (decodeDecompress10Spec ((ct.toList.drop (poly10Bytes * j)).take poly10Bytes))))) zeroPolySpec do
+    widenSlice (&mut ctSecU[0...<poly10Bytes]) (&ct[poly10Bytes * i...<poly10Bytes * (i + 1)])
+    decodeDecompress10 (&ctSecU[0...<poly10Bytes]) (&mut u)
     ntt (&mut u)
-    byteDecode12 (&dkPke[384 * i...<384 * (i + 1)]) (&mut s)
+    byteDecode12 (&dkPke[poly12Bytes * i...<poly12Bytes * (i + 1)]) (&mut s)
     mulNtts (&s) (&u) (&mut prod)
     let accCur := acc
     polyAdd (&accCur) (&prod) (&mut acc)
   invNtt (&mut acc)
-  widenSlice (&mut ctSecV[0...<128]) (&ct[960...<1088])
+  widenSlice (&mut ctSecV[0...<poly4Bytes]) (&ct[ctVOff...<ctBytes])
   let mut v := newZeroPoly ()
-  decodeDecompress4 (&ctSecV[0...<128]) (&mut v)
+  decodeDecompress4 (&ctSecV[0...<poly4Bytes]) (&mut v)
   let mut w := newZeroPoly ()
   let accFin := acc
   polySub (&v) (&accFin) (&mut w)
@@ -2503,166 +2267,73 @@ mp prove kpkeDecrypt by
     invNtt.Pre, invNtt.Post, polySub.Pre, polySub.Post, encodeCompress1.Pre, encodeCompress1.Post,
     Slice.len, Slice.toList_ofVector, Vector.length_toList, beq_iff_eq,
     Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_nil] at *
-  mp_case pre.Millipede.Lib.Crypto.MlKem.widenSlice =>
-    all_goals try simp only [Vector.length_toList, List.length_take, List.length_drop, *]
-    all_goals first | trivial | decide | omega
-  mp_case pre.Millipede.Lib.Crypto.MlKem.decodeDecompress10 =>
-    all_goals try simp only [Vector.length_toList, List.length_take, List.length_drop, *]
-    all_goals first | trivial | decide | omega
-  mp_case pre.Millipede.Lib.Crypto.MlKem.byteDecode12 =>
-    all_goals try simp only [Vector.length_toList, List.length_take, List.length_drop, *]
-    all_goals first | trivial | decide | omega
-  mp_case pre.Millipede.Lib.Crypto.MlKem.ntt =>
-    exact h_decodeDecompress10.1
-  mp_case pre.Millipede.Lib.Crypto.MlKem.mulNtts =>
-    exact ⟨h_byteDecode12.1, h_ntt.1⟩
-  mp_case pre.Millipede.Lib.Crypto.MlKem.polyAdd =>
-    exact ⟨hinv.1, h_mulNtts.1⟩
-  mp_case pre.Millipede.Lib.Crypto.MlKem.invNtt =>
-    exact hinv.1
-  mp_case pre.Millipede.Lib.Crypto.MlKem.decodeDecompress4 =>
-    all_goals try simp only [Vector.length_toList, List.length_take, List.length_drop, *]
-    all_goals first | trivial | decide | omega
-  mp_case pre.Millipede.Lib.Crypto.MlKem.polySub =>
-    exact ⟨h_decodeDecompress4.1, h_invNtt.1⟩
-  mp_case pre.Millipede.Lib.Crypto.MlKem.encodeCompress1 =>
-    exact h_polySub.1
-  mp_case obligation =>
-    try have := Range.split_usize (n := 3) (by with_reducible assumption)
-    first | rfl | trivial | omega
   mp_case loop_entry.i =>
     exact ⟨h_zeroPoly.1, h_zeroPoly.2⟩
   mp_case loop_step.i =>
     first
-    | rfl
-    | trivial
-    | omega
-    | assumption
-    | (try clear hinv; simp only [Vector.length_toList, *]; omega)
-    | (have hsp_i := Range.split_usize (n := 3) (by with_reducible assumption)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
+    | rfl | trivial | omega | assumption
+    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> (try unfold poly12Bytes poly10Bytes poly4Bytes at *) <;> omega)
+    | (apply And.intro <;> first | omega | assumption | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> (try unfold poly12Bytes poly10Bytes poly4Bytes at *) <;> omega))
+    | (rcases Range.split_usize (n := 3) (by with_reducible assumption) with ⟨rfl, _⟩
        refine ⟨by apply And.left; assumption, ?_⟩
        try simp only [List.length_append, List.length_singleton, List.range_succ, List.foldl_append,
          List.foldl_cons, List.foldl_nil]
-       apply Eq.trans
-       · apply polyCoeffs_polyAdd (ℓ := Secrecy.secret)
-         apply And.right; assumption
+       apply Eq.trans (polyCoeffs_polyAdd (ℓ := Secrecy.secret) (by apply And.right; assumption))
        apply congrArg2 polyAddSpec hinv.2
-       apply Eq.trans
-       · apply And.right; assumption
+       apply Eq.trans (by apply And.right; assumption)
        apply congrArg2 mulNttsSpec
-       · apply Eq.trans
-         · apply And.right; assumption
+       · apply Eq.trans (by apply And.right; assumption)
          have hdk_s : _ = List.take (384 * (pref.length + 1) - 384 * pref.length)
              (List.drop (384 * pref.length) dkPke.toList) := ‹_›
          rw [hdk_s, show 384 * (pref.length + 1) - 384 * pref.length = 384 by omega]
-       · apply Eq.trans
-         · apply And.right; assumption
+       · apply Eq.trans (by apply And.right; assumption)
          apply congrArg nttSpec
-         apply Eq.trans
-         · apply And.right; assumption
+         apply Eq.trans (by apply And.right; assumption)
          apply congrArg decodeDecompress10Spec
          have hct_u : _ = List.take (320 * (pref.length + 1) - 320 * pref.length)
              (List.drop (320 * pref.length) ct.toList) := ‹_›
-         apply Eq.trans (by assumption)
-         apply Eq.trans (by assumption)
-         apply Eq.trans h_widenSlice
+         apply Eq.trans (by assumption); apply Eq.trans (by assumption); apply Eq.trans h_widenSlice
          rw [hct_u, show 320 * (pref.length + 1) - 320 * pref.length = 320 by omega])
   mp_case loop_exit.i =>
     first
-    | (apply And.intro <;> first
-       | omega
-       | (try clear hinv
-          try clear h_invNtt
-          simp only [Vector.length_toList, *] <;> omega))
+    | (apply And.intro <;> first | omega | ((try clear hinv h_invNtt); simp only [Vector.length_toList, *] <;> omega))
     | omega
-    | (try simp only [length_range_usize] at *
-       apply Eq.trans
-       · exact (by assumption)
-       apply congrArg encodeCompress1Spec
-       apply Eq.trans
-       · apply polyCoeffs_polySub (ℓ := Secrecy.secret)
-         apply And.right; assumption
-       apply congrArg2 polySubSpec
-       · apply Eq.trans
-         · apply And.right; assumption
-         apply congrArg decodeDecompress4Spec
-         apply Eq.trans (by assumption)
-         apply Eq.trans (by assumption)
-         apply Eq.trans (by assumption)
-         have hct_v : _ = List.take (1088 - 960) (List.drop 960 ct.toList) := ‹_›
-         rw [hct_v, show (1088 : Nat) - 960 = 128 from rfl]
-       · apply Eq.trans
-         · apply And.right; assumption
-         apply congrArg invNttSpec
-         rw [hinv.2]
-         dsimp only
-         rw [← foldl_finRange3_eq_range3])
+    | (simp only [kpkeDecrypt.Post, length_range_usize] at *
+       have hdv : ∀ (xs xs0 : Slice UInt8) (a : Vector UInt8 128) (n : Nat) (b : Vector UInt8 n) (v : Poly Secrecy.secret),
+           polyCoeffs v = decodeDecompress4Spec xs.toList →
+           xs.toList = a.toList → a.toList = b.toList → b.toList = xs0.toList →
+           xs0.toList = List.take (1088 - 960) (List.drop 960 ct.toList) →
+           polyCoeffs v = decodeDecompress4Spec ((ct.toList.drop ctVOff).take poly4Bytes) :=
+         fun _ _ _ _ _ _ h0 h1 h2 h3 h4 => by rw [h0, h1, h2, h3, h4]
+       exact kpkeDecrypt_exit dkPke ct _ acc' _ _ _ _ hinv.2 h_invNtt.2 rfl
+         (hdv _ _ _ _ _ _ h_decodeDecompress4.2 (by assumption) (by assumption) h_widenSlice (by assumption))
+         (polyCoeffs_polySub (ℓ := Secrecy.secret) h_polySub.2) h_encodeCompress1)
   all_goals
     first
-    | trivial
-    | decide
-    | (exfalso; omega)
-    | omega
-    | assumption
-    | (exact hinv.1)
-    | (exact h_decodeDecompress10.1)
-    | (exact ⟨h_byteDecode12.1, h_ntt.1⟩)
-    | (exact ⟨hinv.1, h_mulNtts.1⟩)
-    | (exact ⟨h_decodeDecompress4.1, h_invNtt.1⟩)
-    | (exact h_polySub.1)
-    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;>
-         first | trivial | decide | omega)
-    | (have hsp_i := Range.split_usize (n := 3) (by with_reducible assumption)
-       have hi_eq : i = pref.length := hsp_i.1
-       subst hi_eq
-       refine ⟨by apply And.left; assumption, ?_⟩
-       try simp only [List.length_append, List.length_singleton, List.range_succ, List.foldl_append,
-         List.foldl_cons, List.foldl_nil]
-       apply Eq.trans
-       · apply polyCoeffs_polyAdd (ℓ := Secrecy.secret)
-         apply And.right; assumption
-       apply congrArg2 polyAddSpec hinv.2
-       apply Eq.trans
-       · apply And.right; assumption
-       apply congrArg2 mulNttsSpec
-       · apply Eq.trans
-         · apply And.right; assumption
-         have hdk_s : _ = List.take (384 * (pref.length + 1) - 384 * pref.length)
-             (List.drop (384 * pref.length) dkPke.toList) := ‹_›
-         rw [hdk_s, show 384 * (pref.length + 1) - 384 * pref.length = 384 by omega]
-       · apply Eq.trans
-         · apply And.right; assumption
-         apply congrArg nttSpec
-         apply Eq.trans
-         · apply And.right; assumption
-         apply congrArg decodeDecompress10Spec
-         have hct_u : _ = List.take (320 * (pref.length + 1) - 320 * pref.length)
-             (List.drop (320 * pref.length) ct.toList) := ‹_›
-         apply Eq.trans (by assumption)
-         apply Eq.trans (by assumption)
-         apply Eq.trans h_widenSlice
-         rw [hct_u, show 320 * (pref.length + 1) - 320 * pref.length = 320 by omega])
+    | trivial | decide | (exfalso; omega) | omega | assumption
+    | exact hinv.1 | exact h_decodeDecompress10.1 | exact ⟨h_byteDecode12.1, h_ntt.1⟩
+    | exact ⟨hinv.1, h_mulNtts.1⟩ | exact ⟨h_decodeDecompress4.1, h_invNtt.1⟩ | exact h_polySub.1
+    | ((try clear hinv); (try simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.min_def, *]) <;>
+         (try unfold poly12Bytes poly10Bytes poly4Bytes at *) <;> (try split) <;> first | trivial | decide | omega)
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 16 (`ML-KEM.KeyGen_internal`).
-public mp def mlKemKeyGenInternal (d z : &Arr (Secret UInt8) 32)
-    (ek : &mut Arr UInt8 1184) (dk : &mut Arr (Secret UInt8) 2400)
+public mp def mlKemKeyGenInternal (d z : &Arr (Secret UInt8) seedBytes)
+    (ek : &mut Arr UInt8 ekBytes) (dk : &mut Arr (Secret UInt8) dkBytes)
     ensures (ek'.toList, dk'.toList) = mlKemKeyGenInternalSpec d.toList z.toList : Unit := do
   let mut dkPke := zeroSec1152 ()
   kpkeKeyGen (&d) (&mut ek) (&mut dkPke)
-  copySlice (&mut dk[0...<1152]) (&dkPke[0...<1152])
-  let mut h : Arr UInt8 32 := .replicate _ 0
-  Sha3.sha3_256 (&ek[0...<1184]) (&mut h)
-  widenSlice (&mut dk[1152...<2336]) (&ek[0...<1184])
-  for i in 0...<32 invariant pref _ =>
-      dk'.toList.take 2336 = dkPke.toList ++ ek.toList ∧
-      (dk'.toList.drop 2336).take pref.length = h.toList.take pref.length ∧
-      (dk'.toList.drop 2368).take pref.length = z.toList.take pref.length do
+  copySlice (&mut dk[0...<dkPkeBytes]) (&dkPke[0...<dkPkeBytes])
+  let mut h : Arr UInt8 seedBytes := .replicate _ 0
+  Sha3.sha3_256 (&ek[0...<ekBytes]) (&mut h)
+  widenSlice (&mut dk[dkPkeBytes...<dkHOff]) (&ek[0...<ekBytes])
+  for i in 0...<seedBytes invariant pref _ =>
+      dk'.toList.take dkHOff = dkPke.toList ++ ek.toList ∧
+      (dk'.toList.drop dkHOff).take pref.length = h.toList.take pref.length ∧
+      (dk'.toList.drop dkZOff).take pref.length = z.toList.take pref.length do
     let hi : Secret UInt8 := h[i]
-    dk[2336 + i] := hi
-    dk[2368 + i] := z[i]
+    dk[dkHOff + i] := hi
+    dk[dkZOff + i] := z[i]
 
 set_option maxRecDepth 16384 in
 mp prove mlKemKeyGenInternal by
@@ -2675,22 +2346,22 @@ mp prove mlKemKeyGenInternal by
     Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_nil] at *
   mp_case loop_entry.i =>
     refine ⟨?_, rfl, rfl⟩
-    have hdk_pre : _ = List.take 1152 _ ++ _ ++ List.drop 2336 _ := ‹_›
-    have hdk_0 : _ = List.take 0 _ ++ _ ++ List.drop 1152 _ := ‹_›
+    have hdk_pre : _ = List.take dkPkeBytes _ ++ _ ++ List.drop dkHOff _ := ‹_›
+    have hdk_0 : _ = List.take 0 _ ++ _ ++ List.drop dkPkeBytes _ := ‹_›
     rw [hdk_pre, hdk_0, List.take_zero, List.nil_append, h_copySlice, h_widenSlice]
-    have h_tk : ∀ (u : Vector UInt8 1152) (v : List UInt8),
-        List.take 1152 (u.toList ++ v) = u.toList := fun u v => by
+    have h_tk : ∀ (u : Vector UInt8 dkPkeBytes) (v : List UInt8),
+        List.take dkPkeBytes (u.toList ++ v) = u.toList := fun u v => by
       rw [List.take_append, List.take_of_length_le (by simp [Vector.length_toList])]
       simp [Vector.length_toList]
-    have h_tk2 : ∀ (u : Vector UInt8 1152) (w : Vector UInt8 1184) (v : List UInt8),
-        List.take 2336 (u.toList ++ w.toList ++ v) = u.toList ++ w.toList := fun u w v => by
-      rw [List.take_append, List.take_of_length_le (by simp [Vector.length_toList])]
-      simp [Vector.length_toList]
-    have h_s1 : ∀ (xs : Slice UInt8) (v : Vector UInt8 1152),
-        xs.toList = v.toList → List.take 1152 (xs.toList ++ List.drop 1152 dk.toList) = v.toList :=
+    have h_tk2 : ∀ (u : Vector UInt8 dkPkeBytes) (w : Vector UInt8 ekBytes) (v : List UInt8),
+        List.take dkHOff (u.toList ++ w.toList ++ v) = u.toList ++ w.toList := fun u w v => by
+      rw [List.take_append, List.take_of_length_le (by simp [Vector.length_toList]; decide)]
+      simp [Vector.length_toList, dkPkeBytes, ekBytes, dkHOff]
+    have h_s1 : ∀ (xs : Slice UInt8) (v : Vector UInt8 dkPkeBytes),
+        xs.toList = v.toList → List.take dkPkeBytes (xs.toList ++ List.drop dkPkeBytes dk.toList) = v.toList :=
       fun _ _ h => by rw [h, h_tk]
-    have h_s2 : ∀ (xs : Slice UInt8) (w : Vector UInt8 1184) (u : Vector UInt8 1152) (l : List UInt8),
-        xs.toList = w.toList → List.take 2336 (u.toList ++ xs.toList ++ l) = u.toList ++ w.toList :=
+    have h_s2 : ∀ (xs : Slice UInt8) (w : Vector UInt8 ekBytes) (u : Vector UInt8 dkPkeBytes) (l : List UInt8),
+        xs.toList = w.toList → List.take dkHOff (u.toList ++ xs.toList ++ l) = u.toList ++ w.toList :=
       fun _ _ _ _ h => by rw [h, h_tk2]
     rw [h_s1 _ _ (by assumption), h_s2 _ _ _ _ (by assumption)]
   mp_case loop_step.i =>
@@ -2730,11 +2401,11 @@ mp prove mlKemKeyGenInternal by
         dk_out.toList = dkpke.toList ++ ek_out.toList ++ hv.toList ++ hz.toList := by
       intro dk_out dkpke ek_out hv hz h1 h2 h3
       rw [← List.take_append_drop 2336 dk_out.toList, h1]
-      have h_drop2336 : dk_out.toList.drop 2336 = (dk_out.toList.drop 2336).take 32 ++ dk_out.toList.drop 2368 := by
+      have h_dropH : dk_out.toList.drop 2336 = (dk_out.toList.drop 2336).take 32 ++ dk_out.toList.drop 2368 := by
         conv => lhs; rw [← List.take_append_drop 32 (dk_out.toList.drop 2336), List.drop_drop]
-      have h_drop2368 : dk_out.toList.drop 2368 = (dk_out.toList.drop 2368).take 32 :=
+      have h_dropZ : dk_out.toList.drop 2368 = (dk_out.toList.drop 2368).take 32 :=
         (List.take_of_length_le (by simp [Vector.length_toList])).symm
-      (try rw [h_drop2336]); (try rw [h_drop2368]); (try rw [h2]); (try rw [h3])
+      (try rw [h_dropH]); (try rw [h_dropZ]); (try rw [h2]); (try rw [h3])
       (try rw [List.take_of_length_le (by try simp [Vector.length_toList])])
       (try rw [List.take_of_length_le (by try simp [Vector.length_toList])])
       try simp [List.append_assoc]
@@ -2751,36 +2422,36 @@ mp prove mlKemKeyGenInternal by
     | (exfalso; omega)
     | omega
     | ((try simp only [Vector.length_toList, List.length_take, List.length_drop,
-         List.length_append, Nat.min_def, *]) <;> first | trivial | decide | omega | (exfalso; decide) | (exfalso; omega))
+         List.length_append, Nat.min_def, *]) <;> (try unfold dkPkeBytes at *) <;> first | trivial | decide | omega | (exfalso; decide) | (exfalso; omega))
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 17 (`ML-KEM.Encaps_internal`), returning `false` if `ek` fails modulus validation.
-public mp def mlKemEncapsInternal (ek : &Arr UInt8 1184) (m : &Arr (Secret UInt8) 32)
-    (kOut : &mut Arr (Secret UInt8) 32) (ctOut : &mut Arr UInt8 1088)
+public mp def mlKemEncapsInternal (ek : &Arr UInt8 ekBytes) (m : &Arr (Secret UInt8) seedBytes)
+    (kOut : &mut Arr (Secret UInt8) seedBytes) (ctOut : &mut Arr UInt8 ctBytes)
     ensures (result = checkEkModulusSpec ek.toList) ∧
       (if result then mlKemEncapsInternalSpec ek.toList m.toList = some (kOut'.toList, ctOut'.toList)
        else mlKemEncapsInternalSpec ek.toList m.toList = none) : Bool := do
   if !checkEkModulus (&ek) then
     return false
-  let mut h : Arr UInt8 32 := .replicate _ 0
-  Sha3.sha3_256 (&ek[0...<1184]) (&mut h)
-  let mut hSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
+  let mut h : Arr UInt8 seedBytes := .replicate _ 0
+  Sha3.sha3_256 (&ek[0...<ekBytes]) (&mut h)
+  let mut hSec : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  for i in 0...<seedBytes invariant pref _ =>
       hSec'.toList.take pref.length = h.toList.take pref.length do
     let hi : Secret UInt8 := h[i]
     hSec[i] := hi
   let mut kr : Arr (Secret UInt8) 64 := .replicate _ 0
-  sha3_512Two (&m[0...<32]) (&hSec[0...<32]) (&mut kr)
-  for i in 0...<32 invariant pref _ =>
+  sha3_512Two (&m[0...<seedBytes]) (&hSec[0...<seedBytes]) (&mut kr)
+  for i in 0...<seedBytes invariant pref _ =>
       kOut'.toList.take pref.length = kr.toList.take pref.length do
     kOut[i] := kr[i]
-  let mut r : Arr (Secret UInt8) 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
-      r'.toList.take pref.length = (kr.toList.drop 32).take pref.length do
-    r[i] := kr[32 + i]
+  let mut r : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  for i in 0...<seedBytes invariant pref _ =>
+      r'.toList.take pref.length = (kr.toList.drop seedBytes).take pref.length do
+    r[i] := kr[seedBytes + i]
   let mut ctSec := zeroSec1088 ()
   kpkeEncrypt (&ek) (&m) (&r) (&mut ctSec)
-  declassifySlice (&mut ctOut[0...<1088]) (&ctSec[0...<1088])
+  declassifySlice (&mut ctOut[0...<ctBytes]) (&ctSec[0...<ctBytes])
   return true
 
 set_option maxRecDepth 16384 in
@@ -2859,27 +2530,23 @@ mp prove mlKemEncapsInternal by
 
 set_option mp.autoProve false in
 -- Validate `dk` hash and embedded `ek` modulus, extracting `ekPub`, `hStored`, and `zSec`.
-private mp def mlKemDecapsValidate (dk : &Arr (Secret UInt8) 2400)
-    (ekPub : &mut Arr UInt8 1184) (hStored zSec : &mut Arr (Secret UInt8) 32)
+private mp def mlKemDecapsValidate (dk : &Arr (Secret UInt8) dkBytes)
+    (ekPub : &mut Arr UInt8 ekBytes) (hStored zSec : &mut Arr (Secret UInt8) seedBytes)
     ensures (result = mlKemDecapsValidSpec dk.toList) ∧
-      ekPub'.toList = (dk.toList.drop 1152).take 1184 ∧
-      hStored'.toList = (dk.toList.drop 2336).take 32 ∧
-      zSec'.toList = (dk.toList.drop 2368).take 32 : Bool := do
+      ekPub'.toList = (dk.toList.drop dkPkeBytes).take ekBytes ∧
+      hStored'.toList = (dk.toList.drop dkHOff).take seedBytes ∧
+      zSec'.toList = (dk.toList.drop dkZOff).take seedBytes : Bool := do
   -- `ek` embedded in `dk` is the public encapsulation key needed by `SampleNTT` and key validation.
-  declassifySlice (&mut ekPub[0...<1184]) (&dk[1152...<2336])
-  let mut hCalc : Arr UInt8 32 := .replicate _ 0
-  Sha3.sha3_256 (&ekPub[0...<1184]) (&mut hCalc)
-  let mut hCalcSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
-      hCalcSec'.toList.take pref.length = hCalc.toList.take pref.length ∧
-      hStored'.toList.take pref.length = (dk.toList.drop 2336).take pref.length ∧
-      zSec'.toList.take pref.length = (dk.toList.drop 2368).take pref.length do
-    let hc : Secret UInt8 := hCalc[i]
-    hCalcSec[i] := hc
-    hStored[i] := dk[2336 + i]
-    zSec[i] := dk[2368 + i]
-  let eqFlag := ctEq32 (&hCalcSec) (&hStored)
-  if declassify eqFlag == 0 || !checkEkModulus (&ekPub) then
+  declassifySlice (&mut ekPub[0...<ekBytes]) (&dk[dkPkeBytes...<dkHOff])
+  let mut hCalc : Arr UInt8 seedBytes := .replicate _ 0
+  Sha3.sha3_256 (&ekPub[0...<ekBytes]) (&mut hCalc)
+  for i in 0...<seedBytes invariant pref _ =>
+      hStored'.toList.take pref.length = (dk.toList.drop dkHOff).take pref.length ∧
+      zSec'.toList.take pref.length = (dk.toList.drop dkZOff).take pref.length do
+    hStored[i] := dk[dkHOff + i]
+    zSec[i] := dk[dkZOff + i]
+  let neqFlag := ctNeqSlice (&hStored[0...<seedBytes]) (&hCalc[0...<seedBytes])
+  if declassify neqFlag != 0 || !checkEkModulus (&ekPub) then
     return false
   return true
 
@@ -2888,23 +2555,22 @@ mp prove mlKemDecapsValidate by
   all_goals try have := Range.split_usize (n := 32) (by with_reducible assumption)
   all_goals repeat (first | rw [if_pos (by decide)] at * | rw [if_neg (by decide)] at *)
   all_goals try simp only [declassifySlice.Pre, declassifySlice.Post, Sha3.sha3_256.Pre,
-    Sha3.sha3_256.Post, ctEq32.Pre, ctEq32.Post, checkEkModulus.Pre, checkEkModulus.Post,
+    Sha3.sha3_256.Post, ctNeqSlice.Pre, ctNeqSlice.Post, checkEkModulus.Pre, checkEkModulus.Post,
     Slice.len, Slice.toList_ofVector, Vector.length_toList,
     Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_nil] at *
-  mp_case loop_entry.i => exact ⟨rfl, rfl, rfl⟩
+  mp_case loop_entry.i => exact ⟨rfl, rfl⟩
   mp_case loop_step.i =>
     first
     | ((try clear hinv); (try simp only [*]) <;> first | trivial | decide | omega)
     | (rcases Range.split_usize (n := 32) ‹_› with ⟨rfl, _⟩
        simp only [List.length_append, List.length_singleton]
-       refine ⟨slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _ rfl hinv.1,
+       refine ⟨slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _
+           (by simp [List.getElem_drop, Vector.getElem_toList]) hinv.1,
          slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _
-           (by simp [List.getElem_drop, Vector.getElem_toList]) hinv.2.1,
-         slice_copy_step _ _ _ (by omega) (by simp [Vector.length_toList]; omega) _
-           (by simp [List.getElem_drop, Vector.getElem_toList]) hinv.2.2⟩)
+           (by simp [List.getElem_drop, Vector.getElem_toList]) hinv.2⟩)
   mp_case loop_exit.i =>
     first
-    | ((try clear hinv); (try simp only [Vector.length_toList, *]) <;> first | trivial | decide | omega)
+    | ((try clear hinv); (try simp only [*]) <;> first | trivial | decide | omega)
     | (simp only [mlKemDecapsValidate.Post, mlKemDecapsValidSpec, length_range_usize] at *
        have h_ek : ∀ (a : Vector UInt8 1184) (n : Nat) (b : Vector UInt8 n) (xs : Slice UInt8),
            a.toList = b.toList → b.toList = xs.toList →
@@ -2918,41 +2584,46 @@ mp prove mlKemDecapsValidate by
            b.toList = Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) :=
          fun _ _ _ h1 h2 h3 => by rw [h1, h2, h3]
        have hhc := h_hc_eq _ _ _ h_sha3_256 (by assumption) h_ek_eq
-       have h32 : ∀ (v1 v2 : Vector UInt8 32),
-           List.take 32 v1.toList = List.take 32 v2.toList → v1.toList = v2.toList :=
-         fun v1 v2 heq => by
-           rw [← (List.take_of_length_le (by simp [Vector.length_toList]) : List.take 32 v1.toList = v1.toList),
-             heq, List.take_of_length_le (by simp [Vector.length_toList])]
        have h32d : ∀ (v1 : Vector UInt8 32) (n : Nat),
            List.take 32 v1.toList = List.take 32 (List.drop n dk.toList) →
            v1.toList = (dk.toList.drop n).take 32 :=
          fun v1 n heq => by
            rw [← (List.take_of_length_le (by simp [Vector.length_toList]) : List.take 32 v1.toList = v1.toList), heq]
-       have hhcs : _ = Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) :=
-         (h32 _ _ hinv.1).trans hhc
-       have hhst := h32d _ 2336 hinv.2.1
-       have hzs := h32d _ 2368 hinv.2.2
+       have hhst := h32d _ 2336 hinv.1
+       have hzs := h32d _ 2368 hinv.2
+       have hneq : ∀ (f : UInt8) (xs1 xs2 : Slice UInt8) (a b : Vector UInt8 32),
+           f.toNat = (if xs1.toList = xs2.toList then 0 else 1) →
+           xs1.toList = a.toList → xs2.toList = b.toList →
+           f.toNat = (if a.toList = b.toList then 0 else 1) :=
+         fun _ _ _ _ _ hf h1 h2 => by rw [hf, h1, h2]
+       have hflag := hneq _ _ _ _ _ h_ctNeqSlice (by assumption) (by assumption)
        refine ⟨?_, h_ek_eq, hhst, hzs⟩
        first
-       | (have hr0 : r.toNat = 0 := by have h := beq_iff_eq.mp h_then; simp [h]
-          rw [hr0] at h_ctEq32
-          have hne : Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) ≠ (dk.toList.drop 2336).take 32 := by
-            intro heq; rw [← hhcs, ← hhst] at heq; simp [heq] at h_ctEq32
+       | (have hne : Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) ≠ (dk.toList.drop 2336).take 32 := by
+            have hstep : ∀ (f : UInt8) (hc : Vector UInt8 32),
+                f.toNat = (if hStored'.toList = hc.toList then 0 else 1) →
+                hc.toList = Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) →
+                f ≠ 0 → Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) ≠ (dk.toList.drop 2336).take 32 := by
+              intro f hc hf hhc' hne0 heq
+              apply hne0
+              have h0 : f.toNat = 0 := by rw [hf, hhst, hhc', ite_eq_left heq.symm]
+              rw [← UInt8.ofNat_toNat (x := f), h0]; rfl
+            exact hstep _ _ hflag hhc (by simpa using h_then)
           simp [hne])
        | (have hbf : checkEkModulusSpec ((dk.toList.drop 1152).take 1184) = false := by
             rw [← h_ek_eq, ← h_checkEkModulus]; simpa using h_then
           simp [hbf])
        | (have heq_h : Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) = (dk.toList.drop 2336).take 32 := by
-            have hrn0 : ∃ r0 : UInt8, r0.toNat = (if hCalcSec'.toList = hStored'.toList then 1 else 0) ∧ ¬(r0 == 0) = true :=
-              ⟨_, h_ctEq32, h_else⟩
-            rcases hrn0 with ⟨r0, hr1, hr2⟩
-            have hr_ne : r0.toNat ≠ 0 := by
-              intro h0
-              have h0' : r0 = 0 := by rw [← UInt8.ofNat_toNat (x := r0), h0]; rfl
-              simp [h0'] at hr2
-            by_cases he : hCalcSec'.toList = hStored'.toList
-            · rw [← hhcs, ← hhst, he]
-            · simp [he] at hr1; exact absurd hr1 hr_ne
+            have hstep : ∀ (f : UInt8) (hc : Vector UInt8 32),
+                f.toNat = (if hStored'.toList = hc.toList then 0 else 1) →
+                hc.toList = Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) →
+                f = 0 → Sha3.sha3_256Spec ((dk.toList.drop 1152).take 1184) = (dk.toList.drop 2336).take 32 := by
+              intro f hc hf hhc' hf0
+              rw [hf0] at hf
+              by_cases he : hStored'.toList = hc.toList
+              · rw [← hhc', ← hhst, he]
+              · simp [he] at hf
+            exact hstep _ _ hflag hhc (by simpa using h_else)
           have hck_t : checkEkModulusSpec ((dk.toList.drop 1152).take 1184) = true := by
             rw [← h_ek_eq, ← h_checkEkModulus]; simpa using h_else_2
           simp [heq_h, hck_t]))
@@ -2968,35 +2639,35 @@ mp prove mlKemDecapsValidate by
 
 set_option mp.autoProve false in
 -- Core Fujisaki-Okamoto re-encapsulation and branchless implicit rejection for `ML-KEM.Decaps_internal`.
-private mp def mlKemDecapsCore (dkPke : &Arr (Secret UInt8) 1152) (ekPub : &Arr UInt8 1184)
-    (hStored zSec : &Arr (Secret UInt8) 32) (ct : &Arr UInt8 1088)
-    (kOut : &mut Arr (Secret UInt8) 32)
+private mp def mlKemDecapsCore (dkPke : &Arr (Secret UInt8) dkPkeBytes) (ekPub : &Arr UInt8 ekBytes)
+    (hStored zSec : &Arr (Secret UInt8) seedBytes) (ct : &Arr UInt8 ctBytes)
+    (kOut : &mut Arr (Secret UInt8) seedBytes)
     ensures kOut'.toList =
       (let mPrime := kPkeDecryptSpec dkPke.toList ct.toList
        let kr := Sha3.sha3_512Spec (mPrime ++ hStored.toList)
-       let ctPrime := kPkeEncryptSpec ekPub.toList mPrime ((kr.drop 32).take 32)
-       let kBar := Sha3.shake256Spec (zSec.toList ++ ct.toList) 32
-       if ctPrime == ct.toList then kr.take 32 else kBar) : Unit := do
-  let mut mPrime : Arr (Secret UInt8) 32 := .replicate _ 0
+       let ctPrime := kPkeEncryptSpec ekPub.toList mPrime ((kr.drop seedBytes).take seedBytes)
+       let kBar := Sha3.shake256Spec (zSec.toList ++ ct.toList) seedBytes
+       if ctPrime == ct.toList then kr.take seedBytes else kBar) : Unit := do
+  let mut mPrime : Arr (Secret UInt8) seedBytes := .replicate _ 0
   kpkeDecrypt (&dkPke) (&ct) (&mut mPrime)
   let mut kr : Arr (Secret UInt8) 64 := .replicate _ 0
-  sha3_512Two (&mPrime[0...<32]) (&hStored[0...<32]) (&mut kr)
-  let mut rPrime : Arr (Secret UInt8) 32 := .replicate _ 0
-  for i in 0...<32 invariant pref _ =>
-      rPrime'.toList.take pref.length = (kr.toList.drop 32).take pref.length do
-    rPrime[i] := kr[32 + i]
+  sha3_512Two (&mPrime[0...<seedBytes]) (&hStored[0...<seedBytes]) (&mut kr)
+  let mut rPrime : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  for i in 0...<seedBytes invariant pref _ =>
+      rPrime'.toList.take pref.length = (kr.toList.drop seedBytes).take pref.length do
+    rPrime[i] := kr[seedBytes + i]
   let mut ctSec := zeroSec1088 ()
   kpkeEncrypt (&ekPub) (&mPrime) (&rPrime) (&mut ctSec)
   let mut ctPub := zeroSec1088 ()
-  widenSlice (&mut ctPub[0...<1088]) (&ct[0...<1088])
-  let mut kBar : Arr (Secret UInt8) 32 := .replicate _ 0
-  shake256Two (&zSec[0...<32]) (&ctPub[0...<1088]) (&mut kBar[0...<32])
+  widenSlice (&mut ctPub[0...<ctBytes]) (&ct[0...<ctBytes])
+  let mut kBar : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  shake256Two (&zSec[0...<seedBytes]) (&ctPub[0...<ctBytes]) (&mut kBar[0...<seedBytes])
   let kBarFin := kBar
-  let neq := ctNeqSlice (&ctSec[0...<1088]) (&ct[0...<1088])
+  let neq := ctNeqSlice (&ctSec[0...<ctBytes]) (&ct[0...<ctBytes])
   let mask : Secret UInt8 := 0 -% neq
-  for i in 0...<32 invariant pref _ =>
+  for i in 0...<seedBytes invariant pref _ =>
       kOut'.toList.take pref.length =
-        (if ctSec.toList == ct.toList then kr.toList.take 32 else kBarFin.toList).take pref.length do
+        (if ctSec.toList == ct.toList then kr.toList.take seedBytes else kBarFin.toList).take pref.length do
     let kp := kr[i]
     kOut[i] := kp ^^^ ((kp ^^^ kBarFin[i]) &&& mask)
 
@@ -3045,7 +2716,7 @@ mp prove mlKemDecapsCore by
   mp_case loop_exit.i =>
     first
     | ((try clear hinv h_kpkeEncrypt h_kpkeDecrypt h_sha3_512Two h_widenSlice h_shake256Two);
-       (try simp only [Vector.length_toList, *]); first | trivial | decide | omega)
+       (try simp only [Vector.length_toList, *]) <;> (try unfold ctBytes at *) <;> first | trivial | decide | omega)
     | (simp only [mlKemDecapsCore.Post, length_range_usize] at *
        have h_fin :
            ∀ (xm xh xz xct xct0 : Slice UInt8) (mpv : Vector UInt8 32) (krv : Vector UInt8 64)
@@ -3099,23 +2770,23 @@ mp prove mlKemDecapsCore by
     | (exfalso; omega)
     | omega
     | ((try clear hinv h_kpkeEncrypt h_kpkeDecrypt h_sha3_512Two h_widenSlice h_shake256Two);
-       (try simp only [Vector.length_toList, *]) <;>
+       (try simp only [Vector.length_toList, *]) <;> (try unfold ctBytes at *) <;>
          first | trivial | decide | (exfalso; decide) | (exfalso; omega) | omega)
 
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 18 (`ML-KEM.Decaps_internal`) with `dk` hash validation and branchless implicit rejection.
-public mp def mlKemDecapsInternal (dk : &Arr (Secret UInt8) 2400) (ct : &Arr UInt8 1088)
-    (kOut : &mut Arr (Secret UInt8) 32)
+public mp def mlKemDecapsInternal (dk : &Arr (Secret UInt8) dkBytes) (ct : &Arr UInt8 ctBytes)
+    (kOut : &mut Arr (Secret UInt8) seedBytes)
     ensures (result = mlKemDecapsValidSpec dk.toList) ∧
       (if result then mlKemDecapsInternalSpec dk.toList ct.toList = some kOut'.toList
        else mlKemDecapsInternalSpec dk.toList ct.toList = none) : Bool := do
   let mut ekPub := zeroPub1184 ()
-  let mut hStored : Arr (Secret UInt8) 32 := .replicate _ 0
-  let mut zSec : Arr (Secret UInt8) 32 := .replicate _ 0
+  let mut hStored : Arr (Secret UInt8) seedBytes := .replicate _ 0
+  let mut zSec : Arr (Secret UInt8) seedBytes := .replicate _ 0
   if !mlKemDecapsValidate (&dk) (&mut ekPub) (&mut hStored) (&mut zSec) then
     return false
   let mut dkPke := zeroSec1152 ()
-  copySlice (&mut dkPke[0...<1152]) (&dk[0...<1152])
+  copySlice (&mut dkPke[0...<dkPkeBytes]) (&dk[0...<dkPkeBytes])
   mlKemDecapsCore (&dkPke) (&ekPub) (&hStored) (&zSec) (&ct) (&mut kOut)
   return true
 
@@ -3133,7 +2804,7 @@ mp prove mlKemDecapsInternal by
   mp_case post.else =>
     first
     | decide
-    | ((try simp only [Vector.length_toList, *]) <;> first | trivial | decide | omega)
+    | ((try simp only [Vector.length_toList, *]) <;> (try unfold ekBytes dkPkeBytes at *) <;> first | trivial | decide | omega)
     | (have ht : mlKemDecapsValidSpec dk.toList = true := by
          simpa [h_mlKemDecapsValidate.1] using h_else
        rw [ht]; refine ⟨rfl, ?_⟩
@@ -3152,7 +2823,7 @@ mp prove mlKemDecapsInternal by
     | (exfalso; decide)
     | (exfalso; omega)
     | omega
-    | ((try simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.min_def, *]) <;>
+    | ((try simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.min_def, *]) <;> (try unfold ekBytes dkPkeBytes at *) <;>
          first | trivial | decide | (exfalso; decide) | (exfalso; omega) | omega)
 
 end Millipede.Lib.Crypto.MlKem

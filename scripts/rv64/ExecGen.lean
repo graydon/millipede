@@ -303,19 +303,15 @@ def regOpEdgePairs (xlen : Nat) (op : RegOp) : Array (BitVec xlen × BitVec xlen
     #[(iMin, ones), (sampleA, 0), (0, 0), (neg7, 3), (7, neg3), (neg7, neg3),
       (iMin, 2), (iMin, neg2), (iMin, 1), (iMax, ones)]
 
-/-- Edge-case specs covering every RV instruction family, narrow/wide memory overlaps,
-branch edges, `jalRel`/`ret`, undefined registers, and multi-instruction dependency chains. -/
-def genEdgeCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)
-    (idx : Nat) : CaseSpec xlen W × Rng := Id.run do
-  let (anchor, memBase, initRegs0, r0) := makeBaseSpec xlen rng idx false
-  let (d, a, b, r1) := pickDistinctRegs r0 anchor memBase
-  let mut regs := initRegs0
-  let setV := fun (arr : Array (Option (BitVec xlen))) (reg : Reg) (v : BitVec xlen) =>
-    arr.set! reg.num (some v)
-  let mut r := r1
-  let iMin := BitVec.intMin xlen
-  let iMax := BitVec.intMax xlen
-  let ones := BitVec.allOnes xlen
+private def setRegVal {xlen : Nat} (arr : Array (Option (BitVec xlen))) (reg : Reg)
+    (v : BitVec xlen) : Array (Option (BitVec xlen)) :=
+  arr.set! reg.num (some v)
+
+private def genEdgeRegImm {xlen : Nat} {W : Type} (cfg : RVTarget xlen W)
+    (anchor memBase d a b : Reg) (regs0 : Array (Option (BitVec xlen))) (idx : Nat) :
+    CaseSpec xlen W := Id.run do
+  let mut regs := regs0
+  let (iMin, ones) := (BitVec.intMin xlen, BitVec.allOnes xlen)
   if idx < 16 then
     let op := allRegOps[idx]!
     let pairs := regOpEdgePairs xlen op
@@ -323,165 +319,110 @@ def genEdgeCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (r
     let mut instrs : List (RV.Instr W) := []
     for k in [:pairs.size] do
       let (lhsVal, rhsVal) := pairs[k]!
-      let lhsReg := dsts[(3 * k) % dsts.size]!
-      let rhsReg := dsts[(3 * k + 1) % dsts.size]!
-      let dstReg := dsts[(3 * k + 2) % dsts.size]!
-      regs := setV (setV regs lhsReg lhsVal) rhsReg rhsVal
+      let (lhsReg, rhsReg, dstReg) :=
+        (dsts[(3 * k) % dsts.size]!, dsts[(3 * k + 1) % dsts.size]!, dsts[(3 * k + 2) % dsts.size]!)
+      regs := setRegVal (setRegVal regs lhsReg lhsVal) rhsReg rhsVal
       instrs := instrs ++ [.reg op dstReg lhsReg rhsReg]
-    instrs := instrs ++ [.reg op .zero a b, .reg op a a b, .reg op b b b]
-    return ({ anchor, initRegs := regs, body := .asm instrs }, r)
-  else if idx < 21 then
-    let sub := idx - 16
-    if sub < 3 then
-      let op := allImmOps[sub]!
-      regs := setV (setV regs a iMin) b ones
-      let instrs : List (RV.Instr W) := [
-        .imm op d a (-2048), .imm op a b (-1), .imm op b a 0, .imm op d b 1, .imm op a d 2047
-      ]
-      return ({ anchor, initRegs := regs, body := .asm instrs }, r)
-    else if sub == 3 then
-      regs := setV regs a (iMin + 1)
-      let mid := cfg.maxShamt / 2
-      let instrs : List (RV.Instr W) := [
-        .slli d a 0, .slli d d 1, .slli b a mid, .slli a a (cfg.maxShamt - 1),
-        .slli d a cfg.maxShamt
-      ]
-      return ({ anchor, initRegs := regs, body := .asm instrs }, r)
-    else
-      let instrs : List (RV.Instr W) := [
-        .lui d (-524288), .lui a (-1), .lui b 0, .lui d 1, .lui a 524287
-      ]
-      return ({ anchor, initRegs := regs, body := .asm instrs }, r)
-  else if idx < 29 then
-    -- Loads & stores across every width, including wide-store -> narrow-load and partial overwrites
-    let sub := idx - 21
-    let w := cfg.allWidths[sub % cfg.allWidths.size]!
-    let wNarrow := cfg.allWidths[0]!
-    regs := setV (setV regs a (BitVec.ofNat xlen 0x1122334455667788))
-      b (BitVec.ofNat xlen 0xfedcba9876543210)
-    let maxOff : Int := 2048 - (cfg.wBytes w : Int)
-    let instrs : List (RV.Instr W) := [
-      .store w a memBase (-2048),
-      .load w d memBase (-2048),
-      .store w b memBase maxOff,
-      .load w a memBase maxOff,
-      -- Wide store followed by narrow loads (verifying little-endian byte order & zero-extension)
-      .store cfg.wordWidth b memBase (-16),
-      .load w d memBase (-16),
-      .load wNarrow a memBase (-15),
-      -- Narrow store overlapping inside a word followed by word load
-      .store wNarrow b memBase (-14),
-      .load cfg.wordWidth d memBase (-16),
-      -- Unaligned access & x0 load/store
-      .store cfg.wordWidth b memBase (-5),
-      .load w d memBase (-3),
-      .store w .zero memBase 13,
-      .load w .zero memBase 13
-    ]
-    return ({ anchor, initRegs := regs, body := .asm instrs }, r)
-  else if idx < 37 then
+    return {
+      anchor, initRegs := regs,
+      body := .asm (instrs ++ [.reg op .zero a b, .reg op a a b, .reg op b b b]) }
+  let sub := idx - 16
+  if sub < 3 then
+    let op := allImmOps[sub]!
+    regs := setRegVal (setRegVal regs a iMin) b ones
+    return { anchor, initRegs := regs, body := .asm [
+      .imm op d a (-2048), .imm op a b (-1), .imm op b a 0, .imm op d b 1, .imm op a d 2047] }
+  else if sub == 3 then
+    regs := setRegVal regs a (iMin + 1)
+    let mid := cfg.maxShamt / 2
+    return { anchor, initRegs := regs, body := .asm [
+      .slli d a 0, .slli d d 1, .slli b a mid, .slli a a (cfg.maxShamt - 1),
+      .slli d a cfg.maxShamt] }
+  else
+    return { anchor, initRegs := regs, body := .asm [
+      .lui d (-524288), .lui a (-1), .lui b 0, .lui d 1, .lui a 524287] }
+
+private def genEdgeMem {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W)
+    (anchor memBase d a b : Reg) (regs0 : Array (Option (BitVec xlen))) (idx : Nat) :
+    CaseSpec xlen W :=
+  let sub := idx - 21
+  let w := cfg.allWidths[sub % cfg.allWidths.size]!
+  let wNarrow := cfg.allWidths[0]!
+  let regs := setRegVal (setRegVal regs0 a (BitVec.ofNat xlen 0x1122334455667788))
+    b (BitVec.ofNat xlen 0xfedcba9876543210)
+  let maxOff : Int := 2048 - (cfg.wBytes w : Int)
+  { anchor, initRegs := regs, body := .asm [
+    .store w a memBase (-2048), .load w d memBase (-2048),
+    .store w b memBase maxOff, .load w a memBase maxOff,
+    .store cfg.wordWidth b memBase (-16), .load w d memBase (-16), .load wNarrow a memBase (-15),
+    .store wNarrow b memBase (-14), .load cfg.wordWidth d memBase (-16),
+    .store cfg.wordWidth b memBase (-5), .load w d memBase (-3),
+    .store w .zero memBase 13, .load w .zero memBase 13] }
+
+private def genEdgeControl {xlen : Nat} {W : Type} (anchor memBase d a b : Reg)
+    (regs0 : Array (Option (BitVec xlen))) (rng : Rng) (idx : Nat) : CaseSpec xlen W × Rng :=
+  let (iMin, ones) := (BitVec.intMin xlen, BitVec.allOnes xlen)
+  if idx < 37 then
     let sub := idx - 29
     let cond := allConds[sub % 4]!
-    let taken : Bool := decide (sub < 4)
-    let (lhsVal, rhsVal) : BitVec xlen × BitVec xlen := match cond, taken with
-      | .eq, true => (iMin + 1, iMin + 1)
-      | .eq, false => (iMin + 1, iMin + 2)
-      | .ne, true => (1, ones)
-      | .ne, false => (42, 42)
-      | .ltu, true => (1, ones)
-      | .ltu, false => (ones, 1)
-      | .geu, true => (ones, 1)
-      | .geu, false => (1, ones)
-    regs := setV (setV regs a lhsVal) b rhsVal
-    let instrs : List (RV.Instr W) := [
-      .j 10,
-      .label 11,
-      .imm .addi d a 123,
-      .j 12,
-      .label 10,
-      .branch cond a b 11,
-      .imm .xori d b (-1),
-      .label 12,
-      .branch cond a a 13,
-      .imm .addi d d 7,
-      .label 13
-    ]
-    return ({ anchor, initRegs := regs, body := .asm instrs }, r)
+    let (lhsVal, rhsVal) : BitVec xlen × BitVec xlen := match cond, decide (sub < 4) with
+      | .eq, true => (iMin + 1, iMin + 1) | .eq, false => (iMin + 1, iMin + 2)
+      | .ne, true => (1, ones) | .ne, false => (42, 42)
+      | .ltu, true => (1, ones) | .ltu, false => (ones, 1)
+      | .geu, true => (ones, 1) | .geu, false => (1, ones)
+    let regs := setRegVal (setRegVal regs0 a lhsVal) b rhsVal
+    ({ anchor, initRegs := regs, body := .asm [
+      .j 10, .label 11, .imm .addi d a 123, .j 12, .label 10, .branch cond a b 11,
+      .imm .xori d b (-1), .label 12, .branch cond a a 13, .imm .addi d d 7, .label 13] }, rng)
+  else if idx < 39 then
+    ({ anchor, initRegs := regs0, body := .mach [
+      .jalRel d 12, .plain (.imm .addi a a 111), .jalRel b 12, .jalRel a (-8),
+      .plain (.imm .addi a a 222), .jalRel .zero 8, .plain (.imm .addi d d 999)] }, rng)
   else if idx < 41 then
-    if idx < 39 then
-      let machs : List (RV.MachInstr W) := [
-        .jalRel d 12,
-        .plain (.imm .addi a a 111),
-        .jalRel b 12,
-        .jalRel a (-8),
-        .plain (.imm .addi a a 222),
-        .jalRel .zero 8,
-        .plain (.imm .addi d d 999)
-      ]
-      return ({ anchor, initRegs := regs, body := .mach machs }, r)
-    else
-      let (anchorSafe, memSafe, regsSafe, r') := makeBaseSpec xlen r idx true
-      r := r'
-      let dsts := regDests anchorSafe memSafe false
-      let (d', r2) := r.pick dsts
-      r := r2
-      let instrs : List (RV.Instr W) := [
-        .imm .addi d' .zero 77,
-        .ret
-      ]
-      return ({ anchor := anchorSafe, initRegs := regsSafe,
-                body := .asm instrs true (idx == 40) }, r)
-  else if idx < 44 then
+    let (anchorSafe, memSafe, regsSafe, r1) := makeBaseSpec xlen rng idx true
+    let (d', r2) := r1.pick (regDests anchorSafe memSafe false)
+    ({
+      anchor := anchorSafe, initRegs := regsSafe,
+      body := .asm [.imm .addi d' .zero 77, .ret] true (idx == 40) }, r2)
+  else
     let dsts := regDests anchor memBase false
-    let (unusedReg, r2) := r.pick dsts
+    let (unusedReg, r2) := rng.pick dsts
     let (writtenReg, r3) := r2.pick (dsts.filter (· != unusedReg))
     let (srcReg, r4) := r3.pick (dsts.filter fun x => x != unusedReg && x != writtenReg)
-    regs := regs.set! unusedReg.num none
-    regs := regs.set! writtenReg.num none
-    let instrs : List (RV.Instr W) := [
-      .imm .addi writtenReg srcReg 55,
-      .reg .add .zero writtenReg srcReg
-    ]
-    return ({ anchor, initRegs := regs, body := .asm instrs }, r4)
-  else
-    -- idx in 44..53: deep multi-instruction dependency chains (ALU -> shift -> mul/div -> mem -> branch)
-    let dsts := regDests anchor memBase false
-    let r0reg := dsts[0]!
-    let r1reg := dsts[1]!
-    let r2reg := dsts[2]!
-    let r3reg := dsts[3]!
-    let r4reg := dsts[4]!
-    let wNarrow := cfg.allWidths[idx % cfg.allWidths.size]!
-    let cond := allConds[idx % allConds.size]!
-    regs := setV (setV (setV regs r0reg (if idx % 2 == 0 then iMin else iMax))
-      r1reg (if idx % 3 == 0 then ones else BitVec.ofInt xlen (-7)))
-      r2reg (BitVec.ofNat xlen (idx * 17 + 3))
-    let instrs : List (RV.Instr W) := [
-      .reg .xor r3reg r0reg r1reg,
-      .reg .sra r3reg r3reg r2reg,
-      .reg .mul r4reg r3reg r1reg,
-      .reg .mulhu r2reg r4reg r0reg,
-      .reg .div r0reg r4reg r1reg,
-      .reg .rem r1reg r4reg r1reg,
-      .reg .add r3reg r0reg r1reg,
-      .store cfg.wordWidth r3reg memBase 64,
-      .store wNarrow r2reg memBase 65,
-      .load cfg.wordWidth r4reg memBase 64,
-      .load wNarrow r0reg memBase 66,
-      .imm .sltiu r1reg r0reg 128,
-      .branch cond r4reg r3reg 0,
-      .reg .divu r4reg r4reg r2reg,
-      .reg .remu r3reg r3reg r0reg,
-      .j 1,
-      .label 0,
-      .reg .slt r4reg r3reg r4reg,
-      .reg .sll r3reg r3reg r4reg,
-      .label 1,
-      .lui r0reg (if idx % 2 == 0 then -1 else 0x12345),
-      .reg .sub r4reg r4reg r0reg,
-      .imm .xori r3reg r4reg (-1)
-    ]
-    return ({ anchor, initRegs := regs, body := .asm instrs }, r)
+    let regs := (regs0.set! unusedReg.num none).set! writtenReg.num none
+    ({
+      anchor, initRegs := regs,
+      body := .asm [.imm .addi writtenReg srcReg 55, .reg .add .zero writtenReg srcReg] }, r4)
+
+private def genEdgeChain {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W)
+    (anchor memBase : Reg) (regs0 : Array (Option (BitVec xlen))) (idx : Nat) :
+    CaseSpec xlen W :=
+  let (iMin, iMax, ones) := (BitVec.intMin xlen, BitVec.intMax xlen, BitVec.allOnes xlen)
+  let dsts := regDests anchor memBase false
+  let (r0, r1, r2, r3, r4) := (dsts[0]!, dsts[1]!, dsts[2]!, dsts[3]!, dsts[4]!)
+  let wNarrow := cfg.allWidths[idx % cfg.allWidths.size]!
+  let cond := allConds[idx % allConds.size]!
+  let regs := setRegVal (setRegVal (setRegVal regs0 r0 (if idx % 2 == 0 then iMin else iMax))
+    r1 (if idx % 3 == 0 then ones else BitVec.ofInt xlen (-7))) r2 (BitVec.ofNat xlen (idx * 17 + 3))
+  { anchor, initRegs := regs, body := .asm [
+    .reg .xor r3 r0 r1, .reg .sra r3 r3 r2, .reg .mul r4 r3 r1, .reg .mulhu r2 r4 r0,
+    .reg .div r0 r4 r1, .reg .rem r1 r4 r1, .reg .add r3 r0 r1,
+    .store cfg.wordWidth r3 memBase 64, .store wNarrow r2 memBase 65,
+    .load cfg.wordWidth r4 memBase 64, .load wNarrow r0 memBase 66,
+    .imm .sltiu r1 r0 128, .branch cond r4 r3 0, .reg .divu r4 r4 r2, .reg .remu r3 r3 r0,
+    .j 1, .label 0, .reg .slt r4 r3 r4, .reg .sll r3 r3 r4, .label 1,
+    .lui r0 (if idx % 2 == 0 then -1 else 0x12345), .reg .sub r4 r4 r0, .imm .xori r3 r4 (-1)] }
+
+/-- Edge-case specs covering every RV instruction family, narrow/wide memory overlaps,
+branch edges, `jalRel`/`ret`, undefined registers, and multi-instruction dependency chains. -/
+def genEdgeCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)
+    (idx : Nat) : CaseSpec xlen W × Rng :=
+  let (anchor, memBase, regs, r0) := makeBaseSpec xlen rng idx false
+  let (d, a, b, r1) := pickDistinctRegs r0 anchor memBase
+  if idx < 21 then (genEdgeRegImm cfg anchor memBase d a b regs idx, r1)
+  else if idx < 29 then (genEdgeMem cfg anchor memBase d a b regs idx, r1)
+  else if idx < 44 then genEdgeControl anchor memBase d a b regs r1 idx
+  else (genEdgeChain cfg anchor memBase regs idx, r1)
 
 /-- Seeded random case with data-dependency chains, forward/backward branches, jumps, and ret. -/
 def genRandomCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)

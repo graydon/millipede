@@ -58,10 +58,6 @@ public theorem pointsBelow_of_held {lvl : Nat} {v : Val} (h : ∀ x ∈ held v, 
     pointsBelow lvl v = true :=
   (pointsBelow_held v).mpr h
 
-private theorem allPointBelow_of_heldElems {lvl : Nat} (k : Nat) {vs : List Val}
-    (h : ∀ x ∈ heldElems k vs, x.span.path.root < lvl) : allPointBelow lvl vs = true :=
-  (allPointBelow_held vs k).mpr h
-
 /-- A part of a value without references holds none. -/
 public theorem get_refFree {cell : Val} {sel : List Nat} {w : Val} (hc : refFree cell = true)
     (h : cell.get sel = some w) : refFree w = true :=

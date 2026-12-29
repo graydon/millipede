@@ -375,13 +375,6 @@ public theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : L
     have hp := (ofSig_ok (typeOf_call ht).2.choose_spec).1 ty (List.mem_of_getElem? hty)
     exact refFree_of_shapeOk (by cases ty <;> simp_all [paramTyOk, Ty.isByRef]) (hshape hty hv)
 
-/-- The levels live after a value is pushed, below the value's own, are those live before. -/
-private theorem mem_live_push {live : List Nat} {n x : Nat} (hx : x ∈ live ++ [n]) (hlt : x < n) :
-    x ∈ live :=
-  (List.mem_append.mp hx).resolve_right
-    (by
-      simp; omega)
-
 /-- A call keeps the invariant: it writes back final values without references into cells
 without references and gives a result without references. -/
 public theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :

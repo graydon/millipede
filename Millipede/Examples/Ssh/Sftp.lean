@@ -387,7 +387,7 @@ private theorem takePair_encode {maxStr : Nat} (p : List UInt8 × List UInt8) (r
     (hk : p.1.length ≤ maxStr) (hv : p.2.length ≤ maxStr) (h32 : maxStr ≤ maxSftpPacketLen) :
     takePair maxStr (encodePair p ++ r) = some (p, r) := by
   unfold takePair encodePair encodeSshBytes
-  simp only [takePair, parser_bind]
+  simp only [parser_bind]
   rw [List.append_assoc, bindP_some (lengthPrefixed_encode p.1 _ hk (le_pkt hk h32))]
   simp [mapP, lengthPrefixed_encode p.2 r hv (le_pkt hv h32)]
 
@@ -406,7 +406,7 @@ private theorem takePairsCount_encode (maxStr : Nat) (ps : List (List UInt8 × L
   | cons p ps ih =>
     have hp := hf p (by simp)
     simp only [List.length_cons, takePairsCount, encodePairs, List.append_assoc]
-    simp only [takePairsCount, parser_bind]
+    simp only [parser_bind]
     rw [bindP_some (takePair_encode p _ hp.1 hp.2 h32)]
     simp [mapP, ih (fun q hq => hf q (by simp [hq]))]
 
@@ -563,7 +563,7 @@ private theorem flags_spec (b0 b1 b2 b3 b4 : Bool) :
 private theorem takeU32Pair_encode (p : UInt32 × UInt32) (r : List UInt8) :
     takeU32Pair (encodeU32Pair p ++ r) = some (p, r) := by
   unfold takeU32Pair encodeU32Pair
-  simp only [takeU32Pair, parser_bind]
+  simp only [parser_bind]
   rw [List.append_assoc, bindP_some (u32BE_encode p.1 _)]
   simp [mapP, u32BE_encode p.2 r]
 
@@ -587,7 +587,7 @@ private theorem takeExtPairs_encode (ext : List (List UInt8 × List UInt8)) (r :
       List.append_assoc] at hlen htake ⊢
     unfold takeExtPairs
     simp only [↓reduceIte]
-    simp only [takeExtPairs, parser_bind]
+    simp only [parser_bind]
     rw [bindP_some (be4_encode (p :: ps).length hlt _),
       bindP_guard_true
         (by
@@ -634,7 +634,7 @@ private theorem takeExtPairs_wf {on : Bool} {b r : List UInt8}
 private theorem takeAttrs_wf {b r : List UInt8} {a : FileAttrs} (h : takeAttrs b = some (a, r)) :
     a.WellFormed := by
   unfold takeAttrs at h
-  simp only [takeAttrs, parser_bind] at h
+  simp only [parser_bind] at h
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
@@ -1005,7 +1005,7 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
                   | exact ⟨(nonEmptyB_eq _).mp hp, hlen⟩
                   | exact (validPathB_eq _).mp hp
                   | exact hlen))
-        all_goals try simp only [within_some, parser_bind, parser_seqRight, parser_pure] at h
+        all_goals try simp only [within_some, parser_bind, parser_pure] at h
         · rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, hp, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
@@ -1756,7 +1756,7 @@ public def sftpCodec : Codec.WireCodec SftpPacket where
   encode := encodeSftp
   parse := sftpPacketP
   canonical := canonical_sftpPacketP
-  roundTrip := fun pkt tail hw => sftpPacketP_encodeSftp tail hw.1 hw.2
+  roundTrip := fun _pkt tail hw => sftpPacketP_encodeSftp tail hw.1 hw.2
 
 private def sftpSubCodec (pred : SftpPacket → Bool) : Codec.WireCodec SftpPacket where
   WellFormed := fun pkt =>
@@ -1990,7 +1990,7 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
           rw [Option.map_eq_some_iff] at h
           rcases h with ⟨_, _, rfl⟩
           trivial)
-    all_goals try simp only [within_some, parser_bind, parser_seqRight, parser_pure] at h
+    all_goals try simp only [within_some, parser_bind, parser_pure] at h
     · rcases bindP_eq_some.mp h with ⟨_, _, hct, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
@@ -2971,11 +2971,11 @@ mp prove HandleTable.checkIoMode by
   all_goals simp_all [HandleTable.checkIoMode.Pre, HandleTable.checkIoMode.Post, HandleTable.checkIo.Pre]
   all_goals try (intro hok; contradiction)
   all_goals try (
-    simp only [HandleTable.checkIo.Post, Bool.not_eq_true', Bool.not_false] at *
+    simp only [HandleTable.checkIo.Post] at *
     have _ := UInt32.toNat_lt slot
     have hci := h_checkIo.2 (by simp_all)
     have hmu : maxU64.toNat = 2 ^ 64 - 1 := by decide
-    simp_all [Scalar.toNat_u64, UInt32.toNat_toUInt64, Scalar.bound_u64]
+    simp_all
     omega)
   all_goals (
     try intro _hok
@@ -3250,7 +3250,7 @@ private theorem splitSlash_head_dotdot (bs : List UInt8) (rest : List (List UInt
           rcases h with ⟨hcur, _⟩
           cases cur with
           | nil =>
-            simp only [List.cons.injEq, and_true] at hcur
+            simp only [and_true] at hcur
             refine ⟨by simp, by simp [hcur.1], by simp [hcur.2], ?_⟩
             rcases splitSlash_head_empty cs rest' hcs with rfl | ⟨cs', rfl⟩ <;> simp
           | cons c1 cur1 =>
@@ -3285,10 +3285,9 @@ private theorem splitSlash_tail_dotdot (bs : List UInt8) (cur : List UInt8)
         · rcases splitSlash_head_dotdot bs r hsub with ⟨hlen, h0, h1, h2⟩
           refine ⟨1, by simp; omega, by omega, ?_⟩
           simp only [isDotDotAt, Nat.sub_self, List.getElem!_cons_zero, beq_self_eq_true,
-            List.length_cons, List.getElem!_cons_succ, h0, h1, Nat.reduceAdd,
-            Bool.true_or, Bool.true_and, decide_eq_true_eq]
+            List.length_cons, List.getElem!_cons_succ, h0, h1, Nat.reduceAdd]
           rcases h2 with h2 | h2
-          · simp [h2, (by omega : 2 < bs.length + 1)]
+          · simp [h2]
           · rcases Nat.lt_or_ge 2 bs.length with hlt2 | hge
             · have hne3 : (3 == bs.length + 1) = false := beq_false_of_ne (by omega)
               rw [getElem!_pos bs 2 hlt2] at h2
@@ -3319,7 +3318,7 @@ private theorem splitSlash_mem_dotdot_imp (bs : List UInt8)
     · rcases splitSlash_head_dotdot bs rest hbs with ⟨hlen, h0, h1, h2⟩
       refine ⟨0, by omega, ?_⟩
       simp only [isDotDotAt, beq_self_eq_true, Bool.true_or, Bool.true_and, hlen,
-        decide_eq_true_eq, h0, h1, Nat.zero_add]
+        h0, h1, Nat.zero_add]
       rcases h2 with h2 | h2
       · simp [h2]
       · simp [h2]
@@ -3651,36 +3650,6 @@ public def parseDirents64Aux : Nat → List UInt8 → Option (List Dirent64)
 public def parseDirents64 (bs : List UInt8) : Option (List Dirent64) :=
   parseDirents64Aux bs.length bs
 
-private theorem parseOneDirent64_len_lt {bs rest : List UInt8} {d : Dirent64}
-    (h : parseOneDirent64 bs = some (d, rest)) : rest.length < bs.length := by
-  unfold parseOneDirent64 at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  rcases h with ⟨⟨ino, r1⟩, h1, ⟨off, r2⟩, h2, ⟨reclen, r3⟩, h3, ⟨dType, r4⟩, h4, hrest⟩
-  split at hrest
-  · rename_i hbounds
-    simp only [Option.bind_eq_some_iff] at hrest
-    rcases hrest with ⟨⟨nameField, rest'⟩, htake, ⟨name, pad⟩, hsplit, hret⟩
-    split at hret
-    · simp at hret
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hret
-      rcases hret with ⟨_, rfl⟩
-      have hb1 := canonical_le8 bs ino r1 h1
-      have hb2 := canonical_le8 r1 off r2 h2
-      have hb3 := canonical_le2 r2 reclen r3 h3
-      have hb4 := canonical_u8 r3 dType r4 h4
-      have ⟨hle, _, hdrop⟩ := (take_eq_some _ r4 nameField rest').mp htake
-      have hlen1 : bs.length = dirent64HeaderLen + r4.length := by
-        rw [hb1, hb2, hb3, hb4]
-        simp only [fmtLE, fmtU8, encodeLE, List.length_append, List.length_reverse,
-          show ∀ w v, (encodeBE w v).length = w from length_fmtBE,
-          List.length_cons, List.length_nil]
-        unfold dirent64HeaderLen
-        omega
-      rw [hdrop, List.length_drop]
-      unfold dirent64MinRecLen at hbounds
-      omega
-  · simp at hrest
-
 private theorem splitByte_no_delim (delim : UInt8) :
     ∀ (bs pref rest : List UInt8), splitByte delim bs = some (pref, rest) → delim ∉ pref
   | [], _, _, h => by simp [splitByte] at h
@@ -3696,7 +3665,7 @@ private theorem splitByte_no_delim (delim : UInt8) :
       | none => simp [hrec] at h
       | some p =>
         rcases p with ⟨p', r'⟩
-        simp only [hrec, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+        simp only [hrec, Option.some.injEq, Prod.mk.injEq] at h
         rcases h with ⟨rfl, _⟩
         intro hmem
         rcases List.mem_cons.mp hmem with rfl | hmem'
