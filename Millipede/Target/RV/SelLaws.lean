@@ -1029,10 +1029,10 @@ private theorem call_stepped {spec : TargetSpec} (ls : LawsSpec spec) {site : At
           { site.state.setReg .ra (site.fn.addr (site.pc + 1)) with
             pc := BitVec.ofNat spec.xlen callee } := by
   have fixed := placedFixed ls req.placed
-  obtain ⟨field, hrel, hfetch⟩ :=
+  obtain ⟨field, hfetch⟩ :=
     fixed.fetch_reloc (fixedAsm_sound ls _) req.get (reloc :=
       ⟨site.fn.asm.offsets.getD site.pc 0, sym, .jal, 0⟩) rfl
-  obtain ⟨_, haddress, hok⟩ := hrel
+  obtain ⟨_, haddress, hok⟩ := hfetch.patched
   rw [req.symAddr, Option.some.injEq] at haddress
   subst haddress
   have hnext : site.state.pc + BitVec.ofNat spec.xlen instrLength = site.fn.addr (site.pc + 1) := by
@@ -1057,7 +1057,7 @@ private theorem call_stepped {spec : TargetSpec} (ls : LawsSpec spec) {site : At
   have hfetch' : site.fn.env.fetchBytes site.state.mem site.state.pc = some field := by
     rw [req.pcAt]
     dsimp only [PlacedFn.addr, SelTarget.codeAddr]
-    exact (fetchBytes_ofNat_xlen_eq_64 spec.xlen_eq hltSite).trans hfetch.2
+    exact (fetchBytes_ofNat_xlen_eq_64 spec.xlen_eq hltSite).trans hfetch.fetched
   rw [step_fetched ls ⟨req.running, field, hfetch', ls.jal_field hok⟩]
   simp only [exec, htarget, hnext, MachEnv.cEntryAt_ofNat, ite_true]
   cases site.fn.env.cEntryAt callee (wordBits := spec.xlen) <;> rfl
