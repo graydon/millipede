@@ -493,10 +493,26 @@ public theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arm
         Ends.seq_normal (Reaches.tick (ctx := run.flat) fst 1) (Ends.seq_normal ⟨fuel₁, exec₁⟩ ends)
       exact ⟨fuel, by rw [← lowCode, ran]; exact finish⟩
 
-/-- Public wrapper around `borrowCases_at`. -/
-public theorem borrowCases_at_ok {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
-    ∀ {arms k arm r}, Borrow.borrowCases ctx loans live arms = .ok r → armAt arms k = some arm →
-      ∃ r', Borrow.borrowExp ctx loans live arm = .ok r' :=
-  fun h at_ => borrowCases_at h at_
+/-- Inputs locating one arm inside a borrow-checked switch. This is data. -/
+public structure BorrowCaseQuery where
+  /-- typing context of the switch -/
+  ctx : Check.Ctx
+  /-- active borrow loans -/
+  loans : List Borrow.Loan
+  /-- live variable levels after the switch -/
+  live : List Nat
+  /-- switch arm expressions -/
+  arms : ExpList
+  /-- index of the selected arm -/
+  idx : Nat
+  /-- selected arm expression -/
+  arm : Exp
+
+/-- Borrow checking a list of switch arms implies borrow checking the selected arm succeeds. -/
+public theorem borrowCases_at_ok (q : BorrowCaseQuery) {r : List Borrow.Target}
+    (h : Borrow.borrowCases q.ctx q.loans q.live q.arms = .ok r)
+    (hat : armAt q.arms q.idx = some q.arm) :
+    ∃ r', Borrow.borrowExp q.ctx q.loans q.live q.arm = .ok r' :=
+  borrowCases_at h hat
 
 end Millipede.Lower.Sim

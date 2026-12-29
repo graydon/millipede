@@ -36,7 +36,7 @@ private def emptyFlatLeakCtx : Flat.LeakCtx 64 :=
     fnLeak := fun _ _ _ _ => none }
 
 /-- A constant-time function taking two secret `UInt64`s and a public `Bool` flag, returning
-`a` if `flag` is true and `b` otherwise (branching on the public `flag`). -/
+`a` when `flag` is true and `b` otherwise by branching on the public flag. -/
 private def ctPubBranchFn : Core.Fn :=
   { name := "ctPubBranch"
     sig := { params := [.scalar .u64, .scalar .u64, .scalar .bool], result := .scalar .u64 }
@@ -60,14 +60,14 @@ example : ctLowerFnOk emptyLabels ctPubBranchFn ctPubBranchLabels = true := by
   with_unfolding_all decide
 
 example :
-    Flat.Stmt.leak emptyFlatLeakCtx 10
-      (.ite (.imm 1) (.mov 0 (.imm 11)) (.mov 0 (.imm 22))) emptyFlatState =
+    Flat.Stmt.leak emptyFlatLeakCtx 10 (.ite (.imm 1) (.mov 0 (.imm 11)) (.mov 0 (.imm 22)))
+        emptyFlatState =
       some [.branch true] := by
   with_unfolding_all decide
 
 example :
-    Flat.Stmt.leak emptyFlatLeakCtx 10
-      (.ite (.imm 0) (.mov 0 (.imm 11)) (.mov 0 (.imm 22))) emptyFlatState =
+    Flat.Stmt.leak emptyFlatLeakCtx 10 (.ite (.imm 0) (.mov 0 (.imm 11)) (.mov 0 (.imm 22)))
+        emptyFlatState =
       some [.branch false] := by
   with_unfolding_all decide
 
@@ -86,12 +86,10 @@ private def ctArrReadLabels : FnLabels :=
     slices := [false, false]
     effectful := false }
 
-example : ctLowerFnOk emptyLabels ctArrReadFn ctArrReadLabels = true := by
-  with_unfolding_all decide
+example : ctLowerFnOk emptyLabels ctArrReadFn ctArrReadLabels = true := by with_unfolding_all decide
 
 example :
-    Flat.Stmt.leak emptyFlatLeakCtx 10
-      (.bin 0 .udiv (.imm 42) (.imm 7)) emptyFlatState =
+    Flat.Stmt.leak emptyFlatLeakCtx 10 (.bin 0 .udiv (.imm 42) (.imm 7)) emptyFlatState =
       some [.varOp .udiv 42 7] := by
   with_unfolding_all decide
 
@@ -109,12 +107,11 @@ private def ctPubDivLabels : FnLabels :=
     slices := [false, false]
     effectful := false }
 
-example : ctLowerFnOk emptyLabels ctPubDivFn ctPubDivLabels = true := by
-  with_unfolding_all decide
+example : ctLowerFnOk emptyLabels ctPubDivFn ctPubDivLabels = true := by with_unfolding_all decide
 
 example :
     Flat.Stmt.leak emptyFlatLeakCtx 10
-      (.seq (.bin 0 .add (.imm 1) (.imm 2)) (.bin 1 .urem (.imm 10) (.imm 3))) emptyFlatState =
+        (.seq (.bin 0 .add (.imm 1) (.imm 2)) (.bin 1 .urem (.imm 10) (.imm 3))) emptyFlatState =
       some [.varOp .urem 10 3] := by
   with_unfolding_all decide
 
@@ -122,14 +119,16 @@ example :
 -- `.borrow` indices.
 example :
     ctLowerOk ⟨emptyLabels, .leaf true⟩
-      [{ label := .leaf true, ref := false }, { label := .leaf false, ref := false }] false
-      (.checked .add .u64 (.var 1) (.var 0)) = false := by
+        [{ label := .leaf true, ref := false }, { label := .leaf false, ref := false }] false
+        (.checked .add .u64 (.var 1) (.var 0)) =
+      false := by
   with_unfolding_all decide
 
 example :
     ctLowerOk ⟨emptyLabels, .leaf false⟩
-      [{ label := .leaf true, ref := false }, { label := .leaf true, ref := false }] false
-      (.letIn .u64 (.borrow false (.index (.var 1) (.var 0))) (.atom (.lit .u64 0))) = false := by
+        [{ label := .leaf true, ref := false }, { label := .leaf true, ref := false }] false
+        (.letIn .u64 (.borrow false (.index (.var 1) (.var 0))) (.atom (.lit .u64 0))) =
+      false := by
   with_unfolding_all decide
 
 private def secretCheckedFn : Core.Fn :=
@@ -151,9 +150,11 @@ example : ctLowerFnOk emptyLabels secretCheckedFn secretCheckedLabels = false :=
 /-! ## Axiom checks -/
 
 /-- info: 'Millipede.LowerCt.lowerFn_ct_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Millipede.LowerCt.lowerFn_ct_sound
+#guard_msgs in
+#print axioms Millipede.LowerCt.lowerFn_ct_sound
 
 /-- info: 'Millipede.Flat.Stmt.leak_fuel_mono' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Millipede.Flat.Stmt.leak_fuel_mono
+#guard_msgs in
+#print axioms Millipede.Flat.Stmt.leak_fuel_mono
 
 end Millipede.Tests.LowerCt
