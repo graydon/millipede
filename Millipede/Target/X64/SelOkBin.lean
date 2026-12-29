@@ -5,9 +5,11 @@ public import Millipede.Target.X64.SelOkPieces
 /-!
 # x86-64's binary operations
 
-Every pattern of a binary operation but division runs straight: its code before the last move
-`Computes` the value, which `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` show. The signed
-comparisons read `cmp`'s flags by `cmp_flags_signed`.
+This module defines the shared x86-64 pattern bundles `PatSite`, `BinInputs`, `BinOperands`,
+`BinOutcome`, and `BinDoneSite`, and proves the straight-line binary-operation patterns `bin_alu`,
+`bin_low32`, `bin_mul`, `bin_setcc`, `bin_shift`, and `bin_rol32`. Every pattern here runs straight
+so its prefix `Computes` the result before the final move, and signed comparisons read `cmp`'s
+flags via `cmp_flags_signed`.
 -/
 
 namespace Millipede.X64.Sel
@@ -26,8 +28,8 @@ open Millipede.Flat (BinOp)
       next.regs .rsp = some base ∧
       target.spotValue next dst = some value ∧ target.PatDone ctx pc base dst state next
 
-/-- The site of one x86-64 selection pattern: the selection context, the Lin instruction index,
-the frame stack pointer, the destination spot, and the starting machine state. This is data. -/
+/-- The site of one x86-64 selection pattern, holding the selection context, Lin instruction index,
+frame stack pointer, destination spot, and entry machine state. This is data. -/
 public structure PatSite where
   /-- the selection context carrying the frame layout, liveness, and fresh-label base -/
   ctx : SelCtx
@@ -80,12 +82,13 @@ public structure BinOutcome (site : PatSite) (code : List Instr) (value : BitVec
 @[expose] public def BinDoneSite (site : PatSite) (code : List Instr) (value : BitVec 64) : Prop :=
   ∃ final, BinOutcome site code value final
 
-/-- Unpack a structured `BinDoneSite` outcome into the legacy `BinDone` predicate. -/
+/-- Convert a structured `BinDoneSite` outcome into the flat `BinDone` predicate expected by
+`SelTarget.Patterns.bin_runs`. -/
 public theorem BinDoneSite.toBinDone {site : PatSite} {code : List Instr} {value : BitVec 64}
     (done : BinDoneSite site code value) :
     BinDone site.ctx site.pc site.base site.dst code value site.state := by
   obtain ⟨final, out⟩ := done
-  obtain ⟨steps, stepsLe, ran⟩ := out.block
+  obtain ⟨steps, stepsLe, ran⟩ := out.block.ran
   exact ⟨steps, final, stepsLe, ran, out.sp, out.valueHeld, out.patDone⟩
 
 /-- A state whose `rsp` is `base` has it in `[base, base]`. -/
@@ -93,19 +96,17 @@ public theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs
     target.SpIn base.toNat base.toNat state :=
   ⟨base, sp, Nat.le_refl _, Nat.le_refl _⟩
 
-/-- A list of instructions sits in itself from its start. -/
-public theorem pieceAt_self (code : List Instr) : SelTarget.PieceAt code code 0 := fun i h => by
-  rw [Nat.zero_add]; exact List.getElem?_eq_getElem h
-
 /-- **A pattern whose code before its last move computes the value runs**, as `BinDone` says. -/
+-- readability-allow: binders (migrated in Wave 1)
 public theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.DstOk ctx.frame.stackBytes dst)
     (computes : Computes ctx pc base dst pre res value state) :
     BinDone ctx pc base dst (pre ++ moveTo dst (.loc (.reg res))) value state := by
-  obtain ⟨next, straight, value', done'⟩ := finish_runs body ok computes
-  have steps := straight.codeSteps (pieceAt_self _) (spIn_base body.sp)
+  obtain ⟨next, straight, rest⟩ := finish_runs body ok computes
+  obtain ⟨value', done'⟩ := rest
+  have steps := straight.codeSteps (SelTarget.PieceAt.self _) (spIn_base body.sp)
   rw [Nat.zero_add] at steps
   exact ⟨_, next, Nat.le_refl _, steps, straight.sp.trans body.sp, value', done'⟩
 

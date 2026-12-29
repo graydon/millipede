@@ -59,6 +59,7 @@ private theorem eval_powerOfTwo {x y : BitVec 64} {k : Nat} (hy : y.toNat = 2 ^ 
       Nat.and_two_pow_sub_one_eq_mod]
 
 /-- **The pattern of every binary operation puts Lin's value in its destination.** -/
+-- readability-allow: binders (migrated in Wave 1)
 public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState) (dst : Loc Reg)
     (op : BinOp) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64) (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
@@ -72,14 +73,15 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
   have operands : Operands ctx lhs rhs x y state := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
   let site : PatSite := { ctx, pc, base, dst := ctx.spot dst, state }
   let inputs : BinInputs := { lhs, rhs, lhsVal := x, rhsVal := y }
-  have binOps : BinOperands site inputs := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
-  have wideReady : ctx.frame.saveSlots = saveOrder.length → WideReady site := fun saveSlots =>
-    ⟨hwb, body, dstOk_spot ok, kept, saveSlots⟩
+  have wideReady : ctx.frame.saveSlots = saveOrder.length → WideBinReady site inputs :=
+    fun saveSlots =>
+      { wide := ⟨hwb, body, dstOk_spot ok, kept, saveSlots⟩
+        operands := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩ }
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
-  case mulhu => exact (bin_mulhu site inputs (wideReady (saves rfl)) binOps).toBinDone
-  case sdiv => exact (bin_div site inputs true false (wideReady (saves rfl)) binOps).toBinDone
-  case srem => exact (bin_div site inputs true true (wideReady (saves rfl)) binOps).toBinDone
+  case mulhu => exact (bin_mulhu site inputs (wideReady (saves rfl))).toBinDone
+  case sdiv => exact (bin_div site inputs true false (wideReady (saves rfl))).toBinDone
+  case srem => exact (bin_div site inputs true true (wideReady (saves rfl))).toBinDone
   case mul =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
@@ -93,7 +95,7 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
   case udiv =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact (bin_div site inputs false false (wideReady (saves rfl)) binOps).toBinDone
+    | none => exact (bin_div site inputs false false (wideReady (saves rfl))).toBinDone
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.1]
@@ -103,7 +105,7 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
   case urem =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact (bin_div site inputs false true (wideReady (saves rfl)) binOps).toBinDone
+    | none => exact (bin_div site inputs false true (wideReady (saves rfl))).toBinDone
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.2]
