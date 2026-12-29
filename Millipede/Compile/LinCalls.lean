@@ -28,15 +28,16 @@ variable {L : Type} [DecidableEq L] {width : Nat}
 
 /-- The machine steps an instruction may take besides its own: `callCost` of the callee of a call,
 and none for every other instruction. -/
-@[expose] public def Instr.callCharge (callCost : String → Nat) : Instr L → Nat
+@[expose]
+public def Instr.callCharge (callCost : String → Nat) : Instr L → Nat
   | .call sym _ _ _ => callCost sym
   | _ => 0
 
 /-- A potential of the instructions of `code` that bounds the costs of the callees a run calls:
 along every instruction it falls by at least the cost of the instruction's callee, and it rises by
 at most `perTick` for each unit of cost the instruction charges and `perStep`. This is a `Prop`. -/
-public structure CallsBounded (code : List (Instr L)) (callCost : String → Nat) (potential : Nat → Nat)
-    (perTick perStep : Nat) : Prop where
+public structure CallsBounded (code : List (Instr L)) (callCost : String → Nat)
+    (potential : Nat → Nat) (perTick perStep : Nat) : Prop where
   /-- the potential falls along an instruction by the cost of its callee, up to its charge -/
   falls :
     ∀ pc instr,
@@ -56,7 +57,8 @@ public theorem runSteps_cost_le {setting : Setting L width} {code : List (Instr 
     simp only [runSteps] at h
     cases hstep : step setting code state with
     | none =>
-      rw [hstep] at h; cases h
+      rw [hstep] at h
+      cases h
     | some config =>
       rw [hstep] at h
       cases config with
@@ -66,9 +68,11 @@ public theorem runSteps_cost_le {setting : Setting L width} {code : List (Instr 
         obtain ⟨vals, hget, hcost⟩ := step_returned hstep
         exact
           ⟨by simp [hget], by
-            rw [← h, hcost]; exact Nat.le_refl _⟩
+            rw [← h, hcost]
+            exact Nat.le_refl _⟩
       | running next =>
-        obtain ⟨instr, hget, -, hcost⟩ := step_running hstep
+        obtain ⟨instr, hget, effect⟩ := step_running hstep
+        have hcost := effect.cost
         have := (runSteps_cost_le fuel next out h).2
         exact ⟨by simp [hget], by omega⟩
 
@@ -125,7 +129,8 @@ private def relaxCalls (code : List (Instr L)) (table : Array (List Nat)) (callC
 
 /-- The potential the check tries, relaxed until it stops changing, at most once for each
 instruction and once more. The check below does not trust it. -/
-private def callPotential (code : List (Instr L)) (callCost : String → Nat) (perTick : Nat) : Array Nat :=
+private def callPotential (code : List (Instr L)) (callCost : String → Nat) (perTick : Nat) :
+    Array Nat :=
   let table := succTable code
   let rec go : Nat → Array Nat → Array Nat
     | 0, potential => potential
@@ -176,8 +181,8 @@ public def callBound (code : List (Instr L)) (callCost : String → Nat) : Optio
 omit [DecidableEq L] in
 /-- **A bound the check accepts is one**: its potential falls along every instruction as
 `CallsBounded` says. -/
-public theorem callBound_bounded {code : List (Instr L)} {callCost : String → Nat} {bound : CallBound}
-    (h : callBound code callCost = some bound) :
+public theorem callBound_bounded {code : List (Instr L)} {callCost : String → Nat}
+    {bound : CallBound} (h : callBound code callCost = some bound) :
     ∃ potential,
       CallsBounded code callCost potential bound.perTick 0 ∧ potential 0 = bound.entry := by
   obtain ⟨perTick, -, h⟩ := List.exists_of_findSome?_eq_some h

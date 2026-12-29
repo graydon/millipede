@@ -56,7 +56,8 @@ public structure Convention where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of words a parameter of a class takes. -/
-@[expose] public def ParamClass.wordCount : ParamClass → Nat
+@[expose]
+public def ParamClass.wordCount : ParamClass → Nat
   | .none => 0
   | .word _ => 1
   | .ref => 1
@@ -64,31 +65,36 @@ public structure Convention where
   | .wide => 2
 
 /-- The number of result words a result of a class returns. -/
-@[expose] public def ResultClass.wordCount : ResultClass → Nat
+@[expose]
+public def ResultClass.wordCount : ResultClass → Nat
   | .none => 0
   | .words count _ => count
   | .hidden _ => 1
 
 /-- Whether a result of a class goes through a hidden pointer. -/
-@[expose] public def ResultClass.isHidden : ResultClass → Bool
+@[expose]
+public def ResultClass.isHidden : ResultClass → Bool
   | .hidden _ => true
   | _ => false
 
 /-- The number of argument words of a call, the hidden pointer included. -/
-@[expose] public def Convention.argWords (conv : Convention) : Nat :=
+@[expose]
+public def Convention.argWords (conv : Convention) : Nat :=
   (match conv.result with
     | .hidden _ => 1
     | _ => 0) +
     (conv.params.map (·.wordCount)).sum
 
 /-- The number of result words of a call. -/
-@[expose] public def Convention.resultWords (conv : Convention) : Nat :=
+@[expose]
+public def Convention.resultWords (conv : Convention) : Nat :=
   conv.result.wordCount
 
 /-- The slices among parameters of types `tys` and classes `classes` whose words start at index
 `start`: the index of each slice's address word and whether the slice is exclusive. Its equations
 are simp lemmas, so a signature's slices compute by `simp`. -/
-@[simp, expose] public def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
+@[simp, expose]
+public def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
   | start, ty :: tys, cls :: classes =>
     (match ty with
       | .slice exclusive _ => [(start, exclusive)]
@@ -99,7 +105,8 @@ are simp lemmas, so a signature's slices compute by `simp`. -/
 
 /-- Whether a type contains a reference or a slice, which no value stored in memory or returned
 may hold. -/
-@[expose] public def Ty.holdsRef : Ty → Bool
+@[expose]
+public def Ty.holdsRef : Ty → Bool
   | .ref _ _ | .slice _ _ => true
   | .unit | .scalar _ => false
   | .arr elem _ | .slots elem _ => Ty.holdsRef elem
@@ -112,7 +119,8 @@ where
 
 /-- The class of a parameter of type `ty` on a target whose word has width `width`, or a refusal
 naming the parameter. -/
-@[expose] public def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
+@[expose]
+public def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
   match ty with
   | .unit => .ok .none
   | .scalar s => .ok (if s.bytes width ≤ width.bytes then .word (s.bytes width) else .wide)
@@ -137,7 +145,8 @@ naming the parameter. -/
 
 /-- The class of a result of type `ty` on a target whose word has width `width`, or a
 refusal. -/
-@[expose] public def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
+@[expose]
+public def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
   if Ty.holdsRef ty then .error "the result may not be or hold a reference or a slice"
   else
     match ty with
@@ -150,7 +159,8 @@ refusal. -/
         else if bytes ≤ 2 * width.bytes then .ok (.words 2 bytes) else .ok (.hidden bytes)
 
 /-- The classes of a list of parameters, numbered from `index`. -/
-@[expose] public def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)
+@[expose]
+public def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)
   | _, [] => .ok []
   | index, ty :: tys => do
     let c ← ParamClass.ofTy width index ty
@@ -159,14 +169,16 @@ refusal. -/
 
 /-- The convention of a signature on a target whose word has width `width`, or a refusal naming
 the parameter or the result that cannot cross a call. -/
-@[expose] public def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := do
+@[expose]
+public def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := do
   let params ← paramClasses width 0 sig.params
   let result ← ResultClass.ofTy width sig.result
   return { params, result }
 
 /-- Whether a call of a function of signature `sig` passes a hidden result pointer, which is false
 for a signature that cannot cross a call. -/
-@[expose] public def Convention.hiddenOf (width : Width) (sig : Sig) : Bool :=
+@[expose]
+public def Convention.hiddenOf (width : Width) (sig : Sig) : Bool :=
   match Convention.ofSig width sig with
   | .ok conv => conv.result.isHidden
   | .error _ => false

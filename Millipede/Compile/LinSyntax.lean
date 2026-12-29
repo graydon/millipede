@@ -23,8 +23,10 @@ public inductive Operand (L : Type) where
   deriving Repr, Inhabited
 
 public instance {L : Type} [DecidableEq L] : DecidableEq (Operand L)
-  | .loc a, .loc b => if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.loc.inj e))
-  | .imm a, .imm b => if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.imm.inj e))
+  | .loc a, .loc b =>
+    if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.loc.inj e))
+  | .imm a, .imm b =>
+    if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.imm.inj e))
   | .loc _, .imm _ => isFalse (fun e => by cases e)
   | .imm _, .loc _ => isFalse (fun e => by cases e)
 

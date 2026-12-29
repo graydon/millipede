@@ -41,7 +41,8 @@ public structure CompiledUnit where
   deriving Inhabited
 
 /-- The declarations of the exports of a list of units, in order. -/
-@[expose] public def CompiledUnit.exports (units : List CompiledUnit) : List Core.Decl :=
+@[expose]
+public def CompiledUnit.exports (units : List CompiledUnit) : List Core.Decl :=
   units.flatMap (·.interface.exports)
 
 end Millipede

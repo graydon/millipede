@@ -25,7 +25,8 @@ namespace Millipede.Linearize
 open Millipede.Flat (Stmt)
 
 /-- The Lin operand of a Flat operand: a slot becomes the location that is the same slot. -/
-@[expose] public def operand : Flat.Operand → Lin.Operand Nat
+@[expose]
+public def operand : Flat.Operand → Lin.Operand Nat
   | .slot n => .loc n
   | .imm value => .imm value
 
@@ -38,7 +39,8 @@ public structure Out where
 
 /-- The code of a statement whose enclosing `block`s and `loop`s, innermost first, have the
 labels `targets`, with labels numbered from `next` on. -/
-@[expose] public def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
+@[expose]
+public def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
   | .skip, _, next => ⟨[], next⟩
   | .mov dst src, _, next => ⟨[.mov dst (operand src)], next⟩
   | .bin dst op lhs rhs, _, next => ⟨[.bin dst op (operand lhs) (operand rhs)], next⟩
@@ -74,7 +76,8 @@ labels `targets`, with labels numbered from `next` on. -/
 
 /-- The Lin function of a Flat function. Its parameter words arrive in slots `0` to
 `params - 1`, as in Flat. -/
-@[expose] public def fn (flatFn : Flat.Fn) : Lin.Fn Nat where
+@[expose]
+public def fn (flatFn : Flat.Fn) : Lin.Fn Nat where
   name := flatFn.name
   params := List.range flatFn.params
   results := flatFn.results
@@ -89,7 +92,8 @@ end Millipede.Linearize
 namespace Millipede
 
 /-- Translate a Flat module to Lin over frame slots, one function at a time. -/
-@[expose] public def linearize (flatModule : Flat.Module) : Lin.Module Nat where
+@[expose]
+public def linearize (flatModule : Flat.Module) : Lin.Module Nat where
   name := flatModule.name
   fns := flatModule.fns.map Linearize.fn
   externs := flatModule.externs
