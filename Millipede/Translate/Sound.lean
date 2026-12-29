@@ -58,16 +58,23 @@ private theorem Var.set_get {scope : List Code} {c : Code} (v : Var scope c) (s 
   | zero => rfl
   | succ _ ih => exact congrArg (Prod.mk _) (ih _)
 
-/-- Updating a variable preserves every cell at any other de Bruijn index. -/
-private theorem Var.set_frame {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
-    (x : c.lean) : ∀ i, i ≠ v.idx → (v.set s x).cells[i]? = s.cells[i]? := by
-  intro i hi
-  induction v generalizing i <;> cases i <;> simp_all [Var.idx, Var.set, Store.cells]
-
 /-- Updating a variable updates only its entry in the encoded cell list. -/
 private theorem Var.set_cells {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
     (x : c.lean) : (v.set s x).cells = s.cells.set v.idx (c.val x) := by
   induction v <;> simp [Var.idx, Var.set, Store.cells, *]
+
+/-- Target store and replacement value for updating one variable. This is data. -/
+private structure VarWrite (scope : List Code) (c : Code) where
+  /-- the store before the update -/
+  store : Store scope
+  /-- the new value written to the variable -/
+  val : c.lean
+
+/-- Updating a variable preserves every cell at any other de Bruijn index. -/
+private theorem Var.set_frame {scope : List Code} {c : Code} (v : Var scope c)
+    (w : VarWrite scope c) {i : Nat} (hi : i ≠ v.idx) :
+    (v.set w.store w.val).cells[i]? = w.store.cells[i]? := by
+  rw [Var.set_cells, List.getElem?_set_ne (Ne.symm hi)]
 
 /-- A numeral below the size of its type on a 32-bit target is below it on every target. -/
 private theorem size_w32_le (s : Core.Scalar) (width : Width) : s.size .w32 ≤ s.size width := by
@@ -185,144 +192,156 @@ private theorem spanSet_eq_some {α : Type} {n : Nat} (acc : SpanAccess α n) {y
     · cases h
   · cases h
 
-/-- Inputs and continuation of one checked scalar operation in `checkedK`. This is data. -/
-private structure CheckedKCall where
-  /-- the continuation's result type -/
-  answerTy : Type
+/-- Operation and operand scalar type of one checked scalar operation. This is data. -/
+private structure CheckedSpec where
   /-- the checked operation -/
   op : CheckedOp
   /-- the operand scalar type -/
   scalar : Core.Scalar
-  /-- the left operand value -/
-  lhs : scalar.code.lean
-  /-- the right operand value -/
-  rhs : scalar.code.lean
+
+/-- Inputs and continuation of one checked scalar operation in `checkedK`. This is data. -/
+private structure CheckedKCall where
+  /-- the operation and operand scalar type -/
+  spec : CheckedSpec
+  /-- the left and right operand values -/
+  args : BinArgs spec.scalar
   /-- the continuation receiving the `Result` -/
-  kont : (checkedResult scalar).lean → Option answerTy
-  /-- the expected answer produced by the continuation -/
-  answer : answerTy
+  cont : ScalarKont (checkedResult spec.scalar).lean
 
-/-- `checkedK` evaluated `call` to `call.answer`. -/
+/-- `checkedK` evaluated `call` to `call.cont.answer`. -/
 private def CheckedKCall.Ran (call : CheckedKCall) : Prop :=
-  checkedK call.op call.scalar call.lhs call.rhs call.kont = some call.answer
+  checkedK call.spec.op call.spec.scalar call.args.lhs call.args.rhs call.cont.kont =
+    some call.cont.answer
 
-/-- Core's checked operation produces a `Result` that `call.kont` carries to `call.answer`. -/
+/-- Core's checked operation produces a `Result` that `call.cont.kont` carries to
+`call.cont.answer`. -/
 private def CheckedKCall.Matches (call : CheckedKCall) (width : Width) : Prop :=
   ∃ x,
-    call.op.apply width call.scalar (call.scalar.nat call.lhs) (call.scalar.nat call.rhs) =
-        some ((checkedResult call.scalar).val x) ∧
-      call.kont x = some call.answer
+    call.spec.op.apply width call.spec.scalar (call.spec.scalar.nat call.args.lhs)
+          (call.spec.scalar.nat call.args.rhs) =
+        some ((checkedResult call.spec.scalar).val x) ∧
+      call.cont.kont x = some call.cont.answer
 
 /-- Every binary operation in `binK` agrees with Core's `BinOp.apply` on the operands' numbers. -/
 private theorem binK_some (width : Width) (call : BinKCall) (ran : call.Ran) :
     call.Matches width := by
-  cases hs : call.scalar
+  cases hs : call.spec.scalar
   case i64 => exact binK_some_signed width call (.inl hs) ran
   case i32 => exact binK_some_signed width call (.inr hs) ran
   all_goals
     cases call with
-    | mk A op s a b k r =>
-      dsimp only at hs
-      subst hs
-      unfold BinKCall.Ran at ran
-      unfold BinKCall.Matches
-      dsimp only at ran ⊢
-      cases op <;> simp only [binK, reduceCtorEq] at ran
-      all_goals
-        first
-        | contradiction
-        | ( refine ⟨_, ?_, ran⟩
-            clear ran k)
-        | ( obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp ran
-            refine ⟨x, ?_, hk⟩
-            clear ran hk k
-            simp only [Op.add, Op.sub, Op.mul, Op.div, Op.mod, Op.shl, Op.shr] at hx
-            obtain ⟨_, rfl⟩ := ite_throw_eq_some hx)
-      all_goals
-        simp_all [BinOp.apply, BinOp.applyNat, BinOp.isSigned, Core.Scalar.signed,
-          Core.Scalar.result, Core.Scalar.hasWrap, Core.Scalar.hasBits, Core.Scalar.hasArith,
-          Core.Scalar.size, Core.Scalar.nat, Code.val, Data.toVal, Core.Scalar.shiftBits,
-          Scalar.toNat, Scalar.bound, sizeMax, UInt64.toNat_inj, UInt8.toNat_inj,
-          UInt64.lt_iff_toNat_lt, UInt8.lt_iff_toNat_lt, UInt64.le_iff_toNat_le,
-          UInt8.le_iff_toNat_le, UInt64.toNat_sub, UInt8.toNat_sub, Nat.mod_eq_of_lt,
-          decide_eq_true_eq, UInt32.toNat_inj, UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le,
-          UInt32.toNat_sub]
-      all_goals
-        first
-        | omega
-        | ( have : UInt64.toNat b < 18446744073709551616 := UInt64.toNat_lt_size b
-            omega)
-        | ( have : UInt8.toNat b < 256 := UInt8.toNat_lt_size b
-            omega)
-        | ( have : UInt32.toNat b < 4294967296 := UInt32.toNat_lt_size b
-            omega)
-        | (split <;> split <;> simp_all)
-        | exact decide_eq_true (Nat.lt_of_lt_of_le ‹_› (pow32_le width))
-        | (cases a <;> cases b <;> rfl)
+    | mk spec args cont =>
+      cases spec with
+      | mk op scalar =>
+        cases args with
+        | mk lhs rhs =>
+          dsimp only at hs
+          subst hs
+          unfold BinKCall.Ran at ran
+          unfold BinKCall.Matches
+          dsimp only at ran ⊢
+          cases op <;> simp only [binK, reduceCtorEq] at ran
+          all_goals
+            first
+            | contradiction
+            | ( refine ⟨_, ?_, ran⟩
+                clear ran cont)
+            | ( obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp ran
+                refine ⟨x, ?_, hk⟩
+                clear ran hk cont
+                simp only [Op.add, Op.sub, Op.mul, Op.div, Op.mod, Op.shl, Op.shr] at hx
+                obtain ⟨_, rfl⟩ := ite_throw_eq_some hx)
+          all_goals
+            simp_all [BinOp.apply, BinOp.applyNat, BinOp.isSigned, Core.Scalar.signed,
+              Core.Scalar.result, Core.Scalar.hasWrap, Core.Scalar.hasBits, Core.Scalar.hasArith,
+              Core.Scalar.size, Core.Scalar.nat, Code.val, Data.toVal, Core.Scalar.shiftBits,
+              Scalar.toNat, Scalar.bound, sizeMax, UInt64.toNat_inj, UInt8.toNat_inj,
+              UInt64.lt_iff_toNat_lt, UInt8.lt_iff_toNat_lt, UInt64.le_iff_toNat_le,
+              UInt8.le_iff_toNat_le, UInt64.toNat_sub, UInt8.toNat_sub, Nat.mod_eq_of_lt,
+              decide_eq_true_eq, UInt32.toNat_inj, UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le,
+              UInt32.toNat_sub]
+          all_goals
+            first
+            | omega
+            | ( have : UInt64.toNat rhs < 18446744073709551616 := UInt64.toNat_lt_size rhs
+                omega)
+            | ( have : UInt8.toNat rhs < 256 := UInt8.toNat_lt_size rhs
+                omega)
+            | ( have : UInt32.toNat rhs < 4294967296 := UInt32.toNat_lt_size rhs
+                omega)
+            | (split <;> split <;> simp_all)
+            | exact decide_eq_true (Nat.lt_of_lt_of_le ‹_› (pow32_le width))
+            | (cases lhs <;> cases rhs <;> rfl)
 
 /-- Every checked operation in `checkedK` agrees with Core's `CheckedOp.apply`. -/
 private theorem checkedK_some (width : Width) (call : CheckedKCall) (ran : call.Ran) :
     call.Matches width := by
   cases call with
-  | mk A op s a b k r =>
-    unfold CheckedKCall.Ran at ran
-    unfold CheckedKCall.Matches
-    dsimp only at ran ⊢
-    cases op <;> cases s <;> simp only [checkedK, reduceCtorEq] at ran
-    all_goals try contradiction
-    case add.usize | mul.usize =>
-      obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp ran
-      simp only [Op.add, Op.mul, Scalar.toNat, Scalar.bound, sizeMax] at hx
-      obtain ⟨hlt, rfl⟩ := ite_throw_eq_some hx
-      have h32 : _ < 2 ^ width.bits :=
-        Nat.lt_of_lt_of_le (show _ < 2 ^ 32 by omega) (pow32_le width)
-      refine ⟨.ok _, ?_, hk⟩
-      simp only [CheckedOp.apply, Core.Scalar.hasChecked, Core.Scalar.size, Core.Scalar.nat,
-        Code.val, Data.toVal, id] at h32 ⊢
-      simp [h32]
-    all_goals
-      split at ran <;> rename_i hcond <;> refine ⟨_, ?_, ran⟩
-      all_goals
-        simp [CheckedOp.apply, Core.Scalar.hasChecked, Core.Scalar.size, Core.Scalar.nat, Code.val,
-          Data.toVal, UInt64.toNat_add, UInt8.toNat_add, UInt64.toNat_mul, UInt8.toNat_mul,
-          UInt64.toNat_sub, UInt8.toNat_sub]
-      all_goals
-        first
-        | ( simp [hcond]
+  | mk spec args cont =>
+    cases spec with
+    | mk op scalar =>
+      cases args with
+      | mk lhs rhs =>
+        unfold CheckedKCall.Ran at ran
+        unfold CheckedKCall.Matches
+        dsimp only at ran ⊢
+        cases op <;> cases scalar <;> simp only [checkedK, reduceCtorEq] at ran
+        all_goals try contradiction
+        case add.usize |
+          mul.usize =>
+          obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp ran
+          simp only [Op.add, Op.mul, Scalar.toNat, Scalar.bound, sizeMax] at hx
+          obtain ⟨hlt, rfl⟩ := ite_throw_eq_some hx
+          have h32 : _ < 2 ^ width.bits :=
+            Nat.lt_of_lt_of_le (show _ < 2 ^ 32 by omega) (pow32_le width)
+          refine ⟨.ok _, ?_, hk⟩
+          simp only [CheckedOp.apply, Core.Scalar.hasChecked, Core.Scalar.size, Core.Scalar.nat,
+            Code.val, Data.toVal, id] at h32 ⊢
+          simp [h32]
+        all_goals
+          split at ran <;> rename_i hcond <;> refine ⟨_, ?_, ran⟩
+          all_goals
+            simp [CheckedOp.apply, Core.Scalar.hasChecked, Core.Scalar.size, Core.Scalar.nat,
+              Code.val, Data.toVal, UInt64.toNat_add, UInt8.toNat_add, UInt64.toNat_mul,
+              UInt8.toNat_mul, UInt64.toNat_sub, UInt8.toNat_sub]
+          all_goals
             first
-            | omega
-            | ( have : a.toNat < 18446744073709551616 := a.toNat_lt_size
-                have : b.toNat < 18446744073709551616 := b.toNat_lt_size
-                omega)
-            | ( have : a.toNat < 256 := a.toNat_lt_size
-                have : b.toNat < 256 := b.toNat_lt_size
-                omega))
-        | simp [hcond]
-        | simp [show _ < 256 by omega, Nat.mod_eq_of_lt (by omega : _ < 256)]
-        | simp [show ¬_ < 256 by omega]
+            | ( simp [hcond]
+                first
+                | omega
+                | ( have : lhs.toNat < 18446744073709551616 := lhs.toNat_lt_size
+                    have : rhs.toNat < 18446744073709551616 := rhs.toNat_lt_size
+                    omega)
+                | ( have : lhs.toNat < 256 := lhs.toNat_lt_size
+                    have : rhs.toNat < 256 := rhs.toNat_lt_size
+                    omega))
+            | simp [hcond]
+            | simp [show _ < 256 by omega, Nat.mod_eq_of_lt (by omega : _ < 256)]
+            | simp [show ¬_ < 256 by omega]
 
 /-- Every unary operation in `unK` agrees with Core's `UnOp.apply`. -/
 private theorem unK_some (width : Width) (call : UnKCall) (ran : call.Ran) :
     call.Matches width := by
-  cases hop : call.op
-  case conv t => exact unK_conv width call hop ran
-  case convW t => exact unK_convW width call hop ran
+  cases hop : call.spec.op
+  case conv target => exact unK_conv width call hop ran
+  case convW target => exact unK_convW width call hop ran
   all_goals
-    rcases call with ⟨A, op, s, a, k, r⟩
+    rcases call with ⟨spec, arg, cont⟩
+    rcases spec with ⟨op, scalar⟩
     dsimp only at hop
     subst hop
     unfold UnKCall.Ran at ran
     unfold UnKCall.Matches
     dsimp only at ran ⊢
-    cases s <;> simp only [unK, reduceCtorEq] at ran
+    cases scalar <;> simp only [unK, reduceCtorEq] at ran
     all_goals
       first
       | contradiction
       | ( refine ⟨_, ?_, ran⟩
-          clear ran k)
+          clear ran cont)
       | ( obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp ran
           refine ⟨x, ?_, hk⟩
-          clear ran hk k
+          clear ran hk cont
           simp only [Op.wordToU8, Op.usizeToU8, Op.wordToUsize, Op.usizeToWord] at hx
           split at hx <;>
             simp only [reduceCtorEq, pure, throw, throwThe, MonadExceptOf.throw,
@@ -332,15 +351,15 @@ private theorem unK_some (width : Width) (call : UnKCall) (ran : call.Ran) :
       simp_all [UnOp.apply, Core.Scalar.size, Core.Scalar.nat, Code.val, Data.toVal, Width.max,
         sizeMax, UInt64.toNat_not, UInt8.toNat_not, UInt64.toNat_toUInt8, UInt8.toNat_toUInt64,
         Nat.mod_eq_of_lt, UInt32.toNat_not]
-  case not.bool => cases a <;> rfl
+  case not.bool => cases arg <;> rfl
   case toU64.usize.isTrue h => exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h (by decide))).symm
   case toUsize.u64.isTrue h =>
     have := pow32_le width
-    simp [show UInt64.toNat a ≤ 2 ^ width.bits - 1 by omega]
+    simp [show UInt64.toNat arg ≤ 2 ^ width.bits - 1 by omega]
   case toUsize.u8 =>
     have := pow32_le width
-    have : UInt8.toNat a < 256 := UInt8.toNat_lt_size a
-    simp [show UInt8.toNat a ≤ 2 ^ width.bits - 1 by omega]
+    have : UInt8.toNat arg < 256 := UInt8.toNat_lt_size arg
+    simp [show UInt8.toNat arg ≤ 2 ^ width.bits - 1 by omega]
 
 /-! ## Places -/
 
@@ -394,7 +413,7 @@ private structure LocatedFields (scope : List Code) (d : Code) where
   /-- `base` and `fields` match `path` in `scope` -/
   located : ((base.idx + path.root + 1 == scope.length) && (fields.sel == path.sel)) = true
 
-/-- Type parameters of a `Code.span`: mutability, target path, and element code. This is data. -/
+/-- Mutability, target path, and element code of a `Code.span`. This is data. -/
 private structure SpanSpec where
   /-- whether the slice is exclusive -/
   exclusive : Bool
@@ -607,17 +626,16 @@ private theorem Fields.setK_val {c d : Code} (fs : Fields c d) (call : FieldSetC
       call.state.set { call.path with sel := call.path.sel ++ fs.sel } (d.val call.newVal) =
           call.state.set call.path (c.val z) ∧
         call.ok.kont z = some call.ok.answer := by
-  rcases call with ⟨state, path, rootVal, newVal, ok, got⟩
-  dsimp only at h ⊢
-  induction fs generalizing ok with
-  | nil => exact ⟨newVal, by simp [sel], h⟩
-  | cons base f ih =>
-    obtain ⟨w, hw, hk⟩ := f.setK_val (base.get rootVal) newVal _ h
-    obtain ⟨z, hz, hk'⟩ := ih w ok hk
+  induction fs with
+  | nil => exact ⟨call.newVal, by simp [sel], h⟩
+  | cons base f
+    ih =>
+    obtain ⟨w, hw, hk⟩ := f.setK_val (base.get call.rootVal) call.newVal _ h
+    obtain ⟨z, hz, hk'⟩ := ih ⟨call.state, call.path, call.rootVal, w, call.ok, call.got⟩ hk
     refine ⟨z, ?_, hk'⟩
     rw [sel, ← List.append_assoc,
-      State.set_snoc state { path with sel := path.sel ++ base.sel } f.idx,
-      base.get_val rootVal got]
+      State.set_snoc call.state { call.path with sel := call.path.sel ++ base.sel } f.idx,
+      base.get_val call.rootVal call.got]
     simp only [Option.bind_some, hw, hz]
 
 /-- A chain of fields below a cell variable reads that cell's part at `loc.path`. -/
@@ -634,9 +652,12 @@ private theorem Fields.span_at {scope : List Code} {d : Code} (loc : LocatedFiel
     rw [show loc.path.root = ss.state.cells.length - 1 - loc.base.idx by omega,
       get_var ss.state hlt, ss.cellsEq, Var.getElem_cells]
   have hfs := loc.fields.get_val (loc.base.get ss.store) hbase
-  rcases loc with ⟨root, base, fields, ⟨pRoot, pSel⟩, located⟩
-  dsimp only at hloc hfs ⊢
-  simpa [hloc.2] using hfs
+  have hpath : loc.path = ⟨loc.path.root, loc.fields.sel⟩ := by
+    cases hp : loc.path
+    simp only [hp] at hloc
+    exact congrArg (Core.Path.mk _) hloc.2.symm
+  rw [hpath]
+  simpa using hfs
 
 /-- Writing a variable's encoded value at its root path updates `ss.state.cells` to
 `(v.set ss.store y).cells`. -/
@@ -670,25 +691,32 @@ private theorem Fields.setK_span_at {scope : List Code} {d : Code} (call : SpanS
       call.ss.state.set call.loc.path (d.val call.newVal) =
           some { call.ss.state with cells := (call.loc.base.set call.ss.store z).cells } ∧
         call.ok.kont z = some call.ok.answer := by
-  rcases call with ⟨loc, ss, newVal, ok⟩
-  dsimp only at h ⊢
-  have hlen : ss.state.cells.length = scope.length := by rw [ss.cellsEq, Store.length_cells]
-  have hlt : loc.base.idx < ss.state.cells.length := by
+  have hlen : call.ss.state.cells.length = scope.length := by
+    rw [call.ss.cellsEq, Store.length_cells]
+  have hlt : call.loc.base.idx < call.ss.state.cells.length := by
     rw [hlen]
-    exact loc.base.idx_lt
-  have hloc := loc.located
+    exact call.loc.base.idx_lt
+  have hloc := call.loc.located
   simp only [Bool.and_eq_true, beq_iff_eq] at hloc
-  have hroot : loc.path.root = scope.length - 1 - loc.base.idx := by omega
-  have hbase : ss.state.get ⟨loc.path.root, []⟩ = some (loc.root.val (loc.base.get ss.store)) := by
-    rw [hroot, ← hlen, get_var ss.state hlt, ss.cellsEq, Var.getElem_cells]
+  have hroot : call.loc.path.root = scope.length - 1 - call.loc.base.idx := by omega
+  have hbase :
+    call.ss.state.get ⟨call.loc.path.root, []⟩ =
+      some (call.loc.root.val (call.loc.base.get call.ss.store)) := by
+    rw [hroot, ← hlen, get_var call.ss.state hlt, call.ss.cellsEq, Var.getElem_cells]
   obtain ⟨z, hz, hk⟩ :=
-    loc.fields.setK_val ⟨ss.state, ⟨loc.path.root, []⟩, loc.base.get ss.store, newVal, ok, hbase⟩ h
+    call.loc.fields.setK_val
+      ⟨call.ss.state, ⟨call.loc.path.root, []⟩, call.loc.base.get call.ss.store, call.newVal,
+        call.ok, hbase⟩
+      h
   refine ⟨z, ?_, hk⟩
-  have hset := set_var_at loc.base ss z
+  have hset := set_var_at call.loc.base call.ss z
   rw [← hroot] at hset
-  rcases loc with ⟨root, base, fields, ⟨pRoot, pSel⟩, located⟩
-  dsimp only at hloc hz hset ⊢
-  simpa [hloc.2, hset] using hz
+  have hpath : call.loc.path = ⟨call.loc.path.root, call.loc.fields.sel⟩ := by
+    cases hp : call.loc.path
+    simp only [hp] at hloc
+    exact congrArg (Core.Path.mk _) hloc.2.symm
+  rw [hpath]
+  simpa [hset] using hz
 
 /-- Resolving and reading a variable place in `ss` returns its root path and encoded value. -/
 private theorem resolve_var_at (width : Width) {scope : List Code} {c : Code} (v : Var scope c)
@@ -922,42 +950,43 @@ private theorem Place.resolve_of_frame {width : Width} {scope : List Code} {c : 
     ∃ x1 : c.lean,
       p.erase.resolve width pre.stateAfter = some (p.path upd.before) ∧
         pre.stateAfter.get (p.path upd.before) = some (c.val x1) := by
-  rcases pre with ⟨st1, hst1, hinBounds, hidxDisjoint⟩
-  dsimp only
-  let ss1 : StoreState scope := ⟨upd.after, st1, hst1⟩
   induction p with
-  | var _ v => exact ⟨v.get upd.after, resolve_var_at width v ss1⟩
+  | var _ v =>
+    exact ⟨v.get upd.after, resolve_var_at width v ⟨upd.after, pre.stateAfter, pre.cellsEq⟩⟩
   | deref _ ref target located =>
     exact
-      ⟨target.get upd.after, resolve_deref width ⟨_, _, ref, target, located⟩ ss1,
-        (resolve_var_at width target ss1).2⟩
-  | field _ f ih =>
-    obtain ⟨x1, hr1, hg1⟩ := ih hinBounds hidxDisjoint
+      ⟨target.get upd.after,
+        resolve_deref width ⟨_, _, ref, target, located⟩ ⟨upd.after, pre.stateAfter, pre.cellsEq⟩,
+        (resolve_var_at width target ⟨upd.after, pre.stateAfter, pre.cellsEq⟩).2⟩
+  | field _ f
+    ih =>
+    obtain ⟨x1, hr1, hg1⟩ := ih ⟨pre.stateAfter, pre.cellsEq, pre.inBounds, pre.idxDisjoint⟩
     refine ⟨f.get x1, ?_, ?_⟩
     · simp [Place.erase, Place.path, Core.Place.resolve, hr1]
     · simp [Place.path, State.get_snoc, hg1, f.get_val]
-  | elem _ i
-    ih =>
-    simp only [Place.indexVars, List.mem_append, Option.mem_toList] at hidxDisjoint
-    obtain ⟨_, hr1, hg1⟩ := ih hinBounds.1 fun j hj => hidxDisjoint j (.inr hj)
+  | elem _ i ih =>
+    have hdisj := pre.idxDisjoint
+    simp only [Place.indexVars, List.mem_append, Option.mem_toList] at hdisj
+    obtain ⟨_, hr1, hg1⟩ :=
+      ih ⟨pre.stateAfter, pre.cellsEq, pre.inBounds.1, fun j hj => hdisj j (.inr hj)⟩
     exact
       ⟨_,
-        resolve_elem_at width ss1 ⟨_, _, i, _, _, i.den upd.before⟩
-          ⟨hr1, hg1, atom_usize_eq_of_frame i upd (fun v hv => hidxDisjoint v (.inl hv)),
-            hinBounds.2⟩⟩
-  | span _ sv base fs located
-    i =>
-    simp only [Place.indexVars, List.mem_cons, Option.mem_toList] at hidxDisjoint
+        resolve_elem_at width ⟨upd.after, pre.stateAfter, pre.cellsEq⟩
+          ⟨_, _, i, _, _, i.den upd.before⟩
+          ⟨hr1, hg1, atom_usize_eq_of_frame i upd (fun v hv => hdisj v (.inl hv)), pre.inBounds.2⟩⟩
+  | span _ sv base fs located i =>
+    have hdisj := pre.idxDisjoint
+    simp only [Place.indexVars, List.mem_cons, Option.mem_toList] at hdisj
     exact
       ⟨_,
-        resolve_span_idx width (spec := ⟨_, _, _⟩) ss1
+        resolve_span_idx width (spec := ⟨_, _, _⟩) ⟨upd.after, pre.stateAfter, pre.cellsEq⟩
           ⟨sv, i, sv.get upd.before, i.den upd.before,
-            span_var_eq_of_frame (spec := ⟨_, _, _⟩) sv upd (hidxDisjoint sv.idx (.inl rfl)),
-            atom_usize_eq_of_frame i upd (fun v hv => hidxDisjoint v (.inr hv)), hinBounds.1⟩,
-        get_span_at ⟨_, base, fs, _, located⟩ ss1 ⟨_, hinBounds.2⟩⟩
+            span_var_eq_of_frame (spec := ⟨_, _, _⟩) sv upd (hdisj sv.idx (.inl rfl)),
+            atom_usize_eq_of_frame i upd (fun v hv => hdisj v (.inr hv)), pre.inBounds.1⟩,
+        get_span_at ⟨_, base, fs, _, located⟩ ⟨upd.after, pre.stateAfter, pre.cellsEq⟩
+          ⟨_, pre.inBounds.2⟩⟩
 
-/-- Inputs for `Place.setK_sound`: store-state pair, replacement value, and continuation. This is
-data. -/
+/-- Store-state pair, replacement value, and continuation for `Place.setK_sound`. This is data. -/
 private structure PlaceSetCall (scope : List Code) (c : Code) where
   /-- the store and matching Core state -/
   ss : StoreState scope
@@ -1017,27 +1046,32 @@ private theorem Place.setK_span_sound (width : Width) {scope : List Code} {c : C
       PlaceSetOut width
         (Place.span spec.name spec.spanVar spec.base spec.fields spec.located spec.index) call
         s' := by
-  rcases spec with ⟨name, root, innerExcl, path, len, sv, base, fs, located, i⟩
-  rcases call with ⟨ss, y, ok⟩
-  dsimp only at h ⊢
-  let loc : LocatedFields scope (Code.arr c len) := ⟨root, base, fs, path, located⟩
+  let loc : LocatedFields scope (Code.arr c spec.len) :=
+    ⟨spec.root, spec.base, spec.fields, spec.path, spec.located⟩
   obtain ⟨a', ha', hk1⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨hi, hin, rfl⟩ :=
-    spanSet_eq_some ⟨fs.get (base.get ss.store), sv.get ss.store, i.den ss.store⟩ ha'
+    spanSet_eq_some
+      ⟨spec.fields.get (spec.base.get call.ss.store), spec.spanVar.get call.ss.store,
+        spec.index.den call.ss.store⟩
+      ha'
   obtain ⟨z, hz', hk'⟩ :=
     Fields.setK_span_at
-      ⟨loc, ss, (fs.get (base.get ss.store)).set ((sv.get ss.store).start + i.den ss.store) y hin,
-        ⟨ok.answerTy, fun r => ok.kont (base.set ss.store r), ok.answer⟩⟩
+      ⟨loc, call.ss,
+        (spec.fields.get (spec.base.get call.ss.store)).set
+          ((spec.spanVar.get call.ss.store).start + spec.index.den call.ss.store) call.newVal hin,
+        ⟨call.ok.answerTy, fun r => call.ok.kont (spec.base.set call.ss.store r), call.ok.answer⟩⟩
       hk1
   dsimp only [loc] at hz'
   have hsetarr :=
-    arr_val_set (fs.get (base.get ss.store)) ((sv.get ss.store : Span).start + i.den ss.store) y hin
+    arr_val_set (spec.fields.get (spec.base.get call.ss.store))
+      ((spec.spanVar.get call.ss.store : Span).start + spec.index.den call.ss.store) call.newVal hin
   refine
-    ⟨base.set ss.store z,
-      resolve_span_idx width (spec := ⟨innerExcl, path, c⟩) ss
-        ⟨sv, i, sv.get ss.store, i.den ss.store, rfl, rfl, hi⟩,
-      ?_, Var.set_frame base ss.store z, hk'⟩
-  rw [Place.path, State.set_snoc, Fields.span_at loc ss, Option.bind_some, hsetarr,
+    ⟨spec.base.set call.ss.store z,
+      resolve_span_idx width (spec := ⟨spec.innerExcl, spec.path, c⟩) call.ss
+        ⟨spec.spanVar, spec.index, spec.spanVar.get call.ss.store, spec.index.den call.ss.store,
+          rfl, rfl, hi⟩,
+      ?_, fun _ hi' => Var.set_frame spec.base ⟨call.ss.store, z⟩ hi', hk'⟩
+  rw [Place.path, State.set_snoc, Fields.span_at loc call.ss, Option.bind_some, hsetarr,
     Option.bind_some, hz']
 
 /-- Where replacing a place's value by `call.newVal` in a store and passing the store to
@@ -1052,8 +1086,8 @@ private theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} 
   induction p generalizing ok with
   | var _ v =>
     exact
-      ⟨v.set ss.store y, (resolve_var_at width v ss).1, set_var_at v ss y,
-        Var.set_frame v ss.store y, h⟩
+      ⟨v.set ss.store y, (resolve_var_at width v ss).1, set_var_at v ss y, fun _ hi =>
+        Var.set_frame v ⟨ss.store, y⟩ hi, h⟩
   | field base f
     ih =>
     obtain ⟨x, gOut⟩ :=
@@ -1087,7 +1121,7 @@ private theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} 
   | deref _ ref target located =>
     exact
       ⟨target.set ss.store y, resolve_deref width ⟨_, _, ref, target, located⟩ ss,
-        set_var_at target ss y, Var.set_frame target ss.store y, h⟩
+        set_var_at target ss y, fun _ hi => Var.set_frame target ⟨ss.store, y⟩ hi, h⟩
   | span name sv base fs located i =>
     exact Place.setK_span_sound width ⟨name, _, _, _, _, sv, base, fs, located, i⟩ ⟨ss, y, ok⟩ h
 
@@ -1318,12 +1352,9 @@ private theorem ok_ref {scope : List Code} {ps : List Param} (arg : RefArg scope
       simp only [argsBasicOk, lent, static_ref, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
       exact h.imp id And.right)
 
-/-- A span argument's parameters packaged for `Args.span` lemmas. This is a mix: `exclusive`,
-`elem`, `root`, `innerExcl`, `path`, `len`, `spanVar`, `base`, and `fields` are data and `located`
-is evidence. -/
-private structure SpanArg (scope : List Code) where
-  /-- whether the callee takes the slice exclusively -/
-  exclusive : Bool
+/-- A span argument's parameters packaged for `Args.span` lemmas. This is a mix: `elem`, `root`,
+`innerExcl`, `path`, `len`, `spanVar`, `base`, and `fields` are data and `located` is evidence. -/
+private structure SpanArg (scope : List Code) (exclusive : Bool) where
   /-- the slice element code -/
   elem : Code
   /-- the code of the root cell holding the backing array -/
@@ -1344,17 +1375,18 @@ private structure SpanArg (scope : List Code) where
   located : ((base.idx + path.root + 1 == scope.length) && (fields.sel == path.sel)) = true
 
 /-- Prepends a `SpanArg` onto an argument list. -/
-private abbrev SpanArg.cons {scope : List Code} {ps : List Param} (arg : SpanArg scope)
-    (rest : Args scope ps) : Args scope (Param.bySlice arg.exclusive arg.elem :: ps) :=
-  .span arg.exclusive arg.spanVar arg.base arg.fields arg.located rest
+private abbrev SpanArg.cons {scope : List Code} {ps : List Param} {exclusive : Bool}
+    (arg : SpanArg scope exclusive) (rest : Args scope ps) :
+    Args scope (Param.bySlice exclusive arg.elem :: ps) :=
+  .span exclusive arg.spanVar arg.base arg.fields arg.located rest
 
 /-- A `basicOk` argument list starting with a span argument has a `basicOk` tail, which is static
 when the span is exclusive. -/
-private theorem ok_span {scope : List Code} {ps : List Param} (arg : SpanArg scope)
-    (rest : Args scope ps) (h : argsBasicOk (arg.cons rest) = true) :
-    argsBasicOk rest = true ∧ (arg.exclusive = true → rest.static = true) := by
-  rcases arg with ⟨excl, elem, root, innerExcl, path, len, sv, base, fs, located⟩
-  cases excl
+private theorem ok_span {scope : List Code} {ps : List Param} {exclusive : Bool}
+    (arg : SpanArg scope exclusive) (rest : Args scope ps)
+    (h : argsBasicOk (arg.cons rest) = true) :
+    argsBasicOk rest = true ∧ (exclusive = true → rest.static = true) := by
+  cases exclusive
   · exact ⟨h, nofun⟩
   · have ⟨h1, h2⟩ := ok_tail_of_succ h
     exact ⟨h1, fun _ => h2⟩
@@ -1502,28 +1534,29 @@ private structure PassArgsPre {scope : List Code} {ps : List Param} (args : Args
 private theorem passArgs {scope : List Code} {ps : List Param} (args : Args scope ps)
     (wf : Param.wf ps = true) (pre : PassArgsPre args) :
     pre.st'.passArgs (ps.map Param.ty) (args.coreVals pre.store) = some pre.vals.cells := by
-  rcases pre with ⟨st, st', s, xs, pass, hget⟩
-  dsimp only
   induction args with
   | nil => rfl
   | val _ _
     ih =>
     simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
       Bool.not_true] at wf
-    simp [State.passArgs, State.passArg, Param.ty, coreVals, wf.1, ih wf.2 xs.2 pass.2, pass.1,
+    have hrest := ih wf.2 ⟨pre.st, pre.st', pre.store, pre.vals.2, pre.pass.2, pre.readsPreserved⟩
+    simp [State.passArgs, State.passArg, Param.ty, coreVals, wf.1, hrest, pre.pass.1,
       Param.cells_codes, Param.code]
   | ref _ _ _ ih =>
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    have hrest := ih wf.2 ⟨pre.st, pre.st', pre.store, pre.vals.2, pre.pass.2, pre.readsPreserved⟩
     simp only [List.map_cons, State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals,
-      hget _ _ pass.1, ih wf.2 xs.2 pass.2]
+      pre.readsPreserved _ _ pre.pass.1, hrest]
     rfl
   | span excl sv base fs loc rest
     ih =>
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
-    obtain ⟨hspan, pass⟩ := pass
+    obtain ⟨hspan, hpass⟩ := pre.pass
     obtain ⟨_, hg, hval⟩ := hspan
+    have hrest := ih wf.2 ⟨pre.st, pre.st', pre.store, pre.vals.2, hpass, pre.readsPreserved⟩
     simp only [List.map_cons, State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals,
-      span_val, hget _ _ hg, ih wf.2 xs.2 pass, Param.cells_codes, Param.code, hval]
+      span_val, pre.readsPreserved _ _ hg, hrest, Param.cells_codes, Param.code, hval]
 
 /-- Outcome of writing back exclusive call outputs in Core after `Args.writeK` succeeds. This is
 proof-only evidence. -/
@@ -1541,7 +1574,7 @@ private structure WriteKOut {scope : List Code} {ps : List Param} (args : Args s
         st'.writeBack (ps.map Param.ty) (args.coreVals s0) fs.cells =
           some { st' with cells := pre ++ s'.cells }
 
-/-- Postcondition of `writeK_sound`: there exists an updated store `s'` satisfying `WriteKOut`. -/
+/-- Postcondition of `writeK_sound` asserting an updated store `s'` satisfying `WriteKOut`. -/
 private def WriteKPost {scope : List Code} {ps : List Param} (args : Args scope ps)
     (s0 s : Store scope) (st : State) (fs : Store (Param.finals ps)) (ok : OptKont (Store scope)) :
     Prop :=
@@ -1600,9 +1633,7 @@ private theorem isExclusive_false_of_byValueOk {c : Code} (h : Param.byValueOk (
 data. -/
 private structure WriteKSpanData (scope : List Code) (ps : List Param) where
   /-- the exclusive span argument at the head -/
-  arg : SpanArg scope
-  /-- evidence that the span argument is exclusive -/
-  isExclusive : arg.exclusive = true
+  arg : SpanArg scope true
   /-- the remaining arguments -/
   rest : Args scope ps
   /-- the initial store at call entry -/
@@ -1658,7 +1689,7 @@ private theorem writeK_span_mut {scope : List Code} {ps : List Param}
   obtain ⟨s', wb⟩ := hrest z hk2
   refine ⟨s', wb.kontEq, fun i hi => ?_, fun st' pre hst' => ?_⟩
   · simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
-    exact (wb.frame i hi.2).trans (Var.set_frame data.arg.base data.ss.store z i (Ne.symm hi.1))
+    exact (wb.frame i hi.2).trans (Var.set_frame data.arg.base ⟨data.ss.store, z⟩ (Ne.symm hi.1))
   · rw [show
         data.ys.cells =
           (Code.slice data.arg.elem).val data.ys.1 ::
@@ -1868,11 +1899,11 @@ private theorem writeK_sound {scope : List Code} (width : Width) {s0 : Store sco
         (writeK_sound width rest wf.2 hok ss hres hinit ok h)
   | _, .span true sv base fs located rest, wf, hok, ss, hres, _, ys, ok, h => by
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
-    let arg : SpanArg scope := ⟨true, _, _, _, _, _, sv, base, fs, located⟩
+    let arg : SpanArg scope true := ⟨_, _, _, _, _, sv, base, fs, located⟩
     have hnb : (arg.cons rest).isBorrow2 = false := by
       simp [arg, SpanArg.cons, isBorrow2_eq, countExcl2]
     have ⟨hr, hs⟩ := ok_span arg rest (basicOk_of_ok_not_borrow2 (arg.cons rest) hok hnb)
-    refine writeK_span_mut ⟨arg, rfl, rest, s0, ss, ys, ok⟩ h fun z hk2 => ?_
+    refine writeK_span_mut ⟨arg, rest, s0, ss, ys, ok⟩ h fun z hk2 => ?_
     exact
       writeK_sound width rest wf.2 (ok_of_basic hr)
         ⟨base.set ss.store z, { ss.state with cells := (base.set ss.store z).cells }, rfl⟩
@@ -1927,7 +1958,9 @@ private theorem Resolves.borrows {scope : List Code} {width : Width} (ss : Store
   | _, .val _ rest, n, hok, h => Resolves.borrows ss (args := rest) n hok h
   | _, .span excl sv base fs loc rest, n, hok, h =>
     Resolves.borrows ss (args := rest) n
-      (hok.elim (fun h => .inl ⟨h.1, (ok_span ⟨excl, _, _, _, _, _, sv, base, fs, loc⟩ rest h.2).1⟩)
+      (hok.elim
+        (fun h =>
+          .inl ⟨h.1, (ok_span (exclusive := excl) ⟨_, _, _, _, _, sv, base, fs, loc⟩ rest h.2).1⟩)
         fun h => .inr (by simpa [static] using h))
       h
   | _, .ref excl p rest, n, hok, hres => by
@@ -2104,8 +2137,8 @@ private structure CallWriteOut {scope : List Code} {ps : List Param} (target : C
       (args.erase (.call target.callee target.sig)).eval target.ctx ss.state =
         some ⟨.normal r.result, ⟨s'.cells, r.world, steps⟩⟩
 
-/-- Outcome of `Args.eval_erase`: `call.ok.kont` succeeds on `xs`, and any matching Core call
-result with successful `writeK` yields `CallWriteOut`. This is proof-only evidence. -/
+/-- Evidence from `Args.eval_erase` that `call.ok.kont` succeeds on `xs` and any matching Core
+call result with successful `writeK` yields `CallWriteOut`. This is proof-only evidence. -/
 private structure CallEraseOut {scope : List Code} {ps : List Param} (target : CallTarget ps)
     (args : Args scope ps) (call : StoreKCall scope ps) (xs : Store (Param.codes ps)) : Prop where
   /-- `call.ok.kont` yields `call.ok.answer` on the passed argument values `xs` -/
@@ -2558,8 +2591,8 @@ private theorem retCode_val_cast {result : Code} {b : Bool} (hb : b = true)
   subst hb
   rfl
 
-/-- Evidence extracted from `retStep returns x carried = some step`: `returns` is `true`, and
-`step` is `.ret retVal carried` for a value `retVal` encoding `x`. This is proof-only evidence. -/
+/-- Evidence from `retStep returns x carried = some step` that `returns` is `true` and `step` is
+`.ret retVal carried` for a value `retVal` encoding `x`. This is proof-only evidence. -/
 private structure RetStepOut {result : Code} {β : Type} {returns : Bool} (x : result.lean)
     (carried : β) (step : Loop.Step (retCode returns result).lean β) (isRet : returns = true)
     (retVal : (retCode returns result).lean) : Prop where
@@ -2631,9 +2664,8 @@ public structure Setting (callees : List Callee) where
   /-- each callee's meaning agrees with its normal form -/
   agree : CalleesAgree ctx.env callees
 
-/-- Ambient context for expression soundness: callees, return code, scope, and evaluation
-setting. This is a mix: `callees`, `result`, `scope`, and `setting.ctx` are data and
-`setting.agree` is evidence. -/
+/-- Callees, return code, variable scope, and evaluation setting for expression soundness. This is
+a mix: `callees`, `result`, `scope`, and `setting.ctx` are data and `setting.agree` is evidence. -/
 private structure SoundEnv where
   /-- the functions the body may call -/
   callees : List Callee
@@ -2644,8 +2676,8 @@ private structure SoundEnv where
   /-- the evaluation context and callee agreement evidence -/
   setting : Setting callees
 
-/-- A run of a term's denotation that gave an answer: its result code, scope, value code, answer
-type, input store, continuations, and answer. This is data. -/
+/-- Result code, scope, value code, answer type, input store, continuations, and answer of a
+completed term denotation. This is data. -/
 private structure Ran where
   /-- the enclosing function's return code -/
   result : Code
@@ -2778,9 +2810,9 @@ private theorem sound_val {ctx : Ctx} {ce : Core.Exp} {run : Ran} {st : State}
   ⟨.value (run.valCode.val step.val) st.tick, step.evalEq, fun _ => rfl, run.store, step.cellsEq,
     fun _ _ => rfl, step.val, rfl, step.kontEq⟩
 
-/-- A soundness run of an expression of code `c` in `env`: the input store, continuations, answer,
-and matching Core state. This is a mix: `answerTy`, `store`, `kont`, `answer`, and `state` are data
-and `cellsEq` is evidence. -/
+/-- Input store, continuations, answer, and matching Core state for a soundness run of an
+expression of code `c` in `env`. This is a mix: `answerTy`, `store`, `kont`, `answer`, and `state`
+are data and `cellsEq` is evidence. -/
 private structure SoundRun (env : SoundEnv) (c : Code) where
   /-- the continuation's answer type -/
   answerTy : Type
@@ -2885,11 +2917,17 @@ private theorem sound_sliceOf (env : SoundEnv) (spec : SliceOfSpec env.scope) :
           hlen, hle, and_self, ite_true]
         rfl, hk⟩
 
+/-- Inclusive lower and exclusive upper `usize` atom bounds for slicing a span. This is data. -/
+private structure SpanBounds (scope : List Code) where
+  /-- the inclusive lower slice index -/
+  lo : Atom scope (Core.Scalar.code .usize)
+  /-- the exclusive upper slice index -/
+  hi : Atom scope (Core.Scalar.code .usize)
+
 /-- Soundness of `Exp.subspan`. -/
 private theorem sound_subspan (env : SoundEnv) {spec : SpanSpec} (exclusive : Bool)
-    (sv : Var env.scope spec.code)
-    (bounds : Atom env.scope (Core.Scalar.code .usize) × Atom env.scope (Core.Scalar.code .usize)) :
-    SoundAt env (.subspan exclusive sv bounds.1 bounds.2) := by
+    (sv : Var env.scope spec.code) (bounds : SpanBounds env.scope) :
+    SoundAt env (.subspan exclusive sv bounds.lo bounds.hi) := by
   intro _ run h
   simp only [Exp.den, Op.subspan] at h
   obtain ⟨v, hv, hk⟩ := Option.bind_eq_some_iff.mp h
@@ -2897,19 +2935,19 @@ private theorem sound_subspan (env : SoundEnv) {spec : SpanSpec} (exclusive : Bo
   obtain ⟨hlt, hg⟩ := var_at_cells sv run.ss
   rw [span_val] at hg
   have hlo :
-    bounds.1.erase.evalScalar env.setting.ctx.width run.state.cells .usize =
-      some (Core.Scalar.nat .usize (bounds.1.den run.store)) := by
+    bounds.lo.erase.evalScalar env.setting.ctx.width run.state.cells .usize =
+      some (Core.Scalar.nat .usize (bounds.lo.den run.store)) := by
     rw [run.cellsEq]
-    exact bounds.1.evalScalar_erase env.setting.ctx.width run.store
+    exact bounds.lo.evalScalar_erase env.setting.ctx.width run.store
   have hhi :
-    bounds.2.erase.evalScalar env.setting.ctx.width run.state.cells .usize =
-      some (Core.Scalar.nat .usize (bounds.2.den run.store)) := by
+    bounds.hi.erase.evalScalar env.setting.ctx.width run.state.cells .usize =
+      some (Core.Scalar.nat .usize (bounds.hi.den run.store)) := by
     rw [run.cellsEq]
-    exact bounds.2.evalScalar_erase env.setting.ctx.width run.store
+    exact bounds.hi.evalScalar_erase env.setting.ctx.width run.store
   exact
     sound_val
-      ⟨Span.mk ((sv.get run.store).start + bounds.1.den run.store)
-          (bounds.2.den run.store - bounds.1.den run.store),
+      ⟨Span.mk ((sv.get run.store).start + bounds.lo.den run.store)
+          (bounds.hi.den run.store - bounds.lo.den run.store),
         run.cellsEq, by
         simp only [Exp.erase, Core.Exp.eval, resolve_var _ run.state hlt, hlo, hhi, hg,
           Core.Scalar.nat, hle]
@@ -3067,10 +3105,8 @@ private theorem sound_seq (env : SoundEnv) {c d : Code} (first : SoundExp env c)
         ev1.worldEq (or_false_pair hf).1,
         (ev1.reaches.abrupt (nk := nk) (by simp)).mono fun _ hi => (and_true_pair hi).1⟩
 
-/-- Configuration of an `Exp.join` branch node. This is data. -/
-private structure JoinSpec (scope cs : List Code) where
-  /-- the variables carried out of the join -/
-  vars : Vars scope cs
+/-- Control-flow and world flags of an `Exp.join` branch node. This is data. -/
+private structure JoinMode where
   /-- whether a branch may `return` -/
   returns : Bool
   /-- whether a branch may `break` or `continue` -/
@@ -3079,59 +3115,60 @@ private structure JoinSpec (scope cs : List Code) where
   world : Bool
 
 /-- Soundness of `Exp.join`. -/
-private theorem sound_join (env : SoundEnv) {cs : List Code} {c : Code}
-    (spec : JoinSpec env.scope cs) (body : SoundExp env c) :
-    SoundAt env (.join spec.vars spec.returns spec.leaves spec.world body.exp) := by
-  rcases spec with ⟨vars, returns, leaves, world⟩
-  intro hok run h
-  obtain ⟨hkbc, hworld⟩ := and_true_pair hok
-  obtain ⟨hokb, hcov⟩ := and_true_pair hkbc
-  have hworld : world = body.exp.fx := beq_iff_eq.mp hworld
-  rw [Exp.den, joinThen_eq] at h
-  obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
-  rw [Vars.unpick_eq] at hrest
-  obtain ⟨out, ev⟩ :=
-    body.sound hokb ⟨_, run.store, Kont.join vars returns leaves world, p, run.state, run.cellsEq⟩
-      hp
-  rcases out with ⟨sig, stO⟩
-  obtain ⟨s1, r1⟩ := ev.reaches
-  have hwo : world = true ∨ stO.world = run.state.world :=
-    match world, hworld with
-    | true, _ => .inl rfl
-    | false, hw' => .inr (ev.worldEq hw'.symm)
-  have same := vars.restore_tuple hcov fun i _ hi => r1.frame i hi
-  let sRest := vars.restore (Tuple.toStore (Tuple.ofStore (vars.pick s1))) run.store
-  refine
-    ⟨⟨sig, stO⟩, ev.evalEq, ev.worldEq, sRest, r1.cellsEq.trans same.symm, fun i hi => by
-      rw [same]
-      exact r1.frame i hi, ?_⟩
-  have ht := r1.takes
-  clear ev r1 hp
-  cases sig <;> simp only [Kont.Takes] at ht ⊢
-  case normal =>
-    obtain ⟨x, hx, hk⟩ := ht
-    rw [← Option.some.inj hk] at hrest
-    let exit : JoinExit env.result c run.answerTy :=
-      ⟨run.kont.ret sRest stO.world, run.kont.brk sRest stO.world, run.kont.cont sRest stO.world,
-        run.kont.next sRest stO.world⟩
-    simp only [Carried.val_mk, Carried.world_mk _ hwo] at hrest
-    rw [afterJoin_next returns leaves x exit] at hrest
-    exact ⟨x, hx, hrest⟩
-  case ret =>
-    obtain ⟨x, hx, hk⟩ := ht
-    cases leaves <;> cases returns <;>
-      simp only [Kont.join, joinRet, reduceCtorEq, pure, Option.some.injEq] at hk
+private theorem sound_join (env : SoundEnv) {cs : List Code} {c : Code} (vars : Vars env.scope cs)
+    (mode : JoinMode) (body : SoundExp env c) :
+    SoundAt env (.join vars mode.returns mode.leaves mode.world body.exp) := by
+  cases mode with
+  | mk returns leaves world =>
+    intro hok run h
+    obtain ⟨hkbc, hworld⟩ := and_true_pair hok
+    obtain ⟨hokb, hcov⟩ := and_true_pair hkbc
+    have hworld : world = body.exp.fx := beq_iff_eq.mp hworld
+    rw [Exp.den, joinThen_eq] at h
+    obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
+    rw [Vars.unpick_eq] at hrest
+    obtain ⟨out, ev⟩ :=
+      body.sound hokb ⟨_, run.store, Kont.join vars returns leaves world, p, run.state, run.cellsEq⟩
+        hp
+    rcases out with ⟨sig, stO⟩
+    obtain ⟨s1, r1⟩ := ev.reaches
+    have hwo : world = true ∨ stO.world = run.state.world :=
+      match world, hworld with
+      | true, _ => .inl rfl
+      | false, hw' => .inr (ev.worldEq hw'.symm)
+    have same := vars.restore_tuple hcov fun i _ hi => r1.frame i hi
+    let sRest := vars.restore (Tuple.toStore (Tuple.ofStore (vars.pick s1))) run.store
+    refine
+      ⟨⟨sig, stO⟩, ev.evalEq, ev.worldEq, sRest, r1.cellsEq.trans same.symm, fun i hi => by
+        rw [same]
+        exact r1.frame i hi, ?_⟩
+    have ht := r1.takes
+    clear ev r1 hp
+    cases sig <;> simp only [Kont.Takes] at ht ⊢
+    case normal =>
+      obtain ⟨x, hx, hk⟩ := ht
+      rw [← Option.some.inj hk] at hrest
+      let exit : JoinExit env.result c run.answerTy :=
+        ⟨run.kont.ret sRest stO.world, run.kont.brk sRest stO.world, run.kont.cont sRest stO.world,
+          run.kont.next sRest stO.world⟩
+      simp only [Carried.val_mk, Carried.world_mk _ hwo] at hrest
+      rw [afterJoin_next returns leaves x exit] at hrest
+      exact ⟨x, hx, hrest⟩
+    case ret =>
+      obtain ⟨x, hx, hk⟩ := ht
+      cases leaves <;> cases returns <;>
+        simp only [Kont.join, joinRet, reduceCtorEq, pure, Option.some.injEq] at hk
+      all_goals
+        rw [← hk] at hrest
+        refine ⟨x, hx, ?_⟩
+        simp only [Carried.val_mk, Carried.world_mk _ hwo, afterJoin, Loop.afterLeave,
+          Loop.afterIf] at hrest ⊢
+        exact hrest
     all_goals
-      rw [← hk] at hrest
-      refine ⟨x, hx, ?_⟩
-      simp only [Carried.val_mk, Carried.world_mk _ hwo, afterJoin, Loop.afterLeave,
-        Loop.afterIf] at hrest ⊢
+      cases leaves <;> simp only [Kont.join, joinLeave, reduceCtorEq, pure, Option.some.injEq] at ht
+      rw [← ht] at hrest
+      simp only [Carried.val_mk, Carried.world_mk _ hwo, afterJoin, Loop.afterLeave] at hrest ⊢
       exact hrest
-  all_goals
-    cases leaves <;> simp only [Kont.join, joinLeave, reduceCtorEq, pure, Option.some.injEq] at ht
-    rw [← ht] at hrest
-    simp only [Carried.val_mk, Carried.world_mk _ hwo, afterJoin, Loop.afterLeave] at hrest ⊢
-    exact hrest
 
 /-- Fixed loop context shared between `sound_loop` and `sound_loop_step`. This is a mix: `head`,
 `vars`, `body`, `store`, and `startWorld` are data and `bodyOk`, `covers`, `worldEq` are
@@ -3154,34 +3191,47 @@ private structure LoopSoundCtx (env : SoundEnv) (cs : List Code) (d : Code) wher
   /-- `head.world` matches whether the body calls the world -/
   worldEq : head.world = body.exp.fx
 
+/-- Per-iteration inputs and step hypothesis for `sound_loop_step`. This is a mix: `counter`,
+`carried`, `state`, and `step` are data and `holds`, `stepEq` are evidence. -/
+private structure LoopStepIn (env : SoundEnv) {cs : List Code} {d : Code}
+    (lc : LoopSoundCtx env cs d) where
+  /-- the current loop counter value -/
+  counter : lc.head.ty.code.lean
+  /-- the carried state entering the iteration -/
+  carried : Carried lc.head.world (Tuple cs)
+  /-- the Core state entering the iteration -/
+  state : State
+  /-- the Core state holds `carried` under `lc.vars.frame` -/
+  holds : (lc.vars.frame lc.head.world lc.store lc.startWorld).Holds carried state
+  /-- the step produced by the typed loop body -/
+  step : Loop.Step (retCode lc.head.returns env.result).lean (Carried lc.head.world (Tuple cs))
+  /-- evaluating the typed loop body produces `step` -/
+  stepEq :
+    (named lc.head.name fun i q =>
+          lc.vars.unpick (Tuple.toStore q.val) lc.store fun s' =>
+            lc.body.exp.den env.setting.ctx (i, s') (q.world lc.startWorld)
+              (Kont.loop lc.vars lc.head.returns lc.head.world))
+        counter carried =
+      some step
+
 /-- One iteration of a typed loop body agrees with its Core loop body under `vars.frame`. -/
 private theorem sound_loop_step (env : SoundEnv) {cs : List Code} {d : Code}
-    (lc : LoopSoundCtx env cs d) (x : lc.head.ty.code.lean) (q : Carried lc.head.world (Tuple cs)) :
-    ∀ (st' : State),
-      (lc.vars.frame lc.head.world lc.store lc.startWorld).Holds q st' →
-        ∀
-          (step :
-            Loop.Step (retCode lc.head.returns env.result).lean (Carried lc.head.world (Tuple cs))),
-          (named lc.head.name fun i q =>
-                  lc.vars.unpick (Tuple.toStore q.val) lc.store fun s' =>
-                    lc.body.exp.den env.setting.ctx (i, s') (q.world lc.startWorld)
-                      (Kont.loop lc.vars lc.head.returns lc.head.world))
-                x q =
-              some step →
-            @Loop.StepAgrees _ _ (retCode lc.head.returns env.result).data
-              (lc.vars.frame lc.head.world lc.store lc.startWorld) step
-              ((lc.body.exp.erase.eval env.setting.ctx
-                    (st'.push
-                      (.scalar lc.head.ty (@Scalar.toNat _ lc.head.ty.counter.toScalar x)))).map
-                Outcome.pop) := by
-  intro st' hold step hstep
-  have hw' : q.world lc.startWorld = st'.world := hold.2.symm
+    (lc : LoopSoundCtx env cs d) (inp : LoopStepIn env lc) :
+    @Loop.StepAgrees _ _ (retCode lc.head.returns env.result).data
+      (lc.vars.frame lc.head.world lc.store lc.startWorld) inp.step
+      ((lc.body.exp.erase.eval env.setting.ctx
+            (inp.state.push
+              (.scalar lc.head.ty (@Scalar.toNat _ lc.head.ty.counter.toScalar inp.counter)))).map
+        Outcome.pop) := by
+  have hw' : inp.carried.world lc.startWorld = inp.state.world := inp.holds.2.symm
+  have hstep := inp.stepEq
   simp only [named, Vars.unpick_eq, hw'] at hstep
   obtain ⟨out, ev⟩ :=
     lc.body.sound lc.bodyOk
-      ⟨_, (x, _), Kont.loop lc.vars lc.head.returns lc.head.world, step,
-        st'.push (.scalar lc.head.ty (@Scalar.toNat _ lc.head.ty.counter.toScalar x)), by
-        simp only [State.push, Store.cells, Vars.frame, hold.1, scalar_val, counter_toNat]⟩
+      ⟨_, (inp.counter, _), Kont.loop lc.vars lc.head.returns lc.head.world, inp.step,
+        inp.state.push
+          (.scalar lc.head.ty (@Scalar.toNat _ lc.head.ty.counter.toScalar inp.counter)),
+        by simp only [State.push, Store.cells, Vars.frame, inp.holds.1, scalar_val, counter_toNat]⟩
       hstep
   obtain ⟨s2, r2⟩ := ev.reaches
   have hcells :
@@ -3206,7 +3256,9 @@ private theorem sound_loop_step (env : SoundEnv) {cs : List Code} {d : Code}
         rw [← lc.worldEq]
         exact hwd
       exact
-        .inr ((ev.worldEq hfx).trans (hw'.symm.trans (Carried.world_of_false hwd q lc.startWorld)))
+        .inr
+          ((ev.worldEq hfx).trans
+            (hw'.symm.trans (Carried.world_of_false hwd inp.carried lc.startWorld)))
   dsimp only
   rw [ev.evalEq, Option.map_some]
   have ht := r2.takes
@@ -3252,7 +3304,7 @@ private theorem sound_loop_agrees (env : SoundEnv) {cs : List Code} {d : Code}
             (Kont.loop lc.vars lc.head.returns lc.head.world)⟩
     (by simp only [hmatch.1, Atom.evalScalar_erase, counter_toNat])
     (by simp only [hmatch.1, Atom.evalScalar_erase, counter_toNat])
-    (fun x q st' _ _ hold step hstep => sound_loop_step env lc x q st' hold step hstep)
+    (fun x q st' _ _ hold step hstep => sound_loop_step env lc ⟨x, q, st', hold, step, hstep⟩)
     ⟨by
       simp only [Vars.frame, Carried.val_mk, Tuple.toStore_ofStore,
         lc.vars.restore_pick lc.store fun _ _ => rfl, hmatch.1],
@@ -3411,8 +3463,8 @@ private theorem sound_bin (env : SoundEnv) (op : Core.BinOp) (s : Core.Scalar)
   intro _ run h
   obtain ⟨x, ha, hk⟩ :=
     binK_some env.setting.ctx.width
-      ⟨_, op, s, a.den run.store, b.den run.store, run.kont.next run.store run.state.world,
-        run.answer⟩
+      ⟨⟨op, s⟩, ⟨a.den run.store, b.den run.store⟩,
+        ⟨_, run.kont.next run.store run.state.world, run.answer⟩⟩
       h
   exact
     sound_val
@@ -3427,8 +3479,8 @@ private theorem sound_checked (env : SoundEnv) (op : Core.CheckedOp) (s : Core.S
   intro _ run h
   obtain ⟨x, ha, hk⟩ :=
     checkedK_some env.setting.ctx.width
-      ⟨_, op, s, a.den run.store, b.den run.store, run.kont.next run.store run.state.world,
-        run.answer⟩
+      ⟨⟨op, s⟩, ⟨a.den run.store, b.den run.store⟩,
+        ⟨_, run.kont.next run.store run.state.world, run.answer⟩⟩
       h
   exact
     sound_val
@@ -3443,7 +3495,7 @@ private theorem sound_un (env : SoundEnv) (op : Core.UnOp) (s : Core.Scalar)
   intro _ run h
   obtain ⟨x, ha, hk⟩ :=
     unK_some env.setting.ctx.width
-      ⟨_, op, s, a.den run.store, run.kont.next run.store run.state.world, run.answer⟩ h
+      ⟨⟨op, s⟩, a.den run.store, ⟨_, run.kont.next run.store run.state.world, run.answer⟩⟩ h
   exact
     sound_val
       ⟨x, run.cellsEq, by
@@ -3508,7 +3560,7 @@ private theorem Exp.sound {callees : List Callee} {result : Code} (setting : Set
   | sliceOf excl base loc lo hi =>
     exact sound_sliceOf ⟨_, _, _, setting⟩ ⟨_, _, _, excl, base, loc, lo, hi⟩
   | subspan exclusive sv lo hi =>
-    exact sound_subspan ⟨_, _, _, setting⟩ (spec := ⟨_, _, _⟩) exclusive sv (lo, hi)
+    exact sound_subspan ⟨_, _, _, setting⟩ (spec := ⟨_, _, _⟩) exclusive sv ⟨lo, hi⟩
   | lenOf sv => exact sound_lenOf ⟨_, _, _, setting⟩ (spec := ⟨_, _, _⟩) sv
   | mk shape args => exact sound_mk ⟨_, _, _, setting⟩ shape args
   | call g mem args => exact sound_call ⟨_, _, _, setting⟩ g mem args
@@ -3530,7 +3582,7 @@ private theorem Exp.sound {callees : List Callee} {result : Code} (setting : Set
             Option.map_some],
           h⟩
   | join vars returns leaves world body ih =>
-    exact sound_join ⟨_, _, _, setting⟩ ⟨vars, returns, leaves, world⟩ ⟨body, ih⟩
+    exact sound_join ⟨_, _, _, setting⟩ vars ⟨returns, leaves, world⟩ ⟨body, ih⟩
   | ret a =>
     exact fun _ run h =>
       ⟨⟨.ret (Code.val _ (a.den run.store)), run.state.tick⟩, by
@@ -3852,24 +3904,48 @@ private theorem Fields.get_fits {width : Width} {c d : Code} (fs : Fields c d)
       Bool.not_true] at hty
     exact f.get_fits ⟨hty.1.2, hty.2⟩ ⟨_, ih hty.1.1⟩
 
-/-- Updating a well-typed field chain via `Fields.setK` preserves `fk.post` on fitting inputs. -/
+/-- A typed store paired with evidence that every cell fits `width`. This is a mix: `store` is
+data and `fits` is evidence. -/
+private structure FitStore (width : Width) (scope : List Code) where
+  /-- the typed variable store -/
+  store : Store scope
+  /-- every value in `store` fits `width` -/
+  fits : StoreFits width store
+
+/-- Inputs and preconditions for width-fitting preservation across `Fields.setK`. This is a mix:
+`root`, `newVal`, and `fk` are data and `tyOk`, `ran` are evidence. -/
+private structure FieldsSetFitsIn (width : Width) {c d : Code} (fs : Fields c d) where
+  /-- the field chain passes the static type check -/
+  tyOk : fs.tyOk = true
+  /-- the fitting root value before the update -/
+  root : FitVal width c
+  /-- the fitting replacement field value -/
+  newVal : FitVal width d
+  /-- the fitting-preserving continuation -/
+  fk : FitsKont c.lean (ValFits width c)
+  /-- `Fields.setK` succeeded with `fk.answer` -/
+  ran : fs.setK root.val newVal.val fk.kont = some fk.answer
+
+/-- Updating a well-typed field chain via `Fields.setK` preserves `inp.fk.post` on fitting
+inputs. -/
 private theorem Fields.setK_fits {width : Width} {c d : Code} (fs : Fields c d)
-    (hty : fs.tyOk = true) (x : FitVal width c) (y : FitVal width d) :
-    ∀ (fk : FitsKont c.lean (ValFits width c)),
-      fs.setK x.val y.val fk.kont = some fk.answer → fk.post fk.answer := by
+    (inp : FieldsSetFitsIn width fs) : inp.fk.post inp.fk.answer := by
   induction fs with
-  | nil => exact fun fk h => fk.preserves y.val y.fits h
+  | nil => exact inp.fk.preserves inp.newVal.val inp.newVal.fits inp.ran
   | cons base f ih =>
-    intro fk h
+    have hty := inp.tyOk
     simp only [Fields.tyOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
       Bool.not_true] at hty
-    obtain ⟨w, hw, hkw⟩ := f.setK_val (base.get x.val) y.val _ h
+    obtain ⟨w, hw, hkw⟩ := f.setK_val (base.get inp.root.val) inp.newVal.val _ inp.ran
     exact
-      ih hty.1.1
-        ⟨w,
-          valFits_of_set_field
-            ⟨f.idx, base.get x.val, y.val, w, base.get_fits hty.1.1 x, y.fits, hw⟩ ⟨hty.1.2, hty.2⟩⟩
-        fk hkw
+      ih
+        ⟨hty.1.1, inp.root,
+          ⟨w,
+            valFits_of_set_field
+              ⟨f.idx, base.get inp.root.val, inp.newVal.val, w, base.get_fits hty.1.1 inp.root,
+                inp.newVal.fits, hw⟩
+              ⟨hty.1.2, hty.2⟩⟩,
+          inp.fk, hkw⟩
 
 /-- Reading an in-bounds element of a fitting array yields a fitting element. -/
 private theorem arr_get_fits {width : Width} {c : Code} {n : Nat} (a : ArrFit width c n)
@@ -3914,27 +3990,38 @@ private theorem all_admits_of_arr {width : Width} {elem : Core.Ty} :
       exact (valFits_of_not_byRef hby.1).mp hs.1
     exact ⟨h1, all_admits_of_arr s2 hby.2 (fun d' hd' => hty d' (by simp [hd'])) hs.2⟩
 
-/-- Building a value with a well-typed `Shape` from a fitting store preserves `fk.post`. -/
+/-- Inputs and preconditions for width-fitting preservation across `Shape.buildK`. This is a mix:
+`parts` and `fk` are data and `tyOk`, `ran` are evidence. -/
+private structure ShapeBuildFitsIn (width : Width) {cs : List Code} {c : Code}
+    (shape : Shape cs c) where
+  /-- the shape passes the static type check -/
+  tyOk : Shape.tyOk cs c = true
+  /-- the fitting store of part values -/
+  parts : FitStore width cs
+  /-- the fitting-preserving continuation -/
+  fk : FitsKont c.lean (ValFits width c)
+  /-- `Shape.buildK` succeeded with `fk.answer` -/
+  ran : shape.buildK parts.store fk.kont = some fk.answer
+
+/-- Building a value with a well-typed `Shape` from a fitting store preserves `inp.fk.post`. -/
 private theorem Shape.buildK_fits {width : Width} {cs : List Code} {c : Code} (shape : Shape cs c)
-    (hty : Shape.tyOk cs c = true) (fk : FitsKont c.lean (ValFits width c)) :
-    ∀ {s : Store cs},
-      StoreFits width s → shape.buildK s fk.kont = some fk.answer → fk.post fk.answer := by
-  intro s hs h
-  obtain ⟨z, hz, hkz⟩ := shape.buildK_val s fk.kont h
-  refine fk.preserves z ?_ hkz
-  obtain ⟨hshape, hby⟩ := and_true_pair hty
+    (inp : ShapeBuildFitsIn width shape) : inp.fk.post inp.fk.answer := by
+  obtain ⟨z, hz, hkz⟩ := shape.buildK_val inp.parts.store inp.fk.kont inp.ran
+  refine inp.fk.preserves z ?_ hkz
+  obtain ⟨hshape, hby⟩ := and_true_pair inp.tyOk
   cases hcty : c.ty with
   | struct fields linear =>
     rw [hcty] at hshape
     simp only [beq_iff_eq] at hshape
     rw [valFits_of_not_byRef (by simp [hcty, Core.Ty.isByRef]), hcty, hz, Core.Ty.admits,
       show fields = Core.TyList.ofList (cs.map Code.ty) from by rw [← hshape, tyList_ofList_toList]]
-    exact tyList_admitsAll_ofList s hby hs
+    exact tyList_admitsAll_ofList inp.parts.store hby inp.parts.fits
   | arr elem n =>
     rw [hcty] at hshape
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hshape
     rw [valFits_of_not_byRef (by simp [hcty, Core.Ty.isByRef]), hcty, hz, Core.Ty.admits]
-    simp [Store.length_cells, hshape.1, all_admits_of_arr s hby hshape.2 hs]
+    simp [Store.length_cells, hshape.1,
+      all_admits_of_arr inp.parts.store hby hshape.2 inp.parts.fits]
   | _ =>
     rw [hcty] at hshape
     cases hshape
@@ -3964,49 +4051,52 @@ private theorem Ctor.split_fits {width : Width} {c d : Code} (con : Ctor c d)
 /-- Preconditions for width-fitting preservation across `binK`. This is a mix: `post` is data and
 the remaining fields are evidence. -/
 private structure BinKFitsPre (width : Width) (call : BinKCall) where
-  /-- the postcondition proved about `call.answer` -/
-  post : call.answerTy → Prop
+  /-- the postcondition proved about `call.cont.answer` -/
+  post : call.cont.answerTy → Prop
   /-- the left operand fits `width` -/
-  lhsFits : ValFits width call.scalar.code call.lhs
+  lhsFits : ValFits width call.spec.scalar.code call.args.lhs
   /-- the right operand fits `width` -/
-  rhsFits : ValFits width call.scalar.code call.rhs
+  rhsFits : ValFits width call.spec.scalar.code call.args.rhs
   /-- the continuation preserves `post` on fitting results -/
   kontFits :
     ∀ x,
-      ValFits width (binResult call.op call.scalar).code x →
-        call.kont x = some call.answer → post call.answer
+      ValFits width (binResult call.spec.op call.spec.scalar).code x →
+        call.cont.kont x = some call.cont.answer → post call.cont.answer
 
 /-- A successful `binK` call on fitting operands preserves `pre.post`. -/
 private theorem binK_den_fits (width : Width) (call : BinKCall) (pre : BinKFitsPre width call)
-    (ran : call.Ran) : pre.post call.answer := by
+    (ran : call.Ran) : pre.post call.cont.answer := by
   cases call with
-  | mk A op s a b k r =>
-    by_cases hres : binResult op s = .usize
-    · have hs : s = .usize := by cases op <;> simp_all [binResult]
-      subst hs
-      have ha := valFits_scalar.mp pre.lhsFits
-      have hb := valFits_scalar.mp pre.rhsFits
-      unfold BinKCall.Ran at ran
-      dsimp only at ran
-      cases op with
-      | add
-      | sub
-      | mul
-      | div
-      | mod =>
-        simp only [binK, Op.add, Op.sub, Op.mul, Op.div, Op.mod, Scalar.toNat, Scalar.bound] at ran
-        obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
-        obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
-        refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
-        simp only [Core.Scalar.nat, Core.Scalar.size] at ha hb ⊢
-        first
-        | exact usize_lt_pow_bits hc
-        | omega
-        | exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
-        | exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hc)) hb
-      | _ => simp [binK, binResult] at ran hres
-    · obtain ⟨x, _, hkr⟩ := binK_some width ⟨A, op, s, a, b, k, r⟩ ran
-      exact pre.kontFits x (valFits_nonUsize hres x) hkr
+  | mk spec args cont =>
+    cases spec with
+    | mk op scalar =>
+      by_cases hres : binResult op scalar = .usize
+      · have hs : scalar = .usize := by cases op <;> simp_all [binResult]
+        subst hs
+        have ha := valFits_scalar.mp pre.lhsFits
+        have hb := valFits_scalar.mp pre.rhsFits
+        unfold BinKCall.Ran at ran
+        dsimp only at ran
+        cases op with
+        | add
+        | sub
+        | mul
+        | div
+        | mod =>
+          simp only [binK, Op.add, Op.sub, Op.mul, Op.div, Op.mod, Scalar.toNat,
+            Scalar.bound] at ran
+          obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
+          obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
+          refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
+          simp only [Core.Scalar.nat, Core.Scalar.size] at ha hb ⊢
+          first
+          | exact usize_lt_pow_bits hc
+          | omega
+          | exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
+          | exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hc)) hb
+        | _ => simp [binK, binResult] at ran hres
+      · obtain ⟨x, _, hkr⟩ := binK_some width ⟨⟨op, scalar⟩, args, cont⟩ ran
+        exact pre.kontFits x (valFits_nonUsize hres x) hkr
 
 /-- An `.ok n` checked `usize` result fits when `n < 2 ^ width.bits`. -/
 private theorem valFits_checked_usize_ok {width : Width} {n : usize} (h : n < 2 ^ width.bits) :
@@ -4017,15 +4107,15 @@ private theorem valFits_checked_usize_ok {width : Width} {n : usize} (h : n < 2 
 /-- Preconditions for width-fitting preservation across `checkedK`. This is a mix: `post` is data
 and the remaining fields are evidence. -/
 private structure CheckedKFitsPre (width : Width) (call : CheckedKCall) where
-  /-- the postcondition proved about `call.answer` -/
-  post : call.answerTy → Prop
+  /-- the postcondition proved about `call.cont.answer` -/
+  post : call.cont.answerTy → Prop
   /-- the left operand fits `width` -/
-  lhsFits : ValFits width call.scalar.code call.lhs
+  lhsFits : ValFits width call.spec.scalar.code call.args.lhs
   /-- the continuation preserves `post` on fitting results -/
   kontFits :
     ∀ x,
-      ValFits width (checkedResult call.scalar) x →
-        call.kont x = some call.answer → post call.answer
+      ValFits width (checkedResult call.spec.scalar) x →
+        call.cont.kont x = some call.cont.answer → post call.cont.answer
 
 /-- Every checked-operation result for a non-`usize` scalar fits at every target width. -/
 private theorem valFits_checked_nonUsize {width : Width} {s : Core.Scalar} (hs : s ≠ .usize)
@@ -4044,237 +4134,280 @@ private theorem valFits_checked_nonUsize {width : Width} {s : Core.Scalar} (hs :
 
 /-- A successful `checkedK` call with fitting left operand preserves `pre.post`. -/
 private theorem checkedK_den_fits (width : Width) (call : CheckedKCall)
-    (pre : CheckedKFitsPre width call) (ran : call.Ran) : pre.post call.answer := by
+    (pre : CheckedKFitsPre width call) (ran : call.Ran) : pre.post call.cont.answer := by
   cases call with
-  | mk A op s a b k r =>
-    by_cases hs : s = .usize
-    · subst hs
-      have ha := valFits_scalar.mp pre.lhsFits
-      unfold CheckedKCall.Ran at ran
-      dsimp only at ran
-      cases op <;> simp only [checkedK] at ran
-      case add | mul =>
-        simp only [Op.add, Op.mul, Scalar.toNat, Scalar.bound, id] at ran
-        obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
-        obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
-        exact pre.kontFits (.ok _) (valFits_checked_usize_ok (usize_lt_pow_bits hc)) hkr
-      case sub =>
-        split at ran
-        · exact
-            pre.kontFits (.ok _) (valFits_checked_usize_ok (Nat.lt_of_le_of_lt (Nat.sub_le _ _) ha))
-              ran
-        · exact pre.kontFits (.err ()) rfl ran
-    · obtain ⟨x, _, hkr⟩ := checkedK_some width ⟨A, op, s, a, b, k, r⟩ ran
-      exact pre.kontFits x (valFits_checked_nonUsize hs x) hkr
+  | mk spec args cont =>
+    cases spec with
+    | mk op scalar =>
+      by_cases hs : scalar = .usize
+      · subst hs
+        have ha := valFits_scalar.mp pre.lhsFits
+        unfold CheckedKCall.Ran at ran
+        dsimp only at ran
+        cases op <;> simp only [checkedK] at ran
+        case add | mul =>
+          simp only [Op.add, Op.mul, Scalar.toNat, Scalar.bound, id] at ran
+          obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
+          obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
+          exact pre.kontFits (.ok _) (valFits_checked_usize_ok (usize_lt_pow_bits hc)) hkr
+        case sub =>
+          split at ran
+          · exact
+              pre.kontFits (.ok _)
+                (valFits_checked_usize_ok (Nat.lt_of_le_of_lt (Nat.sub_le _ _) ha)) ran
+          · exact pre.kontFits (.err ()) rfl ran
+      · obtain ⟨x, _, hkr⟩ := checkedK_some width ⟨⟨op, scalar⟩, args, cont⟩ ran
+        exact pre.kontFits x (valFits_checked_nonUsize hs x) hkr
 
 /-- Preconditions for width-fitting preservation across `unK`. This is a mix: `post` is data and
 `kontFits` is evidence. -/
 private structure UnKFitsPre (width : Width) (call : UnKCall) where
-  /-- the postcondition proved about `call.answer` -/
-  post : call.answerTy → Prop
+  /-- the postcondition proved about `call.cont.answer` -/
+  post : call.cont.answerTy → Prop
   /-- the continuation preserves `post` on fitting results -/
   kontFits :
     ∀ x,
-      ValFits width (unResult call.op call.scalar).code x →
-        call.kont x = some call.answer → post call.answer
+      ValFits width (unResult call.spec.op call.spec.scalar).code x →
+        call.cont.kont x = some call.cont.answer → post call.cont.answer
 
 /-- A successful `unK .toUsize` call preserves `pre.post`. -/
-private theorem unK_den_fits_toUsize {width : Width} (call : UnKCall) (hop : call.op = .toUsize)
-    (pre : UnKFitsPre width call) (ran : call.Ran) : pre.post call.answer := by
+private theorem unK_den_fits_toUsize {width : Width} (call : UnKCall)
+    (hop : call.spec.op = .toUsize) (pre : UnKFitsPre width call) (ran : call.Ran) :
+    pre.post call.cont.answer := by
   have h32 := pow32_le width
   cases call with
-  | mk A op s a k r =>
-    dsimp only at hop
-    subst hop
-    unfold UnKCall.Ran at ran
-    dsimp only at ran
-    cases s <;> simp only [unK, reduceCtorEq] at ran
-    all_goals try contradiction
-    · simp only [Op.wordToUsize] at ran
-      obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
-      obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
-      refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
-      simpa only [unResult, Core.Scalar.nat, Core.Scalar.size] using
-        usize_lt_pow_bits (width := width)
-          (by
-            simp only [sizeMax] at hc ⊢
-            omega)
-    · have : a.toNat < 256 := a.toNat_lt_size
-      exact
-        pre.kontFits _
-          (valFits_scalar.mpr
+  | mk spec arg cont =>
+    cases spec with
+    | mk op scalar =>
+      dsimp only at hop
+      subst hop
+      unfold UnKCall.Ran at ran
+      dsimp only at ran
+      cases scalar <;> simp only [unK, reduceCtorEq] at ran
+      all_goals try contradiction
+      · simp only [Op.wordToUsize] at ran
+        obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
+        obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
+        refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
+        simpa only [unResult, Core.Scalar.nat, Core.Scalar.size] using
+          usize_lt_pow_bits (width := width)
             (by
-              simp only [Core.Scalar.nat, Core.Scalar.size]
-              omega))
-          ran
+              simp only [sizeMax] at hc ⊢
+              omega)
+      · have : arg.toNat < 256 := arg.toNat_lt_size
+        exact
+          pre.kontFits _
+            (valFits_scalar.mpr
+              (by
+                simp only [Core.Scalar.nat, Core.Scalar.size]
+                omega))
+            ran
 
 /-- A successful `unK (.conv .usize)` call preserves `pre.post`. -/
 private theorem unK_den_fits_conv_usize {width : Width} (call : UnKCall)
-    (hop : call.op = .conv .usize) (pre : UnKFitsPre width call) (ran : call.Ran) :
-    pre.post call.answer := by
+    (hop : call.spec.op = .conv .usize) (pre : UnKFitsPre width call) (ran : call.Ran) :
+    pre.post call.cont.answer := by
   have h32 := pow32_le width
   cases call with
-  | mk A op s a k r =>
-    dsimp only at hop
-    subst hop
-    unfold UnKCall.Ran at ran
-    dsimp only at ran
-    cases s <;> simp only [unK, reduceCtorEq] at ran
-    all_goals try contradiction
-    · simp only [Op.i64ToUsize] at ran
-      obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
-      obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
-      refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
-      simpa only [unResult, Core.Scalar.nat, Core.Scalar.size] using
-        usize_lt_pow_bits (width := width)
-          (by
-            simp only [sizeMax] at hc ⊢
-            omega)
-    · have : a.toNat < 4294967296 := a.toNat_lt_size
-      exact
-        pre.kontFits _
-          (valFits_scalar.mpr
+  | mk spec arg cont =>
+    cases spec with
+    | mk op scalar =>
+      dsimp only at hop
+      subst hop
+      unfold UnKCall.Ran at ran
+      dsimp only at ran
+      cases scalar <;> simp only [unK, reduceCtorEq] at ran
+      all_goals try contradiction
+      · simp only [Op.i64ToUsize] at ran
+        obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
+        obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
+        refine pre.kontFits _ (valFits_scalar.mpr ?_) hkr
+        simpa only [unResult, Core.Scalar.nat, Core.Scalar.size] using
+          usize_lt_pow_bits (width := width)
             (by
-              simp only [Core.Scalar.nat, Core.Scalar.size]
-              omega))
-          ran
-    · simp only [Op.i32ToUsize] at ran
-      obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
-      obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
-      have := Int32.toInt_lt a
-      exact
-        pre.kontFits _
-          (valFits_scalar.mpr
-            (by
-              simp only [Core.Scalar.nat, Core.Scalar.size]
-              omega))
-          hkr
+              simp only [sizeMax] at hc ⊢
+              omega)
+      · have : arg.toNat < 4294967296 := arg.toNat_lt_size
+        exact
+          pre.kontFits _
+            (valFits_scalar.mpr
+              (by
+                simp only [Core.Scalar.nat, Core.Scalar.size]
+                omega))
+            ran
+      · simp only [Op.i32ToUsize] at ran
+        obtain ⟨v, hv, hkr⟩ := Option.bind_eq_some_iff.mp ran
+        obtain ⟨hc, rfl⟩ := ite_throw_eq_some hv
+        have := Int32.toInt_lt arg
+        exact
+          pre.kontFits _
+            (valFits_scalar.mpr
+              (by
+                simp only [Core.Scalar.nat, Core.Scalar.size]
+                omega))
+            hkr
 
 /-- A successful `unK` call preserves `pre.post`. -/
 private theorem unK_den_fits (width : Width) (call : UnKCall) (pre : UnKFitsPre width call)
-    (ran : call.Ran) : pre.post call.answer := by
+    (ran : call.Ran) : pre.post call.cont.answer := by
   cases call with
-  | mk A op s a k r =>
-    by_cases hres : unResult op s = .usize
-    · cases op with
-      | toUsize => exact unK_den_fits_toUsize ⟨A, .toUsize, s, a, k, r⟩ rfl pre ran
-      | conv t =>
-        have ht : t = .usize := by simpa [unResult] using hres
-        subst ht
-        exact unK_den_fits_conv_usize ⟨A, .conv .usize, s, a, k, r⟩ rfl pre ran
-      | convW t =>
-        have ht : t = .usize := by simpa [unResult] using hres
-        subst ht
-        unfold UnKCall.Ran at ran
-        cases s <;> simp [unK] at ran
-      | not =>
-        unfold UnKCall.Ran at ran
-        cases s <;> simp_all [unResult, unK]
-      | toU64
-      | toU8
-      | toU8W => simp_all [unResult]
-    · obtain ⟨x, _, hkr⟩ := unK_some width ⟨A, op, s, a, k, r⟩ ran
-      exact pre.kontFits x (valFits_nonUsize hres x) hkr
+  | mk spec arg cont =>
+    cases spec with
+    | mk op scalar =>
+      by_cases hres : unResult op scalar = .usize
+      · cases op with
+        | toUsize => exact unK_den_fits_toUsize ⟨⟨.toUsize, scalar⟩, arg, cont⟩ rfl pre ran
+        | conv t =>
+          have ht : t = .usize := by simpa [unResult] using hres
+          subst ht
+          exact unK_den_fits_conv_usize ⟨⟨.conv .usize, scalar⟩, arg, cont⟩ rfl pre ran
+        | convW t =>
+          have ht : t = .usize := by simpa [unResult] using hres
+          subst ht
+          unfold UnKCall.Ran at ran
+          cases scalar <;> simp [unK] at ran
+        | not =>
+          unfold UnKCall.Ran at ran
+          cases scalar <;> simp_all [unResult, unK]
+        | toU64
+        | toU8
+        | toU8W => simp_all [unResult]
+      · obtain ⟨x, _, hkr⟩ := unK_some width ⟨⟨op, scalar⟩, arg, cont⟩ ran
+        exact pre.kontFits x (valFits_nonUsize hres x) hkr
 
-/-- A typed store paired with evidence that every cell fits `width`. This is a mix: `store` is
-data and `fits` is evidence. -/
-private structure FitStore (width : Width) (scope : List Code) where
-  /-- the typed variable store -/
-  store : Store scope
-  /-- every value in `store` fits `width` -/
-  fits : StoreFits width store
+/-- Inputs and preconditions for width-fitting preservation across `Place.getK`. This is a mix:
+`fs` and `fk` are data and `tyOk`, `ran` are evidence. -/
+private structure PlaceGetFitsIn (width : Width) {scope : List Code} {c : Code}
+    (p : Place scope c) where
+  /-- the place passes the static type check -/
+  tyOk : p.tyOk = true
+  /-- the fitting input store -/
+  fs : FitStore width scope
+  /-- the fitting-preserving continuation -/
+  fk : FitsKont c.lean (ValFits width c)
+  /-- `Place.getK` succeeded with `fk.answer` -/
+  ran : p.getK fs.store fk.kont = some fk.answer
 
-/-- Reading a well-typed place from a fitting store via `Place.getK` preserves `fk.post`. -/
+/-- Reading a well-typed place from a fitting store via `Place.getK` preserves `inp.fk.post`. -/
 private theorem Place.getK_fits {width : Width} {scope : List Code} {c : Code} (p : Place scope c)
-    (hty : p.tyOk = true) (fs : FitStore width scope) :
-    ∀ (fk : FitsKont c.lean (ValFits width c)),
-      p.getK fs.store fk.kont = some fk.answer → fk.post fk.answer := by
+    (inp : PlaceGetFitsIn width p) : inp.fk.post inp.fk.answer := by
   induction p with
-  | var _ v => exact fun fk h => fk.preserves _ (v.get_fits fs.fits) h
-  | deref _ _ target _ => exact fun fk h => fk.preserves _ (target.get_fits fs.fits) h
+  | var _ v => exact inp.fk.preserves _ (v.get_fits inp.fs.fits) inp.ran
+  | deref _ _ target _ => exact inp.fk.preserves _ (target.get_fits inp.fs.fits) inp.ran
   | field _ f ih =>
-    intro fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
       Bool.not_true] at hty
     exact
-      ih hty.1.1
-        ⟨fk.answerTy, fk.post, fun x => fk.kont (f.get x), fk.answer, fun x hx =>
-          fk.preserves _ (f.get_fits ⟨hty.1.2, hty.2⟩ ⟨x, hx⟩)⟩
-        h
+      ih
+        ⟨hty.1.1, inp.fs,
+          ⟨inp.fk.answerTy, inp.fk.post, fun x => inp.fk.kont (f.get x), inp.fk.answer, fun x hx =>
+            inp.fk.preserves _ (f.get_fits ⟨hty.1.2, hty.2⟩ ⟨x, hx⟩)⟩,
+          inp.ran⟩
   | elem _ i ih =>
-    intro fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
     exact
-      ih hty.1
-        ⟨fk.answerTy, fk.post, fun a => bind (Op.idx a (i.den fs.store)) fk.kont, fk.answer,
-          fun a harr hka => by
-          simp only [Op.idx] at hka
-          obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp hka
-          obtain ⟨hlt, rfl⟩ := dite_throw_eq_some hv
-          exact fk.preserves _ (arr_get_fits ⟨a, hty.2, harr⟩ ⟨_, hlt⟩) hkx⟩
-        h
+      ih
+        ⟨hty.1, inp.fs,
+          ⟨inp.fk.answerTy, inp.fk.post, fun a => bind (Op.idx a (i.den inp.fs.store)) inp.fk.kont,
+            inp.fk.answer, fun a harr hka => by
+            simp only [Op.idx] at hka
+            obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp hka
+            obtain ⟨hlt, rfl⟩ := dite_throw_eq_some hv
+            exact inp.fk.preserves _ (arr_get_fits ⟨a, hty.2, harr⟩ ⟨_, hlt⟩) hkx⟩,
+          inp.ran⟩
   | span _ sv base flds _ i =>
-    intro fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
-    obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp inp.ran
     obtain ⟨_, hin, rfl⟩ :=
-      spanIdx_eq_some ⟨flds.get (base.get fs.store), sv.get fs.store, i.den fs.store⟩ hv
+      spanIdx_eq_some ⟨flds.get (base.get inp.fs.store), sv.get inp.fs.store, i.den inp.fs.store⟩ hv
     exact
-      fk.preserves _
+      inp.fk.preserves _
         (arr_get_fits
-          ⟨flds.get (base.get fs.store), hty.2, flds.get_fits hty.1 ⟨_, base.get_fits fs.fits⟩⟩
+          ⟨flds.get (base.get inp.fs.store), hty.2,
+            flds.get_fits hty.1 ⟨_, base.get_fits inp.fs.fits⟩⟩
           ⟨_, hin⟩)
         hkx
 
+/-- Inputs and preconditions for width-fitting preservation across `Place.setK`. This is a mix:
+`fs`, `newVal`, and `fk` are data and `tyOk`, `ran` are evidence. -/
+private structure PlaceSetFitsIn (width : Width) {scope : List Code} {c : Code}
+    (p : Place scope c) where
+  /-- the place passes the static type check -/
+  tyOk : p.tyOk = true
+  /-- the fitting input store -/
+  fs : FitStore width scope
+  /-- the fitting replacement value -/
+  newVal : FitVal width c
+  /-- the fitting-preserving continuation -/
+  fk : FitsKont (Store scope) (StoreFits width)
+  /-- `Place.setK` succeeded with `fk.answer` -/
+  ran : p.setK fs.store newVal.val fk.kont = some fk.answer
+
 /-- Updating a well-typed place in a fitting store with a fitting value via `Place.setK` preserves
-`fk.post`. -/
+`inp.fk.post`. -/
 private theorem Place.setK_fits {width : Width} {scope : List Code} {c : Code} (p : Place scope c)
-    (hty : p.tyOk = true) (fs : FitStore width scope) :
-    ∀ (y : FitVal width c) (fk : FitsKont (Store scope) (StoreFits width)),
-      p.setK fs.store y.val fk.kont = some fk.answer → fk.post fk.answer := by
+    (inp : PlaceSetFitsIn width p) : inp.fk.post inp.fk.answer := by
   induction p with
-  | var _ v => exact fun y fk h => fk.preserves _ (v.set_fits fs.fits y.fits) h
-  | deref _ _ target _ => exact fun y fk h => fk.preserves _ (target.set_fits fs.fits y.fits) h
+  | var _ v => exact inp.fk.preserves _ (v.set_fits inp.fs.fits inp.newVal.fits) inp.ran
+  | deref _ _ target _ =>
+    exact inp.fk.preserves _ (target.set_fits inp.fs.fits inp.newVal.fits) inp.ran
   | field base f ih =>
-    intro y fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
       Bool.not_true] at hty
     exact
-      base.getK_fits hty.1.1 fs
-        ⟨fk.answerTy, fk.post, fun x => f.setK x y.val fun x' => base.setK fs.store x' fk.kont,
-          fk.answer, fun x hx hkx =>
-          let ⟨z, hz, hkz⟩ := f.setK_val x y.val _ hkx
-          ih hty.1.1 ⟨z, valFits_of_set_field ⟨f.idx, x, y.val, z, hx, y.fits, hz⟩ ⟨hty.1.2, hty.2⟩⟩
-            fk hkz⟩
-        h
+      base.getK_fits
+        ⟨hty.1.1, inp.fs,
+          ⟨inp.fk.answerTy, inp.fk.post, fun x =>
+            f.setK x inp.newVal.val fun x' => base.setK inp.fs.store x' inp.fk.kont, inp.fk.answer,
+            fun x hx hkx =>
+              let ⟨z, hz, hkz⟩ := f.setK_val x inp.newVal.val _ hkx
+              ih
+              ⟨hty.1.1, inp.fs,
+                ⟨z,
+                  valFits_of_set_field ⟨f.idx, x, inp.newVal.val, z, hx, inp.newVal.fits, hz⟩
+                    ⟨hty.1.2, hty.2⟩⟩,
+                inp.fk, hkz⟩⟩,
+          inp.ran⟩
   | elem base i ih =>
-    intro y fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
     exact
-      base.getK_fits hty.1 fs
-        ⟨fk.answerTy, fk.post, fun a =>
-          bind (Op.set a (i.den fs.store) y.val) fun a' => base.setK fs.store a' fk.kont, fk.answer,
-          fun a harr hka => by
-          simp only [Op.set] at hka
-          obtain ⟨a', ha', hkz⟩ := Option.bind_eq_some_iff.mp hka
-          obtain ⟨hlt, rfl⟩ := dite_throw_eq_some ha'
-          exact ih hty.1 ⟨_, arr_set_fits ⟨a, hty.2, harr⟩ ⟨_, hlt⟩ y⟩ fk hkz⟩
-        h
+      base.getK_fits
+        ⟨hty.1, inp.fs,
+          ⟨inp.fk.answerTy, inp.fk.post, fun a =>
+            bind (Op.set a (i.den inp.fs.store) inp.newVal.val) fun a' =>
+              base.setK inp.fs.store a' inp.fk.kont,
+            inp.fk.answer, fun a harr hka => by
+            simp only [Op.set] at hka
+            obtain ⟨a', ha', hkz⟩ := Option.bind_eq_some_iff.mp hka
+            obtain ⟨hlt, rfl⟩ := dite_throw_eq_some ha'
+            exact
+              ih
+                ⟨hty.1, inp.fs, ⟨_, arr_set_fits ⟨a, hty.2, harr⟩ ⟨_, hlt⟩ inp.newVal⟩, inp.fk,
+                  hkz⟩⟩,
+          inp.ran⟩
   | span _ sv base flds _ i =>
-    intro y fk h
+    have hty := inp.tyOk
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
-    obtain ⟨a', ha', hk1⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨a', ha', hk1⟩ := Option.bind_eq_some_iff.mp inp.ran
     obtain ⟨_, hin, rfl⟩ :=
-      spanSet_eq_some ⟨flds.get (base.get fs.store), sv.get fs.store, i.den fs.store⟩ ha'
+      spanSet_eq_some ⟨flds.get (base.get inp.fs.store), sv.get inp.fs.store, i.den inp.fs.store⟩
+        ha'
     exact
-      flds.setK_fits hty.1 ⟨_, base.get_fits fs.fits⟩
-        ⟨_,
-          arr_set_fits
-            ⟨flds.get (base.get fs.store), hty.2, flds.get_fits hty.1 ⟨_, base.get_fits fs.fits⟩⟩
-            ⟨_, hin⟩ y⟩
-        ⟨fk.answerTy, fk.post, fun r => fk.kont (base.set fs.store r), fk.answer, fun r hz =>
-          fk.preserves _ (base.set_fits fs.fits hz)⟩
-        hk1
+      flds.setK_fits
+        ⟨hty.1, ⟨_, base.get_fits inp.fs.fits⟩,
+          ⟨_,
+            arr_set_fits
+              ⟨flds.get (base.get inp.fs.store), hty.2,
+                flds.get_fits hty.1 ⟨_, base.get_fits inp.fs.fits⟩⟩
+              ⟨_, hin⟩ inp.newVal⟩,
+          ⟨inp.fk.answerTy, inp.fk.post, fun r => inp.fk.kont (base.set inp.fs.store r),
+            inp.fk.answer, fun r hz => inp.fk.preserves _ (base.set_fits inp.fs.fits hz)⟩,
+          hk1⟩
 
 /-- Reading well-typed call arguments from a fitting store via `Args.storeK` preserves `fk.post`. -/
 private theorem Args.storeK_fits {width : Width} {scope : List Code} :
@@ -4292,13 +4425,14 @@ private theorem Args.storeK_fits {width : Width} {scope : List Code} :
       h
   | _, .ref _ p rest, hty, _, hs, fk, h =>
     let ⟨hp, hr⟩ := and_true_pair hty
-    p.getK_fits (and_true_pair hp).1 ⟨_, hs⟩
-      ⟨fk.answerTy, fk.post, fun x => rest.storeK _ fun xs => fk.kont (x, xs), fk.answer,
-        fun x hx =>
-        rest.storeK_fits hr hs
-          ⟨fk.answerTy, fk.post, fun xs => fk.kont (x, xs), fk.answer, fun xs hxs =>
-            fk.preserves (x, xs) ⟨hx, hxs⟩⟩⟩
-      h
+    p.getK_fits
+      ⟨(and_true_pair hp).1, ⟨_, hs⟩,
+        ⟨fk.answerTy, fk.post, fun x => rest.storeK _ fun xs => fk.kont (x, xs), fk.answer,
+          fun x hx =>
+          rest.storeK_fits hr hs
+            ⟨fk.answerTy, fk.post, fun xs => fk.kont (x, xs), fk.answer, fun xs hxs =>
+              fk.preserves (x, xs) ⟨hx, hxs⟩⟩⟩,
+        h⟩
   | _, .span _ _ base fs _ rest, hty, _, hs, fk, h => by
     obtain ⟨hp, hr⟩ := and_true_pair hty
     obtain ⟨x, hx, hk1⟩ := Option.bind_eq_some_iff.mp h
@@ -4330,10 +4464,11 @@ private theorem Args.writeK_fits {width : Width} {scope : List Code} {s0 : Store
     _, hs, hys, fk, h => rest.writeK_fits (and_true_pair hty).2 hs hys fk h
   | _, .ref true p rest, hty, _, _, hs, hys, fk, h =>
     let ⟨hp, hr⟩ := and_true_pair hty
-    p.setK_fits (and_true_pair hp).1 ⟨_, hs⟩ ⟨_, hys.1⟩
-      ⟨fk.answerTy, fk.post, fun s' => rest.writeK s0 s' _ fk.kont, fk.answer, fun _ hs1 =>
-        rest.writeK_fits hr hs1 hys.2 fk⟩
-      h
+    p.setK_fits
+      ⟨(and_true_pair hp).1, ⟨_, hs⟩, ⟨_, hys.1⟩,
+        ⟨fk.answerTy, fk.post, fun s' => rest.writeK s0 s' _ fk.kont, fk.answer, fun _ hs1 =>
+          rest.writeK_fits hr hs1 hys.2 fk⟩,
+        h⟩
   | _, .span true sv base flds loc rest, hty, s, ys, hs, hys, fk, h => by
     obtain ⟨hp, hr⟩ := and_true_pair hty
     obtain ⟨a', ha', hk1⟩ := Option.bind_eq_some_iff.mp h
@@ -4343,11 +4478,13 @@ private theorem Args.writeK_fits {width : Width} {scope : List Code} {s0 : Store
         rw [← ha'']
         rfl⟩
     exact
-      flds.setK_fits (and_true_pair hp).1 ⟨_, base.get_fits hs⟩
-        ⟨a', arr_splice_fits hspec (flds.get_fits (and_true_pair hp).1 ⟨_, base.get_fits hs⟩) hys.1⟩
-        ⟨fk.answerTy, fk.post, fun r => rest.writeK s0 (base.set s r) ys.2 fk.kont, fk.answer,
-          fun r hz => rest.writeK_fits hr (base.set_fits hs hz) hys.2 fk⟩
-        hk1
+      flds.setK_fits
+        ⟨(and_true_pair hp).1, ⟨_, base.get_fits hs⟩,
+          ⟨a',
+            arr_splice_fits hspec (flds.get_fits (and_true_pair hp).1 ⟨_, base.get_fits hs⟩) hys.1⟩,
+          ⟨fk.answerTy, fk.post, fun r => rest.writeK s0 (base.set s r) ys.2 fk.kont, fk.answer,
+            fun r hz => rest.writeK_fits hr (base.set_fits hs hz) hys.2 fk⟩,
+          hk1⟩
 
 /-- For any non-by-reference type, `admitsPassed` coincides with `Core.Ty.admits`. -/
 private theorem admitsPassed_of_not_byRef {width : Width} {ty : Core.Ty} (h : ty.isByRef = false)
@@ -4451,11 +4588,20 @@ private theorem finals_fits_of_admitsFinalList (width : Width) :
       ⟨admitsPassed_slice_iff.mp hadm.1.1,
         finals_fits_of_admitsFinalList width xs.2 fs.2 (fun q hq => hnr q (.tail _ hq)) hadm.2⟩
 
-/-- A span whose length is `hi.den fs.store - bounds.2` fits at `width` whenever `fs` fits at
+/-- Start offset and subtracted lower bound for constructing a fitting subspan. This is data. -/
+private structure SpanSliceOffset where
+  /-- the resulting span's start index -/
+  start : Nat
+  /-- the lower bound subtracted from `hi` to obtain the length -/
+  lo : Nat
+
+/-- A span whose length is `hi.den fs.store - offset.lo` fits at `width` whenever `fs` fits at
 `width`. -/
 private theorem valFits_span_sub {width : Width} {scope : List Code} {spec : SpanSpec}
-    (fs : FitStore width scope) (bounds : Nat × Nat) (hi : Atom scope (Core.Scalar.code .usize)) :
-    ValFits width spec.code ({ start := bounds.1, len := hi.den fs.store - bounds.2 : Span }) :=
+    (fs : FitStore width scope) (offset : SpanSliceOffset)
+    (hi : Atom scope (Core.Scalar.code .usize)) :
+    ValFits width spec.code
+      ({ start := offset.start, len := hi.den fs.store - offset.lo : Span }) :=
   Nat.lt_of_le_of_lt (Nat.sub_le _ _) (valFits_scalar.mp (hi.den_fits width fs.fits))
 
 /-- Every loop counter index below a fitting upper bound `hi` fits `ty.code` at `width`. -/
@@ -4524,8 +4670,8 @@ private structure Kont.PreservesFits (width : Width) {result : Code} {scope : Li
   /-- the normal continuation preserves `P` on fitting store and expression value -/
   next : ∀ {s w x a}, StoreFits width s → ValFits width c x → k.next s w x = some a → P a
 
-/-- Setting for width-fitting preservation: evaluation context, callee fits agreement, and context
-fits invariant. This is a mix: `ctx` is data and `agreeFits`, `ctxFits` are evidence. -/
+/-- Evaluation context, callee fits agreement, and context fits invariant for width-fitting
+preservation. This is a mix: `ctx` is data and `agreeFits`, `ctxFits` are evidence. -/
 private structure FitsSetting (callees : List Callee) where
   /-- the Core evaluation context -/
   ctx : Ctx
@@ -4534,9 +4680,9 @@ private structure FitsSetting (callees : List Callee) where
   /-- every context call preserves type admission -/
   ctxFits : CtxFits ctx
 
-/-- Ambient context for width-fitting preservation: callees, return code, scope, evaluation
-context, callee fits agreement, and context fits invariant. This is a mix: `callees`, `result`,
-`scope`, and `ctx` are data and `agreeFits`, `ctxFits` are evidence. -/
+/-- Callees, return code, scope, evaluation context, callee fits agreement, and context fits
+invariant for width-fitting preservation. This is a mix: `callees`, `result`, `scope`, and `ctx`
+are data and `agreeFits`, `ctxFits` are evidence. -/
 private structure FitsEnv where
   /-- the functions the body may call -/
   callees : List Callee
@@ -4551,10 +4697,9 @@ private structure FitsEnv where
   /-- every context call preserves type admission -/
   ctxFits : CtxFits ctx
 
-/-- One width-fitting run of a typed term: its postcondition, input store, world, continuation,
-and answer, with evidence that the store fits and the continuation preserves the postcondition.
-This is a mix: `answerTy`, `post`, `store`, `world`, `kont`, and `answer` are data and
-`storeFits`, `kontFits` are evidence. -/
+/-- Postcondition, input store, world, continuation, answer, and fitting invariants for one
+width-fitting run of a typed term. This is a mix: `answerTy`, `post`, `store`, `world`, `kont`, and
+`answer` are data and `storeFits`, `kontFits` are evidence. -/
 private structure FitsRun (width : Width) (result : Code) (scope : List Code) (c : Code) where
   /-- the continuation's result type -/
   answerTy : Type
@@ -4597,47 +4742,53 @@ private def JoinValFits (width : Width) {result c : Code} :
   | _, true, .inl .brk | _, true, .inl .cont => True
   | _, true, .inr x | true, false, .inr x | false, false, x => ValFits width c x
 
-/-- Carried join outcome paired with evidence that its variables and value fit `width` and that
-`afterJoin` succeeds. This is a mix: `carried` is data and the remaining fields are evidence. -/
+/-- Carried join outcome paired with its carried variables, evidence that its variables and value
+fit `width`, and evidence that `afterJoin` succeeds. This is a mix: `vars` and `carried` are data
+and the remaining fields are evidence. -/
 private structure JoinFitsPost {width : Width} {result c : Code} {scope cs : List Code}
-    (spec : JoinSpec scope cs) (run : FitsRun width result scope c) where
+    (mode : JoinMode) (run : FitsRun width result scope c) where
+  /-- the variables carried out of the join -/
+  vars : Vars scope cs
   /-- the carried join value and variable tuple -/
-  carried : Carried spec.world (joinVal spec.returns spec.leaves result c × Tuple cs)
+  carried : Carried mode.world (joinVal mode.returns mode.leaves result c × Tuple cs)
   /-- the carried variable tuple fits `width` -/
   tupleFits : StoreFits width (Tuple.toStore carried.val.2)
   /-- the carried branch outcome value fits `width` -/
-  valFits : JoinValFits width spec.returns spec.leaves carried.val.1
+  valFits : JoinValFits width mode.returns mode.leaves carried.val.1
   /-- `afterJoin` succeeds on `carried` and yields `run.answer` -/
   afterEq :
-    afterJoin spec.returns spec.leaves carried.val.1
-        (run.kont.ret (spec.vars.restore (Tuple.toStore carried.val.2) run.store)
+    afterJoin mode.returns mode.leaves carried.val.1
+        (run.kont.ret (vars.restore (Tuple.toStore carried.val.2) run.store)
           (carried.world run.world))
-        (run.kont.brk (spec.vars.restore (Tuple.toStore carried.val.2) run.store)
+        (run.kont.brk (vars.restore (Tuple.toStore carried.val.2) run.store)
           (carried.world run.world))
-        (run.kont.cont (spec.vars.restore (Tuple.toStore carried.val.2) run.store)
+        (run.kont.cont (vars.restore (Tuple.toStore carried.val.2) run.store)
           (carried.world run.world))
-        (run.kont.next (spec.vars.restore (Tuple.toStore carried.val.2) run.store)
+        (run.kont.next (vars.restore (Tuple.toStore carried.val.2) run.store)
           (carried.world run.world)) =
       some run.answer
 
 /-- Dispatching a fitting carried join value through `afterJoin` preserves `run.post`. -/
 private theorem join_fits_post {width : Width} {result c : Code} {scope cs : List Code}
-    (spec : JoinSpec scope cs) (run : FitsRun width result scope c) (jp : JoinFitsPost spec run) :
+    {mode : JoinMode} (run : FitsRun width result scope c) (jp : JoinFitsPost (cs := cs) mode run) :
     run.post run.answer := by
-  rcases spec with ⟨vars, returns, leaves, world⟩
-  rcases jp with ⟨p, hp2, hp1, hrest⟩
-  have hs' := vars.restore_fits hp2 run.storeFits
-  cases leaves <;> cases returns
-  · exact run.kontFits.next hs' hp1 hrest
-  · rcases h : p.val.1 with _ | _ <;> rw [h] at hp1 hrest
-    · exact run.kontFits.ret hs' hp1 hrest
+  cases mode with
+  | mk returns leaves
+    world =>
+    have hs' := jp.vars.restore_fits jp.tupleFits run.storeFits
+    have hp1 := jp.valFits
+    have hrest := jp.afterEq
+    cases leaves <;> cases returns
     · exact run.kontFits.next hs' hp1 hrest
-  all_goals
-    rcases h : p.val.1 with (_ | _ | _) | _ <;> rw [h] at hp1 hrest
-    · exact run.kontFits.ret hs' hp1 hrest
-    · exact run.kontFits.brk hs' hrest
-    · exact run.kontFits.cont hs' hrest
-    · exact run.kontFits.next hs' hp1 hrest
+    · rcases h : jp.carried.val.1 with _ | _ <;> rw [h] at hp1 hrest
+      · exact run.kontFits.ret hs' hp1 hrest
+      · exact run.kontFits.next hs' hp1 hrest
+    all_goals
+      rcases h : jp.carried.val.1 with (_ | _ | _) | _ <;> rw [h] at hp1 hrest
+      · exact run.kontFits.ret hs' hp1 hrest
+      · exact run.kontFits.brk hs' hrest
+      · exact run.kontFits.cont hs' hrest
+      · exact run.kontFits.next hs' hp1 hrest
 
 /-- Width-fitting preservation statement for a typed expression `t` in `env`. -/
 private def FitsAt (env : FitsEnv) {c : Code} (t : Exp env.callees env.result env.scope c) : Prop :=
@@ -4654,50 +4805,51 @@ private structure FitsExp (env : FitsEnv) (c : Code) where
   fits : FitsAt env exp
 
 /-- Width-fitting preservation for `Exp.join`. -/
-private theorem den_fits_join (env : FitsEnv) {cs : List Code} {c : Code}
-    (spec : JoinSpec env.scope cs) (body : FitsExp env c) :
-    FitsAt env (.join spec.vars spec.returns spec.leaves spec.world body.exp) := by
-  rcases spec with ⟨vars, returns, leaves, world⟩
-  intro hf run h
-  rw [Exp.den, joinThen_eq] at h
-  obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
-  rw [Vars.unpick_eq] at hrest
-  have hpick :
-    ∀ {s' : Store env.scope},
-      StoreFits env.ctx.width s' →
-        StoreFits env.ctx.width (Tuple.toStore (Tuple.ofStore (vars.pick s'))) :=
-    fun hs' => by simpa [Tuple.toStore_ofStore] using vars.pick_fits hs'
-  let JoinP : Carried world (joinVal returns leaves env.result c × Tuple cs) → Prop := fun q =>
-    StoreFits env.ctx.width (Tuple.toStore q.val.2) ∧
-      JoinValFits env.ctx.width returns leaves q.val.1
-  have hjk : (Kont.join vars returns leaves world).PreservesFits env.ctx.width JoinP := by
-    refine ⟨fun hs' hx hret => ?_, fun hs' hbrk => ?_, fun hs' hcnt => ?_, fun hs' hx hnxt => ?_⟩
-    · dsimp only [Kont.join] at hret
-      cases leaves <;> cases returns <;>
-        simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hret
-      all_goals
-        subst hret
+private theorem den_fits_join (env : FitsEnv) {cs : List Code} {c : Code} (vars : Vars env.scope cs)
+    (mode : JoinMode) (body : FitsExp env c) :
+    FitsAt env (.join vars mode.returns mode.leaves mode.world body.exp) := by
+  cases mode with
+  | mk returns leaves world =>
+    intro hf run h
+    rw [Exp.den, joinThen_eq] at h
+    obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
+    rw [Vars.unpick_eq] at hrest
+    have hpick :
+      ∀ {s' : Store env.scope},
+        StoreFits env.ctx.width s' →
+          StoreFits env.ctx.width (Tuple.toStore (Tuple.ofStore (vars.pick s'))) :=
+      fun hs' => by simpa [Tuple.toStore_ofStore] using vars.pick_fits hs'
+    let JoinP : Carried world (joinVal returns leaves env.result c × Tuple cs) → Prop := fun q =>
+      StoreFits env.ctx.width (Tuple.toStore q.val.2) ∧
+        JoinValFits env.ctx.width returns leaves q.val.1
+    have hjk : (Kont.join vars returns leaves world).PreservesFits env.ctx.width JoinP := by
+      refine ⟨fun hs' hx hret => ?_, fun hs' hbrk => ?_, fun hs' hcnt => ?_, fun hs' hx hnxt => ?_⟩
+      · dsimp only [Kont.join] at hret
+        cases leaves <;> cases returns <;>
+          simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hret
+        all_goals
+          subst hret
+          simp only [JoinP, Carried.val_mk]
+          exact ⟨hpick hs', hx⟩
+      · dsimp only [Kont.join] at hbrk
+        cases leaves <;> simp only [joinLeave, reduceCtorEq, pure, Option.some.injEq] at hbrk
+        subst hbrk
         simp only [JoinP, Carried.val_mk]
-        exact ⟨hpick hs', hx⟩
-    · dsimp only [Kont.join] at hbrk
-      cases leaves <;> simp only [joinLeave, reduceCtorEq, pure, Option.some.injEq] at hbrk
-      subst hbrk
-      simp only [JoinP, Carried.val_mk]
-      exact ⟨hpick hs', trivial⟩
-    · dsimp only [Kont.join] at hcnt
-      cases leaves <;> simp only [joinLeave, reduceCtorEq, pure, Option.some.injEq] at hcnt
-      subst hcnt
-      simp only [JoinP, Carried.val_mk]
-      exact ⟨hpick hs', trivial⟩
-    · cases hnxt
-      simp only [JoinP, Carried.val_mk]
-      refine ⟨hpick hs', ?_⟩
-      cases leaves <;> cases returns <;> exact hx
-  have hpfit : JoinP p :=
-    body.fits hf
-      ⟨_, JoinP, run.store, run.world, Kont.join vars returns leaves world, p, run.storeFits, hjk⟩
-      hp
-  exact join_fits_post ⟨vars, returns, leaves, world⟩ run ⟨p, hpfit.1, hpfit.2, hrest⟩
+        exact ⟨hpick hs', trivial⟩
+      · dsimp only [Kont.join] at hcnt
+        cases leaves <;> simp only [joinLeave, reduceCtorEq, pure, Option.some.injEq] at hcnt
+        subst hcnt
+        simp only [JoinP, Carried.val_mk]
+        exact ⟨hpick hs', trivial⟩
+      · cases hnxt
+        simp only [JoinP, Carried.val_mk]
+        refine ⟨hpick hs', ?_⟩
+        cases leaves <;> cases returns <;> exact hx
+    have hpfit : JoinP p :=
+      body.fits hf
+        ⟨_, JoinP, run.store, run.world, Kont.join vars returns leaves world, p, run.storeFits, hjk⟩
+        hp
+    exact join_fits_post (mode := ⟨returns, leaves, world⟩) run ⟨vars, p, hpfit.1, hpfit.2, hrest⟩
 
 /-- Whether a loop step's carried tuple and optional return value fit at `width`. -/
 private def LoopStepFits (width : Width) (result : Code) (returns world : Bool) (cs : List Code) :
@@ -4863,7 +5015,8 @@ private theorem den_fits_armsCons (env : FitsEnv) {c d : Code} (head : ArmHead e
 private theorem den_fits_bin (env : FitsEnv) (op : Core.BinOp) (s : Core.Scalar)
     (a b : Atom env.scope s.code) : FitsAt env (.bin op s a b) := fun _ run h =>
   binK_den_fits env.ctx.width
-    ⟨_, op, s, a.den run.store, b.den run.store, run.kont.next run.store run.world, run.answer⟩
+    ⟨⟨op, s⟩, ⟨a.den run.store, b.den run.store⟩,
+      ⟨_, run.kont.next run.store run.world, run.answer⟩⟩
     ⟨run.post, a.den_fits _ run.storeFits, b.den_fits _ run.storeFits, fun _ hx =>
       run.kontFits.next run.storeFits hx⟩
     h
@@ -4872,53 +5025,56 @@ private theorem den_fits_bin (env : FitsEnv) (op : Core.BinOp) (s : Core.Scalar)
 private theorem den_fits_checked (env : FitsEnv) (op : Core.CheckedOp) (s : Core.Scalar)
     (a b : Atom env.scope s.code) : FitsAt env (.checked op s a b) := fun _ run h =>
   checkedK_den_fits env.ctx.width
-    ⟨_, op, s, a.den run.store, b.den run.store, run.kont.next run.store run.world, run.answer⟩
+    ⟨⟨op, s⟩, ⟨a.den run.store, b.den run.store⟩,
+      ⟨_, run.kont.next run.store run.world, run.answer⟩⟩
     ⟨run.post, a.den_fits _ run.storeFits, fun _ hx => run.kontFits.next run.storeFits hx⟩ h
 
 /-- Width-fitting preservation for `Exp.un`. -/
 private theorem den_fits_un (env : FitsEnv) (op : Core.UnOp) (s : Core.Scalar)
     (a : Atom env.scope s.code) : FitsAt env (.un op s a) := fun _ run h =>
   unK_den_fits env.ctx.width
-    ⟨_, op, s, a.den run.store, run.kont.next run.store run.world, run.answer⟩
+    ⟨⟨op, s⟩, a.den run.store, ⟨_, run.kont.next run.store run.world, run.answer⟩⟩
     ⟨run.post, fun _ hx => run.kontFits.next run.storeFits hx⟩ h
 
 /-- Width-fitting preservation for `Exp.read`. -/
 private theorem den_fits_read (env : FitsEnv) {c : Code} (p : Place env.scope c) :
     FitsAt env (.read p) := fun hf run h =>
-  p.getK_fits hf ⟨run.store, run.storeFits⟩
-    ⟨run.answerTy, run.post, run.kont.next run.store run.world, run.answer, fun _ hx =>
-      run.kontFits.next run.storeFits hx⟩
-    h
+  p.getK_fits
+    ⟨hf, ⟨run.store, run.storeFits⟩,
+      ⟨run.answerTy, run.post, run.kont.next run.store run.world, run.answer, fun _ hx =>
+        run.kontFits.next run.storeFits hx⟩,
+      h⟩
 
 /-- Width-fitting preservation for `Exp.mk`. -/
 private theorem den_fits_mk (env : FitsEnv) {cs : List Code} {c : Code} (shape : Shape cs c)
     (args : Atoms env.scope cs) : FitsAt env (.mk shape args) := fun hf run h =>
-  shape.buildK_fits hf
-    ⟨run.answerTy, run.post, run.kont.next run.store run.world, run.answer, fun _ hz =>
-      run.kontFits.next run.storeFits hz⟩
-    (Atoms.store_fits env.ctx.width args run.storeFits) h
+  shape.buildK_fits
+    ⟨hf, ⟨args.store run.store, Atoms.store_fits env.ctx.width args run.storeFits⟩,
+      ⟨run.answerTy, run.post, run.kont.next run.store run.world, run.answer, fun _ hz =>
+        run.kontFits.next run.storeFits hz⟩,
+      h⟩
 
 /-- Width-fitting preservation for `Exp.sliceOf`. -/
 private theorem den_fits_sliceOf (env : FitsEnv) (spec : SliceOfSpec env.scope) :
     FitsAt env (.sliceOf spec.exclusive spec.base spec.located spec.lo spec.hi) := by
   intro hf run h
   refine
-    spec.base.getK_fits hf ⟨run.store, run.storeFits⟩
-      ⟨run.answerTy, run.post, _, run.answer, fun _ _ hka => ?_⟩ h
+    spec.base.getK_fits
+      ⟨hf, ⟨run.store, run.storeFits⟩, ⟨run.answerTy, run.post, _, run.answer, fun _ _ hka => ?_⟩,
+        h⟩
   simp only [Op.span] at hka
   obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp hka
   obtain ⟨_, rfl⟩ := ite_throw_eq_some hv
   exact
     run.kontFits.next run.storeFits
       (valFits_span_sub (spec := ⟨_, _, _⟩) ⟨run.store, run.storeFits⟩
-        (spec.lo.den run.store, spec.lo.den run.store) spec.hi)
+        ⟨spec.lo.den run.store, spec.lo.den run.store⟩ spec.hi)
       hkx
 
 /-- Width-fitting preservation for `Exp.subspan`. -/
 private theorem den_fits_subspan (env : FitsEnv) {spec : SpanSpec} (exclusive : Bool)
-    (sv : Var env.scope spec.code)
-    (bounds : Atom env.scope (Core.Scalar.code .usize) × Atom env.scope (Core.Scalar.code .usize)) :
-    FitsAt env (.subspan exclusive sv bounds.1 bounds.2) := by
+    (sv : Var env.scope spec.code) (bounds : SpanBounds env.scope) :
+    FitsAt env (.subspan exclusive sv bounds.lo bounds.hi) := by
   intro _ run h
   simp only [Exp.den, Op.subspan] at h
   obtain ⟨v, hv, hkx⟩ := Option.bind_eq_some_iff.mp h
@@ -4926,7 +5082,7 @@ private theorem den_fits_subspan (env : FitsEnv) {spec : SpanSpec} (exclusive : 
   exact
     run.kontFits.next run.storeFits
       (valFits_span_sub (spec := ⟨_, _, _⟩) ⟨run.store, run.storeFits⟩
-        ((sv.get run.store).start + bounds.1.den run.store, bounds.1.den run.store) bounds.2)
+        ⟨(sv.get run.store).start + bounds.lo.den run.store, bounds.lo.den run.store⟩ bounds.hi)
       hkx
 
 /-- Width-fitting preservation for `Exp.letIn`. -/
@@ -4951,10 +5107,12 @@ private theorem den_fits_assign (env : FitsEnv) {c : Code} (p : Place env.scope 
   obtain ⟨hfp, hfr⟩ := and_true_pair hf
   exact
     rhs.fits hfr
-      (run.withNext _ fun hs' hx =>
-        p.setK_fits hfp ⟨_, hs'⟩ ⟨_, hx⟩
-          ⟨run.answerTy, run.post, fun s'' => run.kont.next s'' _ (), _, fun _ hs'' =>
-            run.kontFits.next hs'' rfl⟩)
+      (run.withNext _ fun hs' hx hset =>
+        p.setK_fits
+          ⟨hfp, ⟨_, hs'⟩, ⟨_, hx⟩,
+            ⟨run.answerTy, run.post, fun s'' => run.kont.next s'' _ (), _, fun _ hs'' =>
+              run.kontFits.next hs'' rfl⟩,
+            hset⟩)
       h
 
 /-- Width-fitting preservation for `Exp.seq`. -/
@@ -4982,7 +5140,7 @@ private theorem Exp.den_fits {callees : List Callee} {result : Code} (setting : 
   | sliceOf excl base loc lo hi =>
     exact den_fits_sliceOf (setting.env _ _) ⟨_, _, _, excl, base, loc, lo, hi⟩
   | subspan excl sv lo hi =>
-    exact den_fits_subspan (setting.env _ _) (spec := ⟨_, _, _⟩) excl sv (lo, hi)
+    exact den_fits_subspan (setting.env _ _) (spec := ⟨_, _, _⟩) excl sv ⟨lo, hi⟩
   | lenOf sv =>
     exact fun _ run h =>
       run.kontFits.next run.storeFits (valFits_scalar.mpr (sv.get_fits run.storeFits)) h
@@ -5007,7 +5165,7 @@ private theorem Exp.den_fits {callees : List Callee} {result : Code} (setting : 
     exact fun hf run h =>
       run.kontFits.next run.storeFits (con.build_fits hf ⟨_, a.den_fits _ run.storeFits⟩) h
   | join vars returns leaves world body ih =>
-    exact den_fits_join (setting.env _ _) ⟨vars, returns, leaves, world⟩ ⟨body, ih⟩
+    exact den_fits_join (setting.env _ _) vars ⟨returns, leaves, world⟩ ⟨body, ih⟩
   | ret a => exact fun _ run h => run.kontFits.ret run.storeFits (a.den_fits _ run.storeFits) h
   | brk => exact fun _ run h => run.kontFits.brk run.storeFits h
   | cont => exact fun _ run h => run.kontFits.cont run.storeFits h
@@ -5201,7 +5359,7 @@ public theorem Fun.via_agree {m : Core.FnMeaning} {cs : List Code} {T Y : Type} 
 /-- What `mp def` checks of a function's typed term: the body of the function's Core term is the
 term's erasure, its parameters are those of the term, each passed by value has a type that Core
 passes by value, and each join of the term covers what its branches assign. Each is checked by the
-kernel's evaluation. -/
+kernel's evaluation. This is proof-only evidence. -/
 public structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params : List Param)
     (body : Exp callees result (entryScope params) result) : Prop where
   /-- the Core body is the erasure -/
@@ -5274,8 +5432,8 @@ private structure BodyCall where
   /-- the world before the call -/
   world : World
 
-/-- Result triple produced by evaluating a function body: return value, exclusive finals, and
-output world. This is data. -/
+/-- Return value, exclusive finals, and output world produced by evaluating a function body. This
+is data. -/
 private structure BodyResult (result : Code) (params : List Param) where
   /-- the function's return value -/
   val : result.lean
@@ -5305,25 +5463,23 @@ private theorem Exp.call_body (call : BodyCall) {T : Type}
           (Kont.body call.result _ fun x s w => exitK call.params s fun fs => finish x fs w) =
         some answer) :
     ∃ res : BodyResult call.result call.params, BodyCallOut call finish answer res := by
-  rcases call with ⟨callees, result, params, fn, body, setting, erases, args, enters, world⟩
-  dsimp only at finish h ⊢
   have hstart :
-    (entryStore params args).cells =
-      (Param.cellsOf params 0 args).cells.reverse ++
-        (Param.targetsOf params args).cells.reverse := by
-    have h2 := Store.revOnto_cells (bs := []) (Param.targetsOf params args) ()
+    (entryStore call.params call.args).cells =
+      (Param.cellsOf call.params 0 call.args).cells.reverse ++
+        (Param.targetsOf call.params call.args).cells.reverse := by
+    have h2 := Store.revOnto_cells (bs := []) (Param.targetsOf call.params call.args) ()
     refine (Store.revOnto_cells _ _).trans ?_
     rw [h2]
     simp [List.reverseAux_eq, Store.cells]
   obtain ⟨out, ev⟩ :=
-    body.sound setting erases.joins
-      ⟨_, entryStore params args, _, answer, ⟨_, world, 0⟩, hstart.symm⟩ h
+    call.body.sound call.setting call.erases.joins
+      ⟨_, entryStore call.params call.args, _, answer, ⟨_, call.world, 0⟩, hstart.symm⟩ h
   rcases out with ⟨sig, stO⟩
   obtain ⟨s', reach⟩ := ev.reaches
   obtain ⟨P, R, rfl⟩ := Store.revOnto_surj _ s'
   obtain ⟨Tg, _, rfl⟩ := Store.revOnto_surj _ R
   have hfin :=
-    finalValues_params stO params 0 Tg erases.wf fun j hj => by
+    finalValues_params stO call.params 0 Tg call.erases.wf fun j hj => by
       rw [Nat.zero_add]
       refine cellAt_targets (P := P.cells) ?_ j hj
       refine reach.cellsEq.trans ((Store.revOnto_cells P _).trans ?_)
@@ -5335,9 +5491,10 @@ private theorem Exp.call_body (call : BodyCall) {T : Type}
     first
     | ( obtain ⟨x, rfl, hx⟩ := ht
         simp only [exitK, Store.unrevK_revOnto] at hx
-        refine ⟨⟨x, Param.finalsOf params Tg, stO.world⟩, ?_, ev.worldEq, Option.some.inj hx⟩
-        simp only [Core.Fn.meaning, erases.sig, entryCells_params params args 0 erases.wf enters,
-          erases.erasure, ev.evalEq, hfin, Core.Signal.result])
+        refine ⟨⟨x, Param.finalsOf call.params Tg, stO.world⟩, ?_, ev.worldEq, Option.some.inj hx⟩
+        simp only [Core.Fn.meaning, call.erases.sig,
+          entryCells_params call.params call.args 0 call.erases.wf call.enters, call.erases.erasure,
+          ev.evalEq, hfin, Core.Signal.result])
     | cases ht
 
 /-- Inputs for proving width-fitting preservation on a whole function body via
