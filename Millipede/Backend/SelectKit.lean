@@ -34,7 +34,8 @@ public inductive Spot (R : Type) where
   deriving DecidableEq, Repr, Inhabited
 
 /-- An immediate as a word of `wordBits` bits. -/
-@[expose] public def wordOf (value : Nat) (wordBits : Nat := 64) : Nat :=
+@[expose]
+public def wordOf (value : Nat) (wordBits : Nat := 64) : Nat :=
   value % 2 ^ wordBits
 
 /-- A source brought into a register: the code that loads it and the register. This is data. -/
@@ -45,7 +46,8 @@ public structure InReg (R I : Type) where
   reg : R
 
 /-- Whether a spot is the register `r`. -/
-@[expose] public def Spot.isReg {R : Type} [DecidableEq R] (r : R) : Spot R → Bool
+@[expose]
+public def Spot.isReg {R : Type} [DecidableEq R] (r : R) : Spot R → Bool
   | .reg r' => r' == r
   | .slot _ => false
 
@@ -72,22 +74,26 @@ namespace SelCtx
 variable {R : Type}
 
 /-- The spot of a Lin location: its register, or its spill slot in the frame. -/
-@[expose] public def spot (ctx : SelCtx R) : Loc R → Spot R
+@[expose]
+public def spot (ctx : SelCtx R) : Loc R → Spot R
   | .reg r => .reg r
   | .stack n => .slot (ctx.frame.spillOffset n)
 
 /-- The source of a Lin operand. -/
-@[expose] public def src (ctx : SelCtx R) : Lin.Operand (Loc R) → Src (Spot R)
+@[expose]
+public def src (ctx : SelCtx R) : Lin.Operand (Loc R) → Src (Spot R)
   | .loc l => .loc (ctx.spot l)
   | .imm value => .imm value
 
 /-- Whether a pattern at `pc` that writes `dst` must give back register `r`: `r` is live after the
 instruction and is not its destination. -/
-@[expose] public def keeps [DecidableEq R] (ctx : SelCtx R) (pc : Nat) (dst : Spot R) (r : R) : Bool :=
+@[expose]
+public def keeps [DecidableEq R] (ctx : SelCtx R) (pc : Nat) (dst : Spot R) (r : R) : Bool :=
   ctx.live.liveAfterAt pc (ctx.regNum r) && !dst.isReg r
 
 /-- A refusal that names the function. -/
-@[expose] public def refuse {α : Type} (ctx : SelCtx R) (what : String) : Except String α :=
+@[expose]
+public def refuse {α : Type} (ctx : SelCtx R) (what : String) : Except String α :=
   .error s!"select: function {ctx.name}: {what}"
 
 end SelCtx
@@ -106,11 +112,13 @@ namespace MoveKit
 variable {R I : Type} [DecidableEq R] (kit : MoveKit R I)
 
 /-- The machine code of a sequence of moves. -/
-@[expose] public def movesCode (moves : List (Move (Spot R))) : List I :=
+@[expose]
+public def movesCode (moves : List (Move (Spot R))) : List I :=
   moves.flatMap fun move => kit.moveTo move.dst move.src
 
 /-- Whether a spot is one of the scratch registers. -/
-@[expose] public def isScratch : Spot R → Bool
+@[expose]
+public def isScratch : Spot R → Bool
   | .reg r => kit.conv.scratch.contains r
   | .slot _ => false
 
@@ -118,7 +126,8 @@ variable {R I : Type} [DecidableEq R] (kit : MoveKit R I)
 after dropping the moves of a spot to itself. It refuses moves with a repeated destination or that
 name a scratch register, and when `temp` is `moveScratch` it refuses a destination in memory,
 because a move into a frame word would then overwrite the word that breaks a cycle. -/
-@[expose] public def parallelMove (temp : R) (moves : List (Move (Spot R))) : Except String (List I) :=
+@[expose]
+public def parallelMove (temp : R) (moves : List (Move (Spot R))) : Except String (List I) :=
   let moves := moves.filter fun move => !move.src.reads move.dst
   if !allDistinct (moves.map (·.dst)) then .error "select: two moves write one location"
   else
@@ -144,7 +153,9 @@ because a move into a frame word would then overwrite the word that breaks a cyc
 end MoveKit
 
 /-- The moves of sources to registers, in order, as far as both lists go. -/
-@[expose] public def regMoves {R : Type} (regs : List R) (srcs : List (Src (Spot R))) : List (Move (Spot R)) :=
+@[expose]
+public def regMoves {R : Type} (regs : List R) (srcs : List (Src (Spot R))) :
+    List (Move (Spot R)) :=
   (regs.zip srcs).map fun (r, src) => { dst := .reg r, src }
 
 /-- What a target supplies to selection: its moves, convention and frame, its scratch registers,
@@ -186,15 +197,17 @@ public structure SelKit (R I : Type) extends MoveKit R I where
   jnz : Src (Spot R) → Nat → List I
   /-- the pattern of a jump to a label when a comparison holds -/
   jcmp : Lin.Cmp → Src (Spot R) → Src (Spot R) → Nat → List I
-  /-- a label, and a jump to it -/
+  /-- a label -/
   label : Nat → I
+  /-- a jump to a label -/
   jmp : Nat → I
   /-- the call of a symbol -/
   call : String → I
   /-- the code that puts a system call's number and arguments where the trap reads them -/
   syscallSetup : SelCtx R → List (Src (Spot R)) → Except String (List I)
-  /-- the trap of a system call, and the code that moves its result to `resultScratch` -/
+  /-- the trap of a system call -/
   trap : I
+  /-- the code that moves a system call result to `resultScratch` -/
   trapPost : List I
   /-- the head of the prologue: save the frame record and the callee-saved registers the function
   writes, and reserve the frame -/
@@ -211,25 +224,29 @@ namespace SelKit
 variable {R I : Type} [DecidableEq R] (kit : SelKit R I)
 
 /-- The register a pattern computes in: the destination's, or `resultScratch` for one in memory. -/
-@[expose] public def resultReg : Spot R → R
+@[expose]
+public def resultReg : Spot R → R
   | .reg r => r
   | .slot _ => kit.resultScratch
 
 /-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
-@[expose] public def finish (dst : Spot R) : List I :=
+@[expose]
+public def finish (dst : Spot R) : List I :=
   kit.moveTo dst (.loc (.reg (kit.resultReg dst)))
 
 /-- Store the call arguments past the argument registers `regs` to the outgoing argument words at
 the bottom of the frame. Every source is read before any argument register is written. -/
-@[expose] public def stackArgCode (regs : List R) (args : List (Src (Spot R))) : List I :=
+@[expose]
+public def stackArgCode (regs : List R) (args : List (Src (Spot R))) : List I :=
   ((args.drop regs.length).zipIdx).flatMap fun (src, i) =>
     kit.moveTo (.slot (kit.frameConv.wordBytes * i)) src
 
 /-- The pattern of a call: the stack arguments, the register arguments as one parallel move, the
 call, and the results as another. It refuses results that name one location twice, whose words a
 parallel move cannot both place. -/
-@[expose] public def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dsts : List (Spot R)) :
-    Except String (List I) := do
+@[expose]
+public def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R)))
+    (dsts : List (Spot R)) : Except String (List I) := do
   if dsts.length > kit.conv.results.length then
     ctx.refuse s!"a call of {sym} with {dsts.length} result words"
   if !allDistinct dsts then
@@ -245,7 +262,8 @@ whose convention passes that pointer otherwise or does not return it: the argume
 registers `regs` stored to the stack, the others moved at once to those registers, and the call.
 The caller does not read the pointer back, because it addresses the result in its own frame, so
 the pattern refuses a destination that is live after the call. -/
-@[expose] public def selectCallHidden (ctx : SelCtx R) (pc : Nat) (regs : List R) (sym : String)
+@[expose]
+public def selectCallHidden (ctx : SelCtx R) (pc : Nat) (regs : List R) (sym : String)
     (args : List (Src (Spot R))) (dsts : List (Loc R)) : Except String (List I) := do
   if dsts.any fun dst => ctx.live.liveAfterAt pc (Backend.locIndex kit.regNum kit.regCount dst) then
     ctx.refuse s!"a call of {sym} whose hidden result pointer is read after it"
@@ -254,7 +272,8 @@ the pattern refuses a destination that is live after the call. -/
 
 /-- The pattern of a call: a call of a function whose result goes through a hidden pointer as the
 convention's `hiddenArgs` says, when it says so, and otherwise an ordinary call. -/
-@[expose] public def selectCallAt (ctx : SelCtx R) (pc : Nat) (sym : String) (args : List (Src (Spot R)))
+@[expose]
+public def selectCallAt (ctx : SelCtx R) (pc : Nat) (sym : String) (args : List (Src (Spot R)))
     (dsts : List (Loc R)) : Except String (List I) :=
   match kit.conv.hiddenArgs with
   | some regs =>
@@ -264,17 +283,20 @@ convention's `hiddenArgs` says, when it says so, and otherwise an ordinary call.
 
 /-- The registers a system call pattern overwrites and must give back: those of `saveOrder` that
 are live after the instruction, except the destination. -/
-@[expose] public def syscallKept (ctx : SelCtx R) (pc : Nat) (dst : Spot R) : List R :=
+@[expose]
+public def syscallKept (ctx : SelCtx R) (pc : Nat) (dst : Spot R) : List R :=
   kit.saveOrder.filter (ctx.keeps pc dst)
 
 /-- The offset of the save slot of a register of `saveOrder`. -/
-@[expose] public def saveOffset (ctx : SelCtx R) (r : R) : Nat :=
+@[expose]
+public def saveOffset (ctx : SelCtx R) (r : R) : Nat :=
   ctx.frame.saveOffset (kit.saveOrder.idxOf r)
 
 /-- The pattern of a system call. The registers it overwrites that are live after it go to their
 save slots, the number and arguments go where the trap reads them, and after the trap the result
 goes to the destination while the saved registers come back. -/
-@[expose] public def selectSyscall (ctx : SelCtx R) (pc : Nat) (args : List (Src (Spot R))) (dst : Spot R) :
+@[expose]
+public def selectSyscall (ctx : SelCtx R) (pc : Nat) (args : List (Src (Spot R))) (dst : Spot R) :
     Except String (List I) := do
   let kept := kit.syscallKept ctx pc dst
   let setup ← kit.syscallSetup ctx args
@@ -286,14 +308,16 @@ goes to the destination while the saved registers come back. -/
       kit.moveTo dst (.loc (.reg kit.resultScratch))
 
 /-- A return: the results to the result registers as one parallel move, then the epilogue. -/
-@[expose] public def selectRet (ctx : SelCtx R) (vals : List (Src (Spot R))) : Except String (List I) := do
+@[expose]
+public def selectRet (ctx : SelCtx R) (vals : List (Src (Spot R))) : Except String (List I) := do
   if vals.length > kit.conv.results.length then
     ctx.refuse s!"a return of {vals.length} words"
   let code ← kit.parallelMove kit.temp (regMoves kit.conv.results vals)
   return code ++ kit.leave ctx.frame ++ [kit.ret]
 
 /-- The pattern of the Lin instruction at index `pc`. -/
-@[expose] public def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except String (List I)
+@[expose]
+public def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except String (List I)
   | .mov dst src => .ok (kit.moveTo (ctx.spot dst) (ctx.src src))
   | .bin dst op lhs rhs => .ok (kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
   | .frameAddr dst offset => kit.frameAddr ctx (ctx.spot dst) (ctx.frame.dataOffset + offset)
@@ -316,7 +340,8 @@ goes to the destination while the saved registers come back. -/
   | .tick _ => .ok []
 
 /-- Select every instruction of a code list whose first instruction has index `pc`. -/
-@[expose] public def selectCode (ctx : SelCtx R) : Nat → List (Lin.Instr (Loc R)) → Except String (List I)
+@[expose]
+public def selectCode (ctx : SelCtx R) : Nat → List (Lin.Instr (Loc R)) → Except String (List I)
   | _, [] => .ok []
   | pc, instr :: rest => do
     let code ← kit.selectInstr ctx pc instr
@@ -325,19 +350,23 @@ goes to the destination while the saved registers come back. -/
 
 /-- The sources the parameter words arrive in: the first in the argument registers `regs`, the
 rest in the caller's outgoing argument words above the frame record. -/
-@[expose] public def paramSources (regs : List R) (frame : Frame R) (count : Nat) : List (Src (Spot R)) :=
+@[expose]
+public def paramSources (regs : List R) (frame : Frame R) (count : Nat) : List (Src (Spot R)) :=
   (List.range count).map fun i =>
     if h : i < regs.length then .loc (.reg regs[i])
     else .loc (.slot (frame.incomingOffset (i - regs.length)))
 
 /-- The moves of the parameter words, which arrive in the argument registers `regs` and above the
 frame record, to their spots. -/
-@[expose] public def paramMoves (regs : List R) (frame : Frame R) (params : List (Spot R)) : List (Move (Spot R)) :=
+@[expose]
+public def paramMoves (regs : List R) (frame : Frame R) (params : List (Spot R)) :
+    List (Move (Spot R)) :=
   (params.zip (paramSources regs frame params.length)).map fun (dst, src) => { dst, src }
 
 /-- The prologue: its head, then the parameter words moved to their Lin locations at once. It
 refuses parameters that name one location twice, whose words a parallel move cannot all place. -/
-@[expose] public def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) := do
+@[expose]
+public def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) := do
   if !allDistinct params then
     ctx.refuse "a parameter location named twice"
   let paramCode ←
@@ -345,22 +374,26 @@ refuses parameters that name one location twice, whose words a parallel move can
   return kit.enter ctx.frame ++ paramCode
 
 /-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
-@[expose] public def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
+@[expose]
+public def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
   | .reg r => kit.conv.allocatable.contains r
   | .stack n => n < fn.stackSlots
 
 /-- The labels a Lin instruction defines or jumps to. -/
-@[expose] public def instrLabels : Lin.Instr (Loc R) → List Nat
+@[expose]
+public def instrLabels : Lin.Instr (Loc R) → List Nat
   | .label l | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
   | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
     .call .. | .syscall .. | .ret _ | .tick _ => []
 
 /-- The number liveness gives a location. -/
-@[expose] public def locIndex : Loc R → Nat :=
+@[expose]
+public def locIndex : Loc R → Nat :=
   Backend.locIndex kit.regNum kit.regCount
 
 /-- The selection context of a Lin function: its frame, liveness and first unused label. -/
-@[expose] public def ctxOf [BEq R] (fn : Lin.Fn (Loc R)) : SelCtx R :=
+@[expose]
+public def ctxOf [BEq R] (fn : Lin.Fn (Loc R)) : SelCtx R :=
   { name := fn.name, frame := Frame.layout kit.frameConv fn, regNum := kit.regNum,
     live := LiveInfo.ofFn kit.locIndex fn,
     freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1, hiddenResult := fn.hiddenResult,
@@ -368,7 +401,8 @@ refuses parameters that name one location twice, whose words a parallel move can
 
 /-- Select a Lin function: check its locations, result words, frame and liveness, and emit its
 prologue and the pattern of each instruction. -/
-@[expose] public def select [Repr R] (fn : Lin.Fn (Loc R)) : Except String (List I) := do
+@[expose]
+public def select [Repr R] (fn : Lin.Fn (Loc R)) : Except String (List I) := do
   let ctx := kit.ctxOf fn
   if let some loc := (locsOf fn).find? (!kit.locOk fn ·) then
     ctx.refuse s!"the location {repr loc}, which is reserved or outside the spill slots"
@@ -387,8 +421,8 @@ prologue and the pattern of each instruction. -/
   return prologueCode ++ bodyCode
 
 /-- Helper for `SelKit.maxInstrLen`: the largest pattern length among `code`, starting at `pc`. -/
-@[expose] public def maxInstrLenGo [BEq R] (ctx : SelCtx R) (pc : Nat) :
-    List (Lin.Instr (Loc R)) → Nat
+@[expose]
+public def maxInstrLenGo [BEq R] (ctx : SelCtx R) (pc : Nat) : List (Lin.Instr (Loc R)) → Nat
   | [] => 0
   | instr :: rest =>
     let len :=
@@ -399,16 +433,21 @@ prologue and the pattern of each instruction. -/
 
 /-- The largest number of machine instructions `selectInstr` emits for any single Lin instruction
 of `fn`, or `0` if selection of an instruction fails. -/
-@[expose] public def maxInstrLen [BEq R] (fn : Lin.Fn (Loc R)) : Nat :=
+@[expose]
+public def maxInstrLen [BEq R] (fn : Lin.Fn (Loc R)) : Nat :=
   kit.maxInstrLenGo (kit.ctxOf fn) 0 fn.code
 
-private theorem maxInstrLenGo_ge [BEq R] (ctx : SelCtx R) (base pc : Nat)
-    (code : List (Lin.Instr (Loc R))) (instr : Lin.Instr (Loc R)) (pat : List I)
-    (hget : code[pc]? = some instr) (hsel : kit.selectInstr ctx (base + pc) instr = .ok pat) :
-    pat.length ≤ kit.maxInstrLenGo ctx base code := by
-  induction code generalizing base pc with
-  | nil => cases hget
+private theorem maxInstrLenGo_ge [BEq R] (ctx : SelCtx R) (code : List (Lin.Instr (Loc R))) :
+    ∀ (base pc : Nat) (instr : Lin.Instr (Loc R)) (pat : List I),
+      code[pc]? = some instr →
+        kit.selectInstr ctx (base + pc) instr = .ok pat →
+        pat.length ≤ kit.maxInstrLenGo ctx base code := by
+  induction code with
+  | nil =>
+    intro base pc instr pat hget
+    cases hget
   | cons head tail ih =>
+    intro base pc instr pat hget hsel
     cases pc with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
@@ -418,16 +457,19 @@ private theorem maxInstrLenGo_ge [BEq R] (ctx : SelCtx R) (base pc : Nat)
       exact Nat.le_max_left _ _
     | succ pc =>
       simp only [List.getElem?_cons_succ] at hget
-      have := ih (base + 1) pc hget (by rw [Nat.add_right_comm]; exact hsel)
-      exact Nat.le_trans this (Nat.le_max_right _ _)
+      have step :=
+        ih (base + 1) pc instr pat hget
+          (by
+            rw [Nat.add_right_comm]
+            exact hsel)
+      exact Nat.le_trans step (Nat.le_max_right _ _)
 
 /-- Every pattern selected for an instruction of `fn` is at most `kit.maxInstrLen fn`
 instructions long. -/
-public theorem maxInstrLen_ge [BEq R] (fn : Lin.Fn (Loc R)) {pc : Nat}
-    {instr : Lin.Instr (Loc R)} {pat : List I} (hget : fn.code[pc]? = some instr)
-    (hsel : kit.selectInstr (kit.ctxOf fn) pc instr = .ok pat) :
-    pat.length ≤ kit.maxInstrLen fn :=
-  kit.maxInstrLenGo_ge (kit.ctxOf fn) 0 pc fn.code instr pat hget (by simpa using hsel)
+public theorem maxInstrLen_ge (fn : Lin.Fn (Loc R)) {pc : Nat} {instr : Lin.Instr (Loc R)}
+    {pat : List I} (hget : fn.code[pc]? = some instr)
+    (hsel : kit.selectInstr (kit.ctxOf fn) pc instr = .ok pat) : pat.length ≤ kit.maxInstrLen fn :=
+  kit.maxInstrLenGo_ge (kit.ctxOf fn) fn.code 0 pc instr pat hget (by simpa using hsel)
 
 end SelKit
 
