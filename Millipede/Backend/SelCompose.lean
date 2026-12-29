@@ -9,8 +9,8 @@ public import Millipede.Backend.SelSyscall
 `Patterns`, by following Lin's run from its entry to its `ret`. The prologue runs by
 `selectEntry`, and `run_composes` answers one Lin instruction at a time with `selectStep`,
 `call_pattern`, `syscall_pattern` or `selectReturn`, keeping the machine at the start of the next
-pattern in agreement with Lin. When a call ends the process at an `exit` while Lin goes on, the run ends early, and
-`run_world` shows that Lin's later steps only add events.
+pattern in agreement with Lin. When a call ends the process at an `exit` while Lin goes on, the
+run ends early, and `run_world` shows that Lin's later steps only add events.
 -/
 
 namespace Millipede.Backend
@@ -26,15 +26,25 @@ private def configWorld {L : Type} {width : Nat} : Lin.Config L width → World
   | .running state => state.world
   | .returned out => out.outcome.world
 
+/-- Parameters of a single Lin step for proving event monotonicity. This is data. -/
+private structure StepWorldCtx (L : Type) (width : Nat) where
+  /-- Lin execution setting -/
+  setting : Lin.Setting L width
+  /-- Lin instruction list -/
+  code : List (Lin.Instr L)
+  /-- Lin state before the step -/
+  state : Lin.State L width
+  /-- resulting Lin configuration -/
+  config : Lin.Config L width
+
 /-- One step of Lin only adds events, when every call of a symbol the code calls does. -/
-private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
-    {code : List (Lin.Instr L)}
+private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {c : StepWorldCtx L width}
     (appends :
-      ∀ sym ∈ callSyms code,
+      ∀ sym ∈ callSyms c.code,
         ∀ world args mem outcome,
-          setting.calls sym world args mem = some outcome → world <+: outcome.world)
-    {state : Lin.State L width} {config : Lin.Config L width}
-    (hstep : Lin.step setting code state = some config) : state.world <+: configWorld config := by
+          c.setting.calls sym world args mem = some outcome → world <+: outcome.world)
+    (hstep : Lin.step c.setting c.code c.state = some c.config) :
+    c.state.world <+: configWorld c.config := by
   unfold Lin.step at hstep
   split at hstep
   · cases hstep
@@ -43,13 +53,23 @@ private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : L
     cases instr <;> simp only [Lin.State.next, Lin.State.jump] at hstep <;>
       (repeat' split at hstep) <;>
       simp only [Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hstep <;>
-      (try obtain ⟨_, _, rfl⟩ := hstep) <;>
-      (try subst hstep) <;>
+      (try
+          obtain ⟨_, _, hc⟩ := hstep
+          rw [← hc]) <;>
+      (try rw [← hstep]) <;>
       first
       | exact List.prefix_refl _
-      | exact appends _ (mem_callSyms found) _ _ _ _ ‹_›
-      | ( obtain ⟨-, _, _, _, _, -, -, world, -⟩ := perform_shape ‹_›
-          exact world ▸ List.prefix_append _ _)
+      |
+        exact
+          appends _ (mem_callSyms found) c.state.world (Lin.Operand.evalList c.state.vals _)
+            c.state.mem _ ‹_›
+      | ( obtain ⟨_, hu⟩ :=
+            perform_unpacked (c :=
+              ⟨c.setting.syscalls, c.setting.oracle, c.state.world, c.state.mem,
+                Lin.Operand.evalList c.state.vals _⟩)
+              ‹_›
+          rw [hu.callShape.worldEq]
+          exact List.prefix_append _ _)
 
 /-- A run of Lin only adds events, when every call of a symbol the code calls does. -/
 private theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
@@ -61,65 +81,282 @@ private theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Li
     ∀ (steps : Nat) (config last : Lin.Config L width),
       Lin.runSteps setting code steps config = some last → configWorld config <+: configWorld last
   | 0, config, _, hrun | _ + 1, config@(.returned _), _, hrun => by
-    simp only [Lin.runSteps, Option.some.injEq] at hrun; exact hrun ▸ List.prefix_refl _
+    simp only [Lin.runSteps, Option.some.injEq] at hrun
+    cases hrun
+    exact List.prefix_refl _
   | steps + 1, .running state, last, hrun => by
-    simp only [Lin.runSteps] at hrun; split at hrun; · cases hrun
-    exact (step_world appends ‹_›).trans (run_world appends steps _ last hrun)
+    simp only [Lin.runSteps] at hrun
+    split at hrun
+    · cases hrun
+    exact
+      (step_world (c := ⟨setting, code, state, _⟩) appends ‹_›).trans
+        (run_world appends steps _ last hrun)
+
+/-- Parameters of a running Lin step for classifying the current instruction. This is data. -/
+private structure RunningStepCtx (L : Type) (wordBits : Nat) where
+  /-- Lin execution setting -/
+  setting : Lin.Setting L wordBits
+  /-- Lin instruction list -/
+  code : List (Lin.Instr L)
+  /-- Lin state before the step -/
+  state : Lin.State L wordBits
+  /-- Lin state after the step -/
+  state' : Lin.State L wordBits
 
 /-- A step of Lin that goes on runs an instruction that neither calls nor returns, a call or a
 system call. -/
 private theorem step_running_kind {L : Type} [DecidableEq L] {wordBits : Nat}
-    {setting : Lin.Setting L wordBits} {code : List (Lin.Instr L)}
-    {state state' : Lin.State L wordBits}
-    (hstep : Lin.step setting code state = some (.running state')) :
-    (code[state.pc]?).any instrStraight = true ∨
-      (∃ sym args dsts cCall, code[state.pc]? = some (.call sym args dsts cCall)) ∨
-      ∃ args dst, code[state.pc]? = some (.syscall args dst) := by
-  unfold Lin.step at hstep; split at hstep; · cases hstep
-  rw [‹code[state.pc]? = some _›]
+    {c : RunningStepCtx L wordBits}
+    (hstep : Lin.step c.setting c.code c.state = some (.running c.state')) :
+    (c.code[c.state.pc]?).any instrStraight = true ∨
+      (∃ sym args dsts cCall, c.code[c.state.pc]? = some (.call sym args dsts cCall)) ∨
+      ∃ args dst, c.code[c.state.pc]? = some (.syscall args dst) := by
+  unfold Lin.step at hstep
+  split at hstep
+  · cases hstep
+  rw [‹c.code[c.state.pc]? = some _›]
   cases ‹Lin.Instr L› <;> simp [instrStraight] at hstep ⊢
 
 /-! ## The run -/
 
-/-- **Lin's run from an agreeing state is the machine's.** From a machine state at the start of
-the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin that
-returns `last` is answered by a run of the machine that returns as `ExitOk` says, or ends the
-process on the way, and keeps the stack pointer in the call's stack, in as many instructions of
-the selected code, twice over, as Lin's run takes steps, plus the steps of the callees it calls,
-which a potential of the code bounds by the cost Lin's run charges. The proof is an induction over
-Lin's steps. -/
-private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
-    (placed : t.SelPlaced image) (run : t.EntryRun) (headed : t.State)
-    (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat)
-    {last out : Lin.Returned t.wordBits}
-    (hleave :
-      Lin.Config.leave (L := Loc t.Reg) (t.dataAddrAt (t.frameOf image.fn) run.sp)
-          (t.frameOf image.fn).dataBytes (.returned last) =
-        .returned out) :
+/-- Outcome of simulating a full Lin run from an agreeing machine state to return or early exit.
+This is proof-only evidence. -/
+private structure RunComposesOut (t : SelTarget) (image : t.SelImage) (run : t.EntryRun)
+    (out : Lin.Returned t.wordBits) (last : Lin.Returned t.wordBits) (count : Nat)
+    (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) (steps : Nat) (final : t.State) :
+    Prop where
+  /-- the machine runs from `mach` to `final` in `steps` steps -/
+  ran : t.stepN image.env steps mach = some final
+  /-- the machine either returns meeting `ExitOk` or exits early with a prefix of `out.outcome` -/
+  outcome :
+    t.ExitOk run.entry run.sp run.retAddr (t.stackNeed image.placement image.fn) run.callerHidden
+        out.outcome final ∨
+      t.ExitedEarly out.outcome final
+  /-- the stack pointer stays within the call's stack throughout the run -/
+  within :
+    t.SpWithin image.env mach steps
+      (run.sp.toNat + t.retBytes - t.stackNeed image.placement image.fn) (run.sp.toNat + t.retBytes)
+  /-- step count is bounded by `2 * maxInstrLen` per Lin step plus potential and cost charges -/
+  stepsLe :
+    ∀ callCost potential perTick perStep,
+      image.CostsLe callCost →
+        Lin.CallsBounded image.fn.code callCost potential perTick perStep →
+        steps + perTick * lin.cost ≤
+          count * (2 * t.kit.maxInstrLen image.fn) + potential lin.pc + perTick * last.cost +
+            perStep * count
+
+/-- Data and proof-only evidence for simulating one running Lin step. This holds both data and
+proof-only evidence. -/
+private structure StepLinIn (t : SelTarget) where
+  /-- selected function image -/
+  image : t.SelImage
+  /-- entry run context -/
+  run : t.EntryRun
+  /-- machine state after the prologue head -/
+  headed : t.State
+  /-- Lin state before the step -/
+  lin : Lin.State (Loc t.Reg) t.wordBits
+  /-- Lin state after the step -/
+  lin' : Lin.State (Loc t.Reg) t.wordBits
+  /-- machine state before the step -/
+  mach : t.State
+  /-- the function image is placed in memory -/
+  placed : t.SelPlaced image
+  /-- the caller stack has enough room for the function and its callees -/
+  room : t.stackNeed image.placement image.fn ≤ run.sp.toNat
+  /-- the machine is at the start of `lin.pc`'s pattern agreeing with `lin` -/
+  at_ :
+    t.AtPattern image
+      (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin mach
+  /-- Lin takes one running step from `lin` to `lin'` -/
+  hstep : Lin.step (run.setting image) image.fn.code lin = some (.running lin')
+
+/-- One running Lin step is simulated by dispatching straight instructions, calls, and system
+calls. -/
+private theorem step_one_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+    (c : StepLinIn t) :
+    ∃ steps mach',
+      t.CallStepDone c.image
+        (c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed)
+        c.lin.pc c.lin' c.mach steps mach' := by
+  let frameAt :=
+    c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed
+  have hroom := c.room
+  have callAt : t.CallStepAt c.image frameAt c.lin c.lin' c.mach :=
+    ⟨c.placed, c.at_, by
+      simp only [frameAt, EntryRun.frameAt]
+      omega, by
+      simp only [frameAt, EntryRun.frameAt]
+      omega, c.run.junk, c.hstep⟩
+  rcases
+    step_running_kind (c := ⟨c.run.setting c.image, c.image.fn.code, c.lin, c.lin'⟩) c.hstep with
+    straight | ⟨sym, args, dsts, cCall, hget⟩ | ⟨args, dst, hget⟩
+  · obtain ⟨mach', steps, reach⟩ :=
+      selectStep laws patterns (c := ⟨c.image, frameAt, c.lin, c.lin', c.mach⟩)
+        ⟨c.placed.selected, c.at_.agrees, straight, c.run.junk, c.hstep⟩
+    have hstepsLe := reach.stepsLe
+    exact
+      Reached.done laws (c :=
+        ⟨c.image, frameAt, c.lin', c.mach, c.mach, mach', 0, t.patternStart c.image.fn c.lin.pc,
+          steps, c.lin.pc⟩)
+        ⟨c.placed,
+          ⟨rfl, SpWithin.zero c.at_.agrees.spIn, c.at_.pc, c.at_.agrees.running, c.at_.codeIn⟩,
+          reach.codeRun, reach.agrees, fun _ _ => by
+          dsimp only at hstepsLe ⊢
+          omega⟩
+  · exact
+      call_pattern laws patterns (c :=
+        ⟨c.image, frameAt, c.lin, c.lin', c.mach, sym, args, dsts, cCall⟩) callAt hget
+  · exact
+      syscall_pattern laws patterns (c := ⟨c.image, frameAt, c.lin, c.lin', c.mach, args, dst⟩)
+        callAt hget
+
+/-- Parameters of a potential drop across one running Lin step. This is data. -/
+private structure PotentialCtx (t : SelTarget) where
+  /-- selected function image -/
+  image : t.SelImage
+  /-- entry run context -/
+  run : t.EntryRun
+  /-- Lin state before the step -/
+  lin : Lin.State (Loc t.Reg) t.wordBits
+  /-- Lin state after the step -/
+  lin' : Lin.State (Loc t.Reg) t.wordBits
+  /-- returned Lin result at the end of the run -/
+  last : Lin.Returned t.wordBits
+  /-- remaining Lin steps from `lin'` to `last` -/
+  count : Nat
+
+/-- Cost-accounting parameters for `Lin.CallsBounded`. This is data. -/
+private structure CostParams where
+  /-- step bound for each callee symbol -/
+  callCost : String → Nat
+  /-- code potential at each Lin PC -/
+  potential : Nat → Nat
+  /-- machine steps charged per Lin tick -/
+  perTick : Nat
+  /-- machine steps charged per Lin step -/
+  perStep : Nat
+
+/-- Along a running Lin step, the code potential drops by the instruction's callee charge plus any
+cost increase, up to `cp.perStep`. -/
+private theorem potential_falls {t : SelTarget} {c : PotentialCtx t}
+    (hstep : Lin.step (c.run.setting c.image) c.image.fn.code c.lin = some (.running c.lin'))
+    (hrun :
+      Lin.runSteps (c.run.setting c.image) c.image.fn.code c.count (.running c.lin') =
+        some (.returned c.last))
+    {cp : CostParams}
+    (bounded : Lin.CallsBounded c.image.fn.code cp.callCost cp.potential cp.perTick cp.perStep) :
+    c.image.callCharge cp.callCost c.lin.pc + cp.potential c.lin'.pc + cp.perTick * c.lin.cost ≤
+      cp.potential c.lin.pc + cp.perTick * c.lin'.cost + cp.perStep := by
+  obtain ⟨instr, hget, hsc⟩ := Lin.step_running hstep
+  have restCost := Lin.runSteps_cost_le c.count c.lin' c.last hrun
+  have hfalls := bounded.falls _ _ hget _ hsc.1 restCost.1
+  simp only [SelImage.callCharge, hget, Option.map_some, Option.getD_some, hsc.2, Nat.mul_add,
+    Nat.mul_comm instr.charge] at hfalls ⊢
+  omega
+
+/-- Parameters fixed across the induction in `run_composes`. This is data. -/
+private structure ComposeCtx (t : SelTarget) where
+  /-- selected function image -/
+  image : t.SelImage
+  /-- entry run context -/
+  run : t.EntryRun
+  /-- machine state after the prologue head -/
+  headed : t.State
+  /-- returned Lin result before leaving the frame -/
+  last : Lin.Returned t.wordBits
+  /-- returned Lin result after leaving the frame -/
+  out : Lin.Returned t.wordBits
+
+/-- Preconditions fixed across the induction in `run_composes`. This is proof-only evidence. -/
+private structure ComposeReq (t : SelTarget) (c : ComposeCtx t) : Prop where
+  /-- the function image is placed in memory -/
+  placed : t.SelPlaced c.image
+  /-- the caller stack has enough room for the function and its callees -/
+  room : t.stackNeed c.image.placement c.image.fn ≤ c.run.sp.toNat
+  /-- leaving the frame turns `c.last` into `c.out` -/
+  hleave :
+    Lin.Config.leave (L := Loc t.Reg) (t.dataAddrAt (t.frameOf c.image.fn) c.run.sp)
+        (t.frameOf c.image.fn).dataBytes (.returned c.last) =
+      .returned c.out
+
+/-- Data and proof-only evidence for closing `run_composes` when one step exits the process early.
+This holds both data and proof-only evidence. -/
+private structure ComposeExitIn (t : SelTarget) where
+  /-- enclosing composition context -/
+  base : ComposeCtx t
+  /-- Lin state before the exiting step -/
+  lin : Lin.State (Loc t.Reg) t.wordBits
+  /-- Lin state after the exiting step -/
+  lin' : Lin.State (Loc t.Reg) t.wordBits
+  /-- machine state before the exiting step -/
+  mach : t.State
+  /-- machine state after the exiting step -/
+  mach' : t.State
+  /-- remaining Lin steps after this step -/
+  count : Nat
+  /-- machine steps taken by this exiting step -/
+  first : Nat
+  /-- enclosing composition preconditions hold -/
+  req : ComposeReq t base
+  /-- Lin steps from `lin` to `lin'` -/
+  hstep : Lin.step (base.run.setting base.image) base.image.fn.code lin = some (.running lin')
+  /-- Lin finishes from `lin'` in `count` steps with `base.last` -/
+  hrun :
+    Lin.runSteps (base.run.setting base.image) base.image.fn.code count (.running lin') =
+      some (.returned base.last)
+  /-- the machine executed the exiting step -/
+  stepDone :
+    t.CallStepDone base.image
+      (base.run.frameAt (t.frameOf base.image.fn) (t.stackNeed base.image.placement base.image.fn)
+        base.headed)
+      lin.pc lin' mach first mach'
+  /-- the machine exited early with `lin'`'s outcome -/
+  exit : t.ExitedEarly ⟨[], lin'.mem, lin'.world⟩ mach'
+
+/-- An early exit during one step closes the composition bound for the full remaining Lin run. -/
+private theorem run_composes_exit {t : SelTarget} (e : ComposeExitIn t) :
+    RunComposesOut t e.base.image e.base.run e.base.out e.base.last (e.count + 1) e.lin e.mach
+      e.first e.mach' := by
+  have restCost := Lin.runSteps_cost_le e.count e.lin' e.base.last e.hrun
+  have world := run_world e.req.placed.callees.appends e.count _ _ e.hrun
+  have hleave := e.req.hleave
+  simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
+  have hworld : e.lin'.world <+: e.base.out.outcome.world := by
+    rw [← hleave]
+    exact world
+  refine
+    ⟨e.stepDone.ran, .inr (e.exit.extend hworld), e.stepDone.within,
+      fun callCost potential perTick perStep le bounded => by
+      have hstepLe := e.stepDone.stepsLe callCost le
+      have hpot :=
+        potential_falls (c := ⟨e.base.image, e.base.run, e.lin, e.lin', e.base.last, e.count⟩)
+          e.hstep e.hrun (cp := ⟨callCost, potential, perTick, perStep⟩) bounded
+      have hcost := Nat.mul_le_mul_left perTick restCost.2
+      dsimp only at hstepLe hpot
+      rw [Nat.succ_mul, Nat.mul_succ]
+      omega⟩
+
+/-- Lin's run from an agreeing state is answered by a run of the machine. From a machine state at
+the start of the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin
+that returns `c.last` is answered by a run of the machine that returns as `ExitOk` says, or ends
+the process on the way, and keeps the stack pointer in the call's stack, in at most twice the
+longest pattern per Lin step plus callee steps bounded by a potential. The proof is an induction
+over Lin's steps. -/
+private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+    {c : ComposeCtx t} (req : ComposeReq t c) :
     ∀ (count : Nat) (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State),
-      t.AtPattern image
-          (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin
-          mach →
-        Lin.runSteps (run.setting image) image.fn.code count (.running lin) =
-          some (.returned last) →
-        ∃ steps final,
-          t.stepN image.env steps mach = some final ∧
-            (t.ExitOk run.entry run.sp run.retAddr (t.stackNeed image.placement image.fn)
-                run.callerHidden out.outcome final ∨
-              t.ExitedEarly out.outcome final) ∧
-            t.SpWithin image.env mach steps
-              (run.sp.toNat + t.retBytes - t.stackNeed image.placement image.fn)
-              (run.sp.toNat + t.retBytes) ∧
-            ∀ callCost potential perTick perStep,
-              image.CostsLe callCost →
-                Lin.CallsBounded image.fn.code callCost potential perTick perStep →
-                steps + perTick * lin.cost ≤
-                  count * (2 * t.kit.maxInstrLen image.fn) + potential lin.pc +
-                    perTick * last.cost + perStep * count := by
+      t.AtPattern c.image
+          (c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed)
+          lin mach →
+        Lin.runSteps (c.run.setting c.image) c.image.fn.code count (.running lin) =
+          some (.returned c.last) →
+        ∃ steps final, RunComposesOut t c.image c.run c.out c.last count lin mach steps final := by
   intro count
   induction count with
   | zero =>
-    intro lin mach _ hrun; simp [Lin.runSteps] at hrun
+    intro lin mach _ hrun
+    simp [Lin.runSteps] at hrun
   | succ count ih =>
     intro lin mach at_ hrun
     simp only [Lin.runSteps] at hrun
@@ -127,68 +364,46 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
     · cases hrun
     rename_i config hstep
     cases config with
-    | returned returned =>
-      -- the `ret`: the epilogue returns to the caller
+    | returned
+      returned =>
       simp only [Lin.runSteps_returned, Option.some.injEq, Lin.Config.returned.injEq] at hrun
       subst hrun
-      obtain ⟨steps, final, stepsLe, hsteps, within, exit⟩ :=
-        selectReturn laws patterns image placed run (t.stackNeed image.placement image.fn) headed
-          at_ (by rw [hstep, Option.map_some, hleave])
+      obtain ⟨steps, final, retOut⟩ :=
+        selectReturn laws patterns (c :=
+          ⟨c.image, c.run, t.stackNeed c.image.placement c.image.fn, c.headed, lin, mach, c.out⟩)
+          ⟨req.placed, at_, by rw [hstep, Option.map_some, req.hleave]⟩
       obtain ⟨-, -, costIs⟩ := Lin.step_returned hstep
-      exact ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by rw [costIs, Nat.succ_mul]; omega⟩
-    | running lin' =>
-      -- the machine answers Lin's step, reaching the next pattern or ending the process
-      obtain ⟨first, mach', ran, within, next, firstLe⟩ :
-        ∃ steps mach',
-          t.CallStepDone image
-            (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin.pc
-            lin' mach steps mach' :=
-        by
-        have callAt : t.CallStepAt image _ lin lin' mach :=
-          ⟨placed, at_, by simp only [EntryRun.frameAt]; omega,
-            by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
-        rcases step_running_kind hstep with straight | ⟨_, _, _, _, hget⟩ | ⟨_, _, hget⟩
-        · obtain ⟨mach', steps, stepsLe, codeRun, agrees'⟩ :=
-            selectStep laws patterns image _ run.junk placed.selected at_.agrees straight hstep
-          exact
-            Reached.done laws placed
-              ⟨rfl, SpWithin.zero at_.agrees.spIn, at_.pc, at_.agrees.running, at_.codeIn⟩ codeRun
-              agrees' (fun _ _ => by omega)
-        · exact call_pattern laws patterns callAt hget
-        · exact syscall_pattern laws patterns callAt hget
-      -- the potential falls along the instruction by its callee's cost, up to its charge
-      obtain ⟨instr, hget, succ, costIs⟩ := Lin.step_running hstep
-      have restCost := Lin.runSteps_cost_le count lin' last hrun
-      have falls :
-        ∀ callCost potential perTick perStep,
-          Lin.CallsBounded image.fn.code callCost potential perTick perStep →
-            image.callCharge callCost lin.pc + potential lin'.pc + perTick * lin.cost ≤
-              potential lin.pc + perTick * lin'.cost + perStep := by
-        intro callCost potential perTick perStep bounded
-        have := bounded.falls _ _ hget _ succ restCost.1
-        simp only [SelImage.callCharge, hget, Option.map_some, Option.getD_some, costIs,
-          Nat.mul_add, Nat.mul_comm instr.charge] at this ⊢
-        omega
-      rcases next with at' | exit
-      · obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ := ih lin' mach' at' hrun
-        exact
-          ⟨first + rest, final, by rw [stepN_add, ran, Option.bind_some]; exact hrest, hend,
-            within.append ran withinRest, fun callCost potential perTick perStep le bounded => by
-            have := firstLe callCost le
-            have := restLe callCost potential perTick perStep le bounded
-            have := falls callCost potential perTick perStep bounded
-            rw [Nat.succ_mul, Nat.mul_succ]; omega⟩
-      · -- Lin goes on after the exit, and only adds events
-        have world := run_world placed.callees.appends count _ _ hrun
-        simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
-        subst hleave
-        exact
-          ⟨first, mach', ran, .inr (exit.extend world), within,
+      have hstepsLe := retOut.stepsLe
+      exact
+        ⟨steps, final, retOut.ran, .inl retOut.exitOk, retOut.within,
+          fun callCost potential perTick perStep _ _ => by
+          dsimp only at hstepsLe
+          rw [costIs, Nat.succ_mul]
+          omega⟩
+    | running
+      lin' =>
+      obtain ⟨first, mach', stepDone⟩ :=
+        step_one_lin laws patterns
+          ⟨c.image, c.run, c.headed, lin, lin', mach, req.placed, req.room, at_, hstep⟩
+      rcases stepDone.outcome with at' | exit
+      · obtain ⟨rest, final, restOut⟩ := ih lin' mach' at' hrun
+        refine
+          ⟨first + rest, final, by
+            rw [stepN_add, stepDone.ran, Option.bind_some]
+            exact restOut.ran, restOut.outcome, stepDone.within.append stepDone.ran restOut.within,
             fun callCost potential perTick perStep le bounded => by
-            have := firstLe callCost le
-            have := falls callCost potential perTick perStep bounded
-            have := Nat.mul_le_mul_left perTick restCost.2
-            rw [Nat.succ_mul, Nat.mul_succ]; omega⟩
+            have hstepLe := stepDone.stepsLe callCost le
+            have hrestLe := restOut.stepsLe callCost potential perTick perStep le bounded
+            have hpot :=
+              potential_falls (c := ⟨c.image, c.run, lin, lin', c.last, count⟩) hstep hrun (cp :=
+                ⟨callCost, potential, perTick, perStep⟩) bounded
+            dsimp only at hstepLe hrestLe hpot
+            rw [Nat.succ_mul, Nat.mul_succ]
+            omega⟩
+      · exact
+          ⟨first, mach',
+            run_composes_exit
+              ⟨c, lin, lin', mach, mach', count, first, req, hstep, hrun, stepDone, exit⟩⟩
 
 end SelTarget
 
@@ -204,47 +419,64 @@ public theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns :
     t.SelectCorrectWithin := by
   intro fn instrs asm env placement bytes calls cost linSteps ticks hsel hasm haligned hpatch hpiece
     hcallees entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨junk, out, hrun, -, rfl, ticksLe⟩ := hmeaning
+  obtain ⟨junk, out, hm⟩ := hmeaning
+  have hrun := hm.1
+  have hout := hm.2.2.1
+  have ticksLe := hm.2.2.2
+  subst hout
   let image : t.SelImage := ⟨fn, instrs, asm, env, placement, calls, cost⟩
   let run : t.EntryRun := ⟨entry, sp, retAddr, args, hidden, junk⟩
   have placed : t.SelPlaced image := ⟨hsel, hasm, haligned, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
   -- Lin's run from its entry
   simp only [Lin.Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrun
-  obtain ⟨lin, hlin, config, hconfig, hleave⟩ := hrun
+  obtain ⟨lin, hlin, hr⟩ := hrun
+  obtain ⟨config, hconfig, hleave⟩ := hr
   cases config with
   | running _ => simp [Lin.Config.leave] at hleave
   | returned last =>
     -- the prologue, from the function's address
-    obtain ⟨headed, mach, prologueSteps, prologueLe, prologue, agrees⟩ :=
-      SelTarget.selectEntry laws patterns image run (t.stackNeed placement fn) hsel
-        (Nat.le_add_right _ _) (addr := placement.codeBase) ⟨hentry, hview, hdefined⟩ hlin
-    obtain ⟨first, firstLe, hfirst, withinFirst⟩ :=
-      prologue.machine laws (placed.placedIn hcode) hentry.running agrees.spIn
+    obtain ⟨headed, mach, he⟩ :=
+      SelTarget.selectEntry laws patterns (c :=
+        ⟨image, run, t.stackNeed placement fn, placement.codeBase, linMem, lin⟩)
+        ⟨hsel, Nat.le_add_right _ _, ⟨hentry, hview, hdefined⟩, hlin⟩
+    obtain ⟨prologueSteps, entOut⟩ := he
+    let site : t.MachineSite :=
+      ⟨env, placement, instrs, asm, sp.toNat + t.retBytes - t.stackNeed placement fn,
+        sp.toNat + t.retBytes⟩
+    obtain ⟨first, machRun⟩ :=
+      SelTarget.CodeStepsIn.machine laws (site := site)
+        ⟨entOut.codeSteps, placed.placedIn hcode, hentry.running, entOut.agrees.spIn⟩
+    have hfirst := machRun.ran
+    have withinFirst := machRun.within
+    have firstLe := machRun.stepsLe
+    have prologueLe := entOut.stepsLe
     rw [show SelTarget.codeAddr placement asm 0 t.wordBits = t.pc entry by
         rw [hentry.pc, SelTarget.codeAddr, laws.offset_zero _ _ hasm, Nat.add_zero],
       laws.withPc_pc] at hfirst withinFirst
     -- the body, from Lin's first instruction
-    obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ :=
-      SelTarget.run_composes laws patterns image placed run headed hentry.stackRoom.1 hleave
-        linSteps lin _
+    have pcIs : lin.pc = 0 := (SelTarget.fn_entry_some (c := ⟨_, _, _, _, _, lin⟩) hlin).pc
+    obtain ⟨rest, final, compOut⟩ :=
+      SelTarget.run_composes laws patterns (c := ⟨image, run, headed, last, out⟩)
+        ⟨placed, hentry.stackRoom.1, hleave⟩ linSteps lin _
         ⟨((placed.placedIn hcode).of_kept (SelTarget.MemKept.of_stepN laws first hfirst)).codeIn,
-          agrees.withPc laws _, by
-          rw [laws.pc_withPc, (SelTarget.fn_entry_some hlin).2.1]; rfl⟩
+          entOut.agrees.withPc laws (a := ⟨_, _, _, _⟩) _, by
+          rw [laws.pc_withPc, pcIs]
+          rfl⟩
         hconfig
     exact
       ⟨first + rest, final, by
-        rw [SelTarget.stepN_add, hfirst, Option.bind_some]; exact hrest, hend,
-        withinFirst.append hfirst withinRest, fun callCost potential perTick perStep le bounded =>
-        by
-        have rest := restLe callCost potential perTick perStep le bounded
-        dsimp only [image] at rest prologueLe
-        have pcIs : lin.pc = 0 := (SelTarget.fn_entry_some hlin).2.1
+        rw [SelTarget.stepN_add, hfirst, Option.bind_some]
+        exact compOut.ran, compOut.outcome, withinFirst.append hfirst compOut.within,
+        fun callCost potential perTick perStep le bounded => by
+        have restBound := compOut.stepsLe callCost potential perTick perStep le bounded
+        dsimp only [image] at restBound prologueLe
         simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
-        have : perTick * last.cost ≤ perTick * ticks :=
+        have htick : perTick * last.cost ≤ perTick * ticks :=
           Nat.mul_le_mul_left _
             (by
-              rw [← hleave] at ticksLe; exact ticksLe)
-        rw [pcIs] at rest
+              rw [← hleave] at ticksLe
+              exact ticksLe)
+        rw [pcIs] at restBound
         have := Nat.mul_le_mul_left 2 prologueLe
         omega⟩
 
@@ -253,7 +485,8 @@ accepts a Lin function and the assembler assembles its instructions, the patched
 executable memory realise the function's Lin meaning, with the stack `stackNeed` gives, provided
 the symbols its calls name realise theirs. It is `select_correct_within` without the bound on
 steps. -/
-public theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) : t.SelectCorrect :=
+public theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
+    t.SelectCorrect :=
   (select_correct_within t laws patterns).selectCorrect
 
 end Millipede.Backend

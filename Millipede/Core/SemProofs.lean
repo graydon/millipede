@@ -50,75 +50,175 @@ private theorem Exp.iterate_extends {small large : Nat → State → Option Outc
     cases hs : small counter st with
     | none => simp [hs] at h
     | some o =>
-      rw [sub _ _ _ hs]; rw [hs] at h
+      rw [sub _ _ _ hs]
+      rw [hs] at h
       obtain ⟨signal, st'⟩ := o
       cases signal <;> simp only at h ⊢ <;>
         first
         | exact h
         | exact Exp.iterate_extends sub count (counter + 1) st' out h
 
+/-- Inputs to one `Ctx.call` invocation. This is data. -/
+private structure CallInput where
+  /-- the callee invoked by the call -/
+  callee : Callee
+  /-- the callee signature -/
+  sig : Sig
+  /-- the argument values passed to the callee -/
+  passed : List Val
+  /-- the world before the call -/
+  world : World
+
 /-- A call in an environment that gives the callee's results gives the same result. -/
-private theorem Ctx.call_extends {ctx : Ctx} {larger : Env} {callee : Callee} {sig : Sig}
-    {passed : List Val} {world : World} {r : CallResult}
+private theorem Ctx.call_extends {ctx : Ctx} {larger : Env} {call : CallInput} {r : CallResult}
     (ext :
       ∀ sym,
-        callee = .fn sym →
+        call.callee = .fn sym →
           ∀ args world r, ctx.env sym args world = some r → larger sym args world = some r)
-    (called : ctx.call callee sig passed world = some r) :
-    ({ ctx with env := larger } : Ctx).call callee sig passed world = some r := by
-  cases callee <;>
-    first
-    | exact ext _ rfl _ _ _ called
-    | exact called
+    (called : ctx.call call.callee call.sig call.passed call.world = some r) :
+    ({ ctx with env := larger } : Ctx).call call.callee call.sig call.passed call.world =
+      some r := by
+  cases h : call.callee
+  · rw [h] at called
+    exact ext _ h _ _ _ called
+  · rw [h] at called
+    exact called
+  · rw [h] at called
+    exact called
+
+/-- A context together with a larger environment that extends it. This is data. -/
+private structure EnvPair where
+  /-- the original evaluation context -/
+  ctx : Ctx
+  /-- the extended callee environment -/
+  larger : Env
+
+/-- Evaluating a `letIn` extends to a larger environment when its bound and body expressions do. -/
+private theorem Exp.eval_extends_letIn {pair : EnvPair} {node : LetArgs} {ev : EvalRun}
+    (ihBound :
+      ∀ o,
+        node.bound.eval pair.ctx ev.st.tick = some o →
+          node.bound.eval { pair.ctx with env := pair.larger } ev.st.tick = some o)
+    (ihBody :
+      ∀ s o,
+        node.body.eval pair.ctx s = some o →
+          node.body.eval { pair.ctx with env := pair.larger } s = some o)
+    (h : (Exp.letIn node.ty node.bound node.body).eval pair.ctx ev.st = some ev.out) :
+    (Exp.letIn node.ty node.bound node.body).eval { pair.ctx with env := pair.larger } ev.st =
+      some ev.out := by
+  obtain ⟨st, out⟩ := ev
+  simp only [Exp.eval] at h ⊢
+  cases hb : node.bound.eval pair.ctx st.tick with
+  | none => simp [hb] at h
+  | some o =>
+    rw [ihBound o hb]
+    rw [hb] at h
+    obtain ⟨signal, st'⟩ := o
+    cases signal <;> try exact h
+    obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact Option.map_eq_some_iff.mpr ⟨o', ihBody _ _ ran, rfl⟩
+
+/-- Evaluating a sequence extends to a larger environment when both parts extend. -/
+private theorem Exp.eval_extends_seq {pair : EnvPair} {node : SeqArgs} {ev : EvalRun}
+    (ihFirst :
+      ∀ o,
+        node.first.eval pair.ctx ev.st.tick = some o →
+          node.first.eval { pair.ctx with env := pair.larger } ev.st.tick = some o)
+    (ihSecond :
+      ∀ s o,
+        node.second.eval pair.ctx s = some o →
+          node.second.eval { pair.ctx with env := pair.larger } s = some o)
+    (h : (Exp.seq node.first node.second).eval pair.ctx ev.st = some ev.out) :
+    (Exp.seq node.first node.second).eval { pair.ctx with env := pair.larger } ev.st =
+      some ev.out := by
+  simp only [Exp.eval] at h ⊢
+  cases hb : node.first.eval pair.ctx ev.st.tick with
+  | none => simp [hb] at h
+  | some o =>
+    rw [ihFirst o hb]
+    rw [hb] at h
+    obtain ⟨signal, st'⟩ := o
+    cases signal <;>
+      first
+      | exact h
+      | exact ihSecond st' ev.out h
+
+/-- Evaluating a loop extends to a larger environment when its body extends. -/
+private theorem Exp.eval_extends_loop {pair : EnvPair} {lp : LoopArgs} {st : State} {out : Outcome}
+    (ih :
+      ∀ s o,
+        lp.body.eval pair.ctx s = some o →
+          lp.body.eval { pair.ctx with env := pair.larger } s = some o)
+    (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval pair.ctx st = some out) :
+    (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval { pair.ctx with env := pair.larger } st =
+      some out := by
+  simp only [Exp.eval] at h ⊢
+  (repeat' split at h) <;> try contradiction
+  rename_i loVal hiVal _ _ fits
+  simp only [fits, ↓reduceIte]
+  refine Exp.iterate_extends (fun i s o ran => ?_) (hiVal - loVal) loVal st.tick out h
+  simp only [Option.map_eq_some_iff] at ran ⊢
+  obtain ⟨o', ran, rfl⟩ := ran
+  exact ⟨o', ih _ _ ran, rfl⟩
+
+/-- A call evaluates to the same outcome in any environment extending its callee. -/
+private theorem Exp.eval_extends_call {pair : EnvPair} {call : CallArgs} {ev : EvalRun}
+    (ext : Env.Extends (Exp.call call.callee call.sig call.args).callees pair.ctx.env pair.larger)
+    (ran : (Exp.call call.callee call.sig call.args).eval pair.ctx ev.st = some ev.out) :
+    (Exp.call call.callee call.sig call.args).eval { pair.ctx with env := pair.larger } ev.st =
+      some ev.out := by
+  obtain ⟨st, out⟩ := ev
+  simp only [Exp.eval] at ran ⊢
+  (repeat' split at ran) <;> try contradiction
+  rename_i called
+  have extCall :=
+    Ctx.call_extends (call := ⟨call.callee, call.sig, _, st.world⟩)
+      (fun sym isFn =>
+        ext sym
+          (by
+            dsimp only at isFn
+            simp [isFn, Exp.callees]))
+      called
+  rw [extCall]
+  exact ran
 
 mutual
-/-- **Evaluation needs only the callees' meanings.** A term that evaluates to an outcome in one
+/-- Evaluation needs only the callees' meanings. A term that evaluates to an outcome in one
 environment evaluates to the same outcome in an environment that gives every call of its callees
-at least the results the first gives. The proof follows the term: every node but a call of a
-function reads only the width and the oracle, and a call reads its callee's meaning. -/
+at least the results the first gives, because every node except a function call reads only the
+width and the oracle. -/
 private theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     ∀ (e : Exp) (st : State) (out : Outcome),
       Env.Extends e.callees ctx.env larger →
         e.eval ctx st = some out → e.eval { ctx with env := larger } st = some out
-  | .atom _, _, _, _, h | .bin .., _, _, _, h | .checked .., _, _, _, h | .un .., _, _, _, h |
-    .read _, _, _, _, h | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h | .slice .., _, _, _, h |
-    .len _, _, _, _, h | .mk .., _, _, _, h | .ctor .., _, _, _, h | .brk, _, _, _, h | .cont, _, _,
-    _, h | .ret _, _, _, _, h => h
-  | .call callee sig args, st, out, ext, h => by
-    simp only [Exp.eval] at h ⊢
-    (repeat' split at h) <;> try contradiction
-    rename_i called
-    rw [Ctx.call_extends (fun sym isFn => ext sym (by simp [isFn, Exp.callees])) called]; exact h
+  | .atom _, st, out, _, h | .bin .., st, out, _, h | .checked .., st, out, _, h | .un .., st, out,
+    _, h | .read _, st, out, _, h | .borrow .., st, out, _, h | .borrow2 .., st, out, _, h |
+    .slice .., st, out, _, h | .len _, st, out, _, h | .mk .., st, out, _, h | .ctor .., st, out, _,
+    h | .brk, st, out, _, h | .cont, st, out, _, h | .ret _, st, out, _, h => h
+  | .call callee sig args, st, out, ext, h =>
+    Exp.eval_extends_call (pair := ⟨ctx, larger⟩) (call := ⟨callee, sig, args⟩) (ev := ⟨st, out⟩)
+      ext h
   | .letIn ty bound body, st, out, ext, h => by
     simp only [Exp.callees] at ext
-    simp only [Exp.eval] at h ⊢
-    cases hb : bound.eval ctx st.tick with
-    | none => simp [hb] at h
-    | some o =>
-      rw [Exp.eval_extends ctx larger bound _ _ ext.left hb]; rw [hb] at h
-      obtain ⟨signal, st'⟩ := o
-      cases signal <;> try exact h
-      obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact Option.map_eq_some_iff.mpr ⟨o', Exp.eval_extends ctx larger body _ _ ext.right ran, rfl⟩
+    exact
+      Exp.eval_extends_letIn (pair := ⟨ctx, larger⟩) (node := ⟨ty, bound, body⟩) (ev := ⟨st, out⟩)
+        (fun o ho => Exp.eval_extends ctx larger bound st.tick o ext.left ho)
+        (fun s o ho => Exp.eval_extends ctx larger body s o ext.right ho) h
   | .assign p rhs, st, out, ext, h => by
     simp only [Exp.callees] at ext
     simp only [Exp.eval] at h ⊢
     cases hb : rhs.eval ctx st.tick with
     | none => simp [hb] at h
     | some o =>
-      rw [Exp.eval_extends ctx larger rhs _ _ ext hb]; rw [hb] at h; exact h
+      rw [Exp.eval_extends ctx larger rhs _ _ ext hb]
+      rw [hb] at h
+      exact h
   | .seq first second, st, out, ext, h => by
     simp only [Exp.callees] at ext
-    simp only [Exp.eval] at h ⊢
-    cases hb : first.eval ctx st.tick with
-    | none => simp [hb] at h
-    | some o =>
-      rw [Exp.eval_extends ctx larger first _ _ ext.left hb]; rw [hb] at h
-      obtain ⟨signal, st'⟩ := o
-      cases signal <;>
-        first
-        | exact h
-        | exact Exp.eval_extends ctx larger second _ _ ext.right h
+    exact
+      Exp.eval_extends_seq (pair := ⟨ctx, larger⟩) (node := ⟨first, second⟩) (ev := ⟨st, out⟩)
+        (fun o ho => Exp.eval_extends ctx larger first st.tick o ext.left ho)
+        (fun s o ho => Exp.eval_extends ctx larger second s o ext.right ho) h
   | .ite cond a b, st, out, ext, h => by
     simp only [Exp.callees] at ext
     simp only [Exp.eval] at h ⊢
@@ -138,16 +238,9 @@ private theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     (repeat' split at h) <;> try contradiction
     · exact ExpList.evalArm_extends ctx larger arms _ _ _ ext.left h
     · exact Exp.eval_extends ctx larger dflt _ _ ext.right h
-  | .loop ty lo hi limit body, st, out, ext, h => by
-    simp only [Exp.callees] at ext
-    simp only [Exp.eval] at h ⊢
-    (repeat' split at h) <;> try contradiction
-    rename_i fits
-    simp only [fits, ↓reduceIte]
-    refine Exp.iterate_extends (fun i s o ran => ?_) _ _ _ _ h
-    simp only [Option.map_eq_some_iff] at ran ⊢
-    obtain ⟨o', ran, rfl⟩ := ran
-    exact ⟨o', Exp.eval_extends ctx larger body _ _ ext ran, rfl⟩
+  | .loop ty lo hi limit body, st, out, ext, h =>
+    Exp.eval_extends_loop (pair := ⟨ctx, larger⟩) (lp := ⟨ty, lo, hi, limit, body⟩)
+      (fun s o ran => Exp.eval_extends ctx larger body s o ext ran) h
 /-- Evaluating an arm needs only the callees' meanings, as `Exp.eval_extends` says of a term. -/
 private theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
@@ -159,19 +252,29 @@ private theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
     ExpList.evalArm_extends ctx larger rest k _ _ ext.right h
 end
 
-/-- **A function's meaning needs only its callees' meanings.** A call of a function that gives a
+/-- Inputs to one `Fn.meaning` call. This is data. -/
+private structure FnCall where
+  /-- the function being called -/
+  fn : Fn
+  /-- the argument values passed to the function -/
+  args : List Val
+  /-- the world before the call -/
+  world : World
+
+/-- A function's meaning needs only its callees' meanings. A call of a function that gives a
 result in one environment gives the same result in an environment that gives every call of the
 function's callees at least the results the first gives. -/
-private theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {f : Fn} {args : List Val} {world : World}
-    {r : CallResult} (ext : Env.Extends f.body.callees ctx.env larger)
-    (called : f.meaning ctx args world = some r) :
-    f.meaning { ctx with env := larger } args world = some r := by
+private theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {call : FnCall} {r : CallResult}
+    (ext : Env.Extends call.fn.body.callees ctx.env larger)
+    (called : call.fn.meaning ctx call.args call.world = some r) :
+    call.fn.meaning { ctx with env := larger } call.args call.world = some r := by
   unfold Fn.meaning at called ⊢
   split at called <;> try contradiction
   simp only at called ⊢
   split at called <;> try contradiction
   rename_i ran
-  rw [Exp.eval_extends ctx larger f.body _ _ ext ran]; exact called
+  rw [Exp.eval_extends ctx larger call.fn.body _ _ ext ran]
+  exact called
 
 /-- A function has the same meaning in two environments that agree on its callees. -/
 public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
@@ -181,9 +284,10 @@ public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
   cases mine : f.meaning ctx args world with
   | some r =>
     exact
-      Fn.meaning_extends
+      Fn.meaning_extends (call := ⟨f, args, world⟩)
         (fun sym member _ _ _ found => by
-          rw [← agree sym member]; exact found)
+          rw [← agree sym member]
+          exact found)
         mine
   | none =>
     cases theirs : f.meaning { ctx with env := other } args world with
@@ -191,9 +295,11 @@ public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
     | some
       r =>
       have back :=
-        Fn.meaning_extends (ctx := { ctx with env := other }) (larger := ctx.env)
+        Fn.meaning_extends (ctx := { ctx with env := other }) (larger := ctx.env) (call :=
+          ⟨f, args, world⟩)
           (fun sym member args world r found => by
-            rw [agree sym member]; exact found)
+            rw [agree sym member]
+            exact found)
           theirs
       rw [show ({ ({ ctx with env := other } : Ctx) with env := ctx.env } : Ctx) = ctx from rfl,
         mine] at back
@@ -211,7 +317,8 @@ public structure WorldOrder (keep : World → World → Prop) : Prop where
 
 /-- The meanings `env` gives the symbols `syms` keep the relation `keep` between the world
 before a call and the world after it. -/
-@[expose] public def Env.Keeps (keep : World → World → Prop) (syms : List String) (env : Env) : Prop :=
+@[expose]
+public def Env.Keeps (keep : World → World → Prop) (syms : List String) (env : Env) : Prop :=
   ∀ sym ∈ syms, ∀ args world r, env sym args world = some r → keep world r.world
 
 /-- The meanings `env` gives the symbols `syms` only append events to the world. -/
@@ -220,13 +327,16 @@ public abbrev Env.Appends (syms : List String) (env : Env) : Prop :=
 
 /-- The calls of the externs `names` keep the relation `keep` between the world before a call
 and the world after it. -/
-@[expose] public def Ctx.ExternsKeep (keep : World → World → Prop) (names : List ExternName) (ctx : Ctx) : Prop :=
+@[expose]
+public def Ctx.ExternsKeep (keep : World → World → Prop) (names : List ExternName) (ctx : Ctx) :
+    Prop :=
   ∀ name ∈ names,
     ∀ sig passed world r, ctx.callExtern name sig passed world = some r → keep world r.world
 
 mutual
 /-- The externs a term calls, each once for every call. -/
-@[expose] public def Exp.externs : Exp → List ExternName
+@[expose]
+public def Exp.externs : Exp → List ExternName
   | .call (.externC sym) _ _ => [.cfn sym]
   | .call (.syscall number) _ _ => [.syscall number]
   | .letIn _ bound body => bound.externs ++ body.externs
@@ -238,27 +348,23 @@ mutual
   | .loop _ _ _ _ body => body.externs
   | _ => []
 /-- The externs a list of arms calls. -/
-@[expose] public def ExpList.externs : ExpList → List ExternName
+@[expose]
+public def ExpList.externs : ExpList → List ExternName
   | .nil => []
   | .cons arm rest => arm.externs ++ rest.externs
 end
 
 /-- An extern call appends one event, a call of that extern. -/
+-- readability-allow: binders (public API matching Ctx.callExtern's 5-argument signature)
 public theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     ∃ event : Event, event.call.name = name ∧ r.world = world ++ [event] := by
   unfold Ctx.callExtern at h
   cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
     first
-    | (obtain rfl := Option.some.inj h; exact ⟨_, rfl, rfl⟩)
+    | ( obtain rfl := Option.some.inj h
+        exact ⟨_, rfl, rfl⟩)
     | cases h
-
-/-- An extern call appends one event to the world. -/
-private theorem Ctx.callExtern_world {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
-    {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
-    world <+: r.world := by
-  obtain ⟨_, _, eq⟩ := Ctx.callExtern_event h
-  exact eq ▸ List.prefix_append _ _
 
 /-- Iterating a loop body that keeps a relation of worlds keeps it. -/
 private theorem Exp.iterate_keeps {keep : World → World → Prop} (order : WorldOrder keep)
@@ -267,21 +373,105 @@ private theorem Exp.iterate_keeps {keep : World → World → Prop} (order : Wor
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       Exp.iterate body count counter st = some out → keep st.world out.state.world
   | 0, _, st, out, h => by
-    cases h; exact order.refl _
+    cases h
+    exact order.refl _
   | count + 1, counter, st, out, h => by
     simp only [Exp.iterate] at h
     split at h <;> try contradiction
-    all_goals rename_i hs; have first := keeps _ _ _ hs
+    all_goals
+      rename_i hs
+      have first := keeps _ _ _ hs
     all_goals
       first
-      | (cases h; exact first)
+      | ( cases h
+          exact first)
       | exact order.trans first (Exp.iterate_keeps order keeps count (counter + 1) _ out h)
 
+/-- A world relation together with its order evidence and evaluation context. This is a mix:
+`keep` and `ctx` are data, and `order` is proof. -/
+private structure WorldKeepCtx where
+  /-- the world relation preserved by evaluation -/
+  keep : World → World → Prop
+  /-- reflexivity and transitivity of `keep` -/
+  order : WorldOrder keep
+  /-- the evaluation context -/
+  ctx : Ctx
+
+/-- Evaluating a call keeps a world relation that its callee or extern keeps. -/
+private theorem Exp.eval_keeps_call (wk : WorldKeepCtx) {call : CallArgs} {ev : EvalRun}
+    (fns : Env.Keeps wk.keep (Exp.call call.callee call.sig call.args).callees wk.ctx.env)
+    (externs : wk.ctx.ExternsKeep wk.keep (Exp.call call.callee call.sig call.args).externs)
+    (h : (Exp.call call.callee call.sig call.args).eval wk.ctx ev.st = some ev.out) :
+    wk.keep ev.st.world ev.out.state.world := by
+  obtain ⟨st, out⟩ := ev
+  simp only [Exp.eval] at h
+  (repeat' split at h) <;> try contradiction
+  rename_i passed _ _ r called
+  obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
+  show wk.keep st.world r.world
+  cases hcal : call.callee with
+  | fn sym =>
+    rw [hcal] at called
+    exact fns sym (by simp [hcal, Exp.callees]) passed st.world r called
+  | externC sym =>
+    rw [hcal] at called
+    exact externs (.cfn sym) (by simp [hcal, Exp.externs]) call.sig passed st.world r called
+  | syscall number =>
+    rw [hcal] at called
+    exact externs (.syscall number) (by simp [hcal, Exp.externs]) call.sig passed st.world r called
+
+/-- Evaluating a `letIn` keeps a world relation when its bound and body expressions do. -/
+private theorem Exp.eval_keeps_letIn (wk : WorldKeepCtx) {node : LetArgs} {ev : EvalRun}
+    (ihBound :
+      ∀ o, node.bound.eval wk.ctx ev.st.tick = some o → wk.keep ev.st.tick.world o.state.world)
+    (ihBody : ∀ s o, node.body.eval wk.ctx s = some o → wk.keep s.world o.state.world)
+    (h : (Exp.letIn node.ty node.bound node.body).eval wk.ctx ev.st = some ev.out) :
+    wk.keep ev.st.world ev.out.state.world := by
+  obtain ⟨st, out⟩ := ev
+  simp only [Exp.eval] at h
+  split at h <;> try contradiction
+  · rename_i v st' hb
+    have first := ihBound _ hb
+    obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact (wk.order.trans first (ihBody (st'.push v) o' ran) :)
+  · rename_i hb
+    cases h
+    exact (ihBound _ hb :)
+
+/-- Evaluating an assignment keeps a world relation when its right-hand side does. -/
+private theorem Exp.eval_keeps_assign (wk : WorldKeepCtx) {node : AssignArgs} {ev : EvalRun}
+    (ih : ∀ o, node.rhs.eval wk.ctx ev.st.tick = some o → wk.keep ev.st.tick.world o.state.world)
+    (h : (Exp.assign node.place node.rhs).eval wk.ctx ev.st = some ev.out) :
+    wk.keep ev.st.world ev.out.state.world := by
+  obtain ⟨st, out⟩ := ev
+  simp only [Exp.eval] at h
+  split at h <;> try contradiction
+  · rename_i hb
+    have first := ih _ hb
+    split at h <;> try contradiction
+    obtain ⟨st'', set, rfl⟩ := Option.map_eq_some_iff.mp h
+    simpa [Outcome.value, State.tick, State.set_world set] using first
+  · rename_i hb
+    cases h
+    exact (ih _ hb :)
+
+/-- Evaluating a loop keeps a world relation that every body run keeps. -/
+private theorem Exp.eval_keeps_loop (wk : WorldKeepCtx) {lp : LoopArgs} {st : State} {out : Outcome}
+    (ih : ∀ s o, lp.body.eval wk.ctx s = some o → wk.keep s.world o.state.world)
+    (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval wk.ctx st = some out) :
+    wk.keep st.world out.state.world := by
+  simp only [Exp.eval] at h
+  (repeat' split at h) <;> try contradiction
+  rename_i loVal hiVal _ _ _
+  refine (Exp.iterate_keeps wk.order (fun i s o ran => ?_) (hiVal - loVal) loVal st.tick out h :)
+  simp only [Option.map_eq_some_iff] at ran
+  obtain ⟨o', ran, rfl⟩ := ran
+  exact (ih _ _ ran :)
+
 mutual
-/-- **Evaluation keeps a relation of worlds that every call keeps.** A term that evaluates, in a
-context whose callees and externs keep a reflexive and transitive relation between the world
-before a call and after it, ends in a world related to the one it started in. Only a call
-changes the world, and the relation holds across each call and composes along the run. -/
+/-- Evaluation keeps a relation of worlds that every call keeps. A term that evaluates in a
+context whose callees and externs keep a reflexive and transitive relation ends in a world
+related to the one it started in, because only a call changes the world. -/
 private theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
     ∀ (e : Exp) (st : State) (out : Outcome),
       Env.Keeps keep e.callees ctx.env →
@@ -290,45 +480,35 @@ private theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldO
     st, out, _, _, h | .read _, st, out, _, _, h | .borrow .., st, out, _, _, h | .borrow2 .., st,
     out, _, _, h | .slice .., st, out, _, _, h | .len _, st, out, _, _, h | .mk .., st, out, _, _,
     h | .ctor .., st, out, _, _, h | .brk, st, out, _, _, h | .cont, st, out, _, _, h | .ret _, st,
-    out, _, _, h =>
-    (Exp.eval_leaf (by trivial) h).2.1 ▸ order.refl _
-  | .call callee sig args, st, out, fns, externs, h => by
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    rename_i r called
-    obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
-    show keep st.world r.world
-    cases callee with
-    | fn sym => exact fns sym (by simp [Exp.callees]) _ _ _ called
-    | externC sym => exact externs (.cfn sym) (by simp [Exp.externs]) _ _ _ _ called
-    | syscall number => exact externs (.syscall number) (by simp [Exp.externs]) _ _ _ _ called
+    out, _, _, h => by
+    rw [(Exp.eval_leaf (by trivial) h).2.1]
+    exact order.refl _
+  | .call callee sig args, st, out, fns, externs, h =>
+    Exp.eval_keeps_call ⟨keep, order, ctx⟩ (call := ⟨callee, sig, args⟩) (ev := ⟨st, out⟩) fns
+      externs h
   | .letIn ty bound body, st, out, fns, externs, h => by
     simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
       List.forall_mem_append] at fns externs
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    all_goals rename_i hb; have first := Exp.eval_keeps order ctx bound _ _ fns.1 externs.1 hb
-    · obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact order.trans first (Exp.eval_keeps order ctx body _ _ fns.2 externs.2 ran :)
-    · cases h; exact first
+    exact
+      Exp.eval_keeps_letIn ⟨keep, order, ctx⟩ (node := ⟨ty, bound, body⟩) (ev := ⟨st, out⟩)
+        (fun o hb => Exp.eval_keeps order ctx bound st.tick o fns.1 externs.1 hb)
+        (fun s o hb => Exp.eval_keeps order ctx body s o fns.2 externs.2 hb) h
   | .assign p rhs, st, out, fns, externs, h => by
     simp only [Exp.callees, Exp.externs] at fns externs
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    all_goals rename_i hb; have first := Exp.eval_keeps order ctx rhs _ _ fns externs hb
-    · split at h <;> try contradiction
-      obtain ⟨st'', set, rfl⟩ := Option.map_eq_some_iff.mp h
-      -- writing a place keeps the world
-      unfold State.set at set; (repeat' split at set) <;> cases set <;> exact first
-    · cases h; exact first
+    exact
+      Exp.eval_keeps_assign ⟨keep, order, ctx⟩ (node := ⟨p, rhs⟩) (ev := ⟨st, out⟩)
+        (fun o hb => Exp.eval_keeps order ctx rhs st.tick o fns externs hb) h
   | .seq a b, st, out, fns, externs, h => by
     simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
       List.forall_mem_append] at fns externs
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    all_goals rename_i hb; have first := Exp.eval_keeps order ctx a _ _ fns.1 externs.1 hb
-    · exact order.trans first (Exp.eval_keeps order ctx b _ _ fns.2 externs.2 h)
-    · cases h; exact first
+    · rename_i hb
+      have first := Exp.eval_keeps order ctx a _ _ fns.1 externs.1 hb
+      exact order.trans first (Exp.eval_keeps order ctx b _ _ fns.2 externs.2 h)
+    · rename_i hb
+      cases h
+      exact Exp.eval_keeps order ctx a st.tick _ fns.1 externs.1 hb
   | .ite cond a b, st, out, fns, externs, h => by
     simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
       List.forall_mem_append] at fns externs
@@ -349,16 +529,12 @@ private theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldO
     (repeat' split at h) <;> try contradiction
     · exact (ExpList.evalArm_keeps order ctx arms _ _ _ fns.1 externs.1 h :)
     · exact (Exp.eval_keeps order ctx dflt _ _ fns.2 externs.2 h :)
-  | .loop ty lo hi limit body, st, out, fns, externs, h => by
-    simp only [Exp.callees, Exp.externs] at fns externs
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    refine (Exp.iterate_keeps order (fun i s o ran => ?_) _ _ _ _ h :)
-    simp only [Option.map_eq_some_iff] at ran
-    obtain ⟨o', ran, rfl⟩ := ran
-    exact (Exp.eval_keeps order ctx body _ _ fns externs ran :)
+  | .loop ty lo hi limit body, st, out, fns, externs, h =>
+    Exp.eval_keeps_loop ⟨keep, order, ctx⟩ (lp := ⟨ty, lo, hi, limit, body⟩)
+      (fun s o ran => Exp.eval_keeps order ctx body s o fns externs ran) h
 /-- Evaluating an arm keeps a relation of worlds, as `Exp.eval_keeps` says of a term. -/
-private theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
+private theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep)
+    (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
       Env.Keeps keep arms.callees ctx.env →
         ctx.ExternsKeep keep arms.externs →
@@ -372,7 +548,8 @@ private theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order :
     | succ k => exact ExpList.evalArm_keeps order ctx rest k _ _ fns.2 externs.2 h
 end
 
-/-- **A function's meaning keeps a relation of worlds** that its callees and externs keep. -/
+/-- A function's meaning keeps a relation of worlds that its callees and externs keep. -/
+-- readability-allow: binders (public API called from Millipede/Link/Traces.lean)
 public theorem Fn.meaning_keeps {keep : World → World → Prop} (order : WorldOrder keep) {ctx : Ctx}
     {f : Fn} {args : List Val} {world : World} {r : CallResult}
     (fns : Env.Keeps keep f.body.callees ctx.env) (externs : ctx.ExternsKeep keep f.body.externs)
@@ -382,18 +559,25 @@ public theorem Fn.meaning_keeps {keep : World → World → Prop} (order : World
   simp only at called
   split at called <;> try contradiction
   rename_i ran
-  split at called <;> cases called; exact (Exp.eval_keeps order ctx f.body _ _ fns externs ran :)
+  split at called <;> cases called
+  exact (Exp.eval_keeps order ctx f.body _ _ fns externs ran :)
 
-/-- **A function's meaning only appends events**, when its callees' meanings do. -/
-public theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World} {r : CallResult}
-    (appends : Env.Appends f.body.callees ctx.env) (called : f.meaning ctx args world = some r) :
-    world <+: r.world :=
+/-- A function's meaning only appends events when its callees' meanings do. -/
+-- readability-allow: binders (public API called from Millipede/Link/Realise.lean and target proofs)
+public theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World}
+    {r : CallResult} (appends : Env.Appends f.body.callees ctx.env)
+    (called : f.meaning ctx args world = some r) : world <+: r.world :=
   Fn.meaning_keeps ⟨List.prefix_refl, List.IsPrefix.trans⟩ appends
-    (fun _ _ _ _ _ _ h => Ctx.callExtern_world h) called
+    (fun name _ sig passed w res h => by
+      obtain ⟨_, _, eq⟩ := Ctx.callExtern_event h
+      rw [eq]
+      exact List.prefix_append _ _)
+    called
 
 /-- The world `after` is the world `before` followed by events, each of which calls an extern
 that `allowed` admits. -/
-@[expose] public def World.AppendsOnly (allowed : ExternName → Prop) (before after : World) : Prop :=
+@[expose]
+public def World.AppendsOnly (allowed : ExternName → Prop) (before after : World) : Prop :=
   ∃ events : List Event, after = before ++ events ∧ ∀ event ∈ events, allowed event.call.name
 
 /-- Appending only admitted events is reflexive and transitive. -/
@@ -405,17 +589,16 @@ private theorem World.appendsOnly_order (allowed : ExternName → Prop) :
     rintro _ _ _ ⟨first, rfl, ok⟩ ⟨second, rfl, ok'⟩
     exact ⟨first ++ second, by simp, by grind⟩
 
-/-- **A function adds no event outside its effects.** A function whose term calls only externs
-that `allowed` admits, and whose callees' meanings append only events that it admits, appends
-only such events: a function whose effect set excludes a class adds no event of that class, when
-`allowed` admits exactly the externs outside it. -/
-public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn} {args : List Val}
-    {world : World} {r : CallResult}
+/-- A function adds no event outside its effects. A function whose term calls only externs that
+`allowed` admits, and whose callees append only events that it admits, appends only such events. -/
+-- readability-allow: binders (public API called from Millipede/Tests/MetaEffect.lean)
+public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn}
+    {args : List Val} {world : World} {r : CallResult}
     (fns : Env.Keeps (World.AppendsOnly allowed) f.body.callees ctx.env)
     (externs : ∀ name ∈ f.body.externs, allowed name) (called : f.meaning ctx args world = some r) :
     World.AppendsOnly allowed world r.world :=
   Fn.meaning_keeps (World.appendsOnly_order allowed) fns
-    (fun name member _ _ _ _ h => by
+    (fun name member sig passed w res h => by
       obtain ⟨event, named, eq⟩ := Ctx.callExtern_event h
       exact ⟨[event], eq, by simp [named, externs name member]⟩)
     called

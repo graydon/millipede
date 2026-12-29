@@ -30,14 +30,17 @@ namespace Millipede.Link
 
 /-- What the root's value shows of a memory that holds only the root: the encoding of the root at
 its address, which the call may write. -/
-@[expose] public def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
+@[expose]
+public def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
   { bytes := mem.bytes, regions := [{ base := addr, size := bytes, writable := true }] }
 
 /-- What a call of a function of the reactor's signature shows when the root's address is its
 argument and the root's bytes hold its value: the argument represents the root, and the one span
 is the root's. -/
-public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8}
-    {mem : Memory} {addr : Nat} (encoded : rootTy.encode width root = some bytes)
+-- readability-allow: binders (public API called from target headline proofs)
+public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val}
+    {bytes : List UInt8} {mem : Memory} {addr : Nat}
+    (encoded : rootTy.encode width root = some bytes)
     (held : mem.readBytes addr bytes.length = bytes)
     (writable : mem.writable addr bytes.length = true)
     (fits : addr + bytes.length ≤ 2 ^ width.bits) :
@@ -92,26 +95,36 @@ every verified object format's loader guarantees. -/
 public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
     {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
     Loader.StackPlaced 0 config loaded
-      (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) :=
+      (match L.textLayout.machine.width with
+      | .w32 => 2 ^ 32 - 1
+      | .w64 => 2 ^ 47) :=
   (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
 
 /-! ## What the link gives -/
 
+/-- `linkUnits` checks that the root has a starting value whose encoding is all zero bytes and
+whose reactor signature passes by reference. This is proof-only evidence. -/
+public structure RootChecked (width : Core.Width) (entry : ProgramEntry) (root : Core.Val) :
+    Prop where
+  /-- the root's starting value exists -/
+  found : entry.rootStart width = some root
+  /-- the starting value encodes as zero bytes -/
+  encoded : entry.root.encode width root = some (List.replicate (entry.root.size width) 0)
+  /-- the reactor signature passes by reference -/
+  conv : Lower.Convention.ofSig width entry.reactorSig = .ok reactorConvention
+
 /-- When the units link, the root has a starting value, written as zero bytes, and passes by
 reference to `init` and `step`. -/
-public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
-    {cSymbols : List (String × Nat)} {built : Build}
+public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    ∃ root,
-      entry.rootStart toolchain.width = some root ∧
-        entry.root.encode toolchain.width root =
-          some (List.replicate (entry.root.size toolchain.width) 0) ∧
-        Lower.Convention.ofSig toolchain.width entry.reactorSig = .ok reactorConvention := by
+    ∃ root, RootChecked toolchain.width entry root := by
   have checked : checkRoot toolchain.width entry = .ok () := by
     simp only [linkUnits, bind, Except.bind] at links
     split at links
     · cases links
-    · rename_i ok; exact ok
+    · rename_i ok
+      exact ok
   unfold checkRoot at checked
   split at checked
   · rename_i root found
@@ -131,6 +144,7 @@ public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit
 /-- A call of the reactor that goes on is a call of the function's meaning that gives back a unit
 result and one final root, and its transition cuts the call's events at the first that ends the
 process. -/
+-- readability-allow: binders (public API called from target headline proofs)
 public theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
     {root : Core.Val} {world : World} {transition : Reactor.Transition}
     (called : Reactor.call exits env sym root world = some transition) :
@@ -343,12 +357,14 @@ public structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
 /-- The build and the loader place every program's reactor and the code of its `init` and `step`
 as `ReactorCode` says. `Millipede.Link.reactorCode_holds` proves it from the claims of the
 passes. -/
-@[expose] public def ReactorCode.Holds (L : LinkTarget) : Prop :=
+@[expose]
+public def ReactorCode.Holds (L : LinkTarget) : Prop :=
   ∀ run : HeadlineRun, run.Assumptions L.target → run.CLinked L → Nonempty (ReactorCode L run)
 
 /-- The machine of a target simulates the source reactor: for every run the headline is about, a
 simulation of the reactor by the run's machine keeps the headline's bounds, as `BoundedSim` says. -/
-@[expose] public def ReactorSim (L : LinkTarget) : Prop :=
+@[expose]
+public def ReactorSim (L : LinkTarget) : Prop :=
   ∀ run : HeadlineRun,
     run.Assumptions L.target →
       run.CLinked L →

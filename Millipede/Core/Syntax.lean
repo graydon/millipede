@@ -25,7 +25,7 @@ public inductive Atom where
   | lit (ty : Scalar) (value : Nat)
   /-- the unit value `()` -/
   | unit
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The binary operations on scalars. The plain arithmetic forms carry an obligation that the
 result fits, the `W` forms wrap, and the comparisons return `Bool`. -/
@@ -67,7 +67,7 @@ public inductive BinOp where
   | lt
   /-- `≤`, signed on a signed type -/
   | le
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The checked forms of arithmetic, which test at run time and return a `Result`. -/
 public inductive CheckedOp where
@@ -77,7 +77,7 @@ public inductive CheckedOp where
   | sub
   /-- `*?` -/
   | mul
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The unary operations on scalars, among them the conversions between scalar types. -/
 public inductive UnOp where
@@ -98,7 +98,7 @@ public inductive UnOp where
   /-- a conversion to `target` that keeps the integer modulo the target's size, which reinterprets
   the bits between types of one width and keeps the low bits when narrowing -/
   | convW (target : Scalar)
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The signature of a function, which is all that a caller sees of it besides its contract and
 its bounds. The calling convention is computed from it. -/
@@ -107,7 +107,7 @@ public structure Sig where
   params : List Ty
   /-- the type of the result -/
   result : Ty
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- What a call calls: a Millipede function by symbol, or an extern. -/
 public inductive Callee where
@@ -117,7 +117,7 @@ public inductive Callee where
   | externC (sym : String)
   /-- a direct system call with this number -/
   | syscall (number : Nat)
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- A label of a function's signature over the two labels public and secret, which Core's label
 check reads: secret when `secret` is, or when one of the function's label variables `vars` is
@@ -127,10 +127,11 @@ public structure SigLabel where
   secret : Bool := false
   /-- the label variables it joins, by number -/
   vars : List Nat := []
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The label at an instantiation `inst` of the label variables. -/
-@[expose] public def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool :=
+@[expose]
+public def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool :=
   label.secret || label.vars.any inst
 
 /-- A tree of boolean labels for a value: a leaf holds one boolean label, and a structure node
@@ -143,77 +144,117 @@ public inductive LabelTree where
   deriving Inhabited
 
 mutual
-@[expose] public def LabelTree.decEq : (a b : LabelTree) → Decidable (a = b)
+@[expose]
+public def LabelTree.decEq : (a b : LabelTree) → Decidable (a = b)
   | .leaf s, .leaf s' =>
-    if h : s = s' then isTrue (by rw [h]) else isFalse (by intro e; cases e; exact h rfl)
+    if h : s = s' then isTrue (by rw [h])
+    else
+      isFalse
+        (by
+          intro e; cases e; exact h rfl)
   | .node s fs, .node s' fs' =>
     if hs : s = s' then
       match LabelTree.decEqList fs fs' with
       | isTrue h => isTrue (by rw [hs, h])
-      | isFalse h => isFalse (by intro e; cases e; exact h rfl)
-    else isFalse (by intro e; cases e; exact hs rfl)
-  | .leaf _, .node _ _ => isFalse (by intro e; cases e)
-  | .node _ _, .leaf _ => isFalse (by intro e; cases e)
-@[expose] public def LabelTree.decEqList : (a b : List LabelTree) → Decidable (a = b)
+      | isFalse h =>
+        isFalse
+          (by
+            intro e; cases e; exact h rfl)
+    else
+      isFalse
+        (by
+          intro e; cases e; exact hs rfl)
+  | .leaf _, .node _ _ =>
+    isFalse
+      (by
+        intro e; cases e)
+  | .node _ _, .leaf _ =>
+    isFalse
+      (by
+        intro e; cases e)
+@[expose]
+public def LabelTree.decEqList : (a b : List LabelTree) → Decidable (a = b)
   | [], [] => isTrue rfl
   | x :: xs, y :: ys =>
     match LabelTree.decEq x y, LabelTree.decEqList xs ys with
     | isTrue h1, isTrue h2 => isTrue (by rw [h1, h2])
-    | isFalse h1, _ => isFalse (by intro e; cases e; exact h1 rfl)
-    | _, isFalse h2 => isFalse (by intro e; cases e; exact h2 rfl)
-  | [], _ :: _ => isFalse (by intro e; cases e)
-  | _ :: _, [] => isFalse (by intro e; cases e)
+    | isFalse h1, _ =>
+      isFalse
+        (by
+          intro e; cases e; exact h1 rfl)
+    | _, isFalse h2 =>
+      isFalse
+        (by
+          intro e; cases e; exact h2 rfl)
+  | [], _ :: _ =>
+    isFalse
+      (by
+        intro e; cases e)
+  | _ :: _, [] =>
+    isFalse
+      (by
+        intro e; cases e)
 end
 
-public instance : DecidableEq LabelTree := LabelTree.decEq
+public instance : DecidableEq LabelTree :=
+  LabelTree.decEq
 
 public partial def LabelTree.repr : LabelTree → Std.Format
   | .leaf s => f!"LabelTree.leaf {s}"
   | .node s fs => f!"LabelTree.node {s} [{Std.Format.joinSep (fs.map LabelTree.repr) ", "}]"
 
-public instance : Repr LabelTree := ⟨fun t _ => LabelTree.repr t⟩
+public instance : Repr LabelTree :=
+  ⟨fun t _ => LabelTree.repr t⟩
 
 mutual
 /-- Whether any part of `t` is secret. -/
-@[expose] public def LabelTree.isSecret : LabelTree → Bool
+@[expose]
+public def LabelTree.isSecret : LabelTree → Bool
   | .leaf s => s
   | .node s fs => s || LabelTree.anySecretList fs
 /-- Whether any tree in `fs` has a secret part. -/
-@[expose] public def LabelTree.anySecretList : List LabelTree → Bool
+@[expose]
+public def LabelTree.anySecretList : List LabelTree → Bool
   | [] => false
   | f :: fs => f.isSecret || LabelTree.anySecretList fs
 end
 
 mutual
 /-- Whether every part of `t` is secret. -/
-@[expose] public def LabelTree.allSecret : LabelTree → Bool
+@[expose]
+public def LabelTree.allSecret : LabelTree → Bool
   | .leaf s => s
   | .node s fs => s || (!fs.isEmpty && LabelTree.allSecretList fs)
 /-- Whether every tree in `fs` is all-secret. -/
-@[expose] public def LabelTree.allSecretList : List LabelTree → Bool
+@[expose]
+public def LabelTree.allSecretList : List LabelTree → Bool
   | [] => true
   | f :: fs => f.allSecret && LabelTree.allSecretList fs
 end
 
 /-- Raise a `LabelTree` by `pc`. -/
-@[expose] public def LabelTree.raise (pc : Bool) : LabelTree → LabelTree
+@[expose]
+public def LabelTree.raise (pc : Bool) : LabelTree → LabelTree
   | .leaf s => .leaf (s || pc)
   | .node s fs => .node (s || pc) fs
 
 /-- The `LabelTree` of field `k` of a `LabelTree`. -/
-@[expose] public def LabelTree.field (t : LabelTree) (k : Nat) : LabelTree :=
+@[expose]
+public def LabelTree.field (t : LabelTree) (k : Nat) : LabelTree :=
   match t with
   | .leaf s => .leaf s
   | .node _ fs => if t.allSecret then .leaf true else fs.getD k (.leaf false)
 
 /-- The `LabelTree` at field path `sel` within `t`. -/
-@[expose] public def LabelTree.atPath (t : LabelTree) : List Nat → LabelTree
+@[expose]
+public def LabelTree.atPath (t : LabelTree) : List Nat → LabelTree
   | [] => t
   | k :: ks => (t.field k).atPath ks
 
 mutual
 /-- The join of two `LabelTree`s. -/
-@[expose] public def LabelTree.join : LabelTree → LabelTree → LabelTree
+@[expose]
+public def LabelTree.join : LabelTree → LabelTree → LabelTree
   | .leaf false, b => b
   | a, .leaf false => a
   | .leaf true, _ => .leaf true
@@ -222,7 +263,8 @@ mutual
     if LabelTree.allSecret (.node x xs) || LabelTree.allSecret (.node y ys) then .leaf true
     else .node (x || y) (LabelTree.joinList xs ys)
 /-- Pointwise join of two lists of `LabelTree`s, padding the shorter with public leaves. -/
-@[expose] public def LabelTree.joinList : List LabelTree → List LabelTree → List LabelTree
+@[expose]
+public def LabelTree.joinList : List LabelTree → List LabelTree → List LabelTree
   | [], ys => ys
   | xs, [] => xs
   | x :: xs, y :: ys => LabelTree.join x y :: LabelTree.joinList xs ys
@@ -230,33 +272,36 @@ end
 
 mutual
 /-- Whether `a` flows to `b`. -/
-@[expose] public def LabelTree.le : LabelTree → LabelTree → Bool
+@[expose]
+public def LabelTree.le : LabelTree → LabelTree → Bool
   | .leaf x, .leaf y => !x || y
   | .leaf x, .node y ys => !x || LabelTree.allSecret (.node y ys)
   | .node x xs, .leaf y => y || !LabelTree.isSecret (.node x xs)
   | .node x xs, .node y ys =>
-    LabelTree.allSecret (.node y ys) || (!LabelTree.allSecret (.node x xs) && !x && LabelTree.leList xs ys)
+    LabelTree.allSecret (.node y ys) ||
+      (!LabelTree.allSecret (.node x xs) && !x && LabelTree.leList xs ys)
 /-- Pointwise flow check of two lists of `LabelTree`s. -/
-@[expose] public def LabelTree.leList : List LabelTree → List LabelTree → Bool
+@[expose]
+public def LabelTree.leList : List LabelTree → List LabelTree → Bool
   | [], _ => true
   | x :: xs, [] => !x.isSecret && LabelTree.leList xs []
   | x :: xs, y :: ys => LabelTree.le x y && LabelTree.leList xs ys
 end
 
 /-- Update element `k` of a list of `LabelTree`s, padding with public leaves if needed. -/
-@[expose] public def LabelTree.updateAt :
-    List LabelTree → Nat → (LabelTree → LabelTree) → List LabelTree
+@[expose]
+public def LabelTree.updateAt : List LabelTree → Nat → (LabelTree → LabelTree) → List LabelTree
   | [], 0, f => [f (.leaf false)]
   | [], k + 1, f => .leaf false :: LabelTree.updateAt [] k f
   | x :: xs, 0, f => f x :: xs
   | x :: xs, k + 1, f => x :: LabelTree.updateAt xs k f
 
 /-- Raise `t` at field path `sel` to at least `need`. -/
-@[expose] public def LabelTree.raiseAt : LabelTree → List Nat → LabelTree → LabelTree
+@[expose]
+public def LabelTree.raiseAt : LabelTree → List Nat → LabelTree → LabelTree
   | t, [], need => t.join need
   | .leaf s, k :: ks, need =>
-    if s then .leaf true
-    else .node false (LabelTree.updateAt [] k (LabelTree.raiseAt · ks need))
+    if s then .leaf true else .node false (LabelTree.updateAt [] k (LabelTree.raiseAt · ks need))
   | .node s fs, k :: ks, need =>
     if LabelTree.allSecret (.node s fs) then .leaf true
     else .node false (LabelTree.updateAt fs k (LabelTree.raiseAt · ks need))
@@ -276,90 +321,133 @@ public inductive SigLabelTree where
   deriving Inhabited
 
 mutual
-@[expose] public def SigLabelTree.decEq : (a b : SigLabelTree) → Decidable (a = b)
+@[expose]
+public def SigLabelTree.decEq : (a b : SigLabelTree) → Decidable (a = b)
   | .leaf l, .leaf l' =>
-    if h : l = l' then isTrue (by rw [h]) else isFalse (by intro e; cases e; exact h rfl)
+    if h : l = l' then isTrue (by rw [h])
+    else
+      isFalse
+        (by
+          intro e; cases e; exact h rfl)
   | .node l fs, .node l' fs' =>
     if hl : l = l' then
       match SigLabelTree.decEqList fs fs' with
       | isTrue h => isTrue (by rw [hl, h])
-      | isFalse h => isFalse (by intro e; cases e; exact h rfl)
-    else isFalse (by intro e; cases e; exact hl rfl)
-  | .leaf _, .node _ _ => isFalse (by intro e; cases e)
-  | .node _ _, .leaf _ => isFalse (by intro e; cases e)
-@[expose] public def SigLabelTree.decEqList : (a b : List SigLabelTree) → Decidable (a = b)
+      | isFalse h =>
+        isFalse
+          (by
+            intro e; cases e; exact h rfl)
+    else
+      isFalse
+        (by
+          intro e; cases e; exact hl rfl)
+  | .leaf _, .node _ _ =>
+    isFalse
+      (by
+        intro e; cases e)
+  | .node _ _, .leaf _ =>
+    isFalse
+      (by
+        intro e; cases e)
+@[expose]
+public def SigLabelTree.decEqList : (a b : List SigLabelTree) → Decidable (a = b)
   | [], [] => isTrue rfl
   | x :: xs, y :: ys =>
     match SigLabelTree.decEq x y, SigLabelTree.decEqList xs ys with
     | isTrue h1, isTrue h2 => isTrue (by rw [h1, h2])
-    | isFalse h1, _ => isFalse (by intro e; cases e; exact h1 rfl)
-    | _, isFalse h2 => isFalse (by intro e; cases e; exact h2 rfl)
-  | [], _ :: _ => isFalse (by intro e; cases e)
-  | _ :: _, [] => isFalse (by intro e; cases e)
+    | isFalse h1, _ =>
+      isFalse
+        (by
+          intro e; cases e; exact h1 rfl)
+    | _, isFalse h2 =>
+      isFalse
+        (by
+          intro e; cases e; exact h2 rfl)
+  | [], _ :: _ =>
+    isFalse
+      (by
+        intro e; cases e)
+  | _ :: _, [] =>
+    isFalse
+      (by
+        intro e; cases e)
 end
 
-public instance : DecidableEq SigLabelTree := SigLabelTree.decEq
+public instance : DecidableEq SigLabelTree :=
+  SigLabelTree.decEq
 
 public partial def SigLabelTree.repr : SigLabelTree → Std.Format
   | .leaf l => f!"SigLabelTree.leaf {Repr.reprPrec l 0}"
-  | .node l fs => f!"SigLabelTree.node {Repr.reprPrec l 0} [{Std.Format.joinSep (fs.map SigLabelTree.repr) ", "}]"
+  | .node l fs =>
+    f!"SigLabelTree.node {Repr.reprPrec l 0} [{Std.Format.joinSep (fs.map SigLabelTree.repr) ", "}]"
 
-public instance : Repr SigLabelTree := ⟨fun t _ => SigLabelTree.repr t⟩
+public instance : Repr SigLabelTree :=
+  ⟨fun t _ => SigLabelTree.repr t⟩
 
 mutual
 /-- Instantiate a `SigLabelTree` at `inst`. -/
-@[expose] public def SigLabelTree.at (inst : Nat → Bool) : SigLabelTree → LabelTree
+@[expose]
+public def SigLabelTree.at (inst : Nat → Bool) : SigLabelTree → LabelTree
   | .leaf l => .leaf (l.at inst)
   | .node l fs => .node (l.at inst) (SigLabelTree.atList inst fs)
 /-- Instantiate a list of `SigLabelTree`s at `inst`. -/
-@[expose] public def SigLabelTree.atList (inst : Nat → Bool) : List SigLabelTree → List LabelTree
+@[expose]
+public def SigLabelTree.atList (inst : Nat → Bool) : List SigLabelTree → List LabelTree
   | [] => []
   | f :: fs => f.at inst :: SigLabelTree.atList inst fs
 end
 
 mutual
 /-- Whether every label variable in `t` is below `vars`. -/
-@[expose] public def SigLabelTree.closed (vars : Nat) : SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.closed (vars : Nat) : SigLabelTree → Bool
   | .leaf l => l.vars.all (· < vars)
   | .node l fs => l.vars.all (· < vars) && SigLabelTree.closedList vars fs
 /-- Whether every label variable in `fs` is below `vars`. -/
-@[expose] public def SigLabelTree.closedList (vars : Nat) : List SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.closedList (vars : Nat) : List SigLabelTree → Bool
   | [] => true
   | f :: fs => f.closed vars && SigLabelTree.closedList vars fs
 end
 
 mutual
 /-- Whether `t` names no label variable. -/
-@[expose] public def SigLabelTree.fixed : SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.fixed : SigLabelTree → Bool
   | .leaf l => l.vars.isEmpty
   | .node l fs => l.vars.isEmpty && SigLabelTree.fixedList fs
 /-- Whether every tree in `fs` names no label variable. -/
-@[expose] public def SigLabelTree.fixedList : List SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.fixedList : List SigLabelTree → Bool
   | [] => true
   | f :: fs => f.fixed && SigLabelTree.fixedList fs
 end
 
 mutual
 /-- Whether `t` names label variable `var`. -/
-@[expose] public def SigLabelTree.hasVar (var : Nat) : SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.hasVar (var : Nat) : SigLabelTree → Bool
   | .leaf l => l.vars.contains var
   | .node l fs => l.vars.contains var || SigLabelTree.hasVarList var fs
 /-- Whether any tree in `fs` names `var`. -/
-@[expose] public def SigLabelTree.hasVarList (var : Nat) : List SigLabelTree → Bool
+@[expose]
+public def SigLabelTree.hasVarList (var : Nat) : List SigLabelTree → Bool
   | [] => false
   | f :: fs => f.hasVar var || SigLabelTree.hasVarList var fs
 end
 
 mutual
 /-- Whether `var` must be secret so that `arg` flows to `param`. -/
-@[expose] public def SigLabelTree.instOf (var : Nat) : SigLabelTree → LabelTree → Bool
+@[expose]
+public def SigLabelTree.instOf (var : Nat) : SigLabelTree → LabelTree → Bool
   | .leaf l, arg => arg.isSecret && l.vars.contains var
   | .node l fs, .leaf s => s && (l.vars.contains var || SigLabelTree.hasVarList var fs)
   | .node l fs, .node s afs =>
     (s && (l.vars.contains var || SigLabelTree.hasVarList var fs)) ||
       SigLabelTree.instOfList var fs afs
 /-- Pairwise `instOf` over field lists. -/
-@[expose] public def SigLabelTree.instOfList (var : Nat) : List SigLabelTree → List LabelTree → Bool
+@[expose]
+public def SigLabelTree.instOfList (var : Nat) : List SigLabelTree → List LabelTree → Bool
   | [], _ => false
   | _ :: _, [] => false
   | pf :: pfs, af :: afs => SigLabelTree.instOf var pf af || SigLabelTree.instOfList var pfs afs
@@ -386,26 +474,31 @@ public structure FnLabels where
   finalTrees : List (Option SigLabelTree) := []
   /-- per-field label tree of the result -/
   resultTree : Option SigLabelTree := none
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The `SigLabelTree` of parameter `k` of `own`. -/
-@[expose] public def FnLabels.paramTree (own : FnLabels) (k : Nat) : SigLabelTree :=
+@[expose]
+public def FnLabels.paramTree (own : FnLabels) (k : Nat) : SigLabelTree :=
   (own.paramTrees[k]?.join).getD (.leaf (own.params.getD k {}))
 
 /-- The `SigLabelTree`s of all parameters of `own`. -/
-@[expose] public def FnLabels.paramTreesList (own : FnLabels) : List SigLabelTree :=
+@[expose]
+public def FnLabels.paramTreesList (own : FnLabels) : List SigLabelTree :=
   (List.range own.params.length).map own.paramTree
 
 /-- The `SigLabelTree` of final value `k` of `own`. -/
-@[expose] public def FnLabels.finalTree (own : FnLabels) (k : Nat) : SigLabelTree :=
+@[expose]
+public def FnLabels.finalTree (own : FnLabels) (k : Nat) : SigLabelTree :=
   (own.finalTrees[k]?.join).getD (.leaf (own.finals.getD k {}))
 
 /-- The `SigLabelTree`s of all final values of `own`. -/
-@[expose] public def FnLabels.finalTreesList (own : FnLabels) : List SigLabelTree :=
+@[expose]
+public def FnLabels.finalTreesList (own : FnLabels) : List SigLabelTree :=
   (List.range own.finals.length).map own.finalTree
 
 /-- The `SigLabelTree` of the result of `own`. -/
-@[expose] public def FnLabels.resTree (own : FnLabels) : SigLabelTree :=
+@[expose]
+public def FnLabels.resTree (own : FnLabels) : SigLabelTree :=
   own.resultTree.getD (.leaf own.result)
 
 /-- What Core's label check reads of a function: its own labels, the labels the declaration of
@@ -488,7 +581,8 @@ public inductive ExpList where
 end
 
 /-- Convert a Lean list of terms to an `ExpList`. -/
-@[expose] public def ExpList.ofList : List Exp → ExpList
+@[expose]
+public def ExpList.ofList : List Exp → ExpList
   | [] => .nil
   | e :: es => .cons e (ExpList.ofList es)
 
@@ -498,7 +592,7 @@ public inductive GenericParam where
   | type (name : String)
   /-- a size parameter, which stands for a number known before the program runs -/
   | size (name : String)
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- An argument of an instance of a generic function, given for one of its parameters. -/
 public inductive GenericArg where
@@ -506,7 +600,7 @@ public inductive GenericArg where
   | type (ty : Ty)
   /-- the number given for a size parameter -/
   | size (n : Nat)
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- An instance of a generic function that a module calls: the generic function's symbol and an
 argument for each of its parameters. This is data. -/
@@ -515,7 +609,7 @@ public structure Instance where
   generic : String
   /-- the arguments, one for each parameter, in order -/
   args : List GenericArg
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- A Millipede function as Core: its symbol, its signature and its body. The body sees the
 parameters as variables, the last parameter at index 0. This is data the compiler

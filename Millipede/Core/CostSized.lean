@@ -41,12 +41,14 @@ namespace Millipede.Core
 /-! ## Linear functions in the sizes of the arguments -/
 
 /-- The sum of the products of two lists of numbers, element by element. -/
-@[expose] public def dotNat : List Nat → List Nat → Nat
+@[expose]
+public def dotNat : List Nat → List Nat → Nat
   | c :: cs, s :: ss => c * s + dotNat cs ss
   | _, _ => 0
 
 /-- Two lists of numbers joined element by element, the longer list's tail kept as it is. -/
-@[expose] public def zipNat (f : Nat → Nat → Nat) : List Nat → List Nat → List Nat
+@[expose]
+public def zipNat (f : Nat → Nat → Nat) : List Nat → List Nat → List Nat
   | a :: as, b :: bs => f a b :: zipNat f as bs
   | [], bs => bs
   | as, [] => as
@@ -58,40 +60,48 @@ public structure SizeLin where
   const : Nat
   /-- the coefficient of the size of argument `k`, at position `k`; a missing one is zero -/
   perArg : List Nat
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 namespace SizeLin
 
 /-- The value of the function at the sizes `sizes` of the arguments. -/
-@[expose] public def eval (b : SizeLin) (sizes : List Nat) : Nat :=
+@[expose]
+public def eval (b : SizeLin) (sizes : List Nat) : Nat :=
   b.const + dotNat b.perArg sizes
 
 /-- The constant function. -/
-@[expose] public def ofNat (n : Nat) : SizeLin :=
+@[expose]
+public def ofNat (n : Nat) : SizeLin :=
   ⟨n, []⟩
 
 /-- The function `n` more than `b`. -/
-@[expose] public def plus (n : Nat) (b : SizeLin) : SizeLin :=
+@[expose]
+public def plus (n : Nat) (b : SizeLin) : SizeLin :=
   { b with const := n + b.const }
 
 /-- The sum of two functions. -/
-@[expose] public def add (a b : SizeLin) : SizeLin :=
+@[expose]
+public def add (a b : SizeLin) : SizeLin :=
   ⟨a.const + b.const, zipNat (· + ·) a.perArg b.perArg⟩
 
 /-- A function at least each of two, coefficient by coefficient. -/
-@[expose] public def join (a b : SizeLin) : SizeLin :=
+@[expose]
+public def join (a b : SizeLin) : SizeLin :=
   ⟨max a.const b.const, zipNat max a.perArg b.perArg⟩
 
 /-- A function times a number. -/
-@[expose] public def scale (n : Nat) (b : SizeLin) : SizeLin :=
+@[expose]
+public def scale (n : Nat) (b : SizeLin) : SizeLin :=
   ⟨n * b.const, b.perArg.map (n * ·)⟩
 
 /-- The function `c` times the size of argument `k`. -/
-@[expose] public def single (k c : Nat) : SizeLin :=
+@[expose]
+public def single (k c : Nat) : SizeLin :=
   ⟨0, List.replicate k 0 ++ [c]⟩
 
 /-- Whether the function does not depend on the sizes. -/
-@[expose] public def isConst (b : SizeLin) : Bool :=
+@[expose]
+public def isConst (b : SizeLin) : Bool :=
   b.perArg.all (· == 0)
 
 end SizeLin
@@ -99,7 +109,8 @@ end SizeLin
 private theorem dotNat_zipNat_add :
     ∀ (a b s : List Nat), dotNat (zipNat (· + ·) a b) s = dotNat a s + dotNat b s
   | a :: as, b :: bs, x :: xs => by
-    simp only [zipNat, dotNat, dotNat_zipNat_add as bs xs, Nat.add_mul]; omega
+    simp only [zipNat, dotNat, dotNat_zipNat_add as bs xs, Nat.add_mul]
+    omega
   | [], b, s => by cases b <;> simp [zipNat, dotNat]
   | a :: as, [], s => by simp [zipNat, dotNat]
   | a :: as, b :: bs, [] => by simp [zipNat, dotNat]
@@ -111,12 +122,14 @@ private theorem dotNat_le_zipNat_max :
     have := dotNat_le_zipNat_max as bs xs
     have := Nat.mul_le_mul_right x (Nat.le_max_left a b)
     have := Nat.mul_le_mul_right x (Nat.le_max_right a b)
-    simp only [zipNat, dotNat]; omega
+    simp only [zipNat, dotNat]
+    omega
   | [], b, s => by cases b <;> simp [zipNat, dotNat]
   | a :: as, [], s => by simp [zipNat, dotNat]
   | a :: as, b :: bs, [] => by simp [zipNat, dotNat]
 
-private theorem dotNat_map_mul (n : Nat) : ∀ (a s : List Nat), dotNat (a.map (n * ·)) s = n * dotNat a s
+private theorem dotNat_map_mul (n : Nat) :
+    ∀ (a s : List Nat), dotNat (a.map (n * ·)) s = n * dotNat a s
   | a :: as, x :: xs => by
     simp only [List.map_cons, dotNat, dotNat_map_mul n as xs, Nat.mul_add, Nat.mul_assoc]
   | [], _ => by simp [dotNat]
@@ -139,15 +152,20 @@ private theorem dotNat_const : ∀ (a s : List Nat), a.all (· == 0) = true → 
 namespace SizeLin
 
 @[simp]
-public theorem eval_ofNat (n : Nat) (s : List Nat) : (ofNat n).eval s = n := by simp [eval, ofNat, dotNat]
+public theorem eval_ofNat (n : Nat) (s : List Nat) : (ofNat n).eval s = n := by
+  simp [eval, ofNat, dotNat]
 
 @[simp]
-public theorem eval_plus (n : Nat) (b : SizeLin) (s : List Nat) : (plus n b).eval s = n + b.eval s := by
-  simp only [eval, plus]; omega
+public theorem eval_plus (n : Nat) (b : SizeLin) (s : List Nat) :
+    (plus n b).eval s = n + b.eval s := by
+  simp only [eval, plus]
+  omega
 
 @[simp]
-public theorem eval_add (a b : SizeLin) (s : List Nat) : (add a b).eval s = a.eval s + b.eval s := by
-  simp only [eval, add, dotNat_zipNat_add]; omega
+public theorem eval_add (a b : SizeLin) (s : List Nat) :
+    (add a b).eval s = a.eval s + b.eval s := by
+  simp only [eval, add, dotNat_zipNat_add]
+  omega
 
 public theorem le_eval_join (a b : SizeLin) (s : List Nat) :
     a.eval s ≤ (join a b).eval s ∧ b.eval s ≤ (join a b).eval s := by
@@ -156,15 +174,15 @@ public theorem le_eval_join (a b : SizeLin) (s : List Nat) :
   omega
 
 @[simp]
-public theorem eval_scale (n : Nat) (b : SizeLin) (s : List Nat) : (scale n b).eval s = n * b.eval s := by
-  simp [eval, scale, dotNat_map_mul, Nat.mul_add]
+public theorem eval_scale (n : Nat) (b : SizeLin) (s : List Nat) :
+    (scale n b).eval s = n * b.eval s := by simp [eval, scale, dotNat_map_mul, Nat.mul_add]
 
 @[simp]
 public theorem eval_single (k c : Nat) (s : List Nat) : (single k c).eval s = c * s.getD k 0 := by
   simp [eval, single, dotNat_replicate_append]
 
-public theorem eval_isConst {b : SizeLin} (h : b.isConst = true) (s : List Nat) : b.eval s = b.const := by
-  simp [eval, dotNat_const _ _ h]
+public theorem eval_isConst {b : SizeLin} (h : b.isConst = true) (s : List Nat) :
+    b.eval s = b.const := by simp [eval, dotNat_const _ _ h]
 
 end SizeLin
 
@@ -172,7 +190,8 @@ end SizeLin
 
 /-- The size of a value: its number when it is a scalar, its length when it is an array, a
 structure or a slice, and zero otherwise. -/
-@[expose] public def Val.size : Val → Nat
+@[expose]
+public def Val.size : Val → Nat
   | .scalar _ n => n
   | .agg elems => elems.length
   | .slice _ _ len => len
@@ -190,22 +209,26 @@ public abbrev SizeOk (sizes : List Nat) (b : SizeLin) (v : Val) : Prop :=
 
 /-- The cells hold what the facts say, as `ok` reads a fact of a value, such as `SizeOk` at the
 sizes of the arguments. This is a `Prop`. -/
-@[expose] public def FactsHold (ok : SizeLin → Val → Prop) (facts : Facts) (cells : List Val) : Prop :=
+@[expose]
+public def FactsHold (ok : SizeLin → Val → Prop) (facts : Facts) (cells : List Val) : Prop :=
   ∀ (i : Nat) (b : SizeLin) (v : Val), facts[i]? = some (some b) → cells[i]? = some v → ok b v
 
 /-- What is known of the size of an atom's value: a known variable's fact and a literal's number. -/
-@[expose] public def atomFact (facts : Facts) : Atom → Option SizeLin
+@[expose]
+public def atomFact (facts : Facts) : Atom → Option SizeLin
   | .var j => facts.getD j none
   | .lit _ n => some (.ofNat n)
   | .unit => none
 
 /-- The fact on the length of the place `p` held in `facts`, when `p` is a variable. -/
-@[expose] public def placeFact (facts : Facts) : Place → Option SizeLin
+@[expose]
+public def placeFact (facts : Facts) : Place → Option SizeLin
   | .var j => facts.getD j none
   | _ => none
 
 /-- The fact on a slice from its upper bound's atom fact and its base place's fact. -/
-@[expose] public def sliceBoundOf (hiFact baseFact : Option SizeLin) : Option SizeLin :=
+@[expose]
+public def sliceBoundOf (hiFact baseFact : Option SizeLin) : Option SizeLin :=
   match hiFact, baseFact with
   | some a, some b => some (if !a.isConst && b.isConst then b else a)
   | some a, none => some a
@@ -213,7 +236,8 @@ sizes of the arguments. This is a `Prop`. -/
 
 /-- The fact on a slice taken from `p` up to `hi`: the upper bound's atom fact when constant
 or when `p` has no constant fact, and otherwise `p`'s constant or fallback fact. -/
-@[expose] public def sliceFact (facts : Facts) (p : Place) (hi : Atom) : Option SizeLin :=
+@[expose]
+public def sliceFact (facts : Facts) (p : Place) (hi : Atom) : Option SizeLin :=
   sliceBoundOf (atomFact facts hi) (placeFact facts p)
 
 /-- What the analysis knows of a cell's size or its fields' sizes: either a bound on the
@@ -237,7 +261,7 @@ public inductive RefInfo where
   | safeRef
   /-- a local `.agg` array, safe to slice exclusively -/
   | localArr
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- Per-cell reference and array shape facts, innermost first. -/
 public abbrev RefInfos :=
@@ -246,39 +270,46 @@ public abbrev RefInfos :=
 namespace FieldFact
 
 /-- The scalar or length bound at the root of a `FieldFact`, if it is a leaf. -/
-@[expose] public def bound? : FieldFact → Option SizeLin
+@[expose]
+public def bound? : FieldFact → Option SizeLin
   | .leaf b => b
   | .fields _ => none
 
 /-- Whether a `FieldFact` is a leaf rather than a structure's fields. -/
-@[expose] public def isLeaf : FieldFact → Bool
+@[expose]
+public def isLeaf : FieldFact → Bool
   | .leaf _ => true
   | .fields _ => false
 
 /-- The `FieldFact` of field `k` of a structure, or `.leaf none` when unknown. -/
-@[expose] public def proj (k : Nat) : FieldFact → FieldFact
+@[expose]
+public def proj (k : Nat) : FieldFact → FieldFact
   | .fields fs => fs.getD k (.leaf none)
   | .leaf _ => .leaf none
 
 mutual
 /-- A `FieldFact` at least each of two, field by field. -/
-@[expose] public def join : FieldFact → FieldFact → FieldFact
+@[expose]
+public def join : FieldFact → FieldFact → FieldFact
   | .leaf (some a), .leaf (some b) => .leaf (some (SizeLin.join a b))
   | .fields as, .fields bs => .fields (joinList as bs)
   | _, _ => .leaf none
 /-- Join two lists of field facts, field by field. -/
-@[expose] public def joinList : List FieldFact → List FieldFact → List FieldFact
+@[expose]
+public def joinList : List FieldFact → List FieldFact → List FieldFact
   | a :: as, b :: bs => join a b :: joinList as bs
   | _, _ => []
 end
 
 /-- Whether a `FieldFact` asserts nothing. -/
-@[expose] public def isNone : FieldFact → Bool
+@[expose]
+public def isNone : FieldFact → Bool
   | .leaf none => true
   | _ => false
 
 /-- Whether writing a value at selector `sel` preserves what this `FieldFact` asserts. -/
-@[expose] public def keepsAt : FieldFact → List Nat → Bool
+@[expose]
+public def keepsAt : FieldFact → List Nat → Bool
   | .leaf none, _ => true
   | .leaf (some _), _ :: _ => true
   | .leaf (some _), [] => false
@@ -288,31 +319,34 @@ end
 end FieldFact
 
 /-- The `FieldFact` of a place `p` held in `ff`, following field projections. -/
-@[expose] public def placeFieldFact (ff : FieldFacts) : Place → FieldFact
+@[expose]
+public def placeFieldFact (ff : FieldFacts) : Place → FieldFact
   | .var j => ff.getD j (.leaf none)
   | .field base k => (placeFieldFact ff base).proj k
   | _ => .leaf none
 
 /-- The `FieldFact` of an atom's value: a known variable's fact and a literal's number. -/
-@[expose] public def atomFieldFact (ff : FieldFacts) : Atom → FieldFact
+@[expose]
+public def atomFieldFact (ff : FieldFacts) : Atom → FieldFact
   | .var j => ff.getD j (.leaf none)
   | .lit _ n => .leaf (some (.ofNat n))
   | .unit => .leaf none
 
 /-- The root variable and field selector of a place made only of `.var` and `.field`. -/
-@[expose] public def placeRootSel? : Place → Option (Nat × List Nat)
+@[expose]
+public def placeRootSel? : Place → Option (Nat × List Nat)
   | .var j => some (j, [])
   | .field base k => (placeRootSel? base).map fun (j, sel) => (j, sel ++ [k])
   | _ => none
 
 /-- Whether a place always resolves to a safe path that survives any `FieldFact` push. -/
-@[expose] public def placeCleanSafe (info : RefInfos) (ff : FieldFacts) : Place → Bool
+@[expose]
+public def placeCleanSafe (info : RefInfos) (ff : FieldFacts) : Place → Bool
   | .var i => (ff.getD i (.leaf none)).keepsAt [] && info.getD i .unknown == .unknown
   | .field base k =>
     placeCleanSafe info ff base ||
       match placeRootSel? (.field base k) with
-      | some (i, sel) =>
-        (ff.getD i (.leaf none)).keepsAt sel && info.getD i .unknown != .safeRef
+      | some (i, sel) => (ff.getD i (.leaf none)).keepsAt sel && info.getD i .unknown != .safeRef
       | none => false
   | .index (.var i) _ =>
     match info.getD i .unknown with
@@ -324,14 +358,16 @@ end FieldFact
   | .deref _ => false
 
 /-- Whether an assignment of a place leaves every known `FieldFact` and `.safeRef` cell intact. -/
-@[expose] public def placeKeepsField (info : RefInfos) (ff : FieldFacts) (p : Place) : Bool :=
+@[expose]
+public def placeKeepsField (info : RefInfos) (ff : FieldFacts) (p : Place) : Bool :=
   placeCleanSafe info ff p ||
     match p with
     | .field _ _ | .index _ _ => ff.all (·.isLeaf)
     | _ => false
 
 /-- Whether a call's exclusive parameters are all passed variables marked `.safeRef`. -/
-@[expose] public def callKeeps (info : RefInfos) : List Ty → List Atom → Bool
+@[expose]
+public def callKeeps (info : RefInfos) : List Ty → List Atom → Bool
   | ty :: tys, a :: as =>
     (!ty.isExclusive ||
         match a with
@@ -341,7 +377,8 @@ end FieldFact
   | _, _ => true
 
 /-- The `RefInfo` of a value produced by a `let`-bound expression. -/
-@[expose] public def letRefInfo (info : RefInfos) (ff : FieldFacts) : Exp → RefInfo
+@[expose]
+public def letRefInfo (info : RefInfos) (ff : FieldFacts) : Exp → RefInfo
   | .borrow _ p => if placeCleanSafe info ff p then .safeRef else .unknown
   | .slice _ (.var j) _ _ =>
     match info.getD j .unknown with
@@ -355,11 +392,13 @@ end FieldFact
 mutual
 /-- Whether a run of a term keeps the field facts: every exclusive call argument is `.safeRef`,
 and no assignment overwrites a known cell, known struct field, or `.safeRef` cell. -/
-@[expose] public def Exp.keepsField (info : RefInfos) (ff : FieldFacts) : Exp → Bool
+@[expose]
+public def Exp.keepsField (info : RefInfos) (ff : FieldFacts) : Exp → Bool
   | .call _ sig args => callKeeps info sig.params args
   | .assign p rhs => placeKeepsField info ff p && rhs.keepsField info ff
   | .letIn _ bound body =>
-    bound.keepsField info ff && body.keepsField (letRefInfo info ff bound :: info) (.leaf none :: ff)
+    bound.keepsField info ff &&
+      body.keepsField (letRefInfo info ff bound :: info) (.leaf none :: ff)
   | .seq first second => first.keepsField info ff && second.keepsField info ff
   | .ite _ thenBranch elseBranch => thenBranch.keepsField info ff && elseBranch.keepsField info ff
   | .matchEnum _ arms => arms.keepsField (.unknown :: info) (.leaf none :: ff)
@@ -368,40 +407,43 @@ and no assignment overwrites a known cell, known struct field, or `.safeRef` cel
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => true
 /-- Whether a run of every arm keeps the field facts. -/
-@[expose] public def ExpList.keepsField (info : RefInfos) (ff : FieldFacts) : ExpList → Bool
+@[expose]
+public def ExpList.keepsField (info : RefInfos) (ff : FieldFacts) : ExpList → Bool
   | .nil => true
   | .cons arm rest => arm.keepsField info ff && rest.keepsField info ff
 end
 
 /-- Whether a run of a term keeps the facts: it passes no call anything exclusive, so that no
 call writes a cell back, and replaces no known cell's value as a whole. -/
-@[expose] public def Exp.keeps (facts : Facts) (e : Exp) : Bool :=
+@[expose]
+public def Exp.keeps (facts : Facts) (e : Exp) : Bool :=
   e.keepsField [] (facts.map FieldFact.leaf)
 
 /-- The `RefInfos` and `FieldFacts` kept across a term `e`. When `e` keeps all of `(info, ff)`,
 both are returned unchanged; otherwise each entry of `ff` that `e` preserves is kept, together
 with `info` when `e` keeps it. -/
-@[expose] public def afterPair (info : RefInfos) (ff : FieldFacts) (e : Exp) :
-    RefInfos × FieldFacts :=
+@[expose]
+public def afterPair (info : RefInfos) (ff : FieldFacts) (e : Exp) : RefInfos × FieldFacts :=
   if e.keepsField info ff then (info, ff)
   else
-    let ff' := ff.mapIdx fun k fk =>
-      if fk.isNone then .leaf none
-      else if e.keepsField info (List.replicate k (.leaf none) ++ [fk]) then fk
-      else .leaf none
+    let ff' :=
+      ff.mapIdx fun k fk =>
+        if fk.isNone then .leaf none
+        else if e.keepsField info (List.replicate k (.leaf none) ++ [fk]) then fk else .leaf none
     if e.keepsField info ff' then (info, ff')
-    else if e.keepsField [] ff' then ([], ff')
-    else ([], [])
+    else if e.keepsField [] ff' then ([], ff') else ([], [])
 
 /-- The facts that hold after a term that may not keep them: all of them when it keeps them, and
 none otherwise. -/
-@[expose] public def Facts.after (facts : Facts) (e : Exp) : Facts :=
+@[expose]
+public def Facts.after (facts : Facts) (e : Exp) : Facts :=
   if e.keeps facts then facts else []
 
 /-- The fact a variable bound to a term starts with: what is known of an atom, of `x` for the
 length of `x`, of a slice from its upper end or base place, of an array's constructor, through
 nested `let` or sequential blocks, or of the join of both branches of a conditional. -/
-@[expose] public def factOf (facts : Facts) : Exp → Option SizeLin
+@[expose]
+public def factOf (facts : Facts) : Exp → Option SizeLin
   | .atom a => atomFact facts a
   | .len (.var j) => facts.getD j none
   | .slice _ p _ hi => sliceFact facts p hi
@@ -418,7 +460,8 @@ nested `let` or sequential blocks, or of the join of both branches of a conditio
   | _ => none
 
 /-- Bound on the value of an unsigned binary operation from bounds on its operands. -/
-@[expose] public def binFact (op : BinOp) (ty : Scalar) (lhs rhs : Option SizeLin) : Option SizeLin :=
+@[expose]
+public def binFact (op : BinOp) (ty : Scalar) (lhs rhs : Option SizeLin) : Option SizeLin :=
   if ty.signed then none
   else
     match op with
@@ -432,13 +475,13 @@ nested `let` or sequential blocks, or of the join of both branches of a conditio
       match lhs, rhs with
       | some a, some b =>
         if a.isConst then some (SizeLin.scale a.const b)
-        else if b.isConst then some (SizeLin.scale b.const a)
-        else none
+        else if b.isConst then some (SizeLin.scale b.const a) else none
       | _, _ => none
     | _ => none
 
 /-- Bound on the value of an unsigned unary conversion from a bound on its operand. -/
-@[expose] public def unFact (op : UnOp) (ty : Scalar) (arg : Option SizeLin) : Option SizeLin :=
+@[expose]
+public def unFact (op : UnOp) (ty : Scalar) (arg : Option SizeLin) : Option SizeLin :=
   match op with
   | .toU64 | .toU8 | .toUsize => arg
   | .toU8W =>
@@ -449,16 +492,18 @@ nested `let` or sequential blocks, or of the join of both branches of a conditio
   | _ => none
 
 /-- Keep the parts of `bf` (newly bound variable 0) that `body` preserves under `s1`. -/
-@[expose] public def keepBoundFact (s1 : RefInfos) (body : Exp) (bf : FieldFact) : FieldFact :=
+@[expose]
+public def keepBoundFact (s1 : RefInfos) (body : Exp) (bf : FieldFact) : FieldFact :=
   if body.keepsField s1 [bf] then bf
   else
     match bf with
     | .fields fs =>
-      let fs' := fs.mapIdx fun k fk =>
-        if fk.isNone then .leaf none
-        else
-          let probe := FieldFact.fields (List.replicate k (.leaf none) ++ [fk])
-          if body.keepsField s1 [probe] then fk else .leaf none
+      let fs' :=
+        fs.mapIdx fun k fk =>
+          if fk.isNone then .leaf none
+          else
+            let probe := FieldFact.fields (List.replicate k (.leaf none) ++ [fk])
+            if body.keepsField s1 [probe] then fk else .leaf none
       if fs'.all (·.isNone) then .leaf none
       else if body.keepsField s1 [.fields fs'] then .fields fs' else .leaf none
     | .leaf _ => .leaf none
@@ -466,14 +511,16 @@ nested `let` or sequential blocks, or of the join of both branches of a conditio
 /-- The `FieldFact` a variable bound to a term starts with, propagating bounds through structure
 constructors, field reads, lengths, slices, unsigned arithmetic and conversions, `let`s,
 sequences, and conditionals. -/
-@[expose] public def fieldFactOf (info : RefInfos) (ff : FieldFacts) : Exp → FieldFact
+@[expose]
+public def fieldFactOf (info : RefInfos) (ff : FieldFacts) : Exp → FieldFact
   | .atom a => atomFieldFact ff a
   | .bin op ty lhs rhs =>
     .leaf (binFact op ty (atomFieldFact ff lhs).bound? (atomFieldFact ff rhs).bound?)
   | .un op ty arg => .leaf (unFact op ty (atomFieldFact ff arg).bound?)
   | .read p => placeFieldFact ff p
   | .len p => .leaf (placeFieldFact ff p).bound?
-  | .slice _ p _ hi => .leaf (sliceBoundOf (atomFieldFact ff hi).bound? (placeFieldFact ff p).bound?)
+  | .slice _ p _ hi =>
+    .leaf (sliceBoundOf (atomFieldFact ff hi).bound? (placeFieldFact ff p).bound?)
   | .mk (.arr _ _) args => .leaf (some (.ofNat args.length))
   | .mk (.struct _ _) args => .fields (args.map (atomFieldFact ff))
   | .letIn _ bound body =>
@@ -490,13 +537,15 @@ sequences, and conditionals. -/
 
 /-- The guard that starts the body of a loop `for i in lo...<min e n`: leave the loop when the
 snapshot of `e`, variable `snapshot` outside the loop, is at most the counter. -/
-@[expose] public def guardTerm (ty : Scalar) (snapshot : Nat) : Exp :=
+@[expose]
+public def guardTerm (ty : Scalar) (snapshot : Nat) : Exp :=
   .letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
     (.ite (.var 0) .brk (.atom .unit))
 
 /-- The snapshot a loop body's guard compares the counter with, when the body starts with
 `guardTerm` at an unsigned type. -/
-@[expose] public def guardSnapshot? : Exp → Option Nat
+@[expose]
+public def guardSnapshot? : Exp → Option Nat
   |
   .seq
       (.letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
@@ -506,13 +555,14 @@ snapshot of `e`, variable `snapshot` outside the loop, is at most the counter. -
   | _ => none
 
 /-- `FieldFacts` that track only variable `snapshot` with bound `b`. -/
-@[expose] public def onlyFieldFact (snapshot : Nat) (b : SizeLin) : FieldFacts :=
+@[expose]
+public def onlyFieldFact (snapshot : Nat) (b : SizeLin) : FieldFacts :=
   List.replicate snapshot (.leaf none) ++ [.leaf (some b)]
 
 /-- What bounds the snapshot at which a loop's body leaves, when the body starts with `guardTerm`
 at a known snapshot and keeps that snapshot's fact at every iteration. -/
-@[expose] public def guardedBoundField (info : RefInfos) (ff : FieldFacts) (body : Exp) :
-    Option SizeLin :=
+@[expose]
+public def guardedBoundField (info : RefInfos) (ff : FieldFacts) (body : Exp) : Option SizeLin :=
   (guardSnapshot? body).bind fun snapshot =>
     ((ff.getD snapshot (.leaf none)).bound?).bind fun b =>
       if body.keepsField (.unknown :: info) (.leaf none :: onlyFieldFact snapshot b) then some b
@@ -520,8 +570,9 @@ at a known snapshot and keeps that snapshot's fact at every iteration. -/
 
 /-- The bound on the steps of a loop from an optional variable upper bound, optional guarded
 snapshot bound, static bound `limit`, and body bound `bodyBound`. -/
-@[expose] public def loopBoundOf (hiBound guarded : Option SizeLin) (limit : Nat)
-    (bodyBound : SizeLin) : SizeLin :=
+@[expose]
+public def loopBoundOf (hiBound guarded : Option SizeLin) (limit : Nat) (bodyBound : SizeLin) :
+    SizeLin :=
   match bodyBound.isConst, hiBound, guarded with
   | true, some b, _ => .plus 1 (.scale bodyBound.const b)
   | true, none, some b => .plus (1 + bodyBound.const) (.scale bodyBound.const b)
@@ -535,19 +586,21 @@ snapshot bound, static bound `limit`, and body bound `bodyBound`. -/
 
 /-- The fact of the variable a `let` binds to `bound` for its body: `factOf`, when the body keeps
 it, so that a variable the body assigns is not known and its assignments keep the other facts. -/
-@[expose] public def letFact (facts : Facts) (bound body : Exp) : Option SizeLin :=
+@[expose]
+public def letFact (facts : Facts) (bound body : Exp) : Option SizeLin :=
   if body.keeps [factOf facts bound] then factOf facts bound else none
 
 /-- The `FieldFact` of the variable a `let` binds to `bound` for its body. -/
-@[expose] public def letFieldFact (info : RefInfos) (ff : FieldFacts) (bound body : Exp) :
-    FieldFact :=
+@[expose]
+public def letFieldFact (info : RefInfos) (ff : FieldFacts) (bound body : Exp) : FieldFact :=
   keepBoundFact (letRefInfo info ff bound :: (afterPair info ff bound).1) body
     (fieldFactOf info ff bound)
 
 mutual
 /-- The bound on the steps of a run of a term, as a linear function in the sizes of the arguments,
 from a store of which `ff` and `info` hold. -/
-@[expose] public def Exp.sizedField (info : RefInfos) (ff : FieldFacts) : Exp → SizeLin
+@[expose]
+public def Exp.sizedField (info : RefInfos) (ff : FieldFacts) : Exp → SizeLin
   | .letIn _ bound body =>
     let lf := letFieldFact info ff bound body
     let p := afterPair info ff bound
@@ -563,35 +616,43 @@ from a store of which `ff` and `info` hold. -/
   | .matchEnum _ arms => .plus 1 (arms.sizedField (.unknown :: info) (.leaf none :: ff))
   | .switch _ _ arms dflt => .plus 1 (.join (arms.sizedField info ff) (dflt.sizedField info ff))
   | .loop _ _ hi limit body =>
-    let hiBound := match hi with | .var j => (ff.getD j (.leaf none)).bound? | _ => none
+    let hiBound :=
+      match hi with
+      | .var j => (ff.getD j (.leaf none)).bound?
+      | _ => none
     let p := afterPair (.unknown :: info) (.leaf none :: ff) body
     loopBoundOf hiBound (guardedBoundField info ff body) limit (body.sizedField p.1 p.2)
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => .ofNat 1
 /-- The largest bound of the arms of a list. -/
-@[expose] public def ExpList.sizedField (info : RefInfos) (ff : FieldFacts) : ExpList → SizeLin
+@[expose]
+public def ExpList.sizedField (info : RefInfos) (ff : FieldFacts) : ExpList → SizeLin
   | .nil => .ofNat 0
   | .cons arm rest => .join (arm.sizedField info ff) (rest.sizedField info ff)
 end
 
 /-- The bound on the steps of a run of a term, as a linear function in the sizes of the arguments,
 from a store of which `facts` holds. -/
-@[expose] public def Exp.sized (facts : Facts) (e : Exp) : SizeLin :=
+@[expose]
+public def Exp.sized (facts : Facts) (e : Exp) : SizeLin :=
   e.sizedField [] (facts.map FieldFact.leaf)
 
 /-- The facts at a function's entry: each parameter's cell is no larger than its argument. The
 last parameter is variable 0. -/
-@[expose] public def entryFacts (params : Nat) : Facts :=
+@[expose]
+public def entryFacts (params : Nat) : Facts :=
   (List.range params).reverse.map fun k => some (.single k 1)
 
 /-- The `RefInfos` at a function's entry: each reference or slice parameter points to its target
 cell, disjoint from all parameter and local cells. -/
-@[expose] public def entryRefInfos (tys : List Ty) : RefInfos :=
+@[expose]
+public def entryRefInfos (tys : List Ty) : RefInfos :=
   tys.reverse.map fun ty => if ty.isByRef then .safeRef else .unknown
 
 /-- The bound on the steps of a run of a function's body, as a linear function in the sizes of its
 arguments. -/
-@[expose] public def Fn.sized (f : Fn) : SizeLin :=
+@[expose]
+public def Fn.sized (f : Fn) : SizeLin :=
   f.body.sizedField (entryRefInfos f.sig.params)
     ((entryFacts f.sig.params.length).map FieldFact.leaf)
 

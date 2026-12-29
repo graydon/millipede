@@ -39,10 +39,11 @@ public inductive LeakEvent where
   | call (callee : Callee)
   /-- the public projection of an extern event emitted by an extern call -/
   | extern (ev : ExternCall × Option ExternAnswer)
-  deriving Repr, @[expose] DecidableEq
+  deriving Repr, @[expose]DecidableEq
 
 /-- A constant-time leakage trace: the sequence of observations emitted during evaluation. -/
-public abbrev LeakTrace := List LeakEvent
+public abbrev LeakTrace :=
+  List LeakEvent
 
 /-- Context for computing the constant-time leakage trace of a Core term. This is data. -/
 public structure LeakCtx where
@@ -61,7 +62,8 @@ open Millipede.Core.Noninterference
 open Millipede.Core.Leakage
 
 /-- The index observations emitted when evaluating a place, in evaluation order. -/
-@[expose] public def Place.leak (width : Width) (st : State) : Place → Option LeakTrace
+@[expose]
+public def Place.leak (width : Width) (st : State) : Place → Option LeakTrace
   | .var idx => if idx < st.cells.length then some [] else none
   | .field base _ => base.leak width st
   | .index base a =>
@@ -72,10 +74,9 @@ open Millipede.Core.Leakage
 
 /-- Collect the leakage trace of `count` iterations of a loop body from counter `counter`,
 matching `Exp.iterate`. -/
-@[expose] public def Exp.iterateLeak
-    (step : Nat → State → Option Outcome)
-    (leak : Nat → State → Option LeakTrace) :
-    Nat → Nat → State → Option LeakTrace
+@[expose]
+public def Exp.iterateLeak (step : Nat → State → Option Outcome)
+    (leak : Nat → State → Option LeakTrace) : Nat → Nat → State → Option LeakTrace
   | 0, _, _ => some []
   | count + 1, counter, st =>
     match step counter st, leak counter st with
@@ -90,7 +91,8 @@ matching `Exp.iterate`. -/
 mutual
 /-- The constant-time leakage trace of evaluating a Core term in a state, or `none` when
 evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
-@[expose] public def Exp.leak (lctx : LeakCtx) : Exp → State → Option LeakTrace
+@[expose]
+public def Exp.leak (lctx : LeakCtx) : Exp → State → Option LeakTrace
   | .atom a, st => (a.eval lctx.ctx.width st.cells).map fun _ => []
   | .bin op ty lhs rhs, st =>
     match lhs.evalScalar lctx.ctx.width st.cells ty, rhs.evalScalar lctx.ctx.width st.cells ty with
@@ -122,10 +124,8 @@ evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
       hi.evalScalar lctx.ctx.width st.cells .usize with
     | some path, some l, some h =>
       match st.get path with
-      | some (.agg elems) =>
-        if l ≤ h ∧ h ≤ elems.length then some [] else none
-      | some (.slice _ _ len) =>
-        if l ≤ h ∧ h ≤ len then some [] else none
+      | some (.agg elems) => if l ≤ h ∧ h ≤ elems.length then some [] else none
+      | some (.slice _ _ len) => if l ≤ h ∧ h ≤ len then some [] else none
       | _ => none
     | _, _, _ => none
   | .len p, st =>
@@ -147,8 +147,7 @@ evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
           match st.writeBack sig.params vals r.finals with
           | some _ =>
             match callee with
-            | .fn sym =>
-              (lctx.fnLeak sym passed st.world).map fun tr => .call callee :: tr
+            | .fn sym => (lctx.fnLeak sym passed st.world).map fun tr => .call callee :: tr
             | .externC _ | .syscall _ =>
               match r.world.reverse.head? with
               | some ev => some [.call callee, .extern (publicEvent lctx.labels ev)]
@@ -159,8 +158,7 @@ evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
     | none => none
   | .letIn _ bound body, st =>
     match bound.eval lctx.ctx st.tick, bound.leak lctx st.tick with
-    | some ⟨.normal v, st'⟩, some lb =>
-      (body.leak lctx (st'.push v)).map fun lbody => lb ++ lbody
+    | some ⟨.normal v, st'⟩, some lb => (body.leak lctx (st'.push v)).map fun lbody => lb ++ lbody
     | some _, some lb => some lb
     | _, _ => none
   | .assign p rhs, st =>
@@ -173,8 +171,7 @@ evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
     | _, _ => none
   | .seq first second, st =>
     match first.eval lctx.ctx st.tick, first.leak lctx st.tick with
-    | some ⟨.normal _, st'⟩, some lf =>
-      (second.leak lctx st').map fun ls => lf ++ ls
+    | some ⟨.normal _, st'⟩, some lf => (second.leak lctx st').map fun ls => lf ++ ls
     | some _, some lf => some lf
     | _, _ => none
   | .ite cond thenBranch elseBranch, st =>
@@ -201,19 +198,18 @@ evaluation is stuck. Every arm mirrors `Exp.eval` structurally. -/
     match lo.evalScalar lctx.ctx.width st.cells ty, hi.evalScalar lctx.ctx.width st.cells ty with
     | some l, some h =>
       if h - l ≤ limit then
-        (Exp.iterateLeak
-          (fun i s => (body.eval lctx.ctx (s.push (.scalar ty i))).map Outcome.pop)
-          (fun i s => body.leak lctx (s.push (.scalar ty i)))
-          (h - l) l st.tick).map fun lb => .loopBounds l h :: lb
+        (Exp.iterateLeak (fun i s => (body.eval lctx.ctx (s.push (.scalar ty i))).map Outcome.pop)
+              (fun i s => body.leak lctx (s.push (.scalar ty i))) (h - l) l st.tick).map
+          fun lb => .loopBounds l h :: lb
       else none
     | _, _ => none
   | .brk, _ => some []
   | .cont, _ => some []
   | .ret a, st => (a.eval lctx.ctx.width st.cells).map fun _ => []
-
 /-- The constant-time leakage trace of arm `k` of a list of arms, or `none` when there is no
 such arm. -/
-@[expose] public def ExpList.leakArm (lctx : LeakCtx) : ExpList → Nat → State → Option LeakTrace
+@[expose]
+public def ExpList.leakArm (lctx : LeakCtx) : ExpList → Nat → State → Option LeakTrace
   | .nil, _, _ => none
   | .cons arm rest, k, st =>
     match k with
@@ -223,8 +219,8 @@ end
 
 /-- The constant-time leakage trace of a function call on `args` in `world`, or `none` when
 evaluation is stuck. -/
-@[expose] public def Fn.leak (lctx : LeakCtx) (f : Fn) (args : List Val)
-    (world : World) : Option LeakTrace :=
+@[expose]
+public def Fn.leak (lctx : LeakCtx) (f : Fn) (args : List Val) (world : World) : Option LeakTrace :=
   match entryCells f.sig.params args 0 with
   | some entry =>
     let start : State :=
