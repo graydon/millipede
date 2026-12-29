@@ -184,7 +184,7 @@ private theorem addrIdxAt {site : target.PatSite} {inputs : target.BinInputs}
         (inputs.lhsVal + inputs.rhsVal * BitVec.ofNat 64 (2 ^ scale) + BitVec.ofNat 64 acc.offset)
         next b' := by
   obtain ⟨_, run1, sum⟩ := Runs.addrIdx body ops scale
-  obtain ⟨_, b', out⟩ := addressAt_runs sum (by decide) acc
+  obtain ⟨_, b', out⟩ := addressAt_runs ⟨sum, by decide, by decide⟩ acc
   exact
     ⟨_, b',
       { ran :=
@@ -367,13 +367,19 @@ private structure RegOffStore where
   /-- register holding the source operand -/
   reg : Reg
 
+/-- Proof-only guard for the register-offset arm of `storeIdx_runs`. -/
+private structure RegOffStoreReady (site : target.PatSite) (s : StoreIdxSpec) (ro : RegOffStore) :
+    Prop where
+  /-- `idxShift` accepts the access width, scale, and offset with scale bit `ro.scaled` -/
+  shiftOk : idxShift s.access.width s.scale s.access.offset = some ro.scaled
+  /-- the source operand already sits in register `ro.reg` -/
+  srcReg : site.ctx.src s.src = .loc (.reg ro.reg)
+
 /-- Register-offset arm of `storeIdx_runs` when `idxShift` accepts the scale and offset and the
 source is already in `ro.reg`. -/
 private theorem storeIdx_regOff_runs {site : target.PatSite} {inputs : target.BinInputs}
     {s : StoreIdxSpec} {ro : RegOffStore} (ready : StoreIdxReady site inputs s)
-    (cond :
-      idxShift s.access.width s.scale s.access.offset = some ro.scaled ∧
-        site.ctx.src s.src = .loc (.reg ro.reg)) :
+    (cond : RegOffStoreReady site s ro) :
     ∃ next,
       StoreOut
         (((toReg scratch0 (site.ctx.src inputs.lhs)).code ++
@@ -387,11 +393,11 @@ private theorem storeIdx_regOff_runs {site : target.PatSite} {inputs : target.Bi
       ⟨(toReg scratch0 (site.ctx.src inputs.lhs)).reg,
         (toReg scratch1 (site.ctx.src inputs.rhs)).reg, inputs.lhsVal, inputs.rhsVal, s.access,
         s.scale, ro.scaled⟩)
-      ⟨cond.1, (toReg_ne ready.operands.lhsOk).1, bi.baseHeld, bi.indexHeld⟩
+      ⟨cond.shiftOk, (toReg_ne ready.operands.lhsOk).1, bi.baseHeld, bi.indexHeld⟩
   obtain ⟨off, hoff, haddr⟩ := Option.bind_eq_some_iff.mp hidx
   have rHeld : s2.regs ro.reg = some s.val :=
-    (bi.ran.2.regs ro.reg (operand_apart ready.srcOk (by simp) ro.reg cond.2)).trans
-      (by simpa [cond.2, SelTarget.srcValue, SelTarget.spotValue] using ready.srcHeld)
+    (bi.ran.2.regs ro.reg (operand_apart ready.srcOk (by simp) ro.reg cond.srcReg)).trans
+      (by simpa [cond.srcReg, SelTarget.srcValue, SelTarget.spotValue] using ready.srcHeld)
   have memEq2 : s2.mem = site.state.mem := bi.ran.2.mem_eq
   have stored2 :
     storeWord s2.mem s.access.width.bytes

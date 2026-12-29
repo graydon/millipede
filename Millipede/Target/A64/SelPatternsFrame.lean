@@ -32,51 +32,72 @@ public theorem ofNat_sub_ofNat {v k : Nat} (le : k ≤ v) (_ : v < 2 ^ 64) :
       simp [BitVec.toNat_sub]
       omega)
 
+/-- Direction and address bounds for a sequence of `sp` adjustments. This is data. -/
+private structure SpStepRange where
+  /-- whether `sp` moves downward -/
+  down : Bool
+  /-- lower bound on `sp` -/
+  low : Nat
+  /-- upper bound on `sp` -/
+  high : Nat
+
+/-- Proof-only entry preconditions for `RunsIn.spSteps`. -/
+private structure SpStepsReady (r : SpStepRange) (steps : List Nat) (state : MachState) (v : Nat) :
+    Prop where
+  /-- the upper bound fits in 64 bits -/
+  bound : r.high < 2 ^ 64
+  /-- `sp` initially holds `v` -/
+  spAt : state.regs .sp = some (BitVec.ofNat 64 v)
+  /-- `v` and `v ± steps.sum` lie inside `[r.low, r.high]` -/
+  within : if r.down then r.low + steps.sum ≤ v ∧ v ≤ r.high else r.low ≤ v ∧ v + steps.sum ≤ r.high
+
 /-- Steps that move `sp` down or up keep it between its two ends. -/
-private theorem RunsIn.spSteps (down : Bool) {low high : Nat} (bound : high < 2 ^ 64)
-    (steps : List Nat) :
-    ∀ (state : MachState) (v : Nat),
-      state.regs .sp = some (BitVec.ofNat 64 v) →
-        (if down then low + steps.sum ≤ v ∧ v ≤ high else low ≤ v ∧ v + steps.sum ≤ high) →
-        target.RunsIn low high
-          (steps.map fun k => if down then .subImm .sp .sp k else .addImm .sp .sp k) state
-          (state.setReg .sp (BitVec.ofNat 64 (if down then v - steps.sum else v + steps.sum))) := by
-  intro state v held within
+private theorem RunsIn.spSteps {r : SpStepRange} {state : MachState} {v : Nat} (steps : List Nat)
+    (ready : SpStepsReady r steps state v) :
+    target.RunsIn r.low r.high
+      (steps.map fun k => if r.down then .subImm .sp .sp k else .addImm .sp .sp k) state
+      (state.setReg .sp (BitVec.ofNat 64 (if r.down then v - steps.sum else v + steps.sum))) := by
   induction steps generalizing state v with
   | nil =>
-    have hbounds : low ≤ v ∧ v ≤ high := by cases down <;> simp at within <;> omega
-    simpa [MachState.setReg_self held] using
+    have hwithin := ready.within
+    have hbounds : r.low ≤ v ∧ v ≤ r.high := by
+      cases hdown : r.down <;> simp [hdown] at hwithin <;> omega
+    simpa [MachState.setReg_self ready.spAt] using
       SelTarget.RunsIn.nil (t := target) state
-        ⟨_, held, by
+        ⟨_, ready.spAt, by
           simp
+          have := ready.bound
           omega, by
           simp
+          have := ready.bound
           omega⟩
-  | cons k rest
-    ih =>
-    have hbounds : low ≤ v ∧ v ≤ high := by cases down <;> simp at within <;> omega
-    let moved := if down then v - k else v + k
+  | cons k rest ih =>
+    have hwithin := ready.within
+    have hbound := ready.bound
+    have hbounds : r.low ≤ v ∧ v ≤ r.high := by
+      cases hdown : r.down <;> simp [hdown] at hwithin <;> omega
+    let moved := if r.down then v - k else v + k
     have next :=
-      ih (state.setReg .sp (BitVec.ofNat 64 moved)) moved (by simp)
-        (by cases down <;> simp [moved] at within ⊢ <;> omega)
+      ih (state := state.setReg .sp (BitVec.ofNat 64 moved)) (v := moved)
+        ⟨hbound, by simp, by cases hdown : r.down <;> simp [moved, hdown] at hwithin ⊢ <;> omega⟩
     rw [MachState.setReg_setReg,
       show
-        (if down then moved - rest.sum else moved + rest.sum) =
-          (if down then v - (k :: rest).sum else v + (k :: rest).sum)
-        by cases down <;> simp [moved] <;> omega] at next
+        (if r.down then moved - rest.sum else moved + rest.sum) =
+          (if r.down then v - (k :: rest).sum else v + (k :: rest).sum)
+        by cases hdown : r.down <;> simp [moved, hdown] <;> omega] at next
     refine
-      SelTarget.RunsIn.cons (t := target) (if down then .subImm .sp .sp k else .addImm .sp .sp k) _
-        state (state.setReg .sp (BitVec.ofNat 64 moved)) _
-        ⟨_, held, by
+      SelTarget.RunsIn.cons (t := target) (if r.down then .subImm .sp .sp k else .addImm .sp .sp k)
+        _ state (state.setReg .sp (BitVec.ofNat 64 moved)) _
+        ⟨_, ready.spAt, by
           simp
           omega, by
           simp
           omega⟩
-        (by cases down <;> rfl) ?_ next
-    cases down <;> simp at within
-    · simp [execBasic, held, moved, BitVec.ofNat_add]
+        (by cases r.down <;> rfl) ?_ next
+    cases hdown : r.down <;> simp [hdown] at hwithin
+    · simp [execBasic, ready.spAt, moved, hdown, BitVec.ofNat_add]
       rfl
-    · simp [execBasic, held, moved, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]
+    · simp [execBasic, ready.spAt, moved, hdown, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]
       rfl
 
 /-- The steps `moveSp` moves `sp` by: steps of 4080 bytes and the rest. -/
@@ -129,8 +150,8 @@ private theorem frameFacts : frameCode.Facts where
   moveSp down low bytes state noWrap held := by
     obtain ⟨code, sum⟩ := moveSp_eq down bytes
     have run :=
-      RunsIn.spSteps down (low := low) (high := low + bytes) noWrap (spStepsOf bytes) state _ held
-        (by cases down <;> simp [sum])
+      RunsIn.spSteps (r := ⟨down, low, low + bytes⟩) (spStepsOf bytes)
+        ⟨noWrap, held, by cases down <;> simp [sum]⟩
     rw [← code, sum] at run
     refine
       ⟨state.setReg .sp (BitVec.ofNat 64 (if down then low else low + bytes)), by
@@ -234,6 +255,53 @@ public theorem setup_runs : target.SetupRunsFor target.trapReady :=
       alloc := by decide
       number := fun n st => ⟨_, Runs.movImm (by decide) st n, by simp⟩ }
 
+/-- Proof-only outcome of running `syscallSetup` on AArch64. -/
+public structure SetupOut (code : List Instr) (vals : List (BitVec 64)) (state next : MachState)
+    (regs : List Reg) : Prop where
+  /-- the setup code runs straight from `state` to `next` -/
+  run : target.Straight code state next
+  /-- the syscall registers hold `vals` in `next` -/
+  ready : target.trapReady next vals
+  /-- only `regs` are written and memory is untouched -/
+  writes : target.Writes regs [] state next
+  /-- every written register is in `saveOrder` or scratch -/
+  regsOk : ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch
+
+/-- Bundled inputs for `setup_out`. This is a mix of data and proof-only evidence. -/
+public structure SetupSite where
+  /-- selector context -/
+  ctx : SelCtx
+  /-- stack base address -/
+  base : BitVec 64
+  /-- starting machine state -/
+  state : MachState
+  /-- Lin operand list passed to the syscall -/
+  args : List (Lin.Operand (Loc Reg))
+  /-- selected setup instructions -/
+  code : List Instr
+  /-- evaluated syscall number and arguments -/
+  vals : List (BitVec 64)
+  /-- the frame word size matches `target.wordBytes` -/
+  wordBytesOk : ctx.frame.wordBytes = target.wordBytes
+  /-- `kit.syscallSetup` produced `code` -/
+  selected : target.kit.syscallSetup ctx (args.map ctx.src) = .ok code
+  /-- `state` lies in the body of the frame -/
+  body : InBody target base ctx.frame.stackBytes state
+  /-- every operand in `args` is valid in `ctx.frame` -/
+  argsOk : ∀ a ∈ args, target.OperandOk ctx.frame a
+  /-- evaluating `args` in `state` yields `vals` -/
+  valsEq : (args.map ctx.src).mapM (target.srcValue state) = some vals
+
+/-- Running `syscallSetup` produces a structured `SetupOut` witness. -/
+public theorem setup_out (s : SetupSite) :
+    ∃ next regs, SetupOut s.code s.vals s.state next regs := by
+  have h :=
+    setup_runs s.ctx s.base s.state s.args s.code s.vals s.wordBytesOk s.selected s.body s.argsOk
+      s.valsEq
+  obtain ⟨next, hNext⟩ := h
+  obtain ⟨regs, hRegs⟩ := hNext.2.2
+  exact ⟨next, regs, hNext.1, hNext.2.1, hRegs.1, hRegs.2⟩
+
 /-! ## Labels -/
 
 /-- A move has no label instruction. -/
@@ -251,20 +319,18 @@ public theorem noLabels_of {code : List Instr} (none : ∀ l, Instr.label l ∉ 
       exact mem)
 
 /-- The pieces other than binary operations and labels define no label. -/
-public theorem pieces_noLabels :
-    ∀ (ctx : SelCtx),
-      (∀ dst total code, target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
-        (∀ dst width addr offset code,
-          target.kit.load ctx dst width addr offset = .ok code → target.NoLabels code) ∧
-        (∀ width addr offset src code,
-          target.kit.store ctx width addr offset src = .ok code → target.NoLabels code) ∧
-        (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
-        (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
-        (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
-        target.NoLabels target.kit.trapPost ∧
-        (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
-        (∀ frame, target.NoLabels (target.kit.leave frame)) := by
-  intro ctx
+public theorem pieces_noLabels (ctx : SelCtx) :
+    (∀ dst total code, target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
+      (∀ dst width addr offset code,
+        target.kit.load ctx dst width addr offset = .ok code → target.NoLabels code) ∧
+      (∀ width addr offset src code,
+        target.kit.store ctx width addr offset src = .ok code → target.NoLabels code) ∧
+      (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
+      (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
+      (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
+      target.NoLabels target.kit.trapPost ∧
+      (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
+      (∀ frame, target.NoLabels (target.kit.leave frame)) := by
   have notMoveSp (down : Bool) (bytes l : Nat) : Instr.label l ∉ A64.moveSp down bytes := by
     rw [(moveSp_eq down bytes).1]
     cases down <;> simp

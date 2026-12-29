@@ -120,7 +120,7 @@ private theorem sub_sdiv_mul (x y : BitVec 64) : x - x.sdiv y * y = x.srem y := 
 /-! ## Operands -/
 
 /-- Parameters for a single plain instruction that updates only the condition flags. This is data. -/
-public structure FlagsUpdate where
+private structure FlagsUpdate where
   /-- the flag-setting instruction -/
   instr : Instr
   /-- the condition flags after executing `instr` -/
@@ -128,20 +128,21 @@ public structure FlagsUpdate where
 
 /-- Evidence that `u.instr` is plain and updates only `state.flags` to `u.flags`. This is
 proof-only evidence. -/
-public structure SetFlagsStep (u : FlagsUpdate) (state : MachState) : Prop where
+private structure SetFlagsStep (u : FlagsUpdate) (state : MachState) : Prop where
   /-- the instruction is plain -/
   plain : target.ctl u.instr = .plain
   /-- executing `u.instr` sets `flags` to `u.flags` -/
   ran : execBasic state state.pc u.instr = some { state with flags := u.flags }
 
 /-- A flag-setting instruction runs straight and writes no register. -/
-public theorem Runs.flags {u : FlagsUpdate} {state : MachState} (step : SetFlagsStep u state) :
+private theorem Runs.flags {u : FlagsUpdate} {state : MachState} (step : SetFlagsStep u state) :
     Runs [u.instr] [] [] state { state with flags := u.flags } :=
   ⟨SelTarget.Straight.cons (t := target) u.instr [] state { state with flags := u.flags }
       { state with flags := u.flags } step.plain step.ran rfl (.nil _),
     ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩, fun _ _ => rfl, rfl, fun _ _ => rfl⟩⟩
 
-/-- Append a flag-setting instruction to a straight run. -/
+/-- A straight run followed by a flag-setting instruction updates the flags without writing
+registers. -/
 private theorem Runs.then_flags {pre : List Instr} {regs : List Reg} {state mid : MachState}
     {u : FlagsUpdate} (run : Runs pre regs [] state mid) (step : SetFlagsStep u mid) :
     Runs (pre ++ [u.instr]) regs [] state { mid with flags := u.flags } := by
@@ -334,14 +335,11 @@ public theorem Runs.result {site : target.PatSite} {plan : ResultPlan}
   have spAfterPre : plan.middle.regs .sp = site.state.regs .sp :=
     ready.preRun.2.regs .sp fun m => spotNotSp .sp (by simpa using ready.preRegs .sp m) rfl
   have bodyAfterLast := (ready.body.of_writes ready.preRun.2 spAfterPre).of_writes ran.2 ran.1.sp
-  have moved :=
-    moveTo_runs site.base site.ctx.frame.stackBytes _ site.dst (.loc (.reg (resultReg site.dst)))
-      plan.value bodyAfterLast dstOk (resultReg_src_ok ready.dstEq ready.locOk)
-      (by simp [SelTarget.srcValue, SelTarget.spotValue])
-  obtain ⟨next, run, tail⟩ := moved
-  obtain ⟨stored, regWrites⟩ := tail
-  obtain ⟨regs', writes, which⟩ := regWrites
-  have all := (ready.preRun.append ran).append ⟨run, writes⟩
+  obtain ⟨next, regs', mout⟩ :=
+    moveTo_out
+      ⟨⟨site.base, site.ctx.frame.stackBytes, _⟩, site.dst, .loc (.reg (resultReg site.dst)),
+        plan.value, bodyAfterLast, dstOk, by simp [SelTarget.srcValue, SelTarget.spotValue]⟩
+  have all := (ready.preRun.append ran).append ⟨mout.run, mout.writes⟩
   have okRegs :
     ∀ r ∈ plan.regs ++ [resultReg site.dst] ++ regs',
       r ∈ target.spotRegs site.dst ∨ r = .x16 ∨ r = .x17 ∨ r = .x30 :=
@@ -350,7 +348,7 @@ public theorem Runs.result {site : target.PatSite} {plan : ResultPlan}
     rcases m with (m | rfl) | m
     · exact ready.preRegs r m
     · rcases site.dst with r' | _ <;> simp [resultReg, scratch0, SelTarget.spotRegs]
-    · rcases which r m with h | ⟨rfl, -⟩ | ⟨h, -⟩
+    · rcases mout.regsOk r m with h | ⟨rfl, -⟩ | ⟨h, -⟩
       · exact .inl h
       · simp [kit, moves, scratch1]
       · rcases (by simpa [kit, moves, regConv] using h : r = .x16 ∨ r = .x17) with rfl | rfl <;>
@@ -359,7 +357,7 @@ public theorem Runs.result {site : target.PatSite} {plan : ResultPlan}
     ⟨next,
       { spStart := ready.body.sp
         run := by simpa [finish] using all.1
-        valueHeld := stored
+        valueHeld := mout.stored
         patDone :=
           ⟨_, _, all.2, fun m => spotNotSp _ (by simpa using okRegs _ m) rfl, fun r m => by
             rcases okRegs r m with h | rfl | rfl | rfl <;>
@@ -381,44 +379,62 @@ private structure CompareSpec where
   /-- the word held by `rhs` -/
   y : BitVec 64
 
+/-- Proof-only entry preconditions for `Runs.compare`. -/
+private structure CompareReady (state : MachState) (spec : CompareSpec) : Prop where
+  /-- the left operand register holds `spec.x` -/
+  lhsHeld : state.regs spec.lhs = some spec.x
+  /-- the left operand register is not the move scratch `x17` -/
+  lhsNe : spec.lhs ≠ .x17
+  /-- the right operand source evaluates to `spec.y` -/
+  rhsHeld : target.srcValue state spec.rhs = some spec.y
+
 /-- A compare of a register with a source sets the flags as their difference, writing only `x17`. -/
 private theorem Runs.compare {b : BodyCtx} (body : InBody target b.base b.size b.state)
-    {spec : CompareSpec} (held : b.state.regs spec.lhs = some spec.x ∧ spec.lhs ≠ .x17)
-    (rhsHeld : target.srcValue b.state spec.rhs = some spec.y) :
+    {spec : CompareSpec} (ready : CompareReady b.state spec) :
     ∃ next,
       Runs (compare spec.lhs spec.rhs) [.x17] [] b.state next ∧
         next.flags = Flags.ofCompare spec.x spec.y := by
-  cases spec with
-  | mk lhs rhs x y =>
-    rcases rhs with spot | value
-    · obtain ⟨next, run, rhsIn⟩ :=
-        Runs.toReg (b := b) body (mv := ⟨scratch1, .loc spot, y⟩) (show scratch1 ≠ .sp by decide)
-          rhsHeld
-      have lhsKept : next.regs lhs = some x :=
-        (run.2.regs lhs (by simpa [scratch1] using held.2)).trans held.1
-      have cmpRan :
-        execBasic next next.pc (.cmp lhs (A64.toReg scratch1 (.loc spot)).reg) =
-          some { next with flags := Flags.ofCompare x y } := by
-        simp [execBasic, lhsKept, rhsIn]
-      have full :=
-        (Runs.then_flags run (u :=
-              ⟨.cmp lhs (A64.toReg scratch1 (.loc spot)).reg, Flags.ofCompare x y⟩)
-              ⟨rfl, cmpRan⟩).mono
+  cases hrhs : spec.rhs with
+  | loc
+    spot =>
+    have rhsInBody : target.srcValue b.state (.loc spot) = some spec.y := by
+      rw [← hrhs]
+      exact ready.rhsHeld
+    obtain ⟨next, run, rhsIn⟩ :=
+      Runs.toReg (b := b) body (mv := ⟨scratch1, .loc spot, spec.y⟩) (show scratch1 ≠ .sp by decide)
+        rhsInBody
+    have lhsKept : next.regs spec.lhs = some spec.x :=
+      (run.2.regs spec.lhs (by simpa [scratch1] using ready.lhsNe)).trans ready.lhsHeld
+    have cmpRan :
+      execBasic next next.pc (.cmp spec.lhs (A64.toReg scratch1 (.loc spot)).reg) =
+        some { next with flags := Flags.ofCompare spec.x spec.y } := by
+      simp [execBasic, lhsKept, rhsIn]
+    have full :=
+      (Runs.then_flags run (u :=
+            ⟨.cmp spec.lhs (A64.toReg scratch1 (.loc spot)).reg, Flags.ofCompare spec.x spec.y⟩)
+            ⟨rfl, cmpRan⟩).mono
+        (regs' := [.x17]) (words' := []) (by simp [scratch1]) (by simp)
+    exact ⟨_, full, rfl⟩
+  | imm
+    value =>
+    have hval : BitVec.ofNat 64 value = spec.y := by
+      have h := ready.rhsHeld
+      rw [hrhs] at h
+      exact Option.some.inj h
+    rw [← hval]
+    by_cases small : wordOf value < 4096
+    · have step :=
+        (Runs.flags (u :=
+              ⟨.cmpImm spec.lhs (wordOf value), Flags.ofCompare spec.x (BitVec.ofNat 64 value)⟩)
+              (state := b.state) ⟨rfl, by simp [execBasic, ready.lhsHeld, ofNat_wordOf]⟩).mono
+          (regs' := [.x17]) (words' := []) (by simp) (by simp)
+      exact ⟨_, by simpa [A64.compare, small] using step, rfl⟩
+    · have step :=
+        (Runs.then_flags (Runs.movImm (dst := scratch1) (by decide) b.state value) (u :=
+              ⟨.cmp spec.lhs scratch1, Flags.ofCompare spec.x (BitVec.ofNat 64 value)⟩)
+              ⟨rfl, by simp [execBasic, ready.lhsHeld, ready.lhsNe, scratch1]⟩).mono
           (regs' := [.x17]) (words' := []) (by simp [scratch1]) (by simp)
-      exact ⟨_, full, rfl⟩
-    · cases rhsHeld
-      by_cases small : wordOf value < 4096
-      · have step :=
-          (Runs.flags (u := ⟨.cmpImm lhs (wordOf value), Flags.ofCompare x (BitVec.ofNat 64 value)⟩)
-                (state := b.state) ⟨rfl, by simp [execBasic, held.1, ofNat_wordOf]⟩).mono
-            (regs' := [.x17]) (words' := []) (by simp) (by simp)
-        exact ⟨_, by simpa [A64.compare, small] using step, rfl⟩
-      · have step :=
-          (Runs.then_flags (Runs.movImm (dst := scratch1) (by decide) b.state value) (u :=
-                ⟨.cmp lhs scratch1, Flags.ofCompare x (BitVec.ofNat 64 value)⟩)
-                ⟨rfl, by simp [execBasic, held.1, held.2, scratch1]⟩).mono
-            (regs' := [.x17]) (words' := []) (by simp [scratch1]) (by simp)
-        exact ⟨_, by simpa [A64.compare, small] using step, rfl⟩
+      exact ⟨_, by simpa [A64.compare, small] using step, rfl⟩
 
 /-- Width and byte offset of a memory access. This is data. -/
 public structure MemAccess where
@@ -443,19 +459,30 @@ public structure AddrOut (state : MachState) (code : List Instr) (at_ : Addresse
   /-- the chosen base register is not `x17` -/
   baseNotX17 : at_.base ≠ .x17
 
+/-- Proof-only evidence that register `r` holds `a` and is neither `sp` nor `x17`. -/
+public structure BaseRegReady (state : MachState) (r : Reg) (a : BitVec 64) : Prop where
+  /-- `r` holds `a` in `state` -/
+  held : state.regs r = some a
+  /-- `r` is not the stack pointer -/
+  notSp : r ≠ .sp
+  /-- `r` is not the move scratch `x17` -/
+  notX17 : r ≠ .x17
+
 /-- An address in a register other than `sp` and `x17` brought into a base register. -/
 public theorem addressAt_runs {state : MachState} {r : Reg} {a : BitVec 64}
-    (held : state.regs r = some a) (ne : r ≠ .sp ∧ r ≠ .x17) (acc : MemAccess) :
+    (ready : BaseRegReady state r a) (acc : MemAccess) :
     let at_ := addressFor acc.width r acc.offset
     ∃ next b, AddrOut state at_.code at_ (a + BitVec.ofNat 64 acc.offset) next b := by
   simp only [addressFor]
   split
-  · exact ⟨state, a, ⟨SelTarget.Runs.nil (t := target) state, held, rfl, ne.1, ne.2⟩⟩
+  · exact
+      ⟨state, a,
+        ⟨SelTarget.Runs.nil (t := target) state, ready.held, rfl, ready.notSp, ready.notX17⟩⟩
   split
   · have addRan :
       execBasic state state.pc (.addImm scratch0 r acc.offset) =
         some (state.setReg scratch0 (a + BitVec.ofNat 64 acc.offset)) := by
-      simp [execBasic, held]
+      simp [execBasic, ready.held]
       rfl
     have ran :=
       (Runs.setReg (u := ⟨.addImm scratch0 r acc.offset, scratch0, a + BitVec.ofNat 64 acc.offset⟩)
@@ -471,7 +498,7 @@ public theorem addressAt_runs {state : MachState} {r : Reg} {a : BitVec 64}
         some
           ((state.setReg scratch1 (BitVec.ofNat 64 acc.offset)).setReg scratch0
             (a + BitVec.ofNat 64 acc.offset)) := by
-      simp [execBasic, ne.2, scratch1, held, RegOp.eval]
+      simp [execBasic, ready.notX17, scratch1, ready.held, RegOp.eval]
       rfl
     have ran :=
       (Runs.then_setReg (Runs.movImm (dst := scratch1) (by decide) state acc.offset) (u :=
@@ -506,7 +533,7 @@ private theorem Runs.address {b : BodyCtx} (body : InBody target b.base b.size b
   obtain ⟨_, run1, addrIn⟩ :=
     Runs.toReg (b := b) body (mv := ⟨scratch0, op.ctx.src op.addr, op.val⟩)
       (show scratch0 ≠ .sp by decide) held
-  obtain ⟨_, baseVal, out⟩ := addressAt_runs addrIn (toReg_ne ok) op.access
+  obtain ⟨_, baseVal, out⟩ := addressAt_runs ⟨addrIn, (toReg_ne ok).1, (toReg_ne ok).2⟩ op.access
   exact
     ⟨_, baseVal,
       { ran :=
@@ -562,7 +589,7 @@ public structure FinishStoreReady (state : MachState) (s : FinishStoreSpec) : Pr
   /-- executing `s.instr` on `s.mid` updates only memory to `s.mem` -/
   ran : execBasic s.mid s.mid.pc s.instr = some { s.mid with mem := s.mem }
 
-/-- Finish a store pattern after running `s.pre` and executing one store instruction. -/
+/-- Running `s.pre` followed by a single store instruction satisfies `StoreOut`. -/
 public theorem Runs.finishStore {state : MachState} {s : FinishStoreSpec}
     (ready : FinishStoreReady state s) :
     ∃ next, StoreOut (s.pre ++ [s.instr]) state s.mem next := by
@@ -694,7 +721,7 @@ private theorem bin_cset_runs {site : target.PatSite} {inputs : target.BinInputs
     Runs.compare (b := ⟨site.base, site.ctx.frame.stackBytes, s1⟩) lhsOut.body (spec :=
       ⟨(toReg scratch0 (site.ctx.src inputs.lhs)).reg, site.ctx.src inputs.rhs, inputs.lhsVal,
         inputs.rhsVal⟩)
-      ⟨lhsOut.lhsHeld, (toReg_ne ready.operands.lhsOk).2⟩ lhsOut.rhsHeld
+      ⟨lhsOut.lhsHeld, (toReg_ne ready.operands.lhsOk).2, lhsOut.rhsHeld⟩
   dsimp only at run2 flags
   obtain ⟨holds, eval, value⟩ := condOfBinOp_eval selected inputs.lhsVal inputs.rhsVal
   have evalS2 : cond.eval s2.flags = some holds := by
@@ -985,15 +1012,28 @@ public theorem label_not_mem_compare (lhs : Reg) (rhs : Src) (l : Nat) :
   simp only [compare]
   split <;> (try split) <;> simp
 
-/-- A binary operation defines no label. -/
-public theorem bin_labels :
-    ∀ (ctx : SelCtx) pc dst op lhs rhs,
-      ∀ instr ∈ target.kit.bin ctx pc dst op lhs rhs,
-        ∀ l, target.ctl instr = .label l → l = ctx.freshBase + pc := by
-  intro ctx pc dst op lhs rhs instr mem l isLabel
+/-- Parameters of a selected binary operation for `bin_labels`. This is data. -/
+public structure BinLabelSite where
+  /-- selector context -/
+  ctx : SelCtx
+  /-- instruction index in the Lin function -/
+  pc : Nat
+  /-- destination spot -/
+  dst : Spot
+  /-- binary operator -/
+  op : BinOp
+  /-- left operand source -/
+  lhs : Src
+  /-- right operand source -/
+  rhs : Src
+
+/-- Every label instruction emitted by `target.kit.bin` at `s` uses `s.ctx.freshBase + s.pc`. -/
+public theorem bin_labels (s : BinLabelSite) {instr : Instr}
+    (mem : instr ∈ target.kit.bin s.ctx s.pc s.dst s.op s.lhs s.rhs) {l : Nat}
+    (isLabel : target.ctl instr = .label l) : l = s.ctx.freshBase + s.pc := by
   rw [target_ctl_label] at isLabel
   subst isLabel
-  have hmove : ∀ d s, Instr.label l ∉ moveTo d s := fun d s h => moveTo_plain d s _ h l rfl
+  have hmove : ∀ d src, Instr.label l ∉ moveTo d src := fun d src h => moveTo_plain d src _ h l rfl
   simp only [kit, selectBin] at mem
   split at mem <;> simp only [selectRegOp, selectCset, selectRem, selectRol32] at mem <;>
     (repeat' split at mem) <;>
@@ -1294,7 +1334,7 @@ public theorem jcmp_runs {site : target.PatSite} {inputs : target.BinInputs} (cm
     Runs.compare (b := ⟨site.base, site.ctx.frame.stackBytes, s1⟩) lhsOut.body (spec :=
       ⟨(toReg scratch0 (site.ctx.src inputs.lhs)).reg, site.ctx.src inputs.rhs, inputs.lhsVal,
         inputs.rhsVal⟩)
-      ⟨lhsOut.lhsHeld, (toReg_ne ops.lhsOk).2⟩ lhsOut.rhsHeld
+      ⟨lhsOut.lhsHeld, (toReg_ne ops.lhsOk).2, lhsOut.rhsHeld⟩
   exact
     ⟨⟨_, .bcond (condOfCmp cmp) label, fun s => (condOfCmp cmp).eval s.flags, s2⟩,
       { codeEq := by simp [kit]

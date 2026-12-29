@@ -167,7 +167,7 @@ public theorem Runs.setReg {u : RegUpdate} {state : MachState} (step : SetRegSte
         (state.setReg u.reg u.value) step.plain step.ran spKept (.nil _),
       writes_setReg state u.reg u.value⟩
 
-/-- Append a register-setting instruction to a straight run. -/
+/-- A straight run followed by a register-setting instruction extends the run with that register. -/
 public theorem Runs.then_setReg {pre : List Instr} {regs : List Reg} {state mid : MachState}
     {u : RegUpdate} (run : Runs pre regs [] state mid) (step : SetRegStep u mid) :
     Runs (pre ++ [u.instr]) (regs ++ [u.reg]) [] state (mid.setReg u.reg u.value) :=
@@ -176,24 +176,24 @@ public theorem Runs.then_setReg {pre : List Instr} {regs : List Reg} {state mid 
 /-- A store instruction writes only the word at `spec.addr`. -/
 public theorem Runs.store {spec : StoreSpec} {state : MachState} (step : StoreStep spec state) :
     Runs [spec.instr] [] [spec.addr] state { state with mem := spec.mem } := by
-  cases spec with
-  | mk instr addr count value mem =>
-    dsimp only
-    have stored : storeWord state.mem count addr value = some mem := step.stored
-    have widthLe : count ≤ 8 := step.widthLe
-    obtain ⟨_, hmem⟩ := SelTarget.storeWord_some.mp stored
-    subst hmem
-    refine
-      ⟨SelTarget.Straight.cons (t := target) instr [] state
-          { state with mem := state.mem.writeNat addr count value.toNat }
-          { state with mem := state.mem.writeNat addr count value.toNat } step.plain step.ran rfl
-          (.nil _),
-        ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩, fun _ apart =>
+  have stored : storeWord state.mem spec.count spec.addr spec.value = some spec.mem := step.stored
+  have widthLe : spec.count ≤ 8 := step.widthLe
+  obtain ⟨_, hmem⟩ := SelTarget.storeWord_some.mp stored
+  refine
+    ⟨SelTarget.Straight.cons (t := target) spec.instr [] state { state with mem := spec.mem }
+        { state with mem := spec.mem } step.plain step.ran rfl (.nil _),
+      ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩, fun _ apart => by
+        dsimp only [target]
+        rw [hmem]
+        exact
           SelTarget.writeNat_bytes_apart _ _
             (by
               simp at apart
               omega),
-          rfl, fun _ _ => rfl⟩⟩
+        by
+        dsimp only [target]
+        rw [hmem]
+        rfl, fun _ _ => rfl⟩⟩
 
 /-- `movImm` defines no label. -/
 @[simp]
@@ -395,44 +395,97 @@ public theorem Runs.moveToReg {b : BodyCtx} (body : InBody target b.base b.size 
     · cases held
       exact Runs.movImm notSp b.state imm
 
+/-- Proof-only outcome of running `moveTo dst src`, storing `value` in `dst` and writing only
+`regs` and the words of `dst`. -/
+public structure MoveToOut (base : BitVec 64) (state : MachState) (dst : Spot) (src : Src)
+    (value : BitVec 64) (next : MachState) (regs : List Reg) : Prop where
+  /-- the move runs straight from `state` to `next` -/
+  run : target.Straight (target.kit.moveTo dst src) state next
+  /-- `dst` holds `value` in `next` -/
+  stored : target.spotValue next dst = some value
+  /-- only `regs` and the words of `dst` are written -/
+  writes : target.Writes regs (target.spotWords base dst) state next
+  /-- every written register is allowed for `dst` -/
+  regsOk :
+    ∀ r ∈ regs,
+      r ∈ target.spotRegs dst ∨
+        (r = target.kit.moveScratch ∧ ∃ offset, dst = .slot offset) ∨
+        (r ∈ target.kit.conv.scratch ∧ r ≠ target.kit.temp ∧ r ≠ target.kit.moveScratch)
+
+/-- Bundled move inputs for `moveTo_out`. This is a mix of data and proof-only evidence. -/
+public structure MoveToSite where
+  /-- frame base and starting state -/
+  body : BodyCtx
+  /-- destination spot -/
+  dst : Spot
+  /-- source operand -/
+  src : Src
+  /-- word held by `src` in `body.state` -/
+  value : BitVec 64
+  /-- `body.state` lies in the frame body -/
+  inBody : InBody target body.base body.size body.state
+  /-- `dst` is a valid move destination -/
+  dstOk : target.DstOk body.size dst
+  /-- `src` holds `value` in `body.state` -/
+  held : target.srcValue body.state src = some value
+
+/-- A move puts its source's word in its destination with a structured `MoveToOut` outcome. -/
+public theorem moveTo_out (s : MoveToSite) :
+    ∃ next regs, MoveToOut s.body.base s.body.state s.dst s.src s.value next regs := by
+  cases hdst : s.dst with
+  | reg
+    d =>
+    have notSp : d ≠ .sp := by
+      rintro rfl
+      have hok := s.dstOk
+      rw [hdst] at hok
+      rcases hok with hok | hok <;> simp [kit, moves, regConv, scratch0] at hok
+    have run := Runs.moveToReg (b := s.body) s.inBody (mv := ⟨d, s.src, s.value⟩) notSp s.held
+    exact ⟨_, [d], run.1, by simp [SelTarget.spotValue], run.2, by simp [SelTarget.spotRegs]⟩
+  | slot
+    offset =>
+    have hok : target.DstOk s.body.size (.slot offset) := by
+      rw [← hdst]
+      exact s.dstOk
+    suffices
+      ∃ next,
+        Runs (moveTo (.slot offset) s.src) [.x17] [s.body.base.toNat + offset] s.body.state next ∧
+          target.spotValue next (.slot offset) = some s.value
+      from this.elim fun next h => ⟨next, [.x17], h.1.1, h.2, h.1.2, by simp [kit, moves, scratch1]⟩
+    have via {pre : List Instr} {r : Reg} {mid : MachState}
+      (first : Runs pre [.x17] [] s.body.state mid) (held' : mid.regs r = some s.value) :
+      ∃ next,
+        Runs (pre ++ [.str .w8 r .sp offset]) [.x17] [s.body.base.toNat + offset] s.body.state
+            next ∧
+          target.spotValue next (.slot offset) = some s.value :=
+      let st :=
+        Runs.strSlot (b := ⟨s.body.base, s.body.size, mid⟩) (s.inBody.of_writes first.2 first.1.sp)
+          (st := ⟨r, offset, s.value⟩) held' hok
+      ⟨_, (first.append st.1).mono (by simp) (by simp), st.2⟩
+    rcases hsrc : s.src with (r | from_) | imm
+    · simpa [moveTo] using
+        via (.nil (t := target) s.body.state)
+          (by simpa [hsrc, SelTarget.srcValue, SelTarget.spotValue] using s.held)
+    · by_cases same : offset = from_
+      · subst same
+        refine ⟨s.body.state, ?_, by simpa [hsrc, SelTarget.srcValue] using s.held⟩
+        simp only [moveTo, ite_true]
+        exact .nil (t := target) s.body.state
+      · simpa [moveTo, same, scratch1] using
+          via
+            (Runs.ldrSlot (b := s.body) s.inBody (load := ⟨scratch1, from_, s.value⟩)
+              (show scratch1 ≠ .sp by decide) (by simpa [hsrc, SelTarget.srcValue] using s.held))
+            (by simp [scratch1])
+    · have hval : BitVec.ofNat 64 imm = s.value :=
+        Option.some.inj (by simpa [hsrc, SelTarget.srcValue] using s.held)
+      exact via (r := .x17) (Runs.movImm (by decide) s.body.state imm) (by simp [scratch1, hval])
+
 /-- A move puts its source's word in its destination, writing nothing except the destination
 and `x17` for a destination in memory. -/
 public theorem moveTo_runs : target.MoveToRuns := by
   intro base size state dst src value body ok _ held
-  rcases dst with d | offset
-  · have notSp : d ≠ .sp := by
-      rintro rfl
-      rcases ok with ok | ok <;> simp [kit, moves, regConv, scratch0] at ok
-    have run := Runs.moveToReg (b := ⟨base, size, state⟩) body (mv := ⟨d, src, value⟩) notSp held
-    exact ⟨_, run.1, by simp [SelTarget.spotValue], [d], run.2, by simp [SelTarget.spotRegs]⟩
-  suffices
-    ∃ next,
-      Runs (moveTo (.slot offset) src) [.x17] [base.toNat + offset] state next ∧
-        target.spotValue next (.slot offset) = some value
-    from this.elim fun next h => ⟨next, h.1.1, h.2, _, h.1.2, by simp [kit, moves, scratch1]⟩
-  have via {pre : List Instr} {s : Reg} {mid : MachState} (first : Runs pre [.x17] [] state mid)
-    (held' : mid.regs s = some value) :
-    ∃ next,
-      Runs (pre ++ [.str .w8 s .sp offset]) [.x17] [base.toNat + offset] state next ∧
-        target.spotValue next (.slot offset) = some value :=
-    let st :=
-      Runs.strSlot (b := ⟨base, size, mid⟩) (body.of_writes first.2 first.1.sp) (st :=
-        ⟨s, offset, value⟩) held' ok
-    ⟨_, (first.append st.1).mono (by simp) (by simp), st.2⟩
-  rcases src with (s | from_) | imm
-  · simpa [moveTo] using via (.nil (t := target) state) held
-  · by_cases same : offset = from_
-    · subst same
-      refine ⟨state, ?_, held⟩
-      simp only [moveTo, ite_true]
-      exact .nil (t := target) state
-    · simpa [moveTo, same, scratch1] using
-        via
-          (Runs.ldrSlot (b := ⟨base, size, state⟩) body (load := ⟨scratch1, from_, value⟩)
-            (show scratch1 ≠ .sp by decide) held)
-          (by simp [scratch1])
-  · cases held
-    exact via (Runs.movImm (by decide) state imm) (by simp)
+  obtain ⟨next, regs, mout⟩ := moveTo_out ⟨⟨base, size, state⟩, dst, src, value, body, ok, held⟩
+  exact ⟨next, mout.run, mout.stored, regs, mout.writes, mout.regsOk⟩
 
 /-- Every instruction of a move is plain. -/
 public theorem moveTo_plain (dst : Spot) (src : Src) :

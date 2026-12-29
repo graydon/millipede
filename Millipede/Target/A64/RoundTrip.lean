@@ -249,12 +249,11 @@ private theorem s_of_bool (b : Bool) : (BitVec.ofBool b == 1#1) = b := by cases 
 
 attribute [local simp] Form.read Reg.ofSp_bits cset_inv bcond_self s_of_bool
 
-/-- Decoding the word of an encoded register or immediate arithmetic instruction recovers it. -/
-private theorem decode_encodeArith {instr : Instr} {word : BitVec 32}
+/-- Decoding the word of an encoded register-arithmetic instruction recovers it. -/
+private theorem decode_encodeRegArith {instr : Instr} {word : BitVec 32}
     (h : encodeInstr instr = some word) :
     match instr with
-    | .reg .. | .mvn .. | .msub .. | .addImm .. | .subImm .. | .cmp .. | .cmpImm .. =>
-      decodeWord word = some (.plain instr)
+    | .reg .. | .mvn .. | .msub .. => decodeWord word = some (.plain instr)
     | _ => True := by
   cases instr with
   | reg op dst lhs rhs =>
@@ -305,6 +304,15 @@ private theorem decode_encodeArith {instr : Instr} {word : BitVec 32}
             have p := packR4_reads Form.msub.pattern d n m a (Form.free rfl)
             simp [decodeWord_of_matches .msub rfl p.1, p.2, Reg.ofGp_gp hd, Reg.ofGp_gp hn,
               Reg.ofGp_gp hm, Reg.ofGp_gp ha]
+  | _ => trivial
+
+/-- Decoding the word of an encoded immediate-arithmetic or compare instruction recovers it. -/
+private theorem decode_encodeImmCmp {instr : Instr} {word : BitVec 32}
+    (h : encodeInstr instr = some word) :
+    match instr with
+    | .addImm .. | .subImm .. | .cmp .. | .cmpImm .. => decodeWord word = some (.plain instr)
+    | _ => True := by
+  cases instr with
   | addImm dst src imm =>
     cases hi : Backend.immField 12 imm with
     | none => simp [encodeInstr, hi] at h
@@ -402,7 +410,7 @@ private theorem decode_encodeMem {instr : Instr} {word : BitVec 32}
         simp [decodeWord_of_matches (.strIdx w) rfl p.1, p.2, Reg.ofGp_gp hd, Reg.ofGp_gp hm]
   | _ => trivial
 
-/-- A wide immediate move (`movz` or `movk`) decodes back from its encoded word. -/
+/-- A wide immediate move, either `movz` or `movk`, decodes back from its encoded word. -/
 private theorem decode_encodeWide {instr : Instr} {word : BitVec 32}
     (h : encodeInstr instr = some word) :
     match instr with
@@ -448,13 +456,13 @@ with `decodeWord_of_matches` and reads the fields back with its shape's lemma. -
 private theorem decode_encodeInstr {instr : Instr} {word : BitVec 32}
     (h : encodeInstr instr = some word) : decodeWord word = some (.plain instr) := by
   cases instr with
-  | reg op dst lhs rhs => exact decode_encodeArith h
-  | mvn dst src => exact decode_encodeArith h
-  | msub dst lhs rhs acc => exact decode_encodeArith h
-  | addImm dst src imm => exact decode_encodeArith h
-  | subImm dst src imm => exact decode_encodeArith h
-  | cmp lhs rhs => exact decode_encodeArith h
-  | cmpImm lhs imm => exact decode_encodeArith h
+  | reg op dst lhs rhs => exact decode_encodeRegArith h
+  | mvn dst src => exact decode_encodeRegArith h
+  | msub dst lhs rhs acc => exact decode_encodeRegArith h
+  | addImm dst src imm => exact decode_encodeImmCmp h
+  | subImm dst src imm => exact decode_encodeImmCmp h
+  | cmp lhs rhs => exact decode_encodeImmCmp h
+  | cmpImm lhs imm => exact decode_encodeImmCmp h
   | ldr w dst base off => exact decode_encodeMem h
   | str w src base off => exact decode_encodeMem h
   | ldrIdx w dst base idx sc => exact decode_encodeMem h
@@ -482,7 +490,7 @@ private theorem decode_encodeInstr {instr : Instr} {word : BitVec 32}
   | bl _
   | label _ => simp [encodeInstr] at h
 
-/-- **The decoder inverts the encoder.** Decoding an encoded instruction's word gives it back. -/
+/-- The decoder inverts the encoder, so decoding an encoded instruction's word gives it back. -/
 public theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
     decodeWord word = some instr := by
   cases instr <;> simp only [encode, Option.map_eq_some_iff] at h

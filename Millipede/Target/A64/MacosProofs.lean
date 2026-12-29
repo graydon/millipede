@@ -83,7 +83,7 @@ private structure MacosCode where
   /-- assembled output of `instrs` -/
   asm : AsmOut
 
-/-- Lower a `MacosCode` context to its underlying `A64.PlacedCode`. -/
+/-- `MacosCode.toA64` lowers a `MacosCode` context to its underlying `A64.PlacedCode`. -/
 private def MacosCode.toA64 (code : MacosCode) : PlacedCode :=
   { env := code.env.1, placement := code.placement, instrs := code.instrs, asm := code.asm }
 
@@ -323,6 +323,20 @@ private theorem macos_codeStep {code : MacosCode} {state : MachState} {pc : Nat}
           cases hreach
           rfl
 
+/-- Every `macosStep` preserves memory regions and read-only bytes. -/
+private theorem macos_step_kept (env : macosTarget.Env) (state next : MachState)
+    (stepped : macosTarget.step env state = some next) : SelTarget.MemKept state.mem next.mem := by
+  simp only [macosTarget, macosStep] at stepped
+  split at stepped
+  · cases stepped
+  · split at stepped
+    · exact A64.laws.step_kept env.1 state next stepped
+    · rcases Option.bind_eq_some_iff.mp stepped with ⟨_, _, rest⟩
+      rcases Option.bind_eq_some_iff.mp rest with ⟨_, hperf, rest'⟩
+      rcases Option.bind_eq_some_iff.mp rest' with ⟨_, _, retEq⟩
+      cases retEq
+      exact memKept_of_performService hperf
+
 /-- Machine laws for `macosTarget`, lifted directly from `A64.laws`. -/
 private theorem macos_laws : macosTarget.Laws where
   pc_withPc := A64.laws.pc_withPc
@@ -339,17 +353,7 @@ private theorem macos_laws : macosTarget.Laws where
   branch_withPc := A64.laws.branch_withPc
   exec_exitStatus := A64.laws.exec_exitStatus
   exec_kept := A64.laws.exec_kept
-  step_kept env state next stepped := by
-    simp only [macosTarget, macosStep] at stepped
-    split at stepped
-    · cases stepped
-    · split at stepped
-      · exact A64.laws.step_kept env.1 state next stepped
-      · rcases Option.bind_eq_some_iff.mp stepped with ⟨_, _, rest⟩
-        rcases Option.bind_eq_some_iff.mp rest with ⟨_, hperf, rest'⟩
-        rcases Option.bind_eq_some_iff.mp rest' with ⟨_, _, retEq⟩
-        cases retEq
-        exact memKept_of_performService hperf
+  step_kept := macos_step_kept
   assembledRuns env placement instrs asm state pc next placed hrun hpc hstep :=
     have ⟨s, hle, r, sp⟩ :=
       macos_codeStep (code := ⟨env, placement, instrs, asm⟩) ⟨placed, hrun, hpc⟩ hstep
@@ -389,15 +393,21 @@ private theorem macos_laws : macosTarget.Laws where
   ctl_trap := A64.laws.ctl_trap
   ctl_ret := A64.laws.ctl_ret
 
-/-- Register-write evidence lifts from `A64.target` to `macosTarget`. -/
-private theorem lift_regWrites {regs s next} (h : A64.target.RegWrites regs s next) :
-    macosTarget.RegWrites regs s next :=
-  ⟨h.regs, h.defRegs, h.world, h.exitStatus⟩
+/-- `macosTarget.RegWrites` equals `A64.target.RegWrites`. -/
+private theorem regWrites_eq : macosTarget.RegWrites = A64.target.RegWrites := by
+  funext regs s next
+  exact
+    propext
+      ⟨fun h => ⟨h.regs, h.defRegs, h.world, h.exitStatus⟩, fun h =>
+        ⟨h.regs, h.defRegs, h.world, h.exitStatus⟩⟩
 
-/-- Memory-and-register write evidence lifts from `A64.target` to `macosTarget`. -/
-private theorem lift_writes {regs words s next} (h : A64.target.Writes regs words s next) :
-    macosTarget.Writes regs words s next :=
-  ⟨lift_regWrites h.toRegWrites, h.bytes, h.regions, h.defined⟩
+/-- `macosTarget.Writes` equals `A64.target.Writes`. -/
+private theorem writes_eq : macosTarget.Writes = A64.target.Writes := by
+  funext regs words s next
+  exact
+    propext
+      ⟨fun h => ⟨⟨h.regs, h.defRegs, h.world, h.exitStatus⟩, h.bytes, h.regions, h.defined⟩,
+        fun h => ⟨⟨h.regs, h.defRegs, h.world, h.exitStatus⟩, h.bytes, h.regions, h.defined⟩⟩
 
 /-- Straight-line runs lift from `A64.target` to `macosTarget`. -/
 private theorem lift_straight :
@@ -406,6 +416,19 @@ private theorem lift_straight :
   | _, _, _, .nil s => @SelTarget.Straight.nil macosTarget s
   | _, _, _, .cons instr rest s mid final hctl hexec hsp hrest =>
     @SelTarget.Straight.cons macosTarget instr rest s mid final hctl hexec hsp (lift_straight hrest)
+
+/-- Straight-line runs lower from `macosTarget` to `A64.target`. -/
+private theorem lower_straight :
+    ∀ {code : List Instr} {s next : MachState},
+      macosTarget.Straight code s next → A64.target.Straight code s next
+  | _, _, _, .nil s => @SelTarget.Straight.nil A64.target s
+  | _, _, _, .cons instr rest s mid final hctl hexec hsp hrest =>
+    @SelTarget.Straight.cons A64.target instr rest s mid final hctl hexec hsp (lower_straight hrest)
+
+/-- `macosTarget.Straight` equals `A64.target.Straight`. -/
+private theorem straight_eq : macosTarget.Straight = A64.target.Straight := by
+  funext code s next
+  exact propext ⟨lower_straight, lift_straight⟩
 
 /-- Bounded-stack straight-line runs lift from `A64.target` to `macosTarget`. -/
 private theorem lift_runsIn :
@@ -423,6 +446,11 @@ private theorem lower_runsIn :
   | _, _, _, _, _, .cons instr rest s mid final hsp hctl hexec hrest =>
     @SelTarget.RunsIn.cons A64.target _ _ instr rest s mid final hsp hctl hexec (lower_runsIn hrest)
 
+/-- `macosTarget.RunsIn` equals `A64.target.RunsIn`. -/
+private theorem runsIn_eq : macosTarget.RunsIn = A64.target.RunsIn := by
+  funext low high code s next
+  exact propext ⟨lower_runsIn, lift_runsIn⟩
+
 /-- Bounded-stack `CodeStepsIn` runs lift from `A64.target` to `macosTarget`. -/
 private theorem lift_codeStepsIn :
     ∀ {code : List Instr} {low high steps pc : Nat} {s : MachState} {pc' : Nat} {s' : MachState},
@@ -432,6 +460,29 @@ private theorem lift_codeStepsIn :
   | _, _, _, _, _, _, _, _, .step steps pc s next pc' s' hsp hstep hrest =>
     @SelTarget.CodeStepsIn.step macosTarget _ _ _ steps pc s ⟨next.pc, next.state⟩ pc' s' hsp
       (stepCode_ofA64 hstep) (lift_codeStepsIn hrest)
+
+/-- Bounded-stack `CodeStepsIn` runs lower from `macosTarget` to `A64.target`. -/
+private theorem lower_codeStepsIn :
+    ∀ {code : List Instr} {low high steps pc : Nat} {s : MachState} {pc' : Nat} {s' : MachState},
+      macosTarget.CodeStepsIn code low high steps pc s pc' s' →
+        A64.target.CodeStepsIn code low high steps pc s pc' s'
+  | _, _, _, _, _, _, _, _, .refl pc s => @SelTarget.CodeStepsIn.refl A64.target _ _ _ pc s
+  | _, _, _, _, _, _, _, _, .step steps pc s next pc' s' hsp hstep hrest =>
+    @SelTarget.CodeStepsIn.step A64.target _ _ _ steps pc s ⟨next.pc, next.state⟩ pc' s' hsp
+      (stepCode_toA64 hstep) (lower_codeStepsIn hrest)
+
+/-- `macosTarget.CodeStepsIn` equals `A64.target.CodeStepsIn`. -/
+private theorem codeStepsIn_eq : macosTarget.CodeStepsIn = A64.target.CodeStepsIn := by
+  funext code low high steps pc s pc' s'
+  exact propext ⟨lower_codeStepsIn, lift_codeStepsIn⟩
+
+/-- `macosTarget.InBody` equals `A64.target.InBody`. -/
+private theorem inBody_eq : macosTarget.InBody = A64.target.InBody := by
+  funext b s n
+  exact
+    propext
+      ⟨fun h => ⟨h.sp, h.aligned, h.writable, h.noWrap, h.defined⟩, fun h =>
+        ⟨h.sp, h.aligned, h.writable, h.noWrap, h.defined⟩⟩
 
 /-- `macosTarget.LocOk` equals `A64.target.LocOk`. -/
 private theorem locOk_eq : macosTarget.LocOk = A64.target.LocOk := by
@@ -468,10 +519,8 @@ private theorem spotRegs_eq : macosTarget.spotRegs = A64.target.spotRegs := by
   funext x
   cases x <;> rfl
 
-/-- `PatDone` lifts from `A64.target` to `macosTarget`. -/
-private theorem lift_patDone {ctx pc base dst s next}
-    (h : A64.target.PatDone ctx pc base dst s next) :
-    macosTarget.PatDone ctx pc base dst s next := by
+/-- `macosTarget.PatDone` equals `A64.target.PatDone`. -/
+private theorem patDone_eq : macosTarget.PatDone = A64.target.PatDone := by
   have hRegOk : macosTarget.RegOk = A64.target.RegOk := by
     funext a b c d e f
     simp only [SelTarget.RegOk, spotRegs_eq]
@@ -480,13 +529,13 @@ private theorem lift_patDone {ctx pc base dst s next}
     funext a b c d
     simp only [SelTarget.WordOk, spotWords_eq]
     rfl
-  obtain ⟨regs, words, hBody⟩ := h
-  exact
-    ⟨regs, words, lift_writes hBody.1, hBody.2.1, fun r' hr' => by
-      rw [hRegOk]
-      exact hBody.2.2.1 r' hr', fun w' hw' => by
-      rw [hWordOk]
-      exact hBody.2.2.2 w' hw'⟩
+  funext ctx pc base dst s next
+  simp only [SelTarget.PatDone, writes_eq, hRegOk, hWordOk]
+  rfl
+
+/-- `macosTarget.KeptHeld` equals `A64.target.KeptHeld`. -/
+private theorem keptHeld_eq : macosTarget.KeptHeld = A64.target.KeptHeld :=
+  rfl
 
 /-- `ExitOk` lifts from `A64.target` to `macosTarget`. -/
 private theorem lift_exitOk {entry next sp retAddr need hidden outcome}
@@ -495,11 +544,13 @@ private theorem lift_exitOk {entry next sp retAddr need hidden outcome}
   ⟨h.pc, h.running, h.spKept, h.kept, h.results, h.world, h.mem, h.regions, h.defined, h.readable,
     h.writable⟩
 
-/-- `InBody` lowers from `macosTarget` to `A64.target`. -/
-private theorem lift_inBody {b s n} (h : macosTarget.InBody b s n) : A64.target.InBody b s n :=
-  ⟨h.sp, h.aligned, h.writable, h.noWrap, h.defined⟩
+/-- `macosTarget.ArgsAt` lowers to `A64.target.ArgsAt`. -/
+private theorem lift_argsAt {h s top args} (a : macosTarget.ArgsAt h s top args) :
+    A64.target.ArgsAt h s top args :=
+  ⟨a.regArgs, a.stackArgs⟩
 
-/-- Placed non-zero-length code under `macosTarget` is placed under `A64.target` and steps identically. -/
+/-- Placed non-zero-length code under `macosTarget` is placed under `A64.target` and steps
+identically. -/
 private theorem placed_step_eq {code : MacosCode} {state : MachState} {i : Nat} {instr : Instr}
     (at_ : MacosInstrAt code state i instr) :
     A64.target.Placed code.env.1 code.placement code.instrs code.asm state.mem ∧
@@ -515,181 +566,116 @@ private theorem placed_step_eq_call {code : MacosCode} {state : MachState} {i : 
     ⟨at_.placed, hi, by simp [macosTarget, A64.target, A64.kit, A64.fixedAsm, A64.instrLength],
       at_.pc⟩
 
-/-- `moveTo_runs` lifts from `A64.patterns` to `macosTarget`. -/
+/-- A placed-code step equality lifts an `A64.step` postcondition on `code` to `macosStep`. -/
+private theorem lift_codeStep {P Q : MachState → Prop} {code : MacosCode} {state : MachState}
+    (heq :
+      A64.target.Placed code.env.1 code.placement code.instrs code.asm state.mem ∧
+        macosStep code.env.1 code.env.2 state = step code.env.1 state)
+    (hmap : ∀ n, P n → Q n)
+    (h :
+      A64.target.Placed code.env.1 code.placement code.instrs code.asm state.mem →
+        ∃ n, step code.env.1 state = some n ∧ P n) :
+    ∃ n, macosStep code.env.1 code.env.2 state = some n ∧ Q n := by
+  obtain ⟨n, hs, hp⟩ := h heq.1
+  exact ⟨n, heq.2.trans hs, hmap n hp⟩
+
+/-- A placed-code step equality lifts an `A64.step` postcondition unchanged to `macosStep`. -/
+private theorem lift_codeStepId {P : MachState → Prop} {code : MacosCode} {state : MachState}
+    (heq :
+      A64.target.Placed code.env.1 code.placement code.instrs code.asm state.mem ∧
+        macosStep code.env.1 code.env.2 state = step code.env.1 state)
+    (h :
+      A64.target.Placed code.env.1 code.placement code.instrs code.asm state.mem →
+        ∃ n, step code.env.1 state = some n ∧ P n) :
+    ∃ n, macosStep code.env.1 code.env.2 state = some n ∧ P n :=
+  lift_codeStep heq (fun _ => id) h
+
+/-- `moveTo_runs` lifts from `A64.patterns.moveTo_runs` to `macosTarget`. -/
 private theorem macos_moveTo_runs : macosTarget.MoveToRuns := by
-  intro base size state dst src v hin hdst hscr hval
-  rw [dstOk_eq] at hdst
-  rw [srcValue_eq] at hval
-  obtain ⟨n, hst, hvalRegs⟩ :=
-    A64.patterns.moveTo_runs base size state dst src v (lift_inBody hin) hdst hscr hval
-  obtain ⟨r, hw, hr⟩ := hvalRegs.2
-  refine ⟨n, lift_straight hst, (congrFun (congrFun spotValue_eq _) _).trans hvalRegs.1, r, ?_, ?_⟩
-  · rw [spotWords_eq]
-    exact lift_writes hw
-  · rw [spotRegs_eq]
-    exact hr
+  dsimp only [SelTarget.MoveToRuns]
+  simp only [inBody_eq, dstOk_eq, srcValue_eq, straight_eq, spotValue_eq, writes_eq, spotWords_eq,
+    spotRegs_eq]
+  exact A64.patterns.moveTo_runs
+
+/-- `enter_runs` lifts from `A64.patterns.enter_runs` to `macosTarget`. -/
+private theorem macos_enter_runs : macosTarget.EnterRuns := by
+  dsimp only [SelTarget.EnterRuns]
+  simp only [runsIn_eq]
+  exact A64.patterns.enter_runs
+
+/-- `leave_runs` lifts from `A64.patterns.leave_runs` to `macosTarget`. -/
+private theorem macos_leave_runs : macosTarget.LeaveRuns := by
+  dsimp only [SelTarget.LeaveRuns]
+  simp only [runsIn_eq]
+  exact A64.patterns.leave_runs
 
 /-- `setup_runs` lifts from `A64.patterns.setup_runs` to `macosTarget`. -/
 private theorem macos_setup_runs : macosTarget.SetupRunsFor macosTarget.trapReady := by
-  intro ctx hwb base state args code vals hc hin hargs hvals
-  rw [srcValue_eq] at hvals
-  simp only [operandOk_eq] at hargs
-  obtain ⟨n, hs, hrest⟩ :=
-    A64.patterns.setup_runs ctx hwb base state args code vals hc (lift_inBody hin) hargs hvals
-  obtain ⟨r, hw, hr⟩ := hrest.2
-  exact ⟨n, lift_straight hs, hrest.1, r, lift_writes hw, hr⟩
+  dsimp only [SelTarget.SetupRunsFor]
+  simp only [inBody_eq, operandOk_eq, srcValue_eq, straight_eq, writes_eq]
+  exact A64.patterns.setup_runs
 
 /-- Pattern soundness for `macosTarget`, lifted from `A64.patterns`. -/
 private theorem macos_patterns : macosTarget.Patterns where
   moveTo_runs := macos_moveTo_runs
   moveTo_noLabels := A64.patterns.moveTo_noLabels
-  bin_runs := fun ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy _ _ _ => by
-    rw [locOk_eq] at hdst
-    rw [operandOk_eq] at hlhs hrhs
-    rw [srcValue_eq] at hx hy
-    obtain ⟨final, out⟩ :=
-      A64.bin_runs ⟨ctx, pc, base, ctx.spot dst, state⟩ ⟨lhs, rhs, x, y⟩ op
-        ⟨lift_inBody hin, ⟨dst, rfl, hdst⟩, ⟨hlhs, hrhs, hx, hy⟩⟩
-    obtain ⟨steps, stepsLe, ran⟩ := out.block.ran
-    exact
-      ⟨steps, final, stepsLe, lift_codeStepsIn ran, out.sp,
-        (congrFun (congrFun spotValue_eq _) _).trans out.valueHeld, lift_patDone out.patDone⟩
+  bin_runs := by
+    simp only [inBody_eq, locOk_eq, operandOk_eq, srcValue_eq, keptHeld_eq, codeStepsIn_eq,
+      spotValue_eq, patDone_eq]
+    exact A64.patterns.bin_runs
   bin_labels := A64.patterns.bin_labels
-  frameAddr_runs := fun ctx pc base state dst total code hc hin hdst => by
-    rw [locOk_eq] at hdst
-    obtain ⟨next, ev⟩ :=
-      A64.frameAddr_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩)
-        ⟨hc, lift_inBody hin, ⟨dst, rfl, hdst⟩⟩
-    exact
-      ⟨next, lift_straight ev.run, (congrFun (congrFun spotValue_eq _) _).trans ev.valueHeld,
-        lift_patDone ev.patDone⟩
-  load_runs := fun ctx pc base state dst width addr off code a v hc hin hdst hadr ha hv => by
-    rw [locOk_eq] at hdst
-    rw [operandOk_eq] at hadr
-    rw [srcValue_eq] at ha
-    obtain ⟨next, ev⟩ :=
-      A64.load_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (s :=
-        ⟨⟨width, off⟩, addr, code, a, v⟩) ⟨hc, lift_inBody hin, ⟨dst, rfl, hdst⟩, hadr, ha, hv⟩
-    exact
-      ⟨next, lift_straight ev.run, (congrFun (congrFun spotValue_eq _) _).trans ev.valueHeld,
-        lift_patDone ev.patDone⟩
-  store_runs := fun ctx base state width addr off src code a v mem hc hin hadr hsrc ha hv hst => by
-    rw [operandOk_eq] at hadr hsrc
-    rw [srcValue_eq] at ha hv
-    obtain ⟨next, out⟩ :=
-      A64.store_runs (s :=
-        ⟨ctx, ⟨base, ctx.frame.stackBytes, state⟩, ⟨width, off⟩, addr, src, code, a, v, mem⟩)
-        ⟨hc, lift_inBody hin, rfl, hadr, hsrc, ha, hv, hst⟩
-    obtain ⟨regs, hw, hscr⟩ := out.regWrites
-    exact ⟨next, lift_straight out.ran, out.memEq, out.defined, regs, lift_regWrites hw, hscr⟩
-  loadIdx_runs :=
-    fun ctx pc base state dst width b i sc off code x y v hc hin hdst hb hi hx hy hv => by
-    rw [locOk_eq] at hdst
-    rw [operandOk_eq] at hb hi
-    rw [srcValue_eq] at hx hy
-    obtain ⟨next, ev⟩ :=
-      A64.loadIdx_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (inputs := ⟨b, i, x, y⟩) (s :=
-        ⟨⟨width, off⟩, sc, code, v⟩) ⟨hc, lift_inBody hin, ⟨dst, rfl, hdst⟩, ⟨hb, hi, hx, hy⟩, hv⟩
-    exact
-      ⟨next, lift_straight ev.run, (congrFun (congrFun spotValue_eq _) _).trans ev.valueHeld,
-        lift_patDone ev.patDone⟩
-  storeIdx_runs :=
-    fun ctx base state width b i sc off src code x y v mem hc hin hb hi hsrc hx hy hv hst => by
-    rw [operandOk_eq] at hb hi hsrc
-    rw [srcValue_eq] at hx hy hv
-    obtain ⟨next, out⟩ :=
-      A64.storeIdx_runs (site := ⟨ctx, 0, base, .reg .x0, state⟩) (inputs := ⟨b, i, x, y⟩) (s :=
-        ⟨⟨width, off⟩, sc, src, code, v, mem⟩)
-        ⟨hc, lift_inBody hin, ⟨hb, hi, hx, hy⟩, hsrc, hv, hst⟩
-    obtain ⟨regs, hw, hscr⟩ := out.regWrites
-    exact ⟨next, lift_straight out.ran, out.memEq, out.defined, regs, lift_regWrites hw, hscr⟩
+  frameAddr_runs := by
+    simp only [inBody_eq, locOk_eq, straight_eq, spotValue_eq, patDone_eq]
+    exact A64.patterns.frameAddr_runs
+  load_runs := by
+    simp only [inBody_eq, locOk_eq, operandOk_eq, srcValue_eq, straight_eq, spotValue_eq,
+      patDone_eq]
+    exact A64.patterns.load_runs
+  store_runs := by
+    simp only [inBody_eq, operandOk_eq, srcValue_eq, straight_eq, regWrites_eq]
+    exact A64.patterns.store_runs
+  loadIdx_runs := by
+    simp only [inBody_eq, locOk_eq, operandOk_eq, srcValue_eq, straight_eq, spotValue_eq,
+      patDone_eq]
+    exact A64.patterns.loadIdx_runs
+  storeIdx_runs := by
+    simp only [inBody_eq, operandOk_eq, srcValue_eq, straight_eq, regWrites_eq]
+    exact A64.patterns.storeIdx_runs
   idx_noLabels := A64.patterns.idx_noLabels
-  jnz_runs := fun ctx base state loc l v hin hloc hv => by
-    rw [locOk_eq] at hloc
-    rw [spotValue_eq] at hv
-    obtain ⟨out, ev⟩ :=
-      A64.jnz_runs (site := ⟨ctx, 0, base, .reg .x0, state⟩) (label := l) (lift_inBody hin) hv
-    obtain ⟨regs, hw, hscr⟩ := ev.writes
-    exact
-      ⟨out.pre, out.branch, out.holds, out.next, ev.codeEq, ev.branchCtl, lift_straight ev.ran,
-        ev.holdsEq, regs, lift_writes hw, hscr⟩
-  jcmp_runs := fun ctx base state cmp lhs rhs l x y hin hlhs hrhs hx hy => by
-    rw [operandOk_eq] at hlhs hrhs
-    rw [srcValue_eq] at hx hy
-    obtain ⟨out, ev⟩ :=
-      A64.jcmp_runs (site := ⟨ctx, 0, base, .reg .x0, state⟩) (inputs := ⟨lhs, rhs, x, y⟩) cmp l
-        (lift_inBody hin) ⟨hlhs, hrhs, hx, hy⟩
-    obtain ⟨regs, hw, hscr⟩ := ev.writes
-    exact
-      ⟨out.pre, out.branch, out.holds, out.next, ev.codeEq, ev.branchCtl, lift_straight ev.ran,
-        ev.holdsEq, regs, lift_writes hw, hscr⟩
+  jnz_runs := by
+    simp only [inBody_eq, locOk_eq, spotValue_eq, straight_eq, writes_eq]
+    exact A64.patterns.jnz_runs
+  jcmp_runs := by
+    simp only [inBody_eq, operandOk_eq, srcValue_eq, straight_eq, writes_eq]
+    exact A64.patterns.jcmp_runs
   pieces_noLabels := A64.patterns.pieces_noLabels
-  enter_runs frame hwb state top retAddr hsp hret hlt hst hal hw hdef hkept hsav :=
-    let ⟨n, hr, h⟩ :=
-      A64.patterns.enter_runs frame hwb state top retAddr hsp hret hlt hst hal hw hdef hkept hsav
-    ⟨n, lift_runsIn hr, h⟩
-  leave_runs frame hwb entry headed state top retAddr hsp hlt hst hal hw hdef hkept hsav hret hruns
-    hsp' hmem hreg
-    hdef' :=
-    let ⟨n, hr, h⟩ :=
-      A64.patterns.leave_runs frame hwb entry headed state top retAddr hsp hlt hst hal hw hdef hkept
-        hsav hret (lower_runsIn hruns) hsp' hmem hreg hdef'
-    ⟨n, lift_runsIn hr, h⟩
-  ret_step env pl instrs asm state i retAddr sp hpl hi hpc hex hret hsp := by
-    obtain ⟨a64Pl, hpeq⟩ :=
-      placed_step_eq (code := ⟨env, pl, instrs, asm⟩) ⟨hpl, hi, by decide, hpc⟩
-    obtain ⟨n, hs, hr⟩ :=
-      A64.patterns.ret_step env.1 pl instrs asm state i retAddr sp a64Pl hi hpc hex hret hsp
-    refine ⟨n, ?_, hr⟩
-    change macosStep env.1 env.2 state = some n
-    rw [hpeq]
-    exact hs
-  call_step env pl instrs asm state i sym tgt sp hpl hi hpc hex hsym hc hsp hal hr hw hdef := by
-    obtain ⟨a64Pl, hpeq⟩ := placed_step_eq_call (code := ⟨env, pl, instrs, asm⟩) ⟨hpl, hex, hpc⟩ hi
-    obtain ⟨n, hs, hr⟩ :=
-      A64.patterns.call_step env.1 pl instrs asm state i sym tgt sp a64Pl hi hpc hex hsym hc hsp hal
-        hr hw hdef
-    refine ⟨n, ?_, hr⟩
-    change macosStep env.1 env.2 state = some n
-    rw [hpeq]
-    exact hs
-  ccall_step env pl instrs asm state i sym tgt sp m args lm hid out hpl hi hpc hex hsym hc hhid hsp
-    hal hr hw hdef hkept hargs hview
-    hm := by
-    obtain ⟨a64Pl, hpeq⟩ := placed_step_eq_call (code := ⟨env, pl, instrs, asm⟩) ⟨hpl, hex, hpc⟩ hi
-    obtain ⟨n, hs, hx⟩ :=
-      A64.patterns.ccall_step env.1 pl instrs asm state i sym tgt sp m args lm hid out a64Pl hi hpc
-        hex hsym hc hhid hsp hal hr hw hdef hkept ⟨hargs.regArgs, hargs.stackArgs⟩ hview hm
-    refine ⟨n, ?_, lift_exitOk hx⟩
-    change macosStep env.1 env.2 state = some n
-    rw [hpeq]
-    exact hs
-  hccall_step env pl instrs asm state i sym tgt sp m args lm hid out hha hpl hi hpc hex hsym hc hhid
-    hsp hal hr hw hdef hkept hargs hview
-    hm := by
-    obtain ⟨a64Pl, hpeq⟩ := placed_step_eq_call (code := ⟨env, pl, instrs, asm⟩) ⟨hpl, hex, hpc⟩ hi
-    obtain ⟨n, hs, hx⟩ :=
-      A64.patterns.hccall_step env.1 pl instrs asm state i sym tgt sp m args lm hid out hha a64Pl hi
-        hpc hex hsym hc hhid hsp hal hr hw hdef hkept ⟨hargs.regArgs, hargs.stackArgs⟩ hview hm
-    refine ⟨n, ?_, lift_exitOk hx⟩
-    change macosStep env.1 env.2 state = some n
-    rw [hpeq]
-    exact hs
+  enter_runs := macos_enter_runs
+  leave_runs := macos_leave_runs
+  ret_step env pl is asm s i r sp hpl hi hpc hex hr hsp :=
+    lift_codeStepId (placed_step_eq (code := ⟨env, pl, is, asm⟩) ⟨hpl, hi, by decide, hpc⟩)
+      fun aPl => A64.patterns.ret_step env.1 pl is asm s i r sp aPl hi hpc hex hr hsp
+  call_step env pl is asm s i sym t sp hpl hi hpc hex hs hc hsp hal hr hw hd :=
+    lift_codeStepId (placed_step_eq_call (code := ⟨env, pl, is, asm⟩) ⟨hpl, hex, hpc⟩ hi) fun aPl =>
+      A64.patterns.call_step env.1 pl is asm s i sym t sp aPl hi hpc hex hs hc hsp hal hr hw hd
+  ccall_step e pl is a s i sym t sp m xs lm hd o hpl hi hpc hex hs hc hh hsp hal hr hw df k ha hv
+    hm :=
+    lift_codeStep (placed_step_eq_call (code := ⟨e, pl, is, a⟩) ⟨hpl, hex, hpc⟩ hi)
+      (fun _ => lift_exitOk) fun aPl =>
+      A64.patterns.ccall_step e.1 pl is a s i sym t sp m xs lm hd o aPl hi hpc hex hs hc hh hsp hal
+        hr hw df k (lift_argsAt ha) hv hm
+  hccall_step e pl is a s i sym t sp m xs lm hd o hha hpl hi hpc hex hs hc hh hsp hal hr hw df k ha
+    hv
+    hm :=
+    lift_codeStep (placed_step_eq_call (code := ⟨e, pl, is, a⟩) ⟨hpl, hex, hpc⟩ hi)
+      (fun _ => lift_exitOk) fun aPl =>
+      A64.patterns.hccall_step e.1 pl is a s i sym t sp m xs lm hd o hha aPl hi hpc hex hs hc hh hsp
+        hal hr hw df k (lift_argsAt ha) hv hm
   setup_runs := macos_setup_runs
-  trap_step := fun env pl instrs asm state i vals out hpl hi hpc hex htrap _ hperf => by
-    obtain ⟨a64Pl, hpeq⟩ :=
-      placed_step_eq (code := ⟨env, pl, instrs, asm⟩) ⟨hpl, hi, by decide, hpc⟩
-    obtain ⟨next, tout⟩ :=
-      A64.trap_step (code := ⟨env.1, pl, instrs, asm⟩) ⟨⟨a64Pl, hex, hpc⟩, hi, htrap, hperf⟩
-    have hstep : macosStep env.1 env.2 state = some next := by
-      rw [hpeq]
-      exact tout.stepped
-    refine ⟨next, hstep, tout.spKept, tout.world, tout.exits, fun hno => ?_⟩
-    obtain ⟨hrun', hpc', hpost⟩ := tout.continues hno
-    obtain ⟨final, post⟩ := hpost
+  trap_step env pl is asm s i vs out hpl hi hpc hex htr hd hpf := by
+    simp only [straight_eq]
     exact
-      ⟨hrun', hpc', final, lift_straight post.ran, post.result, post.regsKept, post.defRegs,
-        post.mem, post.defined, post.world, post.running⟩
+      lift_codeStepId (placed_step_eq (code := ⟨env, pl, is, asm⟩) ⟨hpl, hi, by decide, hpc⟩)
+        fun aPl => A64.patterns.trap_step env.1 pl is asm s i vs out aPl hi hpc hex htr hd hpf
 
 /-- Instruction selection correctness within a step bound on `macosTarget`. -/
 private theorem macos_select_within : macosTarget.SelectCorrectWithin :=
@@ -1742,16 +1728,25 @@ private theorem import_symbolAddr {inp : MacosLoadInputs} (m : MacosLoadedLink i
     have h4 := m.imports_four.1
     have hb := m.imports_bounds.1
     omega
-  have hie :=
-    m.linkedImports.importEach i hiImp
-      (by
-        rw [← m.linkedImports.importsLength]
-        omega)
-  obtain ⟨ex, hexFind, hexRest⟩ := hie.2.2.2.2.2
+  have hEx :
+    ∃ ex,
+      m.link.resolution.exports.find? (fun ex => decide (ex.name = inp.image.imports[i].symbol)) =
+          some ex ∧
+        ex.addr = inp.image.imports[i].thunk ∧
+        (m.link.resolution.addrs.getD 0 []).getD i 0 = inp.image.imports[i].thunk := by
+    have hie :=
+      m.linkedImports.importEach i hiImp
+        (by
+          rw [← m.linkedImports.importsLength]
+          omega)
+    dsimp only at hie
+    rw [m.resolutionEq]
+    grind
+  obtain ⟨ex, hexFind, hexRest⟩ := hEx
   simp only [List.getElem?_eq_some_iff.mpr ⟨hi, rfl⟩, List.getElem?_map,
     List.getElem?_eq_some_iff.mpr ⟨hiImp, rfl⟩, Option.map_some, Option.some.injEq] at hmemEq
   rw [hmemEq]
-  simp only [Link.LoadedLink.symbolAddr, m.resolutionEq, hexFind, Option.map_some]
+  simp only [Link.LoadedLink.symbolAddr, hexFind, Option.map_some]
   exact congrArg (m.link.bias + ·) hexRest.1 |> congrArg some
 
 /-- The entry symbol `inp.opts.entry` resolves to `inp.loaded.entry` in `m.link.symbolAddr`. -/
@@ -2890,8 +2885,12 @@ private theorem stepFacts_declared {step : Link.CompileStep}
     {parts : Driver.UnitParts macosToolchain} (facts : Link.StepFacts macosToolchain step parts)
     (at_ : ConcreteFnAt step) : Nonempty (MacosDeclaredFn step parts at_.index at_.src) := by
   have h := facts.declared at_.index at_.src at_.srcAt at_.plain
-  rcases h with ⟨fn, own, decl, hrest⟩
-  exact ⟨⟨fn, own, decl, hrest.1, hrest.2.1, hrest.2.2.1, hrest.2.2.2⟩⟩
+  cases h with
+  | intro fn h1 =>
+    cases h1 with
+    | intro own h2 =>
+      cases h2 with
+      | intro decl h3 => exact ⟨⟨fn, own, decl, by simp_all, by simp_all, by simp_all, by simp_all⟩⟩
 
 /-- All per-function compilation, placement, and declaration evidence for a concrete function in a
 Mach-O linked program. This is a mix of data and proof-only evidence. -/
@@ -2962,19 +2961,6 @@ private structure MacosFn {run : Link.HeadlineRun} (ctx : MacosProgCtx run) wher
       step.module.fns[k]? = some f →
         step.unit.interface.exports[k]? = some d → f.params.isEmpty = true → d.generic = none
 
-/-- Proof-only evidence that a macOS service symbol at `addr` corresponds to a loaded libSystem
-import `imp`. -/
-private structure MacosServiceImpAt {run : Link.HeadlineRun} (ctx : MacosProgCtx run) (sym : String)
-    (addr : Nat) (imp : Loader.LoadedImport) : Prop where
-  /-- `imp` belongs to `run.loaded.imports` -/
-  inImports : imp ∈ run.loaded.imports
-  /-- `imp.symbol` equals `sym` -/
-  symEq : imp.symbol = sym
-  /-- `addr` equals `imp.entry` -/
-  addrEq : addr = imp.entry
-  /-- `macosService` assigns `imp.symbol` a Linux syscall number -/
-  serviceNum : ∃ num, macosService imp.symbol = some num
-
 /-- Any constant cost assigned to a macOS service symbol in `macosProgram` is at least 1. -/
 private theorem MacosProgCtx.svcCost {run : Link.HeadlineRun} (ctx : MacosProgCtx run)
     {sym : String} (hsvc : sym ∈ (Os.macos.serviceCalls.getD []).map Prod.snd) {c : Nat}
@@ -2995,27 +2981,36 @@ private theorem MacosProgCtx.svcCost {run : Link.HeadlineRun} (ctx : MacosProgCt
     split at hc <;> cases hc
     exact (ctx.genMeta d (List.mem_of_find?_eq_some hf) hgn).2.2
 
-/-- A resolved macOS service symbol matches a loaded libSystem import entry. -/
+/-- A resolved macOS service symbol matches a loaded libSystem import entry at `addr`. -/
 private theorem MacosProgCtx.impEq {run : Link.HeadlineRun} (ctx : MacosProgCtx run) {sym : String}
     {addr : Nat} (hsvc : sym ∈ (Os.macos.serviceCalls.getD []).map Prod.snd)
     (haddr : ctx.m.link.symbolAddr sym = some addr) :
-    ∃ imp, MacosServiceImpAt ctx sym addr imp := by
+    ∃ imp, MacosServiceImport ctx.m sym imp ∧ addr = imp.entry := by
   obtain ⟨imp, himp⟩ := macosService_import_exists ctx.m hsvc
-  have hEntry : addr = imp.entry := Option.some.inj (haddr.symm.trans himp.addrEq)
-  exact ⟨imp, himp.inImports, himp.symEq, hEntry, himp.serviceNum⟩
+  exact ⟨imp, himp, Option.some.inj (haddr.symm.trans himp.addrEq)⟩
+
+/-- Proof-only classification of a symbol that is not a macOS service stub. -/
+private inductive MacosNonSvcSym {run : Link.HeadlineRun} (ctx : MacosProgCtx run) (sym : String) :
+    Prop where
+  /-- a concrete exported Millipede declaration -/
+  |
+  user (decl : Core.Decl) (mem : decl ∈ CompiledUnit.exports run.units) (name : decl.name = sym)
+    (plain : decl.generic = none)
+  /-- an external C function symbol -/
+  | extern (sig : Core.Sig) (cfn : (macosProgram run ctx.m).CFn sym sig)
 
 /-- Neither a concrete exported symbol nor an external C function symbol is a macOS service
 symbol. -/
 private theorem MacosProgCtx.noSvc {run : Link.HeadlineRun} (ctx : MacosProgCtx run) {sym : String}
-    {addr : Nat} (haddr : ctx.m.link.symbolAddr sym = some addr)
-    (h :
-      (∃ decl ∈ CompiledUnit.exports run.units, decl.name = sym ∧ decl.generic = none) ∨
-        ∃ sig, (macosProgram run ctx.m).CFn sym sig) :
+    {addr : Nat} (haddr : ctx.m.link.symbolAddr sym = some addr) (h : MacosNonSvcSym ctx sym) :
     macosService sym = none := by
-  rcases h with ⟨decl, hdm, rfl, hgn⟩ | ⟨_, hcfn⟩
-  · obtain ⟨_, haddr', hab⟩ := ctx.userSym decl hdm hgn
+  cases h with
+  | user decl hdm hname hgn =>
+    subst hname
+    obtain ⟨_, haddr', hab⟩ := ctx.userSym decl hdm hgn
     exact not_macosService_of_above96 ctx.m haddr' hab
-  · obtain ⟨entry, hc, -⟩ := hcfn.made addr haddr
+  | extern _ hcfn =>
+    obtain ⟨entry, hc, -⟩ := hcfn.made addr haddr
     exact
       ctx.notService_of_cCall haddr
         (by
@@ -3211,11 +3206,12 @@ private theorem callSigs {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn :
   fun sym sig mem => by
   have sigs := Driver.checkCallSigs_mem (Driver.checkFnCalls_sigs fn.recheck) sym sig mem
   simp only [List.append_nil] at sigs
-  rcases sigs with own | ⟨d, found, signed, -⟩
+  rcases sigs with own | ⟨d, hd⟩
   · obtain ⟨g, early, hgs⟩ := Link.lookup_fns own
     have := fn.rewrittenSig g (List.mem_of_mem_take early)
     rwa [hgs.1, hgs.2] at this
-  · have := (fn.declMeta (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
+  · obtain ⟨found, signed, _⟩ := hd
+    have := (fn.declMeta (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
     rwa [(by simpa using List.find?_some found : d.name = sym), signed] at this
 
 /-- Every internal call site in `fn.fn.core.body` names a concrete exported declaration. -/
@@ -3226,7 +3222,7 @@ private theorem declMem {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
   fun sym sig mem => by
   have sigs := Driver.checkCallSigs_mem (Driver.checkFnCalls_sigs fn.recheck) sym sig mem
   simp only [List.append_nil] at sigs
-  rcases sigs with own | ⟨d, found, -, hgen⟩
+  rcases sigs with own | ⟨d, hd⟩
   · obtain ⟨g, early, hgs⟩ := Link.lookup_fns own
     obtain ⟨k, hk, hgk⟩ := List.mem_iff_getElem.mp early
     have hlenRw : fn.parts.rewritten.fns.length = fn.step.module.fns.length := by
@@ -3255,7 +3251,8 @@ private theorem declMem {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
         rw [hdn, ← hgn, hgs.1],
         fn.genExport (List.getElem?_eq_getElem hkFns) (List.getElem?_eq_getElem hkExp)
           (fn.concrete _ (List.getElem_mem hkFns))⟩
-  · exact
+  · obtain ⟨found, _, hgen⟩ := hd
+    exact
       ⟨d, fn.stepSite.decl_in_exports (List.mem_append_right _ (List.mem_of_find?_eq_some found)),
         by simpa using List.find?_some found, hgen⟩
 
@@ -3301,13 +3298,13 @@ private theorem stackLe {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
     simp only [Option.map_none, Option.getD_none]
     rcases fn.codeCalls sym mem with called | extern | svc
     · have hdef : ∃ d ∈ fn.known, d.name = sym := by
-        rcases Driver.checkFnCalls_callees fn.recheck called with early | inSc | ⟨d, hd, hn, _⟩
+        rcases Driver.checkFnCalls_callees fn.recheck called with early | inSc | ⟨d, hd⟩
         · rw [List.map_take, fn.rewritten, Link.inlined_names, ← fn.stepFacts.names, ←
             List.map_take] at early
           obtain ⟨d, hm, hn⟩ := List.mem_map.mp early
           exact ⟨d, List.mem_append_left _ hm, hn⟩
         · simp at inSc
-        · exact ⟨d, List.mem_append_right _ hd, hn⟩
+        · exact ⟨d, List.mem_append_right _ (by simp_all), by simp_all⟩
       obtain ⟨d, hm, hn⟩ := hdef
       exact absurd (by simpa using hn) (List.find?_eq_none.mp hfk d hm)
     · simp [program, macosProgram,
@@ -3551,7 +3548,8 @@ private theorem callee_ok {run : Link.HeadlineRun} {ctx : MacosProgCtx run} {fn 
           some outcome) := by
   rcases fn.codeSyms nc site.sym site.inCode with ⟨hdecl, hreal, hhid⟩ | ⟨_, hcfn⟩ |
     ⟨hsvc, hcostPos⟩
-  · rw [macosServiceCalls_eq_self (ctx.noSvc site.addrEq (Or.inl hdecl))]
+  · obtain ⟨decl, hdm, hdn⟩ := hdecl
+    rw [macosServiceCalls_eq_self (ctx.noSvc site.addrEq (.user decl hdm hdn.1 hdn.2))]
     have hrw := hreal.code site.addr (by simpa [Link.ProgramCode.narrow] using site.addrEq)
     intro entry sp retAddr args linMem hidden outcome hcodeIn hentryOk hview hundef hmean
     have hh1 :
@@ -3578,10 +3576,10 @@ private theorem callee_ok {run : Link.HeadlineRun} {ctx : MacosProgCtx run} {fn 
     have hnoC := site.noCEntry
     rw [hcMean] at hnoC
     cases hnoC
-  · obtain ⟨imp, himp⟩ := ctx.impEq hsvc site.addrEq
+  · obtain ⟨imp, himp, hEntry⟩ := ctx.impEq hsvc site.addrEq
     have hnotHid : fn.fn.allocated.hiddenCalls.contains site.sym = false := by
       simp [(fn.impAllowed site.sym hsvc).1]
-    rw [hnotHid, himp.addrEq, ← himp.symEq]
+    rw [hnotHid, hEntry, ← himp.symEq]
     obtain ⟨num, hsvcNum⟩ := himp.serviceNum
     rcases heqEnv : fn.program.env with ⟨env1, env2⟩
     have hstub :=
@@ -3605,18 +3603,35 @@ private theorem callee_ok {run : Link.HeadlineRun} {ctx : MacosProgCtx run} {fn 
     rw [himp.symEq] at hb
     exact Nat.le_trans (hOut.2.2.2 1 rfl) (hcostPos b hb)
 
+/-- A single `macosServiceCalls` invocation inside `fn.fn.allocated.code`. This is a mix of data and
+proof-only evidence. -/
+private structure MacosServiceCallSite {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
+    {fn : MacosFn ctx} (nc : MacosNarrowCtx fn) where
+  /-- called symbol name -/
+  sym : String
+  /-- `sym` appears in `Backend.callSyms fn.fn.allocated.code` -/
+  inCode : sym ∈ Backend.callSyms fn.fn.allocated.code
+  /-- event log before the call -/
+  world : World
+  /-- argument words passed to the call -/
+  args : List (BitVec macosTarget.wordBits)
+  /-- memory before the call -/
+  mem : Memory
+  /-- call outcome returned by `macosServiceCalls` -/
+  outcome : CallOutcome macosTarget.wordBits
+  /-- `macosServiceCalls` returns `some outcome` -/
+  called :
+    macosServiceCalls (macosTarget.oracle fn.program.env)
+        (fn.program.narrow nc.core' nc.cost').calls sym world args mem =
+      some outcome
+
 /-- Every `macosServiceCalls` callee in `fn.fn.allocated.code` appends to `world` and preserves
 memory regions. -/
 private theorem callee_world_regions {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
-    {fn : MacosFn ctx} (nc : MacosNarrowCtx fn) {sym : String}
-    (hsym : sym ∈ Backend.callSyms fn.fn.allocated.code) :
-    ∀ world args mem outcome,
-      macosServiceCalls (macosTarget.oracle fn.program.env)
-            (fn.program.narrow nc.core' nc.cost').calls sym world args mem =
-          some outcome →
-        world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
-  intro world args mem outcome hcall
-  rcases fn.codeSyms nc sym hsym with ⟨⟨decl, hdm, hdn⟩, hreal, -⟩ | ⟨_, hcfn⟩ | ⟨hsvc, -⟩
+    {fn : MacosFn ctx} {nc : MacosNarrowCtx fn} (cs : MacosServiceCallSite nc) :
+    cs.world <+: cs.outcome.world ∧ cs.outcome.mem.regions = cs.mem.regions := by
+  have hcall := cs.called
+  rcases fn.codeSyms nc cs.sym cs.inCode with ⟨⟨decl, hdm, hdn⟩, hreal, -⟩ | ⟨_, hcfn⟩ | ⟨hsvc, -⟩
   · obtain ⟨_, haddr', hab⟩ := ctx.userSym decl hdm hdn.2
     rw [← hdn.1] at hcall hreal
     rw [macosServiceCalls_eq_self (not_macosService_of_above96 ctx.m haddr' hab),
@@ -3626,13 +3641,13 @@ private theorem callee_world_regions {run : Link.HeadlineRun} {ctx : MacosProgCt
     obtain ⟨addr, placed, hcCall⟩ := fn.program.cMeaning_some isC
     rw [macosServiceCalls_eq_self
         (ctx.notService_of_cCall placed (congrArg Option.isSome hcCall))] at hcall
-    have isC' : (fn.program.narrow nc.core' nc.cost').cMeaning sym = some meaning := isC
+    have isC' : (fn.program.narrow nc.core' nc.cost').cMeaning cs.sym = some meaning := isC
     rw [Link.ProgramCode.calls, isC'] at hcall
     exact
-      ⟨A64.link_facts.cCall_appends fn.program.env.1 addr meaning hcCall world args mem outcome
-          hcall,
-        A64.link_facts.cCall_keepsRegions fn.program.env.1 addr meaning hcCall world args mem
-          outcome hcall⟩
+      ⟨A64.link_facts.cCall_appends fn.program.env.1 addr meaning hcCall cs.world cs.args cs.mem
+          cs.outcome hcall,
+        A64.link_facts.cCall_keepsRegions fn.program.env.1 addr meaning hcCall cs.world cs.args
+          cs.mem cs.outcome hcall⟩
   · obtain ⟨imp, himp⟩ := macosService_import_exists ctx.m hsvc
     obtain ⟨_, hsvcNum⟩ := himp.serviceNum
     rw [himp.symEq] at hsvcNum
@@ -3653,13 +3668,13 @@ private theorem callees_realise {run : Link.HeadlineRun} {ctx : MacosProgCtx run
     macosTarget.cCall fn.program.env imp.entry = none := ctx.impNoC _ himp
   refine
     ⟨fun sym hsym addr haddr hnoC => fn.callee_ok nc ⟨sym, addr, hsym, haddr, hnoC⟩, ?_,
-      fun s hs w a m o hc => (fn.callee_world_regions nc hs w a m o hc).1, fun s hs w a m o hc =>
-      (fn.callee_world_regions nc hs w a m o hc).2, ?_, ?_⟩
+      fun s hs w a m o hc => (fn.callee_world_regions (nc := nc) ⟨s, hs, w, a, m, o, hc⟩).1,
+      fun s hs w a m o hc => (fn.callee_world_regions (nc := nc) ⟨s, hs, w, a, m, o, hc⟩).2, ?_, ?_⟩
   · intro sym hsym addr meaning haddr hcCall world args mem outcome hcall
     rcases hCodeSyms sym hsym with ⟨_, hreal, -⟩ | ⟨sig, hcfn⟩ | ⟨hsvc, -⟩
     · rw [hreal.noC addr (by simpa [Link.ProgramCode.narrow] using haddr)] at hcCall
       cases hcCall
-    · rw [macosServiceCalls_eq_self (ctx.noSvc haddr (Or.inr ⟨sig, hcfn.cfn⟩))] at hcall
+    · rw [macosServiceCalls_eq_self (ctx.noSvc haddr (.extern sig hcfn.cfn))] at hcall
       have hcMean : (fn.program.narrow nc.core' nc.cost').cMeaning sym = some meaning := by
         unfold Link.ProgramCode.cMeaning
         have haddr' : fn.program.symbolAddr sym = some addr := haddr
@@ -3667,8 +3682,8 @@ private theorem callees_realise {run : Link.HeadlineRun} {ctx : MacosProgCtx run
         exact hcCall
       rw [Link.ProgramCode.calls, hcMean] at hcall
       exact hcall
-    · obtain ⟨_, himp⟩ := ctx.impEq hsvc haddr
-      rw [himp.addrEq, hImpNoC himp.inImports] at hcCall
+    · obtain ⟨_, himp, hEntry⟩ := ctx.impEq hsvc haddr
+      rw [hEntry, hImpNoC himp.inImports] at hcCall
       cases hcCall
   · intro sym hsym addr _world _args _mem _out haddr _
     rcases hCodeSyms sym hsym with ⟨_, hreal, -⟩ | ⟨_, hcfn⟩ | ⟨hsvc, -⟩
@@ -3684,9 +3699,80 @@ private theorem callees_realise {run : Link.HeadlineRun} {ctx : MacosProgCtx run
         (Bool.eq_iff_iff.mp
             (A64.link_facts.cHidden_made fn.program.env.1 addr sym sig
               (hcfn.cfn.made addr haddr))).symm
-    · obtain ⟨_, himp⟩ := ctx.impEq hsvc haddr
-      rw [himp.addrEq, hImpNoC himp.inImports] at hcCall
+    · obtain ⟨_, himp, hEntry⟩ := ctx.impEq hsvc haddr
+      rw [hEntry, hImpNoC himp.inImports] at hcCall
       simp at hcCall
+
+/-- Narrowed Core environment and cost map whose callees are realised for `fn`. This is a mix of
+data and proof-only evidence. -/
+private structure MacosCoreNarrow {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
+    (fn : MacosFn ctx) where
+  /-- narrowed Core function environment -/
+  core' : Core.Env
+  /-- narrowed per-symbol step-cost map -/
+  cost' : String → Option Nat
+  /-- every Core callee of `fn` is realised in the narrowed program -/
+  callees : ∀ sym ∈ fn.fn.core.body.callees, (fn.program.narrow core' cost').Realises sym
+
+/-- Every internal call site of `fn.fn.core.body` realises its Flat call meaning under
+`macosServiceCalls`. -/
+private theorem coreCompiled_callees {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
+    {fn : MacosFn ctx} (cn : MacosCoreNarrow fn) (free : Nat → Bool) :
+    Lower.EnvRealises .w64 free (Lower.callSites fn.fn.core.body)
+      (fn.program.narrow cn.core' cn.cost').coreCtx.env
+      (Link.flatCtx macosLink fn.program.env
+          (macosServiceCalls (macosTarget.oracle fn.program.env)
+            (fn.program.narrow cn.core' cn.cost').calls)).env :=
+  fun sym sig member => by
+  obtain ⟨decl, hdm, hdn⟩ := fn.declMem sym sig member
+  obtain ⟨_, ha', hab⟩ := ctx.userSym decl hdm hdn.2
+  rw [← hdn.1] at member ⊢
+  have callee := cn.callees decl.name (Driver.mem_callees_of_callSites member)
+  exact
+    (Link.canonical_realises (fn.callSigs decl.name sig member)
+          ((callee.typed sig (fn.callSigs decl.name sig member)).representable _) callee.appends
+          _).flat
+      fun world words mem out called => by
+      show
+        macosServiceCalls (macosTarget.oracle fn.program.env)
+            (fn.program.narrow cn.core' cn.cost').calls decl.name world _ mem =
+          some out
+      rw [macosServiceCalls_eq_self (not_macosService_of_above96 ctx.m ha' hab),
+        (fn.program.narrow cn.core' cn.cost').calls_of_noC callee.noC]
+      exact called
+
+/-- Every external C call site of `fn.fn.core.body` realises its Flat call meaning under
+`macosServiceCalls`. -/
+private theorem coreCompiled_externs {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
+    (fn : MacosFn ctx) (core' : Core.Env) (cost' : String → Option Nat) (free : Nat → Bool) :
+    ∀ (sym : String) (sig : Core.Sig),
+      (sym, sig) ∈ Lower.externSites fn.fn.core.body →
+        Lower.RealisesC .w64 free sig
+          (fun vals world =>
+            (fn.program.narrow core' cost').coreCtx.callExtern (.cfn sym) sig vals world)
+          fun world words mem out =>
+          (Link.flatCtx macosLink fn.program.env
+                  (macosServiceCalls (macosTarget.oracle fn.program.env)
+                    (fn.program.narrow core' cost').calls)).env
+              sym world (words.map (BitVec.ofNat Core.Width.w64.bits)) mem =
+            some out :=
+  fun sym sig member => by
+  have hcfn := ctx.extCFn fn.stepAt fn.stepFacts.partsOk fn.fn.core fn.coreMem sym sig member
+  obtain ⟨meaning, isC⟩ := hcfn.entry
+  obtain ⟨addr, placed, hcCall⟩ := fn.program.cMeaning_some isC
+  refine fun conv convOk vals world r words mem fits represents free' called => ?_
+  obtain ⟨out, hraw, reps⟩ :=
+    hcfn.agrees meaning isC _ conv convOk vals world r words mem fits represents free' called
+  obtain ⟨raw, ran, hEq⟩ := hraw
+  have isC' : (fn.program.narrow core' cost').cMeaning sym = some meaning := isC
+  refine ⟨out, ⟨raw, ?_, hEq⟩, reps⟩
+  have hc : (fn.program.narrow core' cost').calls sym = meaning := by
+    unfold Link.ProgramCode.calls
+    erw [isC']
+  dsimp only [Link.flatCtx]
+  rw [macosServiceCalls_eq_self (ctx.notService_of_cCall placed (congrArg Option.isSome hcCall)),
+    hc]
+  exact ran
 
 /-- `fn` satisfies `MacosCoreCompiled` against any narrowed environment whose Core callees are
 realised. -/
@@ -3705,61 +3791,38 @@ private theorem coreCompiled {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (
       { sameWidth := rfl
         sameOracle := rfl
         placed :=
-          ⟨fn.dataAligned sp aligned, fun a above below =>
+          ⟨fn.dataAligned sp aligned, fun _a above below =>
             Link.dataBlock_in_callStack (Link.stackBytes_le_stackNeed macosLink _ fn.fn.allocated)
               room above (Nat.lt_of_lt_of_le below (Nat.add_le_add_left fn.dataFits _)),
             Nat.le_trans (Nat.add_le_add_left fn.dataFits _)
               (Link.dataBlock_below (Link.stackBytes_le_stackNeed macosLink _ fn.fn.allocated) room
                 noWrap)⟩
-        callees := fun sym sig member => by
-          obtain ⟨decl, hdm, hdn⟩ := fn.declMem sym sig member
-          obtain ⟨_, ha', hab⟩ := ctx.userSym decl hdm hdn.2
-          rw [← hdn.1] at member ⊢
-          have callee := hCallees decl.name (Driver.mem_callees_of_callSites member)
-          exact
-            (Link.canonical_realises (fn.callSigs decl.name sig member)
-                  ((callee.typed sig (fn.callSigs decl.name sig member)).representable _)
-                  callee.appends _).flat
-              fun world words mem out called => by
-              show
-                macosServiceCalls (macosTarget.oracle fn.program.env)
-                    (fn.program.narrow core' cost').calls decl.name world _ mem =
-                  some out
-              rw [macosServiceCalls_eq_self (not_macosService_of_above96 ctx.m ha' hab),
-                (fn.program.narrow core' cost').calls_of_noC callee.noC]
-              exact called
-        externs := fun sym sig member => by
-          have hcfn :=
-            ctx.extCFn fn.stepAt fn.stepFacts.partsOk fn.fn.core fn.coreMem sym sig member
-          obtain ⟨meaning, isC⟩ := hcfn.entry
-          obtain ⟨addr, placed, hcCall⟩ := fn.program.cMeaning_some isC
-          refine fun conv convOk vals world r words mem fits represents free' called => ?_
-          obtain ⟨out, hraw, reps⟩ :=
-            hcfn.agrees meaning isC _ conv convOk vals world r words mem fits represents free'
-              called
-          obtain ⟨raw, ran, hEq⟩ := hraw
-          have isC' : (fn.program.narrow core' cost').cMeaning sym = some meaning := isC
-          refine ⟨out, ⟨raw, ?_, hEq⟩, reps⟩
-          have hc : (fn.program.narrow core' cost').calls sym = meaning := by
-            unfold Link.ProgramCode.calls
-            erw [isC']
-          dsimp only [Link.flatCtx]
-          rw [macosServiceCalls_eq_self
-              (ctx.notService_of_cCall placed (congrArg Option.isSome hcCall)),
-            hc]
-          exact ran
+        callees := coreCompiled_callees (fn := fn) ⟨core', cost', hCallees⟩ _
+        externs := fn.coreCompiled_externs core' cost' _
         syscalls := fun n sig hs => Driver.linuxAgrees_sound (hCoreRec.2 n sig hs)
         checked := hCoreRec.1
         calleesRefFree := fun sym member => (hCallees sym member).refFree } }
 
+/-- A reference-free Core call to `fn.src` for `MacosFn.inlined`. This is a mix of data and
+proof-only evidence. -/
+private structure MacosInlinedCall {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
+    (fn : MacosFn ctx) where
+  /-- Core argument values -/
+  vals : List Core.Val
+  /-- event world before the call -/
+  world : World
+  /-- Core call result -/
+  r : Core.CallResult
+  /-- every argument is reference-free -/
+  free : ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
+  /-- `fn.program.core fn.src.name` returns `some r` -/
+  called : fn.program.core fn.src.name vals world = some r
+
 /-- The inlined function `fn.fn.core` preserves the Core meaning of `fn.src` on reference-free
 arguments. -/
 private theorem inlined {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : MacosFn ctx)
-    (hCallees : ∀ sym ∈ fn.sourceCalls, fn.program.Realises sym) :
-    ∀ vals world r,
-      (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-        fn.program.core fn.src.name vals world = some r →
-        fn.fn.core.meaning fn.program.coreCtx vals world = some r := by
+    (hCallees : ∀ sym ∈ fn.sourceCalls, fn.program.Realises sym) (call : MacosInlinedCall fn) :
+    fn.fn.core.meaning fn.program.coreCtx call.vals call.world = some call.r := by
   have hSrcMean : fn.program.core fn.src.name = fn.src.meaning fn.program.coreCtx :=
     ctx.stepsMean.self run.oracle fn.step (List.mem_of_getElem? fn.stepAt) fn.src
       (List.mem_of_getElem? fn.found) (fn.concrete fn.src (List.mem_of_getElem? fn.found))
@@ -3769,11 +3832,12 @@ private theorem inlined {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
     obtain ⟨_, sFacts⟩ := (ctx.compiles.compile w.stepIdx w.step hw.stepAt).compiles.facts
     obtain ⟨hmem, hplain'⟩ := sFacts.published decl hw.exported body hb
     exact ctx.stepsMean.self run.oracle w.step (List.mem_of_getElem? hw.stepAt) body hmem hplain'
-  intro vals world r free called
+  have called := call.called
   rw [hSrcMean] at called
   have same :=
     Inline.statement fn.program.coreCtx (Link.callableAt fn.step fn.index)
-      (Inline.visible fn.step.imports (fn.step.module.fns.take fn.index)) fn.src vals world r
+      (Inline.visible fn.step.imports (fn.step.module.fns.take fn.index)) fn.src call.vals
+      call.world call.r
       ⟨fun g hg =>
         (Link.visible_cases (List.mem_filter.mp hg).1).elim (fun ⟨d, hi, hp⟩ => pubMean d hi g hp)
           (fun ⟨_, _, hf⟩ =>
@@ -3789,7 +3853,7 @@ private theorem inlined {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
           (fun ⟨_, _, hf⟩ => ⟨_, fn.checked hf⟩),
         fn.checked fn.found, fun sym member =>
         (hCallees sym (List.mem_append_right _ (by simpa [sourceCalls] using member))).refFree⟩
-      free called
+      call.free called
   have hcore' :
     fn.fn.core =
       { fn.src with
@@ -3798,10 +3862,10 @@ private theorem inlined {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : 
             fn.src.body } :=
     fn.core
   rw [← hcore'] at same
-  cases hres : fn.fn.core.meaning fn.program.coreCtx vals world with
+  cases hres : fn.fn.core.meaning fn.program.coreCtx call.vals call.world with
   | none => simp_all
   | some r' =>
-    cases r
+    cases hr : call.r
     cases r'
     simp_all
 
@@ -4065,23 +4129,34 @@ private structure MacosSizedCtx {run : Link.HeadlineRun} {ctx : MacosProgCtx run
   /-- `fn.src.name` has sized cost `b` -/
   isSized : fn.program.symbolSized fn.src.name = some b
 
+/-- Call-site size bound parameters for `MacosFn.realises_sized`. This is a mix of data and
+proof-only evidence. -/
+private structure MacosSizedAt {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : MacosFn ctx)
+    (b : Core.SizeLin) where
+  /-- resolved virtual address of `fn.src.name` -/
+  addr : Nat
+  /-- `fn.src.name` resolves to `addr` -/
+  found : fn.program.symbolAddr fn.src.name = some addr
+  /-- allowed argument-size tuples for the restricted specification -/
+  allowed : List (List (Option Nat))
+  /-- target step bound -/
+  n : Nat
+  /-- every allowed size tuple evaluates `b` within `n` -/
+  le : ∀ bounds ∈ allowed, ∃ m, b.evalWithin bounds = some m ∧ m ≤ n
+
 /-- `fn` realises any size-dependent cost bound declared in `fn.program.symbolSized`. -/
 private theorem realises_sized {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn : MacosFn ctx)
-    {b : Core.SizeLin} (sc : MacosSizedCtx fn b) :
-    ∀ addr,
-      fn.program.symbolAddr fn.src.name = some addr →
-        ∀ allowed n,
-          (∀ bounds ∈ allowed, ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
-            macosTarget.RealisesWithin fn.program.env (fn.program.placementAt addr).code addr
-              (fn.program.site addr fn.src.name).need
-              (fn.program.site addr fn.src.name).hiddenResult (some n)
-              (fun _ _ world args mem outcome =>
-                Link.canonicalCalls macosLink.width
-                    (fun _ => (fn.program.core fn.src.name).restrict allowed) fn.program.sigs
-                    fn.src.name world args mem =
-                  some outcome) := by
-  intro addr found allowed n le
-  obtain rfl : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
+    {b : Core.SizeLin} (sc : MacosSizedCtx fn b) (at_ : MacosSizedAt fn b) :
+    macosTarget.RealisesWithin fn.program.env (fn.program.placementAt at_.addr).code at_.addr
+      (fn.program.site at_.addr fn.src.name).need
+      (fn.program.site at_.addr fn.src.name).hiddenResult (some at_.n)
+      (fun _ _ world args mem outcome =>
+        Link.canonicalCalls macosLink.width
+            (fun _ => (fn.program.core fn.src.name).restrict at_.allowed) fn.program.sigs
+            fn.src.name world args mem =
+          some outcome) := by
+  have hAddrEq : at_.addr = fn.addr := Option.some.inj (at_.found.symm.trans fn.placed)
+  rw [hAddrEq]
   obtain ⟨own, isOwn, ownLe⟩ := fn.covers.sized b (fn.declFacts.2.2.2.symm.trans sc.isSized)
   obtain ⟨w, hsf⟩ := macos_declare_sized fn.declared' isOwn
   have hFlatEq : w.flatFn = fn.flatFn := Except.ok.inj (hsf.lowered.symm.trans fn.lowered)
@@ -4092,18 +4167,17 @@ private theorem realises_sized {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
         rw [← hFlatEq]
         exact hsf.leSized vals⟩
   rw [fn.sameSig] at core
-  have inl := fn.inlined sc.callees
   exact
     fn.withinCanonical
-      ⟨some n, (fn.program.core fn.src.name).restrict allowed,
+      ⟨some at_.n, (fn.program.core fn.src.name).restrict at_.allowed,
         sc.typed.mono fun _vals _world _r _free called => (Core.FnMeaning.restrict_some called).1,
         Link.RealisesCoreAt.narrow
           (fun vals world r free called => by
             obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some called
-            refine ⟨inl vals world r free full, fun _ isN => ⟨_, rfl, ?_⟩⟩
+            refine ⟨fn.inlined sc.callees ⟨vals, world, r, free, full⟩, fun _ isN => ⟨_, rfl, ?_⟩⟩
             cases isN
             obtain ⟨bounds, member, fits⟩ := List.any_eq_true.mp inside
-            obtain ⟨_, isM, mLe⟩ := le bounds member
+            obtain ⟨_, isM, mLe⟩ := at_.le bounds member
             exact
               Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
           core⟩
@@ -4115,7 +4189,7 @@ private theorem realises {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn :
   have hSrcMean : fn.program.core fn.src.name = fn.src.meaning fn.program.coreCtx :=
     ctx.stepsMean.self run.oracle fn.step (List.mem_of_getElem? fn.stepAt) fn.src
       (List.mem_of_getElem? fn.found) (fn.concrete fn.src (List.mem_of_getElem? fn.found))
-  have inl := fn.inlined hCallees
+  have inl vals world r free called := fn.inlined hCallees ⟨vals, world, r, free, called⟩
   have hCoreRec :=
     Driver.recheckFn_ok (Driver.recheckFns_mem fn.stepFacts.facts.rechecked _ fn.coreMem)
   have premises :=
@@ -4144,7 +4218,8 @@ private theorem realises {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn :
           exact called),
       fun passed world r free called =>
       TypeSound.fn_refFree premises passed world r free (inl passed world r free called),
-      fun _ isSized => fn.realises_sized ⟨hCallees, typed, isSized⟩⟩
+      fun _ isSized addr found allowed n le =>
+      fn.realises_sized ⟨hCallees, typed, isSized⟩ ⟨addr, found, allowed, n, le⟩⟩
   · obtain rfl : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     exact
       Link.RealisesWithin.mono (site := fn.program.site fn.addr fn.src.name)
@@ -4396,6 +4471,16 @@ private theorem macos_fn_placed {run : Link.HeadlineRun} {ctx : MacosProgCtx run
           ⟨⟨instrs, asm, bytes⟩, hem.selected, hem.assembled, Nat.mod_eq_zero_of_dvd hup.aligned,
             hPatch, hup.inUserCode⟩ }⟩
 
+/-- Proof-only evidence that a callee symbol `sym` matches a non-generic declaration in `step.known`. -/
+private structure KnownCallee (step : Link.CompileStep) (sym : String) (decl : Core.Decl) :
+    Prop where
+  /-- `decl` belongs to `step.known` -/
+  mem : decl ∈ step.known
+  /-- `decl.name` equals `sym` -/
+  name : decl.name = sym
+  /-- `decl` is not generic -/
+  plain : decl.generic = none
+
 /-- Every concrete function at `site` builds a `MacosFn` whose `sourceCalls` lie earlier in the
 module or in `site.st.step.known`. -/
 private theorem macos_fn_at {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
@@ -4404,7 +4489,7 @@ private theorem macos_fn_at {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
       fn.src = site.srcFn ∧
         (∀ sym ∈ fn.sourceCalls,
           sym ∈ (site.st.step.module.fns.take site.index).map (·.name) ∨
-            ∃ decl ∈ site.st.step.known, decl.name = sym ∧ decl.generic = none) := by
+            ∃ decl, KnownCallee site.st.step sym decl) := by
   obtain ⟨inl⟩ := macos_fn_inlined site
   obtain ⟨bk⟩ := macos_fn_backend site inl
   obtain ⟨pl⟩ := macos_fn_placed site inl
@@ -4439,7 +4524,10 @@ private theorem macos_fn_at {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
         (compileStep_generic_meta
               (ctx.compiles.compile site.st.stepIdx site.st.step site.st.stepAt).compiles).2
           _ _ _ hk hf hp }
-  exact ⟨mfn, rfl, mfn.sourceCalls_ok⟩
+  refine ⟨mfn, rfl, fun sym hsym => ?_⟩
+  rcases mfn.sourceCalls_ok sym hsym with hEarly | ⟨decl, hMem, hName, hGen⟩
+  · exact .inl hEarly
+  · exact .inr ⟨decl, hMem, hName, hGen⟩
 
 /-- Every concrete function compiled in `ctx.steps` realises its Core meaning in `macosProgram`. -/
 private theorem macos_steps_realise {run : Link.HeadlineRun} (ctx : MacosProgCtx run) :
@@ -4465,7 +4553,7 @@ private theorem macos_steps_realise {run : Link.HeadlineRun} (ctx : MacosProgCtx
       dsimp only [st] at hFnSrc hCalls
       rw [← hFnSrc]
       refine fn.realises fun sym hsym => ?_
-      rcases hCalls sym hsym with hEarly | ⟨decl, hdKnown, hdName, hdGen⟩
+      rcases hCalls sym hsym with hEarly | ⟨decl, hd⟩
       · obtain ⟨g, hgTake, rfl⟩ := List.mem_map.mp hEarly
         obtain ⟨k, hk, hgk⟩ := List.mem_iff_getElem.mp hgTake
         simp only [List.length_take] at hk
@@ -4474,15 +4562,15 @@ private theorem macos_steps_realise {run : Link.HeadlineRun} (ctx : MacosProgCtx
           congr 1
           simpa [List.getElem_take] using hgk
         exact ihFn k (by omega) g hsrcK (concrete g (List.mem_of_getElem? hsrcK))
-      · obtain ⟨w, hw⟩ := st.import_earlier hdKnown
+      · obtain ⟨w, hw⟩ := st.import_earlier hd.mem
         obtain ⟨_, sFacts⟩ := (ctx.compiles.compile w.stepIdx w.step hw.stepAt).compiles.facts
         obtain ⟨posDecl, hdeclAt⟩ := List.getElem?_of_mem hw.exported
-        obtain ⟨f, hfAt, hfPlain⟩ := sFacts.generic posDecl decl hdeclAt hdGen
+        obtain ⟨f, hfAt, hfPlain⟩ := sFacts.generic posDecl decl hdeclAt hd.plain
         have hfName : f.name = decl.name := by
           have h := congrArg (·[posDecl]?) sFacts.names
           simp only [List.getElem?_map, hdeclAt, hfAt, Option.map_some, Option.some.injEq] at h
           exact h.symm
-        rw [← hdName, ← hfName]
+        rw [← hd.name, ← hfName]
         exact ihStep w.stepIdx hw.lt w.step hw.stepAt posDecl f hfAt hfPlain
 
 /-! ### Part 3c: Target events, linking, stack placement, and `ReactorCode` -/
@@ -4497,6 +4585,24 @@ private theorem macos_stepsAddEvent {oracle : Oracle} {loaded : Loader.Loaded}
 private theorem macos_ccall : Link.Pending.CCall.Statement macosLink :=
   Link.Pending.CCall.of_table (fun env => env.1.cEntryAt) (fun _env _addr _sym _sig made => made)
     (fun _ _ => rfl)
+
+/-- Proof-only step-bound facts for a Mach-O build whose `stepBound` is `some bound`. -/
+private structure MacosStepBoundFacts (entry : Link.ProgramEntry) (init step : Core.Decl)
+    (bound : Nat) : Prop where
+  /-- `init` is declared bounded -/
+  initBounded : init.bounded = true
+  /-- `step` is declared bounded -/
+  stepBounded : step.bounded = true
+  /-- `init` has no linear cost terms -/
+  initNoTerms : init.cost.terms = []
+  /-- `step` has no linear cost terms -/
+  stepNoTerms : step.cost.terms = []
+  /-- `bound` rounds up the maximum cost of `init` and `step` with the reactor steps -/
+  boundEq :
+    bound =
+      Driver.powerOfTwoAbove
+        (max ((A64.reactorSteps (entry.root.size .w64)).1 + init.cost.const)
+          ((A64.reactorSteps (entry.root.size .w64)).2 + step.cost.const))
 
 /-- Facts extracted from a successful `Link.linkUnits` on `A64.macosToolchain`. This is a mix of
 data and proof-only evidence. -/
@@ -4530,18 +4636,8 @@ private structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramE
   codeStack : built.codeStack = A64.reactorStack (entry.root.size .w64) + max init.stack step.stack
   /-- a stack bound equals `built.codeStack` -/
   stackBound : ∀ bound, built.stackBound = some bound → bound = built.codeStack
-  /-- a step bound rounds up the maximum cost of `init` and `step` with the reactor steps -/
-  stepBound :
-    ∀ bound,
-      built.stepBound = some bound →
-        init.bounded = true ∧
-          step.bounded = true ∧
-          init.cost.terms = [] ∧
-          step.cost.terms = [] ∧
-          bound =
-            Driver.powerOfTwoAbove
-              (max ((A64.reactorSteps (entry.root.size .w64)).1 + init.cost.const)
-                ((A64.reactorSteps (entry.root.size .w64)).2 + step.cost.const))
+  /-- a step bound yields `MacosStepBoundFacts` for `init` and `step` -/
+  stepBound : ∀ bound, built.stepBound = some bound → MacosStepBoundFacts entry init step bound
 
 /-- A successful reactor entry declaration lookup inside `Link.linkUnits` finds a non-generic
 declaration with `entry.reactorSig`. -/
@@ -4888,8 +4984,8 @@ private structure MacosReactorCoreReq {run : Link.HeadlineRun} (ctx : MacosProgC
   /-- `step` declaration is exported by `run.units` -/
   stepFound : Core.Decl.find? (CompiledUnit.exports run.units) run.entry.step = some ml.step
 
-/-- Inputs for lifting a single reactor entry (`init` or `step`) inside `macos_reactorCode_core`.
-This is a mix of data and proof-only evidence. -/
+/-- Inputs for lifting a single reactor entry, either `init` or `step`, inside
+`macos_reactorCode_core`. This is a mix of data and proof-only evidence. -/
 private structure MacosCoreEntrySpec {run : Link.HeadlineRun} {ctx : MacosProgCtx run}
     (req : MacosReactorCoreReq ctx) where
   /-- exported entry declaration -/
@@ -4949,7 +5045,7 @@ private theorem macos_reactorCode_entry {run : Link.HeadlineRun} {ctx : MacosPro
         rw [req.ml.stackBound b hb, hCodeStack]
         exact Nat.add_le_add_left es.stackMax _, fun b hb =>
         ⟨(es.bndOf b hb).1, (es.bndOf b hb).2, by
-          rw [(req.ml.stepBound b hb).2.2.2.2]
+          rw [(req.ml.stepBound b hb).boundEq]
           exact Nat.le_trans es.stepMax (Link.le_powerOfTwoAbove _)⟩,
         Nat.le_trans (Nat.add_le_add_left es.stackMax _) hStackFits⟩
   exact ⟨callee, hSym.trans hName, hCode⟩
@@ -4968,7 +5064,7 @@ private theorem macos_reactorCode_core {run : Link.HeadlineRun} (ctx : MacosProg
         rw [hStubSteps]
         exact Nat.le_max_left _ _, fun b hb =>
           let h := req.ml.stepBound b hb
-          ⟨h.1, h.2.2.1⟩⟩
+          ⟨h.initBounded, h.initNoTerms⟩⟩
   obtain ⟨stepCallee, hStepCalSym, hStepCode⟩ :=
     macos_reactorCode_entry (req := req)
       ⟨req.ml.step, run.entry.step, (macosLink.stubSteps run.rootBytes).2, hStepRealise,
@@ -4976,7 +5072,7 @@ private theorem macos_reactorCode_core {run : Link.HeadlineRun} (ctx : MacosProg
         rw [hStubSteps]
         exact Nat.le_max_right _ _, fun b hb =>
           let h := req.ml.stepBound b hb
-          ⟨h.2.1, h.2.2.2.1⟩⟩
+          ⟨h.stepBounded, h.stepNoTerms⟩⟩
   exact
     ⟨Link.ReactorCode.mk ((macosProgram run ctx.m).placementAt run.loaded.entry) asm stubBytes
         initCallee stepCallee
@@ -5065,30 +5161,48 @@ private theorem MacosTableCtx.noCAt {run : Link.HeadlineRun} (tc : MacosTableCtx
       exact hapart unit unitMem site.1 isImport siteAddr
   simp [macosTarget, A64.target, Link.HeadlineRun.env, hcNone]
 
+/-- An extern C call site inside a compiled unit of `tc`. This is a mix of data and proof-only
+evidence. -/
+private structure MacosExternCallSite {run : Link.HeadlineRun} (tc : MacosTableCtx run) where
+  /-- index of `step` in `tc.steps` -/
+  stepIdx : Nat
+  /-- compilation step owning the rewritten function -/
+  step : Link.CompileStep
+  /-- `step` sits at `stepIdx` in `tc.steps` -/
+  stepAt : tc.steps[stepIdx]? = some step
+  /-- compiled unit parts for `step` -/
+  parts : Driver.UnitParts macosToolchain
+  /-- `Driver.compileUnitParts` produced `parts` -/
+  partsOk : Driver.compileUnitParts macosToolchain step.imports step.module = .ok parts
+  /-- rewritten function containing the extern call site -/
+  fn : Core.Fn
+  /-- `fn` belongs to `parts.rewritten.fns` -/
+  fnMem : fn ∈ parts.rewritten.fns
+  /-- called external C symbol -/
+  sym : String
+  /-- declared Core signature of the C function -/
+  sig : Core.Sig
+  /-- `(sym, sig)` appears in `Lower.externSites fn.body` -/
+  site : (sym, sig) ∈ Lower.externSites fn.body
+
 /-- Every extern call site in a rewritten unit of `tc` resolves to a valid `CFn` in
 `macosProgram run tc.m`. -/
 private theorem MacosTableCtx.extCFn_at {run : Link.HeadlineRun} (tc : MacosTableCtx run)
-    {stepIdx : Nat} {step : Link.CompileStep} (hstepAt : tc.steps[stepIdx]? = some step) :
-    ∀ {parts : Driver.UnitParts macosToolchain},
-      Driver.compileUnitParts macosToolchain step.imports step.module = .ok parts →
-        ∀ fn ∈ parts.rewritten.fns,
-          ∀ sym sig,
-            (sym, sig) ∈ Lower.externSites fn.body → (macosProgram run tc.m).CFn sym sig := by
-  intro parts hpartsOk fn hfnMem sym sig hsite
+    (cs : MacosExternCallSite tc) : (macosProgram run tc.m).CFn cs.sym cs.sig := by
   have facts := Link.cEntries_facts tc.table
   have hSymAddrEq :
     ∀ s, run.built.cAddress A64.macosToolchain run.config s = tc.m.link.symbolAddr s := fun s =>
     tc.m.symbolAddr_eq_cAddress ⟨rfl, rfl, rfl⟩ s
-  have hSiteMem : (sym, sig) ∈ tc.calls :=
-    ((tc.sites tc.steps tc.compiles) (sym, sig)).mpr
-      ⟨step, List.mem_of_getElem? hstepAt, parts, hpartsOk, fn, hfnMem, hsite⟩
-  obtain ⟨entry, entryMem, hEntry⟩ := facts.site (sym, sig) hSiteMem
+  have hSiteMem : (cs.sym, cs.sig) ∈ tc.calls :=
+    ((tc.sites tc.steps tc.compiles) (cs.sym, cs.sig)).mpr
+      ⟨cs.step, List.mem_of_getElem? cs.stepAt, cs.parts, cs.partsOk, cs.fn, cs.fnMem, cs.site⟩
+  obtain ⟨entry, entryMem, hEntry⟩ := facts.site (cs.sym, cs.sig) hSiteMem
   have hEntryAt :=
     Backend.MachEnv.cEntryAt_withC_alone (A64.machEnv run.oracle run.loaded) entryMem
       (facts.unique entry entryMem) (wordBits := 64) hEntry.2.1
-  have hSymE : (macosProgram run tc.m).symbolAddr sym = some entry.addr := by
-    change tc.m.link.symbolAddr sym = _
-    rw [← hSymAddrEq sym]
+  have hSymE : (macosProgram run tc.m).symbolAddr cs.sym = some entry.addr := by
+    change tc.m.link.symbolAddr cs.sym = _
+    rw [← hSymAddrEq cs.sym]
     exact hEntry.1
   refine
     Link.ProgramCode.CFn.of_claim macos_ccall (macosProgram run tc.m)
@@ -5148,7 +5262,8 @@ private def macos_progCtx_of_table {run : Link.HeadlineRun} (tc : MacosTableCtx 
     notDeclOfCImp := fun step hstepMem sym hImp => by
       rw [← tc.declEq]
       exact (Link.Steps.cDefined tc.compiles tc.links step hstepMem sym hImp).1
-    extCFn := fun hstepAt => tc.extCFn_at hstepAt
+    extCFn := fun hstepAt parts hpartsOk fn hfnMem sym sig hsite =>
+      tc.extCFn_at ⟨_, _, hstepAt, parts, hpartsOk, fn, hfnMem, sym, sig, hsite⟩
     genMeta := fun d hd hgen => by
       rw [tc.compiles.units] at hd
       simp only [CompiledUnit.exports, List.mem_flatMap, List.mem_map] at hd
@@ -5353,69 +5468,12 @@ private theorem macos_stepN_succ {env : macosLink.Env} {n : Nat} {s mid entry : 
       rw [h2]
       rfl)
 
-/-- Machine state and layout inputs for running the reactor prologue on `macosTarget`. This is
-data. -/
-private structure MacosPrologueSite where
-  /-- macOS machine environment -/
-  env : macosTarget.Env
-  /-- code placement of the reactor stub -/
-  placement : Backend.Placement
-  /-- assembled reactor stub -/
-  asm : Backend.AsmOut
-  /-- reactor stub metadata -/
-  stub : ReactorStub
-  /-- top of the loaded stack -/
-  top : Nat
-  /-- lowest writable byte of the loaded stack -/
-  stackLow : Nat
-  /-- starting machine state -/
-  start : MachState
-
-/-- Proof-only entry obligations for running the reactor prologue on `macosTarget`. -/
-private structure MacosPrologueReady (s : MacosPrologueSite) : Prop where
-  /-- the reactor instructions are placed in `s.start.mem` -/
-  placed : macosTarget.Placed s.env s.placement (A64.reactorInstrs s.stub) s.asm s.start.mem
-  /-- `s.start.pc` starts at instruction 0 of `s.asm` -/
-  pcAt : s.start.pc = SelTarget.codeAddr s.placement s.asm 0
-  /-- `s.start` is running -/
-  running : s.start.exitStatus = none
-  /-- the stack pointer and writable stack satisfy `A64.PrologueReady` -/
-  prologue : A64.PrologueReady s.stub.rootBytes s.top s.stackLow s.start
-
-/-- Proof-only outcome of running the reactor prologue on `macosTarget`. -/
-private structure MacosPrologueOut (s : MacosPrologueSite) (steps : Nat) (final : MachState) :
-    Prop where
-  /-- the prologue takes at most `(A64.prologue s.stub.rootBytes).length` steps -/
-  stepsLe : steps ≤ (A64.prologue s.stub.rootBytes).length
-  /-- `s.start` steps to `final` in `steps` machine steps -/
-  stepN : macosTarget.stepN s.env steps s.start = some final
-  /-- `final.pc` sits right after the prologue -/
-  pcAt : final.pc = SelTarget.codeAddr s.placement s.asm (A64.prologue s.stub.rootBytes).length
-  /-- `final` is still running -/
-  running : final.exitStatus = none
-  /-- `sp` points to the bottom of the reactor frame -/
-  spAt : final.regs .sp = some (BitVec.ofNat 64 (s.top - A64.reactorStack s.stub.rootBytes))
-  /-- `x0` holds the root address -/
-  x0At : final.regs .x0 = some (BitVec.ofNat 64 (s.top - A64.reactorStack s.stub.rootBytes))
-  /-- every kept register is defined -/
-  kept : ∀ r ∈ macosTarget.keptRegs, (final.regs r).isSome = true
-  /-- the event log is unchanged -/
-  world : final.world = s.start.world
-  /-- memory regions are unchanged -/
-  regions : final.mem.regions = s.start.mem.regions
-  /-- the root bytes on the stack are all zero -/
-  rootZero :
-    final.mem.readBytes (s.top - A64.reactorStack s.stub.rootBytes) s.stub.rootBytes =
-      List.replicate s.stub.rootBytes 0
-  /-- the stack pointer stays within the reactor frame throughout the prologue -/
-  spWithin :
-    macosTarget.SpWithin s.env s.start steps (s.top - A64.reactorStack s.stub.rootBytes) s.top
-
 /-- Running the reactor prologue on `macosTarget` from `s.start` zeroes registers and the root on
 the stack and puts the root address in `x0`. -/
-private theorem macos_prologue_runs {s : MacosPrologueSite} (ready : MacosPrologueReady s) :
-    ∃ steps final, MacosPrologueOut s steps final := by
-  obtain ⟨final, out⟩ := A64.prologue_runsIn ready.prologue
+private theorem macos_prologue_runs {s : A64.PrologueSite macosTarget.Env}
+    (req : A64.ProloguePlaced macosTarget.Placed s) :
+    ∃ steps final, A64.PrologueRunOut macosTarget.stepN macosTarget.SpWithin s final steps := by
+  obtain ⟨final, out⟩ := A64.prologue_runsIn req.ready
   obtain ⟨steps, hRun⟩ :=
     SelTarget.RunsIn.machine_le macos_laws macos_oneStep (lift_runsIn out.run) (start := 0)
       (fun i hi => by
@@ -5423,19 +5481,29 @@ private theorem macos_prologue_runs {s : MacosPrologueSite} (ready : MacosProlog
         exact
           (congrArg (·[i]?) (A64.reactorInstrs_eq s.stub)).trans
             ((List.getElem?_append_left hi).trans (List.getElem?_eq_getElem hi)))
-      ready.placed ready.running
+      req.placed req.running
   have hStepN := hRun.2.1
   have hWithin := hRun.2.2
   have hWithPc :
     macosTarget.withPc s.start (SelTarget.codeAddr s.placement s.asm 0 macosTarget.wordBits) =
       s.start := by
-    erw [← ready.pcAt]
+    erw [← req.pc]
     exact macos_laws.withPc_pc s.start
   rw [hWithPc] at hStepN hWithin
   rw [Nat.zero_add] at hStepN
   exact
-    ⟨steps, _, hRun.1, hStepN, rfl, out.exitStatus.trans ready.running, out.sp, out.x0, out.kept,
-      out.world, out.regions, out.rootZero, hWithin⟩
+    ⟨steps, _,
+      { fewer := hRun.1
+        ran := hStepN
+        pc := rfl
+        running := out.exitStatus.trans req.running
+        sp := out.sp
+        x0 := out.x0
+        kept := out.kept
+        world := out.world
+        regions := out.regions
+        rootZero := out.rootZero
+        within := hWithin }⟩
 
 /-- The machine loop address right after `init` returns (`label 0`). -/
 private def macosLoopAddr {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) :
@@ -5544,34 +5612,34 @@ private theorem macos_initEnters {run : Link.HeadlineRun}
     rw [(SelTarget.access_of_regions pro.regions _ _).2]
     exact hWrit
   have hMidFrame : code.InFrame mid :=
-    ⟨pro.running, pro.spAt, pro.kept, hMidStack, fun _ => rfl,
-      SelTarget.CodeIn.of_kept code.codeIn (SelTarget.MemKept.of_stepN macos_laws steps1 pro.stepN)⟩
+    ⟨pro.running, pro.sp, pro.kept, hMidStack, fun _ => rfl,
+      SelTarget.CodeIn.of_kept code.codeIn (SelTarget.MemKept.of_stepN macos_laws steps1 pro.ran)⟩
   obtain ⟨entry, callOut⟩ :=
     Link.ReactorCode.call_enters macos_laws macos_patterns code hFits hReaches
-      (macos_rootAligned hSpRaw) (by decide) hMidFrame pro.pcAt
+      (macos_rootAligned hSpRaw) (by decide) hMidFrame pro.pc
       (by
         change
           (A64.reactorInstrs run.stub)[(A64.prologue run.rootBytes).length]? =
             some (.bl code.init.sym)
         rw [code.initSym]
         exact reactorInstrs_after_prologue run.stub 0 (.bl run.stub.init) rfl)
-      ⟨.x0, rfl, pro.x0At⟩
+      ⟨.x0, rfl, pro.x0⟩
   have hRootTop : run.rootAddr macosLink ≤ run.config.stackTop := by
     have := hFits.root
     omega
   refine
-    ⟨steps1 + 1, entry, Nat.succ_pos _, ?_, macos_stepN_succ pro.stepN callOut.stepped,
+    ⟨steps1 + 1, entry, Nat.succ_pos _, ?_, macos_stepN_succ pro.ran callOut.stepped,
       callOut.entered, callOut.world.trans pro.world,
       (Link.Memory.readBytes_congr fun i _ => callOut.memKept _ (Nat.le_add_right _ _)).trans
         pro.rootZero,
       SelTarget.SpWithin.append
-        (pro.spWithin.widen
+        (pro.within.widen
           (by
             simp only [Link.HeadlineRun.rootAddr, hrb, macosLink]
             exact Nat.sub_le _ _)
           (Nat.le_refl _))
-        pro.stepN (callOut.spWithin.widen (Nat.le_refl _) hRootTop)⟩
-  have hLe1 := pro.stepsLe
+        pro.ran (callOut.spWithin.widen (Nat.le_refl _) hRootTop)⟩
+  have hLe1 := pro.fewer
   change steps1 + 1 ≤ (A64.reactorSteps run.rootBytes).1
   simp only [A64.prologue, A64.pushRecord, A64.zeroRoot_length, A64.reactorSteps,
     List.length_append, List.length_map, List.length_cons, List.length_nil] at hLe1 ⊢
@@ -5797,11 +5865,11 @@ private theorem macos_callee_ok {run : Link.HeadlineRun}
     change 8 ≤ run.config.stackTop - run.config.stackSize
     omega
 
-/-- Call-site inputs for executing a reactor callee (`init` or `step`) on `macosLink`. This is a
-mix of data and proof-only evidence. -/
+/-- Call-site inputs for executing a reactor callee, either `init` or `step`, on `macosLink`. This
+is a mix of data and proof-only evidence. -/
 private structure MacosCallAnswerCtx {run : Link.HeadlineRun}
     (code : Link.ReactorCode macosLink run) where
-  /-- reactor callee being called (`init` or `step`) -/
+  /-- reactor callee being called, either `init` or `step` -/
   callee : Link.Callee
   /-- return address in `x30` -/
   ret : BitVec 64
@@ -5826,6 +5894,23 @@ private structure MacosCallAnswerCtx {run : Link.HeadlineRun}
   /-- `callee.meaning` returns `r` -/
   called : callee.meaning [root] (macosLink.world entry) = some r
 
+/-- Proof-only evidence that a reactor callee returned cleanly into the reactor frame at `ret`. -/
+private structure MacosCallReturned {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
+    (ret : BitVec 64) (r : Core.CallResult) (final : MachState) : Prop where
+  /-- `final` stays inside the reactor frame -/
+  inFrame : code.InFrame final
+  /-- `final.pc` equals `ret` -/
+  atRet : macosLink.pc final = ret
+  /-- `final.world` equals `r.world` -/
+  atWorld : macosLink.world final = r.world
+  /-- any singleton `r.finals = [root']` is encoded at `rootAddr` in `final.mem` -/
+  finals :
+    ∀ root',
+      r.finals = [root'] →
+        ∃ bytes,
+          run.entry.root.encode macosLink.width root' = some bytes ∧
+            (macosLink.mem final).readBytes (run.rootAddr macosLink) bytes.length = bytes
+
 /-- Proof-only outcome of running a reactor callee from `ctx.entry` on `macosLink`. -/
 private structure MacosCallAnswerOut {run : Link.HeadlineRun}
     {code : Link.ReactorCode macosLink run} (ctx : MacosCallAnswerCtx code) (steps : Nat)
@@ -5839,10 +5924,12 @@ private structure MacosCallAnswerOut {run : Link.HeadlineRun}
     macosLink.SpWithin (run.env macosLink) ctx.entry steps
       (run.rootAddr macosLink - ctx.callee.need) (run.rootAddr macosLink)
   /-- execution ends either back in the reactor frame or via an exiting syscall -/
-  ends : code.CallEnds ctx.ret ctx.r final
+  ends :
+    MacosCallReturned code ctx.ret ctx.r final ∨
+      ((macosLink.exitStatus final).isSome = true ∧ macosLink.world final <+: ctx.r.world)
 
-/-- Bundled exit facts for converting `ExitOk ∨ ExitedEarly` into `code.CallEnds`. This is a mix of
-data and proof-only evidence. -/
+/-- Bundled exit facts for converting `ExitOk ∨ ExitedEarly` into `MacosCallAnswerOut.ends`. This
+is a mix of data and proof-only evidence. -/
 private structure MacosCallExitCtx {run : Link.HeadlineRun} {code : Link.ReactorCode macosLink run}
     (ctx : MacosCallAnswerCtx code) where
   /-- final machine state -/
@@ -5868,11 +5955,14 @@ private structure MacosCallExitCtx {run : Link.HeadlineRun} {code : Link.Reactor
         outcome final ∨
       macosLink.ExitedEarly outcome final
 
-/-- An `ExitOk ∨ ExitedEarly` outcome of `ctx.callee` establishes
-`code.CallEnds ctx.ret ctx.r ex.final`. -/
+/-- An `ExitOk ∨ ExitedEarly` outcome of `ctx.callee` establishes either `MacosCallReturned` or an
+early-exit prefix of `ctx.r.world`. -/
 private theorem macos_callEnds_of_exit {run : Link.HeadlineRun}
     {code : Link.ReactorCode macosLink run} {ctx : MacosCallAnswerCtx code}
-    (ex : MacosCallExitCtx ctx) : code.CallEnds ctx.ret ctx.r ex.final := by
+    (ex : MacosCallExitCtx ctx) :
+    MacosCallReturned code ctx.ret ctx.r ex.final ∨
+      ((macosLink.exitStatus ex.final).isSome = true ∧
+        macosLink.world ex.final <+: ctx.r.world) := by
   rcases ex.exit with hOk | hEarly
   · refine
       .inl
@@ -5908,19 +5998,30 @@ private theorem macos_callEnds_of_exit {run : Link.HeadlineRun}
     rw [← ex.reprWorld]
     exact hEarly.eventsPrefix
 
+/-- Proof-only memory and Core call views for passing the root slice to `ctx.callee`. -/
+private structure MacosCallMemView {run : Link.HeadlineRun} {code : Link.ReactorCode macosLink run}
+    (ctx : MacosCallAnswerCtx code) : Prop where
+  /-- `(entrySp).toNat + retBytes` equals `rootAddr` -/
+  spNat : (run.entrySp macosLink).toNat + macosLink.retBytes = run.rootAddr macosLink
+  /-- `Link.rootView` agrees with `ctx.entry.mem` outside the callee stack -/
+  view :
+    Backend.MemView (Link.rootView ctx.entry.mem (run.rootAddr macosLink) run.rootBytes)
+      ctx.entry.mem
+      (fun a => false || Link.callStack macosLink (run.entrySp macosLink) ctx.callee.need a)
+  /-- the single argument word decodes to `run.rootAddr macosLink` -/
+  argsNat :
+    [BitVec.ofNat macosLink.wordBits (run.rootAddr macosLink)].map BitVec.toNat =
+      [run.rootAddr macosLink]
+  /-- `Lower.callView` represents `ctx.root` at `run.rootAddr macosLink` -/
+  callView :
+    Lower.callView macosLink.width run.entry.reactorSig Link.reactorConvention [ctx.root]
+        [run.rootAddr macosLink]
+        (Link.rootView ctx.entry.mem (run.rootAddr macosLink) run.rootBytes) =
+      ⟨true, [⟨run.rootAddr macosLink, ctx.bytes.length, true⟩]⟩
+
 /-- Memory view and Core call view for the root slice passed to a reactor callee on `macosLink`. -/
 private theorem macos_call_memView {run : Link.HeadlineRun} {code : Link.ReactorCode macosLink run}
-    (ctx : MacosCallAnswerCtx code) :
-    let linMem := Link.rootView ctx.entry.mem (run.rootAddr macosLink) run.rootBytes
-    (run.entrySp macosLink).toNat + macosLink.retBytes = run.rootAddr macosLink ∧
-      Backend.MemView linMem ctx.entry.mem
-        (fun a => false || Link.callStack macosLink (run.entrySp macosLink) ctx.callee.need a) ∧
-      [BitVec.ofNat macosLink.wordBits (run.rootAddr macosLink)].map BitVec.toNat =
-        [run.rootAddr macosLink] ∧
-      Lower.callView macosLink.width run.entry.reactorSig Link.reactorConvention [ctx.root]
-          [run.rootAddr macosLink] linMem =
-        ⟨true, [⟨run.rootAddr macosLink, ctx.bytes.length, true⟩]⟩ := by
-  dsimp only
+    (ctx : MacosCallAnswerCtx code) : MacosCallMemView ctx := by
   have hrb : run.rootBytes macosLink.width = run.rootBytes := by rw [macosLink_width]
   have hRoot := ctx.fits.root
   rw [hrb] at hRoot
@@ -5969,11 +6070,7 @@ private theorem macos_call_memView {run : Link.HeadlineRun} {code : Link.Reactor
 private theorem macos_call_answers {run : Link.HeadlineRun} {code : Link.ReactorCode macosLink run}
     (ctx : MacosCallAnswerCtx code) : ∃ steps final, MacosCallAnswerOut ctx steps final := by
   let linMem := Link.rootView ctx.entry.mem (run.rootAddr macosLink) run.rootBytes
-  have hViews := macos_call_memView ctx
-  have hSpNat := hViews.1
-  have hView := hViews.2.1
-  have hArgsNat := hViews.2.2.1
-  have hViewRoot := hViews.2.2.2
+  have hv := macos_call_memView ctx
   have hHidFalse : Lower.Convention.hiddenOf macosLink.width run.entry.reactorSig = false := by
     unfold Lower.Convention.hiddenOf
     rw [ctx.calleeOk.conv]
@@ -5988,17 +6085,32 @@ private theorem macos_call_answers {run : Link.HeadlineRun} {code : Link.Reactor
   obtain ⟨outcome, steps, hRun⟩ :=
     ctx.calleeOk.realises ctx.entry (run.entrySp macosLink) ctx.ret
       [BitVec.ofNat macosLink.wordBits (run.rootAddr macosLink)] linMem (fun _ => false)
-      Link.reactorConvention [ctx.root] ctx.r ctx.entered.code hEntryOk' hView ctx.entered.defined
-      ctx.calleeOk.conv (by rw [hArgsNat, hViewRoot]) ctx.called
+      Link.reactorConvention [ctx.root] ctx.r ctx.entered.code hEntryOk' hv.view ctx.entered.defined
+      ctx.calleeOk.conv (by rw [hv.argsNat, hv.callView]) ctx.called
   obtain ⟨final, hBody⟩ := hRun
   have hRepr := hBody.1
-  rw [hArgsNat, hViewRoot] at hRepr
-  have hWithin := hBody.2.2.2.1
-  rw [hSpNat] at hWithin
+  rw [hv.argsNat, hv.callView] at hRepr
+  have hStepN : macosLink.stepN (run.env macosLink) steps ctx.entry = some final := by simp_all
+  have hExit :
+    macosLink.ExitOk ctx.entry (run.entrySp macosLink) ctx.ret ctx.callee.need (fun _ => false)
+        outcome final ∨
+      macosLink.ExitedEarly outcome final := by
+    simp_all
+  have hWithin :
+    macosLink.SpWithin (run.env macosLink) ctx.entry steps
+      (run.rootAddr macosLink - ctx.callee.need) (run.rootAddr macosLink) := by
+    have h :
+      macosLink.SpWithin (run.env macosLink) ctx.entry steps
+        ((run.entrySp macosLink).toNat + macosLink.retBytes - ctx.callee.need)
+        ((run.entrySp macosLink).toNat + macosLink.retBytes) := by
+      simp_all
+    rw [hv.spNat] at h
+    exact h
+  have hCost : ∀ c, ctx.callee.cost = some c → steps ≤ c := by simp_all
   exact
-    ⟨steps, final, hBody.2.1, hBody.2.2.2.2, hWithin,
+    ⟨steps, final, hStepN, hCost, hWithin,
       macos_callEnds_of_exit
-        ⟨final, steps, outcome, hSpNat, hBody.2.1, hRepr.world, hRepr.finals, hBody.2.2.1⟩⟩
+        ⟨final, steps, outcome, hv.spNat, hStepN, hRepr.world, hRepr.finals, hExit⟩⟩
 
 /-- Every `macosLink.stepN` run from a running state appends a valid `StepEvents` list to `world`. -/
 private theorem macos_stepN_events {env : macosLink.Env} (adds : macosLink.StepsAddEvent env) :
@@ -6039,6 +6151,22 @@ private theorem macos_stepN_events {env : macosLink.Env} (adds : macosLink.Steps
       unfold Link.StepEvents at cut' ⊢
       rw [Link.cutAtExit_append later hCut, cut']
 
+/-- Proof-only post-call frame state back at `loop` with `root'` encoded at `rootAddr`. -/
+private structure MacosReturnedFrame {run : Link.HeadlineRun}
+    (code : Link.ReactorCode macosLink run) (loop : BitVec 64) (root' : Core.Val) (world' : World)
+    (last : MachState) : Prop where
+  /-- `last` stays inside the reactor frame -/
+  inFrame : code.InFrame last
+  /-- `last.pc` equals `loop` -/
+  atLoop : macosLink.pc last = loop
+  /-- `last.world` equals `world'` -/
+  atWorld : macosLink.world last = world'
+  /-- `root'` is encoded at `rootAddr` in `last.mem` -/
+  hasRoot :
+    ∃ bytes,
+      Core.Ty.encode .w64 run.entry.root root' = some bytes ∧
+        (macosLink.mem last).readBytes (run.rootAddr macosLink) bytes.length = bytes
+
 /-- Inputs for re-establishing `code.Match` and `StarN` after a call to `init` or `step`. This is a
 mix of data and proof-only evidence. -/
 private structure MacosAfterCallCtx {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
@@ -6065,12 +6193,7 @@ private structure MacosAfterCallCtx {run : Link.HeadlineRun} (code : Link.Reacto
   atWorld : macosLink.world state = world
   /-- `last` either returned cleanly to `loop` with `root'` encoded or exited early -/
   ends :
-    (code.InFrame last ∧
-        macosLink.pc last = loop ∧
-        macosLink.world last = world' ∧
-        ∃ bytes,
-          Core.Ty.encode .w64 run.entry.root root' = some bytes ∧
-            (macosLink.mem last).readBytes (run.rootAddr macosLink) bytes.length = bytes) ∨
+    MacosReturnedFrame code loop root' world' last ∨
       ((macosLink.exitStatus last).isSome = true ∧ macosLink.world last <+: world')
   /-- `last`'s stack pointer stays within `[code.lowest, stackTop]` -/
   lastIn : macosLink.SpIn code.lowest run.config.stackTop last
@@ -6094,18 +6217,18 @@ private theorem macos_after_call {run : Link.HeadlineRun} {code : Link.ReactorCo
   obtain ⟨events', grown', star⟩ := Link.starN_of_stepN ctx.adds ctx.ran
   obtain rfl : events' = events := List.append_cancel_left (grown'.symm.trans grown)
   rw [ctx.atWorld] at grown
-  rcases ctx.ends with ⟨inFrame, atLoop, atWorld', hasRoot⟩ | ⟨ended, others, othersEq⟩
+  rcases ctx.ends with ret | ⟨ended, others, othersEq⟩
   · have hRunLast : (macosLink.exitStatus ctx.last).isSome = false := by
-      rw [inFrame.running]
+      rw [ret.inFrame.running]
       rfl
     have hCut :
       Link.Reactor.cutAtExit Backend.linuxExits (ctx.world'.drop ctx.world.length) =
         (events', false) := by
-      rw [← atWorld', grown, List.drop_left]
+      rw [← ret.atWorld, grown, List.drop_left]
       rw [hRunLast] at cut
       exact cut
     rw [hCut]
-    exact ⟨star, inFrame, atLoop, atWorld', hasRoot⟩
+    exact ⟨star, ret.inFrame, ret.atLoop, ret.atWorld, ret.hasRoot⟩
   · have hCut :
       Link.Reactor.cutAtExit Backend.linuxExits (ctx.world'.drop ctx.world.length) =
         (events', true) := by
@@ -6227,7 +6350,8 @@ private theorem macos_answers_beforeInit (site : MacosAnswerSite) {root : Core.V
     macos_after_call (code := site.code)
       ⟨site.adds, macosLink.start site.run.loaded, final, steps1 + steps2, root', [], world',
         macos_stepN_add initOut.stepN callOut.stepN, hStart.running, hStart.world,
-        callOut.ends.imp (fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2 root' rfl⟩) id,
+        callOut.ends.imp (fun ret => ⟨ret.inFrame, ret.atRet, ret.atWorld, ret.finals root' rfl⟩)
+          id,
         (callOut.spWithin _ _ (Nat.le_refl _) callOut.stepN).widen initLow rootBelow⟩
   rw [hState]
   rw [hWorld] at hStepEq
@@ -6296,8 +6420,10 @@ private structure MacosRunningFinishCtx (site : MacosAnswerSite) where
   within12 :
     macosLink.SpWithin (site.run.env macosLink) site.state (steps1 + steps2) site.code.lowest
       site.run.config.stackTop
-  /-- `final` satisfies `CallEnds` for `step` -/
-  ends : site.code.CallEnds (macosStepRet site.code) ⟨.unit, [root'], world'⟩ final
+  /-- `final` either returned cleanly to `macosStepRet` or exited early -/
+  ends :
+    MacosCallReturned site.code (macosStepRet site.code) ⟨.unit, [root'], world'⟩ final ∨
+      ((macosLink.exitStatus final).isSome = true ∧ macosLink.world final <+: world')
   /-- `site.events` matches the cut events of `world'` -/
   evEq : site.events = (Link.Reactor.cutAtExit Backend.linuxExits (world'.drop world.length)).1
   /-- `site.next` matches the cut post-step reactor state -/
@@ -6313,9 +6439,9 @@ private theorem macos_answers_running_finish {site : MacosAnswerSite}
     (ctx : MacosRunningFinishCtx site) :
     ∃ steps state', MacosAnswerOut site.code site.next site.state site.events steps state' := by
   rw [ctx.evEq, ctx.nextEq]
-  rcases ctx.ends with ⟨frame2, ret2, world2, finals2⟩ | ended
+  rcases ctx.ends with ret | ended
   · obtain ⟨steps3, next3, retOut⟩ :=
-      macos_stepReturns site.assumptions site.code ctx.final frame2 ret2
+      macos_stepReturns site.assumptions site.code ctx.final ret.inFrame ret.atRet
     have next3In : macosLink.SpIn site.code.lowest site.run.config.stackTop next3 :=
       macos_spIn_ofNat retOut.inFrame.sp (Nat.lt_of_le_of_lt ctx.rootBelow ctx.fits.belowBits)
         (Nat.sub_le _ _) ctx.rootBelow
@@ -6324,8 +6450,8 @@ private theorem macos_answers_running_finish {site : MacosAnswerSite}
         ⟨site.adds, site.state, next3, ctx.steps1 + ctx.steps2 + steps3, ctx.root', ctx.world,
           ctx.world', macos_stepN_add ctx.ran12 retOut.stepN, ctx.frame.running, ctx.atWorld,
           .inl
-            ⟨retOut.inFrame, retOut.atLoop, retOut.world.trans world2,
-              (finals2 ctx.root' rfl).imp fun _ ⟨enc, h⟩ =>
+            ⟨retOut.inFrame, retOut.atLoop, retOut.world.trans ret.atWorld,
+              (ret.finals ctx.root' rfl).imp fun _ ⟨enc, h⟩ =>
                 ⟨enc, by
                   rw [retOut.mem]
                   exact h⟩⟩,
@@ -6360,6 +6486,47 @@ private theorem macos_answers_running_finish {site : MacosAnswerSite}
             omega⟩,
         ctx.within12⟩
 
+/-- Named unpacking of `code.Match (macosLoopAddr code) (.running root world) state`. This is a
+mix of data and proof-only evidence. -/
+private structure MacosRunningMatch {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
+    (root : Core.Val) (world : World) (state : MachState) where
+  /-- `state` lies inside the reactor frame -/
+  frame : code.InFrame state
+  /-- `state.pc` is at `macosLoopAddr code` -/
+  atLoop : macosLink.pc state = macosLoopAddr code
+  /-- `state.world` equals `world` -/
+  atWorld : macosLink.world state = world
+  /-- encoded bytes of `root` -/
+  bytes : List UInt8
+  /-- `root` encodes to `bytes` -/
+  encoded : Core.Ty.encode .w64 run.entry.root root = some bytes
+  /-- `state.mem` holds `bytes` at `rootAddr` -/
+  held : state.mem.readBytes (run.rootAddr macosLink) bytes.length = bytes
+
+/-- A `code.Match` hypothesis on `.running root world` yields a `MacosRunningMatch` witness. -/
+private theorem macos_runningMatch_of {run : Link.HeadlineRun}
+    {code : Link.ReactorCode macosLink run} {root : Core.Val} {world : World} {state : MachState}
+    (matched : code.Match (macosLoopAddr code) (.running root world) state) :
+    Nonempty (MacosRunningMatch code root world state) := by
+  dsimp only [Link.ReactorCode.Match] at matched
+  change
+    code.InFrame state ∧
+      macosLink.pc state = macosLoopAddr code ∧
+      macosLink.world state = world ∧
+      ∃ bytes,
+        Core.Ty.encode .w64 run.entry.root root = some bytes ∧
+          state.mem.readBytes (run.rootAddr macosLink) bytes.length = bytes at matched
+  have hFrame : code.InFrame state := by grind
+  have hLoop : macosLink.pc state = macosLoopAddr code := by grind
+  have hWorld : macosLink.world state = world := by grind
+  have hRoot :
+    ∃ bytes,
+      Core.Ty.encode .w64 run.entry.root root = some bytes ∧
+        state.mem.readBytes (run.rootAddr macosLink) bytes.length = bytes := by
+    grind
+  obtain ⟨bytes, encoded, held⟩ := hRoot
+  exact ⟨⟨hFrame, hLoop, hWorld, bytes, encoded, held⟩⟩
+
 /-- Every `.running` transition of the source reactor is answered by `macosLink` with
 `MacosAnswerOut`. -/
 private theorem macos_answers_running (site : MacosAnswerSite) {root : Core.Val} {world : World}
@@ -6373,27 +6540,24 @@ private theorem macos_answers_running (site : MacosAnswerSite) {root : Core.Val}
   have matched := site.matched
   have stepped := site.stepped
   rw [hsrc] at matched stepped
-  have frame := matched.1
-  have atLoop := matched.2.1
-  have atWorld := matched.2.2.1
-  obtain ⟨bytes, encoded, held⟩ := matched.2.2.2
+  obtain ⟨rm⟩ := macos_runningMatch_of matched
   obtain ⟨root', world', hTr⟩ := Link.Reactor.call_some stepped
   have stepOk := macos_callee_ok site.assumptions site.code site.code.stepCode
   obtain ⟨steps1, entry, enterOut⟩ :=
-    macos_stepEnters site.assumptions site.code stepOk.reaches site.state frame atLoop
+    macos_stepEnters site.assumptions site.code stepOk.reaches site.state rm.frame rm.atLoop
   obtain ⟨steps2, final, callOut⟩ :=
     macos_call_answers (code := site.code)
       ⟨site.code.step, macosStepRet site.code, entry, ⟨.unit, [root'], world'⟩, fits, stepOk, root,
-        bytes, enterOut.entered, encoded,
+        rm.bytes, enterOut.entered, rm.encoded,
         (Link.Memory.readBytes_congr fun i _ => enterOut.memKept _ (Nat.le_add_right _ _)).trans
-          held,
+          rm.held,
         by
-        rw [site.code.stepCode.meaning, site.code.stepSym, enterOut.world, atWorld]
+        rw [site.code.stepCode.meaning, site.code.stepSym, enterOut.world, rm.atWorld]
         exact hTr.1⟩
   exact
     macos_answers_running_finish (site := site)
-      ⟨fits, stepLow, rootBelow, world, root', world', steps1, steps2, entry, final, frame, atWorld,
-        enterOut.pos, enterOut.stepsLe, callOut.stepN, callOut.cost, callOut.spWithin,
+      ⟨fits, stepLow, rootBelow, world, root', world', steps1, steps2, entry, final, rm.frame,
+        rm.atWorld, enterOut.pos, enterOut.stepsLe, callOut.stepN, callOut.cost, callOut.spWithin,
         macos_stepN_add enterOut.stepN callOut.stepN,
         SelTarget.SpWithin.append
           (enterOut.spWithin.widen

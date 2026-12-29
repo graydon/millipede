@@ -65,10 +65,12 @@ public abbrev target : Backend.SelTarget where
   assemble := assemble
   patch := Backend.patchedBytes
 
+/-- The AArch64 target word width is 64 bits. -/
 @[simp]
 public theorem target_wordBits : target.wordBits = 64 :=
   rfl
 
+/-- The AArch64 target word width is 8 bytes. -/
 @[simp]
 public theorem target_wordBytes : target.wordBytes = 8 :=
   rfl

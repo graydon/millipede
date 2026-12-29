@@ -564,6 +564,32 @@ public structure CallSite (code : PlacedCode) where
   /-- `code.placement` maps `sym` to `callee` -/
   symAddr : code.placement.symbolAddr sym = some callee
 
+/-- Proof-only witness that the patched `bl` instruction bytes at `site` encode the jump to
+`site.callee` and fetch from `mem`. -/
+private structure Call26Fetched (code : PlacedCode) (site : CallSite code) (mem : Memory)
+    (word : List UInt8) : Prop where
+  /-- the patched relocation field encodes the displacement to `site.callee` -/
+  fieldOk :
+    Linker.relocField
+        { kind := .call26, target := site.callee,
+          place := code.placement.codeBase + code.asm.offsets.getD site.pc 0, addend := 0 }
+        true =
+      .ok word
+  /-- fetching four bytes at `site.pc` in `mem` yields `word` -/
+  fetched : code.env.fetchBytes mem (SelTarget.codeAddr code.placement code.asm site.pc) = some word
+
+/-- Fetching the patched `bl` instruction at `site` recovers its `Call26Fetched` bytes. -/
+private theorem fetch_call26 {code : PlacedCode} {mem : Memory} (site : CallSite code)
+    (placed : target.Placed code.env code.placement code.instrs code.asm mem) :
+    ∃ word, Call26Fetched code site mem word := by
+  have relocFetched :=
+    (placedFixed placed).fetch_reloc fixedAsm_sound site.atPc (reloc :=
+      ⟨code.asm.offsets.getD site.pc 0, site.sym, .call26, 0⟩) rfl
+  obtain ⟨word, patched, rest⟩ := relocFetched
+  obtain ⟨address, haddress, hok⟩ := patched
+  cases site.symAddr.symm.trans haddress
+  exact ⟨word, hok, rest.2⟩
+
 /-- At `bl sym`, the machine jumps to the symbol's address through the field the linker patched.
 A call to a C function entry executes `callC` in one step; otherwise `x30` receives the next
 instruction's address. -/
@@ -577,17 +603,11 @@ private theorem bl_step {code : PlacedCode} {state : MachState} (site : CallSite
         some
           { state.setReg .x30 (SelTarget.codeAddr code.placement code.asm (site.pc + 1)) with
             pc := BitVec.ofNat 64 site.callee } := by
-  have relocFetched :=
-    (placedFixed at_.placed).fetch_reloc fixedAsm_sound site.atPc (reloc :=
-      ⟨code.asm.offsets.getD site.pc 0, site.sym, .call26, 0⟩) rfl
-  obtain ⟨word, addrPair, fetchTail⟩ := relocFetched
-  obtain ⟨address, haddress, hok⟩ := addrPair
-  have hfetch := fetchTail.2
-  cases site.symAddr.symm.trans haddress
+  obtain ⟨word, cf⟩ := fetch_call26 site at_.placed
   have fetched : code.env.fetchBytes state.mem state.pc = some word := by
     rw [at_.pcAt]
-    exact hfetch
-  rw [step_fetched at_.running ⟨word, fetched, call26_field hok⟩]
+    exact cf.fetched
+  rw [step_fetched at_.running ⟨word, fetched, call26_field cf.fieldOk⟩]
   have targetPc :
     state.pc +
         BitVec.ofInt 64
@@ -911,33 +931,17 @@ public structure TrapOut (code : PlacedCode) (state : MachState) (pc : Nat)
         target.pc next = SelTarget.codeAddr code.placement code.asm (pc + 1) ∧
         ∃ final, TrapPostOut state outcome next final
 
-/-- At `svc` with registers ready, the machine performs the modelled system call, ending the
-process on an exit and otherwise moving the result from `x0` into `x16`. -/
-public theorem trap_step {code : PlacedCode} {state : MachState} {pc : Nat}
+/-- When a system call does not exit, the post-trap `addImm` instruction copies `x0` into `x16`
+while preserving all remaining state. -/
+private theorem trapPost_of {code : PlacedCode} {state : MachState} {pc : Nat}
     {vals : List (BitVec 64)} {outcome : CallOutcome 64}
     (req : TrapReady code state pc vals outcome) :
-    ∃ next, TrapOut code state pc vals outcome next := by
-  have readyOf :=
-    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.regs) rfl rfl req.ready (by decide)
-  obtain ⟨number, rest, hTail⟩ := readyOf
-  obtain ⟨rfl, ready⟩ := hTail
-  have hsys :
-    syscallAbi.perform code.env.syscalls code.env.oracle
-        { regs := state.regs, mem := state.mem, world := state.world } =
-      _ :=
-    SyscallAbi.perform_ready ready req.performed
-  have hstep := req.atPc.step ⟨.svc, req.isTrap, rfl, rfl⟩
-  simp only [exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hstep
-  refine
-    ⟨_, {
-        stepped := hstep
-        spKept := by simp [MachState.setReg]
-        world := rfl
-        exits := fun he => by
-          simp at he
-          simp [he]
-        continues := fun he => ?_ }⟩
-  simp only [List.headD_cons] at he
+    ∃ final,
+      TrapPostOut state outcome
+        { state.setReg .x0 (outcome.results.headD 0) with
+          pc := SelTarget.codeAddr code.placement code.asm (pc + 1), mem := outcome.mem,
+          world := outcome.world, exitStatus := none }
+        final := by
   let afterTrap : MachState :=
     { state.setReg .x0 (outcome.results.headD 0) with
       pc := SelTarget.codeAddr code.placement code.asm (pc + 1), mem := outcome.mem,
@@ -955,9 +959,9 @@ public theorem trap_step {code : PlacedCode} {state : MachState} {pc : Nat}
       (afterTrap.setReg scratch0 (outcome.results.headD 0)) :=
     SelTarget.Straight.cons (t := target) (Instr.addImm scratch0 .x0 0) [] afterTrap _ _ rfl
       postExec postSp (.nil _)
-  refine ⟨by simp [he], rfl, afterTrap.setReg scratch0 (outcome.results.headD 0), ?_⟩
+  refine ⟨afterTrap.setReg scratch0 (outcome.results.headD 0), ?_⟩
   exact
-    { ran := by simpa [he, afterTrap] using postStep
+    { ran := postStep
       result := by
         rw [perform_results req.performed]
         simp [kit, scratch0, afterTrap, MachState.setReg]
@@ -977,5 +981,37 @@ public theorem trap_step {code : PlacedCode} {state : MachState} {pc : Nat}
       defined := fun _ => rfl
       world := rfl
       running := by simp [afterTrap, MachState.setReg] }
+
+/-- At `svc` with registers ready, the machine performs the modelled system call, ending the
+process on an exit and otherwise moving the result from `x0` into `x16`. -/
+public theorem trap_step {code : PlacedCode} {state : MachState} {pc : Nat}
+    {vals : List (BitVec 64)} {outcome : CallOutcome 64}
+    (req : TrapReady code state pc vals outcome) :
+    ∃ next, TrapOut code state pc vals outcome next := by
+  have readyOf :=
+    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.regs) rfl rfl req.ready (by decide)
+  obtain ⟨number, rest, hHead⟩ := readyOf
+  have hVals : vals = number :: rest := hHead.1
+  have ready : syscallAbi.Ready state.regs number rest := hHead.2
+  subst hVals
+  have hsys :
+    syscallAbi.perform code.env.syscalls code.env.oracle
+        { regs := state.regs, mem := state.mem, world := state.world } =
+      _ :=
+    SyscallAbi.perform_ready ready req.performed
+  have hstep := req.atPc.step ⟨.svc, req.isTrap, rfl, rfl⟩
+  simp only [exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hstep
+  refine
+    ⟨_, {
+        stepped := hstep
+        spKept := by simp [MachState.setReg]
+        world := rfl
+        exits := fun he => by
+          simp at he
+          simp [he]
+        continues := fun he => ?_ }⟩
+  simp only [List.headD_cons] at he
+  refine ⟨by simp [he], rfl, ?_⟩
+  simpa [he] using trapPost_of req
 
 end Millipede.A64

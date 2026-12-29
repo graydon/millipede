@@ -9,7 +9,11 @@ public import Millipede.Target.A64.LinkFacts
 # The AArch64 reactor's run
 
 `A64.reactorRun` proves `ReactorRun A64.link` from runs of the reactor's own instructions on the
-AArch64 machine model.
+AArch64 machine model. `prologue_runsIn` establishes the straight-line prologue run, `initEnters`
+runs the prologue and first call into `init`, `stepEnters` enters `step` at the top of the loop,
+`stepReturns` branches back to the loop label, `a64_ccall` connects external C entries to
+`cCallMeaning`, and `a64_headline` combines `reactorRun` with `Link.headline` to prove the Linux
+AArch64 end-to-end theorem.
 -/
 
 namespace Millipede.A64
@@ -815,10 +819,11 @@ public theorem prologue_runsIn {rootBytes top stackLow : Nat} {start : MachState
             ⟨lo, hi⟩
           simp [hmem] }⟩
 
-/-- Data for running the placed reactor prologue on the machine. This is data. -/
-private structure PrologueSite where
+/-- Data for running the placed reactor prologue on an AArch64 machine model with environment type
+`Env`. This is data. -/
+public structure PrologueSite (Env : Type) where
   /-- machine environment -/
-  env : MachEnv
+  env : Env
   /-- placement of the reactor stub -/
   placement : Placement
   /-- assembled output of the reactor stub -/
@@ -832,11 +837,13 @@ private structure PrologueSite where
   /-- initial machine state -/
   start : MachState
 
-/-- Preconditions for stepping the placed reactor prologue on the machine. This is proof-only
-evidence. -/
-private structure ProloguePlaced (s : PrologueSite) : Prop where
+/-- Preconditions for stepping the placed reactor prologue under placement predicate `placedFn`.
+This is proof-only evidence. -/
+public structure ProloguePlaced {Env : Type}
+    (placedFn : Env → Placement → List Instr → AsmOut → Memory → Prop) (s : PrologueSite Env) :
+    Prop where
   /-- the reactor's instructions are placed in `s.start.mem` -/
-  placed : target.Placed s.env s.placement (reactorInstrs s.stub) s.asm s.start.mem
+  placed : placedFn s.env s.placement (reactorInstrs s.stub) s.asm s.start.mem
   /-- `s.start.pc` is at the start of the reactor -/
   pc : s.start.pc = SelTarget.codeAddr s.placement s.asm 0
   /-- `s.start` has not exited -/
@@ -844,13 +851,15 @@ private structure ProloguePlaced (s : PrologueSite) : Prop where
   /-- the stack and registers satisfy the prologue preconditions -/
   ready : PrologueReady s.stub.rootBytes s.top s.stackLow s.start
 
-/-- Outcome of stepping the placed reactor prologue on the machine. This is proof-only
-evidence. -/
-private structure PrologueRunOut (s : PrologueSite) (final : MachState) (steps : Nat) : Prop where
+/-- Outcome of stepping the placed reactor prologue under `stepN` and `spWithin`. This is
+proof-only evidence. -/
+public structure PrologueRunOut {Env : Type} (stepN : Env → Nat → MachState → Option MachState)
+    (spWithin : Env → MachState → Nat → Nat → Nat → Prop) (s : PrologueSite Env) (final : MachState)
+    (steps : Nat) : Prop where
   /-- the prologue runs in at most `(prologue s.stub.rootBytes).length` steps -/
   fewer : steps ≤ (prologue s.stub.rootBytes).length
   /-- `steps` machine steps reach `final` -/
-  ran : target.stepN s.env steps s.start = some final
+  ran : stepN s.env steps s.start = some final
   /-- `final.pc` lands at the call of `init` right after the prologue -/
   pc : final.pc = SelTarget.codeAddr s.placement s.asm (prologue s.stub.rootBytes).length
   /-- `final` is still running -/
@@ -870,12 +879,13 @@ private structure PrologueRunOut (s : PrologueSite) (final : MachState) (steps :
     final.mem.readBytes (s.top - reactorStack s.stub.rootBytes) s.stub.rootBytes =
       List.replicate s.stub.rootBytes 0
   /-- the stack pointer stays within the reactor's frame throughout the prologue -/
-  within : target.SpWithin s.env s.start steps (s.top - reactorStack s.stub.rootBytes) s.top
+  within : spWithin s.env s.start steps (s.top - reactorStack s.stub.rootBytes) s.top
 
 /-- The placed reactor prologue runs in at most `(prologue s.stub.rootBytes).length` machine steps
 and lands at the call of `init`. -/
-private theorem prologue_runs {s : PrologueSite} (req : ProloguePlaced s) :
-    ∃ (steps : Nat) (final : MachState), PrologueRunOut s final steps := by
+private theorem prologue_runs {s : PrologueSite MachEnv} (req : ProloguePlaced target.Placed s) :
+    ∃ (steps : Nat) (final : MachState),
+      PrologueRunOut target.stepN target.SpWithin s final steps := by
   obtain ⟨final, whole⟩ := prologue_runsIn req.ready
   obtain ⟨steps, fewer, ranWithin⟩ :=
     SelTarget.RunsIn.machine_le laws oneStep whole.run
@@ -1150,7 +1160,7 @@ private theorem root_spIn {run : HeadlineRun} {s : MachState} (below : run.confi
 private theorem initEnters_prologue {run : HeadlineRun} (code : ReactorCode link run)
     (info : StackInfo 0 run.config run.loaded) :
     ∃ (steps : Nat) (started : MachState),
-      PrologueRunOut
+      PrologueRunOut target.stepN target.SpWithin
         ⟨run.env link, code.placement, code.asm, run.stub, run.config.stackTop, run.stackLow,
           startState run.loaded⟩
         started steps := by
