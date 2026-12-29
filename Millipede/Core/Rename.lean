@@ -18,7 +18,8 @@ environment that gives each symbol the meaning of its new name.
 namespace Millipede.Core
 
 /-- An environment read through a renaming: each symbol means what its new name means. -/
-@[expose] public def Env.renamed (rename : String → String) (env : Env) : Env := fun sym => env (rename sym)
+@[expose]
+public def Env.renamed (rename : String → String) (env : Env) : Env := fun sym => env (rename sym)
 
 mutual
 /-- **Renaming the calls of a term keeps its evaluation**, in the environment read through the

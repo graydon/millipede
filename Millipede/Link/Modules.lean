@@ -27,7 +27,8 @@ public structure PartInfo where
 
 /-- The parts are in order: every symbol a part calls is defined by an earlier part or is
 trusted. -/
-@[expose] public def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
+@[expose]
+public def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
   ∀ (index : Nat) (part : PartInfo),
     parts[index]? = some part →
       ∀ sym ∈ part.calls,
@@ -48,8 +49,9 @@ public structure PartsCompose (Realises : String → Prop) (trusted : String →
 callees do and the trusted symbols do. The proof is by strong induction on a part's position:
 each callee is trusted or defined at an earlier position, where the induction hypothesis
 applies. -/
-public theorem realise_parts {Realises : String → Prop} {trusted : String → Prop} {parts : List PartInfo}
-    (compose : PartsCompose Realises trusted parts) : ∀ part ∈ parts, Realises part.sym := by
+public theorem realise_parts {Realises : String → Prop} {trusted : String → Prop}
+    {parts : List PartInfo} (compose : PartsCompose Realises trusted parts) :
+    ∀ part ∈ parts, Realises part.sym := by
   -- every part at a position below `bound` realises its declaration
   have below :
     ∀ (bound index : Nat) (part : PartInfo),
@@ -57,7 +59,8 @@ public theorem realise_parts {Realises : String → Prop} {trusted : String → 
     intro bound
     induction bound with
     | zero =>
-      intro _ _ lt; omega
+      intro _ _ lt
+      omega
     | succ bound ih =>
       intro index part lt found
       apply compose.part part (List.mem_of_getElem? found)

@@ -62,7 +62,8 @@ public theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
   | steps + 1, state, last, _, ran => by
     simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, cut⟩ := adds _ _ stepped
+    have stepEv := adds state middle stepped
+    obtain ⟨first, grown, cut⟩ := stepEv.2
     cases ended : L.exitStatus middle with
     | some status =>
       -- an ended process takes no step, so the run stops at `middle`
@@ -95,7 +96,8 @@ public theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddE
   | steps + 1, state, last, ran => by
     simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, -⟩ := adds _ _ stepped
+    have stepEv := adds state middle stepped
+    obtain ⟨first, grown, -⟩ := stepEv.2
     obtain ⟨later, grown', run⟩ := starN_of_stepN adds rest
     exact ⟨first ++ later, by rw [grown', grown, List.append_assoc], .step ⟨stepped, grown⟩ run⟩
 

@@ -16,7 +16,7 @@ namespace Millipede
 public inductive ExternName where
   | syscall (number : Nat)
   | cfn (sym : String)
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- One extern call as the caller makes it: what is called, the argument words, and the bytes the
 call reads from the buffers passed to it. This is data. -/
@@ -27,7 +27,7 @@ public structure ExternCall where
   args : List Nat
   /-- the bytes the call reads, in the order of its input buffers -/
   bytesIn : List UInt8
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The answer to an extern call: its result word and the bytes it writes to its output
 buffer. This is data. -/
@@ -36,7 +36,7 @@ public structure ExternAnswer where
   result : Nat
   /-- the bytes written to the call's output buffer -/
   bytesOut : List UInt8
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The record of one extern call: the call and its answer. -/
 public structure Event where
@@ -44,7 +44,7 @@ public structure Event where
   call : ExternCall
   /-- the answer given -/
   answer : ExternAnswer
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 /-- The world records the events of a run so far, oldest first. -/
 public abbrev World :=
@@ -63,7 +63,8 @@ public structure ExternOutcome where
   world : World
 
 /-- Make an extern call against an oracle, appending its event to the world. -/
-@[expose] public def World.callExtern (oracle : Oracle) (world : World) (call : ExternCall) : ExternOutcome :=
+@[expose]
+public def World.callExtern (oracle : Oracle) (world : World) (call : ExternCall) : ExternOutcome :=
   let answer := oracle world call
   { answer, world := world ++ [{ call, answer }] }
 

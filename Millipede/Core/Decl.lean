@@ -72,12 +72,14 @@ public structure Interface where
   deriving Inhabited
 
 /-- The declaration of a symbol among a list of declarations, if there is one. -/
-@[expose] public def Decl.find? (decls : List Decl) (sym : String) : Option Decl :=
+@[expose]
+public def Decl.find? (decls : List Decl) (sym : String) : Option Decl :=
   decls.find? (·.name == sym)
 
 /-- The specs a list of declarations gives callers, from the contract each declaration's symbol
 has in `contracts`; a symbol without a declaration has no spec. -/
-@[expose] public def Decl.specs (decls : List Decl) (contracts : String → Contract) : Specs := fun sym =>
+@[expose]
+public def Decl.specs (decls : List Decl) (contracts : String → Contract) : Specs := fun sym =>
   (Decl.find? decls sym).map fun decl => { sig := decl.sig, contract := contracts sym }
 
 end Millipede.Core
