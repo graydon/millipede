@@ -15,8 +15,8 @@ namespace Millipede.RV
 
 /-- The registers of a system call's number and arguments, as `ecall` reads them: the number of the
 kernel's generic table in `a7` for the x86-64 number Lin names, and the arguments from `a0`. -/
-@[expose] public def trapReady {xlen : Nat} (state : MachState xlen) (vals : List (BitVec xlen)) :
-    Prop :=
+@[expose]
+public def trapReady {xlen : Nat} (state : MachState xlen) (vals : List (BitVec xlen)) : Prop :=
   ∃ number rest native,
     vals = number :: rest ∧
       Backend.genericCanonical native = some number.toNat ∧
@@ -30,7 +30,8 @@ parameters. -/
 public abbrev targetWith {W : Type} (xlen : Nat) (wordWidth : W) (wordBytes : Nat)
     (wBytes : W → Nat) (decodeBytes : List UInt8 → Option (MachInstr W))
     (assemble : List (Instr W) → Except String Backend.AsmOut)
-    (kit : Backend.SelKit Reg (Instr W)) : Backend.SelTarget where
+    (kit : Backend.SelKit Reg (Instr W)) : Backend.SelTarget
+    where
   Reg := Reg
   Instr := Instr W
   State := MachState xlen

@@ -17,29 +17,19 @@ public import Millipede.Target.RV.ReactorRun
 
 namespace Millipede.RV32
 
-private theorem target_eq' : target = spec.target := by
-  simp only [target, RV.TargetSpec.target, spec, RV.TargetSpec.kit, kit]
-  rfl
+/-- The RISC-V 32 reactor prologue runs from a state whose registers other than `sp` are undefined
+and leaves the root buffer zeroed and all callee-saved registers defined. -/
+public theorem prologue_state {start : MachState} {top stackLow rb : Nat}
+    (req : RV.PrologueReq (spec := spec) start top stackLow rb) :
+    ∃ final, RV.PrologueOut (spec := spec) start final top rb :=
+  RV.prologue_state_of spec req
 
-/-- **The reactor's prologue runs** from a state whose registers but `sp` are undefined. -/
-public theorem prologue_state {start : MachState} {T stackLow rb : Nat}
-    (sp : start.get .sp = some (BitVec.ofNat 32 T)) (frame : stackLow + reactorStack rb ≤ T)
-    (below : T < 2 ^ 32) (writable : start.mem.writable stackLow (T - stackLow) = true) :
-    ∃ final regs words,
-      target.RunsIn (T - reactorStack rb) T (reactorPrefix rb) start final ∧
-        target.Writes regs words start final ∧
-        final.get .sp = some (BitVec.ofNat 32 (T - reactorStack rb)) ∧
-        (∀ r ∈ target.keptRegs, (final.get r).isSome) ∧
-        final.mem.readBytes (T - reactorStack rb) rb = List.replicate rb 0 :=
-  RV.prologue_state_of spec target_eq' rfl sp frame below writable
-
-/-- **RISC-V 32 runs its own reactor.** -/
+/-- RISC-V 32 runs its own reactor loop. -/
 public def reactorRun : Link.ReactorRun link :=
-  RV.reactorRun_of lawsSpec target_eq' patterns "riscv32-linux" textLayout reactorInstrs rfl
-    reactorSteps rfl codeLength "RV32.reactorInstrs" startState rfl link_facts
+  RV.reactorRun_of lawsSpec patterns (cfg := linkCfg) ⟨rfl, rfl, rfl, link_facts⟩
 
-/-- **RISC-V 32 simulates the source reactor**, given that the build and the loader place the
-reactor and the code of `init` and `step`. -/
+/-- RISC-V 32 simulates the source reactor whenever the build and loader place the reactor and the
+code of `init` and `step`. -/
 public theorem reactor_sim (placed : Link.ReactorCode.Holds link) : Link.ReactorSim link :=
   Link.reactorSim link_facts reactorRun placed
 
@@ -47,17 +37,15 @@ end Millipede.RV32
 
 namespace Millipede.Link
 
-/-- **The headline theorem of RISC-V 32 Linux**, from the theorems of the passes and the proof
-that the target's machine simulates the reactor: it is `Compose.link_headline` for `RV32.link`,
-whose machine `reactorSim` proves simulates the source reactor. -/
+/-- The headline theorem of RISC-V 32 Linux follows from `Compose.link_headline` for `RV32.link`,
+using `reactorSim` to simulate the source reactor. -/
 public theorem Compose.rv32_headline : Headline.Statement RV32.linux :=
   Compose.link_headline RV32.link_facts (fun h => reactorSim RV32.link_facts RV32.reactorRun h)
 
-/-- **The machine's call of C on RISC-V 32 is Core's extern call.** The entry the table marks at an
-address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
-`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+/-- The machine's call of C on RISC-V 32 matches Core's extern call, because every table entry is
+built with `CEntry.ofSig` and executed by `cCallMeaning`. -/
 public theorem Compose.rv32_ccall : Pending.CCall.Statement RV32.link :=
   Pending.CCall.of_table (fun env addr => env.cEntryAt addr (wordBits := 32))
-    (fun _ _ _ _ made => made) (fun _ _ => rfl)
+    (fun _env _addr _sym _sig made => made) (fun _ _ => rfl)
 
 end Millipede.Link

@@ -14,8 +14,7 @@ namespace Millipede.RV
 
 /-- A step that keeps the world and the exit status adds no event. -/
 private theorem stepEvents_nil {xlen : Nat} {next : MachState xlen}
-    (running : next.exitStatus = none) :
-    Link.StepEvents [] next.exitStatus.isSome := by
+    (running : next.exitStatus = none) : Link.StepEvents [] next.exitStatus.isSome := by
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
 /-- A system call the model supports has a number below `2^xlen`. -/
@@ -24,12 +23,54 @@ private theorem arity_lt {xlen : Nat} (hx : xlen = 32 ∨ xlen = 64) {number ari
   have hlt := (linuxSyscallArity_bounds h).1
   rcases hx with rfl | rfl <;> omega
 
-/-- **A step adds at most one event, which ends the process exactly when the step does.** -/
-public theorem step_events_of {W : Type} {xlen : Nat} (hx : xlen = 32 ∨ xlen = 64)
-    (wBytes : W → Nat) (wordWidth : W) (wordBytes : Nat)
-    (decodeBytes : List UInt8 → Option (MachInstr W))
-    {env : MachEnv} {state next : MachState xlen}
-    (stepped : step xlen wBytes wordWidth wordBytes decodeBytes env state = some next) :
+/-- Executing `ecall` appends the syscall's events and exits exactly when that syscall exits. -/
+private theorem ecall_step_events (spec : TargetSpec) {env : MachEnv}
+    {state next : MachState spec.xlen}
+    (executed :
+      exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes env state
+          (state.pc + BitVec.ofNat spec.xlen instrLength) (.plain .ecall) =
+        some next) :
+    ∃ events,
+      next.world = state.world ++ events ∧ Link.StepEvents events next.exitStatus.isSome := by
+  simp only [exec, execPlain, Backend.SyscallAbi.perform, Backend.performService, bind,
+    pure] at executed
+  cases hnum : state.get syscallAbi.numberReg with
+  | none => simp [hnum] at executed
+  | some rawNum =>
+    cases hcanon : syscallAbi.canonical rawNum.toNat with
+    | none => simp [hnum, hcanon] at executed
+    | some num =>
+      cases harity : linuxSyscallArity num with
+      | none => simp [hnum, hcanon, harity] at executed
+      | some arity =>
+        cases hargs : (syscallAbi.argRegs.take arity).mapM state.get with
+        | none => simp [hnum, hcanon, harity, hargs] at executed
+        | some args =>
+          cases hperf :
+            env.syscalls.perform env.oracle state.world state.mem
+              (BitVec.ofNat spec.xlen num :: args) with
+          | none => simp [hnum, hcanon, harity, hargs, hperf] at executed
+          | some outcome =>
+            cases hres : outcome.results.head? with
+            | none => simp [hnum, hcanon, harity, hargs, hperf, hres] at executed
+            | some
+              res =>
+              simp only [hnum, hcanon, harity, hargs, hperf, hres, Option.bind_some,
+                Option.some.injEq] at executed
+              subst executed
+              simp only [SyscallSpec.perform] at hperf
+              split at hperf <;> cases hperf
+              refine ⟨_, rfl, ?_⟩
+              simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (arity_lt spec.xlen_eq harity)]
+              cases hexit : linuxSyscallExits num <;>
+                simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
+
+/-- A machine step starts from a running state and adds at most one event, which ends the process
+exactly when the step does. -/
+public theorem step_events_of (spec : TargetSpec) {env : MachEnv} {state next : MachState spec.xlen}
+    (stepped :
+      step spec.xlen spec.wBytes spec.wordWidth spec.wordBytes spec.decodeBytes env state =
+        some next) :
     state.exitStatus = none ∧
       ∃ events,
         next.world = state.world ++ events ∧ Link.StepEvents events next.exitStatus.isSome := by
@@ -45,106 +86,129 @@ public theorem step_events_of {W : Type} {xlen : Nat} (hx : xlen = 32 ∨ xlen =
     | plain instr =>
       by_cases isEcall : instr = .ecall
       · subst isEcall
-        simp only [exec, execPlain, bind, Option.bind_eq_some_iff, pure,
-          Option.some.injEq] at executed
-        obtain ⟨effect, effectOk, rfl⟩ := executed
-        simp only [Backend.SyscallAbi.perform, Backend.performService, bind,
-          Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
-        obtain ⟨_, -, number, -, _, known, _, -, _, performed, _, -, rfl⟩ := effectOk
-        simp only [SyscallSpec.perform] at performed
-        split at performed <;> cases performed
-        refine ⟨_, rfl, ?_⟩
-        simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (arity_lt hx known)]
-        cases hexit : linuxSyscallExits _ <;>
-          simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
+        exact ecall_step_events spec executed
       · have plain :
-          exec xlen wBytes wordWidth wordBytes env state
-              (state.pc + BitVec.ofNat xlen instrLength) (.plain instr) =
-            execBasic xlen wBytes state (state.pc + BitVec.ofNat xlen instrLength) instr := by
+          exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes env state
+              (state.pc + BitVec.ofNat spec.xlen instrLength) (.plain instr) =
+            execBasic spec.xlen spec.wBytes state (state.pc + BitVec.ofNat spec.xlen instrLength)
+              instr := by
           cases instr <;>
             first
             | rfl
             | exact absurd rfl isEcall
         rw [plain] at executed
-        obtain ⟨world, exit, -⟩ := execBasic_kept executed
-        exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
-    | jalRel _ _ =>
+        have kept := execBasic_kept (spec := spec) executed
+        exact
+          ⟨[], by rw [kept.world, List.append_nil],
+            stepEvents_nil (by rw [kept.exitStatus, running])⟩
+    | jalRel rd offset =>
       simp only [exec] at executed
       split at executed
-      · obtain ⟨_, _, meant, rfl⟩ := callC_outcome wBytes wordWidth wordBytes executed
-        obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+      · rename_i entry _
+        obtain ⟨_, outcome, hres⟩ :=
+          callC_outcome (spec := spec) (params :=
+            ⟨env, entry, state.pc + BitVec.ofNat spec.xlen instrLength⟩) executed
+        obtain ⟨event, grown, named⟩ := cCallMeaning_event hres.1
+        rw [hres.2]
         exact
           ⟨[event], by split <;> exact grown, by
             simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named,
               returned_exitStatus, running]⟩
-      · simp only [pure, Option.some.injEq] at executed; subst executed
+      · simp only [pure, Option.some.injEq] at executed
+        subst executed
         exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
-    | branchRel _ _ _ _ =>
-      simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
-      obtain ⟨_, -, _, -, rfl⟩ := executed
+    | branchRel cond lhs rhs offset =>
+      simp only [exec, bind, pure] at executed
+      cases hl : state.get lhs <;> cases hr : state.get rhs <;> simp [hl, hr] at executed
+      subst executed
       exact ⟨[], by simp, stepEvents_nil running⟩
 
-/-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
-private theorem cCall_outcome {W : Type} {xlen : Nat} {spec : TargetSpec W xlen}
-    {env : MachEnv} {addr : Nat} {meaning}
-    (isC : spec.target.cCall env addr = some meaning) {world args mem outcome}
-    (called : meaning world args mem = some outcome) :
-    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
-  obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
-  exact cCallMeaning_outcome called
+/-- Target-specific link configuration paired with a `TargetSpec`. This is data. -/
+public structure LinkTargetSpec (spec : TargetSpec) where
+  /-- target triple name -/
+  name : String
+  /-- ELF text layout for this target -/
+  textLayout : Backend.TextLayout
+  /-- reactor entry stub instructions parameterized by the stub descriptor -/
+  reactorInstrs : ReactorStub → List (Instr spec.W)
+  /-- step bounds for the init and step halves of the reactor stub -/
+  stubSteps : Nat → Nat × Nat
+  /-- upper bound on selected instruction count for a function -/
+  codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
+  /-- human-readable description of the entry stub source -/
+  entryCode : String
+  /-- initial machine state built from a loaded image -/
+  start : Loader.Loaded → MachState spec.xlen
 
-/-- **RISC-V gives the composition what it needs.** -/
-public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W xlen}
-    (ls : LawsSpec spec) {t : Backend.SelTarget} (ht : t = spec.target) (pat : t.Patterns)
-    (name : String) (textLayout : Backend.TextLayout)
-    (reactorInstrs : ReactorStub → List (Instr W))
-    (stubSteps : Nat → Nat × Nat)
-    (codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat) (entryCode : String)
-    (start : Loader.Loaded → MachState xlen)
-    (hcodeLen :
-      ∀ fn count instrs,
-        codeLength fn = .ok count → spec.kit.select fn = .ok instrs → instrs.length ≤ count)
-    (hmachineWidth : textLayout.machine.width.bits = xlen)
-    (hfnAlign : textLayout.fnAlign = 16) :
-    Link.LinkTarget.Facts
-      (linkTargetOf xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
-        spec.kit name textLayout reactorInstrs stubSteps codeLength entryCode start) := by
-  subst ht
+/-- `LinkTargetSpec.linkTarget` builds the `LinkTarget` described by `cfg`. -/
+@[expose]
+public def LinkTargetSpec.linkTarget {spec : TargetSpec} (cfg : LinkTargetSpec spec) :
+    Link.LinkTarget :=
+  linkTargetOf spec.xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
+    spec.kit cfg.name cfg.textLayout cfg.reactorInstrs cfg.stubSteps cfg.codeLength cfg.entryCode
+    cfg.start
+
+/-- Validity obligations for a `LinkTargetSpec`. This is proof-only evidence. -/
+public structure LinkTargetSpec.Valid {spec : TargetSpec} (cfg : LinkTargetSpec spec) : Prop where
+  /-- `codeLength` bounds the selected instruction count -/
+  codeLen :
+    ∀ fn count instrs,
+      cfg.codeLength fn = .ok count → spec.kit.select fn = .ok instrs → instrs.length ≤ count
+  /-- the ELF machine width matches `spec.xlen` -/
+  machineWidth : cfg.textLayout.machine.width.bits = spec.xlen
+  /-- functions are aligned to 16 bytes -/
+  fnAlign : cfg.textLayout.fnAlign = 16
+
+/-- A valid RISC-V `LinkTargetSpec` satisfies all `LinkTarget.Facts` needed for composition. -/
+public theorem link_facts_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.target.Patterns)
+    (cfg : LinkTargetSpec spec) (valid : cfg.Valid) : Link.LinkTarget.Facts cfg.linkTarget := by
   have hlaws := laws ls
   exact
     { withC_nil := fun _ _ => rfl
       selectWithin := Backend.select_correct_within spec.target hlaws pat
-      codeLength_ge := hcodeLen
-      retBytes_le := by simp
-      wordBits_eq := by simp [spec.xlen_eq]
+      codeLength_ge := valid.codeLen
+      retBytes_le := by simp [LinkTargetSpec.linkTarget]
+      wordBits_eq := by simp [LinkTargetSpec.linkTarget, spec.xlen_eq]
       ended := fun _ state halted => by
-        simp [step,
-          show (state : MachState xlen).exitStatus.isSome = true from halted]
-      stepEvents := fun _ _ _ _ stepped =>
-        step_events_of spec.xlen_eq spec.wBytes spec.wordWidth spec.wordBytes
-          spec.decodeBytes stepped
+        simp [LinkTargetSpec.linkTarget, step,
+          show (state : MachState spec.xlen).exitStatus.isSome = true from halted]
+      stepEvents := fun env state next _ stepped => step_events_of spec stepped
       codeKept := fun _ steps _ _ _ ran codeIn =>
         codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN hlaws steps ran)
       loadEnv_oracle := fun _ _ => rfl
       loadEnv_syscalls := fun _ _ => rfl
-      loadEnv_executable := fun _ _ _ _ => rfl
+      loadEnv_executable := fun oracle loaded _ _ => rfl
       loadEnv_noC := fun _ _ _ => rfl
       offset_zero := hlaws.offset_zero
       relocs := fun instrs out assembled reloc member => by
         have hasm : (ls.fixedAsm (asmLong ls instrs)).assemble instrs = .ok out := by
-          simpa [TargetSpec.target, ls.asm_eq, assembleWith, LawsSpec.fixedAsm, asmLong] using
-            assembled
+          simpa [LinkTargetSpec.linkTarget, TargetSpec.target, ls.asm_eq, assembleWith,
+            LawsSpec.fixedAsm, asmLong] using assembled
         obtain ⟨width, fits, rel⟩ :=
           Backend.FixedAsm.relocs_fit (fixedAsm_sound ls (asmLong ls instrs)) hasm reloc member
-        exact ⟨rel, by rw [width]; exact fits⟩
-      patch_eq := fun _ _ _ _ => rfl
-      fnAlign_pos := by rw [hfnAlign]; decide
-      cCall_appends := fun _ _ _ isC _ _ _ _ called => (cCall_outcome isC called).1
+        exact
+          ⟨rel, by
+            rw [width]
+            exact fits⟩
+      patch_eq := fun image offset rel target => rfl
+      fnAlign_pos := by
+        dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
+        rw [valid.fnAlign]
+        decide
+      cCall_appends := fun env addr meaning isC world args mem out called => by
+        obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
+        exact (cCallMeaning_outcome called).1
       cHidden_made := fun env addr _ sig ⟨_, found, ofSig⟩ => by
+        dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
         simp [found, CEntry.ofSig_hiddenResult ofSig]
-      cCall_keepsRegions := fun _ _ _ isC _ _ _ _ called => (cCall_outcome isC called).2
-      fnAlign_dvd_page := by rw [hfnAlign]; decide
-      codeAlign_dvd := by simp [hfnAlign]
-      machineWidth := hmachineWidth }
+      cCall_keepsRegions := fun env addr meaning isC world args mem out called => by
+        obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
+        exact (cCallMeaning_outcome called).2
+      fnAlign_dvd_page := by
+        dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
+        rw [valid.fnAlign]
+        decide
+      codeAlign_dvd := by simp [LinkTargetSpec.linkTarget, valid.fnAlign]
+      machineWidth := valid.machineWidth }
 
 end Millipede.RV

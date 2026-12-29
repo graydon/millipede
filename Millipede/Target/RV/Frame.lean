@@ -16,7 +16,8 @@ namespace Millipede.RV
 open Millipede.Lin (Loc)
 
 /-- The registers of RISC-V's standard convention, the allocatable ones in order of preference. -/
-@[expose] public def regConv : Backend.RegConv Reg where
+@[expose]
+public def regConv : Backend.RegConv Reg where
   allocatable :=
     [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t0, .t1, .t2, .t3, .s1, .s2, .s3, .s4, .s5, .s6, .s7,
       .s8, .s9, .s10, .s11]
@@ -32,7 +33,8 @@ open Millipede.Lin (Loc)
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `a7`, which holds its number. -/
-@[expose] public def saveOrder : List Reg :=
+@[expose]
+public def saveOrder : List Reg :=
   [.a0, .a1, .a2, .a3, .a4, .a5, .a7]
 
 /-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
@@ -41,12 +43,14 @@ public abbrev Frame :=
 
 /-- What the frame layout needs to know of the convention: word size and save slots for a system
 call. -/
-@[expose] public def frameConvWith (wordBytes : Nat) : Backend.FrameConv Reg :=
+@[expose]
+public def frameConvWith (wordBytes : Nat) : Backend.FrameConv Reg :=
   { calleeSaved := regConv.calleeSaved, argRegCount := regConv.args.length,
     syscallSaves := saveOrder.length, wordBytes }
 
 /-- The frame of a Lin function after register allocation. -/
-@[expose] public def Frame.ofFnWith (wordBytes : Nat) (fn : Lin.Fn (Loc Reg)) : Frame :=
+@[expose]
+public def Frame.ofFnWith (wordBytes : Nat) (fn : Lin.Fn (Loc Reg)) : Frame :=
   Backend.Frame.layout (frameConvWith wordBytes) fn
 
 /-- No allocatable register is reserved or scratch, and none is both caller- and callee-saved. -/

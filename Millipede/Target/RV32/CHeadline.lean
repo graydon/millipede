@@ -15,13 +15,14 @@ Core's extern call by `Compose.rv32_ccall`. `Compose.rv32_cheadline` is then
 
 namespace Millipede.RV32
 
-/-- **What RISC-V 32 proves of the entries of C functions in its machine.** -/
+/-- RISC-V 32 satisfies the `LinkTarget.CFacts` obligations for C function entries in its machine.
+-/
 private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
-  executable _ _ _ _ := rfl
-  stepEvents _ _ _ _ _ stepped := step_events stepped
-  noC _ _ _ _ below absent := by
+  executable oracle loaded _ _ := rfl
+  stepEvents oracle loaded _ _ _ stepped := step_events stepped
+  noC oracle loaded _ _ below absent := by
     show (Backend.MachEnv.cEntryAt _ _ (wordBits := 32)).map _ = none
     rw [Backend.MachEnv.cEntryAt_withC_none _ (wordBits := 32) below absent]
     rfl
@@ -29,17 +30,18 @@ private theorem link_cfacts : link.CFacts where
     have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone (wordBits := 32) below
     exact
       ⟨⟨entry, found, ofSig⟩, _, by
-        show (Backend.MachEnv.cEntryAt _ _ (wordBits := 32)).map _ = _; rw [found]; rfl⟩
+        show (Backend.MachEnv.cEntryAt _ _ (wordBits := 32)).map _ = _
+        rw [found]
+        rfl⟩
   ccall := Link.Compose.rv32_ccall
 
 end Millipede.RV32
 
 namespace Millipede.Link
 
-/-- **The headline theorem of RISC-V 32 Linux for programs that call C**: it is
-`Compose.link_cheadline` for `RV32.link`, whose machine `reactorSim` proves simulates the source
-reactor, and for whose entries of C functions `RV32.link_cfacts` proves what the composition
-needs. -/
+/-- The headline theorem of RISC-V 32 Linux for programs that call C follows from
+`Compose.link_cheadline` for `RV32.link` using `RV32.link_facts`, `RV32.link_cfacts`, and
+`RV32.reactorRun`. -/
 public theorem Compose.rv32_cheadline : Headline.CStatement RV32.link :=
   Compose.link_cheadline RV32.link_facts RV32.link_cfacts
     (fun h => reactorSim RV32.link_facts RV32.reactorRun h)

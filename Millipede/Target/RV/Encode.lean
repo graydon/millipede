@@ -16,7 +16,8 @@ namespace Millipede.RV
 
 open Millipede.Backend (immField simmField scaledField wordBytes)
 
-/-- A machine instruction: plain, never a label, jump, branch or call, or a jump or branch. -/
+/-- A machine instruction is either a plain instruction, a relative jump, or a relative conditional
+branch. -/
 public inductive MachInstr (W : Type) where
   /-- an instruction other than a label, jump, branch or call -/
   | plain (instr : Instr W)
@@ -28,28 +29,31 @@ public inductive MachInstr (W : Type) where
 
 /-! ## Shapes and forms -/
 
-/-- Where a form's fields lie: five-bit `rd` at bit 7, `rs1` at bit 15 and `rs2` at bit 20. -/
+/-- Instruction shapes specify where fields lie, with five-bit `rd` at bit 7, `rs1` at bit 15, and
+`rs2` at bit 20. -/
 public inductive Shape where
-  /-- R: `rd`, `rs1` and `rs2` -/
+  /-- R format with `rd`, `rs1`, and `rs2` -/
   | r
-  /-- I: `rd`, `rs1` and a 12-bit immediate at bit 20 -/
+  /-- I format with `rd`, `rs1`, and a 12-bit immediate at bit 20 -/
   | i
-  /-- the I format of a shift: `rd`, `rs1` and a 5-bit or 6-bit amount at bit 20 -/
+  /-- shift I format with `rd`, `rs1`, and a 5-bit or 6-bit amount at bit 20 -/
   | shift
-  /-- S: `rs1`, `rs2` and a 12-bit immediate in bits 7 to 11 and 25 to 31 -/
+  /-- S format with `rs1`, `rs2`, and a 12-bit immediate in bits 7 to 11 and 25 to 31 -/
   | s
-  /-- B: `rs1`, `rs2` and a 12-bit offset in halfwords in bits 7 to 11 and 25 to 31 -/
+  /-- B format with `rs1`, `rs2`, and a 12-bit offset in halfwords in bits 7 to 11 and 25 to 31 -/
   | b
-  /-- U: `rd` and a 20-bit immediate at bit 12 -/
+  /-- U format with `rd` and a 20-bit immediate at bit 12 -/
   | u
-  /-- J: `rd` and a 20-bit offset in halfwords in bits 12 to 31 -/
+  /-- J format with `rd` and a 20-bit offset in halfwords in bits 12 to 31 -/
   | j
-  /-- no field -/
+  /-- format with no operand fields -/
   | fixed
   deriving DecidableEq, Repr
 
-/-- The bits of a shape's fields; `shamt6` selects a 6-bit shift field (`RV64`) or 5-bit (`RV32`). -/
-@[expose] public def Shape.fieldsWith (shamt6 : Bool) : Shape → BitVec 32
+/-- `Shape.fieldsWith` returns the bit mask of a shape's fields; `shamt6` selects a 6-bit shift
+field on RV64 or a 5-bit shift field on RV32. -/
+@[expose]
+public def Shape.fieldsWith (shamt6 : Bool) : Shape → BitVec 32
   | .r => 0x01FF8F80
   | .i => 0xFFFF8F80
   | .shift => if shamt6 then 0x03FF8F80 else 0x01FF8F80
@@ -60,10 +64,12 @@ public inductive Shape where
   | .fixed => 0
 
 /-- The bits a form fixes, every bit outside its fields. -/
-@[expose] public def Shape.maskWith (shamt6 : Bool) (shape : Shape) : BitVec 32 :=
+@[expose]
+public def Shape.maskWith (shamt6 : Bool) (shape : Shape) : BitVec 32 :=
   ~~~(shape.fieldsWith shamt6)
 
-/-- A form: one instruction, with its operation, width or condition where several share a shape. -/
+/-- A `Form` identifies one encoded instruction together with its operation, memory width, or branch
+condition. -/
 public inductive Form (W : Type) where
   | reg (op : RegOp)
   | imm (op : ImmOp)
@@ -78,15 +84,18 @@ public inductive Form (W : Type) where
   deriving DecidableEq, Repr
 
 /-- Every form for a given list of memory widths, in the order the decoder tries them. -/
-@[expose] public def Form.allOf {W : Type} (widths : List W) : List (Form W) :=
+@[expose]
+public def Form.allOf {W : Type} (widths : List W) : List (Form W) :=
   [.reg .add, .reg .sub, .reg .and, .reg .or, .reg .xor, .reg .sll, .reg .srl, .reg .sltu,
-    .reg .mul, .reg .mulhu, .reg .divu, .reg .remu, .reg .sra, .reg .slt, .reg .div, .reg .rem,
-    .imm .addi, .imm .xori, .imm .sltiu, .slli, .lui] ++
-    widths.map Form.load ++ widths.map Form.store ++
+      .reg .mul, .reg .mulhu, .reg .divu, .reg .remu, .reg .sra, .reg .slt, .reg .div, .reg .rem,
+      .imm .addi, .imm .xori, .imm .sltiu, .slli, .lui] ++
+    widths.map Form.load ++
+    widths.map Form.store ++
     [.branch .eq, .branch .ne, .branch .ltu, .branch .geu, .jal, .ret, .ecall]
 
 /-- The shape of a form. -/
-@[expose] public def Form.shape {W : Type} : Form W → Shape
+@[expose]
+public def Form.shape {W : Type} : Form W → Shape
   | .reg _ => .r
   | .imm _ | .load _ => .i
   | .slli => .shift
@@ -97,8 +106,8 @@ public inductive Form (W : Type) where
   | .ret | .ecall => .fixed
 
 /-- The bits a form fixes, given the target's load and store patterns. -/
-@[expose] public def Form.patternWith {W : Type} (loadPat storePat : W → BitVec 32) :
-    Form W → BitVec 32
+@[expose]
+public def Form.patternWith {W : Type} (loadPat storePat : W → BitVec 32) : Form W → BitVec 32
   | .reg .add => 0x00000033
   | .reg .sub => 0x40000033
   | .reg .sll => 0x00001033
@@ -131,52 +140,62 @@ public inductive Form (W : Type) where
   | .ecall => 0x00000073
 
 /-- The bits a form fixes. -/
-@[expose] public def Form.maskWith {W : Type} (shamt6 : Bool) (form : Form W) : BitVec 32 :=
+@[expose]
+public def Form.maskWith {W : Type} (shamt6 : Bool) (form : Form W) : BitVec 32 :=
   form.shape.maskWith shamt6
 
 /-! ## Fields -/
 
 /-- A register's five-bit field. -/
-@[expose] public def Reg.bits (reg : Reg) : BitVec 5 :=
+@[expose]
+public def Reg.bits (reg : Reg) : BitVec 5 :=
   BitVec.ofNat 5 reg.num
 
 /-- A field placed at bit `pos` of a word. -/
-@[expose] public def place {n : Nat} (field : BitVec n) (pos : Nat) : BitVec 32 :=
+@[expose]
+public def place {n : Nat} (field : BitVec n) (pos : Nat) : BitVec 32 :=
   field.setWidth 32 <<< pos
 
 /-- The word of shape R. -/
-@[expose] public def packR (pattern : BitVec 32) (rd rs1 rs2 : BitVec 5) : BitVec 32 :=
+@[expose]
+public def packR (pattern : BitVec 32) (rd rs1 rs2 : BitVec 5) : BitVec 32 :=
   pattern ||| place rd 7 ||| place rs1 15 ||| place rs2 20
 
 /-- The word of shape I. -/
-@[expose] public def packI (pattern : BitVec 32) (rd rs1 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
+@[expose]
+public def packI (pattern : BitVec 32) (rd rs1 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| place rd 7 ||| place rs1 15 ||| place imm 20
 
 /-- The word of a shift with `k`-bit shift amount. -/
-@[expose] public def packShift {k : Nat} (pattern : BitVec 32) (rd rs1 : BitVec 5)
-    (shamt : BitVec k) : BitVec 32 :=
+@[expose]
+public def packShift {k : Nat} (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVec k) :
+    BitVec 32 :=
   pattern ||| place rd 7 ||| place rs1 15 ||| place shamt 20
 
-/-- The word of shape S: the immediate's bits 4 to 0 at bit 7 and 11 to 5 at bit 25. -/
-@[expose] public def packS (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
+/-- `packS` encodes shape S with immediate bits 4 to 0 at bit 7 and bits 11 to 5 at bit 25. -/
+@[expose]
+public def packS (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| place rs1 15 ||| place rs2 20 ||| place (imm.extractLsb' 0 5) 7 |||
     place (imm.extractLsb' 5 7) 25
 
-/-- The word of shape B, whose field holds bits 12 to 1 of the offset: offset bit 11 at bit 7,
-bits 4 to 1 at bit 8, bits 10 to 5 at bit 25 and bit 12 at bit 31. -/
-@[expose] public def packB (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
+/-- `packB` encodes shape B with offset bit 11 at bit 7, bits 4 to 1 at bit 8, bits 10 to 5 at bit
+25, and bit 12 at bit 31. -/
+@[expose]
+public def packB (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| place rs1 15 ||| place rs2 20 ||| place (imm.extractLsb' 10 1) 7 |||
     place (imm.extractLsb' 0 4) 8 |||
     place (imm.extractLsb' 4 6) 25 |||
     place (imm.extractLsb' 11 1) 31
 
 /-- The word of shape U. -/
-@[expose] public def packU (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
+@[expose]
+public def packU (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place imm 12
 
-/-- The word of shape J, whose field holds bits 20 to 1 of the offset: bits 19 to 12 at bit 12,
-bit 11 at bit 20, bits 10 to 1 at bit 21 and bit 20 at bit 31. -/
-@[expose] public def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
+/-- `packJ` encodes shape J with offset bits 19 to 12 at bit 12, bit 11 at bit 20, bits 10 to 1 at
+bit 21, and bit 20 at bit 31. -/
+@[expose]
+public def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place (imm.extractLsb' 11 8) 12 ||| place (imm.extractLsb' 10 1) 20 |||
     place (imm.extractLsb' 0 10) 21 |||
     place (imm.extractLsb' 19 1) 31
@@ -184,24 +203,28 @@ bit 11 at bit 20, bits 10 to 1 at bit 21 and bit 20 at bit 31. -/
 /-! ## Words -/
 
 /-- The word of a plain instruction, or `none` for a jump, call, label or operand out of range. -/
-@[expose] public def encodeInstrWith {W : Type} (shamt6 : Bool)
-    (loadPat storePat : W → BitVec 32) : Instr W → Option (BitVec 32)
+@[expose]
+public def encodeInstrWith {W : Type} (shamt6 : Bool) (loadPat storePat : W → BitVec 32) :
+    Instr W → Option (BitVec 32)
   | .reg op dst lhs rhs =>
     some (packR ((Form.reg op).patternWith loadPat storePat) dst.bits lhs.bits rhs.bits)
   | .imm op dst src imm => do
     pure (packI ((Form.imm op).patternWith loadPat storePat) dst.bits src.bits (← simmField 11 imm))
   | .slli dst src shamt => do
     let shamtBits := if shamt6 then 6 else 5
-    pure (packShift ((Form.slli (W := W)).patternWith loadPat storePat) dst.bits src.bits
-      (← immField shamtBits shamt))
+    pure
+        (packShift ((Form.slli (W := W)).patternWith loadPat storePat) dst.bits src.bits
+          (← immField shamtBits shamt))
   | .lui dst imm => do
     pure (packU ((Form.lui (W := W)).patternWith loadPat storePat) dst.bits (← simmField 19 imm))
   | .load width dst base offset => do
-    pure (packI ((Form.load width).patternWith loadPat storePat) dst.bits base.bits
-      (← simmField 11 offset))
+    pure
+        (packI ((Form.load width).patternWith loadPat storePat) dst.bits base.bits
+          (← simmField 11 offset))
   | .store width src base offset => do
-    pure (packS ((Form.store width).patternWith loadPat storePat) base.bits src.bits
-      (← simmField 11 offset))
+    pure
+        (packS ((Form.store width).patternWith loadPat storePat) base.bits src.bits
+          (← simmField 11 offset))
   | .label _ => none
   | .j _ => none
   | .branch _ _ _ _ => none
@@ -210,23 +233,25 @@ bit 11 at bit 20, bits 10 to 1 at bit 21 and bit 20 at bit 31. -/
   | .ecall => some ((Form.ecall (W := W)).patternWith loadPat storePat)
 
 /-- The word of a machine instruction, if any; a jump or branch holds its offset in halfwords. -/
-@[expose] public def encodeWith {W : Type} (shamt6 : Bool) (loadPat storePat : W → BitVec 32) :
+@[expose]
+public def encodeWith {W : Type} (shamt6 : Bool) (loadPat storePat : W → BitVec 32) :
     MachInstr W → Option (BitVec 32)
   | .plain instr => encodeInstrWith shamt6 loadPat storePat instr
   | .jalRel rd offset =>
-    (scaledField 2 19 offset).map
-      (packJ ((Form.jal (W := W)).patternWith loadPat storePat) rd.bits)
+    (scaledField 2 19 offset).map (packJ ((Form.jal (W := W)).patternWith loadPat storePat) rd.bits)
   | .branchRel cond lhs rhs offset =>
     (scaledField 2 11 offset).map
       (packB ((Form.branch cond).patternWith loadPat storePat) lhs.bits rhs.bits)
 
 /-- The length of every instruction, in bytes. -/
-@[expose] public def instrLength : Nat :=
+@[expose]
+public def instrLength : Nat :=
   4
 
 /-- The bytes of a machine instruction, or `none` when it has no word. -/
-@[expose] public def encodeBytesWith {W : Type} (shamt6 : Bool)
-    (loadPat storePat : W → BitVec 32) (instr : MachInstr W) : Option (List UInt8) :=
+@[expose]
+public def encodeBytesWith {W : Type} (shamt6 : Bool) (loadPat storePat : W → BitVec 32)
+    (instr : MachInstr W) : Option (List UInt8) :=
   (encodeWith shamt6 loadPat storePat instr).map wordBytes
 
 end Millipede.RV
