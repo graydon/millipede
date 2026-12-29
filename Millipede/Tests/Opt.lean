@@ -832,14 +832,127 @@ def peepholeKillFn : Fn Nat := mkFn "peepholeKill" [0] 1
    .mov 1 (s 0),
    .ret [s 1]]
 
-#guard (Peephole.rewriteCode 64 peepholeIdentFn.code).take 11 ==
+#guard (Peephole.forwardCode 64 peepholeIdentFn.code).take 11 ==
   [.tick 0, .mov 2 (im 7), .tick 0, .mov 3 (s 0), .tick 0,
    .mov 4 (s 0), .mov 5 (s 4), .mov 6 (s 5),
    .mov 7 (im 0), .mov 8 (im 0), .mov 9 (im 1)]
+#guard (Peephole.rewriteCode 64 peepholeIdentFn.code).take 5 ==
+  [.tick 0, .mov 2 (im 7), .tick 0, .mov 3 (im 0), .tick 0]
 #guard runSrc { peepholeIdentFn with code := Peephole.rewriteCode 64 peepholeIdentFn.code }
   [42, 9] == runSrc peepholeIdentFn [42, 9]
 #guard agrees peepholeIdentFn [[0, 0], [42, 9], [2 ^ 64 - 1, 1]]
-#guard Peephole.rewriteCode 64 peepholeKillFn.code == peepholeKillFn.code
+#guard Peephole.forwardCode 64 peepholeKillFn.code == peepholeKillFn.code
+#guard Peephole.rewriteCode 64 peepholeKillFn.code ==
+  [.mov 1 (im 0), .mov 1 (im 0), .mov 1 (im 0), .label 0, .mov 1 (s 0), .ret [s 1]]
 #guard agrees peepholeKillFn [[0], [5]]
+
+/-! ## Branch fusion across ticks, dead-def elimination, base rebasing, and dead stores -/
+
+/-- Comparison followed by `tick` and `jnz` fuses into `jcmp` and drops the dead comparison. -/
+def peepholeCmpFuseFn : Fn Nat := mkFn "peepholeCmpFuse" [0, 1] 1
+  [.bin 2 .ule (s 0) (s 1),
+   .tick 1,
+   .jnz (s 2) 1,
+   .ret [im 0],
+   .label 1,
+   .ret [im 1]]
+
+/-- Clobbering an operand between comparison and `jnz` prevents fusing into `jcmp`. -/
+def peepholeCmpClobberFn : Fn Nat := mkFn "peepholeCmpClobber" [0, 1] 1
+  [.bin 2 .ule (s 0) (s 1),
+   .bin 0 .add (s 0) (im 1),
+   .jnz (s 2) 1,
+   .ret [s 0],
+   .label 1,
+   .ret [s 1]]
+
+#guard Peephole.rewriteCode 64 peepholeCmpFuseFn.code ==
+  [.mov 2 (im 0), .tick 1, .jcmp .ule (s 0) (s 1) 1, .ret [im 0], .label 1, .ret [im 1]]
+#guard agrees peepholeCmpFuseFn [[2, 5], [5, 5], [8, 5]]
+#guard (Peephole.rewriteCode 64 peepholeCmpClobberFn.code).any fun
+  | .jnz (.loc 2) 1 => true | _ => false
+#guard agrees peepholeCmpClobberFn [[2, 5], [5, 5], [8, 5]]
+
+/-- A chain of dead pure definitions (pointer bumps, `mov`, `frameAddr`) collapses to droppable
+`mov dst 0` placeholders that `RegAlloc` removes completely. -/
+def peepholeDeadChainFn : Fn Nat := mkFn "peepholeDeadChain" [0] 1
+  [.mov 2 (s 0),
+   .bin 3 .add (s 2) (im 8),
+   .bin 4 .add (s 3) (im 8),
+   .frameAddr 5 0,
+   .ret [s 0]]
+
+#guard Peephole.dropDeadDefs peepholeDeadChainFn.code ==
+  [.mov 2 (im 0), .mov 3 (im 0), .mov 4 (im 0), .mov 5 (im 0), .ret [s 0]]
+#guard (backend peepholeDeadChainFn).code == [.ret [.loc (.reg .rdi)]]
+
+-- Seeded bugs: `checkDeadDefs` refuses dropping a live definition or dropping a side-effecting store.
+def deadDefsLiveFn : Fn Nat := mkFn "deadDefsLive" [0] 1
+  [.bin 1 .add (s 0) (im 7), .ret [s 1]]
+
+def deadDefsBugLive : List (Instr Nat) :=
+  [.mov 1 (im 0), .ret [s 1]]
+
+def deadDefsStoreCode : List (Instr Nat) :=
+  [.frameAddr 1 0, .store .w8 (s 1) 0 (s 0), .ret [s 0]]
+
+def deadDefsBugStore : List (Instr Nat) :=
+  [.frameAddr 1 0, .mov 1 (im 0), .ret [s 0]]
+
+#guard !Peephole.checkDeadDefs deadDefsLiveFn.code deadDefsBugLive (liveness deadDefsBugLive)
+#guard runSrc { deadDefsLiveFn with code := deadDefsBugLive } [5] != runSrc deadDefsLiveFn [5]
+#guard !Peephole.checkDeadDefs deadDefsStoreCode deadDefsBugStore (liveness deadDefsBugStore)
+
+/-- Non-frame pointer bump chains rebase onto the base slot; overwriting the base stops rebasing. -/
+def frameMemRebaseCode : List (Instr Nat) :=
+  [.mov 1 (s 0),
+   .bin 2 .add (s 1) (im 8),
+   .bin 3 .add (s 2) (im 8),
+   .load 4 .w8 (s 3) 0,
+   .store .w8 (s 3) 8 (s 4),
+   .ret [s 4]]
+
+def frameMemRebaseClobberCode : List (Instr Nat) :=
+  [.bin 2 .add (s 0) (im 8),
+   .mov 0 (im 0),
+   .load 4 .w8 (s 2) 0,
+   .ret [s 4]]
+
+#guard (FrameMem.rewriteCode 64 frameMemRebaseCode).any fun
+  | .load 4 .w8 (.loc 0) 16 => true | _ => false
+#guard (FrameMem.rewriteCode 64 frameMemRebaseCode).any fun
+  | .store .w8 (.loc 0) 24 (.loc 4) => true | _ => false
+#guard (Peephole.rewriteCode 64 (FrameMem.rewriteCode 64 frameMemRebaseCode)).take 3 ==
+  [.mov 1 (im 0), .mov 2 (im 0), .mov 3 (im 0)]
+#guard (FrameMem.rewriteCode 64 frameMemRebaseClobberCode).any fun
+  | .load 4 .w8 (.loc 2) 0 => true | _ => false
+
+/-- `DeadStore` drops a zeroing frame store overwritten immediately after a `.label`,
+but keeps one that is read before the overwrite. -/
+def deadStoreLabelFn : Fn Nat :=
+  { mkFn "deadStoreLabel" [0] 1
+      [.frameAddr 1 0,
+       .store .w8 (s 1) 0 (im 0),
+       .label 1,
+       .store .w8 (s 1) 0 (s 0),
+       .load 2 .w8 (s 1) 0,
+       .ret [s 2]] with
+    dataBytes := 8 }
+
+def deadStoreLabelReadFn : Fn Nat :=
+  { mkFn "deadStoreLabelRead" [0] 1
+      [.frameAddr 1 0,
+       .store .w8 (s 1) 0 (im 7),
+       .label 1,
+       .load 2 .w8 (s 1) 0,
+       .store .w8 (s 1) 0 (s 0),
+       .ret [s 2]] with
+    dataBytes := 8 }
+
+#guard (dropDeadStoresFn deadStoreLabelFn).code ==
+  [.frameAddr 1 0, .tick 0, .label 1, .store .w8 (s 1) 0 (s 0), .load 2 .w8 (s 1) 0, .ret [s 2]]
+#guard agrees deadStoreLabelFn [[0], [99]]
+#guard (dropDeadStoresFn deadStoreLabelReadFn).code == deadStoreLabelReadFn.code
+#guard agrees deadStoreLabelReadFn [[0], [99]]
 
 end Millipede.Tests.Opt

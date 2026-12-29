@@ -4,18 +4,21 @@ public import Millipede.Backend.LinStep
 public import Millipede.Backend.Pipeline.Opt
 
 /-!
-# Local peephole and redundant-move optimization
+# Local peephole, branch fusion, and dead-definition elimination
 
-Within each straight-line basic block, this pass tracks known slot values (`(slot, operand)`)
-and applies two local simplifications:
+This pass runs two verified stages over a Lin function:
 
-- Algebraic identities on `bin` instructions (zero/one identities and annihilations, all-ones
-  masks, and self-operations such as `x - x`, `x ^ x`, `x & x`, `x | x`, and self-comparisons).
-- Redundant-move elimination: any `mov` (or simplified `bin`) whose destination already holds the
-  same word as its source, including self-moves `mov dst (.loc dst)`, is replaced by `tick 0`.
+1. A forward basic-block pass (`forwardCode`) that tracks slot equalities `(slot, operand)` and
+   comparison results `(slot, cmp, lhs, rhs)` to simplify algebraic identities on `bin`, drop
+   redundant moves, and fuse `jnz cond l` into `jcmp cmp lhs rhs l` even across intervening
+   non-clobbering instructions such as `tick`, `mov`, or `store`.
+2. A validated backward dead-definition pass (`dropDeadDefs`) that replaces dead pure instructions
+   (`mov`, `bin`, `frameAddr`) by `mov dst 0` (which has no uses and is dropped by register
+   allocation), removing dead pointer-increment chains, dead comparisons after branch fusion, and
+   dead loop-counter moves.
 
 Every instruction keeps its index, label, and nonzero tick cost, and `rewriteCode_keeps` proves
-that every execution runs in lockstep with identical machine state.
+that every execution runs in lockstep with identical observable result.
 -/
 
 namespace Millipede.Backend.Peephole
@@ -24,20 +27,50 @@ open Millipede.Lin
 open Millipede.Flat (BinOp)
 
 /-- Association list mapping slots to operands whose word they currently hold. -/
-public abbrev Known :=
-  List (Nat × Operand Nat)
+public abbrev Known := List (Nat × Operand Nat)
 
-/-- Maximum number of tracked equalities per block to keep the pass linear. -/
-@[expose] public def knownLimit : Nat :=
-  32
+/-- Association list mapping slots to comparisons whose 0/1 result they hold. -/
+public abbrev Cmps := List (Nat × Cmp × Operand Nat × Operand Nat)
 
-/-- Look up the operand recorded for `s`. -/
+/-- Per-block state tracked by the forward peephole pass. -/
+public structure PeepState where
+  /-- slots known equal to an operand -/
+  known : Known := []
+  /-- slots holding the 0/1 result of a comparison -/
+  cmps : Cmps := []
+  deriving Inhabited
+
+/-- Maximum number of tracked equalities or comparisons per block to keep the pass linear. -/
+@[expose] public def knownLimit : Nat := 32
+
+/-- Look up the value recorded for `s` in a slot association list. -/
 @[expose] public def lookupKnown (known : Known) (s : Nat) : Option (Operand Nat) :=
   (known.find? (·.1 == s)).map (·.2)
 
-/-- Drop every entry naming `dst` as destination or source location. -/
+/-- Look up the comparison recorded for `s`. -/
+@[expose] public def lookupCmp (cmps : Cmps) (s : Nat) : Option (Cmp × Operand Nat × Operand Nat) :=
+  (cmps.find? (·.1 == s)).map (·.2)
+
+/-- Drop every equality mentioning `dst`. -/
 @[expose] public def killKnown (known : Known) (dst : Nat) : Known :=
   known.filter fun p => p.1 != dst && p.2 != .loc dst
+
+/-- Drop every comparison mentioning `dst` as destination or operand. -/
+@[expose] public def killCmps (cmps : Cmps) (dst : Nat) : Cmps :=
+  cmps.filter fun p => p.1 != dst && p.2.2.1 != .loc dst && p.2.2.2 != .loc dst
+
+/-- Update `cmps` after writing `dst`, optionally recording a new comparison fact. -/
+@[expose] public def pushCmp (cmps : Cmps) (dst : Nat)
+    (cmp? : Option (Cmp × Operand Nat × Operand Nat)) : Cmps :=
+  let cmps1 := killCmps cmps dst
+  match cmp? with
+  | some (c, l, r) =>
+    if l != .loc dst && r != .loc dst then ((dst, c, l, r) :: cmps1).take knownLimit else cmps1
+  | none => cmps1
+
+/-- Drop every fact mentioning `dst`. -/
+@[expose] public def PeepState.kill (st : PeepState) (dst : Nat) : PeepState :=
+  { known := killKnown st.known dst, cmps := killCmps st.cmps dst }
 
 /-- Whether `dst` is already known to hold the same word as `src`. -/
 @[expose] public def sameVal (known : Known) (dst : Nat) (src : Operand Nat) : Bool :=
@@ -50,22 +83,21 @@ public abbrev Known :=
         | _, _ => false
     | .imm _ => false
 
+/-- The conditional-jump comparison corresponding to a comparison `BinOp`, if any. -/
+@[expose] public def cmpOfOp : BinOp → Option Cmp
+  | .eq => some .eq | .ne => some .ne | .ult => some .ult | .ule => some .ule | _ => none
+
 /-- Simplify a binary operation to an operand when an algebraic identity applies. -/
 @[expose] public def simplifyBin (width : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option (Operand Nat) :=
   match op, lhs, rhs with
-  | .add, x, .imm 0 | .add, .imm 0, x => some x
-  | .sub, x, .imm 0 => some x
-  | .bor, x, .imm 0 | .bor, .imm 0, x => some x
-  | .bxor, x, .imm 0 | .bxor, .imm 0, x => some x
+  | .add, x, .imm 0 | .add, .imm 0, x | .sub, x, .imm 0 => some x
+  | .bor, x, .imm 0 | .bor, .imm 0, x | .bxor, x, .imm 0 | .bxor, .imm 0, x => some x
   | .shl, x, .imm 0 | .shr, x, .imm 0 | .sar, x, .imm 0 => some x
   | .shl, .imm 0, _ | .shr, .imm 0, _ | .sar, .imm 0, _ => some (.imm 0)
-  | .mul, _, .imm 0 | .mul, .imm 0, _ => some (.imm 0)
-  | .mul, x, .imm 1 | .mul, .imm 1, x => some x
-  | .mulhu, _, .imm 0 | .mulhu, .imm 0, _ => some (.imm 0)
+  | .mul, _, .imm 0 | .mul, .imm 0, _ | .mulhu, _, .imm 0 | .mulhu, .imm 0, _ => some (.imm 0)
+  | .mul, x, .imm 1 | .mul, .imm 1, x | .udiv, x, .imm 1 => some x
   | .udiv, .imm 0, _ | .urem, .imm 0, _ | .sdiv, .imm 0, _ | .srem, .imm 0, _ => some (.imm 0)
-  | .udiv, x, .imm 1 => some x
-  | .urem, _, .imm 1 => some (.imm 0)
-  | .band, _, .imm 0 | .band, .imm 0, _ => some (.imm 0)
+  | .urem, _, .imm 1 | .band, _, .imm 0 | .band, .imm 0, _ => some (.imm 0)
   | .band, x, .imm m | .band, .imm m, x =>
     if 0 < width && m % 2 ^ width == 2 ^ width - 1 then some x
     else if lhs == rhs then some lhs else none
@@ -80,111 +112,193 @@ public abbrev Known :=
   | _, _, _ => none
 
 /-- Emit a move `dst := src`, or `tick 0` when `dst` already holds `src`. -/
-@[expose] public def emitMov (known : Known) (dst : Nat) (src : Operand Nat) : Instr Nat × Known :=
-  if sameVal known dst src then (.tick 0, known)
-  else (.mov dst src, ((dst, src) :: killKnown known dst).take knownLimit)
+@[expose] public def emitMov (st : PeepState) (dst : Nat) (src : Operand Nat) :
+    Instr Nat × PeepState :=
+  if sameVal st.known dst src then (.tick 0, st)
+  else
+    let cmp? := match src with | .loc s => lookupCmp st.cmps s | .imm _ => none
+    (.mov dst src, { known := ((dst, src) :: killKnown st.known dst).take knownLimit
+                     cmps := pushCmp st.cmps dst cmp? })
 
-/-- Rewrite one instruction under `known` and produce the updated block state. -/
-@[expose] public def stepInstr (width : Nat) (known : Known) (instr : Instr Nat) : Instr Nat × Known :=
+/-- Rewrite one instruction under `st` and produce the updated block state. -/
+@[expose] public def stepInstr (width : Nat) (st : PeepState) (instr : Instr Nat) :
+    Instr Nat × PeepState :=
   match instr with
-  | .tick _ | .store .. | .storeIdx .. => (instr, known)
-  | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, [])
-  | .frameAddr dst _ | .load dst .. | .loadIdx dst .. => (instr, killKnown known dst)
-  | .mov dst src => emitMov known dst src
+  | .tick _ | .store .. | .storeIdx .. => (instr, st)
+  | .label _ | .call .. | .syscall .. | .jmp _ | .jcmp .. | .ret _ | .jnz (.imm _) _ => (instr, {})
+  | .jnz (.loc cond) l =>
+    if 0 < width then
+      match lookupCmp st.cmps cond with
+      | some (cmp, lhs, rhs) => (.jcmp cmp lhs rhs l, {})
+      | none => (instr, {})
+    else (instr, {})
+  | .frameAddr dst _ | .load dst .. | .loadIdx dst .. => (instr, st.kill dst)
+  | .mov dst src => emitMov st dst src
   | .bin dst op lhs rhs =>
     match simplifyBin width op lhs rhs with
-    | some src => emitMov known dst src
-    | none => (instr, killKnown known dst)
+    | some src => emitMov st dst src
+    | none =>
+      (instr, { known := killKnown st.known dst
+                cmps := pushCmp st.cmps dst ((cmpOfOp op).map fun c => (c, lhs, rhs)) })
 
-/-- Rewrite code forward from `known`, returning the rewritten instructions. -/
-@[expose] public def rewriteFrom (width : Nat) (known : Known) (code : List (Instr Nat)) :
+/-- Rewrite code forward from `st`, returning the rewritten instructions. -/
+@[expose] public def rewriteFrom (width : Nat) (st : PeepState) (code : List (Instr Nat)) :
     List (Instr Nat) :=
-  Opt.forwardRewrite (stepInstr width) known code
+  Opt.forwardRewrite (stepInstr width) st code
 
-/-- Run local peephole and redundant-move optimization on `code`. -/
+/-- Run the forward peephole and branch-fusion pass on `code`. -/
+@[expose] public def forwardCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+  rewriteFrom width {} code
+
+/-! ## Validated dead-definition elimination -/
+
+/-- Destination slot of a pure register-defining instruction replaceable by `mov dst 0` when dead. -/
+@[expose] public def pureDefOf : Instr Nat → Option Nat
+  | .mov dst _ | .bin dst .. | .frameAddr dst _ => some dst
+  | _ => none
+
+/-- Slots live before `pc`, empty past the end of the list. -/
+@[expose] public def liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
+  live.getD pc []
+
+/-- One backward sweep eliminating dead pure definitions while updating live sets on the fly. -/
+@[expose] public def elimDeadSweep (code : List (Instr Nat)) : List (Instr Nat) :=
+  let (_, out) :=
+    code.zipIdx.reverse.foldl
+      (fun (live, arr) (instr, pc) =>
+        let outSet := liveOutOf code live pc instr
+        if let some dst := pureDefOf instr then
+          if !outSet.contains dst then (live.set! pc outSet, arr.set! pc (.mov dst (.imm 0)))
+          else (live.set! pc (unionSorted (usesOf instr) (outSet.filter (!· == dst))), arr)
+        else
+          let kept := outSet.filter fun x => !(defsOf instr).contains x
+          (live.set! pc (unionSorted (usesOf instr) kept), arr))
+      ((liveness code).toArray, code.toArray)
+  out.toList
+
+/-- Iterate dead-definition sweeps up to `fuel` times until fixpoint. -/
+@[expose] public def elimDeadIter : Nat → List (Instr Nat) → List (Instr Nat)
+  | 0, code => code
+  | fuel + 1, code =>
+    let next := elimDeadSweep code
+    if next == code then code else elimDeadIter fuel next
+
+/-- Validate that `code'` replaces only dead pure definitions of `code` by `mov dst 0`, witnessed
+by the liveness sets `live`. -/
+@[expose] public def checkDeadDefs (code code' : List (Instr Nat)) (live : List (List Nat)) : Bool :=
+  code'.length == code.length &&
+    code.zipIdx.all fun (instr, pc) =>
+      let here := liveAt live pc
+      match code'[pc]? with
+      | some instr' =>
+        if instr' == instr then
+          (usesOf instr).all here.contains &&
+            (successors code pc instr).all fun q =>
+              (liveAt live q).all fun x => (defsOf instr).contains x || here.contains x
+        else
+          match pureDefOf instr with
+          | some dst =>
+            instr' == .mov dst (.imm 0) &&
+              !(liveAt live (pc + 1)).contains dst && (liveAt live (pc + 1)).all here.contains
+          | none => false
+      | none => false
+
+/-- Eliminate dead pure definitions from `code` when validated by `checkDeadDefs`. -/
+@[expose] public def dropDeadDefs (code : List (Instr Nat)) : List (Instr Nat) :=
+  let code' := elimDeadIter 4 code
+  if checkDeadDefs code code' (liveness code') then code' else code
+
+/-- Run local peephole, branch fusion, and dead-definition elimination on `code`. -/
 @[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
-  rewriteFrom width [] code
+  dropDeadDefs (forwardCode width code)
 
-/-- The `Known` state computed at instruction index `pc` starting from `known`. -/
-@[expose] public def stateAt (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat) :
-    Known :=
-  Opt.forwardStateAt (stepInstr width) known code pc
+/-! ## Forward-pass structure and soundness -/
 
-/-! ## Code structure lemmas -/
-
-private theorem labelOf_emitMov (known : Known) (dst : Nat) (src : Operand Nat) :
-    labelOf (emitMov known dst src).1 = none := by
+private theorem labelOf_emitMov (st : PeepState) (dst : Nat) (src : Operand Nat) :
+    labelOf (emitMov st dst src).1 = none := by
   simp only [emitMov]; split <;> rfl
 
-public theorem labelOf_stepInstr (width : Nat) (known : Known) (instr : Instr Nat) :
-    labelOf (stepInstr width known instr).1 = labelOf instr := by
+public theorem labelOf_stepInstr (width : Nat) (st : PeepState) (instr : Instr Nat) :
+    labelOf (stepInstr width st instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr]
-  · exact labelOf_emitMov known _ _
-  · split
-    · exact labelOf_emitMov known _ _
+  · exact labelOf_emitMov st _ _
+  · split; exact labelOf_emitMov st _ _; rfl
+  · rename_i cond _; cases cond
+    · simp only; split; (split <;> rfl); rfl
     · rfl
   all_goals rfl
 
-public theorem rewriteFrom_get (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
-    (instr : Instr Nat) (h : code[pc]? = some instr) :
-    (rewriteFrom width known code)[pc]? =
-      some (stepInstr width (stateAt width known code pc) instr).1 :=
-  Opt.forwardRewrite_get (stepInstr width) known code pc instr h
-
-public theorem rewriteFrom_labels (width : Nat) (known : Known) (code : List (Instr Nat)) :
-    (rewriteFrom width known code).map labelOf = code.map labelOf :=
-  Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) known code
-
-public theorem rewriteFrom_findLabel (width : Nat) (known : Known) (code : List (Instr Nat)) (l : Nat) :
-    findLabel (rewriteFrom width known code) l = findLabel code l :=
-  findLabel_congr (rewriteFrom_labels width known code) l
-
-public theorem stateAt_succ (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
-    (instr : Instr Nat) (h : code[pc]? = some instr) :
-    stateAt width known code (pc + 1) =
-      (stepInstr width (stateAt width known code pc) instr).2 :=
-  Opt.forwardStateAt_succ (stepInstr width) known code pc instr h
-
-/-! ## Soundness -/
+public theorem rewriteFrom_findLabel (width : Nat) (st : PeepState) (code : List (Instr Nat)) (l : Nat) :
+    findLabel (rewriteFrom width st code) l = findLabel code l :=
+  findLabel_congr (Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) st code) l
 
 /-- Every tracked equality `(dst, op)` holds under `vals`. -/
 public def KnownHold {width : Nat} (vals : Nat → Word width) (known : Known) : Prop :=
   ∀ p ∈ known, vals p.1 = Operand.eval vals p.2
 
-private theorem lookupKnown_mem {known : Known} {s : Nat} {op : Operand Nat}
-    (h : lookupKnown known s = some op) : (s, op) ∈ known := by
-  simp only [lookupKnown, Option.map_eq_some_iff] at h
-  obtain ⟨⟨s', op'⟩, hfind, rfl⟩ := h
-  have : s' = s := by simpa using List.find?_some hfind
-  exact this ▸ List.mem_of_find?_eq_some hfind
+/-- Every tracked comparison `(dst, cmp, lhs, rhs)` holds as a 0/1 word under `vals`. -/
+public def CmpHold {width : Nat} (vals : Nat → Word width) (cmps : Cmps) : Prop :=
+  ∀ p ∈ cmps, vals p.1 = if p.2.1.eval (Operand.eval vals p.2.2.1) (Operand.eval vals p.2.2.2) then 1 else 0
+
+/-- Combined block invariant for `PeepState`. -/
+public structure StateHold {width : Nat} (vals : Nat → Word width) (st : PeepState) : Prop where
+  /-- tracked equalities hold -/
+  known : KnownHold vals st.known
+  /-- tracked comparisons hold -/
+  cmps : CmpHold vals st.cmps
+
+private theorem lookup_mem {α : Type} {m : List (Nat × α)} {s : Nat} {v : α}
+    (h : (m.find? (·.1 == s)).map (·.2) = some v) : (s, v) ∈ m := by
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨⟨s', v'⟩, hfind, rfl⟩ := h
+  exact (by simpa using List.find?_some hfind : s' = s) ▸ List.mem_of_find?_eq_some hfind
+
+private theorem eval_setVal_ne {width : Nat} (vals : Nat → Word width) {dst : Nat} (v : Word width)
+    {op : Operand Nat} (hne : op ≠ .loc dst) :
+    Operand.eval (setVal vals dst v) op = Operand.eval vals op := by
+  cases op with | imm _ => rfl | loc s => exact ite_eq_right fun h => hne (by rw [h])
 
 public theorem KnownHold.kill {width : Nat} {vals : Nat → Word width} {known : Known}
     (hold : KnownHold vals known) (dst : Nat) (v : Word width) :
-    KnownHold (setVal vals dst v) (killKnown known dst) := by
-  intro p hp
+    KnownHold (setVal vals dst v) (killKnown known dst) := fun p hp => by
   simp only [killKnown, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hp
-  have h1 : setVal vals dst v p.1 = vals p.1 := ite_eq_right hp.2.1
-  have h2 : Operand.eval (setVal vals dst v) p.2 = Operand.eval vals p.2 := by
-    cases hp2 : p.2 with
-    | imm _ => rfl
-    | loc s =>
-      have hs : s ≠ dst := fun h => hp.2.2 (by rw [hp2, h])
-      exact ite_eq_right hs
-  rw [h1, h2]
+  simp only [setVal, hp.2.1, ↓reduceIte, eval_setVal_ne vals v hp.2.2]; exact hold p hp.1
+
+private theorem CmpHold.kill {width : Nat} {vals : Nat → Word width} {cmps : Cmps}
+    (hold : CmpHold vals cmps) (dst : Nat) (v : Word width) :
+    CmpHold (setVal vals dst v) (killCmps cmps dst) := fun p hp => by
+  simp only [killCmps, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hp
+  simp only [setVal, hp.2.1.1, ↓reduceIte, eval_setVal_ne vals v hp.2.1.2, eval_setVal_ne vals v hp.2.2]
   exact hold p hp.1
+
+private theorem CmpHold.push {width : Nat} {vals : Nat → Word width} {cmps : Cmps}
+    (hold : CmpHold vals cmps) (dst : Nat) (val : Word width)
+    (cmp? : Option (Cmp × Operand Nat × Operand Nat))
+    (hcmp : ∀ c l r, cmp? = some (c, l, r) →
+      val = if c.eval (Operand.eval vals l) (Operand.eval vals r) then 1 else 0) :
+    CmpHold (setVal vals dst val) (pushCmp cmps dst cmp?) := by
+  have hkill := hold.kill dst val
+  cases ho : cmp? with
+  | none => simpa [pushCmp, ho] using hkill
+  | some p =>
+    rcases p with ⟨c, l, r⟩
+    simp only [pushCmp]; split
+    · rename_i hne; simp only [Bool.and_eq_true, bne_iff_ne] at hne
+      intro q hq
+      rcases List.mem_cons.mp (List.mem_of_mem_take hq) with rfl | hq'
+      · dsimp only; rw [eval_setVal_ne _ _ hne.1, eval_setVal_ne _ _ hne.2]
+        simpa [setVal] using hcmp c l r ho
+      · exact hkill q hq'
+    · exact hkill
 
 public theorem KnownHold.push {width : Nat} {vals : Nat → Word width} {known : Known}
     (hold : KnownHold vals known) (dst : Nat) (src : Operand Nat) :
     KnownHold (setVal vals dst (Operand.eval vals src))
-      (((dst, src) :: killKnown known dst).take knownLimit) := by
-  intro p hp
+      (((dst, src) :: killKnown known dst).take knownLimit) := fun p hp => by
   rcases List.mem_cons.mp (List.mem_of_mem_take hp) with rfl | hp'
   · cases src with
     | imm _ => simp [setVal, Operand.eval]
-    | loc s =>
-      by_cases hsd : s = dst
-      · subst hsd; simp [setVal, Operand.eval]
-      · simp [setVal, Operand.eval, hsd]
+    | loc s => by_cases hsd : s = dst <;> simp [setVal, Operand.eval, hsd]
   · exact hold.kill dst (Operand.eval vals src) p hp'
 
 private theorem sameVal_eq {width : Nat} {vals : Nat → Word width} {known : Known}
@@ -193,36 +307,28 @@ private theorem sameVal_eq {width : Nat} {vals : Nat → Word width} {known : Kn
   simp only [sameVal, Bool.or_eq_true, beq_iff_eq] at h
   rcases h with ((rfl | hdst) | hmatch)
   · rfl
-  · exact (hold (dst, src) (lookupKnown_mem hdst)).symm
+  · exact (hold (dst, src) (lookup_mem hdst)).symm
   · cases src with
     | imm _ => simp at hmatch
     | loc s =>
       simp only [Bool.or_eq_true, beq_iff_eq] at hmatch
       rcases hmatch with hs | hboth
-      · exact hold (s, .loc dst) (lookupKnown_mem hs)
+      · exact hold (s, .loc dst) (lookup_mem hs)
       · split at hboth <;> try contradiction
-        rename_i a b ha hb
-        simp only [beq_iff_eq] at hboth
-        subst hboth
-        have h1 := hold (dst, a) (lookupKnown_mem ha)
-        have h2 := hold (s, a) (lookupKnown_mem hb)
-        exact h2.trans h1.symm
+        rename_i a b ha hb; simp only [beq_iff_eq] at hboth; subst hboth
+        exact (hold (s, a) (lookup_mem hb)).trans (hold (dst, a) (lookup_mem ha)).symm
 
 private theorem setVal_self {width : Nat} (vals : Nat → Word width) (dst : Nat) :
     setVal vals dst (vals dst) = vals := by
-  funext k
-  simp only [setVal]
-  split <;> simp_all
+  funext k; simp only [setVal]; split <;> simp_all
 
 private theorem bitvec_ofNat_allOnes {width m : Nat} (_hw : 0 < width)
     (hm : m % 2 ^ width = 2 ^ width - 1) : BitVec.ofNat width m = BitVec.allOnes width := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_ofNat, hm, BitVec.toNat_allOnes]
+  apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_ofNat, hm, BitVec.toNat_allOnes]
 
 private theorem bitvec_ofNat_allOnes_self (width : Nat) (hw : 0 < width) :
     BitVec.allOnes width = BitVec.ofNat width (2 ^ width - 1) :=
-  (bitvec_ofNat_allOnes hw
-      (Nat.mod_eq_of_lt (Nat.sub_lt (Nat.two_pow_pos width) Nat.zero_lt_one))).symm
+  (bitvec_ofNat_allOnes hw (Nat.mod_eq_of_lt (Nat.sub_lt (Nat.two_pow_pos width) Nat.zero_lt_one))).symm
 
 private theorem simplifyBin_mask_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     {lhs rhs res : Operand Nat} (hop : op = .band ∨ op = .bor)
@@ -232,88 +338,53 @@ private theorem simplifyBin_mask_eval {width : Nat} (vals : Nat → Word width) 
       (if 0 < width && m % 2 ^ width == 2 ^ width - 1 then some out
        else if lhs == rhs then some lhs else none) = some res →
       (0 < width ∧ m % 2 ^ width = 2 ^ width - 1 ∧ res = out) ∨
-        (Operand.eval vals lhs = Operand.eval vals rhs ∧ res = lhs) := by
-    intro m out ho
+        (Operand.eval vals lhs = Operand.eval vals rhs ∧ res = lhs) := fun ho => by
     split at ho
     · rename_i hm; simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
       cases ho; exact .inl ⟨hm.1, hm.2, rfl⟩
     · split at ho <;> cases ho
       rename_i heq; simp only [beq_iff_eq] at heq; exact .inr ⟨congrArg _ heq, rfl⟩
-  rcases hop with rfl | rfl <;> simp only [simplifyBin] at h
-  · rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h
-    · split at h <;> cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-      simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
-      · simp only [BinOp.eval, heq]; simp
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
-      · simp only [BinOp.eval, heq]; simp
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
-      · simp only [BinOp.eval, heq]; simp
-  · rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h
-    · split at h <;> cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-      simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.or_allOnes]
-        exact bitvec_ofNat_allOnes_self width h1
-      · simp only [BinOp.eval, heq]; simp
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.allOnes_or]
-        exact bitvec_ofNat_allOnes_self width h1
-      · simp only [BinOp.eval, heq]; simp
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
-      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.or_allOnes]
-        exact bitvec_ofNat_allOnes_self width h1
-      · simp only [BinOp.eval, heq]; simp
+  rcases hop with rfl | rfl <;> simp only [simplifyBin] at h <;>
+    (rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h) <;>
+    first
+    | (cases h; simp [BinOp.eval, Operand.eval])
+    | (split at h <;> cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq];
+       simp [BinOp.eval, Operand.eval])
+    | (rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+       · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
+         first | (simp; done) | (rw [BitVec.or_allOnes]; exact bitvec_ofNat_allOnes_self width h1)
+               | (rw [BitVec.allOnes_or]; exact bitvec_ofNat_allOnes_self width h1)
+       · simp only [BinOp.eval, heq]; simp)
 
 public theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     {lhs rhs res : Operand Nat} (h : simplifyBin width op lhs rhs = some res) :
     BinOp.eval op (Operand.eval vals lhs) (Operand.eval vals rhs) = Operand.eval vals res := by
   have hSelf : ∀ {out : Operand Nat},
       (if lhs == rhs then some out else none) = some res →
-      Operand.eval vals lhs = Operand.eval vals rhs ∧ res = out := by
-    intro out ho; split at ho <;> cases ho
-    rename_i heq; simp only [beq_iff_eq] at heq; exact ⟨congrArg _ heq, rfl⟩
+      Operand.eval vals lhs = Operand.eval vals rhs ∧ res = out := fun ho => by
+    split at ho <;> cases ho; rename_i heq; simp only [beq_iff_eq] at heq; exact ⟨congrArg _ heq, rfl⟩
   cases op
   case band => exact simplifyBin_mask_eval vals (.inl rfl) h
   case bor => exact simplifyBin_mask_eval vals (.inr rfl) h
   case rol32 => simp [simplifyBin] at h
   case eq | ule | sle | ne | ult | slt =>
-    simp only [simplifyBin] at h
-    obtain ⟨heq, rfl⟩ := hSelf h
+    simp only [simplifyBin] at h; obtain ⟨heq, rfl⟩ := hSelf h
     simp only [BinOp.eval, heq]; simp [Operand.eval, BitVec.sle, BitVec.slt]
   case sdiv | srem =>
-    simp only [simplifyBin] at h
-    rcases lhs with _ | (_ | _) <;> cases h
-    simp [BinOp.eval, Operand.eval]
+    simp only [simplifyBin] at h; rcases lhs with _ | (_ | _) <;> cases h; simp [BinOp.eval, Operand.eval]
   case sub =>
     simp only [simplifyBin] at h
-    rcases rhs with _ | (_ | _) <;> simp only at h
-    · obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval]
-    · cases h; simp [BinOp.eval, Operand.eval]
-    · obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval]
+    rcases rhs with _ | (_ | _) <;> simp only at h <;>
+      first | (cases h; simp [BinOp.eval, Operand.eval])
+            | (obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval])
   case bxor =>
     simp only [simplifyBin] at h
     rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h <;>
-      first
-      | (cases h; simp [BinOp.eval, Operand.eval])
-      | (obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval])
+      first | (cases h; simp [BinOp.eval, Operand.eval])
+            | (obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval])
   case add | shl | shr | sar | mulhu =>
     simp only [simplifyBin] at h
-    rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> cases h <;>
-      simp [BinOp.eval, Operand.eval]
+    rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> cases h <;> simp [BinOp.eval, Operand.eval]
   case mul | udiv | urem =>
     simp only [simplifyBin] at h
     rcases lhs with _ | (_ | _ | _) <;> rcases rhs with _ | (_ | _ | _) <;> cases h <;>
@@ -321,43 +392,56 @@ public theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : 
        try (rintro rfl; exact Subsingleton.elim _ _);
        try (by_cases hw : width = 0; (subst hw; exact Subsingleton.elim _ _); simp [hw]))
 
+private theorem cmpOfOp_eval {width : Nat} {op : BinOp} {cmp : Cmp} (h : cmpOfOp op = some cmp)
+    (a b : Word width) : BinOp.eval op a b = if cmp.eval a b then 1 else 0 := by
+  cases op <;> cases h <;> simp [BinOp.eval, Cmp.eval]
+
+private theorem cmp_ite_ne_zero {width : Nat} (hw : 0 < width) (b : Bool) :
+    ((if b then (1 : Word width) else 0) ≠ 0) ↔ b = true := by
+  cases b with
+  | false => simp
+  | true =>
+    have h10 : (1 : Word width) ≠ 0 := fun heq => by
+      have ht : (1 : Word width).toNat = (0 : Word width).toNat := congrArg BitVec.toNat heq
+      simp [Nat.mod_eq_of_lt (Nat.one_lt_two_pow (by omega : width ≠ 0))] at ht
+    simp only [ite_true, iff_true]; exact h10
+
 private theorem step_emitMov {width : Nat} (setting : Setting Nat width)
-    (code code' : List (Instr Nat)) (state : State Nat width) (known : Known)
-    (hold : KnownHold state.vals known) (_hlabels : ∀ l, findLabel code' l = findLabel code l)
-    {dst : Nat} {src : Operand Nat} (hget' : code'[state.pc]? = some (emitMov known dst src).1) :
+    (code' : List (Instr Nat)) (state : State Nat width) (st : PeepState)
+    (hold : StateHold state.vals st) {dst : Nat} {src : Operand Nat}
+    (hget' : code'[state.pc]? = some (emitMov st dst src).1) :
     step setting code' state =
         some (state.next (setVal state.vals dst (Operand.eval state.vals src))) ∧
-      KnownHold (setVal state.vals dst (Operand.eval state.vals src))
-        (emitMov known dst src).2 := by
-  simp only [emitMov] at hget' ⊢
-  split
-  · rename_i hsame
-    simp only [hsame, ↓reduceIte] at hget'
-    have heq := sameVal_eq hold hsame
+      StateHold (setVal state.vals dst (Operand.eval state.vals src))
+        (emitMov st dst src).2 := by
+  simp only [emitMov] at hget' ⊢; split
+  · rename_i hsame; simp only [hsame, ↓reduceIte] at hget'
+    have heq := sameVal_eq hold.known hsame
     rw [step_tick setting hget']
-    refine ⟨?_, ?_⟩
-    · simp only [State.next, Nat.add_zero, heq, setVal_self]
-    · simpa [heq, setVal_self] using hold
-  · rename_i hsame
-    simp only [hsame, Bool.false_eq_true, ↓reduceIte] at hget'
+    exact ⟨by simp only [State.next, Nat.add_zero, heq, setVal_self], by simpa [heq, setVal_self] using hold⟩
+  · rename_i hsame; simp only [hsame, Bool.false_eq_true, ↓reduceIte] at hget'
     rw [step_mov setting hget']
-    exact ⟨rfl, hold.push dst src⟩
+    refine ⟨rfl, hold.known.push dst src, hold.cmps.push dst _ _ fun c l r hc => ?_⟩
+    cases src with
+    | imm _ => simp at hc
+    | loc s => exact hold.cmps (s, c, l, r) (lookup_mem hc)
 
 public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' : List (Instr Nat))
-    (state : State Nat width) (known : Known) (hold : KnownHold state.vals known)
+    (state : State Nat width) (st : PeepState) (hold : StateHold state.vals st)
     (hlabels : ∀ l, findLabel code' l = findLabel code l) {instr : Instr Nat}
     (hget : code[state.pc]? = some instr)
-    (hget' : code'[state.pc]? = some (stepInstr width known instr).1) :
+    (hget' : code'[state.pc]? = some (stepInstr width st instr).1) :
     step setting code' state = step setting code state ∧
       ∀ next,
         step setting code state = some (.running next) →
           (∃ l, code[next.pc]? = some (.label l)) ∨
-            (next.pc = state.pc + 1 ∧ KnownHold next.vals (stepInstr width known instr).2) := by
-  have hEmpty : ∀ {vals : Nat → Word width}, KnownHold vals [] := fun _ hm => nomatch hm
+            (next.pc = state.pc + 1 ∧ StateHold next.vals (stepInstr width st instr).2) := by
+  have hEmpty : ∀ {vals : Nat → Word width}, StateHold vals {} :=
+    ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
   cases instr with
   | mov dst src =>
     simp only [stepInstr] at hget' ⊢
-    obtain ⟨hstep, hhold⟩ := step_emitMov setting code code' state known hold hlabels hget'
+    obtain ⟨hstep, hhold⟩ := step_emitMov setting code' state st hold hget'
     refine ⟨by rw [step_mov setting hget, hstep], fun next h => ?_⟩
     rw [step_mov setting hget] at h; cases h; exact .inr ⟨rfl, hhold⟩
   | bin dst op lhs rhs =>
@@ -366,57 +450,410 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
     | none =>
       simp only [hsim] at hget'
       refine ⟨by rw [step_bin setting hget, step_bin setting hget'], fun next h => ?_⟩
-      rw [step_bin setting hget] at h; cases h; exact .inr ⟨rfl, hold.kill dst _⟩
+      rw [step_bin setting hget] at h; cases h
+      refine .inr ⟨rfl, hold.known.kill dst _, hold.cmps.push dst _ _ fun c l r hc => ?_⟩
+      obtain ⟨c', hc', heq⟩ := Option.map_eq_some_iff.mp hc
+      cases heq; exact cmpOfOp_eval hc' _ _
     | some res =>
       simp only [hsim] at hget'
-      obtain ⟨hstep, hhold⟩ := step_emitMov setting code code' state known hold hlabels hget'
-      refine ⟨?_, fun next h => ?_⟩
-      · rw [step_bin setting hget, hstep, simplifyBin_eval state.vals hsim]
-      · rw [step_bin setting hget] at h; cases h
-        rw [simplifyBin_eval state.vals hsim]
-        exact .inr ⟨rfl, hhold⟩
+      obtain ⟨hstep, hhold⟩ := step_emitMov setting code' state st hold hget'
+      refine ⟨by rw [step_bin setting hget, hstep, simplifyBin_eval state.vals hsim], fun next h => ?_⟩
+      rw [step_bin setting hget] at h; cases h; rw [simplifyBin_eval state.vals hsim]; exact .inr ⟨rfl, hhold⟩
+  | jnz cond l =>
+    cases cond with
+    | imm _ => exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
+    | loc c =>
+      simp only [stepInstr] at hget' ⊢
+      by_cases hw : 0 < width
+      · simp only [hw, ↓reduceIte] at hget' ⊢
+        cases hlk : lookupCmp st.cmps c with
+        | none => simp only [hlk] at hget'; exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
+        | some p =>
+          rcases p with ⟨cmp, lhs, rhs⟩; simp only [hlk] at hget'
+          have hcond : (Operand.eval state.vals (.loc c) ≠ 0) ↔
+              cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) = true := by
+            simp only [Operand.eval, hold.cmps (c, cmp, lhs, rhs) (lookup_mem hlk)]
+            exact cmp_ite_ne_zero hw _
+          have hstep : step setting code' state = step setting code state := by
+            rw [step_jcmp setting hget', step_jnz setting hget]
+            by_cases hb : cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) = true
+            · rw [ite_eq_left hb, ite_eq_left (hcond.mpr hb)]; simp [State.jump, hlabels]
+            · rw [ite_eq_right hb, ite_eq_right fun h => hb (hcond.mp h)]
+          exact ⟨hstep, fun next h => by
+            rcases step_pc setting h with hpc | ⟨l', hfind⟩
+            · exact .inr ⟨hpc, hEmpty⟩
+            · exact .inl ⟨l', findLabel_get hfind⟩⟩
+      · simp only [hw, ↓reduceIte] at hget' ⊢
+        exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
   | frameAddr dst _ | load dst _ _ _ | loadIdx dst _ _ _ _ _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       first
       | (rw [step_frameAddr setting hget] at h; cases h)
       | (rw [step_load setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h)
       | (rw [step_loadIdx setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h)
-      exact hold.kill dst _
+      exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
   | tick _ | store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       first
       | (rw [step_tick setting hget] at h; cases h; exact hold)
       | (rw [step_store setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
       | (rw [step_storeIdx setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
-  | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jnz _ _ | jcmp _ _ _ _ | ret _ =>
+  | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jcmp _ _ _ _ | ret _ =>
     exact Opt.step_unchanged_empty hlabels hget hget' fun _ => hEmpty
 
-/-- The active `Known` state before `pc`, resetting to empty at any label. -/
-@[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : Known :=
-  Opt.forwardActiveState [] (stepInstr width) code pc
-
-public theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
-    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
-      KnownHold state.vals (activeState width code state.pc) →
-        runSteps setting code steps (.running state) = some cfg →
-        runSteps setting (rewriteFrom width [] code) steps (.running state) = some cfg :=
-  Opt.runSteps_forwardRewrite (fun st k => KnownHold st.vals k) [] (fun _ _ hm => nomatch hm)
-    (stepInstr width) (fun _ _ => rfl) setting code
-    fun state k _instr hold hget hget' =>
-      step_stepInstr setting code (rewriteFrom width [] code) state k hold
-        (rewriteFrom_findLabel width [] code) hget hget'
-
-/-- **What a function returns, it returns after local peephole optimization.** -/
-public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
-    Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) :=
-  Opt.forwardRewrite_keeps (fun st k => KnownHold st.vals k) [] (fun _ _ hm => nomatch hm)
+/-- Forward peephole and branch fusion preserves function behavior. -/
+public theorem forwardCode_keeps (width : Nat) (fn : Fn Nat) :
+    Opt.Keeps width fn (Opt.withCode fn (forwardCode width fn.code)) :=
+  Opt.forwardRewrite_keeps (fun st k => StateHold st.vals k) {}
+    (fun _ => ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩)
     (stepInstr width) (fun _ _ => rfl)
     (fun setting code state k _instr hold hget hget' =>
-      step_stepInstr setting code (rewriteFrom width [] code) state k hold
-        (rewriteFrom_findLabel width [] code) hget hget')
+      step_stepInstr setting code (rewriteFrom width {} code) state k hold
+        (rewriteFrom_findLabel width {} code) hget hget')
     fn
 
-/-- The verified optimiser pass for local peephole and redundant-move optimization. -/
+/-! ## Soundness of `dropDeadDefs` -/
+
+private structure LiveAgree {width : Nat} (live : List (List Nat)) (old new : State Nat width) : Prop where
+  pc : new.pc = old.pc
+  mem : new.mem = old.mem
+  world : new.world = old.world
+  cost : new.cost = old.cost
+  calls : new.calls = old.calls
+  vals : ∀ x ∈ liveAt live old.pc, new.vals x = old.vals x
+
+private def CfgAgree {width : Nat} (live : List (List Nat)) : Config Nat width → Config Nat width → Prop
+  | .running o', .running n' => LiveAgree live o' n'
+  | .returned out, .returned out' => out' = out
+  | _, _ => False
+
+private theorem eval_of_live {width : Nat} {v1 v2 : Nat → Word width} {here : List Nat}
+    (h : ∀ x ∈ here, v2 x = v1 x) {op : Operand Nat}
+    (hu : ∀ x ∈ operandLocs op, x ∈ here) : Operand.eval v2 op = Operand.eval v1 op := by
+  cases op with | imm _ => rfl | loc s => exact h s (hu s (List.mem_singleton.mpr rfl))
+
+private theorem evalList_of_live {width : Nat} {v1 v2 : Nat → Word width} {here : List Nat}
+    (h : ∀ x ∈ here, v2 x = v1 x) {ops : List (Operand Nat)}
+    (hu : ∀ x ∈ ops.flatMap operandLocs, x ∈ here) :
+    Operand.evalList v2 ops = Operand.evalList v1 ops := by
+  induction ops with
+  | nil => rfl
+  | cons op rest ih =>
+    simp only [Operand.evalList, List.map_cons, List.cons.injEq]
+    exact ⟨eval_of_live h fun x hx => hu x (List.mem_flatMap.mpr ⟨op, .head _, hx⟩),
+      ih fun x hx => hu x (let ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hx; List.mem_flatMap.mpr ⟨o, .tail _ ho, hxo⟩)⟩
+
+private theorem setVals_isSome {width : Nat} {v1 v2 v1' : Nat → Word width}
+    {dsts : List Nat} {rs : List (Word width)} (h1 : setVals v1 dsts rs = some v1') :
+    ∃ v2', setVals v2 dsts rs = some v2' := by
+  induction dsts generalizing v1 v2 rs with
+  | nil => cases rs <;> simp [setVals] at h1 ⊢
+  | cons _ _ ih => cases rs with | nil => simp [setVals] at h1 | cons _ _ => exact ih h1
+
+private theorem setVals_agree {width : Nat} {v1 v2 v1' v2' : Nat → Word width}
+    {dsts : List Nat} {rs : List (Word width)} {x : Nat}
+    (h1 : setVals v1 dsts rs = some v1') (h2 : setVals v2 dsts rs = some v2')
+    (hx : x ∈ dsts ∨ v2 x = v1 x) : v2' x = v1' x := by
+  induction dsts generalizing v1 v2 rs with
+  | nil => cases rs <;> simp [setVals] at h1 h2; subst h1 h2; exact hx.resolve_left (by simp)
+  | cons d _ ih =>
+    cases rs with
+    | nil => simp [setVals] at h1
+    | cons _ _ =>
+      by_cases hxd : x = d
+      · exact ih h1 h2 (.inr (by simp [setVal, hxd]))
+      · exact ih h1 h2 (hx.elim (fun hm => .inl ((List.mem_cons.mp hm).resolve_left hxd))
+          (fun heq => .inr (by simp [setVal, hxd, heq])))
+
+/-- Extract the per-index check established by `checkDeadDefs` at `(pc, instr)`. -/
+private theorem checkDeadDefs_at {code code' : List (Instr Nat)} {live : List (List Nat)}
+    (ok : checkDeadDefs code code' live = true) {pc : Nat} {instr : Instr Nat}
+    (hc : code[pc]? = some instr) :
+    ∃ instr', code'[pc]? = some instr' ∧
+      ((instr' = instr ∧
+          (∀ x ∈ usesOf instr, (liveAt live pc).contains x = true) ∧
+          (∀ q ∈ successors code pc instr, ∀ x ∈ liveAt live q,
+            ((defsOf instr).contains x || (liveAt live pc).contains x) = true)) ∨
+        (∃ dst, instr' = .mov dst (.imm 0) ∧ pureDefOf instr = some dst ∧
+          (liveAt live (pc + 1)).contains dst = false ∧
+          (∀ x ∈ liveAt live (pc + 1), (liveAt live pc).contains x = true))) := by
+  simp only [checkDeadDefs, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ok
+  have hpc := ok.2 (instr, pc) (by
+    simp only [List.mem_iff_getElem?, List.getElem?_zipIdx, Option.map_eq_some_iff, Prod.mk.injEq]
+    exact ⟨pc, instr, hc, rfl, by simp⟩)
+  cases hc' : code'[pc]? with
+  | none => simp [hc'] at hpc
+  | some instr' =>
+    refine ⟨instr', rfl, ?_⟩; simp only [hc'] at hpc
+    by_cases heq : instr' = instr
+    · subst heq; simp only [↓reduceIte, Bool.and_eq_true, List.all_eq_true] at hpc
+      exact .inl ⟨rfl, hpc.1, hpc.2⟩
+    · simp only [heq, ↓reduceIte] at hpc
+      cases hpd : pureDefOf instr with
+      | none => simp [hpd] at hpc
+      | some dst =>
+        rw [hpd] at hpc; dsimp only at hpc
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.all_eq_true] at hpc
+        exact .inr ⟨dst, hpc.1.1, rfl, hpc.1.2, hpc.2⟩
+
+private theorem checkDeadDefs_labels {code code' : List (Instr Nat)} {live : List (List Nat)}
+    (ok : checkDeadDefs code code' live = true) : code'.map labelOf = code.map labelOf := by
+  have hlen : code'.length = code.length := by
+    simp only [checkDeadDefs, Bool.and_eq_true, beq_iff_eq] at ok; exact ok.1
+  apply List.ext_getElem?; intro pc; simp only [List.getElem?_map]
+  cases hc : code[pc]? with
+  | none =>
+    have hge : code'.length ≤ pc := by rw [hlen]; exact List.getElem?_eq_none_iff.mp hc
+    rw [List.getElem?_eq_none hge]
+  | some instr =>
+    obtain ⟨instr', hc', ⟨rfl, _, _⟩ | ⟨dst, rfl, hpd, _, _⟩⟩ := checkDeadDefs_at ok hc
+    · rw [hc']
+    · rw [hc']; cases instr <;> first | rfl | simp [pureDefOf] at hpd
+
+/-- Shared helper for `call` and `syscall` in `step_deadDefs_kept`. -/
+private theorem step_deadDefs_effect {width : Nat} {live : List (List Nat)}
+    {old new : State Nat width} (agree : LiveAgree live old new)
+    {base1 base2 v1' : Nat → Word width} {dsts : List Nat} {rs : List (Word width)}
+    {mem' : Memory} {world' : World} {step' : Option (Config Nat width)}
+    (hv1' : setVals base1 dsts rs = some v1')
+    (hstep' : ∀ v2', setVals base2 dsts rs = some v2' →
+      step' = some (.running { pc := new.pc + 1, vals := v2', mem := mem', world := world', cost := new.cost, calls := new.calls + 1 }))
+    (hbase : ∀ x ∈ liveAt live (old.pc + 1), x ∉ dsts → base2 x = base1 x) :
+    ∃ cfg', step' = some cfg' ∧
+      CfgAgree live (.running { old with pc := old.pc + 1, vals := v1', mem := mem', world := world', calls := old.calls + 1 }) cfg' := by
+  obtain ⟨v2', hv2'⟩ := setVals_isSome (v2 := base2) hv1'
+  exact ⟨_, hstep' v2' hv2',
+    ⟨by simp [agree.pc], rfl, rfl, agree.cost, by simp [agree.calls], fun x hx =>
+      setVals_agree hv1' hv2' (by by_cases hd : x ∈ dsts; exact .inl hd; exact .inr (hbase x hx hd))⟩⟩
+
+/-- Helper for `step_deadDefs_kept` covering `mov`, `bin`, `frameAddr`, `load`, `loadIdx`,
+`store`, `storeIdx`, `label`, and `tick`. -/
+private theorem step_deadDefs_straight {width : Nat} (setting : Setting Nat width)
+    {code code' : List (Instr Nat)} {live : List (List Nat)} {old new : State Nat width}
+    (agree : LiveAgree live old new) {instr : Instr Nat} {cfg : Config Nat width}
+    (hi : code[old.pc]? = some instr) (hj : code'[new.pc]? = some instr)
+    (huse : ∀ op, (∀ x ∈ operandLocs op, x ∈ usesOf instr) →
+      Operand.eval new.vals op = Operand.eval old.vals op)
+    (hlive : ∀ {q : Nat}, q ∈ successors code old.pc instr → ∀ {v1 v2 : Nat → Word width},
+      (∀ x ∈ liveAt live q, x ∈ defsOf instr → v2 x = v1 x) →
+      (∀ x ∈ liveAt live q, x ∉ defsOf instr → v2 x = new.vals x ∧ v1 x = old.vals x) →
+      ∀ x ∈ liveAt live q, v2 x = v1 x)
+    (hstep : step setting code old = some cfg)
+    (hstraight : match instr with
+      | .mov .. | .bin .. | .frameAddr .. | .load .. | .loadIdx ..
+      | .store .. | .storeIdx .. | .label _ | .tick _ => True
+      | _ => False) :
+    ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := by
+  have hset1 : ∀ {dst : Nat} {val : Word width}, defsOf instr = [dst] →
+      step setting code' new = some (new.next (setVal new.vals dst val)) →
+      old.next (setVal old.vals dst val) = cfg →
+      ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := fun hdefs hs' hcfg => by
+    subst hcfg
+    refine ⟨new.next (setVal new.vals _ _), hs',
+      ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls,
+        hlive (by cases instr <;> simp_all [successors, defsOf])
+          (fun _ _ hd => by rw [hdefs, List.mem_singleton] at hd; simp [setVal, hd])
+          (fun _ _ hd => by rw [hdefs, List.mem_singleton] at hd; simp [setVal, hd])⟩⟩
+  have hkeep : ∀ {m' c'}, defsOf instr = [] →
+      step setting code' new = some (.running { new with pc := new.pc + 1, mem := m', cost := c' }) →
+      Config.running { old with pc := old.pc + 1, mem := m', cost := c' } = cfg →
+      ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := fun hd hs' hcfg => by
+    subst hcfg
+    exact ⟨_, hs', ⟨by simp [agree.pc], rfl, agree.world, rfl, agree.calls,
+      hlive (by cases instr <;> simp_all [successors, defsOf])
+        (fun _ _ h => by rw [hd] at h; cases h) (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩
+  cases instr
+  case mov dst src =>
+    rw [step_mov setting hi] at hstep; cases hstep
+    exact hset1 rfl (by rw [step_mov setting hj, huse src fun _ h => h]) rfl
+  case bin dst op lhs rhs =>
+    rw [step_bin setting hi] at hstep; cases hstep
+    exact hset1 rfl (by rw [step_bin setting hj, huse lhs fun _ h => List.mem_append_left _ h,
+      huse rhs fun _ h => List.mem_append_right _ h]) rfl
+  case frameAddr dst off =>
+    rw [step_frameAddr setting hi] at hstep; cases hstep
+    exact hset1 rfl (step_frameAddr setting hj) rfl
+  case load dst w addr off =>
+    rw [step_load setting hi] at hstep; obtain ⟨v, hld, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    exact hset1 rfl (by rw [step_load setting hj, agree.mem, huse addr fun _ h => h, hld]; rfl) rfl
+  case loadIdx dst w b idx sc off =>
+    rw [step_loadIdx setting hi] at hstep; obtain ⟨v, hld, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    exact hset1 rfl (by rw [step_loadIdx setting hj, agree.mem,
+      huse b fun _ h => List.mem_append_left _ h, huse idx fun _ h => List.mem_append_right _ h, hld]; rfl) rfl
+  case store w addr off src =>
+    rw [step_store setting hi] at hstep; obtain ⟨m', hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    exact hkeep rfl (by rw [step_store setting hj, agree.mem, huse addr fun _ h => List.mem_append_left _ h,
+      huse src fun _ h => List.mem_append_right _ h, hst, Option.map_some, agree.cost]) rfl
+  case storeIdx w b idx sc off src =>
+    rw [step_storeIdx setting hi] at hstep; obtain ⟨m', hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    exact hkeep rfl (by rw [step_storeIdx setting hj, agree.mem,
+      huse b fun _ h => List.mem_append_left _ (List.mem_append_left _ h),
+      huse idx fun _ h => List.mem_append_left _ (List.mem_append_right _ h),
+      huse src fun _ h => List.mem_append_right _ h, hst, Option.map_some, agree.cost]) rfl
+  case label _ =>
+    rw [step_label setting hi] at hstep; cases hstep
+    exact hkeep rfl (by rw [step_label setting hj]; simp [State.next, agree.mem, agree.cost]) rfl
+  case tick n =>
+    rw [step_tick setting hi] at hstep; cases hstep
+    exact hkeep rfl (by rw [step_tick setting hj, agree.mem, agree.cost]) rfl
+  all_goals exact nomatch hstraight
+
+/-- Helper for `step_deadDefs` when the instruction at `old.pc` is kept unchanged. -/
+private theorem step_deadDefs_kept {width : Nat} (setting : Setting Nat width)
+    {code code' : List (Instr Nat)} {live : List (List Nat)}
+    (hlabels : ∀ l, findLabel code' l = findLabel code l) {old new : State Nat width}
+    (agree : LiveAgree live old new) {instr : Instr Nat} {cfg : Config Nat width}
+    (hi : code[old.pc]? = some instr) (hj : code'[new.pc]? = some instr)
+    (huses : ∀ x ∈ usesOf instr, (liveAt live old.pc).contains x = true)
+    (hsucc : ∀ q ∈ successors code old.pc instr, ∀ x ∈ liveAt live q,
+      ((defsOf instr).contains x || (liveAt live old.pc).contains x) = true)
+    (hstep : step setting code old = some cfg) :
+    ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := by
+  have huse : ∀ op, (∀ x ∈ operandLocs op, x ∈ usesOf instr) →
+      Operand.eval new.vals op = Operand.eval old.vals op := fun op hm =>
+    eval_of_live agree.vals fun x hx => List.contains_iff_mem.mp (huses x (hm x hx))
+  have huseL : ∀ ops, (∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf instr) →
+      Operand.evalList new.vals ops = Operand.evalList old.vals ops := fun ops hm =>
+    evalList_of_live agree.vals fun x hx => List.contains_iff_mem.mp (huses x (hm x hx))
+  have hlive : ∀ {q : Nat}, q ∈ successors code old.pc instr → ∀ {v1 v2 : Nat → Word width},
+      (∀ x ∈ liveAt live q, x ∈ defsOf instr → v2 x = v1 x) →
+      (∀ x ∈ liveAt live q, x ∉ defsOf instr → v2 x = new.vals x ∧ v1 x = old.vals x) →
+      ∀ x ∈ liveAt live q, v2 x = v1 x := by
+    intro q hq v1 v2 hdef hkeep x hx
+    by_cases hd : x ∈ defsOf instr
+    · exact hdef x hx hd
+    · obtain ⟨h2, h1⟩ := hkeep x hx hd
+      have hm := (Bool.or_eq_true_iff.mp (hsucc q hq x hx)).resolve_left
+        (by simpa [List.contains_iff_mem] using hd)
+      rw [h2, h1, agree.vals x (List.contains_iff_mem.mp hm)]
+  have hjump : ∀ l, defsOf instr = [] → old.jump code l = some cfg →
+      (∀ q, findLabel code l = some q → q ∈ successors code old.pc instr) →
+      ∃ cfg', new.jump code' l = some cfg' ∧ CfgAgree live cfg cfg' := fun l hd hjp hqs => by
+    obtain ⟨q, hf, rfl⟩ := Option.map_eq_some_iff.mp hjp
+    exact ⟨.running { new with pc := q }, by simp [State.jump, hlabels, hf],
+      ⟨rfl, agree.mem, agree.world, agree.cost, agree.calls,
+        hlive (hqs q hf) (fun _ _ h => by rw [hd] at h; cases h) (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩
+  have hbranch : ∀ (cond : Prop) [Decidable cond] l, defsOf instr = [] →
+      (if cond then old.jump code l else some (old.next old.vals)) = some cfg →
+      step setting code' new = (if cond then new.jump code' l else some (new.next new.vals)) →
+      old.pc + 1 ∈ successors code old.pc instr →
+      (∀ q, findLabel code l = some q → q ∈ successors code old.pc instr) →
+      ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := fun cond _ l hd hs hs' hf hqs => by
+    by_cases hc : cond
+    · rw [ite_eq_left hc] at hs; rw [hs', ite_eq_left hc]; exact hjump l hd hs hqs
+    · rw [ite_eq_right hc] at hs; cases hs
+      exact ⟨new.next new.vals, by rw [hs', ite_eq_right hc],
+        ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls,
+          hlive hf (fun _ _ h => by rw [hd] at h; cases h) (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩
+  cases instr
+  case jmp l =>
+    rw [step_jmp setting hi] at hstep; rw [step_jmp setting hj]
+    exact hjump l rfl hstep fun q hq => by simp [successors, hq]
+  case jnz cond l =>
+    rw [step_jnz setting hi] at hstep
+    exact hbranch _ l rfl hstep (by rw [step_jnz setting hj, huse cond fun _ h => h])
+      (by simp [successors]) fun q hq => by simp [successors, hq]
+  case jcmp cmp lhs rhs l =>
+    rw [step_jcmp setting hi] at hstep
+    exact hbranch _ l rfl hstep
+      (by rw [step_jcmp setting hj, huse lhs fun _ h => List.mem_append_left _ h,
+        huse rhs fun _ h => List.mem_append_right _ h])
+      (by simp [successors]) fun q hq => by simp [successors, hq]
+  case call sym args dsts cCall =>
+    rw [step_call setting hi] at hstep
+    obtain ⟨out, hout, hset⟩ := Option.bind_eq_some_iff.mp hstep
+    obtain ⟨v1', hv1', rfl⟩ := Option.map_eq_some_iff.mp hset
+    exact step_deadDefs_effect agree hv1'
+      (fun v2' hv2' => by rw [step_call setting hj, agree.world, agree.mem, huseL args fun _ h => h, hout,
+        Option.bind_some, hv2', Option.map_some])
+      (fun x hx hd => by
+        have hm := (Bool.or_eq_true_iff.mp (hsucc (old.pc + 1) (by simp [successors]) x hx)).resolve_left
+          (by simpa [defsOf, List.contains_iff_mem] using hd)
+        simp [agree.calls, agree.vals x (List.contains_iff_mem.mp hm)])
+  case syscall args dst =>
+    rw [step_syscall setting hi] at hstep
+    obtain ⟨out, hout, hset⟩ := Option.bind_eq_some_iff.mp hstep
+    obtain ⟨v1', hv1', rfl⟩ := Option.map_eq_some_iff.mp hset
+    exact step_deadDefs_effect agree hv1'
+      (fun v2' hv2' => by rw [step_syscall setting hj, agree.world, agree.mem, huseL args fun _ h => h, hout,
+        Option.bind_some, hv2', Option.map_some])
+      (fun x hx hd => by
+        have hm := (Bool.or_eq_true_iff.mp (hsucc (old.pc + 1) (by simp [successors]) x hx)).resolve_left
+          (by simpa [defsOf, List.contains_iff_mem] using hd)
+        exact agree.vals x (List.contains_iff_mem.mp hm))
+  case ret vals =>
+    rw [step_ret setting hi] at hstep; cases hstep
+    exact ⟨_, step_ret setting hj, by simp [CfgAgree, agree.mem, agree.world, agree.cost, huseL vals fun _ h => h]⟩
+  all_goals exact step_deadDefs_straight setting agree hi hj huse hlive hstep trivial
+
+private theorem step_deadDefs {width : Nat} (setting : Setting Nat width)
+    {code code' : List (Instr Nat)} {live : List (List Nat)}
+    (ok : checkDeadDefs code code' live = true) {old new : State Nat width}
+    (agree : LiveAgree live old new) {cfg : Config Nat width}
+    (hstep : step setting code old = some cfg) :
+    ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := by
+  have hlabels : ∀ l, findLabel code' l = findLabel code l :=
+    findLabel_congr (checkDeadDefs_labels ok)
+  cases hi : code[old.pc]? with
+  | none => rw [step_none setting hi] at hstep; cases hstep
+  | some instr =>
+    obtain ⟨instr', hj0, ⟨rfl, huses, hsucc⟩ | ⟨dst, rfl, hpd, hnd, hsub⟩⟩ := checkDeadDefs_at ok hi
+    · exact step_deadDefs_kept setting hlabels agree hi (agree.pc ▸ hj0) huses hsucc hstep
+    · have hj : code'[new.pc]? = some (.mov dst (.imm 0)) := agree.pc ▸ hj0
+      have hstep' : step setting code' new =
+          some (new.next (setVal new.vals dst (BitVec.ofNat width 0))) := by
+        rw [step_mov setting hj]; rfl
+      have finish : ∀ {val : Word width}, old.next (setVal old.vals dst val) = cfg →
+          ∃ cfg', step setting code' new = some cfg' ∧ CfgAgree live cfg cfg' := fun hcfg => by
+        subst hcfg
+        refine ⟨new.next (setVal new.vals dst (BitVec.ofNat width 0)), hstep',
+          ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls, fun x hx => ?_⟩⟩
+        have hne : x ≠ dst := fun h => by subst h; rw [List.contains_iff_mem.mpr hx] at hnd; cases hnd
+        simp only [setVal, hne, ↓reduceIte]; exact agree.vals x (List.contains_iff_mem.mp (hsub x hx))
+      cases instr <;> simp only [pureDefOf, Option.some.injEq, reduceCtorEq] at hpd
+      · subst hpd; rw [step_mov setting hi] at hstep; cases hstep; exact finish rfl
+      · subst hpd; rw [step_bin setting hi] at hstep; cases hstep; exact finish rfl
+      · subst hpd; rw [step_frameAddr setting hi] at hstep; cases hstep; exact finish rfl
+
+private theorem runSteps_deadDefs {width : Nat} (setting : Setting Nat width)
+    {code code' : List (Instr Nat)} {live : List (List Nat)}
+    (ok : checkDeadDefs code code' live = true) (out : Returned width) :
+    ∀ (steps : Nat) (old new : State Nat width),
+      LiveAgree live old new →
+        runSteps setting code steps (.running old) = some (.returned out) →
+        runSteps setting code' steps (.running new) = some (.returned out)
+  | 0, _, _, _, h => by cases h
+  | steps + 1, old, new, agree, h => by
+    simp only [runSteps] at h ⊢
+    cases hs : step setting code old with
+    | none => simp [hs] at h
+    | some cfg =>
+      obtain ⟨cfg', hs', hagr⟩ := step_deadDefs setting ok agree hs
+      rw [hs']
+      cases cfg <;> cases cfg' <;>
+        first
+        | (cases hagr; done)
+        | exact runSteps_deadDefs setting ok out steps _ _ hagr (by simpa [hs] using h)
+        | (cases hagr; simpa [hs] using h)
+
+/-- Validated dead-definition elimination preserves function behavior. -/
+public theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
+    Opt.Keeps width fn (Opt.withCode fn (dropDeadDefs fn.code)) := by
+  simp only [dropDeadDefs]; split
+  · rename_i ok
+    exact Opt.keeps_of_runSteps fun setting state steps out _ hrun =>
+      ⟨steps, runSteps_deadDefs setting ok out steps state state
+        ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩ hrun⟩
+  · exact Opt.Keeps.refl width fn
+
+/-- **What a function returns, it returns after local peephole, branch fusion, and dead-definition
+optimization.** -/
+public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
+    Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) :=
+  (forwardCode_keeps width fn).trans (dropDeadDefs_keeps (Opt.withCode fn (forwardCode width fn.code)))
+
+/-- The verified optimiser pass for local peephole, branch fusion, and dead-definition
+elimination. -/
 @[expose] public def pass (width : Nat) : Opt.Pass width :=
   { name := "peephole"
     run := fun fn => rewriteCode width fn.code

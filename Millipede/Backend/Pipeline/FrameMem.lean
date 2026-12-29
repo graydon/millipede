@@ -34,7 +34,8 @@ open Millipede.Flat (BinOp Width)
 - `root?`: a slot currently holding `frameAddr 0`
 - `addrs`: `(slot, offset)` pairs where `slot` holds `dataAddr + offset`
 - `bound`: `(slot, bytes)` pairs where `slot.toNat < 2 ^ (8 * bytes)`
-- `cells`: `((offset, w), op)` pairs where loading `w` at `dataAddr + offset` yields `op` -/
+- `cells`: `((offset, w), op)` pairs where loading `w` at `dataAddr + offset` yields `op`
+- `ptrOffs`: `(slot, base, offset)` triples where `slot` holds `base + offset` -/
 public structure FrameState where
   /-- slot currently holding `frameAddr 0` -/
   root? : Option Nat := none
@@ -44,7 +45,18 @@ public structure FrameState where
   bound : List (Nat × Nat) := []
   /-- cached frame cells `(offset, width) ↦ operand` -/
   cells : List ((Nat × Width) × Operand Nat) := []
+  /-- slots holding known constant offsets from another base slot -/
+  ptrOffs : List (Nat × Nat × Nat) := []
   deriving Repr, Inhabited
+
+/-- Maximum constant displacement when rebasing a non-frame pointer access, fitting in a single
+instruction displacement on all targets. -/
+@[expose] public def rebaseLimit : Nat :=
+  2048
+
+/-- Maximum number of tracked base-pointer offsets per block. -/
+@[expose] public def ptrOffLimit : Nat :=
+  32
 
 /-- Look up the value for key `k` in an association list. -/
 @[expose] public def lookupSlot {α : Type} (m : List (Nat × α)) (k : Nat) : Option α :=
@@ -54,12 +66,13 @@ public structure FrameState where
 @[expose] public def lookupCell (m : List ((Nat × Width) × Operand Nat)) (k : Nat × Width) : Option (Operand Nat) :=
   (m.find? (·.1 == k)).map (·.2)
 
-/-- Drop every fact mentioning slot `dst` as a holder or stored value. -/
+/-- Drop every fact mentioning slot `dst` as a holder, base pointer, or stored value. -/
 @[expose] public def FrameState.kill (fs : FrameState) (dst : Nat) : FrameState :=
   { root? := if fs.root? == some dst then none else fs.root?
     addrs := fs.addrs.filter (·.1 != dst)
     bound := fs.bound.filter (·.1 != dst)
-    cells := fs.cells.filter fun (_, op) => op != .loc dst }
+    cells := fs.cells.filter fun (_, op) => op != .loc dst
+    ptrOffs := fs.ptrOffs.filter fun p => p.1 != dst && p.2.1 != dst }
 
 /-- Minimum byte count that a constant `v` fits in, up to `width` bits. -/
 @[expose] public def immBoundBytes (width v : Nat) : Nat :=
@@ -137,27 +150,53 @@ disjoint and fit below `2 ^ width` without wraparound aliasing. -/
   | .loc s => (lookupSlot fs.addrs s).map (· + offset)
   | .imm _ => none
 
+/-- Rebase a non-frame access `addr + offset` onto an earlier base slot when `addr` holds
+`base + off` and `off + offset < rebaseLimit`. -/
+@[expose] public def rebasePtr (fs : FrameState) (addr : Operand Nat) (offset : Nat) :
+    Option (Operand Nat × Nat) :=
+  match addr with
+  | .loc s =>
+    match lookupSlot fs.ptrOffs s with
+    | some (base, off) =>
+      if off + offset < rebaseLimit then some (.loc base, off + offset) else none
+    | none => none
+  | .imm _ => none
+
+/-- Base-pointer offset `(base, off + k)` when `dst` is set to `s + k`. -/
+@[expose] public def shiftPtrOff (fs : FrameState) (dst s k : Nat) : Option (Nat × Nat) :=
+  match lookupSlot fs.ptrOffs s with
+  | some (base, off) => if base != dst then some (base, off + k) else none
+  | none => if s != dst then some (s, k) else none
+
+/-- Base-pointer offset established by `mov dst src`. -/
+@[expose] public def movPtrOff (fs : FrameState) (dst : Nat) : Operand Nat → Option (Nat × Nat)
+  | .loc s => shiftPtrOff fs dst s 0
+  | .imm _ => none
+
+/-- Base-pointer offset established by `bin dst .add lhs rhs` when one side is an immediate. -/
+@[expose] public def addPtrOff (fs : FrameState) (dst : Nat) (op : BinOp) (lhs rhs : Operand Nat) :
+    Option (Nat × Nat) :=
+  match op, lhs, rhs with
+  | .add, .loc s, .imm k | .add, .imm k, .loc s => shiftPtrOff fs dst s k
+  | _, _, _ => none
+
+/-- Kill `dst` and record any new frame offset, byte bound, and base-pointer offset for `dst`. -/
+@[expose] public def FrameState.setReg (fs : FrameState) (dst : Nat)
+    (addr? bound? : Option Nat) (ptr? : Option (Nat × Nat)) : FrameState :=
+  let fs1 := fs.kill dst
+  { root? := match addr? with | some 0 => fs1.root?.or (some dst) | _ => fs1.root?
+    addrs := match addr? with | some off => (dst, off) :: fs1.addrs | none => fs1.addrs
+    bound := match bound? with | some b => (dst, b) :: fs1.bound | none => fs1.bound
+    cells := fs1.cells
+    ptrOffs :=
+      match ptr? with
+      | some (base, off) => ((dst, base, off) :: fs1.ptrOffs).take ptrOffLimit
+      | none => fs1.ptrOffs }
+
 /-- Update `fs` after a `mov dst src`. -/
 @[expose] public def stepMov (width : Nat) (fs : FrameState) (dst : Nat) (src : Operand Nat) : FrameState :=
-  let addr? :=
-    match src with
-    | .loc s => lookupSlot fs.addrs s
-    | .imm _ => none
-  let b? := operandBound width fs src
-  let fs1 := fs.kill dst
-  { root? :=
-      match addr? with
-      | some 0 => fs1.root?.or (some dst)
-      | _ => fs1.root?
-    addrs :=
-      match addr? with
-      | some off => (dst, off) :: fs1.addrs
-      | none => fs1.addrs
-    bound :=
-      match b? with
-      | some b => (dst, b) :: fs1.bound
-      | none => fs1.bound
-    cells := fs1.cells }
+  let addr? := match src with | .loc s => lookupSlot fs.addrs s | .imm _ => none
+  fs.setReg dst addr? (operandBound width fs src) (movPtrOff fs dst src)
 
 /-- Resolve `lhs + rhs` when one operand is a tracked frame offset and the other is an
 immediate. -/
@@ -170,61 +209,33 @@ immediate. -/
 @[expose] public def stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) : Instr Nat × FrameState :=
   match instr with
   | .tick _ => (instr, fs)
-  | .frameAddr dst off =>
-    let fs1 := fs.kill dst
-    (instr,
-      { root? := if off == 0 && fs1.root?.isNone then some dst else fs1.root?
-        addrs := (dst, off) :: fs1.addrs
-        bound := fs1.bound
-        cells := fs1.cells })
+  | .frameAddr dst off => (instr, fs.setReg dst (some off) none none)
   | .mov dst src => (instr, stepMov width fs dst src)
   | .bin dst op lhs rhs =>
     match simplifyBin width fs op lhs rhs with
     | some src => (.mov dst src, stepMov width fs dst src)
     | none =>
-      let addr? := addAddr fs op lhs rhs
-      let b? := binBound width fs op lhs rhs
-      let fs1 := fs.kill dst
-      (instr,
-        { root? :=
-            match addr? with
-            | some 0 => fs1.root?.or (some dst)
-            | _ => fs1.root?
-          addrs :=
-            match addr? with
-            | some off => (dst, off) :: fs1.addrs
-            | none => fs1.addrs
-          bound :=
-            match b? with
-            | some b => (dst, b) :: fs1.bound
-            | none => fs1.bound
-          cells := fs1.cells })
+      (instr, fs.setReg dst (addAddr fs op lhs rhs) (binBound width fs op lhs rhs)
+        (addPtrOff fs dst op lhs rhs))
   | .load dst w addr offset =>
     match resolveAddr fs addr offset with
     | some totalOff =>
       match lookupCell fs.cells (totalOff, w) with
       | some valOp => (.mov dst valOp, stepMov width fs dst valOp)
       | none =>
-        let instr' :=
-          match fs.root? with
-          | some r => .load dst w (.loc r) totalOff
-          | none => instr
-        let fs1 := fs.kill dst
-        let fs2 :=
-          { fs1 with
-            bound := (dst, w.bytes) :: fs1.bound
-            cells := ((totalOff, w), .loc dst) :: fs1.cells }
-        (instr', fs2)
+        let instr' := match fs.root? with | some r => .load dst w (.loc r) totalOff | none => instr
+        let fs2 := fs.setReg dst none (some w.bytes) none
+        (instr', { fs2 with cells := ((totalOff, w), .loc dst) :: fs2.cells })
     | none =>
-      let fs1 := fs.kill dst
-      (instr, { fs1 with bound := (dst, w.bytes) :: fs1.bound })
+      let instr' :=
+        match rebasePtr fs addr offset with
+        | some (baseOp, totalOff) => .load dst w baseOp totalOff
+        | none => instr
+      (instr', fs.setReg dst none (some w.bytes) none)
   | .store w addr offset src =>
     match resolveAddr fs addr offset with
     | some totalOff =>
-      let instr' :=
-        match fs.root? with
-        | some r => .store w (.loc r) totalOff src
-        | none => instr
+      let instr' := match fs.root? with | some r => .store w (.loc r) totalOff src | none => instr
       let cells1 :=
         if totalOff + w.bytes < 2 ^ width then
           fs.cells.filter fun (k, _) => disjointRanges width k.1 k.2 totalOff w
@@ -234,59 +245,29 @@ immediate. -/
         | some valOp => ((totalOff, w), valOp) :: cells1
         | none => cells1
       (instr', { fs with cells := cells2 })
-    | none => (instr, { fs with cells := [] })
-  | .loadIdx dst w _ _ _ _ =>
-    let fs1 := fs.kill dst
-    (instr, { fs1 with bound := (dst, w.bytes) :: fs1.bound })
+    | none =>
+      let instr' :=
+        match rebasePtr fs addr offset with
+        | some (baseOp, totalOff) => .store w baseOp totalOff src
+        | none => instr
+      (instr', { fs with cells := [] })
+  | .loadIdx dst w _ _ _ _ => (instr, fs.setReg dst none (some w.bytes) none)
   | .storeIdx .. => (instr, { fs with cells := [] })
   | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, {})
 
-/-- Rewrite `code` from an initial `FrameState`. -/
-@[expose] public def rewriteFrom (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
-    List (Instr Nat) :=
-  Opt.forwardRewrite (stepInstr width) fs code
-
-/-- The `FrameState` computed before index `pc` of `code`. -/
-@[expose] public def stateAt (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat) :
-    FrameState :=
-  Opt.forwardStateAt (stepInstr width) fs code pc
-
 /-- Rewrite a function's code. -/
 @[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
-  rewriteFrom width {} code
+  Opt.forwardRewrite (stepInstr width) {} code
 
 /-! ## Structural facts -/
 
-public theorem rewriteFrom_length (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
-    (rewriteFrom width fs code).length = code.length :=
-  Opt.forwardRewrite_length (stepInstr width) fs code
-
-public theorem rewriteFrom_get (width : Nat) :
-    ∀ (fs : FrameState) (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat),
-      code[pc]? = some instr →
-        (rewriteFrom width fs code)[pc]? = some (stepInstr width (stateAt width fs code pc) instr).1 :=
-  Opt.forwardRewrite_get (stepInstr width)
-
-public theorem stateAt_succ (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat)
-    (instr : Instr Nat) (h : code[pc]? = some instr) :
-    stateAt width fs code (pc + 1) = (stepInstr width (stateAt width fs code pc) instr).2 :=
-  Opt.forwardStateAt_succ (stepInstr width) fs code pc instr h
-
 public theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
     labelOf (stepInstr width fs instr).1 = labelOf instr := by
-  cases instr <;> simp only [stepInstr] <;>
-    repeat
-      (first
-        | rfl
-        | split)
-
-public theorem rewriteFrom_labels (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
-    (rewriteFrom width fs code).map labelOf = code.map labelOf :=
-  Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) fs code
+  cases instr <;> simp only [stepInstr] <;> repeat (first | rfl | split)
 
 private theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteCode width code) l = findLabel code l :=
-  (findLabel_congr (rewriteFrom_labels width {} code).symm l).symm
+  findLabel_congr (Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) {} code) l
 
 /-! ## Arithmetic and memory lemmas -/
 
@@ -400,10 +381,13 @@ public structure FrameHold (width : Nat) (setting : Setting Nat width) (state : 
     ∀ c ∈ fs.cells,
       loadWord width state.mem c.1.2.bytes (BitVec.ofNat width (setting.dataAddr + c.1.1)).toNat =
         some (Operand.eval state.vals c.2)
+  /-- each triple in `ptrOffs` holds `base + off` -/
+  ptrOffs : ∀ p ∈ fs.ptrOffs, state.vals p.1 = state.vals p.2.1 + BitVec.ofNat width p.2.2
 
 public theorem FrameHold.empty {width : Nat} (setting : Setting Nat width) (state : State Nat width) :
     FrameHold width setting state {} :=
-  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h),
+    (fun _ h => nomatch h)⟩
 
 public theorem FrameHold.kill {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (dst : Nat) (val : Word width) :
@@ -429,6 +413,9 @@ public theorem FrameHold.kill {width : Nat} {setting : Setting Nat width} {state
     cases hc2 : c.2 with
     | imm _ => rfl
     | loc s => simp [Operand.eval, setVal, show s ≠ dst from fun h => hc.2 (by simp [hc2, h])]
+  ptrOffs p hp := by
+    simp only [FrameState.kill, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hp
+    simp [setVal, hp.2.1, hp.2.2, hold.ptrOffs p hp.1]
 
 private theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (pc' cost' : Nat) :
@@ -436,7 +423,7 @@ private theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width} {st
       { state with
         pc := pc', cost := cost' }
       fs :=
-  ⟨hold.root, hold.addrs, hold.bound, hold.cells⟩
+  ⟨hold.root, hold.addrs, hold.bound, hold.cells, hold.ptrOffs⟩
 
 private theorem operandBound_lt {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) {op : Operand Nat} {b : Nat}
@@ -540,10 +527,8 @@ private theorem binBound_lt {width : Nat} {setting : Setting Nat width} {state :
   · cases rhs with
     | loc _ => cases hb
     | imm k =>
-      dsimp only at hb
-      split at hb <;> cases hb
-      rename_i hcond
-      obtain ⟨_, _, hklt, hkge⟩ := hcond
+      dsimp only at hb; split at hb <;> cases hb
+      rename_i hcond; obtain ⟨_, _, hklt, hkge⟩ := hcond
       have hkmod : (k % 2 ^ width) % width = k := by
         rw [Nat.mod_eq_of_lt (Nat.lt_trans hklt Nat.lt_two_pow_self), Nat.mod_eq_of_lt hklt]
       simp only [BinOp.eval, Operand.eval, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, hkmod,
@@ -572,67 +557,81 @@ private theorem resolveAddr_eq {width : Nat} {setting : Setting Nat width} {stat
     simp only [Operand.eval, hs]
     exact effectiveAddr_frame setting.dataAddr baseOff offset
 
-private theorem FrameHold.updateRegs {width : Nat} {setting : Setting Nat width}
+private theorem rebasePtr_effectiveAddr {width : Nat} {setting : Setting Nat width}
     {state : State Nat width} {fs : FrameState} (hold : FrameHold width setting state fs)
-    (dst : Nat) (val : Word width) (pc' cost' : Nat) (r? : Option Nat)
-    (addrs' bound' : List (Nat × Nat))
-    (hroot :
-      ∀ r,
-        r? = some r →
-          (fs.kill dst).root? = some r ∨ (r = dst ∧ val = BitVec.ofNat width setting.dataAddr))
-    (haddrs :
-      ∀ p ∈ addrs',
-        p ∈ (fs.kill dst).addrs ∨ (p.1 = dst ∧ val = BitVec.ofNat width (setting.dataAddr + p.2)))
-    (hbound : ∀ p ∈ bound', p ∈ (fs.kill dst).bound ∨ (p.1 = dst ∧ val.toNat < 2 ^ (8 * p.2))) :
+    {addr baseOp : Operand Nat} {offset totalOff : Nat}
+    (h : rebasePtr fs addr offset = some (baseOp, totalOff)) :
+    effectiveAddr (Operand.eval state.vals baseOp) totalOff =
+      effectiveAddr (Operand.eval state.vals addr) offset := by
+  cases addr with
+  | imm _ => simp [rebasePtr] at h
+  | loc s =>
+    simp only [rebasePtr] at h
+    cases hl : lookupSlot fs.ptrOffs s with
+    | none => simp [hl] at h
+    | some p =>
+      rcases p with ⟨base, off⟩
+      simp only [hl] at h; split at h <;> cases h
+      have hs := hold.ptrOffs _ (lookupSlot_mem hl)
+      simp only [Operand.eval, hs, effectiveAddr, BitVec.add_assoc, ← BitVec.ofNat_add]
+
+private theorem FrameHold.setReg {width : Nat} {setting : Setting Nat width}
+    {state : State Nat width} {fs : FrameState} (hold : FrameHold width setting state fs)
+    (dst : Nat) (val : Word width) (pc' cost' : Nat) (addr? bound? : Option Nat)
+    (ptr? : Option (Nat × Nat))
+    (haddr : ∀ off, addr? = some off → val = BitVec.ofNat width (setting.dataAddr + off))
+    (hbound : ∀ b, bound? = some b → val.toNat < 2 ^ (8 * b))
+    (hptr : ∀ base off, ptr? = some (base, off) →
+      base ≠ dst ∧ val = state.vals base + BitVec.ofNat width off) :
     FrameHold width setting
-      { state with
-        pc := pc', cost := cost', vals := setVal state.vals dst val }
-      { root? := r?, addrs := addrs', bound := bound', cells := (fs.kill dst).cells } := by
+      { state with pc := pc', cost := cost', vals := setVal state.vals dst val }
+      (fs.setReg dst addr? bound? ptr?) := by
   have hk := (hold.kill dst val).nextPc pc' cost'
-  refine ⟨fun r hr => ?_, fun p hp => ?_, fun p hp => ?_, hk.cells⟩
-  · rcases hroot r hr with h | ⟨rfl, hval⟩
-    · exact hk.root r h
-    · simp [setVal, hval]
-  · rcases haddrs p hp with h | ⟨h1, hval⟩
-    · exact hk.addrs p h
-    · simp [setVal, h1, hval]
-  · rcases hbound p hp with h | ⟨h1, hval⟩
-    · exact hk.bound p h
-    · simp [setVal, h1, hval]
+  refine ⟨fun r hr => ?_, fun p hp => ?_, fun p hp => ?_, hk.cells, fun p hp => ?_⟩
+  · dsimp only [FrameState.setReg] at hr; split at hr
+    · cases hroot : (fs.kill dst).root? with
+      | some _ => simp only [hroot, Option.or, Option.some.injEq] at hr; exact hk.root r (hroot.trans (congrArg some hr))
+      | none => simp only [hroot, Option.or, Option.some.injEq] at hr; subst hr; simp [setVal, haddr 0 rfl]
+    · exact hk.root r hr
+  · dsimp only [FrameState.setReg] at hp; cases ha : addr? <;> rw [ha] at hp
+    · exact hk.addrs p hp
+    · rcases List.mem_cons.mp hp with rfl | hp'
+      · simp [setVal, haddr _ ha]
+      · exact hk.addrs p hp'
+  · dsimp only [FrameState.setReg] at hp; cases hb : bound? <;> rw [hb] at hp
+    · exact hk.bound p hp
+    · rcases List.mem_cons.mp hp with rfl | hp'
+      · simp [setVal, hbound _ hb]
+      · exact hk.bound p hp'
+  · dsimp only [FrameState.setReg] at hp; cases hpt : ptr? <;> rw [hpt] at hp
+    · exact hk.ptrOffs p hp
+    · rcases List.mem_cons.mp (List.mem_of_mem_take hp) with rfl | hp'
+      · obtain ⟨hne, heq⟩ := hptr _ _ hpt; simp [setVal, hne, heq]
+      · exact hk.ptrOffs p hp'
 
-private theorem cons_hold {α : Type} {x : α} {xs : List α} {Q : α → Prop} (hx : Q x) :
-    ∀ p ∈ x :: xs, p ∈ xs ∨ Q p := fun _ h => by
-  rcases List.mem_cons.mp h with rfl | hx'
-  · exact .inr hx
-  · exact .inl hx'
+private theorem shiftPtrOff_hold {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+    {fs : FrameState} (hold : FrameHold width setting state fs) {dst s k base off : Nat}
+    (h : shiftPtrOff fs dst s k = some (base, off)) :
+    base ≠ dst ∧ state.vals s + BitVec.ofNat width k = state.vals base + BitVec.ofNat width off := by
+  simp only [shiftPtrOff] at h
+  cases hl : lookupSlot fs.ptrOffs s with
+  | some p =>
+    rcases p with ⟨b, o⟩; simp only [hl, bne_iff_ne] at h; split at h <;> cases h
+    exact ⟨‹_›, by rw [hold.ptrOffs _ (lookupSlot_mem hl), BitVec.add_assoc, ← BitVec.ofNat_add]⟩
+  | none =>
+    simp only [hl, bne_iff_ne] at h; split at h <;> cases h; exact ⟨‹_›, rfl⟩
 
-private theorem opt_cons_hold {xs : List (Nat × Nat)} {o : Option Nat} {Q : Nat × Nat → Prop}
-    {dst : Nat} (h : ∀ b, o = some b → Q (dst, b)) :
-    ∀
-      p ∈
-        (match o with
-        | some b => (dst, b) :: xs
-        | none => xs),
-      p ∈ xs ∨ Q p := by
-  cases ho : o with
-  | none => exact fun _ hp => .inl hp
-  | some b => exact cons_hold (h b ho)
-
-private theorem root_update_hold {width dataAddr : Nat} {fs : FrameState} {dst : Nat}
-    {val : Word width} {o : Option Nat} (h : o = some 0 → val = BitVec.ofNat width dataAddr) :
-    ∀ r,
-      (match o with
-          | some 0 => (fs.kill dst).root?.or (some dst)
-          | _ => (fs.kill dst).root?) =
-          some r →
-        (fs.kill dst).root? = some r ∨ (r = dst ∧ val = BitVec.ofNat width dataAddr) := by
-  intro r hr; split at hr
-  · cases hroot : (fs.kill dst).root? with
-    | some _ =>
-      simp only [hroot, Option.or, Option.some.injEq] at hr; exact .inl (congrArg some hr)
-    | none =>
-      simp only [hroot, Option.or, Option.some.injEq] at hr; exact .inr ⟨hr.symm, h rfl⟩
-  · exact .inl hr
+private theorem addPtrOff_hold {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+    {fs : FrameState} (hold : FrameHold width setting state fs) {dst base off : Nat}
+    {op : BinOp} {lhs rhs : Operand Nat} (h : addPtrOff fs dst op lhs rhs = some (base, off)) :
+    base ≠ dst ∧
+      op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) =
+        state.vals base + BitVec.ofNat width off := by
+  cases op <;> try cases h
+  rcases lhs with s | k <;> rcases rhs with r | m <;> simp only [addPtrOff] at h <;> try cases h
+  · exact shiftPtrOff_hold hold h
+  · obtain ⟨hne, heq⟩ := shiftPtrOff_hold hold h
+    exact ⟨hne, by simpa [BinOp.eval, Operand.eval, BitVec.add_comm] using heq⟩
 
 private theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (dst : Nat) (src : Operand Nat)
@@ -641,21 +640,16 @@ private theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state 
       { state with
         pc := pc', vals := setVal state.vals dst (Operand.eval state.vals src) }
       (stepMov width fs dst src) := by
-  have hb :
-    ∀ p ∈ (stepMov width fs dst src).bound,
-      p ∈ (fs.kill dst).bound ∨
-        (p.1 = dst ∧ (Operand.eval state.vals src).toNat < 2 ^ (8 * p.2)) := by
-    dsimp only [stepMov]; apply opt_cons_hold; intro _ h; exact ⟨rfl, operandBound_lt hold h⟩
-  cases src with
-  | imm _ => exact hold.updateRegs dst _ pc' state.cost _ _ _ (fun _ => .inl) (fun _ => .inl) hb
-  | loc
-    s =>
-    refine
-      hold.updateRegs dst _ pc' state.cost _ _ _
-        (root_update_hold fun h0 => by
-          simpa [Operand.eval] using hold.addrs (s, 0) (lookupSlot_mem h0))
-        ?_ hb
-    apply opt_cons_hold; intro _ h; exact ⟨rfl, hold.addrs _ (lookupSlot_mem h)⟩
+  refine hold.setReg dst _ pc' state.cost _ _ _ (fun off ha => ?_) (fun _ hb => operandBound_lt hold hb)
+    (fun base off hp => ?_)
+  · cases src with
+    | imm _ => cases ha
+    | loc s => exact hold.addrs _ (lookupSlot_mem ha)
+  · cases src with
+    | imm _ => cases hp
+    | loc s =>
+      obtain ⟨hne, heq⟩ := shiftPtrOff_hold hold hp
+      exact ⟨hne, by simpa [Operand.eval] using heq⟩
 
 /-- A loaded word fits in `w.bytes` bytes. -/
 public theorem loadWord_toNat_lt {width : Nat} {mem : Memory} {w : Width} {addr : Nat} {value : Word width}
@@ -746,13 +740,18 @@ private theorem stepLoad_hold {width : Nat} (setting : Setting Nat width) (code 
   simp only [stepInstr] at hget' ⊢
   cases hres : resolveAddr fs addr offset with
   | none =>
-    simp only [hres] at hget' ⊢; rw [step_load setting hget, step_load setting hget']
-    refine ⟨rfl, fun next h => ?_⟩
+    simp only [hres] at hget' ⊢
+    have hstep : step setting (rewriteCode width code) state = step setting code state := by
+      cases hrb : rebasePtr fs addr offset with
+      | none => simp only [hrb] at hget'; rw [step_load setting hget, step_load setting hget']
+      | some p =>
+        simp only [hrb] at hget'
+        rw [step_load setting hget, step_load setting hget', rebasePtr_effectiveAddr hold hrb]
+    refine ⟨hstep, fun next h => ?_⟩; rw [step_load setting hget] at h
     obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp h; cases hnext'
-    exact .inr ⟨rfl,
-      hold.updateRegs dst value (state.pc + 1) state.cost _ _
-        ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
-        (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)⟩
+    exact .inr ⟨rfl, hold.setReg dst value (state.pc + 1) state.cost none (some w.bytes) none
+      (fun _ h => nomatch h) (fun _ hb => by cases hb; exact loadWord_toNat_lt hload)
+      (fun _ _ h => nomatch h)⟩
   | some totalOff =>
     simp only [hres] at hget' ⊢
     cases hcell : lookupCell fs.cells (totalOff, w) with
@@ -770,11 +769,10 @@ private theorem stepLoad_hold {width : Nat} (setting : Setting Nat width) (code 
             rebase_effectiveAddr hold hres hroot]
       refine ⟨hstep, fun next hnext => ?_⟩; rw [step_load setting hget] at hnext
       obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
-      have hk :=
-        hold.updateRegs dst value (state.pc + 1) state.cost _ _
-          ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
-          (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)
-      refine .inr ⟨rfl, hk.root, hk.addrs, hk.bound, fun c hc => ?_⟩
+      have hk := hold.setReg dst value (state.pc + 1) state.cost none (some w.bytes) none
+        (fun _ h => nomatch h) (fun _ hb => by cases hb; exact loadWord_toNat_lt hload)
+        (fun _ _ h => nomatch h)
+      refine .inr ⟨rfl, hk.root, hk.addrs, hk.bound, fun c hc => ?_, hk.ptrOffs⟩
       rcases List.mem_cons.mp hc with rfl | hc'
       · rw [← resolveAddr_eq hold hres]; simpa [Operand.eval, setVal] using hload
       · exact hk.cells c hc'
@@ -793,10 +791,16 @@ private theorem stepStore_hold {width : Nat} (setting : Setting Nat width) (code
   simp only [stepInstr] at hget' ⊢
   cases hres : resolveAddr fs addr offset with
   | none =>
-    simp only [hres] at hget' ⊢; rw [step_store setting hget, step_store setting hget']
-    refine ⟨rfl, fun next h => ?_⟩
+    simp only [hres] at hget' ⊢
+    have hstep : step setting (rewriteCode width code) state = step setting code state := by
+      cases hrb : rebasePtr fs addr offset with
+      | none => simp only [hrb] at hget'; rw [step_store setting hget, step_store setting hget']
+      | some p =>
+        simp only [hrb] at hget'
+        rw [step_store setting hget, step_store setting hget', rebasePtr_effectiveAddr hold hrb]
+    refine ⟨hstep, fun next h => ?_⟩; rw [step_store setting hget] at h
     obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp h; cases hnext'
-    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, fun _ hm => nomatch hm⟩
+    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, (fun _ hm => nomatch hm), hold.ptrOffs⟩
   | some totalOff =>
     simp only [hres] at hget' ⊢
     have hstep : step setting (rewriteCode width code) state = step setting code state := by
@@ -808,7 +812,7 @@ private theorem stepStore_hold {width : Nat} (setting : Setting Nat width) (code
     obtain ⟨mem', hstore, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
     rw [resolveAddr_eq hold hres] at hstore; simp only [storeWord] at hstore
     split at hstore <;> cases hstore
-    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, cells_after_store hold ‹_›⟩
+    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, cells_after_store hold ‹_›, hold.ptrOffs⟩
 
 /-- One instruction rewritten at `fs` takes the exact same `step` when `FrameHold` holds, and
 either jumps to a label or leaves `FrameHold` for the updated `FrameState`. -/
@@ -834,13 +838,8 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
   | frameAddr dst off =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       rw [step_frameAddr setting hget] at h; cases h
-      exact hold.updateRegs dst _ (state.pc + 1) state.cost _ _ _
-        (fun r hr => by
-          split at hr
-          · cases hr; rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            exact .inr ⟨rfl, by simp [hc.1]⟩
-          · exact .inl hr)
-        (cons_hold ⟨rfl, rfl⟩) (fun _ => .inl)
+      exact hold.setReg dst _ (state.pc + 1) state.cost (some off) none none
+        (fun _ ha => by cases ha; rfl) (fun _ h => nomatch h) (fun _ _ h => nomatch h)
   | bin dst op lhs rhs =>
     simp only [stepInstr] at hget' ⊢
     cases hsim : simplifyBin width fs op lhs rhs with
@@ -851,46 +850,31 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
     | none =>
       simp only [hsim] at hget' ⊢; rw [step_bin setting hget, step_bin setting hget']
       refine ⟨rfl, fun _ hnext => ?_⟩; cases hnext
-      have haddr :
-        ∀ off,
-          addAddr fs op lhs rhs = some off →
-            op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) =
-              BitVec.ofNat width (setting.dataAddr + off) := by
-        intro off ha; cases op <;> try cases ha
-        rcases lhs with ls | _ <;> rcases rhs with rs | _ <;> try cases ha
-        · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
-          simp [BinOp.eval, Operand.eval, hold.addrs _ (lookupSlot_mem hl), ← BitVec.ofNat_add,
-            Nat.add_assoc]
-        · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
-          simp only [BinOp.eval, Operand.eval, hold.addrs _ (lookupSlot_mem hl),
-            ← BitVec.ofNat_add];
-          congr 1; omega
-      exact
-        .inr
-          ⟨rfl,
-            hold.updateRegs dst _ (state.pc + 1) state.cost _ _ _ (root_update_hold (haddr 0))
-              (opt_cons_hold fun off h => ⟨rfl, haddr off h⟩)
-              (opt_cons_hold fun _ h => ⟨rfl, binBound_lt hold h⟩)⟩
+      refine .inr ⟨rfl, hold.setReg dst _ (state.pc + 1) state.cost _ _ _ (fun off ha => ?_)
+        (fun _ hb => binBound_lt hold hb) (fun _ _ hp => addPtrOff_hold hold hp)⟩
+      cases op <;> try cases ha
+      rcases lhs with ls | _ <;> rcases rhs with rs | _ <;> try cases ha
+      · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
+        simp [BinOp.eval, Operand.eval, hold.addrs _ (lookupSlot_mem hl), ← BitVec.ofNat_add, Nat.add_assoc]
+      · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
+        simp only [BinOp.eval, Operand.eval, hold.addrs _ (lookupSlot_mem hl), ← BitVec.ofNat_add]
+        congr 1; omega
   | load dst w addr offset => exact stepLoad_hold setting code state fs hold hget hget'
   | store w addr offset src => exact stepStore_hold setting code state fs hold hget hget'
   | loadIdx dst w _ _ _ _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       rw [step_loadIdx setting hget] at h
       obtain ⟨value, hload, h⟩ := Option.map_eq_some_iff.mp h; cases h
-      exact hold.updateRegs dst value (state.pc + 1) state.cost _ _
-        ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
-        (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)
+      exact hold.setReg dst value (state.pc + 1) state.cost none (some w.bytes) none
+        (fun _ h => nomatch h) (fun _ hb => by cases hb; exact loadWord_toNat_lt hload)
+        (fun _ _ h => nomatch h)
   | storeIdx _ _ _ _ _ _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       rw [step_storeIdx setting hget] at h
       obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h
-      exact ⟨hold.root, hold.addrs, hold.bound, fun _ hm => nomatch hm⟩
+      exact ⟨hold.root, hold.addrs, hold.bound, (fun _ hm => nomatch hm), hold.ptrOffs⟩
   | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jnz _ _ | jcmp _ _ _ _ | ret _ =>
     exact Opt.step_unchanged_empty hlabels hget hget' fun _ => FrameHold.empty setting _
-
-/-- The active `FrameState` before `pc`, resetting to empty at any label. -/
-@[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : FrameState :=
-  Opt.forwardActiveState {} (stepInstr width) code pc
 
 /-- **Frame memory forwarding and address normalization preserves function behavior.** -/
 public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
@@ -898,15 +882,11 @@ public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
   Opt.keeps_of_runSteps_eq fun setting state steps cfg hpc hrun =>
     Opt.runSteps_forwardRewrite (FrameHold width setting) {} (FrameHold.empty setting)
       (stepInstr width) (fun _ _ => rfl) setting fn.code
-      (fun st fs instr hold hget hget' => step_stepInstr setting fn.code st fs hold hget hget')
+      (fun st fs _ hold hget hget' => step_stepInstr setting fn.code st fs hold hget hget')
       steps state cfg
       (by
-        have h0 : Opt.forwardActiveState {} (stepInstr width) fn.code state.pc = {} := by
-          rw [hpc]; simp only [Opt.forwardActiveState]
-          cases fn.code with
-          | nil => rfl
-          | cons ins _ => cases ins <;> rfl
-        rw [h0]; exact FrameHold.empty setting _)
+        rw [hpc]; simp only [Opt.forwardActiveState]
+        cases fn.code with | nil => exact FrameHold.empty setting _ | cons ins _ => cases ins <;> exact FrameHold.empty setting _)
       hrun
 
 /-- The verified frame memory pass. -/
