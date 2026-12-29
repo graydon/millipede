@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `010f76ce` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `139,875` LOC
+At `d56913b6` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `138,807` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `37,164` LOC, `examples` is `60,838` LOC, and
-`tests` is `17,437` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`tests` is `17,621` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
 Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`FrameMem`,
@@ -196,16 +196,19 @@ forwarding).
     `sysWriteNr`/`sysExitNr` in `Lib/Io.lean`, named SSH/SFTP constants in `Examples/Ssh/`,
     deduped `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf`, `-28` LOC; `gate: green` 28/28)
   - **Track 1.0-WindowsCHeadline (`3cd240c8` -> `4c03fa39`):** landed on `main` (`X64.x64_windows_cheadline : X64.windowsCStatement`, closing all 6 `CHeadline` targets, 3 standard axioms `[propext, Classical.choice, Quot.sound]`, `+171` compiler LOC; `gate: green` 28/28)
-  - **Track 1.0-BackendCodegenAndBench (`9d520aac`):** complete (`+352` compiler LOC, `<= 90` lines/decl; repaired `scripts/bench.sh` on 6 `Lib/` kernels, `chachaBlock` `-36.7%`, `ctEqBytes` `-14.5%`, `crc32` `-11.1%` / `1.10x` `gcc -O1`) — entering 4-way batch merge gate
+  - **Track 1.0-BackendCodegenAndBench (`9d520aac` -> `d56913b6`):** landed on `main` (`+352` compiler LOC, `<= 90` lines/decl; repaired `scripts/bench.sh` on 6 `Lib/` kernels, `chachaBlock` `-36.7%`, `ctEqBytes` `-14.5%`, `crc32` `-11.1%` / `1.10x` `gcc -O1`; `gate: green` 29/29)
   - **Track 1.0-IsaDifferentialFuzz (`a40f7f3c` -> `010f76ce`):** landed on `main` (`+3` compiler LOC; fixed real x86-64 `rotl32CL`/`rotl32I` `k = 0` upper-32-bit zero-extension bug in `Target/X64/Sem.lean`, fixed `test-rv64-exec.sh --seed-bug`, added `test-rv32-exec.sh`, 1,950 fuzz cases across 4 Linux ISAs; `gate: green` 29/29)
   - **Track 1.0-WarningsAndVisCleanup (`ebc9e562` -> `010f76ce`):** landed on `main` (`-19` LOC, 38 warnings -> 0 across `MillipedeLib`, `NewRefOk.{covered,pairs}` demoted to `private` in `BorrowSoundBorrow.lean`; `gate: green` 29/29)
-  - **Track 1.0-CostSizedExcl (`8586c8e7`):** complete (`+282` compiler LOC, `<= 110` lines/decl; preserves `Core.Exp.sized` across `&mut` calls/arithmetic/per-field writes, `BufIo.compactSlice` `2^41 -> 2048 + 512·len`) — entering 4-way batch merge gate
-  - **Track 1.0-CompileLabelAbstractions (`174eb893`):** complete (`-669` compiler LOC across `LabelCheck`/`LabelSoundLock`/`LabelSoundFn`, max decl `94` lines) — entering 4-way batch merge gate
-  - **Track 1.0-MacosProofsAbstractions (`ffd7dff8`):** complete (`-1,033` compiler LOC in `Target/A64/MacosProofs.lean`, max decl `98` lines) — entering 4-way batch merge gate
-  - **Track 1.0-WindowsProofsAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Target/X64/Windows*.lean` proof abstraction & compaction (budget `<= -500` compiler LOC) — running
+  - **Track 1.0-CostSizedExcl (`8586c8e7` -> `d56913b6`):** landed on `main` (`+282` compiler LOC, `<= 110` lines/decl; preserves `Core.Exp.sized` across `&mut` calls/arithmetic/per-field writes, `BufIo.compactSlice` `2^41 -> 2048 + 512·len`, `generated.txt` `+242/-0`; `gate: green` 29/29)
+  - **Track 1.0-CompileLabelAbstractions (`174eb893` -> `d56913b6`):** landed on `main` (`-669` compiler LOC across `LabelCheck`/`LabelSoundLock`/`LabelSoundFn`, max decl `94` lines; `gate: green` 29/29)
+  - **Track 1.0-MacosProofsAbstractions (`ffd7dff8` -> `d56913b6`):** landed on `main` (`-1,033` compiler LOC in `Target/A64/MacosProofs.lean`, max decl `98` lines; `gate: green` 29/29)
+  - **Track 1.0-WindowsProofsAbstractions (`baebe89c`):** complete (`-1,067` compiler LOC across `Target/X64/Windows*.lean`, max decl `114` lines, `test-pe` + Wine green) — entering 3-way merge gate
+  - **Track 1.0-ObjectDwarfAbstractions (`22c3900b`):** complete (`-446` compiler LOC across `Object/Dwarf.lean` + `ElfReadProofs.lean`, max decl `79`/`95` lines, removed `Classical.choice` from `encodeDebugInfo_drop_typeOffset`) — entering 3-way merge gate
+  - **Track 1.0-MetaProgramSplit (`c5d3cea5`):** complete (`-465` compiler LOC; `Meta/Program.lean` `1,856 -> 452` lines with `ProgramSurj` + `ProgramObligations`, max decl `63` lines, `test-generated` 0-diff) — entering 3-way merge gate
+  - **Track 1.0-TranslateSoundAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Translate/Sound.lean` (`3,499` lines) + `SoundScalar.lean` proof abstraction & compaction (budget `<= -500` compiler LOC) — running
   - **Track 1.0-StdlibUtf8AndPath (`cg-run --mem 32G --cpus 12-23`):** verified `Lib/Utf8.lean` (RFC 3629) and `Lib/Path.lean` (safe relative POSIX paths) + `Tests/Programs/LibUtf8Path.lean` — running
-  - **Track 1.0-MetaProgramSplit (`cg-run --mem 32G --cpus 24-35`):** `Meta/Program.lean` (`1,856` lines) decomposition & sugar split (budget `<= -150` compiler LOC) — running
-  - **Track 1.0-ObjectDwarfAbstractions (`cg-run --mem 32G --cpus 36-47`):** `Object/Dwarf.lean` & write proofs abstraction & compaction (budget `<= -400` compiler LOC) — running
+  - **Track 1.0-MetaTranslateAndProofs (`cg-run --mem 32G --cpus 24-35`):** `Meta/Translate.lean` + `Meta/Proofs.lean` factoring & compaction (`viewCallee` split to 66L, `-353` compiler LOC, running final verification) — running
+  - **Track 1.0-SshMlKemRefinement (`cg-run --mem 32G --cpus 36-47`):** lift FIPS 203 `MlKemSpec` into SSH hybrid KEX (`Examples/Ssh/Crypto.lean` + `Theorems.lean`) — running
   - **Track 1.0-Borrow2Surface (`ed20e493` -> `f788b77f`):** landed on `main` (`+589` compiler LOC, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split, `generated.txt` updated; `gate: green` 28/28)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
@@ -220,19 +223,19 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `d8427dc0` (2026-12-28T16:36Z,
-    covering `c4459395..d8427dc0` via `99c4d71f`): `Compile/{CCallProof,Inline*}`, `Core/*`, `Link/*`,
-    `Target/*`, `Backend/*`, `Object/*`, `Translate/{SoundScalar,Term}`, `Examples/{Gzip,Lz4}/*`,
-    and `Meta/Program` are **clean**. Actionable findings dispatched:
-    (1) `Examples/Ssh/Theorems.lean` raw `[0,0,0,32]`/`[67]`/`[68]` added to **`Track Hygiene-Ssh`**
-    (`55fb7152`, landed);
-    (2) **`Track Hygiene-IoAndSsh` (`a4f804d4`, `taskset -c 30-35`)** — name `.syscall 60` in
-    `Lib/Io.lean`, `.syscall 0/1` + 30+ raw SSH/SFTP constants in `Session.lean`, `4096`/`31` in
-    `KexAuth.lean`, `0x0a`/`0x0d`/`0x20` in `Transport.lean`, `23`/`#[46]` in `SshServer.lean`,
-    and dedup `ClientRoot.Inv`/`ServerRoot.Inv`;
-    (3) `Translate/Sound.lean` `sound_loop` (133L) & `Exp.sound` (186L) folded into **`Track 1.0-Borrow2Surface`**
-    (`fda7dc91`, `taskset -c 0-5`). Earlier iter 11 cleanups (`Hygiene-Lz4GzipAndProgram`, `Hygiene-Ssh`)
-    landed on `main`.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `a6d1c013` (2026-12-29T02:03Z,
+    iter 13 covering `d8427dc0..a6d1c013` via `fe1a4010`): `Compile/{TypeSound*,BorrowSound*}`,
+    `Translate/{Sound,Term}`, `Target/X64/{Windows*,Sem,SelOkBin}`, `Meta/{Check,Ir}`, `Lib/Io`,
+    `Lib/Crypto/X25519`, `Examples/Ssh/{KexAuth,Theorems}`, and all modified scripts are **clean**
+    (`lean-code.pl`: 0 findings). Actionable findings:
+    (1) `Meta/Translate.lean` `def viewCallee` (141L) folded into active `Track 1.0-MetaTranslateAndProofs`
+    (already split to 66L);
+    (2) queued for `Track Hygiene-Iter13` on next free slice: `Lib/Crypto/MlKem{,Spec}.lean`
+    dead/duplicated tactic branches & FIPS 203 named constants (`kpke{KeyGen,Encrypt,Decrypt}`,
+    `copySlice`/`ctEq32`), splitting `scripts/{a64,rv64,x64}` fuzz generators, deleting 3 dead
+    private theorems (`BorrowSoundCall.mem_live_push`, `BorrowSoundPlace.allPointBelow_of_heldElems`,
+    `Sftp.parseOneDirent64_len_lt`), `MlDsa.lean` `decompose_u64` (127L), and (after `SshMlKemRefinement`)
+    remaining `Examples/Ssh/` constants (`0x0D`/`0x1A`/`0x5a`/ASCII) + `Transport.lean` `mp prove` splits.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `f68ec89e` (2026-12-28T22:17Z,
     covering `6ee86611..f68ec89e`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (573 modules audited, 0 findings; 13+4
