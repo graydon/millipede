@@ -267,7 +267,7 @@ public theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' :
 /-! ## Structural lemmas for `filterMask`, `keptBefore`, `origIndex`, and `findLabel` -/
 
 /-- A pure hoistable instruction defines no label. -/
-public theorem dstOf_isSome_labelOf {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
+private theorem dstOf_isSome_labelOf {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
     labelOf instr = none := by
   cases instr <;>
     first
