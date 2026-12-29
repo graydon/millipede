@@ -32,11 +32,6 @@ private structure WindowsCProgCtx (run : Link.HeadlineRun) where
   objAt :
     ∀ {stepIdx : Nat} {step : Link.CompileStep},
       steps[stepIdx]? = some step → ∃ pos : Nat, objects[pos]? = some step.unit.object
-  userSym :
-    ∀ u ∈ run.units,
-      ∀ decl ∈ u.interface.exports,
-        decl.generic = none →
-          ∃ addr, m.link.symbolAddr decl.name = some addr ∧ m.link.bias + m.code + 32 ≤ addr
   noCUser :
     ∀ sym ∈ Link.declaredSymbols run.units,
       ∀ addr,
@@ -61,6 +56,18 @@ private structure WindowsCProgCtx (run : Link.HeadlineRun) where
               ∀ sym sig,
                 (sym, sig) ∈ Lower.externSites fn.body → (windowsProgram run m).CFn sym sig
   wio : WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config
+
+private abbrev WindowsCProgCtx.prog {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) :=
+  windowsProgram run ctx.m
+
+private theorem WindowsCProgCtx.svcNoCost {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
+    {sym : String} (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd) :
+    ctx.prog.symbolCost sym = none := by
+  cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
+  | none => simp [WindowsCProgCtx.prog, windowsProgram, hf]
+  | some d =>
+    have hdn : d.name = sym := by simpa using List.find?_some hf
+    exact absurd hdn fun hn => ctx.wio.noServiceDecls d (List.mem_of_find?_eq_some hf) (hn ▸ hsvc)
 
 private structure WindowsFn {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) where
   stepIdx : Nat
@@ -99,26 +106,26 @@ private structure WindowsFn {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
         windowsLink.dataAddrAt (windowsLink.frameOf fn.allocated) sp % flatFn.dataAlign = 0
   dataFits : flatFn.dataBytes ≤ fn.allocated.dataBytes
 
-private def WindowsFn.known {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) : List Core.Decl :=
+namespace WindowsFn
+
+variable {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run} (fn : WindowsFn ctx)
+
+private def known : List Core.Decl :=
   fn.step.unit.interface.exports.take fn.index ++ fn.step.known
 
-private theorem WindowsFn.known_mem {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) {d : Core.Decl} (hd : d ∈ fn.known) :
+private theorem known_mem {d : Core.Decl} (hd : d ∈ fn.known) :
     d ∈ fn.step.unit.interface.exports ++ fn.step.known :=
   (List.mem_append.mp hd).elim (fun h => List.mem_append_left _ (List.mem_of_mem_take h))
     (List.mem_append_right _)
 
-private theorem WindowsFn.codeCalls {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem codeCalls :
     ∀ sym ∈ Backend.callSyms fn.fn.allocated.code,
       sym ∈ fn.fn.core.body.callees ∨
         sym ∈ (Lower.externSites fn.fn.core.body).map (·.1) ∨
         sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd :=
   Link.checkCodeCalls_os (Driver.compiledFn_facts fn.compiled).calls
 
-private theorem WindowsFn.declMeta {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) {d : Core.Decl}
+private theorem declMeta {d : Core.Decl}
     (hd : d ∈ fn.step.unit.interface.exports ++ fn.step.known) :
     (windowsProgram run ctx.m).sigs d.name = some d.sig ∧
       (windowsProgram run ctx.m).symbolStack d.name = d.stack + winStackPad run.built ∧
@@ -129,23 +136,17 @@ private theorem WindowsFn.declMeta {run : Link.HeadlineRun} {ctx : WindowsCProgC
     ctx.wio.noServiceDecls d hmem
   simp [windowsProgram, decl_find?_of_nodup ctx.nodup hmem, hnotSvc]
 
-private theorem WindowsFn.declFacts {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem declFacts :
     (windowsProgram run ctx.m).sigs fn.src.name = some fn.src.sig ∧
       (windowsProgram run ctx.m).symbolStack fn.src.name = fn.decl.stack + winStackPad run.built ∧
       (windowsProgram run ctx.m).symbolCost fn.src.name = fn.decl.bound ∧
       (windowsProgram run ctx.m).symbolSized fn.src.name = fn.decl.sizeCost := by
   obtain ⟨named, signed, -⟩ := Driver.declare_name fn.declared
   have d := fn.declMeta (List.mem_append_left _ (List.mem_of_getElem? fn.exported))
-  rw [fn.covers.name, named,
-    show fn.fn.core.name = fn.src.name by
-      rw [fn.core]; rfl] at d
-  exact
-    ⟨by
-      have := d.1; rwa [fn.covers.sig, signed, fn.core] at this, d.2⟩
+  rw [fn.covers.name, named, show fn.fn.core.name = fn.src.name by rw [fn.core]; rfl] at d
+  exact ⟨by have := d.1; rwa [fn.covers.sig, signed, fn.core] at this, d.2⟩
 
-private theorem WindowsFn.knownDecl {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) {sym : String} {d : Core.Decl}
+private theorem knownDecl {sym : String} {d : Core.Decl}
     (hfk : Core.Decl.find? fn.known sym = some d) :
     d.name = sym ∧
       (windowsProgram run ctx.m).symbolStack sym = d.stack + winStackPad run.built ∧
@@ -156,8 +157,7 @@ private theorem WindowsFn.knownDecl {run : Link.HeadlineRun} {ctx : WindowsCProg
   rw [hn] at d'
   exact ⟨hn, d'.2⟩
 
-private theorem WindowsFn.rewrittenSig {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem rewrittenSig :
     ∀ g ∈ fn.parts.rewritten.fns, (windowsProgram run ctx.m).sigs g.name = some g.sig :=
   fun g mem => by
   obtain ⟨j, hj⟩ := List.getElem?_of_mem mem
@@ -165,8 +165,7 @@ private theorem WindowsFn.rewrittenSig {run : Link.HeadlineRun} {ctx : WindowsCP
   cases srcFound : fn.step.module.fns[j]? with
   | none => simp [srcFound] at hj
   | some s =>
-    simp only [srcFound, Option.map_some, Option.some.injEq] at hj
-    subst hj
+    simp only [srcFound, Option.map_some, Option.some.injEq] at hj; subst hj
     obtain ⟨fnj, _, _, fnjOk, expj, decljOk, covj⟩ :=
       fn.stepFacts.declared j s srcFound (fn.concrete s (List.mem_of_getElem? srcFound))
     have rewAt :
@@ -174,19 +173,15 @@ private theorem WindowsFn.rewrittenSig {run : Link.HeadlineRun} {ctx : WindowsCP
         some (Link.inlinedAt fn.step.imports fn.step.module.fns j s) := by
       simp [fn.rewritten, Link.inlined, List.getElem?_mapIdx, srcFound]
     have hcore :=
-      Link.find?_key
-        (by
-          rw [fn.rewritten, Link.inlined_names]; exact fn.nodupModule)
-        (List.mem_of_getElem? rewAt) (test := (·.name == s.name))
-        (fun _ => by simp [Link.inlinedAt])
+      Link.find?_key (by rw [fn.rewritten, Link.inlined_names]; exact fn.nodupModule)
+        (List.mem_of_getElem? rewAt) (test := (·.name == s.name)) (fun _ => by simp [Link.inlinedAt])
     rw [(Driver.compiledFn_facts fnjOk).core] at hcore
     obtain ⟨named, signed, -⟩ := Driver.declare_name decljOk
     have d := fn.declMeta (List.mem_append_left _ (List.mem_of_getElem? expj))
     rw [covj.name, covj.sig, named, signed, Option.some.inj hcore] at d
     exact d.1
 
-private theorem WindowsFn.recheck {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem recheck :
     Driver.checkFnCalls
         ⟨fn.step.known, fn.parts.rewritten, fn.parts.rewritten.fns.take fn.index, []⟩ fn.fn.core =
       .ok () := by
@@ -197,8 +192,7 @@ private theorem WindowsFn.recheck {run : Link.HeadlineRun} {ctx : WindowsCProgCt
       · rename_i defined
         obtain ⟨g, gMember, named⟩ := List.any_eq_true.mp defined
         cases found : fn.step.module.fns.find? (·.name == request.generic) with
-        | none =>
-          simp at found; exact absurd gMember (found g · |>.elim (by simpa using named))
+        | none => simp at found; exact absurd gMember (found g · |>.elim (by simpa using named))
         | some f =>
           simp [Driver.instanceSig, found,
             List.isEmpty_iff.mp (fn.concrete f (List.mem_of_find?_eq_some found))]
@@ -217,8 +211,7 @@ private theorem WindowsFn.recheck {run : Link.HeadlineRun} {ctx : WindowsCProgCt
     Driver.checkFnsCalls_at hconcr calls fn.index fn.fn.core
       (by simp [fn.rewritten, Link.inlined, List.getElem?_mapIdx, fn.found, fn.core])
 
-private theorem WindowsFn.callSigs {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem callSigs :
     ∀ sym sig,
       (sym, sig) ∈ Lower.callSites fn.fn.core.body →
         (windowsProgram run ctx.m).sigs sym = some sig :=
@@ -232,23 +225,21 @@ private theorem WindowsFn.callSigs {run : Link.HeadlineRun} {ctx : WindowsCProgC
   · have := (fn.declMeta (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
     rwa [(by simpa using List.find?_some found : d.name = sym), signed] at this
 
-private theorem WindowsFn.declMem {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
-    (fn : WindowsFn ctx) :
+private theorem declMem :
     ∀ sym sig,
       (sym, sig) ∈ Lower.callSites fn.fn.core.body →
-        ∃ decl ∈ CompiledUnit.exports run.units, decl.name = sym ∧ decl.generic = none :=
+        ∃ decl ∈ CompiledUnit.exports run.units, decl.name = sym :=
   fun sym sig mem => by
   have sigs := Driver.checkCallSigs_mem (Driver.checkFnCalls_sigs fn.recheck) sym sig mem
   simp only [List.append_nil] at sigs
-  rcases sigs with own | ⟨d, found, -, hgen⟩
+  rcases sigs with own | ⟨d, found, -, -⟩
   · obtain ⟨g, early, named, -⟩ := Link.lookup_fns own
     obtain ⟨k, hk, hgk⟩ := List.mem_iff_getElem.mp early
     have hlenRw : fn.parts.rewritten.fns.length = fn.step.module.fns.length := by
       simp [fn.rewritten, Link.inlined]
     have hlenExp : fn.step.unit.interface.exports.length = fn.step.module.fns.length := by
       have := congrArg List.length fn.stepFacts.names; simp at this; exact this
-    have hkFns : k < fn.step.module.fns.length := by
-      simp only [List.length_take] at hk; omega
+    have hkFns : k < fn.step.module.fns.length := by simp only [List.length_take] at hk; omega
     have hgAt : fn.parts.rewritten.fns[k]? = some g := by
       rw [List.getElem?_eq_getElem (by omega), ←
         List.getElem_take (xs := fn.parts.rewritten.fns) (i := k) (j := fn.index) (h := hk), hgk]
@@ -259,20 +250,45 @@ private theorem WindowsFn.declMem {run : Link.HeadlineRun} {ctx : WindowsCProgCt
       have h := congrArg (·[k]?) fn.stepFacts.names
       simp [List.getElem?_eq_getElem (hlenExp ▸ hkFns), List.getElem?_eq_getElem hkFns] at h
       exact h
-    have hgenk : fn.step.unit.interface.exports[k].generic = none :=
-      (compileStep_generic_meta (ctx.compiles.compile fn.stepIdx fn.step fn.stepAt).compiles).2 k
-        fn.step.module.fns[k] fn.step.unit.interface.exports[k] (List.getElem?_eq_getElem hkFns)
-        (List.getElem?_eq_getElem (hlenExp ▸ hkFns)) (fn.concrete _ (List.getElem_mem hkFns))
     exact
       ⟨fn.step.unit.interface.exports[k],
         step_decl_in_exports ctx.compiles.units ctx.compiles fn.stepAt
           (List.mem_append_left _ (List.getElem_mem (hlenExp ▸ hkFns))),
-        by rw [hdn, ← hgn, named], hgenk⟩
+        by rw [hdn, ← hgn, named]⟩
   · exact
       ⟨d,
         step_decl_in_exports ctx.compiles.units ctx.compiles fn.stepAt
           (List.mem_append_right _ (List.mem_of_find?_eq_some found)),
-        by simpa using List.find?_some found, hgen⟩
+        by simpa using List.find?_some found⟩
+
+private theorem codeLengthOk :
+    Driver.checkCodeLength windowsToolchain (Driver.fnCostModel windowsToolchain fn.fn.core)
+        fn.fn.core fn.fn.allocated = .ok () :=
+  have hFacts := Driver.compiledFn_facts fn.compiled
+  hFacts.model ▸ hFacts.codeLength
+
+private theorem declaredModel :
+    Driver.declare windowsToolchain fn.known
+        ⟨fn.src, fn.fn.core, Driver.fnCostModel windowsToolchain fn.fn.core, fn.fn.allocated⟩ =
+      .ok fn.own := by
+  have hFacts := Driver.compiledFn_facts fn.compiled
+  have declared := fn.declared
+  rw [show fn.fn = ⟨fn.fn.published, fn.fn.core, fn.fn.model, fn.fn.allocated⟩ from rfl,
+    hFacts.published, hFacts.model] at declared
+  exact declared
+
+private theorem svcSizedNone {sym : String}
+    (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd) :
+    Driver.sizedCharge fn.known fn.fn.core sym = none := by
+  cases hfk : Core.Decl.find? fn.known sym with
+  | none => simp [Driver.sizedCharge, hfk]
+  | some d =>
+    have hdm := step_decl_in_exports ctx.compiles.units ctx.compiles fn.stepAt
+      (fn.known_mem (List.mem_of_find?_eq_some hfk))
+    have hdn : d.name = sym := by simpa using List.find?_some hfk
+    exact absurd hdn fun hn => ctx.wio.noServiceDecls d hdm (hn ▸ hsvc)
+
+end WindowsFn
 
 private theorem mem_callSyms_exists {R : Type} {code : List (Lin.Instr R)} {sym : String}
     (h : sym ∈ Backend.callSyms code) : ∃ a d t, Lin.Instr.call sym a d t ∈ code := by
@@ -369,50 +385,25 @@ private theorem WindowsFn.callSym_in_object {run : Link.HeadlineRun} {ctx : Wind
     obtain ⟨reloc, hrm, hrs⟩ := this; exact ⟨reloc, hpfnAsm ▸ hrm, hrs⟩
   obtain ⟨reloc, hrelMem, hrelSym⟩ := hreloc
   obtain ⟨before, own, after, hobjRel, hfnRel, -⟩ := hpfnPlaced.relocs
-  have hfnRel' :
-    ∀ {own : List Obj.Reloc},
-      Backend.fnRelocs fn.step.unit.object.symbols pfn = .ok own →
-        ∃ objRel ∈ own,
-          ∃ idx,
-            fn.step.unit.object.symbols.findIdx? (·.name == reloc.symbol) = some idx ∧
-              objRel.symbol = idx := by
-    unfold Backend.fnRelocs; generalize pfn.asm.relocs = rs at hrelMem
-    induction rs with
-    | nil => cases hrelMem
-    | cons r rs ih =>
-      intro own hfnRel
-      simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at hfnRel
-      cases hf : fn.step.unit.object.symbols.findIdx? (·.name == r.symbol) with
-      | none =>
-        rw [hf] at hfnRel; cases hfnRel
-      | some idx =>
-        rw [hf] at hfnRel; dsimp only at hfnRel
-        cases htl : rs.mapM (m := Except String) _ with
-        | error _ =>
-          rw [htl] at hfnRel; cases hfnRel
-        | ok ys =>
-          rw [htl] at hfnRel; cases hfnRel
-          rcases List.mem_cons.mp hrelMem with rfl | hm
-          · exact ⟨_, List.mem_cons_self, idx, hf, rfl⟩
-          · obtain ⟨r', hm', idx', hidx', hsym'⟩ := ih hm htl
-            exact ⟨r', List.mem_cons_of_mem _ hm', idx', hidx', hsym'⟩
-  obtain ⟨objRel, hownMem, idx, hidx, hsymIdx⟩ := hfnRel' hfnRel
-  obtain ⟨hlt, hpred, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hidx
-  refine ⟨objRel, hobjRel ▸ List.mem_append_left _ (List.mem_append_right _ hownMem), ?_⟩
-  rw [hsymIdx, List.getElem?_eq_getElem hlt]
-  simpa [hrelSym] using hpred
+  obtain ⟨posR, hposR⟩ := List.getElem?_of_mem hrelMem
+  obtain ⟨objRel, hownAt, hstepOk⟩ := Linker.mapM_ok_getElem? (by unfold Backend.fnRelocs at hfnRel; exact hfnRel) hposR
+  cases hidx : fn.step.unit.object.symbols.findIdx? (·.name == reloc.symbol) with
+  | none => rw [hidx] at hstepOk; cases hstepOk
+  | some idx =>
+    rw [hidx] at hstepOk; cases hstepOk
+    obtain ⟨hlt, hpred, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hidx
+    refine ⟨_, hobjRel ▸ List.mem_append_left _ (List.mem_append_right _ (List.mem_of_getElem? hownAt)),
+      ?_⟩
+    rw [List.getElem?_eq_getElem hlt]; simpa [hrelSym] using hpred
 
-private theorem svc_below_2p64 {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) {sym : String}
+private theorem svc_cCall_none {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) {sym : String}
     {addr : Nat} (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd)
-    (haddr : (windowsProgram run ctx.m).symbolAddr sym = some addr) : addr < 2 ^ 64 := by
-  simp only [Os.windows, Option.getD_some, List.map_cons, List.map_nil, List.mem_cons,
-    List.not_mem_nil, or_false] at hsvc
-  have hnum : ∃ num, windowsService sym = some num := by
-    rcases hsvc with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
-  obtain ⟨num, hnum⟩ := hnum
+    (haddr : (windowsProgram run ctx.m).symbolAddr sym = some addr) :
+    windowsTarget.cCall (windowsProgram run ctx.m).env addr = none := by
+  obtain ⟨_, hnum⟩ := windowsService_mem_iff.mp hsvc
   obtain ⟨rtAddr, hrtAddr, ⟨hplaced⟩⟩ := windows_rtStub_placed ctx.m hnum
   cases Option.some.inj (haddr.symm.trans hrtAddr)
-  exact ctx.m.userCode_lt_2p64 hplaced.piece
+  exact ctx.svcNoC sym hsvc addr (ctx.m.userCode_lt_2p64 hplaced.piece) haddr
 
 private theorem not_windowsService_of_cCall {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {sym : String} {addr : Nat}
@@ -422,17 +413,8 @@ private theorem not_windowsService_of_cCall {run : Link.HeadlineRun} (ctx : Wind
     windowsService sym = none := by
   cases hs : windowsService sym with
   | none => rfl
-  | some n =>
-    exfalso
-    have hs' : windowsService sym = some n := hs
-    simp only [windowsService, Option.map_eq_some_iff] at hs
-    obtain ⟨⟨_, s⟩, hfind, _⟩ := hs
-    have heq : s = sym := by simpa using List.find?_some hfind
-    have hsvc : sym ∈ Link.serviceSymbols windowsToolchain :=
-      heq ▸ List.mem_map.mpr ⟨(_, s), List.mem_of_find?_eq_some hfind, rfl⟩
-    obtain ⟨rtAddr, hrtAddr, ⟨hplaced⟩⟩ := windows_rtStub_placed ctx.m hs'
-    obtain rfl : addr = rtAddr := Option.some.inj (haddr.symm.trans hrtAddr)
-    have hnone := ctx.svcNoC sym hsvc addr (ctx.m.userCode_lt_2p64 hplaced.piece) haddr
+  | some _ =>
+    have hnone := svc_cCall_none ctx (windowsService_mem_iff.mpr ⟨_, hs⟩) haddr
     rw [hcCall] at hnone; cases hnone
 
 private theorem WindowsFn.stackLe {run : Link.HeadlineRun} {ctx : WindowsCProgCtx run}
@@ -494,7 +476,7 @@ private theorem WindowsFn.stackLe {run : Link.HeadlineRun} {ctx : WindowsCProgCt
           have hcfn := ctx.extCFn fn.stepAt fn.stepFacts.partsOk fn.fn.core fn.coreMem sym sig hsite
           obtain ⟨_, isC⟩ := hcfn.entry
           obtain ⟨addr, placed, hcCall⟩ := program.cMeaning_some isC
-          have hsvcC := ctx.svcNoC sym hsvc addr (svc_below_2p64 ctx hsvc placed) placed
+          have hsvcC := svc_cCall_none ctx hsvc placed
           rw [hcCall] at hsvcC; cases hsvcC
         change program.symbolStack sym ≤ Driver.cStack + winStackPad run.built
         simp [program, windowsProgram, hnotSvc, hfindNone]
@@ -680,6 +662,17 @@ private theorem windows_fn_at {run : Link.HeadlineRun} (ctx : WindowsCProgCtx ru
         simp [linearize, Linearize.fn] }
   exact ⟨wfn, rfl, windows_fn_sourceCalls wfn⟩
 
+/-- Classification of a call symbol inside an allocated Windows function. -/
+private inductive WindowsCallKind {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
+    (fn : WindowsFn ctx) (core' : Core.Env) (cost' : String → Option Nat) (sym : String) : Prop where
+  | user (decl : Core.Decl) (hdm : decl ∈ CompiledUnit.exports run.units) (hdn : decl.name = sym)
+      (hreal : ((windowsProgram run ctx.m).narrow core' cost').Realises sym)
+      (hhid : fn.fn.allocated.hiddenCalls.contains sym = (windowsProgram run ctx.m).hiddenResult sym)
+  | extern (sig : Core.Sig) (hcfn : (windowsProgram run ctx.m).CFn sym sig)
+      (hhid : fn.fn.allocated.hiddenCalls.contains sym = Lower.Convention.hiddenOf .w64 sig)
+  | service (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd)
+      (hcost : ∀ c, cost' sym = some c → 30 ≤ c)
+
 private theorem windows_fn_codeSyms {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     (fn : WindowsFn ctx) (core' : Core.Env) (cost' : String → Option Nat)
     (hNarReal :
@@ -688,66 +681,43 @@ private theorem windows_fn_codeSyms {run : Link.HeadlineRun} (ctx : WindowsCProg
       ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
         sym ∈ Backend.callSyms fn.fn.allocated.code → ∀ c, cost' sym = some c → 30 ≤ c)
     (hHiddenEq : fn.fn.allocated.hiddenCalls = Lower.hiddenCalls .w64 fn.fn.core.body) :
-    ∀ sym ∈ Backend.callSyms fn.fn.allocated.code,
-      ((∃ decl ∈ CompiledUnit.exports run.units, decl.name = sym ∧ decl.generic = none) ∧
-          ((windowsProgram run ctx.m).narrow core' cost').Realises sym ∧
-          fn.fn.allocated.hiddenCalls.contains sym = (windowsProgram run ctx.m).hiddenResult sym) ∨
-        (∃ sig,
-          (windowsProgram run ctx.m).CFn sym sig ∧
-            fn.fn.allocated.hiddenCalls.contains sym = Lower.Convention.hiddenOf .w64 sig) ∨
-        (sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd ∧
-          ∀ c, cost' sym = some c → 30 ≤ c) := by
+    ∀ sym ∈ Backend.callSyms fn.fn.allocated.code, WindowsCallKind ctx fn core' cost' sym := by
   let program := windowsProgram run ctx.m
   have hExtCFn := ctx.extCFn fn.stepAt fn.stepFacts.partsOk fn.fn.core fn.coreMem
   intro sym hsym
   rcases fn.codeCalls sym hsym with called | extern | svc
   · obtain ⟨sig, site⟩ := Driver.exists_callSites_of_callees called
-    obtain ⟨decl, hdm, hdn, hgn⟩ := fn.declMem sym sig site
-    refine Or.inl ⟨⟨decl, hdm, hdn, hgn⟩, hNarReal sym called, ?_⟩
+    obtain ⟨decl, hdm, hdn⟩ := fn.declMem sym sig site
+    refine .user decl hdm hdn (hNarReal sym called) ?_
     rw [hHiddenEq, Link.ProgramCode.hiddenResult, fn.callSigs sym sig site, Option.any_some]
-    refine
-      Bool.eq_iff_iff.mpr
-        ⟨fun h => ?_, fun h => Link.FnBuild.mem_hiddenCalls.mpr (.inl ⟨sig, site, h⟩)⟩
+    refine Bool.eq_iff_iff.mpr
+      ⟨fun h => ?_, fun h => Link.FnBuild.mem_hiddenCalls.mpr (.inl ⟨sig, site, h⟩)⟩
     rcases Link.FnBuild.mem_hiddenCalls.mp h with ⟨sig', site', hh⟩ | ⟨sig', site', -⟩
-    · rwa [Option.some.inj ((fn.callSigs sym sig' site').symm.trans (fn.callSigs sym sig site))] at
-        hh
-    · have hc :=
-        Driver.cImports_externs fn.stepFacts.cImports fn.coreMem
-          (List.mem_map.mpr ⟨(_, sig'), site', rfl⟩)
-      exact
-        absurd (List.mem_map_of_mem (f := Core.Decl.name) hdm)
-          (hdn ▸ ctx.notDeclOfCImp fn.step (List.mem_of_getElem? fn.stepAt) sym hc)
+    · rwa [Option.some.inj ((fn.callSigs sym sig' site').symm.trans (fn.callSigs sym sig site))] at hh
+    · have hc := Driver.cImports_externs fn.stepFacts.cImports fn.coreMem
+        (List.mem_map.mpr ⟨(_, sig'), site', rfl⟩)
+      exact absurd (List.mem_map_of_mem (f := Core.Decl.name) hdm)
+        (hdn ▸ ctx.notDeclOfCImp fn.step (List.mem_of_getElem? fn.stepAt) sym hc)
   · obtain ⟨⟨_, sig⟩, site, hsymEq⟩ := List.mem_map.mp extern
     dsimp only at hsymEq; rw [hsymEq] at site
     have hcfn := hExtCFn sym sig site
-    have hnotDecl :=
-      ctx.notDeclOfCImp fn.step (List.mem_of_getElem? fn.stepAt) sym
-        (Driver.cImports_externs fn.stepFacts.cImports fn.coreMem extern)
-    refine Or.inr (.inl ⟨sig, hcfn, ?_⟩)
+    have hnotDecl := ctx.notDeclOfCImp fn.step (List.mem_of_getElem? fn.stepAt) sym
+      (Driver.cImports_externs fn.stepFacts.cImports fn.coreMem extern)
+    refine .extern sig hcfn ?_
     rw [hHiddenEq]
-    refine
-      Bool.eq_iff_iff.mpr
-        ⟨fun h => ?_, fun h => Link.FnBuild.mem_hiddenCalls.mpr (.inr ⟨sig, site, h⟩)⟩
+    refine Bool.eq_iff_iff.mpr
+      ⟨fun h => ?_, fun h => Link.FnBuild.mem_hiddenCalls.mpr (.inr ⟨sig, site, h⟩)⟩
     rcases Link.FnBuild.mem_hiddenCalls.mp h with ⟨sig', site', -⟩ | ⟨sig', site', hh⟩
-    · obtain ⟨decl, hdm, rfl, -⟩ := fn.declMem sym sig' site'
+    · obtain ⟨decl, hdm, rfl⟩ := fn.declMem sym sig' site'
       exact absurd (List.mem_map_of_mem hdm) hnotDecl
     · obtain ⟨_, isC⟩ := hcfn.entry; obtain ⟨addr, placed, -⟩ := program.cMeaning_some isC
-      exact
-        ((X64.link_facts.cHidden_made _ _ _ _ (hcfn.made addr placed)).symm.trans
-              (X64.link_facts.cHidden_made _ _ _ _
-                ((hExtCFn sym sig' site').made addr placed))).symm ▸
-          hh
-  · exact Or.inr (.inr ⟨svc, hSvcCost sym svc hsym⟩)
+      exact ((X64.link_facts.cHidden_made _ _ _ _ (hcfn.made addr placed)).symm.trans
+        (X64.link_facts.cHidden_made _ _ _ _ ((hExtCFn sym sig' site').made addr placed))).symm ▸ hh
+  · exact .service svc (hSvcCost sym svc hsym)
 
 private theorem windows_fn_callee_ok {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     (fn : WindowsFn ctx) (core' : Core.Env) (cost' : String → Option Nat)
-    (hNarReal :
-      ∀ sym ∈ fn.fn.core.body.callees, ((windowsProgram run ctx.m).narrow core' cost').Realises sym)
-    (hSvcCost :
-      ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        sym ∈ Backend.callSyms fn.fn.allocated.code → ∀ c, cost' sym = some c → 30 ≤ c)
-    (hHiddenEq : fn.fn.allocated.hiddenCalls = Lower.hiddenCalls .w64 fn.fn.core.body)
-    {sym : String} (hsym : sym ∈ Backend.callSyms fn.fn.allocated.code) {addr : Nat}
+    {sym : String} (hkind : WindowsCallKind ctx fn core' cost' sym) {addr : Nat}
     (haddr : ((windowsProgram run ctx.m).placementAt fn.addr).symbolAddr sym = some addr)
     (hnoCEntry : windowsTarget.cCall ((windowsProgram run ctx.m).narrow core' cost').env addr = none)
     (hImpAllowed :
@@ -764,30 +734,25 @@ private theorem windows_fn_callee_ok {run : Link.HeadlineRun} (ctx : WindowsCPro
             ((windowsProgram run ctx.m).narrow core' cost').calls sym w a m =
           some o) := by
   let program := windowsProgram run ctx.m
-  have hCodeSyms := windows_fn_codeSyms ctx fn core' cost' hNarReal hSvcCost hHiddenEq
-  rcases hCodeSyms sym hsym with ⟨⟨decl, hdm, rfl, -⟩, hreal, hhid⟩ | ⟨_, hcfn, -⟩ | ⟨hsvc, hcostPos⟩
-  · erw [windowsServiceCalls_eq_self
-        (windowsService_none_of_not_mem (ctx.wio.noServiceDecls decl hdm))]
+  cases hkind with
+  | user decl hdm hdn hreal hhid =>
+    subst hdn
+    erw [windowsServiceCalls_eq_self
+      (windowsService_none_of_not_mem (ctx.wio.noServiceDecls decl hdm))]
     have hrw := hreal.code addr (by simpa [Link.ProgramCode.narrow] using haddr)
     intro entry sp retAddr args linMem hidden outcome hcodeIn hentryOk hview hundef hmean
-    have hh1 :
-      ((program.narrow core' cost').site addr decl.name).hiddenResult =
-        fn.fn.allocated.hiddenCalls.contains decl.name :=
-      hhid.symm
-    exact
-      hrw entry sp retAddr args linMem hidden outcome hcodeIn (hh1 ▸ hentryOk) hview hundef hmean
-  · obtain ⟨_, hcEntry, _⟩ := hcfn.made addr haddr
+    have hh1 : ((program.narrow core' cost').site addr decl.name).hiddenResult =
+        fn.fn.allocated.hiddenCalls.contains decl.name := hhid.symm
+    exact hrw entry sp retAddr args linMem hidden outcome hcodeIn (hh1 ▸ hentryOk) hview hundef hmean
+  | extern _ hcfn _ =>
+    obtain ⟨_, hcEntry, _⟩ := hcfn.made addr haddr
     have hcCall : windowsTarget.cCall ((program.narrow core' cost').env) addr ≠ none := by
       change Option.map _ (cEntryAt _ _) ≠ none; rw [hcEntry]; simp
     exact absurd hnoCEntry hcCall
-  · have hsvcNum : ∃ num, windowsService sym = some num := by
-      simp only [Os.windows, Option.getD_some, List.map_cons, List.map_nil, List.mem_cons,
-        List.not_mem_nil, or_false] at hsvc
-      rcases hsvc with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
-    obtain ⟨svcNum, hsvcEq⟩ := hsvcNum
+  | service hsvc hcostPos =>
+    obtain ⟨svcNum, hsvcEq⟩ := windowsService_mem_iff.mp hsvc
     obtain ⟨rtAddr, hrtAddr, ⟨hplaced⟩⟩ := windows_rtStub_placed ctx.m hsvcEq
-    have haddrEq : addr = rtAddr := Option.some.inj (haddr.symm.trans hrtAddr)
-    subst haddrEq
+    obtain rfl : addr = rtAddr := Option.some.inj (haddr.symm.trans hrtAddr)
     rw [show fn.fn.allocated.hiddenCalls.contains sym = false by simp [(hImpAllowed sym hsvc).1]]
     have himp64 : ∀ i ∈ run.loaded.imports, i.entry < 2 ^ 64 := fun i hi => by
       obtain ⟨_, hbounds, _⟩ := ctx.m.imports_bounds
@@ -799,11 +764,8 @@ private theorem windows_fn_callee_ok {run : Link.HeadlineRun} (ctx : WindowsCPro
       split <;> rfl
     have hsymPlaced : hplaced.symbol = sym := by
       have hs := hplaced.service
-      simp only [Os.windows, Option.getD_some, List.map_cons, List.map_nil, List.mem_cons,
-        List.not_mem_nil, or_false] at hsvc
-      rcases hsvc with rfl | rfl | rfl <;>
-        ( simp [windowsService, Os.windows] at hsvcEq; subst hsvcEq
-          dsimp [Os.windows, List.lookup] at hs; exact (Option.some.inj hs).symm)
+      rcases windowsService_cases hsvcEq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        exact (Option.some.inj hs).symm
     have hrtNoC :
       ∀ s a,
         ({ code := ctx.m.userCode, codeBase := addr,
@@ -812,29 +774,24 @@ private theorem windows_fn_callee_ok {run : Link.HeadlineRun} (ctx : WindowsCPro
             symbolStack := fun _ => 0 } : Placement).symbolAddr s = some a →
           (program.env).1.cEntries.find? (·.addr == (BitVec.ofNat 64 a).toNat) = none := by
       intro s a hsa
-      have himpMem : { symbol := s, entry := a } ∈ run.loaded.imports :=
-        List.mem_of_find?_eq_some (hplaced.thunks s a hsa)
-      have hc := ctx.impNoC { symbol := s, entry := a } himpMem
-      change
-        Option.map (cCallMeaning program.env.1.oracle)
-            (program.env.1.cEntries.find? (·.addr == (BitVec.ofNat 64 a).toNat)) =
-          none at hc
+      have hc := ctx.impNoC { symbol := s, entry := a } (List.mem_of_find?_eq_some (hplaced.thunks s a hsa))
+      change Option.map (cCallMeaning program.env.1.oracle)
+          (program.env.1.cEntries.find? (·.addr == (BitVec.ofNat 64 a).toNat)) = none at hc
       cases hf : program.env.1.cEntries.find? (·.addr == (BitVec.ofNat 64 a).toNat) with
       | none => rfl
-      | some val => rw [hf] at hc; cases hc
+      | some _ => rw [hf] at hc; cases hc
     have hstub :=
-      callServiceStub_realises (env := (program.env).1) (loaded := (program.env).2) (by rfl)
+      callServiceStub_realises (env := (program.env).1) (loaded := (program.env).2) rfl
         ⟨ctx.m.stdHandlesOk.1, ctx.m.stdHandlesOk.2, fun h hh => ctx.wio.handles64 h (hstdEq ▸ hh)⟩
-        himp64 (fun w c hc => ctx.wio.oracleResult w c hc) hrtNoC hplaced (calls :=
-        (program.narrow core' cost').calls) (need := (program.placementAt fn.addr).symbolStack sym)
+        himp64 (fun w c hc => ctx.wio.oracleResult w c hc) hrtNoC hplaced
+        (calls := (program.narrow core' cost').calls)
+        (need := (program.placementAt fn.addr).symbolStack sym)
         (by simp [program, windowsProgram, hsvc])
     intro entry sp retAddr args linMem hidden outcome hcodeIn hentryOk hview hundef hmean
     obtain ⟨steps, final, hstepN, hexit, hsp, hcost1⟩ :=
       hstub entry sp retAddr args linMem hidden outcome hcodeIn hentryOk hview hundef
-        (by
-          rw [hsymPlaced]; simpa [Link.ProgramCode.narrow, windowsTarget, X64.target] using hmean)
-    exact
-      ⟨steps, final, hstepN, hexit, hsp, fun b hb => Nat.le_trans (hcost1 30 rfl) (hcostPos b hb)⟩
+        (by rw [hsymPlaced]; simpa [Link.ProgramCode.narrow, windowsTarget, X64.target] using hmean)
+    exact ⟨steps, final, hstepN, hexit, hsp, fun b hb => Nat.le_trans (hcost1 30 rfl) (hcostPos b hb)⟩
 
 private theorem windows_fn_callees_realise {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     (fn : WindowsFn ctx) (core' : Core.Env) (cost' : String → Option Nat)
@@ -864,77 +821,75 @@ private theorem windows_fn_callees_realise {run : Link.HeadlineRun} (ctx : Windo
     rw [hHiddenEq] at hmem
     rcases Link.FnBuild.mem_hiddenCalls.mp (List.contains_iff_mem.mpr hmem) with ⟨sig, site, -⟩ |
       ⟨sig, site, -⟩
-    · obtain ⟨decl, hdm, rfl, -⟩ := fn.declMem sym sig site
+    · obtain ⟨decl, hdm, rfl⟩ := fn.declMem sym sig site
       exact ctx.wio.noServiceDecls decl hdm hsvc
     · obtain ⟨_, isC⟩ := (hExtCFn sym sig site).entry
       obtain ⟨addr, placed, hc⟩ := program.cMeaning_some isC
-      have hsvcC := ctx.svcNoC sym hsvc addr (svc_below_2p64 ctx hsvc placed) placed
+      have hsvcC := svc_cCall_none ctx hsvc placed
       rw [hc] at hsvcC; cases hsvcC
   have hCallOk :
     ∀ sym ∈ Backend.callSyms fn.fn.allocated.code,
       ∀ world args mem outcome,
         windowsServiceCalls (windowsTarget.oracle program.env) ((program.narrow core' cost').calls)
-              sym world args mem =
-            some outcome →
+              sym world args mem = some outcome →
           world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
     intro sym hsym world args mem outcome hcall
-    rcases hCodeSyms sym hsym with ⟨⟨decl, hdm, rfl, -⟩, hreal, -⟩ | ⟨_, hcfn, -⟩ | ⟨hsvc, -⟩
-    · erw [windowsServiceCalls_eq_self
-          (windowsService_none_of_not_mem (ctx.wio.noServiceDecls decl hdm)),
+    cases hCodeSyms sym hsym with
+    | user decl hdm hdn hreal _ =>
+      subst hdn
+      erw [windowsServiceCalls_eq_self
+        (windowsService_none_of_not_mem (ctx.wio.noServiceDecls decl hdm)),
         (program.narrow core' cost').calls_of_noC hreal.noC] at hcall
       exact ⟨Link.canonicalCalls_appends hcall, Link.canonicalCalls_keepsRegions hcall⟩
-    · obtain ⟨meaning, isC⟩ := hcfn.entry
+    | extern _ hcfn _ =>
+      obtain ⟨meaning, isC⟩ := hcfn.entry
       obtain ⟨addr, placed, hcCall⟩ := program.cMeaning_some isC
       erw [windowsServiceCalls_eq_self (not_windowsService_of_cCall ctx placed hcCall)] at hcall
       have isC' : (program.narrow core' cost').cMeaning sym = some meaning := isC
       erw [Link.ProgramCode.calls, isC'] at hcall
       exact
-        ⟨X64.link_facts.cCall_appends program.env.1 addr meaning hcCall world args mem outcome
-            hcall,
-          X64.link_facts.cCall_keepsRegions program.env.1 addr meaning hcCall world args mem
-            outcome hcall⟩
-    · unfold windowsServiceCalls at hcall
-      cases hs : windowsService sym with
-      | none =>
-        exfalso
-        simp only [Os.windows, Option.getD_some, List.map_cons, List.map_nil, List.mem_cons,
-          List.not_mem_nil, or_false] at hsvc
-        rcases hsvc with rfl | rfl | rfl <;> simp [windowsService, Os.windows] at hs
-      | some num =>
-        rw [hs] at hcall; dsimp only at hcall
-        split at hcall
-        · split at hcall
-          · exact perform_appends_regions hcall
-          · cases hcall
+        ⟨X64.link_facts.cCall_appends program.env.1 addr meaning hcCall world args mem outcome hcall,
+          X64.link_facts.cCall_keepsRegions program.env.1 addr meaning hcCall world args mem outcome
+            hcall⟩
+    | service hsvc _ =>
+      obtain ⟨num, hs⟩ := windowsService_mem_iff.mp hsvc
+      unfold windowsServiceCalls at hcall; rw [hs] at hcall; dsimp only at hcall
+      split at hcall
+      · split at hcall
+        · exact perform_appends_regions hcall
         · cases hcall
+      · cases hcall
   refine
-    ⟨fun _ hsym _ haddr hnoCEntry =>
-      windows_fn_callee_ok ctx fn core' cost' hNarReal hSvcCost hHiddenEq hsym haddr hnoCEntry
-        hImpAllowed,
+    ⟨fun sym hsym _ haddr hnoCEntry =>
+      windows_fn_callee_ok ctx fn core' cost' (hCodeSyms sym hsym) haddr hnoCEntry hImpAllowed,
       ?_, (fun s hs w a m o hc => (hCallOk s hs w a m o hc).1),
       (fun s hs w a m o hc => (hCallOk s hs w a m o hc).2), ?_, ?_⟩
   · intro sym hsym addr meaning haddr hcCall world args mem outcome hcall
-    rcases hCodeSyms sym hsym with ⟨_, hreal, -⟩ | ⟨_, hcfn, -⟩ | ⟨hsvc, -⟩
-    · rw [hreal.noC addr (by simpa [Link.ProgramCode.narrow] using haddr)] at hcCall; cases hcCall
-    · erw [windowsServiceCalls_eq_self (not_windowsService_of_cCall ctx haddr hcCall)] at hcall
+    cases hCodeSyms sym hsym with
+    | user _ _ _ hreal _ =>
+      rw [hreal.noC addr (by simpa [Link.ProgramCode.narrow] using haddr)] at hcCall; cases hcCall
+    | extern _ _ _ =>
+      erw [windowsServiceCalls_eq_self (not_windowsService_of_cCall ctx haddr hcCall)] at hcall
       have hcMean : (program.narrow core' cost').cMeaning sym = some meaning := by
         unfold Link.ProgramCode.cMeaning; have haddr' : program.symbolAddr sym = some addr := haddr
         rw [haddr', Option.bind_some]; exact hcCall
       rw [Link.ProgramCode.calls, hcMean] at hcall; exact hcall
-    · have hnone := ctx.svcNoC sym hsvc addr (svc_below_2p64 ctx hsvc haddr) haddr
-      rw [hcCall] at hnone; cases hnone
+    | service hsvc _ =>
+      have hnone := svc_cCall_none ctx hsvc haddr; rw [hcCall] at hnone; cases hnone
   · intro sym hsym addr _ _ _ _ haddr _
-    rcases hCodeSyms sym hsym with ⟨_, hreal, -⟩ | ⟨_, hcfn, -⟩ | ⟨hsvc, -⟩
-    · exact hreal.stackRoom addr (by simpa [Link.ProgramCode.narrow] using haddr)
-    · exact hcfn.stackRoom
-    · exact (hImpAllowed sym hsvc).2
+    cases hCodeSyms sym hsym with
+    | user _ _ _ hreal _ => exact hreal.stackRoom addr (by simpa [Link.ProgramCode.narrow] using haddr)
+    | extern _ hcfn _ => exact hcfn.stackRoom
+    | service hsvc _ => exact (hImpAllowed sym hsvc).2
   · intro _ sym hsym addr haddr hcCall
-    rcases hCodeSyms sym hsym with ⟨_, hreal, -⟩ | ⟨_, hcfn, hhid⟩ | ⟨hsvc, -⟩
-    · rw [hreal.noC addr (by simpa [Link.ProgramCode.narrow] using haddr)] at hcCall; simp at hcCall
-    · rw [hhid]
+    cases hCodeSyms sym hsym with
+    | user _ _ _ hreal _ =>
+      rw [hreal.noC addr (by simpa [Link.ProgramCode.narrow] using haddr)] at hcCall; simp at hcCall
+    | extern _ hcfn hhid =>
+      rw [hhid]
       exact (Bool.eq_iff_iff.mp (X64.link_facts.cHidden_made _ _ _ _ (hcfn.made addr haddr))).symm
-    · have hnone := ctx.svcNoC sym hsvc addr (svc_below_2p64 ctx hsvc haddr) haddr
-      simp [hnone] at hcCall
+    | service hsvc _ =>
+      simp [svc_cCall_none ctx hsvc haddr] at hcCall
 
 private theorem windows_fn_coreCompiled {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     (fn : WindowsFn ctx) (core' : Core.Env) (cost' : String → Option Nat)
@@ -969,7 +924,7 @@ private theorem windows_fn_coreCompiled {run : Link.HeadlineRun} (ctx : WindowsC
               (Link.dataBlock_below (Link.stackBytes_le_stackNeed windowsLink _ fn.fn.allocated)
                 room noWrap)⟩
         callees := fun sym sig member => by
-          obtain ⟨decl, hdm, rfl, hgn⟩ := fn.declMem sym sig member
+          obtain ⟨decl, hdm, rfl⟩ := fn.declMem sym sig member
           have callee := hCallees decl.name (Driver.mem_callees_of_callSites member)
           have hnotSvc : decl.name ∉ (Os.windows.serviceCalls.getD []).map Prod.snd :=
             ctx.wio.noServiceDecls decl hdm
@@ -1014,14 +969,24 @@ private theorem windows_fn_coreCompiled {run : Link.HeadlineRun} (ctx : WindowsC
         checked := hCoreRec.1
         calleesRefFree := fun sym member => (hCallees sym member).refFree } }
 
+private theorem step_in_take {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) {stepIdx : Nat}
+    {decl : Core.Decl} (himp : decl ∈ CompiledUnit.exports ((ctx.steps.take stepIdx).map (·.unit))) :
+    ∃ j < stepIdx, ∃ s, ctx.steps[j]? = some s ∧ decl ∈ s.unit.interface.exports := by
+  simp only [CompiledUnit.exports, List.mem_flatMap, List.mem_map] at himp
+  obtain ⟨_, ⟨s, hs, rfl⟩, hdu⟩ := himp
+  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hs
+  simp only [List.length_take] at hj
+  exact ⟨j, by omega, (ctx.steps.take stepIdx)[j], by
+    rw [List.getElem_take]; exact List.getElem?_eq_getElem (by omega), hdu⟩
+
 private theorem windows_fn_inlined {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {fn : WindowsFn ctx}
-    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → (windowsProgram run ctx.m).Realises sym) :
+    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → ctx.prog.Realises sym) :
     ∀ vals world r,
       (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-        (windowsProgram run ctx.m).core fn.src.name vals world = some r →
-        fn.fn.core.meaning (windowsProgram run ctx.m).coreCtx vals world = some r := by
-  let program := windowsProgram run ctx.m
+        ctx.prog.core fn.src.name vals world = some r →
+        fn.fn.core.meaning ctx.prog.coreCtx vals world = some r := by
+  let program := ctx.prog
   have hSrcMean : program.core fn.src.name = fn.src.meaning program.coreCtx :=
     ctx.stepsMean.self run.oracle fn.step (List.mem_of_getElem? fn.stepAt) fn.src
       (List.mem_of_getElem? fn.found) (fn.concrete fn.src (List.mem_of_getElem? fn.found))
@@ -1029,17 +994,9 @@ private theorem windows_fn_inlined {run : Link.HeadlineRun} (ctx : WindowsCProgC
     ∀ decl ∈ fn.step.imports,
       ∀ body, decl.inlineBody = some body → program.core body.name = body.meaning program.coreCtx :=
     fun decl hd body hb => by
-    have hexp :=
-      (ctx.compiles.compile fn.stepIdx fn.step fn.stepAt).imports decl (List.mem_append_left _ hd)
-    simp only [CompiledUnit.exports, List.mem_flatMap, List.mem_map] at hexp
-    obtain ⟨_, ⟨s, hs, rfl⟩, hdu⟩ := hexp
-    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hs
-    have hsAt : ctx.steps[j]? = some (ctx.steps.take fn.stepIdx)[j] := by
-      rw [List.getElem_take]
-      exact
-        List.getElem?_eq_getElem
-          (by
-            simp only [List.length_take] at hj; omega)
+    obtain ⟨j, _, _, hsAt, hdu⟩ :=
+      step_in_take ctx ((ctx.compiles.compile fn.stepIdx fn.step fn.stepAt).imports decl
+        (List.mem_append_left _ hd))
     obtain ⟨_, sFacts⟩ := (ctx.compiles.compile j _ hsAt).compiles.facts
     obtain ⟨hmem, hplain'⟩ := sFacts.published decl hdu body hb
     exact ctx.stepsMean.self run.oracle _ (List.mem_of_getElem? hsAt) body hmem hplain'
@@ -1130,22 +1087,7 @@ private theorem windows_fn_realisesCharged {run : Link.HeadlineRun} (ctx : Windo
 
 private theorem windows_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {fn : WindowsFn ctx}
-    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → (windowsProgram run ctx.m).Realises sym)
-    (inlined :
-      ∀ vals world r,
-        (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-          (windowsProgram run ctx.m).core fn.src.name vals world = some r →
-          fn.fn.core.meaning (windowsProgram run ctx.m).coreCtx vals world = some r)
-    (hCodeLength :
-      Driver.checkCodeLength windowsToolchain (Driver.fnCostModel windowsToolchain fn.fn.core)
-          fn.fn.core fn.fn.allocated =
-        .ok ())
-    (svcNoCost :
-      ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        (windowsProgram run ctx.m).symbolCost sym = none)
-    (svcSizedNone :
-      ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        Driver.sizedCharge fn.known fn.fn.core sym = none)
+    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → ctx.prog.Realises sym)
     {bound : List Core.Val → Nat} {length : Nat} {calls : Lin.CallBound}
     (lengthOk : windowsToolchain.codeLength fn.fn.allocated = .ok length)
     (found :
@@ -1160,37 +1102,34 @@ private theorem windows_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : WindowsC
             ((Lin.tickSpan fn.fn.allocated.code).getD 0) length
             (windowsToolchain.maxInstrLen fn.fn.allocated) calls ≤
           bound vals) :
-    Link.RealisesCoreAt windowsLink (hbits := rfl) (windowsProgram run ctx.m).env
-      ((windowsProgram run ctx.m).placementAt fn.addr).code
-      ((windowsProgram run ctx.m).placementAt fn.addr).codeBase
-      (windowsLink.stackNeed ((windowsProgram run ctx.m).placementAt fn.addr) fn.fn.allocated)
-      (fun vals => some (bound vals)) fn.fn.core.sig
-      ((windowsProgram run ctx.m).core fn.src.name) := by
-  let program := windowsProgram run ctx.m
+    Link.RealisesCoreAt windowsLink (hbits := rfl) ctx.prog.env
+      (ctx.prog.placementAt fn.addr).code (ctx.prog.placementAt fn.addr).codeBase
+      (windowsLink.stackNeed (ctx.prog.placementAt fn.addr) fn.fn.allocated)
+      (fun vals => some (bound vals)) fn.fn.core.sig (ctx.prog.core fn.src.name) := by
+  let program := ctx.prog
   let charges : String → Option Nat := fun sym =>
     (Driver.sizedCharge fn.known fn.fn.core sym).or (program.symbolCost sym)
   let narrowing : String → Option (List (List (Option Nat))) := fun sym =>
     (Driver.sizedCharge fn.known fn.fn.core sym).map fun _ => fn.fn.core.allowed sym
   have realisesCharged := windows_fn_realisesCharged ctx hCallees
-  obtain ⟨span, checked⟩ := Driver.checkCodeLength_span hCodeLength
+  obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLengthOk
   have checked' : Lin.tickSpan fn.fn.allocated.code = some span := checked
   rw [checked', Option.getD_some] at le
   exact
-    windows_core_realises_within (flatFn := fn.flatFn) (calls :=
-      ((program.narrow (program.core.restrict narrowing) charges).calls)) (bound := bound) rfl
-      (fun _ _ _ _ _ hc => windowsProgram_callsAppends ctx _ _ hc)
+    windows_core_realises_within (flatFn := fn.flatFn)
+      (calls := ((program.narrow (program.core.restrict narrowing) charges).calls)) (bound := bound)
+      rfl (fun _ _ _ _ _ hc => windowsProgram_callsAppends ctx _ _ hc)
       (windows_fn_coreCompiled ctx fn _ charges realisesCharged)
       (windows_fn_callees_realise ctx fn _ charges realisesCharged fun sym hsvc _ c hc => by
         have hch : charges sym = none := by
-          simp only [charges, svcSizedNone sym hsvc, Option.none_or]; exact svcNoCost sym hsvc
+          simp only [charges, fn.svcSizedNone hsvc, Option.none_or]; exact ctx.svcNoCost hsvc
         rw [hch] at hc; cases hc)
       checked
       (fun sym member => by
         obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
         cases charge : Driver.sizedCharge fn.known fn.fn.core sym with
         | none =>
-          exact
-            ⟨callee.cost.const, by
+          exact ⟨callee.cost.const, by
               simp only [charges, charge, Option.none_or]
               exact (fn.knownDecl isCallee).2.2.1.trans calleeBound, by
               simp [Driver.chargedCost, charge, Driver.declaredCost, isCallee]⟩
@@ -1199,40 +1138,33 @@ private theorem windows_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : WindowsC
       (fun vals instrs selected => by
         change X64.link.kit.select fn.fn.allocated = .ok instrs at selected
         have hlenGe := X64.link_facts.codeLength_ge fn.fn.allocated length instrs lengthOk selected
-        change instrs.length ≤ length at hlenGe
-        exact
-          Nat.le_trans
-            (Link.machineBound_mono_length _ span (windowsTarget.kit.maxInstrLen fn.fn.allocated)
-              calls hlenGe)
-            (le vals))
+        exact Nat.le_trans
+          (Link.machineBound_mono_length _ span (windowsTarget.kit.maxInstrLen fn.fn.allocated)
+            calls hlenGe) (le vals))
       (fun vals w r free called =>
         Core.Fn.meaning_restrict program.coreCtx fn.fn.core _
           (Core.Fn.sitesAgree program.coreCtx fn.fn.core narrowing fun _ _ isSome => by
             obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp isSome; rfl)
-          (fun v member => Link.isRef_of_refFree (free v member)) (inlined vals w r free called))
+          (fun v member => Link.isRef_of_refFree (free v member))
+          (windows_fn_inlined ctx hCallees vals w r free called))
       (fun vals w r called => ctx.wio.ioArgs fn.src.name vals w r called)
 
 private theorem windows_fn_withinCanonical {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {fn : WindowsFn ctx} {cost : String → Option Nat} {meaning : Core.FnMeaning}
     (hTyped : TypeSound.MeaningFits fn.src.sig meaning)
     (hCore :
-      Link.RealisesCore windowsLink (hbits := rfl) (windowsProgram run ctx.m).env
-        ((windowsProgram run ctx.m).placementAt fn.addr).code
-        ((windowsProgram run ctx.m).placementAt fn.addr).codeBase
-        (windowsLink.stackNeed ((windowsProgram run ctx.m).placementAt fn.addr) fn.fn.allocated)
+      Link.RealisesCore windowsLink (hbits := rfl) ctx.prog.env
+        (ctx.prog.placementAt fn.addr).code (ctx.prog.placementAt fn.addr).codeBase
+        (windowsLink.stackNeed (ctx.prog.placementAt fn.addr) fn.fn.allocated)
         (cost fn.src.name) fn.src.sig meaning) :
-    windowsTarget.RealisesWithin (windowsProgram run ctx.m).env
-      ((windowsProgram run ctx.m).placementAt fn.addr).code
-      ((windowsProgram run ctx.m).placementAt fn.addr).codeBase
-      ((windowsProgram run ctx.m).site fn.addr fn.src.name).need
-      ((windowsProgram run ctx.m).site fn.addr fn.src.name).hiddenResult (cost fn.src.name)
+    windowsTarget.RealisesWithin ctx.prog.env (ctx.prog.placementAt fn.addr).code
+      (ctx.prog.placementAt fn.addr).codeBase (ctx.prog.site fn.addr fn.src.name).need
+      (ctx.prog.site fn.addr fn.src.name).hiddenResult (cost fn.src.name)
       (fun _ _ world args mem outcome =>
-        Link.canonicalCalls windowsLink.width (fun _ => meaning) (windowsProgram run ctx.m).sigs
+        Link.canonicalCalls windowsLink.width (fun _ => meaning) ctx.prog.sigs
             fn.src.name world args mem =
           some outcome) := by
-  have kind :
-    (windowsProgram run ctx.m).hiddenResult fn.src.name =
-      Lower.Convention.hiddenOf .w64 fn.src.sig := by
+  have kind : ctx.prog.hiddenResult fn.src.name = Lower.Convention.hiddenOf .w64 fn.src.sig := by
     rw [Link.ProgramCode.hiddenResult, fn.declFacts.1]; rfl
   have canonical :=
     Link.realisesCore_canonical (L := windowsLink) (hbits := rfl) (core := fun _ => meaning)
@@ -1242,96 +1174,49 @@ private theorem windows_fn_withinCanonical {run : Link.HeadlineRun} (ctx : Windo
 
 private theorem windows_fn_unsizedCore {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {fn : WindowsFn ctx}
-    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → (windowsProgram run ctx.m).Realises sym)
-    (inlined :
-      ∀ vals world r,
-        (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-          (windowsProgram run ctx.m).core fn.src.name vals world = some r →
-          Core.Fn.meaning (windowsProgram run ctx.m).coreCtx fn.fn.core vals world = some r)
-    (hDeclared :
-      Driver.declare windowsToolchain fn.known
-          ⟨fn.src, fn.fn.core, Driver.fnCostModel windowsToolchain fn.fn.core, fn.fn.allocated⟩ =
-        .ok fn.own)
-    (hCodeLength :
-      Driver.checkCodeLength windowsToolchain (Driver.fnCostModel windowsToolchain fn.fn.core)
-          fn.fn.core fn.fn.allocated =
-        .ok ())
-    (svcNoCost :
-      ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        (windowsProgram run ctx.m).symbolCost sym = none)
-    (svcSizedNone :
-      ∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        Driver.sizedCharge fn.known fn.fn.core sym = none) :
-    Link.RealisesCore windowsLink (hbits := rfl) (windowsProgram run ctx.m).env
-      ((windowsProgram run ctx.m).placementAt fn.addr).code
-      ((windowsProgram run ctx.m).placementAt fn.addr).codeBase
-      (windowsLink.stackNeed ((windowsProgram run ctx.m).placementAt fn.addr) fn.fn.allocated)
-      ((windowsProgram run ctx.m).symbolCost fn.src.name) fn.fn.core.sig
-      ((windowsProgram run ctx.m).core fn.src.name) := by
-  let program := windowsProgram run ctx.m
+    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → ctx.prog.Realises sym) :
+    Link.RealisesCore windowsLink (hbits := rfl) ctx.prog.env
+      (ctx.prog.placementAt fn.addr).code (ctx.prog.placementAt fn.addr).codeBase
+      (windowsLink.stackNeed (ctx.prog.placementAt fn.addr) fn.fn.allocated)
+      (ctx.prog.symbolCost fn.src.name) fn.fn.core.sig (ctx.prog.core fn.src.name) := by
+  let program := ctx.prog
   cases symbolIs : program.symbolCost fn.src.name with
   | none =>
     have hprogEq : program.narrow program.core program.symbolCost = program := rfl
     have hcw :=
       windows_fn_callees_realise ctx fn program.core program.symbolCost
         (fun sym mem => hCallees sym (List.mem_append_left _ mem)) fun sym hsvc _ c hc => by
-        rw [svcNoCost sym hsvc] at hc; cases hc
+        rw [ctx.svcNoCost hsvc] at hc; cases hc
     rw [hprogEq] at hcw
     exact
       windows_core_realises (calls := program.calls) rfl
         (fun _ _ _ _ _ hc => windowsProgram_callsAppends ctx _ _ hc)
-        (hprogEq ▸
-          windows_fn_coreCompiled ctx fn program.core program.symbolCost fun sym mem =>
-            hCallees sym (List.mem_append_left _ mem))
-        hcw.toRealise inlined (fun vals w r called => ctx.wio.ioArgs fn.src.name vals w r called)
-  | some
-    n =>
+        (hprogEq ▸ windows_fn_coreCompiled ctx fn program.core program.symbolCost fun sym mem =>
+          hCallees sym (List.mem_append_left _ mem))
+        hcw.toRealise (windows_fn_inlined ctx hCallees)
+        (fun vals w r called => ctx.wio.ioArgs fn.src.name vals w r called)
+  | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.covers.bound n (fn.declFacts.2.2.1 ▸ symbolIs)
     obtain ⟨length, flatFn, calls, lengthOk, lowered, found', callsOk, le⟩ :=
-      Driver.declare_bound hDeclared isBound
+      Driver.declare_bound fn.declaredModel isBound
     obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
     exact
       Link.FnBuild.RealisesCoreAt.mono_cost (cost := fun _ => some bound)
-        (fun _ b' isSome =>
-          ⟨bound, rfl, by
-            cases isSome; exact boundLe⟩)
-        (windows_fn_coreWithinBy ctx hCallees inlined hCodeLength svcNoCost svcSizedNone lengthOk
-          found' callsOk fun vals =>
+        (fun _ _ isSome => ⟨bound, rfl, by cases isSome; exact boundLe⟩)
+        (windows_fn_coreWithinBy ctx hCallees lengthOk found' callsOk fun vals =>
           Nat.le_trans (Link.machineBound_mono _ _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
-
-private theorem windows_fn_svcNoCost {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
-    (fn : WindowsFn ctx) :
-    (∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        (windowsProgram run ctx.m).symbolCost sym = none) ∧
-      (∀ sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd,
-        Driver.sizedCharge fn.known fn.fn.core sym = none) := by
-  refine ⟨fun sym hsvc => ?_, fun sym hsvc => ?_⟩
-  · cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
-    | none => simp [windowsProgram, hf]
-    | some d =>
-      have hdn : d.name = sym := by simpa using List.find?_some hf
-      exact absurd hdn fun hn => ctx.wio.noServiceDecls d (List.mem_of_find?_eq_some hf) (hn ▸ hsvc)
-  · cases hfk : Core.Decl.find? fn.known sym with
-    | none => simp [Driver.sizedCharge, hfk]
-    | some d =>
-      have hdm :=
-        step_decl_in_exports ctx.compiles.units ctx.compiles fn.stepAt
-          (fn.known_mem (List.mem_of_find?_eq_some hfk))
-      have hdn : d.name = sym := by simpa using List.find?_some hfk
-      exact absurd hdn fun hn => ctx.wio.noServiceDecls d hdm (hn ▸ hsvc)
 
 private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     {fn : WindowsFn ctx}
-    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → (windowsProgram run ctx.m).Realises sym) :
-    (windowsProgram run ctx.m).Realises fn.src.name := by
-  let program := windowsProgram run ctx.m; have hFacts := Driver.compiledFn_facts fn.compiled
+    (hCallees : ∀ sym, sym ∈ fn.sourceCalls → ctx.prog.Realises sym) :
+    ctx.prog.Realises fn.src.name := by
+  let program := ctx.prog
   have hCoreRec :=
     Driver.recheckFn_ok (Driver.recheckFns_mem fn.stepFacts.facts.rechecked _ fn.coreMem)
   have hSrcMean : program.core fn.src.name = fn.src.meaning program.coreCtx :=
     ctx.stepsMean.self run.oracle fn.step (List.mem_of_getElem? fn.stepAt) fn.src
       (List.mem_of_getElem? fn.found) (fn.concrete fn.src (List.mem_of_getElem? fn.found))
-  have sameSig : fn.fn.core.sig = fn.src.sig := by
-    rw [fn.core]; rfl
+  have sameSig : fn.fn.core.sig = fn.src.sig := by rw [fn.core]; rfl
   have inlined := windows_fn_inlined ctx hCallees
   have premises :=
     TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.fn.core) hCoreRec.1.1 hCoreRec.1.2
@@ -1346,22 +1231,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsCProg
     Core.Fn.meaning_world (f := fn.src)
       (fun sym member =>
         (hCallees sym (List.mem_append_right _ (List.mem_append_left _ member))).appends)
-      (by
-        rw [hSrcMean] at called; exact called)
-  obtain ⟨svcNoCost, svcSizedNone⟩ := windows_fn_svcNoCost ctx fn
-  have hDeclared :
-    Driver.declare windowsToolchain fn.known
-        ⟨fn.src, fn.fn.core, Driver.fnCostModel windowsToolchain fn.fn.core, fn.fn.allocated⟩ =
-      .ok fn.own := by
-    have declared := fn.declared
-    rw [show fn.fn = ⟨fn.fn.published, fn.fn.core, fn.fn.model, fn.fn.allocated⟩ from rfl,
-      hFacts.published, hFacts.model] at declared
-    exact declared
-  have hCodeLength :
-    Driver.checkCodeLength windowsToolchain (Driver.fnCostModel windowsToolchain fn.fn.core)
-        fn.fn.core fn.fn.allocated =
-      .ok () :=
-    hFacts.model ▸ hFacts.codeLength
+      (by rw [hSrcMean] at called; exact called)
   have noC :
     ∀ addr,
       program.symbolAddr fn.src.name = some addr → windowsTarget.cCall program.env addr = none :=
@@ -1370,56 +1240,40 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsCProg
     obtain ⟨_, _, _, _, _, _, _, hpiece⟩ := fn.flatCompiled.emitted
     exact ctx.noCUser fn.src.name fn.inDecls fn.addr (ctx.m.userCode_lt_2p64 hpiece) haddr
   refine
-    ⟨fun addr found => ?_, noC, fun addr found => ?_, fun sig found => by
+    ⟨fun addr found => ?_, noC, fun addr _ => ?_, fun sig found => by
       rw [Option.some.inj (found.symm.trans fn.declFacts.1)]; exact typed, appends,
       fun passed world r free called =>
       TypeSound.fn_refFree premises passed world r free (inlined passed world r free called),
       fun b isSized addr found allowed n le => ?_⟩
   · obtain rfl : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
-    have core :=
-      windows_fn_unsizedCore ctx hCallees inlined hDeclared hCodeLength svcNoCost svcSizedNone
-    refine
-      Link.RealisesWithin.mono (site := program.site fn.addr fn.src.name) ?_
-        (windows_fn_withinCanonical ctx typed (sameSig ▸ core))
+    refine Link.RealisesWithin.mono (site := program.site fn.addr fn.src.name) ?_
+      (windows_fn_withinCanonical ctx typed (sameSig ▸ windows_fn_unsizedCore ctx hCallees))
     intro _ _ _ _ _ _ called
-    unfold Link.ProgramCode.canonical at called; erw [program.calls_of_noC noC] at called;
+    unfold Link.ProgramCode.canonical at called; erw [program.calls_of_noC noC] at called
     exact called
-  · have hsb :=
-      Link.stackBytes_le_stackNeed windowsLink (program.placementAt fn.addr) fn.fn.allocated
-    have hret : windowsLink.retBytes = 8 := rfl
-    have hframe8 : 8 ≤ (windowsTarget.frameOf fn.fn.allocated).stackBytes := by
-      simp [windowsTarget, X64.target, Backend.Frame.stackBytes]
-    change
-      (windowsTarget.frameOf fn.fn.allocated).stackBytes ≤
-        windowsLink.stackNeed ((windowsProgram run ctx.m).placementAt fn.addr)
-          fn.fn.allocated at hsb
-    have := fn.stackLe; omega
+  · exact Nat.le_trans
+      (Nat.le_trans
+        (by simp [windowsTarget, X64.target, Backend.Frame.stackBytes] :
+          windowsTarget.retBytes ≤ (windowsTarget.frameOf fn.fn.allocated).stackBytes)
+        (Link.stackBytes_le_stackNeed windowsLink (program.placementAt fn.addr) fn.fn.allocated))
+      fn.stackLe
   · obtain rfl : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     obtain ⟨own, isOwn, ownLe⟩ := fn.covers.sized b (fn.declFacts.2.2.2.symm.trans isSized)
     obtain ⟨length, flatFn, calls, lengthOk, lowered, found', callsOk, leBound⟩ :=
-      Driver.declare_sized hDeclared isOwn
+      Driver.declare_sized fn.declaredModel isOwn
     obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
-    have core :=
-      windows_fn_coreWithinBy ctx hCallees inlined hCodeLength svcNoCost svcSizedNone lengthOk
-        found' callsOk leBound
-    rw [sameSig] at core
-    have source :
-      Link.RealisesCore windowsLink (hbits := rfl) program.env (program.placementAt fn.addr).code
-        (program.placementAt fn.addr).codeBase
-        (windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated) (some n) fn.src.sig
-        ((program.core fn.src.name).restrict allowed) :=
-      Link.RealisesCoreAt.narrow
-        (fun vals world r free called => by
-          obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some called
-          refine ⟨full, fun _ isN => ⟨_, rfl, ?_⟩⟩
-          cases isN; obtain ⟨bounds, member, fits⟩ := List.any_eq_true.mp inside
-          obtain ⟨_, isM, mLe⟩ := le bounds member
-          exact
-            Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
-        core
+    have core := sameSig ▸ windows_fn_coreWithinBy ctx hCallees lengthOk found' callsOk leBound
     exact
       windows_fn_withinCanonical ctx (cost := fun _ => some n)
-        (typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1) source
+        (typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1)
+        (Link.RealisesCoreAt.narrow
+          (fun vals world r _ called => by
+            obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some called
+            refine ⟨full, fun _ isN => ⟨_, rfl, ?_⟩⟩
+            cases isN; obtain ⟨bounds, member, fits⟩ := List.any_eq_true.mp inside
+            obtain ⟨_, isM, mLe⟩ := le bounds member
+            exact Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
+          core)
 
 private theorem windows_steps_realise {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run) :
     ∀ (stepIdx : Nat) (step : Link.CompileStep),
@@ -1451,16 +1305,7 @@ private theorem windows_steps_realise {run : Link.HeadlineRun} (ctx : WindowsCPr
         have hsrcK : step.module.fns[k]? = some g := by
           rw [List.getElem?_eq_getElem hkFns]; congr 1; simpa [List.getElem_take] using hgk
         exact ihFn k hkLt g hsrcK (concrete g (List.mem_of_getElem? hsrcK))
-      · obtain ⟨u, ⟨s, hsTake, rfl⟩, hdu⟩ := by
-          have := hafter.imports decl hdKnown
-          simpa only [CompiledUnit.exports, List.mem_flatMap, List.mem_map] using this
-        obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hsTake
-        have hsAt : ctx.steps[j]? = some (ctx.steps.take stepIdx)[j] := by
-          rw [List.getElem_take]
-          exact
-            List.getElem?_eq_getElem
-              (by
-                simp only [List.length_take] at hj; omega)
+      · obtain ⟨j, hj, _, hsAt, hdu⟩ := step_in_take ctx (hafter.imports decl hdKnown)
         obtain ⟨_, sFacts⟩ := (ctx.compiles.compile j _ hsAt).compiles.facts
         obtain ⟨posDecl, hdeclAt⟩ := List.getElem?_of_mem hdu
         obtain ⟨f, hfAt, hfPlain⟩ := sFacts.generic posDecl decl hdeclAt hdGen
@@ -1469,11 +1314,7 @@ private theorem windows_steps_realise {run : Link.HeadlineRun} (ctx : WindowsCPr
           simp only [List.getElem?_map, hdeclAt, hfAt, Option.map_some, Option.some.injEq] at h
           exact h.symm
         rw [← hdName, ← hfName]
-        exact
-          ihStep j
-            (by
-              simp only [List.length_take] at hj; omega)
-            _ hsAt posDecl f hfAt hfPlain
+        exact ihStep j hj _ hsAt posDecl f hfAt hfPlain
 
 /-- Facts extracted from a successful `Link.linkUnits` on `windowsToolchain`. -/
 private structure WindowsLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
@@ -1644,35 +1485,6 @@ private theorem export_step_fn {units : List CompiledUnit} {steps : List Link.Co
     ⟨stepIdx, steps[stepIdx], parts, posDecl, srcFn, hstepAt, stepFacts, hdu, hdeclAt, hsrcAt,
       hsrcPlain, hnameEq⟩
 
-private theorem steps_plain_userSym {run : Link.HeadlineRun} {objects opts image}
-    (m : PeLoadedLink objects opts image run.config run.loaded) {steps : List Link.CompileStep}
-    (hunitsEq : run.units = steps.map (·.unit))
-    (hcompiles : Link.Steps windowsToolchain run.units steps)
-    (hObjAt :
-      ∀ {stepIdx : Nat} {step : Link.CompileStep},
-        steps[stepIdx]? = some step → ∃ pos : Nat, objects[pos]? = some step.unit.object) :
-    ∀ u ∈ run.units,
-      ∀ (decl : Core.Decl),
-        decl ∈ u.interface.exports →
-          decl.generic = none →
-          ∃ addr, m.link.symbolAddr decl.name = some addr ∧ m.link.bias + m.code + 32 ≤ addr :=
-  fun u hu decl hdu hgen => by
-  have hdecl : decl ∈ CompiledUnit.exports run.units := List.mem_flatMap.mpr ⟨u, hu, hdu⟩
-  obtain ⟨_, _, _, posDecl, src, hstepAt, stepFacts, _, _, hsrcAt, hsrcPlain, hnameEq⟩ :=
-    export_step_fn hunitsEq hcompiles hdecl hgen
-  obtain ⟨fn, _, _, hcomp, _, _, _⟩ := stepFacts.declared posDecl src hsrcAt hsrcPlain
-  have halloc := (Driver.compiledFn_facts hcomp).allocated
-  obtain ⟨instrs, asm, _, hAsm, pfn, hpfnName, hpfnAsm, hpfnPlaced⟩ :=
-    Link.emitModule_fn X64.link_facts stepFacts.facts.emitted (List.mem_of_find?_eq_some halloc)
-  obtain ⟨_, hposObj⟩ := hObjAt hstepAt
-  obtain ⟨addr, _, hsymAddr, _, habove, -⟩ :=
-    m.fn_placed_user (stepFacts.object ▸ hposObj) hpfnPlaced
-      (hpfnAsm ▸ X64.link_facts.relocs instrs asm hAsm)
-  rw [show pfn.name = decl.name by
-      rw [hpfnName, (by simpa using List.find?_some halloc : fn.allocated.name = src.name),
-        hnameEq]] at hsymAddr
-  exact ⟨addr, hsymAddr, habove⟩
-
 private theorem windows_entryCode {run : Link.HeadlineRun} (ctx : WindowsCProgCtx run)
     (hStepRealise :
       ∀ (stepIdx : Nat) (step : Link.CompileStep),
@@ -1700,10 +1512,13 @@ private theorem windows_entryCode {run : Link.HeadlineRun} (ctx : WindowsCProgCt
           stubSteps callee := by
   have hdeclMem := List.mem_of_find?_eq_some hfind
   have hnotSvc := ctx.wio.noServiceDecls decl hdeclMem
-  obtain ⟨u, hu, hdu⟩ := List.mem_flatMap.mp hdeclMem
-  obtain ⟨addr, haddr, _⟩ := ctx.userSym u hu decl hdu hgen
-  obtain ⟨stepIdx, step, _, posDecl, srcFn, hstepAt, _, _, _, hsrcAt, hsrcPlain, hnameEq⟩ :=
+  obtain ⟨stepIdx, step, _, posDecl, srcFn, hstepAt, stepFacts, _, _, hsrcAt, hsrcPlain, hnameEq⟩ :=
     export_step_fn ctx.compiles.units ctx.compiles hdeclMem hgen
+  obtain ⟨wfn, hFnSrc, -⟩ :=
+    windows_fn_at ctx hstepAt stepFacts
+      (Link.StepFacts.concrete stepFacts (List.mem_of_getElem? hsrcAt) hsrcPlain) hsrcAt
+  have haddr : ctx.m.link.symbolAddr decl.name = some wfn.addr := by
+    have hp := wfn.placed; rwa [hFnSrc, hnameEq] at hp
   have hRealSym : (windowsProgram run ctx.m).Realises decl.name :=
     hnameEq ▸ hStepRealise stepIdx step hstepAt posDecl srcFn hsrcAt hsrcPlain
   have hDecls :
@@ -1713,33 +1528,32 @@ private theorem windows_entryCode {run : Link.HeadlineRun} (ctx : WindowsCProgCt
       (windowsProgram run ctx.m).symbolSized decl.name = decl.sizeCost := by
     simp [windowsProgram, decl_find?_of_nodup ctx.nodup hdeclMem, hnotSvc]
   let callee : Link.Callee :=
-    { sym := decl.name, addr, need := decl.stack + winStackPad run.built, cost := decl.bound,
-      meaning := run.meaning run.oracle decl.name }
+    { sym := decl.name, addr := wfn.addr, need := decl.stack + winStackPad run.built,
+      cost := decl.bound, meaning := run.meaning run.oracle decl.name }
   have hSigOf : (windowsProgram run ctx.m).sigs decl.name = some run.entry.reactorSig :=
     hDecls.1.trans (congrArg some hsig)
   have hCanon :=
-    Link.canonical_realisesCore (L := windowsLink) (hbits := rfl) (site :=
-      (windowsProgram run ctx.m).site addr decl.name) (cost := callee.cost) hSigOf
+    Link.canonical_realisesCore (L := windowsLink) (hbits := rfl)
+      (site := (windowsProgram run ctx.m).site wfn.addr decl.name) (cost := callee.cost) hSigOf
       ((hRealSym.typed run.entry.reactorSig hSigOf).representable windowsLink.width)
       (by
         change (windowsProgram run ctx.m).hiddenResult decl.name = _
         rw [Link.ProgramCode.hiddenResult, hSigOf, Option.any_some])
       hRealSym.appends
       (by
-        have hCodeAt := hRealSym.code addr haddr
+        have hCodeAt := hRealSym.code wfn.addr haddr
         unfold Link.ProgramCode.canonical at hCodeAt
         rwa [(windowsProgram run ctx.m).calls_of_noC hRealSym.noC, hDecls.2.2.1] at hCodeAt)
   rw [show
-      ((windowsProgram run ctx.m).site addr decl.name).code =
-        ((windowsProgram run ctx.m).placementAt run.loaded.entry).code
-      from rfl,
-    show ((windowsProgram run ctx.m).site addr decl.name).need = callee.need from
+      ((windowsProgram run ctx.m).site wfn.addr decl.name).code =
+        ((windowsProgram run ctx.m).placementAt run.loaded.entry).code from rfl,
+    show ((windowsProgram run ctx.m).site wfn.addr decl.name).need = callee.need from
       hDecls.2.1] at hCanon
   refine
     ⟨callee, rfl, rfl, haddr, rfl, hCanon, by
       change windowsLink.retBytes ≤ decl.stack + winStackPad run.built
-      rw [← hDecls.2.1]; exact hRealSym.stackRoom addr haddr, hFitsStack, hBndStack, fun bound hb =>
-      ?_, hRealSym.noC addr haddr⟩
+      rw [← hDecls.2.1]; exact hRealSym.stackRoom wfn.addr haddr, hFitsStack, hBndStack,
+      fun bound hb => ?_, hRealSym.noC wfn.addr haddr⟩
   obtain ⟨hBnd, hTerms, hLe⟩ := hBndStep bound hb
   exact ⟨decl.cost.const, by simp [callee, Core.Decl.bound, hBnd, List.isEmpty_iff.mpr hTerms], hLe⟩
 
@@ -1789,7 +1603,7 @@ private noncomputable def windows_progCtx_of_table {run : Link.HeadlineRun}
     fun s => m.symbolAddr_eq_cAddress rfl rfl rfl s
   { objects := run.built.objects, opts := { entry := "_start", cSymbols := run.built.cSymbols },
     image := run.built.image, m, steps, compiles := hcompiles, stepsMean := hmeanOfNodup nodup,
-    nodup, objAt := hObjAt, userSym := steps_plain_userSym m hcompiles.units hcompiles hObjAt,
+    nodup, objAt := hObjAt,
     noCUser := fun sym hdecl addr hbelow haddr =>
       windows_cCall_none_of hbelow fun entry hmem heq => by
         obtain ⟨site, siteMem, siteAddr⟩ := facts.placed entry hmem
