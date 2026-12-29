@@ -209,8 +209,8 @@ public def divRemOpOf : BinOp → Option RegOp
   | .srem => some .rem
   | _ => none
 
-/-- `addImm?` returns the signed 12-bit `addi` immediate for adding or subtracting a small constant
-`rhs`, or `none` when `addi` does not apply. -/
+/-- `addImmOfWith` returns the signed 12-bit `addi` immediate for adding or subtracting a small
+constant `rhs`, or `none` when `addi` does not apply. -/
 @[expose]
 public def addImmOfWith (xlen : Nat) (op : BinOp) (rhs : Src) : Option Int :=
   match op, rhs with
