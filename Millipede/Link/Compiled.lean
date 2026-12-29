@@ -551,13 +551,23 @@ public theorem cImports_none {unit : CompiledUnit} {module : Module}
   have empty : cImports module = [] := by rw [← listed, none]
   exact List.map_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp empty fn member)
 
+/-- An extern call site for `sym` inside a function of `module`: the function, proof that it
+belongs to the module, and proof that `sym` appears among the function's extern sites. This is a
+mix: `fn` is data, while `member` and `extern` are proof-only evidence. -/
+public structure ModuleExternCall (module : Module) (sym : String) where
+  /-- the function making the extern call -/
+  fn : Fn
+  /-- proof that `fn` belongs to `module` -/
+  member : fn ∈ module.fns
+  /-- proof that `sym` appears among the function's extern sites -/
+  extern : sym ∈ (Lower.externSites fn.body).map (·.1)
+
 /-- A C function a function of a module calls is one a unit that lists those of the module lists. -/
--- readability-allow: binders (public API called from target program proofs)
 public theorem cImports_externs {unit : CompiledUnit} {module : Module}
-    (listed : unit.cImports = cImports module) {fn : Fn} (member : fn ∈ module.fns) {sym : String}
-    (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports := by
+    (listed : unit.cImports = cImports module) {sym : String} (call : ModuleExternCall module sym) :
+    sym ∈ unit.cImports := by
   rw [listed]
-  exact List.mem_flatMap.mpr ⟨fn, member, extern⟩
+  exact List.mem_flatMap.mpr ⟨call.fn, call.member, call.extern⟩
 
 /-- An object that passes `checkDefines` defines, as global symbols, only the functions of the
 declarations. -/

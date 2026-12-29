@@ -629,7 +629,8 @@ public structure WindowsCoreCompiled (c : WindowsCoreSite) : Prop where
 /-- The hidden-result flag of `c.allocated` agrees with `Lower.Convention.hiddenOf .w64 c.fn.sig`. -/
 private theorem windows_hiddenResult_eq {c : WindowsCoreSite} (comp : WindowsCoreCompiled c) :
     c.allocated.hiddenResult = Lower.Convention.hiddenOf .w64 c.fn.sig := by
-  rw [(Link.runFn_hidden comp.compiled.backend).1,
+  let runInput : Link.RunFnInput Reg := ⟨windowsTarget.kit.conv, c.servicedFn, c.allocated, 64⟩
+  rw [(Link.runFn_hidden runInput comp.compiled.backend).1,
     Backend.callServiceFn_hiddenResult comp.compiled.serviced]
   exact (Link.lowerFn_hidden comp.lowered).1
 
@@ -705,8 +706,8 @@ private theorem flatMem_agree {m : FlatMemSite}
           addr < windowsLink.dataAddrAt frame m.sp + frame.dataBytes) :=
       fun ⟨a, b⟩ => by
       have hT :=
-        Link.dataBlock_in_callStack (Link.stackBytes_le_stackNeed windowsLink _ m.allocated) hroom a
-          b
+        Link.dataBlock_in_callStack
+          ⟨frame, m.sp, need, Link.stackBytes_le_stackNeed windowsLink _ m.allocated, hroom⟩ a b
       rw [hT] at notFree
       cases notFree
     simp [flatMem, withMachineBlock, notBlock]
@@ -796,8 +797,10 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
             .returned { outcome := out, cost := flatCost } →
           flatCost ≤ Lower.tickBoundAt .w64 c.fn c.flatFn vals →
           ∃ steps final, FlatMachineOut c cost vals entry sp retAddr hidden out steps final) :
-    Link.RealisesCoreAt windowsLink (hbits := rfl) c.env c.placement.code c.placement.codeBase
-      (windowsLink.stackNeed c.placement c.allocated) cost c.fn.sig smaller := by
+    Link.RealisesCoreAt (L := windowsLink)
+      { env := c.env, code := c.placement.code, addr := c.placement.codeBase,
+        need := windowsLink.stackNeed c.placement c.allocated, sig := c.fn.sig, hbits := rfl }
+      cost smaller := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents coreReturns
   let frame := windowsLink.frameOf c.allocated
@@ -807,7 +810,9 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
   have ag :=
     flatMem_agree (m := ⟨c.allocated, c.placement, sp, linMem, windowsLink.mem entry, hidden⟩)
       entryOk.stackRoom.1 view
-  have sameView := ag.agree.callView windowsLink.width c.fn.sig conv vals (args.map BitVec.toNat)
+  have sameView :=
+    ag.agree.callView ⟨windowsLink.width, c.fn.sig, conv, vals, args.map BitVec.toNat⟩
+  dsimp only at sameView
   obtain ⟨out, hflatOut, outRepresents⟩ :=
     Lower.statement windowsLink.width c.core
       (Link.flatCtx windowsLink c.env (windowsServiceCalls (windowsTarget.oracle c.env) c.calls))
@@ -836,10 +841,15 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
   obtain ⟨steps, final, hmach⟩ :=
     machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk' view defined
       hioOut ran hflatRun.2
+  let repCall : Link.RepresentsCall :=
+    ⟨windowsLink.width, c.fn.sig, conv, args.map BitVec.toNat,
+      (Lower.callView windowsLink.width c.fn.sig conv vals (args.map BitVec.toNat) linMem).spans,
+      result, out⟩
   exact
     ⟨out, steps, final,
-      Link.Represents.of_agree (mem := linMem) (mem' := flatMem) rfl ag.outside
+      Link.Represents.of_agree (mem := linMem) (mem' := flatMem) ⟨rfl, ag.outside⟩ repCall
         (by
+          dsimp only [repCall]
           rw [← congrArg (·.spans) sameView]
           exact outRepresents),
       hmach.stepN, hmach.exitOrEarly, hmach.spWithin, hmach.costBound⟩
@@ -851,8 +861,10 @@ public theorem windows_core_realises {c : WindowsCoreSite} {smaller : Core.FnMea
       windowsTarget.CalleesRealise c.env c.placement
         (windowsServiceCalls (windowsTarget.oracle c.env) c.calls)
         (Backend.callSyms c.allocated.code) c.allocated.hiddenCalls) :
-    Link.RealisesCore windowsLink (hbits := rfl) c.env c.placement.code c.placement.codeBase
-      (windowsLink.stackNeed c.placement c.allocated) none c.fn.sig smaller :=
+    Link.RealisesCore (L := windowsLink)
+      { env := c.env, code := c.placement.code, addr := c.placement.codeBase,
+        need := windowsLink.stackNeed c.placement c.allocated, sig := c.fn.sig, hbits := rfl }
+      none smaller :=
   windows_core_realises_of_flat envOk
     fun _ entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined hioOut
       ran _ =>
@@ -1057,22 +1069,28 @@ private theorem windows_flat_to_machine_within {s : FlatWithinSite} {smaller : C
   have sw := selectWithinOut_of hsel
   refine ⟨steps, final, ⟨sw.stepN, sw.exitOrEarly, sw.spWithin, fun bound hb => ?_⟩⟩
   cases hb
+  have hSel :=
+    sw.costBound b.callCost potential b.callBound.perTick 0 withinOk.costsLe hCallsBounded
+  rw [hPot0] at hSel
   exact
     Nat.le_trans
       (Link.steps_le_machineBound
-        (sw.costBound b.callCost potential b.callBound.perTick 0 withinOk.costsLe hCallsBounded)
-        (Nat.le_trans hLinStepsLe
-          (Nat.mul_le_mul_right _ (Nat.add_le_add_right callOk.flatCostLe 1)))
-        (Nat.le_refl _) hPot0 rfl)
+        ⟨steps, linSteps, Lower.tickBoundAt .w64 c.fn c.flatFn d.vals,
+          Lower.tickBoundAt .w64 c.fn c.flatFn d.vals, b.span, em.instrs.length,
+          windowsTarget.kit.maxInstrLen c.allocated, b.callBound, hSel,
+          Nat.le_trans hLinStepsLe
+            (Nat.mul_le_mul_right _ (Nat.add_le_add_right callOk.flatCostLe 1)),
+          Nat.le_refl _⟩)
       (withinOk.boundHolds d.vals em.instrs hem.selected)
 
 /-- `Link.RealisesCoreAt` for a compiled Core function on `windowsLink` within `b.bound`. -/
 public theorem windows_core_realises_within {c : WindowsCoreSite} {b : WindowsWithinBounds}
     {smaller : Core.FnMeaning} (envOk : WindowsRealiseEnv c smaller)
     (withinOk : WindowsWithinReady c b) :
-    Link.RealisesCoreAt windowsLink (hbits := rfl) c.env c.placement.code c.placement.codeBase
-      (windowsLink.stackNeed c.placement c.allocated) (fun vals => some (b.bound vals)) c.fn.sig
-      smaller :=
+    Link.RealisesCoreAt (L := windowsLink)
+      { env := c.env, code := c.placement.code, addr := c.placement.codeBase,
+        need := windowsLink.stackNeed c.placement c.allocated, sig := c.fn.sig, hbits := rfl }
+      (fun vals => some (b.bound vals)) smaller :=
   windows_core_realises_of_flat envOk
     fun vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined
       hioOut ran flatCostLe =>

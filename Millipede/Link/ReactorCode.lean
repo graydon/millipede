@@ -34,22 +34,39 @@ its address, which the call may write. -/
 public def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
   { bytes := mem.bytes, regions := [{ base := addr, size := bytes, writable := true }] }
 
+/-- A reactor root value encoded as bytes and stored in writable memory without wrapping the
+address space. This is a mix: the first five fields are data, and the last four are proof-only
+evidence. -/
+public structure RootStored (width : Core.Width) where
+  /-- the Core type of the reactor root -/
+  rootTy : Core.Ty
+  /-- the reactor root value -/
+  root : Core.Val
+  /-- the encoded bytes of `root` -/
+  bytes : List UInt8
+  /-- the memory holding the root -/
+  mem : Memory
+  /-- the address of the root in `mem` -/
+  addr : Nat
+  /-- `root` encodes as `bytes` under `rootTy` -/
+  encoded : rootTy.encode width root = some bytes
+  /-- `mem` holds `bytes` at `addr` -/
+  held : mem.readBytes addr bytes.length = bytes
+  /-- `mem` is writable across the root's bytes -/
+  writable : mem.writable addr bytes.length = true
+  /-- the root's bytes do not wrap past `2 ^ width.bits` -/
+  fits : addr + bytes.length ≤ 2 ^ width.bits
+
 /-- What a call of a function of the reactor's signature shows when the root's address is its
 argument and the root's bytes hold its value: the argument represents the root, and the one span
 is the root's. -/
--- readability-allow: binders (public API called from target headline proofs)
-public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val}
-    {bytes : List UInt8} {mem : Memory} {addr : Nat}
-    (encoded : rootTy.encode width root = some bytes)
-    (held : mem.readBytes addr bytes.length = bytes)
-    (writable : mem.writable addr bytes.length = true)
-    (fits : addr + bytes.length ≤ 2 ^ width.bits) :
-    Lower.callView width { params := [.ref true rootTy], result := .unit } reactorConvention [root]
-        [addr] mem =
-      ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
-  simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, encoded, held, writable,
-    fits, reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
-    Lower.Convention.argWords, Lower.ParamClass.wordCount]
+public theorem callView_root {width : Core.Width} (stored : RootStored width) :
+    Lower.callView width { params := [.ref true stored.rootTy], result := .unit } reactorConvention
+        [stored.root] [stored.addr] stored.mem =
+      ⟨true, [⟨stored.addr, stored.bytes.length, true⟩]⟩ := by
+  simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, stored.encoded,
+    stored.held, stored.writable, stored.fits, reactorConvention, Lower.paramWords,
+    Lower.hiddenSpan, Lower.exclusiveApart, Lower.Convention.argWords, Lower.ParamClass.wordCount]
 
 /-- Memory holds the final value of the root, the one exclusive reference of the reactor's
 signature, when it holds its encoding at the root's span. -/
@@ -141,20 +158,35 @@ public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit
         cases Lower.Convention.ofSig toolchain.width entry.reactorSig <;> simp [Except.toOption]
   · cases checked
 
+/-- Inputs of one reactor step call `Reactor.call`. This is data. -/
+public structure Reactor.CallInput where
+  /-- predicate identifying extern calls that end the process -/
+  exits : ExternCall → Bool
+  /-- Core function environment -/
+  env : Core.Env
+  /-- called reactor entry symbol -/
+  sym : String
+  /-- current root value -/
+  root : Core.Val
+  /-- world at entry to the call -/
+  world : World
+
 /-- A call of the reactor that goes on is a call of the function's meaning that gives back a unit
 result and one final root, and its transition cuts the call's events at the first that ends the
 process. -/
--- readability-allow: binders (public API called from target headline proofs)
-public theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
-    {root : Core.Val} {world : World} {transition : Reactor.Transition}
-    (called : Reactor.call exits env sym root world = some transition) :
+public theorem Reactor.call_some (input : Reactor.CallInput) {transition : Reactor.Transition}
+    (called :
+      Reactor.call input.exits input.env input.sym input.root input.world = some transition) :
     ∃ root' world',
-      env sym [root] world = some { result := .unit, finals := [root'], world := world' } ∧
+      input.env input.sym [input.root] input.world =
+          some { result := .unit, finals := [root'], world := world' } ∧
         transition =
-          { events := (Reactor.cutAtExit exits (world'.drop world.length)).1,
+          { events := (Reactor.cutAtExit input.exits (world'.drop input.world.length)).1,
             next :=
-              if (Reactor.cutAtExit exits (world'.drop world.length)).2 then
-                .ended (world ++ (Reactor.cutAtExit exits (world'.drop world.length)).1)
+              if (Reactor.cutAtExit input.exits (world'.drop input.world.length)).2 then
+                .ended
+                  (input.world ++
+                    (Reactor.cutAtExit input.exits (world'.drop input.world.length)).1)
               else .running root' world' } := by
   unfold Reactor.call at called
   split at called
@@ -300,8 +332,10 @@ public structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Bac
   hbits : L.width.bits = L.wordBits
   /-- the code realises the meaning -/
   realises :
-    RealisesCore L hbits (run.env L) placement.code callee.addr callee.need callee.cost
-      run.entry.reactorSig callee.meaning
+    RealisesCore
+      { env := run.env L, code := placement.code, addr := callee.addr, need := callee.need,
+        sig := run.entry.reactorSig, hbits := hbits }
+      callee.cost callee.meaning
   /-- the stack holds at least the return address -/
   room : L.retBytes ≤ callee.need
   /-- the reactor's frame and the callee's stack fit the stack region -/

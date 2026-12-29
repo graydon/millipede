@@ -22,14 +22,16 @@ info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L}
   (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) :
   program.Realises fn.src.name
 -/
-#guard_msgs in #check FnBuild.realises
+#guard_msgs in
+#check FnBuild.realises
 
 /--
 info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
   (unit : UnitBuild program) (linked : UnitLinked program unit.step) (fn : FnBuild program) :
   fn ∈ unit.fns → program.Realises fn.src.name
 -/
-#guard_msgs in #check UnitBuild.realises
+#guard_msgs in
+#check UnitBuild.realises
 
 /-- The premises `UnitLinked` and `UnitMeans` speak of the module's own functions and the
 declarations it is compiled against, and `FnFacts` of the function alone. -/
@@ -37,14 +39,13 @@ example {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) :
     UnitLinked program step ↔
       ((∀ parts : Driver.UnitParts L.toolchain,
           Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
-          ∀ fn ∈ parts.rewritten.fns, ∀ sym sig, (sym, sig) ∈ Lower.externSites fn.body →
-            program.CFn sym sig) ∧
+            ∀ fn ∈ parts.rewritten.fns,
+              ∀ sym sig, (sym, sig) ∈ Lower.externSites fn.body → program.CFn sym sig) ∧
         L.syscalls program.env = L.toolchain.syscalls ∧
         UnitMeans program step ∧
         ∀ decl ∈ step.known, decl.generic = none → program.Realises decl.name) :=
   ⟨fun linked => ⟨linked.externs, linked.syscalls, linked.means, linked.imports⟩,
     fun ⟨externs, syscalls, means, imports⟩ => ⟨externs, syscalls, means, imports⟩⟩
-
 
 /-! The records the claims of the build give, and the claims themselves, pinned so that no
 premise about every symbol of the program can be added to them unseen. -/
@@ -142,7 +143,8 @@ constructor:
           sym ∈ core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body)) :
     FnBuild program
 -/
-#guard_msgs in #print FnBuild
+#guard_msgs in
+#print FnBuild
 
 /--
 info: structure Millipede.Link.UnitBuild {L : LinkTarget} (program : ProgramCode L) : Type
@@ -185,7 +187,8 @@ constructor:
           fn.inlinable = Inline.visible step.imports (List.map (fun x => x.src) (List.take index fns))) :
     UnitBuild program
 -/
-#guard_msgs in #print UnitBuild
+#guard_msgs in
+#print UnitBuild
 
 /--
 info: structure Millipede.Link.FnFacts {L : LinkTarget} (program : ProgramCode L) (fn : FnBuild program) : Prop
@@ -210,7 +213,8 @@ constructor:
           Lower.SyscallAgrees L.width (L.syscalls program.env) number sig) :
     FnFacts program fn
 -/
-#guard_msgs in #print FnFacts
+#guard_msgs in
+#print FnFacts
 
 /--
 info: structure Millipede.Link.UnitMeans {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop
@@ -231,7 +235,8 @@ constructor:
             decl.inlineBody = some body → program.core body.name = Core.Fn.meaning program.coreCtx body) :
     UnitMeans program step
 -/
-#guard_msgs in #print UnitMeans
+#guard_msgs in
+#print UnitMeans
 
 /--
 info: structure Millipede.Link.UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop
@@ -280,13 +285,15 @@ constructor:
               program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost)
     (syscalls : L.syscalls program.env = L.toolchain.syscalls) : UnitPlaced program step
 -/
-#guard_msgs in #print UnitPlaced
+#guard_msgs in
+#print UnitPlaced
 
 /--
 info: @unitBuilt : ∀ {L : LinkTarget} {program : ProgramCode L} {step : CompileStep},
   UnitSetting program step → ∃ unit, unit.step = step
 -/
-#guard_msgs in #check @unitBuilt
+#guard_msgs in
+#check @unitBuilt
 
 /--
 info: structure Millipede.Link.UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop
@@ -307,17 +314,31 @@ constructor:
     (cStack : ∀ (sym : String), sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack)
     (placed : UnitPlaced program step) (means : UnitMeans program step) : UnitSetting program step
 -/
-#guard_msgs in #print UnitSetting
+#guard_msgs in
+#print UnitSetting
 
 /--
-info: @programBuilt : ∀ {L : LinkTarget},
-  L.Facts →
-    ∀ {run : HeadlineRun},
-      HeadlineRun.Assumptions L.target run →
-        HeadlineRun.CLinked L run →
-          ∀ {steps : List CompileStep}, Steps L.toolchain run.units steps → Nonempty (ProgramBuilt L run steps)
+info: @programBuilt : ∀ {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep},
+  ProgramBuiltPremises L run steps → Nonempty (ProgramBuilt L run steps)
 -/
-#guard_msgs in #check @programBuilt
+#guard_msgs in
+#check @programBuilt
+
+/--
+info: structure Millipede.Link.ProgramBuiltPremises (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop
+number of parameters: 3
+fields:
+  Millipede.Link.ProgramBuiltPremises.proved : L.Facts
+  Millipede.Link.ProgramBuiltPremises.assumptions : HeadlineRun.Assumptions L.target run
+  Millipede.Link.ProgramBuiltPremises.linked : HeadlineRun.CLinked L run
+  Millipede.Link.ProgramBuiltPremises.compiles : Steps L.toolchain run.units steps
+constructor:
+  Millipede.Link.ProgramBuiltPremises.mk {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
+    (proved : L.Facts) (assumptions : HeadlineRun.Assumptions L.target run) (linked : HeadlineRun.CLinked L run)
+    (compiles : Steps L.toolchain run.units steps) : ProgramBuiltPremises L run steps
+-/
+#guard_msgs in
+#print ProgramBuiltPremises
 
 /--
 info: structure Millipede.Link.ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Type
@@ -395,7 +416,8 @@ constructor:
             program.symbolCost run.entry.step = some cost ∧ (L.stubSteps (run.rootBytes L.width)).snd + cost ≤ bound) :
     ProgramBuilt L run steps
 -/
-#guard_msgs in #print ProgramBuilt
+#guard_msgs in
+#print ProgramBuilt
 
 /--
 info: structure Millipede.Link.ProgramCode.Realises {L : LinkTarget} (program : ProgramCode L) (sym : String) : Prop
@@ -449,7 +471,8 @@ constructor:
                       some (⋯ ▸ outcome)) :
     program.Realises sym
 -/
-#guard_msgs in #print ProgramCode.Realises
+#guard_msgs in
+#print ProgramCode.Realises
 
 /--
 info: structure Millipede.TypeSound.FnPremises (ctx : Core.Ctx) (f : Core.Fn) : Prop
@@ -470,4 +493,5 @@ constructor:
     (calleesRefFree : ∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)) :
     TypeSound.FnPremises ctx f
 -/
-#guard_msgs in #print TypeSound.FnPremises
+#guard_msgs in
+#print TypeSound.FnPremises

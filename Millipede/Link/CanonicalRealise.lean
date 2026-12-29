@@ -150,25 +150,39 @@ private theorem canonicalCalls_call {width : Core.Width} (q : CanonicalQuery wid
         ⟨⟨sig, conv, vals⟩, sigOk, ⟨convIs, map_toNat_lt q.args, by simpa using represents⟩, r,
           hCore, by simpa [List.isPrefixOf_iff_prefix] using extending, afterCore⟩
 
-/-- **The canonical environment realises the Core meanings.** For a symbol whose signature is
-`sig` and whose Core meaning gives representable results and only appends events, the meaning
-the canonical environment gives the symbol realises its Core meaning, for every free stack, as
+/-- A symbol in a Core environment together with its declared signature and proof that its meaning
+produces representable outcomes. This is a mix: the first three fields are data, and the last two
+are proof-only evidence. -/
+public structure CanonicalSymbol (width : Core.Width) (sig : Core.Sig) where
+  /-- the Core function environment -/
+  core : Core.Env
+  /-- the declared signature table -/
+  sigs : String → Option Core.Sig
+  /-- the symbol name -/
+  sym : String
+  /-- `sigs` maps `sym` to `sig` -/
+  sigOf : sigs sym = some sig
+  /-- every well-formed call of `core sym` yields a representable outcome -/
+  representable : MeaningRepresentable sig (core sym) width
+
+/-- The canonical environment realises the Core meanings. For a symbol whose signature is `sig`
+and whose Core meaning gives representable results and only appends events, the meaning the
+canonical environment gives the symbol realises its Core meaning, for every free stack, as
 `Lower.Realises` says. The canonical call reads the arguments back, by
 `decodeArgs_of_represents`, runs the Core meaning and builds its outcome, which represents the
 result by `canonical_represents`. -/
--- readability-allow: binders (public API called from target program proofs and Axioms.lean)
-public theorem canonical_realises {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {sig : Core.Sig} (sigOf : sigs sym = some sig)
-    (representable : MeaningRepresentable sig (core sym) width)
-    (appends : ∀ args world r, core sym args world = some r → world <+: r.world)
+public theorem canonical_realises {width : Core.Width} {sig : Core.Sig}
+    (symbol : CanonicalSymbol width sig)
+    (appends : ∀ args world r, symbol.core symbol.sym args world = some r → world <+: r.world)
     (free : Nat → Bool) :
-    Lower.Realises width free sig (core sym) fun world words mem out =>
-      canonicalCalls width core sigs sym world (words.map (BitVec.ofNat width.bits)) mem =
+    Lower.Realises width free sig (symbol.core symbol.sym) fun world words mem out =>
+      canonicalCalls width symbol.core symbol.sigs symbol.sym world
+          (words.map (BitVec.ofNat width.bits)) mem =
         some out := by
   intro conv convOk vals world r words mem small represents _ called
   let call : CallSite := ⟨sig, conv, words, mem, vals⟩
   have ok : call.Ok width := ⟨convOk, small, represents⟩
-  have repr := representable call rfl ok world r called
+  have repr := symbol.representable call rfl ok world r called
   obtain ⟨writes⟩ := repr.writes ok
   obtain ⟨results, outcomeIs, -⟩ := canonicalOutcome_eq ⟨call, r, ok, repr⟩ writes.finalsOk
   refine ⟨_, ?_, canonical_represents ⟨call, r, ok, repr⟩ free outcomeIs⟩
@@ -177,8 +191,8 @@ public theorem canonical_realises {width : Core.Width} {core : Core.Env}
       (call.view_facts represents).2.1
   have extending : world.isPrefixOf r.world = true := by
     simpa [List.isPrefixOf_iff_prefix] using appends vals world r called
-  simp only [canonicalCalls, sigOf, convOk, Except.toOption, map_toNat_ofNat small, decoded, bind,
-    Option.bind_some]
+  simp only [canonicalCalls, symbol.sigOf, convOk, Except.toOption, map_toNat_ofNat small, decoded,
+    bind, Option.bind_some]
   simp only [CallSite.view] at represents outcomeIs
   simp only [represents, called, extending, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
     Option.bind_some]
@@ -270,60 +284,60 @@ private structure CoreRunWitness (L : LinkTarget) (hbits : L.width.bits = L.word
   /-- when `cost` is present, `steps` stays within it -/
   stepsLe : ∀ bound, cost = some bound → steps ≤ bound
 
-/-- **Code that realises a Core meaning realises its symbol's canonical meaning.** Code at `addr`
-that realises, as `RealisesCore` says, the meaning the Core environment gives `sym`, whose
-signature is `sig` and whose results are representable, realises the meaning the canonical
-environment gives `sym`, as `SelTarget.Realises` asks of a callee. A canonical call is a Core call of
-represented arguments, whose result the code's run represents, and `represents_agree` shows that
-the run's outcome and the canonical one agree wherever the exit can see. -/
--- readability-allow: binders (public API called from target program proofs and Axioms.lean)
-public theorem realisesCore_canonical {L : LinkTarget} {hbits : L.width.bits = L.wordBits}
-    {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat} {cost : Option Nat}
-    {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String} {sig : Core.Sig}
-    (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym) L.width)
-    (realises : RealisesCore L hbits env code addr need cost sig (core sym)) :
-    L.RealisesWithin env code addr need (Lower.Convention.hiddenOf L.width sig) cost
-      fun _ _ world args mem outcome =>
-      canonicalCalls L.width core sigs sym world (hbits ▸ args) mem = some (hbits ▸ outcome) := by
+/-- Code that realises a Core meaning realises its symbol's canonical meaning. Code at
+`site.addr` that realises, as `RealisesCore` says, the meaning the Core environment gives
+`symbol.sym`, whose signature is `site.sig` and whose results are representable, realises the
+meaning the canonical environment gives `symbol.sym`, as `SelTarget.Realises` asks of a callee. A
+canonical call is a Core call of represented arguments, whose result the code's run represents, and
+`represents_agree` shows that the run's outcome and the canonical one agree wherever the exit can
+see. -/
+public theorem realisesCore_canonical {L : LinkTarget} {site : CoreSite L} {cost : Option Nat}
+    (symbol : CanonicalSymbol L.width site.sig)
+    (realises : RealisesCore site cost (symbol.core symbol.sym)) :
+    L.RealisesWithin site.env site.code site.addr site.need
+      (Lower.Convention.hiddenOf L.width site.sig) cost fun _ _ world args mem outcome =>
+      canonicalCalls L.width symbol.core symbol.sigs symbol.sym world (site.hbits ▸ args) mem =
+        some (site.hbits ▸ outcome) := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined called
   obtain ⟨parsed, canonical⟩ :=
     canonicalCalls_call
-      ⟨core, sigs, sym, L.world entry, castWords hbits.symm args, linMem,
-        castOutcome hbits.symm outcome⟩
+      ⟨symbol.core, symbol.sigs, symbol.sym, L.world entry, castWords site.hbits.symm args, linMem,
+        castOutcome site.hbits.symm outcome⟩
       called
   rcases parsed with ⟨sig', conv, vals⟩
-  have sameSig : sig' = sig := Option.some.inj (canonical.sig.symm.trans sigOf)
+  have sameSig : sig' = site.sig := Option.some.inj (canonical.sig.symm.trans symbol.sigOf)
   subst sameSig
   obtain ⟨r, coreCalled, hRes⟩ := canonical.result
   have outcomeIs := hRes.2
-  let call : CallSite := ⟨sig', conv, (castWords hbits.symm args).map BitVec.toNat, linMem, vals⟩
-  have repr := representable call rfl canonical.ok (L.world entry) r coreCalled
+  let call : CallSite :=
+    ⟨site.sig, conv, (castWords site.hbits.symm args).map BitVec.toNat, linMem, vals⟩
+  have repr := symbol.representable call rfl canonical.ok (L.world entry) r coreCalled
   have reprs :
-    (callView L.width sig' conv vals (args.map BitVec.toNat) linMem).represents = true := by
+    (callView L.width site.sig conv vals (args.map BitVec.toNat) linMem).represents = true := by
     have := canonical.ok.represents
-    simpa only [CallSite.view, castWords, cast_map_toNat hbits args] using this
+    simpa only [CallSite.view, castWords, cast_map_toNat site.hbits args] using this
   have hCoreEx :=
     realises entry sp retAddr args linMem hidden conv vals r codeIn entryOk view defined
       canonical.ok.conv reprs coreCalled
   obtain ⟨outcome', steps, hStep⟩ := hCoreEx
   obtain ⟨final, hCore⟩ := hStep
   have coreRun :
-    CoreRunWitness L hbits env entry final sp retAddr need steps hidden linMem sig' conv args vals r
-      cost outcome' :=
+    CoreRunWitness L site.hbits site.env entry final sp retAddr site.need steps hidden linMem
+      site.sig conv args vals r cost outcome' :=
     ⟨hCore.1, hCore.2.1, hCore.2.2.1, hCore.2.2.2.1, hCore.2.2.2.2⟩
   have represents' :
-    Lower.Represents L.width (callStack L sp need) sig' conv
-      ((castWords hbits.symm args).map BitVec.toNat) linMem (call.view L.width).spans r
-      (castOutcome hbits.symm outcome') := by
+    Lower.Represents L.width (callStack L sp site.need) site.sig conv
+      ((castWords site.hbits.symm args).map BitVec.toNat) linMem (call.view L.width).spans r
+      (castOutcome site.hbits.symm outcome') := by
     dsimp only [call, CallSite.view, castWords, castOutcome]
-    rw [cast_map_toNat hbits args]
+    rw [cast_map_toNat site.hbits args]
     exact coreRun.represents
   have hAgree := represents_agree ⟨canonical.ok, repr, outcomeIs, represents'⟩
   let agree : OutcomeAgrees L :=
-    { entry := entry, final := final, sp := sp, retAddr := retAddr, need := need, hidden := hidden,
-      outcome' := outcome', outcome := outcome,
+    { entry := entry, final := final, sp := sp, retAddr := retAddr, need := site.need,
+      hidden := hidden, outcome' := outcome', outcome := outcome,
       worldEq := by simpa only [castOutcome, cast_outcome_world] using hAgree.1,
-      resultsEq := cast_outcome_results_inj hbits hAgree.2.1,
+      resultsEq := cast_outcome_results_inj site.hbits hAgree.2.1,
       regionsEq := by simpa only [castOutcome, cast_outcome_mem] using hAgree.2.2.1,
       bytesEq := fun addr h => by
         simpa only [castOutcome, cast_outcome_mem] using hAgree.2.2.2 addr h }

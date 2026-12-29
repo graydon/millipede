@@ -224,7 +224,7 @@ private theorem step_calls_earlier {toolchain : Toolchain} (ctx : StepEarlierCtx
             ∀ sym ∈ fn.body.callees,
               sym ∈ (ctx.step.module.fns.take index).map (·.name) ∨ sym ∈ stepNames ctx.steps := by
   intro fn fnMember plain index found sym called
-  rcases ctx.facts.callees (ctx.facts.concrete fnMember plain) index fn found sym called with
+  rcases ctx.facts.callees (ctx.facts.concrete ⟨fn, fnMember, plain⟩) index fn found sym called with
     before | ⟨decl, member, named, -⟩
   · exact Or.inl before
   · refine Or.inr ?_
@@ -295,7 +295,7 @@ private theorem stepsMean_append_one {toolchain : Toolchain} (ctx : StepAppendCt
         intro index g found sym called
         rcases
           callsEarlier g (List.mem_of_getElem? found)
-            (facts.concrete fnMember plain g (List.mem_of_getElem? found)) index found sym
+            (facts.concrete ⟨fn, fnMember, plain⟩ g (List.mem_of_getElem? found)) index found sym
             called with
           before | earlier
         · exact Or.inl before
@@ -497,24 +497,33 @@ public theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledU
   let ⟨cSyms, _, hOs⟩ := linkUnits_apart_ok links
   ⟨cSyms, apart_of_all hOs⟩
 
-/-- **A C function a program of Millipede modules and C objects calls is a C object's or given an
-address.** The program's units are the C objects, which declare no function, followed by the units
+/-- A successful `linkUnits` output for a list of compiled units and an external C symbol table.
+This is a mix: `entry` and `built` are data, and `links` is proof-only evidence. -/
+public structure LinkedUnits (toolchain : Toolchain) (units : List CompiledUnit)
+    (cSymbols : List (String × Nat) := []) where
+  /-- the program entry point descriptor -/
+  entry : ProgramEntry
+  /-- the linked build output -/
+  built : Build
+  /-- proof that `linkUnits` succeeded -/
+  links : linkUnits toolchain units entry cSymbols = .ok built
+
+/-- A C function a program of Millipede modules and C objects calls is a C object's or given an
+address. The program's units are the C objects, which declare no function, followed by the units
 of its compiles. When they link, each C function a compiled unit calls is declared by no unit and
 defined by the object of some C object or given an address: the object of a compiled unit defines
 only what the unit declares, by `Driver.checkDefines_mem`, and the link refuses a C function a
 unit declares. So the functions the program's Millipede units call and define are separate from
 its C functions: no symbol of a Millipede function is a C function's. -/
--- readability-allow: binders (public API called from target program proofs)
 public theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
-    {steps : List CompileStep} (compiles : Steps toolchain units steps) {entry : ProgramEntry}
-    {cSymbols : List (String × Nat)} {built : Build}
-    (links : linkUnits toolchain (cUnits ++ units) entry cSymbols = .ok built) :
+    {steps : List CompileStep} (compiles : Steps toolchain units steps)
+    {cSymbols : List (String × Nat)} (linked : LinkedUnits toolchain (cUnits ++ units) cSymbols) :
     ∀ step ∈ steps,
       ∀ sym ∈ step.unit.cImports,
         sym ∉ declaredSymbols (cUnits ++ units) ∧
           ((∃ c ∈ cUnits, sym ∈ c.object.definedGlobals) ∨ ∃ addr, (sym, addr) ∈ cSymbols) := by
   intro step member sym imported
-  obtain ⟨-, resolved⟩ := linkUnits_symbols links
+  obtain ⟨-, resolved⟩ := linkUnits_symbols linked.links
   have unitMember : step.unit ∈ cUnits ++ units := by
     rw [compiles.units]
     exact List.mem_append_right _ (List.mem_map_of_mem member)
@@ -545,22 +554,21 @@ public theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List Compi
                 exact List.mem_map_of_mem otherStepMember),
             declMember⟩)
 
-/-- **A linked program of Millipede modules alone calls no C function.** With no C object and no
+/-- A linked program of Millipede modules alone calls no C function. With no C object and no
 address given, each unit lists no C function: a C function must be defined by a C object or given
 an address. -/
--- readability-allow: binders (public API called from target program proofs)
 public theorem Steps.noC {toolchain : Toolchain} {units : List CompiledUnit}
-    {steps : List CompileStep} (compiles : Steps toolchain units steps) {entry : ProgramEntry}
-    {built : Build} (links : linkUnits toolchain units entry = .ok built) :
-    ∀ step ∈ steps, step.unit.cImports = [] := by
+    {steps : List CompileStep} (compiles : Steps toolchain units steps)
+    (linked : LinkedUnits toolchain units) : ∀ step ∈ steps, step.unit.cImports = [] := by
   intro step member
   cases imports : step.unit.cImports with
   | nil => rfl
   | cons sym
     rest =>
-    have links' : linkUnits toolchain ([] ++ units) entry [] = .ok built := links
+    have linked' : LinkedUnits toolchain ([] ++ units) [] :=
+      ⟨linked.entry, linked.built, linked.links⟩
     obtain ⟨-, ⟨c, cMember, -⟩ | ⟨addr, given⟩⟩ :=
-      compiles.cDefined links' step member sym
+      compiles.cDefined linked' step member sym
         (by
           rw [imports]
           exact List.mem_cons_self)

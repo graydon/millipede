@@ -321,13 +321,21 @@ theorem CompileStep.separable_concrete {module : Core.Module}
   · have := allGeneric fn member
     simp [plain] at this
 
+/-- A non-generic function belonging to a module together with membership and non-generic proofs.
+This is a mix: `fn` is data, while `member` and `plain` are proof-only evidence. -/
+public structure ConcreteFnWitness (module : Core.Module) where
+  /-- the non-generic function -/
+  fn : Core.Fn
+  /-- proof that `fn` belongs to `module` -/
+  member : fn ∈ module.fns
+  /-- proof that `fn` has no generic parameters -/
+  plain : fn.params.isEmpty = true
+
 /-- A compile with a function that is not generic has none that is generic. -/
--- readability-allow: binders (public API called from target program proofs)
 public theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
-    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts) {fn : Core.Fn}
-    (member : fn ∈ step.module.fns) (plain : fn.params.isEmpty = true) :
-    ∀ g ∈ step.module.fns, g.params.isEmpty = true :=
-  CompileStep.separable_concrete facts.separable member plain
+    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts)
+    (witness : ConcreteFnWitness step.module) : ∀ g ∈ step.module.fns, g.params.isEmpty = true :=
+  CompileStep.separable_concrete facts.separable witness.member witness.plain
 
 /-- The module of one function after the Core passes is the inliner's output from it. -/
 theorem instanceModule_rewritten {toolchain : Toolchain} {known : List Decl} {fn : Fn}

@@ -90,8 +90,8 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
     obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)
     refine
       ⟨step.unit, List.mem_append_right _ ?_,
-        Driver.cImports_externs stepFacts.cImports fnMember
-          (List.mem_map_of_mem (f := Prod.fst) siteMember)⟩
+        Driver.cImports_externs stepFacts.cImports
+          ⟨fn, fnMember, List.mem_map_of_mem (f := Prod.fst) siteMember⟩⟩
     rw [compiles.units]
     exact List.mem_map_of_mem stepMember
   refine

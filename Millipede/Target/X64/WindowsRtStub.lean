@@ -150,7 +150,12 @@ public theorem windows_rtStub_placed {spec : PeLinkSpec}
       · rcases List.mem_singleton.mp hp with rfl
         exact ⟨_, assemble_exit_eq⟩
   obtain ⟨instrs, asm, stub⟩ := runtimeStub_asm_of hsvc
-  obtain ⟨fn, hfn⟩ := Link.placeObject_fn_of X64.link_facts hUnfold hAllAsm stub.inList
+  obtain ⟨fn, hfn⟩ :=
+    Link.placeObject_fn_of X64.link_facts
+      ⟨[("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+          ("__mp_exit", exitAsm)],
+        _, m.rtObj, hUnfold, hAllAsm⟩
+      stub.inList
   obtain ⟨addr, bytes, placed⟩ :=
     m.fn_placed_in (idx := 0) rfl hfn.placed fun r hr => by
       rw [hfn.asmEq] at hr ⊢
