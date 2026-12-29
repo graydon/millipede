@@ -29,6 +29,8 @@ open Millipede.Flat (BinOp)
 public inductive RotExpr where
   /-- `src <<< k`, with `0 < k < 32` and `src < 2 ^ 32` -/
   | shl32 (src : Nat) (k : Nat)
+  /-- `(src <<< k) &&& 0xffffffff`, with `0 < k < 32` and `src < 2 ^ 32` -/
+  | shl32Mask (src : Nat) (k : Nat)
   /-- `src >>> k`, with `0 < k < 32` and `src < 2 ^ 32` -/
   | shr32 (src : Nat) (k : Nat)
   /-- `(src <<< k) ||| (src >>> (32 - k))`, with `0 < k < 32` and `src < 2 ^ 32` -/
@@ -37,7 +39,7 @@ public inductive RotExpr where
 
 /-- The source slot referenced by a tracked `RotExpr`. -/
 @[expose] public def RotExpr.src : RotExpr → Nat
-  | .shl32 s _ | .shr32 s _ | .borRot s _ => s
+  | .shl32 s _ | .shl32Mask s _ | .shr32 s _ | .borRot s _ => s
 
 /-- Per-block state tracking slots `< 2 ^ 32` and pending shift/or expressions. -/
 public structure RotState where
@@ -67,15 +69,24 @@ public structure RotState where
   | .loc s, .imm m | .imm m, .loc s => if m == 2 ^ 32 - 1 then some s else none
   | _, _ => none
 
-/-- Match an expression `(s1 | s2)` as a 32-bit rotate of some `x` left by `k`. -/
-@[expose] public def matchBorRot (st : RotState) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
+/-- Match `(s1 | s2)` as a 32-bit shift/rotate pair: when `masked` is `false`, `shl32` paired with
+`shr32`; when `masked` is `true`, `shl32Mask` paired with `shr32`. -/
+@[expose] public def matchBorPair (masked : Bool) (st : RotState) (lhs rhs : Operand Nat) :
+    Option (Nat × Nat) :=
   match lhs, rhs with
   | .loc a, .loc b =>
-    match lookupExpr st.exprs a, lookupExpr st.exprs b with
-    | some (.shl32 x k1), some (.shr32 x' k2) | some (.shr32 x' k2), some (.shl32 x k1) =>
+    match masked, lookupExpr st.exprs a, lookupExpr st.exprs b with
+    | false, some (.shl32 x k1), some (.shr32 x' k2)
+    | false, some (.shr32 x' k2), some (.shl32 x k1)
+    | true, some (.shl32Mask x k1), some (.shr32 x' k2)
+    | true, some (.shr32 x' k2), some (.shl32Mask x k1) =>
       if x == x' && 0 < k1 && k1 < 32 && k1 + k2 == 32 then some (x, k1) else none
-    | _, _ => none
+    | _, _, _ => none
   | _, _ => none
+
+/-- Match an expression `(s1 | s2)` as a 32-bit rotate of some `x` left by `k`. -/
+public abbrev matchBorRot (st : RotState) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
+  matchBorPair false st lhs rhs
 
 /-- Whether a `bin` instruction's output fits in 32 bits under `st`. -/
 @[expose] public def binIsU32 (width : Nat) (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Bool :=
@@ -96,20 +107,25 @@ public structure RotState where
     if 0 < k && k < 32 && st.u32.contains x && dst != x then some (.shl32 x k) else none
   | .shr, .loc x, .imm k =>
     if 0 < k && k < 32 && st.u32.contains x && dst != x then some (.shr32 x k) else none
+  | .band, _, _ =>
+    (matchLow32 lhs rhs).bind fun s =>
+      match lookupExpr st.exprs s with
+      | some (.shl32 x k) => if dst != x then some (.shl32Mask x k) else none
+      | _ => none
   | .bor, _, _ =>
     match matchBorRot st lhs rhs with
     | some (x, k) => if dst != x then some (.borRot x k) else none
     | none => none
   | _, _, _ => none
 
-/-- Match `dst := t & 0xffffffff` where `t` holds a tracked `borRot x k`. -/
+/-- Match a 32-bit rotate: `t & 0xffffffff` of `borRot`, or `shl32Mask | shr32`. -/
 @[expose] public def matchRot (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
-  if op == .band then
+  match op with
+  | .band =>
     (matchLow32 lhs rhs).bind fun s =>
-      match lookupExpr st.exprs s with
-      | some (.borRot x k) => some (x, k)
-      | _ => none
-  else none
+      match lookupExpr st.exprs s with | some (.borRot x k) => some (x, k) | _ => none
+  | .bor => matchBorPair true st lhs rhs
+  | _ => none
 
 /-- Rewrite one instruction under `st` (when `32 ≤ width`) and produce the next `RotState`. -/
 @[expose] public def stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) : Instr Nat × RotState :=
@@ -198,6 +214,9 @@ private theorem lookupExpr_mem {exprs : List (Nat × RotExpr)} {s : Nat} {e : Ro
 /-- When a tracked `RotExpr` holds of `val` under `vals`. -/
 @[expose] public def RotExpr.Holds {width : Nat} (vals : Nat → Word width) (val : Word width) : RotExpr → Prop
   | .shl32 x k => 0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = vals x <<< k
+  | .shl32Mask x k =>
+    0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧
+      val = (vals x <<< k) &&& BitVec.ofNat width (2 ^ 32 - 1)
   | .shr32 x k => 0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = vals x >>> k
   | .borRot x k =>
     0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = (vals x <<< k) ||| (vals x >>> (32 - k))
@@ -268,6 +287,22 @@ private theorem borRot_eq {width : Nat} (h32 : 32 ≤ width) {vx : Word width} (
   · have hz := hzero (32 - k + i) (by omega)
     simp [hi32, hz]
 
+private theorem borRotMask_eq {width k : Nat} {vx : Word width} :
+    32 ≤ width → vx.toNat < 2 ^ 32 → 0 < k → k < 32 →
+    (((vx <<< k) &&& BitVec.ofNat width (2 ^ 32 - 1)) ||| (vx >>> (32 - k))) =
+      BinOp.eval .rol32 vx (BitVec.ofNat width k) := by
+  intro h32 hvx hk0 hk32
+  rw [← borRot_eq h32 hvx hk0 hk32]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_or, BitVec.getLsbD_and, BitVec.getLsbD_ofNat,
+    BitVec.getLsbD_ushiftRight, Nat.testBit_two_pow_sub_one, hi, decide_true, Bool.true_and]
+  by_cases hi32 : i < 32
+  · simp [hi32]
+  · simp only [hi32, decide_false, Bool.false_or, Bool.and_false, BitVec.getLsbD]
+    exact Nat.testBit_lt_two_pow
+      (Nat.lt_of_lt_of_le hvx (Nat.pow_le_pow_right (by decide) (by omega)))
+
 private theorem binIsU32_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
     (hold : RotHold width vals st) {op : BinOp} {lhs rhs : Operand Nat}
     (h : binIsU32 width st op lhs rhs = true) :
@@ -316,59 +351,93 @@ private theorem binIsU32_lt {width : Nat} {vals : Nat → Word width} {st : RotS
     rw [Nat.shiftRight_eq_div_pow]
     exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (Nat.mod_lt _ (by decide))
 
-private theorem binExpr_holds {width : Nat} {vals : Nat → Word width} {st : RotState}
-    (hold : RotHold width vals st) {dst : Nat} {op : BinOp} {lhs rhs : Operand Nat} {e : RotExpr}
-    (he : binExpr st dst op lhs rhs = some e) :
+private theorem matchLow32_eval {width : Nat} (vals : Nat → Word width) {lhs rhs : Operand Nat}
+    {s : Nat} (hm : matchLow32 lhs rhs = some s) :
+    BinOp.eval .band (Operand.eval vals lhs) (Operand.eval vals rhs) =
+      vals s &&& BitVec.ofNat width (2 ^ 32 - 1) := by
+  rcases lhs with ls | lv <;> rcases rhs with rs | rv <;>
+    simp only [matchLow32] at hm <;> try cases hm
+  all_goals
+    split at hm <;> cases hm
+    obtain rfl := beq_iff_eq.mp ‹_›
+    simp only [BinOp.eval, Operand.eval]
+    try exact BitVec.and_comm _ _
+
+private theorem matchBorPair_eval {width x k : Nat} {vals : Nat → Word width} {st : RotState}
+    {masked : Bool} {lhs rhs : Operand Nat} (hold : RotHold width vals st) :
+    matchBorPair masked st lhs rhs = some (x, k) →
+    0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧
+      BinOp.eval .bor (Operand.eval vals lhs) (Operand.eval vals rhs) =
+        (if masked then (vals x <<< k) &&& BitVec.ofNat width (2 ^ 32 - 1) else vals x <<< k) |||
+          (vals x >>> (32 - k)) := by
+  intro hm
+  rcases lhs with a | _ <;> rcases rhs with b | _ <;>
+    simp only [matchBorPair] at hm <;> try cases hm
+  cases ha : lookupExpr st.exprs a <;> cases hb : lookupExpr st.exprs b <;>
+    simp only [ha, hb] at hm <;> try cases hm
+  rename_i ea eb
+  cases masked <;> cases ea <;> cases eb <;> simp only at hm <;> try cases hm
+  all_goals
+    rename_i x1 k1 x2 k2
+    split at hm <;> cases hm
+    rename_i hc
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    obtain ⟨hc1, hsum⟩ := hc
+    obtain ⟨⟨rfl, hk0⟩, hk32⟩ := hc1
+    have haH := hold.exprs _ (lookupExpr_mem ha)
+    have hbH := hold.exprs _ (lookupExpr_mem hb)
+    have hva := haH.2.2.2
+    have hvb := hbH.2.2.2
+    refine ⟨hk0, hk32, haH.2.2.1, ?_⟩
+    simp only [BinOp.eval, Operand.eval]
+    first
+    | (rw [show k2 = 32 - k by omega] at hvb
+       rw [hva, hvb]
+       simp)
+    | (rw [show k1 = 32 - k by omega] at hva
+       rw [hva, hvb, BitVec.or_comm]
+       simp)
+
+private theorem binExpr_holds {width dst : Nat} {vals : Nat → Word width} {st : RotState}
+    {op : BinOp} {lhs rhs : Operand Nat} {e : RotExpr} :
+    RotHold width vals st → binExpr st dst op lhs rhs = some e →
     e.Holds (setVal vals dst (op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)))
       (op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)) := by
+  intro hold he
   have h32 := hold.w32
   cases op <;> simp only [binExpr] at he <;> try cases he
+  · -- band
+    obtain ⟨s, hm, hl⟩ := Option.bind_eq_some_iff.mp he
+    cases hlk : lookupExpr st.exprs s <;> simp only [hlk] at hl <;> try cases hl
+    rename_i es
+    cases es <;> simp only at hl <;> try cases hl
+    split at hl <;> cases hl
+    rename_i x k hne
+    simp only [bne_iff_ne] at hne
+    have hH := hold.exprs _ (lookupExpr_mem hlk)
+    exact ⟨hH.1, hH.2.1, by simpa [setVal_ne vals _ hne.symm] using hH.2.2.1, by
+      rw [matchLow32_eval vals hm, hH.2.2.2, setVal_ne vals _ hne.symm]⟩
   · -- bor
-    cases lhs with
-    | imm _ => simp [matchBorRot] at he
-    | loc a =>
-      cases rhs with
-      | imm _ => simp [matchBorRot] at he
-      | loc b =>
-        cases hm : matchBorRot st (.loc a) (.loc b) with
-        | none => simp [hm] at he
-        | some p =>
-          rcases p with ⟨x, k⟩
-          simp only [hm] at he
-          split at he <;> cases he
-          rename_i hne
-          simp only [bne_iff_ne] at hne
-          simp only [matchBorRot] at hm
-          cases ha : lookupExpr st.exprs a <;> cases hb : lookupExpr st.exprs b <;>
-            simp only [ha, hb] at hm <;>
-            try cases hm
-          rename_i ea eb
-          cases ea <;> cases eb <;> simp only at hm <;> try cases hm
-          all_goals
-            rename_i x1 k1 x2 k2
-            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hm
-            split at hm <;> cases hm
-            rename_i hc
-            obtain ⟨⟨⟨rfl, hk0⟩, hk32⟩, hsum⟩ := hc
-            obtain ⟨-, -, hvx, hva⟩ := hold.exprs _ (lookupExpr_mem ha)
-            obtain ⟨-, -, -, hvb⟩ := hold.exprs _ (lookupExpr_mem hb)
-            simp only [RotExpr.Holds, setVal_ne vals _ hne.symm, BinOp.eval, Operand.eval]
-            refine ⟨hk0, hk32, hvx, ?_⟩
-            first
-            | (rw [show k2 = 32 - k by omega] at hvb; rw [hva, hvb])
-            | (rw [show k1 = 32 - k by omega] at hva; rw [hva, hvb, BitVec.or_comm])
+    cases hm : matchBorPair false st lhs rhs <;> simp only [matchBorRot, hm] at he <;> try cases he
+    rename_i p
+    split at he <;> cases he
+    rename_i hne
+    simp only [bne_iff_ne] at hne
+    have hM := matchBorPair_eval hold hm
+    exact ⟨hM.1, hM.2.1, by simpa [setVal_ne vals _ hne.symm] using hM.2.2.1, by
+      simpa [setVal_ne vals _ hne.symm] using hM.2.2.2⟩
   all_goals
     cases lhs with
     | imm _ => cases he
     | loc x =>
       cases rhs with
       | loc _ => cases he
-      | imm
-        k =>
+      | imm k =>
         simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq, bne_iff_ne] at he
         split at he <;> cases he
         rename_i hc
-        obtain ⟨⟨⟨hk0, hk32⟩, hx⟩, hne⟩ := hc
+        obtain ⟨hc1, hne⟩ := hc
+        obtain ⟨⟨hk0, hk32⟩, hx⟩ := hc1
         have hk_mod : (BitVec.ofNat width k).toNat % width = k := by
           rw [bv_ofNat_toNat_lt h32 hk32, Nat.mod_eq_of_lt (by omega)]
         simp only [RotExpr.Holds, setVal_ne vals _ hne.symm, BinOp.eval, Operand.eval, hk_mod]
@@ -393,6 +462,23 @@ private theorem loadWord_u32_of_bytes {width : Nat} {mem : Memory} {w : Flat.Wid
     v.toNat < 2 ^ 32 :=
   Nat.lt_of_lt_of_le (FrameMem.loadWord_toNat_lt hw) (Nat.pow_le_pow_right (by decide) (by omega))
 
+private theorem matchRot_eval {width x k : Nat} {vals : Nat → Word width} {st : RotState}
+    {op : BinOp} {lhs rhs : Operand Nat} :
+    RotHold width vals st → matchRot st op lhs rhs = some (x, k) →
+    BinOp.eval op (Operand.eval vals lhs) (Operand.eval vals rhs) =
+      BinOp.eval .rol32 (Operand.eval vals (.loc x)) (Operand.eval vals (.imm k)) := by
+  intro hold hrot
+  cases op <;> simp only [matchRot] at hrot <;> try cases hrot
+  · obtain ⟨s, hm, hl⟩ := Option.bind_eq_some_iff.mp hrot
+    split at hl <;> cases hl
+    rename_i he
+    have hH := hold.exprs _ (lookupExpr_mem he)
+    rw [matchLow32_eval vals hm, hH.2.2.2]
+    exact borRot_eq hold.w32 hH.2.2.1 hH.1 hH.2.1
+  · have hM := matchBorPair_eval hold hrot
+    simpa [Operand.eval] using hM.2.2.2.trans (borRotMask_eq hold.w32 hM.2.2.1 hM.1 hM.2.1)
+
+-- readability-allow: binders (pre-existing public step_stepInstr signature)
 public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
     (state : State Nat width) (st : RotState) (hold : RotHold width state.vals st)
     (hlabels : ∀ l, findLabel (rewriteFrom width {} code) l = findLabel code l) {instr : Instr Nat}
@@ -403,80 +489,63 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
         step setting code state = some (.running next) →
           (∃ l, code[next.pc]? = some (.label l)) ∨
             (next.pc = state.pc + 1 ∧ RotHold width next.vals (stepInstr width st instr).2) := by
-  have h32 := hold.w32
   cases instr with
   | frameAddr dst _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
-      rw [step_frameAddr setting hget] at h; cases h; exact hold.kill dst _
+      rw [step_frameAddr setting hget] at h
+      cases h
+      exact hold.kill dst _
   | mov dst src =>
     simp only [stepInstr] at hget' ⊢
     rw [step_mov setting hget, step_mov setting hget']
-    exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, hold.pushU32 dst _ (u32Op st src = true) (u32Op_lt hold)⟩⟩
+    refine ⟨rfl, fun _ h => ?_⟩
+    cases h
+    exact .inr ⟨rfl, hold.pushU32 dst _ (u32Op st src = true) (u32Op_lt hold)⟩
   | bin dst op lhs rhs =>
     simp only [stepInstr] at hget' ⊢
     cases hrot : matchRot st op lhs rhs with
     | some p =>
-      rcases p with ⟨x, k⟩
       simp only [hrot] at hget' ⊢
-      have hrot' := hrot
-      dsimp only [matchRot] at hrot'
-      split at hrot'
-      · next hop =>
-          obtain rfl : op = .band := beq_iff_eq.mp hop
-          obtain ⟨s, hm, hl⟩ := Option.bind_eq_some_iff.mp hrot'
-          split at hl <;> cases hl
-          rename_i he
-          obtain ⟨hk0, hk32, hvx, hvs⟩ := hold.exprs _ (lookupExpr_mem he)
-          have heq :
-            BinOp.eval .band (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) =
-              BinOp.eval .rol32 (Operand.eval state.vals (.loc x))
-                (Operand.eval state.vals (.imm k)) := by
-            rcases lhs with ls | lv <;> rcases rhs with rs | rv <;> simp only [matchLow32] at hm
-            · cases hm
-            · split at hm <;> cases hm; obtain rfl := beq_iff_eq.mp ‹_›
-              simp only [Operand.eval, BinOp.eval] at hvs ⊢; rw [hvs];
-              exact borRot_eq h32 hvx hk0 hk32
-            · split at hm <;> cases hm; obtain rfl := beq_iff_eq.mp ‹_›
-              simp only [Operand.eval, BinOp.eval] at hvs ⊢; rw [BitVec.and_comm, hvs]
-              exact borRot_eq h32 hvx hk0 hk32
-            · cases hm
-          rw [step_bin setting hget, step_bin setting hget', heq]
-          refine ⟨rfl, fun next hnext => .inr ⟨by cases hnext; rfl, ?_⟩⟩
-          cases hnext
-          simpa using hold.pushU32 dst _ True fun _ =>
-            binIsU32_lt hold (by rfl : binIsU32 width st .rol32 (.loc x) (.imm k) = true)
-      · cases hrot'
+      rw [step_bin setting hget, step_bin setting hget', matchRot_eval hold hrot]
+      refine ⟨rfl, fun next hnext => ?_⟩
+      cases hnext
+      exact .inr ⟨rfl, by
+        simpa using hold.pushU32 dst _ True fun _ =>
+          binIsU32_lt hold (by rfl : binIsU32 width st .rol32 (.loc p.1) (.imm p.2) = true)⟩
     | none =>
       simp only [hrot] at hget' ⊢
       rw [step_bin setting hget, step_bin setting hget']
-      refine ⟨rfl, fun next hnext => .inr ⟨by cases hnext; rfl, ?_⟩⟩
+      refine ⟨rfl, fun next hnext => ?_⟩
       cases hnext
       have hk :=
         hold.pushU32 dst (op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs))
           (binIsU32 width st op lhs rhs = true) (binIsU32_lt hold)
-      refine ⟨hk.w32, by simpa using hk.u32, fun p hp => ?_⟩
+      refine .inr ⟨rfl, hk.w32, by simpa using hk.u32, fun p hp => ?_⟩
       dsimp only at hp
-      cases hb : binExpr st dst op lhs rhs with
-      | none => simp only [hb] at hp; exact hk.exprs p hp
-      | some e =>
-        simp only [hb] at hp
-        rcases List.mem_cons.mp hp with rfl | hp'
+      cases hb : binExpr st dst op lhs rhs <;> simp only [hb] at hp
+      · exact hk.exprs p hp
+      · rcases List.mem_cons.mp hp with rfl | hp'
         · simpa only [setVal, ↓reduceIte] using binExpr_holds hold hb
         · exact hk.exprs p hp'
-  | load dst w _ _ | loadIdx dst w _ _ _ _ =>
-    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
-      first
-      | (rw [step_load setting hget] at h; obtain ⟨wval, hw, h⟩ := Option.map_eq_some_iff.mp h)
-      | (rw [step_loadIdx setting hget] at h; obtain ⟨wval, hw, h⟩ := Option.map_eq_some_iff.mp h)
-      cases h; exact hold.pushU32 dst wval (w.bytes ≤ 4) (loadWord_u32_of_bytes hw)
-  | tick _ | store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
-    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
-      first
-      | (rw [step_tick setting hget] at h; cases h; exact hold)
-      | (rw [step_store setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
-      | (rw [step_storeIdx setting hget] at h; obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h; exact hold)
-  | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jnz _ _ | jcmp _ _ _ _ | ret _ =>
-    exact Opt.step_unchanged_empty hlabels hget hget' fun _ => RotHold.empty h32 _
+  | load dst w _ _ | loadIdx dst w a i sc o =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun _ _ h => by
+      first | rw [step_load setting hget] at h | rw [step_loadIdx setting hget] at h
+      obtain ⟨wval, hw, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact hold.pushU32 dst wval (w.bytes ≤ 4) (loadWord_u32_of_bytes hw)
+  | tick _ =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun _ _ h => by
+      rw [step_tick setting hget] at h
+      cases h
+      exact hold
+  | store w a o s | storeIdx w a i sc o s =>
+    exact Opt.step_unchanged_keep hlabels hget hget' fun _ _ h => by
+      first | rw [step_store setting hget] at h | rw [step_storeIdx setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact hold
+  | label _ | call d f a r | syscall _ _ | jmp _ | jnz _ _ | jcmp c a b l | ret _ =>
+    exact Opt.step_unchanged_empty hlabels hget hget' fun _ => RotHold.empty hold.w32 _
 
 /-- The active `RotState` before `pc`, resetting to empty at any label. -/
 @[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : RotState :=

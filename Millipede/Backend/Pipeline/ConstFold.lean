@@ -208,41 +208,50 @@ public structure Guess where
   | [], _ => none
   | (key, value) :: rest, k => if key = k then some value else findEntry rest k
 
-/-- The facts at each label: the meet of those on the jumps to it and on the instruction falling
-into it, or none when a jump to it comes after it. -/
-@[expose] public def guessFrom (width : Nat) (back : List Nat) (guess : Guess) (facts : Facts) (falls : Bool) :
-    List (Instr Nat) → List (Nat × Facts)
-  | [] => guess.labels
-  | instr :: rest =>
+/-- Meet two optional fact lists, treating `none` as unreachable (top). -/
+@[expose] public def meetOpt : Option Facts → Option Facts → Option Facts
+  | some a, some b => some (a.meet b) | some a, none => some a | none, b => b
+
+/-- One dataflow pass over `code` computing label and jump facts. Labels in `back` reset to empty;
+otherwise facts are met across fall-through, `prev`, and earlier jumps. -/
+@[expose] public def guessFrom (width : Nat) (back : List Nat) (prev : List (Nat × Facts)) :
+    Guess → Facts → Bool → List (Instr Nat) → Guess
+  | g, _, _, [] => g
+  | g, facts, falls, instr :: rest =>
     let here : Facts :=
       match instr with
       | .label l =>
         if back.contains l then []
-        else
-          match findEntry guess.jumps l, falls with
-          | some jumped, true => jumped.meet facts
-          | some jumped, false => jumped
-          | none, true => facts
-          | none, false => []
+        else (meetOpt (if falls then some facts else none)
+          (meetOpt (findEntry prev l) (findEntry g.jumps l))).getD []
       | _ => facts
-    let labels :=
-      match instr with
-      | .label l => (l, here) :: guess.labels
-      | _ => guess.labels
-    let jumps :=
-      match jumpTarget instr with
-      | some l =>
-        (l,
-            match findEntry guess.jumps l with
-            | some jumped => jumped.meet here
-            | none => here) ::
-          guess.jumps
-      | none => guess.jumps
-    guessFrom width back { labels, jumps } (transfer width here instr) (fallsThrough instr) rest
+    let labels := match instr with | .label l => (l, here) :: g.labels | _ => g.labels
+    let jumps := match jumpTarget instr with
+      | some l => (l, (meetOpt (findEntry g.jumps l) (some here)).getD []) :: g.jumps
+      | none => g.jumps
+    guessFrom width back prev { labels, jumps }
+      (transfer width here instr) (fallsThrough instr) rest
+
+/-- Run `fuel` rounds of optimistic dataflow to find loop-invariant label facts. -/
+@[expose] public def guessIter (width : Nat) (code : List (Instr Nat)) :
+    Nat → List (Nat × Facts) → List (Nat × Facts)
+  | 0, prev => prev
+  | fuel + 1, prev =>
+    let g := guessFrom width [] prev { labels := [], jumps := [] } [] true code
+    let next := g.labels.map fun (l, f) =>
+      (l, match findEntry g.jumps l with | some jf => f.meet jf | none => f)
+    if next == prev then next else guessIter width code fuel next
 
 /-- The facts the pass assumes at each label, before `hintsOk` checks them. -/
 @[expose] public def guess (width : Nat) (code : List (Instr Nat)) : Nat → Facts :=
-  let labels := guessFrom width (backTargets [] code) { labels := [], jumps := [] } [] true code
+  let back := backTargets [] code
+  let labels :=
+    if back.isEmpty then
+      (guessFrom width [] [] { labels := [], jumps := [] } [] true code).labels
+    else
+      let iterLabels := guessIter width code 4 []
+      if hintsOk width (fun l => (findEntry iterLabels l).getD []) code then iterLabels
+      else (guessFrom width back [] { labels := [], jumps := [] } [] true code).labels
   fun l => (findEntry labels l).getD []
 
 /-- A function's code with its constants folded, at the guessed facts when `hintsOk` accepts them
