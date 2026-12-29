@@ -67,8 +67,8 @@ rejects a use of a key after `free`."
 The owner is a concrete thinker with a career in production compilers and little formal training,
 and a short span for long argument and lists of conjuncts. Reports are plain and high-level, in
 the prose style above. A report says what changed against the goals and measures progress by the
-open assumptions of the headline theorem, not by commits or lines landed. It says plainly when
-something failed, when a statement turned out false, or when an estimate grew.
+open assumptions of the headline theorem, while commits and lines landed come second. It says
+plainly when something failed, when a statement turned out false, or when an estimate grew.
 
 ## Lean
 
@@ -82,8 +82,9 @@ something failed, when a statement turned out false, or when an estimate grew.
    Declarations are private by default, and a declaration that importers use is marked `public`,
    with `@[expose]` only when importers must unfold its body. A module of Millipede functions
    exports only its interface, so no file puts its declarations in a blanket `public section`.
-   A file of elaborators uses `public meta section`. A theorem about a private body proved by
-   `rfl` is written `:= (rfl)`.
+   The compiler's own Lean modules and the elaborator may keep `@[expose] public section` while
+   they are migrated, and a file of elaborators uses `public meta section`. A theorem about a
+   private body proved by `rfl` is written `:= (rfl)`.
 6. Check every API name against the installed toolchain's source or with `#check`, because
    training data lags the toolchain. Deprecation warnings are work items.
 7. Each test suite is shown to catch a seeded bug. A test that compares two programs checks that
@@ -97,8 +98,8 @@ something failed, when a statement turned out false, or when an estimate grew.
      globally. Replace a `grind` call that takes over a second with explicit rewrites.
    - Compare candidate tactics with `leanq try` before writing a chain of `have` and `rw`.
    - When a block of three or more lines repeats, write the general lemma before the second copy.
-   - Side conditions over instruction lists are discharged by `simp` with `@[simp]` lemmas per
-     instruction, not by enumerating cases.
+   - Discharge side conditions over instruction lists with `simp` and per-instruction `@[simp]`
+     lemmas rather than enumerating cases.
    - Do not `cases` or `subst` an equation with a large concrete term on one side. Prove an
      inversion lemma and rewrite with it.
    - Close side bounds with `omega` and a targeted `simp only` before `simp_all`.
@@ -116,8 +117,8 @@ something failed, when a statement turned out false, or when an estimate grew.
       function that always fails cannot satisfy it.
     - A contract states every unchanged quantity that a caller relies on, because callers learn
       nothing a contract omits.
-    - Consecutive calls state their contracts as one relation (such as appending bytes) with a
-      `trans` lemma composing them, rather than giving each call a bespoke postcondition shape.
+    - Consecutive calls state their contracts as one relation, such as appending bytes, with a
+      `trans` lemma composing them instead of bespoke postconditions per call.
 11. Write Lean for a reader who knows compilers but not this proof, following
     `style/readable-lean-example.md`.
     - Every module doc opens with its purpose and theorem map. Every theorem doc states its claim
@@ -125,22 +126,22 @@ something failed, when a statement turned out false, or when an estimate grew.
       whether it holds data, proof-only evidence, or a mix, and every field carries a one-line
       `/-- ... -/` doc comment.
     - Group related inputs and hypotheses into named data and `Prop` structures. Keep theorem
-      signatures to at most 6 binder groups and at most 4 explicit hypotheses, and conclude one
-      named predicate or `∃ final, NamedOutcome ...` rather than an anonymous 3+-conjunct
-      existential. Functions return named records rather than tuples read via `.1` and `.2`, and
-      no implicit argument appears only in the conclusion.
+      signatures to at most 6 binder groups and at most 4 explicit hypotheses. Conclude one named
+      predicate or `∃ final, NamedOutcome ...` instead of an anonymous existential with three or
+      more conjuncts. Functions return named records instead of tuples read via `.1` and `.2`,
+      and no implicit argument appears only in the conclusion.
     - Move repeated control-flow, slicing, and state-update plumbing into reusable layer-level
-      combinators rather than repeating raw PC or index arithmetic. Attach small
-      frame-preservation lemmas as methods on the bundle so callers do not unfold `let`-bound
-      projections repeatedly.
-    - Name domain objects descriptively, never one letter or Greek, keeping architectural
-      register names as the assembler spells them, and name intermediate states by stage
-      (`afterPre`, `afterBranch`, `final`). Join branches into a post-branch outcome before a
-      shared tail instead of writing an inline universally quantified continuation (`have rest`).
-    - Keep proof bodies to 60 lines or fewer, write one tactic per line with no `; `-chained
-      tactic lines, lift multi-line proof obligations to flat `have` bindings, read bundle fields
-      by name rather than `obtain ⟨...⟩` of 4 or more fields, avoid runs of 4 or more `_`
-      arguments by making index parameters implicit, avoid raw `▸` transport casts in favor of
+      combinators instead of repeating raw PC or index arithmetic. Attach small
+      frame-preservation lemmas as methods on the bundle so callers avoid repeated projection
+      unfolding.
+    - Name domain objects descriptively, never one letter or Greek, while architectural register
+      names stay as the assembler spells them. Name intermediate states by stage, such as
+      `afterPre`, `afterBranch`, and `final`. Join branches into a post-branch outcome before a
+      shared tail instead of writing an inline universally quantified continuation.
+    - Keep proof bodies to 60 lines or fewer and write one tactic per line with no `; `-chained
+      tactic lines. Lift multi-line proof obligations to flat `have` bindings and read bundle
+      fields by name instead of `obtain ⟨...⟩` of 4 or more fields. Make index parameters
+      implicit to avoid runs of 4 or more `_` arguments, replace raw `▸` transport casts with
       explicit `rw` or typed helpers, and open each stage or branch with a one-line comment.
     - Restrict `section` and `variable` to vocabulary shared by every declaration in a file, one
       commented line each.
@@ -153,32 +154,32 @@ something failed, when a statement turned out false, or when an estimate grew.
       path goals do not multiply.
     - Keep at most two calls whose contracts operate over the same large record in one function,
       and factor loops over an array field into a proved helper over the array.
-    - Pass callees only the sub-records they need rather than large records with many `Bool`
+    - Pass callees only the sub-records they need instead of large records with many `Bool`
       fields, which cause `grind` to split excessively.
     - State a byte-writing loop's invariant as one whole-output predicate with a one-step lemma so
       each iteration closes by one `refine`.
     - Keep machine facts as lemmas over the pure model with few parameters, connected to code
-      arrays and cursors by one bridge lemma rather than fusing both layers in one signature.
+      arrays and cursors by one bridge lemma instead of fusing both layers in one signature.
     - Make loop invariants `Prop` structures whose early-return clause does not depend on the loop
       index.
-    - Dispatch path goals by name (`case <path> => exact lemma …`) and guard automation to side
-      goals only; do not try lemmas in sequence with `first | apply a | apply b | …`.
-    - Check external format specifications against the format's own document: state a `WellFormed`
-      predicate for the document's constraints, prove the producer meets it, and prove the parser
-      inverts the serialiser on well-formed input.
+    - Dispatch path goals by name, `case <path> => exact lemma …`, and guard automation to side
+      goals only. Avoid trying lemmas in sequence with `first | apply a | apply b | …`.
+    - Check external format specifications against the format's own document. State a
+      `WellFormed` predicate for the document's constraints, prove the producer meets it, and
+      prove the parser inverts the serialiser on well-formed input.
 13. Write Millipede programs in the language's own forms so contracts state meaning rather than
     index bookkeeping.
-    - Parse slices through cursors whose window carries bounds as facts rather than passing raw
+    - Parse slices through cursors whose window carries bounds as facts instead of passing raw
       index pairs with `a ≤ b ∧ b ≤ n` in every contract.
     - Return `Result` from fallible functions, mark write-only-on-success functions `atomic`, and
       avoid sentinel integers.
-    - Write character bytes as character literals (`'='`) and fixed text as string literals.
-    - Name sizes, limits, offsets, message types, and protocol constants as documented `abbrev`s;
-      reserve bare numerals for `0`, `1`, and self-evident values.
+    - Write character bytes as character literals such as `'='` and fixed text as string literals.
+    - Name sizes, limits, offsets, message types, and protocol constants as documented `abbrev`s,
+      and reserve bare numerals for `0`, `1`, and self-evident values.
     - When a language form is blocked by a proof or check failure, comment the fallback with the
       blocker and report it.
 14. Factor shared structure and parameterise variation before writing a second copy. When two
     definitions, backends, object formats, passes, crypto routines, container operations, or
-    per-instruction/per-expression proofs differ only in constants, widths, offsets, types, or
+    per-instruction or per-expression proofs differ only in constants, widths, offsets, types, or
     lemmas, extract those differences into a small record, enum, or helper function and write the
     logic and proof once.

@@ -58,9 +58,9 @@ slices, readers and writers, and layout descriptions. `doc/REFERENCE.md` describ
 
 ## Ghost data and refinements
 
-- Ghost data, a field whose type is a proposition, is erased by the elaborator, so Core, `lower`,
-  the backend and the correctness theorem never see a proposition, and a structure lays out as a C
-  structure with the same data members does. `DESIGN.md` has `lower` erase it; the elaborator does.
+- Ghost data is a field whose type is a proposition. The elaborator erases it before Core, so
+  `lower`, the backend, and the correctness theorem never see a proposition, and a structure lays
+  out as a C structure with the same data members does.
 - A refinement type is an `abbrev` of a Lean `Subtype` and lays out as a structure of one field.
 - The obligation of building a value with ghost data lives in the normal form alone: the checked
   constructor `T.mk?` returns `none` when a proposition fails, and the Core term builds the value
