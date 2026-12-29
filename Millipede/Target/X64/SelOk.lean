@@ -70,11 +70,16 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
     BinDone ctx pc base (ctx.spot dst)
       (selectBin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)) (op.eval x y) state := by
   have operands : Operands ctx lhs rhs x y state := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
+  let site : PatSite := { ctx, pc, base, dst := ctx.spot dst, state }
+  let inputs : BinInputs := { lhs, rhs, lhsVal := x, rhsVal := y }
+  have binOps : BinOperands site inputs := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
+  have wideReady : ctx.frame.saveSlots = saveOrder.length → WideReady site := fun saveSlots =>
+    ⟨hwb, body, dstOk_spot ok, kept, saveSlots⟩
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
-  case mulhu => exact bin_mulhu hwb body ok operands ⟨kept, saves rfl⟩
-  case sdiv => exact bin_div true false hwb body ok operands ⟨kept, saves rfl⟩
-  case srem => exact bin_div true true hwb body ok operands ⟨kept, saves rfl⟩
+  case mulhu => exact (bin_mulhu site inputs (wideReady (saves rfl)) binOps).toBinDone
+  case sdiv => exact (bin_div site inputs true false (wideReady (saves rfl)) binOps).toBinDone
+  case srem => exact (bin_div site inputs true true (wideReady (saves rfl)) binOps).toBinDone
   case mul =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
@@ -88,7 +93,7 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
   case udiv =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact bin_div false false hwb body ok operands ⟨kept, saves rfl⟩
+    | none => exact (bin_div site inputs false false (wideReady (saves rfl)) binOps).toBinDone
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.1]
@@ -98,7 +103,7 @@ public theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Ma
   case urem =>
     simp only [selectBin];
     cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact bin_div false true hwb body ok operands ⟨kept, saves rfl⟩
+    | none => exact (bin_div site inputs false true (wideReady (saves rfl)) binOps).toBinDone
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.2]

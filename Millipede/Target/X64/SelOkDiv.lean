@@ -5,153 +5,262 @@ public import Millipede.Target.X64.SelOkBin
 /-!
 # x86-64's division and the high word of a product
 
-`bin_div` proves the pattern of a division or remainder, unsigned or signed, and `bin_mulhu` that
-of the high word of a product. Both keep the live ones of `rax` and `rdx` in their save slots, by
-`wide_start` and `wide_restore`, which `run_saves` and `run_restores` feed, and the division jumps
-over a divisor of zero. A signed division first multiplies both operands by `signFactor`, -1 when
-the divisor is -1 and 1 otherwise, so that `idiv` never divides by -1 and never faults: Lin's
-quotient by -1 is the negation, which wraps for the smallest integer as Lin's does.
+This module proves that x86-64's wide-register binary patterns (`selectDiv` and `selectMulHi`),
+which clobber `rax` and `rdx`, compute Lin's semantics while preserving live values in `rax` and
+`rdx` across their save slots. `Millipede.Target.X64.SelOk` uses `bin_div` and `bin_mulhu` to
+discharge the `udiv`, `urem`, `sdiv`, `srem`, and `mulhu` arms of `SelTarget.Patterns.bin_runs`.
+
+## Theorem map
+
+- `run_saves` and `run_restores` save and restore the live subset of `{rax, rdx}` in frame save
+  slots.
+- `wide_start`, `wide_restore`, and `wide_finish_runs` bracket any wide operation around
+  `WideBracket`, which tracks `rsp`, modified registers, and save-slot preservation.
+- `test_zero_runs` and `div_body_runs` prove the zero test and non-zero division body; `div_runs`
+  joins the zero and non-zero branches through `SkipIf` into `WideBlockOut`, runs
+  `wide_finish_runs`, and composes the full block with `BlockRuns`.
+- `sign_fix` and `signFix_value` prove that `signFix` turns divisor `-1` into `+1` on negated
+  operands so `idiv` never overflows.
+- `bin_div` and `bin_mulhu` are the public headline theorems consumed by `SelOk.bin_runs`.
 -/
 
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
-open Millipede.Backend.SelTarget (Writes PieceAt)
+open Millipede.Backend.SelTarget (Writes BlockRuns SkipIf)
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
+
+/-! ## Save-slot offsets and register-save helpers -/
+
+/-- The save-slot offsets of `rax` and `rdx` inside an 8-byte frame with save slots. This is
+proof-only evidence. -/
+private structure SaveOffsets (ctx : SelCtx) : Prop where
+  /-- `rax` sits at the first save slot -/
+  rax : saveOffset ctx .rax = 8 * ctx.frame.outArgWords
+  /-- `rdx` sits at the third save slot -/
+  rdx : saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16
+  /-- both save slots fit within the frame's stack bytes -/
+  fits : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.stackBytes
 
 /-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has them. -/
 private theorem saveOffset_ok (ctx : SelCtx) (hwb : ctx.frame.wordBytes = 8)
     (slots : ctx.frame.saveSlots = saveOrder.length) :
-    saveOffset ctx .rax = 8 * ctx.frame.outArgWords ∧
-      saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 ∧
-      8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.stackBytes := by
-  have := ctx.frame.data_below_saved
-  refine
-    ⟨by simp [saveOffset, Frame.saveOffset, hwb, saveOrder], by
-      simp [saveOffset, Frame.saveOffset, hwb, show List.idxOf Reg.rdx saveOrder = 2 by decide], ?_⟩
-  simp only [Frame.stackBytes, Frame.rbpOffset, Frame.dataOffset, roundUp16, hwb, slots, saveOrder,
-    List.length_cons, List.length_nil] at *;
-  omega
+    SaveOffsets ctx := by
+  have below := ctx.frame.data_below_saved
+  have raxOff : saveOffset ctx .rax = 8 * ctx.frame.outArgWords := by
+    simp [saveOffset, Frame.saveOffset, hwb, saveOrder]
+  have rdxIdx : List.idxOf Reg.rdx saveOrder = 2 := by decide
+  have rdxOff : saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 := by
+    simp [saveOffset, Frame.saveOffset, hwb, rdxIdx]
+  have fits : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.stackBytes := by
+    simp only [Frame.stackBytes, Frame.rbpOffset, Frame.dataOffset, roundUp16, hwb, slots,
+      saveOrder, List.length_cons, List.length_nil] at below ⊢
+    omega
+  exact { rax := raxOff, rdx := rdxOff, fits }
 
-/-- What `run_saves` starts from. This is proof-only evidence. -/
-private structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state : MachState) :
-    Prop where
+/-- Distinct registers among `rax` and `rdx` occupy disjoint 8-byte save slots. -/
+private theorem saveOffset_apart {ctx : SelCtx} {r1 r2 : Reg} (offs : SaveOffsets ctx)
+    (h1 : r1 = .rax ∨ r1 = .rdx) (h2 : r2 = .rax ∨ r2 = .rdx) (ne : r1 ≠ r2) :
+    saveOffset ctx r1 + 8 ≤ saveOffset ctx r2 ∨ saveOffset ctx r2 + 8 ≤ saveOffset ctx r1 := by
+  have hrax := offs.rax
+  have hrdx := offs.rdx
+  rcases h1 with rfl | rfl <;> rcases h2 with rfl | rfl
+  · exact absurd rfl ne
+  · omega
+  · omega
+  · exact absurd rfl ne
+
+/-- The three registers a wide operation may clobber between `wideStart` and `wideRestore`. -/
+private def wideRegs : List Reg :=
+  [.r11, .rax, .rdx]
+
+/-- Setting `rax`, `rdx`, `r11`, `flags`, and `rip` writes only `wideRegs` and no memory. -/
+private theorem writes_wideRegs (state : MachState) (a d v : BitVec 64) (fl : Flags) :
+    target.Writes wideRegs [] state
+      { ((state.setReg .rax a).setReg .rdx d).setReg .r11 v with
+        flags := fl, rip := state.rip } := by
+  have step1 := writes_setReg state .rax a
+  have step2 := writes_setReg (state.setReg .rax a) .rdx d
+  have step3 := writes_ripFlags (writes_setReg ((state.setReg .rax a).setReg .rdx d) .r11 v)
+    state.rip fl
+  exact writes_mono (writes_trans (writes_trans step1 step2) step3) (by simp [wideRegs]) (by simp)
+
+/-- Preconditions for `run_saves`: the state is in the frame body, words are 8 bytes, all save
+slots exist, and `kept` is a duplicate-free subset of `{rax, rdx}` holding defined values. This is
+proof-only evidence. -/
+private structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg)
+    (state : MachState) : Prop where
   /-- the state is in the body of the frame -/
   body : target.InBody base ctx.frame.stackBytes state
-  /-- the frame has its save slots -/
+  /-- the frame has all save slots allocated -/
   slots : ctx.frame.saveSlots = saveOrder.length
-  /-- every register is `rax` or `rdx` and holds a value -/
+  /-- every register in `kept` is `rax` or `rdx` and holds a defined word -/
   regs : ∀ r ∈ kept, (r = .rax ∨ r = .rdx) ∧ (state.regs r).isSome
   /-- no register is listed twice -/
   nodup : kept.Nodup
   /-- the frame uses 8-byte words -/
   wordBytes : ctx.frame.wordBytes = 8
 
-private theorem writes_raxRdx_r11 (m : MachState) (a d v : BitVec 64) (fl : Flags) :
-    target.Writes ([.rax, .rdx, .r11] : List Reg) [] m
-      { ((m.setReg .rax a).setReg .rdx d).setReg .r11 v with
-        flags := fl, rip := m.rip } :=
-  writes_mono
-    (writes_trans (writes_trans (writes_setReg m .rax a) (writes_setReg _ .rdx d))
-      (writes_ripFlags (writes_setReg _ .r11 v) _ fl))
-    (by simp) (by simp)
+/-- Outcome of `run_saves`: the store sequence runs, writes only the save-slot words, and leaves
+each saved register's value in its save slot. This is proof-only evidence. -/
+private structure SavesOut (ctx : SelCtx) (base : BitVec 64) (kept : List Reg)
+    (state next : MachState) : Prop where
+  /-- the save stores run from `state` to `next` -/
+  ran : run (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r) state = some next
+  /-- only the save-slot words in memory were modified -/
+  writes :
+    target.Writes ([] : List Reg) (kept.map fun r => base.toNat + saveOffset ctx r) state next
+  /-- each register in `kept` now sits in its save slot -/
+  saved : ∀ r ∈ kept, target.spotValue next (.slot (saveOffset ctx r)) = state.regs r
+
+/-- The head register's save slot in `SavesReady` is disjoint from every save slot in `rest`. -/
+private theorem save_slot_apart_rest {ctx : SelCtx} {base : BitVec 64} {r : Reg} {rest : List Reg}
+    {state : MachState} (ready : SavesReady ctx base (r :: rest) state) :
+    ∀ w ∈ rest.map (fun reg => base.toNat + saveOffset ctx reg),
+      (base + BitVec.ofNat 64 (saveOffset ctx r)).toNat + target.wordBytes ≤ w ∨
+        w + target.wordBytes ≤ (base + BitVec.ofNat 64 (saveOffset ctx r)).toNat := by
+  have offs := saveOffset_ok ctx ready.wordBytes ready.slots
+  have hrax := offs.rax
+  have hrdx := offs.rdx
+  have hfits := offs.fits
+  have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
+  have hr : r = .rax ∨ r = .rdx := (ready.regs r (by simp)).1
+  have rFits : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
+    rcases hr with rfl | rfl <;> omega
+  intro w hw
+  obtain ⟨r'', hr'', rfl⟩ := List.mem_map.mp hw
+  have ne : r ≠ r'' := by
+    intro eq
+    subst eq
+    exact (List.nodup_cons.mp ready.nodup).1 hr''
+  have slotApart := saveOffset_apart offs hr (ready.regs r'' (by simp [hr''])).1 ne
+  erw [SelTarget.wordAt_addr base (by omega)]
+  change base.toNat + saveOffset ctx r + 8 ≤ base.toNat + saveOffset ctx r'' ∨
+    base.toNat + saveOffset ctx r'' + 8 ≤ base.toNat + saveOffset ctx r
+  omega
 
 /-- **Storing registers to their save slots** leaves their words there, writing only the slots. -/
-private theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
-    ∀ (kept : List Reg) (state : MachState),
-      SavesReady ctx base kept state →
-        ∃ next,
-          run (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r) state = some next ∧
-            target.Writes ([] : List Reg) (kept.map fun r => base.toNat + saveOffset ctx r) state
-              next ∧
-            ∀ r ∈ kept, target.spotValue next (.slot (saveOffset ctx r)) = state.regs r
-  | [], state, _ => ⟨state, rfl, (Writes.refl _).mono (by simp) (by simp), by simp⟩
-  | r :: rest, state, ready => by
-    obtain ⟨rax, rdx, fits⟩ := saveOffset_ok ctx ready.wordBytes ready.slots
+private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (state : MachState)
+    (ready : SavesReady ctx base kept state) :
+    ∃ next, SavesOut ctx base kept state next := by
+  induction kept generalizing state with
+  | nil =>
+    exact ⟨state, {
+      ran := rfl
+      writes := (Writes.refl _).mono (by simp) (by simp)
+      saved := by simp
+    }⟩
+  | cons r rest ih =>
+    have offs := saveOffset_ok ctx ready.wordBytes ready.slots
+    have hrax := offs.rax
+    have hrdx := offs.rdx
+    have hfits := offs.fits
     have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
-    have offset : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
+    have offsetFits : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
       rcases (ready.regs r (by simp)).1 with rfl | rfl <;> omega
     obtain ⟨value, held⟩ := Option.isSome_iff_exists.mp (ready.regs r (by simp)).2
-    obtain ⟨m1, ran1, value1, writes1⟩ :=
-      run_store (offset := saveOffset ctx r) (addr_rsp ready.body.sp (by omega))
-        (SelTarget.writable_sub ready.body.writable
-          (by
-            change base.toNat ≤ base.toNat + saveOffset ctx r; omega)
-          (by
-            change base.toNat + saveOffset ctx r + 8 ≤ base.toNat + ctx.frame.stackBytes; omega))
-        held
-    have sp1 : m1.regs .rsp = some base :=
+    have slotAddr := addr_rsp ready.body.sp (offset := saveOffset ctx r) (by omega)
+    have slotWritable := SelTarget.writable_sub ready.body.writable
+      (show base.toNat ≤ base.toNat + saveOffset ctx r by omega)
+      (show base.toNat + saveOffset ctx r + 8 ≤ base.toNat + ctx.frame.stackBytes by omega)
+    -- Store the head register into its save slot
+    obtain ⟨afterOne, ran1, storeTail⟩ := run_store slotAddr slotWritable held
+    obtain ⟨value1, writes1⟩ := storeTail
+    have sp1 : afterOne.regs .rsp = some base :=
       (writes_kept writes1 List.not_mem_nil).trans ready.body.sp
-    obtain ⟨next, ran, writes, values⟩ :=
-      run_saves ctx base rest m1
-        ⟨SelTarget.InBody.of_writes ready.body writes1 (writes_kept writes1 List.not_mem_nil),
-          ready.slots, fun r' h =>
-          ⟨(ready.regs r' (by simp [h])).1, by
-            rw [writes_kept writes1 (by simp)]; exact (ready.regs r' (by simp [h])).2⟩,
-          (List.nodup_cons.mp ready.nodup).2, ready.wordBytes⟩
-    refine
-      ⟨next, by
-        rw [List.map_cons, ← List.singleton_append, run_append, ran1, Option.bind_some, ran],
-        writes_mono (writes_trans writes1 writes) (by simp) (by simp), fun r' h => ?_⟩
-    rcases List.mem_cons.mp h with rfl | h
-    · rw [Writes.slot_apart writes ((writes_kept writes List.not_mem_nil).trans sp1) sp1
-          (writes1.defined ready.body.defined) fun w hw => ?_,
+    have restReady : SavesReady ctx base rest afterOne := {
+      body := SelTarget.InBody.of_writes ready.body writes1 (writes_kept writes1 List.not_mem_nil)
+      slots := ready.slots
+      regs := fun r' hr' => by
+        refine ⟨(ready.regs r' (by simp [hr'])).1, ?_⟩
+        rw [writes_kept writes1 (by simp)]
+        exact (ready.regs r' (by simp [hr'])).2
+      nodup := (List.nodup_cons.mp ready.nodup).2
+      wordBytes := ready.wordBytes
+    }
+    -- Store the remaining registers
+    obtain ⟨next, restOut⟩ := ih afterOne restReady
+    have fullRan :
+        run ((r :: rest).map fun reg => .store64 (slotMem (saveOffset ctx reg)) reg) state =
+          some next := by
+      rw [List.map_cons, ← List.singleton_append, run_append, ran1, Option.bind_some, restOut.ran]
+    have fullWrites :
+        target.Writes ([] : List Reg) ((r :: rest).map fun reg => base.toNat + saveOffset ctx reg)
+          state next :=
+      writes_mono (writes_trans writes1 restOut.writes) (by simp) (by simp)
+    refine ⟨next, { ran := fullRan, writes := fullWrites, saved := ?_ }⟩
+    intro r' hr'
+    rcases List.mem_cons.mp hr' with rfl | inRest
+    · have spNext : next.regs .rsp = some base :=
+        (writes_kept restOut.writes List.not_mem_nil).trans sp1
+      have apart := save_slot_apart_rest ready
+      rw [Writes.slot_apart restOut.writes spNext sp1 (writes1.defined ready.body.defined) apart,
         value1, held]
-      obtain ⟨r'', h'', rfl⟩ := List.mem_map.mp hw
-      have ne : r'' ≠ r' := fun e => (List.nodup_cons.mp ready.nodup).1 (e ▸ h'')
-      erw [SelTarget.wordAt_addr base (by omega)]
-      change
-        base.toNat + saveOffset ctx r' + 8 ≤ base.toNat + saveOffset ctx r'' ∨
-          base.toNat + saveOffset ctx r'' + 8 ≤ base.toNat + saveOffset ctx r'
-      rcases (ready.regs r' (by simp)).1 with rfl | rfl <;>
-        rcases (ready.regs r'' (by simp [h''])).1 with rfl | rfl <;>
-        first
-        | exact absurd rfl ne
-        | omega
-    · rw [values r' h, writes_kept writes1 (by simp)]
+    · rw [restOut.saved r' inRest, writes_kept writes1 (by simp)]
+
+/-- Preconditions for `run_restores`: none of `kept` is `rsp`, `kept` has no duplicates, and each
+register's save slot holds its expected word. This is proof-only evidence. -/
+private structure RestoresReady (ctx : SelCtx) (value : Reg → BitVec 64) (kept : List Reg)
+    (state : MachState) : Prop where
+  /-- none of the registers to restore is `rsp` -/
+  notRsp : ∀ r ∈ kept, r ≠ .rsp
+  /-- no register is restored twice -/
+  nodup : kept.Nodup
+  /-- each register's save slot holds its expected word -/
+  slots : ∀ r ∈ kept, target.spotValue state (.slot (saveOffset ctx r)) = some (value r)
+
+/-- Outcome of `run_restores`: the load sequence runs, writes only `kept`, and restores each
+register's word. This is proof-only evidence. -/
+private structure RestoresOut (ctx : SelCtx) (value : Reg → BitVec 64) (kept : List Reg)
+    (state next : MachState) : Prop where
+  /-- the restore loads run from `state` to `next` -/
+  ran : run (kept.map fun r => .load64 r (slotMem (saveOffset ctx r))) state = some next
+  /-- only registers in `kept` were written, and no memory -/
+  writes : target.Writes kept [] state next
+  /-- each register in `kept` holds its restored word -/
+  held : ∀ r ∈ kept, next.regs r = some (value r)
 
 /-- **Loading registers back from their save slots** gives each its word, writing only them. -/
-private theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
-    ∀ (kept : List Reg) (state : MachState),
-      (∀ r ∈ kept, r ≠ .rsp) →
-        kept.Nodup →
-        (∀ r ∈ kept, target.spotValue state (.slot (saveOffset ctx r)) = some (value r)) →
-        ∃ next,
-          run (kept.map fun r => .load64 r (slotMem (saveOffset ctx r))) state = some next ∧
-            target.Writes kept [] state next ∧ ∀ r ∈ kept, next.regs r = some (value r)
-  | [], state, _, _, _ => ⟨state, rfl, Writes.refl _, by simp⟩
-  | r :: rest, state, notRsp, nodup, loads => by
-    have rsp : r ≠ .rsp := notRsp r (by simp)
-    obtain ⟨next, ran, writes, held⟩ :=
-      run_restores ctx value rest { state.setReg r (value r) with rip := state.rip }
-        (fun r' h => notRsp r' (by simp [h])) (List.nodup_cons.mp nodup).2 fun r' h => by
-        simp only [spotValue_slot] at loads ⊢
-        simpa [MachState.load, MachState.addr, slotMem, MachState.setReg, Ne.symm rsp,
-          MachState.loadAt, MachState.anyUndef] using loads r' (by simp [h])
-    have load : state.load 8 (slotMem (saveOffset ctx r)) = some (value r) :=
-      (spotValue_slot state _).symm.trans (loads r (by simp))
-    refine
-      ⟨next, by simp [execPlain, load, ran],
-        writes_mono (writes_trans (writes_rip (writes_setReg state r (value r)) _) writes) (by simp)
-          (by simp),
-        fun r' h => ?_⟩
-    rcases List.mem_cons.mp h with rfl | h
-    · rw [writes_kept writes (List.nodup_cons.mp nodup).1]; simp [MachState.setReg]
-    · exact held r' h
+private theorem run_restores {ctx : SelCtx} {value : Reg → BitVec 64} (kept : List Reg)
+    (state : MachState) (ready : RestoresReady ctx value kept state) :
+    ∃ next, RestoresOut ctx value kept state next := by
+  induction kept generalizing state with
+  | nil =>
+    exact ⟨state, { ran := rfl, writes := Writes.refl _, held := by simp }⟩
+  | cons r rest ih =>
+    have notRsp : r ≠ .rsp := ready.notRsp r (by simp)
+    let afterOne : MachState := { state.setReg r (value r) with rip := state.rip }
+    have restReady : RestoresReady ctx value rest afterOne := {
+      notRsp := fun r' hr' => ready.notRsp r' (by simp [hr'])
+      nodup := (List.nodup_cons.mp ready.nodup).2
+      slots := fun r' hr' => by
+        have slot := ready.slots r' (by simp [hr'])
+        simp only [spotValue_slot] at slot ⊢
+        simpa [afterOne, MachState.load, MachState.addr, slotMem, MachState.setReg,
+          Ne.symm notRsp, MachState.loadAt, MachState.anyUndef] using slot
+    }
+    obtain ⟨next, restOut⟩ := ih afterOne restReady
+    have loadOne : state.load 8 (slotMem (saveOffset ctx r)) = some (value r) :=
+      (spotValue_slot state _).symm.trans (ready.slots r (by simp))
+    have fullRan :
+        run ((r :: rest).map fun reg => .load64 reg (slotMem (saveOffset ctx reg))) state =
+          some next := by
+      simp [execPlain, loadOne, afterOne, restOut.ran]
+    have fullWrites : target.Writes (r :: rest) [] state next := by
+      refine writes_mono
+        (writes_trans (writes_rip (writes_setReg state r (value r)) state.rip) restOut.writes)
+        ?_ (by simp)
+      intro reg hreg
+      exact List.mem_cons.mpr (by simpa using hreg)
+    refine ⟨next, { ran := fullRan, writes := fullWrites, held := ?_ }⟩
+    intro r' hr'
+    rcases List.mem_cons.mp hr' with rfl | inRest
+    · rw [writes_kept restOut.writes (List.nodup_cons.mp ready.nodup).1]
+      simp [afterOne, MachState.setReg]
+    · exact restOut.held r' inRest
 
-/-- How `stepCode` steps at a label and at a conditional jump. -/
-private theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
-    (code[pc]? = some (.label l) → target.stepCode code pc state = some ⟨pc + 1, state⟩) ∧
-      ∀ {cond : Cond},
-        code[pc]? = some (.jcc cond l) →
-          target.stepCode code pc state =
-            (cond.eval state.flags).bind fun taken =>
-              if taken then (target.labelIndex code l).map fun k => ⟨k, state⟩
-              else some ⟨pc + 1, state⟩ := by
-  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
-    · have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some _ := h
-      unfold SelTarget.stepCode; rw [h']; rfl
+/-! ## Wide-operation bundles and bracket invariants -/
 
 /-- A kept register of a pattern on `rax` and `rdx` is one of them, and is live after it. -/
 private theorem mem_wideKept {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg}
@@ -159,331 +268,611 @@ private theorem mem_wideKept {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg}
   simpa [wideKept] using List.mem_filter.mp h
 
 /-- A kept register of a pattern on `rax` and `rdx` is neither `r11` nor `rsp`. -/
-private theorem wideKept_ne {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg} (h : r ∈ wideKept ctx pc dst) :
-    r ≠ .r11 ∧ r ≠ .rsp := by rcases (mem_wideKept h).1 with rfl | rfl <;> decide
+private theorem wideKept_ne {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg}
+    (h : r ∈ wideKept ctx pc dst) : r ≠ .r11 ∧ r ≠ .rsp := by
+  rcases (mem_wideKept h).1 with rfl | rfl <;> decide
 
 /-- No register is kept twice. -/
-private theorem wideKept_nodup (ctx : SelCtx) (pc : Nat) (dst : Spot) : (wideKept ctx pc dst).Nodup :=
+private theorem wideKept_nodup (ctx : SelCtx) (pc : Nat) (dst : Spot) :
+    (wideKept ctx pc dst).Nodup :=
   List.filter_sublist.nodup (by decide)
 
-/-- The words of the save slots of the kept registers of a pattern on `rax` and `rdx`. -/
-private def wideWords (ctx : SelCtx) (base : BitVec 64) (pc : Nat) (dst : Spot) : List Nat :=
-  (wideKept ctx pc dst).map fun r => base.toNat + saveOffset ctx r
+/-- The memory addresses of the save slots of the kept wide registers at `site`. -/
+private def wideWords (site : PatSite) : List Nat :=
+  (wideKept site.ctx site.pc site.dst).map fun r => site.base.toNat + saveOffset site.ctx r
 
-/-- What the start of a pattern on `rax` and `rdx` leaves: the right operand's word in `r11`, the
-left's in `rax`, and each kept register's word in its save slot, with only those and `rdx`
-written. This is proof-only evidence. -/
-private structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (x y : BitVec 64)
-    (state m : MachState) : Prop where
-  /-- only `r11`, `rax`, `rdx` and the save slots of the kept registers are written -/
-  writes : target.Writes ([.r11, .rax, .rdx] : List Reg) (wideWords ctx base pc dst) state m
-  /-- the right operand's word is in `r11` -/
-  r11 : m.regs .r11 = some y
-  /-- the left operand's word is in `rax` -/
-  rax : m.regs .rax = some x
-  /-- each kept register's word is in its save slot -/
-  saved : ∀ r ∈ wideKept ctx pc dst, target.spotValue m (.slot (saveOffset ctx r)) = state.regs r
+/-- Preconditions shared by x86-64 wide-register patterns (`selectDiv` and `selectMulHi`): the
+frame uses 8-byte words, `site.state` is in the frame body, `site.dst` is valid, every live
+register holds a value, and the frame allocates all save slots. This is proof-only evidence. -/
+public structure WideReady (site : PatSite) : Prop where
+  /-- the frame uses 8-byte words -/
+  wordBytes : site.ctx.frame.wordBytes = 8
+  /-- the starting state lies in the body of the frame -/
+  body : target.InBody site.base site.ctx.frame.stackBytes site.state
+  /-- the destination spot is an allocatable register or an in-bounds spill slot -/
+  dstOk : target.DstOk site.ctx.frame.stackBytes site.dst
+  /-- every register live after the instruction holds a value -/
+  kept : target.KeptHeld site.ctx site.pc site.dst site.state
+  /-- the frame allocates all seven save slots -/
+  saveSlots : site.ctx.frame.saveSlots = saveOrder.length
 
-/-- **The start of a pattern on `rax` and `rdx` runs**, as `WideStarted` says. -/
-private theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
-    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (hwb : ctx.frame.wordBytes = 8)
-    (body : target.InBody base ctx.frame.stackBytes state)
-    (operands : Operands ctx lhs rhs x y state)
-    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
-    ∃ m,
-      run (wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)) state = some m ∧
-        WideStarted ctx pc base (ctx.spot dst) x y state m := by
-  obtain ⟨rax, rdx, _⟩ := saveOffset_ok ctx hwb kept.2
-  have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := body.noWrap
-  obtain ⟨m1, run1, held1, writes1⟩ := run_moveTo_reg .r11 (ctx.src rhs) operands.rhsHeld
-  obtain ⟨m2, run2, writes2, saved2⟩ :=
-    run_saves ctx base (wideKept ctx pc (ctx.spot dst)) m1
-      ⟨SelTarget.InBody.of_writes body writes1 (writes_kept writes1 (r := .rsp) (by decide)),
-        kept.2, fun r h =>
-        ⟨(mem_wideKept h).1, by
-          rw [writes_kept writes1 (by simpa using (wideKept_ne h).1)];
-          exact kept.1 r (mem_wideKept h).2⟩,
-        wideKept_nodup ctx pc _, hwb⟩
-  have writes12 := writes_trans writes1 writes2
-  have sp2 : m2.regs .rsp = some base := (writes_kept writes12 (by simp)).trans body.sp
-  have lhs2 : target.srcValue m2 (ctx.src lhs) = some x := by
-    rw [← operands.lhsHeld]
-    rcases hl : lhs with (r | n) | imm
-    · exact
-        writes_kept writes12
-          (by
-            simpa using
-              (src_reg_ok operands.lhsOk r
-                  (by
-                    rw [hl]; rfl)).2.2)
-    · have : ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes :=
-        dstOk_spot (dst := .stack n)
-          (by
-            have := operands.lhsOk; rw [hl] at this; exact this)
-      have : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.spillOffset n := by
-        have := kept.2; simp only [Frame.spillOffset, hwb, show saveOrder.length = 7 from rfl] at *;
+/-- Frame invariant maintained between `wideStart` and `wideRestore`: the starting state lies in
+the frame body, only `wideRegs` and the wide save slots have been written since `site.state`, and
+each kept register's entry value still sits in its save slot. This is proof-only evidence. -/
+private structure WideBracket (site : PatSite) (mid : MachState) : Prop where
+  /-- the starting state lies in the body of the frame -/
+  body : target.InBody site.base site.ctx.frame.stackBytes site.state
+  /-- only `r11`, `rax`, `rdx`, and the wide save slots were written since `site.state` -/
+  writes : target.Writes wideRegs (wideWords site) site.state mid
+  /-- every kept register's entry value still lives in its save slot -/
+  saved :
+    ∀ r ∈ wideKept site.ctx site.pc site.dst,
+      target.spotValue mid (.slot (saveOffset site.ctx r)) = site.state.regs r
+
+/-- Inside a `WideBracket`, `rsp` stays equal to `site.base`. -/
+private theorem WideBracket.rsp_eq {site : PatSite} {mid : MachState}
+    (bracket : WideBracket site mid) :
+    mid.regs .rsp = some site.base :=
+  (writes_kept bracket.writes (by decide)).trans bracket.body.sp
+
+/-- Advancing from `mid` to `next` while writing only `wideRegs` and no memory preserves
+`WideBracket`. -/
+private theorem WideBracket.advance {site : PatSite} {mid next : MachState}
+    (bracket : WideBracket site mid) (stepWrites : target.Writes wideRegs [] mid next) :
+    WideBracket site next := by
+  have spMid : mid.regs .rsp = some site.base := bracket.rsp_eq
+  have spNext : next.regs .rsp = some site.base :=
+    (writes_kept stepWrites (by decide)).trans spMid
+  have defMid : ∀ a, mid.undef a = false := bracket.writes.defined bracket.body.defined
+  refine {
+    body := bracket.body
+    writes := writes_mono (writes_trans bracket.writes stepWrites) (by simp [wideRegs]) (by simp)
+    saved := fun r hr => ?_
+  }
+  exact (Writes.slot_apart stepWrites spNext spMid defMid (by simp)).trans (bracket.saved r hr)
+
+/-- Updating only `flags` and `rip` preserves `WideBracket`. -/
+private theorem WideBracket.withFlags {site : PatSite} {mid : MachState}
+    (bracket : WideBracket site mid) (fl : Flags) :
+    WideBracket site { mid with flags := fl, rip := mid.rip } :=
+  { body := bracket.body
+    writes := writes_ripFlags bracket.writes mid.rip fl
+    saved := bracket.saved }
+
+/-- State after `wideStart` (and optionally `signFix`): `WideBracket` holds, `rax` holds `x`, and
+`r11` holds `y`. This is proof-only evidence. -/
+private structure WideStarted (site : PatSite) (x y : BitVec 64) (mid : MachState) : Prop where
+  /-- the wide save-slot and write-frame invariant holds -/
+  bracket : WideBracket site mid
+  /-- `rax` holds the dividend or multiplicand `x` -/
+  rax : mid.regs .rax = some x
+  /-- `r11` holds the divisor or multiplier `y` -/
+  r11 : mid.regs .r11 = some y
+
+/-- Outcome of running a wide-setup prefix (`wideStart` or `signFix`) from `start` to `mid`. This
+is proof-only evidence. -/
+private structure WideStartOut (site : PatSite) (code : List Instr) (x y : BitVec 64)
+    (start mid : MachState) : Prop where
+  /-- the prefix runs from `start` to `mid` -/
+  ran : run code start = some mid
+  /-- `mid` satisfies `WideStarted` with operands `x` and `y` -/
+  started : WideStarted site x y mid
+
+/-- After moving `rhs` into `r11` and saving the kept wide registers, `lhs` still holds its entry
+word `inputs.lhsVal`. -/
+private theorem wide_start_lhs_kept {site : PatSite} {inputs : BinInputs} {afterSaves : MachState}
+    (ready : WideReady site) (operands : BinOperands site inputs)
+    (writes12 : target.Writes ([.r11] ++ [] : List Reg) ([] ++ wideWords site) site.state
+      afterSaves) :
+    target.srcValue afterSaves (site.ctx.src inputs.lhs) = some inputs.lhsVal := by
+  have offs := saveOffset_ok site.ctx ready.wordBytes ready.saveSlots
+  have hrax := offs.rax
+  have hrdx := offs.rdx
+  have hnoWrap : site.base.toNat + site.ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
+  have sp2 : afterSaves.regs .rsp = some site.base :=
+    (writes_kept writes12 (by decide)).trans ready.body.sp
+  rw [← operands.lhsHeld]
+  cases hlhs : inputs.lhs with
+  | loc loc =>
+    cases loc with
+    | reg r =>
+      have srcEq : site.ctx.src inputs.lhs = .loc (.reg r) := by
+        rw [hlhs]
+        rfl
+      have notR11 : r ≠ .r11 := (src_reg_ok operands.lhsOk r srcEq).2.2
+      exact writes_kept writes12 (by simp [notR11])
+    | stack n =>
+      have spillInFrame : site.ctx.frame.spillOffset n + 8 ≤ site.ctx.frame.stackBytes := by
+        have locOk : target.LocOk site.ctx.frame (.stack n) := by
+          have h := operands.lhsOk
+          rw [hlhs] at h
+          exact h
+        exact dstOk_spot locOk
+      have spillAboveSaves : 8 * site.ctx.frame.outArgWords + 24 ≤ site.ctx.frame.spillOffset n := by
+        have hwb := ready.wordBytes
+        have hslots := ready.saveSlots
+        have hlen : saveOrder.length = 7 := rfl
+        simp only [Frame.spillOffset, hwb, hslots, hlen]
         omega
-      refine Writes.slot_apart writes12 sp2 body.sp body.defined fun w hw => ?_
-      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa using hw)
-      erw [SelTarget.wordAt_addr base (by omega)]
-      change
-        base.toNat + ctx.frame.spillOffset n + 8 ≤ base.toNat + saveOffset ctx r ∨
-          base.toNat + saveOffset ctx r + 8 ≤ base.toNat + ctx.frame.spillOffset n
+      refine Writes.slot_apart writes12 sp2 ready.body.sp ready.body.defined ?_
+      intro w hw
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa [wideWords] using hw)
+      erw [SelTarget.wordAt_addr site.base (by omega)]
+      change site.base.toNat + site.ctx.frame.spillOffset n + 8 ≤
+          site.base.toNat + saveOffset site.ctx r ∨
+        site.base.toNat + saveOffset site.ctx r + 8 ≤
+          site.base.toNat + site.ctx.frame.spillOffset n
       rcases (mem_wideKept hr).1 with rfl | rfl <;> omega
-    · rfl
-  obtain ⟨m3, run3, held3, writes3⟩ := run_moveTo_reg .rax (ctx.src lhs) lhs2
-  refine
-    ⟨m3, by simp only [wideStart, run_append, run1, run2, run3, Option.bind_some],
-      writes_mono (writes_trans writes12 writes3) (by simp) (by simp [wideWords]),
-      (writes_kept writes3 (by decide)).trans ((writes_kept writes2 List.not_mem_nil).trans held1),
-      held3, fun r h => ?_⟩
-  rw [Writes.slot_apart writes3 ((writes_kept writes3 (r := .rsp) (by decide)).trans sp2) sp2
-      (writes2.defined (writes1.defined body.defined)) (by simp),
-    saved2 r h, writes_kept writes1 (by simpa using (wideKept_ne h).1)]
+  | imm _ => rfl
 
-/-- **The end of a pattern on `rax` and `rdx` runs**: from a state that wrote only `r11`, `rax`,
-`rdx` and the save slots, with the result in `r11` and each kept register's word in its slot,
-loading the kept registers back writes as a pattern may and keeps the result. -/
-private theorem wide_restore {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state t : MachState} {dst : Spot}
-    {regs : List Reg} {value : BitVec 64}
-    (kept : target.KeptHeld ctx pc dst state ∧ ctx.frame.saveSlots = saveOrder.length)
-    (writesT : target.Writes regs (wideWords ctx base pc dst) state t)
-    (inRegs : ∀ r ∈ regs, r = .r11 ∨ r = .rax ∨ r = .rdx) (resultT : t.regs .r11 = some value)
-    (savedT :
-      ∀ r ∈ wideKept ctx pc dst, target.spotValue t (.slot (saveOffset ctx r)) = state.regs r) :
-    ∃ next,
-      run (wideRestore ctx pc dst) t = some next ∧
-        target.PatDone ctx pc base dst state next ∧ next.regs .r11 = some value := by
-  have noRsp : Reg.rsp ∉ regs := fun h => by rcases inRegs _ h with e | e | e <;> cases e
-  have held : ∀ r ∈ wideKept ctx pc dst, state.regs r = some ((state.regs r).getD 0) := fun r h =>
-    by
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (kept.1 r (mem_wideKept h).2)
-    rw [show state.regs r = some v from hv]; rfl
-  obtain ⟨next, ran, writes, restored⟩ :=
-    run_restores ctx (fun r => (state.regs r).getD 0) _ t (fun r h => (wideKept_ne h).2)
-      (wideKept_nodup ctx pc dst) fun r h => (savedT r h).trans (held r h)
-  have restoredOk : ∀ r ∈ wideKept ctx pc dst, next.regs r = state.regs r := fun r hk =>
-    (restored r hk).trans (held r hk).symm
-  refine
-    ⟨next, ran,
-      patDone_mk (writes_trans writesT writes)
-        (by
-          simp only [List.mem_append, not_or]; exact ⟨noRsp, fun h => (wideKept_ne h).2 rfl⟩)
-        (fun r hr =>
-          (List.mem_append.mp hr).elim
-            (fun hr =>
-              (inRegs r hr).elim (.inr ∘ .inl) fun h =>
-                .inr
-                  (.inr
-                    (.inr
-                      (by
-                        by_cases keep : ctx.keeps pc dst r = true
-                        · exact .inr (restoredOk r (List.mem_filter.mpr ⟨by simpa using h, keep⟩))
-                        · exact
-                            .inl ⟨by simpa using keep, by rcases h with rfl | rfl <;> decide⟩))))
-            fun hk => .inr (.inr (.inr (.inr (restoredOk r hk)))))
-        (fun w hw => by
-          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa [wideWords] using hw)
-          refine .inr ⟨saveOrder.idxOf r, ?_, rfl⟩
-          rw [kept.2]; rcases (mem_wideKept hr).1 with rfl | rfl <;> decide),
-      (writes_kept writes (fun h => (wideKept_ne h).1 rfl)).trans resultT⟩
+/-- Outcome of moving a source into a register: the move runs, places `value` in `reg`, and writes
+only `reg`. This is proof-only evidence. -/
+private structure MoveRegOut (reg : Reg) (src : Src) (value : BitVec 64)
+    (state next : MachState) : Prop where
+  /-- the move runs from `state` to `next` -/
+  ran : run (moveTo (.reg reg) src) state = some next
+  /-- `reg` holds `value` after the move -/
+  held : next.regs reg = some value
+  /-- only `reg` was modified, and no memory -/
+  writes : target.Writes ([reg] : List Reg) [] state next
 
-private theorem wide_saved_kept {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot}
-    {state m1 m2 : MachState} {regs : List Reg} (noRsp : Reg.rsp ∉ regs)
-    (writes : target.Writes regs [] m1 m2) (sp1 : m1.regs .rsp = some base)
-    (def1 : ∀ a, m1.undef a = false)
-    (saved :
-      ∀ r ∈ wideKept ctx pc dst, target.spotValue m1 (.slot (saveOffset ctx r)) = state.regs r) :
-    ∀ r ∈ wideKept ctx pc dst, target.spotValue m2 (.slot (saveOffset ctx r)) = state.regs r :=
-  fun r h =>
-  (Writes.slot_apart writes ((writes_kept writes noRsp).trans sp1) sp1 def1 (by simp)).trans
-    (saved r h)
+/-- Structured wrapper over `run_moveTo_reg`. -/
+private theorem move_to_reg (reg : Reg) (src : Src) {state : MachState} {value : BitVec 64}
+    (held : target.srcValue state src = some value) :
+    ∃ next, MoveRegOut reg src value state next := by
+  obtain ⟨next, ran, tail⟩ := run_moveTo_reg reg src held
+  obtain ⟨regHeld, writes⟩ := tail
+  exact ⟨next, { ran, held := regHeld, writes }⟩
 
-/-- A division instruction `divI` that leaves the quotient `q` and remainder `r` of the words `x`
-and `y` in `rax` and `rdx` when `y` is not zero, writing nothing else. This is proof-only
+/-- **The start of a wide pattern runs**, loading `rhs` into `r11`, saving live registers among
+`{rax, rdx}`, and loading `lhs` into `rax`. -/
+private theorem wide_start (site : PatSite) (inputs : BinInputs) (ready : WideReady site)
+    (operands : BinOperands site inputs) :
+    ∃ afterStart,
+      WideStartOut site
+        (wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
+        inputs.lhsVal inputs.rhsVal site.state afterStart := by
+  -- Step 1: move the right operand into `r11`
+  obtain ⟨afterRhs, rhsMove⟩ := move_to_reg .r11 (site.ctx.src inputs.rhs) operands.rhsHeld
+  -- Step 2: store live wide registers into their save slots
+  have savesReady : SavesReady site.ctx site.base (wideKept site.ctx site.pc site.dst) afterRhs := {
+    body := SelTarget.InBody.of_writes ready.body rhsMove.writes
+      (writes_kept rhsMove.writes (r := .rsp) (by decide))
+    slots := ready.saveSlots
+    regs := fun r hr => by
+      refine ⟨(mem_wideKept hr).1, ?_⟩
+      rw [writes_kept rhsMove.writes (by simpa using (wideKept_ne hr).1)]
+      exact ready.kept r (mem_wideKept hr).2
+    nodup := wideKept_nodup site.ctx site.pc site.dst
+    wordBytes := ready.wordBytes
+  }
+  obtain ⟨afterSaves, savesOut⟩ :=
+    run_saves (wideKept site.ctx site.pc site.dst) afterRhs savesReady
+  have writes12 := writes_trans rhsMove.writes savesOut.writes
+  have sp2 : afterSaves.regs .rsp = some site.base :=
+    (writes_kept writes12 (by decide)).trans ready.body.sp
+  -- Step 3: move the left operand into `rax`
+  have lhsKept := wide_start_lhs_kept ready operands writes12
+  obtain ⟨afterStart, lhsMove⟩ := move_to_reg .rax (site.ctx.src inputs.lhs) lhsKept
+  have sp3 : afterStart.regs .rsp = some site.base :=
+    (writes_kept lhsMove.writes (r := .rsp) (by decide)).trans sp2
+  have fullRan :
+      run (wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
+          site.state =
+        some afterStart := by
+    simp only [wideStart, run_append, rhsMove.ran, savesOut.ran, lhsMove.ran, Option.bind_some]
+  have fullWrites : target.Writes wideRegs (wideWords site) site.state afterStart := by
+    refine writes_mono (writes_trans writes12 lhsMove.writes) ?_ (by simp [wideWords])
+    intro r hr
+    simp only [List.mem_append, List.mem_singleton, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl
+    · simp [wideRegs]
+    · simp [wideRegs]
+  have fullBracket : WideBracket site afterStart := {
+    body := ready.body
+    writes := fullWrites
+    saved := fun r hr => by
+      rw [Writes.slot_apart lhsMove.writes sp3 sp2
+          (savesOut.writes.defined (rhsMove.writes.defined ready.body.defined)) (by simp),
+        savesOut.saved r hr, writes_kept rhsMove.writes (by simpa using (wideKept_ne hr).1)]
+  }
+  have r11Held : afterStart.regs .r11 = some inputs.rhsVal :=
+    (writes_kept lhsMove.writes (by decide)).trans
+      ((writes_kept savesOut.writes List.not_mem_nil).trans rhsMove.held)
+  exact ⟨afterStart, {
+    ran := fullRan
+    started := { bracket := fullBracket, rax := lhsMove.held, r11 := r11Held }
+  }⟩
+
+/-- Outcome of `wide_restore`: the restore loads run, `PatDone` holds from `site.state`, and the
+result word in `r11` survives. This is proof-only evidence. -/
+private structure WideRestoreOut (site : PatSite) (value : BitVec 64)
+    (before afterRestore : MachState) : Prop where
+  /-- `wideRestore` runs from `before` to `afterRestore` -/
+  ran : run (wideRestore site.ctx site.pc site.dst) before = some afterRestore
+  /-- the combined writes since `site.state` satisfy `PatDone` -/
+  patDone : target.PatDone site.ctx site.pc site.base site.dst site.state afterRestore
+  /-- the result word in `r11` is unchanged -/
+  r11 : afterRestore.regs .r11 = some value
+
+/-- **Restoring the kept wide registers** satisfies `PatDone` and preserves the result in `r11`. -/
+private theorem wide_restore {site : PatSite} {before : MachState} {value : BitVec 64}
+    (ready : WideReady site) (bracket : WideBracket site before)
+    (r11 : before.regs .r11 = some value) :
+    ∃ afterRestore, WideRestoreOut site value before afterRestore := by
+  have entryHeld :
+      ∀ r ∈ wideKept site.ctx site.pc site.dst,
+        site.state.regs r = some ((site.state.regs r).getD 0) := by
+    intro r hr
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (ready.kept r (mem_wideKept hr).2)
+    rw [show site.state.regs r = some v from hv]
+    rfl
+  have restReady :
+      RestoresReady site.ctx (fun r => (site.state.regs r).getD 0)
+        (wideKept site.ctx site.pc site.dst) before := {
+    notRsp := fun r hr => (wideKept_ne hr).2
+    nodup := wideKept_nodup site.ctx site.pc site.dst
+    slots := fun r hr => (bracket.saved r hr).trans (entryHeld r hr)
+  }
+  obtain ⟨afterRestore, restOut⟩ :=
+    run_restores (wideKept site.ctx site.pc site.dst) before restReady
+  have restoredOk :
+      ∀ r ∈ wideKept site.ctx site.pc site.dst, afterRestore.regs r = site.state.regs r :=
+    fun r hr => (restOut.held r hr).trans (entryHeld r hr).symm
+  have notRsp : Reg.rsp ∉ wideRegs ++ wideKept site.ctx site.pc site.dst := by
+    simp only [List.mem_append, not_or]
+    exact ⟨by decide, fun h => (wideKept_ne h).2 rfl⟩
+  have regOk :
+      ∀ r ∈ wideRegs ++ wideKept site.ctx site.pc site.dst,
+        r = .r10 ∨ r = .r11 ∨ site.dst = .reg r ∨
+          (site.ctx.keeps site.pc site.dst r = false ∧ r ∉ calleeSaved) ∨
+          afterRestore.regs r = site.state.regs r := by
+    intro r hr
+    rcases List.mem_append.mp hr with inWide | inKept
+    · simp only [wideRegs, List.mem_cons, List.not_mem_nil, or_false] at inWide
+      rcases inWide with rfl | rfl | rfl
+      · exact .inr (.inl rfl)
+      · by_cases keep : site.ctx.keeps site.pc site.dst .rax = true
+        · exact .inr (.inr (.inr (.inr (restoredOk .rax (List.mem_filter.mpr ⟨by simp, keep⟩)))))
+        · exact .inr (.inr (.inr (.inl ⟨by simpa using keep, by decide⟩)))
+      · by_cases keep : site.ctx.keeps site.pc site.dst .rdx = true
+        · exact .inr (.inr (.inr (.inr (restoredOk .rdx (List.mem_filter.mpr ⟨by simp, keep⟩)))))
+        · exact .inr (.inr (.inr (.inl ⟨by simpa using keep, by decide⟩)))
+    · exact .inr (.inr (.inr (.inr (restoredOk r inKept))))
+  have wordOk : ∀ w ∈ wideWords site ++ [], target.WordOk site.ctx.frame site.base site.dst w := by
+    intro w hw
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa [wideWords] using hw)
+    refine .inr ⟨saveOrder.idxOf r, ?_, rfl⟩
+    rw [ready.saveSlots]
+    rcases (mem_wideKept hr).1 with rfl | rfl <;> decide
+  exact ⟨afterRestore, {
+    ran := restOut.ran
+    patDone := patDone_mk (writes_trans bracket.writes restOut.writes) notRsp regOk wordOk
+    r11 := (writes_kept restOut.writes (fun h => (wideKept_ne h).1 rfl)).trans r11
+  }⟩
+
+/-- The restore-and-finish instruction tail shared by wide patterns. -/
+private def wideTail (site : PatSite) : List Instr :=
+  wideRestore site.ctx site.pc site.dst ++ finish site.dst
+
+/-- Stage 3 outcome: `wideTail site` runs straight from `before` to `final`, leaving `value` in
+`site.dst` and meeting `PatDone`. This is proof-only evidence. -/
+private structure WideFinishOut (site : PatSite) (value : BitVec 64)
+    (before final : MachState) : Prop where
+  /-- the restore and final move run as straight-line code -/
+  ran : target.Straight (wideTail site) before final
+  /-- the destination spot holds `value` -/
+  valueHeld : target.spotValue final site.dst = some value
+  /-- the combined writes since `site.state` satisfy `PatDone` -/
+  patDone : target.PatDone site.ctx site.pc site.base site.dst site.state final
+
+/-- **Running `wideRestore` followed by `finish`** leaves `value` in `site.dst` as straight-line
+code meeting `PatDone`. -/
+private theorem wide_finish_runs {site : PatSite} {before : MachState} {value : BitVec 64}
+    (ready : WideReady site) (bracket : WideBracket site before)
+    (r11 : before.regs .r11 = some value) :
+    ∃ final, WideFinishOut site value before final := by
+  obtain ⟨afterRestore, restoreOut⟩ := wide_restore ready bracket r11
+  obtain ⟨final, finishRan, finishTail⟩ :=
+    run_finish ready.body ready.dstOk restoreOut.patDone ⟨restoreOut.r11, .inl rfl⟩
+  obtain ⟨valueHeld, patDone⟩ := finishTail
+  have tailKeepsRsp : (wideTail site).all keepsRsp = true := by
+    simp only [wideTail, finish, wideRestore, List.all_append, List.all_map, Function.comp_def,
+      keepsRsp, Bool.and_eq_true, List.all_eq_true]
+    refine ⟨fun r hr => ?_, ?_⟩
+    · simpa using (wideKept_ne hr).2
+    · exact List.all_eq_true.mp (moveTo_keepsRsp _ _ (dstOk_ne_rsp ready.dstOk))
+  have tailRan : run (wideTail site) before = some final := by
+    simp only [wideTail, finish, run_append, restoreOut.ran, Option.bind_some]
+    exact finishRan
+  exact ⟨final, {
+    ran := straight_of_run tailKeepsRsp tailRan
+    valueHeld
+    patDone
+  }⟩
+
+/-- Outcome of a straight-line wide computation body (`[divInstr, mov]` or `[mulR, mov]`): the
+body runs straight, preserves `WideBracket`, and places `value` in `r11`. This is proof-only
 evidence. -/
-private structure Divides (divI : Instr) (x y q r : BitVec 64) : Prop where
-  /-- the instruction leaves `rsp` alone -/
-  keeps : keepsRsp divI = true
-  /-- the instruction divides -/
-  runs :
-    ∀ m : MachState,
-      m.regs .rax = some x →
-        m.regs .r11 = some y →
-        y ≠ 0 →
-        execPlain m m.rip divI =
-          some
-            { (m.setReg .rax q).setReg .rdx r with
-              flags := Flags.undefined, rip := m.rip }
+private structure WideResultOut (site : PatSite) (body : List Instr) (value : BitVec 64)
+    (before after : MachState) : Prop where
+  /-- the computation body runs as straight-line code -/
+  ran : target.Straight body before after
+  /-- the wide bracket invariant holds after the computation -/
+  bracket : WideBracket site after
+  /-- the computed value sits in `r11` -/
+  r11 : after.regs .r11 = some value
 
-/-- **A division pattern** puts its value in the destination, giving back `rax` and `rdx`: the code
-`pre` puts the dividend `x` in `rax` and the divisor `y` in `r11`, a divisor of zero jumps over the
-division `divI` with `r11` as the result, and otherwise `divI` divides. -/
-private theorem div_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m3 : MachState} {dst : Loc Reg}
-    {x y q r : BitVec 64} {pre : List Instr} {divI : Instr} (remainder : Bool)
-    (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
-    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length)
-    (preRsp : pre.all keepsRsp = true) (run3 : run pre state = some m3)
-    (start : WideStarted ctx pc base (ctx.spot dst) x y state m3) (divides : Divides divI x y q r) :
-    BinDone ctx pc base (ctx.spot dst)
-      (pre ++
-        [.testRR .r11 .r11, .jcc .e (ctx.freshBase + pc), divI,
-          .movRR .r11 (if remainder then .rdx else .rax), .label (ctx.freshBase + pc)] ++
-        wideRestore ctx pc (ctx.spot dst) ++
-        finish (ctx.spot dst))
-      (if y = 0 then 0 else if remainder then r else q) state := by
-  let value := if y = 0 then 0 else if remainder then r else q
-  let res : Reg := if remainder then .rdx else .rax
-  let label := ctx.freshBase + pc
-  let tail := wideRestore ctx pc (ctx.spot dst) ++ moveTo (ctx.spot dst) (.loc (.reg .r11))
-  let code :=
-    (pre ++ [.testRR .r11 .r11]) ++
-      ([.jcc .e label] ++ ([divI, .movRR .r11 res] ++ ([.label label] ++ tail)))
-  rw [show
-      pre ++
-          [.testRR .r11 .r11, .jcc .e (ctx.freshBase + pc), divI,
-            .movRR .r11 (if remainder then .rdx else .rax), .label (ctx.freshBase + pc)] ++
-          wideRestore ctx pc (ctx.spot dst) ++
-          finish (ctx.spot dst) =
-        code
-      by simp [finish, code, tail, res, label]]
-  obtain ⟨atA, rest1⟩ := PieceAt.append (I := Instr) (pieceAt_self code)
-  obtain ⟨atJ, rest2⟩ := PieceAt.append (I := Instr) rest1
-  obtain ⟨atD, rest3⟩ := PieceAt.append (I := Instr) rest2
-  obtain ⟨atL, atT⟩ := PieceAt.append (I := Instr) rest3
-  simp only [Nat.zero_add, List.length_append, List.length_cons, List.length_nil,
-    Nat.reduceAdd] at atJ atD atL atT
-  have getJ := atJ 0 (by simp); have getL := atL 0 (by simp)
-  simp only [Nat.add_zero, List.getElem_cons_zero] at getJ getL
-  let m4 : MachState :=
-    { m3 with
-      flags := resultFlags (y &&& y) false false, rip := m3.rip }
-  have writes4 :
-    target.Writes ([.r11, .rax, .rdx] : List Reg) (wideWords ctx base pc (ctx.spot dst)) state m4 :=
-    writes_ripFlags start.writes _ _
-  have sp4 : m4.regs .rsp = some base := (writes_kept writes4 (r := .rsp) (by simp)).trans body.sp
-  have len : pre.length + 1 + 1 + 2 + 1 + tail.length = code.length := by
-    simp [code]; omega
-  have preSteps : (pre ++ [Instr.testRR .r11 .r11]).length = pre.length + 1 := by simp
-  have steps1 :
-    target.CodeStepsIn code base.toNat base.toNat (pre ++ [Instr.testRR .r11 .r11]).length 0 state
-      (pre.length + 1) m4 := by
-    have :=
-      (straight_of_run (code := pre ++ [.testRR .r11 .r11]) (final := m4)
-            (by simp [preRsp, keepsRsp])
-            (by simp [run_append, run3, execPlain, start.r11, m4])).codeSteps
-        atA (spIn_base body.sp)
-    exact (show 0 + (pre ++ [Instr.testRR .r11 .r11]).length = pre.length + 1 by simp) ▸ this
-  have rest :
-    ∀ (t : MachState) (regs : List Reg),
-      target.Writes regs (wideWords ctx base pc (ctx.spot dst)) state t →
-        (∀ r ∈ regs, r = .r11 ∨ r = .rax ∨ r = .rdx) →
-        t.regs .r11 = some value →
-        (∀ r ∈ wideKept ctx pc (ctx.spot dst),
-          target.spotValue t (.slot (saveOffset ctx r)) = state.regs r) →
-        ∃ steps next,
-          steps ≤ tail.length + 1 ∧
-            target.CodeStepsIn code base.toNat base.toNat steps (pre.length + 1 + 1 + 2) t
-              code.length next ∧
-            next.regs .rsp = some base ∧
-            target.spotValue next (ctx.spot dst) = some value ∧
-            target.PatDone ctx pc base (ctx.spot dst) state next := by
-    intro t regs writesT inRegs resultT savedT
-    have noRsp : Reg.rsp ∉ regs := fun h => by rcases inRegs _ h with e | e | e <;> cases e
-    obtain ⟨t2, run4, done, held⟩ := wide_restore kept writesT inRegs resultT savedT
-    obtain ⟨next, ran, val, done'⟩ := run_finish body (dstOk_spot ok) done ⟨held, .inl rfl⟩
-    have straight :=
-      straight_of_run (code := tail)
-        (by
-          simp [tail, wideRestore, keepsRsp, moveTo_keepsRsp _ _ (dstOk_ne_rsp (dstOk_spot ok))]
-          exact fun r h => (wideKept_ne h).2)
-        (by
-          rw [run_append, run4, Option.bind_some]; exact ran)
-    have spT : t.regs .rsp = some base := (writes_kept writesT noRsp).trans body.sp
-    exact
-      ⟨_, next, Nat.le_refl _,
-        .step _ _ _ _ _ _ (spIn_base spT) ((stepCode_label_jcc t).1 getL)
-          (len ▸ straight.codeSteps atT (spIn_base spT)),
-        straight.sp.trans spT, val, done'⟩
-  by_cases zero : y = 0
-  · have plainD : ctlOf divI = .plain := ctl_of_keepsRsp divides.keeps
-    have labelAt : target.labelIndex code label = some (pre.length + 1 + 1 + 2) := by
-      rw [labelIndex_eq,
-        show
-          code =
-            (pre ++ [.testRR .r11 .r11, .jcc .e label, divI, .movRR .r11 res]) ++
-              (.label label :: tail)
-          by simp [code],
-        List.findIdx?_append, List.findIdx?_eq_none_iff.mpr fun i hi => ?_]
-      · simp [List.findIdx?_cons, ctlOf]
-      · rcases List.mem_append.mp hi with hi | hi
-        · simp [ctl_of_keepsRsp (List.all_eq_true.mp preRsp i hi)]
-        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
-          rcases hi with rfl | rfl | e | rfl <;>
-            first
-            | rfl
-            | ( show
-                  (match ctlOf i with
-                    | .label l' => l' == label
-                    | _ => false) =
-                    false
-                rw [e, plainD])
-    obtain ⟨_, next, _, steps, sp, val, done⟩ :=
-      rest m4 [.r11, .rax, .rdx] writes4 (by simp) (by simpa [value, zero] using start.r11)
-        start.saved
-    refine
-      ⟨_, next, by omega,
-        steps1.trans (.step _ _ _ ⟨pre.length + 1 + 1 + 2, m4⟩ _ _ (spIn_base sp4) ?_ steps), sp,
-        val, done⟩
-    rw [(stepCode_label_jcc m4).2 getJ]; simp [Cond.eval, m4, resultFlags, zero, labelAt]
-  · have zero' : ¬(y = 0#64) := zero
-    let m6 : MachState :=
-      { ((m4.setReg .rax q).setReg .rdx r).setReg .r11 (if remainder then r else q) with
-        flags := Flags.undefined, rip := m4.rip }
-    have writes56 := writes_raxRdx_r11 m4 q r (if remainder then r else q) Flags.undefined
-    have stepsD :=
-      (straight_of_run (code := [divI, .movRR .r11 res]) (state := m4) (final := m6)
-            (by
-              simp only [List.all_cons, List.all_nil, divides.keeps]; simp [keepsRsp])
-            (by
-              have divided := divides.runs m4 start.rax start.r11 zero
-              simp only [run_cons, divided, Option.bind_some]
-              cases remainder <;> simp [execPlain, m6, res, MachState.setReg])).codeSteps
-        atD (spIn_base sp4)
-    obtain ⟨_, next, _, steps, sp, val, done⟩ :=
-      rest m6 _ (writes_mono (writes_trans writes4 writes56) (fun r h => h) (by simp)) (by simp)
-        (by cases remainder <;> simp [value, m6, MachState.setReg, zero'])
-        (wide_saved_kept (by simp) writes56 sp4 (writes4.defined body.defined) start.saved)
-    refine
-      ⟨_, next, by
-        have : [divI, .movRR .r11 res].length = 2 := rfl; omega,
-        steps1.trans
-          (.step _ _ _ ⟨pre.length + 1 + 1, m4⟩ _ _ (spIn_base sp4) ?_ (stepsD.trans steps)),
-        sp, val, done⟩
-    rw [(stepCode_label_jcc m4).2 getJ]; simp [Cond.eval, m4, resultFlags, zero']
+/-! ## Division pattern -/
+
+/-- A division instruction `divInstr` preserves `rsp` and leaves `quotient` in `rax` and `remVal`
+in `rdx` whenever `divisor ≠ 0`. This is proof-only evidence. -/
+private structure Divides (divInstr : Instr) (dividend divisor quotient remVal : BitVec 64) :
+    Prop where
+  /-- the instruction leaves `rsp` alone -/
+  keeps : keepsRsp divInstr = true
+  /-- executing `divInstr` on non-zero `divisor` sets `rax := quotient` and `rdx := remVal` -/
+  runs :
+    ∀ state : MachState,
+      state.regs .rax = some dividend →
+      state.regs .r11 = some divisor →
+      divisor ≠ 0 →
+      execPlain state state.rip divInstr =
+        some
+          { (state.setReg .rax quotient).setReg .rdx remVal with
+            flags := Flags.undefined, rip := state.rip }
+
+/-- The parameters of one division or remainder pattern: its setup prefix, division instruction,
+result selector, operands, and expected non-zero quotient and remainder. This is data. -/
+private structure DivTask where
+  /-- straight-line setup code (`wideStart`, optionally followed by `signFix`) -/
+  pre : List Instr
+  /-- the division instruction (`div r11` or `idiv r11`) -/
+  divInstr : Instr
+  /-- `true` selects the remainder in `rdx`; `false` selects the quotient in `rax` -/
+  remainder : Bool
+  /-- the dividend loaded into `rax` by `pre` -/
+  dividend : BitVec 64
+  /-- the divisor loaded into `r11` by `pre` -/
+  divisor : BitVec 64
+  /-- the quotient produced by `divInstr` when `divisor ≠ 0` -/
+  quotient : BitVec 64
+  /-- the remainder produced by `divInstr` when `divisor ≠ 0` -/
+  remVal : BitVec 64
+
+/-- The register holding the selected division result after `divInstr`. -/
+private def DivTask.resultReg (task : DivTask) : Reg :=
+  if task.remainder then .rdx else .rax
+
+/-- The result word when `task.divisor ≠ 0`. -/
+private def DivTask.nonzeroValue (task : DivTask) : BitVec 64 :=
+  if task.remainder then task.remVal else task.quotient
+
+/-- The Lin division or remainder result word, returning `0` on a zero divisor. -/
+private def DivTask.value (task : DivTask) : BitVec 64 :=
+  if task.divisor = 0 then 0 else task.nonzeroValue
+
+/-- The setup prefix followed by the zero test on `r11`. -/
+private def DivTask.preTest (task : DivTask) : List Instr :=
+  task.pre ++ [.testRR .r11 .r11]
+
+/-- The two instructions executed inside the non-zero division branch. -/
+private def DivTask.skipBody (task : DivTask) : List Instr :=
+  [task.divInstr, .movRR .r11 task.resultReg]
+
+/-- The forward conditional skip guarding `divInstr` against a zero divisor. -/
+private def DivTask.skip (task : DivTask) (site : PatSite) : SkipIf target where
+  branch := .jcc .e (site.ctx.freshBase + site.pc)
+  holds := fun st => Cond.e.eval st.flags
+  body := task.skipBody
+  target := .label (site.ctx.freshBase + site.pc)
+  label := site.ctx.freshBase + site.pc
+
+/-- The instruction list of the division conditional skip, typed as `List Instr`. -/
+private def DivTask.skipCode (task : DivTask) (site : PatSite) : List Instr :=
+  (task.skip site).code
+
+/-- The full instruction sequence emitted for `task` at `site`. -/
+private def DivTask.code (task : DivTask) (site : PatSite) : List Instr :=
+  task.pre ++
+    [.testRR .r11 .r11, .jcc .e (site.ctx.freshBase + site.pc), task.divInstr,
+      .movRR .r11 task.resultReg, .label (site.ctx.freshBase + site.pc)] ++
+    wideRestore site.ctx site.pc site.dst ++
+    finish site.dst
+
+/-- `task.code site` splits into the prefix+test, the conditional skip, and the restore+finish
+tail. -/
+private theorem DivTask.code_eq (task : DivTask) (site : PatSite) :
+    task.code site = task.preTest ++ task.skipCode site ++ wideTail site := by
+  have skipEq :
+      task.skipCode site =
+        [.jcc .e (site.ctx.freshBase + site.pc), task.divInstr, .movRR .r11 task.resultReg,
+          .label (site.ctx.freshBase + site.pc)] :=
+    rfl
+  rw [skipEq]
+  simp only [DivTask.code, DivTask.preTest, wideTail, List.append_assoc, List.cons_append,
+    List.nil_append]
+
+/-- The conditional skip of a division task is well-formed whenever `divInstr` keeps `rsp`. -/
+private theorem DivTask.skip_wellFormed (task : DivTask) (site : PatSite)
+    (keeps : keepsRsp task.divInstr = true) :
+    (task.skip site).WellFormed := by
+  refine { branchCtl := rfl, bodyNoLabels := ?_, targetCtl := rfl }
+  intro instr mem l hctl
+  have mem' : instr ∈ [task.divInstr, Instr.movRR .r11 task.resultReg] := mem
+  rcases List.mem_cons.mp mem' with rfl | memTail
+  · have hplain : ctlOf task.divInstr = .label l := hctl
+    rw [ctl_of_keepsRsp keeps] at hplain
+    cases hplain
+  · obtain rfl := List.mem_singleton.mp memTail
+    cases hctl
+
+/-- Preconditions for `div_runs`: `task.pre` preserves `rsp` and runs `site.state` to a
+`WideStarted` state, and `task.divInstr` computes `task.quotient` and `task.remVal`. This is
+proof-only evidence. -/
+private structure DivSetup (site : PatSite) (task : DivTask) : Prop where
+  /-- every instruction in `task.pre` keeps `rsp` -/
+  preKeepsRsp : task.pre.all keepsRsp = true
+  /-- `task.pre` runs `site.state` to a `WideStarted` state holding `dividend` and `divisor` -/
+  started : ∃ afterPre, WideStartOut site task.pre task.dividend task.divisor site.state afterPre
+  /-- `task.divInstr` divides `dividend` by non-zero `divisor` -/
+  divides : Divides task.divInstr task.dividend task.divisor task.quotient task.remVal
+
+/-- Stage 1 outcome: `task.preTest` runs straight from `site.state` to `afterTest`, keeping
+`WideStarted` and setting flags so `Cond.e` tests `task.divisor = 0`. This is proof-only
+evidence. -/
+private structure TestZeroOut (site : PatSite) (task : DivTask) (afterTest : MachState) : Prop where
+  /-- the setup prefix and `test r11, r11` run as straight-line code -/
+  ran : target.Straight task.preTest site.state afterTest
+  /-- the wide bracket and operands hold after the test -/
+  started : WideStarted site task.dividend task.divisor afterTest
+  /-- `Cond.e` evaluates to `true` iff `task.divisor = 0` -/
+  branchCond : Cond.e.eval afterTest.flags = some (decide (task.divisor = 0))
+
+/-- Stage 1: run the setup prefix and `test r11, r11`. -/
+private theorem test_zero_runs (site : PatSite) (task : DivTask) (setup : DivSetup site task) :
+    ∃ afterTest, TestZeroOut site task afterTest := by
+  obtain ⟨afterPre, preOut⟩ := setup.started
+  let testFlags : Flags := resultFlags (task.divisor &&& task.divisor) false false
+  let afterTest : MachState := { afterPre with flags := testFlags, rip := afterPre.rip }
+  have preTestRan : run task.preTest site.state = some afterTest := by
+    simp [DivTask.preTest, run_append, preOut.ran, execPlain, preOut.started.r11, afterTest,
+      testFlags]
+  have preTestKeeps : task.preTest.all keepsRsp = true := by
+    simp [DivTask.preTest, setup.preKeepsRsp, keepsRsp]
+  have branchCond : Cond.e.eval afterTest.flags = some (decide (task.divisor = 0)) := by
+    by_cases zero : task.divisor = 0
+    · simp [afterTest, testFlags, Cond.eval, resultFlags, zero]
+    · have zero64 : ¬task.divisor = 0#64 := zero
+      simp [afterTest, testFlags, Cond.eval, resultFlags, zero64]
+  exact ⟨afterTest, {
+    ran := straight_of_run preTestKeeps preTestRan
+    started := {
+      bracket := preOut.started.bracket.withFlags testFlags
+      rax := preOut.started.rax
+      r11 := preOut.started.r11
+    }
+    branchCond
+  }⟩
+
+/-- Stage 2 (non-zero branch): run `[divInstr, mov r11, res]` as straight-line code. -/
+private theorem div_body_runs {site : PatSite} {task : DivTask} {afterTest : MachState}
+    (started : WideStarted site task.dividend task.divisor afterTest)
+    (divides : Divides task.divInstr task.dividend task.divisor task.quotient task.remVal)
+    (nonzero : task.divisor ≠ 0) :
+    ∃ afterDiv, WideResultOut site task.skipBody task.nonzeroValue afterTest afterDiv := by
+  let afterDiv : MachState :=
+    { ((afterTest.setReg .rax task.quotient).setReg .rdx task.remVal).setReg .r11 task.nonzeroValue
+      with flags := Flags.undefined, rip := afterTest.rip }
+  have stepWrites := writes_wideRegs afterTest task.quotient task.remVal task.nonzeroValue
+    Flags.undefined
+  have bodyKeeps : task.skipBody.all keepsRsp = true := by
+    simp only [DivTask.skipBody, List.all_cons, List.all_nil, divides.keeps]
+    simp [keepsRsp]
+  have bodyRan : run task.skipBody afterTest = some afterDiv := by
+    have divided := divides.runs afterTest started.rax started.r11 nonzero
+    simp only [DivTask.skipBody, run_cons, divided, Option.bind_some]
+    cases hrem : task.remainder <;>
+      simp [DivTask.resultReg, DivTask.nonzeroValue, hrem, execPlain, afterDiv, MachState.setReg]
+  exact ⟨afterDiv, {
+    ran := straight_of_run bodyKeeps bodyRan
+    bracket := started.bracket.advance stepWrites
+    r11 := by simp [afterDiv, MachState.setReg]
+  }⟩
+
+/-- Stage 2 outcome: a conditional skip block runs from `before` to `afterBranch`, preserving
+`WideBracket` and placing `value` in `r11`. This is proof-only evidence. -/
+private structure WideBlockOut (site : PatSite) (code : List Instr) (value : BitVec 64)
+    (before afterBranch : MachState) : Prop where
+  /-- the block runs with `rsp` pinned to `site.base` -/
+  ran : target.BlockRuns site.base.toNat site.base.toNat code before afterBranch
+  /-- the wide bracket invariant holds after the block -/
+  bracket : WideBracket site afterBranch
+  /-- the result word sits in `r11` -/
+  r11 : afterBranch.regs .r11 = some value
+
+/-- **A division pattern** puts its value in `site.dst` and restores `rax` and `rdx`: `task.pre`
+loads the dividend into `rax` and divisor into `r11`, a zero divisor skips `divInstr` with `0`
+already in `r11`, otherwise `divInstr` divides, and both branches share the restore-and-finish
+tail. -/
+private theorem div_runs (site : PatSite) (task : DivTask) (ready : WideReady site)
+    (setup : DivSetup site task) :
+    BinDoneSite site (task.code site) task.value := by
+  -- Stage 1: run the setup prefix and test whether the divisor in `r11` is zero
+  obtain ⟨afterTest, testOut⟩ := test_zero_runs site task setup
+  have spTest : afterTest.regs .rsp = some site.base := testOut.started.bracket.rsp_eq
+  have skipWf : (task.skip site).WellFormed := task.skip_wellFormed site setup.divides.keeps
+  -- Stage 2: run the conditional skip, joining both branches into `WideBlockOut`
+  have branchOut : ∃ afterBranch,
+      WideBlockOut site (task.skipCode site) task.value afterTest afterBranch := by
+    by_cases zero : task.divisor = 0
+    · -- Divisor is zero: branch jumps over `divInstr` and leaves `0` in `r11`
+      have taken : (task.skip site).holds afterTest = some true := by
+        simpa [DivTask.skip, zero] using testOut.branchCond
+      have skipRan := (task.skip site).run_taken skipWf taken (spIn_base spTest)
+      have r11Zero : afterTest.regs .r11 = some task.value := by
+        simpa [DivTask.value, zero] using testOut.started.r11
+      exact ⟨afterTest, { ran := skipRan, bracket := testOut.started.bracket, r11 := r11Zero }⟩
+    · -- Divisor is non-zero: fall through into `divInstr; mov r11, res`
+      have zero64 : ¬task.divisor = 0#64 := zero
+      have notTaken : (task.skip site).holds afterTest = some false := by
+        simpa [DivTask.skip, zero64] using testOut.branchCond
+      obtain ⟨afterDiv, divOut⟩ := div_body_runs testOut.started setup.divides zero
+      have skipRan :=
+        (task.skip site).run_fallthrough skipWf notTaken (divOut.ran.runsIn (spIn_base spTest))
+      have r11Val : afterDiv.regs .r11 = some task.value := by
+        simpa [DivTask.value, zero64] using divOut.r11
+      exact ⟨afterDiv, { ran := skipRan, bracket := divOut.bracket, r11 := r11Val }⟩
+  obtain ⟨afterBranch, branch⟩ := branchOut
+  -- Stage 3: restore kept wide registers and move the result from `r11` into `site.dst`
+  obtain ⟨final, finishOut⟩ := wide_finish_runs ready branch.bracket branch.r11
+  -- Stage 4: compose prefix+test, conditional skip, and restore+finish into one block run
+  have blockRan :
+      target.BlockRuns site.base.toNat site.base.toNat (task.code site) site.state final := by
+    rw [task.code_eq site]
+    exact (branch.ran.prependStraight testOut.ran (spIn_base ready.body.sp)).appendStraight
+      finishOut.ran (spIn_base branch.bracket.rsp_eq)
+  have spFinal : final.regs .rsp = some site.base := finishOut.ran.sp.trans branch.bracket.rsp_eq
+  exact ⟨final, {
+    block := blockRan
+    sp := spFinal
+    valueHeld := finishOut.valueHeld
+    patDone := finishOut.patDone
+  }⟩
 
 /-! ## Signed division -/
 
-/-- 1 when a divisor is -1 and 0 otherwise, which `setcc e` leaves after `cmp r11, -1`. -/
+/-- `1` when a divisor is `-1` and `0` otherwise, as `setcc e` leaves after `cmp r11, -1`. -/
 private def minusOne (y : BitVec 64) : BitVec 64 :=
   if y = BitVec.allOnes 64 then 1 else 0
 
-/-- The factor `signFix` multiplies both operands by: -1 for a divisor of -1 and 1 otherwise. -/
+/-- The factor `signFix` multiplies both operands by: `-1` for divisor `-1` and `1` otherwise. -/
 private def signFactor (y : BitVec 64) : BitVec 64 :=
   ~~~(minusOne y + minusOne y) + BitVec.ofInt 64 2
 
-/-- -1 negated is 1. -/
+/-- `-1` negated is `1`. -/
 private theorem neg_allOnes : -BitVec.allOnes 64 = 1#64 := by decide
 
-/-- A signed division by -1 negates. -/
+/-- A signed division by `-1` negates. -/
 private theorem sdiv_allOnes (x : BitVec 64) : x.sdiv (BitVec.allOnes 64) = -x := by
-  rw [BitVec.sdiv_eq, BitVec.msb_allOnes (by decide), neg_allOnes];
+  rw [BitVec.sdiv_eq, BitVec.msb_allOnes (by decide), neg_allOnes]
   cases x.msb <;> simp [BitVec.udiv_one]
 
-/-- A signed remainder by -1 is zero. -/
+/-- A signed remainder by `-1` is zero. -/
 private theorem srem_allOnes (x : BitVec 64) : x.srem (BitVec.allOnes 64) = 0 := by
-  rw [BitVec.srem_eq, BitVec.msb_allOnes (by decide), neg_allOnes];
+  rw [BitVec.srem_eq, BitVec.msb_allOnes (by decide), neg_allOnes]
   cases x.msb <;> simp [BitVec.umod_one]
+
+/-- Multiplying any divisor by `signFactor` never produces `-1`, so `idiv` never overflows. -/
+private theorem signFactor_ne_allOnes (y : BitVec 64) : y * signFactor y ≠ BitVec.allOnes 64 := by
+  by_cases minus : y = BitVec.allOnes 64
+  · subst minus
+    decide
+  · have factor : signFactor y = 1 := by
+      simp only [signFactor, minusOne, minus, ↓reduceIte]
+      decide
+    rw [factor]
+    simpa using minus
 
 /-- **After `signFix`, the zero test and `idiv` give Lin's signed quotient or remainder.** -/
 private theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
@@ -494,144 +883,216 @@ private theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
       (if remainder then BinOp.srem else BinOp.sdiv).eval x y := by
   by_cases minus : y = BitVec.allOnes 64
   · have factor : signFactor y = BitVec.allOnes 64 := by
-      simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
+      simp only [signFactor, minusOne, minus, ↓reduceIte]
+      decide
     have neg : ∀ z : BitVec 64, z * BitVec.allOnes 64 = -z := fun z => by
       rw [← BitVec.neg_one_eq_allOnes, BitVec.mul_neg, BitVec.mul_one]
     have nz : BitVec.allOnes 64 ≠ 0 := by decide
     have one : (1#64 : BitVec 64) ≠ 0 := by decide
-    subst minus; rw [factor, neg, neg, neg_allOnes]
+    subst minus
+    rw [factor, neg, neg, neg_allOnes]
     cases remainder <;>
       simp only [BinOp.eval, nz, one, ↓reduceIte, BitVec.sdiv_one, BitVec.srem_one, sdiv_allOnes,
         srem_allOnes, Bool.false_eq_true] <;>
       rfl
   · have factor : signFactor y = 1 := by
-      simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
+      simp only [signFactor, minusOne, minus, ↓reduceIte]
+      decide
     cases remainder <;> simp [factor, BinOp.eval]
 
-/-- `cmp r11, -1` sets the zero flag exactly when the divisor is -1, in `simp`'s normal form. -/
+/-- `cmp r11, -1` sets the zero flag exactly when the divisor is `-1`, in `simp`'s normal form. -/
 private theorem cmp_allOnes_zf (y : BitVec 64) :
     y - 18446744073709551615#64 = 0#64 ↔ y = BitVec.allOnes 64 := by
-  simp [BitVec.toNat_eq, BitVec.toNat_sub]; omega
+  simp only [BitVec.toNat_eq, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_allOnes]
+  omega
 
-/-- **`signFix` runs**: from a started pattern on `x` and `y`, it leaves one on both multiplied by
-`signFactor y`, writing only `rdx`, `rax` and `r11`. -/
-private theorem sign_fix {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m : MachState} {dst : Spot}
-    {x y : BitVec 64} (body : target.InBody base ctx.frame.stackBytes state)
-    (start : WideStarted ctx pc base dst x y state m) :
-    ∃ m',
-      run signFix m = some m' ∧
-        WideStarted ctx pc base dst (x * signFactor y) (y * signFactor y) state m' := by
+/-- **`signFix` runs**: from a `WideStarted` state holding `x` and `y`, it multiplies both by
+`signFactor y`, preserving `WideBracket`. -/
+private theorem sign_fix {site : PatSite} {x y : BitVec 64} {afterStart : MachState}
+    (started : WideStarted site x y afterStart) :
+    ∃ afterFix,
+      WideStartOut site signFix (x * signFactor y) (y * signFactor y) afterStart afterFix := by
   let fix := minusOne y
   let factor := signFactor y
   let overflow : BitVec 64 → Bool := fun v => (v * factor).toInt != v.toInt * factor.toInt
-  let m' : MachState :=
-    {
-      (((((m.setReg .rdx fix).setReg .rdx (fix + fix)).setReg .rdx (~~~(fix + fix))).setReg .rdx
-                factor).setReg
-            .rax (x * factor)).setReg
+  let afterFix : MachState :=
+    { (((((afterStart.setReg .rdx fix).setReg .rdx (fix + fix)).setReg .rdx
+          (~~~(fix + fix))).setReg .rdx factor).setReg .rax (x * factor)).setReg
         .r11 (y * factor) with
       flags := { zf := none, sf := none, cf := some (overflow y), of := some (overflow y) },
-      rip := m.rip }
-  have writes : target.Writes ([.rdx, .rdx, .rdx, .rdx, .rax, .r11] : List Reg) [] m m' :=
-    writes_ripFlags
-      ((writes_setReg m .rdx _).trans
-        ((writes_setReg _ .rdx _).trans
+      rip := afterStart.rip }
+  have stepWrites : target.Writes wideRegs [] afterStart afterFix := by
+    have raw : target.Writes ([.rdx, .rdx, .rdx, .rdx, .rax, .r11] : List Reg) [] afterStart
+        afterFix :=
+      writes_ripFlags
+        ((writes_setReg afterStart .rdx _).trans
           ((writes_setReg _ .rdx _).trans
             ((writes_setReg _ .rdx _).trans
-              ((writes_setReg _ .rax _).trans (writes_setReg _ .r11 _))))))
-      _ _
-  have sp : m.regs .rsp = some base :=
-    (writes_kept start.writes (r := .rsp) (by simp)).trans body.sp
-  refine
-    ⟨m', ?_, writes_mono (writes_trans start.writes writes) (by simp) (by simp), by
-      simp [m', MachState.setReg, factor], by simp [m', MachState.setReg, factor],
-      wide_saved_kept (by simp) writes sp (start.writes.defined body.defined) start.saved⟩
-  simp [signFix, run, execPlain, start.r11, start.rax, AluOp.eval, Cond.eval, resultFlags,
-    MachState.setReg, m', fix, factor, signFactor, minusOne, overflow, cmp_allOnes_zf]
+              ((writes_setReg _ .rdx _).trans
+                ((writes_setReg _ .rax _).trans (writes_setReg _ .r11 _))))))
+        afterStart.rip
+        { zf := none, sf := none, cf := some (overflow y), of := some (overflow y) }
+    exact writes_mono raw (by simp [wideRegs]) (by simp)
+  have ranFix : run signFix afterStart = some afterFix := by
+    simp [signFix, run, execPlain, started.r11, started.rax, AluOp.eval, Cond.eval, resultFlags,
+      MachState.setReg, afterFix, fix, factor, signFactor, minusOne, overflow, cmp_allOnes_zf]
+  exact ⟨afterFix, {
+    ran := ranFix
+    started := {
+      bracket := started.bracket.advance stepWrites
+      rax := by simp [afterFix, MachState.setReg, factor]
+      r11 := by simp [afterFix, MachState.setReg, factor]
+    }
+  }⟩
 
-/-- `div` divides, unsigned. -/
-private theorem div_divides (x y : BitVec 64) : Divides (.div .r11) x y (x / y) (x % y) :=
-  ⟨rfl, fun m hx hy nz => by
-    have nz : ¬y = 0#64 := nz; simp [execPlain, hx, hy, nz]⟩
+/-- `div r11` divides unsigned. -/
+private theorem div_divides (x y : BitVec 64) : Divides (.div .r11) x y (x / y) (x % y) := by
+  refine { keeps := rfl, runs := ?_ }
+  intro state hx hy nz
+  have nz' : ¬y = 0#64 := nz
+  simp [execPlain, hx, hy, nz']
 
-/-- `cqo; idiv` divides, signed, when the divisor is not -1. -/
+/-- `idiv r11` divides signed whenever the divisor is not `-1`. -/
 private theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
-    Divides (.idiv .r11) x y (x.sdiv y) (x.srem y) :=
-  ⟨rfl, fun m hx hy nz => by
-    have nz : ¬y = 0#64 := nz
-    have notMinus : ¬y = 18446744073709551615#64 := by simpa using notMinus
-    simp [execPlain, MachState.idiv, hx, hy, nz, notMinus]⟩
+    Divides (.idiv .r11) x y (x.sdiv y) (x.srem y) := by
+  refine { keeps := rfl, runs := ?_ }
+  intro state hx hy nz
+  have nz' : ¬y = 0#64 := nz
+  have notMinus' : ¬y = 18446744073709551615#64 := by simpa using notMinus
+  simp [execPlain, MachState.idiv, hx, hy, nz', notMinus']
 
-/-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
-public theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
-    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (signed remainder : Bool)
-    (hwb : ctx.frame.wordBytes = 8) (body : target.InBody base ctx.frame.stackBytes state)
-    (ok : target.LocOk ctx.frame dst) (operands : Operands ctx lhs rhs x y state)
-    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
-    BinDone ctx pc base (ctx.spot dst)
-      (selectDiv ctx pc signed remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
+/-- Build the `DivTask` for unsigned division or remainder at `site`. -/
+private def DivTask.ofUnsigned (site : PatSite) (inputs : BinInputs) (remainder : Bool) :
+    DivTask where
+  pre := wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs)
+  divInstr := .div .r11
+  remainder
+  dividend := inputs.lhsVal
+  divisor := inputs.rhsVal
+  quotient := inputs.lhsVal / inputs.rhsVal
+  remVal := inputs.lhsVal % inputs.rhsVal
+
+/-- Build the `DivTask` for signed division or remainder at `site`, after `signFix`. -/
+private def DivTask.ofSigned (site : PatSite) (inputs : BinInputs) (remainder : Bool) :
+    DivTask where
+  pre := wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs)
+    (site.ctx.src inputs.rhs) ++ signFix
+  divInstr := .idiv .r11
+  remainder
+  dividend := inputs.lhsVal * signFactor inputs.rhsVal
+  divisor := inputs.rhsVal * signFactor inputs.rhsVal
+  quotient := (inputs.lhsVal * signFactor inputs.rhsVal).sdiv (inputs.rhsVal * signFactor inputs.rhsVal)
+  remVal := (inputs.lhsVal * signFactor inputs.rhsVal).srem (inputs.rhsVal * signFactor inputs.rhsVal)
+
+/-- **The division pattern** puts Lin's quotient or remainder (unsigned or signed) in `site.dst`,
+giving back `rax` and `rdx`. -/
+public theorem bin_div (site : PatSite) (inputs : BinInputs) (signed remainder : Bool)
+    (ready : WideReady site) (operands : BinOperands site inputs) :
+    BinDoneSite site
+      (selectDiv site.ctx site.pc signed remainder site.dst (site.ctx.src inputs.lhs)
+        (site.ctx.src inputs.rhs))
       ((if signed then (if remainder then BinOp.srem else BinOp.sdiv)
           else (if remainder then BinOp.urem else BinOp.udiv)).eval
-        x y)
-      state := by
-  obtain ⟨m3, run3, start⟩ := wide_start hwb body operands kept
+        inputs.lhsVal inputs.rhsVal) := by
+  obtain ⟨afterStart, startOut⟩ := wide_start site inputs ready operands
   have startRsp :
-    (wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)).all keepsRsp = true := by
+      (wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs)
+        (site.ctx.src inputs.rhs)).all keepsRsp = true := by
     simp [wideStart, keepsRsp, moveTo_keepsRsp]
   cases signed
-  · have := div_runs remainder body ok kept startRsp run3 start (div_divides x y)
-    cases remainder <;> simpa [selectDiv, BinOp.eval] using this
-  · obtain ⟨m4, run4, fixed⟩ := sign_fix body start
-    have notMinus : y * signFactor y ≠ BitVec.allOnes 64 := by
-      by_cases minus : y = BitVec.allOnes 64
-      · subst minus; decide
-      · have factor : signFactor y = 1 := by
-          simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
-        rw [factor]; simpa using minus
-    have :=
-      div_runs (pre := wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs) ++ signFix)
-        remainder body ok kept (by simp [startRsp, signFix, keepsRsp])
-        (by rw [run_append, run3, Option.bind_some, run4]) fixed (idiv_divides notMinus)
-    rw [signFix_value] at this; simpa [selectDiv] using this
+  · -- Unsigned division or remainder: divide directly after `wideStart`
+    let task := DivTask.ofUnsigned site inputs remainder
+    have setup : DivSetup site task := {
+      preKeepsRsp := startRsp
+      started := ⟨afterStart, startOut⟩
+      divides := div_divides inputs.lhsVal inputs.rhsVal
+    }
+    have done := div_runs site task ready setup
+    cases remainder <;>
+      simpa [selectDiv, DivTask.ofUnsigned, DivTask.code, DivTask.value, DivTask.nonzeroValue,
+        DivTask.resultReg, BinOp.eval, task] using done
+  · -- Signed division or remainder: run `signFix` first so `idiv` never sees `-1`
+    obtain ⟨afterFix, fixOut⟩ := sign_fix startOut.started
+    let task := DivTask.ofSigned site inputs remainder
+    have preRan : run task.pre site.state = some afterFix := by
+      simp only [task, DivTask.ofSigned, run_append, startOut.ran, Option.bind_some]
+      exact fixOut.ran
+    have setup : DivSetup site task := {
+      preKeepsRsp := by simp [task, DivTask.ofSigned, startRsp, signFix, keepsRsp]
+      started := ⟨afterFix, { ran := preRan, started := fixOut.started }⟩
+      divides := idiv_divides (signFactor_ne_allOnes inputs.rhsVal)
+    }
+    have done := div_runs site task ready setup
+    have valEq :
+        task.value =
+          (if remainder then BinOp.srem else BinOp.sdiv).eval inputs.lhsVal inputs.rhsVal :=
+      signFix_value inputs.lhsVal inputs.rhsVal remainder
+    rw [valEq] at done
+    simpa [selectDiv, DivTask.ofSigned, DivTask.code, DivTask.resultReg, task] using done
 
-/-- **The pattern of the high word of a product** puts Lin's value in the destination, giving back
-`rax` and `rdx`. -/
-public theorem bin_mulhu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
-    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (hwb : ctx.frame.wordBytes = 8)
-    (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
-    (operands : Operands ctx lhs rhs x y state)
-    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
-    BinDone ctx pc base (ctx.spot dst)
-      (selectMulHi ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)) (BinOp.mulhu.eval x y)
-      state := by
-  obtain ⟨m3, run3, start⟩ := wide_start hwb body operands kept
+/-! ## High word of a product -/
+
+/-- Running `[mulR r11, mov r11, rdx]` leaves the unsigned high 64 bits of `x * y` in `r11` and
+preserves `WideBracket`. -/
+private theorem mulhu_body_runs {site : PatSite} {x y : BitVec 64} {afterStart : MachState}
+    (started : WideStarted site x y afterStart) :
+    ∃ afterMul,
+      WideResultOut site [.mulR .r11, .movRR .r11 .rdx] (BinOp.mulhu.eval x y) afterStart
+        afterMul := by
   let high := x.toNat * y.toNat / 2 ^ 64
   let fl : Flags := { zf := none, sf := none, cf := some (high != 0), of := some (high != 0) }
-  let m5 : MachState :=
-    {
-      ((m3.setReg .rax (BitVec.ofNat 64 (x.toNat * y.toNat))).setReg .rdx
-            (BitVec.ofNat 64 high)).setReg
-        .r11 (BitVec.ofNat 64 high) with
-      flags := fl, rip := m3.rip }
-  have writes45 :=
-    writes_raxRdx_r11 m3 (BitVec.ofNat 64 (x.toNat * y.toNat)) (BitVec.ofNat 64 high)
+  let afterMul : MachState :=
+    { ((afterStart.setReg .rax (BitVec.ofNat 64 (x.toNat * y.toNat))).setReg .rdx
+          (BitVec.ofNat 64 high)).setReg .r11 (BitVec.ofNat 64 high) with
+      flags := fl, rip := afterStart.rip }
+  have stepWrites :=
+    writes_wideRegs afterStart (BitVec.ofNat 64 (x.toNat * y.toNat)) (BitVec.ofNat 64 high)
       (BitVec.ofNat 64 high) fl
-  have sp3 : m3.regs .rsp = some base :=
-    (writes_kept start.writes (r := .rsp) (by simp)).trans body.sp
-  obtain ⟨next, ran, done, held⟩ :=
-    wide_restore (base := base) (value := BitVec.ofNat 64 high) kept
-      (writes_mono (writes_trans start.writes writes45) (fun r h => h) (by simp)) (by simp)
-      (by simp [MachState.setReg])
-      (wide_saved_kept (by simp) writes45 sp3 (start.writes.defined body.defined) start.saved)
-  refine
-    binDone_of body (dstOk_spot ok)
-      ⟨by
-        simp [wideStart, wideRestore, keepsRsp, moveTo_keepsRsp]
-        exact fun r h => (wideKept_ne h).2,
-        ⟨next, ?_, done, held.trans (by simp [high, BinOp.eval])⟩, .inl rfl⟩
-  simp only [run_append, run3, Option.bind_some]
-  rw [show run [.mulR .r11, .movRR .r11 .rdx] m3 = some m5 by
-      simp [execPlain, start.r11, start.rax, m5, high, fl, MachState.setReg]]
-  exact ran
+  have bodyKeeps : ([Instr.mulR .r11, .movRR .r11 .rdx]).all keepsRsp = true := by
+    simp [keepsRsp]
+  have bodyRan : run [.mulR .r11, .movRR .r11 .rdx] afterStart = some afterMul := by
+    simp [execPlain, started.r11, started.rax, afterMul, high, fl, MachState.setReg]
+  exact ⟨afterMul, {
+    ran := straight_of_run bodyKeeps bodyRan
+    bracket := started.bracket.advance stepWrites
+    r11 := by simp [afterMul, high, BinOp.eval, MachState.setReg]
+  }⟩
+
+/-- **The pattern of the high word of a product** puts Lin's value in `site.dst`, giving back `rax`
+and `rdx`. -/
+public theorem bin_mulhu (site : PatSite) (inputs : BinInputs) (ready : WideReady site)
+    (operands : BinOperands site inputs) :
+    BinDoneSite site
+      (selectMulHi site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
+      (BinOp.mulhu.eval inputs.lhsVal inputs.rhsVal) := by
+  -- Stage 1: save live wide registers and load operands into `rax` and `r11`
+  obtain ⟨afterStart, startOut⟩ := wide_start site inputs ready operands
+  have startKeeps :
+      (wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs)
+        (site.ctx.src inputs.rhs)).all keepsRsp = true := by
+    simp [wideStart, keepsRsp, moveTo_keepsRsp]
+  have startStraight := straight_of_run startKeeps startOut.ran
+  -- Stage 2: compute `mul r11; mov r11, rdx`
+  obtain ⟨afterMul, mulOut⟩ := mulhu_body_runs startOut.started
+  -- Stage 3: restore kept wide registers and move the high word from `r11` into `site.dst`
+  obtain ⟨final, finishOut⟩ := wide_finish_runs ready mulOut.bracket mulOut.r11
+  -- Stage 4: compose the three straight-line stages into a block run
+  have codeEq :
+      selectMulHi site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) =
+        wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) ++
+          ([.mulR .r11, .movRR .r11 .rdx] ++ wideTail site) := by
+    simp [selectMulHi, wideTail, List.append_assoc]
+  have fullStraight :
+      target.Straight
+        (selectMulHi site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
+        site.state final := by
+    rw [codeEq]
+    exact startStraight.append (mulOut.ran.append finishOut.ran)
+  exact ⟨final, {
+    block := BlockRuns.ofStraight fullStraight (spIn_base ready.body.sp)
+    sp := fullStraight.sp.trans ready.body.sp
+    valueHeld := finishOut.valueHeld
+    patDone := finishOut.patDone
+  }⟩
 
 end Millipede.X64.Sel

@@ -388,6 +388,245 @@ public theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {env : t.Env}
         rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
         SpWithin.append_keeps laws hin hfirst hinner hwithin⟩
 
+/-! ## Block runs and conditional skips -/
+
+section BlockCombinators
+
+-- the target whose instruction lists are run
+variable {t : SelTarget}
+
+/-- One step of `stepCode` followed by a run, with the step count and endpoints implicit. -/
+public theorem CodeStepsIn.cons {code : List t.Instr} {low high steps pc nextPc pc' : Nat}
+    {state nextState state' : t.State} (bound : t.SpIn low high state)
+    (stepped : t.stepCode code pc state = some { pc := nextPc, state := nextState })
+    (rest : t.CodeStepsIn code low high steps nextPc nextState pc' state') :
+    t.CodeStepsIn code low high (steps + 1) pc state pc' state' :=
+  .step steps pc state { pc := nextPc, state := nextState } pc' state' bound stepped rest
+
+/-- Every instruction list sits inside itself starting at index `0`. -/
+public theorem PieceAt.self {I : Type} (code : List I) : PieceAt code code 0 := by
+  intro i hi
+  rw [Nat.zero_add]
+  exact List.getElem?_eq_getElem hi
+
+/-- A run without jumps starts with the stack pointer in bounds. -/
+public theorem RunsIn.first {low high : Nat} {piece : List t.Instr} {state final : t.State}
+    (run : t.RunsIn low high piece state final) : t.SpIn low high state := by
+  cases run with
+  | nil _ bound => exact bound
+  | cons _ rest _ mid _ bound _ _ _ => exact bound
+
+/-- Every instruction in a straight-line run is plain, so the piece defines no labels. -/
+public theorem Straight.noLabels {piece : List t.Instr} {state final : t.State}
+    (run : t.Straight piece state final) : t.NoLabels piece := by
+  induction run with
+  | nil =>
+    intro instr hi
+    cases hi
+  | cons instr rest _ _ _ plain _ _ _ ih =>
+    intro item mem l hctl
+    rcases List.mem_cons.mp mem with rfl | memRest
+    · rw [plain] at hctl
+      cases hctl
+    · exact ih item memRest l hctl
+
+/-- Finding a label in `first` finds it at the same index in `first ++ second`. -/
+private theorem labelIndex_append_left {first second : List t.Instr} {l k : Nat}
+    (found : t.labelIndex first l = some k) :
+    t.labelIndex (first ++ second) l = some k := by
+  unfold labelIndex at found ⊢
+  rw [List.findIdx?_append, found]
+  rfl
+
+/-- Finding a label in `second` shifts its index by `first.length` when `first` has no labels. -/
+private theorem labelIndex_append_right {first second : List t.Instr} {l k : Nat}
+    (noLabels : t.NoLabels first) (found : t.labelIndex second l = some k) :
+    t.labelIndex (first ++ second) l = some (first.length + k) := by
+  unfold labelIndex at found ⊢
+  rw [List.findIdx?_append, List.findIdx?_eq_none_iff.mpr, found]
+  · simp [Nat.add_comm]
+  · intro instr hi
+    cases hctl : t.ctl instr with
+    | label l' => exact absurd hctl (noLabels instr hi l')
+    | plain | jump _ | branch _ _ | stop => rfl
+
+/-- A block of instructions `code` runs on its own from index `0` to `code.length` in at most
+`code.length` steps of `stepCode`, with the stack pointer in `[low, high]` before every step. -/
+@[expose] public def BlockRuns (t : SelTarget) (low high : Nat) (code : List t.Instr)
+    (state final : t.State) : Prop :=
+  ∃ steps, steps ≤ code.length ∧ t.CodeStepsIn code low high steps 0 state code.length final
+
+/-- A straight-line run of `code` is a block run when the starting stack pointer is in bounds. -/
+public theorem BlockRuns.ofStraight {low high : Nat} {code : List t.Instr} {state final : t.State}
+    (run : t.Straight code state final) (bound : t.SpIn low high state) :
+    t.BlockRuns low high code state final := by
+  have steps := run.codeSteps (PieceAt.self code) bound
+  rw [Nat.zero_add] at steps
+  exact ⟨code.length, Nat.le_refl _, steps⟩
+
+/-- Prepending straight-line code to a block run yields a block run of their concatenation. -/
+public theorem BlockRuns.prependStraight {low high : Nat} {pre body : List t.Instr}
+    {state mid final : t.State} (rest : t.BlockRuns low high body mid final)
+    (first : t.Straight pre state mid) (bound : t.SpIn low high state) :
+    t.BlockRuns low high (pre ++ body) state final := by
+  obtain ⟨restSteps, restLe, restRun⟩ := rest
+  obtain ⟨atPre, atBody⟩ := PieceAt.append (PieceAt.self (pre ++ body))
+  rw [Nat.zero_add] at atBody
+  have firstRun := first.codeSteps atPre bound
+  rw [Nat.zero_add] at firstRun
+  have labels : ∀ l k, t.labelIndex body l = some k →
+      t.labelIndex (pre ++ body) l = some (pre.length + k) :=
+    fun _ _ hk => labelIndex_append_right first.noLabels hk
+  have lifted := restRun.lift atBody labels
+  rw [Nat.add_zero] at lifted
+  have joined := firstRun.trans lifted
+  rw [← List.length_append] at joined
+  have stepBound : restSteps + pre.length ≤ (pre ++ body).length := by
+    simp only [List.length_append]
+    omega
+  exact ⟨restSteps + pre.length, stepBound, joined⟩
+
+/-- Appending straight-line code to a block run yields a block run of their concatenation. -/
+public theorem BlockRuns.appendStraight {low high : Nat} {body tail : List t.Instr}
+    {state mid final : t.State} (first : t.BlockRuns low high body state mid)
+    (second : t.Straight tail mid final) (bound : t.SpIn low high mid) :
+    t.BlockRuns low high (body ++ tail) state final := by
+  obtain ⟨firstSteps, firstLe, firstRun⟩ := first
+  obtain ⟨atBody, atTail⟩ := PieceAt.append (PieceAt.self (body ++ tail))
+  rw [Nat.zero_add] at atTail
+  have labels : ∀ l k, t.labelIndex body l = some k →
+      t.labelIndex (body ++ tail) l = some (0 + k) := by
+    intro l k hk
+    rw [Nat.zero_add]
+    exact labelIndex_append_left hk
+  have lifted := firstRun.lift atBody labels
+  rw [Nat.zero_add, Nat.zero_add] at lifted
+  have secondRun := second.codeSteps atTail bound
+  have joined := lifted.trans secondRun
+  rw [← List.length_append] at joined
+  have stepBound : tail.length + firstSteps ≤ (body ++ tail).length := by
+    simp only [List.length_append]
+    omega
+  exact ⟨tail.length + firstSteps, stepBound, joined⟩
+
+/-- A forward conditional skip block `[branch] ++ body ++ [target]`: when `holds` evaluates to
+`true`, control jumps directly to `target` and exits the block; otherwise control falls through
+`body` and steps past `target`. This is data. -/
+public structure SkipIf (t : SelTarget) where
+  /-- the conditional branch instruction at the start of the block -/
+  branch : t.Instr
+  /-- the condition predicate tested by `branch` -/
+  holds : t.State → Option Bool
+  /-- the skipped body executed on fallthrough -/
+  body : List t.Instr
+  /-- the closing label instruction -/
+  target : t.Instr
+  /-- the label number that `branch` jumps to and `target` defines -/
+  label : Nat
+
+/-- The instruction list of a conditional skip block. -/
+@[expose] public def SkipIf.code (skip : SkipIf t) : List t.Instr :=
+  [skip.branch] ++ skip.body ++ [skip.target]
+
+/-- A conditional skip block is well-formed when its head branches on `skip.holds` to `skip.label`,
+its body defines no labels, and its tail defines `skip.label`. This is proof-only evidence. -/
+public structure SkipIf.WellFormed (skip : SkipIf t) : Prop where
+  /-- the head instruction branches on `skip.holds` to `skip.label` -/
+  branchCtl : t.ctl skip.branch = .branch skip.holds skip.label
+  /-- the skipped body defines no labels -/
+  bodyNoLabels : t.NoLabels skip.body
+  /-- the closing instruction defines `skip.label` -/
+  targetCtl : t.ctl skip.target = .label skip.label
+
+/-- In a well-formed conditional skip, `labelIndex` finds `skip.target` right after `skip.body`. -/
+private theorem SkipIf.labelIndex_eq (skip : SkipIf t) (wf : skip.WellFormed) :
+    t.labelIndex skip.code skip.label = some (1 + skip.body.length) := by
+  have noLabelsPre : t.NoLabels ([skip.branch] ++ skip.body) := by
+    intro instr mem l hctl
+    rcases List.mem_append.mp mem with headMem | bodyMem
+    · obtain rfl := List.mem_singleton.mp headMem
+      rw [wf.branchCtl] at hctl
+      cases hctl
+    · exact wf.bodyNoLabels instr bodyMem l hctl
+  have targetIdx : t.labelIndex [skip.target] skip.label = some 0 := by
+    unfold labelIndex
+    simp [wf.targetCtl]
+  have found := labelIndex_append_right noLabelsPre targetIdx
+  have idxEq : ([skip.branch] ++ skip.body).length + 0 = 1 + skip.body.length := by
+    simp
+    omega
+  rw [idxEq] at found
+  exact found
+
+/-- Stepping at the closing label of a well-formed conditional skip advances to `skip.code.length`
+without changing the state. -/
+private theorem SkipIf.step_target (skip : SkipIf t) (wf : skip.WellFormed) (state : t.State) :
+    t.stepCode skip.code (1 + skip.body.length) state =
+      some { pc := skip.code.length, state } := by
+  have atTarget : skip.code[1 + skip.body.length]? = some skip.target := by
+    have parts := PieceAt.append (PieceAt.self skip.code)
+    have get := parts.2 0 (by simp)
+    have idxEq : 0 + ([skip.branch] ++ skip.body).length + 0 = 1 + skip.body.length := by
+      simp
+      omega
+    rw [idxEq] at get
+    simpa using get
+  have lenEq : 1 + skip.body.length + 1 = skip.code.length := by
+    simp [SkipIf.code]
+    omega
+  unfold stepCode
+  simp only [atTarget, wf.targetCtl, lenEq]
+
+/-- When the branch condition holds, a well-formed conditional skip jumps over its body and leaves
+the state unchanged. -/
+public theorem SkipIf.run_taken {low high : Nat} {state : t.State} (skip : SkipIf t)
+    (wf : skip.WellFormed) (taken : skip.holds state = some true)
+    (bound : t.SpIn low high state) :
+    t.BlockRuns low high skip.code state state := by
+  -- Step 1: the branch takes the jump directly to the closing label
+  have atBranch : skip.code[0]? = some skip.branch := by
+    simp [SkipIf.code]
+  have stepBranch :
+      t.stepCode skip.code 0 state = some { pc := 1 + skip.body.length, state } := by
+    unfold stepCode
+    simp only [atBranch, wf.branchCtl, taken, Option.bind_some, ↓reduceIte, skip.labelIndex_eq wf,
+      Option.map_some]
+  -- Step 2: the closing label advances past the end of the block
+  have stepEnd := CodeStepsIn.cons bound (skip.step_target wf state) (.refl _ _)
+  have ran := CodeStepsIn.cons bound stepBranch stepEnd
+  have stepBound : 2 ≤ skip.code.length := by
+    simp [SkipIf.code]
+  exact ⟨2, stepBound, ran⟩
+
+/-- When the branch condition fails, a well-formed conditional skip falls through its body and
+steps past its closing label. -/
+public theorem SkipIf.run_fallthrough {low high : Nat} {state final : t.State} (skip : SkipIf t)
+    (wf : skip.WellFormed) (notTaken : skip.holds state = some false)
+    (bodyRun : t.RunsIn low high skip.body state final) :
+    t.BlockRuns low high skip.code state final := by
+  -- Step 1: the branch falls through to index 1
+  have atBranch : skip.code[0]? = some skip.branch := by
+    simp [SkipIf.code]
+  have stepBranch : t.stepCode skip.code 0 state = some { pc := 1, state } := by
+    unfold stepCode
+    simp only [atBranch, wf.branchCtl, notTaken, Option.bind_some, Bool.false_eq_true, ↓reduceIte]
+  -- Step 2: the body runs from index 1 to `1 + skip.body.length`
+  have atBody : PieceAt skip.code skip.body 1 := by
+    obtain ⟨atHeadBody, _⟩ := PieceAt.append (PieceAt.self skip.code)
+    obtain ⟨_, atBody⟩ := PieceAt.append atHeadBody
+    simpa [List.length_cons, List.length_nil] using atBody
+  have bodySteps := bodyRun.codeSteps atBody
+  -- Step 3: the closing label advances past the end of the block
+  have stepEnd := CodeStepsIn.cons bodyRun.last (skip.step_target wf final) (.refl _ _)
+  have tailRan := bodySteps.trans stepEnd
+  have ran := CodeStepsIn.cons bodyRun.first stepBranch tailRan
+  have stepBound : 1 + skip.body.length + 1 ≤ skip.code.length := by
+    simp [SkipIf.code]
+    omega
+  exact ⟨1 + skip.body.length + 1, stepBound, ran⟩
+
+end BlockCombinators
+
 end SelTarget
 
 end Millipede.Backend
