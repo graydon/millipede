@@ -237,14 +237,16 @@ private theorem parseAfterInit_eq {hdr : InitHeader} {rest : List (Instr Nat)} {
   unfold parseAfterInit at h
   split at h <;> (try simp at h)
   all_goals
-    obtain ⟨hcond, hex⟩ := h
-    obtain ⟨b, hp, hlp⟩ := hex
+    have hcond := h.1
+    obtain ⟨b, hp, hlp⟩ := h.2
     subst hlp
     obtain ⟨hsplit, tail, rfl⟩ := splitLoopEnd_eq hp
     refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl, tail, rfl⟩
     simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, InitHeader.boundOp, hcond, hsplit,
       List.append_assoc]
 
+/-- A successful `parseLoop` splits `code` into `lp.toInstrs` followed by a suffix starting at
+`lp.lExit`. -/
 public theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) :
     code = lp.toInstrs ++ post ∧ ∃ tail, post = .label lp.lExit :: tail := by
@@ -264,6 +266,7 @@ public theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (
     simpa [Loop.toInstrs, Loop.initInstrs, InitHeader.boundOp, out.boundEq, out.counterEq, out.loEq,
       out.hiEq, List.append_assoc] using out.codeEq
 
+/-- A parsed loop consumes at least one instruction, so `post` is strictly shorter than `code`. -/
 public theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) : post.length < code.length := by
   obtain ⟨rfl, _⟩ := parseLoop_eq h
@@ -277,7 +280,7 @@ public theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post :
 public def guardRegs (lp : Loop) : List Nat :=
   [lp.test] ++ lp.bound.toList
 
-/-- All slots owned by `lp` (the counter plus its guard slots). -/
+/-- All slots owned by `lp`, combining the counter and its guard slots. -/
 @[expose]
 public def scratch (lp : Loop) : List Nat :=
   lp.counter :: guardRegs lp
@@ -347,6 +350,7 @@ public structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop)
   /-- no surrounding instruction jumps into the loop guard or body -/
   outerJumps : ∀ i ∈ pre ++ post, ∀ t ∈ jumpTargetsInstr i, t ∉ loopLabels lp ∧ t ∉ labelsOf lp.body
 
+/-- A passing `loopSafeOk` check implies the semantic `LoopSafe` conditions. -/
 public theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
     {post : List (Instr Nat)} (h : loopSafeOk width pre lp post = true) :
     LoopSafe width pre lp post := by
@@ -472,6 +476,7 @@ public def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) :
     | _ => .error "missing counter assignment in unrolled iteration"
 termination_by count - k
 
+/-- A passing `checkUnrollTail` check establishes the inductive `UnrollTail` specification. -/
 public theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)}
     (h : checkUnrollTail lp k count xs = .ok ()) : UnrollTail lp k count xs := by
   unfold checkUnrollTail at h

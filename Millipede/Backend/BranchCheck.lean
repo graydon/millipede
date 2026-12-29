@@ -51,6 +51,7 @@ private def prevAt (prev : Option (Instr Nat)) (code : List (Instr Nat)) : Nat â
   | 0 => prev
   | p + 1 => code[p]?
 
+/-- Advancing `prevAt` past a cons cell records the head instruction as the new predecessor. -/
 private theorem prevAt_cons (prev : Option (Instr Nat)) (instr : Instr Nat)
     (rest : List (Instr Nat)) (pc : Nat) :
     prevAt prev (instr :: rest) (pc + 1) = prevAt (some instr) rest pc := by cases pc <;> rfl

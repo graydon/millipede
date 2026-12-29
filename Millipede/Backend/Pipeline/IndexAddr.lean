@@ -213,66 +213,64 @@ private theorem addrParts_holds (ctx : InvAt L width) {t : L} {base index : Oper
         some (base, index, scale)) :
     ctx.state.vals t =
       base.eval ctx.state.vals + index.eval ctx.state.vals * BitVec.ofNat width (2 ^ scale) := by
-  cases ctx with
-  | mk code state inv noLabel =>
-    dsimp only at parts ⊢
-    unfold addrParts at parts
+  unfold addrParts at parts
+  split at parts
+  · rename_i t' base' u prev1
     split at parts
-    · rename_i t' base' u prev1
+    · rename_i conds
+      obtain ⟨rfl, baseNe, uNe⟩ := conds
+      obtain ⟨q, pc⟩ : ∃ q, ctx.state.pc = q + 1 := by
+        unfold instrBefore at prev1
+        split at prev1
+        · exact ⟨ctx.state.pc - 1, by omega⟩
+        · cases prev1
+      have prev1' : ctx.code[q]? = some (.bin t' .add base' (.loc u)) := by
+        simpa [instrBefore, pc] using prev1
+      have noLabelQ : NoLabelAt ctx.code (q + 1) := by
+        rw [← pc]
+        exact ctx.noLabel
+      have added :=
+        ctx.inv.one q _ pc noLabelQ prev1' t' .add base' (.loc u) rfl baseNe (by simpa using uNe)
+      change ctx.state.vals t' = base'.eval ctx.state.vals + ctx.state.vals u at added
+      have plain :
+        (some (base', Operand.loc u, 0) : Option (Operand L × Operand L × Nat)) =
+            some (base, index, scale) →
+          ctx.state.vals t' =
+            base.eval ctx.state.vals +
+              index.eval ctx.state.vals * BitVec.ofNat width (2 ^ scale) := by
+        intro h
+        cases h
+        rw [added]
+        congr 1
+        simp only [Operand.eval, Nat.pow_zero, BitVec.mul_one]
       split at parts
-      · rename_i conds
-        obtain ⟨rfl, baseNe, uNe⟩ := conds
-        obtain ⟨q, pc⟩ : ∃ q, state.pc = q + 1 := by
-          unfold instrBefore at prev1
-          split at prev1
-          · exact ⟨state.pc - 1, by omega⟩
-          · cases prev1
-        have prev1' : code[q]? = some (.bin t' .add base' (.loc u)) := by
-          simpa [instrBefore, pc] using prev1
-        have noLabelQ : NoLabelAt code (q + 1) := by
-          rw [← pc]
-          exact noLabel
-        have added :=
-          inv.one q _ pc noLabelQ prev1' t' .add base' (.loc u) rfl baseNe (by simpa using uNe)
-        change state.vals t' = base'.eval state.vals + state.vals u at added
-        have plain :
-          (some (base', Operand.loc u, 0) : Option (Operand L × Operand L × Nat)) =
-              some (base, index, scale) →
-            state.vals t' =
-              base.eval state.vals + index.eval state.vals * BitVec.ofNat width (2 ^ scale) := by
-          intro h
-          cases h
-          rw [added]
-          congr 1
-          simp only [Operand.eval, Nat.pow_zero, BitVec.mul_one]
+      · rename_i u' index' m prev2
         split at parts
-        · rename_i u' index' m prev2
-          split at parts
-          · rename_i conds'
-            have hu : u' = u := conds'.1
-            have hpow : m = 2 ^ m.log2 := conds'.2.1
-            have ⟨_, indexU, indexT⟩ := conds'.2.2
-            subst u'
-            cases parts
-            obtain ⟨r, rfl⟩ : ∃ r, q = r + 1 := by
-              unfold instrBefore at prev2
-              split at prev2
-              · exact ⟨q - 1, by omega⟩
-              · cases prev2
-            have prev2' : code[r]? = some (.bin u .mul index (.imm m)) := by
-              simpa [instrBefore, pc] using prev2
-            have product :=
-              inv.two r (by omega)
-                (by
-                  rw [← pc]
-                  exact noLabel)
-            rw [prev2', prev1'] at product
-            rw [added, product u index m t' base (.loc u) rfl rfl (Ne.symm uNe) indexU indexT, ←
-              hpow]
-          · exact plain parts
+        · rename_i conds'
+          have hu : u' = u := by grind
+          have hpow : m = 2 ^ m.log2 := by grind
+          have indexU : index' ≠ .loc u := by grind
+          have indexT : index' ≠ .loc t' := by grind
+          subst u'
+          cases parts
+          obtain ⟨r, rfl⟩ : ∃ r, q = r + 1 := by
+            unfold instrBefore at prev2
+            split at prev2
+            · exact ⟨q - 1, by omega⟩
+            · cases prev2
+          have prev2' : ctx.code[r]? = some (.bin u .mul index (.imm m)) := by
+            simpa [instrBefore, pc] using prev2
+          have product :=
+            ctx.inv.two r (by omega)
+              (by
+                rw [← pc]
+                exact ctx.noLabel)
+          rw [prev2', prev1'] at product
+          rw [added, product u index m t' base (.loc u) rfl rfl (Ne.symm uNe) indexU indexT, ← hpow]
         · exact plain parts
-      · cases parts
+      · exact plain parts
     · cases parts
+  · cases parts
 
 /-- A step of the fused code from a state where `Inv` holds is the old code's step. -/
 private theorem step_fuse (setting : Setting L width) {code : List (Instr L)}

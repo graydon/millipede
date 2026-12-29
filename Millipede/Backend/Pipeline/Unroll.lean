@@ -192,8 +192,8 @@ private theorem agree_after_mov_counter {width : Nat} {lp : Loop} {st1 st2 newSt
     simp [setVal]
   · simp [setVal, hxc, ← hs2.vals x hx, hs1.vals x (by simp [scratch, hxc, hx])]
 
-/-- Data and hypotheses for simulating one instruction outside the loop (`pre` or `post`). This is a
-mix: `oi`, `oldSt`, and `newSt` are data, while the remaining fields are proofs. -/
+/-- Data and hypotheses for simulating one instruction in `pre` or `post` outside the loop. This is
+a mix: `oi`, `oldSt`, and `newSt` are data, while the remaining fields are proofs. -/
 private structure OuterStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
   /-- instruction executed in both codes -/
   oi : Instr Nat
@@ -217,7 +217,7 @@ private structure OuterStep {width : Nat} (env : SimEnv width) (fuel : Nat) wher
       a.pc = oldSt.pc + 1 →
         b.pc = newSt.pc + 1 → Agree width (scratch env.plan.slice.lp) a b → Rel env.plan a b
 
-/-- Simulating one outer instruction (`pre` or `post`) preserves returning `env.out`. -/
+/-- Simulating one outer instruction in `pre` or `post` preserves returning `env.out`. -/
 private theorem step_outer {width : Nat} (env : SimEnv width) {fuel : Nat} (s : OuterStep env fuel)
     (ih : RunIH env fuel) :
     ∃ nf,
@@ -464,7 +464,7 @@ private theorem iter_inner_jump {width : Nat} (plan : UnrollPlan width) (st : It
       simp [List.length_append, Nat.add_assoc], hfnew⟩
 
 /-- Active iteration state strictly inside `plan.slice.lp.body` together with its returning trace.
-This is a mix: `st` is data (with proofs inside), while `innerLt` and `ran` are proofs. -/
+This is a mix: `st` carries data and proofs, while `innerLt` and `ran` are proofs. -/
 private structure IterStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
   /-- current iteration state -/
   st : IterState env.plan
@@ -712,8 +712,8 @@ private theorem rel_sim_post {width : Nat} (env : SimEnv width) {fuel : Nat}
     | zero => simp [runSteps] at hrun
     | succ f => simp [runSteps, Backend.step_none env.setting hnone] at hrun
 
-/-- Whole-loop forward simulation: every returning run from `Rel`-related states returns the same
-value and cost in `env.plan.newCode`. -/
+/-- Every returning run from `Rel`-related states returns the same value and cost in
+`env.plan.newCode`. -/
 private theorem rel_sim {width : Nat} (env : SimEnv width)
     (hTail :
       UnrollTail env.plan.slice.lp 0 (env.plan.slice.lp.hi - env.plan.slice.lp.lo)

@@ -88,6 +88,7 @@ public def execMoves {wordBits : Nat} (store : S → BitVec wordBits) (moves : L
     S → BitVec wordBits :=
   moves.foldl Move.exec store
 
+/-- `Src.reads spot` holds if and only if the source reads location `spot`. -/
 public theorem Src.reads_iff (spot : S) (src : Src S) :
     src.reads spot = true ↔ src = .loc spot := by cases src <;> simp [Src.reads]
 
@@ -132,6 +133,7 @@ public theorem allDistinct_nodup {α : Type} [BEq α] [LawfulBEq α] :
     simp only [allDistinct, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact List.nodup_cons.mpr ⟨by simpa using h.1, allDistinct_nodup h.2⟩
 
+/-- Redirecting a move's source preserves its destination. -/
 @[simp]
 private theorem Move.redirect_dst (old new : S) (move : Move S) :
     (move.redirect old new).dst = move.dst := by
@@ -193,6 +195,8 @@ public theorem parallelMoveGo_succ {temp : S} {fuel : Nat} {first : Move S}
         simp only [Bool.not_eq_true, List.any_eq_false] at noTemp
         exact .inr ⟨tail, { noFree := ‹_›, noReadTemp := noTemp, tail_ok := hgo, seq_eq := rfl }⟩
 
+/-- A move chosen by `pickFree` belongs to `moves`, has a destination unread by any pending move,
+and leaves the remaining moves as `picked.rest`. -/
 public theorem pickFree_spec {moves : List (Move S)} {picked : Picked S}
     (h : pickFree moves = some picked) :
     picked.move ∈ moves ∧
@@ -258,7 +262,6 @@ private theorem movesDone_freeStep {wordBits : Nat} (ctx : MoveStepCtx S wordBit
 /-- Saving `first.dst` into `ctx.temp` and running the redirected tail achieves all moves at
 once. -/
 private theorem movesDone_cycleStep {wordBits : Nat} (ctx : MoveStepCtx S wordBits) {first : Move S}
-    (hHead : ctx.moves.head? = some first)
     (noReadTemp : ∀ m ∈ ctx.moves, m.src.reads ctx.temp = false)
     (done :
       MovesDone ctx.temp (Move.exec ctx.store { dst := ctx.temp, src := .loc first.dst })
@@ -266,25 +269,18 @@ private theorem movesDone_cycleStep {wordBits : Nat} (ctx : MoveStepCtx S wordBi
         (execMoves (Move.exec ctx.store { dst := ctx.temp, src := .loc first.dst }) ctx.tail)) :
     MovesDone ctx.temp ctx.store ctx.moves
       (execMoves ctx.store ({ dst := ctx.temp, src := .loc first.dst } :: ctx.tail)) := by
-  cases ctx with
-  | mk temp moves tail store =>
-    cases moves with
-    | nil => cases hHead
-    | cons head others =>
-      simp only [List.head?_cons, Option.some.injEq] at hHead
-      subst hHead
-      simp only [execMoves, List.foldl_cons] at done ⊢
-      refine ⟨fun m hm => ?_, fun spot notDst notTemp => ?_⟩
-      · have hDst := done.dsts _ (List.mem_map_of_mem (f := Move.redirect head.dst temp) hm)
-        simp only [Move.redirect] at hDst
-        split at hDst
-        · rename_i reads
-          rw [hDst, (Src.reads_iff _ _).mp reads]
-          simp [Src.eval, Move.exec]
-        · rw [hDst]
-          exact Src.eval_set _ (noReadTemp m hm)
-      · rw [done.others spot (by simpa [Function.comp_def] using notDst) notTemp]
-        simp [Move.exec, notTemp]
+  simp only [execMoves, List.foldl_cons] at done ⊢
+  refine ⟨fun m hm => ?_, fun spot notDst notTemp => ?_⟩
+  · have hDst := done.dsts _ (List.mem_map_of_mem (f := Move.redirect first.dst ctx.temp) hm)
+    simp only [Move.redirect] at hDst
+    split at hDst
+    · rename_i reads
+      rw [hDst, (Src.reads_iff _ _).mp reads]
+      simp [Src.eval, Move.exec]
+    · rw [hDst]
+      exact Src.eval_set _ (noReadTemp m hm)
+  · rw [done.others spot (by simpa [Function.comp_def] using notDst) notTemp]
+    simp [Move.exec, notTemp]
 
 /-- When `parallelMoveGo` orders moves with distinct destinations, none of which is `temp`, into a
 sequence, running the sequence achieves all moves at once. -/
@@ -327,7 +323,7 @@ public theorem parallelMoveGo_correct {wordBits : Nat} (temp : S) :
         parallelMoveGo_correct temp fuel _ tail
           (Move.exec store { dst := temp, src := .loc first.dst })
           (by simpa [Function.comp_def] using distinct) redNoTemp step.tail_ok
-      exact movesDone_cycleStep ⟨temp, first :: others, tail, store⟩ rfl step.noReadTemp done
+      exact movesDone_cycleStep ⟨temp, first :: others, tail, store⟩ step.noReadTemp done
 
 /-- Every spot a move of the sequence reads is in `known` or written by an earlier move. -/
 @[expose]

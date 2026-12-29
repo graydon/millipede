@@ -294,7 +294,7 @@ public structure SameStep {width : Nat} (pair : StepPair width) : Prop where
   /-- both codes hold the same instruction at `pair.state.pc` -/
   atPc : pair.code'[pair.state.pc]? = pair.code[pair.state.pc]?
 
-/-- Build `SameStep` from equal lookups of `instr` in both codes. -/
+/-- Equal instruction lookups and matching label maps establish `SameStep`. -/
 public theorem SameStep.of_gets {width : Nat} {pair : StepPair width} {instr : Instr Nat}
     (labels : ∀ l, findLabel pair.code' l = findLabel pair.code l)
     (hget : pair.code[pair.state.pc]? = some instr)
@@ -341,17 +341,24 @@ public theorem forwardRewrite_get {σ : Type} (stepInstr : σ → Instr Nat → 
     (pos : CodeAt) :
     (forwardRewrite stepInstr s pos.code)[pos.pc]? =
       some (stepInstr (forwardStateAt stepInstr s pos.code pos.pc) pos.instr).1 := by
-  cases pos with
-  | mk code pc instr h =>
-    dsimp only at h ⊢
-    induction code generalizing s pc with
-    | nil => simp at h
+  have aux :
+    ∀ (code : List (Instr Nat)) (s : σ) (pc : Nat),
+      code[pc]? = some pos.instr →
+        (forwardRewrite stepInstr s code)[pc]? =
+          some (stepInstr (forwardStateAt stepInstr s code pc) pos.instr).1 := by
+    intro code
+    induction code with
+    | nil =>
+      intro _ _ h
+      simp at h
     | cons hd rest ih =>
+      intro s pc h
       cases pc with
       | zero =>
         cases h
         rfl
       | succ pc => exact ih (stepInstr s hd).2 pc h
+  exact aux pos.code s pos.pc pos.atPc
 
 /-- When `stepInstr` preserves `labelOf`, `forwardRewrite` preserves the label sequence. -/
 public theorem forwardRewrite_labels {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
@@ -365,17 +372,24 @@ public theorem forwardStateAt_succ {σ : Type} (stepInstr : σ → Instr Nat →
     (pos : CodeAt) :
     forwardStateAt stepInstr s pos.code (pos.pc + 1) =
       (stepInstr (forwardStateAt stepInstr s pos.code pos.pc) pos.instr).2 := by
-  cases pos with
-  | mk code pc instr h =>
-    dsimp only at h ⊢
-    induction code generalizing s pc with
-    | nil => simp at h
+  have aux :
+    ∀ (code : List (Instr Nat)) (s : σ) (pc : Nat),
+      code[pc]? = some pos.instr →
+        forwardStateAt stepInstr s code (pc + 1) =
+          (stepInstr (forwardStateAt stepInstr s code pc) pos.instr).2 := by
+    intro code
+    induction code with
+    | nil =>
+      intro _ _ h
+      simp at h
     | cons hd rest ih =>
+      intro s pc h
       cases pc with
       | zero =>
         cases h
         cases rest <;> rfl
       | succ pc => exact ih (stepInstr s hd).2 pc h
+  exact aux pos.code s pos.pc pos.atPc
 
 /-- Applying `stepInstr` to `forwardActiveState` agrees with `forwardStateAt` whenever labels
 reset the state to `empty`. -/
@@ -383,12 +397,11 @@ public theorem forwardActiveState_step {σ : Type} (pass : ForwardPass σ)
     (hlab : ∀ s l, pass.stepInstr s (.label l) = (.label l, pass.empty)) (pos : CodeAt) :
     pass.stepInstr (forwardActiveState pass.empty pass.stepInstr pos.code pos.pc) pos.instr =
       pass.stepInstr (forwardStateAt pass.stepInstr pass.empty pos.code pos.pc) pos.instr := by
-  cases pos with
-  | mk code pc instr h =>
-    cases instr <;> simp only [forwardActiveState, h] <;>
-      first
-      | rfl
-      | simp [hlab]
+  have h := pos.atPc
+  cases hI : pos.instr <;> simp only [forwardActiveState, h, hI] <;>
+    first
+    | rfl
+    | simp [hlab]
 
 /-- Moving to either a label or the fallthrough instruction preserves `sim.Hold` on
 `forwardActiveState`. -/
@@ -559,59 +572,63 @@ private theorem step_noncall_jump {width : Nat} {code : List (Instr Nat)}
 public theorem step_noncall_vals {width : Nat} (run : StepRun width)
     (notCall : ∀ sym args dsts cCall, run.instr ≠ .call sym args dsts cCall) {x : Nat}
     (hx : x ∉ defsOf run.instr) : run.next.vals x = run.state.vals x := by
-  cases run with
-  | mk setting code state next instr hi
-    h =>
-    dsimp only at notCall hx hi h ⊢
-    cases instr
-    case call sym args dsts cCall => exact absurd rfl (notCall sym args dsts cCall)
-    case mov d _ =>
-      exact step_noncall_set1 ((step_mov setting hi).symm.trans h) (by simpa [defsOf] using hx)
-    case bin d op lhs rhs =>
-      exact step_noncall_set1 ((step_bin setting hi).symm.trans h) (by simpa [defsOf] using hx)
-    case frameAddr d _ =>
-      exact
-        step_noncall_set1 ((step_frameAddr setting hi).symm.trans h) (by simpa [defsOf] using hx)
-    case load d w addr off | loadIdx d w base idx sc
-      off =>
-      first
-      | rw [step_load setting hi] at h
-      | rw [step_loadIdx setting hi] at h
-      obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-      exact step_noncall_set1 (congrArg some h) (by simpa [defsOf] using hx)
-    case store w addr off src | storeIdx w base idx sc off
-      src =>
-      first
-      | rw [step_store setting hi] at h
-      | rw [step_storeIdx setting hi] at h
-      obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-      cases h
-      rfl
-    case syscall _ _ =>
-      rw [step_syscall setting hi] at h
-      obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
-      cases h
-      exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
-    case label _ | tick
-      _ =>
-      first
-      | rw [step_label setting hi] at h
-      | rw [step_tick setting hi] at h
-      cases h
-      rfl
-    case jmp l => rw [step_noncall_jump ((step_jmp setting hi).symm.trans h)]
-    case jnz _ l | jcmp cmp lhs rhs
-      l =>
-      first
-      | rw [step_jnz setting hi] at h
-      | rw [step_jcmp setting hi] at h
-      split at h
-      · rw [step_noncall_jump h]
-      · cases h
-        rfl
-    case ret _ =>
-      rw [step_ret setting hi] at h
-      cases h
+  have hi := run.atPc
+  have h := run.stepped
+  cases hI : run.instr
+  case call sym args dsts cCall => exact absurd hI (notCall sym args dsts cCall)
+  case mov d _ =>
+    rw [hI] at hi hx
+    exact step_noncall_set1 ((step_mov run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
+  case bin d op lhs rhs =>
+    rw [hI] at hi hx
+    exact step_noncall_set1 ((step_bin run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
+  case frameAddr d _ =>
+    rw [hI] at hi hx
+    exact
+      step_noncall_set1 ((step_frameAddr run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
+  case load d w addr off | loadIdx d w base idx sc
+    off =>
+    rw [hI] at hi hx
+    first
+    | rw [step_load run.setting hi] at h
+    | rw [step_loadIdx run.setting hi] at h
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    exact step_noncall_set1 (congrArg some h) (by simpa [defsOf] using hx)
+  case store w addr off src | storeIdx w base idx sc off
+    src =>
+    rw [hI] at hi
+    first
+    | rw [step_store run.setting hi] at h
+    | rw [step_storeIdx run.setting hi] at h
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj h]
+  case syscall _ _ =>
+    rw [hI] at hi hx
+    rw [step_syscall run.setting hi] at h
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj h]
+    exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
+  case label _ | tick _ =>
+    rw [hI] at hi
+    first
+    | rw [step_label run.setting hi] at h
+    | rw [step_tick run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+  case jmp l =>
+    rw [hI] at hi
+    rw [step_noncall_jump ((step_jmp run.setting hi).symm.trans h)]
+  case jnz _ l | jcmp cmp lhs rhs l =>
+    rw [hI] at hi
+    first
+    | rw [step_jnz run.setting hi] at h
+    | rw [step_jcmp run.setting hi] at h
+    split at h
+    · rw [step_noncall_jump h]
+    · rw [← Config.running.inj (Option.some.inj h)]
+  case ret _ =>
+    rw [hI] at hi
+    rw [step_ret run.setting hi] at h
+    cases h
 
 end Millipede.Backend.Opt

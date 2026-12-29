@@ -64,11 +64,17 @@ private theorem mapM_length_ok {α β ε : Type} {f : α → Except ε β} :
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at ok
     subst ok
     rfl
-  | _ :: _, _, ok => by
-    simp only [List.mapM_cons, bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
-    obtain ⟨_, _, hRest⟩ := ok
-    obtain ⟨_, restOk, rfl⟩ := hRest
-    simp [mapM_length_ok restOk]
+  | head :: tail, _, ok => by
+    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at ok
+    cases hHead : f head with
+    | error _ => simp [hHead] at ok
+    | ok _ =>
+      cases hTail : tail.mapM f with
+      | error _ => simp [hHead, hTail] at ok
+      | ok _ =>
+        simp only [hHead, hTail, Except.ok.injEq] at ok
+        subst ok
+        simp [mapM_length_ok hTail]
 
 /-- When `callServices` succeeds with `os.serviceCalls` equal to `some table`, it keeps the
 module name, maps `callServiceFn table` over `mod.fns`, keeps the function count and relates each
@@ -163,6 +169,17 @@ private theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {
   cases found''
   exact ⟨fn.code[pc], List.getElem?_eq_getElem lt, stepOk⟩
 
+/-- Witness data for a lowered `syscall` produced by `callService`. This is data. -/
+private structure CallServiceData where
+  /-- Linux system-call number -/
+  number : Nat
+  /-- service symbol looked up in `table` -/
+  symbol : String
+  /-- system-call argument operands -/
+  args : List (Operand Nat)
+  /-- destination slot receiving the result -/
+  dst : Nat
+
 /-- Evidence that `callService` lowered a constant-number `syscall` into a `call` of a service
 symbol from `table`. This is proof-only evidence. -/
 public structure CallServiceRewrite (table : List (Nat × String)) (instr instr' : Instr Nat)
@@ -176,12 +193,10 @@ public structure CallServiceRewrite (table : List (Nat × String)) (instr instr'
   /-- the lowered instruction is a `call` of `symbol` -/
   dstEq : instr' = .call symbol args [dst]
 
-/-- Any instruction accepted by `callService` is either a constant-number `syscall` of the
-expected arity turned into a `call` of the symbol in `table`, or a non-`syscall` instruction
-kept unchanged. -/
-public theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
+/-- Bundled witness form of `callService_ok` for internal callers in this module. -/
+private theorem callService_match {table : List (Nat × String)} {instr instr' : Instr Nat}
     (ok : callService table instr = .ok instr') :
-    (∃ number symbol args dst, CallServiceRewrite table instr instr' number symbol args dst) ∨
+    (∃ d : CallServiceData, CallServiceRewrite table instr instr' d.number d.symbol d.args d.dst) ∨
       ((∀ args dst, instr ≠ .syscall args dst) ∧ instr' = instr) := by
   cases instr with
   | syscall args dst =>
@@ -198,7 +213,7 @@ public theorem callService_ok {table : List (Nat × String)} {instr instr' : Ins
           simp only [found] at ok
           split at ok
           · simp only [pure, Except.pure, Except.ok.injEq] at ok
-            exact Or.inl ⟨number, symbol, rest, dst, ⟨rfl, found, by assumption, ok.symm⟩⟩
+            exact Or.inl ⟨⟨number, symbol, rest, dst⟩, ⟨rfl, found, by assumption, ok.symm⟩⟩
           · cases ok
   | mov
   | bin
@@ -217,6 +232,17 @@ public theorem callService_ok {table : List (Nat × String)} {instr instr' : Ins
     simp only [callService, pure, Except.pure, Except.ok.injEq] at ok
     exact Or.inr ⟨(fun _ _ h => by cases h), ok.symm⟩
 
+/-- Any instruction accepted by `callService` is either a constant-number `syscall` of the
+expected arity turned into a `call` of the symbol in `table`, or a non-`syscall` instruction
+kept unchanged. -/
+public theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
+    (ok : callService table instr = .ok instr') :
+    (∃ number symbol args dst, CallServiceRewrite table instr instr' number symbol args dst) ∨
+      ((∀ args dst, instr ≠ .syscall args dst) ∧ instr' = instr) := by
+  rcases callService_match ok with ⟨d, hRew⟩ | hKeep
+  · exact Or.inl ⟨d.number, d.symbol, d.args, d.dst, hRew⟩
+  · exact Or.inr hKeep
+
 /-- `callServiceFn` keeps the label sequence of the function's code. -/
 private theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn.code.map labelOf = fn'.code.map labelOf := by
@@ -230,7 +256,7 @@ private theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Li
     simp [List.getElem?_eq_none hGe]
   | some instr =>
     obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? ok found
-    rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+    rcases callService_match stepOk with ⟨_, hRew⟩ | ⟨_, rfl⟩
     · rw [found', hRew.srcEq, hRew.dstEq]
       simp [labelOf]
     · simp [found', labelOf]
@@ -252,12 +278,12 @@ private theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Li
   falls pc instr' found' free target succ valid := by
     obtain ⟨instr, found, stepOk⟩ := callServiceFn_code_getElem?_rev ok found'
     have chargeEq : instr'.charge = instr.charge := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+      rcases callService_match stepOk with ⟨_, hRew⟩ | ⟨_, rfl⟩
       · rw [hRew.srcEq, hRew.dstEq]
         rfl
       · rfl
     have succEq : instr'.succs fn'.code pc = instr.succs fn.code pc := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+      rcases callService_match stepOk with ⟨_, hRew⟩ | ⟨_, rfl⟩
       · rw [hRew.srcEq, hRew.dstEq]
         rfl
       · cases instr' <;> simp [Instr.succs, callServiceFn_findLabel ok]
@@ -349,6 +375,20 @@ private theorem noClobber_vals {wordBits : Nat} {st : Setting Nat wordBits}
   funext slot
   simp [keeps slot]
 
+/-- A key-value pair found by `List.lookup` belongs to the service table. -/
+private theorem mem_of_lookup_eq_some {table : List (Nat × String)} {number : Nat} {symbol : String}
+    (h : table.lookup number = some symbol) : (number, symbol) ∈ table := by
+  induction table with
+  | nil => cases h
+  | cons hd tl ih =>
+    simp only [List.lookup] at h
+    split at h
+    · rename_i heq
+      cases h
+      rw [beq_iff_eq.mp heq]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
 /-- One step of `sim.fn` under `sim.src` is matched by one step of `sim.fn'` under `sim.dst`
 when any executed syscall satisfies `sim.Allowed`. -/
 private theorem step_callService {wordBits : Nat} (sim : ServiceLowerSim wordBits)
@@ -368,24 +408,22 @@ private theorem step_callService {wordBits : Nat} (sim : ServiceLowerSim wordBit
     cases hstep
   | some instr =>
     obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? sim.ok found
-    rcases callService_ok stepOk with ⟨number, symbol, args, dstLoc, hRew⟩ | ⟨notSyscall, rfl⟩
-    · -- A system call lowered to a call of `symbol`.
+    rcases callService_match stepOk with ⟨d, hRew⟩ | ⟨notSyscall, rfl⟩
+    · -- A system call lowered to a call of `d.symbol`.
       rw [hRew.srcEq] at found
       rw [hRew.dstEq] at found'
       rw [step_syscall sim.src found] at hstep
       obtain ⟨outcome, perf, rest⟩ := Option.bind_eq_some_iff.mp hstep
       have perf' :
         sim.src.syscalls.perform sim.src.oracle state.world state.mem
-            (BitVec.ofNat wordBits number :: Operand.evalList state.vals args) =
+            (BitVec.ofNat wordBits d.number :: Operand.evalList state.vals d.args) =
           some outcome := by
         simpa [Operand.evalList, Operand.eval] using perf
-      obtain ⟨_, _, hRest⟩ := List.lookup_eq_some_iff.mp hRew.lookup
-      have memTable : (number, symbol) ∈ sim.table := by
-        rw [hRest.1]
-        exact List.mem_append_right _ List.mem_cons_self
+      have memTable : (d.number, d.symbol) ∈ sim.table := mem_of_lookup_eq_some hRew.lookup
       have callEq :=
-        sim.agree.implements number symbol memTable state.world (Operand.evalList state.vals args)
-          state.mem outcome perf' (stepAllowed number args dstLoc outcome found perf')
+        sim.agree.implements d.number d.symbol memTable state.world
+          (Operand.evalList state.vals d.args) state.mem outcome perf'
+          (stepAllowed d.number d.args d.dst outcome found perf')
       rw [step_call sim.dst found', callEq, noClobber_vals sim.agree.dstKeeps]
       simpa using rest
     · -- Any non-syscall instruction keeps its behaviour.
@@ -459,17 +497,21 @@ private theorem callServiceFn_sound {wordBits : Nat} (sim : ServiceLowerSim word
     (syscallsOk : SyscallsAllowed sim.Allowed sim.src sim.fn run.call run.steps) :
     sim.fn'.run sim.dst run.call.args run.call.mem run.call.world run.steps =
       some (.returned run.out) := by
-  simp only [Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at ran ⊢
-  obtain ⟨entryState, hentry, hInner⟩ := ran
-  obtain ⟨inner, hrun, hleave⟩ := hInner
-  have hentry' :
-    sim.fn'.entry sim.dst run.call.args run.call.mem run.call.world = some entryState := by
-    simpa [Fn.entry, callServiceFn_dataBytes sim.ok, callServiceFn_params sim.ok,
-      sim.agree.dataAddr, sim.agree.junkZero] using hentry
-  exact
-    ⟨entryState, hentry', inner,
-      runSteps_callService sim run.steps entryState inner (syscallsOk entryState hentry) hrun, by
-      simpa [sim.agree.dataAddr, callServiceFn_dataBytes sim.ok] using hleave⟩
+  simp only [Fn.run] at ran ⊢
+  cases hentry : sim.fn.entry sim.src run.call.args run.call.mem run.call.world with
+  | none => simp [hentry] at ran
+  | some entryState =>
+    simp only [hentry, Option.bind_some, Option.map_eq_some_iff] at ran
+    obtain ⟨inner, hrun, hleave⟩ := ran
+    have hentry' :
+      sim.fn'.entry sim.dst run.call.args run.call.mem run.call.world = some entryState := by
+      simpa [Fn.entry, callServiceFn_dataBytes sim.ok, callServiceFn_params sim.ok,
+        sim.agree.dataAddr, sim.agree.junkZero] using hentry
+    rw [hentry', Option.bind_some, Option.map_eq_some_iff]
+    exact
+      ⟨inner,
+        runSteps_callService sim run.steps entryState inner (syscallsOk entryState hentry) hrun, by
+        simpa [sim.agree.dataAddr, callServiceFn_dataBytes sim.ok] using hleave⟩
 
 /-- When `sim.fn` returns `out` under `sim.src` and every step-bounded execution returning `out`
 satisfies `sim.Allowed`, `sim.fn'` returns `out` under `sim.dst` as well. -/

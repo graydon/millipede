@@ -252,6 +252,7 @@ public def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
     if !(loops.any fun (h, b) => hasPureCandidate code h b) then code
     else licmSteps code (liveness code) loops
 
+/-- `applyStep` preserves any reflexive relation preserved by every accepted `checkStep`. -/
 private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat))
     (plan : LoopPlan) : R code (applyStep code plan) := by
@@ -260,6 +261,7 @@ private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Pro
   | ok code' => exact hstep code plan code' ok
   | error _ => exact hrefl code
 
+/-- `licmSteps` preserves any preorder preserved by every accepted `checkStep`. -/
 private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (htrans : ∀ {a b c}, R a b → R b c → R a c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') :
@@ -276,6 +278,7 @@ private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Pro
       · exact
           htrans (applyStep_rel hrefl hstep code plan) (licmSteps_rel hrefl htrans hstep rest _ _)
 
+/-- `licmCode` preserves any preorder preserved by every accepted `checkStep`. -/
 private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
     (htrans : ∀ {a b c}, R a b → R b c → R a c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat)) :

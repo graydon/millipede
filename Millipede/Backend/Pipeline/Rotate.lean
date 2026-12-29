@@ -185,6 +185,7 @@ public def stateAt (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc :
 
 /-! ## Code structure lemmas -/
 
+/-- `stepInstr` preserves `labelOf` on every instruction. -/
 public theorem labelOf_stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) :
     labelOf (stepInstr width st instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr] <;>
@@ -192,23 +193,28 @@ public theorem labelOf_stepInstr (width : Nat) (st : RotState) (instr : Instr Na
     | rfl
     | (split <;> rfl)
 
+/-- `rewriteFrom` preserves the instruction count of `code`. -/
 public theorem rewriteFrom_length (width : Nat) (st : RotState) (code : List (Instr Nat)) :
     (rewriteFrom width st code).length = code.length :=
   Opt.forwardRewrite_length (stepInstr width) st code
 
+/-- Each entry of `rewriteFrom` is the instruction rewritten at `stateAt`. -/
 public theorem rewriteFrom_get (width : Nat) (st : RotState) (pos : Opt.CodeAt) :
     (rewriteFrom width st pos.code)[pos.pc]? =
       some (stepInstr width (stateAt width st pos.code pos.pc) pos.instr).1 :=
   Opt.forwardRewrite_get (stepInstr width) st pos
 
+/-- `rewriteFrom` preserves the label map of `code`. -/
 public theorem rewriteFrom_labels (width : Nat) (st : RotState) (code : List (Instr Nat)) :
     (rewriteFrom width st code).map labelOf = code.map labelOf :=
   Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) st code
 
+/-- `rewriteFrom` preserves `findLabel` for every label. -/
 public theorem rewriteFrom_findLabel (width : Nat) (st : RotState) (code : List (Instr Nat))
     (l : Nat) : findLabel (rewriteFrom width st code) l = findLabel code l :=
   findLabel_congr (rewriteFrom_labels width st code) l
 
+/-- `stateAt` advances across one instruction using `stepInstr`. -/
 public theorem stateAt_succ (width : Nat) (st : RotState) (pos : Opt.CodeAt) :
     stateAt width st pos.code (pos.pc + 1) =
       (stepInstr width (stateAt width st pos.code pos.pc) pos.instr).2 :=
@@ -575,113 +581,143 @@ private theorem step_stepInstr_bin {width : Nat} (rs : RotStep width) {dst : Nat
     {lhs rhs : Operand Nat} (hInstr : rs.instr = .bin dst op lhs rhs) :
     Opt.StepPreserves (fun s k => RotHold width s.vals k) rs.setting rs.code
       (rewriteFrom width {} rs.code) rs.state (stepInstr width rs.st rs.instr).2 := by
-  cases rs with
-  | mk setting code state st instr hold hget
-    hget' =>
-    dsimp only at hInstr hget hget' ⊢
-    subst hInstr
-    let ctx : RotCtx width := ⟨state.vals, st, hold⟩
-    simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-    cases hrot : matchRot st op lhs rhs with
-    | some p =>
-      simp only [hrot] at hget' ⊢
-      rw [step_bin setting hget, step_bin setting hget', ctx.matchRot_eval hrot]
-      refine ⟨rfl, fun next hnext => ?_⟩
-      cases hnext
-      exact
-        .inr
-          ⟨rfl, by
-            simpa only [ctx, ↓reduceIte] using
-              ctx.pushU32
-                ⟨dst,
-                  BinOp.rol32.eval (Operand.eval state.vals (.loc p.1))
-                    (Operand.eval state.vals (.imm p.2)),
-                  true⟩
-                fun _ =>
-                ctx.binIsU32_lt (by rfl : binIsU32 width st .rol32 (.loc p.1) (.imm p.2) = true)⟩
-    | none =>
-      simp only [hrot] at hget' ⊢
-      rw [step_bin setting hget, step_bin setting hget']
-      refine ⟨rfl, fun next hnext => ?_⟩
-      cases hnext
-      have hk :=
-        ctx.pushU32
-          ⟨dst, op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs),
-            binIsU32 width st op lhs rhs⟩
-          ctx.binIsU32_lt
-      refine .inr ⟨rfl, hk.w32, by simpa using hk.u32, fun p hp => ?_⟩
-      dsimp only at hp
-      cases hb : binExpr st dst op lhs rhs <;> simp only [hb] at hp
-      · exact hk.exprs p hp
-      · rcases List.mem_cons.mp hp with rfl | hp'
-        · simpa only [setVal, ↓reduceIte] using ctx.binExpr_holds hb
-        · exact hk.exprs p hp'
+  have hget := rs.atOld
+  have hget' := rs.atNew
+  rw [hInstr] at hget hget' ⊢
+  let ctx : RotCtx width := ⟨rs.state.vals, rs.st, rs.hold⟩
+  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
+  cases hrot : matchRot rs.st op lhs rhs with
+  | some p =>
+    simp only [hrot] at hget' ⊢
+    rw [step_bin rs.setting hget, step_bin rs.setting hget', ctx.matchRot_eval hrot]
+    refine ⟨rfl, fun next hnext => ?_⟩
+    cases hnext
+    exact
+      .inr
+        ⟨rfl, by
+          simpa only [ctx, ↓reduceIte] using
+            ctx.pushU32
+              ⟨dst,
+                BinOp.rol32.eval (Operand.eval rs.state.vals (.loc p.1))
+                  (Operand.eval rs.state.vals (.imm p.2)),
+                true⟩
+              fun _ =>
+              ctx.binIsU32_lt (by rfl : binIsU32 width rs.st .rol32 (.loc p.1) (.imm p.2) = true)⟩
+  | none =>
+    simp only [hrot] at hget' ⊢
+    rw [step_bin rs.setting hget, step_bin rs.setting hget']
+    refine ⟨rfl, fun next hnext => ?_⟩
+    cases hnext
+    have hk :=
+      ctx.pushU32
+        ⟨dst, op.eval (Operand.eval rs.state.vals lhs) (Operand.eval rs.state.vals rhs),
+          binIsU32 width rs.st op lhs rhs⟩
+        ctx.binIsU32_lt
+    refine .inr ⟨rfl, hk.w32, by simpa using hk.u32, fun p hp => ?_⟩
+    dsimp only at hp
+    cases hb : binExpr rs.st dst op lhs rhs <;> simp only [hb] at hp
+    · exact hk.exprs p hp
+    · rcases List.mem_cons.mp hp with rfl | hp'
+      · simpa only [setVal, ↓reduceIte] using ctx.binExpr_holds hb
+      · exact hk.exprs p hp'
+
+/-- Rewriting a `load` or `loadIdx` instruction preserves step behavior and `RotHold`. -/
+private theorem step_stepInstr_load {width : Nat} (rs : RotStep width)
+    (hInstr :
+      match rs.instr with
+      | .load .. | .loadIdx .. => True
+      | _ => False) :
+    Opt.StepPreserves (fun s k => RotHold width s.vals k) rs.setting rs.code
+      (rewriteFrom width {} rs.code) rs.state (stepInstr width rs.st rs.instr).2 := by
+  have hlabels := rewriteFrom_findLabel width {} rs.code
+  have hget := rs.atOld
+  have hget' := rs.atNew
+  let sp : Opt.StepPair width := ⟨rs.setting, rs.code, rewriteFrom width {} rs.code, rs.state⟩
+  let ctx : RotCtx width := ⟨rs.state.vals, rs.st, rs.hold⟩
+  cases hI : rs.instr with
+  | load dst w a o
+  | loadIdx dst w a i sc o =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
+        first
+        | rw [step_load rs.setting hget] at h
+        | rw [step_loadIdx rs.setting hget] at h
+        obtain ⟨wval, hw, h⟩ := Option.map_eq_some_iff.mp h
+        cases h
+        simp only [stepInstr]
+        simpa only [ctx, decide_eq_true_eq] using
+          ctx.pushU32 ⟨dst, wval, decide (w.bytes ≤ 4)⟩ fun hb =>
+            loadWord_u32_of_bytes hw (of_decide_eq_true hb)
+  | _ =>
+    rw [hI] at hInstr
+    exact False.elim hInstr
 
 /-- One instruction rewritten at `rs.st` takes the exact same `step` when `RotHold` holds, and
 either jumps to a label or leaves `RotHold` for the updated `RotState`. -/
 private theorem step_stepInstr {width : Nat} (rs : RotStep width) :
     Opt.StepPreserves (fun s k => RotHold width s.vals k) rs.setting rs.code
       (rewriteFrom width {} rs.code) rs.state (stepInstr width rs.st rs.instr).2 := by
-  cases rs with
-  | mk setting code state st instr hold hget
-    hget' =>
-    have hlabels := rewriteFrom_findLabel width {} code
-    let sp : Opt.StepPair width := ⟨setting, code, rewriteFrom width {} code, state⟩
-    let ctx : RotCtx width := ⟨state.vals, st, hold⟩
-    cases instr with
-    | frameAddr dst _ =>
-      exact
-        Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-          rw [step_frameAddr setting hget] at h
-          cases h
-          exact hold.kill dst _
-    | mov dst src =>
-      simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-      rw [step_mov setting hget, step_mov setting hget']
-      refine ⟨rfl, fun _ h => ?_⟩
-      cases h
-      exact .inr ⟨rfl, ctx.pushU32 ⟨dst, _, u32Op st src⟩ ctx.u32Op_lt⟩
-    | bin dst op lhs rhs =>
-      exact step_stepInstr_bin ⟨setting, code, state, st, _, hold, hget, hget'⟩ rfl
-    | load dst w _ _
-    | loadIdx dst w a i sc o =>
-      exact
-        Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
-          first
-          | rw [step_load setting hget] at h
-          | rw [step_loadIdx setting hget] at h
-          obtain ⟨wval, hw, h⟩ := Option.map_eq_some_iff.mp h
-          cases h
-          simp only [stepInstr]
-          simpa only [ctx, decide_eq_true_eq] using
-            ctx.pushU32 ⟨dst, wval, decide (w.bytes ≤ 4)⟩ fun hb =>
-              loadWord_u32_of_bytes hw (of_decide_eq_true hb)
-    | tick _ =>
-      exact
-        Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
-          rw [step_tick setting hget] at h
-          cases h
-          exact hold
-    | store w a o s
-    | storeIdx w a i sc o s =>
-      exact
-        Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
-          first
-          | rw [step_store setting hget] at h
-          | rw [step_storeIdx setting hget] at h
-          obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-          cases h
-          exact hold
-    | label _
-    | call d f a r
-    | syscall _ _
-    | jmp _
-    | jnz _ _
-    | jcmp c a b l
-    | ret _ =>
-      exact
-        Opt.step_unchanged_empty sp (Opt.SameStep.of_gets hlabels hget hget') fun _ =>
-          RotHold.empty hold.w32 _
+  have hlabels := rewriteFrom_findLabel width {} rs.code
+  have hget := rs.atOld
+  have hget' := rs.atNew
+  let sp : Opt.StepPair width := ⟨rs.setting, rs.code, rewriteFrom width {} rs.code, rs.state⟩
+  let ctx : RotCtx width := ⟨rs.state.vals, rs.st, rs.hold⟩
+  cases hI : rs.instr with
+  | frameAddr dst _ =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
+        rw [step_frameAddr rs.setting hget] at h
+        cases h
+        exact rs.hold.kill dst _
+  | mov dst src =>
+    rw [hI] at hget hget'
+    simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
+    rw [step_mov rs.setting hget, step_mov rs.setting hget']
+    refine ⟨rfl, fun _ h => ?_⟩
+    cases h
+    exact .inr ⟨rfl, ctx.pushU32 ⟨dst, _, u32Op rs.st src⟩ ctx.u32Op_lt⟩
+  | bin dst op lhs rhs =>
+    rw [← hI]
+    exact step_stepInstr_bin rs hI
+  | load dst w a o
+  | loadIdx dst w a i sc o =>
+    rw [← hI]
+    exact
+      step_stepInstr_load rs
+        (by
+          rw [hI]
+          trivial)
+  | tick _ =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
+        rw [step_tick rs.setting hget] at h
+        cases h
+        exact rs.hold
+  | store w a o s
+  | storeIdx w a i sc o s =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun _ _ h => by
+        first
+        | rw [step_store rs.setting hget] at h
+        | rw [step_storeIdx rs.setting hget] at h
+        obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+        cases h
+        exact rs.hold
+  | label _
+  | call d f a r
+  | syscall _ _
+  | jmp _
+  | jnz _ _
+  | jcmp c a b l
+  | ret _ =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_empty sp (Opt.SameStep.of_gets hlabels hget hget') fun _ =>
+        RotHold.empty rs.hold.w32 _
 
 /-- The active `RotState` before `pc`, resetting to empty at any label. -/
 @[expose]

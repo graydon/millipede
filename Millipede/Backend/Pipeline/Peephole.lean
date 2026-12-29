@@ -330,11 +330,13 @@ public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat
 
 /-! ## Forward-pass structure and soundness -/
 
+/-- `emitMov` never emits a label instruction. -/
 private theorem labelOf_emitMov (st : PeepState) (dst : Nat) (src : Operand Nat) :
     labelOf (emitMov st dst src).1 = none := by
   simp only [emitMov]
   split <;> rfl
 
+/-- `stepInstr` preserves `labelOf`. -/
 private theorem labelOf_stepInstr (width : Nat) (st : PeepState) (instr : Instr Nat) :
     labelOf (stepInstr width st instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr]
@@ -351,6 +353,7 @@ private theorem labelOf_stepInstr (width : Nat) (st : PeepState) (instr : Instr 
     · rfl
   all_goals rfl
 
+/-- `rewriteFrom` resolves every label at the same index as `code`. -/
 private theorem rewriteFrom_findLabel (width : Nat) (st : PeepState) (code : List (Instr Nat))
     (l : Nat) : findLabel (rewriteFrom width st code) l = findLabel code l :=
   findLabel_congr (Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) st code) l
@@ -757,68 +760,111 @@ private theorem step_stepInstr_bin {width dst : Nat} {op : BinOp} {lhs rhs : Ope
     rw [simplifyBin_eval ctx.state.vals hsim]
     exact .inr ⟨rfl, hhold⟩
 
+/-- Rewriting a `mov` instruction preserves step behavior and `StateHold`. -/
+private theorem step_stepInstr_mov {width dst : Nat} {src : Operand Nat} (ctx : PeepStepCtx width)
+    (pre : PeepStepPre ctx) (hinstr : ctx.instr = .mov dst src) :
+    Opt.StepPreserves (fun s k => StateHold s.vals k) ctx.setting ctx.code ctx.code' ctx.state
+      (stepInstr width ctx.st ctx.instr).2 := by
+  have hget := pre.hget
+  have hget' := pre.hget'
+  rw [hinstr] at hget hget' ⊢
+  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
+  obtain ⟨hstep, hhold⟩ :=
+    step_emitMov ⟨ctx.setting, ctx.code', ctx.state, ctx.st, dst, src⟩ pre.hold hget'
+  refine ⟨by rw [step_mov ctx.setting hget, hstep], fun next h => ?_⟩
+  rw [step_mov ctx.setting hget] at h
+  cases h
+  exact .inr ⟨rfl, hhold⟩
+
+/-- Rewriting a `store` or `storeIdx` instruction preserves step behavior and `StateHold`. -/
+private theorem step_stepInstr_store {width : Nat} (ctx : PeepStepCtx width) (pre : PeepStepPre ctx)
+    (hKind :
+      match ctx.instr with
+      | .store .. | .storeIdx .. => True
+      | _ => False) :
+    Opt.StepPreserves (fun s k => StateHold s.vals k) ctx.setting ctx.code ctx.code' ctx.state
+      (stepInstr width ctx.st ctx.instr).2 := by
+  let sp : Opt.StepPair width := ⟨ctx.setting, ctx.code, ctx.code', ctx.state⟩
+  have hget := pre.hget
+  have hget' := pre.hget'
+  cases hI : ctx.instr with
+  | store w addr off src
+  | storeIdx w base idx sc off src =>
+    rw [hI] at hget hget'
+    exact
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun next _ h => by
+        first
+        | rw [step_store ctx.setting hget] at h
+        | rw [step_storeIdx ctx.setting hget] at h
+        obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+        cases h
+        exact pre.hold
+  | _ =>
+    rw [hI] at hKind
+    exact False.elim hKind
+
 /-- One forward peephole step preserves execution and maintains `StateHold`. -/
 private theorem step_stepInstr {width : Nat} (ctx : PeepStepCtx width) (pre : PeepStepPre ctx) :
     Opt.StepPreserves (fun s k => StateHold s.vals k) ctx.setting ctx.code ctx.code' ctx.state
       (stepInstr width ctx.st ctx.instr).2 := by
   have hEmpty : ∀ {vals : Nat → Word width}, StateHold vals {} :=
     ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
-  rcases ctx with ⟨setting, code, code', state, st, instr⟩
-  rcases pre with ⟨hold, hlabels, hget, hget'⟩
-  dsimp only at hold hlabels hget hget' ⊢
-  let sp : Opt.StepPair width := ⟨setting, code, code', state⟩
-  cases instr
+  let sp : Opt.StepPair width := ⟨ctx.setting, ctx.code, ctx.code', ctx.state⟩
+  have hget := pre.hget
+  have hget' := pre.hget'
+  cases hI : ctx.instr
   case mov dst src =>
-    simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-    obtain ⟨hstep, hhold⟩ := step_emitMov ⟨setting, code', state, st, dst, src⟩ hold hget'
-    refine ⟨by rw [step_mov setting hget, hstep], fun next h => ?_⟩
-    rw [step_mov setting hget] at h
-    cases h
-    exact .inr ⟨rfl, hhold⟩
+    rw [← hI]
+    exact step_stepInstr_mov ctx pre hI
   case bin dst op lhs rhs =>
-    exact
-      step_stepInstr_bin ⟨setting, code, code', state, st, .bin dst op lhs rhs⟩
-        ⟨hold, hlabels, hget, hget'⟩ rfl
+    rw [← hI]
+    exact step_stepInstr_bin ctx pre hI
   case jnz cond l =>
     cases cond with
     | imm _ =>
-      exact Opt.step_unchanged_empty sp (Opt.SameStep.of_gets hlabels hget hget') fun _ => hEmpty
-    | loc c =>
+      rw [hI] at hget hget'
       exact
-        step_stepInstr_jnz_loc ⟨setting, code, code', state, st, .jnz (.loc c) l⟩
-          ⟨hold, hlabels, hget, hget'⟩ rfl
+        Opt.step_unchanged_empty sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun _ => hEmpty
+    | loc c =>
+      rw [← hI]
+      exact step_stepInstr_jnz_loc ctx pre hI
   case frameAddr dst _ =>
+    rw [hI] at hget hget'
     exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_frameAddr setting hget] at h
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun next _ h => by
+        rw [step_frameAddr ctx.setting hget] at h
         cases h
-        exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
-  case load dst w addr off | loadIdx dst w base idx sc off =>
+        exact ⟨pre.hold.known.kill dst _, pre.hold.cmps.kill dst _⟩
+  case load dst w addr off | loadIdx dst w base idx sc
+    off =>
+    rw [hI] at hget hget'
     exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun next _ h => by
         first
-        | rw [step_load setting hget] at h
-        | rw [step_loadIdx setting hget] at h
+        | rw [step_load ctx.setting hget] at h
+        | rw [step_loadIdx ctx.setting hget] at h
         obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
         cases h
-        exact ⟨hold.known.kill dst _, hold.cmps.kill dst _⟩
+        exact ⟨pre.hold.known.kill dst _, pre.hold.cmps.kill dst _⟩
   case tick _ =>
+    rw [hI] at hget hget'
     exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_tick setting hget] at h
+      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun next _ h => by
+        rw [step_tick ctx.setting hget] at h
         cases h
-        exact hold
-  case store w addr off src | storeIdx w base idx sc off src =>
+        exact pre.hold
+  case store w addr off src | storeIdx w base idx sc off
+    src =>
+    rw [← hI]
     exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        first
-        | rw [step_store setting hget] at h
-        | rw [step_storeIdx setting hget] at h
-        obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-        cases h
-        exact hold
-  case label _ | call sym args dsts cCall | syscall args dst | jmp _ | jcmp cmp a b l | ret _ =>
-    exact Opt.step_unchanged_empty sp (Opt.SameStep.of_gets hlabels hget hget') fun _ => hEmpty
+      step_stepInstr_store ctx pre
+        (by
+          rw [hI]
+          trivial)
+  case label _ | call sym args dsts cCall | syscall args dst | jmp _ | jcmp cmp a b l | ret
+    _ =>
+    rw [hI] at hget hget'
+    exact Opt.step_unchanged_empty sp (Opt.SameStep.of_gets pre.hlabels hget hget') fun _ => hEmpty
 
 /-- Forward simulation bundle for `Peephole.stepInstr`. -/
 private def peepSim (width : Nat) : Opt.ForwardSim width PeepState where
@@ -1188,8 +1234,7 @@ private theorem KeptStepCtx.finish_keep {width : Nat} (ks : KeptStepCtx width) {
               cases h),
             (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩⟩
 
-/-- Helper for `step_deadDefs_kept` covering value-defining straight-line instructions (`mov`,
-`bin`, `frameAddr`, `load`, `loadIdx`). -/
+/-- Helper for `step_deadDefs_kept` covering value-defining straight-line instructions. -/
 private theorem step_deadDefs_defs {width : Nat} (ks : KeptStepCtx width)
     (hkind :
       match ks.instr with
@@ -1587,10 +1632,12 @@ private theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
 
 /-! ## Soundness of `cleanCfg` -/
 
+/-- `invertCmp` negates the boolean outcome of `Cmp.eval`. -/
 private theorem invertCmp_eval {width : Nat} (c : Cmp) (a b : Word width) :
     (invertCmp c).eval a b = !c.eval a b := by
   cases c <;> simp [invertCmp, Cmp.eval, bne, ← decide_not, Nat.not_lt, Nat.not_le]
 
+/-- Executing `d` consecutive no-op instructions advances `pc` by `d` without changing state. -/
 private theorem runSteps_skipNops {width : Nat} (setting : Setting Nat width)
     (code : List (Instr Nat)) (st : State Nat width) :
     ∀ d s,
@@ -1628,6 +1675,7 @@ private theorem runSteps_skipNops {width : Nat} (setting : Setting Nat width)
       all_goals cases hall.1
     | _ => simp [hci] at hall
 
+/-- When `fallThroughTo code start l` holds, `runSteps` advances straight from `start` to `l`. -/
 private theorem fallThroughTo_runs {width : Nat} (setting : Setting Nat width)
     (code : List (Instr Nat)) {start l : Nat} (h : fallThroughTo code start l = true)
     (st : State Nat width) :
@@ -1646,8 +1694,10 @@ private theorem fallThroughTo_runs {width : Nat} (setting : Setting Nat width)
         simpa [Nat.add_sub_of_le h.1] using
           runSteps_skipNops setting code st (q - start) start (by omega) h.2⟩
 
+/-- `invertCmp c` is never equal to `c`. -/
 private theorem invertCmp_ne (c : Cmp) : invertCmp c ≠ c := by cases c <;> decide
 
+/-- Matching instructions at `pc` cannot start an inverted branch-jump pair. -/
 private theorem invertedPair_none_of_same {code code' : List (Instr Nat)} {pc : Nat}
     (hsame : code'[pc]? = code[pc]?) :
     invertedPairTargets code.toArray code'.toArray code' pc = none := by
@@ -1660,6 +1710,7 @@ private theorem invertedPair_none_of_same {code code' : List (Instr Nat)} {pc : 
       simp [Ne.symm (invertCmp_ne cmp)]
   · rfl
 
+/-- `stepMask` preserves `labelOf`. -/
 private theorem labelOf_stepMask (d : Bool) (instr : Instr Nat) :
     labelOf (stepMask d instr).1 = labelOf instr := by
   cases instr <;> simp only [stepMask] <;> try split <;> rfl
@@ -1696,9 +1747,11 @@ private theorem maskDead_keeps {width : Nat} (fn : Fn Nat) :
     · exact .inr ⟨hpc, rfl⟩
     · exact .inl ⟨l', findLabel_get hf⟩
 
+/-- Index `pc` is not the second instruction of an inverted `jcmp`/`jmp` pair. -/
 private def NotSecond (code code' : List (Instr Nat)) (pc : Nat) : Prop :=
   pc = 0 ∨ invertedPairTargets code.toArray code'.toArray code' (pc - 1) = none
 
+/-- Any label target satisfies `NotSecond`. -/
 private theorem notSecond_of_findLabel {code code' : List (Instr Nat)} {l q : Nat}
     (hf : findLabel code l = some q) : NotSecond code code' q := by
   cases q with
@@ -1712,19 +1765,33 @@ private theorem notSecond_of_findLabel {code code' : List (Instr Nat)} {l q : Na
       | simp_all
       | rfl
 
-private theorem runSteps_invertJcmp {width s : Nat} {code code' : List (Instr Nat)}
-    {out : Returned width} {st : State Nat width} (setting : Setting Nat width) :
-    (∀ l, findLabel code' l = findLabel code l) →
-      (∀ m,
-        m < s + 1 →
-          ∀ st',
-            NotSecond code code' st'.pc →
-              runSteps setting code m (.running st') = some (.returned out) →
-              ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out)) →
-      (invertedPairTargets code.toArray code'.toArray code' st.pc).isSome = true →
-      runSteps setting code (s + 1) (.running st) = some (.returned out) →
-      ∃ steps', runSteps setting code' steps' (.running st) = some (.returned out) := by
-  intro hfl ih hp hrun
+/-- Shared simulation context for one step of `runSteps_checkCfg`. This is a mix: `setting`,
+`code`, `code'`, and `out` are data, while `labelsEq` and `ih` are proofs. -/
+private structure CfgSimCtx (width s : Nat) where
+  /-- execution setting shared by original and cleaned code -/
+  setting : Setting Nat width
+  /-- original instruction sequence -/
+  code : List (Instr Nat)
+  /-- cleaned instruction sequence -/
+  code' : List (Instr Nat)
+  /-- expected return value and cost -/
+  out : Returned width
+  /-- both codes resolve every label to the same index -/
+  labelsEq : ∀ l, findLabel code' l = findLabel code l
+  /-- strong induction hypothesis for runs strictly shorter than `s + 1` -/
+  ih :
+    ∀ m,
+      m < s + 1 →
+        ∀ st',
+          NotSecond code code' st'.pc →
+            runSteps setting code m (.running st') = some (.returned out) →
+            ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out)
+
+/-- Simulating an inverted `jcmp`/`jmp` pair preserves returning `ctx.out`. -/
+private theorem runSteps_invertJcmp {width s : Nat} (ctx : CfgSimCtx width s) {st : State Nat width}
+    (hp : (invertedPairTargets ctx.code.toArray ctx.code'.toArray ctx.code' st.pc).isSome = true)
+    (hrun : runSteps ctx.setting ctx.code (s + 1) (.running st) = some (.returned ctx.out)) :
+    ∃ steps', runSteps ctx.setting ctx.code' steps' (.running st) = some (.returned ctx.out) := by
   unfold invertedPairTargets at hp
   simp only [List.getElem?_toArray] at hp
   split at hp
@@ -1736,18 +1803,19 @@ private theorem runSteps_invertJcmp {width s : Nat} {code code' : List (Instr Na
         obtain ⟨hc12, hft⟩ := hc
         obtain ⟨hc1', rfl⟩ := hc12
         obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hc1'
-        simp only [runSteps, step_jcmp setting h1] at hrun
+        simp only [runSteps, step_jcmp ctx.setting h1] at hrun
         by_cases hc' : cmp.eval (Operand.eval st.vals a') (Operand.eval st.vals b') = true
         · rw [ite_eq_left hc'] at hrun
-          obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs setting code' hft st
-          have hfq0 : findLabel code l1 = some q := (hfl l1).symm.trans hfq
+          obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs ctx.setting ctx.code' hft st
+          have hfq0 : findLabel ctx.code l1 = some q := (ctx.labelsEq l1).symm.trans hfq
           simp only [State.jump, hfq0, Option.map_some] at hrun
           obtain ⟨ns, hns⟩ :=
-            ih s (Nat.lt_succ_self s) { st with pc := q } (notSecond_of_findLabel hfq0) hrun
+            ctx.ih s (Nat.lt_succ_self s) { st with pc := q } (notSecond_of_findLabel hfq0) hrun
           refine ⟨((q - (st.pc + 2)) + ns) + 2, ?_⟩
-          rw [runSteps, step_jcmp setting hj, invertCmp_eval, ite_eq_right (by simp [hc'])]
+          rw [runSteps, step_jcmp ctx.setting hj, invertCmp_eval, ite_eq_right (by simp [hc'])]
           simp only [State.next, runSteps,
-            step_mov setting (state := { st with pc := st.pc + 1 }) hc1', Operand.eval, setVal_self]
+            step_mov ctx.setting (state := { st with pc := st.pc + 1 }) hc1', Operand.eval,
+            setVal_self]
           rw [runSteps_add, hrft]
           exact hns
         · rw [ite_eq_right hc'] at hrun
@@ -1756,37 +1824,27 @@ private theorem runSteps_invertJcmp {width s : Nat} {code code' : List (Instr Na
           | succ
             s' =>
             simp only [State.next, runSteps,
-              step_jmp setting (state := { st with pc := st.pc + 1 }) hc1, State.jump] at hrun
-            cases hf2 : findLabel code l2' with
+              step_jmp ctx.setting (state := { st with pc := st.pc + 1 }) hc1, State.jump] at hrun
+            cases hf2 : findLabel ctx.code l2' with
             | none => simp [hf2] at hrun
             | some q =>
               simp only [hf2, Option.map_some] at hrun
               obtain ⟨ns, hns⟩ :=
-                ih s' (by omega) { st with pc := q } (notSecond_of_findLabel hf2) hrun
+                ctx.ih s' (by omega) { st with pc := q } (notSecond_of_findLabel hf2) hrun
               refine ⟨ns + 1, ?_⟩
-              rw [runSteps, step_jcmp setting hj, invertCmp_eval, ite_eq_left (by simp [hc'])]
-              simp [State.jump, hfl, hf2, hns]
+              rw [runSteps, step_jcmp ctx.setting hj, invertCmp_eval, ite_eq_left (by simp [hc'])]
+              simp [State.jump, ctx.labelsEq, hf2, hns]
       · cases hp
   · cases hp
 
-private theorem runSteps_sameStep {width s : Nat} {code code' : List (Instr Nat)}
-    {out : Returned width} {st : State Nat width} {instr : Instr Nat}
-    (setting : Setting Nat width) :
-    (∀ l, findLabel code' l = findLabel code l) →
-      (∀ m,
-        m < s + 1 →
-          ∀ st',
-            NotSecond code code' st'.pc →
-              runSteps setting code m (.running st') = some (.returned out) →
-              ∃ steps', runSteps setting code' steps' (.running st') = some (.returned out)) →
-      code[st.pc]? = some instr →
-      code'[st.pc]? = some instr →
-      runSteps setting code (s + 1) (.running st) = some (.returned out) →
-      ∃ steps', runSteps setting code' steps' (.running st) = some (.returned out) := by
-  intro hfl ih hi hsame hrun
-  have hstep := step_congr setting (by rw [hsame, hi]) hfl
+/-- Simulating an unchanged instruction at `st.pc` preserves returning `ctx.out`. -/
+private theorem runSteps_sameStep {width s : Nat} (ctx : CfgSimCtx width s) {st : State Nat width}
+    (hsame : ctx.code'[st.pc]? = ctx.code[st.pc]?)
+    (hrun : runSteps ctx.setting ctx.code (s + 1) (.running st) = some (.returned ctx.out)) :
+    ∃ steps', runSteps ctx.setting ctx.code' steps' (.running st) = some (.returned ctx.out) := by
+  have hstep := step_congr ctx.setting hsame ctx.labelsEq
   simp only [runSteps] at hrun
-  cases hs : step setting code st with
+  cases hs : step ctx.setting ctx.code st with
   | none => simp [hs] at hrun
   | some cfg =>
     simp only [hs] at hrun
@@ -1797,15 +1855,16 @@ private theorem runSteps_sameStep {width s : Nat} {code code' : List (Instr Nat)
       exact ⟨1, by simp [runSteps, hstep, hs]⟩
     | running
       nxt =>
-      have hnsNxt : NotSecond code code' nxt.pc := by
-        rcases step_pc setting hs with hpc | ⟨_, hf⟩
+      have hnsNxt : NotSecond ctx.code ctx.code' nxt.pc := by
+        rcases step_pc ctx.setting hs with hpc | ⟨_, hf⟩
         · right
           rw [hpc]
-          exact invertedPair_none_of_same (hsame.trans hi.symm)
+          exact invertedPair_none_of_same hsame
         · exact notSecond_of_findLabel hf
-      obtain ⟨ns, hns⟩ := ih s (Nat.lt_succ_self s) nxt hnsNxt hrun
+      obtain ⟨ns, hns⟩ := ctx.ih s (Nat.lt_succ_self s) nxt hnsNxt hrun
       exact ⟨ns + 1, by simp [runSteps, hstep, hs, hns]⟩
 
+/-- Any code accepted by `checkCfg` reproduces every returning execution of `code`. -/
 private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
     {code code' : List (Instr Nat)} (ok : checkCfg code code' = true) (out : Returned width) :
     ∀ (steps : Nat) (st : State Nat width),
@@ -1830,9 +1889,10 @@ private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
           hok.2 (instr, st.pc)
             (List.mem_iff_getElem?.mpr ⟨st.pc, by simp [List.getElem?_zipIdx, hi]⟩)
         simp only [Bool.or_eq_true, beq_iff_eq, List.getElem?_toArray] at hcheck
+        let simCtx : CfgSimCtx width s := ⟨setting, code, code', out, hfl, ih⟩
         rcases hcheck with ((hsame | hpair) | hprev) | hjmp
-        · exact runSteps_sameStep setting hfl ih hi hsame hrun0
-        · exact runSteps_invertJcmp setting hfl ih hpair hrun0
+        · exact runSteps_sameStep simCtx (hsame.trans hi.symm) hrun0
+        · exact runSteps_invertJcmp simCtx hpair hrun0
         · rcases hns0 with h | h <;> simp [h] at hprev
         · split at hjmp <;> try cases hjmp
           rename_i l hj
@@ -1847,6 +1907,7 @@ private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
           rw [runSteps_add, hrft]
           exact hns
 
+/-- Control-flow cleanup preserves function behavior. -/
 private theorem cleanCfg_keeps {width : Nat} (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (cleanCfg fn.code)) := by
   refine (maskDead_keeps fn).trans ?_

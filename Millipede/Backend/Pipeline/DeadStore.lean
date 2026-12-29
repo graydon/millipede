@@ -92,8 +92,8 @@ section Simulation
 
 variable {width : Nat}
 
-/-- A future store description: access width, base address operand, and constant offset. This is
-data. -/
+/-- A future store together with its access width, base address operand, and constant offset. This
+is data. -/
 public structure PendingStore (L : Type) where
   /-- byte width of the overwriting store -/
   w : Width
@@ -147,21 +147,16 @@ public theorem Agree.eq {code : List (Instr L)} {old new : State L width}
     (agree : Agree code old new) (none : ∀ a, ¬Pending code old.pc old.vals a) : new = old := by
   have bytes : new.mem.bytes = old.mem.bytes :=
     funext fun a => Classical.byContradiction fun h => none a (agree.bytes a h)
-  have hpc := agree.pc
-  have hvals := agree.vals
-  have hworld := agree.world
-  have hcost := agree.cost
-  have hcalls := agree.calls
-  have hreg := agree.regions
-  cases old with
-  | mk pc vals mem world cost calls =>
-    cases new with
-    | mk pc' vals' mem' world' cost' calls' =>
-      cases mem
-      cases mem'
-      dsimp only at hpc hvals hworld hcost hcalls hreg bytes
-      subst hpc hvals hworld hcost hcalls hreg bytes
-      rfl
+  have hmem : new.mem = old.mem := by
+    calc
+      new.mem = ⟨new.mem.bytes, new.mem.regions⟩ := rfl
+      _ = ⟨old.mem.bytes, old.mem.regions⟩ := by rw [bytes, agree.regions]
+      _ = old.mem := rfl
+  calc
+    new = ⟨new.pc, new.vals, new.mem, new.world, new.cost, new.calls⟩ := rfl
+    _ = ⟨old.pc, old.vals, old.mem, old.world, old.cost, old.calls⟩ := by
+      rw [agree.pc, agree.vals, hmem, agree.world, agree.cost, agree.calls]
+    _ = old := rfl
 
 /-- What a step of the new code reaches agrees with what the old code reaches. -/
 private def ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop
@@ -289,60 +284,58 @@ private theorem step_agree_store (ctx : DeadStepCtx L width) {s : PendingStore L
     ∃ config',
       step ctx.setting (dropDeadStores ctx.code) ctx.new = some config' ∧
         ConfigAgree ctx.code ctx.config config' := by
-  cases ctx with
-  | mk setting code old new config agree
-    h =>
-    dsimp only at hi hj ⊢
-    rw [step_store setting hi] at h
-    simp only [storeWord] at h
-    split at h
-    · rename_i writable
-      simp only [Option.map_some, Option.some.injEq] at h
-      subst h
-      have differs :
-        ∀ (newMem : Memory) a,
+  have h := ctx.stepped
+  rw [step_store ctx.setting hi] at h
+  simp only [storeWord] at h
+  split at h
+  · rename_i writable
+    simp only [Option.map_some, Option.some.injEq] at h
+    rw [← h]
+    have differs :
+      ∀ (newMem : Memory) a,
+        (∀ a,
+            ¬(effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
+                  a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes) →
+              newMem.bytes a = ctx.new.mem.bytes a) →
           (∀ a,
-              ¬(effectiveAddr (Operand.eval old.vals s.addr) s.offset ≤ a ∧
-                    a < effectiveAddr (Operand.eval old.vals s.addr) s.offset + s.w.bytes) →
-                newMem.bytes a = new.mem.bytes a) →
-            (∀ a,
-              (effectiveAddr (Operand.eval old.vals s.addr) s.offset ≤ a ∧
-                  a < effectiveAddr (Operand.eval old.vals s.addr) s.offset + s.w.bytes) →
-                newMem.bytes a ≠
-                  (old.mem.writeNat (effectiveAddr (Operand.eval old.vals s.addr) s.offset)
-                        s.w.bytes (Operand.eval old.vals src).toNat).bytes
-                    a →
-                Pending code (old.pc + 1) old.vals a) →
-            newMem.bytes a ≠
-              (old.mem.writeNat (effectiveAddr (Operand.eval old.vals s.addr) s.offset) s.w.bytes
-                    (Operand.eval old.vals src).toNat).bytes
-                a →
-            Pending code (old.pc + 1) old.vals a := by
-        intro newMem a outside inside ne
-        by_cases range :
-          effectiveAddr (Operand.eval old.vals s.addr) s.offset ≤ a ∧
-            a < effectiveAddr (Operand.eval old.vals s.addr) s.offset + s.w.bytes
-        · exact inside a range ne
-        · rw [outside a range, Memory.writeNat_bytes_apart _ _ (by omega)] at ne
-          exact pending_store ⟨code, old.pc, old.vals, a⟩ hi (agree.bytes a ne) range
-      simp only [dropStore] at hj
-      split at hj
-      · rename_i dead
-        refine ⟨_, step_tick setting hj, ?_⟩
-        exact
-          ⟨by simp only [agree.pc], agree.vals, agree.world, by
-            simp only [agree.cost, Nat.add_zero], agree.calls, by
-            simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-            differs new.mem a (fun _ _ => rfl) (fun a range _ => ⟨s, ⟨dead, range.1, range.2⟩⟩) ne⟩
-      · rw [step_store setting hj, storeWord, agree.vals,
-          (Memory.access_of_regions agree.regions _ _).2]
-        simp only [writable, ↓reduceIte, Option.map_some]
-        refine
-          ⟨_, rfl, by simp only [agree.pc], rfl, agree.world, agree.cost, agree.calls, by
-            simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-            differs _ a (fun a range => Memory.writeNat_bytes_apart _ _ (by omega))
-              (fun a range ne' => absurd (Memory.writeNat_bytes_inside _ _ range) ne') ne⟩
-    · cases h
+            (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
+                a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes) →
+              newMem.bytes a ≠
+                (ctx.old.mem.writeNat (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset)
+                      s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes
+                  a →
+              Pending ctx.code (ctx.old.pc + 1) ctx.old.vals a) →
+          newMem.bytes a ≠
+            (ctx.old.mem.writeNat (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset)
+                  s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes
+              a →
+          Pending ctx.code (ctx.old.pc + 1) ctx.old.vals a := by
+      intro newMem a outside inside ne
+      by_cases range :
+        effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
+          a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes
+      · exact inside a range ne
+      · rw [outside a range, Memory.writeNat_bytes_apart _ _ (by omega)] at ne
+        exact pending_store ⟨ctx.code, ctx.old.pc, ctx.old.vals, a⟩ hi (ctx.agree.bytes a ne) range
+    simp only [dropStore] at hj
+    split at hj
+    · rename_i dead
+      refine ⟨_, step_tick ctx.setting hj, ?_⟩
+      exact
+        ⟨by simp only [ctx.agree.pc], ctx.agree.vals, ctx.agree.world, by
+          simp only [ctx.agree.cost, Nat.add_zero], ctx.agree.calls, by
+          simp only [ctx.agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+          differs ctx.new.mem a (fun _ _ => rfl) (fun a range _ => ⟨s, ⟨dead, range.1, range.2⟩⟩)
+            ne⟩
+    · rw [step_store ctx.setting hj, storeWord, ctx.agree.vals,
+        (Memory.access_of_regions ctx.agree.regions _ _).2]
+      simp only [writable, ↓reduceIte, Option.map_some]
+      refine
+        ⟨_, rfl, by simp only [ctx.agree.pc], rfl, ctx.agree.world, ctx.agree.cost, ctx.agree.calls,
+          by simp only [ctx.agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+          differs _ a (fun a range => Memory.writeNat_bytes_apart _ _ (by omega))
+            (fun a range ne' => absurd (Memory.writeNat_bytes_inside _ _ range) ne') ne⟩
+  · cases h
 
 /-- Helper for `step_agree` at instructions that clear all pending stores and stay unchanged. -/
 private theorem step_agree_quiet (ctx : DeadStepCtx L width) {instr : Instr L}
@@ -393,80 +386,67 @@ private theorem step_agree_setVal (ctx : DeadStepCtx L width) {instr : Instr L} 
     ∃ config',
       step ctx.setting (dropDeadStores ctx.code) ctx.new = some config' ∧
         ConfigAgree ctx.code ctx.config config' := by
-  cases ctx with
-  | mk setting code old new config agree
-    h =>
-    have hOld := ok.oldStep
-    have hNew := ok.newStep
-    have hAt := ok.atOld
-    have hSh := ok.shape
-    dsimp only at hOld hNew hAt hSh ⊢
-    rw [hOld] at h
-    cases h
-    refine ⟨_, hNew, ?_⟩
-    simp only [State.next, ConfigAgree, agree.vals]
-    exact agree.next (keeps_setVal ⟨code, old.pc, instr, hAt⟩ old.vals val hSh)
+  have h := ctx.stepped
+  rw [ok.oldStep] at h
+  rw [← Option.some.inj h]
+  refine ⟨_, ok.newStep, ?_⟩
+  simp only [State.next, ConfigAgree, ctx.agree.vals]
+  exact
+    ctx.agree.next (keeps_setVal ⟨ctx.code, ctx.old.pc, instr, ok.atOld⟩ ctx.old.vals val ok.shape)
 
 /-- One step of the new code follows one step of the old code from agreeing states. -/
 private theorem step_agree (ctx : DeadStepCtx L width) :
     ∃ config',
       step ctx.setting (dropDeadStores ctx.code) ctx.new = some config' ∧
         ConfigAgree ctx.code ctx.config config' := by
-  cases ctx with
-  | mk setting code old new config agree h =>
-    dsimp only at ⊢
-    cases hi : code[old.pc]? with
-    | none =>
-      rw [step_none setting hi] at h
-      cases h
-    | some
-      instr =>
-      have hj :
-        (dropDeadStores code)[new.pc]? = some (dropStore (code.drop (old.pc + 1)) instr) := by
-        rw [agree.pc, dropDeadStores_get, hi]
-        rfl
-      cases instr
-      case store w addr offset src =>
-        exact
-          step_agree_store ⟨setting, code, old, new, config, agree, h⟩ (s := ⟨w, addr, offset⟩) hi
-            hj
-      case mov dst src =>
-        exact
-          step_agree_setVal ⟨setting, code, old, new, config, agree, h⟩
-            ⟨hi, step_mov setting hi, by
-              rw [← agree.vals]
-              exact step_mov setting hj, fun w a o r => rfl⟩
-      case bin dst op lhs rhs =>
-        exact
-          step_agree_setVal ⟨setting, code, old, new, config, agree, h⟩
-            ⟨hi, step_bin setting hi, by
-              rw [← agree.vals]
-              exact step_bin setting hj, fun w a o r => rfl⟩
-      case frameAddr dst offset =>
-        exact
-          step_agree_setVal ⟨setting, code, old, new, config, agree, h⟩
-            ⟨hi, step_frameAddr setting hi, step_frameAddr setting hj, fun w a o r => rfl⟩
-      case tick n | label
-        _ =>
-        first
-        | ( rw [step_tick setting hi] at h
-            cases h
-            refine ⟨_, step_tick setting hj, ?_⟩)
-        | ( rw [step_label setting hi] at h
-            cases h
-            refine ⟨_, step_label setting hj, ?_⟩)
-        exact
-          ⟨by simp only [agree.pc], agree.vals, agree.world, by simp only [agree.cost], agree.calls,
-            agree.regions, fun a ne =>
-            pending_next
-              (fun w addr offset over => by
-                rw [drop_of_get hi] at over
-                exact ⟨over, rfl⟩)
-              (agree.bytes a ne)⟩
-      all_goals
-        exact
-          step_agree_quiet ⟨setting, code, old, new, config, agree, h⟩ hi (fun w a o r => rfl)
-            (fun _ => rfl)
+  have h := ctx.stepped
+  cases hi : ctx.code[ctx.old.pc]? with
+  | none =>
+    rw [step_none ctx.setting hi] at h
+    cases h
+  | some
+    instr =>
+    have hj :
+      (dropDeadStores ctx.code)[ctx.new.pc]? =
+        some (dropStore (ctx.code.drop (ctx.old.pc + 1)) instr) := by
+      rw [ctx.agree.pc, dropDeadStores_get, hi]
+      rfl
+    cases instr
+    case store w addr offset src => exact step_agree_store ctx (s := ⟨w, addr, offset⟩) hi hj
+    case mov dst src =>
+      exact
+        step_agree_setVal ctx
+          ⟨hi, step_mov ctx.setting hi, by
+            rw [← ctx.agree.vals]
+            exact step_mov ctx.setting hj, fun w a o r => rfl⟩
+    case bin dst op lhs rhs =>
+      exact
+        step_agree_setVal ctx
+          ⟨hi, step_bin ctx.setting hi, by
+            rw [← ctx.agree.vals]
+            exact step_bin ctx.setting hj, fun w a o r => rfl⟩
+    case frameAddr dst offset =>
+      exact
+        step_agree_setVal ctx
+          ⟨hi, step_frameAddr ctx.setting hi, step_frameAddr ctx.setting hj, fun w a o r => rfl⟩
+    case tick n | label
+      _ =>
+      first
+      | ( rw [step_tick ctx.setting hi] at h
+          rw [← Option.some.inj h]
+          refine ⟨_, step_tick ctx.setting hj, ?_⟩)
+      | ( rw [step_label ctx.setting hi] at h
+          rw [← Option.some.inj h]
+          refine ⟨_, step_label ctx.setting hj, ?_⟩)
+      exact
+        ⟨by simp only [ctx.agree.pc], ctx.agree.vals, ctx.agree.world, by
+          simp only [ctx.agree.cost], ctx.agree.calls, ctx.agree.regions, fun a ne =>
+          pending_next
+            (fun w addr offset over => by
+              rw [drop_of_get hi] at over
+              exact ⟨over, rfl⟩)
+            (ctx.agree.bytes a ne)⟩
+    all_goals exact step_agree_quiet ctx hi (fun w a o r => rfl) (fun _ => rfl)
 
 /-- Every run of the old code that returns is followed by the new code from agreeing states to the
 same return. -/

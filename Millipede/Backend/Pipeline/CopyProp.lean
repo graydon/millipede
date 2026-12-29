@@ -246,41 +246,47 @@ private theorem Copies.hold_kill {vals vals' : Nat → Word width} {copies : Cop
 /-- The copies after an instruction hold after it runs when those before it held. -/
 private theorem Copies.hold_after {copies : Copies} (run : Opt.StepRun width)
     (hold : copies.Hold run.state.vals) : (copies.after run.instr).Hold run.next.vals := by
-  cases run with
-  | mk s code state state' instr hi h =>
-    dsimp only at hold hi h ⊢
-    cases instr with
-    | mov dst src =>
-      rw [step_mov s hi] at h
-      cases h
-      have kill1 : (copies.kill [dst]).Hold (setVal state.vals dst (Operand.eval state.vals src)) :=
-        copies.hold_kill hold fun l nl => by
-          have hne : l ≠ dst := fun e =>
-            nl
-              (by
-                rw [e]
-                exact List.mem_singleton.mpr rfl)
-          simp [setVal, hne]
-      cases src with
-      | imm _ => exact kill1
-      | loc src =>
-        simp only [Copies.after]
-        split
-        · exact kill1
-        · rename_i ne
-          intro d src' mem
-          rcases List.mem_cons.mp (List.mem_of_mem_take mem) with eq | mem
-          · cases eq
-            simp only [setVal, ↓reduceIte, Operand.eval, Ne.symm ne]
-          · exact kill1 d src' mem
-    | call sym args dsts cCall =>
-      intro _ _ mem
-      cases mem
-    | _ =>
-      exact
-        copies.hold_kill hold fun l nl =>
-          Opt.step_noncall_vals ⟨s, code, state, state', _, hi, h⟩
-            (fun sym args dsts cCall heq => by cases heq) nl
+  have hi := run.atPc
+  have h := run.stepped
+  cases hI : run.instr with
+  | mov dst src =>
+    rw [hI] at hi
+    rw [step_mov run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+    have kill1 :
+      (copies.kill [dst]).Hold (setVal run.state.vals dst (Operand.eval run.state.vals src)) :=
+      copies.hold_kill hold fun l nl => by
+        have hne : l ≠ dst := fun e =>
+          nl
+            (by
+              rw [e]
+              exact List.mem_singleton.mpr rfl)
+        simp [setVal, hne]
+    cases src with
+    | imm _ => exact kill1
+    | loc src =>
+      simp only [Copies.after]
+      split
+      · exact kill1
+      · rename_i ne
+        intro d src' mem
+        rcases List.mem_cons.mp (List.mem_of_mem_take mem) with eq | mem
+        · cases eq
+          simp only [setVal, ↓reduceIte, Operand.eval, Ne.symm ne]
+        · exact kill1 d src' mem
+  | call sym args dsts cCall =>
+    intro _ _ mem
+    cases mem
+  | _ =>
+    refine
+      copies.hold_kill hold fun l nl =>
+        Opt.step_noncall_vals run
+          (fun sym args dsts cCall heq => by
+            rw [hI] at heq
+            cases heq)
+          (by
+            rw [hI]
+            exact nl)
 
 /-- When the check accepts, the copies before each instruction a step reaches hold after it. -/
 private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}

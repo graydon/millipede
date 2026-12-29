@@ -17,9 +17,11 @@ open Millipede.Lin
 
 /-! ## Labels and lookup lemmas -/
 
+/-- The empty instruction list defines no labels. -/
 public theorem labelsOf_nil : labelsOf [] = [] :=
   rfl
 
+/-- Prepending an instruction adds its label, if any, to `labelsOf`. -/
 public theorem labelsOf_cons (i : Instr Nat) (xs : List (Instr Nat)) :
     labelsOf (i :: xs) =
       match Backend.labelOf i with
@@ -27,6 +29,7 @@ public theorem labelsOf_cons (i : Instr Nat) (xs : List (Instr Nat)) :
       | none => labelsOf xs := by
   cases h : Backend.labelOf i <;> simp [labelsOf, h]
 
+/-- `labelsOf` distributes over list concatenation. -/
 public theorem labelsOf_append (xs ys : List (Instr Nat)) :
     labelsOf (xs ++ ys) = labelsOf xs ++ labelsOf ys :=
   List.filterMap_append
@@ -35,6 +38,7 @@ public theorem labelsOf_append (xs ys : List (Instr Nat)) :
 private theorem labelOf_rename (f : Nat → Nat) (i : Instr Nat) :
     Backend.labelOf (renameInstrLabels f i) = (Backend.labelOf i).map f := by cases i <;> rfl
 
+/-- Renaming every instruction maps `f` across `labelsOf`. -/
 public theorem labelsOf_map_rename (f : Nat → Nat) (xs : List (Instr Nat)) :
     labelsOf (xs.map (renameInstrLabels f)) = (labelsOf xs).map f := by
   induction xs with
@@ -56,10 +60,12 @@ private theorem labelsOf_guard (lp : Loop) : labelsOf lp.guardInstrs = loopLabel
 private theorem labelsOf_step (lp : Loop) : labelsOf lp.stepInstrs = [] :=
   rfl
 
+/-- The labels defined in `lp.toInstrs` are the guard labels followed by the body labels. -/
 public theorem labelsOf_toInstrs (lp : Loop) :
     labelsOf lp.toInstrs = loopLabels lp ++ labelsOf lp.body := by
   simp [Loop.toInstrs, labelsOf_append, labelsOf_init, labelsOf_guard, labelsOf_step]
 
+/-- Indexing into the middle segment of a three-part concatenation reads directly from `ys`. -/
 public theorem getElem?_mid {α : Type} (xs ys zs : List α) {i : Nat} (h : i < ys.length) :
     (xs ++ ys ++ zs)[xs.length + i]? = ys[i]? := by
   rw [List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
@@ -93,18 +99,21 @@ private theorem findLabel_append (xs ys : List (Instr Nat)) (l : Nat) :
     · rw [ih]
       cases findLabel rest l <;> cases findLabel ys l <;> simp [Nat.add_assoc, Nat.add_comm 1]
 
+/-- Any label found by `findLabel xs` appears in `labelsOf xs` at a valid index. -/
 public theorem findLabel_mem_labelsOf {xs : List (Instr Nat)} {l pc : Nat}
     (h : findLabel xs l = some pc) : l ∈ labelsOf xs ∧ pc < xs.length :=
   let hg := Backend.findLabel_get h
   ⟨List.mem_filterMap.mpr ⟨.label l, List.mem_of_getElem? hg, rfl⟩,
     (List.getElem?_eq_some_iff.mp hg).1⟩
 
+/-- Looking up a label present in `xs` within `xs ++ ys` returns the result from `xs`. -/
 public theorem findLabel_append_mem {xs ys : List (Instr Nat)} {l : Nat} (h : l ∈ labelsOf xs) :
     findLabel (xs ++ ys) l = findLabel xs l := by
   obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp (findLabel_isSome_of_mem h)
   rw [findLabel_append, hp]
   rfl
 
+/-- Looking up a label absent from `xs` within `xs ++ ys` offsets the result from `ys`. -/
 public theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : l ∉ labelsOf xs) :
     findLabel (xs ++ ys) l = (findLabel ys l).map (xs.length + ·) := by
   have hn : findLabel xs l = none := by
@@ -114,6 +123,7 @@ public theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : 
   rw [findLabel_append, hn]
   rfl
 
+/-- An injective label renaming preserves the position of every label in `body`. -/
 public theorem findLabel_rename_mem {f : Nat → Nat} {body : List (Instr Nat)}
     (hInj : ((labelsOf body).map f).Nodup) {l : Nat} (hl : l ∈ labelsOf body) :
     findLabel (body.map (renameInstrLabels f)) (f l) = findLabel body l := by
@@ -152,15 +162,18 @@ public structure Agree (width : Nat) (mask : List Nat) (s₁ s₂ : State Nat wi
   /-- recorded call count matches -/
   calls : s₁.calls = s₂.calls
 
+/-- Enlarging the ignored slot mask preserves `Agree`. -/
 public theorem agree_mono {width : Nat} {m₁ m₂ : List Nat} {s₁ s₂ : State Nat width}
     (sub : ∀ x, x ∈ m₁ → x ∈ m₂) (h : Agree width m₁ s₁ s₂) : Agree width m₂ s₁ s₂ :=
   ⟨fun x hx => h.vals x fun hx1 => hx (sub x hx1), h.mem, h.world, h.cost, h.calls⟩
 
+/-- `Agree` is transitive for a fixed mask. -/
 public theorem agree_trans {width : Nat} {mask : List Nat} {a b c : State Nat width}
     (h1 : Agree width mask a b) (h2 : Agree width mask b c) : Agree width mask a c :=
   ⟨fun x hx => (h1.vals x hx).trans (h2.vals x hx), h1.mem.trans h2.mem, h1.world.trans h2.world,
     h1.cost.trans h2.cost, h1.calls.trans h2.calls⟩
 
+/-- `Agree` is symmetric for a fixed mask. -/
 public theorem agree_symm {width : Nat} {mask : List Nat} {a b : State Nat width}
     (h : Agree width mask a b) : Agree width mask b a :=
   ⟨fun x hx => (h.vals x hx).symm, h.mem.symm, h.world.symm, h.cost.symm, h.calls.symm⟩
@@ -301,12 +314,11 @@ private theorem step_nonJump_of {width : Nat} (run : Opt.StepRun width)
       | .jmp _ | .jnz _ _ | .jcmp .. => False
       | _ => True) :
     run.next.pc = run.state.pc + 1 := by
-  cases run with
-  | mk setting code state next instr atPc stepped =>
-    cases instr <;>
-      first
-      | exact False.elim hnotJmp
-      | exact Backend.step_nonJump_pc setting atPc trivial stepped
+  have hi := run.atPc
+  cases hI : run.instr <;> rw [hI] at hi hnotJmp <;>
+    first
+    | exact False.elim hnotJmp
+    | exact Backend.step_nonJump_pc run.setting hi trivial run.stepped
 
 /-- Non-branch step helper for `step_lockstep`, delegating to `Backend.step_renamed`. -/
 private theorem step_lockstep_nonBranch {width : Nat} (c : LockstepCtx width) (pre : LockstepPre c)
@@ -781,7 +793,7 @@ private theorem code_get_guard (s : LoopSlice) {k : Nat} {instr : Instr Nat}
       simp [LoopSlice.code, pfx, Loop.toInstrs, List.append_assoc]]
   exact (getElem?_mid pfx s.lp.guardInstrs _ hk).trans hi
 
-/-- Execute the first two instructions of `s.lp.guardInstrs` (`label` and `ult` test). -/
+/-- Execute the `label` and `ult` test instructions that begin `s.lp.guardInstrs`. -/
 private theorem runGuard_test {width : Nat} (s : LoopSlice)
     (hSafe : LoopSafe width s.pre s.lp s.post) (req : GuardReq s width) :
     ∃ f2 st2, GuardTestOut req f2 st2 := by

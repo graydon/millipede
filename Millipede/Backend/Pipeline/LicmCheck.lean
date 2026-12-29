@@ -312,15 +312,19 @@ public theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs 
       · simp [hx]
       · exact ih ok.2 instr hi
 
+/-- No instructions precede index 0 in a kept-mask count. -/
 @[simp]
 public theorem keptBefore_zero (mask : List Bool) : keptBefore mask 0 = 0 := by simp [keptBefore]
 
+/-- Keeping instruction `i` increments `keptBefore` by one. -/
 public theorem keptBefore_succ_true {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
     keptBefore mask (i + 1) = keptBefore mask i + 1 := by simp [keptBefore, List.take_add_one, h]
 
+/-- Dropping instruction `i` leaves `keptBefore` unchanged. -/
 public theorem keptBefore_succ_false {mask : List Bool} {i : Nat} (h : mask[i]? = some false) :
     keptBefore mask (i + 1) = keptBefore mask i := by simp [keptBefore, List.take_add_one, h]
 
+/-- The kept count across the full slice equals the length of `filterMask true`. -/
 public theorem keptBefore_len {xs : List (Instr Nat)} {mask : List Bool}
     (h : mask.length = xs.length) :
     keptBefore mask xs.length = (filterMask true xs mask).length := by
@@ -395,6 +399,7 @@ public theorem filterMask_get_false (m : MaskedCode) {i : Nat} {instr : Instr Na
           · exact .tail _ (ih ks hk' hi hk)
           · exact ih ks hk' hi hk
 
+/-- Any valid index into `filterMask true` maps via `origIndex` to a valid index in `xs`. -/
 public theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
     (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
     origIndex mask j < xs.length := by
@@ -408,6 +413,8 @@ public theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
       cases k <;> cases j <;> simp_all [filterMask, origIndex] <;>
         exact Nat.succ_lt_succ (ih hk' (by omega))
 
+/-- `origIndex mask j` locates a kept entry matching `(filterMask true xs mask)[j]?` and inverts
+`keptBefore`. -/
 public theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
     (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
     mask[origIndex mask j]? = some true ∧
@@ -432,12 +439,14 @@ public theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Na
           refine ⟨hm, heq, ?_⟩
           simpa [origIndex, keptBefore, List.take_succ_cons] using hkb
 
+/-- `origIndex` is strictly increasing in the kept index. -/
 public theorem origIndex_lt_succ {mask : List Bool} (j : Nat) :
     origIndex mask j < origIndex mask (j + 1) := by
   induction mask generalizing j with
   | nil => simp [origIndex]
   | cons k ks ih => cases k <;> cases j <;> simp [origIndex, ih]
 
+/-- `origIndex` is a left inverse to `keptBefore` on kept indices. -/
 public theorem origIndex_keptBefore {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
     origIndex mask (keptBefore mask i) = i := by
   induction mask generalizing i with
@@ -452,6 +461,7 @@ public theorem origIndex_keptBefore {mask : List Bool} {i : Nat} (h : mask[i]? =
       have ih' := ih h
       cases k <;> simpa [keptBefore, List.take_succ_cons, origIndex] using ih'
 
+/-- Every index strictly before `origIndex mask 0` is marked `false`. -/
 private theorem origIndex_zero_false {mask : List Bool} {k : Nat} (hk : k < origIndex mask 0) :
     mask[k]? = some false := by
   induction mask generalizing k with
@@ -463,6 +473,7 @@ private theorem origIndex_zero_false {mask : List Bool} {k : Nat} (hk : k < orig
       | succ k => exact ih (by simpa [origIndex] using hk)
     · simp [origIndex] at hk
 
+/-- Every index strictly between consecutive `origIndex` positions is marked `false`. -/
 public theorem origIndex_gap_false {mask : List Bool} {j k : Nat} (hlo : origIndex mask j < k)
     (hhi : k < origIndex mask (j + 1)) : mask[k]? = some false := by
   induction mask generalizing j k with
@@ -479,6 +490,8 @@ public theorem origIndex_gap_false {mask : List Bool} {j k : Nat} (hlo : origInd
         | zero => exact origIndex_zero_false (mask := ks) (by simpa [origIndex] using hhi)
         | succ j => exact ih (by simpa [origIndex] using hlo) (by simpa [origIndex] using hhi)
 
+/-- Keeping the last entry of `mask` makes `filterMask true` nonempty and places its final entry at
+the end of `xs`. -/
 public theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length) (hlast : mask.getLast? = some true) :
     0 < (filterMask true xs mask).length ∧
@@ -508,6 +521,7 @@ public theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool}
             simp only [origIndex, Nat.add_sub_cancel]
             exact ⟨by omega, by omega⟩
 
+/-- Label lookup across an appended list checks `xs` before offsetting a match in `ys`. -/
 public theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
     findLabel (xs ++ ys) l =
       match findLabel xs l with
@@ -522,12 +536,14 @@ public theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
     · cases findLabel xs l <;>
         simp [Option.map_map, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
 
+/-- `findLabel` returns `none` on any slice containing no labels. -/
 public theorem findLabel_none_of_noLabel {L : Type} {xs : List (Instr L)}
     (h : ∀ instr ∈ xs, labelOf instr = none) (l : Nat) : findLabel xs l = none := by
   induction xs with
   | nil => rfl
   | cons x xs ih => simp [findLabel_cons, h x (.head _), ih fun y hy => h y (.tail _ hy)]
 
+/-- `findLabel` succeeds if and only if `l` appears in `xs.filterMap labelOf`. -/
 private theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
     (findLabel xs l).isSome ↔ l ∈ xs.filterMap labelOf := by
   induction xs with
@@ -538,6 +554,7 @@ private theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) 
     | none => simp [hx, ← ih]
     | some l' => by_cases eq : l' = l <;> simp_all [Ne.symm]
 
+/-- Dropping only label-free instructions preserves `filterMap labelOf`. -/
 private theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) :
@@ -555,6 +572,8 @@ private theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask 
         exact ih hk' fun y hy => noLabel y (.tail _ hy)
       · cases labelOf x <;> simp [ih hk' noLabel]
 
+/-- Label lookup in `filterMask true` translates found positions via `keptBefore` when no label is
+dropped. -/
 public theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) {l i : Nat}
@@ -579,6 +598,7 @@ public theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bo
         · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h
           simp [*, ih hk' noLabel hq, keptBefore, List.take_succ_cons]
 
+/-- Missing labels remain missing in `filterMask true` when no label is dropped. -/
 public theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) {l : Nat}
@@ -588,6 +608,8 @@ public theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : Li
     findLabel_isSome_iff] at h1
   cases h2 : findLabel (filterMask true xs mask) l <;> simp_all
 
+/-- Validated liveness information covers every use of `instr` and propagates successor liveness
+across `instr`. -/
 public theorem checkLiveValid_at {code : List (Instr Nat)} {live : List (List Nat)}
     (ok : checkLiveValid code live = true) {pc : Nat} {instr : Instr Nat}
     (h : code[pc]? = some instr) :

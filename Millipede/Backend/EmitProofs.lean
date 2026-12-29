@@ -126,6 +126,30 @@ public theorem PlacedFrom.apart {pos : Nat} {before after : List PlacedFn} {fn :
     · exact inOrder.2.le fn (List.mem_append_right _ List.mem_cons_self)
     · exact early other inRest
 
+/-- Result of splitting a successful `flatMapM` on a cons list. This is proof-only evidence. -/
+private structure FlatMapMConsOut {α β ε : Type} (f : α → Except ε (List β)) (head : α)
+    (tail : List α) (mine later out : List β) : Prop where
+  /-- `head` maps to `mine` -/
+  headOk : f head = .ok mine
+  /-- `tail` maps to `later` -/
+  tailOk : tail.flatMapM f = .ok later
+  /-- the combined output is `mine ++ later` -/
+  outEq : out = mine ++ later
+
+/-- Splitting a successful `flatMapM` on a cons list yields the head and tail outputs. -/
+private theorem flatMapM_cons_ok {α β ε : Type} {f : α → Except ε (List β)} {head : α}
+    {tail : List α} {out : List β} (ok : (head :: tail).flatMapM f = .ok out) :
+    ∃ mine later, FlatMapMConsOut f head tail mine later out := by
+  simp only [List.flatMapM_cons, bind, Except.bind, pure, Except.pure] at ok
+  cases hHead : f head with
+  | error _ => simp [hHead] at ok
+  | ok mine =>
+    cases hTail : tail.flatMapM f with
+    | error _ => simp [hHead, hTail] at ok
+    | ok later =>
+      simp only [hHead, hTail, Except.ok.injEq] at ok
+      exact ⟨mine, later, { headOk := hHead, tailOk := hTail, outEq := ok.symm }⟩
+
 /-- Result of splitting a successful `flatMapM` across list concatenation. This is proof-only
 evidence. -/
 private structure FlatMapMAppendOut {α β ε : Type} (f : α → Except ε (List β)) (front back : List α)
@@ -144,38 +168,44 @@ private theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List
         ∃ first second, FlatMapMAppendOut f front back first second out
   | [], _, _, ok => ⟨[], _, { frontOk := rfl, backOk := ok, outEq := rfl }⟩
   | head :: tail, _, _, ok => by
-    simp only [List.cons_append, List.flatMapM_cons, Bytes.bind_eq_ok, pure, Except.pure,
-      Except.ok.injEq] at ok
-    obtain ⟨mine, mineOk, hRest⟩ := ok
-    obtain ⟨later, laterOk, hOut⟩ := hRest
-    subst hOut
-    obtain ⟨first, second, hSplit⟩ := flatMapM_append_ok laterOk
+    obtain ⟨mine, later, hCons⟩ := flatMapM_cons_ok ok
+    obtain ⟨first, second, hSplit⟩ := flatMapM_append_ok hCons.tailOk
     have hFront : (head :: tail).flatMapM f = .ok (mine ++ first) := by
-      simp [List.flatMapM_cons, mineOk, hSplit.frontOk, bind, Except.bind, pure, Except.pure]
+      simp [List.flatMapM_cons, hCons.headOk, hSplit.frontOk, bind, Except.bind, pure, Except.pure]
     exact
       ⟨mine ++ first, second,
         { frontOk := hFront
           backOk := hSplit.backOk
-          outEq := by rw [hSplit.outEq, List.append_assoc] }⟩
+          outEq := by rw [hCons.outEq, hSplit.outEq, List.append_assoc] }⟩
+
+/-- Evidence that an element of `items.flatMapM f` comes from a member `item` producing `part`.
+This is proof-only evidence. -/
+private structure FlatMapMMemOut {α β ε : Type} (f : α → Except ε (List β)) (items : List α) (b : β)
+    (item : α) (part : List β) : Prop where
+  /-- `item` belongs to `items` -/
+  mem : item ∈ items
+  /-- `f` maps `item` to `part` -/
+  ok : f item = .ok part
+  /-- `b` belongs to `part` -/
+  inPart : b ∈ part
 
 /-- Each element of a successful `flatMapM` comes from the result of one item. -/
 private theorem flatMapM_ok_mem {α β ε : Type} {f : α → Except ε (List β)} :
     ∀ {items : List α} {out : List β},
-      items.flatMapM f = .ok out → ∀ b ∈ out, ∃ item ∈ items, ∃ part, f item = .ok part ∧ b ∈ part
+      items.flatMapM f = .ok out → ∀ b ∈ out, ∃ item part, FlatMapMMemOut f items b item part
   | [], _, ok, _, member => by
     simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at ok
     subst ok
     cases member
   | item :: _, _, ok, b, member => by
-    simp only [List.flatMapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
-    obtain ⟨mine, mineOk, hRest⟩ := ok
-    obtain ⟨later, laterOk, hOut⟩ := hRest
-    subst hOut
+    obtain ⟨mine, later, hCons⟩ := flatMapM_cons_ok ok
+    rw [hCons.outEq] at member
     rcases List.mem_append.mp member with own | inLater
-    · exact ⟨item, List.mem_cons_self, mine, mineOk, own⟩
-    · obtain ⟨other, otherMem, hPart⟩ := flatMapM_ok_mem laterOk b inLater
-      obtain ⟨part, partOk, inPart⟩ := hPart
-      exact ⟨other, List.mem_cons_of_mem _ otherMem, part, partOk, inPart⟩
+    · exact ⟨item, mine, { mem := List.mem_cons_self, ok := hCons.headOk, inPart := own }⟩
+    · obtain ⟨other, part, hPart⟩ := flatMapM_ok_mem hCons.tailOk b inLater
+      exact
+        ⟨other, part,
+          { mem := List.mem_cons_of_mem _ hPart.mem, ok := hPart.ok, inPart := hPart.inPart }⟩
 
 /-- Evidence that an object relocation produced by `fnRelocs` matches one of the function's own
 relocations in `.text`. This is proof-only evidence. -/
@@ -274,17 +304,15 @@ private theorem relocs_outside_fn (split : RelocSplit) (ok : RelocSplitOk split)
         split.fn.offset + split.fn.asm.bytes.length ≤ reloc.offset := by
   intro reloc relocMem
   rcases List.mem_append.mp relocMem with inFront | inAfter
-  · obtain ⟨other, otherMem, hPart⟩ := flatMapM_ok_mem ok.frontOk reloc inFront
-    obtain ⟨_, partOk, inPart⟩ := hPart
-    obtain ⟨source, sourceMem, hMatch⟩ := fnRelocs_mem partOk reloc inPart
+  · obtain ⟨other, _, hPart⟩ := flatMapM_ok_mem ok.frontOk reloc inFront
+    obtain ⟨source, sourceMem, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
     rw [hMatch.offset, hMatch.kind, Nat.add_assoc]
-    have hFit := ok.fnFits other (by simp [otherMem]) source sourceMem
-    exact Or.inl (Nat.le_trans (Nat.add_le_add_left hFit _) (ok.early other otherMem))
-  · obtain ⟨other, otherMem, hPart⟩ := flatMapM_ok_mem ok.afterOk reloc inAfter
-    obtain ⟨_, partOk, inPart⟩ := hPart
-    obtain ⟨_, _, hMatch⟩ := fnRelocs_mem partOk reloc inPart
+    have hFit := ok.fnFits other (by simp [hPart.mem]) source sourceMem
+    exact Or.inl (Nat.le_trans (Nat.add_le_add_left hFit _) (ok.early other hPart.mem))
+  · obtain ⟨other, _, hPart⟩ := flatMapM_ok_mem ok.afterOk reloc inAfter
+    obtain ⟨_, _, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
     rw [hMatch.offset]
-    exact Or.inr (Nat.le_trans (ok.late other otherMem) (Nat.le_add_right _ _))
+    exact Or.inr (Nat.le_trans (ok.late other hPart.mem) (Nat.le_add_right _ _))
 
 /-- The object of placed functions holds each of them as `FnPlaced` says, when the alignment is
 positive and each function's relocations patch its own bytes. The functions are placed in order by
@@ -321,20 +349,17 @@ public theorem placeObject_fn {layout : TextLayout} {assembled : List (String ×
   obtain ⟨before, after, rfl⟩ := List.append_of_mem fnMem
   obtain ⟨early, late⟩ := inOrder.apart
   obtain ⟨front, back, hSplit⟩ := flatMapM_append_ok relocsOk
-  have backOk := hSplit.backOk
-  simp only [List.flatMapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at backOk
-  obtain ⟨own, ownOk, hAfter⟩ := backOk
-  obtain ⟨after', afterOk, hBackEq⟩ := hAfter
-  have hRelocsEq : relocs = front ++ (own ++ after') := by rw [hSplit.outEq, hBackEq]
+  obtain ⟨own, after', hCons⟩ := flatMapM_cons_ok hSplit.backOk
+  have hRelocsEq : relocs = front ++ (own ++ after') := by rw [hSplit.outEq, hCons.outEq]
   let split : RelocSplit :=
     { symbols := moduleSymbols (before ++ fn :: after) externs, before, fn, after, front,
       back := after' }
   have outside :=
-    relocs_outside_fn split { frontOk := hSplit.frontOk, afterOk, early, late, fnFits }
+    relocs_outside_fn split
+      { frontOk := hSplit.frontOk, afterOk := hCons.tailOk, early, late, fnFits }
   have inText : ∀ reloc ∈ relocs, reloc.sectionIdx = 0 := fun reloc relocMem => by
     obtain ⟨_, _, hPart⟩ := flatMapM_ok_mem relocsOk reloc relocMem
-    obtain ⟨_, partOk, inPart⟩ := hPart
-    obtain ⟨_, _, hMatch⟩ := fnRelocs_mem partOk reloc inPart
+    obtain ⟨_, _, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
     exact hMatch.sectionIdx
   obtain ⟨-, slices⟩ := foldl_textStep layout.padByte (before ++ fn :: after) [] inOrder
   refine ⟨fn, same.1, same.2, ?_⟩
@@ -345,7 +370,7 @@ public theorem placeObject_fn {layout : TextLayout} {assembled : List (String ×
       global := fun _ symMem => by
         simp only [moduleSymbols, List.mem_append, List.mem_map] at symMem
         rcases symMem with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
-      relocs := ⟨front, own, after', by rw [hRelocsEq, List.append_assoc], ownOk, outside⟩
+      relocs := ⟨front, own, after', by rw [hRelocsEq, List.append_assoc], hCons.headOk, outside⟩
       inText }
 
 end Millipede.Backend

@@ -402,8 +402,10 @@ variable {width : Nat} {hints : Nat → Facts}
 public def Holds (facts : Facts) (vals : Nat → Word width) : Prop :=
   ∀ slot value, facts.find slot = some value → vals slot = BitVec.ofNat width value
 
+/-- The empty fact list holds of every valuation. -/
 private theorem holds_nil (vals : Nat → Word width) : Holds [] vals := fun _ _ h => nomatch h
 
+/-- A lookup hit in `facts` belongs to `facts`. -/
 private theorem find_mem {facts : Facts} {slot value : Nat} (h : facts.find slot = some value) :
     (slot, value) ∈ facts := by
   induction facts with
@@ -425,6 +427,7 @@ private theorem holds_within {facts facts' : Facts} (within : facts.within facts
   have := List.all_eq_true.mp within _ (find_mem h)
   exact holds slot value (by simpa using this)
 
+/-- Truncating a fact list with `List.take` preserves lookup hits. -/
 private theorem find_take {facts : Facts} {slot value n : Nat}
     (h : Facts.find (facts.take n) slot = some value) : facts.find slot = some value := by
   induction facts generalizing n with
@@ -442,6 +445,7 @@ private theorem find_take {facts : Facts} {slot value n : Nat}
       · exact h
       · exact ih h
 
+/-- Erasing `dst` removes its entry from `Facts.find` and leaves all other slots unchanged. -/
 private theorem find_erase (facts : Facts) (dst slot : Nat) :
     (facts.erase dst).find slot = if slot = dst then none else facts.find slot := by
   induction facts with
@@ -506,6 +510,7 @@ private theorem subst_eval {facts : Facts} {vals : Nat → Word width} (holds : 
       · rfl
     · rfl
 
+/-- Replacing known slots across an operand list preserves its evaluated words. -/
 private theorem subst_evalList {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
     (ops : List (Operand Nat)) :
     Operand.evalList vals (ops.map (subst facts)) = Operand.evalList vals ops := by
@@ -604,23 +609,21 @@ private structure BranchStepCtx (width : Nat) (hints : Nat → Facts) (cond : Pr
 private theorem holds_step_branch {cond : Prop} [Decidable cond]
     (ctx : BranchStepCtx width hints cond) :
     Holds (factsAt width hints [] ctx.pos.code ctx.state'.pc) ctx.state'.vals := by
-  cases ctx with
-  | mk pos state state' l pcEq ok holds hb jumps falls
-    kept =>
-    dsimp only at pcEq ok holds hb jumps falls kept ⊢
-    split at hb
-    · obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp hb
-      cases eq
-      have holdsPc : Holds (factsAt width hints [] pos.code pos.pc) state.vals := by
-        rw [pcEq]
-        exact holds
-      exact holds_jump ⟨pos, l, _, ok, jumps, found⟩ holdsPc
-    · cases hb
-      have hTrans :
-        Holds (transfer width (factsAt width hints [] pos.code pos.pc) pos.instr) state.vals := by
-        rw [pcEq, kept]
-        exact holds
-      simpa only [pcEq] using factsAt_succ pos ok falls hTrans
+  have hb := ctx.branched
+  split at hb
+  · obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp hb
+    rw [← Config.running.inj eq]
+    have holdsPc : Holds (factsAt width hints [] ctx.pos.code ctx.pos.pc) ctx.state.vals := by
+      rw [ctx.pcEq]
+      exact ctx.holds
+    exact holds_jump ⟨ctx.pos, ctx.l, _, ctx.ok, ctx.jumps, found⟩ holdsPc
+  · rw [← Config.running.inj (Option.some.inj hb)]
+    have hTrans :
+      Holds (transfer width (factsAt width hints [] ctx.pos.code ctx.pos.pc) ctx.pos.instr)
+        ctx.state.vals := by
+      rw [ctx.pcEq, ctx.kept]
+      exact ctx.holds
+    simpa only [State.next, ctx.pcEq] using factsAt_succ ctx.pos ctx.ok ctx.falls hTrans
 
 /-- Executing a `bin` instruction preserves constant-folding facts at the next index. -/
 private theorem holds_step_bin (run : Opt.StepRun width)
@@ -631,25 +634,25 @@ private theorem holds_step_bin (run : Opt.StepRun width)
       | .bin .. => True
       | _ => False) :
     Holds (factsAt width hints [] run.code run.next.pc) run.next.vals := by
-  cases run with
-  | mk setting code state state' instr hi
-    h =>
-    dsimp only at ok holds hi h hI ⊢
-    cases instr with
-    | bin dst op lhs
-      rhs =>
-      let pos : Opt.CodeAt := ⟨code, state.pc, .bin dst op lhs rhs, hi⟩
-      rw [step_bin setting hi] at h
-      cases h
-      refine factsAt_succ pos ok rfl ?_
-      simp only [pos, transfer]
-      split
-      · rename_i a b knownA knownB
-        rw [known_eval holds knownA, known_eval holds knownB]
-        have hset := holds_set holds dst (foldBin width op a b)
-        simpa only [foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq] using hset
-      · exact holds_erase holds dst _
-    | _ => exact False.elim hI
+  have hi := run.atPc
+  have h := run.stepped
+  cases hEq : run.instr with
+  | bin dst op lhs rhs =>
+    rw [hEq] at hi
+    let pos : Opt.CodeAt := ⟨run.code, run.state.pc, .bin dst op lhs rhs, hi⟩
+    rw [step_bin run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+    refine factsAt_succ pos ok rfl ?_
+    simp only [pos, transfer]
+    split
+    · rename_i a b knownA knownB
+      rw [known_eval holds knownA, known_eval holds knownB]
+      have hset := holds_set holds dst (foldBin width op a b)
+      simpa only [foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq] using hset
+    · exact holds_erase holds dst _
+  | _ =>
+    rw [hEq] at hI
+    exact False.elim hI
 
 /-- A `mov` step preserves `Holds` along `factsAt`. -/
 private theorem holds_step_mov (run : Opt.StepRun width)
@@ -660,89 +663,109 @@ private theorem holds_step_mov (run : Opt.StepRun width)
       | .mov _ _ => True
       | _ => False) :
     Holds (factsAt width hints [] run.code run.next.pc) run.next.vals := by
-  cases run with
-  | mk setting code state state' instr hi
-    h =>
-    dsimp only at ok holds hI hi h ⊢
-    let pos : Opt.CodeAt := ⟨code, state.pc, instr, hi⟩
-    cases instr with
-    | mov dst src =>
-      rw [step_mov setting hi] at h
-      cases h
-      refine factsAt_succ pos ok rfl ?_
-      simp only [pos, transfer]
-      split
-      · rename_i value known
-        rw [known_eval holds known]
-        exact holds_set holds dst value
-      · exact holds_erase holds dst _
-    | _ => exact False.elim hI
+  have hi := run.atPc
+  have h := run.stepped
+  cases hEq : run.instr with
+  | mov dst src =>
+    rw [hEq] at hi
+    let pos : Opt.CodeAt := ⟨run.code, run.state.pc, .mov dst src, hi⟩
+    rw [step_mov run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+    refine factsAt_succ pos ok rfl ?_
+    simp only [pos, transfer]
+    split
+    · rename_i value known
+      rw [known_eval holds known]
+      exact holds_set holds dst value
+    · exact holds_erase holds dst _
+  | _ =>
+    rw [hEq] at hI
+    exact False.elim hI
+
+/-- A `call` or `syscall` step clears the tracked facts at the successor index. -/
+private theorem holds_step_call (run : Opt.StepRun width)
+    (ok : hintsOkFrom width hints [] run.code = true)
+    (hI :
+      match run.instr with
+      | .call .. | .syscall .. => True
+      | _ => False) :
+    Holds (factsAt width hints [] run.code run.next.pc) run.next.vals := by
+  have hi := run.atPc
+  have h := run.stepped
+  cases hEq : run.instr with
+  | call sym args dsts cCall
+  | syscall args dst =>
+    rw [hEq] at hi
+    first
+    | rw [step_call run.setting hi] at h
+    | rw [step_syscall run.setting hi] at h
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj eq]
+    exact factsAt_succ ⟨run.code, run.state.pc, _, hi⟩ ok rfl (holds_nil _)
+  | _ =>
+    rw [hEq] at hI
+    exact False.elim hI
 
 /-- A step from a state where the facts hold reaches a state where they hold. -/
 private theorem holds_step (run : Opt.StepRun width)
     (ok : hintsOkFrom width hints [] run.code = true)
     (holds : Holds (factsAt width hints [] run.code run.state.pc) run.state.vals) :
     Holds (factsAt width hints [] run.code run.next.pc) run.next.vals := by
-  cases run with
-  | mk setting code state state' instr hi
-    h =>
-    dsimp only at ok holds hi h ⊢
-    let pos : Opt.CodeAt := ⟨code, state.pc, instr, hi⟩
-    cases instr
-    case mov dst src =>
-      exact holds_step_mov ⟨setting, code, state, state', _, hi, h⟩ ok holds trivial
-    case bin dst op lhs rhs =>
-      exact holds_step_bin ⟨setting, code, state, state', _, hi, h⟩ ok holds trivial
-    case frameAddr dst off =>
-      rw [step_frameAddr setting hi] at h
-      cases h
-      exact factsAt_succ pos ok rfl (holds_erase holds dst _)
-    case load dst w addr off | loadIdx dst w base idx sc
-      off =>
-      first
-      | rw [step_load setting hi] at h
-      | rw [step_loadIdx setting hi] at h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact factsAt_succ pos ok rfl (holds_erase holds dst _)
-    case store w addr off src | storeIdx w base idx sc off
-      src =>
-      first
-      | rw [step_store setting hi] at h
-      | rw [step_storeIdx setting hi] at h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact factsAt_succ pos ok rfl holds
-    case call sym args dsts cCall | syscall args
-      dst =>
-      first
-      | rw [step_call setting hi] at h
-      | rw [step_syscall setting hi] at h
-      obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact factsAt_succ pos ok rfl (holds_nil _)
-    case label l | tick
-      n =>
-      first
-      | rw [step_label setting hi] at h
-      | rw [step_tick setting hi] at h
-      cases h
-      exact factsAt_succ pos ok rfl holds
-    case jmp l =>
-      rw [step_jmp setting hi] at h
-      obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact holds_jump ⟨pos, l, _, ok, rfl, found⟩ holds
-    case jnz cond l | jcmp cmp lhs rhs
-      l =>
-      first
-      | rw [step_jnz setting hi] at h
-      | rw [step_jcmp setting hi] at h
-      exact holds_step_branch ⟨pos, state, state', l, rfl, ok, holds, h, rfl, rfl, rfl⟩
-    case ret vals =>
-      rw [step_ret setting hi] at h
-      cases h
+  have hi := run.atPc
+  have h := run.stepped
+  cases hEq : run.instr
+  case mov dst src => exact holds_step_mov run ok holds (by simp [hEq])
+  case bin dst op lhs rhs => exact holds_step_bin run ok holds (by simp [hEq])
+  case frameAddr dst off =>
+    rw [hEq] at hi
+    rw [step_frameAddr run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+    exact factsAt_succ ⟨run.code, run.state.pc, _, hi⟩ ok rfl (holds_erase holds dst _)
+  case load dst w addr off | loadIdx dst w base idx sc
+    off =>
+    rw [hEq] at hi
+    first
+    | rw [step_load run.setting hi] at h
+    | rw [step_loadIdx run.setting hi] at h
+    obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj eq]
+    exact factsAt_succ ⟨run.code, run.state.pc, _, hi⟩ ok rfl (holds_erase holds dst _)
+  case store w addr off src | storeIdx w base idx sc off
+    src =>
+    rw [hEq] at hi
+    first
+    | rw [step_store run.setting hi] at h
+    | rw [step_storeIdx run.setting hi] at h
+    obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj eq]
+    exact factsAt_succ ⟨run.code, run.state.pc, _, hi⟩ ok rfl holds
+  case call sym args dsts cCall | syscall args dst => exact holds_step_call run ok (by simp [hEq])
+  case label l | tick n =>
+    rw [hEq] at hi
+    first
+    | rw [step_label run.setting hi] at h
+    | rw [step_tick run.setting hi] at h
+    rw [← Config.running.inj (Option.some.inj h)]
+    exact factsAt_succ ⟨run.code, run.state.pc, _, hi⟩ ok rfl holds
+  case jmp l =>
+    rw [hEq] at hi
+    rw [step_jmp run.setting hi] at h
+    obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp h
+    rw [← Config.running.inj eq]
+    exact holds_jump ⟨⟨run.code, run.state.pc, _, hi⟩, l, _, ok, rfl, found⟩ holds
+  case jnz cond l | jcmp cmp lhs rhs l =>
+    rw [hEq] at hi
+    first
+    | rw [step_jnz run.setting hi] at h
+    | rw [step_jcmp run.setting hi] at h
+    exact
+      holds_step_branch
+        ⟨⟨run.code, run.state.pc, _, hi⟩, run.state, run.next, l, rfl, ok, holds, h, rfl, rfl, rfl⟩
+  case ret vals =>
+    rw [hEq] at hi
+    rw [step_ret run.setting hi] at h
+    cases h
 
 end Holds
 

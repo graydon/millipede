@@ -66,14 +66,11 @@ private theorem step_bin_vals (run : Opt.StepRun width) {dst : Nat} {op : BinOp}
     run.next.vals =
       setVal run.state.vals dst
         (op.eval (Operand.eval run.state.vals lhs) (Operand.eval run.state.vals rhs)) := by
-  cases run with
-  | mk setting code state next instr hc
-    h =>
-    dsimp only at hI hc h ⊢
-    rw [hI] at hc
-    rw [step_bin setting hc] at h
-    cases h
-    rfl
+  have hc := run.atPc
+  have h := run.stepped
+  rw [hI] at hc
+  rw [step_bin run.setting hc] at h
+  rw [← Config.running.inj (Option.some.inj h)]
 
 /-- What `slotStep` finds. -/
 private theorem slotStep_some {instr : Instr Nat} {step : SlotStep}
@@ -134,29 +131,26 @@ private theorem after_holds_slotStep (run : Opt.StepRun width) {step : SlotStep}
     simp [setVal, hx]
   split at after
   · rename_i c1
-    have hdst : fact.dst = step.slot := c1.1
-    have notRead : step.slot ∉ fact.reads := c1.2.1
-    have ⟨_, dvd⟩ := c1.2.2
+    have hdst : fact.dst = step.slot := by simp [c1]
+    have notRead : step.slot ∉ fact.reads := by simp [c1]
+    have dvd : step.amount % fact.scale = 0 := by simp [c1]
     simp only [Option.some.injEq] at after
     subst after
     have reads : ∀ x ∈ fact.reads, run.next.vals x = run.state.vals x := fun x hx =>
-      same x fun e =>
-        notRead
-          (by
-            rw [← e]
-            exact hx)
+      same x (by grind)
     unfold Fact.Holds
-    rw [Fact.value_congr (fact := { fact with add := fact.add + step.amount / fact.scale }) reads]
-    rw [vals, hdst]
+    rw [Fact.value_congr (fact := { fact with add := fact.add + step.amount / fact.scale }) reads,
+      vals, hdst]
     simp only [setVal, ↓reduceIte]
     rw [← hdst, holds]
     simp only [Fact.value]
     exact (step_slot_arith fact.add step.amount fact.scale (run.state.vals fact.idx) _ dvd).symm
   · split at after
     · rename_i c2
-      have hidx : step.slot = fact.idx := c2.1.symm
-      have ne : fact.dst ≠ step.slot := c2.2.1
-      have ⟨nb, le⟩ := c2.2.2
+      have hidx : step.slot = fact.idx := by grind
+      have ne : fact.dst ≠ step.slot := by simp [c2]
+      have nb : fact.base ≠ some step.slot := by simp [c2]
+      have le : step.amount ≤ fact.add := by simp [c2]
       simp only [Option.some.injEq] at after
       subst after
       unfold Fact.Holds
