@@ -33,7 +33,9 @@ variable [DecidableEq L]
 /-- The base, index and scale of the address that `prev1`, after `prev2`, computes into `t`: from
 `u := index * 2^scale; t := base + u` with a scale below 4, or from `t := base + u` with the
 index `u` and a scale of 0. Neither may overwrite an operand it or the access reads later. -/
-@[expose] public def addrParts (prev2 prev1 : Option (Instr L)) (t : L) : Option (Operand L × Operand L × Nat) :=
+@[expose]
+public def addrParts (prev2 prev1 : Option (Instr L)) (t : L) :
+    Option (Operand L × Operand L × Nat) :=
   match prev1 with
   | some (.bin t' .add base (.loc u)) =>
     if t' = t ∧ base ≠ .loc t ∧ u ≠ t then
@@ -48,7 +50,8 @@ index `u` and a scale of 0. Neither may overwrite an operand it or the access re
 
 /-- A load or store through a location whose address `prev2` and `prev1` compute, as an indexed
 access. -/
-@[expose] public def fuseInstr (prev2 prev1 : Option (Instr L)) (instr : Instr L) : Instr L :=
+@[expose]
+public def fuseInstr (prev2 prev1 : Option (Instr L)) (instr : Instr L) : Instr L :=
   match instr with
   | .load dst w (.loc t) offset =>
     match addrParts prev2 prev1 t with
@@ -61,12 +64,14 @@ access. -/
   | _ => instr
 
 /-- `fuseInstr` over a code list, after the instructions `prev2` and `prev1`. -/
-@[expose] public def fuseFrom (prev2 prev1 : Option (Instr L)) : List (Instr L) → List (Instr L)
+@[expose]
+public def fuseFrom (prev2 prev1 : Option (Instr L)) : List (Instr L) → List (Instr L)
   | [] => []
   | instr :: rest => fuseInstr prev2 prev1 instr :: fuseFrom prev1 (some instr) rest
 
 /-- The code with every load and store through a computed element address indexed. -/
-@[expose] public def fuseIndex (code : List (Instr L)) : List (Instr L) :=
+@[expose]
+public def fuseIndex (code : List (Instr L)) : List (Instr L) :=
   fuseFrom none none code
 
 /-- The function with its element accesses indexed. -/
@@ -96,7 +101,8 @@ private theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
   intro code
   induction code with
   | nil =>
-    intro _ _ _; rfl
+    intro _ _ _
+    rfl
   | cons instr rest ih =>
     intro a b p
     rcases p with _ | _ | p
@@ -105,7 +111,8 @@ private theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
     · simp only [fuseFrom, List.getElem?_cons_succ, ih]
       rcases p with _ | p
       · rfl
-      · simp only [Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel]; rfl
+      · simp only [Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel]
+        rfl
 
 /-- Fusing keeps every label where it was. -/
 private theorem fuseIndex_labels (code : List (Instr L)) :
@@ -122,12 +129,14 @@ private theorem fuseIndex_labels (code : List (Instr L)) :
       cases addr with
       | imm => rfl
       | loc _ =>
-        simp only [fuseInstr]; split <;> rfl
+        simp only [fuseInstr]
+        split <;> rfl
     | store _ addr _ _ =>
       cases addr with
       | imm => rfl
       | loc _ =>
-        simp only [fuseInstr]; split <;> rfl
+        simp only [fuseInstr]
+        split <;> rfl
     | _ => rfl
 
 end
@@ -139,21 +148,24 @@ section Simulation
 variable {width : Nat}
 
 /-- The word a `bin` wrote is still at its destination, when it read neither from there. -/
-@[expose] public def Holds (vals : L → Word width) (instr : Instr L) : Prop :=
+@[expose]
+public def Holds (vals : L → Word width) (instr : Instr L) : Prop :=
   ∀ d op lhs rhs,
     instr = .bin d op lhs rhs →
       lhs ≠ .loc d → rhs ≠ .loc d → vals d = op.eval (lhs.eval vals) (rhs.eval vals)
 
 /-- The product `u := index * m` is still at `u` after an add writes `t`, when neither reads or
 writes the other's destination. -/
-@[expose] public def Holds2 (vals : L → Word width) (prev2 prev1 : Option (Instr L)) : Prop :=
+@[expose]
+public def Holds2 (vals : L → Word width) (prev2 prev1 : Option (Instr L)) : Prop :=
   ∀ u index m t lhs rhs,
     prev2 = some (.bin u .mul index (.imm m)) →
       prev1 = some (.bin t .add lhs rhs) →
       t ≠ u → index ≠ .loc u → index ≠ .loc t → vals u = index.eval vals * BitVec.ofNat width m
 
 /-- Whether no label is at index `p` of the code. -/
-@[expose] public def NoLabelAt (code : List (Instr L)) (p : Nat) : Prop :=
+@[expose]
+public def NoLabelAt (code : List (Instr L)) (p : Nat) : Prop :=
   ∀ l, code[p]? ≠ some (.label l)
 
 /-- What holds at every state of a run of `code` that comes in through no label: what the
@@ -174,69 +186,97 @@ private theorem inv_entry (code : List (Instr L)) (state : State L width) (pc : 
 variable [DecidableEq L]
 
 /-- A step to an index with no label there comes from the index before. -/
-private theorem step_from {setting : Setting L width} {code : List (Instr L)} {state state' : State L width}
-    (step : Lin.step setting code state = some (.running state'))
+private theorem step_from {setting : Setting L width} {code : List (Instr L)}
+    {state state' : State L width} (step : Lin.step setting code state = some (.running state'))
     (noLabel : NoLabelAt code state'.pc) : state'.pc = state.pc + 1 := by
   rcases step_pc setting step with h | ⟨l, found⟩
   · exact h
   · exact absurd (findLabel_get found) (noLabel l)
 
-/-- **What `Inv` says of the address an access reads.** At an index with no label, the location
-whose address `addrParts` takes apart holds `base + index * 2^scale`. -/
-private theorem addrParts_holds {code : List (Instr L)} {state : State L width} (inv : Inv code state)
-    (noLabel : NoLabelAt code state.pc) {t : L} {base index : Operand L} {scale : Nat}
-    (parts :
-      addrParts (instrBefore code state.pc 2) (instrBefore code state.pc 1) t =
-        some (base, index, scale)) :
-    state.vals t =
-      base.eval state.vals + index.eval state.vals * BitVec.ofNat width (2 ^ scale) := by
-  unfold addrParts at parts
-  split at parts
-  · rename_i t' base' u prev1
-    split at parts
-    · rename_i conds
-      obtain ⟨rfl, baseNe, uNe⟩ := conds
-      obtain ⟨q, pc⟩ : ∃ q, state.pc = q + 1 := by
-        unfold instrBefore at prev1; split at prev1
-        · exact ⟨state.pc - 1, by omega⟩
-        · cases prev1
-      have prev1' : code[q]? = some (.bin t' .add base' (.loc u)) := by
-        simpa [instrBefore, pc] using prev1
-      have added := inv.one q _ pc (pc ▸ noLabel) prev1' _ _ _ _ rfl baseNe (by simpa using uNe)
-      change state.vals t' = base'.eval state.vals + state.vals u at added
-      have plain :
-        (some (base', Operand.loc u, 0) : Option (Operand L × Operand L × Nat)) =
-            some (base, index, scale) →
-          state.vals t' =
-            base.eval state.vals + index.eval state.vals * BitVec.ofNat width (2 ^ scale) := by
-        intro h; cases h; rw [added]; congr 1
-        simp only [Operand.eval, Nat.pow_zero, BitVec.mul_one]
-      split at parts
-      · rename_i u' index' m prev2
-        split at parts
-        · rename_i conds'
-          obtain ⟨rfl, pow, -, indexU, indexT⟩ := conds'
-          cases parts
-          obtain ⟨r, rfl⟩ : ∃ r, q = r + 1 := by
-            unfold instrBefore at prev2; split at prev2
-            · exact ⟨q - 1, by omega⟩
-            · cases prev2
-          have prev2' : code[r]? = some (.bin u' .mul index (.imm m)) := by
-            simpa [instrBefore, pc] using prev2
-          have product :=
-            inv.two r (by omega)
-              (by
-                rw [← pc]; exact noLabel)
-          rw [prev2', prev1'] at product
-          rw [added, product _ _ _ _ _ _ rfl rfl (Ne.symm uNe) indexU indexT, ← pow]
-        · exact plain parts
-      · exact plain parts
-    · cases parts
-  · cases parts
+/-- A state and code satisfying `Inv` at a non-label program counter. This is a mix: `code` and
+`state` are data, while `inv` and `noLabel` are proofs. -/
+private structure InvAt (L : Type) (width : Nat) where
+  /-- instruction sequence -/
+  code : List (Instr L)
+  /-- current machine state -/
+  state : State L width
+  /-- the two-instruction invariant holds at `state` -/
+  inv : Inv code state
+  /-- no label sits at `state.pc` -/
+  noLabel : NoLabelAt code state.pc
 
-/-- **A step of the fused code from a state where `Inv` holds is the old code's step.** -/
-private theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {state : State L width}
-    (inv : Inv code state) :
+/-- At an index with no label, the location whose address `addrParts` takes apart holds
+`base + index * 2^scale`. -/
+private theorem addrParts_holds (ctx : InvAt L width) {t : L} {base index : Operand L} {scale : Nat}
+    (parts :
+      addrParts (instrBefore ctx.code ctx.state.pc 2) (instrBefore ctx.code ctx.state.pc 1) t =
+        some (base, index, scale)) :
+    ctx.state.vals t =
+      base.eval ctx.state.vals + index.eval ctx.state.vals * BitVec.ofNat width (2 ^ scale) := by
+  cases ctx with
+  | mk code state inv noLabel =>
+    dsimp only at parts ⊢
+    unfold addrParts at parts
+    split at parts
+    · rename_i t' base' u prev1
+      split at parts
+      · rename_i conds
+        obtain ⟨rfl, baseNe, uNe⟩ := conds
+        obtain ⟨q, pc⟩ : ∃ q, state.pc = q + 1 := by
+          unfold instrBefore at prev1
+          split at prev1
+          · exact ⟨state.pc - 1, by omega⟩
+          · cases prev1
+        have prev1' : code[q]? = some (.bin t' .add base' (.loc u)) := by
+          simpa [instrBefore, pc] using prev1
+        have noLabelQ : NoLabelAt code (q + 1) := by
+          rw [← pc]
+          exact noLabel
+        have added :=
+          inv.one q _ pc noLabelQ prev1' t' .add base' (.loc u) rfl baseNe (by simpa using uNe)
+        change state.vals t' = base'.eval state.vals + state.vals u at added
+        have plain :
+          (some (base', Operand.loc u, 0) : Option (Operand L × Operand L × Nat)) =
+              some (base, index, scale) →
+            state.vals t' =
+              base.eval state.vals + index.eval state.vals * BitVec.ofNat width (2 ^ scale) := by
+          intro h
+          cases h
+          rw [added]
+          congr 1
+          simp only [Operand.eval, Nat.pow_zero, BitVec.mul_one]
+        split at parts
+        · rename_i u' index' m prev2
+          split at parts
+          · rename_i conds'
+            have hu : u' = u := conds'.1
+            have hpow : m = 2 ^ m.log2 := conds'.2.1
+            have ⟨_, indexU, indexT⟩ := conds'.2.2
+            subst u'
+            cases parts
+            obtain ⟨r, rfl⟩ : ∃ r, q = r + 1 := by
+              unfold instrBefore at prev2
+              split at prev2
+              · exact ⟨q - 1, by omega⟩
+              · cases prev2
+            have prev2' : code[r]? = some (.bin u .mul index (.imm m)) := by
+              simpa [instrBefore, pc] using prev2
+            have product :=
+              inv.two r (by omega)
+                (by
+                  rw [← pc]
+                  exact noLabel)
+            rw [prev2', prev1'] at product
+            rw [added, product u index m t' base (.loc u) rfl rfl (Ne.symm uNe) indexU indexT, ←
+              hpow]
+          · exact plain parts
+        · exact plain parts
+      · cases parts
+    · cases parts
+
+/-- A step of the fused code from a state where `Inv` holds is the old code's step. -/
+private theorem step_fuse (setting : Setting L width) {code : List (Instr L)}
+    {state : State L width} (inv : Inv code state) :
     Lin.step setting (fuseIndex code) state = Lin.step setting code state := by
   have labels : ∀ l, findLabel (fuseIndex code) l = findLabel code l := fun l =>
     (findLabel_congr (fuseIndex_labels code) l).symm
@@ -246,7 +286,8 @@ private theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {s
     exact
       step_congr setting
         (by
-          rw [get, hi]; rfl)
+          rw [get, hi]
+          rfl)
         labels
   | some instr =>
     rw [hi, Option.map_some] at get
@@ -261,7 +302,7 @@ private theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {s
       · rename_i base index scale parts
         rw [step_loadIdx setting get, step_load setting hi,
           show Operand.eval state.vals (Operand.loc t) = state.vals t from rfl,
-          addrParts_holds inv (noLabel (.inl rfl)) parts]
+          addrParts_holds ⟨code, state, inv, noLabel (.inl rfl)⟩ parts]
         rfl
       · exact step_congr setting (by rw [get, hi]) labels
     · rename_i w t offset src
@@ -269,7 +310,8 @@ private theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {s
       · rename_i base index scale parts
         rw [step_storeIdx setting get, step_store setting hi,
           show Operand.eval state.vals (Operand.loc t) = state.vals t from rfl,
-          addrParts_holds inv (noLabel (d := t) (o := offset) (.inr ⟨src, rfl⟩)) parts]
+          addrParts_holds ⟨code, state, inv, noLabel (d := t) (o := offset) (.inr ⟨src, rfl⟩)⟩
+            parts]
         rfl
       · exact step_congr setting (by rw [get, hi]) labels
     · exact step_congr setting (by rw [get, hi]) labels
@@ -282,28 +324,37 @@ private theorem eval_setVal {vals : L → Word width} {d : L} {value : Word widt
     exact ite_eq_right_iff.mpr fun e => absurd (congrArg Operand.loc e) ne
   · rfl
 
-/-- **A step keeps `Inv`.** -/
-private theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state state' : State L width}
-    (inv : Inv code state) (step : Lin.step setting code state = some (.running state')) :
-    Inv code state' := by
+/-- A step preserves `Inv`. -/
+private theorem inv_step (setting : Setting L width) {code : List (Instr L)}
+    {state state' : State L width} (inv : Inv code state)
+    (step : Lin.step setting code state = some (.running state')) : Inv code state' := by
   constructor
   · intro q instr pc noLabel hq d op lhs rhs e lhsNe rhsNe
     subst e
-    have from_ := step_from step (pc ▸ noLabel)
+    have noLabel' : NoLabelAt code state'.pc := by
+      rw [pc]
+      exact noLabel
+    have from_ := step_from step noLabel'
     have at_ : code[state.pc]? = some (.bin d op lhs rhs) := by
-      rw [show state.pc = q by omega]; exact hq
+      rw [show state.pc = q by omega]
+      exact hq
     rw [step_bin setting at_] at step
     cases step
     simp only [setVal, ↓reduceIte, eval_setVal lhsNe, eval_setVal rhsNe]
   · intro q pc noLabel u index m t lhs rhs h2 h1 tu indexU indexT
-    have from_ := step_from step (pc ▸ noLabel)
+    have noLabel' : NoLabelAt code state'.pc := by
+      rw [pc]
+      exact noLabel
+    have from_ := step_from step noLabel'
     have at_ : code[state.pc]? = some (.bin t .add lhs rhs) := by
-      rw [show state.pc = q + 1 by omega]; exact h1
+      rw [show state.pc = q + 1 by omega]
+      exact h1
     have product :=
       inv.one q _ (by omega)
         (fun l h => by
-          rw [h1] at h; cases h)
-        h2 _ _ _ _ rfl indexU (fun h => by cases h)
+          rw [h1] at h
+          cases h)
+        h2 u .mul index (.imm m) rfl indexU (fun h => by cases h)
     dsimp only [BinOp.eval] at product
     rw [step_bin setting at_] at step
     cases step
@@ -326,8 +377,8 @@ private theorem runSteps_fuse (setting : Setting L width) (code : List (Instr L)
       | returned outcome => simp
       | running state' => exact runSteps_fuse setting code steps state' (inv_step setting inv h)
 
-/-- **Indexing the element accesses keeps every run**: the function with them indexed returns
-exactly what the function returns. -/
+/-- Indexing the element accesses keeps every run, so the function returns exactly what the
+original function returns. -/
 public theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInputs width)
     (out : Returned width) :
     (fuseIndexFn fn).Runs setting call.args call.mem call.world out ↔
@@ -347,8 +398,10 @@ public theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : 
     | some
       state =>
       have pc : state.pc = 0 := by
-        simp only [Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
-        obtain ⟨_, _, _, _, rfl⟩ := h; rfl
+        unfold Fn.entry at h
+        obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
+        rfl
       simp only [Option.bind_some, fuseIndexFn]
       rw [runSteps_fuse setting fn.code steps state (inv_entry _ _ pc)]
   rw [Fn.Runs, Fn.Runs, show (fuseIndexFn fn).results = fn.results from rfl]

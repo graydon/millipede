@@ -22,7 +22,8 @@ open Millipede.Flat (BinOp)
 
 /-- The comparison of a conditional jump that holds exactly when a comparison operation gives a
 nonzero word, if `op` is a comparison. -/
-@[expose] public def cmpOfBinOp : BinOp → Option Cmp
+@[expose]
+public def cmpOfBinOp : BinOp → Option Cmp
   | .eq => some .eq
   | .ne => some .ne
   | .ult => some .ult
@@ -32,7 +33,8 @@ nonzero word, if `op` is a comparison. -/
 
 /-- The conditional jump that replaces `instr` when the instruction before it is `prev`: a
 `jnz d l` after a comparison `bin d op a b` whose operands are not `d` becomes `jcmp cmp a b l`. -/
-@[expose] public def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
+@[expose]
+public def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
   match prev, instr with
   | .bin d op lhs rhs, .jnz (.loc cond) l =>
     match cmpOfBinOp op with
@@ -42,7 +44,8 @@ nonzero word, if `op` is a comparison. -/
   | _, _ => none
 
 /-- Rewrite every instruction `fuseBranch` fuses, given the instruction before the list. -/
-@[expose] public def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat)
+@[expose]
+public def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat)
   | _, [] => []
   | prev, instr :: rest =>
     (match prev.bind (fuseBranch · instr) with
@@ -51,7 +54,8 @@ nonzero word, if `op` is a comparison. -/
       branchCodeFrom (some instr) rest
 
 /-- The branch pass on one function. -/
-@[expose] public def branchFn (fn : Fn Nat) : Fn Nat :=
+@[expose]
+public def branchFn (fn : Fn Nat) : Fn Nat :=
   { fn with code := branchCodeFrom none fn.code }
 
 end Millipede.Backend

@@ -16,7 +16,8 @@ open Millipede.Lin
 /-! ## Labels -/
 
 /-- The label an instruction defines, if it is a label. -/
-@[expose] public def labelOf {L : Type} : Instr L → Option Nat
+@[expose]
+public def labelOf {L : Type} : Instr L → Option Nat
   | .label l => some l
   | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
     .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => none
@@ -49,12 +50,17 @@ public theorem findLabel_get {L : Type} {code : List (Instr L)} {l pc : Nat}
   induction code generalizing pc with
   | nil => simp [findLabel] at found
   | cons instr code ih =>
-    rw [findLabel_cons] at found; split at found
+    rw [findLabel_cons] at found
+    split at found
     · rename_i hl
       obtain rfl : instr = .label l := by
-        cases instr <;> simp only [labelOf, Option.some.injEq, reduceCtorEq] at hl; subst hl; rfl
-      cases found; rfl
-    · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp found; simpa using ih hq
+        cases instr <;> simp only [labelOf, Option.some.injEq, reduceCtorEq] at hl
+        subst hl
+        rfl
+      cases found
+      rfl
+    · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp found
+      simpa using ih hq
 
 /-! ## Valuations -/
 
@@ -68,39 +74,74 @@ public theorem setVals_isSome (vals : L → Word width) (dsts : List L) (values 
   induction dsts generalizing vals values <;> cases values <;> simp_all [setVals]
 
 /-- `setVals` leaves a location that is not a destination as it was. -/
-public theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : List (Word width)}
-    (h : setVals vals dsts values = some vals') {l : L} (notDst : l ∉ dsts) : vals' l = vals l := by
+public theorem setVals_other {vals vals' : L → Word width} {dsts : List L}
+    {values : List (Word width)} (h : setVals vals dsts values = some vals') {l : L}
+    (notDst : l ∉ dsts) : vals' l = vals l := by
   induction dsts generalizing vals values with
   | nil =>
-    cases values <;>
-      first
-      | (cases h; rfl)
-      | cases h
+    cases values with
+    | nil =>
+      cases h
+      rfl
+    | cons _ _ => cases h
   | cons _ _ ih =>
     cases values with
     | nil => cases h
     | cons _ _ =>
-      simp only [List.mem_cons, not_or] at notDst; rw [ih h notDst.2]; simp [setVal, notDst.1]
+      simp only [List.mem_cons, not_or] at notDst
+      rw [ih h notDst.2]
+      simp [setVal, notDst.1]
+
+/-- Inputs for relating `setVals` on two stores across a location renaming. This is data. -/
+public structure SetValsPair (L M : Type) (width : Nat) where
+  /-- the renaming from source locations to target locations -/
+  rename : L → M
+  /-- the source store before writing -/
+  srcVals : L → Word width
+  /-- the source store after writing -/
+  srcVals' : L → Word width
+  /-- the target store before writing -/
+  dstVals : M → Word width
+  /-- the target store after writing -/
+  dstVals' : M → Word width
+  /-- the source destinations written -/
+  dsts : List L
+  /-- the values written -/
+  values : List (Word width)
+
+/-- Evidence that `setVals` succeeded on both sides of a `SetValsPair` with distinct renamed
+destinations. This is proof-only evidence. -/
+public structure SetValsPairOk {L M : Type} [DecidableEq L] [DecidableEq M] {width : Nat}
+    (pair : SetValsPair L M width) : Prop where
+  /-- the source write succeeded -/
+  srcOk : setVals pair.srcVals pair.dsts pair.values = some pair.srcVals'
+  /-- the renamed target write succeeded -/
+  dstOk : setVals pair.dstVals (pair.dsts.map pair.rename) pair.values = some pair.dstVals'
+  /-- the renamed destinations are pairwise distinct -/
+  distinct : (pair.dsts.map pair.rename).Nodup
+
+/-- Auxiliary induction proving `setVals_map` over the destination and value lists. -/
+private theorem setVals_map_go {M : Type} [DecidableEq M] (rename : L → M) :
+    ∀ {vals vals' : L → Word width} {mvals mvals' : M → Word width} {dsts : List L}
+      {values : List (Word width)},
+      setVals vals dsts values = some vals' →
+        setVals mvals (dsts.map rename) values = some mvals' →
+        (dsts.map rename).Nodup → ∀ {l : L}, l ∈ dsts → mvals' (rename l) = vals' l
+  | _, _, _, _, [], _, _, _, _, _, mem => by simp at mem
+  | _, _, _, _, dst :: dsts, [], h, _, _, _, _ => by simp [setVals] at h
+  | _, _, _, _, dst :: dsts, value :: values, h, h', distinct, l, mem => by
+    simp only [List.map_cons, List.nodup_cons, setVals] at distinct h h'
+    by_cases hl : l ∈ dsts
+    · exact setVals_map_go rename h h' distinct.2 hl
+    · obtain rfl : l = dst := by simpa [hl] using mem
+      rw [setVals_other h' distinct.1, setVals_other h hl]
+      simp [setVal]
 
 /-- Setting distinct destinations' images under a renaming gives each its destination's word. -/
-public theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
-    {vals' : L → Word width} {mvals mvals' : M → Word width} {dsts : List L}
-    {values : List (Word width)} (h : setVals vals dsts values = some vals')
-    (h' : setVals mvals (dsts.map rename) values = some mvals') (distinct : (dsts.map rename).Nodup)
-    {l : L} (mem : l ∈ dsts) : mvals' (rename l) = vals' l := by
-  induction dsts generalizing vals mvals values with
-  | nil => simp at mem
-  | cons dst dsts ih =>
-    cases values with
-    | nil => simp [setVals] at h
-    | cons value
-      values =>
-      simp only [List.map_cons, List.nodup_cons, setVals] at distinct h h'
-      by_cases hl : l ∈ dsts
-      · exact ih h h' distinct.2 hl
-      · obtain rfl : l = dst := by simpa [hl] using mem
-        rw [setVals_other h' distinct.1, setVals_other h hl]
-        simp [setVal]
+public theorem setVals_map {M : Type} [DecidableEq M] (pair : SetValsPair L M width)
+    (ok : SetValsPairOk pair) {l : L} (mem : l ∈ pair.dsts) :
+    pair.dstVals' (pair.rename l) = pair.srcVals' l :=
+  setVals_map_go pair.rename ok.srcOk ok.dstOk ok.distinct mem
 
 end Vals
 
@@ -112,7 +153,8 @@ variable {L : Type} [DecidableEq L] {width : Nat} (setting : Setting L width)
   {code : List (Instr L)} {state : State L width}
 
 /-- A step past the end of the code is stuck. -/
-public theorem step_none (h : code[state.pc]? = none) : step setting code state = none := by simp [step, h]
+public theorem step_none (h : code[state.pc]? = none) : step setting code state = none := by
+  simp [step, h]
 
 /-- A `mov` sets its destination to the word of its source. -/
 public theorem step_mov {dst : L} {src : Operand L} (h : code[state.pc]? = some (.mov dst src)) :
@@ -273,11 +315,13 @@ public theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = cod
   | some instr => cases instr <;> simp [State.jump, labels]
 
 /-- A step that keeps running goes to the next instruction or to a label. -/
-public theorem step_pc {state' : State L width} (h : step setting code state = some (.running state')) :
+public theorem step_pc {state' : State L width}
+    (h : step setting code state = some (.running state')) :
     state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc := by
   cases hget : code[state.pc]? with
   | none =>
-    rw [step_none setting hget] at h; cases h
+    rw [step_none setting hget] at h
+    cases h
   | some
     instr =>
     have ofJump :
@@ -286,22 +330,34 @@ public theorem step_pc {state' : State L width} (h : step setting code state = s
           state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc :=
       fun {l} hj => by
       simp only [State.jump, Option.map_eq_some_iff, Config.running.injEq] at hj
-      obtain ⟨_, hq, rfl⟩ := hj; exact .inr ⟨l, hq⟩
+      obtain ⟨_, hq, rfl⟩ := hj
+      exact .inr ⟨l, hq⟩
     cases instr <;> simp only [step, hget] at h
-    case mov | bin | frameAddr | label | tick =>
-      simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; exact .inl rfl
+    case mov | bin | frameAddr | label |
+      tick =>
+      simp only [State.next, Option.some.injEq, Config.running.injEq] at h
+      subst h
+      exact .inl rfl
     case load | store | loadIdx |
       storeIdx =>
       obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-      simp only [State.next, Config.running.injEq] at h; rw [← h]; exact .inl rfl
+      simp only [State.next, Config.running.injEq] at h
+      rw [← h]
+      exact .inl rfl
     case call | syscall =>
-      split at h; · cases h
+      split at h
+      · cases h
       obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-      simp only [Config.running.injEq] at h; rw [← h]; exact .inl rfl
+      simp only [Config.running.injEq] at h
+      rw [← h]
+      exact .inl rfl
     case jmp => exact ofJump h
     case jnz | jcmp =>
-      split at h; · exact ofJump h
-      simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; exact .inl rfl
+      split at h
+      · exact ofJump h
+      simp only [State.next, Option.some.injEq, Config.running.injEq] at h
+      subst h
+      exact .inl rfl
     case ret => cases h
 
 /-- A step of an instruction that is not a jump goes to `state.pc + 1`. -/
@@ -315,22 +371,30 @@ public theorem step_nonJump_pc {state' : State L width} {instr : Instr L}
   cases instr <;> simp only [step, hi] at h
   case jmp | jnz | jcmp => exact False.elim hnj
   case ret => cases h
-  case mov | bin | frameAddr | label | tick =>
-    simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; rfl
-  case load | store | loadIdx | storeIdx =>
+  case mov | bin | frameAddr | label |
+    tick =>
+    simp only [State.next, Option.some.injEq, Config.running.injEq] at h
+    subst h
+    rfl
+  case load | store | loadIdx |
+    storeIdx =>
     obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [State.next, Config.running.injEq] at h; rw [← h]
+    simp only [State.next, Config.running.injEq] at h
+    rw [← h]
   case call | syscall =>
-    split at h; · cases h
+    split at h
+    · cases h
     obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [Config.running.injEq] at h; rw [← h]
+    simp only [Config.running.injEq] at h
+    rw [← h]
 
 end Step
 
 /-! ## Label mapping -/
 
 /-- Apply `f` to every label defined or targeted by an instruction. -/
-@[expose] public def mapInstrLabels {L : Type} (f : Nat → Nat) : Instr L → Instr L
+@[expose]
+public def mapInstrLabels {L : Type} (f : Nat → Nat) : Instr L → Instr L
   | .label l => .label (f l)
   | .jmp l => .jmp (f l)
   | .jnz c l => .jnz c (f l)
@@ -338,9 +402,9 @@ end Step
   | i => i
 
 /-- Mapping labels with `id` leaves every instruction unchanged. -/
-@[simp] public theorem mapInstrLabels_id {L : Type} (instr : Instr L) :
-    mapInstrLabels id instr = instr := by
-  cases instr <;> rfl
+@[simp]
+public theorem mapInstrLabels_id {L : Type} (instr : Instr L) :
+    mapInstrLabels id instr = instr := by cases instr <;> rfl
 
 /-! ## Memory view algebra -/
 
@@ -383,8 +447,10 @@ public theorem Memory.readNat_congr {mem mem' : Memory} {addr count : Nat}
   | zero => rfl
   | succ _ ih =>
     rw [Memory.readNat_succ, Memory.readNat_succ,
-      ih (fun i lt => by
-        have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
+      ih
+        (fun i lt => by
+          have hSame := same (i + 1) (by omega)
+          rwa [Nat.add_assoc, Nat.add_comm 1 i]),
       show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
 
 /-- `Memory.readNat` over bytes matching `value / 256 ^ i` equals `value % 256 ^ count`. -/
@@ -393,13 +459,16 @@ public theorem Memory.readNat_of_bytes (mem : Memory) (addr count value : Nat)
     mem.readNat addr count = value % 256 ^ count := by
   induction count generalizing addr value with
   | zero => simp [Memory.readNat, Nat.mod_one]
-  | succ count ih =>
+  | succ count
+    ih =>
     rw [Memory.readNat_succ,
-      ih (addr + 1) (value / 256) (fun i lt => by
-        have := holds (i + 1) (by omega)
-        rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
+      ih (addr + 1) (value / 256)
+        (fun i lt => by
+          have hAt := holds (i + 1) (by omega)
+          rw [Nat.add_assoc, Nat.add_comm 1 i, hAt, Nat.pow_succ', Nat.div_div_eq_div_mul]),
       show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
-    simp; omega
+    simp
+    omega
 
 /-- Reading `count` bytes yields a number below `2 ^ (8 * count)`. -/
 public theorem Memory.readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
@@ -436,7 +505,8 @@ public theorem Memory.loadWord_writeNat {width : Nat} {mem : Memory} {addr count
     rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
   have read : (mem.writeNat addr count value).readNat addr count = value % 2 ^ (8 * count) := by
     rw [Memory.readNat_of_bytes _ addr count value fun i lt => by
-        rw [Memory.writeNat_bytes]; simp [lt],
+        rw [Memory.writeNat_bytes]
+        simp [lt],
       hpow]
   have readable :=
     (Memory.access_of_regions (mem := mem) (mem' := mem.writeNat addr count value) rfl addr count).1

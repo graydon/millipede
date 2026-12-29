@@ -53,18 +53,21 @@ public structure CodeInfo where
   reads : Array (List Nat)
 
 /-- The label an instruction may jump to. -/
-@[expose] public def jumpTarget : Instr Nat → Option Nat
+@[expose]
+public def jumpTarget : Instr Nat → Option Nat
   | .jmp l | .jnz _ l | .jcmp _ _ _ l => some l
   | _ => none
 
 /-- Add an index to the entry of a slot. -/
-@[expose] public def addAt (table : Array (List Nat)) (slot index : Nat) : Array (List Nat) :=
+@[expose]
+public def addAt (table : Array (List Nat)) (slot index : Nat) : Array (List Nat) :=
   let table :=
     if slot < table.size then table else table ++ Array.replicate (slot + 1 - table.size) []
   table.modify slot (index :: ·)
 
 /-- What the pass knows of a code. -/
-@[expose] public def codeInfo (code : Array (Instr Nat)) : CodeInfo :=
+@[expose]
+public def codeInfo (code : Array (Instr Nat)) : CodeInfo :=
   Id.run do
     let mut labelAt : Array (Option Nat) := #[]
     let mut writes : Array (List Nat) := #[]
@@ -88,11 +91,13 @@ public structure CodeInfo where
     return { code, labelAt, jumps, writes, reads }
 
 /-- The indices that write or read a slot. -/
-@[expose] public def entriesOf (table : Array (List Nat)) (slot : Nat) : List Nat :=
+@[expose]
+public def entriesOf (table : Array (List Nat)) (slot : Nat) : List Nat :=
   table[slot]?.getD []
 
 /-- Whether the instruction at an index steps a slot by a constant, and by how much. -/
-@[expose] public def stepOfAt (info : CodeInfo) (slot j : Nat) : Option Nat :=
+@[expose]
+public def stepOfAt (info : CodeInfo) (slot j : Nat) : Option Nat :=
   match info.code[j]? with
   | some (.bin dst .add (.loc lhs) (.imm amount)) =>
     if dst = slot ∧ lhs = slot then some amount else none
@@ -100,7 +105,8 @@ public structure CodeInfo where
 
 /-- A loop from the label at `head` to the jump back at `back`, whose only entry is falling into
 its label, and which calls nothing. -/
-@[expose] public def isLoop (info : CodeInfo) (head back : Nat) : Bool :=
+@[expose]
+public def isLoop (info : CodeInfo) (head back : Nat) : Bool :=
   let inside (j : Nat) : Bool := head ≤ j && j ≤ back
   0 < head &&
     (match info.code[head - 1]? with
@@ -113,17 +119,20 @@ its label, and which calls nothing. -/
       | _ => true
 
 /-- Whether a slot is a basic induction slot of the loop: written in it only by steps. -/
-@[expose] public def isInduction (info : CodeInfo) (head back slot : Nat) : Bool :=
+@[expose]
+public def isInduction (info : CodeInfo) (head back slot : Nat) : Bool :=
   let inLoop : List Nat := (entriesOf info.writes slot).filter fun j => head ≤ j && j ≤ back
   !inLoop.isEmpty && inLoop.all fun j => (stepOfAt info slot j).isSome
 
 /-- Whether a slot is not written in the loop. -/
-@[expose] public def isInvariant (info : CodeInfo) (head back slot : Nat) : Bool :=
+@[expose]
+public def isInvariant (info : CodeInfo) (head back slot : Nat) : Bool :=
   (entriesOf info.writes slot).all fun j => j < head || back < j
 
 /-- Whether the address slot `dst`, written only at `addAt`, is read only after it in the loop
 with no label between. -/
-@[expose] public def readsAfter (info : CodeInfo) (back dst addAt : Nat) : Bool :=
+@[expose]
+public def readsAfter (info : CodeInfo) (back dst addAt : Nat) : Bool :=
   entriesOf info.writes dst == [addAt] &&
     (entriesOf info.reads dst).all fun j =>
       addAt < j && j ≤ back &&
@@ -134,7 +143,8 @@ with no label between. -/
 
 /-- The reduction of the address computed at index `p` of a loop, if it has one of the two forms
 and its slots qualify. -/
-@[expose] public def reductionAt (info : CodeInfo) (head back p : Nat) : Option Reduction :=
+@[expose]
+public def reductionAt (info : CodeInfo) (head back p : Nat) : Option Reduction :=
   let qualifies (dst base idx addAt : Nat) : Bool :=
     dst != base && dst != idx && isInduction info head back idx &&
       isInvariant info head back base &&
@@ -155,7 +165,8 @@ and its slots qualify. -/
   | _, _ => none
 
 /-- The reductions of every loop of a code, each address once. -/
-@[expose] public def reductions (info : CodeInfo) : List Reduction :=
+@[expose]
+public def reductions (info : CodeInfo) : List Reduction :=
   Id.run do
     let mut found : Array Reduction := #[]
     let mut claimed : List Nat := []
@@ -171,7 +182,8 @@ and its slots qualify. -/
     return found.toList
 
 /-- The instructions that compute a reduced address before its loop. -/
-@[expose] public def initOf (red : Reduction) : List (Instr Nat) :=
+@[expose]
+public def initOf (red : Reduction) : List (Instr Nat) :=
   match red.mulAt with
   | some _ =>
     [.bin red.dst .mul (.loc red.idx) (.imm red.scale),
@@ -180,7 +192,8 @@ and its slots qualify. -/
 
 /-- The code with every reduction made: the addresses computed before their loops and stepped
 before each step of their index, and the multiplies and adds in the loops dropped. -/
-@[expose] public def reduceCode (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose]
+public def reduceCode (code : List (Instr Nat)) : List (Instr Nat) :=
   let info : CodeInfo := codeInfo code.toArray
   let reds : List Reduction := reductions info
   if reds.isEmpty then code
@@ -201,7 +214,8 @@ before each step of their index, and the multiplies and adds in the loops droppe
 
 /-- Strength reduction as an optimiser pass, validated by `check` with `check_sound`. It inserts
 instructions before loops, so it may make code longer. -/
-@[expose] public def pass (width : Nat) : Opt.Pass width where
+@[expose]
+public def pass (width : Nat) : Opt.Pass width where
   name := "strength"
   run := fun fn => reduceCode fn.code
   trust := .validated check fun fn code ok => check_sound fn code ok

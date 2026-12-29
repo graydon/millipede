@@ -39,7 +39,8 @@ public structure Os where
   imports : List Linker.DynImport
 
 /-- Linux, which takes every system call at the trap instruction and jumps to `_start`. -/
-@[expose] public def Os.linux : Os where
+@[expose]
+public def Os.linux : Os where
   name := "linux"
   serviceCalls := none
   entrySymbol := "_start"
@@ -50,7 +51,8 @@ public structure Os where
 exactly the byte slices it lists, each as the word of its address and the word of its length,
 exclusive where the call writes it, and any other call passes no slice. The compile refuses a
 system call for which this fails. -/
-@[expose] public def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig) : Bool :=
+@[expose]
+public def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig) : Bool :=
   match Lower.Convention.ofSig width sig with
   | .error _ => true
   | .ok conv =>
@@ -64,14 +66,16 @@ namespace Backend
 
 /-- Whether an extern call ends the process, on every system: the system calls `exit` and
 `exit_group`, by their Linux numbers. -/
-@[expose] public def linuxExits (call : ExternCall) : Bool :=
+@[expose]
+public def linuxExits (call : ExternCall) : Bool :=
   match call.name with
   | .syscall number => linuxSyscallExits number
   | .cfn _ => false
 
 /-- The instruction that makes a system call through the functions `table` names: a call of the
 function of the call's number with the argument words after the number. -/
-@[expose] public def callService (table : List (Nat × String)) : Lin.Instr Nat → Except String (Lin.Instr Nat)
+@[expose]
+public def callService (table : List (Nat × String)) : Lin.Instr Nat → Except String (Lin.Instr Nat)
   | .syscall (.imm number :: args) dst =>
     match table.lookup number with
     | some symbol =>
@@ -84,7 +88,8 @@ function of the call's number with the argument words after the number. -/
 /-- A Lin module with every system call made as the system makes it, with each function it then
 calls added to its externs, which leaves the module unchanged on a system that takes every system
 call at the trap instruction. -/
-@[expose] public def callServices (os : Os) (mod : Lin.Module Nat) : Except String (Lin.Module Nat) :=
+@[expose]
+public def callServices (os : Os) (mod : Lin.Module Nat) : Except String (Lin.Module Nat) :=
   match os.serviceCalls with
   | none => pure mod
   | some table => do

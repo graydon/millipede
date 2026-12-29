@@ -31,7 +31,8 @@ open Bytes (bind_eq_ok)
 
 /-- Lower every system call in a Lin function through `table`, matching the per-function step of
 `Backend.callServices`. -/
-public def callServiceFn (table : List (Nat × String)) (fn : Lin.Fn Nat) : Except String (Lin.Fn Nat) := do
+public def callServiceFn (table : List (Nat × String)) (fn : Lin.Fn Nat) :
+    Except String (Lin.Fn Nat) := do
   pure { fn with code := ← fn.code.mapM (callService table) }
 
 /-- When `os.serviceCalls` holds `table`, `callServices` maps `callServiceFn table` over `mod.fns`
@@ -55,14 +56,18 @@ private theorem callServices_some {os : Os} {table : List (Nat × String)}
 
 /-! ## Structural preservation -/
 
+/-- Mapping `mapM` preserves list length when it succeeds. -/
 private theorem mapM_length_ok {α β ε : Type} {f : α → Except ε β} :
     ∀ {items : List α} {results : List β},
       items.mapM f = .ok results → results.length = items.length
   | [], _, ok => by
-    simp [pure, Except.pure] at ok; subst ok; rfl
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at ok
+    subst ok
+    rfl
   | _ :: _, _, ok => by
     simp only [List.mapM_cons, bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
-    obtain ⟨_, _, _, restOk, rfl⟩ := ok
+    obtain ⟨_, _, hRest⟩ := ok
+    obtain ⟨_, restOk, rfl⟩ := hRest
     simp [mapM_length_ok restOk]
 
 /-- When `callServices` succeeds with `os.serviceCalls` equal to `some table`, it keeps the
@@ -96,32 +101,38 @@ private theorem callServiceFn_code {table : List (Nat × String)} {fn fn' : Lin.
 /-- `callServiceFn` keeps the function's symbol name. -/
 public theorem callServiceFn_name {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.name = fn.name := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps the function's parameter slots. -/
 public theorem callServiceFn_params {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.params = fn.params := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps the function's result word count. -/
 public theorem callServiceFn_results {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.results = fn.results := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps the byte size of the function's data block. -/
 public theorem callServiceFn_dataBytes {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.dataBytes = fn.dataBytes := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps whether the function's result goes through a hidden pointer. -/
 public theorem callServiceFn_hiddenResult {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.hiddenResult = fn.hiddenResult := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps the function's hidden-result callees. -/
 public theorem callServiceFn_hiddenCalls {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.hiddenCalls = fn.hiddenCalls := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
+  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok
+  rfl
 
 /-- `callServiceFn` keeps the length of the instruction list. -/
 private theorem callServiceFn_code_length {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
@@ -144,21 +155,33 @@ private theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {
     (ok : callServiceFn table fn = .ok fn') {pc : Nat} {instr' : Instr Nat}
     (found : fn'.code[pc]? = some instr') :
     ∃ instr, fn.code[pc]? = some instr ∧ callService table instr = .ok instr' := by
-  have lt : pc < fn.code.length :=
-    callServiceFn_code_length ok ▸ (List.getElem?_eq_some_iff.mp found).1
+  have lt : pc < fn.code.length := by
+    rw [← callServiceFn_code_length ok]
+    exact (List.getElem?_eq_some_iff.mp found).1
   obtain ⟨instr'', found'', stepOk⟩ := callServiceFn_code_getElem? ok (List.getElem?_eq_getElem lt)
-  rw [found] at found''; cases found''
+  rw [found] at found''
+  cases found''
   exact ⟨fn.code[pc], List.getElem?_eq_getElem lt, stepOk⟩
+
+/-- Evidence that `callService` lowered a constant-number `syscall` into a `call` of a service
+symbol from `table`. This is proof-only evidence. -/
+public structure CallServiceRewrite (table : List (Nat × String)) (instr instr' : Instr Nat)
+    (number : Nat) (symbol : String) (args : List (Operand Nat)) (dst : Nat) : Prop where
+  /-- the source instruction is a constant-number `syscall` -/
+  srcEq : instr = .syscall (.imm number :: args) dst
+  /-- `table` maps `number` to `symbol` -/
+  lookup : table.lookup number = some symbol
+  /-- the argument count matches the Linux syscall arity -/
+  arity : linuxSyscallArity number = some args.length
+  /-- the lowered instruction is a `call` of `symbol` -/
+  dstEq : instr' = .call symbol args [dst]
 
 /-- Any instruction accepted by `callService` is either a constant-number `syscall` of the
 expected arity turned into a `call` of the symbol in `table`, or a non-`syscall` instruction
 kept unchanged. -/
 public theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
     (ok : callService table instr = .ok instr') :
-    (∃ number symbol args dst,
-        instr = .syscall (.imm number :: args) dst ∧
-          table.lookup number = some symbol ∧
-          linuxSyscallArity number = some args.length ∧ instr' = .call symbol args [dst]) ∨
+    (∃ number symbol args dst, CallServiceRewrite table instr instr' number symbol args dst) ∨
       ((∀ args dst, instr ≠ .syscall args dst) ∧ instr' = instr) := by
   cases instr with
   | syscall args dst =>
@@ -175,7 +198,7 @@ public theorem callService_ok {table : List (Nat × String)} {instr instr' : Ins
           simp only [found] at ok
           split at ok
           · simp only [pure, Except.pure, Except.ok.injEq] at ok
-            exact Or.inl ⟨number, symbol, rest, dst, rfl, found, by assumption, ok.symm⟩
+            exact Or.inl ⟨number, symbol, rest, dst, ⟨rfl, found, by assumption, ok.symm⟩⟩
           · cases ok
   | mov
   | bin
@@ -201,11 +224,16 @@ private theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Li
   simp only [List.getElem?_map]
   cases found : fn.code[pc]? with
   | none =>
-    simp [List.getElem?_eq_none (callServiceFn_code_length ok ▸ List.getElem?_eq_none_iff.mp found)]
+    have hGe : fn'.code.length ≤ pc := by
+      rw [callServiceFn_code_length ok]
+      exact List.getElem?_eq_none_iff.mp found
+    simp [List.getElem?_eq_none hGe]
   | some instr =>
     obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? ok found
-    rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩ <;>
-      simp [found', labelOf]
+    rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+    · rw [found', hRew.srcEq, hRew.dstEq]
+      simp [labelOf]
+    · simp [found', labelOf]
 
 /-- `callServiceFn` resolves every label at the same index. -/
 public theorem callServiceFn_findLabel {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
@@ -224,19 +252,29 @@ private theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Li
   falls pc instr' found' free target succ valid := by
     obtain ⟨instr, found, stepOk⟩ := callServiceFn_code_getElem?_rev ok found'
     have chargeEq : instr'.charge = instr.charge := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩ <;> rfl
-    have succEq : instr'.succs fn'.code pc = instr.succs fn.code pc := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩
+      rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+      · rw [hRew.srcEq, hRew.dstEq]
+        rfl
       · rfl
+    have succEq : instr'.succs fn'.code pc = instr.succs fn.code pc := by
+      rcases callService_ok stepOk with ⟨_, _, _, _, hRew⟩ | ⟨_, rfl⟩
+      · rw [hRew.srcEq, hRew.dstEq]
+        rfl
       · cases instr' <;> simp [Instr.succs, callServiceFn_findLabel ok]
     have validSrc : (fn.code[target]?).isSome := by
       rw [Option.isSome_iff_exists] at valid ⊢
       obtain ⟨_, htarget⟩ := valid
-      exact
-        ⟨_,
-          List.getElem?_eq_getElem
-            (callServiceFn_code_length ok ▸ (List.getElem?_eq_some_iff.mp htarget).1)⟩
-    exact ranked.falls pc instr found (chargeEq ▸ free) target (succEq ▸ succ) validSrc
+      have hLt : target < fn.code.length := by
+        rw [← callServiceFn_code_length ok]
+        exact (List.getElem?_eq_some_iff.mp htarget).1
+      exact ⟨_, List.getElem?_eq_getElem hLt⟩
+    have hFreeSrc : instr.charge = 0 := by
+      rw [← chargeEq]
+      exact free
+    have hSuccSrc : target ∈ instr.succs fn.code pc := by
+      rw [← succEq]
+      exact succ
+    exact ranked.falls pc instr found hFreeSrc target hSuccSrc validSrc
 
 /-! ## Soundness of system call lowering -/
 
@@ -263,6 +301,29 @@ private structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × St
           src.syscalls.perform src.oracle world mem (BitVec.ofNat wordBits num :: args) = some out →
             Allowed num args out → dst.calls sym world args mem = some out
 
+/-- Fixed context for simulating a function lowered by `callServiceFn`. This is a mix: `table`,
+`Allowed`, `fn`, `fn'`, `src`, and `dst` are data, while `ok`, `agree`, and `agreeCode` are
+proof-only evidence. -/
+private structure ServiceLowerSim (wordBits : Nat) where
+  /-- the service-call table -/
+  table : List (Nat × String)
+  /-- the predicate constraining executed syscalls -/
+  Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop
+  /-- the original Lin function -/
+  fn : Fn Nat
+  /-- the lowered Lin function -/
+  fn' : Fn Nat
+  /-- the source execution setting -/
+  src : Setting Nat wordBits
+  /-- the target execution setting -/
+  dst : Setting Nat wordBits
+  /-- `callServiceFn` produced `fn'` from `fn` -/
+  ok : callServiceFn table fn = .ok fn'
+  /-- `src` and `dst` agree on the service lowering contract -/
+  agree : ServiceSettingsAgree table Allowed src dst
+  /-- `dst` and `src` agree on every symbol called directly by `fn` -/
+  agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym
+
 /-- Every system call executed during the first `steps` steps of running `fn` on `call` under
 `setting` satisfies `Allowed`. This is proof-only evidence. -/
 private def SyscallsAllowed {wordBits : Nat}
@@ -281,98 +342,92 @@ private def SyscallsAllowed {wordBits : Nat}
                 some out →
               Allowed num (Operand.evalList mid.vals rest) out
 
+/-- When a setting never clobbers any slot, the post-call clobber update leaves `vals` intact. -/
 private theorem noClobber_vals {wordBits : Nat} {st : Setting Nat wordBits}
     (keeps : ∀ slot, st.clobbered slot = false) (count : Nat) (vals : Nat → Word wordBits) :
     (fun slot => if st.clobbered slot then st.junk count slot else vals slot) = vals := by
-  funext slot; simp [keeps slot]
+  funext slot
+  simp [keeps slot]
 
-private theorem step_callService {wordBits : Nat} {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop} {fn fn' : Fn Nat}
-    (ok : callServiceFn table fn = .ok fn') {src dst : Setting Nat wordBits}
-    (agree : ServiceSettingsAgree table Allowed src dst)
-    (agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym)
+/-- One step of `sim.fn` under `sim.src` is matched by one step of `sim.fn'` under `sim.dst`
+when any executed syscall satisfies `sim.Allowed`. -/
+private theorem step_callService {wordBits : Nat} (sim : ServiceLowerSim wordBits)
     {state : State Nat wordBits} {config : Config Nat wordBits}
     (stepAllowed :
       ∀ num rest dstLoc out,
-        fn.code[state.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
-          src.syscalls.perform src.oracle state.world state.mem
+        sim.fn.code[state.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
+          sim.src.syscalls.perform sim.src.oracle state.world state.mem
               (BitVec.ofNat wordBits num :: Operand.evalList state.vals rest) =
             some out →
-          Allowed num (Operand.evalList state.vals rest) out)
-    (hstep : step src fn.code state = some config) : step dst fn'.code state = some config := by
-  cases found : fn.code[state.pc]? with
+          sim.Allowed num (Operand.evalList state.vals rest) out)
+    (hstep : step sim.src sim.fn.code state = some config) :
+    step sim.dst sim.fn'.code state = some config := by
+  cases found : sim.fn.code[state.pc]? with
   | none =>
-    rw [step_none src found] at hstep; cases hstep
+    rw [step_none sim.src found] at hstep
+    cases hstep
   | some instr =>
-    obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? ok found
-    rcases callService_ok stepOk with ⟨number, symbol, args, dstLoc, rfl, looked, _, rfl⟩ |
-      ⟨notSyscall, rfl⟩
-    · -- a system call lowered to a call of `symbol`
-      rw [step_syscall src found] at hstep
+    obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? sim.ok found
+    rcases callService_ok stepOk with ⟨number, symbol, args, dstLoc, hRew⟩ | ⟨notSyscall, rfl⟩
+    · -- A system call lowered to a call of `symbol`.
+      rw [hRew.srcEq] at found
+      rw [hRew.dstEq] at found'
+      rw [step_syscall sim.src found] at hstep
       obtain ⟨outcome, perf, rest⟩ := Option.bind_eq_some_iff.mp hstep
       have perf' :
-        src.syscalls.perform src.oracle state.world state.mem
+        sim.src.syscalls.perform sim.src.oracle state.world state.mem
             (BitVec.ofNat wordBits number :: Operand.evalList state.vals args) =
           some outcome := by
         simpa [Operand.evalList, Operand.eval] using perf
-      obtain ⟨_, _, memTable, _⟩ := List.lookup_eq_some_iff.mp looked
+      obtain ⟨_, _, hRest⟩ := List.lookup_eq_some_iff.mp hRew.lookup
+      have memTable : (number, symbol) ∈ sim.table := by
+        rw [hRest.1]
+        exact List.mem_append_right _ List.mem_cons_self
       have callEq :=
-        agree.implements number symbol (by simp [memTable]) state.world
-          (Operand.evalList state.vals args) state.mem outcome perf'
-          (stepAllowed number args dstLoc outcome found perf')
-      rw [step_call dst found', callEq, noClobber_vals agree.dstKeeps]
+        sim.agree.implements number symbol memTable state.world (Operand.evalList state.vals args)
+          state.mem outcome perf' (stepAllowed number args dstLoc outcome found perf')
+      rw [step_call sim.dst found', callEq, noClobber_vals sim.agree.dstKeeps]
       simpa using rest
-    · -- any non-syscall instruction keeps its behaviour
+    · -- Any non-syscall instruction keeps its behaviour.
       cases instr' with
       | call sym args dsts
         cCall =>
-        rw [step_call src found, noClobber_vals agree.srcKeeps] at hstep
-        rw [step_call dst found', agreeCode sym (mem_callSyms found), noClobber_vals agree.dstKeeps]
+        rw [step_call sim.src found, noClobber_vals sim.agree.srcKeeps] at hstep
+        rw [step_call sim.dst found', sim.agreeCode sym (mem_callSyms found),
+          noClobber_vals sim.agree.dstKeeps]
         exact hstep
       | syscall _ _ => exact absurd rfl (notSyscall _ _)
       | frameAddr dstLoc offset =>
-        rw [step_frameAddr src found] at hstep
-        rw [step_frameAddr dst found', agree.dataAddr]
+        rw [step_frameAddr sim.src found] at hstep
+        rw [step_frameAddr sim.dst found', sim.agree.dataAddr]
         exact hstep
-      | jmp _
-      | jnz _ _
-      | jcmp _ _ _ _
-      | mov _ _
-      | bin _ _ _ _
-      | load _ _ _ _
-      | store _ _ _ _
-      | loadIdx _ _ _ _ _ _
-      | storeIdx _ _ _ _ _ _
-      | label _
-      | tick _
-      | ret _ => simpa [step, found, found', State.jump, callServiceFn_findLabel ok] using hstep
+      | _ => simpa [step, found, found', State.jump, callServiceFn_findLabel sim.ok] using hstep
 
-private theorem runSteps_callService {wordBits : Nat} {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop} {fn fn' : Fn Nat}
-    (ok : callServiceFn table fn = .ok fn') {src dst : Setting Nat wordBits}
-    (agree : ServiceSettingsAgree table Allowed src dst)
-    (agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym) :
+/-- Multi-step simulation across `callServiceFn` when every executed syscall satisfies
+`sim.Allowed`. -/
+private theorem runSteps_callService {wordBits : Nat} (sim : ServiceLowerSim wordBits) :
     ∀ (steps : Nat) (state : State Nat wordBits) (config : Config Nat wordBits),
       (∀ stepIdx mid,
           stepIdx < steps →
-            runSteps src fn.code stepIdx (.running state) = some (.running mid) →
+            runSteps sim.src sim.fn.code stepIdx (.running state) = some (.running mid) →
             ∀ num rest dstLoc out,
-              fn.code[mid.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
-                src.syscalls.perform src.oracle mid.world mid.mem
+              sim.fn.code[mid.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
+                sim.src.syscalls.perform sim.src.oracle mid.world mid.mem
                     (BitVec.ofNat wordBits num :: Operand.evalList mid.vals rest) =
                   some out →
-                Allowed num (Operand.evalList mid.vals rest) out) →
-        runSteps src fn.code steps (.running state) = some config →
-        runSteps dst fn'.code steps (.running state) = some config
+                sim.Allowed num (Operand.evalList mid.vals rest) out) →
+        runSteps sim.src sim.fn.code steps (.running state) = some config →
+        runSteps sim.dst sim.fn'.code steps (.running state) = some config
   | 0, _, _, _, hrun => by simpa [runSteps] using hrun
   | steps + 1, state, config, allowed, hrun => by
     simp only [runSteps] at hrun ⊢
-    cases hstep : step src fn.code state with
+    cases hstep : step sim.src sim.fn.code state with
     | none =>
-      rw [hstep] at hrun; cases hrun
+      rw [hstep] at hrun
+      cases hrun
     | some next =>
       rw [hstep] at hrun
-      rw [step_callService ok agree agreeCode
+      rw [step_callService sim
           (fun num rest dstLoc out hinstr hperf =>
             allowed 0 state (Nat.zero_lt_succ steps) rfl num rest dstLoc out hinstr hperf)
           hstep]
@@ -380,55 +435,55 @@ private theorem runSteps_callService {wordBits : Nat} {table : List (Nat × Stri
       | returned _ => simpa using hrun
       | running
         nextState =>
-        refine
-          runSteps_callService ok agree agreeCode steps nextState config
-            (fun stepIdx mid lt hmid => ?_) hrun
+        refine runSteps_callService sim steps nextState config (fun stepIdx mid lt hmid => ?_) hrun
         exact
           allowed (stepIdx + 1) mid (Nat.succ_lt_succ lt) (by simpa [runSteps, hstep] using hmid)
 
-/-- When `callServiceFn table fn = .ok fn'`, `dst` agrees with `src` on non-service symbols and
-implements each `(num, sym)` in `table` under `Allowed`, and `fn` calls no service symbol directly,
-every terminating `Lin.Fn.run` of `fn` whose executed syscalls satisfy `Allowed` is matched by
-`Lin.Fn.run` of `fn'` with the same outcome, cost and step count. -/
-private theorem callServiceFn_sound {wordBits : Nat}
-    (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
-    {table : List (Nat × String)} {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)
-    (noServiceCalls : ∀ sym ∈ callSyms fn.code, sym ∉ table.map Prod.snd)
-    (call : CallInputs wordBits) {steps : Nat} {out : Returned wordBits}
-    (ran : fn.run src call.args call.mem call.world steps = some (.returned out))
-    (syscallsOk : SyscallsAllowed Allowed src fn call steps) :
-    fn'.run dst call.args call.mem call.world steps = some (.returned out) := by
+/-- Call inputs, step budget, and expected return outcome for a single `callServiceFn` soundness
+instance. This is data. -/
+private structure ServiceCallRun (wordBits : Nat) where
+  /-- the call's arguments, memory, and world -/
+  call : CallInputs wordBits
+  /-- the step count of the terminating run -/
+  steps : Nat
+  /-- the returned outcome and cost -/
+  out : Returned wordBits
+
+/-- Every terminating `Lin.Fn.run` of `sim.fn` whose executed syscalls satisfy `sim.Allowed` is
+matched by `Lin.Fn.run` of `sim.fn'` with the same outcome, cost and step count. -/
+private theorem callServiceFn_sound {wordBits : Nat} (sim : ServiceLowerSim wordBits)
+    (run : ServiceCallRun wordBits)
+    (ran :
+      sim.fn.run sim.src run.call.args run.call.mem run.call.world run.steps =
+        some (.returned run.out))
+    (syscallsOk : SyscallsAllowed sim.Allowed sim.src sim.fn run.call run.steps) :
+    sim.fn'.run sim.dst run.call.args run.call.mem run.call.world run.steps =
+      some (.returned run.out) := by
   simp only [Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at ran ⊢
-  obtain ⟨entryState, hentry, inner, hrun, hleave⟩ := ran
-  have hentry' : fn'.entry dst call.args call.mem call.world = some entryState := by
-    simpa [Fn.entry, callServiceFn_dataBytes ok, callServiceFn_params ok, agree.dataAddr,
-      agree.junkZero] using hentry
-  have agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym := fun sym mem =>
-    agree.nonService sym (noServiceCalls sym mem)
+  obtain ⟨entryState, hentry, hInner⟩ := ran
+  obtain ⟨inner, hrun, hleave⟩ := hInner
+  have hentry' :
+    sim.fn'.entry sim.dst run.call.args run.call.mem run.call.world = some entryState := by
+    simpa [Fn.entry, callServiceFn_dataBytes sim.ok, callServiceFn_params sim.ok,
+      sim.agree.dataAddr, sim.agree.junkZero] using hentry
   exact
     ⟨entryState, hentry', inner,
-      runSteps_callService ok agree agreeCode steps entryState inner (syscallsOk entryState hentry)
-        hrun,
-      by simpa [agree.dataAddr, callServiceFn_dataBytes ok] using hleave⟩
+      runSteps_callService sim run.steps entryState inner (syscallsOk entryState hentry) hrun, by
+      simpa [sim.agree.dataAddr, callServiceFn_dataBytes sim.ok] using hleave⟩
 
-/-- When `fn` returns `out` under `src` and every step-bounded execution returning `out` satisfies
-`Allowed`, `fn'` returns `out` under `dst` as well. -/
-private theorem callServiceFn_runs {wordBits : Nat}
-    (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
-    {table : List (Nat × String)} {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)
-    (noServiceCalls : ∀ sym ∈ callSyms fn.code, sym ∉ table.map Prod.snd)
+/-- When `sim.fn` returns `out` under `sim.src` and every step-bounded execution returning `out`
+satisfies `sim.Allowed`, `sim.fn'` returns `out` under `sim.dst` as well. -/
+private theorem callServiceFn_runs {wordBits : Nat} (sim : ServiceLowerSim wordBits)
     (call : CallInputs wordBits) {out : Returned wordBits}
-    (runs : fn.Runs src call.args call.mem call.world out)
+    (runs : sim.fn.Runs sim.src call.args call.mem call.world out)
     (syscallsOk :
       ∀ steps,
-        fn.run src call.args call.mem call.world steps = some (.returned out) →
-          SyscallsAllowed Allowed src fn call steps) :
-    fn'.Runs dst call.args call.mem call.world out := by
+        sim.fn.run sim.src call.args call.mem call.world steps = some (.returned out) →
+          SyscallsAllowed sim.Allowed sim.src sim.fn call steps) :
+    sim.fn'.Runs sim.dst call.args call.mem call.world out := by
   obtain ⟨⟨steps, hrun⟩, hres⟩ := runs
-  exact
-    ⟨⟨steps, callServiceFn_sound Allowed ok agree noServiceCalls call hrun (syscallsOk steps hrun)⟩,
-      callServiceFn_results ok ▸ hres⟩
+  refine ⟨⟨steps, callServiceFn_sound sim ⟨call, steps, out⟩ hrun (syscallsOk steps hrun)⟩, ?_⟩
+  rw [callServiceFn_results sim.ok]
+  exact hres
 
 end Millipede.Backend
