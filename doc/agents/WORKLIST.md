@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `f788b77f` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,872` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,270` LOC, `examples` is `60,838` LOC, and
+At `010f76ce` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `139,875` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `37,164` LOC, `examples` is `60,838` LOC, and
 `tests` is `17,437` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
@@ -129,7 +129,7 @@ forwarding).
     across 5 `Millipede/Core/` files; `gate: green` 28/28)
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
-  - **Track Lib-MlKemSpec (`ccd21365`):** complete (`0` compiler LOC, `MlKemSpec.lean` + `MlKem.lean` FIPS 203 pure specs & refinement proofs for `mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO implicit rejection, 0 warnings) — queued for batch merge gate
+  - **Track Lib-MlKemSpec (`ccd21365` -> `010f76ce`):** landed on `main` (`0` compiler LOC, `MlKemSpec.lean` + `MlKem.lean` FIPS 203 pure specs & refinement proofs for `mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO implicit rejection, 32× lower `ctKem` cost, 0 warnings; `gate: green` 29/29)
   - **Track Lib-MlDsaVerifySpec (`e2f5b1ed` -> `5305de19`):** landed on `main` (pure FIPS 204
     verification specs & refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` in
     `Lib/Crypto/MlDsa.lean`; Section 4 #9; `gate: green` 28/28)
@@ -196,12 +196,16 @@ forwarding).
     `sysWriteNr`/`sysExitNr` in `Lib/Io.lean`, named SSH/SFTP constants in `Examples/Ssh/`,
     deduped `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf`, `-28` LOC; `gate: green` 28/28)
   - **Track 1.0-WindowsCHeadline (`3cd240c8` -> `4c03fa39`):** landed on `main` (`X64.x64_windows_cheadline : X64.windowsCStatement`, closing all 6 `CHeadline` targets, 3 standard axioms `[propext, Classical.choice, Quot.sound]`, `+171` compiler LOC; `gate: green` 28/28)
-  - **Track 1.0-BackendCodegenAndBench (`cg-run --mem 32G --cpus 24-35`):** repair `scripts/bench.sh` (migrate deleted example refs to `Lib.Crc32`/`Lib.Crypto.CtA`/`Sha256`/`Blake2s`), measure Millipede vs `gcc -O1`, and land verified `Backend/Pipeline/` peephole/mask/copyprop improvements — running
-  - **Track 1.0-IsaDifferentialFuzz (`a40f7f3c`):** complete (`+3` compiler LOC; fixed real x86-64 `rotl32CL`/`rotl32I` `k = 0` upper-32-bit zero-extension bug in `Target/X64/Sem.lean`, fixed `test-rv64-exec.sh --seed-bug`, added `test-rv32-exec.sh`, 1,950 fuzz cases across 4 Linux ISAs) — queued for batch merge gate
-  - **Track 1.0-WarningsAndVisCleanup (`ebc9e562`):** complete (`-19` LOC, 38 warnings -> 0 across `MillipedeLib`, `NewRefOk.{covered,pairs}` demoted to `private` in `BorrowSoundBorrow.lean`) — queued for batch merge gate
-  - **Track 1.0-CostSizedExcl (`cg-run --mem 32G --cpus 12-23`):** preserve `Core.Exp.sized` size facts across calls passing unrelated `&mut` references (`Core/CostSized{,Proofs}.lean`, `Tests/Programs/CostSized.lean`) — running
-  - **Track 1.0-CompileLabelAbstractions (`cg-run --mem 32G --cpus 36-47`):** `LabelCheck.lean` dedup + `LabelSoundLock.lean` factoring (budget `<= -400` compiler LOC) — running
-  - **Track 1.0-MacosProofsAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Target/A64/MacosProofs.lean` (`4,638` lines) proof abstraction & compaction (budget `<= -600` compiler LOC) — running
+  - **Track 1.0-BackendCodegenAndBench (`9d520aac`):** complete (`+352` compiler LOC, `<= 90` lines/decl; repaired `scripts/bench.sh` on 6 `Lib/` kernels, `chachaBlock` `-36.7%`, `ctEqBytes` `-14.5%`, `crc32` `-11.1%` / `1.10x` `gcc -O1`) — entering 4-way batch merge gate
+  - **Track 1.0-IsaDifferentialFuzz (`a40f7f3c` -> `010f76ce`):** landed on `main` (`+3` compiler LOC; fixed real x86-64 `rotl32CL`/`rotl32I` `k = 0` upper-32-bit zero-extension bug in `Target/X64/Sem.lean`, fixed `test-rv64-exec.sh --seed-bug`, added `test-rv32-exec.sh`, 1,950 fuzz cases across 4 Linux ISAs; `gate: green` 29/29)
+  - **Track 1.0-WarningsAndVisCleanup (`ebc9e562` -> `010f76ce`):** landed on `main` (`-19` LOC, 38 warnings -> 0 across `MillipedeLib`, `NewRefOk.{covered,pairs}` demoted to `private` in `BorrowSoundBorrow.lean`; `gate: green` 29/29)
+  - **Track 1.0-CostSizedExcl (`8586c8e7`):** complete (`+282` compiler LOC, `<= 110` lines/decl; preserves `Core.Exp.sized` across `&mut` calls/arithmetic/per-field writes, `BufIo.compactSlice` `2^41 -> 2048 + 512·len`) — entering 4-way batch merge gate
+  - **Track 1.0-CompileLabelAbstractions (`174eb893`):** complete (`-669` compiler LOC across `LabelCheck`/`LabelSoundLock`/`LabelSoundFn`, max decl `94` lines) — entering 4-way batch merge gate
+  - **Track 1.0-MacosProofsAbstractions (`ffd7dff8`):** complete (`-1,033` compiler LOC in `Target/A64/MacosProofs.lean`, max decl `98` lines) — entering 4-way batch merge gate
+  - **Track 1.0-WindowsProofsAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Target/X64/Windows*.lean` proof abstraction & compaction (budget `<= -500` compiler LOC) — running
+  - **Track 1.0-StdlibUtf8AndPath (`cg-run --mem 32G --cpus 12-23`):** verified `Lib/Utf8.lean` (RFC 3629) and `Lib/Path.lean` (safe relative POSIX paths) + `Tests/Programs/LibUtf8Path.lean` — running
+  - **Track 1.0-MetaProgramSplit (`cg-run --mem 32G --cpus 24-35`):** `Meta/Program.lean` (`1,856` lines) decomposition & sugar split (budget `<= -150` compiler LOC) — running
+  - **Track 1.0-ObjectDwarfAbstractions (`cg-run --mem 32G --cpus 36-47`):** `Object/Dwarf.lean` & write proofs abstraction & compaction (budget `<= -400` compiler LOC) — running
   - **Track 1.0-Borrow2Surface (`ed20e493` -> `f788b77f`):** landed on `main` (`+589` compiler LOC, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split, `generated.txt` updated; `gate: green` 28/28)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
