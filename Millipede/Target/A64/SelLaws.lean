@@ -585,10 +585,10 @@ private theorem fetch_call26 {code : PlacedCode} {mem : Memory} (site : CallSite
   have relocFetched :=
     (placedFixed placed).fetch_reloc fixedAsm_sound site.atPc (reloc :=
       ⟨code.asm.offsets.getD site.pc 0, site.sym, .call26, 0⟩) rfl
-  obtain ⟨word, patched, rest⟩ := relocFetched
-  obtain ⟨address, haddress, hok⟩ := patched
+  obtain ⟨word, relocOut⟩ := relocFetched
+  obtain ⟨address, haddress, hok⟩ := relocOut.patched
   cases site.symAddr.symm.trans haddress
-  exact ⟨word, hok, rest.2⟩
+  exact ⟨word, hok, relocOut.fetched⟩
 
 /-- At `bl sym`, the machine jumps to the symbol's address through the field the linker patched.
 A call to a C function entry executes `callC` in one step; otherwise `x30` receives the next
