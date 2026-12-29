@@ -255,7 +255,7 @@ private structure LockQuery (pe : PairEnv) (e e₀ : Exp) where
   /-- constant-time label check succeeds -/
   chk : LabelCheck.ctCheck ⟨pe.lctx₁.labels, retTree⟩ cells false e = .ok out
   /-- Core states satisfy `LabelSound.Rel` -/
-  rel : LabelSound.Rel pe.lctx₁.labels cells st₁ st₂
+  rel : LabelSound.Rel ⟨pe.lctx₁.labels, cells⟩ st₁ st₂
   /-- visits in the first run are well-typed -/
   typed₁ : ∀ x ∈ Borrow.NoAlias.visits pe.run₁.core e st₁, TypeSound.Typed pe.run₁.core x
   /-- visits in the second run are well-typed -/
@@ -271,10 +271,13 @@ private structure LockQuery (pe : PairEnv) (e e₀ : Exp) where
 private theorem CtRunCtx.lock {pe : PairEnv} {e e₀ : Exp} (rctx : CtRunCtx pe e₀)
     (q : LockQuery pe e e₀) :
     LabelSound.Lock ⟨pe.lctx₁.labels, q.retTree⟩ q.cells q.out q.r₁ q.r₂ :=
-  LabelSound.lock rctx.envOk rctx.ext rctx.agree (ctCheck_implies_check' q.chk) q.rel
-    (typed_of_coreEq rctx.env₁ q.typed₁) (typed_of_coreEq rctx.env₂ q.typed₂)
-    (fun s sg hs => rctx.calls s sg (q.sub s sg hs)) (eval_of_coreEq rctx.env₁ q.eval₁)
-    (eval_of_coreEq rctx.env₂ q.eval₂)
+  LabelSound.lock (s :=
+    ⟨⟨⟨pe.lctx₁.labels, q.retTree⟩, pe.env, .w64, pe.o₁, pe.o₂⟩, e, q.cells, q.out, q.st₁, q.st₂,
+      q.r₁, q.r₂⟩)
+    (ctCheck_implies_check' q.chk) q.rel
+    ⟨rctx.envOk, rctx.ext, rctx.agree, typed_of_coreEq rctx.env₁ q.typed₁,
+      typed_of_coreEq rctx.env₂ q.typed₂, fun s sg hs => rctx.calls s sg (q.sub s sg hs),
+      eval_of_coreEq rctx.env₁ q.eval₁, eval_of_coreEq rctx.env₂ q.eval₂⟩
 
 /-- A finishing Flat outcome is neither `.outOfFuel` nor `.stuck`. -/
 private theorem finish_ne (fc : FinishCtx) {out : Core.Outcome} {fo : Flat.Outcome 64}
@@ -351,7 +354,7 @@ private structure CtUpdateOk (cs cs' : CtState) : Prop where
   /-- second simulation invariant holds in `cs'` -/
   inv₂ : Inv cs'.pr.run₂ cs'.scope cs'.alloc cs'.st₂ cs'.fst₂
   /-- Core security relation holds in `cs'` -/
-  rel : LabelSound.Rel cs'.pr.lctx₁.labels cs'.cells cs'.st₁ cs'.st₂
+  rel : LabelSound.Rel ⟨cs'.pr.lctx₁.labels, cs'.cells⟩ cs'.st₁ cs'.st₂
   /-- reference cells agree in `cs'` -/
   refAgree : RefAgree cs'.cells cs'.st₁ cs'.st₂
 
@@ -2262,9 +2265,9 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex p
   have hp₂' : place.resolve .w64 cs.st₂ = some path :=
     (Core.Place.resolve_addSteps _ cs.st₂ 1 place).symm.trans pok.resolve₂
   have hlo₂ : lo.evalScalar .w64 cs.st₂.cells .usize = some lv := by
-    rw [← Rel.atom_scalar ct.rel hllo hnb.1, hlo₁]
+    rw [← Rel.atom_scalar (q := ⟨.w64, lo, llo⟩) ct.rel ⟨hllo, hnb.1⟩, hlo₁]
   have hhi₂ : hi.evalScalar .w64 cs.st₂.cells .usize = some hv := by
-    rw [← Rel.atom_scalar ct.rel hlhi hnb.2, hhi₁]
+    rw [← Rel.atom_scalar (q := ⟨.w64, hi, lhi⟩) ct.rel ⟨hlhi, hnb.2⟩, hhi₁]
   have hg_r := grows_resolvePlace' hres.1
   obtain ⟨states, ta⟩ :=
     twoAtom_pub_reaches (ct.tick.ofFresh hg_r pok.found₁.fresh pok.found₂.fresh)
@@ -3176,7 +3179,7 @@ private theorem ite_sameLeak {pe : PairEnv} {cond : Atom} {tExp eExp : Exp}
   rename_i b
   have hlc0 : lc.isSecret = false := Bool.eq_false_iff.2 hns
   have hc₂ : cond.evalScalar .w64 g.st₂.cells .bool = some b := by
-    rw [← Rel.atom_scalar hg.ct.rel hlc hlc0, hc₁]
+    rw [← Rel.atom_scalar (q := ⟨.w64, cond, lc⟩) hg.ct.rel ⟨hlc, hlc0⟩, hc₁]
   obtain ⟨fst₁', fst₂', aout⟩ :=
     atomOperand_pub_eq (req := ⟨cond, cC, op, m₁, lc, .bool, b⟩) hg.ct.tick
       ⟨hC.1, hlc, hlc0, Atom.evalScalar_eval hc₁⟩
@@ -3418,15 +3421,19 @@ private theorem assign_normal_sameLeak {pe p rhs} {g : ExpCtx pe (.assign p rhs)
   simp only [post.pok.resolve₂, Option.map_eq_some_iff] at ev₂
   obtain ⟨st₂', hset₂, hout₂⟩ := ev₂
   have hrefR : RefAgree g.cells np.st₁ np.st₂ := by simpa [np.eq₁, np.eq₂] using ha.hrefR
-  have hrelR : LabelSound.Rel pe.lctx₁.labels g.cells np.st₁ np.st₂ := by
+  have hrelR : LabelSound.Rel ⟨pe.lctx₁.labels, g.cells⟩ np.st₁ np.st₂ := by
     simpa [np.eq₁, np.eq₂] using ha.hlk.rel
   refine
     ⟨by
       rw [← hout₁, ← hout₂]
       exact
         hrefR.of_keepsRefs
-          (set_keeps_refs ⟨hrelR.holds₁, ⟨_, hrelR.holds₁.resolve ha.hpl hp₁⟩⟩ hset₁)
-          (set_keeps_refs ⟨hrelR.holds₂, ⟨_, hrelR.holds₂.resolve ha.hpl post.pok.resolve₂⟩⟩ hset₂),
+          (set_keeps_refs
+            ⟨hrelR.holds₁, ⟨_, hrelR.holds₁.resolve (q := ⟨.w64, p, _, path⟩) ⟨ha.hpl, hp₁⟩⟩⟩ hset₁)
+          (set_keeps_refs
+            ⟨hrelR.holds₂,
+              ⟨_, hrelR.holds₂.resolve (q := ⟨.w64, p, _, path⟩) ⟨ha.hpl, post.pok.resolve₂⟩⟩⟩
+            hset₂),
       sameLeak_tick_tail ha.hcode.symm (hg.r₁.reachesNormal hout₁.symm hg.ct.ctx₁)
         (hg.r₂.reachesNormal hout₂.symm hg.ct.ctx₂) fun _ _ hr =>
         SameLeak.seq_tail ⟨ha.po.hp.r₁, ha.po.hp.r₂, ha.po.hp.sl⟩ hr fun hr =>
@@ -3864,7 +3871,7 @@ private structure LetBodyIn {pe ty bound body} (lc : LetCtx pe ty bound body) wh
   /-- initializer emits equal Flat leakage traces -/
   slB : SameLeak pe.lctx₁ pe.lctx₂ lc.boundCode lc.ps.fstH₁ lc.ps.fstH₂
   /-- pushed Core states satisfy `LabelSound.Rel` -/
-  hrel' : LabelSound.Rel pe.lctx₁.labels (cell :: lc.g.cells) (stB₁.push v₁) (stB₂.push v₂)
+  hrel' : LabelSound.Rel ⟨pe.lctx₁.labels, cell :: lc.g.cells⟩ (stB₁.push v₁) (stB₂.push v₂)
   /-- pushed Core states satisfy `RefAgree` -/
   href' : RefAgree (cell :: lc.g.cells) (stB₁.push v₁) (stB₂.push v₂)
   /-- body passes `ctCheck` -/
@@ -4060,7 +4067,7 @@ private structure LetFreeNormal {pe ty bound body} (lc : LetCtx pe ty bound body
         false body =
       true
   /-- post-initializer `LabelSound.Rel` -/
-  hrel : LabelSound.Rel pe.lctx₁.labels lc.g.cells np.st₁ np.st₂
+  hrel : LabelSound.Rel ⟨pe.lctx₁.labels, lc.g.cells⟩ np.st₁ np.st₂
   /-- normal result values agree under `ob.tree` -/
   hag : LabelSound.Agree ⟨pe.lctx₁.labels, lc.g.retTree⟩ ob.tree (.normal np.v₁) (.normal np.v₂)
   /-- post-initializer `RefAgree` -/
@@ -4087,17 +4094,29 @@ private theorem letIn_free_normal {pe ty bound body} (lc : LetCtx pe ty bound bo
     finish_normal_inv ⟨pe.run₂, lc.g.low.scope, lc.aBound, lc.tyB, lc.hdH, lc.ps.fstH₂⟩ fin₂
   have hrf₁ : Borrow.NoAlias.refFree fn.np.v₁ = true := by
     simpa [Signal.free] using
-      (LabelSound.run hlc.gok.rctx.envOk (ctCheck_implies_check' fn.hob) hlc.gok.ct.rel.tick.holds₁
+      (LabelSound.runMode (env := pe.env) (s :=
+          ⟨.w64, pe.o₁, ⟨⟨pe.lctx₁.labels, lc.g.retTree⟩, lc.g.cells, none, false⟩, bound, fn.ob,
+            lc.g.st₁.tick, ⟨.normal fn.np.v₁, fn.np.st₁⟩⟩)
+          hlc.gok.rctx.envOk (ctCheck_implies_check' fn.hob) hlc.gok.ct.rel.tick.holds₁
           (eval_of_coreEq hlc.gok.rctx.env₁ hev₁)).free
   have hrf₂ : Borrow.NoAlias.refFree fn.np.v₂ = true := by
     simpa [Signal.free] using
-      (LabelSound.run hlc.gok.rctx.envOk (ctCheck_implies_check' fn.hob) hlc.gok.ct.rel.tick.holds₂
+      (LabelSound.runMode (env := pe.env) (s :=
+          ⟨.w64, pe.o₂, ⟨⟨pe.lctx₁.labels, lc.g.retTree⟩, lc.g.cells, none, false⟩, bound, fn.ob,
+            lc.g.st₂.tick, ⟨.normal fn.np.v₂, fn.np.st₂⟩⟩)
+          hlc.gok.rctx.envOk (ctCheck_implies_check' fn.hob) hlc.gok.ct.rel.tick.holds₂
           (eval_of_coreEq hlc.gok.rctx.env₂ hev₂)).free
+  let tLet :=
+    retryLetTree
+      (fun t =>
+        LabelCheck.ctCheck ⟨pe.lctx₁.labels, lc.g.retTree⟩ (⟨t, false⟩ :: lc.g.cells) false body)
+      (tyLeafCount ty + 1) fn.ob.tree
   exact
     letIn_runBody hlc
-      ⟨⟨_, false⟩, fn.np.st₁, fn.np.st₂, fn.np.v₁, fn.np.v₂, fstB₁, fstB₂, _, fn.np.eq₁, fn.np.eq₂,
-        fn₁.eq, fn₂.eq, fn.slB,
-        LabelSound.Rel.push_free fn.hrel hrf₁ hrf₂ (letIn_retry_mono fn.hag),
+      ⟨⟨tLet, false⟩, fn.np.st₁, fn.np.st₂, fn.np.v₁, fn.np.v₂, fstB₁, fstB₂, _, fn.np.eq₁,
+        fn.np.eq₂, fn₁.eq, fn₂.eq, fn.slB,
+        LabelSound.Rel.push_free (p := ⟨tLet, fn.np.v₁, fn.np.v₂⟩) fn.hrel
+          ⟨hrf₁, hrf₂, letIn_retry_mono fn.hag⟩,
         refAgree_push_nonref fn.href, retryLetTree_ok fn.hretry, fn.hlowBody⟩
 
 /-- The `refBound = none` branch of `.letIn ty bound body` preserves `RefAgree` and `SameLeak`. -/
@@ -4183,19 +4202,26 @@ private theorem letIn_refBound_branch {pe ty bound body} (lc : LetCtx pe ty boun
     finish_normal_inv ⟨pe.run₁, lc.g.low.scope, lc.aBound, lc.tyB, lc.hdH, lc.ps.fstH₁⟩ fin₁
   obtain ⟨fstB₂, fn₂⟩ :=
     finish_normal_inv ⟨pe.run₂, lc.g.low.scope, lc.aBound, lc.tyB, lc.hdH, lc.ps.fstH₂⟩ fin₂
-  obtain ⟨_, h1, top₁⟩ := LabelSound.refBound_run hrb hlc.gok.ct.tick.rel.holds₁ hev₁
-  obtain ⟨_, h2, top₂⟩ := LabelSound.refBound_run hrb hlc.gok.ct.tick.rel.holds₂ hev₂
+  obtain ⟨_, h1, top₁⟩ :=
+    LabelSound.refBound_run (s :=
+      ⟨lc.g.cells, bound, cell, direct, pe.run₁.core, lc.g.st₁.tick, .value v lc.g.st₁.tick.tick⟩)
+      hrb hlc.gok.ct.tick.rel.holds₁ hev₁
+  obtain ⟨_, h2, top₂⟩ :=
+    LabelSound.refBound_run (s :=
+      ⟨lc.g.cells, bound, cell, direct, pe.run₂.core, lc.g.st₂.tick, .value v lc.g.st₂.tick.tick⟩)
+      hrb hlc.gok.ct.tick.rel.holds₂ hev₂
   cases h1
   cases h2
   exact
     letIn_runBody hlc
       ⟨cell, lc.g.st₁.tick.tick, lc.g.st₂.tick.tick, v, v, fstB₁, fstB₂, lc.g.ctOut, hv₁, hv₂,
         fn₁.eq, fn₂.eq, rbo.sameLeak.uncharge,
-        LabelSound.Rel.push hlc.gok.ct.tick.tick.rel top₁ top₂ (fun _ _ => rfl)
-          (fun _ => ValAgree.refl _ _) fun _a _b _c _d _e _f h1 h2 => by
-          rw [h1] at h2
-          cases h2
-          rfl,
+        LabelSound.Rel.push (p := ⟨cell, v, v⟩) hlc.gok.ct.tick.tick.rel
+          ⟨top₁, top₂, fun _ _ => rfl, fun _ => ValAgree.refl _ _, fun _a _b _c _d _e _f h1 h2 => by
+            dsimp only at h1 h2
+            rw [h1] at h2
+            cases h2
+            rfl⟩,
         fun idx c hc href => by
         cases idx with
         | zero => simp [Core.State.push]
@@ -4827,7 +4853,7 @@ private theorem switch_sameLeak {pe scrut cases arms dflt} (ihArms : SameLeakArm
   have hseq := hg.ct.inv₁.tick.atom_scalar hg.r₁.before.agrees hts.scrutTy vScrut₁
   rw [hseq] at vScrut₁
   have vScrut₂ : scrut.eval .w64 g.st₂.cells = some (.scalar sd.scalar n) := by
-    rw [← Rel.atom_eq hg.ct.rel hla hla0, vScrut₁]
+    rw [← Rel.atom_eq (q := ⟨.w64, scrut, la⟩) hg.ct.rel ⟨hla, hla0⟩, vScrut₁]
   have g₀ := grows_atomSrc' h₀.1
   have ct₀ := hg.ct.tick.ofFresh g₀ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
   obtain ⟨fst₁', fst₂', aout⟩ :=
@@ -5467,7 +5493,9 @@ private theorem matchEnum_arm_body {pe scrut arms} {mc : MatchCtx pe scrut arms}
       simpa [syscallSites] using ar.syscalls _ m⟩
   have hrf : Borrow.NoAlias.refFree mc.payload = true := by
     simpa [Borrow.NoAlias.refFree, Borrow.NoAlias.pointsBelow] using
-      hmc.gok.ct.rel.holds₁.get_free (hmc.gok.ct.rel.holds₁.resolve hmc.hpl hmc.hres₁) hmc.hget₁
+      hmc.gok.ct.rel.holds₁.get_free (pr := ⟨mc.path, mc.pl.tree, .enum mc.tag mc.payload⟩)
+        (hmc.gok.ct.rel.holds₁.resolve (q := ⟨.w64, scrut, mc.pl, mc.path⟩) ⟨hmc.hpl, hmc.hres₁⟩)
+        hmc.hget₁
   have gBind := grows_copy' q.bindOk
   have gBody := grows_lowerExp' q.bodyOk
   have fh₁ := (q.hp.lh₁.fresh q.aBind gBind (Nat.le_trans gBody.size q.fits₁)).mono q.gM₀
@@ -5482,8 +5510,8 @@ private theorem matchEnum_arm_body {pe scrut arms} {mc : MatchCtx pe scrut arms}
         mc.outArm₂⟩
       ⟨hmc.gok.ct.update
           ⟨rfl, cp.mc₁.inv, cp.mc₂.inv,
-            LabelSound.Rel.push_free (tree := .leaf false) hmc.gok.ct.rel.tick hrf hrf
-              (ValAgree.refl (.leaf false) _),
+            LabelSound.Rel.push_free (p := ⟨.leaf false, mc.payload, mc.payload⟩)
+              hmc.gok.ct.rel.tick ⟨hrf, hrf, ValAgree.refl (.leaf false) _⟩,
             refAgree_push_nonref hmc.gok.ct.tick.refAgree⟩,
         hmc.gok.rctx.sub fun s sg m => swArm.1 (s, sg) m,
         pushVar_oneRun hmc.gok.r₁
@@ -5763,8 +5791,8 @@ private structure CellResolveOut (cells : List LabelCheck.Cell) (pl : PlaceLabel
 private theorem holds_resolve_out {cells st place pl path} (h : LabelSound.Holds cells st)
     (hpl : placeLabel cells place = .ok pl) (hres : place.resolve .w64 st = some path) :
     ∃ tc, CellResolveOut cells pl path tc := by
-  have ⟨tc, lt, htc, tref, htr⟩ := h.resolve hpl hres
-  exact ⟨tc, lt, htc, tref, htr⟩
+  obtain ⟨tc, hli⟩ := h.resolve (q := ⟨.w64, place, pl, path⟩) ⟨hpl, hres⟩
+  exact ⟨tc, hli.rootLt, hli.cell, hli.noRef, hli.labelEq⟩
 
 /-- Proof-only premises for `matchEnum_get_eq`. -/
 private structure MatchGetIn (cells : List LabelCheck.Cell) (st₁ : Core.State) (scrut : Core.Place)
@@ -5780,7 +5808,7 @@ private structure MatchGetIn (cells : List LabelCheck.Cell) (st₁ : Core.State)
 
 /-- In `matchEnum`, a public scrutinee evaluates to the same enum value in both states. -/
 private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payload pl}
-    (rel : LabelSound.Rel labels cells st₁ st₂)
+    (rel : LabelSound.Rel ⟨labels, cells⟩ st₁ st₂)
     (h : MatchGetIn cells st₁ scrut path tag payload pl) :
     st₂.get path = some (.enum tag payload) := by
   obtain ⟨tc, hres⟩ := holds_resolve_out rel.holds₁ h.hpl h.hres₁
@@ -5803,8 +5831,8 @@ private theorem matchEnum_get_eq {labels cells st₁ st₂ scrut path tag payloa
   rename_i c₁
   cases hc₂ : st₂.cells[cells.length - 1 - path.root]? with
   | none =>
-    have := rel.holds₂.length
-    have := hres.lt
+    have hlen₂ : st₂.cells.length = cells.length := rel.holds₂.length
+    have hlt : path.root < cells.length := hres.lt
     exact absurd (List.getElem?_eq_none_iff.1 hc₂) (by omega)
   | some c₂ =>
     simp only [Option.bind_some]
@@ -5954,7 +5982,8 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
   rename_i path
   have hres₂ : scrut.resolve .w64 g.st₂ = some path := by
     rw [←
-      Rel.resolve_eq hg.ct.rel mct.plOk (LabelTree.not_allSecret_of_not_isSecret mct.pub) mct.idx,
+      Rel.resolve_eq (pc := ⟨.w64, scrut, pl⟩) hg.ct.rel
+        ⟨mct.plOk, LabelTree.not_allSecret_of_not_isSecret mct.pub, mct.idx⟩,
       hres₁]
   cases hget₁ : g.st₁.get path <;> simp [hget₁] at ev₁
   rename_i v₁
@@ -6345,7 +6374,7 @@ private structure LoopHeadState.Ok {pe ty lo hi limit body} (lc : LoopCtx pe ty 
   /-- second `LoopRun.Head` invariant -/
   head₂ : lc.lr₂.Head hs.idx hs.s₂ hs.f₂
   /-- Core states satisfy `LabelSound.Rel` -/
-  rel : LabelSound.Rel pe.lctx₁.labels lc.g.cells hs.s₁ hs.s₂
+  rel : LabelSound.Rel ⟨pe.lctx₁.labels, lc.g.cells⟩ hs.s₁ hs.s₂
   /-- reference cells agree at the loop head -/
   href : RefAgree lc.g.cells hs.s₁ hs.s₂
   /-- remaining visits in the first run are well-typed -/
@@ -6420,7 +6449,8 @@ private theorem loop_iter_body {pe ty lo hi limit body lc rem hs} (hlc : lc.Ok)
   simp only [Borrow.NoAlias.visitIterate, LoopRun.visitStep, LoopRun.step] at hsd₁ hsd₂ htyp₁ htyp₂
   have hrf : Borrow.NoAlias.refFree (.scalar ty hs.idx) = true := rfl
   have hrelB :=
-    LabelSound.Rel.push_free (tree := .leaf false) hok.rel hrf hrf (ValAgree.refl (.leaf false) _)
+    LabelSound.Rel.push_free (p := ⟨.leaf false, .scalar ty hs.idx, .scalar ty hs.idx⟩) hok.rel
+      ⟨hrf, hrf, ValAgree.refl (.leaf false) _⟩
   have hagB :
     Agrees (lc.c.bodyScope lc.g.low.scope ty)
       ((lc.g.chk.ctx.push (.scalar ty) .counter).withLoop true) :=
@@ -6728,7 +6758,7 @@ private theorem loop_iter_cont_branch {pe ty lo hi limit body} {lc : LoopCtx pe 
         hlc.ok₂, q.headOk.head₂, q.step.store₂, by simpa [hc.eq₂] using fin₂B⟩
       ⟨q.headOk.rem, q.step.ent₂, hev₂, hc.ok₂⟩
   have hrelB :
-    LabelSound.Rel pe.lctx₁.labels ({ label := .leaf false, ref := false } :: lc.g.cells) hc.stB₁
+    LabelSound.Rel ⟨pe.lctx₁.labels, { label := .leaf false, ref := false } :: lc.g.cells⟩ hc.stB₁
       hc.stB₂ := by
     simpa [hc.eq₁, hc.eq₂] using q.bo.lock.rel
   have hrefB : RefAgree ({ label := .leaf false, ref := false } :: lc.g.cells) hc.stB₁ hc.stB₂ := by
@@ -7136,9 +7166,9 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
     | some
       h =>
       have hlo₂ : lo.evalScalar .w64 g.st₂.cells ty = some l := by
-        rw [← Rel.atom_scalar hg.ct.rel lct.loOk lct.loPub, hlo₁]
+        rw [← Rel.atom_scalar (q := ⟨.w64, lo, llo⟩) hg.ct.rel ⟨lct.loOk, lct.loPub⟩, hlo₁]
       have hhi₂ : hi.evalScalar .w64 g.st₂.cells ty = some h := by
-        rw [← Rel.atom_scalar hg.ct.rel lct.hiOk lct.hiPub, hhi₁]
+        rw [← Rel.atom_scalar (q := ⟨.w64, hi, lhi⟩) hg.ct.rel ⟨lct.hiOk, lct.hiPub⟩, hhi₁]
       simp only [hlo₁, hhi₁] at ev₁
       simp only [hlo₂, hhi₂] at ev₂
       have within : h - l ≤ limit := Classical.byContradiction fun h' => by simp [h'] at ev₁
@@ -7527,9 +7557,14 @@ private theorem callStmt_sameLeak_fn {pe sym sig args} {g : ExpCtx pe (.call (.f
         (fun h' => by
           rw [hown] at h'
           cases h')
-        (hg.ct.rel.passed_agree t₂ rfl hls hflows' hq.hv₁ hq.hv₂ hq.hp₁ hq.hp₂)
+        (hg.ct.rel.passed_agree (s :=
+          ⟨.w64, .fn sym, sig, args, q.vals₁, q.vals₂, q.passed₁, q.passed₂, ls,
+            own.paramTreesList.map (·.at inst)⟩)
+          ⟨t₂, rfl, hls, hflows', hq.hv₁, hq.hv₂, hq.hp₁, hq.hp₂⟩)
         (ShapeAgree.congr (fun k => (LabelSound.slicesFit_iff hsfit k).symm)
-          (hg.ct.rel.passed_shape t₁ t₂ hls hq.hv₁ hq.hv₂ hq.hp₁ hq.hp₂))
+          (hg.ct.rel.passed_shape (s :=
+            ⟨.w64, .fn sym, sig, args, q.vals₁, q.vals₂, q.passed₁, q.passed₂, ls⟩)
+            ⟨t₁, t₂, hls, hq.hv₁, hq.hv₂, hq.hp₁, hq.hp₂⟩))
         (by
           rw [ci.hw₁_pre, ci.hw₂_pre]
           exact hg.ct.rel.world)
@@ -7853,27 +7888,38 @@ private theorem call_finals_refFree {labels env o callee sig passed w rc}
 /-- A Core call followed by write-back preserves every reference cell. -/
 private theorem call_keepsRefs {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
     (hg : g.Ok) (q : CallKeepsIn g) : KeepsRefs g.cells q.st q.st' := by
-  obtain ⟨_, hcl, _⟩ := checkMode_call (mode := none) (ctCheck_implies_check' hg.hchk)
-  obtain ⟨_, ls, hrest⟩ := callLabel_ok hcl
-  have each := q.holds.args q.hv hrest.2.1
+  obtain ⟨value, hcl, _⟩ :=
+    checkMode_call (ce := ⟨⟨pe.lctx₁.labels, g.retTree⟩, g.cells, none, false⟩) (hd :=
+      ⟨callee, sig, args⟩) (ctCheck_implies_check' hg.hchk)
+  obtain ⟨info, ok⟩ :=
+    callLabel_ok (s := ⟨pe.lctx₁.labels, g.cells, false, callee, sig, args, value⟩) hcl
+  have each :=
+    q.holds.args (d := ⟨g.cells, q.st, .w64, sig.params, args, q.vals, info.argTrees⟩) q.hv
+      ok.argsOk
   have toLies :
     ∀ i (ty : Ty) (v : Val),
       sig.params[i]? = some ty →
         q.vals[i]? = some v →
         ty.isByRef = true → ∃ path tree, v.target = some path ∧ LiesIn g.cells path tree :=
     fun i ty v hty hv' e => by
-    rcases each i ty v hty hv' with ⟨_, _, _, _, _, _, byRef, _⟩
-    rcases byRef e with ⟨p, tc, pts, lt, lab, tref, _⟩
-    exact ⟨p, tc.label.atPath p.sel, pts, tc, lt, lab, tref, rfl⟩
+    obtain ⟨res, argOk⟩ := each i ty v hty hv'
+    obtain ⟨p, pts, lies⟩ := argOk.byRef e
+    exact ⟨p, res.label, pts, lies⟩
   have toByVal :
     ∀ i (ty : Ty) (v : Val),
       sig.params[i]? = some ty →
         q.vals[i]? = some v → ty.isByRef = false → Borrow.NoAlias.refFree v = true :=
     fun i ty v hty hv' e => by
-    rcases each i ty v hty hv' with ⟨_, _, _, _, _, _, _, byVal⟩
-    exact byVal e
+    obtain ⟨_, argOk⟩ := each i ty v hty hv'
+    exact argOk.byVal e
   have passedFree :=
-    q.holds.passArgs (fun i ty v hty hv' => ⟨toLies i ty v hty hv', toByVal i ty v hty hv'⟩) q.hp
+    q.holds.passArgs (d := ⟨sig.params, q.vals, q.passed⟩)
+      (fun i ty v hty hv' =>
+        ⟨fun e =>
+          let ⟨p, t, pts, lies⟩ := toLies i ty v hty hv' e
+          ⟨⟨p, t⟩, pts, lies⟩,
+          toByVal i ty v hty hv'⟩)
+      q.hp
   exact
     writeBack_keeps_refs (req := ⟨sig.params, q.vals, q.rc.finals, q.st, q.st'⟩)
       ⟨q.holds, fun i ty v hty ex hv' => toLies i ty v hty hv' (isByRef_of_isExclusive ex),

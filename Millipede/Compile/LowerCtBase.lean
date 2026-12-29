@@ -143,7 +143,7 @@ public theorem grows_indexAddr' {base idx : Flat.Operand} {sz : Nat} {a a' : All
 public theorem ctCheck_implies_check' {scope : LabelCheck.Scope} {cells : List LabelCheck.Cell}
     {inLoop : Bool} {e : Exp} {out : Out} (h : LabelCheck.ctCheck scope cells inLoop e = .ok out) :
     LabelCheck.check scope cells inLoop e = .ok out :=
-  CtSound.ctCheck_implies_check scope cells inLoop e out h
+  CtSound.ctCheck_implies_check h
 
 /-- A successful `LabelCheck.ctCheck` outside a loop has `exit = false`. -/
 public theorem ctCheck_exit_false' {scope : LabelCheck.Scope} {cells : List LabelCheck.Cell}
@@ -2674,7 +2674,7 @@ public structure CtInv (cs : CtState) : Prop where
   /-- second Core/Flat simulation invariant -/
   inv₂ : Inv cs.pr.run₂ cs.scope cs.alloc cs.st₂ cs.fst₂
   /-- Core label-soundness relation between the two states -/
-  rel : LabelSound.Rel cs.pr.lctx₁.labels cs.cells cs.st₁ cs.st₂
+  rel : LabelSound.Rel ⟨cs.pr.lctx₁.labels, cs.cells⟩ cs.st₁ cs.st₂
   /-- reference cells agree identically between the two Core states -/
   refAgree : RefAgree cs.cells cs.st₁ cs.st₂
   /-- both leakage contexts use the same callee labels -/

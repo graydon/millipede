@@ -36,7 +36,8 @@ open Millipede.TypeSound (Each PassedFits MeaningFits)
 of the slices, from worlds with the same public part and against oracles that agree on public
 calls, that both give back, agree on the public part of the world after them, on the result when it
 is public, and on each public final value. This is a `Prop`. -/
-@[expose] public def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
+@[expose]
+public def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
     (meaning : Oracle → FnMeaning) (width : Width := .w64) : Prop :=
   ∀ (o₁ o₂ : Oracle) (args₁ args₂ : List Val) (w₁ w₂ : World) (r₁ r₂ : CallResult),
     OraclesAgree labels o₁ o₂ →
@@ -89,7 +90,8 @@ public structure Premises (labels : Callee → Option FnLabels) (env : Oracle �
 /-- The claim, proved by `statement`: a function that Core's label check accepts and whose types
 and borrows pass the checks noninterferes at every instantiation of its label variables, under the
 premises of `Premises`. -/
-@[expose] public def Statement : Prop :=
+@[expose]
+public def Statement : Prop :=
   ∀ (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn) (own : FnLabels),
     Premises labels env f own →
       ∀ inst : Nat → Bool,

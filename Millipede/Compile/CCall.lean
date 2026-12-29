@@ -28,7 +28,8 @@ open Millipede.Core
 
 /-- The number of low bytes of each argument word that a call's event records, for parameters
 of the given classes, in order. An address records a whole word, though the event drops it. -/
-@[expose] public def Convention.paramBytes (width : Width) (classes : List ParamClass) : List Nat :=
+@[expose]
+public def Convention.paramBytes (width : Width) (classes : List ParamClass) : List Nat :=
   classes.flatMap fun cls =>
     match cls with
     | .none => []
@@ -37,7 +38,8 @@ of the given classes, in order. An address records a whole word, though the even
     | .slice | .wide => [width.bytes, width.bytes]
 
 /-- The number of low bytes of each argument word that a call's event records, in order. -/
-@[expose] public def Convention.argBytes (width : Width) (conv : Convention) : List Nat :=
+@[expose]
+public def Convention.argBytes (width : Width) (conv : Convention) : List Nat :=
   (match conv.result with
     | .hidden _ => [width.bytes]
     | _ => []) ++
@@ -45,7 +47,8 @@ of the given classes, in order. An address records a whole word, though the even
 
 /-- The buffers the parameters of types `tys` and classes `classes` pass, when their first
 argument word has index `index` among the argument words `words`. -/
-@[expose] public def paramBuffers (width : Width) (words : List Nat) :
+@[expose]
+public def paramBuffers (width : Width) (words : List Nat) :
     (index : Nat) → List ParamClass → List Ty → SyscallBuffers
   | index, cls :: classes, ty :: tys =>
     let later := paramBuffers width words (index + cls.wordCount) classes tys
@@ -62,7 +65,9 @@ argument word has index `index` among the argument words `words`. -/
 
 /-- The buffers a call of a C function with signature `sig` and convention `conv` reads and
 writes when its argument words are `words`. -/
-@[expose] public def cBuffers (width : Width) (sig : Sig) (conv : Convention) (words : List Nat) : SyscallBuffers :=
+@[expose]
+public def cBuffers (width : Width) (sig : Sig) (conv : Convention) (words : List Nat) :
+    SyscallBuffers :=
   match conv.result with
   | .hidden bytes =>
     let params := paramBuffers width words 1 conv.params sig.params
@@ -100,8 +105,9 @@ public structure CEntry where
 
 /-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
 convention at word width `width`, or the refusal of a signature that cannot cross a call. -/
-@[expose] public def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) (width : Core.Width := .w64) :
-    Except String CEntry := do
+@[expose]
+public def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig)
+    (width : Core.Width := .w64) : Except String CEntry := do
   let conv ← Lower.Convention.ofSig width sig
   return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers width sig conv,
            resultWords := conv.resultWords, argBytes := conv.argBytes width,
@@ -109,8 +115,8 @@ convention at word width `width`, or the refusal of a signature that cannot cros
 
 /-- The entry of a C function passes a hidden result pointer exactly when its signature's
 convention does. -/
-public theorem CEntry.ofSig_hiddenResult {addr : Nat} {symbol : String} {sig : Core.Sig} {entry : CEntry}
-    {width : Core.Width} (made : CEntry.ofSig addr symbol sig width = .ok entry) :
+public theorem CEntry.ofSig_hiddenResult {addr : Nat} {symbol : String} {sig : Core.Sig}
+    {entry : CEntry} {width : Core.Width} (made : CEntry.ofSig addr symbol sig width = .ok entry) :
     entry.hiddenResult = Lower.Convention.hiddenOf width sig := by
   simp only [CEntry.ofSig, bind, Except.bind, pure, Except.pure] at made
   unfold Lower.Convention.hiddenOf
@@ -121,14 +127,16 @@ public theorem CEntry.ofSig_hiddenResult {addr : Nat} {symbol : String} {sig : C
     simp [ofSig]
 
 /-- The argument words with each reduced to its low bytes, as many as `argBytes` gives for it. -/
-@[expose] public def maskWords : List Nat → List Nat → List Nat
+@[expose]
+public def maskWords : List Nat → List Nat → List Nat
   | bytes :: rest, word :: words => word % 2 ^ (8 * bytes) :: maskWords rest words
   | [], words => words
   | _ :: _, [] => []
 
 /-- The memory after the answer's bytes `out` are written over the buffers `bufs` in order, each
 taking at most its length, as a machine's call of C writes the memory. -/
-@[expose] public def Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
+@[expose]
+public def Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
   | [], _ => mem
   | buf :: bufs, out =>
     (mem.writeBytes (buf.addr args) (out.take buf.len)).writeBuffers args bufs (out.drop buf.len)
@@ -136,7 +144,8 @@ taking at most its length, as a machine's call of C writes the memory. -/
 /-- The result words a call of the C function `entry` leaves in the result registers, as a
 machine's call of C sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
 result of two words, its high word. -/
-@[expose] public def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) (wordBits : Nat := 64) :
+@[expose]
+public def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) (wordBits : Nat := 64) :
     List (BitVec wordBits) :=
   if entry.hiddenResult then [BitVec.ofNat wordBits (argWords.headD 0)].take entry.resultWords
   else
@@ -150,7 +159,8 @@ input buffers, the oracle answers one extern call, the answer's bytes fill the b
 writes, and the result words are what the call leaves in the result registers, each holding the
 oracle's whole result. The call is stuck when the number of words is not the entry's or a buffer is not
 accessible. -/
-@[expose] public def cCallMeaning {wordBits : Nat} (oracle : Oracle) (entry : CEntry) (world : World)
+@[expose]
+public def cCallMeaning {wordBits : Nat} (oracle : Oracle) (entry : CEntry) (world : World)
     (args : List (BitVec wordBits)) (mem : Memory) : Option (CallOutcome wordBits) :=
   let argWords : List Nat := args.map (·.toNat)
   let buffers : SyscallBuffers := entry.buffers argWords
@@ -175,8 +185,9 @@ public theorem Memory.writeBuffers_regions (args : List Nat) :
   | _ :: bufs, _, _ => (Memory.writeBuffers_regions args bufs _ _).trans rfl
 
 /-- A call of a C function appends one event to the world and keeps the memory's regions. -/
-public theorem cCallMeaning_outcome {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
+-- readability-allow: binders (public API called by Millipede/Target/{X64,A64,RV}/LinkFacts.lean)
+public theorem cCallMeaning_outcome {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
+    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
   unfold cCallMeaning at called
@@ -184,12 +195,13 @@ public theorem cCallMeaning_outcome {wordBits : Nat} {oracle : Oracle} {entry : 
   split at called
   · simp only [Option.some.injEq] at called
     subst called
-    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions _ _ _ _⟩
+    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions (args.map (·.toNat)) _ _ mem⟩
   · cases called
 
 /-- The one event a call of a C function appends is a call of that function. -/
-public theorem cCallMeaning_event {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
+-- readability-allow: binders (public API called by Millipede/Target/{A64,RV}/LinkFacts.lean)
+public theorem cCallMeaning_event {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
+    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     ∃ event : Event, outcome.world = world ++ [event] ∧ event.call.name = .cfn entry.symbol := by
   unfold cCallMeaning at called
@@ -219,9 +231,11 @@ public theorem mapM_some_iff {α β : Type} {f : α → Option β} :
           exact
             each _
               (by
-                simp at h; omega)
+                simp at h
+                omega)
               (by
-                simp at h'; omega)
+                simp at h'
+                omega)
     · rintro ⟨len, each⟩
       cases ys with
       | nil => simp at len
@@ -231,14 +245,17 @@ public theorem mapM_some_iff {α β : Type} {f : α → Option β} :
             ⟨by simpa using len, fun i h h' =>
               each (i + 1)
                 (by
-                  simp; omega)
+                  simp
+                  omega)
                 (by
-                  simp; omega)⟩,
+                  simp
+                  omega)⟩,
             rfl⟩
 
 /-- A call of a C function that means anything has as many argument words as the entry says. -/
-public theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
+-- readability-allow: binders (public API called by Millipede/Target/{A64,RV}/SelLaws.lean)
+public theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
+    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     args.length = entry.arity ∧
       (entry.buffers (args.map (·.toNat))).accessible (args.map (·.toNat)) mem = true := by
@@ -249,8 +266,8 @@ public theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CE
   · cases called
 
 /-- Every buffer a call writes may be written when its buffers are accessible. -/
-public theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat} {mem : Memory}
-    (haccess : buffers.accessible args mem = true) :
+public theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat}
+    {mem : Memory} (haccess : buffers.accessible args mem = true) :
     ∀ buf ∈ buffers.writes, mem.writable (buf.addr args) buf.len = true := by
   simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at haccess
   exact haccess.2

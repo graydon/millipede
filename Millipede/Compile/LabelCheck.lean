@@ -62,12 +62,14 @@ public abbrev Result (α : Type) :=
   Except Fail α
 
 /-- Refuse with `reason`. -/
-@[expose] public def refuse {α : Type} (reason : String) : Result α :=
+@[expose]
+public def refuse {α : Type} (reason : String) : Result α :=
   .error (.refuse reason)
 
 /-- A failure as the scope outside one more binder sees it: a cell the binder binds can no longer
 be raised. -/
-@[expose] public def unbind {α : Type} : Result α → Result α
+@[expose]
+public def unbind {α : Type} : Result α → Result α
   | .error (.raise 0 _ _) => refuse "a variable would need a secret label that it cannot take"
   | .error (.raise (idx + 1) sel need) => .error (.raise idx sel need)
   | r => r
@@ -76,7 +78,8 @@ be raised. -/
 
 /-- The label of an atom's value: a literal is public, and a variable that holds a reference has
 no value an operation may use. -/
-@[expose] public def atomLabel (cells : List Cell) : Atom → Result LabelTree
+@[expose]
+public def atomLabel (cells : List Cell) : Atom → Result LabelTree
   | .var idx =>
     match cells[idx]? with
     | some cell => if cell.ref then refuse "a reference is used as a value" else .ok cell.label
@@ -84,7 +87,8 @@ no value an operation may use. -/
   | .lit .. | .unit => .ok (.leaf false)
 
 /-- The label of the target a reference or slice variable points into. -/
-@[expose] public def refLabel (cells : List Cell) (idx : Nat) : Result LabelTree :=
+@[expose]
+public def refLabel (cells : List Cell) (idx : Nat) : Result LabelTree :=
   match cells[idx]? with
   | some cell => if cell.ref then .ok cell.label else refuse "a variable is not a reference"
   | none => refuse "a variable is out of scope"
@@ -103,14 +107,16 @@ public structure PlaceLabel where
 
 /-- The labels of a variable seen as the array a slice views: a slice variable lies in the cell
 it points into, and any other variable is its own cell. -/
-@[expose] public def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
+@[expose]
+public def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
   match cells[idx]? with
   | some cell => .ok ⟨cell.label, false, some (idx, [])⟩
   | none => refuse "a variable is out of scope"
 
 /-- The labels of a place. A place starts from a variable that holds no reference, dereferences a
 reference variable, or indexes a slice variable. -/
-@[expose] public def placeLabel (cells : List Cell) : Place → Result PlaceLabel
+@[expose]
+public def placeLabel (cells : List Cell) : Place → Result PlaceLabel
   | .var idx =>
     match cells[idx]? with
     | some cell =>
@@ -129,8 +135,10 @@ reference variable, or indexes a slice variable. -/
       | _ =>
         placeLabel cells base
     match view.tree with
-    | .leaf _ => return { view with index := view.index || index.isSecret }
-    | .node _ _ => refuse "an array or slice cannot have a per-field struct label"
+    | .leaf _ =>
+      return { view with index := view.index || index.isSecret }
+    | .node _ _ =>
+      refuse "an array or slice cannot have a per-field struct label"
   | .deref base =>
     match base with
     | .var idx => do
@@ -138,13 +146,15 @@ reference variable, or indexes a slice variable. -/
     | _ => refuse "only a reference variable is dereferenced"
 
 /-- The labels of a place seen as an array or a slice. -/
-@[expose] public def viewPlace (cells : List Cell) (p : Place) : Result PlaceLabel :=
+@[expose]
+public def viewPlace (cells : List Cell) (p : Place) : Result PlaceLabel :=
   match p with
   | .var idx => viewLabel cells idx
   | _ => placeLabel cells p
 
 /-- Whether a place is a variable that holds a reference or a slice. -/
-@[expose] public def isRefVar (cells : List Cell) : Place → Bool
+@[expose]
+public def isRefVar (cells : List Cell) : Place → Bool
   | .var idx =>
     match cells[idx]? with
     | some cell => cell.ref
@@ -152,28 +162,33 @@ reference variable, or indexes a slice variable. -/
   | _ => false
 
 /-- Whether a type is a fixed-size array. -/
-@[expose] public def _root_.Millipede.Core.Ty.isArr : Ty → Bool
+@[expose]
+public def _root_.Millipede.Core.Ty.isArr : Ty → Bool
   | .arr _ _ => true
   | _ => false
 
 /-- Whether a type has a fixed, public length: an array, a reference to an array, or a slice. -/
-@[expose] public def _root_.Millipede.Core.Ty.hasFixedLen : Ty → Bool
+@[expose]
+public def _root_.Millipede.Core.Ty.hasFixedLen : Ty → Bool
   | .arr _ _ | .ref _ (.arr _ _) | .slice _ _ => true
   | _ => false
 
 /-- Whether the target cell of a by-reference parameter has a fixed, public length. -/
-@[expose] public def _root_.Millipede.Core.Ty.targetHasFixedLen : Ty → Bool
+@[expose]
+public def _root_.Millipede.Core.Ty.targetHasFixedLen : Ty → Bool
   | .ref _ (.arr _ _) => true
   | _ => false
 
 /-- The label of the length of a place seen as an array or a slice: public for a slice variable,
 and otherwise its elements' label joined with the label of the indices that choose it. -/
-@[expose] public def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
+@[expose]
+public def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
   let l ← viewPlace cells p
   return (l.tree.isSecret && !isRefVar cells p) || l.index
 
 /-- Whether `p` names a variable or dereference whose cell has a fixed, public length. -/
-@[expose] public def placeFixedLen (cells : List Cell) (lens : List Bool) : Place → Bool
+@[expose]
+public def placeFixedLen (cells : List Cell) (lens : List Bool) : Place → Bool
   | .var idx => lens.getD idx false
   | .deref (.var idx) =>
     match cells[idx]? with
@@ -183,13 +198,14 @@ and otherwise its elements' label joined with the label of the indices that choo
 
 /-- The label of the length of a place seen as an array or a slice, using `lens` to identify
 cells with a fixed, public length. -/
-@[expose] public def lenLabelLens (cells : List Cell) (lens : List Bool) (p : Place) :
-    Result Bool := do
+@[expose]
+public def lenLabelLens (cells : List Cell) (lens : List Bool) (p : Place) : Result Bool := do
   let l ← viewPlace cells p
   return (l.tree.isSecret && !(placeFixedLen cells lens p || isRefVar cells p)) || l.index
 
 /-- Whether a reference or slice bound by `let` has a fixed, public length. -/
-@[expose] public def refBoundFixedLen (cells : List Cell) (lens : List Bool) : Exp → Bool
+@[expose]
+public def refBoundFixedLen (cells : List Cell) (lens : List Bool) : Exp → Bool
   | .borrow _ p => placeFixedLen cells lens p
   | .slice _ _ _ _ => true
   | .atom (.var idx) | .read (.var idx) => lens.getD idx false
@@ -199,8 +215,8 @@ cells with a fixed, public length. -/
 a reference variable, or none for any other term: the label of the target it points into, to which
 the indices that choose its target flow, and the variable and field path whose `let` may raise the
 label. A slice is cut only at public bounds. -/
-@[expose] public def refBound (cells : List Cell) :
-    Exp → Option (Result (Cell × Option (Nat × List Nat)))
+@[expose]
+public def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option (Nat × List Nat)))
   | .borrow _ p =>
     some do
       let l ← placeLabel cells p
@@ -216,7 +232,8 @@ label. A slice is cut only at public bounds. -/
         refuse "a slice is cut at a secret bound"
       else
         match l.tree with
-        | .node _ _ => refuse "a slice cannot have a per-field struct label"
+        | .node _ _ =>
+          refuse "a slice cannot have a per-field struct label"
         | .leaf _ =>
           if l.index && !l.tree.allSecret then
             refuse "a public array is sliced at a secret index"
@@ -232,19 +249,23 @@ label. A slice is cut only at public bounds. -/
 
 /-- The label of a call's argument for a parameter of type `ty`: a reference or slice argument has
 the label of the target it points into, and any other the label of its value. -/
-@[expose] public def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result LabelTree :=
+@[expose]
+public def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result LabelTree :=
   if ty.isByRef then
     match a with
     | .var idx => do
       let l ← refLabel cells idx
       match ty, l with
-      | .slice _ _, .node _ _ => refuse "a slice cannot have a per-field struct label"
-      | _, _ => return l
+      | .slice _ _, .node _ _ =>
+        refuse "a slice cannot have a per-field struct label"
+      | _, _ =>
+        return l
     | _ => refuse "a reference parameter is passed a literal"
   else atomLabel cells a
 
 /-- The labels of a call's arguments, one for each parameter. -/
-@[expose] public def argLabels (cells : List Cell) : List Ty → List Atom → Result (List LabelTree)
+@[expose]
+public def argLabels (cells : List Cell) : List Ty → List Atom → Result (List LabelTree)
   | [], [] => .ok []
   | ty :: tys, a :: as => do
     return (← argLabel cells ty a) :: (← argLabels cells tys as)
@@ -252,11 +273,13 @@ the label of the target it points into, and any other the label of its value. -/
 
 /-- The instantiation of a callee's label variables at a call: a variable is secret when an
 argument requires it so that every argument flows to its parameter. -/
-@[expose] public def instOf (params : List SigLabelTree) (args : List LabelTree) (var : Nat) : Bool :=
+@[expose]
+public def instOf (params : List SigLabelTree) (args : List LabelTree) (var : Nat) : Bool :=
   (params.zip args).any fun pair => pair.1.instOf var pair.2
 
 /-- Whether each argument's label flows to its parameter's. -/
-@[expose] public def flowsAll : List LabelTree → List LabelTree → Bool
+@[expose]
+public def flowsAll : List LabelTree → List LabelTree → Bool
   | [], [] => true
   | a :: as, p :: ps => LabelTree.le a p && flowsAll as ps
   | _, _ => false
@@ -265,7 +288,8 @@ argument requires it so that every argument flows to its parameter. -/
 argument points into: the final values' labels `finals`, joined with the program counter, flow to
 the labels `labels` of the arguments `args` of the exclusive parameters among `tys`. A public
 argument that would take a secret is raised. -/
-@[expose] public def writesOk (pc : Bool) :
+@[expose]
+public def writesOk (pc : Bool) :
     List Ty → List Atom → List LabelTree → List LabelTree → Result Unit
   | [], [], [], [] => .ok ()
   | ty :: tys, a :: as, l :: ls, finals =>
@@ -283,14 +307,16 @@ argument that would take a secret is raised. -/
   | _, _, _, _ => refuse "a callee's labels do not fit its parameters"
 
 /-- The labels of the exclusive parameters among `tys`, of labels `labels`. -/
-@[expose] public def exclusiveLabels {α : Type} : List Ty → List α → List α
+@[expose]
+public def exclusiveLabels {α : Type} : List Ty → List α → List α
   | ty :: tys, l :: ls =>
     if ty.isExclusive then l :: exclusiveLabels tys ls else exclusiveLabels tys ls
   | _, _ => []
 
 /-- Whether a call of a callee with labels `labels` may append events to the world: a function as
 its labels say, and an extern always. -/
-@[expose] public def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
+@[expose]
+public def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
   match callee with
   | .fn _ => labels.effectful
   | _ => true
@@ -298,8 +324,9 @@ its labels say, and an extern always. -/
 /-- The labels of the final values a call of `callee` gives at the instantiation `inst`: a
 function's as its labels say, and an extern's the label of its parameter joined with the label of
 its result, because the oracle chooses what an extern writes. -/
-@[expose] public def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty)
-    (inst : Nat → Bool) : List LabelTree :=
+@[expose]
+public def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
+    List LabelTree :=
   match callee with
   | .fn _ => labels.finalTreesList.map (·.at inst)
   | _ =>
@@ -308,17 +335,20 @@ its result, because the oracle chooses what an extern writes. -/
 
 /-- Whether `slices` says which of the parameters of types `tys` are slices, those after its end
 none. -/
-@[expose] public def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
+@[expose]
+public def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
   slices.length ≤ tys.length &&
     slices ++ List.replicate (tys.length - slices.length) false == tys.map Inline.isSlice
 
 /-- Whether a label names no label variable. -/
-@[expose] public def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool :=
+@[expose]
+public def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool :=
   label.vars.isEmpty
 
 /-- The label of a call's result, with the checks of its arguments against the callee's labels
 at the least instantiation of the callee's variables. An extern's labels name no variable. -/
-@[expose] public def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bool)
+@[expose]
+public def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bool)
     (callee : Callee) (sig : Sig) (args : List Atom) : Result LabelTree := do
   let some own := labels callee | refuse "a callee has no labels"
   let argLs ← argLabels cells sig.params args
@@ -326,9 +356,11 @@ at the least instantiation of the callee's variables. An extern's labels name no
   let resSigTree := own.resTree
   let inst := instOf paramSigTrees argLs
   let params := paramSigTrees.map (·.at inst)
-  if !(callee matches .fn _) &&
-      !(paramSigTrees.all (·.fixed) && resSigTree.fixed &&
-        (paramSigTrees == own.params.map SigLabelTree.leaf) && (resSigTree == .leaf own.result)) then
+  if
+      !(callee matches .fn _) &&
+        !(paramSigTrees.all (·.fixed) && resSigTree.fixed &&
+            (paramSigTrees == own.params.map SigLabelTree.leaf) &&
+            (resSigTree == .leaf own.result)) then
     refuse "an extern's labels name a label variable"
   else
     if !slicesFit own.slices sig.params then
@@ -356,7 +388,8 @@ public structure Out where
 
 /-- The outcome of a term under the program counter `pc` with value label tree `tree` and exit
 label `exit`. -/
-@[expose] public def Out.at (pc : Bool) (tree : LabelTree) (exit : Bool) : Out :=
+@[expose]
+public def Out.at (pc : Bool) (tree : LabelTree) (exit : Bool) : Out :=
   ⟨tree.raise (pc || exit), exit⟩
 
 /-- What the check of a function's body reads, which is data: the labels of the callees and the
@@ -369,7 +402,8 @@ public structure Scope where
 
 /-- Refuse an early exit under a secret program counter when any part of the result is public,
 since whether the function leaves there shows the condition. -/
-@[expose] public def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
+@[expose]
+public def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
   if pc && !scope.result.allSecret then
     refuse
       "a function with a public result leaves early under a secret \
@@ -379,17 +413,20 @@ since whether the function leaves there shows the condition. -/
 mutual
 /-- An upper bound on the number of leaf fields in a type, used to bound `let` label-raising
 retries structurally. -/
-@[expose] public def tyLeafCount : Ty → Nat
+@[expose]
+public def tyLeafCount : Ty → Nat
   | .struct fs _ => tyLeafCountList fs + 1
   | _ => 1
 /-- Upper bound on leaf fields in a `TyList`. -/
-@[expose] public def tyLeafCountList : TyList → Nat
+@[expose]
+public def tyLeafCountList : TyList → Nat
   | .nil => 0
   | .cons t ts => tyLeafCount t + tyLeafCountList ts
 end
 
 /-- Retry checking a `let` body with raised field labels when it asks to raise index `0`. -/
-@[expose] public def retryBody (f : LabelTree → Result Out) : Nat → LabelTree → Result Out
+@[expose]
+public def retryBody (f : LabelTree → Result Out) : Nat → LabelTree → Result Out
   | 0, t => unbind (f t)
   | n + 1, t =>
     match f t with
@@ -407,10 +444,11 @@ public abbrev checkBinOp (cells : List Cell) (pc : Bool) (a b : Atom) : Result O
 public abbrev checkUnOp (cells : List Cell) (pc : Bool) (a : Atom) : Result Out := do
   return .at pc (.leaf (← atomLabel cells a).isSecret) false
 
-public abbrev checkMk (cells : List Cell) (pc : Bool) (ty : Ty) (args : List Atom) :
-    Result Out := do
+public abbrev checkMk (cells : List Cell) (pc : Bool) (ty : Ty) (args : List Atom) : Result Out :=
+  do
   let argTs ← args.mapM (atomLabel cells)
-  let tree := match ty with
+  let tree :=
+    match ty with
     | .struct _ _ => .node false argTs
     | _ => .leaf (argTs.any LabelTree.isSecret)
   return .at pc tree false
@@ -419,8 +457,10 @@ public abbrev checkLetRef (label : Result (Cell × Option (Nat × List Nat)))
     (onRef : Cell → Result Out) : Result Out := do
   let pair ← label
   match onRef pair.1, pair.2 with
-  | .error (.raise 0 innerSel need), some (idx, sel) => .error (.raise idx (sel ++ innerSel) need)
-  | r, _ => unbind r
+  | .error (.raise 0 innerSel need), some (idx, sel) =>
+    .error (.raise idx (sel ++ innerSel) need)
+  | r, _ =>
+    unbind r
 
 public abbrev checkLetVal (pc : Bool) (ty : Ty) (onBound : Result Out)
     (onVal : Bool → LabelTree → Result Out) : Result Out := do
@@ -428,19 +468,21 @@ public abbrev checkLetVal (pc : Bool) (ty : Ty) (onBound : Result Out)
   let o ← retryBody (onVal (pc || b.exit)) (tyLeafCount ty + 1) b.tree
   return .at pc o.tree (b.exit || o.exit)
 
-public abbrev checkAssignWith (cells : List Cell) (pc : Bool) (p : Place)
-    (rhsRes : Result Out) : Result Out := do
+public abbrev checkAssignWith (cells : List Cell) (pc : Bool) (p : Place) (rhsRes : Result Out) :
+    Result Out := do
   let r ← rhsRes
   let l ← placeLabel cells p
   if !LabelTree.le (r.tree.raise l.index) l.tree then
     match l.direct with
-    | some (idx, sel) => .error (.raise idx sel (r.tree.raise l.index))
-    | none => refuse "a secret is written through a reference into a public place"
+    | some (idx, sel) =>
+      .error (.raise idx sel (r.tree.raise l.index))
+    | none =>
+      refuse "a secret is written through a reference into a public place"
   else
     return .at pc (.leaf false) r.exit
 
-public abbrev checkSeqWith (pc : Bool) (firstRes : Result Out)
-    (onSecond : Bool → Result Out) : Result Out := do
+public abbrev checkSeqWith (pc : Bool) (firstRes : Result Out) (onSecond : Bool → Result Out) :
+    Result Out := do
   let a ← firstRes
   let b ← onSecond (pc || a.exit)
   return .at pc b.tree (a.exit || b.exit)
@@ -482,8 +524,7 @@ public abbrev checkExit (scope : Scope) (pc : Bool) : Result Out := do
   exitOk scope pc
   return .at pc (.leaf false) pc
 
-public abbrev checkRet (scope : Scope) (cells : List Cell) (pc : Bool) (a : Atom) :
-    Result Out := do
+public abbrev checkRet (scope : Scope) (cells : List Cell) (pc : Bool) (a : Atom) : Result Out := do
   let la ← atomLabel cells a
   if !LabelTree.le (la.raise pc) scope.result then
     refuse "a secret is returned as a public result"
@@ -498,16 +539,21 @@ public abbrev checkArmsCons (headRes tailRes : Result Out) : Result Out := do
 mutual
 /-- Check a term run in a store whose cells have the labels `cells`, innermost first, under the
 program counter `pc`. -/
-@[expose] public def check (scope : Scope) : List Cell → Bool → Exp → Result Out
-  | cells, pc, .atom a => do return .at pc (← atomLabel cells a) false
+@[expose]
+public def check (scope : Scope) : List Cell → Bool → Exp → Result Out
+  | cells, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
   | cells, pc, .bin _ _ a b => do
     return .at pc (.leaf ((← atomLabel cells a).isSecret || (← atomLabel cells b).isSecret)) false
   | cells, pc, .checked _ _ a b => checkBinOp cells pc a b
   | cells, pc, .un _ _ a => checkUnOp cells pc a
-  | cells, pc, .read p => do let l ← placeLabel cells p; return .at pc (l.tree.raise l.index) false
+  | cells, pc, .read p => do
+    let l ← placeLabel cells p;
+    return .at pc (l.tree.raise l.index) false
   | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
-  | cells, pc, .len p => do return .at pc (.leaf (← lenLabel cells p)) false
+  | cells, pc, .len p => do
+    return .at pc (.leaf (← lenLabel cells p)) false
   | cells, pc, .mk ty args => checkMk cells pc ty args
   | cells, pc, .ctor _ _ a => checkUnOp cells pc a
   | cells, pc, .call callee sig args => do
@@ -515,7 +561,8 @@ program counter `pc`. -/
   | cells, pc, .letIn ty bound body =>
     match refBound cells bound with
     | some label => checkLetRef label (fun cell => check scope (cell :: cells) pc body)
-    | none => checkLetVal pc ty (check scope cells pc bound)
+    | none =>
+      checkLetVal pc ty (check scope cells pc bound)
         (fun after t => check scope (⟨t, false⟩ :: cells) after body)
   | cells, pc, .assign p rhs => checkAssignWith cells pc p (check scope cells pc rhs)
   | cells, pc, .seq first second =>
@@ -524,17 +571,19 @@ program counter `pc`. -/
     checkIteWith cells pc c (fun inner => check scope cells inner t)
       (fun inner => check scope cells inner e)
   | cells, pc, .matchEnum p arms =>
-    checkMatchEnumWith cells pc p (fun inner =>
-      checkArms scope (⟨.leaf inner, false⟩ :: cells) inner arms)
+    checkMatchEnumWith cells pc p
+      (fun inner => checkArms scope (⟨.leaf inner, false⟩ :: cells) inner arms)
   | cells, pc, .switch a _ arms dflt =>
     checkSwitchWith cells pc a (fun inner => checkArms scope cells inner arms)
       (fun inner => check scope cells inner dflt)
   | cells, pc, .loop _ lo hi _ body =>
-    checkLoopWith cells pc lo hi (fun inner => check scope (⟨.leaf inner, false⟩ :: cells) inner body)
+    checkLoopWith cells pc lo hi
+      (fun inner => check scope (⟨.leaf inner, false⟩ :: cells) inner body)
   | _, pc, .brk | _, pc, .cont => checkExit scope pc
   | cells, pc, .ret a => checkRet scope cells pc a
 /-- Check each arm of a `match`. -/
-@[expose] public def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
+@[expose]
+public def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
   | _, pc, .nil => .ok (.at pc (.leaf false) false)
   | cells, pc, .cons e es => checkArmsCons (check scope cells pc e) (checkArms scope cells pc es)
 end
@@ -542,17 +591,20 @@ end
 mutual
 /-- Check a term run in a store whose cells have the labels `cells` and fixed-length flags
 `lens`, innermost first, under the program counter `pc`. -/
-@[expose] public def checkLens (scope : Scope) :
-    List Cell → List Bool → Bool → Exp → Result Out
-  | cells, _, pc, .atom a => do return .at pc (← atomLabel cells a) false
+@[expose]
+public def checkLens (scope : Scope) : List Cell → List Bool → Bool → Exp → Result Out
+  | cells, _, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
   | cells, _, pc, .bin _ _ a b => checkBinOp cells pc a b
   | cells, _, pc, .checked _ _ a b => checkBinOp cells pc a b
   | cells, _, pc, .un _ _ a => checkUnOp cells pc a
   | cells, _, pc, .read p => do
-    let l ← placeLabel cells p; return .at pc (l.tree.raise l.index) false
+    let l ← placeLabel cells p;
+    return .at pc (l.tree.raise l.index) false
   | _, _, _, .borrow .. | _, _, _, .borrow2 .. | _, _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
-  | cells, lens, pc, .len p => do return .at pc (.leaf (← lenLabelLens cells lens p)) false
+  | cells, lens, pc, .len p => do
+    return .at pc (.leaf (← lenLabelLens cells lens p)) false
   | cells, _, pc, .mk ty args => checkMk cells pc ty args
   | cells, _, pc, .ctor _ _ a => checkUnOp cells pc a
   | cells, _, pc, .call callee sig args => do
@@ -560,8 +612,9 @@ mutual
   | cells, lens, pc, .letIn ty bound body =>
     match refBound cells bound with
     | some label =>
-      checkLetRef label (fun cell =>
-        checkLens scope (cell :: cells) (refBoundFixedLen cells lens bound :: lens) pc body)
+      checkLetRef label
+        (fun cell =>
+          checkLens scope (cell :: cells) (refBoundFixedLen cells lens bound :: lens) pc body)
     | none =>
       checkLetVal pc ty (checkLens scope cells lens pc bound)
         (fun after t => checkLens scope (⟨t, false⟩ :: cells) (ty.isArr :: lens) after body)
@@ -573,19 +626,19 @@ mutual
     checkIteWith cells pc c (fun inner => checkLens scope cells lens inner t)
       (fun inner => checkLens scope cells lens inner e)
   | cells, lens, pc, .matchEnum p arms =>
-    checkMatchEnumWith cells pc p (fun inner =>
-      checkArmsLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner arms)
+    checkMatchEnumWith cells pc p
+      (fun inner => checkArmsLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner arms)
   | cells, lens, pc, .switch a _ arms dflt =>
     checkSwitchWith cells pc a (fun inner => checkArmsLens scope cells lens inner arms)
       (fun inner => checkLens scope cells lens inner dflt)
   | cells, lens, pc, .loop _ lo hi _ body =>
-    checkLoopWith cells pc lo hi (fun inner =>
-      checkLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner body)
+    checkLoopWith cells pc lo hi
+      (fun inner => checkLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner body)
   | _, _, pc, .brk | _, _, pc, .cont => checkExit scope pc
   | cells, _, pc, .ret a => checkRet scope cells pc a
 /-- Check each arm of a `match`, tracking fixed-length flags `lens`. -/
-@[expose] public def checkArmsLens (scope : Scope) :
-    List Cell → List Bool → Bool → ExpList → Result Out
+@[expose]
+public def checkArmsLens (scope : Scope) : List Cell → List Bool → Bool → ExpList → Result Out
   | _, _, pc, .nil => .ok (.at pc (.leaf false) false)
   | cells, lens, pc, .cons e es =>
     checkArmsCons (checkLens scope cells lens pc e) (checkArmsLens scope cells lens pc es)
@@ -596,48 +649,59 @@ end
 /-- The labels of the cells a function's body starts with, innermost first: the parameters, the
 last one first, above the targets of the reference and slice parameters, which have their
 parameters' labels and hold no reference. -/
-@[expose] public def entryCells (params : List Ty) (trees : List LabelTree) : List Cell :=
+@[expose]
+public def entryCells (params : List Ty) (trees : List LabelTree) : List Cell :=
   let pairs := params.zip trees
   (pairs.map fun pair => ⟨pair.2, pair.1.isByRef⟩).reverse ++
     ((pairs.filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩).reverse
 
 /-- Whether each cell of `entryCells params trees` has a fixed, public length, innermost first. -/
-@[expose] public def entryLens (params : List Ty) : List Bool :=
+@[expose]
+public def entryLens (params : List Ty) : List Bool :=
   (params.map Ty.hasFixedLen).reverse ++
     ((params.filter Ty.isByRef).map Ty.targetHasFixedLen).reverse
 
 /-- Whether the labels of a function name only its own label variables. -/
-@[expose] public def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
+@[expose]
+public def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
   (own.resTree :: own.paramTreesList ++ own.finalTreesList).all (·.closed own.vars)
 
 /-- Check a function at one instantiation `inst` of its label variables. -/
-@[expose] public def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst : Nat → Bool) :
+@[expose]
+public def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst : Nat → Bool) :
     Result Unit := do
   let params := own.paramTreesList.map (·.at inst)
   let result := own.resTree.at inst
-  if own.params.length != f.sig.params.length || own.paramTreesList.length != f.sig.params.length then
+  if
+      own.params.length != f.sig.params.length ||
+        own.paramTreesList.length != f.sig.params.length then
     refuse "the labels do not fit the parameters"
   else
-    if own.finals != exclusiveLabels f.sig.params own.params ||
-        own.finalTreesList != exclusiveLabels f.sig.params own.paramTreesList then
+    if
+        own.finals != exclusiveLabels f.sig.params own.params ||
+          own.finalTreesList != exclusiveLabels f.sig.params own.paramTreesList then
       refuse "the final values do not have their parameters' labels"
     else
       if !slicesFit own.slices f.sig.params then
         refuse "the labels do not say which parameters are slices"
       else
-        let out ← checkLens ⟨labels, result⟩ (entryCells f.sig.params params) (entryLens f.sig.params) false f.body
+        let out ←
+          checkLens ⟨labels, result⟩ (entryCells f.sig.params params) (entryLens f.sig.params) false
+              f.body
         if !LabelTree.le out.tree result then
           refuse "a secret is returned as a public result"
         else
           .ok ()
 
 /-- Every instantiation of `count` label variables, each a list of their labels. -/
-@[expose] public def instantiations : Nat → List (List Bool)
+@[expose]
+public def instantiations : Nat → List (List Bool)
   | 0 => [[]]
   | count + 1 => (instantiations count).flatMap fun inst => [false :: inst, true :: inst]
 
 /-- Check a function at every instantiation of its label variables. -/
-@[expose] public def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Result Unit := do
+@[expose]
+public def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Result Unit := do
   if !own.closed then
     refuse "the labels name a label variable the function does not have"
   else
@@ -724,20 +788,23 @@ public def module (imports : List Decl) (module : Module) : Except String Unit :
 /-- Whether a binary operation has variable latency on some target (`div` or `mod`). Mirrors
 `Millipede.ctVariableLatency` (in `Millipede/Meta/Labeled.lean`) at the Core level so `Compile`
 stays independent of `Meta`. -/
-@[expose] public def isVarLatencyOp : BinOp → Bool
+@[expose]
+public def isVarLatencyOp : BinOp → Bool
   | .div | .mod => true
   | _ => false
 
 /-- The names of the functions in `fns` whose `LabelInfo` marks a `declassify` or `endorse`
 release. -/
-@[expose] public def coreReleases (fns : List Fn) : List String :=
+@[expose]
+public def coreReleases (fns : List Fn) : List String :=
   fns.filterMap fun f =>
     match f.labels with
     | some info => if info.releases then some f.name else none
     | none => none
 
 /-- Whether every function in `fns` that releases information is in `allowlist`. -/
-@[expose] public def coreReleasesAllowed (fns : List Fn) (allowlist : List String) : Bool :=
+@[expose]
+public def coreReleasesAllowed (fns : List Fn) (allowlist : List String) : Bool :=
   (coreReleases fns).all (allowlist.contains ·)
 
 /-- Soundness and completeness of `coreReleasesAllowed` against `Fn.labels`. -/
@@ -756,7 +823,8 @@ public theorem coreReleasesAllowed_iff (fns : List Fn) (allowlist : List String)
     exact h f hf ⟨info, hlab, ‹_›⟩
 
 /-- Whether every array index in `p` is public under `cells`. -/
-@[expose] public def ctPlaceOk (cells : List Cell) : Place → Bool
+@[expose]
+public def ctPlaceOk (cells : List Cell) : Place → Bool
   | .var _ | .deref _ => true
   | .field base _ => ctPlaceOk cells base
   | .index base i =>
@@ -773,45 +841,59 @@ public theorem ctPlaceOk_iff_index_false (cells : List Cell) :
   | .var idx, l, h => by
     simp only [placeLabel] at h
     split at h <;> try cases h
-    split at h <;> cases h; simp [ctPlaceOk]
+    split at h <;> cases h
+    simp [ctPlaceOk]
   | .deref (.var idx), l, h => by
     simp only [placeLabel, bind, Except.bind, pure, Except.pure] at h
     cases hlr : refLabel cells idx <;> simp [hlr] at h
-    cases h; simp [ctPlaceOk]
+    cases h
+    simp [ctPlaceOk]
   | .deref (.field _ _), _, h | .deref (.index _ _), _, h | .deref (.deref _), _, h => by
     simp [placeLabel, refuse] at h
   | .field base _, l, h => by
     simp only [placeLabel, bind, Except.bind, pure, Except.pure] at h
     cases hb : placeLabel cells base with
     | error _ => simp [hb] at h
-    | ok lb => simp only [hb, Except.ok.injEq] at h; subst h; exact ctPlaceOk_iff_index_false cells base lb hb
+    | ok lb =>
+      simp only [hb, Except.ok.injEq] at h
+      subst h
+      exact ctPlaceOk_iff_index_false cells base lb hb
   | .index base i, l, h => by
     simp only [placeLabel, bind, Except.bind, pure, Except.pure] at h
-    cases hli : atomLabel cells i <;> simp only [hli] at h; · cases h
+    cases hli : atomLabel cells i <;> simp only [hli] at h
+    · cases h
     rename_i li
-    have step : ∀ (view : PlaceLabel),
+    have step :
+      ∀ (view : PlaceLabel),
         (match view.tree with
-          | .leaf _ => (.ok { view with index := view.index || li.isSecret } : Result PlaceLabel)
-          | .node _ _ => refuse "an array or slice cannot have a per-field struct label") = .ok l →
-        (ctPlaceOk cells base = true ↔ view.index = false) →
-        (ctPlaceOk cells (.index base i) = true ↔ l.index = false) := by
+            | .leaf _ => (.ok { view with index := view.index || li.isSecret } : Result PlaceLabel)
+            | .node _ _ => refuse "an array or slice cannot have a per-field struct label") =
+            .ok l →
+          (ctPlaceOk cells base = true ↔ view.index = false) →
+          (ctPlaceOk cells (.index base i) = true ↔ l.index = false) := by
       intro view hv ih
       cases hvt : view.tree <;> simp only [hvt, refuse, Except.ok.injEq, reduceCtorEq] at hv
-      cases hv; cases hs : li.isSecret <;> simp [ctPlaceOk, ih, hli, hs]
+      cases hv
+      cases hs : li.isSecret <;> simp [ctPlaceOk, ih, hli, hs]
     split at h
-    · rename_i idx; simp only [viewLabel] at h
-      cases hc : cells[idx]? <;> simp only [hc, refuse] at h; · cases h
+    · rename_i idx
+      simp only [viewLabel] at h
+      cases hc : cells[idx]? <;> simp only [hc, refuse] at h
+      · cases h
       exact step ⟨_, false, some (idx, [])⟩ h (by simp [ctPlaceOk])
     · cases hb : placeLabel cells base with
       | error _ => simp [hb] at h
-      | ok view => exact step view (by simpa [hb] using h) (ctPlaceOk_iff_index_false cells base view hb)
+      | ok view =>
+        exact step view (by simpa [hb] using h) (ctPlaceOk_iff_index_false cells base view hb)
 
 mutual
 /-- Check that a Core term satisfies constant-time discipline under `cells` and `pc`: no
 variable-latency binary operation (`div`/`mod`) on a secret operand, no secret branch, loop,
 match, or switch condition, no secret array index, and no secret slice bound. -/
-@[expose] public def ctCheck (scope : Scope) : List Cell → Bool → Exp → Result Out
-  | cells, pc, .atom a => do return .at pc (← atomLabel cells a) false
+@[expose]
+public def ctCheck (scope : Scope) : List Cell → Bool → Exp → Result Out
+  | cells, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
   | cells, pc, .bin op _ a b => do
     let la ← atomLabel cells a
     let lb ← atomLabel cells b
@@ -823,14 +905,18 @@ match, or switch condition, no secret array index, and no secret slice bound. -/
   | cells, pc, .un _ _ a => checkUnOp cells pc a
   | cells, pc, .read p => do
     let l ← placeLabel cells p
-    if l.index then refuse "a place is read at a secret array index"
-    else return .at pc l.tree false
+    if l.index then
+      refuse "a place is read at a secret array index"
+    else
+      return .at pc l.tree false
   | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
   | cells, pc, .len p => do
     let l ← placeLabel cells p
-    if l.index then refuse "a length is read at a secret array index"
-    else return .at pc (.leaf (← lenLabel cells p)) false
+    if l.index then
+      refuse "a length is read at a secret array index"
+    else
+      return .at pc (.leaf (← lenLabel cells p)) false
   | cells, pc, .mk ty args => checkMk cells pc ty args
   | cells, pc, .ctor _ _ a => checkUnOp cells pc a
   | cells, pc, .call callee sig args => do
@@ -838,33 +924,41 @@ match, or switch condition, no secret array index, and no secret slice bound. -/
   | cells, pc, .letIn ty bound body =>
     match refBound cells bound with
     | some label => checkLetRef label (fun cell => ctCheck scope (cell :: cells) pc body)
-    | none => checkLetVal pc ty (ctCheck scope cells pc bound)
+    | none =>
+      checkLetVal pc ty (ctCheck scope cells pc bound)
         (fun after t => ctCheck scope (⟨t, false⟩ :: cells) after body)
   | cells, pc, .assign p rhs => do
     let r ← ctCheck scope cells pc rhs
     let l ← placeLabel cells p
-    if l.index then refuse "a place is assigned at a secret array index"
+    if l.index then
+      refuse "a place is assigned at a secret array index"
     else if !LabelTree.le r.tree l.tree then
       match l.direct with
-      | some (idx, sel) => .error (.raise idx sel r.tree)
-      | none => refuse "a secret is written through a reference into a public place"
-    else return .at pc (.leaf false) r.exit
+      | some (idx, sel) =>
+        .error (.raise idx sel r.tree)
+      | none =>
+        refuse "a secret is written through a reference into a public place"
+    else
+      return .at pc (.leaf false) r.exit
   | cells, pc, .seq first second =>
     checkSeqWith pc (ctCheck scope cells pc first) (fun nextPc => ctCheck scope cells nextPc second)
   | cells, pc, .ite c t e => do
-    if (← atomLabel cells c).isSecret then refuse "a branch condition is secret"
+    if (← atomLabel cells c).isSecret then
+      refuse "a branch condition is secret"
     else
       let ot ← ctCheck scope cells pc t
       let oe ← ctCheck scope cells pc e
       return .at pc (ot.tree.join oe.tree) (ot.exit || oe.exit)
   | cells, pc, .matchEnum p arms => do
     let l ← placeLabel cells p
-    if l.tree.isSecret || l.index then refuse "a `match` scrutinee is secret"
+    if l.tree.isSecret || l.index then
+      refuse "a `match` scrutinee is secret"
     else
       let o ← unbind (ctCheckArms scope (⟨.leaf pc, false⟩ :: cells) pc arms)
       return .at pc o.tree o.exit
   | cells, pc, .switch a _ arms dflt => do
-    if (← atomLabel cells a).isSecret then refuse "a `switch` scrutinee is secret"
+    if (← atomLabel cells a).isSecret then
+      refuse "a `switch` scrutinee is secret"
     else
       let oa ← ctCheckArms scope cells pc arms
       let od ← ctCheck scope cells pc dflt
@@ -872,35 +966,70 @@ match, or switch condition, no secret array index, and no secret slice bound. -/
   | cells, pc, .loop _ lo hi _ body => do
     let llo := (← atomLabel cells lo).isSecret
     let lhi := (← atomLabel cells hi).isSecret
-    if llo || lhi then refuse "a loop bound is secret"
+    if llo || lhi then
+      refuse "a loop bound is secret"
     else
       let o ← unbind (ctCheck scope (⟨.leaf pc, false⟩ :: cells) pc body)
       if o.exit && !pc then
         let o' ← unbind (ctCheck scope (⟨.leaf true, false⟩ :: cells) true body)
         return .at pc (.leaf false) o'.exit
-      else return .at pc (.leaf false) o.exit
+      else
+        return .at pc (.leaf false) o.exit
   | _, pc, .brk | _, pc, .cont => checkExit scope pc
   | cells, pc, .ret a => checkRet scope cells pc a
 /-- Check each arm of a `match` or `switch` in constant-time mode. -/
-@[expose] public def ctCheckArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
+@[expose]
+public def ctCheckArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
   | _, pc, .nil => .ok (.at pc (.leaf false) false)
   | cells, pc, .cons e es =>
     checkArmsCons (ctCheck scope cells pc e) (ctCheckArms scope cells pc es)
 end
 
-/-- Soundness of `ctCheck` for variable-latency binary operations: if `ctCheck` accepts
-`.bin op s a b` and `isVarLatencyOp op = true`, both operands are public. -/
-public theorem ctCheck_bin_sound (scope : Scope) (cells : List Cell) (pc : Bool) (op : BinOp)
-    (s : Scalar) (a b : Atom) (o : Out)
-    (h : ctCheck scope cells pc (.bin op s a b) = .ok o) (hvar : isVarLatencyOp op = true) :
-    ∃ la lb, atomLabel cells a = .ok la ∧ atomLabel cells b = .ok lb ∧
-      la.isSecret = false ∧ lb.isSecret = false := by
-  simp only [ctCheck, bind, Except.bind] at h
-  cases hla : atomLabel cells a <;> simp only [hla] at h; · cases h
-  cases hlb : atomLabel cells b <;> simp only [hlb, hvar, Bool.true_and] at h; · cases h
-  rename_i la lb
-  cases hlab : (la.isSecret || lb.isSecret)
-  · obtain ⟨h1, h2⟩ := Bool.or_eq_false_iff.mp hlab; exact ⟨la, lb, rfl, rfl, h1, h2⟩
-  · simp [hlab, refuse] at h
+/-- Inputs for checking a binary operation in constant-time mode. This is data. -/
+public structure CtBinSite where
+  /-- the function label scope -/
+  scope : Scope
+  /-- the current variable label cells -/
+  cells : List Cell
+  /-- the program-counter secrecy flag -/
+  pc : Bool
+  /-- the binary operator being checked -/
+  op : BinOp
+  /-- the scalar type of the operation -/
+  scalar : Scalar
+  /-- the left operand atom -/
+  lhs : Atom
+  /-- the right operand atom -/
+  rhs : Atom
+
+/-- Both operands of a variable-latency binary operation resolve to public label trees under
+`cells`. This is proof-only evidence. -/
+public structure BinOperandsPublic (cells : List Cell) (lhs rhs : Atom)
+    (lhsLabel rhsLabel : LabelTree) : Prop where
+  /-- the left operand resolves to `lhsLabel` -/
+  lhsOk : atomLabel cells lhs = .ok lhsLabel
+  /-- the right operand resolves to `rhsLabel` -/
+  rhsOk : atomLabel cells rhs = .ok rhsLabel
+  /-- the left operand is public -/
+  lhsPublic : lhsLabel.isSecret = false
+  /-- the right operand is public -/
+  rhsPublic : rhsLabel.isSecret = false
+
+/-- Both operands of a variable-latency binary operation accepted by `ctCheck` are public. -/
+public theorem ctCheck_bin_sound (site : CtBinSite) {out : Out}
+    (checked :
+      ctCheck site.scope site.cells site.pc (.bin site.op site.scalar site.lhs site.rhs) = .ok out)
+    (varLat : isVarLatencyOp site.op = true) :
+    ∃ lhsLabel rhsLabel, BinOperandsPublic site.cells site.lhs site.rhs lhsLabel rhsLabel := by
+  simp only [ctCheck, bind, Except.bind] at checked
+  cases hla : atomLabel site.cells site.lhs <;> simp only [hla] at checked
+  · cases checked
+  cases hlb : atomLabel site.cells site.rhs <;> simp only [hlb, varLat, Bool.true_and] at checked
+  · cases checked
+  rename_i lhsLabel rhsLabel
+  cases both : (lhsLabel.isSecret || rhsLabel.isSecret)
+  · obtain ⟨lhsPub, rhsPub⟩ := Bool.or_eq_false_iff.mp both
+    exact ⟨lhsLabel, rhsLabel, ⟨hla, hlb, lhsPub, rhsPub⟩⟩
+  · simp [both, refuse] at checked
 
 end Millipede.LabelCheck
