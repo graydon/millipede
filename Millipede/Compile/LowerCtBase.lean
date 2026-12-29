@@ -11,15 +11,15 @@ Provides the shared predicates, relational combinators, and primitive safety lem
 to prove that lowering preserves constant-time leakage traces.
 
 The module is organized into five layers:
-- `ctLowerOk`, `ctLowerFnOk`, and `retryLetTree_ok` define the extra lowering-side constant-time
-  checks.
+- `retryLetTree_ok` proves soundness of the retry-tree helper for `ctLowerOk`, `ctLowerFnOk`, and
+  `FlatCalleesLeak`, which are defined in `Millipede.Compile.LowerCtCheck` and re-exported here.
 - `SameLeak` and its sequencing, branch, and loop combinators compose relational leakage equality.
 - `SafeFlatBr`, `flatSafe`, and `flatSafe_sound` establish semantic information-flow safety for
   straight-line and structured Flat code.
 - `safe_canonOf` through `safe_resultCodeOf` prove `SafeFlat` for every lowering helper in
   `Millipede.Compile.Lower`.
-- `PairRuns`, `FlatCalleesLeak`, `DestAgree`, and `CtInv` bundle the paired simulation and label
-  invariants threaded through expression and function lowering proofs.
+- `PairRuns`, `DestAgree`, and `CtInv` bundle the paired simulation and label invariants threaded
+  through expression and function lowering proofs.
 -/
 
 namespace Millipede.LowerCt

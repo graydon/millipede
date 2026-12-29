@@ -2221,12 +2221,10 @@ private structure RefBoundInitOk (cs : CtState) (req : RefBoundReq) : Prop where
 private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex place lo hi}
     (ct : CtInv cs) (hreq : RefBoundInitOk cs req) (hb : req.bound = .slice ex place lo hi) :
     ∃ v, RefBoundOut cs req v := by
-  rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  dsimp only at hb
-  subst hb
   have hbase := hreq.base
   obtain ⟨_, _, hrb'⟩ := hreq.rb
-  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (.inr (.inr ⟨ex, lo, hi, rfl⟩))
+  rw [hb] at hrb'
+  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (.inr (.inr ⟨ex, lo, hi, hb⟩))
   obtain ⟨_, _, hrb1⟩ := exBind_ok (by simpa only [refBound, Option.some.injEq] using hrb')
   obtain ⟨llo, hllo, hrb2⟩ := exBind_ok hrb1
   obtain ⟨lhi, hlhi, hrb3⟩ := exBind_ok hrb2
@@ -2235,28 +2233,30 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex p
   rename_i hnb
   simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hnb
   have hlow := hbase.r₁.before.lowered
-  rw [hbase.scopeEq, hbase.beforeEq] at hlow
+  rw [hbase.scopeEq, hbase.beforeEq, hb] at hlow
   obtain ⟨r, a₁, hres⟩ := mBind_ok (by simpa only [lowerExp_slice, lowerSlice] using hlow)
   obtain ⟨rl, a₂, hl_ok⟩ := mBind_ok hres.2
   obtain ⟨rh, a₃, hh_ok⟩ := mBind_ok hl_ok.2
-  obtain ⟨_, _, ht1⟩ := exBind_ok (by simpa only [Check.typeOf] using hbase.r₁.before.typed)
+  have htyped := hbase.r₁.before.typed
+  rw [hb] at htyped
+  obtain ⟨_, _, ht1⟩ := exBind_ok (by simpa only [Check.typeOf] using htyped)
   obtain ⟨_, _, ht2⟩ := exBind_ok ht1
   obtain ⟨pty, hpty, _⟩ := exBind_ok ht2
   have ev₁ := hbase.r₁.eval
   have ev₂ := hbase.r₂.eval
-  simp only [Exp.eval, ct.inv₁.runOk.coreWidth, ct.inv₂.runOk.coreWidth] at ev₁ ev₂
+  simp only [hb, Exp.eval, ct.inv₁.runOk.coreWidth, ct.inv₂.runOk.coreWidth] at ev₁ ev₂
   cases hp₁ : place.resolve .w64 cs.st₁ <;> simp [hp₁] at ev₁
   rename_i path
   cases hlo₁ : lo.evalScalar .w64 cs.st₁.cells .usize <;> simp [hlo₁] at ev₁
   rename_i lv
   cases hhi₁ : hi.evalScalar .w64 cs.st₁.cells .usize <;> simp [hhi₁] at ev₁
   rename_i hv
-  have hag : Agrees cs.scope chk.ctx := by
+  have hag : Agrees cs.scope req.chk.ctx := by
     rw [← hbase.scopeEq]
     exact hbase.r₁.before.agrees
   have hrty := resolvePlace_ty hag place hres.1 hpty
   obtain ⟨m₁₀, m₂₀, pok⟩ :=
-    resolvePlace_sameLeak (q := ⟨chk.ctx, place, r, a₁, r.ty, path⟩) place ct.tick
+    resolvePlace_sameLeak (q := ⟨req.chk.ctx, place, r, a₁, r.ty, path⟩) place ct.tick
       ⟨⟨hag, hres.1, by rwa [hrty], (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl,
         viewPlace_of_placeLabel' hpl', hpi⟩
   have hp₂' : place.resolve .w64 cs.st₂ = some path :=
@@ -2268,7 +2268,7 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex p
   have hg_r := grows_resolvePlace' hres.1
   obtain ⟨states, ta⟩ :=
     twoAtom_pub_reaches (ct.tick.ofFresh hg_r pok.found₁.fresh pok.found₂.fresh)
-      ⟨a₂, a₃, low.dest, lo, hi, rl.1, rh.1, rl.2, rh.2, .usize, llo, lhi, lv, hv,
+      ⟨a₂, a₃, req.low.dest, lo, hi, rl.1, rh.1, rl.2, rh.2, .usize, llo, lhi, lv, hv,
         DestAgree.of_onlyFresh (fst₁ := { cs.fst₁ with cost := cs.fst₁.cost + 1 }) (fst₂ :=
           { cs.fst₂ with cost := cs.fst₂.cost + 1 }) hbase.destAgree hg_r pok.found₁.fresh
           pok.found₂.fresh,
@@ -2276,9 +2276,8 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundReq} {ex p
   simp only [hp₂', hlo₂, hhi₂] at ev₂
   exact
     refBound_slice_dispatch ct (q :=
-      ⟨⟨.slice ex place lo hi, low, chk, out₁, out₂⟩, ex, place, lo, hi, m₁₀, m₂₀, states, r, a₁,
-        a₃, rl.1, rh.1, rl.2, rh.2, lv, hv, path⟩)
-      ⟨hbase, rfl, pok, ta, hg_r, (grows_atomOperand' hl_ok.1).trans (grows_atomOperand' hh_ok.1),
+      ⟨req, ex, place, lo, hi, m₁₀, m₂₀, states, r, a₁, a₃, rl.1, rh.1, rl.2, rh.2, lv, hv, path⟩)
+      ⟨hbase, hb, pok, ta, hg_r, (grows_atomOperand' hl_ok.1).trans (grows_atomOperand' hh_ok.1),
         hh_ok.2, ev₁, ev₂⟩
 
 /-- Resolving `.var idx` never produces a memory base slot equal to a `.pair` destination below
@@ -2313,12 +2312,9 @@ private theorem resolvePlace_var_pairDisj {cs : CtState} {idx r mid a o g}
 private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundReq} {idx} (ct : CtInv cs)
     (hreq : RefBoundInitOk cs req) (hb : req.bound = .read (.var idx)) :
     ∃ v, RefBoundOut cs req v := by
-  rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  dsimp only at hb
-  subst hb
   have hbase := hreq.base
   obtain ⟨_, _, hrb'⟩ := hreq.rb
-  simp only [refBound] at hrb'
+  simp only [hb, refBound] at hrb'
   cases hc' : cs.cells[idx]? with
   | none => simp [hc'] at hrb'
   | some c =>
@@ -2334,24 +2330,26 @@ private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundReq} {idx} 
       exact hlt
     have ev₁ := hbase.r₁.eval
     have ev₂ := hbase.r₂.eval
-    simp only [Exp.eval, Core.Place.resolve, hlt₁, hlt₂, ↓reduceIte, get_var hlt₁, get_var hlt₂,
+    simp only [hb, Exp.eval, Core.Place.resolve, hlt₁, hlt₂, ↓reduceIte, get_var hlt₁, get_var hlt₂,
       ct.refAgree idx c hc' href] at ev₁ ev₂
     cases hv : cs.st₂.cells[idx]? <;> simp [hv] at ev₁ ev₂
     rename_i v
     have r₁' :
       OneRun
-        ⟨cs.pr.run₁, low, chk, .read (.var idx), cs.st₁, cs.fst₁, ⟨.normal v, cs.st₁.tick⟩⟩ := by
+        ⟨cs.pr.run₁, req.low, req.chk, .read (.var idx), cs.st₁, cs.fst₁,
+          ⟨.normal v, cs.st₁.tick⟩⟩ := by
       have hr := hbase.r₁
-      rwa [← ev₁] at hr
+      rwa [hb, ← ev₁] at hr
     have r₂' :
       OneRun
-        ⟨cs.pr.run₂, low, chk, .read (.var idx), cs.st₂, cs.fst₂, ⟨.normal v, cs.st₂.tick⟩⟩ := by
+        ⟨cs.pr.run₂, req.low, req.chk, .read (.var idx), cs.st₂, cs.fst₂,
+          ⟨.normal v, cs.st₂.tick⟩⟩ := by
       have hr := hbase.r₂
-      rwa [← ev₂] at hr
+      rwa [hb, ← ev₂] at hr
     refine
       ⟨v,
         read_core_sameLeak ct
-          ⟨low, chk, .var idx, ⟨c.label, false, some (idx, [])⟩,
+          ⟨req.low, req.chk, .var idx, ⟨c.label, false, some (idx, [])⟩,
             ⟨cs.st₁.cells.length - 1 - idx, []⟩, v, v, hbase.scopeEq, hbase.beforeEq, r₁', r₂', by
             simp [viewPlace, viewLabel, hc'], rfl, by simp [Core.Place.resolve, hlt₁],
             hbase.destAgree, fun hres _ hloc hdg =>
@@ -2362,29 +2360,28 @@ private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundReq} {idx} 
 private theorem refBound_borrow_sameLeak {cs : CtState} {req : RefBoundReq} {ex place}
     (ct : CtInv cs) (hreq : RefBoundInitOk cs req) (hb : req.bound = .borrow ex place) :
     ∃ v, RefBoundOut cs req v := by
-  rcases req with ⟨bound, low, chk, out₁, out₂⟩
-  dsimp only at hb
-  subst hb
   have hbase := hreq.base
-  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (by cases ex <;> simp)
+  obtain ⟨pl, hpl', hpi⟩ := hreq.idxOk place (by cases ex <;> simp [hb])
   have hlow := hbase.r₁.before.lowered
-  rw [hbase.scopeEq, hbase.beforeEq] at hlow
+  rw [hbase.scopeEq, hbase.beforeEq, hb] at hlow
   obtain ⟨r, mid, hres⟩ := mBind_ok (by simpa only [lowerExp_borrow, lowerBorrow] using hlow)
   have htail := hres.2
   cases hloc : r.loc <;> try exact (M.refuse_ok.1 (by simpa only [hloc] using htail)).elim
   rename_i a o
   obtain ⟨c, a₂, htd⟩ := mBind_ok (by simpa only [hloc] using htail)
   obtain ⟨hcode, _⟩ := M.pure_ok.1 htd.2
-  obtain ⟨pty, hpty, _⟩ := exBind_ok (by simpa only [Check.typeOf] using hbase.r₁.before.typed)
+  have htyped := hbase.r₁.before.typed
+  rw [hb] at htyped
+  obtain ⟨pty, hpty, _⟩ := exBind_ok (by simpa only [Check.typeOf] using htyped)
   have ev₁ := hbase.r₁.eval
   have ev₂ := hbase.r₂.eval
-  simp only [Exp.eval, ct.inv₁.runOk.coreWidth, ct.inv₂.runOk.coreWidth] at ev₁ ev₂
+  simp only [hb, Exp.eval, ct.inv₁.runOk.coreWidth, ct.inv₂.runOk.coreWidth] at ev₁ ev₂
   cases hp₁ : place.resolve .w64 cs.st₁ <;> simp [hp₁] at ev₁
   rename_i path
-  have hag_s : Agrees cs.scope chk.ctx := by
+  have hag_s : Agrees cs.scope req.chk.ctx := by
     rw [← hbase.scopeEq]
     exact hbase.r₁.before.agrees
-  let pq : PlaceQuery := ⟨chk.ctx, place, r, mid, pty, path⟩
+  let pq : PlaceQuery := ⟨req.chk.ctx, place, r, mid, pty, path⟩
   obtain ⟨m₁, m₂, pok⟩ :=
     resolvePlace_sameLeak (q := pq) place ct.tick
       ⟨⟨hag_s, hres.1, hpty, (Core.Place.resolve_addSteps _ cs.st₁ 1 place).trans hp₁⟩, rfl,
@@ -2393,14 +2390,14 @@ private theorem refBound_borrow_sameLeak {cs : CtState} {req : RefBoundReq} {ex 
     Option.map_some, Option.some.injEq] at ev₂
   obtain ⟨hb_pub, hag⟩ := resolve_pub_frame ct ⟨hbase.destAgree, grows_resolvePlace' hres.1, pok⟩
   have htd64 :
-    Lower.toDest .w64 (.ref ex r.ty) low.dest (fun t => .bin t .add (.slot a) (.imm o)) mid =
+    Lower.toDest .w64 (.ref ex r.ty) req.low.dest (fun t => .bin t .add (.slot a) (.imm o)) mid =
       .ok (c, a₂) := by
     rw [← ct.inv₁.scopeWidth]
     exact htd.1
-  let pub := (SlotSet.ofDest low.dest).or (.ofLoc r.loc)
+  let pub := (SlotSet.ofDest req.low.dest).or (.ofLoc r.loc)
   have hsf :=
     safe_toDest (s := ⟨pub, mid, a₂⟩) (req :=
-      ⟨.ref ex r.ty, low.dest, fun t => .bin t .add (.slot a) (.imm o)⟩)
+      ⟨.ref ex r.ty, req.low.dest, fun t => .bin t .add (.slot a) (.imm o)⟩)
       ⟨hb_pub, fun _ _ h => by
         dsimp only at h
         simp [pub, h], fun _ => SafeFlatBr.bin_nvl rfl⟩
@@ -2514,48 +2511,51 @@ private theorem homeShape_sameLeak {cs : CtState} (ct : CtInv cs) (req : HomeSha
       hof₂.2.dest.fresh.1 a (by simp [heq, destSlots])⟩
   have r₁' := ct.reach₁ hr₁
   have r₂' := ct.reach₂ hr₂
-  rcases req with ⟨a₁, ⟨_, _, _⟩, hc, hd, shape, _, _⟩
-  dsimp only at shape hof₁ hof₂ r₁' r₂' hnc ⊢
-  have skipSl : hc = .skip → SameLeak cs.pr.lctx₁ cs.pr.lctx₂ hc cs.fst₁ cs.fst₂ := fun hskip => by
-    subst hskip
-    exact
-      (SafeFlatBr.reaches (pub := fun _ => False) (brs := noBr) (r :=
-          ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) .skip
-          ⟨⟨ct.dataAddrEq, fun _ => False.elim⟩, r₁', r₂'⟩).1
-  cases shape with
-  | none _
-  | slot _ _ =>
-    exact
-      ⟨fstH₁, fstH₂, r₁', r₂', skipSl rfl, hof₁.1, hof₂.1, hof₁.2, hof₂.2,
-        DestAgree.nonMem (by simp) (by simp), hnc⟩
-  | wide hwide =>
-    exfalso
-    rw [ct.inv₁.scopeWidth] at hwide
-    exact absurd hwide (by simp [not_isWide_w64])
-  | pair _ _ _ =>
-    exact
-      ⟨fstH₁, fstH₂, r₁', r₂', skipSl rfl, hof₁.1, hof₂.1, hof₁.2, hof₂.2,
-        ⟨by rintro _ _ ⟨⟩, fun g hg => by
-          cases hg
-          dsimp only
-          omega⟩,
-        hnc⟩
-  | frame _ a _ _
-    _ =>
-    obtain ⟨sl, hag⟩ :=
-      SafeFlatBr.reaches (pub := fun _ => False) (brs := noBr) (r :=
-        ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) .frameAddr
-        ⟨⟨ct.dataAddrEq, fun _ => False.elim⟩, r₁', r₂'⟩
-    exact
-      ⟨fstH₁, fstH₂, r₁', r₂', sl, hof₁.1, hof₂.1, hof₁.2, hof₂.2,
-        ⟨fun _ _ heq => by
-          cases heq
-          exact
-            ⟨hag.2 a.nextSlot (by simp), by
-              dsimp only
-              omega⟩,
-          by rintro _ ⟨⟩⟩,
-        hnc⟩
+  have aux :
+    ∀ {ty home hc hd a₁},
+      HomeShape cs.scope.width ty cs.alloc home hc hd a₁ →
+        Reaches cs.pr.lctx₁.ctx hc cs.fst₁ fstH₁ →
+        Reaches cs.pr.lctx₂.ctx hc cs.fst₂ fstH₂ →
+        SameLeak cs.pr.lctx₁ cs.pr.lctx₂ hc cs.fst₁ cs.fst₂ ∧ DestAgree a₁ hd fstH₁ fstH₂ := by
+    intro ty home hc hd a₁ shape hr₁' hr₂'
+    have skipSl : hc = .skip → SameLeak cs.pr.lctx₁ cs.pr.lctx₂ hc cs.fst₁ cs.fst₂ := fun hskip =>
+      by
+      subst hskip
+      exact
+        (SafeFlatBr.reaches (pub := fun _ => False) (brs := noBr) (r :=
+            ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) .skip
+            ⟨⟨ct.dataAddrEq, fun _ => False.elim⟩, hr₁', hr₂'⟩).1
+    cases shape with
+    | none _
+    | slot _ _ => exact ⟨skipSl rfl, DestAgree.nonMem (by simp) (by simp)⟩
+    | wide hwide =>
+      exfalso
+      rw [ct.inv₁.scopeWidth] at hwide
+      exact absurd hwide (by simp [not_isWide_w64])
+    | pair _ _ _ =>
+      exact
+        ⟨skipSl rfl,
+          ⟨by rintro _ _ ⟨⟩, fun g hg => by
+            cases hg
+            dsimp only
+            omega⟩⟩
+    | frame _ a _ _
+      _ =>
+      obtain ⟨sl, hag⟩ :=
+        SafeFlatBr.reaches (pub := fun _ => False) (brs := noBr) (r :=
+          ⟨cs.pr.lctx₁, cs.pr.lctx₂, _, _, _, _⟩) .frameAddr
+          ⟨⟨ct.dataAddrEq, fun _ => False.elim⟩, hr₁', hr₂'⟩
+      exact
+        ⟨sl,
+          ⟨fun _ _ heq => by
+            cases heq
+            exact
+              ⟨hag.2 a.nextSlot (by simp), by
+                dsimp only
+                omega⟩,
+            by rintro _ ⟨⟩⟩⟩
+  obtain ⟨sl, hdA⟩ := aux req.shape r₁' r₂'
+  exact ⟨fstH₁, fstH₂, r₁', r₂', sl, hof₁.1, hof₂.1, hof₁.2, hof₂.2, hdA, hnc⟩
 
 /-- Paired Flat states and fuel witnesses produced by `prepIntoHome`. This is data. -/
 private structure PrepHomeStates where

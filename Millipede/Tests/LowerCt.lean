@@ -7,11 +7,11 @@ meta import Millipede.Compile.LowerCt
 # Tests for constant-time leakage preservation through `lower`
 
 Positive tests checking `ctLowerFnOk`, executable `lowerFn .w64` lowering and `Flat.Fn.leak` on
-lowered constant-time functions (`ctPubBranchFn`, `ctArrReadFn`, `ctPubDivFn`), and a kernel-checked
-instantiation of `lowerFn_ct_sound` on `ctPubBranchFn`; negative tests confirming `ctLowerOk`,
-`ctLowerFnOk`, and `CtSound.ctFnOk` reject secret `.checked` operands, secret `.borrow` indices,
-and secret branches; and `#guard_msgs in #print axioms` checks for `lowerFn_ct_sound` and
-`Flat.Stmt.leak_fuel_mono`.
+lowered constant-time functions such as `ctPubBranchFn`, `ctArrReadFn`, and `ctPubDivFn`, and a
+kernel-checked instantiation of `lowerFn_ct_sound` on `ctPubBranchFn`; negative tests confirming
+`ctLowerOk`, `ctLowerFnOk`, and `CtSound.ctFnOk` reject secret `.checked` operands, secret
+`.borrow` indices, and secret branches; and `#guard_msgs in #print axioms` checks for
+`lowerFn_ct_sound` and `Flat.Stmt.leak_fuel_mono`.
 -/
 
 namespace Millipede.Tests.LowerCt
