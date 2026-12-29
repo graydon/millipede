@@ -259,12 +259,12 @@ when `mp prove` may read theorems proved by the preceding `mp def`. -/
 initialize currentAsyncOwnerExt : EnvExtension Name ←
   registerEnvExtension (pure .anonymous) (asyncMode := .local)
 
-/-- Theorems proved by an asynchronous `mp def` or `mp prove` task, ready to commit into a caller's
-worker environment or onto the main environment. This is data. -/
+/-- Theorems and auxiliary private lemmas proved by an asynchronous `mp def` or `mp prove` task,
+in unified topological dependency order, ready to commit into a caller's worker environment or
+onto the main environment. This is data. -/
 structure PendingProofs where
-  /-- Auxiliary private constants created by tactics inside the proof task, in dependency order. -/
-  auxConsts : Array ConstantInfo := #[]
-  /-- Deferred theorem constants (`spec`, `safe`, `contract`, `keeps`, `atomic`) to install. -/
+  /-- New theorem and auxiliary private constants created by the proof task, in topological
+  dependency order so every constant appears after all new constants it references. -/
   consts : Array ConstantInfo := #[]
   /-- Contract theorem entries `(thm, fn)` to record in `contractExt`. -/
   contracts : Array (Name × Name) := #[]

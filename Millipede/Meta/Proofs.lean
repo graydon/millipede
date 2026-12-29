@@ -1187,32 +1187,50 @@ def installPendingConst (ci : ConstantInfo) : CommandElabM Bool := do
     enableRealizationsForConst ci.name
   return true
 
-/-- Whether `ci` is needed inside an async worker thread (`spec`, `keeps`, `atomic`), skipping
-`safe` and `contract` which only main-thread commands (`mp unit`, `#check`, user theorems) cite. -/
-def neededInAsyncWorker (fn : Name) (ci : ConstantInfo) : Bool :=
-  ci.name != fn ++ `safe && ci.name != fn ++ `contract
+/-- Exact subset of topologically ordered `consts` needed inside an async caller worker: the
+transitive dependencies of `keeps`, `atomic`, and `spec`, excluding `safe`, `contract`, and their
+private helpers unless referenced by `keeps`, `atomic`, or `spec`. -/
+def workerNeededNames (fn : Name) (consts : Array ConstantInfo) : NameSet := Id.run do
+  let mut need : NameSet := ({} : NameSet)
+    |>.insert (fn ++ `keeps) |>.insert (fn ++ `atomic) |>.insert (fn ++ `spec)
+  for ci in consts.reverse do
+    if need.contains ci.name then
+      for n in ci.type.getUsedConstants do
+        need := need.insert n
+      if let some v := ci.value? (allowOpaque := true) then
+        for n in v.getUsedConstants do
+          need := need.insert n
+  return need
 
 /-- Wait for any pending async proofs of `fns` (and their transitive pending local callees, in
 definition order) and install their proved constants, auxiliary private lemmas, `@[spec]` tags,
-`contractExt` records, and proof status into the current environment. -/
-def commitPendingFor (fns : List Name) : CommandElabM Unit := do
+`contractExt` records, and proof status into the current environment. When `installAll` is false
+inside an async worker for a different function, only the transitive dependencies of `keeps`,
+`atomic`, and `spec` are installed, and `contractExt` records only constants present in `env`. -/
+def commitPendingFor (fns : List Name) (installAll : Bool := false) : CommandElabM Unit := do
   let ordered := pendingClosureOrdered (← getEnv) fns
   if ordered.isEmpty then return
   let inWorker := inAsyncProofExt.getState (← getEnv)
+  let owner := currentAsyncOwnerExt.getState (← getEnv)
   for fn in ordered do
     let some task := (pendingProofsExt.getState (← getEnv)).find? fn | continue
     let pending := task.get
-    for ci in pending.auxConsts do
-      discard <| installPendingConst ci
+    let need? : Option NameSet :=
+      if inWorker && !installAll && fn != owner then
+        some (workerNeededNames fn pending.consts)
+      else
+        none
     for ci in pending.consts do
-      if inWorker && !neededInAsyncWorker fn ci then
-        continue
+      if let some need := need? then
+        if !need.contains ci.name then continue
       let added ← installPendingConst ci
       if added && ci.name == fn ++ `spec then
         registerSpecAttr ci.name
-    for (thm, owner) in pending.contracts do
-      if (contractExt.getState (asyncMode := .local) (← getEnv)).find? thm |>.isNone then
-        modifyEnv (recordContract · thm owner)
+    let envNow := (← getEnv).setExporting false
+    for (thm, thmOwner) in pending.contracts do
+      if envNow.contains thm &&
+          ((contractExt.getState (asyncMode := .local) envNow).find? thm).isNone then
+        modifyEnv (recordContract · thm thmOwner)
     if !inWorker then
       if let some (proved, openClaims) := pending.status? then
         modifyEnv (proofStatusExt.addEntry · (fn, proved, openClaims))
@@ -1222,24 +1240,6 @@ def commitPendingFor (fns : List Name) : CommandElabM Unit := do
 def commitPendingAll : CommandElabM Unit := do
   let pending := (pendingProofsExt.getState (← getEnv)).toList.map (·.1)
   unless pending.isEmpty do commitPendingFor pending
-
-/-- Non-blocking drain of pending async proofs whose tasks (and pending callees' tasks) have
-already completed, committing them onto the main environment so later `mp def` workers inherit
-them directly instead of re-installing them. -/
-def drainFinishedPending : CommandElabM Unit := do
-  let env ← getEnv
-  let pending := pendingProofsExt.getState env
-  if pending.isEmpty then return
-  let mut ready : Array Name := #[]
-  let mut readySet : NameSet := {}
-  for info in moduleFns env do
-    let some task := pending.find? info.name | continue
-    let done ← liftIO (IO.hasFinished task)
-    if done && info.callees.all fun c => !pending.contains c || readySet.contains c then
-      ready := ready.push info.name
-      readySet := readySet.insert info.name
-  unless ready.isEmpty do
-    commitPendingFor ready.toList
 
 /-- Flush pending async proofs (when outside an async proof) and verify `name` is unreserved. -/
 def prepareProof (name : Name) : CommandElabM (Option MessageData) := do
@@ -1690,6 +1690,8 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM (LocalF
 
 /-- Prove `f.cost_le` from the `CostLe` statement returned by `declareCost`. -/
 def proveCostLe (name : Name) (stmt : Expr) : CommandElabM Unit := do
-  let _ ← proveByTerm (name ++ `cost_le) (mkConst (name ++ `CostLe)) (mkDecideProof stmt)
+  if let some msg ← proveByTerm (name ++ `cost_le) (mkConst (name ++ `CostLe))
+      (mkDecideProof stmt) then
+    logError msg
 
 end Millipede.Meta
