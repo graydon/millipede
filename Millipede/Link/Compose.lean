@@ -73,15 +73,14 @@ public def BoundedSim (source machine : Semantics) (sourceStart : source.State)
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
 simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
 `ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
-public theorem Compose.holds {source machine : Semantics} :
-    ∀ {sourceStart : source.State} {start : machine.State} {stackPointer : machine.State → Nat}
-      {stackTop : Nat} {stackBound stepBound : Option Nat},
-      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound →
-        machine.Deterministic →
-        source.Safe sourceStart →
-        Headline.Holds source machine sourceStart start stackPointer stackTop stackBound
-          stepBound := by
-  intro sourceStart start stackPointer stackTop stackBound stepBound simulated deterministic safe
+-- readability-allow: binders (public headline composition API consumed by X64/WindowsHeadline.lean and A64/MacosProofs.lean)
+public theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
+    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
+    {stackBound stepBound : Option Nat}
+    (simulated :
+      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound)
+    (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
+    Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
   obtain ⟨sim, index, simFacts⟩ := simulated
   obtain ⟨matched, bounded, stack⟩ := simFacts
   refine
@@ -130,53 +129,67 @@ public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Fl
         .returned out ∧
       outcome = out.outcome
 
-/-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {L : LinkTarget} :
-    ∀ {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat} {hiddenResult : Bool}
-      {weaker stronger :
-        BitVec L.wordBits →
-          Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop},
-      (∀ sp machMem world args mem outcome,
-          weaker sp machMem world args mem outcome → stronger sp machMem world args mem outcome) →
-        L.Realises env code addr need hiddenResult stronger →
-        L.Realises env code addr need hiddenResult weaker :=
-  fun sub realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-  realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
-    (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
+/-- Selected, assembled, and patched bytes for a compiled function. This is a mix of data and
+proofs. -/
+public structure EmittedCode (L : LinkTarget) (allocated : Lin.Fn (Lin.Loc L.Reg))
+    (placement : Backend.Placement) where
+  /-- selected target instructions -/
+  instrs : List L.Instr
+  /-- assembled machine code and relocations -/
+  asm : Backend.AsmOut
+  /-- patched bytes at the placement address -/
+  bytes : List UInt8
+  /-- instruction selection succeeds -/
+  selected : L.kit.select allocated = .ok instrs
+  /-- assembly succeeds -/
+  assembled : L.assemble instrs = .ok asm
+  /-- placement base is aligned to `L.codeAlign` -/
+  aligned : placement.codeBase % L.codeAlign = 0
+  /-- relocation patching succeeds -/
+  patched : L.patch placement asm = some bytes
+  /-- patched bytes appear in the loaded code pieces -/
+  placed : ⟨placement.codeBase, bytes⟩ ∈ placement.code
+
+/-- `FlatCompiled.emitted` yields an `EmittedCode` witness. -/
+public theorem emittedCode_of {L : LinkTarget} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    (compiled : FlatCompiled flatFn allocated env placement) :
+    Nonempty (EmittedCode L allocated placement) := by
+  obtain ⟨instrs, asm, hBytes⟩ := compiled.emitted
+  obtain ⟨bytes, selected, hTail⟩ := hBytes
+  exact ⟨⟨instrs, asm, bytes, selected, hTail.1, hTail.2.1, hTail.2.2.1, hTail.2.2.2⟩⟩
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by the target's `SelectCorrect`. -/
-public theorem flat_realises {L : LinkTarget} (proved : L.Facts) :
-    ∀ {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env}
-      {placement : Backend.Placement} {calls : CallEnv L.wordBits},
-      FlatCompiled flatFn allocated env placement →
-        L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-          allocated.hiddenCalls →
-        L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
-          allocated.hiddenResult
-          (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
-            allocated) := by
-  intro flatFn allocated env placement calls compiled callees
-  obtain ⟨instrs, asm, rest⟩ := compiled.emitted
-  obtain ⟨bytes, selected, rest⟩ := rest
-  obtain ⟨assembled, aligned, rest⟩ := rest
-  obtain ⟨patched, placed⟩ := rest
-  apply
-    realises_mono _
-      (proved.select allocated instrs asm env placement bytes calls selected assembled aligned
-        patched placed callees)
+-- readability-allow: binders (public theorem consumed by Link/CoreChain.lean and Tests/Axioms.lean)
+public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
+    (callees :
+      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+        allocated.hiddenCalls) :
+    L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
+      allocated.hiddenResult
+      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
+        allocated) := by
+  obtain ⟨em⟩ := emittedCode_of compiled
+  have hSel :=
+    proved.select allocated em.instrs em.asm env placement em.bytes calls em.selected em.assembled
+      em.aligned em.patched em.placed callees
+  intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+  apply hSel entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
-  rintro sp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
+  rcases holds with ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
   exact
     Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
       ⟨_, _,
         { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
           dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, world⟩ out
-      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
+      ⟨args, _, L.world entry⟩ out
+      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

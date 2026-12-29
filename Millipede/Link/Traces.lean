@@ -80,25 +80,10 @@ theorem extendEnv_appendsMeeting {assumed : Event → Prop} {width : Core.Width}
     split at called
     · refine Core.Fn.meaning_keeps (appendsMeeting_order assumed) (fun s _ => h s) ?_ called
       intro name sig args world res mem extern
-      obtain ⟨_, _, rest⟩ := Effect.callExtern_answered extern
-      obtain ⟨_, _, rest⟩ := rest
-      obtain ⟨hworld, -⟩ := rest
-      exact ⟨_, hworld, by simp [meets _ _]⟩
+      obtain ⟨_, _, hAns⟩ := Effect.callExtern_answered extern
+      obtain ⟨_, _, hWorld⟩ := hAns
+      exact ⟨_, hWorld.1, by simp [meets _ _]⟩
     · exact h sym args world r called
-
-/-- The meanings of a program's source, against an oracle that meets `assumed`, append only events
-that meet it. -/
-theorem Sources.appendsMeeting {width : Core.Width} {contracts : String → Core.Contract}
-    {meaning : Oracle → Core.Env} {specs : Core.Specs}
-    (sources : Sources width contracts meaning specs) :
-    ∀ {assumed : Event → Prop} {oracle : Oracle},
-      OracleMeets oracle assumed → EnvAppendsMeeting assumed (meaning oracle) := by
-  intro assumed oracle meets
-  induction sources with
-  | empty =>
-    intro sym args world res called
-    cases called
-  | add module _ _ _ ih => exact extendEnv_appendsMeeting meets module.fns _ ih
 
 /-- Events of which none ends the process are cut nowhere. -/
 theorem Reactor.cutAtExit_of_continues {exits : ExternCall → Bool} :
@@ -176,82 +161,139 @@ public def TraceObligations.AtState (inv : Core.Val → World → Prop) (P : Lis
   | .running root world => inv root world
   | .ended world => P world
 
+/-- Context for proving that each source reactor call or step keeps a trace invariant. This is
+a mix of data and proofs. -/
+private structure TraceStepCtx where
+  /-- toolchain of the target -/
+  toolchain : Toolchain
+  /-- source meanings of the program -/
+  meaning : Oracle → Core.Env
+  /-- reactor entry specification -/
+  entry : ProgramEntry
+  /-- function contracts and root invariant -/
+  program : ProgramSpecs
+  /-- source safety obligations -/
+  obligations : SourceObligations toolchain meaning entry program
+  /-- predicate on oracle events -/
+  assumed : Event → Prop
+  /-- trace invariant over Core roots and worlds -/
+  inv : Core.Val → World → Prop
+  /-- target trace property -/
+  P : List Event → Prop
+  /-- trace obligations for `inv` and `P` -/
+  traces : TraceObligations toolchain entry program assumed inv P
+  /-- oracle for the run -/
+  oracle : Oracle
+  /-- the oracle satisfies `assumed` -/
+  meets : OracleMeets oracle assumed
+
+/-- The meanings of a program's source, against an oracle that meets `assumed`, append only events
+that meet it. -/
+private theorem Sources.appendsMeeting (ctx : TraceStepCtx) :
+    EnvAppendsMeeting ctx.assumed (ctx.meaning ctx.oracle) := by
+  have go :
+    ∀ {m : Oracle → Core.Env} {s : Core.Specs},
+      Sources ctx.toolchain.width ctx.program.contracts m s →
+        EnvAppendsMeeting ctx.assumed (m ctx.oracle) := by
+    intro m s sources
+    induction sources with
+    | empty =>
+      intro sym args world res called
+      cases called
+    | add module _ _ _ ih => exact extendEnv_appendsMeeting ctx.meets module.fns _ ih
+  exact go ctx.obligations.functions
+
+/-- A reactor call site satisfying its spec, admission, precondition, and trace obligation. This
+is a mix of data and proofs. -/
+private structure ReactorCallArgs (ctx : TraceStepCtx) where
+  /-- called symbol name -/
+  sym : String
+  /-- input root value -/
+  root : Core.Val
+  /-- world before the call -/
+  world : World
+  /-- events emitted by the call -/
+  events : List Event
+  /-- next reactor state -/
+  next : Reactor.State
+  /-- the symbol has the reactor signature and its contract -/
+  spec :
+    ctx.program.specs sym =
+      some { sig := ctx.entry.reactorSig, contract := ctx.program.contracts sym }
+  /-- the input root is admitted -/
+  admits : ctx.entry.root.admits ctx.toolchain.width root = true
+  /-- the contract precondition holds -/
+  requires : (ctx.program.contracts sym).requires ctx.toolchain.width [root]
+  /-- the call preserves the trace invariant -/
+  keeps : KeepsTrace ctx.toolchain.width (ctx.program.contracts sym) ctx.assumed ctx.inv root world
+  /-- the reactor call transitions to `next` emitting `events` -/
+  called :
+    Reactor.call ctx.toolchain.exits (ctx.meaning ctx.oracle) sym root world = some { events, next }
+
 /-- One call of `init` or `step` preserves the trace invariant and appends its events to the
 reactor's world. -/
-private theorem reactorCall_keeps_trace {toolchain : Toolchain} {meaning : Oracle → Core.Env}
-    {entry : ProgramEntry} {program : ProgramSpecs}
-    (obligations : SourceObligations toolchain meaning entry program) :
-    ∀ {assumed : Event → Prop} {inv : Core.Val → World → Prop} {P : List Event → Prop},
-      TraceObligations toolchain entry program assumed inv P →
-        ∀ {oracle : Oracle},
-          OracleMeets oracle assumed →
-            ∀ sym root world events next,
-              program.specs sym =
-                  some { sig := entry.reactorSig, contract := program.contracts sym } →
-                entry.root.admits toolchain.width root = true →
-                (program.contracts sym).requires toolchain.width [root] →
-                KeepsTrace toolchain.width (program.contracts sym) assumed inv root world →
-                Reactor.call toolchain.exits (meaning oracle) sym root world =
-                  some { events, next } →
-                TraceObligations.AtState inv P next ∧ next.world = world ++ events := by
-  intro assumed inv P traces oracle meets sym root world events next spec admits requires keeps
-    called
+private theorem reactorCall_keeps_trace {ctx : TraceStepCtx} (call : ReactorCallArgs ctx) :
+    TraceObligations.AtState ctx.inv ctx.P call.next ∧
+      call.next.world = call.world ++ call.events := by
   obtain ⟨root', world', callOut⟩ :=
-    reactorCall_of_holds (obligations.functions.meets oracle sym _ spec) (world := world) admits
-      requires
+    reactorCall_of_holds (ctx.obligations.functions.meets ctx.oracle call.sym _ call.spec) (world :=
+      call.world) call.admits call.requires
   obtain ⟨added, rfl, good⟩ :=
-    obligations.functions.appendsMeeting meets sym [root] world _ callOut.called
-  have kept := keeps root' _ added requires callOut.ensures rfl rfl good
+    Sources.appendsMeeting ctx call.sym [call.root] call.world _ callOut.called
+  have kept := call.keeps root' _ added call.requires callOut.ensures rfl rfl good
+  have called := call.called
   simp only [Reactor.call, callOut.called, List.drop_left, Option.some.injEq,
     Reactor.Transition.mk.injEq] at called
-  obtain ⟨rfl, rfl⟩ := called
-  by_cases ends : (Reactor.cutAtExit toolchain.exits added).2 = true
+  obtain ⟨hEv, hNext⟩ := called
+  rw [← hEv, ← hNext]
+  by_cases ends : (Reactor.cutAtExit ctx.toolchain.exits added).2 = true
   · simp only [ends, ite_true, TraceObligations.AtState, Reactor.State.world, and_true]
     exact
-      traces.gives.closed _ _
-        ((List.prefix_append_right_inj world).mpr (Reactor.cutAtExit_prefix _ added))
-        (traces.gives.implies _ _ kept)
+      ctx.traces.gives.closed _ _
+        ((List.prefix_append_right_inj call.world).mpr (Reactor.cutAtExit_prefix _ added))
+        (ctx.traces.gives.implies _ _ kept)
   · simp only [ends, Bool.false_eq_true, ite_false, TraceObligations.AtState, Reactor.State.world,
       Reactor.cutAtExit_of_continues (Bool.of_not_eq_true ends), and_true]
     exact kept
 
 /-- One step of the source reactor preserves both `SourceObligations.AtState` and
 `TraceObligations.AtState`, and appends its events to the reactor's world. -/
-private theorem reactorStep_keeps_trace {toolchain : Toolchain} {meaning : Oracle → Core.Env}
-    {entry : ProgramEntry} {program : ProgramSpecs}
-    (obligations : SourceObligations toolchain meaning entry program) :
-    ∀ {assumed : Event → Prop} {inv : Core.Val → World → Prop} {P : List Event → Prop},
-      TraceObligations toolchain entry program assumed inv P →
-        ∀ {oracle : Oracle},
-          OracleMeets oracle assumed →
-            ∀ {state next : Reactor.State} {events : List Event},
-              (SourceObligations.AtState toolchain entry program state ∧
-                  TraceObligations.AtState inv P state) →
-                (Reactor.semantics toolchain.exits (meaning oracle) entry).Step state events next →
-                (SourceObligations.AtState toolchain entry program next ∧
-                    TraceObligations.AtState inv P next) ∧
-                  next.world = state.world ++ events := by
-  intro assumed inv P traces oracle meets state next events known taken
-  rcases obligations.progress oracle known.1 with ⟨world, rfl⟩ | ⟨events', next', taken', known'⟩
+private theorem reactorStep_keeps_trace (ctx : TraceStepCtx) {state next : Reactor.State}
+    {events : List Event}
+    (known :
+      SourceObligations.AtState ctx.toolchain ctx.entry ctx.program state ∧
+        TraceObligations.AtState ctx.inv ctx.P state)
+    (taken :
+      (Reactor.semantics ctx.toolchain.exits (ctx.meaning ctx.oracle) ctx.entry).Step state events
+        next) :
+    (SourceObligations.AtState ctx.toolchain ctx.entry ctx.program next ∧
+        TraceObligations.AtState ctx.inv ctx.P next) ∧
+      next.world = state.world ++ events := by
+  rcases ctx.obligations.progress ctx.oracle known.1 with ⟨world, rfl⟩ |
+    ⟨events', next', taken', known'⟩
   · simp [Reactor.transition] at taken
   change
-    Reactor.transition toolchain.exits (meaning oracle) entry state = some { events, next } at taken
+    Reactor.transition ctx.toolchain.exits (ctx.meaning ctx.oracle) ctx.entry state =
+      some { events, next } at taken
   rw [taken', Option.some.injEq, Reactor.Transition.mk.injEq] at taken
   obtain ⟨rfl, rfl⟩ := taken
-  have called : TraceObligations.AtState inv P next' ∧ next'.world = state.world ++ events' := by
+  have called :
+    TraceObligations.AtState ctx.inv ctx.P next' ∧ next'.world = state.world ++ events' := by
     cases state with
     | beforeInit root
       world =>
-      obtain ⟨admits, requires⟩ := obligations.initRequires root known.1
+      obtain ⟨admits, requires⟩ := ctx.obligations.initRequires root known.1
       obtain rfl : world = [] := known.2
       exact
-        reactorCall_keeps_trace obligations traces meets _ root [] _ _ obligations.initSpec admits
-          requires (traces.establishes root known.1) taken'
+        reactorCall_keeps_trace (ctx := ctx)
+          ⟨ctx.entry.init, root, [], events', next', ctx.obligations.initSpec, admits, requires,
+            ctx.traces.establishes root known.1, taken'⟩
     | running root world =>
       exact
-        reactorCall_keeps_trace obligations traces meets _ root world _ _ obligations.stepSpec
-          known.1.1 (obligations.stepRequires root known.1.2) (traces.preserves root world known.2)
-          taken'
+        reactorCall_keeps_trace (ctx := ctx)
+          ⟨ctx.entry.step, root, world, events', next', ctx.obligations.stepSpec, known.1.1,
+            ctx.obligations.stepRequires root known.1.2, ctx.traces.preserves root world known.2,
+            taken'⟩
     | ended world => simp [Reactor.transition] at taken'
   exact ⟨⟨known', called.1⟩, called.2⟩
 
@@ -261,20 +303,18 @@ that meets the assumptions about the world. Each call of `init` or `step` append
 the assumptions, by `Sources.appendsMeeting`, so the call keeps the invariant, and the events up
 to an exit are a prefix of a world in which the invariant holds. A run from the start therefore
 ends in a state whose world is its trace and meets `P`, and `P` is closed under prefixes. -/
+-- readability-allow: binders (dot-notation method on 4-parameter public SourceObligations consumed by Meta/Trace.lean)
 public theorem SourceObligations.prefixTraces_of {toolchain : Toolchain}
     {meaning : Oracle → Core.Env} {entry : ProgramEntry} {program : ProgramSpecs}
-    (obligations : SourceObligations toolchain meaning entry program) :
-    ∀ {assumed : Event → Prop} {inv : Core.Val → World → Prop} {P : List Event → Prop},
-      TraceObligations toolchain entry program assumed inv P →
-        ∀ {oracle : Oracle},
-          OracleMeets oracle assumed →
-            ∀ {start : Reactor.State},
-              Reactor.start toolchain.width entry = some start →
-                ∀ trace,
-                  (Reactor.semantics toolchain.exits (meaning oracle) entry).PrefixTraces start
-                      trace →
-                    P trace := by
-  intro assumed inv P traces oracle meets start starts trace pref
+    (obligations : SourceObligations toolchain meaning entry program) {assumed : Event → Prop}
+    {inv : Core.Val → World → Prop} {P : List Event → Prop}
+    (traces : TraceObligations toolchain entry program assumed inv P) {oracle : Oracle}
+    (meets : OracleMeets oracle assumed) {start : Reactor.State}
+    (starts : Reactor.start toolchain.width entry = some start) (trace : List Event)
+    (pref : (Reactor.semantics toolchain.exits (meaning oracle) entry).PrefixTraces start trace) :
+    P trace := by
+  let ctx : TraceStepCtx :=
+    ⟨toolchain, meaning, entry, program, obligations, assumed, inv, P, traces, oracle, meets⟩
   let Known (state : Reactor.State) : Prop :=
     SourceObligations.AtState toolchain entry program state ∧ TraceObligations.AtState inv P state
   have atStart : Known start ∧ start.world = [] := by
@@ -285,8 +325,8 @@ public theorem SourceObligations.prefixTraces_of {toolchain : Toolchain}
   -- a run keeps what is known, and its trace is what it appends to the world
   obtain ⟨⟨-, known⟩, world⟩ :=
     Semantics.StarN.keeps_world (sem := Reactor.semantics toolchain.exits (meaning oracle) entry)
-      (holds := Known) (world := Reactor.State.world)
-      (reactorStep_keeps_trace obligations traces meets) atStart.1 reaches
+      (holds := Known) (world := Reactor.State.world) (reactorStep_keeps_trace ctx) atStart.1
+      reaches
   rw [atStart.2, List.nil_append] at world
   apply traces.gives.closed longer trace shorter
   cases last with
@@ -314,23 +354,22 @@ the Core contracts that `mp def` makes of their contracts over Lean values, the 
 `mp program` states of a trace invariant over Lean values, `Effect.ReactorTraces`, give the
 obligations of its invariant over Core values. A Core root that the invariant holds of encodes a
 Lean root, so the postcondition of the call reads its final value as a Lean root. -/
+-- readability-allow: binders (public API consumed by Meta/Trace.lean and Examples/Wg/Wg.lean)
 public theorem TraceObligations.ofReactor {toolchain : Toolchain} {entry : ProgramEntry}
-    {program : ProgramSpecs} {R : Type} [Data R] :
-    ∀ {init step : Effect.ReactorContract R} {assumed : Event → Prop} {inv : R → World → Prop}
-      {P : List Event → Prop},
-      Effect.ReactorTraces init step assumed inv →
-        Trace.Gives inv P →
-        (program.contracts entry.init = (init.spec entry.reactorSig).contract ∧
-          program.contracts entry.step = (step.spec entry.reactorSig).contract) →
-        TraceObligations toolchain entry program assumed (coreInvariant inv) P := by
-  intro init step assumed inv P traces gives contracts
+    {program : ProgramSpecs} {R : Type} [Data R] {init step : Effect.ReactorContract R}
+    {assumed : Event → Prop} {inv : R → World → Prop} {P : List Event → Prop}
+    (traces : Effect.ReactorTraces init step assumed inv) (gives : Trace.Gives inv P)
+    (contracts :
+      program.contracts entry.init = (init.spec entry.reactorSig).contract ∧
+        program.contracts entry.step = (step.spec entry.reactorSig).contract) :
+    TraceObligations toolchain entry program assumed (coreInvariant inv) P := by
   refine ⟨?_, ?_, ?_⟩
   · intro root _ root' r events requires ensures finals hworld good
     rw [contracts.1] at requires ensures
     obtain ⟨x, hx, pre⟩ := requires
-    obtain ⟨resPair, added, rest⟩ := ensures x hx pre
+    obtain ⟨resPair, added, hPost⟩ := ensures x hx pre
     rcases resPair with ⟨u, out⟩
-    obtain ⟨henc, hworld', post⟩ := rest
+    obtain ⟨henc, hworld', post⟩ := hPost
     simp only [Prod.mk.injEq] at henc
     obtain rfl : events = added := by simpa [hworld] using hworld'
     rw [finals, List.cons.injEq] at henc
@@ -341,9 +380,9 @@ public theorem TraceObligations.ofReactor {toolchain : Toolchain} {entry : Progr
     obtain ⟨x, rfl, holds⟩ := known
     rw [contracts.2] at ensures
     have pre := traces.enables x world holds
-    obtain ⟨resPair, added, rest⟩ := ensures x rfl pre
+    obtain ⟨resPair, added, hPost⟩ := ensures x rfl pre
     rcases resPair with ⟨u, out⟩
-    obtain ⟨henc, hworld', post⟩ := rest
+    obtain ⟨henc, hworld', post⟩ := hPost
     simp only [Prod.mk.injEq] at henc
     obtain rfl : events = added := by simpa [hworld] using hworld'
     rw [finals, List.cons.injEq] at henc

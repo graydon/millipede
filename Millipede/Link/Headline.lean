@@ -237,7 +237,7 @@ public structure SourceObligations (toolchain : Toolchain) (meaning : Oracle →
         (program.contracts entry.step).ensures toolchain.width [root] world r →
         r.finals = [root'] → Reactor.Continues toolchain.exits world r → program.invariant root'
 
-/-- The outcome of one reactor call of a function whose spec has the reactor's signature: the
+/-- The outcome of one reactor call of a function whose spec has the reactor's signature. The
 call returns unit with a single admitted final root and satisfies the postcondition. This is
 proof-only evidence. -/
 public structure ReactorCallOutcome (width : Core.Width) (entry : ProgramEntry)
@@ -254,23 +254,21 @@ public structure ReactorCallOutcome (width : Core.Width) (entry : ProgramEntry)
 /-- What a call of a function whose spec has the reactor's signature gives back on a root of the
 root's type that meets its precondition: a unit result, one final root of the root's type, and
 an outcome that meets its postcondition. -/
+-- readability-allow: binders (public theorem consumed by Link/Headline.lean and Link/Traces.lean)
 public theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
     {contract : Core.Contract} {meaning : Core.FnMeaning}
-    (holds : Core.Spec.Holds { sig := entry.reactorSig, contract } width meaning) :
-    ∀ {root : Core.Val} {world : World},
-      entry.root.admits width root = true →
-        contract.requires width [root] →
-        ∃ root' world',
-          ReactorCallOutcome width entry contract meaning root world root' world' := by
-  intro root world admits requires
-  obtain ⟨callRes, called, rest⟩ :=
+    (holds : Core.Spec.Holds { sig := entry.reactorSig, contract } width meaning) {root : Core.Val}
+    {world : World} (admits : entry.root.admits width root = true)
+    (requires : contract.requires width [root]) :
+    ∃ root' world', ReactorCallOutcome width entry contract meaning root world root' world' := by
+  obtain ⟨callRes, called, hSpec⟩ :=
     holds [root] world
       (by
         simpa [Core.Sig.admitsArgs, ProgramEntry.reactorSig, Core.admitsArgList,
           Core.Ty.admitsPassed] using admits)
       requires
   rcases callRes with ⟨result, finals, world'⟩
-  obtain ⟨typed, ensures⟩ := rest
+  obtain ⟨typed, ensures⟩ := hSpec
   have unitEq : Core.Ty.admits width .unit result = (result == .unit) := rfl
   simp only [Core.Sig.admitsResult, ProgramEntry.reactorSig, unitEq, Bool.and_eq_true,
     beq_iff_eq] at typed
@@ -296,17 +294,15 @@ public def SourceObligations.AtState (toolchain : Toolchain) (entry : ProgramEnt
 
 /-- From a state where the reactor knows what `AtState` says, it has ended, or it has a step to a
 state where it knows it again. -/
+-- readability-allow: binders (dot-notation method on 4-parameter public SourceObligations)
 public theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {entry : ProgramEntry} {program : ProgramSpecs}
-    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle) :
-    ∀ {state : Reactor.State},
-      SourceObligations.AtState toolchain entry program state →
-        (Reactor.semantics toolchain.exits (meaning oracle) entry).Halted state ∨
-          ∃ events next,
-            Reactor.transition toolchain.exits (meaning oracle) entry state =
-                some { events, next } ∧
-              SourceObligations.AtState toolchain entry program next := by
-  intro state known
+    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
+    {state : Reactor.State} (known : SourceObligations.AtState toolchain entry program state) :
+    (Reactor.semantics toolchain.exits (meaning oracle) entry).Halted state ∨
+      ∃ events next,
+        Reactor.transition toolchain.exits (meaning oracle) entry state = some { events, next } ∧
+          SourceObligations.AtState toolchain entry program next := by
   have meets := obligations.functions.meets oracle
   -- a call of `init` or `step` on a known root gives a unit result and one final root
   have callGoesOn :
@@ -360,27 +356,30 @@ structure Semantics.Invariant (sem : Semantics) (start : sem.State) (holds : sem
       holds state → sem.Step state events next → holds next
 
 /-- An invariant holds at every state a run from the start reaches. -/
-theorem Semantics.Invariant.holds_of_starN {sem : Semantics} {start : sem.State}
-    {holds : sem.State → Prop} (invariant : Semantics.Invariant sem start holds) :
-    ∀ {steps : Nat} {first last : sem.State} {trace : List Event},
-      holds first → sem.StarN steps first trace last → holds last := by
-  intro steps first last trace atFirst run
-  induction run with
-  | refl => exact atFirst
-  | step head _ ih => exact ih (invariant.keeps atFirst head)
+theorem Semantics.Invariant.holds_of_reaches {sem : Semantics} {start last : sem.State}
+    {holds : sem.State → Prop} (invariant : Semantics.Invariant sem start holds)
+    {trace : List Event} (reaches : sem.Reaches start trace last) : holds last := by
+  obtain ⟨steps, run⟩ := reaches
+  have go :
+    ∀ {k : Nat} {first last : sem.State} {tr : List Event},
+      holds first → sem.StarN k first tr last → holds last := by
+    intro k first last tr atFirst r
+    induction r with
+    | refl => exact atFirst
+    | step head _ ih => exact ih (invariant.keeps atFirst head)
+  exact go invariant.atStart run
 
 /-- **The source reactor never gets stuck.** When every function of every module realises its
 spec against its imports' specs and the entry functions' contracts keep the invariant, the
 reactor of the program never gets stuck, under every oracle. What it knows at each state,
 `AtState`, holds at the start and is kept by every step, and from such a state it has a step or
 has ended. -/
+-- readability-allow: binders (dot-notation method on 4-parameter public SourceObligations, referenced by Tests/NonVacuous.lean)
 public theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {entry : ProgramEntry} {program : ProgramSpecs}
-    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle) :
-    ∀ {start : Reactor.State},
-      Reactor.start toolchain.width entry = some start →
-        (Reactor.semantics toolchain.exits (meaning oracle) entry).Safe start := by
-  intro start starts
+    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
+    {start : Reactor.State} (starts : Reactor.start toolchain.width entry = some start) :
+    (Reactor.semantics toolchain.exits (meaning oracle) entry).Safe start := by
   have atStart : SourceObligations.AtState toolchain entry program start := by
     simp only [Reactor.start, Option.map_eq_some_iff] at starts
     obtain ⟨root, found, rfl⟩ := starts
@@ -398,7 +397,7 @@ public theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle 
       rw [← step.2]
       exact known'
   intro steps trace last run
-  rcases obligations.progress oracle (invariant.holds_of_starN atStart run) with halted |
+  rcases obligations.progress oracle (invariant.holds_of_reaches ⟨steps, run⟩) with halted |
     ⟨events, next, taken, -⟩
   · exact Or.inl halted
   · exact Or.inr ⟨events, next, taken⟩

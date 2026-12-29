@@ -55,7 +55,7 @@ public structure LinkTarget.CFacts (L : LinkTarget) : Prop where
   /-- the machine's call of C is Core's extern call -/
   ccall : Pending.CCall.Statement L
 
-/-- The table-linking hypotheses for a run with C calls: the call-site list covers every compile's
+/-- Table-linking hypotheses for a run with C calls. The call-site list covers every compile's
 extern calls, `cEntries` succeeds for `run.entries`, and the headline assumptions hold. This is
 proof-only evidence. -/
 public structure CTableRun (L : LinkTarget) (run : HeadlineRun) (calls : List (String × Core.Sig)) :
@@ -82,9 +82,9 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
   have imported : ∀ site ∈ calls, ∃ unit ∈ run.cUnits ++ run.units, site.1 ∈ unit.cImports := by
     intro site member
     obtain ⟨steps, compiles, -⟩ := ctable.assumptions.compiles.steps
-    obtain ⟨step, stepMember, rest⟩ := ((ctable.sites steps compiles) site).mp member
-    obtain ⟨parts, partsOk, rest⟩ := rest
-    obtain ⟨fn, fnMember, siteMember⟩ := rest
+    obtain ⟨step, stepMember, hParts⟩ := ((ctable.sites steps compiles) site).mp member
+    obtain ⟨parts, partsOk, hFn⟩ := hParts
+    obtain ⟨fn, fnMember, siteMember⟩ := hFn
     obtain ⟨index, found⟩ := List.getElem?_of_mem stepMember
     obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
     obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)

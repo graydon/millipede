@@ -37,16 +37,16 @@ public def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
 /-- What a call of a function of the reactor's signature shows when the root's address is its
 argument and the root's bytes hold its value: the argument represents the root, and the one span
 is the root's. -/
-public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} :
-    ∀ {bytes : List UInt8} {mem : Memory} {addr : Nat},
-      rootTy.encode width root = some bytes →
-        mem.readBytes addr bytes.length = bytes →
-        mem.writable addr bytes.length = true →
-        addr + bytes.length ≤ 2 ^ width.bits →
-        Lower.callView width { params := [.ref true rootTy], result := .unit } reactorConvention
-            [root] [addr] mem =
-          ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
-  intro bytes mem addr encoded held writable fits
+-- readability-allow: binders (public API called from target headline proofs)
+public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val}
+    {bytes : List UInt8} {mem : Memory} {addr : Nat}
+    (encoded : rootTy.encode width root = some bytes)
+    (held : mem.readBytes addr bytes.length = bytes)
+    (writable : mem.writable addr bytes.length = true)
+    (fits : addr + bytes.length ≤ 2 ^ width.bits) :
+    Lower.callView width { params := [.ref true rootTy], result := .unit } reactorConvention [root]
+        [addr] mem =
+      ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
   simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, encoded, held, writable,
     fits, reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
     Lower.Convention.argWords, Lower.ParamClass.wordCount]
@@ -102,16 +102,16 @@ public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : 
 
 /-! ## What the link gives -/
 
-/-- The root facts verified by `linkUnits`: the root has a starting value whose encoding is all
-zero bytes and whose reactor signature passes by reference. This is proof-only evidence. -/
+/-- `linkUnits` checks that the root has a starting value whose encoding is all zero bytes and
+whose reactor signature passes by reference. This is proof-only evidence. -/
 public structure RootChecked (width : Core.Width) (entry : ProgramEntry) (root : Core.Val) :
     Prop where
   /-- the root's starting value exists -/
   found : entry.rootStart width = some root
-  /-- the starting value encodes as zero bytes and passes by reference -/
-  checked :
-    entry.root.encode width root = some (List.replicate (entry.root.size width) 0) ∧
-      Lower.Convention.ofSig width entry.reactorSig = .ok reactorConvention
+  /-- the starting value encodes as zero bytes -/
+  encoded : entry.root.encode width root = some (List.replicate (entry.root.size width) 0)
+  /-- the reactor signature passes by reference -/
+  conv : Lower.Convention.ofSig width entry.reactorSig = .ok reactorConvention
 
 /-- When the units link, the root has a starting value, written as zero bytes, and passes by
 reference to `init` and `step`. -/
@@ -135,7 +135,7 @@ public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit
       split at checked
       · cases checked
       · rename_i passes
-        refine ⟨root, ⟨found, by simpa using encodes, ?_⟩⟩
+        refine ⟨root, found, by simpa using encodes, ?_⟩
         simp only [ne_eq, Decidable.not_not] at passes
         revert passes
         cases Lower.Convention.ofSig toolchain.width entry.reactorSig <;> simp [Except.toOption]
@@ -144,19 +144,18 @@ public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit
 /-- A call of the reactor that goes on is a call of the function's meaning that gives back a unit
 result and one final root, and its transition cuts the call's events at the first that ends the
 process. -/
+-- readability-allow: binders (public API called from target headline proofs)
 public theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
-    {root : Core.Val} {world : World} :
-    ∀ {transition : Reactor.Transition},
-      Reactor.call exits env sym root world = some transition →
-        ∃ root' world',
-          env sym [root] world = some { result := .unit, finals := [root'], world := world' } ∧
-            transition =
-              { events := (Reactor.cutAtExit exits (world'.drop world.length)).1,
-                next :=
-                  if (Reactor.cutAtExit exits (world'.drop world.length)).2 then
-                    .ended (world ++ (Reactor.cutAtExit exits (world'.drop world.length)).1)
-                  else .running root' world' } := by
-  intro transition called
+    {root : Core.Val} {world : World} {transition : Reactor.Transition}
+    (called : Reactor.call exits env sym root world = some transition) :
+    ∃ root' world',
+      env sym [root] world = some { result := .unit, finals := [root'], world := world' } ∧
+        transition =
+          { events := (Reactor.cutAtExit exits (world'.drop world.length)).1,
+            next :=
+              if (Reactor.cutAtExit exits (world'.drop world.length)).2 then
+                .ended (world ++ (Reactor.cutAtExit exits (world'.drop world.length)).1)
+              else .running root' world' } := by
   unfold Reactor.call at called
   split at called
   · rename_i root' world' found

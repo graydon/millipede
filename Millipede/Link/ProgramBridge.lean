@@ -16,29 +16,21 @@ namespace Millipede.Link.ProgramBridge
 open Millipede.Core
 open Millipede.Meta
 
-private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {p : α → Bool}
+/-- Mapping a function over a list of indices preserves length and transfers a pointwise
+predicate to every output element. -/
+private theorem mapM_admits {α : Type} {f : Nat → Option α} {p : α → Bool}
     (hf : ∀ i v, f i = some v → p v = true) :
-    ∀ {n : Nat} {xs : List α},
-      (List.range n).mapM f = some xs → xs.length == n ∧ xs.all p = true := by
-  intro n xs hm
-  suffices h :
-    ∀ (is : List Nat) (ys : List α), is.mapM f = some ys → ys.length = is.length ∧ ys.all p = true
-    by
-    have ⟨hlen, hall⟩ := h (List.range n) xs hm
-    exact ⟨by simp [hlen], hall⟩
-  intro is
-  induction is with
-  | nil =>
-    intro ys h
+    ∀ {is : List Nat} {ys : List α}, is.mapM f = some ys → ys.length = is.length ∧ ys.all p = true
+  | [], ys, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
     subst h
     simp
-  | cons i rest ih =>
-    intro ys h
+  | i :: tail, ys, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
-    rcases h with ⟨y, hy, ys', hrest, rfl⟩
-    have ⟨hlen, hall⟩ := ih ys' hrest
+    obtain ⟨y, hy, hTail⟩ := h
+    obtain ⟨ys', hrest, rfl⟩ := hTail
+    have ⟨hlen, hall⟩ := mapM_admits hf hrest
     simp [hlen, hall, hf i y hy]
 
 /-- A slot cell decoded from bytes satisfies `Val.isSlotCell` whenever its element decoder produces
@@ -99,7 +91,7 @@ public theorem tyDecode_admits (width : Width) :
   | .arr elem len, bs, v, h => by
     simp only [Ty.decode, Option.map_eq_some_iff] at h
     rcases h with ⟨elems, he, rfl⟩
-    have ⟨hlen, hall⟩ := mapM_range_admits (fun i e he' => tyDecode_admits width elem _ e he') he
+    have ⟨hlen, hall⟩ := mapM_admits (fun i e he' => tyDecode_admits width elem _ e he') he
     simp [Ty.admits, hlen, hall]
   | .struct fields linear, bs, v, h => by
     simp only [Ty.decode, Option.map_eq_some_iff] at h
@@ -115,7 +107,7 @@ public theorem tyDecode_admits (width : Width) :
     simp only [Ty.decode, Option.map_eq_some_iff] at h
     rcases h with ⟨cells, hc, rfl⟩
     have ⟨hlen, hall⟩ :=
-      mapM_range_admits (fun _ _ hc' => slotCell_admits (tyDecode_admits width elem) hc') hc
+      mapM_admits (fun _ _ hc' => slotCell_admits (tyDecode_admits width elem) hc') hc
     simp [Ty.admits, hlen, hall]
 /-- Every field value decoded by `Core.TyList.decodeFields` is admitted by its field type. -/
 theorem tyListDecodeFields_admits (width : Width) :
@@ -183,7 +175,7 @@ public theorem not_hasCharPrefix_of_disjoint {p q sym : String}
   intro hq
   exact hasCharPrefix_disjoint disjoint hp hq
 
-/-- Lift a Lean root invariant `inv : R → Prop` to a Core invariant over `Core.Val`. -/
+/-- The Core-level root invariant lifted from a Lean invariant `inv : R → Prop`. -/
 @[expose]
 public def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
   ∃ r : R, root = Data.toVal r ∧ inv r
@@ -193,57 +185,51 @@ public theorem rootStart_admits {width : Width} {entry : Link.ProgramEntry} {v :
     (h : Link.ProgramEntry.rootStart width entry = some v) : Ty.admits width entry.root v = true :=
   tyDecode_admits width entry.root _ v h
 
-/-- Establish `Link.SourceObligations.initRequires` from root surjectivity and `initPre`. -/
-public theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R] :
-    ∀ {contracts : String → Contract} {initPre : R → Prop},
-      (∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v) →
-        (∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r]) →
-        (∀ r : R, initPre r) →
-        ∀ {root : Val},
-          entry.rootStart width = some root →
-            Ty.admits width entry.root root = true ∧
-              (contracts entry.init).requires width [root] := by
-  intro contracts initPre surj hReq hPre root hStart
+/-- `Link.SourceObligations.initRequires` holds from root surjectivity and `initPre`. -/
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
+public theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
+    {contracts : String → Contract} {initPre : R → Prop}
+    (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
+    (hReq : ∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r])
+    (hPre : ∀ r : R, initPre r) {root : Val} (hStart : entry.rootStart width = some root) :
+    Ty.admits width entry.root root = true ∧ (contracts entry.init).requires width [root] := by
   have hadm := rootStart_admits hStart
   obtain ⟨r, hr⟩ := surj width root hadm
   refine ⟨hadm, ?_⟩
   rw [← hr]
   exact hReq r (hPre r)
 
-/-- Establish `Link.SourceObligations.stepRequires` from `coreInvariant inv` and `stepPre`. -/
-public theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R] :
-    ∀ {contracts : String → Contract} {inv stepPre : R → Prop},
-      (∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r]) →
-        (∀ r : R, inv r → stepPre r) →
-        ∀ {root : Val}, coreInvariant inv root → (contracts entry.step).requires width [root] := by
-  intro contracts inv stepPre hReq hPre root hInv
+/-- `Link.SourceObligations.stepRequires` holds from `coreInvariant inv` and `stepPre`. -/
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
+public theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
+    {contracts : String → Contract} {inv stepPre : R → Prop}
+    (hReq : ∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r])
+    (hPre : ∀ r : R, inv r → stepPre r) {root : Val} (hInv : coreInvariant inv root) :
+    (contracts entry.step).requires width [root] := by
   rcases hInv with ⟨r, rfl, hr⟩
   exact hReq r (hPre r hr)
 
-/-- Establish `Link.SourceObligations.initEstablishes` for a pure `init` function. -/
+/-- `Link.SourceObligations.initEstablishes` holds for a pure `init` function. -/
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
 public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool}
-    {entry : Link.ProgramEntry} {R : Type} [Data R] :
-    ∀ {contracts : String → Contract} {inv initPre : R → Prop} {initFn : R → Option (Unit × R)},
-      (∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v) →
-        (∀ r : R, initPre r) →
-        (∀ r : R, initPre r → ∃ res, initFn r = some res) →
-        (∀ {root : Val} {world : World} {res : CallResult},
-          (contracts entry.init).ensures width [root] world res →
-            ∀ (r : R),
-              [root] = [Data.toVal r] →
-                ∀ p,
-                  initFn r = some p →
-                    res =
-                      { result := Data.toVal p.fst, finals := [Data.toVal p.snd],
-                        world := world }) →
-        (∀ r p, initFn r = some p → inv p.2) →
-        ∀ {root root' : Val} {world : World} {r : CallResult},
-          entry.rootStart width = some root →
-            (contracts entry.init).ensures width [root] world r →
-            r.finals = [root'] →
-            (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false →
-            coreInvariant inv root' := by
-  intro contracts inv initPre initFn surj hPre hSpec hEns hEst root root' world r hStart hens hfin _
+    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
+    {inv initPre : R → Prop} {initFn : R → Option (Unit × R)}
+    (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
+    (hPre : ∀ r : R, initPre r) (hSpec : ∀ r : R, initPre r → ∃ res, initFn r = some res)
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.init).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              ∀ p,
+                initFn r = some p →
+                  res =
+                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
+    (hEst : ∀ r p, initFn r = some p → inv p.2) {root root' : Val} {world : World} {r : CallResult}
+    (hStart : entry.rootStart width = some root)
+    (hens : (contracts entry.init).ensures width [root] world r) (hfin : r.finals = [root'])
+    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    coreInvariant inv root' := by
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0)
   have hr := hEns hens r0 (by rw [hr0]) p hp
@@ -251,29 +237,26 @@ public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool
   simp only [List.cons.injEq, and_true] at hfin
   exact ⟨p.2, hfin.symm, hEst r0 p hp⟩
 
-/-- Establish `Link.SourceObligations.stepPreserves` for a pure `step` function. -/
+/-- `Link.SourceObligations.stepPreserves` holds for a pure `step` function. -/
+-- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
 public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool}
-    {entry : Link.ProgramEntry} {R : Type} [Data R] :
-    ∀ {contracts : String → Contract} {inv stepPre : R → Prop} {stepFn : R → Option (Unit × R)},
-      (∀ r : R, inv r → stepPre r) →
-        (∀ r : R, stepPre r → ∃ res, stepFn r = some res) →
-        (∀ {root : Val} {world : World} {res : CallResult},
-          (contracts entry.step).ensures width [root] world res →
-            ∀ (r : R),
-              [root] = [Data.toVal r] →
-                ∀ p,
-                  stepFn r = some p →
-                    res =
-                      { result := Data.toVal p.fst, finals := [Data.toVal p.snd],
-                        world := world }) →
-        (∀ r p, inv r → stepFn r = some p → inv p.2) →
-        ∀ {root root' : Val} {world : World} {r : CallResult},
-          coreInvariant inv root →
-            (contracts entry.step).ensures width [root] world r →
-            r.finals = [root'] →
-            (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false →
-            coreInvariant inv root' := by
-  intro contracts inv stepPre stepFn hPre hSpec hEns hStep root root' world r hInv hens hfin _
+    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
+    {inv stepPre : R → Prop} {stepFn : R → Option (Unit × R)} (hPre : ∀ r : R, inv r → stepPre r)
+    (hSpec : ∀ r : R, stepPre r → ∃ res, stepFn r = some res)
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.step).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              ∀ p,
+                stepFn r = some p →
+                  res =
+                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
+    (hStep : ∀ r p, inv r → stepFn r = some p → inv p.2) {root root' : Val} {world : World}
+    {r : CallResult} (hInv : coreInvariant inv root)
+    (hens : (contracts entry.step).ensures width [root] world r) (hfin : r.finals = [root'])
+    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    coreInvariant inv root' := by
   rcases hInv with ⟨r0, rfl, hr0⟩
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0 hr0)
   have hr := hEns hens r0 rfl p hp
@@ -281,7 +264,7 @@ public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool}
   simp only [List.cons.injEq, and_true] at hfin
   exact ⟨p.2, hfin.symm, hStep r0 p hr0 hp⟩
 
-/-- Establish `Link.SourceObligations.initEstablishes` for an effectful `init` function. -/
+/-- `Link.SourceObligations.initEstablishes` holds for an effectful `init` function. -/
 -- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
 public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
     {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
@@ -307,15 +290,15 @@ public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bo
     (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
-  obtain ⟨b, events, rest⟩ := hEns hens r0 (by rw [hr0]) (hPre r0)
-  obtain ⟨henc, hworld, hpost⟩ := rest
+  obtain ⟨b, events, hEnsOut⟩ := hEns hens r0 (by rw [hr0]) (hPre r0)
+  obtain ⟨henc, hworld, hpost⟩ := hEnsOut
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
   have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont
   rcases b with ⟨⟨⟩, r1⟩
   exact ⟨r1, hfin'.symm, hEst r0 r1 world events (hPre r0) hpost hcont'⟩
 
-/-- Establish `Link.SourceObligations.stepPreserves` for an effectful `step` function. -/
+/-- `Link.SourceObligations.stepPreserves` holds for an effectful `step` function. -/
 -- readability-allow: binders (fixed mkAppN ABI consumed by Millipede/Meta/ProgramObligations.lean)
 public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool}
     {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
@@ -340,44 +323,44 @@ public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool
     (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   rcases hInv with ⟨r0, rfl, hr0⟩
-  obtain ⟨b, events, rest⟩ := hEns hens r0 rfl (hPre r0 hr0)
-  obtain ⟨henc, hworld, hpost⟩ := rest
+  obtain ⟨b, events, hEnsOut⟩ := hEns hens r0 rfl (hPre r0 hr0)
+  obtain ⟨henc, hworld, hpost⟩ := hEnsOut
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
   have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont
   rcases b with ⟨⟨⟩, r1⟩
   exact ⟨r1, hfin'.symm, hStep r0 r1 world events hr0 hpost hcont'⟩
 
-/-- Unfold `Core.Ty.admits` on a struct value `Core.Val.agg`. -/
+/-- `Core.Ty.admits` on a struct value reduces to `Core.TyList.admitsAll`. -/
 public theorem admits_struct_agg {width : Width} {fields : TyList} {linear : Bool} {vs : List Val} :
     Ty.admits width (.struct fields linear) (.agg vs) = TyList.admitsAll width fields vs := by rfl
 
-/-- Unfold `Core.TyList.admitsAll` at `nil` and `[]`. -/
+/-- `Core.TyList.admitsAll` holds on `nil` and `[]`. -/
 public theorem admitsAll_nil {width : Width} : TyList.admitsAll width .nil [] = true := by rfl
 
-/-- Unfold `Core.TyList.admitsAll` at `cons` and `::`. -/
+/-- `Core.TyList.admitsAll` on `cons` and `::` splits into head and tail admission. -/
 public theorem admitsAll_cons {width : Width} {t : Ty} {ts : TyList} {v : Val} {vs : List Val} :
     TyList.admitsAll width (.cons t ts) (v :: vs) =
       (Ty.admits width t v && TyList.admitsAll width ts vs) := by
   rfl
 
-/-- Unfold `Core.Ty.admits` on an enum value `Core.Val.enum`. -/
+/-- `Core.Ty.admits` on an enum value reduces to `Core.TyList.admitsAt`. -/
 public theorem admits_enum_val {width : Width} {payloads : TyList} {linear : Bool} {tag : Nat}
     {payload : Val} :
     Ty.admits width (.enum payloads linear) (.enum tag payload) =
       TyList.admitsAt width payloads tag payload := by
   rfl
 
-/-- Unfold `Core.TyList.admitsAt` at tag `0`. -/
+/-- `Core.TyList.admitsAt` at tag `0` checks the head variant type. -/
 public theorem admitsAt_cons_zero {width : Width} {t : Ty} {ts : TyList} {v : Val} :
     TyList.admitsAt width (.cons t ts) 0 v = Ty.admits width t v := by rfl
 
-/-- Unfold `Core.TyList.admitsAt` at tag `k + 1`. -/
+/-- `Core.TyList.admitsAt` at tag `k + 1` checks the tail variants at tag `k`. -/
 public theorem admitsAt_cons_succ {width : Width} {t : Ty} {ts : TyList} {k : Nat} {v : Val} :
     TyList.admitsAt width (.cons t ts) (k + 1) v = TyList.admitsAt width ts k v := by rfl
 
 open Std.WP in
-/-- Extract the result existence witness from a `Triple` specification and precondition. -/
+/-- A `Triple` specification with a satisfied precondition yields a `some` result. -/
 public theorem spec_is_some {α : Type} {x : Option α} {P : Prop} {Q : α → Prop}
     (h : Std.WP.Triple x P Q Lean.Order.bot) (hp : P) : ∃ res, x = some res :=
   let ⟨res, hres, _⟩ := Millipede.Triple.option_some h hp

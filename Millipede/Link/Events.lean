@@ -55,12 +55,11 @@ theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String
         split at called
         · next h =>
             subst h
-            obtain ⟨scope, chk, rest⟩ := checked f (.head _)
-            obtain ⟨ext, cal⟩ := rest
+            obtain ⟨scope, chk, hScope⟩ := checked f (.head _)
             exact
               fn_within chk
-                ⟨ext, fun s m c => by
-                  rw [cal s m]
+                ⟨hScope.1, fun s m c => by
+                  rw [hScope.2 s m]
                   exact keeps s c⟩
                 cls called
         · exact keeps sym cls args world r called)
@@ -93,42 +92,65 @@ theorem Checked.keeps {width : Width} {classes : ExternName → List String}
 public def stepBudget (budgets : String → Budgets) (entry : ProgramEntry) (cls : String) : Nat :=
   max ((budgets entry.init).get cls) ((budgets entry.step).get cls)
 
+/-- Context for bounding the events emitted by one source reactor step. This is a mix of data
+and proofs. -/
+private structure EventStepCtx where
+  /-- classification of extern calls into event classes -/
+  classes : ExternName → List String
+  /-- per-function event budgets -/
+  budgets : String → Budgets
+  /-- Core function environment -/
+  env : Env
+  /-- every symbol in `env` keeps its declared budgets -/
+  keeps : EnvKeeps classes budgets env
+  /-- predicate identifying process-ending extern calls -/
+  exits : ExternCall → Bool
+  /-- reactor entry specification -/
+  entry : ProgramEntry
+  /-- event class being counted -/
+  cls : String
+
 /-- **Each step of the source reactor keeps the step's budget**, when the program's functions
 keep theirs: a step's events are a prefix of the events its call of `init` or `step` appends. -/
-theorem reactor_step_count_le {classes : ExternName → List String} {budgets : String → Budgets}
-    {env : Env} (keeps : EnvKeeps classes budgets env) :
-    ∀ {exits : ExternCall → Bool} {entry : ProgramEntry} (cls : String) {state next : Reactor.State}
-      {events : List Event},
-      Reactor.transition exits env entry state = some { events, next } →
-        World.count (counts classes cls) events ≤ stepBudget budgets entry cls := by
-  intro exits entry cls state next events step
+theorem reactor_step_count_le (ctx : EventStepCtx) {state next : Reactor.State}
+    {events : List Event}
+    (step : Reactor.transition ctx.exits ctx.env ctx.entry state = some { events, next }) :
+    World.count (counts ctx.classes ctx.cls) events ≤ stepBudget ctx.budgets ctx.entry ctx.cls := by
   have callLe {sym root world}
-    (called : Reactor.call exits env sym root world = some { events, next }) :
-    World.count (counts classes cls) events ≤ (budgets sym).get cls := by
+    (called : Reactor.call ctx.exits ctx.env sym root world = some { events, next }) :
+    World.count (counts ctx.classes ctx.cls) events ≤ (ctx.budgets sym).get ctx.cls := by
     unfold Reactor.call at called
     split at called <;> cases called
-    obtain ⟨appended, eq, le⟩ := keeps sym cls _ _ _ ‹_›
+    obtain ⟨appended, eq, le⟩ := ctx.keeps sym ctx.cls _ _ _ ‹_›
     dsimp only at eq
     rw [eq, List.drop_left]
-    exact Nat.le_trans (World.count_le_of_prefix (Reactor.cutAtExit_prefix exits appended)) le
+    exact Nat.le_trans (World.count_le_of_prefix (Reactor.cutAtExit_prefix ctx.exits appended)) le
   match state with
   | .beforeInit _ _ => exact Nat.le_trans (callLe step) (Nat.le_max_left _ _)
   | .running _ _ => exact Nat.le_trans (callLe step) (Nat.le_max_right _ _)
   | .ended _ => cases step
 
+/-- Per-step bound on counted events for a semantics. This is a mix of data and proofs. -/
+private structure StepCountBound where
+  /-- the semantics being bounded -/
+  sem : Semantics
+  /-- predicate selecting events to count -/
+  counted : ExternName → Bool
+  /-- maximum counted events per step -/
+  perStep : Nat
+  /-- each single step emits at most `perStep` counted events -/
+  stepLe : ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep
+
 /-- A run of `n` steps, each of which emits at most `perStep` counted events, emits at most
 `n * perStep`. -/
-theorem StarN.count_le {sem : Semantics} {counted : ExternName → Bool} {perStep : Nat}
-    (stepLe :
-      ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep) :
-    ∀ {steps : Nat} {start last : sem.State} {trace : List Event},
-      sem.StarN steps start trace last → World.count counted trace ≤ steps * perStep := by
-  intro steps start last trace run
+theorem StarN.count_le (b : StepCountBound) {steps : Nat} {start last : b.sem.State}
+    {trace : List Event} (run : b.sem.StarN steps start trace last) :
+    World.count b.counted trace ≤ steps * b.perStep := by
   induction run with
   | refl => exact Nat.zero_le _
   | step head _ ih =>
-    rw [World.count_append, Nat.succ_mul, Nat.add_comm _ perStep]
-    exact Nat.add_le_add (stepLe _ _ _ head) ih
+    rw [World.count_append, Nat.succ_mul, Nat.add_comm _ b.perStep]
+    exact Nat.add_le_add (b.stepLe _ _ _ head) ih
 
 /-- A machine trace bounded by the event budget of `n` source reactor steps. This is proof-only
 evidence. -/
@@ -149,29 +171,31 @@ the machine emits is a prefix of the trace of `n` reactor steps of the source, f
 holds at most `n` times the step's budget of events of the class `cls`. The machine's trace is a
 prefix of a trace of the source by the headline theorem, and the source's steps each keep the
 step's budget. -/
+-- readability-allow: binders (public theorem on 8-parameter Headline.Holds consumed by Meta/Events.lean)
 public theorem Headline.events_within {target : Target} {meaning : Oracle → Env}
     {classes : ExternName → List String} {budgets : String → Budgets}
-    (checked : Checked target.toolchain.width classes budgets meaning) :
-    ∀ {entry : ProgramEntry} {oracle : Oracle} {machine : Semantics} {sourceStart : Reactor.State}
-      {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
-      {stackBound stepBound : Option Nat},
+    (checked : Checked target.toolchain.width classes budgets meaning) {entry : ProgramEntry}
+    {oracle : Oracle} {machine : Semantics} {sourceStart : Reactor.State} {start : machine.State}
+    {stackPointer : machine.State → Nat} {stackTop : Nat} {stackBound stepBound : Option Nat}
+    (holds :
       Headline.Holds (sourceReactor target meaning entry oracle) machine sourceStart start
-          stackPointer stackTop stackBound stepBound →
-        ∀ (cls : String) {steps : Nat} {trace : List Event} {state : machine.State},
-          machine.StarN steps start trace state →
-            ∃ (n : Nat) (longer : List Event) (last : Reactor.State),
-              EventBudgetBound target meaning entry oracle classes budgets sourceStart cls trace n
-                longer last := by
-  intro entry oracle machine sourceStart start stackPointer stackTop stackBound stepBound holds cls
-    steps trace state run
-  obtain ⟨longer, isPrefix, rest⟩ :=
+        stackPointer stackTop stackBound stepBound)
+    (cls : String) {steps : Nat} {trace : List Event} {state : machine.State}
+    (run : machine.StarN steps start trace state) :
+    ∃ (n : Nat) (longer : List Event) (last : Reactor.State),
+      EventBudgetBound target meaning entry oracle classes budgets sourceStart cls trace n longer
+        last := by
+  obtain ⟨longer, isPrefix, hSrc⟩ :=
     (holds.traces trace).mpr ⟨trace, List.prefix_refl _, state, steps, run⟩
-  obtain ⟨last, n, sourceRun⟩ := rest
+  obtain ⟨last, n, sourceRun⟩ := hSrc
+  let stepCtx : EventStepCtx :=
+    ⟨classes, budgets, meaning oracle, checked.keeps oracle, target.toolchain.exits, entry, cls⟩
+  let bound : StepCountBound :=
+    ⟨sourceReactor target meaning entry oracle, counts classes cls, stepBudget budgets entry cls,
+      fun _ _ _ => reactor_step_count_le stepCtx⟩
   exact
     ⟨n, longer, last,
       ⟨isPrefix, sourceRun,
-        Nat.le_trans (World.count_le_of_prefix isPrefix)
-          (StarN.count_le (fun _ _ _ => reactor_step_count_le (checked.keeps oracle) cls)
-            sourceRun)⟩⟩
+        Nat.le_trans (World.count_le_of_prefix isPrefix) (StarN.count_le bound sourceRun)⟩⟩
 
 end Millipede.Link

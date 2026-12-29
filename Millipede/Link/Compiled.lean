@@ -159,8 +159,10 @@ public structure ImportedCallDecl (imports : List Decl) (sym : String) (sig : Si
     Prop where
   /-- lookup in `imports` finds `decl` -/
   found : Decl.find? imports sym = some decl
-  /-- the declaration matches `sig` and is not generic -/
-  plain : decl.sig = sig ∧ decl.generic = none
+  /-- the declaration matches `sig` -/
+  sigEq : decl.sig = sig
+  /-- the declaration is not generic -/
+  plain : decl.generic = none
 
 /-- Each call that passes `checkCallSigs` is made at the signature of a function or instance
 before the function, or at the declaration's when the callee is none of those, which is not
@@ -221,7 +223,7 @@ public theorem checkFnCalls_callees {scope : CallScope} {fn : Fn}
       Or.inr
         (Or.inr
           ⟨decl, List.mem_of_find?_eq_some declOk.found, by
-            simpa using List.find?_some declOk.found, declOk.plain.2⟩)
+            simpa using List.find?_some declOk.found, declOk.plain⟩)
 
 /-- **The functions of a module of functions that are not generic call only functions before
 them and declared imports.** When `checkImports` accepts a module none of whose functions is
@@ -301,6 +303,7 @@ public theorem stage_ok {α : Type} {name : String} {result : Except String α} 
   split at ok <;> cases ok
   rfl
 
+/-- A `stage` call succeeds if and only if its inner computation succeeds. -/
 private theorem stage_eq_ok {α : Type} {name : String} {x : Except String α} {y : α} :
     stage name x = .ok y ↔ x = .ok y :=
   ⟨stage_ok, fun h => by simp [stage, h]⟩
@@ -311,50 +314,130 @@ theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Mod
     (compiled : compileFlatParts toolchain flatModule = .ok (allocated, object)) :
     toolchain.allocate (linearize flatModule) = .ok allocated ∧
       toolchain.emit allocated = .ok object := by
-  simp only [compileFlatParts, Bytes.bind_eq_ok, stage_eq_ok, pure, Except.pure, Except.ok.injEq,
-    Prod.mk.injEq] at compiled
-  obtain ⟨alloc, hAlloc, rest⟩ := compiled
-  obtain ⟨obj, hEmit, eqs⟩ := rest
-  rcases eqs with ⟨rfl, rfl⟩
-  exact ⟨hAlloc, hEmit⟩
+  unfold compileFlatParts at compiled
+  simp only [bind, Except.bind, pure, Except.pure] at compiled
+  split at compiled
+  · cases compiled
+  rename_i alloc hAlloc
+  split at compiled
+  · cases compiled
+  rename_i obj hEmit
+  cases compiled
+  exact ⟨stage_ok hAlloc, stage_ok hEmit⟩
+
+/-- `checkModule` succeeds only when both the type checker and borrow checker accept the module
+and returns the module unchanged. -/
+private theorem checkModule_ok {width : Width} {module checked : Module}
+    (h : checkModule width module = .ok checked) :
+    checked = module ∧
+      Check.module width module = .ok () ∧ Borrow.module width module = .ok () := by
+  unfold checkModule at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  exact ⟨rfl, ‹_›, ‹_›⟩
+
+/-- `corePasses` succeeds only when its output equals the inlined module. -/
+private theorem corePasses_ok {imports : List Decl} {module rewritten : Module}
+    (passed : corePasses imports module = .ok rewritten) :
+    rewritten = Inline.module imports module := by
+  unfold corePasses at passed
+  cases passed
+  rfl
+
+/-- `lowerModule` succeeds only when `Lower.lower` succeeds. -/
+private theorem lowerModule_ok {width : Width} {rewritten : Module} {flatModule : Flat.Module}
+    (lowered : lowerModule width rewritten = .ok flatModule) :
+    Lower.lower width rewritten = .ok flatModule :=
+  lowered
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
 public theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl}
     {module : Module} {parts : UnitParts toolchain}
     (compiled : compileUnitParts toolchain imports module = .ok parts) :
     PartsFacts toolchain imports module parts := by
-  simp only [compileUnitParts, Bytes.bind_eq_ok, stage_eq_ok, corePasses, lowerModule, pure,
-    Except.pure, Except.ok.injEq] at compiled
-  obtain ⟨instances, instancesOk, rest⟩ := compiled
-  obtain ⟨_, importsOk, rest⟩ := rest
-  obtain ⟨_, publishedOk, rest⟩ := rest
-  obtain ⟨_, publishedCallsOk, rest⟩ := rest
-  obtain ⟨_, checkedOk, rest⟩ := rest
-  obtain ⟨_, _, rest⟩ := rest
-  obtain ⟨rewritten, rewrittenIs, rest⟩ := rest
-  obtain ⟨_, recheck, rest⟩ := rest
-  obtain ⟨flatModule, loweredOk, rest⟩ := rest
-  obtain ⟨_, alignedOk, rest⟩ := rest
-  obtain ⟨flatRes, flatOk, partsIs⟩ := rest
+  unfold compileUnitParts at compiled
+  simp only [bind, Except.bind, pure, Except.pure] at compiled
+  split at compiled
+  · cases compiled
+  rename_i instances instancesOk
+  split at compiled
+  · cases compiled
+  rename_i importsOk
+  split at compiled
+  · cases compiled
+  rename_i publishedOk
+  split at compiled
+  · cases compiled
+  rename_i publishedCallsOk
+  split at compiled
+  · cases compiled
+  rename_i checked checkedOk
+  split at compiled
+  · cases compiled
+  split at compiled
+  · cases compiled
+  rename_i rewritten passedOk
+  split at compiled
+  · cases compiled
+  rename_i recheck
+  split at compiled
+  · cases compiled
+  rename_i flatModule loweredOk
+  split at compiled
+  · cases compiled
+  rename_i alignedOk
+  split at compiled
+  · cases compiled
+  rename_i flatRes flatOk
+  cases compiled
   rcases flatRes with ⟨allocated, object⟩
-  subst partsIs rewrittenIs
-  simp only [checkModule, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at checkedOk
-  obtain ⟨_, typesOk, restCheck⟩ := checkedOk
-  obtain ⟨_, borrowsOk, checkedIs⟩ := restCheck
-  subst checkedIs
-  unfold recheckModule at recheck
-  split at recheck <;> try cases recheck
+  have instancesOk' := stage_ok instancesOk
+  have checkedAll := checkModule_ok (stage_ok checkedOk)
+  have rewrittenIs : rewritten = Inline.module imports (concreteModule imports module) := by
+    rw [corePasses_ok (stage_ok passedOk), checkedAll.1]
+  have recheck' := stage_ok recheck
+  unfold recheckModule at recheck'
+  split at recheck' <;> try cases recheck'
   rename_i callsOk
   have alloc := compileFlatParts_allocate flatOk
   exact
-    { importsOk := ⟨instances, instancesOk, importsOk⟩, published := publishedOk,
-      publishedCalls := publishedCallsOk, checked := ⟨typesOk, borrowsOk⟩, rewritten := rfl,
+    { importsOk := ⟨instances, instancesOk', stage_ok importsOk⟩, published := stage_ok publishedOk,
+      publishedCalls := stage_ok publishedCallsOk, checked := checkedAll.2,
+      rewritten := rewrittenIs,
       recheckedCalls := fun _ h => by
-        rw [instancesOk] at h
+        rw [instancesOk'] at h
         cases h
         exact callsOk,
-      rechecked := recheck, lowered := ⟨flatModule, loweredOk, alignedOk, alloc.1⟩,
+      rechecked := recheck',
+      lowered := ⟨flatModule, lowerModule_ok (stage_ok loweredOk), stage_ok alignedOk, alloc.1⟩,
       emitted := alloc.2 }
+
+/-- Named witness unpacking `UnitFacts.parts`. This is data and proof-only evidence bundled
+together. -/
+public structure UnitPartsWitness (toolchain : Toolchain) (imports : List Decl) (module : Module)
+    (unit : CompiledUnit) where
+  /-- the compiled unit parts -/
+  parts : UnitParts toolchain
+  /-- `compileUnitParts` produced `parts` -/
+  partsOk : compileUnitParts toolchain imports module = .ok parts
+  /-- what `compileUnitParts` checked -/
+  facts : PartsFacts toolchain imports module parts
+  /-- the unit's object equals `parts.object` -/
+  object : unit.object = parts.object
+  /-- the unit's C imports equal `cImports parts.rewritten` -/
+  cImports : unit.cImports = cImports parts.rewritten
+  /-- the imported instance declarations -/
+  instances : List Decl
+  /-- `importedInstances` produced `instances` -/
+  instancesOk : importedInstances toolchain.width imports module.instances = .ok instances
+  /-- `declareFns` produced `unit.interface.exports` -/
+  declared :
+    declareFns toolchain { parts, imports, module } { exports := [], instances } module.fns =
+      .ok unit.interface.exports
 
 /-- What a compile of a module that gives a unit checked and gives. This is proof-only
 evidence. -/
@@ -375,15 +458,36 @@ public structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module
   /-- the object defines no global symbol the unit does not declare -/
   defines : checkDefines unit.object unit.interface.exports = .ok ()
 
+/-- `UnitFacts.parts` unpacks into a named `UnitPartsWitness`. -/
+public theorem UnitFacts.partsWitness {toolchain : Toolchain} {imports : List Decl}
+    {module : Module} {unit : CompiledUnit} (facts : UnitFacts toolchain imports module unit) :
+    Nonempty (UnitPartsWitness toolchain imports module unit) := by
+  obtain ⟨parts, hParts⟩ := facts.parts
+  obtain ⟨instances, hInst⟩ := hParts.2.2.2.2
+  exact
+    ⟨{ parts := parts, partsOk := hParts.1, facts := hParts.2.1, object := hParts.2.2.1,
+       cImports := hParts.2.2.2.1, instances := instances, instancesOk := hInst.1,
+       declared := hInst.2 }⟩
+
 /-- What a compile of a module that gives a unit checked, as `UnitFacts` lists it. -/
 public theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
     {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
     UnitFacts toolchain imports module unit := by
-  simp only [compileUnit, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
-  obtain ⟨parts, partsOk, rest⟩ := compiled
-  obtain ⟨instances, instancesOk, rest⟩ := rest
-  obtain ⟨exports, exportsOk, rest⟩ := rest
-  obtain ⟨_, definesOk, rfl⟩ := rest
+  unfold compileUnit at compiled
+  simp only [bind, Except.bind, pure, Except.pure] at compiled
+  split at compiled
+  · cases compiled
+  rename_i parts partsOk
+  split at compiled
+  · cases compiled
+  rename_i instances instancesOk
+  split at compiled
+  · cases compiled
+  rename_i exports exportsOk
+  split at compiled
+  · cases compiled
+  rename_i definesOk
+  cases compiled
   exact
     ⟨⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances, instancesOk, exportsOk⟩,
       definesOk⟩
@@ -425,10 +529,15 @@ public theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolc
   unfold compiledFn at compiled
   split at compiled <;> try cases compiled
   split at compiled <;> try cases compiled
-  simp only [Bytes.bind_eq_ok, stage_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
-  obtain ⟨_, hCalls, rest⟩ := compiled
-  obtain ⟨_, hLen, rfl⟩ := rest
-  exact ⟨rfl, ‹_›, ‹_›, rfl, hCalls, hLen⟩
+  simp only [bind, Except.bind, pure, Except.pure] at compiled
+  split at compiled
+  · cases compiled
+  rename_i hCalls
+  split at compiled
+  · cases compiled
+  rename_i hLen
+  cases compiled
+  exact ⟨rfl, ‹_›, ‹_›, rfl, stage_ok hCalls, stage_ok hLen⟩
 
 /-- The compiled form of a function is of that function, and its Core term is one of the module
 after the Core passes, of the function's name. -/
@@ -448,12 +557,10 @@ public theorem cImports_none {unit : CompiledUnit} {module : Module}
   exact List.map_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp empty fn member)
 
 /-- A C function a function of a module calls is one a unit that lists those of the module lists. -/
+-- readability-allow: binders (public API called from target program proofs)
 public theorem cImports_externs {unit : CompiledUnit} {module : Module}
-    (listed : unit.cImports = cImports module) :
-    ∀ {fn : Fn},
-      fn ∈ module.fns →
-        ∀ {sym : String}, sym ∈ (Lower.externSites fn.body).map (·.1) → sym ∈ unit.cImports := by
-  intro fn member sym extern
+    (listed : unit.cImports = cImports module) {fn : Fn} (member : fn ∈ module.fns) {sym : String}
+    (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports := by
   rw [listed]
   exact List.mem_flatMap.mpr ⟨fn, member, extern⟩
 

@@ -17,14 +17,24 @@ namespace Millipede.Link
 open Millipede.Lower
 open Millipede.TypeSound (Each PassedFits FinalsFit FinalFits MeaningFits Fits)
 
+/-- Inputs of a value-passed parameter for `paramView_plain`. This is data. -/
+private structure PlainParam where
+  /-- parameter class -/
+  cls : ParamClass
+  /-- parameter type -/
+  ty : Core.Ty
+  /-- Core argument value -/
+  v : Core.Val
+  /-- argument words -/
+  words : List Nat
+
 /-- A parameter passed by value that its words represent fits its type and passes no span. -/
-theorem paramView_plain {width : Core.Width} {mem : Memory} {cls : ParamClass} {ty : Core.Ty} :
-    ∀ {v : Core.Val} {words : List Nat},
-      ty.isByRef = false →
-        (cls = .none → ty = .unit) →
-        (paramView width mem cls ty v words).represents = true →
-        Fits ty v width ∧ (paramView width mem cls ty v words).span = none := by
-  intro v words plain unit represents
+private theorem paramView_plain {width : Core.Width} {mem : Memory} (p : PlainParam)
+    (plain : p.ty.isByRef = false) (unit : p.cls = .none → p.ty = .unit)
+    (represents : (paramView width mem p.cls p.ty p.v p.words).represents = true) :
+    Fits p.ty p.v width ∧ (paramView width mem p.cls p.ty p.v p.words).span = none := by
+  rcases p with ⟨cls, ty, v, words⟩
+  dsimp only at plain unit represents ⊢
   unfold paramView at represents ⊢
   split at represents
   · obtain rfl := unit rfl
@@ -37,6 +47,7 @@ theorem paramView_plain {width : Core.Width} {mem : Memory} {cls : ParamClass} {
   · simp [Core.Ty.isByRef] at plain
   · simp at represents
 
+/-- A parameter with class `ParamClass.none` has type `Core.Ty.unit`. -/
 private theorem paramClass_ofTy_none {width : Core.Width} {index : Nat} {ty : Core.Ty}
     (h : ParamClass.ofTy width index ty = .ok .none) : ty = .unit := by
   unfold ParamClass.ofTy at h
@@ -46,38 +57,57 @@ private theorem paramClass_ofTy_none {width : Core.Width} {index : Nat} {ty : Co
   all_goals (repeat' split at h)
   all_goals cases h
 
+/-- Tail state and induction hypothesis for `argsView_fits` step lemmas. This is a mix of data
+and proofs. -/
+private structure ArgsFitsStep (width : Core.Width) (mem : Memory) (headTy : Core.Ty) where
+  /-- parameter index of the head -/
+  index : Nat
+  /-- class assigned to the head parameter -/
+  cls : ParamClass
+  /-- classes assigned to the tail parameters -/
+  classes' : List ParamClass
+  /-- tail parameter types -/
+  tys : List Core.Ty
+  /-- head Core value -/
+  v : Core.Val
+  /-- tail Core values -/
+  vals : List Core.Val
+  /-- argument words starting at the head -/
+  words : List Nat
+  /-- `ParamClass.ofTy` gives `cls` for the head parameter -/
+  classOk : ParamClass.ofTy width index headTy = .ok cls
+  /-- the head parameter's view represents `v` -/
+  here : (paramView width mem cls headTy v (words.take cls.wordCount)).represents = true
+  /-- tail values fit their parameter types -/
+  restFit : Each (PassedFits · · width) tys vals
+  /-- tail finals encode at their spans -/
+  restWrites :
+    ∀ finals extra,
+      FinalsFit tys vals finals width →
+        ∃ writes,
+          finalWrites width tys
+                ((argsView width mem classes' tys vals (words.drop cls.wordCount)).spans ++ extra)
+                finals =
+              some writes ∧
+            ∀ write ∈ writes, write.bytes.length = write.span.len
+
 /-- Inductive step of `argsView_fits` for a reference parameter. -/
-private theorem argsView_fits_ref {width : Core.Width} {mem : Memory} :
-    ∀ {index : Nat} {exclusive : Bool} {target : Core.Ty} {cls : ParamClass}
-      {classes' : List ParamClass} {tys : List Core.Ty} {v : Core.Val} {vals : List Core.Val}
-      {words : List Nat},
-      ParamClass.ofTy width index (.ref exclusive target) = .ok cls →
-        (paramView width mem cls (.ref exclusive target) v (words.take cls.wordCount)).represents =
-          true →
-        Each (PassedFits · · width) tys vals →
-        (∀ finals extra,
-          FinalsFit tys vals finals width →
-            ∃ writes,
-              finalWrites width tys
-                    ((argsView width mem classes' tys vals (words.drop cls.wordCount)).spans ++
-                      extra)
-                    finals =
-                  some writes ∧
-                ∀ write ∈ writes, write.bytes.length = write.span.len) →
-        Each (PassedFits · · width) (.ref exclusive target :: tys) (v :: vals) ∧
-          ∀ finals extra,
-            FinalsFit (.ref exclusive target :: tys) (v :: vals) finals width →
-              ∃ writes,
-                finalWrites width (.ref exclusive target :: tys)
-                      (((paramView width mem cls (.ref exclusive target) v
-                              (words.take cls.wordCount)).span.toList ++
-                          (argsView width mem classes' tys vals
-                              (words.drop cls.wordCount)).spans) ++
-                        extra)
-                      finals =
-                    some writes ∧
-                  ∀ write ∈ writes, write.bytes.length = write.span.len := by
-  intro index exclusive target cls classes' tys v vals words classOk here restFit restWrites
+private theorem argsView_fits_ref {width : Core.Width} {mem : Memory} {exclusive : Bool}
+    {target : Core.Ty} (s : ArgsFitsStep width mem (.ref exclusive target)) :
+    Each (PassedFits · · width) (.ref exclusive target :: s.tys) (s.v :: s.vals) ∧
+      ∀ finals extra,
+        FinalsFit (.ref exclusive target :: s.tys) (s.v :: s.vals) finals width →
+          ∃ writes,
+            finalWrites width (.ref exclusive target :: s.tys)
+                  (((paramView width mem s.cls (.ref exclusive target) s.v
+                          (s.words.take s.cls.wordCount)).span.toList ++
+                      (argsView width mem s.classes' s.tys s.vals
+                          (s.words.drop s.cls.wordCount)).spans) ++
+                    extra)
+                  finals =
+                some writes ∧
+              ∀ write ∈ writes, write.bytes.length = write.span.len := by
+  rcases s with ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩
   have lengthOf :
     ∀ {t : Core.Ty} {x : Core.Val} {bytes : List UInt8},
       t.encode width x = some bytes → bytes.length = t.size width :=
@@ -97,8 +127,8 @@ private theorem argsView_fits_ref {width : Core.Width} {mem : Memory} :
     refine ⟨⟨by simp [PassedFits, Fits, enc], restFit⟩, fun finals extra fit => ?_⟩
     cases exclusive
     · simpa [finalWrites] using restWrites finals extra fit
-    · obtain ⟨final, finals', fitRest⟩ := fit
-      obtain ⟨rfl, fits, fitTail⟩ := fitRest
+    · obtain ⟨final, finals', hFit⟩ := fit
+      obtain ⟨rfl, fits, fitTail⟩ := hFit
       obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
       obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
       exact
@@ -107,38 +137,24 @@ private theorem argsView_fits_ref {width : Core.Width} {mem : Memory} :
           List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
 
 /-- Inductive step of `argsView_fits` for a slice parameter. -/
-private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} :
-    ∀ {index : Nat} {exclusive : Bool} {elem : Core.Ty} {cls : ParamClass}
-      {classes' : List ParamClass} {tys : List Core.Ty} {v : Core.Val} {vals : List Core.Val}
-      {words : List Nat},
-      ParamClass.ofTy width index (.slice exclusive elem) = .ok cls →
-        (∀ word ∈ words, word < 2 ^ width.bits) →
-        (paramView width mem cls (.slice exclusive elem) v (words.take cls.wordCount)).represents =
-          true →
-        Each (PassedFits · · width) tys vals →
-        (∀ finals extra,
-          FinalsFit tys vals finals width →
-            ∃ writes,
-              finalWrites width tys
-                    ((argsView width mem classes' tys vals (words.drop cls.wordCount)).spans ++
-                      extra)
-                    finals =
-                  some writes ∧
-                ∀ write ∈ writes, write.bytes.length = write.span.len) →
-        Each (PassedFits · · width) (.slice exclusive elem :: tys) (v :: vals) ∧
-          ∀ finals extra,
-            FinalsFit (.slice exclusive elem :: tys) (v :: vals) finals width →
-              ∃ writes,
-                finalWrites width (.slice exclusive elem :: tys)
-                      (((paramView width mem cls (.slice exclusive elem) v
-                              (words.take cls.wordCount)).span.toList ++
-                          (argsView width mem classes' tys vals
-                              (words.drop cls.wordCount)).spans) ++
-                        extra)
-                      finals =
-                    some writes ∧
-                  ∀ write ∈ writes, write.bytes.length = write.span.len := by
-  intro index exclusive elem cls classes' tys v vals words classOk small here restFit restWrites
+private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} {exclusive : Bool}
+    {elem : Core.Ty} (s : ArgsFitsStep width mem (.slice exclusive elem))
+    (small : ∀ word ∈ s.words, word < 2 ^ width.bits) :
+    Each (PassedFits · · width) (.slice exclusive elem :: s.tys) (s.v :: s.vals) ∧
+      ∀ finals extra,
+        FinalsFit (.slice exclusive elem :: s.tys) (s.v :: s.vals) finals width →
+          ∃ writes,
+            finalWrites width (.slice exclusive elem :: s.tys)
+                  (((paramView width mem s.cls (.slice exclusive elem) s.v
+                          (s.words.take s.cls.wordCount)).span.toList ++
+                      (argsView width mem s.classes' s.tys s.vals
+                          (s.words.drop s.cls.wordCount)).spans) ++
+                    extra)
+                  finals =
+                some writes ∧
+              ∀ write ∈ writes, write.bytes.length = write.span.len := by
+  rcases s with ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩
+  dsimp only at small
   have lengthOf :
     ∀ {t : Core.Ty} {x : Core.Val} {bytes : List UInt8},
       t.encode width x = some bytes → bytes.length = t.size width :=
@@ -163,13 +179,13 @@ private theorem argsView_fits_slice {width : Core.Width} {mem : Memory} :
       refine ⟨⟨⟨elems, rfl, lenSmall, by simp [Fits, enc]⟩, restFit⟩, fun finals extra fit => ?_⟩
       cases exclusive
       · simpa [finalWrites] using restWrites finals extra fit
-      · obtain ⟨final, finals', fitRest⟩ := fit
-        obtain ⟨rfl, finalInfo, fitTail⟩ := fitRest
+      · obtain ⟨final, finals', hFit⟩ := fit
+        obtain ⟨rfl, finalInfo, fitTail⟩ := hFit
         obtain ⟨_, same, fits⟩ := finalInfo
         cases same
         obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
-        obtain ⟨elems', rfl, restArr⟩ := TypeSound.fits_arr.mp fits
-        have length := restArr.1
+        obtain ⟨elems', rfl, hArr⟩ := TypeSound.fits_arr.mp fits
+        have length := hArr.1
         obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fitTail
         exact
           ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
@@ -205,7 +221,9 @@ theorem argsView_fits {width : Core.Width} {mem : Memory} :
   | cons ty tys ih =>
     obtain ⟨cls, classes', consOk⟩ := paramClasses_cons made
     have classOk := consOk.headOk
-    obtain ⟨restOk, rfl⟩ := consOk.tail
+    have restOk := consOk.tailOk
+    have hEq := consOk.eq
+    subst hEq
     rcases vals with _ | ⟨v, vals⟩
     · simp [argsView] at represents
     simp only [argsView, Bool.and_eq_true] at represents ⊢
@@ -213,11 +231,17 @@ theorem argsView_fits {width : Core.Width} {mem : Memory} :
     obtain ⟨restFit, restWrites⟩ :=
       ih restOk (fun word member => small word (List.mem_of_mem_drop member)) rest
     cases ty
-    case ref exclusive target => exact argsView_fits_ref classOk here restFit restWrites
-    case slice exclusive elem => exact argsView_fits_slice classOk small here restFit restWrites
+    case ref exclusive target =>
+      exact
+        argsView_fits_ref
+          ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩
+    case slice exclusive elem =>
+      exact
+        argsView_fits_slice
+          ⟨index, cls, classes', tys, v, vals, words, classOk, here, restFit, restWrites⟩ small
     all_goals
       obtain ⟨fits, noSpan⟩ :=
-        paramView_plain rfl
+        paramView_plain ⟨cls, _, v, words.take cls.wordCount⟩ rfl
           (fun isNone =>
             paramClass_ofTy_none
               (by

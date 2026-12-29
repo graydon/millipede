@@ -425,6 +425,8 @@ public structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index 
   /-- its term after the Core passes is the inliner's output from it -/
   core : fn.core = inlinedAt step.imports step.module.fns index src
 
+/-- Every element of `inlined imports fns` is `inlinedAt` applied to some function in `fns` at
+its index. -/
 private theorem inlined_mem {imports : List Decl} {fns : List Fn} {g : Fn}
     (mem : g ∈ inlined imports fns) : ∃ i f, fns[i]? = some f ∧ g = inlinedAt imports fns i f := by
   obtain ⟨i, h⟩ := List.getElem?_of_mem mem
@@ -439,9 +441,8 @@ public theorem at_ (setting : UnitSetting program step) (compiled : Compiled ste
   have declInfo :=
     compiled.stepFacts.declared index src found
       (setting.fnsConcrete src (List.mem_of_getElem? found))
-  obtain ⟨fn, own, rest⟩ := declInfo
-  obtain ⟨decl, fnOk, rest⟩ := rest
-  obtain ⟨exported, declOk, covers⟩ := rest
+  obtain ⟨fn, own, hDecl⟩ := declInfo
+  obtain ⟨decl, hFields⟩ := hDecl
   have rewrittenAt :
     parts.rewritten.fns[index]? = some (inlinedAt step.imports step.module.fns index src) := by
     simp [compiled.rewritten, inlined, List.getElem?_mapIdx, found]
@@ -449,8 +450,8 @@ public theorem at_ (setting : UnitSetting program step) (compiled : Compiled ste
     find?_key (compiled.distinct setting) (List.mem_of_getElem? rewrittenAt) (test :=
       (·.name == src.name)) fun other => by simp [inlinedAt]
   exact
-    ⟨⟨src, fn, own, decl, found, fnOk, exported, declOk, covers,
-        Option.some.inj ((Driver.compiledFn_facts fnOk).core.symm.trans core)⟩,
+    ⟨⟨src, fn, own, decl, found, hFields.1, hFields.2.1, hFields.2.2.1, hFields.2.2.2,
+        Option.some.inj ((Driver.compiledFn_facts hFields.1).core.symm.trans core)⟩,
       rfl⟩
 
 /-- Each function of a module after the Core passes has its signature in the setting. -/
@@ -458,12 +459,12 @@ theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled 
     ∀ g ∈ parts.rewritten.fns, program.sigs g.name = some g.sig := by
   intro g member
   rw [compiled.rewritten] at member
-  obtain ⟨_, src, rest⟩ := inlined_mem member
-  obtain ⟨srcFound, rfl⟩ := rest
-  obtain ⟨fnAt, rfl⟩ := compiled.at_ setting srcFound
+  obtain ⟨_, src, hSrc⟩ := inlined_mem member
+  obtain ⟨fnAt, rfl⟩ := compiled.at_ setting hSrc.1
   obtain ⟨named, signed, -⟩ := Driver.declare_name fnAt.declared
   have decls :=
     (setting.placed.decls fnAt.decl (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))).1
+  rw [hSrc.2]
   rwa [fnAt.covers.name, fnAt.covers.sig, named, signed, fnAt.core] at decls
 
 /-- The calls of the function at a position of a module, after the Core passes, pass
@@ -488,10 +489,9 @@ public theorem recheck (setting : UnitSetting program step) (compiled : Compiled
   have concrete : ∀ g ∈ parts.rewritten.fns, g.params.isEmpty = true := by
     intro g mem
     rw [compiled.rewritten] at mem
-    obtain ⟨_, src, rest⟩ := inlined_mem mem
-    obtain ⟨srcFound, eq⟩ := rest
-    rw [eq]
-    exact setting.fnsConcrete src (List.mem_of_getElem? srcFound)
+    obtain ⟨_, src, hSrc⟩ := inlined_mem mem
+    rw [hSrc.2]
+    exact setting.fnsConcrete src (List.mem_of_getElem? hSrc.1)
   have coreAt : parts.rewritten.fns[index]? = some fnAt.fn.core := by
     simp [compiled.rewritten, inlined, List.getElem?_mapIdx, fnAt.found, fnAt.core]
   simpa [CompileStep.known] using Driver.checkFnsCalls_at concrete calls index fnAt.fn.core coreAt
@@ -616,7 +616,54 @@ private structure FnCodeStage (program : ProgramCode L) (step : CompileStep)
   /-- the data block fits the frame -/
   dataFits : flatFn.dataBytes ≤ (L.frameOf fnAt.fn.allocated).dataBytes
 
-/-- Extract the lowered, backend-compiled, and placed code stage for one function of a module. -/
+/-- Named witness unpacking `UnitPlaced.code` for one allocated function. This is data and
+proof-only evidence bundled together. -/
+private structure PlacedCodeOut (program : ProgramCode L) (allocated : Lin.Fn (Lin.Loc L.Reg)) where
+  /-- the symbol's placed address -/
+  addr : Nat
+  /-- the selected machine instructions -/
+  instrs : List L.Instr
+  /-- the assembled code -/
+  asm : Backend.AsmOut
+  /-- the patched code bytes -/
+  bytes : List UInt8
+  /-- `program.symbolAddr` resolves `allocated.name` to `addr` -/
+  addrOk : program.symbolAddr allocated.name = some addr
+  /-- no C entry sits at `addr` -/
+  noCEntry : L.cCall program.env addr = none
+  /-- `select` produces `instrs` -/
+  selected : L.kit.select allocated = .ok instrs
+  /-- `assemble` produces `asm` -/
+  assembled : L.assemble instrs = .ok asm
+  /-- `addr` is code-aligned -/
+  aligned : addr % L.codeAlign = 0
+  /-- `patch` produces `bytes` -/
+  patched : L.patch (program.placementAt addr) asm = some bytes
+  /-- the code piece sits in `program.code` -/
+  piece : ⟨addr, bytes⟩ ∈ program.code
+
+/-- `UnitPlaced.code` unpacks into a named `PlacedCodeOut` record. -/
+private theorem unpack_placedCode {allocated : Lin.Fn (Lin.Loc L.Reg)}
+    (h :
+      ∃ addr,
+        program.symbolAddr allocated.name = some addr ∧
+          L.cCall program.env addr = none ∧
+          ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
+            L.kit.select allocated = .ok instrs ∧
+              L.assemble instrs = .ok asm ∧
+              addr % L.codeAlign = 0 ∧
+              L.patch (program.placementAt addr) asm = some bytes ∧ ⟨addr, bytes⟩ ∈ program.code) :
+    Nonempty (PlacedCodeOut program allocated) := by
+  obtain ⟨addr, hAddr⟩ := h
+  obtain ⟨instrs, asm, hAsm⟩ := hAddr.2.2
+  obtain ⟨bytes, hBytes⟩ := hAsm
+  exact
+    ⟨{ addr := addr, instrs := instrs, asm := asm, bytes := bytes, addrOk := hAddr.1,
+       noCEntry := hAddr.2.1, selected := hBytes.1, assembled := hBytes.2.1,
+       aligned := hBytes.2.2.1, patched := hBytes.2.2.2.1, piece := hBytes.2.2.2.2 }⟩
+
+/-- A concrete function of a compiled module has a lowered, backend-compiled, and placed
+`FnCodeStage`. -/
 private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
     (compiled : Compiled step parts) {index : Nat} (fnAt : Compiled.At step parts index)
     (coreMem : fnAt.fn.core ∈ parts.rewritten.fns) :
@@ -625,19 +672,17 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
   have coreName : fnAt.fn.core.name = fnAt.src.name := by
     rw [fnAt.core]
     rfl
-  obtain ⟨flatModule, lowered, restLow⟩ := compiled.stepFacts.facts.lowered
-  obtain ⟨aligned, allocatedOk⟩ := restLow
-  obtain ⟨_, _, restRun⟩ := Backend.run_ok allocatedOk
-  obtain ⟨length, run⟩ := restRun
+  obtain ⟨flatModule, lowered, hLow⟩ := compiled.stepFacts.facts.lowered
+  obtain ⟨_, _, hRun⟩ := Backend.run_ok hLow.2
   have allocatedMem := List.mem_of_find?_eq_some facts.allocated
   have allocatedName : fnAt.fn.allocated.name = fnAt.src.name := by
     simpa using List.find?_some facts.allocated
   obtain ⟨pos, allocatedAt⟩ := List.getElem?_of_mem allocatedMem
   have lt : pos < flatModule.fns.length := by
     have h := (List.getElem?_eq_some_iff.mp allocatedAt).1
-    simpa [length, linearize] using h
+    simpa [hRun.1, linearize] using h
   obtain ⟨allocated, allocatedAt', runOk⟩ :=
-    run pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
+    hRun.2 pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
   obtain rfl : fnAt.fn.allocated = allocated :=
     Option.some.inj (allocatedAt.symm.trans allocatedAt')
   obtain ⟨g, gMem, gLowered⟩ := Linker.mapM_ok_result (lower_fns lowered) _ (List.getElem_mem lt)
@@ -646,25 +691,22 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
       (by
         rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runOk).1]
         rfl)
-  obtain ⟨addr, addrOk, restPlaced⟩ :=
-    setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem
-  obtain ⟨noCEntry, restPlaced⟩ := restPlaced
-  obtain ⟨instrs, asm, restPlaced⟩ := restPlaced
-  obtain ⟨bytes, selected, restPlaced⟩ := restPlaced
-  obtain ⟨assembled, aligned', restPlaced⟩ := restPlaced
-  obtain ⟨patched, piece⟩ := restPlaced
-  have placed : program.symbolAddr fnAt.src.name = some addr := by
+  obtain ⟨pc⟩ :=
+    unpack_placedCode (setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem)
+  have placed : program.symbolAddr fnAt.src.name = some pc.addr := by
     rw [← allocatedName]
-    exact addrOk
+    exact pc.addrOk
   exact
     ⟨{  flatFn := flatModule.fns[pos]
-        addr := addr
+        addr := pc.addr
         placed := placed
-        noCEntry := noCEntry
+        noCEntry := pc.noCEntry
         lowered := gLowered
-        compiled := ⟨runOk, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩
+        compiled :=
+          ⟨runOk, pc.instrs, pc.asm, pc.bytes, pc.selected, pc.assembled, pc.aligned, pc.patched,
+            pc.piece⟩
         dataAligned := fun sp spAligned =>
-          dataAddrAt_aligned _ spAligned (checkDataAlign_mem aligned _ (List.getElem_mem lt))
+          dataAddrAt_aligned _ spAligned (checkDataAlign_mem hLow.1 _ (List.getElem_mem lt))
         dataFits := Nat.le_of_eq (runFn_keeps runOk).2.symm }⟩
 
 /-- Every call site in `fnAt.fn.core.body` agrees with the program's signature table. -/
@@ -678,46 +720,56 @@ private theorem fnBuild_callSigs (setting : UnitSetting program step)
       member
   simp only [List.append_nil] at sigs
   rcases sigs with own | ⟨d, imported⟩
-  · obtain ⟨g, early, rest⟩ := lookup_fns own
-    obtain ⟨named, signed⟩ := rest
+  · obtain ⟨g, early, hLookup⟩ := lookup_fns own
     have hsig := compiled.rewritten_sig setting g (List.mem_of_mem_take early)
-    rw [named, signed] at hsig
+    rw [hLookup.1, hLookup.2] at hsig
     exact hsig
-  · have found := imported.found
-    have signed := imported.plain.1
-    have hname : d.name = sym := by simpa using List.find?_some found
+  · have hname : d.name = sym := by simpa using List.find?_some imported.found
     have hsig :=
-      (setting.placed.decls d (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
-    rw [hname, signed] at hsig
+      (setting.placed.decls d
+          (List.mem_append_right _ (List.mem_of_find?_eq_some imported.found))).1
+    rw [hname, imported.sigEq] at hsig
     exact hsig
 
+/-- Context for checking that one compiled function's stack need fits its declared stack. This is
+data and proof-only evidence bundled together. -/
+private structure FnStackCtx (program : ProgramCode L) (step : CompileStep)
+    (parts : UnitParts L.toolchain) (index : Nat) (fnAt : Compiled.At step parts index) where
+  /-- the unit setting -/
+  setting : UnitSetting program step
+  /-- the compiled module facts -/
+  compiled : Compiled step parts
+  /-- `fnAt.fn.core` belongs to `parts.rewritten.fns` -/
+  coreMem : fnAt.fn.core ∈ parts.rewritten.fns
+  /-- the function's placed address -/
+  addr : Nat
+  /-- the program assigns the function its declared stack -/
+  stackEq : program.symbolStack fnAt.src.name = fnAt.decl.stack
+
 /-- The stack needed by `fnAt.fn.allocated` fits inside the symbol's declared stack. -/
-private theorem fnBuild_stack (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
-    (compiled : Compiled step parts) {index : Nat} (fnAt : Compiled.At step parts index) :
-    fnAt.fn.core ∈ parts.rewritten.fns →
-      ∀ addr,
-        program.symbolStack fnAt.src.name = fnAt.decl.stack →
-          L.stackNeed (program.placementAt addr) fnAt.fn.allocated ≤
-            program.symbolStack fnAt.src.name := by
-  intro coreMem addr stackEq
+private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index : Nat}
+    {fnAt : Compiled.At step parts index} (ctx : FnStackCtx program step parts index fnAt) :
+    L.stackNeed (program.placementAt ctx.addr) fnAt.fn.allocated ≤
+      program.symbolStack fnAt.src.name := by
   have facts := Driver.compiledFn_facts fnAt.compiled
   refine
     Nat.le_trans
       (Nat.le_of_eq
-        ((stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated).trans
+        ((stackNeed_callSyms L (program.placementAt ctx.addr) fnAt.fn.allocated).trans
           (Eq.trans ?_ (declare_stack fnAt.declared).symm)))
-      (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq stackEq.symm))
+      (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq ctx.stackEq.symm))
   refine congrArg (_ + ·) (congrArg (List.foldr max 0) (List.map_congr_left fun sym member => ?_))
   rcases
-    (checkCodeCalls_linux facts.calls sym member).imp (compiled.core_callees setting fnAt sym)
-      (Driver.cImports_externs compiled.stepFacts.cImports coreMem) with
+    (checkCodeCalls_linux facts.calls sym member).imp
+      (ctx.compiled.core_callees ctx.setting fnAt sym)
+      (Driver.cImports_externs ctx.compiled.stepFacts.cImports ctx.coreMem) with
     defined | extern
-  · obtain ⟨d, found⟩ := setting.known_of (defined.imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
+  · obtain ⟨d, found⟩ := ctx.setting.known_of (defined.imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
     rw [found]
-    exact (setting.known_decl found).2.1
+    exact (ctx.setting.known_decl found).2.1
   · cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
-    | some d => simpa [found] using (setting.known_decl found).2.1
-    | none => simpa [found] using setting.cStack sym extern
+    | some d => simpa [found] using (ctx.setting.known_decl found).2.1
+    | none => simpa [found] using ctx.setting.cStack sym extern
 
 /-- Every call in `sourceCalls` of a function in the module targets an earlier function or a
 non-generic known declaration. -/
@@ -739,9 +791,9 @@ private theorem fnBuild_sourceCalls (setting : UnitSetting program step)
   · exact compiled.core_callees setting fnAt sym called
   · exact setting.src_callees compiled fnAt.found sym called
   · rcases visible_cases (List.mem_filter.mp isCallee).1 with ⟨d, im, pub⟩ | ⟨_, before, found⟩
-    · obtain ⟨o, m, rest⟩ :=
+    · obtain ⟨o, m, hPub⟩ :=
         checkPublishedCalls_mem compiled.stepFacts.facts.publishedCalls d im g pub sym called
-      exact Or.inr ⟨o, List.mem_append_left _ m, rest⟩
+      exact Or.inr ⟨o, List.mem_append_left _ m, hPub⟩
     · exact
         (setting.src_callees compiled found sym called).imp_left fun h =>
           List.map_subset _ (List.take_subset_take_left _ (by omega)) h
@@ -819,7 +871,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
         dataAligned := stage.dataAligned
         dataFits := stage.dataFits
         callSigs := fnBuild_callSigs setting compiled fnAt
-        stack := fnBuild_stack setting compiled fnAt coreMem stage.addr declFacts.2.1
+        stack := fnBuild_stack ⟨setting, compiled, coreMem, stage.addr, declFacts.2.1⟩
         declared := hDeclared
         codeLength := hCodeLen
         cost := fun n h =>

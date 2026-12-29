@@ -156,13 +156,24 @@ public theorem writeFinals_regions {width : Core.Width} :
       | exact writeFinals_regions h
       | cases h
 
+/-- Inputs for `placeResult` whose output regions are preserved. This is data. -/
+private structure PlaceResultArgs (width : Core.Width) where
+  /-- callee signature -/
+  sig : Core.Sig
+  /-- calling convention -/
+  conv : Convention
+  /-- call argument words -/
+  words : List Nat
+  /-- memory after writing finals -/
+  written : Memory
+  /-- Core result value -/
+  result : Core.Val
+
 /-- Placing the result keeps the regions. -/
-public theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Convention} :
-    ∀ {words : List Nat} {written : Memory} {result : Core.Val}
-      {placed : List (BitVec width.bits) × Memory},
-      placeResult width sig conv words written result = some placed →
-        placed.2.regions = written.regions := by
-  intro words written result placed h
+private theorem placeResult_regions {width : Core.Width} (p : PlaceResultArgs width)
+    {placed : List (BitVec width.bits) × Memory}
+    (h : placeResult width p.sig p.conv p.words p.written p.result = some placed) :
+    placed.2.regions = p.written.regions := by
   unfold placeResult at h
   split at h
   · cases h
@@ -184,68 +195,94 @@ private structure CanonicalCallData where
   /-- the Core call result -/
   result : Core.CallResult
 
+/-- Inputs of a canonical call lookup. This is data. -/
+private structure CanonicalCallQuery (width : Core.Width) where
+  /-- Core function environment -/
+  core : Core.Env
+  /-- declared signatures table -/
+  sigs : String → Option Core.Sig
+  /-- called symbol name -/
+  sym : String
+  /-- starting world -/
+  world : World
+  /-- argument bitvectors -/
+  args : List (BitVec width.bits)
+  /-- starting memory -/
+  mem : Memory
+
 /-- What a call of the canonical environment gives is the outcome of a Core result of a
 represented call whose world extends the call's. -/
-private theorem canonicalCalls_some {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} :
-    ∀ {sym : String} {world : World} {args : List (BitVec width.bits)} {mem : Memory}
-      {outcome : CallOutcome width.bits},
-      canonicalCalls width core sigs sym world args mem = some outcome →
-        ∃ data : CanonicalCallData,
-          world <+: data.result.world ∧
-            canonicalOutcome width data.sig data.conv (args.map BitVec.toNat) mem
-                (callView width data.sig data.conv data.vals (args.map BitVec.toNat) mem).spans
-                data.result =
-              some outcome := by
-  intro sym world args mem outcome call
+private theorem canonicalCalls_some {width : Core.Width} (q : CanonicalCallQuery width)
+    {outcome : CallOutcome width.bits}
+    (call : canonicalCalls width q.core q.sigs q.sym q.world q.args q.mem = some outcome) :
+    ∃ data : CanonicalCallData,
+      q.world <+: data.result.world ∧
+        canonicalOutcome width data.sig data.conv (q.args.map BitVec.toNat) q.mem
+            (callView width data.sig data.conv data.vals (q.args.map BitVec.toNat) q.mem).spans
+            data.result =
+          some outcome := by
   simp only [canonicalCalls, bind, Option.bind_eq_some_iff, Except.toOption] at call
-  obtain ⟨sig, -, rest⟩ := call
-  obtain ⟨conv, -, rest⟩ := rest
-  obtain ⟨vals, -, rest⟩ := rest
-  split at rest
-  · cases rest
-  · simp only [Option.bind_eq_some_iff] at rest
-    obtain ⟨result, -, rest⟩ := rest
-    split at rest
-    · cases rest
+  obtain ⟨sig, -, hConv⟩ := call
+  obtain ⟨conv, -, hVals⟩ := hConv
+  obtain ⟨vals, -, hCheck⟩ := hVals
+  split at hCheck
+  · cases hCheck
+  · simp only [Option.bind_eq_some_iff] at hCheck
+    obtain ⟨result, -, hOut⟩ := hCheck
+    split at hOut
+    · cases hOut
     · rename_i extending
-      refine ⟨⟨sig, conv, vals, result⟩, ?_, rest⟩
+      refine ⟨⟨sig, conv, vals, result⟩, ?_, hOut⟩
       simpa [List.isPrefixOf_iff_prefix] using extending
+
+/-- Inputs to `canonicalOutcome` whose world and regions are determined. This is data. -/
+private structure CanonicalOutcomeArgs where
+  /-- callee signature -/
+  sig : Core.Sig
+  /-- calling convention -/
+  conv : Convention
+  /-- argument words -/
+  words : List Nat
+  /-- starting memory -/
+  mem : Memory
+  /-- argument spans -/
+  spans : List Span
+  /-- Core call result -/
+  result : Core.CallResult
 
 /-- The outcome a Core result determines has the result's world and the regions of the memory
 the call starts from. -/
-theorem canonicalOutcome_facts {width : Core.Width} {sig : Core.Sig} {conv : Convention} :
-    ∀ {words : List Nat} {mem : Memory} {spans : List Span} {result : Core.CallResult}
-      {outcome : CallOutcome width.bits},
-      canonicalOutcome width sig conv words mem spans result = some outcome →
-        outcome.world = result.world ∧ outcome.mem.regions = mem.regions := by
-  intro words mem spans result outcome h
+private theorem canonicalOutcome_facts {width : Core.Width} (a : CanonicalOutcomeArgs)
+    {outcome : CallOutcome width.bits}
+    (h : canonicalOutcome width a.sig a.conv a.words a.mem a.spans a.result = some outcome) :
+    outcome.world = a.result.world ∧ outcome.mem.regions = a.mem.regions := by
   simp only [canonicalOutcome, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-  obtain ⟨written, writtenOk, rest⟩ := h
-  obtain ⟨placed, placedOk, rfl⟩ := rest
-  exact ⟨rfl, (placeResult_regions placedOk).trans (writeFinals_regions writtenOk)⟩
+  obtain ⟨written, writtenOk, hPlaced⟩ := h
+  obtain ⟨placed, placedOk, rfl⟩ := hPlaced
+  exact
+    ⟨rfl,
+      (placeResult_regions ⟨a.sig, a.conv, a.words, written, a.result.result⟩ placedOk).trans
+        (writeFinals_regions writtenOk)⟩
 
 /-- A call of the canonical environment keeps the regions of the memory it starts from. -/
+-- readability-allow: binders (public theorem consumed by Target/X64/WindowsProgram.lean, Target/A64/MacosProofs.lean, and Link/Realise.lean)
 public theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} :
-    ∀ {sym : String} {world : World} {args : List (BitVec width.bits)} {mem : Memory}
-      {outcome : CallOutcome width.bits},
-      canonicalCalls width core sigs sym world args mem = some outcome →
-        outcome.mem.regions = mem.regions := by
-  intro sym world args mem outcome call
-  obtain ⟨data, -, h⟩ := canonicalCalls_some call
-  exact (canonicalOutcome_facts h).2
+    {sigs : String → Option Core.Sig} {sym : String} {world : World}
+    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
+    (call : canonicalCalls width core sigs sym world args mem = some outcome) :
+    outcome.mem.regions = mem.regions := by
+  obtain ⟨data, -, h⟩ := canonicalCalls_some ⟨core, sigs, sym, world, args, mem⟩ call
+  exact (canonicalOutcome_facts ⟨data.sig, data.conv, _, mem, _, data.result⟩ h).2
 
 /-- A call of the canonical environment extends the world it starts from. -/
+-- readability-allow: binders (public theorem consumed by Target/X64/WindowsProgram.lean, Target/A64/MacosProofs.lean, and Link/Realise.lean)
 public theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} :
-    ∀ {sym : String} {world : World} {args : List (BitVec width.bits)} {mem : Memory}
-      {outcome : CallOutcome width.bits},
-      canonicalCalls width core sigs sym world args mem = some outcome →
-        world <+: outcome.world := by
-  intro sym world args mem outcome call
-  obtain ⟨data, extending, h⟩ := canonicalCalls_some call
-  rw [(canonicalOutcome_facts h).1]
+    {sigs : String → Option Core.Sig} {sym : String} {world : World}
+    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
+    (call : canonicalCalls width core sigs sym world args mem = some outcome) :
+    world <+: outcome.world := by
+  obtain ⟨data, extending, h⟩ := canonicalCalls_some ⟨core, sigs, sym, world, args, mem⟩ call
+  rw [(canonicalOutcome_facts ⟨data.sig, data.conv, _, mem, _, data.result⟩ h).1]
   exact extending
 
 /-! ## Reading back what a call represents -/
@@ -284,16 +321,26 @@ theorem natToBytes_mod :
       rw [split, Nat.mod_mul_right_div_self]
       exact natToBytes_mod count (value / 256)
 
+/-- Inputs of `decodeParam` for a represented parameter. This is data. -/
+private structure DecodeParamInput where
+  /-- parameter class -/
+  cls : ParamClass
+  /-- parameter Core type -/
+  ty : Core.Ty
+  /-- Core value represented -/
+  value : Core.Val
+  /-- argument words -/
+  words : List Nat
+
 /-- The words of a parameter that represent a Core value read back as that value. Reading back
 takes the type's size, which the layout's round trip shows is the length of its encoding, and a
 word class must give that size, as `Convention.ofSig` gives it. -/
-theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : ParamClass}
-    {ty : Core.Ty} :
-    ∀ {value : Core.Val} {words : List Nat},
-      (∀ bytes, cls = .word bytes → bytes = ty.size width) →
-        (paramView width mem cls ty value words).represents = true →
-        decodeParam width mem cls ty words = some value := by
-  intro value words classSize represents
+private theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} (p : DecodeParamInput)
+    (classSize : ∀ bytes, p.cls = .word bytes → bytes = p.ty.size width)
+    (represents : (paramView width mem p.cls p.ty p.value p.words).represents = true) :
+    decodeParam width mem p.cls p.ty p.words = some p.value := by
+  rcases p with ⟨cls, ty, value, words⟩
+  dsimp only at classSize represents ⊢
   unfold paramView at represents
   split at represents
   · simp only [beq_iff_eq] at represents
@@ -356,7 +403,13 @@ public theorem decodeArgs_of_represents {width : Core.Width} {mem : Memory} :
   | cls :: classes, ty :: tys, value :: vals, words, sizes, represents => by
     simp only [argsView, Bool.and_eq_true] at represents
     have here :=
-      decodeParam_of_represents (fun bytes same => sizes bytes ty (by simp [same])) represents.1
+      decodeParam_of_represents ⟨cls, ty, value, words.take cls.wordCount⟩
+        (fun bytes same =>
+          sizes bytes ty
+            (by
+              dsimp only at same
+              simp [same]))
+        represents.1
     have rest :=
       decodeArgs_of_represents
         (fun bytes ty member => sizes bytes ty (List.mem_cons_of_mem _ member)) represents.2
