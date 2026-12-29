@@ -29,6 +29,7 @@ parties that conform to their projections.
 namespace Millipede.Trace
 
 @[expose] public section
+
 /-- The direction of a message between the two parties. This is proof-only data. -/
 inductive Dir where
   /-- from the client to the server -/
@@ -45,6 +46,7 @@ structure Msg (α : Type) where
   /-- the letter the message carries -/
   payload : α
   deriving DecidableEq
+
 end
 
 /-- What an event of one party does with a letter: sends it to the other party or receives it from
@@ -64,13 +66,15 @@ public inductive Role where
 
 /-- The message that a send or a receipt of `role` is: the server sends to the client and receives
 from it, and the client the other way round. -/
-@[expose] public def Role.msg {α : Type} : Role → Port α → Msg α
+@[expose]
+public def Role.msg {α : Type} : Role → Port α → Msg α
   | .server, .send letter => ⟨.toClient, letter⟩
   | .server, .recv letter => ⟨.toServer, letter⟩
   | .client, .send letter => ⟨.toServer, letter⟩
   | .client, .recv letter => ⟨.toClient, letter⟩
 
 @[expose] public section
+
 /-- A letter of a byte stream: a byte, the end of the input a party reads, or the close of the
 output it writes. A party sees the end of its input wherever its peer closes or fails, so a
 protocol accepts `eof` wherever the party reads, and says by `close` where a party may hang up. -/
@@ -82,15 +86,18 @@ inductive Chunk where
   /-- the close of the output -/
   | close
   deriving DecidableEq
+
 end
 
 /-- The letter is a byte rather than an end of the stream. -/
-@[expose] public def Chunk.isByte : Chunk → Bool
+@[expose]
+public def Chunk.isByte : Chunk → Bool
   | .byte _ => true
   | _ => false
 
 /-- The messages of a view that go the way `dir` says. -/
-@[expose] public def along {α : Type} (dir : Dir) (view : List (Msg α)) : List (Msg α) :=
+@[expose]
+public def along {α : Type} (dir : Dir) (view : List (Msg α)) : List (Msg α) :=
   view.filter (·.dir == dir)
 
 /-- The channel delivers each direction in order: the messages to the server in the server's view,
@@ -116,8 +123,9 @@ public theorem option_map_ite {α β : Type} {c : Prop} [Decidable c] (f : α �
     (if c then a else b).map f = if c then a.map f else b.map f := by split <;> rfl
 
 /-- Pushing a bind of options into the branches of an `if`. -/
-public theorem option_bind_ite {α β : Type} {c : Prop} [Decidable c] (a b : Option α) (f : α → Option β) :
-    (if c then a else b).bind f = if c then a.bind f else b.bind f := by split <;> rfl
+public theorem option_bind_ite {α β : Type} {c : Prop} [Decidable c] (a b : Option α)
+    (f : α → Option β) : (if c then a else b).bind f = if c then a.bind f else b.bind f := by
+  split <;> rfl
 
 /-- Two views that differ only after a common first message deliver in order when the rest do. -/
 theorem InOrder.tail {α : Type} {m : Msg α} {server client : List (Msg α)}
@@ -144,18 +152,22 @@ variable {α : Type}
 /-- The protocol of `role`: the global monitor read through `port`, which gives the sends and
 receipts each event of a party stands for, or `none` for an event that is no part of the
 protocol. -/
-@[expose] public def project (global : Monitor σ (Msg α)) (port : Event → Option (List (Port α))) (role : Role) :
-    Monitor σ :=
+@[expose]
+public def project (global : Monitor σ (Msg α)) (port : Event → Option (List (Port α)))
+    (role : Role) : Monitor σ :=
   global.comap fun e => (port e).map (List.map role.msg)
 
 /-- The conversation as the trace `t` of `role` shows it: the messages its events stand for, in its
 order. -/
-@[expose] public def view (port : Event → Option (List (Port α))) (role : Role) (t : List Event) : List (Msg α) :=
+@[expose]
+public def view (port : Event → Option (List (Port α))) (role : Role) (t : List Event) :
+    List (Msg α) :=
   (t.filterMap fun e => (port e).map (List.map role.msg)).flatten
 
 /-- In each state the global monitor lets one party speak: two data letters it accepts in one
 state go the same way. -/
-@[expose] public def OneSpeaker (global : Monitor σ (Msg α)) (data : α → Bool) : Prop :=
+@[expose]
+public def OneSpeaker (global : Monitor σ (Msg α)) (data : α → Bool) : Prop :=
   ∀ state (a b : Msg α) (next next' : σ),
     data a.payload →
       data b.payload →
@@ -164,7 +176,8 @@ state go the same way. -/
 /-- After a letter that is not data the global monitor accepts no data: such a letter leads to a
 state where `ended` holds, and from such a state every letter the monitor accepts leads to another
 and is not data. This is proof-only. -/
-public structure EndsFinal (global : Monitor σ (Msg α)) (data : α → Bool) (ended : σ → Prop) : Prop where
+public structure EndsFinal (global : Monitor σ (Msg α)) (data : α → Bool) (ended : σ → Prop) :
+    Prop where
   /-- a letter that is not data ends the conversation -/
   enters :
     ∀ state (m : Msg α) next, data m.payload = false → global.step state m = some next → ended next
@@ -174,7 +187,8 @@ public structure EndsFinal (global : Monitor σ (Msg α)) (data : α → Bool) (
       ended state → global.step state m = some next → ended next ∧ data m.payload = false
 
 /-- The data of a view: its messages whose letters are data. -/
-@[expose] public def dataOf (data : α → Bool) (view : List (Msg α)) : List (Msg α) :=
+@[expose]
+public def dataOf (data : α → Bool) (view : List (Msg α)) : List (Msg α) :=
   view.filter fun m => data m.payload
 
 @[simp]
@@ -204,7 +218,8 @@ public structure Views (global : Monitor σ (Msg α)) (data : α → Bool) (stat
 /-- Where only one party may speak, two views that deliver in order are one a prefix of the other.
 Both first messages are accepted in the same state, so they go the same way, and the channel makes
 the receiver's message the sender's; so the views agree message by message until one ends. -/
-public theorem comparable {global : Monitor σ (Msg α)} {data : α → Bool} (one : global.OneSpeaker data) :
+public theorem comparable {global : Monitor σ (Msg α)} {data : α → Bool}
+    (one : global.OneSpeaker data) :
     ∀ {state : σ} {server client : List (Msg α)},
       Views global data state server client → server <+: client ∨ client <+: server
   | _, [], _, _ => .inl (List.nil_prefix)
@@ -288,8 +303,8 @@ theorem run_dataOf {global : Monitor σ (Msg α)} {data : α → Bool} {ended : 
       · simp [isData, run_cons, found, run_dataOf ends runs]
 
 /-- What a conforming trace of `role` shows, the global monitor runs from its start. -/
-public theorem run_view {global : Monitor σ (Msg α)} {port : Event → Option (List (Port α))} {role : Role}
-    {t : List Event} (conforms : (global.project port role).Accepts t) :
+public theorem run_view {global : Monitor σ (Msg α)} {port : Event → Option (List (Port α))}
+    {role : Role} {t : List Event} (conforms : (global.project port role).Accepts t) :
     (global.run global.start (view port role t)).isSome := by
   obtain ⟨final, runs⟩ := conforms
   unfold project at runs
@@ -300,6 +315,7 @@ and accepts no data after an end, the traces of a server and a client that confo
 projections, over a channel that delivers each direction's data in order, merge into a transcript
 of their data that the global monitor accepts. Each view's data is accepted, by `run_view` and
 `run_dataOf`, and `coupled` merges them. -/
+-- readability-allow: binders (public theorem consumed by Millipede/Examples/Ssh/Session.lean)
 public theorem project_coupled {global : Monitor σ (Msg α)} {port : Event → Option (List (Port α))}
     {data : α → Bool} {ended : σ → Prop} (one : global.OneSpeaker data)
     (ends : global.EndsFinal data ended) {server client : List Event}

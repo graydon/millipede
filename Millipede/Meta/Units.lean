@@ -30,11 +30,13 @@ public structure Measure (D : Type) where
   perBase : Nat
 
 @[expose] public section
+
 /-- A quantity of the unit `u`, a word whose value counts units `u`. -/
 structure Q {D : Type} (u : Measure D) where
   /-- the number of units -/
   val : UInt64
   deriving DecidableEq
+
 end
 
 /-- A quantity is laid out as the structure of its word, whatever its unit, as `deriving Data`
@@ -53,7 +55,8 @@ public theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
 `v`, rounded down and wrapped to a word. `mp def` recognises a call of this function, refuses
 units of different dimensions or scales that do not divide, and adds the obligation that a product
 fits in a word, so a checked body never wraps. -/
-@[expose] public def Q.conv {D : Type} {u v : Measure D} (q : Q u) : Q v :=
+@[expose]
+public def Q.conv {D : Type} {u v : Measure D} (q : Q u) : Q v :=
   ⟨(q.val.toNat * u.perBase / v.perBase).toUInt64⟩
 
 end Millipede

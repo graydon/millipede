@@ -58,9 +58,9 @@ public meta partial def sigLabelTreeToExpr : Core.SigLabelTree → Expr
   | .leaf l => mkApp (mkConst ``Core.SigLabelTree.leaf) (toExpr l)
   | .node l fs =>
     let ty := mkConst ``Core.SigLabelTree
-    let listExpr := (fs.map sigLabelTreeToExpr).foldr
-      (fun e acc => mkApp3 (mkConst ``List.cons [0]) ty e acc)
-      (mkApp (mkConst ``List.nil [0]) ty)
+    let listExpr :=
+      (fs.map sigLabelTreeToExpr).foldr (fun e acc => mkApp3 (mkConst ``List.cons [0]) ty e acc)
+        (mkApp (mkConst ``List.nil [0]) ty)
     mkApp2 (mkConst ``Core.SigLabelTree.node) (toExpr l) listExpr
 
 instance : ToExpr Core.SigLabelTree where
@@ -531,11 +531,20 @@ where
   /-- The two places when `args` is a double exclusive borrow with at least one non-static place
   and no other borrows or exclusive slices. -/
   borrow2Places (es : List Ex) : Option (Pl × Pl) :=
-    let hasMutSlice := es.any fun | .slice true .. => true | _ => false
-    let hasShared := es.any fun | .borrow false _ => true | _ => false
+    let hasMutSlice :=
+      es.any fun
+        | .slice true .. => true
+        | _ => false
+    let hasShared :=
+      es.any fun
+        | .borrow false _ => true
+        | _ => false
     if hasMutSlice || hasShared then none
     else
-      match es.filterMap fun | .borrow true p => some p | _ => none with
+      match
+        es.filterMap fun
+          | .borrow true p => some p
+          | _ => none with
       | [p1, p2] => if !(staticPl p1 && staticPl p2) then some (p1, p2) else none
       | _ => none
   /-- Whether an argument is computed by an expression other than a borrow. -/

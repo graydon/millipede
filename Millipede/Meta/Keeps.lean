@@ -41,39 +41,60 @@ open Lean Elab Command Term Meta
 
 /-- Build `have` triples and `grind` parameters for pure callees in `keepsTactic`. -/
 def pureCalleeKeepsSpecs (info : FnDecl) (callees : List Name) :
-    TermElabM (Array (TSyntax `tactic) × Array Ident × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
+    TermElabM
+      (Array (TSyntax `tactic) × Array Ident × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) :=
+  do
   let env ← getEnv
   let mut (haves, specs, grindArgs) := (#[], #[], #[])
   for c in callees.eraseDups do
     let some d := findFn? env c | continue
-    if d.effectful then continue
+    if d.effectful then
+      continue
     let ys := numberedIdents "__mp_y" d.params.length
     let gs := d.genericIdents
-    let gBinders ← d.generic.toArray.mapM fun (g, param) => do
-      let ty ← if param matches .size _ then `(Nat) else `(Type)
-      `(Lean.Parser.Term.funBinder| ($(mkIdent g) : $ty))
-    let binders ← (ys.zip d.params.toArray).mapM fun (y, (_, ty)) => do
-      if d.generic.isEmpty then `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
-      else `(Lean.Parser.Term.funBinder| $y:ident)
+    let gBinders ←
+      d.generic.toArray.mapM fun (g, param) => do
+          let ty ←
+            if param matches .size _ then
+              `(Nat)
+            else
+              `(Type)
+          `(Lean.Parser.Term.funBinder| ($(mkIdent g) : $ty))
+    let binders ←
+      (ys.zip d.params.toArray).mapM fun (y, (_, ty)) => do
+          if d.generic.isEmpty then
+            `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
+          else
+            `(Lean.Parser.Term.funBinder| $y:ident)
     let binders := gBinders ++ binders
     let app ← `(@$(mkCIdent c) $gs* $ys*)
-    let keeps? ← if env.contains (c ++ `keeps) then
+    let keeps? ←
+      if env.contains (c ++ `keeps) then
         let keeps := mkCIdent (c ++ `keeps)
         grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
         pure (some (← `(@$keeps $gs* $ys*)))
-      else pure none
-    let contract := info.effectful && d.generic.isEmpty && env.contains (c ++ `spec) &&
-      env.contains (c ++ `pre_of_isSome)
-    let proof ← match contract, keeps? with
+      else
+        pure none
+    let contract :=
+      info.effectful && d.generic.isEmpty && env.contains (c ++ `spec) &&
+        env.contains (c ++ `pre_of_isSome)
+    let proof ←
+      match contract, keeps? with
       | true, _ =>
         let holds ← keeps?.getDM `(fun _ _ => trivial)
-        `(Millipede.Guard.triple_of_spec ($(mkCIdent (c ++ `spec)) $ys*)
-          ($(mkCIdent (c ++ `pre_of_isSome)) $ys*) $holds)
-      | false, some keeps => `(Millipede.Guard.triple_of_post $keeps)
-      | false, none => `(Millipede.Guard.triple_true (x := $app))
+        `(Millipede.Guard.triple_of_spec
+              ⟨$(mkCIdent (c ++ `spec)) $ys*, $(mkCIdent (c ++ `pre_of_isSome)) $ys*⟩ $holds)
+      | false, some keeps =>
+        `(Millipede.Guard.triple_of_post $keeps)
+      | false, none =>
+        `(Millipede.Guard.triple_true (x := $app))
     let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
-    let value ← if ys.isEmpty then pure proof else `(fun $binders* => $proof)
-    haves := haves.push (← `(tactic| have $h := $value))
+    let value ←
+      if ys.isEmpty then
+        pure proof
+      else
+        `(fun $binders* => $proof)
+    haves := haves.push (← `(tactic| have $h :=$value))
     specs := specs.push h
   return (haves, specs, grindArgs)
 
@@ -178,11 +199,11 @@ def keepsFromSpecTactic (info : FnDecl) : TermElabM (TSyntax `tactic) := do
   let (post, postH) := (mkCIdent (info.name ++ `Post), mkIdent `__mp_post)
   let xs := info.paramIdents
   let spec ← appIdents (mkCIdent (info.name ++ `spec)) (#[ctx, meets, world] ++ xs ++ #[admits])
-  `(tactic| (
-    intro $ctx $meets $world $xs* $admits $pre $r $hr
-    obtain ⟨_, _, $postH⟩ := Millipede.Triple.post_of_eq_some $r $spec (fun _ => $pre) $hr
-    dsimp only [$post:ident] at $postH:ident
-    exact ($postH).2))
+  `(tactic|
+      ( intro $ctx $meets $world $xs* $admits $pre $r $hr
+        obtain ⟨_, _, $postH⟩ := Millipede.Triple.post_of_eq_some $r $spec (fun _ => $pre) $hr
+        dsimp only [$post:ident] at $postH:ident
+        exact ($postH).2))
 
 /-- Prove `f.keeps` of a function that publishes it, after `mp def` has checked its body, or say
 why it is not proved. A function lent a place whose type holds guarded data but has no guard of its

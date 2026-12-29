@@ -47,7 +47,8 @@ public structure Origin (names : Names) (kind : String) : Prop where intro ::
 
 /-- `Loop.run range limit init body`, with the loop's names and its invariant `inv` over the counter
 values done, those left, and the value of a `return` paired with the carried state. -/
-@[expose] public def runWith {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+@[expose]
+public def runWith {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) (_names : Names)
     (_inv : List α → List α → Option ρ × β → Prop) : Option (Option ρ × β) :=
   run range limit init body
@@ -59,6 +60,7 @@ iteration, and an iteration must lead from the invariant to the invariant after 
 invariant at the end of the range when it leaves the loop. The proof restates the loop as
 `forIn` and applies `Spec.forIn_list`. -/
 @[spec]
+-- readability-allow: binders (vcgen @[spec] loop rule; flat binders required for vcgen unification and subgoals)
 public theorem runWith_spec {α ρ β : Type} [Counter α] {range : Range α} {limit : Nat} {init : β}
     {body : α → β → Option (Step ρ β)} {names : Names} {inv : List α → List α → Option ρ × β → Prop}
     {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
@@ -98,7 +100,8 @@ public theorem runWith_spec {α ρ β : Type} [Counter α] {range : Range α} {l
 
 /-- `Loop.run range limit init body` with an automatically synthesized invariant `inv` attached
 for `vcgen` on a loop without an `invariant` clause. -/
-@[expose] public def runAuto {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+@[expose]
+public def runAuto {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) (_inv : List α → List α → Option ρ × β → Prop) :
     Option (Option ρ × β) :=
   run range limit init body
@@ -107,9 +110,10 @@ open Std.WP Lean.Order in
 /-- **A loop without an `invariant` clause meets any postcondition that its synthesized invariant
 `inv` gives at its exit.** -/
 @[spec]
+-- readability-allow: binders (vcgen @[spec] loop rule; flat binders required for vcgen unification and subgoals)
 public theorem runAuto_spec {α ρ β : Type} [Counter α] {range : Range α} {limit : Nat} {init : β}
-    {body : α → β → Option (Step ρ β)} {inv : List α → List α → Option ρ × β → Prop}
-    {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
+    {body : α → β → Option (Step ρ β)} {inv : List α → List α → Option ρ × β → Prop} {pre : Prop}
+    {post : Option ρ × β → Prop} {epost : Unit → Prop}
     (limitOk : pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
     (entry : pre → inv [] range.toList (none, init))
     (step :
@@ -163,6 +167,7 @@ open Std.WP Lean.Order in
 /-- **A named branch meets a postcondition that its code meets once the branch is taken.** The
 premise opens with the label `Taken name`, which `mp_vcgen` reads to name the goals of the
 branch. -/
+-- readability-allow: binders (vcgen branch rule; flat binders required for vcgen unification)
 public theorem arm_spec {α : Type} {name : String} {x : Option α} {pre : Prop} {post : α → Prop}
     {epost : Unit → Prop} (h : Taken name → pre → wp x post epost) :
     pre ⊑ wp (arm name x) post epost := fun hpre => h ⟨⟩ hpre

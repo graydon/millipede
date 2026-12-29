@@ -49,26 +49,42 @@ open Lean Meta
 
 /-- `set_option trace.mp.translate true` reports the normal form of each body, or why it has no
 typed term. -/
-initialize registerTraceClass `mp.translate
+initialize
+  registerTraceClass `mp.translate
 
 /-- The constant `n` of the typed terms, with no universe levels. -/
-def tc (n : Name) : Expr := .const n []
+def tc (n : Name) : Expr :=
+  .const n []
 
 /-- `Typed.Code`. -/
-def codeTy : Expr := tc ``Typed.Code
+def codeTy : Expr :=
+  tc ``Typed.Code
 
-def listNil (ty : Expr) : Expr := mkApp (.const ``List.nil [Level.one]) ty
-def listCons (ty x xs : Expr) : Expr := mkApp3 (.const ``List.cons [Level.one]) ty x xs
-def codeNil : Expr := listNil codeTy
-def codeList (cs : List Expr) : Expr := cs.foldr (listCons codeTy) codeNil
-def scalarCode (s : Core.Scalar) : Expr := mkApp (tc ``Core.Scalar.code) (toExpr s)
-def winCode (lo hi : Expr) : Expr := mkApp2 (tc ``Typed.Code.window) lo hi
+def listNil (ty : Expr) : Expr :=
+  mkApp (.const ``List.nil [Level.one]) ty
+
+def listCons (ty x xs : Expr) : Expr :=
+  mkApp3 (.const ``List.cons [Level.one]) ty x xs
+
+def codeNil : Expr :=
+  listNil codeTy
+
+def codeList (cs : List Expr) : Expr :=
+  cs.foldr (listCons codeTy) codeNil
+
+def scalarCode (s : Core.Scalar) : Expr :=
+  mkApp (tc ``Core.Scalar.code) (toExpr s)
+
+def winCode (lo hi : Expr) : Expr :=
+  mkApp2 (tc ``Typed.Code.window) lo hi
 
 /-- `Eq.refl true`, a proof that a Boolean test the kernel evaluates holds. -/
-def reflTrue : MetaM Expr := mkEqRefl (toExpr true)
+def reflTrue : MetaM Expr :=
+  mkEqRefl (toExpr true)
 
 /-- The Lean type of a code. -/
-def leanOf (c : Expr) : MetaM Expr := whnfD (mkApp (tc ``Typed.Code.lean) c)
+def leanOf (c : Expr) : MetaM Expr :=
+  whnfD (mkApp (tc ``Typed.Code.lean) c)
 
 /-- The local of the size that the placeholder `n` stands for, and the hypothesis that it is below
 `2^32`, when `n` is a placeholder of a generic body. -/
@@ -102,7 +118,8 @@ partial def codeOf : MTy → MetaM Expr
       throwError "`{head.decl}` is not a structure"
     discard <| fields.mapM (codeOf ·.2)
     mkData (← head.typeIn)
-  | .enum head _ => do mkData (← head.typeIn)
+  | .enum head _ => do
+    mkData (← head.typeIn)
   | .result errTy okTy => do
     mkData (mkApp2 (tc ``Millipede.Result) (← leanOf (← codeOf errTy)) (← leanOf (← codeOf okTy)))
   | .slice _ elem => return mkApp (tc ``Typed.Code.slice) (← codeOf elem)
@@ -110,8 +127,7 @@ partial def codeOf : MTy → MetaM Expr
   | _ =>
     throwError "a typed term covers only scalars, `()`, arrays, structures, enums, slices \
       and readers"
-where
-  mkData (t : Expr) : MetaM Expr := do
+where mkData (t : Expr) : MetaM Expr := do
     return mkApp2 (tc ``Typed.Code.mk) t (← synthInstance (mkApp (tc ``Millipede.Data) t))
 
 /-- The `Typed.Param` of a parameter of type `ty` of a callee, as a caller passes it: the code of
@@ -127,7 +143,9 @@ def paramOf (ty : MTy) (window? : Option Expr := none) : MetaM Expr :=
 /-- A premise of `f.DenoteEq`: the agreement of the callee `fn`, at the instance `inst?` when it
 is generic. This is data. -/
 structure Premise where
+  /-- Lean declaration name of the callee -/
   fn : Name
+  /-- concrete generic instantiation arguments, or `none` for monomorphic callees -/
   inst? : Option InstanceCall := none
   deriving Inhabited
 
@@ -140,12 +158,16 @@ def paramsOf (fn : Name) (windows : List Expr := []) (inst? : Option InstanceCal
   unless decl.generic.isEmpty || inst?.isSome do
     throwError "a typed term calls a generic function only at an instance"
   let args := (inst?.map (·.args.toArray)).getD #[]
-  let (ps, _) ← decl.params.foldlM (init := (#[], windows)) fun (ps, ws) (_, ty) => do
-    let ty := ty.instArgs args
-    match ty, ws with
-    | .ref _ (.window _), w :: ws => return (ps.push (← paramOf ty w, ty), ws)
-    | .ref _ (.window _), [] => throwError "a reader passed without its window"
-    | _, _ => return (ps.push (← paramOf ty, ty), ws)
+  let (ps, _) ←
+    decl.params.foldlM (init := (#[], windows)) fun (ps, ws) (_, ty) => do
+        let ty := ty.instArgs args
+        match ty, ws with
+        | .ref _ (.window _), w :: ws =>
+          return (ps.push (← paramOf ty w, ty), ws)
+        | .ref _ (.window _), [] =>
+          throwError "a reader passed without its window"
+        | _, _ =>
+          return (ps.push (← paramOf ty, ty), ws)
   return ps.toList
 
 /-- The constructor of the structure type `t`, at its arguments. -/
@@ -174,17 +196,21 @@ where it does not elaborate to a term without `sorry` or metavariables. -/
 def elabAt (stx : Term) (expected : Expr) : MetaM Expr := do
   let saved := (← getThe Lean.Core.State).messages
   modifyThe Lean.Core.State fun st => { st with messages := {} }
-  let e ← (Elab.Term.withoutErrToSorry do
-    instantiateMVars (← Elab.Term.elabTermAndSynthesize stx expected) : Elab.Term.TermElabM _).run'
+  let e ←
+    (Elab.Term.withoutErrToSorry do
+            instantiateMVars (← Elab.Term.elabTermAndSynthesize stx expected) :
+          Elab.Term.TermElabM _).run'
   let failed := (← getThe Lean.Core.State).messages.hasErrors
   modifyThe Lean.Core.State fun st => { st with messages := saved }
-  if failed || e.hasSorry || e.hasMVar then throwError "a typed term could not elaborate {stx}"
+  if failed || e.hasSorry || e.hasMVar then
+    throwError "a typed term could not elaborate {stx}"
   return e
 
 /-- The type `Σ x₁, Σ x₂, … Unit` of the values `xs`, each of whose types may name those before. -/
 def sigmaOf : List Expr → MetaM Expr
   | [] => pure (mkConst ``Unit)
-  | x :: rest => do mkAppM ``Sigma #[← mkLambdaFVars #[x] (← sigmaOf rest)]
+  | x :: rest => do
+    mkAppM ``Sigma #[← mkLambdaFVars #[x] (← sigmaOf rest)]
 
 /-- The value `⟨v₁, ⟨v₂, … ()⟩⟩` of the type `ty` that `sigmaOf` gives. -/
 partial def sigmaMk (ty : Expr) : List Expr → MetaM Expr
@@ -207,26 +233,36 @@ partial def tupleOf (t : Expr) : Nat → MetaM (List Expr)
 def tupleMk : List Expr → MetaM Expr
   | [] => pure (mkConst ``Unit.unit)
   | [c] => pure c
-  | c :: cs => do mkAppM ``Prod.mk #[c, ← tupleMk cs]
+  | c :: cs => do
+    mkAppM ``Prod.mk #[c, ← tupleMk cs]
 
 /-- The constant `n` of the function `decl`, at the arguments of the instance `inst?` when it is
 generic: each implicit binder of a parameter takes its argument, the type or the number, and each
 instance binder the instance found. -/
 def instApp (decl : FnDecl) (n : Name) (inst? : Option InstanceCall) : MetaM Expr := do
   let some call := inst? | return mkConst n
-  let vals ← (decl.generic.zip call.args).mapM fun ((name, _), arg) => do
-    match arg with
-    | .type ty => return (name, ← leanOf (← codeOf ty))
-    | .size k => return (name, ← natOf k)
+  let vals ←
+    (decl.generic.zip call.args).mapM fun ((name, _), arg) => do
+        match arg with
+        | .type ty =>
+          return (name, ← leanOf (← codeOf ty))
+        | .size k =>
+          return (name, ← natOf k)
   let mut e := mkConst n
   let mut ty ← inferType e
   for _ in [0:2 * vals.length] do
     let .forallE name d b bi := ty | break
-    if bi.isExplicit then break
-    let v ← if bi.isInstImplicit then synthInstance d
-      else match vals.lookup name with
-        | some v => pure v
-        | none => throwError "`{n}` binds `{name}`, which is not a parameter of `{decl.name}`"
+    if bi.isExplicit then
+      break
+    let v ←
+      if bi.isInstImplicit then
+        synthInstance d
+      else
+        match vals.lookup name with
+        | some v =>
+          pure v
+        | none =>
+          throwError "`{n}` binds `{name}`, which is not a parameter of `{decl.name}`"
     e := mkApp e v
     ty := b.instantiate1 v
   return e
@@ -234,10 +270,15 @@ def instApp (decl : FnDecl) (n : Name) (inst? : Option InstanceCall) : MetaM Exp
 /-- The proof that each of the parameters `params` passed by value has a type Core passes by value:
 by evaluation, or, when they name the parameters of a generic body, from what its types fit. -/
 def wfProof (generic : Bool) (params : Expr) : MetaM Expr := do
-  unless generic do return ← reflTrue
+  unless generic do
+    return ← reflTrue
   let ty ← mkEq (mkApp (tc ``Typed.Param.wf) params) (tc ``Bool.true)
-  elabAt (← `(by simp_all [Millipede.Typed.Param.wf, Millipede.Typed.Param.byValueOk,
-    Millipede.Typed.Code.ty, Millipede.Core.Ty.isByRef])) ty
+  elabAt
+      (←
+        `(by
+            simp_all [Millipede.Typed.Param.wf, Millipede.Typed.Param.byValueOk,
+              Millipede.Typed.Code.ty, Millipede.Core.Ty.isByRef]))
+      ty
 
 /-- Whether a callee's types name its arguments, so that a body calls it through a view of
 conversions, `Typed.Fun.via`: it takes an exclusive slice, whose final value has the slice's
@@ -255,36 +296,37 @@ final windows back to the caller's bounds. -/
 def viewPost (xs parts : Array Expr) (world readF y rY outT : Expr) (params : List Expr)
     (finals : List ((Name × MTy) × Nat)) : MetaM (Expr × Expr) :=
   withLocalDeclD `r rY fun r =>
-  withLocalDeclD `w (tc ``World) fun w => do
-    let readR ← mkLambdaFVars #[y, r, w]
-      (mkApp ((← mkLambdaFVars (xs.push world) readF).beta (parts.push w)) r)
-    let comps ← tupleOf r (finals.length + 1)
-    let rec convert : List (Expr × Option ((Name × MTy) × Nat)) → Array Expr → MetaM Expr
-      | [], acc => do
-        mkAppOptM ``Pure.pure #[mkConst ``Option [0], none, outT, ← tupleMk acc.toList]
-      | (c, some ((_, .slice true _), i)) :: rest, acc => do
-        let s ← mkAppOptM ``Millipede.Slice.ofVector #[none, some parts[i]!, some c]
-        convert rest (acc.push s)
-      | (c, some ((_, .ref _ (.window _)), i)) :: rest, acc => do
-        let wTy ← leanOf (← whnfD (mkApp (tc ``Typed.Param.code) params[i]!))
-        recastStep c wTy fun w => convert rest (acc.push w)
-      | (c, _) :: rest, acc => convert rest (acc.push c)
-    let post ← mkLambdaFVars #[y, r] (← convert (comps.zip (none :: finals.map some)) #[])
-    return (readR, post)
+    withLocalDeclD `w (tc ``World) fun w => do
+      let readR ←
+        mkLambdaFVars #[y, r, w]
+            (mkApp ((← mkLambdaFVars (xs.push world) readF).beta (parts.push w)) r)
+      let comps ← tupleOf r (finals.length + 1)
+      let rec convert : List (Expr × Option ((Name × MTy) × Nat)) → Array Expr → MetaM Expr
+        | [], acc => do
+          mkAppOptM ``Pure.pure #[mkConst ``Option [0], none, outT, ← tupleMk acc.toList]
+        | (c, some ((_, .slice true _), i)) :: rest, acc => do
+          let s ← mkAppOptM ``Millipede.Slice.ofVector #[none, some parts[i]!, some c]
+          convert rest (acc.push s)
+        | (c, some ((_, .ref _ (.window _)), i)) :: rest, acc => do
+          let wTy ← leanOf (← whnfD (mkApp (tc ``Typed.Param.code) params[i]!))
+          recastStep c wTy fun w => convert rest (acc.push w)
+        | (c, _) :: rest, acc => convert rest (acc.push c)
+      let post ← mkLambdaFVars #[y, r] (← convert (comps.zip (none :: finals.map some)) #[])
+      return (readR, post)
 
 /-- Build `pre` for `viewCallee`, recasting lent windows to the callee's bounds and packing
 arguments into `Sigma`. -/
 def viewPre (cs yTy kTy : Expr) (xs : Array Expr) (params : List (Name × MTy)) : MetaM Expr :=
   withLocalDeclD `xs (mkApp (tc ``Typed.Store) cs) fun st =>
-  withLocalDeclD `k kTy fun k => do
-    let given := (← partsOf ``Prod.fst ``Prod.snd st params.length).zip (params.map (·.2))
-    let rec recast : List (Expr × MTy) → Array Expr → MetaM Expr
-      | [], acc => return mkApp k (← sigmaMk yTy acc.toList)
-      | (v, .ref _ (.window _)) :: rest, acc => do
-        let wTy := (← mkLambdaFVars xs[:acc.size] (← inferType xs[acc.size]!)).beta acc
-        recastStep v wTy fun w => recast rest (acc.push w)
-      | (v, _) :: rest, acc => recast rest (acc.push v)
-    mkLambdaFVars #[st, k] (← recast given #[])
+    withLocalDeclD `k kTy fun k => do
+      let given := (← partsOf ``Prod.fst ``Prod.snd st params.length).zip (params.map (·.2))
+      let rec recast : List (Expr × MTy) → Array Expr → MetaM Expr
+        | [], acc => return mkApp k (← sigmaMk yTy acc.toList)
+        | (v, .ref _ (.window _)) :: rest, acc => do
+          let wTy := (← mkLambdaFVars xs[:acc.size] (← inferType xs[acc.size]!)).beta acc
+          recastStep v wTy fun w => recast rest (acc.push w)
+        | (v, _) :: rest, acc => recast rest (acc.push v)
+      mkLambdaFVars #[st, k] (← recast given #[])
 
 /-- The `Typed.Callee` of `decl` seen through a view of conversions, and the proof of the view's
 agreement as a function of a meaning `m` and of `decl.Agrees m`: the arguments convert to the
@@ -305,56 +347,81 @@ def viewCallee (decl : FnDecl) (windows : List Expr) (inst? : Option InstanceCal
   let n := decl.params.length
   let finals := decl.params.zipIdx.filter fun ((_, ty), _) => ty matches .ref true _ | .slice true _
   withLocalDeclD `m (tc ``Core.FnMeaning) fun m => do
-    let agreesTy := mkApp (← instApp decl (decl.name ++ `Agrees) inst?) m
-    withLocalDeclD `h agreesTy fun h => do
-      forallBoundedTelescope (← whnfD agreesTy) (some (n + 2)) fun zs concl => do
-        let (xs, world, hs) := (zs[:n].toArray, zs[n]!, zs[n + 1]!)
-        let some (_, lhs, rhs) := concl.eq?
-          | throwError "the agreement of `{decl.name}` is not an equation"
-        let vals := lhs.appFn!.appArg!
-        let #[rTy, _, readF, nf] := rhs.getAppArgs | throwError "the agreement of `{decl.name}`"
-        let yTy ← sigmaOf xs.toList
-        withLocalDeclD `y yTy fun y => do
-          let parts := (← partsOf ``Sigma.fst ``Sigma.snd y n).toArray
-          let atY (e : Expr) : MetaM Expr := return (← mkLambdaFVars xs e).beta parts
-          let call ← mkLambdaFVars #[y] (← atY nf)
-          let enc ← mkLambdaFVars #[y] (← atY vals)
-          let rY ← atY rTy
-          let rFam ← mkLambdaFVars #[y] rY
-          let (readR, post) ← viewPost xs parts world readF y rY outT params finals
-          let hcall ← withLocalDeclD `w (tc ``World) fun w => do
-            let hsTy := (← mkLambdaFVars (xs.push world) (← inferType hs)).beta (parts.push w)
-            withLocalDeclD `hs hsTy fun hs' =>
-              mkLambdaFVars #[y, w, hs'] (mkAppN h (parts ++ #[w, hs']))
-          let kTy ← mkArrow yTy (← mkAppM ``Option #[outT])
-          let pre ← viewPre cs yTy kTy xs decl.params
-          let hpreTy ← withLocalDeclD `xs (mkApp (tc ``Typed.Store) cs) fun st =>
-            withLocalDeclD `k kTy fun k => withLocalDeclD `o outT fun o => do
-              let ex ← withLocalDeclD `y yTy fun y => do
-                let eq1 ← mkEq (mkApp enc y) (← mkAppM ``Typed.Store.cells #[st])
-                mkLambdaFVars #[y] (mkAnd eq1 (← mkEq (mkApp k y) (← mkSome outT o)))
-              mkForallFVars #[st, k, o] (← mkArrow (← mkEq (mkApp2 pre st k) (← mkSome outT o))
-                (← mkAppM ``Exists #[ex]))
-          let hpre ← elabAt (← `(by
-            intro xs k o h
-            (repeat obtain ⟨_, h⟩ := Millipede.Window.recastK_eq_some h)
-            exact ⟨_, rfl, h⟩)) hpreTy
-          let hpostTy ← withLocalDeclD `y yTy fun y => withLocalDeclD `r (rFam.beta #[y]) fun r =>
-            withLocalDeclD `o outT fun o => withLocalDeclD `w (tc ``World) fun w => do
-              mkForallFVars #[y, r, o, w] (← mkArrow (← mkEq (mkApp2 post y r) (← mkSome outT o))
-                (← mkEq (mkApp2 read o w) (mkApp3 readR y r w)))
-          let hpost ← elabAt (← `(by
-            intro y r o w h
-            (repeat obtain ⟨_, h⟩ := Millipede.Window.recastK_eq_some h)
-            cases h; rfl)) hpostTy
-          let fn ← mkAppM ``Typed.Fun.via #[pre, call, post]
-          let sym := (inst?.map (·.request.symbol)).getD decl.sym
-          let callee := mkApp5 (tc ``Typed.Callee.mk) paramsE result fn (mkStrLit sym)
-            (← wfProof (inst?.any (!·.request.closed)) paramsE)
-          let agree ← mkLambdaFVars #[m, h]
-            (← mkAppM `Millipede.Typed.Fun.via_agree
-              #[pre, call, post, enc, readR, hcall, hpre, hpost])
-          return (callee, agree)
+      let agreesTy := mkApp (← instApp decl (decl.name ++ `Agrees) inst?) m
+      withLocalDeclD `h agreesTy fun h => do
+          forallBoundedTelescope (← whnfD agreesTy) (some (n + 2)) fun zs concl => do
+              let (xs, world, hs) := (zs[:n].toArray, zs[n]!, zs[n + 1]!)
+              let some (_, lhs, rhs) := concl.eq?
+                | throwError "the agreement of `{decl.name}` is not an equation"
+              let vals := lhs.appFn!.appArg!
+              let #[rTy, _, readF, nf] :=
+                rhs.getAppArgs | throwError "the agreement of `{decl.name}`"
+              let yTy ← sigmaOf xs.toList
+              withLocalDeclD `y yTy fun y => do
+                  let parts := (← partsOf ``Sigma.fst ``Sigma.snd y n).toArray
+                  let atY (e : Expr) : MetaM Expr := return (← mkLambdaFVars xs e).beta parts
+                  let call ← mkLambdaFVars #[y] (← atY nf)
+                  let enc ← mkLambdaFVars #[y] (← atY vals)
+                  let rY ← atY rTy
+                  let rFam ← mkLambdaFVars #[y] rY
+                  let (readR, post) ← viewPost xs parts world readF y rY outT params finals
+                  let hcall ←
+                    withLocalDeclD `w (tc ``World) fun w => do
+                        let hsTy :=
+                          (← mkLambdaFVars (xs.push world) (← inferType hs)).beta (parts.push w)
+                        withLocalDeclD `hs hsTy fun hs' =>
+                            mkLambdaFVars #[y, w, hs'] (mkAppN h (parts ++ #[w, hs']))
+                  let kTy ← mkArrow yTy (← mkAppM ``Option #[outT])
+                  let pre ← viewPre cs yTy kTy xs decl.params
+                  let hpreTy ←
+                    withLocalDeclD `xs (mkApp (tc ``Typed.Store) cs) fun st =>
+                        withLocalDeclD `k kTy fun k =>
+                          withLocalDeclD `o outT fun o => do
+                            let ex ←
+                              withLocalDeclD `y yTy fun y => do
+                                  let eq1 ← mkEq (mkApp enc y) (← mkAppM ``Typed.Store.cells #[st])
+                                  mkLambdaFVars #[y]
+                                      (mkAnd eq1 (← mkEq (mkApp k y) (← mkSome outT o)))
+                            mkForallFVars #[st, k, o]
+                                (←
+                                  mkArrow (← mkEq (mkApp2 pre st k) (← mkSome outT o))
+                                      (← mkAppM ``Exists #[ex]))
+                  let hpre ←
+                    elabAt
+                        (←
+                          `(by
+                              intro xs k o h
+                              (repeat obtain ⟨_, h⟩ := Millipede.Window.recastK_eq_some h)
+                              exact ⟨_, rfl, h⟩))
+                        hpreTy
+                  let hpostTy ←
+                    withLocalDeclD `y yTy fun y =>
+                        withLocalDeclD `r (rFam.beta #[y]) fun r =>
+                          withLocalDeclD `o outT fun o =>
+                            withLocalDeclD `w (tc ``World) fun w => do
+                              mkForallFVars #[y, r, o, w]
+                                  (←
+                                    mkArrow (← mkEq (mkApp2 post y r) (← mkSome outT o))
+                                        (← mkEq (mkApp2 read o w) (mkApp3 readR y r w)))
+                  let hpost ←
+                    elabAt
+                        (←
+                          `(by
+                              intro y r o w h
+                              (repeat obtain ⟨_, h⟩ := Millipede.Window.recastK_eq_some h)
+                              cases h; rfl))
+                        hpostTy
+                  let fn ← mkAppM ``Typed.Fun.via #[pre, call, post]
+                  let sym := (inst?.map (·.request.symbol)).getD decl.sym
+                  let callee :=
+                    mkApp5 (tc ``Typed.Callee.mk) paramsE result fn (mkStrLit sym)
+                      (← wfProof (inst?.any (!·.request.closed)) paramsE)
+                  let agree ←
+                    mkLambdaFVars #[m, h]
+                        (←
+                          mkAppM `Millipede.Typed.Fun.via_agree
+                              #[pre, call, post, enc, readR, hcall, hpre, hpost])
+                  return (callee, agree)
 
 /-- The evidence `∀ …, upd … = some z → …` that a checked constructor `upd`, a structure's `mk?` or
 `Op.refine`, gives the value of its data fields where it gives one: each proposition is taken off,
@@ -362,9 +429,12 @@ and what is left holds by evaluation. -/
 def ghostEvidence (decl : Name) (ty : Expr) : MetaM Expr := do
   let n := ((← fieldKinds? decl).map fun ks => (ks.filter (·.ghost)).length).getD 1
   let peel ← `(tactic| obtain ⟨_, h⟩ := Millipede.Op.ghost_eq_some.mp h)
-  elabAt (← `(by
-    intros; rename_i h; try simp only [Millipede.Typed.Fun.apply] at h
-    $[$(Array.replicate n peel)]*; have e := Option.some.inj h; subst e; rfl)) ty
+  elabAt
+      (←
+        `(by
+            intros; rename_i h; try simp only [Millipede.Typed.Fun.apply] at h
+            $[$(Array.replicate n peel)]*; have e := Option.some.inj h; subst e; rfl))
+      ty
 
 /-- Apply `partialVal` to its `ghostEvidence` proof for `decl`. -/
 def applyGhostEvidence (decl : Name) (partialVal : Expr) : MetaM Expr := do
@@ -372,10 +442,12 @@ def applyGhostEvidence (decl : Name) (partialVal : Expr) : MetaM Expr := do
   return mkApp partialVal (← ghostEvidence decl ty)
 
 /-- Cached `Typed.Field` evidence keyed by `(structCode, fieldIdx, readOnly)`. -/
-initialize fieldCacheRef : IO.Ref (Std.HashMap (Expr × Nat × Bool) Expr) ← IO.mkRef {}
+initialize fieldCacheRef : IO.Ref (Std.HashMap (Expr × Nat × Bool) Expr) ←
+  IO.mkRef {}
 
 /-- Cached `Typed.Ctor` evidence keyed by `(enumCode, tag)`. -/
-initialize ctorCacheRef : IO.Ref (Std.HashMap (Expr × Nat) (Expr × Expr)) ← IO.mkRef {}
+initialize ctorCacheRef : IO.Ref (Std.HashMap (Expr × Nat) (Expr × Expr)) ←
+  IO.mkRef {}
 
 /-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
 its projection, its update and the evidence that they are Core's, which holds by evaluation. A
@@ -388,47 +460,62 @@ def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) (readOnly : Bool
   let .struct head fields := ty | throwError "a field of a value that is not a structure"
   let (c, d) := (← codeOf ty, ← codeOf fieldTy)
   let cache ← fieldCacheRef.get
-  if let some hit := cache[(c, k, readOnly)]? then return hit
+  if let some hit := cache[(c, k, readOnly)]? then
+    return hit
   if readOnly then
-    if let some hit := cache[(c, k, false)]? then return hit
+    if let some hit := cache[(c, k, false)]? then
+      return hit
   let (t, dLean) := (← leanOf c, ← leanOf d)
   let payload := (← getEnv).isConstructor head.decl
   let (cs, idx) := (← fields.mapM (codeOf ·.2), mkNatLit k)
-  let get ← if payload then mkAppM ``Typed.Var.get #[← storeVar cs k]
-    else withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
+  let get ←
+    if payload then
+      mkAppM ``Typed.Var.get #[← storeVar cs k]
+    else
+      withLocalDeclD `x t fun x => do
+          mkLambdaFVars #[x] (← mkProjection x fname)
   let (val, sel) := (fun c x => mkApp2 (tc ``Typed.Code.val) c x, toExpr [k])
-  let getVal ← withLocalDeclD `x t fun x => do
-    mkLambdaFVars #[x] (← mkEqRefl (mkApp2 (tc ``Core.Val.get) (val c x) sel))
+  let getVal ←
+    withLocalDeclD `x t fun x => do
+        mkLambdaFVars #[x] (← mkEqRefl (mkApp2 (tc ``Core.Val.get) (val c x) sel))
   let field (setK setVal : Expr) := do
-    let res ← checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, idx, get, setK, getVal, setVal])
-      m!"the encoding of `{head.decl}` is not its fields'"
+    let res ←
+      checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, idx, get, setK, getVal, setVal])
+          m!"the encoding of `{head.decl}` is not its fields'"
     fieldCacheRef.modify (·.insert (c, k, readOnly) res)
     return res
   if readOnly then
-    return ← field (mkApp2 (tc ``Typed.Field.readOnlyK) c d)
-      (mkApp3 (tc ``Typed.Field.readOnlyK_val) c d idx)
+    return ←
+        field (mkApp2 (tc ``Typed.Field.readOnlyK) c d)
+            (mkApp3 (tc ``Typed.Field.readOnlyK_val) c d idx)
   let withXY {α : Type} (k : Expr → Expr → MetaM α) :=
     withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => k x y
-  let upd? ← withXY fun x y => do
-    let some upd ← ghostUpdate? ty fname (mkIdent `x) (mkIdent `y) | pure none
-    return some (← mkLambdaFVars #[x, y] (← elabAt upd (← mkAppM ``Option #[t])))
+  let upd? ←
+    withXY fun x y => do
+        let some upd ← ghostUpdate? ty fname (mkIdent `x) (mkIdent `y) | pure none
+        return some (← mkLambdaFVars #[x, y] (← elabAt upd (← mkAppM ``Option #[t])))
   if let some upd := upd? then
-    return ← field (mkApp3 (tc ``Typed.Field.partialK) c d upd)
-      (← applyGhostEvidence head.decl (mkApp4 (tc ``Typed.Field.partialK_val) c d idx upd))
+    return ←
+        field (mkApp3 (tc ``Typed.Field.partialK) c d upd)
+            (← applyGhostEvidence head.decl (mkApp4 (tc ``Typed.Field.partialK_val) c d idx upd))
   let set ←
-    if payload then mkAppM ``Typed.Var.set #[← storeVar cs k]
+    if payload then
+      mkAppM ``Typed.Var.set #[← storeVar cs k]
     else
       let setter := structSetterName head.decl fname
       if (← getEnv).contains setter then
-        withXY fun x y => do mkLambdaFVars #[x, y] (← mkAppM setter #[x, y])
-      else withXY fun x y => do
-        let names := getStructureFields (← getEnv) head.decl
-        let fVals ← names.mapM fun f => if f == fname then pure y else mkProjection x f
-        mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) fVals)
-  let setVal ← withXY fun x y => do
-    mkLambdaFVars #[x, y] (← mkEqRefl (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
+        withXY fun x y => do
+            mkLambdaFVars #[x, y] (← mkAppM setter #[x, y])
+      else
+        withXY fun x y => do
+            let names := getStructureFields (← getEnv) head.decl
+            let fVals ← names.mapM fun f => if f == fname then pure y else mkProjection x f
+            mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) fVals)
+  let setVal ←
+    withXY fun x y => do
+        mkLambdaFVars #[x, y] (← mkEqRefl (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
   field (mkApp3 (tc ``Typed.Field.totalK) c d set)
-    (mkApp5 (tc ``Typed.Field.totalK_val) c d idx set setVal)
+      (mkApp5 (tc ``Typed.Field.totalK_val) c d idx set setVal)
 
 /-- The shape of a structure or an array type: its constructor, curried, and the evidence that its
 encoding is the aggregate of its parts', which holds by evaluation. A structure with ghost data,
@@ -479,9 +566,10 @@ def fxCalleeOf (fn : Name) (callee : Core.Callee) : MetaM Expr := do
   let params ← mkListLit (tc ``Typed.Param) ((← paramsOf fn).map (·.1))
   let sig := mkConst (fn ++ `sig)
   let sigParams ← mkEqRefl (mkApp (tc ``Core.Sig.params) sig)
-  checkEvidence (mkAppN (tc ``Typed.FxCallee.mk)
-    #[params, ← codeOf decl.result, toExpr callee, sig, sigParams, ← reflTrue])
-    m!"`{fn}` takes a parameter that a typed term does not pass"
+  checkEvidence
+      (mkAppN (tc ``Typed.FxCallee.mk)
+        #[params, ← codeOf decl.result, toExpr callee, sig, sigParams, ← reflTrue])
+      m!"`{fn}` takes a parameter that a typed term does not pass"
 
 /-- The constructors of an enum type, each with the type of its field when it has one. -/
 def enumCtors : MTy → Option (List (Name × Option MTy))
@@ -502,23 +590,33 @@ def ctorCaseAndBuild (ctors : List (Name × Option MTy)) (ctor : Name) (field? :
     if let some n := several then
       let ys := (List.range n).toArray.map fun i => mkIdent (.mkSimple s!"y{i}")
       let tuple ← ys.foldrM (init := ← `(())) fun y acc => `(($y, $acc))
-      let parts ← (List.range n).toArray.mapM fun i => do
-        `($(← (List.range i).foldlM (init := (p : Term)) fun acc _ => `($acc |>.2)) |>.1)
+      let parts ←
+        (List.range n).toArray.mapM fun i => do
+            `($(← (List.range i).foldlM (init := (p : Term)) fun acc _ => `($acc |>.2)) |>.1)
       pure (← `($k $ys*), ← `(f $tuple), ← `(fun ($p : $dt) => ($k $parts* : $t)))
     else if field?.isSome then
       pure (← `($k $p), ← `(f $p), ← `(fun ($p : $dt) => ($k $p : $t)))
     else
       pure (← `($k), ← `(f ()), ← `(fun (_ : $dt) => ($k : $t)))
-  let others ← (ctors.zipIdx.eraseIdx tag).toArray.mapM fun ((other, _), k) => do
-    let (n, ko) := ((← getConstInfoCtor other).numFields, mkCIdent other)
-    let ys := (List.range n).toArray.map fun i =>
-      mkIdent (if n == 1 then nameOf k `y else .mkSimple s!"y{i}")
-    if n == 0 then `(Lean.Parser.Term.matchAltExpr| | $ko => g $ko)
-    else `(Lean.Parser.Term.matchAltExpr| | $ko $ys* => g ($ko $ys*))
+  let others ←
+    (ctors.zipIdx.eraseIdx tag).toArray.mapM fun ((other, _), k) => do
+        let (n, ko) := ((← getConstInfoCtor other).numFields, mkCIdent other)
+        let ys :=
+          (List.range n).toArray.map fun i =>
+            mkIdent (if n == 1 then nameOf k `y else .mkSimple s!"y{i}")
+        if n == 0 then
+          `(Lean.Parser.Term.matchAltExpr| | $ko => g $ko)
+        else
+          `(Lean.Parser.Term.matchAltExpr| | $ko $ys* => g ($ko $ys*))
   let elabIn (stx : Term) : Elab.Term.TermElabM Expr := do
     instantiateMVars (← Elab.Term.elabTermAndSynthesize stx none)
-  let case ← elabIn (← `(fun {A : Type} (x : $t) (f : $dt → A) (g : $t → A) =>
-    match x with | $pat => $arm $others:matchAlt*))
+  let case ←
+    elabIn
+        (←
+          `(fun {A : Type} (x : $t) (f : $dt → A) (g : $t → A) =>
+              match x with
+              | $pat => $arm
+              $others:matchAlt*))
   return (case, ← elabIn build)
 
 /-- The `Typed.Ctor` of constructor `tag` of the enum type `ty`, with the code of its payload.
@@ -537,23 +635,33 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
       let conExpr := mkAppN (← mkConstWithLevelParams cachedName) mvars
       if ← isDefEq conTy (mkApp2 (tc ``Typed.Ctor) c d) then
         let conExpr ← instantiateMVars conExpr
-        unless conExpr.hasExprMVar do return (conExpr, d)
-  if let some hit := (← ctorCacheRef.get)[(c, tag)]? then return hit
+        unless conExpr.hasExprMVar do
+          return (conExpr, d)
+  if let some hit := (← ctorCacheRef.get)[(c, tag)]? then
+    return hit
   let (cLean, dLean) := (← leanOf c, ← leanOf d)
   let runTerm {α} (x : Elab.Term.TermElabM α) : MetaM α := x.run' { declName? := declName }
   let (case, build) ← runTerm (ctorCaseAndBuild ctors ctor field? tag names cLean dLean)
-  let buildVal ← withLocalDeclD `p dLean fun p => do
-    mkLambdaFVars #[p] (← mkEqRefl (mkApp2 (tc ``Typed.Code.val) c (mkApp build p)))
+  let buildVal ←
+    withLocalDeclD `p dLean fun p => do
+        mkLambdaFVars #[p] (← mkEqRefl (mkApp2 (tc ``Typed.Code.val) c (mkApp build p)))
   let partialRec := mkAppN (tc ``Typed.Ctor.mk) #[c, d, mkNatLit tag, case, build, buildVal]
-  let .forallE _ splitTy _ _ ← whnf (← inferType partialRec)
-    | throwError "the evidence of a constructor"
-  let split ← runTerm do
-    instantiateMVars (← Elab.Term.elabTermAndSynthesize (← `(by
-      intro x A f g
-      cases x <;> first
-        | exact Or.inl ⟨_, rfl, rfl⟩
-        | (refine Or.inl ⟨_, ?_, rfl⟩; rfl)
-        | exact Or.inr ⟨_, _, by decide, rfl, rfl⟩)) splitTy)
+  let .forallE _ splitTy _ _ ←
+    whnf (← inferType partialRec) | throwError "the evidence of a constructor"
+  let split ←
+    runTerm do
+        instantiateMVars
+            (←
+              Elab.Term.elabTermAndSynthesize
+                  (←
+                    `(by
+                        intro x A f g
+                        cases x <;>
+                          first
+                          | exact Or.inl ⟨_, rfl, rfl⟩
+                          | (refine Or.inl ⟨_, ?_, rfl⟩; rfl)
+                          | exact Or.inr ⟨_, _, by decide, rfl, rfl⟩))
+                  splitTy)
   let res ← checkEvidence (mkApp partialRec split) m!"the encoding of `{ctor}` is not its payload's"
   ctorCacheRef.modify (·.insert (c, tag) (res, d))
   return (res, d)
@@ -561,11 +669,15 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
 /-- A callee as the list of a body's callees holds it: its `Typed.Callee`, the proof that it is in
 the list, which is a metavariable until the list is known, the number of the premise of `DenoteEq`
 that is its `Agrees`, and the proof of its agreement as a function of a meaning `m` and of that
-premise at `m`. -/
+premise at `m`. This is data. -/
 structure Entry where
+  /-- `Typed.Callee` expression representing the callee -/
   callee : Expr
+  /-- membership proof metavariable resolved once the callee list is finalized -/
   mem : Expr
+  /-- index of the corresponding callee `Agrees` premise in `DenoteEq` -/
   premise : Nat
+  /-- proof term translating the premise into `Typed.Callee.Agrees` -/
   agree : Expr
 
 /-- What the translation of one body reads: the callees, a metavariable for their list until it is
@@ -603,31 +715,40 @@ structure SpanTarget where
 
 /-- Root `SpanTarget` for the array cell at `level` with code `arrCode`. -/
 def SpanTarget.root (level : Nat) (arrCode : Expr) : SpanTarget :=
-  { level, sel := [], path := pathExpr ⟨level, []⟩,
-    fields := mkApp (tc ``Typed.Fields.nil) arrCode, arrCode }
+  { level, sel := [], path := pathExpr ⟨level, []⟩, fields := mkApp (tc ``Typed.Fields.nil) arrCode,
+    arrCode }
 
 /-- The scope at one point of a body: the code of each variable by level, the scope as a list at
 each depth, the level of each variable of the program by unique id, the level of the target cell
 of each reference parameter and whether the reference is exclusive, the array target of each slice
 variable by level, whether a `return` here leaves the function, which it does outside a joined
 branch, and whether a `break` or `continue` leaves a loop, which it does in a loop's body outside a
-joined branch. -/
+joined branch. This is data. -/
 structure Env where
+  /-- `Typed.Code` expression for each bound variable, indexed by de Bruijn level -/
   codes : Array Expr := #[]
+  /-- `List Typed.Code` scope expression at each depth -/
   scopes : Array Expr
+  /-- map from source variable unique id to de Bruijn level -/
   levels : Std.HashMap Nat Nat := {}
+  /-- map from reference variable unique id to target cell level and exclusivity flag -/
   targets : Std.HashMap Nat (Nat × Bool) := {}
+  /-- map from slice variable level to the backing array target -/
   spans : Std.HashMap Nat SpanTarget := {}
+  /-- whether `return` exits the enclosing function at this point -/
   canRet : Bool := true
+  /-- whether `break` and `continue` exit the enclosing loop at this point -/
   canBrk : Bool := false
 
 namespace Env
 
 /-- The number of variables in scope. -/
-def depth (g : Env) : Nat := g.codes.size
+def depth (g : Env) : Nat :=
+  g.codes.size
 
 /-- The scope, innermost first, as a `List Code`. -/
-def scope (g : Env) : Expr := g.scopes.back!
+def scope (g : Env) : Expr :=
+  g.scopes.back!
 
 /-- Extend `g` with one binder of code `c`, optionally named by `id?` and backed by slice `st?`. -/
 def addVar (g : Env) (id? : Option Nat) (c : Expr) (st? : Option SpanTarget := none) : Env :=
@@ -639,20 +760,24 @@ def addVar (g : Env) (id? : Option Nat) (c : Expr) (st? : Option SpanTarget := n
     spans := st?.elim g.spans (g.spans.insert l ·) }
 
 /-- The scope inside one more binder, of a variable of code `c`. -/
-def push (g : Env) (c : Expr) : Env := g.addVar none c
+def push (g : Env) (c : Expr) : Env :=
+  g.addVar none c
 
 /-- The scope inside one more slice variable binder, recording its array target `st`. -/
-def pushSpan (g : Env) (c : Expr) (st : SpanTarget) : Env := g.addVar none c (some st)
+def pushSpan (g : Env) (c : Expr) (st : SpanTarget) : Env :=
+  g.addVar none c (some st)
 
 /-- The scope inside the binder of the variable with unique id `id`. -/
-def bind (g : Env) (id : Nat) (c : Expr) : Env := g.addVar (some id) c
+def bind (g : Env) (id : Nat) (c : Expr) : Env :=
+  g.addVar (some id) c
 
 /-- The scope inside the binder of a slice variable `id`, recording its array target `st`. -/
 def bindSpan (g : Env) (id : Nat) (c : Expr) (st : SpanTarget) : Env :=
   g.addVar (some id) c (some st)
 
 /-- The level of the variable with unique id `id`. -/
-def level (g : Env) (id : Nat) : Nat := g.levels.getD id 0
+def level (g : Env) (id : Nat) : Nat :=
+  g.levels.getD id 0
 
 /-- The level of the target cell of a reference parameter `id`. -/
 def derefLevel (g : Env) (id : Nat) : MetaM Nat := do
@@ -666,7 +791,8 @@ def valueLevel? (g : Env) (id : Nat) : Option Nat :=
   (g.targets.get? id).map (·.1) <|> g.levels.get? id
 
 /-- `valueLevel?` of a variable in scope. -/
-def valueLevel (g : Env) (id : Nat) : Nat := (g.valueLevel? id).getD 0
+def valueLevel (g : Env) (id : Nat) : Nat :=
+  (g.valueLevel? id).getD 0
 
 /-- The `Typed.Var` of the variable at level `l`. -/
 def var (g : Env) (l : Nat) : MetaM Expr := do
@@ -683,9 +809,11 @@ def varAtom (g : Env) (l : Nat) : MetaM (Expr × Expr) := do
 end Env
 
 /-- A term and its code. -/
-abbrev TExp := Expr × Expr
+abbrev TExp :=
+  Expr × Expr
 
-abbrev TM := ReaderT Ctx MetaM
+abbrev TM :=
+  ReaderT Ctx MetaM
 
 /-- The constructor `ctor` of `Typed.Exp` at the callees, the result and the explicit arguments
 `args`, whose implicit arguments Lean infers from the types of `args`. -/
@@ -701,13 +829,16 @@ def expOpt (ctor : Name) (args : Array (Option Expr)) : TM Expr := do
 
 /-- An atom as it is written at a point of the body: an atom of a variable names it by its index,
 which depends on the point. -/
-abbrev AtomAt := Env → MetaM TExp
+abbrev AtomAt :=
+  Env → MetaM TExp
 
 /-- The atom of a numeral, which fits its type on a 32-bit target, as `trAtom` checks, or of the
 size that a placeholder of a generic body stands for. -/
 def litAtom (s : Core.Scalar) (n : Nat) : AtomAt := fun g => do
-  let (nE, fits) ← match ← sizeOf? n with
-    | some size => pure size
+  let (nE, fits) ←
+    match ← sizeOf? n with
+    | some size =>
+      pure size
     | none =>
       let size := mkApp2 (tc ``Core.Scalar.size) (tc ``Core.Width.w32) (toExpr s)
       pure (mkRawNatLit n, ← mkDecideProof (← mkLT (mkRawNatLit n) size))
@@ -728,7 +859,8 @@ def letIn (name : Option String) (bound body : TExp) : TM TExp := do
 /-- The code of two terms of one code, such as the branches of an `if`: a branch that leaves has a
 metavariable for its code, which takes the other's. -/
 def joinCodes (a b : Expr) (what : String) : MetaM Expr := do
-  unless ← isDefEq a b do throwError "the {what} have different types"
+  unless ← isDefEq a b do
+    throwError "the {what} have different types"
   instantiateMVars a
 
 /-- The variables of `ids` in scope, which a joined branch or a loop assigns, as `Typed.Vars`, in
@@ -737,7 +869,7 @@ def varsOf (g : Env) (ids : List (Nat × String)) : MetaM Expr := do
   let vars := ids.filterMap fun (id, n) => (g.valueLevel? id).map (·, n)
   let vars := (vars.toArray.qsort (·.1 < ·.1)).toList.eraseDups
   vars.foldrM (init := mkApp (tc ``Typed.Vars.nil) g.scope) fun (l, n) rest => do
-    mkAppM ``Typed.Vars.cons #[mkStrLit n, ← g.var l, rest]
+      mkAppM ``Typed.Vars.cons #[mkStrLit n, ← g.var l, rest]
 
 /-- The join of the term `body` with branches, which gives back the variables of `ids` in scope,
 of branches that may return when `returns` holds, may `break` or `continue` when `leaves` holds,
@@ -748,10 +880,12 @@ def joinExp (g : Env) (ids : List (Nat × String)) (returns leave world : Bool) 
   return (e, body.2)
 
 /-- Whether a block calls the world, with a call of an extern or an effectful function. -/
-def callsWorld (b : List St) : MetaM Bool := (blockCallees b).anyM isEffectful
+def callsWorld (b : List St) : MetaM Bool :=
+  (blockCallees b).anyM isEffectful
 
 /-- The root of a place, by unique id and name. -/
-def rootOf (p : Pl) : Nat × String := (p.root.2, p.root.1.toString)
+def rootOf (p : Pl) : Nat × String :=
+  (p.root.2, p.root.1.toString)
 
 /-- Collect `f p` for every place `p` mutated in `b`, directly or via `&mut`. -/
 def mutatedPlaces {α : Type} (b : List St) (f : Pl → α) : Array α :=
@@ -765,13 +899,20 @@ def mutatedPlaces {α : Type} (b : List St) (f : Pl → α) : Array α :=
   blockFold #[] b pushSt pushEx
 
 /-- The variables a block assigns, by unique id and name, directly or through a call. -/
-def assignedIn (b : List St) : List (Nat × String) := (mutatedPlaces b rootOf).toList
+def assignedIn (b : List St) : List (Nat × String) :=
+  (mutatedPlaces b rootOf).toList
 
 /-- Run `k` under the inner branch scope and wrap in `Typed.Exp.join` unless `copy` holds. -/
-def withJoin (g : Env) (copy : Bool) (assigned : List (Nat × String))
-    (returns leave world : Bool) (k : Env → TM TExp) : TM TExp := do
-  let body ← k (if copy then g else { g with canRet := returns, canBrk := leave })
-  if copy then return body
+def withJoin (g : Env) (copy : Bool) (assigned : List (Nat × String)) (returns leave world : Bool)
+    (k : Env → TM TExp) : TM TExp := do
+  let body ←
+    k
+        (if copy then g
+        else
+          { g with
+            canRet := returns, canBrk := leave })
+  if copy then
+    return body
   joinExp g assigned returns leave world body
 
 /-- Whether a block always ends by leaving it, with `return`, `break` or `continue`, so that an
@@ -781,7 +922,9 @@ partial def leaves (b : List St) : Bool :=
   match b.getLast? with
   | some (.ret _) | some .brk | some .cont => true
   | some (.ite _ t e) => leaves t && leaves e
-  | some (.matchEnum _ arms) => arms.all fun | .mk _ _ _ _ b => leaves b
+  | some (.matchEnum _ arms) =>
+    arms.all fun
+      | .mk _ _ _ _ b => leaves b
   | _ => false
 
 /-- Whether a block may `break` or `continue` the loop around it. -/
@@ -789,15 +932,18 @@ partial def hasLeave (b : List St) : Bool :=
   b.any fun
     | .brk | .cont => true
     | .ite _ t e => hasLeave t || hasLeave e
-    | .matchEnum _ arms => arms.any fun | .mk _ _ _ _ b => hasLeave b
+    | .matchEnum _ arms =>
+      arms.any fun
+        | .mk _ _ _ _ b => hasLeave b
     | _ => false
 
 /-- `withJoin` with `assigned`, `returns`, `leaves`, and `world` computed from `bodies`. -/
 def withBlockJoin (g : Env) (copy : Bool) (bodies : List St) (k : Env → TM TExp) : TM TExp := do
-  if copy then k g
+  if copy then
+    k g
   else
     withJoin g false (assignedIn bodies) (g.canRet && hasReturn bodies)
-      (g.canBrk && hasLeave bodies) (← callsWorld bodies) k
+        (g.canBrk && hasLeave bodies) (← callsWorld bodies) k
 
 /-- Build the `Typed.Exp.ite` body for branches translated under `inner`. -/
 def mkIte (g inner : Env) (cond : AtomAt) (thenB elseB : Env → TM TExp) : TM TExp := do
@@ -821,12 +967,14 @@ structure LoopBounds where
 
 /-- `break` or `continue`, of any code. -/
 def leaveExp (g : Env) (ctor : Name) : TM TExp := do
-  unless g.canBrk do throwError "a `break` or `continue` outside a loop"
+  unless g.canBrk do
+    throwError "a `break` or `continue` outside a loop"
   let c ← mkFreshExprMVar codeTy
   return (← expOpt ctor #[g.scope, c], c)
 
 /-- A place as it is written at a point of the body, with its code. -/
-abbrev PlaceAt := Env → MetaM TExp
+abbrev PlaceAt :=
+  Env → MetaM TExp
 
 /-- The place of the field `f`, of code `d`, of the place `base`. -/
 def fieldPlace (base : PlaceAt) (f d : Expr) : PlaceAt := fun g => do
@@ -858,14 +1006,16 @@ def spanAt (g : Env) (l : Nat) : MetaM (SpanTarget × Expr × Expr) := do
 def spanPlace (g0 : Env) (l : Nat) (name : String) (i : AtomAt) : MetaM PlaceAt := do
   let (target, c, _) ← spanAt g0 l
   return fun g => do
-    let pl ← mkAppM ``Typed.Place.span
-      #[mkStrLit name, ← g.var l, ← g.var target.level, target.fields, ← reflTrue, (← i g).1]
+    let pl ←
+      mkAppM ``Typed.Place.span
+          #[mkStrLit name, ← g.var l, ← g.var target.level, target.fields, ← reflTrue, (← i g).1]
     return (pl, c)
 
 /-- The code of the window of the reader place `p`, a variable or a reader parameter's target. -/
 def windowCode (g : Env) : Pl → MetaM Expr
   | .var id _ _ => instantiateMVars g.codes[g.level id]!
-  | .deref (.var id _ _) _ => do instantiateMVars g.codes[← g.derefLevel id]!
+  | .deref (.var id _ _) _ => do
+    instantiateMVars g.codes[← g.derefLevel id]!
   | _ => throwError "a window that is not a variable"
 
 /-- The bounds `lo₀` and `hi₀` of the window code `Code.window lo₀ hi₀`. -/
@@ -883,11 +1033,13 @@ def windowsLent (g : Env) (args : List Ex) : MetaM (List Expr) :=
 def argsExp (g : Env) (as : List ArgAt) : MetaM Expr :=
   as.foldrM (init := mkApp (tc ``Typed.Args.nil) g.scope) fun a rest => do
     match a with
-    | .val a => mkAppM ``Typed.Args.val #[(← a g).1, rest]
-    | .ref exclusive pl => mkAppM ``Typed.Args.ref #[toExpr exclusive, (← pl g).1, rest]
+    | .val a =>
+      mkAppM ``Typed.Args.val #[(← a g).1, rest]
+    | .ref exclusive pl =>
+      mkAppM ``Typed.Args.ref #[toExpr exclusive, (← pl g).1, rest]
     | .span exclusive l target =>
       mkAppM ``Typed.Args.span
-        #[toExpr exclusive, ← g.var l, ← g.var target.level, target.fields, ← reflTrue, rest]
+          #[toExpr exclusive, ← g.var l, ← g.var target.level, target.fields, ← reflTrue, rest]
 
 /-- The `Typed.Callee` of a function without effects, at the instance `inst?` when it is
 generic, whose arguments may name the parameters of the generic body that calls it. -/
@@ -896,8 +1048,8 @@ def calleeOf (decl : FnDecl) (inst? : Option InstanceCall) : MetaM Expr := do
   let args := (inst?.map (·.args.toArray)).getD #[]
   let sym := (inst?.map (·.request.symbol)).getD decl.sym
   return mkApp5 (tc ``Typed.Callee.mk) params (← codeOf (decl.result.instArgs args))
-    (← instApp decl decl.name inst?) (mkStrLit sym)
-    (← wfProof (inst?.any (!·.request.closed)) params)
+      (← instApp decl decl.name inst?) (mkStrLit sym)
+      (← wfProof (inst?.any (!·.request.closed)) params)
 
 /-- The premise matching callee `fn` and symbol `sym`. -/
 def findPremise? (ps : List Premise) (fn : Name) (sym : String) : Option (Nat × Premise) :=
@@ -913,14 +1065,17 @@ def calleeEntry (fn : Name) (sym : String) (windows : List Expr) : TM (Option (E
   let some (premise, { inst?, .. }) := findPremise? ctx.premises fn sym | return none
   let some decl := findFn? (← getEnv) fn | throwError "`{fn}` has no record"
   let (callee, agree) ←
-    if needsView decl then viewCallee decl windows inst?
+    if needsView decl then
+      viewCallee decl windows inst?
     else
       let agrees ← instApp decl (fn ++ `Agrees) inst?
-      let agree ← withLocalDeclD `m (tc ``Core.FnMeaning) fun m =>
-        withLocalDeclD `h (mkApp agrees m) fun h => mkLambdaFVars #[m, h] h
+      let agree ←
+        withLocalDeclD `m (tc ``Core.FnMeaning) fun m =>
+            withLocalDeclD `h (mkApp agrees m) fun h => mkLambdaFVars #[m, h] h
       pure (← calleeOf decl inst?, agree)
   let entries ← ctx.entries.get
-  if let some e := entries.find? (·.callee == callee) then return some (callee, e.mem)
+  if let some e := entries.find? (·.callee == callee) then
+    return some (callee, e.mem)
   let mem ← mkFreshExprMVar (← mkAppM ``Membership.mem #[ctx.callees, callee])
   ctx.entries.set (entries.push { callee, mem, premise, agree })
   return some (callee, mem)
@@ -1169,12 +1324,15 @@ end
 instance of its definition unfolded where `unfold?` names it, and classical where none is found. -/
 def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
   forallTelescope (← inferType p) fun xs _ => do
-    let prop := mkAppN p xs
-    let shown ← unfold?.elim (pure prop) fun n => deltaExpand prop (· == n)
-    let dec ← try synthInstance (mkApp (.const ``Decidable []) shown)
-      catch _ => pure (mkApp (.const ``Classical.propDecidable []) prop)
-    -- `id` keeps the instance's type as the predicate's for `split` after partial evaluation
-    mkLambdaFVars xs (← mkExpectedTypeHint dec (mkApp (.const ``Decidable []) prop))
+      let prop := mkAppN p xs
+      let shown ← unfold?.elim (pure prop) fun n => deltaExpand prop (· == n)
+      let dec ←
+        try
+          synthInstance (mkApp (.const ``Decidable []) shown)
+        catch _ =>
+          pure (mkApp (.const ``Classical.propDecidable []) prop)
+      -- `id` keeps the instance's type as the predicate's for `split` after partial evaluation
+      mkLambdaFVars xs (← mkExpectedTypeHint dec (mkApp (.const ``Decidable []) prop))
 
 /-- The constant `c` applied to its leading implicit arguments, each the local of its name, which
 the parameters of a generic body are: a precondition of a generic function takes them first. -/
@@ -1183,7 +1341,8 @@ def appScope (c : Name) : MetaM Expr := do
   let mut ty ← inferType e
   while true do
     let .forallE name _ b bi := ty | break
-    unless bi.isImplicit do break
+    unless bi.isImplicit do
+      break
     let some x := (← getLCtx).findFromUserName? name | break
     e := mkApp e x.toExpr
     ty := b.instantiate1 x.toExpr
@@ -1202,14 +1361,17 @@ mutual
 partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
   | [] => atomExp g unitAtom
   | .require pre args :: rest => do
-    unless (← getConstInfo pre).levelParams.isEmpty do throwError "a precondition with universes"
-    let atomDen (a : AtomAt) (s : Expr) : MetaM Expr := do mkAppM ``Typed.Atom.den #[(← a g).1, s]
-    let vals ← args.mapM fun
-      | .var id _ _ => pure (atomDen (·.varAtom (g.valueLevel id)))
-      | .lit s n => pure (atomDen (litAtom s n))
-      | .unit => pure (atomDen unitAtom)
-      | .borrow _ p => peek g p
-      | _ => throwError "a typed term does not cover a precondition of an expression"
+    unless (← getConstInfo pre).levelParams.isEmpty do
+      throwError "a precondition with universes"
+    let atomDen (a : AtomAt) (s : Expr) : MetaM Expr := do
+      mkAppM ``Typed.Atom.den #[(← a g).1, s]
+    let vals ←
+      args.mapM fun
+          | .var id _ _ => pure (atomDen (·.varAtom (g.valueLevel id)))
+          | .lit s n => pure (atomDen (litAtom s n))
+          | .unit => pure (atomDen unitAtom)
+          | .borrow _ p => peek g p
+          | _ => throwError "a typed term does not cover a precondition of an expression"
     let p ← appScope pre
     guardOn g p (← decOf p pre) vals (← trBlock g tail rest)
   | .letDecl id name ty _ (.replace p rhs) :: rest =>
@@ -1218,52 +1380,59 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
       let (pl, c) ← p g
       let g' := g.bind id c
       let ((pl', _), (r, c')) := (← p g', ← trExp g' false rhs)
-      unless c == c' && c == (← codeOf ty) do throwError "a `replace` of another type"
+      unless c == c' && c == (← codeOf ty) do
+        throwError "a `replace` of another type"
       let (body, d) ← trBlock g' tail rest
       letIn (some name.toString) (← exp ``Typed.Exp.read #[pl], c)
-        (← exp ``Typed.Exp.seq #[← exp ``Typed.Exp.assign #[pl', r], body], d)
+          (← exp ``Typed.Exp.seq #[← exp ``Typed.Exp.assign #[pl', r], body], d)
   | .letDecl id name _ _ (.slice x p lo hi) :: rest =>
     trSlice g x p lo hi fun g s st => do
       letIn (some name.toString) s (← trBlock (g.bindSpan id s.2 st) tail rest)
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
-    let expectedWin? ← match ty, rhs with
+    let expectedWin? ←
+      match ty, rhs with
       | .window _, .mk _ [_, .len (.var data _ _)] =>
         pure (some (winCode (mkNatLit 0) (← spanAt g (g.level data)).2.2))
-      | .window _, .mk _ [_, .lit .usize n] => pure (some (winCode (mkNatLit 0) (← natOf n)))
-      | _, _ => pure none
+      | .window _, .mk _ [_, .lit .usize n] =>
+        pure (some (winCode (mkNatLit 0) (← natOf n)))
+      | _, _ =>
+        pure none
     if let some w := expectedWin? then
-      unless ← isDefEq bound.2 w do throwError "a window of another type"
+      unless ← isDefEq bound.2 w do
+        throwError "a window of another type"
     else
       unless ty matches .slice .. || bound.2 == (← codeOf ty) do
         throwError "a `let` of another type"
     letIn (some name.toString) bound
-      (← trBlock (g.addVar (some id) bound.2 (← spanTarget? g rhs)) tail rest)
+        (← trBlock (g.addVar (some id) bound.2 (← spanTarget? g rhs)) tail rest)
   | [s] => trStmt g tail s
   | s :: rest => do
     let ((first, _), (second, d)) := (← trStmt g false s, ← trBlock g tail rest)
     return (← exp ``Typed.Exp.seq #[first, second], d)
-
 /-- The typed term of a statement other than a `let`, as `genStmt` builds its Core term. -/
 partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
   | .letDecl .. | .require .. => atomExp g unitAtom
   | .assign p rhs =>
     trPlace g p fun g p => do
       let ((p, c), (r, c')) := (← p g, ← trExp g false rhs)
-      unless ← isDefEq c c' do throwError "an assignment of another type"
+      unless ← isDefEq c c' do
+        throwError "an assignment of another type"
       return (← exp ``Typed.Exp.assign #[p, r], tc ``Typed.Code.unit)
   | .ite c t e =>
     trAtom g c fun g c =>
       withBlockJoin g (tail || leaves t || leaves e) (t ++ e)
         (mkIte g · c (trBlock · tail t) (trBlock · tail e))
   | .ret e => do
-    unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
+    unless g.canRet do
+      throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
     trAtom g e fun g a => do
-      let (a, code) ← a g
-      unless code == result do throwError "a `return` of another type"
-      let c ← mkFreshExprMVar codeTy
-      return (← expOpt ``Typed.Exp.ret #[none, c, a], c)
+        let (a, code) ← a g
+        unless code == result do
+          throwError "a `return` of another type"
+        let c ← mkFreshExprMVar codeTy
+        return (← expOpt ``Typed.Exp.ret #[none, c, a], c)
   | .expr e => trExp g tail e
   | .brk => leaveExp g ``Typed.Exp.brk
   | .cont => leaveExp g ``Typed.Exp.cont
@@ -1271,10 +1440,18 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
     -- the scrutinee is bound to a temporary, whose value the arms take apart, as `genStmt` does
     let bound ← trExp g false scrut
     let g' := g.push bound.2
-    let bodies := arms.flatMap fun | .mk _ _ _ _ b => b
-    let copy := tail || (arms.filter fun | .mk _ _ _ _ b => !leaves b).length ≤ 1
+    let bodies :=
+      arms.flatMap fun
+        | .mk _ _ _ _ b => b
+    let copy :=
+      tail ||
+        (arms.filter fun
+              | .mk _ _ _ _ b => !leaves b).length ≤
+          1
     let name := (← read).declName
-    let names := arms.map fun | .mk _ _ n? _ _ => n?.map (·.eraseMacroScopes)
+    let names :=
+      arms.map fun
+        | .mk _ _ n? _ _ => n?.map (·.eraseMacroScopes)
     let rec chain (inner : Env) (tag : Nat) : List MatchArm → TM TExp
       | [] => do
         let e ← mkFreshExprMVar codeTy
@@ -1292,24 +1469,30 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
       withTemp g e fun g' l => trLoop g' loop { lo, hi := litAtom s n, stop? := some (·.varAtom l) }
   | loop@(.loop _ _ _ lo hi _ _) =>
     trAtom g lo fun g lo => trAtom g hi fun g hi => trLoop g loop { lo, hi }
-
 /-- The typed term of a loop with the bounds `bounds`. -/
 partial def trLoop (g : Env) (loop : St) (bounds : LoopBounds) : TM TExp := do
   let .loop id name s _ _ limit body := loop | throwError "not a loop"
   let gb := { g.bind id (scalarCode s) with canBrk := true }
   let (b, _) ← trBlock gb true body
-  let b ← match bounds.stop? with
-    | none => pure b
+  let b ←
+    match bounds.stop? with
+    | none =>
+      pure b
     | some stop =>
       let boolCode := scalarCode Core.Scalar.bool
-      let test := (← exp ``Typed.Exp.bin
-        #[toExpr Core.BinOp.le, toExpr s, (← stop gb).1, (← gb.varAtom g.depth).1], boolCode)
-      let leave ← ite (gb.push boolCode) true (·.varAtom gb.depth)
-        (leaveExp · ``Typed.Exp.brk) (atomExp · unitAtom)
+      let test :=
+        (←
+            exp ``Typed.Exp.bin
+                #[toExpr Core.BinOp.le, toExpr s, (← stop gb).1, (← gb.varAtom g.depth).1],
+          boolCode)
+      let leave ←
+        ite (gb.push boolCode) true (·.varAtom gb.depth) (leaveExp · ``Typed.Exp.brk)
+            (atomExp · unitAtom)
       exp ``Typed.Exp.seq #[(← letIn none test leave).1, b]
-  let head ← mkAppM ``Typed.LoopHead.mk
-    #[toExpr s, (← bounds.lo g).1, (← bounds.hi g).1, ← natOf limit, mkStrLit name.toString,
-      toExpr (hasReturn body), toExpr (← callsWorld body)]
+  let head ←
+    mkAppM ``Typed.LoopHead.mk
+        #[toExpr s, (← bounds.lo g).1, (← bounds.hi g).1, ← natOf limit, mkStrLit name.toString,
+          toExpr (hasReturn body), toExpr (← callsWorld body)]
   return (← exp ``Typed.Exp.loop #[head, ← varsOf g (assignedIn body), b], tc ``Typed.Code.unit)
 end
 
@@ -1347,47 +1530,59 @@ def typedConst? (e : Expr) : Option Expr :=
     | _ => false
 
 /-- Cached `SimpTheorems` for `partialEval`. -/
-initialize unfoldThmsRef : IO.Ref (Option SimpTheorems) ← IO.mkRef none
+initialize unfoldThmsRef : IO.Ref (Option SimpTheorems) ←
+  IO.mkRef none
 
 /-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
 denotation stays a `let`. -/
 def partialEval (e : Expr) : MetaM Expr := do
-  let thms ← match ← unfoldThmsRef.get with
-    | some thms => pure thms
+  let thms ←
+    match ← unfoldThmsRef.get with
+    | some thms =>
+      pure thms
     | none =>
       let thms ← unfoldNames.foldlM (init := {}) SimpTheorems.addDeclToUnfold
       unfoldThmsRef.set (some thms)
       pure thms
   let config : Simp.Config :=
     { zeta := false, beta := true, proj := true, iota := true, eta := true, instances := true }
-  let ctx ← Simp.mkContext config (simpTheorems := #[thms])
-    (congrTheorems := ← getSimpCongrTheorems)
+  let ctx ←
+    Simp.mkContext config (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
   -- the denotation of a long body nests as deep as the body is long
   withTheReader Core.Context (fun c => { c with maxRecDepth := max c.maxRecDepth 100000 }) do
-    let e := (← dsimp e ctx).1
-    if (typedConst? e).isNone then return e
-    -- `dsimp` does not enter proofs, and the proof of ghost data that an update keeps projects
-    -- the structure from the store, so the structure under such a projection is evaluated too
-    Meta.transform e (pre := fun x => do
-      let .const f _ := x.getAppFn | return .continue
-      let some info ← getProjectionFnInfo? f | return .continue
-      let args := x.getAppArgs
-      unless args.size == info.numParams + 1 && (typedConst? args.back!).isSome do
-        return .continue
-      return .visit (mkAppN x.getAppFn (args.set! info.numParams (← dsimp args.back! ctx).1)))
+      let e := (← dsimp e ctx).1
+      if (typedConst? e).isNone then
+        return e
+      -- `dsimp` does not enter proofs, and the proof of ghost data that an update keeps projects
+      -- the structure from the store, so the structure under such a projection is evaluated too
+      Meta.transform e (pre := fun x => do
+          let .const f _ := x.getAppFn | return .continue
+          let some info ← getProjectionFnInfo? f | return .continue
+          let args := x.getAppArgs
+          unless args.size == info.numParams + 1 && (typedConst? args.back!).isSome do
+            return .continue
+          return .visit (mkAppN x.getAppFn (args.set! info.numParams (← dsimp args.back! ctx).1)))
 
 /-- The typed term of a function's body and what its theorem names: the parameters, first
 parameter first, the code of the result, the callees, the term, and for each callee the number of
 its premise and the proof of its agreement from that premise, each a function of the values of the
-parameters; the number of parameters, and whether the function is effectful. -/
+parameters; the number of parameters, and whether the function is effectful. This is data. -/
 structure Body where
+  /-- `List Typed.Param` expression for the function's parameters -/
   params : Expr
+  /-- `Typed.Code` expression for the return type -/
   result : Expr
+  /-- `List Typed.Callee` expression for the body's callees -/
   callees : Expr
+  /-- translated `Typed.Exp` term for the body -/
   term : Expr
+  /-- pairs `(premiseIdx, agreeProof)` linking each callee to its `DenoteEq` premise -/
   agrees : List (Nat × Expr)
+  /-- number of value/reference/slice parameters -/
   arity : Nat
+  /-- whether the function is effectful -/
   fx : Bool
+  /-- number of generic parameters abstracted over the expressions above -/
   generics : Nat := 0
 
 /-- What a body's theorem names, at the values `xs` of its generic parameters, what they fit and
@@ -1421,42 +1616,58 @@ window between its own bounds. -/
 def withParams {α : Type} (params : List (Name × MTy)) (k : Array Expr → Array Expr → MetaM α) :
     MetaM α :=
   go params #[] #[]
-where
-  go : List (Name × MTy) → Array Expr → Array Expr → MetaM α
+where go : List (Name × MTy) → Array Expr → Array Expr → MetaM α
     | [], xs, ps => k xs ps
     | (n, ty) :: rest, xs, ps => do
-      let p ← match ty with
+      let p ←
+        match ty with
         | .ref e (.window d) =>
           let some i := params.findIdx? (·.1 == d) | throwError "a reader without its slice"
           let some x := xs[i]? | throwError "a reader before its slice"
-          pure (mkApp2 (tc ``Typed.Param.byRef) (toExpr e)
-            (winCode (mkNatLit 0) (← mkAppM ``Millipede.Slice.len #[x])))
-        | _ => paramOf ty
+          pure
+              (mkApp2 (tc ``Typed.Param.byRef) (toExpr e)
+                (winCode (mkNatLit 0) (← mkAppM ``Millipede.Slice.len #[x])))
+        | _ =>
+          paramOf ty
       let t ← partialEval (mkApp (tc ``Typed.Code.lean) (mkApp (tc ``Typed.Param.code) p))
       withLocalDeclD n t fun x => do
-        let mkEnter (fn : Name) :=
-          withLocalDeclD `v t fun v => do mkLambdaFVars #[v] (← mkAppM fn #[x])
-        let p ← match ty, ← targetOf ty x with
-          | .slice e elem, some inner =>
-            pure (mkApp4 (tc ``Typed.Param.slice) (toExpr e) (← codeOf elem) inner
-              (← mkEnter ``Millipede.Slice.toVector))
-          | .ref e (.window _), some inner =>
-            pure (mkApp4 (tc ``Typed.Param.ref) (toExpr e) (mkApp (tc ``Typed.Param.code) p) inner
-              (← mkEnter ``Millipede.Window.start))
-          | _, _ => pure p
-        go rest (xs.push x) (ps.push p)
+          let mkEnter (fn : Name) :=
+            withLocalDeclD `v t fun v => do
+              mkLambdaFVars #[v] (← mkAppM fn #[x])
+          let p ←
+            match ty, ← targetOf ty x with
+            | .slice e elem, some inner =>
+              pure
+                  (mkApp4 (tc ``Typed.Param.slice) (toExpr e) (← codeOf elem) inner
+                    (← mkEnter ``Millipede.Slice.toVector))
+            | .ref e (.window _), some inner =>
+              pure
+                  (mkApp4 (tc ``Typed.Param.ref) (toExpr e) (mkApp (tc ``Typed.Param.code) p) inner
+                    (← mkEnter ``Millipede.Window.start))
+            | _, _ =>
+              pure p
+          go rest (xs.push x) (ps.push p)
 
 /-- What a body's typed term is written from: the unique ids, names and types of its parameters, its
 result's type, its statements, its callees without effects in the order of the premises of its
-`DenoteEq`, its precondition when it has a `requires` clause, and whether it is effectful. -/
+`DenoteEq`, its precondition when it has a `requires` clause, and whether it is effectful.
+This is data. -/
 structure Source where
+  /-- Lean declaration name of the function being translated -/
   name : Name
+  /-- parameter `(uniqueId, name, type)` triples in declaration order -/
   params : List (Nat × Name × MTy)
+  /-- return type of the function -/
   result : MTy
+  /-- statement list comprising the function body -/
   body : List St
+  /-- pure callees and generic instances ordered to match `DenoteEq` premises -/
   callees : List Premise
+  /-- optional declaration name of the function's `Pre` predicate -/
   pre? : Option Name := none
+  /-- whether the function is effectful -/
   fx : Bool := false
+  /-- generic type and size parameters in declaration order -/
   generic : List (Name × Core.GenericParam) := []
 
 /-- Run `k` under a local for each generic parameter of `generic`, a type with its `Data` or a
@@ -1464,8 +1675,7 @@ size, and then for what an instance's arguments fit, as `forallGeneric` binds th
 def withGenerics {α : Type} (generic : List (Name × Core.GenericParam)) (k : Array Expr → MetaM α) :
     MetaM α :=
   go generic #[] #[]
-where
-  go : List (Name × Core.GenericParam) → Array Expr → Array (Name × Expr) → MetaM α
+where go : List (Name × Core.GenericParam) → Array Expr → Array (Name × Expr) → MetaM α
     | [], vs, fits =>
       fits.toList.foldr (fun (n, t) acc hs => withLocalDeclD n t fun h => acc (hs.push h))
         (fun hs => k (vs ++ hs)) #[]
@@ -1495,45 +1705,52 @@ def assignCalleeMems (calleeTy list : Expr) (entries : Array Entry) : MetaM Unit
 def translate (src : Source) : MetaM Body := do
   let { params, result, body, callees, pre?, fx, generic, .. } := src
   withGenerics generic fun gs =>
-    withParams (params.map (·.2)) fun xs ps => do
-      let params := params.map fun (id, _, ty) => (id, ty)
-      let (calleeTy, resultCode) := (tc ``Typed.Callee, ← codeOf result)
-      let list ← mkFreshExprMVar (← mkAppM ``List #[calleeTy])
-      let ctx : Ctx :=
-        { callees := list, result := resultCode, declName := src.name ++ `case,
-          premises := callees, entries := ← IO.mkRef #[] }
-      -- the target cells of reference and slice parameters at levels 0.., then the parameter cells
-      let mut g : Env := { scopes := #[codeNil] }
-      for ((id, ty), x) in params.zip xs.toList do
-        if let some target ← targetOf ty x then
-          g := { g.push target with
-            targets := g.targets.insert id (g.depth, ty matches .ref true _ | .slice true _) }
-      for (id, ty) in params do
-        let level := (g.targets.get? id).elim 0 (·.1)
-        g ← match ty with
-          | .ref ex _ =>
-            let code := mkApp3 (tc ``Typed.Code.ref) (toExpr ex) (mkNatLit level) g.codes[level]!
-            pure (g.bind id code)
-          | .slice ex elem =>
-            let st := SpanTarget.root level g.codes[level]!
-            let code := mkApp3 (tc ``Typed.Code.span) (toExpr ex) st.path (← codeOf elem)
-            pure (g.bindSpan id code st)
-          | _ => pure (g.bind id (← codeOf ty))
-      let (term, c) ← (do
-        let b ← trBlock g true body
-        let some pre := pre? | pure b
-        let p ← appScope pre
-        guardOn g p (← decOf p pre) (xs.toList.map fun x _ => pure x) b).run ctx
-      discard <| joinCodes c resultCode "body and the result"
-      let entries ← ctx.entries.get
-      assignCalleeMems calleeTy list entries
-      let term ← instantiateMVars term
-      for m in ← getMVars term do m.assign (tc ``Typed.Code.unit)
-      let abs (e : Expr) := do mkLambdaFVars (gs ++ xs) (← instantiateMVars e)
-      return { params := ← abs (← mkListLit (tc ``Typed.Param) ps.toList),
-               result := ← abs resultCode, callees := ← abs list, term := ← abs term,
-               agrees := ← entries.toList.mapM fun e => return (e.premise, ← abs e.agree),
-               arity := xs.size, fx, generics := gs.size }
+      withParams (params.map (·.2)) fun xs ps => do
+        let params := params.map fun (id, _, ty) => (id, ty)
+        let (calleeTy, resultCode) := (tc ``Typed.Callee, ← codeOf result)
+        let list ← mkFreshExprMVar (← mkAppM ``List #[calleeTy])
+        let ctx : Ctx :=
+          { callees := list, result := resultCode, declName := src.name ++ `case,
+            premises := callees, entries := ← IO.mkRef #[] }
+        -- the target cells of reference and slice parameters at levels 0.., then the parameter cells
+        let mut g : Env := { scopes := #[codeNil] }
+        for ((id, ty), x) in params.zip xs.toList do
+          if let some target← targetOf ty x then
+            g :=
+              { g.push target with
+                targets := g.targets.insert id (g.depth, ty matches .ref true _ | .slice true _) }
+        for (id, ty) in params do
+          let level := (g.targets.get? id).elim 0 (·.1)
+          g ←
+            match ty with
+            | .ref ex _ =>
+              let code := mkApp3 (tc ``Typed.Code.ref) (toExpr ex) (mkNatLit level) g.codes[level]!
+              pure (g.bind id code)
+            | .slice ex elem =>
+              let st := SpanTarget.root level g.codes[level]!
+              let code := mkApp3 (tc ``Typed.Code.span) (toExpr ex) st.path (← codeOf elem)
+              pure (g.bindSpan id code st)
+            | _ =>
+              pure (g.bind id (← codeOf ty))
+        let (term, c) ←
+          (do
+                  let b ← trBlock g true body
+                  let some pre := pre? | pure b
+                  let p ← appScope pre
+                  guardOn g p (← decOf p pre) (xs.toList.map fun x _ => pure x) b).run
+              ctx
+        discard <| joinCodes c resultCode "body and the result"
+        let entries ← ctx.entries.get
+        assignCalleeMems calleeTy list entries
+        let term ← instantiateMVars term
+        for m in ← getMVars term do
+          m.assign (tc ``Typed.Code.unit)
+        let abs (e : Expr) := do
+          mkLambdaFVars (gs ++ xs) (← instantiateMVars e)
+        return { params := ← abs (← mkListLit (tc ``Typed.Param) ps.toList),
+                 result := ← abs resultCode, callees := ← abs list, term := ← abs term,
+                 agrees := ← entries.toList.mapM fun e => return (e.premise, ← abs e.agree),
+                 arity := xs.size, fx, generics := gs.size }
 
 /-- `e` with each `let y := named n x` written `let n := x`, and each `named n (fun x => b)`, the
 body of a loop, written `fun n => b`. -/
@@ -1587,14 +1804,17 @@ def storeOf (xs : Array Expr) : MetaM Expr :=
 parameters: each conjunct is an equation that holds by definition. -/
 partial def entersProof (params xs : Expr) : MetaM Expr :=
   go (mkApp2 (tc ``Typed.Param.Enters) params xs)
-where
-  go (p : Expr) : MetaM Expr := do
+where go (p : Expr) : MetaM Expr := do
     let p ← whnfD p
     match p.getAppFnArgs with
-    | (``And, #[a, c]) => mkAppM ``And.intro #[← go a, ← go c]
-    | (``Eq, #[_, l, _]) => mkEqRefl l
-    | (``True, #[]) => return mkConst ``True.intro
-    | _ => throwError "a parameter does not enter a body by definition: {p}"
+    | (``And, #[a, c]) =>
+      mkAppM ``And.intro #[← go a, ← go c]
+    | (``Eq, #[_, l, _]) =>
+      mkEqRefl l
+    | (``True, #[]) =>
+      return mkConst ``True.intro
+    | _ =>
+      throwError "a parameter does not enter a body by definition: {p}"
 
 /-- The normal form of a typed body, its type and its value over the parameters `names`: the
 denotation partially evaluated at the values of the parameters, which mentions nothing of the
@@ -1602,31 +1822,35 @@ typed terms. The normal form of an effectful body takes the context of a run and
 and that of any other body mentions neither. -/
 def normalForm (b : Body) (names : List Name) : Elab.Term.TermElabM (Expr × Expr) := do
   lambdaBoundedTelescope b.term (b.generics + b.arity) fun ys _ => do
-    let (b, xs) := (b.at ys, ys[b.generics:].toArray)
-    let gs ← ys[:b.generics].toArray.filterM fun y => return (← y.fvarId!.getBinderInfo).isImplicit
-    let names := (← gs.mapM (·.fvarId!.getUserName)).toList ++ names
-    let store ← storeOf xs
-    withLocalDeclD `__mp_ctx (tc ``Core.Ctx) fun ctx =>
-      withLocalDeclD `__mp_world (tc ``World) fun w => do
-        let value ← b.mkNormalForm ctx w store
-        let type ← partialEval (← inferType value)
-        let annotated ← LoopClause.annotate (gs ++ xs) names (← partialEval value)
-        let value := rawNumerals (← Branch.label (dropNamed annotated))
-        let (value, type, names) ←
-          if b.fx then
-            pure (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
-              ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)
-          else
-            if value.containsFVar ctx.fvarId! || value.containsFVar w.fvarId! then
-              throwError "the normal form of a body without effects reads the world"
-            if ys[:b.generics].toArray.any fun y =>
-                !gs.contains y && value.containsFVar y.fvarId! then
-              throwError "the normal form of a generic body names the `Data` of a type"
-            pure (← mkLambdaFVars (gs ++ xs) value, ← mkForallFVars (gs ++ xs) type, names)
-        let (value, type) := (nameBinders names value, nameBinders names type)
-        for e in [value, type] do
-          if let some c := typedConst? e then throwError "the partial evaluation left {c}"
-        return (type, value)
+      let (b, xs) := (b.at ys, ys[b.generics:].toArray)
+      let gs ←
+        ys[:b.generics].toArray.filterM fun y => return (← y.fvarId!.getBinderInfo).isImplicit
+      let names := (← gs.mapM (·.fvarId!.getUserName)).toList ++ names
+      let store ← storeOf xs
+      withLocalDeclD `__mp_ctx (tc ``Core.Ctx) fun ctx =>
+          withLocalDeclD `__mp_world (tc ``World) fun w => do
+            let value ← b.mkNormalForm ctx w store
+            let type ← partialEval (← inferType value)
+            let annotated ← LoopClause.annotate (gs ++ xs) names (← partialEval value)
+            let value := rawNumerals (← Branch.label (dropNamed annotated))
+            let (value, type, names) ←
+              if b.fx then
+                pure
+                    (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
+                      ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)
+              else
+                if value.containsFVar ctx.fvarId! || value.containsFVar w.fvarId! then
+                  throwError "the normal form of a body without effects reads the world"
+                if
+                    ys[:b.generics].toArray.any fun y =>
+                      !gs.contains y && value.containsFVar y.fvarId! then
+                  throwError "the normal form of a generic body names the `Data` of a type"
+                pure (← mkLambdaFVars (gs ++ xs) value, ← mkForallFVars (gs ++ xs) type, names)
+            let (value, type) := (nameBinders names value, nameBinders names type)
+            for e in [value, type] do
+              if let some c := typedConst? e then
+                throwError "the partial evaluation left {c}"
+            return (type, value)
 
 /-- The proof of `f.DenoteEq`, whose statement is `stmt`: `Typed.Exp.agrees` at the typed term
 and at the values of the parameters, in the setting of the statement's width, environment and
@@ -1638,42 +1862,53 @@ def denoteProof (b : Body) (stmt : Expr) : MetaM Expr :=
     let g := b.generics
     let ctx := mkApp3 (tc ``Core.Ctx.mk) hs[g]! hs[g + 1]! hs[g + 2]!
     let (hyps, core) := (hs[g + 3:].toArray, concl.appArg!.appArg!)
-    let proof ← forallBoundedTelescope (← whnfD concl) (some (b.arity + 2)) fun ys _ => do
-      let (xs, world, defined) := (ys[:b.arity].toArray, ys[b.arity]!, ys[b.arity + 1]!)
-      let b := b.at (hs[:g].toArray ++ xs)
-      let agree ← b.agrees.foldrM (init := tc ``True.intro) fun (i, a) acc => do
-        mkAppM ``And.intro #[a.beta #[(← inferType hyps[i]!).appArg!, hyps[i]!], acc]
-      let setting := mkApp3 (tc `Millipede.Typed.Setting.mk) b.callees ctx agree
-      let erases := mkAppN (tc `Millipede.Typed.Erases.mk)
-        #[b.callees, b.result, core, b.params, b.term,
-          ← mkEqRefl (mkApp (tc ``Core.Fn.body) core),
-          ← mkEqRefl (mkApp (tc ``Core.Sig.params) (mkApp (tc ``Core.Fn.sig) core)),
-          ← wfProof (g > 0) b.params, ← reflTrue]
-      let store ← storeOf xs
-      let falseArg ← if b.fx then pure #[] else pure #[← mkEqRefl (toExpr false)]
-      let nfApp ← b.mkNormalForm ctx world store
-      let defTy ← whnf (← inferType defined)
-      let head := if b.fx then `Millipede.Typed.Exp.agreesFx else `Millipede.Typed.Exp.agrees
-      let baseArgs := #[b.callees, b.result, setting, b.params, b.term, core, erases] ++ falseArg ++
-        #[store, ← entersProof b.params store, world]
-      if let some (_, isSomeLhs, _) := defTy.eq? then
-        if isSomeLhs.isAppOfArity ``Option.isSome 2 then
-          let nfArg := isSomeLhs.appArg!
-          -- Equate `Typed.normalForm` and `f` directly before `Option.isSome` / `Option.map`
-          -- so kernel `whnf` compares `Loop.seq` / `Loop.run` arguments instead of unrolling.
-          let hNorm ← mkExpectedTypeHint (← mkEqRefl nfApp) (← mkEq nfApp nfArg)
-          let nfTy ← inferType nfApp
-          let defined' ← withLocalDeclD `x nfTy fun x => do
-            let motive ← mkLambdaFVars #[x] (← mkEq (← mkAppM ``Option.isSome #[x]) (toExpr true))
-            mkEqNDRec motive defined (← mkEqSymm hNorm)
-          let agreesProof := mkAppN (tc head) (baseArgs ++ #[defined'])
-          if let some (_, meaningLhs, mapRhs) := (← inferType agreesProof).eq? then
-            let callFn := mapRhs.appFn!.appArg!
-            let outProof ← withLocalDeclD `x nfTy fun x => do
-              let rhs ← mkAppM ``Option.map #[callFn, x]
-              mkEqNDRec (← mkLambdaFVars #[x] (← mkEq meaningLhs rhs)) agreesProof hNorm
-            return ← mkLambdaFVars ys outProof
-      mkLambdaFVars ys (mkAppN (tc head) (baseArgs ++ #[defined]))
+    let proof ←
+      forallBoundedTelescope (← whnfD concl) (some (b.arity + 2)) fun ys _ => do
+          let (xs, world, defined) := (ys[:b.arity].toArray, ys[b.arity]!, ys[b.arity + 1]!)
+          let b := b.at (hs[:g].toArray ++ xs)
+          let agree ←
+            b.agrees.foldrM (init := tc ``True.intro) fun (i, a) acc => do
+                mkAppM ``And.intro #[a.beta #[(← inferType hyps[i]!).appArg!, hyps[i]!], acc]
+          let setting := mkApp3 (tc `Millipede.Typed.Setting.mk) b.callees ctx agree
+          let erases :=
+            mkAppN (tc `Millipede.Typed.Erases.mk)
+              #[b.callees, b.result, core, b.params, b.term,
+                ← mkEqRefl (mkApp (tc ``Core.Fn.body) core),
+                ← mkEqRefl (mkApp (tc ``Core.Sig.params) (mkApp (tc ``Core.Fn.sig) core)),
+                ← wfProof (g > 0) b.params, ← reflTrue]
+          let store ← storeOf xs
+          let falseArg ←
+            if b.fx then
+              pure #[]
+            else
+              pure #[← mkEqRefl (toExpr false)]
+          let nfApp ← b.mkNormalForm ctx world store
+          let defTy ← whnf (← inferType defined)
+          let head := if b.fx then `Millipede.Typed.Exp.agreesFx else `Millipede.Typed.Exp.agrees
+          let baseArgs :=
+            #[b.callees, b.result, setting, b.params, b.term, core, erases] ++ falseArg ++
+              #[store, ← entersProof b.params store, world]
+          if let some (_, isSomeLhs, _) := defTy.eq? then
+            if isSomeLhs.isAppOfArity ``Option.isSome 2 then
+              let nfArg := isSomeLhs.appArg!
+              -- Equate `Typed.normalForm` and `f` directly before `Option.isSome` / `Option.map`
+              -- so kernel `whnf` compares `Loop.seq` / `Loop.run` arguments instead of unrolling.
+              let hNorm ← mkExpectedTypeHint (← mkEqRefl nfApp) (← mkEq nfApp nfArg)
+              let nfTy ← inferType nfApp
+              let defined' ←
+                withLocalDeclD `x nfTy fun x => do
+                    let motive ←
+                      mkLambdaFVars #[x] (← mkEq (← mkAppM ``Option.isSome #[x]) (toExpr true))
+                    mkEqNDRec motive defined (← mkEqSymm hNorm)
+              let agreesProof := mkAppN (tc head) (baseArgs ++ #[defined'])
+              if let some (_, meaningLhs, mapRhs) := (← inferType agreesProof).eq? then
+                let callFn := mapRhs.appFn!.appArg!
+                let outProof ←
+                  withLocalDeclD `x nfTy fun x => do
+                      let rhs ← mkAppM ``Option.map #[callFn, x]
+                      mkEqNDRec (← mkLambdaFVars #[x] (← mkEq meaningLhs rhs)) agreesProof hNorm
+                return ← mkLambdaFVars ys outProof
+          mkLambdaFVars ys (mkAppN (tc head) (baseArgs ++ #[defined]))
     mkLambdaFVars hs proof
 
 end Millipede.Meta.Translate

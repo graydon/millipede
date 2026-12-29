@@ -26,13 +26,16 @@ constant `Nat` itself rather than to a definition that unfolds to it, so a compa
 a comparison of natural numbers that `omega` reads. -/
 
 public section
+
 run_cmd
   Lean.modifyEnv (Lean.addAlias · `Millipede.usize ``Nat)
+
 end
 
 /-- The largest size that every target holds in a word, `2^32 - 1`. An obligation on a size
 holds for every target when it holds for this bound. -/
-@[expose] public def sizeMax : Nat :=
+@[expose]
+public def sizeMax : Nat :=
   2 ^ 32 - 1
 
 /-- `Arr α n`, the array of `n` elements of type `α`. -/
@@ -40,6 +43,7 @@ public abbrev Arr (α : Type) (n : Nat) :=
   Vector α n
 
 @[expose] public section
+
 /-- `Result ε α`, either `ok a` or `err e`. It is linear in Millipede, so a value of it must be
 used exactly once. -/
 inductive Result (ε α : Type) where
@@ -50,6 +54,7 @@ inductive Result (ε α : Type) where
   deriving DecidableEq, Repr, Inhabited
 
 export Result (ok err)
+
 end
 
 /-- A scalar type of Millipede, with its values read as natural numbers below `bound`. -/
@@ -297,25 +302,30 @@ end Op
 
 /-- `mulHi a b`, the high word of the unsigned product of two words, which is defined everywhere.
 With `a * b`, which wraps to the low word, it gives the whole product of 128 bits. -/
-@[expose] public def mulHi (a b : UInt64) : UInt64 :=
+@[expose]
+public def mulHi (a b : UInt64) : UInt64 :=
   UInt64.ofNat (a.toNat * b.toNat / 2 ^ 64)
 
 /-- `bitsToInt64 x`, the `Int64` whose two's-complement bits are the word's: a word of `2^63` or
 more is read as a negative integer. -/
-@[expose] public def bitsToInt64 (x : UInt64) : Int64 :=
+@[expose]
+public def bitsToInt64 (x : UInt64) : Int64 :=
   x.toInt64
 
 /-- `bitsToUInt64 x`, the word whose bits are the `Int64`'s two's-complement bits: a negative
 integer `i` is read as `i + 2^64`. -/
-@[expose] public def bitsToUInt64 (x : Int64) : UInt64 :=
+@[expose]
+public def bitsToUInt64 (x : Int64) : UInt64 :=
   x.toUInt64
 
 /-- `bitsToInt32 x`, the `Int32` whose two's-complement bits are the `UInt32`'s. -/
-@[expose] public def bitsToInt32 (x : UInt32) : Int32 :=
+@[expose]
+public def bitsToInt32 (x : UInt32) : Int32 :=
   x.toInt32
 
 /-- `bitsToUInt32 x`, the `UInt32` whose bits are the `Int32`'s two's-complement bits. -/
-@[expose] public def bitsToUInt32 (x : Int32) : UInt32 :=
+@[expose]
+public def bitsToUInt32 (x : Int32) : UInt32 :=
   x.toUInt32
 
 /-- The number of `mulHi a b` is the product's divided by `2^64`. -/
@@ -326,7 +336,8 @@ public theorem toNat_mulHi (a b : UInt64) : (mulHi a b).toNat = a.toNat * b.toNa
 /-- A product of two words is its high word times `2^64` plus its low word. -/
 public theorem toNat_mul_wide (a b : UInt64) :
     a.toNat * b.toNat = (mulHi a b).toNat * 2 ^ 64 + (a * b).toNat := by
-  rw [toNat_mulHi, UInt64.toNat_mul]; omega
+  rw [toNat_mulHi, UInt64.toNat_mul]
+  omega
 
 /-- The counter values of a loop `for i in lo...<hi`, from `lo` up to but not including `hi`.
 The list is built by structural recursion on its length, so the kernel evaluates a loop over
@@ -467,26 +478,28 @@ public theorem Signed.toInt_ofNat_i64 {n : Nat} (h : n ≤ sizeMax) : (Int64.ofN
   split <;> omega
 
 /-- The counter values of a range, in order. -/
-@[expose] public def Range.toList {α : Type} [Counter α] (r : Range α) : List α :=
+@[expose]
+public def Range.toList {α : Type} [Counter α] (r : Range α) : List α :=
   (List.range' (Scalar.toNat r.lo) (Scalar.toNat r.hi - Scalar.toNat r.lo)).map Counter.ofNat
 
 public instance {α : Type} {m : Type → Type} [Monad m] [Counter α] : ForIn m (Range α) α where
   forIn r init f := forIn r.toList init f
 
 /-- A counter value of a range lies between its bounds. -/
-public theorem Range.mem_toList {α : Type} [Counter α] {r : Range α} {cur : α} (h : cur ∈ r.toList) :
+public theorem Range.mem_toList {α : Type} [Counter α] {r : Range α} {cur : α}
+    (h : cur ∈ r.toList) :
     Scalar.toNat r.lo ≤ Scalar.toNat cur ∧ Scalar.toNat cur < Scalar.toNat r.hi := by
   -- a value of the list is `ofNat k` for a `k` between the bounds, which stands for itself
   simp only [Range.toList, List.mem_map, List.mem_range'_1] at h
-  obtain ⟨k, ⟨hlo, hhi⟩, rfl⟩ := h
+  obtain ⟨k, hk, rfl⟩ := h
   rw [Counter.toNat_ofNat k r.hi (by omega)]
   omega
 
 /-- The value at which a loop over a range is split lies between the range's bounds. This is the
 fact about the counter that the obligations of a loop's body use. -/
 @[grind →]
-public theorem Range.bounds_of_split {α : Type} [Counter α] {r : Range α} {pref suff : List α} {cur : α}
-    (h : r.toList = pref ++ cur :: suff) :
+public theorem Range.bounds_of_split {α : Type} [Counter α] {r : Range α} {pref suff : List α}
+    {cur : α} (h : r.toList = pref ++ cur :: suff) :
     Scalar.toNat r.lo ≤ Scalar.toNat cur ∧ Scalar.toNat cur < Scalar.toNat r.hi :=
   Range.mem_toList (by simp [h])
 
@@ -520,14 +533,15 @@ public theorem Range.split_usize {n : Nat} {pref suff : List Nat} {cur : Nat}
   omega
 
 /-- A loop over `0...<n` of sizes runs `n` times. -/
-public theorem length_range_usize (n : Nat) : ({ lo := 0, hi := n } : Range usize).toList.length = n := by
-  simp [Range.toList]
+public theorem length_range_usize (n : Nat) :
+    ({ lo := 0, hi := n } : Range usize).toList.length = n := by simp [Range.toList]
 
 /-- A loop over a range is a loop over its list of counter values, so `vcgen` proves it with an
 invariant over the values done and the values left. -/
 @[spec]
-public theorem Range.forIn_eq {α β : Type} {m : Type → Type} [Monad m] [Counter α] (r : Range α) (init : β)
-    (f : α → β → m (ForInStep β)) : forIn r init f = forIn r.toList init f :=
+-- readability-allow: binders (vcgen @[spec] rule for Range.forIn)
+public theorem Range.forIn_eq {α β : Type} {m : Type → Type} [Monad m] [Counter α] (r : Range α)
+    (init : β) (f : α → β → m (ForInStep β)) : forIn r init f = forIn r.toList init f :=
   (rfl)
 
 open Std.WP in
@@ -545,9 +559,10 @@ public theorem Triple.option_some {α : Type} {x : Option α} {pre : Prop} {post
 open Std.WP in
 /-- The result of a call meets the callee's postcondition, when the callee's triple holds and its
 result means that its precondition held, as `g.pre_of_isSome` says of a callee `g`. -/
-public theorem Triple.post_of_eq_some {α : Type} {x : Option α} {pre : Prop} {post : α → Prop} (a : α)
-    (h : Std.WP.Triple x pre post Lean.Order.bot) (hpre : x.isSome = true → pre) (hx : x = some a) :
-    post a := by
+-- readability-allow: binders (public API consumed by Meta proofs and external examples)
+public theorem Triple.post_of_eq_some {α : Type} {x : Option α} {pre : Prop} {post : α → Prop}
+    (a : α) (h : Std.WP.Triple x pre post Lean.Order.bot) (hpre : x.isSome = true → pre)
+    (hx : x = some a) : post a := by
   obtain ⟨r, hr, hpost⟩ := Triple.option_some h (hpre (by simp [hx]))
   cases hx.symm.trans hr
   exact hpost
@@ -558,8 +573,9 @@ statement meets it from every result the `if` gives. `mp def` hands this rule to
 statement after an `if` is verified once, under the hypothesis that names the `if`'s result,
 rather than once in each branch, and the conditions stay linear in the number of `if`s in
 sequence. The rule loses nothing, because an `Option` program's `wp` is its result's. -/
-public theorem Spec.bind_ite {α β : Type} {c : Prop} [Decidable c] {t e : Option α} {k : α → Option β}
-    {post : β → Prop} {epost : Unit → Prop} :
+-- readability-allow: binders (vcgen join rule; flat binders required for vcgen unification)
+public theorem Spec.bind_ite {α β : Type} {c : Prop} [Decidable c] {t e : Option α}
+    {k : α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple ((if c then t else e) >>= k)
       (Lean.Order.meet (wp (if c then t else e) (fun _ => True) epost)
         (∀ r, (if c then t else e) = some r → wp (k r) post epost))
@@ -619,6 +635,7 @@ public instance : Coe Char Nat :=
 end Millipede
 
 public section
+
 namespace Millipede.Syntax
 
 /-- `a +% b`, addition that wraps. -/
@@ -661,4 +678,5 @@ macro_rules
   | `($a *% $b) => `($a * $b)
 
 end Millipede.Syntax
+
 end

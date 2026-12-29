@@ -78,7 +78,8 @@ public theorem Reach.terminal {α : Type} {step : α → α → Prop} {a c : α}
   induction h with
   | refl => rfl
   | tail _ s ih =>
-    subst ih; exact (stuck _ s).elim
+    subst ih
+    exact (stuck _ s).elim
 
 /-- The guard of an enum with the transition relation `step`. -/
 @[reducible, expose]
@@ -131,6 +132,7 @@ The proof of `f.keeps` hands this rule to `vcgen`, so each join of a body is ver
 loop is from its invariant, and the conditions stay linear in the number of `if`s in sequence.
 The hypothesis that names the `if`'s result lets the proof read what its branches' calls
 ensure, as the proof of `f.spec` reads it from `Spec.bind_ite`. -/
+-- readability-allow: binders (vcgen join rule; flat binders required for vcgen unification)
 public theorem bind_ite_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α] {c : Prop} [Decidable c]
     {t e : Option α} {k : α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple ((if c then t else e) >>= k)
@@ -140,7 +142,8 @@ public theorem bind_ite_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α
   constructor
   cases (if c then t else e) <;> simp
   · exact id
-  · intro h hk; exact hk _ h rfl
+  · intro h hk
+    exact hk _ h rfl
 
 open Std.WP in
 /-- A partial-correctness triple, whose exception postcondition holds of everything, says that
@@ -155,8 +158,8 @@ public theorem post_of_triple {α : Type} {x : Option α} {post : α → Prop}
 open Std.WP in
 /-- What every result of a program meets is the postcondition of its partial-correctness triple.
 The proof of `f.keeps` reads a callee's `keeps` this way at a call. -/
-public theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop} (h : ∀ r, x = some r → post r) :
-    Std.WP.Triple x True post (fun _ => True) := by
+public theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop}
+    (h : ∀ r, x = some r → post r) : Std.WP.Triple x True post (fun _ => True) := by
   constructor
   intro _
   cases x with
@@ -164,15 +167,23 @@ public theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop} (
   | some a => exact h a rfl
 
 open Std.WP in
+/-- A callee's total-correctness triple together with the precondition implication from
+`x.isSome = true`, as `f.spec` and `f.pre_of_isSome` provide. This is proof-only evidence. -/
+public structure CalleeSpec {α : Type} (x : Option α) (pre : Prop) (post : α → Prop) : Prop where
+  /-- the callee's total-correctness triple -/
+  triple : Std.WP.Triple x pre post Lean.Order.bot
+  /-- returning `some` implies the precondition held -/
+  preOfSome : x.isSome = true → pre
+
+open Std.WP in
 /-- A callee's specification, the fact that it gives a result only where its precondition holds,
 and a relation that every result meets give the partial-correctness triple of both. The proof of
 an effectful function's `keeps` reads a pure callee this way, so a later call's precondition can
 follow from the callee's postcondition. -/
 public theorem triple_of_spec {α : Type} {x : Option α} {pre : Prop} {post rel : α → Prop}
-    (spec : Std.WP.Triple x pre post Lean.Order.bot) (hpre : x.isSome = true → pre)
-    (holds : ∀ r, x = some r → rel r) :
+    (spec : CalleeSpec x pre post) (holds : ∀ r, x = some r → rel r) :
     Std.WP.Triple x True (fun r => post r ∧ rel r) (fun _ => True) :=
-  triple_of_post fun r h => ⟨Triple.post_of_eq_some r spec hpre h, holds r h⟩
+  triple_of_post fun r h => ⟨Triple.post_of_eq_some r spec.triple spec.preOfSome h, holds r h⟩
 
 open Std.WP in
 /-- Every program meets the partial-correctness triple that promises nothing, which the proof of
@@ -199,6 +210,7 @@ open Std.WP in
 keeps the relation when the join's result tracks the places lent `p` and what follows keeps it
 from every result that does and that the join gives. It is `bind_ite_tracks` for a join that
 calls the world. -/
+-- readability-allow: binders (vcgen join rule; flat binders required for vcgen unification)
 public theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
     {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple (Effect.bindJoin w x k)
@@ -208,7 +220,8 @@ public theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (W
   constructor
   cases x <;> simp [Effect.bindJoin]
   · exact id
-  · intro h hk; exact hk _ _ h rfl
+  · intro h hk
+    exact hk _ _ h rfl
 
 end Guard
 
@@ -243,16 +256,18 @@ public theorem Steps.rel {σ : Type} [Guarded σ] {step : σ → Option (Unit ×
 
 /-- A predicate that the relation keeps, once it holds of a root, holds of every root that
 follows, which F* calls witness and recall. -/
-public theorem Steps.recall {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {a b : σ} {P : σ → Prop}
-    (keeps : ∀ r r', step r = some r' → Guarded.rel r r'.2)
+-- readability-allow: binders (public dot-notation method on Steps)
+public theorem Steps.recall {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {a b : σ}
+    {P : σ → Prop} (keeps : ∀ r r', step r = some r' → Guarded.rel r r'.2)
     (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Steps step a b) (ha : P a) : P b :=
   stable _ _ (h.rel keeps) ha
 
 /-- What the relation of an effectful step assumes of the root before the step: it fits the
 signature `sig` at the width `width` and meets the precondition `pre`, as the program's invariant
 gives at every step. This is proof-only. -/
-@[expose] public def Guard.Ready {σ : Type} [Data σ] (sig : Core.Sig) (pre : σ → Prop) (width : Core.Width) (r : σ) :
-    Prop :=
+@[expose]
+public def Guard.Ready {σ : Type} [Data σ] (sig : Core.Sig) (pre : σ → Prop) (width : Core.Width)
+    (r : σ) : Prop :=
   sig.admitsArgs width [Data.toVal r] = true ∧ pre r
 
 /-- The roots and worlds that `b` follows from `a` by zero or more calls of an effectful step,
@@ -270,6 +285,7 @@ public inductive Runs {σ : Type} (step : World → σ → Option (Unit × σ ×
 
 /-- When each step from a ready root relates the root before it to the root after it, so do any
 number of steps. -/
+-- readability-allow: binders (public dot-notation method on Runs consumed by MetaRelation.lean)
 public theorem Runs.rel {σ : Type} [Guarded σ] {step : World → σ → Option (Unit × σ × World)}
     {ready : σ → Prop} {a b : σ × World}
     (keeps : ∀ w r, ready r → ∀ out, step w r = some out → Guarded.rel r out.2.1)
@@ -280,6 +296,7 @@ public theorem Runs.rel {σ : Type} [Guarded σ] {step : World → σ → Option
 
 /-- A predicate that the relation keeps, once it holds of a root, holds of the root after any
 number of effectful steps, whatever the world answered. -/
+-- readability-allow: binders (public dot-notation method on Runs)
 public theorem Runs.recall {σ : Type} [Guarded σ] {step : World → σ → Option (Unit × σ × World)}
     {ready : σ → Prop} {a b : σ × World} {P : σ → Prop}
     (keeps : ∀ w r, ready r → ∀ out, step w r = some out → Guarded.rel r out.2.1)
