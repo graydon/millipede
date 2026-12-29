@@ -24,12 +24,48 @@ private theorem stepEvents_nil {next : MachState} (running : next.exitStatus = n
 public theorem linuxSyscallArity_lt {number arity : Nat}
     (modelled : linuxSyscallArity number = some arity) :
     (BitVec.ofNat 64 number).toNat = number := by
-  exact Nat.mod_eq_of_lt (by have := (linuxSyscallArity_bounds modelled).1; omega)
+  have bounded := (linuxSyscallArity_bounds modelled).1
+  exact Nat.mod_eq_of_lt (by omega)
 
-/-- **A step adds at most one event, which ends the process exactly when the step does.** A step
-either keeps the world and the exit status, or makes a system call, whose one event ends the
-process when the call is `exit` or `exit_group`, and the step then records the exit status, or
-calls a C entry, whose one event does not end it. -/
+/-- A successful `performService` on `env` and `state` appends one syscall event that ends the
+process exactly when the effect records an exit status. -/
+public theorem performService_events {env : MachEnv} {state : MachState} {argRegs : List Reg}
+    {number : Nat} {effect : Backend.SyscallEffect 64}
+    (performed :
+      Backend.performService env.syscalls env.oracle ⟨state.regs, state.mem, state.world⟩ argRegs
+          number =
+        some effect) :
+    ∃ event,
+      effect.world = state.world ++ [event] ∧ Link.StepEvents [event] effect.exitStatus.isSome := by
+  unfold Backend.performService at performed
+  cases hArity : linuxSyscallArity number with
+  | none => simp [hArity] at performed
+  | some arity =>
+    cases hArgs : (argRegs.take arity).mapM state.regs with
+    | none => simp [hArity, hArgs] at performed
+    | some args =>
+      cases hOut :
+        env.syscalls.perform env.oracle state.world state.mem (BitVec.ofNat 64 number :: args) with
+      | none => simp [hArity, hArgs, hOut] at performed
+      | some outcome =>
+        cases hRes : outcome.results.head? with
+        | none => simp [hArity, hArgs, hOut, hRes] at performed
+        | some
+          res =>
+          simp only [hArity, hArgs, hOut, hRes, bind, Option.bind_some, pure,
+            Option.some.injEq] at performed
+          subst performed
+          simp only [SyscallSpec.perform] at hOut
+          split at hOut <;> cases hOut
+          have kept := linuxSyscallArity_lt hArity
+          refine ⟨_, rfl, ?_⟩
+          cases hExit : linuxSyscallExits number <;>
+            simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hExit, kept]
+
+/-- A step adds at most one event, which ends the process exactly when the step does. A step
+either keeps the world and the exit status, or makes a system call whose one event ends the
+process when the call is `exit` or `exit_group`, or calls a C entry whose one event does not end
+the process. -/
 public theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
@@ -50,15 +86,16 @@ public theorem step_events {env : MachEnv} {state next : MachState}
         simp only [exec, execPlain, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
           Option.some.injEq] at executed
         obtain ⟨effect, performed, rfl⟩ := executed
-        unfold Backend.SyscallAbi.perform Backend.performService at performed
-        simp only [bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at performed
-        obtain ⟨native, -, number, -, _, modelled, _, -, _, performed, _, -, rfl⟩ := performed
-        simp only [SyscallSpec.perform] at performed
-        split at performed <;> cases performed
-        refine ⟨_, rfl, ?_⟩
-        have kept := linuxSyscallArity_lt modelled
-        cases hexit : linuxSyscallExits number <;>
-          simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit, kept]
+        unfold Backend.SyscallAbi.perform at performed
+        cases hNum : state.regs syscallAbi.numberReg with
+        | none => simp [hNum] at performed
+        | some native =>
+          cases hCanon : syscallAbi.canonical native.toNat with
+          | none => simp [hNum, hCanon] at performed
+          | some number =>
+            simp only [hNum, hCanon, bind, Option.bind_some] at performed
+            obtain ⟨event, grown, stepEv⟩ := performService_events performed
+            exact ⟨[event], grown, stepEv⟩
       · have plain :
           exec env state (state.pc + BitVec.ofNat 64 instrLength) (.plain instr) =
             execBasic state (state.pc + BitVec.ofNat 64 instrLength) instr := by
@@ -70,7 +107,8 @@ public theorem step_events {env : MachEnv} {state next : MachState}
         obtain ⟨exit, world, -⟩ := execBasic_kept executed
         exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
     | bRel _ =>
-      simp only [exec, pure, Option.some.injEq] at executed; subst executed
+      simp only [exec, pure, Option.some.injEq] at executed
+      subst executed
       exact ⟨[], by simp, stepEvents_nil running⟩
     | bcondRel _
       _ =>
@@ -81,13 +119,15 @@ public theorem step_events {env : MachEnv} {state next : MachState}
       simp only [exec] at executed
       split at executed
       · -- a call of a C entry adds the event of its extern call
-        obtain ⟨_, _, meant, rfl⟩ := callC_outcome executed
+        obtain ⟨_, outcome, callPair⟩ := callC_outcome executed
+        obtain ⟨meant, rfl⟩ := callPair
         obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
-        exact
-          ⟨[event], by split <;> exact grown, by
-            simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named,
-              returned_exitStatus, running]⟩
-      · simp only [pure, Option.some.injEq] at executed; subst executed
+        refine ⟨[event], ?_, ?_⟩
+        · split <;> exact grown
+        · simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named,
+            returned_exitStatus, running]
+      · simp only [pure, Option.some.injEq] at executed
+        subst executed
         exact ⟨[], by simp, stepEvents_nil running⟩
 
 /-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
@@ -98,7 +138,7 @@ private theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
   obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
   exact cCallMeaning_outcome called
 
-/-- **AArch64 gives the composition what it needs.** -/
+/-- AArch64 gives the composition what it needs. -/
 public theorem link_facts : link.Facts where
   withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target laws patterns
@@ -109,23 +149,26 @@ public theorem link_facts : link.Facts where
   retBytes_le := by decide
   wordBits_eq := Or.inr rfl
   ended _ state halted := by simp [step, show state.exitStatus.isSome = true from halted]
-  stepEvents _ _ _ _ stepped := step_events stepped
-  codeKept _ steps _ _ _ ran codeIn :=
+  stepEvents oracle loaded state next stepped := step_events stepped
+  codeKept env steps state next code ran codeIn :=
     codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws steps ran)
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl
-  loadEnv_executable _ _ _ _ := rfl
+  loadEnv_executable oracle loaded addr len := rfl
   loadEnv_noC _ _ _ := rfl
   offset_zero := laws.offset_zero
-  relocs _ _ assembled reloc member :=
+  relocs instrs asm assembled reloc member :=
     let ⟨width, fits, rel⟩ := Backend.FixedAsm.relocs_fit fixedAsm_sound assembled reloc member
-    ⟨rel, by rw [width]; exact fits⟩
-  patch_eq _ _ _ _ := rfl
+    ⟨rel, by
+      rw [width]
+      exact fits⟩
+  patch_eq placement instrs asm bytes := rfl
   fnAlign_pos := by decide
-  cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
-  cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
+  cCall_appends env addr meaning isC world args mem outcome called := (cCall_outcome isC called).1
+  cHidden_made env addr entries cEntry := fun ⟨_, found, ofSig⟩ => by
     simp [found, CEntry.ofSig_hiddenResult ofSig]
-  cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
+  cCall_keepsRegions env addr meaning isC world args mem outcome called :=
+    (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide
   machineWidth := rfl

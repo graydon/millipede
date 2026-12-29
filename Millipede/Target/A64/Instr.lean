@@ -54,11 +54,13 @@ public inductive Reg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-@[expose] public def Reg.num (reg : Reg) : Nat :=
+@[expose]
+public def Reg.num (reg : Reg) : Nat :=
   reg.ctorIdx
 
 /-- The register with a number from 0 to 31, where 31 and above give `sp`. -/
-@[expose] public def Reg.ofNum (n : Nat) : Reg :=
+@[expose]
+public def Reg.ofNum (n : Nat) : Reg :=
   Reg.ofNat n
 
 /-- A condition, as `b.cond` and `cset` test the flags after a compare. -/
@@ -86,7 +88,8 @@ public inductive Cond where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The condition's number in the encoding. -/
-@[expose] public def Cond.code : Cond → Nat
+@[expose]
+public def Cond.code : Cond → Nat
   | .eq => 0
   | .ne => 1
   | .hs => 2
@@ -99,7 +102,8 @@ public inductive Cond where
   | .le => 13
 
 /-- The condition with a number, among those of the subset. -/
-@[expose] public def Cond.ofCode : Nat → Option Cond
+@[expose]
+public def Cond.ofCode : Nat → Option Cond
   | 0 => some .eq
   | 1 => some .ne
   | 2 => some .hs
@@ -113,7 +117,8 @@ public inductive Cond where
   | _ => none
 
 /-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
-@[expose] public def Cond.invert : Cond → Cond
+@[expose]
+public def Cond.invert : Cond → Cond
   | .eq => .ne
   | .ne => .eq
   | .hs => .lo

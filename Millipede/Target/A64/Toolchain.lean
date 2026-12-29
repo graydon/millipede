@@ -22,33 +22,39 @@ open Millipede.Backend (roundUp16)
 
 /-- How AArch64 code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
 bytes, the permanently undefined instruction `udf #0`, in the gaps. -/
-@[expose] public def textLayout : Backend.TextLayout :=
+@[expose]
+public def textLayout : Backend.TextLayout :=
   { machine := .aarch64, fnAlign := 16, padByte := 0 }
 
 /-- The registers the reactor zeroes, all but `sp`, so that no value is ever undefined. -/
-@[expose] public def zeroedRegs : List Reg :=
+@[expose]
+public def zeroedRegs : List Reg :=
   [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16, .x17,
     .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
 
 /-- The number of eight-byte words cleared by one chunk of `zeroRoot`, so every word's offset fits
 the 12-bit scaled offset field of `str`. -/
-@[expose] public def zeroChunkWords : Nat :=
+@[expose]
+public def zeroChunkWords : Nat :=
   4096
 
 /-- The stores of a zero `x0` that clear `count` values of `width` bytes starting at `x16`. -/
-@[expose] public def zeroChunk (width : Flat.Width) (count : Nat) : List Instr :=
+@[expose]
+public def zeroChunk (width : Flat.Width) (count : Nat) : List Instr :=
   (List.range count).map fun i => .str width .x0 .x16 (width.bytes * i)
 
 /-- Step the zeroing base register `x16` forward by `bytes` through `x17`, when `bytes` fits in
 the 16-bit immediate of `movz`. -/
-@[expose] public def stepBase (bytes : Nat) : List Instr :=
+@[expose]
+public def stepBase (bytes : Nat) : List Instr :=
   [.movz .x17 bytes 0, .reg .add .x16 .x16 .x17]
 
 /-- The instructions that clear the `rootBytes` bytes at `sp`: copy `sp` into `x16`, clear full
 chunks of 4096 eight-byte words while advancing `x16` by 32768 bytes through `x17`, clear the
 remaining eight-byte words, and, when trailing bytes remain, advance `x16` past those words and
 clear them. -/
-@[expose] public def zeroRoot (rootBytes : Nat) : List Instr :=
+@[expose]
+public def zeroRoot (rootBytes : Nat) : List Instr :=
   let words := rootBytes / 8
   [.addImm .x16 .sp 0] ++
     (List.range (words / zeroChunkWords)).flatMap
@@ -59,17 +65,20 @@ clear them. -/
 
 /-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
-@[expose] public def reactorInstrs (stub : ReactorStub) : List Instr :=
+@[expose]
+public def reactorInstrs (stub : ReactorStub) : List Instr :=
   zeroedRegs.map (fun r => .movz r 0 0) ++ pushRecord ++ moveSp true (roundUp16 stub.rootBytes) ++
     zeroRoot stub.rootBytes ++
     [.addImm .x0 .sp 0, .bl stub.init, .label 0, .addImm .x0 .sp 0, .bl stub.step, .b 0]
 
 /-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
-@[expose] public def reactorStack (rootBytes : Nat) : Nat :=
+@[expose]
+public def reactorStack (rootBytes : Nat) : Nat :=
   16 + roundUp16 rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
-@[expose] public def reactorSteps (rootBytes : Nat) : Nat × Nat :=
+@[expose]
+public def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   let words := rootBytes / 8
   let zeroLen :=
     1 + words / zeroChunkWords * (zeroChunkWords + 2) + words % zeroChunkWords +
@@ -77,7 +86,8 @@ null link, reserve and zero the root, call `init` on it, then call `step` on it 
   (zeroedRegs.length + 4 + (moveSp true (roundUp16 rootBytes)).length + zeroLen + 2, 3)
 
 /-- The number of instructions selection gives for an allocated function, labels included. -/
-@[expose] public def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
+@[expose]
+public def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
   return instrs.length
 
@@ -88,7 +98,8 @@ public abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register and flag undefined, and no events. -/
-@[expose] public def startState (loaded : Loader.Loaded) : MachState :=
+@[expose]
+public def startState (loaded : Loader.Loaded) : MachState :=
   { regs := fun reg => if reg = .sp then some (BitVec.ofNat 64 loaded.stackPointer) else none,
     pc := BitVec.ofNat 64 loaded.entry, flags := Flags.undefined, mem := loaded.memory,
     world := [] }

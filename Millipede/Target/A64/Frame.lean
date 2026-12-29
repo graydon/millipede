@@ -23,7 +23,8 @@ namespace Millipede.A64
 open Millipede.Lin (Loc)
 
 /-- The registers of AArch64 under AAPCS64, the allocatable ones in order of preference. -/
-@[expose] public def regConv : Backend.RegConv Reg where
+@[expose]
+public def regConv : Backend.RegConv Reg where
   allocatable :=
     [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x19,
       .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
@@ -40,7 +41,8 @@ open Millipede.Lin (Loc)
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `x8`, which holds its number. -/
-@[expose] public def saveOrder : List Reg :=
+@[expose]
+public def saveOrder : List Reg :=
   [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
 
 /-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
@@ -48,12 +50,14 @@ public abbrev Frame :=
   Backend.Frame Reg
 
 /-- What the frame layout needs to know of the convention: save slots for a system call. -/
-@[expose] public def frameConv : Backend.FrameConv Reg :=
+@[expose]
+public def frameConv : Backend.FrameConv Reg :=
   { calleeSaved := regConv.calleeSaved, argRegCount := regConv.args.length,
     syscallSaves := saveOrder.length }
 
 /-- The frame of a Lin function after register allocation. -/
-@[expose] public def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
+@[expose]
+public def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
   Backend.Frame.layout frameConv fn
 
 /-- No allocatable register is reserved or scratch, and none is both caller- and callee-saved. -/

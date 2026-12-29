@@ -15,31 +15,30 @@ Core's extern call by `Compose.a64_ccall`. `Compose.a64_cheadline` is then
 
 namespace Millipede.A64
 
-/-- **What AArch64 proves of the entries of C functions in its machine.** -/
+/-- AArch64 proves what the composition needs of C function entries in its machine. -/
 private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
-  executable _ _ _ _ := rfl
-  stepEvents _ _ _ _ _ stepped := step_events stepped
-  noC _ _ _ _ below absent := by
+  executable oracle loaded addr len := rfl
+  stepEvents oracle loaded entries state next stepped := step_events stepped
+  noC oracle loaded entries addr below absent := by
     show (Backend.MachEnv.cEntryAt _ _).map _ = none
     rw [Backend.MachEnv.cEntryAt_withC_none _ (wordBits := 64) below absent]
     rfl
-  made oracle loaded _ entry member alone below _ _ ofSig := by
+  made oracle loaded entries entry member alone below addr sig ofSig := by
     have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone (wordBits := 64) below
-    exact
-      ⟨⟨entry, found, ofSig⟩, _, by
-        show (Backend.MachEnv.cEntryAt _ _).map _ = _; rw [found]; rfl⟩
+    refine ⟨⟨entry, found, ofSig⟩, cCallMeaning oracle entry, ?_⟩
+    show (Backend.MachEnv.cEntryAt _ _).map _ = _
+    rw [found]
+    rfl
   ccall := Link.Compose.a64_ccall
 
 end Millipede.A64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of AArch64 Linux for programs that call C**: it is
-`Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates the source
-reactor, and for whose entries of C functions `A64.link_cfacts` proves what the composition
-needs. -/
+/-- The headline theorem of AArch64 Linux for programs that call C instantiates
+`Compose.link_cheadline` with `A64.link_facts`, `A64.link_cfacts`, and `A64.reactorRun`. -/
 public theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
   Compose.link_cheadline A64.link_facts A64.link_cfacts
     (fun h => reactorSim A64.link_facts A64.reactorRun h)

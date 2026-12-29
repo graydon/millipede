@@ -17,7 +17,8 @@ namespace Millipede.A64
 
 /-- The registers of a system call's number and arguments, as `svc` reads them: the number of the
 kernel's generic table in `x8` for the x86-64 number Lin names, and the arguments from `x0`. -/
-@[expose] public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
+@[expose]
+public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
   ∃ number rest native,
     vals = number :: rest ∧
       Backend.genericCanonical native = some number.toNat ∧
@@ -64,10 +65,12 @@ public abbrev target : Backend.SelTarget where
   assemble := assemble
   patch := Backend.patchedBytes
 
+/-- The AArch64 target word width is 64 bits. -/
 @[simp]
 public theorem target_wordBits : target.wordBits = 64 :=
   rfl
 
+/-- The AArch64 target word width is 8 bytes. -/
 @[simp]
 public theorem target_wordBytes : target.wordBytes = 8 :=
   rfl

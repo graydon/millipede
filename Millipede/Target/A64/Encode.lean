@@ -61,7 +61,8 @@ public inductive Shape where
   deriving DecidableEq, Repr
 
 /-- The bits of a shape's fields. -/
-@[expose] public def Shape.fields : Shape → BitVec 32
+@[expose]
+public def Shape.fields : Shape → BitVec 32
   | .r3 => 0x001F03FF
   | .r4 => 0x001F7FFF
   | .r3s => 0x001F13FF
@@ -76,7 +77,8 @@ public inductive Shape where
   | .fixed => 0
 
 /-- The bits a form fixes, every bit outside its fields. -/
-@[expose] public def Shape.mask (shape : Shape) : BitVec 32 :=
+@[expose]
+public def Shape.mask (shape : Shape) : BitVec 32 :=
   ~~~shape.fields
 
 /-- A form: one instruction, with its operation or width where several share a shape. -/
@@ -103,7 +105,8 @@ public inductive Form where
   deriving DecidableEq, Repr
 
 /-- Every form, in the order the decoder tries them. -/
-@[expose] public def Form.all : List Form :=
+@[expose]
+public def Form.all : List Form :=
   [.reg .add, .reg .sub, .reg .and, .reg .orr, .reg .eor, .reg .mul, .reg .umulh, .reg .udiv,
     .reg .sdiv, .reg .lslv, .reg .lsrv, .reg .asrv, .mvn, .msub, .addImm, .subImm, .cmp, .cmpImm,
     .movz, .movk, .cset, .ldr .w1, .ldr .w2, .ldr .w4, .ldr .w8, .str .w1, .str .w2, .str .w4,
@@ -111,7 +114,8 @@ public inductive Form where
     .strIdx .w4, .strIdx .w8, .b, .bcond, .bl, .ret, .svc]
 
 /-- The shape of a form. -/
-@[expose] public def Form.shape : Form → Shape
+@[expose]
+public def Form.shape : Form → Shape
   | .reg _ => .r3
   | .mvn => .rdm
   | .msub => .r4
@@ -127,7 +131,8 @@ public inductive Form where
 
 /-- The bits a form fixes, as its word holds them. A register that the form fixes, such as the
 `xzr` of `cmp`, is part of the pattern. -/
-@[expose] public def Form.pattern : Form → BitVec 32
+@[expose]
+public def Form.pattern : Form → BitVec 32
   | .reg .add => 0x8B000000
   | .reg .sub => 0xCB000000
   | .reg .and => 0x8A000000
@@ -172,76 +177,94 @@ public inductive Form where
   | .svc => 0xD4000001
 
 /-- The bits a form fixes. -/
-@[expose] public def Form.mask (form : Form) : BitVec 32 :=
+@[expose]
+public def Form.mask (form : Form) : BitVec 32 :=
   form.shape.mask
 
 /-! ## Fields -/
 
 /-- A register's five-bit field. -/
-@[expose] public def Reg.bits (reg : Reg) : BitVec 5 :=
+@[expose]
+public def Reg.bits (reg : Reg) : BitVec 5 :=
   BitVec.ofNat 5 reg.num
 
 /-- A register's field where the form reads 31 as `xzr`, which `sp` cannot take. -/
-@[expose] public def Reg.gp (reg : Reg) : Option (BitVec 5) :=
+@[expose]
+public def Reg.gp (reg : Reg) : Option (BitVec 5) :=
   if reg = .sp then none else some reg.bits
 
 /-- A five-bit field placed at bit `pos` of a word. -/
-@[expose] public def at5 (field : BitVec 5) (pos : Nat) : BitVec 32 :=
+@[expose]
+public def at5 (field : BitVec 5) (pos : Nat) : BitVec 32 :=
   field.setWidth 32 <<< pos
 
 /-- The word of shape `r3`. -/
-@[expose] public def packR3 (pattern : BitVec 32) (rd rn rm : BitVec 5) : BitVec 32 :=
+@[expose]
+public def packR3 (pattern : BitVec 32) (rd rn rm : BitVec 5) : BitVec 32 :=
   pattern ||| at5 rd 0 ||| at5 rn 5 ||| at5 rm 16
 
 /-- The word of shape `r4`. -/
-@[expose] public def packR4 (pattern : BitVec 32) (rd rn rm ra : BitVec 5) : BitVec 32 :=
+@[expose]
+public def packR4 (pattern : BitVec 32) (rd rn rm ra : BitVec 5) : BitVec 32 :=
   packR3 pattern rd rn rm ||| at5 ra 10
 
 /-- The word of shape `r3s`, with `rn` read as `sp` or a register by the form. -/
-@[expose] public def packR3S (pattern : BitVec 32) (rd rn rm : BitVec 5) (s : BitVec 1) : BitVec 32 :=
+@[expose]
+public def packR3S (pattern : BitVec 32) (rd rn rm : BitVec 5) (s : BitVec 1) : BitVec 32 :=
   packR3 pattern rd rn rm ||| s.setWidth 32 <<< 12
 
 /-- The word of shape `rdm`. -/
-@[expose] public def packRdm (pattern : BitVec 32) (rd rm : BitVec 5) : BitVec 32 :=
+@[expose]
+public def packRdm (pattern : BitVec 32) (rd rm : BitVec 5) : BitVec 32 :=
   pattern ||| at5 rd 0 ||| at5 rm 16
 
 /-- The word of shape `rnm`. -/
-@[expose] public def packRnm (pattern : BitVec 32) (rn rm : BitVec 5) : BitVec 32 :=
+@[expose]
+public def packRnm (pattern : BitVec 32) (rn rm : BitVec 5) : BitVec 32 :=
   pattern ||| at5 rn 5 ||| at5 rm 16
 
 /-- The word of shape `i12`. -/
-@[expose] public def packI12 (pattern : BitVec 32) (rd rn : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
+@[expose]
+public def packI12 (pattern : BitVec 32) (rd rn : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| at5 rd 0 ||| at5 rn 5 ||| imm.setWidth 32 <<< 10
 
 /-- The word of shape `ni12`. -/
-@[expose] public def packNI12 (pattern : BitVec 32) (rn : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
+@[expose]
+public def packNI12 (pattern : BitVec 32) (rn : BitVec 5) (imm : BitVec 12) : BitVec 32 :=
   pattern ||| at5 rn 5 ||| imm.setWidth 32 <<< 10
 
 /-- The word of shape `wide`. -/
-@[expose] public def packWide (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 16) (hw : BitVec 2) : BitVec 32 :=
+@[expose]
+public def packWide (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 16) (hw : BitVec 2) :
+    BitVec 32 :=
   pattern ||| at5 rd 0 ||| imm.setWidth 32 <<< 5 ||| hw.setWidth 32 <<< 21
 
 /-- The word of shape `cset`. -/
-@[expose] public def packCset (pattern : BitVec 32) (rd : BitVec 5) (cond : BitVec 4) : BitVec 32 :=
+@[expose]
+public def packCset (pattern : BitVec 32) (rd : BitVec 5) (cond : BitVec 4) : BitVec 32 :=
   pattern ||| at5 rd 0 ||| cond.setWidth 32 <<< 12
 
 /-- The word of shape `b26`. -/
-@[expose] public def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
+@[expose]
+public def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
   pattern ||| imm.setWidth 32
 
 /-- The word of shape `bcond`. -/
-@[expose] public def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
+@[expose]
+public def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
   pattern ||| cond.setWidth 32 ||| imm.setWidth 32 <<< 5
 
 /-- The scaled offset field of a `width`-byte access, for an offset such a multiple in reach. -/
-@[expose] public def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
+@[expose]
+public def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
   if offset % width.bytes = 0 then immField 12 (offset / width.bytes) else none
 
 /-! ## Words -/
 
 /-- The word of a plain instruction, or `none` for a label, branch or call, `sp` in a position
 that reads 31 as `xzr`, or an operand out of range. -/
-@[expose] public def encodeInstr : Instr → Option (BitVec 32)
+@[expose]
+public def encodeInstr : Instr → Option (BitVec 32)
   | .reg op dst lhs rhs => do
     pure (packR3 (Form.reg op).pattern (← dst.gp) (← lhs.gp) (← rhs.gp))
   | .mvn dst src => do
@@ -282,7 +305,8 @@ that reads 31 as `xzr`, or an operand out of range. -/
   | .svc => some Form.svc.pattern
 
 /-- The word of a machine instruction, if any; a branch's field holds its offset in words. -/
-@[expose] public def encode : MachInstr → Option (BitVec 32)
+@[expose]
+public def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
   | .bRel offset => (scaledField 4 25 offset).map (packB26 Form.b.pattern)
   | .bcondRel cond offset =>
@@ -290,11 +314,13 @@ that reads 31 as `xzr`, or an operand out of range. -/
   | .blRel offset => (scaledField 4 25 offset).map (packB26 Form.bl.pattern)
 
 /-- The length of every instruction, in bytes. -/
-@[expose] public def instrLength : Nat :=
+@[expose]
+public def instrLength : Nat :=
   4
 
 /-- The bytes of a machine instruction, or `none` when it has no word. -/
-@[expose] public def encodeBytes (instr : MachInstr) : Option (List UInt8) :=
+@[expose]
+public def encodeBytes (instr : MachInstr) : Option (List UInt8) :=
   (encode instr).map wordBytes
 
 end Millipede.A64
