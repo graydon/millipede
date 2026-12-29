@@ -211,9 +211,12 @@ public theorem sessionStep_implies_Step {phase next : SessionPhase} {msg : Sessi
     repeat
       (first
         | contradiction
-        | (cases h; constructor)
+        | (cases h
+           first | exact SessionPhase.Step.fail _ | constructor)
         | split at h)
-  all_goals (cases h; constructor)
+  all_goals
+    cases h
+    first | exact SessionPhase.Step.fail _ | constructor
 
 /-- Every accepted transition of `sessionStep` preserves or advances `SessionPhase.rank`. -/
 public theorem sessionStep_mono {phase next : SessionPhase} {msg : SessionMsg}
@@ -732,27 +735,139 @@ public abbrev sessionAuthKeyB64Len : usize :=
 public abbrev authKeyByte : UInt8 :=
   0x42
 
+/-- Deterministic 32-byte host Ed25519 secret seed byte used when `--test-keys` is passed. -/
+public abbrev testHostKeyByte : UInt8 :=
+  0x31
+
+/-- Non-zero padding fill byte written into outbound SSH binary packets (`'Z'`, `0x5a`). -/
+public abbrev sessionPadFillByte : UInt8 :=
+  ('Z').toNat.toUInt8
+
+/-- Byte length of the `"ssh-userauth"` service name string. -/
+public abbrev sshUserauthServiceLen : usize :=
+  12
+
+/-- Byte length of the `"ssh-ed25519"` algorithm name string. -/
+public abbrev sshEd25519AlgNameLen : usize :=
+  11
+
+/-- Byte length of the `"sftp"` subsystem name string. -/
+public abbrev sftpSubsysNameLen : usize :=
+  4
+
+/-- SFTP v3 `SSH_FXP_LSTAT` (7). -/
+public abbrev fxpLstat : UInt8 :=
+  7
+
+/-- SFTP v3 `SSH_FXP_STAT` (17). -/
+public abbrev fxpStat : UInt8 :=
+  17
+
+/-- SFTP v3 `SSH_FXF_READ` (0x01). -/
+public abbrev sftpFxfRead : UInt64 :=
+  1
+
+/-- SFTP v3 `SSH_FXF_WRITE` (0x02). -/
+public abbrev sftpFxfWrite : UInt64 :=
+  2
+
+/-- SFTP v3 `SSH_FXF_CREAT` (0x08). -/
+public abbrev sftpFxfCreat : UInt64 :=
+  8
+
+/-- SFTP v3 `SSH_FXF_TRUNC` (0x10). -/
+public abbrev sftpFxfTrunc : UInt64 :=
+  16
+
+/-- Combined SFTP v3 `FXP_OPEN` pflags for write + create + truncate (`0x1A`). -/
+public abbrev sftpFxfWriteCreatTrunc : UInt64 :=
+  sftpFxfWrite ||| sftpFxfCreat ||| sftpFxfTrunc
+
+/-- SFTP v3 attribute flags bitmask for size + permissions + acmodtime (`0x0D`). -/
+public abbrev sftpAttrFlagsSizePermsTime : UInt64 :=
+  (attrFlagSize ||| attrFlagPerms ||| attrFlagAcmodtime).toUInt64
+
+/-- Wire body length of an `FXP_STATUS` reply with empty message and language tags. -/
+public abbrev sftpStatusBodyLen : UInt64 :=
+  17
+
+/-- Wire body length of an `FXP_ATTRS` reply with size, permissions, and timestamps. -/
+public abbrev sftpAttrsBodyLen : UInt64 :=
+  29
+
+/-- Wire body length of a 4-byte-handle `FXP_HANDLE` or single-handle command packet. -/
+public abbrev sftpHandleBodyLen : UInt64 :=
+  13
+
+/-- Wire body length of an `FXP_READ` request with a 4-byte handle. -/
+public abbrev sftpReadBodyLen : UInt64 :=
+  25
+
+/-- Base wire body length of an `FXP_OPEN` request before the path bytes. -/
+public abbrev sftpOpenBaseBodyLen : usize :=
+  17
+
+/-- Base wire body length of an `FXP_WRITE` request before the data bytes. -/
+public abbrev sftpWriteBaseBodyLen : usize :=
+  25
+
+/-- Base wire body length of `FXP_DATA` and single-path SFTP packets before payload bytes. -/
+public abbrev sftpDataBaseBodyLen : usize :=
+  9
+
+/-- Low 32-bit mask for narrowing `UInt64` fields to SSH `uint32` wire values. -/
+public abbrev u32Mask : UInt64 :=
+  0xFFFFFFFF
+
+/-- ASCII digit `'0'` (`0x30`). -/
+public abbrev asciiZero : UInt8 :=
+  0x30
+
+/-- ASCII digit `'9'` (`0x39`). -/
+public abbrev asciiNine : UInt8 :=
+  0x39
+
+/-- ASCII colon `':'` (`0x3a`). -/
+public abbrev asciiColon : UInt8 :=
+  0x3a
+
+/-- Maximum valid TCP port number (`65535`). -/
+public abbrev maxTcpPort : usize :=
+  65535
+
+/-- Exclusive upper bound on valid TCP port numbers (`65536`). -/
+public abbrev tcpPortBound : UInt64 :=
+  65536
+
 /-- Server SSH-2.0 software banner body (`"millipedesshd1.0"`). -/
 @[expose]
 public def serverBannerBytes : List UInt8 :=
-  [109, 105, 108, 108, 105, 112, 101, 100, 101, 115, 115, 104, 100, 49, 46, 48]
+  [('m').toNat.toUInt8, ('i').toNat.toUInt8, ('l').toNat.toUInt8, ('l').toNat.toUInt8,
+    ('i').toNat.toUInt8, ('p').toNat.toUInt8, ('e').toNat.toUInt8, ('d').toNat.toUInt8,
+    ('e').toNat.toUInt8, ('s').toNat.toUInt8, ('s').toNat.toUInt8, ('h').toNat.toUInt8,
+    ('d').toNat.toUInt8, ('1').toNat.toUInt8, ('.').toNat.toUInt8, ('0').toNat.toUInt8]
 
 /-- Client SSH-2.0 software banner body (`"millipedesshc1.0"`). -/
 @[expose]
 public def clientBannerBytes : List UInt8 :=
-  [109, 105, 108, 108, 105, 112, 101, 100, 101, 115, 115, 104, 99, 49, 46, 48]
+  [('m').toNat.toUInt8, ('i').toNat.toUInt8, ('l').toNat.toUInt8, ('l').toNat.toUInt8,
+    ('i').toNat.toUInt8, ('p').toNat.toUInt8, ('e').toNat.toUInt8, ('d').toNat.toUInt8,
+    ('e').toNat.toUInt8, ('s').toNat.toUInt8, ('s').toNat.toUInt8, ('h').toNat.toUInt8,
+    ('c').toNat.toUInt8, ('1').toNat.toUInt8, ('.').toNat.toUInt8, ('0').toNat.toUInt8]
 
 /-- Well-formedness witness for `serverBannerBytes`. -/
 public theorem serverBanner_wf :
     ∃ b : BannerSpec, b.Wf ∧ serverBannerBytes = bannerBodyBytes b := by
   refine ⟨⟨serverBannerBytes, none⟩, ?_, rfl⟩
-  simp [serverBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax]
+  simp [serverBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax,
+    asciiExclam, asciiTilde, asciiHyphen]
 
 /-- Well-formedness witness for `clientBannerBytes`. -/
 public theorem clientBanner_wf :
     ∃ b : BannerSpec, b.Wf ∧ clientBannerBytes = bannerBodyBytes b := by
   refine ⟨⟨clientBannerBytes, none⟩, ?_, rfl⟩
-  simp [clientBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax]
+  simp [clientBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax,
+    asciiExclam, asciiTilde, asciiHyphen]
 
 /- Read a `\n`-terminated SSH-2.0 banner line into `out` via buffered `Io.getByte`. -/
 public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
@@ -760,9 +875,9 @@ public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIo
   result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize := do
   let mut pos : usize := 0
   let mut done := false
-  for _ in 0...<255
-      invariant _ _ => pos' ≤ 255 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events do
-    if !done && pos < 255 then
+  for _ in 0...<bannerMaxLen
+      invariant _ _ => pos' ≤ bannerMaxLen ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events do
+    if !done && pos < bannerMaxLen then
       let b := getByte (&mut inp) (&mut ibuf)
       if b ≥ sessionBannerMax.toUInt64 then
         pos := 0
@@ -1030,11 +1145,11 @@ public mp def recvStreamHeader (io : &mut IoStream) (useAead : Bool)
 checking bounds dynamically so `recvStreamBody.Pre` is `True`. -/
 public mp def recvStreamBody (io : &mut IoStream) (useAead : Bool) (off64 n64 : UInt64) ensures
   Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
-  if off64 > 2048 then
+  if off64 > sessionWireMax.toUInt64 then
     return err ()
-  if n64 > 2048 then
+  if n64 > sessionWireMax.toUInt64 then
     return err ()
-  if off64 + n64 > 2048 then
+  if off64 + n64 > sessionWireMax.toUInt64 then
     return err ()
   let off := off64.toUsize
   let n := n64.toUsize
@@ -1043,20 +1158,20 @@ public mp def recvStreamBody (io : &mut IoStream) (useAead : Bool) (off64 n64 : 
   else
     return readExact (&mut io.inp) (&mut io.ibuf) (&mut io.wire) off n
 
-/- Open an AEAD-protected packet already staged in `io.aeadBuf[4...<4 + pktLen + 16]`
+/- Open an AEAD-protected packet already staged in `io.aeadBuf[4...<4 + pktLen + aeadTagLen]`
 (with encrypted 4-byte length in `io.aeadBuf[0...<4]` and decrypted length in `io.wire[0...<4]`)
 and decode its payload into `io.pkt`. -/
 set_option mp.autoProve false in
 public mp def openStreamAead (io : &mut IoStream) (pktLen : usize) (cs : &mut CipherState)
   (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
-  cs.active = true ∧ minPacketBodyLen ≤ pktLen ∧ pktLen ≤ 2028 ensures
+  cs.active = true ∧ minPacketBodyLen ≤ pktLen ∧ pktLen ≤ sessionWireBodyMax.toNat ensures
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) :
   Result Unit usize := do
   let seq := try? CipherState.nextRecvSeq (&mut cs)
   let _ := try? sshAeadOpen (&ck.decKey) seq (&io.aeadBuf[0...<4])
-    (&io.aeadBuf[4...<4 + pktLen]) (&io.aeadBuf[4 + pktLen...<4 + pktLen + 16])
+    (&io.aeadBuf[4...<4 + pktLen]) (&io.aeadBuf[4 + pktLen...<4 + pktLen + aeadTagLen])
     (&mut ptSec) (&mut io.wire[4...<4 + pktLen])
   let dlen := try? decodePacket (&io.wire[0...<4 + pktLen]) (&mut io.pkt[0...<sessionPayloadMax])
   if dlen > sessionPayloadMax then
@@ -1069,12 +1184,10 @@ mp prove openStreamAead by
   all_goals try have := sizeMax_eq
   all_goals try simp only [openStreamAead.Pre, openStreamAead.Post,
     CipherState.nextRecvSeq.Pre, CipherState.nextRecvSeq.Post, sshAeadOpen.Pre,
-    decodePacket.Pre, decodePacket.Post,
-    sessionWireMax, sessionPayloadMax, minPacketBodyLen,
-    Slice.len, Slice.toList_ofVector, Vector.length_toList,
+    decodePacket.Pre, Slice.len, Slice.toList_ofVector, Vector.length_toList,
     Scalar.toNat_usize, Scalar.bound_usize, decide_eq_true_eq,
     Result.ok.injEq, reduceCtorEq, false_implies, implies_true,
-    Nat.zero_add, Nat.sub_zero, eq_self, true_and, and_self, ↓reduceIte] at *
+    Nat.sub_zero, true_and, and_self, ↓reduceIte] at *
   all_goals first
     | trivial
     | omega
@@ -1111,7 +1224,7 @@ public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck 
   if !cs.active then
     try? recvStreamBody (&mut io) false 4 pktLen64
     return decodePacket (&io.wire[0...<4 + pktLen]) (&mut io.pkt[0...<sessionPayloadMax])
-  try? recvStreamBody (&mut io) true 4 (pktLen64 + 16)
+  try? recvStreamBody (&mut io) true 4 (pktLen64 + aeadTagLen.toUInt64)
   return openStreamAead (&mut io) pktLen (&mut cs) (&ck) (&mut ptSec)
 
 /- Read an `\n`-terminated SSH-2.0 banner line from `io` into `out`. -/
@@ -1131,12 +1244,12 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionWireMax) : Result Unit usize := do
   let padLen := minPadForLen payload.len
-  if padLen > 16 then
+  if padLen > aeadTagLen then
     return err ()
-  let padBuf : Arr UInt8 16 := .replicate _ 0x5a
+  let padBuf : Arr UInt8 aeadTagLen := .replicate _ 'Z' -- non-zero padding fill (`sessionPadFillByte`)
   let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
     (&mut io.wire[0...<sessionWireMax])
-  if wireLen < 8 || wireLen > sessionWireMax - 16 then
+  if wireLen < packetBlockSize || wireLen > sessionWireMax - aeadTagLen then
     return err ()
   if !cs.active then
     return ok wireLen
@@ -1148,8 +1261,8 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   io.aeadBuf[2] := lenOut[2]
   io.aeadBuf[3] := lenOut[3]
   let _ := try? sshAeadSeal (&ck.encKey) seq (&lenOut[0...<4]) (&io.wire[4...<wireLen])
-    (&mut ptSec) (&mut io.aeadBuf[4...<wireLen + 16])
-  return ok (wireLen + 16)
+    (&mut ptSec) (&mut io.aeadBuf[4...<wireLen + aeadTagLen])
+  return ok (wireLen + aeadTagLen)
 
 mp prove sealStreamPacket by
   mp_vcgen
@@ -1160,11 +1273,10 @@ mp prove sealStreamPacket by
     minPadForLen.Pre, minPadForLen.Post, encodePacket.Pre,
     CipherState.nextSendSeq.Pre, CipherState.nextSendSeq.Post,
     sshChaChaCryptLength.Pre, sshAeadSeal.Pre,
-    sessionWireMax, sessionPayloadMax,
     Slice.len, Slice.toList_ofVector, Vector.length_toList,
     Scalar.toNat_usize, Scalar.bound_usize, decide_eq_true_eq,
     Result.ok.injEq, reduceCtorEq, false_implies, implies_true,
-    Nat.zero_add, Nat.sub_zero, eq_self, true_and, and_self, ↓reduceIte] at *
+    eq_self, true_and, and_self, ↓reduceIte] at *
   all_goals first
     | trivial
     | omega
@@ -1357,31 +1469,31 @@ public mp def copySlice256 (src : &[UInt8]) (dst : &mut Arr UInt8 256) ensures
 
 /- Parse an ASCII decimal port number (`1..65535`). -/
 public mp def parseDecimalU64 (s : &[UInt8]) ensures
-  (∀ p, result = ok p → 1 ≤ p ∧ p < 65536) : Result Unit UInt64 := do
+  (∀ p, result = ok p → 1 ≤ p ∧ p < tcpPortBound) : Result Unit UInt64 := do
   if s.len == 0 || s.len > 5 then
     return err ()
   let mut acc : usize := 0
   let mut overflow := false
   for i in 0...<min s.len 5 invariant _ _ => (∀ v, result = some v → v = err ()) ∧ acc' < 100000 do
     let b := s[i]
-    if b < 48 || b > 57 then
+    if b < asciiZero || b > asciiNine then
       return err ()
     if acc < 10000 then
-      acc := acc * 10 + (b - 48).toUsize
+      acc := acc * 10 + (b - asciiZero).toUsize
     else
       overflow := true
-  if overflow || acc == 0 || acc > 65535 then
+  if overflow || acc == 0 || acc > maxTcpPort then
     return err ()
   return ok acc.toUInt64
 
 /- Parse `"2222"` or `"127.0.0.1:2222"` into a port in `1..65535`. -/
 public mp def parsePortArg (s : &[UInt8]) ensures
-  (∀ p, result = ok p → 1 ≤ p ∧ p < 65536) : Result Unit UInt64 := do
-  if s.len > 255 then
+  (∀ p, result = ok p → 1 ≤ p ∧ p < tcpPortBound) : Result Unit UInt64 := do
+  if s.len > bannerMaxLen then
     return err ()
   let mut colon : usize := s.len
-  for i in 0...<min s.len 255 invariant _ _ => colon' ≤ s.len do
-    if s[i] == 58 then
+  for i in 0...<min s.len bannerMaxLen invariant _ _ => colon' ≤ s.len do
+    if s[i] == asciiColon then
       colon := i
   if colon < s.len then
     return parseDecimalU64 (&s[colon + 1...<s.len])
@@ -1480,7 +1592,7 @@ public mp def stripOpenSshPem (raw : &[UInt8]) (b64Out : &mut Arr UInt8 1024)
   let mut pos : usize := 0
   let mut foundBegin := false
   for i in 0...<min raw.len 1024 invariant _ _ => pos' ≤ raw.len do
-    if !foundBegin && raw[i] == 10 then
+    if !foundBegin && raw[i] == lfByte then
       pos := i + 1
       foundBegin := true
   if !foundBegin || pos ≥ raw.len then
@@ -1491,9 +1603,9 @@ public mp def stripOpenSshPem (raw : &[UInt8]) (b64Out : &mut Arr UInt8 1024)
   for i in 0...<min raw.len 1024 invariant _ _ => b64Len' ≤ 1024 do
     if pos ≤ i && !ended && !overflow then
       let b := raw[i]
-      if b == 45 then
+      if b == asciiHyphen then
         ended := true
-      else if b != 10 && b != 13 && b != 32 then
+      else if b != lfByte && b != crByte && b != spaceByte then
         if b64Len < 1024 then
           b64Out[b64Len] := b
           b64Len := b64Len + 1
@@ -1514,15 +1626,15 @@ public mp def parseEd25519PrivBlock (priv : &[UInt8]) (expectedPk : &Arr UInt8 3
     return err ()
   let mut algBuf : Arr UInt8 32 := .replicate _ 0
   let algLen := try? Codec.readLengthPrefixed (&mut r) 32 (&mut algBuf[0...<32])
-  if algLen != 11 || !sliceEq (&algBuf[0...<11]) (&"ssh-ed25519") then
+  if algLen != sshEd25519AlgNameLen || !sliceEq (&algBuf[0...<sshEd25519AlgNameLen]) (&"ssh-ed25519") then
     return err ()
   let mut pkBuf : Arr UInt8 64 := .replicate _ 0
   let pkLen := try? Codec.readLengthPrefixed (&mut r) 64 (&mut pkBuf[0...<64])
-  if pkLen != 32 || !sliceEq (&pkBuf[0...<32]) (&expectedPk[0...<32]) then
+  if pkLen != ed25519PubKeyLen || !sliceEq (&pkBuf[0...<ed25519PubKeyLen]) (&expectedPk[0...<ed25519PubKeyLen]) then
     return err ()
   let mut skBuf : Arr UInt8 64 := .replicate _ 0
   let skLen := try? Codec.readLengthPrefixed (&mut r) 64 (&mut skBuf[0...<64])
-  if skLen != 64 then
+  if skLen != ed25519PrivKeyLen then
     return err ()
   for i in 0...<32 invariant _ _ => True do
     skOut[i] := skBuf[i]

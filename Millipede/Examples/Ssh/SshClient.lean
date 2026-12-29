@@ -29,6 +29,11 @@ open Millipede.Examples.Ssh.Session
 private abbrev clientPtyDefaultCols : UInt64 := 80
 private abbrev clientPtyDefaultRows : UInt64 := 24
 private abbrev clientPollTimeoutMs : UInt64 := 50
+private abbrev clientTermNameLen : usize := 14
+private abbrev sshServiceAcceptUserauthLen : usize := 17
+private abbrev sftpAttrsMinLen : usize := 21
+private abbrev sftpDataMinLen : usize := 13
+private abbrev sftpTestHelloLen : UInt64 := 26
 
 /-- Immutable client configuration loaded at `clientInit` and frozen thereafter. This is data. -/
 public structure ClientConfig where
@@ -363,9 +368,9 @@ public mp def clientExtractBannerId (src : &Arr UInt8 sessionBannerMax) (dst : &
       invariant _ _ => len' ≤ 64 do
     if !done then
       let b := src[i]
-      if b == 13 then
+      if b == crByte then
         done := true
-      else if b == 10 then
+      else if b == lfByte then
         done := true
       else if b == 0 then
         done := true
@@ -567,8 +572,9 @@ public mp def clientEncodeServiceReqBuf (bufB : &mut Arr UInt8 sessionBannerMax)
 /- Check that `pkt[1...<slen]` is `"ssh-userauth"` for `SSH_MSG_SERVICE_ACCEPT`. -/
 public mp def clientIsServiceAcceptUserauth (pkt : &[UInt8]) (slen : usize)
   requires 1 ≤ slen ∧ slen ≤ pkt.len ensures True : Bool := do
-  if slen != 17 then return false
-  if pkt[1] != 0 || pkt[2] != 0 || pkt[3] != 0 || pkt[4] != 12 then return false
+  if slen != sshServiceAcceptUserauthLen then return false
+  if pkt[1] != 0 || pkt[2] != 0 || pkt[3] != 0 || pkt[4] != sshUserauthServiceLen.toUInt8 then
+    return false
   let accSlice := &pkt[5...<slen]
   let mut ar := accSlice.reader
   return Codec.readerEq (&mut ar) (&"ssh-userauth")
@@ -784,7 +790,8 @@ set_option mp.autoProve false in
 public mp def encodePtyReq (reqBuf : &mut Arr UInt8 sessionChannelReqMax) ensures
   result ≤ sessionChannelReqMax : usize := do
   let d : ChannelReqData :=
-    ⟨0, reqKindPtyReq, true, clientPtyDefaultCols.toUInt32, clientPtyDefaultRows.toUInt32, 0, 0, 14, 1⟩
+    ⟨0, reqKindPtyReq, true, clientPtyDefaultCols.toUInt32, clientPtyDefaultRows.toUInt32, 0, 0,
+      clientTermNameLen, 1⟩
   let modes : Arr UInt8 1 := .replicate _ 0
   let mut rw := reqBuf.writer
   encodeChannelRequestExec (&mut rw) (&d) (&"xterm-256color") (&modes[0...<1])
@@ -1073,14 +1080,14 @@ public mp def encodeSftpOpenPkt (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt
   result ≤ 1024 ∧
     sftpOutBuf'.toList.take result =
       Sftp.encodeSftp
-        (.openFile (UInt32.ofNat (reqId &&& 0xFFFFFFFF)) path.toList
-          (UInt32.ofNat (pflags &&& 0xFFFFFFFF)) {}) : usize := do
+        (.openFile (UInt32.ofNat (reqId &&& u32Mask.toNat)) path.toList
+          (UInt32.ofNat (pflags &&& u32Mask.toNat)) {}) : usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) (17 + path.len).toUInt64
+  Codec.writeBE4 (&mut w) (sftpOpenBaseBodyLen + path.len).toUInt64
   Codec.writeU8 (&mut w) fxpOpen
-  Codec.writeBE4 (&mut w) (reqId &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (reqId &&& u32Mask)
   Codec.writeLengthPrefixed (&mut w) path
-  Codec.writeBE4 (&mut w) (pflags &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (pflags &&& u32Mask)
   Codec.writeBE4 (&mut w) 0
   return w.pos
 
@@ -1105,14 +1112,14 @@ mp prove encodeSftpOpenPkt by
     rcases h_writeLengthPrefixed with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_3 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
-    have hlt1 : (reqId &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
-    have hlt2 : (pflags &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    have _hlt1 : (reqId &&& u32Mask).toNat < 2 ^ 32 := by omega
+    have _hlt2 : (pflags &&& u32Mask).toNat < 2 ^ 32 := by omega
     simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes, Sftp.encodeAttrs,
       Sftp.FileAttrs.flags, Sftp.flagsOf, Sftp.encOpt, Sftp.fxpOpen,
-      Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+      Parser.fmtLengthPrefixed] at *
     have hmod : (17 + path.toList.length) % 18446744073709551616 = 17 + path.toList.length :=
       Nat.mod_eq_of_lt (by omega)
-    simp_all [Nat.mod_eq_of_lt, land_ffff_mod, List.append_assoc]
+    simp_all [land_ffff_mod, List.append_assoc]
     try exact congrArg (Parser.fmtBE 4) (by omega)
 
 /- Encode `FXP_WRITE` packet into `sftpOutBuf`. -/
@@ -1122,14 +1129,14 @@ public mp def encodeSftpWritePkt (sftpOutBuf : &mut Arr UInt8 1024) (reqId slot 
   result ≤ 1024 ∧
     sftpOutBuf'.toList.take result =
       Sftp.encodeSftp
-        (.write (UInt32.ofNat (reqId &&& 0xFFFFFFFF))
-          (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF)) 0 payload.toList) : usize := do
+        (.write (UInt32.ofNat (reqId &&& u32Mask.toNat))
+          (Parser.fmtBE 4 (slot &&& u32Mask.toNat)) 0 payload.toList) : usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) (25 + payload.len).toUInt64
+  Codec.writeBE4 (&mut w) (sftpWriteBaseBodyLen + payload.len).toUInt64
   Codec.writeU8 (&mut w) fxpWrite
-  Codec.writeBE4 (&mut w) (reqId &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (reqId &&& u32Mask)
   Codec.writeBE4 (&mut w) 4
-  Codec.writeBE4 (&mut w) (slot &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (slot &&& u32Mask)
   Codec.writeBE8 (&mut w) 0
   Codec.writeLengthPrefixed (&mut w) payload
   return w.pos
@@ -1157,12 +1164,12 @@ mp prove encodeSftpWritePkt by
     rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE8 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeLengthPrefixed with ⟨⟨_, _, _⟩, _⟩
-    have hlt1 : (reqId &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    have _hlt1 : (reqId &&& u32Mask).toNat < 2 ^ 32 := by omega
     simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
-      Sftp.fxpWrite, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+      Sftp.fxpWrite, Parser.fmtLengthPrefixed] at *
     have hmod : (25 + payload.toList.length) % 18446744073709551616 = 25 + payload.toList.length :=
       Nat.mod_eq_of_lt (by omega)
-    simp_all [Nat.mod_eq_of_lt, land_ffff_mod, List.append_assoc]
+    simp_all [land_ffff_mod, List.append_assoc]
     try exact congrArg (Parser.fmtBE 4) (by omega)
 
 /- Encode `FXP_CLOSE` / `FXP_READDIR` (single-handle) packet into `sftpOutBuf`. -/
@@ -1173,24 +1180,24 @@ public mp def encodeSftpHandleCmdPkt (sftpOutBuf : &mut Arr UInt8 1024) (pktType
     (pktType = fxpClose.toNat →
       sftpOutBuf'.toList.take result =
         Sftp.encodeSftp
-          (.close (UInt32.ofNat (reqId &&& 0xFFFFFFFF))
-            (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF)))) ∧
+          (.close (UInt32.ofNat (reqId &&& u32Mask.toNat))
+            (Parser.fmtBE 4 (slot &&& u32Mask.toNat)))) ∧
     (pktType = fxpReaddir.toNat →
       sftpOutBuf'.toList.take result =
         Sftp.encodeSftp
-          (.readdir (UInt32.ofNat (reqId &&& 0xFFFFFFFF))
-            (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF)))) ∧
+          (.readdir (UInt32.ofNat (reqId &&& u32Mask.toNat))
+            (Parser.fmtBE 4 (slot &&& u32Mask.toNat)))) ∧
     (pktType = fxpFstat.toNat →
       sftpOutBuf'.toList.take result =
         Sftp.encodeSftp
-          (.fstat (UInt32.ofNat (reqId &&& 0xFFFFFFFF))
-            (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF)))) : usize := do
+          (.fstat (UInt32.ofNat (reqId &&& u32Mask.toNat))
+            (Parser.fmtBE 4 (slot &&& u32Mask.toNat)))) : usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) 13
+  Codec.writeBE4 (&mut w) sftpHandleBodyLen
   Codec.writeU8 (&mut w) pktType
-  Codec.writeBE4 (&mut w) (reqId &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (reqId &&& u32Mask)
   Codec.writeBE4 (&mut w) 4
-  Codec.writeBE4 (&mut w) (slot &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (slot &&& u32Mask)
   return w.pos
 
 mp prove encodeSftpHandleCmdPkt by
@@ -1200,17 +1207,17 @@ mp prove encodeSftpHandleCmdPkt by
   all_goals try simp only [encodeSftpHandleCmdPkt.Pre, encodeSftpHandleCmdPkt.Post,
     Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
     Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Vector.length_toList,
-    Scalar.toNat_usize, Scalar.bound_usize, Nat.sub_zero, Nat.zero_add, sizeMax,
+    Nat.sub_zero, Nat.zero_add, sizeMax,
     and_self, ↓reduceIte] at *
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
-  · have hpos := Window.inside ‹Window 0 1024›
+  · have _hpos := Window.inside ‹Window 0 1024›
     rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_3 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
-    have hlt1 : (reqId &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    have _hlt1 : (reqId &&& u32Mask).toNat < 2 ^ 32 := by omega
     refine ⟨by omega, ?_, ?_, ?_⟩ <;> {
       intro hpt
       have hpt' : pktType = fxpClose ∨ pktType = fxpReaddir ∨ pktType = fxpFstat := by
@@ -1219,11 +1226,16 @@ mp prove encodeSftpHandleCmdPkt by
         | exact Or.inl (UInt8.toNat_inj.mp hpt)
         | exact Or.inr (Or.inl (UInt8.toNat_inj.mp hpt))
         | exact Or.inr (Or.inr (UInt8.toNat_inj.mp hpt))
-      rcases hpt' with rfl | rfl | rfl <;> {
-        simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
-          Sftp.fxpClose, Sftp.fxpReaddir, Sftp.fxpFstat,
-          Parser.fmtLengthPrefixed, Parser.fmtU8] at *
-        simp_all [land_ffff_mod, List.append_assoc] } }
+      rcases hpt' with rfl | rfl | rfl
+      · simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+          Sftp.fxpClose, Parser.fmtLengthPrefixed] at *
+        simp_all [land_ffff_mod, List.append_assoc]
+      · simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+          Sftp.fxpReaddir, Parser.fmtLengthPrefixed] at *
+        simp_all [land_ffff_mod, List.append_assoc]
+      · simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+          Sftp.fxpFstat, Parser.fmtLengthPrefixed] at *
+        simp_all [land_ffff_mod, List.append_assoc] }
 
 /- Encode `FXP_STAT` / `FXP_OPENDIR` (single-path) packet into `sftpOutBuf`. -/
 set_option mp.autoProve false in
@@ -1232,15 +1244,15 @@ public mp def encodeSftpPathCmdPkt (sftpOutBuf : &mut Arr UInt8 1024) (pktType :
   result ≤ 1024 ∧
     (pktType = fxpOpendir.toNat →
       sftpOutBuf'.toList.take result =
-        Sftp.encodeSftp (.opendir (UInt32.ofNat (reqId &&& 0xFFFFFFFF)) path.toList)) ∧
+        Sftp.encodeSftp (.opendir (UInt32.ofNat (reqId &&& u32Mask.toNat)) path.toList)) ∧
     (pktType = fxpRealpath.toNat →
       sftpOutBuf'.toList.take result =
-        Sftp.encodeSftp (.realpath (UInt32.ofNat (reqId &&& 0xFFFFFFFF)) path.toList)) :
+        Sftp.encodeSftp (.realpath (UInt32.ofNat (reqId &&& u32Mask.toNat)) path.toList)) :
   usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) (9 + path.len).toUInt64
+  Codec.writeBE4 (&mut w) (sftpDataBaseBodyLen + path.len).toUInt64
   Codec.writeU8 (&mut w) pktType
-  Codec.writeBE4 (&mut w) (reqId &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (reqId &&& u32Mask)
   Codec.writeLengthPrefixed (&mut w) path
   return w.pos
 
@@ -1261,7 +1273,7 @@ mp prove encodeSftpPathCmdPkt by
     rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeLengthPrefixed with ⟨⟨_, _, _⟩, _⟩
-    have hlt1 : (reqId &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    have _hlt1 : (reqId &&& u32Mask).toNat < 2 ^ 32 := by omega
     refine ⟨by omega, ?_, ?_⟩ <;> {
       intro hpt
       have hpt' : pktType = fxpOpendir ∨ pktType = fxpRealpath := by
@@ -1269,13 +1281,19 @@ mp prove encodeSftpPathCmdPkt by
         first
         | exact Or.inl (UInt8.toNat_inj.mp hpt)
         | exact Or.inr (UInt8.toNat_inj.mp hpt)
-      rcases hpt' with rfl | rfl <;> {
-        simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
-          Sftp.fxpOpendir, Sftp.fxpRealpath, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+      rcases hpt' with rfl | rfl
+      · simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+          Sftp.fxpOpendir, Parser.fmtLengthPrefixed] at *
         have hmod : (9 + path.toList.length) % 18446744073709551616 = 9 + path.toList.length :=
           Nat.mod_eq_of_lt (by omega)
-        simp_all [Nat.mod_eq_of_lt, land_ffff_mod, List.append_assoc]
-        try exact congrArg (Parser.fmtBE 4) (by omega) } }
+        simp_all [land_ffff_mod, List.append_assoc]
+        try exact congrArg (Parser.fmtBE 4) (by omega)
+      · simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+          Sftp.fxpRealpath, Parser.fmtLengthPrefixed] at *
+        have hmod : (9 + path.toList.length) % 18446744073709551616 = 9 + path.toList.length :=
+          Nat.mod_eq_of_lt (by omega)
+        simp_all [land_ffff_mod, List.append_assoc]
+        try exact congrArg (Parser.fmtBE 4) (by omega) }
 
 /- Encode `FXP_READ` packet into `sftpOutBuf`. -/
 set_option mp.autoProve false in
@@ -1283,17 +1301,17 @@ public mp def encodeSftpReadPkt (sftpOutBuf : &mut Arr UInt8 1024) (reqId slot o
   ensures result ≤ 1024 ∧
     sftpOutBuf'.toList.take result =
       Sftp.encodeSftp
-        (.read (UInt32.ofNat (reqId &&& 0xFFFFFFFF))
-          (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF)) (UInt64.ofNat offset)
-          (UInt32.ofNat (maxLen &&& 0xFFFFFFFF))) : usize := do
+        (.read (UInt32.ofNat (reqId &&& u32Mask.toNat))
+          (Parser.fmtBE 4 (slot &&& u32Mask.toNat)) (UInt64.ofNat offset)
+          (UInt32.ofNat (maxLen &&& u32Mask.toNat))) : usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) 25
+  Codec.writeBE4 (&mut w) sftpReadBodyLen
   Codec.writeU8 (&mut w) fxpRead
-  Codec.writeBE4 (&mut w) (reqId &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (reqId &&& u32Mask)
   Codec.writeBE4 (&mut w) 4
-  Codec.writeBE4 (&mut w) (slot &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (slot &&& u32Mask)
   Codec.writeBE8 (&mut w) offset
-  Codec.writeBE4 (&mut w) (maxLen &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) (maxLen &&& u32Mask)
   return w.pos
 
 mp prove encodeSftpReadPkt by
@@ -1305,11 +1323,11 @@ mp prove encodeSftpReadPkt by
     Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeBE8.Pre, Codec.writeBE8.Post,
     Codec.writeU8.Pre, Codec.writeU8.Post,
     Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Vector.length_toList,
-    Scalar.toNat_usize, Scalar.bound_usize, Nat.sub_zero, Nat.zero_add, sizeMax,
+    Nat.sub_zero, Nat.zero_add, sizeMax,
     and_self, ↓reduceIte] at *
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
-  · have hpos := Window.inside ‹Window 0 1024›
+  · have _hpos := Window.inside ‹Window 0 1024›
     refine ⟨by omega, ?_⟩
     rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
@@ -1318,11 +1336,11 @@ mp prove encodeSftpReadPkt by
     rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE8 with ⟨⟨_, _, _⟩, _⟩
     rcases h_writeBE4_5 with ⟨⟨_, _, _⟩, _⟩
-    have hlt1 : (reqId &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
-    have hlt2 : (maxLen &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    have _hlt1 : (reqId &&& u32Mask).toNat < 2 ^ 32 := by omega
+    have _hlt2 : (maxLen &&& u32Mask).toNat < 2 ^ 32 := by omega
     simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
-      Sftp.fxpRead, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
-    simp_all [UInt64.ofNat_toNat, Nat.mod_eq_of_lt, land_ffff_mod, List.append_assoc]
+      Sftp.fxpRead, Parser.fmtLengthPrefixed] at *
+    simp_all [UInt64.ofNat_toNat, land_ffff_mod, List.append_assoc]
 
 /- Decode 4-byte handle from `FXP_HANDLE` reply body. -/
 public mp def decodeSftpHandleReply (body : &[UInt8]) : Result Unit UInt64 := do
@@ -1358,7 +1376,7 @@ public mp def clientSftpTcpWrite (r : &mut ClientRoot) requires
   r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
   r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport : Result Unit Unit := do
   let mut rLen64 : UInt64 := 0
-  let len1 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 1 (&"hello.txt") 0x1A
+  let len1 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 1 (&"hello.txt") sftpFxfWriteCreatTrunc
   if len1 > 1024 then return err ()
   let h1 := try? clientSftpLargeRpc r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
     (&mut r.sec.ptSec) (&r.scratch.sftpOutBuf[0...<len1]) (&mut r.scratch.sftpBuf)
@@ -1395,16 +1413,16 @@ public mp def clientSftpTcpStat (r : &mut ClientRoot) requires
   r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
   r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport : Result Unit Unit := do
   let mut rLen64 : UInt64 := 0
-  let len4 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) 17 4 (&"hello.txt")
+  let len4 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) fxpStat 4 (&"hello.txt")
   if len4 > 1024 then return err ()
   let h4 := try? clientSftpLargeRpc r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
     (&mut r.sec.ptSec) (&r.scratch.sftpOutBuf[0...<len4]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen4 := rLen64.toUsize
-  if h4.pktType != fxpAttrs || rLen4 < 21 || rLen4 > 1024 then
+  if h4.pktType != fxpAttrs || rLen4 < sftpAttrsMinLen || rLen4 > 1024 then
     return err ()
   let sz := try? decodeSftpAttrsSizeReply (&r.scratch.sftpBuf[sftpHdrLen...<rLen4])
-  if sz != 26 then
+  if sz != sftpTestHelloLen then
     return err ()
   return ok ()
 
@@ -1426,7 +1444,7 @@ public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
   r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
   r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport : Result Unit Unit := do
   let mut rLen64 : UInt64 := 0
-  let len5 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 5 (&"hello.txt") 1
+  let len5 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 5 (&"hello.txt") sftpFxfRead
   if len5 > 1024 then return err ()
   let h5 := try? clientSftpLargeRpc r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
     (&mut r.sec.ptSec) (&r.scratch.sftpOutBuf[0...<len5]) (&mut r.scratch.sftpBuf)
@@ -1441,7 +1459,7 @@ public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
     (&mut r.sec.ptSec) (&r.scratch.sftpOutBuf[0...<len6]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen6 := rLen64.toUsize
-  if h6.pktType != fxpData || rLen6 < 13 || rLen6 > 1024 then
+  if h6.pktType != fxpData || rLen6 < sftpDataMinLen || rLen6 > 1024 then
     return err ()
   try? verifySftpReadHello (&r.scratch.sftpBuf[sftpHdrLen...<rLen6])
   let len7 := encodeSftpHandleCmdPkt (&mut r.scratch.sftpOutBuf) fxpClose 7 slot2
@@ -1510,7 +1528,7 @@ public mp def clientSftpTcpRun (r : &mut ClientRoot) requires
   let mut rLen64 : UInt64 := 0
   if r.cfg.testMode == 2 then
     let len0 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 10
-      (&r.cfg.testPath[0...<r.cfg.testPathLen.toUsize]) 1
+      (&r.cfg.testPath[0...<r.cfg.testPathLen.toUsize]) sftpFxfRead
     if len0 > 1024 then return err ()
     let hdr := try? clientSftpLargeRpc r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
       (&mut r.sec.ptSec) (&r.scratch.sftpOutBuf[0...<len0]) (&mut r.scratch.sftpBuf)
@@ -1648,12 +1666,12 @@ public mp def clientInitDefaultKeys (expectedHostPk : &mut Arr UInt8 32)
   (userSk : &mut Arr (Secret UInt8) 32) (userPk : &mut Arr UInt8 32)
   ensures True : Unit := do
   let mut hostSkSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  clientFillSecretKey32 0x31 (&mut hostSkSec)
+  clientFillSecretKey32 testHostKeyByte (&mut hostSkSec)
   let mut hostPkSec : Arr (Secret UInt8) 32 := .replicate _ 0
   Ed25519.edDerivePk (&mut hostPkSec) (&hostSkSec)
   releaseArr32 (&hostPkSec) (&mut expectedHostPk)
   clientZeroizeSec32 (&mut hostSkSec)
-  clientFillSecretKey32 0x42 (&mut userSk)
+  clientFillSecretKey32 authKeyByte (&mut userSk)
   let mut userPkSec : Arr (Secret UInt8) 32 := .replicate _ 0
   Ed25519.edDerivePk (&mut userPkSec) (&userSk)
   releaseArr32 (&userPkSec) (&mut userPk)
