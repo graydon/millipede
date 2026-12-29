@@ -54,12 +54,13 @@ public theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 6
   cases instr <;>
     simp only [execPlain, MachState.store, MachState.pop, MachState.setReg, MachState.setRegOpt,
       bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
-  case div =>
-    split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      · obtain ⟨_, _, hrest⟩ := hexec
-        obtain ⟨_, _, hif⟩ := hrest
-        split at hif <;> cases hif
-        exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩
+  case div src =>
+    split at hexec
+    · cases hrax : state.regs .rax <;> simp [hrax] at hexec
+    · cases hsrc : state.regs src <;> simp [hsrc] at hexec
+      cases hrax : state.regs .rax <;> simp [hrax] at hexec
+      obtain ⟨_, rfl⟩ := hexec
+      exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
 /-- Inputs to `SyscallSpec.perform` at word width `width`. This is data. -/

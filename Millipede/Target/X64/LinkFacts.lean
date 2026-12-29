@@ -173,47 +173,58 @@ public theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement :
       simp [inRange, Except.toOption, Linker.patch, throw, throwThe, MonadExceptOf.throw] <;>
       try rfl
 
+/-- `target.assemble` reduces to `X64.assemble`. -/
 @[simp]
 public theorem target_assemble : target.assemble = assemble :=
   rfl
 
+/-- `target.patch` reduces to `patchedBytes`. -/
 @[simp]
 private theorem target_patch : target.patch = patchedBytes :=
   rfl
 
+/-- `link.reactorInstrs` reduces to `reactorInstrs`. -/
 @[simp]
 public theorem link_reactorInstrs : link.reactorInstrs = reactorInstrs :=
   rfl
 
+/-- A return slot on x86-64 occupies 8 bytes. -/
 @[simp]
 private theorem link_retBytes : link.retBytes = 8 :=
   rfl
 
+/-- `link.mem` projects `MachState.mem`. -/
 @[simp]
 private theorem link_mem : link.mem = MachState.mem :=
   rfl
 
+/-- `link.world` projects `MachState.world`. -/
 @[simp]
 private theorem link_world : link.world = MachState.world :=
   rfl
 
+/-- `link.undef` projects `MachState.undef`. -/
 @[simp]
 private theorem link_undef : link.undef = MachState.undef :=
   rfl
 
+/-- `link.exitStatus` projects `MachState.exitStatus`. -/
 @[simp]
 private theorem link_exitStatus : link.exitStatus = MachState.exitStatus :=
   rfl
 
+/-- `link.stepN` agrees with `X64.stepN`. -/
 @[simp]
 private theorem link_stepN (env : MachEnv) (steps : Nat) (state : MachState) :
     link.stepN env steps state = stepN env steps state :=
   (Sel.stepN_eq env steps state).symm
 
+/-- `link.stubStack` reduces to `reactorStack`. -/
 @[simp]
 private theorem link_stubStack : link.stubStack = reactorStack :=
   rfl
 
+/-- `link.stubSteps` reduces to `reactorSteps`. -/
 @[simp]
 private theorem link_stubSteps : link.stubSteps = reactorSteps :=
   rfl

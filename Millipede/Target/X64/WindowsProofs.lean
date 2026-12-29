@@ -60,10 +60,12 @@ public structure RuntimeCall.Realised (call : RuntimeCall) (steps : Nat) (final 
             [(call.state.regs .rdi).getD 0, (call.state.regs .rsi).getD 0,
               (call.state.regs .rdx).getD 0]) =
       some outcome
-  /-- the recorded event matches the system call's event -/
-  world :
-    outcome.world = call.state.world ++ [event] ∧
-      final.world = outcome.world ∧ event.call.name = .syscall call.number
+  /-- `outcome.world` appends `[event]` to `call.state.world` -/
+  outcomeWorld : outcome.world = call.state.world ++ [event]
+  /-- `final.world` equals `outcome.world` -/
+  finalWorld : final.world = outcome.world
+  /-- `event` is a syscall event for `call.number` -/
+  eventName : event.call.name = .syscall call.number
   /-- accessible memory regions are preserved -/
   regions : final.mem.regions = call.state.mem.regions
   /-- memory bytes outside `[rsp₀ - 128, rsp₀)` match the system call's output memory -/
@@ -151,16 +153,35 @@ private theorem loadAt_eq_of {s t : MachState} {k a : Nat} {v : BitVec 64} (hm :
     (hu : t.undef = s.undef) (h : s.loadAt k a = some (some v)) : t.loadAt k a = some (some v) :=
   (MachState.loadAt_congr (by rw [hm]) (fun _ _ => by rw [hm]) (fun _ _ => by rw [hu])).trans h
 
+/-- Evidence that `t` updates `b` by storing `c` bytes of `v` inside `[lo, hi)`. This is
+proof-only evidence. -/
+private structure StoredInRange (b t : MachState) (c a lo hi : Nat) (v : BitVec 64) : Prop where
+  /-- memory equals `b.mem.writeNat a c v.toNat` -/
+  memEq : t.mem = b.mem.writeNat a c v.toNat
+  /-- undefinedness equals `(b.stored c a v).undef` -/
+  undefEq : t.undef = (b.stored c a v).undef
+  /-- the written range starts at or above `lo` -/
+  loLe : lo ≤ a
+  /-- the written range ends at or below `hi` -/
+  hiLe : a + c ≤ hi
+
 /-- A store of `c` bytes inside `[lo, hi)` satisfies `Kept b t lo hi`. -/
 private theorem Kept.of_stored {b t : MachState} {c a lo hi : Nat} {v : BitVec 64}
-    (hmem : t.mem = b.mem.writeNat a c v.toNat ∧ t.undef = (b.stored c a v).undef)
-    (hbounds : lo ≤ a ∧ a + c ≤ hi) : Kept b t lo hi :=
+    (h : StoredInRange b t c a lo hi v) : Kept b t lo hi :=
   ⟨by
-    rw [hmem.1]
+    rw [h.memEq]
     rfl, fun _ _ => by
-    rw [hmem.1]
-    exact SelTarget.writeNat_bytes_apart _ _ (by omega), fun x _ => by
-    rw [hmem.2, MachState.stored_undef]
+    rw [h.memEq]
+    exact
+      SelTarget.writeNat_bytes_apart _ _
+        (by
+          have := h.loLe
+          have := h.hiLe
+          omega),
+    fun x _ => by
+    rw [h.undefEq, MachState.stored_undef]
+    have := h.loLe
+    have := h.hiLe
     simp [show ¬(a ≤ x ∧ x < a + c) by omega]⟩
 
 /-- Reading 4 bytes back immediately after a 4-byte `stored` yields the low 32 bits of `v`. -/
@@ -226,17 +247,37 @@ private def callS (s : MachState) (rx rs rp : BitVec 64) (sh : Nat) : MachState 
   { ((s.forgetRegs win64Volatile).setReg .rax rx).setReg .rsp rs with
     rip := rp, flags := Flags.undefined, undef := (s.markBytes (sh + 8) 32 true).undef }
 
+/-- Evidence that register `r` is non-volatile and neither `rax` nor `rsp`. This is proof-only
+evidence. -/
+private structure CallSKeptReg (r : Reg) : Prop where
+  /-- `r` is not a Win64 volatile register -/
+  nonVol : r ∉ win64Volatile
+  /-- `r` is not `rax` -/
+  neRax : r ≠ .rax
+  /-- `r` is not `rsp` -/
+  neRsp : r ≠ .rsp
+
 /-- A non-volatile register other than `rax` and `rsp` is preserved by `callS`. -/
 private theorem callS_regs_ne {s : MachState} {rx rs rp : BitVec 64} {sh : Nat} {r : Reg}
-    (h : r ∉ win64Volatile ∧ r ≠ .rax ∧ r ≠ .rsp) : (callS s rx rs rp sh).regs r = s.regs r := by
-  simp [callS, setReg, MachState.forgetRegs, h.1, h.2.1, h.2.2]
+    (h : CallSKeptReg r) : (callS s rx rs rp sh).regs r = s.regs r := by
+  simp [callS, setReg, MachState.forgetRegs, h.nonVol, h.neRax, h.neRsp]
+
+/-- Evidence that the 32-byte Win64 shadow space `[sh + 8, sh + 40)` lies inside `[lo, hi)`. This
+is proof-only evidence. -/
+private structure ShadowInRange (sh lo hi : Nat) : Prop where
+  /-- shadow space starts at or above `lo` -/
+  loLe : lo ≤ sh + 8
+  /-- shadow space ends at or below `hi` -/
+  hiLe : sh + 40 ≤ hi
 
 /-- Definedness outside `[lo, hi)` is preserved by `callS` when the shadow space lies inside
 `[lo, hi)`. -/
 private theorem callS_undef {s : MachState} {rx rs rp : BitVec 64} {sh lo hi : Nat}
-    (hbounds : lo ≤ sh + 8 ∧ sh + 40 ≤ hi) (h : ∀ x, x < lo ∨ hi ≤ x → s.undef x = false) :
+    (hbounds : ShadowInRange sh lo hi) (h : ∀ x, x < lo ∨ hi ≤ x → s.undef x = false) :
     ∀ x, x < lo ∨ hi ≤ x → (callS s rx rs rp sh).undef x = false := by
   intro x hx
+  have hlo := hbounds.loLe
+  have hhi := hbounds.hiLe
   simp only [callS, markBytes]
   split <;>
     first
@@ -463,7 +504,7 @@ private structure WinRunSpec where
   /-- machine execution environment -/
   env : MachEnv
   /-- loaded PE image -/
-  ld : Loader.Loaded
+  loaded : Loader.Loaded
   /-- starting machine state -/
   base : MachState
   /-- lower stack pointer bound -/
@@ -471,21 +512,25 @@ private structure WinRunSpec where
   /-- upper stack pointer bound -/
   hi : Nat
 
-/-- Extends a bounded `windowsRun` trace by one `windowsStep`. -/
-private theorem win_step_sp {w : WinRunSpec} {s t : MachState} {n : Nat}
-    (hprev :
-      windowsRun w.env w.ld n w.base = some s ∧
-        ∀ k m, k ≤ n → windowsRun w.env w.ld k w.base = some m → target.SpIn w.lo w.hi m)
-    (hs : windowsStep w.env w.ld s = some t) (hsp : target.SpIn w.lo w.hi t) :
-    windowsRun w.env w.ld (n + 1) w.base = some t ∧
-      ∀ k m, k ≤ n + 1 → windowsRun w.env w.ld k w.base = some m → target.SpIn w.lo w.hi m :=
+/-- Evidence that `windowsRun` reaches `s` in `n` steps with `rsp` staying in `[w.lo, w.hi]`. This
+is proof-only evidence. -/
+private structure WinRunAt (w : WinRunSpec) (n : Nat) (s : MachState) : Prop where
+  /-- `windowsRun` reaches `s` in `n` steps -/
+  ran : windowsRun w.env w.loaded n w.base = some s
+  /-- every intermediate state keeps `rsp` in `[w.lo, w.hi]` -/
+  spIn : ∀ k m, k ≤ n → windowsRun w.env w.loaded k w.base = some m → target.SpIn w.lo w.hi m
+
+/-- A bounded `windowsRun` trace extends across one `windowsStep` preserving stack bounds. -/
+private theorem win_step_sp {w : WinRunSpec} {s t : MachState} {n : Nat} (hprev : WinRunAt w n s)
+    (hs : windowsStep w.env w.loaded s = some t) (hsp : target.SpIn w.lo w.hi t) :
+    WinRunAt w (n + 1) t :=
   ⟨by
-    rw [windowsRun_add, hprev.1]
+    rw [windowsRun_add, hprev.ran]
     simp [windowsRun, hs], fun k _ hk hr =>
-    if hle : k ≤ n then hprev.2 k _ hle hr
+    if hle : k ≤ n then hprev.spIn k _ hle hr
     else by
       obtain rfl : k = n + 1 := by omega
-      rw [windowsRun_add, hprev.1] at hr
+      rw [windowsRun_add, hprev.ran] at hr
       simp [windowsRun, hs] at hr
       rw [← hr]
       exact hsp⟩
@@ -524,7 +569,8 @@ private theorem Trace.step2_sp {pt : TracePt} {e n : MachState} (tr : Trace pt)
   let w : WinRunSpec :=
     ⟨pt.ctx.env, pt.ctx.loaded, pt.ctx.base, pt.rsp0.toNat - 128, pt.rsp0.toNat + 8⟩
   let h := win_step_sp (w := w) ⟨tr.run, tr.spIn⟩ ready.step1 ready.sp1
-  win_step_sp (w := w) h ready.step2 ready.sp2
+  let h2 := win_step_sp (w := w) h ready.step2 ready.sp2
+  ⟨h2.ran, h2.spIn⟩
 
 /-- Evidence that plain instruction `i` sits at `pt.pc` and executes from `pt.state` to `mid`
 within `SpWin pt.rsp0`. This is proof-only evidence. -/
@@ -579,7 +625,7 @@ private theorem Trace.plain {pt : TracePt} {mid : MachState} {i : Instr} (tr : T
     ⟨pt.ctx.env, pt.ctx.loaded, pt.ctx.base, pt.rsp0.toNat - 128, pt.rsp0.toNat + 8⟩
   have hs :=
     win_step_sp (w := w) ⟨tr.run, tr.spIn⟩ (tr.winStep_exec ⟨ready.instrAt, hnl⟩ hstep) ready.spOk
-  exact ⟨hs.1, hk.2.1.trans tr.running, codePlaced_of_kept tr.placed hk.1, rfl, hs.2⟩
+  exact ⟨hs.ran, hk.2.1.trans tr.running, codePlaced_of_kept tr.placed hk.1, rfl, hs.spIn⟩
 
 /-- Preconditions for stepping a plain instruction that updates a single register `d ≠ .rsp`. This
 is proof-only evidence. -/
@@ -834,8 +880,8 @@ private theorem Trace.pushSub {pt : TracePt} {src : Reg} {v : BitVec 64} {off : 
           exact hsub
         otherRegs := fun _ h => by simp [MachState.stored, markBytes, setReg, h]
         kept :=
-          Kept.of_stored ⟨rfl, rfl⟩
-            ⟨by
+          Kept.of_stored
+            ⟨rfl, rfl, by
               rw [hnat]
               omega, by
               rw [hnat]
@@ -917,9 +963,10 @@ private theorem Trace.ret {pt : TracePt} {r retAddr : BitVec 64} (tr : Trace pt)
     Option.pure_def] at hstep
   let w : WinRunSpec :=
     ⟨pt.ctx.env, pt.ctx.loaded, pt.ctx.base, pt.rsp0.toNat - 128, pt.rsp0.toNat + 8⟩
-  exact
+  have hs :=
     win_step_sp (w := w) ⟨tr.run, tr.spIn⟩ (tr.winStep_exec ⟨ready.instrAt, by simp⟩ hstep)
       (spIn_of (by simp [setReg]) ready.inWin.1 ready.inWin.2)
+  exact ⟨hs.ran, hs.spIn⟩
 
 /-- Preconditions for calling a kernel32 import thunk `sym` at offset `off` below `pt.rsp0`. This
 is proof-only evidence. -/
@@ -1018,8 +1065,8 @@ private theorem Trace.callThunkSub {pt : TracePt} {sym : String} {off : Nat} (tr
           dsimp [r]
           rw [BitVec.sub_add_cancel]
         kept :=
-          Kept.of_stored ⟨rfl, rfl⟩
-            ⟨by
+          Kept.of_stored
+            ⟨rfl, rfl, by
               rw [hnat]
               omega, by
               rw [hnat]
@@ -1077,15 +1124,15 @@ private structure K32XferSite where
   /-- machine execution environment -/
   env : MachEnv
   /-- loaded Win32 standard handles -/
-  hs : List Nat
+  handles : List Nat
   /-- kernel32 transfer function name -/
-  tf : String
-  /-- Linux syscall number (0 or 1) -/
+  fnName : String
+  /-- Linux syscall number, 0 or 1 -/
   num : Nat
   /-- entry state at the kernel32 thunk -/
-  s : MachState
+  entryState : MachState
   /-- state after popping the return address -/
-  s1 : MachState
+  poppedState : MachState
   /-- state after running `systemCall` -/
   called : MachState
   /-- state after storing the 32-bit byte count -/
@@ -1097,7 +1144,7 @@ private structure K32XferSite where
   /-- return address on the stack -/
   ret : BitVec 64
   /-- Win32 handle word in `rcx` -/
-  h : BitVec 64
+  handleWord : BitVec 64
   /-- Linux file descriptor index -/
   fd : BitVec 64
   /-- buffer address in `rdx` -/
@@ -1105,46 +1152,48 @@ private structure K32XferSite where
   /-- transfer length in `r8` -/
   len : BitVec 64
   /-- count output pointer in `r9` -/
-  pcnt : BitVec 64
+  countPtr : BitVec 64
 
 /-- Preconditions for evaluating `kernel32Call` on `"ReadFile"` or `"WriteFile"`. This is
 proof-only evidence. -/
 private structure K32XferReady (k : K32XferSite) : Prop where
-  /-- `k.tf` and `k.num` match `"ReadFile"/0` or `"WriteFile"/1` -/
-  symNum : (k.tf = "ReadFile" ∧ k.num = 0) ∨ (k.tf = "WriteFile" ∧ k.num = 1)
+  /-- `k.fnName` and `k.num` match `"ReadFile"/0` or `"WriteFile"/1` -/
+  symNum : (k.fnName = "ReadFile" ∧ k.num = 0) ∨ (k.fnName = "WriteFile" ∧ k.num = 1)
   /-- `rsp` holds `k.rsp` -/
-  rspHeld : k.s.regs .rsp = some k.rsp
+  rspHeld : k.entryState.regs .rsp = some k.rsp
   /-- `k.rsp` is 8 above a 16-byte boundary -/
   aligned : k.rsp.toNat % 16 = 8
   /-- the 32-byte Win64 shadow space is writable -/
-  shadowWritable : k.s.mem.writable (k.rsp.toNat + 8) 32 = true
-  /-- popping the return address yields `k.ret` and `k.s1` -/
-  popEq : k.s.pop = some ⟨some k.ret, k.s1⟩
-  /-- `rcx` holds `k.h` -/
-  rcxHeld : k.s.regs .rcx = some k.h
-  /-- `k.hs.idxOf? k.h.toNat` equals `k.fd.toNat` -/
-  idxEq : k.hs.idxOf? k.h.toNat = some k.fd.toNat
+  shadowWritable : k.entryState.mem.writable (k.rsp.toNat + 8) 32 = true
+  /-- popping the return address yields `k.ret` and `k.poppedState` -/
+  popEq : k.entryState.pop = some ⟨some k.ret, k.poppedState⟩
+  /-- `rcx` holds `k.handleWord` -/
+  rcxHeld : k.entryState.regs .rcx = some k.handleWord
+  /-- `k.handles.idxOf? k.handleWord.toNat` equals `k.fd.toNat` -/
+  idxEq : k.handles.idxOf? k.handleWord.toNat = some k.fd.toNat
   /-- `r8` holds `k.len` -/
-  r8Held : k.s.regs .r8 = some k.len
+  r8Held : k.entryState.regs .r8 = some k.len
   /-- `k.len` fits in 32 bits -/
   lenLt : k.len.toNat < 2 ^ 32
   /-- the fifth stack argument `lpOverlapped` is null -/
-  overlappedZero : k.s.loadAt 8 (k.rsp.toNat + 40) = some (some 0)
+  overlappedZero : k.entryState.loadAt 8 (k.rsp.toNat + 40) = some (some 0)
   /-- `rdx` holds `k.buf` -/
-  rdxHeld : k.s.regs .rdx = some k.buf
+  rdxHeld : k.entryState.regs .rdx = some k.buf
   /-- `systemCall` produces `k.called` -/
-  sysEq : systemCall k.env k.s k.num [k.fd, k.buf, k.len] = some k.called
-  /-- `r9` holds `k.pcnt` -/
-  r9Held : k.s.regs .r9 = some k.pcnt
-  /-- storing the result count at `k.pcnt` produces `k.counted` -/
-  storeEq : k.called.storeAt 4 k.pcnt.toNat (k.called.regs .rax) = some k.counted
+  sysEq : systemCall k.env k.entryState k.num [k.fd, k.buf, k.len] = some k.called
+  /-- `r9` holds `k.countPtr` -/
+  r9Held : k.entryState.regs .r9 = some k.countPtr
+  /-- storing the result count at `k.countPtr` produces `k.counted` -/
+  storeEq : k.called.storeAt 4 k.countPtr.toNat (k.called.regs .rax) = some k.counted
   /-- `k.rsp + 8` equals `k.nextRsp` -/
   nextRspEq : k.rsp + 8 = k.nextRsp
 
 /-- Evaluating `kernel32Call` on `"ReadFile"` or `"WriteFile"` returns `callS k.counted 1 ...`. -/
 private theorem k32_xfer {k : K32XferSite} (ready : K32XferReady k) :
-    kernel32Call k.env k.hs k.tf k.s = some (callS k.counted 1 k.nextRsp k.ret k.rsp.toNat) := by
-  have hf : (decide (k.rsp.toNat % 16 ≠ 8) || !k.s.mem.writable (k.rsp.toNat + 8) 32) = false := by
+    kernel32Call k.env k.handles k.fnName k.entryState =
+      some (callS k.counted 1 k.nextRsp k.ret k.rsp.toNat) := by
+  have hf :
+    (decide (k.rsp.toNat % 16 ≠ 8) || !k.entryState.mem.writable (k.rsp.toNat + 8) 32) = false := by
     simp [ready.aligned, ready.shadowWritable]
   have hlen : BitVec.ofNat 64 (k.len.toNat % 2 ^ 32) = k.len :=
     BitVec.eq_of_toNat_eq (by simp [Nat.mod_eq_of_lt ready.lenLt])
@@ -1400,30 +1449,29 @@ private theorem transfer_systemCall_read {t : TransferSysSite} (ready : Transfer
           rw [ready.worldEq]
           exact transfer_read_perform t t.s17.mem (ready.kept.writable hwB) }
   have hmem := transfer_read_mem (buf := t.buf) (len := t.len) (e0 := e0) ready.kept
-  refine
+  exact
     ⟨⟨⟨[BitVec.ofNat 64 e0.answer.result],
           t.base.mem.writeBytes t.buf.toNat (e0.answer.bytesOut.take t.len.toNat),
           t.base.world ++ [e0]⟩,
         e0, s0⟩,
-      ?_⟩
-  cases t with
-  | mk env base s17 rsp fd buf len num =>
-    dsimp only at h0
-    subst h0
-    exact
-      { perform := transfer_read_perform ⟨env, base, s17, rsp, fd, buf, len, 0⟩ base.mem hwB
+      { perform := by
+          rw [h0]
+          exact transfer_read_perform t t.base.mem hwB
         sysEq := by
+          rw [h0]
           simp [systemCall, hl, SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.definedIn,
             Buffer.ofSlot, Buffer.addr, setReg, markBytes, s0]
         worldOut := rfl
         worldCalled := rfl
-        evName := rfl
+        evName := by rw [h0]
         raxEq := by simp [s0, setReg]
         otherRegs := fun _ h => by simp [s0, setReg, h]
         regions := by simp [s0]
         exitNone := rfl
-        keptTgt := hmem.1
-        outsideBuf := hmem.2 }
+        keptTgt := by
+          rw [h0]
+          exact hmem.1
+        outsideBuf := hmem.2 }⟩
 
 /-- For `write`, the buffer bytes in `t.s17` agree with `t.base` and are fully defined. -/
 private theorem transfer_write_bufAgree {t : TransferSysSite} (ready : TransferSysReady t)
@@ -1482,27 +1530,28 @@ private theorem transfer_systemCall_write {t : TransferSysSite} (ready : Transfe
         perform := by
           rw [ready.worldEq]
           exact hp t.s17.mem hread17 hbufAgree.1 }
-  refine ⟨⟨⟨[BitVec.ofNat 64 e1.answer.result], t.base.mem, t.base.world ++ [e1]⟩, e1, s1⟩, ?_⟩
-  cases t with
-  | mk env base s17 rsp fd buf len num =>
-    dsimp only at h1
-    subst h1
-    exact
-      { perform := hp base.mem hrB rfl
+  exact
+    ⟨⟨⟨[BitVec.ofNat 64 e1.answer.result], t.base.mem, t.base.world ++ [e1]⟩, e1, s1⟩,
+      { perform := by
+          rw [h1]
+          exact hp t.base.mem hrB rfl
         sysEq := by
+          rw [h1]
           simp [systemCall, hl, SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.definedIn,
             Buffer.ofSlot, Buffer.addr, hbufAgree.2, setReg, s1]
         worldOut := rfl
         worldCalled := rfl
-        evName := rfl
+        evName := by rw [h1]
         raxEq := by simp [s1, setReg]
         otherRegs := fun _ h => by simp [s1, setReg, h]
         regions := rfl
         exitNone := rfl
-        keptTgt :=
-          ⟨ready.kept.regions, ready.kept.bytes, fun a ha => by
-            simpa [s1, setReg, tTgt] using ready.kept.undef a ha⟩
-        outsideBuf := fun _ _ => ⟨rfl, rfl⟩ }
+        keptTgt := by
+          rw [h1]
+          exact
+            ⟨ready.kept.regions, ready.kept.bytes, fun a ha => by
+              simpa [s1, setReg, tTgt] using ready.kept.undef a ha⟩
+        outsideBuf := fun _ _ => ⟨rfl, rfl⟩ }⟩
 
 /-- `systemCall` for `read` or `write` at `t.s17` matches the Linux syscall on `t.base`. -/
 private theorem transfer_systemCall {t : TransferSysSite} (ready : TransferSysReady t) :
@@ -1757,7 +1806,7 @@ private theorem exit_finish {e : ExitSite} {s4 s5 : MachState} (init : ExitInit 
       simp [res, withC, SyscallSpec.perform, SyscallSpec.linux, linuxBufferSlots, keepWords,
         World.callExtern, SyscallBuffers.accessible, SyscallBuffers.addrArgs, SyscallBuffers.writes,
         c60, ev],
-      ⟨rfl, rfl, by rw [hnum]⟩, by
+      rfl, rfl, by rw [hnum], by
       rw [← init.baseEq]
       exact ex.kept.regions, fun a ha => by
       rw [hrG] at ha
@@ -1874,8 +1923,10 @@ private theorem Trace.zeroSlots_rsp_sub {ctx : RunCtx} {rsp0 : BitVec 64} {pc st
           (prev.otherRegs .rcx (by decide)).trans ready.rcxZero,
           prev.kept.writable (ready.writable n (by omega))⟩
     refine
-      ⟨_, tr2, prev.kept.trans (Kept.of_stored ⟨rfl, rfl⟩ (ready.slotRange _ hdisp)), by
-        simpa [MachState.stored, markBytes] using prev.rspEq, fun r hne => by
+      ⟨_, tr2,
+        prev.kept.trans
+          (Kept.of_stored ⟨rfl, rfl, (ready.slotRange _ hdisp).1, (ready.slotRange _ hdisp).2⟩),
+        by simpa [MachState.stored, markBytes] using prev.rspEq, fun r hne => by
         simpa [MachState.stored, markBytes] using prev.otherRegs r hne, prev.world, prev.exitStatus,
         fun x hx => ?_, fun x hx => by
         simp only [MachState.stored, markBytes]
@@ -1888,16 +1939,14 @@ private theorem Trace.zeroSlots_rsp_sub {ctx : RunCtx} {rsp0 : BitVec 64} {pc st
     · rfl
     · exact prev.undefRange x (by omega)
 
-/-- Unpacked entry data for a `ReadFile`/`WriteFile` runtime stub call. This is a mix: the call,
-C entries, transfer name, context, and register words are data, and the remaining fields are
-proofs. -/
-private structure TransferSetup where
+/-- Entry data for a `ReadFile` or `WriteFile` runtime stub call. This is data. -/
+private structure TransferCallData where
   /-- runtime call descriptor -/
   call : RuntimeCall
   /-- installed C entries -/
   cEntries : List CEntry
-  /-- kernel32 transfer function name (`"ReadFile"` or `"WriteFile"`) -/
-  tf : String
+  /-- kernel32 transfer function name, `"ReadFile"` or `"WriteFile"` -/
+  fnName : String
   /-- execution context for the stub -/
   ctx : RunCtx
   /-- entry stack pointer word -/
@@ -1915,165 +1964,182 @@ private structure TransferSetup where
   /-- entry `r12` word -/
   r120 : BitVec 64
   /-- return address word at `[rsp]` -/
-  ra : BitVec 64
+  retAddr : BitVec 64
   /-- Win32 handle word for stream `fd` -/
-  h : BitVec 64
-  /-- `call.number` and `tf` match `0/"ReadFile"` or `1/"WriteFile"` -/
-  htf : (call.number = 0 ∧ tf = "ReadFile") ∨ (call.number = 1 ∧ tf = "WriteFile")
-  /-- `ctx.instrs` equals `transferInstrs tf` -/
-  hinstrs : ctx.instrs = transferInstrs tf
-  /-- `ctx.env` equals `withC call.env cEntries` -/
-  henv : ctx.env = withC call.env cEntries
-  /-- `ctx.loaded` equals `call.loaded` -/
-  hloaded : ctx.loaded = call.loaded
-  /-- `ctx.base` equals `call.state` -/
-  hbase : ctx.base = call.state
+  handleWord : BitVec 64
+
+/-- Proof preconditions for a `ReadFile` or `WriteFile` runtime stub call. This is proof-only
+evidence. -/
+private structure TransferCallReady (d : TransferCallData) : Prop where
+  /-- `d.call.number` and `d.fnName` match `0/"ReadFile"` or `1/"WriteFile"` -/
+  fnMatches :
+    (d.call.number = 0 ∧ d.fnName = "ReadFile") ∨ (d.call.number = 1 ∧ d.fnName = "WriteFile")
+  /-- `d.ctx.instrs` equals `transferInstrs d.fnName` -/
+  instrsEq : d.ctx.instrs = transferInstrs d.fnName
+  /-- `d.ctx.env` equals `withC d.call.env d.cEntries` -/
+  envEq : d.ctx.env = withC d.call.env d.cEntries
+  /-- `d.ctx.loaded` equals `d.call.loaded` -/
+  loadedEq : d.ctx.loaded = d.call.loaded
+  /-- `d.ctx.base` equals `d.call.state` -/
+  baseEq : d.ctx.base = d.call.state
   /-- initial zero-step trace -/
-  tr0 : Trace ⟨ctx, rsp, 0, 0, call.state⟩
-  /-- `rsp` holds `rsp` at entry -/
-  hr : call.state.regs .rsp = some rsp
-  /-- `rsp` is 8 above a 16-byte boundary -/
-  haAlign : rsp.toNat % 16 = 8
-  /-- at least 128 bytes lie below `rsp` -/
-  hmin : 128 ≤ rsp.toNat
-  /-- `rsp + 8` fits in 64 bits -/
-  hmax : rsp.toNat + 8 < 2 ^ 64
+  trace0 : Trace ⟨d.ctx, d.rsp, 0, 0, d.call.state⟩
+  /-- `rsp` holds `d.rsp` at entry -/
+  rspEq : d.call.state.regs .rsp = some d.rsp
+  /-- `d.rsp` is 8 above a 16-byte boundary -/
+  rspAligned : d.rsp.toNat % 16 = 8
+  /-- at least 128 bytes lie below `d.rsp` -/
+  minAddr : 128 ≤ d.rsp.toNat
+  /-- `d.rsp + 8` fits in 64 bits -/
+  maxAddr : d.rsp.toNat + 8 < 2 ^ 64
   /-- the 136-byte runtime stack window is writable -/
-  hw : call.state.mem.writable (rsp.toNat - 128) 136 = true
-  /-- `[rsp]` holds the return address `ra` -/
-  hlRet : call.state.loadAt 8 rsp.toNat = some (some ra)
-  /-- `rdi` holds `fd` -/
-  hfd : call.state.regs .rdi = some fd
-  /-- `fd` is below 3 -/
-  hfdLt : fd.toNat < 3
-  /-- `rsi` holds `buf` -/
-  hbuf : call.state.regs .rsi = some buf
-  /-- `rdx` holds `len` -/
-  hlen : call.state.regs .rdx = some len
-  /-- `len` fits in 32 bits -/
-  hlenLt : len.toNat < 2 ^ 32
+  stackWritable : d.call.state.mem.writable (d.rsp.toNat - 128) 136 = true
+  /-- `[d.rsp]` holds the return address `d.retAddr` -/
+  retLoaded : d.call.state.loadAt 8 d.rsp.toNat = some (some d.retAddr)
+  /-- `rdi` holds `d.fd` -/
+  fdEq : d.call.state.regs .rdi = some d.fd
+  /-- `d.fd` is below 3 -/
+  fdLt : d.fd.toNat < 3
+  /-- `rsi` holds `d.buf` -/
+  bufEq : d.call.state.regs .rsi = some d.buf
+  /-- `rdx` holds `d.len` -/
+  lenEq : d.call.state.regs .rdx = some d.len
+  /-- `d.len` fits in 32 bits -/
+  lenLt : d.len.toNat < 2 ^ 32
   /-- for `read`, the buffer is writable -/
-  hw0 : call.number = 0 → call.state.mem.writable buf.toNat len.toNat = true
+  readWritable : d.call.number = 0 → d.call.state.mem.writable d.buf.toNat d.len.toNat = true
   /-- for `write`, the buffer is readable and defined -/
-  hr1 :
-    call.number = 1 →
-      call.state.mem.readable buf.toNat len.toNat = true ∧ !call.state.anyUndef buf.toNat len.toNat
+  writeReadable :
+    d.call.number = 1 →
+      d.call.state.mem.readable d.buf.toNat d.len.toNat = true ∧
+        !d.call.state.anyUndef d.buf.toNat d.len.toNat
   /-- the buffer is empty or disjoint from `[rsp - 128, rsp + 8)` -/
-  hap : len.toNat = 0 ∨ buf.toNat + len.toNat ≤ rsp.toNat - 128 ∨ rsp.toNat + 8 ≤ buf.toNat
-  /-- `rbp` holds `rbp0` -/
-  hrbp0 : call.state.regs .rbp = some rbp0
-  /-- `rbx` holds `rbx0` -/
-  hrbx0 : call.state.regs .rbx = some rbx0
-  /-- `r12` holds `r120` -/
-  hr120 : call.state.regs .r12 = some r120
-  /-- `stdHandles[fd]?` equals `h.toNat` -/
-  hgetH : call.loaded.stdHandles[fd.toNat]? = some h.toNat
-  /-- `stdHandles.idxOf? h.toNat` equals `fd.toNat` -/
-  hidx : call.loaded.stdHandles.idxOf? h.toNat = some fd.toNat
+  bufApart :
+    d.len.toNat = 0 ∨ d.buf.toNat + d.len.toNat ≤ d.rsp.toNat - 128 ∨ d.rsp.toNat + 8 ≤ d.buf.toNat
+  /-- `rbp` holds `d.rbp0` -/
+  rbpEq : d.call.state.regs .rbp = some d.rbp0
+  /-- `rbx` holds `d.rbx0` -/
+  rbxEq : d.call.state.regs .rbx = some d.rbx0
+  /-- `r12` holds `d.r120` -/
+  r12Eq : d.call.state.regs .r12 = some d.r120
+  /-- `stdHandles[d.fd]?` equals `d.handleWord.toNat` -/
+  handleAt : d.call.loaded.stdHandles[d.fd.toNat]? = some d.handleWord.toNat
+  /-- `stdHandles.idxOf? d.handleWord.toNat` equals `d.fd.toNat` -/
+  handleIdx : d.call.loaded.stdHandles.idxOf? d.handleWord.toNat = some d.fd.toNat
   /-- kernel32 symbol calls resolve to loaded import thunks -/
   thunks :
     ∀ sym a,
-      ctx.placement.symbolAddr sym = some a →
-        ctx.loaded.imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 a) =
+      d.ctx.placement.symbolAddr sym = some a →
+        d.ctx.loaded.imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 a) =
           some ⟨sym, a⟩
 
-/-- Transfer calls never have syscall number 60. -/
-private theorem TransferSetup.ne60 (s : TransferSetup) : s.call.number ≠ 60 := by
-  rcases s.htf with ⟨h0, _⟩ | ⟨h1, _⟩ <;> omega
+/-- Paired entry data and proof preconditions for a `ReadFile` or `WriteFile` call. This is a mix:
+`data` holds the call data and `ready` holds the proof preconditions. -/
+private structure TransferSetup where
+  /-- call and register data -/
+  data : TransferCallData
+  /-- proof preconditions on `data` -/
+  ready : TransferCallReady data
 
-/-- Instruction `k` of `s.ctx.instrs` matches `transferInstrs s.tf`. -/
-private theorem TransferSetup.hi (s : TransferSetup) (k : Nat) {i : Instr}
-    (h : (transferInstrs s.tf)[k]? = some i) : s.ctx.instrs[k]? = some i := by
-  rw [s.hinstrs]
+/-- Transfer calls never have syscall number 60. -/
+private theorem TransferSetup.ne60 (s : TransferSetup) : s.data.call.number ≠ 60 := by
+  rcases s.ready.fnMatches with ⟨h0, _⟩ | ⟨h1, _⟩ <;> omega
+
+/-- Instruction `k` of `s.data.ctx.instrs` matches `transferInstrs s.data.fnName`. -/
+private theorem TransferSetup.instrAt (s : TransferSetup) (k : Nat) {i : Instr}
+    (h : (transferInstrs s.data.fnName)[k]? = some i) : s.data.ctx.instrs[k]? = some i := by
+  rw [s.ready.instrsEq]
   exact h
 
 /-- State reached after the 9-instruction prologue of `transferInstrs`. This is proof-only
 evidence. -/
 private structure TransferPrologue (s : TransferSetup) (m : MachState) : Prop where
   /-- trace at instruction 9 after 9 steps -/
-  trace : Trace ⟨s.ctx, s.rsp, 9, 9, m⟩
+  trace : Trace ⟨s.data.ctx, s.data.rsp, 9, 9, m⟩
   /-- world state is unchanged -/
-  world : m.world = s.call.state.world
+  world : m.world = s.data.call.state.world
   /-- `rsp` is lowered by 72 bytes -/
-  rspEq : m.regs .rsp = some (s.rsp - 72)
+  rspEq : m.regs .rsp = some (s.data.rsp - 72)
   /-- `rbx` saves the buffer address -/
-  rbxEq : m.regs .rbx = some s.buf
+  rbxEq : m.regs .rbx = some s.data.buf
   /-- `r12` saves the transfer length -/
-  r12Eq : m.regs .r12 = some s.len
+  r12Eq : m.regs .r12 = some s.data.len
   /-- `rcx` holds `(-10) - fd` for `GetStdHandle` -/
-  rcxEq : m.regs .rcx = some (BitVec.ofNat 64 (2 ^ 64 - 10) - s.fd)
+  rcxEq : m.regs .rcx = some (BitVec.ofNat 64 (2 ^ 64 - 10) - s.data.fd)
   /-- memory outside `[rsp - 128, rsp)` is kept -/
-  kept : Kept s.call.state m (s.rsp.toNat - 128) s.rsp.toNat
+  kept : Kept s.data.call.state m (s.data.rsp.toNat - 128) s.data.rsp.toNat
   /-- saved `rbp` reads back from `rsp - 8` -/
-  savedRbp : m.loadAt 8 (s.rsp.toNat - 8) = some (some s.rbp0)
+  savedRbp : m.loadAt 8 (s.data.rsp.toNat - 8) = some (some s.data.rbp0)
   /-- saved `rbx` reads back from `rsp - 16` -/
-  savedRbx : m.loadAt 8 (s.rsp.toNat - 16) = some (some s.rbx0)
+  savedRbx : m.loadAt 8 (s.data.rsp.toNat - 16) = some (some s.data.rbx0)
   /-- saved `r12` reads back from `rsp - 24` -/
-  savedR12 : m.loadAt 8 (s.rsp.toNat - 24) = some (some s.r120)
+  savedR12 : m.loadAt 8 (s.data.rsp.toNat - 24) = some (some s.data.r120)
   /-- unmodified registers keep their entry values -/
   otherRegs :
-    ∀ r, r ≠ .rcx → r ≠ .r12 → r ≠ .rbx → r ≠ .rsp → r ≠ .rbp → m.regs r = s.call.state.regs r
+    ∀ r, r ≠ .rcx → r ≠ .r12 → r ≠ .rbx → r ≠ .rsp → r ≠ .rbp → m.regs r = s.data.call.state.regs r
   /-- defined bytes remain defined -/
-  undefPres : ∀ x, s.call.state.undef x = false → m.undef x = false
+  undefPres : ∀ x, s.data.call.state.undef x = false → m.undef x = false
 
-/-- State reached after the first 4 instructions of `transferInstrs` (pushing `rbp`, linking
-`rbp`, and pushing `rbx` and `r12`). This is proof-only evidence. -/
+/-- State reached after the first 4 instructions of `transferInstrs` push `rbp`, link `rbp`, and
+push `rbx` and `r12`. This is proof-only evidence. -/
 private structure TransferPushesOut (s : TransferSetup) (s4 : MachState) : Prop where
   /-- trace at instruction 4 after 4 steps -/
-  trace : Trace ⟨s.ctx, s.rsp, 4, 4, s4⟩
+  trace : Trace ⟨s.data.ctx, s.data.rsp, 4, 4, s4⟩
   /-- world state is unchanged -/
-  world : s4.world = s.call.state.world
+  world : s4.world = s.data.call.state.world
   /-- `rsp` is lowered by 24 bytes -/
-  rspEq : s4.regs .rsp = some (s.rsp - 24)
+  rspEq : s4.regs .rsp = some (s.data.rsp - 24)
   /-- memory outside `[rsp - 128, rsp)` is kept -/
-  kept : Kept s.call.state s4 (s.rsp.toNat - 128) s.rsp.toNat
+  kept : Kept s.data.call.state s4 (s.data.rsp.toNat - 128) s.data.rsp.toNat
   /-- saved `rbp` reads back from `rsp - 8` -/
-  savedRbp : s4.loadAt 8 (s.rsp.toNat - 8) = some (some s.rbp0)
+  savedRbp : s4.loadAt 8 (s.data.rsp.toNat - 8) = some (some s.data.rbp0)
   /-- saved `rbx` reads back from `rsp - 16` -/
-  savedRbx : s4.loadAt 8 (s.rsp.toNat - 16) = some (some s.rbx0)
+  savedRbx : s4.loadAt 8 (s.data.rsp.toNat - 16) = some (some s.data.rbx0)
   /-- saved `r12` reads back from `rsp - 24` -/
-  savedR12 : s4.loadAt 8 (s.rsp.toNat - 24) = some (some s.r120)
+  savedR12 : s4.loadAt 8 (s.data.rsp.toNat - 24) = some (some s.data.r120)
   /-- registers other than `rsp` and `rbp` match entry values -/
-  otherRegs : ∀ r, r ≠ .rsp → r ≠ .rbp → s4.regs r = s.call.state.regs r
+  otherRegs : ∀ r, r ≠ .rsp → r ≠ .rbp → s4.regs r = s.data.call.state.regs r
   /-- defined bytes remain defined -/
-  undefPres : ∀ x, s.call.state.undef x = false → s4.undef x = false
+  undefPres : ∀ x, s.data.call.state.undef x = false → s4.undef x = false
 
 /-- The first 4 instructions of `transferInstrs` push `rbp`, `rbx`, and `r12`. -/
 private theorem transfer_prologue_pushes (s : TransferSetup) : ∃ s4, TransferPushesOut s s4 := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨s1, p1⟩ :=
-    s.tr0.pushSub (off := 0)
-      ⟨s.hi 0 rfl, by simpa using s.hr, s.hrbp0, hmin, by decide, by
+    s.ready.trace0.pushSub (off := 0)
+      ⟨s.instrAt 0 rfl, by simpa using s.ready.rspEq, s.ready.rbpEq, hmin, by decide, by
         dsimp only
-        exact writable_sub s.hw (by omega) (by omega)⟩
-  have hp1k : Kept s.call.state s1 (s.rsp.toNat - 128) (s.rsp.toNat - 0) := p1.kept
-  have hk01 : Kept s.call.state s1 (s.rsp.toNat - 128) s.rsp.toNat := by simpa using hp1k
-  have tr1 : Trace ⟨s.ctx, s.rsp, 1, 1, s1⟩ := p1.trace
-  have tr2 : Trace ⟨s.ctx, s.rsp, 2, 2, _⟩ := tr1.movRR ⟨s.hi 1 rfl, p1.rspEq, by decide⟩
+        exact writable_sub s.ready.stackWritable (by omega) (by omega)⟩
+  have hp1k : Kept s.data.call.state s1 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 0) := p1.kept
+  have hk01 : Kept s.data.call.state s1 (s.data.rsp.toNat - 128) s.data.rsp.toNat := by
+    simpa using hp1k
+  have tr1 : Trace ⟨s.data.ctx, s.data.rsp, 1, 1, s1⟩ := p1.trace
+  have tr2 : Trace ⟨s.data.ctx, s.data.rsp, 2, 2, _⟩ :=
+    tr1.movRR ⟨s.instrAt 1 rfl, p1.rspEq, by decide⟩
   obtain ⟨s3, p3⟩ :=
     tr2.pushSub (off := 8)
-      ⟨s.hi 2 rfl, by
+      ⟨s.instrAt 2 rfl, by
         simp [setReg]
         exact p1.rspEq, by
         simp [setReg]
         rw [p1.otherRegs .rbx (by decide)]
-        exact s.hrbx0, hmin, by decide, by
+        exact s.ready.rbxEq, hmin, by decide, by
         dsimp only
-        exact hk01.writable (writable_sub s.hw (by omega) (by omega))⟩
-  have hp3k : Kept _ s3 (s.rsp.toNat - 128) (s.rsp.toNat - 8) := p3.kept
-  have hk03 : Kept s.call.state s3 (s.rsp.toNat - 128) s.rsp.toNat :=
+        exact hk01.writable (writable_sub s.ready.stackWritable (by omega) (by omega))⟩
+  have hp3k : Kept _ s3 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 8) := p3.kept
+  have hk03 : Kept s.data.call.state s3 (s.data.rsp.toNat - 128) s.data.rsp.toNat :=
     hk01.trans (Kept.widenHi ⟨hp3k.regions, hp3k.bytes, hp3k.undef⟩ (by omega))
-  have tr3 : Trace ⟨s.ctx, s.rsp, 3, 3, s3⟩ := p3.trace
+  have tr3 : Trace ⟨s.data.ctx, s.data.rsp, 3, 3, s3⟩ := p3.trace
   obtain ⟨s4, p4⟩ :=
     tr3.pushSub (off := 16)
-      ⟨s.hi 3 rfl, p3.rspEq, by
+      ⟨s.instrAt 3 rfl, p3.rspEq, by
         rw [p3.otherRegs .r12 (by decide)]
         simp [setReg]
         rw [p1.otherRegs .r12 (by decide)]
-        exact s.hr120, hmin, by decide, by
+        exact s.ready.r12Eq, hmin, by decide, by
         dsimp only
-        exact hk03.writable (writable_sub s.hw (by omega) (by omega))⟩
-  have hp4k : Kept s3 s4 (s.rsp.toNat - 128) (s.rsp.toNat - 16) := p4.kept
+        exact hk03.writable (writable_sub s.ready.stackWritable (by omega) (by omega))⟩
+  have hp4k : Kept s3 s4 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 16) := p4.kept
   refine
     ⟨s4, p4.trace, p4.world.trans (p3.world.trans p1.world), p4.rspEq,
       hk03.trans (hp4k.widenHi (by omega)),
@@ -2085,32 +2151,33 @@ private theorem transfer_prologue_pushes (s : TransferSetup) : ∃ s4, TransferP
       simp [setReg, hbp]
       exact p1.otherRegs r hsp, fun x hx => p4.undefPres x (p3.undefPres x (p1.undefPres x hx))⟩
 
-/-- The 9-instruction prologue of `transferInstrs` establishes `TransferPrologueOut`. -/
+/-- The 9-instruction prologue of `transferInstrs` establishes `TransferPrologue`. -/
 private theorem transfer_prologue (s : TransferSetup) : ∃ m, TransferPrologue s m := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨s4, p4⟩ := transfer_prologue_pushes s
-  have h72 : (s.rsp - 72).toNat = s.rsp.toNat - 72 := sub_toNat s.rsp 72 (by omega)
+  have h72 : (s.data.rsp - 72).toNat = s.data.rsp.toNat - 72 := sub_toNat s.data.rsp 72 (by omega)
   have tr9 :=
-    (((((p4.trace.aluRI_rsp (nextR := s.rsp - 72)
-                      ⟨s.hi 4 rfl, p4.rspEq,
-                        congrArg some (bv_sub_sub s.rsp 24 48 (by omega) (by omega)), by
+    (((((p4.trace.aluRI_rsp (nextR := s.data.rsp - 72)
+                      ⟨s.instrAt 4 rfl, p4.rspEq,
+                        congrArg some (bv_sub_sub s.data.rsp 24 48 (by omega) (by omega)), by
                         dsimp only
                         rw [h72]
                         exact ⟨by omega, by omega⟩⟩).movRR
-                  ⟨s.hi 5 rfl, by
+                  ⟨s.instrAt 5 rfl, by
                     simp [setReg]
-                    exact (p4.otherRegs .rsi (by decide) (by decide)).trans s.hbuf, by
+                    exact (p4.otherRegs .rsi (by decide) (by decide)).trans s.ready.bufEq, by
                     decide⟩).movRR
-              ⟨s.hi 6 rfl, by
+              ⟨s.instrAt 6 rfl, by
                 simp [setReg]
-                exact (p4.otherRegs .rdx (by decide) (by decide)).trans s.hlen, by decide⟩).reg
-          ⟨s.hi 7 rfl, rfl, rfl, by decide⟩).aluRR
-      ⟨s.hi 8 rfl, by simp [setReg], by
+                exact (p4.otherRegs .rdx (by decide) (by decide)).trans s.ready.lenEq, by
+                decide⟩).reg
+          ⟨s.instrAt 7 rfl, rfl, rfl, by decide⟩).aluRR
+      ⟨s.instrAt 8 rfl, by simp [setReg], by
         simp [setReg]
-        exact (p4.otherRegs .rdi (by decide) (by decide)).trans s.hfd,
+        exact (p4.otherRegs .rdi (by decide) (by decide)).trans s.ready.fdEq,
         (rfl :
-          (AluOp.sub.eval (BitVec.ofNat 64 (2 ^ 64 - 10)) s.fd).value =
-            some (BitVec.ofNat 64 (2 ^ 64 - 10) - s.fd)),
+          (AluOp.sub.eval (BitVec.ofNat 64 (2 ^ 64 - 10)) s.data.fd).value =
+            some (BitVec.ofNat 64 (2 ^ 64 - 10) - s.data.fd)),
         by decide⟩)
   exact
     ⟨_, tr9, p4.world, by simp [setReg], by simp [setReg], by simp [setReg], by simp [setReg],
@@ -2123,70 +2190,76 @@ private theorem transfer_prologue (s : TransferSetup) : ∃ m, TransferPrologue 
 `WriteFile`. This is proof-only evidence. -/
 private structure TransferArgsReady (s : TransferSetup) (m : MachState) : Prop where
   /-- trace at instruction 16 after 17 steps -/
-  trace : Trace ⟨s.ctx, s.rsp, 16, 17, m⟩
+  trace : Trace ⟨s.data.ctx, s.data.rsp, 16, 17, m⟩
   /-- memory outside `[rsp - 128, rsp)` is kept -/
-  kept : Kept s.call.state m (s.rsp.toNat - 128) s.rsp.toNat
+  kept : Kept s.data.call.state m (s.data.rsp.toNat - 128) s.data.rsp.toNat
   /-- saved `rbp` reads back from `rsp - 8` -/
-  savedRbp : m.loadAt 8 (s.rsp.toNat - 8) = some (some s.rbp0)
+  savedRbp : m.loadAt 8 (s.data.rsp.toNat - 8) = some (some s.data.rbp0)
   /-- saved `rbx` reads back from `rsp - 16` -/
-  savedRbx : m.loadAt 8 (s.rsp.toNat - 16) = some (some s.rbx0)
+  savedRbx : m.loadAt 8 (s.data.rsp.toNat - 16) = some (some s.data.rbx0)
   /-- saved `r12` reads back from `rsp - 24` -/
-  savedR12 : m.loadAt 8 (s.rsp.toNat - 24) = some (some s.r120)
+  savedR12 : m.loadAt 8 (s.data.rsp.toNat - 24) = some (some s.data.r120)
   /-- the fifth stack argument `lpOverlapped` at `rsp - 40` is zero -/
-  savedZero : m.loadAt 8 (s.rsp.toNat - 40) = some (some 0)
+  savedZero : m.loadAt 8 (s.data.rsp.toNat - 40) = some (some 0)
   /-- `rsp` holds `rsp - 72` -/
-  rspEq : m.regs .rsp = some (s.rsp - 72)
-  /-- `rcx` holds the standard handle `s.h` -/
-  rcxEq : m.regs .rcx = some s.h
-  /-- `rdx` holds the buffer address `s.buf` -/
-  rdxEq : m.regs .rdx = some s.buf
-  /-- `r8` holds the transfer length `s.len` -/
-  r8Eq : m.regs .r8 = some s.len
+  rspEq : m.regs .rsp = some (s.data.rsp - 72)
+  /-- `rcx` holds the standard handle `s.data.handleWord` -/
+  rcxEq : m.regs .rcx = some s.data.handleWord
+  /-- `rdx` holds the buffer address `s.data.buf` -/
+  rdxEq : m.regs .rdx = some s.data.buf
+  /-- `r8` holds the transfer length `s.data.len` -/
+  r8Eq : m.regs .r8 = some s.data.len
   /-- `r9` holds the byte-count slot address `rsp - 32` -/
-  r9Eq : m.regs .r9 = some (BitVec.ofNat 64 (s.rsp.toNat - 32))
+  r9Eq : m.regs .r9 = some (BitVec.ofNat 64 (s.data.rsp.toNat - 32))
   /-- callee-saved registers outside `rbx`, `r12`, `rbp` keep their entry values -/
   otherRegs :
     ∀ r,
       r ∉ win64Volatile →
-        r ≠ .rax → r ≠ .rsp → r ≠ .r12 → r ≠ .rbx → r ≠ .rbp → m.regs r = s.call.state.regs r
+        r ≠ .rax → r ≠ .rsp → r ≠ .r12 → r ≠ .rbx → r ≠ .rbp → m.regs r = s.data.call.state.regs r
   /-- world state is unchanged -/
-  world : m.world = s.call.state.world
+  world : m.world = s.data.call.state.world
   /-- defined bytes outside the Win64 shadow space `[rsp - 72, rsp - 40)` stay defined -/
   undefPres :
     ∀ x,
-      x < s.rsp.toNat - 72 ∨ s.rsp.toNat - 40 ≤ x → s.call.state.undef x = false → m.undef x = false
+      x < s.data.rsp.toNat - 72 ∨ s.data.rsp.toNat - 40 ≤ x →
+        s.data.call.state.undef x = false → m.undef x = false
 
 /-- Outcome of calling `GetStdHandle` from the prologue state `m9`. This is proof-only
 evidence. -/
 private structure GetStdDone (s : TransferSetup) (m9 s11 : MachState) : Prop where
   /-- trace at instruction 10 after 11 steps -/
-  trace : Trace ⟨s.ctx, s.rsp, 10, 11, s11⟩
+  trace : Trace ⟨s.data.ctx, s.data.rsp, 10, 11, s11⟩
   /-- memory outside `[rsp - 128, rsp - 24)` agrees with `m9` -/
-  kept : Kept m9 s11 (s.rsp.toNat - 128) (s.rsp.toNat - 24)
+  kept : Kept m9 s11 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 24)
   /-- `rsp` holds `rsp - 72` -/
-  rspEq : s11.regs .rsp = some (s.rsp - 72)
-  /-- `rax` holds the standard handle `s.h` -/
-  raxEq : s11.regs .rax = some s.h
+  rspEq : s11.regs .rsp = some (s.data.rsp - 72)
+  /-- `rax` holds the standard handle `s.data.handleWord` -/
+  raxEq : s11.regs .rax = some s.data.handleWord
   /-- non-volatile registers agree with `m9` -/
   nonVol : ∀ r, r ∉ win64Volatile → r ≠ .rax → r ≠ .rsp → s11.regs r = m9.regs r
   /-- world state agrees with `m9` -/
   world : s11.world = m9.world
   /-- defined bytes outside `[rsp - 72, rsp - 40)` stay defined -/
   undefPres :
-    ∀ x, x < s.rsp.toNat - 72 ∨ s.rsp.toNat - 40 ≤ x → m9.undef x = false → s11.undef x = false
+    ∀ x,
+      x < s.data.rsp.toNat - 72 ∨ s.data.rsp.toNat - 40 ≤ x →
+        m9.undef x = false → s11.undef x = false
 
 /-- Evaluates the `GetStdHandle` kernel32 thunk step from `s10` to `s11`. -/
 private theorem transfer_getStd_step (s : TransferSetup) {m9 s10 : MachState}
     (hp : TransferPrologue s m9)
-    (c10 : CallThunkOut ⟨s.ctx, s.rsp, 9, 9, m9⟩ "GetStdHandle" 72 s10) :
-    s.ctx.step s10 = some (callS s10 s.h (s.rsp - 72) (s.ctx.pcAddr 10) (s.rsp - 80).toNat) := by
-  have hmin := s.hmin
-  have halign := s.haAlign
-  have h80 : (s.rsp - 80).toNat = s.rsp.toNat - 80 := sub_toNat s.rsp 80 (by omega)
-  have hc10k : Kept m9 s10 (s.rsp.toNat - 128) (s.rsp.toNat - 72) := c10.kept
+    (c10 : CallThunkOut ⟨s.data.ctx, s.data.rsp, 9, 9, m9⟩ "GetStdHandle" 72 s10) :
+    s.data.ctx.step s10 =
+      some
+        (callS s10 s.data.handleWord (s.data.rsp - 72) (s.data.ctx.pcAddr 10)
+          (s.data.rsp - 80).toNat) := by
+  have hmin := s.ready.minAddr
+  have halign := s.ready.rspAligned
+  have h80 : (s.data.rsp - 80).toNat = s.data.rsp.toNat - 80 := sub_toNat s.data.rsp 80 (by omega)
+  have hc10k : Kept m9 s10 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 72) := c10.kept
   exact
     c10.stepKernel.trans
-      (k32_getStd s.ctx.env
+      (k32_getStd s.data.ctx.env
         { rspHeld := by simpa using c10.rspEq
           aligned := by
             rw [h80]
@@ -2195,40 +2268,43 @@ private theorem transfer_getStd_step (s : TransferSetup) {m9 s10 : MachState}
             (hp.kept.trans (hc10k.widenHi (by omega))).writable
               (by
                 rw [h80]
-                exact writable_sub s.hw (by omega) (by omega))
+                exact writable_sub s.ready.stackWritable (by omega) (by omega))
           popEq := c10.popEq
           rcxHeld := (c10.otherRegs .rcx (by decide)).trans hp.rcxEq
-          streamEq := stdStream_sub_ten s.hfdLt
+          streamEq := stdStream_sub_ten s.ready.fdLt
           handleAt := by
-            rw [s.hloaded]
-            exact s.hgetH
-          nextRspEq := bv_sub_add s.rsp 80 8 (by omega) (by omega) })
+            rw [s.ready.loadedEq]
+            exact s.ready.handleAt
+          nextRspEq := bv_sub_add s.data.rsp 80 8 (by omega) (by omega) })
 
-/-- `call GetStdHandle` from the prologue state `m9` yields `TransferGetStdOut`. -/
+/-- `call GetStdHandle` from the prologue state `m9` yields `GetStdDone`. -/
 private theorem transfer_call_getStd (s : TransferSetup) {m9 : MachState}
     (hp : TransferPrologue s m9) : ∃ s11, GetStdDone s m9 s11 := by
-  have hmin := s.hmin
-  have h80 : (s.rsp - 80).toNat = s.rsp.toNat - 80 := sub_toNat s.rsp 80 (by omega)
+  have hmin := s.ready.minAddr
+  have h80 : (s.data.rsp - 80).toNat = s.data.rsp.toNat - 80 := sub_toNat s.data.rsp 80 (by omega)
   obtain ⟨s10, c10⟩ :=
     hp.trace.callThunkSub (off := 72)
-      ⟨s.hi 9 rfl, hp.rspEq, hmin, by decide, by
+      ⟨s.instrAt 9 rfl, hp.rspEq, hmin, by decide, by
         dsimp only
-        exact hp.kept.writable (writable_sub s.hw (by omega) (by omega)), s.thunks "GetStdHandle"⟩
-  have hc10k : Kept m9 s10 (s.rsp.toNat - 128) (s.rsp.toNat - 72) := c10.kept
-  have hrs10 : s10.regs .rsp = some (s.rsp - 80) := by simpa using c10.rspEq
-  let s11 := callS s10 s.h (s.rsp - 72) (s.ctx.pcAddr 10) (s.rsp - 80).toNat
-  have hwin11 : s.ctx.step s10 = some s11 := transfer_getStd_step s hp c10
+        exact hp.kept.writable (writable_sub s.ready.stackWritable (by omega) (by omega)),
+        s.ready.thunks "GetStdHandle"⟩
+  have hc10k : Kept m9 s10 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 72) := c10.kept
+  have hrs10 : s10.regs .rsp = some (s.data.rsp - 80) := by simpa using c10.rspEq
+  let s11 :=
+    callS s10 s.data.handleWord (s.data.rsp - 72) (s.data.ctx.pcAddr 10) (s.data.rsp - 80).toNat
+  have hwin11 : s.data.ctx.step s10 = some s11 := transfer_getStd_step s hp c10
   have hk91 :=
-    (hc10k.widenHi (hi' := s.rsp.toNat - 24) (by omega)).trans
-      (Kept.of_callS (s := s10) (rx := s.h) (rs := s.rsp - 72) (rp := s.ctx.pcAddr 10) (sh :=
-        (s.rsp - 80).toNat) (lo := s.rsp.toNat - 128) (hi := s.rsp.toNat - 24)
+    (hc10k.widenHi (hi' := s.data.rsp.toNat - 24) (by omega)).trans
+      (Kept.of_callS (s := s10) (rx := s.data.handleWord) (rs := s.data.rsp - 72) (rp :=
+        s.data.ctx.pcAddr 10) (sh := (s.data.rsp - 80).toNat) (lo := s.data.rsp.toNat - 128) (hi :=
+        s.data.rsp.toNat - 24)
         (by
           rw [h80]
           omega)
         (by
           rw [h80]
           omega))
-  have hs11 : s11.regs .rsp = some (s.rsp - 72) := by simp [s11, callS, setReg]
+  have hs11 : s11.regs .rsp = some (s.data.rsp - 72) := by simp [s11, callS, setReg]
   obtain ⟨hrun11, hsp11⟩ :=
     hp.trace.step2_sp
       ⟨c10.stepCall, hwin11, spIn_sub 80 hmin (by decide) hrs10, spIn_sub 72 hmin (by decide) hs11⟩
@@ -2249,37 +2325,38 @@ private theorem transfer_call_getStd (s : TransferSetup) {m9 : MachState}
 /-- The 6 argument-setup instructions following `GetStdHandle` run into `mid16`. -/
 private theorem transfer_setup_args_trace (s : TransferSetup) {m9 s11 : MachState}
     (hp : TransferPrologue s m9) (g : GetStdDone s m9 s11)
-    (hw40 : s11.mem.writable (s.rsp.toNat - 40) 8 = true) :
+    (hw40 : s11.mem.writable (s.data.rsp.toNat - 40) 8 = true) :
     Trace
-      ⟨s.ctx, s.rsp, 16, 17,
-        nx s.ctx 15
-          ((((((s11.setReg .rcx s.h).setReg .rdx s.buf).setReg .r8 s.len).setReg .r9
-                    (BitVec.ofNat 64 (s.rsp.toNat - (72 - 40)))).setReg
+      ⟨s.data.ctx, s.data.rsp, 16, 17,
+        nx s.data.ctx 15
+          ((((((s11.setReg .rcx s.data.handleWord).setReg .rdx s.data.buf).setReg .r8
+                        s.data.len).setReg
+                    .r9 (BitVec.ofNat 64 (s.data.rsp.toNat - (72 - 40)))).setReg
                 .rax 0#64).stored
-            8 (s.rsp.toNat - (72 - 32)) 0#64)⟩ := by
-  have hmin := s.hmin
-  have tr13 : Trace ⟨s.ctx, s.rsp, 13, 14, _⟩ :=
-    ((g.trace.movRR ⟨s.hi 10 rfl, g.raxEq, by decide⟩).movRR
-          ⟨s.hi 11 rfl, by
+            8 (s.data.rsp.toNat - (72 - 32)) 0#64)⟩ := by
+  have hmin := s.ready.minAddr
+  have tr13 : Trace ⟨s.data.ctx, s.data.rsp, 13, 14, _⟩ :=
+    ((g.trace.movRR ⟨s.instrAt 10 rfl, g.raxEq, by decide⟩).movRR
+          ⟨s.instrAt 11 rfl, by
             simp [setReg]
             exact (g.nonVol .rbx (by decide) (by decide) (by decide)).trans hp.rbxEq, by
             decide⟩).movRR
-      ⟨s.hi 12 rfl, by
+      ⟨s.instrAt 12 rfl, by
         simp [setReg]
         exact (g.nonVol .r12 (by decide) (by decide) (by decide)).trans hp.r12Eq, by decide⟩
-  have tr15 : Trace ⟨s.ctx, s.rsp, 15, 16, _⟩ :=
+  have tr15 : Trace ⟨s.data.ctx, s.data.rsp, 15, 16, _⟩ :=
     (tr13.lea_rsp_sub (k := 72) (disp := 40)
-          ⟨s.hi 13 rfl,
+          ⟨s.instrAt 13 rfl,
             ⟨by
               simp [setReg]
               exact g.rspEq, by
               dsimp only
               omega, by omega⟩,
             by decide⟩).reg
-      ⟨s.hi 14 rfl, rfl, rfl, by decide⟩
+      ⟨s.instrAt 14 rfl, rfl, rfl, by decide⟩
   exact
     tr15.store64_rsp_sub (k := 72) (disp := 32)
-      ⟨s.hi 15 rfl,
+      ⟨s.instrAt 15 rfl,
         ⟨by
           simp [setReg]
           exact g.rspEq, by
@@ -2291,21 +2368,22 @@ private theorem transfer_setup_args_trace (s : TransferSetup) {m9 s11 : MachStat
 `WriteFile`. -/
 private theorem transfer_getStdHandle (s : TransferSetup) {m9 : MachState}
     (hp : TransferPrologue s m9) : ∃ m, TransferArgsReady s m := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨s11, g⟩ := transfer_call_getStd s hp
-  have hw40 : s11.mem.writable (s.rsp.toNat - 40) 8 = true :=
-    (hp.kept.trans (g.kept.widenHi (by omega))).writable (writable_sub s.hw (by omega) (by omega))
+  have hw40 : s11.mem.writable (s.data.rsp.toNat - 40) 8 = true :=
+    (hp.kept.trans (g.kept.widenHi (by omega))).writable
+      (writable_sub s.ready.stackWritable (by omega) (by omega))
   have tr17 := transfer_setup_args_trace s hp g hw40
   let mid16 :=
-    nx s.ctx 15
-      ((((((s11.setReg .rcx s.h).setReg .rdx s.buf).setReg .r8 s.len).setReg .r9
-                (BitVec.ofNat 64 (s.rsp.toNat - (72 - 40)))).setReg
+    nx s.data.ctx 15
+      ((((((s11.setReg .rcx s.data.handleWord).setReg .rdx s.data.buf).setReg .r8 s.data.len).setReg
+                .r9 (BitVec.ofNat 64 (s.data.rsp.toNat - (72 - 40)))).setReg
             .rax 0#64).stored
-        8 (s.rsp.toNat - (72 - 32)) 0#64)
-  have hk96 : Kept m9 mid16 (s.rsp.toNat - 128) (s.rsp.toNat - 24) :=
+        8 (s.data.rsp.toNat - (72 - 32)) 0#64)
+  have hk96 : Kept m9 mid16 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 24) :=
     g.kept.trans
-      (Kept.of_stored (b := s11) (t := mid16) (c := 8) (a := s.rsp.toNat - 40) (v := 0#64) (lo :=
-        s.rsp.toNat - 128) (hi := s.rsp.toNat - 24) ⟨rfl, rfl⟩ ⟨by omega, by omega⟩)
+      (Kept.of_stored (b := s11) (t := mid16) (c := 8) (a := s.data.rsp.toNat - 40) (v := 0#64)
+        (lo := s.data.rsp.toNat - 128) (hi := s.data.rsp.toNat - 24) ⟨rfl, rfl, by omega, by omega⟩)
   refine
     ⟨mid16, tr17, hp.kept.trans (hk96.widenHi (by omega)),
       loadAt_eq_of rfl rfl ((hk96.loadAt_apart (Or.inr (by omega))).trans hp.savedRbp),
@@ -2342,31 +2420,33 @@ private theorem transfer_getStdHandle (s : TransferSetup) {m9 : MachState}
 private structure TransferIoDone (s : TransferSetup) (m17 m : MachState) (out : CallOutcome 64)
     (ev : Event) : Prop where
   /-- trace at instruction 17 after 19 steps -/
-  trace : Trace ⟨s.ctx, s.rsp, 17, 19, m⟩
+  trace : Trace ⟨s.data.ctx, s.data.rsp, 17, 19, m⟩
   /-- `SyscallSpec.linux.perform` at entry yields `out` -/
   perf :
-    SyscallSpec.linux.perform s.ctx.env.oracle s.call.state.world s.call.state.mem
-        [BitVec.ofNat 64 s.call.number, (s.call.state.regs .rdi).getD 0, s.buf, s.len] =
+    SyscallSpec.linux.perform s.data.ctx.env.oracle s.data.call.state.world s.data.call.state.mem
+        [BitVec.ofNat 64 s.data.call.number, (s.data.call.state.regs .rdi).getD 0, s.data.buf,
+          s.data.len] =
       some out
   /-- `out.world` appends `[ev]` to entry world -/
-  worldOut : out.world = s.call.state.world ++ [ev]
+  worldOut : out.world = s.data.call.state.world ++ [ev]
   /-- `m.world` equals `out.world` -/
   worldEv : m.world = out.world
-  /-- `ev` is the syscall event for `s.call.number` -/
-  evName : ev.call.name = .syscall s.call.number
+  /-- `ev` is the syscall event for `s.data.call.number` -/
+  evName : ev.call.name = .syscall s.data.call.number
   /-- memory regions match `m17` -/
   memRegions : m.mem.regions = m17.mem.regions
   /-- outside `[rsp - 128, rsp)`, bytes and definedness match `out` and `tTgt` -/
   keptAll :
     ∀ a,
-      a < s.rsp.toNat - 128 ∨ s.rsp.toNat ≤ a →
+      a < s.data.rsp.toNat - 128 ∨ s.data.rsp.toNat ≤ a →
         m.mem.bytes a = out.mem.bytes a ∧
-          m.undef a = (tTgt s.call.state out.mem s.call.number s.buf s.len).undef a
+          m.undef a =
+            (tTgt s.data.call.state out.mem s.data.call.number s.data.buf s.data.len).undef a
   /-- the 32-bit byte count reads back from `rsp - 32` -/
   loadCount :
-    m.loadAt 4 (s.rsp.toNat - 32) = some (some (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))
+    m.loadAt 4 (s.data.rsp.toNat - 32) = some (some (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))
   /-- `rsp` holds `rsp - 72` -/
-  rspEq : m.regs .rsp = some (s.rsp - 72)
+  rspEq : m.regs .rsp = some (s.data.rsp - 72)
   /-- non-volatile registers match `m17` -/
   otherRegs : ∀ r, r ∉ win64Volatile → r ≠ .rax → r ≠ .rsp → m.regs r = m17.regs r
   /-- the machine remains running -/
@@ -2374,17 +2454,18 @@ private structure TransferIoDone (s : TransferSetup) (m17 m : MachState) (out : 
   /-- defined bytes outside `[rsp - 72, rsp - 40)` stay defined -/
   undefOutside :
     ∀ x,
-      x < s.rsp.toNat - 72 ∨ s.rsp.toNat - 40 ≤ x →
-        (∀ a, s.call.state.undef a = false) → m.undef x = false
+      x < s.data.rsp.toNat - 72 ∨ s.data.rsp.toNat - 40 ≤ x →
+        (∀ a, s.data.call.state.undef a = false) → m.undef x = false
   /-- saved callee-saved stack slots in `[rsp - 24, rsp)` are preserved -/
   loadSaved :
     ∀ {a : Nat} {v : BitVec 64},
-      s.rsp.toNat - 24 ≤ a →
-        a + 8 ≤ s.rsp.toNat → m17.loadAt 8 a = some (some v) → m.loadAt 8 a = some (some v)
+      s.data.rsp.toNat - 24 ≤ a →
+        a + 8 ≤ s.data.rsp.toNat → m17.loadAt 8 a = some (some v) → m.loadAt 8 a = some (some v)
   /-- the return address at `[rsp]` is preserved -/
   loadRet :
     ∀ {v : BitVec 64},
-      s.call.state.loadAt 8 s.rsp.toNat = some (some v) → m.loadAt 8 s.rsp.toNat = some (some v)
+      s.data.call.state.loadAt 8 s.data.rsp.toNat = some (some v) →
+        m.loadAt 8 s.data.rsp.toNat = some (some v)
 
 /-- Data parameters for `transfer_ioLoadCon`. This is data. -/
 private structure IoLoadConSite where
@@ -2480,162 +2561,173 @@ private structure TransferIoStep (s : TransferSetup) (m16 : MachState) where
   /-- external event recorded in the world -/
   event : Event
   /-- thunk entry outcome from `callThunkSub` -/
-  c17 : CallThunkOut ⟨s.ctx, s.rsp, 16, 17, m16⟩ s.tf 72 s17
-  /-- `rsp` at thunk entry equals `s.rsp - 80` -/
-  hrs17 : s17.regs .rsp = some (s.rsp - 80)
+  thunkCall : CallThunkOut ⟨s.data.ctx, s.data.rsp, 16, 17, m16⟩ s.data.fnName 72 s17
+  /-- `rsp` at thunk entry equals `s.data.rsp - 80` -/
+  rspEq : s17.regs .rsp = some (s.data.rsp - 80)
   /-- memory outside `[rsp - 128, rsp)` agrees between entry and `s17` -/
-  hk17 : Kept s.call.state s17 (s.rsp.toNat - 128) s.rsp.toNat
+  kept : Kept s.data.call.state s17 (s.data.rsp.toNat - 128) s.data.rsp.toNat
   /-- Linux system call result at `s17` -/
   sys :
-    TransferSysOut ⟨s.ctx.env, s.call.state, s17, s.rsp, s.fd, s.buf, s.len, s.call.number⟩ outcome
-      event called
-  /-- the 4-byte count slot at `s.rsp - 32` is writable in `called` -/
-  hwc2' : called.mem.writable (s.rsp - 32).toNat 4 = true
+    TransferSysOut
+      ⟨s.data.ctx.env, s.data.call.state, s17, s.data.rsp, s.data.fd, s.data.buf, s.data.len,
+        s.data.call.number⟩
+      outcome event called
+  /-- the 4-byte count slot at `s.data.rsp - 32` is writable in `called` -/
+  countSlotWritable : called.mem.writable (s.data.rsp - 32).toNat 4 = true
   /-- storing the count into `called` yields `counted` -/
-  hst : called.storeAt 4 (s.rsp - 32).toNat (called.regs .rax) = some counted
-  /-- `counted` equals `called.stored 4 (s.rsp - 32).toNat ...` -/
-  countedEq : counted = called.stored 4 (s.rsp - 32).toNat (BitVec.ofNat 64 event.answer.result)
-  /-- `s18` equals `callS counted 1 (s.rsp - 72) (s.ctx.pcAddr 17) (s.rsp - 80).toNat` -/
-  s18Eq : s18 = callS counted 1 (s.rsp - 72) (s.ctx.pcAddr 17) (s.rsp - 80).toNat
+  countStored : called.storeAt 4 (s.data.rsp - 32).toNat (called.regs .rax) = some counted
+  /-- `counted` equals `called.stored 4 (s.data.rsp - 32).toNat ...` -/
+  countedEq :
+    counted = called.stored 4 (s.data.rsp - 32).toNat (BitVec.ofNat 64 event.answer.result)
+  /-- `s18` equals `callS counted 1 (s.data.rsp - 72) (s.data.ctx.pcAddr 17) (s.data.rsp - 80).toNat` -/
+  s18Eq : s18 = callS counted 1 (s.data.rsp - 72) (s.data.ctx.pcAddr 17) (s.data.rsp - 80).toNat
   /-- `kernel32Call` steps `s17` to `s18` -/
-  hk2 : kernel32Call s.ctx.env s.ctx.loaded.stdHandles s.tf s17 = some s18
+  k32Stepped : kernel32Call s.data.ctx.env s.data.ctx.loaded.stdHandles s.data.fnName s17 = some s18
 
 /-- Preconditions for evaluating `kernel32Call` on `"ReadFile"` or `"WriteFile"` from thunk entry
 `s17`. This is proof-only evidence. -/
 private structure TransferIoEvalReady (s : TransferSetup) (m16 s17 : MachState)
     (res : TransferSysRes) : Prop where
   /-- argument setup output -/
-  ha : TransferArgsReady s m16
+  argsReady : TransferArgsReady s m16
   /-- thunk call output -/
-  c17 : CallThunkOut ⟨s.ctx, s.rsp, 16, 17, m16⟩ s.tf 72 s17
+  thunkCall : CallThunkOut ⟨s.data.ctx, s.data.rsp, 16, 17, m16⟩ s.data.fnName 72 s17
   /-- Linux system call output -/
   sys :
-    TransferSysOut ⟨s.ctx.env, s.call.state, s17, s.rsp, s.fd, s.buf, s.len, s.call.number⟩
+    TransferSysOut
+      ⟨s.data.ctx.env, s.data.call.state, s17, s.data.rsp, s.data.fd, s.data.buf, s.data.len,
+        s.data.call.number⟩
       res.outcome res.event res.called
   /-- byte-count output slot at `rsp - 32` is writable in `res.called` -/
-  hwc2' : res.called.mem.writable (s.rsp - 32).toNat 4 = true
+  countSlotWritable : res.called.mem.writable (s.data.rsp - 32).toNat 4 = true
 
 /-- Evaluates `kernel32Call` on `"ReadFile"` or `"WriteFile"` from thunk entry `s17` after
 `transfer_systemCall` produces `res`. -/
 private theorem transfer_io_eval_k32 {s : TransferSetup} {m16 s17 : MachState}
     {res : TransferSysRes} (ready : TransferIoEvalReady s m16 s17 res) :
-    let counted := res.called.stored 4 (s.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result)
-    let s18 := callS counted 1 (s.rsp - 72) (s.ctx.pcAddr 17) (s.rsp - 80).toNat
-    res.called.storeAt 4 (s.rsp - 32).toNat (res.called.regs .rax) = some counted ∧
-      kernel32Call s.ctx.env s.ctx.loaded.stdHandles s.tf s17 = some s18 := by
+    let counted :=
+      res.called.stored 4 (s.data.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result)
+    let s18 := callS counted 1 (s.data.rsp - 72) (s.data.ctx.pcAddr 17) (s.data.rsp - 80).toNat
+    res.called.storeAt 4 (s.data.rsp - 32).toNat (res.called.regs .rax) = some counted ∧
+      kernel32Call s.data.ctx.env s.data.ctx.loaded.stdHandles s.data.fnName s17 = some s18 := by
   intro counted s18
-  have hmin := s.hmin
-  have halign := s.haAlign
-  have hc17k : Kept m16 s17 (s.rsp.toNat - 128) (s.rsp.toNat - 72) := ready.c17.kept
-  have h80 : (s.rsp - 80).toNat = s.rsp.toNat - 80 := sub_toNat s.rsp 80 (by omega)
-  have hrs17 : s17.regs .rsp = some (s.rsp - 80) := by simpa using ready.c17.rspEq
-  have hk17 := ready.ha.kept.trans (hc17k.widenHi (by omega))
-  have hz17 : s17.loadAt 8 ((s.rsp - 80).toNat + 40) = some (some 0) := by
-    rw [h80, show s.rsp.toNat - 80 + 40 = s.rsp.toNat - 40 by omega]
-    exact (hc17k.loadAt_apart (Or.inr (by omega))).trans ready.ha.savedZero
-  have hbv32 : BitVec.ofNat 64 (s.rsp.toNat - 32) = s.rsp - 32 :=
+  have hmin := s.ready.minAddr
+  have halign := s.ready.rspAligned
+  have hc17k : Kept m16 s17 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 72) := ready.thunkCall.kept
+  have h80 : (s.data.rsp - 80).toNat = s.data.rsp.toNat - 80 := sub_toNat s.data.rsp 80 (by omega)
+  have hrs17 : s17.regs .rsp = some (s.data.rsp - 80) := by simpa using ready.thunkCall.rspEq
+  have hk17 := ready.argsReady.kept.trans (hc17k.widenHi (by omega))
+  have hz17 : s17.loadAt 8 ((s.data.rsp - 80).toNat + 40) = some (some 0) := by
+    rw [h80, show s.data.rsp.toNat - 80 + 40 = s.data.rsp.toNat - 40 by omega]
+    exact (hc17k.loadAt_apart (Or.inr (by omega))).trans ready.argsReady.savedZero
+  have hbv32 : BitVec.ofNat 64 (s.data.rsp.toNat - 32) = s.data.rsp - 32 :=
     BitVec.eq_of_toNat_eq
       (by
-        have hlt := s.rsp.isLt
+        have hlt := s.data.rsp.isLt
         simp [BitVec.toNat_sub]
         omega)
-  have hst : res.called.storeAt 4 (s.rsp - 32).toNat (res.called.regs .rax) = some counted := by
+  have hst :
+    res.called.storeAt 4 (s.data.rsp - 32).toNat (res.called.regs .rax) = some counted := by
     rw [ready.sys.raxEq]
-    exact MachState.storeAt_some _ ready.hwc2'
+    exact MachState.storeAt_some _ ready.countSlotWritable
   refine ⟨hst, ?_⟩
   exact
     k32_xfer (k :=
-      ⟨s.ctx.env, s.ctx.loaded.stdHandles, s.tf, s.call.number, s17, _, res.called, counted,
-        s.rsp - 80, s.rsp - 72, s.ctx.pcAddr 17, s.h, s.fd, s.buf, s.len, s.rsp - 32⟩)
-      { symNum := s.htf.elim (fun h => Or.inl ⟨h.2, h.1⟩) fun h => Or.inr ⟨h.2, h.1⟩
+      ⟨s.data.ctx.env, s.data.ctx.loaded.stdHandles, s.data.fnName, s.data.call.number, s17, _,
+        res.called, counted, s.data.rsp - 80, s.data.rsp - 72, s.data.ctx.pcAddr 17,
+        s.data.handleWord, s.data.fd, s.data.buf, s.data.len, s.data.rsp - 32⟩)
+      { symNum := s.ready.fnMatches.elim (fun h => Or.inl ⟨h.2, h.1⟩) fun h => Or.inr ⟨h.2, h.1⟩
         rspHeld := hrs17
         aligned := by
           rw [h80]
           omega
         shadowWritable := by
           rw [h80]
-          exact hk17.writable (writable_sub s.hw (by omega) (by omega))
-        popEq := ready.c17.popEq
-        rcxHeld := (ready.c17.otherRegs .rcx (by decide)).trans ready.ha.rcxEq
+          exact hk17.writable (writable_sub s.ready.stackWritable (by omega) (by omega))
+        popEq := ready.thunkCall.popEq
+        rcxHeld := (ready.thunkCall.otherRegs .rcx (by decide)).trans ready.argsReady.rcxEq
         idxEq := by
-          rw [s.hloaded]
-          exact s.hidx
-        r8Held := (ready.c17.otherRegs .r8 (by decide)).trans ready.ha.r8Eq
-        lenLt := s.hlenLt
+          rw [s.ready.loadedEq]
+          exact s.ready.handleIdx
+        r8Held := (ready.thunkCall.otherRegs .r8 (by decide)).trans ready.argsReady.r8Eq
+        lenLt := s.ready.lenLt
         overlappedZero := hz17
-        rdxHeld := (ready.c17.otherRegs .rdx (by decide)).trans ready.ha.rdxEq
+        rdxHeld := (ready.thunkCall.otherRegs .rdx (by decide)).trans ready.argsReady.rdxEq
         sysEq := ready.sys.sysEq
         r9Held :=
-          (ready.c17.otherRegs .r9 (by decide)).trans
+          (ready.thunkCall.otherRegs .r9 (by decide)).trans
             (by
               rw [← hbv32]
-              exact ready.ha.r9Eq)
+              exact ready.argsReady.r9Eq)
         storeEq := hst
-        nextRspEq := bv_sub_add s.rsp 80 8 (by omega) (by omega) }
+        nextRspEq := bv_sub_add s.data.rsp 80 8 (by omega) (by omega) }
 
 /-- Executing `call ReadFile` or `call WriteFile` into the thunk evaluates `kernel32Call` and yields
 `TransferIoStep`. -/
 private theorem transfer_io_kernel32 (s : TransferSetup) {m16 : MachState}
     (ha : TransferArgsReady s m16) : Nonempty (TransferIoStep s m16) := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨s17, c17⟩ :=
-    ha.trace.callThunkSub (sym := s.tf) (off := 72)
-      ⟨by rcases s.htf with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [s.hinstrs, h] <;> rfl, ha.rspEq, hmin, by
-        decide, by
+    ha.trace.callThunkSub (sym := s.data.fnName) (off := 72)
+      ⟨by rcases s.ready.fnMatches with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [s.ready.instrsEq, h] <;> rfl,
+        ha.rspEq, hmin, by decide, by
         dsimp only
-        exact ha.kept.writable (writable_sub s.hw (by omega) (by omega)), s.thunks s.tf⟩
-  have hc17k : Kept m16 s17 (s.rsp.toNat - 128) (s.rsp.toNat - 72) := c17.kept
-  have hrs17 : s17.regs .rsp = some (s.rsp - 80) := by simpa using c17.rspEq
+        exact ha.kept.writable (writable_sub s.ready.stackWritable (by omega) (by omega)),
+        s.ready.thunks s.data.fnName⟩
+  have hc17k : Kept m16 s17 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 72) := c17.kept
+  have hrs17 : s17.regs .rsp = some (s.data.rsp - 80) := by simpa using c17.rspEq
   have hk17 := ha.kept.trans (hc17k.widenHi (by omega))
   obtain ⟨res, sys⟩ :=
     transfer_systemCall (t :=
-      ⟨s.ctx.env, s.call.state, s17, s.rsp, s.fd, s.buf, s.len, s.call.number⟩)
-      { num01 := s.htf.elim (fun h => Or.inl h.1) fun h => Or.inr h.1
-        syscalls := s.ctx.syscalls
-        readWritable := s.hw0
-        writeReadable := s.hr1
-        apart := s.hap
+      ⟨s.data.ctx.env, s.data.call.state, s17, s.data.rsp, s.data.fd, s.data.buf, s.data.len,
+        s.data.call.number⟩)
+      { num01 := s.ready.fnMatches.elim (fun h => Or.inl h.1) fun h => Or.inr h.1
+        syscalls := s.data.ctx.syscalls
+        readWritable := s.ready.readWritable
+        writeReadable := s.ready.writeReadable
+        apart := s.ready.bufApart
         worldEq := c17.world.trans ha.world
         kept := hk17 }
-  have hwc2' : res.called.mem.writable (s.rsp - 32).toNat 4 = true := by
-    have h32 : (s.rsp - 32).toNat = s.rsp.toNat - 32 := sub_toNat s.rsp 32 (by omega)
+  have hwc2' : res.called.mem.writable (s.data.rsp - 32).toNat 4 = true := by
+    have h32 : (s.data.rsp - 32).toNat = s.data.rsp.toNat - 32 := sub_toNat s.data.rsp 32 (by omega)
     rw [h32, (access_of_regions sys.regions _ _).2]
-    exact hk17.writable (writable_sub s.hw (by omega) (by omega))
+    exact hk17.writable (writable_sub s.ready.stackWritable (by omega) (by omega))
   obtain ⟨hst, hk2⟩ := transfer_io_eval_k32 ⟨ha, c17, sys, hwc2'⟩
   exact
     ⟨⟨s17, res.called,
-        res.called.stored 4 (s.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result),
-        callS (res.called.stored 4 (s.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result)) 1
-          (s.rsp - 72) (s.ctx.pcAddr 17) (s.rsp - 80).toNat,
+        res.called.stored 4 (s.data.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result),
+        callS
+          (res.called.stored 4 (s.data.rsp - 32).toNat (BitVec.ofNat 64 res.event.answer.result)) 1
+          (s.data.rsp - 72) (s.data.ctx.pcAddr 17) (s.data.rsp - 80).toNat,
         res.outcome, res.event, c17, hrs17, hk17, sys, hwc2', hst, rfl, rfl, hk2⟩⟩
 
-/-- Definedness outside `[rsp - 72, rsp - 40)` holds in `step.s18` when every entry byte is
+/-- Definedness outside `[rsp - 72, rsp - 40)` holds in `st.s18` when every entry byte is
 defined. -/
 private theorem transfer_io_undef {s : TransferSetup} {m16 : MachState}
     (ha : TransferArgsReady s m16) (st : TransferIoStep s m16)
-    (hdef : ∀ a, s.call.state.undef a = false) :
-    ∀ x, x < s.rsp.toNat - 72 ∨ s.rsp.toNat - 40 ≤ x → st.s18.undef x = false := by
-  have hmin := s.hmin
-  have h80 : (s.rsp - 80).toNat = s.rsp.toNat - 80 := sub_toNat s.rsp 80 (by omega)
+    (hdef : ∀ a, s.data.call.state.undef a = false) :
+    ∀ x, x < s.data.rsp.toNat - 72 ∨ s.data.rsp.toNat - 40 ≤ x → st.s18.undef x = false := by
+  have hmin := s.ready.minAddr
+  have h80 : (s.data.rsp - 80).toNat = s.data.rsp.toNat - 80 := sub_toNat s.data.rsp 80 (by omega)
   have hcalledDef :
-    ∀ y, y < s.rsp.toNat - 72 ∨ s.rsp.toNat - 40 ≤ y → st.called.undef y = false := by
+    ∀ y, y < s.data.rsp.toNat - 72 ∨ s.data.rsp.toNat - 40 ≤ y → st.called.undef y = false := by
     intro y hy
-    by_cases hb : s.buf.toNat ≤ y ∧ y < s.buf.toNat + s.len.toNat
-    · have hxOut : y < s.rsp.toNat - 128 ∨ s.rsp.toNat ≤ y := by
-        rcases s.hap with hz | hlo | hhi <;> omega
+    by_cases hb : s.data.buf.toNat ≤ y ∧ y < s.data.buf.toNat + s.data.len.toNat
+    · have hxOut : y < s.data.rsp.toNat - 128 ∨ s.data.rsp.toNat ≤ y := by
+        rcases s.ready.bufApart with hz | hlo | hhi <;> omega
       rw [st.sys.keptTgt.undef y hxOut]
       simp only [tTgt]
       split <;>
         first
         | simp
         | exact hdef y
-    · exact (st.sys.outsideBuf y hb).2.trans (st.c17.undefPres y (ha.undefPres y hy (hdef y)))
+    · exact (st.sys.outsideBuf y hb).2.trans (st.thunkCall.undefPres y (ha.undefPres y hy (hdef y)))
   intro x hx
   rw [st.s18Eq, st.countedEq]
   exact
     callS_undef (s :=
-      st.called.stored 4 (s.rsp - 32).toNat (BitVec.ofNat 64 st.event.answer.result)) (rx := 1)
-      (rs := s.rsp - 72) (rp := s.ctx.pcAddr 17) (sh := (s.rsp - 80).toNat)
+      st.called.stored 4 (s.data.rsp - 32).toNat (BitVec.ofNat 64 st.event.answer.result)) (rx := 1)
+      (rs := s.data.rsp - 72) (rp := s.data.ctx.pcAddr 17) (sh := (s.data.rsp - 80).toNat)
       ⟨by
         rw [h80]
         omega, by
@@ -2648,36 +2740,36 @@ This is proof-only evidence. -/
 private structure TransferIoKept (s : TransferSetup) {m16 : MachState} (st : TransferIoStep s m16) :
     Prop where
   /-- storing the count only modifies `[rsp - 128, rsp - 24)` -/
-  hkC : Kept st.called st.counted (s.rsp.toNat - 128) (s.rsp.toNat - 24)
+  keptCount : Kept st.called st.counted (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 24)
   /-- returning from kernel32 only modifies `[rsp - 128, rsp - 40)` -/
-  hk40 : Kept st.counted st.s18 (s.rsp.toNat - 128) (s.rsp.toNat - 40)
+  keptCall : Kept st.counted st.s18 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 40)
   /-- memory kept across `systemCall` and count store -/
-  hmk18 : SelTarget.MemKept st.s17.mem st.s18.mem
+  memKept : SelTarget.MemKept st.s17.mem st.s18.mem
   /-- the 32-bit byte count reads back from `rsp - 32` -/
   loadCount :
-    st.s18.loadAt 4 (s.rsp.toNat - 32) =
+    st.s18.loadAt 4 (s.data.rsp.toNat - 32) =
       some (some (BitVec.ofNat 64 (st.event.answer.result % 2 ^ 32)))
 
 /-- `TransferIoStep` establishes memory preservation and byte-count readback. -/
 private theorem transfer_io_kept {s : TransferSetup} {m16 : MachState} (st : TransferIoStep s m16) :
     TransferIoKept s st := by
-  have hmin := s.hmin
-  have h80 : (s.rsp - 80).toNat = s.rsp.toNat - 80 := sub_toNat s.rsp 80 (by omega)
-  have h32 : (s.rsp - 32).toNat = s.rsp.toNat - 32 := sub_toNat s.rsp 32 (by omega)
-  have hkC : Kept st.called st.counted (s.rsp.toNat - 128) (s.rsp.toNat - 24) := by
+  have hmin := s.ready.minAddr
+  have h80 : (s.data.rsp - 80).toNat = s.data.rsp.toNat - 80 := sub_toNat s.data.rsp 80 (by omega)
+  have h32 : (s.data.rsp - 32).toNat = s.data.rsp.toNat - 32 := sub_toNat s.data.rsp 32 (by omega)
+  have hkC : Kept st.called st.counted (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 24) := by
     rw [st.countedEq]
     exact
-      Kept.of_stored ⟨rfl, rfl⟩
-        ⟨by
+      Kept.of_stored
+        ⟨rfl, rfl, by
           rw [h32]
           omega, by
           rw [h32]
           omega⟩
-  have hk40 : Kept st.counted st.s18 (s.rsp.toNat - 128) (s.rsp.toNat - 40) := by
+  have hk40 : Kept st.counted st.s18 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 40) := by
     rw [st.s18Eq]
     exact
-      Kept.of_callS (s := st.counted) (rx := 1) (rs := s.rsp - 72) (rp := s.ctx.pcAddr 17) (sh :=
-        (s.rsp - 80).toNat) (lo := s.rsp.toNat - 128) (hi := s.rsp.toNat - 40)
+      Kept.of_callS (s := st.counted) (rx := 1) (rs := s.data.rsp - 72) (rp := s.data.ctx.pcAddr 17)
+        (sh := (s.data.rsp - 80).toNat) (lo := s.data.rsp.toNat - 128) (hi := s.data.rsp.toNat - 40)
         (by
           rw [h80]
           omega)
@@ -2686,54 +2778,57 @@ private theorem transfer_io_kept {s : TransferSetup} {m16 : MachState} (st : Tra
           omega)
   have hmk18 : SelTarget.MemKept st.s17.mem st.s18.mem := by
     rw [st.s18Eq]
-    exact (memKept_of_sys st.sys.sysEq).trans (MemKept.of_storeAt st.hst).1
+    exact (memKept_of_sys st.sys.sysEq).trans (MemKept.of_storeAt st.countStored).1
   refine ⟨hkC, hk40, hmk18, (hk40.loadAt_apart (Or.inr (by omega))).trans ?_⟩
   rw [st.countedEq, ← h32]
   simpa [BitVec.toNat_ofNat, Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)] using
-    loadAt_stored_same4 st.called (BitVec.ofNat 64 st.event.answer.result) st.hwc2'
+    loadAt_stored_same4 st.called (BitVec.ofNat 64 st.event.answer.result) st.countSlotWritable
 
 /-- `call ReadFile` or `call WriteFile` from `m16` produces `TransferIoDone`. -/
 private theorem transfer_ioCall (s : TransferSetup) {m16 : MachState}
     (ha : TransferArgsReady s m16) :
     ∃ res : TransferIoOut, TransferIoDone s m16 res.final res.outcome res.event := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨st⟩ := transfer_io_kernel32 s ha
   have kp := transfer_io_kept st
-  have hk24 : Kept st.counted st.s18 (s.rsp.toNat - 128) (s.rsp.toNat - 24) :=
-    kp.hk40.widenHi (by omega)
-  have hrsp18 : st.s18.regs .rsp = some (s.rsp - 72) := by simp [st.s18Eq, callS, setReg]
+  have hk24 : Kept st.counted st.s18 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 24) :=
+    kp.keptCall.widenHi (by omega)
+  have hrsp18 : st.s18.regs .rsp = some (s.data.rsp - 72) := by simp [st.s18Eq, callS, setReg]
   obtain ⟨hrun19, hsp19⟩ :=
     ha.trace.step2_sp
-      ⟨st.c17.stepCall, st.c17.stepKernel.trans st.hk2, spIn_sub 80 hmin (by decide) st.hrs17,
-        spIn_sub 72 hmin (by decide) hrsp18⟩
+      ⟨st.thunkCall.stepCall, st.thunkCall.stepKernel.trans st.k32Stepped,
+        spIn_sub 80 hmin (by decide) st.rspEq, spIn_sub 72 hmin (by decide) hrsp18⟩
   have hsysTgt :
-    Kept (tTgt s.call.state st.outcome.mem s.call.number s.buf s.len) st.called (s.rsp.toNat - 128)
-      s.rsp.toNat :=
+    Kept (tTgt s.data.call.state st.outcome.mem s.data.call.number s.data.buf s.data.len) st.called
+      (s.data.rsp.toNat - 128) s.data.rsp.toNat :=
     st.sys.keptTgt
-  have hfk := hsysTgt.trans ((kp.hkC.trans hk24).widenHi (by omega))
-  let ioSite : IoLoadConSite := ⟨s.rsp, s.buf, s.len, st.called, st.counted, st.s18, st.s17⟩
-  have hioRsp : ioSite.rsp.toNat = s.rsp.toNat := rfl
-  have ioCon : IoLoadConReady ioSite := ⟨s.hap, kp.hmk18.regions, kp.hkC, hk24, st.sys.outsideBuf⟩
-  have hc17k : Kept m16 st.s17 (s.rsp.toNat - 128) (s.rsp.toNat - 72) := st.c17.kept
-  have hk16 := hc17k.widenHi (by omega : s.rsp.toNat - 72 ≤ s.rsp.toNat - 24)
+  have hfk := hsysTgt.trans ((kp.keptCount.trans hk24).widenHi (by omega))
+  let ioSite : IoLoadConSite :=
+    ⟨s.data.rsp, s.data.buf, s.data.len, st.called, st.counted, st.s18, st.s17⟩
+  have hioRsp : ioSite.rsp.toNat = s.data.rsp.toNat := rfl
+  have ioCon : IoLoadConReady ioSite :=
+    ⟨s.ready.bufApart, kp.memKept.regions, kp.keptCount, hk24, st.sys.outsideBuf⟩
+  have hc17k : Kept m16 st.s17 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 72) := st.thunkCall.kept
+  have hk16 := hc17k.widenHi (by omega : s.data.rsp.toNat - 72 ≤ s.data.rsp.toNat - 24)
   exact
     ⟨⟨st.s18, st.outcome, st.event⟩,
       ⟨hrun19, by
         rw [st.s18Eq, st.countedEq]
-        exact st.sys.exitNone, codePlaced_of_kept st.c17.placed kp.hmk18, by simp [st.s18Eq, callS],
-        hsp19⟩,
-      by simpa [s.hfd] using st.sys.perform, st.sys.worldOut, by
+        exact st.sys.exitNone, codePlaced_of_kept st.thunkCall.placed kp.memKept, by
+        simp [st.s18Eq, callS], hsp19⟩,
+      by simpa [s.ready.fdEq] using st.sys.perform, st.sys.worldOut, by
       rw [st.s18Eq, st.countedEq]
-      exact st.sys.worldCalled, st.sys.evName, kp.hmk18.regions.trans hc17k.regions, fun a ha' =>
+      exact st.sys.worldCalled, st.sys.evName, kp.memKept.regions.trans hc17k.regions, fun a ha' =>
       ⟨hfk.bytes a ha', hfk.undef a ha'⟩, kp.loadCount, hrsp18, fun r h1 h2 h3 => by
       rw [st.s18Eq, st.countedEq]
       exact
-        (callS_regs_ne ⟨h1, h2, h3⟩).trans ((st.sys.otherRegs r h2).trans (st.c17.otherRegs r h3)),
+        (callS_regs_ne ⟨h1, h2, h3⟩).trans
+          ((st.sys.otherRegs r h2).trans (st.thunkCall.otherRegs r h3)),
       by
       rw [st.s18Eq, st.countedEq]
       exact st.sys.exitNone, fun x hx hdef => transfer_io_undef ha st hdef x hx, fun hlo hhi hb =>
       transfer_ioLoadCon ioCon ⟨hk16, ⟨hlo, by omega, by omega⟩, hb⟩, fun hb =>
-      transfer_ioLoadCon ioCon ⟨st.hk17, ⟨by omega, Nat.le_refl _, by omega⟩, hb⟩⟩
+      transfer_ioLoadCon ioCon ⟨st.kept, ⟨by omega, Nat.le_refl _, by omega⟩, hb⟩⟩
 
 /-- Preconditions for popping `r12`, `rbx`, `rbp` and executing `ret`. This is proof-only
 evidence. -/
@@ -2742,15 +2837,15 @@ private structure PopSavedRetReady (ctx : RunCtx) (rsp r120 rbx0 rbp0 ra : BitVe
   /-- trace at instruction 23 after 25 steps -/
   trace : Trace ⟨ctx, rsp, 23, 25, m25⟩
   /-- instruction 23 is `add rsp, 48` -/
-  hi23 : ctx.instrs[23]? = some (.aluRI .add .rsp 48)
+  addRspAt : ctx.instrs[23]? = some (.aluRI .add .rsp 48)
   /-- instruction 24 is `pop r12` -/
-  hi24 : ctx.instrs[24]? = some (.pop .r12)
+  popR12At : ctx.instrs[24]? = some (.pop .r12)
   /-- instruction 25 is `pop rbx` -/
-  hi25 : ctx.instrs[25]? = some (.pop .rbx)
+  popRbxAt : ctx.instrs[25]? = some (.pop .rbx)
   /-- instruction 26 is `pop rbp` -/
-  hi26 : ctx.instrs[26]? = some (.pop .rbp)
+  popRbpAt : ctx.instrs[26]? = some (.pop .rbp)
   /-- instruction 27 is `ret` -/
-  hi27 : ctx.instrs[27]? = some .ret
+  retAt : ctx.instrs[27]? = some .ret
   /-- `rsp` holds `rsp - 72` -/
   rspHeld : m25.regs .rsp = some (rsp - 72)
   /-- `rsp` has at least 128 bytes below it -/
@@ -2805,25 +2900,25 @@ private theorem Trace.pop_saved_ret {ctx : RunCtx} {rsp r120 rbx0 rbp0 ra : BitV
   have hretR : rsp - BitVec.ofNat 64 (8 - 8) = rsp := BitVec.sub_zero rsp
   have tr26 : Trace ⟨ctx, rsp, 24, 26, _⟩ :=
     ready.trace.aluRI_rsp (nextR := rsp - 24)
-      ⟨ready.hi23, ready.rspHeld, congrArg some (bv_sub_add rsp 72 48 (by omega) (by omega)), by
+      ⟨ready.addRspAt, ready.rspHeld, congrArg some (bv_sub_add rsp 72 48 (by omega) (by omega)), by
         dsimp only
         rw [h24]
         exact ⟨by omega, by omega⟩⟩
   have tr27 : Trace ⟨ctx, rsp, 25, 27, _⟩ :=
     tr26.pop (d := .r12) (k := 24)
-      ⟨ready.hi24, by simp [setReg], hmin, ⟨by decide, by decide⟩,
+      ⟨ready.popR12At, by simp [setReg], hmin, ⟨by decide, by decide⟩,
         loadAt_eq_of rfl rfl ready.loadR12, by decide⟩
   have tr28 : Trace ⟨ctx, rsp, 26, 28, _⟩ :=
     tr27.pop (d := .rbx) (k := 16)
-      ⟨ready.hi25, by simp [setRegOpt, setReg], hmin, ⟨by decide, by decide⟩,
+      ⟨ready.popRbxAt, by simp [setRegOpt, setReg], hmin, ⟨by decide, by decide⟩,
         loadAt_eq_of rfl rfl ready.loadRbx, by decide⟩
   have tr29 : Trace ⟨ctx, rsp, 27, 29, _⟩ :=
     tr28.pop (d := .rbp) (k := 8)
-      ⟨ready.hi26, by simp [setRegOpt, setReg], hmin, ⟨by decide, by decide⟩,
+      ⟨ready.popRbpAt, by simp [setRegOpt, setReg], hmin, ⟨by decide, by decide⟩,
         loadAt_eq_of rfl rfl ready.loadRbp, by decide⟩
   obtain ⟨hrun, hsp⟩ :=
     tr29.ret (r := rsp)
-      ⟨ready.hi27, by simp [setRegOpt, setReg, hretR], loadAt_eq_of rfl rfl ready.loadRet, by
+      ⟨ready.retAt, by simp [setRegOpt, setReg, hretR], loadAt_eq_of rfl rfl ready.loadRet, by
         dsimp only
         rw [BitVec.toNat_add, show (8 : BitVec 64).toNat = 8 from rfl, Nat.mod_eq_of_lt hmax]
         exact ⟨by omega, by omega⟩⟩
@@ -2837,25 +2932,25 @@ popping the saved registers and return address. This is proof-only evidence. -/
 private structure TransferEpilogueStep (s : TransferSetup) (m16 s18 final : MachState)
     (ev : Event) : Prop where
   /-- 30 Windows steps reach `final` -/
-  run : s.ctx.run 30 s.ctx.base = some final
-  /-- every intermediate state keeps `rsp` inside `SpWin s.rsp` -/
-  spIn : ∀ k mid, k ≤ 30 → s.ctx.run k s.ctx.base = some mid → SpWin s.rsp mid
+  run : s.data.ctx.run 30 s.data.ctx.base = some final
+  /-- every intermediate state keeps `rsp` inside `SpWin s.data.rsp` -/
+  spIn : ∀ k mid, k ≤ 30 → s.data.ctx.run k s.data.ctx.base = some mid → SpWin s.data.rsp mid
   /-- memory outside `[rsp - 128, rsp - 40)` agrees with `s18` -/
-  kept : Kept s18 final (s.rsp.toNat - 128) (s.rsp.toNat - 40)
+  kept : Kept s18 final (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 40)
   /-- world state matches `s18` -/
   world : final.world = s18.world
   /-- exit status matches `s18` -/
   exitStatus : final.exitStatus = s18.exitStatus
-  /-- `rip` jumps to `s.ra` -/
-  rip : final.rip = s.ra
-  /-- `rsp` advances to `s.rsp + 8` -/
-  rspEq : final.regs .rsp = some (s.rsp + 8)
+  /-- `rip` jumps to `s.data.retAddr` -/
+  rip : final.rip = s.data.retAddr
+  /-- `rsp` advances to `s.data.rsp + 8` -/
+  rspEq : final.regs .rsp = some (s.data.rsp + 8)
   /-- `rax` holds the low 32 bits of `ev.answer.result` -/
   raxEq : final.regs .rax = some (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32))
   /-- callee-saved registers and `rbp` regain their entry values -/
-  calleeKept : ∀ reg ∈ Reg.rbp :: calleeSaved, final.regs reg = s.call.state.regs reg
+  calleeKept : ∀ reg ∈ Reg.rbp :: calleeSaved, final.regs reg = s.data.call.state.regs reg
   /-- bytes in the scrubbed shadow space `[rsp - 72, rsp - 40)` are defined -/
-  undefRange : ∀ x, s.rsp.toNat - 72 ≤ x ∧ x < s.rsp.toNat - 40 → final.undef x = false
+  undefRange : ∀ x, s.data.rsp.toNat - 72 ≤ x ∧ x < s.data.rsp.toNat - 40 → final.undef x = false
   /-- bytes defined in `s18` stay defined in `final` -/
   undefPres : ∀ x, s18.undef x = false → final.undef x = false
 
@@ -2864,38 +2959,42 @@ proof-only evidence. -/
 private structure EpilogueCalleeEvidence (s : TransferSetup) (m16 s18 m25 final : MachState)
     (out : CallOutcome 64) (ev : Event) : Prop where
   /-- argument setup output -/
-  ha : TransferArgsReady s m16
+  argsReady : TransferArgsReady s m16
   /-- kernel32 I/O call output -/
-  hd : TransferIoDone s m16 s18 out ev
+  ioDone : TransferIoDone s m16 s18 out ev
   /-- shadow-space scrubbing output -/
-  z25 :
-    ZeroSlotsOut s.ctx s.rsp 19 21 72 4
-      (nx s.ctx 18
-        ((nx s.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg .rcx
-          0#64))
+  scrubbed :
+    ZeroSlotsOut s.data.ctx s.data.rsp 19 21 72 4
+      (nx s.data.ctx 18
+        ((nx s.data.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg
+          .rcx 0#64))
       m25
   /-- pop-and-return output -/
-  pf : PopSavedRetOut s.ctx s.rsp s.r120 s.rbx0 s.rbp0 s.ra m25 final
+  popRet :
+    PopSavedRetOut s.data.ctx s.data.rsp s.data.r120 s.data.rbx0 s.data.rbp0 s.data.retAddr m25
+      final
 
 /-- Callee-saved registers and `rbp` regain their entry values after the epilogue pops. -/
 private theorem transfer_epilogue_callee {s : TransferSetup} {m16 s18 m25 final : MachState}
     {out : CallOutcome 64} {ev : Event} (e : EpilogueCalleeEvidence s m16 s18 m25 final out ev) :
-    ∀ reg ∈ Reg.rbp :: calleeSaved, final.regs reg = s.call.state.regs reg := by
+    ∀ reg ∈ Reg.rbp :: calleeSaved, final.regs reg = s.data.call.state.regs reg := by
   intro reg hreg
   rcases
     (by
       revert reg hreg
       decide : reg = .rbp ∨ reg = .rbx ∨ reg = .r12 ∨ (reg = .r13 ∨ reg = .r14 ∨ reg = .r15)) with
     rfl | rfl | rfl | (rfl | rfl | rfl)
-  · rw [e.pf.rbpEq, s.hrbp0]
-  · rw [e.pf.rbxEq, s.hrbx0]
-  · rw [e.pf.r12Eq, s.hr120]
+  · rw [e.popRet.rbpEq, s.ready.rbpEq]
+  · rw [e.popRet.rbxEq, s.ready.rbxEq]
+  · rw [e.popRet.r12Eq, s.ready.r12Eq]
   all_goals
-    rw [e.pf.otherRegs _ (by decide) (by decide) (by decide) (by decide),
-      e.z25.otherRegs _ (by decide)]
+    rw [e.popRet.otherRegs _ (by decide) (by decide) (by decide) (by decide),
+      e.scrubbed.otherRegs _ (by decide)]
     simp only [setReg]
-    rw [e.hd.otherRegs _ (by decide) (by decide) (by decide)]
-    exact e.ha.otherRegs _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    rw [e.ioDone.otherRegs _ (by decide) (by decide) (by decide)]
+    exact
+      e.argsReady.otherRegs _ (by decide) (by decide) (by decide) (by decide) (by decide)
+        (by decide)
 
 /-- Instructions 17 through 22 load the byte count into `rax`, zero `rcx`, and scrub the 32-byte
 Win64 shadow space. -/
@@ -2903,29 +3002,29 @@ private theorem transfer_epilogue_scrub (s : TransferSetup) {m16 s18 : MachState
     {out : CallOutcome 64} {ev : Event} (ha : TransferArgsReady s m16)
     (hd : TransferIoDone s m16 s18 out ev) :
     ∃ m25,
-      ZeroSlotsOut s.ctx s.rsp 19 21 72 4
-        (nx s.ctx 18
-          ((nx s.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg .rcx
-            0#64))
+      ZeroSlotsOut s.data.ctx s.data.rsp 19 21 72 4
+        (nx s.data.ctx 18
+          ((nx s.data.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg
+            .rcx 0#64))
         m25 := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   have tr20 :
     Trace
-      ⟨s.ctx, s.rsp, 18, 20,
-        nx s.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))⟩ :=
+      ⟨s.data.ctx, s.data.rsp, 18, 20,
+        nx s.data.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))⟩ :=
     hd.trace.load32_rsp_sub (d := .rax) (k := 72) (disp := 40)
-      ⟨s.hi 17 rfl,
+      ⟨s.instrAt 17 rfl,
         ⟨hd.rspEq, by
           dsimp only
           omega, by decide⟩,
         hd.loadCount, by decide⟩
   have tr21 :
     Trace
-      ⟨s.ctx, s.rsp, 19, 21,
-        nx s.ctx 18
-          ((nx s.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg .rcx
-            0#64)⟩ :=
-    tr20.reg (d := .rcx) ⟨s.hi 18 rfl, rfl, rfl, by decide⟩
+      ⟨s.data.ctx, s.data.rsp, 19, 21,
+        nx s.data.ctx 18
+          ((nx s.data.ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)))).setReg
+            .rcx 0#64)⟩ :=
+    tr20.reg (d := .rcx) ⟨s.instrAt 18 rfl, rfl, rfl, by decide⟩
   exact
     Trace.zeroSlots_rsp_sub (k := 72) (n := 4)
       { trace := tr21
@@ -2934,7 +3033,7 @@ private theorem transfer_epilogue_scrub (s : TransferSetup) {m16 s18 : MachState
         nLe := Nat.le_refl _
         instrsAt := fun i hi => by
           have hcases : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
-          rcases hcases with rfl | rfl | rfl | rfl <;> exact s.hi _ rfl
+          rcases hcases with rfl | rfl | rfl | rfl <;> exact s.instrAt _ rfl
         rspHeld := by
           simp [setReg]
           exact hd.rspEq
@@ -2942,33 +3041,33 @@ private theorem transfer_epilogue_scrub (s : TransferSetup) {m16 s18 : MachState
         writable := fun i hi => by
           dsimp only [nx, setReg]
           rw [(access_of_regions (hd.memRegions.trans ha.kept.regions) _ _).2]
-          exact writable_sub s.hw (by omega) (by omega) }
+          exact writable_sub s.ready.stackWritable (by omega) (by omega) }
 
 /-- The epilogue instructions load the byte count, scrub the 32-byte shadow space, restore saved
 registers, and return. -/
 private theorem transfer_epilogue_step (s : TransferSetup) {m16 s18 : MachState}
     {out : CallOutcome 64} {ev : Event} (ha : TransferArgsReady s m16)
     (hd : TransferIoDone s m16 s18 out ev) : ∃ final, TransferEpilogueStep s m16 s18 final ev := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   obtain ⟨m25, z25⟩ := transfer_epilogue_scrub s ha hd
-  have hk25 : Kept s18 m25 (s.rsp.toNat - 128) (s.rsp.toNat - 40) :=
+  have hk25 : Kept s18 m25 (s.data.rsp.toNat - 128) (s.data.rsp.toNat - 40) :=
     ⟨z25.kept.regions, z25.kept.bytes, z25.kept.undef⟩
   obtain ⟨final, pf⟩ :=
     Trace.pop_saved_ret
       { trace := z25.trace
-        hi23 := s.hi 23 rfl, hi24 := s.hi 24 rfl, hi25 := s.hi 25 rfl
-        hi26 := s.hi 26 rfl, hi27 := s.hi 27 rfl
-        rspHeld := z25.rspEq, minAddr := hmin, maxAddr := s.hmax
+        addRspAt := s.instrAt 23 rfl, popR12At := s.instrAt 24 rfl, popRbxAt := s.instrAt 25 rfl
+        popRbpAt := s.instrAt 26 rfl, retAt := s.instrAt 27 rfl
+        rspHeld := z25.rspEq, minAddr := hmin, maxAddr := s.ready.maxAddr
         loadR12 :=
           (hk25.loadAt_apart (Or.inr (by omega))).trans
-            (hd.loadSaved (a := s.rsp.toNat - 24) (by omega) (by omega) ha.savedR12)
+            (hd.loadSaved (a := s.data.rsp.toNat - 24) (by omega) (by omega) ha.savedR12)
         loadRbx :=
           (hk25.loadAt_apart (Or.inr (by omega))).trans
-            (hd.loadSaved (a := s.rsp.toNat - 16) (by omega) (by omega) ha.savedRbx)
+            (hd.loadSaved (a := s.data.rsp.toNat - 16) (by omega) (by omega) ha.savedRbx)
         loadRbp :=
           (hk25.loadAt_apart (Or.inr (by omega))).trans
-            (hd.loadSaved (a := s.rsp.toNat - 8) (by omega) (by omega) ha.savedRbp)
-        loadRet := (hk25.loadAt_apart (Or.inr (by omega))).trans (hd.loadRet s.hlRet) }
+            (hd.loadSaved (a := s.data.rsp.toNat - 8) (by omega) (by omega) ha.savedRbp)
+        loadRet := (hk25.loadAt_apart (Or.inr (by omega))).trans (hd.loadRet s.ready.retLoaded) }
   exact
     ⟨final, pf.run, pf.spIn,
       ⟨by
@@ -2988,75 +3087,88 @@ private theorem transfer_epilogue_step (s : TransferSetup) {m16 s18 : MachState}
 private theorem transfer_epilogue (s : TransferSetup) {m16 s18 : MachState} {out : CallOutcome 64}
     {ev : Event} (ha : TransferArgsReady s m16) (hd : TransferIoDone s m16 s18 out ev) :
     ∃ res : RuntimeCall.RealisedOut,
-      windowsRun (withC s.call.env s.cEntries) s.call.loaded res.steps s.call.state =
+      windowsRun (withC s.data.call.env s.data.cEntries) s.data.call.loaded res.steps
+            s.data.call.state =
           some res.final ∧
         RuntimeCall.Realised
-          ⟨s.call.number, withC s.call.env s.cEntries, s.call.loaded, s.call.placement,
-            s.call.state⟩
+          ⟨s.data.call.number, withC s.data.call.env s.data.cEntries, s.data.call.loaded,
+            s.data.call.placement, s.data.call.state⟩
           res.steps res.final res.outcome res.event := by
-  have hmin := s.hmin
+  have hmin := s.ready.minAddr
   have hne60 := s.ne60
   obtain ⟨final, ep⟩ := transfer_epilogue_step s ha hd
   have hrunT :
-    windowsRun (withC s.call.env s.cEntries) s.call.loaded 30 s.call.state = some final := by
+    windowsRun (withC s.data.call.env s.data.cEntries) s.data.call.loaded 30 s.data.call.state =
+      some final := by
     have h := ep.run
-    change windowsRun s.ctx.env s.ctx.loaded 30 s.ctx.base = some final at h
-    rw [s.henv, s.hloaded, s.hbase] at h
+    change windowsRun s.data.ctx.env s.data.ctx.loaded 30 s.data.ctx.base = some final at h
+    rw [s.ready.envEq, s.ready.loadedEq, s.ready.baseEq] at h
     exact h
   have hspT' :
     ∀ k mid,
       k ≤ 30 →
-        windowsRun (withC s.call.env s.cEntries) s.call.loaded k s.call.state = some mid →
-        SpWin s.rsp mid :=
-    fun k mid hk hr' => ep.spIn k mid hk (by rwa [← s.henv, ← s.hloaded, ← s.hbase] at hr')
-  have hrG : ((s.call.state.regs .rsp).getD 0).toNat = s.rsp.toNat := by simp [s.hr]
-  have hfk25 := ep.kept.widenHi (by omega : s.rsp.toNat - 40 ≤ s.rsp.toNat)
+        windowsRun (withC s.data.call.env s.data.cEntries) s.data.call.loaded k s.data.call.state =
+          some mid →
+        SpWin s.data.rsp mid :=
+    fun k mid hk hr' =>
+    ep.spIn k mid hk (by rwa [← s.ready.envEq, ← s.ready.loadedEq, ← s.ready.baseEq] at hr')
+  have hrG : ((s.data.call.state.regs .rsp).getD 0).toNat = s.data.rsp.toNat := by
+    simp [s.ready.rspEq]
+  have hfk25 := ep.kept.widenHi (by omega : s.data.rsp.toNat - 40 ≤ s.data.rsp.toNat)
   have hperf' :
-    SyscallSpec.linux.perform (withC s.call.env s.cEntries).oracle s.call.state.world
-        s.call.state.mem
-        (BitVec.ofNat 64 s.call.number ::
-          if s.call.number = 60 then [(s.call.state.regs .rdi).getD 0]
+    SyscallSpec.linux.perform (withC s.data.call.env s.data.cEntries).oracle s.data.call.state.world
+        s.data.call.state.mem
+        (BitVec.ofNat 64 s.data.call.number ::
+          if s.data.call.number = 60 then [(s.data.call.state.regs .rdi).getD 0]
           else
-            [(s.call.state.regs .rdi).getD 0, (s.call.state.regs .rsi).getD 0,
-              (s.call.state.regs .rdx).getD 0]) =
+            [(s.data.call.state.regs .rdi).getD 0, (s.data.call.state.regs .rsi).getD 0,
+              (s.data.call.state.regs .rdx).getD 0]) =
       some out := by
-    rw [← s.henv]
-    simpa [hne60, s.hbuf, s.hlen] using hd.perf
+    rw [← s.ready.envEq]
+    simpa [hne60, s.ready.bufEq, s.ready.lenEq] using hd.perf
   refine
     ⟨⟨30, final, out, ev⟩, hrunT, Nat.le_refl _, fun k m hk hr' => by
       rw [hrG]
-      exact hspT' k m hk hr', hperf', ⟨hd.worldOut, ep.world.trans hd.worldEv, hd.evName⟩,
+      exact hspT' k m hk hr', hperf', hd.worldOut, ep.world.trans hd.worldEv, hd.evName,
       ep.kept.regions.trans (hd.memRegions.trans ha.kept.regions), fun a ha' => by
       rw [hrG] at ha'
       exact (hfk25.bytes a ha').trans (hd.keptAll a ha').1, fun a ha' => by
       rw [hrG] at ha'
-      exact (hfk25.undef a ha').trans ((hd.keptAll a ha').2.trans (by simp [tTgt, s.hbuf, s.hlen])),
+      exact
+        (hfk25.undef a ha').trans
+          ((hd.keptAll a ha').2.trans (by simp [tTgt, s.ready.bufEq, s.ready.lenEq])),
       fun _ hdef a => by
-      by_cases hrng : s.rsp.toNat - 72 ≤ a ∧ a < s.rsp.toNat - 40
+      by_cases hrng : s.data.rsp.toNat - 72 ≤ a ∧ a < s.data.rsp.toNat - 40
       · exact ep.undefRange a hrng
       · exact ep.undefPres a (hd.undefOutside a (by omega) hdef), ?_⟩
   simp only [hne60, ↓reduceIte]
   exact
     ⟨ep.exitStatus.trans hd.exitNone, by
       rw [hrG, ep.rip]
-      exact s.hlRet, by simp [s.hr, ep.rspEq], fun hsmall => by
+      exact s.ready.retLoaded, by simp [s.ready.rspEq, ep.rspEq], fun hsmall => by
       rw [ep.raxEq]
       simp [Nat.mod_eq_of_lt hsmall], ep.calleeKept⟩
+
+/-- A runtime code witness for `read` or `write` has instructions equal to `transferInstrs tf`. -/
+private theorem transfer_code_instrs {call : RuntimeCall} {cw : RuntimeCall.CodeWitness}
+    {tf : String} (code : call.CodeReady cw)
+    (htf : (call.number = 0 ∧ tf = "ReadFile") ∨ (call.number = 1 ∧ tf = "WriteFile")) :
+    cw.instrs = transferInstrs tf := by
+  rcases runtimeFns_spec code.service code.runtimeFn with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨h60, _⟩ <;>
+    rcases htf with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+    first
+    | exact h
+    | omega
 
 /-- A runtime entry satisfying `RuntimeRealiseReq` for `ReadFile` or `WriteFile` yields
 `TransferSetup`. -/
 private theorem transfer_setup_of {call : RuntimeCall} {cEntries : List CEntry} {tf : String}
     (req : RuntimeRealiseReq call cEntries)
     (htf : (call.number = 0 ∧ tf = "ReadFile") ∨ (call.number = 1 ∧ tf = "WriteFile")) :
-    Nonempty { s : TransferSetup // s.call = call ∧ s.cEntries = cEntries } := by
+    Nonempty { s : TransferSetup // s.data.call = call ∧ s.data.cEntries = cEntries } := by
   have hne60 : call.number ≠ 60 := by rcases htf with ⟨h0, _⟩ | ⟨h1, _⟩ <;> omega
   obtain ⟨cw, code⟩ := req.entered.code
-  have hinstrs : cw.instrs = transferInstrs tf := by
-    rcases runtimeFns_spec code.service code.runtimeFn with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨h60, _⟩ <;>
-      rcases htf with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-      first
-      | exact h
-      | omega
+  have hinstrs := transfer_code_instrs code htf
   obtain ⟨rsp, ra, stk⟩ := req.entered.stack
   obtain ⟨tw, targs⟩ := req.entered.args.transfer hne60
   have hap :
@@ -3081,25 +3193,35 @@ private theorem transfer_setup_of {call : RuntimeCall} {cEntries : List CEntry} 
     have hlt := req.entered.handles.lt64 _ (List.getElem_mem (n := tw.fd.toNat) (by omega))
     simp [h, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
   refine
-    ⟨⟨{   call, cEntries, tf, ctx, rsp, fd := tw.fd, buf := tw.buf, len := tw.length, rbp0, rbx0,
-          r120, ra, h, htf, hinstrs, henv := rfl, hloaded := rfl, hbase := rfl
-          tr0 :=
-            Trace.mk0 (ctx := ctx)
-              ⟨req.entered.machine.running, code.bytesAt, code.executable, code.readOnly, code.rip,
-                stk.rspEq⟩
-          hr := stk.rspEq, haAlign := stk.aligned, hmin := stk.minAddr, hmax := stk.maxAddr
-          hw := stk.writable, hlRet := stk.retLoaded, hfd := targs.fdEq, hfdLt, hbuf := targs.bufEq
-          hlen := targs.lenEq, hlenLt := targs.lenLt, hw0 := targs.readWritable
-          hr1 := targs.writeReadable, hap, hrbp0, hrbx0, hr120
-          hgetH := by
-            rw [hhN]
-            exact List.getElem?_eq_getElem (by omega)
-          hidx := by
-            rw [hhN]
-            exact
-              list_idxOf?_getElem call.loaded.stdHandles tw.fd.toNat req.entered.handles.nodup
-                (by omega)
-          thunks := req.entered.thunks }, rfl, rfl⟩⟩
+    ⟨⟨{   data :=
+            { call, cEntries, fnName := tf, ctx, rsp, fd := tw.fd, buf := tw.buf, len := tw.length,
+              rbp0, rbx0, r120, retAddr := ra, handleWord := h }
+          ready :=
+            { fnMatches := htf, instrsEq := hinstrs, envEq := rfl, loadedEq := rfl, baseEq := rfl
+              trace0 :=
+                Trace.mk0 (ctx := ctx)
+                  ⟨req.entered.machine.running, code.bytesAt, code.executable, code.readOnly,
+                    code.rip, stk.rspEq⟩
+              rspEq := stk.rspEq, rspAligned := stk.aligned, minAddr := stk.minAddr
+              maxAddr := stk.maxAddr, stackWritable := stk.writable, retLoaded := stk.retLoaded
+              fdEq := targs.fdEq, fdLt := hfdLt, bufEq := targs.bufEq, lenEq := targs.lenEq
+              lenLt := targs.lenLt, readWritable := targs.readWritable
+              writeReadable := targs.writeReadable, bufApart := hap, rbpEq := hrbp0, rbxEq := hrbx0
+              r12Eq := hr120
+              handleAt := by
+                rw [hhN]
+                exact
+                  List.getElem?_eq_getElem
+                    (by
+                      dsimp
+                      omega)
+              handleIdx := by
+                rw [hhN]
+                exact
+                  list_idxOf?_getElem call.loaded.stdHandles tw.fd.toNat req.entered.handles.nodup
+                    (by omega)
+              thunks := req.entered.thunks } },
+        rfl, rfl⟩⟩
 
 /-- `__mp_read` and `__mp_write` satisfy `RuntimeCall.Realised`. -/
 private theorem transfer_realises {call : RuntimeCall} {cEntries : List CEntry} {tf : String}
@@ -3111,12 +3233,11 @@ private theorem transfer_realises {call : RuntimeCall} {cEntries : List CEntry} 
           ⟨call.number, withC call.env cEntries, call.loaded, call.placement, call.state⟩ res.steps
           res.final res.outcome res.event := by
   obtain ⟨⟨setup, hcall, hcEntries⟩⟩ := transfer_setup_of req htf
-  subst hcall
-  subst hcEntries
-  obtain ⟨_, hp9⟩ := transfer_prologue setup
+  have hrun := transfer_prologue setup
+  obtain ⟨_, hp9⟩ := hrun
   obtain ⟨_, ha16⟩ := transfer_getStdHandle setup hp9
   obtain ⟨res, hd18⟩ := transfer_ioCall setup ha16
-  exact transfer_epilogue setup ha16 hd18
+  simpa [hcall, hcEntries] using transfer_epilogue setup ha16 hd18
 
 /-- Every runtime call realises its system call within 30 steps even when `env.cEntries` is
 non-empty, provided no C entry sits at any kernel32 thunk address the runtime stub calls. -/
@@ -3129,17 +3250,23 @@ public theorem runtimeCall_realises_c (call : RuntimeCall)
     ∃ res : RuntimeCall.RealisedOut,
       windowsRun call.env call.loaded res.steps call.state = some res.final ∧
         RuntimeCall.Realised call res.steps res.final res.outcome res.event := by
-  cases call with
-  | mk number env loaded placement state =>
-    cases env with
-    | mk code cEntries syscalls oracle =>
-      dsimp only at entered hnoC
-      obtain ⟨_, hcode⟩ := entered.code
-      rcases runtimeFns_spec hcode.service hcode.runtimeFn with ⟨h0, _, _⟩ | ⟨h1, _, _⟩ |
-        ⟨h60, _, _⟩
-      · exact transfer_realises (tf := "ReadFile") ⟨entered, hnoC⟩ (Or.inl ⟨h0, rfl⟩)
-      · exact transfer_realises (tf := "WriteFile") ⟨entered, hnoC⟩ (Or.inr ⟨h1, rfl⟩)
-      · exact exit_realises _ cEntries ⟨entered, hnoC⟩ h60
+  let call0 : RuntimeCall := { call with env := { call.env with cEntries := [] } }
+  have hwithC : withC call0.env call.env.cEntries = call.env := rfl
+  have hcallEq :
+    RuntimeCall.mk call0.number (withC call0.env call.env.cEntries) call0.loaded call0.placement
+        call0.state =
+      call :=
+    rfl
+  obtain ⟨_, hcode⟩ := entered.code
+  have hspec := runtimeFns_spec hcode.service hcode.runtimeFn
+  rcases hspec with ⟨h0, _, _⟩ | ⟨h1, _, _⟩ | ⟨h60, _, _⟩
+  · simpa [hwithC, hcallEq, call0] using
+      transfer_realises (call := call0) (cEntries := call.env.cEntries) (tf := "ReadFile")
+        ⟨entered, hnoC⟩ (Or.inl ⟨h0, rfl⟩)
+  · simpa [hwithC, hcallEq, call0] using
+      transfer_realises (call := call0) (cEntries := call.env.cEntries) (tf := "WriteFile")
+        ⟨entered, hnoC⟩ (Or.inr ⟨h1, rfl⟩)
+  · simpa [hwithC, hcallEq, call0] using exit_realises call0 call.env.cEntries ⟨entered, hnoC⟩ h60
 
 /-- Every runtime call realises its system call within 30 steps, keeping `rsp` within the frame
 and preserving memory outside `[rsp₀ - 128, rsp₀)`. -/
@@ -3147,20 +3274,18 @@ public theorem runtimeCall_realises (call : RuntimeCall) (entered : call.Entered
     ∃ res : RuntimeCall.RealisedOut,
       windowsRun call.env call.loaded res.steps call.state = some res.final ∧
         RuntimeCall.Realised call res.steps res.final res.outcome res.event := by
-  cases call with
-  | mk number env loaded placement state =>
-    cases env
-    have hno := entered.machine.noC
-    dsimp only at hno
-    subst hno
-    exact runtimeCall_realises_c _ entered (fun _ _ _ => by simp)
+  have hno : call.env.cEntries = [] := entered.machine.noC
+  have henvEq : { call.env with cEntries := [] } = call.env := by rw [← hno]
+  have hcallEq : { call with env := { call.env with cEntries := [] } } = call := by rw [henvEq]
+  exact runtimeCall_realises_c call (by rwa [hcallEq]) (fun _ _ _ => by simp [hno])
 
 /-- Every entry into `__mp_read`, `__mp_write`, or `__mp_exit` satisfies
 `RuntimeCall.Statement`. -/
 public theorem runtimeCall_holds : RuntimeCall.Statement := by
   intro call entered
   obtain ⟨res, hrun, hr⟩ := runtimeCall_realises call entered
-  refine ⟨res.steps, res.final, hrun, res.event, hr.world.2.1.trans hr.world.1, hr.world.2.2, ?_⟩
+  refine
+    ⟨res.steps, res.final, hrun, res.event, hr.finalWorld.trans hr.outcomeWorld, hr.eventName, ?_⟩
   by_cases h60 : call.number = 60
   · exact Or.inl (by simpa [h60] using hr.finish)
   · exact Or.inr (by simpa [h60] using hr.finish)

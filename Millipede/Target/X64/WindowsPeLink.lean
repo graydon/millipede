@@ -152,12 +152,12 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
   | error _ => simp [hm] at h
   | ok items0 =>
     simp only [hm, Bool.and_eq_true] at h
-    rcases h with ⟨hdist, hrest⟩
-    split at hrest
-    · cases hrest
+    have ⟨hdist, hbody⟩ := h
+    split at hbody
+    · cases hbody
     · rename_i bs rs he
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hrest
-      obtain ⟨hfields, hholds⟩ := hrest
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hbody
+      have ⟨hfields, hholds⟩ := hbody
       obtain ⟨b, r, loop⟩ := assembleLoop_eq _ _ #[] #[] bs rs he
       have hb' : b.toList = bs := by simpa using loop.bytesEq
       have hr' : r.toList = rs := by simpa using loop.relocsEq
@@ -173,13 +173,8 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
         dsimp only
         cases out
         simp only [Except.ok.injEq, AsmOut.mk.injEq]
-        exact
-          hfields.elim fun h1 hrest =>
-            hrest.elim fun h2 hrest =>
-              hrest.elim fun h3 h4 =>
-                ⟨hb'.trans h1, hr'.trans h2, h3, by
-                  rw [hsz, h1]
-                  exact h4⟩
+        dsimp only at hfields
+        grind
       unfold assemble
       rw [hun]
       dsimp only
@@ -309,15 +304,17 @@ private theorem linkImports_pe_data {objects : List Obj.Object} {rtObj : Obj.Obj
     {opts : Linker.LinkOptions} {image : Obj.Image}
     (hlinkImp : Linker.linkImports objects (Pe.linkOptions [rtObj] opts) = .ok image) :
     Nonempty (LinkedImportsData objects (Pe.linkOptions [rtObj] opts) image) := by
-  rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ | ⟨_, hrest⟩
+  rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ | ⟨_, h⟩
   · simp [Pe.linkOptions, Pe.kernel32Imports] at hnoImp
-  · exact
-      hrest.elim fun thunk h1 =>
-        h1.elim fun baseImage h2 =>
-          h2.elim fun resolution h3 =>
-            h3.elim fun runs h4 =>
-              h4.elim fun code h5 =>
-                h5.elim fun slots ok => ⟨⟨thunk, baseImage, resolution, runs, code, slots, ok⟩⟩
+  · refine
+      Classical.byContradiction fun hne => by
+        have hall :
+          ∀ thunk baseImage resolution runs code slots,
+            ¬Linker.LinkedImports objects (Pe.linkOptions [rtObj] opts) image thunk baseImage
+                resolution runs code slots :=
+          fun thunk baseImage resolution runs code slots ok =>
+          hne ⟨⟨thunk, baseImage, resolution, runs, code, slots, ok⟩⟩
+        grind
 
 /-- Input parameters for constructing a `PeLoadedLink` from `ObjectFormat.pe` linking and loading.
 This is data. -/
@@ -634,12 +631,11 @@ public theorem imports_bounds (m : PeLoadedLink objects opts image config loaded
         (by
           rw [← m.linkedImports.importsLength]
           omega)
-    exact
-      hie.elim fun _ h1 =>
-        h1.elim fun hsym h2 =>
-          h2.elim fun hent _ => by
-            simp only [m.impList_eq, List.getElem_map, hsym, hent, m.thunkLen]
-            exact ⟨rfl, by omega, by omega, by omega⟩
+    simp only [Pe.linkOptions] at hie
+    have hsym : image.imports[i].symbol = Pe.kernel32Imports[i].symbol := by grind
+    have hent : image.imports[i].thunk = m.code + i * m.thunk.bytes.length := by grind
+    simp only [m.impList_eq, List.getElem_map, hsym, hent, m.thunkLen, true_and]
+    exact ⟨by omega, by omega, by omega⟩
   · obtain ⟨seg, segOut⟩ := m.importSec_in_seg m.linkedImports.codeAt (.inl rfl)
     have hmap := (m.link.segment_mapped segOut.segMem).2
     have hlo := segOut.vaddrLe
@@ -668,14 +664,15 @@ public theorem find_import (m : PeLoadedLink objects opts image config loaded)
 public theorem import_entry_le (m : PeLoadedLink objects opts image config loaded) {i : Nat}
     (hi : i < loaded.imports.length) : loaded.imports[i].entry + 8 ≤ m.link.bias + m.code + 32 := by
   obtain ⟨hlen, hbounds, _⟩ := m.imports_bounds
-  exact (hbounds i (by omega) hi).elim fun _ h1 => h1.elim fun _ h2 => h2.elim fun _ hle => hle
+  have hb := hbounds i (by omega) hi
+  grind
 
 /-- The `k`-th import entry from `m.linkedImports.importEach` has slot address `m.slots + 8 * k`. -/
 private theorem importEach_slot (m : PeLoadedLink objects opts image config loaded) {k : Nat}
     (hk1 : k < image.imports.length) (hk2 : k < (Pe.linkOptions [m.rtObj] opts).imports.length) :
-    image.imports[k].slot = m.slots + 8 * k :=
-  (m.linkedImports.importEach k hk1 hk2).elim fun _ h1 =>
-    h1.elim fun _ h2 => h2.elim fun _ h3 => h3.1
+    image.imports[k].slot = m.slots + 8 * k := by
+  have hie := m.linkedImports.importEach k hk1 hk2
+  grind
 
 /-- The `k`-th import entry from `m.linkedImports.importEach` has an export symbol resolving to its
 thunk address. -/
@@ -683,14 +680,9 @@ private theorem importEach_export (m : PeLoadedLink objects opts image config lo
     (hk1 : k < image.imports.length) (hk2 : k < (Pe.linkOptions [m.rtObj] opts).imports.length) :
     ∃ ex,
       m.resolution.exports.find? (fun ex => decide (ex.name = image.imports[k].symbol)) = some ex ∧
-        ex.addr = image.imports[k].thunk :=
-  (m.linkedImports.importEach k hk1 hk2).elim fun _ h1 =>
-    h1.elim fun _ h2 =>
-      h2.elim fun _ h3 =>
-        h3.elim fun _ h4 =>
-          h4.elim fun _ hex =>
-            let ⟨ex, hfind, haddr, _⟩ := hex
-            ⟨ex, hfind, haddr⟩
+        ex.addr = image.imports[k].thunk := by
+  have hie := m.linkedImports.importEach k hk1 hk2
+  grind
 
 /-- No `.text` segment address lies inside any PE import IAT slot in `.data`. -/
 private theorem text_not_in_slot {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
@@ -776,6 +768,44 @@ private theorem importFree_above {base count : Nat} (habove : m.link.bias + m.co
   simp [Backend.inRange]
   omega
 
+/-- Segment slice witnessing membership of a code piece in `m.link.textCode`. This mixes data
+and proofs. -/
+private structure TextCodePiece (m : PeLoadedLink objects opts image config loaded)
+    (piece : CodePiece) where
+  /-- text segment containing the code piece -/
+  seg : Obj.Segment
+  /-- starting byte offset inside `seg.bytes` -/
+  low : Nat
+  /-- length in bytes of the slice -/
+  count : Nat
+  /-- `seg` belongs to `m.link.image.segments` -/
+  segMem : seg ∈ m.link.image.segments
+  /-- `seg` is a `.text` segment -/
+  isText : seg.kind = .text
+  /-- `low` is strictly below `seg.bytes.length + 1` -/
+  lowLt : low < seg.bytes.length + 1
+  /-- `count` fits within `seg.bytes.length - low + 1` -/
+  countLt : count < seg.bytes.length - low + 1
+  /-- `piece` equals the sliced segment bytes at `m.link.bias + seg.vaddr + low` -/
+  pieceEq : piece = ⟨m.link.bias + seg.vaddr + low, List.take count (List.drop low seg.bytes)⟩
+
+/-- Membership in `m.link.textCode` yields a `TextCodePiece`. -/
+private theorem textCodePiece_of (m : PeLoadedLink objects opts image config loaded)
+    {piece : CodePiece} (htc : piece ∈ m.link.textCode) : Nonempty (TextCodePiece m piece) := by
+  simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
+    List.mem_range, beq_iff_eq] at htc
+  refine
+    Classical.byContradiction fun hne => by
+      have hall :
+        ∀ seg low count,
+          seg ∈ m.link.image.segments →
+            seg.kind = .text →
+            low < seg.bytes.length + 1 →
+            count < seg.bytes.length - low + 1 →
+            piece ≠ ⟨m.link.bias + seg.vaddr + low, List.take count (List.drop low seg.bytes)⟩ :=
+        fun seg low count hs hk hl hc hpe => hne ⟨⟨seg, low, count, hs, hk, hl, hc, hpe⟩⟩
+      grind
+
 /-- Every piece of `m.userCode` is placed and executable under `windowsTarget` on `(env,
 loaded)`. -/
 public theorem userCode_in {env : MachEnv}
@@ -795,13 +825,12 @@ public theorem userCode_in {env : MachEnv}
   simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp
   obtain ⟨htc, habove⟩ := hp
   have hpBase := hbaseIn piece htc
-  simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
-    List.mem_range, beq_iff_eq] at htc
-  obtain ⟨seg, hsegKind, hlowRest⟩ := htc
-  obtain ⟨hseg, hk⟩ := hsegKind
-  obtain ⟨low, hlow, hcountRest⟩ := hlowRest
-  obtain ⟨count, hcount, rfl⟩ := hcountRest
-  have hlen : (List.take count (List.drop low seg.bytes)).length = count := by
+  obtain ⟨tp⟩ := m.textCodePiece_of htc
+  have hpe := tp.pieceEq
+  have hlow := tp.lowLt
+  have hcount := tp.countLt
+  rw [hpe] at hpBase habove ⊢
+  have hlen : (List.take tp.count (List.drop tp.low tp.seg.bytes)).length = tp.count := by
     simp
     omega
   have hb := hpBase.bytesAt
@@ -811,10 +840,10 @@ public theorem userCode_in {env : MachEnv}
   dsimp only at hb hf hr hnw habove
   rw [hlen] at hb hf hr
   have hread :
-    loaded.memory.readBytes (m.link.bias + seg.vaddr + low) count =
-      m.link.loaded.memory.readBytes (m.link.bias + seg.vaddr + low) count :=
+    loaded.memory.readBytes (m.link.bias + tp.seg.vaddr + tp.low) tp.count =
+      m.link.loaded.memory.readBytes (m.link.bias + tp.seg.vaddr + tp.low) tp.count :=
     List.map_congr_left fun i hi =>
-      m.text_bytes_eq hseg hk (by omega)
+      m.text_bytes_eq tp.segMem tp.isText (by omega)
         (by
           have hlt := List.mem_range.mp hi
           omega)
@@ -830,8 +859,8 @@ public theorem userCode_in {env : MachEnv}
   dsimp only
   rw [hlen]
   change
-    X64.executable env (m.link.bias + seg.vaddr + low) count &&
-      windowsImportFree loaded.imports (m.link.bias + seg.vaddr + low) count = true
+    X64.executable env (m.link.bias + tp.seg.vaddr + tp.low) tp.count &&
+      windowsImportFree loaded.imports (m.link.bias + tp.seg.vaddr + tp.low) tp.count = true
   rw [Bool.and_eq_true, m.importFree_above habove]
   exact ⟨by simpa [X64.link, X64.target] using hf, rfl⟩
 

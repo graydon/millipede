@@ -510,11 +510,12 @@ private structure TrapReadyFields (state : MachState) (vals : List (BitVec 64)) 
     ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
       state.regs syscallArgRegs[i] = some rest[i]
 
-/-- `trapReady` unpacks into named fields of `TrapReadyOut`. -/
+/-- `trapReady` unpacks into named fields of `TrapReadyFields`. -/
 private theorem trapReady_unpack {state : MachState} {vals : List (BitVec 64)}
     (h : trapReady state vals) : ∃ number rest, TrapReadyFields state vals number rest := by
-  rcases h with ⟨number, rest, hvals, harity, hrax, hargs⟩
-  exact ⟨number, rest, hvals, harity, hrax, hargs⟩
+  obtain ⟨number, rest, hfields⟩ := h
+  refine ⟨number, rest, ?_⟩
+  constructor <;> simp_all
 
 /-- Copying `rax` into `r11` after a non-exiting `syscall` produces `TrapReturnOut`. -/
 private theorem trap_return_out {s : TrapSite} {number result : BitVec 64} {rest : List (BitVec 64)}

@@ -334,7 +334,7 @@ public structure MoveToOut (rsp : BitVec 64) (dst : Spot) (src : Src) (value : B
       target.Writes regs (target.spotWords rsp dst) state next ∧
         ∀ r ∈ regs, r ∈ target.spotRegs dst ∨ (r = .r11 ∧ ∃ offset, dst = .slot offset)
 
-/-- Helper for moves into a stack slot that stage `src` through `r11`. -/
+/-- A move into a stack slot that stages `src` through `r11` runs and leaves `value` in the slot. -/
 private theorem run_moveTo_through {rsp value : BitVec 64} {offset : Nat} {src : Src}
     {state : MachState} (ready : MoveToReady rsp (.slot offset) src value state)
     (hsplit :

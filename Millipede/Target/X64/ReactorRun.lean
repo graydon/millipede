@@ -11,7 +11,7 @@ public import Millipede.Target.X64.CallEntry
 `X64.reactorRun` proves `ReactorRun X64.link`: the run of the instructions of `X64.reactorInstrs`
 on the x86-64 machine model. The prologue sets `rbp` and the callee-saved registers to zero, pushes
 `rbp` as the null link, reserves the root and sets it to zero, and is a run of plain instructions,
-`prologue_state`, whose steps `RunsIn.machine_le` counts in `reactor_prologue`. The call of `init`
+`prologue_state`, whose steps `RunsIn.machine_le` counts in `reactor_initPrologue`. The call of `init`
 or `step` moves the root's address into `rdi`, which is one step, and then calls, which is
 `ReactorCode.call_enters` of `Link/ReactorCall.lean` for the target's `call_step`. The jump back to
 the loop is `Sel.codeStep`. `Compose.x64_headline` is the headline theorem of x86-64 Linux,
@@ -714,26 +714,55 @@ private theorem reactor_placed {run : HeadlineRun} (code : ReactorCode link run)
     target.Placed (run.env link) code.placement (reactorInstrs run.stub) code.asm mem :=
   ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, codeIn⟩
 
-/-- Named view of `Loader.StackPlaced` returned by `load_stack` on x86-64. This is proof-only
+/-- Named view of a bounded `stepN` transition keeping the stack pointer inside `[low, high]`.
+This is proof-only evidence. -/
+public structure StepWithinOut {t : Backend.SelTarget} (env : t.Env) (state next : t.State)
+    (bound low high steps : Nat) : Prop where
+  /-- step count does not exceed `bound` -/
+  fewer : steps ≤ bound
+  /-- stepping `steps` times reaches `next` -/
+  ran : t.stepN env steps state = some next
+  /-- the stack pointer stays within `[low, high]` throughout -/
+  within : t.SpWithin env state steps low high
+
+/-- A bounded `stepN` witness with `SpWithin` unpacks into `StepWithinOut`. -/
+public theorem stepWithin_of {t : Backend.SelTarget} {env : t.Env} {state next : t.State}
+    {bound low high : Nat}
+    (h :
+      ∃ steps,
+        steps ≤ bound ∧ t.stepN env steps state = some next ∧ t.SpWithin env state steps low high) :
+    ∃ steps, StepWithinOut env state next bound low high steps := by
+  obtain ⟨steps, hbody⟩ := h
+  exact ⟨steps, by constructor <;> simp_all⟩
+
+/-- Named view of `Loader.StackPlaced residue` for a loaded headline image. This is proof-only
 evidence. -/
-private structure LoadedStackInfo (run : HeadlineRun) : Prop where
-  /-- stack top is 16-byte aligned -/
-  aligned : run.config.stackTop % 16 = 0
-  /-- stack size does not exceed stack top -/
+public structure LoadedStackInfo (residue : Nat) (run : HeadlineRun) : Prop where
+  /-- `stackTop` has alignment `residue` modulo 16 -/
+  aligned : run.config.stackTop % 16 = residue
+  /-- `stackSize` does not exceed `stackTop` -/
   sized : run.config.stackSize ≤ run.config.stackTop
-  /-- stack pointer starts at `run.config.stackTop` -/
+  /-- at least 4096 bytes lie below `stackTop - stackSize` -/
+  low : 4096 ≤ run.config.stackTop - run.config.stackSize
+  /-- `stackTop` fits within `2 ^ 47` -/
+  below : run.config.stackTop ≤ 2 ^ 47
+  /-- loaded initial stack pointer equals `stackTop` -/
   pointer : run.loaded.stackPointer = run.config.stackTop
-  /-- stack memory region is writable -/
+  /-- loaded stack memory region is writable -/
   writable :
     run.loaded.memory.writable (run.config.stackTop - run.config.stackSize) run.config.stackSize =
       true
 
-/-- `load_stack` yields `LoadedStackInfo` for the loaded ELF image. -/
-private theorem load_stack_info {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
-    LoadedStackInfo run := by
-  have hst := load_stack (L := link) assumptions.loads
-  unfold Loader.StackPlaced at hst
+/-- `Loader.StackPlaced` unpacks into `LoadedStackInfo`. -/
+public theorem loadedStackInfo_of {residue : Nat} {run : HeadlineRun}
+    (h : Loader.StackPlaced residue run.config run.loaded) : LoadedStackInfo residue run := by
+  unfold Loader.StackPlaced at h
   constructor <;> simp_all
+
+/-- `load_stack` yields `LoadedStackInfo 0` for the loaded ELF image. -/
+private theorem load_stack_info {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
+    LoadedStackInfo 0 run :=
+  loadedStackInfo_of (load_stack (L := link) assumptions.loads)
 
 /-- The root's address is a multiple of 16, since the top of the stack and the reactor's frame
 are. -/
@@ -760,56 +789,60 @@ private theorem reactor_addr_loop {run : HeadlineRun} (code : ReactorCode link r
 
 /-! ## The calls and the loop -/
 
-/-- Inputs describing a move-and-call sequence entering a reactor callee. This is data. -/
-private structure ReactorEnterSite (run : HeadlineRun) (code : ReactorCode link run) where
-  /-- target callee (`init` or `step`) -/
+/-- Inputs describing a move-and-call sequence entering a reactor callee for link target `L`. This
+is data. -/
+public structure ReactorEnterSite (L : LinkTarget) (run : HeadlineRun)
+    (code : ReactorCode L run) where
+  /-- target callee, `init` or `step` -/
   callee : Callee
   /-- current machine state in the reactor frame -/
-  state : MachState
+  state : L.State
   /-- index of `mov rdi, rsp` in `reactorInstrs run.stub` -/
   pc : Nat
 
-/-- Preconditions for `reactor_enter`. This is proof-only evidence. -/
-private structure ReactorEnterReady {run : HeadlineRun} (assumptions : run.Assumptions link.target)
-    {code : ReactorCode link run} (s : ReactorEnterSite run code) : Prop where
+/-- Preconditions for stepping a move-and-call sequence into `s.callee`, where `off` is the number
+of leading instructions before `reactorInstrs run.stub`. This is proof-only evidence. -/
+public structure ReactorEnterReady {L : LinkTarget} {run : HeadlineRun} {code : ReactorCode L run}
+    (s : ReactorEnterSite L run code) (off : Nat) : Prop where
   /-- the call target is reachable in the linked image -/
   reaches : code.CallReaches s.callee
   /-- `s.state` satisfies `code.InFrame` -/
   frame : code.InFrame s.state
-  /-- `rip` points to the move instruction at `s.pc` -/
-  atMove : s.state.rip = codeAddr code.placement code.asm s.pc
-  /-- `mov rdi, rsp` sits at `s.pc` -/
+  /-- `rip` points to the move instruction at `s.pc + off` -/
+  atMove : L.pc s.state = codeAddr code.placement code.asm (s.pc + off) L.wordBits
+  /-- `mov rdi, rsp` sits at `s.pc` in `reactorInstrs run.stub` -/
   getMove : (reactorInstrs run.stub)[s.pc]? = some (.movRR .rdi .rsp)
-  /-- `call s.callee.sym` sits at `s.pc + 1` -/
+  /-- `call s.callee.sym` sits at `s.pc + 1` in `reactorInstrs run.stub` -/
   getCall : (reactorInstrs run.stub)[s.pc + 1]? = some (.call s.callee.sym)
 
-/-- Outcome of stepping the reactor's move-and-call sequence into `s.callee`. This is proof-only
-evidence. -/
-private structure ReactorEnterOut {run : HeadlineRun} {code : ReactorCode link run}
-    (s : ReactorEnterSite run code) (steps : Nat) (entry : MachState) : Prop where
+/-- Outcome of stepping a move-and-call sequence into `s.callee`, where `off` is the number of
+leading instructions before `reactorInstrs run.stub`. This is proof-only evidence. -/
+public structure ReactorEnterOut {L : LinkTarget} {run : HeadlineRun} {code : ReactorCode L run}
+    (s : ReactorEnterSite L run code) (off steps : Nat) (entry : L.State) : Prop where
   /-- at least one step is taken -/
   positive : 0 < steps
   /-- at most two steps are taken -/
   fewer : steps ≤ 2
   /-- stepping `steps` times reaches `entry` -/
-  ran : link.stepN (run.env link) steps s.state = some entry
-  /-- `entry` has entered `s.callee` with the return address at `s.pc + 2` -/
-  entered : code.Entered s.callee (codeAddr code.placement code.asm (s.pc + 2)) entry
+  ran : L.stepN (run.env L) steps s.state = some entry
+  /-- `entry` has entered `s.callee` with the return address at `s.pc + off + 2` -/
+  entered :
+    code.Entered s.callee (codeAddr code.placement code.asm (s.pc + off + 2) L.wordBits) entry
   /-- world state is preserved -/
-  world : entry.world = s.state.world
-  /-- every byte from `run.rootAddr link` up is preserved -/
-  bytes : ∀ a, run.rootAddr link ≤ a → entry.mem.bytes a = s.state.mem.bytes a
+  world : L.world entry = L.world s.state
+  /-- every byte from `run.rootAddr L` up is preserved -/
+  bytes : ∀ a, run.rootAddr L ≤ a → (L.mem entry).bytes a = (L.mem s.state).bytes a
   /-- `rsp` stays within `[rootAddr - 8, rootAddr]` throughout -/
-  within : link.SpWithin (run.env link) s.state steps (run.rootAddr link - 8) (run.rootAddr link)
+  within : L.SpWithin (run.env L) s.state steps (run.rootAddr L - 8) (run.rootAddr L)
 
 /-- The reactor's move and call enter the callee. From a state in the reactor's frame at the move
 of `rsp` into `rdi`, the move and the call after it take at most two steps and enter the callee
 under the C convention with the root's address as the one argument word, keeping the events and
 every byte from the root up. -/
 private theorem reactor_enter {run : HeadlineRun} (assumptions : run.Assumptions link.target)
-    {code : ReactorCode link run} {s : ReactorEnterSite run code}
-    (ready : ReactorEnterReady assumptions s) :
-    ∃ (steps : Nat) (entry : MachState), ReactorEnterOut s steps entry := by
+    {code : ReactorCode link run} {s : ReactorEnterSite link run code}
+    (ready : ReactorEnterReady s 0) :
+    ∃ (steps : Nat) (entry : MachState), ReactorEnterOut s 0 steps entry := by
   have fits := code.stackFits link_facts frameHoldsRoot assumptions
   have below := fits.below
   have root := fits.root
@@ -828,21 +861,175 @@ private theorem reactor_enter {run : HeadlineRun} (assumptions : run.Assumptions
   have spIn (st : MachState) (h : st.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr link))) :
     link.SpIn (run.rootAddr link - 8) (run.rootAddr link) st :=
     Sel.spIn_ofNat h (by omega) (by omega) (by omega)
-  obtain ⟨first, hmoveRest⟩ :=
-    (Sel.oneStep (run.env link) code.placement _ code.asm s.state s.pc _ mid0
-          (reactor_placed code ready.frame.code) ready.frame.running ready.atMove ready.getMove rfl
-          (by simp [target, mid0, execPlain, sp])).within
-      (spIn _ sp) (spIn _ frameMid.sp)
-  obtain ⟨fewer, moved, within⟩ := hmoveRest
+  obtain ⟨first, movOut⟩ :=
+    stepWithin_of
+      ((Sel.oneStep (run.env link) code.placement _ code.asm s.state s.pc _ mid0
+            (reactor_placed code ready.frame.code) ready.frame.running ready.atMove ready.getMove
+            rfl (by simp [target, mid0, execPlain, sp])).within
+        (spIn _ sp) (spIn _ frameMid.sp))
   obtain ⟨entry, callOut⟩ :=
     ReactorCode.call_enters Sel.laws Sel.patterns code fits ready.reaches
       (reactor_aligned assumptions code) (by decide) frameMid rfl ready.getCall
       ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩
+  have hf := movOut.fewer
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, callOut.memKept,
-      SpWithin.append within moved callOut.spWithin⟩
-  rw [Backend.SelTarget.stepN_add target (run.env link) first 1 s.state, moved, Option.bind_some]
+      SpWithin.append movOut.within movOut.ran callOut.spWithin⟩
+  rw [Backend.SelTarget.stepN_add target (run.env link) first 1 s.state, movOut.ran,
+    Option.bind_some]
   simpa [target, mid, Backend.SelTarget.stepN] using callOut.stepped
+
+/-- Outcome of running the Linux reactor prologue from `startState run.loaded`. This is proof-only
+evidence. -/
+private structure ReactorPrologueOut (run : HeadlineRun) (code : ReactorCode link run)
+    (steps1 : Nat) (final : MachState) : Prop where
+  /-- step count does not exceed the prologue instruction count -/
+  fewer : steps1 ≤ (prologue run.rootBytes).length
+  /-- stepping `steps1` times reaches `final` at `initIndex run.rootBytes` -/
+  ran :
+    link.stepN (run.env link) steps1 (startState run.loaded) =
+      some (target.withPc final (codeAddr code.placement code.asm (initIndex run.rootBytes)))
+  /-- the reached state satisfies `code.InFrame` -/
+  inFrame :
+    code.InFrame (target.withPc final (codeAddr code.placement code.asm (initIndex run.rootBytes)))
+  /-- the prologue preserves the event log -/
+  world : final.world = (startState run.loaded).world
+  /-- the root bytes are zeroed -/
+  rootZero : final.mem.readBytes (run.rootAddr link) run.rootBytes = List.replicate run.rootBytes 0
+  /-- `rsp` stays within `[rootAddr, stackTop]` throughout -/
+  within :
+    link.SpWithin (run.env link) (startState run.loaded) steps1 (run.rootAddr link)
+      run.config.stackTop
+
+/-- Running the x86-64 Linux reactor prologue from `startState run.loaded` reaches `code.InFrame`
+with the root region zeroed. -/
+private theorem reactor_initPrologue {run : HeadlineRun} (assumptions : run.Assumptions link.target)
+    (code : ReactorCode link run) :
+    ∃ (steps1 : Nat) (final : MachState), ReactorPrologueOut run code steps1 final := by
+  have info := load_stack_info assumptions
+  have sized := info.sized
+  have pointer := info.pointer
+  have writable := info.writable
+  have hsf := code.stackFits link_facts frameHoldsRoot assumptions
+  have belowBits := hsf.belowBits
+  have below := hsf.below
+  have frameFits := hsf.frame
+  have stubFits := code.initCode.fits
+  simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow,
+    show link.width = .w64 from rfl] at frameFits stubFits
+  have stackStart :
+    (startState run.loaded).mem.writable run.stackLow (run.config.stackTop - run.stackLow) =
+      true := by
+    show
+      run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
+          (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) =
+        true
+    rwa [show
+        run.config.stackTop - (run.config.stackTop - run.config.stackSize) = run.config.stackSize by
+        omega]
+  obtain ⟨final, pro⟩ :=
+    prologue_state (s :=
+      { start := startState run.loaded
+        top := run.config.stackTop
+        low := run.stackLow
+        rootBytes := run.rootBytes })
+      { rsp := by simp [startState, pointer]
+        below := by
+          dsimp only
+          omega
+        frame := by
+          simp only [HeadlineRun.stackLow]
+          omega
+        stack := stackStart
+        defined := fun _ => rfl }
+  obtain ⟨steps1, run1⟩ :=
+    stepWithin_of
+      (Backend.SelTarget.RunsIn.machine_le Sel.laws Sel.oneStep (env := run.env X64.link)
+        (placement := code.placement) (instrs := reactorInstrs run.stub) (asm := code.asm) pro.ran
+        (start := 0) (reactorInstrs_pieceAt run.stub) (reactor_placed code code.codeIn) rfl)
+  have hstartPc :
+    target.withPc (startState run.loaded) (codeAddr code.placement code.asm 0) =
+      startState run.loaded := by
+    erw [code.start]
+    rfl
+  have ran1 := run1.ran
+  have within1 := run1.within
+  erw [hstartPc] at ran1 within1
+  rw [Nat.zero_add] at ran1
+  have frame1 :
+    code.InFrame
+      (target.withPc final (codeAddr code.placement code.asm (initIndex run.rootBytes))) :=
+    ⟨pro.exitStatus, pro.rsp, pro.kept, by
+      simpa [target, Memory.writable, pro.regions] using stackStart, pro.defined,
+      code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws _ ran1)⟩
+  exact ⟨steps1, final, run1.fewer, ran1, frame1, pro.world, pro.rootZero, within1⟩
+
+/-- Outcome of running the x86-64 Linux reactor prologue and initial call into `code.init`. This is
+proof-only evidence. -/
+private structure InitEntersOut {run : HeadlineRun} (code : ReactorCode link run) (steps : Nat)
+    (entry : MachState) : Prop where
+  /-- at least one step is taken -/
+  positive : 0 < steps
+  /-- `steps` obeys the stub prologue-and-call step bound -/
+  fewer : steps ≤ (link.stubSteps run.rootBytes).1
+  /-- stepping `steps` times from the start state reaches `entry` -/
+  ran : link.stepN (run.env link) steps (link.start run.loaded) = some entry
+  /-- `entry` has entered `code.init` with return address at `loopIndex run.rootBytes` -/
+  entered :
+    code.Entered code.init (codeAddr code.placement code.asm (loopIndex run.rootBytes)) entry
+  /-- world state matches the initial world -/
+  world : link.world entry = link.world (link.start run.loaded)
+  /-- the root region in `entry` is zero-initialized -/
+  rootZero :
+    (link.mem entry).readBytes (run.rootAddr link) run.rootBytes = List.replicate run.rootBytes 0
+  /-- `rsp` stays within `[rootAddr - retBytes, stackTop]` throughout -/
+  within :
+    link.SpWithin (run.env link) (link.start run.loaded) steps (run.rootAddr link - link.retBytes)
+      run.config.stackTop
+
+/-- The x86-64 Linux reactor prologue and initial call enter `code.init` within the stub step
+bound. -/
+private theorem reactor_initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
+    (code : ReactorCode link run) (reaches : code.CallReaches code.init) :
+    ∃ (steps : Nat) (entry : MachState), InitEntersOut code steps entry := by
+  have hsf := code.stackFits link_facts frameHoldsRoot assumptions
+  have root := hsf.root
+  obtain ⟨steps1, final, pro⟩ := reactor_initPrologue assumptions code
+  obtain ⟨steps2, entry, ent⟩ :=
+    reactor_enter assumptions (s := ⟨_, _, initIndex run.rootBytes⟩)
+      { reaches
+        frame := pro.inFrame
+        atMove := rfl
+        getMove := reactorInstrs_tail run.stub 0
+        getCall := by
+          rw [code.initSym]
+          exact reactorInstrs_tail run.stub 1 }
+  have hpos := ent.positive
+  have hfew := ent.fewer
+  refine
+    ⟨steps1 + steps2, entry, by omega, by
+      have hle := Nat.le_trans pro.fewer (Nat.le_of_eq (prologue_length run.rootBytes))
+      simp only [reactorSteps]
+      omega, by
+      rw [Backend.SelTarget.stepN_add target (run.env X64.link) steps1 steps2 _, pro.ran,
+        Option.bind_some]
+      exact ent.ran, ent.entered, ent.world.trans pro.world,
+      (Memory.readBytes_congr fun i _ => ent.bytes _ (Nat.le_add_right _ _)).trans pro.rootZero,
+      SpWithin.append
+        (pro.within.widen
+          (by
+            simp only [HeadlineRun.rootAddr, show X64.link.width = .w64 from rfl,
+              show target.retBytes = 8 from rfl]
+            omega)
+          (Nat.le_refl _))
+        pro.ran
+        (ent.within.widen
+          (by
+            simp only [target]
+            omega)
+          (by
+            simp only [HeadlineRun.rootAddr]
+            omega))⟩
 
 end Millipede.X64
 
@@ -852,9 +1039,9 @@ open X64
 open Millipede.Backend (roundUp16)
 open Millipede.Backend.SelTarget (SpWithin)
 
-/-- x86-64 runs its own reactor. The prologue is `prologue_state`, the move of the root's address
-and the call of `init` or `step` are `reactor_enter`, and the jump back to the loop's label is one
-step of `Sel.codeStep`. -/
+/-- x86-64 runs its own reactor. The prologue is `reactor_initPrologue`, the move of the root's
+address and the call of `init` or `step` are `reactor_enter`, and the jump back to the loop's label
+is one step of `Sel.codeStep`. -/
 public def X64.reactorRun : ReactorRun X64.link where
   loopAddr {run} code :=
     Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes)
@@ -870,97 +1057,10 @@ public def X64.reactorRun : ReactorRun X64.link where
         simp [startState, info.pointer]
         rfl⟩
   initEnters {run} assumptions code reaches := by
-    have info := load_stack_info assumptions
-    have sized := info.sized
-    have pointer := info.pointer
-    have writable := info.writable
-    have hsf := code.stackFits link_facts frameHoldsRoot assumptions
-    have belowBits := hsf.belowBits
-    have below := hsf.below
-    have frameFits := hsf.frame
-    have stubFits := code.initCode.fits
-    simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow,
-      show link.width = .w64 from rfl] at frameFits stubFits
-    have stackStart :
-      (startState run.loaded).mem.writable run.stackLow (run.config.stackTop - run.stackLow) =
-        true := by
-      show
-        run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
-            (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) =
-          true
-      rwa [show
-          run.config.stackTop - (run.config.stackTop - run.config.stackSize) = run.config.stackSize
-          by omega]
-    obtain ⟨final, pro⟩ :=
-      prologue_state (s :=
-        { start := startState run.loaded
-          top := run.config.stackTop
-          low := run.stackLow
-          rootBytes := run.rootBytes })
-        { rsp := by simp [startState, pointer]
-          below := by
-            dsimp only
-            omega
-          frame := by
-            simp only [HeadlineRun.stackLow]
-            omega
-          stack := stackStart
-          defined := fun _ => rfl }
-    obtain ⟨steps1, hrun1Rest⟩ :=
-      Backend.SelTarget.RunsIn.machine_le Sel.laws Sel.oneStep (env := run.env X64.link)
-        (placement := code.placement) (instrs := reactorInstrs run.stub) (asm := code.asm) pro.ran
-        (start := 0) (reactorInstrs_pieceAt run.stub) (reactor_placed code code.codeIn) rfl
-    obtain ⟨fewer1, ran1, within1⟩ := hrun1Rest
-    erw [show
-        target.withPc (startState run.loaded)
-            (Backend.SelTarget.codeAddr code.placement code.asm 0) =
-          startState run.loaded
-        from by
-        erw [code.start]
-        rfl] at ran1 within1
-    rw [Nat.zero_add] at ran1
-    have frame1 :
-      code.InFrame
-        (target.withPc final
-          (Backend.SelTarget.codeAddr code.placement code.asm (initIndex run.rootBytes))) :=
-      ⟨pro.exitStatus, pro.rsp, pro.kept, by
-        simpa [target, Memory.writable, pro.regions] using stackStart, pro.defined,
-        code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws _ ran1)⟩
-    obtain ⟨steps2, entry, ent⟩ :=
-      reactor_enter assumptions (s := ⟨_, _, initIndex run.rootBytes⟩)
-        { reaches
-          frame := frame1
-          atMove := rfl
-          getMove := reactorInstrs_tail run.stub 0
-          getCall := by
-            rw [code.initSym]
-            exact reactorInstrs_tail run.stub 1 }
-    have hpos := ent.positive
-    have hfew := ent.fewer
-    refine
-      ⟨steps1 + steps2, entry, by omega, by
-        have hle := Nat.le_trans fewer1 (Nat.le_of_eq (prologue_length run.rootBytes))
-        simp only [reactorSteps, show X64.link.width = .w64 from rfl]
-        omega, by
-        rw [Backend.SelTarget.stepN_add target (run.env X64.link) steps1 steps2 _, ran1,
-          Option.bind_some]
-        exact ent.ran, ent.entered, ent.world.trans pro.world,
-        (Memory.readBytes_congr fun i _ => ent.bytes _ (Nat.le_add_right _ _)).trans pro.rootZero,
-        SpWithin.append
-          (within1.widen
-            (by
-              simp only [HeadlineRun.rootAddr, show X64.link.width = .w64 from rfl,
-                show target.retBytes = 8 from rfl]
-              omega)
-            (Nat.le_refl _))
-          ran1
-          (ent.within.widen
-            (by
-              simp only [target]
-              omega)
-            (by
-              simp only [HeadlineRun.rootAddr]
-              omega))⟩
+    obtain ⟨steps, entry, out⟩ := reactor_initEnters assumptions code reaches
+    exact
+      ⟨steps, entry, out.positive, out.fewer, out.ran, out.entered, out.world, out.rootZero,
+        out.within⟩
   stepEnters {run} assumptions code reaches state frame atLoop := by
     obtain ⟨steps, entry, ent⟩ :=
       reactor_enter assumptions (s := ⟨_, state, loopIndex run.rootBytes + 1⟩)
@@ -998,25 +1098,25 @@ public def X64.reactorRun : ReactorRun X64.link where
           simp only [HeadlineRun.rootAddr] at *
           omega)
         (Nat.le_refl _) (Nat.le_refl _)
-    have hcs :=
-      (Sel.codeStep
-            { env := run.env X64.link
-              placement := code.placement
-              instrs := reactorInstrs run.stub
-              asm := code.asm
-              state
-              pc := loopIndex run.rootBytes + 3
-              next := { pc := loopIndex run.rootBytes, state } }
-            { placed := reactor_placed code frame.code
-              running := frame.running
-              rip := atRet
-              stepped }).within
-        spAt spAt
-    obtain ⟨steps, hcsRest⟩ := hcs
+    obtain ⟨steps, csOut⟩ :=
+      stepWithin_of
+        ((Sel.codeStep
+              { env := run.env X64.link
+                placement := code.placement
+                instrs := reactorInstrs run.stub
+                asm := code.asm
+                state
+                pc := loopIndex run.rootBytes + 3
+                next := { pc := loopIndex run.rootBytes, state } }
+              { placed := reactor_placed code frame.code
+                running := frame.running
+                rip := atRet
+                stepped }).within
+          spAt spAt)
     exact
-      ⟨steps, _, hcsRest.1, hcsRest.2.1,
+      ⟨steps, _, csOut.fewer, csOut.ran,
         ⟨frame.running, frame.sp, frame.kept, frame.stack, frame.defined, frame.code⟩, rfl, rfl,
-        rfl, hcsRest.2.2⟩
+        rfl, csOut.within⟩
 
 /-- The machine's call of C on x86-64 is Core's extern call. The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means

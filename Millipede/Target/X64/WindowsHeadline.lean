@@ -72,30 +72,10 @@ private structure WindowsStackFits (run : Link.HeadlineRun) : Prop where
   /-- the root bytes end at or below `run.config.stackTop` -/
   root : run.rootAddr windowsLink + run.rootBytes ≤ run.config.stackTop
 
-/-- Stack placement facts unpacked from `Pe.load_stackPlaced`. This is proof-only evidence. -/
-private structure PeStackInfo (run : Link.HeadlineRun) : Prop where
-  /-- `stackTop` is 8 mod 16 -/
-  aligned : run.config.stackTop % 16 = 8
-  /-- `stackSize ≤ stackTop` -/
-  sized : run.config.stackSize ≤ run.config.stackTop
-  /-- at least 4096 bytes lie below `stackTop - stackSize` -/
-  low : 4096 ≤ run.config.stackTop - run.config.stackSize
-  /-- `stackTop ≤ 2 ^ 47` -/
-  below : run.config.stackTop ≤ 2 ^ 47
-  /-- loaded initial stack pointer equals `stackTop` -/
-  pointer : run.loaded.stackPointer = run.config.stackTop
-  /-- loaded stack region is writable -/
-  writable :
-    run.loaded.memory.writable (run.config.stackTop - run.config.stackSize) run.config.stackSize =
-      true
-
-/-- `assumptions.loads` yields `PeStackInfo`. -/
+/-- `assumptions.loads` yields `LoadedStackInfo 8`. -/
 private theorem pe_stack_info {run : Link.HeadlineRun} (assumptions : run.Assumptions X64.windows) :
-    PeStackInfo run :=
-  (Pe.load_stackPlaced assumptions.loads).elim fun aligned h1 =>
-    h1.elim fun sized h2 =>
-      h2.elim fun bounds h3 =>
-        h3.elim fun pointer writable => ⟨aligned, sized, bounds.1, bounds.2, pointer, writable⟩
+    LoadedStackInfo 8 run :=
+  loadedStackInfo_of (Pe.load_stackPlaced assumptions.loads)
 
 /-- PE stack placement and `code.initCode.fits` yield `WindowsStackFits`. -/
 private theorem windows_stackFits {run : Link.HeadlineRun}
@@ -175,56 +155,9 @@ private theorem windows_reactor_addr_loop {run : Link.HeadlineRun}
   simp only [X64.AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at ok
   simp only [Backend.SelTarget.codeAddr, ok.1]
 
-/-- Inputs identifying a move-and-call entry into a Windows reactor callee. This is data. -/
-private structure WindowsEnterSite (run : Link.HeadlineRun)
-    (code : Link.ReactorCode windowsLink run) where
-  /-- target callee (`init` or `step`) -/
-  callee : Link.Callee
-  /-- current machine state in the reactor frame -/
-  state : MachState
-  /-- index of `mov rdi, rsp` in `reactorInstrs run.stub` -/
-  pc : Nat
-
-/-- Preconditions for `windows_reactor_enter`. This is proof-only evidence. -/
-private structure WindowsEnterReady {run : Link.HeadlineRun}
-    (assumptions : run.Assumptions X64.windows) {code : Link.ReactorCode windowsLink run}
-    (s : WindowsEnterSite run code) : Prop where
-  /-- the call target is reachable in the linked PE image -/
-  reaches : code.CallReaches s.callee
-  /-- `s.state` satisfies `code.InFrame` -/
-  frame : code.InFrame s.state
-  /-- `rip` points at the move instruction at `s.pc + 1` -/
-  atMove : s.state.rip = Backend.SelTarget.codeAddr code.placement code.asm (s.pc + 1)
-  /-- `mov rdi, rsp` sits at `s.pc` in `reactorInstrs run.stub` -/
-  getMove : (reactorInstrs run.stub)[s.pc]? = some (.movRR .rdi .rsp)
-  /-- `call s.callee.sym` sits at `s.pc + 1` in `reactorInstrs run.stub` -/
-  getCall : (reactorInstrs run.stub)[s.pc + 1]? = some (.call s.callee.sym)
-
-/-- Outcome of stepping the Windows reactor's move-and-call sequence into `s.callee`. This is
-proof-only evidence. -/
-private structure WindowsEnterOut {run : Link.HeadlineRun} {code : Link.ReactorCode windowsLink run}
-    (s : WindowsEnterSite run code) (steps : Nat) (entry : MachState) : Prop where
-  /-- at least one step is taken -/
-  positive : 0 < steps
-  /-- at most two steps are taken -/
-  fewer : steps ≤ 2
-  /-- stepping `steps` times reaches `entry` -/
-  ran : windowsLink.stepN (run.env windowsLink) steps s.state = some entry
-  /-- `entry` has entered `s.callee` with the return address at `s.pc + 3` -/
-  entered :
-    code.Entered s.callee (Backend.SelTarget.codeAddr code.placement code.asm (s.pc + 3)) entry
-  /-- world state is preserved -/
-  world : entry.world = s.state.world
-  /-- every byte from `run.rootAddr windowsLink` up is preserved -/
-  bytes : ∀ a, run.rootAddr windowsLink ≤ a → entry.mem.bytes a = s.state.mem.bytes a
-  /-- `rsp` stays within `[rootAddr - 8, rootAddr]` throughout -/
-  within :
-    windowsLink.SpWithin (run.env windowsLink) s.state steps (run.rootAddr windowsLink - 8)
-      (run.rootAddr windowsLink)
-
 /-- Writing `rdi := rootAddr` and advancing `rip` preserves `code.InFrame`. -/
 private theorem windows_enter_frameMid {run : Link.HeadlineRun}
-    {code : Link.ReactorCode windowsLink run} {s : WindowsEnterSite run code}
+    {code : Link.ReactorCode windowsLink run} {s : ReactorEnterSite windowsLink run code}
     (frame : code.InFrame s.state) :
     code.InFrame
       { s.state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr windowsLink)) with
@@ -249,8 +182,8 @@ private theorem windows_enter_frameMid {run : Link.HeadlineRun}
 /-- The `mov rdi, rsp` and `call s.callee.sym` pair in the Windows reactor stub enters `s.callee`. -/
 private theorem windows_reactor_enter {run : Link.HeadlineRun}
     (assumptions : run.Assumptions X64.windows) {code : Link.ReactorCode windowsLink run}
-    {s : WindowsEnterSite run code} (ready : WindowsEnterReady assumptions s) :
-    ∃ (steps : Nat) (entry : MachState), WindowsEnterOut s steps entry := by
+    {s : ReactorEnterSite windowsLink run code} (ready : ReactorEnterReady s 1) :
+    ∃ (steps : Nat) (entry : MachState), ReactorEnterOut s 1 steps entry := by
   have fits := windows_stackFits assumptions code
   have below := fits.below
   have rootFits := fits.root
@@ -276,16 +209,16 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     change execPlain s.state s.state.rip (.movRR .rdi .rsp) = _
     simp [execPlain, sp]
     rfl
-  obtain ⟨first, hmovRest⟩ :=
-    (windows_oneStep (run.env windowsLink) code.placement _ code.asm s.state (s.pc + 1) _ _
-          (windows_reactor_placed code ready.frame.code) ready.frame.running ready.atMove
-          (by
-            change (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[s.pc + 1]? = _
-            rw [List.getElem?_cons_succ]
-            exact ready.getMove)
-          rfl movExec).within
-      (spIn _ sp) (spIn _ frameMid.sp)
-  obtain ⟨fewer, moved, within⟩ := hmovRest
+  obtain ⟨first, movOut⟩ :=
+    stepWithin_of
+      ((windows_oneStep (run.env windowsLink) code.placement _ code.asm s.state (s.pc + 1) _ _
+            (windows_reactor_placed code ready.frame.code) ready.frame.running ready.atMove
+            (by
+              change (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[s.pc + 1]? = _
+              rw [List.getElem?_cons_succ]
+              exact ready.getMove)
+            rfl movExec).within
+        (spIn _ sp) (spIn _ frameMid.sp))
   obtain ⟨entry, callOut⟩ :=
     Link.ReactorCode.call_enters windows_laws windows_patterns code hFits ready.reaches
       (windows_reactor_aligned assumptions code) (by decide) frameMid rfl
@@ -297,12 +230,13 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
         show mid.regs .rdi = _
         simp [mid, MachState.setReg]
         rfl⟩
+  have hf := movOut.fewer
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, fun a above =>
       (callOut.memKept a above).trans rfl,
-      Backend.SelTarget.SpWithin.append within moved callOut.spWithin⟩
+      Backend.SelTarget.SpWithin.append movOut.within movOut.ran callOut.spWithin⟩
   refine (Backend.SelTarget.stepN_add windowsTarget (run.env windowsLink) first 1 s.state).trans ?_
-  rw [moved, Option.bind_some]
+  rw [movOut.ran, Option.bind_some]
   show
     (windowsTarget.step (run.env windowsLink) mid).bind
         (windowsTarget.stepN (run.env windowsLink) 0) =
@@ -450,19 +384,20 @@ private theorem windows_sub_step {run : Link.HeadlineRun}
     simp only [execPlain, ss.sp, bind, Option.bind]
     rw [hSub]
     rfl
-  obtain ⟨subSteps, hsubRest⟩ :=
-    (windows_oneStep (run.env windowsLink) code.placement _ code.asm (startState run.loaded) 0
-          (.aluRI .sub .rsp 8) _ (windows_reactor_placed code code.codeIn) rfl code.start.symm rfl
-          rfl subExec).within
-      (low := run.config.stackTop - 8 - reactorStack run.rootBytes) (high := run.config.stackTop)
-      (windows_spIn_ofNat ss.sp (by omega) (Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _))
-        (Nat.le_refl _))
-      (windows_spIn_ofNat
-        (by
-          show (initAfterSub run code).regs .rsp = _
-          simp [initAfterSub, MachState.setReg])
-        (by omega) (Nat.sub_le _ _) (by omega))
-  exact ⟨subSteps, hsubRest.1, hsubRest.2.1, hsubRest.2.2⟩
+  obtain ⟨subSteps, subOut⟩ :=
+    stepWithin_of
+      ((windows_oneStep (run.env windowsLink) code.placement _ code.asm (startState run.loaded) 0
+            (.aluRI .sub .rsp 8) _ (windows_reactor_placed code code.codeIn) rfl code.start.symm rfl
+            rfl subExec).within
+        (low := run.config.stackTop - 8 - reactorStack run.rootBytes) (high := run.config.stackTop)
+        (windows_spIn_ofNat ss.sp (by omega) (Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _))
+          (Nat.le_refl _))
+        (windows_spIn_ofNat
+          (by
+            show (initAfterSub run code).regs .rsp = _
+            simp [initAfterSub, MachState.setReg])
+          (by omega) (Nat.sub_le _ _) (by omega)))
+  exact ⟨subSteps, subOut.fewer, subOut.ran, subOut.within⟩
 
 /-- Step counts and ending machine state produced by `windows_initPrologue`. This is data. -/
 private structure WindowsPrologueData where
@@ -514,26 +449,27 @@ private theorem windows_initPrologue {run : Link.HeadlineRun}
               simp only [Link.HeadlineRun.stackLow] at habove ⊢
               omega)
         defined := fun _ => rfl }
-  obtain ⟨steps1, hrun1Rest⟩ :=
-    Backend.SelTarget.RunsIn.machine_le windows_laws windows_oneStep (env := run.env windowsLink)
-      (placement := code.placement) (instrs := .aluRI .sub .rsp 8 :: reactorInstrs run.stub) (asm :=
-      code.asm) (lift_runsIn pro.ran) (start := 1)
-      (fun i hi => by
-        change
-          (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[1 + i]? =
-            some ((prologue run.rootBytes)[i]'hi)
-        rw [Nat.add_comm 1 i, List.getElem?_cons_succ]
-        have hp := reactorInstrs_pieceAt run.stub i hi
-        rw [Nat.zero_add] at hp
-        exact hp)
-      (windows_reactor_placed code
-        (code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ hsub.ranSub)))
-      rfl
-  obtain ⟨fewer1, ran1, within1⟩ := hrun1Rest
+  obtain ⟨steps1, run1⟩ :=
+    stepWithin_of
+      (Backend.SelTarget.RunsIn.machine_le windows_laws windows_oneStep (env := run.env windowsLink)
+        (placement := code.placement) (instrs := .aluRI .sub .rsp 8 :: reactorInstrs run.stub)
+        (asm := code.asm) (lift_runsIn pro.ran) (start := 1)
+        (fun i hi => by
+          change
+            (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[1 + i]? =
+              some ((prologue run.rootBytes)[i]'hi)
+          rw [Nat.add_comm 1 i, List.getElem?_cons_succ]
+          have hp := reactorInstrs_pieceAt run.stub i hi
+          rw [Nat.zero_add] at hp
+          exact hp)
+        (windows_reactor_placed code
+          (code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ hsub.ranSub)))
+        rfl)
+  have ran1 := run1.ran
   rw [Nat.add_comm 1 _] at ran1
   exact
-    ⟨⟨subSteps, steps1, final⟩, hsub.subLe, fewer1, hsub.ranSub, ran1, pro.exitStatus, pro.rsp,
-      pro.kept, pro.regions, pro.defined, pro.world, pro.rootZero, hsub.withinSub, within1⟩
+    ⟨⟨subSteps, steps1, final⟩, hsub.subLe, run1.fewer, hsub.ranSub, ran1, pro.exitStatus, pro.rsp,
+      pro.kept, pro.regions, pro.defined, pro.world, pro.rootZero, hsub.withinSub, run1.within⟩
 
 /-- Outcome of running the Windows `_start` stub from program entry to the entry of `init`. This is
 proof-only evidence. -/
@@ -702,20 +638,21 @@ private theorem windows_stepReturns {run : Link.HeadlineRun}
     rw [hstep, hlab]
     rfl
   have spAt := windows_spIn_ofNat frame.sp (by omega) (Nat.le_refl _) (Nat.le_refl _)
-  obtain ⟨steps, hcsRest⟩ :=
-    (windows_codeStep (s :=
-          ⟨run.env windowsLink, code.placement, .aluRI .sub .rsp 8 :: reactorInstrs run.stub,
-            code.asm, state, loopIndex run.rootBytes + 4,
-            { pc := loopIndex run.rootBytes + 1, state }⟩)
-          { placed := windows_reactor_placed code frame.code
-            running := frame.running
-            rip := atRet
-            stepped }).within
-      spAt spAt
+  obtain ⟨steps, csOut⟩ :=
+    stepWithin_of
+      ((windows_codeStep (s :=
+            ⟨run.env windowsLink, code.placement, .aluRI .sub .rsp 8 :: reactorInstrs run.stub,
+              code.asm, state, loopIndex run.rootBytes + 4,
+              { pc := loopIndex run.rootBytes + 1, state }⟩)
+            { placed := windows_reactor_placed code frame.code
+              running := frame.running
+              rip := atRet
+              stepped }).within
+        spAt spAt)
   exact
-    ⟨steps, _, hcsRest.1, hcsRest.2.1,
+    ⟨steps, _, csOut.fewer, csOut.ran,
       ⟨frame.running, frame.sp, frame.kept, frame.stack, frame.defined, frame.code⟩, rfl, rfl,
-      fun _ _ => rfl, hcsRest.2.2⟩
+      fun _ _ => rfl, csOut.within⟩
 
 /-- `windowsLink` semantics are deterministic once the environment pair is fixed. -/
 private theorem windows_deterministic (env : windowsLink.Env) :
@@ -1002,6 +939,77 @@ private theorem windows_callView_root {run : Link.HeadlineRun}
         rw [hwb]
         omega)
 
+/-- Named witness unpacked from `Link.RealisesCore` for one Windows reactor call. This is proof-only
+evidence. -/
+private structure CoreCallOut {run : Link.HeadlineRun} {code : Link.ReactorCode windowsLink run}
+    (s : WindowsCallSite run code) (linMem : Memory) (r : WindowsCallRetOut) : Prop where
+  /-- the call outcome represents `s.result` against `linMem` -/
+  represents :
+    Lower.Represents windowsLink.width
+      (Link.callStack windowsLink (run.entrySp windowsLink) s.callee.need) run.entry.reactorSig
+      Link.reactorConvention ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem
+      (Lower.callView windowsLink.width run.entry.reactorSig Link.reactorConvention [s.root]
+          ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem).spans
+      s.result r.out
+  /-- stepping `r.steps` times from `s.entry` reaches `r.final` -/
+  ran : windowsLink.stepN (run.env windowsLink) r.steps s.entry = some r.final
+  /-- `r.final` either returns normally or ends via an exit event -/
+  exit :
+    windowsLink.ExitOk s.entry (run.entrySp windowsLink) s.ret s.callee.need (fun _ => false) r.out
+        r.final ∨
+      windowsLink.ExitedEarly r.out r.final
+  /-- `rsp` stays within `[entrySp + retBytes - need, entrySp + retBytes]` throughout -/
+  within :
+    windowsLink.SpWithin (run.env windowsLink) s.entry r.steps
+      ((run.entrySp windowsLink).toNat + windowsLink.retBytes - s.callee.need)
+      ((run.entrySp windowsLink).toNat + windowsLink.retBytes)
+  /-- `r.steps` obeys the callee's static step bound when present -/
+  cost : ∀ bound, s.callee.cost = some bound → r.steps ≤ bound
+
+/-- A `Link.RealisesCore` existential unpacks into a `WindowsCallRetOut` and `CoreCallOut`. -/
+private theorem coreCallOut_of {run : Link.HeadlineRun} {code : Link.ReactorCode windowsLink run}
+    {s : WindowsCallSite run code} {linMem : Memory}
+    (h :
+      ∃ outcome steps final,
+        Lower.Represents windowsLink.width
+            (Link.callStack windowsLink (run.entrySp windowsLink) s.callee.need)
+            run.entry.reactorSig Link.reactorConvention
+            ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem
+            (Lower.callView windowsLink.width run.entry.reactorSig Link.reactorConvention [s.root]
+                ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem).spans
+            s.result outcome ∧
+          windowsLink.stepN (run.env windowsLink) steps s.entry = some final ∧
+          (windowsLink.ExitOk s.entry (run.entrySp windowsLink) s.ret s.callee.need (fun _ => false)
+              outcome final ∨
+            windowsLink.ExitedEarly outcome final) ∧
+          windowsLink.SpWithin (run.env windowsLink) s.entry steps
+            ((run.entrySp windowsLink).toNat + windowsLink.retBytes - s.callee.need)
+            ((run.entrySp windowsLink).toNat + windowsLink.retBytes) ∧
+          ∀ bound, s.callee.cost = some bound → steps ≤ bound) :
+    ∃ r : WindowsCallRetOut, CoreCallOut s linMem r := by
+  refine
+    Classical.byContradiction fun hne => by
+      have hall :
+        ∀ outcome steps final,
+          Lower.Represents windowsLink.width
+              (Link.callStack windowsLink (run.entrySp windowsLink) s.callee.need)
+              run.entry.reactorSig Link.reactorConvention
+              ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem
+              (Lower.callView windowsLink.width run.entry.reactorSig Link.reactorConvention [s.root]
+                  ([BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat) linMem).spans
+              s.result outcome →
+            windowsLink.stepN (run.env windowsLink) steps s.entry = some final →
+            (windowsLink.ExitOk s.entry (run.entrySp windowsLink) s.ret s.callee.need
+                (fun _ => false) outcome final ∨
+              windowsLink.ExitedEarly outcome final) →
+            windowsLink.SpWithin (run.env windowsLink) s.entry steps
+              ((run.entrySp windowsLink).toNat + windowsLink.retBytes - s.callee.need)
+              ((run.entrySp windowsLink).toNat + windowsLink.retBytes) →
+            ¬(∀ bound, s.callee.cost = some bound → steps ≤ bound) :=
+        fun outcome steps final hrep hran hexit hwithin hcost =>
+        hne ⟨⟨outcome, steps, final⟩, ⟨hrep, hran, hexit, hwithin, hcost⟩⟩
+      grind
+
 /-- A Windows reactor callee runs from `s.entry` to return or early exit. -/
 private theorem windows_callRuns {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions X64.windows run)
@@ -1028,46 +1036,44 @@ private theorem windows_callRuns {run : Link.HeadlineRun}
   have called' : s.callee.meaning [s.root] (windowsLink.world s.entry) = some s.result := by
     rw [ready.worldEq]
     exact ready.called
-  obtain ⟨outcome, steps, hrest⟩ :=
-    ready.ok.realises s.entry (run.entrySp windowsLink) s.ret
-      [BitVec.ofNat 64 (run.rootAddr windowsLink)] linMem (fun _ => false) Link.reactorConvention
-      [s.root] s.result ready.entered.code entryOk' view ready.entered.defined ready.ok.conv
-      (by erw [viewIs]) called'
-  obtain ⟨final, represents, hfinalRest⟩ := hrest
-  exact
-    hfinalRest.elim fun ran h1 =>
-      h1.elim fun exit h2 =>
-        h2.elim fun within cost => by
-          erw [viewIs] at represents
-          rw [spNat,
-            show
-              run.rootAddr windowsLink - 8 + windowsLink.retBytes - s.callee.need =
-                run.rootAddr windowsLink - s.callee.need
-              by
-              change _ + 8 - _ = _
-              omega,
-            show run.rootAddr windowsLink - 8 + windowsLink.retBytes = run.rootAddr windowsLink
-              by
-              change _ + 8 = _
-              omega] at within
-          rcases exit with returned | ended
-          · exact
-              ⟨steps, final, ran, cost, within,
-                .inl
-                  (windows_callReturned_of_exitOk (r := ⟨outcome, steps, final⟩)
-                    { ready, spNat, ran, worldEq := represents.world,
-                      finalsRoot := fun root' finals => by
-                        have hfin := represents.finals
-                        rw [finals] at hfin
-                        exact Link.finalsRepresent_root hfin
-                      returned })⟩
-          · exact
-              ⟨steps, final, ran, cost, within,
-                .inr
-                  ⟨ended.ended, by
-                    have hp := ended.eventsPrefix
-                    rw [represents.world] at hp
-                    exact hp⟩⟩
+  obtain ⟨r, res⟩ :=
+    coreCallOut_of
+      (ready.ok.realises s.entry (run.entrySp windowsLink) s.ret
+        [BitVec.ofNat 64 (run.rootAddr windowsLink)] linMem (fun _ => false) Link.reactorConvention
+        [s.root] s.result ready.entered.code entryOk' view ready.entered.defined ready.ok.conv
+        (by erw [viewIs]) called')
+  have represents := res.represents
+  have within := res.within
+  erw [viewIs] at represents
+  rw [spNat,
+    show
+      run.rootAddr windowsLink - 8 + windowsLink.retBytes - s.callee.need =
+        run.rootAddr windowsLink - s.callee.need
+      by
+      change _ + 8 - _ = _
+      omega,
+    show run.rootAddr windowsLink - 8 + windowsLink.retBytes = run.rootAddr windowsLink
+      by
+      change _ + 8 = _
+      omega] at within
+  rcases res.exit with returned | ended
+  · exact
+      ⟨r.steps, r.final, res.ran, res.cost, within,
+        .inl
+          (windows_callReturned_of_exitOk (r := r)
+            { ready, spNat, ran := res.ran, worldEq := represents.world,
+              finalsRoot := fun root' finals => by
+                have hfin := represents.finals
+                rw [finals] at hfin
+                exact Link.finalsRepresent_root hfin
+              returned })⟩
+  · exact
+      ⟨r.steps, r.final, res.ran, res.cost, within,
+        .inr
+          ⟨ended.ended, by
+            have hp := ended.eventsPrefix
+            rw [represents.world] at hp
+            exact hp⟩⟩
 
 /-- Parameters describing the completion of a Windows reactor transition. This is data. -/
 private structure WindowsAfterCallSite where
@@ -1375,8 +1381,8 @@ private structure WindowsRunningRetReady {run : Link.HeadlineRun} (ctx : Windows
       else .running m.root' m.world'
   /-- `windows_reactor_enter` outcome -/
   ent :
-    WindowsEnterOut (run := run) (code := ctx.code)
-      ⟨ctx.code.step, t.state, loopIndex run.rootBytes + 1⟩ m.steps1 m.entry
+    ReactorEnterOut (L := windowsLink) (run := run) (code := ctx.code)
+      ⟨ctx.code.step, t.state, loopIndex run.rootBytes + 1⟩ 1 m.steps1 m.entry
   /-- `windows_callRuns` outcome -/
   callOut :
     WindowsCallOut (run := run) (code := ctx.code)
@@ -1462,8 +1468,8 @@ private structure WindowsRunningEndReady {run : Link.HeadlineRun} (ctx : Windows
       else .running m.root' m.world'
   /-- `windows_reactor_enter` outcome -/
   ent :
-    WindowsEnterOut (run := run) (code := ctx.code)
-      ⟨ctx.code.step, t.state, loopIndex run.rootBytes + 1⟩ m.steps1 m.entry
+    ReactorEnterOut (L := windowsLink) (run := run) (code := ctx.code)
+      ⟨ctx.code.step, t.state, loopIndex run.rootBytes + 1⟩ 1 m.steps1 m.entry
   /-- `windows_callRuns` outcome -/
   callOut :
     WindowsCallOut (run := run) (code := ctx.code)
@@ -1506,6 +1512,59 @@ private theorem windows_answers_running_end {run : Link.HeadlineRun} (ctx : Wind
         (Nat.le_trans (Nat.add_le_add_right (Nat.le_succ 2) c) hfits),
       ready.within12⟩
 
+/-- Named view of `code.Match` for a `.running` reactor state. This is proof-only evidence. -/
+private structure RunningMatchOut {run : Link.HeadlineRun} (code : Link.ReactorCode windowsLink run)
+    (rw0 : WindowsRootWorld) (state : MachState) (bytes : List UInt8) : Prop where
+  /-- `state` satisfies `code.InFrame` -/
+  frame : code.InFrame state
+  /-- `rip` points at `winLoopAddr code` -/
+  atLoop : windowsLink.pc state = winLoopAddr code
+  /-- machine world matches `rw0.world` -/
+  atWorld : windowsLink.world state = rw0.world
+  /-- `bytes` encodes `rw0.root` -/
+  encoded : Core.Ty.encode windowsLink.width run.entry.root rw0.root = some bytes
+  /-- the root region in `state` holds `bytes` -/
+  held : (windowsLink.mem state).readBytes (run.rootAddr windowsLink) bytes.length = bytes
+
+/-- `code.Match` on a `.running` state unpacks into `RunningMatchOut`. -/
+private theorem runningMatch_of {run : Link.HeadlineRun} {code : Link.ReactorCode windowsLink run}
+    {rw0 : WindowsRootWorld} {state : MachState}
+    (matched : code.Match (winLoopAddr code) (.running rw0.root rw0.world) state) :
+    ∃ bytes, RunningMatchOut code rw0 state bytes := by
+  unfold Link.ReactorCode.Match at matched
+  have ⟨bytes, hbytes⟩ :
+    ∃ bytes,
+      Core.Ty.encode windowsLink.width run.entry.root rw0.root = some bytes ∧
+        (windowsLink.mem state).readBytes (run.rootAddr windowsLink) bytes.length = bytes :=
+    by simp_all
+  exact ⟨bytes, by constructor <;> grind⟩
+
+/-- Named view of `Link.Reactor.call_some` for a `running` transition. This is proof-only
+evidence. -/
+private structure RunningStepCallOut (run : Link.HeadlineRun) (t : WindowsStepTarget)
+    (rw0 : WindowsRootWorld) (root' : Core.Val) (world' : World) : Prop where
+  /-- `run.entry.step` returns `root'` and `world'` -/
+  called :
+    run.meaning run.oracle run.entry.step [rw0.root] rw0.world = some ⟨.unit, [root'], world'⟩
+  /-- `t.events` matches the cut prefix of `world'` -/
+  evEq : t.events = (Link.Reactor.cutAtExit Backend.linuxExits (world'.drop rw0.world.length)).1
+  /-- `t.next` matches the post-cut reactor state -/
+  nxtEq :
+    t.next =
+      let cut := Link.Reactor.cutAtExit Backend.linuxExits (world'.drop rw0.world.length)
+      if cut.2 then .ended (rw0.world ++ cut.1) else .running root' world'
+
+/-- `Link.Reactor.call_some` on a `running` transition unpacks into `RunningStepCallOut`. -/
+private theorem runningStepCall_of {run : Link.HeadlineRun} {t : WindowsStepTarget}
+    {rw0 : WindowsRootWorld}
+    (stepped :
+      Link.Reactor.transition Backend.linuxExits (run.meaning run.oracle) run.entry
+          (.running rw0.root rw0.world) =
+        some { events := t.events, next := t.next }) :
+    ∃ root' world', RunningStepCallOut run t rw0 root' world' := by
+  obtain ⟨root', world', hcall⟩ := Link.Reactor.call_some stepped
+  exact ⟨root', world', hcall.1, congrArg (·.events) hcall.2, congrArg (·.next) hcall.2⟩
+
 /-- The Windows machine simulates one `running` reactor transition. -/
 private theorem windows_answers_running {run : Link.HeadlineRun} (ctx : WindowsAnswerCtx run)
     {t : WindowsStepTarget} {rw0 : WindowsRootWorld}
@@ -1520,20 +1579,17 @@ private theorem windows_answers_running {run : Link.HeadlineRun} (ctx : WindowsA
     Nat.le_trans (Nat.le_add_right _ _) fits.root
   have stepLow : ctx.code.lowest ≤ run.rootAddr windowsLink - ctx.code.step.need :=
     Nat.sub_le_sub_left (Nat.le_max_right _ _) _
-  obtain ⟨frame, atLoop, hmatchRest⟩ := matched
-  have atWorld := hmatchRest.1
-  obtain ⟨bytes, encoded, held⟩ := hmatchRest.2
-  obtain ⟨root', world', hcallRest⟩ := Link.Reactor.call_some stepped
-  obtain ⟨called, tr⟩ := hcallRest
-  have hevEq := congrArg (·.events) tr
-  have hnxtEq := congrArg (·.next) tr
+  obtain ⟨bytes, mMatch⟩ := runningMatch_of matched
+  obtain ⟨root', world', rCall⟩ := runningStepCall_of stepped
+  have hevEq := rCall.evEq
+  have hnxtEq := rCall.nxtEq
   have stepOk := windows_callee_ok ctx.assumptions ctx.code ctx.code.stepCode
   obtain ⟨steps1, entry, ent⟩ :=
     windows_reactor_enter ctx.assumptions (s :=
       ⟨ctx.code.step, t.state, loopIndex run.rootBytes + 1⟩)
       { reaches := stepOk.reaches
-        frame
-        atMove := atLoop.trans (windows_reactor_addr_loop ctx.code)
+        frame := mMatch.frame
+        atMove := mMatch.atLoop.trans (windows_reactor_addr_loop ctx.code)
         getMove := reactorInstrs_tail run.stub 3
         getCall := by
           rw [ctx.code.stepSym]
@@ -1547,16 +1603,16 @@ private theorem windows_answers_running {run : Link.HeadlineRun} (ctx : WindowsA
         worldEq := by
           change entry.world = rw0.world
           have hw1 : entry.world = t.state.world := ent.world
-          have hw2 : t.state.world = rw0.world := atWorld
+          have hw2 : t.state.world = rw0.world := mMatch.atWorld
           exact hw1.trans hw2
-        encoded
+        encoded := mMatch.encoded
         held :=
           (Link.Memory.readBytes_congr fun i _ =>
                 ent.bytes (run.rootAddr windowsLink + i) (Nat.le_add_right _ _)).trans
-            held
+            mMatch.held
         called := by
           rw [ctx.code.stepCode.meaning, ctx.code.stepSym]
-          exact called }
+          exact rCall.called }
   have within12 :=
     Backend.SelTarget.SpWithin.append
       (ent.within.widen (Nat.le_trans stepLow (Nat.sub_le_sub_left stepOk.reaches.room _))
@@ -1567,10 +1623,10 @@ private theorem windows_answers_running {run : Link.HeadlineRun} (ctx : WindowsA
   rcases callOut.outcome with ret | ended
   · exact
       windows_answers_running_ret ctx (m := m)
-        ⟨frame, atWorld, hevEq, hnxtEq, ent, callOut, ret, within12⟩
+        ⟨mMatch.frame, mMatch.atWorld, hevEq, hnxtEq, ent, callOut, ret, within12⟩
   · exact
       windows_answers_running_end ctx (m := m)
-        ⟨frame, atWorld, hevEq, hnxtEq, ent, callOut, ended, within12⟩
+        ⟨mMatch.frame, mMatch.atWorld, hevEq, hnxtEq, ent, callOut, ended, within12⟩
 
 /-- The Windows machine simulates any non-ended source reactor transition. -/
 private theorem windows_answers {run : Link.HeadlineRun} (ctx : WindowsAnswerCtx run)

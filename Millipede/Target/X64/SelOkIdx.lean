@@ -128,7 +128,7 @@ public structure LoadIdxReady (site : PatSite) (spec : LoadIdxSpec) : Prop where
         (Lin.indexedAddr spec.x spec.y spec.scale spec.offset) =
       some spec.value
 
-/-- Helper running the single indexed load instruction onto `bi.krun` and building `Computes`. -/
+/-- Appending the indexed load instruction onto `bi.krun` satisfies `Computes`. -/
 private theorem loadIdx_computes {site : PatSite} {spec : LoadIdxSpec}
     (ready : LoadIdxReady site spec) (dstOk : target.DstOk site.ctx.frame.stackBytes site.dst) :
     Computes site
@@ -273,7 +273,7 @@ private structure FinishStoreIdxStep where
   /-- scratch registers modified by `pre` -/
   regs : List Reg
   /-- machine state reached by `pre` -/
-  m : MachState
+  midState : MachState
   /-- memory operand stored through -/
   addrMem : Mem
   /-- register holding the stored word -/
@@ -295,13 +295,14 @@ private structure FinishStoreIdxReady (spec : StoreIdxSpec) (step : FinishStoreI
       spec.state.mem.writeNat (Lin.indexedAddr spec.x spec.y spec.scale spec.offset)
         spec.width.bytes spec.value.toNat
   /-- the prefix runs straight writing only `step.regs` -/
-  krun : KRun step.pre step.regs [] spec.state step.m
+  krun : KRun step.pre step.regs [] spec.state step.midState
   /-- every written register is a scratch register -/
   regSub : ∀ r' ∈ step.regs, r' ∈ scratchRegs
-  /-- `step.r` holds `spec.value` in `step.m` -/
-  rHeld : step.m.regs step.r = some spec.value
-  /-- `step.addrMem` evaluates to the indexed address in `step.m` -/
-  mAddr : step.m.addr step.addrMem = some (Lin.indexedAddr spec.x spec.y spec.scale spec.offset)
+  /-- `step.r` holds `spec.value` in `step.midState` -/
+  rHeld : step.midState.regs step.r = some spec.value
+  /-- `step.addrMem` evaluates to the indexed address in `step.midState` -/
+  mAddr :
+    step.midState.addr step.addrMem = some (Lin.indexedAddr spec.x spec.y spec.scale spec.offset)
 
 /-- Appending the final `storeInstr` to a prepared prefix discharges `StorePatOut`. -/
 private theorem finish_storeIdx {spec : StoreIdxSpec} {step : FinishStoreIdxStep}
@@ -309,21 +310,22 @@ private theorem finish_storeIdx {spec : StoreIdxSpec} {step : FinishStoreIdxStep
     ∃ next,
       StorePatOut (step.pre ++ [storeInstr spec.width step.addrMem step.r]) spec.state spec.mem
         next := by
-  have memM : step.m.mem = spec.state.mem := ready.krun.writes.mem_eq
+  have memM : step.midState.mem = spec.state.mem := ready.krun.writes.mem_eq
   have wrM :
-    step.m.mem.writable (Lin.indexedAddr spec.x spec.y spec.scale spec.offset) spec.width.bytes =
+    step.midState.mem.writable (Lin.indexedAddr spec.x spec.y spec.scale spec.offset)
+        spec.width.bytes =
       true := by
     rw [memM]
     exact ready.writable
   have stores :
-    step.m.store spec.width.bytes step.addrMem spec.value =
+    step.midState.store spec.width.bytes step.addrMem spec.value =
       some
-        (stored step.m spec.width.bytes (Lin.indexedAddr spec.x spec.y spec.scale spec.offset)
-          spec.value) := by
+        (stored step.midState spec.width.bytes
+          (Lin.indexedAddr spec.x spec.y spec.scale spec.offset) spec.value) := by
     simp only [MachState.store, ready.mAddr, Option.bind_eq_bind, Option.bind_some]
     exact storeAt_some spec.value wrM
   have kstep :=
-    KRun.store (state := step.m)
+    KRun.store (state := step.midState)
       { instr := storeInstr spec.width step.addrMem step.r
         count := spec.width.bytes
         addr := Lin.indexedAddr spec.x spec.y spec.scale spec.offset

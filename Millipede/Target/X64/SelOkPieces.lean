@@ -8,9 +8,9 @@ public import Millipede.Backend.SelMoves
 
 The straight pieces of `SelTarget.Patterns`: `moveTo_runs`, `frameAddr_runs`, `load_runs`,
 `store_runs`, `jnz_runs`, and `jcmp_runs`. This module also re-exports the target-generic pattern
-site and binary-operation bundles `PatSite`, `BinInputs`, `BinOperands`, `BinOutcome`,
-`BinDoneSite`, and `BinDone` instantiated at `X64.target`. A pattern's code before its last move
-`Computes` the value, and `finish_runs` adds the move.
+site and binary-operation bundles `PatSite`, `BinInputs`, `BinOperands`, `BinOutcome`, and
+`BinDoneSite` instantiated at `X64.target`. A pattern's code before its last move `Computes` the
+value, and `finish_runs` adds the move.
 -/
 
 namespace Millipede.X64.Sel
@@ -43,11 +43,6 @@ public abbrev BinOutcome (site : PatSite) (code : List Instr) (value : BitVec 64
 /-- A binary pattern at `site` runs to a final state meeting `BinOutcome`. -/
 public abbrev BinDoneSite (site : PatSite) (code : List Instr) (value : BitVec 64) : Prop :=
   SelTarget.BinDoneSite site code value
-
-/-- Flat postcondition matching `SelTarget.Patterns.bin_runs`. -/
-public abbrev BinDone (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (code : List Instr)
-    (value : BitVec 64) (state : MachState) : Prop :=
-  target.BinDone ctx pc base dst code value state
 
 /-! ## Registers and operands -/
 

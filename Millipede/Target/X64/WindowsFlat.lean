@@ -171,8 +171,8 @@ private theorem serviceImpl_transfer_bounds {oracle : Oracle} {num : Nat} {c : S
           rw [hworld]
           simp)
         (by rcases hnum with rfl | rfl <;> simp [hname])
-    obtain ⟨fd', len', hargRest⟩ := hioEv
-    have hargs' := hargRest.1
+    obtain ⟨fd', len', harg⟩ := hioEv
+    have ⟨hargs', hfdLt, hlenLt⟩ := harg
     have hperf' := hperf
     simp only [SyscallSpec.perform, List.map_cons, List.map_nil] at hperf'
     split at hperf'
@@ -187,10 +187,10 @@ private theorem serviceImpl_transfer_bounds {oracle : Oracle} {num : Nat} {c : S
           ⟨⟨fd, buf, len⟩, rfl, by
             dsimp only
             rw [hargs'.1]
-            exact hargRest.2.1, by
+            exact hfdLt, by
             dsimp only
             rw [hargs'.2]
-            exact hargRest.2.2⟩
+            exact hlenLt⟩
     · cases hperf'
   · simp [hargs] at hlen
 
@@ -745,6 +745,26 @@ public structure WindowsRealiseEnv (c : WindowsCoreSite) (smaller : Core.FnMeani
           ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
             ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32
 
+/-- Machine execution outcome lifting a Flat run into `Link.RealisesCoreAt` on `windowsLink`. This
+is proof-only evidence. -/
+private structure FlatMachineOut (c : WindowsCoreSite) (cost : List Core.Val → Option Nat)
+    (vals : List Core.Val) (entry : MachState) (sp retAddr : BitVec 64) (hidden : Nat → Bool)
+    (out : CallOutcome 64) (steps : Nat) (final : MachState) : Prop where
+  /-- `windowsLink.stepN` reaches `final` in `steps` steps -/
+  stepN : windowsLink.stepN c.env steps entry = some final
+  /-- execution returns cleanly or exits early -/
+  exitOrEarly :
+    windowsLink.ExitOk entry sp retAddr (windowsLink.stackNeed c.placement c.allocated) hidden out
+        final ∨
+      windowsLink.ExitedEarly out final
+  /-- the stack pointer stays within the call frame throughout -/
+  spWithin :
+    windowsLink.SpWithin c.env entry steps
+      (sp.toNat + windowsLink.retBytes - windowsLink.stackNeed c.placement c.allocated)
+      (sp.toNat + windowsLink.retBytes)
+  /-- `steps` obeys `cost vals` when a bound is present -/
+  costBound : ∀ bound, cost vals = some bound → steps ≤ bound
+
 /-- Combining `Lower.statement` with a Flat-to-machine realisation step establishes
 `Link.RealisesCoreAt` on `windowsLink`. -/
 private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
@@ -775,15 +795,7 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
                 (windowsLink.frameOf c.allocated).dataBytes) =
             .returned { outcome := out, cost := flatCost } →
           flatCost ≤ Lower.tickBoundAt .w64 c.fn c.flatFn vals →
-          ∃ steps final,
-            windowsLink.stepN c.env steps entry = some final ∧
-              (windowsLink.ExitOk entry sp retAddr (windowsLink.stackNeed c.placement c.allocated)
-                  hidden out final ∨
-                windowsLink.ExitedEarly out final) ∧
-              windowsLink.SpWithin c.env entry steps
-                (sp.toNat + windowsLink.retBytes - windowsLink.stackNeed c.placement c.allocated)
-                (sp.toNat + windowsLink.retBytes) ∧
-              ∀ bound, cost vals = some bound → steps ≤ bound) :
+          ∃ steps final, FlatMachineOut c cost vals entry sp retAddr hidden out steps final) :
     Link.RealisesCoreAt windowsLink (hbits := rfl) c.env c.placement.code c.placement.codeBase
       (windowsLink.stackNeed c.placement c.allocated) cost c.fn.sig smaller := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
@@ -825,15 +837,12 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
     machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk' view defined
       hioOut ran hflatRun.2
   exact
-    hmach.elim fun hstep h1 =>
-      h1.elim fun hexit h2 =>
-        h2.elim fun hwithin hcost =>
-          ⟨out, steps, final,
-            Link.Represents.of_agree (mem := linMem) (mem' := flatMem) rfl ag.outside
-              (by
-                rw [← congrArg (·.spans) sameView]
-                exact outRepresents),
-            hstep, hexit, hwithin, hcost⟩
+    ⟨out, steps, final,
+      Link.Represents.of_agree (mem := linMem) (mem' := flatMem) rfl ag.outside
+        (by
+          rw [← congrArg (·.spans) sameView]
+          exact outRepresents),
+      hmach.stepN, hmach.exitOrEarly, hmach.spWithin, hmach.costBound⟩
 
 /-- `Link.RealisesCore` for a compiled Core function on `windowsLink` without a step bound. -/
 public theorem windows_core_realises {c : WindowsCoreSite} {smaller : Core.FnMeaning}
@@ -878,7 +887,8 @@ public theorem windows_core_realises {c : WindowsCoreSite} {smaller : Core.FnMea
         (windowsServiceCalls (windowsTarget.oracle c.env) c.calls) hem.selected hem.assembled
         hem.aligned hem.patched hem.piece callees entry sp retAddr args linMem hidden out codeIn
         entryOk view defined ⟨fun _ _ => 0, ⟨out, flatCost⟩, hruns, rfl⟩
-    exact ⟨steps, final, hsel.1, hsel.2.1, hsel.2.2, fun _ h => by cases h⟩
+    have ⟨hstep, hexit, hwithin⟩ := hsel
+    exact ⟨steps, final, ⟨hstep, hexit, hwithin, fun _ h => by cases h⟩⟩
 
 /-- Step-bound parameters for `windows_core_realises_within`. This is data. -/
 public structure WindowsWithinBounds where
@@ -914,6 +924,148 @@ public structure WindowsWithinReady (c : WindowsCoreSite) (b : WindowsWithinBoun
             (windowsTarget.kit.maxInstrLen c.allocated) b.callBound ≤
           b.bound vals
 
+/-- Call-site data for translating a Flat execution into a bounded Windows machine run. This is
+data. -/
+private structure FlatWithinCallData where
+  /-- Core argument values -/
+  vals : List Core.Val
+  /-- machine state at function entry -/
+  entry : MachState
+  /-- stack pointer at entry -/
+  sp : BitVec 64
+  /-- return address on the stack -/
+  retAddr : BitVec 64
+  /-- argument words passed at entry -/
+  args : List (BitVec 64)
+  /-- Lin memory view at entry -/
+  linMem : Memory
+  /-- hidden memory mask -/
+  hidden : Nat → Bool
+  /-- Flat call outcome -/
+  out : CallOutcome 64
+  /-- Flat interpreter fuel -/
+  fuel : Nat
+  /-- Flat tick cost -/
+  flatCost : Nat
+
+/-- Flat execution preconditions for `windows_flat_to_machine_within`. This is proof-only
+evidence. -/
+private structure FlatWithinCallReady (c : WindowsCoreSite) (d : FlatWithinCallData) : Prop where
+  /-- linked code resides in `d.entry.mem` -/
+  codeIn : windowsLink.CodeIn c.env (windowsLink.mem d.entry) c.placement.code
+  /-- `d.entry` satisfies the entry contract -/
+  entryOk :
+    windowsLink.EntryOk c.placement.codeBase c.allocated.hiddenResult d.args d.retAddr
+      (windowsLink.stackNeed c.placement c.allocated) d.entry d.sp
+  /-- `d.linMem` views `d.entry.mem` outside the frame -/
+  view :
+    MemView d.linMem (windowsLink.mem d.entry)
+      (fun a =>
+        d.hidden a ||
+          inRange
+            (d.sp.toNat + windowsLink.retBytes - windowsLink.stackNeed c.placement c.allocated)
+            (windowsLink.stackNeed c.placement c.allocated) a)
+  /-- all bytes in `d.entry` are defined -/
+  defined : ∀ a, windowsLink.undef d.entry a = false
+  /-- I/O arguments satisfy `IoArgsOk` -/
+  ioOut : IoArgsOk (windowsLink.world d.entry) d.out.world
+  /-- Flat execution produces `(d.out, d.flatCost)` -/
+  ran :
+    c.flatFn.run
+        (Link.flatCtx windowsLink c.env (windowsServiceCalls (windowsTarget.oracle c.env) c.calls))
+        d.fuel (windowsLink.dataAddrAt (windowsLink.frameOf c.allocated) d.sp)
+        (windowsLink.world d.entry) d.args
+        (withMachineBlock d.linMem (windowsLink.mem d.entry)
+          (windowsLink.dataAddrAt (windowsLink.frameOf c.allocated) d.sp)
+          (windowsLink.frameOf c.allocated).dataBytes) =
+      .returned { outcome := d.out, cost := d.flatCost }
+  /-- `d.flatCost` obeys the lowered tick bound -/
+  flatCostLe : d.flatCost ≤ Lower.tickBoundAt .w64 c.fn c.flatFn d.vals
+
+/-- Unpacked result of `windows_select_within` for a single call. This is proof-only evidence. -/
+private structure SelectWithinOut (stepOk exitOk spOk boundOk : Prop) : Prop where
+  /-- machine execution reaches the final state -/
+  stepN : stepOk
+  /-- execution returns cleanly or exits early -/
+  exitOrEarly : exitOk
+  /-- stack pointer stays inside the call frame throughout -/
+  spWithin : spOk
+  /-- step count obeys every valid callee-bound certificate -/
+  costBound : boundOk
+
+/-- The four conjuncts of `windows_select_within` unpack into a `SelectWithinOut`. -/
+private theorem selectWithinOut_of {stepOk exitOk spOk boundOk : Prop}
+    (h : stepOk ∧ exitOk ∧ spOk ∧ boundOk) : SelectWithinOut stepOk exitOk spOk boundOk := by
+  constructor <;> simp_all
+
+/-- Combined function, bound, and call-site data for `windows_flat_to_machine_within`. This is
+data. -/
+private structure FlatWithinSite where
+  /-- compiled Windows Core function site -/
+  core : WindowsCoreSite
+  /-- step-bound certificate parameters -/
+  bounds : WindowsWithinBounds
+  /-- per-call entry and Flat execution data -/
+  call : FlatWithinCallData
+
+/-- A bounded Flat execution lifts to a bounded Windows machine run within `s.bounds.bound
+s.call.vals`. -/
+private theorem windows_flat_to_machine_within {s : FlatWithinSite} {smaller : Core.FnMeaning}
+    (envOk : WindowsRealiseEnv s.core smaller) (withinOk : WindowsWithinReady s.core s.bounds)
+    (callOk : FlatWithinCallReady s.core s.call) :
+    ∃ steps final,
+      FlatMachineOut s.core (fun vals => some (s.bounds.bound vals)) s.call.vals s.call.entry
+        s.call.sp s.call.retAddr s.call.hidden s.call.out steps final := by
+  let c := s.core
+  let b := s.bounds
+  let d := s.call
+  obtain ⟨em, hem⟩ := envOk.compiled.compiled.emitted
+  obtain ⟨potential, hCallsBounded, hPot0⟩ := Lin.callBound_bounded withinOk.callsChecked
+  have hruns :
+    c.allocated.Runs
+      { oracle := windowsTarget.oracle c.env
+        syscalls := windowsTarget.syscalls c.env
+        calls := windowsServiceCalls (windowsTarget.oracle c.env) c.calls
+        dataAddr := windowsTarget.dataAddrAt (windowsTarget.frameOf c.allocated) d.sp
+        clobbered := windowsTarget.kit.conv.callClobbers
+        junk := fun _ _ => 0 } d.args
+      (withMachineBlock d.linMem d.entry.mem
+        (windowsTarget.dataAddrAt (windowsTarget.frameOf c.allocated) d.sp)
+        (windowsTarget.frameOf c.allocated).dataBytes)
+      d.entry.world ⟨d.out, d.flatCost⟩ := by
+    rw [envOk.syscalls]
+    exact
+      windows_allocated_runs (a := ⟨c.flatFn, c.servicedFn, c.allocated, c.placement⟩)
+        envOk.compiled.compiled (r :=
+        ⟨windowsTarget.oracle c.env, c.calls, d.sp, d.entry.mem, d.linMem, d.entry.world, d.args,
+          d.fuel, ⟨d.out, d.flatCost⟩⟩)
+        envOk.callsAppend callOk.ioOut
+        (by
+          have hran := callOk.ran
+          unfold Link.flatCtx at hran
+          rw [envOk.syscalls] at hran
+          exact hran)
+  obtain ⟨linSteps, hLinStepsLe, hrun⟩ :=
+    Link.tickBounded_of_span withinOk.checked _ d.args _ d.entry.world ⟨d.out, d.flatCost⟩ hruns
+  obtain ⟨steps, final, hsel⟩ :=
+    windows_select_within c.allocated em.instrs em.asm c.env c.placement em.bytes
+      (windowsServiceCalls (windowsTarget.oracle c.env) c.calls) b.cost linSteps
+      (Lower.tickBoundAt .w64 c.fn c.flatFn d.vals) hem.selected hem.assembled hem.aligned
+      hem.patched hem.piece withinOk.callees d.entry d.sp d.retAddr d.args d.linMem d.hidden d.out
+      callOk.codeIn callOk.entryOk callOk.view callOk.defined
+      ⟨fun _ _ => 0, ⟨d.out, d.flatCost⟩, hrun, hruns.2, rfl, callOk.flatCostLe⟩
+  have sw := selectWithinOut_of hsel
+  refine ⟨steps, final, ⟨sw.stepN, sw.exitOrEarly, sw.spWithin, fun bound hb => ?_⟩⟩
+  cases hb
+  exact
+    Nat.le_trans
+      (Link.steps_le_machineBound
+        (sw.costBound b.callCost potential b.callBound.perTick 0 withinOk.costsLe hCallsBounded)
+        (Nat.le_trans hLinStepsLe
+          (Nat.mul_le_mul_right _ (Nat.add_le_add_right callOk.flatCostLe 1)))
+        (Nat.le_refl _) hPot0 rfl)
+      (withinOk.boundHolds d.vals em.instrs hem.selected)
+
 /-- `Link.RealisesCoreAt` for a compiled Core function on `windowsLink` within `b.bound`. -/
 public theorem windows_core_realises_within {c : WindowsCoreSite} {b : WindowsWithinBounds}
     {smaller : Core.FnMeaning} (envOk : WindowsRealiseEnv c smaller)
@@ -924,54 +1076,8 @@ public theorem windows_core_realises_within {c : WindowsCoreSite} {b : WindowsWi
   windows_core_realises_of_flat envOk
     fun vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined
       hioOut ran flatCostLe =>
-    by
-    obtain ⟨em, hem⟩ := envOk.compiled.compiled.emitted
-    obtain ⟨potential, hCallsBounded, hPot0⟩ := Lin.callBound_bounded withinOk.callsChecked
-    have hruns :
-      c.allocated.Runs
-        { oracle := windowsTarget.oracle c.env
-          syscalls := windowsTarget.syscalls c.env
-          calls := windowsServiceCalls (windowsTarget.oracle c.env) c.calls
-          dataAddr := windowsTarget.dataAddrAt (windowsTarget.frameOf c.allocated) sp
-          clobbered := windowsTarget.kit.conv.callClobbers
-          junk := fun _ _ => 0 } args
-        (withMachineBlock linMem entry.mem
-          (windowsTarget.dataAddrAt (windowsTarget.frameOf c.allocated) sp)
-          (windowsTarget.frameOf c.allocated).dataBytes)
-        entry.world ⟨out, flatCost⟩ := by
-      rw [envOk.syscalls]
-      exact
-        windows_allocated_runs (a := ⟨c.flatFn, c.servicedFn, c.allocated, c.placement⟩)
-          envOk.compiled.compiled (r :=
-          ⟨windowsTarget.oracle c.env, c.calls, sp, entry.mem, linMem, entry.world, args, fuel,
-            ⟨out, flatCost⟩⟩)
-          envOk.callsAppend hioOut
-          (by
-            unfold Link.flatCtx at ran
-            rw [envOk.syscalls] at ran
-            exact ran)
-    obtain ⟨linSteps, hLinStepsLe, hrun⟩ :=
-      Link.tickBounded_of_span withinOk.checked _ args _ entry.world ⟨out, flatCost⟩ hruns
-    obtain ⟨steps, final, hsel⟩ :=
-      windows_select_within c.allocated em.instrs em.asm c.env c.placement em.bytes
-        (windowsServiceCalls (windowsTarget.oracle c.env) c.calls) b.cost linSteps
-        (Lower.tickBoundAt .w64 c.fn c.flatFn vals) hem.selected hem.assembled hem.aligned
-        hem.patched hem.piece withinOk.callees entry sp retAddr args linMem hidden out codeIn
-        entryOk view defined ⟨fun _ _ => 0, ⟨out, flatCost⟩, hrun, hruns.2, rfl, flatCostLe⟩
-    exact
-      hsel.elim fun hstep h1 =>
-        h1.elim fun hexit h2 =>
-          h2.elim fun hwithin hcost =>
-            ⟨steps, final, hstep, hexit, hwithin, fun bound hb => by
-              cases hb
-              exact
-                Nat.le_trans
-                  (Link.steps_le_machineBound
-                    (hcost b.callCost potential b.callBound.perTick 0 withinOk.costsLe
-                      hCallsBounded)
-                    (Nat.le_trans hLinStepsLe
-                      (Nat.mul_le_mul_right _ (Nat.add_le_add_right flatCostLe 1)))
-                    (Nat.le_refl _) hPot0 rfl)
-                  (withinOk.boundHolds vals em.instrs hem.selected)⟩
+    windows_flat_to_machine_within (s :=
+      ⟨c, b, ⟨vals, entry, sp, retAddr, args, linMem, hidden, out, fuel, flatCost⟩⟩) envOk withinOk
+      ⟨codeIn, entryOk, view, defined, hioOut, ran, flatCostLe⟩
 
 end Millipede.X64

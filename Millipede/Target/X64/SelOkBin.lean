@@ -122,7 +122,7 @@ private structure KRunResultSpec where
   /-- computed value word -/
   value : BitVec 64
   /-- flags left by `instr` -/
-  fl : Flags
+  flags : Flags
   /-- state reached by `pre` -/
   mid : MachState
 
@@ -136,12 +136,12 @@ private structure KRunBinResultReady (site : PatSite) (spec : KRunResultSpec) : 
   krun : KRun spec.pre [resultReg site.dst] [] site.state spec.mid
   /-- `spec.instr` keeps `rsp` -/
   keeps : keepsRsp spec.instr = true
-  /-- executing `spec.instr` writes `spec.value` to `resultReg site.dst` and sets `spec.fl` -/
+  /-- executing `spec.instr` writes `spec.value` to `resultReg site.dst` and sets `spec.flags` -/
   ran :
     execPlain spec.mid spec.mid.rip spec.instr =
       some
         { spec.mid.setReg (resultReg site.dst) spec.value with
-          flags := spec.fl, rip := spec.mid.rip }
+          flags := spec.flags, rip := spec.mid.rip }
 
 /-- Appending a single instruction that computes `spec.value` into `resultReg site.dst` followed by
 moving into `site.dst` satisfies `BinDoneSite`. -/
@@ -152,7 +152,7 @@ private theorem kRun_binResult {site : PatSite} {spec : KRunResultSpec}
       spec.value := by
   obtain ⟨resNotRsp, resOk⟩ := resultReg_ok ready.dstOk
   have kstep :=
-    KRun.setReg (state := spec.mid) ⟨spec.instr, resultReg site.dst, spec.value, spec.fl⟩
+    KRun.setReg (state := spec.mid) ⟨spec.instr, resultReg site.dst, spec.value, spec.flags⟩
       ready.keeps ready.ran
   exact
     kRun_binDone (spec := ⟨spec.pre ++ [spec.instr], _, resultReg site.dst, spec.value, _⟩)
@@ -198,8 +198,8 @@ public structure BinPatReady (b : BinSite) : Prop where
   /-- both source operands are well-formed and hold their entry words -/
   operands : BinOperands b.site b.inputs
 
-/-- Combined preconditions for binary patterns that may clobber and restore `rcx` (shifts and
-32-bit rotates). This is proof-only evidence. -/
+/-- Combined preconditions for shift and 32-bit rotate patterns that may clobber and restore `rcx`.
+This is proof-only evidence. -/
 public structure BinRcxReady (b : BinSite) : Prop where
   /-- site and binary operands satisfy `BinPatReady` -/
   base : BinPatReady b
@@ -529,7 +529,7 @@ public theorem bin_setcc {b : BinSite} {op : BinOp} {cond : Cond} (ready : BinPa
   exact hdone
 
 /-- Specification of a shift or rotate core executed with operands in `r11` and `rcx`. This is a
-mix: `code`, `coreWrites`, `val`, and `fl` are data; `writesR11` and `runs` are proofs. -/
+mix: `code`, `coreWrites`, `val`, and `flags` are data; `writesR11` and `runs` are proofs. -/
 private structure RcxCore (x y : BitVec 64) where
   /-- core instruction sequence operating on `r11` and `rcx` -/
   code : List Instr
@@ -538,7 +538,7 @@ private structure RcxCore (x y : BitVec 64) where
   /-- computed result word written into `r11` -/
   val : BitVec 64
   /-- resulting flags as a function of the pre-core state -/
-  fl : MachState → Flags
+  flags : MachState → Flags
   /-- `code` writes only `r11` -/
   writesR11 : ∀ r ∈ coreWrites, r = .r11
   /-- `code` executes from any state holding `x` in `r11` and `y` in `rcx` -/
@@ -548,9 +548,9 @@ private structure RcxCore (x y : BitVec 64) where
         m.regs .rcx = some y →
         KRun code coreWrites [] m
           { m.setReg .r11 val with
-            flags := fl m, rip := m.rip }
+            flags := flags m, rip := m.rip }
 
-/-- Helper executing an `rcx`-based binary operation when `rcx` need not be preserved. -/
+/-- An `rcx`-based binary operation runs to `BinDoneSite` when `rcx` is not live. -/
 private theorem kRun_binWithRcx_dead {b : BinSite} {spot : Spot} (ready : BinRcxReady b)
     (core : RcxCore b.inputs.lhsVal b.inputs.rhsVal)
     (hrhs : b.site.ctx.src b.inputs.rhs = .loc spot)
@@ -637,7 +637,8 @@ private theorem rcx_live_allow {b : BinSite} {coreWrites : List Reg} {m4 : MachS
                     exact rcxHeld.symm))))
     wordOk := by simp }
 
-/-- Helper executing an `rcx`-based binary operation when live `rcx` is saved in `r10`. -/
+/-- An `rcx`-based binary operation runs to `BinDoneSite` while saving and restoring live `rcx` in
+`r10`. -/
 private theorem kRun_binWithRcx_live {b : BinSite} {spot : Spot} (ready : BinRcxReady b)
     (core : RcxCore b.inputs.lhsVal b.inputs.rhsVal)
     (hrhs : b.site.ctx.src b.inputs.rhs = .loc spot)
@@ -680,7 +681,7 @@ private theorem kRun_binWithRcx_live {b : BinSite} {spot : Spot} (ready : BinRcx
     exact held1
   let m4 :=
     { m3.setReg .r11 core.val with
-      flags := core.fl m3, rip := m3.rip }
+      flags := core.flags m3, rip := m3.rip }
   have saved : m4.regs .r10 = some c := by
     change (m3.setReg .r11 core.val).regs .r10 = some c
     rw [show (m3.setReg .r11 core.val).regs .r10 = m3.regs .r10 by simp [MachState.setReg]]
@@ -774,7 +775,7 @@ public theorem bin_shift {b : BinSite} {op : BinOp} {sop : ShiftOp} (ready : Bin
       { code := [.shiftCL sop .r11]
         coreWrites := [.r11]
         val := op.eval b.inputs.lhsVal b.inputs.rhsVal
-        fl := fun m => (sop.eval b.inputs.lhsVal (b.inputs.rhsVal.toNat % 64) m.flags).flags
+        flags := fun m => (sop.eval b.inputs.lhsVal (b.inputs.rhsVal.toNat % 64) m.flags).flags
         writesR11 := fun _ h => by simpa using h
         runs := fun m hx hy =>
           KRun.setReg (state := m)
@@ -788,6 +789,7 @@ public theorem bin_shift {b : BinSite} {op : BinOp} {sop : ShiftOp} (ready : Bin
     simp only [selectShift, hrhs, core] at hdone ⊢
     exact hdone
 
+/-- Zero-extending the low 32 bits of `x` equals `x.toNat % 2 ^ 32`. -/
 private theorem low32_of_toNat (x : BitVec 64) :
     (x.setWidth 32).setWidth 64 = BitVec.ofNat 64 (x.toNat % 2 ^ 32) := by
   rw [setWidth_low32]
@@ -796,6 +798,7 @@ private theorem low32_of_toNat (x : BitVec 64) :
   rw [Nat.mod_eq_of_lt (by decide : 2 ^ 32 - 1 < 2 ^ 64), Nat.and_two_pow_sub_one_eq_mod,
     Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))]
 
+/-- A 32-bit left rotation by a multiple of 32 equals zero-extending the low 32 bits of `x`. -/
 private theorem rol32_zero_eq (x y : BitVec 64) (hz : y.toNat % 32 = 0) :
     (x.setWidth 32).setWidth 64 = BinOp.eval .rol32 x y := by
   rw [low32_of_toNat]
@@ -808,6 +811,7 @@ private theorem rol32_zero_eq (x y : BitVec 64) (hz : y.toNat % 32 = 0) :
   rw [Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide)),
     Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))]
 
+/-- Zero-extending the 32-bit bitwise rotation formula matches `BinOp.eval .rol32`. -/
 private theorem rol32_low32_eq (x y : BitVec 64) :
     ((BitVec.ofNat 64
                 (((x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32) |||
@@ -950,7 +954,7 @@ public theorem bin_rol32 {b : BinSite} (ready : BinRcxReady b) :
       { code := [.rotl32CL .r11, .movRR32 .r11 .r11]
         coreWrites := [.r11, .r11]
         val := BinOp.eval .rol32 b.inputs.lhsVal b.inputs.rhsVal
-        fl := fun _ => Flags.undefined
+        flags := fun _ => Flags.undefined
         writesR11 := fun _ h => by simp_all
         runs := fun m hx hy => rol32_cl_krun hx hy }
     have hdone := kRun_binWithRcx ready core hrhs

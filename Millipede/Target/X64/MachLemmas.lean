@@ -14,21 +14,25 @@ namespace Millipede
 
 namespace Memory
 
+/-- Writing bytes preserves the memory's region list. -/
 @[simp]
 public theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).regions = mem.regions :=
   rfl
 
+/-- Writing a natural word preserves the memory's region list. -/
 @[simp]
 public theorem writeNat_regions (mem : Memory) (addr count value : Nat) :
     (mem.writeNat addr count value).regions = mem.regions :=
   rfl
 
+/-- Writing a natural word preserves address readability. -/
 @[simp]
 public theorem readable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).readable at_ size = mem.readable at_ size :=
   rfl
 
+/-- Writing a natural word preserves address writability. -/
 @[simp]
 public theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).writable at_ size = mem.writable at_ size :=
@@ -45,31 +49,37 @@ namespace MachState
 public def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
   { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
 
+/-- `MachState.stored` preserves all registers. -/
 @[simp]
 public theorem stored_regs (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).regs = state.regs :=
   rfl
 
+/-- `MachState.stored` preserves `rip`. -/
 @[simp]
 public theorem stored_rip (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).rip = state.rip :=
   rfl
 
+/-- `MachState.stored` preserves CPU flags. -/
 @[simp]
 public theorem stored_flags (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).flags = state.flags :=
   rfl
 
+/-- `MachState.stored` preserves the event log. -/
 @[simp]
 public theorem stored_world (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).world = state.world :=
   rfl
 
+/-- `MachState.stored` preserves the exit status. -/
 @[simp]
 public theorem stored_exitStatus (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).exitStatus = state.exitStatus :=
   rfl
 
+/-- `MachState.stored` updates memory by `writeNat`. -/
 @[simp]
 public theorem stored_mem (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).mem = state.mem.writeNat addr count value.toNat :=

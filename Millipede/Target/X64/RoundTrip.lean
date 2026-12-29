@@ -14,16 +14,21 @@ bytes in decoder order using `readLE_leBytes` and `readSigned_leSigned` for imme
 
 namespace Millipede.X64
 
+/-- Every register's high encoding bit is at most 1. -/
 private theorem Reg.hi_le (reg : Reg) : reg.hi ≤ 1 := by cases reg <;> decide
 
+/-- Every register's low 3-bit encoding field is below 8. -/
 private theorem Reg.lo_lt (reg : Reg) : reg.lo < 8 := by cases reg <;> decide
 
+/-- Reassembling a register's high bit and low 3-bit field recovers the register. -/
 @[simp]
 private theorem Reg.ofNum_hi_lo (reg : Reg) : Reg.ofNum (8 * reg.hi + reg.lo) = reg := by
   cases reg <;> rfl
 
+/-- Every register's numeric index equals `8 * reg.hi + reg.lo`. -/
 private theorem Reg.num_eq (reg : Reg) : reg.num = 8 * reg.hi + reg.lo := by cases reg <;> rfl
 
+/-- Converting a natural number below 256 to `UInt8` and back preserves its value. -/
 private theorem toNat_ofNat_of_lt {n : Nat} (h : n < 256) : (UInt8.ofNat n).toNat = n :=
   UInt8.toNat_ofNat_of_lt' h
 
@@ -155,33 +160,32 @@ private theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest 
           value :=
             { reg := 8 * rex.r + operand.reg, ext := operand.reg, operand := .mem operand.mem },
           rest } := by
-  cases operand with
-  | mk reg mem mode dispBytes =>
-    have hmode : mode < 3 := encodes.modeLt
-    have hreg : reg < 8 := encodes.regLt
-    have hrmLt : mem.rm < 8 := by
-      unfold Mem.rm
-      split <;> simp [mem.base.lo_lt]
-    obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := mode) (by omega) hreg hrmLt
-    have hsib :=
-      readSib_mem (rex := rex) (mem := mem) (mode := mode) (rest := dispBytes ++ rest)
-        { indexOk := encodes.indexOk
-          rexB := encodes.rexB
-          rexX := encodes.rexX
-          modeZero := fun h => (encodes.noDisp h).1 }
-    rw [List.append_assoc]
-    by_cases h0 : mode = 0
-    · obtain ⟨-, hd0, hbytes⟩ : mem.base.lo ≠ 5 ∧ mem.disp = 0 ∧ dispBytes = [] := encodes.noDisp h0
-      subst h0
-      simp only [hbytes, List.nil_append] at hsib
-      simp only [readModRM, hm, hf, hr, hbytes, List.nil_append, hsib]
-      simp [← hd0]
-    · have hdisp :
-        readSigned (if mode = 1 then 1 else 4) (dispBytes ++ rest) =
-          some { value := mem.disp, rest } :=
-        encodes.disp h0
-      simp only [readModRM, hm, hf, hr, hsib, show mode ≠ 3 by omega, h0, ↓reduceIte,
-        Option.bind_some, hdisp, Option.map_some]
+  have hmode : operand.mode < 3 := encodes.modeLt
+  have hreg : operand.reg < 8 := encodes.regLt
+  have hrmLt : operand.mem.rm < 8 := by
+    unfold Mem.rm
+    split <;> simp [operand.mem.base.lo_lt]
+  obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := operand.mode) (by omega) hreg hrmLt
+  have hsib :=
+    readSib_mem (rex := rex) (mem := operand.mem) (mode := operand.mode) (rest :=
+      operand.dispBytes ++ rest)
+      { indexOk := encodes.indexOk
+        rexB := encodes.rexB
+        rexX := encodes.rexX
+        modeZero := fun h => (encodes.noDisp h).1 }
+  rw [List.append_assoc]
+  by_cases h0 : operand.mode = 0
+  · obtain ⟨-, hd0, hbytes⟩ :
+      operand.mem.base.lo ≠ 5 ∧ operand.mem.disp = 0 ∧ operand.dispBytes = [] := encodes.noDisp h0
+    simp only [h0, hbytes, List.nil_append] at hsib hm hf hr ⊢
+    simp only [readModRM, hm, hf, hr, hsib]
+    simp [← hd0]
+  · have hdisp :
+      readSigned (if operand.mode = 1 then 1 else 4) (operand.dispBytes ++ rest) =
+        some { value := operand.mem.disp, rest } :=
+      encodes.disp h0
+    simp only [readModRM, hm, hf, hr, hsib, show operand.mode ≠ 3 by omega, h0, ↓reduceIte,
+      Option.bind_some, hdisp, Option.map_some]
 
 /-- Preconditions ensuring that a REX prefix and 3-bit reg field match a memory operand. This is
 proof-only evidence. -/
@@ -322,8 +326,10 @@ private theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UIn
   · simp [hfirst _ _ _ ‹_›, hprefixes]
   · simp [hprefixes]
 
+/-- Every ALU opcode extension fits in three bits. -/
 private theorem AluOp.ext_lt (op : AluOp) : op.ext < 8 := by cases op <;> decide
 
+/-- Every shift opcode extension fits in three bits. -/
 private theorem ShiftOp.ext_lt (op : ShiftOp) : op.ext < 8 := by cases op <;> decide
 
 attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
@@ -408,14 +414,17 @@ private structure CondByteFields (base : Nat) (cond : Cond) : Prop where
   /-- decoding `cond.code` recovers `cond` -/
   ofCode : Cond.ofCode cond.code = some cond
 
+/-- Any 16-aligned opcode base plus a condition code satisfies `CondByteFields`. -/
 private theorem cond_byte (base : Nat) (hb : base % 16 = 0) (h256 : base + 16 ≤ 256) (c : Cond) :
     CondByteFields base c := by
   have hcode : c.code < 16 ∧ Cond.ofCode c.code = some c := by cases c <;> decide
   exact
     ⟨Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), by omega, by omega, hcode.1, hcode.2⟩
 
+/-- Decoding an ALU opcode extension recovers the ALU operation. -/
 private theorem alu_ext (op : AluOp) : AluOp.ofExt op.ext = some op := by cases op <;> rfl
 
+/-- Decoding a shift opcode extension recovers the shift operation. -/
 private theorem shift_ext (op : ShiftOp) : ShiftOp.ofExt op.ext = some op := by cases op <;> rfl
 
 attribute [local simp] regForm decodeRegForm Prefix.rex AluOp.opcodeRM AluOp.ofOpcodeRM

@@ -1003,7 +1003,7 @@ private theorem wideStart_keepsRsp (site : PatSite) (inputs : BinInputs) :
           decide)⟩
   simp [keepsRsp]
 
-/-- Build the `DivTask` for unsigned division or remainder at `site`. -/
+/-- `DivTask.ofUnsigned` constructs the `DivTask` for unsigned division or remainder at `site`. -/
 private def DivTask.ofUnsigned (site : PatSite) (inputs : BinInputs) (remainder : Bool) :
     DivTask where
   pre := wideStart site.ctx site.pc site.dst (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs)
@@ -1014,7 +1014,8 @@ private def DivTask.ofUnsigned (site : PatSite) (inputs : BinInputs) (remainder 
   quotient := inputs.lhsVal / inputs.rhsVal
   remVal := inputs.lhsVal % inputs.rhsVal
 
-/-- Build the `DivTask` for signed division or remainder at `site`, after `signFix`. -/
+/-- `DivTask.ofSigned` constructs the `DivTask` for signed division or remainder at `site`, after
+`signFix`. -/
 private def DivTask.ofSigned (site : PatSite) (inputs : BinInputs) (remainder : Bool) : DivTask :=
   let lhs : BitVec 64 := inputs.lhsVal
   let rhs : BitVec 64 := inputs.rhsVal

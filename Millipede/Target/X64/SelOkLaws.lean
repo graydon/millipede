@@ -155,40 +155,40 @@ private theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
     | none => rfl
     | some taken => cases taken <;> simp [Option.map_map, Function.comp_def]
 
-/-- Inputs for `codeStep`, holding the placed function, machine state, instruction index, and
-target `CodeStep`. This is data. -/
-public structure CodeStepSite where
+/-- Inputs for stepping an assembled function under target `t`, holding the placed function,
+machine state, instruction index, and target `CodeStep`. This is data. -/
+public structure CodeStepSite (t : SelTarget) where
   /-- machine execution environment -/
-  env : MachEnv
+  env : t.Env
   /-- placement of the assembled image -/
   placement : Placement
   /-- instruction list before assembly -/
-  instrs : List Instr
+  instrs : List t.Instr
   /-- assembled output of `instrs` -/
   asm : AsmOut
   /-- current machine state -/
-  state : MachState
+  state : t.State
   /-- current instruction index -/
   pc : Nat
-  /-- next instruction index and state produced by `target.stepCode` -/
-  next : target.CodeStep
+  /-- next instruction index and state produced by `t.stepCode` -/
+  next : t.CodeStep
 
-/-- Preconditions for `codeStep`, ensuring that the function is placed in memory, the machine is
-running at `site.pc`, and `target.stepCode` advances to `site.next`. This is proof-only
-evidence. -/
-public structure CodeStepReady (site : CodeStepSite) : Prop where
-  /-- the assembled function is placed in `site.state.mem` -/
-  placed : target.Placed site.env site.placement site.instrs site.asm site.state.mem
+/-- Preconditions for stepping an assembled function under target `t`, ensuring that the function is
+placed in memory, the machine is running at `site.pc`, and `t.stepCode` advances to `site.next`.
+This is proof-only evidence. -/
+public structure CodeStepReady {t : SelTarget} (site : CodeStepSite t) : Prop where
+  /-- the assembled function is placed in `site.state`'s memory -/
+  placed : t.Placed site.env site.placement site.instrs site.asm (t.mem site.state)
   /-- the machine is still running -/
-  running : site.state.exitStatus = none
-  /-- `rip` points to `codeAddr site.placement site.asm site.pc` -/
-  rip : site.state.rip = codeAddr site.placement site.asm site.pc
-  /-- `target.stepCode` steps `site.pc` and `site.state` to `site.next` -/
-  stepped : target.stepCode site.instrs site.pc site.state = some site.next
+  running : t.exitStatus site.state = none
+  /-- `rip` points to `codeAddr site.placement site.asm site.pc t.wordBits` -/
+  rip : t.pc site.state = codeAddr site.placement site.asm site.pc t.wordBits
+  /-- `t.stepCode` steps `site.pc` and `site.state` to `site.next` -/
+  stepped : t.stepCode site.instrs site.pc site.state = some site.next
 
 /-- The assembler's bytes run as its instructions do, in at most one machine step each, by
 `X64.assembledRuns`. -/
-public theorem codeStep (site : CodeStepSite) (ready : CodeStepReady site) :
+public theorem codeStep (site : CodeStepSite target) (ready : CodeStepReady site) :
     target.RunsToIn site.env site.state
       { site.next.state with rip := codeAddr site.placement site.asm site.next.pc } 1 := by
   obtain ⟨step, hstep', hnextEq⟩ :=

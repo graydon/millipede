@@ -207,7 +207,7 @@ public theorem windows_allocated_of_compileUnitParts {imports : List Core.Decl}
     (partsOk : Driver.compileUnitParts windowsToolchain imports module = .ok parts) :
     ∃ flatModule servicedModule, WindowsUnitAllocated parts flatModule servicedModule := by
   obtain ⟨flatModule, hlow⟩ := (Driver.compileUnitParts_facts partsOk).lowered
-  have halloc := hlow.2.2
+  have ⟨hlowered, haligned, halloc⟩ := hlow
   change
     Bind.bind (Backend.callServices Os.windows (linearize flatModule))
         (fun mid => Backend.run X64.regConv 64 mid) =
@@ -216,7 +216,7 @@ public theorem windows_allocated_of_compileUnitParts {imports : List Core.Decl}
   | error _ => simp [hserv, Bind.bind, Except.bind] at halloc
   | ok servicedModule =>
     simp only [hserv, Bind.bind, Except.bind] at halloc
-    exact ⟨flatModule, servicedModule, hlow.1, hlow.2.1, hserv, halloc⟩
+    exact ⟨flatModule, servicedModule, hlowered, haligned, hserv, halloc⟩
 
 /-- Every declaration exported or imported by a compile step belongs to `CompiledUnit.exports
 units`. -/
