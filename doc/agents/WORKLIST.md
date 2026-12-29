@@ -8,54 +8,50 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `a0c3b4b5` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
-`MillipedeLib` + `MillipedeMulti` build cleanly (616 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports 135,919 compiler LOC against the 150,000 budget, 40,592
-stdlib LOC, 61,759 examples LOC, and 17,852 test LOC. All six verified targets, `x86_64-linux`,
+At `b31ef124` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+`MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
+are green. `scripts/loc.sh` reports 136,437 compiler LOC against the 150,000 budget, 43,028
+stdlib LOC, 61,759 examples LOC, and 18,155 test LOC. All six verified targets, `x86_64-linux`,
 `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, and `x86_64-windows`, have
-three-axiom headline and `CHeadline` theorems with zero open claims.
+three-axiom headline and `CHeadline` theorems with zero open claims. Wave 0 of the proof
+readability plan (`lean-readability.py` + `Backend/SelRuns.lean` + `Target/X64/SelOk{Bin,Div}.lean`)
+and the human-manual refresh (`doc/{REFERENCE,PROOFS,PHASES}.md`) are landed.
 
 ## Active tracks
 
-The following tracks are in flight or ready for the next merge batch.
+The following tracks are in flight on disjoint 12-core slices.
 
-- `Track 1.0-StdlibFmt` is ready for merge (`19968a8a`, 0 compiler LOC, 0 `lean-readability.py`
-  findings), adding verified ASCII decimal/hex formatting and parsing in `Millipede/Lib/Fmt.lean`
-  and `Millipede/Tests/Programs/LibFmt.lean`.
-- `Track Readability-W0-Pilot` runs on `--mem 32G --cpus 36-47`, finishing cold-reader polish on
-  `Backend/SelRuns.lean` and `Target/X64/SelOk{Bin,Div}.lean`.
+- `Track Hygiene-Iter13-Ssh` runs on `--mem 32G --cpus 0-11`, naming remaining SSH protocol/ASCII
+  constants and splitting long `mp prove` blocks in `Examples/Ssh/Transport.lean`.
+- `Track 1.0-CodegenAllocAndLoopOpt` runs on `--mem 32G --cpus 12-23`, finishing Pass 2 readability
+  cleanup after landing `ctEqBytes` `-54%`, `chachaBlock` `-11%`, `doubleRound` `0.97x` gcc -O1
+  instrs, and `blake2sInto` `0.95x` gcc -O1 instrs in `Backend/{RegAlloc,Pipeline/*}.lean`.
 - `Track Perf-ElabProfileAndSpeedup` runs on `--mem 32G --cpus 24-35`, implementing
   `Millipede/Meta/` elaboration speedups (specialized `O(k)` VC splitter, pre-`grind` cheap closer,
   eliminating cross-`mp def` async snapshot blocking).
-- `Track 1.0-CodegenAllocAndLoopOpt` runs on `--mem 32G --cpus 12-23`, closing the `sha256` and
-  `blake2s` runtime gap against `gcc -O1` in `Backend/Alloc.lean` and `Backend/Pipeline/`.
-- `Track NEXT-CT-Lower-V2` runs on `--mem 32G --cpus 48-59`, compacting Core-to-Flat
-  leakage-trace noninterference in `Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`, and
-  `Tests/LowerCt.lean` to at most 3,000 LOC.
-- `Track Docs-HumanManualRefresh` updates `doc/REFERENCE.md`, `doc/PROOFS.md`, and `doc/PHASES.md`
-  to the six-target, three-axiom baseline.
-- `Track Hygiene-Iter13-Ssh` runs on `--mem 32G --cpus 0-11`, naming remaining SSH protocol/ASCII
-  constants and splitting long `mp prove` blocks in `Examples/Ssh/Transport.lean`.
+- `Track Readability-W4-Object` runs on `--mem 32G --cpus 36-47`, refactoring `Millipede/Object/`
+  from 601 `lean-readability.py` findings to 0.
+- `Track NEXT-CT-Lower-V2` runs on `--mem 32G --cpus 48-59`, exposing shared `LowerSim*` helpers
+  and running Pass 2 readability cleanup across `Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`,
+  and `Tests/LowerCt.lean`.
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Proof readability Wave 1 lands shared selection bundles in `Backend/` and ports target
-   selection proofs across `Target/{X64,A64,RV,RV32,RV64}/`.
-2. Proof readability Wave 2 bundles ambient evaluation contexts and soundness outcomes in `Core/`
+1. Proof readability Wave 1 lands shared selection bundles in `Backend/` (hoisting `PatSite` /
+   `BinDoneSite`) and ports target selection proofs across `Target/{X64,A64,RV,RV32,RV64}/`, plus
+   pins `a64_macos_{headline,cheadline}` in `Tests/Axioms.lean`.
+2. Transitive inlining in `Compile/Inline.lean` and crypto helper inlining in
+   `Lib/Crypto/{CtA,Blake2s}.lean` to close the remaining `sha256` and `blake2s` runtime gap.
+3. Proof readability Wave 2 bundles ambient evaluation contexts and soundness outcomes in `Core/`
    and `Translate/`.
-3. Proof readability Wave 3 introduces shared state, environment, relational, and call-frame
+4. Proof readability Wave 3 introduces shared state, environment, relational, and call-frame
    bundles across `Compile/`.
-4. Proof readability Wave 4 bundles linking and placement premises in `Link/` and cleans up wide
-   signatures in `Meta/` and `Object/`.
-5. Proof readability Wave 5 adds each completed directory to the directory-wide enforced list in
+5. Proof readability Wave 4 finishes `Link/` and `Meta/` after `Object/` lands.
+6. Proof readability Wave 5 adds each completed directory to `ENFORCED_DIRS` in
    `scripts/lib/lean-readability.py`.
-6. Human-manual refresh updates `doc/REFERENCE.md`, `doc/PROOFS.md`, and `doc/PHASES.md` to the
-   six-target, three-axiom baseline and removes references to removed examples.
-7. Remaining `Examples/Ssh/` iter 13 hygiene runs after `SshMlKemRefinement` lands, naming
-   remaining protocol constants and splitting long `mp prove` blocks in `Examples/Ssh/Transport.lean`.
-8. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+7. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons
