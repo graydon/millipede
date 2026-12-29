@@ -203,8 +203,8 @@ private structure SetupAccepted {t : SelTarget} (argRegs : List t.Reg)
   /-- `code` concatenates `argCode` and `numCode native` -/
   codeEq : code = argCode ++ numCode native
 
-/-- Inputs to `SetupFacts.accepts_split`: the selection context, Lin argument operands, emitted
-setup code, and acceptance proof. This holds both data and proof-only evidence. -/
+/-- The selection context, Lin argument operands, emitted setup code, and acceptance proof passed to
+`SetupFacts.accepts_split`. This holds both data and proof-only evidence. -/
 private structure SetupAcceptReq (t : SelTarget) where
   /-- selection context for the enclosing function -/
   ctx : SelCtx t.Reg

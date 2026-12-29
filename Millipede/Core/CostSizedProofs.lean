@@ -2713,8 +2713,8 @@ private structure SizedLoopInput where
   /-- runtime upper bound -/
   hiVal : Nat
 
-/-- The loop invariant maintained across iterations of `loop_steps_sizedField`: both the
-`afterPair` tail facts and any guarded snapshot bound survive every iteration. -/
+/-- The loop invariant maintained across iterations of `loop_steps_sizedField`, requiring that both
+the `afterPair` tail facts and any guarded snapshot bound survive every iteration. -/
 private def LoopInv (inp : SizedLoopInput) (p : RefInfos × FieldFacts) (s : State) : Prop :=
   FieldFactsHold (SizeOk inp.run.sizes) p.2.tail s.cells ∧
     RefInfoHold p.1.tail p.2.tail s.cells ∧

@@ -1065,7 +1065,7 @@ public structure LoopArgs where
   /-- loop body expression -/
   body : Exp
 
-/-- The fields of an `Exp.bin` or `Exp.checked` node grouped for Core proof helpers. This is data. -/
+/-- The fields of an `Exp.bin` node grouped for Core proof helpers. This is data. -/
 public structure BinArgs where
   /-- binary operator -/
   op : BinOp
