@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `8f472e7d` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `136,476` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `37,164` LOC, `examples` is `60,838` LOC, and
-`tests` is `17,621` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `bb7d2dd5` (`main`, `gate: green` 29/29, `test-rv32: green`, `test-rv32-exec: green`), `compiler` is `136,476` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `40,834` LOC, `examples` is `60,838` LOC, and
+`tests` is `17,852` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
 Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`FrameMem`,
@@ -208,7 +208,7 @@ forwarding).
   - **Track 1.0-MetaTranslateAndProofs (`1f24d8aa` -> `8f472e7d`):** landed on `main` (`-353` compiler LOC across `Meta/Translate.lean` + `Proofs.lean`, max decl `66` lines including split `viewCallee`, `test-generated` 0-diff; `gate: green` 29/29)
   - **Track Hygiene-Iter13 (`cg-run --mem 32G --cpus 24-35`):** 6h audit iter 13 cleanups (`Lib/Crypto/MlKem{,Spec}.lean`, `MlDsa.decompose_u64`, `scripts/{a64,rv64,x64}` fuzz generators, 3 dead private theorems) — running
   - **Track 1.0-TranslateSoundAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Translate/Sound.lean` (`3,499` lines) + `SoundScalar.lean` proof abstraction & compaction (budget `<= -500` compiler LOC) — running
-  - **Track 1.0-StdlibUtf8AndPath (`bf1713ca`):** complete (`0` compiler LOC, verified `Lib/Utf8.lean` RFC 3629 + `Lib/Path.lean` `SafeRelPath` + `Tests/Programs/LibUtf8Path.lean`, `test-generated` 0-diff) — entering merge gate
+  - **Track 1.0-StdlibUtf8AndPath (`bf1713ca` -> `bb7d2dd5`):** landed on `main` (`0` compiler LOC, verified `Lib/Utf8.lean` RFC 3629 + `Lib/Path.lean` `SafeRelPath` + `Tests/Programs/LibUtf8Path.lean`, `generated.txt` `+88/-0`, 0 warnings; `gate: green` 29/29)
   - **Track 1.0-CodegenAllocAndLoopOpt (`cg-run --mem 32G --cpus 12-23`):** diagnose & close `~7x` `sha256`/`blake2s` runtime gap vs `gcc -O1` in `Backend/Alloc.lean` & `Backend/Pipeline/` — running
   - **Track 1.0-SshMlKemRefinement (`cg-run --mem 32G --cpus 36-47`):** lift FIPS 203 `MlKemSpec` into SSH hybrid KEX (`Examples/Ssh/Crypto.lean` + `Theorems.lean`) — running
   - **Track 1.0-Borrow2Surface (`ed20e493` -> `f788b77f`):** landed on `main` (`+589` compiler LOC, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split, `generated.txt` updated; `gate: green` 28/28)
