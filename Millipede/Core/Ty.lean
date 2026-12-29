@@ -26,7 +26,7 @@ public inductive Scalar where
   | u32
   /-- the signed 32-bit integer `Int32`, held as its two's-complement bit pattern -/
   | i32
-  deriving @[expose] DecidableEq, Repr, Inhabited
+  deriving @[expose]DecidableEq, Repr, Inhabited
 
 mutual
 /-- A Core type. Structures and enums are structural: a structure is its list of fields and an
@@ -61,7 +61,7 @@ end
 public instance : Inhabited Ty :=
   ⟨.unit⟩
 
-deriving instance @[expose] DecidableEq for Ty
+deriving instance @[expose]DecidableEq for Ty
 
 deriving instance Repr for Ty
 
@@ -106,17 +106,20 @@ public abbrev result (err ok : Ty) : Ty :=
 end Ty
 
 /-- Convert a Lean list of types to a `TyList`. -/
-@[expose] public def TyList.ofList : List Ty → TyList
+@[expose]
+public def TyList.ofList : List Ty → TyList
   | [] => .nil
   | t :: ts => .cons t (TyList.ofList ts)
 
 /-- Convert a `TyList` to a Lean list of types. -/
-@[expose] public def TyList.toList : TyList → List Ty
+@[expose]
+public def TyList.toList : TyList → List Ty
   | .nil => []
   | .cons t ts => t :: ts.toList
 
 /-- The `k`th type of a `TyList`, if there is one. -/
-@[expose] public def TyList.get? : TyList → Nat → Option Ty
+@[expose]
+public def TyList.get? : TyList → Nat → Option Ty
   | .nil, _ => none
   | .cons t _, 0 => some t
   | .cons _ ts, k + 1 => ts.get? k
@@ -124,14 +127,16 @@ end Ty
 mutual
 /-- A type is linear when it is `Result`, a declared-linear structure or enum, or has a linear
 part. A linear value must be used exactly once on every path. -/
-@[expose] public def Ty.isLinear : Ty → Bool
+@[expose]
+public def Ty.isLinear : Ty → Bool
   | .unit | .scalar _ | .ref _ _ | .slice _ _ => false
   | .arr elem _ => elem.isLinear
   | .slots elem _ => elem.isLinear
   | .struct fields linear => linear || fields.anyLinear
   | .enum payloads linear => linear || payloads.anyLinear
 /-- Whether any type of the list is linear. -/
-@[expose] public def TyList.anyLinear : TyList → Bool
+@[expose]
+public def TyList.anyLinear : TyList → Bool
   | .nil => false
   | .cons t ts => t.isLinear || ts.anyLinear
 end
