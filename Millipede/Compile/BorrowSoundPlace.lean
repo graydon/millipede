@@ -95,10 +95,10 @@ public theorem State.get_refFree {st : State} {path : Path} {w : Val}
 private theorem State.get_snoc {st : State} {path : Path} {k : Nat} {w : Val}
     (h : st.get { path with sel := path.sel ++ [k] } = some w) :
     ∃ wb, st.get path = some wb ∧ wb.get [k] = some w := by
-  simp only [State.get_eq, Val.get_append, Option.bind_eq_some_iff] at h ⊢
-  rcases h with ⟨c, hc, rest⟩
-  rcases rest with ⟨wb, hwb, hw⟩
-  exact ⟨wb, ⟨c, hc, hwb⟩, hw⟩
+  simp only [State.get_eq, Val.get_append] at h ⊢
+  obtain ⟨c, hc, hget⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨wb, hwb, hw⟩ := Option.bind_eq_some_iff.mp hget
+  exact ⟨wb, Option.bind_eq_some_iff.mpr ⟨c, hc, hwb⟩, hw⟩
 
 /-- A reference held by a value in the store points at a cell without references. -/
 private theorem get_pointsAt {st : State} {path : Path} {w : Val}

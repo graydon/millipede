@@ -93,7 +93,8 @@ public theorem Scoped.post {g : Ghost} {term : ScopedTerm} (hs : Scoped g term) 
 
 /-! ## `let` -/
 
-/-- Unpacks a well-typed `let` expression into its bound expression type and body type. -/
+/-- A well-typed `let` expression has a well-typed bound term and a body typed under the bound
+variable. -/
 private theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     (h : Check.typeOf c (.letIn ty bound body) = .ok t) :
     ∃ tb,
@@ -128,7 +129,8 @@ private structure LetBorrowOk (g : Ghost) (ty : Ty) (bound body : Exp)
   /-- escaping the bound variable yields `targets` -/
   escaped : escape g.ctx.vars.length ty "a `let`" tV = .ok targets
 
-/-- Unpacks a borrow-checked `let` expression into its bound, body, and escape results. -/
+/-- A borrow-checked `let` expression satisfies `LetBorrowOk` for its bound, body, and escape
+targets. -/
 private theorem borrowExp_letIn_ok {g : Ghost} {ty : Ty} {bound body : Exp} {targets : List Target}
     (hb : borrowExp g.borrowCtx g.loans g.liveAfter (.letIn ty bound body) = .ok targets) :
     ∃ tB tV, LetBorrowOk g ty bound body targets tB tV := by

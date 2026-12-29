@@ -1238,7 +1238,7 @@ private structure Borrow2Ok (g : Ghost) (p q : Place) (t : Option Ty) (targets :
   targetsEq :
     targets = borrowTargets g.borrowCtx g.loans true p ++ borrowTargets g.borrowCtx g.loans true q
 
-/-- Unpacks typing and borrow-checking of `.borrow2 p q` into `Borrow2Ok`. -/
+/-- A well-typed and borrow-checked `.borrow2 p q` satisfies `Borrow2Ok`. -/
 private theorem borrow2_checks_ok {g : Ghost} {p q : Place} {t : Option Ty} {targets : List Target}
     (ht : Check.typeOf g.ctx (.borrow2 p q) = .ok t)
     (hb : borrowExp g.borrowCtx g.loans g.liveAfter (.borrow2 p q) = .ok targets) :

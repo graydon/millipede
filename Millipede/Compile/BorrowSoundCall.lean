@@ -477,7 +477,8 @@ public structure PassedArg (st : State) (tys : List Ty) (vals : List Val) (w : V
   /-- passing `v` for parameter type `ty` yields `w` -/
   passed : st.passArg ty v = some w
 
-/-- Internal slot-bundled version of `passArgs_getElem?`. -/
+/-- Every value in the result of `State.passArgs` comes from a `PassedSlot` satisfying
+`PassedArg`. -/
 private theorem passArgs_mem_slot {st : State} :
     ∀ {tys : List Ty} {vals passed : List Val},
       st.passArgs tys vals = some passed →
@@ -628,7 +629,7 @@ private structure AssignTyOk (c : Check.Ctx) (p : Place) (rhs : Exp) (tt : Optio
   /-- any normal right-hand side type matches `t` and yields `some .unit` -/
   agrees : ∀ r, tr = some r → r = t ∧ tt = some .unit
 
-/-- Unpacks a well-typed assignment into its place type, reference-freedom, and right-hand side
+/-- A well-typed assignment has a reference-free target place type and a matching right-hand side
 type. -/
 private theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
     (h : Check.typeOf c (.assign p rhs) = .ok tt) : ∃ t tr, AssignTyOk c p rhs tt t tr := by

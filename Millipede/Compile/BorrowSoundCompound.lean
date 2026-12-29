@@ -34,11 +34,15 @@ private structure CoverPreserves (g g' : Ghost) (h : Nat) (x : Held) : Prop wher
 loans of its holder and the same exclusiveness for it. -/
 private theorem Ghost.covered_restrict {g g' : Ghost} {h : Nat} {x : Held}
     (hc : g'.covered h x = true) (pres : CoverPreserves g g' h x) : g.covered h x = true := by
-  have hbase := pres.base
-  have hex := pres.excl
-  simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, hex,
-    hbase] at hc ⊢
-  exact hc.imp_right fun ⟨l, hl, hpart⟩ => ⟨l, pres.loans l hl hpart.1.1.1, hpart⟩
+  rw [Ghost.covered_iff] at hc ⊢
+  refine hc.imp (fun hlt => by rwa [← pres.base]) fun ⟨l, hl, cover⟩ => ?_
+  exact
+    ⟨l, pres.loans l hl cover.holder,
+      ⟨cover.holder, by
+        rw [← pres.base]
+        exact cover.root, cover.steps, by
+        rw [← pres.excl]
+        exact cover.exclusive⟩⟩
 
 /-- Data describing a pushed variable frame being popped from the store and checker state. This
 is data. -/
@@ -993,7 +997,7 @@ private structure SwitchTyOk (c : Check.Ctx) (hdr : SwitchHeader) (arms : ExpLis
   /-- any normal type of the default branch equals `t` -/
   joinDflt : ∀ ty, dT = some ty → t = some ty
 
-/-- Unpacks a well-typed numeric `switch` into its arms type, default type, and join facts. -/
+/-- A well-typed numeric `switch` yields checked arm and default types that both join to `t`. -/
 private theorem typeOf_switch_ok {c : Check.Ctx} {hdr : SwitchHeader} {arms : ExpList} {dflt : Exp}
     {t : Option Ty} (ht : Check.typeOf c (.switch hdr.scrut hdr.cases arms dflt) = .ok t) :
     ∃ armsT dT, SwitchTyOk c hdr arms dflt t armsT dT := by

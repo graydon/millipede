@@ -268,11 +268,10 @@ public structure MapMCons {α β : Type} (f : α → Option β) (a : α) (as : L
 /-- A `List.mapM` over a non-empty list succeeds only when both its head and tail succeed. -/
 public theorem mapM_cons_ok {α β : Type} {f : α → Option β} {a : α} {as : List α} {out : List β}
     (h : (a :: as).mapM f = some out) : ∃ v vs, MapMCons f a as out v vs := by
-  simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-    Option.some.injEq] at h
-  rcases h with ⟨v, hv, rest⟩
-  rcases rest with ⟨vs, hvs, rfl⟩
-  exact ⟨v, vs, ⟨hv, hvs, rfl⟩⟩
+  simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
+  obtain ⟨v, hv, htail⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨vs, hvs, heq⟩ := Option.bind_eq_some_iff.mp htail
+  exact ⟨v, vs, ⟨hv, hvs, (Option.some.inj heq).symm⟩⟩
 
 /-- The span an argument passes and whether its parameter is exclusive, given that parameter. -/
 public def argSpan (width : Width) (cells : List Val) (p : Ty × Atom) : Option (Span × Bool) :=
@@ -385,9 +384,9 @@ private structure ArgSpanVar (cells : List Val) (t : Ty) (a : Atom) (b : Span ×
 private theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : Span × Bool}
     (h : b ∈ argSpan width cells (t, a)) : ∃ idx v, ArgSpanVar cells t a b idx v := by
   cases a <;> simp only [argSpan, Atom.eval] at h <;> split at h <;> (try split at h) <;>
-    simp_all [Span.ofVal, Option.bind_eq_some_iff, Option.map_eq_some_iff]
-  rcases h with ⟨v, hv, rest⟩
-  rcases rest with ⟨s, hs, rfl⟩
+    simp_all [Span.ofVal]
+  obtain ⟨v, hv, hspan⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp hspan
   exact ⟨_, v, ⟨rfl, hv, hs, rfl, ‹_›⟩⟩
 
 /-- Looking up a variable's type by its level returns the type stored at its index. -/

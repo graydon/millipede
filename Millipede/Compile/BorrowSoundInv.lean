@@ -275,13 +275,7 @@ public theorem covered_iff {g : Ghost} {h : Nat} {x : Held} :
     g.covered h x = true ↔ x.span.path.root < g.base ∨ ∃ loan ∈ g.loans, CoverLoan g h x loan := by
   simp only [covered, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true, Bool.and_eq_true,
     beq_iff_eq, Bool.not_eq_true']
-  constructor
-  · intro hc
-    refine hc.imp_right fun ⟨loan, hmem, hparts⟩ => ?_
-    exact ⟨loan, hmem, ⟨hparts.1.1.1, hparts.1.1.2, hparts.1.2, hparts.2⟩⟩
-  · intro hc
-    refine hc.imp_right fun ⟨loan, hmem, cover⟩ => ?_
-    exact ⟨loan, hmem, ⟨⟨⟨cover.holder, cover.root⟩, cover.steps⟩, cover.exclusive⟩⟩
+  grind [CoverLoan]
 
 /-- Variable `h`'s reference `x` is linked to variable `h'`'s reference `x'` iff some loan in
 `g.loans` satisfies `LinkLoan`. -/
@@ -289,13 +283,7 @@ public theorem linked_iff {g : Ghost} {h h' : Nat} {x x' : Held} :
     g.linked h h' x x' = true ↔ ∃ loan ∈ g.loans, LinkLoan g h h' x x' loan := by
   simp only [linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true,
     Bool.not_eq_true']
-  constructor
-  · intro ⟨loan, hmem, hparts⟩
-    exact ⟨loan, hmem, ⟨hparts.1.1.1.1, hparts.1.1.1.2, hparts.1.1.2, hparts.1.2, hparts.2⟩⟩
-  · intro ⟨loan, hmem, link⟩
-    exact
-      ⟨loan, hmem,
-        ⟨⟨⟨⟨link.holder, link.targetRoot⟩, link.reaches⟩, link.holderExcl⟩, link.targetExcl⟩⟩
+  grind [LinkLoan]
 
 /-- Whether two references held by different live variables either do not conflict, because
 they do not overlap or both are shared, or one variable has a loan on the other. -/

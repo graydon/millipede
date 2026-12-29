@@ -166,8 +166,8 @@ private theorem DropOk.topLoan_kept {g : Ghost} {d : Drop} {live : List Nat} (h 
   obtain ⟨_, hesc⟩ := esc.ok
   simp [Ghost.pushed, esc.sub _ (escape_keep hesc _ (h.topLoan_mem tl.top) tl.notDropped)]
 
-/-- Expresses `heldAt` of the pre-drop two-frame state in terms of `d.st`, `d.dropped`, and
-`d.value`. -/
+/-- `heldAt` of the pre-drop two-frame state splits into the held references of `d.st`,
+`d.dropped`, and `d.value`. -/
 private theorem DropOk.heldAt_two {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
     ((g.pushed d.dropped).pushed d.value).heldAt ((d.st.push d.dropped.v).push d.value.v) =
       (g.heldAt d.st ++ (held d.dropped.v).map (g.ctx.vars.length, ·)) ++
@@ -235,23 +235,50 @@ private theorem DropOk.valueRoots_lt {g : Ghost} {d : Drop} {live : List Nat}
       hx
   omega
 
-/-- Every reference held by the pushed value stays covered and pair-compatible with older
-references after dropping the variable beneath it. -/
-private theorem DropOk.drop_covered_and_pairs {g : Ghost} {d : Drop} {live : List Nat}
-    (h : DropOk g d live) :
-    let g' := g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩
-    (∀ x ∈ held d.value.v, g'.covered g.ctx.vars.length x = true) ∧
-      ∀ x ∈ held d.value.v,
-        ∀ b ∈ g.heldAt d.st,
-          g'.pairOk (live ++ [g.ctx.vars.length]) (g.ctx.vars.length, x) b = true := by
+/-- Every reference held by the pushed value stays covered after dropping the variable beneath
+it. -/
+private theorem DropOk.drop_covered {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
+    ∀ x ∈ held d.value.v,
+      (g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩).covered g.ctx.vars.length x =
+        true := by
   let g' := g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩
   let g2 := (g.pushed d.dropped).pushed d.value
   let st2 := (d.st.push d.dropped.v).push d.value.v
   have hlen := h.popBelow.len
   have hroot := h.valueRoots_lt
-  have hmem : ∀ x ∈ held d.value.v, (g.ctx.vars.length + 1, x) ∈ g2.heldAt st2 := fun x hx => by
+  have hvarTop : g2.varTy (g.ctx.vars.length + 1) = some d.value.ty := Ghost.varTy_pushed_top _ _
+  have hexTop :
+    ∀ x, g'.exclusiveAt g.ctx.vars.length x = g2.exclusiveAt (g.ctx.vars.length + 1) x := fun _ =>
+    by simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, hvarTop, g']
+  intro x hx
+  have hmem : (g.ctx.vars.length + 1, x) ∈ g2.heldAt st2 := by
     rw [h.heldAt_two]
     simp [hx]
+  rw [Ghost.covered_iff]
+  refine (Ghost.covered_iff.mp (h.inv.covered _ hmem)).imp_right fun ⟨l, hl, cover⟩ => ?_
+  have hne : l.target.root ≠ g.ctx.vars.length := by
+    intro he
+    have hlt := hroot x hx
+    have hr := cover.root
+    change g.base + l.target.root = x.span.path.root at hr
+    rw [he] at hr
+    omega
+  refine ⟨⟨g.ctx.vars.length, l.target⟩, h.topLoan_kept ⟨⟨hl, cover.holder⟩, hne⟩, ?_⟩
+  refine ⟨rfl, cover.root, cover.steps, ?_⟩
+  rw [hexTop x]
+  exact cover.exclusive
+
+/-- Every reference held by the pushed value stays pair-compatible with older references after
+dropping the variable beneath it. -/
+private theorem DropOk.drop_pairs {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
+    ∀ x ∈ held d.value.v,
+      ∀ b ∈ g.heldAt d.st,
+        (g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩).pairOk
+            (live ++ [g.ctx.vars.length]) (g.ctx.vars.length, x) b =
+          true := by
+  let g' := g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩
+  let g2 := (g.pushed d.dropped).pushed d.value
+  let st2 := (d.st.push d.dropped.v).push d.value.v
   have hvarTop : g2.varTy (g.ctx.vars.length + 1) = some d.value.ty := Ghost.varTy_pushed_top _ _
   have hexTop :
     ∀ x, g'.exclusiveAt g.ctx.vars.length x = g2.exclusiveAt (g.ctx.vars.length + 1) x := fun _ =>
@@ -261,54 +288,44 @@ private theorem DropOk.drop_covered_and_pairs {g : Ghost} {d : Drop} {live : Lis
     have hlt := mem_heldAt_lt hb
     rw [Ghost.exclusiveAt_pushed _ _ hlt, Ghost.exclusiveAt_pushed _ _ (Nat.lt_succ_of_lt hlt),
       Ghost.exclusiveAt_pushed _ _ hlt]
-  refine ⟨fun x hx => ?_, fun x hx b hb => ?_⟩
-  · rw [Ghost.covered_iff]
-    refine (Ghost.covered_iff.mp (h.inv.covered _ (hmem x hx))).imp_right fun ⟨l, hl, cover⟩ => ?_
+  intro x hx b hb
+  have hlt := mem_heldAt_lt hb
+  have hmem : (g.ctx.vars.length + 1, x) ∈ g2.heldAt st2 := by
+    rw [h.heldAt_two]
+    simp [hx]
+  have hb2 : b ∈ g2.heldAt st2 := by
+    rw [h.heldAt_two]
+    simp [hb]
+  have hliveSub :
+    ∀ z ∈ live ++ [g.ctx.vars.length],
+      z < g.ctx.vars.length → z ∈ live ++ [g.ctx.vars.length + 1] :=
+    fun _ hz _ =>
+    List.mem_append_left _
+      ((List.mem_append.mp hz).resolve_right
+        (by
+          simp
+          omega))
+  refine
+    Ghost.pairOk_move (h.inv.pairs _ hmem b hb2)
+      ⟨rfl, rfl, fun _ => by omega, fun _ h2 => ⟨by simp, hliveSub _ h2 hlt⟩, hexTop x,
+        hexOld b hb _, fun hl => ?_, fun hl => ?_⟩
+  · obtain ⟨l, hl, link⟩ := Ghost.linked_iff.mp hl
     have hne : l.target.root ≠ g.ctx.vars.length := by
-      intro he
-      have hlt := hroot x hx
-      have hr := cover.root
-      change g.base + l.target.root = x.span.path.root at hr
-      rw [he] at hr
-      omega
-    refine ⟨⟨g.ctx.vars.length, l.target⟩, h.topLoan_kept ⟨⟨hl, cover.holder⟩, hne⟩, ?_⟩
-    refine ⟨rfl, cover.root, cover.steps, ?_⟩
-    rw [hexTop x]
-    exact cover.exclusive
-  · have hlt := mem_heldAt_lt hb
-    have hliveSub :
-      ∀ z ∈ live ++ [g.ctx.vars.length],
-        z < g.ctx.vars.length → z ∈ live ++ [g.ctx.vars.length + 1] :=
-      fun _ hz _ =>
-      List.mem_append_left _
-        ((List.mem_append.mp hz).resolve_right
-          (by
-            simp
-            omega))
-    have hb2 : b ∈ g2.heldAt st2 := by
-      rw [h.heldAt_two]
-      simp [hb]
+      rw [link.targetRoot]
+      exact Nat.ne_of_lt hlt
     refine
-      Ghost.pairOk_move (h.inv.pairs _ (hmem x hx) b hb2)
-        ⟨rfl, rfl, fun _ => by omega, fun _ h2 => ⟨by simp, hliveSub _ h2 hlt⟩, hexTop x,
-          hexOld b hb _, fun hl => ?_, fun hl => ?_⟩
-    · obtain ⟨l, hl, link⟩ := Ghost.linked_iff.mp hl
-      have hne : l.target.root ≠ g.ctx.vars.length := by
-        rw [link.targetRoot]
-        exact Nat.ne_of_lt hlt
-      refine
-        Ghost.linked_iff.mpr
-          ⟨⟨g.ctx.vars.length, l.target⟩, h.topLoan_kept ⟨⟨hl, link.holder⟩, hne⟩, ?_⟩
-      refine ⟨rfl, link.targetRoot, link.reaches, ?_, ?_⟩
-      · rw [hexTop x]
-        exact link.holderExcl
-      · rw [hexOld b hb b.2]
-        exact link.targetExcl
-    · obtain ⟨_, hl, link⟩ := Ghost.linked_iff.mp hl
-      have hsc := h.inv.scope _ hl
-      have hh := link.holder
-      have hr := link.targetRoot
-      omega
+      Ghost.linked_iff.mpr
+        ⟨⟨g.ctx.vars.length, l.target⟩, h.topLoan_kept ⟨⟨hl, link.holder⟩, hne⟩, ?_⟩
+    refine ⟨rfl, link.targetRoot, link.reaches, ?_, ?_⟩
+    · rw [hexTop x]
+      exact link.holderExcl
+    · rw [hexOld b hb b.2]
+      exact link.targetExcl
+  · obtain ⟨_, hl, link⟩ := Ghost.linked_iff.mp hl
+    have hsc := h.inv.scope _ hl
+    have hh := link.holder
+    have hr := link.targetRoot
+    omega
 
 /-- Dropping a variable from under a value keeps the invariant: popping the value and the
 variable gives the invariant below both, and pushing the value back with the kept places gives
@@ -323,7 +340,6 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
   have hst := h.popBelow
   have hlen := hst.len
   have hroot := h.valueRoots_lt
-  have hcp := h.drop_covered_and_pairs
   have hvmem : d.value.v ∈ st2.cells := by simp [st2, State.push]
   have hvtop : st2.cellAt (d.st.cells.length + 1) = some d.value.v := by
     dsimp only [st2]
@@ -353,7 +369,7 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
               rw [show g.base + (g.ctx.vars.length + 1) = d.st.cells.length + 1 by omega]
               exact hvtop)
         scope := h.rooted
-        covered := hcp.1
-        pairs := hcp.2 }
+        covered := h.drop_covered
+        pairs := h.drop_pairs }
 
 end Millipede.Borrow.NoAlias
