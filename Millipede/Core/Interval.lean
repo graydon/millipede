@@ -495,11 +495,11 @@ private theorem Atom.checkRange_sound {width : Width} (vars : Described width) {
 
 /-- A result that is a number below its type's `natBound` is that number, which a range around it
 describes. -/
-private theorem Scalar.result_of_lt {width : Width} {ty : Scalar} {n lo hi : Nat} {ok : Bool}
-    (h : n < ty.natBound ∧ ok = true) (hrange : lo ≤ n ∧ n ≤ hi) :
-    ∃ v, ty.result ok (ty.ofInt width n) = some v ∧ (AVal.range ty lo hi).Holds width v := by
-  rw [(Scalar.fits_ofInt_of_lt width h.1).2, h.2]
-  exact ⟨_, rfl, n, rfl, hrange.1, hrange.2, Scalar.lt_size_of_lt width h.1⟩
+private theorem Scalar.result_of_lt {width : Width} {ty : Scalar} {n lo hi : Nat}
+    (hlt : n < ty.natBound) (hlo : lo ≤ n) (hhi : n ≤ hi) :
+    ∃ v, ty.result true (ty.ofInt width n) = some v ∧ (AVal.range ty lo hi).Holds width v := by
+  rw [(Scalar.fits_ofInt_of_lt width hlt).2]
+  exact ⟨_, rfl, n, rfl, hlo, hhi, Scalar.lt_size_of_lt width hlt⟩
 
 /-- A ranged scalar whose upper bound lies below `ty.natBound`. This is a mix: `arg` holds data
 and proof, and `belowBound` is proof. -/
@@ -527,8 +527,9 @@ private theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar}
   have res (n lo hi : Nat) (hn : n < ty.natBound) (hlo : lo ≤ n) (hhi : n ≤ hi) :
     ∃ v,
       ty.result (ty.fits width (n : Int)) (ty.ofInt width n) = some v ∧
-        (AVal.range ty lo hi).Holds width v :=
-    Scalar.result_of_lt ⟨hn, (Scalar.fits_ofInt_of_lt width hn).1⟩ ⟨hlo, hhi⟩
+        (AVal.range ty lo hi).Holds width v := by
+    rw [(Scalar.fits_ofInt_of_lt width hn).1]
+    exact Scalar.result_of_lt hn hlo hhi
   simp only [BinOp.checkSigned] at h
   split at h <;> (try split at h) <;> cases h <;> simp only [BinOp.applySigned, x, y]
   · rw [← Int.natCast_add]
@@ -543,24 +544,33 @@ private theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar}
     rw [show (lhs.arg.num : Int).tdiv rhs.arg.num = ↑(lhs.arg.num / rhs.arg.num) by
         simp only [Int.tdiv_eq_ediv, Int.natCast_nonneg, true_or, ↓reduceIte, Int.add_zero,
           Int.natCast_ediv]]
-    refine
-      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num / rhs.arg.num) ⟨by omega, ?_⟩
-        ⟨Nat.zero_le _, by omega⟩
-    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true', Bool.and_eq_false_iff,
-      beq_eq_false_iff_ne]
-    exact ⟨by omega, .inr (by omega)⟩
+    rw [show
+        ((rhs.arg.num : Int) != 0 &&
+            !((lhs.arg.num : Int) == ty.minInt width && (rhs.arg.num : Int) == -1)) =
+          true
+        by
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true', Bool.and_eq_false_iff,
+          beq_eq_false_iff_ne]
+        exact ⟨by omega, .inr (by omega)⟩]
+    exact
+      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num / rhs.arg.num) (by omega) (Nat.zero_le _)
+        (by omega)
   · have := Nat.mod_le lhs.arg.num rhs.arg.num
-    refine
-      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num % rhs.arg.num) ⟨by omega, ?_⟩
-        ⟨Nat.zero_le _, by omega⟩
-    simp only [bne_iff_ne, ne_eq]
-    omega
+    rw [show ((rhs.arg.num : Int) != 0) = true
+        by
+        simp only [bne_iff_ne, ne_eq]
+        omega]
+    exact
+      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num % rhs.arg.num) (by omega) (Nat.zero_le _)
+        (by omega)
   · have := Nat.shiftRight_le lhs.arg.num rhs.arg.num
-    refine
-      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num >>> rhs.arg.num) ⟨by omega, ?_⟩
-        ⟨Nat.zero_le _, Nat.le_trans this ha2⟩
-    simp only [decide_eq_true_eq]
-    omega
+    rw [show decide (rhs.arg.num < _) = true
+        by
+        simp only [decide_eq_true_eq]
+        omega]
+    exact
+      Scalar.result_of_lt (ty := ty) (n := lhs.arg.num >>> rhs.arg.num) (by omega) (Nat.zero_le _)
+        (Nat.le_trans this ha2)
 
 private theorem Scalar.size_pow2 (width : Width) {ty : Scalar} (h : ty.hasBits = true) :
     ∃ k, ty.size width = 2 ^ k := by
@@ -580,21 +590,37 @@ private theorem AVal.holds_bool (width : Width) (flag : Bool) :
         simp only [Scalar.size]
         decide⟩
 
+/-- A binary operation paired with its two ranged scalar operands. This is a mix: `op` is data,
+and `lhs` and `rhs` carry both data and range proofs. -/
+private structure NatBinOp (width : Width) (ty : Scalar) where
+  /-- binary operator -/
+  op : BinOp
+  /-- left ranged operand -/
+  lhs : Ranged width ty
+  /-- right ranged operand -/
+  rhs : Ranged width ty
+
+/-- Evidence that an unsigned or bitwise binary operation passed `BinOp.check` with result `av`.
+This is proof-only evidence. -/
+private structure CheckedNatOp {width : Width} {ty : Scalar} (b : NatBinOp width ty) (av : AVal) :
+    Prop where
+  /-- `BinOp.check` accepts the operands and returns `av` -/
+  checked : b.op.check ty b.lhs.range b.rhs.range = some av
+  /-- the operation takes the unsigned path of `BinOp.check` -/
+  unsigned : (ty.signed && b.op.isSigned && b.op != .lt && b.op != .le) = false
+
 /-- Bitwise and shift operations accepted by `BinOp.check` produce a value described by `av`. -/
-private theorem BinOp.checkNat_bits {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty)
-    {op : BinOp} {av : AVal}
-    (h :
-      (op.check ty lhs.range rhs.range = some av ∧
-          (ty.signed && op.isSigned && op != .lt && op != .le) = false) ∧
-        (op = .band ∨ op = .bor ∨ op = .bxor ∨ op = .shl ∨ op = .shr)) :
-    ∃ v, op.applyNat width ty lhs.num rhs.num = some v ∧ av.Holds width v := by
-  have ha := lhs.fits
-  have hb := rhs.fits
-  have hb2 := rhs.upper
+private theorem BinOp.checkNat_bits {width : Width} {ty : Scalar} (b : NatBinOp width ty)
+    {av : AVal} (ok : CheckedNatOp b av)
+    (isBit : b.op = .band ∨ b.op = .bor ∨ b.op = .bxor ∨ b.op = .shl ∨ b.op = .shr) :
+    ∃ v, b.op.applyNat width ty b.lhs.num b.rhs.num = some v ∧ av.Holds width v := by
+  have ha := b.lhs.fits
+  have hb := b.rhs.fits
+  have hb2 := b.rhs.upper
   have hpos : 0 < ty.size width := Nat.pos_of_dvd_of_pos (Scalar.size_dvd width ty) (by decide)
-  have hchk := h.1.1
-  simp only [BinOp.check, h.1.2, Bool.false_eq_true, ↓reduceIte] at hchk
-  rcases h.2 with rfl | rfl | rfl | rfl | rfl <;> dsimp only at hchk <;>
+  have hchk := ok.checked
+  simp only [BinOp.check, ok.unsigned, Bool.false_eq_true, ↓reduceIte] at hchk
+  rcases isBit with h | h | h | h | h <;> rw [h] at hchk ⊢ <;> dsimp only at hchk <;>
     dsimp only [BinOp.applyNat, Scalar.result] <;>
     (split at hchk <;> cases hchk) <;>
     rename_i hc
@@ -619,12 +645,11 @@ private theorem BinOp.checkNat_bits {width : Width} {ty : Scalar} (lhs rhs : Ran
 
 /-- An unsigned or bitwise binary operation accepted by `BinOp.check` succeeds and produces a
 value described by the resulting abstract value. -/
-private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty)
-    {op : BinOp} {av : AVal}
-    (h :
-      op.check ty lhs.range rhs.range = some av ∧
-        (ty.signed && op.isSigned && op != .lt && op != .le) = false) :
-    ∃ v, op.applyNat width ty lhs.num rhs.num = some v ∧ av.Holds width v := by
+private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (b : NatBinOp width ty)
+    {av : AVal} (checked : b.op.check ty b.lhs.range b.rhs.range = some av)
+    (unsigned : (ty.signed && b.op.isSigned && b.op != .lt && b.op != .le) = false) :
+    ∃ v, b.op.applyNat width ty b.lhs.num b.rhs.num = some v ∧ av.Holds width v := by
+  obtain ⟨op, lhs, rhs⟩ := b
   have ha1 := lhs.lower
   have ha2 := lhs.upper
   have ha := lhs.fits
@@ -633,8 +658,8 @@ private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (lhs rhs : Ra
   have hb := rhs.fits
   have hmin := Scalar.minSize_le width ty
   have hpos : 0 < ty.size width := Nat.pos_of_dvd_of_pos (Scalar.size_dvd width ty) (by decide)
-  have hchk := h.1
-  simp only [BinOp.check, h.2, Bool.false_eq_true, ↓reduceIte] at hchk
+  have hchk := checked
+  simp only [BinOp.check, unsigned, Bool.false_eq_true, ↓reduceIte] at hchk
   cases op <;> dsimp only at hchk <;> dsimp only [BinOp.applyNat, Scalar.result]
   case eq | ne | lt | le =>
     cases hchk
@@ -672,11 +697,14 @@ private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (lhs rhs : Ra
       ⟨_, rfl, _, rfl, Nat.div_le_div_right (Nat.mul_le_mul ha1 hb1),
         Nat.div_le_div_right (Nat.mul_le_mul ha2 hb2),
         (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 64)).2 (Nat.mul_lt_mul_of_lt_of_lt ha hb)⟩
-  case band => exact BinOp.checkNat_bits lhs rhs ⟨h, .inl rfl⟩
-  case bor => exact BinOp.checkNat_bits lhs rhs ⟨h, .inr (.inl rfl)⟩
-  case bxor => exact BinOp.checkNat_bits lhs rhs ⟨h, .inr (.inr (.inl rfl))⟩
-  case shl => exact BinOp.checkNat_bits lhs rhs ⟨h, .inr (.inr (.inr (.inl rfl)))⟩
-  case shr => exact BinOp.checkNat_bits lhs rhs ⟨h, .inr (.inr (.inr (.inr rfl)))⟩
+  case band => exact BinOp.checkNat_bits ⟨.band, lhs, rhs⟩ ⟨checked, unsigned⟩ (.inl rfl)
+  case bor => exact BinOp.checkNat_bits ⟨.bor, lhs, rhs⟩ ⟨checked, unsigned⟩ (.inr (.inl rfl))
+  case bxor =>
+    exact BinOp.checkNat_bits ⟨.bxor, lhs, rhs⟩ ⟨checked, unsigned⟩ (.inr (.inr (.inl rfl)))
+  case shl =>
+    exact BinOp.checkNat_bits ⟨.shl, lhs, rhs⟩ ⟨checked, unsigned⟩ (.inr (.inr (.inr (.inl rfl))))
+  case shr =>
+    exact BinOp.checkNat_bits ⟨.shr, lhs, rhs⟩ ⟨checked, unsigned⟩ (.inr (.inr (.inr (.inr rfl))))
 
 /-- A binary operation that the analysis accepts on two ranges is defined on every two numbers
 in them, and its abstract value describes the result. -/
@@ -703,7 +731,7 @@ private theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Range
     have hnot : (ty.signed && op.isSigned) = false := by
       simpa [bne_iff_ne.mpr fun e => cmp (.inl e), bne_iff_ne.mpr fun e => cmp (.inr e)] using hsig
     rw [BinOp.apply_of_nat hnot]
-    exact BinOp.checkNat_sound lhs rhs ⟨h, hsig⟩
+    exact BinOp.checkNat_sound ⟨op, lhs, rhs⟩ h hsig
 
 /-- A unary operation that the analysis accepts on a range is defined on every number in it, and
 its abstract value describes the result. -/
@@ -881,12 +909,12 @@ structure Place.Written {width : Width} (vars : Described width) (p : Place) (v 
   /-- the write leaves the world as it was -/
   world : after.world = vars.state.world
 
+/-- Updating variable `idx` via `State.set` updates that cell in `st.cells`. -/
 private theorem State.set_at_var {st : State} {idx : Nat} {sel : List Nat} {cell v new : Val}
-    (atCell : idx < st.cells.length ∧ st.cells[idx]? = some cell)
-    (hset : cell.set sel new = some v) :
+    (atCell : st.cells[idx]? = some cell) (hset : cell.set sel new = some v) :
     st.set ⟨st.cells.length - 1 - idx, sel⟩ new = some { st with cells := st.cells.set idx v } := by
-  have hi := atCell.1
-  simp only [State.set, State.cellAt_var hi, atCell.2, hset,
+  have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp atCell).1
+  simp only [State.set, State.cellAt_var hi, atCell, hset,
     Nat.sub_sub_self (by omega : idx ≤ st.cells.length - 1)]
 
 /-- A write that the analysis accepts resolves to a path that can be written, and the state after
@@ -902,7 +930,7 @@ private theorem Place.checkWrite_sound {width : Width} (vars : Described width) 
     obtain ⟨_, hcell, _⟩ := vars.sound.get ha
     have hi := (List.getElem?_eq_some_iff.mp hcell).1
     exact
-      ⟨⟨_, _, Place.resolve_var width vars.state idx hi, State.set_at_var ⟨hi, hcell⟩ rfl,
+      ⟨⟨_, _, Place.resolve_var width vars.state idx hi, State.set_at_var hcell rfl,
           vars.sound.set ha (AVal.holds_of_le h value.holds), rfl⟩⟩
   | .index (.var idx) a, h =>
     simp only [Place.checkWrite] at h
@@ -912,7 +940,7 @@ private theorem Place.checkWrite_sound {width : Width} (vars : Described width) 
     obtain ⟨iv⟩ := resolve_index_var vars ⟨lo, hi, hidx, hrange, h.1⟩
     refine
       ⟨⟨_, _, iv.resolves,
-          State.set_at_var ⟨iv.inCells, iv.atCell⟩ (v := .agg (iv.elems.set iv.index value.val))
+          State.set_at_var iv.atCell (v := .agg (iv.elems.set iv.index value.val))
             (by simp only [Val.set, List.getElem?_eq_getElem iv.inBounds]),
           vars.sound.set hidx ⟨_, rfl, by simp only [List.length_set, iv.lenEq], fun x hx => ?_⟩,
           rfl⟩⟩
@@ -1052,22 +1080,9 @@ private structure CheckSite where
   /-- whether evaluation is inside a loop -/
   inLoop : Bool
 
-/-- The fields of an `Exp.loop` node grouped for interval soundness. This is data. -/
-private structure CheckedLoopNode where
-  /-- the loop counter scalar type -/
-  ty : Scalar
-  /-- the lower-bound atom -/
-  lo : Atom
-  /-- the upper-bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
 /-- A checked loop expression evaluates without getting stuck and preserves the abstract
 environment. -/
-private theorem Exp.check_sound_loop (site : CheckSite) {lp : CheckedLoopNode} {av : AVal}
+private theorem Exp.check_sound_loop (site : CheckSite) {lp : LoopArgs} {av : AVal}
     (ih :
       ∀ (env' : AEnv) (st' : State) (bav : AVal),
         AEnv.Sound site.ctx.width env' st'.cells →
@@ -1113,18 +1128,9 @@ private theorem Exp.check_sound_loop (site : CheckSite) {lp : CheckedLoopNode} {
         hout],
       exit.holds, fun _ _ => trivial, fun _ => ⟨exit.notBreak, exit.notContinue⟩⟩
 
-/-- The fields of an `Exp.ite` node grouped for interval soundness. This is data. -/
-private structure CheckedIteNode where
-  /-- the boolean condition atom -/
-  cond : Atom
-  /-- the true branch expression -/
-  thenBranch : Exp
-  /-- the false branch expression -/
-  elseBranch : Exp
-
 /-- A checked conditional expression evaluates without getting stuck and satisfies the joined
 branch abstract value. -/
-private theorem Exp.check_sound_ite (site : CheckSite) {node : CheckedIteNode} {av : AVal}
+private theorem Exp.check_sound_ite (site : CheckSite) {node : IteArgs} {av : AVal}
     (ihThen :
       ∀ a,
         node.thenBranch.check site.vars.env site.inLoop = some a →
@@ -1161,17 +1167,8 @@ private theorem Exp.check_sound_ite (site : CheckSite) {node : CheckedIteNode} {
       ⟨out, by simp only [Exp.eval, hn, h2], run.sound, fun v hv =>
         AVal.holds_join (.inl (run.value v hv)), run.noEscape⟩
 
-/-- The fields of an `Exp.letIn` node grouped for interval soundness. This is data. -/
-private structure CheckedLetNode where
-  /-- the bound variable's type -/
-  ty : Ty
-  /-- the bound expression -/
-  bound : Exp
-  /-- the body expression -/
-  body : Exp
-
 /-- A checked `letIn` expression evaluates without getting stuck and produces a checked run. -/
-private theorem Exp.check_sound_letIn (site : CheckSite) {node : CheckedLetNode} {av : AVal}
+private theorem Exp.check_sound_letIn (site : CheckSite) {node : LetArgs} {av : AVal}
     (ihBound :
       ∀ b,
         node.bound.check site.vars.env site.inLoop = some b →
@@ -1209,15 +1206,8 @@ private theorem Exp.check_sound_letIn (site : CheckSite) {node : CheckedLetNode}
         run2.noEscape⟩
   | _ => exact ⟨_, by simp only [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
 
-/-- The fields of an `Exp.assign` node grouped for interval soundness. This is data. -/
-private structure CheckedAssignNode where
-  /-- the target place being assigned -/
-  place : Place
-  /-- the right-hand side expression -/
-  rhs : Exp
-
 /-- A checked assignment evaluates without getting stuck and preserves the abstract environment. -/
-private theorem Exp.check_sound_assign (site : CheckSite) {node : CheckedAssignNode} {av : AVal}
+private theorem Exp.check_sound_assign (site : CheckSite) {node : AssignArgs} {av : AVal}
     (ihRhs :
       ∀ r,
         node.rhs.check site.vars.env site.inLoop = some r →
@@ -1245,24 +1235,13 @@ private theorem Exp.check_sound_assign (site : CheckSite) {node : CheckedAssignN
         .ofValue ⟨site.vars.env, w.after, w.sound⟩ trivial⟩
   | _ => exact ⟨_, by simp only [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
 
-/-- The fields of an `Exp.checked` node grouped for interval soundness. This is data. -/
-private structure CheckedArithNode where
-  /-- the checked arithmetic operation -/
-  op : CheckedOp
-  /-- the scalar type of the operands -/
-  ty : Scalar
-  /-- the left operand atom -/
-  lhs : Atom
-  /-- the right operand atom -/
-  rhs : Atom
-
 /-- A checked arithmetic expression evaluates without getting stuck and yields a value within its
 abstract range. -/
-private theorem Exp.check_sound_checked (site : CheckSite) {node : CheckedArithNode} {av : AVal}
-    (h :
-      (Exp.checked node.op node.ty node.lhs node.rhs).check site.vars.env site.inLoop = some av) :
+private theorem Exp.check_sound_checked (site : CheckSite) {op : CheckedOp} {ty : Scalar}
+    {lhs rhs : Atom} {av : AVal}
+    (h : (Exp.checked op ty lhs rhs).check site.vars.env site.inLoop = some av) :
     ∃ out,
-      (Exp.checked node.op node.ty node.lhs node.rhs).eval site.ctx site.vars.state = some out ∧
+      (Exp.checked op ty lhs rhs).eval site.ctx site.vars.state = some out ∧
         Exp.CheckedRun site.ctx.width site.vars.env site.inLoop av out := by
   simp only [Exp.check] at h
   split at h <;> try contradiction
@@ -1271,26 +1250,15 @@ private theorem Exp.check_sound_checked (site : CheckSite) {node : CheckedArithN
   rename_i harith
   obtain ⟨lArg, _, ha⟩ := Atom.checkRange_sound site.vars hl
   obtain ⟨rArg, _, hb⟩ := Atom.checkRange_sound site.vars hr
-  obtain ⟨v, hv⟩ : ∃ v, node.op.apply site.ctx.width node.ty lArg.num rArg.num = some v := by
-    cases node.op <;> simp [CheckedOp.apply, harith]
+  obtain ⟨v, hv⟩ : ∃ v, op.apply site.ctx.width ty lArg.num rArg.num = some v := by
+    cases op <;> simp [CheckedOp.apply, harith]
   exact
     ⟨.value v site.vars.state.tick, by simp only [Exp.eval, ha, hb, hv, Option.map_some],
       .ofValue ⟨site.vars.env, site.vars.state.tick, site.vars.sound⟩ trivial⟩
 
-/-- The fields of an `Exp.bin` node grouped for interval soundness. This is data. -/
-private structure CheckedBinNode where
-  /-- the binary operation -/
-  op : BinOp
-  /-- the scalar type of the operands -/
-  ty : Scalar
-  /-- the left operand atom -/
-  lhs : Atom
-  /-- the right operand atom -/
-  rhs : Atom
-
 /-- A checked binary operation evaluates without getting stuck and yields a value within its
 abstract range. -/
-private theorem Exp.check_sound_bin (site : CheckSite) {node : CheckedBinNode} {av : AVal}
+private theorem Exp.check_sound_bin (site : CheckSite) {node : BinArgs} {av : AVal}
     (h : (Exp.bin node.op node.ty node.lhs node.rhs).check site.vars.env site.inLoop = some av) :
     ∃ out,
       (Exp.bin node.op node.ty node.lhs node.rhs).eval site.ctx site.vars.state = some out ∧
@@ -1305,15 +1273,8 @@ private theorem Exp.check_sound_bin (site : CheckSite) {node : CheckedBinNode} {
     ⟨_, by simp only [Exp.eval, ha, hb, hv, Option.map_some],
       .ofValue ⟨site.vars.env, site.vars.state.tick, site.vars.sound⟩ hh⟩
 
-/-- The fields of an `Exp.seq` node grouped for interval soundness. This is data. -/
-private structure CheckedSeqNode where
-  /-- the first expression -/
-  first : Exp
-  /-- the second expression -/
-  second : Exp
-
 /-- A checked sequence evaluates without getting stuck and produces a checked run. -/
-private theorem Exp.check_sound_seq (site : CheckSite) {node : CheckedSeqNode} {av : AVal}
+private theorem Exp.check_sound_seq (site : CheckSite) {node : SeqArgs} {av : AVal}
     (ihFirst :
       ∀ a,
         node.first.check site.vars.env site.inLoop = some a →
@@ -1399,8 +1360,7 @@ public theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) {inLoop 
         .ofValue ⟨vars.env, vars.state.tick, vars.sound⟩ hh⟩
   | bin op ty lhs rhs =>
     exact Exp.check_sound_bin ⟨ctx, vars, inLoop⟩ (node := ⟨op, ty, lhs, rhs⟩) h
-  | checked op ty lhs rhs =>
-    exact Exp.check_sound_checked ⟨ctx, vars, inLoop⟩ (node := ⟨op, ty, lhs, rhs⟩) h
+  | checked op ty lhs rhs => exact Exp.check_sound_checked ⟨ctx, vars, inLoop⟩ h
   | un op ty arg => exact Exp.check_sound_un ⟨ctx, vars, inLoop⟩ h
   | read p =>
     obtain ⟨rd⟩ := Place.checkRead_sound vars h

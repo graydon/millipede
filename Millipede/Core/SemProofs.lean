@@ -93,37 +93,8 @@ private structure EnvPair where
   /-- the extended callee environment -/
   larger : Env
 
-/-- The fields of an `Exp.loop` node grouped for evaluation helper lemmas. This is data. -/
-private structure EvalLoopNode where
-  /-- the loop counter scalar type -/
-  ty : Scalar
-  /-- the lower-bound atom -/
-  lo : Atom
-  /-- the upper-bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
-/-- The fields of an `Exp.letIn` node grouped for evaluation helper lemmas. This is data. -/
-private structure EvalLetNode where
-  /-- the bound variable's type -/
-  ty : Ty
-  /-- the bound expression -/
-  bound : Exp
-  /-- the body expression -/
-  body : Exp
-
-/-- A start state paired with a resulting outcome. This is data. -/
-private structure EvalPair where
-  /-- the state before evaluation -/
-  st : State
-  /-- the outcome produced by evaluation -/
-  out : Outcome
-
 /-- Evaluating a `letIn` extends to a larger environment when its bound and body expressions do. -/
-private theorem Exp.eval_extends_letIn {pair : EnvPair} {node : EvalLetNode} {ev : EvalPair}
+private theorem Exp.eval_extends_letIn {pair : EnvPair} {node : LetArgs} {ev : EvalRun}
     (ihBound :
       ∀ o,
         node.bound.eval pair.ctx ev.st.tick = some o →
@@ -147,15 +118,8 @@ private theorem Exp.eval_extends_letIn {pair : EnvPair} {node : EvalLetNode} {ev
     obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
     exact Option.map_eq_some_iff.mpr ⟨o', ihBody _ _ ran, rfl⟩
 
-/-- The fields of an `Exp.seq` node grouped for evaluation helper lemmas. This is data. -/
-private structure EvalSeqNode where
-  /-- the first expression -/
-  first : Exp
-  /-- the second expression -/
-  second : Exp
-
 /-- Evaluating a sequence extends to a larger environment when both parts extend. -/
-private theorem Exp.eval_extends_seq {pair : EnvPair} {node : EvalSeqNode} {ev : EvalPair}
+private theorem Exp.eval_extends_seq {pair : EnvPair} {node : SeqArgs} {ev : EvalRun}
     (ihFirst :
       ∀ o,
         node.first.eval pair.ctx ev.st.tick = some o →
@@ -180,8 +144,7 @@ private theorem Exp.eval_extends_seq {pair : EnvPair} {node : EvalSeqNode} {ev :
       | exact ihSecond st' ev.out h
 
 /-- Evaluating a loop extends to a larger environment when its body extends. -/
-private theorem Exp.eval_extends_loop {pair : EnvPair} {lp : EvalLoopNode} {st : State}
-    {out : Outcome}
+private theorem Exp.eval_extends_loop {pair : EnvPair} {lp : LoopArgs} {st : State} {out : Outcome}
     (ih :
       ∀ s o,
         lp.body.eval pair.ctx s = some o →
@@ -199,20 +162,17 @@ private theorem Exp.eval_extends_loop {pair : EnvPair} {lp : EvalLoopNode} {st :
   exact ⟨o', ih _ _ ran, rfl⟩
 
 /-- A call evaluates to the same outcome in any environment extending its callee. -/
-private theorem Exp.eval_extends_call {pair : EnvPair} {callee : Callee} {sig : Sig}
-    {args : List Atom} {ev : EvalPair}
-    (h :
-      Env.Extends (Exp.call callee sig args).callees pair.ctx.env pair.larger ∧
-        (Exp.call callee sig args).eval pair.ctx ev.st = some ev.out) :
-    (Exp.call callee sig args).eval { pair.ctx with env := pair.larger } ev.st = some ev.out := by
+private theorem Exp.eval_extends_call {pair : EnvPair} {call : CallArgs} {ev : EvalRun}
+    (ext : Env.Extends (Exp.call call.callee call.sig call.args).callees pair.ctx.env pair.larger)
+    (ran : (Exp.call call.callee call.sig call.args).eval pair.ctx ev.st = some ev.out) :
+    (Exp.call call.callee call.sig call.args).eval { pair.ctx with env := pair.larger } ev.st =
+      some ev.out := by
   obtain ⟨st, out⟩ := ev
-  have ext := h.1
-  have ran := h.2
   simp only [Exp.eval] at ran ⊢
   (repeat' split at ran) <;> try contradiction
   rename_i called
   have extCall :=
-    Ctx.call_extends (call := ⟨callee, sig, _, st.world⟩)
+    Ctx.call_extends (call := ⟨call.callee, call.sig, _, st.world⟩)
       (fun sym isFn =>
         ext sym
           (by
@@ -235,8 +195,9 @@ private theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     _, h | .read _, st, out, _, h | .borrow .., st, out, _, h | .borrow2 .., st, out, _, h |
     .slice .., st, out, _, h | .len _, st, out, _, h | .mk .., st, out, _, h | .ctor .., st, out, _,
     h | .brk, st, out, _, h | .cont, st, out, _, h | .ret _, st, out, _, h => h
-  | .call _ _ _, st, out, ext, h =>
-    Exp.eval_extends_call (pair := ⟨ctx, larger⟩) (ev := ⟨st, out⟩) ⟨ext, h⟩
+  | .call callee sig args, st, out, ext, h =>
+    Exp.eval_extends_call (pair := ⟨ctx, larger⟩) (call := ⟨callee, sig, args⟩) (ev := ⟨st, out⟩)
+      ext h
   | .letIn ty bound body, st, out, ext, h => by
     simp only [Exp.callees] at ext
     exact
@@ -426,22 +387,6 @@ private theorem Exp.iterate_keeps {keep : World → World → Prop} (order : Wor
           exact first)
       | exact order.trans first (Exp.iterate_keeps order keeps count (counter + 1) _ out h)
 
-/-- Writing a place leaves the world unchanged. -/
-private theorem State.set_world {st st' : State} {path : Path} {v : Val}
-    (h : st.set path v = some st') : st'.world = st.world := by
-  unfold State.set at h
-  (repeat' split at h) <;> cases h
-  rfl
-
-/-- The fields of an `Exp.call` node grouped for world-preservation helper lemmas. This is data. -/
-private structure EvalCallNode where
-  /-- the callee invoked by the call -/
-  callee : Callee
-  /-- the callee signature -/
-  sig : Sig
-  /-- the call arguments -/
-  args : List Atom
-
 /-- A world relation together with its order evidence and evaluation context. This is a mix:
 `keep` and `ctx` are data, and `order` is proof. -/
 private structure WorldKeepCtx where
@@ -453,7 +398,7 @@ private structure WorldKeepCtx where
   ctx : Ctx
 
 /-- Evaluating a call keeps a world relation that its callee or extern keeps. -/
-private theorem Exp.eval_keeps_call (wk : WorldKeepCtx) {call : EvalCallNode} {ev : EvalPair}
+private theorem Exp.eval_keeps_call (wk : WorldKeepCtx) {call : CallArgs} {ev : EvalRun}
     (fns : Env.Keeps wk.keep (Exp.call call.callee call.sig call.args).callees wk.ctx.env)
     (externs : wk.ctx.ExternsKeep wk.keep (Exp.call call.callee call.sig call.args).externs)
     (h : (Exp.call call.callee call.sig call.args).eval wk.ctx ev.st = some ev.out) :
@@ -476,7 +421,7 @@ private theorem Exp.eval_keeps_call (wk : WorldKeepCtx) {call : EvalCallNode} {e
     exact externs (.syscall number) (by simp [hcal, Exp.externs]) call.sig passed st.world r called
 
 /-- Evaluating a `letIn` keeps a world relation when its bound and body expressions do. -/
-private theorem Exp.eval_keeps_letIn (wk : WorldKeepCtx) {node : EvalLetNode} {ev : EvalPair}
+private theorem Exp.eval_keeps_letIn (wk : WorldKeepCtx) {node : LetArgs} {ev : EvalRun}
     (ihBound :
       ∀ o, node.bound.eval wk.ctx ev.st.tick = some o → wk.keep ev.st.tick.world o.state.world)
     (ihBody : ∀ s o, node.body.eval wk.ctx s = some o → wk.keep s.world o.state.world)
@@ -493,15 +438,8 @@ private theorem Exp.eval_keeps_letIn (wk : WorldKeepCtx) {node : EvalLetNode} {e
     cases h
     exact (ihBound _ hb :)
 
-/-- The fields of an `Exp.assign` node grouped for world-preservation helper lemmas. This is data. -/
-private structure EvalAssignNode where
-  /-- the target place being written -/
-  place : Place
-  /-- the right-hand side expression -/
-  rhs : Exp
-
 /-- Evaluating an assignment keeps a world relation when its right-hand side does. -/
-private theorem Exp.eval_keeps_assign (wk : WorldKeepCtx) {node : EvalAssignNode} {ev : EvalPair}
+private theorem Exp.eval_keeps_assign (wk : WorldKeepCtx) {node : AssignArgs} {ev : EvalRun}
     (ih : ∀ o, node.rhs.eval wk.ctx ev.st.tick = some o → wk.keep ev.st.tick.world o.state.world)
     (h : (Exp.assign node.place node.rhs).eval wk.ctx ev.st = some ev.out) :
     wk.keep ev.st.world ev.out.state.world := by
@@ -518,8 +456,8 @@ private theorem Exp.eval_keeps_assign (wk : WorldKeepCtx) {node : EvalAssignNode
     exact (ih _ hb :)
 
 /-- Evaluating a loop keeps a world relation that every body run keeps. -/
-private theorem Exp.eval_keeps_loop (wk : WorldKeepCtx) {lp : EvalLoopNode} {st : State}
-    {out : Outcome} (ih : ∀ s o, lp.body.eval wk.ctx s = some o → wk.keep s.world o.state.world)
+private theorem Exp.eval_keeps_loop (wk : WorldKeepCtx) {lp : LoopArgs} {st : State} {out : Outcome}
+    (ih : ∀ s o, lp.body.eval wk.ctx s = some o → wk.keep s.world o.state.world)
     (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval wk.ctx st = some out) :
     wk.keep st.world out.state.world := by
   simp only [Exp.eval] at h

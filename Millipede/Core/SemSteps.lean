@@ -28,44 +28,45 @@ public def Outcome.addSteps (out : Outcome) (d : Nat) : Outcome :=
 
 namespace State
 
-variable {st : State} {d : Nat}
-
 @[simp]
-public theorem addSteps_cells : (st.addSteps d).cells = st.cells :=
+public theorem addSteps_cells {st : State} {d : Nat} : (st.addSteps d).cells = st.cells :=
   rfl
 
 @[simp]
-public theorem addSteps_world : (st.addSteps d).world = st.world :=
+public theorem addSteps_world {st : State} {d : Nat} : (st.addSteps d).world = st.world :=
   rfl
 
 @[simp]
-public theorem addSteps_steps : (st.addSteps d).steps = st.steps + d :=
+public theorem addSteps_steps {st : State} {d : Nat} : (st.addSteps d).steps = st.steps + d :=
   rfl
 
-public theorem addSteps_tick : (st.addSteps d).tick = st.tick.addSteps d := by
+public theorem addSteps_tick {st : State} {d : Nat} :
+    (st.addSteps d).tick = st.tick.addSteps d := by
   simp only [tick, addSteps, mk.injEq, true_and]
   omega
 
-public theorem addSteps_push (v : Val) : (st.addSteps d).push v = (st.push v).addSteps d :=
+public theorem addSteps_push {st : State} {d : Nat} (v : Val) :
+    (st.addSteps d).push v = (st.push v).addSteps d :=
   rfl
 
-public theorem addSteps_get (path : Path) : (st.addSteps d).get path = st.get path :=
+public theorem addSteps_get {st : State} {d : Nat} (path : Path) :
+    (st.addSteps d).get path = st.get path :=
   rfl
 
-public theorem addSteps_set (path : Path) (v : Val) :
+public theorem addSteps_set {st : State} {d : Nat} (path : Path) (v : Val) :
     (st.addSteps d).set path v = (st.set path v).map (·.addSteps d) := by
   simp only [set, addSteps_cells]
   rw [show (st.addSteps d).cellAt path.root = st.cellAt path.root from rfl]
   split <;> (try split) <;> rfl
 
-public theorem addSteps_passArgs :
+public theorem addSteps_passArgs {st : State} {d : Nat} :
     ∀ (tys : List Ty) (vs : List Val), (st.addSteps d).passArgs tys vs = st.passArgs tys vs
   | [], [] | [], _ :: _ | _ :: _, [] => rfl
   | ty :: tys, v :: vs => by
     simp only [passArgs, addSteps_passArgs tys vs]
     rfl
 
-public theorem addSteps_writeBack :
+public theorem addSteps_writeBack {d : Nat} :
     ∀ (st : State) (tys : List Ty) (vs finals : List Val),
       (st.addSteps d).writeBack tys vs finals = (st.writeBack tys vs finals).map (·.addSteps d)
   | _, [], [], [] | _, [], [], _ :: _ | _, [], _ :: _, _ | _, _ :: _, [], _ => rfl
@@ -114,30 +115,8 @@ private theorem Exp.iterate_addSteps {body : Nat → State → Option Outcome} (
         | rfl
         | exact Exp.iterate_addSteps d shift count (counter + 1) st'
 
-/-- The fields of an `Exp.call` node grouped for step-counting helper lemmas. This is data. -/
-private structure StepCallNode where
-  /-- the callee invoked by the call -/
-  callee : Callee
-  /-- the callee signature -/
-  sig : Sig
-  /-- the call arguments -/
-  args : List Atom
-
-/-- The fields of an `Exp.loop` node grouped for cell-length helper lemmas. This is data. -/
-private structure StepLoopNode where
-  /-- the loop counter scalar type -/
-  ty : Scalar
-  /-- the lower-bound atom -/
-  lo : Atom
-  /-- the upper-bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
 /-- Evaluating a call does not read the count of steps. -/
-private theorem Exp.eval_addSteps_call (ctx : Ctx) (d : Nat) (call : StepCallNode) (st : State) :
+private theorem Exp.eval_addSteps_call (ctx : Ctx) (d : Nat) (call : CallArgs) (st : State) :
     (Exp.call call.callee call.sig call.args).eval ctx (st.addSteps d) =
       ((Exp.call call.callee call.sig call.args).eval ctx st).map (·.addSteps d) := by
   simp only [Exp.eval, State.addSteps_cells, State.addSteps_passArgs, State.addSteps_world]
@@ -162,17 +141,8 @@ private theorem Exp.eval_addSteps_assign (ctx : Ctx) (d : Nat) {p : Place} {rhs 
     rw [State.addSteps_set]
     cases st'.set _ _ <;> rfl
 
-/-- The fields of an `Exp.letIn` node grouped for step-shift proofs. This is data. -/
-private structure StepLetNode where
-  /-- bound variable's type -/
-  ty : Ty
-  /-- bound expression -/
-  bound : Exp
-  /-- body expression -/
-  body : Exp
-
 /-- A `letIn` expression shifts step counts uniformly when its bound and body do. -/
-private theorem Exp.eval_addSteps_letIn {ctx : Ctx} {d : Nat} {node : StepLetNode} (st : State)
+private theorem Exp.eval_addSteps_letIn {ctx : Ctx} {d : Nat} {node : LetArgs} (st : State)
     (hBound :
       node.bound.eval ctx (st.tick.addSteps d) = (node.bound.eval ctx st.tick).map (·.addSteps d))
     (hBody : ∀ s, node.body.eval ctx (s.addSteps d) = (node.body.eval ctx s).map (·.addSteps d)) :
@@ -353,7 +323,7 @@ private theorem Outcome.pop_cells_length {o : Outcome} {st : State} {v : Val}
   omega
 
 /-- Evaluating a call keeps the number of cells unchanged. -/
-private theorem Exp.eval_length_call (ctx : Ctx) {call : StepCallNode} {st : State} {out : Outcome}
+private theorem Exp.eval_length_call (ctx : Ctx) {call : CallArgs} {st : State} {out : Outcome}
     (h : (Exp.call call.callee call.sig call.args).eval ctx st = some out) :
     out.state.cells.length = st.cells.length := by
   simp only [Exp.eval] at h
@@ -362,7 +332,7 @@ private theorem Exp.eval_length_call (ctx : Ctx) {call : StepCallNode} {st : Sta
   simpa [Outcome.value] using State.writeBack_length written
 
 /-- Evaluating a loop keeps the number of cells unchanged when every body run does. -/
-private theorem Exp.eval_length_loop (ctx : Ctx) {lp : StepLoopNode} {st : State} {out : Outcome}
+private theorem Exp.eval_length_loop (ctx : Ctx) {lp : LoopArgs} {st : State} {out : Outcome}
     (ih : ∀ s o, lp.body.eval ctx s = some o → o.state.cells.length = s.cells.length)
     (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval ctx st = some out) :
     out.state.cells.length = st.cells.length := by

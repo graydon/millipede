@@ -191,29 +191,9 @@ private theorem Ctx.call_count_le (budget : EventBudgetCtx) {step : CallStep} {r
     have hres := extern (.syscall number) (by simp [hcal, Callee.extern?]) called
     simpa [hcal] using hres
 
-/-- Writing a place leaves the world unchanged. -/
-private theorem State.set_world_eq {st st' : State} {path : Path} {v : Val}
-    (h : st.set path v = some st') : st'.world = st.world := by
-  unfold State.set at h
-  (repeat' split at h) <;> cases h
-  rfl
-
-/-- The fields of an `Exp.loop` node grouped for event-budget helper lemmas. This is data. -/
-private structure EventLoopNode where
-  /-- the loop counter scalar type -/
-  ty : Scalar
-  /-- the lower-bound atom -/
-  lo : Atom
-  /-- the upper-bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
 /-- A loop raises the counted events by at most `limit` times its body bound when every iteration
 raises them by at most its body bound. -/
-private theorem Exp.eval_count_le_loop (budget : EventBudgetCtx) {lp : EventLoopNode} {st : State}
+private theorem Exp.eval_count_le_loop (budget : EventBudgetCtx) {lp : LoopArgs} {st : State}
     {out : Outcome}
     (ih :
       ∀ s o,
@@ -238,23 +218,9 @@ private theorem Exp.eval_count_le_loop (budget : EventBudgetCtx) {lp : EventLoop
   simp [Exp.eventBound, State.tick] at h1 h2 ⊢
   omega
 
-/-- A start state paired with a resulting outcome. This is data. -/
-private structure EventEvalPair where
-  /-- the state before evaluation -/
-  st : State
-  /-- the outcome produced by evaluation -/
-  out : Outcome
-
-/-- The fields of an `Exp.assign` node grouped for event-budget helper lemmas. This is data. -/
-private structure EventAssignNode where
-  /-- the target place being written -/
-  place : Place
-  /-- the right-hand side expression -/
-  rhs : Exp
-
 /-- An assignment raises the counted events by at most its right-hand side's bound. -/
-private theorem Exp.eval_count_le_assign (budget : EventBudgetCtx) {node : EventAssignNode}
-    {ev : EventEvalPair}
+private theorem Exp.eval_count_le_assign (budget : EventBudgetCtx) {node : AssignArgs}
+    {ev : EvalRun}
     (ih :
       ∀ o,
         node.rhs.eval budget.ctx ev.st.tick = some o →
@@ -270,7 +236,7 @@ private theorem Exp.eval_count_le_assign (budget : EventBudgetCtx) {node : Event
   · have h1 := ih _ (by assumption)
     split at h <;> try contradiction
     obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
-    have hw := State.set_world_eq hset
+    have hw := State.set_world hset
     simp [Exp.eventBound, State.tick, Outcome.value, hw] at h1 ⊢
     omega
   · have h1 := ih _ (by assumption)
@@ -278,19 +244,9 @@ private theorem Exp.eval_count_le_assign (budget : EventBudgetCtx) {node : Event
     simp [Exp.eventBound, State.tick] at h1 ⊢
     omega
 
-/-- The fields of an `Exp.letIn` node grouped for event-budget helper lemmas. This is data. -/
-private structure EventLetNode where
-  /-- the bound variable's type -/
-  ty : Ty
-  /-- the bound expression -/
-  bound : Exp
-  /-- the body expression -/
-  body : Exp
-
 /-- A `letIn` expression raises the counted events by at most the sum of its bound and body
 bounds. -/
-private theorem Exp.eval_count_le_letIn (budget : EventBudgetCtx) {node : EventLetNode}
-    {ev : EventEvalPair}
+private theorem Exp.eval_count_le_letIn (budget : EventBudgetCtx) {node : LetArgs} {ev : EvalRun}
     (ihBound :
       ∀ o,
         node.bound.eval budget.ctx ev.st.tick = some o →
@@ -319,8 +275,7 @@ private theorem Exp.eval_count_le_letIn (budget : EventBudgetCtx) {node : EventL
     omega
 
 /-- A sequence expression raises the counted events by at most the sum of its sub-term bounds. -/
-private theorem Exp.eval_count_le_seq (budget : EventBudgetCtx) {first second : Exp}
-    {ev : EventEvalPair}
+private theorem Exp.eval_count_le_seq (budget : EventBudgetCtx) {first second : Exp} {ev : EvalRun}
     (ihFirst :
       ∀ o,
         first.eval budget.ctx ev.st.tick = some o →

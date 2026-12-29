@@ -197,9 +197,11 @@ private theorem FactsHold.sizeOk {sizes : List Nat} {facts : Facts} {cells : Lis
     (holds : FactsHold (PassOk sizes) facts cells) : FactsHold (SizeOk sizes) facts cells :=
   fun i b v known found => (holds i b v known found).2
 
-/-- A store and its facts when `PassOk` holds of every cell. This is a mix: `sizes`, `facts`, and
-`cells` are data, and `holds` is proof. -/
+/-- A store and its facts when `PassOk` holds of every cell. This is a mix: `width`, `sizes`,
+`facts`, and `cells` are data, and `holds` is proof. -/
 private structure PassCells where
+  /-- target word width for atom evaluation -/
+  width : Width
   /-- argument sizes for evaluating linear bounds -/
   sizes : List Nat
   /-- static facts tracked for each cell -/
@@ -210,11 +212,10 @@ private structure PassCells where
   holds : FactsHold (PassOk sizes) facts cells
 
 /-- An atom's value is no reference and no larger than what `atomFact` says of it. -/
-private theorem atomFact_passOk {width : Width} (pc : PassCells) {a : Atom} {v : Val} {b : SizeLin}
-    (h : atomFact pc.facts a = some b ∧ a.eval width pc.cells = some v) : PassOk pc.sizes b v := by
-  refine ⟨?_, atomFact_sound ⟨pc.sizes, pc.facts, pc.cells, pc.holds.sizeOk⟩ h⟩
-  have known := h.1
-  have found := h.2
+private theorem atomFact_passOk (pc : PassCells) {a : Atom} {v : Val} {b : SizeLin}
+    (known : atomFact pc.facts a = some b) (found : a.eval pc.width pc.cells = some v) :
+    PassOk pc.sizes b v := by
+  refine ⟨?_, atomFact_sound ⟨pc.width, pc.sizes, pc.facts, pc.cells, pc.holds.sizeOk⟩ known found⟩
   cases a with
   | var j => exact (pc.holds j b v (Facts.getD_some known) found).1
   | lit ty n =>
@@ -237,17 +238,17 @@ private structure PassRun where
   /-- every known fact holds under `PassOk` -/
   holds : FactsHold (PassOk sizes) facts state.cells
 
-/-- The fields of an `Exp.letIn` node grouped for helper lemmas. This is data. -/
-private structure PassLetNode where
-  /-- bound variable's type -/
-  ty : Ty
-  /-- bound expression -/
-  bound : Exp
-  /-- body expression -/
-  body : Exp
+/-- Evidence that `e` has static fact `k` in `run.facts` and evaluates normally to `res`. This is
+proof-only evidence. -/
+private structure PassBoundRun (run : PassRun) (e : Exp) (res : NormalResult) (k : SizeLin) :
+    Prop where
+  /-- `factOf` assigns size bound `k` to `e` -/
+  known : factOf run.facts e = some k
+  /-- evaluating `e` from `run.state` produces `res` -/
+  ran : e.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩
 
 /-- A `letIn` expression evaluates to a non-reference value when `factOf` bounds it. -/
-private theorem factOf_passOk_letIn (run : PassRun) {node : PassLetNode} {res : NormalResult}
+private theorem factOf_passOk_letIn (run : PassRun) {node : LetArgs} {res : NormalResult}
     {k : SizeLin}
     (ih :
       ∀ (run' : PassRun) (e : Exp) (res' : NormalResult) (k' : SizeLin),
@@ -255,14 +256,11 @@ private theorem factOf_passOk_letIn (run : PassRun) {node : PassLetNode} {res : 
           factOf run'.facts e = some k' →
           e.eval run'.ctx run'.state = some ⟨.normal res'.val, res'.after⟩ →
           PassOk run'.sizes k' res'.val)
-    (h :
-      factOf run.facts (.letIn node.ty node.bound node.body) = some k ∧
-        (Exp.letIn node.ty node.bound node.body).eval run.ctx run.state =
-          some ⟨.normal res.val, res.after⟩) :
+    (step : PassBoundRun run (.letIn node.ty node.bound node.body) res k) :
     res.val.isRef = false := by
   obtain ⟨v, st'⟩ := res
-  have known := h.1
-  have ran := h.2
+  have known := step.known
+  have ran := step.ran
   simp only [factOf] at known
   simp only [Exp.eval] at ran
   cases hb : node.bound.eval run.ctx run.state.tick with
@@ -277,18 +275,21 @@ private theorem factOf_passOk_letIn (run : PassRun) {node : PassLetNode} {res : 
     simp only [Outcome.pop, Outcome.mk.injEq] at popEq
     cases popEq.1
     have hAfter :=
-      FactsHold.after_eval run.ctx ⟨PassOk run.sizes, run.facts, run.state.tick, run.holds⟩
-        passOk_set hb
+      FactsHold.after_eval
+        ⟨run.ctx, PassOk run.sizes, passOk_set, run.facts, run.state.tick, run.holds⟩ hb
     have holds' :
       FactsHold (PassOk run.sizes)
         ((if node.body.keeps [factOf run.facts node.bound] then factOf run.facts node.bound
           else none) ::
           Facts.after run.facts node.bound)
         (st1.push _).cells :=
-      FactsHold.push
-        ⟨hAfter, fun b' hbFact => by
+      hAfter.push (cell :=
+        ⟨if node.body.keeps [factOf run.facts node.bound] then factOf run.facts node.bound
+          else none,
+          _⟩)
+        (fun b' hbFact => by
           split at hbFact <;> try cases hbFact
-          exact ih { run with state := run.state.tick } node.bound ⟨_, st1⟩ b' (.inl rfl) ‹_› hb⟩
+          exact ih { run with state := run.state.tick } node.bound ⟨_, st1⟩ b' (.inl rfl) ‹_› hb)
     exact
       (ih ⟨run.ctx, run.sizes, _, st1.push _, holds'⟩ node.body ⟨v, st2⟩ k (.inr rfl) known
           ranInner).1
@@ -306,7 +307,9 @@ private theorem factOf_passOk (run : PassRun) {bound : Exp} {res : NormalResult}
     simp only [Exp.eval, Option.map_eq_some_iff] at ran
     obtain ⟨w, found, same⟩ := ran
     cases same
-    exact (atomFact_passOk ⟨run.sizes, run.facts, run.state.cells, run.holds⟩ ⟨known, found⟩).1
+    exact
+      (atomFact_passOk ⟨run.ctx.width, run.sizes, run.facts, run.state.cells, run.holds⟩ known
+          found).1
   | len p =>
     cases p with
     | var j =>
@@ -342,8 +345,8 @@ private theorem factOf_passOk (run : PassRun) {bound : Exp} {res : NormalResult}
       cases sig <;>
         simp only [hf, Option.some.injEq, Outcome.mk.injEq, false_and, reduceCtorEq] at ran
       have hAfter :=
-        FactsHold.after_eval run.ctx ⟨PassOk run.sizes, run.facts, run.state.tick, run.holds⟩
-          passOk_set hf
+        FactsHold.after_eval
+          ⟨run.ctx, PassOk run.sizes, passOk_set, run.facts, run.state.tick, run.holds⟩ hf
       exact (factOf_passOk ⟨run.ctx, run.sizes, _, st1, hAfter⟩ (res := ⟨v, st'⟩) known ran).1
   | ite c th el =>
     simp only [factOf] at known
@@ -402,7 +405,7 @@ private theorem passArgs_within {width : Width} {sizes : List Nat} {facts : Fact
             obtain ⟨b, known, isN⟩ := bound
             split at isN <;> cases isN
             rename_i isConst
-            have ok := atomFact_passOk ⟨sizes, facts, st.cells, holds⟩ ⟨known, found⟩
+            have ok := atomFact_passOk ⟨width, sizes, facts, st.cells, holds⟩ known found
             have := passArg_size ok.1 passedHere
             have := ok.2
             rw [SizeLin.eval_isConst isConst] at this
@@ -446,8 +449,16 @@ private structure RestrictRun where
   /-- narrowed callee environment -/
   env' : Env
 
+/-- Evidence that `e`'s call sites agree with `rr.env'` and `e` evaluates from `rr.run.state` to
+`out`. This is proof-only evidence. -/
+private structure RestrictStep (rr : RestrictRun) (e : Exp) (out : Outcome) : Prop where
+  /-- `rr.env'` agrees with `rr.run.ctx.env` on every call site of `e` -/
+  agree : SitesAgree rr.run.ctx rr.env' (e.sites rr.run.facts)
+  /-- evaluating `e` from `rr.run.state` produces `out` -/
+  ran : e.eval rr.run.ctx rr.run.state = some out
+
 /-- A `letIn` expression runs alike in the narrowed environment when its bound and body do. -/
-private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : PassLetNode} {out : Outcome}
+private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : LetArgs} {out : Outcome}
     (ihBound :
       ∀ o,
         SitesAgree rr.run.ctx rr.env' (node.bound.sites rr.run.facts) →
@@ -459,13 +470,11 @@ private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : PassLetNode} 
           SitesAgree rr.run.ctx rr.env' (node.body.sites facts') →
           node.body.eval rr.run.ctx s = some o →
           node.body.eval { rr.run.ctx with env := rr.env' } s = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env' ((Exp.letIn node.ty node.bound node.body).sites rr.run.facts) ∧
-        (Exp.letIn node.ty node.bound node.body).eval rr.run.ctx rr.run.state = some out) :
+    (step : RestrictStep rr (.letIn node.ty node.bound node.body) out) :
     (Exp.letIn node.ty node.bound node.body).eval { rr.run.ctx with env := rr.env' } rr.run.state =
       some out := by
-  have agree := h.1
-  have ran := h.2
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
@@ -473,11 +482,12 @@ private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : PassLetNode} 
     rw [ihBound _ (fun s b m => agree s b (List.mem_append_left _ m)) ranBound]
     obtain ⟨o, ranBody, rfl⟩ := Option.map_eq_some_iff.mp ran
     have hAfter :=
-      FactsHold.after_eval rr.run.ctx
-        ⟨PassOk rr.run.sizes, rr.run.facts, rr.run.state.tick, rr.run.holds⟩ passOk_set ranBound
+      FactsHold.after_eval
+        ⟨rr.run.ctx, PassOk rr.run.sizes, passOk_set, rr.run.facts, rr.run.state.tick, rr.run.holds⟩
+        ranBound
     have hPush :=
-      FactsHold.push
-        ⟨hAfter, fun k (known : letFact rr.run.facts node.bound node.body = some k) =>
+      hAfter.push (cell := ⟨letFact rr.run.facts node.bound node.body, v⟩)
+        (fun k (known : letFact rr.run.facts node.bound node.body = some k) =>
           factOf_passOk { rr.run with state := rr.run.state.tick } (res := ⟨v, st'⟩)
             (by
               unfold letFact at known
@@ -485,7 +495,7 @@ private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : PassLetNode} 
                 first
                 | exact known
                 | cases known)
-            ranBound⟩
+            ranBound)
     simp only [ihBody _ (st'.push v) o hPush (fun s b m => agree s b (List.mem_append_right _ m))
           ranBody,
       Option.map_some]
@@ -497,32 +507,32 @@ private theorem Exp.eval_restrict_letIn (rr : RestrictRun) {node : PassLetNode} 
       | exact ran
 
 /-- A sequence expression runs alike in the narrowed environment when both sub-terms do. -/
-private theorem Exp.eval_restrict_seq (rr : RestrictRun) {first second : Exp} {out : Outcome}
+private theorem Exp.eval_restrict_seq (rr : RestrictRun) {node : SeqArgs} {out : Outcome}
     (ihFirst :
       ∀ o,
-        SitesAgree rr.run.ctx rr.env' (first.sites rr.run.facts) →
-          first.eval rr.run.ctx rr.run.state.tick = some o →
-          first.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
+        SitesAgree rr.run.ctx rr.env' (node.first.sites rr.run.facts) →
+          node.first.eval rr.run.ctx rr.run.state.tick = some o →
+          node.first.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
     (ihSecond :
       ∀ facts' s o,
         FactsHold (PassOk rr.run.sizes) facts' s.cells →
-          SitesAgree rr.run.ctx rr.env' (second.sites facts') →
-          second.eval rr.run.ctx s = some o →
-          second.eval { rr.run.ctx with env := rr.env' } s = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env' ((Exp.seq first second).sites rr.run.facts) ∧
-        (Exp.seq first second).eval rr.run.ctx rr.run.state = some out) :
-    (Exp.seq first second).eval { rr.run.ctx with env := rr.env' } rr.run.state = some out := by
-  have agree := h.1
-  have ran := h.2
+          SitesAgree rr.run.ctx rr.env' (node.second.sites facts') →
+          node.second.eval rr.run.ctx s = some o →
+          node.second.eval { rr.run.ctx with env := rr.env' } s = some o)
+    (step : RestrictStep rr (.seq node.first node.second) out) :
+    (Exp.seq node.first node.second).eval { rr.run.ctx with env := rr.env' } rr.run.state =
+      some out := by
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
   · rename_i v st' ranFirst
     rw [ihFirst _ (fun s b m => agree s b (List.mem_append_left _ m)) ranFirst]
     have hAfter :=
-      FactsHold.after_eval rr.run.ctx
-        ⟨PassOk rr.run.sizes, rr.run.facts, rr.run.state.tick, rr.run.holds⟩ passOk_set ranFirst
+      FactsHold.after_eval
+        ⟨rr.run.ctx, PassOk rr.run.sizes, passOk_set, rr.run.facts, rr.run.state.tick, rr.run.holds⟩
+        ranFirst
     exact ihSecond _ st' out hAfter (fun s b m => agree s b (List.mem_append_right _ m)) ran
   · rename_i signal st' notNormal ranFirst
     rw [ihFirst _ (fun s b m => agree s b (List.mem_append_left _ m)) ranFirst]
@@ -531,21 +541,8 @@ private theorem Exp.eval_restrict_seq (rr : RestrictRun) {first second : Exp} {o
       | exact absurd rfl (notNormal _)
       | exact ran
 
-/-- The fields of an `Exp.loop` node grouped for `Exp.eval_restrict`. This is data. -/
-private structure PassLoopNode where
-  /-- loop counter scalar type -/
-  ty : Scalar
-  /-- lower-bound atom -/
-  lo : Atom
-  /-- upper-bound atom -/
-  hi : Atom
-  /-- static iteration limit -/
-  limit : Nat
-  /-- loop body expression -/
-  body : Exp
-
 /-- A loop expression runs alike in the narrowed environment when its body does. -/
-private theorem Exp.eval_restrict_loop (rr : RestrictRun) {lp : PassLoopNode} {out : Outcome}
+private theorem Exp.eval_restrict_loop (rr : RestrictRun) {lp : LoopArgs} {out : Outcome}
     (ihBody :
       ∀ s o,
         FactsHold (PassOk rr.run.sizes) (Facts.after (none :: rr.run.facts) lp.body) s.cells →
@@ -553,15 +550,12 @@ private theorem Exp.eval_restrict_loop (rr : RestrictRun) {lp : PassLoopNode} {o
             (lp.body.sites (Facts.after (none :: rr.run.facts) lp.body)) →
           lp.body.eval rr.run.ctx s = some o →
           lp.body.eval { rr.run.ctx with env := rr.env' } s = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env'
-          ((Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).sites rr.run.facts) ∧
-        (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval rr.run.ctx rr.run.state = some out) :
+    (step : RestrictStep rr (.loop lp.ty lp.lo lp.hi lp.limit lp.body) out) :
     (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval { rr.run.ctx with env := rr.env' }
         rr.run.state =
       some out := by
-  have agree := h.1
-  have ran := h.2
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
@@ -588,21 +582,19 @@ private theorem Exp.eval_restrict_loop (rr : RestrictRun) {lp : PassLoopNode} {o
   · intro keeps
     obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranOnce
     exact
-      (Exp.eval_keeps_facts rr.run.ctx
-          ⟨PassOk rr.run.sizes, none :: rr.run.facts, s.push (.scalar lp.ty i),
-            (inv keeps).push_none _⟩
-          passOk_set ⟨keeps, ranBody⟩).tail
+      (Exp.eval_keeps_facts
+          ⟨rr.run.ctx, PassOk rr.run.sizes, passOk_set, none :: rr.run.facts,
+            s.push (.scalar lp.ty i), (inv keeps).push_none _⟩
+          keeps ranBody).tail
 
 /-- A call expression runs alike in the narrowed environment when its site agrees with the
 context. -/
-private theorem Exp.eval_restrict_call (rr : RestrictRun) {callee : Callee} {sig : Sig}
-    {args : List Atom} {out : Outcome}
-    (h :
-      SitesAgree rr.run.ctx rr.env' ((Exp.call callee sig args).sites rr.run.facts) ∧
-        (Exp.call callee sig args).eval rr.run.ctx rr.run.state = some out) :
-    (Exp.call callee sig args).eval { rr.run.ctx with env := rr.env' } rr.run.state = some out := by
-  have agree := h.1
-  have ran := h.2
+private theorem Exp.eval_restrict_call (rr : RestrictRun) {call : CallArgs} {out : Outcome}
+    (agree :
+      SitesAgree rr.run.ctx rr.env' ((Exp.call call.callee call.sig call.args).sites rr.run.facts))
+    (ran : (Exp.call call.callee call.sig call.args).eval rr.run.ctx rr.run.state = some out) :
+    (Exp.call call.callee call.sig call.args).eval { rr.run.ctx with env := rr.env' } rr.run.state =
+      some out := by
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
   rename_i vals valsOk
@@ -611,33 +603,37 @@ private theorem Exp.eval_restrict_call (rr : RestrictRun) {callee : Callee} {sig
   split at ran <;> try contradiction
   rename_i r called
   have same :
-    ({ rr.run.ctx with env := rr.env' } : Ctx).call callee sig passed rr.run.state.world =
+    ({ rr.run.ctx with env := rr.env' } : Ctx).call call.callee call.sig passed rr.run.state.world =
       some r := by
-    cases callee with
+    cases hcal : call.callee with
     | fn sym =>
+      rw [hcal] at called
       simp only [Ctx.call] at called ⊢
-      rw [agree sym _ (by simp [Exp.sites]) passed rr.run.state.world
-          (passArgs_within sig.params args vals passed rr.run.holds valsOk passedOk)]
+      rw [agree sym _ (by simp [hcal, Exp.sites]) passed rr.run.state.world
+          (passArgs_within call.sig.params call.args vals passed rr.run.holds valsOk passedOk)]
       exact called
-    | externC _ => exact called
-    | syscall _ => exact called
+    | externC _ =>
+      rw [hcal] at called
+      exact called
+    | syscall _ =>
+      rw [hcal] at called
+      exact called
   simp only [same]
   exact ran
 
 /-- An assignment expression runs alike in the narrowed environment when its right-hand side
 does. -/
-private theorem Exp.eval_restrict_assign (rr : RestrictRun) {p : Place} {rhs : Exp} {out : Outcome}
+private theorem Exp.eval_restrict_assign (rr : RestrictRun) {node : AssignArgs} {out : Outcome}
     (ihRhs :
       ∀ o,
-        SitesAgree rr.run.ctx rr.env' (rhs.sites rr.run.facts) →
-          rhs.eval rr.run.ctx rr.run.state.tick = some o →
-          rhs.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env' ((Exp.assign p rhs).sites rr.run.facts) ∧
-        (Exp.assign p rhs).eval rr.run.ctx rr.run.state = some out) :
-    (Exp.assign p rhs).eval { rr.run.ctx with env := rr.env' } rr.run.state = some out := by
-  have agree := h.1
-  have ran := h.2
+        SitesAgree rr.run.ctx rr.env' (node.rhs.sites rr.run.facts) →
+          node.rhs.eval rr.run.ctx rr.run.state.tick = some o →
+          node.rhs.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
+    (step : RestrictStep rr (.assign node.place node.rhs) out) :
+    (Exp.assign node.place node.rhs).eval { rr.run.ctx with env := rr.env' } rr.run.state =
+      some out := by
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
@@ -651,33 +647,20 @@ private theorem Exp.eval_restrict_assign (rr : RestrictRun) {p : Place} {rhs : E
       | exact absurd rfl (notNormal _)
       | exact ran
 
-/-- The fields of an `Exp.ite` node grouped for `Exp.eval_restrict`. This is data. -/
-private structure PassIteNode where
-  /-- condition atom -/
-  cond : Atom
-  /-- true branch expression -/
-  thenBranch : Exp
-  /-- false branch expression -/
-  elseBranch : Exp
-
 /-- A conditional expression runs alike in the narrowed environment when both branches do. -/
-private theorem Exp.eval_restrict_ite (rr : RestrictRun) {node : PassIteNode} {out : Outcome}
+private theorem Exp.eval_restrict_ite (rr : RestrictRun) {node : IteArgs} {out : Outcome}
     (ih :
       ∀ e o,
         (e = node.thenBranch ∨ e = node.elseBranch) →
           SitesAgree rr.run.ctx rr.env' (e.sites rr.run.facts) →
           e.eval rr.run.ctx rr.run.state.tick = some o →
           e.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env'
-          ((Exp.ite node.cond node.thenBranch node.elseBranch).sites rr.run.facts) ∧
-        (Exp.ite node.cond node.thenBranch node.elseBranch).eval rr.run.ctx rr.run.state =
-          some out) :
+    (step : RestrictStep rr (.ite node.cond node.thenBranch node.elseBranch) out) :
     (Exp.ite node.cond node.thenBranch node.elseBranch).eval { rr.run.ctx with env := rr.env' }
         rr.run.state =
       some out := by
-  have agree := h.1
-  have ran := h.2
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
@@ -688,20 +671,9 @@ private theorem Exp.eval_restrict_ite (rr : RestrictRun) {node : PassIteNode} {o
     try rw [isZero]
     exact ih node.elseBranch out (.inr rfl) (fun s b m => agree s b (List.mem_append_right _ m)) ran
 
-/-- The fields of an `Exp.switch` node grouped for `Exp.eval_restrict`. This is data. -/
-private structure PassSwitchNode where
-  /-- scrutinee atom -/
-  scrut : Atom
-  /-- case table -/
-  cases : List Nat
-  /-- case arms -/
-  arms : ExpList
-  /-- default branch expression -/
-  dflt : Exp
-
 /-- A switch expression runs alike in the narrowed environment when its arms and default branch
 do. -/
-private theorem Exp.eval_restrict_switch (rr : RestrictRun) {node : PassSwitchNode} {out : Outcome}
+private theorem Exp.eval_restrict_switch (rr : RestrictRun) {node : SwitchArgs} {out : Outcome}
     (ihArms :
       ∀ k o,
         SitesAgree rr.run.ctx rr.env' (node.arms.sites rr.run.facts) →
@@ -712,16 +684,12 @@ private theorem Exp.eval_restrict_switch (rr : RestrictRun) {node : PassSwitchNo
         SitesAgree rr.run.ctx rr.env' (node.dflt.sites rr.run.facts) →
           node.dflt.eval rr.run.ctx rr.run.state.tick = some o →
           node.dflt.eval { rr.run.ctx with env := rr.env' } rr.run.state.tick = some o)
-    (h :
-      SitesAgree rr.run.ctx rr.env'
-          ((Exp.switch node.scrut node.cases node.arms node.dflt).sites rr.run.facts) ∧
-        (Exp.switch node.scrut node.cases node.arms node.dflt).eval rr.run.ctx rr.run.state =
-          some out) :
+    (step : RestrictStep rr (.switch node.scrut node.cases node.arms node.dflt) out) :
     (Exp.switch node.scrut node.cases node.arms node.dflt).eval { rr.run.ctx with env := rr.env' }
         rr.run.state =
       some out := by
-  have agree := h.1
-  have ran := h.2
+  have agree := step.agree
+  have ran := step.ran
   simp only [Exp.sites] at agree
   simp only [Exp.eval] at ran ⊢
   split at ran <;> try contradiction
@@ -749,10 +717,10 @@ private theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
       (fun facts' s o hH ag ran => Exp.eval_restrict ctx env' sizes body facts' s o hH ag ran)
       ⟨agree, h⟩
   | .assign p rhs, facts, st, out, holds, agree, h =>
-    Exp.eval_restrict_assign ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩
+    Exp.eval_restrict_assign ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩ (node := ⟨p, rhs⟩)
       (fun o ag ran => Exp.eval_restrict ctx env' sizes rhs facts st.tick o holds ag ran) ⟨agree, h⟩
   | .seq first second, facts, st, out, holds, agree, h =>
-    Exp.eval_restrict_seq ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩
+    Exp.eval_restrict_seq ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩ (node := ⟨first, second⟩)
       (fun o ag ran => Exp.eval_restrict ctx env' sizes first facts st.tick o holds ag ran)
       (fun facts' s o hH ag ran => Exp.eval_restrict ctx env' sizes second facts' s o hH ag ran)
       ⟨agree, h⟩
@@ -786,8 +754,9 @@ private theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
   | .loop ty lo hi limit body, facts, st, out, holds, agree, h =>
     Exp.eval_restrict_loop ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩ (lp := ⟨ty, lo, hi, limit, body⟩)
       (fun s o hH ag ran => Exp.eval_restrict ctx env' sizes body _ s o hH ag ran) ⟨agree, h⟩
-  | .call _ _ _, facts, st, out, holds, agree, h =>
-    Exp.eval_restrict_call ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩ ⟨agree, h⟩
+  | .call callee sig args, facts, st, out, holds, agree, h =>
+    Exp.eval_restrict_call ⟨⟨ctx, sizes, facts, st, holds⟩, env'⟩ (call := ⟨callee, sig, args⟩)
+      agree h
   | .atom _, _, _, _, _, _, h | .bin .., _, _, _, _, _, h | .checked .., _, _, _, _, _, h | .un ..,
     _, _, _, _, _, h | .read _, _, _, _, _, _, h | .borrow .., _, _, _, _, _, h | .borrow2 .., _, _,
     _, _, _, h | .slice .., _, _, _, _, _, h | .len _, _, _, _, _, _, h | .mk .., _, _, _, _, _, h |

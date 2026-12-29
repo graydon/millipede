@@ -423,9 +423,8 @@ public theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int}
     | omega
     | (split <;> omega)
 
-/-- The outcome of a non-wrapping conversion to `target`: the result value is a scalar of
-`target` whose number fits `target` and has the same word representation as the input at
-`wordWidth`. This is proof-only evidence. -/
+/-- A non-wrapping conversion to `target` produces a scalar of `target` whose number fits `target`
+and shares the input's word representation at `wordWidth`. This is proof-only evidence. -/
 public structure UnOp.ConvWord (width wordWidth : Width) (source target : Scalar) (input : Nat)
     (result : Val) (output : Nat) : Prop where
   /-- the result value is a scalar of the target type holding `output` -/
@@ -434,19 +433,6 @@ public structure UnOp.ConvWord (width wordWidth : Width) (source target : Scalar
   lt : output < target.size width
   /-- the word representation matches the input at `wordWidth` -/
   word : target.word wordWidth output = source.word wordWidth input
-
-/-- Evidence for a non-wrapping conversion between two scalar types that fit in 32 bits. This is
-proof-only evidence. -/
-public structure UnOp.NarrowConv (width : Width) (source target : Scalar) (input : Nat)
-    (result : Val) : Prop where
-  /-- the conversion succeeds and produces `result` -/
-  applied : (UnOp.conv target).apply width source input = some result
-  /-- the input fits in the source type -/
-  inRange : input < source.size width
-  /-- the source type is not 64-bit -/
-  sourceNarrow : source ≠ .u64 ∧ source ≠ .i64
-  /-- the target type is not 64-bit -/
-  targetNarrow : target ≠ .u64 ∧ target ≠ .i64
 
 /-- A conversion that keeps the integer keeps the word, and the target holds the result: the word
 of an integer is the same in every type that holds it. -/
@@ -465,13 +451,15 @@ public theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
   have := Scalar.word_lt hx
   exact ⟨_, rfl, lt, by omega⟩
 
+-- readability-allow: binders (public conversion lemma extending UnOp.conv_word with 32-bit scalar bounds)
 /-- A conversion that keeps the integer keeps the target-width word when both types fit in a word. -/
 public theorem UnOp.conv_word_bits {width : Width} {t s : Scalar} {x : Nat} {v : Val}
-    (conv : UnOp.NarrowConv width s t x v) : ∃ y, UnOp.ConvWord width width s t x v y := by
-  obtain ⟨y, cw⟩ := UnOp.conv_word conv.applied conv.inRange
+    (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width) (hs : s ≠ .u64 ∧ s ≠ .i64)
+    (ht : t ≠ .u64 ∧ t ≠ .i64) : ∃ y, UnOp.ConvWord width width s t x v y := by
+  obtain ⟨y, cw⟩ := UnOp.conv_word h hx
   refine ⟨y, cw.eq, cw.lt, ?_⟩
-  have h1 := Scalar.word_lt_bits conv.inRange conv.sourceNarrow
-  have h2 := Scalar.word_lt_bits cw.lt conv.targetNarrow
+  have h1 := Scalar.word_lt_bits hx hs
+  have h2 := Scalar.word_lt_bits cw.lt ht
   rcases width.valid with hw | hw
   · have h64 : Width.w64.bits = 64 := rfl
     have mod32 : ∀ (s : Scalar) (n : Nat), s.word width n % 2 ^ 32 = s.word .w64 n % 2 ^ 32 := by
@@ -995,6 +983,105 @@ public theorem Place.resolve_var (width : Width) (st : State) (idx : Nat)
     Place.resolve width st (.var idx) = some ⟨st.cells.length - 1 - idx, []⟩ := by
   unfold Place.resolve
   rw [ite_eq_left h]
+
+/-- Writing a place keeps the counted steps unchanged. -/
+public theorem State.set_steps {st st' : State} {path : Path} {v : Val}
+    (h : st.set path v = some st') : st'.steps = st.steps := by
+  unfold State.set at h
+  (repeat' split at h) <;> cases h
+  rfl
+
+/-- Writing a place leaves the world unchanged. -/
+public theorem State.set_world {st st' : State} {path : Path} {v : Val}
+    (h : st.set path v = some st') : st'.world = st.world := by
+  unfold State.set at h
+  (repeat' split at h) <;> cases h
+  rfl
+
+/-! ## Shared proof-helper bundles -/
+
+/-- The fields of an `Exp.call` node grouped for Core proof helpers. This is data. -/
+public structure CallArgs where
+  /-- callee invoked by the call -/
+  callee : Callee
+  /-- callee signature -/
+  sig : Sig
+  /-- call argument atoms -/
+  args : List Atom
+
+/-- The fields of an `Exp.letIn` node grouped for Core proof helpers. This is data. -/
+public structure LetArgs where
+  /-- bound variable's type -/
+  ty : Ty
+  /-- bound expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+
+/-- The fields of an `Exp.assign` node grouped for Core proof helpers. This is data. -/
+public structure AssignArgs where
+  /-- target place being written -/
+  place : Place
+  /-- right-hand side expression -/
+  rhs : Exp
+
+/-- The fields of an `Exp.seq` node grouped for Core proof helpers. This is data. -/
+public structure SeqArgs where
+  /-- first expression -/
+  first : Exp
+  /-- second expression -/
+  second : Exp
+
+/-- The fields of an `Exp.ite` node grouped for Core proof helpers. This is data. -/
+public structure IteArgs where
+  /-- condition atom -/
+  cond : Atom
+  /-- true branch expression -/
+  thenBranch : Exp
+  /-- false branch expression -/
+  elseBranch : Exp
+
+/-- The fields of an `Exp.switch` node grouped for Core proof helpers. This is data. -/
+public structure SwitchArgs where
+  /-- scrutinee atom -/
+  scrut : Atom
+  /-- case table -/
+  cases : List Nat
+  /-- case arms -/
+  arms : ExpList
+  /-- default branch expression -/
+  dflt : Exp
+
+/-- The fields of an `Exp.loop` node grouped for Core proof helpers. This is data. -/
+public structure LoopArgs where
+  /-- loop counter scalar type -/
+  ty : Scalar
+  /-- lower-bound atom -/
+  lo : Atom
+  /-- upper-bound atom -/
+  hi : Atom
+  /-- static iteration limit -/
+  limit : Nat
+  /-- loop body expression -/
+  body : Exp
+
+/-- The fields of an `Exp.bin` or `Exp.checked` node grouped for Core proof helpers. This is data. -/
+public structure BinArgs where
+  /-- binary operator -/
+  op : BinOp
+  /-- operand scalar type -/
+  ty : Scalar
+  /-- left operand atom -/
+  lhs : Atom
+  /-- right operand atom -/
+  rhs : Atom
+
+/-- A start state paired with an evaluation outcome for Core proof helpers. This is data. -/
+public structure EvalRun where
+  /-- state before evaluation -/
+  st : State
+  /-- outcome produced by evaluation -/
+  out : Outcome
 
 /-- Evaluating a leaf expression keeps the cells and world unchanged and advances steps by at most
 one. -/

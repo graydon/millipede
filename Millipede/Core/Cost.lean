@@ -221,13 +221,6 @@ private theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
     e.stepBound width = e.localBound .unit width :=
   rfl
 
-/-- Writing a place keeps the counted steps unchanged. -/
-private theorem State.set_steps {st st' : State} {path : Path} {v : Val}
-    (h : st.set path v = some st') : st'.steps = st.steps := by
-  unfold State.set at h
-  (repeat' split at h) <;> cases h
-  rfl
-
 /-- Writing back a call's final values leaves the step count unchanged. -/
 private theorem State.writeBack_steps :
     ∀ {st st' : State} {tys : List Ty} {vals finals : List Val},
@@ -250,18 +243,9 @@ private theorem State.writeBack_steps :
       | contradiction
       | exact State.set_steps written
 
-/-- The fields of an `Exp.call` node grouped for step-bound helper lemmas. This is data. -/
-private structure CostCallNode where
-  /-- the callee invoked by the call -/
-  callee : Callee
-  /-- the callee signature -/
-  sig : Sig
-  /-- the call arguments -/
-  args : List Atom
-
 /-- A call expression advances the step count by one. -/
-private theorem Exp.eval_call_steps_le {ctx : Ctx} {call : CostCallNode} {st : State}
-    {out : Outcome} (h : (Exp.call call.callee call.sig call.args).eval ctx st = some out) :
+private theorem Exp.eval_call_steps_le {ctx : Ctx} {call : CallArgs} {st : State} {out : Outcome}
+    (h : (Exp.call call.callee call.sig call.args).eval ctx st = some out) :
     out.state.steps ≤ st.steps + 1 := by
   simp only [Exp.eval] at h
   (repeat' split at h) <;> try contradiction
@@ -270,22 +254,9 @@ private theorem Exp.eval_call_steps_le {ctx : Ctx} {call : CostCallNode} {st : S
   simp only [Outcome.value]
   omega
 
-/-- The fields of an `Exp.loop` node grouped for step-bound helper lemmas. This is data. -/
-private structure CostLoopNode where
-  /-- the loop counter scalar type -/
-  ty : Scalar
-  /-- the lower-bound atom -/
-  lo : Atom
-  /-- the upper-bound atom -/
-  hi : Atom
-  /-- the static iteration limit -/
-  limit : Nat
-  /-- the loop body expression -/
-  body : Exp
-
 /-- A loop expression stays within its step bound when every body run stays within the body's
 step bound. -/
-private theorem Exp.eval_loop_steps_le {ctx : Ctx} {lp : CostLoopNode} {st : State} {out : Outcome}
+private theorem Exp.eval_loop_steps_le {ctx : Ctx} {lp : LoopArgs} {st : State} {out : Outcome}
     (ih :
       ∀ s o, lp.body.eval ctx s = some o → o.state.steps ≤ s.steps + lp.body.stepBound ctx.width)
     (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval ctx st = some out) :
@@ -304,15 +275,8 @@ private theorem Exp.eval_loop_steps_le {ctx : Ctx} {lp : CostLoopNode} {st : Sta
   simp [Exp.stepBound_unfold, Exp.localBound, CostModel.unit, State.tick] at h1 h2 ⊢
   omega
 
-/-- The fields of an `Exp.assign` node grouped for step-bound helper lemmas. This is data. -/
-private structure CostAssignNode where
-  /-- the target place being written -/
-  place : Place
-  /-- the right-hand side expression -/
-  rhs : Exp
-
 /-- An assignment stays within its step bound when its right-hand side does. -/
-private theorem Exp.eval_assign_steps_le {ctx : Ctx} {node : CostAssignNode} {st : State}
+private theorem Exp.eval_assign_steps_le {ctx : Ctx} {node : AssignArgs} {st : State}
     {out : Outcome}
     (ih :
       ∀ o,
@@ -333,24 +297,8 @@ private theorem Exp.eval_assign_steps_le {ctx : Ctx} {node : CostAssignNode} {st
     simp [Exp.stepBound_unfold, Exp.localBound, CostModel.unit, State.tick] at h1 ⊢
     omega
 
-/-- The fields of an `Exp.letIn` node grouped for step-bound proofs. This is data. -/
-private structure CostLetNode where
-  /-- bound variable's type -/
-  ty : Ty
-  /-- bound expression -/
-  bound : Exp
-  /-- body expression -/
-  body : Exp
-
-/-- A before-state and resulting outcome paired for step-bound helpers. This is data. -/
-private structure CostEvalPair where
-  /-- state before evaluation -/
-  st : State
-  /-- outcome produced by evaluation -/
-  out : Outcome
-
 /-- A `letIn` expression advances steps by at most its local bound. -/
-private theorem Exp.eval_letIn_steps_le {ctx : Ctx} {node : CostLetNode} {ev : CostEvalPair}
+private theorem Exp.eval_letIn_steps_le {ctx : Ctx} {node : LetArgs} {ev : EvalRun}
     (ihBound :
       ∀ o,
         node.bound.eval ctx ev.st.tick = some o →
