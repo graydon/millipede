@@ -27,7 +27,8 @@ namespace Flat
 product, division by zero gives zero, a shift takes its count modulo the width as x86-64 does, and
 a comparison gives 0 or 1. Signed division keeps the quotient of the smallest integer by -1 as
 the smallest integer, which it is modulo the width. -/
-@[expose] public def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word width
+@[expose]
+public def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word width
   | .add, lhs, rhs => lhs + rhs
   | .sub, lhs, rhs => lhs - rhs
   | .mul, lhs, rhs => lhs * rhs
@@ -56,27 +57,32 @@ the smallest integer, which it is modulo the width. -/
 end Flat
 
 /-- The address `offset` bytes past the word `base`, wrapping at the width as a machine does. -/
-@[expose] public def effectiveAddr {width : Nat} (base : Word width) (offset : Nat) : Nat :=
+@[expose]
+public def effectiveAddr {width : Nat} (base : Word width) (offset : Nat) : Nat :=
   (base + BitVec.ofNat width offset).toNat
 
 /-- The zero-extended load of `bytes` bytes at `addr`, or `none` when they are not readable. -/
-@[expose] public def loadWord (width : Nat) (mem : Memory) (bytes addr : Nat) : Option (Word width) :=
+@[expose]
+public def loadWord (width : Nat) (mem : Memory) (bytes addr : Nat) : Option (Word width) :=
   if mem.readable addr bytes then some (BitVec.ofNat width (mem.readNat addr bytes)) else none
 
 /-- The memory after storing the low `bytes` bytes of `value` at `addr`, if they are writable. -/
-@[expose] public def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word width) :
+@[expose]
+public def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word width) :
     Option Memory :=
   if mem.writable addr bytes then some (mem.writeNat addr bytes value.toNat) else none
 
 /-- The writable region of a function's data block of `bytes` bytes at `addr`. -/
-@[expose] public def frameRegion (addr bytes : Nat) : Region :=
+@[expose]
+public def frameRegion (addr bytes : Nat) : Region :=
   { base := addr, size := bytes, writable := true }
 
 /-- The memory at a function's entry, with the fresh writable region of its data block of `bytes`
 bytes at `addr`, or `none` when a region of the caller's memory overlaps it, sharing an address
 with it. An empty block or region shares none. The region exists only while the function runs, so
 what a callee keeps in its frame is never reachable from its caller. -/
-@[expose] public def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
+@[expose]
+public def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
   if
       mem.regions.all fun region =>
         region.size == 0 || bytes == 0 || region.base + region.size ≤ addr ||
@@ -85,7 +91,8 @@ what a callee keeps in its frame is never reachable from its caller. -/
   else none
 
 /-- The memory at a function's return, without the region of its data block. -/
-@[expose] public def leaveFrame (mem : Memory) (addr bytes : Nat) : Memory :=
+@[expose]
+public def leaveFrame (mem : Memory) (addr bytes : Nat) : Memory :=
   { mem with regions := mem.regions.erase (frameRegion addr bytes) }
 
 /-- A buffer of a system call, which is data: the word holding its address, and its length. -/
@@ -108,7 +115,8 @@ public structure SyscallBuffers where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Every buffer a call writes, in the order the answer's bytes fill them. -/
-@[expose] public def SyscallBuffers.writes (buffers : SyscallBuffers) : List Buffer :=
+@[expose]
+public def SyscallBuffers.writes (buffers : SyscallBuffers) : List Buffer :=
   buffers.output.toList ++ buffers.outputs
 
 /-- Which buffers each system call reads and writes, given its number and other argument words:
@@ -124,7 +132,8 @@ whether the call writes it. `read`, `pread64`, `getdents64` and `getrandom` writ
 `write`, `pwrite64`, `connect`, `bind` and `sendto` read theirs, `sendto` its data and then the
 peer's address; `close`, `lseek`, `socket`, `listen`, `exit`, `setsid`, `exit_group` and `dup3`
 pass none. -/
-@[expose] public def linuxBufferSlots : Nat → Option (Nat × List (Nat × Bool))
+@[expose]
+public def linuxBufferSlots : Nat → Option (Nat × List (Nat × Bool))
   | 0 => some (3, [(1, true)])
   | 1 => some (3, [(1, false)])
   | 3 => some (1, [])
@@ -146,13 +155,15 @@ pass none. -/
 
 /-- The buffer of a system call whose address is word `addrArg` of `args` and whose length is the
 word after it. -/
-@[expose] public def Buffer.ofSlot (args : List Nat) (addrArg : Nat) : Buffer :=
+@[expose]
+public def Buffer.ofSlot (args : List Nat) (addrArg : Nat) : Buffer :=
   { addrArg, len := args.getD (addrArg + 1) 0 }
 
 /-- The system calls of Linux on x86-64 that Millipede models: a call that `linuxBufferSlots`
 lists, made with as many words as it takes, reads the buffers it does not write and writes the
 one it writes, and every other call touches no memory. -/
-@[expose] public def SyscallSpec.linux : SyscallSpec where
+@[expose]
+public def SyscallSpec.linux : SyscallSpec where
   buffers number args :=
     match linuxBufferSlots number with
     | some (count, slots) =>
@@ -165,20 +176,24 @@ one it writes, and every other call touches no memory. -/
 /-- The number of argument words of each modelled Linux system call, by its number on x86-64,
 which Core and every level down to Lin use to name a system call on every target. Derived from
 `linuxBufferSlots`. -/
-@[expose] public def linuxSyscallArity (number : Nat) : Option Nat :=
+@[expose]
+public def linuxSyscallArity (number : Nat) : Option Nat :=
   (linuxBufferSlots number).map (·.1)
 
 /-- The arity of each modelled system call is the count of its words in `linuxBufferSlots`. -/
 private theorem linuxSyscallArity_slots (number : Nat) :
-    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) := rfl
+    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) :=
+  rfl
 
 /-- Every modelled system call has an x86-64 number below `2 ^ 32` and at most six arguments. -/
 public theorem linuxSyscallArity_bounds {number arity : Nat}
     (h : linuxSyscallArity number = some arity) : number < 2 ^ 32 ∧ arity ≤ 6 := by
-  unfold linuxSyscallArity linuxBufferSlots at h; split at h <;> cases h <;> decide
+  unfold linuxSyscallArity linuxBufferSlots at h
+  split at h <;> cases h <;> decide
 
 /-- Whether a system call, by its number on x86-64, ends the process. -/
-@[expose] public def linuxSyscallExits (number : Nat) : Bool :=
+@[expose]
+public def linuxSyscallExits (number : Nat) : Bool :=
   number = 60 || number = 231
 
 /-- What a system call or a call by symbol leaves behind: result words, memory and world. This is
@@ -192,20 +207,25 @@ public structure CallOutcome (width : Nat) where
   world : World
 
 /-- The address of a buffer of a system call with argument words `args`. -/
-@[expose] public def Buffer.addr (buf : Buffer) (args : List Nat) : Nat :=
+@[expose]
+public def Buffer.addr (buf : Buffer) (args : List Nat) : Nat :=
   args.getD buf.addrArg 0
 
 /-- The indices of the argument words that hold the addresses of the buffers. -/
-@[expose] public def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
+@[expose]
+public def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
   buffers.inputs.map (·.addrArg) ++ buffers.writes.map (·.addrArg)
 
 /-- Whether every input buffer is readable and every buffer the call writes is writable. -/
-@[expose] public def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) : Bool :=
+@[expose]
+public def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) :
+    Bool :=
   buffers.inputs.all (fun buf => mem.readable (buf.addr args) buf.len) &&
     buffers.writes.all fun buf => mem.writable (buf.addr args) buf.len
 
 /-- The argument words from index `index` on, without those whose index is in `dropped`. -/
-@[expose] public def keepWords (dropped : List Nat) : (index : Nat) → List Nat → List Nat
+@[expose]
+public def keepWords (dropped : List Nat) : (index : Nat) → List Nat → List Nat
   | _, [] => []
   | index, word :: words =>
     if index ∈ dropped then keepWords dropped (index + 1) words
@@ -220,7 +240,8 @@ The event records every argument word except the addresses of the buffers, in or
 `write(fd, buf, len)` records `[fd, len]`. An address depends on where the stack is placed and
 the trace must not, and the bytes stand in for the buffer: the event's input bytes are what the
 call reads and its output bytes are what the oracle writes. -/
-@[expose] public def SyscallSpec.perform {width : Nat} (spec : SyscallSpec) (oracle : Oracle) (world : World)
+@[expose]
+public def SyscallSpec.perform {width : Nat} (spec : SyscallSpec) (oracle : Oracle) (world : World)
     (mem : Memory) (args : List (Word width)) : Option (CallOutcome width) :=
   match args with
   | [] => none

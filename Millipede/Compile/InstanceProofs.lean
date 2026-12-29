@@ -51,27 +51,33 @@ public theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
     (f.renameCalls rename).sig = f.sig :=
   rfl
 
-/-- **The declaration of an instance.** When `Decl.instantiate` accepts arguments, the
-declaration is generic, the arguments fit its parameters, and the declaration of the instance
-has the instance's symbol, the generic signature at the arguments, and the generic cost and
-stack evaluated at the arguments' quantities. The proof unfolds the two checks. -/
-public theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericArg} {inst : Decl}
-    (accepted : decl.instantiate width args = .ok inst) :
-    ∃ generic,
-      decl.generic = some generic ∧
-        Generic.argsFit generic.params args = true ∧
-        inst =
-          { name := Generic.instanceSymbol decl.name args, sig := decl.sig.inst args,
-            cost := .ofNat (decl.cost.eval (Generic.quantity width generic.params args)),
-            stack := generic.stack.eval (Generic.quantity width generic.params args),
-            bounded := decl.bounded, labels := decl.labels } := by
+/-- A generic declaration instantiated at `args` matches `inst`: the arguments fit `generic`'s
+parameters, and `inst` carries the instance symbol, instantiated signature, and evaluated cost
+and stack bounds. This is proof-only evidence. -/
+public structure GenericInstantiation (width : Width) (decl : Decl) (args : List GenericArg)
+    (inst : Decl) (generic : GenericDecl) : Prop where
+  /-- the arguments satisfy the generic parameters -/
+  argsFit : Generic.argsFit generic.params args = true
+  /-- the instantiated declaration equals the generic declaration evaluated at `args` -/
+  declEq :
+    inst =
+      { name := Generic.instanceSymbol decl.name args, sig := decl.sig.inst args,
+        cost := .ofNat (decl.cost.eval (Generic.quantity width generic.params args)),
+        stack := generic.stack.eval (Generic.quantity width generic.params args),
+        bounded := decl.bounded, labels := decl.labels }
+
+/-- When `Decl.instantiate` accepts arguments, the declaration is generic and `args` instantiate
+it to `inst` as described by `GenericInstantiation`. The proof unfolds the two checks. -/
+public theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericArg}
+    {inst : Decl} (accepted : decl.instantiate width args = .ok inst) :
+    ∃ generic, decl.generic = some generic ∧ GenericInstantiation width decl args inst generic := by
   unfold Decl.instantiate at accepted
   rcases found : decl.generic with _ | generic
   · simp [found, throw_eq_ok] at accepted
   · simp only [found] at accepted
     by_cases fits : Generic.argsFit generic.params args = true
     · simp [fits, pure, Except.pure] at accepted
-      exact ⟨generic, rfl, fits, accepted.symm⟩
+      exact ⟨generic, rfl, ⟨fits, accepted.symm⟩⟩
     · simp [fits, throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at accepted
 
 end Core
@@ -83,8 +89,8 @@ function the unit holds and its declaration, the instance's declaration, the ins
 function compiled as a module of its own, and the declaration computed from its code, which is
 within the instance's declaration. This is a mix: the generic function, the declarations, the
 parts and the compiled function are data, the other fields proofs. -/
-public structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
-    (request : Core.Instance) where
+public structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl)
+    (owner : CompiledUnit) (request : Core.Instance) where
   /-- the generic function the owner's unit holds -/
   generic : Core.Fn
   /-- the unit holds it under the instance's generic symbol -/
@@ -131,33 +137,33 @@ variable {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
 
 /-- The instance's function, `Core.Fn.inst` of the generic body under the instance's symbol,
 calling the instances the body calls at the instance's arguments. -/
-@[expose] public def instFn (build : InstanceBuild toolchain known owner request) : Core.Fn :=
+@[expose]
+public def instFn (build : InstanceBuild toolchain known owner request) : Core.Fn :=
   instanceFn owner build.generic build.promised.name request
 
 /-- The compiled instance has the symbol of the instance. -/
 public theorem name (build : InstanceBuild toolchain known owner request) :
     build.instFn.name = request.symbol := by
-  obtain ⟨_, _, _, promised⟩ := Core.Decl.instantiate_ok build.instantiated
+  obtain ⟨_, _, spec⟩ := Core.Decl.instantiate_ok build.instantiated
   have named : build.decl.name = request.generic := by
     have := List.find?_some build.declared
     simpa using this
-  simp [instFn, instanceFn, promised, named, Core.Instance.symbol]
+  simp [instFn, instanceFn, spec.declEq, named, Core.Instance.symbol]
 
-/-- **The compiled instance has the signature its declaration gives**: the generic signature with
-the arguments in place of the parameters, which is what every caller's compile checks its calls
-against. -/
+/-- The compiled instance has the signature its declaration gives, which is the generic signature
+with the arguments in place of the parameters that every caller checks against. -/
 public theorem sig (build : InstanceBuild toolchain known owner request) :
     build.instFn.sig = build.promised.sig := by
-  obtain ⟨_, _, _, promised⟩ := Core.Decl.instantiate_ok build.instantiated
-  simp [instFn, instanceFn, promised, build.sameSig]
+  obtain ⟨_, _, spec⟩ := Core.Decl.instantiate_ok build.instantiated
+  simp [instFn, instanceFn, spec.declEq, build.sameSig]
 
 end InstanceBuild
 
-/-- **A successful compile of an instance gives an `InstanceBuild`**, and the unit declares the
-public instance by its declaration alone. The proof unfolds each check of `compileInstance` and keeps the
-branch that does not throw. The unit also lists the C functions the instance calls. -/
-public theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
-    {request : Core.Instance} {unit : CompiledUnit}
+/-- A successful compile of an instance gives an `InstanceBuild`, and the unit declares the
+public instance by its declaration alone. The proof unfolds each check of `compileInstance` and
+keeps the branch that does not throw. The unit also lists the C functions the instance calls. -/
+public theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
+    {owner : CompiledUnit} {request : Core.Instance} {unit : CompiledUnit}
     (compiles : compileInstance toolchain known owner request = .ok unit) :
     ∃ build : InstanceBuild toolchain known owner request,
       unit =
@@ -181,24 +187,32 @@ public theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Dec
       Except.bind] at compiles
   simp only [declared, held, sameSig, ↓reduceIte, bind, Except.bind, pure, Except.pure] at compiles
   -- each stage either fails or goes on, and each check either throws or goes on
-  split at compiles; · cases compiles
+  split at compiles
+  · cases compiles
   rename_i promised instantiated
-  split at compiles; · cases compiles
+  split at compiles
+  · cases compiles
   rename_i parts compiled
-  split at compiles; · cases compiles
+  split at compiles
+  · cases compiles
   rename_i fn compiledOk
-  split at compiles; · cases compiles
+  split at compiles
+  · cases compiles
   rename_i own ownOk
   split at compiles
-  rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  rotate_left
+  · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i costOk
   split at compiles
-  rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  rotate_left
+  · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i stackOk
   split at compiles
-  rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  rotate_left
+  · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i knownOk
-  split at compiles; · cases compiles
+  split at compiles
+  · cases compiles
   rename_i definesOk
   simp only [Except.ok.injEq] at compiles
   subst compiles

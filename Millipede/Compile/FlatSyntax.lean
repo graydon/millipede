@@ -30,7 +30,8 @@ public inductive Width where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of bytes of an access width. -/
-@[expose] public def Width.bytes : Width → Nat
+@[expose]
+public def Width.bytes : Width → Nat
   | .w1 => 1
   | .w2 => 2
   | .w4 => 4

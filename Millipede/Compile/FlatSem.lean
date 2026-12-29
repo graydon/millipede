@@ -42,11 +42,15 @@ public structure Frame (width : Nat) where
   dataAddr : Nat
 
 /-- Set slot `n` of a frame to `value`. -/
-@[expose] public def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width) : Frame width :=
+@[expose]
+public def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width) :
+    Frame width :=
   { frame with slots := fun k => if k = n then value else frame.slots k }
 
 /-- Set the named slots to the values of a list, pairwise, the first pair first. -/
-@[expose] public def Frame.setAll {width : Nat} (frame : Frame width) : List Nat → List (Word width) → Frame width
+@[expose]
+public def Frame.setAll {width : Nat} (frame : Frame width) :
+    List Nat → List (Word width) → Frame width
   | n :: ns, v :: vs => (frame.set n v).setAll ns vs
   | _, _ => frame
 
@@ -72,13 +76,15 @@ public inductive Outcome (width : Nat) where
   | outOfFuel
 
 /-- The word an operand stands for in a frame; an immediate is taken modulo the width. -/
-@[expose] public def Operand.eval {width : Nat} (frame : Frame width) : Operand → Word width
+@[expose]
+public def Operand.eval {width : Nat} (frame : Frame width) : Operand → Word width
   | .slot n => frame.slots n
   | .imm v => BitVec.ofNat width v
 
 /-- The outcome of a call's result in the calling state, whose result words go to the slots
 `dsts`. A result of the wrong number of words is stuck. -/
-@[expose] public def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
+@[expose]
+public def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
     Option (CallOutcome width) → Outcome width
   | none => .stuck
   | some out =>
@@ -89,7 +95,8 @@ public inductive Outcome (width : Nat) where
     else .stuck
 
 /-- Run one statement that has no substatements. -/
-@[expose] public def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Outcome width
+@[expose]
+public def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Outcome width
   | .skip => .normal st
   | .mov dst src => .normal { st with frame := st.frame.set dst (src.eval st.frame) }
   | .bin dst op lhs rhs =>
@@ -119,7 +126,8 @@ public inductive Outcome (width : Nat) where
 /-- Run a statement with `fuel`, one unit for each nested statement and each iteration of a loop.
 A `block` turns `br 0` from its body into falling through, a `loop` runs its body again on `br 0`
 and is left when the body falls through, and both pass `br (d + 1)` outwards as `br d`. -/
-@[expose] public def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
+@[expose]
+public def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
   | 0, _, _ => .outOfFuel
   | fuel + 1, .seq first second, st =>
     match exec ctx fuel first st with
@@ -154,13 +162,15 @@ public inductive RunResult (width : Nat) where
 
 /-- The frame a function starts with: the argument words in slots `0` to `args.length - 1`, every
 other slot zero, and the data block at `dataAddr`. -/
-@[expose] public def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
+@[expose]
+public def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
 
 /-- Run a function on its argument words from `world` and `mem`, with its data block a fresh
 region at `dataAddr` from entry to return. The run is stuck when a region of `mem` overlaps the
 block, on a wrong number of words, a branch out of the body, or a missing result at its end. -/
-@[expose] public def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
+@[expose]
+public def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
   if args.length ≠ fn.params then .stuck
   else
@@ -194,8 +204,9 @@ block, on a wrong number of words, a branch out of the body, or a missing result
 
 /-- Running a statement with more fuel gives the same outcome, unless the fuel ran out. The proof
 is by induction on the fuel, with one case for each statement that recurses. -/
-private theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (st : State width)
-    (h : exec ctx fuel s st ≠ .outOfFuel) : exec ctx (fuel + 1) s st = exec ctx fuel s st := by
+private theorem exec_fuel_succ {width : Nat} {ctx : Ctx width} {s : Stmt} {st : State width}
+    (fuel : Nat) (h : exec ctx fuel s st ≠ .outOfFuel) :
+    exec ctx (fuel + 1) s st = exec ctx fuel s st := by
   induction fuel generalizing s st with
   | zero => simp [exec] at h
   | succ n ih =>
@@ -205,34 +216,37 @@ private theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s :
       split at h <;> split <;>
         first
         | contradiction
-        | exact ih _ st h
+        | exact ih h
     | block body =>
-      simp only [exec] at h ⊢; rw [ih body st fun hc => by simp [hc] at h]
+      simp only [exec] at h ⊢
+      rw [ih (s := body) (st := st) fun hc => by simp [hc] at h]
     | seq first _
     | loop first =>
       simp only [exec] at h ⊢
-      rw [ih first st fun hc => by simp [hc] at h]
+      rw [ih (s := first) (st := st) fun hc => by simp [hc] at h]
       split <;>
         first
         | rfl
         |
           exact
-            ih _ _
+            ih
               (by
-                simp [‹_›] at h; exact h)
+                simp [‹_›] at h
+                exact h)
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
+-- readability-allow: binders (public API called positionally by Backend/FlatLeakage.lean and Compile/LowerSimFresh.lean)
 public theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt)
     (st : State width) (h : exec ctx fuel s st ≠ .outOfFuel) :
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl
-  | succ k ih =>
-    rw [← Nat.add_assoc,
-      exec_fuel_succ ctx (fuel + k) s st
-        (by
-          rw [ih]; exact h),
-      ih]
+  | succ k
+    ih =>
+    have hnot : exec ctx (fuel + k) s st ≠ .outOfFuel := by
+      rw [ih]
+      exact h
+    rw [← Nat.add_assoc, exec_fuel_succ (fuel + k) hnot, ih]
 
 end Millipede.Flat
