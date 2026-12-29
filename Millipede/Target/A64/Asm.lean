@@ -14,7 +14,8 @@ namespace Millipede.A64
 
 /-- The machine instruction an instruction stands for at `offset` before the linker patches a
 call: a branch reaches its label, a call calls itself, and a label stands for none. -/
-@[expose] public def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
+@[expose]
+public def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
     Except String (List MachInstr) :=
   match instr with
   | .label _ => .ok []
@@ -28,7 +29,8 @@ call: a branch reaches its label, a call calls itself, and a label stands for no
   | instr => .ok [.plain instr]
 
 /-- The assembler of AArch64 as a fixed-width assembler. -/
-@[expose] public def fixedAsm : Backend.FixedAsm Instr MachInstr where
+@[expose]
+public def fixedAsm : Backend.FixedAsm Instr MachInstr where
   name := "a64"
   size
     | .label _ => 0
@@ -43,7 +45,8 @@ call: a branch reaches its label, a call calls itself, and a label stands for no
     | _, _ => none
 
 /-- Assemble one function: emit the word of each instruction and a relocation for each call. -/
-@[expose] public def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
+@[expose]
+public def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
   fixedAsm.assemble instrs
 
 end Millipede.A64

@@ -31,7 +31,7 @@ public theorem call26_field {callee place : Nat} {field : List UInt8}
         by_cases h26 : i < 26
         · have hpat := congrArg (·.getLsbD i) (by decide : (0x94000000#32).extractLsb' 0 26 = 0)
           simp only [BitVec.getLsbD_extractLsb', h26, decide_true, Bool.true_and,
-            Nat.zero_add] at hpat;
+            Nat.zero_add] at hpat
           simp [hpat]
         · simp [BitVec.getLsbD_of_ge imm i (by omega)]
     exact (BitVec.add_eq_or_of_and_eq_zero _ _ h0).symm
@@ -41,8 +41,9 @@ public theorem call26_field {callee place : Nat} {field : List UInt8}
         omega,
     and_self, ite_true, Option.map_some, hpack, wordBytes_eq_le, Option.some.injEq,
     Linker.call26Opcode]
-  congr 1;
-  simp only [BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofInt, BitVec.toNat_ofNat]; omega
+  congr 1
+  simp only [BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
+  omega
 
 /-! ## The machine steps of selection's patterns -/
 

@@ -17,7 +17,8 @@ namespace Millipede.A64
 
 /-- The registers of a system call's number and arguments, as `svc` reads them: the number of the
 kernel's generic table in `x8` for the x86-64 number Lin names, and the arguments from `x0`. -/
-@[expose] public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
+@[expose]
+public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
   ∃ number rest native,
     vals = number :: rest ∧
       Backend.genericCanonical native = some number.toNat ∧
