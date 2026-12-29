@@ -1411,6 +1411,14 @@ public structure Patterns : Prop where
                     (∀ a, t.undef final a = false) ∧
                     t.world final = outcome.world ∧ t.exitStatus final = none)
 
+/-- Combined target laws and pattern soundness for a selection target. This is proof-only
+evidence. -/
+public structure TargetProof : Prop where
+  /-- target machine and convention laws -/
+  laws : t.Laws
+  /-- soundness of emitted target patterns -/
+  patterns : t.Patterns
+
 end SelTarget
 
 end Millipede.Backend

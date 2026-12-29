@@ -180,62 +180,58 @@ public theorem SetupFacts.runs {t : SelTarget} {argRegs : List t.Reg} {numReg : 
     {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode) :
     t.SetupRunsFor (t.FixedTrapReady argRegs numReg) := by
   intro ctx base state args code vals hwb selected body argsOk held
-  obtain ⟨number, srcs, hacc⟩ := facts.accepts ctx _ code selected
-  obtain ⟨native, argCode, hacc2⟩ := hacc
-  have hargs := hacc2.1
-  have hnative := hacc2.2.1
-  have arity := hacc2.2.2.1
-  have moved := hacc2.2.2.2.1
-  have hcodeEq := hacc2.2.2.2.2
-  subst hcodeEq
-  obtain ⟨canonical, small⟩ := genericNumber_canonical hnative
-  obtain ⟨first, rest, hmap⟩ := List.map_eq_cons_iff.mp hargs
-  have hargsEq := hmap.1
-  have hfirst := hmap.2.1
-  have hrestEq := hmap.2.2
-  subst hargsEq
-  subst hrestEq
-  simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at held
-  rw [hfirst] at held
-  simp only [srcValue, Option.bind_some] at held
-  cases hrestVals : (rest.map ctx.src).mapM (t.srcValue state) with
-  | none => simp [hrestVals] at held
-  | some restVals =>
-    simp only [hrestVals, Option.bind_some, Option.some.injEq] at held
-    subst held
-    obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
-    simp only [List.length_map] at lengths arity
-    let rc : t.RegMovesCtx := ⟨ctx, base, state, argRegs, rest, restVals, argCode⟩
-    obtain ⟨moved', regOut⟩ :=
-      regMoves_run facts.moveLaws (c := rc)
-        { alloc := facts.alloc
-          hwb
-          body
-          nodup := facts.nodup
-          dstAlloc := fun r h => (facts.regsOk r h).1
-          argsOk := fun arg h => argsOk arg (List.mem_cons_of_mem _ h)
-          len := lengths
-          held := fun i hi hi' => by
-            have hitem := each i (by simpa using hi) hi'
-            simpa [rc, List.getElem_map] using hitem
-          hcode := moved }
-    obtain ⟨regs, writes, which⟩ := regOut.writes
-    obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
-    have hltNum : number < 2 ^ t.wordBits := by
-      have h32 : number < 2 ^ 32 := small
-      rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
-    refine
-      ⟨next, regOut.straight.append runNum.straight,
-        ⟨_, restVals, native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using canonical, numHeld, by
-          simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using arity, fun i h h' => ?_⟩,
-        regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp), fun r hr =>
-        ?_⟩
-    · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
-      exact regOut.regsHeld i h' h
-    · rcases List.mem_append.mp hr with hr | hr
-      · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
-      · cases List.mem_singleton.mp hr
-        exact .inl facts.numSaved
+  match facts.accepts ctx _ code selected with
+  |
+  ⟨number, srcs, native, argCode, hargs, hnative, arity, moved,
+      hcodeEq⟩ =>
+    subst hcodeEq
+    obtain ⟨canonical, small⟩ := genericNumber_canonical hnative
+    match List.map_eq_cons_iff.mp hargs with
+    |
+    ⟨first, rest, hargsEq, hfirst, hrestEq⟩ =>
+      subst hargsEq
+      subst hrestEq
+      simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at held
+      rw [hfirst] at held
+      simp only [srcValue, Option.bind_some] at held
+      cases hrestVals : (rest.map ctx.src).mapM (t.srcValue state) with
+      | none => simp [hrestVals] at held
+      | some restVals =>
+        simp only [hrestVals, Option.bind_some, Option.some.injEq] at held
+        subst held
+        obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
+        simp only [List.length_map] at lengths arity
+        let rc : t.RegMovesCtx := ⟨ctx, base, state, argRegs, rest, restVals, argCode⟩
+        obtain ⟨moved', regOut⟩ :=
+          regMoves_run facts.moveLaws (c := rc)
+            { alloc := facts.alloc
+              hwb
+              body
+              nodup := facts.nodup
+              dstAlloc := fun r h => (facts.regsOk r h).1
+              argsOk := fun arg h => argsOk arg (List.mem_cons_of_mem _ h)
+              len := lengths
+              held := fun i hi hi' => by
+                have hitem := each i (by simpa using hi) hi'
+                simpa [rc, List.getElem_map] using hitem
+              hcode := moved }
+        obtain ⟨regs, writes, which⟩ := regOut.writes
+        obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
+        have hltNum : number < 2 ^ t.wordBits := by
+          have h32 : number < 2 ^ 32 := small
+          rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
+        refine
+          ⟨next, regOut.straight.append runNum.straight,
+            ⟨_, restVals, native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using canonical, numHeld,
+              by simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using arity, fun i h h' => ?_⟩,
+            regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp),
+            fun r hr => ?_⟩
+        · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
+          exact regOut.regsHeld i h' h
+        · rcases List.mem_append.mp hr with hr | hr
+          · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
+          · cases List.mem_singleton.mp hr
+            exact .inl facts.numSaved
 
 /-! ## The prologue and the epilogue -/
 
@@ -699,9 +695,9 @@ private theorem enter_record {t : SelTarget} {code : t.FrameCode} (facts : code.
           (straight_runsIn ⟨setFp.straight, spRecorded, noWrap, h16, Nat.sub_le _ _⟩)).append
       (hm.1.widen (Nat.le_refl _) (by omega))
 
-/-- **The head of the prologue runs** within the frame and establishes `Headed`. It moves `sp`
-down to the record, saves the frame pointer and `ra` there, sets the frame pointer, moves `sp` down
-to the body, and saves the callee-saved registers. -/
+/-- The head of the prologue runs within the frame and establishes `Headed`. It moves `sp` down
+to the record, saves the frame pointer and `ra` there, sets the frame pointer, moves `sp` down to
+the body, and saves the callee-saved registers. -/
 private theorem enter_core {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
     {c : FrameEnterCtx t} (hwb : c.frame.wordBytes = t.wordBytes)
     (start : EnterFrom code c.frame c.top c.entry) :
@@ -851,14 +847,22 @@ private structure LeaveReq {t : SelTarget} (code : t.FrameCode) (c : LeaveCtx t)
   /-- no byte is undefined in `c.state` -/
   stateDefined : ∀ a, t.undef c.state a = false
 
+/-- Evidence that a `t.wordBytes`-byte word at address `a` lies inside the saved area of `frame`
+below `top`. This is proof-only evidence. -/
+private structure SavedWordIn {t : SelTarget} (frame : Frame t.Reg) (top a : Nat) : Prop where
+  /-- `a` starts at or above the saved area -/
+  lo : top - frame.stackBytes + frame.bodyBytes ≤ a
+  /-- the word at `a` stays below `top` -/
+  hi : a + t.wordBytes ≤ top
+
 /-- Each word of the saved area in `c.state` reads as it did at the end of `enter_core`. -/
 private theorem leave_word_eq {t : SelTarget} {code : t.FrameCode} {c : LeaveCtx t}
-    (req : LeaveReq code c) {a : Nat}
-    (inSaved : c.top - c.frame.stackBytes + c.frame.bodyBytes ≤ a ∧ a + t.wordBytes ≤ c.top) :
+    (req : LeaveReq code c) {a : Nat} (inSaved : SavedWordIn c.frame c.top a) :
     loadWord t.wordBits (t.mem c.state) t.wordBytes a =
       loadWord t.wordBits (t.mem c.headed) t.wordBytes a := by
   obtain ⟨_, headWrites, -⟩ := req.head.writes
-  obtain ⟨hlo, hhi⟩ := inSaved
+  have hlo := inSaved.lo
+  have hhi := inSaved.hi
   exact
     loadWord_congr_w (req.regions.trans headWrites.regions.symm) fun _ _ =>
       req.area _

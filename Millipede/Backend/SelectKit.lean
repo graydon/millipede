@@ -437,31 +437,48 @@ of `fn`, or `0` if selection of an instruction fails. -/
 public def maxInstrLen [BEq R] (fn : Lin.Fn (Loc R)) : Nat :=
   kit.maxInstrLenGo (kit.ctxOf fn) 0 fn.code
 
-private theorem maxInstrLenGo_ge [BEq R] (ctx : SelCtx R) (code : List (Lin.Instr (Loc R))) :
-    ∀ (base pc : Nat) (instr : Lin.Instr (Loc R)) (pat : List I),
-      code[pc]? = some instr →
-        kit.selectInstr ctx (base + pc) instr = .ok pat →
-        pat.length ≤ kit.maxInstrLenGo ctx base code := by
-  induction code with
-  | nil =>
-    intro base pc instr pat hget
-    cases hget
+/-- Pattern selection witness at one instruction inside a Lin code slice. This holds both data
+and proof-only evidence. -/
+private structure MaxLenAt {R I : Type} [DecidableEq R] (kit : SelKit R I) (ctx : SelCtx R)
+    (code : List (Lin.Instr (Loc R))) (base : Nat) where
+  /-- index of the instruction inside `code` -/
+  pc : Nat
+  /-- Lin instruction at `pc` -/
+  instr : Lin.Instr (Loc R)
+  /-- selected pattern for `instr` -/
+  pat : List I
+  /-- `instr` sits at `pc` in `code` -/
+  hget : code[pc]? = some instr
+  /-- `selectInstr` emits `pat` at `base + pc` -/
+  hsel : kit.selectInstr ctx (base + pc) instr = .ok pat
+
+/-- Every selected instruction in `code` has length at most `kit.maxInstrLenGo ctx base code`. -/
+private theorem maxInstrLenGo_ge [BEq R] {ctx : SelCtx R} {code : List (Lin.Instr (Loc R))}
+    {base : Nat} (at_ : MaxLenAt kit ctx code base) :
+    at_.pat.length ≤ kit.maxInstrLenGo ctx base code := by
+  induction code generalizing base with
+  | nil => cases at_.hget
   | cons head tail ih =>
-    intro base pc instr pat hget hsel
-    cases pc with
+    cases hpc : at_.pc with
     | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
-      subst hget
-      simp only [Nat.add_zero] at hsel
-      simp only [maxInstrLenGo, hsel]
+      have hget := at_.hget
+      have hsel := at_.hsel
+      simp only [hpc, List.getElem?_cons_zero, Option.some.injEq] at hget
+      simp only [hpc, Nat.add_zero] at hsel
+      simp only [maxInstrLenGo, hget, hsel]
       exact Nat.le_max_left _ _
     | succ pc =>
-      simp only [List.getElem?_cons_succ] at hget
+      have hget := at_.hget
+      have hsel := at_.hsel
+      simp only [hpc, List.getElem?_cons_succ] at hget
+      rw [hpc] at hsel
       have step :=
-        ih (base + 1) pc instr pat hget
-          (by
-            rw [Nat.add_right_comm]
-            exact hsel)
+        ih (base := base + 1)
+          { pc
+            instr := at_.instr
+            pat := at_.pat
+            hget
+            hsel := by simpa [Nat.add_assoc, Nat.add_comm 1 pc] using hsel }
       exact Nat.le_trans step (Nat.le_max_right _ _)
 
 /-- Every pattern selected for an instruction of `fn` is at most `kit.maxInstrLen fn`
@@ -469,7 +486,7 @@ instructions long. -/
 public theorem maxInstrLen_ge (fn : Lin.Fn (Loc R)) {pc : Nat} {instr : Lin.Instr (Loc R)}
     {pat : List I} (hget : fn.code[pc]? = some instr)
     (hsel : kit.selectInstr (kit.ctxOf fn) pc instr = .ok pat) : pat.length ≤ kit.maxInstrLen fn :=
-  kit.maxInstrLenGo_ge (kit.ctxOf fn) fn.code 0 pc instr pat hget (by simpa using hsel)
+  kit.maxInstrLenGo_ge ⟨pc, instr, pat, hget, by simpa using hsel⟩
 
 end SelKit
 

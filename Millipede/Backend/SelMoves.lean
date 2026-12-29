@@ -821,8 +821,8 @@ private theorem regMoves_spotsReq {t : SelTarget} (moveLaws : t.MoveLaws) {c : t
         simp [e, hval]
       hcode := req.hcode }
 
-/-- **A parallel move of operands into distinct allocatable registers runs straight**, leaving
-each register holding its operand's word and writing no memory and only those registers or scratch
+/-- A parallel move of operands into distinct allocatable registers runs straight, leaving each
+register holding its operand's word and writing no memory and only those registers or scratch
 registers. -/
 public theorem regMoves_run {t : SelTarget} (moveLaws : t.MoveLaws) {c : t.RegMovesCtx}
     (req : t.RegMovesReq c) : ∃ next, t.RegMovesOut c next := by
@@ -961,8 +961,8 @@ private theorem spotMoves_spotsReq {t : SelTarget} (laws : t.Laws) {c : t.SpotMo
       holds := req.holds
       hcode := req.hcode }
 
-/-- **A parallel move into distinct accepted spots runs straight**, leaving each destination
-holding its source's word and writing only the destinations' spots and scratch registers. -/
+/-- A parallel move into distinct accepted spots runs straight, leaving each destination holding
+its source's word and writing only the destinations' spots and scratch registers. -/
 public theorem spotMoves_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {c : t.SpotMovesCtx} (req : t.SpotMovesReq c) : ∃ final, t.SpotMovesOut c final := by
   obtain ⟨final, out⟩ := spotsMoves_run (laws.moveLaws patterns) (spotMoves_spotsReq laws req)

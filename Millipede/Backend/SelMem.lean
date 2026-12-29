@@ -229,18 +229,36 @@ public theorem inStack_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : N
     decide_eq_false_iff_not]
   omega
 
+/-- Evidence that byte `a` lies inside the private frame word at `w` within `frameAt`. This is
+proof-only evidence. -/
+public structure PrivateByteAt (frameAt : t.FrameAt) (frame : Frame t.Reg) (w a : Nat) : Prop where
+  /-- `w` is a private word of `frame` -/
+  priv : frameAt.Private frame w
+  /-- `a` is at or above `w` -/
+  lo : w ≤ a
+  /-- `a` is below the end of the word at `w` -/
+  hi : a < w + t.wordBytes
+  /-- the frame sits immediately below `frameAt.top` -/
+  frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top
+  /-- the frame bottom stays above `frameAt.low` -/
+  below : frameAt.low ≤ frameAt.sp.toNat
+
 /-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved area. -/
 public theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
-    (priv : frameAt.Private frame w) (inWord : w ≤ a ∧ a < w + t.wordBytes)
-    (inFrame : frameAt.sp.toNat + frame.stackBytes = frameAt.top ∧ frameAt.low ≤ frameAt.sp.toNat) :
+    (h : PrivateByteAt frameAt frame w a) :
     frameAt.inStack a = true ∧
       frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
   have := dataOffset_le frame
+  have priv := h.priv
+  have hlo := h.lo
+  have hhi := h.hi
+  have htop := h.frameTop
+  have hbelow := h.below
   unfold Private at priv
-  have h :=
+  have hs :=
     inStack_hidden (frameAt := frameAt) (frame := frame) (a := a) (by omega) (by omega)
       (.inl (by omega))
-  refine ⟨h.1, h.2, ?_⟩
+  refine ⟨hs.1, hs.2, ?_⟩
   simp only [savedArea, inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not]
   omega
 
@@ -341,8 +359,8 @@ public theorem Agrees.of_writes {t : SelTarget} {ps : t.PrivateStepCtx}
   have writes := pw.writes
   have sp := step.writes.sp
   -- a byte outside the stack, or in the data block, or in the saved area, is in no word written
-  have privByte := fun w hw a (inWord : w ≤ a ∧ a < w + t.wordBytes) =>
-    FrameAt.private_byte (pw.priv w hw) inWord ⟨agrees.frameTop, agrees.stackWritable.1⟩
+  have privByte := fun w hw (a : Nat) (hlo : w ≤ a) (hhi : a < w + t.wordBytes) =>
+    FrameAt.private_byte ⟨pw.priv w hw, hlo, hhi, agrees.frameTop, agrees.stackWritable.1⟩
   have kept :
     ∀ a,
       (∀ w ∈ words, ¬(w ≤ a ∧ a < w + t.wordBytes)) →
@@ -358,12 +376,12 @@ public theorem Agrees.of_writes {t : SelTarget} {ps : t.PrivateStepCtx}
       sp := sp.trans agrees.sp
       callerKept := fun a caller outside => by
         rw [kept a fun w hw inWord => by
-            rw [(privByte w hw a inWord).1] at outside
+            rw [(privByte w hw a inWord.1 inWord.2).1] at outside
             cases outside]
         exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
         rw [kept a fun w hw inWord => by
-            rw [(privByte w hw a inWord).2.2] at inSaved
+            rw [(privByte w hw a inWord.1 inWord.2).2.2] at inSaved
             cases inSaved]
         exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans step.worldEq.symm)
@@ -390,7 +408,7 @@ public theorem Agrees.of_writes {t : SelTarget} {ps : t.PrivateStepCtx}
         exact
           memView_of_kept agrees.mem writes.regions fun a notHidden =>
             kept a fun w hw inWord => by
-              rw [(privByte w hw a inWord).2.1] at notHidden
+              rw [(privByte w hw a inWord.1 inWord.2).2.1] at notHidden
               cases notHidden }
 
 /-- Evidence that a post-store machine state `next` matches the machine store result `machMem`

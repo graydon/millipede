@@ -90,8 +90,8 @@ public theorem perform_unpacked {width : Nat} {c : PerformCtx width} {out : Call
     (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
     ∃ d : PerformData width, PerformUnpacked c out d := by
   have h := perform_shape perform
-  rcases h.2 with ⟨number, rest, result, call, pc⟩
-  exact ⟨⟨number, rest, result, call⟩, h.1, pc⟩
+  match h.2 with
+  | ⟨number, rest, result, call, pc⟩ => exact ⟨⟨number, rest, result, call⟩, h.1, pc⟩
 
 /-- The buffers of a call that Lin's memory lets through are accessible on the machine, and its
 input buffers hold the machine's bytes. -/
@@ -184,14 +184,6 @@ public theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : Worl
 
 /-! ## The pattern -/
 
-/-- Paired target laws and pattern correctness proofs for system call simulation. This is
-proof-only evidence. -/
-private structure SyscallProof (t : SelTarget) : Prop where
-  /-- target semantic laws -/
-  laws : t.Laws
-  /-- target instruction pattern correctness -/
-  patterns : t.Patterns
-
 /-- Parameters of a Lin `syscall` step. This is data. -/
 private structure LinSyscallCtx (L : Type) (wordBits : Nat) where
   /-- Lin execution setting -/
@@ -273,10 +265,10 @@ private theorem selectSyscall_ok {t : SelTarget} {c : SelectSyscallCtx t}
             (t.kit.syscallKept c.ctx c.pc c.dst).flatMap
               (fun r => t.kit.moveTo (.reg r) (.loc (.slot (t.kit.saveOffset c.ctx r)))) ++
             t.kit.moveTo c.dst (.loc (.reg t.kit.resultScratch)) := by
-  rcases c with ⟨ctx, pc, srcs, dst, pat⟩
   simp only [SelKit.selectSyscall, bind, Except.bind, pure, Except.pure] at h
-  split at h <;> cases h
-  exact ⟨_, ‹_›, rfl⟩
+  split at h
+  · cases h
+  exact ⟨_, ‹_›, (Except.ok.inj h).symm⟩
 
 /-- Reading the images of a list with `f` gives the list `g` gives, when each reads so. -/
 private theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β} {g : α → γ} :
@@ -447,7 +439,7 @@ private structure SyscallPreOut (t : SelTarget) (c : SyscallStepCtx t) (setup : 
   preWrites : t.PreWrites c.fn c.frameAt c.mach d.set
 
 /-- The pre-trap register saves run straight into distinct save slots. -/
-private theorem syscall_saves_run {t : SelTarget} (sp : SyscallProof t) {c : SyscallStepCtx t}
+private theorem syscall_saves_run {t : SelTarget} (sp : t.TargetProof) {c : SyscallStepCtx t}
     (h : StepAt c.stepCtx) :
     ∃ saved,
       t.StoresOut c.frameAt.sp (t.kit.saveOffset (t.kit.ctxOf c.fn)) (fun r => .loc (.reg r))
@@ -467,30 +459,36 @@ private theorem syscall_saves_run {t : SelTarget} (sp : SyscallProof t) {c : Sys
   have idxAt : ∀ r ∈ kept, t.kit.saveOrder[t.kit.saveOrder.idxOf r]? = some r := fun r hr => by
     rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem (inOrder r hr)), List.getElem_idxOf]
   exact
-    stores_run sp.laws sp.patterns (t.kit.saveOffset ctx) (fun r => .loc (.reg r)) kept c.mach
-      h.agrees.inBody
-      (fun r hr =>
-        ⟨(syscall_saveAt sp.laws h hr).1, by
-          have hsave := (syscall_saveAt sp.laws h hr).2
-          have hdl := fw.2.2.2
-          simp only [ctx, ctxOf_frame] at hsave ⊢
-          omega, h.keptHeld sp.laws rfl r (List.mem_filter.mp hr).2, fun r' e => by
-          cases e
-          exact (sp.laws.allocatable_ok r (keptAlloc r hr)).2, fun o e => by cases e⟩)
-      (by
-        rw [List.Nodup, List.pairwise_map]
-        refine
-          (sp.laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb ne e =>
-            ne ?_
-        have idx :=
-          Nat.eq_of_mul_eq_mul_left hwbPos
-            (by simpa [SelKit.saveOffset, Frame.saveOffset, ctx, ctxOf_frame, hwb] using e)
-        have hidx := idxAt a ha
-        rw [idx, idxAt b hb] at hidx
-        exact (Option.some.inj hidx).symm)
+    stores_run sp (sp :=
+      ⟨c.frameAt.sp, (t.frameOf c.fn).stackBytes, t.kit.saveOffset ctx, fun r => .loc (.reg r)⟩)
+      { state := c.mach
+        body := h.agrees.inBody
+        each := fun r hr =>
+          { aligned := (syscall_saveAt sp.laws h hr).1
+            fits := by
+              have hsave := (syscall_saveAt sp.laws h hr).2
+              have hdl := fw.2.2.2
+              simp only [ctx] at hsave ⊢
+              omega
+            held := h.keptHeld sp.laws rfl r (List.mem_filter.mp hr).2
+            notScratch := fun r' e => by
+              cases e
+              exact (sp.laws.allocatable_ok r (keptAlloc r hr)).2
+            slotDisjoint := fun o e => by cases e }
+        nodup := by
+          rw [List.Nodup, List.pairwise_map]
+          refine
+            (sp.laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb ne e =>
+              ne ?_
+          have idx :=
+            Nat.eq_of_mul_eq_mul_left hwbPos
+              (by simpa [SelKit.saveOffset, Frame.saveOffset, ctx, ctxOf_frame, hwb] using e)
+          have hidx := idxAt a ha
+          rw [idx, idxAt b hb] at hidx
+          exact (Option.some.inj hidx).symm }
 
 /-- The pre-trap register saves and syscall argument setup run straight to a trap-ready state. -/
-private theorem syscall_pre_run {t : SelTarget} (sp : SyscallProof t) {c : SyscallStepCtx t}
+private theorem syscall_pre_run {t : SelTarget} (sp : t.TargetProof) {c : SyscallStepCtx t}
     (h : StepAt c.stepCtx) {setup : List t.Instr}
     (hsetup :
       t.kit.syscallSetup (t.kit.ctxOf c.fn) (c.args.map (t.kit.ctxOf c.fn).src) = .ok setup) :
@@ -582,8 +580,9 @@ private structure SyscallTrapOut (t : SelTarget) (image : t.SelImage) (index : N
     linuxSyscallExits number.toNat = false →
       ∃ final, SyscallTrapPost t image index mid next final out'
 
-/-- Parameters for executing a syscall trap instruction. This is data. -/
-private structure SyscallTrapCtx (t : SelTarget) where
+/-- Data and proof-only evidence for executing a syscall trap instruction. This holds both data
+and proof-only evidence. -/
+private structure SyscallTrapIn (t : SelTarget) where
   /-- selected function image -/
   image : t.SelImage
   /-- active frame placement -/
@@ -600,31 +599,27 @@ private structure SyscallTrapCtx (t : SelTarget) where
   rest : List (BitVec t.wordBits)
   /-- machine syscall outcome -/
   out' : CallOutcome t.wordBits
-
-/-- Preconditions for `syscall_trap_step`. This is proof-only evidence. -/
-private structure SyscallTrapReq (t : SelTarget) (c : SyscallTrapCtx t) : Prop where
   /-- the function image is placed in memory -/
-  placed : t.SelPlaced c.image
-  /-- executable code is placed at `c.mid` -/
-  codeIn : t.CodeIn c.image.env (t.mem c.mid) c.image.placement.code
-  /-- the instruction at `c.index` is `t.kit.trap` -/
-  instr : c.image.instrs[c.index]? = some t.kit.trap
-  /-- `c.mid` at the trap address agrees with Lin past the code -/
+  placed : t.SelPlaced image
+  /-- executable code is placed at `mid` -/
+  codeIn : t.CodeIn image.env (t.mem mid) image.placement.code
+  /-- the instruction at `index` is `t.kit.trap` -/
+  instr : image.instrs[index]? = some t.kit.trap
+  /-- `mid` at the trap address agrees with Lin past the code -/
   agreesTrap :
-    t.Agrees (t.kit.ctxOf c.image.fn) c.frameAt { c.lin with pc := t.pastCode c.image.fn }
-      (t.withPc c.mid (codeAddr c.image.placement c.image.asm c.index t.wordBits))
-  /-- `c.mid` holds the syscall arguments in trap registers -/
-  ready : t.trapReady c.mid (c.number :: c.rest)
-  /-- performing the syscall on machine memory returns `c.out'` -/
+    t.Agrees (t.kit.ctxOf image.fn) frameAt { lin with pc := t.pastCode image.fn }
+      (t.withPc mid (codeAddr image.placement image.asm index t.wordBits))
+  /-- `mid` holds the syscall arguments in trap registers -/
+  ready : t.trapReady mid (number :: rest)
+  /-- performing the syscall on machine memory returns `out'` -/
   machPerform :
-    (t.syscalls c.image.env).perform (t.oracle c.image.env) c.lin.world
-        (t.mem (t.withPc c.mid (codeAddr c.image.placement c.image.asm c.index t.wordBits)))
-        (c.number :: c.rest) =
-      some c.out'
+    (t.syscalls image.env).perform (t.oracle image.env) lin.world
+        (t.mem (t.withPc mid (codeAddr image.placement image.asm index t.wordBits)))
+        (number :: rest) =
+      some out'
 
 /-- A syscall trap instruction steps via `patterns.trap_step` to a `SyscallTrapOut` state. -/
-private theorem syscall_trap_step {t : SelTarget} (sp : SyscallProof t) {c : SyscallTrapCtx t}
-    (req : SyscallTrapReq t c) :
+private theorem syscall_trap_step {t : SelTarget} (sp : t.TargetProof) (c : SyscallTrapIn t) :
     ∃ next,
       SyscallTrapOut t c.image c.index
         (t.withPc c.mid (codeAddr c.image.placement c.image.asm c.index t.wordBits)) next c.number
@@ -632,20 +627,24 @@ private theorem syscall_trap_step {t : SelTarget} (sp : SyscallProof t) {c : Sys
   have htrap :=
     sp.patterns.trap_step c.image.env c.image.placement c.image.instrs c.image.asm
       (t.withPc c.mid (codeAddr c.image.placement c.image.asm c.index t.wordBits)) c.index
-      (c.number :: c.rest) c.out'
-      (req.placed.placedIn (by simpa [sp.laws.mem_withPc] using req.codeIn)) req.instr
-      (sp.laws.pc_withPc _ _) req.agreesTrap.running
-      ((sp.laws.trapReady_withPc _ _ _).mpr req.ready) req.agreesTrap.defined
+      (c.number :: c.rest) c.out' (c.placed.placedIn (by simpa [sp.laws.mem_withPc] using c.codeIn))
+      c.instr (sp.laws.pc_withPc _ _) c.agreesTrap.running
+      ((sp.laws.trapReady_withPc _ _ _).mpr c.ready) c.agreesTrap.defined
       (by
-        rw [req.agreesTrap.world]
-        exact req.machPerform)
-  obtain ⟨next, ht⟩ := htrap
-  refine ⟨next, ht.1, ht.2.1, ht.2.2.1, ht.2.2.2.1, fun hno => ?_⟩
-  have hpost := ht.2.2.2.2 hno
-  obtain ⟨final, hf⟩ := hpost.2.2
-  exact
-    ⟨final, hpost.1, hpost.2.1, hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2.1,
-      hf.2.2.2.2.2.2.1, hf.2.2.2.2.2.2.2⟩
+        rw [c.agreesTrap.world]
+        exact c.machPerform)
+  match htrap with
+  |
+  ⟨next, hstep, spNext, worldNext, exits,
+      notExits⟩ =>
+    refine ⟨next, hstep, spNext, worldNext, exits, fun hno => ?_⟩
+    match notExits hno with
+    |
+    ⟨exitNext, pcNext, final, runPost, resScratch, regsKept, defRegs, memFinal, defined, worldFinal,
+        exitFinal⟩ =>
+      exact
+        ⟨final, exitNext, pcNext, runPost, resScratch, regsKept, defRegs, memFinal, defined,
+          worldFinal, exitFinal⟩
 
 /-- Witness states and written register lists produced by post-trap restores and result store.
 This is data. -/
@@ -820,7 +819,7 @@ private theorem syscall_trap_slot {t : SelTarget} (laws : t.Laws) {c : SyscallPo
 
 /-- The post-trap register restores and result store run straight to a state meeting
 `SyscallPostRun`. -/
-private theorem syscall_post_run {t : SelTarget} (sp : SyscallProof t) {c : SyscallPostCtx t}
+private theorem syscall_post_run {t : SelTarget} (sp : t.TargetProof) {c : SyscallPostCtx t}
     (req : SyscallPostReq t c) :
     ∃ d : SyscallPostData t,
       SyscallPostRun t c.image.fn c.frameAt c.lin c.mach c.trapState c.final c.dst c.outcome
@@ -905,7 +904,7 @@ private theorem syscall_post_around {t : SelTarget} (laws : t.Laws) {c : Syscall
       defs_saved laws ⟨_, List.mem_of_getElem? req.hget, by simpa [defsOf] using hr⟩ callee⟩
 
 /-- Post-trap state and agreement after restoring saved registers and storing the syscall result. -/
-private theorem syscall_post_agrees {t : SelTarget} (sp : SyscallProof t) {c : SyscallPostCtx t}
+private theorem syscall_post_agrees {t : SelTarget} (sp : t.TargetProof) {c : SyscallPostCtx t}
     (req : SyscallPostReq t c) :
     ∃ after,
       t.Straight
@@ -962,7 +961,7 @@ private theorem syscall_post_agrees {t : SelTarget} (sp : SyscallProof t) {c : S
           ⟨hs, by
             simp only [SelCtx.keeps, Bool.and_eq_true, Bool.not_eq_true']
             exact
-              ⟨liveAfterAt_of_succ req.hget succ live,
+              ⟨liveAfterAt_of_succ ⟨req.hget, succ, live⟩,
                 match hdst : c.dst with
                 | .reg _ => by
                   simp only [SelCtx.spot, Spot.isReg, beq_eq_false_iff_ne]
@@ -993,71 +992,71 @@ public structure SyscallSite (t : SelTarget) where
   /-- destination location -/
   dst : Loc t.Reg
 
-/-- **The pattern of a system call simulates Lin's step**: it saves the registers of the save order
+/-- The pattern of a system call simulates Lin's step. It saves the registers of the save order
 live after the call, places the number and the arguments and traps, and unless the call ends the
 process, loads the saved registers back and stores the result to the destination. -/
 public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {c : t.SyscallSite} (at_ : t.CallStepAt c.image c.frameAt c.lin c.lin' c.mach)
     (hget : c.image.fn.code[c.lin.pc]? = some (.syscall c.args c.dst)) :
     ∃ steps mach', t.CallStepDone c.image c.frameAt c.lin.pc c.lin' c.mach steps mach' := by
-  rcases c with ⟨image, frameAt, lin, lin', mach, args, dst⟩
   obtain ⟨junk, hstep⟩ := at_.step
   have agrees := at_.at_.agrees
-  obtain ⟨pat, pAt⟩ := pattern_at (ps := ⟨image.fn, image.instrs, lin.pc⟩) at_.placed.selected hget
-  let sc : SyscallStepCtx t := ⟨image.fn, image.instrs, frameAt, lin, mach, args, dst, pat⟩
+  obtain ⟨pat, pAt⟩ :=
+    pattern_at (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) at_.placed.selected hget
+  let sc : SyscallStepCtx t :=
+    ⟨c.image.fn, c.image.instrs, c.frameAt, c.lin, c.mach, c.args, c.dst, pat⟩
   have h : StepAt sc.stepCtx := ⟨at_.placed.selected, agrees, hget, pAt.selected, pAt.at_, pAt.next⟩
   obtain ⟨setup, hsetup, shape⟩ :=
-    selectSyscall_ok (c := ⟨t.kit.ctxOf image.fn, lin.pc, _, _, pat⟩) pAt.selected
+    selectSyscall_ok (c := ⟨t.kit.ctxOf c.image.fn, c.lin.pc, _, _, pat⟩) pAt.selected
   obtain ⟨outcome, result, linSys⟩ :=
-    lin_step_syscall (c := ⟨_, image.fn.code, lin, lin', args, dst⟩) hget hstep
+    lin_step_syscall (c := ⟨_, c.image.fn.code, c.lin, c.lin', c.args, c.dst⟩) hget hstep
   have hlin' := linSys.linEq
   dsimp only at hlin' shape
-  subst hlin'
   obtain ⟨preData, preOut⟩ := syscall_pre_run ⟨laws, patterns⟩ h hsetup
   refine
-    around_done laws (c := ⟨image, frameAt, lin, _, mach, preData.set, _, _, t.kit.trap⟩) at_
+    around_done laws (c :=
+      ⟨c.image, c.frameAt, c.lin, c.lin', c.mach, preData.set, _, _, t.kit.trap⟩) at_
       ⟨⟨by simpa [sc, shape, SelCtx.spot, List.append_assoc] using pAt.at_, by
-          simpa [sc, shape, SelCtx.spot, List.append_assoc] using pAt.next⟩,
+          simpa [hlin', sc, shape, SelCtx.spot, List.append_assoc] using pAt.next⟩,
         by
         simpa [sc, shape, SelCtx.spot, List.append_assoc] using
-          t.kit.maxInstrLen_ge image.fn hget pAt.selected,
+          t.kit.maxInstrLen_ge c.image.fn hget pAt.selected,
         ⟨preOut.runSaves.append preOut.runSetup, preOut.preWrites⟩, fun instr codeIn pre => ?_⟩
-  have agreesTrap := agrees_at_call (c := ⟨image.fn, frameAt, lin, mach, _⟩) agrees pre
+  have agreesTrap := agrees_at_call (c := ⟨c.image.fn, c.frameAt, c.lin, c.mach, _⟩) agrees pre
   obtain ⟨out', pv⟩ := perform_view agreesTrap.mem linSys.perform
   obtain ⟨u, hu⟩ :=
-    perform_unpacked (c := ⟨t.syscalls image.env, _, lin.world, lin.mem, _⟩) linSys.perform
+    perform_unpacked (c := ⟨t.syscalls c.image.env, _, c.lin.world, c.lin.mem, _⟩) linSys.perform
   have hargsEq := hu.callShape.argsEq
   have ready' := preOut.ready
   have machPerf := pv.perform
   dsimp only [sc, Lin.Operand.evalList] at hargsEq ready' machPerf
   rw [hargsEq] at ready' machPerf
   obtain ⟨next, trapOut⟩ :=
-    syscall_trap_step ⟨laws, patterns⟩ (c :=
-      ⟨image, frameAt, lin, preData.set, _, u.number, u.rest, out'⟩)
-      ⟨at_.placed, codeIn, instr, agreesTrap, ready', machPerf⟩
+    syscall_trap_step ⟨laws, patterns⟩
+      ⟨c.image, c.frameAt, c.lin, preData.set, _, u.number, u.rest, out', at_.placed, codeIn, instr,
+        agreesTrap, ready', machPerf⟩
   have within := SpWithin.one agreesTrap.spIn trapOut.hstep (agreesTrap.spIn.of_sp trapOut.spNext)
   by_cases ends : linuxSyscallExits u.number.toNat = true
   · exact
-      ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) trapOut.hstep,
+      ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN c.image.env 0)) trapOut.hstep,
         within,
         .inr
-          ⟨trapOut.exits ends, by
-            rw [trapOut.worldNext, pv.world]
-            exact List.prefix_refl _,
+          ⟨trapOut.exits ends, by simp [hlin', trapOut.worldNext, pv.world],
             ⟨u.number.toNat, by
               simp [trapOut.worldNext, pv.world, hu.callShape.worldEq, hu.callShape.nameEq], ends⟩⟩⟩
   obtain ⟨final, post⟩ := trapOut.notExits (by simpa using ends)
   obtain ⟨after, runPost, agreesAfter⟩ :=
     syscall_post_agrees ⟨laws, patterns⟩ (c :=
-      ⟨image, frameAt, lin, mach, preData, next, final, args, dst, setup, _, outcome, out', result,
-        pat⟩)
+      ⟨c.image, c.frameAt, c.lin, c.mach, preData, next, final, c.args, c.dst, setup, _, outcome,
+        out', result, pat⟩)
       ⟨select_ok at_.placed.selected, hget, h, preOut, pre, pv, hu.keepsRegions, linSys.resultEq,
         trapOut.spNext, post⟩
   exact
-    ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) trapOut.hstep,
+    ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN c.image.env 0)) trapOut.hstep,
       within,
       .inl
-        ⟨post.pcNext, after, by simpa [SelCtx.spot, List.append_assoc] using runPost, agreesAfter⟩⟩
+        ⟨post.pcNext, after, by simpa [SelCtx.spot, List.append_assoc] using runPost, by
+          simpa [hlin'] using agreesAfter⟩⟩
 
 end SelTarget
 

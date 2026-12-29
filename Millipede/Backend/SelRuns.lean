@@ -248,16 +248,26 @@ public theorem CodeStepsIn.trans {t : SelTarget} {code : List t.Instr}
     rw [← Nat.add_assoc]
     exact .step (secondSteps + restSteps) curPc curState next pc' state' bound stepped (ih second)
 
+/-- Evidence that the stack-pointer interval `[low, high]` lies inside `[low', high']`. This is
+proof-only evidence. -/
+public structure SpWiden (low high low' high' : Nat) : Prop where
+  /-- lower bound does not increase -/
+  lowLe : low' ≤ low
+  /-- upper bound does not decrease -/
+  highLe : high ≤ high'
+
 /-- Bounds on the stack pointer of a run may be widened. -/
 public theorem CodeStepsIn.widen {t : SelTarget} {code : List t.Instr}
     {low high low' high' steps pc pc' : Nat} {state state' : t.State}
     (run : t.CodeStepsIn code low high steps pc state pc' state')
-    (bounds : low' ≤ low ∧ high ≤ high') :
+    (bounds : SpWiden low high low' high') :
     t.CodeStepsIn code low' high' steps pc state pc' state' := by
   induction run with
   | refl => exact .refl _ _
   | step rem curPc curState next endPc endState bound stepped _ ih =>
-    exact .step rem curPc curState next endPc endState (bound.widen bounds.1 bounds.2) stepped ih
+    exact
+      .step rem curPc curState next endPc endState (bound.widen bounds.lowLe bounds.highLe) stepped
+        ih
 
 /-- A piece sits in a list of instructions from `start`. -/
 @[expose]
@@ -875,6 +885,26 @@ public structure BinOutcome {t : SelTarget} (site : t.PatSite) (code : List t.In
 public def BinDoneSite {t : SelTarget} (site : t.PatSite) (code : List t.Instr)
     (value : BitVec t.wordBits) : Prop :=
   ∃ final, BinOutcome site code value final
+
+/-- Flat postcondition matching `SelTarget.Patterns.bin_runs` for `code` putting `value` in
+`dst`. -/
+@[expose]
+public def BinDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wordBits)
+    (dst : Spot t.Reg) (code : List t.Instr) (value : BitVec t.wordBits) (state : t.State) : Prop :=
+  ∃ steps next,
+    steps ≤ code.length ∧
+      t.CodeStepsIn code base.toNat base.toNat steps 0 state code.length next ∧
+      t.regs next t.sp = some base ∧
+      t.spotValue next dst = some value ∧ t.PatDone ctx pc base dst state next
+
+/-- A structured `BinDoneSite` outcome discharges the flat `BinDone` postcondition of
+`SelTarget.Patterns.bin_runs`. -/
+public theorem BinDoneSite.toBinRuns {t : SelTarget} {site : t.PatSite} {code : List t.Instr}
+    {value : BitVec t.wordBits} (done : BinDoneSite site code value) :
+    t.BinDone site.ctx site.pc site.base site.dst code value site.state := by
+  obtain ⟨final, out⟩ := done
+  obtain ⟨steps, stepsLe, ran⟩ := out.block.ran
+  exact ⟨steps, final, stepsLe, ran, out.sp, out.valueHeld, out.patDone⟩
 
 /-- Evidence that a straight-line sequence computes `value` into `site.dst` from `site.state`
 with `sp` at `site.base` and satisfies `PatDone`. This is proof-only evidence. -/

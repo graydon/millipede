@@ -111,14 +111,6 @@ public theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
 
 /-! ## What a pattern writes -/
 
-/-- Paired target laws and pattern correctness proofs for straight-line step simulation. This is
-proof-only evidence. -/
-private structure StepProof (t : SelTarget) : Prop where
-  /-- target semantic laws -/
-  laws : t.Laws
-  /-- target instruction pattern correctness -/
-  patterns : t.Patterns
-
 /-- Evidence that a pattern writing `regs` and `words` preserves the stack pointer and writes only
 registers and words allowed by `RegOk` and `WordOk`. This is proof-only evidence. -/
 private structure StepDoneWith (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat)
@@ -180,8 +172,8 @@ public structure StepCtx (t : SelTarget) where
   /-- the selected pattern for `instr` -/
   pat : List t.Instr
 
-/-- A `StepCtx` without the current Lin instruction, used to specialize instruction-case lemmas
-without repeating `sc.instr = ...`. This is data. -/
+/-- Context shared across instruction-case lemmas before specializing the current Lin instruction.
+This is data. -/
 private structure StepBase (t : SelTarget) where
   /-- the Lin function being executed -/
   fn : Lin.Fn (Loc t.Reg)
@@ -196,7 +188,7 @@ private structure StepBase (t : SelTarget) where
   /-- the selected pattern for the current instruction -/
   pat : List t.Instr
 
-/-- Reconstruct a `StepCtx` by supplying its Lin instruction. -/
+/-- The `StepCtx` obtained by supplying the current Lin instruction. -/
 @[reducible]
 private def StepBase.withInstr {t : SelTarget} (b : StepBase t) (instr : Lin.Instr (Loc t.Reg)) :
     t.StepCtx :=
@@ -523,8 +515,8 @@ private theorem defRun_privateWrites {t : SelTarget} (laws : t.Laws) {sc : t.Ste
       unfold FrameAt.Private
       omega
 
-/-- **A pattern that writes one destination simulates Lin's step.** When the pattern runs from
-its start to the next pattern's, writing as `StepDone` allows and leaving `dt.value` in the
+/-- A pattern that writes one destination simulates Lin's step. When the pattern runs from its
+start to the next pattern's, writing as `StepDone` allows and leaving `dt.value` in the
 destination's spot, Lin's step to the next instruction with `dt.dst` set to `dt.value` is
 simulated. -/
 private theorem reachesDef {t : SelTarget} (laws : t.Laws) {sc : t.StepCtx} (h : StepAt sc)
@@ -567,7 +559,7 @@ private theorem reachesDef {t : SelTarget} (laws : t.Laws) {sc : t.StepCtx} (h :
     · exact absurd (mem_spotRegs_spot h') isDst
     · exact notIn.1 h'
     · exact notIn.2 h'.1
-    · have hlive := liveAfterAt_of_succ h.get succ live
+    · have hlive := liveAfterAt_of_succ ⟨h.get, succ, live⟩
       rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf sc.fn).regNum r from rfl, h'.1] at hlive
       cases hlive
     · exact changed h'
@@ -627,7 +619,7 @@ private theorem straightRun {t : SelTarget} {sc : t.StepCtx} (h : StepAt sc) {ne
   exact run.codeSteps h.at_ h.agrees.spIn
 
 /-- **The pattern of `mov` simulates Lin's step.** -/
-private theorem step_mov {t : SelTarget} (tp : StepProof t) {b : StepBase t} {dst : Loc t.Reg}
+private theorem step_mov {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {dst : Loc t.Reg}
     {src : Lin.Operand (Loc t.Reg)} (h : StepAt (b.withInstr (.mov dst src))) :
     t.Reaches b.fn b.instrs b.frameAt b.lin (setNext b.lin dst (src.eval b.lin.vals)) b.mach := by
   have selected := h.selected
@@ -673,7 +665,7 @@ private structure BinSpec (R : Type) where
   rhs : Lin.Operand (Loc R)
 
 /-- **The pattern of a binary operation simulates Lin's step.** -/
-private theorem step_bin {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s : BinSpec t.Reg}
+private theorem step_bin {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {s : BinSpec t.Reg}
     (h : StepAt (b.withInstr (.bin s.dst s.op s.lhs s.rhs))) :
     t.Reaches b.fn b.instrs b.frameAt b.lin
       (setNext b.lin s.dst (s.op.eval (s.lhs.eval b.lin.vals) (s.rhs.eval b.lin.vals))) b.mach := by
@@ -721,8 +713,8 @@ private theorem step_bin {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s 
         holds := value }
 
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
-private theorem step_frameAddr {t : SelTarget} (tp : StepProof t) {b : StepBase t} {dst : Loc t.Reg}
-    {offset : Nat} (h : StepAt (b.withInstr (.frameAddr dst offset))) :
+private theorem step_frameAddr {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
+    {dst : Loc t.Reg} {offset : Nat} (h : StepAt (b.withInstr (.frameAddr dst offset))) :
     t.Reaches b.fn b.instrs b.frameAt b.lin
       (setNext b.lin dst
         (BitVec.ofNat t.wordBits
@@ -766,7 +758,7 @@ private structure LoadSpec (R : Type) (wordBits : Nat) where
   value : BitVec wordBits
 
 /-- **The pattern of a load simulates Lin's step.** -/
-private theorem step_load {t : SelTarget} (tp : StepProof t) {b : StepBase t}
+private theorem step_load {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
     {s : LoadSpec t.Reg t.wordBits} (h : StepAt (b.withInstr (.load s.dst s.width s.addr s.offset)))
     (load :
       loadWord t.wordBits b.lin.mem s.width.bytes
@@ -809,7 +801,7 @@ private structure LoadIdxSpec (R : Type) (wordBits : Nat) where
   value : BitVec wordBits
 
 /-- **The pattern of an indexed load simulates Lin's step.** -/
-private theorem step_loadIdx {t : SelTarget} (tp : StepProof t) {b : StepBase t}
+private theorem step_loadIdx {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
     {s : LoadIdxSpec t.Reg t.wordBits}
     (h : StepAt (b.withInstr (.loadIdx s.dst s.width s.base s.idx s.scale s.offset)))
     (load :
@@ -928,8 +920,8 @@ private theorem step_storeAt {t : SelTarget} (laws : t.Laws) {sc : t.StepCtx} (h
           · rw [mem]
             exact
               storeRes.hiddenKept _
-                (FrameAt.private_byte priv ⟨by omega, by omega⟩
-                    ⟨frameTop, h.agrees.stackWritable.1⟩).2.1 }
+                (FrameAt.private_byte
+                    ⟨priv, by omega, by omega, frameTop, h.agrees.stackWritable.1⟩).2.1 }
 
 /-- Operands and resulting memory of a Lin store instruction. This is data. -/
 private structure StoreSpec (R : Type) where
@@ -945,8 +937,8 @@ private structure StoreSpec (R : Type) where
   linMem : Memory
 
 /-- **The pattern of a store simulates Lin's step.** -/
-private theorem step_store {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s : StoreSpec t.Reg}
-    (h : StepAt (b.withInstr (.store s.width s.addr s.offset s.src)))
+private theorem step_store {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
+    {s : StoreSpec t.Reg} (h : StepAt (b.withInstr (.store s.width s.addr s.offset s.src)))
     (store :
       storeWord b.lin.mem s.width.bytes (effectiveAddr (s.addr.eval b.lin.vals) s.offset)
           (s.src.eval b.lin.vals) =
@@ -984,7 +976,7 @@ private structure StoreIdxSpec (R : Type) where
   linMem : Memory
 
 /-- **The pattern of an indexed store simulates Lin's step.** -/
-private theorem step_storeIdx {t : SelTarget} (tp : StepProof t) {b : StepBase t}
+private theorem step_storeIdx {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
     {s : StoreIdxSpec t.Reg}
     (h : StepAt (b.withInstr (.storeIdx s.width s.base s.idx s.scale s.offset s.src)))
     (store :
@@ -1113,10 +1105,10 @@ private structure CondRun {t : SelTarget} (sc : t.StepCtx) (ct : CondTarget) : P
     if ct.taken then Lin.findLabel sc.fn.code ct.label = some ct.nextPc
     else ct.nextPc = sc.lin.pc + 1
 
-/-- **A conditional or unconditional jump simulates Lin's branch.** When the pattern is straight
-code that writes only scratch registers and then a jump or branch to `ct.label` that goes there
-exactly when Lin does, the pattern goes where Lin goes. -/
-private theorem cond {t : SelTarget} (tp : StepProof t) {sc : t.StepCtx} (h : StepAt sc)
+/-- A conditional or unconditional jump simulates Lin's branch. When the pattern is straight code
+that writes only scratch registers and then a jump or branch to `ct.label` that goes there exactly
+when Lin does, the pattern goes where Lin goes. -/
+private theorem cond {t : SelTarget} (tp : t.TargetProof) {sc : t.StepCtx} (h : StepAt sc)
     {ct : CondTarget} (cr : CondRun sc ct) :
     t.Reaches sc.fn sc.instrs sc.frameAt sc.lin { sc.lin with pc := ct.nextPc } sc.mach := by
   obtain ⟨pd, pp⟩ := cr.ran
@@ -1176,7 +1168,7 @@ private theorem cond {t : SelTarget} (tp : StepProof t) {sc : t.StepCtx} (h : St
         sp := pp.run.sp }
 
 /-- **The pattern of a jump simulates Lin's step.** -/
-private theorem step_jmp {t : SelTarget} (tp : StepProof t) {b : StepBase t} {l q : Nat}
+private theorem step_jmp {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {l q : Nat}
     (h : StepAt (b.withInstr (.jmp l))) (found : Lin.findLabel b.fn.code l = some q) :
     t.Reaches b.fn b.instrs b.frameAt b.lin { b.lin with pc := q } b.mach := by
   have hsel := h.selected
@@ -1189,7 +1181,7 @@ private theorem step_jmp {t : SelTarget} (tp : StepProof t) {b : StepBase t} {l 
         target := by simpa using found }
 
 /-- The pattern of `jnz` with an immediate condition simulates Lin's step. -/
-private theorem step_jnz_imm {t : SelTarget} (tp : StepProof t) {b : StepBase t}
+private theorem step_jnz_imm {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
     {value l next : Nat} (h : StepAt (b.withInstr (.jnz (.imm value) l)))
     (target :
       if BitVec.ofNat t.wordBits value ≠ 0 then Lin.findLabel b.fn.code l = some next
@@ -1244,8 +1236,8 @@ private structure JnzSpec (R : Type) where
   /-- successor Lin PC -/
   nextPc : Nat
 
-/-- **The pattern of `jnz` simulates Lin's step.** -/
-private theorem step_jnz {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s : JnzSpec t.Reg}
+/-- The pattern of `jnz` simulates Lin's step. -/
+private theorem step_jnz {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {s : JnzSpec t.Reg}
     (h : StepAt (b.withInstr (.jnz s.cond s.label)))
     (target :
       if s.cond.eval b.lin.vals ≠ 0 then Lin.findLabel b.fn.code s.label = some s.nextPc
@@ -1265,19 +1257,19 @@ private theorem step_jnz {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s 
         (h.agrees.live loc
           ((liveAt tp.laws (ps := ⟨b.fn, b.instrs, b.lin.pc⟩) (select_ok h.sel) h.get).reads loc
             used))
-    obtain ⟨pre, branch, hpb⟩ := hrun
-    obtain ⟨holds, mid, hm⟩ := hpb
-    exact
-      h.cond tp (ct := ⟨l, next, b.lin.vals loc != 0⟩)
-        { jumps := .inr (.inl ⟨_, rfl⟩)
-          ran :=
-            ⟨⟨pre, branch, mid⟩, selected.symm.trans hm.1, hm.2.2.1,
-              .inl ⟨holds, hm.2.1, hm.2.2.2.1⟩, hm.2.2.2.2⟩
-          target := by
-            by_cases z : b.lin.vals loc = 0 <;>
-              simp only [Lin.Operand.eval, ne_eq, bne_iff_ne, z, not_true_eq_false,
-                not_false_eq_true, ite_false, ite_true] at target ⊢ <;>
-              exact target }
+    match hrun with
+    | ⟨pre, branch, holds, mid, hcode, hholds, hrunPre, hwrites, hstep⟩ =>
+      exact
+        h.cond tp (ct := ⟨l, next, b.lin.vals loc != 0⟩)
+          { jumps := .inr (.inl ⟨_, rfl⟩)
+            ran :=
+              ⟨⟨pre, branch, mid⟩, selected.symm.trans hcode, hrunPre,
+                .inl ⟨holds, hholds, hwrites⟩, hstep⟩
+            target := by
+              by_cases z : b.lin.vals loc = 0 <;>
+                simp only [Lin.Operand.eval, ne_eq, bne_iff_ne, z, not_true_eq_false,
+                  not_false_eq_true, ite_false, ite_true] at target ⊢ <;>
+                exact target }
 
 /-- Operands and successor PC of a Lin `jcmp` instruction. This is data. -/
 private structure JcmpSpec (R : Type) where
@@ -1292,8 +1284,8 @@ private structure JcmpSpec (R : Type) where
   /-- successor Lin PC -/
   nextPc : Nat
 
-/-- **The pattern of `jcmp` simulates Lin's step.** -/
-private theorem step_jcmp {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s : JcmpSpec t.Reg}
+/-- The pattern of `jcmp` simulates Lin's step. -/
+private theorem step_jcmp {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {s : JcmpSpec t.Reg}
     (h : StepAt (b.withInstr (.jcmp s.cmp s.lhs s.rhs s.label)))
     (target :
       if s.cmp.eval (s.lhs.eval b.lin.vals) (s.rhs.eval b.lin.vals) then
@@ -1307,16 +1299,16 @@ private theorem step_jcmp {t : SelTarget} (tp : StepProof t) {b : StepBase t} {s
   have hrun :=
     tp.patterns.jcmp_runs (t.kit.ctxOf b.fn) b.frameAt.sp b.mach s.cmp s.lhs s.rhs s.label _ _
       h.agrees.inBody x.1 y.1 x.2 y.2
-  obtain ⟨pre, branch, hpb⟩ := hrun
-  obtain ⟨holds, mid, hm⟩ := hpb
-  exact
-    h.cond tp (ct :=
-      ⟨s.label, s.nextPc, s.cmp.eval (s.lhs.eval b.lin.vals) (s.rhs.eval b.lin.vals)⟩)
-      { jumps := .inr (.inr ⟨_, _, _, rfl⟩)
-        ran :=
-          ⟨⟨pre, branch, mid⟩, selected.symm.trans hm.1, hm.2.2.1, .inl ⟨holds, hm.2.1, hm.2.2.2.1⟩,
-            hm.2.2.2.2⟩
-        target }
+  match hrun with
+  | ⟨pre, branch, holds, mid, hcode, hholds, hrunPre, hwrites, hstep⟩ =>
+    exact
+      h.cond tp (ct :=
+        ⟨s.label, s.nextPc, s.cmp.eval (s.lhs.eval b.lin.vals) (s.rhs.eval b.lin.vals)⟩)
+        { jumps := .inr (.inr ⟨_, _, _, rfl⟩)
+          ran :=
+            ⟨⟨pre, branch, mid⟩, selected.symm.trans hcode, hrunPre, .inl ⟨holds, hholds, hwrites⟩,
+              hstep⟩
+          target }
 
 end StepAt
 
@@ -1395,12 +1387,10 @@ private theorem running_of_branch {L : Type} {wordBits : Nat} {b : BranchEval L 
     ∃ q,
       (if P then Lin.findLabel b.code b.label = some q else q = b.lin.pc + 1) ∧
         b.lin' = { b.lin with pc := q } := by
-  rcases b with ⟨code, lin, lin', l⟩
   by_cases hP : P <;> simp only [hP, ↓reduceIte, Lin.State.jump] at e ⊢
   · obtain ⟨q, hq, h⟩ := running_of_map e
-    cases h
-    exact ⟨q, hq, rfl⟩
-  · exact ⟨lin.pc + 1, rfl, running_of_next e⟩
+    exact ⟨q, hq, h⟩
+  · exact ⟨b.lin.pc + 1, rfl, running_of_next e⟩
 
 /-- Environment, call table, junk frame words, and next Lin state for dispatching a single
 instruction step. This is data. -/
@@ -1414,28 +1404,37 @@ private structure LinStepCtx (t : SelTarget) where
   /-- Lin state after the step -/
   lin' : Lin.State (Loc t.Reg) t.wordBits
 
-/-- Evidence that `sc.instr` is a non-call, non-return instruction whose Lin step reaches `ls.lin'`.
-This is proof-only evidence. -/
-private structure StraightInstrStep (t : SelTarget) (sc : t.StepCtx) (ls : LinStepCtx t) :
-    Prop where
-  /-- `sc.instr` is straight or a jump -/
-  straight : instrStraight sc.instr = true
-  /-- Lin steps from `sc.lin` to `ls.lin'` -/
+/-- Evidence that `instr` at `b` is a non-call, non-return instruction whose Lin step reaches
+`ls.lin'`. This is proof-only evidence. -/
+private structure StraightInstrStep (t : SelTarget) (b : StepBase t) (instr : Lin.Instr (Loc t.Reg))
+    (ls : LinStepCtx t) : Prop where
+  /-- selection and agreement hold at `b.withInstr instr` -/
+  at_ : StepAt (b.withInstr instr)
+  /-- `instr` is straight or a jump -/
+  straight : instrStraight instr = true
+  /-- Lin steps from `b.lin` to `ls.lin'` -/
   step :
-    Lin.step (t.frameSetting ls.env ls.calls sc.fn sc.frameAt ls.junk) sc.fn.code sc.lin =
+    Lin.step (t.frameSetting ls.env ls.calls b.fn b.frameAt ls.junk) b.fn.code b.lin =
       some (.running ls.lin')
 
+/-- Preconditions for dispatching memory and control-flow instructions. This is proof-only
+evidence. -/
+private structure MemCtrlStepReq (t : SelTarget) (b : StepBase t) (instr : Lin.Instr (Loc t.Reg))
+    (ls : LinStepCtx t) : Prop where
+  /-- straight-line step preconditions hold -/
+  base : StraightInstrStep t b instr ls
+  /-- `instr` is a memory access or branch -/
+  kind :
+    match instr with
+    | .load .. | .store .. | .loadIdx .. | .storeIdx .. | .jmp _ | .jnz .. | .jcmp .. => True
+    | _ => False
+
 /-- Memory and control-flow instruction steps are simulated once `StepAt` is assembled. -/
-private theorem selectStep_mem_ctrl {t : SelTarget} (tp : StepProof t) {sc : t.StepCtx}
-    (h : StepAt sc) {ls : LinStepCtx t} (st : StraightInstrStep t sc ls) :
-    (match sc.instr with
-      | .load .. | .store .. | .loadIdx .. | .storeIdx .. | .jmp _ | .jnz .. | .jcmp .. => True
-      | _ => False) →
-      t.Reaches sc.fn sc.instrs sc.frameAt sc.lin ls.lin' sc.mach := by
-  intro kind
-  rcases sc with ⟨fn, instrs, frameAt, lin, mach, instr, pat⟩
-  rcases st with ⟨-, step⟩
-  let b : StepBase t := ⟨fn, instrs, frameAt, lin, mach, pat⟩
+private theorem selectStep_mem_ctrl {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
+    {instr : Lin.Instr (Loc t.Reg)} {ls : LinStepCtx t} (req : MemCtrlStepReq t b instr ls) :
+    t.Reaches b.fn b.instrs b.frameAt b.lin ls.lin' b.mach := by
+  have h := req.base.at_
+  have step := req.base.step
   cases instr with
   | load dst width addr offset =>
     rw [Backend.step_load _ h.get] at step
@@ -1466,24 +1465,23 @@ private theorem selectStep_mem_ctrl {t : SelTarget} (tp : StepProof t) {sc : t.S
     exact StepAt.step_jmp (b := b) tp h f
   | jnz cond l =>
     rw [Backend.step_jnz _ h.get] at step
-    obtain ⟨q, f, hlin⟩ := running_of_branch (b := ⟨fn.code, lin, ls.lin', l⟩) step
+    obtain ⟨q, f, hlin⟩ := running_of_branch (b := ⟨b.fn.code, b.lin, ls.lin', l⟩) step
     dsimp only at f hlin
     rw [hlin]
     exact StepAt.step_jnz (b := b) (s := ⟨cond, l, q⟩) tp h f
   | jcmp cmp lhs rhs l =>
     rw [Backend.step_jcmp _ h.get] at step
-    obtain ⟨q, f, hlin⟩ := running_of_branch (b := ⟨fn.code, lin, ls.lin', l⟩) step
+    obtain ⟨q, f, hlin⟩ := running_of_branch (b := ⟨b.fn.code, b.lin, ls.lin', l⟩) step
     dsimp only at f hlin
     rw [hlin]
     exact StepAt.step_jcmp (b := b) (s := ⟨cmp, lhs, rhs, l, q⟩) tp h f
-  | _ => exact False.elim kind
+  | _ => exact False.elim req.kind
 
 /-- Every non-call, non-return instruction step is simulated once `StepAt` is assembled. -/
-private theorem selectStep_instr {t : SelTarget} (tp : StepProof t) {sc : t.StepCtx} (h : StepAt sc)
-    {ls : LinStepCtx t} (st : StraightInstrStep t sc ls) :
-    t.Reaches sc.fn sc.instrs sc.frameAt sc.lin ls.lin' sc.mach := by
-  rcases sc with ⟨fn, instrs, frameAt, lin, mach, instr, pat⟩
-  let b : StepBase t := ⟨fn, instrs, frameAt, lin, mach, pat⟩
+private theorem selectStep_instr {t : SelTarget} (tp : t.TargetProof) {b : StepBase t}
+    {instr : Lin.Instr (Loc t.Reg)} {ls : LinStepCtx t} (st : StraightInstrStep t b instr ls) :
+    t.Reaches b.fn b.instrs b.frameAt b.lin ls.lin' b.mach := by
+  have h := st.at_
   cases instr with
   | call sym _ _ _ => exact absurd st.straight (by simp [instrStraight])
   | syscall _ _ => exact absurd st.straight (by simp [instrStraight])
@@ -1513,9 +1511,9 @@ private theorem selectStep_instr {t : SelTarget} (tp : StepProof t) {sc : t.Step
     rw [Backend.step_label _ h.get] at step
     rw [running_of_next step]
     exact StepAt.step_label (b := b) tp.laws h
-  | _ => exact selectStep_mem_ctrl tp h st trivial
+  | _ => exact selectStep_mem_ctrl tp ⟨st, trivial⟩
 
-/-- **A pattern that neither calls nor returns simulates Lin's step.** From a machine state that
+/-- A pattern that neither calls nor returns simulates Lin's step. From a machine state that
 agrees with a Lin state at the start of the pattern of Lin's next instruction, `stepCode` runs
 the selected instructions to the start of the pattern of the instruction after Lin's step, in a
 state that agrees with Lin's state there. -/
@@ -1530,13 +1528,14 @@ public theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
   | some
     instr =>
     obtain ⟨pat, pAt⟩ := pattern_at (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) req.sel hget
-    let sc : t.StepCtx := ⟨c.image.fn, c.image.instrs, c.frameAt, c.lin, c.mach, instr, pat⟩
-    have h : StepAt sc := ⟨req.sel, req.agrees, hget, pAt.selected, pAt.at_, pAt.next⟩
+    let b : StepBase t := ⟨c.image.fn, c.image.instrs, c.frameAt, c.lin, c.mach, pat⟩
+    have h : StepAt (b.withInstr instr) :=
+      ⟨req.sel, req.agrees, hget, pAt.selected, pAt.at_, pAt.next⟩
     have hs := req.straight
     simp only [hget, Option.any_some] at hs
     exact
-      selectStep_instr ⟨laws, patterns⟩ h (ls := ⟨c.image.env, c.image.calls, junk, c.lin'⟩)
-        ⟨hs, step⟩
+      selectStep_instr ⟨laws, patterns⟩ (b := b) (ls := ⟨c.image.env, c.image.calls, junk, c.lin'⟩)
+        ⟨h, hs, step⟩
 
 end SelTarget
 

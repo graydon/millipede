@@ -70,13 +70,14 @@ public structure FnEntryOut {L : Type} [DecidableEq L] {wordBits : Nat}
 data block's region added. -/
 public theorem fn_entry_some {L : Type} [DecidableEq L] {wordBits : Nat} {c : FnEntryCtx L wordBits}
     (h : c.fn.entry c.setting c.args c.mem c.world = some c.lin) : FnEntryOut c := by
-  rcases c with ⟨setting, fn, args, mem, world, lin⟩
   simp only [Lin.Fn.entry, enterFrame, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨entryMem, hmem, hvals⟩ := h
   obtain ⟨vals, hset, hlin⟩ := hvals
   split at hmem <;> cases hmem
-  subst hlin
-  exact ⟨hset, rfl, rfl, rfl, rfl⟩
+  exact
+    ⟨by simpa [← hlin] using hset, congrArg Lin.State.pc hlin.symm,
+      congrArg Lin.State.world hlin.symm, congrArg (fun s => s.mem.bytes) hlin.symm,
+      congrArg (fun s => s.mem.regions) hlin.symm⟩
 
 /-- The Lin setting of a run's entry: calls destroy the caller-saved registers, and the data
 block is where the selected frame puts it. -/
@@ -783,12 +784,20 @@ private theorem entry_mem_view {t : SelTarget} (laws : t.Laws) {c : EntryAgreesC
       have := entry_param_words_in laws req hw
       omega
 
+/-- Evidence that register `r` is callee-saved and not saved in `fn`'s frame. This is proof-only
+evidence. -/
+private structure UnsavedCallee {t : SelTarget} (fn : Lin.Fn (Loc t.Reg)) (r : t.Reg) : Prop where
+  /-- `r` is callee-saved by the target convention -/
+  callee : r ∈ t.kit.conv.calleeSaved
+  /-- `r` is not saved in `fn`'s frame -/
+  notSaved : r ∉ (t.kit.ctxOf fn).frame.savedRegs
+
 /-- Unsaved callee-saved registers retain their entry values after the prologue. -/
 private theorem entry_unsaved_kept {t : SelTarget} (laws : t.Laws) {c : EntryAgreesCtx t}
-    (req : EntryAgreesReq t c) {r : t.Reg}
-    (h : r ∈ t.kit.conv.calleeSaved ∧ r ∉ (t.kit.ctxOf c.entry.image.fn).frame.savedRegs) :
+    (req : EntryAgreesReq t c) {r : t.Reg} (u : UnsavedCallee c.entry.image.fn r) :
     t.regs c.mach r = t.regs c.entry.run.entry r := by
-  obtain ⟨callee, notSaved⟩ := h
+  have callee := u.callee
+  have notSaved := u.notSaved
   obtain ⟨regs, writes, whichRegs⟩ := req.params.writes
   have alloc := laws.allocatable_ne (laws.calleeSaved_ok r callee)
   rw [← req.head.regs r alloc.1 alloc.2.1 alloc.2.2.1]
@@ -938,18 +947,20 @@ private theorem entry_head_ran {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
       c.run.retAddr laws.frameConv_wordBytes (by simp [spec.ready.ok.spAt]) spec.ready.ok.retAt
       noWrap (by omega) aligned (writable_sub room.2 (by omega) (by omega)) spec.ready.defined
       spec.ready.ok.keptDefined (savedRegs_callee laws c.image.fn)
-  obtain ⟨headed, he⟩ := henter
-  have head : t.HeadRan (t.frameOf c.image.fn) (c.run.sp.toNat + t.retBytes) c.run.entry headed :=
-    ⟨he.2.1, he.2.2.1, he.2.2.2.1, he.2.2.2.2.1, he.2.2.2.2.2.1, he.2.2.2.2.2.2.1,
-      he.2.2.2.2.2.2.2.1, he.2.2.2.2.2.2.2.2.1, he.2.2.2.2.2.2.2.2.2, he.1⟩
-  refine
-    ⟨headed, head, head.sp, by
-      rw [spNat]
-      omega, ?_, by
-      rw [spNat]
-      omega, head.defined⟩
-  rw [spNat, (access_of_regions head.regions _ _).2]
-  exact writable_sub room.2 (by omega) (by omega)
+  match henter with
+  |
+  ⟨headed, runs, sp, fp, regs, defRegs, bytes, regions, defined, world,
+      exitStatus⟩ =>
+    have head : t.HeadRan (t.frameOf c.image.fn) (c.run.sp.toNat + t.retBytes) c.run.entry headed :=
+      { sp, fp, regs, defRegs, bytes, regions, defined, world, exitStatus, ran := runs }
+    refine
+      ⟨headed, head, head.sp, by
+        rw [spNat]
+        omega, ?_, by
+        rw [spNat]
+        omega, head.defined⟩
+    rw [spNat, (access_of_regions head.regions _ _).2]
+    exact writable_sub room.2 (by omega) (by omega)
 
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
 selected instructions run the prologue to the start of the first pattern, in a state that agrees

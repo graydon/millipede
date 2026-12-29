@@ -357,11 +357,19 @@ private theorem return_kept_regs {t : SelTarget} (laws : t.Laws) {c : ReturnPost
         alloc.2.2.1]
   exact rp.agrees.unsavedKept r callee saved
 
+/-- Bounds showing index `i` is in range of both the returned results and the convention's result
+registers. This is proof-only evidence. -/
+private structure ResultIndex {t : SelTarget} (out : Lin.Returned t.wordBits) (i : Nat) : Prop where
+  /-- `i` is within the returned result list -/
+  inResults : i < out.outcome.results.length
+  /-- `i` is within the target convention's result registers -/
+  inRegs : i < t.kit.conv.results.length
+
 /-- Result registers hold the returned words after the return sequence. -/
 private theorem return_result_regs {t : SelTarget} (laws : t.Laws) {c : ReturnPostCtx t}
-    (rp : ReturnPost t c) {i : Nat}
-    (h : i < c.out.outcome.results.length ∧ i < t.kit.conv.results.length) :
-    t.regs c.final (t.kit.conv.results[i]'(h.2)) = some (c.out.outcome.results[i]'(h.1)) := by
+    (rp : ReturnPost t c) {i : Nat} (hi : ResultIndex c.out i) :
+    t.regs c.final (t.kit.conv.results[i]'hi.inRegs) =
+      some (c.out.outcome.results[i]'hi.inResults) := by
   have exclusive :
     ∀ r ∈ t.kit.conv.allocatable, ¬(r ∈ t.kit.conv.callerSaved ∧ r ∈ t.kit.conv.calleeSaved) :=
     fun r hr => (laws.saved_ok r (laws.allocatable_ne hr).2.2.2 (laws.allocatable_ne hr).2.2.1).2
@@ -370,18 +378,18 @@ private theorem return_result_regs {t : SelTarget} (laws : t.Laws) {c : ReturnPo
       let alloc := (laws.results_ok r hr).1
       (List.mem_cons.mp hs).elim (laws.allocatable_ne alloc).2.1 fun hs =>
       exclusive r alloc ⟨(laws.results_ok r hr).2, savedRegs_callee laws c.image.fn r hs⟩
-  have hr := List.getElem_mem h.2
+  have hr := List.getElem_mem hi.inRegs
   have alloc := laws.allocatable_ne (laws.results_ok _ hr).1
   have hv : i < c.vals.length := by
-    have hlt := h.1
+    have hlt := hi.inResults
     rw [rp.retStep.resultsEq] at hlt
     simpa [Lin.Operand.evalList] using hlt
   rw [rp.ret.regs _ alloc.1, rp.epilogue.other _ alloc.1 (notSaved _ hr) alloc.2.2.1 alloc.2.2.2,
-    rp.moves.results i hv h.2]
+    rp.moves.results i hv hi.inRegs]
   congr 1
   have hres := rp.retStep.resultsEq
   symm
-  simpa only [Lin.Operand.evalList, List.getElem_map] using List.getElem_of_eq hres h.1
+  simpa only [Lin.Operand.evalList, List.getElem_map] using List.getElem_of_eq hres hi.inResults
 
 /-- Post-move, post-epilogue, and post-return evidence yields `ExitOk`. -/
 private theorem return_exitOk {t : SelTarget} (laws : t.Laws) {c : ReturnPostCtx t}
@@ -542,16 +550,8 @@ private structure LeaveRunOut (t : SelTarget) (c : ReturnPrefixCtx t) (moved lef
   /-- epilogue register, memory, and world postconditions hold -/
   epilogue : EpilogueOut t c.image.fn c.run.entry moved left
 
-/-- Paired target laws and pattern correctness proofs for return simulation. This is proof-only
-evidence. -/
-private structure ReturnProof (t : SelTarget) : Prop where
-  /-- target semantic laws -/
-  laws : t.Laws
-  /-- target instruction pattern correctness -/
-  patterns : t.Patterns
-
 /-- The epilogue runs from the post-moves state `moved` to a state ready for `ret`. -/
-private theorem return_leave_run {t : SelTarget} (rp : ReturnProof t) {c : ReturnPrefixCtx t}
+private theorem return_leave_run {t : SelTarget} (rp : t.TargetProof) {c : ReturnPrefixCtx t}
     (req : ReturnPrefixReq t c) {moved : t.State}
     (movesOut :
       ReturnMovesOut t
@@ -588,10 +588,9 @@ private theorem return_leave_run {t : SelTarget} (rp : ReturnProof t) {c : Retur
         rw [movedMem]
         exact agrees.regions)
       (writes.defined agrees.defined)
-  obtain ⟨left, hl⟩ := hleave
-  exact
-    ⟨left, hl.1, hl.2.1, hl.2.2.1, hl.2.2.2.2.2.2.2.2,
-      ⟨hl.2.2.2.1, hl.2.2.2.2.1, hl.2.2.2.2.2.1, hl.2.2.2.2.2.2.1, hl.2.2.2.2.2.2.2.1⟩⟩
+  match hleave with
+  | ⟨left, runLeave, spLeft, retLeft, saved, other, mem, defRegs, regions, exitEq⟩ =>
+    exact ⟨left, runLeave, spLeft, retLeft, exitEq, ⟨saved, other, mem, defRegs, regions⟩⟩
 
 /-- The result moves and epilogue before `ret` run on the machine to a state ready for `ret`. -/
 private theorem return_prefix_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
@@ -703,47 +702,42 @@ private theorem return_finish_step {t : SelTarget} (laws : t.Laws) (patterns : t
       (by
         rw [laws.regs_withPc]
         exact req.prefixOut.spLeft)
-  obtain ⟨final, hr⟩ := hret
-  have stepRet := hr.1
-  have pcFinal := hr.2.1
-  have spFinal := hr.2.2.1
-  have regsFinal := hr.2.2.2.1
-  have memFinal := hr.2.2.2.2.1
-  have undefFinal := hr.2.2.2.2.2.1
-  have worldFinal := hr.2.2.2.2.2.2.1
-  have exitFinal := hr.2.2.2.2.2.2.2
-  simp only [laws.regs_withPc, laws.mem_withPc, laws.undef_withPc,
-    laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
-  have spTopNat :
-    (c.pre.run.sp + BitVec.ofNat t.wordBits t.retBytes).toNat =
-      c.pre.run.sp.toNat + t.retBytes := by
-    rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
-  have hcountLe := req.prefixOut.countLe
-  have patLength := req.patLength
-  refine ⟨c.prefData.count + 1, final, ?_, ?_, ?_, ?_⟩
-  · simp at patLength hcountLe ⊢
-    omega
-  · rw [stepN_add, req.prefixOut.ran, Option.bind_some]
-    simp [stepN, stepRet]
-  · refine
-      req.prefixOut.within.append req.prefixOut.ran
-        (SpWithin.one (req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
-          ⟨_, spFinal, ?_, ?_⟩)
-    · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-      rw [spTopNat]
+  match hret with
+  |
+  ⟨final, stepRet, pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal,
+      exitFinal⟩ =>
+    simp only [laws.regs_withPc, laws.mem_withPc, laws.undef_withPc,
+      laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
+    have spTopNat :
+      (c.pre.run.sp + BitVec.ofNat t.wordBits t.retBytes).toNat =
+        c.pre.run.sp.toNat + t.retBytes := by
+      rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
+    have hcountLe := req.prefixOut.countLe
+    have patLength := req.patLength
+    refine ⟨c.prefData.count + 1, final, ?_, ?_, ?_, ?_⟩
+    · simp at patLength hcountLe ⊢
       omega
-    · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-      rw [spTopNat]
-      omega
-  · exact
-      return_exitOk laws (c :=
-        ⟨c.pre.image, c.pre.run, c.pre.need, c.pre.headed, c.pre.lin, c.pre.mach, c.prefData.moved,
-          c.prefData.left, final, c.pre.vals, c.out⟩)
-        { agrees := req.at_.agrees
-          retStep := req.retStep
-          moves := req.prefixOut.moves
-          epilogue := req.prefixOut.epilogue
-          ret := ⟨pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩ }
+    · rw [stepN_add, req.prefixOut.ran, Option.bind_some]
+      simp [stepN, stepRet]
+    · refine
+        req.prefixOut.within.append req.prefixOut.ran
+          (SpWithin.one (req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
+            ⟨_, spFinal, ?_, ?_⟩)
+      · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+        rw [spTopNat]
+        omega
+      · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+        rw [spTopNat]
+        omega
+    · exact
+        return_exitOk laws (c :=
+          ⟨c.pre.image, c.pre.run, c.pre.need, c.pre.headed, c.pre.lin, c.pre.mach,
+            c.prefData.moved, c.prefData.left, final, c.pre.vals, c.out⟩)
+          { agrees := req.at_.agrees
+            retStep := req.retStep
+            moves := req.prefixOut.moves
+            epilogue := req.prefixOut.epilogue
+            ret := ⟨pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩ }
 
 /-- Parameters for `selectReturn`. This is data. -/
 public structure SelectReturnCtx (t : SelTarget) where
@@ -775,10 +769,10 @@ public structure SelectReturnReq (t : SelTarget) (c : t.SelectReturnCtx) : Prop 
           (t.frameOf c.image.fn).dataBytes) =
       some (.returned c.out)
 
-/-- **A return gives back what Lin returns.** From a machine state at the pattern of a `ret`
-that agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk`
-says, with the outcome Lin's return leaves, keeping the stack pointer within the call's stack, in
-at most twice the longest pattern of any Lin instruction of the function. -/
+/-- A return gives back what Lin returns. From a machine state at the pattern of a `ret` that
+agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk` says,
+with the outcome Lin's return leaves, keeping the stack pointer within the call's stack, in at
+most twice the longest pattern of any Lin instruction of the function. -/
 public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {c : t.SelectReturnCtx} (req : t.SelectReturnReq c) :
     ∃ steps final, t.ReturnOut c.image c.run c.need c.mach c.out steps final := by

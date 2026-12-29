@@ -45,7 +45,6 @@ private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {c : StepWor
           c.setting.calls sym world args mem = some outcome → world <+: outcome.world)
     (hstep : Lin.step c.setting c.code c.state = some c.config) :
     c.state.world <+: configWorld c.config := by
-  rcases c with ⟨setting, code, state, config⟩
   unfold Lin.step at hstep
   split at hstep
   · cases hstep
@@ -54,18 +53,20 @@ private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {c : StepWor
     cases instr <;> simp only [Lin.State.next, Lin.State.jump] at hstep <;>
       (repeat' split at hstep) <;>
       simp only [Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hstep <;>
-      (try obtain ⟨_, _, rfl⟩ := hstep) <;>
-      (try subst hstep) <;>
+      (try
+          obtain ⟨_, _, hc⟩ := hstep
+          rw [← hc]) <;>
+      (try rw [← hstep]) <;>
       first
       | exact List.prefix_refl _
       |
         exact
-          appends _ (mem_callSyms found) state.world (Lin.Operand.evalList state.vals _) state.mem _
-            ‹_›
+          appends _ (mem_callSyms found) c.state.world (Lin.Operand.evalList c.state.vals _)
+            c.state.mem _ ‹_›
       | ( obtain ⟨_, hu⟩ :=
             perform_unpacked (c :=
-              ⟨setting.syscalls, setting.oracle, state.world, state.mem,
-                Lin.Operand.evalList state.vals _⟩)
+              ⟨c.setting.syscalls, c.setting.oracle, c.state.world, c.state.mem,
+                Lin.Operand.evalList c.state.vals _⟩)
               ‹_›
           rw [hu.callShape.worldEq]
           exact List.prefix_append _ _)
@@ -144,8 +145,9 @@ private structure RunComposesOut (t : SelTarget) (image : t.SelImage) (run : t.E
           count * (2 * t.kit.maxInstrLen image.fn) + potential lin.pc + perTick * last.cost +
             perStep * count
 
-/-- Parameters for simulating one running Lin step. This is data. -/
-private structure StepLinCtx (t : SelTarget) where
+/-- Data and proof-only evidence for simulating one running Lin step. This holds both data and
+proof-only evidence. -/
+private structure StepLinIn (t : SelTarget) where
   /-- selected function image -/
   image : t.SelImage
   /-- entry run context -/
@@ -158,52 +160,47 @@ private structure StepLinCtx (t : SelTarget) where
   lin' : Lin.State (Loc t.Reg) t.wordBits
   /-- machine state before the step -/
   mach : t.State
-
-/-- Preconditions for `step_one_lin`. This is proof-only evidence. -/
-private structure StepLinReq (t : SelTarget) (c : StepLinCtx t) : Prop where
   /-- the function image is placed in memory -/
-  placed : t.SelPlaced c.image
+  placed : t.SelPlaced image
   /-- the caller stack has enough room for the function and its callees -/
-  room : t.stackNeed c.image.placement c.image.fn ≤ c.run.sp.toNat
-  /-- the machine is at the start of `c.lin.pc`'s pattern agreeing with `c.lin` -/
+  room : t.stackNeed image.placement image.fn ≤ run.sp.toNat
+  /-- the machine is at the start of `lin.pc`'s pattern agreeing with `lin` -/
   at_ :
-    t.AtPattern c.image
-      (c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed)
-      c.lin c.mach
-  /-- Lin takes one running step from `c.lin` to `c.lin'` -/
-  hstep : Lin.step (c.run.setting c.image) c.image.fn.code c.lin = some (.running c.lin')
+    t.AtPattern image
+      (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin mach
+  /-- Lin takes one running step from `lin` to `lin'` -/
+  hstep : Lin.step (run.setting image) image.fn.code lin = some (.running lin')
 
 /-- One running Lin step is simulated by dispatching straight instructions, calls, and system
 calls. -/
 private theorem step_one_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
-    {c : StepLinCtx t} (req : StepLinReq t c) :
+    (c : StepLinIn t) :
     ∃ steps mach',
       t.CallStepDone c.image
         (c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed)
         c.lin.pc c.lin' c.mach steps mach' := by
   let frameAt :=
     c.run.frameAt (t.frameOf c.image.fn) (t.stackNeed c.image.placement c.image.fn) c.headed
-  have hroom := req.room
+  have hroom := c.room
   have callAt : t.CallStepAt c.image frameAt c.lin c.lin' c.mach :=
-    ⟨req.placed, req.at_, by
+    ⟨c.placed, c.at_, by
       simp only [frameAt, EntryRun.frameAt]
       omega, by
       simp only [frameAt, EntryRun.frameAt]
-      omega, c.run.junk, req.hstep⟩
+      omega, c.run.junk, c.hstep⟩
   rcases
-    step_running_kind (c := ⟨c.run.setting c.image, c.image.fn.code, c.lin, c.lin'⟩) req.hstep with
+    step_running_kind (c := ⟨c.run.setting c.image, c.image.fn.code, c.lin, c.lin'⟩) c.hstep with
     straight | ⟨sym, args, dsts, cCall, hget⟩ | ⟨args, dst, hget⟩
   · obtain ⟨mach', steps, reach⟩ :=
       selectStep laws patterns (c := ⟨c.image, frameAt, c.lin, c.lin', c.mach⟩)
-        ⟨req.placed.selected, req.at_.agrees, straight, c.run.junk, req.hstep⟩
+        ⟨c.placed.selected, c.at_.agrees, straight, c.run.junk, c.hstep⟩
     have hstepsLe := reach.stepsLe
     exact
       Reached.done laws (c :=
         ⟨c.image, frameAt, c.lin', c.mach, c.mach, mach', 0, t.patternStart c.image.fn c.lin.pc,
           steps, c.lin.pc⟩)
-        ⟨req.placed,
-          ⟨rfl, SpWithin.zero req.at_.agrees.spIn, req.at_.pc, req.at_.agrees.running,
-            req.at_.codeIn⟩,
+        ⟨c.placed,
+          ⟨rfl, SpWithin.zero c.at_.agrees.spIn, c.at_.pc, c.at_.agrees.running, c.at_.codeIn⟩,
           reach.codeRun, reach.agrees, fun _ _ => by
           dsimp only at hstepsLe ⊢
           omega⟩
@@ -283,8 +280,9 @@ private structure ComposeReq (t : SelTarget) (c : ComposeCtx t) : Prop where
         (t.frameOf c.image.fn).dataBytes (.returned c.last) =
       .returned c.out
 
-/-- Parameters for closing `run_composes` when one step exits the process early. This is data. -/
-private structure ComposeExitCtx (t : SelTarget) where
+/-- Data and proof-only evidence for closing `run_composes` when one step exits the process early.
+This holds both data and proof-only evidence. -/
+private structure ComposeExitIn (t : SelTarget) where
   /-- enclosing composition context -/
   base : ComposeCtx t
   /-- Lin state before the exiting step -/
@@ -299,60 +297,52 @@ private structure ComposeExitCtx (t : SelTarget) where
   count : Nat
   /-- machine steps taken by this exiting step -/
   first : Nat
-
-/-- Preconditions for `run_composes_exit`. This is proof-only evidence. -/
-private structure ComposeExitReq (t : SelTarget) (e : ComposeExitCtx t) : Prop where
   /-- enclosing composition preconditions hold -/
-  req : ComposeReq t e.base
-  /-- Lin steps from `e.lin` to `e.lin'` -/
-  hstep :
-    Lin.step (e.base.run.setting e.base.image) e.base.image.fn.code e.lin = some (.running e.lin')
-  /-- Lin finishes from `e.lin'` in `e.count` steps with `e.base.last` -/
+  req : ComposeReq t base
+  /-- Lin steps from `lin` to `lin'` -/
+  hstep : Lin.step (base.run.setting base.image) base.image.fn.code lin = some (.running lin')
+  /-- Lin finishes from `lin'` in `count` steps with `base.last` -/
   hrun :
-    Lin.runSteps (e.base.run.setting e.base.image) e.base.image.fn.code e.count (.running e.lin') =
-      some (.returned e.base.last)
+    Lin.runSteps (base.run.setting base.image) base.image.fn.code count (.running lin') =
+      some (.returned base.last)
   /-- the machine executed the exiting step -/
   stepDone :
-    t.CallStepDone e.base.image
-      (e.base.run.frameAt (t.frameOf e.base.image.fn)
-        (t.stackNeed e.base.image.placement e.base.image.fn) e.base.headed)
-      e.lin.pc e.lin' e.mach e.first e.mach'
-  /-- the machine exited early with `e.lin'`'s outcome -/
-  exit : t.ExitedEarly ⟨[], e.lin'.mem, e.lin'.world⟩ e.mach'
+    t.CallStepDone base.image
+      (base.run.frameAt (t.frameOf base.image.fn) (t.stackNeed base.image.placement base.image.fn)
+        base.headed)
+      lin.pc lin' mach first mach'
+  /-- the machine exited early with `lin'`'s outcome -/
+  exit : t.ExitedEarly ⟨[], lin'.mem, lin'.world⟩ mach'
 
 /-- An early exit during one step closes the composition bound for the full remaining Lin run. -/
-private theorem run_composes_exit {t : SelTarget} {e : ComposeExitCtx t} (er : ComposeExitReq t e) :
+private theorem run_composes_exit {t : SelTarget} (e : ComposeExitIn t) :
     RunComposesOut t e.base.image e.base.run e.base.out e.base.last (e.count + 1) e.lin e.mach
       e.first e.mach' := by
-  rcases e with ⟨c, lin, lin', mach, mach', count, first⟩
-  rcases er with ⟨req, hstep, hrun, stepDone, exit⟩
-  dsimp only at req hstep hrun stepDone exit ⊢
-  have restCost := Lin.runSteps_cost_le count lin' c.last hrun
-  have world := run_world req.placed.callees.appends count _ _ hrun
-  have hleave := req.hleave
+  have restCost := Lin.runSteps_cost_le e.count e.lin' e.base.last e.hrun
+  have world := run_world e.req.placed.callees.appends e.count _ _ e.hrun
+  have hleave := e.req.hleave
   simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
-  have hworld : lin'.world <+: c.out.outcome.world := by
+  have hworld : e.lin'.world <+: e.base.out.outcome.world := by
     rw [← hleave]
     exact world
   refine
-    ⟨stepDone.ran, .inr (exit.extend hworld), stepDone.within,
+    ⟨e.stepDone.ran, .inr (e.exit.extend hworld), e.stepDone.within,
       fun callCost potential perTick perStep le bounded => by
-      have hstepLe := stepDone.stepsLe callCost le
+      have hstepLe := e.stepDone.stepsLe callCost le
       have hpot :=
-        potential_falls (c := ⟨c.image, c.run, lin, lin', c.last, count⟩) hstep hrun (cp :=
-          ⟨callCost, potential, perTick, perStep⟩) bounded
+        potential_falls (c := ⟨e.base.image, e.base.run, e.lin, e.lin', e.base.last, e.count⟩)
+          e.hstep e.hrun (cp := ⟨callCost, potential, perTick, perStep⟩) bounded
       have hcost := Nat.mul_le_mul_left perTick restCost.2
       dsimp only at hstepLe hpot
       rw [Nat.succ_mul, Nat.mul_succ]
       omega⟩
 
-/-- **Lin's run from an agreeing state is the machine's.** From a machine state at the start of
-the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin that
-returns `c.last` is answered by a run of the machine that returns as `ExitOk` says, or ends the
-process on the way, and keeps the stack pointer in the call's stack, in as many instructions of
-the selected code, twice over, as Lin's run takes steps, plus the steps of the callees it calls,
-which a potential of the code bounds by the cost Lin's run charges. The proof is an induction over
-Lin's steps. -/
+/-- Lin's run from an agreeing state is answered by a run of the machine. From a machine state at
+the start of the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin
+that returns `c.last` is answered by a run of the machine that returns as `ExitOk` says, or ends
+the process on the way, and keeps the stack pointer in the call's stack, in at most twice the
+longest pattern per Lin step plus callee steps bounded by a potential. The proof is an induction
+over Lin's steps. -/
 private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {c : ComposeCtx t} (req : ComposeReq t c) :
     ∀ (count : Nat) (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State),
@@ -393,8 +383,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
     | running
       lin' =>
       obtain ⟨first, mach', stepDone⟩ :=
-        step_one_lin laws patterns (c := ⟨c.image, c.run, c.headed, lin, lin', mach⟩)
-          ⟨req.placed, req.room, at_, hstep⟩
+        step_one_lin laws patterns
+          ⟨c.image, c.run, c.headed, lin, lin', mach, req.placed, req.room, at_, hstep⟩
       rcases stepDone.outcome with at' | exit
       · obtain ⟨rest, final, restOut⟩ := ih lin' mach' at' hrun
         refine
@@ -412,8 +402,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
             omega⟩
       · exact
           ⟨first, mach',
-            run_composes_exit (e := ⟨c, lin, lin', mach, mach', count, first⟩)
-              ⟨req, hstep, hrun, stepDone, exit⟩⟩
+            run_composes_exit
+              ⟨c, lin, lin', mach, mach', count, first, req, hstep, hrun, stepDone, exit⟩⟩
 
 end SelTarget
 
