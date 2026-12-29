@@ -54,6 +54,57 @@ private theorem Agree.of_early {scope : Scope} {v v' : LabelTree} {s₁ s₂ : S
     (h : Agree scope v s₁ s₂) (early : s₁.early = true) : Agree scope v' s₁ s₂ := by
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.early]
 
+/-- Every aggregate cell in `st'` was already an aggregate of the same length in `st`. -/
+private def AggLenKept (st st' : State) : Prop :=
+  ∀ (idx : Nat) (es' : List Val),
+    st'.cells[idx]? = some (.agg es') →
+    ∃ es, st.cells[idx]? = some (.agg es) ∧ es'.length = es.length
+
+private theorem AggLenKept.refl (st : State) : AggLenKept st st :=
+  fun _ _ h => ⟨_, h, rfl⟩
+
+private theorem AggLenKept.trans {s₁ s₂ s₃ : State}
+    (h₁ : AggLenKept s₁ s₂) (h₂ : AggLenKept s₂ s₃) : AggLenKept s₁ s₃ := by
+  intro idx es' h
+  obtain ⟨es₂, h₂', l₂⟩ := h₂ idx es' h
+  obtain ⟨es₁, h₁', l₁⟩ := h₁ idx es₂ h₂'
+  exact ⟨es₁, h₁', l₂.trans l₁⟩
+
+private theorem AggLenKept.of_pop {st st' : State} {v : Val}
+    (h : AggLenKept (st.push v) st') : AggLenKept st st'.pop := by
+  intro idx es' h2
+  simp only [State.pop, List.getElem?_tail] at h2
+  obtain ⟨es, h1, hlen⟩ := h (idx + 1) es' h2
+  exact ⟨es, by simpa [State.push] using h1, hlen⟩
+
+/-- Every reference cell in `cells` keeps its exact value from `st` to `st'`. -/
+private def RefsKept (cells : List Cell) (st st' : State) : Prop :=
+  ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true → st'.cells[idx]? = st.cells[idx]?
+
+private theorem RefsKept.trans {cells : List Cell} {s₁ s₂ s₃ : State}
+    (h₁ : RefsKept cells s₁ s₂) (h₂ : RefsKept cells s₂ s₃) : RefsKept cells s₁ s₃ :=
+  fun idx c hc hr => (h₂ idx c hc hr).trans (h₁ idx c hc hr)
+
+private theorem RefsKept.of_set {cells : List Cell} {tree : LabelTree} {st st' : State}
+    {path : Path} {v : Val} (h : Holds cells st) (lies : LiesIn cells path tree)
+    (hs : st.set path v = some st') : RefsKept cells st st' := by
+  intro idx c hc hr
+  obtain ⟨_, _, label, tref, _⟩ := lies
+  unfold State.set at hs; split at hs <;> try cases hs
+  split at hs <;> cases hs
+  have hne : st.cells.length - 1 - path.root ≠ idx := by
+    intro eq; rw [h.length] at eq; subst eq; rw [label] at hc; cases hc; simp [tref] at hr
+  simp [List.getElem?_set_ne hne]
+
+private theorem getElem?_eq_some_true_of_getD {xs : List Bool} {idx : Nat}
+    (h : xs.getD idx false = true) : xs[idx]? = some true := by
+  simp only [List.getD_eq_getElem?_getD] at h
+  cases hg : xs[idx]? <;> simp_all
+
+private theorem isSome_of_pushMode {mode : Option (List Bool)} {b : Bool}
+    (h : (pushMode mode b).isSome = true) : mode.isSome = true := by
+  cases mode <;> simp_all [pushMode]
+
 /-- Store relation parameterized by checking mode: plain `Rel` when `mode = none`, or `RelLens`
 with fixed-length tracking when `mode = some lens`. -/
 private abbrev RelMode (labels : Callee → Option FnLabels) (cells : List Cell)
@@ -65,24 +116,18 @@ private abbrev RelMode (labels : Callee → Option FnLabels) (cells : List Cell)
 private theorem RelMode.rel {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ : State} (r : RelMode labels cells mode st₁ st₂) :
     Rel labels cells st₁ st₂ := by
-  cases mode with
-  | none => exact r
-  | some _ => exact RelLens.rel r
+  cases mode with | none => exact r | some _ => exact RelLens.rel r
 
 private theorem RelMode.tick {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ : State} (r : RelMode labels cells mode st₁ st₂) :
     RelMode labels cells mode st₁.tick st₂.tick := by
-  cases mode with
-  | none => exact Rel.tick r
-  | some _ => exact RelLens.tick r
+  cases mode with | none => exact Rel.tick r | some _ => exact RelLens.tick r
 
 private theorem RelMode.pop {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {c : Cell} {b : Bool} {st₁ st₂ : State}
     (r : RelMode labels (c :: cells) (pushMode mode b) st₁ st₂) :
     RelMode labels cells mode st₁.pop st₂.pop := by
-  cases mode with
-  | none => exact Rel.pop r
-  | some _ => exact RelLens.pop r
+  cases mode with | none => exact Rel.pop r | some _ => exact RelLens.pop r
 
 private theorem RelMode.push_free {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ : State} {tree : LabelTree} {b : Bool} {v₁ v₂ : Val}
@@ -100,16 +145,9 @@ private theorem RelMode.push_free {labels : Callee → Option FnLabels} {cells :
 private theorem RelMode.of_rel {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ st₁' st₂' : State}
     (r : RelMode labels cells mode st₁ st₂) (rel' : Rel labels cells st₁' st₂')
-    (ref₁ : ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true →
-      st₁'.cells[idx]? = st₁.cells[idx]?)
-    (ref₂ : ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true →
-      st₂'.cells[idx]? = st₂.cells[idx]?)
-    (agg₁ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st₁'.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
-    (agg₂ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st₂'.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length) :
+    (ref₁ : RefsKept cells st₁ st₁') (ref₂ : RefsKept cells st₂ st₂')
+    (agg₁ : mode.isSome = true → AggLenKept st₁ st₁')
+    (agg₂ : mode.isSome = true → AggLenKept st₂ st₂') :
     RelMode labels cells mode st₁' st₂' := by
   cases mode with
   | none => exact rel'
@@ -118,28 +156,20 @@ private theorem RelMode.of_rel {labels : Callee → Option FnLabels} {cells : Li
     · intro idx c es₁' es₂' hc hl nr g₁' g₂'
       obtain ⟨es₁, g₁, h1⟩ := agg₁ rfl idx es₁' g₁'
       obtain ⟨es₂, g₂, h2⟩ := agg₂ rfl idx es₂' g₂'
-      have := RelLens.arrLen r idx c es₁ es₂ hc hl nr g₁ g₂
-      omega
+      have := RelLens.arrLen r idx c es₁ es₂ hc hl nr g₁ g₂; omega
     · intro idx c p₁ p₂ hc hl hr g₁' g₂'
-      rw [ref₁ idx c hc hr] at g₁'
-      rw [ref₂ idx c hc hr] at g₂'
+      rw [ref₁ idx c hc hr] at g₁'; rw [ref₂ idx c hc hr] at g₂'
       exact RelLens.refLen r idx c p₁ p₂ hc hl hr g₁' g₂'
     · intro idx c p hc hl hr gor'
-      have gor : st₁.cells[idx]? = some (.ref p) ∨ st₂.cells[idx]? = some (.ref p) :=
-        gor'.elim (fun h => .inl (by rw [← ref₁ idx c hc hr]; exact h))
-          (fun h => .inr (by rw [← ref₂ idx c hc hr]; exact h))
-      exact RelLens.refTarget r idx c p hc hl hr gor
+      exact RelLens.refTarget r idx c p hc hl hr
+        (gor'.elim (fun h => .inl (ref₁ idx c hc hr ▸ h)) (fun h => .inr (ref₂ idx c hc hr ▸ h)))
 
 private theorem RelMode.keeps {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ st₁' st₂' : State}
     (r : RelMode labels cells mode st₁ st₂) (k₁ : Keeps cells st₁ st₁')
     (k₂ : Keeps cells st₂ st₂') (h₁ : Holds cells st₁') (h₂ : Holds cells st₂')
-    (agg₁ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st₁'.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
-    (agg₂ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st₂'.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length) :
+    (agg₁ : mode.isSome = true → AggLenKept st₁ st₁')
+    (agg₂ : mode.isSome = true → AggLenKept st₂ st₂') :
     RelMode labels cells mode st₁' st₂' :=
   RelMode.of_rel r (Rel.keeps (RelMode.rel r) k₁ k₂ h₁ h₂)
     (fun idx c hc hr => (k₁.same idx c hc).1 hr)
@@ -152,34 +182,32 @@ private theorem fieldsFit_length {width : Width} :
   | .cons _ ts, _ :: es, ⟨_, rest⟩ => by
     simp only [List.length_cons, TyList.length, fieldsFit_length rest]
 
-private theorem valOk_agg_len {tys : List Ty} {bound : Nat} {width : Width} :
-    ∀ {t : Ty} {v₁ : Val} {es₂ : List Val},
-      TypeSound.ValOk tys bound t v₁ width →
-        TypeSound.ValOk tys bound t (.agg es₂) width →
-        ∃ es₁, v₁ = .agg es₁ ∧ es₂.length = es₁.length := by
-  intro t v₁ es₂ ok₁ ok₂
+private theorem valOk_agg_len {tys : List Ty} {bound : Nat} {width : Width}
+    {t : Ty} {v₁ : Val} {es₂ : List Val}
+    (ok₁ : TypeSound.ValOk tys bound t v₁ width)
+    (ok₂ : TypeSound.ValOk tys bound t (.agg es₂) width) :
+    ∃ es₁, v₁ = .agg es₁ ∧ es₂.length = es₁.length := by
   by_cases hr : Lower.Ty.holdsRef t = true
   · rw [TypeSound.valOk_ref hr] at ok₁ ok₂
-    rcases ok₁ with r₁ | ⟨a, b, x₁, y₁, rfl, rfl, _⟩
-    · rcases ok₂ with r₂ | ⟨a, b, x₂, y₂, rfl, h₂, _⟩
+    rcases ok₁ with r₁ | ⟨_, _, x₁, y₁, rfl, rfl, _⟩
+    · rcases ok₂ with r₂ | ⟨_, _, _, _, rfl, _, _⟩
       · cases t <;> cases r₂
       · cases r₁
-    · rcases ok₂ with r₂ | ⟨a', b', x₂, y₂, hty, h₂, _⟩
+    · rcases ok₂ with r₂ | ⟨_, _, _, _, _, h₂, _⟩
       · cases r₂
       · cases h₂; exact ⟨[x₁, y₁], rfl, rfl⟩
   · have hnr : Lower.Ty.holdsRef t = false := Bool.eq_false_iff.mpr hr
-    have f₁ := ok₁.fits hnr
-    have f₂ := ok₂.fits hnr
+    have f₁ := ok₁.fits hnr; have f₂ := ok₂.fits hnr
     cases t with
-    | unit => have h := TypeSound.fits_unit.mp f₂; cases h
+    | unit => cases TypeSound.fits_unit.mp f₂
     | scalar _ => obtain ⟨_, h, _⟩ := TypeSound.fits_scalar.mp f₂; cases h
-    | arr _ n =>
+    | arr _ _ =>
       obtain ⟨es₁, rfl, hl₁, -⟩ := TypeSound.fits_arr.mp f₁
-      obtain ⟨es₂', h₂, hl₂, -⟩ := TypeSound.fits_arr.mp f₂
+      obtain ⟨_, h₂, hl₂, -⟩ := TypeSound.fits_arr.mp f₂
       cases h₂; exact ⟨es₁, rfl, by omega⟩
-    | struct fields _ =>
+    | struct _ _ =>
       obtain ⟨es₁, rfl, hf₁⟩ := TypeSound.fits_struct.mp f₁
-      obtain ⟨es₂', h₂, hf₂⟩ := TypeSound.fits_struct.mp f₂
+      obtain ⟨_, h₂, hf₂⟩ := TypeSound.fits_struct.mp f₂
       cases h₂; exact ⟨es₁, rfl, (fieldsFit_length hf₂).trans (fieldsFit_length hf₁).symm⟩
     | enum _ _ => obtain ⟨_, _, _, h, _⟩ := TypeSound.fits_enum.mp f₂; cases h
     | ref _ _ | slice _ _ => simp [TypeSound.Fits, Ty.encode] at f₂
@@ -192,40 +220,34 @@ private theorem valOk_agg_len {tys : List Ty} {bound : Nat} {width : Width} :
         exact ⟨es₁, rfl, by omega⟩
       | _ => simp at f₁
 
+private theorem storeOk_aggLenKept {tys : List Ty} {st₁ st₂ : State} {width : Width}
+    (ok₁ : TypeSound.StoreOk tys st₁ width) (ok₂ : TypeSound.StoreOk tys st₂ width) :
+    AggLenKept st₁ st₂ := by
+  intro idx es' h2
+  have hlt : idx < tys.length := ok₂.length ▸ (List.getElem?_eq_some_iff.mp h2).1
+  let level := tys.length - 1 - idx
+  have hlevel : level < tys.length := by omega
+  have ht : tys[level]? = some tys[level] := List.getElem?_eq_getElem hlevel
+  have hlt₁ : idx < st₁.cells.length := ok₁.length ▸ hlt
+  have hv₁ : st₁.cells[idx]? = some st₁.cells[idx] := List.getElem?_eq_getElem hlt₁
+  have cellAt_of : ∀ (s : State) (hl : s.cells.length = tys.length) (v : Val),
+      s.cells[idx]? = some v → s.cellAt level = some v := fun s hl v hv => by
+    simp only [State.cellAt, hl, hlevel, ↓reduceIte]
+    rwa [show tys.length - 1 - level = idx by omega]
+  obtain ⟨es, heq, hlen⟩ := valOk_agg_len
+    (ok₁.cells level _ _ ht (cellAt_of st₁ ok₁.length _ hv₁))
+    (ok₂.cells level _ _ ht (cellAt_of st₂ ok₂.length _ h2))
+  exact ⟨es, heq ▸ hv₁, hlen⟩
+
 /-- A visit paired with its typing `Run` and `Check.typeOf` witness, used by `lockLens` to
 preserve array lengths across whole writes and calls. -/
 @[expose] public def VisitRun (ctx : Ctx) (visit : Visit) : Prop :=
   ∃ scope ty, TypeSound.Run ctx scope visit.exp visit.state ∧ Check.typeOf scope.check visit.exp = .ok ty
 
 private theorem typed_agg_len_eq {ctx : Ctx} {e : Exp} {st : State} {r : Outcome}
-    (typed : VisitRun ctx ⟨e, st⟩) (ev : e.eval ctx st = some r)
-    {idx : Nat} {es' : List Val} (h2 : r.state.cells[idx]? = some (Val.agg es')) :
-    ∃ es, st.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
+    (typed : VisitRun ctx ⟨e, st⟩) (ev : e.eval ctx st = some r) : AggLenKept st r.state := by
   obtain ⟨scope, ty, run, hty⟩ := typed
-  have post := TypeSound.exp_ok ctx e scope st ty r run hty ev
-  have hlt2 : idx < r.state.cells.length := (List.getElem?_eq_some_iff.mp h2).1
-  have hlen_eq : r.state.cells.length = st.cells.length := by
-    rw [post.1.length, run.ok.store.length]
-  have hlt1 : idx < st.cells.length := by omega
-  let level := st.cells.length - 1 - idx
-  have hst_len : st.cells.length = scope.tys.length := run.ok.store.length
-  have hlevel : level < scope.tys.length := by omega
-  obtain ⟨t, ht⟩ : ∃ t, scope.tys[level]? = some t :=
-    ⟨_, List.getElem?_eq_getElem hlevel⟩
-  have hcell2 : r.state.cellAt level = some (.agg es') := by
-    simp only [State.cellAt, hlen_eq, show level < st.cells.length by omega, ↓reduceIte]
-    rw [show st.cells.length - 1 - level = idx by omega]
-    exact h2
-  obtain ⟨v₁, hv₁⟩ : ∃ v₁, st.cells[idx]? = some v₁ :=
-    ⟨_, List.getElem?_eq_getElem hlt1⟩
-  have hcell1 : st.cellAt level = some v₁ := by
-    simp only [State.cellAt, show level < st.cells.length by omega, ↓reduceIte]
-    rw [show st.cells.length - 1 - level = idx by omega]
-    exact hv₁
-  have hok1 := run.ok.store.cells level t v₁ ht hcell1
-  have hok2 := post.1.cells level t (.agg es') ht hcell2
-  obtain ⟨es, rfl, hlen⟩ := valOk_agg_len hok1 hok2
-  exact ⟨es, hv₁, hlen⟩
+  exact storeOk_aggLenKept run.ok.store (TypeSound.exp_ok ctx e scope st ty r run hty ev).1
 
 /-- Every visit of a run of a term the checks accept has a `VisitRun` witness. -/
 @[expose] public def VisitsRun (ctx : Ctx) (e : Exp) : Prop :=
@@ -297,6 +319,33 @@ private theorem visits_run_iterate {ctx : Ctx} {scope : TypeSound.Scope} {s : Sc
           store'.pop (fun x member => below x (.inr member)) x member
       | brk | ret _ => simp only [evalBody, Option.map_some, Outcome.pop, List.not_mem_nil] at member
 
+private theorem visits_run_switch {ctx : Ctx} {a : Atom} {cs : List Nat} {arms : ExpList} {dflt : Exp}
+    (okArms : ArmsRun ctx arms) (okDflt : VisitsRun ctx dflt) :
+    VisitsRun ctx (.switch a cs arms dflt) := by
+  intro scope st ty run typed x member
+  obtain ⟨_, _, dfltT, -, -, -, typedArms, typedDflt, -⟩ := Lower.Sim.typed_switch typed
+  simp only [visits, List.mem_cons] at member
+  rcases member with rfl | member; · exact ⟨scope, ty, run, typed⟩
+  split at member <;> try simp at member
+  rename_i n gotN
+  split at member
+  · rename_i k first
+    cases found : Lower.Sim.armAt arms k with
+    | none => simp [visitArm_none found] at member
+    | some arm =>
+      rw [visitArm_of_armAt found] at member
+      have at_ := Lower.Sim.armAt_some found
+      obtain ⟨tk, typedArm, -⟩ := Lower.Sim.casesTy_at typedArms found
+      exact okArms.at found scope st.tick tk
+        (run.tickSub (fun x m => by simp [visits, gotN, first, at_.visit, m])
+          (fun x m => by simp [Lower.callSites, at_.calls x m]))
+        typedArm x member
+  · rename_i none
+    exact okDflt scope st.tick dfltT
+      (run.tickSub (fun x m => by simp [visits, gotN, none, m])
+        (fun x m => by simp [Lower.callSites, m]))
+      typedDflt x member
+
 mutual
 public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
   | .letIn _ bound body => fun scope st t run typed x member => by
@@ -319,11 +368,10 @@ public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
   | .assign _ rhs => fun scope st ty run typed x member => by
     obtain ⟨-, -, tyR, -, -, typedR, -⟩ := Lower.Sim.typed_assign typed
     simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, ty, run, typed⟩
-    · exact visits_run ctx rhs scope st.tick tyR
-        (run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m]))
-        typedR x member
+    rcases member with rfl | member; · exact ⟨scope, ty, run, typed⟩
+    exact visits_run ctx rhs scope st.tick tyR
+      (run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m]))
+      typedR x member
   | .seq first second => fun scope st ty run typed x member => by
     obtain ⟨⟨tf, typedF⟩, same⟩ := Borrow.NoAlias.typeOf_seq typed
     have runF : TypeSound.Run ctx scope first st.tick :=
@@ -349,8 +397,7 @@ public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
     obtain ⟨tt, typedT, typed'⟩ := bind_eq_ok typed'
     obtain ⟨te, typedE, -⟩ := bind_eq_ok typed'
     simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, ty, run, typed⟩
+    rcases member with rfl | member; · exact ⟨scope, ty, run, typed⟩
     split at member
     · rename_i chosen
       exact visits_run ctx thenBranch scope st.tick tt
@@ -363,8 +410,7 @@ public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
     · simp at member
   | .matchEnum _ arms => fun scope st ty run typed x member => by
     simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, ty, run, typed⟩
+    rcases member with rfl | member; · exact ⟨scope, ty, run, typed⟩
     rw [run.width] at member
     split at member <;> try simp at member
     rename_i path resolved
@@ -374,37 +420,13 @@ public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
     | none => simp [visitArm_none found] at member
     | some arm =>
       rw [visitArm_of_armAt found] at member
-      obtain ⟨pty, tk, runArm, typedArm, -⟩ :=
+      obtain ⟨_, tk, runArm, typedArm, -⟩ :=
         TypeSound.matchEnum_arm_run run typed resolved got found
       exact (arms_run ctx arms).at found _ _ tk runArm typedArm x member
-  | .switch _ _ arms dflt => fun scope st ty run typed x member => by
-    obtain ⟨s, armsT, dfltT, -, -, -, typedArms, typedDflt, -⟩ := Lower.Sim.typed_switch typed
-    simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, ty, run, typed⟩
-    split at member <;> try simp at member
-    rename_i n gotN
-    split at member
-    · rename_i k first
-      cases found : Lower.Sim.armAt arms k with
-      | none => simp [visitArm_none found] at member
-      | some arm =>
-        rw [visitArm_of_armAt found] at member
-        have at_ := Lower.Sim.armAt_some found
-        obtain ⟨tk, typedArm, -⟩ := Lower.Sim.casesTy_at typedArms found
-        exact (arms_run ctx arms).at found scope st.tick tk
-          (run.tickSub (fun x member => by simp [visits, gotN, first, at_.visit, member])
-            (fun x member => by simp [Lower.callSites, at_.calls x member]))
-          typedArm x member
-    · rename_i none
-      exact visits_run ctx dflt scope st.tick dfltT
-        (run.tickSub (fun x member => by simp [visits, gotN, none, member])
-          (fun x member => by simp [Lower.callSites, member]))
-        typedDflt x member
+  | .switch _ _ arms dflt => visits_run_switch (arms_run ctx arms) (visits_run ctx dflt)
   | .loop _ _ _ _ body => fun scope st ty run typed x member => by
     simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, _, run, typed⟩
+    rcases member with rfl | member; · exact ⟨scope, _, run, typed⟩
     rw [run.width] at member
     split at member <;> try simp at member
     rename_i l h gotL gotH
@@ -417,8 +439,7 @@ public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ =>
     fun scope st ty run typed x member => by
-      simp only [visits, List.mem_singleton] at member; subst member
-      exact ⟨scope, ty, run, typed⟩
+      simp only [visits, List.mem_singleton] at member; subst member; exact ⟨scope, ty, run, typed⟩
 
 public theorem arms_run (ctx : Ctx) : (arms : ExpList) → ArmsRun ctx arms
   | .nil => trivial
@@ -460,29 +481,54 @@ private theorem LockMode.mono_at {scope : Scope} {cells : List Cell} {mode : Opt
     have hex : exit = false := by simpa [Out.at] using e
     simpa [Out.at, hex, LabelTree.raise_false] using hv hex v₁ v₂ h
 
-private theorem typed_seq_snd {ctx : Ctx} {a b : Exp} {st st' : State} {v : Val}
-    (h : ∀ x ∈ visits ctx (.seq a b) st, Typed ctx x)
-    (ev : a.eval ctx st.tick = some ⟨.normal v, st'⟩) : ∀ x ∈ visits ctx b st', Typed ctx x :=
-  fun x m => by
-  apply h x; dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+/-- Per-run typing and `VisitRun` witnesses over a list of visits. -/
+private structure VisitsOk (ctx : Ctx) (mode : Option (List Bool)) (vs : List Visit) : Prop where
+  /-- every visit is typed -/
+  typed : ∀ x ∈ vs, Typed ctx x
+  /-- under fixed-length mode, every visit has a `VisitRun` witness -/
+  run : mode.isSome = true → ∀ x ∈ vs, VisitRun ctx x
 
-private theorem run_seq_snd {ctx : Ctx} {a b : Exp} {st st' : State} {v : Val}
-    (h : ∀ x ∈ visits ctx (.seq a b) st, VisitRun ctx x)
-    (ev : a.eval ctx st.tick = some ⟨.normal v, st'⟩) : ∀ x ∈ visits ctx b st', VisitRun ctx x :=
-  fun x m => by
-  apply h x; dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+private theorem VisitsOk.mono {ctx : Ctx} {mode : Option (List Bool)} {vs₁ vs₂ : List Visit}
+    (ok : VisitsOk ctx mode vs₂) (sub : ∀ x ∈ vs₁, x ∈ vs₂) : VisitsOk ctx mode vs₁ :=
+  ⟨fun x m => ok.typed x (sub x m), fun hm x m => ok.run hm x (sub x m)⟩
 
-private theorem typed_letIn_body {ctx : Ctx} {ty : Ty} {bound body : Exp} {st st' : State} {v : Val}
-    (h : ∀ x ∈ visits ctx (.letIn ty bound body) st, Typed ctx x)
-    (ev : bound.eval ctx st.tick = some ⟨.normal v, st'⟩) :
-    ∀ x ∈ visits ctx body (st'.push v), Typed ctx x := fun x m => by
-  apply h x; dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+private theorem VisitsOk.push {ctx : Ctx} {mode : Option (List Bool)} {b : Bool}
+    {vs : List Visit} (ok : VisitsOk ctx mode vs) : VisitsOk ctx (pushMode mode b) vs :=
+  ⟨ok.typed, fun hm => ok.run (isSome_of_pushMode hm)⟩
 
-private theorem run_letIn_body {ctx : Ctx} {ty : Ty} {bound body : Exp} {st st' : State} {v : Val}
-    (h : ∀ x ∈ visits ctx (.letIn ty bound body) st, VisitRun ctx x)
-    (ev : bound.eval ctx st.tick = some ⟨.normal v, st'⟩) :
-    ∀ x ∈ visits ctx body (st'.push v), VisitRun ctx x := fun x m => by
-  apply h x; dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+private theorem VisitsOk.root {ctx : Ctx} {mode : Option (List Bool)} {e : Exp} {st : State}
+    (ok : VisitsOk ctx mode (visits ctx e st)) :
+    Typed ctx ⟨e, st⟩ ∧ (mode.isSome = true → VisitRun ctx ⟨e, st⟩) :=
+  ⟨ok.typed _ (by cases e <;> exact .head _), fun hm => ok.run hm _ (by cases e <;> exact .head _)⟩
+
+private theorem VisitsOk.agg {ctx : Ctx} {mode : Option (List Bool)} {e : Exp} {st : State}
+    {r : Outcome} (ok : VisitsOk ctx mode (visits ctx e st)) (ev : e.eval ctx st = some r) :
+    mode.isSome = true → AggLenKept st r.state :=
+  fun hm => typed_agg_len_eq (ok.root.2 hm) ev
+
+private theorem VisitsOk.seqSnd {ctx : Ctx} {mode : Option (List Bool)} {a b : Exp} {st : State}
+    {x : Outcome} {v : Val} (ok : VisitsOk ctx mode (visits ctx (.seq a b) st))
+    (ev : a.eval ctx st.tick = some x) (sx : x.signal = .normal v) :
+    VisitsOk ctx mode (visits ctx b x.state) :=
+  ok.mono fun _ m => by
+    cases x; simp only at sx; subst sx
+    dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+
+private theorem VisitsOk.letBody {ctx : Ctx} {mode : Option (List Bool)} {ty : Ty}
+    {bound body : Exp} {st : State} {x : Outcome} {v : Val}
+    (ok : VisitsOk ctx mode (visits ctx (.letIn ty bound body) st))
+    (ev : bound.eval ctx st.tick = some x) (sx : x.signal = .normal v) :
+    VisitsOk ctx mode (visits ctx body (x.state.push v)) :=
+  ok.mono fun _ m => by
+    cases x; simp only at sx; subst sx
+    dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
+
+/-- Call-site noninterference witnesses for a list of call sites. -/
+private abbrev CallsOk (scope : Scope) (env : Oracle → Env) (width : Width)
+    (sites : List (String × Sig)) : Prop :=
+  ∀ sym sig, (sym, sig) ∈ sites →
+    ∀ own inst, scope.labels (.fn sym) = some own →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width
 
 public theorem Rel.push_free {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {tree : LabelTree} {v₁ v₂ : Val} (rel : Rel labels cells st₁ st₂)
@@ -500,28 +546,23 @@ private theorem LockMode.pop {scope : Scope} {cells : List Cell} {mode : Option 
 private theorem RelMode.keep₁ {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ st : State}
     (rel : RelMode labels cells mode st₁ st₂) (k : Keeps cells st₁ st) (h : Holds cells st)
-    (agg : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length) :
+    (agg : mode.isSome = true → AggLenKept st₁ st) :
     RelMode labels cells mode st st₂ :=
-  RelMode.keeps rel k (Keeps.refl _ _) h (RelMode.rel rel).holds₂ agg (fun _ _ _ h => ⟨_, h, rfl⟩)
+  RelMode.keeps rel k (Keeps.refl _ _) h (RelMode.rel rel).holds₂ agg (fun _ => .refl _)
 
 private theorem RelMode.keep₂ {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ st : State}
     (rel : RelMode labels cells mode st₁ st₂) (k : Keeps cells st₂ st) (h : Holds cells st)
-    (agg : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      st.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length) :
+    (agg : mode.isSome = true → AggLenKept st₂ st) :
     RelMode labels cells mode st₁ st :=
-  RelMode.keeps rel (Keeps.refl _ _) k (RelMode.rel rel).holds₁ h (fun _ _ _ h => ⟨_, h, rfl⟩) agg
+  RelMode.keeps rel (Keeps.refl _ _) k (RelMode.rel rel).holds₁ h (fun _ => .refl _) agg
 
 /-- A run under a secret program counter whose outcome allows no early exit finishes normally. -/
 private theorem Ran.normal {cells : List Cell} {out : Out} {st : State} {r : Outcome}
     (ran : Ran cells true out st r) (exit : out.exit = false) : ∃ v, r.signal = .normal v := by
   cases h : r.signal with
   | normal v => exact ⟨v, rfl⟩
-  | _ =>
-    have := ran.exit rfl (by simp [h, Signal.early]); simp_all
+  | _ => have := ran.exit rfl (by simp [h, Signal.early]); simp_all
 
 /-- **Two confined runs lock**: two runs from related stores, each confined under a secret
 program counter, end in related stores, and both finish normally when the outcome allows no early
@@ -529,12 +570,8 @@ exit. -/
 private theorem lock_secret {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
     {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (rel : RelMode scope.labels cells mode st₁ st₂)
     (ran₁ : Ran cells true out st₁ r₁) (ran₂ : Ran cells true out st₂ r₂)
-    (agg₁ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      r₁.state.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
-    (agg₂ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      r₂.state.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
+    (agg₁ : mode.isSome = true → AggLenKept st₁ r₁.state)
+    (agg₂ : mode.isSome = true → AggLenKept st₂ r₂.state)
     (value :
       out.exit = false → ∀ v₁ v₂,
         r₁.signal = .normal v₁ → r₂.signal = .normal v₂ → ValAgree out.tree v₁ v₂) :
@@ -542,8 +579,7 @@ private theorem lock_secret {scope : Scope} {cells : List Cell} {mode : Option (
   refine ⟨RelMode.keeps rel (ran₁.keeps rfl) (ran₂.keeps rfl) ran₁.holds ran₂.holds agg₁ agg₂, fun e => ?_⟩
   obtain ⟨v₁, h₁⟩ := ran₁.normal e
   obtain ⟨v₂, h₂⟩ := ran₂.normal e
-  rw [h₁, h₂]
-  exact value e v₁ v₂ h₁ h₂
+  rw [h₁, h₂]; exact value e v₁ v₂ h₁ h₂
 
 /-! ## Places -/
 
@@ -736,15 +772,9 @@ private def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ 
   ∀ (cells : List Cell) (mode : Option (List Bool)) (out : Out) (st₁ st₂ : State) (r₁ r₂ : Outcome),
     checkMode scope cells mode false e = .ok out →
       RelMode scope.labels cells mode st₁ st₂ →
-      (∀ x ∈ visits ⟨width, env o₁, o₁⟩ e st₁, Typed ⟨width, env o₁, o₁⟩ x) →
-      (∀ x ∈ visits ⟨width, env o₂, o₂⟩ e st₂, Typed ⟨width, env o₂, o₂⟩ x) →
-      (mode.isSome = true → ∀ x ∈ visits ⟨width, env o₁, o₁⟩ e st₁, VisitRun ⟨width, env o₁, o₁⟩ x) →
-      (mode.isSome = true → ∀ x ∈ visits ⟨width, env o₂, o₂⟩ e st₂, VisitRun ⟨width, env o₂, o₂⟩ x) →
-      (∀ sym sig,
-        (sym, sig) ∈ Lower.callSites e →
-          ∀ own inst,
-            scope.labels (.fn sym) = some own →
-              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width) →
+      VisitsOk ⟨width, env o₁, o₁⟩ mode (visits ⟨width, env o₁, o₁⟩ e st₁) →
+      VisitsOk ⟨width, env o₂, o₂⟩ mode (visits ⟨width, env o₂, o₂⟩ e st₂) →
+      CallsOk scope env width (Lower.callSites e) →
       e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁ →
       e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂ → LockMode scope cells mode out r₁ r₂
 
@@ -756,29 +786,20 @@ private def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o
     (r₁ r₂ : Outcome),
     checkArmsMode scope cells mode false arms = .ok out →
       RelMode scope.labels cells mode st₁ st₂ →
-      (∀ x ∈ visitArm ⟨width, env o₁, o₁⟩ arms k st₁, Typed ⟨width, env o₁, o₁⟩ x) →
-      (∀ x ∈ visitArm ⟨width, env o₂, o₂⟩ arms k st₂, Typed ⟨width, env o₂, o₂⟩ x) →
-      (mode.isSome = true → ∀ x ∈ visitArm ⟨width, env o₁, o₁⟩ arms k st₁, VisitRun ⟨width, env o₁, o₁⟩ x) →
-      (mode.isSome = true → ∀ x ∈ visitArm ⟨width, env o₂, o₂⟩ arms k st₂, VisitRun ⟨width, env o₂, o₂⟩ x) →
-      (∀ sym sig,
-        (sym, sig) ∈ Lower.callSites.armSites arms →
-          ∀ own inst,
-            scope.labels (.fn sym) = some own →
-              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width) →
+      VisitsOk ⟨width, env o₁, o₁⟩ mode (visitArm ⟨width, env o₁, o₁⟩ arms k st₁) →
+      VisitsOk ⟨width, env o₂, o₂⟩ mode (visitArm ⟨width, env o₂, o₂⟩ arms k st₂) →
+      CallsOk scope env width (Lower.callSites.armSites arms) →
       arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁ →
       arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂ → LockMode scope cells mode out r₁ r₂
 
 variable {scope : Scope} {env : Oracle → Env} {width : Width} {o₁ o₂ : Oracle}
 
 private theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
-  obtain ⟨l, hl, h⟩ :=
-    bind_eq_ok
-      (by
-        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   cases h
-  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
-  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨_, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
   exact lock_value rel (rel.rel.atom_agree hl hv₁ hv₂)
 
 private theorem arith_lock (e : Exp)
@@ -786,51 +807,40 @@ private theorem arith_lock (e : Exp)
       (∃ op ty a b, e = .bin op ty a b) ∨
         (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
     LockOk scope env width o₁ o₂ e := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   rcases arith with ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, rfl⟩ <;>
     simp only [Exp.eval] at ev₁ ev₂
   case inl | inr.inl =>
-    have h' : (do
-        let la ← atomLabel cells a
-        let lb ← atomLabel cells b
-        pure (Out.at false (LabelTree.leaf (la.isSecret || lb.isSecret)) false)) = .ok out := by
+    have h' : checkBinOp cells false a b = .ok out := by
       cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h
-    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'
-    obtain ⟨lb, hb, h'⟩ := bind_eq_ok h'
-    cases h'
+    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'; obtain ⟨lb, hb, h'⟩ := bind_eq_ok h'; cases h'
     split at ev₁ <;> try cases ev₁
     split at ev₂ <;> try cases ev₂
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ev₁
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ev₂
-    refine lock_value rel (fun e => ?_)
+    refine lock_value rel fun e => ?_
     obtain ⟨h1, h2⟩ := Bool.or_eq_false_iff.mp e
     simp_all [rel.rel.atom_scalar ha h1, rel.rel.atom_scalar hb h2]
   case inr.inr =>
-    have h' : (do
-        let la ← atomLabel cells a
-        pure (Out.at false (LabelTree.leaf la.isSecret) false)) = .ok out := by
+    have h' : checkUnOp cells false a = .ok out := by
       cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h
-    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'
-    cases h'
+    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'; cases h'
     split at ev₁ <;> try cases ev₁
     split at ev₂ <;> try cases ev₂
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ev₁
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ev₂
-    refine lock_value rel (fun e => ?_); simp_all [rel.rel.atom_scalar ha e]
+    exact lock_value rel fun e => by simp_all [rel.rel.atom_scalar ha e]
 
 private theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
-  obtain ⟨l, hl, h⟩ :=
-    bind_eq_ok
-      (by
-        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   cases h
   dsimp only [Exp.eval] at ev₁ ev₂
   split at ev₁ <;> try cases ev₁
   rename_i path₁ hp₁; split at ev₂ <;> try cases ev₂
   rename_i path₂ hp₂
-  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
-  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨_, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
   refine lock_value rel ?_
   cases hi : l.index with
   | true => exact ValAgree.of_allSecret (LabelTree.allSecret_raise _ rfl)
@@ -839,22 +849,18 @@ private theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read 
     | true => exact ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ nas)
     | false =>
       rw [LabelTree.raise_false]
-      rw [rel.rel.resolve_eq hl nas hi, hp₂, Option.some.injEq] at hp₁
-      subst hp₁
+      rw [rel.rel.resolve_eq hl nas hi, hp₂, Option.some.injEq] at hp₁; subst hp₁
       exact Rel.get_agree rel.rel (rel.rel.holds₂.resolve hl hp₂) hv₁ hv₂
 
-private theorem len_ref_var_lock {scope : Scope} {env : Oracle → Env} {width : Width}
-    {o₁ o₂ : Oracle} {cells : List Cell} {mode : Option (List Bool)} {st₁ st₂ : State}
-    {r₁ r₂ : Outcome} {p : Place} {b : Bool}
-    (rel : RelMode scope.labels cells mode st₁ st₂)
+private theorem len_ref_var_lock {cells : List Cell} {mode : Option (List Bool)} {st₁ st₂ : State}
+    {r₁ r₂ : Outcome} {p : Place} {b : Bool} (rel : RelMode scope.labels cells mode st₁ st₂)
     (refVar : isRefVar cells p = true)
     (ev₁ : Exp.eval ⟨width, env o₁, o₁⟩ (.len p) st₁ = some r₁)
     (ev₂ : Exp.eval ⟨width, env o₂, o₂⟩ (.len p) st₂ = some r₂) :
     LockMode scope cells mode (Out.at false (.leaf b) false) r₁ r₂ := by
   cases p with
   | var idx =>
-    dsimp only [Exp.eval] at ev₁ ev₂
-    simp only [isRefVar] at refVar
+    dsimp only [Exp.eval] at ev₁ ev₂; simp only [isRefVar] at refVar
     rcases hc : cells[idx]? with _ | c <;> rw [hc] at refVar; · cases refVar
     have lt := (List.getElem?_eq_some_iff.mp hc).1
     have lt₁ : idx < st₁.cells.length := rel.rel.holds₁.length ▸ lt
@@ -865,11 +871,10 @@ private theorem len_ref_var_lock {scope : Scope} {env : Oracle → Env} {width :
     obtain ⟨_, _, ht₁, -⟩ := (rel.rel.holds₁.cell idx c w₁ hc hw₁).2 refVar
     obtain ⟨_, _, ht₂, -⟩ := (rel.rel.holds₂.cell idx c w₂ hc hw₂).2 refVar
     cases w₁ with
-    | slice a₁ s₁ n₁ =>
+    | slice _ _ _ =>
       cases w₂ with
-      | slice a₂ s₂ n₂ =>
-        simp only [Option.some.injEq] at ev₁ ev₂
-        subst ev₁ ev₂
+      | slice _ _ _ =>
+        simp only [Option.some.injEq] at ev₁ ev₂; subst ev₁ ev₂
         rw [rel.rel.sliceLen idx _ _ _ _ _ _ hw₁ hw₂]
         exact lock_value rel (fun _ => rfl)
       | ref _ => cases ev₂
@@ -878,11 +883,9 @@ private theorem len_ref_var_lock {scope : Scope} {env : Oracle → Env} {width :
     | _ => cases ht₁
   | _ => simp [isRefVar] at refVar
 
-private theorem len_view_lock {scope : Scope} {env : Oracle → Env} {width : Width}
-    {o₁ o₂ : Oracle} {cells : List Cell} {mode : Option (List Bool)} {st₁ st₂ : State}
+private theorem len_view_lock {cells : List Cell} {mode : Option (List Bool)} {st₁ st₂ : State}
     {r₁ r₂ : Outcome} {p : Place} {l : PlaceLabel} {secret : Bool}
-    (rel : RelMode scope.labels cells mode st₁ st₂)
-    (hl : viewPlace cells p = .ok l)
+    (rel : RelMode scope.labels cells mode st₁ st₂) (hl : viewPlace cells p = .ok l)
     (ev₁ : Exp.eval ⟨width, env o₁, o₁⟩ (.len p) st₁ = some r₁)
     (ev₂ : Exp.eval ⟨width, env o₂, o₂⟩ (.len p) st₂ = some r₂)
     (hsec : secret = false → (l.tree.isSecret || l.index) = false) :
@@ -893,8 +896,7 @@ private theorem len_view_lock {scope : Scope} {env : Oracle → Env} {width : Wi
   rename_i path₂ hp₂
   by_cases e : (l.tree.isSecret || l.index) = false
   · have ⟨e1, e2⟩ := Bool.or_eq_false_iff.mp e
-    have nas : l.tree.allSecret = false := LabelTree.not_allSecret_of_not_isSecret e1
-    have view := rel.rel.view_eq (width := width) hl nas e2
+    have view := rel.rel.view_eq (width := width) hl (LabelTree.not_allSecret_of_not_isSecret e1) e2
     have same := view.2 e1 _ hp₁
     rw [view.1, hp₂, Option.some.injEq] at hp₁; subst hp₁; rw [same] at ev₁
     split at ev₂ <;> simp only [*, reduceCtorEq, Option.some.injEq] at ev₁ ev₂ <;>
@@ -903,9 +905,8 @@ private theorem len_view_lock {scope : Scope} {env : Oracle → Env} {width : Wi
     all_goals repeat' split at ev₂ <;> try cases ev₂
     all_goals exact lock_value rel (fun e' => absurd (hsec e') e)
 
-private theorem len_agg_lock {scope : Scope} {cells : List Cell}
-    {lens : List Bool} {st₁ st₂ : State} {r₁ r₂ : Outcome} {b : Bool}
-    {idx : Nat} {c : Cell} {w₁ w₂ : Val}
+private theorem len_agg_lock {cells : List Cell} {lens : List Bool} {st₁ st₂ : State}
+    {r₁ r₂ : Outcome} {b : Bool} {idx : Nat} {c : Cell} {w₁ w₂ : Val}
     (rel : RelLens scope.labels cells lens st₁ st₂)
     (hc : cells[idx]? = some c) (hlen : lens[idx]? = some true) (hnr : c.ref = false)
     (hw₁ : st₁.cells[idx]? = some w₁) (hw₂ : st₂.cells[idx]? = some w₂)
@@ -924,8 +925,7 @@ private theorem len_agg_lock {scope : Scope} {cells : List Cell}
   | agg es₁ =>
     cases w₂ with
     | agg es₂ =>
-      simp only [Option.some.injEq] at ev₁ ev₂
-      subst ev₁ ev₂
+      simp only [Option.some.injEq] at ev₁ ev₂; subst ev₁ ev₂
       rw [rel.arrLen idx c es₁ es₂ hc hlen hnr hw₁ hw₂]
       exact lock_value rel (fun _ => rfl)
     | slice _ _ _ => dsimp only [CellOk, Borrow.NoAlias.refFree, pointsBelow] at wf₂; cases wf₂
@@ -933,86 +933,75 @@ private theorem len_agg_lock {scope : Scope} {cells : List Cell}
   | slice _ _ _ => dsimp only [CellOk, Borrow.NoAlias.refFree, pointsBelow] at wf₁; cases wf₁
   | _ => cases ev₁
 
+private theorem len_fixed_lock {cells : List Cell} {lens : List Bool} {st₁ st₂ : State}
+    {r₁ r₂ : Outcome} {p : Place} {l : PlaceLabel} {b : Bool}
+    (rel : RelLens scope.labels cells lens st₁ st₂) (hl : viewPlace cells p = .ok l)
+    (refVar : isRefVar cells p ≠ true) (fixed : placeFixedLen cells lens p = true)
+    (ev₁ : Exp.eval ⟨width, env o₁, o₁⟩ (.len p) st₁ = some r₁)
+    (ev₂ : Exp.eval ⟨width, env o₂, o₂⟩ (.len p) st₂ = some r₂) :
+    LockMode scope cells (some lens) (Out.at false (.leaf b) false) r₁ r₂ := by
+  dsimp only [Exp.eval] at ev₁ ev₂
+  cases p with
+  | var idx =>
+    have hlen := getElem?_eq_some_true_of_getD (by simpa [placeFixedLen] using fixed)
+    rcases hc : cells[idx]? with _ | c; · simp [viewPlace, viewLabel, hc, refuse] at hl
+    have hnr : c.ref = false := by cases hr : c.ref <;> simp_all [isRefVar]
+    have lt := (List.getElem?_eq_some_iff.mp hc).1
+    have lt₁ : idx < st₁.cells.length := rel.rel.holds₁.length ▸ lt
+    have lt₂ : idx < st₂.cells.length := rel.rel.holds₂.length ▸ lt
+    simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
+    rcases hw₁ : st₁.cells[idx]? with _ | w₁ <;> rw [hw₁] at ev₁; · cases ev₁
+    rcases hw₂ : st₂.cells[idx]? with _ | w₂ <;> rw [hw₂] at ev₂; · cases ev₂
+    exact len_agg_lock rel hc hlen hnr hw₁ hw₂ ev₁ ev₂
+  | deref base =>
+    cases base with
+    | var idx =>
+      simp only [placeFixedLen] at fixed
+      rcases hc : cells[idx]? with _ | c <;> rw [hc] at fixed; · cases fixed
+      obtain ⟨hcr, hfl⟩ := Bool.and_eq_true _ _ |>.mp fixed
+      have hlen := getElem?_eq_some_true_of_getD hfl
+      have lt := (List.getElem?_eq_some_iff.mp hc).1
+      have lt₁ : idx < st₁.cells.length := rel.rel.holds₁.length ▸ lt
+      have lt₂ : idx < st₂.cells.length := rel.rel.holds₂.length ▸ lt
+      simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
+      rcases hw₁ : st₁.cells[idx]? with _ | w₁ <;> rw [hw₁] at ev₁; · cases ev₁
+      rcases hw₂ : st₂.cells[idx]? with _ | w₂ <;> rw [hw₂] at ev₂; · cases ev₂
+      cases w₁ with
+      | ref p₁ =>
+        cases w₂ with
+        | ref p₂ =>
+          have hp := rel.refLen idx c p₁ p₂ hc hlen hcr hw₁ hw₂; subst hp
+          obtain ⟨plt, psel, ptgt⟩ := rel.refTarget idx c p₁ hc hlen hcr (.inl hw₁)
+          obtain ⟨_, tc, hvt, -, tcell, tref, -⟩ := (rel.rel.holds₁.cell idx c _ hc hw₁).2 hcr
+          simp only [Val.target, Option.some.injEq] at hvt; subst hvt
+          dsimp only at ev₁ ev₂
+          rw [get_eq (rel.rel.holds₁.length ▸ plt), rel.rel.holds₁.length, psel] at ev₁
+          rw [get_eq (rel.rel.holds₂.length ▸ plt), rel.rel.holds₂.length, psel] at ev₂
+          dsimp only [Option.bind, Val.get] at ev₁ ev₂
+          rcases hg₁ : st₁.cells[cells.length - 1 - p₁.root]? with _ | g₁ <;> rw [hg₁] at ev₁; · cases ev₁
+          rcases hg₂ : st₂.cells[cells.length - 1 - p₁.root]? with _ | g₂ <;> rw [hg₂] at ev₂; · cases ev₂
+          exact len_agg_lock rel tcell ptgt tref hg₁ hg₂ ev₁ ev₂
+        | _ => cases ev₂
+      | _ => cases ev₁
+    | _ => simp [placeFixedLen] at fixed
+  | _ => simp [placeFixedLen] at fixed
+
 private theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   cases mode with
   | none =>
-    obtain ⟨b, hb, h⟩ := bind_eq_ok (by simp only [checkMode, check] at h; exact h)
-    cases h
-    obtain ⟨l, hl, hb⟩ := bind_eq_ok (by dsimp only [lenLabel] at hb; exact hb)
-    cases hb
+    obtain ⟨b, hb, h⟩ := bind_eq_ok (by simp only [checkMode, check] at h; exact h); cases h
+    obtain ⟨l, hl, hb⟩ := bind_eq_ok (by dsimp only [lenLabel] at hb; exact hb); cases hb
     by_cases refVar : isRefVar cells p = true
     · exact len_ref_var_lock rel refVar ev₁ ev₂
     · exact len_view_lock rel hl ev₁ ev₂ (fun e' => by simpa [refVar] using e')
   | some lens =>
-    obtain ⟨b, hb, h⟩ := bind_eq_ok (by simp only [checkMode, checkLens] at h; exact h)
-    cases h
-    obtain ⟨l, hl, hb⟩ := bind_eq_ok (by dsimp only [lenLabelLens] at hb; exact hb)
-    cases hb
+    obtain ⟨b, hb, h⟩ := bind_eq_ok (by simp only [checkMode, checkLens] at h; exact h); cases h
+    obtain ⟨l, hl, hb⟩ := bind_eq_ok (by dsimp only [lenLabelLens] at hb; exact hb); cases hb
     by_cases refVar : isRefVar cells p = true
     · exact len_ref_var_lock rel refVar ev₁ ev₂
     · by_cases fixed : placeFixedLen cells lens p = true
-      · dsimp only [Exp.eval] at ev₁ ev₂
-        cases p with
-        | var idx =>
-          have hlen : lens[idx]? = some true := by
-            simp only [placeFixedLen, List.getD_eq_getElem?_getD] at fixed
-            cases hg : lens[idx]? <;> simp_all
-          have lt : idx < cells.length := by
-            rcases hc : cells[idx]? with _ | c
-            · simp only [viewPlace, viewLabel, hc] at hl; cases hl
-            · exact (List.getElem?_eq_some_iff.mp hc).1
-          let c := cells[idx]
-          have hc : cells[idx]? = some c := List.getElem?_eq_some_iff.mpr ⟨lt, rfl⟩
-          have hnr : c.ref = false := by
-            cases hr : c.ref
-            · rfl
-            · simp [isRefVar, hc, hr] at refVar
-          have lt₁ : idx < st₁.cells.length := rel.rel.holds₁.length ▸ lt
-          have lt₂ : idx < st₂.cells.length := rel.rel.holds₂.length ▸ lt
-          simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
-          rcases hw₁ : st₁.cells[idx]? with _ | w₁ <;> rw [hw₁] at ev₁; · cases ev₁
-          rcases hw₂ : st₂.cells[idx]? with _ | w₂ <;> rw [hw₂] at ev₂; · cases ev₂
-          exact len_agg_lock rel hc hlen hnr hw₁ hw₂ ev₁ ev₂
-        | deref base =>
-          cases base with
-          | var idx =>
-            simp only [placeFixedLen] at fixed
-            rcases hc : cells[idx]? with _ | c <;> rw [hc] at fixed; · cases fixed
-            simp only [Bool.and_eq_true, List.getD_eq_getElem?_getD] at fixed
-            obtain ⟨hcr, hfl⟩ := fixed
-            have hlen : lens[idx]? = some true := by
-              cases hg : lens[idx]? <;> simp_all
-            have lt := (List.getElem?_eq_some_iff.mp hc).1
-            have lt₁ : idx < st₁.cells.length := rel.rel.holds₁.length ▸ lt
-            have lt₂ : idx < st₂.cells.length := rel.rel.holds₂.length ▸ lt
-            simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
-            rcases hw₁ : st₁.cells[idx]? with _ | w₁ <;> rw [hw₁] at ev₁; · cases ev₁
-            rcases hw₂ : st₂.cells[idx]? with _ | w₂ <;> rw [hw₂] at ev₂; · cases ev₂
-            cases w₁ with
-            | ref p₁ =>
-              cases w₂ with
-              | ref p₂ =>
-                have hp := rel.refLen idx c p₁ p₂ hc hlen hcr hw₁ hw₂
-                subst hp
-                obtain ⟨plt, psel, ptgt⟩ := rel.refTarget idx c p₁ hc hlen hcr (.inl hw₁)
-                obtain ⟨_, tc, hvt, -, tcell, tref, -⟩ := (rel.rel.holds₁.cell idx c _ hc hw₁).2 hcr
-                simp only [Val.target, Option.some.injEq] at hvt; subst hvt
-                have l₁ := rel.rel.holds₁.length
-                have l₂ := rel.rel.holds₂.length
-                dsimp only at ev₁ ev₂
-                rw [get_eq (by omega : p₁.root < st₁.cells.length), l₁, psel] at ev₁
-                rw [get_eq (by omega : p₁.root < st₂.cells.length), l₂, psel] at ev₂
-                dsimp only [Option.bind, Val.get] at ev₁ ev₂
-                rcases hg₁ : st₁.cells[cells.length - 1 - p₁.root]? with _ | g₁ <;>
-                  rw [hg₁] at ev₁; · cases ev₁
-                rcases hg₂ : st₂.cells[cells.length - 1 - p₁.root]? with _ | g₂ <;>
-                  rw [hg₂] at ev₂; · cases ev₂
-                exact len_agg_lock rel tcell ptgt tref hg₁ hg₂ ev₁ ev₂
-              | _ => cases ev₂
-            | _ => cases ev₁
-          | _ => simp [placeFixedLen] at fixed
-        | _ => simp [placeFixedLen] at fixed
+      · exact len_fixed_lock rel hl refVar fixed ev₁ ev₂
       · exact len_view_lock rel hl ev₁ ev₂ (fun e' => by simpa [refVar, fixed] using e')
 
 private theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
@@ -1033,11 +1022,8 @@ private theorem mapM_congr {α β : Type} {f g : α → Option β} :
       mapM_congr fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
 private theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
-  obtain ⟨ls, hls, h⟩ :=
-    bind_eq_ok
-      (by
-        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
+  obtain ⟨ls, hls, h⟩ := bind_eq_ok (by cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   cases h
   obtain ⟨vs₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨vs₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -1053,63 +1039,51 @@ private theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o�
       subst hts he₁ he₂; rfl
     | cons a as ih =>
       simp only [List.mapM_cons] at hts he₁ he₂
-      obtain ⟨t, ht, hts⟩ := bind_eq_ok hts
-      obtain ⟨ts', hts', hdone⟩ := bind_eq_ok hts; cases hdone
+      obtain ⟨t, ht, hts⟩ := bind_eq_ok hts; obtain ⟨ts', hts', hdone⟩ := bind_eq_ok hts; cases hdone
       rcases ha₁ : a.eval width st₁.cells with _ | e₁ <;> rw [ha₁] at he₁; · cases he₁
       rcases ha₂ : a.eval width st₂.cells with _ | e₂ <;> rw [ha₂] at he₂; · cases he₂
       simp only [Option.bind_eq_bind, Option.bind_some] at he₁ he₂
       rcases hes₁ : as.mapM (Atom.eval width st₁.cells) with _ | es₁' <;> rw [hes₁] at he₁; · cases he₁
       rcases hes₂ : as.mapM (Atom.eval width st₂.cells) with _ | es₂' <;> rw [hes₂] at he₂; · cases he₂
-      simp only [Option.bind_some, Option.pure_def, Option.some.injEq] at he₁ he₂
-      subst he₁ he₂
+      simp only [Option.bind_some, Option.pure_def, Option.some.injEq] at he₁ he₂; subst he₁ he₂
       exact ⟨rel.rel.atom_agree ht ha₁ ha₂, ih hts' hes₁ hes₂⟩
   cases ty with
-  | struct _ _ =>
-    refine lock_value rel (fun _ => ?_)
-    exact aux hls hv₁ hv₂
+  | struct _ _ => exact lock_value rel (fun _ => aux hls hv₁ hv₂)
   | _ =>
-    refine lock_value rel (fun e => ?_)
-    rw [mapM_congr (fun a ha => ?_), hv₂, Option.some.injEq] at hv₁
-    · rw [hv₁]
+    refine lock_value rel fun e => ?_
+    rw [mapM_congr fun a ha => ?_, hv₂, Option.some.injEq] at hv₁; · rw [hv₁]
     obtain ⟨l, hl, ha⟩ := mapM_mem hls a ha
     have : l.isSecret = false := by
       cases hsec : l.isSecret
       · rfl
-      · exfalso
-        have : ls.any LabelTree.isSecret = true := List.any_eq_true.mpr ⟨l, hl, hsec⟩
-        simp_all
+      · exfalso; have : ls.any LabelTree.isSecret = true := List.any_eq_true.mpr ⟨l, hl, hsec⟩; simp_all
     exact rel.rel.atom_eq ha this
 
 private theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) :
     LockOk scope env width o₁ o₂ (.ctor ty tag a) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
-  obtain ⟨l, hl, h⟩ :=
-    bind_eq_ok
-      (by
-        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   cases h
   obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨_, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
-  exact
-    lock_value rel fun e => by
-      rw [rel.rel.atom_eq hl e] at hv₁; simp_all
+  exact lock_value rel fun e => by rw [rel.rel.atom_eq hl e] at hv₁; simp_all
 
 /-- A reference made outside a `let` is refused. -/
 private theorem ref_lock (e : Exp)
     (ref :
       (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
     LockOk scope env width o₁ o₂ e := by
-  intro _ mode _ _ _ _ _ h _ _ _ _ _ _ _
+  intro _ mode _ _ _ _ _ h _ _ _ _ _ _
   rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
     cases mode <;> simp only [checkMode, check, checkLens] at h <;> cases h
 
 private theorem exit_lock (e : Exp) (leaves : e = .brk ∨ e = .cont) : LockOk scope env width o₁ o₂ e := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨-, rfl⟩ := checkMode_exit leaves h
   rcases leaves with rfl | rfl <;> cases ev₁ <;> cases ev₂ <;> exact ⟨rel.tick, fun _ => trivial⟩
 
 private theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ _ _ ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, le, rfl⟩ := checkMode_ret h
   obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨_, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -1144,12 +1118,8 @@ private theorem lock_keeps {cells : List Cell} {mode : Option (List Bool)} {out 
     {st₁ st₂ : State} {r₁ r₂ : Outcome} (rel : RelMode scope.labels cells mode st₁ st₂)
     (k₁ : Holds cells r₁.state ∧ Keeps cells st₁ r₁.state)
     (k₂ : Holds cells r₂.state ∧ Keeps cells st₂ r₂.state)
-    (agg₁ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      r₁.state.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
-    (agg₂ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      r₂.state.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
+    (agg₁ : mode.isSome = true → AggLenKept st₁ r₁.state)
+    (agg₂ : mode.isSome = true → AggLenKept st₂ r₂.state)
     (exit : out.exit = true) :
     LockMode scope cells mode out r₁ r₂ :=
   ⟨RelMode.keeps rel k₁.2 k₂.2 k₁.1 k₂.1 agg₁ agg₂, fun e => by simp_all⟩
@@ -1162,50 +1132,30 @@ private theorem lock_then {cells : List Cell} {mode : Option (List Bool)} {a out
     (first : LockMode scope cells mode a x₁ x₂) (exit : out.exit = false → a.exit = false)
     (both :
       ∀ v₁ v₂,
-        x₁.signal = .normal v₁ →
-          x₂.signal = .normal v₂ →
-          k₁ v₁ x₁.state = some r₁ → k₂ v₂ x₂.state = some r₂ →
-          LockMode scope cells mode out r₁ r₂)
+        x₁.signal = .normal v₁ → x₂.signal = .normal v₂ →
+        k₁ v₁ x₁.state = some r₁ → k₂ v₂ x₂.state = some r₂ →
+        LockMode scope cells mode out r₁ r₂)
     (one₁ :
-      a.exit = true →
-        ∀ v,
-          x₁.signal = .normal v →
-            k₁ v x₁.state = some r₁ →
-            Holds cells r₁.state ∧ Keeps cells x₁.state r₁.state ∧
-              (mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-                r₁.state.cells[idx]? = some (Val.agg es') →
-                ∃ es, x₁.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length))
+      a.exit = true → ∀ v, x₁.signal = .normal v → k₁ v x₁.state = some r₁ →
+        Holds cells r₁.state ∧ Keeps cells x₁.state r₁.state ∧
+          (mode.isSome = true → AggLenKept x₁.state r₁.state))
     (one₂ :
-      a.exit = true →
-        ∀ v,
-          x₂.signal = .normal v →
-            k₂ v x₂.state = some r₂ →
-            Holds cells r₂.state ∧ Keeps cells x₂.state r₂.state ∧
-              (mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-                r₂.state.cells[idx]? = some (Val.agg es') →
-                ∃ es, x₂.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length))
-    (ev₁ :
-      (∃ v, x₁.signal = .normal v ∧ k₁ v x₁.state = some r₁) ∨ (x₁.signal.early = true ∧ r₁ = x₁))
-    (ev₂ :
-      (∃ v, x₂.signal = .normal v ∧ k₂ v x₂.state = some r₂) ∨ (x₂.signal.early = true ∧ r₂ = x₂)) :
+      a.exit = true → ∀ v, x₂.signal = .normal v → k₂ v x₂.state = some r₂ →
+        Holds cells r₂.state ∧ Keeps cells x₂.state r₂.state ∧
+          (mode.isSome = true → AggLenKept x₂.state r₂.state))
+    (ev₁ : (∃ v, x₁.signal = .normal v ∧ k₁ v x₁.state = some r₁) ∨ (x₁.signal.early = true ∧ r₁ = x₁))
+    (ev₂ : (∃ v, x₂.signal = .normal v ∧ k₂ v x₂.state = some r₂) ∨ (x₂.signal.early = true ∧ r₂ = x₂)) :
     LockMode scope cells mode out r₁ r₂ := by
-  -- a part that ends early in one run only may leave early under a secret program counter
   have split : x₁.signal.early ≠ x₂.signal.early → a.exit = true := fun ne => by
     cases ae : a.exit
     · exact absurd (first.agree ae).early ne
     · rfl
   rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, rfl⟩ <;> rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, rfl⟩
   · exact both v₁ v₂ s₁ s₂ k₁ k₂
-  · have ae :=
-      split
-        (by
-          rw [s₁, e₂]; simp [Signal.early])
+  · have ae := split (by rw [s₁, e₂]; simp [Signal.early])
     obtain ⟨h₁, kp₁, agg₁⟩ := one₁ ae v₁ s₁ k₁
     exact ⟨RelMode.keep₁ first.rel kp₁ h₁ agg₁, fun e => by simp_all⟩
-  · have ae :=
-      split
-        (by
-          rw [s₂, e₁]; simp [Signal.early])
+  · have ae := split (by rw [s₂, e₁]; simp [Signal.early])
     obtain ⟨h₂, kp₂, agg₂⟩ := one₂ ae v₂ s₂ k₂
     exact ⟨RelMode.keep₂ first.rel kp₂ h₂ agg₂, fun e => by simp_all⟩
   · exact ⟨first.rel, fun e => (first.agree (exit e)).of_early e₁⟩
@@ -1214,61 +1164,30 @@ private theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : 
     (okFirst : LockOk scope env width o₁ o₂ first)
     (okSecond : LockOk scope env width o₁ o₂ second) :
     LockOk scope env width o₁ o₂ (.seq first second) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨a, b, ha, hb, rfl⟩ := checkMode_seq h
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
   have hfirst :=
-    okFirst _ mode _ _ _ _ _ ha rel.tick (fun x m => typed₁ x (.tail _ (List.mem_append_left _ m)))
-      (fun x m => typed₂ x (.tail _ (List.mem_append_left _ m)))
-      (fun hm x m => run₁ hm x (.tail _ (List.mem_append_left _ m)))
-      (fun hm x m => run₂ hm x (.tail _ (List.mem_append_left _ m)))
+    okFirst _ mode _ _ _ _ _ ha rel.tick
+      (vis₁.mono fun _ m => .tail _ (List.mem_append_left _ m))
+      (vis₂.mono fun _ m => .tail _ (List.mem_append_left _ m))
       (fun sym sig m => calls sym sig (List.mem_append_left _ m)) hx₁ hx₂
-  -- after a part that may leave early under a secret program counter, the rest is confined
-  have conf :
-    a.exit = true →
-      ∀ {o : Oracle} {x r : Outcome},
-        Holds cells x.state →
-          second.eval ⟨width, env o, o⟩ x.state = some r →
-          Holds cells r.state ∧ Keeps cells x.state r.state :=
-    fun ae _ _ _ h ev => by
-    have ran := runMode envOk (by simpa [ae] using hb) h ev
-    exact ⟨ran.holds, ran.keeps rfl⟩
-  refine
-    lock_then hfirst (fun e => (Bool.or_eq_false_iff.mp e).1) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
-      (fun ae v s k =>
-        let c := conf ae hfirst.rel.rel.holds₁ k
-        ⟨c.1, c.2, fun hm _ _ h2 => by
-          have h_ev : Exp.eval ⟨width, env o₁, o₁⟩ first st₁.tick = some ⟨.normal v, x₁.state⟩ := by
-            cases x₁; simp only at s; subst s; exact hx₁
-          exact typed_agg_len_eq (run_seq_snd (run₁ hm) h_ev _ (by cases second <;> exact .head _)) k h2⟩)
-      (fun ae v s k =>
-        let c := conf ae hfirst.rel.rel.holds₂ k
-        ⟨c.1, c.2, fun hm _ _ h2 => by
-          have h_ev : Exp.eval ⟨width, env o₂, o₂⟩ first st₂.tick = some ⟨.normal v, x₂.state⟩ := by
-            cases x₂; simp only at s; subst s; exact hx₂
-          exact typed_agg_len_eq (run_seq_snd (run₂ hm) h_ev _ (by cases second <;> exact .head _)) k h2⟩)
-      ev₁ ev₂
+  have conf : a.exit = true → ∀ {o : Oracle} {x r : Outcome},
+      Holds cells x.state → second.eval ⟨width, env o, o⟩ x.state = some r →
+      Holds cells r.state ∧ Keeps cells x.state r.state := fun ae _ _ _ h ev =>
+    let ran := runMode envOk (by simpa [ae] using hb) h ev; ⟨ran.holds, ran.keeps rfl⟩
+  refine lock_then hfirst (fun e => (Bool.or_eq_false_iff.mp e).1) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
+    (fun ae _ s k => let c := conf ae hfirst.rel.rel.holds₁ k; ⟨c.1, c.2, (vis₁.seqSnd hx₁ s).agg k⟩)
+    (fun ae _ s k => let c := conf ae hfirst.rel.rel.holds₂ k; ⟨c.1, c.2, (vis₂.seqSnd hx₂ s).agg k⟩)
+    ev₁ ev₂
   cases ae : a.exit
-  · exact
-      (okSecond _ mode _ _ _ _ _ (by simpa [ae] using hb) hfirst.rel
-            (typed_seq_snd typed₁ (by cases x₁; cases s₁; exact hx₁))
-            (typed_seq_snd typed₂ (by cases x₂; cases s₂; exact hx₂))
-            (fun hm => run_seq_snd (run₁ hm) (by cases x₁; cases s₁; exact hx₁))
-            (fun hm => run_seq_snd (run₂ hm) (by cases x₂; cases s₂; exact hx₂))
-            (fun sym sig m => calls sym sig (List.mem_append_right _ m)) k₁ k₂).mono_at
-        (fun e => (Bool.or_eq_false_iff.mp e).2) (fun _ _ _ h => h)
-  · exact
-      lock_keeps hfirst.rel (conf ae hfirst.rel.rel.holds₁ k₁) (conf ae hfirst.rel.rel.holds₂ k₂)
-        (fun hm _ _ h2 => by
-          have h_ev : Exp.eval ⟨width, env o₁, o₁⟩ first st₁.tick = some ⟨.normal v₁, x₁.state⟩ := by
-            cases x₁; simp only at s₁; subst s₁; exact hx₁
-          exact typed_agg_len_eq (run_seq_snd (run₁ hm) h_ev _ (by cases second <;> exact .head _)) k₁ h2)
-        (fun hm _ _ h2 => by
-          have h_ev : Exp.eval ⟨width, env o₂, o₂⟩ first st₂.tick = some ⟨.normal v₂, x₂.state⟩ := by
-            cases x₂; simp only at s₂; subst s₂; exact hx₂
-          exact typed_agg_len_eq (run_seq_snd (run₂ hm) h_ev _ (by cases second <;> exact .head _)) k₂ h2)
-        (by simp [Out.at])
+  · exact (okSecond _ mode _ _ _ _ _ (by simpa [ae] using hb) hfirst.rel
+      (vis₁.seqSnd hx₁ s₁) (vis₂.seqSnd hx₂ s₂)
+      (fun sym sig m => calls sym sig (List.mem_append_right _ m)) k₁ k₂).mono_at
+      (fun e => (Bool.or_eq_false_iff.mp e).2) (fun _ _ _ h => h)
+  · exact lock_keeps hfirst.rel (conf ae hfirst.rel.rel.holds₁ k₁) (conf ae hfirst.rel.rel.holds₂ k₂)
+      ((vis₁.seqSnd hx₁ s₁).agg k₁) ((vis₂.seqSnd hx₂ s₂).agg k₂) (by simp [Out.at])
 
 /-- What an assignment does once its right-hand side has finished with the value `v`: it writes
 `v` at the place `p`. -/
@@ -1277,83 +1196,36 @@ private abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : O
   | some path => (st.set path v).map fun st'' => Outcome.value .unit st''
   | none => none
 
-private theorem assign_agg_len {width : Width} {env : Oracle → Env}
-    {o' : Oracle} {p : Place} {rhs : Exp} {x r : Outcome} {v : Val} {st : State}
-    (typ : VisitRun ⟨width, env o', o'⟩ ⟨.assign p rhs, st⟩)
+private theorem assign_agg_len {o' : Oracle} {p : Place} {rhs : Exp} {x r : Outcome} {v : Val}
+    {st : State} (typ : VisitRun ⟨width, env o', o'⟩ ⟨.assign p rhs, st⟩)
     (hx : rhs.eval ⟨width, env o', o'⟩ st.tick = some x) (sx : x.signal = .normal v)
-    (kr : assignRest width p v x.state = some r) (idx : Nat) (es' : List Val)
-    (h2 : r.state.cells[idx]? = some (Val.agg es')) :
-    ∃ es, x.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
+    (kr : assignRest width p v x.state = some r) : AggLenKept x.state r.state := by
   have ev_full : (Exp.assign p rhs).eval ⟨width, env o', o'⟩ st = some r := by
-    cases x; simp only at sx; subst sx; unfold assignRest at kr
-    dsimp only [Exp.eval]; rw [hx]; dsimp only; exact kr
-  obtain ⟨es0, h0, hlen0⟩ := typed_agg_len_eq typ ev_full h2
+    cases x; simp only at sx; subst sx; dsimp only [Exp.eval]; rw [hx]; exact kr
   obtain ⟨scopeR, tyR, runR, htyR⟩ := typ
   have runRhs : TypeSound.Run ⟨width, env o', o'⟩ scopeR rhs st.tick :=
-    runR.tickSub (fun _ m => by simp [visits, m])
-      (fun _ m => by simpa [Lower.callSites] using m)
+    runR.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simpa [Lower.callSites] using m)
   rcases Lower.Sim.typed_assign htyR with ⟨_, _, _, _, _, htyRhs, _⟩
-  have postRhs := TypeSound.exp_ok _ rhs scopeR st.tick _ x runRhs htyRhs hx
-  have hlt0 : idx < x.state.cells.length := by
-    have := (List.getElem?_eq_some_iff.mp h2).1
-    unfold assignRest at kr; split at kr <;> try cases kr
-    obtain ⟨_, hs', rfl⟩ := Option.map_eq_some_iff.mp kr
-    unfold State.set at hs'; split at hs' <;> try cases hs'
-    split at hs' <;> cases hs'
-    have hlen_set : idx < (x.state.cells.set (x.state.cells.length - 1 - _) _).length := this
-    simpa [List.length_set] using hlen_set
-  let level := x.state.cells.length - 1 - idx
-  have hlen_x : x.state.cells.length = scopeR.tys.length := postRhs.1.length
-  have hlen_st : st.tick.cells.length = scopeR.tys.length := runRhs.ok.store.length
-  have hlevel : level < scopeR.tys.length := by omega
-  obtain ⟨tx, htx⟩ : ∃ tx, scopeR.tys[level]? = some tx := ⟨_, List.getElem?_eq_getElem hlevel⟩
-  obtain ⟨vx, hvx⟩ : ∃ vx, x.state.cells[idx]? = some vx := ⟨_, List.getElem?_eq_getElem hlt0⟩
-  have hcellx : x.state.cellAt level = some vx := by
-    simp only [State.cellAt, hlen_x, hlevel, ↓reduceIte]
-    rw [show scopeR.tys.length - 1 - level = idx by omega]; exact hvx
-  have hcell0 : st.tick.cellAt level = some (.agg es0) := by
-    simp only [State.cellAt, hlen_st, hlevel, ↓reduceIte]
-    rw [show scopeR.tys.length - 1 - level = idx by omega]; simpa [State.tick] using h0
-  obtain ⟨esx, rfl, hlenx⟩ := valOk_agg_len (postRhs.1.cells level tx vx htx hcellx)
-    (runRhs.ok.store.cells level tx (.agg es0) htx hcell0)
-  exact ⟨esx, hvx, by omega⟩
-
-private theorem assign_ref_set {cells : List Cell} {tree : LabelTree} {st st' : State} {path : Path}
-    {v : Val} (h : Holds cells st) (lies : LiesIn cells path tree) (hs : st.set path v = some st') :
-    ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true → st'.cells[idx]? = st.cells[idx]? := by
-  intro idx c hc hr
-  obtain ⟨tc, lt, label, tref, _⟩ := lies
-  unfold State.set at hs; split at hs <;> try cases hs
-  split at hs <;> cases hs
-  have hne : st.cells.length - 1 - path.root ≠ idx := by
-    intro eq; rw [h.length] at eq; subst eq; rw [label] at hc; cases hc; simp [tref] at hr
-  simp [List.getElem?_set_ne hne]
+  exact storeOk_aggLenKept
+    (TypeSound.exp_ok _ rhs scopeR st.tick _ x runRhs htyRhs hx).1
+    (TypeSound.exp_ok _ (.assign p rhs) scopeR st tyR r runR htyR ev_full).1
 
 private theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Exp}
     (okRhs : LockOk scope env width o₁ o₂ rhs) : LockOk scope env width o₁ o₂ (.assign p rhs) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨o, l, ho, hl, fits, rfl⟩ := checkMode_assign h
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
-  have first :=
-    okRhs _ mode _ _ _ _ _ ho rel.tick (fun x m => typed₁ x (.tail _ m))
-      (fun x m => typed₂ x (.tail _ m))
-      (fun hm x m => run₁ hm x (.tail _ m))
-      (fun hm x m => run₂ hm x (.tail _ m)) calls hx₁ hx₂
+  have first := okRhs _ mode _ _ _ _ _ ho rel.tick
+    (vis₁.mono fun _ m => .tail _ m) (vis₂.mono fun _ m => .tail _ m) calls hx₁ hx₂
   have free₁ := (runMode envOk ho rel.rel.holds₁.tick hx₁).free
   have free₂ := (runMode envOk ho rel.rel.holds₂.tick hx₂).free
-  -- each run writes into the cell of label `l.root` that the place resolves to
-  have write :
-    ∀ {x r : Outcome} {v : Val},
-      Holds cells x.state →
-        x.signal.free = true →
-        x.signal = .normal v →
-        assignRest width p v x.state = some r →
-        ∃ path,
-          p.resolve width x.state = some path ∧
-            x.state.set path v = some r.state ∧
-            r.signal = .normal .unit ∧
-            Holds cells r.state ∧ (l.tree.allSecret = true → Keeps cells x.state r.state) := by
+  have write : ∀ {x r : Outcome} {v : Val},
+      Holds cells x.state → x.signal.free = true → x.signal = .normal v →
+      assignRest width p v x.state = some r →
+      ∃ path, p.resolve width x.state = some path ∧ x.state.set path v = some r.state ∧
+        r.signal = .normal .unit ∧ Holds cells r.state ∧
+        (l.tree.allSecret = true → Keeps cells x.state r.state) := by
     intro x r v h free sig ev
     unfold assignRest at ev; split at ev <;> try cases ev
     rename_i path hp; obtain ⟨_, hs, rfl⟩ := Option.map_eq_some_iff.mp ev
@@ -1363,51 +1235,41 @@ private theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {
     LabelTree.allSecret_of_le
       (LabelTree.allSecret_raise_tree _ _ ((checkMode_bounded scope rhs _ mode _ _ ho).exitValue e))
       fits
-  refine
-    lock_then (k₁ := assignRest width p) (k₂ := assignRest width p) first
-      (fun e => by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
-      (fun ae _ s k =>
-        let ⟨_, _, _, _, h₁, kp₁⟩ := write first.rel.rel.holds₁ free₁ s k
-        ⟨h₁, kp₁ (secret ae), fun hm => assign_agg_len (run₁ hm _ (.head _)) hx₁ s k⟩)
-      (fun ae _ s k =>
-        let ⟨_, _, _, _, h₂, kp₂⟩ := write first.rel.rel.holds₂ free₂ s k
-        ⟨h₂, kp₂ (secret ae), fun hm => assign_agg_len (run₂ hm _ (.head _)) hx₂ s k⟩)
-      ev₁ ev₂
+  refine lock_then (k₁ := assignRest width p) (k₂ := assignRest width p) first
+    (fun e => by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
+    (fun ae _ s k => let ⟨_, _, _, _, h₁, kp₁⟩ := write first.rel.rel.holds₁ free₁ s k
+      ⟨h₁, kp₁ (secret ae), fun hm => assign_agg_len (vis₁.root.2 hm) hx₁ s k⟩)
+    (fun ae _ s k => let ⟨_, _, _, _, h₂, kp₂⟩ := write first.rel.rel.holds₂ free₂ s k
+      ⟨h₂, kp₂ (secret ae), fun hm => assign_agg_len (vis₂.root.2 hm) hx₂ s k⟩)
+    ev₁ ev₂
   obtain ⟨path₁, hp₁, set₁, sig₁, h₁, keep₁⟩ := write first.rel.rel.holds₁ free₁ s₁ k₁
   obtain ⟨path₂, hp₂, set₂, sig₂, h₂, keep₂⟩ := write first.rel.rel.holds₂ free₂ s₂ k₂
-  refine
-    ⟨?_, fun _ => by
-      rw [sig₁, sig₂]; exact fun _ => rfl⟩
+  refine ⟨?_, fun _ => by rw [sig₁, sig₂]; exact fun _ => rfl⟩
   cases nas : l.tree.allSecret
   · have hidx : l.index = false := by
       cases hi : l.index
       · rfl
-      · exfalso
-        have := LabelTree.allSecret_of_le (LabelTree.allSecret_raise _ hi) fits
-        rw [this] at nas; cases nas
-    have hle : o.tree.le l.tree = true := by
-      simpa [hidx, LabelTree.raise_false] using fits
+      · exfalso; have := LabelTree.allSecret_of_le (LabelTree.allSecret_raise _ hi) fits; simp_all
+    have hle : o.tree.le l.tree = true := by simpa [hidx, LabelTree.raise_false] using fits
     have ox : o.exit = false := by
       cases hx : o.exit
       · rfl
       · exact absurd (LabelTree.allSecret_of_le ((checkMode_bounded scope rhs _ mode _ _ ho).exitValue hx) hle)
           (by simp [nas])
     have agreeV : ValAgree l.tree v₁ v₂ := by
-      have := first.agree ox; rw [s₁, s₂] at this
-      exact ValAgree.mono hle this
-    have hpath : path₁ = path₂ :=
-      Eq.symm (by simpa [first.rel.rel.resolve_eq hl nas hidx, hp₂] using hp₁)
+      have := first.agree ox; rw [s₁, s₂] at this; exact ValAgree.mono hle this
+    have hpath : path₁ = path₂ := Eq.symm (by simpa [first.rel.rel.resolve_eq hl nas hidx, hp₂] using hp₁)
     subst hpath
-    have lies₂ := first.rel.rel.holds₂.resolve hl hp₂
     have lies₁ := first.rel.rel.holds₁.resolve hl hp₁
+    have lies₂ := first.rel.rel.holds₂.resolve hl hp₂
     exact RelMode.of_rel first.rel (first.rel.rel.set_agree lies₂ agreeV h₁ h₂ set₁ set₂)
-      (assign_ref_set first.rel.rel.holds₁ lies₁ set₁)
-      (assign_ref_set first.rel.rel.holds₂ lies₂ set₂)
-      (fun hm => assign_agg_len (run₁ hm _ (.head _)) hx₁ s₁ k₁)
-      (fun hm => assign_agg_len (run₂ hm _ (.head _)) hx₂ s₂ k₂)
+      (RefsKept.of_set first.rel.rel.holds₁ lies₁ set₁)
+      (RefsKept.of_set first.rel.rel.holds₂ lies₂ set₂)
+      (fun hm => assign_agg_len (vis₁.root.2 hm) hx₁ s₁ k₁)
+      (fun hm => assign_agg_len (vis₂.root.2 hm) hx₂ s₂ k₂)
   · exact RelMode.keeps first.rel (keep₁ nas) (keep₂ nas) h₁ h₂
-      (fun hm => assign_agg_len (run₁ hm _ (.head _)) hx₁ s₁ k₁)
-      (fun hm => assign_agg_len (run₂ hm _ (.head _)) hx₂ s₂ k₂)
+      (fun hm => assign_agg_len (vis₁.root.2 hm) hx₁ s₁ k₁)
+      (fun hm => assign_agg_len (vis₂.root.2 hm) hx₂ s₂ k₂)
 
 /-- The signal of a slice from what it reads: the path of its place, its bounds, and the value at
 the path. This is data. -/
@@ -1473,6 +1335,10 @@ private theorem refBound_var_cell {cells : List Cell} {idx : Nat} {cell : Cell}
   dsimp only [refBound] at h; split at h <;> try cases h
   split at h <;> cases h; exact ⟨‹_›, ‹_›⟩
 
+private theorem eval_read_var {ctx : Ctx} {st : State} {idx : Nat} (lt : idx < st.cells.length) :
+    (Exp.read (.var idx)).eval ctx st = st.cells[idx]?.map (Outcome.value · st.tick) := by
+  simp only [Exp.eval, Place.resolve, lt, ite_true, get_var lt]
+
 /-- Two related stores give a reference or slice whose label is not all-secret the same value. -/
 public theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option (Nat × List Nat)} {e₁ e₂ : Env}
@@ -1480,14 +1346,12 @@ public theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells
     (nas : cell.label.allSecret = false) :
     (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) =
       (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
-  match bound with
-  | .borrow _ p =>
-    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
-    split at h <;> cases h
-    have fits : l.tree.allSecret = false → l.index = false := by
-      cases h' : l.index <;> simp_all
-    simp only [Exp.eval, Option.map_map, rel.resolve_eq hl nas (fits nas)]; rfl
-  | .slice _ p lo hi =>
+  cases bound with
+  | borrow _ p =>
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h); split at h <;> cases h
+    have fits : l.index = false := by cases h' : l.index <;> simp_all
+    simp only [Exp.eval, Option.map_map, rel.resolve_eq hl nas fits]; rfl
+  | slice _ p lo hi =>
     obtain ⟨l, hl, ⟨llo, hlo, hlo0⟩, ⟨lhi, hhi, hhi0⟩, fits, ⟨s, hleaf⟩, rfl⟩ := refBound_slice_ok h
     have hs : s = false := by cases s <;> simp_all [LabelTree.allSecret]
     subst hs
@@ -1497,21 +1361,22 @@ public theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells
     cases hr : p.resolve width st₂
     · rfl
     · exact sliceSignal_congr (view.2 (by simp [hleaf, LabelTree.isSecret]) _ (view.1 ▸ hr))
-  | .atom (.var idx) =>
-    obtain ⟨hc, hr⟩ := refBound_var_cell h
-    simp only [Exp.eval, Atom.eval, Option.map_map, (rel.same idx _ hc).1 hr nas]; rfl
-  | .read (.var idx) =>
-    obtain ⟨hc, hr⟩ := refBound_var_cell h
-    have lt := (List.getElem?_eq_some_iff.mp hc).1
-    have lt₁ : idx < st₁.cells.length := rel.holds₁.length ▸ lt
-    have lt₂ : idx < st₂.cells.length := rel.holds₂.length ▸ lt
-    have same := (rel.same idx _ hc).1 hr nas
-    simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂,
-      Option.map_map, same]; rfl
-  | .atom (.lit ..) | .atom .unit | .bin .. | .checked .. | .un .. | .read (.field ..) |
-    .read (.index ..) | .read (.deref ..) | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call .. |
-    .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
-    .cont | .ret .. => cases h
+  | atom a =>
+    cases a with
+    | var idx =>
+      obtain ⟨hc, hr⟩ := refBound_var_cell h
+      simp only [Exp.eval, Atom.eval, Option.map_map, (rel.same idx _ hc).1 hr nas]; rfl
+    | _ => cases h
+  | read p =>
+    cases p with
+    | var idx =>
+      obtain ⟨hc, hr⟩ := refBound_var_cell h
+      have lt := (List.getElem?_eq_some_iff.mp hc).1
+      rw [eval_read_var (rel.holds₁.length ▸ lt), eval_read_var (rel.holds₂.length ▸ lt),
+        (rel.same idx _ hc).1 hr nas]
+      simp only [Option.map_map]; rfl
+    | _ => cases h
+  | _ => cases h
 
 /-- When `refBound` gives a slice, both runs give slices of the same length, even of a secret
 target: a cut slice takes public bounds, and a copy of a slice variable reads the variable's own
@@ -1524,10 +1389,9 @@ private theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cel
     (ev₂ : bound.eval ⟨width, e₂, o₂⟩ st₂ = some (.value w₂ st₂')) :
     ∀ a₁ a₂ s₁ s₂ n₁ n₂, w₁ = .slice a₁ s₁ n₁ → w₂ = .slice a₂ s₂ n₂ → n₁ = n₂ := by
   intro a₁ a₂ s₁ s₂ n₁ n₂ hw₁ hw₂; subst hw₁ hw₂
-  match bound with
-  | .borrow .. =>
-    obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁; cases e
-  | .slice _ p lo hi =>
+  cases bound with
+  | borrow _ _ => obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁; cases e
+  | slice _ p lo hi =>
     obtain ⟨_, _, ⟨llo, hlo, hlo0⟩, ⟨lhi, hhi, hhi0⟩, -⟩ := refBound_slice_ok h
     have hsig := congrArg (Option.map (·.signal)) ev₁
     have hsig' := congrArg (Option.map (·.signal)) ev₂
@@ -1542,44 +1406,35 @@ private theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cel
     all_goals split at hsig <;> cases hsig
     all_goals split at hsig' <;> try cases hsig'
     all_goals split at hsig' <;> cases hsig'; rfl
-  | .atom (.var idx) =>
-    obtain ⟨-, -⟩ := refBound_var_cell h
-    obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁;
-    obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
-    cases e₁; cases e₂; exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
-  | .read (.var idx) =>
-    obtain ⟨-, -⟩ := refBound_var_cell h
-    simp only [Exp.eval] at ev₁ ev₂
-    split at ev₁ <;> try cases ev₁
-    rename_i path₁ hp₁
-    split at ev₂ <;> try cases ev₂
-    rename_i path₂ hp₂
-    simp only [Place.resolve] at hp₁ hp₂
-    split at hp₁ <;> cases hp₁
-    split at hp₂ <;> cases hp₂
-    obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
-    obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
-    cases e₁; cases e₂; rw [get_var ‹_›] at hv₁; rw [get_var ‹_›] at hv₂
-    exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
-  | .atom (.lit ..) | .atom .unit | .bin .. | .checked .. | .un .. | .read (.field ..) |
-    .read (.index ..) | .read (.deref ..) | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call .. |
-    .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
-    .cont | .ret .. => cases h
+  | atom a =>
+    cases a with
+    | var idx =>
+      obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+      obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+      cases e₁; cases e₂; exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+    | _ => cases h
+  | read p =>
+    cases p with
+    | var idx =>
+      obtain ⟨hc, -⟩ := refBound_var_cell h
+      have lt := (List.getElem?_eq_some_iff.mp hc).1
+      rw [eval_read_var (rel.holds₁.length ▸ lt)] at ev₁
+      rw [eval_read_var (rel.holds₂.length ▸ lt)] at ev₂
+      obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+      obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+      cases e₁; cases e₂; exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+    | _ => cases h
+  | _ => cases h
 
 private theorem refBound_ref {cells : List Cell} {bound : Exp} {cell : Cell}
     {direct : Option (Nat × List Nat)}
     (h : refBound cells bound = some (.ok (cell, direct))) : cell.ref = true := by
-  match bound with
-  | .borrow _ p =>
-    obtain ⟨l, _, h⟩ := bind_eq_ok (Option.some.inj h); split at h <;> cases h; rfl
-  | .slice _ p lo hi =>
-    obtain ⟨_, _, _, _, _, _, rfl⟩ := refBound_slice_ok h; rfl
-  | .atom (.var idx) => exact (refBound_var_cell h).2
-  | .read (.var idx) => exact (refBound_var_cell h).2
-  | .atom (.lit ..) | .atom .unit | .bin .. | .checked .. | .un .. | .read (.field ..) |
-    .read (.index ..) | .read (.deref ..) | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call .. |
-    .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
-    .cont | .ret .. => cases h
+  cases bound with
+  | borrow _ p => obtain ⟨_, _, h⟩ := bind_eq_ok (Option.some.inj h); split at h <;> cases h; rfl
+  | slice _ p lo hi => obtain ⟨_, _, _, _, _, _, rfl⟩ := refBound_slice_ok h; rfl
+  | atom a => cases a with | var _ => exact (refBound_var_cell h).2 | _ => cases h
+  | read p => cases p with | var _ => exact (refBound_var_cell h).2 | _ => cases h
+  | _ => cases h
 
 private theorem RelMode.push {labels : Callee → Option FnLabels} {cells : List Cell}
     {mode : Option (List Bool)} {st₁ st₂ : State} {c : Cell} {b : Bool}
@@ -1622,9 +1477,7 @@ private theorem refBound_ref_source {cells : List Cell} {lens : List Bool} {boun
     simp only [refBoundFixedLen] at hfb
     cases pl with
     | var idx =>
-      have hlen : lens[idx]? = some true := by
-        simp only [placeFixedLen, List.getD_eq_getElem?_getD] at hfb
-        cases hg : lens[idx]? <;> simp_all
+      have hlen := getElem?_eq_some_true_of_getD (by simpa [placeFixedLen] using hfb)
       have lt : idx < cells.length := by
         rcases hc : cells[idx]? with _ | c
         · simp [refBound, placeLabel, hc, refuse, bind, Except.bind] at hl
@@ -1632,59 +1485,46 @@ private theorem refBound_ref_source {cells : List Cell} {lens : List Bool} {boun
       have lt_st : idx < st.tick.cells.length := by simp [State.tick, hlen_st, lt]
       simp only [Exp.eval, Place.resolve, lt_st, ite_true, Option.map_eq_some_iff] at hx
       obtain ⟨_, hx', he⟩ := hx; cases hx'; cases he
+      have hidx : cells.length - 1 - (cells.length - 1 - idx) = idx := by omega
       simp only [State.tick, hlen_st]
-      refine .inl ⟨ex, ?_, by omega, ?_, ?_⟩
-      · rw [show cells.length - 1 - (cells.length - 1 - idx) = idx by omega]
-      · simp
-      · rw [show cells.length - 1 - (cells.length - 1 - idx) = idx by omega]; exact hlen
+      exact .inl ⟨ex, by rw [hidx], by omega, trivial, by rw [hidx]; exact hlen⟩
     | deref base =>
       cases base with
       | var idx =>
         simp only [placeFixedLen] at hfb
         rcases hc : cells[idx]? with _ | c <;> rw [hc] at hfb; · cases hfb
-        simp only [Bool.and_eq_true, List.getD_eq_getElem?_getD] at hfb
-        have hlen : lens[idx]? = some true := by cases hg : lens[idx]? <;> simp_all
-        have lt := (List.getElem?_eq_some_iff.mp hc).1
-        have lt_st : idx < st.tick.cells.length := by simp [State.tick, hlen_st, lt]
+        obtain ⟨hcr, hfl⟩ := Bool.and_eq_true _ _ |>.mp hfb
+        have hlen := getElem?_eq_some_true_of_getD hfl
+        have lt_st : idx < st.tick.cells.length := by
+          simp [State.tick, hlen_st, (List.getElem?_eq_some_iff.mp hc).1]
         simp only [Exp.eval, Place.resolve, lt_st, ite_true, get_var lt_st] at hx
         rcases hp' : st.tick.cells[idx]? with _ | v' <;> rw [hp'] at hx; · cases hx
         cases v' with
         | ref p' =>
-          obtain ⟨_, hx', he⟩ := Option.map_eq_some_iff.mp hx
-          cases hx'; cases he
-          exact .inr ⟨idx, c, rfl, hc, hlen, hfb.1, by simpa [State.tick] using hp'⟩
+          obtain ⟨_, hx', he⟩ := Option.map_eq_some_iff.mp hx; cases hx'; cases he
+          exact .inr ⟨idx, c, rfl, hc, hlen, hcr, by simpa [State.tick] using hp'⟩
         | _ => cases hx
       | _ => simp [placeFixedLen] at hfb
     | _ => simp [placeFixedLen] at hfb
   | slice _ _ _ _ =>
     have hsig := congrArg (Option.map (·.signal)) hx
-    rw [slice_signal] at hsig
-    dsimp only [sliceSignal] at hsig
-    simp only [Option.map_some] at hsig
+    rw [slice_signal] at hsig; dsimp only [sliceSignal] at hsig; simp only [Option.map_some] at hsig
     repeat' (split at hsig <;> try cases hsig)
   | atom a =>
     cases a with
     | var idx =>
       obtain ⟨hc, hr⟩ := refBound_var_cell hl
-      have hlen : lens[idx]? = some true := by
-        simp only [refBoundFixedLen, List.getD_eq_getElem?_getD] at hfb
-        cases hg : lens[idx]? <;> simp_all
-      simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hx
-      obtain ⟨_, hv, he⟩ := hx; cases he
+      have hlen := getElem?_eq_some_true_of_getD (by simpa [refBoundFixedLen] using hfb)
+      obtain ⟨_, hv, he⟩ := Option.map_eq_some_iff.mp (by simpa [Exp.eval, Atom.eval] using hx); cases he
       exact .inr ⟨idx, cell, rfl, hc, hlen, hr, by simpa [State.tick] using hv⟩
     | _ => cases hl
   | read pl =>
     cases pl with
     | var idx =>
       obtain ⟨hc, hr⟩ := refBound_var_cell hl
-      have hlen : lens[idx]? = some true := by
-        simp only [refBoundFixedLen, List.getD_eq_getElem?_getD] at hfb
-        cases hg : lens[idx]? <;> simp_all
-      have lt := (List.getElem?_eq_some_iff.mp hc).1
-      have lt_st : idx < st.tick.cells.length := by simp [State.tick, hlen_st, lt]
-      simp only [Exp.eval, Place.resolve, lt_st, ite_true, get_var lt_st,
-        Option.map_eq_some_iff] at hx
-      obtain ⟨_, hv, he⟩ := hx; cases he
+      have hlen := getElem?_eq_some_true_of_getD (by simpa [refBoundFixedLen] using hfb)
+      rw [eval_read_var (by simp [State.tick, hlen_st, (List.getElem?_eq_some_iff.mp hc).1])] at hx
+      obtain ⟨_, hv, he⟩ := Option.map_eq_some_iff.mp hx; cases he
       exact .inr ⟨idx, cell, rfl, hc, hlen, hr, by simpa [State.tick] using hv⟩
     | _ => cases hl
   | _ => cases hl
@@ -1700,8 +1540,8 @@ private theorem refBound_refLen {labels : Callee → Option FnLabels} {cells : L
     (hx₂ : bound.eval ⟨width, e₂, o₂⟩ st₂.tick = some (.value w₂ st₂')) :
     ∀ p₁ p₂, w₁ = .ref p₁ → w₂ = .ref p₂ → p₁ = p₂ := by
   intro p₁ p₂ hw₁ hw₂; subst hw₁ hw₂
-  rcases refBound_ref_source rel.rel.holds₁.length hl hfb hx₁ with ⟨ex₁, hb₁, hlt₁, hsel₁, _⟩ | ⟨idx₁, c₁, hv₁, hc₁, hlen₁, hr₁, hs₁⟩ <;>
-    rcases refBound_ref_source rel.rel.holds₂.length hl hfb hx₂ with ⟨ex₂, hb₂, hlt₂, hsel₂, _⟩ | ⟨idx₂, c₂, hv₂, hc₂, hlen₂, hr₂, hs₂⟩
+  rcases refBound_ref_source rel.rel.holds₁.length hl hfb hx₁ with ⟨_, hb₁, hlt₁, hsel₁, _⟩ | ⟨idx₁, c₁, hv₁, hc₁, hlen₁, hr₁, hs₁⟩ <;>
+    rcases refBound_ref_source rel.rel.holds₂.length hl hfb hx₂ with ⟨_, hb₂, hlt₂, hsel₂, _⟩ | ⟨idx₂, c₂, hv₂, hc₂, hlen₂, hr₂, hs₂⟩
   · have hroot : cells.length - 1 - p₁.root = cells.length - 1 - p₂.root := by
       have := Exp.borrow.inj (hb₁.symm.trans hb₂)
       exact congrArg (fun x => match x with | .var n => n | _ => 0) this.2
@@ -1732,163 +1572,112 @@ private theorem refBound_refTarget {labels : Callee → Option FnLabels} {cells 
     · exact ⟨hlt, hsel, hlen⟩
     · exact rel.refTarget idx c p hc hlen hr (.inr hs)
 
-private theorem letIn_agg_body {ty : Ty} {bound body : Exp}
+private theorem letIn_agg_body {ty : Ty} {bound body : Exp} {mode : Option (List Bool)}
     {o' : Oracle} {st : State} {x : Outcome} {v : Val} {r : Outcome}
-    (typ : ∀ z ∈ visits ⟨width, env o', o'⟩ (.letIn ty bound body) st,
-      VisitRun ⟨width, env o', o'⟩ z)
-    (hx : bound.eval ⟨width, env o', o'⟩ st.tick = some x)
-    (sx : x.signal = .normal v)
+    (vis : VisitsOk ⟨width, env o', o'⟩ mode (visits ⟨width, env o', o'⟩ (.letIn ty bound body) st))
+    (hx : bound.eval ⟨width, env o', o'⟩ st.tick = some x) (sx : x.signal = .normal v)
     (k : (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r) :
-    ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-      ∃ es, x.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
-  intro idx es' h2
+    mode.isSome = true → AggLenKept x.state r.state := fun hm => by
   obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
-  have h_ev : bound.eval ⟨width, env o', o'⟩ st.tick = some ⟨.normal v, x.state⟩ := by
-    cases x; simp only at sx; subst sx; exact hx
-  have typB := run_letIn_body typ h_ev ⟨body, x.state.push v⟩ (by cases body <;> exact .head _)
-  simp only [Outcome.pop, State.pop] at h2
-  rw [List.getElem?_tail] at h2
-  obtain ⟨es, h1, hlen⟩ := typed_agg_len_eq typB ev (idx := idx + 1) h2
-  exact ⟨es, by simpa [State.push] using h1, hlen⟩
+  exact ((vis.letBody hx sx).agg ev hm).of_pop
 
 private theorem letIn_arrB {ty : Ty} {bound body : Exp} {st₁ st₂ : State} {x₁ x₂ : Outcome}
     {v₁ v₂ : Val}
-    (run₁ : ∀ z ∈ visits ⟨width, env o₁, o₁⟩ (.letIn ty bound body) st₁,
-      VisitRun ⟨width, env o₁, o₁⟩ z)
-    (run₂ : ∀ z ∈ visits ⟨width, env o₂, o₂⟩ (.letIn ty bound body) st₂,
-      VisitRun ⟨width, env o₂, o₂⟩ z)
+    (run₁ : VisitRun ⟨width, env o₁, o₁⟩ ⟨.letIn ty bound body, st₁⟩)
+    (run₂ : VisitRun ⟨width, env o₂, o₂⟩ ⟨.letIn ty bound body, st₂⟩)
     (hx₁ : bound.eval ⟨width, env o₁, o₁⟩ st₁.tick = some x₁)
     (hx₂ : bound.eval ⟨width, env o₂, o₂⟩ st₂.tick = some x₂)
     (s₁ : x₁.signal = .normal v₁) (s₂ : x₂.signal = .normal v₂)
     (hty : ty.isArr = true) :
     ∀ es₁ es₂, v₁ = .agg es₁ → v₂ = .agg es₂ → es₁.length = es₂.length := by
-  intro es₁ es₂ hv₁ hv₂
-  subst hv₁ hv₂
-  obtain ⟨scope₁, _, runR₁, hty₁⟩ := run₁ _ (.head _)
-  obtain ⟨scope₂, _, runR₂, hty₂⟩ := run₂ _ (.head _)
-  obtain ⟨tb₁, htb₁, locOk, hlet₁⟩ := Lower.Sim.typed_let hty₁
-  obtain ⟨tb₂, htb₂, -, hlet₂⟩ := Lower.Sim.typed_let hty₂
-  have runB₁ : TypeSound.Run ⟨width, env o₁, o₁⟩ scope₁ bound st₁.tick :=
-    runR₁.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
-  have runB₂ : TypeSound.Run ⟨width, env o₂, o₂⟩ scope₂ bound st₂.tick :=
-    runR₂.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
-  have post₁ := TypeSound.exp_ok _ bound scope₁ st₁.tick tb₁ x₁ runB₁ htb₁ hx₁
-  have post₂ := TypeSound.exp_ok _ bound scope₂ st₂.tick tb₂ x₂ runB₂ htb₂ hx₂
-  have pv₁ := post₁.2; rw [s₁] at pv₁
-  have pv₂ := post₂.2; rw [s₂] at pv₂
-  obtain ⟨t₁, ht₁, hok₁⟩ := pv₁
-  obtain ⟨t₂, ht₂, hok₂⟩ := pv₂
-  have hbt₁ : t₁ = ty := (hlet₁ t₁ ht₁).1
-  have hbt₂ : t₂ = ty := (hlet₂ t₂ ht₂).1
-  subst hbt₁ hbt₂
-  cases t₂ with
-  | arr elem len =>
+  intro es₁ es₂ hv₁ hv₂; subst hv₁ hv₂
+  have arrLen : ∀ {o' : Oracle} {st : State} {x : Outcome} {es : List Val} {elem : Ty} {len : Nat},
+      VisitRun ⟨width, env o', o'⟩ ⟨.letIn (.arr elem len) bound body, st⟩ →
+      bound.eval ⟨width, env o', o'⟩ st.tick = some x → x.signal = .normal (.agg es) →
+      es.length = len := by
+    intro o' st x es elem len ⟨scope, _, runR, hty'⟩ hx sx
+    obtain ⟨tb, htb, _, hlet⟩ := Lower.Sim.typed_let hty'
+    have runB : TypeSound.Run ⟨width, env o', o'⟩ scope bound st.tick :=
+      runR.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
+    have pv := (TypeSound.exp_ok _ bound scope st.tick tb x runB htb hx).2; rw [sx] at pv
+    obtain ⟨t, ht, hok⟩ := pv; obtain rfl : t = .arr elem len := (hlet t ht).1
     have locOk : Check.localTyOk (elem.arr len) = true := by
       cases hloc : Check.localTyOk (elem.arr len)
-      · simp [Check.typeOf, hloc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hty₁
+      · simp [Check.typeOf, hloc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hty'
       · rfl
-    have hnr : Lower.Ty.holdsRef (elem.arr len) = false := by
-      simpa [Check.localTyOk] using locOk
-    have f₁ := (hok₁ locOk).fits hnr
-    have f₂ := (hok₂ locOk).fits hnr
-    obtain ⟨_, he₁, hl₁, -⟩ := TypeSound.fits_arr.mp f₁
-    obtain ⟨_, he₂, hl₂, -⟩ := TypeSound.fits_arr.mp f₂
-    cases he₁; cases he₂; omega
+    obtain ⟨_, he, hl, -⟩ := TypeSound.fits_arr.mp ((hok locOk).fits (by simpa [Check.localTyOk] using locOk))
+    cases he; exact hl
+  cases ty with
+  | arr elem len =>
+    exact (arrLen run₁ hx₁ s₁).trans (arrLen run₂ hx₂ s₂).symm
   | _ => simp [Ty.isArr] at hty
 
 private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
     (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
   rcases checkMode_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, targetTree, o, hb, raised, ho, rfl⟩
   · obtain ⟨w₁, rfl, top₁⟩ := refBound_run hl rel.rel.holds₁.tick hx₁
     obtain ⟨w₂, rfl, top₂⟩ := refBound_run hl rel.rel.holds₂.tick hx₂
     have sameRef : cell.ref = true → cell.label.allSecret = false → w₁ = w₂ := fun _ nas => by
-      have h' :=
-        rel.rel.tick.refBound_eq_view (width := width) (o₁ := o₁) (o₂ := o₂) (e₁ := env o₁) (e₂ :=
-          env o₂) hl nas
+      have h' := rel.rel.tick.refBound_eq_view (width := width) (o₁ := o₁) (o₂ := o₂)
+        (e₁ := env o₁) (e₂ := env o₂) hl nas
       rw [hx₁, hx₂] at h'; simpa [Outcome.value] using h'
     have sameVal : cell.ref = false → ValAgree cell.label w₁ w₂ := fun nr =>
       absurd (refBound_ref hl) (by simp [nr])
-    rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, -⟩
-    · rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, -⟩
+    rcases ev₁ with ⟨_, s₁, k₁⟩ | ⟨e₁, -⟩
+    · rcases ev₂ with ⟨_, s₂, k₂⟩ | ⟨e₂, -⟩
       · cases s₁; cases s₂
-        obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
-        obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
-        exact
-          (okBody _ (pushMode mode (refBoundMode cells mode bound)) _ _ _ _ _ hb
-              (RelMode.push rel.tick.tick top₁ top₂ sameRef sameVal
-                (rel.rel.tick.refBound_sliceLen hl hx₁ hx₂)
-                (fun _ _ nr => absurd (refBound_ref hl) (by simp [nr]))
-                (fun hm hfb _ => refBound_refLen (hm ▸ rel) hl (by simpa [hm, refBoundMode] using hfb) hx₁ hx₂)
-                (fun hm hfb _ => refBound_refTarget (hm ▸ rel) hl (by simpa [hm, refBoundMode] using hfb) hx₁ hx₂))
-              (typed_letIn_body typed₁ hx₁) (typed_letIn_body typed₂ hx₂)
-              (fun hm => run_letIn_body (run₁ (by cases mode <;> simp_all [pushMode])) hx₁)
-              (fun hm => run_letIn_body (run₂ (by cases mode <;> simp_all [pushMode])) hx₂)
-              (fun sym sig m => calls sym sig (List.mem_append_right _ m)) ey₁ ey₂).pop
+        obtain ⟨_, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+        obtain ⟨_, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+        exact (okBody _ (pushMode mode (refBoundMode cells mode bound)) _ _ _ _ _ hb
+          (RelMode.push rel.tick.tick top₁ top₂ sameRef sameVal
+            (rel.rel.tick.refBound_sliceLen hl hx₁ hx₂)
+            (fun _ _ nr => absurd (refBound_ref hl) (by simp [nr]))
+            (fun hm hfb _ => refBound_refLen (hm ▸ rel) hl (by simpa [hm, refBoundMode] using hfb) hx₁ hx₂)
+            (fun hm hfb _ => refBound_refTarget (hm ▸ rel) hl (by simpa [hm, refBoundMode] using hfb) hx₁ hx₂))
+          (vis₁.letBody hx₁ rfl).push (vis₂.letBody hx₂ rfl).push
+          (fun sym sig m => calls sym sig (List.mem_append_right _ m)) ey₁ ey₂).pop
       · simp [Outcome.value, Signal.early] at e₂
     · simp [Outcome.value, Signal.early] at e₁
-  · have first :=
-      okBound _ mode _ _ _ _ _ hb rel.tick (fun x m => typed₁ x (.tail _ (List.mem_append_left _ m)))
-        (fun x m => typed₂ x (.tail _ (List.mem_append_left _ m)))
-        (fun hm x m => run₁ hm x (.tail _ (List.mem_append_left _ m)))
-        (fun hm x m => run₂ hm x (.tail _ (List.mem_append_left _ m)))
-        (fun sym sig m => calls sym sig (List.mem_append_left _ m)) hx₁ hx₂
+  · have first := okBound _ mode _ _ _ _ _ hb rel.tick
+      (vis₁.mono fun _ m => .tail _ (List.mem_append_left _ m))
+      (vis₂.mono fun _ m => .tail _ (List.mem_append_left _ m))
+      (fun sym sig m => calls sym sig (List.mem_append_left _ m)) hx₁ hx₂
     have free₁ := (runMode envOk hb rel.rel.holds₁.tick hx₁).free
     have free₂ := (runMode envOk hb rel.rel.holds₂.tick hx₂).free
-    have conf :
-      b.exit = true →
-        ∀ {o' : Oracle} {x : Outcome} {v : Val} {r : Outcome},
-          Holds cells x.state →
-            x.signal.free = true →
-            x.signal = .normal v →
-            (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r →
-            Holds cells r.state ∧ Keeps cells x.state r.state :=
-      fun be _ _ v _ h free sig k => by
-      obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
-      have ran :=
-        (runMode envOk (by simpa [be] using ho)
-            (h.push (c := ⟨targetTree, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩)
-            ev).pop
+    have conf : b.exit = true → ∀ {o' : Oracle} {x : Outcome} {v : Val} {r : Outcome},
+        Holds cells x.state → x.signal.free = true → x.signal = .normal v →
+        (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r →
+        Holds cells r.state ∧ Keeps cells x.state r.state := fun be _ _ _ _ h free sig k => by
+      obtain ⟨_, ev, rfl⟩ := Option.map_eq_some_iff.mp k
+      have ran := (runMode envOk (by simpa [be] using ho)
+        (h.push (c := ⟨targetTree, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩) ev).pop
       exact ⟨ran.holds, ran.keeps rfl⟩
-    refine
-      lock_then (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
-        (k₂ := fun v st => (body.eval ⟨width, env o₂, o₂⟩ (st.push v)).map Outcome.pop) first
-        (by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
-        (fun be _ s k =>
-          let c := conf be first.rel.rel.holds₁ free₁ s k
-          ⟨c.1, c.2, fun hm => letIn_agg_body (run₁ hm) hx₁ s k⟩)
-        (fun be _ s k =>
-          let c := conf be first.rel.rel.holds₂ free₂ s k
-          ⟨c.1, c.2, fun hm => letIn_agg_body (run₂ hm) hx₂ s k⟩)
-        ev₁ ev₂
+    refine lock_then
+      (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
+      (k₂ := fun v st => (body.eval ⟨width, env o₂, o₂⟩ (st.push v)).map Outcome.pop)
+      first (by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
+      (fun be _ s k => let c := conf be first.rel.rel.holds₁ free₁ s k; ⟨c.1, c.2, letIn_agg_body vis₁ hx₁ s k⟩)
+      (fun be _ s k => let c := conf be first.rel.rel.holds₂ free₂ s k; ⟨c.1, c.2, letIn_agg_body vis₂ hx₂ s k⟩)
+      ev₁ ev₂
     cases be : b.exit
-    · obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
-      obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+    · obtain ⟨_, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+      obtain ⟨_, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
       have same : ValAgree targetTree v₁ v₂ := by
-        have h' := first.agree be; rw [s₁, s₂] at h'
-        exact raised v₁ v₂ h'
-      exact
-        (okBody _ (pushMode mode ty.isArr) _ _ _ _ _ (by simpa [be] using ho)
-              (RelMode.push_free first.rel (by simpa [s₁, Signal.free] using free₁)
-                (by simpa [s₂, Signal.free] using free₂) same
-                (fun hm hty => letIn_arrB (run₁ hm) (run₂ hm) hx₁ hx₂ s₁ s₂ hty))
-              (typed_letIn_body typed₁ (by cases x₁; simp only at s₁; subst s₁; exact hx₁))
-              (typed_letIn_body typed₂ (by cases x₂; simp only at s₂; subst s₂; exact hx₂))
-              (fun hm => run_letIn_body (run₁ (by cases mode <;> simp_all [pushMode]))
-                (by cases x₁; simp only at s₁; subst s₁; exact hx₁))
-              (fun hm => run_letIn_body (run₂ (by cases mode <;> simp_all [pushMode]))
-                (by cases x₂; simp only at s₂; subst s₂; exact hx₂))
-              (fun sym sig m => calls sym sig (List.mem_append_right _ m)) ey₁ ey₂).pop.mono_at
-          (fun e => (Bool.or_eq_false_iff.mp e).2) (fun _ _ _ h => h)
-    · exact
-        lock_keeps first.rel
-          (let c := conf be first.rel.rel.holds₁ free₁ s₁ k₁; ⟨c.1, c.2⟩)
-          (let c := conf be first.rel.rel.holds₂ free₂ s₂ k₂; ⟨c.1, c.2⟩)
-          (fun hm => letIn_agg_body (run₁ hm) hx₁ s₁ k₁)
-          (fun hm => letIn_agg_body (run₂ hm) hx₂ s₂ k₂) (by simp [Out.at])
+        have h' := first.agree be; rw [s₁, s₂] at h'; exact raised v₁ v₂ h'
+      exact (okBody _ (pushMode mode ty.isArr) _ _ _ _ _ (by simpa [be] using ho)
+        (RelMode.push_free first.rel (by simpa [s₁, Signal.free] using free₁)
+          (by simpa [s₂, Signal.free] using free₂) same
+          (fun hm hty => letIn_arrB (vis₁.root.2 hm) (vis₂.root.2 hm) hx₁ hx₂ s₁ s₂ hty))
+        (vis₁.letBody hx₁ s₁).push (vis₂.letBody hx₂ s₂).push
+        (fun sym sig m => calls sym sig (List.mem_append_right _ m)) ey₁ ey₂).pop.mono_at
+        (fun e => (Bool.or_eq_false_iff.mp e).2) (fun _ _ _ h => h)
+    · exact lock_keeps first.rel (conf be first.rel.rel.holds₁ free₁ s₁ k₁)
+        (conf be first.rel.rel.holds₂ free₂ s₂ k₂)
+        (letIn_agg_body vis₁ hx₁ s₁ k₁) (letIn_agg_body vis₂ hx₂ s₂ k₂) (by simp [Out.at])
 
 /-! ## Terms that branch -/
 
@@ -1898,19 +1687,17 @@ private theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List
     {mode : Option (List Bool)} {e : Exp} {out out' : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome}
     (rel : RelMode scope.labels cells mode st₁ st₂)
     (h : checkMode scope cells mode true e = .ok out') (exit : out'.exit = out.exit)
-    (typ₁ : mode.isSome = true → VisitRun ⟨width, env o₁, o₁⟩ ⟨e, st₁⟩)
-    (typ₂ : mode.isSome = true → VisitRun ⟨width, env o₂, o₂⟩ ⟨e, st₂⟩)
+    (vis₁ : VisitsOk ⟨width, env o₁, o₁⟩ mode (visits ⟨width, env o₁, o₁⟩ e st₁))
+    (vis₂ : VisitsOk ⟨width, env o₂, o₂⟩ mode (visits ⟨width, env o₂, o₂⟩ e st₂))
     (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂)
-    (value :
-      out.exit = false → ∀ v₁ v₂,
-        r₁.signal = .normal v₁ → r₂.signal = .normal v₂ → ValAgree out.tree v₁ v₂) :
+    (value : out.exit = false → ∀ v₁ v₂,
+      r₁.signal = .normal v₁ → r₂.signal = .normal v₂ → ValAgree out.tree v₁ v₂) :
     LockMode scope cells mode out r₁ r₂ :=
   lock_secret rel
     ((runMode envOk h rel.rel.holds₁ ev₁).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x)
     ((runMode envOk h rel.rel.holds₂ ev₂).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x)
-    (fun hm _ _ h2 => typed_agg_len_eq (typ₁ hm) ev₁ h2)
-    (fun hm _ _ h2 => typed_agg_len_eq (typ₂ hm) ev₂ h2) value
+    (vis₁.agg ev₁) (vis₂.agg ev₂) value
 
 private theorem LockMode.join_left {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
     {o₁ o₂ : Out} {r₁ r₂ : Outcome} (h : LockMode scope cells mode o₁ r₁ r₂) :
@@ -1927,125 +1714,99 @@ private theorem LockMode.join_right {scope : Scope} {cells : List Cell} {mode : 
 private theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
     (okThen : LockOk scope env width o₁ o₂ t) (okElse : LockOk scope env width o₁ o₂ f) :
     LockOk scope env width o₁ o₂ (.ite c t f) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨lct, ot, of, hc, ht, hf, hout⟩ := checkMode_ite h
   cases hsec : lct.isSecret
   · simp only [Exp.eval] at ev₁ ev₂; have sc := rel.rel.atom_scalar (width := width) (ty := .bool) hc hsec
     rw [sc] at ev₁; subst hout; split at ev₂ <;> try cases ev₂
-    · rename_i hv; simp only [hv, hsec] at ev₁ ht
-      rw [hsec, LabelTree.raise_false]
+    · rename_i hv; simp only [hv, hsec] at ev₁ ht; rw [hsec, LabelTree.raise_false]
       exact (okThen _ mode _ _ _ _ _ (by simpa [hsec] using ht) rel.tick
-        (fun _ m => typed₁ _ (by simp only [visits, sc, hv]; exact .tail _ m))
-        (fun _ m => typed₂ _ (by simp only [visits, hv]; exact .tail _ m))
-        (fun hm _ m => run₁ hm _ (by simp only [visits, sc, hv]; exact .tail _ m))
-        (fun hm _ m => run₂ hm _ (by simp only [visits, hv]; exact .tail _ m))
+        (vis₁.mono fun _ m => by simp only [visits, sc, hv]; exact .tail _ m)
+        (vis₂.mono fun _ m => by simp only [visits, hv]; exact .tail _ m)
         (fun _ _ m => calls _ _ (List.mem_append_left _ m)) ev₁ ev₂).join_left
-    · rename_i hv; simp only [hv, hsec] at ev₁ hf
-      rw [hsec, LabelTree.raise_false]
+    · rename_i hv; simp only [hv, hsec] at ev₁ hf; rw [hsec, LabelTree.raise_false]
       exact (okElse _ mode _ _ _ _ _ (by simpa [hsec] using hf) rel.tick
-        (fun _ m => typed₁ _ (by simp only [visits, sc, hv]; exact .tail _ m))
-        (fun _ m => typed₂ _ (by simp only [visits, hv]; exact .tail _ m))
-        (fun hm _ m => run₁ hm _ (by simp only [visits, sc, hv]; exact .tail _ m))
-        (fun hm _ m => run₂ hm _ (by simp only [visits, hv]; exact .tail _ m))
+        (vis₁.mono fun _ m => by simp only [visits, sc, hv]; exact .tail _ m)
+        (vis₂.mono fun _ m => by simp only [visits, hv]; exact .tail _ m)
         (fun _ _ m => calls _ _ (List.mem_append_right _ m)) ev₁ ev₂).join_right
   · simp only [Bool.false_or, hsec] at ht hf; subst hout
     exact lock_raised envOk rel (out' := .at true ((ot.tree.join of.tree).raise true) (ot.exit || of.exit))
-      (by cases mode <;> simp only [checkMode, check, checkLens] at ht hf ⊢ <;>
+      (by cases mode <;> simp only [checkMode, check, checkLens, checkIteWith] at ht hf ⊢ <;>
         simp [hc, hsec, ht, hf, bind, Except.bind, pure, Except.pure])
-      rfl (fun hm => run₁ hm _ (.head _)) (fun hm => run₂ hm _ (.head _)) ev₁ ev₂
+      rfl vis₁ vis₂ ev₁ ev₂
       (fun _ _ _ _ _ => ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ hsec)))
 
 private theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : List Nat}
     {arms : ExpList} {dflt : Exp} (okArms : ArmsLockOk scope env width o₁ o₂ arms)
     (okDflt : LockOk scope env width o₁ o₂ dflt) :
     LockOk scope env width o₁ o₂ (.switch a cases arms dflt) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨lat, oa, od, ha, harms, hd, hout⟩ := checkMode_switch h
   cases hsec : lat.isSecret
   · simp only [Exp.eval] at ev₁ ev₂; have sc := rel.rel.atom_nat (width := width) ha hsec
     rw [sc] at ev₁; subst hout; split at ev₂ <;> try cases ev₂
     rename_i n hn; simp only [hn] at ev₁; split at ev₂
-    · rename_i k hk; simp only [hk, hsec] at ev₁ harms
-      rw [hsec, LabelTree.raise_false]
+    · rename_i k hk; simp only [hk, hsec] at ev₁ harms; rw [hsec, LabelTree.raise_false]
       exact (okArms _ mode _ _ _ _ _ _ (by simpa [hsec] using harms) rel.tick
-        (fun _ m => typed₁ _ (by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun _ m => typed₂ _ (by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun hm _ m => run₁ hm _ (by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun hm _ m => run₂ hm _ (by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
+        (vis₁.mono fun _ m => by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; exact .tail _ m)
+        (vis₂.mono fun _ m => by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; exact .tail _ m)
         (fun _ _ m => calls _ _ (List.mem_append_left _ m)) ev₁ ev₂).join_left
-    · rename_i hk; simp only [hk, hsec] at ev₁ hd
-      rw [hsec, LabelTree.raise_false]
+    · rename_i hk; simp only [hk, hsec] at ev₁ hd; rw [hsec, LabelTree.raise_false]
       exact (okDflt _ mode _ _ _ _ _ (by simpa [hsec] using hd) rel.tick
-        (fun _ m => typed₁ _ (by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun _ m => typed₂ _ (by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun hm _ m => run₁ hm _ (by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
-        (fun hm _ m => run₂ hm _ (by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; dsimp only; exact .tail _ m))
+        (vis₁.mono fun _ m => by dsimp only [visits]; rw [sc, hn]; dsimp only; rw [hk]; exact .tail _ m)
+        (vis₂.mono fun _ m => by dsimp only [visits]; rw [hn]; dsimp only; rw [hk]; exact .tail _ m)
         (fun _ _ m => calls _ _ (List.mem_append_right _ m)) ev₁ ev₂).join_right
   · simp only [Bool.false_or, hsec] at harms hd; subst hout
     exact lock_raised envOk rel (out' := .at true ((oa.tree.join od.tree).raise true) (oa.exit || od.exit))
-      (by cases mode <;> simp only [checkMode, checkArmsMode, check, checkLens] at harms hd ⊢ <;>
+      (by cases mode <;> simp only [checkMode, checkArmsMode, check, checkLens, checkSwitchWith] at harms hd ⊢ <;>
         simp [ha, hsec, harms, hd, bind, Except.bind, pure, Except.pure])
-      rfl (fun hm => run₁ hm _ (.head _)) (fun hm => run₂ hm _ (.head _)) ev₁ ev₂
+      rfl vis₁ vis₂ ev₁ ev₂
       (fun _ _ _ _ _ => ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ hsec)))
 
 private theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms : ExpList}
     (okArms : ArmsLockOk scope env width o₁ o₂ arms) :
     LockOk scope env width o₁ o₂ (.matchEnum p arms) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨l, o, hl, ho, hout⟩ := checkMode_matchEnum h
   cases inner : (l.tree.isSecret || l.index)
   · simp only [Bool.or_eq_false_iff] at inner; simp only [Exp.eval] at ev₁ ev₂
-    have nas : l.tree.allSecret = false := LabelTree.not_allSecret_of_not_isSecret inner.1
-    have hr := rel.rel.resolve_eq (width := width) hl nas inner.2; rw [hr] at ev₁; subst hout
+    have hr := rel.rel.resolve_eq (width := width) hl (LabelTree.not_allSecret_of_not_isSecret inner.1) inner.2
+    rw [hr] at ev₁; subst hout
     split at ev₂ <;> try cases ev₂
     rename_i path hp; simp only [hp] at ev₁; have hp₁ : p.resolve width st₁ = some path := hr ▸ hp
     have hget := rel.rel.lies hl inner.1 hp₁; rw [hget] at ev₁
     split at ev₂ <;> try cases ev₂
     rename_i tag payload got; simp only [got] at ev₁
-    obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
-    obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+    obtain ⟨_, ey₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨_, ey₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
     have free : refFree payload = true := by
       simpa [pointsBelow] using rel.rel.holds₂.get_free (rel.rel.holds₂.resolve hl hp) got
-    exact
-      (okArms _ (pushMode mode false) _ _ _ _ _ _ (by simpa [inner] using ho)
-            (rel.tick.push_free free free (ValAgree.refl _ _)
-              (fun _ _ _ _ h1 h2 => by cases h1; cases h2; rfl))
-            (fun _ m => typed₁ _ (by dsimp only [visits]; rw [hp₁]; dsimp only; rw [hget, got]; exact .tail _ m))
-            (fun _ m => typed₂ _ (by dsimp only [visits]; rw [hp]; dsimp only; rw [got]; exact .tail _ m))
-            (fun hm _ m => run₁ (by cases mode <;> simp_all [pushMode]) _
-              (by dsimp only [visits]; rw [hp₁]; dsimp only; rw [hget, got]; exact .tail _ m))
-            (fun hm _ m => run₂ (by cases mode <;> simp_all [pushMode]) _
-              (by dsimp only [visits]; rw [hp]; dsimp only; rw [got]; exact .tail _ m))
-            calls ey₁ ey₂).pop.mono_at
-        id (fun _ v₁ v₂ h => by
-          simpa [inner.1, inner.2, LabelTree.raise_false] using h)
+    exact (okArms _ (pushMode mode false) _ _ _ _ _ _ (by simpa [inner] using ho)
+      (rel.tick.push_free free free (ValAgree.refl _ _) (fun _ _ _ _ h1 h2 => by cases h1; cases h2; rfl))
+      (vis₁.mono fun _ m => by dsimp only [visits]; rw [hp₁]; dsimp only; rw [hget, got]; exact .tail _ m).push
+      (vis₂.mono fun _ m => by dsimp only [visits]; rw [hp]; dsimp only; rw [got]; exact .tail _ m).push
+      calls ey₁ ey₂).pop.mono_at id (fun _ _ _ h => by simpa [inner.1, inner.2, LabelTree.raise_false] using h)
   · simp only [Bool.false_or, inner] at ho; subst hout
-    exact
-      lock_raised envOk rel (out' := .at true (o.tree.raise true) o.exit)
-        (by
-          cases mode <;>
-            simp only [checkMode, checkArmsMode, check, checkLens, pushMode] at ho ⊢ <;>
-            simp [hl, ho, unbind, bind, Except.bind, pure, Except.pure])
-        rfl (fun hm => run₁ hm _ (.head _)) (fun hm => run₂ hm _ (.head _)) ev₁ ev₂
-        (fun _ _ _ _ _ =>
-          ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ inner)))
+    exact lock_raised envOk rel (out' := .at true (o.tree.raise true) o.exit)
+      (by cases mode <;> simp only [checkMode, checkArmsMode, check, checkLens, checkMatchEnumWith, pushMode] at ho ⊢ <;>
+        simp [hl, ho, unbind, bind, Except.bind, pure, Except.pure])
+      rfl vis₁ vis₂ ev₁ ev₂
+      (fun _ _ _ _ _ => ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ inner)))
 
 private theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ o₂ e)
     (okRest : ArmsLockOk scope env width o₁ o₂ es) :
     ArmsLockOk scope env width o₁ o₂ (.cons e es) := by
-  intro cells mode out k st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out k st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨o, os, ho, hos, rfl⟩ := checkArmsMode_cons h
   cases k with
   | zero =>
-    exact
-      (okArm _ mode _ _ _ _ _ ho rel typed₁ typed₂ run₁ run₂
-            (fun s g m => calls s g (List.mem_append_left _ m)) ev₁ ev₂).mono
-        (by simp_all) (fun _ _ _ h => ValAgree.mono (LabelTree.le_join_left o.tree os.tree) h)
+    exact (okArm _ mode _ _ _ _ _ ho rel vis₁ vis₂
+      (fun s g m => calls s g (List.mem_append_left _ m)) ev₁ ev₂).mono
+      (by simp_all) (fun _ _ _ h => ValAgree.mono (LabelTree.le_join_left o.tree os.tree) h)
   | succ k =>
-    exact
-      (okRest _ mode _ _ _ _ _ _ hos rel typed₁ typed₂ run₁ run₂
-            (fun s g m => calls s g (List.mem_append_right _ m)) ev₁ ev₂).mono
-        (by simp_all) (fun _ _ _ h => ValAgree.mono (LabelTree.le_join_right o.tree os.tree) h)
+    exact (okRest _ mode _ _ _ _ _ _ hos rel vis₁ vis₂
+      (fun s g m => calls s g (List.mem_append_right _ m)) ev₁ ev₂).mono
+      (by simp_all) (fun _ _ _ h => ValAgree.mono (LabelTree.le_join_right o.tree os.tree) h)
 
 /-! ## Loops -/
 
@@ -2070,16 +1831,14 @@ private theorem iterate_succ {body : Nat → State → Option Outcome} {count co
   simp only [Exp.iterate] at ev
   split at ev
   case' h_1 | h_2 => exact ⟨_, ‹_›, .inl ⟨rfl, ev⟩⟩
-  case' h_3 | h_4 =>
-    cases ev; exact ⟨_, ‹_›, .inr ⟨rfl, rfl⟩⟩
+  case' h_3 | h_4 => cases ev; exact ⟨_, ‹_›, .inr ⟨rfl, rfl⟩⟩
   cases ev
 
 /-- A loop finishes normally only with `()`. -/
 private theorem iterate_unit {body : Nat → State → Option Outcome} :
     ∀ {count counter : Nat} {st : State} {r : Outcome} {v : Val},
       Exp.iterate body count counter st = some r → r.signal = .normal v → v = .unit
-  | 0, _, _, _, _, ev, sig => by
-    cases ev; cases sig; rfl
+  | 0, _, _, _, _, ev, sig => by cases ev; cases sig; rfl
   | _ + 1, _, _, _, _, ev, sig => by
     obtain ⟨y, -, ⟨-, it⟩ | ⟨stop, rfl⟩⟩ := iterate_succ ev
     · exact iterate_unit it sig
@@ -2088,8 +1847,7 @@ private theorem iterate_unit {body : Nat → State → Option Outcome} :
 private theorem loop_unit {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {st : State}
     {r : Outcome} {v : Val} (ev : (Exp.loop ty lo hi limit body).eval ctx st = some r)
     (sig : r.signal = .normal v) : v = .unit := by
-  simp only [Exp.eval] at ev
-  split at ev <;> try cases ev
+  simp only [Exp.eval] at ev; split at ev <;> try cases ev
   split at ev
   · exact iterate_unit ev sig
   · cases ev
@@ -2102,14 +1860,14 @@ private theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scop
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn, Signal.leave]
   exact ValAgree.refl _ _
 
-private theorem visitIterate_tail {α : Type} {V : Nat → State → List α} {P : α → Prop}
-    {B : Nat → State → Option Outcome} {count counter : Nat} {s : State} {y : Outcome}
-    (h : ∀ v ∈ visitIterate V B (count + 1) counter s, P v) (hb : B counter s = some y)
-    (go : y.signal.goesOn = true) : ∀ v ∈ visitIterate V B count (counter + 1) y.state, P v :=
-  fun v mv => by
-  apply h v
-  obtain ⟨sig, st'⟩ := y
-  cases sig <;> simp_all [Signal.goesOn, visitIterate]
+private theorem visitIterate_tail {V : Nat → State → List Visit} {ctx : Ctx}
+    {mode : Option (List Bool)} {B : Nat → State → Option Outcome}
+    {count counter : Nat} {s : State} {y : Outcome}
+    (h : VisitsOk ctx mode (visitIterate V B (count + 1) counter s))
+    (hb : B counter s = some y) (go : y.signal.goesOn = true) :
+    VisitsOk ctx mode (visitIterate V B count (counter + 1) y.state) :=
+  h.mono fun _ mv => by
+    obtain ⟨sig, st'⟩ := y; cases sig <;> simp_all [Signal.goesOn, visitIterate]
 
 private abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) : Option Outcome :=
   (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
@@ -2119,111 +1877,79 @@ private theorem iterate_agg_len_eq {ctx : Ctx} {body : Exp} {ty : Scalar} :
       (∀ v ∈ visitIterate (fun i s => visits ctx body (s.push (.scalar ty i)))
           (loopBody ctx ty body) count counter st, VisitRun ctx v) →
         Exp.iterate (loopBody ctx ty body) count counter st = some r →
-          ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-            ∃ es, st.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
-  intro count counter st r vis ev idx es' h2
-  induction count generalizing counter st with
-  | zero => cases ev; exact ⟨_, h2, rfl⟩
-  | succ count ih =>
+          AggLenKept st r.state
+  | 0, _, _, _, _, ev => by cases ev; exact .refl _
+  | count + 1, counter, st, r, vis, ev => by
     obtain ⟨y, hy, rest⟩ := iterate_succ ev
-    have one : ∀ (j : Nat) (es'' : List Val), y.state.cells[j]? = some (Val.agg es'') →
-        ∃ es, st.cells[j]? = some (Val.agg es) ∧ es''.length = es.length := by
-      intro j es'' hyj
-      obtain ⟨r', ev', rfl⟩ := Option.map_eq_some_iff.mp hy
+    have one : AggLenKept st y.state := by
+      obtain ⟨_, ev', rfl⟩ := Option.map_eq_some_iff.mp hy
       have typB := vis ⟨body, st.push (.scalar ty counter)⟩
         (by simp only [visitIterate, List.mem_append]; left; cases body <;> exact .head _)
-      obtain ⟨es, h1, hlen⟩ :=
-        typed_agg_len_eq typB ev' (idx := j + 1) (by simpa [Outcome.pop, State.pop] using hyj)
-      exact ⟨es, by simpa [State.push] using h1, hlen⟩
-    rcases rest with ⟨g, it⟩ | ⟨g, rfl⟩
-    · obtain ⟨es'', hys, hlen'⟩ :=
-        ih (visitIterate_tail vis hy g) it
-      obtain ⟨es, hst, hlen⟩ := one idx es'' hys
-      exact ⟨es, hst, by omega⟩
-    · exact one idx es' h2
+      exact (typed_agg_len_eq typB ev').of_pop
+    rcases rest with ⟨g, it⟩ | ⟨_, rfl⟩
+    · exact one.trans (iterate_agg_len_eq
+        (fun v mv => vis v (by obtain ⟨sig, _⟩ := y; cases sig <;> simp [Signal.goesOn, visitIterate, hy, mv] at g ⊢)) it)
+    · exact one
 
 /-- **Two runs of the same iterations lock**: iterations of two loop bodies that lock, from
 related stores, lock. An iteration that stops one loop only may leave early under a secret
 program counter, which `x` says, and then the other loop's remaining iterations are confined. -/
 private theorem iterate_lock {cells : List Cell} {mode : Option (List Bool)} {x : Bool} {oc : Out}
-    {V₁ V₂ : Nat → State → List Visit} {P₁ P₂ : Visit → Prop} {Q₁ Q₂ : Visit → Prop}
-    {B₁ B₂ : Nat → State → Option Outcome}
+    {V₁ V₂ : Nat → State → List Visit} {B₁ B₂ : Nat → State → Option Outcome}
     (step :
       ∀ i s₁ s₂ r₁ r₂,
         RelMode scope.labels cells mode s₁ s₂ →
-          (∀ v ∈ V₁ i s₁, P₁ v) →
-          (∀ v ∈ V₂ i s₂, P₂ v) →
-          (mode.isSome = true → ∀ v ∈ V₁ i s₁, Q₁ v) →
-          (mode.isSome = true → ∀ v ∈ V₂ i s₂, Q₂ v) →
-          B₁ i s₁ = some r₁ →
-          B₂ i s₂ = some r₂ →
+          VisitsOk ⟨width, env o₁, o₁⟩ mode (V₁ i s₁) →
+          VisitsOk ⟨width, env o₂, o₂⟩ mode (V₂ i s₂) →
+          B₁ i s₁ = some r₁ → B₂ i s₂ = some r₂ →
           RelMode scope.labels cells mode r₁.state r₂.state ∧
             (x = false → Agree scope (.leaf true) r₁.signal r₂.signal))
     (conf₁ : x = true → ∀ i s r, Holds cells s → B₁ i s = some r → Ran cells true oc s r)
     (conf₂ : x = true → ∀ i s r, Holds cells s → B₂ i s = some r → Ran cells true oc s r)
-    (agg₁ : mode.isSome = true → ∀ count counter s y r,
-      (∀ v ∈ visitIterate V₁ B₁ count (counter + 1) y.state, Q₁ v) →
-      B₁ counter s = some y → Exp.iterate B₁ count (counter + 1) y.state = some r →
-      ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-        ∃ es, y.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length)
-    (agg₂ : mode.isSome = true → ∀ count counter s y r,
-      (∀ v ∈ visitIterate V₂ B₂ count (counter + 1) y.state, Q₂ v) →
-      B₂ counter s = some y → Exp.iterate B₂ count (counter + 1) y.state = some r →
-      ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-        ∃ es, y.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length) :
+    (agg₁ : mode.isSome = true → ∀ count counter s r,
+      (∀ v ∈ visitIterate V₁ B₁ count counter s, VisitRun ⟨width, env o₁, o₁⟩ v) →
+      Exp.iterate B₁ count counter s = some r → AggLenKept s r.state)
+    (agg₂ : mode.isSome = true → ∀ count counter s r,
+      (∀ v ∈ visitIterate V₂ B₂ count counter s, VisitRun ⟨width, env o₂, o₂⟩ v) →
+      Exp.iterate B₂ count counter s = some r → AggLenKept s r.state) :
     ∀ (count counter : Nat) (s₁ s₂ : State) (r₁ r₂ : Outcome),
       RelMode scope.labels cells mode s₁ s₂ →
-        (∀ v ∈ visitIterate V₁ B₁ count counter s₁, P₁ v) →
-        (∀ v ∈ visitIterate V₂ B₂ count counter s₂, P₂ v) →
-        (mode.isSome = true → ∀ v ∈ visitIterate V₁ B₁ count counter s₁, Q₁ v) →
-        (mode.isSome = true → ∀ v ∈ visitIterate V₂ B₂ count counter s₂, Q₂ v) →
+        VisitsOk ⟨width, env o₁, o₁⟩ mode (visitIterate V₁ B₁ count counter s₁) →
+        VisitsOk ⟨width, env o₂, o₂⟩ mode (visitIterate V₂ B₂ count counter s₂) →
         Exp.iterate B₁ count counter s₁ = some r₁ →
         Exp.iterate B₂ count counter s₂ = some r₂ →
         LockMode scope cells mode (.at false (.leaf false) x) r₁ r₂
-  | 0, _, _, _, _, _, rel, _, _, _, _, ev₁, ev₂ => by
-    cases ev₁; cases ev₂
-    exact ⟨rel, fun _ => by simp only [Out.at, Agree]; exact ValAgree.refl _ _⟩
-  | count + 1, counter, s₁, s₂, r₁, r₂, rel, p₁, p₂, q₁, q₂, ev₁, ev₂ => by
+  | 0, _, _, _, _, _, rel, _, _, ev₁, ev₂ => by
+    cases ev₁; cases ev₂; exact ⟨rel, fun _ => by simp only [Out.at, Agree]; exact ValAgree.refl _ _⟩
+  | count + 1, counter, s₁, s₂, r₁, r₂, rel, vis₁, vis₂, ev₁, ev₂ => by
     obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁; obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
-    obtain ⟨rel', ag⟩ :=
-      step _ _ _ _ _ rel (fun v mv => p₁ v (by simp [visitIterate, mv]))
-        (fun v mv => p₂ v (by simp [visitIterate, mv]))
-        (fun hm v mv => q₁ hm v (by simp [visitIterate, mv]))
-        (fun hm v mv => q₂ hm v (by simp [visitIterate, mv])) hy₁ hy₂
-    have rest :
-      x = true →
-        ∀ {B : Nat → State → Option Outcome} {y r : Outcome},
-          (x = true → ∀ i s r, Holds cells s → B i s = some r → Ran cells true oc s r) →
-            Holds cells y.state →
-            Exp.iterate B count (counter + 1) y.state = some r →
-            Holds cells r.state ∧ Keeps cells y.state r.state :=
-      fun xe _ _ _ conf h ev =>
-      let ran := iterate_ran (conf xe) _ _ _ _ h ev;
-      ⟨ran.holds, ran.keeps rfl⟩
+    obtain ⟨rel', ag⟩ := step _ _ _ _ _ rel
+      (vis₁.mono fun _ mv => by simp [visitIterate, mv])
+      (vis₂.mono fun _ mv => by simp [visitIterate, mv]) hy₁ hy₂
+    have rest : x = true → ∀ {B : Nat → State → Option Outcome} {y r : Outcome},
+        (x = true → ∀ i s r, Holds cells s → B i s = some r → Ran cells true oc s r) →
+        Holds cells y.state → Exp.iterate B count (counter + 1) y.state = some r →
+        Holds cells r.state ∧ Keeps cells y.state r.state := fun xe _ _ _ conf h ev =>
+      let ran := iterate_ran (conf xe) _ _ _ _ h ev; ⟨ran.holds, ran.keeps rfl⟩
     rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
-    · exact
-        iterate_lock step conf₁ conf₂ agg₁ agg₂ count (counter + 1) _ _ _ _ rel'
-          (visitIterate_tail p₁ hy₁ g₁) (visitIterate_tail p₂ hy₂ g₂)
-          (fun hm => visitIterate_tail (q₁ hm) hy₁ g₁)
-          (fun hm => visitIterate_tail (q₂ hm) hy₂ g₂) it₁ it₂
+    · exact iterate_lock step conf₁ conf₂ agg₁ agg₂ count (counter + 1) _ _ _ _ rel'
+        (visitIterate_tail vis₁ hy₁ g₁) (visitIterate_tail vis₂ hy₂ g₂) it₁ it₂
     all_goals cases xe : x
     all_goals try (have := (ag xe).goesOn; simp_all; done)
-    · exact
-        lock_keeps rel' (rest xe conf₁ rel'.rel.holds₁ it₁) ⟨rel'.rel.holds₂, Keeps.refl _ _⟩
-          (fun hm => agg₁ hm count counter s₁ y₁ r₁ (visitIterate_tail (q₁ hm) hy₁ g₁) hy₁ it₁)
-          (fun _ _ _ h => ⟨_, h, rfl⟩) (by simp [Out.at])
-    · exact
-        lock_keeps rel' ⟨rel'.rel.holds₁, Keeps.refl _ _⟩ (rest xe conf₂ rel'.rel.holds₂ it₂)
-          (fun _ _ _ h => ⟨_, h, rfl⟩)
-          (fun hm => agg₂ hm count counter s₂ y₂ r₂ (visitIterate_tail (q₂ hm) hy₂ g₂) hy₂ it₂)
-          (by simp [Out.at])
+    · exact lock_keeps rel' (rest xe conf₁ rel'.rel.holds₁ it₁) ⟨rel'.rel.holds₂, Keeps.refl _ _⟩
+        (fun hm => agg₁ hm count (counter + 1) y₁.state r₁ ((visitIterate_tail vis₁ hy₁ g₁).run hm) it₁)
+        (fun _ => .refl _) (by simp [Out.at])
+    · exact lock_keeps rel' ⟨rel'.rel.holds₁, Keeps.refl _ _⟩ (rest xe conf₂ rel'.rel.holds₂ it₂)
+        (fun _ => .refl _)
+        (fun hm => agg₂ hm count (counter + 1) y₂.state r₂ ((visitIterate_tail vis₂ hy₂ g₂).run hm) it₂)
+        (by simp [Out.at])
     · exact ⟨rel', fun _ => by simpa [Out.at, xe, LabelTree.raise_false, Agree] using (ag xe).leave g₁⟩
     · exact ⟨rel', fun e => by simp [Out.at] at e⟩
 
-private theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom} {limit : Nat}
-    {body : Exp} (okBody : LockOk scope env width o₁ o₂ body) :
+private theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom}
+    {limit : Nat} {body : Exp} (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.loop ty lo hi limit body) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨llo, lhi, o, hll, hlh, ho, alt⟩ := checkMode_loop h
   cases inner : (llo.isSecret || lhi.isSecret)
   · obtain ⟨hlo, hhi⟩ := Bool.or_eq_false_iff.mp inner
@@ -2235,118 +1961,54 @@ private theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {
     rename_i l u hl hu; simp only [hl, hu] at ev₁
     split at ev₂ <;> try cases ev₂
     rename_i fits; simp only [fits, ite_true] at ev₁
-    have step :
-      ∀ i s₁ s₂ r₁ r₂,
+    have step : ∀ i s₁ s₂ r₁ r₂,
         RelMode scope.labels cells mode s₁ s₂ →
-          (∀ v ∈ visits ⟨width, env o₁, o₁⟩ body (s₁.push (.scalar ty i)),
-            Typed ⟨width, env o₁, o₁⟩ v) →
-          (∀ v ∈ visits ⟨width, env o₂, o₂⟩ body (s₂.push (.scalar ty i)),
-            Typed ⟨width, env o₂, o₂⟩ v) →
-          (mode.isSome = true → ∀ v ∈ visits ⟨width, env o₁, o₁⟩ body (s₁.push (.scalar ty i)),
-            VisitRun ⟨width, env o₁, o₁⟩ v) →
-          (mode.isSome = true → ∀ v ∈ visits ⟨width, env o₂, o₂⟩ body (s₂.push (.scalar ty i)),
-            VisitRun ⟨width, env o₂, o₂⟩ v) →
-          loopBody ⟨width, env o₁, o₁⟩ ty body i s₁ = some r₁ →
-          loopBody ⟨width, env o₂, o₂⟩ ty body i s₂ = some r₂ → LockMode scope cells mode o r₁ r₂ :=
-      fun i _ _ _ _ rel v₁ v₂ rv₁ rv₂ k₁ k₂ => by
-      obtain ⟨_, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
-      obtain ⟨_, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
-      exact
-        (okBody _ (pushMode mode false) _ _ _ _ _ (by simpa [inner] using ho)
-            (rel.push_free rfl rfl (ValAgree.refl _ _)
-              (fun _ _ _ _ h1 _ => by cases h1))
-            v₁ v₂ (fun hm => rv₁ (by cases mode <;> simp_all [pushMode]))
-            (fun hm => rv₂ (by cases mode <;> simp_all [pushMode])) calls ey₁ ey₂).pop
-    have vis₁ :
-      ∀
-        v ∈
-          visitIterate (fun i s => visits ⟨width, env o₁, o₁⟩ body (s.push (.scalar ty i)))
-            (loopBody ⟨width, env o₁, o₁⟩ ty body) (u - l) l st₁.tick,
-        Typed ⟨width, env o₁, o₁⟩ v :=
-      fun v mv =>
-      typed₁ v
-        (by
-          dsimp only [visits]; rw [scl, hl, sch, hu]; simp only [fits, ite_true]; exact .tail _ mv)
-    have vis₂ :
-      ∀
-        v ∈
-          visitIterate (fun i s => visits ⟨width, env o₂, o₂⟩ body (s.push (.scalar ty i)))
-            (loopBody ⟨width, env o₂, o₂⟩ ty body) (u - l) l st₂.tick,
-        Typed ⟨width, env o₂, o₂⟩ v :=
-      fun v mv =>
-      typed₂ v
-        (by
-          dsimp only [visits]; rw [hl, hu]; simp only [fits, ite_true]; exact .tail _ mv)
-    have rvis₁ :
-      mode.isSome = true →
-      ∀ v ∈ visitIterate (fun i s => visits ⟨width, env o₁, o₁⟩ body (s.push (.scalar ty i)))
-            (loopBody ⟨width, env o₁, o₁⟩ ty body) (u - l) l st₁.tick,
-        VisitRun ⟨width, env o₁, o₁⟩ v :=
-      fun hm v mv =>
-      run₁ hm v
-        (by
-          dsimp only [visits]; rw [scl, hl, sch, hu]; simp only [fits, ite_true]; exact .tail _ mv)
-    have rvis₂ :
-      mode.isSome = true →
-      ∀ v ∈ visitIterate (fun i s => visits ⟨width, env o₂, o₂⟩ body (s.push (.scalar ty i)))
-            (loopBody ⟨width, env o₂, o₂⟩ ty body) (u - l) l st₂.tick,
-        VisitRun ⟨width, env o₂, o₂⟩ v :=
-      fun hm v mv =>
-      run₂ hm v
-        (by
-          dsimp only [visits]; rw [hl, hu]; simp only [fits, ite_true]; exact .tail _ mv)
-    have agg_it : ∀ {o'' : Oracle} count counter s y r,
-        (∀ v ∈ visitIterate (fun i s => visits ⟨width, env o'', o''⟩ body (s.push (.scalar ty i)))
-          (loopBody ⟨width, env o'', o''⟩ ty body) count (counter + 1) y.state,
-          VisitRun ⟨width, env o'', o''⟩ v) →
-        loopBody ⟨width, env o'', o''⟩ ty body counter s = some y →
-        Exp.iterate (loopBody ⟨width, env o'', o''⟩ ty body) count (counter + 1) y.state = some r →
-        ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-          ∃ es, y.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length :=
-      fun count _ _ _ _ vis _ it idx es' h2 => iterate_agg_len_eq vis it idx es' h2
+        VisitsOk ⟨width, env o₁, o₁⟩ mode (visits ⟨width, env o₁, o₁⟩ body (s₁.push (.scalar ty i))) →
+        VisitsOk ⟨width, env o₂, o₂⟩ mode (visits ⟨width, env o₂, o₂⟩ body (s₂.push (.scalar ty i))) →
+        loopBody ⟨width, env o₁, o₁⟩ ty body i s₁ = some r₁ →
+        loopBody ⟨width, env o₂, o₂⟩ ty body i s₂ = some r₂ → LockMode scope cells mode o r₁ r₂ :=
+      fun _ _ _ _ _ rel v₁ v₂ k₁ k₂ => by
+        obtain ⟨_, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+        obtain ⟨_, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+        exact (okBody _ (pushMode mode false) _ _ _ _ _ (by simpa [inner] using ho)
+          (rel.push_free rfl rfl (ValAgree.refl _ _) (fun _ _ _ _ h1 _ => by cases h1))
+          v₁.push v₂.push calls ey₁ ey₂).pop
+    have ivis₁ := vis₁.mono fun _ mv => by
+      dsimp only [visits]; rw [scl, hl, sch, hu]; simp only [fits, ite_true]; exact .tail _ mv
+    have ivis₂ := vis₂.mono fun _ mv => by
+      dsimp only [visits]; rw [hl, hu]; simp only [fits, ite_true]; exact .tail _ mv
     rcases alt with ⟨rfl, quiet⟩ | ⟨-, o', ho', rfl⟩
-    · exact
-        iterate_lock (oc := o)
-          (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ rv₁ rv₂ k₁ k₂ =>
-            ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ rv₁ rv₂ k₁ k₂).rel, fun e =>
-              ((step i s₁ s₂ r₁ r₂ rel v₁ v₂ rv₁ rv₂ k₁ k₂).agree e).mono
-                (fun _ _ _ => ValAgree.of_allSecret rfl)⟩)
-          (fun e => by simp [quiet inner] at e) (fun e => by simp [quiet inner] at e)
-          (fun _ count counter s y r vis hy it => agg_it count counter s y r vis hy it)
-          (fun _ count counter s y r vis hy it => agg_it count counter s y r vis hy it)
-          _ _ _ _ _ _ rel.tick vis₁ vis₂ rvis₁ rvis₂ ev₁ ev₂
-    · have conf :
-        ∀ {o'' : Oracle} i s r,
-          Holds cells s →
-            loopBody ⟨width, env o'', o''⟩ ty body i s = some r → Ran cells true o' s r :=
+    · exact iterate_lock (oc := o)
+        (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
+          ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel, fun e =>
+            ((step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).agree e).mono fun _ _ _ => ValAgree.of_allSecret rfl⟩)
+        (fun e => by simp [quiet inner] at e) (fun e => by simp [quiet inner] at e)
+        (fun _ _ _ _ _ => iterate_agg_len_eq) (fun _ _ _ _ _ => iterate_agg_len_eq)
+        _ _ _ _ _ _ rel.tick ivis₁ ivis₂ ev₁ ev₂
+    · have conf : ∀ {o'' : Oracle} i s r, Holds cells s →
+          loopBody ⟨width, env o'', o''⟩ ty body i s = some r → Ran cells true o' s r :=
         fun _ _ _ h k => by
-        obtain ⟨_, ey, rfl⟩ := Option.map_eq_some_iff.mp k
-        exact (runMode envOk ho' (h.push (c := ⟨.leaf true, false⟩) ⟨fun _ => rfl, nofun⟩) ey).pop
-      refine
-        iterate_lock (oc := o')
-          (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ rv₁ rv₂ k₁ k₂ =>
-            ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ rv₁ rv₂ k₁ k₂).rel, fun e => ?_⟩)
-          (fun _ => conf) (fun _ => conf)
-          (fun _ count counter s y r vis hy it => agg_it count counter s y r vis hy it)
-          (fun _ count counter s y r vis hy it => agg_it count counter s y r vis hy it)
-          _ _ _ _ _ _ rel.tick vis₁ vis₂ rvis₁ rvis₂ ev₁ ev₂
+          obtain ⟨_, ey, rfl⟩ := Option.map_eq_some_iff.mp k
+          exact (runMode envOk ho' (h.push (c := ⟨.leaf true, false⟩) ⟨fun _ => rfl, nofun⟩) ey).pop
+      refine iterate_lock (oc := o')
+        (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
+          ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel, fun e => ?_⟩)
+        (fun _ => conf) (fun _ => conf)
+        (fun _ _ _ _ _ => iterate_agg_len_eq) (fun _ _ _ _ _ => iterate_agg_len_eq)
+        _ _ _ _ _ _ rel.tick ivis₁ ivis₂ ev₁ ev₂
       obtain ⟨_, h₁⟩ := (conf i s₁ r₁ rel.rel.holds₁ k₁).normal e
       obtain ⟨_, h₂⟩ := (conf i s₂ r₂ rel.rel.holds₂ k₂).normal e
       rw [h₁, h₂]; exact ValAgree.of_allSecret rfl
   · have ho' : checkMode scope (⟨.leaf true, false⟩ :: cells) (pushMode mode false) true body = .ok o := by
       simpa [inner] using ho
     rcases alt with ⟨rfl, -⟩ | ⟨off, -⟩
-    · exact
-        lock_raised envOk rel (out' := .at true (.leaf false) o.exit)
-          (by
-            cases mode <;>
-              simp only [checkMode, check, checkLens, pushMode, hll, hlh, Bool.true_or, unbind,
-                bind, Except.bind, pure, Except.pure, Bool.not_true, Bool.and_false,
-                Bool.false_eq_true, ite_false] at ho' ⊢ <;>
-              simp [ho'])
-          rfl (fun hm => run₁ hm _ (.head _)) (fun hm => run₂ hm _ (.head _)) ev₁ ev₂
-          fun _ v₁ v₂ h₁ h₂ => by
-            rw [loop_unit ev₁ h₁, loop_unit ev₂ h₂]; exact ValAgree.refl _ _
+    · exact lock_raised envOk rel (out' := .at true (.leaf false) o.exit)
+        (by cases mode <;>
+          simp only [checkMode, check, checkLens, checkLoopWith, pushMode, hll, hlh, Bool.true_or, unbind,
+            bind, Except.bind, pure, Except.pure, Bool.not_true, Bool.and_false,
+            Bool.false_eq_true, ite_false] at ho' ⊢ <;> simp [ho'])
+        rfl vis₁ vis₂ ev₁ ev₂
+        fun _ v₁ v₂ h₁ h₂ => by rw [loop_unit ev₁ h₁, loop_unit ev₂ h₂]; exact ValAgree.refl _ _
     · simp [inner] at off
 
 /-! ## Calls -/
@@ -2753,23 +2415,12 @@ private theorem evalCall_some {ctx : Ctx} {callee : Callee} {sig : Sig} {args : 
 private theorem writeArg_ref_same {cells : List Cell} {st st' : State} {v final : Val}
     {path : Path} {tree : LabelTree} (h : Holds cells st) (points : v.target = some path)
     (lies : LiesIn cells path tree) (w : st.writeArg v final = some st') :
-    ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true → st'.cells[idx]? = st.cells[idx]? := by
-  intro idx c hc hr
-  obtain ⟨tc, lt, label, tref, _⟩ := lies
-  have set_ref : ∀ {st0 st0' : State} {v0 : Val},
-      st0.set path v0 = some st0' → st0.cells.length = cells.length →
-      st0'.cells[idx]? = st0.cells[idx]? := by
-    intro st0 st0' v0 hs hl
-    unfold State.set at hs; split at hs <;> try cases hs
-    split at hs <;> cases hs
-    have hne : st0.cells.length - 1 - path.root ≠ idx := by
-      intro eq; rw [hl] at eq; subst eq; rw [label] at hc; cases hc; simp [tref] at hr
-    simp [List.getElem?_set_ne hne]
+    RefsKept cells st st' := by
   unfold State.writeArg at w; split at w
-  · cases points; exact set_ref w h.length
+  · cases points; exact RefsKept.of_set h lies w
   · cases points; split at w <;> try cases w
     split at w <;> try cases w
-    exact set_ref w h.length
+    exact RefsKept.of_set h lies w
   · cases w
 
 private theorem writeBack_ref_same {cells : List Cell} :
@@ -2780,36 +2431,43 @@ private theorem writeBack_ref_same {cells : List Cell} :
             ∃ path tree, v.target = some path ∧ LiesIn cells path tree) →
         (∀ f ∈ finals, refFree f = true) →
         st.writeBack tys vals finals = some st' →
-        ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.ref = true → st'.cells[idx]? = st.cells[idx]?
-  | [], [], [], _, _, _, _, _, w, _, _, _, _ => by cases w; rfl
-  | ty :: tys, v :: vs, finals, st, st', h, args, free, w, idx, c, hc, hr => by
+        RefsKept cells st st'
+  | [], [], [], _, _, _, _, _, w => by cases w; exact fun _ _ _ _ => rfl
+  | ty :: tys, v :: vs, finals, st, st', h, args, free, w => by
     simp only [State.writeBack] at w
-    have later := fun i t u (ht : tys[i]? = some t) => args (i + 1) t u (by simpa using ht)
+    have later := fun i t u (ht : tys[i]? = some t) ex hu =>
+      args (i + 1) t u (by simpa using ht) ex (by simpa using hu)
     split at w
     · cases finals with
       | nil => simp at w
       | cons final rest =>
-        simp only at w
-        split at w <;> try cases w
-        rename_i mid hw
+        simp only at w; split at w <;> try cases w
+        rename_i _ hw
         obtain ⟨path, tree, points, lies⟩ := args 0 ty v rfl ‹_› rfl
         have hmid := h.writeArg points lies (free final (List.mem_cons_self ..)) hw
-        have h1 := writeArg_ref_same h points lies hw idx c hc hr
-        have h2 := writeBack_ref_same hmid.1 (fun i t u ht ex hu => later i t u ht ex (by simpa using hu))
-          (fun f hf => free f (List.mem_cons_of_mem _ hf)) w idx c hc hr
-        exact h2.trans h1
-    · exact writeBack_ref_same h (fun i t u ht ex hu => later i t u ht ex (by simpa using hu))
-        free w idx c hc hr
-  | [], [], _ :: _, _, _, _, _, _, w, _, _, _, _ | [], _ :: _, _, _, _, _, _, _, w, _, _, _, _ |
-    _ :: _, [], _, _, _, _, _, _, w, _, _, _, _ => by cases w
+        exact (writeArg_ref_same h points lies hw).trans
+          (writeBack_ref_same hmid.1 later (fun f hf => free f (List.mem_cons_of_mem _ hf)) w)
+    · exact writeBack_ref_same h later free w
+  | [], [], _ :: _, _, _, _, _, _, w | [], _ :: _, _, _, _, _, _, _, w |
+    _ :: _, [], _, _, _, _, _, _, w => by cases w
+
+private theorem holds_excl_args {cells : List Cell} {st : State} {tys : List Ty}
+    {args : List Atom} {vals : List Val} {ls : List LabelTree}
+    (h : Holds cells st) (hv : args.mapM (Atom.eval width st.cells) = some vals)
+    (hls : argLabels cells tys args = .ok ls) :
+    ∀ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty → ty.isExclusive = true → vals[i]? = some v →
+      ∃ path tree, v.target = some path ∧ LiesIn cells path tree := by
+  intro i ty v hty ex hv'
+  obtain ⟨_, _, _, _, _, _, byRef, _⟩ := h.args hv hls i ty v hty hv'
+  obtain ⟨path, tc, points, lt, label, tref, _⟩ := byRef (isByRef_of_isExclusive ex)
+  exact ⟨path, tc.label.atPath path.sel, points, tc, lt, label, tref, rfl⟩
 
 private theorem call_lock (envOk : EnvLabelled scope.labels env)
     (ext : ExternsNoninterfere width scope.labels) (agree : OraclesAgree scope.labels o₁ o₂)
     (callee : Callee) (sig : Sig) (args : List Atom) :
     LockOk scope env width o₁ o₂ (.call callee sig args) := by
-  intro cells mode out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ run₁ run₂ calls ev₁ ev₂
-  have t₁ := typed₁ ⟨.call callee sig args, st₁⟩ (.head _)
-  have t₂ := typed₂ ⟨.call callee sig args, st₂⟩ (.head _)
+  intro cells mode out st₁ st₂ r₁ r₂ h rel vis₁ vis₂ calls ev₁ ev₂
+  have t₁ := vis₁.root.1; have t₂ := vis₂.root.1
   have held₁ := (runMode envOk h rel.rel.holds₁ ev₁).holds
   have held₂ := (runMode envOk h rel.rel.holds₂ ev₂).holds
   obtain ⟨value, hl, rfl⟩ := checkMode_call h
@@ -2819,8 +2477,7 @@ private theorem call_lock (envOk : EnvLabelled scope.labels env)
   have fit₁ := t₁.passed hv₁ hp₁; have fit₂ := t₂.passed hv₂ hp₂
   obtain ⟨world, result, finals⟩ :=
     callee_noninterferes ext (sig := sig) (instOf own.paramTreesList ls) hown
-      (fun sym e => by
-        subst e; exact calls sym sig (.head _) own _ hown)
+      (fun sym e => by subst e; exact calls sym sig (.head _) own _ hown)
       fixed (by simpa [argLabels_length hls] using (flowsAll_length flows).symm) slices o₁ o₂
       passed₁ passed₂ st₁.world st₂.world res₁ res₂ agree rel.rel.world
       (rel.rel.passed_agree t₂ rfl hls flows hv₁ hv₂ hp₁ hp₂)
@@ -2829,49 +2486,18 @@ private theorem call_lock (envOk : EnvLabelled scope.labels env)
       fit₁ fit₂ hc₁ hc₂
   have free₁ := call_free envOk (fit₁.mem fun _ _ f => f.refFree) hc₁
   have free₂ := call_free envOk (fit₂.mem fun _ _ f => f.refFree) hc₂
-  have args₁ : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty →
-      ty.isExclusive = true → vals₁[i]? = some v →
-      ∃ path tree, v.target = some path ∧ LiesIn cells path tree := by
-    intro i ty v hty ex hv
-    have each := rel.rel.holds₁.args hv₁ hls i ty v hty hv
-    obtain ⟨_, _, _, _, _, _, byRef, _⟩ := each
-    obtain ⟨path, tc, points, lt, label, tref, _⟩ := byRef (isByRef_of_isExclusive ex)
-    exact ⟨path, tc.label.atPath path.sel, points, tc, lt, label, tref, rfl⟩
-  have args₂ : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty →
-      ty.isExclusive = true → vals₂[i]? = some v →
-      ∃ path tree, v.target = some path ∧ LiesIn cells path tree := by
-    intro i ty v hty ex hv
-    have each := rel.rel.holds₂.args hv₂ hls i ty v hty hv
-    obtain ⟨_, _, _, _, _, _, byRef, _⟩ := each
-    obtain ⟨path, tc, points, lt, label, tref, _⟩ := byRef (isByRef_of_isExclusive ex)
-    exact ⟨path, tc.label.atPath path.sel, points, tc, lt, label, tref, rfl⟩
-  have rel' :=
-    rel.rel.writeBack writes
-      (fun i ty v₁ v₂ hty ex h₁ h₂ => by
-        obtain ⟨a, l, ha, _, _, hl, hal, byRef, sameRef, _⟩ :=
-          rel.rel.args_same hv₁ hv₂ hls hty h₁ h₂
-        obtain ⟨p₁, p₂, vt₁, vt₂, lies₁, lies₂⟩ := byRef (isByRef_of_isExclusive ex)
-        refine ⟨l, p₁, p₂, hl, vt₁, vt₂, lies₁, lies₂, sameRef (isByRef_of_isExclusive ex), ?_⟩
-        intro a' s' n' hs
-        exact argLabel_slice_leaf t₁ hv₁ hty h₁ hs (isByRef_of_isExclusive ex) hal)
-      finals free₁ free₂ hw₁ hw₂
-  have ref₁ := writeBack_ref_same rel.rel.holds₁ args₁ free₁ hw₁
-  have ref₂ := writeBack_ref_same rel.rel.holds₂ args₂ free₂ hw₂
-  have agg₁ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      s₁.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₁.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length :=
-    fun hm idx es' h2 =>
-      typed_agg_len_eq (run₁ hm ⟨.call callee sig args, st₁⟩ (.head _)) ev₁ h2
-  have agg₂ : mode.isSome = true → ∀ (idx : Nat) (es' : List Val),
-      s₂.cells[idx]? = some (Val.agg es') →
-      ∃ es, st₂.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length :=
-    fun hm idx es' h2 =>
-      typed_agg_len_eq (run₂ hm ⟨.call callee sig args, st₂⟩ (.head _)) ev₂ h2
-  exact
-    ⟨RelMode.of_rel rel ⟨held₁, held₂, rel'.same, rel'.sliceLen, world⟩ ref₁ ref₂ agg₁ agg₂,
-      fun _ => by
-      simp only [Outcome.value, Out.at, Bool.or_self, LabelTree.raise_false, Agree]
-      exact result⟩
+  have rel' := rel.rel.writeBack writes
+    (fun i ty v₁ v₂ hty ex h₁ h₂ => by
+      obtain ⟨a, l, ha, _, _, hl, hal, byRef, sameRef, _⟩ := rel.rel.args_same hv₁ hv₂ hls hty h₁ h₂
+      obtain ⟨p₁, p₂, vt₁, vt₂, lies₁, lies₂⟩ := byRef (isByRef_of_isExclusive ex)
+      exact ⟨l, p₁, p₂, hl, vt₁, vt₂, lies₁, lies₂, sameRef (isByRef_of_isExclusive ex),
+        fun a' s' n' hs => argLabel_slice_leaf t₁ hv₁ hty h₁ hs (isByRef_of_isExclusive ex) hal⟩)
+    finals free₁ free₂ hw₁ hw₂
+  exact ⟨RelMode.of_rel rel ⟨held₁, held₂, rel'.same, rel'.sliceLen, world⟩
+      (fun idx c hc hr => writeBack_ref_same rel.rel.holds₁ (holds_excl_args rel.rel.holds₁ hv₁ hls) free₁ hw₁ idx c hc hr)
+      (fun idx c hc hr => writeBack_ref_same rel.rel.holds₂ (holds_excl_args rel.rel.holds₂ hv₂ hls) free₂ hw₂ idx c hc hr)
+      (vis₁.agg ev₁) (vis₂.agg ev₂),
+    fun _ => by simpa [Outcome.value, Out.at, LabelTree.raise_false, Agree, callLabels] using result⟩
 
 /-! ## Every term -/
 
@@ -2908,7 +2534,7 @@ private theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNonin
 private theorem armsLocks (envOk : EnvLabelled scope.labels env)
     (ext : ExternsNoninterfere width scope.labels) (agree : OraclesAgree scope.labels o₁ o₂) :
     (arms : ExpList) → ArmsLockOk scope env width o₁ o₂ arms
-  | .nil => fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev => by cases ev
+  | .nil => fun _ _ _ _ _ _ _ _ _ _ _ _ _ ev => by cases ev
   | .cons e es => cons_lock (locks envOk ext agree e) (armsLocks envOk ext agree es)
 end
 
@@ -2926,8 +2552,8 @@ public theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninte
               Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width)
     (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
-  let lk := locks envOk ext agree e cells none out st₁ st₂ r₁ r₂ h rel typed₁ typed₂
-    (fun h => by cases h) (fun h => by cases h) calls ev₁ ev₂
+  let lk := locks envOk ext agree e cells none out st₁ st₂ r₁ r₂ h rel
+    ⟨typed₁, fun h => by cases h⟩ ⟨typed₂, fun h => by cases h⟩ calls ev₁ ev₂
   ⟨lk.rel, lk.agree⟩
 
 /-- **Two runs of a checked term with fixed-length tracking lock**. -/
@@ -2950,8 +2576,8 @@ public theorem lockLens (envOk : EnvLabelled scope.labels env)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) :
     RelLens scope.labels cells lens r₁.state r₂.state ∧
       (out.exit = false → Agree scope out.tree r₁.signal r₂.signal) :=
-  let lk := locks envOk ext agree e cells (some lens) out st₁ st₂ r₁ r₂ h rel typed₁ typed₂
-    (fun _ => run₁) (fun _ => run₂) calls ev₁ ev₂
+  let lk := locks envOk ext agree e cells (some lens) out st₁ st₂ r₁ r₂ h rel
+    ⟨typed₁, fun _ => run₁⟩ ⟨typed₂, fun _ => run₂⟩ calls ev₁ ev₂
   ⟨lk.rel, lk.agree⟩
 
 end Millipede.LabelSound
