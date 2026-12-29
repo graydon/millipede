@@ -955,4 +955,153 @@ def deadStoreLabelReadFn : Fn Nat :=
 #guard (dropDeadStoresFn deadStoreLabelReadFn).code == deadStoreLabelReadFn.code
 #guard agrees deadStoreLabelReadFn [[0], [99]]
 
+/-! ## Masked-shift 32-bit rotate fusion, CFG cleanup, loop dataflow, and allocation priority -/
+
+/-- `(x32 >>> 17) ||| ((x32 <<< 15) &&& 0xffffffff)` fuses directly into `rol32 x32 15`. -/
+def rotMaskShlFn : Fn Nat := mkFn "rotMaskShl" [0] 1
+  [.bin 1 .band (s 0) (im (2 ^ 32 - 1)),
+   .bin 2 .shr (s 1) (im 17),
+   .bin 3 .shl (s 1) (im 15),
+   .bin 4 .band (s 3) (im (2 ^ 32 - 1)),
+   .bin 5 .bor (s 2) (s 4),
+   .ret [s 5]]
+
+/-- Swapped operand order `((x32 <<< 15) &&& 0xffffffff) ||| (x32 >>> 17)` also fuses. -/
+def rotMaskShlSwapFn : Fn Nat := mkFn "rotMaskShlSwap" [0] 1
+  [.bin 1 .band (s 0) (im (2 ^ 32 - 1)),
+   .bin 2 .shl (s 1) (im 15),
+   .bin 3 .band (s 2) (im (2 ^ 32 - 1)),
+   .bin 4 .shr (s 1) (im 17),
+   .bin 5 .bor (s 3) (s 4),
+   .ret [s 5]]
+
+/-- Without proving `s 0 < 2 ^ 32`, masked-shift rotate fusion must not fire. -/
+def rotMaskShlUnsafeFn : Fn Nat := mkFn "rotMaskShlUnsafe" [0] 1
+  [.bin 2 .shr (s 0) (im 17),
+   .bin 3 .shl (s 0) (im 15),
+   .bin 4 .band (s 3) (im (2 ^ 32 - 1)),
+   .bin 5 .bor (s 2) (s 4),
+   .ret [s 5]]
+
+#guard (Rotate.rewriteCode 64 rotMaskShlFn.code).any fun
+  | .bin 5 .rol32 (.loc 1) (.imm 15) => true | _ => false
+#guard (Rotate.rewriteCode 64 rotMaskShlSwapFn.code).any fun
+  | .bin 5 .rol32 (.loc 1) (.imm 15) => true | _ => false
+#guard !((backend rotMaskShlFn).code.any fun
+  | .bin _ .shl .. | .bin _ .shr .. | .bin _ .bor .. => true | _ => false)
+#guard agrees rotMaskShlFn [[0], [0x123456789abcdef0], [0xffffffffffffffff]]
+#guard agrees rotMaskShlSwapFn [[0], [0x123456789abcdef0]]
+#guard Rotate.rewriteCode 64 rotMaskShlUnsafeFn.code == rotMaskShlUnsafeFn.code
+
+/-- A `for`-shaped loop guard (`jcmp .ult; jmp exit; jmp after; label then; label after`):
+`Peephole.cleanCfg` drops the fall-through jump and inverts the loop guard. -/
+def cleanCfgLoopFn : Fn Nat := mkFn "cleanCfgLoop" [0] 1
+  [.mov 1 (im 0), .mov 2 (im 0),
+   .label 0,
+   .jcmp .ult (s 2) (s 0) 1,
+   .jmp 2,
+   .jmp 3,
+   .label 1,
+   .label 3,
+   .bin 1 .add (s 1) (s 2),
+   .bin 2 .add (s 2) (im 1),
+   .tick 1,
+   .jmp 0,
+   .label 2,
+   .ret [s 1]]
+
+/-- A `bin .ne` + `jnz` + `jmp` guard fuses into `jcmp .ne` in `forwardCode` and inverts to
+`jcmp .eq` in `cleanCfg`, letting `dropDeadDefs` remove the comparison. -/
+def cleanCfgCmpJmpFn : Fn Nat := mkFn "cleanCfgCmpJmp" [0, 1] 1
+  [.bin 2 .ne (s 0) (im 0), .jnz (s 2) 1, .jmp 2, .label 1, .ret [s 1], .label 2, .ret [im 0]]
+
+#guard (Peephole.cleanCfg cleanCfgLoopFn.code)[3]? == some (.jcmp .uge (s 2) (s 0) 2)
+#guard (Peephole.cleanCfg cleanCfgLoopFn.code)[4]? == some (.mov 0 (s 0))
+#guard (Peephole.cleanCfg cleanCfgLoopFn.code)[5]? == some (.mov 0 (s 0))
+#guard Opt.ticksOf (Peephole.cleanCfg cleanCfgLoopFn.code) == Opt.ticksOf cleanCfgLoopFn.code
+#guard agrees cleanCfgLoopFn [[0], [1], [8]]
+#guard (Peephole.rewriteCode 64 cleanCfgCmpJmpFn.code)[0]? == some (.mov 2 (im 0))
+#guard (Peephole.rewriteCode 64 cleanCfgCmpJmpFn.code)[1]? == some (.jcmp .eq (s 0) (im 0) 2)
+#guard (Peephole.rewriteCode 64 cleanCfgCmpJmpFn.code)[2]? == some (.mov 0 (im 0))
+#guard agrees cleanCfgCmpJmpFn [[0, 7], [1, 7], [5, 7]]
+
+-- Seeded bugs for `Peephole.checkCfg`: wrong comparison inversion (`.ult` -> `.ule`) and
+-- dropping a non-fall-through jump are refused, and produce wrong results.
+def cleanCfgBadInvert : List (Instr Nat) :=
+  (Peephole.cleanCfg cleanCfgLoopFn.code).set 3 (.jcmp .ule (s 2) (s 0) 2)
+
+def cleanCfgBadDropJmp : List (Instr Nat) :=
+  cleanCfgLoopFn.code.set 11 (.mov 0 (s 0))
+
+#guard Peephole.checkCfg (Peephole.maskDead cleanCfgLoopFn.code)
+  (Peephole.cleanCfg cleanCfgLoopFn.code)
+#guard !Peephole.checkCfg (Peephole.maskDead cleanCfgLoopFn.code) cleanCfgBadInvert
+#guard runSrc { cleanCfgLoopFn with code := cleanCfgBadInvert } [4] !=
+  runSrc cleanCfgLoopFn [4]
+#guard !Peephole.checkCfg (Peephole.maskDead cleanCfgLoopFn.code) cleanCfgBadDropJmp
+#guard runSrc { cleanCfgLoopFn with code := cleanCfgBadDropJmp } [4] !=
+  runSrc cleanCfgLoopFn [4]
+
+/-- Loop-invariant constant (`s 3 = 10`) propagates across a call-free loop header, while the
+loop-variant counter (`s 2`) and accumulator (`s 1`) do not. -/
+def loopInvDataflowFn : Fn Nat := mkFn "loopInvDataflow" [0] 1
+  [.mov 1 (im 0), .mov 2 (im 0), .mov 3 (im 10),
+   .label 0,
+   .jcmp .uge (s 2) (s 3) 1,
+   .bin 1 .add (s 1) (s 0),
+   .bin 2 .add (s 2) (im 1),
+   .tick 1,
+   .jmp 0,
+   .label 1,
+   .ret [s 1]]
+
+#guard ConstFold.hintsOk 64 (ConstFold.guess 64 loopInvDataflowFn.code) loopInvDataflowFn.code
+#guard (ConstFold.foldCode 64 loopInvDataflowFn.code)[4]? == some (.jcmp .uge (s 2) (im 10) 1)
+#guard agrees loopInvDataflowFn [[0], [3], [7]]
+
+/-- Nonzero-offset frame root rebasing + `frameAddr` CSE: a derived store at `s 1 + 8` rebases onto
+the offset-16 root `s 1` so `DeadStore` drops the overwritten zero store, and a duplicate
+`frameAddr 3 16` reuses `s 1`. -/
+def frameMemNonzeroRootFn : Fn Nat :=
+  { mkFn "frameMemNonzeroRoot" [0] 1
+      [.frameAddr 1 16,
+       .bin 2 .add (s 1) (im 8),
+       .store .w8 (s 2) 0 (im 0),
+       .frameAddr 3 16,
+       .label 1,
+       .store .w8 (s 1) 8 (s 0),
+       .load 4 .w8 (s 1) 8,
+       .ret [s 4]] with
+    dataBytes := 32 }
+
+#guard (FrameMem.rewriteCode 64 frameMemNonzeroRootFn.code)[2]? == some (.store .w8 (s 1) 8 (im 0))
+#guard (FrameMem.rewriteCode 64 frameMemNonzeroRootFn.code)[3]? == some (.mov 3 (s 1))
+#guard (dropDeadStoresFn { frameMemNonzeroRootFn with
+  code := FrameMem.rewriteCode 64 frameMemNonzeroRootFn.code }).code[2]? == some (.tick 0)
+#guard agrees frameMemNonzeroRootFn [[0], [12345]]
+
+/-- Under register pressure across calls, a hot loop-carried call-crossing variable (`s 7`) receives
+a callee-saved register instead of spilling behind cold call-crossing slots (`s 1..s 6`). -/
+def hotLoopCallSpillFn : Fn Nat := mkFn "hotLoopCallSpill" [0] 1
+  [.bin 1 .add (s 0) (im 1), .bin 2 .add (s 0) (im 2), .bin 3 .add (s 0) (im 3),
+   .bin 4 .add (s 0) (im 4), .bin 5 .add (s 0) (im 5), .bin 6 .add (s 0) (im 6),
+   .mov 7 (im 0), .mov 8 (im 0),
+   .label 0,
+   .jcmp .uge (s 8) (s 0) 1,
+   .call "inc" [s 7] [9],
+   .bin 7 .add (s 7) (s 9),
+   .bin 8 .add (s 8) (im 1),
+   .tick 1,
+   .jmp 0,
+   .label 1,
+   .bin 7 .add (s 7) (s 1), .bin 7 .add (s 7) (s 2), .bin 7 .add (s 7) (s 3),
+   .bin 7 .add (s 7) (s 4), .bin 7 .add (s 7) (s 5), .bin 7 .add (s 7) (s 6),
+   .ret [s 7]]
+
+#guard match (allocate X64.regConv hotLoopCallSpillFn).locs[7]? with
+  | some (Loc.reg _) => true | _ => false
+#guard match (allocate X64.regConv hotLoopCallSpillFn).locs[8]? with
+  | some (Loc.reg _) => true | _ => false
+#guard agrees hotLoopCallSpillFn [[0], [3], [5]]
+
 end Millipede.Tests.Opt

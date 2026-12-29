@@ -201,33 +201,6 @@ instruction live across, the highest first. -/
       | .reg _ => total)
     0
 
-/-- The location of each slot: the colouring in the order of the slots, or, when that spills, the
-one that spills the slots a colouring by priority spills, whichever spills less weight. -/
-@[expose] public def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List (Loc R) :=
-  let graph : Interference := interference fn live
-  let fixed : Array (List R) := fixedHints conv fn graph.slots
-  let inOrder : List Nat := List.range graph.slots
-  let noSpills : Array Bool := Array.replicate graph.slots false
-  let first : List (Loc R) := colour conv fn graph fixed inOrder noSpills
-  if
-      first.all
-        (fun
-          | .reg _ => true
-          | .stack _ => false) then
-    first
-  else
-    let weights : Array Nat := useWeights fn.code graph.slots
-    let byPriority : List (Loc R) :=
-      colour conv fn graph fixed (priorityOrder weights live graph.slots) noSpills
-    let spilled : Array Bool :=
-      byPriority.toArray.map fun
-        | .stack _ => true
-        | .reg _ => false
-    let second : List (Loc R) :=
-      colour conv fn graph fixed
-        (inOrder.filter (!spilled.getD · false) ++ inOrder.filter (spilled.getD · false)) spilled
-    if spillWeight weights second < spillWeight weights first then second else first
-
 /-- The number of stack slots a list of locations uses. -/
 @[expose] public def stackSlotsOf (locs : List (Loc R)) : Nat :=
   locs.foldl
@@ -236,6 +209,49 @@ one that spills the slots a colouring by priority spills, whichever spills less 
       | .stack n => max acc (n + 1)
       | .reg _ => acc)
     0
+
+/-- Score a candidate colouring by `(spillWeight, loopWeightedMoveMiss, stackSlots)`. -/
+@[expose] public def colourScore (weights depth : Array Nat) (code : List (Instr Nat))
+    (locs : List (Loc R)) : Nat × Nat × Nat :=
+  let locArr := locs.toArray
+  let moves := code.zipIdx.foldl (fun acc (instr, pc) =>
+    match instr with
+    | .mov d (.loc s) =>
+      if d != s && locArr.getD d (.stack 0) != locArr.getD s (.stack 0) then
+        acc + 8 ^ min 3 (depth.getD pc 0)
+      else acc
+    | _ => acc) 0
+  (spillWeight weights locs, moves, stackSlotsOf locs)
+
+/-- The location of each slot: the colouring in the order of the slots, or, when that spills, the
+best colouring among priority-density, total-weight, call-crossing-first, and slot-order-guided
+candidates, minimising loop-weighted spill traffic. -/
+@[expose] public def chooseLocs (conv : RegConv R) (fn : Fn Nat)
+    (live : List (List Nat)) : List (Loc R) :=
+  let graph : Interference := interference fn live
+  let fixed : Array (List R) := fixedHints conv fn graph.slots
+  let inOrder : List Nat := List.range graph.slots
+  let noSpills : Array Bool := Array.replicate graph.slots false
+  let first : List (Loc R) := colour conv fn graph fixed inOrder noSpills
+  if first.all (fun | .reg _ => true | .stack _ => false) then first
+  else
+    let weights := useWeights fn.code graph.slots
+    let depth := loopDepth fn.code
+    let pick (best : List (Loc R)) (cands : List (List (Loc R))) :=
+      cands.foldl (fun cur c =>
+        let (a, b) := (colourScore weights depth fn.code c, colourScore weights depth fn.code cur)
+        if a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2))) then c
+        else cur) best
+    let byDens := priorityOrder weights live graph.slots
+    let callFirst (ord : List Nat) :=
+      ord.filter (graph.acrossCall.getD · false) ++ ord.filter (!graph.acrossCall.getD · false)
+    let byWt := inOrder.mergeSort fun a b => weights.getD a 0 ≥ weights.getD b 0
+    let best := pick first <|
+      (if graph.slots ≤ 256 then [byDens, byWt, callFirst byWt, callFirst byDens] else [byDens]).map
+        (colour conv fn graph fixed · noSpills)
+    let spilled := best.toArray.map fun | .stack _ => true | .reg _ => false
+    pick best [colour conv fn graph fixed
+      (inOrder.filter (!spilled.getD · false) ++ inOrder.filter (spilled.getD · false)) noSpills]
 
 /-- Whether an instruction only defines a slot that `out` does not hold. -/
 @[expose] public def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
@@ -251,10 +267,17 @@ dead. -/
   code.zipIdx.map fun (instr, pc) =>
     if deadDef instr (liveAfter code live pc instr) then .tick 0 else instr
 
+/-- Iterate `withoutDead` up to `fuel` times until fixpoint so cascading dead chains vanish. -/
+@[expose] public def withoutDeadIter : Nat → List (Instr Nat) → List (Instr Nat)
+  | 0, code => code
+  | fuel + 1, code =>
+    let next := withoutDead code (liveness code)
+    if next == code then code else withoutDeadIter fuel next
+
 /-- The allocation the allocator proposes for one function. Its liveness is that of the code
 without the dead definitions, which the checker lets read slots that are not live. -/
 @[expose] public def allocate (conv : RegConv R) (fn : Fn Nat) [Inhabited R] : Allocation (Loc R) :=
-  let live : List (List Nat) := liveness (withoutDead fn.code (liveness fn.code))
+  let live : List (List Nat) := liveness (withoutDeadIter 2 fn.code)
   let locs : List (Loc R) := chooseLocs conv fn live
   let loc : Nat → Loc R := fun slot => locs.getD slot default
   let code : List (Option (Instr (Loc R))) :=
