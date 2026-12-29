@@ -1204,10 +1204,10 @@ def workerNeededNames (fn : Name) (consts : Array ConstantInfo) : NameSet := Id.
 
 /-- Wait for any pending async proofs of `fns` (and their transitive pending local callees, in
 definition order) and install their proved constants, auxiliary private lemmas, `@[spec]` tags,
-`contractExt` records, and proof status into the current environment. When `installAll` is false
-inside an async worker for a different function, only the transitive dependencies of `keeps`,
-`atomic`, and `spec` are installed, and `contractExt` records only constants present in `env`. -/
-def commitPendingFor (fns : List Name) (installAll : Bool := false) : CommandElabM Unit := do
+`contractExt` records, and proof status into the current environment. Inside an async worker for
+a different function, only the transitive dependencies of `keeps`, `atomic`, and `spec` are
+installed, and `contractExt` records only constants present in `env`. -/
+def commitPendingFor (fns : List Name) : CommandElabM Unit := do
   let ordered := pendingClosureOrdered (← getEnv) fns
   if ordered.isEmpty then return
   let inWorker := inAsyncProofExt.getState (← getEnv)
@@ -1216,7 +1216,7 @@ def commitPendingFor (fns : List Name) (installAll : Bool := false) : CommandEla
     let some task := (pendingProofsExt.getState (← getEnv)).find? fn | continue
     let pending := task.get
     let need? : Option NameSet :=
-      if inWorker && !installAll && fn != owner then
+      if inWorker && fn != owner then
         some (workerNeededNames fn pending.consts)
       else
         none
@@ -1226,8 +1226,8 @@ def commitPendingFor (fns : List Name) (installAll : Bool := false) : CommandEla
       let added ← installPendingConst ci
       if added && ci.name == fn ++ `spec then
         registerSpecAttr ci.name
-    let envNow := (← getEnv).setExporting false
     for (thm, thmOwner) in pending.contracts do
+      let envNow := (← getEnv).setExporting false
       if envNow.contains thm &&
           ((contractExt.getState (asyncMode := .local) envNow).find? thm).isNone then
         modifyEnv (recordContract · thm thmOwner)

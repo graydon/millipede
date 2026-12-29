@@ -466,11 +466,11 @@ the main kernel environment before `commitPendingFor` installs them on the main 
 def runProofsAsync (desc : String) (asyncOwner : Name) (isPublic : Bool)
     (anchors : Array (Name × Expr)) (deferredNames : Array Name)
     (anchorAct : CommandElabM Unit) (waitFns : List Name) (bodyAct : CommandElabM Unit)
-    (stx? : Option Syntax := none) (installAll : Bool := false)
+    (stx? : Option Syntax := none)
     (prevTask? : Option (Task PendingProofs) := none) : CommandElabM Unit := do
   if !(Elab.async.get (← getOptions)) then
     anchorAct
-    commitPendingFor waitFns (installAll := installAll)
+    commitPendingFor waitFns
     bodyAct
     return
   let envBefore ← getEnv
@@ -502,7 +502,7 @@ def runProofsAsync (desc : String) (asyncOwner : Name) (isPublic : Bool)
       anchorAct
       commitAnchors (← getEnv)
       anchorsCommittedRef.set true
-      commitPendingFor waitFns (installAll := installAll)
+      commitPendingFor waitFns
       envBaseRef.set (← getEnv)
       bodyAct
     finally
@@ -869,10 +869,11 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
           pure []
       return if names == [info.name] then some (mkCIdentFrom s hidden) else none
 
-/-- Compute the pending functions that `mp prove name by proof` must await (itself, its callees,
-any pending function referenced in `Pre`/`Post`, and any pending function named in `proof`), and
-whether `proof` may cite a non-owning function's `safe` or `contract` theorem. -/
-def proveWaitDeps (env : Environment) (name : Name) (callees : List Name) (proof : Syntax) :
+/-- Compute the non-callee pending functions that `mp prove name by proof` may reference (from
+`Pre`/`Post` or `proof`), and whether `proof` may cite a `safe` or `contract` theorem. Any such
+non-callee (or `safe`/`contract`) dependency is committed onto `mainEnv` before launching the
+worker so later callers and EOI always see them in dependency order. -/
+def proveExtraDeps (env : Environment) (name : Name) (callees : List Name) (proof : Syntax) :
     List Name × Bool :=
   let pending := pendingProofsExt.getState env
   let (refs, _) := scanDeclRefs proof
@@ -886,12 +887,13 @@ def proveWaitDeps (env : Environment) (name : Name) (callees : List Name) (proof
           for n in v.getUsedConstants do s := s.insert n
     return s
   let extra := pending.toList.filterMap fun (fn, _) =>
-    if prePostRefs.contains fn then some fn
+    if fn == name || callees.contains fn then none
+    else if prePostRefs.contains fn then some fn
     else match privateToUserName fn with
       | .str _ short => if refs.contains short then some fn else none
       | _ => some fn
   let installAll := refs.contains "safe" || refs.contains "contract"
-  (name :: callees ++ extra, installAll)
+  (extra, installAll)
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => failClosed do
   requireModule stx "mp prove"
@@ -902,13 +904,15 @@ def proveWaitDeps (env : Environment) (name : Name) (callees : List Name) (proof
     | throwErrorAt id "`{decl.name}` is defined in another module, which proves its theorems"
   let name := info.name
   let tac ← `(tactic| ($(⟨← withBodyIdent info.toFnDecl proof⟩):tacticSeq))
-  let env ← getEnv
-  let prevTask? := (pendingProofsExt.getState env).find? name
-  let (waitFns, installAll) := proveWaitDeps env name info.callees proof
+  let (extra, installAll) := proveExtraDeps (← getEnv) name info.callees proof
+  let mainFlush := (if installAll then info.callees ++ extra else extra).filter (· != name)
+  unless mainFlush.isEmpty do
+    commitPendingFor mainFlush
+  let prevTask? := (pendingProofsExt.getState (← getEnv)).find? name
   let deferredNames := #[name ++ `spec, name ++ `safe, name ++ `contract]
   runProofsAsync s!"elaborating mp prove of {name}" name (!isPrivateName name) #[] deferredNames
-      (anchorAct := pure ()) (waitFns := waitFns) (stx? := some stx)
-      (installAll := installAll) (prevTask? := prevTask?) (bodyAct := do
+      (anchorAct := pure ()) (waitFns := name :: info.callees) (stx? := some stx)
+      (prevTask? := prevTask?) (bodyAct := do
     setGenericScope info.generic
     withOwnBodies info.toFnDecl do
       if !info.hasNormalForm || (info.effectful && (← hasTheorem (name ++ `spec))) then
