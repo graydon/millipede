@@ -95,3 +95,24 @@ Execution waves:
 - **Wave 3A (proof-only, file-disjoint):** `R3-2`, `R3-3`, `R3-6`, `R3-7`, `R3-9`
 - **Wave 3B:** `R3-1`, `R3-4`, `R3-10` (proof-only) + `R3-8` (`MillipedeElab`)
 - **Wave 3C (capstone):** `R3-5` (`LowerCt` `PairedBefore` + final `LowerSim` `readability-allow` sweep)
+
+## Lib & Examples Abstraction Roadmap (`L1`–`L8`, est. -8,000 to -11,500 LOC, 100% `MillipedeElab`-free)
+
+A survey of `Millipede/Lib/` (`43,496` code LOC) and non-SSH `Millipede/Examples/` (`91,895` raw
+lines across 107 files) at `1dd270b0` identified eight strictly file-disjoint abstraction tracks
+removing two duplicated crypto primitives (Keccak/SHAKE in `MlDsa` and SHA-512 in `Ed25519`),
+compressing `Codec`/`Io`/`Gzip`/`Wg`/`Lz4` proofs, eliminating `1.2M`-heartbeat spikes in `MlKem`,
+and clearing 92% of `Lib`/`Examples` readability findings:
+
+| Track | Abstraction | Primary Files | Est. LOC Saved |
+|---|---|---|---:|
+| `L1-Sha3StreamingAndMlDsa` | Incremental verified `Sha3.ShakeState` + delete ~1,150L duplicate Keccak/SHAKE in `MlDsa` + `Poly256` loop kit | `Lib/Crypto/{Sha3,MlDsa}.lean` | 1,200–1,500 |
+| `L2-Sha512StreamingAndEd25519` | Incremental verified `Sha512.Hasher` + delete ~700L duplicate SHA-512 in `Ed25519` + `Field25519` limb kit | `Lib/Crypto/{Sha512,Ed25519,Field25519}.lean` | 700–950 |
+| `L3-CodecStickyAndTextCodecs` | Named `StickyAppend`/`ReaderWord`/`WriterAppend`/`SliceSub` kit across `Codec`/`Proof`/`Fmt`/`Utf8`/`Path` | `Lib/{Codec,Proof,Fmt,Utf8,Path}.lean` | 1,400–1,900 |
+| `L4-IoStdioLoopAndLz4` | Parametric `Io.extern_u64_triple` + `Io.StdioLoop` + unify `Lz4.emitPacked`/`emitRaw` into `emitSlice` | `Lib/{Io,BufIo}.lean`, `Examples/Lz4/*.lean` | 550–850 |
+| `L5-GzipBitStreamAndGunzipSplit` | `TookAt`/`DecodedAt` bit-stream combinators + phase-factored `headerStep_sound` + split 760L `gunzipStep` | `Examples/Gzip/*.lean` | 2,200–3,200 |
+| `L6-WgNoiseStepAndPeerMon` | `NoiseStep` (`dhMixKdf_step`, `aeadOpenSlice`/`SealSlice`) + `SliceFrame` + `PeerMonStep` trace kit | `Examples/Wg/*.lean` | 900–1,400 |
+| `L7-MlKemLoopSplitAndNttCrt` | Split multi-loop `kpke*`/`mlKem*` (removing 1.2M-heartbeat overrides) + CRT factoring in `MlKemNtt` | `Lib/Crypto/{MlKemNtt,MlKemSpec,MlKem}.lean` | 550–900 |
+| `L8-CryptoBlockLoopAndHygiene` | Split 5-loop `Hkdf.hmacInto` + block-XOR/counter loop lemmas for `Aes`/`Sha256`/`Blake2s`/`Poly1305`/`Aead*` | `Lib/Crypto/{Aes,Sha256,Blake2s,Hkdf,Poly1305,Aead*,CtA}.lean` | 450–750 |
+
+Waves: **Wave L-A** (`L1`, `L2`, `L3`, `L5`) → **Wave L-B** (`L4`, `L6`, `L7`, `L8`).
