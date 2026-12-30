@@ -28,27 +28,36 @@ Boundary-bundling Passes 1–4 landed `-293` dead declarations and eliminated `8
 
 The following tracks are in flight.
 
-- `Track Cleanup-Pass5a-BoundaryAndBorrow` runs on `--mem 28G --cpus 0-11`, removing dead
-  `Syscall.linuxSyscallArity_slots` and eliminating 6 cross-directory / `BorrowSoundCompound`
-  `-- readability-allow: binders` annotations (`CCall` ×3, `Events`, `LinTicks`,
-  `BorrowSoundCompound`).
+- `Track Cleanup-Pass5a-BoundaryAndBorrow` (committed `dcff6f15`, cold-reader `CLEAN`, ready for
+  `merge-b14`): removed dead `Syscall.linuxSyscallArity_slots` and 6 `-- readability-allow: binders`
+  escapes (`CCall` ×3, `Events`, `LinTicks`, `BorrowSoundCompound`).
 - `Track Cleanup-Pass5b-LowerSimAndCore` runs on `--mem 32G --cpus 12-23`, removing dead
   `LowerScalar.binResult_ne` and `LowerSimStore.Stored.pair_fresh` and eliminating the remaining
   43 bundlable `Compile/` + `Core/CostSizedProofs` `-- readability-allow: binders` annotations
   (bringing all 8 compiler directories from `153 -> 104`).
+- `Track Abs-1a-SelOverlay` runs on `--mem 24G --cpus 24-35`, adding `SelTarget.Overlay` in
+  `Backend/SelOverlay.lean` and migrating `Target/A64/MacosProofs.lean` and
+  `Target/X64/WindowsTarget.lean` (Wave 1 of `doc/plans/proof_abstraction_roadmap.md`).
+- `Track Abs-1b-ObjectWire` runs on `--mem 24G --cpus 36-47`, adding `Wire.Record` and
+  `placeAligned`/`PartList` layout algebra in `Millipede/Object/` and migrating `Object/*Proofs` +
+  `Dwarf.lean` (Wave 1).
+- `Track Abs-1c-TranslateCpsWP` runs on `--mem 24G --cpus 48-59`, adding `CpsWP`/`CpsLens`/`SimStep`
+  in `Millipede/Translate/Sound.lean` (Wave 1).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
 1. Merge `Cleanup-Pass5a` + `Cleanup-Pass5b` (`merge-b14`), driving `-- readability-allow` across
-   all 8 compiler directories down to `104` (only Lean-strictly-flat dot-notation, `rw`/`simp`
-   equation lemmas, `mkAppM`/`mkAppN`, `vcgen`/`@[spec]`/`@[grind]`, and external APIs).
-2. Owner check-in on post-8/8 priorities: revisiting the compiler LOC ceiling, whether to tighten
-   the premise cap to `<= 3` explicit premises, whether to prune the 18 uncalled `Meta` proof-lib
-   lemmas and 2 uncalled `LabelCheck` iff theorems, and next `doc/agents/NEXT.md` items (starting
-   with `CT-Backend` leakage noninterference through `linearize` and backend passes).
-3. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+   all 8 compiler directories down to `104`.
+2. Execute `doc/plans/proof_abstraction_roadmap.md` Waves 1–4 (~39,000–54,000 est. LOC reduction
+   across 18 deep proof abstractions: `SelOverlay`, `ObjectWire`, `TranslateCpsWP` →
+   `LowerSimLimb64`, `LowerSimHoare`, `LabelCheckUnify`, `CoreFoundations` → `OptCfgSim`,
+   `SelEffectEnvelope`, `ParametricLink`, `MachRunAndFixedIsa` → `MemSpanAndRep`, `FreshPhase`,
+   `CtStepCalculus`).
+3. Revisit compiler LOC ceiling and next `doc/agents/NEXT.md` items (`CT-Backend`, tighter cost
+   bounds) once the abstraction passes bring proof LOC down cleanly.
+4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons
