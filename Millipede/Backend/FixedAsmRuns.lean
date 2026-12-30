@@ -4,6 +4,7 @@ public import Millipede.Backend.SelMem
 public import Millipede.Backend.Machine
 public import Millipede.Backend.Encoding
 public import Millipede.Backend.LinuxSyscall
+public import Millipede.Backend.FixedCCall
 public import Millipede.Object.LinkProofs
 
 /-!
@@ -15,9 +16,15 @@ machine instruction before, the encoding of the machine instruction the assemble
 `FixedAsm.Placed.fetch_reloc` that at an instruction with a relocation it fetches the field the
 linker writes. A target gives the facts of `FixedAsm.Sound` about its assembler.
 
-`label_offset` finds a label's offset, and `offset_zero`, `offset_succ` and `offset_mod` lay out
-the offsets. `MemKept.of_storeWord` and `MemKept.of_perform` say that a store and a system call
-keep the code, and `SyscallAbi.perform_ready` that a trap makes the call the registers name.
+`FixedIsa` packages those fetching facts with instruction decoding and stepping to derive
+`placedFixed`, `step_sub`, `step_single`, `step_reloc`, `label_offset`, `offset_zero`, and
+`call_symbol` once for every fixed-width target. `FixedCCall` and `FixedTrap` factor the shared
+C-ABI call and Linux syscall machine steps across fixed-width targets.
+
+`label_offset` finds a label's offset, and `offset_zero`, `offset_succ`, `codeAddr_succ_w`, and
+`offset_mod` lay out the offsets. `MemKept.of_storeWord` and `MemKept.of_perform` say that a store
+and a system call keep the code, and `SyscallAbi.perform_ready` that a trap makes the call the
+registers name.
 -/
 
 namespace Millipede.Backend
@@ -416,12 +423,20 @@ public theorem offset_succ [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
     offsets_getD asm code.instrs 0 _ (Nat.le_of_lt hlt), List.take_add_one, at_.atIdx]
   simp
 
+/-- The address after an instruction is its address plus its size at any word width `wordBits`. -/
+public theorem codeAddr_succ_w [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
+    (at_ : InstrAt code.instrs) (placement : Placement) {wordBits : Nat} :
+    SelTarget.codeAddr placement code.out (at_.index + 1) wordBits =
+      SelTarget.codeAddr placement code.out at_.index wordBits +
+        BitVec.ofNat wordBits (asm.size at_.instr) := by
+  simp only [SelTarget.codeAddr, offset_succ code at_, BitVec.ofNat_add_ofNat, Nat.add_assoc]
+
 /-- The address after an instruction is its address plus its size. -/
 public theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
     (at_ : InstrAt code.instrs) (placement : Placement) :
     SelTarget.codeAddr placement code.out (at_.index + 1) =
-      SelTarget.codeAddr placement code.out at_.index + BitVec.ofNat 64 (asm.size at_.instr) := by
-  simp only [SelTarget.codeAddr, offset_succ code at_, BitVec.ofNat_add_ofNat, Nat.add_assoc]
+      SelTarget.codeAddr placement code.out at_.index + BitVec.ofNat 64 (asm.size at_.instr) :=
+  codeAddr_succ_w code at_ placement
 
 /-- Every offset of an accepted function is a multiple of four. -/
 public theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) (code : asm.Assembled)
@@ -830,13 +845,35 @@ end FixedAsm
 
 /-! ## Writes that keep the code -/
 
+/-- An address plus the difference of another address from it is the other address modulo
+`2^wordBits`. -/
+public theorem ofNat_add_ofInt_sub_w (wordBits base addr target : Nat) :
+    BitVec.ofNat wordBits (base + addr) + BitVec.ofInt wordBits ((target : Int) - addr) =
+      BitVec.ofNat wordBits (base + target) := by
+  have hpos : (0 : Int) < (2 ^ wordBits : Nat) := Int.natCast_pos.mpr (Nat.pow_pos (by decide))
+  apply BitVec.eq_of_toNat_eq
+  apply Int.ofNat.inj
+  simp only [Int.ofNat_eq_natCast, BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt,
+    Int.natCast_add, Int.natCast_emod, Int.toNat_of_nonneg (Int.emod_nonneg _ (Int.ne_of_gt hpos))]
+  rw [← Int.add_emod]
+  congr 1
+  omega
+
 /-- An address plus the difference of another address from it is the other address. -/
 public theorem ofNat_add_ofInt_sub (base addr target : Nat) :
     BitVec.ofNat 64 (base + addr) + BitVec.ofInt 64 ((target : Int) - addr) =
-      BitVec.ofNat 64 (base + target) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
-  omega
+      BitVec.ofNat 64 (base + target) :=
+  ofNat_add_ofInt_sub_w 64 base addr target
+
+/-- Fetching bytes at an address below `2^wordBits` agrees between `BitVec wordBits` and
+`BitVec 64`. -/
+private theorem fetchBytes_ofNat_eq_64 {wordBits : Nat} (hw : wordBits = 32 ∨ wordBits = 64)
+    {env : MachEnv} {mem : Memory} {addr : Nat} (hlt : addr < 2 ^ wordBits) :
+    env.fetchBytes mem (BitVec.ofNat wordBits addr) =
+      env.fetchBytes mem (BitVec.ofNat 64 addr) := by
+  rcases hw with rfl | rfl
+  · simp [MachEnv.fetchBytes, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by omega : addr < 2 ^ 64)]
+  · rfl
 
 /-- The four bytes of a word are the little-endian bytes of its number, as the linker writes a
 field. -/
@@ -1159,5 +1196,512 @@ public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat}
   exact
     ⟨w.number, w.rest, hSpec.valsEq, ⟨w.native, hlt, hCanonEq, hSpec.reg⟩, hSpec.arity, by omega,
       hSpec.args⟩
+
+/-! ## Finite register numbering helpers -/
+
+/-- Enumeration of a finite register type `R` by indices below `count` with left inverse `ofNum`.
+This is a mix of data functions and proof-only laws. -/
+public structure RegEnum (R : Type) where
+  /-- number of architectural registers -/
+  count : Nat
+  /-- register index used by liveness and register allocation -/
+  num : R → Nat
+  /-- inverse mapping from indices to registers -/
+  ofNum : Nat → R
+  /-- `ofNum` inverts `num` on every register -/
+  ofNum_num : ∀ r, ofNum (num r) = r
+  /-- every register index lies below `count` -/
+  num_lt : ∀ r, num r < count
+
+/-- A register enumeration's numbering is injective. -/
+public theorem RegEnum.inj {R : Type} (e : RegEnum R) {r1 r2 : R} (heq : e.num r1 = e.num r2) :
+    r1 = r2 :=
+  (e.ofNum_num r1).symm.trans ((congrArg e.ofNum heq).trans (e.ofNum_num r2))
+
+/-- A Boolean predicate that holds on `e.ofNum 0` through `e.ofNum (e.count - 1)` holds for every
+register. -/
+public theorem RegEnum.all {R : Type} (e : RegEnum R) {pred : R → Bool}
+    (allOk : (List.range e.count).all (fun i => pred (e.ofNum i)) = true) (r : R) :
+    pred r = true := by
+  rw [← e.ofNum_num r]
+  exact List.all_eq_true.mp allOk (e.num r) (List.mem_range.mpr (e.num_lt r))
+
+/-! ## Shared fixed-width ISA law builder -/
+
+/-- Shared fixed-width 4-byte ISA interface connecting a `SelTarget` to `FixedAsm` fetching,
+decoding, and single-step machine execution. This is a mix of data functions and proof-only
+laws. -/
+public structure FixedIsa (t : SelTarget) (M : Type) [Repr t.Instr] where
+  /-- fixed-width assembler chosen for an instruction list -/
+  asmOf : List t.Instr → FixedAsm t.Instr M
+  /-- underlying machine environment holding executable code regions -/
+  machEnv : t.Env → MachEnv
+  /-- execution of a decoded machine instruction given the fallthrough address -/
+  exec : t.Env → t.State → BitVec t.wordBits → M → Option t.State
+  /-- four-byte encoder for machine instructions -/
+  encode : M → Option (List UInt8)
+  /-- every chosen assembler encodes machine instructions via `encode` -/
+  asm_encode : ∀ instrs, (asmOf instrs).encode = encode
+  /-- every chosen assembler satisfies `FixedAsm.Sound` -/
+  asm_sound : ∀ instrs, (asmOf instrs).Sound
+  /-- target assembly agrees with `asmOf` -/
+  asm_eq : ∀ instrs, t.assemble instrs = (asmOf instrs).assemble instrs
+  /-- target word width is 32 or 64 bits -/
+  wordBits_eq : t.wordBits = 32 ∨ t.wordBits = 64
+  /-- target placement supplies patched bytes placed in executable memory below `2^wordBits` -/
+  placed_bytes :
+    ∀ {env placement instrs asm mem},
+      t.Placed env placement instrs asm mem →
+        ∃ bytes,
+          patchedBytes placement asm = some bytes ∧
+            FixedAsm.BytesPlaced (machEnv env) mem placement.codeBase bytes ∧
+            placement.codeBase + bytes.length < 2 ^ t.wordBits
+  /-- fetching bytes that encode `machInstr` steps the machine via `exec` -/
+  step_of_fetch :
+    ∀ env state word machInstr,
+      t.exitStatus state = none →
+        (machEnv env).fetchBytes (t.mem state) (t.pc state) = some word →
+        encode machInstr = some word →
+        t.step env state = exec env state (t.pc state + BitVec.ofNat t.wordBits 4) machInstr
+  /-- assembler label extraction matches `t.ctl` on label instructions -/
+  label_of_ctl :
+    ∀ instrs instr label, t.ctl instr = .label label → (asmOf instrs).label? instr = some label
+
+namespace FixedIsa
+
+variable {t : SelTarget} {M : Type} [Repr t.Instr]
+
+/-- Assembled code together with its execution environment and placement. This is data. -/
+public structure Code (t : SelTarget) where
+  /-- target machine environment -/
+  env : t.Env
+  /-- linker placement of the code -/
+  placement : Placement
+  /-- selector instruction list -/
+  instrs : List t.Instr
+  /-- assembled output of `instrs` -/
+  asm : AsmOut
+
+/-- Byte address of instruction `pc` of `code` at `t.wordBits`. -/
+@[expose]
+public def Code.addr (code : Code t) (pc : Nat) : BitVec t.wordBits :=
+  SelTarget.codeAddr code.placement code.asm pc t.wordBits
+
+/-- Byte address of sub-instruction `sub` of instruction `pc` of `code` at `t.wordBits`. -/
+@[expose]
+public def Code.addrAt (code : Code t) (pc sub : Nat) : BitVec t.wordBits :=
+  BitVec.ofNat t.wordBits (code.placement.codeBase + (code.asm.offsets.getD pc 0 + 4 * sub))
+
+/-- An execution site inside `code` at selector instruction `pc` and sub-instruction `sub`. This
+is data. -/
+public structure SubSite (t : SelTarget) where
+  /-- placed code being executed -/
+  code : Code t
+  /-- current machine state -/
+  state : t.State
+  /-- selector instruction index -/
+  pc : Nat
+  /-- sub-instruction index within `instr`'s machine expansion -/
+  sub : Nat
+  /-- selector instruction at index `pc` -/
+  instr : t.Instr
+
+/-- Proof-only evidence that the machine is running at `site` inside placed code. -/
+public structure At (site : SubSite t) : Prop where
+  /-- the function is placed in `t.mem site.state` -/
+  placed :
+    t.Placed site.code.env site.code.placement site.code.instrs site.code.asm (t.mem site.state)
+  /-- the machine is still running -/
+  running : t.exitStatus site.state = none
+  /-- `pc` points to sub-instruction `site.sub` of `site.pc` -/
+  pcAt : t.pc site.state = site.code.addrAt site.pc site.sub
+  /-- `site.code.instrs[site.pc]` is `site.instr` -/
+  atPc : site.code.instrs[site.pc]? = some site.instr
+
+/-- Target placement implies `FixedAsm.Placed` for `isa.asmOf instrs`. -/
+public theorem placedFixed (isa : FixedIsa t M) {code : Code t} {mem : Memory}
+    (placed : t.Placed code.env code.placement code.instrs code.asm mem) :
+    (isa.asmOf code.instrs).Placed (isa.machEnv code.env) mem code.placement code.instrs code.asm :=
+  let ⟨bytes, hpatch, hbp, _⟩ := isa.placed_bytes placed
+  ⟨(isa.asm_eq code.instrs).symm.trans placed.assembled, bytes, hpatch, hbp⟩
+
+/-- The first instruction of an accepted fixed-width function sits at offset zero. -/
+public theorem offset_zero (isa : FixedIsa t M) {instrs : List t.Instr} {asm : AsmOut}
+    (hasm : t.assemble instrs = .ok asm) : asm.offsets.getD 0 0 = 0 :=
+  FixedAsm.offset_zero (by rwa [← isa.asm_eq])
+
+/-- A call instruction whose assembler emits a relocation for its symbol has a resolved symbol
+address in every patched placement. -/
+public theorem call_symbol (isa : FixedIsa t M)
+    (callReloc :
+      ∀ instrs sym offset,
+        ∃ reloc,
+          (isa.asmOf instrs).relocAt (t.kit.call sym) offset = some reloc ∧ reloc.symbol = sym) :
+    ∀ placement instrs asm bytes (idx : Nat) sym,
+      t.assemble instrs = .ok asm →
+        patchedBytes placement asm = some bytes →
+        instrs[idx]? = some (t.kit.call sym) → ∃ addr, placement.symbolAddr sym = some addr := by
+  intro placement instrs asm bytes idx sym hasm hpatch hget
+  obtain ⟨reloc, hrel, hsym⟩ := callReloc instrs sym (asm.offsets.getD idx 0)
+  rw [← hsym]
+  exact
+    FixedAsm.reloc_symbol (isa.asm_sound instrs) ⟨instrs, asm, by rwa [← isa.asm_eq]⟩
+      ⟨placement, bytes, hpatch⟩ ⟨idx, t.kit.call sym, reloc, hget, hrel⟩
+
+/-- The label found by `t.labelIndex` resolves to its instruction's offset in `asm.labels`. -/
+public theorem label_offset (isa : FixedIsa t M) {instrs : List t.Instr} {asm : AsmOut}
+    {label idx : Nat} (hasm : t.assemble instrs = .ok asm)
+    (hidx : t.labelIndex instrs label = some idx) :
+    findLabelOffset asm.labels label = .ok (asm.offsets.getD idx 0) := by
+  obtain ⟨instr, hget, hctl⟩ := SelTarget.labelIndex_ctl hidx
+  exact
+    FixedAsm.label_offset ⟨instrs, asm, by rwa [← isa.asm_eq]⟩ ⟨idx, instr, hget⟩
+      (isa.label_of_ctl instrs instr label hctl)
+
+/-- The end address of instruction `site.pc` in a placed function stays below `2^t.wordBits`. -/
+private theorem placed_offset_lt (isa : FixedIsa t M) {site : SubSite t}
+    (placed :
+      t.Placed site.code.env site.code.placement site.code.instrs site.code.asm (t.mem site.state))
+    (hget : site.code.instrs[site.pc]? = some site.instr) :
+    site.code.placement.codeBase +
+        (site.code.asm.offsets.getD site.pc 0 + (isa.asmOf site.code.instrs).size site.instr) <
+      2 ^ t.wordBits := by
+  obtain ⟨bytes, hpatch, hRest⟩ := isa.placed_bytes placed
+  have hnoWrap := hRest.2
+  have hsound := isa.asm_sound site.code.instrs
+  have hasm : (isa.asmOf site.code.instrs).assemble site.code.instrs = .ok site.code.asm := by
+    rw [← isa.asm_eq]
+    exact placed.assembled
+  have hplen := (FixedAsm.patched_of_ok hsound ⟨_, _, hasm⟩ ⟨_, _, hpatch⟩).1
+  obtain ⟨hoff, -, htail⟩ := FixedAsm.assembled_of_ok hasm
+  have hlen := (htail.2 hsound).1
+  obtain ⟨hlt, _⟩ := List.getElem?_eq_some_iff.mp hget
+  have htake :
+    site.code.asm.offsets.getD site.pc 0 + (isa.asmOf site.code.instrs).size site.instr ≤
+      site.code.asm.bytes.length := by
+    rw [hoff, FixedAsm.offsets_getD _ site.code.instrs 0 site.pc (Nat.le_of_lt hlt), Nat.zero_add,
+      hlen]
+    have hsplit := List.take_append_drop (site.pc + 1) site.code.instrs
+    have hsum :
+      ((site.code.instrs.take (site.pc + 1)).map (isa.asmOf site.code.instrs).size).sum ≤
+        (site.code.instrs.map (isa.asmOf site.code.instrs).size).sum := by
+      have heq := congrArg (fun l => (l.map (isa.asmOf site.code.instrs).size).sum) hsplit
+      simp only [List.map_append, List.sum_append] at heq
+      omega
+    rw [List.take_add_one, hget] at hsum
+    simpa using hsum
+  rw [← hplen] at htake
+  exact Nat.lt_of_le_of_lt (Nat.add_le_add_left htake _) hnoWrap
+
+/-- At sub-instruction `site.sub` of a relocation-free instruction, the machine steps by executing
+`machs[site.sub]`. -/
+public theorem step_sub (isa : FixedIsa t M) {site : SubSite t} {machs : List M} (at_ : At site) :
+    (isa.asmOf site.code.instrs).machInstrsAt site.code.asm.labels site.instr
+          (site.code.asm.offsets.getD site.pc 0) =
+        .ok machs →
+      (isa.asmOf site.code.instrs).relocAt site.instr (site.code.asm.offsets.getD site.pc 0) =
+        none →
+      ∀ (subLt : site.sub < machs.length),
+        t.step site.code.env site.state =
+          isa.exec site.code.env site.state (t.pc site.state + BitVec.ofNat t.wordBits 4)
+            (machs[site.sub]'subLt) := by
+  intro machEq noReloc subLt
+  have fixed := isa.placedFixed at_.placed
+  have hsound := isa.asm_sound site.code.instrs
+  obtain ⟨_, hmach', hfetch⟩ :=
+    fixed.fetch_plain (ctx :=
+      ⟨isa.machEnv site.code.env, t.mem site.state, site.code.placement, site.code.instrs,
+        site.code.asm⟩)
+      hsound ⟨site.pc, site.instr, at_.atPc, noReloc⟩
+  cases machEq.symm.trans hmach'
+  obtain ⟨word, henc, hf⟩ := hfetch site.sub subLt
+  have hlt := isa.placed_offset_lt at_.placed at_.atPc
+  have hsize :=
+    hsound.machInstrs_size site.code.asm.labels site.instr (site.code.asm.offsets.getD site.pc 0)
+      machs machEq
+  have h4 : 4 * (site.sub + 1) ≤ (isa.asmOf site.code.instrs).size site.instr := by
+    rw [← hsize]
+    exact Nat.mul_le_mul_left 4 subLt
+  have hfetch' :
+    (isa.machEnv site.code.env).fetchBytes (t.mem site.state) (t.pc site.state) = some word := by
+    rw [at_.pcAt, Code.addrAt, fetchBytes_ofNat_eq_64 isa.wordBits_eq (by omega)]
+    exact hf
+  rw [isa.asm_encode] at henc
+  exact isa.step_of_fetch site.code.env site.state word _ at_.running hfetch' henc
+
+/-- At a single-word relocation-free instruction (`site.sub = 0`), the machine steps by executing
+`machInstr` with fallthrough address `site.code.addr (site.pc + 1)`. -/
+public theorem step_single (isa : FixedIsa t M) {site : SubSite t} {machInstr : M} (at_ : At site) :
+    site.sub = 0 →
+      (isa.asmOf site.code.instrs).machInstrsAt site.code.asm.labels site.instr
+          (site.code.asm.offsets.getD site.pc 0) =
+        .ok [machInstr] →
+      (isa.asmOf site.code.instrs).relocAt site.instr (site.code.asm.offsets.getD site.pc 0) =
+        none →
+      t.step site.code.env site.state =
+        isa.exec site.code.env site.state (site.code.addr (site.pc + 1)) machInstr := by
+  intro hsub machEq noReloc
+  have fixed := isa.placedFixed at_.placed
+  have hsound := isa.asm_sound site.code.instrs
+  have hsize :=
+    hsound.machInstrs_size site.code.asm.labels site.instr (site.code.asm.offsets.getD site.pc 0)
+      [machInstr] machEq
+  have hstep := isa.step_sub at_ machEq noReloc (by simp [hsub])
+  have hpc0 : t.pc site.state = site.code.addr site.pc := by
+    simpa [Code.addrAt, Code.addr, SelTarget.codeAddr, hsub] using at_.pcAt
+  have hnext : t.pc site.state + BitVec.ofNat t.wordBits 4 = site.code.addr (site.pc + 1) := by
+    rw [hpc0, Code.addr, Code.addr,
+      FixedAsm.codeAddr_succ_w ⟨_, _, fixed.assembled⟩ ⟨site.pc, site.instr, at_.atPc⟩, ← hsize]
+    rfl
+  simpa [hnext, hsub] using hstep
+
+/-- At an instruction carrying a four-byte relocation whose patched field encodes `machInstr`, the
+machine steps by executing `machInstr` with fallthrough address `site.code.addr (site.pc + 1)`. -/
+public theorem step_reloc (isa : FixedIsa t M) {site : SubSite t} {reloc : AsmReloc} {callee : Nat}
+    {machInstr : M} (at_ : At site) :
+    site.sub = 0 →
+      (isa.asmOf site.code.instrs).relocAt site.instr (site.code.asm.offsets.getD site.pc 0) =
+        some reloc →
+      site.code.placement.symbolAddr reloc.symbol = some callee →
+      (∀ field,
+        Linker.relocField
+              { kind := reloc.kind, target := callee,
+                place := site.code.placement.codeBase + reloc.offset, addend := reloc.addend }
+              true =
+            .ok field →
+          isa.encode machInstr = some field) →
+      t.step site.code.env site.state =
+        isa.exec site.code.env site.state (site.code.addr (site.pc + 1)) machInstr := by
+  intro hsub relocAt symAddr fieldEncode
+  have fixed := isa.placedFixed at_.placed
+  have hsound := isa.asm_sound site.code.instrs
+  obtain ⟨field, hfr⟩ :=
+    fixed.fetch_reloc (ctx :=
+      ⟨isa.machEnv site.code.env, t.mem site.state, site.code.placement, site.code.instrs,
+        site.code.asm⟩)
+      hsound ⟨site.pc, site.instr, reloc, at_.atPc, relocAt⟩
+  obtain ⟨addr, haddr, hok⟩ := hfr.patched
+  cases symAddr.symm.trans haddr
+  have hrelSpec := hsound.reloc_spec relocAt
+  have hlt := isa.placed_offset_lt at_.placed at_.atPc
+  have hltSite :
+    site.code.placement.codeBase + site.code.asm.offsets.getD site.pc 0 < 2 ^ t.wordBits := by
+    have hSize := hrelSpec.sizeFits
+    omega
+  have hpc0 : t.pc site.state = site.code.addr site.pc := by
+    simpa [Code.addrAt, Code.addr, SelTarget.codeAddr, hsub] using at_.pcAt
+  have hfetch' :
+    (isa.machEnv site.code.env).fetchBytes (t.mem site.state) (t.pc site.state) = some field := by
+    rw [hpc0, Code.addr, SelTarget.codeAddr, fetchBytes_ofNat_eq_64 isa.wordBits_eq hltSite]
+    exact hfr.fetched
+  have hSizeEq : (isa.asmOf site.code.instrs).size site.instr = 4 :=
+    (hsound.reloc site.instr _ reloc relocAt).2.2.1
+  have hnext : t.pc site.state + BitVec.ofNat t.wordBits 4 = site.code.addr (site.pc + 1) := by
+    rw [hpc0, Code.addr, Code.addr,
+      FixedAsm.codeAddr_succ_w ⟨_, _, fixed.assembled⟩ ⟨site.pc, site.instr, at_.atPc⟩, hSizeEq]
+  rw [← hnext]
+  exact
+    isa.step_of_fetch site.code.env site.state field machInstr at_.running hfetch'
+      (fieldEncode field hok)
+
+end FixedIsa
+
+/-! ## Shared C-call and trap step builders -/
+
+/-- Register list, register reader, and stack reader used by `callC` to fetch C-call arguments.
+This is data. -/
+public structure CCallReader (R : Type) (wordBits : Nat) where
+  /-- argument register list in ABI order -/
+  regs : List R
+  /-- reads a register value from the machine state -/
+  readReg : R → Option (BitVec wordBits)
+  /-- loads the `j`-th stack argument word above `sp` -/
+  readStack : Nat → Option (BitVec wordBits)
+
+/-- Argument words placed by `ArgsAt` in `reader.regs` and on the stack match the register and
+stack reads of a fixed-width target's `callC`. -/
+public theorem callC_args_of {R : Type} {wordBits : Nat} {reader : CCallReader R wordBits}
+    {args : List (BitVec wordBits)}
+    (regArgs :
+      ∀ i (h : i < reader.regs.length) (h' : i < args.length),
+        reader.readReg reader.regs[i] = some args[i])
+    (stackArgs :
+      ∀ j (h : reader.regs.length + j < args.length),
+        reader.readStack j = some args[reader.regs.length + j]) :
+    (reader.regs.take args.length).mapM reader.readReg = some (args.take reader.regs.length) ∧
+      (List.range (args.length - reader.regs.length)).mapM reader.readStack =
+        some (args.drop reader.regs.length) := by
+  refine
+    ⟨mapM_some_iff.mpr
+        ⟨by simp [Nat.min_comm], fun j h h' => by
+          simp only [List.getElem_take]
+          exact
+            regArgs j
+              (by
+                simp at h
+                omega)
+              (by
+                simp at h'
+                omega)⟩,
+      mapM_some_iff.mpr
+        ⟨by simp, fun j _ h' => by
+          simp only [List.getElem_range, List.getElem_drop]
+          exact
+            stackArgs j
+              (by
+                simp at h'
+                omega)⟩⟩
+
+/-- Shared C-call model for a fixed-width target whose call pushes no return address onto the stack
+and returns through a single `returned` state transformer. This is a mix of data functions and
+proof-only laws. -/
+public structure FixedCCall (t : SelTarget) where
+  /-- calls push zero return-address bytes onto the stack -/
+  noRet : t.retBytes = 0
+  /-- C entry table lookup at `addr` -/
+  cEntryAt : t.Env → Nat → Option CEntry
+  /-- `t.cCall` agrees with `cEntryAt` followed by `cCallMeaning` -/
+  cCall_eq : ∀ env addr, t.cCall env addr = (cEntryAt env addr).map (cCallMeaning (t.oracle env))
+  /-- `t.cHiddenAt` agrees with `CEntry.hiddenResult` from `cEntryAt` -/
+  cHiddenAt_eq :
+    ∀ env addr,
+      t.cHiddenAt env addr =
+        match cEntryAt env addr with
+        | some entry => entry.hiddenResult
+        | none => false
+  /-- machine state produced when a C call returns `outcome` to `nextPc` -/
+  returned : t.State → CallOutcome t.wordBits → BitVec t.wordBits → t.State
+  /-- `returned` sets `pc` to `nextPc` -/
+  returned_pc : ∀ state outcome nextPc, t.pc (returned state outcome nextPc) = nextPc
+  /-- `returned` preserves `exitStatus` -/
+  returned_exitStatus :
+    ∀ state outcome nextPc, t.exitStatus (returned state outcome nextPc) = t.exitStatus state
+  /-- `returned` preserves `sp` -/
+  returned_sp :
+    ∀ state outcome nextPc, t.regs (returned state outcome nextPc) t.sp = t.regs state t.sp
+  /-- `returned` preserves every kept register -/
+  returned_kept :
+    ∀ state outcome nextPc,
+      ∀ r ∈ t.keptRegs, t.regs (returned state outcome nextPc) r = t.regs state r
+  /-- `returned` installs `outcome.world` -/
+  returned_world : ∀ state outcome nextPc, t.world (returned state outcome nextPc) = outcome.world
+  /-- `returned` installs `outcome.mem` -/
+  returned_mem : ∀ state outcome nextPc, t.mem (returned state outcome nextPc) = outcome.mem
+  /-- `returned` leaves no byte undefined -/
+  returned_undef : ∀ state outcome nextPc a, t.undef (returned state outcome nextPc) a = false
+  /-- `returned` places result words into the result registers -/
+  returned_results :
+    ∀ state outcome nextPc i (h : i < outcome.results.length) (h' : i < t.kit.conv.results.length),
+      t.regs (returned state outcome nextPc) t.kit.conv.results[i] = some outcome.results[i]
+
+/-- Inputs and preconditions for `FixedCCall.step_of`. This mixes data parameters with proof-only
+obligations. -/
+public structure FixedCCallStep {t : SelTarget} (cc : FixedCCall t) where
+  /-- target environment -/
+  env : t.Env
+  /-- machine state at the call -/
+  state : t.State
+  /-- target callee address -/
+  callee : Nat
+  /-- stack pointer at the call -/
+  sp : BitVec t.wordBits
+  /-- fallthrough return address after the call -/
+  retAddr : BitVec t.wordBits
+  /-- whether the C entry uses a hidden result pointer -/
+  isHidden : Bool
+  /-- C entry meaning at `callee` -/
+  meaning : World → List (BitVec t.wordBits) → Memory → Option (CallOutcome t.wordBits)
+  /-- argument words passed to the C entry -/
+  args : List (BitVec t.wordBits)
+  /-- Lin's memory view at the call -/
+  linMem : Memory
+  /-- bytes hidden from Lin -/
+  hidden : Nat → Bool
+  /-- outcome produced on Lin's memory view -/
+  outcome : CallOutcome t.wordBits
+  /-- the process is still running -/
+  running : t.exitStatus state = none
+  /-- `callee` is a C entry with meaning `meaning` -/
+  isC : t.cCall env callee = some meaning
+  /-- the hidden-result flag of `callee` matches `isHidden` -/
+  hiddenEq : t.cHiddenAt env callee = isHidden
+  /-- `sp` holds `sp` -/
+  spAt : t.regs state t.sp = some sp
+  /-- `sp` is 16-byte aligned -/
+  aligned : sp.toNat % 16 = 0
+  /-- arguments sit according to `isHidden` -/
+  argsAt : t.ArgsAt isHidden state sp args
+  /-- Lin's memory views the machine memory modulo hidden and return bytes -/
+  view :
+    MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a)
+  /-- `meaning` produces `outcome` on `linMem` -/
+  meaningOk : meaning (t.world state) args linMem = some outcome
+  /-- when `callee` resolves to `entry` and evaluates to `machOut` on machine memory, the machine
+  steps to `cc.returned` -/
+  stepToReturned :
+    ∀ entry machOut,
+      cc.cEntryAt env callee = some entry →
+        entry.hiddenResult = isHidden →
+        args.length = entry.arity →
+        cCallMeaning (t.oracle env) entry (t.world state) args (t.mem state) = some machOut →
+        t.step env state =
+          some
+            (cc.returned state (if isHidden then { machOut with results := [] } else machOut)
+              retAddr)
+
+/-- Stepping a C call on any fixed-width target satisfying `FixedCCall` produces a state meeting
+`SelTarget.ExitOk`, dropping register results when `s.isHidden` is `true`. -/
+public theorem FixedCCall.step_of {t : SelTarget} (cc : FixedCCall t) (s : FixedCCallStep cc) :
+    ∃ next,
+      t.step s.env s.state = some next ∧
+        t.ExitOk s.state (s.sp - BitVec.ofNat t.wordBits t.retBytes) s.retAddr t.retBytes s.hidden
+          (if s.isHidden then { s.outcome with results := [] } else s.outcome) next := by
+  have hisC := s.isC
+  rw [cc.cCall_eq, Option.map_eq_some_iff] at hisC
+  obtain ⟨entry, hentry, hmeaningEq⟩ := hisC
+  have hmeaning :
+    cCallMeaning (t.oracle s.env) entry (t.world s.state) s.args s.linMem = some s.outcome := by
+    rw [hmeaningEq]
+    exact s.meaningOk
+  obtain ⟨count, -⟩ :=
+    cCallMeaning_arity ⟨t.oracle s.env, entry, t.world s.state, s.args, s.linMem⟩ hmeaning
+  obtain ⟨machOut, machine, -⟩ :=
+    SelTarget.cCallMeaning_view (c := ⟨t.oracle s.env, entry, t.world s.state, s.args, s.linMem⟩)
+      (target :=
+      ⟨t.mem s.state, fun a => s.hidden a || inRange (s.sp.toNat - t.retBytes) t.retBytes a⟩) s.view
+      hmeaning
+  have hiddenEq : entry.hiddenResult = s.isHidden := by
+    have hh := s.hiddenEq
+    rw [cc.cHiddenAt_eq, hentry] at hh
+    exact hh
+  let resMach := if s.isHidden then { machOut with results := [] } else machOut
+  have hstep := s.stepToReturned entry machOut hentry hiddenEq count machine
+  let exitCtx : SelTarget.CCallExitCtx t :=
+    { oracle := t.oracle s.env, entry := entry, state := s.state,
+      final := cc.returned s.state resMach s.retAddr, sp := s.sp, retAddr := s.retAddr,
+      args := s.args, linMem := s.linMem, hidden := s.hidden, outcome := s.outcome,
+      machOut := machOut }
+  have exitBase : SelTarget.CCallExitBase t exitCtx :=
+    { view := s.view, called := hmeaning, machine := machine,
+      pc := cc.returned_pc s.state resMach s.retAddr,
+      running := (cc.returned_exitStatus s.state resMach s.retAddr).trans s.running,
+      spKept := (cc.returned_sp s.state resMach s.retAddr).trans s.spAt,
+      kept := cc.returned_kept s.state resMach s.retAddr,
+      world := by
+        rw [cc.returned_world]
+        dsimp only [resMach]
+        cases s.isHidden <;> rfl
+      mem := by
+        rw [cc.returned_mem]
+        dsimp only [resMach]
+        cases s.isHidden <;> rfl
+      defined := cc.returned_undef s.state resMach s.retAddr }
+  refine ⟨cc.returned s.state resMach s.retAddr, hstep, ?_⟩
+  cases hhid : s.isHidden
+  · simp only [Bool.false_eq_true, ite_false]
+    refine SelTarget.ExitOk.of_cCall t cc.noRet exitBase fun j h h' => ?_
+    simpa [exitCtx, resMach, hhid] using cc.returned_results s.state machOut s.retAddr j h h'
+  · simp only [ite_true]
+    exact SelTarget.ExitOk.of_cCallHidden t cc.noRet exitBase
 
 end Millipede.Backend
