@@ -27,28 +27,36 @@ open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
 /-- Default client PTY width in columns. -/
-public abbrev clientPtyDefaultCols : UInt64 := 80
+public abbrev clientPtyDefaultCols : UInt64 :=
+  80
 
 /-- Default client PTY height in rows. -/
-public abbrev clientPtyDefaultRows : UInt64 := 24
+public abbrev clientPtyDefaultRows : UInt64 :=
+  24
 
 /-- Poll timeout in milliseconds for client TTY/socket multiplexing. -/
-public abbrev clientPollTimeoutMs : UInt64 := 50
+public abbrev clientPollTimeoutMs : UInt64 :=
+  50
 
 /-- Byte length of `"xterm-256color"` terminal name. -/
-public abbrev clientTermNameLen : usize := 14
+public abbrev clientTermNameLen : usize :=
+  14
 
 /-- Byte length of `SSH_MSG_SERVICE_ACCEPT` for `"ssh-userauth"`. -/
-public abbrev sshServiceAcceptUserauthLen : usize := 17
+public abbrev sshServiceAcceptUserauthLen : usize :=
+  17
 
 /-- Minimum byte length of an SFTP `FXP_ATTRS` reply with size/perms/times. -/
-public abbrev sftpAttrsMinLen : usize := 21
+public abbrev sftpAttrsMinLen : usize :=
+  21
 
 /-- Minimum byte length of an SFTP `FXP_DATA` reply. -/
-public abbrev sftpDataMinLen : usize := 13
+public abbrev sftpDataMinLen : usize :=
+  13
 
 /-- Expected byte length of `"hello from millipede sftp\n"` in TCP SFTP tests. -/
-public abbrev sftpTestHelloLen : UInt64 := 26
+public abbrev sftpTestHelloLen : UInt64 :=
+  26
 
 /-- Immutable client configuration loaded at `clientInit` and frozen thereafter. This is data. -/
 public structure ClientConfig where
@@ -68,6 +76,10 @@ public structure ClientConfig where
   execCmd : Arr UInt8 256
   /-- Length of `execCmd` (at most 255). -/
   execCmdLen : UInt64
+  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST` (default `"alice"`). -/
+  userName : Arr UInt8 64
+  /-- Length of `userName` (`1..64`). -/
+  userNameLen : UInt64
   /-- Whether valid keys (`--key`/`--host-pub` or `--test-keys`) were loaded. -/
   keysLoaded : Bool
   /-- Whether `--test-keys` was explicitly passed on the CLI. -/
@@ -75,15 +87,17 @@ public structure ClientConfig where
   deriving Data
 
 /-- Guard transition relation for `ClientConfig`. -/
-public abbrev ClientConfig.Step (_a _b : ClientConfig) : Prop := True
+public abbrev ClientConfig.Step (_a _b : ClientConfig) : Prop :=
+  True
 
 /- Initialize `ClientConfig` (sole mutating operation for frozen config fields). -/
 public mp def ClientConfig.init (cfg : &mut ClientConfig) (tcpMode : Bool) (connectPort : UInt64)
-  (testMode : UInt64) (testPath : &Arr UInt8 256) (testPathLen : UInt64)
-  (sessionMode : UInt64) (execCmd : &Arr UInt8 256) (execCmdLen : UInt64)
-  (keysMode : UInt8)
-  requires testPathLen ≤ 255 ∧ execCmdLen ≤ 255
-  ensures cfg'.testPathLen ≤ 255 ∧ cfg'.execCmdLen ≤ 255 : Unit := do
+  (testMode : UInt64) (testPath : &Arr UInt8 256) (testPathLen : UInt64) (sessionMode : UInt64)
+  (execCmd : &Arr UInt8 256) (execCmdLen : UInt64) (userName : &Arr UInt8 64) (userNameLen : UInt64)
+  (keysMode : UInt8) requires
+  testPathLen ≤ 255 ∧ execCmdLen ≤ 255 ∧ 1 ≤ userNameLen ∧ userNameLen ≤ 64 ensures
+  cfg'.testPathLen ≤ 255 ∧ cfg'.execCmdLen ≤ 255 ∧ 1 ≤ cfg'.userNameLen ∧ cfg'.userNameLen ≤ 64 :
+  Unit := do
   cfg.tcpMode := tcpMode
   cfg.connectPort := connectPort
   cfg.testMode := testMode
@@ -92,8 +106,11 @@ public mp def ClientConfig.init (cfg : &mut ClientConfig) (tcpMode : Bool) (conn
     cfg.testPath[i] := testPath[i]
   for i in 0...<256 do
     cfg.execCmd[i] := execCmd[i]
+  for i in 0...<64 do
+    cfg.userName[i] := userName[i]
   cfg.testPathLen := testPathLen
   cfg.execCmdLen := execCmdLen
+  cfg.userNameLen := userNameLen
   cfg.keysLoaded := keysMode != 0
   cfg.testKeys := keysMode == 2
 
@@ -104,7 +121,8 @@ Unfolds `Sftp.Channel.Wf` and `sessionChannelMaxPkt`. -/
 @[grind =]
 public theorem channel_wf_init :
     Sftp.Channel.Wf
-      (Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false) = True := by
+        (Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false) =
+      True := by
   simp [Sftp.Channel.Wf, sessionChannelMaxPkt, Sftp.sshMaxPacket]
 
 /-- Long-term user secret key material for the SSH/SFTP client. This is data. -/
@@ -130,11 +148,11 @@ public structure ClientTranscript where
   /-- Length of `vsBuf`. -/
   vsLen : usize
   /-- Client `KEXINIT` payload `I_C`. -/
-  icBuf : Arr UInt8 2048
+  icBuf : Arr UInt8 512
   /-- Length of `icBuf`. -/
   icLen : usize
-  /-- Server `KEXINIT` payload `I_S`. -/
-  isBuf : Arr UInt8 512
+  /-- Server `KEXINIT` payload `I_S` (up to 2048 B for OpenSSH `sshd`). -/
+  isBuf : Arr UInt8 2048
   /-- Length of `isBuf`. -/
   isLen : usize
   /-- Whether OpenSSH `kex-strict` was negotiated. -/
@@ -197,8 +215,8 @@ public structure ClientPtyState where
   localEofSent : Bool
   /-- Outgoing shell/exec channel data buffer. -/
   shellOutBuf : Arr UInt8 sessionPayloadMax
-  /-- Incoming shell/exec channel data buffer. -/
-  shellInBuf : Arr UInt8 1024
+  /-- Incoming shell/exec channel data buffer (holds up to `sessionPayloadMax` bytes). -/
+  shellInBuf : Arr UInt8 sessionPayloadMax
   deriving Data
 
 /-- Mutable state of the SSH/SFTP client reactor. This is data. -/
@@ -303,8 +321,8 @@ public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
 /-- Verified Ed25519 host-key pinning witness over `sessionId`. -/
 @[expose, grind =]
 public def HostKeyPin (expectedHostPk sessionId : List UInt8) : Prop :=
-  ∃ (sig64 : List UInt8), sig64.length = 64 ∧
-    Ed25519.edVerifySpec expectedHostPk sessionId sig64 = true
+  ∃ (sig64 : List UInt8),
+    sig64.length = 64 ∧ Ed25519.edVerifySpec expectedHostPk sessionId sig64 = true
 
 /-- Concrete buffer-length well-formedness on `ClientRoot`. This is proof-only evidence. -/
 public structure ClientRoot.BufWf (r : ClientRoot) : Prop where
@@ -312,27 +330,86 @@ public structure ClientRoot.BufWf (r : ClientRoot) : Prop where
   testPathLenLe : r.cfg.testPathLen ≤ 255
   /-- `--exec` command length fits in 255 bytes. -/
   execCmdLenLe : r.cfg.execCmdLen ≤ 255
+  /-- SSH username length is at least 1 byte. -/
+  userNameLenGe : 1 ≤ r.cfg.userNameLen
+  /-- SSH username length fits in 64 bytes. -/
+  userNameLenLe : r.cfg.userNameLen ≤ 64
   /-- Client banner length fits in 256 bytes. -/
   vcLenLe : r.tr.vcLen ≤ 256
   /-- Server banner length fits in 256 bytes. -/
   vsLenLe : r.tr.vsLen ≤ 256
-  /-- Client `KEXINIT` payload length fits in 2048 bytes. -/
-  icLenLe : r.tr.icLen ≤ 2048
-  /-- Server `KEXINIT` payload length fits in 512 bytes. -/
-  isLenLe : r.tr.isLen ≤ 512
+  /-- Client `KEXINIT` payload length fits in 512 bytes. -/
+  icLenLe : r.tr.icLen ≤ 512
+  /-- Server `KEXINIT` payload length fits in 2048 bytes. -/
+  isLenLe : r.tr.isLen ≤ 2048
 
 /-- Unfolding equivalence for `ClientRoot.BufWf` used by `mp.autoProve`. -/
 @[grind =]
 public theorem ClientRoot.BufWf.iff (r : ClientRoot) :
     r.BufWf ↔
-      r.cfg.testPathLen ≤ 255 ∧ r.cfg.execCmdLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧
-      r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 := by
+      r.cfg.testPathLen ≤ 255 ∧
+        r.cfg.execCmdLen ≤ 255 ∧
+        1 ≤ r.cfg.userNameLen ∧
+        r.cfg.userNameLen ≤ 64 ∧
+        r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 512 ∧ r.tr.isLen ≤ 2048 := by
   constructor
   · intro h
     cases h
     grind
   · intro h
     constructor <;> grind
+
+/-- Bounded client transcript lengths (`V_C`, `V_S`, `I_C`, `I_S`). -/
+@[expose, grind =]
+public def ClientTranscriptWf (tr : ClientTranscript) : Prop :=
+  tr.vcLen ≤ 256 ∧ tr.vsLen ≤ 256 ∧ tr.icLen ≤ 512 ∧ tr.isLen ≤ 2048
+
+/-- Preservation of packet-pipe fd, cipher activation, and guarded AEAD keys. -/
+@[expose, grind =]
+public def PipeActiveFrame (pipe pipe' : PacketPipe) (psec psec' : PacketSec) : Prop :=
+  pipe'.outFd = pipe.outFd ∧
+    pipe'.cipher.active = pipe.cipher.active ∧ psec'.cipherKeys = psec.cipherKeys
+
+/-- Preservation of core client reactor phase, channel, config, and cipher activation. -/
+@[expose, grind =]
+public def ClientFrame (r r' : ClientRoot) : Prop :=
+  r'.phase = r.phase ∧
+    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.pipe.cipher.active = r.pipe.cipher.active
+
+/-- Preservation of transcript bounds, phase, channel, config, and expected host key across KEX. -/
+@[expose, grind =]
+public def ClientKexFrame (r r' : ClientRoot) : Prop :=
+  ClientTranscriptWf r'.tr ∧
+    r'.phase = r.phase ∧
+    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk
+
+/-- Preservation of client reactor invariants across TCP SFTP request helpers. -/
+@[expose, grind =]
+public def ClientSftpTcpFrame (r r' : ClientRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧
+    r'.pipe.cipher.active = r.pipe.cipher.active ∧
+    r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.phase = r.phase ∧ r'.transport = r.transport
+
+/-- Preservation of authenticated client state across channel open and subsystem/shell setup. -/
+@[expose, grind =]
+public def ClientAuthChannelFrame (r r' : ClientRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧
+    r'.cfg = r.cfg ∧
+    r'.tr = r.tr ∧
+    r'.pipe.cipher.active = true ∧ r'.transport = r.transport ∧ r'.phase = .authenticated
+
+/-- Preservation of `.userAuth` invariants across user authentication exchange. -/
+@[expose, grind =]
+public def ClientUserAuthFrame (r r' : ClientRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧
+    r'.BufWf ∧
+    r'.tr.expectedHostPk = r.tr.expectedHostPk ∧
+    r'.tr.sessionId = r.tr.sessionId ∧ r'.phase = .userAuth ∧ r'.pipe.cipher.active = true
+
+/-- Preservation of `.init` invariants across TCP connect and banner exchange. -/
+@[expose, grind =]
+public def ClientBannerFrame (r' : ClientRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧ r'.BufWf ∧ r'.phase = .init ∧ r'.pipe.cipher.active = false
 
 /-- Active client post-auth phase predicate (`≥ .authenticated`, neither `.rejected` nor
 `.closed`). -/
@@ -381,15 +458,15 @@ public structure SshClientModel.Inv (m : SshClientModel) : Prop where
 public theorem SshClientModel.Inv.iff (m : SshClientModel) :
     m.Inv ↔
       Sftp.Channel.Wf m.chan ∧
-      (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
-      (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
-      (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
-      (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-        m.transportState = .connected ∧ m.cipherActive = true) ∧
-      (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-        m.chan.phase.toNat ≥ 2) ∧
-      (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-        HostKeyPin m.expectedHostPk m.sessionId) := by
+        (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
+        (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
+        (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
+        (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+          m.transportState = .connected ∧ m.cipherActive = true) ∧
+        (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+          m.chan.phase.toNat ≥ 2) ∧
+        (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+          HostKeyPin m.expectedHostPk m.sessionId) := by
   constructor
   · intro h
     cases h
@@ -439,16 +516,16 @@ public theorem _root_.Millipede.Examples.Ssh.Channel.encodeChannelRequestExec.ad
     first
     | omega
     | (cases d.wantReply <;> decide)
-    | (have := d.recipientChannel.toNat_lt
-       omega)
-    | (have := d.cols.toNat_lt
-       omega)
-    | (have := d.rows.toNat_lt
-       omega)
-    | (have := d.xpixel.toNat_lt
-       omega)
-    | (have := d.ypixel.toNat_lt
-       omega)
+    | ( have := d.recipientChannel.toNat_lt
+        omega)
+    | ( have := d.cols.toNat_lt
+        omega)
+    | ( have := d.rows.toNat_lt
+        omega)
+    | ( have := d.xpixel.toNat_lt
+        omega)
+    | ( have := d.ypixel.toNat_lt
+        omega)
 
 /- Encode `SSH_MSG_CHANNEL_OPEN` for `"session"` into `openBuf`. -/
 public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 sessionChannelOpenLen) ensures
@@ -461,28 +538,58 @@ public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 sessionChannelOpenLen)
   Codec.writeBE4 (&mut ow) sessionChannelMaxPkt.toUInt64
   return ow.pos
 
-/- Await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` and confirm `ch`. -/
+/- Parse `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` (91) into `remoteIdOut`, `remoteWinOut`, and capped
+`effMaxPktOut` (`1 ≤ effMaxPktOut ≤ sessionChannelMaxPkt`). -/
+private mp def parseChannelOpenConfirm (pkt : &[UInt8])
+  (remoteIdOut remoteWinOut effMaxPktOut : &mut UInt32) ensures
+  result = ok () → 1 ≤ effMaxPktOut' ∧ effMaxPktOut' ≤ sessionChannelMaxPkt.toNat :
+  Result Unit Unit := do
+  if pkt.len < sessionChannelOpenConfLen || pkt[0] != sshMsgChannelOpenConfirm then
+    return err ()
+  let s := &pkt[1...<sessionChannelOpenConfLen]
+  let mut r := s.reader
+  let _recip := try? Codec.readBE4 (&mut r)
+  let senderChan := try? Codec.readBE4 (&mut r)
+  let initWin := try? Codec.readBE4 (&mut r)
+  let maxPkt := try? Codec.readBE4 (&mut r)
+  if senderChan ≥ 4294967296 || initWin ≥ 4294967296 || maxPkt ≥ 4294967296 then
+    return err ()
+  let rawMax := maxPkt.toUInt32
+  let effMax : UInt32 :=
+    if rawMax == 0 then 1
+    else if rawMax > sessionChannelMaxPkt then sessionChannelMaxPkt else rawMax
+  remoteIdOut := senderChan.toUInt32
+  remoteWinOut := initWin.toUInt32
+  effMaxPktOut := effMax
+  return ok ()
+
+/- Await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`, parse peer channel id/window/maxPacket, and
+confirm `ch`. -/
 public mp def clientRecvOpenConfirm (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (ch : &mut Sftp.Channel)
-  requires Sftp.Channel.Wf ch ensures
-  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 1) :
+  (ch : &mut Sftp.Channel) requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧
+    PipeActiveFrame pipe pipe' psec psec' ∧ (result = ok () → ch'.phase.toNat = 1) :
   Result Unit Unit := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
-  if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelOpenConfirm then
+  if n < sessionChannelOpenConfLen || n > sessionPayloadMax then
     return err ()
+  let mut remoteId : UInt32 := 0
+  let mut remoteWin : UInt32 := 0
+  let mut effMaxPkt : UInt32 := 1
+  try?
+      parseChannelOpenConfirm (&pipe.io.pkt[0...<n]) (&mut remoteId) (&mut remoteWin)
+        (&mut effMaxPkt)
   let mut okFlag := false
-  Sftp.Channel.confirmOpen (&mut ch) 0 sessionChannelInitWin sessionChannelMaxPkt (&mut okFlag)
+  Sftp.Channel.confirmOpen (&mut ch) remoteId remoteWin effMaxPkt (&mut okFlag)
   if !okFlag then
     return err ()
   return ok ()
 
 /- Stage 4a: send `SSH_MSG_CHANNEL_OPEN` and await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`. -/
 public mp def clientOpenChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (ch : &mut Sftp.Channel)
-  requires Sftp.Channel.Wf ch ensures
-  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 1) :
+  (ch : &mut Sftp.Channel) requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧
+    PipeActiveFrame pipe pipe' psec psec' ∧ (result = ok () → ch'.phase.toNat = 1) :
   Result Unit Unit := do
   let mut okFlag := false
   let c := Sftp.Channel.openInit 0 sessionChannelInitWin sessionChannelMaxPkt (&mut okFlag)
@@ -498,10 +605,9 @@ public mp def clientOpenChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
 
 /- Await `SSH_MSG_CHANNEL_SUCCESS` and transition `ch` to active subsystem/shell phase. -/
 public mp def clientRecvChannelSuccess (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (ch : &mut Sftp.Channel)
-  requires Sftp.Channel.Wf ch ensures
-  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 2) :
+  (ch : &mut Sftp.Channel) requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧
+    PipeActiveFrame pipe pipe' psec psec' ∧ (result = ok () → ch'.phase.toNat = 2) :
   Result Unit Unit := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelSuccess then
@@ -513,18 +619,19 @@ public mp def clientRecvChannelSuccess (pipe : &mut PacketPipe) (psec : &mut Pac
   return ok ()
 
 /- Restore local stdin TTY if `ttyRawActive` is set. -/
-public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Arr UInt8 64)
-  requires True ensures True : Unit := do
+public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Arr UInt8 64) requires
+  True ensures True : Unit := do
   if ttyRawActive then
     match tryTtyRestore stdinFd (&savedTermios) with
-    | ok _ => return ()
-    | err _ => return ()
+    | ok _ =>
+      return ()
+    | err _ =>
+      return ()
 
 /- Restore local TTY if active, zeroize all secrets, and transition `r` to `.rejected` /
 `closed`. -/
 public mp def clientFailReject (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ∧ r.cfg.testPathLen ≤ 255 ∧ r.cfg.execCmdLen ≤ 255 ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
+  Sftp.Channel.Wf r.chan ∧ r.BufWf ensures
   ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected : Unit := do
   clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
   zeroizeSec32 (&mut r.sec.userSk)
@@ -538,8 +645,9 @@ public mp def clientFailReject (r : &mut ClientRoot) requires
 /- Restore local TTY if active, zeroize all secrets, and transition `r` to `.closed`. -/
 public mp def clientCloseClean (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧
-  (r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed)
-  ensures ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
+    (r.phase = .sftpOpen ∨
+      r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed) ensures
+  ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
   clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
   zeroizeSec32 (&mut r.sec.userSk)
   PacketSec.zeroize (&mut r.pipeSec)

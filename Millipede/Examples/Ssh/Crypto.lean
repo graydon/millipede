@@ -462,7 +462,7 @@ mp prove computeHybridSharedSecret by
 set_option mp.autoProve false in
 mp def buildExchangeTranscript (vc vs ic is ks qc qs : &[UInt8])
     (rawK : &Arr (Secret UInt8) 32) (tr : &mut Arr (Secret UInt8) 6144) requires
-    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len ≤ 2048 ∧ is.len ≤ 512 ∧
+    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ∧
     ks.len ≤ 64 ∧ qc.len ≤ 1280 ∧ qs.len ≤ 1200 ensures
     ∀ n, result = ok n → n ≤ 6144 ∧
       (tr'.toList.take n).map UInt8.toNat =
@@ -499,7 +499,7 @@ set_option mp.autoProve false in
 mp def computeExchangeHash (vc vs ic is ks qc qs : &[UInt8])
     (rawK : &Arr (Secret UInt8) 32) (tr : &mut Arr (Secret UInt8) 6144)
     (hSec : &mut Arr (Secret UInt8) 32) (hPub : &mut Arr UInt8 32) requires
-    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len ≤ 2048 ∧ is.len ≤ 512 ∧
+    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ∧
     ks.len ≤ 64 ∧ qc.len ≤ 1280 ∧ qs.len ≤ 1200 ensures
     result = ok () →
       Sha256.bytes8Arr hPub' =
@@ -1567,7 +1567,7 @@ public mp def clientKexFinish (vc vs ic is : &[UInt8]) (expectedHostPk : &Arr UI
     (trBuf : &mut Arr (Secret UInt8) 6144)
     (encOut decOut encLenOut decLenOut : &mut Arr (Secret UInt8) 32)
     (sessionIdOut : &mut Arr UInt8 32) requires
-    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len ≤ 2048 ∧ is.len ≤ 512 ensures
+    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ensures
     result = ok () →
       (∃ sig64 : List UInt8, sig64.length = 64 ∧
         Ed25519.edVerifySpec expectedHostPk.toList sessionIdOut'.toList sig64 = true) ∧

@@ -31,10 +31,8 @@ open Millipede.Examples.Ssh.SshWire
 /- Inner helper for TCP connect + banner exchange. -/
 public mp def clientBannerInner (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧ r.phase = .init ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.cfg.testPathLen ≤ 255 ∧ r'.cfg.execCmdLen ≤ 255 ∧
-  r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧ r'.tr.isLen ≤ 512 ∧
-  r'.phase = .init ∧ r'.pipe.cipher.active = false ∧
-  (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
+  ClientBannerFrame r' ∧ (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit :=
+  do
   try? clientInitTcpConnect (&mut r)
   return clientStageBanner (&mut r)
 
@@ -45,12 +43,14 @@ public mp def clientStepBanner (r : &mut ClientRoot) requires
     clientFailReject (&mut r)
   else
     match clientBannerInner (&mut r) with
-    | err _ => clientFailReject (&mut r)
-    | ok _ => r.phase := .bannerExchanged
+    | err _ =>
+      clientFailReject (&mut r)
+    | ok _ =>
+      r.phase := .bannerExchanged
 
 /- Run `.authenticated` channel-open step of the SSH/SFTP client reactor. -/
-public mp def clientStepAuthenticated (r : &mut ClientRoot)
-  requires ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
+public mp def clientStepAuthenticated (r : &mut ClientRoot) requires
+  ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
   if r.cfg.sessionMode == 0 then
     clientStepAuthSftp (&mut r)
   else if r.cfg.sessionMode == 2 then
@@ -66,7 +66,8 @@ public mp def clientStepSftp (r : &mut ClientRoot) requires ClientRoot.Inv r ens
     clientStepShell (&mut r)
   | .sftpReady =>
     match clientSftpInitInner (&mut r) with
-    | err _ => clientFailReject (&mut r)
+    | err _ =>
+      clientFailReject (&mut r)
     | ok _ =>
       r.phase := .sftpOpen
   | .sftpOpen =>
@@ -79,8 +80,8 @@ public mp def clientStepSftp (r : &mut ClientRoot) requires ClientRoot.Inv r ens
     clientFailReject (&mut r)
 
 /- Run one step of the SSH/SFTP client reactor. -/
-public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
-  ClientRoot.Inv r' : Unit := do
+public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures ClientRoot.Inv r' :
+  Unit := do
   if r.closed then
     clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
     r.pty.ttyRawActive := false
@@ -99,12 +100,10 @@ public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
     clientStepSftp (&mut r)
 
 mp program sshClient units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
-  Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args,
-  Millipede.Lib.Crypto.Sha256, Millipede.Lib.Crypto.Sha512, Millipede.Lib.Crypto.Field25519,
-  Millipede.Lib.Crypto.Ed25519,
+  Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Crypto.Sha256,
+  Millipede.Lib.Crypto.Sha512, Millipede.Lib.Crypto.Field25519, Millipede.Lib.Crypto.Ed25519,
   Millipede.Lib.Crypto.Sha3, Millipede.Lib.Crypto.MlKemNtt, Millipede.Lib.Crypto.MlKem,
-  Millipede.Lib.Crypto.CtA,
-  Millipede.Lib.Crypto.X25519, Millipede.Lib.Crypto.Poly1305,
+  Millipede.Lib.Crypto.CtA, Millipede.Lib.Crypto.X25519, Millipede.Lib.Crypto.Poly1305,
   Millipede.Lib.Crypto.Aead,
   Millipede.Examples.Ssh.Base64, Millipede.Examples.Ssh.Transport, Millipede.Examples.Ssh.KexAuth,
   Millipede.Examples.Ssh.Channel, Millipede.Examples.Ssh.Keys, Millipede.Examples.Ssh.Sftp,
@@ -112,8 +111,8 @@ mp program sshClient units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede
   Millipede.Examples.Ssh.UserAuthCrypto, Millipede.Examples.Ssh.Session,
   Millipede.Examples.Ssh.SshWire, Millipede.Examples.Ssh.ClientTypes,
   Millipede.Examples.Ssh.ClientArgs, Millipede.Examples.Ssh.ClientHandshake,
-  Millipede.Examples.Ssh.ClientSftp, Millipede.Examples.Ssh.ClientPty](root :
-  ClientRoot) init clientInit step clientStep invariant ClientRoot.Inv
+  Millipede.Examples.Ssh.ClientSftp, Millipede.Examples.Ssh.ClientPty](root : ClientRoot) init
+  clientInit step clientStep invariant ClientRoot.Inv
 
 end Millipede.Examples.Ssh.Client
 

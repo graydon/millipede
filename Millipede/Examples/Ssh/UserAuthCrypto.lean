@@ -62,7 +62,9 @@ mp prove buildUserAuthSignData by
     Codec.writeU8.Post, Window.pos, Window.end,
     Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
     Nat.sub_zero, Nat.zero_add, and_self, ↓reduceIte] at *
-  all_goals try (intro _ hn; cases hn)
+  all_goals try
+    intro _ hn
+    cases hn
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   · refine ⟨by have := Window.inside ‹Window 0 512›; omega, ?_⟩
@@ -77,14 +79,14 @@ mp prove buildUserAuthSignData by
     simp only [written, userAuthSignDataSpec, msgUserAuthReq] at *
     simp_all [List.append_assoc]
 
-/- Build and sign an RFC 4252 §7 `SSH_MSG_USERAUTH_REQUEST` for `"publickey"` using `userSk`. -/
+/- Build and encode an RFC 4252 §7 `SSH_MSG_USERAUTH_REQUEST` for `"publickey"` and `user`. -/
 set_option mp.autoProve false in
-mp def encodeUserAuthRequest (pkBlob : &Arr UInt8 51) (sigBlob : &Arr UInt8 83)
-    (out : &mut Arr UInt8 512) ensures
+mp def encodeUserAuthRequest (user : &[UInt8]) (pkBlob : &Arr UInt8 51) (sigBlob : &Arr UInt8 83)
+    (out : &mut Arr UInt8 512) requires 1 ≤ user.len ∧ user.len ≤ 64 ensures
     ∀ n, result = ok n → 1 ≤ n ∧ n ≤ 512 : Result Unit usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) msgUserAuthReq
-  Codec.writeLengthPrefixed (&mut w) (&"alice")
+  Codec.writeLengthPrefixed (&mut w) user
   Codec.writeLengthPrefixed (&mut w) (&"ssh-connection")
   Codec.writeLengthPrefixed (&mut w) (&"publickey")
   Codec.writeU8 (&mut w) 1
@@ -98,26 +100,31 @@ mp def encodeUserAuthRequest (pkBlob : &Arr UInt8 51) (sigBlob : &Arr UInt8 83)
 
 mp prove encodeUserAuthRequest by
   mp_vcgen
+  all_goals try have := user.bounded
   all_goals try simp only [encodeUserAuthRequest.Pre, encodeUserAuthRequest.Post,
     Codec.writeU8.Pre, Codec.writeU8.Post, Codec.writeLengthPrefixed.Pre,
     Codec.writeLengthPrefixed.Post, Slice.len, Slice.toList_ofVector,
     Vector.length_toList, Window.pos, Window.end,
     Nat.zero_add, Nat.sub_zero,
     and_self, ↓reduceIte] at *
-  all_goals try (intro _ hn; cases hn)
+  all_goals try
+    intro _ hn
+    cases hn
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
 
+/- Sign and encode an RFC 4252 §7 Ed25519 `"publickey"` `SSH_MSG_USERAUTH_REQUEST` for `user`. -/
 set_option mp.autoProve false in
-public mp def signPubkeyAuthPayload (sessionId : &Arr UInt8 32)
+public mp def signPubkeyAuthPayloadFor (user : &[UInt8]) (sessionId : &Arr UInt8 32)
     (userSk : &Arr (Secret UInt8) 32) (userPk : &Arr UInt8 32)
     (signData : &mut Arr UInt8 512) (sdSec : &mut Arr (Secret UInt8) 512)
     (out : &mut Arr UInt8 512)
+    requires 1 ≤ user.len ∧ user.len ≤ 64
     ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ 512 : Result Unit usize := do
   let mut pkBlob : Arr UInt8 51 := .replicate _ 0
   let mut pbw := pkBlob.writer
   encodeEd25519PubBlobExec (&mut pbw) (&userPk[0...<32])
-  let sdLen := try? buildUserAuthSignData (&sessionId) (&"alice") (&"ssh-connection")
+  let sdLen := try? buildUserAuthSignData (&sessionId) user (&"ssh-connection")
     (&pkBlob[0...<51]) (&mut signData)
   if sdLen > 512 then
     return err ()
@@ -129,12 +136,13 @@ public mp def signPubkeyAuthPayload (sessionId : &Arr UInt8 32)
   let mut sigBlob : Arr UInt8 83 := .replicate _ 0
   let mut sbw := sigBlob.writer
   encodeEd25519SigBlob (&mut sbw) (&sigPub[0...<64])
-  return encodeUserAuthRequest (&pkBlob) (&sigBlob) (&mut out)
+  return encodeUserAuthRequest user (&pkBlob) (&sigBlob) (&mut out)
 
-mp prove signPubkeyAuthPayload by
+mp prove signPubkeyAuthPayloadFor by
   mp_vcgen
-  all_goals try clear h_encodeEd25519PubBlobExec h_buildUserAuthSignData h_widenSlice512 h_edSign h_releaseArr64 h_encodeEd25519SigBlob
-  all_goals try simp only [signPubkeyAuthPayload.Pre, signPubkeyAuthPayload.Post,
+  all_goals try clear h_encodeEd25519PubBlobExec h_buildUserAuthSignData h_widenSlice512
+  all_goals try clear h_edSign h_releaseArr64 h_encodeEd25519SigBlob
+  all_goals try simp only [signPubkeyAuthPayloadFor.Pre, signPubkeyAuthPayloadFor.Post,
     encodeEd25519PubBlobExec.Pre, buildUserAuthSignData.Pre, widenSlice512.Pre, Ed25519.edSign.Pre,
     releaseArr64.Pre, encodeEd25519SigBlob.Pre, encodeUserAuthRequest.Pre,
     encodeUserAuthRequest.Post, Slice.len, Slice.toList_ofVector,
@@ -149,8 +157,11 @@ mp prove signPubkeyAuthPayload by
     rename_i hx
     have hxl1 := congrArg List.length hx
     simp only [Vector.length_toList] at hxl1)
+  all_goals try have := user.bounded
   all_goals try have := Window.inside ‹_›
-  all_goals try (intro _ hn; cases hn)
+  all_goals try
+    intro _ hn
+    cases hn
   all_goals try exact h_encodeUserAuthRequest _ rfl
   all_goals first
     | trivial
@@ -167,6 +178,15 @@ mp prove signPubkeyAuthPayload by
          try have h3 := congrArg List.length hc
          simp only [Vector.length_toList, List.length_take, List.length_drop] at *
          try omega })
+
+/- Sign and encode an RFC 4252 §7 Ed25519 `"publickey"` `SSH_MSG_USERAUTH_REQUEST` for `"alice"`. -/
+public mp def signPubkeyAuthPayload (sessionId : &Arr UInt8 32)
+    (userSk : &Arr (Secret UInt8) 32) (userPk : &Arr UInt8 32)
+    (signData : &mut Arr UInt8 512) (sdSec : &mut Arr (Secret UInt8) 512)
+    (out : &mut Arr UInt8 512)
+    ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ 512 : Result Unit usize := do
+  return signPubkeyAuthPayloadFor (&"alice") (&sessionId) (&userSk) (&userPk)
+    (&mut signData) (&mut sdSec) (&mut out)
 
 set_option mp.autoProve false in
 mp def decodeAuthKeyAndSig (pkt : &[UInt8]) (blobOff blobLen sigOff sigLen : usize)

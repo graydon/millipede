@@ -5,7 +5,7 @@ public import Millipede.Examples.Ssh.ClientTypes
 /-!
 # SSH Client CLI Argument Parsing, Key Loading, and Reactor Initialization
 
-This module handles command-line argument parsing (`--connect`, `--key`, `--host-pub`,
+This module handles command-line argument parsing (`--connect`, `--user`, `--key`, `--host-pub`,
 `--test-keys`, `--path`, `--bad-path`, `--shell`, `--exec`), OpenSSH Ed25519 key loading via
 `KeyFileScratch`, TCP socket connect (`clientInitTcpConnect`), and `clientInit`.
 -/
@@ -40,6 +40,10 @@ public structure ClientCliArgs where
   execCmd : Arr UInt8 256
   /-- Length of `execCmd` (at most 255). -/
   execCmdLen : UInt64
+  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST` (default `"alice"`). -/
+  userName : Arr UInt8 64
+  /-- Length of `userName` (`1..64`). -/
+  userNameLen : UInt64
   /-- Whether valid keys (`--key`/`--host-pub` or `--test-keys`) were loaded. -/
   keysLoaded : Bool
   /-- Whether `--test-keys` was passed on the command line. -/
@@ -165,20 +169,48 @@ public mp def clientInitDefaultKeys (expectedHostPk : &mut Arr UInt8 32)
   Ed25519.edDerivePk (&mut userPkSec) (&userSk)
   releaseArr32 (&userPkSec) (&mut userPk)
 
+/- Parse optional `--user <name>` from `cmdBuf` (`1..64` bytes), defaulting to `"alice"`. -/
+set_option maxRecDepth 2048 in
+public mp def clientInitUserName (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
+  (userName : &mut Arr UInt8 64)
+  requires cmdLen ≤ 4096 ensures ∀ l, result = ok l → 1 ≤ l ∧ l ≤ 64 : Result Unit usize := do
+  let mut valBuf : Arr UInt8 256 := .replicate _ 0
+  match findFlagValue (&cmdBuf) cmdLen (&"--user") (&mut valBuf) with
+  | ok ulen =>
+    if ulen < 1 || ulen > 64 then
+      return err ()
+    for i in 0...<64 do
+      if i < ulen then
+        userName[i] := valBuf[i]
+      else
+        userName[i] := 0
+    return ok ulen
+  | err _ =>
+    userName[0] := 97
+    userName[1] := 108
+    userName[2] := 105
+    userName[3] := 99
+    userName[4] := 101
+    return ok 5
+
 /- Parse CLI args and load OpenSSH client key / host public key (or `--test-keys`) into `cli`,
 returning `testPathLen`. -/
 public mp def clientInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
   (ks : &mut KeyFileScratch) (userSk : &mut Arr (Secret UInt8) 32)
   (userPk expectedHostPk : &mut Arr UInt8 32) (cli : &mut ClientCliArgs)
-  ensures (∀ l, result = ok l → l ≤ 255) ∧ cli'.execCmdLen ≤ 255 : Result Unit usize := do
+  ensures (∀ l, result = ok l → l ≤ 255) ∧ cli'.execCmdLen ≤ 255 ∧
+    1 ≤ cli'.userNameLen ∧ cli'.userNameLen ≤ 64 : Result Unit usize := do
   let cmdLen := Args.readCmdline (&mut cmdBuf)
   cli.execCmdLen := 0
+  cli.userNameLen := 5
   cli.keysLoaded := false
   cli.testKeys := hasFlag (&cmdBuf) cmdLen (&"--test-keys")
   try? clientInitConnectPort (&cmdBuf) cmdLen (&mut cli.tcpMode) (&mut cli.connectPort)
   let tlen := try? clientInitTestPath (&cmdBuf) cmdLen (&mut cli.testMode) (&mut cli.testPath)
   let clen := try? clientInitSessionMode (&cmdBuf) cmdLen (&mut cli.sessionMode) (&mut cli.execCmd)
   cli.execCmdLen := clen.toUInt64
+  let ulen := try? clientInitUserName (&cmdBuf) cmdLen (&mut cli.userName)
+  cli.userNameLen := ulen.toUInt64
   if cli.testKeys then
     clientInitDefaultKeys (&mut expectedHostPk) (&mut userSk) (&mut userPk)
     cli.keysLoaded := true
@@ -213,7 +245,7 @@ public mp def clientInit (r : &mut ClientRoot) ensures
   zeroizeSec32 (&mut r.sec.userSk)
   PacketSec.init (&mut r.pipeSec)
   let mut cli : ClientCliArgs :=
-    ⟨false, 0, 0, .replicate _ 0, 0, .replicate _ 0, 0, false, false⟩
+    ⟨false, 0, 0, .replicate _ 0, 0, .replicate _ 0, 0, .replicate _ 0, 5, false, false⟩
   let mut testPathLen : usize := 0
   let mut initOk := true
   match clientInitFromArgs (&mut r.scratch.cmdBuf) (&mut r.scratch.keyScratch)
@@ -227,7 +259,8 @@ public mp def clientInit (r : &mut ClientRoot) ensures
     cli.tcpMode := true
     cli.connectPort := 0
   ClientConfig.init (&mut r.cfg) cli.tcpMode cli.connectPort cli.testMode (&cli.testPath)
-    testPathLen.toUInt64 cli.sessionMode (&cli.execCmd) cli.execCmdLen keysMode
+    testPathLen.toUInt64 cli.sessionMode (&cli.execCmd) cli.execCmdLen
+    (&cli.userName) cli.userNameLen keysMode
   r.closed := false
   r.failed := false
   r.phase := .init

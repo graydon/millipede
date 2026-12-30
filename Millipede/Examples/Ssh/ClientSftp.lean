@@ -25,12 +25,26 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
-/- Stage 4b: encode `SSH_MSG_CHANNEL_REQUEST` for `"sftp"` into `reqBuf` via
-`Channel.encodeChannelRequestExec`. -/
+/-- Encoded `"sftp"` subsystem channel request fits inside the 1024-byte channel request buffer
+for any recipient channel ID. -/
+private theorem encodeSftpSubsysReq_len (remoteId : UInt32) :
+    (encodeChannelRequest
+      ((ChannelReqData.mk remoteId reqKindSubsystem true 0 0 0 0 4 0).toSpec
+        (#b"sftp").toList [])).length ≤ 1024 := by
+  have hwf :
+      ((ChannelReqData.mk remoteId reqKindSubsystem true 0 0 0 0 4 0).toSpec
+        (#b"sftp").toList []).WellFormed := by
+    simp [ChannelReqData.toSpec, ChannelReqPacket.WellFormed, reqKindPtyReq,
+      reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem, maxSubsysLen]
+  exact length_encodeChannelRequest hwf
+
+/- Stage 4b: encode `SSH_MSG_CHANNEL_REQUEST` for `"sftp"` addressed to `remoteId` into `reqBuf`
+via `Channel.encodeChannelRequestExec`. -/
 set_option mp.autoProve false in
-public mp def encodeSftpSubsysReq (reqBuf : &mut Arr UInt8 sessionChannelReqMax) ensures
+public mp def encodeSftpSubsysReq (remoteId : UInt32)
+  (reqBuf : &mut Arr UInt8 sessionChannelReqMax) ensures
   result ≤ sessionChannelReqMax : usize := do
-  let d : ChannelReqData := ⟨0, reqKindSubsystem, true, 0, 0, 0, 0, 4, 0⟩
+  let d : ChannelReqData := ⟨remoteId, reqKindSubsystem, true, 0, 0, 0, 0, 4, 0⟩
   let empty : Arr UInt8 1 := .replicate _ 0
   let mut rw := reqBuf.writer
   encodeChannelRequestExec (&mut rw) (&d) (&"sftp") (&empty[0...<0])
@@ -44,6 +58,7 @@ mp prove encodeSftpSubsysReq by
       Slice.len, Window.pos, sizeMax]
   all_goals try omega
   all_goals try decide
+  all_goals try exact encodeSftpSubsysReq_len remoteId
 
 /- Request the `"sftp"` subsystem and wait for `SSH_MSG_CHANNEL_SUCCESS`. -/
 public mp def clientRequestSftp (pipe : &mut PacketPipe) (psec : &mut PacketSec)
@@ -51,7 +66,7 @@ public mp def clientRequestSftp (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
   (result = ok () → ch'.phase.toNat = 2) : Result Unit Unit := do
-  let reqLen := encodeSftpSubsysReq (&mut reqBuf)
+  let reqLen := encodeSftpSubsysReq ch.remoteId (&mut reqBuf)
   if reqLen == 0 || reqLen > sessionChannelReqMax then
     return err ()
   try? sendPkt (&reqBuf[0...<reqLen]) (&mut pipe) (&mut psec)
@@ -145,19 +160,39 @@ public mp def clientSftpOpen (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   handleSlot := 0
   return ok ()
 
-/- Send `SSH_MSG_CHANNEL_CLOSE` and await the server's `SSH_MSG_CHANNEL_CLOSE`. -/
+/- Send `SSH_MSG_CHANNEL_CLOSE` to `ch.remoteId` and await the peer's `SSH_MSG_CHANNEL_CLOSE`,
+skipping trailing `CHANNEL_EOF`, `CHANNEL_REQUEST` (e.g. `"exit-status"`), and data frames. -/
 public mp def clientCloseChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (ch : &mut Sftp.Channel)
   requires Sftp.Channel.Wf ch ensures
-  Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 3) :
+  Sftp.Channel.Wf ch' ∧ PipeActiveFrame pipe pipe' psec psec' ∧
+  (result = ok () → ch'.phase.toNat = 3) :
   Result Unit Unit := do
+  let rid := ch.remoteId
   Sftp.Channel.closeChan (&mut ch)
-  try? sendChannelCtrl sshMsgChannelClose (&mut pipe) (&mut psec)
-  let n := try? recvAppPkt (&mut pipe) (&mut psec)
-  if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelClose then
-    return err ()
-  return ok ()
+  try? sendChannelCtrlTo sshMsgChannelClose rid (&mut pipe) (&mut psec)
+  let mut gotClose := false
+  let mut failed := false
+  for _ in 0...<16
+      invariant _ _ => PipeActiveFrame pipe pipe' psec psec' do
+    if !gotClose && !failed then
+      match recvAppPkt (&mut pipe) (&mut psec) with
+      | err _ => failed := true
+      | ok n =>
+        if n < 1 || n > sessionPayloadMax then
+          failed := true
+        else
+          let msg := pipe.io.pkt[0]
+          if msg == sshMsgChannelClose then
+            gotClose := true
+          else if msg == sshMsgChannelEof || msg == Sftp.sshMsgChannelRequest ||
+              msg == sshMsgChannelData || msg == sshMsgChannelExtData then
+            let _ := 0
+          else
+            failed := true
+  if gotClose && !failed then
+    return ok ()
+  return err ()
 
 /- Encode SFTP v3 `CLOSE` packet into `bufA`. -/
 public mp def clientEncodeSftpCloseBuf (slot : UInt32) (bufA : &mut Arr UInt8 sessionBannerMax)
@@ -193,14 +228,14 @@ public mp def clientParseLargeSftpReply (pkt : &[UInt8]) (sftpBuf : &mut Arr UIn
   let mut sr := srSlice.reader
   return parseSftpHdr (&mut sr)
 
-/- Send an SFTP packet `sftpPayload` and receive the SFTP reply into `sftpBuf[0...<replyLen]`,
-returning `(pktType, reqId, bodyLen)`. -/
-public mp def clientSftpLargeRpc (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpPayload : &[UInt8]) (sftpBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
-  (replyLen : &mut UInt64) requires sftpPayload.len ≤ 1024 ensures
-  pipe'.cipher.active = pipe.cipher.active ∧ psec'.cipherKeys = psec.cipherKeys ∧
+/- Send an SFTP packet `sftpPayload` on channel `remoteId` and receive the SFTP reply into
+`sftpBuf[0...<replyLen]`, returning `(pktType, reqId, bodyLen)`. -/
+public mp def clientSftpLargeRpc (remoteId : UInt32) (pipe : &mut PacketPipe)
+  (psec : &mut PacketSec) (sftpPayload : &[UInt8]) (sftpBuf : &mut Arr UInt8 1024)
+  (kexOutBuf : &mut Arr UInt8 1920) (replyLen : &mut UInt64) requires sftpPayload.len ≤ 1024 ensures
+  PipeActiveFrame pipe pipe' psec psec' ∧
   (∀ h, result = ok h → replyLen' ≤ 1024) : Result Unit SftpHdr := do
-  let dl := buildChannelDataSlice sftpPayload (&mut kexOutBuf[0...<1536])
+  let dl := buildChannelDataTo remoteId sftpPayload (&mut kexOutBuf[0...<1536])
   if dl == 0 || dl > sessionPayloadMax then
     return err ()
   try? sendPkt (&kexOutBuf[0...<dl]) (&mut pipe) (&mut psec)
@@ -208,6 +243,20 @@ public mp def clientSftpLargeRpc (pipe : &mut PacketPipe) (psec : &mut PacketSec
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelData then
     return err ()
   return clientParseLargeSftpReply (&pipe.io.pkt[0...<n]) (&mut sftpBuf) (&mut replyLen)
+
+/- SFTP `INIT` -> `VERSION` using `sftpBuf` (1024 B) so OpenSSH `internal-sftp` extension
+advertisements in `FXP_VERSION` succeed cleanly. -/
+public mp def clientSftpInitLarge (remoteId : UInt32) (pipe : &mut PacketPipe)
+  (psec : &mut PacketSec) (bufA : &mut Arr UInt8 sessionBannerMax)
+  (sftpBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920) ensures
+  PipeActiveFrame pipe pipe' psec psec' : Result Unit Unit := do
+  try? clientEncodeSftpInitBuf (&mut bufA)
+  let mut rLen64 : UInt64 := 0
+  let hdr := try? clientSftpLargeRpc remoteId (&mut pipe) (&mut psec)
+    (&bufA[0...<sftpHdrLen]) (&mut sftpBuf) (&mut kexOutBuf) (&mut rLen64)
+  if hdr.pktType != fxpVersion then
+    return err ()
+  return ok ()
 
 /- Encode `FXP_OPEN` packet into `sftpOutBuf`. -/
 set_option mp.autoProve false in
@@ -498,19 +547,56 @@ public mp def verifySftpReadHello (body : &[UInt8]) : Result Unit Unit := do
     return err ()
   return ok ()
 
+/- Build the target SFTP test file path (`<testPath>/hello.txt` when `--path` is set, else
+`"hello.txt"`). -/
+private mp def clientBuildSftpFilePath (cfg : &ClientConfig) (out : &mut Arr UInt8 256)
+  requires cfg.testPathLen ≤ 255 ensures
+  ∀ l, result = ok l → 1 ≤ l ∧ l ≤ 255 : Result Unit usize := do
+  let mut w := out.writer
+  if cfg.testMode == 1 then
+    let tlen := cfg.testPathLen.toUsize
+    if tlen < 1 || tlen > 245 then
+      return err ()
+    Codec.writeBytes (&mut w) (&cfg.testPath[0...<tlen])
+    Codec.writeU8 (&mut w) 47
+    Codec.writeBytes (&mut w) (&"hello.txt")
+    let total := w.pos
+    if total < 1 || total > 255 then
+      return err ()
+    return ok total
+  Codec.writeBytes (&mut w) (&"hello.txt")
+  let total := w.pos
+  if total < 1 || total > 255 then
+    return err ()
+  return ok total
+
+/- Build the target SFTP directory path (`<testPath>` when `--path` is set, else `"."`). -/
+private mp def clientBuildSftpDirPath (cfg : &ClientConfig) (out : &mut Arr UInt8 256)
+  requires cfg.testPathLen ≤ 255 ensures
+  ∀ l, result = ok l → 1 ≤ l ∧ l ≤ 255 : Result Unit usize := do
+  let mut w := out.writer
+  if cfg.testMode == 1 then
+    let tlen := cfg.testPathLen.toUsize
+    if tlen < 1 || tlen > 255 then
+      return err ()
+    Codec.writeBytes (&mut w) (&cfg.testPath[0...<tlen])
+    let total := w.pos
+    if total < 1 || total > 255 then
+      return err ()
+    return ok total
+  Codec.writeU8 (&mut w) 46
+  return ok 1
+
 /- TCP SFTP part 1a: `OPEN` (write|creat|trunc) → `WRITE` → `CLOSE`. -/
 public mp def clientSftpTcpWrite (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
+  let plen := try? clientBuildSftpFilePath (&r.cfg) (&mut r.scratch.bufA)
   let mut rLen64 : UInt64 := 0
-  let len1 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 1 (&"hello.txt") sftpFxfWriteCreatTrunc
+  let len1 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 1 (&r.scratch.bufA[0...<plen])
+    sftpFxfWriteCreatTrunc
   if len1 > 1024 then return err ()
-  let h1 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h1 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len1]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen1 := rLen64.toUsize
@@ -519,7 +605,7 @@ public mp def clientSftpTcpWrite (r : &mut ClientRoot) requires
   let slot1 := try? decodeSftpSlot (&r.scratch.sftpBuf[sftpHdrLen...<rLen1])
   let len2 := encodeSftpWritePkt (&mut r.scratch.sftpOutBuf) 2 slot1 (&"hello from millipede sftp\n")
   if len2 > 1024 then return err ()
-  let h2 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h2 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len2]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen2 := rLen64.toUsize
@@ -530,26 +616,23 @@ public mp def clientSftpTcpWrite (r : &mut ClientRoot) requires
     return err ()
   let len3 := encodeSftpHandleCmdPkt (&mut r.scratch.sftpOutBuf) fxpClose 3 slot1
   if len3 > 1024 then return err ()
-  let h3 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h3 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len3]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   if h3.pktType != fxpStatus then
     return err ()
   return ok ()
 
-/- TCP SFTP part 1b: `STAT` `"hello.txt"` and verify size `26`. -/
+/- TCP SFTP part 1b: `STAT` target file and verify size `26`. -/
 public mp def clientSftpTcpStat (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
+  let plen := try? clientBuildSftpFilePath (&r.cfg) (&mut r.scratch.bufA)
   let mut rLen64 : UInt64 := 0
-  let len4 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) fxpStat 4 (&"hello.txt")
+  let len4 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) fxpStat 4
+    (&r.scratch.bufA[0...<plen])
   if len4 > 1024 then return err ()
-  let h4 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h4 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len4]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen4 := rLen64.toUsize
@@ -562,29 +645,21 @@ public mp def clientSftpTcpStat (r : &mut ClientRoot) requires
 
 /- TCP SFTP part 1: `OPEN` (write|creat|trunc) → `WRITE` → `CLOSE` → `STAT`. -/
 public mp def clientSftpTcpPart1 (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
   try? clientSftpTcpWrite (&mut r)
   return clientSftpTcpStat (&mut r)
 
 /- TCP SFTP part 2a: `OPEN` (read) → `READ` → `CLOSE`. -/
 public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
+  let plen := try? clientBuildSftpFilePath (&r.cfg) (&mut r.scratch.bufA)
   let mut rLen64 : UInt64 := 0
-  let len5 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 5 (&"hello.txt") sftpFxfRead
+  let len5 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 5 (&r.scratch.bufA[0...<plen])
+    sftpFxfRead
   if len5 > 1024 then return err ()
-  let h5 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h5 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len5]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen5 := rLen64.toUsize
@@ -593,7 +668,7 @@ public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
   let slot2 := try? decodeSftpSlot (&r.scratch.sftpBuf[sftpHdrLen...<rLen5])
   let len6 := encodeSftpReadPkt (&mut r.scratch.sftpOutBuf) 6 slot2 0 64
   if len6 > 1024 then return err ()
-  let h6 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h6 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len6]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen6 := rLen64.toUsize
@@ -602,7 +677,7 @@ public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
   try? verifySftpReadHello (&r.scratch.sftpBuf[sftpHdrLen...<rLen6])
   let len7 := encodeSftpHandleCmdPkt (&mut r.scratch.sftpOutBuf) fxpClose 7 slot2
   if len7 > 1024 then return err ()
-  let h7 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h7 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len7]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   if h7.pktType != fxpStatus then
@@ -611,17 +686,14 @@ public mp def clientSftpTcpRead (r : &mut ClientRoot) requires
 
 /- TCP SFTP part 2b: `OPENDIR` → `READDIR` → `CLOSE`. -/
 public mp def clientSftpTcpDir (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
+  let dlen := try? clientBuildSftpDirPath (&r.cfg) (&mut r.scratch.bufA)
   let mut rLen64 : UInt64 := 0
-  let len8 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) fxpOpendir 8 (&".")
+  let len8 := encodeSftpPathCmdPkt (&mut r.scratch.sftpOutBuf) fxpOpendir 8
+    (&r.scratch.bufA[0...<dlen])
   if len8 > 1024 then return err ()
-  let h8 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h8 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len8]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   let rLen8 := rLen64.toUsize
@@ -630,14 +702,14 @@ public mp def clientSftpTcpDir (r : &mut ClientRoot) requires
   let dslot := try? decodeSftpSlot (&r.scratch.sftpBuf[sftpHdrLen...<rLen8])
   let len9 := encodeSftpHandleCmdPkt (&mut r.scratch.sftpOutBuf) fxpReaddir 9 dslot
   if len9 > 1024 then return err ()
-  let h9 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h9 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len9]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   if h9.pktType != fxpName then
     return err ()
   let len10 := encodeSftpHandleCmdPkt (&mut r.scratch.sftpOutBuf) fxpClose 10 dslot
   if len10 > 1024 then return err ()
-  let h10 := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+  let h10 := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&r.scratch.sftpOutBuf[0...<len10]) (&mut r.scratch.sftpBuf)
     (&mut r.kex.kexOutBuf) (&mut rLen64)
   if h10.pktType != fxpStatus then
@@ -646,13 +718,8 @@ public mp def clientSftpTcpDir (r : &mut ClientRoot) requires
 
 /- TCP SFTP part 2: `OPEN` (read) → `READ` → `CLOSE` → `OPENDIR` → `READDIR` → `CLOSE`. -/
 public mp def clientSftpTcpPart2 (r : &mut ClientRoot) requires
-  Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport : Result Unit Unit := do
+  r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
+  ClientSftpTcpFrame r r' : Result Unit Unit := do
   try? clientSftpTcpRead (&mut r)
   return clientSftpTcpDir (&mut r)
 
@@ -660,19 +727,14 @@ public mp def clientSftpTcpPart2 (r : &mut ClientRoot) requires
 `OPEN`/`WRITE`/`CLOSE`/`STAT`/`OPEN`/`READ`/`CLOSE`/`OPENDIR`/`READDIR`/`CLOSE` roundtrip. -/
 public mp def clientSftpTcpRun (r : &mut ClientRoot) requires
   r.cfg.testPathLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.sec.userSk = r.sec.userSk ∧ r'.pipeSec.cipherKeys = r.pipeSec.cipherKeys ∧
-  r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.tr.sessionId = r.tr.sessionId ∧
-  r'.tr.userPk = r.tr.userPk ∧ r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧
-  r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport ∧
+  ClientSftpTcpFrame r r' ∧
   (result = ok () → r'.chan.phase.toNat = 3) : Result Unit Unit := do
   let mut rLen64 : UInt64 := 0
   if r.cfg.testMode == 2 then
     let len0 := encodeSftpOpenPkt (&mut r.scratch.sftpOutBuf) 10
       (&r.cfg.testPath[0...<r.cfg.testPathLen.toUsize]) sftpFxfRead
     if len0 > 1024 then return err ()
-    let hdr := try? clientSftpLargeRpc (&mut r.pipe) (&mut r.pipeSec)
+    let hdr := try? clientSftpLargeRpc r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
       (&r.scratch.sftpOutBuf[0...<len0]) (&mut r.scratch.sftpBuf)
       (&mut r.kex.kexOutBuf) (&mut rLen64)
     let rLen0 := rLen64.toUsize
@@ -686,12 +748,12 @@ public mp def clientSftpTcpRun (r : &mut ClientRoot) requires
   try? clientSftpTcpPart2 (&mut r)
   return clientCloseChannel (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan)
 
-/- Inner helper for `clientSftpInit` in `.sftpReady`. -/
+/- Inner helper for `clientSftpInitLarge` in `.sftpReady`. -/
 public mp def clientSftpInitInner (r : &mut ClientRoot)
   requires ClientRoot.Inv r ∧ r.phase = .sftpReady ensures
   ClientRoot.Inv r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
-  return clientSftpInit (&mut r.pipe) (&mut r.pipeSec)
-    (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC)
+  return clientSftpInitLarge r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
+    (&mut r.scratch.bufA) (&mut r.scratch.sftpBuf) (&mut r.kex.kexOutBuf)
 
 /- Inner helper for stdio `clientSftpOpen`. -/
 public mp def clientSftpOpenInner (r : &mut ClientRoot)
@@ -715,8 +777,7 @@ public mp def clientStepSftpOpen (r : &mut ClientRoot)
 /- Inner helper for stdio `clientSftpClose`. -/
 public mp def clientSftpCloseInner (r : &mut ClientRoot)
   requires ClientRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.phase = .sftpHandleOpen ∧
-  r'.transport = r.transport ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
+  ClientSftpTcpFrame r r' ∧
   (result = ok () → r'.chan.phase.toNat = 3) : Result Unit Unit := do
   return clientSftpClose (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan)
     (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC) r.handleSlot
@@ -731,8 +792,7 @@ public mp def clientStepSftpHandle (r : &mut ClientRoot)
 /- Inner helper for `clientStepAuthSftp`. -/
 public mp def clientAuthSftpInner (r : &mut ClientRoot)
   requires ClientRoot.Inv r ∧ r.phase = .authenticated ensures
-  Sftp.Channel.Wf r'.chan ∧ r'.cfg = r.cfg ∧ r'.tr = r.tr ∧
-  r'.pipe.cipher.active = true ∧ r'.transport = r.transport ∧ r'.phase = .authenticated ∧
+  ClientAuthChannelFrame r r' ∧
   (result = ok () → r'.chan.phase.toNat ≥ 2) : Result Unit Unit := do
   return clientStageChannel (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan) (&mut r.scratch.reqBuf)
 

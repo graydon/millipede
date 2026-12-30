@@ -9,7 +9,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+sshd_pid=""
+cleanup() {
+  if [ -n "$sshd_pid" ]; then
+    kill "$sshd_pid" 2>/dev/null || true
+    wait "$sshd_pid" 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 taskset -c 0-5 lake build Millipede.Examples.Ssh.Session \
   Millipede.Examples.Ssh.SshServer Millipede.Examples.Ssh.SshClient millipede-link
@@ -441,3 +449,158 @@ if ! grep -q "hello_openssh_tty" "$work/openssh_tty.out"; then
   exit 1
 fi
 echo "PASS: Live OpenSSH /usr/bin/ssh -tt interactive PTY"
+
+# 5. Stage 5: Live sshClient.run -> stock OpenSSH /usr/sbin/sshd interop (4 hard assertions)
+if [ ! -x /usr/sbin/sshd ]; then
+  echo "FAIL: /usr/sbin/sshd not found"
+  exit 1
+fi
+
+sshd_user="$(whoami)"
+sshd_port=$(pick_port)
+cat >"$work/sshd_config" <<SSHD_EOF
+Port $sshd_port
+ListenAddress 127.0.0.1
+HostKey $work/host_key
+AuthorizedKeysFile $work/client_key.pub
+StrictModes no
+UsePAM no
+PasswordAuthentication no
+PubkeyAuthentication yes
+KexAlgorithms mlkem768x25519-sha256
+Ciphers chacha20-poly1305@openssh.com
+HostKeyAlgorithms ssh-ed25519
+PidFile $work/sshd.pid
+Subsystem sftp internal-sftp
+LogLevel INFO
+SSHD_EOF
+
+/usr/sbin/sshd -D -e -f "$work/sshd_config" >"$work/sshd.log" 2>&1 &
+sshd_pid=$!
+
+python3 - "$sshd_port" <<'PY'
+import socket, sys, time
+port = int(sys.argv[1])
+deadline = time.time() + 5.0
+while time.time() < deadline:
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=0.5)
+        s.close()
+        sys.exit(0)
+    except OSError:
+        time.sleep(0.05)
+print("FAIL: sshd did not start listening in time", file=sys.stderr)
+sys.exit(1)
+PY
+
+# (h) Live sshClient.run --exec against stock OpenSSH sshd
+set +e
+timeout 15s "$work/sshClient.run" --connect "$sshd_port" --user "$sshd_user" \
+  --key "$work/client_key" --host-pub "$work/host_key.pub" \
+  --exec "echo hello_from_sshd" </dev/null >"$work/sshd_exec.out" 2>"$work/sshd_exec.err"
+cli_sshd_exec_rc=$?
+set -e
+printf 'hello_from_sshd\n' >"$work/sshd_exec.expected"
+if [ "$cli_sshd_exec_rc" -ne 0 ] || ! cmp -s "$work/sshd_exec.out" "$work/sshd_exec.expected"; then
+  echo "FAIL: sshClient -> stock sshd --exec failed (rc=$cli_sshd_exec_rc)"
+  echo "--- stdout ---"; cat "$work/sshd_exec.out"
+  echo "--- stderr ---"; cat "$work/sshd_exec.err"
+  echo "--- sshd.log ---"; cat "$work/sshd.log"
+  exit 1
+fi
+echo "PASS: Live sshClient -> stock OpenSSH sshd --exec \"echo hello_from_sshd\""
+
+# (i) Live sshClient.run --shell interactive PTY against stock OpenSSH sshd
+python3 - "$work/sshClient.run" "$sshd_port" "$sshd_user" \
+  "$work/client_key" "$work/host_key.pub" "$work/sshd.log" <<'PY'
+import os, pty, select, subprocess, sys, time
+
+client, port, user, key, host_pub, sshd_log = sys.argv[1:7]
+master_fd, slave_fd = pty.openpty()
+proc = subprocess.Popen(
+    [client, "--connect", port, "--user", user, "--key", key,
+     "--host-pub", host_pub, "--shell"],
+    stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True
+)
+os.close(slave_fd)
+
+out = bytearray()
+sent = False
+start = time.time()
+deadline = start + 15.0
+while time.time() < deadline:
+    if not sent and (time.time() - start > 0.4 or len(out) > 0):
+        os.write(master_fd, b"echo hello_sshd_shell\nexit\n")
+        sent = True
+    r, _, _ = select.select([master_fd], [], [], 0.1)
+    if r:
+        try:
+            chunk = os.read(master_fd, 4096)
+            if not chunk:
+                break
+            out.extend(chunk)
+        except OSError:
+            break
+    if proc.poll() is not None:
+        while True:
+            r2, _, _ = select.select([master_fd], [], [], 0.05)
+            if not r2:
+                break
+            try:
+                chunk = os.read(master_fd, 4096)
+                if not chunk:
+                    break
+                out.extend(chunk)
+            except OSError:
+                break
+        break
+
+os.close(master_fd)
+rc = proc.wait(timeout=5)
+text = out.decode("utf-8", errors="replace")
+if rc != 0 or "hello_sshd_shell" not in text:
+    print(f"FAIL: sshClient -> stock sshd --shell failed (rc={rc})")
+    print("--- pty output ---", text)
+    print("--- sshd.log ---", open(sshd_log).read())
+    sys.exit(1)
+PY
+echo "PASS: Live sshClient -> stock OpenSSH sshd --shell interactive PTY"
+
+# (j) Live sshClient.run SFTP v3 roundtrip against stock OpenSSH sshd internal-sftp
+mkdir -p "$work/sshd_sftp"
+set +e
+timeout 15s "$work/sshClient.run" --connect "$sshd_port" --user "$sshd_user" \
+  --key "$work/client_key" --host-pub "$work/host_key.pub" \
+  --path "$work/sshd_sftp" </dev/null >"$work/sshd_sftp.out" 2>"$work/sshd_sftp.err"
+cli_sshd_sftp_rc=$?
+set -e
+printf 'hello from millipede sftp\n' >"$work/sshd_sftp.expected"
+if [ "$cli_sshd_sftp_rc" -ne 0 ] || [ ! -f "$work/sshd_sftp/hello.txt" ] || \
+   ! cmp -s "$work/sshd_sftp/hello.txt" "$work/sshd_sftp.expected"; then
+  echo "FAIL: sshClient -> stock sshd internal-sftp roundtrip failed (rc=$cli_sshd_sftp_rc)"
+  echo "--- stdout ---"; cat "$work/sshd_sftp.out"
+  echo "--- stderr ---"; cat "$work/sshd_sftp.err"
+  echo "--- sshd.log ---"; cat "$work/sshd.log"
+  exit 1
+fi
+echo "PASS: Live sshClient -> stock OpenSSH sshd internal-sftp v3 roundtrip"
+
+# (k) Negative host-key mismatch test against stock OpenSSH sshd
+ssh-keygen -q -t ed25519 -N "" -f "$work/wrong_host_key"
+set +e
+timeout 15s "$work/sshClient.run" --connect "$sshd_port" --user "$sshd_user" \
+  --key "$work/client_key" --host-pub "$work/wrong_host_key.pub" \
+  --exec "echo should_not_run" </dev/null >"$work/sshd_badhost.out" 2>"$work/sshd_badhost.err"
+cli_badhost_rc=$?
+set -e
+if [ "$cli_badhost_rc" -eq 0 ] || grep -q "should_not_run" "$work/sshd_badhost.out"; then
+  echo "FAIL: sshClient accepted wrong host key from stock sshd (rc=$cli_badhost_rc)"
+  cat "$work/sshd_badhost.out"
+  cat "$work/sshd.log"
+  exit 1
+fi
+echo "PASS: Live sshClient -> stock OpenSSH sshd host-key mismatch rejected (rc=$cli_badhost_rc)"
+
+kill "$sshd_pid" 2>/dev/null || true
+wait "$sshd_pid" 2>/dev/null || true
+sshd_pid=""
