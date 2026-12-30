@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.BorrowSoundGood
+public import Millipede.Core.SemProofs
 
 /-!
 # The invariant, term by term
@@ -35,10 +36,8 @@ public def Keeps (ctx : Ctx) (e : Exp) : Prop :=
         ∀ out, e.eval ctx st = some out → g.post e out = true
 
 /-- Every term of a list keeps the invariant. -/
-@[expose]
-public def KeepsArms (ctx : Ctx) : ExpList → Prop
-  | .nil => True
-  | .cons arm rest => Keeps ctx arm ∧ KeepsArms ctx rest
+public abbrev KeepsArms (ctx : Ctx) : ExpList → Prop :=
+  ExpList.Forall (Keeps ctx)
 
 /-! ## `break`, `continue` and `return` -/
 

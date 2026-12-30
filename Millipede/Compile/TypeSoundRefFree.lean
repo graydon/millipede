@@ -37,20 +37,13 @@ public def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
     e.eval ctx st = some ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a
 
 /-- Every arm of a list returns as `RetFrom` says. This is a `Prop`. -/
-@[expose]
-public def ArmsRetFrom (ctx : Ctx) : ExpList → Prop
-  | .nil => True
-  | .cons arm rest => RetFrom ctx arm ∧ ArmsRetFrom ctx rest
+public abbrev ArmsRetFrom (ctx : Ctx) : ExpList → Prop :=
+  ExpList.Forall (RetFrom ctx)
 
 /-- Selecting an arm from `ArmsRetFrom` yields `RetFrom` for that arm. -/
-public theorem ArmsRetFrom.at {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
-      ArmsRetFrom ctx arms → armAt arms k = some arm → RetFrom ctx arm
-  | .cons _ _, 0, _, ok, found => by
-    cases found
-    exact ok.1
-  | .cons _ rest, k + 1, _, ok, found => ArmsRetFrom.at (arms := rest) (k := k) ok.2 found
-  | .nil, _, _, _, found => by simp [armAt] at found
+public theorem ArmsRetFrom.at {ctx : Ctx} {arms : ExpList} {k : Nat} {arm : Exp}
+    (ok : ArmsRetFrom ctx arms) (found : armAt arms k = some arm) : RetFrom ctx arm :=
+  ExpList.Forall.at ok found
 
 /-- A term without `return` never returns. -/
 private theorem retFrom_noRet {ctx : Ctx} {e : Exp} (plain : Inline.noRet e = true) :
@@ -98,237 +91,178 @@ public theorem RetFrom.part {s : RetPartSite} (innerGhost : Ghost)
   obtain ⟨a, rv⟩ := hWitness
   exact ⟨cv, pre.within cv member, a, ⟨rv.isRet, rv.evals, rv.sameResult.trans pre.sameResult⟩⟩
 
-/-- `RetFrom` for `.letIn`. -/
-private theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : RetFrom ctx bound)
-    (okBody : RetFrom ctx body) : RetFrom ctx (.letIn ty bound body) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  cases evalB : bound.eval ctx st.tick with
-  | none => simp [evalB] at returned
-  | some outB =>
-    rcases outB with ⟨signal, st''⟩
-    cases signal <;>
-      simp only [evalB, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq, Signal.ret.injEq,
-        Option.map_eq_some_iff, false_and] at returned
-    · obtain ⟨outBody, evalBody, same⟩ := returned
-      rcases outBody with ⟨sigBody, stBody⟩
-      simp only [Outcome.pop, Outcome.mk.injEq] at same
-      obtain ⟨rfl, -⟩ := same
-      apply
-        RetFrom.part (s :=
-          ⟨ctx, body, g, st''.push _, v, stBody, cvisits ctx g (.letIn ty bound body) st⟩)
-      apply RetPartPremises.mk okBody evalBody
-      · intro _ m
-        simp only [cvisits, evalB]
-        exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
-      · rfl
-    · obtain ⟨rfl, rfl⟩ := returned
-      apply
-        RetFrom.part (s := ⟨ctx, bound, g, st.tick, _, _, cvisits ctx g (.letIn ty bound body) st⟩)
-      apply RetPartPremises.mk okBound evalB
-      · intro _ m
-        simp only [cvisits]
-        exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
-      · rfl
-
-/-- `RetFrom` for `.assign`. -/
-private theorem assign_retFrom {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RetFrom ctx rhs) :
-    RetFrom ctx (.assign p rhs) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  cases evalR : rhs.eval ctx st.tick with
-  | none => simp [evalR] at returned
-  | some outR =>
-    rcases outR with ⟨signal, st''⟩
-    cases signal <;>
-      simp only [evalR, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq, Signal.ret.injEq,
-        false_and] at returned
-    · split at returned <;> simp [Outcome.value] at returned
-    · obtain ⟨rfl, rfl⟩ := returned
-      apply RetFrom.part (s := ⟨ctx, rhs, g, st.tick, _, _, cvisits ctx g (.assign p rhs) st⟩)
-      apply RetPartPremises.mk okRhs evalR
-      · intro _ m
-        simp only [cvisits]
-        exact List.mem_cons_of_mem _ m
-      · rfl
-
-/-- `RetFrom` for `.seq`. -/
-private theorem seq_retFrom {ctx : Ctx} {first second : Exp} (okFirst : RetFrom ctx first)
-    (okSecond : RetFrom ctx second) : RetFrom ctx (.seq first second) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  cases evalF : first.eval ctx st.tick with
-  | none => simp [evalF] at returned
-  | some outF =>
-    rcases outF with ⟨signal, st''⟩
-    cases signal <;>
-      simp only [evalF, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq, Signal.ret.injEq,
-        false_and] at returned
-    · exact
-        RetFrom.part (s := ⟨ctx, second, g, st'', v, st', cvisits ctx g (.seq first second) st⟩) g
-          ⟨okSecond, returned, fun _ m => by simp [cvisits, evalF, m], rfl⟩
-    · obtain ⟨rfl, rfl⟩ := returned
-      apply RetFrom.part (s := ⟨ctx, first, g, st.tick, _, _, cvisits ctx g (.seq first second) st⟩)
-      apply RetPartPremises.mk okFirst evalF
-      · intro _ m
-        simp only [cvisits]
-        exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
-      · rfl
-
-/-- `RetFrom` for `.ite`. -/
-private theorem ite_retFrom {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
-    (okThen : RetFrom ctx thenBranch) (okElse : RetFrom ctx elseBranch) :
-    RetFrom ctx (.ite cond thenBranch elseBranch) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  split at returned
-  · rename_i isTrue
-    exact
-      RetFrom.part (s :=
-        ⟨ctx, thenBranch, g, st.tick, v, st', cvisits ctx g (.ite cond thenBranch elseBranch) st⟩) g
-        ⟨okThen, returned, fun _ m => by simp [cvisits, isTrue, m], rfl⟩
-  · rename_i isFalse
-    exact
-      RetFrom.part (s :=
-        ⟨ctx, elseBranch, g, st.tick, v, st', cvisits ctx g (.ite cond thenBranch elseBranch) st⟩) g
-        ⟨okElse, returned, fun _ m => by simp [cvisits, isFalse, m], rfl⟩
-  · cases returned
-
-/-- `RetFrom` for `.matchEnum`. -/
-private theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
-    (okArms : ArmsRetFrom ctx arms) : RetFrom ctx (.matchEnum scrut arms) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  split at returned <;> try cases returned
-  rename_i path resolved
-  split at returned <;> try cases returned
-  rename_i tag payload got
-  obtain ⟨outArm, evalArms, same⟩ := Option.map_eq_some_iff.mp returned
-  rcases outArm with ⟨sigArm, stArm⟩
-  rw [Borrow.NoAlias.evalArm_eq] at evalArms
-  cases found : armAt arms tag with
-  | none => simp [found] at evalArms
-  | some arm =>
-    simp only [found, Option.bind_some] at evalArms
-    simp only [Outcome.pop, Outcome.mk.injEq] at same
-    obtain ⟨rfl, -⟩ := same
-    apply
-      RetFrom.part (s :=
-        ⟨ctx, arm, g, st.tick.push payload, v, stArm, cvisits ctx g (.matchEnum scrut arms) st⟩)
-    apply RetPartPremises.mk (okArms.at found) evalArms
-    · intro _ m
-      simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, found]
-      exact List.mem_cons_of_mem _ m
-    · rfl
-
-/-- `RetFrom` for `.switch`. -/
-private theorem switch_retFrom {ctx : Ctx} {hd : SwitchHead} {arms : ExpList} {dflt : Exp}
-    (okArms : ArmsRetFrom ctx arms) (okDflt : RetFrom ctx dflt) :
-    RetFrom ctx (.switch hd.scrut hd.cases arms dflt) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  split at returned <;> try cases returned
-  rename_i n gotN
-  split at returned
-  · rename_i k first
-    rw [Borrow.NoAlias.evalArm_eq] at returned
-    cases found : armAt arms k with
-    | none => simp [found] at returned
-    | some arm =>
-      simp only [found, Option.bind_some] at returned
-      exact
-        RetFrom.part (s :=
-          ⟨ctx, arm, g, st.tick, v, st', cvisits ctx g (.switch hd.scrut hd.cases arms dflt) st⟩) g
-          ⟨okArms.at found, returned, fun _ m => by
-            simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, found, m], rfl⟩
-  · rename_i none
-    exact
-      RetFrom.part (s :=
-        ⟨ctx, dflt, g, st.tick, v, st', cvisits ctx g (.switch hd.scrut hd.cases arms dflt) st⟩) g
-        ⟨okDflt, returned, fun _ m => by simp [cvisits, gotN, none, m], rfl⟩
-
-/-- `RetFrom` for `.loop`. -/
-private theorem loop_retFrom {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    (okBody : RetFrom ctx body) : RetFrom ctx (.loop s lo hi limit body) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
-  split at returned <;> try cases returned
-  rename_i l h gotL gotH
-  split at returned <;> try cases returned
-  rename_i small
+/-- `RetFrom` for a loop iteration, proved with `Exp.iterate_inv`. -/
+private theorem loop_retFrom {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+    (okBody : RetFrom ctx body) :
+    ∀ {g : Ghost} {st : State} {loVal hiVal : Nat} {out : Outcome},
+      lo.evalScalar ctx.width st.cells ty = some loVal →
+        hi.evalScalar ctx.width st.cells ty = some hiVal →
+        hiVal - loVal ≤ limit →
+        Exp.iterate (fun i s' => (body.eval ctx (s'.push (.scalar ty i))).map Outcome.pop)
+            (hiVal - loVal) loVal st.tick =
+          some out →
+        ∀ v st',
+          out = ⟨.ret v, st'⟩ →
+            ∃ cv ∈ cvisits ctx g (.loop ty lo hi limit body) st, ∃ a, RetVisit ctx g v cv a := by
+  intro g st loVal hiVal out gotL gotH small iter
   let bodyGhost : Ghost :=
     { g with
-      ctx := { g.ctx.push (.scalar s) .counter with inLoop := true },
-      liveAfter := g.liveAfter ++ Borrow.usedLevels g.ctx (.loop s lo hi limit body) }
-  -- the iteration that returns is visited among the loop's iterations
-  have iterated :
-    ∀ count counter st₀,
-      Exp.iterate (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) count
-            counter st₀ =
-          some ⟨.ret v, st'⟩ →
-        ∃
-          cv ∈
-            visitIterate (fun i s' => cvisits ctx bodyGhost body (s'.push (.scalar s i)))
-              (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) count counter
-              st₀,
-          ∃ a, RetVisit ctx g v cv a := by
-    intro count
-    induction count with
-    | zero =>
-      intro counter st₀ done
-      cases done
-    | succ count more =>
-      intro counter st₀ step
-      simp only [Exp.iterate] at step
-      cases evalBody : body.eval ctx (st₀.push (.scalar s counter)) with
-      | none => simp [evalBody] at step
-      | some outBody =>
-        rcases outBody with ⟨signal, st''⟩
-        cases signal <;>
-          simp only [evalBody, Option.map_some, Outcome.pop, Option.some.injEq, Outcome.mk.injEq,
-            reduceCtorEq, Signal.ret.injEq, false_and] at step
-        case ret =>
-          obtain ⟨rfl, -⟩ := step
-          refine
-            RetFrom.part (s :=
-              ⟨ctx, body, g, st₀.push (.scalar s counter), _, st'',
-                visitIterate (fun i s' => cvisits ctx bodyGhost body (s'.push (.scalar s i)))
-                  (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) (count + 1)
-                  counter st₀⟩)
-              bodyGhost ⟨okBody, evalBody, ?_, rfl⟩
-          intro cv member
-          simp only [visitIterate, evalBody, Option.map_some]
-          exact List.mem_append_left _ member
-        all_goals
-          obtain ⟨cv, member, rest⟩ := more _ _ step
-          exact ⟨cv, by simp [visitIterate, evalBody, Outcome.pop, member], rest⟩
-  obtain ⟨cv, member, rest⟩ := iterated (h - l) l st.tick returned
-  exact ⟨cv, by simp [cvisits, gotL, gotH, small, bodyGhost, member], rest⟩
+      ctx := { g.ctx.push (.scalar ty) .counter with inLoop := true },
+      liveAfter := g.liveAfter ++ Borrow.usedLevels g.ctx (.loop ty lo hi limit body) }
+  let step := fun i (s' : State) => (body.eval ctx (s'.push (.scalar ty i))).map Outcome.pop
+  let visit := fun i (s' : State) => cvisits ctx bodyGhost body (s'.push (.scalar ty i))
+  let inv := fun rem counter s₀ =>
+    ∀ cv ∈ visitIterate visit step rem counter s₀, cv ∈ cvisits ctx g (.loop ty lo hi limit body) st
+  let post := fun o : Outcome =>
+    ∀ v st',
+      o = ⟨.ret v, st'⟩ →
+        ∃ cv ∈ cvisits ctx g (.loop ty lo hi limit body) st, ∃ a, RetVisit ctx g v cv a
+  refine Exp.iterate_inv (inv := inv) (post := post) ⟨?_, ?_, ?_, ?_⟩ ?_ iter
+  · intro ctr s hInv v st' eq
+    cases eq
+  · intro rem counter s₀ out' sub ran hsig cv mem
+    apply sub
+    rcases out' with ⟨sig', st'⟩
+    have hStep : step counter s₀ = some ⟨sig', st'⟩ := ran
+    simp only [visitIterate, List.mem_append, hStep]
+    rcases hsig with rfl | ⟨_, rfl⟩
+    · exact .inr mem
+    · exact .inr mem
+  · intro rem ctr s st1 hInv ran v st' eq
+    cases eq
+  · intro rem counter s₀ v st'' sub ran v' st' eq
+    cases eq
+    obtain ⟨outB, evalB, popEq⟩ := Option.map_eq_some_iff.mp ran
+    rcases outB with ⟨sigB, stB⟩
+    simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+    obtain ⟨rfl, -⟩ := popEq
+    refine
+      RetFrom.part (s :=
+        ⟨ctx, body, g, s₀.push (.scalar ty counter), v, stB,
+          cvisits ctx g (.loop ty lo hi limit body) st⟩)
+        bodyGhost ⟨okBody, evalB, fun cv m => sub cv (by simp [visitIterate, visit, m]), rfl⟩
+  · intro cv m
+    simp [cvisits, gotL, gotH, small, bodyGhost, visit, step, m]
 
-mutual
-/-- Every term returns as `RetFrom` says, by structural induction on the term. -/
-private theorem ret_from (ctx : Ctx) : (e : Exp) → RetFrom ctx e
-  | .ret a => fun g st v st' returned => by
-    simp only [Exp.eval, Option.map_eq_some_iff] at returned
-    obtain ⟨w, value, same⟩ := returned
+/-- Leaf obligation of `Exp.eval_hoare` for `ret_from`. -/
+private theorem leaf_retFrom {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
+    (isLeaf :
+      match e with
+      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+        .loop .. => False
+      | _ => True)
+    (ran : e.eval ctx st = some out) :
+    ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a := by
+  intro g v st' eq
+  subst eq
+  cases e with
+  | ret a =>
+    simp only [Exp.eval, Option.map_eq_some_iff] at ran
+    obtain ⟨w, value, same⟩ := ran
     simp only [Outcome.mk.injEq, Signal.ret.injEq] at same
     obtain ⟨rfl, -⟩ := same
     exact ⟨⟨⟨.ret a, st⟩, g⟩, by simp [cvisits], a, ⟨rfl, value, rfl⟩⟩
-  | .letIn _ bound body => letIn_retFrom (ret_from ctx bound) (ret_from ctx body)
-  | .assign _ rhs => assign_retFrom (ret_from ctx rhs)
-  | .seq first second => seq_retFrom (ret_from ctx first) (ret_from ctx second)
-  | .ite _ thenBranch elseBranch => ite_retFrom (ret_from ctx thenBranch) (ret_from ctx elseBranch)
-  | .matchEnum _ arms => matchEnum_retFrom (arms_retFrom ctx arms)
-  | .switch scrut cases arms dflt =>
-    switch_retFrom (hd := ⟨scrut, cases⟩) (arms_retFrom ctx arms) (ret_from ctx dflt)
-  | .loop _ lo hi _ body => loop_retFrom (ret_from ctx body)
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
-    .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => retFrom_noRet (by simp [Inline.noRet])
-/-- Every arm of a list returns as `RetFrom` says. -/
-private theorem arms_retFrom (ctx : Ctx) : (arms : ExpList) → ArmsRetFrom ctx arms
-  | .nil => trivial
-  | .cons arm rest => ⟨ret_from ctx arm, arms_retFrom ctx rest⟩
-end
+  | _ =>
+    first
+    | exact False.elim isLeaf
+    | exact retFrom_noRet (by simp [Inline.noRet]) g st v st' ran
+
+/-- Popped sub-expression return step for `letIn` and `matchEnum` in `ret_from`. -/
+private theorem ret_from_pop (ctx : Ctx) :
+    ∀ {part : Exp} {stPart : State} {o : Outcome} {g : Ghost} {cvs : List CVisit} {inner : Ghost},
+      (∀ {s out},
+          part.eval ctx s = some out →
+            ∀ g' v st',
+              out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' part s, ∃ a, RetVisit ctx g' v cv a) →
+        part.eval ctx stPart = some o →
+        (∀ cv ∈ cvisits ctx inner part stPart, cv ∈ cvs) →
+        inner.ctx.result = g.ctx.result →
+        ∀ w st', o.pop = ⟨.ret w, st'⟩ → ∃ cv ∈ cvs, ∃ a, RetVisit ctx g w cv a := by
+  intro part stPart o g cvs inner ih evalPart within sameRes w st' popEq
+  rcases o with ⟨sigB, stB⟩
+  simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+  obtain ⟨rfl, -⟩ := popEq
+  exact
+    RetFrom.part (s := ⟨ctx, part, g, stPart, w, stB, cvs⟩) inner
+      ⟨fun g' s' v' s'' h => ih h g' v' s'' rfl, evalPart, within, sameRes⟩
+
+/-- Direct sub-expression return step for non-popping constructors in `ret_from`. -/
+private theorem ret_from_direct (ctx : Ctx) :
+    ∀ {part : Exp} {stPart : State} {out : Outcome} {g : Ghost} {cvs : List CVisit} {inner : Ghost},
+      (∀ {s o},
+          part.eval ctx s = some o →
+            ∀ g' v st',
+              o = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' part s, ∃ a, RetVisit ctx g' v cv a) →
+        part.eval ctx stPart = some out →
+        (∀ cv ∈ cvisits ctx inner part stPart, cv ∈ cvs) →
+        inner.ctx.result = g.ctx.result →
+        ∀ w st', out = ⟨.ret w, st'⟩ → ∃ cv ∈ cvs, ∃ a, RetVisit ctx g w cv a := by
+  intro part stPart out g cvs inner ih evalPart within sameRes w st' eq
+  subst eq
+  exact
+    RetFrom.part (s := ⟨ctx, part, g, stPart, w, st', cvs⟩) inner
+      ⟨fun g' s' v' s'' h => ih h g' v' s'' rfl, evalPart, within, sameRes⟩
+
+/-- Every term returns as `RetFrom` says, by `Exp.eval_hoare`. -/
+private theorem ret_from (ctx : Ctx) (e : Exp) : RetFrom ctx e := by
+  intro g st v st' returned
+  refine
+    Exp.eval_hoare (ctx := ctx) (P := fun e st out =>
+      ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a)
+      ⟨leaf_retFrom, fun hVals hPass hCall hWb g w st' eq => (by cases eq), ?_, ?_,
+        fun ihR evalR resolved written g w st' eq => (by cases eq), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+        ?_⟩
+      e st ⟨.ret v, st'⟩ returned g v st' rfl
+  · intro ty bound body st v st1 o _ ihBody evalB evalBody g
+    apply ret_from_pop ctx ihBody evalBody
+    · intro _ m
+      simp only [cvisits, evalB]
+      exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
+    · rfl
+  · intro ty bound body st out ihBound evalB _ g
+    apply ret_from_direct ctx ihBound evalB
+    · intro _ m
+      simp only [cvisits]
+      exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
+    · rfl
+  · intro p rhs st out ihRhs evalR _ g
+    apply ret_from_direct ctx ihRhs evalR
+    · intro _ m
+      simp only [cvisits]
+      exact List.mem_cons_of_mem _ m
+    · rfl
+  · intro first second st v st1 out _ ihSecond evalF evalS g
+    exact
+      ret_from_direct ctx ihSecond evalS (inner := g) (fun _ m => by simp [cvisits, evalF, m]) rfl
+  · intro first second st out ihFirst evalF _ g
+    apply ret_from_direct ctx ihFirst evalF
+    · intro _ m
+      simp only [cvisits]
+      exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
+    · rfl
+  · intro cond a b st out ihThen isTrue evalA g
+    exact
+      ret_from_direct ctx ihThen evalA (inner := g) (fun _ m => by simp [cvisits, isTrue, m]) rfl
+  · intro cond a b st out ihElse isFalse evalB g
+    exact
+      ret_from_direct ctx ihElse evalB (inner := g) (fun _ m => by simp [cvisits, isFalse, m]) rfl
+  · intro scrut arms st path tag payload arm o ihArm resolved got found evalA g
+    apply ret_from_pop ctx ihArm evalA
+    · intro _ m
+      simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, armAt, found]
+      exact List.mem_cons_of_mem _ m
+    · rfl
+  · intro scrut cases arms dflt st n k arm out ihArm gotN first found evalA g
+    exact
+      ret_from_direct ctx ihArm evalA (inner := g)
+        (fun _ m => by simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, armAt, found, m])
+        rfl
+  · intro scrut cases arms dflt st n out ihDflt gotN none' evalD g
+    exact
+      ret_from_direct ctx ihDflt evalD (inner := g) (fun _ m => by simp [cvisits, gotN, none', m])
+        rfl
+  · intro ty lo hi limit body st loVal hiVal out ihBody gotL gotH small iter g w st' eq
+    exact loop_retFrom (fun g' s' v' s'' h => ihBody h g' v' s'' rfl) gotL gotH small iter w st' eq
 
 /-! ## The function -/
 

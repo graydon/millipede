@@ -248,15 +248,9 @@ private theorem refArgs_getElem {α : Type} :
     · obtain ⟨i, a, b⟩ := refArgs_getElem tys vs k ty v h
       exact ⟨i + 1, a, b⟩
 
-private theorem passArgs_length {st : State} :
-    ∀ {tys : List Ty} {vals passed : List Val},
-      st.passArgs tys vals = some passed → vals.length = tys.length
-  | [], [], _, _ => rfl
-  | _ :: tys, _ :: vs, _, h => by
-    simp only [State.passArgs] at h
-    split at h <;> try cases h
-    exact congrArg Nat.succ (passArgs_length ‹st.passArgs tys vs = some _›)
-  | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
+private theorem passArgs_length {st : State} {tys : List Ty} {vals passed : List Val}
+    (h : st.passArgs tys vals = some passed) : vals.length = tys.length :=
+  (State.passArgs_iff_forall₂.mp h).2.symm
 
 /-- The values passed by reference are those a call passes for the arguments. -/
 private theorem refArgs_passed {st : State} :
