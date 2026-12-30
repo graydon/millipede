@@ -402,17 +402,15 @@ private theorem hiddenOf_unpack {width : Width} {c : HiddenReadyCtx width} {byte
   obtain ⟨off, a', hTemp₁⟩ := simBind_ok tempOk
   obtain ⟨t', a'', hTemp₂⟩ := simBind_ok hTemp₁.2
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hTemp₂.1
-  have hTempPure := M.pure_ok.1 hTemp₂.2
-  revert hTempPure
-  simp only [Prod.mk.injEq, and_imp]
-  intro rfl rfl rfl hA3
+  obtain ⟨hTrip, hA3⟩ := M.pure_ok.1 hTemp₂.2
   subst hA3
+  obtain ⟨rfl, hPair⟩ := Prod.mk.inj hTrip
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hPair
   have hMemPure : (a'.nextSlot, 0) = (b, o) ∧ { a' with nextSlot := a'.nextSlot + 1 } = a₄ := by
     simpa only [memDest, M.pure_ok] using hBind₂.1
-  revert hMemPure
-  simp only [Prod.mk.injEq, and_imp]
-  intro rfl rfl hA4
+  obtain ⟨hMemPair, hA4⟩ := hMemPure
   subst hA4
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hMemPair
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hBind₃.1
   exact ⟨⟨off, a', out⟩, hTemp₁.1, copyOk, hHidEq, rfl, big⟩
 
@@ -429,6 +427,30 @@ private structure HiddenReadyIn {width : Width} (c : HiddenReadyCtx width) (byte
   lowered : hiddenOf c.invCtx.scope c.sig c.cls c.dest c.invCtx.alloc = .ok (c.hidden, c.after)
   /-- allocated data fits in `c.invCtx.run.dataBytes` -/
   fits : c.after.dataMax ≤ c.invCtx.run.dataBytes
+
+/-- Named projection of `FreshHome.span` for a hidden result buffer. This is proof-only evidence. -/
+private structure HiddenSpanInfo {width : Width} (c : HiddenReadyCtx width) (off : Nat) : Prop where
+  /-- hidden buffer is disjoint from every live cell span -/
+  apart :
+    ∀ cell ∈ cellsOf c.invCtx.run c.invCtx.scope,
+      ∀ s,
+        cell.span width = some s →
+          Span.disjoint ⟨c.invCtx.run.dataAddr + off, c.sig.result.size width, true⟩ s = true
+  /-- hidden buffer ends within the address space -/
+  fits : c.invCtx.run.dataAddr + off + c.sig.result.size width ≤ 2 ^ width.bits
+  /-- hidden buffer is writable in `c.invCtx.flatState.mem` -/
+  writable :
+    c.invCtx.flatState.mem.writable (c.invCtx.run.dataAddr + off) (c.sig.result.size width) = true
+
+/-- `FreshHome.span` on a fresh frame-allocated hidden result buffer yields `HiddenSpanInfo`. -/
+private theorem hiddenSpan_info {width : Width} {c : HiddenReadyCtx width} {off : Nat}
+    (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
+    (home : FreshHome c.invCtx.run c.invCtx.alloc c.after ⟨c.sig.result, .frame off, true⟩) :
+    HiddenSpanInfo c off := by
+  have hSpan :=
+    home.span inv (s := ⟨c.invCtx.run.dataAddr + off, c.sig.result.size width, true⟩)
+      (by simp [varCell, Cell.span])
+  constructor <;> grind
 
 /-- Hidden-buffer branch of `hiddenOf_ready`. -/
 private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width} {bytes : Nat}
@@ -450,14 +472,11 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
       cases h
       dsimp only
       omega⟩
-  have hSpan :=
-    home.span inp.inv (s := ⟨c.invCtx.run.dataAddr + u.off, c.sig.result.size width, true⟩)
-      (by simp [varCell, Cell.span])
-  revert hSpan
-  simp only [and_imp]
-  intro apart _ fitsH _ writable _
+  have hSpan := hiddenSpan_info inp.inv home
   have hBig := uOk.big
-  have hLt : c.invCtx.run.dataAddr + u.off < 2 ^ width.bits := by omega
+  have hLt : c.invCtx.run.dataAddr + u.off < 2 ^ width.bits := by
+    have := hSpan.fits
+    omega
   let fst₁ : Flat.State width.bits :=
     { c.invCtx.flatState with
       frame :=
@@ -480,9 +499,11 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
     exact
       ⟨c.invCtx.run.dataAddr + u.off, by
         simp [fst₂, Flat.BinOp.eval, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], by
-        rwa [← hSizeEq], by simpa [fst₂, fst₁, ← hSizeEq] using writable, fun cell hc t ht => by
+        rw [← hSizeEq]
+        exact hSpan.fits, by simpa [fst₂, fst₁, ← hSizeEq] using hSpan.writable, fun cell hc t ht =>
+        by
         rw [Span.disjoint_comm]
-        simpa [← hSizeEq] using apart cell hc t ht⟩
+        simpa [← hSizeEq] using hSpan.apart cell hc t ht⟩
   · rw [inp.clsEq, ← uOk.hidEq]
     exact
       ⟨rfl,
@@ -577,10 +598,9 @@ private theorem hiddenSpan_mem {conv : Convention} {words : List Nat} {S : Span}
       exact ⟨⟨bytes, addr, rest⟩, hc, rfl, h⟩
   | _ => simp [hiddenSpan, hc] at h
 
-/-- What the call statement of a call starts from: the states are related, the words of the
-hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
-buffer is fresh storage of the data block, and the borrow checker's guarantee holds at the call.
-Proof-only evidence. -/
+/-- Pre-state of a lowered call statement, relating Core and Flat states, hidden result pointer
+and argument words, fresh hidden buffer storage, and the borrow checker's guarantee. Proof-only
+evidence. -/
 private structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (st : State) (fst : Flat.State width.bits) (sig : Sig) (conv : Convention) (vals : List Val)
     {cCall : Bool} (hw ws : List Nat) : Prop where
@@ -601,8 +621,8 @@ private structure CallStart {width : Width} (run : Run width) (scope : Scope) (a
   /-- the borrow checker's guarantee at the call -/
   sound : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans sig.params vals) = true
 
-/-- What Core's call gives: the passed values, the callee's answer and the state with the final
-values written back. Proof-only evidence. -/
+/-- Passed values, callee answer, and post-write-back state produced by Core's call. Proof-only
+evidence. -/
 private structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st : State)
     (vals : List Val) (r : CallResult) (st' : State) : Prop where
   /-- the values passed and the callee's answer -/
@@ -783,6 +803,19 @@ private theorem call_step_bytes_apart {width : Width} {c : CallStepCtx width} {m
   simp [Span.contains] at h hCell
   omega
 
+/-- An address contained in a cell's span lies either outside `run.free` or inside the caller's
+data block below `alloc.dataTop`. -/
+private theorem cell_byte_of_exists {width : Width} {invCtx : InvStateCtx width} {a : Nat}
+    (inv : Inv invCtx.run invCtx.scope invCtx.alloc invCtx.state invCtx.flatState)
+    (h :
+      ∃ cell ∈ cellsOf invCtx.run invCtx.scope,
+        ∃ s, cell.span width = some s ∧ s.contains a = true) :
+    invCtx.run.free a = false ∨
+      invCtx.run.dataAddr ≤ a ∧ a < invCtx.run.dataAddr + invCtx.alloc.dataTop := by
+  obtain ⟨cell, hc, hSpan⟩ := h
+  obtain ⟨cs, hcs, ha⟩ := hSpan
+  exact (cell_byte (q := ⟨invCtx, cell, cs, a⟩) inv hc hcs ha).symm
+
 /-- The call statement of a call finishes with `Inv` of Core's state after the call, changes only
 the slots it writes, no byte of the data block below its top outside the cells, and leaves result
 words that agree with words that represent the result, when the statement answers the call as
@@ -831,9 +864,7 @@ private theorem call_step {width : Width} {c : CallStepCtx width} (inp : CallSte
         · rfl
         · next hnot =>
             exact
-              key a
-                (cond.elim .inl fun ⟨cell, hc, cs, hcs, ha⟩ =>
-                  (cell_byte (q := ⟨c.invCtx, cell, cs, a⟩) inv hc hcs ha).symm)
+              key a (cond.elim .inl (cell_byte_of_exists (invCtx := c.invCtx) inv))
                 (fun S mem ex => Bool.eq_false_iff.2 fun h => hnot ⟨S, mem, ex, h⟩),
         hCostLe, rfl⟩
   rw [show fst'.world = c.result.world from stmtOut.answers.world.trans rep.world] at invAfter
@@ -1572,9 +1603,8 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
           cases hs
           exact (hidden_copy_mem_apart inp t₀Same b p hd).imp_right Or.inl }
       copyOk
-  revert hStored
-  simp only [exists_imp, and_imp]
-  intro fstFinal charged costLe reach stored
+  obtain ⟨fstFinal, charged, hRes⟩ := hStored
+  obtain ⟨costLe, reach, stored⟩ := hRes
   exact ⟨fstFinal, charged, by omega, reach, stored⟩
 
 /-- A call result returned through a hidden buffer is stored in `c.dest`. -/

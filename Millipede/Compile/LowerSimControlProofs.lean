@@ -93,7 +93,7 @@ public structure ExpSimCtx (width : Width) where
 
 /-- Named projection of a normal `Finish` proof into its four components. This is proof-only
 evidence. -/
-private structure NormalFinish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+public structure NormalFinish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (ty : Option Ty) (dest : Dest) (fst₀ fst : Flat.State width.bits) (val : Val)
     (st : Core.State) : Prop where
   /-- untouched cells, slots, and memory stay as before -/
@@ -107,7 +107,54 @@ private structure NormalFinish {width : Width} (run : Run width) (scope : Scope)
     ∀ t cell,
       ty = some t → destCell fst t dest = some cell → Holds width (homeIn run scope) fst cell val
 
-/-- The code of `break` or `continue` that `lower` accepts: one unit of cost and a branch. -/
+/-- Shared header parameters for unpacking `Finish` into `NormalFinish` or `ReturnFinishView`.
+This is data. -/
+public structure FinishQuery (width : Width) where
+  /-- enclosing function run -/
+  run : Run width
+  /-- current lowering scope -/
+  scope : Scope
+  /-- allocator state at term entry -/
+  alloc : Alloc
+  /-- checked expression type -/
+  ty : Option Ty
+  /-- destination descriptor -/
+  dest : Dest
+  /-- Flat state before the term -/
+  fstBefore : Flat.State width.bits
+
+/-- A normal `Finish` decomposes into its four named `NormalFinish` fields. -/
+public theorem NormalFinish.of_finish {width : Width} {q : FinishQuery width}
+    {fst : Flat.State width.bits} {val : Val} {st : Core.State}
+    (h : Finish q.run q.scope q.alloc q.ty q.dest q.fstBefore ⟨.normal val, st⟩ (.normal fst)) :
+    NormalFinish q.run q.scope q.alloc q.ty q.dest q.fstBefore fst val st := by
+  dsimp only [Finish] at h
+  obtain ⟨keeps, hNorm⟩ := h
+  obtain ⟨hasTy, inv, holds⟩ := hNorm
+  exact ⟨keeps, hasTy, inv, holds⟩
+
+/-- Named projection of a returning `Finish` proof. This is proof-only evidence. -/
+public structure ReturnFinishView {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+    (out : Core.Outcome) (val : Val) (vals : List (Word width.bits)) (fst : Flat.State width.bits) :
+    Prop where
+  /-- the Core outcome is a return of `val` -/
+  sigEq : out.signal = .ret val
+  /-- `vals` represent `val` in the return state -/
+  returns : Returns run scope val vals fst.mem
+  /-- the simulation invariant holds at the return state -/
+  inv : Inv run scope alloc out.state fst
+
+/-- A returning `Finish` exposes the returned Core value and `ReturnFinishView`. -/
+public theorem ReturnFinishView.of_finish {width : Width} {q : FinishQuery width}
+    {fst : Flat.State width.bits} {out : Core.Outcome} {vals : List (Word width.bits)}
+    (h : Finish q.run q.scope q.alloc q.ty q.dest q.fstBefore out (.ret vals fst)) :
+    ∃ val, ReturnFinishView q.run q.scope q.alloc out val vals fst := by
+  dsimp only [Finish] at h
+  obtain ⟨val, hRet⟩ := h
+  obtain ⟨sigEq, returns, inv⟩ := hRet
+  exact ⟨val, sigEq, returns, inv⟩
+
+/-- Lowering `break` or `continue` succeeds only inside a loop and emits one tick plus a branch. -/
 private theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {depth : Nat}
     {msg : String}
     (h :
@@ -122,7 +169,7 @@ private theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat
     rfl
   · exact (M.refuse_ok.1 h).elim
 
-/-- `break` simulates: its code charges one unit and branches by `br 2`. -/
+/-- A `break` expression simulates by charging one unit of cost and branching with `br 2`. -/
 public theorem brk_sim (width : Width) : ExpSim width .brk := by
   intro run low chk st fst out before eval
   simp only [Exp.eval, Option.some.injEq] at eval
@@ -133,7 +180,7 @@ public theorem brk_sim (width : Width) : ExpSim width .brk := by
   rw [codeEq]
   exact ⟨Keeps.tick, .inl ⟨rfl, rfl⟩, before.inv.tick⟩
 
-/-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
+/-- A `continue` expression simulates by charging one unit of cost and branching with `br 0`. -/
 public theorem cont_sim (width : Width) : ExpSim width .cont := by
   intro run low chk st fst out before eval
   simp only [Exp.eval, Option.some.injEq] at eval
@@ -286,12 +333,11 @@ private structure SeqSecondReady {width : Width} (s : SeqSecondState width) : Pr
 private theorem SeqSecondReady.normalFirst {width : Width} {s : SeqSecondState width}
     (ready : SeqSecondReady s) :
     NormalFinish s.run s.ctx.low.scope s.ctx.low.before s.parts.tyFirst .none
-      { s.fst with cost := s.fst.cost + 1 } s.fstFirst s.valFirst s.stFirst := by
-  have h := ready.finishFirst
-  revert h
-  simp only [Finish, and_imp]
-  intro keeps hasTy inv holds
-  exact ⟨keeps, hasTy, inv, holds⟩
+      { s.fst with cost := s.fst.cost + 1 } s.fstFirst s.valFirst s.stFirst :=
+  NormalFinish.of_finish (q :=
+    ⟨s.run, s.ctx.low.scope, s.ctx.low.before, s.parts.tyFirst, .none,
+      { s.fst with cost := s.fst.cost + 1 }⟩)
+    ready.finishFirst
 
 /-- When the first expression of a sequence finishes normally, running the second expression
 completes the sequence simulation. -/
@@ -694,9 +740,7 @@ public theorem atomOperand_word_view {width : Width} (query : AtomWordQuery widt
       query.atom.eval width query.invCtx.state.cells = some (.scalar query.scalar query.val)) :
     ∃ fst', AtomWordOut query fst' := by
   obtain ⟨fuel, fst', hStep⟩ := atomOperand_word inv lowered value
-  revert hStep
-  simp only [and_imp]
-  intro exec fresh word
+  obtain ⟨exec, fresh, word⟩ := hStep
   exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
 
 /-- Sequencing the tick, condition evaluation, and conditional branch outcome gives the final

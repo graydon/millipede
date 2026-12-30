@@ -108,8 +108,8 @@ public def CounterHome (width : Width) (ty : Scalar) (borrowed : Bool) (c : Loop
         c.store = seqs [.frameAddr t off, .store w (.slot t) 0 (.slot c.counter)]
   else c.home = .slot c.counter ∧ c.store = .skip ∧ c.inBody = c.afterSlots
 
-/-- What `lower` did with a loop: the pieces of its code, each lowered from the allocation state
-the one before left. This is proof-only evidence. -/
+/-- The pieces of a lowered loop and their sequential allocation states. This is proof-only
+evidence. -/
 public structure LoopCode.Ok (scope : Scope) (ty : Scalar) (lo hi : Atom) (body : Exp)
     (low : Lowered) (c : LoopCode) : Prop where
   /-- the counter fits in one word -/
@@ -167,10 +167,7 @@ private theorem freshHome_span_out {width : Width} {q : FreshSpanQuery width}
     (hs : (varCell width q.invCtx.run.dataAddr q.var).span width = some q.span) :
     FreshSpanOut q.invCtx.run q.invCtx.scope q.invCtx.flatState q.span := by
   have h := home.span inv hs
-  revert h
-  simp only [and_imp]
-  intro apart hiddenApart ends readable writable free
-  exact ⟨apart, hiddenApart, ends, readable, writable, free⟩
+  constructor <;> grind
 
 /-- Unpacked data for a counter stored in the data block when borrowed by the loop body. This is
 data. -/
@@ -212,10 +209,12 @@ private theorem CounterHome.unpackBorrowed {width : Width} {ty : Scalar} {c : Lo
     ∃ b : BorrowedCounterData,
       BorrowedHomeOk width ty c.afterSlots c.inBody c.home c.store (narrowCounterStore c b)
         (ty.bytes width) b := by
-  revert h
-  simp only [CounterHome, ↓reduceIte, exists_imp, and_imp]
-  intro off a t w alloc tEq inBody wEq homeEq storeEq
-  exact ⟨⟨off, a, t, w⟩, alloc, tEq, inBody, wEq, homeEq, storeEq⟩
+  simp only [CounterHome, ↓reduceIte] at h
+  obtain ⟨off, a, hInner⟩ := h
+  obtain ⟨t, w, hSpec⟩ := hInner
+  refine ⟨⟨off, a, t, w⟩, ?_⟩
+  dsimp only [narrowCounterStore]
+  constructor <;> grind
 
 /-- A Core loop term's components for unpacking its lowering. This is data. -/
 private structure LoopTerm where
@@ -273,8 +272,8 @@ private theorem lowered_loop {term : LoopTerm} {low : Lowered}
 
 /-! ## The loop's checks -/
 
-/-- How the type checker sees a loop: its type is `Unit`, its counter is a `usize` or a word, and
-its body has a type in the context with the counter bound and `inLoop` set. -/
+/-- A well-typed loop has type `Unit`, a `usize` or `u64` counter, and a well-typed body in the
+extended context with `inLoop` set. -/
 -- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr, TypeSoundExp)
 public theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     {t : Option Ty} (h : Check.typeOf ctx (.loop ty lo hi limit body) = .ok t) :
@@ -1198,9 +1197,12 @@ private theorem LoopRun.Head.dispatchBody_ret {width : Width} {c : LoopBodyFinis
   | mk signal stB =>
     rw [hOut] at finish iterate
     simp only [Outcome.pop] at iterate
-    revert finish
-    simp only [Finish, exists_imp, and_imp]
-    intro v hSig hRet hInv
+    obtain ⟨v, rv⟩ :=
+      ReturnFinishView.of_finish (q :=
+        ⟨c.head.run.run, c.head.run.bodyScope, c.head.run.code.inBody, c.tyBody, .none, c.fstBody⟩)
+        finish
+    have hSig := rv.sigEq
+    dsimp only at hSig
     rw [hSig] at iterate
     simp at iterate
     refine
@@ -1210,10 +1212,10 @@ private theorem LoopRun.Head.dispatchBody_ret {width : Width} {c : LoopBodyFinis
         by simp, ?_⟩
     simp only [LoopRun.done, blockExit, loopExit, ← iterate]
     exact
-      ⟨v, rfl, hRet,
+      ⟨v, rfl, rv.returns,
         (Inv.pop (nv := c.head.run.code.counterVar c.head.run.ty)
               (inv_withLoop (c :=
-                ⟨c.head.run.run, c.head.run.bodyScope, c.head.run.code.inBody, stB, fstB⟩) hInv
+                ⟨c.head.run.run, c.head.run.bodyScope, c.head.run.code.inBody, stB, fstB⟩) rv.inv
                 (c.head.run.low.scope.push
                     (c.head.run.code.counterVar c.head.run.ty)).inLoop)).realloc
           inp.head.inv.allocated⟩
@@ -1239,9 +1241,7 @@ private theorem LoopRun.Head.dispatchBody {width : Width} {c : LoopBodyFinishCtx
       obtain ⟨keeps, rest⟩ := finish
       cases signal with
       | normal v =>
-        revert rest
-        simp only [and_imp]
-        intro _ inv _
+        obtain ⟨_, inv, _⟩ := rest
         have blk : Reaches c.head.run.run.flat (.block c.head.run.code.inner) c.fstBody fstB :=
           (Ends.block ⟨by simp, c.fuel, exec⟩).2
         exact
@@ -1518,7 +1518,9 @@ private theorem lowered_loop_wide {term : LoopTerm} {low : Lowered} (hw : low.sc
   rw [lowerExp_loop] at h
   simp only [hlt, ↓reduceIte] at h
   obtain ⟨loRes, afterLo, hLoStep⟩ := simBind_ok h
+  obtain ⟨loCode, loLo, loHi⟩ := loRes
   obtain ⟨hiRes, afterHi, hHiStep⟩ := simBind_ok hLoStep.2
+  obtain ⟨hiCode, hiLo, hiHi⟩ := hiRes
   have rest := loopFresh9_bind_ok hHiStep.2
   obtain ⟨_, inner, after⟩ := withinScope_ok rest
   rw [hw] at inner
@@ -1531,8 +1533,7 @@ private theorem lowered_loop_wide {term : LoopTerm} {low : Lowered} (hw : low.sc
     obtain ⟨innerCode, afterBody, hInner⟩ := simBind_ok hPair.2
     obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hInner.2
     exact
-      ⟨⟨loRes.1, loRes.2.1, loRes.2.2, afterLo, hiRes.1, hiRes.2.1, hiRes.2.2, afterHi, _, _, _,
-          innerCode, afterBody⟩,
+      ⟨⟨loCode, loLo, loHi, afterLo, hiCode, hiLo, hiHi, afterHi, _, _, _, innerCode, afterBody⟩,
         hw, hLoStep.1, hHiStep.1, by
         rw [hb]
         exact .slot rfl rfl rfl, hInner.1, after, codeEq.symm⟩
@@ -1547,7 +1548,7 @@ private theorem lowered_loop_wide {term : LoopTerm} {low : Lowered} (hw : low.sc
     obtain ⟨innerCode, afterBody, hInner⟩ := simBind_ok hPair.2
     obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hInner.2
     exact
-      ⟨⟨loRes.1, loRes.2.1, loRes.2.2, afterLo, hiRes.1, hiRes.2.1, hiRes.2.2, afterHi, .frame off,
+      ⟨⟨loCode, loLo, loHi, afterLo, hiCode, hiLo, hiHi, afterHi, .frame off,
           seqs
             [.frameAddr aOff.nextSlot off,
               .store w (.slot aOff.nextSlot) 0 (.slot afterHi.nextSlot),
@@ -2581,9 +2582,13 @@ private theorem LoopRunWide.Head.dispatchBody_ret {c : WideBodyFinishCtx}
   | mk signal stB =>
     rw [hOut] at finish iterate
     simp only [Outcome.pop] at iterate
-    revert finish
-    simp only [Finish, exists_imp, and_imp]
-    intro v hSig hRet hInv
+    obtain ⟨v, rv⟩ :=
+      ReturnFinishView.of_finish (q :=
+        ⟨c.head.run.run, c.head.run.code.bodyScope c.head.run.low.scope, c.head.run.code.inBody,
+          c.tyBody, .none, c.fstStore⟩)
+        finish
+    have hSig := rv.sigEq
+    dsimp only at hSig
     rw [hSig] at iterate
     simp at iterate
     refine
@@ -2594,12 +2599,12 @@ private theorem LoopRunWide.Head.dispatchBody_ret {c : WideBodyFinishCtx}
         by simp, ?_⟩
     simp only [LoopRunWide.done, blockExit, loopExit, ← iterate]
     exact
-      ⟨v, rfl, hRet,
+      ⟨v, rfl, rv.returns,
         (Inv.pop (nv := c.head.run.code.counterVar)
               (inv_withLoop (c :=
                 ⟨c.head.run.run, c.head.run.code.bodyScope c.head.run.low.scope,
                   c.head.run.code.inBody, stB, fstB⟩)
-                hInv (c.head.run.low.scope.push c.head.run.code.counterVar).inLoop)).realloc
+                rv.inv (c.head.run.low.scope.push c.head.run.code.counterVar).inLoop)).realloc
           inp.headOk.inv.allocated⟩
 
 /-- A finished wide loop body either advances to the next iteration or produces `LoopStop`. -/
@@ -2622,9 +2627,7 @@ private theorem LoopRunWide.Head.dispatchBody {c : WideBodyFinishCtx} (inp : Wid
       obtain ⟨keeps, rest⟩ := finish
       cases signal with
       | normal v =>
-        revert rest
-        simp only [and_imp]
-        intro _ inv _
+        obtain ⟨_, inv, _⟩ := rest
         have blk : Reaches c.head.run.run.flat (.block c.head.run.code.inner) c.fstStore fstB :=
           (Ends.block ⟨by simp, c.fuel, exec⟩).2
         exact
@@ -2913,13 +2916,13 @@ private theorem loop_sim_wide_init {s : LoopSimCtx .w32} {c : LoopCodeWide} (rea
     atomWide_word_out (query :=
       ⟨⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state.tick,
           { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
-        c.afterLo, s.term.lo, .u64, s.loVal⟩)
+        c.afterLo, s.term.lo, c.loCode, c.loLo, c.loHi, .u64, s.loVal⟩)
       invT codeOk.lo loVal hWideU64
   have invLo := (wLo.fresh.inv invT).realloc (ready.before.inv.allocated.grow growsLo)
   obtain ⟨fst₂, wHi⟩ :=
     atomWide_word_out (query :=
       ⟨⟨s.base.run, s.base.low.scope, c.afterLo, s.base.state.tick, fst₁⟩, c.afterHi, s.term.hi,
-        .u64, s.hiVal⟩)
+        c.hiCode, c.hiLo, c.hiHi, .u64, s.hiVal⟩)
       invLo codeOk.hi hiVal hWideU64
   exact
     loop_sim_wide_moves
@@ -3109,8 +3112,8 @@ private theorem loop_sim_narrow {width : Width} {s : LoopSimCtx width} (ready : 
   rw [codeOk.code, exec, ready.tyUnit]
   exact done
 
-/-- A loop simulates when its body does: after the bounds' code, `LoopRun.Head.loop` runs the
-Flat `loop` against `Exp.iterate`. -/
+/-- A loop simulates when its body does, running the Flat `loop` against `Exp.iterate` after
+evaluating the bounds. -/
 public theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sim : ExpSim width body) : ExpSim width (.loop ty lo hi limit body) := by
   intro run low chk st fst out before eval

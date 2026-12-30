@@ -32,9 +32,8 @@ public structure TypedAssign (ctx : Check.Ctx) (p : Core.Place) (rhs : Exp) (ty 
   /-- normally typed right-hand side matches `placeTy` and yields `Unit` -/
   someImp : ∀ r, rhsTy = some r → r = placeTy ∧ ty = some .unit
 
-/-- How the checker saw an assignment: its place may be written and has a type that holds no
-reference, its right side has that type or never finishes normally, and the assignment's value
-is `()`. -/
+/-- A well-typed assignment targets a writable reference-free place, checks its right side at the
+same type when normal, and yields `Unit`. -/
 public theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option Ty}
     (h : Check.typeOf ctx (.assign p rhs) = .ok ty) :
     Check.placeWritable ctx p = .ok true ∧ ∃ t tyR, TypedAssign ctx p rhs ty t tyR := by
@@ -113,20 +112,14 @@ private theorem placeDest_slot_view {width : Width} {q : PlaceCellQuery width}
     (ok : PlaceDest q.run q.scope q.alloc q.fst q.ty (.slot q.slot) q.path) :
     ∃ cell, PlaceCellView q cell := by
   obtain ⟨_, cell, hCell⟩ := ok.home
-  revert hCell
-  simp only [and_imp]
-  intro hc head cty w
-  exact ⟨cell, hc, head, cty, w⟩
+  exact ⟨cell, by constructor <;> grind⟩
 
 /-- `PlaceDest.home` for a `.pair q.slot` destination yields `PlaceCellView`. -/
 private theorem placeDest_pair_view {width : Width} {q : PlaceCellQuery width}
     (ok : PlaceDest q.run q.scope q.alloc q.fst q.ty (.pair q.slot) q.path) :
     ∃ cell, PlaceCellView q cell := by
   obtain ⟨_, cell, hCell⟩ := ok.home
-  revert hCell
-  simp only [and_imp]
-  intro hc head cty w
-  exact ⟨cell, hc, head, cty, w⟩
+  exact ⟨cell, by constructor <;> grind⟩
 
 /-- Membership witness for a slot belonging to a writable cell of type `c.ty`. This is proof-only
 evidence. -/
@@ -338,10 +331,7 @@ private theorem locAt_mem_view {width : Width} {c : PlaceDestCtx width} {a o : N
     (at_ : LocAt c.invCtx.run c.invCtx.scope c.invCtx.flatState c.ty c.path (.mem a o)) :
     ∃ home, MemLocAtView c a o home := by
   obtain ⟨home, hLoc⟩ := at_
-  revert hLoc
-  simp only [and_imp]
-  intro hh hTy addr _ refs
-  exact ⟨home, hh, hTy, addr, refs⟩
+  exact ⟨home, by constructor <;> grind⟩
 
 /-- View of a resolved non-memory location from `LocAt`. This is proof-only evidence. -/
 private structure NonMemLocView {width : Width} (c : PlaceDestCtx width) (loc : Loc) (cell : Cell) :
@@ -366,9 +356,7 @@ private theorem locAt_nonMem_view {width : Width} {c : PlaceDestCtx width} {loc 
   | slot _
   | pair _ =>
     obtain ⟨sel, cell, hLoc⟩ := at_
-    revert hLoc
-    simp only [and_imp]
-    intro hc place cty
+    obtain ⟨hc, place, cty⟩ := hLoc
     exact ⟨cell, sel, hc, place, cty⟩
 
 /-- A word-held scalar fits within the machine word byte width. -/

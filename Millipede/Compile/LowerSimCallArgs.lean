@@ -81,9 +81,8 @@ private theorem holds_unit {width : Width} {ctx : CellHoldsCtx width}
   unfold Holds at h
   split at h
   · exact h.2
-  · revert h
-    simp only [and_imp, exists_imp]
-    intro _ w hw _
+  · obtain ⟨_, hWord⟩ := h
+    obtain ⟨w, hw, _⟩ := hWord
     cases hVal : ctx.val <;> simp only [hVal, unit, wordOf, reduceCtorEq] at hw
   · rw [unit] at h
     split at h <;>
@@ -314,9 +313,10 @@ private theorem atomOperand_mem_holds {width : Width} {m : AtomOpMemCtx width}
         destBelow := by simp [destReads], fits := by simpa [destFits] using inp.isWord,
         room := nofun, pairApart := ⟨nofun, nofun, nofun⟩, memApart := nofun }
       loadOk (by simp)
-  revert hCopy
-  simp only [Stored, Holds, exists_imp, and_imp]
-  intro fst₂ reach w fresh admits w' word slotEq
+  obtain ⟨fst₂, reach, hStored⟩ := hCopy
+  obtain ⟨w, fresh, hHolds⟩ := hStored
+  obtain ⟨admits, hEx⟩ := hHolds
+  obtain ⟨w', word, slotEq⟩ := hEx
   have hGrows : m.arg.invCtx.alloc.nextSlot ≤ m.mid.nextSlot := inp.grows
   have hGrows₂ : m.mid.nextSlot + 1 ≤ a₂.nextSlot := grows₂
   refine
@@ -355,15 +355,8 @@ private theorem atomOperand_holds {width : Width} {ctx : ArgCtx width} {res : At
   | word op' =>
     obtain ⟨hPair, hAfter⟩ := M.pure_ok.1 rest
     obtain ⟨hCode, hOp⟩ := Prod.mk.inj hPair
-    have hHolds :
-      ctx.ty.admits width ctx.val = true ∧
-        ∃ w,
-          wordOf width (homeIn ctx.invCtx.run ctx.invCtx.scope) ctx.ty ctx.val = some w ∧
-            op'.eval fst₁.frame = BitVec.ofNat width.bits w :=
-      found.holds
-    revert hHolds
-    simp only [and_imp, exists_imp]
-    intro admits w word opWord
+    obtain ⟨admits, hEx⟩ := found.holds
+    obtain ⟨w, word, opWord⟩ := hEx
     refine ⟨fst₁, ?_, found.fresh, fun n h => ?_, admits, ⟨w, word, ?_⟩⟩
     · rw [← hCode]
       exact found.reach
@@ -416,10 +409,9 @@ private theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc : Alloc} {res
       simp only [hh] at h
       obtain ⟨_, _, hBind⟩ := simBind_ok h
       obtain ⟨hPair, _⟩ := M.pure_ok.1 hBind.2
-      revert hPair
-      simp only [Prod.mk.injEq, Src.mem.injEq, and_imp]
-      intro _code _slot hOff _ty
-      exact hOff.symm
+      obtain ⟨_, hSrcTy⟩ := Prod.mk.inj hPair
+      obtain ⟨hMemEq, _⟩ := Prod.mk.inj hSrcTy
+      exact (Src.mem.inj hMemEq).2.symm
 
 /-- An argument of type `Unit` is `()`. -/
 private theorem ArgStart.unit {width : Width} {ctx : ArgCtx width} (start : ArgStart ctx)
@@ -529,9 +521,7 @@ private theorem argWords_sext32 {width : Width} {ctx : Sext32ArgCtx width} (inp 
   subst hw64
   obtain ⟨fst', hStep⟩ :=
     sext32_reaches (ctx := ctx.flatCtx) inp.bits (alloc := ctx.mid) (Nat.le_refl _) ctx.op
-  revert hStep
-  simp only [and_imp]
-  intro reach fresh slotEq
+  obtain ⟨reach, fresh, slotEq⟩ := hStep
   exact
     ⟨fst', reach, fresh, ctx.bytes, inp.enc, inp.blen, by
       simp only [inp.bits, and_true, inp.w32, ↓reduceIte, slotEq, inp.opMod]⟩
@@ -545,8 +535,8 @@ private structure ArgWordsRes where
   /-- allocator after lowering -/
   after : Alloc
 
-/-- Postcondition of `argWords_holds` and `argsWords_holds`: execution reaches `fst'`, modifies
-only temporaries above `alloc`, keeps operand slots within `after`, and establishes `holdsPred`.
+/-- Postcondition of `argWords_holds` and `argsWords_holds`, bundling reachability to `fst'`,
+fresh temporary preservation above `alloc`, operand slot bounds within `after`, and `holdsPred`.
 This is proof-only evidence. -/
 public structure ArgsWordsOut {width : Width} (run : Run width) (alloc after : Alloc)
     (code : Flat.Stmt) (ops : List Flat.Operand) (fst fst' : Flat.State width.bits)
@@ -1046,6 +1036,19 @@ private theorem argWords_word_mem_w32 {width : Width} {r : WordMemReadCtx width}
     rw [← inp.readM]
     simp [wNot64, inp.slotEq, Nat.mod_eq_of_lt ltW]
 
+/-- Named projection of `bytesToWord_fresh`. This is proof-only evidence. -/
+private structure BytesToWordOut {width : Width} (ctx : Flat.Ctx width.bits) (alloc after : Alloc)
+    (code : Flat.Stmt) (dstSlot : Nat) (bytes : List UInt8) (fst fst' : Flat.State width.bits) :
+    Prop where
+  /-- execution reaches `fst'` -/
+  reach : Reaches ctx code fst fst'
+  /-- only temporaries above `alloc` change -/
+  fresh : OnlyFresh alloc fst fst'
+  /-- `after.nextSlot` advances by two past `alloc.nextSlot` -/
+  nextEq : after.nextSlot = alloc.nextSlot + 2
+  /-- destination slot holds `bytesToNat bytes` -/
+  slotEq : fst'.frame.slots dstSlot = BitVec.ofNat width.bits (Layout.bytesToNat bytes)
+
 /-- A memory-backed single-word argument produces `ArgsWordsOut`. -/
 private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : WordMemIn c) :
     ∃ fst',
@@ -1059,9 +1062,7 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
   have readOk := hBind₂.1
   have rest₃ := hBind₂.2
   obtain ⟨bytes, enc, hMemProps⟩ := inp.found.holds
-  revert hMemProps
-  simp only [and_imp]
-  intro fits readable readM
+  obtain ⟨fits, readable, readM⟩ := hMemProps
   have len : bytes.length = c.size := by
     rw [← inp.clsWord.sizeEq]
     exact Ty.encodeIn_length width _ c.arg.ty c.arg.val bytes enc
@@ -1086,11 +1087,15 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
           · have hFit := fits pos
             omega
         readable }
-  revert hReadStep
-  simp only [and_imp]
-  intro reach fresh next slotEq
+  simp only [Nat.add_zero] at hReadStep
+  have bwOut :
+    BytesToWordOut c.arg.invCtx.run.flat c.mid a₂ read c.mid.nextSlot
+      (c.fstMid.mem.readBytes (c.fstMid.frame.slots c.slot).toNat c.size) c.fstMid fst₂ := by
+    constructor <;> grind
+  have nextEq := bwOut.nextEq
   have readIn : WordMemReadIn ⟨c, bytes, read, a₂, fst₂⟩ :=
-    ⟨inp, enc, len, readM, reach, fresh, show c.mid.nextSlot < a₂.nextSlot by omega, slotEq, rest₃⟩
+    ⟨inp, enc, len, readM, bwOut.reach, bwOut.fresh, show c.mid.nextSlot < a₂.nextSlot by omega,
+      bwOut.slotEq, rest₃⟩
   rcases width.valid with bits | bits
   · exact argWords_word_mem_w32 readIn bits
   · exact argWords_word_mem_w64 readIn bits
@@ -1135,17 +1140,9 @@ private theorem argWords_word {width : Width} {l : ArgLowerCtx width} {size : Na
   obtain ⟨fst₁, found⟩ := atomSrc_found inp.start.inv srcOk inp.start.value
   have grows := simGrows_atomSrc srcOk
   cases src with
-  | word
-    op =>
-    have hHolds :
-      l.arg.ty.admits width l.arg.val = true ∧
-        ∃ w,
-          wordOf width (homeIn l.arg.invCtx.run l.arg.invCtx.scope) l.arg.ty l.arg.val = some w ∧
-            op.eval fst₁.frame = BitVec.ofNat width.bits w :=
-      found.holds
-    revert hHolds
-    simp only [and_imp, exists_imp]
-    intro admits w word opWord
+  | word op =>
+    obtain ⟨admits, hEx⟩ := found.holds
+    obtain ⟨w, word, opWord⟩ := hEx
     cases hTyC : l.arg.ty with
     | scalar s =>
       rw [hTyC] at admits word found clsWord
@@ -1237,9 +1234,9 @@ private theorem argWords_wide_val {width : Width} {ctx : ArgCtx width} {s : Scal
           obtain ⟨bytes, enc, -⟩ := hholds
           rw [Ty.encodeIn_eq width _ (.scalar s) rfl] at enc
           simp only [Ty.encode, Option.ite_none_right_eq_some] at enc
-          revert enc
-          simp only [and_imp]
-          intro rfl nLt _
+          obtain ⟨hCond, _⟩ := enc
+          obtain ⟨hSEq, nLt⟩ := hCond
+          subst hSEq
           exact ⟨val, rfl, nLt⟩
         | _ =>
           simp [varCell, hv_home, hvty, hVal, Holds] at hholds
@@ -1264,36 +1261,29 @@ private theorem argWords_wide {width : Width} {l : ArgLowerCtx width} {s : Scala
   have wideOk := hBind.1
   obtain ⟨n, hvEq, nLt⟩ := argWords_wide_val inp.start wide
   have hWideBytes := wide.wide
-  have hSBytes := wide.scalarBytes
   have hw32 : width = .w32 := by
-    have h32 : width.bits = 32 := by
-      rcases width.valid with h | h
-      · exact h
-      · have : width.bytes = 8 := by simp [Width.bytes, h]
-        omega
-    cases width
-    subst h32
-    rfl
+    rcases width.valid with h | h
+    · cases width
+      subst h
+      rfl
+    · cases s <;> simp [Scalar.bytes, Width.bytes, h] at hWideBytes
   subst hw32
   have nLt64 : n < 2 ^ 64 := by
     cases s <;> simp [Scalar.bytes, Scalar.size, Width.bytes] at hWideBytes nLt ⊢ <;> omega
   have valEq : l.arg.atom.eval Width.w32 l.arg.invCtx.state.cells = some (Val.scalar s n) := by
     rw [← hvEq]
     exact inp.start.value
-  obtain ⟨fst₁, hStep⟩ := atomWide_word inp.start.inv wideOk valEq wide.wide
-  revert hStep
-  simp only [and_imp]
-  intro reach fresh loW hiW
+  obtain ⟨fst₁, wOut⟩ :=
+    atomWide_word_out (query := ⟨l.arg.invCtx, mid, l.arg.atom, c, lo, hi, s, n⟩) inp.start.inv
+      wideOk valEq wide.wide
   have below := atomWide_below inp.start.inv valEq wideOk
   have hcut :
     Memory.natBytes n 8 = Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 := by
     rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4), show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ←
       natBytes_add n 4 4]
-  have wb4 : Width.w32.bytes = 4 := rfl
-  have wbits : Width.w32.bits = 32 := rfl
-  refine ⟨fst₁, ?_, fresh, ?_, ?_⟩
+  refine ⟨fst₁, ?_, wOut.fresh, ?_, ?_⟩
   · rw [← hCode]
-    exact reach
+    exact wOut.reach
   · intro op hMem n' hSlot
     rw [← hOps] at hMem
     rw [← hAfter]
@@ -1304,10 +1294,18 @@ private theorem argWords_wide {width : Width} {l : ArgLowerCtx width} {s : Scala
       ⟨Memory.natBytes n 8, by simp [Ty.encode, wide.scalarBytes, nLt], by
         simp [Memory.natBytes_length], by decide, ?_⟩
     rw [hcut]
-    simp [wbits, List.take_left', List.drop_left', Memory.natBytes_length,
-      Layout.bytesToNat_natBytes, loW, hiW, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
-      Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega),
-      Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)]
+    simp only [List.take_left', List.drop_left', Memory.natBytes_length, Layout.bytesToNat_natBytes,
+      show (256 : Nat) ^ 4 = 2 ^ 32 by decide, List.map_cons, List.map_nil, List.cons.injEq,
+      and_true]
+    exact
+      ⟨by
+        dsimp only [Width.w32]
+        simpa [Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)] using
+          congrArg BitVec.toNat wOut.lo,
+        by
+        dsimp only [Width.w32]
+        simpa [Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using
+          congrArg BitVec.toNat wOut.hi⟩
 
 /-- A `.ref` argument produces `ArgsWordsOut`. -/
 private theorem argWords_ref {width : Width} {l : ArgLowerCtx width} {ex : Bool} {target : Ty}
@@ -1349,6 +1347,25 @@ private theorem argWords_ref {width : Width} {l : ArgLowerCtx width} {ex : Bool}
       rw [hVal] at word
       simp only [wordOf, reduceCtorEq] at word
 
+/-- Named projection of `SliceHolds`. This is proof-only evidence. -/
+private structure SliceHoldsView {width : Width} (homeOf : Path → Option PathHome)
+    (fst : Flat.State width.bits) (slot : Nat) (exclusive : Bool) (elem : Ty) (array : Path)
+    (startIdx len : Nat) (home : PathHome) (count : Nat) : Prop where
+  /-- backing array path resolves to `home` -/
+  homeEq : homeOf array = some home
+  /-- home type is an array of `count` elements -/
+  tyEq : home.ty = .arr elem count
+  /-- slice bounds fit within `count` -/
+  fit : startIdx + len ≤ count
+  /-- writability matches exclusivity -/
+  writable : (!exclusive || home.writable) = true
+  /-- slice length fits in the address space -/
+  small : len < 2 ^ width.bits
+  /-- first slot holds the slice start address -/
+  loSlot : fst.frame.slots slot = BitVec.ofNat width.bits (home.addr + startIdx * elem.size width)
+  /-- second slot holds the slice length -/
+  hiSlot : fst.frame.slots (slot + 1) = BitVec.ofNat width.bits len
+
 /-- A `.slice` argument produces `ArgsWordsOut`. -/
 private theorem argWords_slice {width : Width} {l : ArgLowerCtx width} {ex : Bool} {elem : Ty}
     (inp : ArgLowerIn l) (clsSlice : ParamClassSlice l.arg.ty l.cls ex elem) :
@@ -1378,9 +1395,10 @@ private theorem argWords_slice {width : Width} {l : ArgLowerCtx width} {ex : Boo
       rw [hVal] at holds
       simp only [SrcAt, Holds] at holds
       obtain ⟨home, count, hSliceProps⟩ := holds
-      revert hSliceProps
-      simp only [and_imp]
-      intro hh hty fit wr small s₁ s₂
+      have sv :
+        SliceHoldsView (homeIn l.arg.invCtx.run l.arg.invCtx.scope) fst₁ f ex elem array startIdx
+          len home count := by
+        constructor <;> grind
       refine ⟨fst₁, ?_, found.fresh, ?_, ?_⟩
       · rw [← hCode]
         exact found.reach
@@ -1390,7 +1408,9 @@ private theorem argWords_slice {width : Width} {l : ArgLowerCtx width} {ex : Boo
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hMem
         rcases hMem with rfl | rfl <;> cases hSlot <;> exact found.below _ (by simp [srcSlots])
       · rw [clsSlice.tyEq, ← hOps]
-        exact ⟨home, count, hh, hty, fit, wr, small, by simp [s₁, s₂, Nat.mod_eq_of_lt small]⟩
+        exact
+          ⟨home, count, sv.homeEq, sv.tyEq, sv.fit, sv.writable, sv.small, by
+            simp [sv.loSlot, sv.hiSlot, Nat.mod_eq_of_lt sv.small]⟩
     | _ =>
       rw [hVal] at holds
       simp only [SrcAt, Holds] at holds
@@ -1427,6 +1447,106 @@ private theorem argWords_holds {width : Width} {l : ArgLowerCtx width} {i : Nat}
   · exact argWords_ref inp clsRef
   · exact argWords_slice inp clsSlice
 
+/-- Named projection of `ArgHolds` on a `.wide` parameter. This is proof-only evidence. -/
+public structure ArgHoldsWideView (width : Width) (ty : Ty) (val : Val) (words : List Nat)
+    (bytes : List UInt8) : Prop where
+  /-- `bytes` encode `val` at `ty` -/
+  enc : ty.encode width val = some bytes
+  /-- `bytes` has length 8 -/
+  len : bytes.length = 8
+  /-- target machine word is narrower than 8 bytes -/
+  lt8 : width.bytes < 8
+  /-- `words` holds the low and high 32-bit halves of `bytes` -/
+  wordsEq : words = [Layout.bytesToNat (bytes.take 4), Layout.bytesToNat (bytes.drop 4)]
+
+/-- Shared environment for unpacking `ArgHolds` into its class-specific views. This is data. -/
+public structure ArgWordsEnv where
+  /-- target machine width -/
+  width : Width
+  /-- path-to-home mapping in the caller scope -/
+  homeOf : Path → Option PathHome
+  /-- whether the call uses the C calling convention -/
+  cCall : Bool
+  /-- argument words being inspected -/
+  words : List Nat
+
+/-- `ArgHolds` on a `.wide` parameter exposes its encoded bytes and `ArgHoldsWideView`. -/
+public theorem argHolds_wide_view {env : ArgWordsEnv} {ty : Ty} {val : Val}
+    (h : ArgHolds env.width env.homeOf env.cCall .wide ty val env.words) :
+    ∃ bytes, ArgHoldsWideView env.width ty val env.words bytes := by
+  obtain ⟨bytes, hProps⟩ := h
+  exact ⟨bytes, by constructor <;> grind⟩
+
+/-- Named projection of `ArgHolds` on a `.ref` parameter. This is proof-only evidence. -/
+private structure ArgHoldsRefView {width : Width} (homeOf : Path → Option PathHome)
+    (exclusive : Bool) (target : Ty) (path : Path) (words : List Nat) (home : PathHome) : Prop where
+  /-- referenced path resolves to `home` -/
+  homeEq : homeOf path = some home
+  /-- home type matches `target` -/
+  tyEq : home.ty = target
+  /-- writability satisfies exclusivity -/
+  writable : (!exclusive || home.writable) = true
+  /-- `words` holds the wrapped address of `home` -/
+  wordsEq : words = [home.addr % 2 ^ width.bits]
+
+/-- `ArgHolds` on a `.ref` parameter exposes its home and `ArgHoldsRefView`. -/
+private theorem argHolds_ref_view {env : ArgWordsEnv} {exclusive : Bool} {target : Ty} {path : Path}
+    (h :
+      ArgHolds env.width env.homeOf env.cCall .ref (.ref exclusive target) (.ref path) env.words) :
+    ∃ home,
+      ArgHoldsRefView (width := env.width) env.homeOf exclusive target path env.words home := by
+  obtain ⟨home, hProps⟩ := h
+  exact ⟨home, by constructor <;> grind⟩
+
+/-- Named projection of `ArgHolds` on a `.slice` parameter. This is proof-only evidence. -/
+private structure ArgHoldsSliceView {width : Width} (homeOf : Path → Option PathHome)
+    (exclusive : Bool) (elem : Ty) (array : Path) (start len : Nat) (words : List Nat)
+    (home : PathHome) (count : Nat) : Prop where
+  /-- backing array path resolves to `home` -/
+  homeEq : homeOf array = some home
+  /-- home type is an array of `count` elements -/
+  tyEq : home.ty = .arr elem count
+  /-- slice bounds fit within `count` -/
+  fit : start + len ≤ count
+  /-- writability satisfies exclusivity -/
+  writable : (!exclusive || home.writable) = true
+  /-- slice length fits in the address space -/
+  small : len < 2 ^ width.bits
+  /-- `words` holds the slice address and length -/
+  wordsEq : words = [(home.addr + start * elem.size width) % 2 ^ width.bits, len]
+
+/-- `ArgHolds` on a `.slice` parameter exposes its home, array count, and `ArgHoldsSliceView`. -/
+private theorem argHolds_slice_view {env : ArgWordsEnv} {exclusive : Bool} {elem : Ty}
+    {array : Path} {start len : Nat}
+    (h :
+      ArgHolds env.width env.homeOf env.cCall .slice (.slice exclusive elem)
+        (.slice array start len) env.words) :
+    ∃ home count,
+      ArgHoldsSliceView (width := env.width) env.homeOf exclusive elem array start len env.words
+        home count := by
+  obtain ⟨home, count, hProps⟩ := h
+  exact ⟨home, count, by constructor <;> grind⟩
+
+/-- Named decomposition of `paramClasses` on a nonempty parameter list. This is proof-only
+evidence. -/
+public structure ParamClassesConsView (width : Width) (i : Nat) (t : Ty) (ts : List Ty)
+    (classes : List ParamClass) (head : ParamClass) (tail : List ParamClass) : Prop where
+  /-- the full class list splits into `head :: tail` -/
+  classesEq : classes = head :: tail
+  /-- `head` classifies `t` at index `i` -/
+  headOk : ParamClass.ofTy width i t = .ok head
+  /-- `tail` classifies `ts` starting at `i + 1` -/
+  tailOk : paramClasses width (i + 1) ts = .ok tail
+
+/-- Decomposing `paramClasses` on a nonempty parameter list yields `ParamClassesConsView`. -/
+public theorem paramClasses_cons_view {width : Width} {i : Nat} {t : Ty} {ts : List Ty}
+    {classes : List ParamClass} (h : paramClasses width i (t :: ts) = .ok classes) :
+    ∃ c cs, ParamClassesConsView width i t ts classes c cs := by
+  simp only [paramClasses] at h
+  obtain ⟨c, classOk, hAfterC⟩ := simExBind_ok h
+  obtain ⟨cs, csOk, hPure⟩ := simExBind_ok hAfterC
+  exact ⟨c, cs, (Except.ok.inj hPure).symm, classOk, csOk⟩
+
 /-- Query bundle for the word length of an `ArgHolds` witness. This is data. -/
 private structure ArgWordQuery where
   /-- parameter class -/
@@ -1449,36 +1569,54 @@ private theorem argHolds_length {width : Width} {homeOf : Path → Option PathHo
     exact congrArg List.length h.2
   | word size =>
     rw [hCls] at h
-    revert h
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro _bytes _enc _len hEq
+    obtain ⟨_, hProps⟩ := h
+    obtain ⟨_, _, hEq⟩ := hProps
     rw [hEq]
     rfl
   | wide =>
     rw [hCls] at h
-    revert h
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro _bytes _enc _len _lt hEq
-    rw [hEq]
+    obtain ⟨_, wv⟩ := argHolds_wide_view (env := ⟨width, homeOf, cCall, query.words⟩) h
+    dsimp only at wv
+    rw [wv.wordsEq]
     rfl
   | ref =>
     rw [hCls] at h
-    cases hTy : query.ty <;> cases hVal : query.val <;> rw [hTy, hVal] at h <;>
-      simp only [ArgHolds] at h
-    revert h
-    simp only [exists_imp, and_imp]
-    intro _home _hh _hty _wr hEq
-    rw [hEq]
-    rfl
+    cases hTy : query.ty with
+    | ref ex target =>
+      cases hVal : query.val with
+      | ref path =>
+        rw [hTy, hVal] at h
+        obtain ⟨_, rv⟩ := argHolds_ref_view (env := ⟨width, homeOf, cCall, query.words⟩) h
+        dsimp only at rv
+        rw [rv.wordsEq]
+        rfl
+      | _ =>
+        rw [hTy, hVal] at h
+        exact False.elim h
+    | _ =>
+      rw [hTy] at h
+      cases hVal : query.val <;>
+        · rw [hVal] at h
+          exact False.elim h
   | slice =>
     rw [hCls] at h
-    cases hTy : query.ty <;> cases hVal : query.val <;> rw [hTy, hVal] at h <;>
-      simp only [ArgHolds] at h
-    revert h
-    simp only [exists_imp, and_imp]
-    intro _home _count _hh _hty _fit _wr _small hEq
-    rw [hEq]
-    rfl
+    cases hTy : query.ty with
+    | slice ex elem =>
+      cases hVal : query.val with
+      | slice array start len =>
+        rw [hTy, hVal] at h
+        obtain ⟨_, _, sv⟩ := argHolds_slice_view (env := ⟨width, homeOf, cCall, query.words⟩) h
+        dsimp only at sv
+        rw [sv.wordsEq]
+        rfl
+      | _ =>
+        rw [hTy, hVal] at h
+        exact False.elim h
+    | _ =>
+      rw [hTy] at h
+      cases hVal : query.val <;>
+        · rw [hVal] at h
+          exact False.elim h
 
 /-- Operands whose slots a run leaves alone keep their words. -/
 public theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
@@ -1572,16 +1710,11 @@ private theorem argsStart_cons {width : Width} {q : ArgsConsCtx width}
     simp [paramClasses] at classes
   | cons t ts =>
     rw [hTys] at classes checked
-    simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq,
-      List.cons.injEq] at classes
-    revert classes
-    simp only [exists_imp, and_imp]
-    intro c' classOk cs' csOk hClsH hClsT
-    subst hClsH hClsT
-    simp only [Check.checkArgs, Check.expectAtom, except_bind_ok] at checked
-    revert checked
-    simp only [exists_imp, and_imp]
-    intro _ t' typed same checkedRest
+    obtain ⟨c', cs', pc⟩ := paramClasses_cons_view classes
+    obtain ⟨rfl, rfl⟩ := List.cons.inj pc.classesEq
+    simp only [Check.checkArgs, Check.expectAtom] at checked
+    obtain ⟨_, hExpect, checkedRest⟩ := simExBind_ok checked
+    obtain ⟨t', typed, same⟩ := simExBind_ok hExpect
     obtain rfl : t' = t := by
       cases hb : (t' == t) <;>
         simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, pure,
@@ -1589,12 +1722,11 @@ private theorem argsStart_cons {width : Width} {q : ArgsConsCtx width}
       exact beq_iff_eq.1 hb
     have hVals := start.values
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hVals
-    revert hVals
-    simp only [exists_imp, and_imp]
-    intro v value vs valuesRest hValsEq
+    obtain ⟨v, value, hValsTail⟩ := hVals
+    obtain ⟨vs, valuesRest, hValsEq⟩ := hValsTail
     exact
-      ⟨⟨t', ts, v, vs, ctx⟩, hTys, hValsEq.symm, agrees, typed, checkedRest, ⟨i, classOk, csOk⟩,
-        value, valuesRest⟩
+      ⟨⟨t', ts, v, vs, ctx⟩, hTys, hValsEq.symm, agrees, typed, checkedRest,
+        ⟨i, pc.headOk, pc.tailOk⟩, value, valuesRest⟩
 
 /-- The words `argsWords` gives show the arguments' values as `ArgsHold` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
@@ -2054,9 +2186,7 @@ private theorem paramView_word {width : Width} {q : ParamViewQuery width} {size 
           ⟨true, argSpan width (homeIn q.invCtx.run q.invCtx.scope) q.ty q.val⟩ := by
   rw [clsWord.clsEq] at h ⊢
   obtain ⟨bytes, hWordProps⟩ := h
-  revert hWordProps
-  simp only [and_imp]
-  intro enc len hWords
+  obtain ⟨enc, len, hWords⟩ := hWordProps
   rw [hWords]
   refine ⟨q.val, by simp [State.passArg, clsWord.byVal], ?_⟩
   have lt := bytesToNat_lt bytes
@@ -2067,11 +2197,12 @@ private theorem paramView_word {width : Width} {q : ParamViewQuery width} {size 
       rcases width.valid with h | h <;> simp [Width.bytes, h]
     omega
   by_cases hc : width.bits = 64 ∧ q.cCall ∧ (q.ty = .scalar .i32 ∨ q.ty = .scalar .u32)
-  · have sz4 : size = 4 := by
-      rcases hc.2.2 with hTy | hTy <;>
-        simpa [hTy, Ty.size, Ty.shape, Scalar.bytes, Width.bytes, hc.1] using clsWord.sizeEq.symm
+  · have ⟨hBits, _, hTyCases⟩ := hc
+    have sz4 : size = 4 := by
+      rcases hTyCases with hTy | hTy <;>
+        simpa [hTy, Ty.size, Ty.shape, Scalar.bytes, Width.bytes, hBits] using clsWord.sizeEq.symm
     rw [sz4] at lt ⊢
-    simp [paramView, enc, hc, word_mod32 hc.1 (.inl rfl) (by omega), argSpan, clsWord.byVal]
+    simp [paramView, enc, hc, word_mod32 hBits (.inl rfl) (by omega), argSpan, clsWord.byVal]
   · simp [paramView, enc, hc, Nat.mod_eq_of_lt lt, argSpan, clsWord.byVal]
 
 /-- A two-word wide scalar argument passes itself and satisfies `paramView`. -/
@@ -2083,11 +2214,13 @@ private theorem paramView_wide {width : Width} {q : ParamViewQuery width} {s : S
         paramView width q.invCtx.flatState.mem q.cls q.ty p q.words =
           ⟨true, argSpan width (homeIn q.invCtx.run q.invCtx.scope) q.ty q.val⟩ := by
   rw [clsEq] at h ⊢
-  obtain ⟨bytes, hWideProps⟩ := h
-  revert hWideProps
-  simp only [and_imp]
-  intro enc len lt8 hWords
-  rw [hWords]
+  obtain ⟨bytes, wv⟩ :=
+    argHolds_wide_view (env := ⟨width, homeIn q.invCtx.run q.invCtx.scope, q.cCall, q.words⟩) h
+  dsimp only at wv
+  have enc := wv.enc
+  have len := wv.len
+  have lt8 := wv.lt8
+  rw [wv.wordsEq]
   refine ⟨q.val, by simp [State.passArg, clsWide.byVal], ?_⟩
   have hw32 : width = .w32 := by
     have h32 : width.bits = 32 := by
@@ -2133,17 +2266,18 @@ private theorem paramView_ref {width : Width} {q : ParamViewQuery width} {ex : B
   cases hVal : q.val with
   | ref path =>
     rw [hVal] at h
-    revert h
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro home hh hty w hWords
-    rw [hWords]
-    have pv := inp.inv.pathValue hh
-    revert pv
-    simp only [and_imp]
-    intro fits hEx
-    revert hEx
-    simp only [Holds, exists_imp, and_imp]
-    intro old get bytes enc read
+    obtain ⟨home, rv⟩ :=
+      argHolds_ref_view (env := ⟨width, homeIn q.invCtx.run q.invCtx.scope, q.cCall, q.words⟩) h
+    dsimp only at rv
+    have hh := rv.homeEq
+    have hty := rv.tyEq
+    have w := rv.writable
+    rw [rv.wordsEq]
+    obtain ⟨old, bytes, pv⟩ := Inv.pathValue_view (ctx := q.invCtx) inp.inv hh
+    have fits := pv.fits
+    have get := pv.get
+    have enc := pv.enc
+    have read := pv.read
     simp only [hty] at fits enc read
     rw [Ty.encodeIn_eq width _ _ clsRef.noRef] at enc
     have blen := (Layout.roundTrip width _ _ _ enc).1
@@ -2180,17 +2314,20 @@ private theorem paramView_slice {width : Width} {q : ParamViewQuery width} {ex :
   cases hVal : q.val with
   | slice array start len =>
     rw [hVal] at h
-    revert h
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro home count hh hty fit w small hWords
-    rw [hWords]
-    have pv := inp.inv.pathValue hh
-    revert pv
-    simp only [and_imp]
-    intro fits hEx
-    revert hEx
-    simp only [Holds, exists_imp, and_imp]
-    intro old get bytes enc read
+    obtain ⟨home, count, sv⟩ :=
+      argHolds_slice_view (env := ⟨width, homeIn q.invCtx.run q.invCtx.scope, q.cCall, q.words⟩) h
+    dsimp only at sv
+    have hh := sv.homeEq
+    have hty := sv.tyEq
+    have fit := sv.fit
+    have w := sv.writable
+    have small := sv.small
+    rw [sv.wordsEq]
+    obtain ⟨old, bytes, pv⟩ := Inv.pathValue_view (ctx := q.invCtx) inp.inv hh
+    have fits := pv.fits
+    have get := pv.get
+    have enc := pv.enc
+    have read := pv.read
     simp only [hty, Ty.size, Ty.shape] at fits enc read
     rw [Ty.encodeIn_eq width _ _ (by simpa [Lower.Ty.holdsRef] using clsSlice.noRef)] at enc
     obtain ⟨parts, runOut⟩ := Ty.encode_run (q := ⟨elem, count, start, len, old, bytes⟩) enc fit
@@ -2268,15 +2405,12 @@ private theorem argsView_holds {width : Width} {invCtx : InvStateCtx width}
     cases h
     exact ⟨[], rfl, by simp only [argsView, argSpans]⟩
   | c :: cs, t :: ts, v :: vs, ws, i, classes, ⟨here, rest⟩ => by
-    simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq,
-      List.cons.injEq] at classes
-    revert classes
-    simp only [exists_imp, and_imp]
-    intro c' classOk cs' csOk hClsH hClsT
-    subst hClsH hClsT
+    obtain ⟨c', cs', pc⟩ := paramClasses_cons_view classes
+    obtain ⟨rfl, rfl⟩ := List.cons.inj pc.classesEq
     obtain ⟨p, hp, view⟩ :=
-      paramView_holds (q := ⟨invCtx, i, cCall, c', t, v, ws.take c'.wordCount⟩) inv classOk here
-    obtain ⟨ps, hps, views⟩ := argsView_holds inv cs' ts vs (ws.drop c'.wordCount) (i + 1) csOk rest
+      paramView_holds (q := ⟨invCtx, i, cCall, c, t, v, ws.take c.wordCount⟩) inv pc.headOk here
+    obtain ⟨ps, hps, views⟩ :=
+      argsView_holds inv cs ts vs (ws.drop c.wordCount) (i + 1) pc.tailOk rest
     exact
       ⟨p :: ps, by simp only [State.passArgs, hp, hps], by
         simp only [argsView, view, views, argSpans, Bool.true_and]⟩
@@ -2391,18 +2525,33 @@ private structure SpanDiffCellsIn {width : Width} (d : SpanDiffCellsCtx width) :
   /-- second run is nonempty -/
   posB : 0 < d.lenB
 
+/-- Named projection of `homeIn_cell`. This is proof-only evidence. -/
+private structure HomeCellView {width : Width} (run : Run width) (scope : Scope) (path : Path)
+    (home : PathHome) (cellTy : Ty) (base : Nat) : Prop where
+  /-- root variable cell lives in memory at `base` with type `cellTy` -/
+  cellAt : cellAt (cellsOf run scope) path.root = some ⟨cellTy, .mem base, home.writable⟩
+  /-- path selector navigates from `(cellTy, base)` to `(home.addr, home.ty)` -/
+  selAddr : selAddr width cellTy base path.sel = some (home.addr, home.ty)
+
+/-- `homeIn_cell` exposes the root cell type, base address, and `HomeCellView`. -/
+private theorem homeIn_cell_view {width : Width} {run : Run width} {scope : Scope} {path : Path}
+    {home : PathHome} (h : homeIn run scope path = some home) :
+    ∃ cellTy base, HomeCellView run scope path home cellTy base := by
+  obtain ⟨cellTy, base, hPair⟩ := homeIn_cell h
+  exact ⟨cellTy, base, hPair.1, hPair.2⟩
+
 /-- Two resolved runs in distinct cells of `cellsOf` share no byte when at least one cell is
 writable. -/
 private theorem spanIn_apart_diff_cells {width : Width} {d : SpanDiffCellsCtx width}
     (inp : SpanDiffCellsIn d) : d.addrA + d.lenA ≤ d.addrB ∨ d.addrB + d.lenB ≤ d.addrA := by
-  obtain ⟨tya, basa, hCellA⟩ := homeIn_cell inp.homeAEq
-  obtain ⟨ca, sela⟩ := hCellA
-  obtain ⟨tyb, basb, hCellB⟩ := homeIn_cell inp.homeBEq
-  obtain ⟨cb, selb⟩ := hCellB
-  obtain ⟨_, ia⟩ := cellAt_index ca
-  obtain ⟨_, ib⟩ := cellAt_index cb
-  have hSelA := selAddr_within width d.query.spanA.path.sel tya basa d.homeA.addr d.homeA.ty sela
-  have hSelB := selAddr_within width d.query.spanB.path.sel tyb basb d.homeB.addr d.homeB.ty selb
+  obtain ⟨tya, basa, viewA⟩ := homeIn_cell_view inp.homeAEq
+  obtain ⟨tyb, basb, viewB⟩ := homeIn_cell_view inp.homeBEq
+  obtain ⟨_, ia⟩ := cellAt_index viewA.cellAt
+  obtain ⟨_, ib⟩ := cellAt_index viewB.cellAt
+  have hSelA :=
+    selAddr_within width d.query.spanA.path.sel tya basa d.homeA.addr d.homeA.ty viewA.selAddr
+  have hSelB :=
+    selAddr_within width d.query.spanB.path.sel tyb basb d.homeB.addr d.homeB.ty viewB.selAddr
   have hRunA := runIn_within inp.runA
   have hRunB := runIn_within inp.runB
   have hPosA := inp.posA
@@ -2463,16 +2612,14 @@ private theorem spanIn_apart {width : Width} {q : SpanApartQuery width} (inp : S
       Nat.mod_eq_of_lt (show lb < 2 ^ width.bits by omega), Bool.or_eq_true, beq_iff_eq,
       decide_eq_true_eq]
     by_cases same : q.spanA.path.root = q.spanB.path.root
-    · have hCellA := homeIn_cell hA
-      have hCellB := homeIn_cell hB
-      revert hCellA hCellB
-      simp only [exists_imp, and_imp]
-      intro tya basa ca sela tyb basb cb selb
-      rw [same, cb] at ca
+    · obtain ⟨tya, basa, viewA⟩ := homeIn_cell_view hA
+      obtain ⟨tyb, basb, viewB⟩ := homeIn_cell_view hB
+      have ca := viewA.cellAt
+      rw [same, viewB.cellAt] at ca
       obtain ⟨rfl, rfl, -⟩ := by
         simpa only [Option.some.injEq, Cell.mk.injEq, Place.mem.injEq] using ca
       simp only [Borrow.NoAlias.Span.overlaps, same, beq_self_eq_true, Bool.true_and] at no
-      have hDisj := SpanAt.apart ⟨⟨_, _, sela, ra⟩⟩ ⟨⟨_, _, selb, rb⟩⟩ no
+      have hDisj := SpanAt.apart ⟨⟨_, _, viewA.selAddr, ra⟩⟩ ⟨⟨_, _, viewB.selAddr, rb⟩⟩ no
       omega
     · have hDisj : la + na ≤ lb ∨ lb + nb ≤ la :=
         spanIn_apart_diff_cells (d := ⟨q, homeA, homeB, la, na, lb, nb⟩)
@@ -2527,9 +2674,7 @@ public theorem spanIn_cell {width : Width} {q : SpanInQuery width}
   obtain ⟨lo, len⟩ := pair
   have acc := runAccess (q := ⟨q.invCtx, q.coreSpan.path, home, q.coreSpan.run, lo, len⟩) inv hh hr
   obtain ⟨loc, hCell⟩ := acc.inCell
-  revert hCell
-  simp only [and_imp]
-  intro cell lo₀ hi₀
+  obtain ⟨cell, lo₀, hi₀⟩ := hCell
   rw [← hFlat]
   refine ⟨rfl, fun pos => ⟨_, _, List.mem_of_getElem? cell, rfl, ?_, ?_⟩⟩
   · have hFits : lo + len ≤ 2 ^ width.bits := acc.fits
@@ -2599,6 +2744,19 @@ private structure ArgHiddenIn {width : Width} (q : ArgHiddenQuery width) : Prop 
   /-- `q.argSpan` is among the argument spans -/
   mem : q.argSpan ∈ argSpans width (homeIn q.invCtx.run q.invCtx.scope) q.tys q.vals
 
+/-- Named projection of `HiddenWords` in the `.hidden bytes` case. This is proof-only evidence. -/
+private structure HiddenBufferView {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
+    (bytes addr : Nat) (hw : List Nat) : Prop where
+  /-- the hidden words list is `[addr]` -/
+  wordsEq : hw = [addr]
+  /-- the hidden buffer fits in the address space -/
+  fits : addr + bytes ≤ 2 ^ width.bits
+  /-- the hidden buffer is writable in memory -/
+  writable : mem.writable addr bytes = true
+  /-- the hidden buffer is disjoint from every cell -/
+  apartCells :
+    ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.disjoint ⟨addr, bytes, true⟩ = true
+
 /-- Every argument span lies apart from a hidden result buffer that shares no byte with any cell. -/
 private theorem argSpan_disjoint_hidden {width : Width} {q : ArgHiddenQuery width}
     (inp : ArgHiddenIn q) : q.argSpan.disjoint ⟨q.addr, q.bytes, true⟩ = true := by
@@ -2655,14 +2813,14 @@ public theorem callView_holds {width : Width} {run : Run width} {scope : Scope} 
   cases hRes : conv.result with
   | hidden bytes =>
     rw [hRes] at hidden
-    revert hidden
-    simp only [exists_imp, and_imp]
-    intro h rfl fits writable apartCells
+    obtain ⟨h, hBuf⟩ := hidden
+    have bv : HiddenBufferView run scope fst.mem bytes h hw := by constructor <;> grind
+    rw [bv.wordsEq]
     simp only [paramWords, hiddenSpan, hRes, List.singleton_append, List.drop_succ_cons,
-      List.drop_zero, view, Option.toList_some, writable, List.length_cons, Convention.argWords,
+      List.drop_zero, view, Option.toList_some, bv.writable, List.length_cons, Convention.argWords,
       len, Bool.and_true, beq_iff_eq, Bool.and_eq_true] at len ⊢
     refine
-      ⟨⟨⟨by omega, trivial, by simpa using fits⟩,
+      ⟨⟨⟨by omega, trivial, by simpa using bv.fits⟩,
           exclusiveApart_of_pairwise
             (List.pairwise_append.2 ⟨pairs, by simp, fun S hS T hT _ => ?_⟩)⟩,
         trivial⟩
@@ -2670,7 +2828,7 @@ public theorem callView_holds {width : Width} {run : Run width} {scope : Scope} 
     subst hT
     exact
       argSpan_disjoint_hidden (q := ⟨⟨run, scope, alloc, st, fst⟩, sig.params, vals, h, bytes, S⟩)
-        ⟨inv, apartCells, hS⟩
+        ⟨inv, bv.apartCells, hS⟩
   | _ =>
     rw [hRes] at hidden
     subst hidden
@@ -2853,13 +3011,12 @@ private theorem writeBack_ref_step {width : Width} {step : WriteBackRefStep widt
     dsimp only at hHomeTy hWr ⊢
     subst hWr
     subst hHomeTy
-    have pv := inp.inv.pathValue hHomeEq
-    revert pv
-    simp only [and_imp]
-    intro _ hEx
-    revert hEx
-    simp only [Holds, exists_imp, and_imp]
-    intro old get oldBytes oldEnc _
+    obtain ⟨old, oldBytes, pv⟩ :=
+      Inv.pathValue_view (ctx :=
+        ⟨step.writeCtx.run, step.writeCtx.scope, step.writeCtx.alloc, step.st, step.fst⟩) inp.inv
+        hHomeEq
+    have get := pv.get
+    have oldEnc := pv.enc
     simp only [Ty.encodeIn_eq width _ _ hNoRef] at oldEnc
     have lenNew := (Layout.roundTrip width _ _ _ hEncF).1
     have lenOld := (Layout.roundTrip width _ _ _ oldEnc).1
@@ -2963,13 +3120,12 @@ private theorem writeBack_slice_step {width : Width} {step : WriteBackSliceStep 
     dsimp only at hHomeTy hWr ⊢
     subst hWr
     subst hHomeTy
-    have pv := inp.inv.pathValue hHomeEq
-    revert pv
-    simp only [and_imp]
-    intro _ hEx
-    revert hEx
-    simp only [Holds, exists_imp, and_imp]
-    intro old get oldBytes oldEnc _
+    obtain ⟨old, oldBytes, pv⟩ :=
+      Inv.pathValue_view (ctx :=
+        ⟨step.writeCtx.run, step.writeCtx.scope, step.writeCtx.alloc, step.st, step.fst⟩) inp.inv
+        hHomeEq
+    have get := pv.get
+    have oldEnc := pv.enc
     have noRefArr : Lower.Ty.holdsRef (.arr step.elem step.count) = false := by
       simpa [Lower.Ty.holdsRef] using inp.noRef
     simp only [Ty.encodeIn_eq width _ _ noRefArr] at oldEnc
@@ -3093,9 +3249,12 @@ private theorem writeBack_inv_ref {width : Width} {h : WriteBackHeadCtx width} {
   cases hVal : h.val with
   | ref path =>
     rw [hVal] at here reps back
-    revert here
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro home hh hty w _
+    obtain ⟨home, rv⟩ :=
+      argHolds_ref_view (env :=
+        ⟨width, homeIn h.writeCtx.run h.writeCtx.scope, h.writeCtx.cCall, h.headWords⟩) here
+    have hh := rv.homeEq
+    have hty := rv.tyEq
+    have w := rv.writable
     have hr : runIn width home.ty home.addr none = some (home.addr, target.size width) := by
       simp [runIn, hty]
     have span :=
@@ -3153,9 +3312,13 @@ private theorem writeBack_inv_slice {width : Width} {h : WriteBackHeadCtx width}
   cases hVal : h.val with
   | slice array start len =>
     rw [hVal] at here reps back
-    revert here
-    simp only [ArgHolds, exists_imp, and_imp]
-    intro home count hh hty fit w _ _
+    obtain ⟨home, count, sv⟩ :=
+      argHolds_slice_view (env :=
+        ⟨width, homeIn h.writeCtx.run h.writeCtx.scope, h.writeCtx.cCall, h.headWords⟩) here
+    have hh := sv.homeEq
+    have hty := sv.tyEq
+    have fit := sv.fit
+    have w := sv.writable
     have hr :
       runIn width home.ty home.addr (some (start, len)) =
         some (home.addr + start * elem.size width, len * elem.size width) := by
@@ -3220,11 +3383,13 @@ public theorem writeBack_inv {width : Width} {ctx : WriteBackCtx width} :
       simpa only [argSpans, copyBack, List.foldl_nil] using inv
     | cons _ _ => simp only [State.writeBack, reduceCtorEq] at back
   | ty :: tys, v :: vs, finals, st, st', F, inv, argsOk, reps, back => by
-    revert argsOk
-    simp only [ArgsOk, paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq, exists_imp,
-      and_imp]
-    intro classes_ ws i c classOk cs csOk hClsEq holds
-    subst hClsEq
+    obtain ⟨classes_, ws, hByIdx⟩ := argsOk
+    obtain ⟨i, classesEq, holds⟩ := hByIdx
+    obtain ⟨c, cs, pc⟩ := paramClasses_cons_view classesEq
+    have hClsCons := pc.classesEq
+    have classOk := pc.headOk
+    have csOk := pc.tailOk
+    subst hClsCons
     obtain ⟨here, rest⟩ := holds
     have restOk : ArgsOk width (homeIn ctx.run ctx.scope) ctx.cCall tys vs := ⟨_, _, _, csOk, rest⟩
     by_cases byRef : ty.isByRef = false

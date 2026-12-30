@@ -38,15 +38,16 @@ public theorem cutTo_cutResults {width : Width} (sig : Sig) (raw : List (Word wi
   simp only [cutResults, List.getElem?_mapIdx, hx, Option.map_some, Option.some.injEq] at hy
   subst hy
   by_cases h32 : width.bits = 64 ∧ k = 0 ∧ (sig.result = .scalar .i32 ∨ sig.result = .scalar .u32)
-  · have sz4 : sig.result.size width = 4 := by
-      rcases h32.2.2 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
-    have wb8 : width.bytes = 8 := by simp [Width.bytes, h32.1]
+  · have ⟨hBits, hK, hResTy⟩ := h32
+    have sz4 : sig.result.size width = 4 := by
+      rcases hResTy with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
+    have wb8 : width.bytes = 8 := by simp [Width.bytes, hBits]
     have w64bits : Width.w64.bits = 64 := rfl
     have lt64 : Scalar.word .w64 .i32 (x.toNat % 2 ^ 32) < 2 ^ 64 := by
       simp only [Scalar.word, w64bits]
       split <;> omega
     rw [show 8 * min width.bytes (sig.result.size width - width.bytes * k) = 32 by
-        simp [sz4, h32.2.1, wb8]]
+        simp [sz4, hK, wb8]]
     simp only [h32, and_self, ↓reduceIte, BitVec.toNat_ofNat, Scalar.word, w64bits]
     have lt32 : x.toNat % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
     split <;> omega
@@ -323,9 +324,7 @@ private theorem params_agree_scalar_narrow {width : Width} {c : SysParamStepCtx 
   simp only [ParamClass.ofTy, small, ↓reduceIte, Except.ok.injEq] at clsOk
   rw [← clsOk] at holdsHere viewHere tailAgree ⊢
   obtain ⟨b, hArg⟩ := holdsHere
-  revert hArg
-  simp only [and_imp]
-  intro _ blen take1
+  obtain ⟨_, blen, take1⟩ := hArg
   cases hw : c.words with
   | nil =>
     rw [hw] at take1
@@ -507,58 +506,52 @@ private theorem params_agree_scalar_wide {width : Width} {c : SysParamStepCtx wi
   rw [hTy] at clsOk holdsHere viewHere hereOk ⊢
   simp only [ParamClass.ofTy, notSmall, ↓reduceIte, Except.ok.injEq] at clsOk
   rw [← clsOk] at holdsHere viewHere tailAgree ⊢
-  obtain ⟨b, hArg⟩ := holdsHere
-  revert hArg
-  simp only [and_imp]
-  intro _ blen wbLt take2
-  cases hw : c.words with
-  | nil =>
-    rw [hw] at take2
-    simp [ParamClass.wordCount] at take2
-  | cons wlo rest₁ =>
-    cases rest₁ with
-    | nil =>
-      rw [hw] at take2
-      simp [ParamClass.wordCount] at take2
-    | cons whi ws' =>
-      rw [hw] at take2 viewHere tailAgree
-      simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.cons.injEq,
-        and_true] at take2
-      simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
-        List.drop_zero] at viewHere tailAgree
-      obtain ⟨b', enc', hHere⟩ := Option.map_eq_some_iff.1 hereOk
-      rw [← hHere]
-      have wb4 : width.bytes = 4 := by
-        cases width.valid with
-        | inl h => simp [Width.bytes, h]
-        | inr h => simp [Width.bytes, h] at wbLt
-      simp only [paramView, enc', wb4, Bool.and_eq_true, beq_iff_eq] at viewHere
-      have b'len := (Layout.roundTrip width _ _ _ enc').1
-      have ⟨_, words⟩ :=
-        scalar_wide_words (d := ⟨s, c.val, c.passed, b, b', wlo, whi⟩)
-          ⟨notSmall, blen, wbLt, take2.1, take2.2, b'len, viewHere.1.2, viewHere.2⟩
-      have slots :
-        sliceSlots c.pre.length (.scalar s :: c.tys) (.wide :: c.classes) =
-          sliceSlots (c.pre.length + 2) c.tys c.classes := by
-        simp [sliceSlots, ParamClass.wordCount]
-      have pl : (c.pre ++ [wlo, whi]).length = c.pre.length + 2 := by simp
-      have pa : (c.pre ++ [wlo, whi]) ++ ws' = c.pre ++ wlo :: whi :: ws' := by simp
-      exact
-        ⟨fun dropped same =>
-          params_agree_scalar_wide_events (e := ⟨c, s, wlo, whi, ws', b', dropped⟩)
-            ⟨tailAgree, words, same⟩,
-          by
-          simpa only [slots, ParamClass.wordCount, List.flatMap_cons, List.nil_append,
-            Bool.false_eq_true, ↓reduceIte, pl, pa] using tailAgree.bytesIn,
-          by
-          simpa only [argsView, paramView, enc', wb4, slots, ParamClass.wordCount,
-            List.take_succ_cons, List.take_zero, List.drop_succ_cons, List.drop_zero,
-            Option.toList_none, List.nil_append, pl, pa] using tailAgree.spans,
-          by simpa only [slots, ParamClass.wordCount, pl, pa] using tailAgree.access,
-          fun out written mem' h => by
-          simp only [externFinals] at h
-          simpa only [ParamClass.wordCount, finalsRepresent, slots, pl, pa] using
-            tailAgree.finals out written mem' h⟩
+  obtain ⟨b, wv⟩ :=
+    argHolds_wide_view (env := ⟨width, c.homeOf, false, c.words.take ParamClass.wide.wordCount⟩)
+      holdsHere
+  have take2 := wv.wordsEq
+  match hw : c.words with
+  | [] => simp [hw, ParamClass.wordCount] at take2
+  | [_] => simp [hw, ParamClass.wordCount] at take2
+  | wlo :: whi :: ws' =>
+    rw [hw] at take2 viewHere tailAgree
+    simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.cons.injEq,
+      and_true] at take2
+    simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
+      List.drop_zero] at viewHere tailAgree
+    obtain ⟨b', enc', hHere⟩ := Option.map_eq_some_iff.1 hereOk
+    rw [← hHere]
+    have wb4 : width.bytes = 4 := by
+      have wbLt := wv.lt8
+      rcases width.valid with h | h <;> simp [Width.bytes, h] at wbLt ⊢
+    simp only [paramView, enc', wb4, Bool.and_eq_true, beq_iff_eq] at viewHere
+    obtain ⟨⟨_, hLoMod⟩, hHiMod⟩ := viewHere
+    have b'len := (Layout.roundTrip width _ _ _ enc').1
+    have ⟨_, words⟩ :=
+      scalar_wide_words (d := ⟨s, c.val, c.passed, b, b', wlo, whi⟩)
+        ⟨notSmall, wv.len, wv.lt8, take2.1, take2.2, b'len, hLoMod, hHiMod⟩
+    have slots :
+      sliceSlots c.pre.length (.scalar s :: c.tys) (.wide :: c.classes) =
+        sliceSlots (c.pre.length + 2) c.tys c.classes := by
+      simp [sliceSlots, ParamClass.wordCount]
+    have pl : (c.pre ++ [wlo, whi]).length = c.pre.length + 2 := by simp
+    have pa : (c.pre ++ [wlo, whi]) ++ ws' = c.pre ++ wlo :: whi :: ws' := by simp
+    exact
+      ⟨fun dropped same =>
+        params_agree_scalar_wide_events (e := ⟨c, s, wlo, whi, ws', b', dropped⟩)
+          ⟨tailAgree, words, same⟩,
+        by
+        simpa only [slots, ParamClass.wordCount, List.flatMap_cons, List.nil_append,
+          Bool.false_eq_true, ↓reduceIte, pl, pa] using tailAgree.bytesIn,
+        by
+        simpa only [argsView, paramView, enc', wb4, slots, ParamClass.wordCount,
+          List.take_succ_cons, List.take_zero, List.drop_succ_cons, List.drop_zero,
+          Option.toList_none, List.nil_append, pl, pa] using tailAgree.spans,
+        by simpa only [slots, ParamClass.wordCount, pl, pa] using tailAgree.access,
+        fun out written mem' h => by
+        simp only [externFinals] at h
+        simpa only [ParamClass.wordCount, finalsRepresent, slots, pl, pa] using
+          tailAgree.finals out written mem' h⟩
 
 /-- Context for the `finals` obligation of a byte-slice parameter in `SysAgree`. This is data. -/
 private structure SliceFinalsCtx (width : Width) where
@@ -836,9 +829,11 @@ private theorem params_agree_slice_decode {width : Width} {c : SysParamStepCtx w
   obtain ⟨bytes, enc, hHere⟩ := Option.map_eq_some_iff.1 hereOk
   simp only [paramView, enc, Bool.and_eq_true, beq_iff_eq, holdsBytes,
     decide_eq_true_eq] at viewHere
-  revert viewHere
-  simp only [and_imp]
-  intro hLenEq hRead hAccess _
+  have hLenEq : len = elems.length := by grind
+  have hRead : c.mem.readBytes addr bytes.length = bytes := by grind
+  have hAccess :
+    (if ex then c.mem.writable addr bytes.length else c.mem.readable addr bytes.length) = true := by
+    grind
   have blen : bytes.length = elems.length := by
     simpa [Ty.size, Ty.shape, Scalar.bytes] using (Layout.roundTrip width _ _ _ enc).1
   rw [blen] at hRead hAccess
@@ -1018,10 +1013,10 @@ private theorem params_agree {width : Width} {homeOf : Path → Option PathHome}
     have view := h.view
     have form := h.form
     have extern := h.extern
-    simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq] at classesOk
-    revert classesOk
-    simp only [exists_imp, and_imp]
-    intro cls clsOk classesRest restOk hClsEq
+    obtain ⟨cls, classesRest, pc⟩ := paramClasses_cons_view classesOk
+    have hClsEq := pc.classesEq
+    have clsOk := pc.headOk
+    have restOk := pc.tailOk
     subst hClsEq
     cases vals with
     | nil => simp [ArgsHold] at holds
@@ -1577,9 +1572,9 @@ private theorem syscall_perform_decode {width : Width} {c : SyscallPerformCtx wi
     simp [callView, wordsEq, hiddenNone]
   simp only [callView, wordsEq, hiddenNone, Option.toList_none, List.append_nil, Bool.and_eq_true,
     beq_iff_eq] at view
-  revert view
-  simp only [and_imp]
-  intro lenOk argsRep _ _
+  have lenOk : c.words.length = c.conv.argWords := by grind
+  have argsRep :
+    (argsView width c.mem c.conv.params c.sig.params c.passed c.words).represents = true := by grind
   have encR :
     c.sig.result.encode width result =
       some (Memory.natBytes out.answer.result (c.sig.result.size width)) := by

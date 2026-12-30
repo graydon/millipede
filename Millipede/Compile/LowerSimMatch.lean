@@ -89,13 +89,12 @@ public structure EnumAtQuery.Ok {width : Width} {run : Run width} {scope : Scope
 public theorem Inv.enumAtInfo {width : Width} {run : Run width} {scope : Scope}
     (q : EnumAtQuery run scope) (hq : q.Ok) :
     ∃ pty payBytes, EnumAtInfo run scope q.fst q.home q.payloads q.tag q.payload pty payBytes := by
-  have pv := hq.inv.pathValue hq.homeEq
-  revert pv
-  simp only [and_imp]
-  intro fits hEx
-  revert hEx
-  simp only [Holds, exists_imp, and_imp]
-  intro v get' bytes enc read
+  obtain ⟨v, bytes, pv⟩ :=
+    Inv.pathValue_view (ctx := ⟨run, scope, q.alloc, q.st, q.fst⟩) hq.inv hq.homeEq
+  have fits := pv.fits
+  have get' := pv.get
+  have enc := pv.enc
+  have read := pv.read
   rw [hq.getEq, Option.some.injEq] at get'
   subst get'
   have len :=
@@ -698,11 +697,11 @@ private theorem stored_finish_view {width : Width} {s : StoredFinishCtx width}
       Stored (homeIn s.invCtx.run s.invCtx.scope) s.invCtx.alloc s.ty s.val s.invCtx.flatState
         s.fstAfter s.dest)
     (unitImp : s.ty = .unit → s.val = .unit) : StoredFinishView s := by
-  have h := stored_finish ready stored unitImp
-  revert h
-  simp only [Finish, and_imp]
-  intro keeps _ inv holds
-  exact ⟨keeps, inv, fun cell hc => holds s.ty cell rfl hc⟩
+  have nf :=
+    NormalFinish.of_finish (q :=
+      ⟨s.invCtx.run, s.invCtx.scope, s.invCtx.alloc, some s.ty, s.dest, s.invCtx.flatState⟩)
+      (stored_finish ready stored unitImp)
+  exact ⟨nf.keeps, nf.inv, fun cell hc => nf.holds s.ty cell rfl hc⟩
 
 /-- Proof obligations for executing the selected lowered arm. This is proof-only evidence. -/
 private structure SelectedArmReady {width : Width} {c : MatchArmCtx width} (sel : SelectedArmIn c) :
@@ -1254,10 +1253,7 @@ private theorem locAt_mem_view {width : Width} {q : MemHomeQuery width}
     (h : LocAt q.run q.scope q.fst q.ty q.path (.mem q.addrSlot q.addrOff)) :
     ∃ home, MemHomeView q home := by
   obtain ⟨home, hLoc⟩ := h
-  revert hLoc
-  simp only [and_imp]
-  intro lookup tyEq addrEq _ _
-  exact ⟨home, lookup, tyEq, addrEq⟩
+  exact ⟨home, by constructor <;> grind⟩
 
 /-- A `match` on an enum simulates when its arms do. The scrutinee's code leaves the address of
 its home, from which the tag is loaded; `arms_ends` follows the chain of tests to the arm of the

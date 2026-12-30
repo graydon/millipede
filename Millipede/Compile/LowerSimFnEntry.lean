@@ -294,10 +294,11 @@ private theorem targetOk_of_slice {inp : SliceTargetIn}
         split at here
         · rename_i bytes henc
           simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at here
+          obtain ⟨⟨_, hRead⟩, hFit⟩ := here
           refine ⟨⟨addr, bytes.length, inp.exclusive⟩, rfl, ?_⟩
           exact
             ⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
-              (Layout.roundTrip inp.width _ _ _ henc).1, ⟨bytes, henc, here.1.2⟩, here.2⟩
+              (Layout.roundTrip inp.width _ _ _ henc).1, ⟨bytes, henc, hRead⟩, hFit⟩
         · cases here
 
 /-- The parameters of a call whose words represent its arguments pass spans at which their targets'
@@ -588,11 +589,27 @@ public theorem Ok.parts (ok : e.Ok) :
       exclusiveApart (e.args.spans ++ (hiddenSpan e.conv e.words).toList) = true ∧
       e.view.spans = e.args.spans ++ (hiddenSpan e.conv e.words).toList := by
   have h := ok.represents
-  simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h ⊢
-  revert h
-  simp only [and_imp]
-  intro hLen hRep hHid hApart
-  exact ⟨hLen, hRep, fun span hs => by simpa [hs] using hHid, hApart, rfl⟩
+  simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h
+  refine
+    ⟨by grind, by
+      dsimp only [args]
+      grind, fun span hs => ?_, by
+      dsimp only [args]
+      grind, by simp only [view, callView, args]⟩
+  have hHid :
+    match hiddenSpan e.conv e.words with
+    | none => True
+    | some span =>
+      e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits := by
+    grind
+  simpa [hs] using hHid
+
+/-- Entry argument words represent the passed values. -/
+private theorem Ok.argsRep (ok : e.Ok) : e.args.represents = true := by
+  have h := ok.represents
+  simp only [view, callView, Bool.and_eq_true] at h
+  dsimp only [args]
+  grind
 
 /-- Entry view spans equal the argument spans followed by the optional hidden span. -/
 public theorem Ok.spansEq (ok : e.Ok) :
@@ -608,9 +625,13 @@ private theorem Ok.hiddenOk (ok : e.Ok) :
         e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits := by
   have h := ok.represents
   simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h
-  revert h
-  simp only [and_imp]
-  intro _ _ hHid _ span hs
+  intro span hs
+  have hHid :
+    match hiddenSpan e.conv e.words with
+    | none => True
+    | some span =>
+      e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits := by
+    grind
   simpa [hs] using hHid
 
 /-- All exclusive spans at entry lie apart. -/
@@ -625,7 +646,7 @@ public theorem Ok.targets (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     TargetsOk width e.mem (targetCells e.fn.sig.params e.vals e.args.spans) e.args.spans
       en.targets :=
-  targets_ok (ofSig_parts ok.conv).1 ok.parts.2.1 hen
+  targets_ok (ofSig_parts ok.conv).1 ok.argsRep hen
 
 /-- The hidden result buffer of a call that has one is the span of the run's hidden address,
 the first argument word. -/
@@ -2645,7 +2666,8 @@ private theorem slice_step_view {q : SliceStepQuery} (ctx : StepHeadCtx q.head)
     · simp only [Bool.false_eq_true] at here
   have hLen : q.len = q.elems.length := by
     simp [paramView, henc, ParamClass.wordCount] at here
-    exact here.1.1
+    obtain ⟨⟨hLenEq, _⟩, _⟩ := here
+    exact hLenEq
   have cellLookup :
     cellAt (cellsOf q.head.entry.run q.head.cur.scope) q.head.cur.nextLevel =
       some ⟨.arr q.target q.elems.length, .mem q.addr, q.exclusive⟩ := by
@@ -3075,7 +3097,7 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) 
             { cells := en.params.reverse ++ en.targets.reverse, world := e.world, steps := 0 }
             fst' := by
   have len := ok.parts.1
-  have rep := ok.parts.2.1
+  have rep := ok.argsRep
   have hw : paramWords e.conv e.words = e.words.drop e.hiddenCount := by
     cases h : e.conv.result <;> simp [paramWords, Entry.hiddenCount, h]
   have argWords : e.conv.argWords = e.hiddenCount + (paramWords e.conv e.words).length := by

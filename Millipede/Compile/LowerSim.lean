@@ -20,8 +20,8 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- `return` simulates: its code finds the atom and returns words that represent its value, with
-`Inv` kept, so it finishes as Core's `return` does. -/
+/-- A `return` expression simulates by locating the atom and returning words that represent its
+value while preserving `Inv`. -/
 private theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk st fst out before eval
   have lowered := before.lowered
@@ -99,8 +99,8 @@ public theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .cons arm rest => ⟨expSim width arm, armsSim width rest⟩
 end
 
-/-- `lower` keeps meanings: the body of every function simulates by `expSim`, and `fn_sim`
-makes the function realise its Core meaning. -/
+/-- Lowering preserves function meanings because every body simulates by `expSim` and `fn_sim`
+lifts body simulation to full function realisation. -/
 public theorem _root_.Millipede.Lower.statement : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
   fn_sim ⟨core, flat, f, flatFn, dataAddr, free⟩ (expSim width f.body) lowered premises

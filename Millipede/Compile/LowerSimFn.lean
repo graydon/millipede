@@ -45,9 +45,9 @@ public structure ReturnCtx (width : Width) where
   /-- Core value being returned -/
   val : Val
 
-/-- What `emitReturn` needs: the states are related with the value at its source, whose slots
-were allocated before `emitReturn`, the scope's result class is its result type's, and bytes in
-memory share none with the hidden result buffer when there is one. This is proof-only evidence. -/
+/-- Preconditions for `emitReturn`, relating the states with the value at its source, bounding its
+slots, matching the result class, and keeping memory bytes apart from any hidden result buffer.
+This is proof-only evidence. -/
 public structure ReturnReady {width : Width} (c : ReturnCtx width) : Prop where
   /-- the states are related -/
   inv : Inv c.run c.scope c.alloc c.st c.fst
@@ -118,10 +118,7 @@ private theorem hiddenBuf_view {width : Width} {ctx : InvStateCtx width} {bytes 
     (hr : ctx.scope.result = .hidden bytes) :
     HiddenBufView ctx.run ctx.scope ctx.flatState bytes := by
   have h := inv.hiddenBuf bytes hr
-  revert h
-  simp only [and_imp]
-  intro fits writable inside apart
-  exact ⟨fits, writable, inside, apart⟩
+  constructor <;> grind
 
 /-- Named outcome of running `sext32`. This is proof-only evidence. -/
 private structure Sext32Out {width : Width} (c : ReturnCtx width) (op : Flat.Operand)
@@ -234,11 +231,11 @@ private theorem wideReturn_view {width : Width} {c : ReturnCtx width} {lo hi : F
     (holds : SrcAt (homeIn c.run c.scope) c.fst c.scope.resultTy c.val (.wide lo hi)) :
     ∃ scalar valNat, WideReturnView c lo hi scalar valNat := by
   obtain ⟨scalar, valNat, hWide⟩ := holds
-  refine ⟨scalar, valNat, ?_⟩
-  revert hWide
-  simp only [and_imp]
-  intro hTy hVal hWide hAdmits hLo hHi
-  exact ⟨hTy, hVal, hWide, by simpa [hTy, hVal, Ty.admits] using hAdmits, hLo, hHi⟩
+  have hTy : c.scope.resultTy = .scalar scalar := by grind
+  have hVal : c.val = .scalar scalar valNat := by grind
+  have hAdmits : Ty.admits width c.scope.resultTy c.val = true := by grind
+  refine ⟨scalar, valNat, hTy, hVal, by grind, ?_, by grind, by grind⟩
+  simpa [hTy, hVal, Ty.admits] using hAdmits
 
 /-- Splitting a 64-bit natural number's 8-byte encoding into two 32-bit result words. -/
 private theorem resultWords_wide (n : Nat) (nLt64 : n < 2 ^ 64) :
@@ -567,9 +564,8 @@ private theorem emitReturn_mem_hidden {width : Width} {inp : EmitReturnIn width}
       { bits := width.valid, srcBelow := info.tBelow, dstBelow := hiddenBelow,
         ok := ⟨info.fitsAddr pos, hb.fits, info.readable, hb.writable, hApart.imp_right Or.inl⟩,
         mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-  revert hCopy
-  simp only [exists_imp, and_imp]
-  intro fst2 charged le reach fresh
+  obtain ⟨fst2, charged, hStep⟩ := hCopy
+  obtain ⟨le, reach, fresh⟩ := hStep
   refine
     ⟨⟨_, fst2, charged⟩, by
       dsimp only
@@ -662,10 +658,9 @@ private theorem bytesToWord_step {width : Width} {step : BytesToWordStepIn width
       { bits := width.valid, srcBelow := Nat.lt_trans hBelow (Nat.lt_succ_self _),
         dstBelow := Nat.lt_succ_self _, apart := Nat.ne_of_gt hBelow, small := ok.small,
         fits := ok.fits, readable := ok.readable }
-  revert hRes
-  simp only [exists_imp, and_imp]
-  intro fstNext reach fresh hSlot hWord
-  exact ⟨fstNext, reach, fresh, by omega, hWord⟩
+  obtain ⟨fstNext, hStep⟩ := hRes
+  have hSlot : step.allocAfter.nextSlot = step.alloc.nextSlot + 2 := by grind
+  exact ⟨fstNext, by grind, by grind, by omega, by grind⟩
 
 /-- Extra preconditions for returning a one-word memory source. This is proof-only evidence. -/
 private structure MemOneOk {width : Width} (inp : EmitReturnIn width) (t o : Nat) : Prop where
@@ -1109,9 +1104,15 @@ public theorem emitReturn_ends {width : Width} {c : ReturnCtx width} {after : Al
   | mem t o =>
     have holds := ready.holds
     rw [hSrc] at holds
-    revert holds
-    simp only [SrcAt, exists_imp, and_imp]
-    intro bytes enc fitsAddr readable read
+    obtain ⟨bytes, hMem⟩ := holds
+    have enc : Ty.encodeIn width (homeIn c.run c.scope) c.scope.resultTy c.val = some bytes := by
+      grind
+    have fitsAddr :
+      0 < bytes.length → (c.fst.frame.slots t).toNat + o + bytes.length ≤ 2 ^ width.bits := by grind
+    have readable : c.fst.mem.readable ((c.fst.frame.slots t).toNat + o) bytes.length = true := by
+      grind
+    have read : c.fst.mem.readBytes ((c.fst.frame.slots t).toNat + o) bytes.length = bytes := by
+      grind
     have len := Ty.encodeIn_length width _ _ c.val bytes enc
     rw [Ty.encodeIn_eq width _ _ noRef, ← read, len] at enc
     rw [len] at fitsAddr readable
@@ -1190,14 +1191,12 @@ private theorem memCell_view {width : Width} {a : AtomReturnCtx width} {t o : Na
       AtomFound a.run a.scope a.alloc a.mid a.code a.fstBefore a.fstAfter a.scope.resultTy a.val
         a.src)
     (hs : a.src = .mem t o) : ∃ data : MemCellData, MemCellView a t o data := by
-  have hCell := found.memCell t o hs
-  revert hCell
-  simp only [exists_imp, and_imp]
-  intro idx cell base hAt hTy hPl hBase
-  exact ⟨⟨idx, cell, base⟩, hAt, hTy, hPl, hBase⟩
+  obtain ⟨idx, cell, hCell⟩ := found.memCell t o hs
+  obtain ⟨base, hProps⟩ := hCell
+  exact ⟨⟨idx, cell, base⟩, by constructor <;> grind⟩
 
-/-- A found atom is ready to be returned: its bytes in memory are a cell's, which shares none
-with the hidden result buffer. -/
+/-- A found atom is ready to be returned because its bytes in memory belong to a cell that shares
+no byte with the hidden result buffer. -/
 public theorem AtomFound.returnReady {width : Width} {a : AtomReturnCtx width}
     (inp : AtomReturnIn a) :
     ReturnReady ⟨a.run, a.scope, a.alloc, a.mid, a.st, a.fstAfter, a.src, a.val⟩
@@ -1679,11 +1678,16 @@ public theorem StoreReady.tempSrc {width : Width} {c : TempSrcCtx width} (ok : T
       rw [hty] at hCell
       cases hval : c.val <;> rw [hval] at hCell <;>
         simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hCell
-      revert hCell
-      simp only [and_imp]
-      intro _ _ hEqS hLt hLo hHi
-      subst hEqS
-      exact ⟨s, _, rfl, rfl, hw', by simp [Ty.admits, hLt], hLo, hHi⟩
+      rename_i s' nVal
+      have hEqS : s' = s := by grind
+      have hLt : nVal < s.size width := by grind
+      rw [hEqS] at hCell ⊢
+      exact
+        ⟨s, nVal, rfl, rfl, hw', by simp [Ty.admits, hLt], by
+          simp only [Flat.Operand.eval]
+          grind, by
+          simp only [Flat.Operand.eval]
+          grind⟩
     | _ =>
       rw [hty] at hw
       simp [Lower.Ty.isWide] at hw
@@ -2353,13 +2357,8 @@ private theorem paramsInv_run {width : Width} {inp : ParamsInvIn width} (ok : in
         .ok (inp.lowered.params, inp.lowered.afterParams))
     (fits : inp.lowered.afterParams.dataMax ≤ inp.entry.run.dataBytes) :
     ∃ fstP, ParamsInvOut inp fstP := by
-  have hInv := ok.paramsInv hen paramsOk fits
-  revert hInv
-  simp only [and_imp]
-  intro paramTys paramW hState
-  revert hState
-  simp only [exists_imp, and_imp]
-  intro fstP reachP invP
+  obtain ⟨paramTys, paramW, hState⟩ := ok.paramsInv hen paramsOk fits
+  obtain ⟨fstP, reachP, invP⟩ := hState
   exact ⟨fstP, paramTys, paramW, reachP, invP⟩
 
 /-- Unpacked intermediate values from `Fn.meaning`. This is data. -/

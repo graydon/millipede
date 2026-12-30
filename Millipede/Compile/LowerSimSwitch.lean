@@ -636,8 +636,9 @@ private theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {liv
 
 /-! ## `match` on numerals -/
 
-/-- Typing evidence unpacked from a `match` on numerals: scalar scrutinee, unsigned restriction,
-in-range cases, typed arms, typed default, and joined result type. This is proof-only evidence. -/
+/-- Typing evidence unpacked from a numeral `match`, recording the scalar scrutinee, unsigned
+restriction, in-range cases, typed arms, typed default, and joined result type. This is
+proof-only evidence. -/
 public structure TypedSwitch (ctx : Check.Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpList)
     (dflt : Exp) (ty : Option Ty) (scalar : Core.Scalar) (armsTy dfltTy : Option Ty) : Prop where
   /-- scrutinee atom has scalar type `scalar` -/
@@ -898,6 +899,7 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
         s.base.flatState s.out
         (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
   obtain ⟨wideRes, m₁, hWide⟩ := simBind_ok rest
+  obtain ⟨wideCode, alo, ahi⟩ := wideRes
   obtain ⟨dfltCode, m₂, hDflt⟩ := simBind_ok hWide.2
   obtain ⟨chain, m₃, hChain⟩ := simBind_ok hDflt.2
   obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hChain.2
@@ -911,7 +913,7 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     atomWide_word_out (query :=
       ⟨⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
           { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
-        m₁, s.term.scrut, s.scalar, s.scrutVal⟩)
+        m₁, s.term.scrut, wideCode, alo, ahi, s.scalar, s.scrutVal⟩)
       ok.invMid hWide.1 ok.scrutEval hwLt
   have hsmall : s.scrutVal < 2 ^ 64 := by
     have hlt := ok.before.inv.tick.atom_lt ok.scrutEval
@@ -922,7 +924,7 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     rcases hw32s with h | h <;> simpa [h, Scalar.size] using hfit
   have hbelow := atomWide_below ok.invMid ok.scrutEval hWide.1
   let env : CasesWideEnv :=
-    ⟨s.base.run.flat, s.base.low.scope, dfltCode, wideRes.2.1, wideRes.2.2, s.base.low.dest,
+    ⟨s.base.run.flat, s.base.low.scope, dfltCode, alo, ahi, s.base.low.dest,
       Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
         s.base.flatState s.out,
       s.scrutVal⟩
@@ -1052,6 +1054,7 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
   have lowered := before.lowered
   simp only [SwitchTerm.exp, lowerExp_switch] at lowered
   obtain ⟨srcRes, midSrc, hSrc⟩ := simBind_ok lowered
+  obtain ⟨srcCode, srcKind, srcTy⟩ := srcRes
   obtain ⟨w, hTyped⟩ := typed_switch_pack before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [SwitchTerm.exp, Borrow.borrowExp] at borrowed
@@ -1072,12 +1075,11 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
       inv₀.realloc (inv₀.allocated.grow g₀)
     have hScEq : scalar' = w.scalar := inv₀.atom_scalar before.agrees hTyped.scrutTy scrutEval
     rw [hScEq] at scrutEval
-    have scrutTyEq : srcRes.2.2 = .scalar w.scalar :=
-      atomSrc_typed before.agrees hTyped.scrutTy hSrc.1
-    have hWideEq : Ty.isWide low.scope.width srcRes.2.2 = Ty.isWide width (.scalar w.scalar) := by
+    have scrutTyEq : srcTy = .scalar w.scalar := atomSrc_typed before.agrees hTyped.scrutTy hSrc.1
+    have hWideEq : Ty.isWide low.scope.width srcTy = Ty.isWide width (.scalar w.scalar) := by
       rw [scrutTyEq, before.inv.scopeWidth]
     let start : SwitchStart width :=
-      ⟨term, ⟨run, low, chk, st, fst⟩, out, srcRes.2.2, midSrc, w.scalar, w.armsTy, w.dfltTy, n⟩
+      ⟨term, ⟨run, low, chk, st, fst⟩, out, srcTy, midSrc, w.scalar, w.armsTy, w.dfltTy, n⟩
     have startOk : SwitchStartOk start :=
       ⟨before, g₀, invMid, scrutTyEq, hTyped, ⟨rArms, hBorrowArms⟩, ⟨rDflt, hBorrowDflt⟩, scrutEval,
         eval, soundAll⟩
