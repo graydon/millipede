@@ -29,15 +29,24 @@ open Millipede Millipede.Examples.Deflate.Spec Millipede.Lib Millipede.Lib.Io
 /-! ## Local phase aliases, snapshot, and slices -/
 
 /-- Phase tag for reading the gzip header (matches `Gzip.phaseHeader`). -/
-abbrev gPhaseHeader : UInt64 := 0
+abbrev gPhaseHeader : UInt64 :=
+  0
+
 /-- Phase tag for decoding DEFLATE blocks (matches `Gzip.phaseData`). -/
-abbrev gPhaseData : UInt64 := 1
+abbrev gPhaseData : UInt64 :=
+  1
+
 /-- Phase tag for reading the gzip trailer (matches `Gzip.phaseTrailer`). -/
-abbrev gPhaseTrailer : UInt64 := 2
+abbrev gPhaseTrailer : UInt64 :=
+  2
+
 /-- Phase tag for checking the gzip trailer (matches `Gzip.phaseCheck`). -/
-abbrev gPhaseCheck : UInt64 := 3
+abbrev gPhaseCheck : UInt64 :=
+  3
+
 /-- Phase tag for malformed or truncated input (matches `Gzip.phaseError`). -/
-abbrev gPhaseError : UInt64 := 4
+abbrev gPhaseError : UInt64 :=
+  4
 
 /-- Snapshot of the gunzip reader state for pure reasoning. -/
 structure GzSnap where
@@ -72,8 +81,7 @@ def WindowSlice (win : Arr UInt8 98304) (lo hi : Nat) : List UInt8 :=
 
 theorem WindowMatches.slice_eq {cur added : List UInt8} {lo hi : Nat} {win : Arr UInt8 98304}
     (hw : WindowMatches (cur ++ added) hi win) (hle : lo ≤ cur.length)
-    (hhi : hi = lo + added.length) :
-    WindowSlice win lo hi = added := by
+    (hhi : hi = lo + added.length) : WindowSlice win lo hi = added := by
   have hb := hw.bytes
   simp only [List.length_append] at hb
   have hdrop : (cur.length + added.length - hi) + lo = cur.length := by omega
@@ -81,10 +89,8 @@ theorem WindowMatches.slice_eq {cur added : List UInt8} {lo hi : Nat} {win : Arr
   calc
     WindowSlice win lo hi = (win.toList.take hi).drop lo := by
       rw [WindowSlice, List.take_drop, htake]
-    _ = ((cur ++ added).drop (cur.length + added.length - hi)).drop lo := by
-      rw [hb]
-    _ = (cur ++ added).drop cur.length := by
-      rw [List.drop_drop, hdrop]
+    _ = ((cur ++ added).drop (cur.length + added.length - hi)).drop lo := by rw [hb]
+    _ = (cur ++ added).drop cur.length := by rw [List.drop_drop, hdrop]
     _ = added := List.drop_left
 
 /-- Unread input bytes currently held in `src[inPos ..< inLen)`. -/
@@ -112,10 +118,9 @@ theorem inBufSlice_eq_of_shift {src0 src1 : Arr UInt8 65536} {base len : Nat}
     rw [hget1, hget0]
     exact heq i hil
 
-theorem inBufSlice_pushByte {src : Arr UInt8 65536} {inPos inLen : Nat}
-    (hle : inPos ≤ inLen) (hlt : inLen < 65536) (b : UInt8) :
-    inBufSlice (src.set inLen b hlt) inPos (inLen + 1) =
-      inBufSlice src inPos inLen ++ [b] := by
+theorem inBufSlice_pushByte {src : Arr UInt8 65536} {inPos inLen : Nat} (hle : inPos ≤ inLen)
+    (hlt : inLen < 65536) (b : UInt8) :
+    inBufSlice (src.set inLen b hlt) inPos (inLen + 1) = inBufSlice src inPos inLen ++ [b] := by
   have hlen : src.toList.length = 65536 := by simp
   have hlen' : (src.set inLen b hlt).toList.length = 65536 := by simp
   simp only [inBufSlice]
@@ -127,8 +132,8 @@ theorem inBufSlice_pushByte {src : Arr UInt8 65536} {inPos inLen : Nat}
       simp only [List.length_take, List.length_drop, hlen'] at hi1
       omega
     have hget1 :
-        (((src.set inLen b hlt).toList.drop inPos).take (inLen + 1 - inPos))[i] =
-          (src.set inLen b hlt)[inPos + i]'(by omega) := by
+      (((src.set inLen b hlt).toList.drop inPos).take (inLen + 1 - inPos))[i] =
+        (src.set inLen b hlt)[inPos + i]'(by omega) := by
       rw [List.getElem_take, List.getElem_drop, Vector.getElem_toList]
     rw [hget1]
     have hlen_rhs : ((src.toList.drop inPos).take (inLen - inPos)).length = inLen - inPos := by
@@ -151,18 +156,15 @@ theorem inBufSlice_pushByte {src : Arr UInt8 65536} {inPos inLen : Nat}
       rw [List.getElem_append_left hle_lt]
       rw [List.getElem_take, List.getElem_drop, Vector.getElem_toList]
 
-theorem append_ne_nil_iff {α : Type} {a b : List α} :
-    a ++ b ≠ [] ↔ a ≠ [] ∨ b ≠ [] := by
+theorem append_ne_nil_iff {α : Type} {a b : List α} : a ++ b ≠ [] ↔ a ≠ [] ∨ b ≠ [] := by
   cases a <;> cases b <;> simp
 
 /-! ## Bit-stream, byte, and trailer lemmas -/
 
-theorem bitsOf_eq_nil_iff {bytes : List UInt8} :
-    Spec.bitsOf bytes = [] ↔ bytes = [] := by
+theorem bitsOf_eq_nil_iff {bytes : List UInt8} : Spec.bitsOf bytes = [] ↔ bytes = [] := by
   cases bytes <;> simp [Spec.bitsOf, Spec.byteBits]
 
-theorem length_bitsOf (bytes : List UInt8) :
-    (Spec.bitsOf bytes).length = 8 * bytes.length := by
+theorem length_bitsOf (bytes : List UInt8) : (Spec.bitsOf bytes).length = 8 * bytes.length := by
   rw [← bytesBits_eq_bitsOf, BitBuf.length_bytesBits]
 
 theorem stream_append_bitsOf (bytes tail : List UInt8) (b : BitBuf) :
@@ -190,14 +192,15 @@ theorem length_stream_pos_of {bytes : List UInt8} {b : BitBuf}
   · exact hne hnil.1
   · omega
 
-theorem readBits_add_spec : ∀ (m n : Nat) (bits : List Bool),
-    Spec.readBits (m + n) bits = do
-      let a ← Spec.readBits m bits
-      let b ← Spec.readBits n a.rest
-      some ⟨a.value + 2 ^ m * b.value, b.rest⟩
+theorem readBits_add_spec :
+    ∀ (m n : Nat) (bits : List Bool),
+      Spec.readBits (m + n) bits = do
+        let a ← Spec.readBits m bits
+        let b ← Spec.readBits n a.rest
+        some ⟨a.value + 2 ^ m * b.value, b.rest⟩
   | 0, n, bits => by
-    simp only [Nat.zero_add, Spec.readBits, Option.bind_eq_bind, Option.bind_some,
-      Nat.pow_zero, Nat.one_mul]
+    simp only [Nat.zero_add, Spec.readBits, Option.bind_eq_bind, Option.bind_some, Nat.pow_zero,
+      Nat.one_mul]
     cases Spec.readBits n bits <;> simp
   | m + 1, n, [] => by
     rw [show (m + 1) + n = (m + n) + 1 by omega]
@@ -211,9 +214,10 @@ theorem readBits_add_spec : ∀ (m n : Nat) (bits : List Bool),
       simp only [Option.map_some, Option.bind_some]
       cases h2 : Spec.readBits n a.rest with
       | none => simp
-      | some c =>
-        simp only [Option.map_some, Option.bind_some, Option.some.injEq,
-          Spec.Taken.mk.injEq, and_true]
+      | some
+        c =>
+        simp only [Option.map_some, Option.bind_some, Option.some.injEq, Spec.Taken.mk.injEq,
+          and_true]
         rw [Nat.pow_succ', Nat.mul_add, Nat.mul_assoc]
         omega
 
@@ -223,8 +227,8 @@ private theorem toNat_u8_ofNat_lt {n : Nat} (hn : n < 256) : n.toUInt8.toNat = n
 
 theorem readBits_32_to_readBytes_4 {bits : List Bool} {v : Nat} {rest : List Bool}
     (h : Spec.readBits 32 bits = some ⟨v, rest⟩) :
-    ∃ bs : List UInt8, bs.length = 4 ∧ Spec.readBytes 4 bits = some ⟨bs, rest⟩ ∧
-      Spec.le32 bs = v := by
+    ∃ bs : List UInt8,
+      bs.length = 4 ∧ (Spec.readBytes 4 bits = some ⟨bs, rest⟩ ∧ Spec.le32 bs = v) := by
   rw [show (32 : Nat) = 8 + 24 from rfl, readBits_add_spec 8 24 bits] at h
   simp only [Option.bind_eq_bind] at h
   cases h0 : Spec.readBits 8 bits with
@@ -245,7 +249,8 @@ theorem readBits_32_to_readBytes_4 {bits : List Bool} {v : Nat} {rest : List Boo
         simp only [h2, Option.bind_some] at h
         cases h3 : Spec.readBits 8 b2.rest with
         | none => simp [h3] at h
-        | some b3 =>
+        | some
+          b3 =>
           simp only [h3, Option.bind_some, Option.some.injEq, Spec.Taken.mk.injEq] at h
           rcases h with ⟨hv, hrest⟩
           subst hrest
@@ -253,12 +258,11 @@ theorem readBits_32_to_readBytes_4 {bits : List Bool} {v : Nat} {rest : List Boo
           have lt1 := readBits_value_lt 8 b0.rest h1
           have lt2 := readBits_value_lt 8 b1.rest h2
           have lt3 := readBits_value_lt 8 b2.rest h3
-          refine ⟨[b0.value.toUInt8, b1.value.toUInt8, b2.value.toUInt8, b3.value.toUInt8],
-            rfl, ?_, ?_⟩
+          refine
+            ⟨[b0.value.toUInt8, b1.value.toUInt8, b2.value.toUInt8, b3.value.toUInt8], rfl, ?_, ?_⟩
           · simp only [Spec.readBytes, Option.bind_eq_bind, h0, h1, h2, h3, Option.bind_some]
-          · simp only [Spec.le32, List.getD_cons_zero, List.getD_cons_succ,
-              toNat_u8_ofNat_lt lt0, toNat_u8_ofNat_lt lt1, toNat_u8_ofNat_lt lt2,
-              toNat_u8_ofNat_lt lt3]
+          · simp only [Spec.le32, List.getD_cons_zero, List.getD_cons_succ, toNat_u8_ofNat_lt lt0,
+              toNat_u8_ofNat_lt lt1, toNat_u8_ofNat_lt lt2, toNat_u8_ofNat_lt lt3]
             omega
 
 private theorem le32_append_4 {bs₁ bs₂ : List UInt8} (h1 : bs₁.length = 4) :
@@ -266,109 +270,158 @@ private theorem le32_append_4 {bs₁ bs₂ : List UInt8} (h1 : bs₁.length = 4)
   match bs₁, h1 with
   | [a0, a1, a2, a3], _ => simp [Spec.le32]
 
-private theorem tookAt_ok_iff_le {d : Slice UInt8} {lo₀ hi₀ : Nat} {c : Window lo₀ hi₀}
-    {lo' hi' : Nat} {c' : Window lo' hi'} {b b' : BitBuf} {n v : Nat}
-    (hw : b.Wf) (hbok : b.ok = true) (ht : TookAt d c b n v c' b') :
-    b'.ok = true ↔ n ≤ (BitBuf.stream (Window.rest d c) b).length := by
-  constructor <;> intro h
-  · by_cases hge : n ≤ (BitBuf.stream (Window.rest d c) b).length
+private theorem tookAt_ok_iff_le {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
+    (h : p.buf.Wf ∧ p.buf.ok = true) : q.buf.ok = true ↔ n ≤ p.stream.length := by
+  constructor <;> intro hg
+  · by_cases hge : n ≤ p.stream.length
     · exact hge
-    · have hf := (ht.takeShort hw (Nat.lt_of_not_ge hge)).1
-      rw [h] at hf
+    · have hf := (ht.takeShort h.1 (Nat.lt_of_not_ge hge)).1
+      rw [hg] at hf
       cases hf
-  · exact (ht.takeOk hw h).1.trans hbok
+  · exact (ht.takeOk h.1 hg).1.trans h.2
 
-/-- Postcondition of `Gzip.readTrailer`: aligns to a byte boundary and reads 8 bytes. -/
-def TrailerPost (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf)
-    (crc size : Nat) {lo' hi' : Nat} (c' : Window lo' hi') (b' : BitBuf) : Prop :=
-  c'.hi = c.hi ∧ (b.Wf → b'.Wf) ∧ (b'.ok = true → b.ok = true) ∧
-  (b.Wf → b.ok = true →
-    (b'.ok = true →
-      b'.count.toNat % 8 = 0 ∧ crc < 2 ^ 32 ∧ size < 2 ^ 32 ∧
-      ∀ more : List Bool, more.length % 8 = 0 →
-        ∃ bs : List UInt8,
-          Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b ++ more)) =
-            some ⟨bs, BitBuf.stream (Window.rest d c') b' ++ more⟩ ∧
-          Spec.le32 bs = crc ∧ Spec.le32 (bs.drop 4) = size) ∧
-    (b'.ok = false →
+/-- Eight decoded trailer bytes matching `Spec.readBytes 8`, `crc`, and `size`.
+This is proof-only evidence. -/
+structure TrailerBytesHit (bits rest : List Bool) (crc size : Nat) : Prop where
+  /-- there exist 8 bytes matching `Spec.readBytes 8` and both trailer fields -/
+  exists_bytes :
+    ∃ bs : List UInt8,
+      Spec.readBytes 8 bits = some ⟨bs, rest⟩ ∧ Spec.le32 bs = crc ∧ Spec.le32 (bs.drop 4) = size
+
+/-- Postcondition of `Gzip.readTrailer`: aligns to a byte boundary and reads 8 bytes.
+This is proof-only evidence. -/
+structure TrailerPost (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (crc size : Nat)
+    {lo' hi' : Nat} (c' : Window lo' hi') (b' : BitBuf) : Prop where
+  /-- window upper bound stays unchanged -/
+  hi : c'.hi = c.hi
+  /-- bit-buffer well-formedness is preserved -/
+  wf : b.Wf → b'.Wf
+  /-- `ok = true` after implies `ok = true` before -/
+  okMono : b'.ok = true → b.ok = true
+  /-- when `b'.ok = true`, both values fit in 32 bits and match `Spec.readBytes 8` -/
+  onOk :
+    b.Wf →
+      b.ok = true →
+      b'.ok = true →
+      b'.count.toNat % 8 = 0 ∧
+        crc < 2 ^ 32 ∧
+        size < 2 ^ 32 ∧
+        ∀ more : List Bool,
+          more.length % 8 = 0 →
+            TrailerBytesHit (Spec.align (BitBuf.stream (Window.rest d c) b ++ more))
+              (BitBuf.stream (Window.rest d c') b' ++ more) crc size
+  /-- when `b'.ok = false`, fewer than 64 aligned bits remained and `Spec.readBytes 8` fails -/
+  onBad :
+    b.Wf →
+      b.ok = true →
+      b'.ok = false →
       (Spec.align (BitBuf.stream (Window.rest d c) b)).length < 64 ∧
-      (BitBuf.stream (Window.rest d c) b).length < 72 ∧
-      Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) = none))
+        (BitBuf.stream (Window.rest d c) b).length < 72 ∧
+        Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) = none
 
-theorem trailerPost_of {d : Slice UInt8} {c : Window 0 d.len} {b b1 b2 b3 : BitBuf}
-    {lo1 hi1 : Nat} {c1 : Window lo1 hi1} {c2 : Window c.lo c.hi} {crc size : Nat}
-    (hal : BitBuf.Aligned b b1)
-    (ht1 : TookAt d c b1 32 crc c1 b2) (hv1 : crc < 2 ^ 32)
-    (ht2 : TookAt d c1 b2 32 size c2 b3) (hv2 : size < 2 ^ 32) :
-    TrailerPost d c b crc size c2 b3 := by
-  have hhi : c2.hi = c.hi := ht2.hi.trans ht1.hi
-  have hwf3 : b.Wf → b3.Wf := fun hw => ht2.wf (ht1.wf (hal.wf hw))
-  have hok3 : b3.ok = true → b.ok = true := fun h3 => by
-    have h1 := ht1.okMono (ht2.okMono h3)
-    rw [hal.ok] at h1
-    exact h1
-  refine ⟨hhi, hwf3, hok3, fun hwb hbok => ?_⟩
-  have hw1 := hal.wf hwb
-  have hbok1 : b1.ok = true := by
-    rw [hal.ok]
-    exact hbok
-  have halEq : BitBuf.stream (Window.rest d c) b1 =
-      Spec.align (BitBuf.stream (Window.rest d c) b) := stream_align hwb hal
-  constructor
-  · intro h3ok
-    have hb2ok : b2.ok = true := ht2.okMono h3ok
-    have h1ge := (tookAt_ok_iff_le hw1 hbok1 ht1).mp hb2ok
-    have hr1 := readBits_of_tookAt hw1 hv1 ht1 h1ge
-    have h2ge := (tookAt_ok_iff_le (ht1.wf hw1) hb2ok ht2).mp h3ok
-    have hr2 := readBits_of_tookAt (ht1.wf hw1) hv2 ht2 h2ge
-    have hl1 := readBits_rest_length 32 _ hr1
-    have hl2 := readBits_rest_length 32 _ hr2
-    dsimp only at hl1 hl2
-    have hmod : b3.count.toNat % 8 = 0 := by
-      rw [← length_stream_mod8 (Window.rest d c2) b3]
-      have hmod1 : (BitBuf.stream (Window.rest d c) b1).length % 8 = 0 := by
-        rw [length_stream_mod8]
-        exact hal.mod8
+/-- Success branch of `trailerPost_of`. -/
+private theorem trailerPost_onOk {d : Slice UInt8} {c : Window 0 d.len} {b b1 p1 p2 crc size}
+    (hok :
+      BitBuf.Aligned b b1 ∧
+        TookAt (BitPos.of d c b1) p1 32 crc ∧ crc < 2 ^ 32 ∧ TookAt p1 p2 32 size ∧ size < 2 ^ 32)
+    (h : b.Wf ∧ b.ok = true ∧ p2.buf.ok = true) :
+    p2.buf.count.toNat % 8 = 0 ∧
+      crc < 2 ^ 32 ∧
+      size < 2 ^ 32 ∧
+      ∀ more : List Bool,
+        more.length % 8 = 0 →
+          TrailerBytesHit (Spec.align (BitBuf.stream (Window.rest d c) b ++ more))
+            (p2.stream ++ more) crc size := by
+  have hal := hok.1
+  have ht1 := hok.2.1
+  have hv1 := hok.2.2.1
+  have ht2 := hok.2.2.2.1
+  have hv2 := hok.2.2.2.2
+  have hw1 := hal.wf h.1
+  have halEq : (BitPos.of d c b1).stream = Spec.align (BitBuf.stream (Window.rest d c) b) :=
+    stream_align h.1 hal
+  have hb2ok : p1.buf.ok = true := ht2.okMono h.2.2
+  have hr1 := ht1.readBits_of_ok ⟨hw1, hv1, hb2ok⟩
+  have hr2 := ht2.readBits_of_ok ⟨ht1.wf hw1, hv2, h.2.2⟩
+  have hl1 := readBits_rest_length 32 _ hr1
+  have hl2 := readBits_rest_length 32 _ hr2
+  dsimp only at hl1 hl2
+  have hmod : p2.buf.count.toNat % 8 = 0 := by
+    rw [← length_stream_mod8 (Window.rest d p2.win) p2.buf]
+    have hmod1 : (BitPos.of d c b1).stream.length % 8 = 0 := by
+      rw [BitPos.stream, length_stream_mod8]
+      exact hal.mod8
+    dsimp only [BitPos.stream] at hl1 hl2 hmod1
+    omega
+  refine ⟨hmod, hv1, hv2, fun more hm => ?_⟩
+  obtain ⟨bs1, hlen1, hr1b⟩ := readBits_32_to_readBytes_4 hr1
+  obtain ⟨bs2, _, hr2b⟩ := readBits_32_to_readBytes_4 hr2
+  have hrb8 :
+    Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) =
+      some ⟨bs1 ++ bs2, p2.stream⟩ := by
+    rw [← halEq, show (8 : Nat) = 4 + 4 from rfl, readBytes_add 4 4, Option.bind_eq_bind, hr1b.1,
+      Option.bind_some, hr2b.1, Option.bind_some]
+  obtain ⟨hl, hd⟩ := le32_append_4 hlen1
+  refine ⟨⟨bs1 ++ bs2, ?_, hl.trans hr1b.2, (congrArg Spec.le32 hd).trans hr2b.2⟩⟩
+  rw [align_append hm]
+  exact readBytes_append 8 hrb8
+
+/-- Failure branch of `trailerPost_of`. -/
+private theorem trailerPost_onBad {d : Slice UInt8} {c : Window 0 d.len} {b b1 p1 p2 crc size}
+    (hok :
+      BitBuf.Aligned b b1 ∧
+        TookAt (BitPos.of d c b1) p1 32 crc ∧ crc < 2 ^ 32 ∧ TookAt p1 p2 32 size ∧ size < 2 ^ 32)
+    (h : b.Wf ∧ b.ok = true ∧ p2.buf.ok = false) :
+    (Spec.align (BitBuf.stream (Window.rest d c) b)).length < 64 ∧
+      (BitBuf.stream (Window.rest d c) b).length < 72 ∧
+      Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) = none := by
+  have hal := hok.1
+  have ht1 := hok.2.1
+  have hv1 := hok.2.2.1
+  have ht2 := hok.2.2.2.1
+  have hw1 := hal.wf h.1
+  have hbok1 : b1.ok = true := hal.ok.trans h.2.1
+  have halEq : (BitPos.of d c b1).stream = Spec.align (BitBuf.stream (Window.rest d c) b) :=
+    stream_align h.1 hal
+  have hshort : (Spec.align (BitBuf.stream (Window.rest d c) b)).length < 64 := by
+    rw [← halEq]
+    by_cases hge : 64 ≤ (BitPos.of d c b1).stream.length
+    · exfalso
+      have h1ge : 32 ≤ (BitPos.of d c b1).stream.length := by omega
+      have hr1 := ht1.readBits ⟨hw1, hv1, h1ge⟩
+      have hl1 := readBits_rest_length 32 _ hr1
+      dsimp only at hl1
+      have hb2ok := (tookAt_ok_iff_le ht1 ⟨hw1, hbok1⟩).mpr h1ge
+      have hb3ok := (tookAt_ok_iff_le ht2 ⟨ht1.wf hw1, hb2ok⟩).mpr (by omega)
+      rw [h.2.2] at hb3ok
+      cases hb3ok
+    · exact Nat.lt_of_not_ge hge
+  have hraw : (BitBuf.stream (Window.rest d c) b).length < 72 := by
+    have ha :
+      (Spec.align (BitBuf.stream (Window.rest d c) b)).length =
+        (BitBuf.stream (Window.rest d c) b).length -
+          (BitBuf.stream (Window.rest d c) b).length % 8 := by
+      simp [Spec.align]
+    omega
+  have hnone : Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) = none := by
+    cases hrb : Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) with
+    | none => rfl
+    | some r =>
+      have hrlen := readBytes_rest_length 8 _ hrb
       omega
-    refine ⟨hmod, hv1, hv2, fun more hm => ?_⟩
-    obtain ⟨bs1, hlen1, hrb1, hle1⟩ := readBits_32_to_readBytes_4 hr1
-    obtain ⟨bs2, _, hrb2, hle2⟩ := readBits_32_to_readBytes_4 hr2
-    have hrb8 : Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) =
-        some ⟨bs1 ++ bs2, BitBuf.stream (Window.rest d c2) b3⟩ := by
-      rw [← halEq, show (8 : Nat) = 4 + 4 from rfl, readBytes_add 4 4, Option.bind_eq_bind,
-        hrb1, Option.bind_some, hrb2, Option.bind_some]
-    obtain ⟨hl, hd⟩ := le32_append_4 hlen1
-    refine ⟨bs1 ++ bs2, ?_, hl.trans hle1, (congrArg Spec.le32 hd).trans hle2⟩
-    rw [align_append hm]
-    exact readBytes_append 8 hrb8
-  · intro h3f
-    have hshort : (Spec.align (BitBuf.stream (Window.rest d c) b)).length < 64 := by
-      rw [← halEq]
-      by_cases hge : 64 ≤ (BitBuf.stream (Window.rest d c) b1).length
-      · exfalso
-        have h1ge : 32 ≤ (BitBuf.stream (Window.rest d c) b1).length := by omega
-        have hr1 := readBits_of_tookAt hw1 hv1 ht1 h1ge
-        have hl1 := readBits_rest_length 32 _ hr1
-        dsimp only at hl1
-        have h2ge : 32 ≤ (BitBuf.stream (Window.rest d c1) b2).length := by omega
-        have hb2ok := (tookAt_ok_iff_le hw1 hbok1 ht1).mpr h1ge
-        have hb3ok := (tookAt_ok_iff_le (ht1.wf hw1) hb2ok ht2).mpr h2ge
-        rw [h3f] at hb3ok
-        cases hb3ok
-      · exact Nat.lt_of_not_ge hge
-    have hraw : (BitBuf.stream (Window.rest d c) b).length < 72 := by
-      have ha : (Spec.align (BitBuf.stream (Window.rest d c) b)).length =
-          (BitBuf.stream (Window.rest d c) b).length -
-            (BitBuf.stream (Window.rest d c) b).length % 8 := by
-        simp [Spec.align]
-      omega
-    have hnone : Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) = none := by
-      cases hrb : Spec.readBytes 8 (Spec.align (BitBuf.stream (Window.rest d c) b)) with
-      | none => rfl
-      | some r =>
-        have hrlen := readBytes_rest_length 8 _ hrb
-        omega
-    exact ⟨hshort, hraw, hnone⟩
+  exact ⟨hshort, hraw, hnone⟩
+
+theorem trailerPost_of {d : Slice UInt8} {c : Window 0 d.len} {b b1 p1 p2 crc size}
+    (hok :
+      BitBuf.Aligned b b1 ∧
+        TookAt (BitPos.of d c b1) p1 32 crc ∧ crc < 2 ^ 32 ∧ TookAt p1 p2 32 size ∧ size < 2 ^ 32) :
+    TrailerPost d c b crc size p2.win p2.buf :=
+  ⟨hok.2.2.2.1.hi.trans hok.2.1.hi, fun hw => hok.2.2.2.1.wf (hok.2.1.wf (hok.1.wf hw)), fun h3 =>
+    by
+    have h1 := hok.2.1.okMono (hok.2.2.2.1.okMono h3)
+    rw [hok.1.ok] at h1
+    exact h1, fun hw hbok h3 => trailerPost_onOk hok ⟨hw, hbok, h3⟩, fun hw hbok h3 =>
+    trailerPost_onBad hok ⟨hw, hbok, h3⟩⟩
 
 /-! ## Append and fuel lemmas for `Spec.header`, `Spec.inflate`, `Spec.member`, `Spec.members` -/
 
@@ -376,7 +429,8 @@ private theorem readBytes_succ {n : Nat} {bits : List Bool} :
     Spec.readBytes (n + 1) bits =
       (Spec.readBits 8 bits).bind fun b =>
         (Spec.readBytes n b.rest).bind fun more =>
-          some ⟨b.value.toUInt8 :: more.value, more.rest⟩ := rfl
+          some ⟨b.value.toUInt8 :: more.value, more.rest⟩ :=
+  rfl
 
 theorem readZeroEnded_fuel_mono :
     ∀ {f1 f2 : Nat} {bits : List Bool} {r : Spec.Taken (List UInt8)},
@@ -425,8 +479,8 @@ theorem readZeroEnded_rest_length :
 
 theorem readZeroEnded_fuel_eq_aux :
     ∀ (k : Nat) (bits : List Bool) (f : Nat),
-      bits.length ≤ k → bits.length + 1 ≤ f →
-      Spec.readZeroEnded f bits = Spec.readZeroEnded (bits.length + 1) bits
+      bits.length ≤ k →
+        bits.length + 1 ≤ f → Spec.readZeroEnded f bits = Spec.readZeroEnded (bits.length + 1) bits
   | 0, bits, f, hk, hf => by
     have hb : bits = [] := List.eq_nil_of_length_eq_zero (by omega)
     subst hb
@@ -497,8 +551,7 @@ theorem optional_append {flg flag : Nat} {read : List Bool → Option (Spec.Take
     · cases h
       rfl
 
-theorem optional_rest_length {flg flag : Nat}
-    {read : List Bool → Option (Spec.Taken (List UInt8))}
+theorem optional_rest_length {flg flag : Nat} {read : List Bool → Option (Spec.Taken (List UInt8))}
     {bits : List Bool} {r : Spec.Taken (List UInt8)}
     (hread : ∀ b r', read b = some r' → r'.rest.length ≤ b.length)
     (h : Spec.optional flg flag read bits = some r) : r.rest.length ≤ bits.length := by
@@ -518,7 +571,8 @@ theorem readExtraField_append {bits more : List Bool} {r : Spec.Taken (List UInt
     cases h
   | some xlen =>
     simp only [h1, Option.bind_some] at h
-    cases h2 : Spec.readBytes ((xlen.value[0]?.getD 0).toNat + 256 * (xlen.value[1]?.getD 0).toNat)
+    cases h2 :
+      Spec.readBytes ((xlen.value[0]?.getD 0).toNat + 256 * (xlen.value[1]?.getD 0).toNat)
         xlen.rest with
     | none =>
       simp only [h2, Option.bind_none] at h
@@ -537,7 +591,8 @@ theorem readExtraField_rest_length {bits : List Bool} {r : Spec.Taken (List UInt
     cases h
   | some xlen =>
     simp only [h1, Option.bind_some] at h
-    cases h2 : Spec.readBytes ((xlen.value[0]?.getD 0).toNat + 256 * (xlen.value[1]?.getD 0).toNat)
+    cases h2 :
+      Spec.readBytes ((xlen.value[0]?.getD 0).toNat + 256 * (xlen.value[1]?.getD 0).toNat)
         xlen.rest with
     | none =>
       simp only [h2, Option.bind_none] at h
@@ -563,15 +618,17 @@ theorem header_append {bits more : List Bool} {h : Spec.Taken (List UInt8)}
     rw [readBytes_append 10 h0, Option.bind_some]
     split at hh <;> rename_i hcond
     · simp only [hcond, and_self, ↓reduceIte]
-      cases h1 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagExtra
-          Spec.readExtraField fixed.rest with
+      cases h1 :
+        Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagExtra Spec.readExtraField
+          fixed.rest with
       | none =>
         simp only [h1, Option.bind_none] at hh
         cases hh
       | some extra =>
         simp only [h1, Option.bind_some] at hh
         rw [optional_append (fun _ _ => readExtraField_append) h1, Option.bind_some]
-        cases h2 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagName
+        cases h2 :
+          Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagName
             (fun b => Spec.readZeroEnded (b.length + 1) b) extra.rest with
         | none =>
           simp only [h2, Option.bind_none] at hh
@@ -579,7 +636,8 @@ theorem header_append {bits more : List Bool} {h : Spec.Taken (List UInt8)}
         | some name =>
           simp only [h2, Option.bind_some] at hh
           rw [optional_append (fun _ _ => readZeroEnded_append _ _) h2, Option.bind_some]
-          cases h3 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagComment
+          cases h3 :
+            Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagComment
               (fun b => Spec.readZeroEnded (b.length + 1) b) name.rest with
           | none =>
             simp only [h3, Option.bind_none] at hh
@@ -587,8 +645,9 @@ theorem header_append {bits more : List Bool} {h : Spec.Taken (List UInt8)}
           | some comment =>
             simp only [h3, Option.bind_some] at hh
             rw [optional_append (fun _ _ => readZeroEnded_append _ _) h3, Option.bind_some]
-            cases h4 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagHcrc
-                (Spec.readBytes 2) comment.rest with
+            cases h4 :
+              Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagHcrc (Spec.readBytes 2)
+                comment.rest with
             | none =>
               simp only [h4, Option.bind_none] at hh
               cases hh
@@ -602,54 +661,55 @@ theorem header_rest_length {bits : List Bool} {h : Spec.Taken (List UInt8)}
     (hh : Spec.header bits = some h) : h.rest.length + 80 ≤ bits.length := by
   simp only [Spec.header, Option.bind_eq_bind, List.getD_eq_getElem?_getD] at hh
   cases h0 : Spec.readBytes 10 bits with
-  | none =>
-    simp only [h0, Option.bind_none] at hh
-    cases hh
+  | none => simp [h0] at hh
   | some fixed =>
     simp only [h0, Option.bind_some] at hh
     split at hh
-    · cases h1 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagExtra
-          Spec.readExtraField fixed.rest with
-      | none =>
-        simp only [h1, Option.bind_none] at hh
-        cases hh
+    · cases h1 :
+        Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagExtra Spec.readExtraField
+          fixed.rest with
+      | none => simp [h1] at hh
       | some extra =>
         simp only [h1, Option.bind_some] at hh
-        cases h2 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagName
+        cases h2 :
+          Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagName
             (fun b => Spec.readZeroEnded (b.length + 1) b) extra.rest with
-        | none =>
-          simp only [h2, Option.bind_none] at hh
-          cases hh
+        | none => simp [h2] at hh
         | some name =>
           simp only [h2, Option.bind_some] at hh
-          cases h3 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagComment
+          cases h3 :
+            Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagComment
               (fun b => Spec.readZeroEnded (b.length + 1) b) name.rest with
-          | none =>
-            simp only [h3, Option.bind_none] at hh
-            cases hh
+          | none => simp [h3] at hh
           | some comment =>
             simp only [h3, Option.bind_some] at hh
-            cases h4 : Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagHcrc
-                (Spec.readBytes 2) comment.rest with
-            | none =>
-              simp only [h4, Option.bind_none] at hh
-              cases hh
+            cases h4 :
+              Spec.optional (fixed.value[3]?.getD 0).toNat Spec.flagHcrc (Spec.readBytes 2)
+                comment.rest with
+            | none => simp [h4] at hh
             | some hcrc =>
               simp only [h4, Option.bind_some] at hh
               cases hh
               have l0 := readBytes_rest_length 10 bits h0
-              have l1 := optional_rest_length (fun _ _ hr => by
-                have := readExtraField_rest_length hr
-                omega) h1
-              have l2 := optional_rest_length (fun _ _ hr => by
-                have := readZeroEnded_rest_length hr
-                omega) h2
-              have l3 := optional_rest_length (fun _ _ hr => by
-                have := readZeroEnded_rest_length hr
-                omega) h3
-              have l4 := optional_rest_length (fun _ _ hr => by
-                have := readBytes_rest_length 2 _ hr
-                omega) h4
+              have l1 :=
+                optional_rest_length
+                  (fun _ _ hr =>
+                    Nat.le_trans (Nat.le_add_right _ _) (readExtraField_rest_length hr))
+                  h1
+              have l2 :=
+                optional_rest_length
+                  (fun _ _ hr => Nat.le_trans (Nat.le_add_right _ _) (readZeroEnded_rest_length hr))
+                  h2
+              have l3 :=
+                optional_rest_length
+                  (fun _ _ hr => Nat.le_trans (Nat.le_add_right _ _) (readZeroEnded_rest_length hr))
+                  h3
+              have l4 :=
+                optional_rest_length
+                  (fun _ _ hr =>
+                    Nat.le_trans (Nat.le_add_right _ _)
+                      (Nat.le_of_eq (readBytes_rest_length 2 _ hr)))
+                  h4
               dsimp only
               omega
     · cases hh
@@ -681,7 +741,7 @@ theorem stored_append {bits more : List Bool} {out : List UInt8} {d : Spec.Decod
 theorem codes_append (lit dist : List Nat) :
     ∀ (fuel : Nat) {bits more : List Bool} {out : List UInt8} {d : Spec.Decoded},
       Spec.codes lit dist fuel bits out = some d →
-      Spec.codes lit dist (fuel + more.length) (bits ++ more) out = some ⟨d.out, d.rest ++ more⟩
+        Spec.codes lit dist (fuel + more.length) (bits ++ more) out = some ⟨d.out, d.rest ++ more⟩
   | 0, _, _, _, _, h => by simp [Spec.codes] at h
   | fuel + 1, bits, more, out, d, h => by
     rw [show fuel + 1 + more.length = (fuel + more.length) + 1 by omega]
@@ -704,7 +764,8 @@ theorem codes_append (lit dist : List Nat) :
         · simp only [heob, ↓reduceIte]
           split at h <;> rename_i hsub
           · simp only [hsub, ↓reduceIte]
-            cases hre1 : Spec.readExtra (Spec.lengthBase[sym.value - 257]?.getD 0)
+            cases hre1 :
+              Spec.readExtra (Spec.lengthBase[sym.value - 257]?.getD 0)
                 (Spec.lengthExtra[sym.value - 257]?.getD 0) sym.rest with
             | none =>
               simp only [hre1, Option.bind_none] at h
@@ -721,7 +782,8 @@ theorem codes_append (lit dist : List Nat) :
                 rw [decodeSymbol_append hds, Option.bind_some]
                 split at h <;> rename_i hdist
                 · simp only [hdist, ↓reduceIte]
-                  cases hre2 : Spec.readExtra (Spec.distBase[dsym.value]?.getD 0)
+                  cases hre2 :
+                    Spec.readExtra (Spec.distBase[dsym.value]?.getD 0)
                       (Spec.distExtra[dsym.value]?.getD 0) dsym.rest with
                   | none =>
                     simp only [hre2, Option.bind_none] at h
@@ -774,9 +836,9 @@ theorem block_append {bits more : List Bool} {out : List UInt8} {d : Spec.Decode
 theorem blocks_append_aux :
     ∀ (fuel : Nat) {bits more : List Bool} {out : List UInt8} {d : Spec.Decoded},
       more.length % 8 = 0 →
-      bits.length + 1 ≤ fuel →
-      Spec.blocks fuel bits out = some d →
-      Spec.blocks (fuel + more.length) (bits ++ more) out = some ⟨d.out, d.rest ++ more⟩
+        bits.length + 1 ≤ fuel →
+        Spec.blocks fuel bits out = some d →
+        Spec.blocks (fuel + more.length) (bits ++ more) out = some ⟨d.out, d.rest ++ more⟩
   | 0, _, _, _, _, _, _, h => by simp [Spec.blocks] at h
   | fuel + 1, bits, more, out, d, hm, hf, h => by
     rw [show fuel + 1 + more.length = (fuel + more.length) + 1 by omega]
@@ -802,8 +864,8 @@ theorem blocks_append_aux :
         · simp only [hlast, ↓reduceIte]
           exact blocks_append_aux fuel hm (by omega) h
 
-theorem inflate_append {bits more : List Bool} {d : Spec.Decoded}
-    (hm : more.length % 8 = 0) (h : Spec.inflate bits = some d) :
+theorem inflate_append {bits more : List Bool} {d : Spec.Decoded} (hm : more.length % 8 = 0)
+    (h : Spec.inflate bits = some d) :
     Spec.inflate (bits ++ more) = some ⟨d.out, d.rest ++ more⟩ := by
   unfold Spec.inflate at h ⊢
   have hlen : (bits ++ more).length + 1 = (bits.length + 1) + more.length := by
@@ -942,8 +1004,7 @@ theorem member_rest_length {bits : List Bool} {m : Spec.Taken (List UInt8)}
 
 theorem members_fuel_mono :
     ∀ {f1 f2 : Nat} {bits : List Bool} {out : List UInt8},
-      bits.length + 1 ≤ f1 → f1 ≤ f2 →
-      Spec.members f1 bits out = Spec.members f2 bits out
+      bits.length + 1 ≤ f1 → f1 ≤ f2 → Spec.members f1 bits out = Spec.members f2 bits out
   | 0, _, _, _, h1, _ => by omega
   | f1 + 1, f2, [], out, _, hle => by
     obtain ⟨f, rfl⟩ : ∃ f, f2 = f + 1 := ⟨f2 - 1, by omega⟩
@@ -986,16 +1047,18 @@ theorem members_unfold_ne {bits : List Bool} {out : List UInt8} (hne : bits ≠ 
 /-- Pure specification of `Gzip.fieldFrom`. -/
 def fieldFromSpec (flg s : Nat) : Nat :=
   if s ≤ 10 ∧ flg &&& 4 ≠ 0 then 10
-  else if s ≤ 13 ∧ flg &&& 8 ≠ 0 then 13
-  else if s ≤ 14 ∧ flg &&& 16 ≠ 0 then 14
-  else if s ≤ 15 ∧ flg &&& 2 ≠ 0 then 15
-  else 17
+  else
+    if s ≤ 13 ∧ flg &&& 8 ≠ 0 then 13
+    else if s ≤ 14 ∧ flg &&& 16 ≠ 0 then 14 else if s ≤ 15 ∧ flg &&& 2 ≠ 0 then 15 else 17
 
 theorem fieldFromSpec_bounds (flg s : Nat) :
     fieldFromSpec flg s ≤ 17 ∧ fieldFromSpec flg s ≠ 11 ∧ fieldFromSpec flg s ≠ 12 := by
   unfold fieldFromSpec
   repeat
-    split <;> first | exact ⟨by decide, by decide, by decide⟩ | skip
+    split <;>
+      first
+      | exact ⟨by decide, by decide, by decide⟩
+      | skip
 
 private theorem fieldFromSpec_toNat (flg s : Nat) :
     (UInt64.ofNat (fieldFromSpec flg s)).toNat = fieldFromSpec flg s := by
@@ -1005,7 +1068,10 @@ private theorem fieldFromSpec_toNat (flg s : Nat) :
 private theorem fieldFromSpec_ne_zero (flg s : Nat) : fieldFromSpec flg s ≠ 0 := by
   unfold fieldFromSpec
   repeat
-    split <;> first | omega | skip
+    split <;>
+      first
+      | omega
+      | skip
 
 /-- Invariant on header parser fields `(s, flg, skip)`. -/
 structure ValidHeaderState (s flg skip : UInt64) : Prop where
@@ -1023,8 +1089,8 @@ structure ValidHeaderState (s flg skip : UInt64) : Prop where
   skip12 : s.toNat = 12 → 0 < skip.toNat
 
 theorem validHeaderState_init : ValidHeaderState 0 0 0 :=
-  ⟨by decide, by decide, by decide, fun h => by simp at h,
-   fun h => by simp at h, fun h => by simp at h⟩
+  ⟨by decide, by decide, by decide, fun h => by simp at h, fun h => by simp at h, fun h => by
+    simp at h⟩
 
 /-- Optional `FHCRC` tail after comment. -/
 def headerAfterComment (flg : Nat) (bits : List Bool) : Option (List Bool) :=
@@ -1032,53 +1098,58 @@ def headerAfterComment (flg : Nat) (bits : List Bool) : Option (List Bool) :=
 
 /-- Optional `FCOMMENT` + `FHCRC` tail after name. -/
 def headerAfterName (flg : Nat) (bits : List Bool) : Option (List Bool) :=
-  (Spec.optional flg Spec.flagComment
-    (fun b => Spec.readZeroEnded (b.length + 1) b) bits).bind
-      fun c => headerAfterComment flg c.rest
+  (Spec.optional flg Spec.flagComment (fun b => Spec.readZeroEnded (b.length + 1) b) bits).bind
+    fun c => headerAfterComment flg c.rest
 
 /-- Optional `FNAME` + `FCOMMENT` + `FHCRC` tail after extra field. -/
 def headerAfterExtra (flg : Nat) (bits : List Bool) : Option (List Bool) :=
-  (Spec.optional flg Spec.flagName
-    (fun b => Spec.readZeroEnded (b.length + 1) b) bits).bind
-      fun n => headerAfterName flg n.rest
+  (Spec.optional flg Spec.flagName (fun b => Spec.readZeroEnded (b.length + 1) b) bits).bind
+    fun n => headerAfterName flg n.rest
 
 /-- Optional `FEXTRA` + `FNAME` + `FCOMMENT` + `FHCRC` tail after the 10 fixed bytes. -/
 def headerAfterFixed (flg : Nat) (bits : List Bool) : Option (List Bool) :=
-  (Spec.optional flg Spec.flagExtra Spec.readExtraField bits).bind
-    fun e => headerAfterExtra flg e.rest
+  (Spec.optional flg Spec.flagExtra Spec.readExtraField bits).bind fun e =>
+    headerAfterExtra flg e.rest
 
 /-- Remaining bits of a gzip header starting from state `3` (`FLG` byte). -/
 def headerFrom3 (bits : List Bool) : Option (List Bool) := do
   let b3 ← Spec.readBits 8 bits
-  if b3.value &&& Spec.flagsReserved = 0 then do
-    let rem ← Spec.readBytes 6 b3.rest
-    headerAfterFixed b3.value rem.rest
-  else none
+  if b3.value &&& Spec.flagsReserved = 0 then
+    do
+      let rem ← Spec.readBytes 6 b3.rest
+      headerAfterFixed b3.value rem.rest
+  else
+    none
 
 /-- Remaining bits of a gzip header starting from state `2` (`CM` byte). -/
 def headerFrom2 (bits : List Bool) : Option (List Bool) := do
   let b2 ← Spec.readBits 8 bits
-  if b2.value = 8 then headerFrom3 b2.rest else none
+  if b2.value = 8 then
+    headerFrom3 b2.rest
+  else
+    none
 
 /-- Remaining bits of a gzip header starting from state `1` (`ID2` byte). -/
 def headerFrom1 (bits : List Bool) : Option (List Bool) := do
   let b1 ← Spec.readBits 8 bits
-  if b1.value = 139 then headerFrom2 b1.rest else none
+  if b1.value = 139 then
+    headerFrom2 b1.rest
+  else
+    none
 
 private theorem headerAfterComment_append {flg : Nat} {bits more r : List Bool}
     (h : headerAfterComment flg bits = some r) :
     headerAfterComment flg (bits ++ more) = some (r ++ more) := by
   simp only [headerAfterComment, Option.map_eq_some_iff] at h ⊢
   rcases h with ⟨t, ht, rfl⟩
-  exact ⟨⟨t.value, t.rest ++ more⟩,
-    optional_append (fun _ _ hr => readBytes_append 2 hr) ht, rfl⟩
+  exact ⟨⟨t.value, t.rest ++ more⟩, optional_append (fun _ _ hr => readBytes_append 2 hr) ht, rfl⟩
 
 private theorem headerAfterName_append {flg : Nat} {bits more r : List Bool}
     (h : headerAfterName flg bits = some r) :
     headerAfterName flg (bits ++ more) = some (r ++ more) := by
   simp only [headerAfterName] at h ⊢
-  cases hc : Spec.optional flg Spec.flagComment
-      (fun b => Spec.readZeroEnded (b.length + 1) b) bits with
+  cases hc :
+    Spec.optional flg Spec.flagComment (fun b => Spec.readZeroEnded (b.length + 1) b) bits with
   | none => simp [hc] at h
   | some c =>
     simp only [hc, Option.bind_some] at h
@@ -1089,8 +1160,8 @@ private theorem headerAfterExtra_append {flg : Nat} {bits more r : List Bool}
     (h : headerAfterExtra flg bits = some r) :
     headerAfterExtra flg (bits ++ more) = some (r ++ more) := by
   simp only [headerAfterExtra] at h ⊢
-  cases hn : Spec.optional flg Spec.flagName
-      (fun b => Spec.readZeroEnded (b.length + 1) b) bits with
+  cases hn :
+    Spec.optional flg Spec.flagName (fun b => Spec.readZeroEnded (b.length + 1) b) bits with
   | none => simp [hn] at h
   | some n =>
     simp only [hn, Option.bind_some] at h
@@ -1161,18 +1232,14 @@ def headerEval (s flg skip : Nat) (bits : List Bool) : Option (List Bool) :=
   | 3 => headerFrom3 bits
   | 4 | 5 | 6 | 7 | 8 | 9 =>
     (Spec.readBytes (10 - s) bits).bind fun rem => headerAfterFixed flg rem.rest
-  | 10 =>
-    (Spec.readExtraField bits).bind fun e => headerAfterExtra flg e.rest
+  | 10 => (Spec.readExtraField bits).bind fun e => headerAfterExtra flg e.rest
   | 11 => do
     let b1 ← Spec.readBits 8 bits
     let d ← Spec.readBytes (skip % 256 + b1.value * 256) b1.rest
     headerAfterExtra flg d.rest
-  | 12 =>
-    (Spec.readBytes skip bits).bind fun d => headerAfterExtra flg d.rest
-  | 13 =>
-    (Spec.readZeroEnded (bits.length + 1) bits).bind fun n => headerAfterName flg n.rest
-  | 14 =>
-    (Spec.readZeroEnded (bits.length + 1) bits).bind fun c => headerAfterComment flg c.rest
+  | 12 => (Spec.readBytes skip bits).bind fun d => headerAfterExtra flg d.rest
+  | 13 => (Spec.readZeroEnded (bits.length + 1) bits).bind fun n => headerAfterName flg n.rest
+  | 14 => (Spec.readZeroEnded (bits.length + 1) bits).bind fun c => headerAfterComment flg c.rest
   | 15 => (Spec.readBytes 2 bits).map Spec.Taken.rest
   | 16 => (Spec.readBits 8 bits).map Spec.Taken.rest
   | _ => some bits
@@ -1180,33 +1247,20 @@ def headerEval (s flg skip : Nat) (bits : List Bool) : Option (List Bool) :=
 private theorem headerEval_4_9 {s flg skip : Nat} {bits : List Bool} (h4 : 4 ≤ s) (h9 : s ≤ 9) :
     headerEval s flg skip bits =
       (Spec.readBytes (10 - s) bits).bind fun rem => headerAfterFixed flg rem.rest := by
-  rcases (show s = 4 ∨ s = 5 ∨ s = 6 ∨ s = 7 ∨ s = 8 ∨ s = 9 by omega) with
-    rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases (show s = 4 ∨ s = 5 ∨ s = 6 ∨ s = 7 ∨ s = 8 ∨ s = 9 by omega) with rfl | rfl | rfl | rfl |
+      rfl | rfl <;>
+    rfl
 
 private theorem headerEval_ge17 {s flg skip : Nat} {bits : List Bool} (h : 17 ≤ s) :
     headerEval s flg skip bits = some bits := by
   obtain ⟨m, rfl⟩ : ∃ m, s = m + 17 := ⟨s - 17, by omega⟩
   rfl
 
-theorem headerEval_append {s flg skip : Nat} {bits more r : List Bool}
-    (h : headerEval s flg skip bits = some r) :
+/-- Append lemma for `headerEval` in extra-field states `10..12`. -/
+private theorem headerEval_append_extra {s flg skip : Nat} {bits more r : List Bool}
+    (hs : s = 10 ∨ s = 11 ∨ s = 12) (h : headerEval s flg skip bits = some r) :
     headerEval s flg skip (bits ++ more) = some (r ++ more) := by
-  rcases (show s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3 ∨ (4 ≤ s ∧ s ≤ 9) ∨ s = 10 ∨
-      s = 11 ∨ s = 12 ∨ s = 13 ∨ s = 14 ∨ s = 15 ∨ s = 16 ∨ 17 ≤ s by omega) with
-    rfl | rfl | rfl | rfl | ⟨h4, h9⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | h17
-  · simp only [headerEval, Option.map_eq_some_iff] at h ⊢
-    rcases h with ⟨hd, hh, rfl⟩
-    exact ⟨⟨hd.value, hd.rest ++ more⟩, header_append hh, rfl⟩
-  · exact headerFrom1_append h
-  · exact headerFrom2_append h
-  · exact headerFrom3_append h
-  · rw [headerEval_4_9 h4 h9] at h ⊢
-    cases hr : Spec.readBytes (10 - s) bits with
-    | none => simp [hr] at h
-    | some rem =>
-      simp only [hr, Option.bind_some] at h
-      rw [readBytes_append _ hr, Option.bind_some]
-      exact headerAfterFixed_append h
+  rcases hs with rfl | rfl | rfl
   · simp only [headerEval] at h ⊢
     cases he : Spec.readExtraField bits with
     | none => simp [he] at h
@@ -1233,6 +1287,12 @@ theorem headerEval_append {s flg skip : Nat} {bits more r : List Bool}
       simp only [hd, Option.bind_some] at h
       rw [readBytes_append _ hd, Option.bind_some]
       exact headerAfterExtra_append h
+
+/-- Append lemma for `headerEval` in optional-field states `13..16`. -/
+private theorem headerEval_append_tail {s flg skip : Nat} {bits more r : List Bool}
+    (hs : s = 13 ∨ s = 14 ∨ s = 15 ∨ s = 16) (h : headerEval s flg skip bits = some r) :
+    headerEval s flg skip (bits ++ more) = some (r ++ more) := by
+  rcases hs with rfl | rfl | rfl | rfl
   · simp only [headerEval] at h ⊢
     cases hn : Spec.readZeroEnded (bits.length + 1) bits with
     | none => simp [hn] at h
@@ -1261,6 +1321,34 @@ theorem headerEval_append {s flg skip : Nat} {bits more r : List Bool}
       simp only [ht, Option.map_some, Option.some.injEq] at h
       subst h
       simp [readBits_append 8 ht]
+
+theorem headerEval_append {s flg skip : Nat} {bits more r : List Bool}
+    (h : headerEval s flg skip bits = some r) :
+    headerEval s flg skip (bits ++ more) = some (r ++ more) := by
+  rcases
+    (show
+      s = 0 ∨
+        s = 1 ∨
+        s = 2 ∨
+        s = 3 ∨
+        (4 ≤ s ∧ s ≤ 9) ∨ (s = 10 ∨ s = 11 ∨ s = 12) ∨ (s = 13 ∨ s = 14 ∨ s = 15 ∨ s = 16) ∨ 17 ≤ s
+      by omega) with
+    rfl | rfl | rfl | rfl | ⟨h4, h9⟩ | hex | htl | h17
+  · simp only [headerEval, Option.map_eq_some_iff] at h ⊢
+    rcases h with ⟨hd, hh, rfl⟩
+    exact ⟨⟨hd.value, hd.rest ++ more⟩, header_append hh, rfl⟩
+  · exact headerFrom1_append h
+  · exact headerFrom2_append h
+  · exact headerFrom3_append h
+  · rw [headerEval_4_9 h4 h9] at h ⊢
+    cases hr : Spec.readBytes (10 - s) bits with
+    | none => simp [hr] at h
+    | some rem =>
+      simp only [hr, Option.bind_some] at h
+      rw [readBytes_append _ hr, Option.bind_some]
+      exact headerAfterFixed_append h
+  · exact headerEval_append_extra hex h
+  · exact headerEval_append_tail htl h
   · rw [headerEval_ge17 h17] at h ⊢
     simp only [Option.some.injEq] at h ⊢
     subst h
@@ -1269,17 +1357,17 @@ theorem headerEval_append {s flg skip : Nat} {bits more r : List Bool}
 theorem headerEval_afterComment {flg skip : Nat} {bits : List Bool} :
     headerAfterComment flg bits = headerEval (fieldFromSpec flg 15) flg skip bits := by
   simp only [headerAfterComment, fieldFromSpec]
-  have h15 : ¬ (15 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
-  have h13 : ¬ (15 ≤ 13 ∧ flg &&& 8 ≠ 0) := by omega
-  have h14 : ¬ (15 ≤ 14 ∧ flg &&& 16 ≠ 0) := by omega
+  have h15 : ¬(15 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
+  have h13 : ¬(15 ≤ 13 ∧ flg &&& 8 ≠ 0) := by omega
+  have h14 : ¬(15 ≤ 14 ∧ flg &&& 16 ≠ 0) := by omega
   simp only [h15, h13, h14, ↓reduceIte, Spec.optional, Spec.flagHcrc]
   by_cases h2 : flg &&& 2 ≠ 0 <;> simp [h2, headerEval]
 
 theorem headerEval_afterName {flg skip : Nat} {bits : List Bool} :
     headerAfterName flg bits = headerEval (fieldFromSpec flg 14) flg skip bits := by
   simp only [headerAfterName, fieldFromSpec]
-  have h14a : ¬ (14 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
-  have h14b : ¬ (14 ≤ 13 ∧ flg &&& 8 ≠ 0) := by omega
+  have h14a : ¬(14 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
+  have h14b : ¬(14 ≤ 13 ∧ flg &&& 8 ≠ 0) := by omega
   simp only [h14a, h14b, ↓reduceIte, Spec.optional, Spec.flagComment]
   by_cases h16 : flg &&& 16 ≠ 0
   · simp [h16, headerEval]
@@ -1289,7 +1377,7 @@ theorem headerEval_afterName {flg skip : Nat} {bits : List Bool} :
 theorem headerEval_afterExtra {flg skip : Nat} {bits : List Bool} :
     headerAfterExtra flg bits = headerEval (fieldFromSpec flg 13) flg skip bits := by
   simp only [headerAfterExtra, fieldFromSpec]
-  have h13a : ¬ (13 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
+  have h13a : ¬(13 ≤ 10 ∧ flg &&& 4 ≠ 0) := by omega
   simp only [h13a, ↓reduceIte, Spec.optional, Spec.flagName]
   by_cases h8 : flg &&& 8 ≠ 0
   · simp [h8, headerEval]
@@ -1307,48 +1395,58 @@ theorem headerEval_afterFixed {flg skip : Nat} {bits : List Bool} :
 /-- Pure one-byte step matching `Gzip.headerByte`. -/
 def headerByteSpec (s flg skip x : UInt64) : Bool × UInt64 × UInt64 × UInt64 :=
   if s == 0 then (x == 31, 1, flg, skip)
-  else if s == 1 then (x == 139, 2, flg, skip)
-  else if s == 2 then (x == 8, 3, flg, skip)
-  else if s == 3 then (x &&& 224 == 0, 4, x, skip)
-  else if s < 9 then (true, s + 1, flg, skip)
-  else if s == 9 then
-    (true, UInt64.ofNat (fieldFromSpec flg.toNat 10), flg, skip)
-  else if s == 10 then (true, 11, flg, x)
-  else if s == 11 then
-    let sk := skip % 256 + x % 256 * 256
-    let ns := if sk == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 13) else 12
-    (true, ns, flg, sk)
-  else if s == 12 then
-    let sk := skip -% 1
-    let ns := if sk == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 13) else s
-    (true, ns, flg, sk)
-  else if s == 13 then
-    let ns := if x == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 14) else s
-    (true, ns, flg, skip)
-  else if s == 14 then
-    let ns := if x == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 15) else s
-    (true, ns, flg, skip)
-  else if s == 15 then (true, 16, flg, skip)
-  else (true, 17, flg, skip)
+  else
+    if s == 1 then (x == 139, 2, flg, skip)
+    else
+      if s == 2 then (x == 8, 3, flg, skip)
+      else
+        if s == 3 then (x &&& 224 == 0, 4, x, skip)
+        else
+          if s < 9 then (true, s + 1, flg, skip)
+          else
+            if s == 9 then (true, UInt64.ofNat (fieldFromSpec flg.toNat 10), flg, skip)
+            else
+              if s == 10 then (true, 11, flg, x)
+              else
+                if s == 11 then
+                  let sk := skip % 256 + x % 256 * 256
+                  let ns := if sk == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 13) else 12
+                  (true, ns, flg, sk)
+                else
+                  if s == 12 then
+                    let sk := skip -% 1
+                    let ns := if sk == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 13) else s
+                    (true, ns, flg, sk)
+                  else
+                    if s == 13 then
+                      let ns := if x == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 14) else s
+                      (true, ns, flg, skip)
+                    else
+                      if s == 14 then
+                        let ns := if x == 0 then UInt64.ofNat (fieldFromSpec flg.toNat 15) else s
+                        (true, ns, flg, skip)
+                      else if s == 15 then (true, 16, flg, skip) else (true, 17, flg, skip)
 
 /-- Postcondition of `Gzip.headerByte`. -/
 def HeaderBytePost (s flg skip x : UInt64) (ok : Bool) (s' flg' skip' : UInt64) : Prop :=
-  ValidHeaderState s flg skip → x.toNat < 256 →
-    (ok, s', flg', skip') = headerByteSpec s flg skip x
+  ValidHeaderState s flg skip → x.toNat < 256 → (ok, s', flg', skip') = headerByteSpec s flg skip x
 
-theorem headerEval_short {s flg skip : Nat} {bits : List Bool}
-    (hs : s < 17) (h12 : s = 12 → 0 < skip) (hlen : bits.length < 8) :
-    headerEval s flg skip bits = none := by
+theorem headerEval_short {s flg skip : Nat} {bits : List Bool} (hs : s < 17)
+    (h12 : s = 12 → 0 < skip) (hlen : bits.length < 8) : headerEval s flg skip bits = none := by
   have hr0 : Spec.readBits 8 bits = none := (readBits_eq_none_iff 8 bits).mpr hlen
   have hb1 : Spec.readBytes 1 bits = none := by simp [Spec.readBytes, hr0]
   have hb2 : Spec.readBytes 2 bits = none := by simp [Spec.readBytes, hr0]
   have hb10 : Spec.readBytes 10 bits = none := by simp [Spec.readBytes, hr0]
-  have hze : Spec.readZeroEnded (bits.length + 1) bits = none := by
-    simp [Spec.readZeroEnded, hr0]
+  have hze : Spec.readZeroEnded (bits.length + 1) bits = none := by simp [Spec.readZeroEnded, hr0]
   have hef : Spec.readExtraField bits = none := by simp [Spec.readExtraField, hb2]
   have hhd : Spec.header bits = none := by simp [Spec.header, hb10]
-  rcases (show s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3 ∨ (4 ≤ s ∧ s ≤ 9) ∨ s = 10 ∨
-      s = 11 ∨ s = 12 ∨ s = 13 ∨ s = 14 ∨ s = 15 ∨ s = 16 by omega) with
+  rcases
+    (show
+      s = 0 ∨
+        s = 1 ∨
+        s = 2 ∨
+        s = 3 ∨ (4 ≤ s ∧ s ≤ 9) ∨ s = 10 ∨ s = 11 ∨ s = 12 ∨ s = 13 ∨ s = 14 ∨ s = 15 ∨ s = 16
+      by omega) with
     rfl | rfl | rfl | rfl | ⟨h4, h9⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · simp [headerEval, hhd]
   · simp [headerEval, headerFrom1, hr0]
@@ -1368,59 +1466,161 @@ theorem headerEval_short {s flg skip : Nat} {bits : List Bool}
   · simp [headerEval, hb2]
   · simp [headerEval, hr0]
 
-private theorem u64_sub1_eq {a : UInt64} (hpos : 0 < a.toNat) :
-    (a - 1).toNat = a.toNat - 1 := by
-  have hle : (1 : UInt64) ≤ a := UInt64.le_iff_toNat_le.mpr (by
-    rw [UInt64.toNat_one]
-    omega)
+private theorem u64_sub1_eq {a : UInt64} (hpos : 0 < a.toNat) : (a - 1).toNat = a.toNat - 1 := by
+  have hle : (1 : UInt64) ≤ a :=
+    UInt64.le_iff_toNat_le.mpr
+      (by
+        rw [UInt64.toNat_one]
+        omega)
   rw [UInt64.toNat_sub_of_le a 1 hle]
   rfl
 
+/-- When fewer than 9 bytes remain after `ID1`, `headerFrom1` returns `none`. -/
+private theorem headerFrom1_of_readBytes9_none {bits : List Bool}
+    (h9 : Spec.readBytes 9 bits = none) : headerFrom1 bits = none := by
+  simp only [headerFrom1, headerFrom2, headerFrom3, Option.bind_eq_bind]
+  cases hb1 : Spec.readBits 8 bits with
+  | none => rfl
+  | some b1 =>
+    simp only [Option.bind_some]
+    split
+    · cases hb2 : Spec.readBits 8 b1.rest with
+      | none => rfl
+      | some b2 =>
+        simp only [Option.bind_some]
+        split
+        · cases hb3 : Spec.readBits 8 b2.rest with
+          | none => rfl
+          | some b3 =>
+            simp only [Option.bind_some]
+            split
+            · cases h6 : Spec.readBytes 6 b3.rest with
+              | none => rfl
+              | some
+                rem =>
+                have h9' :
+                  Spec.readBytes 9 bits =
+                    some
+                      ⟨b1.value.toUInt8 :: b2.value.toUInt8 :: b3.value.toUInt8 :: rem.value,
+                        rem.rest⟩ := by
+                  rw [readBytes_succ (n := 8), hb1, Option.bind_some, readBytes_succ (n := 7), hb2,
+                    Option.bind_some, readBytes_succ (n := 6), hb3, Option.bind_some, h6]
+                  rfl
+                rw [h9] at h9'
+                cases h9'
+            · rfl
+        · rfl
+    · rfl
+
+/-- Compare the optional-field tail of `Spec.header` against `headerAfterFixed`. -/
+private theorem header_optionals_map_rest (flg : Nat) (rest : List Bool)
+    (mkVal : List UInt8 → List UInt8 → List UInt8 → List UInt8) :
+    ((Spec.optional flg Spec.flagExtra Spec.readExtraField rest >>= fun e =>
+            Spec.optional flg Spec.flagName (fun b => Spec.readZeroEnded (b.length + 1) b)
+                e.rest >>=
+              fun n =>
+              Spec.optional flg Spec.flagComment (fun b => Spec.readZeroEnded (b.length + 1) b)
+                  n.rest >>=
+                fun c =>
+                Spec.optional flg Spec.flagHcrc (Spec.readBytes 2) c.rest >>= fun h =>
+                  some ⟨mkVal e.value n.value c.value, h.rest⟩).map
+        Spec.Taken.rest) =
+      headerAfterFixed flg rest := by
+  simp only [Option.bind_eq_bind, headerAfterFixed, headerAfterExtra, headerAfterName,
+    headerAfterComment]
+  cases Spec.optional flg Spec.flagExtra Spec.readExtraField rest with
+  | none => rfl
+  | some e =>
+    simp only [Option.bind_some]
+    cases Spec.optional flg Spec.flagName (fun b => Spec.readZeroEnded (b.length + 1) b) e.rest with
+    | none => rfl
+    | some n =>
+      simp only [Option.bind_some]
+      cases
+        Spec.optional flg Spec.flagComment (fun b => Spec.readZeroEnded (b.length + 1) b)
+          n.rest with
+      | none => rfl
+      | some c =>
+        simp only [Option.bind_some]
+        cases Spec.optional flg Spec.flagHcrc (Spec.readBytes 2) c.rest <;> rfl
+
+/-- Unfold `headerEval 0` when 9 bytes follow `b0`. -/
+private theorem headerEval_s0_some9 {b0 b1 b2 b3 : Spec.Taken Nat} {rem6 : Spec.Taken (List UInt8)}
+    (h1 : b0.value < 256 ∧ b1.value < 256 ∧ b2.value < 256 ∧ b3.value < 256)
+    (h2 :
+      Spec.readBits 8 b0.rest = some b1 ∧
+        Spec.readBits 8 b1.rest = some b2 ∧
+        Spec.readBits 8 b2.rest = some b3 ∧ Spec.readBytes 6 b3.rest = some rem6) :
+    ((if
+              b0.value.toUInt8 = 31 ∧
+                b1.value.toUInt8 = 139 ∧
+                b2.value.toUInt8 = 8 ∧ b3.value.toUInt8.toNat &&& Spec.flagsReserved = 0 then
+            Spec.optional b3.value.toUInt8.toNat Spec.flagExtra Spec.readExtraField rem6.rest >>=
+              fun e =>
+              Spec.optional b3.value.toUInt8.toNat Spec.flagName
+                  (fun b => Spec.readZeroEnded (b.length + 1) b) e.rest >>=
+                fun n =>
+                Spec.optional b3.value.toUInt8.toNat Spec.flagComment
+                    (fun b => Spec.readZeroEnded (b.length + 1) b) n.rest >>=
+                  fun c =>
+                  Spec.optional b3.value.toUInt8.toNat Spec.flagHcrc (Spec.readBytes 2) c.rest >>=
+                    fun h =>
+                    some
+                      ⟨(b0.value.toUInt8 ::
+                            b1.value.toUInt8 ::
+                            b2.value.toUInt8 :: b3.value.toUInt8 :: rem6.value) ++
+                          e.value ++
+                          n.value ++
+                          c.value,
+                        h.rest⟩
+          else none).map
+        Spec.Taken.rest) =
+      if b0.value = 31 then headerFrom1 b0.rest else none := by
+  have e0 := toNat_u8_ofNat_lt h1.1
+  have e1 := toNat_u8_ofNat_lt h1.2.1
+  have e2 := toNat_u8_ofNat_lt h1.2.2.1
+  have e3 := toNat_u8_ofNat_lt h1.2.2.2
+  have hu0 : b0.value.toUInt8 = 31 ↔ b0.value = 31 := by
+    rw [← UInt8.toNat_inj, e0]
+    rfl
+  have hu1 : b1.value.toUInt8 = 139 ↔ b1.value = 139 := by
+    rw [← UInt8.toNat_inj, e1]
+    rfl
+  have hu2 : b2.value.toUInt8 = 8 ↔ b2.value = 8 := by
+    rw [← UInt8.toNat_inj, e2]
+    rfl
+  simp only [hu0, hu1, hu2, e3]
+  by_cases hc0 : b0.value = 31
+  · by_cases hc1 : b1.value = 139
+    · by_cases hc2 : b2.value = 8
+      · by_cases hc3 : b3.value &&& Spec.flagsReserved = 0
+        · simp only [hc0, hc1, hc2, hc3, and_self, ↓reduceIte, headerFrom1, headerFrom2,
+            headerFrom3, h2.1, h2.2.1, h2.2.2.1, h2.2.2.2, Option.bind_eq_bind, Option.bind_some]
+          simpa only [Option.bind_eq_bind, hc0, hc1, hc2] using
+            header_optionals_map_rest b3.value rem6.rest
+              (fun ev nv cv =>
+                (b0.value.toUInt8 ::
+                    b1.value.toUInt8 :: b2.value.toUInt8 :: b3.value.toUInt8 :: rem6.value) ++
+                  ev ++
+                  nv ++
+                  cv)
+        · simp [hc0, hc1, hc2, hc3, headerFrom1, headerFrom2, headerFrom3, h2.1, h2.2.1, h2.2.2.1]
+      · simp [hc0, hc1, hc2, headerFrom1, headerFrom2, h2.1, h2.2.1]
+    · simp [hc0, hc1, headerFrom1, h2.1]
+  · simp [hc0]
+
 private theorem headerEval_s0_unfold {flg skip : Nat} {bits : List Bool} {b0 : Spec.Taken Nat}
     (hb0 : Spec.readBits 8 bits = some b0) :
-    headerEval 0 flg skip bits =
-      if b0.value = 31 then headerFrom1 b0.rest else none := by
+    headerEval 0 flg skip bits = if b0.value = 31 then headerFrom1 b0.rest else none := by
   simp only [headerEval, Spec.header, Option.bind_eq_bind]
   rw [show (10 : Nat) = 1 + 9 from rfl, readBytes_succ, hb0, Option.bind_some]
   cases h9 : Spec.readBytes 9 b0.rest with
   | none =>
     simp only [Option.bind_none, Option.map_none]
     split
-    · simp only [headerFrom1, headerFrom2, headerFrom3, Option.bind_eq_bind]
-      cases hb1 : Spec.readBits 8 b0.rest with
-      | none => simp
-      | some b1 =>
-        simp only [Option.bind_some]
-        split
-        · cases hb2 : Spec.readBits 8 b1.rest with
-          | none => simp
-          | some b2 =>
-            simp only [Option.bind_some]
-            split
-            · cases hb3 : Spec.readBits 8 b2.rest with
-              | none => simp
-              | some b3 =>
-                simp only [Option.bind_some]
-                split
-                · cases h6 : Spec.readBytes 6 b3.rest with
-                  | none => simp
-                  | some rem =>
-                    have h9' : Spec.readBytes 9 b0.rest = some
-                        ⟨b1.value.toUInt8 :: b2.value.toUInt8 :: b3.value.toUInt8 :: rem.value,
-                          rem.rest⟩ := by
-                      rw [readBytes_succ (n := 8), hb1, Option.bind_some,
-                        readBytes_succ (n := 7), hb2, Option.bind_some,
-                        readBytes_succ (n := 6), hb3, Option.bind_some, h6]
-                      rfl
-                    rw [h9] at h9'
-                    cases h9'
-                · rfl
-            · rfl
-        · rfl
+    · exact (headerFrom1_of_readBytes9_none h9).symm
     · rfl
   | some rem9 =>
-    have hlt0 := readBits_value_lt 8 bits hb0
-    have e0 := toNat_u8_ofNat_lt hlt0
     rw [readBytes_succ (n := 8)] at h9
     cases hb1 : Spec.readBits 8 b0.rest with
     | none => simp [hb1] at h9
@@ -1441,56 +1641,15 @@ private theorem headerEval_s0_unfold {flg skip : Nat} {bits : List Bool} {b0 : S
           | some rem6 =>
             simp only [h6, Option.bind_some, Option.some.injEq] at h9
             subst h9
-            have e1 := toNat_u8_ofNat_lt (readBits_value_lt 8 b0.rest hb1)
-            have e2 := toNat_u8_ofNat_lt (readBits_value_lt 8 b1.rest hb2)
-            have e3 := toNat_u8_ofNat_lt (readBits_value_lt 8 b2.rest hb3)
-            have hu0 : b0.value.toUInt8 = 31 ↔ b0.value = 31 := by
-              rw [← UInt8.toNat_inj, e0]
-              rfl
-            have hu1 : b1.value.toUInt8 = 139 ↔ b1.value = 139 := by
-              rw [← UInt8.toNat_inj, e1]
-              rfl
-            have hu2 : b2.value.toUInt8 = 8 ↔ b2.value = 8 := by
-              rw [← UInt8.toNat_inj, e2]
-              rfl
-            by_cases hc0 : b0.value = 31
-            · by_cases hc1 : b1.value = 139
-              · by_cases hc2 : b2.value = 8
-                · by_cases hc3 : b3.value &&& Spec.flagsReserved = 0
-                  · simp only [Option.bind_eq_bind, Option.bind_some, List.getD_cons_zero,
-                      List.getD_cons_succ, e3, hc0, hc1, hc2, Spec.flagsReserved,
-                      ↓reduceIte, headerFrom1, headerFrom2, headerFrom3, hb1, hb2, hb3, h6,
-                      headerAfterFixed, headerAfterExtra, headerAfterName, headerAfterComment]
-                    cases Spec.optional b3.value Spec.flagExtra
-                        Spec.readExtraField rem6.rest with
-                    | none => simp
-                    | some e =>
-                      simp only [Option.bind_some]
-                      cases Spec.optional b3.value Spec.flagName
-                          (fun b => Spec.readZeroEnded (b.length + 1) b) e.rest with
-                      | none => simp
-                      | some n =>
-                        simp only [Option.bind_some]
-                        cases Spec.optional b3.value Spec.flagComment
-                            (fun b => Spec.readZeroEnded (b.length + 1) b) n.rest with
-                        | none => simp
-                        | some c =>
-                          simp only [Option.bind_some]
-                          cases Spec.optional b3.value Spec.flagHcrc
-                              (Spec.readBytes 2) c.rest <;> simp
-                  · rw [Spec.flagsReserved] at hc3
-                    simp only [Option.bind_eq_bind, Option.bind_some, List.getD_cons_zero,
-                      List.getD_cons_succ, e3, hc0, hc1, hc2, hc3,
-                      Spec.flagsReserved, and_false, ↓reduceIte, Option.map_none,
-                      headerFrom1, headerFrom2, headerFrom3, hb1, hb2, hb3]
-                · simp [Option.bind_eq_bind, Option.bind_some,
-                    hu2, hc0, hc1, hc2, headerFrom1, headerFrom2, hb1, hb2]
-              · simp [Option.bind_eq_bind, Option.bind_some,
-                  hu1, hc0, hc1, headerFrom1, hb1]
-            · simp [Option.bind_some, hu0, hc0]
+            simpa only [Option.bind_eq_bind, Option.bind_some, List.getD_eq_getElem?_getD,
+              List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some] using
+              headerEval_s0_some9
+                ⟨readBits_value_lt 8 bits hb0, readBits_value_lt 8 b0.rest hb1,
+                  readBits_value_lt 8 b1.rest hb2, readBits_value_lt 8 b2.rest hb3⟩
+                ⟨hb1, hb2, hb3, h6⟩
 
-private theorem validHeaderState_of_fieldFrom {flg skip : UInt64} {k : Nat}
-    (hfl : flg.toNat < 256) (hsl : skip.toNat < 65536) (hres : flg.toNat &&& 224 = 0) :
+private theorem validHeaderState_of_fieldFrom {flg skip : UInt64} {k : Nat} (hfl : flg.toNat < 256)
+    (hsl : skip.toNat < 65536) (hres : flg.toNat &&& 224 = 0) :
     ValidHeaderState (UInt64.ofNat (fieldFromSpec flg.toNat k)) flg skip := by
   have hb := fieldFromSpec_bounds flg.toNat k
   have hu := fieldFromSpec_toNat flg.toNat k
@@ -1502,381 +1661,430 @@ private theorem validHeaderState_of_fieldFrom {flg skip : UInt64} {k : Nat}
     rw [hu] at h12
     exact absurd h12 hb.2.2
 
-theorem headerStep_sound {d : Slice UInt8} {c : Window 0 d.len} {b : BitBuf}
-    {c' : Window c.lo c.hi} {b' : BitBuf} {s flg skip x s' flg' skip' : UInt64} {ok : Bool}
-    (hv : ValidHeaderState s flg skip) (hlt : s.toNat < 17)
-    (ht : TookAt d c b 8 x.toNat c' b') (hx : x.toNat < 256)
-    (hbp : HeaderBytePost s flg skip x ok s' flg' skip') (hw : b.Wf) (hbok : b.ok = true) :
-    (b'.ok = true ∧ ok = true →
-      ValidHeaderState s' flg' skip' ∧
+/-- Phase `0..3` (`ID1`, `ID2`, `CM`, `FLG`) soundness for `headerStep_sound`. -/
+private theorem headerPhase_magic_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ x.toNat < 256 ∧ s.toNat ≤ 3)
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
       ∀ more : List Bool,
-        headerEval s.toNat flg.toNat skip.toNat (BitBuf.stream (Window.rest d c) b ++ more) =
-        headerEval s'.toNat flg'.toNat skip'.toNat
-          (BitBuf.stream (Window.rest d c') b' ++ more)) ∧
-    (b'.ok = true → ok = false →
-      ∀ more : List Bool,
-        headerEval s.toNat flg.toNat skip.toNat
-          (BitBuf.stream (Window.rest d c) b ++ more) = none) ∧
-    (b'.ok = false →
-      (BitBuf.stream (Window.rest d c) b).length < 8 ∧
-      headerEval s.toNat flg.toNat skip.toNat (BitBuf.stream (Window.rest d c) b) = none) := by
-  have heq := hbp hv hx
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  have hfl := h1.1.flgLt
+  have hsl := h1.1.skipLt
   unfold headerByteSpec at heq
-  have h1 : ∀ more : List Bool,
-      8 ≤ (BitBuf.stream (Window.rest d c) b).length →
-      Spec.readBits 8 (BitBuf.stream (Window.rest d c) b ++ more) =
-        some ⟨x.toNat, BitBuf.stream (Window.rest d c') b' ++ more⟩ :=
-    fun more hge => readBits_append 8 (readBits_of_tookAt hw hx ht hge)
-  have hshort_ok : b'.ok = true → 8 ≤ (BitBuf.stream (Window.rest d c) b).length :=
-    (tookAt_ok_iff_le hw hbok ht).mp
-  have hshort_bad : b'.ok = false → (BitBuf.stream (Window.rest d c) b).length < 8 := by
-    intro hb'f
-    by_cases hge : 8 ≤ (BitBuf.stream (Window.rest d c) b).length
-    · exfalso
-      have hb't := (tookAt_ok_iff_le hw hbok ht).mpr hge
-      rw [hb'f] at hb't
-      cases hb't
-    · exact Nat.lt_of_not_ge hge
-  have hfl := hv.flgLt
-  have hsl := hv.skipLt
-  refine ⟨?_, ?_, ?_⟩
-  · rintro ⟨hb'ok, hok⟩
-    have h8 := hshort_ok hb'ok
-    have s_cases : s.toNat = 0 ∨ s.toNat = 1 ∨ s.toNat = 2 ∨ s.toNat = 3 ∨
-        (4 ≤ s.toNat ∧ s.toNat < 9) ∨ s.toNat = 9 ∨ s.toNat = 10 ∨
-        s.toNat = 11 ∨ s.toNat = 12 ∨ s.toNat = 13 ∨ s.toNat = 14 ∨
-        s.toNat = 15 ∨ s.toNat = 16 := by omega
-    rcases s_cases with hs0 | hs1 | hs2 | hs3 | ⟨hs4, hs9⟩ | hs9 | hs10 | hs11 | hs12 | hs13 |
-        hs14 | hs15 | hs16
-    · have hs : s = 0 := UInt64.toNat_inj.mp (by simpa using hs0)
-      simp [hs] at heq
-      rcases heq with ⟨hx31, hs', hflg', hskip'⟩
-      have hxval : x.toNat = 31 := by simpa [← UInt64.toNat_inj, hok] using hx31
-      refine ⟨⟨hs' ▸ (by decide : (1 : UInt64).toNat ≤ 17), hflg' ▸ hfl, hskip' ▸ hsl,
-        fun h4 => by simp [hs'] at h4, fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      rw [hs0, hs', hflg', hskip', headerEval_s0_unfold (h1 more h8)]
-      simp [hxval]
+  rcases show s.toNat = 0 ∨ s.toNat = 1 ∨ s.toNat = 2 ∨ s.toNat = 3 by omega with hs0 | hs1 | hs2 |
+    hs3
+  · have hs : s = 0 := UInt64.toNat_inj.mp (by simpa using hs0)
+    simp [hs] at heq
+    rcases heq with ⟨hx31, rfl, rfl, rfl⟩
+    have hxval : x.toNat = 31 := by simpa [← UInt64.toNat_inj] using hx31
+    refine
+      ⟨⟨by decide, hfl, hsl, fun h => by simp at h, fun h => by simp at h, fun h => by simp at h⟩,
+        fun more => ?_⟩
+    rw [hs0, headerEval_s0_unfold (hr more)]
+    simp [hxval]
+    rfl
+  · have hs : s = 1 := UInt64.toNat_inj.mp (by simpa using hs1)
+    simp [hs] at heq
+    rcases heq with ⟨hx139, rfl, rfl, rfl⟩
+    have hxval : x.toNat = 139 := by simpa [← UInt64.toNat_inj] using hx139
+    exact
+      ⟨⟨by decide, hfl, hsl, fun h => by simp at h, fun h => by simp at h, fun h => by simp at h⟩,
+        fun more => by simp [hs1, headerEval, headerFrom1, hr more, hxval]⟩
+  · have hs : s = 2 := UInt64.toNat_inj.mp (by simpa using hs2)
+    simp [hs] at heq
+    rcases heq with ⟨hx8, rfl, rfl, rfl⟩
+    have hxval : x.toNat = 8 := by simpa [← UInt64.toNat_inj] using hx8
+    exact
+      ⟨⟨by decide, hfl, hsl, fun h => by simp at h, fun h => by simp at h, fun h => by simp at h⟩,
+        fun more => by simp [hs2, headerEval, headerFrom2, hr more, hxval]⟩
+  · have hs : s = 3 := UInt64.toNat_inj.mp (by simpa using hs3)
+    simp [hs] at heq
+    rcases heq with ⟨hx224, rfl, hflg', rfl⟩
+    have hzero : x.toNat &&& 224 = 0 := by
+      simpa [UInt64.toNat_and] using congrArg UInt64.toNat hx224
+    subst hflg'
+    exact
+      ⟨⟨by decide, h1.2.1, hsl, fun _ => hzero, fun h => by simp at h, fun h => by simp at h⟩,
+        fun more => by simp [hs3, headerEval, headerFrom3, hr more, Spec.flagsReserved, hzero]⟩
+
+/-- Phase `4..9` (`MTIME`, `XFL`, `OS`) soundness for `headerStep_sound`. -/
+private theorem headerPhase_fixed_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ 4 ≤ s.toNat ∧ s.toNat ≤ 9)
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
+      ∀ more : List Bool,
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  have hfl := h1.1.flgLt
+  have hsl := h1.1.skipLt
+  have hs4 := h1.2.1
+  unfold headerByteSpec at heq
+  rcases Nat.lt_or_eq_of_le h1.2.2 with hs9 | hs9
+  · have hneq : s ≠ 0 ∧ s ≠ 1 ∧ s ≠ 2 ∧ s ≠ 3 := by
+      refine ⟨?_, ?_, ?_, ?_⟩ <;> intro e <;> simp [e] at hs4
+    have hs_lt : s < 9 := UInt64.lt_iff_toNat_lt.mpr hs9
+    simp only [beq_iff_eq, hneq.1, hneq.2.1, hneq.2.2.1, hneq.2.2.2, hs_lt, ↓reduceIte,
+      Prod.mk.injEq] at heq
+    rcases heq with ⟨_, rfl, rfl, rfl⟩
+    have hsadd : (s + 1).toNat = s.toNat + 1 := by
+      rw [UInt64.toNat_add, UInt64.toNat_one]
+      exact Nat.mod_eq_of_lt (by omega)
+    refine
+      ⟨⟨by omega, hfl, hsl, fun _ => h1.1.reserved hs4, fun h => by omega, fun h => by omega⟩,
+        fun more => ?_⟩
+    have hk : 10 - s.toNat = (10 - (s.toNat + 1)) + 1 := by omega
+    rw [headerEval_4_9 hs4 (by omega), hsadd, headerEval_4_9 (by omega) (by omega), hk,
+      readBytes_succ, hr more, Option.bind_some]
+    cases Spec.readBytes (10 - (s.toNat + 1)) (bits' ++ more) <;> rfl
+  · have hs : s = 9 := UInt64.toNat_inj.mp (by simpa using hs9)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    refine ⟨validHeaderState_of_fieldFrom hfl hsl (h1.1.reserved (by omega)), fun more => ?_⟩
+    rw [hs9, fieldFromSpec_toNat, headerEval_4_9 (by decide) (by decide), show 10 - 9 = 1 from rfl,
+      readBytes_succ, hr more, Option.bind_some]
+    simp only [Spec.readBytes, Option.bind_some]
+    exact headerEval_afterFixed
+
+/-- Phase `10..11` (`FEXTRA` length bytes `XLEN`) soundness for `headerStep_sound`. -/
+private theorem headerPhase_xlen_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ x.toNat < 256 ∧ (s.toNat = 10 ∨ s.toNat = 11))
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
+      ∀ more : List Bool,
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  have hfl := h1.1.flgLt
+  have hx := h1.2.1
+  unfold headerByteSpec at heq
+  rcases h1.2.2 with hs10 | hs11
+  · have hs : s = 10 := UInt64.toNat_inj.mp (by simpa using hs10)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    refine
+      ⟨⟨by decide, hfl, by omega, fun _ => h1.1.reserved (by omega), fun _ => hx, fun h => by
+          simp at h⟩,
+        fun more => ?_⟩
+    rw [hs10]
+    simp only [headerEval, UInt64.toNat_ofNat, Spec.readExtraField, Option.bind_eq_bind,
+      List.getD_eq_getElem?_getD]
+    rw [show (2 : Nat) = 1 + 1 from rfl, readBytes_succ, hr more, Option.bind_some, readBytes_succ]
+    cases h1b : Spec.readBits 8 (bits' ++ more) with
+    | none => simp [Spec.readBytes]
+    | some b1 =>
+      have hlt1 := readBits_value_lt 8 _ h1b
+      simp only [Spec.readBytes, Option.bind_some, Option.bind_assoc, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, Option.getD_some, toNat_u8_ofNat_lt hx, toNat_u8_ofNat_lt hlt1,
+        Nat.mod_eq_of_lt hx, Nat.mul_comm 256 b1.value]
+  · have hs : s = 11 := UInt64.toNat_inj.mp (by simpa using hs11)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    have hsk11 := h1.1.skip11 hs11
+    have hskv : (skip % 256 + x % 256 * 256).toNat = skip.toNat % 256 + x.toNat * 256 := by
+      have h256 : (256 : UInt64).toNat = 256 := by decide
+      rw [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.toNat_mod, h256,
+        Nat.mod_eq_of_lt (by omega : x.toNat < 256),
+        Nat.mod_eq_of_lt (by omega : x.toNat * 256 < 2 ^ 64),
+        Nat.mod_eq_of_lt (by omega : skip.toNat % 256 + x.toNat * 256 < 2 ^ 64)]
+    by_cases hz : skip.toNat % 256 + x.toNat * 256 = 0
+    · have hzero : skip % 256 + x % 256 * 256 = 0 := UInt64.toNat_inj.mp (hskv.trans hz)
+      refine
+        ⟨(by
+            simpa [hzero] using
+              validHeaderState_of_fieldFrom hfl (by decide : (0 : UInt64).toNat < 65536)
+                (h1.1.reserved (by omega))),
+          fun more => ?_⟩
+      rw [hs11, hzero]
+      simp only [↓reduceIte, fieldFromSpec_toNat, headerEval, Option.bind_eq_bind, hr more,
+        Option.bind_some, hz, Spec.readBytes]
+      exact headerEval_afterExtra
+    · have hnz : skip % 256 + x % 256 * 256 ≠ 0 := fun e =>
+        hz
+          (by
+            rw [← hskv, e]
+            rfl)
+      refine
+        ⟨⟨by simp [hnz], hfl, by omega, fun _ => h1.1.reserved (by omega), fun h => by
+            simp [hnz] at h, fun _ => by omega⟩,
+          fun more => ?_⟩
+      rw [hs11]
+      simp only [hnz, ↓reduceIte, headerEval, Option.bind_eq_bind, hr more, Option.bind_some, hskv]
       rfl
-    · have hs : s = 1 := UInt64.toNat_inj.mp (by simpa using hs1)
-      simp [hs] at heq
-      rcases heq with ⟨hx139, hs', hflg', hskip'⟩
-      have hxval : x.toNat = 139 := by simpa [← UInt64.toNat_inj, hok] using hx139
-      refine ⟨⟨hs' ▸ (by decide : (2 : UInt64).toNat ≤ 17), hflg' ▸ hfl, hskip' ▸ hsl,
-        fun h4 => by simp [hs'] at h4, fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      simp [hs1, hs', headerEval, headerFrom1, h1 more h8, hxval]
-    · have hs : s = 2 := UInt64.toNat_inj.mp (by simpa using hs2)
-      simp [hs] at heq
-      rcases heq with ⟨hx8, hs', hflg', hskip'⟩
-      have hxval : x.toNat = 8 := by simpa [← UInt64.toNat_inj, hok] using hx8
-      refine ⟨⟨hs' ▸ (by decide : (3 : UInt64).toNat ≤ 17), hflg' ▸ hfl, hskip' ▸ hsl,
-        fun h4 => by simp [hs'] at h4, fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      simp [hs2, hs', headerEval, headerFrom2, h1 more h8, hxval]
-    · have hs : s = 3 := UInt64.toNat_inj.mp (by simpa using hs3)
-      simp [hs] at heq
-      rcases heq with ⟨hx224, hs', hflg', hskip'⟩
-      have hzero : x.toNat &&& 224 = 0 := by
-        have hx0 : x &&& 224 = 0 := by simpa [hok] using hx224
-        simpa [UInt64.toNat_and] using congrArg UInt64.toNat hx0
-      refine ⟨⟨hs' ▸ (by decide : (4 : UInt64).toNat ≤ 17), hflg' ▸ hx, hskip' ▸ hsl,
-        fun _ => hflg' ▸ hzero, fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      simp [hs3, hs', hflg', headerEval, headerFrom3, h1 more h8, Spec.flagsReserved, hzero]
-    · have hneq : s ≠ 0 ∧ s ≠ 1 ∧ s ≠ 2 ∧ s ≠ 3 := by
-        refine ⟨?_, ?_, ?_, ?_⟩ <;> intro e <;> simp [e] at hs4
-      have hs_lt : s < 9 := UInt64.lt_iff_toNat_lt.mpr hs9
-      simp only [beq_iff_eq, hneq.1, hneq.2.1, hneq.2.2.1, hneq.2.2.2, hs_lt, ↓reduceIte,
-        Prod.mk.injEq] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      have hsadd : (s + 1).toNat = s.toNat + 1 := by
-        rw [UInt64.toNat_add]
-        simp only [UInt64.toNat_one]
-        exact Nat.mod_eq_of_lt (by omega)
-      refine ⟨⟨(by
-          rw [hs', hsadd]
-          exact Nat.le_trans (Nat.succ_le_of_lt hs9) (by omega)),
-        hflg' ▸ hfl, hskip' ▸ hsl, fun _ => hflg' ▸ hv.reserved hs4,
-        fun h11 => by
-          rw [hs', hsadd] at h11
-          omega,
-        fun h12 => by
-          rw [hs', hsadd] at h12
-          omega⟩, fun more => ?_⟩
-      have hk : 10 - s.toNat = (10 - (s.toNat + 1)) + 1 := by omega
-      rw [headerEval_4_9 hs4 (by omega), hs', hsadd, hflg',
-        headerEval_4_9 (by omega) (by omega), hk, readBytes_succ, h1 more h8, Option.bind_some]
-      simp only
-      cases Spec.readBytes (10 - (s.toNat + 1))
-          (BitBuf.stream (Window.rest d c') b' ++ more) <;> rfl
-    · have hs : s = 9 := UInt64.toNat_inj.mp (by simpa using hs9)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      have hu := fieldFromSpec_toNat flg.toNat 10
-      refine ⟨by
-        rw [hs', hflg', hskip']
-        exact validHeaderState_of_fieldFrom hfl hsl (hv.reserved (by omega)), fun more => ?_⟩
-      rw [hs9, hs', hflg', hu, headerEval_4_9 (by decide) (by decide)]
-      rw [show 10 - 9 = 1 from rfl, readBytes_succ, h1 more h8, Option.bind_some]
-      simp only [Spec.readBytes, Option.bind_some]
-      exact headerEval_afterFixed
-    · have hs : s = 10 := UInt64.toNat_inj.mp (by simpa using hs10)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      refine ⟨⟨hs' ▸ (by decide : (11 : UInt64).toNat ≤ 17), hflg' ▸ hfl,
-        hskip' ▸ (by omega : x.toNat < 65536), fun _ => hflg' ▸ hv.reserved (by omega),
-        fun _ => hskip' ▸ hx, fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      rw [hs10, hs', hflg', hskip']
-      simp only [headerEval, UInt64.toNat_ofNat, Spec.readExtraField, Option.bind_eq_bind,
-        List.getD_eq_getElem?_getD]
-      rw [show (2 : Nat) = 1 + 1 from rfl, readBytes_succ, h1 more h8, Option.bind_some,
-        readBytes_succ]
-      cases h1b : Spec.readBits 8 (BitBuf.stream (Window.rest d c') b' ++ more) with
-      | none => simp [Spec.readBytes]
-      | some b1 =>
-        have hlt1 := readBits_value_lt 8 _ h1b
-        simp only [Spec.readBytes, Option.bind_some,
-          List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some,
-          toNat_u8_ofNat_lt hx, toNat_u8_ofNat_lt hlt1, Nat.mod_eq_of_lt hx,
-          Nat.mul_comm 256 b1.value]
-        cases Spec.readBytes (x.toNat + b1.value * 256) b1.rest <;> rfl
-    · have hs : s = 11 := UInt64.toNat_inj.mp (by simpa using hs11)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      have hsk11 := hv.skip11 hs11
-      have hskv : (skip % 256 + x % 256 * 256).toNat = skip.toNat % 256 + x.toNat * 256 := by
-        have h256 : (256 : UInt64).toNat = 256 := by decide
-        rw [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.toNat_mod, h256,
-          Nat.mod_eq_of_lt (by omega : x.toNat < 256),
-          Nat.mod_eq_of_lt (by omega : x.toNat * 256 < 2 ^ 64),
-          Nat.mod_eq_of_lt (by omega : skip.toNat % 256 + x.toNat * 256 < 2 ^ 64)]
-      have hsk : skip % 256 + x % 256 * 256 =
-          UInt64.ofNat (skip.toNat % 256 + x.toNat * 256) := by
-        apply UInt64.toNat_inj.mp
-        rw [hskv]
-        simp [Nat.mod_eq_of_lt (by omega : skip.toNat % 256 + x.toNat * 256 < 2 ^ 64)]
-      by_cases hz : skip.toNat % 256 + x.toNat * 256 = 0
-      · have hzero : skip % 256 + x % 256 * 256 = 0 :=
-          UInt64.toNat_inj.mp (hskv.trans hz)
-        have hu := fieldFromSpec_toNat flg.toNat 13
-        refine ⟨?_, fun more => ?_⟩
-        · rw [hs', hflg', hskip', hzero]
-          simpa [hzero] using
-            validHeaderState_of_fieldFrom hfl (by decide : (0 : UInt64).toNat < 65536)
-              (hv.reserved (by omega))
-        · rw [hs11, hs', hflg', hzero]
-          simp only [↓reduceIte, hu, headerEval, Option.bind_eq_bind, h1 more h8,
-            Option.bind_some, hz, Spec.readBytes]
-          exact headerEval_afterExtra
-      · have hnz : skip % 256 + x % 256 * 256 ≠ 0 := fun e => hz (by
-          rw [← hskv, e]
-          rfl)
-        refine ⟨⟨by
-          rw [hs']
-          simp [hnz], hflg' ▸ hfl,
-          by
-            rw [hskip']
-            omega,
-          fun _ => hflg' ▸ hv.reserved (by omega),
-          fun h11' => by
-            rw [hs'] at h11'
-            simp [hnz] at h11',
-          ?_⟩, fun more => ?_⟩
-        · intro _
-          rw [hskip', hskv]
-          omega
-        · rw [hs11, hs', hflg', hskip']
-          simp only [hnz, ↓reduceIte, headerEval, Option.bind_eq_bind, h1 more h8,
-            Option.bind_some, hskv]
-          rfl
-    · have hs : s = 12 := UInt64.toNat_inj.mp (by simpa using hs12)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      have hpos := hv.skip12 hs12
-      have hsub : (skip - 1).toNat = skip.toNat - 1 := u64_sub1_eq hpos
-      by_cases h1sk : skip.toNat = 1
-      · have hzero : skip - 1 = 0 := UInt64.toNat_inj.mp (by
+
+/-- Phase `12` (`FEXTRA` payload bytes) soundness for `headerStep_sound`. -/
+private theorem headerPhase_extra_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ s.toNat = 12)
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
+      ∀ more : List Bool,
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  have hfl := h1.1.flgLt
+  have hsl := h1.1.skipLt
+  have hs12 := h1.2
+  have hs : s = 12 := UInt64.toNat_inj.mp (by simpa using hs12)
+  unfold headerByteSpec at heq
+  simp [hs] at heq
+  rcases heq with ⟨rfl, rfl, rfl⟩
+  have hpos := h1.1.skip12 hs12
+  have hsub : (skip - 1).toNat = skip.toNat - 1 := u64_sub1_eq hpos
+  by_cases h1sk : skip.toNat = 1
+  · have hzero : skip - 1 = 0 :=
+      UInt64.toNat_inj.mp
+        (by
           rw [hsub, h1sk]
           rfl)
-        have hu := fieldFromSpec_toNat flg.toNat 13
-        refine ⟨?_, fun more => ?_⟩
-        · rw [hs', hflg', hskip', hzero]
+    refine
+      ⟨(by
           simpa [hzero] using
             validHeaderState_of_fieldFrom hfl (by decide : (0 : UInt64).toNat < 65536)
-              (hv.reserved (by omega))
-        · rw [hs12, hs', hflg', hzero]
-          simp only [↓reduceIte, hu, headerEval, h1sk, Spec.readBytes,
-            Option.bind_eq_bind, h1 more h8, Option.bind_some]
-          exact headerEval_afterExtra
-      · have hnz : skip - 1 ≠ 0 := fun e => h1sk (by
+              (h1.1.reserved (by omega))),
+        fun more => ?_⟩
+    rw [hs12, hzero]
+    simp only [↓reduceIte, fieldFromSpec_toNat, headerEval, h1sk, Spec.readBytes,
+      Option.bind_eq_bind, hr more, Option.bind_some]
+    exact headerEval_afterExtra
+  · have hnz : skip - 1 ≠ 0 := fun e =>
+      h1sk
+        (by
           have := congrArg UInt64.toNat e
           rw [hsub] at this
           simp only [UInt64.toNat_zero] at this
           omega)
-        have hk : skip.toNat = (skip.toNat - 1) + 1 := by omega
-        refine ⟨⟨by
-          rw [hs']
-          simp [hnz], hflg' ▸ hfl,
-          by
-            rw [hskip', hsub]
-            omega,
-          fun _ => hflg' ▸ hv.reserved (by omega),
-          fun h11' => by
-            rw [hs'] at h11'
-            simp [hnz] at h11',
-          ?_⟩, fun more => ?_⟩
-        · intro _
-          rw [hskip', hsub]
-          omega
-        · rw [hs12, hs', hflg', hskip']
-          simp only [hnz, ↓reduceIte, show (12 : UInt64).toNat = 12 from rfl, headerEval, hsub]
-          rw [hk, readBytes_succ]
-          simp only [h1 more h8, Option.bind_some]
-          simp only [Nat.add_sub_cancel]
-          cases Spec.readBytes (skip.toNat - 1)
-              (BitBuf.stream (Window.rest d c') b' ++ more) <;> rfl
-    · have hs : s = 13 := UInt64.toNat_inj.mp (by simpa using hs13)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      by_cases hx0 : x = 0
-      · have hu := fieldFromSpec_toNat flg.toNat 14
-        refine ⟨?_, fun more => ?_⟩
-        · rw [hs', hflg', hskip']
-          simpa [hx0] using validHeaderState_of_fieldFrom hfl hsl (hv.reserved (by omega))
-        · have hxn : x.toNat = 0 := by simp [hx0]
-          rw [hs13, hs', hflg']
-          simp only [hx0, ↓reduceIte, hu, headerEval, Option.bind_eq_bind]
-          rw [Spec.readZeroEnded.eq_2]
-          simp only [Option.bind_eq_bind, h1 more h8, Option.bind_some, hxn, ↓reduceIte]
-          exact headerEval_afterName
-      · have hxn : x.toNat ≠ 0 := fun e => hx0 (UInt64.toNat_inj.mp e)
-        refine ⟨⟨by
-          rw [hs']
-          simp [hx0], hflg' ▸ hfl, hskip' ▸ hsl,
-          fun _ => hflg' ▸ hv.reserved (by omega),
-          fun h11' => by
-            rw [hs'] at h11'
-            simp [hx0] at h11',
-          fun h12' => by
-            rw [hs'] at h12'
-            simp [hx0] at h12'⟩,
-          fun more => ?_⟩
-        rw [hs13, hs', hflg']
-        simp only [hx0, ↓reduceIte, show (13 : UInt64).toNat = 13 from rfl, headerEval]
-        rw [Spec.readZeroEnded.eq_2]
-        simp only [Option.bind_eq_bind, h1 more h8, Option.bind_some, hxn, ↓reduceIte]
-        have hlr := readBits_rest_length 8 _ (h1 more h8)
-        dsimp only at hlr
-        rw [readZeroEnded_fuel_eq (by omega)]
-        cases Spec.readZeroEnded
-            ((BitBuf.stream (Window.rest d c') b' ++ more).length + 1)
-            (BitBuf.stream (Window.rest d c') b' ++ more) <;> rfl
-    · have hs : s = 14 := UInt64.toNat_inj.mp (by simpa using hs14)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      by_cases hx0 : x = 0
-      · have hu := fieldFromSpec_toNat flg.toNat 15
-        refine ⟨?_, fun more => ?_⟩
-        · rw [hs', hflg', hskip']
-          simpa [hx0] using validHeaderState_of_fieldFrom hfl hsl (hv.reserved (by omega))
-        · have hxn : x.toNat = 0 := by simp [hx0]
-          rw [hs14, hs', hflg']
-          simp only [hx0, ↓reduceIte, hu, headerEval, Option.bind_eq_bind]
-          rw [Spec.readZeroEnded.eq_2]
-          simp only [Option.bind_eq_bind, h1 more h8, Option.bind_some, hxn, ↓reduceIte]
-          exact headerEval_afterComment
-      · have hxn : x.toNat ≠ 0 := fun e => hx0 (UInt64.toNat_inj.mp e)
-        refine ⟨⟨by
-          rw [hs']
-          simp [hx0], hflg' ▸ hfl, hskip' ▸ hsl,
-          fun _ => hflg' ▸ hv.reserved (by omega),
-          fun h11' => by
-            rw [hs'] at h11'
-            simp [hx0] at h11',
-          fun h12' => by
-            rw [hs'] at h12'
-            simp [hx0] at h12'⟩,
-          fun more => ?_⟩
-        rw [hs14, hs', hflg']
-        simp only [hx0, ↓reduceIte, show (14 : UInt64).toNat = 14 from rfl, headerEval]
-        rw [Spec.readZeroEnded.eq_2]
-        simp only [Option.bind_eq_bind, h1 more h8, Option.bind_some, hxn, ↓reduceIte]
-        have hlr := readBits_rest_length 8 _ (h1 more h8)
-        dsimp only at hlr
-        rw [readZeroEnded_fuel_eq (by omega)]
-        cases Spec.readZeroEnded
-            ((BitBuf.stream (Window.rest d c') b' ++ more).length + 1)
-            (BitBuf.stream (Window.rest d c') b' ++ more) <;> rfl
-    · have hs : s = 15 := UInt64.toNat_inj.mp (by simpa using hs15)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      refine ⟨⟨hs' ▸ (by decide : (16 : UInt64).toNat ≤ 17), hflg' ▸ hfl, hskip' ▸ hsl,
-        fun _ => hflg' ▸ hv.reserved (by omega), fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      rw [hs15, hs']
-      simp only [headerEval, show (16 : UInt64).toNat = 16 from rfl,
-        show (2 : Nat) = 1 + 1 from rfl, readBytes_succ, h1 more h8, Option.bind_some]
-      cases Spec.readBits 8 (BitBuf.stream (Window.rest d c') b' ++ more) <;>
-        simp [Spec.readBytes]
-    · have hs : s = 16 := UInt64.toNat_inj.mp (by simpa using hs16)
-      simp [hs] at heq
-      rcases heq with ⟨_, hs', hflg', hskip'⟩
-      refine ⟨⟨hs' ▸ (by decide : (17 : UInt64).toNat ≤ 17), hflg' ▸ hfl, hskip' ▸ hsl,
-        fun _ => hflg' ▸ hv.reserved (by omega), fun h11 => by simp [hs'] at h11,
-        fun h12 => by simp [hs'] at h12⟩, fun more => ?_⟩
-      simp [hs16, hs', headerEval, h1 more h8]
-  · intro hb'ok hbad more
-    have h8 := hshort_ok hb'ok
-    have hlt4 : s.toNat ≤ 3 := by
-      by_cases hle3 : s.toNat ≤ 3
-      · exact hle3
+    have hk : skip.toNat = (skip.toNat - 1) + 1 := by omega
+    refine
+      ⟨⟨by simp [hnz], hfl, by omega, fun _ => h1.1.reserved (by omega), fun h => by
+          simp [hnz] at h, fun _ => by omega⟩,
+        fun more => ?_⟩
+    rw [hs12]
+    simp only [hnz, ↓reduceIte, show (12 : UInt64).toNat = 12 from rfl, headerEval, hsub]
+    rw [hk, readBytes_succ]
+    simp only [hr more, Option.bind_some, Nat.add_sub_cancel]
+    cases Spec.readBytes (skip.toNat - 1) (bits' ++ more) <;> rfl
+
+/-- Shared soundness for NUL-terminated string phases `13` (`FNAME`) and `14` (`FCOMMENT`). -/
+private theorem headerPhase_zero_step {cont : List Bool → Option (List Bool)}
+    {flg skip x n nextS bits bits'}
+    (h1 :
+      UInt64.toNat x < 256 ∧
+        UInt64.toNat flg < 256 ∧
+        UInt64.toNat skip < 65536 ∧ flg.toNat &&& 224 = 0 ∧ (n = 13 ∨ n = 14))
+    (hafter : ∀ b, cont b = headerEval (fieldFromSpec flg.toNat nextS) flg.toNat skip.toNat b)
+    (heval :
+      ∀ b,
+        headerEval n flg.toNat skip.toNat b =
+          (Spec.readZeroEnded (b.length + 1) b).bind fun r => cont r.rest)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    let s' : UInt64 :=
+      if x = 0 then UInt64.ofNat (fieldFromSpec flg.toNat nextS) else UInt64.ofNat n
+    ValidHeaderState s' flg skip ∧
+      ∀ more : List Bool,
+        headerEval n flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg.toNat skip.toNat (bits' ++ more) := by
+  by_cases hx0 : x = 0
+  · refine
+      ⟨by simpa [hx0] using validHeaderState_of_fieldFrom h1.2.1 h1.2.2.1 h1.2.2.2.1, fun more =>
+        ?_⟩
+    have hxn : x.toNat = 0 := by simp [hx0]
+    simp only [hx0, ↓reduceIte, fieldFromSpec_toNat, heval]
+    rw [Spec.readZeroEnded.eq_2]
+    simp only [Option.bind_eq_bind, hr more, Option.bind_some, hxn, ↓reduceIte, hafter]
+  · have hxn : x.toNat ≠ 0 := fun e => hx0 (UInt64.toNat_inj.mp e)
+    have hsn : (UInt64.ofNat n).toNat = n := by rcases h1.2.2.2.2 with rfl | rfl <;> rfl
+    refine
+      ⟨⟨by
+          simp [hx0, hsn]
+          omega, h1.2.1, h1.2.2.1, fun _ => h1.2.2.2.1, fun h => by
+          simp [hx0, hsn] at h
+          omega, fun h => by
+          simp [hx0, hsn] at h
+          omega⟩,
+        fun more => ?_⟩
+    simp only [hx0, ↓reduceIte, hsn, heval]
+    rw [Spec.readZeroEnded.eq_2]
+    simp only [Option.bind_eq_bind, hr more, Option.bind_some, hxn, ↓reduceIte]
+    have hlr := readBits_rest_length 8 _ (hr more)
+    dsimp only at hlr
+    rw [readZeroEnded_fuel_eq (by omega)]
+    cases Spec.readZeroEnded ((bits' ++ more).length + 1) (bits' ++ more) <;> rfl
+
+private theorem headerPhase_zero_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ x.toNat < 256 ∧ (s.toNat = 13 ∨ s.toNat = 14))
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
+      ∀ more : List Bool,
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  unfold headerByteSpec at heq
+  rcases h1.2.2 with hs13 | hs14
+  · have hs : s = 13 := UInt64.toNat_inj.mp (by simpa using hs13)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    rw [hs13]
+    exact
+      headerPhase_zero_step (nextS := 14)
+        ⟨h1.2.1, h1.1.flgLt, h1.1.skipLt, h1.1.reserved (by omega), Or.inl rfl⟩
+        (fun _ => headerEval_afterName) (fun _ => rfl) hr
+  · have hs : s = 14 := UInt64.toNat_inj.mp (by simpa using hs14)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    rw [hs14]
+    exact
+      headerPhase_zero_step (nextS := 15)
+        ⟨h1.2.1, h1.1.flgLt, h1.1.skipLt, h1.1.reserved (by omega), Or.inr rfl⟩
+        (fun _ => headerEval_afterComment) (fun _ => rfl) hr
+
+/-- Phase `15..16` (`FHCRC`) soundness for `headerStep_sound`. -/
+private theorem headerPhase_hcrc_ok {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (h1 : ValidHeaderState s flg skip ∧ (s.toNat = 15 ∨ s.toNat = 16))
+    (heq : (true, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ValidHeaderState s' flg' skip' ∧
+      ∀ more : List Bool,
+        headerEval s.toNat flg.toNat skip.toNat (bits ++ more) =
+          headerEval s'.toNat flg'.toNat skip'.toNat (bits' ++ more) := by
+  have hfl := h1.1.flgLt
+  have hsl := h1.1.skipLt
+  unfold headerByteSpec at heq
+  rcases h1.2 with hs15 | hs16
+  · have hs : s = 15 := UInt64.toNat_inj.mp (by simpa using hs15)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    refine
+      ⟨⟨by decide, hfl, hsl, fun _ => h1.1.reserved (by omega), fun h => by simp at h, fun h => by
+          simp at h⟩,
+        fun more => ?_⟩
+    rw [hs15]
+    simp only [headerEval, show (16 : UInt64).toNat = 16 from rfl, show (2 : Nat) = 1 + 1 from rfl,
+      readBytes_succ, hr more, Option.bind_some]
+    cases Spec.readBits 8 (bits' ++ more) <;> simp [Spec.readBytes]
+  · have hs : s = 16 := UInt64.toNat_inj.mp (by simpa using hs16)
+    simp [hs] at heq
+    rcases heq with ⟨rfl, rfl, rfl⟩
+    exact
+      ⟨⟨by decide, hfl, hsl, fun _ => h1.1.reserved (by omega), fun h => by simp at h, fun h => by
+          simp at h⟩,
+        fun more => by simp [hs16, headerEval, hr more]⟩
+
+/-- Failure branch (`ok = false`) of `headerStep_sound`. -/
+private theorem headerPhase_bad {s flg skip x s' flg' skip' : UInt64} {bits bits' : List Bool}
+    (heq : (false, s', flg', skip') = headerByteSpec s flg skip x)
+    (hr : ∀ more : List Bool, Spec.readBits 8 (bits ++ more) = some ⟨x.toNat, bits' ++ more⟩) :
+    ∀ more : List Bool, headerEval s.toNat flg.toNat skip.toNat (bits ++ more) = none := by
+  intro more
+  unfold headerByteSpec at heq
+  have hlt4 : s.toNat ≤ 3 := by
+    by_cases hle3 : s.toNat ≤ 3
+    · exact hle3
+    · exfalso
+      have hn0 : s ≠ 0 := fun e => by simp [e] at hle3
+      have hn1 : s ≠ 1 := fun e => by simp [e] at hle3
+      have hn2 : s ≠ 2 := fun e => by simp [e] at hle3
+      have hn3 : s ≠ 3 := fun e => by simp [e] at hle3
+      simp only [hn0, hn1, hn2, hn3, beq_iff_eq, ↓reduceIte] at heq
+      have hf := congrArg Prod.fst heq
+      repeat
+        first
+        | cases hf
+        | split at hf
+  rcases show s.toNat = 0 ∨ s.toNat = 1 ∨ s.toNat = 2 ∨ s.toNat = 3 by omega with hs0 | hs1 | hs2 |
+    hs3
+  · have hs : s = 0 := UInt64.toNat_inj.mp (by simpa using hs0)
+    simp [hs] at heq
+    have hne : x.toNat ≠ 31 := fun e => by
+      have hx31 : x = 31 := UInt64.toNat_inj.mp (by simpa using e)
+      simp [hx31] at heq
+    rw [hs0, headerEval_s0_unfold (hr more)]
+    simp [hne]
+  · have hs : s = 1 := UInt64.toNat_inj.mp (by simpa using hs1)
+    simp [hs] at heq
+    have hne : x.toNat ≠ 139 := fun e => by
+      have hx139 : x = 139 := UInt64.toNat_inj.mp (by simpa using e)
+      simp [hx139] at heq
+    simp [hs1, headerEval, headerFrom1, hr more, hne]
+  · have hs : s = 2 := UInt64.toNat_inj.mp (by simpa using hs2)
+    simp [hs] at heq
+    have hne : x.toNat ≠ 8 := fun e => by
+      have hx8 : x = 8 := UInt64.toNat_inj.mp (by simpa using e)
+      simp [hx8] at heq
+    simp [hs2, headerEval, headerFrom2, hr more, hne]
+  · have hs : s = 3 := UInt64.toNat_inj.mp (by simpa using hs3)
+    simp [hs] at heq
+    have hnz : x.toNat &&& Spec.flagsReserved ≠ 0 := fun e => by
+      have hx0 : x &&& 224 = 0 :=
+        UInt64.toNat_inj.mp (by simpa [UInt64.toNat_and, Spec.flagsReserved] using e)
+      simp [hx0] at heq
+    simp [hs3, headerEval, headerFrom3, hr more, hnz]
+
+theorem headerStep_sound {d : Slice UInt8} {c : Window 0 d.len} {c' : Window c.lo c.hi}
+    {b b' s flg skip x s' flg' skip' ok}
+    (h1 :
+      ValidHeaderState s flg skip ∧
+        s.toNat < 17 ∧ TookAt (BitPos.of d c b) (BitPos.of d c' b') 8 x.toNat ∧ x.toNat < 256)
+    (h2 : HeaderBytePost s flg skip x ok s' flg' skip' ∧ b.Wf ∧ b.ok = true) :
+    (b'.ok = true ∧ ok = true →
+        ValidHeaderState s' flg' skip' ∧
+          ∀ more : List Bool,
+            headerEval s.toNat flg.toNat skip.toNat (BitBuf.stream (Window.rest d c) b ++ more) =
+              headerEval s'.toNat flg'.toNat skip'.toNat
+                (BitBuf.stream (Window.rest d c') b' ++ more)) ∧
+      (b'.ok = true →
+        ok = false →
+        ∀ more : List Bool,
+          headerEval s.toNat flg.toNat skip.toNat (BitBuf.stream (Window.rest d c) b ++ more) =
+            none) ∧
+      (b'.ok = false →
+        (BitBuf.stream (Window.rest d c) b).length < 8 ∧
+          headerEval s.toNat flg.toNat skip.toNat (BitBuf.stream (Window.rest d c) b) = none) := by
+  have hv := h1.1
+  have hlt := h1.2.1
+  have ht := h1.2.2.1
+  have hx := h1.2.2.2
+  have heq := h2.1 hv hx
+  have hrOf :
+    b'.ok = true →
+      ∀ more : List Bool,
+        Spec.readBits 8 (BitBuf.stream (Window.rest d c) b ++ more) =
+          some ⟨x.toNat, BitBuf.stream (Window.rest d c') b' ++ more⟩ :=
+    fun hb' more => readBits_append 8 (ht.readBits_of_ok ⟨h2.2.1, hx, hb'⟩)
+  refine
+    ⟨?_, fun hb' hbad =>
+      headerPhase_bad
+        (by
+          rw [← hbad]
+          exact heq)
+        (hrOf hb'),
+      fun hb'f => ?_⟩
+  · rintro ⟨hb', hok1⟩
+    have heq' : (true, s', flg', skip') = headerByteSpec s flg skip x := by
+      rw [← hok1]
+      exact heq
+    rcases
+      show
+        s.toNat ≤ 3 ∨
+          (4 ≤ s.toNat ∧ s.toNat ≤ 9) ∨
+          (s.toNat = 10 ∨ s.toNat = 11) ∨
+          s.toNat = 12 ∨ (s.toNat = 13 ∨ s.toNat = 14) ∨ (s.toNat = 15 ∨ s.toNat = 16)
+        by omega with
+      hm | hf | hxl | hx12 | hz | hh
+    · exact headerPhase_magic_ok ⟨hv, hx, hm⟩ heq' (hrOf hb')
+    · exact headerPhase_fixed_ok ⟨hv, hf⟩ heq' (hrOf hb')
+    · exact headerPhase_xlen_ok ⟨hv, hx, hxl⟩ heq' (hrOf hb')
+    · exact headerPhase_extra_ok ⟨hv, hx12⟩ heq' (hrOf hb')
+    · exact headerPhase_zero_ok ⟨hv, hx, hz⟩ heq' (hrOf hb')
+    · exact headerPhase_hcrc_ok ⟨hv, hh⟩ heq' (hrOf hb')
+  · have hlt8 : (BitBuf.stream (Window.rest d c) b).length < 8 := by
+      by_cases hge : 8 ≤ (BitBuf.stream (Window.rest d c) b).length
       · exfalso
-        have hn0 : s ≠ 0 := fun e => by simp [e] at hle3
-        have hn1 : s ≠ 1 := fun e => by simp [e] at hle3
-        have hn2 : s ≠ 2 := fun e => by simp [e] at hle3
-        have hn3 : s ≠ 3 := fun e => by simp [e] at hle3
-        simp only [hn0, hn1, hn2, hn3, beq_iff_eq, ↓reduceIte] at heq
-        have hf := congrArg Prod.fst heq
-        simp only [hbad] at hf
-        repeat
-          first
-          | cases hf
-          | split at hf
-    rcases (show s.toNat = 0 ∨ s.toNat = 1 ∨ s.toNat = 2 ∨ s.toNat = 3 by omega) with
-        hs0 | hs1 | hs2 | hs3
-    · have hs : s = 0 := UInt64.toNat_inj.mp (by simpa using hs0)
-      simp [hs] at heq
-      have hne : x.toNat ≠ 31 := by
-        intro e
-        have hx31 : x = 31 := UInt64.toNat_inj.mp (by simpa using e)
-        simp [hx31, hbad] at heq
-      rw [hs0, headerEval_s0_unfold (h1 more h8)]
-      simp [hne]
-    · have hs : s = 1 := UInt64.toNat_inj.mp (by simpa using hs1)
-      simp [hs] at heq
-      have hne : x.toNat ≠ 139 := by
-        intro e
-        have hx139 : x = 139 := UInt64.toNat_inj.mp (by simpa using e)
-        simp [hx139, hbad] at heq
-      simp [hs1, headerEval, headerFrom1, h1 more h8, hne]
-    · have hs : s = 2 := UInt64.toNat_inj.mp (by simpa using hs2)
-      simp [hs] at heq
-      have hne : x.toNat ≠ 8 := by
-        intro e
-        have hx8 : x = 8 := UInt64.toNat_inj.mp (by simpa using e)
-        simp [hx8, hbad] at heq
-      simp [hs2, headerEval, headerFrom2, h1 more h8, hne]
-    · have hs : s = 3 := UInt64.toNat_inj.mp (by simpa using hs3)
-      simp [hs] at heq
-      have hnz : x.toNat &&& Spec.flagsReserved ≠ 0 := by
-        intro e
-        have hx0 : x &&& 224 = 0 := UInt64.toNat_inj.mp (by
-          simpa [UInt64.toNat_and, Spec.flagsReserved] using e)
-        simp [hx0, hbad] at heq
-      simp [hs3, headerEval, headerFrom3, h1 more h8, hnz]
-  · intro hb'f
-    have hlt8 := hshort_bad hb'f
+        have hb't := (tookAt_ok_iff_le ht ⟨h2.2.1, h2.2.2⟩).mpr hge
+        rw [hb'f] at hb't
+        cases hb't
+      · exact Nat.lt_of_not_ge hge
     exact ⟨hlt8, headerEval_short hlt hv.skip12 hlt8⟩
 
 /-! ## Multi-member evaluation and `readMember` loop invariant -/
@@ -1886,45 +2094,79 @@ def unseenBits (src : Arr UInt8 65536) (st : GzSnap) : List Bool :=
   BitBuf.stream (inBufSlice src st.inPos.toNat st.inLen.toNat) st.z.bits
 
 /-- Evaluate a single member's remaining bits from a valid `GzSnap` and `Phase` state. -/
-def evalFromState (st : GzSnap) (p : Phase) (bits : List Bool) :
-    Option (Spec.Taken (List UInt8)) :=
+def evalFromState (st : GzSnap) (p : Phase) (bits : List Bool) : Option (Spec.Taken (List UInt8)) :=
   if st.phase = gPhaseHeader then do
     let hrest ← headerEval st.headState.toNat st.headFlg.toNat st.headSkip.toNat bits
     let dec ← Phase.eval (.header []) hrest
     let tr ← Spec.readBytes 8 (Spec.align dec.rest)
-    if Spec.le32 tr.value = Spec.crc32 dec.out ∧
-        Spec.le32 (tr.value.drop 4) = dec.out.length % 2 ^ 32 then
+    if
+        Spec.le32 tr.value = Spec.crc32 dec.out ∧
+          Spec.le32 (tr.value.drop 4) = dec.out.length % 2 ^ 32 then
       some ⟨dec.out, tr.rest⟩
-    else none
-  else if st.phase = gPhaseData then do
-    let dec ← Phase.eval p bits
-    let tr ← Spec.readBytes 8 (Spec.align dec.rest)
-    if Spec.le32 tr.value = Spec.crc32 dec.out ∧
-        Spec.le32 (tr.value.drop 4) = dec.out.length % 2 ^ 32 then
-      some ⟨dec.out, tr.rest⟩
-    else none
-  else if st.phase = gPhaseTrailer then do
-    let tr ← Spec.readBytes 8 (Spec.align bits)
-    if Spec.le32 tr.value = Spec.crc32 p.hist ∧
-        Spec.le32 (tr.value.drop 4) = p.hist.length % 2 ^ 32 then
-      some ⟨p.hist, tr.rest⟩
-    else none
-  else if st.phase = gPhaseCheck then
-    if st.wantCrc.toNat = Spec.crc32 p.hist ∧
-        st.wantSize.toNat = p.hist.length % 2 ^ 32 then
-      some ⟨p.hist, bits⟩
-    else none
-  else none
+    else
+      none
+  else
+    if st.phase = gPhaseData then do
+      let dec ← Phase.eval p bits
+      let tr ← Spec.readBytes 8 (Spec.align dec.rest)
+      if
+          Spec.le32 tr.value = Spec.crc32 dec.out ∧
+            Spec.le32 (tr.value.drop 4) = dec.out.length % 2 ^ 32 then
+        some ⟨dec.out, tr.rest⟩
+      else
+        none
+    else
+      if st.phase = gPhaseTrailer then do
+        let tr ← Spec.readBytes 8 (Spec.align bits)
+        if
+            Spec.le32 tr.value = Spec.crc32 p.hist ∧
+              Spec.le32 (tr.value.drop 4) = p.hist.length % 2 ^ 32 then
+          some ⟨p.hist, tr.rest⟩
+        else
+          none
+      else
+        if st.phase = gPhaseCheck then
+          if st.wantCrc.toNat = Spec.crc32 p.hist ∧ st.wantSize.toNat = p.hist.length % 2 ^ 32 then
+            some ⟨p.hist, bits⟩
+          else none
+        else none
 
-theorem evalFromState_init {st : GzSnap} {bits : List Bool}
-    (hp : st.phase = gPhaseHeader) (h0 : st.headState = 0) :
-    evalFromState st (.header []) bits = Spec.member bits := by
-  simp only [evalFromState, hp, ↓reduceIte, h0, UInt64.toNat_zero, headerEval,
-    Option.bind_eq_bind, Spec.member, Phase.eval, Spec.inflate]
+theorem evalFromState_init {st : GzSnap} {bits : List Bool} (hp : st.phase = gPhaseHeader)
+    (h0 : st.headState = 0) : evalFromState st (.header []) bits = Spec.member bits := by
+  simp only [evalFromState, hp, ↓reduceIte, h0, UInt64.toNat_zero, headerEval, Option.bind_eq_bind,
+    Spec.member, Phase.eval, Spec.inflate]
   cases Spec.header bits <;> simp
 
-theorem evalFromState_append {st : GzSnap} {p : Phase} {bits more : List Bool}
-    {m : Spec.Taken (List UInt8)} (hm : more.length % 8 = 0) (_hne : st.phase ≠ gPhaseError)
+/-- Append lemma for the trailer check tail shared by phases `0`, `1`, and `2`. -/
+private theorem evalFromState_trailer_append {out : List UInt8} {bits more : List Bool}
+    {m : Spec.Taken (List UInt8)} (hm : more.length % 8 = 0)
+    (he :
+      (Spec.readBytes 8 (Spec.align bits) >>= fun tr =>
+          if
+              Spec.le32 tr.value = Spec.crc32 out ∧
+                Spec.le32 (tr.value.drop 4) = out.length % 2 ^ 32 then
+            some (Spec.Taken.mk out tr.rest)
+          else none) =
+        some m) :
+    (Spec.readBytes 8 (Spec.align (bits ++ more)) >>= fun tr =>
+        if
+            Spec.le32 tr.value = Spec.crc32 out ∧
+              Spec.le32 (tr.value.drop 4) = out.length % 2 ^ 32 then
+          some (Spec.Taken.mk out tr.rest)
+        else none) =
+      some ⟨m.value, m.rest ++ more⟩ := by
+  simp only [Option.bind_eq_bind] at he ⊢
+  cases ht : Spec.readBytes 8 (Spec.align bits) with
+  | none => simp [ht] at he
+  | some tr =>
+    simp only [ht, Option.bind_some] at he
+    rw [align_append hm, readBytes_append 8 ht, Option.bind_some]
+    split at he <;> rename_i hchk
+    · cases he
+      simp [hchk]
+    · cases he
+
+theorem evalFromState_append {st p bits more m} (hm : more.length % 8 = 0)
     (he : evalFromState st p bits = some m) :
     evalFromState st p (bits ++ more) = some ⟨m.value, m.rest ++ more⟩ := by
   have hd0 : gPhaseData ≠ gPhaseHeader := by decide
@@ -1946,15 +2188,7 @@ theorem evalFromState_append {st : GzSnap} {p : Phase} {bits more : List Bool}
       | some dec =>
         simp only [hd, Option.bind_some] at he
         rw [Phase.eval_append hm hd, Option.bind_some]
-        cases ht : Spec.readBytes 8 (Spec.align dec.rest) with
-        | none => simp [ht] at he
-        | some tr =>
-          simp only [ht, Option.bind_some] at he
-          rw [align_append hm, readBytes_append 8 ht, Option.bind_some]
-          split at he <;> rename_i hchk
-          · cases he
-            simp [hchk]
-          · cases he
+        exact evalFromState_trailer_append hm he
   · split at he <;> rename_i h1
     · simp only [h1, hd0, ↓reduceIte, Option.bind_eq_bind] at he ⊢
       cases hd : Phase.eval p bits with
@@ -1962,26 +2196,10 @@ theorem evalFromState_append {st : GzSnap} {p : Phase} {bits more : List Bool}
       | some dec =>
         simp only [hd, Option.bind_some] at he
         rw [Phase.eval_append hm hd, Option.bind_some]
-        cases ht : Spec.readBytes 8 (Spec.align dec.rest) with
-        | none => simp [ht] at he
-        | some tr =>
-          simp only [ht, Option.bind_some] at he
-          rw [align_append hm, readBytes_append 8 ht, Option.bind_some]
-          split at he <;> rename_i hchk
-          · cases he
-            simp [hchk]
-          · cases he
+        exact evalFromState_trailer_append hm he
     · split at he <;> rename_i h2
-      · simp only [h2, ht0, ht1, ↓reduceIte, Option.bind_eq_bind] at he ⊢
-        cases ht : Spec.readBytes 8 (Spec.align bits) with
-        | none => simp [ht] at he
-        | some tr =>
-          simp only [ht, Option.bind_some] at he
-          rw [align_append hm, readBytes_append 8 ht, Option.bind_some]
-          split at he <;> rename_i hchk
-          · cases he
-            simp [hchk]
-          · cases he
+      · simp only [h2, ht0, ht1, ↓reduceIte] at he ⊢
+        exact evalFromState_trailer_append hm he
       · split at he <;> rename_i h3
         · simp only [h3, hc0, hc1, hc2, ↓reduceIte] at he ⊢
           split at he <;> rename_i hchk
@@ -1993,8 +2211,7 @@ theorem evalFromState_append {st : GzSnap} {p : Phase} {bits more : List Bool}
 /-- Continuation of `Spec.gunzip` after completed output `prefixOut`, from snapshot `st`. -/
 def tailGunzip (prefixOut : List UInt8) (st : GzSnap) (p : Phase) (bits : List Bool) :
     Option (List UInt8) :=
-  if st.phase = gPhaseHeader ∧ st.headState.toNat = 0 ∧ bits = [] then
-    some prefixOut
+  if st.phase = gPhaseHeader ∧ st.headState.toNat = 0 ∧ bits = [] then some prefixOut
   else do
     let m ← evalFromState st p bits
     Spec.members (m.rest.length + 1) m.rest (prefixOut ++ m.value)
@@ -2010,11 +2227,9 @@ theorem tailGunzip_init (prefixOut : List UInt8) {st : GzSnap} (bits : List Bool
     exact (members_unfold_ne hb).symm
 
 theorem tailGunzip_of_eval_none {prefixOut : List UInt8} {st : GzSnap} {p : Phase}
-    {bits : List Bool}
-    (hne : bits ≠ [] ∨ st.phase ≠ gPhaseHeader ∨ st.headState.toNat ≠ 0)
-    (hnone : evalFromState st p bits = none) :
-    tailGunzip prefixOut st p bits = none := by
-  have hcond : ¬ (st.phase = gPhaseHeader ∧ st.headState.toNat = 0 ∧ bits = []) := by
+    {bits : List Bool} (hne : bits ≠ [] ∨ st.phase ≠ gPhaseHeader ∨ st.headState.toNat ≠ 0)
+    (hnone : evalFromState st p bits = none) : tailGunzip prefixOut st p bits = none := by
+  have hcond : ¬(st.phase = gPhaseHeader ∧ st.headState.toNat = 0 ∧ bits = []) := by
     rintro ⟨hp, hs, rfl⟩
     rcases hne with h | h | h
     · exact h rfl
@@ -2022,19 +2237,18 @@ theorem tailGunzip_of_eval_none {prefixOut : List UInt8} {st : GzSnap} {p : Phas
     · exact h hs
   simp [tailGunzip, hcond, hnone]
 
-theorem tailGunzip_of_eval_eq {prefixOut : List UInt8} {st1 st2 : GzSnap} {p1 p2 : Phase}
-    {b1 b2 : List Bool}
+theorem tailGunzip_of_eval_eq {prefixOut st1 st2 p1 p2 b1 b2}
     (h1 : b1 ≠ [] ∨ st1.phase ≠ gPhaseHeader ∨ st1.headState.toNat ≠ 0)
     (h2 : b2 ≠ [] ∨ st2.phase ≠ gPhaseHeader ∨ st2.headState.toNat ≠ 0)
     (heq : evalFromState st1 p1 b1 = evalFromState st2 p2 b2) :
     tailGunzip prefixOut st1 p1 b1 = tailGunzip prefixOut st2 p2 b2 := by
-  have hc1 : ¬ (st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧ b1 = []) := by
+  have hc1 : ¬(st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧ b1 = []) := by
     rintro ⟨a, b, rfl⟩
     rcases h1 with h | h | h
     · exact h rfl
     · exact h a
     · exact h b
-  have hc2 : ¬ (st2.phase = gPhaseHeader ∧ st2.headState.toNat = 0 ∧ b2 = []) := by
+  have hc2 : ¬(st2.phase = gPhaseHeader ∧ st2.headState.toNat = 0 ∧ b2 = []) := by
     rintro ⟨a, b, rfl⟩
     rcases h2 with h | h | h
     · exact h rfl
@@ -2043,8 +2257,7 @@ theorem tailGunzip_of_eval_eq {prefixOut : List UInt8} {st1 st2 : GzSnap} {p1 p2
   simp only [tailGunzip, hc1, hc2, ↓reduceIte, heq]
 
 theorem tailGunzip_finish_empty {prefixOut : List UInt8} {st : GzSnap} {p : Phase}
-    (hp : st.phase = gPhaseCheck)
-    (hcrc : st.wantCrc.toNat = Spec.crc32 p.hist)
+    (hp : st.phase = gPhaseCheck) (hcrc : st.wantCrc.toNat = Spec.crc32 p.hist)
     (hsz : st.wantSize.toNat = p.hist.length % 2 ^ 32) :
     tailGunzip prefixOut st p [] = some (prefixOut ++ p.hist) := by
   have h0 : gPhaseCheck ≠ gPhaseHeader := by decide
@@ -2052,54 +2265,92 @@ theorem tailGunzip_finish_empty {prefixOut : List UInt8} {st : GzSnap} {p : Phas
   have h2 : gPhaseCheck ≠ gPhaseTrailer := by decide
   simp [tailGunzip, evalFromState, hp, h0, h1, h2, hcrc, hsz, Spec.members]
 
-theorem tailGunzip_finish_next {prefixOut : List UInt8} {st stNext : GzSnap} {p : Phase}
-    {bits : List Bool} (hp : st.phase = gPhaseCheck)
-    (hcrc : st.wantCrc.toNat = Spec.crc32 p.hist)
-    (hsz : st.wantSize.toNat = p.hist.length % 2 ^ 32)
-    (hn : stNext.phase = gPhaseHeader) (h0 : stNext.headState = 0) (_hb : bits ≠ []) :
-    tailGunzip prefixOut st p bits =
-      tailGunzip (prefixOut ++ p.hist) stNext (.header []) bits := by
+theorem tailGunzip_finish_next {prefixOut st stNext p bits}
+    (h1 :
+      st.phase = gPhaseCheck ∧
+        st.wantCrc.toNat = Spec.crc32 p.hist ∧ st.wantSize.toNat = p.hist.length % 2 ^ 32)
+    (h2 : stNext.phase = gPhaseHeader ∧ stNext.headState = 0) :
+    tailGunzip prefixOut st p bits = tailGunzip (prefixOut ++ p.hist) stNext (.header []) bits := by
   have hc0 : gPhaseCheck ≠ gPhaseHeader := by decide
   have hc1 : gPhaseCheck ≠ gPhaseData := by decide
   have hc2 : gPhaseCheck ≠ gPhaseTrailer := by decide
-  rw [tailGunzip_init (prefixOut ++ p.hist) bits hn h0]
-  simp [tailGunzip, evalFromState, hp, hc0, hc1, hc2, hcrc, hsz]
+  rw [tailGunzip_init (prefixOut ++ p.hist) bits h2.1 h2.2]
+  simp [tailGunzip, evalFromState, h1.1, hc0, hc1, hc2, h1.2.1, h1.2.2]
+
+/-- Header-phase payload of `MemberStateInv`. This is proof-only evidence. -/
+structure MemberHeaderInv (st : GzSnap) (win : Arr UInt8 98304) (p : Phase) : Prop where
+  /-- header state invariant -/
+  vh : ValidHeaderState st.headState st.headFlg st.headSkip
+  /-- header is not yet complete -/
+  hs17 : st.headState.toNat < 17
+  /-- DEFLATE block is freshly initialized -/
+  blk : st.z.block = ⟨modeHeader, false, 0⟩
+  /-- DEFLATE tables are valid -/
+  codes : CodesInv st.z.codes
+  /-- no output bytes written yet -/
+  out0 : st.outPos.toNat = 0
+  /-- abstract phase is `.header []` -/
+  phase : p = .header []
+  /-- window matches empty history -/
+  wm : WindowMatches [] 0 win
+  /-- bit buffer is well-formed -/
+  wf : st.z.bits.Wf
+  /-- bit buffer is valid -/
+  ok : st.z.bits.ok = true
+
+/-- Data-phase payload of `MemberStateInv`. This is proof-only evidence. -/
+structure MemberDataInv (st : GzSnap) (win : Arr UInt8 98304) (p : Phase) : Prop where
+  /-- block mode is not `modeEnd` -/
+  neEnd : st.z.block.mode ≠ modeEnd
+  /-- block mode is not `modeError` -/
+  neErr : st.z.block.mode ≠ modeError
+  /-- abstract phase is not `.error` -/
+  pNeErr : p ≠ .error
+  /-- abstract phase is not `.done` -/
+  pNeDone : ∀ h, p ≠ .done h
+  /-- DEFLATE state invariant holds -/
+  state : StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat p
+
+/-- Trailer-check-phase payload of `MemberStateInv`. This is proof-only evidence. -/
+structure MemberCheckInv (st : GzSnap) (win : Arr UInt8 98304) (p : Phase) : Prop where
+  /-- abstract phase is `.done` with matching `StateInv` -/
+  doneState :
+    ∃ hist,
+      p = .done hist ∧ StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat (.done hist)
+  /-- bit buffer is byte-aligned -/
+  mod8 : st.z.bits.count.toNat % 8 = 0
+  /-- expected CRC fits in 32 bits -/
+  crcLt : st.wantCrc.toNat < 2 ^ 32
+  /-- expected size fits in 32 bits -/
+  sizeLt : st.wantSize.toNat < 2 ^ 32
 
 /-- State invariant connecting snapshot `st` and window `win` to abstract `Phase` `p`. -/
 def MemberStateInv (st : GzSnap) (win : Arr UInt8 98304) (p : Phase) : Prop :=
   st.phase.toNat ≤ 4 ∧
-  if st.phase = gPhaseHeader then
-    ValidHeaderState st.headState st.headFlg st.headSkip ∧ st.headState.toNat < 17 ∧
-      st.z.block = ⟨modeHeader, false, 0⟩ ∧ CodesInv st.z.codes ∧
-      st.outPos.toNat = 0 ∧ p = .header [] ∧ WindowMatches [] 0 win ∧
-      st.z.bits.Wf ∧ st.z.bits.ok = true
-  else if st.phase = gPhaseData then
-    st.z.block.mode ≠ modeEnd ∧ st.z.block.mode ≠ modeError ∧ p ≠ .error ∧
-      (∀ h, p ≠ .done h) ∧ StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat p
-  else if st.phase = gPhaseTrailer then
-    ∃ hist, p = .done hist ∧
-      StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat (.done hist)
-  else if st.phase = gPhaseCheck then
-    ∃ hist, p = .done hist ∧
-      StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat (.done hist) ∧
-      st.z.bits.count.toNat % 8 = 0 ∧ st.wantCrc.toNat < 2 ^ 32 ∧ st.wantSize.toNat < 2 ^ 32
-  else
-    st.phase = gPhaseError ∧ st.z.bits.Wf ∧ CodesInv st.z.codes
+    if st.phase = gPhaseHeader then MemberHeaderInv st win p
+    else
+      if st.phase = gPhaseData then MemberDataInv st win p
+      else
+        if st.phase = gPhaseTrailer then
+          ∃ hist,
+            p = .done hist ∧
+              StateInv st.z.bits st.z.block st.z.codes win st.outPos.toNat (.done hist)
+        else
+          if st.phase = gPhaseCheck then MemberCheckInv st win p
+          else st.phase = gPhaseError ∧ st.z.bits.Wf ∧ CodesInv st.z.codes
 
 theorem memberStateInv_wf {st : GzSnap} {win : Arr UInt8 98304} {p : Phase}
     (h : MemberStateInv st win p) : st.z.bits.Wf := by
   rcases h with ⟨_, h⟩
   split at h
-  · obtain ⟨_, _, _, _, _, _, _, hwf, _⟩ := h
-    exact hwf
+  · exact h.wf
   · split at h
-    · obtain ⟨_, _, _, _, hsi⟩ := h
-      exact hsi.wf
+    · exact h.state.wf
     · split at h
       · obtain ⟨_, _, hs⟩ := h
         exact hs.wf
       · split at h
-        · obtain ⟨_, _, hs, _⟩ := h
+        · obtain ⟨_, _, hs⟩ := h.doneState
           exact hs.wf
         · exact h.2.1
 
@@ -2107,17 +2358,16 @@ theorem memberStateInv_bits_ok {st : GzSnap} {win : Arr UInt8 98304} {p : Phase}
     (h : MemberStateInv st win p) (hle : st.phase.toNat ≤ 3) : st.z.bits.ok = true := by
   rcases h with ⟨_, h⟩
   split at h
-  · obtain ⟨_, _, _, _, _, _, _, _, hok⟩ := h
-    exact hok
+  · exact h.ok
   · split at h
-    · obtain ⟨_, _, _, _, hsi⟩ := h
-      cases hsi <;> simp_all
+    · have hne := h.pNeErr
+      cases h.state <;> simp_all
     · split at h
       · obtain ⟨_, _, hs⟩ := h
         cases hs
         assumption
       · split at h
-        · obtain ⟨_, _, hs, _⟩ := h
+        · obtain ⟨_, _, hs⟩ := h.doneState
           cases hs
           assumption
         · exfalso
@@ -2125,54 +2375,55 @@ theorem memberStateInv_bits_ok {st : GzSnap} {win : Arr UInt8 98304} {p : Phase}
           rw [h4] at hle
           simp [gPhaseError] at hle
 
+/-- Extract `WindowMatches` from a non-error `StateInv`. -/
+private theorem stateInv_windowMatches {b blk k win out p} (hs : StateInv b blk k win out p)
+    (hne : p ≠ .error) : WindowMatches p.hist out win := by
+  cases hs with
+  | header hw _ hk _ _ hwm => simpa [Phase.hist] using hwm
+  | stored hw _ hk _ hm _ _ hwm => simpa [Phase.hist] using hwm
+  | codes hw _ hk _ hm _ _ hwm => simpa [Phase.hist] using hwm
+  | done hw _ hk _ _ hwm => simpa [Phase.hist] using hwm
+  | error => exact absurd rfl hne
+
 theorem memberStateInv_window {st : GzSnap} {win : Arr UInt8 98304} {p : Phase}
     (h : MemberStateInv st win p) (hne : st.phase ≠ gPhaseError) :
     WindowMatches p.hist st.outPos.toNat win := by
   rcases h with ⟨_, h⟩
   split at h
-  · obtain ⟨_, _, _, _, hout, hp, hw, _⟩ := h
-    rw [hp, hout]
-    exact hw
+  · rw [h.phase, h.out0]
+    exact h.wm
   · split at h
-    · obtain ⟨_, _, hpne, _, hsi⟩ := h
-      cases hsi with
-      | header _ _ _ _ _ hw => simpa [Phase.hist] using hw
-      | stored _ _ _ _ _ _ _ hw => simpa [Phase.hist] using hw
-      | codes _ _ _ _ _ _ _ hw => simpa [Phase.hist] using hw
-      | done _ _ _ _ _ hw => simpa [Phase.hist] using hw
-      | error => exact absurd rfl hpne
+    · exact stateInv_windowMatches h.state h.pNeErr
     · split at h
       · obtain ⟨_, hp, hs⟩ := h
-        cases hs with
-        | done _ _ _ _ _ hw => simpa [hp, Phase.hist] using hw
+        rw [hp]
+        exact stateInv_windowMatches hs (by simp)
       · split at h
-        · obtain ⟨_, hp, hs, _⟩ := h
-          cases hs with
-          | done _ _ _ _ _ hw => simpa [hp, Phase.hist] using hw
+        · obtain ⟨_, hp, hs⟩ := h.doneState
+          rw [hp]
+          exact stateInv_windowMatches hs (by simp)
         · exact absurd h.1 hne
 
-private theorem memberStateInv_ne_error_of_phase {st : GzSnap} {win : Arr UInt8 98304}
-    {p : Phase} (h : MemberStateInv st win p) (hne : st.phase ≠ gPhaseError) : p ≠ .error := by
+private theorem memberStateInv_ne_error_of_phase {st : GzSnap} {win : Arr UInt8 98304} {p : Phase}
+    (h : MemberStateInv st win p) (hne : st.phase ≠ gPhaseError) : p ≠ .error := by
   intro rfl
   rcases h with ⟨_, hm⟩
   split at hm
-  · obtain ⟨_, _, _, _, _, hc, _⟩ := hm
-    cases hc
+  · exact absurd hm.phase (by simp)
   · split at hm
-    · exact absurd rfl hm.2.2.1
+    · exact absurd rfl hm.pNeErr
     · split at hm
       · obtain ⟨_, hc, _⟩ := hm
         cases hc
       · split at hm
-        · obtain ⟨_, hc, _⟩ := hm
+        · obtain ⟨_, hc, _⟩ := hm.doneState
           cases hc
         · exact hne hm.1
 
 /-- Termination measure for `readMember` loop iterations in phases `0..2`. -/
 def readMemberMeasure (phase : UInt64) (p : Phase) (bits : List Bool) : Nat :=
   if phase = gPhaseHeader then 2 * bits.length + 4
-  else if phase = gPhaseData then Phase.measure p bits + 1
-  else 2 * bits.length
+  else if phase = gPhaseData then Phase.measure p bits + 1 else 2 * bits.length
 
 theorem readMemberMeasure_le {phase : UInt64} {p : Phase} {bits : List Bool} :
     readMemberMeasure phase p bits ≤ 2 * bits.length + 4 := by
@@ -2187,87 +2438,166 @@ theorem readMemberMeasure_le {phase : UInt64} {p : Phase} {bits : List Bool} :
 def ReadMemberStopped (eof : Bool) (cLen : Nat) (phase : UInt64) (out limit : Nat) : Prop :=
   2 < phase.toNat ∨ (!eof = true ∧ cLen < 1024) ∨ limit - out < 258
 
-/-- Loop invariant of `Gzip.readMember`. -/
-def ReadMemberLoopInv (d : Slice UInt8) (src : Arr UInt8 65536) (st0 : GzSnap)
-    (p0 : Phase) (pref suff : List Nat) (out : Nat) (c : Window 0 d.len)
-    (st : GzSnap) (win : Arr UInt8 98304) : Prop :=
-  d.toList = src.toList ∧ st0.inLen.toNat ≤ 65536 ∧
-  st0.inPos.toNat ≤ st0.inLen.toNat ∧ st0.z.bits.Wf ∧
-  c.hi = st0.inLen.toNat ∧ st0.inPos.toNat ≤ c.lo ∧ c.lo ≤ c.hi ∧
-  st.inPos = st0.inPos ∧ st.inLen = st0.inLen ∧ st.eof = st0.eof ∧ st.limit = st0.limit ∧
-  st0.outPos.toNat ≤ out ∧ out ≤ st0.limit.toNat ∧ st.outPos.toNat = out ∧
-  st.phase.toNat ≤ 4 ∧
-  ∃ p : Phase,
-    MemberStateInv st win p ∧
-    (st.phase ≠ gPhaseError → Phase.StepOut p0 p st0.outPos.toNat out) ∧
-    ((!st0.eof = true ∧ st.phase = gPhaseError) →
-      ∀ tail : List UInt8,
-        evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) = none) ∧
-    (st.phase ≠ gPhaseError →
+/-- Structural frame of `ReadMemberLoopInv` (buffer bounds and preserved fields).
+This is proof-only evidence. -/
+structure ReadMemberLoopFrame (d : Slice UInt8) (src : Arr UInt8 65536) (st0 : GzSnap) (out : Nat)
+    (c : Window 0 d.len) (st : GzSnap) : Prop where
+  /-- slice carries the same bytes as `src` -/
+  hd : d.toList = src.toList
+  /-- initial `inLen ≤ 65536` -/
+  h65 : st0.inLen.toNat ≤ 65536
+  /-- initial `inPos ≤ inLen` -/
+  hin0 : st0.inPos.toNat ≤ st0.inLen.toNat
+  /-- initial bit buffer is well-formed -/
+  hbwf0 : st0.z.bits.Wf
+  /-- window upper bound equals `st0.inLen` -/
+  hchi : c.hi = st0.inLen.toNat
+  /-- cursor only moves forward from `st0.inPos` -/
+  hclo : st0.inPos.toNat ≤ c.lo
+  /-- cursor stays within bounds -/
+  hlohi : c.lo ≤ c.hi
+  /-- snapshot `inPos` unchanged during loop -/
+  inPos : st.inPos = st0.inPos
+  /-- snapshot `inLen` unchanged during loop -/
+  inLen : st.inLen = st0.inLen
+  /-- snapshot `eof` unchanged during loop -/
+  eof : st.eof = st0.eof
+  /-- snapshot `limit` unchanged during loop -/
+  limit : st.limit = st0.limit
+  /-- output position only moves forward -/
+  out0 : st0.outPos.toNat ≤ out
+  /-- output position stays within `limit` -/
+  outLim : out ≤ st0.limit.toNat
+  /-- snapshot `outPos` matches `out` -/
+  outEq : st.outPos.toNat = out
+  /-- phase tag stays in `0..4` -/
+  phaseLe : st.phase.toNat ≤ 4
+
+/-- Phase-specific semantic payload of `ReadMemberLoopInv` at abstract phase `p`.
+This is proof-only evidence. -/
+structure ReadMemberLoopAt (d : Slice UInt8) (src : Arr UInt8 65536) (st0 : GzSnap) (p0 : Phase)
+    (pref suff : List Nat) (out : Nat) (c : Window 0 d.len) (st : GzSnap) (win : Arr UInt8 98304)
+    (p : Phase) : Prop where
+  /-- state invariant at `p` -/
+  minv : MemberStateInv st win p
+  /-- output bytes agree with `p0 → p` when non-error -/
+  step : st.phase ≠ gPhaseError → Phase.StepOut p0 p st0.outPos.toNat out
+  /-- before EOF, an error rules out every extension -/
+  errN :
+    (!st0.eof = true ∧ st.phase = gPhaseError) →
+      ∀ tail : List UInt8, evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) = none
+  /-- non-error state preserves `evalFromState` on every extension -/
+  cont :
+    st.phase ≠ gPhaseError →
       ∀ tail : List UInt8,
         evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
-          evalFromState st p (BitBuf.stream (Window.rest d c) st.z.bits ++ Spec.bitsOf tail)) ∧
-    (st.phase = gPhaseError →
-      evalFromState st0 p0 (unseenBits src st0) = none) ∧
-    (st.phase = gPhaseHeader → st.headState.toNat = 0 →
-      c.lo = st0.inPos.toNat ∧ st.z.bits = st0.z.bits ∧
-      st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0) ∧
-    (st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0 ∧ unseenBits src st0 = [] →
+          evalFromState st p (BitBuf.stream (Window.rest d c) st.z.bits ++ Spec.bitsOf tail)
+  /-- error state means current buffer fails `evalFromState` -/
+  errE : st.phase = gPhaseError → evalFromState st0 p0 (unseenBits src st0) = none
+  /-- staying at header byte 0 means no input was consumed -/
+  stay0 :
+    st.phase = gPhaseHeader →
+      st.headState.toNat = 0 →
+      c.lo = st0.inPos.toNat ∧
+        st.z.bits = st0.z.bits ∧ st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0
+  /-- empty initial header stream remains empty if non-error -/
+  znil :
+    st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0 ∧ unseenBits src st0 = [] →
       st.phase ≠ gPhaseError →
-      st.phase = gPhaseHeader ∧ st.headState.toNat = 0 ∧
-      BitBuf.stream (Window.rest d c) st.z.bits = []) ∧
-    (ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat ∨
+      st.phase = gPhaseHeader ∧
+        st.headState.toNat = 0 ∧ BitBuf.stream (Window.rest d c) st.z.bits = []
+  /-- either the loop has stopped or the termination measure strictly tracks `pref.length` -/
+  stop :
+    ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat ∨
       (suff ≠ [] ∧
         readMemberMeasure st.phase p (BitBuf.stream (Window.rest d c) st.z.bits) + pref.length ≤
-          readMemberMeasure st0.phase p0 (unseenBits src st0)))
+          readMemberMeasure st0.phase p0 (unseenBits src st0))
 
-/-- Relational postcondition body of `Gzip.readMember` for concrete `p0` and `p1`. -/
-def ReadMemberPostOf (st0 st1 : GzSnap) (src : Arr UInt8 65536) (win1 : Arr UInt8 98304)
-    (p0 p1 : Phase) : Prop :=
-  st1.eof = st0.eof ∧ st1.inLen = st0.inLen ∧ st1.limit = st0.limit ∧
-  st1.inPos.toNat ≤ st1.inLen.toNat ∧
-  st0.inPos.toNat ≤ st1.inPos.toNat ∧
-  st0.outPos.toNat ≤ st1.outPos.toNat ∧
-  st1.outPos.toNat ≤ st1.limit.toNat ∧
-  MemberStateInv st1 win1 p1 ∧
-  (st1.phase ≠ gPhaseError → Phase.StepOut p0 p1 st0.outPos.toNat st1.outPos.toNat) ∧
-  ReadMemberStopped st0.eof (inBufSlice src st1.inPos.toNat st1.inLen.toNat).length
-    st1.phase st1.outPos.toNat st1.limit.toNat ∧
-  ((!st0.eof = true ∧ st1.phase = gPhaseError) →
-    ∀ tail : List UInt8,
-      evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) = none) ∧
-  (st1.phase ≠ gPhaseError →
-    ∀ tail : List UInt8,
-      evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
-        evalFromState st1 p1 (unseenBits src st1 ++ Spec.bitsOf tail)) ∧
-  (st1.phase = gPhaseError → evalFromState st0 p0 (unseenBits src st0) = none) ∧
-  (st1.phase = gPhaseHeader → st1.headState.toNat = 0 →
-    st1.inPos = st0.inPos ∧ st1.z.bits = st0.z.bits ∧
-    st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0) ∧
-  (st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0 ∧ unseenBits src st0 = [] →
+/-- Loop invariant of `Gzip.readMember`. This is proof-only evidence. -/
+structure ReadMemberLoopInv (d : Slice UInt8) (src : Arr UInt8 65536) (st0 : GzSnap) (p0 : Phase)
+    (pref suff : List Nat) (out : Nat) (c : Window 0 d.len) (st : GzSnap) (win : Arr UInt8 98304) :
+    Prop where
+  /-- buffer and snapshot frame invariants -/
+  frame : ReadMemberLoopFrame d src st0 out c st
+  /-- abstract phase witness and semantic agreement -/
+  atPhase : ∃ p : Phase, ReadMemberLoopAt d src st0 p0 pref suff out c st win p
+
+/-- Relational postcondition body of `Gzip.readMember` for concrete `p0` and `p1`.
+This is proof-only evidence. -/
+structure ReadMemberPostOf (st0 st1 : GzSnap) (src : Arr UInt8 65536) (win1 : Arr UInt8 98304)
+    (p0 p1 : Phase) : Prop where
+  /-- `eof` preserved -/
+  eof : st1.eof = st0.eof
+  /-- `inLen` preserved -/
+  inLen : st1.inLen = st0.inLen
+  /-- `limit` preserved -/
+  limit : st1.limit = st0.limit
+  /-- final `inPos ≤ inLen` -/
+  inPosLe : st1.inPos.toNat ≤ st1.inLen.toNat
+  /-- `inPos` only advances -/
+  inPosGe : st0.inPos.toNat ≤ st1.inPos.toNat
+  /-- `outPos` only advances -/
+  outPosGe : st0.outPos.toNat ≤ st1.outPos.toNat
+  /-- `outPos` stays within `limit` -/
+  outPosLe : st1.outPos.toNat ≤ st1.limit.toNat
+  /-- state invariant at `p1` -/
+  minv : MemberStateInv st1 win1 p1
+  /-- output bytes agree with `p0 → p1` when non-error -/
+  step : st1.phase ≠ gPhaseError → Phase.StepOut p0 p1 st0.outPos.toNat st1.outPos.toNat
+  /-- loop stop condition holds -/
+  stopped :
+    ReadMemberStopped st0.eof (inBufSlice src st1.inPos.toNat st1.inLen.toNat).length st1.phase
+      st1.outPos.toNat st1.limit.toNat
+  /-- before EOF, error rules out every extension -/
+  errN :
+    (!st0.eof = true ∧ st1.phase = gPhaseError) →
+      ∀ tail : List UInt8, evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) = none
+  /-- non-error state preserves `evalFromState` on every extension -/
+  cont :
     st1.phase ≠ gPhaseError →
-    st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧ unseenBits src st1 = [])
+      ∀ tail : List UInt8,
+        evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
+          evalFromState st1 p1 (unseenBits src st1 ++ Spec.bitsOf tail)
+  /-- error state means current buffer fails `evalFromState` -/
+  errE : st1.phase = gPhaseError → evalFromState st0 p0 (unseenBits src st0) = none
+  /-- staying at header byte 0 means no input was consumed -/
+  stay0 :
+    st1.phase = gPhaseHeader →
+      st1.headState.toNat = 0 →
+      st1.inPos = st0.inPos ∧
+        st1.z.bits = st0.z.bits ∧ st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0
+  /-- empty initial header stream remains empty if non-error -/
+  znil :
+    st0.phase = gPhaseHeader ∧ st0.headState.toNat = 0 ∧ unseenBits src st0 = [] →
+      st1.phase ≠ gPhaseError →
+      st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧ unseenBits src st1 = []
 
 /-- Postcondition of `Gzip.readMember`. -/
-def ReadMemberPost (st0 : GzSnap) (src : Arr UInt8 65536) (win0 : Arr UInt8 98304)
-    (st1 : GzSnap) (win1 : Arr UInt8 98304) : Prop :=
-  st0.inLen.toNat ≤ 65536 → st0.inPos.toNat ≤ st0.inLen.toNat →
-  st0.limit.toNat ≤ 98304 → st0.outPos.toNat ≤ st0.limit.toNat →
-  st0.phase.toNat ≤ 2 →
-  ∀ p0 : Phase, MemberStateInv st0 win0 p0 →
-    ∃ p1 : Phase, ReadMemberPostOf st0 st1 src win1 p0 p1
+def ReadMemberPost (st0 : GzSnap) (src : Arr UInt8 65536) (win0 : Arr UInt8 98304) (st1 : GzSnap)
+    (win1 : Arr UInt8 98304) : Prop :=
+  st0.inLen.toNat ≤ 65536 →
+    st0.inPos.toNat ≤ st0.inLen.toNat →
+    st0.limit.toNat ≤ 98304 →
+    st0.outPos.toNat ≤ st0.limit.toNat →
+    st0.phase.toNat ≤ 2 →
+    ∀ p0 : Phase, MemberStateInv st0 win0 p0 → ∃ p1 : Phase, ReadMemberPostOf st0 st1 src win1 p0 p1
 
 private theorem phase_stepOut_trans {p0 p1 p2 : Phase} {o0 o1 o2 : Nat}
-    (h1 : Phase.StepOut p0 p1 o0 o1) (h2 : Phase.StepOut p1 p2 o1 o2)
-    (hne1 : p1 ≠ .error) (hne2 : p2 ≠ .error) :
-    Phase.StepOut p0 p2 o0 o2 := by
+    (h1 : Phase.StepOut p0 p1 o0 o1) (h2 : Phase.StepOut p1 p2 o1 o2) (hne1 : p1 ≠ .error)
+    (hne2 : p2 ≠ .error) : Phase.StepOut p0 p2 o0 o2 := by
   cases p1 with
   | error => exact absurd rfl hne1
-  | header _ | stored _ _ _ | codes _ _ _ _ | done _ =>
+  | header _
+  | stored _ _ _
+  | codes a b c d
+  | done _ =>
     rcases h1 with ⟨a1, ha1, ho1⟩
     cases p2 with
     | error => exact absurd rfl hne2
-    | header _ | stored _ _ _ | codes _ _ _ _ | done _ =>
+    | header _
+    | stored _ _ _
+    | codes a b c d
+    | done _ =>
       rcases h2 with ⟨a2, ha2, ho2⟩
       refine ⟨a1 ++ a2, by simp [ha2, ha1], ?_⟩
       simp [ho2, ho1]
@@ -2276,8 +2606,7 @@ private theorem phase_stepOut_trans {p0 p1 p2 : Phase} {o0 o1 o2 : Nat}
 private theorem evalFromState_of_headerEval_none {st : GzSnap} {p : Phase} {bits : List Bool}
     (hp : st.phase = gPhaseHeader)
     (hn : headerEval st.headState.toNat st.headFlg.toNat st.headSkip.toNat bits = none) :
-    evalFromState st p bits = none := by
-  simp [evalFromState, hp, hn]
+    evalFromState st p bits = none := by simp [evalFromState, hp, hn]
 
 private theorem evalFromState_of_phase_none {st : GzSnap} {p : Phase} {bits : List Bool}
     (hp : st.phase = gPhaseData) (hn : Phase.eval p bits = none) :
@@ -2286,36 +2615,36 @@ private theorem evalFromState_of_phase_none {st : GzSnap} {p : Phase} {bits : Li
   simp [evalFromState, hp, hne, hn]
 
 private theorem evalFromState_of_trailer_none {st : GzSnap} {p : Phase} {bits : List Bool}
-    (hp : st.phase = gPhaseTrailer)
-    (hn : Spec.readBytes 8 (Spec.align bits) = none) :
+    (hp : st.phase = gPhaseTrailer) (hn : Spec.readBytes 8 (Spec.align bits) = none) :
     evalFromState st p bits = none := by
   have h1 : gPhaseTrailer ≠ gPhaseHeader := by decide
   have h2 : gPhaseTrailer ≠ gPhaseData := by decide
   simp [evalFromState, hp, h1, h2, hn]
 
-private theorem measure_header_to_data {s0 s1 : List Bool}
-    (hlen : s1.length + 8 = s0.length) :
+private theorem measure_header_to_data {s0 s1 : List Bool} (hlen : s1.length + 8 = s0.length) :
     readMemberMeasure gPhaseData (.header []) s1 <
       readMemberMeasure gPhaseHeader (.header []) s0 := by
   have hne : gPhaseData ≠ gPhaseHeader := by decide
   simp only [readMemberMeasure, ↓reduceIte, hne, Phase.measure]
   omega
 
-private theorem budget_lt_absurd {src : Arr UInt8 65536} {st0 : GzSnap} {p0 : Phase}
-    {prefLen : Nat} {m : Nat} (hw : st0.z.bits.Wf)
-    (hle : st0.inLen.toNat ≤ 65536) (hp : st0.inPos.toNat ≤ st0.inLen.toNat)
+private theorem budget_lt_absurd {src st0 p0 prefLen m}
+    (h1 : st0.z.bits.Wf ∧ st0.inLen.toNat ≤ 65536 ∧ st0.inPos.toNat ≤ st0.inLen.toNat)
     (hm : m + prefLen ≤ readMemberMeasure st0.phase p0 (unseenBits src st0))
     (hfull : prefLen = (st0.inLen.toNat - st0.inPos.toNat) * 16 + 256) : False := by
-  have hlen : (unseenBits src st0).length =
+  have hlen :
+    (unseenBits src st0).length =
       st0.z.bits.count.toNat + 8 * (inBufSlice src st0.inPos.toNat st0.inLen.toNat).length :=
     BitBuf.length_stream _ _
-  have hslen : (inBufSlice src st0.inPos.toNat st0.inLen.toNat).length =
+  have hslen :
+    (inBufSlice src st0.inPos.toNat st0.inLen.toNat).length =
       st0.inLen.toNat - st0.inPos.toNat := by
     simp [inBufSlice, List.length_take, List.length_drop, Vector.length_toList]
     omega
-  have hc64 := hw.1
-  have hmeas : readMemberMeasure st0.phase p0 (unseenBits src st0) ≤
-      2 * (unseenBits src st0).length + 4 := readMemberMeasure_le
+  have hc64 := h1.1.1
+  have hmeas :
+    readMemberMeasure st0.phase p0 (unseenBits src st0) ≤ 2 * (unseenBits src st0).length + 4 :=
+    readMemberMeasure_le
   omega
 
 private theorem rest_length_bits {d : Slice UInt8} {c : Window 0 d.len} {b : BitBuf}
@@ -2325,298 +2654,414 @@ private theorem rest_length_bits {d : Slice UInt8} {c : Window 0 d.len} {b : Bit
   omega
 
 private theorem headerByteSpec_pos {s flg skip x hs1 hf1 hk1 : UInt64} {ok : Bool}
-    (hv : ValidHeaderState s flg skip) (hlt : s.toNat < 17) (hx : x.toNat < 256)
-    (hbp : HeaderBytePost s flg skip x ok hs1 hf1 hk1) :
-    hs1.toNat ≠ 0 := by
+    (hv : ValidHeaderState s flg skip) (hx : x.toNat < 256)
+    (hbp : HeaderBytePost s flg skip x ok hs1 hf1 hk1) : hs1.toNat ≠ 0 := by
   have heq := hbp hv hx
   unfold headerByteSpec at heq
-  rcases (show s.toNat = 0 ∨ s.toNat = 1 ∨ s.toNat = 2 ∨ s.toNat = 3 ∨
-      (4 ≤ s.toNat ∧ s.toNat < 9) ∨ s.toNat = 9 ∨ s.toNat = 10 ∨ s.toNat = 11 ∨
-      s.toNat = 12 ∨ s.toNat = 13 ∨ s.toNat = 14 ∨ s.toNat = 15 ∨ s.toNat = 16
-      by omega) with
-    e | e | e | e | ⟨e4, e9⟩ | e | e | e | e | e | e | e | e
-  · have hs : s = 0 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
+  simp only [beq_iff_eq] at heq
+  by_cases h0 : s = 0
+  · simp [h0] at heq
+    rcases heq with ⟨_, rfl, _, _⟩
     decide
-  · have hs : s = 1 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
+  by_cases h1 : s = 1
+  · simp [h1] at heq
+    rcases heq with ⟨_, rfl, _, _⟩
     decide
-  · have hs : s = 2 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
+  by_cases h2 : s = 2
+  · simp [h2] at heq
+    rcases heq with ⟨_, rfl, _, _⟩
     decide
-  · have hs : s = 3 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
+  by_cases h3 : s = 3
+  · simp [h3] at heq
+    rcases heq with ⟨_, rfl, _, _⟩
     decide
-  · have hneq : s ≠ 0 ∧ s ≠ 1 ∧ s ≠ 2 ∧ s ≠ 3 := by
-      refine ⟨?_, ?_, ?_, ?_⟩ <;> intro h <;> simp [h] at e4
-    have hlt9 : s < 9 := UInt64.lt_iff_toNat_lt.mpr e9
-    simp [hneq.1, hneq.2.1, hneq.2.2.1, hneq.2.2.2, hlt9] at heq
-    rcases heq with ⟨_, rfl, _⟩
+  by_cases h9lt : s < 9
+  · simp only [h0, h1, h2, h3, h9lt, ↓reduceIte, Prod.mk.injEq] at heq
+    rcases heq with ⟨_, rfl, _, _⟩
+    have hlt : s.toNat < 9 := UInt64.lt_iff_toNat_lt.mp h9lt
     rw [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt (by omega)]
     omega
-  · have hs : s = 9 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    rw [fieldFromSpec_toNat]
-    exact fieldFromSpec_ne_zero flg.toNat 10
-  · have hs : s = 10 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    decide
-  · have hs : s = 11 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    split
-    · rw [fieldFromSpec_toNat]
-      exact fieldFromSpec_ne_zero flg.toNat 13
-    · decide
-  · have hs : s = 12 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    split
-    · rw [fieldFromSpec_toNat]
-      exact fieldFromSpec_ne_zero flg.toNat 13
-    · decide
-  · have hs : s = 13 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    split
-    · rw [fieldFromSpec_toNat]
-      exact fieldFromSpec_ne_zero flg.toNat 14
-    · decide
-  · have hs : s = 14 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    split
-    · rw [fieldFromSpec_toNat]
-      exact fieldFromSpec_ne_zero flg.toNat 15
-    · decide
-  · have hs : s = 15 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    decide
-  · have hs : s = 16 := UInt64.toNat_inj.mp (by simpa using e)
-    simp [hs] at heq
-    rcases heq with ⟨_, rfl, _⟩
-    decide
+  simp only [h0, h1, h2, h3, h9lt, ↓reduceIte] at heq
+  repeat
+    first
+    | ( split at heq
+        · simp only [Prod.mk.injEq] at heq
+          rcases heq with ⟨_, rfl, _, _⟩
+          first
+          | decide
+          | ( rw [fieldFromSpec_toNat]
+              exact fieldFromSpec_ne_zero flg.toNat _)
+          | ( split
+              · rw [fieldFromSpec_toNat]
+                exact fieldFromSpec_ne_zero flg.toNat _
+              · first
+                | decide
+                | simp [‹s = _›]))
+    | ( simp only [Prod.mk.injEq] at heq
+        rcases heq with ⟨_, rfl, _, _⟩
+        decide)
 
-theorem readMemberStep_header {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap}
-    {p0 : Phase} {pref suff : List Nat} {cur out : Nat} {c : Window 0 d.len}
-    {c1 : Window c.lo c.hi} {st : GzSnap} {win : Arr UInt8 98304} {b1 : BitBuf} {x : UInt64}
-    {ok : Bool} {hs1 hf1 hk1 : UInt64}
-    (hinv : ReadMemberLoopInv d src st0 p0 pref (cur :: suff) out c st win)
-    (hnot : ¬ ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat)
-    (hp : st.phase = gPhaseHeader)
-    (ht : TookAt d c st.z.bits 8 x.toNat c1 b1) (hx : x.toNat < 256)
-    (hbp : HeaderBytePost st.headState st.headFlg st.headSkip x ok hs1 hf1 hk1)
-    (hsuff : suff = [] → pref.length + 1 = (st0.inLen.toNat - st0.inPos.toNat) * 16 + 256) :
-    let phase' :=
-      if !b1.ok then gPhaseError
-      else if !ok then gPhaseError
-      else if hs1 == 17 then gPhaseData
-      else gPhaseHeader
-    let st' := GzSnap.mk phase' hs1 hf1 hk1 { block := st.z.block, bits := b1, codes := st.z.codes }
-      st.inPos st.inLen st.eof st.outPos st.limit st.wantCrc st.wantSize
-    ReadMemberLoopInv d src st0 p0 (pref ++ [cur]) suff out
-      ⟨c1.lo, c1.hi, by
-        have := c.inside
-        have := c1.inside
-        omega⟩ st' win := by
-  intro phase' st'
-  rcases hinv with ⟨hd, h65, hin0, hbwf0, hchi, hclo, hlohi, hinp, hinl, heof, hlim, hout0,
-    houtl, hout, hple4, p, hminv, hstep, herrN, hcont, herrE, hs0, hznil, hstop⟩
-  have hm0 : readMemberMeasure st.phase p (BitBuf.stream (Window.rest d c) st.z.bits) +
-      pref.length ≤ readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-    rcases hstop with hs | ⟨_, hm⟩
-    · exact absurd hs hnot
-    · exact hm
-  have hc1_hi : c1.hi = st0.inLen.toNat := ht.hi.trans hchi
-  have hc1_lo : st0.inPos.toNat ≤ c1.lo := Nat.le_trans hclo c1.inside.1
-  have h1024 : !st0.eof = true → 1024 ≤ (Window.rest d c).length := by
-    intro hne
-    by_cases hge : 1024 ≤ (Window.rest d c).length
-    · exact hge
-    · exact absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hge⟩)) hnot
-  rcases hminv with ⟨_, hmh⟩
-  simp only [hp, ↓reduceIte] at hmh
-  obtain ⟨hvh, hhs17, hzblk, hzk, hout_eq, rfl, hwm, hbwf, hbok⟩ := hmh
-  have hsound := headerStep_sound hvh hhs17 ht hx hbp hbwf hbok
-  let c1' : Window 0 d.len := ⟨c1.lo, c1.hi, by
-    have := c.inside
+/-- Shared context for one loop iteration of `Gzip.readMember`. This is data. -/
+structure ReadMemberCtx where
+  /-- input byte slice -/
+  d : Slice UInt8
+  /-- input buffer array -/
+  src : Arr UInt8 65536
+  /-- initial snapshot before `readMember` -/
+  st0 : GzSnap
+  /-- initial abstract phase -/
+  p0 : Phase
+  /-- completed loop prefix -/
+  pref : List Nat
+  /-- remaining loop suffix after `cur` -/
+  suff : List Nat
+  /-- current loop index -/
+  cur : Nat
+  /-- current output position -/
+  out : Nat
+  /-- current input cursor window -/
+  c : Window 0 d.len
+  /-- current reader snapshot -/
+  st : GzSnap
+  /-- current output window -/
+  win : Arr UInt8 98304
+
+/-- Repack a subwindow `c1 : Window ctx.c.lo ctx.c.hi` back into `Window 0 ctx.d.len`. -/
+def ReadMemberCtx.repack (ctx : ReadMemberCtx) (c1 : Window ctx.c.lo ctx.c.hi) :
+    Window 0 ctx.d.len :=
+  ⟨c1.lo, c1.hi, by
+    have := ctx.c.inside
     have := c1.inside
     omega⟩
-  have hrest_eq : Window.rest d c1' = Window.rest d c1 := rfl
-  have hzbwf : b1.Wf := ht.wf hbwf
-  have hc1_lohi : c1'.lo ≤ c1'.hi := c1.inside.2.1
-  have hst_base : st'.inPos = st0.inPos ∧ st'.inLen = st0.inLen ∧ st'.eof = st0.eof ∧
-      st'.limit = st0.limit := ⟨hinp, hinl, heof, hlim⟩
-  have hp_ne : st.phase ≠ gPhaseError := hp ▸ (by decide : gPhaseHeader ≠ gPhaseError)
-  by_cases hb1ok : b1.ok = true
-  · by_cases hok1 : ok = true
-    · obtain ⟨hvh1, hheval⟩ := hsound.1 ⟨hb1ok, hok1⟩
-      have hlen8 := (tookAt_ok_iff_le hbwf hbok ht).mp hb1ok
-      have hstr1 : BitBuf.stream (Window.rest d c1') b1 =
-          (BitBuf.stream (Window.rest d c) st.z.bits).drop 8 :=
-        (ht.takeOk hbwf hlen8).2.2
-      have hlen_drop : (BitBuf.stream (Window.rest d c1') b1).length + 8 =
-          (BitBuf.stream (Window.rest d c) st.z.bits).length := by
-        rw [hstr1, List.length_drop]
-        omega
-      by_cases hs17 : hs1 == 17
-      · have hph : phase' = gPhaseData := by simp [phase', hb1ok, hok1, hs17]
-        have hs17_eq : hs1 = 17 := by simpa [beq_iff_eq] using hs17
-        have hph' : st'.phase = gPhaseData := hph
-        have hle4' : st'.phase.toNat ≤ 4 := hph' ▸ (by decide : gPhaseData.toNat ≤ 4)
-        have hne_err : st'.phase ≠ gPhaseError :=
-          hph' ▸ (by decide : gPhaseData ≠ gPhaseError)
-        have hne_hdr : st'.phase ≠ gPhaseHeader :=
-          hph' ▸ (by decide : gPhaseData ≠ gPhaseHeader)
-        have hst'inv : MemberStateInv st' win (.header []) := by
-          refine ⟨hle4', ?_⟩
-          simp only [st', hph, show gPhaseData ≠ gPhaseHeader by decide, ↓reduceIte,
-            hzblk, hout_eq]
-          exact ⟨by simp [modeHeader, modeEnd], by simp [modeHeader, modeError],
-            by simp, fun _ => by simp, StateInv.header hzbwf hb1ok hzk (by omega) rfl hwm⟩
-        have heq_eval : ∀ tail : List UInt8,
-            evalFromState st' (.header [])
-              (BitBuf.stream (Window.rest d c1') b1 ++ Spec.bitsOf tail) =
-            evalFromState st (.header [])
-              (BitBuf.stream (Window.rest d c) st.z.bits ++ Spec.bitsOf tail) := by
-          intro tail
-          have hne0 : gPhaseData ≠ gPhaseHeader := by decide
-          have hs17n : hs1.toNat = 17 := by simp [hs17_eq]
-          simp only [evalFromState, hph, st', hne0, hp, ↓reduceIte, Option.bind_eq_bind]
-          rw [hheval (Spec.bitsOf tail), hs17n, headerEval_ge17 (Nat.le_refl 17), Option.bind_some]
-        have hmeas' : readMemberMeasure st'.phase (.header [])
-            (BitBuf.stream (Window.rest d c1') b1) + (pref ++ [cur]).length ≤
-            readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-          have hdec := measure_header_to_data hlen_drop
-          simp only [st', hph, List.length_append, List.length_singleton] at *
-          simp only [hp] at hm0
-          omega
-        have hsuff_ne : suff ≠ [] := fun hnil =>
-          budget_lt_absurd hbwf0 h65 hin0 hmeas' (by
-            simpa [List.length_append] using hsuff hnil)
-        refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-          hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .header [], hst'inv,
-          (fun _ => hstep hp_ne), (fun h => absurd h.2 hne_err), ?_, (fun h => absurd h hne_err),
-          (fun h => absurd h hne_hdr), ?_, Or.inr ⟨hsuff_ne, hmeas'⟩⟩
-        · intro _ tail
-          rw [hcont hp_ne tail, heq_eval tail]
-        · intro hzero _
-          obtain ⟨_, _, hnil⟩ := hznil hzero hp_ne
-          rw [hnil] at hlen8
-          simp at hlen8
-      · have hph : phase' = gPhaseHeader := by simp [phase', hb1ok, hok1, hs17]
-        have hs17_lt : hs1.toNat < 17 := by
-          have := hvh1.stateLe
-          have hne : hs1 ≠ 17 := by simpa [beq_iff_eq] using hs17
-          have hneN : hs1.toNat ≠ 17 := fun e => hne (UInt64.toNat_inj.mp e)
-          omega
-        have hph' : st'.phase = gPhaseHeader := hph
-        have hle4' : st'.phase.toNat ≤ 4 := hph' ▸ (by decide : gPhaseHeader.toNat ≤ 4)
-        have hne_err : st'.phase ≠ gPhaseError :=
-          hph' ▸ (by decide : gPhaseHeader ≠ gPhaseError)
-        have hst'inv : MemberStateInv st' win (.header []) := by
-          refine ⟨hle4', ?_⟩
-          simp only [st', hph, ↓reduceIte]
-          exact ⟨hvh1, hs17_lt, hzblk, hzk, hout_eq, trivial, hwm, hzbwf, hb1ok⟩
-        have heq_eval : ∀ tail : List UInt8,
-            evalFromState st' (.header [])
-              (BitBuf.stream (Window.rest d c1') b1 ++ Spec.bitsOf tail) =
-            evalFromState st (.header [])
-              (BitBuf.stream (Window.rest d c) st.z.bits ++ Spec.bitsOf tail) := by
-          intro tail
-          simp only [evalFromState, hph, st', hp, ↓reduceIte, hheval (Spec.bitsOf tail)]
-          rfl
-        have hmeas' : readMemberMeasure st'.phase (.header [])
-            (BitBuf.stream (Window.rest d c1') b1) + (pref ++ [cur]).length ≤
-            readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-          simp only [st', hph, hp, readMemberMeasure, ↓reduceIte, List.length_append,
-            List.length_singleton] at *
-          omega
-        have hsuff_ne : suff ≠ [] := fun hnil =>
-          budget_lt_absurd hbwf0 h65 hin0 hmeas' (by
-            simpa [List.length_append] using hsuff hnil)
-        have hpos1 : hs1.toNat ≠ 0 := headerByteSpec_pos hvh hhs17 hx hbp
-        refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-          hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .header [], hst'inv,
-          (fun _ => hstep hp_ne), (fun h => absurd h.2 hne_err), ?_, (fun h => absurd h hne_err),
-          (fun _ h0 => absurd h0 hpos1), ?_, Or.inr ⟨hsuff_ne, hmeas'⟩⟩
-        · intro _ tail
-          rw [hcont hp_ne tail, heq_eval tail]
-        · intro hzero _
-          obtain ⟨_, _, hnil⟩ := hznil hzero hp_ne
-          rw [hnil] at hlen8
-          simp at hlen8
-    · have hokf : ok = false := Bool.eq_false_iff.mpr hok1
-      have hph : phase' = gPhaseError := by simp [phase', hb1ok, hokf]
-      have h_err : st'.phase = gPhaseError := hph
-      have hle4' : st'.phase.toNat ≤ 4 := h_err ▸ (by decide : gPhaseError.toNat ≤ 4)
-      have hne_hdr : st'.phase ≠ gPhaseHeader :=
-        h_err ▸ (by decide : gPhaseError ≠ gPhaseHeader)
-      have hst'inv : MemberStateInv st' win .error := by
-        have hne0 : gPhaseError ≠ gPhaseHeader := by decide
-        have hne1 : gPhaseError ≠ gPhaseData := by decide
-        have hne2 : gPhaseError ≠ gPhaseTrailer := by decide
-        have hne3 : gPhaseError ≠ gPhaseCheck := by decide
-        refine ⟨hle4', ?_⟩
-        simp only [st', hph, hne0, hne1, hne2, hne3, ↓reduceIte]
-        exact ⟨trivial, hzbwf, hzk⟩
-      have hnone : ∀ tail : List UInt8,
-          evalFromState st (.header [])
-            (BitBuf.stream (Window.rest d c) st.z.bits ++ Spec.bitsOf tail) = none := by
-        intro tail
-        exact evalFromState_of_headerEval_none hp (hsound.2.1 hb1ok hokf (Spec.bitsOf tail))
-      refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-        hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .error, hst'inv,
-        (fun h => absurd h_err h), ?_, (fun h => absurd h_err h), ?_,
-        (fun h => absurd h hne_hdr), (fun _ h => absurd h_err h),
-        Or.inl (Or.inl (h_err ▸ (by decide : 2 < gPhaseError.toNat)))⟩
-      · intro _ tail
-        rw [hcont hp_ne tail, hnone tail]
-      · intro _
-        have hnil := hcont hp_ne []
-        simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
-        rw [hnil]
-        simpa [Spec.bitsOf] using hnone []
-  · have hb1f : b1.ok = false := Bool.eq_false_iff.mpr hb1ok
-    have hph : phase' = gPhaseError := by simp [phase', hb1f]
-    have h_err : st'.phase = gPhaseError := hph
-    have hle4' : st'.phase.toNat ≤ 4 := h_err ▸ (by decide : gPhaseError.toNat ≤ 4)
-    have hne_hdr : st'.phase ≠ gPhaseHeader :=
-        h_err ▸ (by decide : gPhaseError ≠ gPhaseHeader)
-    have hst'inv : MemberStateInv st' win .error := by
-      have hne0 : gPhaseError ≠ gPhaseHeader := by decide
-      have hne1 : gPhaseError ≠ gPhaseData := by decide
-      have hne2 : gPhaseError ≠ gPhaseTrailer := by decide
-      have hne3 : gPhaseError ≠ gPhaseCheck := by decide
-      refine ⟨hle4', ?_⟩
-      simp only [st', hph, hne0, hne1, hne2, hne3, ↓reduceIte]
-      exact ⟨trivial, hzbwf, hzk⟩
-    obtain ⟨hlt8, hhe_none⟩ := hsound.2.2 hb1f
-    refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-      hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .error, hst'inv,
-      (fun h => absurd h_err h), ?_, (fun h => absurd h_err h), ?_,
-      (fun h => absurd h hne_hdr), (fun _ h => absurd h_err h),
-      Or.inl (Or.inl (h_err ▸ (by decide : 2 < gPhaseError.toNat)))⟩
-    · rintro ⟨hne, _⟩
-      exfalso
-      have hbig := rest_length_bits (b := st.z.bits) (h1024 hne)
-      omega
-    · intro _
-      have hnil := hcont hp_ne []
-      simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
-      rw [hnil]
-      exact evalFromState_of_headerEval_none hp hhe_none
 
-private theorem stateInv_data_block_ne {b : BitBuf} {blk : Block} {k : Codes}
-    {win : Arr UInt8 98304} {out : Nat} {p : Phase}
-    (hs : StateInv b blk k win out p) (hpne : p ≠ .error) (hpnd : ∀ h, p ≠ .done h) :
+/-- Header-phase step data for `readMemberStep_header`. This is data. -/
+structure HeaderLoopStep (ctx : ReadMemberCtx) where
+  /-- cursor after reading 1 byte -/
+  c1 : Window ctx.c.lo ctx.c.hi
+  /-- bit buffer after reading 1 byte -/
+  b1 : BitBuf
+  /-- byte read -/
+  x : UInt64
+  /-- whether `headerByte` accepted `x` -/
+  ok : Bool
+  /-- next header state -/
+  hs1 : UInt64
+  /-- next header flags -/
+  hf1 : UInt64
+  /-- next header skip counter -/
+  hk1 : UInt64
+
+/-- Next phase computed by `readMember` after one header byte. -/
+def HeaderLoopStep.nextPhase {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx) : UInt64 :=
+  if !s.b1.ok then gPhaseError
+  else if !s.ok then gPhaseError else if s.hs1 == 17 then gPhaseData else gPhaseHeader
+
+/-- Next snapshot computed by `readMember` after one header byte. -/
+def HeaderLoopStep.nextSnap {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx) : GzSnap :=
+  ⟨s.nextPhase, s.hs1, s.hf1, s.hk1,
+    { block := ctx.st.z.block, bits := s.b1, codes := ctx.st.z.codes }, ctx.st.inPos, ctx.st.inLen,
+    ctx.st.eof, ctx.st.outPos, ctx.st.limit, ctx.st.wantCrc, ctx.st.wantSize⟩
+
+/-- Hypotheses for `readMemberStep_header`. This is proof-only evidence. -/
+structure HeaderLoopStep.Ok {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx) : Prop where
+  /-- loop invariant holds before the step -/
+  inv :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+      ctx.st ctx.win
+  /-- loop has not stopped -/
+  notStopped :
+    ¬ReadMemberStopped ctx.st0.eof (Window.rest ctx.d ctx.c).length ctx.st.phase ctx.out
+        ctx.st0.limit.toNat
+  /-- currently in header phase -/
+  hp : ctx.st.phase = gPhaseHeader
+  /-- reading 8 bits produced `s.x` -/
+  ht : TookAt (BitPos.of ctx.d ctx.c ctx.st.z.bits) (BitPos.of ctx.d s.c1 s.b1) 8 s.x.toNat
+  /-- `x < 256` -/
+  hx : s.x.toNat < 256
+  /-- `headerByte` postcondition -/
+  hbp : HeaderBytePost ctx.st.headState ctx.st.headFlg ctx.st.headSkip s.x s.ok s.hs1 s.hf1 s.hk1
+  /-- suffix empty implies full budget used -/
+  hsuff :
+    ctx.suff = [] → ctx.pref.length + 1 = (ctx.st0.inLen.toNat - ctx.st0.inPos.toNat) * 16 + 256
+
+/-- Build the updated `ReadMemberLoopFrame` after one cursor step. -/
+private theorem readMemberFrame_step {ctx : ReadMemberCtx} {c1 : Window ctx.c.lo ctx.c.hi}
+    {st' : GzSnap} {out1 : Nat} (f : ReadMemberLoopFrame ctx.d ctx.src ctx.st0 ctx.out ctx.c ctx.st)
+    (h :
+      c1.hi = ctx.c.hi ∧
+        st'.inPos = ctx.st.inPos ∧
+        st'.inLen = ctx.st.inLen ∧
+        st'.eof = ctx.st.eof ∧
+        st'.limit = ctx.st.limit ∧
+        ctx.st0.outPos.toNat ≤ out1 ∧
+        out1 ≤ ctx.st0.limit.toNat ∧ st'.outPos.toNat = out1 ∧ st'.phase.toNat ≤ 4) :
+    ReadMemberLoopFrame ctx.d ctx.src ctx.st0 out1 (ctx.repack c1) st' :=
+  ⟨f.hd, f.h65, f.hin0, f.hbwf0, h.1.trans f.hchi, Nat.le_trans f.hclo c1.inside.1, c1.inside.2.1,
+    h.2.1.trans f.inPos, h.2.2.1.trans f.inLen, h.2.2.2.1.trans f.eof, h.2.2.2.2.1.trans f.limit,
+    h.2.2.2.2.2.1, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2⟩
+
+/-- Build a `MemberStateInv` in `gPhaseError`. -/
+private theorem memberStateInv_error {st : GzSnap} {win : Arr UInt8 98304}
+    (h : st.phase = gPhaseError ∧ st.z.bits.Wf ∧ CodesInv st.z.codes) :
+    MemberStateInv st win .error := by
+  have h0 : gPhaseError ≠ gPhaseHeader := by decide
+  have h1 : gPhaseError ≠ gPhaseData := by decide
+  have h2 : gPhaseError ≠ gPhaseTrailer := by decide
+  have h3 : gPhaseError ≠ gPhaseCheck := by decide
+  refine
+    ⟨by
+      rw [h.1]
+      decide, ?_⟩
+  simp only [h.1, h0, h1, h2, h3, ↓reduceIte]
+  exact ⟨trivial, h.2.1, h.2.2⟩
+
+/-- Shared error-transition builder for `readMemberStep_{header,data,trailer}`. -/
+private theorem readMemberLoop_step_error {ctx : ReadMemberCtx} {c1 st' out1 win1}
+    (hframe : ReadMemberLoopFrame ctx.d ctx.src ctx.st0 out1 (ctx.repack c1) st')
+    (hinv : st'.phase = gPhaseError ∧ st'.z.bits.Wf ∧ CodesInv st'.z.codes)
+    (herrN :
+      !ctx.st0.eof = true →
+        ∀ tail : List UInt8,
+          evalFromState ctx.st0 ctx.p0 (unseenBits ctx.src ctx.st0 ++ Spec.bitsOf tail) = none)
+    (herrE : evalFromState ctx.st0 ctx.p0 (unseenBits ctx.src ctx.st0) = none) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff out1
+      (ctx.repack c1) st' win1 := by
+  have hne_hdr : st'.phase ≠ gPhaseHeader := by
+    rw [hinv.1]
+    decide
+  exact
+    ⟨hframe, .error, memberStateInv_error hinv, (fun h => absurd hinv.1 h), (fun h => herrN h.1),
+      (fun h => absurd hinv.1 h), (fun _ => herrE), (fun h => absurd h hne_hdr),
+      (fun _ h => absurd hinv.1 h),
+      Or.inl
+        (Or.inl
+          (by
+            rw [hinv.1]
+            decide))⟩
+
+/-- Header-phase error branch (bad byte or short input) of `readMemberStep_header`. -/
+private theorem readMemberStep_header_err {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx)
+    (hok : s.Ok) {p : Phase}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (herr : s.nextPhase = gPhaseError ∧ (s.b1.ok = true ∧ s.ok = false ∨ s.b1.ok = false)) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  have f := hok.inv.frame
+  have hmh : MemberHeaderInv ctx.st ctx.win p := by
+    have hm := ha.minv.2
+    simp only [hok.hp, ↓reduceIte] at hm
+    exact hm
+  have hsound := headerStep_sound ⟨hmh.vh, hmh.hs17, hok.ht, hok.hx⟩ ⟨hok.hbp, hmh.wf, hmh.ok⟩
+  have hph : s.nextSnap.phase = gPhaseError := herr.1
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by
+    rw [hok.hp]
+    decide
+  have h1024 : !ctx.st0.eof = true → 1024 ≤ (Window.rest ctx.d ctx.c).length := fun hne =>
+    Classical.byCases (fun hge : 1024 ≤ (Window.rest ctx.d ctx.c).length => hge)
+      (fun hlt => absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hlt⟩)) hok.notStopped)
+  refine
+    readMemberLoop_step_error
+      (readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) f
+        ⟨hok.ht.hi, rfl, rfl, rfl, rfl, f.out0, f.outLim, f.outEq, by
+          rw [hph]
+          decide⟩)
+      ⟨hph, hok.ht.wf hmh.wf, hmh.codes⟩ ?_ ?_
+  · rcases herr.2 with ⟨hb1ok, hokf⟩ | hb1f
+    · intro _ tail
+      rw [ha.cont hp_ne tail]
+      exact evalFromState_of_headerEval_none hok.hp (hsound.2.1 hb1ok hokf (Spec.bitsOf tail))
+    · intro hne
+      exfalso
+      have hlt8 := (hsound.2.2 hb1f).1
+      have hbig := rest_length_bits (b := ctx.st.z.bits) (h1024 hne)
+      omega
+  · have hnil := ha.cont hp_ne []
+    simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
+    rw [hnil]
+    rcases herr.2 with ⟨hb1ok, hokf⟩ | hb1f
+    · exact
+        evalFromState_of_headerEval_none hok.hp
+          (by simpa [Spec.bitsOf] using hsound.2.1 hb1ok hokf [])
+    · exact evalFromState_of_headerEval_none hok.hp (hsound.2.2 hb1f).2
+
+private theorem headerStep_ok_setup {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx) (hok : s.Ok)
+    {p : Phase}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (h1 : s.b1.ok = true ∧ s.ok = true) :
+    readMemberMeasure ctx.st.phase p (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits) +
+          ctx.pref.length ≤
+        readMemberMeasure ctx.st0.phase ctx.p0 (unseenBits ctx.src ctx.st0) ∧
+      MemberHeaderInv ctx.st ctx.win p ∧
+      ValidHeaderState s.hs1 s.hf1 s.hk1 ∧
+      (∀ more,
+        headerEval ctx.st.headState.toNat ctx.st.headFlg.toNat ctx.st.headSkip.toNat
+            ((BitPos.of ctx.d ctx.c ctx.st.z.bits).stream ++ more) =
+          headerEval s.hs1.toNat s.hf1.toNat s.hk1.toNat
+            ((BitPos.of ctx.d s.c1 s.b1).stream ++ more)) ∧
+      8 ≤ (BitPos.of ctx.d ctx.c ctx.st.z.bits).stream.length ∧
+      (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1).length + 8 =
+        (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits).length := by
+  have hm0 := (ha.stop.resolve_left hok.notStopped).2
+  have hmh : MemberHeaderInv ctx.st ctx.win p := by
+    have hm := ha.minv.2
+    simp only [hok.hp, ↓reduceIte] at hm
+    exact hm
+  have hsound := headerStep_sound ⟨hmh.vh, hmh.hs17, hok.ht, hok.hx⟩ ⟨hok.hbp, hmh.wf, hmh.ok⟩
+  obtain ⟨hvh1, hheval⟩ := hsound.1 h1
+  have hlen8 := (tookAt_ok_iff_le hok.ht ⟨hmh.wf, hmh.ok⟩).mp h1.1
+  have hdrop :
+    (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1).length + 8 =
+      (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits).length := by
+    have hstr := (hok.ht.takeOk hmh.wf hlen8).2.2
+    dsimp only [BitPos.stream, BitPos.of] at hstr hlen8 ⊢
+    rw [show Window.rest ctx.d (ctx.repack s.c1) = Window.rest ctx.d s.c1 from rfl, hstr,
+      List.length_drop]
+    omega
+  exact ⟨hm0, hmh, hvh1, hheval, hlen8, hdrop⟩
+
+/-- Header-to-data transition (`s.hs1 == 17`) of `readMemberStep_header`. -/
+private theorem readMemberStep_header_toData {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx)
+    (hok : s.Ok) {p : Phase}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (h1 : s.b1.ok = true ∧ s.ok = true ∧ s.hs1 = 17) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  have f := hok.inv.frame
+  have hs := headerStep_ok_setup s hok ha ⟨h1.1, h1.2.1⟩
+  have hmh := hs.2.1
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by simp [hok.hp, gPhaseHeader, gPhaseError]
+  have hph : s.nextSnap.phase = gPhaseData := by
+    simp [HeaderLoopStep.nextSnap, HeaderLoopStep.nextPhase, h1.1, h1.2.1, h1.2.2]
+  have hs17n : s.hs1.toNat = 17 := by simp [h1.2.2]
+  have hne_err : s.nextSnap.phase ≠ gPhaseError := by simp [hph, gPhaseData, gPhaseError]
+  have hne_hdr : s.nextSnap.phase ≠ gPhaseHeader := by simp [hph, gPhaseData, gPhaseHeader]
+  have hframe :=
+    readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) f
+      ⟨hok.ht.hi, rfl, rfl, rfl, rfl, f.out0, f.outLim, f.outEq, by simp [hph, gPhaseData]⟩
+  have hst'inv : MemberStateInv s.nextSnap ctx.win (.header []) := by
+    refine ⟨by simp [hph, gPhaseData], ?_⟩
+    simp only [hph, show gPhaseData ≠ gPhaseHeader by decide, ↓reduceIte]
+    exact
+      ⟨by simp [HeaderLoopStep.nextSnap, hmh.blk, modeHeader, modeEnd], by
+        simp [HeaderLoopStep.nextSnap, hmh.blk, modeHeader, modeError], by simp, fun _ => by simp,
+        StateInv.header (hok.ht.wf hmh.wf) h1.1 hmh.codes
+          (by simp [HeaderLoopStep.nextSnap, hmh.out0]) (by simp [HeaderLoopStep.nextSnap, hmh.blk])
+          (by simpa [HeaderLoopStep.nextSnap, hmh.out0] using hmh.wm)⟩
+  have hmeas' :
+    readMemberMeasure s.nextSnap.phase (.header [])
+          (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1) +
+        (ctx.pref ++ [ctx.cur]).length ≤
+      readMemberMeasure ctx.st0.phase ctx.p0 (unseenBits ctx.src ctx.st0) := by
+    have hdec := measure_header_to_data hs.2.2.2.2.2
+    have hm0 := hs.1
+    rw [hmh.phase, hok.hp] at hm0
+    rw [hph, List.length_append, List.length_singleton]
+    omega
+  have hsuff_ne : ctx.suff ≠ [] := fun hnil =>
+    budget_lt_absurd ⟨f.hbwf0, f.h65, f.hin0⟩ hmeas'
+      (by simpa [List.length_append] using hok.hsuff hnil)
+  refine
+    ⟨hframe, .header [], hst'inv, (fun _ => by simpa [hmh.phase] using ha.step hp_ne),
+      (fun h => absurd h.2 hne_err), fun _ tail => ?_, (fun h => absurd h hne_err),
+      (fun h => absurd h hne_hdr), fun hzero _ => ?_, Or.inr ⟨hsuff_ne, hmeas'⟩⟩
+  · rw [ha.cont hp_ne tail]
+    simp only [evalFromState, hph, show gPhaseData ≠ gPhaseHeader by decide, hok.hp, ↓reduceIte,
+      Option.bind_eq_bind]
+    dsimp only [HeaderLoopStep.nextSnap]
+    rw [hs.2.2.2.1 (Spec.bitsOf tail), hs17n, headerEval_ge17 (Nat.le_refl 17), Option.bind_some]
+    rfl
+  · have hlen8 := hs.2.2.2.2.1
+    simp [BitPos.stream, BitPos.of, (ha.znil hzero hp_ne).2.2] at hlen8
+
+/-- Stay-in-header transition (`s.hs1 ≠ 17`) of `readMemberStep_header`. -/
+private theorem readMemberStep_header_stay {ctx : ReadMemberCtx} (s : HeaderLoopStep ctx)
+    (hok : s.Ok) {p : Phase}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (h1 : s.b1.ok = true ∧ s.ok = true ∧ s.hs1 ≠ 17) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  have f := hok.inv.frame
+  have hs := headerStep_ok_setup s hok ha ⟨h1.1, h1.2.1⟩
+  have hmh := hs.2.1
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by
+    rw [hok.hp]
+    decide
+  have hph : s.nextSnap.phase = gPhaseHeader := by
+    simp [HeaderLoopStep.nextSnap, HeaderLoopStep.nextPhase, h1.1, h1.2.1, h1.2.2]
+  have hne_err : s.nextSnap.phase ≠ gPhaseError := by
+    rw [hph]
+    decide
+  have hframe :=
+    readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) f
+      ⟨hok.ht.hi, rfl, rfl, rfl, rfl, f.out0, f.outLim, f.outEq, by
+        rw [hph]
+        decide⟩
+  have hs17_lt : s.hs1.toNat < 17 := by
+    have := hs.2.2.1.stateLe
+    have hneN : s.hs1.toNat ≠ 17 := fun e => h1.2.2 (UInt64.toNat_inj.mp e)
+    omega
+  have hst'inv : MemberStateInv s.nextSnap ctx.win (.header []) := by
+    refine
+      ⟨by
+        rw [hph]
+        decide, ?_⟩
+    simp only [hph, ↓reduceIte]
+    exact ⟨hs.2.2.1, hs17_lt, hmh.blk, hmh.codes, hmh.out0, rfl, hmh.wm, hok.ht.wf hmh.wf, h1.1⟩
+  have hmeas' :
+    readMemberMeasure s.nextSnap.phase (.header [])
+          (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1) +
+        (ctx.pref ++ [ctx.cur]).length ≤
+      readMemberMeasure ctx.st0.phase ctx.p0 (unseenBits ctx.src ctx.st0) := by
+    have hm0 := hs.1
+    have hdrop := hs.2.2.2.2.2
+    rw [hmh.phase, hok.hp] at hm0
+    simp only [hph, readMemberMeasure, ↓reduceIte, List.length_append, List.length_singleton] at *
+    omega
+  have hsuff_ne : ctx.suff ≠ [] := fun hnil =>
+    budget_lt_absurd ⟨f.hbwf0, f.h65, f.hin0⟩ hmeas'
+      (by simpa [List.length_append] using hok.hsuff hnil)
+  have hpos1 : s.hs1.toNat ≠ 0 := headerByteSpec_pos hmh.vh hok.hx hok.hbp
+  refine
+    ⟨hframe, .header [], hst'inv, (fun _ => by simpa [hmh.phase] using ha.step hp_ne),
+      (fun h => absurd h.2 hne_err), fun _ tail => ?_, (fun h => absurd h hne_err),
+      (fun _ h0 => absurd h0 hpos1), fun hzero _ => ?_, Or.inr ⟨hsuff_ne, hmeas'⟩⟩
+  · rw [ha.cont hp_ne tail]
+    simp only [evalFromState, hph, hok.hp, ↓reduceIte]
+    dsimp only [HeaderLoopStep.nextSnap]
+    rw [hs.2.2.2.1 (Spec.bitsOf tail)]
+    rfl
+  · have hnil := (ha.znil hzero hp_ne).2.2
+    have hlen8 := hs.2.2.2.2.1
+    dsimp only [BitPos.stream, BitPos.of] at hlen8
+    rw [hnil] at hlen8
+    simp at hlen8
+
+theorem readMemberStep_header (ctx : ReadMemberCtx) (s : HeaderLoopStep ctx) (hok : s.Ok) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  obtain ⟨p, ha⟩ := hok.inv.atPhase
+  by_cases hb1 : s.b1.ok = true
+  · by_cases hok1 : s.ok = true
+    · by_cases hs17 : s.hs1 = 17
+      · exact readMemberStep_header_toData s hok ha ⟨hb1, hok1, hs17⟩
+      · exact readMemberStep_header_stay s hok ha ⟨hb1, hok1, hs17⟩
+    · have hokf : s.ok = false := Bool.eq_false_iff.mpr hok1
+      exact
+        readMemberStep_header_err s hok ha
+          ⟨by simp [HeaderLoopStep.nextPhase, hb1, hokf], Or.inl ⟨hb1, hokf⟩⟩
+  · have hb1f : s.b1.ok = false := Bool.eq_false_iff.mpr hb1
+    exact readMemberStep_header_err s hok ha ⟨by simp [HeaderLoopStep.nextPhase, hb1f], Or.inr hb1f⟩
+
+private theorem stateInv_data_block_ne {b blk k win out p} (hs : StateInv b blk k win out p)
+    (hpne : p ≠ .error) (hpnd : ∀ h, p ≠ .done h) :
     blk.mode ≠ modeEnd ∧ blk.mode ≠ modeError ∧ b.ok = true := by
   cases hs with
   | header _ hok _ _ hb _ =>
@@ -2637,363 +3082,537 @@ private theorem stateInv_data_block_ne {b : BitBuf} {blk : Block} {k : Codes}
       decide
     · rw [hb, modeCodes, modeError]
       decide
-  | done _ _ _ _ _ _ => exact absurd rfl (hpnd _)
-  | error _ _ _ _ => exact absurd rfl hpne
+  | done _ _ hk _ _ _ => exact absurd rfl (hpnd _)
+  | error _ _ hk _ => exact absurd rfl hpne
 
-theorem readMemberStep_data {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap}
-    {p0 : Phase} {pref suff : List Nat} {cur out out1 : Nat} {c : Window 0 d.len}
-    {c1 : Window c.lo c.hi} {st : GzSnap} {win win1 : Arr UInt8 98304} {b1 : BitBuf}
-    {blk1 : Block} {k1 : Codes}
-    (hinv : ReadMemberLoopInv d src st0 p0 pref (cur :: suff) out c st win)
-    (hnot : ¬ ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat)
-    (hp : st.phase = gPhaseData) (hout1 : out1 ≤ 98304) (hle1 : out1 ≤ st0.limit.toNat)
-    (histep : InflateStepPost d c st.z.bits st.z.block st.z.codes win out out1 c1 b1 blk1 k1 win1)
-    (hsuff : suff = [] → pref.length + 1 = (st0.inLen.toNat - st0.inPos.toNat) * 16 + 256) :
-    let phase1 :=
-      if blk1.mode == modeEnd then gPhaseTrailer
-      else if blk1.mode == modeError then gPhaseError
-      else gPhaseData
-    let phase' := if !b1.ok then gPhaseError else phase1
-    let st' := GzSnap.mk phase' st.headState st.headFlg st.headSkip
-      { block := blk1, bits := b1, codes := k1 }
-      st.inPos st.inLen st.eof (UInt64.ofNat out1) st.limit st.wantCrc st.wantSize
-    ReadMemberLoopInv d src st0 p0 (pref ++ [cur]) suff out1
-      ⟨c1.lo, c1.hi, by
-        have := c.inside
-        have := c1.inside
-        omega⟩ st' win1 := by
-  intro phase1 phase' st'
-  rcases hinv with ⟨hd, h65, hin0, hbwf0, hchi, hclo, hlohi, hinp, hinl, heof, hlim, hout0,
-    houtl, hout, hple4, p, hminv, hstep, herrN, hcont, herrE, hs0, hznil, hstop⟩
-  have hm0 : readMemberMeasure st.phase p (BitBuf.stream (Window.rest d c) st.z.bits) +
-      pref.length ≤ readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-    rcases hstop with hs | ⟨_, hm⟩
-    · exact absurd hs hnot
-    · exact hm
-  have h1024 : !st0.eof = true → 1024 ≤ (Window.rest d c).length := by
-    intro hne
-    by_cases hge : 1024 ≤ (Window.rest d c).length
-    · exact hge
-    · exact absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hge⟩)) hnot
-  rcases hminv with ⟨_, hmd⟩
+/-- Data-phase step data for `readMemberStep_data`. This is data. -/
+structure DataLoopStep (ctx : ReadMemberCtx) where
+  /-- new output position -/
+  out1 : Nat
+  /-- new cursor window -/
+  c1 : Window ctx.c.lo ctx.c.hi
+  /-- new output window -/
+  win1 : Arr UInt8 98304
+  /-- new bit buffer -/
+  b1 : BitBuf
+  /-- new block state -/
+  blk1 : Block
+  /-- new Huffman codes -/
+  k1 : Codes
+
+/-- Next phase computed by `readMember` after one `inflate` step. -/
+def DataLoopStep.nextPhase {ctx : ReadMemberCtx} (s : DataLoopStep ctx) : UInt64 :=
+  if !s.b1.ok then gPhaseError
+  else
+    if s.blk1.mode == modeEnd then gPhaseTrailer
+    else if s.blk1.mode == modeError then gPhaseError else gPhaseData
+
+/-- Next snapshot computed by `readMember` after one `inflate` step. -/
+def DataLoopStep.nextSnap {ctx : ReadMemberCtx} (s : DataLoopStep ctx) : GzSnap :=
+  ⟨s.nextPhase, ctx.st.headState, ctx.st.headFlg, ctx.st.headSkip,
+    { block := s.blk1, bits := s.b1, codes := s.k1 }, ctx.st.inPos, ctx.st.inLen, ctx.st.eof,
+    UInt64.ofNat s.out1, ctx.st.limit, ctx.st.wantCrc, ctx.st.wantSize⟩
+
+/-- Hypotheses for `readMemberStep_data`. This is proof-only evidence. -/
+structure DataLoopStep.Ok {ctx : ReadMemberCtx} (s : DataLoopStep ctx) : Prop where
+  /-- loop invariant holds before the step -/
+  inv :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+      ctx.st ctx.win
+  /-- loop has not stopped -/
+  notStopped :
+    ¬ReadMemberStopped ctx.st0.eof (Window.rest ctx.d ctx.c).length ctx.st.phase ctx.out
+        ctx.st0.limit.toNat
+  /-- currently in data phase -/
+  hp : ctx.st.phase = gPhaseData
+  /-- `out1 ≤ 98304` -/
+  hout1 : s.out1 ≤ 98304
+  /-- `out1 ≤ limit` -/
+  hle1 : s.out1 ≤ ctx.st0.limit.toNat
+  /-- `inflate` postcondition -/
+  histep :
+    InflateStepPost ctx.d ctx.c ctx.st.z.bits ctx.st.z.block ctx.st.z.codes ctx.win ctx.out s.out1
+      s.c1 s.b1 s.blk1 s.k1 s.win1
+  /-- suffix empty implies full budget used -/
+  hsuff :
+    ctx.suff = [] → ctx.pref.length + 1 = (ctx.st0.inLen.toNat - ctx.st0.inPos.toNat) * 16 + 256
+
+/-- Outcome of unpacking `InflateStepPost` in `readMemberStep_data`.
+This is proof-only evidence. -/
+private structure DataStepHit {ctx : ReadMemberCtx} (s : DataLoopStep ctx) (p p1 : Phase) :
+    Prop where
+  /-- new `StateInv` -/
+  state : StateInv s.b1 s.blk1 s.k1 s.win1 s.out1 p1
+  /-- window upper bound unchanged -/
+  hi : s.c1.hi = ctx.c.hi
+  /-- output step matches `p → p1` -/
+  stepOut : Phase.StepOut p p1 ctx.out s.out1
+  /-- plain-stream evaluation matches -/
+  evalEq :
+    Phase.eval p (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits) =
+      Phase.eval p1 (BitBuf.stream (Window.rest ctx.d s.c1) s.b1)
+  /-- non-error step strictly decreases measure -/
+  meas :
+    (∀ h, p ≠ .done h) →
+      p1 ≠ .error →
+      Phase.measure p1 (BitBuf.stream (Window.rest ctx.d s.c1) s.b1) <
+        Phase.measure p (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits)
+  /-- extension evaluation matches -/
+  evalMore :
+    (p1 ≠ .error ∨ 8192 ≤ (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits).length) →
+      ∀ more : List Bool,
+        more.length % 8 = 0 →
+          Phase.eval p (BitBuf.stream (Window.rest ctx.d ctx.c) ctx.st.z.bits ++ more) =
+            Phase.eval p1 (BitBuf.stream (Window.rest ctx.d s.c1) s.b1 ++ more)
+
+/-- Error branch (`p1 = .error`) of `readMemberStep_data`. -/
+private theorem readMemberStep_data_err {ctx : ReadMemberCtx} (s : DataLoopStep ctx) (hok : s.Ok)
+    {p : Phase}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (hit : DataStepHit s p .error) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff s.out1
+      (ctx.repack s.c1) s.nextSnap s.win1 := by
+  have f := hok.inv.frame
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by
+    rw [hok.hp]
+    decide
+  have h1024 : !ctx.st0.eof = true → 1024 ≤ (Window.rest ctx.d ctx.c).length := fun hne =>
+    Classical.byCases (fun hge : 1024 ≤ (Window.rest ctx.d ctx.c).length => hge)
+      (fun hlt => absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hlt⟩)) hok.notStopped)
+  cases hit.state with
+  | error hbwf1 hzk1 _
+    herrCond =>
+    have hph : s.nextSnap.phase = gPhaseError := by
+      rcases herrCond with hbf | hme
+      · simp [DataLoopStep.nextSnap, DataLoopStep.nextPhase, hbf]
+      · have hneEnd : s.blk1.mode ≠ modeEnd := by
+          rw [hme, modeError, modeEnd]
+          decide
+        cases hb1 : s.b1.ok
+        · simp [DataLoopStep.nextSnap, DataLoopStep.nextPhase, hb1]
+        · simp [DataLoopStep.nextSnap, DataLoopStep.nextPhase, hb1, beq_false_of_ne hneEnd,
+            beq_iff_eq.mpr hme]
+    have hout_eq1 : s.out1 = ctx.out := hit.stepOut
+    have hout1_toNat : (UInt64.ofNat s.out1).toNat = s.out1 :=
+      UInt64.toNat_ofNat_of_lt' (Nat.lt_of_le_of_lt hok.hout1 (by decide))
+    refine
+      readMemberLoop_step_error
+        (readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) (out1 := s.out1) f
+          ⟨hit.hi, rfl, rfl, rfl, rfl, by
+            have := f.out0
+            omega, hok.hle1, hout1_toNat, by
+            rw [hph]
+            decide⟩)
+        ⟨hph, hbwf1, hzk1⟩ ?_ ?_
+    · intro hne tail
+      have hbig := rest_length_bits (b := ctx.st.z.bits) (h1024 hne)
+      have hev1 := hit.evalMore (Or.inr hbig) (Spec.bitsOf tail) (by simp)
+      rw [ha.cont hp_ne tail]
+      exact evalFromState_of_phase_none hok.hp (by simpa [Phase.eval] using hev1)
+    · have hnil := ha.cont hp_ne []
+      simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
+      rw [hnil]
+      exact evalFromState_of_phase_none hok.hp (by simpa [Phase.eval] using hit.evalEq)
+
+private theorem dataStep_out_bounds {ctx : ReadMemberCtx} {s : DataLoopStep ctx} {p p1 : Phase}
+    (hok : s.Ok) (hit : DataStepHit s p p1) (hp1_err : p1 ≠ .error) :
+    ctx.out ≤ s.out1 ∧ (UInt64.ofNat s.out1).toNat = s.out1 := by
+  have hout_step : ctx.out ≤ s.out1 := by
+    cases p1 with
+    | error => exact absurd rfl hp1_err
+    | header _
+    | stored _ _ _
+    | codes a b c d
+    | done _ =>
+      rcases hit.stepOut with ⟨_, _, ho⟩
+      omega
+  exact ⟨hout_step, UInt64.toNat_ofNat_of_lt' (Nat.lt_of_le_of_lt hok.hout1 (by decide))⟩
+
+/-- End-of-DEFLATE-stream branch (`p1 = .done hist`) of `readMemberStep_data`. -/
+private theorem readMemberStep_data_done {ctx p hist} (s : DataLoopStep ctx) (hok : s.Ok)
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (h1 : MemberDataInv ctx.st ctx.win p ∧ DataStepHit s p (.done hist)) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff s.out1
+      (ctx.repack s.c1) s.nextSnap s.win1 := by
+  have f := hok.inv.frame
+  have hm0 := (ha.stop.resolve_left hok.notStopped).2
   have hne_hd : gPhaseData ≠ gPhaseHeader := by decide
-  simp only [hp, hne_hd, ↓reduceIte] at hmd
-  obtain ⟨hbm1, hbm2, hpne, hpndone, hstinv⟩ := hmd
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by simp [hok.hp, gPhaseData, gPhaseError]
+  have hp_nhdr : ctx.st.phase ≠ gPhaseHeader := by simp [hok.hp, gPhaseData, gPhaseHeader]
+  obtain ⟨hout_step, hout1_toNat⟩ := dataStep_out_bounds hok h1.2 (by simp)
+  have hstep' := phase_stepOut_trans (ha.step hp_ne) h1.2.stepOut h1.1.pNeErr (by simp)
+  have hdec := h1.2.meas h1.1.pNeDone (by simp)
+  cases h1.2.state with
+  | done hbwf1 hbok1 hzk1 ho91 hbmd1
+    hwm1 =>
+    have hph : s.nextSnap.phase = gPhaseTrailer := by
+      simp [DataLoopStep.nextSnap, DataLoopStep.nextPhase, hbok1, hbmd1]
+    have hne_err : s.nextSnap.phase ≠ gPhaseError := by simp [hph, gPhaseTrailer, gPhaseError]
+    have hne_hdr : s.nextSnap.phase ≠ gPhaseHeader := by simp [hph, gPhaseTrailer, gPhaseHeader]
+    have hframe :=
+      readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) (out1 := s.out1) f
+        ⟨h1.2.hi, rfl, rfl, rfl, rfl, Nat.le_trans f.out0 hout_step, hok.hle1, hout1_toNat, by
+          simp [hph, gPhaseTrailer]⟩
+    have hst'inv : MemberStateInv s.nextSnap s.win1 (.done hist) := by
+      refine ⟨by simp [hph, gPhaseTrailer], ?_⟩
+      simp only [hph, show gPhaseTrailer ≠ gPhaseHeader by decide,
+        show gPhaseTrailer ≠ gPhaseData by decide, ↓reduceIte]
+      dsimp only [DataLoopStep.nextSnap]
+      rw [hout1_toNat]
+      exact ⟨hist, rfl, .done hbwf1 hbok1 hzk1 ho91 hbmd1 hwm1⟩
+    have hmeas' :
+      readMemberMeasure s.nextSnap.phase (.done hist)
+            (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1) +
+          (ctx.pref ++ [ctx.cur]).length ≤
+        readMemberMeasure ctx.st0.phase ctx.p0 (unseenBits ctx.src ctx.st0) := by
+      simp only [readMemberMeasure, hph, show gPhaseTrailer ≠ gPhaseHeader by decide,
+        show gPhaseTrailer ≠ gPhaseData by decide, ↓reduceIte, Phase.measure, hok.hp, hne_hd,
+        List.length_append, List.length_singleton,
+        show Window.rest ctx.d (ctx.repack s.c1) = Window.rest ctx.d s.c1 from rfl] at *
+      exact Nat.le_trans (by omega) hm0
+    have hsuff_ne : ctx.suff ≠ [] := fun hnil =>
+      budget_lt_absurd ⟨f.hbwf0, f.h65, f.hin0⟩ hmeas'
+        (by simpa [List.length_append] using hok.hsuff hnil)
+    refine
+      ⟨hframe, .done hist, hst'inv, (fun _ => hstep'), (fun h => absurd h.2 hne_err), fun _ tail =>
+        ?_, (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
+        (fun hzero _ => absurd (ha.znil hzero hp_ne).1 hp_nhdr), Or.inr ⟨hsuff_ne, hmeas'⟩⟩
+    rw [ha.cont hp_ne tail]
+    have hev1 := h1.2.evalMore (Or.inl (by simp)) (Spec.bitsOf tail) (by simp)
+    simp only [evalFromState, hok.hp, hne_hd, ↓reduceIte, hph,
+      show gPhaseTrailer ≠ gPhaseHeader by decide, show gPhaseTrailer ≠ gPhaseData by decide]
+    dsimp only [DataLoopStep.nextSnap]
+    rw [hev1]
+    simp only [show Window.rest ctx.d (ctx.repack s.c1) = Window.rest ctx.d s.c1 from rfl,
+      Phase.eval, Phase.hist, Option.bind_eq_bind, Option.bind_some]
+    rfl
+
+/-- Continuing-data branch (`p1 ≠ .error` and `p1 ≠ .done _`) of `readMemberStep_data`. -/
+private theorem readMemberStep_data_cont {ctx : ReadMemberCtx} {p p1 : Phase} (s : DataLoopStep ctx)
+    (hok : s.Ok)
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win p)
+    (h1 : MemberDataInv ctx.st ctx.win p ∧ p1 ≠ .error ∧ (∀ h, p1 ≠ .done h) ∧ DataStepHit s p p1) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff s.out1
+      (ctx.repack s.c1) s.nextSnap s.win1 := by
+  have f := hok.inv.frame
+  have hm0 := (ha.stop.resolve_left hok.notStopped).2
+  have hne_hd : gPhaseData ≠ gPhaseHeader := by decide
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by
+    rw [hok.hp]
+    decide
+  have hp_nhdr : ctx.st.phase ≠ gPhaseHeader := by
+    rw [hok.hp]
+    decide
+  obtain ⟨hbne1, hbne2, hbok1⟩ := stateInv_data_block_ne h1.2.2.2.state h1.2.1 h1.2.2.1
+  have hph : s.nextSnap.phase = gPhaseData := by
+    simp [DataLoopStep.nextSnap, DataLoopStep.nextPhase, hbok1, hbne1, hbne2]
+  obtain ⟨hout_step, hout1_toNat⟩ := dataStep_out_bounds hok h1.2.2.2 h1.2.1
+  have hne_err : s.nextSnap.phase ≠ gPhaseError := by
+    rw [hph]
+    decide
+  have hne_hdr : s.nextSnap.phase ≠ gPhaseHeader := by
+    rw [hph]
+    decide
+  have hframe :=
+    readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) (out1 := s.out1) f
+      ⟨h1.2.2.2.hi, rfl, rfl, rfl, rfl, by
+        have := f.out0
+        omega, hok.hle1, hout1_toNat, by
+        rw [hph]
+        decide⟩
+  have hst'inv : MemberStateInv s.nextSnap s.win1 p1 := by
+    refine
+      ⟨by
+        rw [hph]
+        decide, ?_⟩
+    simp only [hph, hne_hd, ↓reduceIte]
+    exact
+      ⟨hbne1, hbne2, h1.2.1, h1.2.2.1, by
+        simpa [DataLoopStep.nextSnap, hout1_toNat] using h1.2.2.2.state⟩
+  have hstep' := phase_stepOut_trans (ha.step hp_ne) h1.2.2.2.stepOut h1.1.pNeErr h1.2.1
+  have hdec := h1.2.2.2.meas h1.1.pNeDone h1.2.1
+  have hmeas' :
+    readMemberMeasure s.nextSnap.phase p1
+          (BitBuf.stream (Window.rest ctx.d (ctx.repack s.c1)) s.b1) +
+        (ctx.pref ++ [ctx.cur]).length ≤
+      readMemberMeasure ctx.st0.phase ctx.p0 (unseenBits ctx.src ctx.st0) := by
+    simp only [readMemberMeasure, hph, hne_hd, ↓reduceIte, hok.hp, List.length_append,
+      List.length_singleton] at *
+    have hrest_eq : Window.rest ctx.d (ctx.repack s.c1) = Window.rest ctx.d s.c1 := rfl
+    rw [hrest_eq]
+    exact Nat.le_trans (by omega) hm0
+  have hsuff_ne : ctx.suff ≠ [] := fun hnil =>
+    budget_lt_absurd ⟨f.hbwf0, f.h65, f.hin0⟩ hmeas'
+      (by simpa [List.length_append] using hok.hsuff hnil)
+  refine
+    ⟨hframe, p1, hst'inv, (fun _ => hstep'), (fun h => absurd h.2 hne_err), fun _ tail => ?_,
+      (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
+      (fun hzero _ => absurd (ha.znil hzero hp_ne).1 hp_nhdr), Or.inr ⟨hsuff_ne, hmeas'⟩⟩
+  rw [ha.cont hp_ne tail]
+  have hev1 := h1.2.2.2.evalMore (Or.inl h1.2.1) (Spec.bitsOf tail) (by simp)
+  simp only [evalFromState, hok.hp, hne_hd, ↓reduceIte, hph]
+  dsimp only [DataLoopStep.nextSnap]
+  rw [show Window.rest ctx.d (ctx.repack s.c1) = Window.rest ctx.d s.c1 from rfl, hev1]
+
+theorem readMemberStep_data (ctx : ReadMemberCtx) (s : DataLoopStep ctx) (hok : s.Ok) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff s.out1
+      (ctx.repack s.c1) s.nextSnap s.win1 := by
+  obtain ⟨p, ha⟩ := hok.inv.atPhase
+  have hmd : MemberDataInv ctx.st ctx.win p := by
+    have hm := ha.minv.2
+    simp only [hok.hp, show gPhaseData ≠ gPhaseHeader by decide, ↓reduceIte] at hm
+    exact hm
+  have histep := hok.histep
   rw [InflateStepPost] at histep
-  obtain ⟨p1, hstinv1, hc1hi, hstepOut, hev, hmeas, hevMore⟩ := histep p hpne (hout ▸ hstinv)
-  have hc1_hi : c1.hi = st0.inLen.toNat := hc1hi.trans hchi
-  have hc1_lo : st0.inPos.toNat ≤ c1.lo := Nat.le_trans hclo c1.inside.1
-  let c1' : Window 0 d.len := ⟨c1.lo, c1.hi, by
-    have := c.inside
-    have := c1.inside
-    omega⟩
-  have hc1_lohi : c1'.lo ≤ c1'.hi := c1.inside.2.1
-  have hrest_eq : Window.rest d c1' = Window.rest d c1 := rfl
-  have hout1_toNat : (UInt64.ofNat out1).toNat = out1 := by
-    simp [Nat.mod_eq_of_lt (by omega : out1 < 2 ^ 64)]
-  have hst_base : st'.inPos = st0.inPos ∧ st'.inLen = st0.inLen ∧ st'.eof = st0.eof ∧
-      st'.limit = st0.limit := ⟨hinp, hinl, heof, hlim⟩
-  have hp_ne : st.phase ≠ gPhaseError := hp ▸ (by decide : gPhaseData ≠ gPhaseError)
-  have hp_nhdr : st.phase ≠ gPhaseHeader := hp ▸ (by decide : gPhaseData ≠ gPhaseHeader)
+  have hst0 : StateInv ctx.st.z.bits ctx.st.z.block ctx.st.z.codes ctx.win ctx.out p := by
+    rw [← hok.inv.frame.outEq]
+    exact hmd.state
+  obtain ⟨p1, h1⟩ := histep p hmd.pNeErr hst0
+  have hit : DataStepHit s p p1 := ⟨h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1, h1.2.2.2.2.1, h1.2.2.2.2.2⟩
   by_cases hp1_err : p1 = .error
   · subst hp1_err
-    cases hstinv1 with
-    | error hbwf1 hzk1 _ herrCond =>
-      have hph : phase' = gPhaseError := by
-        rcases herrCond with hbf | hme
-        · simp [phase', hbf]
-        · have hneEnd : blk1.mode ≠ modeEnd := by
-            rw [hme, modeError, modeEnd]
-            decide
-          by_cases hb1 : b1.ok = true
-          · have hnb : (!b1.ok) = false := by simp [hb1]
-            have hneEndB : (blk1.mode == modeEnd) = false := beq_false_of_ne hneEnd
-            have hmeB : (blk1.mode == modeError) = true := beq_iff_eq.mpr hme
-            simp [phase', phase1, hnb, hneEndB, hmeB]
-          · have hbf : b1.ok = false := Bool.eq_false_iff.mpr hb1
-            simp [phase', hbf]
-      have h_err : st'.phase = gPhaseError := hph
-      have hle4' : st'.phase.toNat ≤ 4 := h_err ▸ (by decide : gPhaseError.toNat ≤ 4)
-      have hne_hdr : st'.phase ≠ gPhaseHeader :=
-        h_err ▸ (by decide : gPhaseError ≠ gPhaseHeader)
-      have hst'inv : MemberStateInv st' win1 .error := by
-        have hne0 : gPhaseError ≠ gPhaseHeader := by decide
-        have hne1 : gPhaseError ≠ gPhaseData := by decide
-        have hne2 : gPhaseError ≠ gPhaseTrailer := by decide
-        have hne3 : gPhaseError ≠ gPhaseCheck := by decide
-        refine ⟨hle4', ?_⟩
-        simp only [st', hph, hne0, hne1, hne2, hne3, ↓reduceIte]
-        exact ⟨trivial, hbwf1, hzk1⟩
-      have hout_eq1 : out1 = out := hstepOut
-      refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-        hst_base.2.2.1, hst_base.2.2.2, hout_eq1 ▸ hout0, hle1, hout1_toNat,
-        hle4', .error, hst'inv, (fun h => absurd h_err h), ?_, (fun h => absurd h_err h), ?_,
-        (fun h => absurd h hne_hdr), (fun _ h => absurd h_err h),
-        Or.inl (Or.inl (h_err ▸ (by decide : 2 < gPhaseError.toNat)))⟩
-      · rintro ⟨hne, _⟩ tail
-        have hbig := rest_length_bits (b := st.z.bits) (h1024 hne)
-        have hev1 := hevMore (Or.inr hbig) (Spec.bitsOf tail) (by simp)
-        rw [hcont hp_ne tail]
-        exact evalFromState_of_phase_none hp (by simpa [Phase.eval] using hev1)
-      · intro _
-        have hnil := hcont hp_ne []
-        simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
-        rw [hnil]
-        exact evalFromState_of_phase_none hp (by simpa [Phase.eval] using hev)
+    exact readMemberStep_data_err s hok ha hit
   · by_cases hp1_done : ∃ hist, p1 = .done hist
     · obtain ⟨hist, rfl⟩ := hp1_done
-      cases hstinv1 with
-      | done hbwf1 hbok1 hzk1 ho91 hbmd1 hwm1 =>
-        have hph : phase' = gPhaseTrailer := by simp [phase', phase1, hbok1, hbmd1]
-        have hout_step : out ≤ out1 := by
-          rcases hstepOut with ⟨added, _, ho⟩
-          omega
-        have hph' : st'.phase = gPhaseTrailer := hph
-        have hle4' : st'.phase.toNat ≤ 4 := hph' ▸ (by decide : gPhaseTrailer.toNat ≤ 4)
-        have hne_err : st'.phase ≠ gPhaseError :=
-          hph' ▸ (by decide : gPhaseTrailer ≠ gPhaseError)
-        have hne_hdr : st'.phase ≠ gPhaseHeader :=
-          hph' ▸ (by decide : gPhaseTrailer ≠ gPhaseHeader)
-        have hst'inv : MemberStateInv st' win1 (.done hist) := by
-          have hne0 : gPhaseTrailer ≠ gPhaseHeader := by decide
-          have hne1 : gPhaseTrailer ≠ gPhaseData := by decide
-          refine ⟨hle4', ?_⟩
-          simp only [st', hph, hne0, hne1, ↓reduceIte, hout1_toNat]
-          exact ⟨hist, rfl, .done hbwf1 hbok1 hzk1 ho91 hbmd1 hwm1⟩
-        have hstep' : Phase.StepOut p0 (.done hist) st0.outPos.toNat out1 :=
-          phase_stepOut_trans (hstep hp_ne) hstepOut hpne (by simp)
-        have hcont' : ∀ tail : List UInt8,
-            evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
-              evalFromState st' (.done hist)
-                (BitBuf.stream (Window.rest d c1') b1 ++ Spec.bitsOf tail) := by
-          intro tail
-          rw [hcont hp_ne tail]
-          have hev1 := hevMore (Or.inl (by simp)) (Spec.bitsOf tail) (by simp)
-          have h0 : gPhaseTrailer ≠ gPhaseHeader := by decide
-          have h1 : gPhaseTrailer ≠ gPhaseData := by decide
-          simp only [evalFromState, hp, hne_hd, ↓reduceIte, st', hph, h0, h1, hrest_eq]
-          rw [hev1]
-          simp only [Phase.eval, Option.bind_eq_bind, Option.bind_some, Phase.hist]
-          rfl
-        have hmeas' : readMemberMeasure st'.phase (.done hist)
-            (BitBuf.stream (Window.rest d c1') b1) + (pref ++ [cur]).length ≤
-            readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-          have hdec := hmeas hpndone (by simp)
-          have h0 : gPhaseTrailer ≠ gPhaseHeader := by decide
-          have h1 : gPhaseTrailer ≠ gPhaseData := by decide
-          simp only [readMemberMeasure, st', hph, h0, h1, ↓reduceIte, Phase.measure, hrest_eq,
-            hp, hne_hd, List.length_append, List.length_singleton] at *
-          omega
-        have hsuff_ne : suff ≠ [] := fun hnil =>
-          budget_lt_absurd hbwf0 h65 hin0 hmeas' (by
-            simpa [List.length_append] using hsuff hnil)
-        refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-          hst_base.2.2.1, hst_base.2.2.2, by omega, hle1, hout1_toNat, hle4', .done hist, hst'inv,
-          (fun _ => hstep'), (fun h => absurd h.2 hne_err), (fun _ => hcont'),
-          (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
-          (fun hzero _ => absurd (hznil hzero hp_ne).1 hp_nhdr), Or.inr ⟨hsuff_ne, hmeas'⟩⟩
-    · have hp1_ndone : ∀ h, p1 ≠ .done h := fun h e => hp1_done ⟨h, e⟩
-      obtain ⟨hbne1, hbne2, hbok1⟩ := stateInv_data_block_ne hstinv1 hp1_err hp1_ndone
-      have hph : phase' = gPhaseData := by simp [phase', phase1, hbok1, hbne1, hbne2]
-      have hout_step : out ≤ out1 := by
-        cases p1 with
-        | error => exact absurd rfl hp1_err
-        | header _ | stored _ _ _ | codes _ _ _ _ | done _ =>
-          rcases hstepOut with ⟨_, _, ho⟩
-          omega
-      have hph' : st'.phase = gPhaseData := hph
-      have hle4' : st'.phase.toNat ≤ 4 := hph' ▸ (by decide : gPhaseData.toNat ≤ 4)
-      have hne_err : st'.phase ≠ gPhaseError := hph' ▸ (by decide : gPhaseData ≠ gPhaseError)
-      have hne_hdr : st'.phase ≠ gPhaseHeader :=
-          hph' ▸ (by decide : gPhaseData ≠ gPhaseHeader)
-      have hst'inv : MemberStateInv st' win1 p1 := by
-        refine ⟨hle4', ?_⟩
-        simp only [st', hph, hne_hd, ↓reduceIte, hout1_toNat]
-        exact ⟨hbne1, hbne2, hp1_err, hp1_ndone, hstinv1⟩
-      have hstep' := phase_stepOut_trans (hstep hp_ne) hstepOut hpne hp1_err
-      have hcont' : ∀ tail : List UInt8,
-          evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
-            evalFromState st' p1 (BitBuf.stream (Window.rest d c1') b1 ++ Spec.bitsOf tail) := by
-        intro tail
-        rw [hcont hp_ne tail]
-        have hev1 := hevMore (Or.inl hp1_err) (Spec.bitsOf tail) (by simp)
-        simp only [evalFromState, hp, hne_hd, ↓reduceIte, st', hph, hrest_eq, hev1]
-      have hmeas' : readMemberMeasure st'.phase p1
-          (BitBuf.stream (Window.rest d c1') b1) + (pref ++ [cur]).length ≤
-          readMemberMeasure st0.phase p0 (unseenBits src st0) := by
-        have hdec := hmeas hpndone hp1_err
-        simp only [readMemberMeasure, st', hph, hne_hd, ↓reduceIte, hrest_eq, hp,
-          List.length_append, List.length_singleton] at *
-        omega
-      have hsuff_ne : suff ≠ [] := fun hnil =>
-        budget_lt_absurd hbwf0 h65 hin0 hmeas' (by
-          simpa [List.length_append] using hsuff hnil)
-      refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-        hst_base.2.2.1, hst_base.2.2.2, by omega, hle1, hout1_toNat, hle4', p1, hst'inv,
-        (fun _ => hstep'), (fun h => absurd h.2 hne_err), (fun _ => hcont'),
-        (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
-        (fun hzero _ => absurd (hznil hzero hp_ne).1 hp_nhdr), Or.inr ⟨hsuff_ne, hmeas'⟩⟩
+      exact readMemberStep_data_done s hok ha ⟨hmd, hit⟩
+    · exact readMemberStep_data_cont s hok ha ⟨hmd, hp1_err, fun h e => hp1_done ⟨h, e⟩, hit⟩
 
-theorem readMemberStep_trailer {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap}
-    {p0 : Phase} {pref suff : List Nat} {cur out : Nat} {c : Window 0 d.len}
-    {c1 : Window c.lo c.hi} {st : GzSnap} {win : Arr UInt8 98304} {b1 : BitBuf} {vc vs : UInt64}
-    (hinv : ReadMemberLoopInv d src st0 p0 pref (cur :: suff) out c st win)
-    (hnot : ¬ ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat)
-    (hp : st.phase = gPhaseTrailer)
-    (htp : TrailerPost d c st.z.bits vc.toNat vs.toNat c1 b1) :
-    let phase' := if !b1.ok then gPhaseError else gPhaseCheck
-    let st' := GzSnap.mk phase' st.headState st.headFlg st.headSkip
-      { block := st.z.block, bits := b1, codes := st.z.codes }
-      st.inPos st.inLen st.eof st.outPos st.limit vc vs
-    ReadMemberLoopInv d src st0 p0 (pref ++ [cur]) suff out
-      ⟨c1.lo, c1.hi, by
-        have := c.inside
-        have := c1.inside
-        omega⟩ st' win := by
-  intro phase' st'
-  rcases hinv with ⟨hd, h65, hin0, hbwf0, hchi, hclo, hlohi, hinp, hinl, heof, hlim, hout0,
-    houtl, hout, hple4, p, hminv, hstep, herrN, hcont, herrE, hs0, hznil, hstop⟩
-  have h1024 : !st0.eof = true → 1024 ≤ (Window.rest d c).length := by
-    intro hne
-    by_cases hge : 1024 ≤ (Window.rest d c).length
-    · exact hge
-    · exact absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hge⟩)) hnot
-  rcases hminv with ⟨_, hmt⟩
+/-- Trailer-phase step data for `readMemberStep_trailer`. This is data. -/
+structure TrailerLoopStep (ctx : ReadMemberCtx) where
+  /-- cursor window after reading trailer -/
+  c1 : Window ctx.c.lo ctx.c.hi
+  /-- bit buffer after reading trailer -/
+  b1 : BitBuf
+  /-- trailer CRC-32 -/
+  vc : UInt64
+  /-- trailer ISIZE -/
+  vs : UInt64
+
+/-- Next phase computed by `readMember` after reading a trailer. -/
+def TrailerLoopStep.nextPhase {ctx : ReadMemberCtx} (s : TrailerLoopStep ctx) : UInt64 :=
+  if !s.b1.ok then gPhaseError else gPhaseCheck
+
+/-- Next snapshot computed by `readMember` after reading a trailer. -/
+def TrailerLoopStep.nextSnap {ctx : ReadMemberCtx} (s : TrailerLoopStep ctx) : GzSnap :=
+  ⟨s.nextPhase, ctx.st.headState, ctx.st.headFlg, ctx.st.headSkip,
+    { block := ctx.st.z.block, bits := s.b1, codes := ctx.st.z.codes }, ctx.st.inPos, ctx.st.inLen,
+    ctx.st.eof, ctx.st.outPos, ctx.st.limit, s.vc, s.vs⟩
+
+/-- Hypotheses for `readMemberStep_trailer`. This is proof-only evidence. -/
+structure TrailerLoopStep.Ok {ctx : ReadMemberCtx} (s : TrailerLoopStep ctx) : Prop where
+  /-- loop invariant holds before the step -/
+  inv :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+      ctx.st ctx.win
+  /-- loop has not stopped -/
+  notStopped :
+    ¬ReadMemberStopped ctx.st0.eof (Window.rest ctx.d ctx.c).length ctx.st.phase ctx.out
+        ctx.st0.limit.toNat
+  /-- currently in trailer phase -/
+  hp : ctx.st.phase = gPhaseTrailer
+  /-- `readTrailer` postcondition -/
+  htp : TrailerPost ctx.d ctx.c ctx.st.z.bits s.vc.toNat s.vs.toNat s.c1 s.b1
+
+/-- Success branch (`b1.ok = true`) of `readMemberStep_trailer`. -/
+private theorem readMemberStep_trailer_ok {ctx : ReadMemberCtx} (s : TrailerLoopStep ctx)
+    (hok : s.Ok) {hist : List UInt8}
+    (ha :
+      ReadMemberLoopAt ctx.d ctx.src ctx.st0 ctx.p0 ctx.pref (ctx.cur :: ctx.suff) ctx.out ctx.c
+        ctx.st ctx.win (.done hist))
+    (h1 :
+      StateInv ctx.st.z.bits ctx.st.z.block ctx.st.z.codes ctx.win ctx.st.outPos.toNat
+          (.done hist) ∧
+        s.b1.ok = true) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  have f := hok.inv.frame
+  have h0 : gPhaseTrailer ≠ gPhaseHeader := by decide
+  have h1' : gPhaseTrailer ≠ gPhaseData := by decide
+  have hp_ne : ctx.st.phase ≠ gPhaseError := by
+    rw [hok.hp]
+    decide
+  have hp_nhdr : ctx.st.phase ≠ gPhaseHeader := by
+    rw [hok.hp]
+    decide
+  cases h1.1 with
+  | done hbwf hbok hzk ho9 hbmd
+    hwm =>
+    obtain ⟨hmod8, hvc, hvs_more⟩ := hok.htp.onOk hbwf hbok h1.2
+    obtain ⟨hvs, htr_more⟩ := hvs_more
+    have hph : s.nextSnap.phase = gPhaseCheck := by
+      simp [TrailerLoopStep.nextSnap, TrailerLoopStep.nextPhase, h1.2]
+    have hne_err : s.nextSnap.phase ≠ gPhaseError := by
+      rw [hph]
+      decide
+    have hne_hdr : s.nextSnap.phase ≠ gPhaseHeader := by
+      rw [hph]
+      decide
+    have hframe :=
+      readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) f
+        ⟨hok.htp.hi, rfl, rfl, rfl, rfl, f.out0, f.outLim, f.outEq, by
+          rw [hph]
+          decide⟩
+    have hst'inv : MemberStateInv s.nextSnap ctx.win (.done hist) := by
+      refine
+        ⟨by
+          rw [hph]
+          decide, ?_⟩
+      simp only [hph, show gPhaseCheck ≠ gPhaseHeader by decide,
+        show gPhaseCheck ≠ gPhaseData by decide, show gPhaseCheck ≠ gPhaseTrailer by decide,
+        ↓reduceIte]
+      exact ⟨⟨hist, rfl, .done (hok.htp.wf hbwf) h1.2 hzk ho9 hbmd hwm⟩, hmod8, hvc, hvs⟩
+    refine
+      ⟨hframe, .done hist, hst'inv, (fun _ => ha.step hp_ne), (fun h => absurd h.2 hne_err),
+        fun _ tail => ?_, (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
+        (fun hzero _ => absurd (ha.znil hzero hp_ne).1 hp_nhdr),
+        Or.inl
+          (Or.inl
+            (by
+              rw [hph]
+              decide))⟩
+    rw [ha.cont hp_ne tail]
+    obtain ⟨bs, hbs, hle⟩ := (htr_more (Spec.bitsOf tail) (by simp)).exists_bytes
+    obtain ⟨hle0, hle4⟩ := hle
+    simp only [evalFromState, hok.hp, h0, h1', ↓reduceIte, hph,
+      show gPhaseCheck ≠ gPhaseHeader by decide, show gPhaseCheck ≠ gPhaseData by decide,
+      show gPhaseCheck ≠ gPhaseTrailer by decide, Option.bind_eq_bind, hbs, Option.bind_some, hle0,
+      hle4, Phase.hist]
+    rfl
+
+theorem readMemberStep_trailer (ctx : ReadMemberCtx) (s : TrailerLoopStep ctx) (hok : s.Ok) :
+    ReadMemberLoopInv ctx.d ctx.src ctx.st0 ctx.p0 (ctx.pref ++ [ctx.cur]) ctx.suff ctx.out
+      (ctx.repack s.c1) s.nextSnap ctx.win := by
+  have f := hok.inv.frame
+  obtain ⟨p, ha⟩ := hok.inv.atPhase
+  have h1024 : !ctx.st0.eof = true → 1024 ≤ (Window.rest ctx.d ctx.c).length := fun hne =>
+    Classical.byCases (fun hge : 1024 ≤ (Window.rest ctx.d ctx.c).length => hge)
+      (fun hlt => absurd (Or.inr (Or.inl ⟨hne, Nat.lt_of_not_ge hlt⟩)) hok.notStopped)
   have h0 : gPhaseTrailer ≠ gPhaseHeader := by decide
   have h1 : gPhaseTrailer ≠ gPhaseData := by decide
-  simp only [hp, h0, h1, ↓reduceIte] at hmt
+  have hmt :
+    ∃ hist,
+      p = .done hist ∧
+        StateInv ctx.st.z.bits ctx.st.z.block ctx.st.z.codes ctx.win ctx.st.outPos.toNat
+          (.done hist) := by
+    have hm := ha.minv.2
+    simp only [hok.hp, h0, h1, ↓reduceIte] at hm
+    exact hm
   obtain ⟨hist, rfl, hstinv⟩ := hmt
-  have hp_ne : st.phase ≠ gPhaseError := hp ▸ (by decide : gPhaseTrailer ≠ gPhaseError)
-  have hp_nhdr : st.phase ≠ gPhaseHeader := hp ▸ (by decide : gPhaseTrailer ≠ gPhaseHeader)
-  cases hstinv with
-  | done hbwf hbok hzk ho9 hbmd hwm =>
-    rcases htp with ⟨hc1hi, hbwf', _, htr⟩
-    obtain ⟨htr_ok, htr_bad⟩ := htr hbwf hbok
-    have hc1_hi : c1.hi = st0.inLen.toNat := hc1hi.trans hchi
-    have hc1_lo : st0.inPos.toNat ≤ c1.lo := Nat.le_trans hclo c1.inside.1
-    let c1' : Window 0 d.len := ⟨c1.lo, c1.hi, by
-      have := c.inside
-      have := c1.inside
-      omega⟩
-    have hc1_lohi : c1'.lo ≤ c1'.hi := c1.inside.2.1
-    have hrest_eq : Window.rest d c1' = Window.rest d c1 := rfl
-    have hst_base : st'.inPos = st0.inPos ∧ st'.inLen = st0.inLen ∧ st'.eof = st0.eof ∧
-        st'.limit = st0.limit := ⟨hinp, hinl, heof, hlim⟩
-    by_cases hb1ok : b1.ok = true
-    · obtain ⟨hmod8, hvc, hvs, htr_more⟩ := htr_ok hb1ok
-      have hph : phase' = gPhaseCheck := by simp [phase', hb1ok]
-      have hph' : st'.phase = gPhaseCheck := hph
-      have hle4' : st'.phase.toNat ≤ 4 := hph' ▸ (by decide : gPhaseCheck.toNat ≤ 4)
-      have hne_err : st'.phase ≠ gPhaseError := hph' ▸ (by decide : gPhaseCheck ≠ gPhaseError)
-      have hne_hdr : st'.phase ≠ gPhaseHeader :=
-        hph' ▸ (by decide : gPhaseCheck ≠ gPhaseHeader)
-      have hst'inv : MemberStateInv st' win (.done hist) := by
-        have hc0 : gPhaseCheck ≠ gPhaseHeader := by decide
-        have hc1 : gPhaseCheck ≠ gPhaseData := by decide
-        have hc2 : gPhaseCheck ≠ gPhaseTrailer := by decide
-        refine ⟨hle4', ?_⟩
-        simp only [st', hph, hc0, hc1, hc2, ↓reduceIte]
-        exact ⟨hist, rfl, .done (hbwf' hbwf) hb1ok hzk ho9 hbmd hwm, hmod8, hvc, hvs⟩
-      have hcont' : ∀ tail : List UInt8,
-          evalFromState st0 p0 (unseenBits src st0 ++ Spec.bitsOf tail) =
-            evalFromState st' (.done hist)
-              (BitBuf.stream (Window.rest d c1') b1 ++ Spec.bitsOf tail) := by
-        intro tail
-        rw [hcont hp_ne tail]
-        obtain ⟨bs, hbs, hle0, hle4⟩ := htr_more (Spec.bitsOf tail) (by simp)
-        have hc0 : gPhaseCheck ≠ gPhaseHeader := by decide
-        have hc1 : gPhaseCheck ≠ gPhaseData := by decide
-        have hc2 : gPhaseCheck ≠ gPhaseTrailer := by decide
-        simp only [evalFromState, hp, h0, h1, ↓reduceIte, st', hph, hc0, hc1, hc2, hrest_eq,
-          Option.bind_eq_bind, hbs, Option.bind_some, hle0, hle4, Phase.hist]
-      refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-        hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .done hist, hst'inv,
-        (fun _ => hstep hp_ne), (fun h => absurd h.2 hne_err), (fun _ => hcont'),
-        (fun h => absurd h hne_err), (fun h => absurd h hne_hdr),
-        (fun hzero _ => absurd (hznil hzero hp_ne).1 hp_nhdr),
-        Or.inl (Or.inl (hph' ▸ (by decide : 2 < gPhaseCheck.toNat)))⟩
-    · have hb1f : b1.ok = false := Bool.eq_false_iff.mpr hb1ok
-      obtain ⟨_, hraw72, hnone_tr⟩ := htr_bad hb1f
-      have hph : phase' = gPhaseError := by simp [phase', hb1f]
-      have h_err : st'.phase = gPhaseError := hph
-      have hle4' : st'.phase.toNat ≤ 4 := h_err ▸ (by decide : gPhaseError.toNat ≤ 4)
-      have hne_hdr : st'.phase ≠ gPhaseHeader :=
-        h_err ▸ (by decide : gPhaseError ≠ gPhaseHeader)
-      have hst'inv : MemberStateInv st' win .error := by
-        have hc0 : gPhaseError ≠ gPhaseHeader := by decide
-        have hc1 : gPhaseError ≠ gPhaseData := by decide
-        have hc2 : gPhaseError ≠ gPhaseTrailer := by decide
-        have hc3 : gPhaseError ≠ gPhaseCheck := by decide
-        refine ⟨hle4', ?_⟩
-        simp only [st', hph, hc0, hc1, hc2, hc3, ↓reduceIte]
-        exact ⟨trivial, hbwf' hbwf, hzk⟩
-      refine ⟨hd, h65, hin0, hbwf0, hc1_hi, hc1_lo, hc1_lohi, hst_base.1, hst_base.2.1,
-        hst_base.2.2.1, hst_base.2.2.2, hout0, houtl, hout, hle4', .error, hst'inv,
-        (fun h => absurd h_err h), ?_, (fun h => absurd h_err h), ?_,
-        (fun h => absurd h hne_hdr), (fun _ h => absurd h_err h),
-        Or.inl (Or.inl (h_err ▸ (by decide : 2 < gPhaseError.toNat)))⟩
-      · rintro ⟨hne, _⟩
+  by_cases hb1ok : s.b1.ok = true
+  · exact readMemberStep_trailer_ok s hok ha ⟨hstinv, hb1ok⟩
+  · have hb1f : s.b1.ok = false := Bool.eq_false_iff.mpr hb1ok
+    have hp_ne : ctx.st.phase ≠ gPhaseError := by
+      rw [hok.hp]
+      decide
+    cases hstinv with
+    | done hbwf hbok hzk _ _
+      _ =>
+      obtain ⟨_, hraw72, hnone_tr⟩ := hok.htp.onBad hbwf hbok hb1f
+      have hph : s.nextSnap.phase = gPhaseError := by
+        simp [TrailerLoopStep.nextSnap, TrailerLoopStep.nextPhase, hb1f]
+      refine
+        readMemberLoop_step_error
+          (readMemberFrame_step (c1 := s.c1) (st' := s.nextSnap) f
+            ⟨hok.htp.hi, rfl, rfl, rfl, rfl, f.out0, f.outLim, f.outEq, by
+              rw [hph]
+              decide⟩)
+          ⟨hph, hok.htp.wf hbwf, hzk⟩ ?_ ?_
+      · intro hne
         exfalso
-        have hbig := rest_length_bits (b := st.z.bits) (h1024 hne)
+        have hbig := rest_length_bits (b := ctx.st.z.bits) (h1024 hne)
         omega
-      · intro _
-        have hnil := hcont hp_ne []
+      · have hnil := ha.cont hp_ne []
         simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hnil
         rw [hnil]
-        exact evalFromState_of_trailer_none hp hnone_tr
+        exact evalFromState_of_trailer_none hok.hp hnone_tr
 
-theorem readMemberLoop_break {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap}
-    {p0 : Phase} {pref suff : List Nat} {out : Nat} {c : Window 0 d.len}
-    {st : GzSnap} {win : Arr UInt8 98304}
+theorem readMemberLoop_break {d src st0 p0 pref suff pref' out c st win}
     (hinv : ReadMemberLoopInv d src st0 p0 pref suff out c st win)
     (hstop : ReadMemberStopped st0.eof (Window.rest d c).length st.phase out st0.limit.toNat) :
-    ReadMemberLoopInv d src st0 p0 pref [] out c st win := by
-  rcases hinv with ⟨hd, h65, hin0, hbwf0, hchi, hclo, hlohi, hinp, hinl, heof, hlim, hout0,
-    houtl, hout, hple4, p, hminv, hstep, herrN, hcont, herrE, hs0, hznil, _⟩
-  exact ⟨hd, h65, hin0, hbwf0, hchi, hclo, hlohi, hinp, hinl, heof, hlim, hout0, houtl, hout,
-    hple4, p, hminv, hstep, herrN, hcont, herrE, hs0, hznil, Or.inl hstop⟩
+    ReadMemberLoopInv d src st0 p0 pref' [] out c st win := by
+  obtain ⟨p, ha⟩ := hinv.atPhase
+  exact ⟨hinv.frame, p, { ha with stop := Or.inl hstop }⟩
 
-theorem readMember_post_of {d : Slice UInt8} {src : Arr UInt8 65536} {st0 st1 : GzSnap}
-    {_win0 win1 : Arr UInt8 98304} {p0 : Phase} {pref : List Nat} {out : Nat}
-    {c : Window 0 d.len}
+/-- Updating only `inPos` preserves `MemberStateInv`. -/
+private theorem memberStateInv_with_inPos {st win p inPos1} (h : MemberStateInv st win p) :
+    MemberStateInv { st with inPos := inPos1 } win p := by
+  refine ⟨h.1, ?_⟩
+  have hb := h.2
+  dsimp only at hb ⊢
+  split at hb <;> rename_i h0
+  · simp only [h0, ↓reduceIte]
+    exact ⟨hb.vh, hb.hs17, hb.blk, hb.codes, hb.out0, hb.phase, hb.wm, hb.wf, hb.ok⟩
+  · simp only [h0, ↓reduceIte]
+    split at hb <;> rename_i h1
+    · simp only [h1, ↓reduceIte]
+      exact ⟨hb.neEnd, hb.neErr, hb.pNeErr, hb.pNeDone, hb.state⟩
+    · simp only [h1, ↓reduceIte]
+      split at hb <;> rename_i h2
+      · simp only [h2, ↓reduceIte]
+        exact hb
+      · simp only [h2, ↓reduceIte]
+        split at hb <;> rename_i h3
+        · simp only [h3, ↓reduceIte]
+          exact ⟨hb.doneState, hb.mod8, hb.crcLt, hb.sizeLt⟩
+        · simp only [h3, ↓reduceIte]
+          exact hb
+
+theorem readMember_post_of {d src st0 st1 win1 p0 pref out c inPos1}
     (hinv : ReadMemberLoopInv d src st0 p0 pref [] out c st1 win1)
-    (hin1 : st1.inPos.toNat = c.lo) (hout1 : st1.outPos.toNat = out)
-    (hinL1 : st1.inLen = st0.inLen) (heof1 : st1.eof = st0.eof) (hlim1 : st1.limit = st0.limit)
-    (_hlim0 : st0.limit.toNat ≤ 98304) :
-    ∃ p1 : Phase, ReadMemberPostOf st0 st1 src win1 p0 p1 := by
-  rcases hinv with ⟨hd, _, _, _, hchi, hclo, hlohi, _, _, _, _, hout0, houtl, _, _, p1,
-    hminv, hstep, herrN, hcont, herrE, hs0, hznil, hstop⟩
+    (h1 :
+      inPos1.toNat = c.lo ∧
+        st1.outPos.toNat = out ∧
+        st1.inLen = st0.inLen ∧ st1.eof = st0.eof ∧ st1.limit = st0.limit) :
+    ∃ p1 : Phase, ReadMemberPostOf st0 { st1 with inPos := inPos1 } src win1 p0 p1 := by
+  have f := hinv.frame
+  obtain ⟨p1, ha⟩ := hinv.atPhase
   have hstop' :
-      ReadMemberStopped st0.eof (Window.rest d c).length st1.phase out st0.limit.toNat := by
-    rcases hstop with hs | ⟨hne, _⟩
+    ReadMemberStopped st0.eof (Window.rest d c).length st1.phase out st0.limit.toNat := by
+    rcases ha.stop with hs | ⟨hne, _⟩
     · exact hs
     · exact absurd rfl hne
-  have hrest : Window.rest d c = inBufSlice src st1.inPos.toNat st1.inLen.toNat := by
-    simp only [Window.rest, hd, hchi, hin1, hinL1, inBufSlice]
-  have hlen1 : st1.inLen.toNat = c.hi := by
-    rw [hinL1, hchi]
-  refine ⟨p1, heof1, hinL1, hlim1,
-    (by
-      rw [hin1, hlen1]
-      exact hlohi),
-    (by
-      rw [hin1]
-      exact hclo),
-    (by
-      rw [hout1]
-      exact hout0),
-    (by
-      rw [hout1, congrArg UInt64.toNat hlim1]
-      exact houtl),
-    hminv,
-    (fun hne => hout1 ▸ hstep hne), ?_, herrN, ?_, herrE, fun hp hh => ?_, fun hz hne => ?_⟩
-  · simpa [hrest, hout1, hlim1] using hstop'
-  · intro hne tail
-    have heq := hcont hne tail
-    simpa [unseenBits, hrest] using heq
-  · rcases hs0 hp hh with ⟨hc, hz, hp0, hh0⟩
-    exact ⟨UInt64.toNat_inj.mp (by rw [hin1, hc]), hz, hp0, hh0⟩
-  · rcases hznil hz hne with ⟨hp, hs, hnil⟩
+  have hrest : Window.rest d c = inBufSlice src inPos1.toNat st1.inLen.toNat := by
+    simp only [Window.rest, f.hd, f.hchi, h1.1, h1.2.2.1, inBufSlice]
+  refine
+    ⟨p1, h1.2.2.2.1, h1.2.2.1, h1.2.2.2.2,
+      (by
+        dsimp only
+        rw [h1.1, h1.2.2.1, ← f.hchi]
+        exact f.hlohi),
+      (by
+        dsimp only
+        rw [h1.1]
+        exact f.hclo),
+      (by
+        dsimp only
+        rw [h1.2.1]
+        exact f.out0),
+      (by
+        dsimp only
+        rw [h1.2.1, congrArg UInt64.toNat h1.2.2.2.2]
+        exact f.outLim),
+      memberStateInv_with_inPos ha.minv,
+      (fun hne => by
+        dsimp only
+        rw [h1.2.1]
+        exact ha.step hne),
+      (by simpa [hrest, h1.2.1, h1.2.2.2.2] using hstop'), ha.errN,
+      (fun hne tail => by simpa [unseenBits, hrest, evalFromState] using ha.cont hne tail), ha.errE,
+      fun hp hh => ?_, fun hz hne => ?_⟩
+  · rcases ha.stay0 hp hh with ⟨hc, hz, hp0, hh0⟩
+    exact
+      ⟨UInt64.toNat_inj.mp
+          (by
+            dsimp only
+            rw [h1.1, hc]),
+        hz, hp0, hh0⟩
+  · rcases ha.znil hz hne with ⟨hp, hs, hnil⟩
     exact ⟨hp, hs, by simpa [unseenBits, hrest] using hnil⟩
 
 /-! ## `GunzipTraceOk`, `GunzipRunning`, and step/exit theorems -/
@@ -3002,11 +3621,11 @@ theorem readMember_post_of {d : Slice UInt8} {src : Arr UInt8 65536} {st0 st1 : 
 def exitZero (e : Event) : Prop :=
   Io.StdioEvent.ofEvent e = some (.exit 0)
 
-private theorem exitZero_iff_of_exitEventsStatus {status : UInt64} {events : List Event}
-    {w r : List UInt8} (h : ExitEventsStatus status events w r)
-    {e : Event} (he : e ∈ events) (hcall : e.call.name = .syscall 60) :
+private theorem exitZero_iff_of_exitEventsStatus {status events w r e}
+    (h : ExitEventsStatus status events w r) (he : e ∈ events) (hcall : e.call.name = .syscall 60) :
     exitZero e ↔ status = 0 := by
-  obtain ⟨e0, he0_mem, he0_name, he0_of⟩ := h.2.1
+  obtain ⟨e0, he0_mem, he0_rest⟩ := h.2.1
+  obtain ⟨he0_name, he0_of⟩ := he0_rest
   obtain ⟨b0, a0, rfl⟩ := List.mem_iff_append.mp he0_mem
   obtain ⟨b, a, he_eq⟩ := List.mem_iff_append.mp he
   have ha0 : a0 = [] := h.1 b0 e0 a0 rfl he0_name
@@ -3020,12 +3639,13 @@ private theorem exitZero_iff_of_exitEventsStatus {status : UInt64} {events : Lis
 `exit`, `exit` with status `0` guarantees non-empty input decoding via `Spec.gunzip` to `writes`,
 and any non-zero `exit` guarantees either empty input or `Spec.gunzip` returning `none`. -/
 def GunzipTraceOk (trace : List Event) : Prop :=
-  (∀ before e after,
-    trace = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  (∀ e ∈ trace, e.call.name = .syscall 60 →
-    (exitZero e → reads trace ≠ [] ∧ Spec.gunzip (reads trace) = some (writes trace)) ∧
-    (¬ exitZero e → reads trace = [] ∨ Spec.gunzip (reads trace) = none))
+  (∀ before e after, trace = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
+    (∀ e ∈ trace,
+      e.call.name = .syscall 60 →
+        (exitZero e → reads trace ≠ [] ∧ Spec.gunzip (reads trace) = some (writes trace)) ∧
+          (¬exitZero e → reads trace = [] ∨ Spec.gunzip (reads trace) = none))
 
+/-- The empty trace satisfies `GunzipTraceOk`. -/
 theorem gunzipTraceOk_nil : GunzipTraceOk [] := by
   constructor
   · intro before e after heq _
@@ -3033,6 +3653,7 @@ theorem gunzipTraceOk_nil : GunzipTraceOk [] := by
   · intro _ he
     cases he
 
+/-- `GunzipTraceOk` is closed under taking prefixes. -/
 theorem gunzipTraceOk_prefixClosed : Trace.PrefixClosed GunzipTraceOk := by
   rintro trace trace' ⟨suf, rfl⟩ ⟨hnoAfter, hdone⟩
   refine ⟨fun before e after heq hex => ?_, fun e hemem hex => ?_⟩
@@ -3044,38 +3665,59 @@ theorem gunzipTraceOk_prefixClosed : Trace.PrefixClosed GunzipTraceOk := by
     subst hsuf
     simpa using hdone e (by simpa using hemem) hex
 
-/-- Witness payload of `GunzipRunning` at fixed `(pastMember, prefixOut, curOut, p)`. -/
-def GunzipRunningAt (st : GzSnap) (inbuf : Arr UInt8 65536) (win : Arr UInt8 98304)
-    (crc size : UInt64) (trace : List Event)
-    (pastMember : Bool) (prefixOut curOut : List UInt8) (p : Phase) : Prop :=
-  writes trace = prefixOut ++ curOut ∧
-  p.hist = curOut ∧
-  crc = crcFold 0xFFFFFFFF curOut ∧
-  size.toNat = curOut.length % 2 ^ 64 ∧
-  MemberStateInv st win p ∧
-  (reads trace ≠ [] ↔
-    pastMember = true ∨ st.phase ≠ gPhaseHeader ∨ st.headState.toNat ≠ 0 ∨
-      unseenBits inbuf st ≠ []) ∧
-  (pastMember = true → st.phase = gPhaseHeader → st.headState.toNat = 0 →
-    unseenBits inbuf st ≠ []) ∧
-  (∀ tail : List UInt8,
-    Spec.gunzip (reads trace ++ tail) =
-      tailGunzip prefixOut st p (unseenBits inbuf st ++ Spec.bitsOf tail))
+/-- Witness payload of `GunzipRunning` at fixed `(pastMember, prefixOut, curOut, p)`.
+This is proof-only evidence. -/
+structure GunzipRunningAt (st : GzSnap) (inbuf : Arr UInt8 65536) (win : Arr UInt8 98304)
+    (crc size : UInt64) (trace : List Event) (pastMember : Bool) (prefixOut curOut : List UInt8)
+    (p : Phase) : Prop where
+  /-- written bytes equal `prefixOut ++ curOut` -/
+  writes : writes trace = prefixOut ++ curOut
+  /-- active phase history equals `curOut` -/
+  hist : p.hist = curOut
+  /-- running CRC register equals `crcFold 0xFFFFFFFF curOut` -/
+  crc : crc = crcFold 0xFFFFFFFF curOut
+  /-- running size register equals `curOut.length % 2 ^ 64` -/
+  size : size.toNat = curOut.length % 2 ^ 64
+  /-- member state matches the active phase -/
+  minv : MemberStateInv st win p
+  /-- non-empty input iff decoding moved past the initial empty state -/
+  readsNe :
+    reads trace ≠ [] ↔
+      pastMember = true ∨
+        st.phase ≠ gPhaseHeader ∨ st.headState.toNat ≠ 0 ∨ unseenBits inbuf st ≠ []
+  /-- after a completed member at a fresh header, some unseen bit remains -/
+  pastNe :
+    pastMember = true → st.phase = gPhaseHeader → st.headState.toNat = 0 → unseenBits inbuf st ≠ []
+  /-- extending `reads trace` with any `tail` agrees with `tailGunzip` -/
+  spec :
+    ∀ tail : List UInt8,
+      Spec.gunzip (reads trace ++ tail) =
+        tailGunzip prefixOut st p (unseenBits inbuf st ++ Spec.bitsOf tail)
 
-/-- **The decompressor's running invariant between steps.** -/
-def GunzipRunning (st : GzSnap) (inbuf : Arr UInt8 65536) (win : Arr UInt8 98304)
-    (crc size : UInt64) (trace : List Event) : Prop :=
-  NoExit trace ∧
-  st.inLen.toNat ≤ 65536 ∧ st.inPos.toNat ≤ st.inLen.toNat ∧
-  st.outPos.toNat ≤ 32768 ∧ st.limit.toNat = st.outPos.toNat + 65536 ∧
-  st.phase.toNat ≤ 2 ∧
-  ∃ (pastMember : Bool) (prefixOut curOut : List UInt8) (p : Phase),
-    GunzipRunningAt st inbuf win crc size trace pastMember prefixOut curOut p
+/-- **The decompressor's running invariant between steps.** This is proof-only evidence. -/
+structure GunzipRunning (st : GzSnap) (inbuf : Arr UInt8 65536) (win : Arr UInt8 98304)
+    (crc size : UInt64) (trace : List Event) : Prop where
+  /-- no `exit` event has occurred in `trace` -/
+  noExit : NoExit trace
+  /-- buffered input length fits in `inbuf` -/
+  inLen : st.inLen.toNat ≤ 65536
+  /-- input cursor does not exceed `inLen` -/
+  inPos : st.inPos.toNat ≤ st.inLen.toNat
+  /-- output cursor fits in the 32 KiB sliding history -/
+  outPos : st.outPos.toNat ≤ 32768
+  /-- step output limit leaves 64 KiB of headroom -/
+  limit : st.limit.toNat = st.outPos.toNat + 65536
+  /-- active phase is header, data, or trailer -/
+  phaseLe : st.phase.toNat ≤ 2
+  /-- witness payload for the current member and history -/
+  atState :
+    ∃ (pastMember : Bool) (prefixOut curOut : List UInt8) (p : Phase),
+      GunzipRunningAt st inbuf win crc size trace pastMember prefixOut curOut p
 
-theorem gunzipTraceOk_of_running {st : GzSnap} {inbuf : Arr UInt8 65536}
-    {win : Arr UInt8 98304} {crc size : UInt64} {trace : List Event}
+/-- Any trace satisfying `GunzipRunning` satisfies `GunzipTraceOk`. -/
+theorem gunzipTraceOk_of_running {st inbuf win crc size trace}
     (hr : GunzipRunning st inbuf win crc size trace) : GunzipTraceOk trace := by
-  have hno := hr.1
+  have hno := hr.noExit
   refine ⟨fun before e after heq hex => ?_, fun e he hex => ?_⟩
   · have hmem : e ∈ trace := by
       rw [heq]
@@ -3083,59 +3725,83 @@ theorem gunzipTraceOk_of_running {st : GzSnap} {inbuf : Arr UInt8 65536}
     exact absurd hex (hno e hmem)
   · exact absurd hex (hno e he)
 
-theorem gunzipRunning_init {st : GzSnap} {inbuf : Arr UInt8 65536} {win : Arr UInt8 98304}
-    {crc size : UInt64} {events : List Event}
-    (hp : st.phase = gPhaseHeader) (hhs : st.headState = 0) (hhf : st.headFlg = 0)
-    (hhk : st.headSkip = 0) (hblk : st.z.block = ⟨modeHeader, false, 0⟩)
-    (hk : CodesInv st.z.codes) (hb : st.z.bits = ⟨0, 0, true⟩)
-    (hinp : st.inPos = 0) (hinl : st.inLen = 0)
-    (hout : st.outPos = 0) (hlim : st.limit = 65536)
-    (hcrc : crc = 4294967295) (hsz : size = 0)
-    (hpe : PureEvents events [] []) :
+/-- Establish `GunzipRunning` from initial decompressor state assumptions. -/
+theorem gunzipRunning_init {st : GzSnap} {inbuf win crc size events}
+    (h :
+      st.phase = gPhaseHeader ∧
+        st.headState = 0 ∧
+        st.headFlg = 0 ∧
+        st.headSkip = 0 ∧
+        st.z.block = ⟨modeHeader, false, 0⟩ ∧
+        CodesInv st.z.codes ∧
+        st.z.bits = ⟨0, 0, true⟩ ∧
+        st.inPos = 0 ∧
+        st.inLen = 0 ∧
+        st.outPos = 0 ∧ st.limit = 65536 ∧ crc = 4294967295 ∧ size = 0 ∧ PureEvents events [] []) :
     GunzipRunning st inbuf win crc size events := by
+  have hph := h.1
+  have hhs := h.2.1
+  have hhf := h.2.2.1
+  have hhk := h.2.2.2.1
+  have hblk := h.2.2.2.2.1
+  have hcod := h.2.2.2.2.2.1
+  have hbits := h.2.2.2.2.2.2.1
+  have hinPos := h.2.2.2.2.2.2.2.1
+  have hinLen := h.2.2.2.2.2.2.2.2.1
+  have houtPos := h.2.2.2.2.2.2.2.2.2.1
+  have hlim := h.2.2.2.2.2.2.2.2.2.2.1
+  have hcrc := h.2.2.2.2.2.2.2.2.2.2.2.1
+  have hsz := h.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hpure := h.2.2.2.2.2.2.2.2.2.2.2.2.2
   have hus : unseenBits inbuf st = [] := by
-    simp [unseenBits, inBufSlice, hinp, hinl, hb, BitBuf.stream, BitBuf.bytesBits, BitBuf.toBits]
+    simp [unseenBits, inBufSlice, hinPos, hinLen, hbits, BitBuf.stream, BitBuf.bytesBits,
+      BitBuf.toBits]
   have hminv : MemberStateInv st win (.header []) := by
-    refine ⟨hp ▸ (by decide : gPhaseHeader.toNat ≤ 4), ?_⟩
-    simp only [hp, ↓reduceIte]
-    refine ⟨?_, ?_, hblk, hk, ?_, trivial, WindowMatches.init win, ?_, ?_⟩
+    refine
+      ⟨by
+        rw [hph]
+        decide, ?_⟩
+    simp only [hph, ↓reduceIte]
+    refine
+      ⟨?_, by simp [hhs], hblk, hcod, by simp [houtPos], rfl, WindowMatches.init win, ?_, by
+        simp [hbits]⟩
     · rw [hhs, hhf, hhk]
       exact validHeaderState_init
-    · simp [hhs]
-    · simp [hout]
-    · rw [hb]
+    · rw [hbits]
       exact ⟨by decide, by decide⟩
-    · simp [hb]
-  refine ⟨hpe.1, by simp [hinl], by simp [hinp, hinl], by simp [hout],
-    by simp [hout, hlim], hp ▸ (by decide : gPhaseHeader.toNat ≤ 2),
-    false, [], [], .header [], by simp [hpe.2.1], rfl, ?_, by simp [hsz], hminv, ?_,
-    (fun h => by cases h), fun tail => ?_⟩
-  · simp [hcrc, crcFold]
-  · refine ⟨fun hr => absurd hpe.2.2 hr, ?_⟩
-    rintro (h | h | h | h)
-    · cases h
-    · exact absurd hp h
-    · simp [hhs] at h
-    · exact absurd hus h
-  · simp only [Spec.gunzip, hpe.2.2, List.nil_append, tailGunzip_init [] _ hp hhs, hus,
+  refine
+    ⟨hpure.1, by simp [hinLen], by simp [hinPos, hinLen], by simp [houtPos], by
+      simp [houtPos, hlim], by
+      rw [hph]
+      decide, false, [], [], .header [],
+      ⟨by simp [hpure.2.1], rfl, by simp [hcrc, crcFold], by simp [hsz], hminv, ?_,
+        (fun hfalse => by cases hfalse), fun tail => ?_⟩⟩
+  · refine ⟨fun hr => absurd hpure.2.2 hr, ?_⟩
+    rintro (hf | hp | hs | hu)
+    · cases hf
+    · exact absurd hph hp
+    · simp [hhs] at hs
+    · exact absurd hus hu
+  · simp only [Spec.gunzip, hpure.2.2, List.nil_append, tailGunzip_init [] _ hph hhs, hus,
       List.nil_append]
 
-private theorem gunzip_append_reads {readsTrace : List UInt8}
-    {prefixOut : List UInt8} {st : GzSnap} {p : Phase} {uBits : List Bool}
-    (hgun : ∀ tail : List UInt8,
-      Spec.gunzip (readsTrace ++ tail) = tailGunzip prefixOut st p (uBits ++ Spec.bitsOf tail))
+private theorem gunzip_append_reads {readsTrace prefixOut : List UInt8} {st : GzSnap} {p : Phase}
+    {uBits : List Bool}
+    (hgun :
+      ∀ tail : List UInt8,
+        Spec.gunzip (readsTrace ++ tail) = tailGunzip prefixOut st p (uBits ++ Spec.bitsOf tail))
     (newlyRead : List UInt8) :
     ∀ tail : List UInt8,
       Spec.gunzip ((readsTrace ++ newlyRead) ++ tail) =
         tailGunzip prefixOut st p ((uBits ++ Spec.bitsOf newlyRead) ++ Spec.bitsOf tail) := by
   intro tail
-  rw [List.append_assoc, hgun (newlyRead ++ tail), Spec.bitsOf, List.flatMap_append,
-    ← Spec.bitsOf, ← Spec.bitsOf, List.append_assoc]
+  rw [List.append_assoc, hgun (newlyRead ++ tail), Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf,
+    ← Spec.bitsOf, List.append_assoc]
 
 private theorem exitEvents_noAfter {trace events : List Event} {w r : List UInt8}
     (hno : NoExit trace) (hex : ExitEvents events w r) :
-    ∀ before e after, trace ++ events = before ++ e :: after → e.call.name = .syscall 60 →
-      after = [] := by
+    ∀ before e after,
+      trace ++ events = before ++ e :: after → e.call.name = .syscall 60 → after = [] := by
   intro before e after heq hcall
   rcases List.append_eq_append_iff.mp heq with ⟨s, -, heveq⟩ | ⟨s, hteq, heveq⟩
   · exact hex.1 s e after heveq hcall
@@ -3150,35 +3816,74 @@ private theorem exitEvents_noAfter {trace events : List Event} {w r : List UInt8
         simp
       exact absurd hcall (hno e hmem)
 
-/-- Transition after reading `newlyRead` input bytes into `inbuf1` and `st_in` (preserving
-non-input fields of `st0`). -/
-def SameNonInput (st0 st1 : GzSnap) : Prop :=
-  st1.phase = st0.phase ∧ st1.headState = st0.headState ∧ st1.headFlg = st0.headFlg ∧
-  st1.headSkip = st0.headSkip ∧ st1.z = st0.z ∧ st1.outPos = st0.outPos ∧
-  st1.limit = st0.limit ∧ st1.wantCrc = st0.wantCrc ∧ st1.wantSize = st0.wantSize
+/-- Non-input fields preserved across refilling `inbuf`. This is proof-only evidence. -/
+structure SameNonInput (st0 st1 : GzSnap) : Prop where
+  /-- member phase unchanged -/
+  phase : st1.phase = st0.phase
+  /-- header parser state unchanged -/
+  headState : st1.headState = st0.headState
+  /-- header flags unchanged -/
+  headFlg : st1.headFlg = st0.headFlg
+  /-- header skip counter unchanged -/
+  headSkip : st1.headSkip = st0.headSkip
+  /-- DEFLATE state unchanged -/
+  z : st1.z = st0.z
+  /-- output cursor unchanged -/
+  outPos : st1.outPos = st0.outPos
+  /-- output limit unchanged -/
+  limit : st1.limit = st0.limit
+  /-- expected CRC unchanged -/
+  wantCrc : st1.wantCrc = st0.wantCrc
+  /-- expected size unchanged -/
+  wantSize : st1.wantSize = st0.wantSize
 
 private theorem evalFromState_sameNonInput {st0 st1 : GzSnap} (hs : SameNonInput st0 st1) :
     evalFromState st1 = evalFromState st0 := by
   funext p bits
-  rcases hs with ⟨hp, hhs, hhf, hhk, _, _, _, hwc, hws⟩
-  simp only [evalFromState, hp, hhs, hhf, hhk, hwc, hws]
+  simp only [evalFromState, hs.phase, hs.headState, hs.headFlg, hs.headSkip, hs.wantCrc,
+    hs.wantSize]
 
 private theorem tailGunzip_sameNonInput {prefixOut : List UInt8} {st0 st1 : GzSnap}
-    (hs : SameNonInput st0 st1) :
-    tailGunzip prefixOut st1 = tailGunzip prefixOut st0 := by
+    (hs : SameNonInput st0 st1) : tailGunzip prefixOut st1 = tailGunzip prefixOut st0 := by
   funext p bits
-  have hev := evalFromState_sameNonInput hs
-  rcases hs with ⟨hp, hhs, _, _, _, _, _, _, _⟩
-  simp only [tailGunzip, hp, hhs, hev]
+  simp only [tailGunzip, hs.phase, hs.headState, evalFromState_sameNonInput hs]
 
-theorem memberStateInv_sameNonInput {st0 st1 : GzSnap} {win : Arr UInt8 98304}
-    {p : Phase} (hs : SameNonInput st0 st1) (hm : MemberStateInv st0 win p) :
-    MemberStateInv st1 win p := by
-  rcases hs with ⟨hp, hhs, hhf, hhk, hz, ho, _, hwc, hws⟩
-  simpa [MemberStateInv, hp, hhs, hhf, hhk, hz, ho, hwc, hws] using hm
+/-- `MemberStateInv` is preserved across `SameNonInput`. -/
+theorem memberStateInv_sameNonInput {st0 st1 win p} (hs : SameNonInput st0 st1)
+    (hm : MemberStateInv st0 win p) : MemberStateInv st1 win p := by
+  rcases hm with ⟨h1, h2⟩
+  refine
+    ⟨by
+      rw [hs.phase]
+      exact h1, ?_⟩
+  rw [hs.phase]
+  split at h2 <;> rename_i hc0
+  · simp only [hc0, ↓reduceIte]
+    exact
+      ⟨by simpa [hs.headState, hs.headFlg, hs.headSkip] using h2.vh, by
+        simpa [hs.headState] using h2.hs17, by simpa [hs.z] using h2.blk, by
+        simpa [hs.z] using h2.codes, by simpa [hs.outPos] using h2.out0, h2.phase, h2.wm, by
+        simpa [hs.z] using h2.wf, by simpa [hs.z] using h2.ok⟩
+  · simp only [hc0, ↓reduceIte]
+    split at h2 <;> rename_i hc1
+    · simp only [hc1, ↓reduceIte]
+      exact
+        ⟨by simpa [hs.z] using h2.neEnd, by simpa [hs.z] using h2.neErr, h2.pNeErr, h2.pNeDone, by
+          simpa [hs.z, hs.outPos] using h2.state⟩
+    · simp only [hc1, ↓reduceIte]
+      split at h2 <;> rename_i hc2
+      · simp only [hc2, ↓reduceIte]
+        simpa [hs.z, hs.outPos] using h2
+      · simp only [hc2, ↓reduceIte]
+        split at h2 <;> rename_i hc3
+        · simp only [hc3, ↓reduceIte]
+          exact
+            ⟨by simpa [hs.z, hs.outPos] using h2.doneState, by simpa [hs.z] using h2.mod8, by
+              simpa [hs.wantCrc] using h2.crcLt, by simpa [hs.wantSize] using h2.sizeLt⟩
+        · simp only [hc3, ↓reduceIte]
+          simpa [hs.phase, hs.z] using h2
 
-private theorem stepOut_added_of {st0 st1 : GzSnap} {win1 : Arr UInt8 98304}
-    {p0 p1 : Phase} {curOut : List UInt8}
+private theorem stepOut_added_of {st0 st1 : GzSnap} {win1 p0 p1 curOut}
     (hminv1 : MemberStateInv st1 win1 p1) (hne : st1.phase ≠ gPhaseError)
     (hp0hist : p0.hist = curOut)
     (hstep : st1.phase ≠ gPhaseError → Phase.StepOut p0 p1 st0.outPos.toNat st1.outPos.toNat) :
@@ -3187,585 +3892,809 @@ private theorem stepOut_added_of {st0 st1 : GzSnap} {win1 : Arr UInt8 98304}
   have hs := hstep hne
   cases p1 with
   | error => exact absurd rfl hp1ne
-  | header _ | stored _ _ _ | codes _ _ _ _ | done _ =>
+  | header _
+  | stored _ _ _
+  | codes a b c d
+  | done _ =>
     simp only [Phase.StepOut, hp0hist] at hs
     exact hs
 
-private theorem reads_of_st1_nonempty {st_in st1 : GzSnap} {inbuf0 inbuf1 : Arr UInt8 65536}
-    {st0 : GzSnap} {trace : List Event} {newlyRead1 : List UInt8} {pastMember : Bool}
-    (hsame : SameNonInput st0 st_in)
-    (hus1 : unseenBits inbuf1 st_in = unseenBits inbuf0 st0 ++ Spec.bitsOf newlyRead1)
-    (hinl : st1.inLen = st_in.inLen)
-    (hne_err : st1.phase ≠ gPhaseError)
-    (hrreads : reads trace ≠ [] ↔
-      pastMember = true ∨ st0.phase ≠ gPhaseHeader ∨ st0.headState.toNat ≠ 0 ∨
-        unseenBits inbuf0 st0 ≠ [])
-    (hstay0 : st1.phase = gPhaseHeader → st1.headState.toNat = 0 →
-      st1.inPos = st_in.inPos ∧ st1.z.bits = st_in.z.bits ∧
-      st_in.phase = gPhaseHeader ∧ st_in.headState.toNat = 0)
-    (hznil1 : st_in.phase = gPhaseHeader ∧ st_in.headState.toNat = 0 ∧
-      unseenBits inbuf1 st_in = [] →
-      st1.phase ≠ gPhaseError →
-      st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧ unseenBits inbuf1 st1 = []) :
-    reads trace ++ newlyRead1 ≠ [] ↔
-      pastMember = true ∨ st1.phase ≠ gPhaseHeader ∨ st1.headState.toNat ≠ 0 ∨
-        unseenBits inbuf1 st1 ≠ [] := by
+/-- Common pre- and mid-step state for one `gunzipStep` iteration. This is data. -/
+structure GunzipStepCtx where
+  /-- state at step entry -/
+  st0 : GzSnap
+  /-- state after refilling input -/
+  stIn : GzSnap
+  /-- state after `readMember` -/
+  st1 : GzSnap
+  /-- input buffer at step entry -/
+  inbuf0 : Arr UInt8 65536
+  /-- input buffer after refill -/
+  inbuf1 : Arr UInt8 65536
+  /-- output window at step entry -/
+  win0 : Arr UInt8 98304
+  /-- output window after `readMember` -/
+  win1 : Arr UInt8 98304
+  /-- CRC register at step entry -/
+  crc0 : UInt64
+  /-- CRC register after `stepOut` -/
+  crc1 : UInt64
+  /-- size register at step entry -/
+  size0 : UInt64
+  /-- size register after `stepOut` -/
+  size1 : UInt64
+  /-- trace before this step -/
+  trace : List Event
+  /-- events emitted while refilling input -/
+  events1 : List Event
+  /-- events emitted while flushing output -/
+  events2 : List Event
+  /-- bytes read from stdin during refill -/
+  newlyRead1 : List UInt8
+  /-- bytes written to stdout during `stepOut` -/
+  w2 : List UInt8
+  /-- phase before `readMember` -/
+  p0 : Phase
+  /-- phase after `readMember` -/
+  p1 : Phase
+  /-- whether at least one member has already completed -/
+  pastMember : Bool
+  /-- output of all completed earlier members -/
+  prefixOut : List UInt8
+  /-- output of the current member before this step -/
+  curOut : List UInt8
+
+/-- Hypotheses holding at the midpoint of one `gunzipStep` after `stepOut`.
+This is proof-only evidence. -/
+structure GunzipStepCtx.Ok (c : GunzipStepCtx) : Prop where
+  /-- running invariant at step entry -/
+  hr : GunzipRunning c.st0 c.inbuf0 c.win0 c.crc0 c.size0 c.trace
+  /-- active member witness at step entry -/
+  hpast :
+    GunzipRunningAt c.st0 c.inbuf0 c.win0 c.crc0 c.size0 c.trace c.pastMember c.prefixOut c.curOut
+      c.p0
+  /-- refill preserved non-input state -/
+  hsame : SameNonInput c.st0 c.stIn
+  /-- refilled input length fits in `inbuf1` -/
+  h1len : c.stIn.inLen.toNat ≤ 65536
+  /-- refill appended `newlyRead1` to unseen bits -/
+  hus1 : unseenBits c.inbuf1 c.stIn = unseenBits c.inbuf0 c.st0 ++ Spec.bitsOf c.newlyRead1
+  /-- refill events are pure reads of `newlyRead1` -/
+  hpe1 : PureEvents c.events1 [] c.newlyRead1
+  /-- `readMember` postcondition -/
+  hrm : ReadMemberPostOf c.stIn c.st1 c.inbuf1 c.win1 c.p0 c.p1
+  /-- `stepOut` events are pure writes of `w2` -/
+  hpe2 : PureEvents c.events2 c.w2 []
+  /-- when not in error, `w2` equals the newly produced window slice -/
+  hw2 : c.st1.phase ≠ gPhaseError → c.w2 = WindowSlice c.win1 c.stIn.outPos.toNat c.st1.outPos.toNat
+  /-- when not in error, `crc1` updates `crc0` with `w2` -/
+  hcrc1 : c.st1.phase ≠ gPhaseError → c.crc1.toNat = (crcFold c.crc0 c.w2).toNat
+  /-- when not in error, `size1` advances `size0` by `w2.length` -/
+  hsize1 : c.st1.phase ≠ gPhaseError → c.size1.toNat = (c.size0.toNat + c.w2.length) % 2 ^ 64
+
+/-- Post-`stepOut` witness when starting the next concatenated gzip member.
+This is proof-only evidence. -/
+structure GunzipNextMember (c : GunzipStepCtx) (st2 : GzSnap) (inbuf2 : Arr UInt8 65536)
+    (events3 : List Event) (newlyRead2 : List UInt8) : Prop where
+  /-- peek events are pure reads of `newlyRead2` -/
+  pure3 : PureEvents events3 [] newlyRead2
+  /-- `readMember` finished in `gPhaseCheck` -/
+  check : c.st1.phase = gPhaseCheck
+  /-- CRC-32 trailer field matches -/
+  crcMatch : c.st1.wantCrc.toNat = (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32
+  /-- ISIZE trailer field matches -/
+  sizeMatch : c.st1.wantSize.toNat = c.size1.toNat % 2 ^ 32
+  /-- at least one unseen bit remains for the next member -/
+  unseenNe : unseenBits inbuf2 st2 ≠ []
+  /-- buffered input length fits in `inbuf2` -/
+  inLen : st2.inLen.toNat ≤ 65536
+  /-- input cursor does not exceed `inLen` -/
+  inPos : st2.inPos.toNat ≤ st2.inLen.toNat
+  /-- next member starts in `gPhaseHeader` -/
+  phase : st2.phase = gPhaseHeader
+  /-- next header state is `0` -/
+  headState : st2.headState = 0
+  /-- next header flags are `0` -/
+  headFlg : st2.headFlg = 0
+  /-- next header skip count is `0` -/
+  headSkip : st2.headSkip = 0
+  /-- next DEFLATE block starts in `modeHeader` -/
+  block : st2.z.block = ⟨modeHeader, false, 0⟩
+  /-- next Huffman tables satisfy `CodesInv` -/
+  codes : CodesInv st2.z.codes
+  /-- bit buffer is preserved across member reset -/
+  bits : st2.z.bits = c.st1.z.bits
+  /-- next output cursor is `0` -/
+  outPos : st2.outPos = 0
+  /-- next output limit is `65536` -/
+  limit : st2.limit = 65536
+  /-- unseen bits after peek extend `c.st1` by `newlyRead2` -/
+  unseenEq :
+    ∀ tail : List UInt8,
+      unseenBits inbuf2 st2 ++ Spec.bitsOf tail =
+        unseenBits c.inbuf1 c.st1 ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail
+
+/-- Post-`stepOut` witness when continuing the same gzip member after sliding the window.
+This is proof-only evidence. -/
+structure GunzipStayMember (c : GunzipStepCtx) (st2 : GzSnap) (inbuf2 : Arr UInt8 65536)
+    (win2 : Arr UInt8 98304) (events3 : List Event) : Prop where
+  /-- active phase stays in header, data, or trailer -/
+  phaseLe : c.st1.phase.toNat ≤ 2
+  /-- phase unchanged -/
+  phase : st2.phase = c.st1.phase
+  /-- header state unchanged -/
+  headState : st2.headState = c.st1.headState
+  /-- header flags unchanged -/
+  headFlg : st2.headFlg = c.st1.headFlg
+  /-- header skip count unchanged -/
+  headSkip : st2.headSkip = c.st1.headSkip
+  /-- DEFLATE state unchanged -/
+  z : st2.z = c.st1.z
+  /-- input cursor unchanged -/
+  inPos : st2.inPos = c.st1.inPos
+  /-- input length unchanged -/
+  inLen : st2.inLen = c.st1.inLen
+  /-- EOF flag unchanged -/
+  eof : st2.eof = c.st1.eof
+  /-- expected CRC unchanged -/
+  wantCrc : st2.wantCrc = c.st1.wantCrc
+  /-- expected size unchanged -/
+  wantSize : st2.wantSize = c.st1.wantSize
+  /-- slid output cursor fits in 32 KiB -/
+  outPos : st2.outPos.toNat ≤ 32768
+  /-- slid output limit has 64 KiB headroom -/
+  limit : st2.limit.toNat = st2.outPos.toNat + 65536
+  /-- input buffer unchanged -/
+  inbufEq : inbuf2 = c.inbuf1
+  /-- no additional stdio events occurred -/
+  eventsNil : events3 = []
+  /-- slid window matches `c.p1.hist` -/
+  window : WindowMatches c.p1.hist st2.outPos.toNat win2
+
+/-- Continuation outcomes for `gunzipRunning_step_continue`. This is proof-only evidence. -/
+inductive GunzipContinueOutcome (c : GunzipStepCtx) (st2 : GzSnap) (inbuf2 : Arr UInt8 65536)
+    (win2 : Arr UInt8 98304) (crc2 size2 : UInt64) (events3 : List Event) : Prop where
+  /-- completed a member with more input remaining and reset for the next member -/
+  |
+  nextMember {newlyRead2} (h : GunzipNextMember c st2 inbuf2 events3 newlyRead2)
+    (hcrc : crc2 = 4294967295) (hsize : size2 = 0)
+  /-- stayed in the same member after sliding the output window -/
+  |
+  stayMember (h : GunzipStayMember c st2 inbuf2 win2 events3) (hcrc : crc2 = c.crc1)
+    (hsize : size2 = c.size1)
+
+/-- Termination outcomes for `gunzipRunning_step_exit`. This is proof-only evidence. -/
+inductive GunzipExitOutcome (c : GunzipStepCtx) (events3 events4 : List Event) : Prop where
+  /-- decode or truncated-member error exiting with status `1` -/
+  |
+  error (hpe3 : PureEvents events3 [] []) (hex4 : ExitEventsStatus 1 events4 [] [])
+    (herr : c.st1.phase = gPhaseError)
+  /-- CRC-32 or ISIZE mismatch exiting with status `2` -/
+  |
+  badTrailer (hpe3 : PureEvents events3 [] []) (hex4 : ExitEventsStatus 2 events4 [] [])
+    (hchk : c.st1.phase = gPhaseCheck)
+    (hbad :
+      ¬(c.st1.wantCrc.toNat = (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
+          c.st1.wantSize.toNat = c.size1.toNat % 2 ^ 32))
+  /-- valid member finished at EOF exiting with status `0` -/
+  |
+  done (hpe3 : PureEvents events3 [] []) (hex4 : ExitEventsStatus 0 events4 [] [])
+    (hchk : c.st1.phase = gPhaseCheck)
+    (hcrc : c.st1.wantCrc.toNat = (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32)
+    (hsz : c.st1.wantSize.toNat = c.size1.toNat % 2 ^ 32) (hin : c.st1.inPos = c.st1.inLen)
+    (hcnt : c.st1.z.bits.count.toNat < 8)
+
+private theorem reads_of_st1_nonempty {c : GunzipStepCtx} (hok : c.Ok)
+    (hne : c.st1.phase ≠ gPhaseError) :
+    reads c.trace ++ c.newlyRead1 ≠ [] ↔
+      c.pastMember = true ∨
+        c.st1.phase ≠ gPhaseHeader ∨
+        c.st1.headState.toNat ≠ 0 ∨ unseenBits c.inbuf1 c.st1 ≠ [] := by
   constructor
-  · intro hne
-    by_cases hp1 : st1.phase = gPhaseHeader
-    · by_cases hhs1 : st1.headState.toNat = 0
-      · obtain ⟨hin_eq, hb_eq, hp_eq, hhs_eq⟩ := hstay0 hp1 hhs1
-        have hus_eq : unseenBits inbuf1 st1 = unseenBits inbuf1 st_in := by
-          simp only [unseenBits, hin_eq, hinl, hb_eq]
-        rw [hus_eq, hus1]
-        rcases append_ne_nil_iff.mp hne with htr | hnr
-        · rcases hrreads.mp htr with h | h | h | h
+  · intro hne_r
+    by_cases hp1 : c.st1.phase = gPhaseHeader
+    · by_cases hhs1 : c.st1.headState.toNat = 0
+      · obtain ⟨hin_eq, hb_eq, hp_hs⟩ := hok.hrm.stay0 hp1 hhs1
+        obtain ⟨hp_eq, hhs_eq⟩ := hp_hs
+        have hus_eq : unseenBits c.inbuf1 c.st1 = unseenBits c.inbuf1 c.stIn := by
+          simp only [unseenBits, hin_eq, hok.hrm.inLen, hb_eq]
+        rw [hus_eq, hok.hus1]
+        rcases append_ne_nil_iff.mp hne_r with htr | hnr
+        · rcases hok.hpast.readsNe.mp htr with h | h | h | h
           · exact Or.inl h
-          · exact absurd (hsame.1 ▸ hp_eq) h
-          · exact absurd (hsame.2.1 ▸ hhs_eq) h
+          · exact
+              absurd
+                (by
+                  rw [← hok.hsame.phase]
+                  exact hp_eq)
+                h
+          · exact
+              absurd
+                (by
+                  rw [← hok.hsame.headState]
+                  exact hhs_eq)
+                h
           · exact Or.inr (Or.inr (Or.inr fun e => h (List.append_eq_nil_iff.mp e).1))
-        · exact Or.inr (Or.inr (Or.inr fun e =>
-            hnr (bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).2)))
+        · exact
+            Or.inr
+              (Or.inr (Or.inr fun e => hnr (bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).2)))
       · exact Or.inr (Or.inr (Or.inl hhs1))
     · exact Or.inr (Or.inl hp1)
-  · intro hcond
-    by_cases hnil : reads trace ++ newlyRead1 = []
-    · exfalso
-      have hrt : reads trace = [] := (List.append_eq_nil_iff.mp hnil).1
-      have hnr : newlyRead1 = [] := (List.append_eq_nil_iff.mp hnil).2
-      have hnr0 : ¬ (pastMember = true ∨ st0.phase ≠ gPhaseHeader ∨
-          st0.headState.toNat ≠ 0 ∨ unseenBits inbuf0 st0 ≠ []) :=
-        fun h => hrreads.mpr h hrt
-      have hpm : pastMember = false := Bool.eq_false_iff.mpr fun h => hnr0 (Or.inl h)
-      have hph0 : st0.phase = gPhaseHeader :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inl h))
-      have hhs0 : st0.headState.toNat = 0 :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inl h)))
-      have hus0 : unseenBits inbuf0 st0 = [] :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inr h)))
-      have hus_in : unseenBits inbuf1 st_in = [] := by
-        simp [hus1, hus0, hnr, Spec.bitsOf]
-      obtain ⟨h1, h2, h3⟩ :=
-        hznil1 ⟨hsame.1.symm ▸ hph0, hsame.2.1.symm ▸ hhs0, hus_in⟩ hne_err
-      rcases hcond with h | h | h | h
-      · rw [hpm] at h
-        cases h
-      · exact h h1
-      · exact h h2
-      · exact h h3
-    · exact hnil
+  · intro hcond hnil
+    have hrt := (List.append_eq_nil_iff.mp hnil).1
+    have hnr := (List.append_eq_nil_iff.mp hnil).2
+    have hnr0 :
+      ¬(c.pastMember = true ∨
+          c.st0.phase ≠ gPhaseHeader ∨
+          c.st0.headState.toNat ≠ 0 ∨ unseenBits c.inbuf0 c.st0 ≠ []) :=
+      fun h => hok.hpast.readsNe.mpr h hrt
+    have hpm : c.pastMember = false := Bool.eq_false_iff.mpr fun h => hnr0 (Or.inl h)
+    have hph0 : c.st0.phase = gPhaseHeader := Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inl h))
+    have hhs0 : c.st0.headState.toNat = 0 :=
+      Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inl h)))
+    have hus0 : unseenBits c.inbuf0 c.st0 = [] :=
+      Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inr h)))
+    have hus_in : unseenBits c.inbuf1 c.stIn = [] := by simp [hok.hus1, hus0, hnr, Spec.bitsOf]
+    obtain ⟨h1, h2, h3⟩ :=
+      hok.hrm.znil ⟨by rw [hok.hsame.phase, hph0], by rw [hok.hsame.headState, hhs0], hus_in⟩ hne
+    rcases hcond with h | h | h | h
+    · rw [hpm] at h
+      cases h
+    · exact h h1
+    · exact h h2
+    · exact h h3
 
-private theorem unseenBits_in_ne_of_reads {st0 st_in : GzSnap} {inbuf0 inbuf1 : Arr UInt8 65536}
-    {trace : List Event} {newlyRead1 : List UInt8} {pastMember : Bool}
-    (hsame : SameNonInput st0 st_in)
-    (hus1 : unseenBits inbuf1 st_in = unseenBits inbuf0 st0 ++ Spec.bitsOf newlyRead1)
-    (hrreads : reads trace ≠ [] ↔
-      pastMember = true ∨ st0.phase ≠ gPhaseHeader ∨ st0.headState.toNat ≠ 0 ∨
-        unseenBits inbuf0 st0 ≠ [])
-    (hpastne : pastMember = true → st0.phase = gPhaseHeader → st0.headState.toNat = 0 →
-      unseenBits inbuf0 st0 ≠ [])
-    (hne : reads trace ++ newlyRead1 ≠ []) :
-    unseenBits inbuf1 st_in ≠ [] ∨ st_in.phase ≠ gPhaseHeader ∨
-      st_in.headState.toNat ≠ 0 := by
-  by_cases hp_in : st_in.phase = gPhaseHeader
-  · by_cases hs_in : st_in.headState.toNat = 0
+private theorem unseenBits_in_ne_of_reads {c : GunzipStepCtx} (hok : c.Ok)
+    (hne : reads c.trace ++ c.newlyRead1 ≠ []) :
+    unseenBits c.inbuf1 c.stIn ≠ [] ∨ c.stIn.phase ≠ gPhaseHeader ∨ c.stIn.headState.toNat ≠ 0 := by
+  by_cases hp_in : c.stIn.phase = gPhaseHeader
+  · by_cases hs_in : c.stIn.headState.toNat = 0
     · rcases append_ne_nil_iff.mp hne with htr | hnr
-      · rcases hrreads.mp htr with h | h | h | h
+      · rcases hok.hpast.readsNe.mp htr with h | h | h | h
         · left
-          rw [hus1]
-          have := hpastne h (hsame.1 ▸ hp_in) (hsame.2.1 ▸ hs_in)
-          intro e
-          exact this (List.append_eq_nil_iff.mp e).1
-        · exact Or.inr (Or.inl (hsame.1.symm ▸ h))
-        · exact Or.inr (Or.inr (hsame.2.1.symm ▸ h))
+          rw [hok.hus1]
+          have :=
+            hok.hpast.pastNe h
+              (by
+                rw [← hok.hsame.phase]
+                exact hp_in)
+              (by
+                rw [← hok.hsame.headState]
+                exact hs_in)
+          exact fun e => this (List.append_eq_nil_iff.mp e).1
+        · exact
+            Or.inr
+              (Or.inl
+                (by
+                  rw [hok.hsame.phase]
+                  exact h))
+        · exact
+            Or.inr
+              (Or.inr
+                (by
+                  rw [hok.hsame.headState]
+                  exact h))
         · left
-          rw [hus1]
-          intro e
-          exact h (List.append_eq_nil_iff.mp e).1
+          rw [hok.hus1]
+          exact fun e => h (List.append_eq_nil_iff.mp e).1
       · left
-        rw [hus1]
-        intro e
-        exact hnr (bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).2)
+        rw [hok.hus1]
+        exact fun e => hnr (bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).2)
     · exact Or.inr (Or.inr hs_in)
   · exact Or.inr (Or.inl hp_in)
 
-/-- Advance `GunzipRunning` after `readMember`, `crcRange`, `stage`, `putByte`s, `slide`, and an
-optional 1-byte EOF peek when `status ≥ 256` (no exit). -/
-theorem gunzipRunning_step_continue {st0 st_in st1 st2 : GzSnap}
-    {inbuf0 inbuf1 inbuf2 : Arr UInt8 65536} {win0 win1 win2 : Arr UInt8 98304}
-    {crc0 crc1 size0 size1 : UInt64} {trace events1 events2 events3 : List Event}
-    {newlyRead1 newlyRead2 added : List UInt8} {p0 p1 : Phase}
-    {pastMember : Bool} {prefixOut curOut : List UInt8}
-    (hr : GunzipRunning st0 inbuf0 win0 crc0 size0 trace)
-    (hpast : GunzipRunningAt st0 inbuf0 win0 crc0 size0 trace pastMember prefixOut curOut p0)
-    (hsame : SameNonInput st0 st_in)
-    (h1len : st_in.inLen.toNat ≤ 65536) (_h1pos : st_in.inPos.toNat ≤ st_in.inLen.toNat)
-    (hus1 : unseenBits inbuf1 st_in = unseenBits inbuf0 st0 ++ Spec.bitsOf newlyRead1)
-    (hpe1 : PureEvents events1 [] newlyRead1)
-    (hrm : ReadMemberPostOf st_in st1 inbuf1 win1 p0 p1)
-    (hne_err : st1.phase ≠ gPhaseError)
-    (hadded : added = WindowSlice win1 st_in.outPos.toNat st1.outPos.toNat)
-    (hpe2 : PureEvents events2 added [])
-    (hcrc1 : crc1.toNat = (crcFold crc0 added).toNat)
-    (hsize1 : size1.toNat = (size0.toNat + added.length) % 2 ^ 64)
-    (hpe3 : PureEvents events3 [] newlyRead2)
-    (hcont_branch :
-      (st1.phase = gPhaseCheck ∧
-        st1.wantCrc.toNat = (crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
-        st1.wantSize.toNat = size1.toNat % 2 ^ 32 ∧
-        unseenBits inbuf2 st2 ≠ [] ∧
-        st2.inLen.toNat ≤ 65536 ∧ st2.inPos.toNat ≤ st2.inLen.toNat ∧
-        st2.phase = gPhaseHeader ∧ st2.headState = 0 ∧ st2.headFlg = 0 ∧ st2.headSkip = 0 ∧
-        st2.z.block = ⟨modeHeader, false, 0⟩ ∧ CodesInv st2.z.codes ∧
-        st2.z.bits = st1.z.bits ∧
-        st2.outPos = 0 ∧ st2.limit = 65536 ∧
-        ∀ tail : List UInt8,
-          unseenBits inbuf2 st2 ++ Spec.bitsOf tail =
-            unseenBits inbuf1 st1 ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail) ∨
-      (st1.phase.toNat ≤ 2 ∧
-        st2.phase = st1.phase ∧ st2.headState = st1.headState ∧ st2.headFlg = st1.headFlg ∧
-        st2.headSkip = st1.headSkip ∧ st2.z = st1.z ∧
-        st2.inPos = st1.inPos ∧ st2.inLen = st1.inLen ∧ st2.eof = st1.eof ∧
-        st2.wantCrc = st1.wantCrc ∧ st2.wantSize = st1.wantSize ∧
-        st2.outPos.toNat ≤ 32768 ∧ st2.limit.toNat = st2.outPos.toNat + 65536 ∧
-        inbuf2 = inbuf1 ∧ newlyRead2 = [] ∧ events3 = [] ∧
-        WindowMatches p1.hist st2.outPos.toNat win2)) :
-    GunzipRunning st2 inbuf2 win2
-      (if st1.phase = gPhaseCheck then 4294967295 else crc1)
-      (if st1.phase = gPhaseCheck then 0 else size1)
-      (trace ++ events1 ++ events2 ++ events3) := by
-  rcases hr with ⟨hno, _, _, _, _, hple2, _⟩
-  rcases hpast with ⟨hwtr, hp0hist, hcrc0, hsz0, hminv0, hrreads, hpastne, hgun⟩
-  rcases hrm with ⟨_, hinL1, _, h1pos1, _, _, _, hminv1, hstep1, _, _, hcont1,
-    _, hstay0, hznil1⟩
-  have hno' : NoExit (trace ++ events1 ++ events2 ++ events3) := by
-    simp only [List.append_assoc]
-    exact noExit_append.mpr
-      ⟨hno, noExit_append.mpr ⟨hpe1.1, noExit_append.mpr ⟨hpe2.1, hpe3.1⟩⟩⟩
-  have hreads_ev : reads (trace ++ events1 ++ events2 ++ events3) =
-      reads trace ++ newlyRead1 ++ newlyRead2 := by
-    simp [reads_append, hpe1.2.2, hpe2.2.2, hpe3.2.2, List.append_assoc]
-  have hwrites_ev : writes (trace ++ events1 ++ events2 ++ events3) =
-      prefixOut ++ curOut ++ added := by
-    simp [writes_append, hwtr, hpe1.2.1, hpe2.2.1, hpe3.2.1, List.append_assoc]
-  rcases stepOut_added_of hminv1 hne_err hp0hist hstep1 with ⟨add', hp1hist, hout_eq1⟩
-  have hwm1 : WindowMatches (curOut ++ add') st1.outPos.toNat win1 := by
-    simpa [hp1hist] using memberStateInv_window hminv1 hne_err
-  have hwm0_len : st_in.outPos.toNat ≤ curOut.length := by
-    have hne0 : st0.phase ≠ gPhaseError := by
-      intro e
-      rw [e] at hple2
-      simp [gPhaseError] at hple2
-    have hw0 := memberStateInv_window hminv0 hne0
-    simpa [hsame.2.2.2.2.2.1, hp0hist] using hw0.leLen
-  have hadd_eq : added = add' := by
-    rw [hadded]
-    exact hwm1.slice_eq hwm0_len hout_eq1
-  subst hadd_eq
-  have hcrc1_eq : crc1 = crcFold 0xFFFFFFFF (curOut ++ added) := by
-    apply UInt64.toNat_inj.mp
-    rw [hcrc1, crcFold_append, hcrc0]
-  have hsz1_eq : size1.toNat = (curOut ++ added).length % 2 ^ 64 := by
-    rw [hsize1, hsz0, List.length_append, Nat.mod_add_mod]
-  have hreads_ne_st1 := reads_of_st1_nonempty hsame hus1 hinL1 hne_err hrreads hstay0 hznil1
-  rcases hcont_branch with
-      ⟨hchk, hcrc_match, hsz_match, hus2_ne, h2len, h2pos, h2ph, h2hs, h2hf, h2hk, h2blk, h2k,
-        h2b, h2out, h2lim, hus2_eq⟩ |
-      ⟨hle2, h2ph, h2hs, h2hf, h2hk, h2z, h2inp, h2inl, h2eof, h2wc, h2ws, h2out, h2lim,
-        hinbuf2, hnr2, hev3, hwm2⟩
-  · have hinv2 : MemberStateInv st2 win2 (.header []) := by
-      refine ⟨h2ph ▸ (by decide : gPhaseHeader.toNat ≤ 4), ?_⟩
-      simp only [h2ph, ↓reduceIte, h2hs, h2hf, h2hk, h2blk, h2out]
-      have hbwf1 : st1.z.bits.Wf := memberStateInv_wf hminv1
-      have hbok1 : st1.z.bits.ok = true :=
-        memberStateInv_bits_ok hminv1 (hchk ▸ (by decide : gPhaseCheck.toNat ≤ 3))
-      exact ⟨validHeaderState_init, by decide, trivial, h2k, by simp, trivial,
-        WindowMatches.init win2, h2b ▸ hbwf1, h2b ▸ hbok1⟩
-    refine ⟨hno', h2len, h2pos, by simp [h2out], by simp [h2out, h2lim],
-      h2ph ▸ (by decide : gPhaseHeader.toNat ≤ 2), true, prefixOut ++ curOut ++ added, [],
-      .header [], ?_, rfl, ?_, by simp [hchk], hinv2, ?_, (fun _ _ _ => hus2_ne), fun tail => ?_⟩
-    · simpa [List.append_assoc] using hwrites_ev
-    · simp [hchk, crcFold]
-    · have hne1 : reads trace ++ newlyRead1 ≠ [] := by
-        apply hreads_ne_st1.mpr
-        right
-        left
-        rw [hchk]
-        decide
-      have hne12 : reads (trace ++ events1 ++ events2 ++ events3) ≠ [] := by
-        rw [hreads_ev]
-        intro hnil
-        exact hne1 (List.append_eq_nil_iff.mp hnil).1
-      exact ⟨fun _ => Or.inl rfl, fun _ => hne12⟩
-    · have hreads_cat : reads (trace ++ events1 ++ events2 ++ events3) ++ tail =
-          (reads trace ++ (newlyRead1 ++ newlyRead2)) ++ tail := by
-        rw [hreads_ev]
-        simp only [List.append_assoc]
-      rw [hreads_cat, gunzip_append_reads hgun (newlyRead1 ++ newlyRead2) tail, List.append_assoc]
-      have hs0 := tailGunzip_sameNonInput (prefixOut := prefixOut) hsame
-      rw [← hs0]
-      have hne1 : reads trace ++ newlyRead1 ≠ [] := by
-        apply hreads_ne_st1.mpr
-        right
-        left
-        rw [hchk]
-        decide
-      have hus1_ne := unseenBits_in_ne_of_reads hsame hus1 hrreads hpastne hne1
-      have hn_cond :
-          unseenBits inbuf1 st_in ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail ≠ [] ∨
-            st_in.phase ≠ gPhaseHeader ∨ st_in.headState.toNat ≠ 0 := by
-        rcases hus1_ne with h | h | h
-        · left
-          intro e
-          exact h (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).1).1
-        · exact Or.inr (Or.inl h)
-        · exact Or.inr (Or.inr h)
-      have hcrc32 : st1.wantCrc.toNat = Spec.crc32 (curOut ++ added) := by
-        rw [hcrc_match, hcrc1_eq]
-        exact crc32_of_crcFold (curOut ++ added)
-      have hsz32 : st1.wantSize.toNat = (curOut ++ added).length % 2 ^ 32 := by
-        rw [hsz_match, hsz1_eq]
-        exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
-      have hbits_cat :
-          unseenBits inbuf0 st0 ++ (Spec.bitsOf (newlyRead1 ++ newlyRead2) ++ Spec.bitsOf tail) =
-            unseenBits inbuf1 st_in ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail := by
-        rw [hus1, Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf, ← Spec.bitsOf]
-        simp only [List.append_assoc]
-      have hev_eq :
-          evalFromState st_in p0
-              (unseenBits inbuf1 st_in ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail) =
-            evalFromState st1 p1 (unseenBits inbuf2 st2 ++ Spec.bitsOf tail) := by
-        have hev0 := hcont1 hne_err (newlyRead2 ++ tail)
-        rw [Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf, ← Spec.bitsOf] at hev0
-        have hevL :
-            unseenBits inbuf1 st_in ++ (Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail) =
-              unseenBits inbuf1 st_in ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail := by
-          simp only [List.append_assoc]
-        have hevR :
-            unseenBits inbuf1 st1 ++ (Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail) =
-              unseenBits inbuf2 st2 ++ Spec.bitsOf tail := by
-          simp only [hus2_eq, List.append_assoc]
-        rw [hevL, hevR] at hev0
-        exact hev0
-      rw [hbits_cat]
-      have hchk_nhdr : st1.phase ≠ gPhaseHeader :=
-      hchk ▸ (by decide : gPhaseCheck ≠ gPhaseHeader)
-      rw [tailGunzip_of_eval_eq hn_cond (Or.inr (Or.inl hchk_nhdr)) hev_eq]
-      simpa [List.append_assoc, hp1hist] using
-        tailGunzip_finish_next (p := p1) hchk (by simpa [hp1hist] using hcrc32)
-          (by simpa [hp1hist] using hsz32) h2ph h2hs
-          (fun e => hus2_ne (List.append_eq_nil_iff.mp e).1)
-  · have hne_chk : st1.phase ≠ gPhaseCheck := by
-      intro e
-      rw [e] at hle2
-      simp [gPhaseCheck] at hle2
-    simp only [hne_chk, ↓reduceIte]
-    have hinv2 : MemberStateInv st2 win2 p1 := by
-      rcases hminv1 with ⟨_, h1⟩
-      refine ⟨?_, ?_⟩
-      · rw [h2ph]
-        omega
-      · simp only [h2ph]
-        split at h1 <;> rename_i hc0
-        · simp only [hc0, ↓reduceIte]
-          obtain ⟨hvh1, hs17, hzblk1, hzk1, hout1, hp1, _, hbwf1, hbok1⟩ := h1
-          have hout2 : st2.outPos.toNat = 0 := by
-            have : p1.hist.length = 0 := by simp [hp1, Phase.hist]
-            have hle_out := hwm2.leLen
-            omega
-          exact ⟨by simpa [h2hs, h2hf, h2hk] using hvh1,
-            by simpa [h2hs] using hs17,
-            by simpa [h2z] using hzblk1,
-            by simpa [h2z] using hzk1, hout2, hp1, by simpa [hp1, Phase.hist, hout2] using hwm2,
-            by simpa [h2z] using hbwf1, by simpa [h2z] using hbok1⟩
-        · split at h1 <;> rename_i hc1
-          · simp only [hc1, ↓reduceIte]
-            obtain ⟨hb1, hb2, hpne1, hpd1, hstinv1⟩ := h1
-            have h2o9 : st2.outPos.toNat ≤ 98304 := by omega
-            have hstinv2 :
-                StateInv st2.z.bits st2.z.block st2.z.codes win2 st2.outPos.toNat p1 := by
-              cases hstinv1 with
-              | header a b c _ e _ =>
-                simpa [h2z] using StateInv.header a b c h2o9 e (by simpa [Phase.hist] using hwm2)
-              | stored a b c _ e f g _ =>
-                have hwm2' := hwm2
-                dsimp only [Phase.hist] at hwm2'
-                simpa [h2z] using StateInv.stored a b c h2o9 e f g hwm2'
-              | codes a b c _ e f g _ =>
-                have hwm2' := hwm2
-                dsimp only [Phase.hist] at hwm2'
-                simpa [h2z] using StateInv.codes a b c h2o9 e f g hwm2'
-              | done a b c _ e _ =>
-                simpa [h2z] using StateInv.done a b c h2o9 e (by simpa [Phase.hist] using hwm2)
-              | error => exact absurd rfl hpne1
-            exact ⟨by simpa [h2z] using hb1, by simpa [h2z] using hb2, hpne1, hpd1, hstinv2⟩
-          · split at h1 <;> rename_i hc2
-            · simp only [hc2, ↓reduceIte]
-              obtain ⟨hist, rfl, hstinv1⟩ := h1
-              have h2o9 : st2.outPos.toNat ≤ 98304 := by omega
-              refine ⟨hist, rfl, ?_⟩
-              cases hstinv1 with
-              | done a b c _ e _ =>
-                simpa [h2z] using StateInv.done a b c h2o9 e (by simpa [Phase.hist] using hwm2)
-            · exact absurd h1.1 hne_err
-    refine ⟨hno',
-      (by
-        rw [h2inl, hinL1]
-        exact h1len),
-      (by
-        rw [h2inp, h2inl]
-        exact h1pos1),
-      h2out, h2lim, ?_, pastMember, prefixOut, curOut ++ added, p1,
-      (by simpa [List.append_assoc] using hwrites_ev), hp1hist, hcrc1_eq, hsz1_eq, hinv2,
-      ?_, ?_, ?_⟩
-    · rw [h2ph]
-      exact hle2
-    · simp only [hreads_ev, hnr2, List.append_nil, unseenBits, h2ph, h2hs, h2inp, h2inl, h2z,
-        hinbuf2]
-      simpa [unseenBits] using hreads_ne_st1
-    · intro hp hph hhs
-      rw [h2ph] at hph
-      rw [h2hs] at hhs
-      obtain ⟨hin, hb, hp0, hh0⟩ := hstay0 hph hhs
-      have hus_eq : unseenBits inbuf2 st2 = unseenBits inbuf1 st_in := by
-        simp only [unseenBits, hinbuf2, h2inp, hin, h2inl, hinL1, h2z, hb]
-      rw [hus_eq, hus1]
-      have hus0 := hpastne hp (hsame.1 ▸ hp0) (hsame.2.1 ▸ hh0)
-      intro hnil
-      exact hus0 (List.append_eq_nil_iff.mp hnil).1
-    · intro tail
-      rw [hreads_ev, hnr2, List.append_nil, gunzip_append_reads hgun newlyRead1 tail]
-      have hs0 := tailGunzip_sameNonInput (prefixOut := prefixOut) hsame
-      have hst2_eq : evalFromState st2 = evalFromState st1 := by
-        funext p' bits'
-        simp only [evalFromState, h2ph, h2hs, h2hf, h2hk, h2wc, h2ws]
-      have ht2_eq : tailGunzip prefixOut st2 = tailGunzip prefixOut st1 := by
-        funext p' bits'
-        simp only [tailGunzip, h2ph, h2hs, hst2_eq]
-      have hus2_eq : unseenBits inbuf2 st2 = unseenBits inbuf1 st1 := by
-        simp only [unseenBits, hinbuf2, h2inp, h2inl, h2z]
-      rw [← hus1, ← hs0, ht2_eq, hus2_eq]
-      by_cases hshort : st1.phase = gPhaseHeader ∧ st1.headState.toNat = 0 ∧
-          unseenBits inbuf1 st1 ++ Spec.bitsOf tail = []
-      · obtain ⟨hp1, hs1, hnil1⟩ := hshort
-        have hus1_nil := (List.append_eq_nil_iff.mp hnil1).1
-        have htail_nil := bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp hnil1).2
-        obtain ⟨hin_eq, hb_eq, hp0, hs0'⟩ := hstay0 hp1 hs1
-        have hus_in_nil : unseenBits inbuf1 st_in = [] := by
-          simpa [unseenBits, hin_eq, hinL1, hb_eq] using hus1_nil
-        simp [tailGunzip, hp1, hs1, hus1_nil, htail_nil, hp0, hs0', hus_in_nil, Spec.bitsOf]
-      · have hshort0 : ¬ (st_in.phase = gPhaseHeader ∧ st_in.headState.toNat = 0 ∧
-            unseenBits inbuf1 st_in ++ Spec.bitsOf tail = []) := by
-          rintro ⟨hp_in, hs_in, hnil_in⟩
-          have hus_in := (List.append_eq_nil_iff.mp hnil_in).1
-          have htail := (List.append_eq_nil_iff.mp hnil_in).2
-          obtain ⟨hp1, hs1, hus1_nil⟩ := hznil1 ⟨hp_in, hs_in, hus_in⟩ hne_err
-          exact hshort ⟨hp1, hs1, by simp [hus1_nil, htail]⟩
-        simp only [tailGunzip, hshort, hshort0, ↓reduceIte, hcont1 hne_err tail]
+/-- Shared CRC/size/history facts after `stepOut` when `c.st1.phase ≠ gPhaseError`.
+This is proof-only evidence. -/
+private structure StepAdded (c : GunzipStepCtx) : Prop where
+  /-- phase history grew by `c.w2` -/
+  hist : c.p1.hist = c.curOut ++ c.w2
+  /-- CRC register equals `crcFold 0xFFFFFFFF (c.curOut ++ c.w2)` -/
+  crc : c.crc1 = crcFold 0xFFFFFFFF (c.curOut ++ c.w2)
+  /-- size register equals `(c.curOut ++ c.w2).length % 2 ^ 64` -/
+  size : c.size1.toNat = (c.curOut ++ c.w2).length % 2 ^ 64
 
-/-- Finish `GunzipTraceOk` when `gunzipStep` terminates with `finish status`. -/
-theorem gunzipRunning_step_exit {st0 st_in st1 : GzSnap}
-    {inbuf0 inbuf1 : Arr UInt8 65536} {win0 win1 : Arr UInt8 98304}
-    {crc0 crc1 size0 size1 status : UInt64}
-    {trace events1 events2 events3 events4 : List Event}
-    {newlyRead1 w2 : List UInt8} {p0 p1 : Phase}
-    {pastMember : Bool} {prefixOut curOut : List UInt8}
-    (hr : GunzipRunning st0 inbuf0 win0 crc0 size0 trace)
-    (hpast : GunzipRunningAt st0 inbuf0 win0 crc0 size0 trace pastMember prefixOut curOut p0)
-    (hsame : SameNonInput st0 st_in)
-    (hus1 : unseenBits inbuf1 st_in = unseenBits inbuf0 st0 ++ Spec.bitsOf newlyRead1)
-    (hpe1 : PureEvents events1 [] newlyRead1)
-    (hrm : ReadMemberPostOf st_in st1 inbuf1 win1 p0 p1)
-    (hpe2 : PureEvents events2 w2 [])
-    (hcrc1 : st1.phase ≠ gPhaseError →
-      crc1.toNat = (crcFold crc0 (WindowSlice win1 st_in.outPos.toNat st1.outPos.toNat)).toNat ∧
-      size1.toNat =
-        (size0.toNat + (WindowSlice win1 st_in.outPos.toNat st1.outPos.toNat).length) % 2 ^ 64)
-    (hpe3 : PureEvents events3 [] [])
-    (hex4 : ExitEventsStatus status events4 [] [])
-    (hexit_branch :
-      (st1.phase = gPhaseError ∧ status = 1) ∨
-      (st1.phase = gPhaseCheck ∧
-        ¬ (st1.wantCrc.toNat = (crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
-           st1.wantSize.toNat = size1.toNat % 2 ^ 32) ∧
-        status = 2) ∨
-      (st1.phase = gPhaseCheck ∧
-        st1.wantCrc.toNat = (crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
-        st1.wantSize.toNat = size1.toNat % 2 ^ 32 ∧
-        status = 0 ∧ st1.inPos = st1.inLen ∧ st1.z.bits.count.toNat < 8 ∧
-        w2 = WindowSlice win1 st_in.outPos.toNat st1.outPos.toNat)) :
-    GunzipTraceOk (trace ++ events1 ++ events2 ++ events3 ++ events4) := by
-  rcases hr with ⟨hno, _, _, _, _, hple2, _⟩
-  rcases hpast with ⟨hwtr, hp0hist, hcrc0, hsz0, hminv0, hrreads, hpastne, hgun⟩
-  rcases hrm with ⟨_, _, _, _, _, _, _, hminv1, hstep1, _, _, hcont1, herrE1, _, hznil1⟩
-  have hpure123 : PureEvents (events1 ++ events2 ++ events3) w2 newlyRead1 := by
+private theorem gunzipStep_added {c : GunzipStepCtx} (hok : c.Ok)
+    (hne : c.st1.phase ≠ gPhaseError) : StepAdded c := by
+  rcases stepOut_added_of hok.hrm.minv hne hok.hpast.hist hok.hrm.step with
+    ⟨add', hp1hist, hout_eq1⟩
+  have hwm1 : WindowMatches (c.curOut ++ add') c.st1.outPos.toNat c.win1 := by
+    simpa [hp1hist] using memberStateInv_window hok.hrm.minv hne
+  have hne0 : c.st0.phase ≠ gPhaseError := by
+    intro e
+    have hp := hok.hr.phaseLe
+    rw [e] at hp
+    simp [gPhaseError] at hp
+  have hwm0_len : c.stIn.outPos.toNat ≤ c.curOut.length := by
+    have hw0 := memberStateInv_window hok.hpast.minv hne0
+    simpa [hok.hsame.outPos, hok.hpast.hist] using hw0.leLen
+  have hadd_eq : c.w2 = add' := by
+    rw [hok.hw2 hne]
+    exact hwm1.slice_eq hwm0_len hout_eq1
+  refine
+    ⟨by
+      rw [hadd_eq]
+      exact hp1hist, ?_, ?_⟩
+  · apply UInt64.toNat_inj.mp
+    rw [hok.hcrc1 hne, crcFold_append, hok.hpast.crc]
+  · rw [hok.hsize1 hne, hok.hpast.size, List.length_append, Nat.mod_add_mod]
+
+private theorem gunzipStep_next_spec {c : GunzipStepCtx} {st2 inbuf2 events3 newlyRead2}
+    (hok : c.Ok) (h : GunzipNextMember c st2 inbuf2 events3 newlyRead2) (hadd : StepAdded c)
+    (hne1 : reads c.trace ++ c.newlyRead1 ≠ []) :
+    ∀ tail : List UInt8,
+      Spec.gunzip (reads (c.trace ++ c.events1 ++ c.events2 ++ events3) ++ tail) =
+        tailGunzip (c.prefixOut ++ c.curOut ++ c.w2) st2 (.header [])
+          (unseenBits inbuf2 st2 ++ Spec.bitsOf tail) := by
+  intro tail
+  have hne : c.st1.phase ≠ gPhaseError := by
+    rw [h.check]
+    decide
+  have hreads_ev :
+    reads (c.trace ++ c.events1 ++ c.events2 ++ events3) =
+      reads c.trace ++ c.newlyRead1 ++ newlyRead2 := by
+    simp [hok.hpe1.2.2, hok.hpe2.2.2, h.pure3.2.2, List.append_assoc]
+  rw [hreads_ev,
+    show
+      reads c.trace ++ c.newlyRead1 ++ newlyRead2 ++ tail =
+        (reads c.trace ++ (c.newlyRead1 ++ newlyRead2)) ++ tail
+      by simp [List.append_assoc],
+    gunzip_append_reads hok.hpast.spec (c.newlyRead1 ++ newlyRead2) tail, List.append_assoc, ←
+    tailGunzip_sameNonInput (prefixOut := c.prefixOut) hok.hsame]
+  have hbits_cat :
+    unseenBits c.inbuf0 c.st0 ++ (Spec.bitsOf (c.newlyRead1 ++ newlyRead2) ++ Spec.bitsOf tail) =
+      unseenBits c.inbuf1 c.stIn ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail := by
+    rw [hok.hus1, Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf, ← Spec.bitsOf]
+    simp only [List.append_assoc]
+  have hn_cond :
+    unseenBits c.inbuf1 c.stIn ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail ≠ [] ∨
+      c.stIn.phase ≠ gPhaseHeader ∨ c.stIn.headState.toNat ≠ 0 := by
+    rcases unseenBits_in_ne_of_reads hok hne1 with hu | hp | hs
+    · exact Or.inl fun e => hu (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp e).1).1
+    · exact Or.inr (Or.inl hp)
+    · exact Or.inr (Or.inr hs)
+  have hev_eq :
+    evalFromState c.stIn c.p0
+        (unseenBits c.inbuf1 c.stIn ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail) =
+      evalFromState c.st1 c.p1 (unseenBits inbuf2 st2 ++ Spec.bitsOf tail) := by
+    have hev0 := hok.hrm.cont hne (newlyRead2 ++ tail)
+    rw [Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf, ← Spec.bitsOf] at hev0
+    simpa only [List.append_assoc, h.unseenEq] using hev0
+  have hcrc32 : c.st1.wantCrc.toNat = Spec.crc32 (c.curOut ++ c.w2) := by
+    rw [h.crcMatch, hadd.crc]
+    exact crc32_of_crcFold (c.curOut ++ c.w2)
+  have hsz32 : c.st1.wantSize.toNat = (c.curOut ++ c.w2).length % 2 ^ 32 := by
+    rw [h.sizeMatch, hadd.size]
+    exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
+  have hchk_nhdr : c.st1.phase ≠ gPhaseHeader := by
+    rw [h.check]
+    decide
+  rw [hbits_cat, tailGunzip_of_eval_eq hn_cond (Or.inr (Or.inl hchk_nhdr)) hev_eq]
+  simpa [List.append_assoc, hadd.hist] using
+    tailGunzip_finish_next (p := c.p1)
+      ⟨h.check, by simpa [hadd.hist] using hcrc32, by simpa [hadd.hist] using hsz32⟩
+      ⟨h.phase, h.headState⟩
+
+private theorem gunzipStep_continue_next {c : GunzipStepCtx} {st2 inbuf2 win2 events3 newlyRead2}
+    (hok : c.Ok) (h : GunzipNextMember c st2 inbuf2 events3 newlyRead2) :
+    GunzipRunning st2 inbuf2 win2 4294967295 0 (c.trace ++ c.events1 ++ c.events2 ++ events3) := by
+  have hne : c.st1.phase ≠ gPhaseError := by
+    rw [h.check]
+    decide
+  have hadd := gunzipStep_added hok hne
+  have hno' : NoExit (c.trace ++ c.events1 ++ c.events2 ++ events3) := by
+    simp only [List.append_assoc]
+    exact
+      noExit_append.mpr
+        ⟨hok.hr.noExit, noExit_append.mpr ⟨hok.hpe1.1, noExit_append.mpr ⟨hok.hpe2.1, h.pure3.1⟩⟩⟩
+  have hwrites_ev :
+    writes (c.trace ++ c.events1 ++ c.events2 ++ events3) = c.prefixOut ++ c.curOut ++ c.w2 := by
+    simp [hok.hpast.writes, hok.hpe1.2.1, hok.hpe2.2.1, h.pure3.2.1, List.append_assoc]
+  have hreads_ev :
+    reads (c.trace ++ c.events1 ++ c.events2 ++ events3) =
+      reads c.trace ++ c.newlyRead1 ++ newlyRead2 := by
+    simp [hok.hpe1.2.2, hok.hpe2.2.2, h.pure3.2.2, List.append_assoc]
+  have hinv2 : MemberStateInv st2 win2 (.header []) := by
+    refine
+      ⟨by
+        rw [h.phase]
+        decide, ?_⟩
+    simp only [h.phase, ↓reduceIte]
+    have hbwf1 := memberStateInv_wf hok.hrm.minv
+    have hbok1 :=
+      memberStateInv_bits_ok hok.hrm.minv
+        (by
+          rw [h.check]
+          decide)
+    exact
+      ⟨by
+        rw [h.headState, h.headFlg, h.headSkip]
+        exact validHeaderState_init, by simp [h.headState], h.block, h.codes, by simp [h.outPos],
+        rfl, WindowMatches.init win2, by
+        rw [h.bits]
+        exact hbwf1, by
+        rw [h.bits]
+        exact hbok1⟩
+  have hne1 : reads c.trace ++ c.newlyRead1 ≠ [] := by
+    apply (reads_of_st1_nonempty hok hne).mpr
+    right
+    left
+    rw [h.check]
+    decide
+  have hne12 : reads (c.trace ++ c.events1 ++ c.events2 ++ events3) ≠ [] := by
+    rw [hreads_ev]
+    exact fun hnil => hne1 (List.append_eq_nil_iff.mp hnil).1
+  refine
+    ⟨hno', h.inLen, h.inPos, by simp [h.outPos], by simp [h.outPos, h.limit], by
+      rw [h.phase]
+      decide, true, c.prefixOut ++ c.curOut ++ c.w2, [], .header [],
+      ⟨by simpa [List.append_assoc] using hwrites_ev, rfl, by simp [crcFold], by simp, hinv2,
+        ⟨fun _ => Or.inl rfl, fun _ => hne12⟩, (fun _ _ _ => h.unseenNe),
+        gunzipStep_next_spec hok h hadd hne1⟩⟩
+
+/-- Re-windowing a non-error `StateInv` preserves it for the new window and `outPos`. -/
+private theorem stateInv_rewindow {b blk codes win win2 o1 o2 p}
+    (hst : StateInv b blk codes win o1 p) (hne : p ≠ .error) (ho2 : o2 ≤ 98304)
+    (hwm2 : WindowMatches p.hist o2 win2) : StateInv b blk codes win2 o2 p := by
+  cases hst with
+  | header a b c _ e _ => exact .header a b c ho2 e (by simpa [Phase.hist] using hwm2)
+  | stored a b c _ e f g _ =>
+    dsimp only [Phase.hist] at hwm2
+    exact .stored a b c ho2 e f g hwm2
+  | codes a b c _ e f g _ =>
+    dsimp only [Phase.hist] at hwm2
+    exact .codes a b c ho2 e f g hwm2
+  | done a b c _ e _ => exact .done a b c ho2 e (by simpa [Phase.hist] using hwm2)
+  | error => exact absurd rfl hne
+
+private theorem gunzipStep_stay_inv {c : GunzipStepCtx} {st2 inbuf2 win2 events3} (hok : c.Ok)
+    (h : GunzipStayMember c st2 inbuf2 win2 events3) : MemberStateInv st2 win2 c.p1 := by
+  rcases hok.hrm.minv with ⟨_, h1⟩
+  refine
+    ⟨by
+      rw [h.phase]
+      have := h.phaseLe
+      omega, ?_⟩
+  simp only [h.phase]
+  split at h1 <;> rename_i hc0
+  · simp only [hc0, ↓reduceIte]
+    have hout2 : st2.outPos.toNat = 0 := by
+      have hlen0 : c.p1.hist.length = 0 := by simp [h1.phase, Phase.hist]
+      have := h.window.leLen
+      omega
+    exact
+      ⟨by simpa [h.headState, h.headFlg, h.headSkip] using h1.vh, by
+        simpa [h.headState] using h1.hs17, by simpa [h.z] using h1.blk, by
+        simpa [h.z] using h1.codes, hout2, h1.phase, by
+        simpa [h1.phase, Phase.hist, hout2] using h.window, by simpa [h.z] using h1.wf, by
+        simpa [h.z] using h1.ok⟩
+  · simp only [hc0, ↓reduceIte]
+    split at h1 <;> rename_i hc1
+    · simp only [hc1, ↓reduceIte]
+      have h2o9 : st2.outPos.toNat ≤ 98304 := by
+        have := h.outPos
+        omega
+      have hstinv2 : StateInv st2.z.bits st2.z.block st2.z.codes win2 st2.outPos.toNat c.p1 := by
+        simpa [h.z] using stateInv_rewindow h1.state h1.pNeErr h2o9 h.window
+      exact
+        ⟨by simpa [h.z] using h1.neEnd, by simpa [h.z] using h1.neErr, h1.pNeErr, h1.pNeDone,
+          hstinv2⟩
+    · simp only [hc1, ↓reduceIte]
+      split at h1 <;> rename_i hc2
+      · simp only [hc2, ↓reduceIte]
+        obtain ⟨hist, hp1_eq, hstinv1⟩ := h1
+        have h2o9 : st2.outPos.toNat ≤ 98304 := by
+          have := h.outPos
+          omega
+        refine ⟨hist, hp1_eq, ?_⟩
+        cases hstinv1 with
+        | done a b c' _ e _ =>
+          have hwm2 := h.window
+          rw [hp1_eq] at hwm2
+          simpa [h.z] using StateInv.done a b c' h2o9 e (by simpa [Phase.hist] using hwm2)
+      · exfalso
+        have hp := h.phaseLe
+        have hn0 : c.st1.phase.toNat ≠ 0 := fun e => hc0 (UInt64.toNat_inj.mp e)
+        have hn1 : c.st1.phase.toNat ≠ 1 := fun e => hc1 (UInt64.toNat_inj.mp e)
+        have hn2 : c.st1.phase.toNat ≠ 2 := fun e => hc2 (UInt64.toNat_inj.mp e)
+        omega
+
+private theorem gunzipStep_stay_spec {c : GunzipStepCtx} {st2 inbuf2 win2 events3} (hok : c.Ok)
+    (h : GunzipStayMember c st2 inbuf2 win2 events3) :
+    ∀ tail : List UInt8,
+      Spec.gunzip (reads (c.trace ++ c.events1 ++ c.events2 ++ events3) ++ tail) =
+        tailGunzip c.prefixOut st2 c.p1 (unseenBits inbuf2 st2 ++ Spec.bitsOf tail) := by
+  intro tail
+  have hne : c.st1.phase ≠ gPhaseError := by
+    intro e
+    have hp := h.phaseLe
+    rw [e] at hp
+    simp [gPhaseError] at hp
+  have hreads_ev :
+    reads (c.trace ++ c.events1 ++ c.events2 ++ events3) = reads c.trace ++ c.newlyRead1 := by
+    simp [hok.hpe1.2.2, hok.hpe2.2.2, h.eventsNil, List.append_assoc]
+  rw [hreads_ev, gunzip_append_reads hok.hpast.spec c.newlyRead1 tail]
+  have hst2_eq : evalFromState st2 = evalFromState c.st1 := by
+    funext p' bits'
+    simp only [evalFromState, h.phase, h.headState, h.headFlg, h.headSkip, h.wantCrc, h.wantSize]
+  have ht2_eq : tailGunzip c.prefixOut st2 = tailGunzip c.prefixOut c.st1 := by
+    funext p' bits'
+    simp only [tailGunzip, h.phase, h.headState, hst2_eq]
+  have hus2_eq : unseenBits inbuf2 st2 = unseenBits c.inbuf1 c.st1 := by
+    simp only [unseenBits, h.inbufEq, h.inPos, h.inLen, h.z]
+  rw [← hok.hus1, ← tailGunzip_sameNonInput (prefixOut := c.prefixOut) hok.hsame, ht2_eq, hus2_eq]
+  by_cases hshort :
+    c.st1.phase = gPhaseHeader ∧
+      c.st1.headState.toNat = 0 ∧ unseenBits c.inbuf1 c.st1 ++ Spec.bitsOf tail = []
+  · obtain ⟨hp1, hs1, hnil1⟩ := hshort
+    have hus1_nil := (List.append_eq_nil_iff.mp hnil1).1
+    have htail_nil := bitsOf_eq_nil_iff.mp (List.append_eq_nil_iff.mp hnil1).2
+    obtain ⟨hin_eq, hb_eq, hp_hs⟩ := hok.hrm.stay0 hp1 hs1
+    obtain ⟨hp0, hs0'⟩ := hp_hs
+    have hus_in_nil : unseenBits c.inbuf1 c.stIn = [] := by
+      simpa [unseenBits, hin_eq, hok.hrm.inLen, hb_eq] using hus1_nil
+    simp [tailGunzip, hp1, hs1, hus1_nil, htail_nil, hp0, hs0', hus_in_nil, Spec.bitsOf]
+  · have hshort0 :
+      ¬(c.stIn.phase = gPhaseHeader ∧
+          c.stIn.headState.toNat = 0 ∧ unseenBits c.inbuf1 c.stIn ++ Spec.bitsOf tail = []) := by
+      rintro ⟨hp_in, hs_in, hnil_in⟩
+      obtain ⟨hp1, hs1, hus1_nil⟩ :=
+        hok.hrm.znil ⟨hp_in, hs_in, (List.append_eq_nil_iff.mp hnil_in).1⟩ hne
+      exact hshort ⟨hp1, hs1, by simp [hus1_nil, (List.append_eq_nil_iff.mp hnil_in).2]⟩
+    simp only [tailGunzip, hshort, hshort0, ↓reduceIte, hok.hrm.cont hne tail]
+
+private theorem gunzipStep_continue_same {c : GunzipStepCtx} {st2 inbuf2 win2 events3} (hok : c.Ok)
+    (h : GunzipStayMember c st2 inbuf2 win2 events3) :
+    GunzipRunning st2 inbuf2 win2 c.crc1 c.size1
+      (c.trace ++ c.events1 ++ c.events2 ++ events3) := by
+  have hne : c.st1.phase ≠ gPhaseError := by
+    intro e
+    have hp := h.phaseLe
+    rw [e] at hp
+    simp [gPhaseError] at hp
+  have hadd := gunzipStep_added hok hne
+  have hno' : NoExit (c.trace ++ c.events1 ++ c.events2 ++ events3) := by
+    simp only [h.eventsNil, List.append_nil, List.append_assoc]
+    exact noExit_append.mpr ⟨hok.hr.noExit, noExit_append.mpr ⟨hok.hpe1.1, hok.hpe2.1⟩⟩
+  have hwrites_ev :
+    writes (c.trace ++ c.events1 ++ c.events2 ++ events3) = c.prefixOut ++ c.curOut ++ c.w2 := by
+    simp [hok.hpast.writes, hok.hpe1.2.1, hok.hpe2.2.1, h.eventsNil, List.append_assoc]
+  have hreads_ev :
+    reads (c.trace ++ c.events1 ++ c.events2 ++ events3) = reads c.trace ++ c.newlyRead1 := by
+    simp [hok.hpe1.2.2, hok.hpe2.2.2, h.eventsNil, List.append_assoc]
+  refine
+    ⟨hno', by
+      rw [h.inLen, hok.hrm.inLen]
+      exact hok.h1len, by
+      rw [h.inPos, h.inLen]
+      exact hok.hrm.inPosLe, h.outPos, h.limit, by
+      rw [h.phase]
+      exact h.phaseLe, c.pastMember, c.prefixOut, c.curOut ++ c.w2, c.p1,
+      ⟨by simpa [List.append_assoc] using hwrites_ev, hadd.hist, hadd.crc, hadd.size,
+        gunzipStep_stay_inv hok h, ?_, ?_, gunzipStep_stay_spec hok h⟩⟩
+  · simp only [hreads_ev, unseenBits, h.phase, h.headState, h.inPos, h.inLen, h.z, h.inbufEq]
+    simpa [unseenBits] using reads_of_st1_nonempty hok hne
+  · intro hp hph hhs
+    rw [h.phase] at hph
+    rw [h.headState] at hhs
+    obtain ⟨hin, hb, hp_hh⟩ := hok.hrm.stay0 hph hhs
+    obtain ⟨hp0, hh0⟩ := hp_hh
+    have hus_eq : unseenBits inbuf2 st2 = unseenBits c.inbuf1 c.stIn := by
+      simp only [unseenBits, h.inbufEq, h.inPos, hin, h.inLen, hok.hrm.inLen, h.z, hb]
+    rw [hus_eq, hok.hus1]
+    have hus0 :=
+      hok.hpast.pastNe hp
+        (by
+          rw [← hok.hsame.phase]
+          exact hp0)
+        (by
+          rw [← hok.hsame.headState]
+          exact hh0)
+    exact fun hnil => hus0 (List.append_eq_nil_iff.mp hnil).1
+
+/-- Advance `GunzipRunning` after `readMember`, `stepOut`, and post-step dispatch without exit. -/
+theorem gunzipRunning_step_continue {st2 inbuf2 win2 crc2 size2 events3} (c : GunzipStepCtx)
+    (hok : c.Ok) (hout : GunzipContinueOutcome c st2 inbuf2 win2 crc2 size2 events3) :
+    GunzipRunning st2 inbuf2 win2 crc2 size2 (c.trace ++ c.events1 ++ c.events2 ++ events3) := by
+  cases hout with
+  | nextMember h hcrc hsz =>
+    subst hcrc hsz
+    exact gunzipStep_continue_next hok h
+  | stayMember h hcrc hsz =>
+    subst hcrc hsz
+    exact gunzipStep_continue_same hok h
+
+/-- Common exit-frame facts shared by all three `GunzipExitOutcome` arms.
+This is proof-only evidence. -/
+private structure ExitFrame (c : GunzipStepCtx) (status : UInt64) (events3 events4 : List Event) :
+    Prop where
+  /-- no event occurs after `exit` -/
+  noAfter :
+    ∀ before e after,
+      c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4 = before ++ e :: after →
+        e.call.name = .syscall 60 → after = []
+  /-- total reads across the completed trace -/
+  readsAll :
+    reads (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) = reads c.trace ++ c.newlyRead1
+  /-- total writes across the completed trace -/
+  writesAll :
+    writes (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) =
+      c.prefixOut ++ c.curOut ++ c.w2
+  /-- `Spec.gunzip` of total reads equals `tailGunzip` at `c.stIn` -/
+  gunIn :
+    Spec.gunzip (reads c.trace ++ c.newlyRead1) =
+      tailGunzip c.prefixOut c.stIn c.p0 (unseenBits c.inbuf1 c.stIn)
+  /-- any `syscall 60` event in the combined trace has `exitZero e ↔ status = 0` -/
+  zeroIff :
+    ∀ e ∈ c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4,
+      e.call.name = .syscall 60 → (exitZero e ↔ status = 0)
+
+private theorem gunzipStep_exit_frame {c : GunzipStepCtx} {status events3 events4} (hok : c.Ok)
+    (hpe3 : PureEvents events3 [] []) (hex4 : ExitEventsStatus status events4 [] []) :
+    ExitFrame c status events3 events4 := by
+  have hpure123 : PureEvents (c.events1 ++ c.events2 ++ events3) c.w2 c.newlyRead1 := by
     simpa only [List.nil_append, List.append_nil] using
-      pureEvents_append (pureEvents_append hpe1 hpe2) hpe3
-  have hex_all : ExitEventsStatus status (events1 ++ events2 ++ events3 ++ events4) w2 newlyRead1 :=
-    by
-      have := exitEventsStatus_append_left hpure123 hex4
-      simpa [List.append_assoc] using this
-  have hnoAfter : ∀ before e after,
-      trace ++ events1 ++ events2 ++ events3 ++ events4 = before ++ e :: after →
-      e.call.name = .syscall 60 → after = [] := by
-    have := exitEvents_noAfter hno (exitEvents_of_status hex_all)
-    simpa [List.append_assoc] using this
-  have hreads_all : reads (trace ++ events1 ++ events2 ++ events3 ++ events4) =
-      reads trace ++ newlyRead1 := by
-    simp [reads_append, hpe1.2.2, hpe2.2.2, hpe3.2.2, hex4.2.2.2, List.append_assoc]
-  have hwrites_all : writes (trace ++ events1 ++ events2 ++ events3 ++ events4) =
-      prefixOut ++ curOut ++ w2 := by
-    simp [writes_append, hwtr, hpe1.2.1, hpe2.2.1, hpe3.2.1, hex4.2.2.1, List.append_assoc]
-  have hgun_in := gunzip_append_reads hgun newlyRead1 []
-  rw [List.append_nil, show Spec.bitsOf ([] : List UInt8) = [] from rfl, List.append_nil,
-    ← hus1, ← tailGunzip_sameNonInput hsame] at hgun_in
-  have hus1_of_reads := unseenBits_in_ne_of_reads hsame hus1 hrreads hpastne
-  refine ⟨hnoAfter, fun e he hcall => ?_⟩
-  have hmem : e ∈ events1 ++ events2 ++ events3 ++ events4 := by
-    have hmem' : e ∈ trace ++ (events1 ++ events2 ++ events3 ++ events4) := by
-      simpa [List.append_assoc] using he
-    rcases List.mem_append.mp hmem' with htr | hev
-    · exact absurd hcall (hno e htr)
-    · exact hev
-  have hzero_iff := exitZero_iff_of_exitEventsStatus hex_all hmem hcall
-  rcases hexit_branch with ⟨herr, rfl⟩ | ⟨hchk, hbad, rfl⟩ |
-      ⟨hchk, hcrc_ok, hsz_ok, rfl, hin_eq, hcnt8, hw2⟩
-  · have hnz : ¬ exitZero e := fun hz => by
-      have h10 : (1 : UInt64) = 0 := hzero_iff.mp hz
-      simp at h10
-    refine ⟨fun hz => absurd hz hnz, fun _ => ?_⟩
-    by_cases hrem : reads trace ++ newlyRead1 = []
-    · left
-      rw [hreads_all, hrem]
-    · right
-      rw [hreads_all, hgun_in]
-      exact tailGunzip_of_eval_none (hus1_of_reads hrem) (herrE1 herr)
-  · have hnz : ¬ exitZero e := fun hz => by
-      have h20 : (2 : UInt64) = 0 := hzero_iff.mp hz
-      simp at h20
-    refine ⟨fun hz => absurd hz hnz, fun _ => ?_⟩
-    have hne_err : st1.phase ≠ gPhaseError := by
-      rw [hchk]
-      decide
-    obtain ⟨hcrc_eq1, hsz_eq1⟩ := hcrc1 hne_err
-    rcases stepOut_added_of hminv1 hne_err hp0hist hstep1 with ⟨add', hp1hist, hout_eq1⟩
-    have hwm1 : WindowMatches (curOut ++ add') st1.outPos.toNat win1 := by
-      simpa [hp1hist] using memberStateInv_window hminv1 hne_err
-    have hwm0_len : st_in.outPos.toNat ≤ curOut.length := by
-      have hne0 : st0.phase ≠ gPhaseError := by
-        intro e0
-        rw [e0] at hple2
-        simp [gPhaseError] at hple2
-      simpa [hsame.2.2.2.2.2.1, hp0hist] using (memberStateInv_window hminv0 hne0).leLen
-    have hadd_eq : WindowSlice win1 st_in.outPos.toNat st1.outPos.toNat = add' :=
-      hwm1.slice_eq hwm0_len hout_eq1
-    have hcrc_fold : (crc1.toNat ^^^ 4294967295) % 2 ^ 32 = Spec.crc32 (curOut ++ add') := by
-      have hcu : crc1 = crcFold 0xFFFFFFFF (curOut ++ add') := by
-        apply UInt64.toNat_inj.mp
-        rw [hcrc_eq1, hadd_eq, crcFold_append, hcrc0]
-      rw [hcu]
-      exact crc32_of_crcFold (curOut ++ add')
-    have hsz_mod : size1.toNat % 2 ^ 32 = (curOut ++ add').length % 2 ^ 32 := by
-      rw [hsz_eq1, hadd_eq, hsz0, List.length_append, Nat.mod_add_mod]
-      exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
-    have hev_none : evalFromState st1 p1 (unseenBits inbuf1 st1) = none := by
+      pureEvents_append (pureEvents_append hok.hpe1 hok.hpe2) hpe3
+  have hex_all :
+    ExitEventsStatus status (c.events1 ++ c.events2 ++ events3 ++ events4) c.w2 c.newlyRead1 := by
+    simpa [List.append_assoc] using exitEventsStatus_append_left hpure123 hex4
+  have hgun_in := gunzip_append_reads hok.hpast.spec c.newlyRead1 []
+  rw [List.append_nil, show Spec.bitsOf ([] : List UInt8) = [] from rfl, List.append_nil, ←
+    hok.hus1, ← tailGunzip_sameNonInput hok.hsame] at hgun_in
+  refine
+    ⟨by
+      simpa [List.append_assoc] using
+        exitEvents_noAfter hok.hr.noExit (exitEvents_of_status hex_all),
+      by simp [hok.hpe1.2.2, hok.hpe2.2.2, hpe3.2.2, hex4.2.2.2, List.append_assoc], by
+      simp [hok.hpast.writes, hok.hpe1.2.1, hok.hpe2.2.1, hpe3.2.1, hex4.2.2.1, List.append_assoc],
+      hgun_in, fun e he hcall => ?_⟩
+  have hmem' : e ∈ c.trace ++ (c.events1 ++ c.events2 ++ events3 ++ events4) := by
+    simpa [List.append_assoc] using he
+  rcases List.mem_append.mp hmem' with htr | hev
+  · exact absurd hcall (hok.hr.noExit e htr)
+  · exact exitZero_iff_of_exitEventsStatus hex_all hev hcall
+
+private theorem gunzipStep_exit_err {c : GunzipStepCtx} {events3 events4} (hok : c.Ok)
+    (hf : ExitFrame c 1 events3 events4) (herr : c.st1.phase = gPhaseError) :
+    GunzipTraceOk (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) := by
+  refine ⟨hf.noAfter, fun e he hcall => ?_⟩
+  have hnz : ¬exitZero e := fun hz => by
+    have h10 : (1 : UInt64) = 0 := (hf.zeroIff e he hcall).mp hz
+    simp at h10
+  refine ⟨fun hz => absurd hz hnz, fun _ => ?_⟩
+  by_cases hrem : reads c.trace ++ c.newlyRead1 = []
+  · left
+    rw [hf.readsAll, hrem]
+  · right
+    rw [hf.readsAll, hf.gunIn]
+    exact tailGunzip_of_eval_none (unseenBits_in_ne_of_reads hok hrem) (hok.hrm.errE herr)
+
+private theorem gunzipStep_exit_bad_trailer {c : GunzipStepCtx} {events3 events4} (hok : c.Ok)
+    (hf : ExitFrame c 2 events3 events4) (hchk : c.st1.phase = gPhaseCheck)
+    (hbad :
+      ¬(c.st1.wantCrc.toNat = (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
+          c.st1.wantSize.toNat = c.size1.toNat % 2 ^ 32)) :
+    GunzipTraceOk (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) := by
+  have hne : c.st1.phase ≠ gPhaseError := by
+    rw [hchk]
+    decide
+  have hadd := gunzipStep_added hok hne
+  have hcrc_fold : (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32 = Spec.crc32 (c.curOut ++ c.w2) := by
+    rw [hadd.crc]
+    exact crc32_of_crcFold (c.curOut ++ c.w2)
+  have hsz_mod : c.size1.toNat % 2 ^ 32 = (c.curOut ++ c.w2).length % 2 ^ 32 := by
+    rw [hadd.size]
+    exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
+  have hev_none : evalFromState c.st1 c.p1 (unseenBits c.inbuf1 c.st1) = none := by
+    have h0 : gPhaseCheck ≠ gPhaseHeader := by decide
+    have h1 : gPhaseCheck ≠ gPhaseData := by decide
+    have h2 : gPhaseCheck ≠ gPhaseTrailer := by decide
+    simp only [evalFromState, hchk, h0, h1, h2, ↓reduceIte, hadd.hist]
+    rw [hcrc_fold, hsz_mod] at hbad
+    simp only [eq_false hbad, ↓reduceIte]
+  refine ⟨hf.noAfter, fun e he hcall => ?_⟩
+  have hnz : ¬exitZero e := fun hz => by
+    have h20 : (2 : UInt64) = 0 := (hf.zeroIff e he hcall).mp hz
+    simp at h20
+  refine ⟨fun hz => absurd hz hnz, fun _ => ?_⟩
+  by_cases hrem : reads c.trace ++ c.newlyRead1 = []
+  · left
+    rw [hf.readsAll, hrem]
+  · right
+    rw [hf.readsAll, hf.gunIn]
+    have hev1 := hok.hrm.cont hne []
+    simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hev1
+    exact tailGunzip_of_eval_none (unseenBits_in_ne_of_reads hok hrem) (hev1.trans hev_none)
+
+private theorem gunzipStep_exit_ok {c : GunzipStepCtx} {events3 events4} (hok : c.Ok)
+    (hf : ExitFrame c 0 events3 events4) (hchk : c.st1.phase = gPhaseCheck)
+    (hmatch :
+      c.st1.wantCrc.toNat = (c.crc1.toNat ^^^ 4294967295) % 2 ^ 32 ∧
+        c.st1.wantSize.toNat = c.size1.toNat % 2 ^ 32 ∧
+        c.st1.inPos = c.st1.inLen ∧ c.st1.z.bits.count.toNat < 8) :
+    GunzipTraceOk (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) := by
+  have hne : c.st1.phase ≠ gPhaseError := by
+    rw [hchk]
+    decide
+  have hadd := gunzipStep_added hok hne
+  have hcrc_fold : c.st1.wantCrc.toNat = Spec.crc32 (c.curOut ++ c.w2) := by
+    rw [hmatch.1, hadd.crc]
+    exact crc32_of_crcFold (c.curOut ++ c.w2)
+  have hsz_mod : c.st1.wantSize.toNat = (c.curOut ++ c.w2).length % 2 ^ 32 := by
+    rw [hmatch.2.1, hadd.size]
+    exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
+  have hus1_empty : unseenBits c.inbuf1 c.st1 = [] := by
+    have hmod8 : c.st1.z.bits.count.toNat % 8 = 0 := by
+      rcases hok.hrm.minv with ⟨_, h⟩
       have h0 : gPhaseCheck ≠ gPhaseHeader := by decide
       have h1 : gPhaseCheck ≠ gPhaseData := by decide
       have h2 : gPhaseCheck ≠ gPhaseTrailer := by decide
-      simp only [evalFromState, hchk, h0, h1, h2, ↓reduceIte, hp1hist]
-      rw [hcrc_fold, hsz_mod] at hbad
-      simp only [eq_false hbad, ↓reduceIte]
-    by_cases hrem : reads trace ++ newlyRead1 = []
-    · left
-      rw [hreads_all, hrem]
-    · right
-      rw [hreads_all, hgun_in]
-      have hev1 := hcont1 hne_err []
-      simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hev1
-      exact tailGunzip_of_eval_none (hus1_of_reads hrem) (hev1.trans hev_none)
-  · have hze : exitZero e := hzero_iff.mpr rfl
-    refine ⟨fun _ => ?_, fun hnz => absurd hze hnz⟩
-    have hne_err : st1.phase ≠ gPhaseError := by
-      rw [hchk]
-      decide
-    obtain ⟨hcrc_eq1, hsz_eq1⟩ := hcrc1 hne_err
-    rcases stepOut_added_of hminv1 hne_err hp0hist hstep1 with ⟨add', hp1hist, hout_eq1⟩
-    have hwm1 : WindowMatches (curOut ++ add') st1.outPos.toNat win1 := by
-      simpa [hp1hist] using memberStateInv_window hminv1 hne_err
-    have hwm0_len : st_in.outPos.toNat ≤ curOut.length := by
-      have hne0 : st0.phase ≠ gPhaseError := by
-        intro e0
-        rw [e0] at hple2
-        simp [gPhaseError] at hple2
-      simpa [hsame.2.2.2.2.2.1, hp0hist] using (memberStateInv_window hminv0 hne0).leLen
-    have hadd_eq : w2 = add' := by
-      rw [hw2]
-      exact hwm1.slice_eq hwm0_len hout_eq1
-    have hcrc_fold : st1.wantCrc.toNat = Spec.crc32 (curOut ++ add') := by
-      have hcu : crc1 = crcFold 0xFFFFFFFF (curOut ++ add') := by
-        apply UInt64.toNat_inj.mp
-        rw [hcrc_eq1, ← hw2, hadd_eq, crcFold_append, hcrc0]
-      rw [hcrc_ok, hcu]
-      exact crc32_of_crcFold (curOut ++ add')
-    have hsz_mod : st1.wantSize.toNat = (curOut ++ add').length % 2 ^ 32 := by
-      rw [hsz_ok, hsz_eq1, ← hw2, hadd_eq, hsz0, List.length_append, Nat.mod_add_mod]
-      exact Nat.mod_mod_of_dvd _ ⟨2 ^ 32, by decide⟩
-    have hus1_empty : unseenBits inbuf1 st1 = [] := by
-      have hmod8 : st1.z.bits.count.toNat % 8 = 0 := by
-        rcases hminv1 with ⟨_, h⟩
-        have h0 : gPhaseCheck ≠ gPhaseHeader := by decide
-        have h1 : gPhaseCheck ≠ gPhaseData := by decide
-        have h2 : gPhaseCheck ≠ gPhaseTrailer := by decide
-        simp only [hchk, h0, h1, h2, ↓reduceIte] at h
-        obtain ⟨_, _, _, hmod8, _⟩ := h
-        exact hmod8
-      have hc0 : st1.z.bits.count.toNat = 0 := by omega
-      have hsl_nil : inBufSlice inbuf1 st1.inPos.toNat st1.inLen.toNat = [] := by
-        simp [inBufSlice, hin_eq]
-      rw [unseenBits, stream_eq_nil_iff]
-      exact ⟨hsl_nil, hc0⟩
-    have hreads_ne : reads trace ++ newlyRead1 ≠ [] := by
-      intro hnil
-      have hrt := (List.append_eq_nil_iff.mp hnil).1
-      have hnr := (List.append_eq_nil_iff.mp hnil).2
-      have hnr0 : ¬ (pastMember = true ∨ st0.phase ≠ gPhaseHeader ∨
-          st0.headState.toNat ≠ 0 ∨ unseenBits inbuf0 st0 ≠ []) :=
-        fun h => hrreads.mpr h hrt
-      have hph0 : st0.phase = gPhaseHeader :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inl h))
-      have hhs0 : st0.headState.toNat = 0 :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inl h)))
-      have hus0 : unseenBits inbuf0 st0 = [] :=
-        Classical.not_not.mp fun h => hnr0 (Or.inr (Or.inr (Or.inr h)))
-      have hus_in : unseenBits inbuf1 st_in = [] := by simp [hus1, hus0, hnr, Spec.bitsOf]
-      have hph1 := (hznil1 ⟨hsame.1.symm ▸ hph0, hsame.2.1.symm ▸ hhs0, hus_in⟩ hne_err).1
-      rw [hchk] at hph1
-      simp [gPhaseCheck, gPhaseHeader] at hph1
-    refine ⟨(by
-      rw [hreads_all]
-      exact hreads_ne), ?_⟩
-    rw [hreads_all, hwrites_all, hgun_in]
-    have hev1 := hcont1 hne_err []
-    simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hev1
-    have hchk_nhdr : st1.phase ≠ gPhaseHeader :=
-      hchk ▸ (by decide : gPhaseCheck ≠ gPhaseHeader)
-    rw [tailGunzip_of_eval_eq (hus1_of_reads hreads_ne) (Or.inr (Or.inl hchk_nhdr)) hev1,
-      hus1_empty]
-    simpa [hadd_eq, List.append_assoc, hp1hist] using
-      tailGunzip_finish_empty (p := p1) hchk (by simpa [hp1hist] using hcrc_fold)
-        (by simpa [hp1hist] using hsz_mod)
+      simp only [hchk, h0, h1, h2, ↓reduceIte] at h
+      exact h.mod8
+    have hc0 : c.st1.z.bits.count.toNat = 0 := by
+      have := hmatch.2.2.2
+      omega
+    have hsl_nil : inBufSlice c.inbuf1 c.st1.inPos.toNat c.st1.inLen.toNat = [] := by
+      simp [inBufSlice, hmatch.2.2.1]
+    rw [unseenBits, stream_eq_nil_iff]
+    exact ⟨hsl_nil, hc0⟩
+  have hreads_ne : reads c.trace ++ c.newlyRead1 ≠ [] := by
+    apply (reads_of_st1_nonempty hok hne).mpr
+    right
+    left
+    rw [hchk]
+    decide
+  refine ⟨hf.noAfter, fun e he hcall => ?_⟩
+  have hze : exitZero e := (hf.zeroIff e he hcall).mpr rfl
+  refine
+    ⟨fun _ =>
+      ⟨by
+        rw [hf.readsAll]
+        exact hreads_ne, ?_⟩,
+      fun hnz => absurd hze hnz⟩
+  rw [hf.readsAll, hf.writesAll, hf.gunIn]
+  have hev1 := hok.hrm.cont hne []
+  simp only [Spec.bitsOf, List.flatMap_nil, List.append_nil] at hev1
+  have hchk_nhdr : c.st1.phase ≠ gPhaseHeader := by
+    rw [hchk]
+    decide
+  rw [tailGunzip_of_eval_eq (unseenBits_in_ne_of_reads hok hreads_ne) (Or.inr (Or.inl hchk_nhdr))
+      hev1,
+    hus1_empty]
+  simpa [List.append_assoc, hadd.hist] using
+    tailGunzip_finish_empty (p := c.p1) hchk (by simpa [hadd.hist] using hcrc_fold)
+      (by simpa [hadd.hist] using hsz_mod)
+
+/-- Finish `GunzipTraceOk` when `gunzipStep` terminates with `finish status`. -/
+theorem gunzipRunning_step_exit {events3 events4} (c : GunzipStepCtx) (hok : c.Ok)
+    (hout : GunzipExitOutcome c events3 events4) :
+    GunzipTraceOk (c.trace ++ c.events1 ++ c.events2 ++ events3 ++ events4) := by
+  cases hout with
+  | error hpe3 hex4 herr => exact gunzipStep_exit_err hok (gunzipStep_exit_frame hok hpe3 hex4) herr
+  | badTrailer hpe3 hex4 hchk hbad =>
+    exact gunzipStep_exit_bad_trailer hok (gunzipStep_exit_frame hok hpe3 hex4) hchk hbad
+  | done hpe3 hex4 hchk hcrc hsz hin hcnt =>
+    exact gunzipStep_exit_ok hok (gunzipStep_exit_frame hok hpe3 hex4) hchk ⟨hcrc, hsz, hin, hcnt⟩
 
 /-! ## Helpers for `Gzip.readMember` and `Gzip.slide` -/
 
 /-- `ReadMemberLoopInv` at loop entry before iteration `0`. -/
-theorem readMember_init {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap} {p0 : Phase}
-    {win : Arr UInt8 98304} (hd : d.toList = src.toList)
-    (h65 : st0.inLen.toNat ≤ 65536) (hin0 : st0.inPos.toNat ≤ st0.inLen.toNat)
-    (houtl : st0.outPos.toNat ≤ st0.limit.toNat) (hple2 : st0.phase.toNat ≤ 2)
-    (hminv : MemberStateInv st0 win p0) {c : Window 0 d.len}
-    (hclo : c.lo = st0.inPos.toNat) (hchi : c.hi = st0.inLen.toNat)
-    {suff : List Nat} (hne : suff ≠ []) :
-    ReadMemberLoopInv d src st0 p0 [] suff st0.outPos.toNat c st0 win := by
+theorem readMember_init {d : Slice UInt8} {st0 : GzSnap} {c : Window 0 d.len} {src win p0 suff}
+    (h :
+      d.toList = src.toList ∧
+        st0.inLen.toNat ≤ 65536 ∧
+        st0.inPos.toNat ≤ st0.inLen.toNat ∧
+        st0.outPos.toNat ≤ st0.limit.toNat ∧
+        st0.phase.toNat ≤ 2 ∧
+        MemberStateInv st0 win p0 ∧ c.lo = st0.inPos.toNat ∧ c.hi = st0.inLen.toNat)
+    (hne : suff ≠ []) : ReadMemberLoopInv d src st0 p0 [] suff st0.outPos.toNat c st0 win := by
+  have hd := h.1
+  have h65 := h.2.1
+  have hin0 := h.2.2.1
+  have houtl := h.2.2.2.1
+  have hple2 := h.2.2.2.2.1
+  have hminv := h.2.2.2.2.2.1
+  have hclo := h.2.2.2.2.2.2.1
+  have hchi := h.2.2.2.2.2.2.2
   have hbwf := memberStateInv_wf hminv
   have hne_err : st0.phase ≠ gPhaseError := by
     intro e
@@ -3775,18 +4704,20 @@ theorem readMember_init {d : Slice UInt8} {src : Arr UInt8 65536} {st0 : GzSnap}
     simp [Window.rest, hd, hclo, hchi, inBufSlice]
   have hstep0 : Phase.StepOut p0 p0 st0.outPos.toNat st0.outPos.toNat := by
     cases p0 <;> simp [Phase.StepOut]
-  refine ⟨hd, h65, hin0, hbwf, hchi, (by omega), c.inside.2.1, rfl, rfl, rfl, rfl, Nat.le_refl _,
-    houtl, rfl, Nat.le_trans hple2 (by decide), p0, hminv, (fun _ => hstep0),
-    (fun h => absurd h.2 hne_err), (fun _ tail => by simp [unseenBits, hrest]),
-    (fun h => absurd h hne_err), (fun hp hh => ⟨hclo, rfl, hp, hh⟩), ?_, Or.inr ⟨hne, ?_⟩⟩
-  · intro ⟨hp, hs, hus⟩ _
-    refine ⟨hp, hs, ?_⟩
-    simpa [unseenBits, hrest] using hus
-  · simp [unseenBits, hrest]
+  refine
+    ⟨⟨hd, h65, hin0, hbwf, hchi, by omega, c.inside.2.1, rfl, rfl, rfl, rfl, Nat.le_refl _, houtl,
+        rfl, Nat.le_trans hple2 (by decide)⟩,
+      p0,
+      ⟨hminv, (fun _ => hstep0), (fun hf => absurd hf.2 hne_err),
+        (fun _ tail => by simp [unseenBits, hrest]), (fun hf => absurd hf hne_err),
+        (fun hp hh => ⟨hclo, rfl, hp, hh⟩), ?_, Or.inr ⟨hne, by simp [unseenBits, hrest]⟩⟩⟩
+  intro ⟨hp, hs, hus⟩ _
+  refine ⟨hp, hs, ?_⟩
+  simpa [unseenBits, hrest] using hus
 
 /-- `Gzip.slide` preserves `WindowMatches hist out win` when `32768 < out`. -/
-theorem windowMatches_of_slide {hist : List UInt8} {out : Nat} {win0 win1 : Arr UInt8 98304}
-    (hw : WindowMatches hist out win0) (hout : 32768 < out) (h9 : out ≤ 98304)
+theorem windowMatches_of_slide {hist out win0 win1} (hw : WindowMatches hist out win0)
+    (hout : 32768 < out) (h9 : out ≤ 98304)
     (heq : ∀ j (hj : j < 32768), win1[j]'(by omega) = win0[out - 32768 + j]'(by omega)) :
     WindowMatches hist 32768 win1 := by
   have hle := hw.leLen
@@ -3797,24 +4728,28 @@ theorem windowMatches_of_slide {hist : List UInt8} {out : Nat} {win0 win1 : Arr 
   · have hb := congrArg (fun l : List UInt8 => l[out - 32768 + i]?) hw.bytes
     have hget1 : (win1.toList.take 32768)[i]? = some (win1[i]'(by omega)) := by
       rw [List.getElem?_take_of_lt hi,
-        List.getElem?_eq_getElem (by
-          rw [hwin1]
-          omega),
+        List.getElem?_eq_getElem
+          (by
+            rw [hwin1]
+            omega),
         Vector.getElem_toList]
     have hget0 :
-        (win0.toList.take out)[out - 32768 + i]? = some (win0[out - 32768 + i]'(by omega)) := by
+      (win0.toList.take out)[out - 32768 + i]? = some (win0[out - 32768 + i]'(by omega)) := by
       rw [List.getElem?_take_of_lt (by omega : out - 32768 + i < out),
-        List.getElem?_eq_getElem (by
-          rw [hwin0]
-          omega),
+        List.getElem?_eq_getElem
+          (by
+            rw [hwin0]
+            omega),
         Vector.getElem_toList]
     rw [hget1, heq i hi, ← hget0, hb, List.getElem?_drop, List.getElem?_drop,
       show hist.length - out + (out - 32768 + i) = hist.length - 32768 + i by omega]
-  · rw [List.getElem?_eq_none (by
-        rw [List.length_take, hwin1]
-        omega),
-      List.getElem?_eq_none (by
-        rw [List.length_drop]
-        omega)]
+  · rw [List.getElem?_eq_none
+        (by
+          rw [List.length_take, hwin1]
+          omega),
+      List.getElem?_eq_none
+        (by
+          rw [List.length_drop]
+          omega)]
 
 end Millipede.Examples.Deflate

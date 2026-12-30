@@ -33,10 +33,12 @@ namespace Millipede.Examples.Deflate.Spec
 
 /-- The bits of a byte, its lowest bit first, which is the order in which RFC 1951 section 3.1.1
 packs data elements into bytes. -/
-def byteBits (b : UInt8) : List Bool := (List.range 8).map fun i => b.toNat.testBit i
+def byteBits (b : UInt8) : List Bool :=
+  (List.range 8).map fun i => b.toNat.testBit i
 
 /-- The bits of a list of bytes. -/
-def bitsOf (bytes : List UInt8) : List Bool := bytes.flatMap byteBits
+def bitsOf (bytes : List UInt8) : List Bool :=
+  bytes.flatMap byteBits
 
 /-- A value read from the front of a list of bits, and the bits after it. This is data. -/
 structure Taken (α : Type) where
@@ -62,7 +64,8 @@ def readBytes : Nat → List Bool → Option (Taken (List UInt8))
 
 /-- The bits from the next byte boundary. A stream is whole bytes, so the bits left to the end of
 the current byte are as many as the bits left modulo eight. -/
-def align (bits : List Bool) : List Bool := bits.drop (bits.length % 8)
+def align (bits : List Bool) : List Bool :=
+  bits.drop (bits.length % 8)
 
 /-! ## Canonical Huffman codes
 
@@ -129,8 +132,8 @@ symbol from 0 to 29, each followed by extra bits that select a value from the sy
 
 /-- The least length of each length symbol from 257, from the table of section 3.2.5. -/
 def lengthBase : List Nat :=
-  [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
-    131, 163, 195, 227, 258]
+  [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258]
 
 /-- The number of extra bits of each length symbol from 257, from the table of section 3.2.5. -/
 def lengthExtra : List Nat :=
@@ -138,13 +141,12 @@ def lengthExtra : List Nat :=
 
 /-- The least distance of each distance symbol, from the table of section 3.2.5. -/
 def distBase : List Nat :=
-  [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
-    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+  [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049,
+    3073, 4097, 6145, 8193, 12289, 16385, 24577]
 
 /-- The number of extra bits of each distance symbol, from the table of section 3.2.5. -/
 def distExtra : List Nat :=
-  [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
-    13]
+  [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
 
 /-- Each length symbol's range ends where the next one's starts, so the length symbols cover the
 lengths from 3 to 258, the last two ranges overlapping at 258 as the table has it. -/
@@ -185,18 +187,27 @@ def codes (lit dist : List Nat) : Nat → List Bool → List UInt8 → Option De
   | 0, _, _ => none
   | fuel + 1, bits, out => do
     let sym ← decodeSymbol lit bits
-    if sym.value < 256 then codes lit dist fuel sym.rest (out ++ [sym.value.toUInt8])
-    else if sym.value = 256 then some ⟨out, sym.rest⟩
-    else if sym.value - 257 < 29 then do
-      let len ← readExtra (lengthBase.getD (sym.value - 257) 0)
-        (lengthExtra.getD (sym.value - 257) 0) sym.rest
-      let dsym ← decodeSymbol dist len.rest
-      if dsym.value < 30 then do
-        let d ← readExtra (distBase.getD dsym.value 0) (distExtra.getD dsym.value 0) dsym.rest
-        if d.value ≤ out.length then codes lit dist fuel d.rest (copy d.value out len.value)
-        else none
-      else none
-    else none
+    if sym.value < 256 then
+      codes lit dist fuel sym.rest (out ++ [sym.value.toUInt8])
+    else if sym.value = 256 then
+      some ⟨out, sym.rest⟩
+    else if sym.value - 257 < 29 then
+      do
+        let len ←
+          readExtra (lengthBase.getD (sym.value - 257) 0) (lengthExtra.getD (sym.value - 257) 0)
+              sym.rest
+        let dsym ← decodeSymbol dist len.rest
+        if dsym.value < 30 then
+          do
+            let d ← readExtra (distBase.getD dsym.value 0) (distExtra.getD dsym.value 0) dsym.rest
+            if d.value ≤ out.length then
+              codes lit dist fuel d.rest (copy d.value out len.value)
+            else
+              none
+        else
+          none
+    else
+      none
 
 /-- A stored block after its three header bits, by section 3.2.4: the bits to the next byte
 boundary are skipped, then `LEN` and its one's complement `NLEN` in two bytes each, then `LEN`
@@ -204,10 +215,12 @@ bytes. -/
 def stored (bits : List Bool) (out : List UInt8) : Option Decoded := do
   let len ← readBits 16 (align bits)
   let nlen ← readBits 16 len.rest
-  if len.value + nlen.value = 65535 then do
-    let data ← readBytes len.value nlen.rest
-    some ⟨out ++ data.value, data.rest⟩
-  else none
+  if len.value + nlen.value = 65535 then
+    do
+      let data ← readBytes len.value nlen.rest
+      some ⟨out ++ data.value, data.rest⟩
+  else
+    none
 
 /-- The code lengths of a block of fixed codes, section 3.2.6: for the literal and length
 symbols, 8 bits from 0, 9 from 144, 7 from 256 and 8 from 280 to 287. -/
@@ -216,7 +229,8 @@ def fixedLit : List Nat :=
 
 /-- The code lengths of the fixed distance code: five bits for each of the 32 symbols, of which 30
 and 31 never occur. -/
-def fixedDist : List Nat := List.replicate 32 5
+def fixedDist : List Nat :=
+  List.replicate 32 5
 
 /-! ## Dynamic headers
 
@@ -227,7 +241,8 @@ code-length code.
 -/
 
 /-- The order in which a dynamic header gives the lengths of the code-length code. -/
-def codeLengthOrder : List Nat := [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+def codeLengthOrder : List Nat :=
+  [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 /-- The next `n` numbers of `width` bits each. -/
 def readList (width : Nat) : Nat → List Bool → Option (Taken (List Nat))
@@ -246,25 +261,30 @@ def codeLengthLengths (listed : List Nat) : List Nat :=
 most `fuel` symbols: a symbol below 16 is a length, 16 repeats the previous length 3 to 6 times,
 17 repeats a zero 3 to 10 times and 18 repeats a zero 11 to 138 times. The repeats may cross from
 the literal and length code into the distance code, and may not run past `total`. -/
-def readLengths (cl : List Nat) (total : Nat) : Nat → List Nat → List Bool → Option (Taken (List Nat))
+def readLengths (cl : List Nat) (total : Nat) :
+    Nat → List Nat → List Bool → Option (Taken (List Nat))
   | 0, _, _ => none
   | fuel + 1, acc, bits =>
-    if total ≤ acc.length then
-      if acc.length = total then some ⟨acc, bits⟩ else none
+    if total ≤ acc.length then if acc.length = total then some ⟨acc, bits⟩ else none
     else do
       let sym ← decodeSymbol cl bits
-      if sym.value < 16 then readLengths cl total fuel (acc ++ [sym.value]) sym.rest
-      else if sym.value = 16 then do
-        let prev ← acc.getLast?
-        let r ← readExtra 3 2 sym.rest
-        readLengths cl total fuel (acc ++ List.replicate r.value prev) r.rest
-      else if sym.value = 17 then do
-        let r ← readExtra 3 3 sym.rest
-        readLengths cl total fuel (acc ++ List.replicate r.value 0) r.rest
-      else if sym.value = 18 then do
-        let r ← readExtra 11 7 sym.rest
-        readLengths cl total fuel (acc ++ List.replicate r.value 0) r.rest
-      else none
+      if sym.value < 16 then
+        readLengths cl total fuel (acc ++ [sym.value]) sym.rest
+      else if sym.value = 16 then
+        do
+          let prev ← acc.getLast?
+          let r ← readExtra 3 2 sym.rest
+          readLengths cl total fuel (acc ++ List.replicate r.value prev) r.rest
+      else if sym.value = 17 then
+        do
+          let r ← readExtra 3 3 sym.rest
+          readLengths cl total fuel (acc ++ List.replicate r.value 0) r.rest
+      else if sym.value = 18 then
+        do
+          let r ← readExtra 11 7 sym.rest
+          readLengths cl total fuel (acc ++ List.replicate r.value 0) r.rest
+      else
+        none
 
 /-- The codes of a block: the lengths of its literal and length code and of its distance code.
 This is data. -/
@@ -283,12 +303,17 @@ def dynamicHeader (bits : List Bool) : Option (Taken Codes) := do
   let hclen ← readExtra 4 4 hdist.rest
   let listed ← readList 3 hclen.value hclen.rest
   let cl := codeLengthLengths listed.value
-  if hlit.value ≤ 286 ∧ hdist.value ≤ 30 ∧ fits cl then do
-    let lens ← readLengths cl (hlit.value + hdist.value) (listed.rest.length + 1) [] listed.rest
-    let lit := lens.value.take hlit.value
-    let dist := lens.value.drop hlit.value
-    if lit.getD 256 0 ≠ 0 ∧ fits lit ∧ fits dist then some ⟨⟨lit, dist⟩, lens.rest⟩ else none
-  else none
+  if hlit.value ≤ 286 ∧ hdist.value ≤ 30 ∧ fits cl then
+    do
+      let lens ← readLengths cl (hlit.value + hdist.value) (listed.rest.length + 1) [] listed.rest
+      let lit := lens.value.take hlit.value
+      let dist := lens.value.drop hlit.value
+      if lit.getD 256 0 ≠ 0 ∧ fits lit ∧ fits dist then
+        some ⟨⟨lit, dist⟩, lens.rest⟩
+      else
+        none
+  else
+    none
 
 /-! ## Streams -/
 
@@ -296,12 +321,16 @@ def dynamicHeader (bits : List Bool) : Option (Taken Codes) := do
 block they introduce. -/
 def block (bits : List Bool) (out : List UInt8) : Option Decoded := do
   let kind ← readBits 2 bits
-  if kind.value = 0 then stored kind.rest out
-  else if kind.value = 1 then codes fixedLit fixedDist (kind.rest.length + 1) kind.rest out
-  else if kind.value = 2 then do
-    let k ← dynamicHeader kind.rest
-    codes k.value.lit k.value.dist (k.rest.length + 1) k.rest out
-  else none
+  if kind.value = 0 then
+    stored kind.rest out
+  else if kind.value = 1 then
+    codes fixedLit fixedDist (kind.rest.length + 1) kind.rest out
+  else if kind.value = 2 then
+    do
+      let k ← dynamicHeader kind.rest
+      codes k.value.lit k.value.dist (k.rest.length + 1) k.rest out
+  else
+    none
 
 /-- Blocks after the output `out`, in at most `fuel` blocks, up to and including the one whose
 `BFINAL` bit is set. -/
@@ -310,10 +339,14 @@ def blocks : Nat → List Bool → List UInt8 → Option Decoded
   | fuel + 1, bits, out => do
     let final ← readBits 1 bits
     let d ← block final.rest out
-    if final.value = 1 then some d else blocks fuel d.rest d.out
+    if final.value = 1 then
+      some d
+    else
+      blocks fuel d.rest d.out
 
 /-- What a stream decompresses to, and the bits after its last block. -/
-def inflate (bits : List Bool) : Option Decoded := blocks (bits.length + 1) bits []
+def inflate (bits : List Bool) : Option Decoded :=
+  blocks (bits.length + 1) bits []
 
 /-! ## Writing blocks
 
@@ -329,14 +362,17 @@ def numBits (v : Nat) : Nat → List Bool
   | n + 1 => (v % 2 == 1) :: numBits (v / 2) n
 
 /-- The Huffman code `code` of `len` bits, its most significant bit first. -/
-def codeBits (code len : Nat) : List Bool := (numBits code len).reverse
+def codeBits (code len : Nat) : List Bool :=
+  (numBits code len).reverse
 
 /-- The code of the symbol `sym` in the code of lengths `lens`. -/
-def symbolBits (lens : List Nat) (sym : Nat) : List Bool := codeBits (codeOf lens sym) (lens.getD sym 0)
+def symbolBits (lens : List Nat) (sym : Nat) : List Bool :=
+  codeBits (codeOf lens sym) (lens.getD sym 0)
 
 /-- The index of the last entry of `bases` that is at most `x`, which is the symbol whose range
 holds `x` when `bases` are the least values of the ranges. -/
-def slotOf (bases : List Nat) (x : Nat) : Nat := (bases.filter (· ≤ x)).length - 1
+def slotOf (bases : List Nat) (x : Nat) : Nat :=
+  (bases.filter (· ≤ x)).length - 1
 
 /-- A unit of a block's data: a literal byte, or a copy of `length` bytes from `dist` bytes back.
 This is data. -/
@@ -371,7 +407,8 @@ def fixedBlockBits (final : Bool) (tokens : List Token) : List Bool :=
 reach the next byte boundary: the header bits, the padding, `LEN` and `NLEN`, and the bytes. -/
 def storedBlockBits (final : Bool) (pad : Nat) (data : List UInt8) : List Bool :=
   [final, false, false] ++ List.replicate pad false ++ numBits data.length 16 ++
-    numBits (65535 - data.length) 16 ++ bitsOf data
+    numBits (65535 - data.length) 16 ++
+    bitsOf data
 
 /-- The tokens a compressor may write after the output `out`: every copy is 3 to 258 bytes long
 and reaches back at most 32768 bytes and no further than the start of the output. This is
@@ -380,7 +417,7 @@ def Valid (out : List UInt8) : List Token → Prop
   | [] => True
   | .literal b :: rest => Valid (out ++ [b]) rest
   | .copy length dist :: rest =>
-    3 ≤ length ∧ length ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768 ∧ dist ≤ out.length ∧
-      Valid (copy dist out length) rest
+    3 ≤ length ∧
+      length ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768 ∧ dist ≤ out.length ∧ Valid (copy dist out length) rest
 
 end Millipede.Examples.Deflate.Spec
