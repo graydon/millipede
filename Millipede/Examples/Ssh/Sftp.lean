@@ -2,6 +2,7 @@ module
 
 public import Millipede.Lib.Codec
 public import Millipede.Meta
+public import Millipede.Examples.Ssh.WireCodec
 
 /-!
 # Verified SSH channel and SFTP v3 protocol layer
@@ -19,6 +20,7 @@ set_option mp.autoProve false
 namespace Millipede.Examples.Ssh.Sftp
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
+open Millipede.Examples.Ssh.WireCodec
 
 /-! ## Protocol constants and bounds -/
 
@@ -239,56 +241,6 @@ public def takeIdBytes (maxLen : Nat) (pred : List UInt8 → Bool) (r : List UIn
     let id ← u32BE
     let x ← takeChecked maxLen pred
     pure (id, x)
-
-private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r : List UInt8}
-    {v : β} : bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
-  simp only [bindP]
-  cases p b with
-  | none => simp
-  | some q =>
-    exact
-      ⟨fun h => ⟨q.1, q.2, rfl, h⟩, fun ⟨_, _, e, h⟩ => by
-        cases e
-        exact h⟩
-
-private theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β} {b r : List UInt8}
-    {v : β} : seqRightP p q b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ q r1 = some (v, r) := by
-  simp only [seqRightP]
-  cases p b with
-  | none => simp
-  | some s =>
-    exact
-      ⟨fun h => ⟨s.1, s.2, rfl, h⟩, fun ⟨_, _, e, h⟩ => by
-        cases e
-        exact h⟩
-
-private theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α} {b r : List UInt8} {v : β} :
-    mapP f p b = some (v, r) ↔ ∃ a, p b = some (a, r) ∧ f a = v := by
-  simp only [mapP]
-  cases p b with
-  | none => simp
-  | some s =>
-    rcases s with ⟨x, y⟩
-    simp only [Option.some.injEq, Prod.mk.injEq]
-    constructor
-    · rintro ⟨hf, hr⟩
-      exact ⟨x, ⟨rfl, hr⟩, hf⟩
-    · rintro ⟨a, ⟨ha, hr⟩, hf⟩
-      cases ha
-      exact ⟨hf, hr⟩
-
-private theorem guardP_eq_some {c : Bool} {b r : List UInt8} {u : Unit} :
-    guardP c b = some (u, r) ↔ c = true ∧ u = () ∧ r = b := by
-  by_cases h : c = true <;> simp [guardP, h, eq_comm]
-
-private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
-    pureP a b = some (v, r) ↔ a = v ∧ b = r := by simp [pureP]
-
-private theorem bindP_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r1 : List UInt8}
-    {a : α} (h : p b = some (a, r1)) : bindP p k b = k a r1 := by simp [bindP, h]
-
-private theorem bindP_guard_true {α : Type} {c : Bool} {k : Unit → Parser α} {b : List UInt8}
-    (hc : c = true) : bindP (guardP c) k b = k () b := by simp [bindP, guardP, hc]
 
 private theorem le_pkt {a b : Nat} (h1 : a ≤ b) (h2 : b ≤ maxSftpPacketLen) :
     a ≤ maxSftpPacketLen :=
@@ -979,6 +931,27 @@ private theorem takeInitOrVer_wf {r : List UInt8} {ver : UInt32}
         · simp at h
     · simp at h
 
+/-- Well-formedness of `FXP_NAME` decoded from `body`. -/
+private theorem decodeSftpBody_name_wf {rest : List UInt8} {pkt : SftpPacket}
+    (h : within rest (do
+        let rid ← u32BE
+        let cnt ← be4
+        guardP (decide (cnt ≤ maxNameCount))
+        let es ← takeEntries cnt
+        pure (SftpPacket.name rid es)) = some pkt) :
+    pkt.WellFormed := by
+  simp only [within_some, parser_bind, parser_pure] at h
+  rcases bindP_eq_some.mp h with ⟨_, _, _, h1⟩
+  rcases bindP_eq_some.mp h1 with ⟨_, _, _, h2⟩
+  rcases seqRightP_eq_some.mp h2 with ⟨_, _, hg, h3⟩
+  obtain ⟨hcnt, rfl⟩ := guardP_eq_some.mp hg
+  rcases mapP_eq_some.mp h3 with ⟨_, he, heq⟩
+  cases heq
+  have ew := takeEntries_wf he
+  refine ⟨?_, ew.2⟩
+  rw [ew.1]
+  simpa [decide_eq_true_eq] using hcnt
+
 /-- **Bounds safety of SFTP decoding:**
 every packet accepted by `decodeSftp` satisfies `SftpPacket.WellFormed`. -/
 public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp b = some pkt) :
@@ -1005,6 +978,7 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
                   | exact ⟨(nonEmptyB_eq _).mp hp, hlen⟩
                   | exact (validPathB_eq _).mp hp
                   | exact hlen))
+        all_goals try exact decodeSftpBody_name_wf h
         all_goals try simp only [within_some, parser_bind, parser_pure] at h
         · rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, hp, h⟩
@@ -1017,7 +991,7 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
-          obtain ⟨hio, _, _⟩ := guardP_eq_some.mp hg
+          obtain ⟨hio, _⟩ := guardP_eq_some.mp hg
           obtain ⟨heq, _⟩ := pureP_eq_some.mp h
           cases heq
           have q := takeChecked_bound hs
@@ -1035,16 +1009,6 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
           rcases mapP_eq_some.mp h with ⟨_, hlg, heq⟩
           cases heq
           exact ⟨lengthPrefixed_le hm, lengthPrefixed_le hlg⟩
-        · rcases bindP_eq_some.mp h with ⟨_, _, _, h1⟩
-          rcases bindP_eq_some.mp h1 with ⟨_, _, _, h2⟩
-          rcases seqRightP_eq_some.mp h2 with ⟨_, _, hg, h3⟩
-          obtain ⟨hcnt, _, rfl⟩ := guardP_eq_some.mp hg
-          rcases mapP_eq_some.mp h3 with ⟨_, he, heq⟩
-          cases heq
-          have ew := takeEntries_wf he
-          exact
-            ⟨by
-              rw [ew.1]; simpa [decide_eq_true_eq] using hcnt, ew.2⟩
         · rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases mapP_eq_some.mp h with ⟨_, ha, heq⟩
           cases heq
@@ -1080,7 +1044,7 @@ private theorem canonical_takeChecked {maxLen : Nat} {pred : List UInt8 → Bool
   simp only [takeChecked, parser_bind, parser_pure] at h
   rcases bindP_eq_some.mp h with ⟨x', r, hl, h1⟩
   rcases bindP_eq_some.mp h1 with ⟨_, r', hg, h2⟩
-  rcases guardP_eq_some.mp hg with ⟨_, _, hr'⟩
+  rcases guardP_eq_some.mp hg with ⟨_, hr'⟩
   subst hr'
   rcases pureP_eq_some.mp h2 with ⟨rfl, rfl⟩
   exact canonical_lengthPrefixed maxLen bs x' r' hl
@@ -1163,13 +1127,15 @@ private theorem canonical_takeExtPairs (on : Bool) :
   · simp only [takeExtPairs, ↓reduceIte, parser_bind] at h
     rcases bindP_eq_some.mp h with ⟨cnt, r1, hcnt, h1⟩
     rcases bindP_eq_some.mp h1 with ⟨_, r1', hg, h2⟩
-    rcases guardP_eq_some.mp hg with ⟨hbounds, _, hr1'⟩
+    rcases guardP_eq_some.mp hg with ⟨hbounds, hr1'⟩
     subst hr1'
     have hlen : ext.length = cnt := (takePairsCount_wf h2).1
     have hne : ext.isEmpty = false := by
       have hcpos : 1 ≤ cnt := (decide_eq_true_eq.mp hbounds).1
       cases ext with
-      | nil => simp at hlen; omega
+      | nil =>
+        simp at hlen
+        omega
       | cons _ _ => rfl
     rw [canonical_be4 bs cnt r1' hcnt, ← hlen,
         canonical_takePairsCount maxAttrStrLen cnt r1' ext tail h2]
@@ -1198,7 +1164,7 @@ private theorem bit_check_eq (fl mask : UInt32) (k : Nat) (hk : k < 32)
       · simp [hmask2 j hj hjk]
     · rfl
 
-private theorem flagsOf_bits (b0 b1 b2 b3 b4 : Bool) :
+private theorem flagsOf_bits {b0 b1 b2 b3 b4 : Bool} :
     (flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD 0 = b0 ∧
       (flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD 1 = b1 ∧
       (flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD 2 = b2 ∧
@@ -1213,53 +1179,43 @@ private theorem flagsOf_eq_of_masked (fl : UInt32) (h : (fl &&& (0x7FFFFFF0 : UI
   have hm : fl &&& (0x7FFFFFF0 : UInt32) = 0 := beq_iff_eq.mp h
   have hsingle : ∀ (mask : UInt32) (k : Nat), k < 32 →
       ((List.range 32).all (fun j => if j == k then mask.toBitVec.getLsbD j else !mask.toBitVec.getLsbD j) = true) →
-      ((fl &&& mask) != 0) = fl.toBitVec.getLsbD k := by
-    intro mask k hk hall
+      ((fl &&& mask) != 0) = fl.toBitVec.getLsbD k := fun mask k hk hall => by
     rw [List.all_eq_true] at hall
-    apply bit_check_eq fl mask k hk
-    · simpa using hall k (List.mem_range.mpr hk)
-    · intro j hj hne
-      have := hall j (List.mem_range.mpr hj)
-      simpa [beq_iff_eq, hne] using this
-  rw [hsingle attrFlagSize 0 (by omega) (by decide),
-      hsingle attrFlagUidGid 1 (by omega) (by decide),
-      hsingle attrFlagPerms 2 (by omega) (by decide),
-      hsingle attrFlagAcmodtime 3 (by omega) (by decide),
+    exact bit_check_eq fl mask k hk (by simpa using hall k (List.mem_range.mpr hk))
+      (fun j hj hne => by simpa [beq_iff_eq, hne] using hall j (List.mem_range.mpr hj))
+  rw [hsingle attrFlagSize 0 (by omega) (by decide), hsingle attrFlagUidGid 1 (by omega) (by decide),
+      hsingle attrFlagPerms 2 (by omega) (by decide), hsingle attrFlagAcmodtime 3 (by omega) (by decide),
       hsingle attrFlagExt 31 (by omega) (by decide)]
   apply UInt32.toBitVec_inj.mp
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   have hbit : (fl.toBitVec &&& (0x7FFFFFF0 : BitVec 32)).getLsbD i = false := by
-    have := congrArg (fun x : UInt32 => x.toBitVec.getLsbD i) hm
-    simpa using this
+    simpa using congrArg (fun x : UInt32 => x.toBitVec.getLsbD i) hm
   simp only [BitVec.getLsbD_and] at hbit
-  have hmid : (List.range' 4 27).all (fun j => (0x7FFFFFF0 : BitVec 32).getLsbD j) = true := by
-    decide
+  have hmid : (List.range' 4 27).all (fun j => (0x7FFFFFF0 : BitVec 32).getLsbD j) = true := by decide
   rw [List.all_eq_true] at hmid
-  by_cases h0 : i = 0
-  · subst h0; exact (flagsOf_bits _ _ _ _ _).1.symm
-  · by_cases h1 : i = 1
-    · subst h1; exact (flagsOf_bits _ _ _ _ _).2.1.symm
-    · by_cases h2 : i = 2
-      · subst h2; exact (flagsOf_bits _ _ _ _ _).2.2.1.symm
-      · by_cases h3 : i = 3
-        · subst h3; exact (flagsOf_bits _ _ _ _ _).2.2.2.1.symm
-        · by_cases h31 : i = 31
-          · subst h31; exact (flagsOf_bits _ _ _ _ _).2.2.2.2.symm
-          · have hrange : i ∈ List.range' 4 27 := List.mem_range'.mpr ⟨i - 4, by omega, by omega⟩
-            have htrue : (0x7FFFFFF0 : BitVec 32).getLsbD i = true := hmid i hrange
-            rw [htrue, Bool.and_true] at hbit
-            rw [hbit]
-            symm
-            have h5 : ∀ (b0 b1 b2 b3 b4 : Bool),
-                (flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD i = false := by
-              intro b0 b1 b2 b3 b4
-              have hz : (List.range' 4 27).all (fun j =>
-                  !((flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD j)) = true := by
-                cases b0 <;> cases b1 <;> cases b2 <;> cases b3 <;> cases b4 <;> decide
-              rw [List.all_eq_true] at hz
-              simpa using hz i hrange
-            exact h5 _ _ _ _ _
+  have hsplit : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 31 ∨ i ∈ List.range' 4 27 := by
+    by_cases h4 : 4 ≤ i ∧ i < 31
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+        (List.mem_range'.mpr ⟨i - 4, by omega, by omega⟩)))))
+    · omega
+  rcases hsplit with rfl | rfl | rfl | rfl | rfl | hrange
+  · exact flagsOf_bits.1.symm
+  · exact flagsOf_bits.2.1.symm
+  · exact flagsOf_bits.2.2.1.symm
+  · exact flagsOf_bits.2.2.2.1.symm
+  · exact flagsOf_bits.2.2.2.2.symm
+  · rw [hmid i hrange, Bool.and_true] at hbit
+    rw [hbit]
+    have hz : ∀ (b0 b1 b2 b3 b4 : Bool),
+        (List.range' 4 27).all (fun j => !((flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD j)) = true :=
+      fun b0 b1 b2 b3 b4 => by cases b0 <;> cases b1 <;> cases b2 <;> cases b3 <;> cases b4 <;> decide
+    have hfalse : ∀ {b0 b1 b2 b3 b4 : Bool},
+        (flagsOf b0 b1 b2 b3 b4).toBitVec.getLsbD i = false := by
+      intro b0 b1 b2 b3 b4
+      have h1 := (List.all_eq_true.mp (hz b0 b1 b2 b3 b4)) i hrange
+      simpa using h1
+    exact hfalse.symm
 
 private theorem takeOpt_isSome {α : Type} (on : Bool) {p : Parser α} {bs r : List UInt8}
     {x : Option α} (h : takeOpt on p bs = some (x, r)) : x.isSome = on := by
@@ -1274,7 +1230,7 @@ private theorem canonical_takeAttrs : Parser.Canonical takeAttrs encodeAttrs := 
   simp only [takeAttrs, parser_bind] at h
   rcases bindP_eq_some.mp h with ⟨fl, r0, hfl, h1⟩
   rcases bindP_eq_some.mp h1 with ⟨_, r0', hg, h2⟩
-  rcases guardP_eq_some.mp hg with ⟨hmask, _, hr0'⟩
+  rcases guardP_eq_some.mp hg with ⟨hmask, hr0'⟩
   subst hr0'
   rcases bindP_eq_some.mp h2 with ⟨sz, r1, hsz, h3⟩
   rcases bindP_eq_some.mp h3 with ⟨ug, r2, hug, h4⟩
@@ -1284,16 +1240,19 @@ private theorem canonical_takeAttrs : Parser.Canonical takeAttrs encodeAttrs := 
   have hextIs : (!ext.isEmpty) = ((fl &&& attrFlagExt) != 0) := by
     cases h4' : ((fl &&& attrFlagExt) != 0) <;> simp only [takeExtPairs, h4'] at hext
     · simp only [Bool.false_eq_true, ↓reduceIte, parser_pure] at hext
-      rcases pureP_eq_some.mp hext with ⟨rfl, _⟩; rfl
+      rcases pureP_eq_some.mp hext with ⟨rfl, _⟩
+      rfl
     · simp only [↓reduceIte, parser_bind] at hext
       rcases bindP_eq_some.mp hext with ⟨cnt, r4', _, hext1⟩
       rcases bindP_eq_some.mp hext1 with ⟨_, r4'', hg4, hext2⟩
-      rcases guardP_eq_some.mp hg4 with ⟨hcb, _, hr4''⟩
+      rcases guardP_eq_some.mp hg4 with ⟨hcb, hr4''⟩
       subst hr4''
       have hcpos : 1 ≤ cnt := (decide_eq_true_eq.mp hcb).1
       have hlen := (takePairsCount_wf hext2).1
       cases ext with
-      | nil => simp at hlen; omega
+      | nil =>
+        simp at hlen
+        omega
       | cons _ _ => rfl
   have hflEq : fl = (FileAttrs.mk sz ug pm tm ext).flags := by
     unfold FileAttrs.flags
@@ -1392,237 +1351,66 @@ private theorem decodeSftpBody_idBytes_canonical {tag : UInt8} {maxLen : Nat}
   rw [htp, takeIdBytes_canonical ht, henc]
   simp
 
-private theorem decodeSftpBody_openFile_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpOpen.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        let fn ← takeChecked maxPathLen validPathB
-        let fl ← u32BE
-        mapP (SftpPacket.openFile id fn fl) takeAttrs) = some pkt) :
+/-- Canonicality for the 10 SFTP v3 client/init/open/read/write/dir/realpath bodies (`1..16`). -/
+private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (hle : pktType.toNat ≤ 16) (h : decodeSftpBody (pktType :: rest) = some pkt) :
     pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      let fn ← takeChecked maxPathLen validPathB
-      let fl ← u32BE
-      mapP (SftpPacket.openFile id fn fl) takeAttrs)
-      (fun | .openFile id fn fl a =>
-            fmtBE 4 id.toNat ++ encodeSshBytes fn ++ fmtBE 4 fl.toNat ++ encodeAttrs a
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨fn, r2, h2, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨fl, r3, h3, hb⟩
-    rcases mapP_eq_some.mp hb with ⟨a, h4, rfl⟩
-    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
-        canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
-    simp [List.append_assoc]
-  have htp : pktType = fxpOpen := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | openFile id fn fl a => simp [encodeSftpBody, List.append_assoc]
-  | _ =>
-    simp only [within_some, parser_bind] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-    cases hc
-
-private theorem decodeSftpBody_read_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpRead.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        let hd ← takeChecked maxHandleLen nonEmptyB
-        let off ← u64BE
-        let len ← u32BE
-        guardP (decide (len.toNat ≤ maxIoLen))
-        pure (SftpPacket.read id hd off len)) = some pkt) :
-    pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      let hd ← takeChecked maxHandleLen nonEmptyB
-      let off ← u64BE
-      let len ← u32BE
-      guardP (decide (len.toNat ≤ maxIoLen))
-      pure (SftpPacket.read id hd off len))
-      (fun | .read id hd off len =>
-            fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ fmtBE 4 len.toNat
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind, parser_pure] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
-    rcases bindP_eq_some.mp hb1 with ⟨hd, r2, h2, hb2⟩
-    rcases bindP_eq_some.mp hb2 with ⟨off, r3, h3, hb3⟩
-    rcases bindP_eq_some.mp hb3 with ⟨len, r4, h4, hb4⟩
-    rcases bindP_eq_some.mp hb4 with ⟨_, r4', hg, hb5⟩
-    rcases guardP_eq_some.mp hg with ⟨_, _, hr4'⟩
-    subst hr4'
-    rcases pureP_eq_some.mp hb5 with ⟨rfl, rfl⟩
-    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
-        canonical_u64BE r2 off r3 h3, canonical_u32BE r3 len r4' h4]
-    simp [List.append_assoc]
-  have htp : pktType = fxpRead := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | read id hd off len => simp [encodeSftpBody, List.append_assoc]
-  | _ =>
-    simp only [within_some, parser_bind, parser_pure] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, s1⟩
-    rcases bindP_eq_some.mp s1 with ⟨_, _, _, s2⟩
-    rcases bindP_eq_some.mp s2 with ⟨_, _, _, s3⟩
-    rcases bindP_eq_some.mp s3 with ⟨_, _, _, s4⟩
-    rcases bindP_eq_some.mp s4 with ⟨_, _, _, s5⟩
-    rcases pureP_eq_some.mp s5 with ⟨hc, _⟩
-    cases hc
-
-private theorem decodeSftpBody_write_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpWrite.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        let hd ← takeChecked maxHandleLen nonEmptyB
-        let off ← u64BE
-        mapP (SftpPacket.write id hd off) (lengthPrefixed maxIoLen)) = some pkt) :
-    pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      let hd ← takeChecked maxHandleLen nonEmptyB
-      let off ← u64BE
-      mapP (SftpPacket.write id hd off) (lengthPrefixed maxIoLen))
-      (fun | .write id hd off data =>
-            fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ encodeSshBytes data
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨hd, r2, h2, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨off, r3, h3, hb⟩
-    rcases mapP_eq_some.mp hb with ⟨data, h4, rfl⟩
-    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
-        canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
-    simp [encodeSshBytes, List.append_assoc]
-  have htp : pktType = fxpWrite := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | write id hd off data => simp [encodeSftpBody, List.append_assoc]
-  | _ =>
-    simp only [within_some, parser_bind] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-    cases hc
-
-private theorem decodeSftpBody_status_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpStatus.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        let code ← u32BE
-        let msg ← lengthPrefixed maxChanTextLen
-        mapP (SftpPacket.status id code msg) (lengthPrefixed maxChanTextLen)) = some pkt) :
-    pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      let code ← u32BE
-      let msg ← lengthPrefixed maxChanTextLen
-      mapP (SftpPacket.status id code msg) (lengthPrefixed maxChanTextLen))
-      (fun | .status id code msg lang =>
-            fmtBE 4 id.toNat ++ fmtBE 4 code.toNat ++ encodeSshBytes msg ++ encodeSshBytes lang
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨code, r2, h2, hb⟩
-    rcases bindP_eq_some.mp hb with ⟨msg, r3, h3, hb⟩
-    rcases mapP_eq_some.mp hb with ⟨lang, h4, rfl⟩
-    rw [canonical_u32BE bs id r1 h1, canonical_u32BE r1 code r2 h2,
-        canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
-        canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
-    simp [encodeSshBytes, List.append_assoc]
-  have htp : pktType = fxpStatus := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | status id code msg lang => simp [encodeSftpBody, List.append_assoc]
-  | _ =>
-    simp only [within_some, parser_bind] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-    cases hc
-
-private theorem decodeSftpBody_name_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpName.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        let cnt ← be4
-        guardP (decide (cnt ≤ maxNameCount))
-        mapP (SftpPacket.name id) (takeEntries cnt)) = some pkt) :
-    pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      let cnt ← be4
-      guardP (decide (cnt ≤ maxNameCount))
-      mapP (SftpPacket.name id) (takeEntries cnt))
-      (fun | .name id es =>
-            fmtBE 4 id.toNat ++ fmtBE 4 es.length ++ encodeEntries es
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
-    rcases bindP_eq_some.mp hb1 with ⟨cnt, r2, h2, hb2⟩
-    rcases bindP_eq_some.mp hb2 with ⟨_, r2', hg, hb3⟩
-    rcases guardP_eq_some.mp hg with ⟨_, _, hr2'⟩
-    subst hr2'
-    rcases mapP_eq_some.mp hb3 with ⟨es, h3, rfl⟩
-    have hlen : es.length = cnt := (takeEntries_wf h3).1
-    rw [canonical_u32BE bs id r1 h1, canonical_be4 r1 cnt r2' h2, ← hlen,
-        canonical_takeEntries cnt r2' es t h3]
-    simp [List.append_assoc]
-  have htp : pktType = fxpName := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | name id es => simp [encodeSftpBody, List.append_assoc]
-  | _ =>
-    simp only [within_some, parser_bind] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-    cases hc
-
-private theorem decodeSftpBody_attrs_canonical
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = fxpAttrs.toNat)
-    (h : within rest (do
-        let id ← u32BE
-        mapP (SftpPacket.attrs id) takeAttrs) = some pkt) :
-    pktType :: rest = encodeSftpBody pkt := by
-  have hcan : Parser.Canonical (do
-      let id ← u32BE
-      mapP (SftpPacket.attrs id) takeAttrs)
-      (fun | .attrs id a => fmtBE 4 id.toNat ++ encodeAttrs a
-           | _ => []) := by
-    intro bs v t hb
-    simp only [parser_bind] at hb
-    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-    rcases mapP_eq_some.mp hb with ⟨a, h2, rfl⟩
-    rw [canonical_u32BE bs id r1 h1, canonical_takeAttrs r1 a t h2]
-    simp
-  have htp : pktType = fxpAttrs := UInt8.toNat_inj.mp htag
-  rw [htp, canonical_within hcan h]
-  cases pkt with
-  | attrs id a => simp [encodeSftpBody]
-  | _ =>
-    simp only [within_some, parser_bind] at h
-    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-    cases hc
+  simp only [decodeSftpBody] at h
+  split at h
+  · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpInit] using ‹pktType.toNat = 1›)
+      (fun _ _ => rfl) h
+  · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpVersion] using ‹pktType.toNat = 2›)
+      (fun _ _ => rfl) h
+  · have htp : pktType = fxpOpen :=
+      UInt8.toNat_inj.mp (by simpa [fxpOpen] using ‹pktType.toNat = 3›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpOpen]) h fun bs t hb => by
+        simp only [parser_bind] at hb
+        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+        rcases bindP_eq_some.mp hb with ⟨fn, r2, h2, hb⟩
+        rcases bindP_eq_some.mp hb with ⟨fl, r3, h3, hb⟩
+        rcases mapP_eq_some.mp hb with ⟨a, h4, rfl⟩
+        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
+          canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
+        simp [encodeSftpBody, List.append_assoc]
+  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpClose] using ‹pktType.toNat = 4›)
+      (fun _ _ => rfl) h
+  · have htp : pktType = fxpRead :=
+      UInt8.toNat_inj.mp (by simpa [fxpRead] using ‹pktType.toNat = 5›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpRead]) h fun bs t hb => by
+        simp only [parser_bind, parser_pure] at hb
+        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
+        rcases bindP_eq_some.mp hb1 with ⟨hd, r2, h2, hb2⟩
+        rcases bindP_eq_some.mp hb2 with ⟨off, r3, h3, hb3⟩
+        rcases bindP_eq_some.mp hb3 with ⟨len, r4, h4, hb4⟩
+        rcases bindP_eq_some.mp hb4 with ⟨_, r4', hg, hb5⟩
+        rcases guardP_eq_some.mp hg with ⟨_, rfl⟩
+        rcases pureP_eq_some.mp hb5 with ⟨rfl, rfl⟩
+        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
+          canonical_u64BE r2 off r3 h3, canonical_u32BE r3 len r4' h4]
+        simp [encodeSftpBody, List.append_assoc]
+  · have htp : pktType = fxpWrite :=
+      UInt8.toNat_inj.mp (by simpa [fxpWrite] using ‹pktType.toNat = 6›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpWrite]) h fun bs t hb => by
+        simp only [parser_bind] at hb
+        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+        rcases bindP_eq_some.mp hb with ⟨hd, r2, h2, hb⟩
+        rcases bindP_eq_some.mp hb with ⟨off, r3, h3, hb⟩
+        rcases mapP_eq_some.mp hb with ⟨data, h4, rfl⟩
+        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
+          canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
+        simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
+  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpFstat] using ‹pktType.toNat = 8›)
+      (fun _ _ => rfl) h
+  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpOpendir] using ‹pktType.toNat = 11›)
+      (fun _ _ => rfl) h
+  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpReaddir] using ‹pktType.toNat = 12›)
+      (fun _ _ => rfl) h
+  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpRealpath] using ‹pktType.toNat = 16›)
+      (fun _ _ => rfl) h
+  all_goals first | omega | simp at h
 
 /-- Every unframed SFTP v3 body accepted by `decodeSftpBody` equals `encodeSftpBody pkt`. -/
 public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
@@ -1630,33 +1418,51 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
   cases b with
   | nil => simp [decodeSftpBody] at h
   | cons pktType rest =>
-    simp only [decodeSftpBody] at h
-    split at h
-    · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpInit] using ‹pktType.toNat = 1›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpVersion] using ‹pktType.toNat = 2›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_openFile_canonical (by simpa [fxpOpen] using ‹pktType.toNat = 3›) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpClose] using ‹pktType.toNat = 4›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_read_canonical (by simpa [fxpRead] using ‹pktType.toNat = 5›) h
-    · exact decodeSftpBody_write_canonical (by simpa [fxpWrite] using ‹pktType.toNat = 6›) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpFstat] using ‹pktType.toNat = 8›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpOpendir] using ‹pktType.toNat = 11›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpReaddir] using ‹pktType.toNat = 12›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpRealpath] using ‹pktType.toNat = 16›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_status_canonical (by simpa [fxpStatus] using ‹pktType.toNat = 101›) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpHandle] using ‹pktType.toNat = 102›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpData] using ‹pktType.toNat = 103›)
-        (fun _ _ => rfl) h
-    · exact decodeSftpBody_name_canonical (by simpa [fxpName] using ‹pktType.toNat = 104›) h
-    · exact decodeSftpBody_attrs_canonical (by simpa [fxpAttrs] using ‹pktType.toNat = 105›) h
-    · simp at h
+    by_cases hle : pktType.toNat ≤ 16
+    · exact decodeSftpBody_low_canonical hle h
+    · simp only [decodeSftpBody] at h
+      split at h
+      all_goals try omega
+      · have htp : pktType = fxpStatus :=
+          UInt8.toNat_inj.mp (by simpa [fxpStatus] using ‹pktType.toNat = 101›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpStatus]) h fun bs t hb => by
+            simp only [parser_bind] at hb
+            rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+            rcases bindP_eq_some.mp hb with ⟨code, r2, h2, hb⟩
+            rcases bindP_eq_some.mp hb with ⟨msg, r3, h3, hb⟩
+            rcases mapP_eq_some.mp hb with ⟨lang, h4, rfl⟩
+            rw [canonical_u32BE bs id r1 h1, canonical_u32BE r1 code r2 h2,
+              canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
+              canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
+            simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
+      · exact decodeSftpBody_idBytes_canonical (by simpa [fxpHandle] using ‹pktType.toNat = 102›)
+          (fun _ _ => rfl) h
+      · exact decodeSftpBody_idBytes_canonical (by simpa [fxpData] using ‹pktType.toNat = 103›)
+          (fun _ _ => rfl) h
+      · have htp : pktType = fxpName :=
+          UInt8.toNat_inj.mp (by simpa [fxpName] using ‹pktType.toNat = 104›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpName]) h fun bs t hb => by
+            simp only [parser_bind] at hb
+            rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
+            rcases bindP_eq_some.mp hb1 with ⟨cnt, r2, h2, hb2⟩
+            rcases bindP_eq_some.mp hb2 with ⟨_, r2', hg, hb3⟩
+            rcases guardP_eq_some.mp hg with ⟨_, rfl⟩
+            rcases mapP_eq_some.mp hb3 with ⟨es, h3, rfl⟩
+            rw [canonical_u32BE bs id r1 h1, canonical_be4 r1 cnt r2' h2, ← (takeEntries_wf h3).1,
+              canonical_takeEntries cnt r2' es t h3]
+            simp [encodeSftpBody, List.append_assoc]
+      · have htp : pktType = fxpAttrs :=
+          UInt8.toNat_inj.mp (by simpa [fxpAttrs] using ‹pktType.toNat = 105›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpAttrs]) h fun bs t hb => by
+            simp only [parser_bind] at hb
+            rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+            rcases mapP_eq_some.mp hb with ⟨a, h2, rfl⟩
+            rw [canonical_u32BE bs id r1 h1, canonical_takeAttrs r1 a t h2]
+            simp [encodeSftpBody]
+      · simp at h
 
 /-- Every framed SFTP v3 packet accepted by `decodeSftp` equals `encodeSftp pkt`. -/
 public theorem decodeSftp_canonical {b : List UInt8} {pkt : SftpPacket}
@@ -1977,6 +1783,31 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
       bindP_guard_true (by simp [hw.2.2])]
     rfl
 
+/-- Well-formedness of `ChanMsg.request` decoded from `rest`. -/
+private theorem decodeChanMsg_req_wf {rest : List UInt8} {msg : ChanMsg}
+    (h : ((do
+        let rc ← u32BE
+        let rt ← takeChecked maxChanTextLen nonEmptyB
+        let wr ← takeBool
+        let sp ← Parser.rest
+        guardP (decide (sp.length ≤ maxChanTextLen))
+        pure (ChanMsg.request rc rt wr sp)) rest).map Prod.fst = some msg) :
+    msg.WellFormed := by
+  rw [Option.map_eq_some_iff] at h
+  rcases h with ⟨pair, hp, heq⟩
+  rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
+  rcases bindP_eq_some.mp hp with ⟨_, _, hrt, hp⟩
+  rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
+  rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
+  rcases bindP_eq_some.mp hp with ⟨_, _, hg, hp⟩
+  obtain ⟨hsp, _⟩ := guardP_eq_some.mp hg
+  obtain ⟨hpair, _⟩ := pureP_eq_some.mp hp
+  rcases pair with ⟨p1, p2⟩
+  cases hpair
+  cases heq
+  obtain ⟨h2, h1⟩ := takeChecked_bound hrt
+  exact ⟨(nonEmptyB_eq _).mp h1, h2, by simpa [decide_eq_true_eq] using hsp⟩
+
 /-- Bounds safety of RFC 4254 channel message decoding. -/
 public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChanMsg b = some msg) :
     msg.WellFormed := by
@@ -1990,13 +1821,14 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
           rw [Option.map_eq_some_iff] at h
           rcases h with ⟨_, _, rfl⟩
           trivial)
+    all_goals try exact decodeChanMsg_req_wf h
     all_goals try simp only [within_some, parser_bind, parser_pure] at h
     · rcases bindP_eq_some.mp h with ⟨_, _, hct, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
-      obtain ⟨hmaxPkt, _, _⟩ := guardP_eq_some.mp hg
+      obtain ⟨hmaxPkt, _⟩ := guardP_eq_some.mp hg
       obtain ⟨heq, _⟩ := pureP_eq_some.mp h
       cases heq
       obtain ⟨h2, h1⟩ := takeChecked_bound hct
@@ -2006,7 +1838,7 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
-      obtain ⟨hmaxPkt, _, _⟩ := guardP_eq_some.mp hg
+      obtain ⟨hmaxPkt, _⟩ := guardP_eq_some.mp hg
       obtain ⟨heq, _⟩ := pureP_eq_some.mp h
       cases heq
       change 0 < _ ∧ _ ≤ _
@@ -2030,20 +1862,6 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
       rcases mapP_eq_some.mp h with ⟨_, hp, heq⟩
       cases heq
       exact lengthPrefixed_le hp
-    · rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨pair, hp, heq⟩
-      rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
-      rcases bindP_eq_some.mp hp with ⟨_, _, hrt, hp⟩
-      rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
-      rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
-      rcases bindP_eq_some.mp hp with ⟨_, _, hg, hp⟩
-      obtain ⟨hsp, _, _⟩ := guardP_eq_some.mp hg
-      obtain ⟨hpair, _⟩ := pureP_eq_some.mp hp
-      rcases pair with ⟨p1, p2⟩
-      cases hpair
-      cases heq
-      obtain ⟨h2, h1⟩ := takeChecked_bound hrt
-      exact ⟨(nonEmptyB_eq _).mp h1, h2, by simpa [decide_eq_true_eq] using hsp⟩
     · contradiction
 
 @[expose]
@@ -2066,66 +1884,6 @@ public theorem decodeSubsystemName_sftp (recipChan : UInt32) (wantReply : Bool) 
         (by decide)]
 
 /-! ## Millipede wire codecs, bounded handle table, and channel window state machine -/
-
-private theorem take_reader5_len {α : Type} {d x : Slice α} {lo : Nat}
-    (hl : lo + 5 ≤ d.toList.length)
-    (ht :
-      if lo = 0 ∧ lo + 5 - lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    x.toList.length = 5 := by
-  split at ht
-  · rw [ht]
-    omega
-  · rw [ht, List.length_take, List.length_drop]
-    omega
-
-private theorem take5_b1 {α : Type} {d x : Slice α} {lo : Nat} (hdr : Window 0 d.toList.length)
-    (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (h5 : lo + 5 ≤ d.toList.length)
-    (ht :
-      if lo = 0 ∧ lo + 5 - lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ hdr.lo ∧ hdr.lo ≤ hdr.hi ∧ hdr.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hx := take_reader5_len h5 ht
-  have hi := hdr.inside
-  simp only [sizeMax_eq] at hi
-  exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem take5_b2 {α : Type} {d x : Slice α} {lo : Nat} {w : Window 0 x.toList.length}
-    (hdr : Window 0 d.toList.length) (b : Window w.lo w.hi)
-    (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw : w.lo = hdr.lo ∧ w.hi = hdr.hi)
-    (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
-  have hb := b.inside
-  have hd := d.bounded
-  simp only [sizeMax_eq] at hd
-  exact ⟨by omega, by omega, by omega, hd⟩
-
-private theorem take5_b3 {α : Type} {d x1 x2 : Slice α} {lo : Nat} (w : Window 0 d.toList.length)
-    {w1 : Window 0 x1.toList.length} {b1 : Window w1.lo w1.hi} (hdr : Window 0 d.toList.length)
-    (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw1 : w1.lo = hdr.lo ∧ w1.hi = hdr.hi)
-    (hw : w.lo = b1.lo ∧ w.hi = b1.hi) (h5 : lo + 5 ≤ d.toList.length)
-    (ht2 :
-      if lo = 0 ∧ lo + 5 - lo = d.toList.length then x2.toList = d.toList
-      else x2.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x2.toList.length ∧ x2.toList.length ≤ 4294967295 := by
-  have hx := take_reader5_len h5 ht2
-  have hb := b1.inside
-  have hd := x2.bounded
-  simp only [sizeMax_eq] at hd
-  exact ⟨by omega, by omega, by omega, hd⟩
-
-private theorem take5_b4 {α : Type} {d x1 x2 : Slice α} {lo : Nat} {w2 : Window 0 x2.toList.length}
-    (b2 : Window w2.lo w2.hi) {w : Window 0 d.toList.length} {w1 : Window 0 x1.toList.length}
-    {b1 : Window w1.lo w1.hi} (hdr : Window 0 d.toList.length)
-    (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw1 : w1.lo = hdr.lo ∧ w1.hi = hdr.hi)
-    (hw : w.lo = b1.lo ∧ w.hi = b1.hi) (hw2 : w2.lo = w.lo ∧ w2.hi = w.hi)
-    (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b2.lo ∧ b2.lo ≤ b2.hi ∧ b2.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
-  have hb1 := b1.inside
-  have hb2 := b2.inside
-  have hd := d.bounded
-  simp only [sizeMax_eq] at hd
-  exact ⟨by omega, by omega, by omega, hd⟩
 
 private theorem of_decide_lt {a b : Nat} {d : Decidable (a < b)} (h : @decide (a < b) d = true) :
     a < b := by
@@ -2220,33 +1978,27 @@ public mp def putSshBytes (w : &mut StickyWriter UInt8) (src : &mut Reader UInt8
 
 mp prove putSshBytes by
   mp_vcgen
+  all_goals try have := w_data.bounded
+  all_goals try have := src_data.bounded
+  all_goals try have := src.inside
   all_goals
     simp only [putSshBytes.Pre, putSshBytes.Post, stickyLengthPrefixed.Pre,
       stickyLengthPrefixed.Post, Window.pos, Window.end, Window.len, Window.start_lo,
       Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
       Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
       Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact slice_len_eq_pair (by assumption)
-      | exact slice_len_eq_vec _ (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | ( have := src.inside
-          simp only [sizeMax_eq] at this
-          exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( have := src.inside
-          simp only [sizeMax_eq] at this
-          exact ⟨by omega, by omega⟩)
-      | ( exfalso
-          have := src.inside
-          simp only [sizeMax_eq] at this
-          omega)
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
+    exfalso
+    grind only [Window.inside, Slice.bounded, sizeMax_eq])
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+    = Slice.toList_ofVector, = List.length_take, = List.length_drop]
+  all_goals try (
+    have := take_len_eq (by assumption)
+      (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+      = Slice.toList_ofVector])
+  all_goals try exact trivial
   case post.then =>
     have hgt : maxSftpPacketLen < src.hi - src.lo := of_decide_lt h_then
     refine ⟨fun h => (nomatch h), fun _ => ?_⟩
@@ -2258,22 +2010,19 @@ mp prove putSshBytes by
     have hlen : (Window.rest src_data src).length = src.hi - src.lo :=
       Window.rest_length_of_slice src_data src
     rw [hsub] at h_stickyLengthPrefixed
-    obtain ⟨hbOk, hbRoom, hbEnd⟩ := h_stickyLengthPrefixed
-    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega, ?_⟩, fun h => (nomatch h)⟩
+    obtain ⟨hbOk, hbRoom, _⟩ := h_stickyLengthPrefixed
+    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega, ?_⟩, fun h => nomatch h⟩
     · obtain ⟨hok0, hw⟩ := hbOk hok
       refine ⟨hok0, ?_⟩
       cases w
       cases src
       simp_all
-    · obtain ⟨hok', hp'⟩ :=
-        hbRoom hok
-          (by
-            rw [hlen]
-            omega)
-      exact
-        ⟨hok', by
-          rw [hlen] at hp'
-          omega⟩
+    · obtain ⟨hok', hp'⟩ := hbRoom hok (by
+        rw [hlen]
+        omega)
+      exact ⟨hok', by
+        rw [hlen] at hp'
+        omega⟩
     · exact Window.rest_empty src_data _ (by omega)
 
 /-- Parsed header of a framed SFTP v3 packet (`uint32 length`, `byte type`, `uint32 reqId`). -/
@@ -2304,38 +2053,25 @@ public mp def putSftpHdr (w : &mut StickyWriter UInt8) (pktType : UInt8)
 
 mp prove putSftpHdr by
   mp_vcgen
+  all_goals try have := w_data.bounded
+  all_goals try have := UInt32.toNat_lt bodyPayLen
+  all_goals try have := UInt32.toNat_lt reqId
   all_goals
     simp only [putSftpHdr.Pre, putSftpHdr.Post, stickyBE4.Pre, stickyBE4.Post, Writer.stickyPut.Pre,
       Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len,
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, Scalar.bound, sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_bounds_of_vec_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
-      | exact window_sub_bounds_of_vec_eq _ _ _ (by assumption)
-      | exact slice_len_eq_pair (by assumption)
-      | exact slice_len_eq_vec _ (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | ( exfalso
-          omega)
-      | ( have := UInt32.toNat_lt bodyPayLen
-          have := UInt32.toNat_lt reqId
-          exact Nat.lt_of_lt_of_le (UInt32.toNat_lt _) (by decide))
-  case
-    post.then =>
-    have hgt : 65531 < bodyPayLen.toNat := by
-      simp only [UInt32.lt_iff_toNat_lt, show (65531 : UInt32).toNat = 65531 from rfl] at h_then
-      exact of_decide_lt h_then
-    exact ⟨fun h => (nomatch h), fun _ => ⟨hgt, trivial⟩⟩
-  case
-    post.else =>
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
+    exfalso
+    try simp only [UInt32.lt_iff_toNat_lt, show (65531 : UInt32).toNat = 65531 from rfl,
+      show (5 : UInt32).toNat = 5 from rfl] at *
+    try have := of_not_decide_lt h_else
+    omega)
+  all_goals try exact Nat.lt_of_lt_of_le (UInt32.toNat_lt _) (by decide)
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+    = Slice.toList_ofVector]
+  case post.else =>
     have hle : bodyPayLen.toNat ≤ 65531 := by
       simp only [UInt32.lt_iff_toNat_lt, show (65531 : UInt32).toNat = 65531 from rfl] at h_else
       exact of_not_decide_lt h_else
@@ -2345,24 +2081,16 @@ mp prove putSftpHdr by
     have h5 : (5 + bodyPayLen).toUInt64.toNat = 5 + bodyPayLen.toNat := by
       simp [Nat.mod_eq_of_lt (by omega : 5 + bodyPayLen.toNat < 4294967296)]
     rw [h5] at h1
-    have hreq : reqId.toUInt64.toNat = reqId.toNat := by simp [UInt32.toNat_toUInt64]
-    rw [hreq] at h3
-    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega⟩, fun h => (nomatch h)⟩
+    rw [show reqId.toUInt64.toNat = reqId.toNat by simp [UInt32.toNat_toUInt64]] at h3
+    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega⟩, fun h => nomatch h⟩
     · obtain ⟨hb2, hw3⟩ := h3.1 hok
       obtain ⟨hb1, hw2⟩ := h2.1 hb2
       obtain ⟨hok0, hw1⟩ := h1.1 hb1
-      refine ⟨hok0, ?_⟩
-      simp_all only [UInt8.ofNat_toNat, List.append_assoc]
+      exact ⟨hok0, by simp_all only [UInt8.ofNat_toNat, List.append_assoc]⟩
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
       obtain ⟨hok3, hp3⟩ := h3.2.1 hok2 (by omega)
       exact ⟨hok3, by omega⟩
-  case obligation.else =>
-    exfalso
-    simp only [UInt32.lt_iff_toNat_lt, show (65531 : UInt32).toNat = 65531 from rfl] at h_else
-    have := of_not_decide_lt h_else
-    have : (5 : UInt32).toNat = 5 := rfl
-    omega
 
 public mp def atomic takeU32BE (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → u32BE r.bytes = some (v, r'.bytes)) ∧
@@ -2376,40 +2104,27 @@ mp prove takeU32BE by
   all_goals
     simp only [takeU32BE.Pre, takeU32BE.Post, readBE4.Pre, readBE4.Post, u32BE, mapP,
       Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
-      sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_eq_bounds _ _ (by assumption) _
+      sizeMax_eq, reduceCtorEq, false_implies, true_implies, and_true] at *
+  all_goals try first
+    | exact trivial
+    | (have hlt := UInt64.lt_iff_toNat_lt.mp (h_readBE4.1.1 _ h_ok).2
+       exact absurd hlt (by assumption))
+    | (fail_if_success show (∀ _, _) ∧ _
+       fail_if_success show ((∀ _, _) ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq])
   case post.ok =>
-    refine ⟨⟨fun v hv => ?_, fun h => (nomatch h)⟩, fun _ h => (nomatch h)⟩
-    injection hv with hv'
-    subst hv'
+    refine ⟨fun _ hv => ?_, fun _ => trivial⟩
+    cases hv
     have hbe := (h_readBE4.1.1 _ h_ok).1
-    cases r
-    cases w
-    cases ‹Window 0 _›
-    cases ‹Window _ _›
     simp_all [Window.rest]
   case post.err =>
-    refine ⟨⟨fun _ hv => (nomatch hv), fun _ => ?_⟩, fun _ _ => ?_⟩
-    · rw [Window.rest_congr (by assumption : _ = r_data.toList) (by simp_all : _ = r.lo)
-          (by simp_all : _ = r.hi)] at h_readBE4
-      simp [h_readBE4.1.2 h_err]
+    refine ⟨?_, fun _ => ?_⟩
+    · have h0 := h_readBE4.1.2 h_err
+      simp_all [Window.rest]
     · have hs := h_readBE4.2 () h_err
       cases w
       cases r
       simp_all [Window.start]
-  case obligation.ok =>
-    exfalso
-    have := (h_readBE4.1.1 _ h_ok).2
-    rw [UInt64.lt_iff_toNat_lt] at this
-    have := show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide
-    omega
 
 public mp def atomic takeU64BE (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → u64BE r.bytes = some (v, r'.bytes)) ∧
@@ -2422,110 +2137,211 @@ mp prove takeU64BE by
   all_goals simp_all [takeU64BE.Pre, readBE8.Pre, readBE8.Post, u64BE, mapP]
   all_goals grind only [Window.inside, Slice.bounded]
 
-private theorem parse_hdr_post (r_data : Slice UInt8) (r : Window 0 r_data.len) {x_r : Slice UInt8}
-    {w_r : Window 0 x_r.len} {b_r : Window w_r.lo w_r.hi} {hdrData hdrData2 : Slice UInt8}
-    {w2 : Window 0 hdrData.len} {b1 : Window w2.lo w2.hi} {w2' : Window 0 hdrData2.len}
-    {b2 : Window w2'.lo w2'.hi} {lo' hi' : Nat} (rem : Window lo' hi') {len64 rid64 : UInt64}
-    {pt : UInt8}
-    (hlen64 : be4 (Window.rest x_r w_r) = some (len64.toNat, Window.rest x_r b_r) ∧ len64 < 2 ^ 32)
-    (hxr : x_r.toList = r_data.toList) (hwr : w_r.lo = r.lo ∧ w_r.hi = r.hi) (h5 : 5 ≤ len64.toNat)
-    (hmax : len64.toNat ≤ maxSftpPacketLen) (hlen : len64.toNat ≤ b_r.hi - b_r.lo)
-    (htake :
-      if b_r.lo = 0 ∧ b_r.lo + 5 - b_r.lo = r_data.toList.length then hdrData.toList = r_data.toList
-      else hdrData.toList = (r_data.toList.drop b_r.lo).take (b_r.lo + 5 - b_r.lo))
-    (hxd : hdrData2.toList = hdrData.toList) (hw2 : w2.lo = 0 ∧ w2.hi = 5)
-    (hw2' : w2'.lo = b1.lo ∧ w2'.hi = b1.hi) (hrem : rem.lo = b_r.lo + 5 ∧ rem.hi = b_r.hi)
-    (hu8 : u8 (Window.rest hdrData w2) = some (pt, Window.rest hdrData b1))
-    (hrid :
-      be4 (Window.rest hdrData2 w2') = some (rid64.toNat, Window.rest hdrData2 b2) ∧
-        rid64 < 2 ^ 32) :
+/-- Parsed wire-header witnesses for `parse_hdr_of_reads`. -/
+private structure SftpHdrReads (raw b1 b2 : List UInt8) (len64 rid64 : UInt64) (pt : UInt8) :
+    Prop where
+  /-- Outer 4-byte length prefix parsed `len64` with remainder `b1`. -/
+  hbeLen : be4 raw = some (len64.toNat, b1)
+  /-- Length prefix fits in `UInt32`. -/
+  hlen32 : len64 < 2 ^ 32
+  /-- Length prefix is at least 5 bytes. -/
+  h5 : 5 ≤ len64.toNat
+  /-- Length prefix fits within `maxSftpPacketLen`. -/
+  hmax : len64.toNat ≤ maxSftpPacketLen
+  /-- Remainder `b1` holds at least `len64` bytes. -/
+  hroom : len64.toNat ≤ b1.length
+  /-- Packet type byte parsed from `b1.take 5` leaving `b2`. -/
+  hu8 : u8 (b1.take 5) = some (pt, b2)
+  /-- Request ID parsed from `b2`. -/
+  hbeRid : be4 b2 = some (rid64.toNat, [])
+  /-- Request ID fits in `UInt32`. -/
+  hrid32 : rid64 < 2 ^ 32
+
+/-- Derive the `parseSftpHdr` postcondition on `raw` from the three header-parser steps. -/
+private theorem parse_hdr_of_reads {raw b1 b2 : List UInt8} {len64 rid64 : UInt64} {pt : UInt8}
+    (h : SftpHdrReads raw b1 b2 len64 rid64 pt) :
     5 ≤ len64.toUInt32.toNat ∧
       len64.toUInt32.toNat ≤ maxSftpPacketLen ∧
-      be4 (Window.rest r_data r) = some (len64.toUInt32.toNat, (Window.rest r_data r).drop 4) ∧
-      4 + len64.toUInt32.toNat ≤ (Window.rest r_data r).length ∧
-      u8 ((Window.rest r_data r).drop 4) = some (pt, (Window.rest r_data r).drop 5) ∧
-      u32BE ((Window.rest r_data r).drop 5) = some (rid64.toUInt32, (Window.rest r_data r).drop 9) ∧
-      Window.rest r_data rem = (Window.rest r_data r).drop 9 := by
-  have hlen64' : be4 (Window.rest r_data r) = some (len64.toNat, Window.rest r_data b_r) := by
-    rw [← Window.rest_congr hxr hwr.1 hwr.2, ← Window.rest_congr hxr rfl rfl]
-    exact hlen64.1
+      be4 raw = some (len64.toUInt32.toNat, raw.drop 4) ∧
+      4 + len64.toUInt32.toNat ≤ raw.length ∧
+      u8 (raw.drop 4) = some (pt, raw.drop 5) ∧
+      u32BE (raw.drop 5) = some (rid64.toUInt32, raw.drop 9) := by
   have hlen32 : len64.toUInt32.toNat = len64.toNat := by
-    have hlt := hlen64.2
+    have hlt := h.hlen32
     rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt
-    have hmod : len64.toUInt32.toNat = len64.toNat % 2 ^ 32 := rfl
-    rw [hmod, Nat.mod_eq_of_lt hlt]
-  have ⟨_, _, hdrop1⟩ := (be4_eq_some _ _ _).mp hlen64'
-  have hb_hi : b_r.hi ≤ r_data.len := by
-    have := r.inside
-    have := b_r.inside
-    have := hwr.2
-    omega
-  have hb_len : (Window.rest r_data b_r).length = b_r.hi - b_r.lo := by
-    simp only [Window.rest, List.length_take, List.length_drop]
-    change min (b_r.hi - b_r.lo) (r_data.toList.length - b_r.lo) = b_r.hi - b_r.lo
-    have := b_r.inside
-    change b_r.hi ≤ r_data.toList.length at hb_hi
-    omega
-  have hhdr : hdrData.toList = (Window.rest r_data b_r).take 5 := by
-    have htake' : hdrData.toList = (r_data.toList.drop b_r.lo).take 5 :=
-      slice_sub_eq_take_simp r_data hdrData b_r.lo 5
-        (by
-          have := b_r.inside
-          change b_r.hi ≤ r_data.toList.length at hb_hi
-          omega)
-        htake
-    rw [htake']
-    simp only [Window.rest, List.take_take]
-    rw [Nat.min_eq_left (by omega)]
-  have hrest_w2 : Window.rest hdrData w2 = (Window.rest r_data b_r).take 5 := by
-    have hhdr_len : hdrData.toList.length = 5 := by
-      rw [hhdr, List.length_take]
-      omega
-    have hw2_hi : w2.hi = hdrData.len := by
-      change w2.hi = hdrData.toList.length
-      omega
-    rw [Window.rest_whole hdrData w2 hw2.1 hw2_hi, hhdr]
-  have hdrop_rem : Window.rest r_data rem = (Window.rest r_data b_r).drop 5 := by
-    simp only [Window.rest, hrem.1, hrem.2, List.drop_take, List.drop_drop]
-    rw [show b_r.hi - b_r.lo - 5 = b_r.hi - (b_r.lo + 5) by omega]
-  rw [hrest_w2] at hu8
-  have hcons := (u8_eq_some _ _ _).mp hu8
-  have hu8_b :
-    u8 (Window.rest r_data b_r) = some (pt, (Window.rest r_data b_r).drop 1) ∧
-      Window.rest hdrData b1 = ((Window.rest r_data b_r).drop 1).take 4 := by
-    cases hw : Window.rest r_data b_r with
+    exact Nat.mod_eq_of_lt hlt
+  have hdrop4 : raw.drop 4 = b1 := ((be4_eq_some _ _ _).mp h.hbeLen).2.2.symm
+  have hdrop5 : raw.drop 5 = b1.drop 1 := by rw [← hdrop4, List.drop_drop]
+  have hdrop9 : raw.drop 9 = b1.drop 5 := by rw [← hdrop4, List.drop_drop]
+  have hu8_b : u8 b1 = some (pt, b1.drop 1) ∧ b2 = (b1.drop 1).take 4 := by
+    have hcons := (u8_eq_some _ _ _).mp h.hu8
+    cases hb : b1 with
     | nil =>
-      simp [hw] at hb_len
+      have hrm := h.hroom
+      have h5 := h.h5
+      rw [hb] at hrm
+      simp at hrm
       omega
     | cons x xs =>
-      rw [hw] at hcons
+      rw [hb] at hcons
       simp only [List.take_succ_cons, List.cons.injEq] at hcons
       exact ⟨by simp [u8, hcons.1], hcons.2.symm⟩
-  rw [Window.rest_congr hxd hw2'.1 hw2'.2, hu8_b.2] at hrid
-  have hbe_b1 :
-    be4 ((Window.rest r_data b_r).drop 1) =
-      some (rid64.toNat, (Window.rest r_data b_r).drop 5) := by
-    rw [be4_eq_some] at hrid ⊢
-    rcases hrid.1 with ⟨_, hdec, _⟩
-    refine
-      ⟨by
-        rw [List.length_drop, hb_len]
-        omega, ?_, by simp only [List.drop_drop]⟩
-    simpa [List.take_take] using hdec
-  have hdrop4 : (Window.rest r_data r).drop 4 = Window.rest r_data b_r := hdrop1.symm
-  have hdrop5 : (Window.rest r_data r).drop 5 = (Window.rest r_data b_r).drop 1 := by
-    rw [← hdrop4, List.drop_drop]
-  have hdrop9 : (Window.rest r_data r).drop 9 = (Window.rest r_data b_r).drop 5 := by
-    rw [← hdrop4, List.drop_drop]
-  have hr_ge : 4 + len64.toNat ≤ (Window.rest r_data r).length := by
-    rw [hdrop1, List.length_drop] at hb_len
+  have hbe_b1 : be4 (b1.drop 1) = some (rid64.toNat, b1.drop 5) := by
+    have hrid := h.hbeRid
+    rw [hu8_b.2, be4_eq_some] at hrid
+    rw [be4_eq_some]
+    refine ⟨by
+      have := h.hroom
+      have := h.h5
+      rw [List.length_drop]
+      omega, by simpa [List.take_take] using hrid.2.1, by simp only [List.drop_drop]⟩
+  have hrawLen : 4 + len64.toNat ≤ raw.length := by
+    have hge4 := ((be4_eq_some _ _ _).mp h.hbeLen).1
+    have hlen4 := congrArg List.length hdrop4
+    rw [List.length_drop] at hlen4
+    have hrm := h.hroom
     omega
-  refine ⟨by omega, by omega, ?_, by omega, ?_, ?_, ?_⟩
-  · simpa [hlen32, hdrop4] using hlen64'
-  · simpa [hdrop4, hdrop5] using hu8_b.1
-  · rw [u32BE, mapP, hdrop5, hbe_b1, hdrop9]
-    rfl
-  · rw [hdrop_rem, hdrop9]
+  refine ⟨by
+    have := h.h5
+    omega,
+    by
+    have := h.hmax
+    omega,
+    by simpa [hlen32, hdrop4] using h.hbeLen, by omega, by simpa [hdrop4, hdrop5] using hu8_b.1, ?_⟩
+  rw [u32BE, mapP, hdrop5, hbe_b1, hdrop9]
+  rfl
+
+/-- Context holding the slices, windows, and decoded header scalars for `parseSftpHdr`. -/
+private structure SftpHdrCtx where
+  /-- Input backing slice. -/
+  r_data : Slice UInt8
+  /-- Input reader window. -/
+  r : Window 0 r_data.len
+  /-- Reborrowed outer `be4` slice. -/
+  x_r : Slice UInt8
+  /-- Reborrowed outer `be4` window. -/
+  w_r : Window 0 x_r.len
+  /-- Remainder window after outer `be4`. -/
+  b_r : Window w_r.lo w_r.hi
+  /-- Five-byte header sub-slice. -/
+  hdrData : Slice UInt8
+  /-- Five-byte header window. -/
+  w2 : Window 0 hdrData.len
+  /-- Four-byte remainder window after reading packet type. -/
+  b1 : Window w2.lo w2.hi
+  /-- Reborrowed four-byte slice for `reqId`. -/
+  hdrData2 : Slice UInt8
+  /-- Reborrowed four-byte window for `reqId`. -/
+  w2' : Window 0 hdrData2.len
+  /-- Final empty window inside `hdrData2`. -/
+  b2 : Window w2'.lo w2'.hi
+  /-- Lower bound of final remainder window. -/
+  lo' : Nat
+  /-- Upper bound of final remainder window. -/
+  hi' : Nat
+  /-- Final remainder window after `takeReader 5`. -/
+  rem : Window lo' hi'
+  /-- Outer 4-byte length field. -/
+  len64 : UInt64
+  /-- Request ID field. -/
+  rid64 : UInt64
+  /-- Packet type byte. -/
+  pt : UInt8
+
+/-- Bridge raw `mp_vcgen` window outputs of `parseSftpHdr` into `SftpHdrReads` and the tail window. -/
+private structure SftpHdrRaw (c : SftpHdrCtx) : Prop where
+  /-- Outer `be4` read on `c.x_r`. -/
+  hlen64 : be4 (Window.rest c.x_r c.w_r) = some (c.len64.toNat, Window.rest c.x_r c.b_r) ∧
+    c.len64 < 2 ^ 32
+  /-- `c.x_r` aliases `c.r_data`. -/
+  hxr : c.x_r.toList = c.r_data.toList
+  /-- `c.w_r` matches `c.r`. -/
+  hwr : c.w_r.lo = c.r.lo ∧ c.w_r.hi = c.r.hi
+  /-- Length bounds on `c.len64` and `c.b_r`. -/
+  hbds : 5 ≤ c.len64.toNat ∧ c.len64.toNat ≤ maxSftpPacketLen ∧
+    c.len64.toNat ≤ c.b_r.hi - c.b_r.lo
+  /-- `takeReader 5` slice equation for `c.hdrData`. -/
+  htake :
+    if c.b_r.lo = 0 ∧ c.b_r.lo + 5 - c.b_r.lo = c.r_data.toList.length then
+      c.hdrData.toList = c.r_data.toList
+    else c.hdrData.toList = (c.r_data.toList.drop c.b_r.lo).take (c.b_r.lo + 5 - c.b_r.lo)
+  /-- `c.hdrData2` aliases `c.hdrData`. -/
+  hxd : c.hdrData2.toList = c.hdrData.toList
+  /-- Window bounds for `c.w2`, `c.w2'`, and `c.rem`. -/
+  hwins : (c.w2.lo = 0 ∧ c.w2.hi = 5) ∧ (c.w2'.lo = c.b1.lo ∧ c.w2'.hi = c.b1.hi) ∧
+    (c.rem.lo = c.b_r.lo + 5 ∧ c.rem.hi = c.b_r.hi)
+  /-- Type byte read from `c.hdrData`. -/
+  hu8 : u8 (Window.rest c.hdrData c.w2) = some (c.pt, Window.rest c.hdrData c.b1)
+  /-- Request ID read from `c.hdrData2`. -/
+  hrid : be4 (Window.rest c.hdrData2 c.w2') = some (c.rid64.toNat, Window.rest c.hdrData2 c.b2) ∧
+    c.rid64 < 2 ^ 32
+
+/-- Lift `SftpHdrRaw` to the full `parseSftpHdr` postcondition. -/
+private theorem parse_hdr_post {c : SftpHdrCtx} (h : SftpHdrRaw c) :
+    5 ≤ c.len64.toUInt32.toNat ∧
+      c.len64.toUInt32.toNat ≤ maxSftpPacketLen ∧
+      be4 (Window.rest c.r_data c.r) =
+        some (c.len64.toUInt32.toNat, (Window.rest c.r_data c.r).drop 4) ∧
+      4 + c.len64.toUInt32.toNat ≤ (Window.rest c.r_data c.r).length ∧
+      u8 ((Window.rest c.r_data c.r).drop 4) = some (c.pt, (Window.rest c.r_data c.r).drop 5) ∧
+      u32BE ((Window.rest c.r_data c.r).drop 5) =
+        some (c.rid64.toUInt32, (Window.rest c.r_data c.r).drop 9) ∧
+      Window.rest c.r_data c.rem = (Window.rest c.r_data c.r).drop 9 := by
+  have hbe1 : be4 (Window.rest c.r_data c.r) = some (c.len64.toNat, Window.rest c.r_data c.b_r) := by
+    rw [← Window.rest_congr h.hxr h.hwr.1 h.hwr.2, ← Window.rest_congr h.hxr rfl rfl]
+    exact h.hlen64.1
+  have hb_hi : c.b_r.hi ≤ c.r_data.toList.length := by
+    have := c.r.inside
+    have := c.b_r.inside
+    have := h.hwr.2
+    simp only [Slice.len] at *
+    omega
+  have hb_len : (Window.rest c.r_data c.b_r).length = c.b_r.hi - c.b_r.lo := by
+    have := c.b_r.inside
+    simp only [Window.rest, List.length_take, List.length_drop]
+    omega
+  have hhdr : c.hdrData.toList = (Window.rest c.r_data c.b_r).take 5 := by
+    have := c.b_r.inside
+    have := h.hbds
+    rw [slice_sub_eq_take_simp c.r_data c.hdrData c.b_r.lo 5 (by omega) h.htake]
+    simp only [Window.rest, List.take_take, Nat.min_eq_left (by omega : 5 ≤ c.b_r.hi - c.b_r.lo)]
+  have hrest_w2 : Window.rest c.hdrData c.w2 = (Window.rest c.r_data c.b_r).take 5 := by
+    have := h.hbds
+    have := h.hwins.1.2
+    have hlen5 : c.hdrData.toList.length = 5 := by
+      rw [hhdr, List.length_take]
+      omega
+    have hhi5 : c.w2.hi = c.hdrData.len := by
+      change c.w2.hi = c.hdrData.toList.length
+      omega
+    rw [Window.rest_whole c.hdrData c.w2 h.hwins.1.1 hhi5, hhdr]
+  have hu8' : u8 ((Window.rest c.r_data c.b_r).take 5) = some (c.pt, Window.rest c.hdrData c.b1) := by
+    simpa only [hrest_w2] using h.hu8
+  have hrid' : be4 (Window.rest c.hdrData c.b1) = some (c.rid64.toNat, []) := by
+    have h1 := h.hrid.1
+    rw [Window.rest_congr h.hxd h.hwins.2.1.1 h.hwins.2.1.2] at h1
+    have hlen_b1 : (Window.rest c.hdrData c.b1).length = 4 := by
+      have := h.hbds
+      have hc := congrArg List.length ((u8_eq_some _ _ _).mp hu8')
+      rw [List.length_take, hb_len, List.length_cons] at hc
+      omega
+    have hdrop_nil : Window.rest c.hdrData2 c.b2 = [] := by
+      have hln := congrArg List.length ((be4_eq_some _ _ _).mp h1).2.2
+      simp only [List.length_drop, hlen_b1, Nat.sub_self] at hln
+      exact List.eq_nil_of_length_eq_zero hln
+    rwa [hdrop_nil] at h1
+  have hcore := parse_hdr_of_reads ⟨hbe1, h.hlen64.2, h.hbds.1, h.hbds.2.1,
+    by
+      rw [hb_len]
+      exact h.hbds.2.2,
+    hu8', hrid', h.hrid.2⟩
+  refine ⟨hcore.1, hcore.2.1, hcore.2.2.1, hcore.2.2.2.1, hcore.2.2.2.2.1, hcore.2.2.2.2.2, ?_⟩
+  have hdrop4 : (Window.rest c.r_data c.r).drop 4 = Window.rest c.r_data c.b_r :=
+    ((be4_eq_some _ _ _).mp hbe1).2.2.symm
+  rw [show (Window.rest c.r_data c.r).drop 9 = (Window.rest c.r_data c.b_r).drop 5 by
+    rw [← hdrop4, List.drop_drop]]
+  simp only [Window.rest, h.hwins.2.2.1, h.hwins.2.2.2, List.drop_take, List.drop_drop,
+    show c.b_r.hi - c.b_r.lo - 5 = c.b_r.hi - (c.b_r.lo + 5) by omega]
 
 public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
   ∀ hdr,
@@ -2552,73 +2368,41 @@ public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
 
 mp prove parseSftpHdr by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [parseSftpHdr.Pre, parseSftpHdr.Post, readBE4.Pre, readBE4.Post, readU8.Pre,
       readU8.Post, Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self,
       ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, UInt32.lt_iff_toNat_lt] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
-      | (intro _ h; cases h)
-      | ( have h5 : (5 : UInt32).toNat = 5 := rfl
-          have h65 : (65536 : UInt32).toNat = 65536 := rfl
-          try have := of_not_decide_lt h_else
-          try have := of_not_decide_lt h_else_2
-          try have := of_not_decide_lt h_else_3
-          have hlen64 := h_readBE4.1.1 _ h_ok
-          have hlt32 := hlen64.2
-          rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
-          have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv => by
-            have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
-            rw [hm, Nat.mod_eq_of_lt hv]
-          have _ := hmod _ hlt32
-          have hri := r.inside
-          simp only [sizeMax_eq] at hri
-          have hwi := (by assumption : Window r.lo r.hi).inside
-          exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( exfalso
-          have h5 : (5 : UInt32).toNat = 5 := rfl
-          have h65 : (65536 : UInt32).toNat = 65536 := rfl
-          try have := of_not_decide_lt h_else
-          try have := of_not_decide_lt h_else_2
-          try have := of_not_decide_lt h_else_3
-          have hri := r.inside; simp only [sizeMax_eq] at hri
-          first
-          | ( have hrid := (h_readBE4_2.1.1 _ h_ok_3).2
-              rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hrid
-              omega)
-          | ( have hlen64 := h_readBE4.1.1 _ h_ok
-              have hlt32 := hlen64.2
-              rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
-              have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv =>
-                by
-                have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
-                rw [hm, Nat.mod_eq_of_lt hv]
-              have _ := hmod _ hlt32
-              have hwi := (by assumption : Window r.lo r.hi).inside
-              omega))
-  all_goals
+  all_goals try exact trivial
+  all_goals try (
+    intro _ h
+    cases h)
+  all_goals try (
+    have h5 : (5 : UInt32).toNat = 5 := rfl
+    have h65 : (65536 : UInt32).toNat = 65536 := rfl
+    try have := of_not_decide_lt h_else
+    try have := of_not_decide_lt h_else_2
+    try have := of_not_decide_lt h_else_3
     try (
-        have hri := r.inside; simp only [sizeMax_eq] at hri
-        have _ := (by assumption : Window r.lo r.hi).inside
-        exact ⟨by omega, by omega⟩)
-  all_goals
-    try
-      first
-      | exact take5_b1 _ (by assumption) (by omega) (by assumption)
-      | exact take5_b2 _ _ (by assumption) (by assumption) (by omega)
-      |
-        exact
-          take5_b3 _ _ (by assumption) (by assumption) (by assumption) (by omega) (by assumption)
-      |
-        exact
-          take5_b4 _ _ (by assumption) (by assumption) (by assumption) (by assumption) (by omega)
+      have hlt32 := (h_readBE4.1.1 _ h_ok).2
+      rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
+      have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv => by
+        change v.toNat % 2 ^ 32 = v.toNat
+        exact Nat.mod_eq_of_lt hv
+      have := hmod _ hlt32)
+    try (
+      have hrid := (h_readBE4_2.1.1 _ h_ok_3).2
+      rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hrid)
+    try (
+      show Lean.Order.bot PUnit.unit
+      exfalso
+      grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+      = List.length_take, = List.length_drop])
+  all_goals try (
+    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case post.ok.else.else.else.ok.ok.refl =>
     have h5 : (5 : UInt32).toNat = 5 := rfl
     have h65 : (65536 : UInt32).toNat = 65536 := rfl
@@ -2629,22 +2413,47 @@ mp prove parseSftpHdr by
     have hlt32 := hlen64.2
     rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
     have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv => by
-      have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
-      rw [hm, Nat.mod_eq_of_lt hv]
-    have _ := hmod _ hlt32
-    have hri := r.inside; simp only [sizeMax_eq] at hri
-    have hwi := (by assumption : Window r.lo r.hi).inside
-    have hu8 := h_readU8.1.1 _ h_ok_2
-    have hrid := h_readBE4_2.1.1 _ h_ok_3
-    dsimp only
-    refine
-      parse_hdr_post r_data r _ hlen64 (by assumption) (by assumption) (by omega)
-        (by
-          unfold maxSftpPacketLen; omega)
-        (by omega) ?_ (take_reader5_slice_eq (by assumption) (by assumption))
-        (by exact ⟨by omega, by omega⟩) (by exact ⟨by omega, by omega⟩)
-        (by exact ⟨by omega, by omega⟩) hu8 hrid
-    simp_all only [Nat.add_sub_cancel_left]
+      change v.toNat % 2 ^ 32 = v.toNat
+      exact Nat.mod_eq_of_lt hv
+    have := hmod _ hlt32
+    have := (by assumption : Window r.lo r.hi).inside
+    refine parse_hdr_post (c :=
+      { r_data := r_data, r := r, x_r := _, w_r := _, b_r := _,
+        hdrData := _, w2 := _, b1 := _, hdrData2 := _, w2' := _, b2 := _, lo' := _, hi' := _,
+        rem := _, len64 := _, rid64 := _, pt := _ })
+      ⟨hlen64, by assumption, by assumption,
+        ⟨by
+            dsimp only
+            omega,
+          by
+            dsimp only [maxSftpPacketLen]
+            omega,
+          by
+            dsimp only
+            omega⟩,
+        by
+          dsimp only
+          simp_all only [Nat.add_sub_cancel_left],
+        take_reader5_slice_eq (by assumption) (by assumption),
+        ⟨⟨by
+            dsimp only
+            omega,
+          by
+            dsimp only
+            omega⟩,
+          ⟨by
+            dsimp only
+            omega,
+          by
+            dsimp only
+            omega⟩,
+          ⟨by
+            dsimp only
+            omega,
+          by
+            dsimp only
+            omega⟩⟩,
+        h_readU8.1.1 _ h_ok_2, h_readBE4_2.1.1 _ h_ok_3⟩
 
 private theorem allInRange_eq_noNulB (bs : List UInt8) :
     bs.all (fun b => decide (UInt8.ofNat 1 ≤ b ∧ b ≤ UInt8.ofNat 255)) = noNulB bs := by
@@ -2681,46 +2490,36 @@ mp prove checkPath by
     simp only [checkPath.Pre, checkPath.Post, allInRange.Pre, allInRange.Post, Window.start_lo,
       Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
       Scalar.toNat, id_eq, sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_eq_bounds _ _ (by assumption) _
-  case obligation =>
-    exfalso
-    have := r.inside
-    omega
+  all_goals try first
+    | exact trivial
+    | (exfalso
+       have := r.inside
+       omega)
+    | (fail_if_success show _ ∧ _ = r.start
+       grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq])
   case post.then =>
-    have hlt : r.hi - r.lo < 1 := of_decide_lt h_then
+    have hlt := of_decide_lt h_then
     have hlen := Window.rest_length_of_slice r_data r
-    refine ⟨?_, trivial⟩
-    simp only [validPathB, hlen]
-    have h1 : ¬(1 ≤ r.hi - r.lo) := by omega
-    simp [h1]
+    exact ⟨by simp [validPathB, hlen, show ¬(1 ≤ r.hi - r.lo) by omega], trivial⟩
   case post.else.then =>
     have hgt : maxPathLen < r.hi - r.lo := of_decide_lt h_then
     have hlen := Window.rest_length_of_slice r_data r
-    refine ⟨?_, trivial⟩
-    simp only [validPathB, hlen]
     have hbad : ¬(r.hi - r.lo ≤ maxPathLen) := by omega
-    by_cases h1 : 1 ≤ r.hi - r.lo
-    · simp [h1, hbad]
-    · simp [h1]
+    refine ⟨?_, trivial⟩
+    by_cases h1 : 1 ≤ r.hi - r.lo <;> simp [validPathB, hlen, h1, hbad]
   case post.else.else =>
     have hge : 1 ≤ r.hi - r.lo := of_not_decide_lt h_else
     have hle : r.hi - r.lo ≤ maxPathLen := of_not_decide_lt h_else_2
     simp only [show (1 : UInt8).toNat = 1 from rfl, show (255 : UInt8).toNat = 255 from rfl] at *
     have hlen := Window.rest_length_of_slice r_data r
+    have h1 := h_allInRange.1
+    have h2 := h_allInRange.2
     rw [Window.rest_congr (by assumption : _ = r_data.toList) (by simp_all : _ = r.lo)
-        (by simp_all : _ = r.hi)] at h_allInRange
+        (by simp_all : _ = r.hi)] at h1
     refine ⟨?_, ?_⟩
-    · rw [h_allInRange.1, allInRange_eq_noNulB]
+    · rw [h1, allInRange_eq_noNulB]
       simp [validPathB, noNulB, hlen, hge, hle]
-    · have _ := h_allInRange.2
-      cases w
+    · cases w
       cases r
       simp_all [Window.start]
 

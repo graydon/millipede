@@ -28,6 +28,9 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
+attribute [local grind =] Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Close a file descriptor when `cond` is true, ignoring errors. -/
 public mp def serverCloseFdIf (cond : Bool) (fd : UInt64) requires True ensures
   Trace.Always PreAuthFsSafe events : Unit := do
@@ -46,7 +49,7 @@ public mp def serverCloseSocketsAndExit (tcpMode : Bool) (outFd listenFd : UInt6
 public mp def serverBannerInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
   r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .init ∧
   r'.auth = r.auth ∧
   r'.pipe.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
@@ -57,16 +60,17 @@ public mp def serverBannerInner (r : &mut ServerRoot) requires
 /- Run `.init` banner exchange step of the SSH/SFTP server reactor. -/
 public mp def serverStepBanner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .bannerExchanged ∨ r'.phase = .rejected) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   match serverBannerInner (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok _ => r.phase := .bannerExchanged
 
 /- Run one post-channel step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
-  Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ ServerStepFsSafe r events ∧
+  ServerSftpPhaseStep r.phase r'.phase : Unit := do
   match r.phase with
   | .channelOpen =>
     serverStepChannelOpen (&mut r)
@@ -88,9 +92,8 @@ public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ens
 
 /- Run one step of the SSH/SFTP server reactor. -/
 public mp def serverStep (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
-  Unit := do
+  ServerRoot.Inv r' ∧ ServerStepFrame r r' events ∧ ServerStepFsSafe r events ∧
+  ServerPhaseStep r.phase r'.phase : Unit := do
   if r.closed then
     serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
     r.pty.proc.ptyOpen := false

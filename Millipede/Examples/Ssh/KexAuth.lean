@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Codec
+public import Millipede.Examples.Ssh.WireCodec
 
 /-!
 # Verified SSH key exchange and user authentication
@@ -14,7 +15,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Ssh.KexAuth
 
-open Millipede Millipede.Lib
+open Millipede Millipede.Lib Millipede.Examples.Ssh.WireCodec
 
 public abbrev msgServiceRequest : UInt8 :=
   5
@@ -576,31 +577,6 @@ public def kexInitP : Parser.Parser KexInitSpec := do
 public def parseKexInitSpec (bs : List UInt8) : Option KexInitSpec :=
   Parser.within bs kexInitP
 
-private theorem bindP_eq_some {α β : Type} {p : Parser.Parser α} {k : α → Parser.Parser β}
-    {b r : List UInt8} {v : β} :
-    Parser.bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
-  simp only [Parser.bindP]
-  cases p b with
-  | none => simp
-  | some val => rcases val with ⟨a, r1⟩; exact ⟨fun h => ⟨a, r1, rfl, h⟩, fun ⟨_, _, h1, h2⟩ => by cases h1; exact h2⟩
-
-private theorem guardP_eq_some {c : Bool} {b r : List UInt8} {u : Unit} :
-    Parser.guardP c b = some (u, r) ↔ c = true ∧ r = b := by
-  by_cases h : c = true <;> simp [Parser.guardP, h, eq_comm]
-
-private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
-    Parser.pureP a b = some (v, r) ↔ a = v ∧ b = r := by simp [Parser.pureP]
-
-private theorem bindP_some {α β : Type} {p : Parser.Parser α} {k : α → Parser.Parser β}
-    {b r1 : List UInt8} {a : α} (h : p b = some (a, r1)) :
-    Parser.bindP p k b = k a r1 := by
-  simp [Parser.bindP, h]
-
-private theorem bindP_guard_true {β : Type} {c : Bool} {k : Unit → Parser.Parser β}
-    {b : List UInt8} (hc : c = true) :
-    Parser.bindP (Parser.guardP c) k b = k () b := by
-  simp [Parser.bindP, Parser.guardP, hc]
-
 /-- `kexInitP` is `Parser.Canonical` with respect to `encodeKexInitSpec`. -/
 public theorem canonical_kexInitP : Parser.Canonical kexInitP encodeKexInitSpec := by
   intro bs k tail h
@@ -732,64 +708,39 @@ public structure KexReplySpec where
 public def KexReplySpec.WellFormed (r : KexReplySpec) : Prop :=
   r.ks.length ≤ maxListBytes ∧ r.qs.length ≤ maxListBytes ∧ r.sigBlob.length ≤ maxListBytes
 
+/-- Bundled `WireCodec` for `SSH_MSG_KEX_HYBRID_REPLY` (31), built via `WireCodec` combinators. -/
+@[expose]
+public def kexReplyCodec : Codec.WireCodec KexReplySpec :=
+  let lp := wireLengthPrefixed maxListBytes (by decide)
+  wireMapIso (wfβ := KexReplySpec.WellFormed)
+    (wireSeq (wireTag [msgKexHybridReply]) (wireSeq lp (wireSeq lp lp)))
+    { toVal := fun (_, ks, qs, sigBlob) => ⟨ks, qs, sigBlob⟩
+      fromVal := fun r => ((), r.ks, r.qs, r.sigBlob)
+      leftInv := fun (_, _, _, _) => rfl
+      rightInv := fun _ _ => rfl
+      wfFrom := fun _ hwf => ⟨trivial, hwf.1, hwf.2.1, hwf.2.2⟩ }
+
 /-- Encode a `KexReplySpec` in canonical SSH wire format (`byte 31 || string K_S || string Q_S ||
 string sigBlob`). -/
 @[expose]
-public def encodeKexReplySpec : Parser.Format KexReplySpec := fun r =>
-  [msgKexHybridReply] ++
-    Parser.fmtLengthPrefixed r.ks ++
-    Parser.fmtLengthPrefixed r.qs ++
-    Parser.fmtLengthPrefixed r.sigBlob
+public def encodeKexReplySpec : Parser.Format KexReplySpec :=
+  kexReplyCodec.encode
 
 /-- Canonical parser for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/
 @[expose]
-public def kexReplyP : Parser.Parser KexReplySpec := do
-  let _ ← Parser.tag [msgKexHybridReply]
-  let ks ← Parser.lengthPrefixed maxListBytes
-  let qs ← Parser.lengthPrefixed maxListBytes
-  let sigBlob ← Parser.lengthPrefixed maxListBytes
-  Parser.pureP ⟨ks, qs, sigBlob⟩
+public def kexReplyP : Parser.Parser KexReplySpec :=
+  kexReplyCodec.parse
 
 /-- `kexReplyP` is `Parser.Canonical` with respect to `encodeKexReplySpec`. -/
-public theorem canonical_kexReplyP : Parser.Canonical kexReplyP encodeKexReplySpec := by
-  intro bs r tail h
-  unfold kexReplyP at h
-  simp only [Parser.parser_bind] at h
-  rcases bindP_eq_some.mp h with ⟨_, _, htag, h1⟩
-  rcases bindP_eq_some.mp h1 with ⟨ks, _, hks, h2⟩
-  rcases bindP_eq_some.mp h2 with ⟨qs, _, hqs, h3⟩
-  rcases bindP_eq_some.mp h3 with ⟨sigBlob, _, hsig, hpure⟩
-  simp only [Parser.pureP, Option.some.injEq, Prod.mk.injEq] at hpure
-  rcases hpure with ⟨rfl, rfl⟩
-  rw [Parser.canonical_tag [msgKexHybridReply] bs () _ htag,
-      Parser.canonical_lengthPrefixed maxListBytes _ ks _ hks,
-      Parser.canonical_lengthPrefixed maxListBytes _ qs _ hqs,
-      Parser.canonical_lengthPrefixed maxListBytes _ sigBlob _ hsig]
-  simp [encodeKexReplySpec, Parser.fmtTag, List.append_assoc]
+public theorem canonical_kexReplyP : Parser.Canonical kexReplyP encodeKexReplySpec :=
+  kexReplyCodec.canonical
 
 /-- `kexReplyP` inverts `encodeKexReplySpec` on every well-formed `KexReplySpec` followed by
 `tail`. -/
 public theorem kexReplyP_encodeKexReplySpec {r : KexReplySpec} (tail : List UInt8)
     (hwf : r.WellFormed) :
-    kexReplyP (encodeKexReplySpec r ++ tail) = some (r, tail) := by
-  simp only [encodeKexReplySpec, kexReplyP, Parser.parser_bind, List.append_assoc]
-  rw [show [msgKexHybridReply] = Parser.fmtTag [msgKexHybridReply] () by rfl,
-      bindP_some (Parser.tag_append _ _),
-      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.1
-        (by have := hwf.1; unfold maxListBytes at this; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.2.1
-        (by have := hwf.2.1; unfold maxListBytes at this; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.2.2
-        (by have := hwf.2.2; unfold maxListBytes at this; omega))]
-  simp [Parser.pureP]
-
-/-- Bundled `WireCodec` for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/
-public def kexReplyCodec : Codec.WireCodec KexReplySpec where
-  WellFormed := KexReplySpec.WellFormed
-  encode := encodeKexReplySpec
-  parse := kexReplyP
-  canonical := canonical_kexReplyP
-  roundTrip := fun _ tail hwf => kexReplyP_encodeKexReplySpec tail hwf
+    kexReplyP (encodeKexReplySpec r ++ tail) = some (r, tail) :=
+  kexReplyCodec.roundTrip r tail hwf
 
 /-! ### `strict-kex` negotiation, misguess skip, and no-downgrade (`A3.1`) -/
 
@@ -892,45 +843,7 @@ public theorem pick2_client_first {c s t0 t1 : List UInt8} {isFirst : Bool}
   unfold pick2 candPos at h
   by_cases hs0 : tokPos s t0 < s.length <;> by_cases hs1 : tokPos s t1 < s.length <;>
     simp only [hs0, hs1, ↓reduceIte] at h
-  · split at h
-    · simp at h
-    · rename_i hnot
-      simp only [Option.some.injEq] at h
-      subst isFirst
-      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
-      by_cases h01 : tokPos c t0 ≤ tokPos c t1
-      · have hc0 : tokPos c t0 < c.length := by
-          by_cases hlt : tokPos c t0 < c.length
-          · exact hlt
-          · exact absurd (by omega) (hnot (by omega))
-        simp [h01, hc0, hs0]
-      · have hc1 : tokPos c t1 < c.length := by omega
-        simp [h01, hc1, hs1, hs0]
-  · split at h
-    · simp at h
-    · rename_i hnot
-      simp only [Option.some.injEq] at h
-      subst isFirst
-      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
-      have hc0 : tokPos c t0 < c.length := by
-        by_cases hlt : tokPos c t0 < c.length
-        · exact hlt
-        · exact absurd trivial (hnot (by omega))
-      have : tokPos c t0 ≤ c.length := by omega
-      simp [this, hc0, hs0]
-  · split at h
-    · simp at h
-    · rename_i hnot
-      simp only [Option.some.injEq] at h
-      subst isFirst
-      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
-      have hc1 : tokPos c t1 < c.length := by
-        by_cases hlt : tokPos c t1 < c.length
-        · exact hlt
-        · exact absurd (by omega) (hnot trivial)
-      have : ¬(c.length ≤ tokPos c t1) := by omega
-      simp [this, hc1, hs1, hs0]
-  · simp at h
+  all_goals grind
 
 /-- No-downgrade property for `Spec.kex`: every negotiated algorithm is present in both client and
 server lists, and when both sides support `mlkem768x25519-sha256` / `ssh-ed25519`, those
@@ -1130,16 +1043,13 @@ mp prove putU32 by
       Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Nat.sub_zero, Nat.add_zero, Nat.zero_add,
       and_self, ↓reduceIte] at *
-  all_goals try omega
-  all_goals
-    try
-      rw [UInt64.toNat_and, show (0xFFFFFFFF : UInt64).toNat = 2 ^ 32 - 1 from rfl,
+  all_goals try first
+    | omega
+    | (rw [UInt64.toNat_and, show (0xFFFFFFFF : UInt64).toNat = 2 ^ 32 - 1 from rfl,
         Nat.and_two_pow_sub_one_eq_mod]
-      omega
-  all_goals
-    try
-      have := congrArg List.length (by assumption)
-      omega
+       omega)
+    | (have := congrArg List.length (by assumption)
+       omega)
   case post =>
     have hw := h_writeBE4.1.1
     simp_all only [written_map, List.map_append, Spec.u32, Parser.fmtBE, fmtBE4_mask, and_self]
@@ -1750,11 +1660,10 @@ mp prove parseTwoSpans by
   all_goals try grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
   all_goals
     refine ⟨?_, ?_, fun hb => ?_⟩
-    · grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
-    · grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
-    · have h1 := h_nextSpan_2.2.2 hb
-      have _ := h_nextSpan.2.2 h1.1
-      grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
+    all_goals try (
+      have h1 := h_nextSpan_2.2.2 hb
+      have _ := h_nextSpan.2.2 h1.1)
+    all_goals grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
 
 -- Parse an RFC 4253 `SSH_MSG_KEXINIT` packet into bounded algorithm-list spans.
 set_option mp.autoProve false in
@@ -1826,23 +1735,16 @@ private mp def candPos (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UI
 
 mp prove candPos by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals try have := tok.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [candPos.Pre, candPos.Post, tokPosSpan.Pre, tokPosSpan.Post, Spec.candPos,
+    simp_all only [candPos.Pre, candPos.Post, tokPosSpan.Pre, tokPosSpan.Post, Spec.candPos,
       Spec.OkSpan, Spec.SpanOk, Spec.sliceSpan, Slice.len, Slice.toList_toVector, List.length_drop,
-      List.length_take, decide_eq_true_eq, and_self, ↓reduceIte] at *
-  all_goals try simp_all only []
+      List.length_take, decide_eq_true_eq, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try trivial
-  all_goals try omega
-  all_goals
-    have hcl : min cSp.len (cPkt.toList.length - cSp.off) = cSp.len := by omega
-    have hsl : min sSp.len (sPkt.toList.length - sSp.off) = sSp.len := by omega
-    simp_all only [↓reduceIte]
-  all_goals try exact fun _ => trivial
+  all_goals try first
+    | trivial | exact fun _ => trivial | exact Slice.bounded _ | omega
+    | (have hcl : min cSp.len (cPkt.toList.length - cSp.off) = cSp.len := by omega
+       have hsl : min sSp.len (sPkt.toList.length - sSp.off) = sSp.len := by omega
+       simp_all only [↓reduceIte])
 
 set_option mp.autoProve false in
 private mp def pick3 (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (t0 t1 t2 : &[UInt8]) requires
@@ -1868,22 +1770,13 @@ private mp def pick3 (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (t0 t1 t2 : &
 
 mp prove pick3 by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals try have := t0.bounded
-  all_goals try have := t1.bounded
-  all_goals try have := t2.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pick3.Pre, pick3.Post, candPos.Pre, candPos.Post, Spec.toOpt, Spec.pick3,
-      Spec.OkSpan, Spec.SpanOk, Slice.len, Slice.toList_toVector, and_self, ↓reduceIte] at *
-  all_goals try simp_all only []
+    simp_all only [pick3.Pre, pick3.Post, candPos.Pre, candPos.Post, Spec.toOpt, Spec.pick3,
+      Spec.OkSpan, Spec.SpanOk, Slice.len, Slice.toList_toVector, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try trivial
-  all_goals try omega
+  all_goals try first | trivial | exact Slice.bounded _ | omega
   all_goals
-    have hcl := sliceSpan_len cPkt.toList cSp.off cSp.len (by omega)
-    rw [hcl]
+    rw [sliceSpan_len cPkt.toList cSp.off cSp.len (by omega)]
     simp_all only [Bool.not_eq_true, Bool.and_true, Bool.false_and, Bool.and_false,
       decide_eq_true_eq, reduceCtorEq, ↓reduceIte]
 
@@ -1900,20 +1793,12 @@ private mp def pick2 (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (t0 t1 : &[UI
 
 mp prove pick2 by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals try have := t0.bounded
-  all_goals try have := t1.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pick2.Pre, pick2.Post, pick3.Pre, pick3.Post, Spec.toOpt, Spec.pick2_eq_pick3,
+    simp_all only [pick2.Pre, pick2.Post, pick3.Pre, pick3.Post, Spec.toOpt, Spec.pick2_eq_pick3,
       Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len, Slice.toList_toVector, ↓reduceIte,
-      and_self] at *
-  all_goals try simp_all only []
+      and_self, sizeMax_eq, Option.map]
   all_goals repeat any_goals apply And.intro
-  all_goals try trivial
-  all_goals try omega
-  all_goals simp_all only [Option.map]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def isBothFirst (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UInt8]) requires
@@ -1928,18 +1813,17 @@ mp prove isBothFirst by
   all_goals try have := cPkt.bounded
   all_goals try have := sPkt.bounded
   all_goals try have := tok.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [isBothFirst.Pre, isBothFirst.Post, tokPosSpan.Pre, tokPosSpan.Post, Spec.bothFirst,
-      Spec.OkSpan, Spec.SpanOk, Slice.len, Slice.toList_toVector, and_self, ↓reduceIte] at *
-  all_goals try simp_all only []
-  all_goals try omega
+    simp_all only [isBothFirst.Pre, isBothFirst.Post, tokPosSpan.Pre, tokPosSpan.Post,
+      Spec.bothFirst, Spec.OkSpan, Spec.SpanOk, Slice.len, Slice.toList_toVector, and_self,
+      ↓reduceIte, sizeMax_eq]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
   all_goals
     have hcl := sliceSpan_len cPkt.toList cSp.off cSp.len (by omega)
     have hsl := sliceSpan_len sPkt.toList sSp.off sSp.len (by omega)
     cases cSp
     cases sSp
-    simp_all
+    simp_all [sizeMax_eq]
 
 set_option mp.autoProve false in
 private mp def pickKex (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (bothF : &mut Bool) requires
@@ -1965,22 +1849,14 @@ private mp def pickKex (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (bothF : &m
 
 mp prove pickKex by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pickKex.Pre, pickKex.Post, pick2.Pre, pick2.Post, isBothFirst.Pre, isBothFirst.Post,
-      Spec.pickKexSpec, Spec.toOpt, Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len,
-      Slice.toList_toVector, Result.ok.injEq, reduceCtorEq, forall_eq', false_implies, and_self,
-      ↓reduceIte] at *
-  all_goals try simp_all only [Vector.length_toList]
+    simp_all only [pickKex.Pre, pickKex.Post, pick2.Pre, pick2.Post, isBothFirst.Pre,
+      isBothFirst.Post, Spec.pickKexSpec, Spec.kexTok, Spec.toOpt, Spec.OkSpan, Spec.SpanOk,
+      maxListBytes, Slice.len, Slice.toList_toVector, Vector.length_toList, Vector.toList_mk,
+      Result.ok.injEq, reduceCtorEq, forall_eq', false_implies, bind, Option.bind, Option.pure_def,
+      Bool.false_eq_true, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try exact fun _ => trivial
-  all_goals try trivial
-  all_goals try omega
-  all_goals
-    simp_all only [Spec.kexTok, Vector.toList_mk, bind, Option.bind, Option.pure_def,
-      Bool.false_eq_true, ↓reduceIte]
+  all_goals try first | exact fun _ => trivial | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def pickHk (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (bothF : &mut Bool) requires
@@ -2006,22 +1882,14 @@ private mp def pickHk (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (bothF : &mu
 
 mp prove pickHk by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pickHk.Pre, pickHk.Post, pick2.Pre, pick2.Post, isBothFirst.Pre, isBothFirst.Post,
-      Spec.pickHkSpec, Spec.toOpt, Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len,
-      Slice.toList_toVector, Result.ok.injEq, reduceCtorEq, forall_eq', false_implies, and_self,
-      ↓reduceIte] at *
-  all_goals try simp_all only [Vector.length_toList]
+    simp_all only [pickHk.Pre, pickHk.Post, pick2.Pre, pick2.Post, isBothFirst.Pre,
+      isBothFirst.Post, Spec.pickHkSpec, Spec.hkTok, Spec.toOpt, Spec.OkSpan, Spec.SpanOk,
+      maxListBytes, Slice.len, Slice.toList_toVector, Vector.length_toList, Vector.toList_mk,
+      Result.ok.injEq, reduceCtorEq, forall_eq', false_implies, bind, Option.bind, Option.pure_def,
+      Bool.false_eq_true, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try exact fun _ => trivial
-  all_goals try trivial
-  all_goals try omega
-  all_goals
-    simp_all only [Spec.hkTok, Vector.toList_mk, bind, Option.bind, Option.pure_def,
-      Bool.false_eq_true, ↓reduceIte]
+  all_goals try first | exact fun _ => trivial | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def pickCipher (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) requires
@@ -2040,18 +1908,13 @@ private mp def pickCipher (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) requires
 
 mp prove pickCipher by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pickCipher.Pre, pickCipher.Post, pick3.Pre, pick3.Post, Spec.pickCipherSpec,
+    simp_all only [pickCipher.Pre, pickCipher.Post, pick3.Pre, pick3.Post, Spec.pickCipherSpec,
       Spec.toOpt, Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len, Slice.toList_toVector,
-      Bool.not_eq_true, and_self, ↓reduceIte] at *
-  all_goals try simp_all only [Vector.length_toList]
+      Vector.length_toList, Vector.toList_mk, Bool.not_eq_true, bind, Option.bind, Option.pure_def,
+      reduceCtorEq, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try omega
-  all_goals
-    simp_all only [Vector.toList_mk, bind, Option.bind, Option.pure_def, reduceCtorEq, ↓reduceIte]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def pickMac (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (cipher : CipherAlg) requires
@@ -2068,18 +1931,13 @@ private mp def pickMac (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (cipher : C
 
 mp prove pickMac by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pickMac.Pre, pickMac.Post, pick2.Pre, pick2.Post, Spec.pickMacSpec, Spec.toOpt,
-      Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len, Slice.toList_toVector, and_self,
-      ↓reduceIte] at *
-  all_goals try simp_all only [Vector.length_toList]
+    simp_all only [pickMac.Pre, pickMac.Post, pick2.Pre, pick2.Post, Spec.pickMacSpec, Spec.toOpt,
+      Spec.OkSpan, Spec.SpanOk, maxListBytes, Slice.len, Slice.toList_toVector,
+      Vector.length_toList, Vector.toList_mk, bind, Option.bind, Option.pure_def, reduceCtorEq,
+      and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try omega
-  all_goals
-    simp_all only [Vector.toList_mk, bind, Option.bind, Option.pure_def, reduceCtorEq, ↓reduceIte]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def pickDir (cPkt sPkt : &[UInt8])
@@ -2100,26 +1958,16 @@ private mp def pickDir (cPkt sPkt : &[UInt8])
 
 mp prove pickDir by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [pickDir.Pre, pickDir.Post, Spec.suites, Spec.toOpt, pickCipher.Pre, pickCipher.Post,
-      pickMac.Pre, pickMac.Post, pick2.Pre, pick2.Post, Spec.OkSpan, Spec.SpanOk, maxListBytes,
-      Slice.len, Slice.toList_toVector, and_self, ↓reduceIte] at *
-  all_goals try simp_all only [Vector.length_toList]
+    simp_all only [pickDir.Pre, pickDir.Post, Spec.suites, Spec.toOpt, pickCipher.Pre,
+      pickCipher.Post, pickMac.Pre, pickMac.Post, pick2.Pre, pick2.Post, Spec.OkSpan, Spec.SpanOk,
+      maxListBytes, Slice.len, Slice.toList_toVector, Vector.length_toList, Vector.toList_mk,
+      bind, Option.bind, Option.pure_def, reduceCtorEq, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try omega
-  all_goals
-    simp_all only [Vector.toList_mk, bind, Option.bind, Option.pure_def, reduceCtorEq, ↓reduceIte]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
 
-set_option mp.autoProve false in
 private mp def mkGuess (ff gK gH : Bool) ensures result = (!ff || (gK && gH)) : Bool :=
   !ff || (gK && gH)
-
-mp prove mkGuess by
-  mp_vcgen
-  all_goals simp_all [mkGuess.Pre, mkGuess.Post]
 
 -- Negotiate key exchange, host key, bidirectional suites, and optimistic guess validity.
 set_option mp.autoProve false in
@@ -2139,21 +1987,14 @@ public mp def negotiateKex (cPkt sPkt : &[UInt8]) (cv sv : &KexInitView) require
 
 mp prove negotiateKex by
   mp_vcgen
-  all_goals try have := cPkt.bounded
-  all_goals try have := sPkt.bounded
-  all_goals have := sizeMax_eq
   all_goals
-    simp only [negotiateKex.Pre, negotiateKex.Post, pickKex.Pre, pickKex.Post, pickHk.Pre,
+    simp_all only [negotiateKex.Pre, negotiateKex.Post, pickKex.Pre, pickKex.Post, pickHk.Pre,
       pickHk.Post, pickDir.Pre, pickDir.Post, mkGuess.Pre, mkGuess.Post, Spec.KexInitOk,
-      Spec.OkSpan, Spec.SpanOk, Spec.toOpt, Slice.len, Slice.toList_toVector, and_self,
-      ↓reduceIte] at *
-  all_goals try simp_all only []
+      Spec.kex, Spec.suitesDir, Spec.OkSpan, Spec.SpanOk, Spec.toOpt, Slice.len,
+      Slice.toList_toVector, Result.ok.injEq, reduceCtorEq, forall_eq', false_implies, bind,
+      Option.bind, Option.pure_def, and_self, ↓reduceIte, sizeMax_eq]
   all_goals repeat any_goals apply And.intro
-  all_goals try trivial
-  all_goals try omega
-  all_goals
-    simp_all only [Spec.kex, Spec.suitesDir, Result.ok.injEq, reduceCtorEq, forall_eq',
-      false_implies, bind, Option.bind, Option.pure_def, ↓reduceIte]
+  all_goals try first | trivial | exact Slice.bounded _ | omega
 
 set_option mp.autoProve false in
 private mp def parsePubkeyTail (r : &mut Reader UInt8) (off : &mut usize)

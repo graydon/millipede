@@ -1084,16 +1084,88 @@ public mp def extractDecDigits (ptn : UInt64) (digits : &mut Arr UInt8 12)
     return 1
   return n
 
-/- Format `"/dev/pts/<ptn>"` into `ptsBuf`, returning its byte length (`≤ 21`). -/
+/-- 9-byte ASCII path `"/dev/ptmx"`. -/
+@[expose]
+public def devPtmxPath : List UInt8 :=
+  [47, 100, 101, 118, 47, 112, 116, 109, 120]
+
+/-- 9-byte ASCII prefix `"/dev/pts/"`. -/
+@[expose]
+public def devPtsPrefix : List UInt8 :=
+  [47, 100, 101, 118, 47, 112, 116, 115, 47]
+
+/-- Event emitted while opening a PTY master (`/dev/ptmx`) or spawning a slave PTY child
+(`/dev/pts/<N>`): permits only `/dev/ptmx` or `/dev/pts/...` `mp_open`, PTY/process control
+externs (`mp_ioctl`, `mp_ioctl_int`, `mp_fork`, `mp_setsid`, `mp_exec_sh`), and raw syscalls
+(`close`, `dup3`, `exit_group`). -/
+@[expose]
+public def PtySpawnEvent (e : Event) : Prop :=
+  (e.call.name = .cfn "mp_open" ∧
+    (e.call.bytesIn = devPtmxPath ∨ e.call.bytesIn.take 9 = devPtsPrefix)) ∨
+  e.call.name = .cfn "mp_ioctl" ∨ e.call.name = .cfn "mp_ioctl_int" ∨
+  e.call.name = .cfn "mp_fork" ∨ e.call.name = .cfn "mp_setsid" ∨
+  e.call.name = .cfn "mp_exec_sh" ∨
+  e.call.name = .syscall 3 ∨ e.call.name = .syscall 292 ∨ e.call.name = .syscall 231
+
+/-- Byte-literal equality `(#b"/dev/ptmx").toList = devPtmxPath`. -/
+private theorem devPtmxLiteral_eq : (#b"/dev/ptmx").toList = devPtmxPath := by
+  decide
+
+/-- Taking the first 9 bytes of a slice of length `9 ≤ plen` whose prefix matches `devPtsPrefix`
+yields `devPtsPrefix`. -/
+private theorem take9_take_devPts {v : Vector UInt8 32} {plen : Nat} (hlo : 9 ≤ plen)
+    (hpfx : ∀ k < 9, v[k]! = devPtsPrefix[k]!) :
+    ((v.toList.drop 0).take (plen - 0)).take 9 = devPtsPrefix := by
+  apply List.ext_getElem
+  · simp only [Nat.sub_zero, List.drop_zero, List.length_take, Vector.length_toList, devPtsPrefix,
+      List.length_cons, List.length_nil]
+    omega
+  · intro i hi1 hi2
+    have hi9 : i < 9 := by
+      simp only [devPtsPrefix, List.length_cons, List.length_nil] at hi2
+      omega
+    have hvl : i < v.toList.length := by
+      rw [Vector.length_toList]
+      omega
+    have h1 : (((v.toList.drop 0).take (plen - 0)).take 9)[i]'hi1 = v.toList[i]'hvl := by
+      simp [List.getElem_take]
+    rw [h1]
+    have hk := hpfx i hi9
+    have hvi : v[i]! = v.toList[i]'hvl := by
+      rw [getElem!_pos v i (by omega)]
+      rfl
+    have hdi : devPtsPrefix[i]! = devPtsPrefix[i]'hi2 := by
+      rw [getElem!_pos devPtsPrefix i hi2]
+    rw [← hvi, ← hdi]
+    exact hk
+
+/-- Every `mp_ioctl` event satisfies `PtySpawnEvent`. -/
+@[grind →]
+private theorem ptySpawnEvent_of_ioctl {w : List Event}
+    (h : Trace.Always (fun e => e.call.name = .cfn "mp_ioctl") w) :
+    Trace.Always PtySpawnEvent w :=
+  Trace.Always.mono h fun _ he => Or.inr (Or.inl he)
+
+/- Format `"/dev/pts/<ptn>"` into `ptsBuf`, returning its byte length (`9..21`) with the 9-byte
+`"/dev/pts/"` prefix preserved. -/
+attribute [local grind =] devPtsPrefix in
 public mp def formatPtsPath (ptn : UInt64) (ptsBuf : &mut Arr UInt8 32)
-    ensures result ≤ 21 : usize := do
-  let pfx := &"/dev/pts/"
-  for i in 0...<9 do
-    ptsBuf[i] := pfx[i]
+    ensures 9 ≤ result ∧ result ≤ 21 ∧
+      ∀ k < 9, ptsBuf'[k]! = devPtsPrefix[k]! : usize := do
+  ptsBuf[0] := 47
+  ptsBuf[1] := 100
+  ptsBuf[2] := 101
+  ptsBuf[3] := 118
+  ptsBuf[4] := 47
+  ptsBuf[5] := 112
+  ptsBuf[6] := 116
+  ptsBuf[7] := 115
+  ptsBuf[8] := 47
   let mut digits : Arr UInt8 12 := .replicate _ 0
   let n := extractDecDigits ptn (&mut digits)
   let mut pos : usize := 9
-  for j in 0...<12 invariant _ _ => pos' ≤ 21 do
+  for j in 0...<12 invariant _ _ =>
+      9 ≤ pos' ∧ pos' ≤ 21 ∧ ∀ k < 9, ptsBuf'[k]! = devPtsPrefix[k]! do
     if j < n && pos < 21 then
       ptsBuf[pos] := digits[n - 1 - j]
       pos := pos + 1
@@ -1101,8 +1173,11 @@ public mp def formatPtsPath (ptn : UInt64) (ptsBuf : &mut Arr UInt8 32)
 
 /- Open `/dev/ptmx`, unlock its slave (`TIOCSPTLCK`), query its PTY number (`TIOCGPTN`),
 format `/dev/pts/<N>` into `ptsBuf`, and return the master fd. -/
+attribute [local grind =] PtySpawnEvent devPtmxPath devPtmxLiteral_eq Trace.always_append
+  Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
 public mp def tryOpenPtyMaster (ptsBuf : &mut Arr UInt8 32)
-    ensures True : Result Int64 UInt64 := do
+    ensures Trace.Always PtySpawnEvent events : Result Int64 UInt64 := do
   match tryOpen (&"/dev/ptmx") (oRdwr ||| oNoctty) 0 with
   | err e => return err e
   | ok fd =>
@@ -1120,7 +1195,10 @@ public mp def tryOpenPtyMaster (ptsBuf : &mut Arr UInt8 32)
     return ok fd
 
 /- Set terminal window size `rows` x `cols` on `fd` via `TIOCSWINSZ`. -/
-public mp def trySetWinsize (fd rows cols : UInt64) ensures True : Result Int64 Unit := do
+attribute [local grind =] Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+public mp def trySetWinsize (fd rows cols : UInt64)
+    ensures Trace.Always (fun e => e.call.name = .cfn "mp_ioctl") events : Result Int64 Unit := do
   let mut arg : Arr UInt8 64 := .replicate _ 0
   let r16 := if rows > 65535 then 65535 else rows
   let c16 := if cols > 65535 then 65535 else cols
@@ -1133,10 +1211,31 @@ public mp def trySetWinsize (fd rows cols : UInt64) ensures True : Result Int64 
     return ok ()
   return err (if r < 0 then r else errInvalid)
 
+/- Open the slave PTY path `pts[0...<plen]` whose 9-byte prefix is `"/dev/pts/"`. -/
+attribute [local grind =] PtySpawnEvent take9_take_devPts Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+private mp def openPtsSlave (pts : &Arr UInt8 32) (plen : usize)
+    requires 9 ≤ plen ∧ plen ≤ 21 ∧ ∀ k < 9, pts[k]! = devPtsPrefix[k]!
+    ensures Trace.Always PtySpawnEvent events : Result Int64 UInt64 := do
+  return tryOpen (&pts[0...<plen]) oRdwr 0
+
+/- Close `fd` when it is above standard I/O descriptors (`fd > 2`). -/
+attribute [local grind =] PtySpawnEvent Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+private mp def closeIfAbove2 (fd : UInt64)
+    ensures Trace.Always PtySpawnEvent events : Unit := do
+  if fd > 2 then
+    let _ := fdClose fd
+    return ()
+  else
+    return ()
+
 /- Fork a child on the slave PTY of `masterFd` and exec `/bin/sh` (`cmd.len == 0`) or
 `/bin/sh -c cmd`. -/
+attribute [local grind =] PtySpawnEvent Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
 public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : UInt64)
-    ensures True : Result Int64 UInt64 := do
+    ensures Trace.Always PtySpawnEvent events : Result Int64 UInt64 := do
   if cmd.len > 511 then
     return err errInvalid
   let pid := sysFork 0
@@ -1152,7 +1251,7 @@ public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : U
     let ptn := readU32LE (&arg) 0
     let mut pts : Arr UInt8 32 := .replicate _ 0
     let plen := formatPtsPath ptn (&mut pts)
-    match tryOpen (&pts[0...<plen]) oRdwr 0 with
+    match openPtsSlave (&pts) plen with
     | err _ =>
       let _ := exitGroup 126
       return err errIo
@@ -1164,10 +1263,8 @@ public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : U
       let _ := sysDup3 sfd 0 0
       let _ := sysDup3 sfd 1 0
       let _ := sysDup3 sfd 2 0
-      if sfd > 2 then
-        let _ := fdClose sfd
-      if masterFd > 2 then
-        let _ := fdClose masterFd
+      closeIfAbove2 sfd
+      closeIfAbove2 masterFd
       let _ := execSh cmd
       let _ := exitGroup 127
       return err errIo

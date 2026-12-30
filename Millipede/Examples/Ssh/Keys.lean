@@ -3,6 +3,7 @@ module
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
 public import Millipede.Examples.Ssh.Base64
+public import Millipede.Examples.Ssh.WireCodec
 
 /-!
 # OpenSSH key formats and constant-time Ed25519 private key blocks
@@ -27,7 +28,7 @@ set_option mp.autoProve false
 namespace Millipede.Examples.Ssh.Keys
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
-open Millipede.Examples.Ssh
+open Millipede.Examples.Ssh Millipede.Examples.Ssh.WireCodec
 
 /-! ## Protocol constants and cipher vocabulary -/
 
@@ -255,8 +256,7 @@ public theorem decodeEd25519PubBlob_encode (pk : List UInt8) (h : pk.length = ed
   have hpkLt : pk.length < 2 ^ 32 := by
     unfold ed25519PubKeyLen at h
     omega
-  simp only [encodeEd25519PubBlob, ed25519PubBlobP, parser_bind, parser_pure,
-    bindP, seqRightP]
+  simp only [encodeEd25519PubBlob, ed25519PubBlobP, parser_bind, parser_pure, bindP]
   rw [lengthPrefixed_fmt maxCipherNameLen ed25519AlgBytes _ halg halgLt]
   simp only [beq_self_eq_true, guardP_true, pureP_eq]
   rw [show fmtLengthPrefixed pk = fmtLengthPrefixed pk ++ [] by simp,
@@ -580,181 +580,187 @@ public theorem length_encodeAuthLine {e : AuthKeyEntry} (hwf : e.WellFormed) :
   unfold maxAuthLineLen maxAuthOptionsLen maxAuthCommentLen ed25519PubB64Len at *
   omega
 
-/-- `decodeAuthLine` inverts `encodeAuthLine` on every well-formed `AuthKeyEntry`. -/
-public theorem decodeAuthLine_encodeAuthLine {e : AuthKeyEntry} (hwf : e.WellFormed) :
-    decodeAuthLine (encodeAuthLine e) = some e := by
-  have hlineLen := length_encodeAuthLine hwf
+/-- Base64-encoded Ed25519 wire blob bytes are safe `authorized_keys` token characters. -/
+private theorem auth_b64_safe {pk : List UInt8} :
+    ∀ b ∈ Base64.encode (encodeEd25519PubBlob pk),
+      b ≠ '\r' ∧ b ≠ '\n' ∧ b ≠ '"' ∧ isHorizSpace b = false := by
+  intro b hb
+  have hs := Base64.encode_safe (encodeEd25519PubBlob pk) b hb
+  have hne32 : b ≠ 32 := by simpa [show UInt8.ofNat ' '.toNat = 32 by decide] using hs.1
+  have hne9 : b ≠ 9 := by simpa [show UInt8.ofNat '\t'.toNat = 9 by decide] using hs.2.1
+  exact ⟨hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, by simp [isHorizSpace, hne32, hne9]⟩
+
+/-- Every well-formed `AuthKeyEntry` encodes without CR or LF bytes. -/
+private theorem encodeAuthLine_no_eol {e : AuthKeyEntry} (hwf : e.WellFormed) :
+    ∀ b ∈ encodeAuthLine e, b ≠ '\r' ∧ b ≠ '\n' := by
+  have halgSafe : ∀ b ∈ ed25519AlgBytes, b ≠ '\r' ∧ b ≠ '\n' := by decide
+  intro b hb
+  simp only [encodeAuthLine, List.mem_append, List.mem_singleton] at hb
+  rcases hb with (h1 | ((h2 | rfl) | h3)) | h4
+  · cases ho : e.options with
+    | none => simp [ho] at h1
+    | some opts =>
+      simp only [ho, List.mem_append, List.mem_singleton] at h1
+      rcases h1 with hm | rfl
+      · exact (scanToken_options_extend (rest := []) (hwf.optsValid opts ho)).1 b hm
+      · decide
+  · exact halgSafe b h2
+  · decide
+  · exact ⟨(auth_b64_safe b h3).1, (auth_b64_safe b h3).2.1⟩
+  · split at h4
+    · simp at h4
+    · simp only [List.mem_append, List.mem_singleton] at h4
+      rcases h4 with rfl | hm
+      · decide
+      · exact hwf.commentNoEol b hm
+
+/-- A well-formed `AuthKeyEntry` comment contains neither CR nor LF. -/
+private theorem auth_comment_no_eol {e : AuthKeyEntry} (hwf : e.WellFormed) :
+    e.comment.any (fun c => c == '\r' || c == '\n') = false := by
+  rw [Bool.eq_false_iff]
+  intro hany
+  obtain ⟨c, hc, hbad⟩ := List.any_eq_true.mp hany
+  have hne := hwf.commentNoEol c hc
+  have h13 : c ≠ 13 := by simpa [show UInt8.ofNat '\r'.toNat = 13 by decide] using hne.1
+  have h10 : c ≠ 10 := by simpa [show UInt8.ofNat '\n'.toNat = 10 by decide] using hne.2
+  simp [beq_false_of_ne h13, beq_false_of_ne h10] at hbad
+
+/-- `skipSpaces` drops the single leading space before the base64 key field in `encodeAuthLine`. -/
+private theorem skipSpaces_auth_b64 (pubKey tail : List UInt8) (hlen : pubKey.length = ed25519PubKeyLen) :
+    skipSpaces ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob pubKey) ++ tail)) =
+      Base64.encode (encodeEd25519PubBlob pubKey) ++ tail := by
+  have hb64Len : (Base64.encode (encodeEd25519PubBlob pubKey)).length = ed25519PubB64Len := by
+    rw [Base64.length_encode, length_encodeEd25519PubBlob hlen]
+    decide
+  simp only [skipSpaces, show isHorizSpace (' ' : UInt8) = true by decide, ↓reduceIte]
+  apply skipSpaces_of_not_space
+  intro b hb
+  cases hb64 : Base64.encode (encodeEd25519PubBlob pubKey) with
+  | nil =>
+    rw [hb64] at hb64Len
+    simp [ed25519PubB64Len] at hb64Len
+  | cons x xs =>
+    rw [hb64] at hb
+    simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
+    subst hb
+    have hmem : x ∈ Base64.encode (encodeEd25519PubBlob pubKey) := by
+      rw [hb64]
+      exact List.mem_cons_self
+    exact (auth_b64_safe x hmem).2.2.2
+
+/-- `decodeAuthKeyAndComment` inverts the `' ' :: base64 ++ comment` suffix of `encodeAuthLine`. -/
+private theorem decodeAuthKeyAndComment_encode {e : AuthKeyEntry} (hwf : e.WellFormed)
+    (opts? : Option (List UInt8)) :
+    decodeAuthKeyAndComment opts?
+        ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
+          if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
+      some ⟨opts?, e.pubKey, e.comment⟩ := by
   have hb64Len : (Base64.encode (encodeEd25519PubBlob e.pubKey)).length = ed25519PubB64Len := by
     rw [Base64.length_encode, length_encodeEd25519PubBlob hwf.pubLen]
     decide
-  have hb64Safe :
-      ∀ b ∈ Base64.encode (encodeEd25519PubBlob e.pubKey),
-        b ≠ '\r' ∧ b ≠ '\n' ∧ b ≠ '"' ∧ isHorizSpace b = false := by
-    intro b hb
-    have hs := Base64.encode_safe (encodeEd25519PubBlob e.pubKey) b hb
-    refine ⟨hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, ?_⟩
-    have hne32 : b ≠ 32 := by simpa [show UInt8.ofNat ' '.toNat = 32 by decide] using hs.1
-    have hne9 : b ≠ 9 := by simpa [show UInt8.ofNat '\t'.toNat = 9 by decide] using hs.2.1
-    simp [isHorizSpace, hne32, hne9]
-  have halgSafe :
-      ∀ b ∈ ed25519AlgBytes,
-        b ≠ '\r' ∧ b ≠ '\n' ∧ b ≠ '"' ∧ isHorizSpace b = false := by
+  have hsp : isHorizSpace (' ' : UInt8) = true := by decide
+  have hb64Ne : (Base64.encode (encodeEd25519PubBlob e.pubKey)).isEmpty = false := by
+    cases h : Base64.encode (encodeEd25519PubBlob e.pubKey) with
+    | nil =>
+      rw [h] at hb64Len
+      simp [ed25519PubB64Len] at hb64Len
+    | cons _ _ => rfl
+  have hrest :
+      (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = [] ∨
+        ∃ b tl, (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = b :: tl ∧
+          isHorizSpace b = true := by
+    split
+    · exact Or.inl rfl
+    · exact Or.inr ⟨(' ' : UInt8), e.comment, rfl, hsp⟩
+  have hb64Scan :
+      scanToken (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
+          if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) =
+        some (Base64.encode (encodeEd25519PubBlob e.pubKey),
+          if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) := by
+    simp only [scanToken, scanTokenAux_plain [] _ _ auth_b64_safe hrest, Option.bind_eq_bind,
+      Option.bind_some, List.reverse_nil, List.nil_append, hb64Ne, Bool.false_eq_true, ↓reduceIte]
+  have hcmtEq : skipSpaces (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) =
+      e.comment := by
+    cases hc : e.comment with
+    | nil => simp [skipSpaces]
+    | cons x xs =>
+      have hx := hwf.commentNoLeadSpace x (by simp [hc])
+      have h32 : isHorizSpace 32 = true := by decide
+      simp [skipSpaces, hx, h32]
+  have hclen : ¬e.comment.length > maxAuthCommentLen := by
+    have := hwf.commentLen
+    omega
+  simp only [decodeAuthKeyAndComment, hsp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [skipSpaces_auth_b64 e.pubKey _ hwf.pubLen, hb64Scan]
+  simp only [Option.bind_eq_bind, Option.bind_some, hb64Len, ne_eq, not_true_eq_false,
+    Bool.false_eq_true, ↓reduceIte, Base64.decode_encode,
+    decodeEd25519PubBlob_encode e.pubKey hwf.pubLen, hcmtEq, auth_comment_no_eol hwf, hclen]
+
+/-- `scanToken` splits `"ssh-ed25519"` off any space-separated suffix. -/
+private theorem scanToken_ed25519 (tail : List UInt8) :
+    scanToken (ed25519AlgBytes ++ (' ' : UInt8) :: tail) =
+      some (ed25519AlgBytes, (' ' : UInt8) :: tail) := by
+  have halgSafe : ∀ b ∈ ed25519AlgBytes, b ≠ '\r' ∧ b ≠ '\n' ∧ b ≠ '"' ∧ isHorizSpace b = false := by
     decide
-  have hnoEol : ∀ b ∈ encodeAuthLine e, b ≠ '\r' ∧ b ≠ '\n' := by
-    intro b hb
-    simp only [encodeAuthLine, List.mem_append, List.mem_singleton] at hb
-    rcases hb with (h1 | ((h2 | rfl) | h3)) | h4
-    · cases ho : e.options with
-      | none => simp [ho] at h1
-      | some opts =>
-        simp only [ho, List.mem_append, List.mem_singleton] at h1
-        rcases h1 with hm | rfl
-        · exact (scanToken_options_extend (rest := []) (hwf.optsValid opts ho)).1 b hm
-        · decide
-    · exact ⟨(halgSafe b h2).1, (halgSafe b h2).2.1⟩
-    · decide
-    · exact ⟨(hb64Safe b h3).1, (hb64Safe b h3).2.1⟩
-    · split at h4
-      · simp at h4
-      · simp only [List.mem_append, List.mem_singleton] at h4
-        rcases h4 with rfl | hm
-        · decide
-        · exact hwf.commentNoEol b hm
-  have hcmtDec :
-      ∀ opts?,
-        decodeAuthKeyAndComment opts?
-            ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-              if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
-          some ⟨opts?, e.pubKey, e.comment⟩ := by
-    intro opts?
-    have hsp : isHorizSpace (' ' : UInt8) = true := by decide
-    have hskip :
-        skipSpaces ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-            if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
-          Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-            if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment := by
-      have hhead : ∀ b, (Base64.encode (encodeEd25519PubBlob e.pubKey)).head? = some b →
-          isHorizSpace b = false := fun b hb => (hb64Safe b (List.mem_of_head? hb)).2.2.2
-      simp only [skipSpaces, hsp, ↓reduceIte]
-      apply skipSpaces_of_not_space
-      intro b hb
-      cases hb64 : Base64.encode (encodeEd25519PubBlob e.pubKey) with
-      | nil => rw [hb64] at hb64Len; simp [ed25519PubB64Len] at hb64Len
-      | cons x xs =>
-        rw [hb64] at hb
-        simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
-        subst hb
-        exact hhead x (by simp [hb64])
-    have hb64Scan :
-        scanToken
-            (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-              if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) =
-          some (Base64.encode (encodeEd25519PubBlob e.pubKey),
-            if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) := by
-      have hne : (Base64.encode (encodeEd25519PubBlob e.pubKey)).isEmpty = false := by
-        cases h : Base64.encode (encodeEd25519PubBlob e.pubKey) with
-        | nil => rw [h] at hb64Len; simp [ed25519PubB64Len] at hb64Len
-        | cons _ _ => rfl
-      have hrest :
-          (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = [] ∨
-            ∃ b tl, (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = b :: tl ∧
-              isHorizSpace b = true := by
-        split
-        · exact Or.inl rfl
-        · exact Or.inr ⟨(' ' : UInt8), e.comment, rfl, by decide⟩
-      simp only [scanToken, scanTokenAux_plain [] _ _ hb64Safe hrest, Option.bind_eq_bind,
-        Option.bind_some, List.reverse_nil, List.nil_append]
-      simpa using hne
-    have hcmtEq :
-        skipSpaces (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) =
-          e.comment := by
-      cases hc : e.comment with
-      | nil => simp [skipSpaces]
-      | cons x xs =>
-        have hx := hwf.commentNoLeadSpace x (by simp [hc])
-        have h32 : isHorizSpace 32 = true := by decide
-        simp [skipSpaces, hx, h32]
-    have hnoCmtEol : e.comment.any (fun c => c == '\r' || c == '\n') = false := by
-      rw [Bool.eq_false_iff]
-      intro hany
-      obtain ⟨c, hc, hbad⟩ := List.any_eq_true.mp hany
-      have hne := hwf.commentNoEol c hc
-      have h13 : c ≠ 13 := by simpa [show UInt8.ofNat '\r'.toNat = 13 by decide] using hne.1
-      have h10 : c ≠ 10 := by simpa [show UInt8.ofNat '\n'.toNat = 10 by decide] using hne.2
-      simp [beq_false_of_ne h13, beq_false_of_ne h10] at hbad
-    simp only [decodeAuthKeyAndComment, hsp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    rw [hskip, hb64Scan]
-    simp only [Option.bind_eq_bind, Option.bind_some, hb64Len, ne_eq, not_true_eq_false,
-      Bool.false_eq_true, ↓reduceIte, Base64.decode_encode,
-      decodeEd25519PubBlob_encode e.pubKey hwf.pubLen, hcmtEq, hnoCmtEol,
-      show ¬e.comment.length > maxAuthCommentLen by have := hwf.commentLen; omega]
-  have hnotGt : ¬(encodeAuthLine e).length > maxAuthLineLen := by omega
-  rw [decodeAuthLine, ite_eq_right hnotGt, stripTrailingEol_of_no_eol _ hnoEol]
+  simp only [scanToken,
+    scanTokenAux_plain [] _ _ halgSafe (Or.inr ⟨(' ' : UInt8), tail, rfl, by decide⟩),
+    Option.bind_eq_bind, Option.bind_some, List.reverse_nil, List.nil_append]
+  simp [ed25519AlgBytes]
+
+/-- `skipSpaces` leaves `"ssh-ed25519 ++ tail"` unchanged. -/
+private theorem skipSpaces_ed25519 (tail : List UInt8) :
+    skipSpaces (ed25519AlgBytes ++ tail) = ed25519AlgBytes ++ tail := by
+  apply skipSpaces_of_not_space
+  intro b hb
+  have halg : ed25519AlgBytes = ('s' : UInt8) :: (#b"sh-ed25519").toList := by decide
+  rw [halg] at hb
+  simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
+  subst hb
+  decide
+
+/-- `decodeAuthLine` inverts `encodeAuthLine` when `e.options = none`. -/
+private theorem decodeAuthLine_encodeAuthLine_none {e : AuthKeyEntry} (hwf : e.WellFormed)
+    (ho : e.options = none) : decodeAuthLine (encodeAuthLine e) = some e := by
+  have hlineLen := length_encodeAuthLine hwf
+  simp only [decodeAuthLine, show ¬(encodeAuthLine e).length > maxAuthLineLen by omega, ↓reduceIte,
+    stripTrailingEol_of_no_eol _ (encodeAuthLine_no_eol hwf)]
+  cases e with
+  | mk opt pk cmt =>
+    simp only at ho
+    subst ho
+    simp only [encodeAuthLine, List.nil_append, List.append_assoc, List.singleton_append,
+      skipSpaces_ed25519]
+    split
+    · rename_i heq
+      simp [ed25519AlgBytes] at heq
+    · rename_i tl heq
+      have hhd := congrArg List.head? heq
+      rw [show ed25519AlgBytes = (115 : UInt8) :: (#b"sh-ed25519").toList by decide] at hhd
+      simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hhd
+      exact absurd hhd (by decide)
+    · simp only [List.cons_append, Option.bind_eq_bind] at *
+      rw [scanToken_ed25519]
+      simp only [Option.bind_some, ↓reduceIte]
+      exact decodeAuthKeyAndComment_encode hwf none
+
+/-- `decodeAuthLine` inverts `encodeAuthLine` on every well-formed `AuthKeyEntry`. -/
+public theorem decodeAuthLine_encodeAuthLine {e : AuthKeyEntry} (hwf : e.WellFormed) :
+    decodeAuthLine (encodeAuthLine e) = some e := by
   cases ho : e.options with
-  | none =>
-    have hlead : ∀ b, ed25519AlgBytes.head? = some b → isHorizSpace b = false := by decide
-    have hskip : skipSpaces (encodeAuthLine e) = encodeAuthLine e := by
-      apply skipSpaces_of_not_space
-      intro b hb
-      simp only [encodeAuthLine, ho, List.nil_append, List.append_assoc] at hb
-      exact hlead b (by
-        have halg : ed25519AlgBytes = ('s' : UInt8) :: (#b"sh-ed25519").toList := by decide
-        rw [halg] at hb ⊢
-        simpa using hb)
-    have hne : ed25519AlgBytes.isEmpty = false := by decide
-    have hscan :
-        scanToken
-            (ed25519AlgBytes ++
-              (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-                if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
-          some (ed25519AlgBytes,
-            (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-              if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) := by
-      simp only [scanToken,
-        scanTokenAux_plain [] _ _ halgSafe (Or.inr ⟨(' ' : UInt8), _, rfl, by decide⟩),
-        Option.bind_eq_bind, Option.bind_some, List.reverse_nil, List.nil_append]
-      simp [ed25519AlgBytes]
-    rw [hskip]
-    cases e with
-    | mk opt pk cmt =>
-      simp only at ho
-      subst ho
-      simp only [encodeAuthLine, List.nil_append, List.append_assoc, List.singleton_append]
-      have hnon :
-          ed25519AlgBytes ++
-              (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob pk) ++
-                if cmt.isEmpty then [] else [(' ' : UInt8)] ++ cmt) ≠ [] := by
-        simp [ed25519AlgBytes]
-      have hnotHash :
-          ∀ tl,
-            ed25519AlgBytes ++
-                (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob pk) ++
-                  if cmt.isEmpty then [] else [(' ' : UInt8)] ++ cmt) ≠ ('#' : UInt8) :: tl := by
-        intro tl h
-        have : (ed25519AlgBytes.head?) = some ('#' : UInt8) := by
-          cases halg : ed25519AlgBytes with
-          | nil => simp [ed25519AlgBytes] at halg
-          | cons x xs => rw [halg] at h; cases h; rfl
-        have hfalse : ed25519AlgBytes.head? ≠ some ('#' : UInt8) := by decide
-        exact hfalse this
-      split
-      · rename_i heq
-        exact False.elim (hnon heq)
-      · rename_i tl heq
-        exact False.elim (hnotHash tl heq)
-      · simp only [List.cons_append, List.nil_append] at *
-        simp only [Option.bind_eq_bind]
-        rw [hscan]
-        simp only [Option.bind_some, ↓reduceIte]
-        exact hcmtDec none
+  | none => exact decodeAuthLine_encodeAuthLine_none hwf ho
   | some opts =>
+    have hlineLen := length_encodeAuthLine hwf
+    simp only [decodeAuthLine, show ¬(encodeAuthLine e).length > maxAuthLineLen by omega,
+      ↓reduceIte, stripTrailingEol_of_no_eol _ (encodeAuthLine_no_eol hwf)]
     have hv := hwf.optsValid opts ho
     have hlead : skipSpaces (encodeAuthLine e) = encodeAuthLine e := by
       apply skipSpaces_of_not_space
       intro b hb
       simp only [encodeAuthLine, ho, List.append_assoc] at hb
       cases hopts : opts with
-      | nil => have := hv.1; simp [hopts] at this
+      | nil =>
+        have := hv.1
+        simp [hopts] at this
       | cons x xs =>
         rw [hopts] at hb
         simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
@@ -764,19 +770,6 @@ public theorem decodeAuthLine_encodeAuthLine {e : AuthKeyEntry} (hwf : e.WellFor
       (rest := ed25519AlgBytes ++
         (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
           if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) hv).2
-    have halgScan :
-        scanToken
-            (ed25519AlgBytes ++
-              (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-                if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
-          some (ed25519AlgBytes,
-            (' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-              if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) := by
-      have hne : ed25519AlgBytes.isEmpty = false := by decide
-      simp only [scanToken,
-        scanTokenAux_plain [] _ _ halgSafe (Or.inr ⟨(' ' : UInt8), _, rfl, by decide⟩),
-        Option.bind_eq_bind, Option.bind_some, List.reverse_nil, List.nil_append]
-      simp [ed25519AlgBytes]
     rw [hlead]
     cases e with
     | mk opt pk cmt =>
@@ -785,31 +778,29 @@ public theorem decodeAuthLine_encodeAuthLine {e : AuthKeyEntry} (hwf : e.WellFor
       simp only [encodeAuthLine, List.append_assoc, List.singleton_append]
       split
       · cases hopts : opts with
-        | nil => have := hv.1; simp [hopts] at this
+        | nil =>
+          have := hv.1
+          simp [hopts] at this
         | cons _ _ => simp [hopts] at *
       · rename_i tl heq
         cases hopts : opts with
-        | nil => have := hv.1; simp [hopts] at this
+        | nil =>
+          have := hv.1
+          simp [hopts] at this
         | cons x xs =>
           rw [hopts] at heq
           cases heq
           exact False.elim (hv.2.2.2.1 (by simp [hopts]))
-      · simp only [Option.bind_eq_bind, List.cons_append, List.nil_append,
-          List.append_assoc] at hsc halgScan ⊢
+      · have hoptMax : ¬opts.length > maxAuthOptionsLen := by
+          have := hv.2.1
+          omega
+        simp only [Option.bind_eq_bind, List.cons_append, List.nil_append, List.append_assoc]
+          at hsc ⊢
         rw [hsc]
-        simp only [Option.bind_some, hv.2.2.1, ↓reduceIte,
-          show ¬opts.length > maxAuthOptionsLen by have := hv.2.1; omega,
+        simp only [Option.bind_some, hv.2.2.1, ↓reduceIte, hoptMax,
           show isHorizSpace (' ' : UInt8) = true by decide, Bool.not_true, Bool.false_eq_true,
-          skipSpaces]
-        rw [skipSpaces_of_not_space _ (fun b hb => by
-          have halg : ed25519AlgBytes = ('s' : UInt8) :: (#b"sh-ed25519").toList := by decide
-          rw [halg] at hb
-          simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
-          subst hb
-          decide)]
-        rw [halgScan]
-        simp only [Option.bind_some, ne_eq, not_true_eq_false, ↓reduceIte]
-        exact hcmtDec (some opts)
+          skipSpaces, skipSpaces_ed25519, scanToken_ed25519, ne_eq, not_true_eq_false]
+        exact decodeAuthKeyAndComment_encode hwf (some opts)
 
 /-! ## Pure `openssh-key-v1\0` envelope and Ed25519 private key block specification -/
 
@@ -942,8 +933,7 @@ public theorem kdfP_encodeKdf {k : OpenSshKdf} (tail : List UInt8)
     have hoptsLt : (fmtLengthPrefixed salt ++ fmtBE 4 rounds.toNat).length < 2 ^ 32 := by
       unfold maxKdfOptsLen at hoptsLen
       omega
-    simp only [encodeKdf, kdfP, parser_bind, parser_pure, parser_seqRight, parser_failure, bindP,
-      List.append_assoc]
+    simp only [encodeKdf, kdfP, parser_bind, parser_pure, parser_failure, bindP, List.append_assoc]
     rw [lengthPrefixed_fmt maxKdfNameLen bcryptBytes _ (by decide) (by decide)]
     dsimp only
     rw [lengthPrefixed_fmt maxKdfOptsLen _ tail hoptsLen hoptsLt]
@@ -957,9 +947,11 @@ public theorem kdfP_encodeKdf {k : OpenSshKdf} (tail : List UInt8)
               pure (OpenSshKdf.bcrypt s r)) =
           some (.bcrypt salt rounds) := by
       rw [within_some]
-      simp only [parser_bind, parser_seqRight, parser_pure, bindP, seqRightP]
-      rw [lengthPrefixed_fmt maxBcryptSaltLen salt _ hmax (by
-        unfold maxBcryptSaltLen at hmax; omega)]
+      simp only [parser_bind, parser_pure, bindP]
+      have hmaxLt : salt.length < 2 ^ 32 := by
+        unfold maxBcryptSaltLen at hmax
+        omega
+      rw [lengthPrefixed_fmt maxBcryptSaltLen salt _ hmax hmaxLt]
       dsimp only
       rw [show fmtBE 4 rounds.toNat = fmtBE 4 rounds.toNat ++ [] by simp,
         u32BE_encode rounds []]
@@ -1004,21 +996,26 @@ public theorem decodeOpenSshEnvelope_encode {env : OpenSshEnvelope} (hwf : env.W
   have hpair : cipherKdfOk env.cipher env.kdf = true := by
     cases hc : env.cipher <;> cases hk : env.kdf
     · rfl
-    · exact absurd ((hwf.cipherKdfPair.mp hc).symm.trans hk) (by intro h; cases h)
+    · exact absurd ((hwf.cipherKdfPair.mp hc).symm.trans hk) (by
+        intro h
+        cases h)
     all_goals
-      try (exact absurd (hwf.cipherKdfPair.mpr hk) (by rw [hc]; intro h; cases h))
+      try (exact absurd (hwf.cipherKdfPair.mpr hk) (by
+        rw [hc]
+        intro h
+        cases h))
       try rfl
   have hpubLen := length_encodeEd25519PubBlob hwf.pubLen
   have hprivLen := hwf.privBounds.2.1
-  simp only [encodeOpenSshEnvelope, openSshEnvelopeP, parser_bind, parser_seqRight, parser_pure,
-    parser_failure, bindP, seqRightP, List.append_assoc]
+  simp only [encodeOpenSshEnvelope, openSshEnvelopeP, parser_bind, parser_pure,
+    parser_failure, bindP, List.append_assoc]
   rw [tag_append openSshMagicBytes]
   dsimp only
   rw [lengthPrefixed_fmt maxCipherNameLen env.cipher.nameBytes _ hciphLen hciphLt]
   dsimp only
   simp only [OpenSshCipher.ofBytes_nameBytes, bindP, pureP]
   rw [kdfP_encodeKdf _ hwf.kdfValid]
-  simp only [seqRightP, hpair, guardP_true, pureP_eq, bindP]
+  simp only [hpair, guardP_true]
   rw [be4_encode 1 (by decide)]
   simp only [beq_self_eq_true, guardP_true]
   have hpubField :
@@ -1026,30 +1023,24 @@ public theorem decodeOpenSshEnvelope_encode {env : OpenSshEnvelope} (hwf : env.W
           (fmtLengthPrefixed (encodeEd25519PubBlob env.pubKey) ++
             (fmtLengthPrefixed env.privSection ++ env.authTag)) =
         some (env.pubKey, fmtLengthPrefixed env.privSection ++ env.authTag) := by
+    have hpubMax : (encodeEd25519PubBlob env.pubKey).length ≤ maxPubBlobLen := by
+      rw [hpubLen]
+      decide
+    have hpubLt : (encodeEd25519PubBlob env.pubKey).length < 2 ^ 32 := by
+      rw [hpubLen]
+      decide
     simp only [ed25519PubBlobFieldP, parser_bind, parser_pure, parser_failure, bindP]
-    rw [lengthPrefixed_fmt maxPubBlobLen _ _ (by rw [hpubLen]; decide) (by rw [hpubLen]; decide)]
+    rw [lengthPrefixed_fmt maxPubBlobLen _ _ hpubMax hpubLt]
     simp [decodeEd25519PubBlob_encode env.pubKey hwf.pubLen, pureP]
   rw [hpubField]
   dsimp only
-  rw [lengthPrefixed_fmt maxPrivSectionLen env.privSection env.authTag hprivLen (by
-    unfold maxPrivSectionLen at hprivLen; omega)]
+  have hprivLt : env.privSection.length < 2 ^ 32 := by
+    unfold maxPrivSectionLen at hprivLen
+    omega
+  rw [lengthPrefixed_fmt maxPrivSectionLen env.privSection env.authTag hprivLen hprivLt]
   simp only [hwf.privBounds.1, hwf.privBounds.2.2, and_self, decide_true, guardP_true]
   rw [show env.authTag = env.authTag ++ [] by simp,
     take_append env.cipher.authLen env.authTag [] hwf.tagLen]
-
-private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r : List UInt8}
-    {v : β} : bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
-  simp only [bindP]
-  cases p b with
-  | none => simp
-  | some val => rcases val with ⟨a, r1⟩; exact ⟨fun h => ⟨a, r1, rfl, h⟩, fun ⟨_, _, h1, h2⟩ => by cases h1; exact h2⟩
-
-private theorem guardP_eq_some {c : Bool} {b r : List UInt8} {u : Unit} :
-    guardP c b = some (u, r) ↔ c = true ∧ r = b := by
-  by_cases h : c = true <;> simp [guardP, h, eq_comm]
-
-private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
-    pureP a b = some (v, r) ↔ a = v ∧ b = r := by simp [pureP]
 
 private theorem OpenSshCipher.ofBytes_eq_some {bs : List UInt8} {c : OpenSshCipher}
     (h : OpenSshCipher.ofBytes bs = some c) : bs = c.nameBytes := by
@@ -1145,7 +1136,7 @@ public theorem canonical_kdfP : Parser.Canonical kdfP encodeKdf := by
         cases k' with
         | none =>
           exfalso
-          simp only [within_some, parser_bind, parser_pure] at hwin
+          simp only [within_some] at hwin
           rcases bindP_eq_some.mp hwin with ⟨_, _, _, h_⟩
           rcases bindP_eq_some.mp h_ with ⟨_, _, _, h__⟩
           rcases bindP_eq_some.mp h__ with ⟨_, _, _, h___⟩
@@ -1357,67 +1348,43 @@ public theorem decodeEd25519PrivBlock_encode {blockSize : Nat} {b : Ed25519PrivB
   have hbounds := encodeEd25519PrivBlock_bounds hwf hb
   have hbNe : ¬(blockSize ≠ openSshMinBlockSize ∧ blockSize ≠ openSshAesBlockSize) := by
     rcases hb with rfl | rfl <;> simp
-  have hpad := padCount_spec blockSize
-    (fmtBE 4 b.checkint.toNat ++ fmtBE 4 b.checkint.toNat ++
+  let body :=
+    fmtBE 4 b.checkint.toNat ++ fmtBE 4 b.checkint.toNat ++
       fmtLengthPrefixed ed25519AlgBytes ++ fmtLengthPrefixed b.pubKey ++
-      fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment).length hbPos
-  have hpadLen :
-      (openSshPadding (padCount blockSize
-        (fmtBE 4 b.checkint.toNat ++ fmtBE 4 b.checkint.toNat ++
-          fmtLengthPrefixed ed25519AlgBytes ++ fmtLengthPrefixed b.pubKey ++
-          fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment).length)).length =
-        padCount blockSize
-          (fmtBE 4 b.checkint.toNat ++ fmtBE 4 b.checkint.toNat ++
-            fmtLengthPrefixed ed25519AlgBytes ++ fmtLengthPrefixed b.pubKey ++
-            fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment).length := by
-    simp [openSshPadding]
+      fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment
+  have hpad := padCount_spec blockSize body.length hbPos
+  have hpadLen : (openSshPadding (padCount blockSize body.length)).length =
+      padCount blockSize body.length := by simp [openSshPadding]
+  have hpkLt : b.pubKey.length < 2 ^ 32 := by
+    rw [hwf.pubLen]
+    decide
+  have hskLt : b.secretKey.length < 2 ^ 32 := by
+    rw [hwf.secLen]
+    decide
+  have hcmtLt : b.comment.length < 2 ^ 32 := by
+    have := hwf.commentLen
+    unfold maxAuthCommentLen at this
+    omega
   unfold decodeEd25519PrivBlock
   rw [ite_eq_right (by
-    simp only [hbNe, hbounds.2.2, hwf.pubLen, ne_eq, not_true_eq_false,
-      false_or, or_false]
+    simp only [hbNe, hbounds.2.2, hwf.pubLen, ne_eq, not_true_eq_false, false_or, or_false]
     omega)]
   rw [within_some]
-  simp only [encodeEd25519PrivBlock, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-    List.append_assoc]
+  simp only [encodeEd25519PrivBlock, parser_bind, parser_pure, bindP, List.append_assoc]
   rw [u32BE_encode b.checkint]
   dsimp only
   rw [u32BE_encode b.checkint]
   simp only [beq_self_eq_true, guardP_true, pureP_eq]
   rw [lengthPrefixed_fmt maxCipherNameLen ed25519AlgBytes _ (by decide) (by decide)]
   simp only [beq_self_eq_true, guardP_true]
-  rw [lengthPrefixed_fmt ed25519PubKeyLen b.pubKey _ (Nat.le_of_eq hwf.pubLen) (by
-    rw [hwf.pubLen]; decide)]
+  rw [lengthPrefixed_fmt ed25519PubKeyLen b.pubKey _ (Nat.le_of_eq hwf.pubLen) hpkLt]
   simp only [beq_self_eq_true, guardP_true]
-  rw [lengthPrefixed_fmt ed25519PrivKeyLen b.secretKey _ (Nat.le_of_eq hwf.secLen) (by
-    rw [hwf.secLen]; decide)]
+  rw [lengthPrefixed_fmt ed25519PrivKeyLen b.secretKey _ (Nat.le_of_eq hwf.secLen) hskLt]
   simp only [hwf.secLen, hwf.secPubMatch, and_self, decide_true, guardP_true]
-  rw [lengthPrefixed_fmt maxAuthCommentLen b.comment _ hwf.commentLen (by
-    have := hwf.commentLen; unfold maxAuthCommentLen at this; omega)]
-  have hlen_p :
-      (openSshPadding (padCount blockSize
-        (fmtBE 4 b.checkint.toNat ++
-          (fmtBE 4 b.checkint.toNat ++
-            (fmtLengthPrefixed ed25519AlgBytes ++
-              (fmtLengthPrefixed b.pubKey ++
-                (fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment))))).length)).length =
-      padCount blockSize
-        (fmtBE 4 b.checkint.toNat ++
-          (fmtBE 4 b.checkint.toNat ++
-            (fmtLengthPrefixed ed25519AlgBytes ++
-              (fmtLengthPrefixed b.pubKey ++
-                (fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment))))).length := by
-    simpa only [List.append_assoc] using hpadLen
-  have hlt_p :
-      padCount blockSize
-        (fmtBE 4 b.checkint.toNat ++
-          (fmtBE 4 b.checkint.toNat ++
-            (fmtLengthPrefixed ed25519AlgBytes ++
-              (fmtLengthPrefixed b.pubKey ++
-                (fmtLengthPrefixed b.secretKey ++ fmtLengthPrefixed b.comment))))).length <
-      blockSize := by
-    simpa only [List.append_assoc] using hpad.2
+  rw [lengthPrefixed_fmt maxAuthCommentLen b.comment _ hwf.commentLen hcmtLt]
   dsimp only [Millipede.Lib.Parser.rest]
-  rw [hlen_p, decide_eq_true ⟨hlt_p, rfl⟩]
+  simp only [← List.append_assoc]
+  rw [hpadLen, decide_eq_true ⟨hpad.2, rfl⟩]
   rfl
 
 /-- `decodeOpenSshUnencryptedEd25519` inverts `encodeOpenSshUnencryptedEd25519`. -/
@@ -1439,136 +1406,6 @@ public theorem decodeOpenSshUnencryptedEd25519_encode {b : Ed25519PrivBlock}
   exact decodeEd25519PrivBlock_encode hwf (Or.inl rfl)
 
 /-! ## Executable codecs on `Reader`, `Writer`, and `Codec` -/
-
-private theorem slice_le_max {α : Type} (s : Slice α) :
-    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨Nat.le_refl _, hb⟩
-
-private theorem slice_bounds_self {α : Type} (s : Slice α) :
-    0 + s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem slice_bounds_zero_self {α : Type} (s : Slice α) :
-    0 + 0 + (s.toList.length - 0) ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem slice_len_eq {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
-private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
-    (h : a.toList = b.toList) :
-    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
-      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
-  have hl := congrArg List.length h
-  simp only [Slice.toList_ofVector, Vector.length_toList]
-  exact ⟨by omega, by omega⟩
-
-private theorem window_bounds_eq {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl := congrArg List.length h
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_eq {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl := congrArg List.length h
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) :
-    r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
-
-private theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_vec_bounds {α : Type} {s x : Slice α}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-  · rw [ite_eq_left hc] at ht
-    rw [ht]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  · rw [ite_eq_right hc] at ht
-    rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat}
-    {wlo whi slo shi rlo rhi : Nat}
-    (ht :
-      if wlo = 0 ∧ wlo + n - wlo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop wlo).take (wlo + n - wlo))
-    (hsub : slo = 0 ∧ shi = wlo + n - wlo)
-    (hrem : rlo = wlo + n ∧ rhi = whi)
-    (hn : n ≤ whi - wlo) :
-    (x.toList.drop slo).take (shi - slo) = ((s.toList.drop wlo).take (whi - wlo)).take n ∧
-      (s.toList.drop rlo).take (rhi - rlo) = ((s.toList.drop wlo).take (whi - wlo)).drop n := by
-  have htake : x.toList = (s.toList.drop wlo).take n := by
-    by_cases hc : wlo = 0 ∧ wlo + n - wlo = s.toList.length
-    · rw [ite_eq_left hc] at ht
-      simp [ht, hc.1, show n = s.toList.length by omega]
-    · rw [ite_eq_right hc] at ht
-      simpa using ht
-  constructor
-  · rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, List.take_take]
-    simp [Nat.min_eq_left hn]
-  · rw [hrem.1, hrem.2, List.drop_take, List.drop_drop]
-    simp [Nat.sub_sub]
-
-private theorem lp_err_none {maxLen outLen : Nat} {bs : List UInt8}
-    (hle : maxLen ≤ outLen)
-    (h :
-      lengthPrefixed maxLen bs = none ∨
-        ∃ payload tail,
-          lengthPrefixed maxLen bs = some (payload, tail) ∧ outLen < payload.length) :
-    lengthPrefixed maxLen bs = none := by
-  rcases h with hnone | ⟨payload, tail, hsome, hgt⟩
-  · exact hnone
-  · obtain ⟨n, _, _, hm, _, rfl, _⟩ := (lengthPrefixed_eq_some _ _ _ _).mp hsome
-    rw [List.length_take] at hgt
-    omega
 
 -- Encode a 32-byte Ed25519 public key into its 51-byte SSH wire blob.
 public mp def encodeEd25519PubBlobExec (w : &mut Writer UInt8) (pk : &[UInt8]) requires
@@ -1598,9 +1435,11 @@ mp prove encodeEd25519PubBlobExec by
       | decide
       | exact Nat.le_refl _
       | exact (slice_le_max _).2
-      | exact (window_vec_bounds _ _ (by assumption)).2.2.1
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
+      | exact (window_vec_bounds _ _ (by assumption)).hiLe
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_vec_bounds _ _ (by assumption))
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_sub_vec_bounds _ _ _ (by assumption))
       | exact (by
           have hhi : ∀ {α : Type} {s : Slice α} {k : Nat} (u : Window 0 s.toList.length),
               0 ≤ k ∧ u.hi ≤ s.toList.length ∧ True :=
@@ -1641,522 +1480,296 @@ public mp def decodeEd25519PubBlobExec (r : &mut Reader UInt8) (pkOut : &mut [UI
   let _ := try? copyToSlice (&mut r) (&mut pkOut)
   return ok ()
 
-private theorem win_sub_of_eq_pair {a b c d : Nat} (u : Window a b) (h1 : a = c ∧ b = d)
-    (hd : d ≤ 4294967295) :
-    c ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ d ∧ d ≤ 4294967295 := by
-  have := u.inside
-  exact ⟨by omega, by omega, by omega, hd⟩
+/-- Build `lengthPrefixed maxCipherNameLen` for the 11-byte algorithm tag in
+`decodeEd25519PubBlobExec`. -/
+private theorem ed25519_alg_lp {rData s1 s2 : Slice UInt8} {r : Window 0 rData.toList.length}
+    {w1 : Window r.lo r.hi} {ulo uhi vlo vhi slo shi rlo rhi : Nat} {k : UInt64}
+    (h : (be4 ((s1.toList.drop ulo).take (uhi - ulo)) =
+        some (k.toNat, (s1.toList.drop vlo).take (vhi - vlo)) ∧
+        ¬k ≠ 11 ∧ s1.toList = rData.toList ∧ (ulo = r.lo ∧ uhi = r.hi) ∧
+        (w1.lo = vlo ∧ w1.hi = vhi)) ∧
+      ((if w1.lo = 0 ∧ w1.lo + 11 - w1.lo = rData.toList.length then s2.toList = rData.toList
+        else s2.toList = (rData.toList.drop w1.lo).take (w1.lo + 11 - w1.lo)) ∧
+        (slo = 0 ∧ shi = w1.lo + 11 - w1.lo) ∧ (rlo = w1.lo + 11 ∧ rhi = w1.hi) ∧
+        ¬w1.hi - w1.lo < 11)) :
+    lengthPrefixed maxCipherNameLen (Window.rest rData r) =
+      some ((s2.toList.drop slo).take (shi - slo), (rData.toList.drop rlo).take (rhi - rlo)) := by
+  rcases h with ⟨⟨hbe, hk, hs1, hu, hv⟩, ⟨ht, hsub, hrem, hle⟩⟩
+  have h11 : k.toNat = 11 := (congrArg UInt64.toNat (Classical.not_not.mp hk)).trans (by decide)
+  have hbe11 := be4_rest_transport hbe ⟨h11, hs1, hu.1, hu.2, hv.1, hv.2⟩
+  have htr := take_reader_rest_raw ht ⟨hsub.1, hsub.2, hrem.1, hrem.2, by omega⟩
+  have hw := w1.inside
+  have hr := r.inside
+  exact (lengthPrefixed_eq_some maxCipherNameLen _ _ _).mpr
+    ⟨11, _, hbe11, by decide, by
+      simp only [List.length_take, List.length_drop]
+      omega, htr.1, htr.2⟩
 
-private theorem win_sub_of_bounds {a b c d : Nat} (u : Window a b)
-    (ha : c ≤ a) (hb : b ≤ d) (hd : d ≤ 4294967295) :
-    c ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ d ∧ d ≤ 4294967295 := by
-  have := u.inside
-  exact ⟨by omega, by omega, by omega, hd⟩
+/-- `decodeEd25519PubBlob` fails whenever the leading `be4` length is not `11`. -/
+private theorem ed25519_none_of_alg_len_ne {bs tail : List UInt8} {k : UInt64}
+    (hbe : be4 bs = some (k.toNat, tail)) (hne : k ≠ 11) :
+    decodeEd25519PubBlob bs = none := by
+  rw [decodeEd25519PubBlob]
+  cases h : ed25519PubBlobP bs with
+  | none => simp [within, h]
+  | some p =>
+    simp only [ed25519PubBlobP, parser_bind, parser_pure, bindP] at h
+    cases hlp : lengthPrefixed maxCipherNameLen bs with
+    | none => simp [hlp] at h
+    | some q =>
+      rw [hlp] at h
+      rcases (lengthPrefixed_eq_some maxCipherNameLen bs q.1 q.2).mp hlp with
+        ⟨n, _, hbe', _, _, hq, _⟩
+      rw [hbe] at hbe'
+      have hn : n = k.toNat := (congrArg Prod.fst (Option.some.inj hbe')).symm
+      have hn11 : n ≠ 11 := fun h0 => hne (UInt64.toNat_inj.mp (hn.symm.trans h0))
+      by_cases heq : (q.1 == ed25519AlgBytes) = true
+      · have hl : q.1.length = 11 := by
+          rw [beq_iff_eq.mp heq]
+          decide
+        rw [hq, List.length_take] at hl
+        omega
+      · simp [heq, guardP] at h
 
-private theorem win_sub_of_win {a b e f : Nat} (u : Window a b) (v : Window e f)
-    (h1 : a = v.lo ∧ b = v.hi) :
-    e ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ f ∧ f ≤ 4294967295 := by
-  have := u.inside
-  have := v.inside
-  simp only [sizeMax_eq] at *
-  exact ⟨by omega, by omega, by omega, by omega⟩
+/-- `decodeEd25519PubBlob` fails after a valid `"ssh-ed25519"` header if the key-length `be4`
+disagrees with `32` or the remainder length disagrees with `32`. -/
+private theorem ed25519_none_of_pk_bad {bs rest tail : List UInt8} {k : UInt64}
+    (hlp : lengthPrefixed maxCipherNameLen bs = some (ed25519AlgBytes, rest))
+    (hbe2 : be4 rest = some (k.toNat, tail))
+    (hbad : k ≠ 32 ∨ (k = 32 ∧ tail.length ≠ 32)) :
+    decodeEd25519PubBlob bs = none := by
+  rw [decodeEd25519PubBlob, within]
+  cases h : ed25519PubBlobP bs with
+  | none => rfl
+  | some p =>
+    simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_pure, bindP, hlp,
+      beq_self_eq_true, guardP_true, pureP_eq] at h
+    cases hlp2 : lengthPrefixed 32 rest with
+    | none => simp [hlp2] at h
+    | some q =>
+      rw [hlp2] at h
+      rcases (lengthPrefixed_eq_some 32 rest q.1 q.2).mp hlp2 with ⟨n, t2, hbe2', _, hl, hq, htl⟩
+      rw [hbe2] at hbe2'
+      have hp := Option.some.inj hbe2'
+      have hn : n = k.toNat := (congrArg Prod.fst hp).symm
+      have ht2 : t2 = tail := (congrArg Prod.snd hp).symm
+      subst ht2
+      rcases hbad with hne32 | ⟨hk32, htl_ne⟩
+      · by_cases h32 : q.1.length = 32
+        · rw [hq, List.length_take] at h32
+          have : n ≠ 32 := fun h0 => hne32 (UInt64.toNat_inj.mp (hn.symm.trans h0))
+          omega
+        · simp [guardP, h32] at h
+      · have hn32 : n = 32 := hn.trans (by simp [hk32])
+        subst hn32
+        simp only [hq, List.length_take, Nat.min_eq_left hl, decide_true, guardP_true,
+          Option.some.injEq] at h
+        have hp2 : p.2 = q.2 := by rw [← h]
+        have hdrop := congrArg List.length htl
+        simp only [List.length_drop] at hdrop
+        rcases p with ⟨p1, p2⟩
+        cases p2 with
+        | nil =>
+          rw [← hp2] at hdrop
+          simp at hdrop
+          omega
+        | cons _ _ => rfl
 
-private theorem take_len_eq {α : Type} {xs ys : List α} {lo n : Nat}
-    (h : if lo = 0 ∧ lo + n - lo = ys.length then xs = ys
-         else xs = (ys.drop lo).take (lo + n - lo))
-    (hle : lo + n ≤ ys.length) : xs.length = n := by
-  by_cases hc : lo = 0 ∧ lo + n - lo = ys.length
-  · rw [ite_eq_left hc] at h
-    rw [h]
+/-- Close the success branch of `decodeEd25519PubBlobExec` from `alg` `lengthPrefixed`,
+`pkLen = 32`, and `copyToSlice` postconditions. -/
+private theorem ed25519_ok_of_parts {bs rest tail pk : List UInt8}
+    (hlp : lengthPrefixed maxCipherNameLen bs = some (ed25519AlgBytes, rest))
+    (hbe2 : be4 rest = some (32, tail))
+    (hcopy : tail.length = 32 ∧ pk = tail) :
+    decodeEd25519PubBlob bs = some pk := by
+  have hlp2 : lengthPrefixed 32 rest = some (pk, []) :=
+    (lengthPrefixed_eq_some 32 rest pk []).mpr
+      ⟨32, tail, hbe2, Nat.le_refl _, by omega,
+        by rw [hcopy.2, List.take_of_length_le (by omega)],
+        (List.drop_eq_nil_of_le (by omega : tail.length ≤ 32)).symm⟩
+  rw [decodeEd25519PubBlob, within_some]
+  simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_pure, bindP, hlp,
+    beq_self_eq_true, guardP_true, pureP_eq, hlp2, hcopy.2, hcopy.1, decide_true]
+
+/-- Header and algorithm-tag witnesses for `ed25519_ok_close`. -/
+private structure Ed25519OkHead (rData s1 : Slice UInt8) (r : Window 0 rData.toList.length)
+    (w1 : Window r.lo r.hi) (u0l u0h u1l u1h u2l u2h k : Nat) : Prop where
+  /-- Algorithm length-prefixed field matched `"ssh-ed25519"`. -/
+  hlp : lengthPrefixed maxCipherNameLen (Window.rest rData r) =
+    some (ed25519AlgBytes, (rData.toList.drop u0l).take (u0h - u0l))
+  /-- Key length prefix decoded to `k`. -/
+  hbe2 : be4 ((s1.toList.drop u1l).take (u1h - u1l)) =
+    some (k, (s1.toList.drop u2l).take (u2h - u2l))
+  /-- Decoded key length equals 32. -/
+  hk32 : k = 32
+  /-- Slice `s1` aliases `rData`. -/
+  hs1 : s1.toList = rData.toList
+  /-- Input window for `be4` matches `u0`. -/
+  hu1 : u1l = u0l ∧ u1h = u0h
+  /-- Output window `w1` matches `u2`. -/
+  hw1 : w1.lo = u2l ∧ w1.hi = u2h
+
+/-- Key-copy witnesses for `ed25519_ok_close`. -/
+private structure Ed25519OkCopy (rData s2 : Slice UInt8) (r : Window 0 rData.toList.length)
+    (w1 w : Window r.lo r.hi) (u3l u3h a8l a8h n : Nat) (bv ov : List UInt8) : Prop where
+  /-- Remaining window length equals 32. -/
+  hw32 : ¬w1.hi - w1.lo ≠ 32
+  /-- Slice `s2` aliases `rData`. -/
+  hs2 : s2.toList = rData.toList
+  /-- Copy source window matches `w1`. -/
+  hu3 : u3l = w1.lo ∧ u3h = w1.hi
+  /-- Copied byte count equals window width. -/
+  hn : n = u3h - u3l
+  /-- Destination prefix equals copied source slice. -/
+  htk : bv.take n = (s2.toList.drop u3l).take (u3h - u3l)
+  /-- Output slice equals `bv`. -/
+  hov : ov = bv
+  /-- Final window `w` matches `a8`. -/
+  hw : w.lo = a8l ∧ w.hi = a8h
+  /-- Remaining slice after copy is empty. -/
+  hrem : (s2.toList.drop a8l).take (a8h - a8l) = []
+
+/-- Close the success postcondition of `decodeEd25519PubBlobExec` from raw copy/window outputs. -/
+private theorem ed25519_ok_close {rData s1 s2 : Slice UInt8}
+    {r : Window 0 rData.toList.length} {w1 w : Window r.lo r.hi}
+    {u0l u0h u1l u1h u2l u2h u3l u3h a8l a8h n k : Nat} {bv ov : List UInt8}
+    (h : Ed25519OkHead rData s1 r w1 u0l u0h u1l u1h u2l u2h k ∧
+      Ed25519OkCopy rData s2 r w1 w u3l u3h a8l a8h n bv ov) :
+    decodeEd25519PubBlob (Window.rest rData r) = some (ov.take 32) ∧
+      Window.rest rData w = [] := by
+  obtain ⟨hh, hc⟩ := h
+  have hbe2' := be4_rest_transport hh.hbe2
+    ⟨hh.hk32, hh.hs1, hh.hu1.1, hh.hu1.2, hh.hw1.1, hh.hw1.2⟩
+  have := hc.hw32
+  have hlen32 : ((rData.toList.drop w1.lo).take (w1.hi - w1.lo)).length = 32 := by
+    have := w1.inside
+    have := r.inside
+    simp only [List.length_take, List.length_drop]
     omega
-  · rw [ite_eq_right hc] at h
-    rw [h, List.length_take, List.length_drop]
+  have hn32 : n = 32 := by
+    have := hc.hn
+    have := hc.hu3
     omega
+  have hpk : ov.take 32 = (rData.toList.drop w1.lo).take (w1.hi - w1.lo) := by
+    rw [hc.hov, ← hn32, hc.htk, hc.hs2, hc.hu3.1, hc.hu3.2]
+  exact ⟨ed25519_ok_of_parts hh.hlp hbe2' ⟨hlen32, hpk⟩, by
+    simpa only [Window.rest, hc.hs2, hc.hw.1, hc.hw.2] using hc.hrem⟩
+
+/-- Rewrite the 11-byte `"ssh-ed25519"` slice literal to `ed25519AlgBytes`. -/
+private theorem lit_eq_ed25519 {s : Slice UInt8} (h : s.toList = (#b"ssh-ed25519").toList) :
+    s.toList = ed25519AlgBytes := by
+  simpa [ed25519AlgBytes] using h
 
 mp prove decodeEd25519PubBlobExec by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := pkOut.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [decodeEd25519PubBlobExec.Pre, decodeEd25519PubBlobExec.Post, readBE4.Pre,
       readBE4.Post, readerEq.Pre, readerEq.Post, copyToSlice.Pre, copyToSlice.Post,
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Window.rest_length_of_slice,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq,
-      decide_eq_true_eq, bne_iff_ne] at *
-  case obligation.ok.else =>
+      decide_eq_true_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
     exfalso
-    have := w.inside
-    simp only [Scalar.toNat, id_eq] at *
-    omega
-  mp_case obligation.ok.else.else =>
-    exfalso
-    have hbd : Scalar.bound Nat = 4294967296 := by decide
-    have hsm : sizeMax = 4294967295 := sizeMax_eq
-    have hw := w.inside
-    have hr := r.inside
-    have _hmax := slice_le_max r_data
-    simp only [Scalar.toNat, id_eq, hbd, hsm] at *
-    omega
-  all_goals
-    try (
-      show Lean.Order.bot PUnit.unit
-      exfalso
-      omega)
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact ⟨Nat.le_refl _, by decide⟩
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | (have := r.inside
-         have := slice_le_max r_data
-         simp only [sizeMax_eq] at *
-         exact win_sub_of_eq_pair _ (by assumption) (by omega))
-      | (have := r.inside
-         have := slice_le_max r_data
-         try have := w.inside
-         simp only [sizeMax_eq] at *
-         exact win_sub_of_bounds _ (by omega) (by omega) (by omega))
-      | (have := w.inside
-         have := r.inside
-         have := slice_le_max r_data
-         simp only [sizeMax_eq] at *
-         exact ⟨by omega, by omega, by omega, by omega⟩)
-      | (have := w.inside
-         have := r.inside
-         have := slice_le_max r_data
-         simp only [sizeMax_eq] at *
-         exact ⟨by omega, by omega⟩)
-      | (have := w.inside
-         have := r.inside
-         have := slice_le_max r_data
-         have htl := take_len_eq (by assumption) (by omega)
-         simp only [sizeMax_eq] at *
-         refine ⟨Nat.zero_le _, by omega, by omega, by omega⟩)
-      | (exact win_sub_of_win (e := r.lo) (f := r.hi) _ _ (by assumption))
-      | (refine Nat.le_of_not_gt (fun _ => ?_)
-         omega)
+    grind only [Window.inside, Slice.bounded, sizeMax_eq])
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+    = List.length_take, = List.length_drop]
+  all_goals try (
+    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case post.err =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    rw [decodeEd25519PubBlob, within]
     have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr
-      (Or.inl ((be4_eq_none _).mp (h_readBE4.1.2 h_err)))
-    simp only [Window.rest] at hnone ⊢
-    mp_split_hyps
-    simp_all only [ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure, bindP]
+      (Or.inl ((be4_eq_none _).mp ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4.1.2 h_err))))
+    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, bindP, Window.rest, hnone]
   case post.ok.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    rw [decodeEd25519PubBlob]
-    cases h : ed25519PubBlobP (Window.rest r_data r) with
-    | none => simp [within, h]
-    | some p =>
-      simp only [ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP] at h
-      cases hlp : lengthPrefixed maxCipherNameLen (Window.rest r_data r) with
-      | none => simp [hlp] at h
-      | some q =>
-        rw [hlp] at h
-        obtain ⟨n, _, hbe', _, _, hq, _⟩ := (lengthPrefixed_eq_some _ _ _ _).mp hlp
-        simp only [Window.rest] at hbe hbe'
-        have h11 : n ≠ 11 := by
-          have hbe_eq :
-              ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d}
-                {m1 m2 : Nat} {t1 t2 : List UInt8},
-                s.toList = r_data.toList → u.lo = v.lo ∧ u.hi = v.hi →
-                be4 (List.take (v.hi - v.lo) (List.drop v.lo r_data.toList)) = some (m1, t1) →
-                be4 (List.take (u.hi - u.lo) (List.drop u.lo s.toList)) = some (m2, t2) →
-                m1 = m2 := fun hs ⟨hl, hh⟩ h1 h2 => by
-            rw [hs, hl, hh, h1] at h2
-            exact congrArg Prod.fst (Option.some.inj h2)
-          have hn_eq := hbe_eq (by assumption) (by assumption) hbe' hbe
-          intro h0
-          rw [h0] at hn_eq
-          exact h_then (UInt64.toNat_inj.mp hn_eq.symm)
-        rcases q with ⟨q1, q2⟩
-        dsimp only at hq
-        rw [hq] at h
-        have hlen_q : ∀ {xs : List UInt8},
-            xs = ed25519AlgBytes → xs.length = 11 := fun he => by rw [he]; decide
-        by_cases heq : (q1 == ed25519AlgBytes) = true
-        · have hl := hlen_q (beq_iff_eq.mp heq)
-          rw [hq, List.length_take] at hl
-          omega
-        · rw [hq] at heq
-          simp [heq, guardP] at h
+    exact ed25519_none_of_alg_len_ne
+      ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4.1.1 _ h_ok).1)
+      h_then
   case post.ok.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    simp only [Window.rest] at hbe ⊢
-    mp_split_hyps
-    have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr (Or.inr
-      ⟨11, _, by rw [h11] at hbe; exact hbe, Or.inr (by
-        simp only [List.length_take, List.length_drop]; omega)⟩)
-    simp_all only [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_seqRight,
-      parser_pure, bindP]
+    have h11 : _ = 11 := (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
+    have hbe := be4_rest_transport (h_readBE4.1.1 _ h_ok).1
+      ⟨h11, by assumption, And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption)⟩
+    have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr
+      (Or.inr ⟨11, _, hbe, Or.inr (by
+        simp only [List.length_take, List.length_drop]
+        omega)⟩)
+    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, bindP, Window.rest, hnone]
   case post.ok.else.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    obtain ⟨htk, hrem⟩ :=
-      take_reader_rest (s := r_data) (n := 11) (by assumption) (by assumption) (by assumption)
-        (by omega)
-    have hbe_rd : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi}
-        {w1 : Window r.lo r.hi} {k : UInt64},
-        be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-        k.toNat = 11 → s.toList = r_data.toList → u.lo = r.lo ∧ u.hi = r.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        be4 (Window.rest r_data r) = some (11, Window.rest r_data w1) := by
-      intro s u v w1 k h hk hs ⟨hlu, hhu⟩ ⟨hl, hh⟩
-      simp only [Window.rest, hs, hlu, hhu, hl, hh, hk] at h ⊢
-      exact h
-    have hbe11 := hbe_rd hbe h11 (by assumption) (by assumption) (by assumption)
-    have hlp : lengthPrefixed maxCipherNameLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨11, _, hbe11, by decide,
-          by have := congrArg List.length (by assumption : _ = r_data.toList)
-             simp only [List.length_take, List.length_drop]; omega,
-          htk, hrem⟩
-    have hne : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length}
-        {v : Window 0 r_data.toList.length} {lit : Slice UInt8} {b : Bool},
-        b = decide (Window.rest s u = lit.toList) → (!b) = true →
-        u.lo = v.lo ∧ u.hi = v.hi → lit.toList = ed25519AlgBytes →
-        List.take (v.hi - v.lo) (List.drop v.lo s.toList) ≠ ed25519AlgBytes := by
-      intro s u v lit b hb hnt ⟨hl, hh⟩ hlit
-      simp only [Window.rest, hl, hh, hlit] at hb
-      rw [Bool.not_eq_true', hb] at hnt
-      exact of_decide_eq_false hnt
-    have halg_ne := hne h_readerEq.1 h_then (by assumption) (by assumption)
-    simp only [Window.rest] at hlp halg_ne ⊢
-    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure,
-      bindP, seqRightP, guardP, hlp,
-      halg_ne]
+    have hlp := ed25519_alg_lp (r := r)
+      ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
+        ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
+    have hne := readerEq_rest_ne
+      ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+        lit_eq_ed25519 (by assumption)⟩ h_then
+    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_pure, bindP,
+      guardP, hlp, hne]
   case post.ok.else.else.else.err =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    obtain ⟨htk, hrem⟩ :=
-      take_reader_rest (s := r_data) (n := 11) (by assumption) (by assumption) (by assumption)
-        (by omega)
-    have hbe_rd : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi}
-        {w1 : Window r.lo r.hi} {k : UInt64},
-        be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-        k.toNat = 11 → s.toList = r_data.toList → u.lo = r.lo ∧ u.hi = r.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        be4 (Window.rest r_data r) = some (11, Window.rest r_data w1) := by
-      intro s u v w1 k h hk hs ⟨hlu, hhu⟩ ⟨hl, hh⟩
-      simp only [Window.rest, hs, hlu, hhu, hl, hh, hk] at h ⊢
-      exact h
-    have hbe11 := hbe_rd hbe h11 (by assumption) (by assumption) (by assumption)
-    have hlp : lengthPrefixed maxCipherNameLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨11, _, hbe11, by decide,
-          by have := congrArg List.length (by assumption : _ = r_data.toList)
-             simp only [List.length_take, List.length_drop]; omega,
-          htk, hrem⟩
-    have heq_alg : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length}
-        {v : Window 0 r_data.toList.length} {lit : Slice UInt8} {b : Bool},
-        b = decide (Window.rest s u = lit.toList) → ¬(!b) = true →
-        u.lo = v.lo ∧ u.hi = v.hi → lit.toList = ed25519AlgBytes →
-        List.take (v.hi - v.lo) (List.drop v.lo s.toList) = ed25519AlgBytes := by
-      intro s u v lit b hb hnt ⟨hl, hh⟩ hlit
-      simp only [Window.rest, hl, hh, hlit] at hb
-      cases b with
-      | false => exact absurd rfl hnt
-      | true => exact of_decide_eq_true hb.symm
-    have hbe_none_eq : ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 : Nat}
-        {u : Window lo1 hi1} {v : Window lo2 hi2},
-        be4 (Window.rest s u) = none →
-        s.toList = r_data.toList → u.lo = v.lo ∧ u.hi = v.hi →
-        be4 (Window.rest r_data v) = none := by
-      intro s lo1 hi1 lo2 hi2 u v h hs ⟨hl, hh⟩
-      simp only [Window.rest, hs, hl, hh] at h ⊢
-      exact h
-    have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
-    have hbe2_none := hbe_none_eq (h_readBE4_2.1.2 h_err) (by assumption) (by assumption)
-    have hnone := (lengthPrefixed_eq_none 32 _).mpr (Or.inl ((be4_eq_none _).mp hbe2_none))
+    have hlp := ed25519_alg_lp (r := r)
+      ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
+        ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
+    have heq := readerEq_rest_eq
+      ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+        lit_eq_ed25519 (by assumption)⟩ h_else_3
+    have hnone := (lengthPrefixed_eq_none 32 _).mpr
+      (Or.inl ((be4_eq_none _).mp ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4_2.1.2 h_err))))
     simp [decodeEd25519PubBlob, within, ed25519PubBlobP, ed25519PubKeyLen, parser_bind,
-      parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hlp, halg_eq, hnone]
+      parser_pure, bindP, guardP, hlp, heq, hnone]
   case post.ok.else.else.else.ok.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    obtain ⟨hbe2, _⟩ := h_readBE4_2.1.1 _ h_ok_2
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    obtain ⟨htk, hrem⟩ :=
-      take_reader_rest (s := r_data) (n := 11) (by assumption) (by assumption) (by assumption)
-        (by omega)
-    have hbe_rd : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi}
-        {w1 : Window r.lo r.hi} {k : UInt64},
-        be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-        k.toNat = 11 → s.toList = r_data.toList → u.lo = r.lo ∧ u.hi = r.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        be4 (Window.rest r_data r) = some (11, Window.rest r_data w1) := by
-      intro s u v w1 k h hk hs ⟨hlu, hhu⟩ ⟨hl, hh⟩
-      simp only [Window.rest, hs, hlu, hhu, hl, hh, hk] at h ⊢
-      exact h
-    have hbe11 := hbe_rd hbe h11 (by assumption) (by assumption) (by assumption)
-    have hlp : lengthPrefixed maxCipherNameLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨11, _, hbe11, by decide,
-          by have := congrArg List.length (by assumption : _ = r_data.toList)
-             simp only [List.length_take, List.length_drop]; omega,
-          htk, hrem⟩
-    have heq_alg : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length}
-        {v : Window 0 r_data.toList.length} {lit : Slice UInt8} {b : Bool},
-        b = decide (Window.rest s u = lit.toList) → ¬(!b) = true →
-        u.lo = v.lo ∧ u.hi = v.hi → lit.toList = ed25519AlgBytes →
-        List.take (v.hi - v.lo) (List.drop v.lo s.toList) = ed25519AlgBytes := by
-      intro s u v lit b hb hnt ⟨hl, hh⟩ hlit
-      simp only [Window.rest, hl, hh, hlit] at hb
-      cases b with
-      | false => exact absurd rfl hnt
-      | true => exact of_decide_eq_true hb.symm
-    have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
-    rw [decodeEd25519PubBlob]
-    cases h : ed25519PubBlobP (Window.rest r_data r) with
-    | none => simp [within, h]
-    | some p =>
-      simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
-      seqRightP, hlp, halg_eq,
-        beq_self_eq_true, guardP_true, pureP_eq] at h
-      cases hlp2 : lengthPrefixed 32 _ with
-      | none =>
-        rw [hlp2] at h
-        cases h
-      | some q =>
-        rw [hlp2] at h
-        obtain ⟨n, _, hbe2', hm, hl, hq, _⟩ := (lengthPrefixed_eq_some _ _ _ _).mp hlp2
-        have hbe2_eq : ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 lo3 hi3 lo4 hi4 : Nat}
-            {u : Window lo1 hi1} {v : Window lo2 hi2}
-            {w0 : Window lo3 hi3} {w1 : Window lo4 hi4} {k : UInt64},
-            be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-            s.toList = r_data.toList → u.lo = w0.lo ∧ u.hi = w0.hi →
-            v.lo = w1.lo ∧ v.hi = w1.hi →
-            be4 (Window.rest r_data w0) = some (k.toNat, Window.rest r_data w1) := by
-          intro s lo1 hi1 lo2 hi2 lo3 hi3 lo4 hi4 u v w0 w1 k h0 hs ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
-          simp only [Window.rest, hs, hl1, hh1, hl2, hh2] at h0 ⊢
-          exact h0
-        have hbe2r := hbe2_eq hbe2 (by assumption) (by assumption) (w1 := _)
-          ⟨rfl, rfl⟩
-        rw [hbe2r] at hbe2'
-        injection hbe2' with hpair
-        have hn : n = _ := (congrArg Prod.fst hpair).symm
-        rcases q with ⟨q1, q2⟩
-        dsimp only at hq
-        by_cases h32 : q1.length = 32
-        · rw [hq, List.length_take] at h32
-          have hne32 : n ≠ 32 := by
-            rw [hn]
-            intro h0
-            exact h_then (UInt64.toNat_inj.mp h0)
-          omega
-        · rw [hq, List.length_take] at h32
-          rw [hq] at h
-          simp only [guardP, List.length_take, decide_eq_true_eq, h32, ↓reduceIte] at h
-          cases h
+    have hlp := ed25519_alg_lp (r := r)
+      ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
+        ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
+    exact ed25519_none_of_pk_bad hlp
+      ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4_2.1.1 _ h_ok_2).1)
+      (Or.inl h_then)
   case post.ok.else.else.else.ok.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    obtain ⟨hbe2, _⟩ := h_readBE4_2.1.1 _ h_ok_2
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    have h32 : _ = 32 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else_4)).trans (by decide)
-    obtain ⟨htk, hrem⟩ :=
-      take_reader_rest (s := r_data) (n := 11) (by assumption) (by assumption) (by assumption)
-        (by omega)
-    have hbe_rd : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi}
-        {w1 : Window r.lo r.hi} {k : UInt64},
-        be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-        k.toNat = 11 → s.toList = r_data.toList → u.lo = r.lo ∧ u.hi = r.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        be4 (Window.rest r_data r) = some (11, Window.rest r_data w1) := by
-      intro s u v w1 k h hk hs ⟨hlu, hhu⟩ ⟨hl, hh⟩
-      simp only [Window.rest, hs, hlu, hhu, hl, hh, hk] at h ⊢
-      exact h
-    have hbe11 := hbe_rd hbe h11 (by assumption) (by assumption) (by assumption)
-    have hlp : lengthPrefixed maxCipherNameLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨11, _, hbe11, by decide,
-          by have := congrArg List.length (by assumption : _ = r_data.toList)
-             simp only [List.length_take, List.length_drop]; omega,
-          htk, hrem⟩
-    have heq_alg : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length}
-        {v : Window 0 r_data.toList.length} {lit : Slice UInt8} {b : Bool},
-        b = decide (Window.rest s u = lit.toList) → ¬(!b) = true →
-        u.lo = v.lo ∧ u.hi = v.hi → lit.toList = ed25519AlgBytes →
-        List.take (v.hi - v.lo) (List.drop v.lo s.toList) = ed25519AlgBytes := by
-      intro s u v lit b hb hnt ⟨hl, hh⟩ hlit
-      simp only [Window.rest, hl, hh, hlit] at hb
-      cases b with
-      | false => exact absurd rfl hnt
-      | true => exact of_decide_eq_true hb.symm
-    have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
-    rw [decodeEd25519PubBlob, within]
-    cases h : ed25519PubBlobP (Window.rest r_data r) with
-    | none => rfl
-    | some p =>
-      simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
-      seqRightP, hlp, halg_eq,
-        beq_self_eq_true, guardP_true, pureP_eq] at h
-      cases hlp2 : lengthPrefixed 32 _ with
-      | none =>
-        rw [hlp2] at h
-        cases h
-      | some q =>
-        rw [hlp2] at h
-        obtain ⟨n, _, hbe2', _, hl, hq, htl⟩ := (lengthPrefixed_eq_some _ _ _ _).mp hlp2
-        have hbe2_eq : ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 lo3 hi3 lo4 hi4 : Nat}
-            {u : Window lo1 hi1} {v : Window lo2 hi2}
-            {w0 : Window lo3 hi3} {w1 : Window lo4 hi4} {k : UInt64},
-            be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-            s.toList = r_data.toList → u.lo = w0.lo ∧ u.hi = w0.hi →
-            v.lo = w1.lo ∧ v.hi = w1.hi →
-            be4 (Window.rest r_data w0) = some (k.toNat, Window.rest r_data w1) := by
-          intro s lo1 hi1 lo2 hi2 lo3 hi3 lo4 hi4 u v w0 w1 k h0 hs ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
-          simp only [Window.rest, hs, hl1, hh1, hl2, hh2] at h0 ⊢
-          exact h0
-        have hbe2r := hbe2_eq hbe2 (by assumption) (by assumption) (w1 := _)
-          ⟨rfl, rfl⟩
-        rw [hbe2r] at hbe2'
-        injection hbe2' with hpair
-        have hn : n = 32 := by
-          have := congrArg Prod.fst hpair
-          omega
-        subst hn
-        rcases q with ⟨q1, q2⟩
-        dsimp only at hq
-        rw [hq] at h
-        dsimp only at h
-        simp only [List.length_take, Nat.min_eq_left hl, decide_true, guardP_true,
-          Option.some.injEq] at h
-        have hp2 : p.2 = q2 := by rw [← h]
-        have hweq := (congrArg Prod.snd hpair).symm
-        dsimp only at hweq
-        have hp2_ne : p.2 ≠ [] := by
-          intro hnil
-          rw [hp2] at hnil
-          have := congrArg List.length htl
-          rw [hweq] at hl this
-          simp only [hnil, List.length_nil, List.length_drop, Window.rest, List.length_take]
-            at hl this
-          have := r.inside
-          have := w.inside
-          omega
-        rcases p with ⟨p1, p2⟩
-        cases p2 with
-        | nil => exact absurd rfl hp2_ne
-        | cons _ _ => rfl
-  case post.ok.else.else.else.ok.else.else.err =>
-    have hcp := h_copyToSlice.1.2 h_err
-    have hlen_pk : _ = pkOut.toList.length :=
-      congrArg List.length (by assumption : _ = pkOut.toList)
-    omega
+    have hlp := ed25519_alg_lp (r := r)
+      ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
+        ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
+    have hbe2 := be4_rest_transport (h_readBE4_2.1.1 _ h_ok_2).1
+      ⟨rfl, by assumption, And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption)⟩
+    exact ed25519_none_of_pk_bad hlp hbe2 (Or.inr ⟨Classical.not_not.mp h_else_4, by
+      have := w.inside
+      have := r.inside
+      simp only [List.length_take, List.length_drop]
+      omega⟩)
   case post.ok.else.else.else.ok.else.else.ok =>
-    obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    obtain ⟨hbe2, _⟩ := h_readBE4_2.1.1 _ h_ok_2
-    obtain ⟨hn_cp, _hle_cp, htake_cp, hrem_cp⟩ := h_copyToSlice.1.1 _ h_ok_3
-    have h11 : _ = 11 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
-    have h32 : _ = 32 :=
-      (congrArg UInt64.toNat (Classical.not_not.mp h_else_4)).trans (by decide)
-    obtain ⟨htk, hrem⟩ :=
-      take_reader_rest (s := r_data) (n := 11) (by assumption) (by assumption) (by assumption)
-        (by omega)
-    have hbe_rd : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi}
-        {w1 : Window r.lo r.hi} {k : UInt64},
-        be4 (Window.rest s u) = some (k.toNat, Window.rest s v) →
-        k.toNat = 11 → s.toList = r_data.toList → u.lo = r.lo ∧ u.hi = r.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        be4 (Window.rest r_data r) = some (11, Window.rest r_data w1) := by
-      intro s u v w1 k h hk hs ⟨hlu, hhu⟩ ⟨hl, hh⟩
-      simp only [Window.rest, hs, hlu, hhu, hl, hh, hk] at h ⊢
-      exact h
-    have hbe11 := hbe_rd hbe h11 (by assumption) (by assumption) (by assumption)
-    have hlp : lengthPrefixed maxCipherNameLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨11, _, hbe11, by decide,
-          by have := congrArg List.length (by assumption : _ = r_data.toList)
-             simp only [List.length_take, List.length_drop]; omega,
-          htk, hrem⟩
-    have hlp2_of : ∀ {s1 s2 s3 s4 : Slice UInt8}
-        {a1 b1 a2 b2 a3 b3 a5 b5 a6 b6 : Nat}
-        {u : Window a1 b1} {v : Window a2 b2}
-        {w0 : Window a3 b3} {w1 : Window r.lo r.hi}
-        {w2 : Window a5 b5} {w3 : Window a6 b6}
-        {k : UInt64} {n : Nat} {bv : Vector UInt8 s4.toList.length}
-        {ov : Vector UInt8 s3.toList.length},
-        be4 (Window.rest s1 u) = some (k.toNat, Window.rest s1 v) →
-        k.toNat = 32 → s1.toList = r_data.toList →
-        s2.toList = r_data.toList →
-        u.lo = w0.lo ∧ u.hi = w0.hi →
-        w1.lo = v.lo ∧ w1.hi = v.hi →
-        w2.lo = w1.lo ∧ w2.hi = w1.hi →
-        ¬w1.hi - w1.lo ≠ 32 →
-        n = w2.hi - w2.lo →
-        List.take n bv.toList = Window.rest s2 w2 →
-        ov.toList = bv.toList →
-        Window.rest s2 w3 = [] →
-        lengthPrefixed 32 (Window.rest r_data w0) = some (ov.toList.take 32, []) ∧
-          (ov.toList.take 32).length = 32 := by
-      intro s1 s2 s3 s4 a1 b1 a2 b2 a3 b3 a5 b5 a6 b6 u v w0 w1 w2 w3 k n bv ov
-        hb hk hs1 hs2 ⟨hu1, hu2⟩ ⟨hv1, hv2⟩ ⟨hw1, hw2⟩ h32n hn htk ho _
-      have _hw1_len : w1.hi - w1.lo = 32 := Classical.not_not.mp h32n
-      have hn32 : n = 32 := by omega
-      have hbr : be4 (Window.rest r_data w0) = some (32, Window.rest r_data w1) := by
-        simp only [Window.rest, hs1, hu1, hu2, hv1, hv2, hk] at hb ⊢
-        exact hb
-      have hrest_eq : Window.rest s2 w2 = Window.rest r_data w1 := by
-        simp only [Window.rest, hs2, hw1, hw2]
-      have hrl : (Window.rest r_data w1).length = 32 := by
-        have := w1.inside
-        have := r.inside
-        simp only [Window.rest, List.length_take, List.length_drop]
-        omega
-      have htk' : ov.toList.take 32 = (Window.rest r_data w1).take 32 := by
-        rw [ho, ← hn32, htk, hrest_eq, List.take_of_length_le (by omega)]
-      refine ⟨(lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨32, _, hbr, Nat.le_refl _, by omega, htk',
-          (List.drop_eq_nil_of_le (by omega : (Window.rest r_data w1).length ≤ 32)).symm⟩, ?_⟩
-      rw [htk', List.length_take]
-      omega
-    obtain ⟨hlp2, htk32⟩ := hlp2_of hbe2 h32 (by assumption) (by assumption)
-      (by assumption) (by assumption) (by assumption) (by assumption)
-      hn_cp htake_cp (by assumption) hrem_cp
-    have hrem_out : ∀ {s : Slice UInt8} {a1 b1 a2 b2 : Nat} {u : Window a1 b1} {v : Window a2 b2},
-        Window.rest s u = [] → s.toList = r_data.toList → v.lo = u.lo ∧ v.hi = u.hi →
-        Window.rest r_data v = [] := by
-      intro s a1 b1 a2 b2 u v h hs ⟨hl, hh⟩
-      simp only [Window.rest, hs, hl, hh] at h ⊢
-      exact h
-    refine ⟨fun _ => ⟨?_, hrem_out hrem_cp (by assumption) (by assumption)⟩,
-      fun h => by cases h⟩
-    rw [decodeEd25519PubBlob, within_some]
-    have heq_alg : ∀ {s : Slice UInt8} {u : Window 0 s.toList.length}
-        {v : Window 0 r_data.toList.length} {lit : Slice UInt8} {b : Bool},
-        b = decide (Window.rest s u = lit.toList) → ¬(!b) = true →
-        u.lo = v.lo ∧ u.hi = v.hi → lit.toList = ed25519AlgBytes →
-        List.take (v.hi - v.lo) (List.drop v.lo s.toList) = ed25519AlgBytes := by
-      intro s u v lit b hb hnt ⟨hl, hh⟩ hlit
-      simp only [Window.rest, hl, hh, hlit] at hb
-      cases b with
-      | false => exact absurd rfl hnt
-      | true => exact of_decide_eq_true hb.symm
-    have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
-    simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
-      seqRightP, hlp, halg_eq,
-      beq_self_eq_true, guardP_true, pureP_eq, hlp2, htk32, decide_true]
+    have hlp := ed25519_alg_lp (r := r)
+      ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
+        ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
+    rcases h_copyToSlice.1.1 _ h_ok_3 with ⟨hn_cp, _, htake_cp, hrem_cp⟩
+    have h32 : _ = 32 := (congrArg UInt64.toNat (Classical.not_not.mp h_else_4)).trans (by decide)
+    exact ⟨fun _ => ed25519_ok_close (r := r) (w := w)
+      ⟨⟨hlp, (h_readBE4_2.1.1 _ h_ok_2).1, h32, by assumption, by assumption, by assumption⟩,
+        ⟨h_else_5, by assumption, by assumption, hn_cp, htake_cp, by assumption, by assumption,
+          hrem_cp⟩⟩,
+      fun h => nomatch h⟩
 
 -- Encode a simple `ssh-ed25519 <base64>` `authorized_keys` line using `Base64.encodeBase64`.
 public mp def encodeAuthLineSimpleExec (w : &mut Writer UInt8) (pk : &[UInt8]) requires
@@ -2179,42 +1792,22 @@ mp prove encodeAuthLineSimpleExec by
       writeU8.Pre, writeU8.Post, Base64.encodeBase64.Pre, Base64.encodeBase64.Post,
       Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
-      Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
-      ↓reduceIte, sizeMax_eq] at *
-  all_goals
-    try simp_all only [Vector.length_toList, and_self, true_and]
-  all_goals
-    try
-      first
-      | exact trivial
-      | decide
-      | exact Nat.le_refl _
-      | (have hw_bd : w_data.toList.length ≤ 4294967295 := w_data.bounded
-         have hwin : ∀ {a b : Nat} (u : Window a b),
-           a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-           fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-         try have := hwin (by assumption : Window 0 51)
-         try have := hwin (by assumption : Window 0 w_data.toList.length)
-         try have := hwin (by assumption : Window w_data.toList.length w_data.toList.length)
-         try have := congrArg List.length (by assumption : _ = w_data.toList)
-         try have := congrArg List.length (by assumption : _ = pk.toList)
-         first
-         | exact ⟨by omega, by omega, by omega, by omega⟩
-         | exact ⟨Nat.le_refl _, by omega⟩
-         | omega)
-      | exact ⟨Nat.zero_le _, (Window.inside _).2.1,
-          Nat.le_trans (Window.inside _).2.2.1 (by omega), by decide⟩
+      Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq] at *
+  all_goals try simp_all only [Vector.length_toList, and_self, true_and]
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _
+    | (fail_if_success show written _ _ = _ ∧ _
+       fail_if_success show (written _ _ = _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case post =>
     have hblob := h_encodeEd25519PubBlobExec.1.1
     rw [h_encodeEd25519PubBlobExec.1.2.1] at hblob
-    have hsp : [UInt8.ofNat (UInt8.toNat 32)] = [32] := rfl
     rw [← h_encodeBase64.1.2.1, h_encodeBase64.1.1,
-      ← h_writeU8.1.2.1, h_writeU8.1.1,
-      ← h_writeBytes.1.2.1, h_writeBytes.1.1]
+      ← h_writeU8.1.2.1, h_writeU8.1.1, ← h_writeBytes.1.2.1, h_writeBytes.1.1]
     simp_all only [Window.rest, written, List.drop_zero, List.take_zero, List.nil_append,
       Nat.zero_add, Nat.sub_zero, encodeAuthLine, ed25519AlgBytes, List.append_assoc,
       List.append_nil, Vector.toList_mk, List.isEmpty_nil, ↓reduceIte, and_self,
-      show UInt8.ofNat ' '.toNat = 32 from by decide]
+      UInt8.ofNat_toNat, show UInt8.ofNat ' '.toNat = 32 from by decide]
 
 private theorem takeLine_eq_stripTrailingEol {maxLen : Nat} {bs trimmed : List UInt8}
     (h : takeLine maxLen bs = some (trimmed, [])) :
@@ -2302,35 +1895,13 @@ private theorem takeLine_eq_stripTrailingEol {maxLen : Nat} {bs trimmed : List U
 
 private theorem b64Val_safe {c : UInt8} {v : Nat} (h : Base64.b64Val c = some v) :
     c ≠ ' ' ∧ c ≠ '\t' ∧ c ≠ '"' ∧ c ≠ '\\' ∧ c ≠ '\r' ∧ c ≠ '\n' := by
-  have hv := Base64.b64Val_lt h
-  have : ∀ x : UInt8, Base64.b64Val x ≠ none →
-      x ≠ ' ' ∧ x ≠ '\t' ∧ x ≠ '"' ∧ x ≠ '\\' ∧ x ≠ '\r' ∧ x ≠ '\n' := by
-    intro x hx
-    have hcases : x = ' ' ∨ x = '\t' ∨ x = '"' ∨ x = '\\' ∨ x = '\r' ∨ x = '\n' ∨
-        (x ≠ ' ' ∧ x ≠ '\t' ∧ x ≠ '"' ∧ x ≠ '\\' ∧ x ≠ '\r' ∧ x ≠ '\n') := by
-      by_cases h1 : x = ' '
-      · exact Or.inl h1
-      · by_cases h2 : x = '\t'
-        · exact Or.inr (Or.inl h2)
-        · by_cases h3 : x = '"'
-          · exact Or.inr (Or.inr (Or.inl h3))
-          · by_cases h4 : x = '\\'
-            · exact Or.inr (Or.inr (Or.inr (Or.inl h4)))
-            · by_cases h5 : x = '\r'
-              · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h5))))
-              · by_cases h6 : x = '\n'
-                · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h6)))))
-                · exact Or.inr (Or.inr (Or.inr (Or.inr
-                    (Or.inr (Or.inr ⟨h1, h2, h3, h4, h5, h6⟩)))))
-    rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | ok
-    · exact absurd (by decide : Base64.b64Val ' ' = none) hx
-    · exact absurd (by decide : Base64.b64Val '\t' = none) hx
-    · exact absurd (by decide : Base64.b64Val '"' = none) hx
-    · exact absurd (by decide : Base64.b64Val '\\' = none) hx
-    · exact absurd (by decide : Base64.b64Val '\r' = none) hx
-    · exact absurd (by decide : Base64.b64Val '\n' = none) hx
-    · exact ok
-  exact this c (by simp [h])
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals
+    intro hc
+    subst hc
+    have h1 := congrArg Option.isSome h
+    simp only [Option.isSome_some] at h1
+    exact absurd h1 (by decide)
 
 private theorem decode_safe {cs bs : List UInt8} (h : Base64.decode cs = some bs) :
     ∀ c ∈ cs,
@@ -2519,19 +2090,6 @@ private theorem decodeAuthLine_of_ed25519_parts {line trimmed b64 blob pk cmt : 
   simp only [show ¬cmt.length > maxAuthCommentLen by omega, ↓reduceIte, hcmtNoEol,
     Bool.false_eq_true]
 
-private theorem window_bounds_gen {a b : Nat} (u : Window a b) :
-    a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-  ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-
-private theorem take_reader_bounds_gen {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 :=
-  take_reader_bounds r w hn ht hlo hhi
-
 private mp def validateAuthComment (r : &mut Reader UInt8) ensures
     (result = ok () →
         r.bytes.length ≤ maxAuthCommentLen ∧
@@ -2549,187 +2107,78 @@ private mp def validateAuthComment (r : &mut Reader UInt8) ensures
     return err ()
   return ok ()
 
+/-- Close `head?` non-horizontal-space check for `validateAuthComment`. -/
+private theorem validateComment_head_nonspace {rData : Slice UInt8} {r : Window 0 rData.toList.length}
+    (hne : 0 < r.hi - r.lo →
+      ∀ h : r.lo < rData.len, rData.toVector[r.lo]'h ≠ 32 ∧ rData.toVector[r.lo]'h ≠ 9) :
+    ∀ b, (Window.rest rData r).head? = some b → isHorizSpace b = false := by
+  intro b hb
+  cases hrl : Window.rest rData r with
+  | nil => simp [hrl] at hb
+  | cons hd tl =>
+    rw [hrl] at hb
+    simp only [List.head?_cons, Option.some.injEq] at hb
+    subst hb
+    have hpos : 0 < r.hi - r.lo := by
+      have := Window.rest_length_of_slice rData r
+      rw [hrl] at this
+      simp only [List.length_cons] at this
+      omega
+    have := r.inside
+    have hidx : r.lo < rData.toList.length := by omega
+    have hidxV : r.lo < rData.len := by simpa [Slice.len] using hidx
+    have hhd : rData.toVector[r.lo]'hidxV = hd := by
+      simp only [Window.rest] at hrl
+      have h1 := congrArg List.head? hrl
+      rw [List.head?_take, ite_eq_right (by omega), List.head?_drop, List.getElem?_eq_getElem hidx] at h1
+      simp only [List.head?_cons, Option.some.injEq] at h1
+      exact h1
+    have ⟨h32, h9⟩ := hne hpos hidxV
+    simp only [isHorizSpace, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    exact ⟨fun heq => h32 (hhd.trans (by simpa using heq)),
+      fun heq => h9 (hhd.trans (by simpa using heq))⟩
+
 mp prove validateAuthComment by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [validateAuthComment.Pre, validateAuthComment.Post, findByte.Pre, findByte.Post,
       Window.len, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Window.rest_length_of_slice, Nat.zero_add, Nat.add_zero, and_self, ↓reduceIte,
-      sizeMax_eq, decide_eq_true_eq, beq_iff_eq] at *
-  all_goals
-    try
-      have h_err_close : ∀ {p : Prop}, ((err () : Result Unit Unit) = ok () → p) ∧
-          ((err () : Result Unit Unit) = err () → True) :=
-        ⟨(fun h => nomatch h), (fun _ => trivial)⟩
-      have h_err_post : ∀ {p : Prop}, ((err () : Result Unit Unit) = ok () → p) ∧
-          (True → True) :=
-        ⟨(fun h => nomatch h), (fun _ => trivial)⟩
-      first
-      | exact trivial
-      | exact h_err_close
-      | exact h_err_post
-      | exact h_err_close.1
-      | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact r.inside.2.1
-      | omega
-  all_goals
-    try
-      have h_b : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-        fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-      try (have := h_b (by assumption : Window 0 r_data.toList.length))
-      try (have := h_b (by assumption : Window r.lo r.hi))
-      have hlen : ∀ {s : Slice UInt8}, s.toList = r_data.toList →
-          s.toList.length = r_data.toList.length := fun h => congrArg List.length h
-      try have := hlen (by assumption : _ = r_data.toList)
-      first
-      | exact window_bounds_eq _ (by assumption)
-      | (have _h0 : r.lo ≤ r.hi ∧ r.hi ≤ r_data.toList.length :=
-           ⟨r.inside.2.1, r.inside.2.2.1⟩
-         exact ⟨by omega, by omega, by omega, by omega⟩)
-  all_goals
-    try (exfalso; exact (by assumption : ¬True) trivial)
-  mp_case obligation =>
+      sizeMax_eq, decide_eq_true_eq, beq_iff_eq, Scalar.toNat, Scalar.bound, id_eq] at *
+  all_goals try exact trivial
+  all_goals try (
+    have := h_findByte.2.2
+    simp only [this, Window.start_lo, Window.start_hi] at *)
+  all_goals try (
+    have := h_findByte_2.2.2
+    simp only [this, Window.start_lo, Window.start_hi] at *)
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
     exfalso
-    have h1 := slice_le_max r_data
-    have h2 := r.inside
-    have hbd : Scalar.bound Nat = 4294967296 := by decide
-    have hsm : sizeMax = 4294967295 := sizeMax_eq
-    have hnat : ∀ x : Nat, Scalar.toNat x = x := fun _ => rfl
-    have h_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-      fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-    have h_s : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-        u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-      fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-    have h_not_le : ∀ {a b : Nat} (u : Window a b),
-        ¬Scalar.toNat u.lo ≤ Scalar.toNat u.hi → False :=
-      fun u h => h u.inside.2.1
-    first
-    | exact h_not_le _ (by assumption)
-    | exact absurd (of_decide_eq_true (by assumption)) (by assumption)
-    | (try have := h_s h_findByte.2.2
-       try have := h_s h_findByte_2.2.2
-       try have := h_in (by assumption : Window 0 _)
-       try have := h_in (by assumption : Window r.lo r.hi)
-       try rw [hsm] at h1
-       try rw [hsm] at h2
-       try omega)
+    grind only [Window.inside, Slice.bounded, sizeMax_eq])
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq]
+  all_goals try exact ⟨(fun h => by contradiction), (fun _ => trivial)⟩
   all_goals
-    try
-      have h_m := slice_le_max r_data
-      have h_in_all : ∀ {a b : Nat} (u : Window a b),
-        a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-        fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-      have h0 := r.inside
-      have hlen_s : ∀ {s : Slice UInt8}, s.toList = r_data.toList →
-          s.toList.length = r_data.toList.length := fun h => congrArg List.length h
-      try have := hlen_s (by assumption : _ = r_data.toList)
-      try have := h_in_all (by assumption : Window r.lo r.hi)
-      try (have h_s1 : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-               u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-             fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-           have := h_s1 h_findByte.2.2)
-      try (have h_s2 : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-               u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-             fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-           have := h_s2 h_findByte_2.2.2)
-      exact ⟨by omega, by omega, by omega, by omega⟩
-  all_goals
-    have hrest_eq : ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d},
-        s.toList = r_data.toList → u.lo = v.lo ∧ u.hi = v.hi →
-        Window.rest s u = Window.rest r_data v := fun hs ⟨hl, hh⟩ => by
-      simp only [Window.rest, hs, hl, hh]
-    have hle128 : r.hi - r.lo ≤ 128 := by
-      first
-      | omega
-      | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
+    have h10 : UInt8.ofNat (UInt8.toNat 10) = ('\n' : UInt8) := by decide
+    have h13 : UInt8.ofNat (UInt8.toNat 13) = ('\r' : UInt8) := by decide
     have hnoEol : (Window.rest r_data r).any (fun c => c == '\r' || c == '\n') = false := by
       have hf1 := h_findByte.2.1
-      have hf1_le := h_findByte.1
       have hf2 := h_findByte_2.2.1
-      have hf2_le := h_findByte_2.1
-      have hb1 := h_findByte.2.2
-      have hb2 := h_findByte_2.2.2
-      have h10 : UInt8.ofNat (UInt8.toNat 10) = UInt8.ofNat '\n'.toNat := by decide
-      have h13 : UInt8.ofNat (UInt8.toNat 13) = UInt8.ofNat '\r'.toNat := by decide
-      rw [hrest_eq (by assumption) (by assumption)] at hf1
-      rw [hrest_eq (by assumption) (by assumption)] at hf2
-      rw [h10] at hf1
-      rw [h13] at hf2
-      have hlen : (Window.rest r_data r).length = r.hi - r.lo :=
-        Window.rest_length_of_slice r_data r
-      have h_s : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-          u = v.start → u.lo = v.lo ∧ u.hi = v.hi :=
-        fun {_ _ _ _} h => by subst h; exact ⟨rfl, rfl⟩
-      have := h_s hb1
-      have := h_s hb2
-      have h1 : ((Window.rest r_data r).takeWhile (· != ('\n' : UInt8))).length =
-          (Window.rest r_data r).length := by
-        rw [← hf1, hlen]
-        omega
-      have h2 : ((Window.rest r_data r).takeWhile (· != ('\r' : UInt8))).length =
-          (Window.rest r_data r).length := by
-        have h_w_eq : ∀ {a b c d : Nat} {u : Window a b} {v : Window c d},
-            u.lo = v.lo ∧ u.hi = v.hi → Window.rest r_data u = Window.rest r_data v :=
-          fun ⟨hl, hh⟩ => by rw [Window.rest, Window.rest, hl, hh]
-        repeat rw [h_w_eq (by assumption)] at hf2
-        rw [← hf2, hlen]
-        omega
-      exact not_any_cr_lf_of_findByte h1 h2
-    refine ⟨(fun _ => ⟨hle128, ?_, hnoEol, ?_⟩), (fun _ => trivial)⟩
-    · intro b hb
-      cases hrl : Window.rest r_data r with
-      | nil => simp [hrl] at hb
-      | cons hd tl =>
-        rw [hrl] at hb
-        simp only [List.head?_cons, Option.some.injEq] at hb
-        subst hb
-        have hpos : 0 < r.hi - r.lo := by
-          have := Window.rest_length_of_slice r_data r
-          rw [hrl] at this
-          simp only [List.length_cons] at this
-          omega
-        have := r.inside
-        have hidx : r.lo < r_data.toList.length := by omega
-        have _hvl : r_data.toVector.toList.length = r_data.toList.length := rfl
-        have hidx_v : r.lo < r_data.len := by
-          simp only [Slice.len]
-          have := Vector.length_toList (xs := r_data.toVector)
-          omega
-        have hhd : r_data.toVector[r.lo]'hidx_v = hd := by
-          simp only [Window.rest] at hrl
-          have h1 := congrArg List.head? hrl
-          rw [List.head?_take, if_neg (by omega), List.head?_drop,
-            List.getElem?_eq_getElem hidx] at h1
-          simp only [List.head?_cons, Option.some.injEq] at h1
-          exact h1
-        first
-        | omega
-        | (exfalso
-           have _h0 : 0 < r.hi - r.lo := hpos
-           have h0' : r.hi - r.lo ≤ 0 := Nat.not_lt.mp (fun h => h_else_2 (decide_eq_true h))
-           omega)
-        | (have hne_sp : hd ≠ ' ' := by
-             intro heq
-             rw [← hhd] at heq
-             exact (by assumption : ¬r_data.toVector[r.lo] = 32) (by simpa using heq)
-           have hne_tab : hd ≠ '\t' := by
-             intro heq
-             rw [← hhd] at heq
-             exact (by assumption : ¬r_data.toVector[r.lo] = 9) (by simpa using heq)
-           simp only [isHorizSpace, Bool.or_eq_false_iff, decide_eq_false_iff_not]
-           exact ⟨hne_sp, hne_tab⟩)
-    · have hb1 := h_findByte.2.2
-      have hb2 := h_findByte_2.2.2
-      have h_eq : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-          u = v.start → u.lo = v.lo ∧ u.hi = v.hi := fun h => ⟨by simp [h], by simp [h]⟩
-      have := h_eq hb1
-      have := h_eq hb2
-      have hlo : ∀ {a b : Nat} {u : Window a b}, u.lo = r.lo → u.hi = r.hi →
-          Window.rest r_data u = Window.rest r_data r := fun hl hh => by
-        simp only [Window.rest, hl, hh]
-      exact hlo (by omega) (by omega)
+      have hlen : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
+      simp only [Window.rest] at hf1 hf2 hlen
+      exact not_any_cr_lf_of_findByte
+        (by
+          simp only [Window.rest]
+          grind only [])
+        (by
+          simp only [Window.rest]
+          grind only [])
+    refine ⟨fun _ => ⟨by grind, ?_, hnoEol, ?_⟩, fun _ => trivial⟩
+    · exact validateComment_head_nonspace (fun hpos h => by grind)
+    · simp only [Window.rest]
+      grind only []
 
 -- Decode the `"ssh-ed25519 <base64>"` tail of an `authorized_keys` line using `findByte`,
 -- `takeReader`, `readerEq`, `Base64.decodeBase64`, and `decodeEd25519PubBlobExec`.
@@ -2839,24 +2288,32 @@ private theorem rw_b64_rest {s1 s2 : Slice UInt8} {a b c d n e f : Nat}
   rw [heq, window_slice_eq_take ht hsub hn hb] at hdec
   exact hdec
 
-private theorem rw_blob_out {m : Nat} {s1 s2 : Slice UInt8} {v1 : Vector UInt8 51}
-    {v2 : Vector UInt8 m} {a b c d : Nat}
-    {u : Window a b} {v : Window c d} {out pk : List UInt8}
-    (hdec : decodeEd25519PubBlob (Window.rest s1 u) = some pk)
-    (hs : s1.toList = v1.toList) (hv : v1.toList = v2.toList)
-    (hwb : written v2.toList 51 = written s2.toList 0 ++ out)
-    (hlo : u.lo = v.lo ∧ u.hi = v.hi) (hv0 : v.lo = 0 ∧ v.hi = 51) :
+private theorem rw_blob_out {s1 : Slice UInt8} {lo a b c d : Nat}
+    {u : Window a b} {v : Window c d} {init out pk l1 l2 : List UInt8}
+    (h : decodeEd25519PubBlob (Window.rest s1 u) = some pk ∧
+      (s1.toList = l1 ∧ l1 = l2 ∧ l1.length = 51) ∧
+      (written l2 51 = written init lo ++ out ∧ lo = 0) ∧
+      (u.lo = v.lo ∧ u.hi = v.hi) ∧ (v.lo = 0 ∧ v.hi = 51)) :
     decodeEd25519PubBlob out = some pk := by
-  have hv_len : v2.toList.length = 51 := by rw [← hv]; simp only [Vector.length_toList]
-  have h1 : written v2.toList 51 = v2.toList := by
+  rcases h with ⟨hdec, hbuf, htail⟩
+  rcases htail with ⟨hwb, hlo, hv0⟩
+  have hl2 : l2.length = 51 := by
+    rw [← hbuf.2.1]
+    exact hbuf.2.2
+  have h1 : written l2 51 = l2 := by
     simp only [written]
     exact List.take_of_length_le (by omega)
-  have h0 : written s2.toList 0 = [] := by simp only [written, List.take_zero]
-  have hout : v2.toList = out := by
-    rw [h1, h0, List.nil_append] at hwb
-    exact hwb
-  have hs_out : s1.toList = out := hs.trans (hv.trans hout)
-  have hlen_out : out.length = 51 := by rw [← hout, hv_len]
+  have h0 : written init lo = [] := by
+    rw [hwb.2]
+    simp only [written, List.take_zero]
+  have hout : l2 = out := by
+    have hw := hwb.1
+    rw [h1, h0, List.nil_append] at hw
+    exact hw
+  have hs_out : s1.toList = out := hbuf.1.trans (hbuf.2.1.trans hout)
+  have hlen_out : out.length = 51 := by
+    rw [← hout]
+    exact hl2
   have hrest : Window.rest s1 u = out := by
     simp only [Window.rest, hlo.1, hlo.2, hv0.1, hv0.2, List.drop_zero, hs_out, Nat.sub_zero]
     exact List.take_of_length_le (by omega)
@@ -2870,136 +2327,122 @@ private theorem rw_cmt_rest {s1 s2 : Slice UInt8} {a b c d e f g h : Nat}
     Window.rest s2 v' = Window.rest s2 u' := by
   simpa only [Window.rest, hs, hu.1, hu.2, hv.1, hv.2] using hrem
 
-private theorem decodeAuthEd25519_ok_parts
-    {r_data s_tl s_fb1 s_alg s_lit s_fb2 s_b64 s_bw s_blob : Slice UInt8}
-    {bv_out : Vector UInt8 s_bw.toList.length} {bv_blob : Vector UInt8 51}
-    {pkOut : Slice UInt8} {pkVec : Vector UInt8 pkOut.toList.length}
-    {pkTmp : Slice UInt8} {pkTmpVec : Vector UInt8 pkTmp.toList.length}
-    {r : Window 0 r_data.toList.length}
-    {w_tl0 : Window 0 s_tl.toList.length} {b_tl : Window w_tl0.lo w_tl0.hi}
-    {w_line : Window r.lo r.hi}
-    {w_fb1 : Window 0 s_fb1.toList.length} {b_fb1 : Window w_fb1.lo w_fb1.hi}
-    {w_pre11 : Window r.lo r.hi}
-    {w_sub11 : Window 0 r_data.toList.length} {w_rem11 : Window r.lo r.hi}
-    {w_alg : Window 0 s_alg.toList.length} {eqFlag : Bool}
-    {w_after11 : Window r.lo r.hi}
-    {w_fb2 : Window 0 s_fb2.toList.length} {b_fb2 : Window w_fb2.lo w_fb2.hi}
-    {w_pre68 : Window r.lo r.hi}
-    {w_sub68 : Window 0 r_data.toList.length} {w_rem68 : Window r.lo r.hi}
-    {w_b64 : Window 0 s_b64.toList.length}
-    {w_bwInit : Window 0 51} {w_bw0 : Window 0 s_bw.toList.length} {b_bw : Window w_bw0.lo w_bw0.hi}
-    {w_bwRes : Window 0 51}
-    {w_blob0 : Window 0 51} {w_blob : Window 0 s_blob.toList.length}
-    {sp1 : Nat} {out : List UInt8}
-    (htl : takeLine 512 (Window.rest s_tl w_tl0) = some (Window.rest s_tl b_tl, []))
-    (hlen80 : ¬w_line.hi - w_line.lo < 80)
-    (hfb1_len : sp1 = (List.takeWhile (fun x => x != UInt8.ofNat (UInt8.toNat 32))
-        (Window.rest s_fb1 w_fb1)).length)
-    (hfb1_s : b_fb1 = w_fb1.start)
-    (hsp1 : ¬sp1 ≠ 11)
-    (heq_alg : eqFlag = decide (Window.rest s_alg w_alg = s_lit.toList))
-    (heq_true : ¬(!eqFlag) = true)
-    (hs_lit : s_lit.toList = ed25519AlgBytes)
-    (hfb2_s : b_fb2 = w_fb2.start)
-    (hdec_b64 : Base64.decode (Window.rest s_b64 w_b64) = some out)
-    (hwb : written bv_out.toList b_bw.lo = written s_bw.toList w_bw0.lo ++ out)
-    (hbw_lo : b_bw.lo = w_bw0.lo + out.length)
-    (h51 : ¬w_bwRes.lo ≠ 51)
-    (hdec_blob : decodeEd25519PubBlob (Window.rest s_blob w_blob) =
-        some (List.take 32 pkTmpVec.toList))
-    (hs_tl : s_tl.toList = r_data.toList)
-    (hw_tl0 : w_tl0.lo = r.lo ∧ w_tl0.hi = r.hi)
-    (hw_line : w_line.lo = b_tl.lo ∧ w_line.hi = b_tl.hi)
-    (hs_fb1 : s_fb1.toList = r_data.toList)
-    (hw_fb1 : w_fb1.lo = w_line.lo ∧ w_fb1.hi = w_line.hi)
-    (hw_pre11 : w_pre11.lo = b_fb1.lo ∧ w_pre11.hi = b_fb1.hi)
-    (ht1 : @ite Prop (w_pre11.lo = 0 ∧ w_pre11.lo + 11 - w_pre11.lo = r_data.toList.length)
-        instDecidableAnd (s_alg.toList = r_data.toList)
-        (s_alg.toList =
-          List.take (w_pre11.lo + 11 - w_pre11.lo) (List.drop w_pre11.lo r_data.toList)))
-    (hw_sub11 : w_sub11.lo = 0 ∧ w_sub11.hi = w_pre11.lo + 11 - w_pre11.lo)
-    (hw_rem11 : w_rem11.lo = w_pre11.lo + 11 ∧ w_rem11.hi = w_pre11.hi)
-    (hw_alg : w_alg.lo = w_sub11.lo ∧ w_alg.hi = w_sub11.hi)
-    (hw_after11 : w_after11.lo = w_rem11.lo + 1 ∧ w_after11.hi = w_rem11.hi)
-    (hw_fb2 : w_fb2.lo = w_after11.lo ∧ w_fb2.hi = w_after11.hi)
-    (hw_pre68 : w_pre68.lo = b_fb2.lo ∧ w_pre68.hi = b_fb2.hi)
-    (ht2 : @ite Prop (w_pre68.lo = 0 ∧ w_pre68.lo + 68 - w_pre68.lo = r_data.toList.length)
-        instDecidableAnd (s_b64.toList = r_data.toList)
-        (s_b64.toList =
-          List.take (w_pre68.lo + 68 - w_pre68.lo) (List.drop w_pre68.lo r_data.toList)))
-    (hw_sub68 : w_sub68.lo = 0 ∧ w_sub68.hi = w_pre68.lo + 68 - w_pre68.lo)
-    (hw_rem68 : w_rem68.lo = w_pre68.lo + 68 ∧ w_rem68.hi = w_pre68.hi)
-    (hw_b64 : w_b64.lo = w_sub68.lo ∧ w_b64.hi = w_sub68.hi)
-    (hw_bw0 : w_bw0.lo = w_bwInit.lo ∧ w_bw0.hi = w_bwInit.hi)
-    (hw_bwInit : w_bwInit.lo = 0 ∧ w_bwInit.hi = 51)
-    (hw_bwRes : w_bwRes.lo = b_bw.lo ∧ w_bwRes.hi = b_bw.hi)
-    (hblob_eq1 : s_blob.toList = bv_blob.toList)
-    (hblob_eq2 : bv_blob.toList = bv_out.toList)
-    (hw_blob : w_blob.lo = w_blob0.lo ∧ w_blob.hi = w_blob0.hi)
-    (hw_blob0 : w_blob0.lo = 0 ∧ w_blob0.hi = 51)
-    (hpk_eq : pkVec.toList = pkTmpVec.toList)
-    (_hp11 : w_pre11.lo ≤ w_pre11.lo + 11 ∧ w_pre11.lo + 11 ≤ r_data.toList.length)
-    (hp68 : w_pre68.lo ≤ w_pre68.lo + 68 ∧ w_pre68.lo + 68 ≤ r_data.toList.length) :
-    ∃ b64,
-      (Window.rest r_data r).length ≤ maxAuthLineLen ∧
-        Window.rest r_data w_line = stripTrailingEol (Window.rest r_data r) ∧
-        Window.rest r_data w_line =
-          ed25519AlgBytes ++ (' ' : UInt8) :: (b64 ++ Window.rest r_data w_rem68) ∧
-        b64.length = ed25519PubB64Len ∧
-        Base64.decode b64 = some out ∧
-        decodeEd25519PubBlob out = some (List.take ed25519PubKeyLen pkVec.toList) := by
-  have hfb1 : b_fb1.lo = w_fb1.lo ∧ b_fb1.hi = w_fb1.hi := by
-    subst hfb1_s; exact ⟨rfl, rfl⟩
-  have hfb2 : b_fb2.lo = w_fb2.lo ∧ b_fb2.hi = w_fb2.hi := by
-    subst hfb2_s; exact ⟨rfl, rfl⟩
-  have htl' := rw_takeLine_rest htl hs_tl hw_tl0 hw_line
-  obtain ⟨hline_len, htrim⟩ := takeLine_eq_stripTrailingEol htl'
-  have hr_in := r.inside
-  have hwl_in := w_line.inside
-  have hsp1_val : sp1 = 11 := Classical.not_not.mp hsp1
-  have hsp1_eq := rw_findByte_rest hfb1_len hs_fb1 hw_fb1
-  have hline_len_eq : (Window.rest r_data w_line).length = w_line.hi - w_line.lo := by
-    simp only [Window.rest, List.length_take, List.length_drop]; omega
-  have hsplit1 :
-      Window.rest r_data w_line =
-        (Window.rest r_data w_line).take 11 ++
-          (32 : UInt8) :: (Window.rest r_data w_line).drop 12 :=
-    takeWhile_ne_eq_split (by rw [← hsp1_eq, hsp1_val]) (by omega)
-  have heq_dec : decide (Window.rest s_alg w_alg = s_lit.toList) = true := by
-    rw [← heq_alg]
-    cases eqFlag with
-    | false => exact absurd rfl heq_true
-    | true => rfl
-  have halg_pre : List.take 11 (Window.rest r_data w_pre11) = ed25519AlgBytes := by
-    have h := rw_readerEq_rest (s3 := r_data) heq_dec hw_alg ht1 hw_sub11 (by omega) (by omega)
-    rwa [hs_lit] at h
-  have hpre11_eq : Window.rest r_data w_pre11 = Window.rest r_data w_line :=
-    window_rest_eq_pair rfl ⟨by omega, by omega⟩
-  have hdrop12 : (Window.rest r_data w_line).drop 12 = Window.rest r_data w_pre68 := by
-    simp only [Window.rest, List.drop_take, List.drop_drop]
-    rw [show w_line.lo + 12 = w_pre68.lo by omega,
-      show w_line.hi - w_line.lo - 12 = w_pre68.hi - w_pre68.lo by omega]
-  have htr68 := take_reader_rest (s := r_data) ht2 hw_sub68 hw_rem68 (by omega)
-  have hdec_b64' := rw_b64_rest (s2 := r_data) hdec_b64 hw_b64 ht2 hw_sub68 (by omega) (by omega)
-  have hbw51 : b_bw.lo = 51 := by
-    have := Classical.not_not.mp h51; omega
-  have hwb51 : written bv_out.toList 51 = written s_bw.toList 0 ++ out := by
-    simpa only [hbw51, hw_bw0.1, hw_bwInit.1] using hwb
-  have hdec_blob' := rw_blob_out hdec_blob hblob_eq1 hblob_eq2 hwb51 hw_blob hw_blob0
-  refine ⟨List.take 68 (Window.rest r_data w_pre68), by simpa [maxAuthLineLen] using hline_len,
-    htrim, ?_, ?_, hdec_b64', ?_⟩
-  · have hsp : (32 : UInt8) = (' ' : UInt8) := by decide
-    have hrest_split :
-        Window.rest r_data w_pre68 =
-          List.take 68 (Window.rest r_data w_pre68) ++ Window.rest r_data w_rem68 := by
-      have hdrop : List.drop 68 (Window.rest r_data w_pre68) = Window.rest r_data w_rem68 := by
-        simpa only [Window.rest] using htr68.2.symm
-      rw [← hdrop]
-      exact (List.take_append_drop 68 (Window.rest r_data w_pre68)).symm
-    rw [hsplit1, ← hpre11_eq, halg_pre, hpre11_eq, hdrop12, hsp]
-    exact congrArg (ed25519AlgBytes ++ (' ' : UInt8) :: ·) hrest_split
-  · simp only [List.length_take, Window.rest, List.length_drop, ed25519PubB64Len]; omega
-  · simpa [ed25519PubKeyLen, hpk_eq] using hdec_blob'
+/-- Parsed components of an `ssh-ed25519` `authorized_keys` line before comment handling. -/
+private structure AuthEd25519Body (raw trimmed rem b64 pk : List UInt8) : Prop where
+  /-- Raw line length is within `maxAuthLineLen`. -/
+  hline : raw.length ≤ maxAuthLineLen
+  /-- Trimmed slice equals `stripTrailingEol raw`. -/
+  htrim : trimmed = stripTrailingEol raw
+  /-- Trimmed slice splits as `"ssh-ed25519 " ++ b64 ++ rem`. -/
+  hsplit : trimmed = ed25519AlgBytes ++ (' ' : UInt8) :: (b64 ++ rem)
+  /-- Base64 key token has length `ed25519PubB64Len`. -/
+  hb64Len : b64.length = ed25519PubB64Len
+  /-- Base64-decoded blob parses to the Ed25519 public key `pk`. -/
+  hblob : ∃ blob, Base64.decode b64 = some blob ∧ decodeEd25519PubBlob blob = some pk
+
+/-- Validated non-empty `authorized_keys` comment predicates. -/
+private structure AuthCommentOk (cmt : List UInt8) : Prop where
+  /-- Comment length fits within `maxAuthCommentLen`. -/
+  hlen : cmt.length ≤ maxAuthCommentLen
+  /-- Comment does not begin with horizontal whitespace. -/
+  hnosp : ∀ x, cmt.head? = some x → isHorizSpace x = false
+  /-- Comment contains no CR or LF bytes. -/
+  hnoeol : cmt.any (fun c => c == '\r' || c == '\n') = false
+  /-- Comment is non-empty. -/
+  hne : 0 < cmt.length
+
+/-- Split `"ssh-ed25519 "` off a trimmed line once `findByte ' '` returned 11 and `take 11` matched. -/
+private theorem auth_split_ed25519 {line rest : List UInt8}
+    (h1 : (line.takeWhile (fun x => x != (32 : UInt8))).length = 11 ∧ 12 ≤ line.length)
+    (h2 : line.take 11 = ed25519AlgBytes ∧ line.drop 12 = rest) :
+    line = ed25519AlgBytes ++ (' ' : UInt8) :: rest := by
+  have hsp : (32 : UInt8) = (' ' : UInt8) := by decide
+  have hs := takeWhile_ne_eq_split h1.1 (by omega)
+  rw [h2.1, h2.2, hsp] at hs
+  exact hs
+
+/-- Split `"ssh-ed25519 "` and the 68-byte base64 key token off a trimmed `authorized_keys` line. -/
+private theorem auth_body_of_parts {trimmed mid rem : List UInt8}
+    (h1 : (trimmed.takeWhile (fun x => x != (32 : UInt8))).length = 11 ∧ 12 ≤ trimmed.length)
+    (h2 : trimmed.take 11 = ed25519AlgBytes ∧ trimmed.drop 12 = mid)
+    (h3 : rem = mid.drop 68) :
+    trimmed = ed25519AlgBytes ++ (' ' : UInt8) :: (mid.take 68 ++ rem) := by
+  rw [auth_split_ed25519 h1 h2, h3, List.take_append_drop]
+
+/-- Close the non-empty-comment success branch of `decodeAuthEd25519LineExec`. -/
+private theorem auth_finish_cmt {raw trimmed rem cmt b64 pk : List UInt8}
+    (hb : AuthEd25519Body raw trimmed rem b64 pk)
+    (hrem : rem = (' ' : UInt8) :: cmt) (hc : AuthCommentOk cmt) :
+    decodeAuthLine raw = some ⟨none, pk, cmt⟩ := by
+  have hne : cmt.isEmpty = false := by
+    cases cmt with
+    | nil =>
+      have := hc.hne
+      simp at this
+    | cons _ _ => rfl
+  have hfull : trimmed = ed25519AlgBytes ++ (' ' : UInt8) ::
+      (b64 ++ if cmt.isEmpty then [] else (' ' : UInt8) :: cmt) := by
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, ← hrem, hb.hsplit]
+  obtain ⟨blob, hdb, hdp⟩ := hb.hblob
+  exact decodeAuthLine_of_ed25519_parts hb.hline hb.htrim hfull hb.hb64Len hdb hdp
+    hc.hlen hc.hnosp hc.hnoeol
+
+/-- Transport a validated comment postcondition from `validateAuthComment` to `AuthCommentOk`. -/
+private theorem auth_cmt_ok_of_vc {s1 s2 : Slice UInt8} {a b c d : Nat}
+    {u : Window a b} {v : Window c d}
+    (hvc : (Window.rest s1 u).length ≤ 128 ∧
+      (∀ x, (Window.rest s1 u).head? = some x → isHorizSpace x = false) ∧
+      (Window.rest s1 u).any (fun c => c == UInt8.ofNat '\r'.toNat || c == UInt8.ofNat '\n'.toNat) =
+        false)
+    (heq : (s1.toList = s2.toList ∧ u.lo = v.lo ∧ u.hi = v.hi) ∧
+      0 < v.hi - v.lo ∧ v.hi ≤ s2.toList.length) :
+    AuthCommentOk (Window.rest s2 v) := by
+  have hrw : Window.rest s1 u = Window.rest s2 v :=
+    window_rest_eq_pair heq.1.1 ⟨heq.1.2.1, heq.1.2.2⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [← hrw]
+    exact hvc.1
+  · rw [← hrw]
+    exact hvc.2.1
+  · rw [← hrw]
+    exact hvc.2.2
+  · simp only [Window.rest, List.length_take, List.length_drop]
+    omega
+
+/-- Close the empty-comment success branch of `decodeAuthEd25519LineExec`. -/
+private theorem auth_finish_nocmt {raw trimmed rem b64 pk : List UInt8}
+    (hb : AuthEd25519Body raw trimmed rem b64 pk) (hrem : rem = []) :
+    decodeAuthLine raw = some ⟨none, pk, []⟩ := by
+  subst hrem
+  obtain ⟨blob, hdb, hdp⟩ := hb.hblob
+  exact decodeAuthLine_of_ed25519_parts hb.hline hb.htrim (by simpa using hb.hsplit)
+    hb.hb64Len hdb hdp (by simp) (by simp) (by simp)
+
+/-- Extract the leading space byte from a `Window` equality witness. -/
+private theorem auth_rem_cons_space {s : Slice UInt8} {a b c d : Nat}
+    {u : Window a b} {v : Window c d}
+    (huv : (v.lo = u.lo + 1 ∧ v.hi = u.hi) ∧ (0 < u.hi - u.lo ∧ u.hi ≤ s.toList.length))
+    (h32 : ∀ h : u.lo < s.toList.length,
+      s.toVector[u.lo]'(by simpa [Slice.len] using h) = (32 : UInt8)) :
+    Window.rest s u = (' ' : UInt8) :: Window.rest s v := by
+  have hidx : u.lo < s.toList.length := by
+    have := u.inside
+    omega
+  have hstep := window_rest_advance_one (s := s) huv.1.1 huv.1.2 (by omega) hidx
+  have hvec := Slice.toList_toVector s
+  have hlenV : u.lo < s.toVector.toList.length := by
+    rw [hvec]
+    exact hidx
+  have hopt := congrArg (fun l => l[u.lo]?) hvec
+  rw [List.getElem?_eq_getElem hlenV, List.getElem?_eq_getElem hidx] at hopt
+  have hbyte : s.toList[u.lo]'hidx = (' ' : UInt8) :=
+    (Option.some.inj hopt).symm.trans ((h32 hidx).trans (by decide))
+  rwa [hbyte] at hstep
+
+/-- Extract `decide p = true` from `b = decide p` and `¬(!b) = true`. -/
+private theorem readerEq_eq_true {b : Bool} {p : Prop} [Decidable p]
+    (h1 : b = decide p) (h2 : ¬(!b) = true) : decide p = true := by
+  cases b <;> simp_all
 
 public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [UInt8])
     requires ed25519PubKeyLen ≤ pkOut.len ensures
@@ -3038,8 +2481,37 @@ public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [U
   try? validateAuthComment (&mut r)
   return ok ()
 
+/-- Offset equations for `take_reader_rest_win`, ordering `shiEq` before `sloEq` so the
+sub-reader window is pinned by its unique upper bound first. This is proof-only evidence. -/
+private structure TakeWinOffsets (n wlo whi slo shi rlo rhi : Nat) : Prop where
+  /-- Sub-reader upper bound matches `wlo + n - wlo`. -/
+  shiEq : shi = wlo + n - wlo
+  /-- Sub-reader starts at `0`. -/
+  sloEq : slo = 0
+  /-- Remainder starts at `wlo + n`. -/
+  rloEq : rlo = wlo + n
+  /-- Remainder preserves `whi`. -/
+  rhiEq : rhi = whi
+  /-- Requested prefix fits in the window. -/
+  nLe : n ≤ whi - wlo
+
+/-- Window-indexed wrapper for `take_reader_rest_raw` fixing `w`, `sub`, and `rem` endpoints. -/
+private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Nat}
+    {w rem : Window alo ahi} {sub : Window blo bhi}
+    (ht : if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hoff : TakeWinOffsets n w.lo w.hi sub.lo sub.hi rem.lo rem.hi) :
+    (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).take n ∧
+    (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
+  take_reader_rest_raw ht ⟨hoff.sloEq, hoff.shiEq, hoff.rloEq, hoff.rhiEq, hoff.nLe⟩
+
 mp prove decodeAuthEd25519LineExec by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := pkOut.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [decodeAuthEd25519LineExec.Pre, decodeAuthEd25519LineExec.Post, stripLineEnd.Pre,
       stripLineEnd.Post, findByte.Pre, findByte.Post, readerEq.Pre, readerEq.Post,
@@ -3049,284 +2521,89 @@ mp prove decodeAuthEd25519LineExec by
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq,
       decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals
-    try
-      have h_err_close : ∀ {p : Prop}, ((err () : Result Unit Unit) = ok () → p) ∧
-          ((err () : Result Unit Unit) = err () → True) :=
-        ⟨(fun h => nomatch h), (fun _ => trivial)⟩
-      have h_err_post : ∀ {p : Prop}, ((err () : Result Unit Unit) = ok () → p) ∧
-          (True → True) :=
-        ⟨(fun h => nomatch h), (fun _ => trivial)⟩
-      first
-      | exact trivial
-      | exact h_err_close
-      | exact h_err_post
-      | exact fun _ => trivial
-      | exact Nat.le_refl _
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-  mp_case obligation =>
+  all_goals try exact trivial
+  all_goals try (
+    have hfb1_lo : _ = _ := congrArg Window.lo h_findByte.2.2
+    have hfb1_hi : _ = _ := congrArg Window.hi h_findByte.2.2
+    simp only [Window.start_lo, Window.start_hi] at hfb1_lo hfb1_hi)
+  all_goals try (
+    have hfb2_lo : _ = _ := congrArg Window.lo h_findByte_2.2.2
+    have hfb2_hi : _ = _ := congrArg Window.hi h_findByte_2.2.2
+    simp only [Window.start_lo, Window.start_hi] at hfb2_lo hfb2_hi)
+  all_goals try (
+    have hreq_lo : _ = _ := congrArg Window.lo h_readerEq.2
+    have hreq_hi : _ = _ := congrArg Window.hi h_readerEq.2
+    simp only [Window.start_lo, Window.start_hi] at hreq_lo hreq_hi)
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
     exfalso
-    have h_not_le : ∀ {a b : Nat} (u : Window a b), ¬u.lo ≤ u.hi → False :=
-      fun u h => h u.inside.2.1
-    have h_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-      fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-    have h_s : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-        u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-      fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-    have h1 := slice_le_max r_data
-    have h2 := r.inside
-    first
-    | exact h_not_le _ (by assumption)
-    | (try have hfb1 := h_s h_findByte.2.2
-       try have hfb2 := h_s h_findByte_2.2.2
-       try have _hin1 := h_in (by assumption : Window 0 r_data.toList.length)
-       try have hin2 := h_in (by assumption : Window r.lo r.hi)
-       try have _hin3 := h_in (by assumption : Window _ _)
-       omega)
-  mp_case pre =>
-    have h_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-      fun u => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-    have h_s : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-        u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-      fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-    have hlen_s : ∀ {s1 s2 : List UInt8}, s1 = s2 → s1.length = s2.length :=
-      fun h => congrArg List.length h
-    have _h1 := slice_le_max r_data
-    have _h2 := r.inside
-    try have hfb1 := h_s h_findByte.2.2
-    try have hfb2 := h_s h_findByte_2.2.2
-    try have _hin1 := h_in (by assumption : Window 0 r_data.toList.length)
-    try have hin2 := h_in (by assumption : Window r.lo r.hi)
-    try have _hlr := hlen_s (by assumption : _ = r_data.toList)
-    try have hlp := hlen_s (by assumption : _ = pkOut.toList)
-    first
-    | (refine ⟨by omega, by omega, by omega, by omega⟩)
-    | (have _hvec := congrArg List.length (by assumption : _ = (#b"ssh-ed25519").toList)
-       have : (#b"ssh-ed25519").toList.length = 11 := by decide
-       omega)
-    | omega
+    grind only [Window.inside, Slice.bounded, sizeMax_eq])
+  all_goals try exact ⟨(fun h => by contradiction), (fun _ => trivial)⟩
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+    = List.length_take, = List.length_drop]
+  all_goals try (
+    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
+  all_goals
+    refine ⟨fun _ => ?_, fun _ => trivial⟩
+    obtain ⟨out, hb64Raw, hwbRaw, hbwLo, _, _⟩ := h_decodeBase64.1.1 h_ok_2
+    have htl' := rw_takeLine_rest (h_stripLineEnd.1.1 h_ok) (by assumption) (by assumption)
+      (by assumption)
+    obtain ⟨hlineLen, htrim⟩ := takeLine_eq_stripTrailingEol htl'
+    have hsp1_eq := rw_findByte_rest h_findByte.2.1 (by assumption) (by assumption)
+    have hdec_alg := readerEq_eq_true h_readerEq.1 h_else_3
+    have halg_pre := (rw_readerEq_rest (s3 := r_data) hdec_alg (by assumption) (by assumption)
+      (by assumption) (by grind only [Window.inside]) (by grind only [Window.inside])).trans
+      (lit_eq_ed25519 (by assumption))
+    have htr68 := take_reader_rest_win (s := r_data) (n := 68) (by assumption)
+      ⟨And.right (by assumption), And.left (by assumption),
+        And.left (by assumption), And.right (by assumption), by grind only [Window.inside]⟩
+    have hdec_b64 := rw_b64_rest (s2 := r_data) hb64Raw (by assumption) (by assumption)
+      (by assumption) (by grind only [Window.inside]) (by grind only [Window.inside])
+    have hdec_blob := (rw_blob_out
+      ⟨(h_decodeEd25519PubBlobExec.1 h_ok_3).1,
+        ⟨by assumption, by assumption, Vector.length_toList⟩,
+        ⟨by
+          have hb2_51 : _ = 51 := hbwLo.trans (by omega)
+          simpa only [hb2_51] using hwbRaw, by omega⟩,
+        by assumption, by assumption⟩).trans
+      (congrArg (fun l => some (List.take 32 l)) (by assumption : a.toList = _).symm)
+    have htw11 := hsp1_eq.symm.trans (Classical.not_not.mp h_else_2)
+    have hsplit_body := auth_body_of_parts
+      ⟨htw11, by
+        simp only [Window.rest, List.length_take, List.length_drop]
+        exact Nat.le_min.mpr ⟨by grind only [Window.inside], by grind only [Window.inside]⟩⟩
+      ⟨(congrArg (List.take 11)
+          (window_rest_eq_pair rfl ⟨by grind only, by grind only⟩)).trans halg_pre,
+        by
+          simp only [Window.rest, List.drop_take, List.drop_drop]
+          congr 1
+          · grind only [Window.inside]
+          · congr 1
+            grind only [Window.inside]⟩
+      htr68.2
+    have hbody := AuthEd25519Body.mk (by simpa [maxAuthLineLen] using hlineLen) htrim
+      hsplit_body
+      (by
+        simp only [List.length_take, Window.rest, List.length_drop, ed25519PubB64Len]
+        exact Nat.min_eq_left
+          (Nat.le_min.mpr ⟨by grind only [Window.inside], by grind only [Window.inside]⟩))
+      ⟨out, hdec_b64, by simpa [ed25519PubKeyLen] using hdec_blob⟩
+    have hvc := h_validateAuthComment.1 h_ok_4
   case post.ok.else.else.else.else.ok.else.ok.then.else.else.ok =>
-    refine ⟨fun _ => ?_, fun _ => trivial⟩
-    have hs_lit_eq : ∀ {s : Slice UInt8},
-        s.toList =
-          (#v[115, 115, 104, 45, 101, 100, 50, 53, 53, 49, 57] : Vector UInt8 11).toList →
-        s.toList = ed25519AlgBytes :=
-      fun h => by simpa [ed25519AlgBytes] using h
-    have hs_lit := hs_lit_eq (by assumption)
-    obtain ⟨out, hb64_raw, hwb_raw, hbw_lo, _, _⟩ := h_decodeBase64.1.1 h_ok_2
-    obtain ⟨b64, hline_len, htrim, hsplit, hb64_len, hdec_b64, hdec_blob⟩ :=
-      by
-        apply decodeAuthEd25519_ok_parts
-        · exact h_stripLineEnd.1.1 h_ok
-        · exact h_else
-        · exact h_findByte.2.1
-        · exact h_findByte.2.2
-        · exact h_else_2
-        · exact h_readerEq.1
-        · exact h_else_3
-        · exact hs_lit
-        · exact h_findByte_2.2.2
-        · exact hb64_raw
-        · exact hwb_raw
-        · exact hbw_lo
-        · exact h_else_5
-        · exact (h_decodeEd25519PubBlobExec.1 h_ok_3).1
-        all_goals assumption
-    obtain ⟨hcmt_len, hcmt_nosp, hcmt_noeol, hcmt_rem_raw⟩ := h_validateAuthComment.1 h_ok_4
-    have hfinish : ∀ {s_c : Slice UInt8} {a b c d e f g h i j k l : Nat}
-        {u : Window a b} {v : Window c d} {wl : Window e f}
-        {w_c : Window g h} {b_c : Window i j} {w_f : Window k l},
-        (Window.rest s_c w_c).length ≤ 128 →
-        (∀ x, (Window.rest s_c w_c).head? = some x → isHorizSpace x = false) →
-        (Window.rest s_c w_c).any (fun c => c == '\r' || c == '\n') = false →
-        Window.rest s_c b_c = Window.rest s_c w_c →
-        s_c.toList = r_data.toList →
-        w_c.lo = v.lo ∧ w_c.hi = v.hi →
-        w_f.lo = b_c.lo ∧ w_f.hi = b_c.hi →
-        v.lo = u.lo + 1 ∧ v.hi = u.hi →
-        u.lo ≤ u.hi ∧ u.hi ≤ r_data.toList.length →
-        0 < u.hi - u.lo →
-        ¬v.hi - v.lo = 0 →
-        (hidx : u.lo < r_data.toList.length) →
-        r_data.toVector[u.lo]'(by simpa [Slice.len] using hidx) = (32 : UInt8) →
-        Window.rest r_data wl = stripTrailingEol (Window.rest r_data r) →
-        Window.rest r_data wl =
-          ed25519AlgBytes ++ (' ' : UInt8) :: (b64 ++ Window.rest r_data u) →
-        decodeAuthLine (Window.rest r_data r) =
-          some ⟨none, List.take ed25519PubKeyLen _, Window.rest r_data v⟩ ∧
-          Window.rest r_data w_f = Window.rest r_data v :=
-      fun {s_c _ _ _ _ _ _ _ _ _ _ _ _ u v wl w_c b_c w_f}
-          hl hn he hr hs hwc hwf ⟨hv1, hv2⟩ ⟨_, hui⟩ hpos hne hidx h32 htr_wl hsp => by
-        have hceq : Window.rest s_c w_c = Window.rest r_data v := window_rest_eq_pair hs hwc
-        rw [hceq] at hl hn he
-        have hrem : Window.rest r_data w_f = Window.rest r_data v :=
-          rw_cmt_rest hr hs hwc hwf
-        have hstep := window_rest_advance_one (s := r_data) hv1 hv2 (by omega) hidx
-        have h32' : r_data.toList[u.lo]'hidx = (32 : UInt8) := by
-          have hvec := Slice.toList_toVector r_data
-          have hlen_v : u.lo < r_data.toVector.toList.length := by rw [hvec]; exact hidx
-          have hopt := congrArg (fun l => l[u.lo]?) hvec
-          rw [List.getElem?_eq_getElem hlen_v, List.getElem?_eq_getElem hidx] at hopt
-          exact (Option.some.inj hopt).symm.trans h32
-        have hsp_c : (32 : UInt8) = (' ' : UInt8) := by decide
-        rw [h32', hsp_c] at hstep
-        have hv_pos : 0 < (Window.rest r_data v).length := by
-          simp only [Window.rest, List.length_take, List.length_drop]; omega
-        have hv_ne : (Window.rest r_data v).isEmpty = false := by
-          cases hlst : Window.rest r_data v with
-          | nil => simp [hlst] at hv_pos
-          | cons _ _ => rfl
-        have hfull :
-            Window.rest r_data wl =
-              ed25519AlgBytes ++ (' ' : UInt8) ::
-                (b64 ++ if (Window.rest r_data v).isEmpty then []
-                        else (' ' : UInt8) :: Window.rest r_data v) := by
-          simp only [hv_ne, Bool.false_eq_true, ↓reduceIte, ← hstep, hsp]
-        exact ⟨decodeAuthLine_of_ed25519_parts hline_len htr_wl hfull hb64_len hdec_b64
-          hdec_blob (by simpa [maxAuthCommentLen] using hl) hn he, hrem⟩
-    obtain ⟨h1, h2⟩ := hfinish hcmt_len hcmt_nosp hcmt_noeol hcmt_rem_raw (by assumption)
-      (by assumption) (by assumption) (by assumption) (by assumption) h_then h_else_7
-      (by omega) (by simpa using h_else_6) htrim hsplit
-    exact ⟨_, h1, h2⟩
+    have hrem_cmt := rw_cmt_rest hvc.2.2.2 (by assumption) (by assumption) (by assumption)
+    have hcons := auth_rem_cons_space (s := r_data)
+      ⟨by assumption, h_then, by grind only [Window.inside]⟩
+      (fun _ => by simpa using h_else_6)
+    exact ⟨_, auth_finish_cmt hbody hcons
+      (auth_cmt_ok_of_vc ⟨hvc.1, hvc.2.1, hvc.2.2.1⟩
+        ⟨⟨by assumption, by grind only, by grind only⟩,
+          by grind only [Window.inside], by grind only [Window.inside]⟩),
+      hrem_cmt⟩
   case post.ok.else.else.else.else.ok.else.ok.else.ok =>
-    refine ⟨fun _ => ?_, fun _ => trivial⟩
-    have hs_lit_eq : ∀ {s : Slice UInt8},
-        s.toList =
-          (#v[115, 115, 104, 45, 101, 100, 50, 53, 53, 49, 57] : Vector UInt8 11).toList →
-        s.toList = ed25519AlgBytes :=
-      fun h => by simpa [ed25519AlgBytes] using h
-    have hs_lit := hs_lit_eq (by assumption)
-    obtain ⟨out, hb64_raw, hwb_raw, hbw_lo, _, _⟩ := h_decodeBase64.1.1 h_ok_2
-    obtain ⟨b64, hline_len, htrim, hsplit, hb64_len, hdec_b64, hdec_blob⟩ :=
-      by
-        apply decodeAuthEd25519_ok_parts
-        · exact h_stripLineEnd.1.1 h_ok
-        · exact h_else
-        · exact h_findByte.2.1
-        · exact h_findByte.2.2
-        · exact h_else_2
-        · exact h_readerEq.1
-        · exact h_else_3
-        · exact hs_lit
-        · exact h_findByte_2.2.2
-        · exact hb64_raw
-        · exact hwb_raw
-        · exact hbw_lo
-        · exact h_else_5
-        · exact (h_decodeEd25519PubBlobExec.1 h_ok_3).1
-        all_goals assumption
-    obtain ⟨_, _, _, hcmt_rem_raw⟩ := h_validateAuthComment.1 h_ok_4
-    have hfinish : ∀ {s_c : Slice UInt8} {a b c d e f g h i j : Nat}
-        {u : Window a b} {wl : Window c d} {w_c : Window e f} {b_c : Window g h} {w_f : Window i j},
-        Window.rest s_c b_c = Window.rest s_c w_c →
-        s_c.toList = r_data.toList →
-        w_c.lo = u.lo ∧ w_c.hi = u.hi →
-        w_f.lo = b_c.lo ∧ w_f.hi = b_c.hi →
-        ¬0 < u.hi - u.lo →
-        Window.rest r_data wl = stripTrailingEol (Window.rest r_data r) →
-        Window.rest r_data wl =
-          ed25519AlgBytes ++ (' ' : UInt8) :: (b64 ++ Window.rest r_data u) →
-        decodeAuthLine (Window.rest r_data r) =
-          some ⟨none, List.take ed25519PubKeyLen _, []⟩ ∧
-          Window.rest r_data w_f = [] :=
-      fun {s_c _ _ _ _ _ _ _ _ _ _ u wl w_c b_c w_f} hr hs hwc hwf hle htr_wl hsp => by
-        have hrem : Window.rest r_data w_f = Window.rest r_data u := rw_cmt_rest hr hs hwc hwf
-        have hnil : Window.rest r_data u = [] :=
-          Window.rest_empty r_data u (by have := u.inside; omega)
-        rw [hnil] at hsp
-        exact ⟨decodeAuthLine_of_ed25519_parts hline_len htr_wl (by simpa using hsp)
-          hb64_len hdec_b64 hdec_blob (by simp) (by simp) (by simp), hrem.trans hnil⟩
-    exact ⟨[], hfinish hcmt_rem_raw (by assumption) (by assumption) (by assumption) h_else_6
-      htrim hsplit⟩
-  mp_case post =>
-    have h_lo_hi : ∀ {a b : Nat} (u : Window a b), u.lo ≤ u.hi := fun u => u.inside.2.1
-    have h_hi_b : ∀ {a b : Nat} (u : Window a b), u.hi ≤ b := fun u => u.inside.2.2.1
-    have h_a_lo : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo := fun u => u.inside.1
-    have h_rm := (slice_le_max r_data).2
-    have h_s : ∀ {a b : Nat} {v : Window a b} {u : Window v.lo v.hi},
-        u = v.start → u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi :=
-      fun {_ _ v _} h => by subst h; exact ⟨rfl, rfl, v.inside.2.1⟩
-    repeat' apply And.intro
-    all_goals
-      first
-      | exact h_rm
-      | exact (slice_le_max _).2
-      | exact Nat.zero_le _
-      | exact Nat.le_refl _
-      | decide
-      | exact h_lo_hi _
-      | exact h_hi_b _
-      | (have h1 := h_a_lo (by assumption : Window r.lo r.hi)
-         have h2 := h_a_lo (by assumption : Window _ _)
-         omega)
-      | (have h1 := h_hi_b (by assumption : Window r.lo r.hi)
-         have h2 := h_hi_b (by assumption : Window _ _)
-         omega)
-      | (have h_r := r.inside
-         try have hfb1 := h_s h_findByte.2.2
-         try have hfb2 := h_s h_findByte_2.2.2
-         have _h_p := (by assumption : _ ∧ _ ≤ r_data.toList.length)
-         omega)
-      | (have h_v : ∀ {s : Slice UInt8} {n : Nat} {v : Vector UInt8 n},
-             s.toList = v.toList → s.toList.length = n :=
-           fun h => by rw [h, Vector.length_toList]
-         exact h_v (by assumption))
-      | (have h_l := congrArg List.length (by assumption : _ = pkOut.toList)
-         exact h_l)
-      | (have h_r := r.inside
-         have _h_u := (by assumption : Window 0 r_data.toList.length).inside
-         have h_b := (by assumption : Window _ _).inside
-         have h_l := slice_len_eq (by assumption : _ = r_data.toList)
-         omega)
-      | (have h_c : ∀ {a b c d e f n : Nat} {w' : Window a b} {u : Window c d} {v : Window e f}
-             (z : Window v.lo v.hi),
-             v.lo = u.lo ∧ v.hi = u.hi → u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo →
-             w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ r_data.toList.length →
-               z.hi ≤ r_data.toList.length :=
-           fun z ⟨_, _h2⟩ ⟨_, _h3⟩ ⟨_, _h4⟩ => by
-             have h1 := z.inside.2.2.1
-             omega
-         apply h_c
-         all_goals assumption)
-      | (have h_hi_vec : ∀ {s : Slice UInt8} {n : Nat} {v : Vector UInt8 n}
-             (u : Window 0 n), s.toList = v.toList → u.hi ≤ s.toList.length :=
-           fun u h => by
-             have := u.inside.2.2.1
-             rw [h, Vector.length_toList]
-             exact this
-         apply h_hi_vec
-         assumption)
-      | (have h_tr_hi : ∀ {s x : Slice UInt8} {n a b c d : Nat}
-           {w' : Window a b} {u : Window c d},
-             (@ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-               (x.toList = s.toList)
-               (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) →
-             u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo →
-             w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length →
-             u.hi ≤ x.toList.length :=
-           fun {s x n _ _ _ _ w' u} ht ⟨_, hu⟩ ⟨_, hw⟩ => by
-             by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
-             · have hxs : x.toList = s.toList := by
-                 rw [show @ite Prop _ instDecidableAnd _ _ = (x.toList = s.toList)
-                   from ite_eq_left hc] at ht
-                 exact ht
-               have := congrArg List.length hxs; omega
-             · have hxt : x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList) := by
-                 rw [show @ite Prop _ instDecidableAnd _ _ =
-                     (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))
-                   from ite_eq_right hc] at ht
-                 exact ht
-               have := congrArg List.length hxt
-               simp only [List.length_take, List.length_drop] at this; omega
-         apply h_tr_hi
-         all_goals assumption)
+    have hrem_cmt := rw_cmt_rest hvc.2.2.2 (by assumption) (by assumption) (by assumption)
+    have hrem_nil := hrem_cmt.trans (Window.rest_empty r_data _ (by grind only [Window.inside]))
+    exact ⟨[], auth_finish_nocmt hbody (hrem_cmt.symm.trans hrem_nil), hrem_nil⟩
 
 /-! ## OpenSSH envelope and constant-time Ed25519 private key block -/
 
@@ -3373,350 +2650,7 @@ public def KdfData.toSpec (kd : KdfData) (salt : List UInt8) : OpenSshKdf :=
   | .none => .none
   | .bcrypt => .bcrypt salt kd.rounds
 
-private theorem kdf_err_close {α : Type} {p : Prop} :
-    (∀ x : α, (err () : Result Unit α) = ok x → p) ∧
-      ((err () : Result Unit α) = err () → True) :=
-  ⟨(fun _ h => nomatch h), (fun _ => trivial)⟩
-
-private theorem kdf_rest_eq {α : Type} {target s : Slice α} {a b c d : Nat}
-    {u : Window a b} {v : Window c d} (hs : s.toList = target.toList)
-    (hl : u.lo = v.lo ∧ u.hi = v.hi) : Window.rest s u = Window.rest target v := by
-  simp only [Window.rest, hs, hl.1, hl.2]
-
-private theorem kdf_rhs_eq {α β : Type} {target : Slice β}
-    {f : List β → Option (α × List β)} {a : List β} {s : Slice β} {x : α}
-    {l1 h1 l2 h2 : Nat} {u : Window l1 h1} {v : Window l2 h2}
-    (hf : f a = some (x, Window.rest s u)) (hs : s.toList = target.toList)
-    (hl : v.lo = u.lo ∧ v.hi = u.hi) : f a = some (x, Window.rest target v) := by
-  simpa only [Window.rest, hs, hl.1, hl.2] using hf
-
 private theorem kdf_pow32 : UInt64.toNat (2 ^ 32) = 4294967296 := by decide
-
-private theorem kdf_rest_len {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {a : Nat} (u : Window a r.hi) : (Window.rest r_data u).length = u.hi - u.lo := by
-  have := u.inside
-  have := r.inside
-  simp only [Window.rest, List.length_take, List.length_drop, sizeMax_eq] at *
-  omega
-
-private theorem kdf_tr_hi {s x : Slice UInt8} {n a b c d : Nat} {w' : Window a b} {u : Window c d}
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (_hsub : u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    u.hi ≤ x.toList.length := by
-  by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
-  · have hxs : x.toList = s.toList := by
-      rw [show @ite Prop _ instDecidableAnd _ _ = (x.toList = s.toList) from ite_eq_left hc] at ht
-      exact ht
-    have := congrArg List.length hxs
-    omega
-  · have hxt : x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList) := by
-      rw [show @ite Prop _ instDecidableAnd _ _ =
-          (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))
-        from ite_eq_right hc] at ht
-      exact ht
-    have := congrArg List.length hxt
-    simp only [List.length_take, List.length_drop] at this
-    omega
-
-private theorem kdf_tr_hi2 {s x : Slice UInt8} {n a b c d e f : Nat}
-    {w' : Window a b} {vm : Window c d} {u : Window e f}
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (hm : u.lo = vm.lo ∧ u.hi = vm.hi)
-    (hsub : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    u.hi ≤ x.toList.length := by
-  by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
-  · have hxs : x.toList = s.toList := by
-      rw [show @ite Prop _ instDecidableAnd _ _ = (x.toList = s.toList) from ite_eq_left hc] at ht
-      exact ht
-    have := congrArg List.length hxs
-    omega
-  · have hxt : x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList) := by
-      rw [show @ite Prop _ instDecidableAnd _ _ =
-          (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))
-        from ite_eq_right hc] at ht
-      exact ht
-    have := congrArg List.length hxt
-    simp only [List.length_take, List.length_drop] at this
-    omega
-
-private theorem kdf_tr_hi_len {s x : Slice UInt8} {n a b c d e f : Nat}
-    {w' : Window a b} {vm : Window c d} {u : Window e f}
-    (h1 : u.lo = vm.lo ∧ u.hi = vm.hi)
-    (hsub : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length)
-    (hx : x.toList = s.toList) : u.hi ≤ x.toList.length := by
-  have := congrArg List.length hx
-  omega
-
-private theorem kdf_tr_hi_start_eq {s x : Slice UInt8} {n a b c d e f g h : Nat}
-    {w' : Window a b} {vm : Window c d} {v1 : Window e f} {b1 : Window v1.lo v1.hi}
-    {u : Window g h} {P : Prop}
-    (h2 : u.lo = b1.lo ∧ u.hi = b1.hi)
-    (hs : P ∧ b1 = v1.start)
-    (h1 : v1.lo = vm.lo ∧ v1.hi = vm.hi)
-    (hsub : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length)
-    (hx : x.toList = s.toList) :
-    u.hi ≤ x.toList.length := by
-  have hs' := hs.2
-  subst hs'
-  have := congrArg List.length hx
-  simp only [Window.start_hi] at h2
-  omega
-
-private theorem kdf_tr_hi_start {s x : Slice UInt8} {n a b c d e f g h : Nat}
-    {w' : Window a b} {vm : Window c d} {v1 : Window e f} {b1 : Window v1.lo v1.hi}
-    {u : Window g h} {P : Prop}
-    (h2 : u.lo = b1.lo ∧ u.hi = b1.hi)
-    (hs : P ∧ b1 = v1.start)
-    (h1 : v1.lo = vm.lo ∧ v1.hi = vm.hi)
-    (hsub : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length)
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) :
-    u.hi ≤ x.toList.length := by
-  have hs' := hs.2
-  subst hs'
-  exact kdf_tr_hi2 ht ⟨by simp [h2.1, h1.1], by simp [h2.2, h1.2]⟩ hsub hw
-
-private theorem kdf_take_len_eq {s x : Slice UInt8} {n a b : Nat} {w' : Window a b}
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    x.toList.length = n := by
-  by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
-  · rw [show @ite Prop _ instDecidableAnd _ _ = (x.toList = s.toList) from ite_eq_left hc] at ht
-    have := congrArg List.length ht
-    omega
-  · rw [show @ite Prop _ instDecidableAnd _ _ =
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))
-      from ite_eq_right hc] at ht
-    have := congrArg List.length ht
-    simp only [List.length_take, List.length_drop] at this
-    omega
-
-private theorem kdf_vm_le_take {s x : Slice UInt8} {n a b c d : Nat}
-    {w' : Window a b} {vm : Window c d}
-    (h2 : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    vm.hi ≤ x.toList.length := by
-  have := kdf_take_len_eq ht hw
-  omega
-
-private theorem kdf_vm_le_take_start {s x : Slice UInt8} {n a b c d e f g h : Nat}
-    {w' : Window a b} {vm : Window c d} {v1 : Window e f} {b1 : Window v1.lo v1.hi}
-    {u : Window g h} {P : Prop}
-    (h2 : u.lo = b1.lo ∧ u.hi = b1.hi)
-    (hs : P ∧ b1 = v1.start)
-    (h1 : v1.lo = vm.lo ∧ v1.hi = vm.hi)
-    (hsub : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    u.hi ≤ x.toList.length := by
-  have hs' := hs.2
-  subst hs'
-  simp only [Window.start_hi] at h2
-  have := kdf_take_len_eq ht hw
-  omega
-
-private theorem kdf_hi_le_by_win {a b m : Nat} (z : Window a b) (h : b ≤ m) : z.hi ≤ m :=
-  Nat.le_trans z.inside.2.2.1 h
-
-private theorem kdf_ofVec_len {α : Type} {s t : Slice α} {v : Vector α s.toList.length}
-    (h : s.toList = t.toList) : (Slice.ofVector v).len = t.toList.length := by
-  simp only [Slice.len, Slice.toList_ofVector, Vector.length_toList, h]
-
-private theorem kdf_sub_le_take {s x : Slice UInt8} {n a b : Nat} {w' : Window a b}
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList)))
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    w'.lo + n - w'.lo ≤ x.toList.length := by
-  have := kdf_take_len_eq ht hw
-  omega
-
-private theorem kdf_hi_le_data2 {s : Slice UInt8} {n a b c d e f : Nat}
-    {w' : Window a b} {vm : Window c d} {v : Window e f} (z : Window v.lo v.hi)
-    (h1 : v.lo = vm.lo ∧ v.hi = vm.hi)
-    (h2 : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    z.hi ≤ s.toList.length := by
-  have := z.inside.2.2.1
-  omega
-
-private theorem kdf_hi_le_take {s x : Slice UInt8} {n a b c d e f : Nat}
-    {w' : Window a b} {vm : Window c d} {v : Window e f} (z : Window v.lo v.hi)
-    (h1 : v.lo = vm.lo ∧ v.hi = vm.hi)
-    (h2 : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length)
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) :
-    z.hi ≤ x.toList.length := by
-  have := z.inside.2.2.1
-  have := kdf_take_len_eq ht hw
-  omega
-
-private theorem kdf_hi_le_data3 {s : Slice UInt8} {n a b c d e f g h : Nat}
-    {w' : Window a b} {vm : Window c d} {v1 : Window e f} {v2 : Window g h}
-    (z : Window v2.lo v2.hi)
-    (h0 : v2.lo = v1.lo ∧ v2.hi = v1.hi)
-    (h1 : v1.lo = vm.lo ∧ v1.hi = vm.hi)
-    (h2 : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length) :
-    z.hi ≤ s.toList.length := by
-  have := z.inside.2.2.1
-  omega
-
-private theorem kdf_hi_le_take2 {s x : Slice UInt8} {n a b c d e f g h : Nat}
-    {w' : Window a b} {vm : Window c d} {v : Window e f} {u : Window g h}
-    (z : Window v.lo v.hi)
-    (h0 : u.lo = z.lo ∧ u.hi = z.hi)
-    (h1 : v.lo = vm.lo ∧ v.hi = vm.hi)
-    (h2 : vm.lo = 0 ∧ vm.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length)
-    (ht :
-      @ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-        (x.toList = s.toList)
-        (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) :
-    u.hi ≤ x.toList.length :=
-  h0.2 ▸ kdf_hi_le_take z h1 h2 hw ht
-
-private theorem kdf_sub_hi {r_data : Slice UInt8} {a b c d e f n : Nat}
-    {w' : Window a b} {u : Window c d} {v : Window e f} (z : Window v.lo v.hi)
-    (hv : v.lo = u.lo ∧ v.hi = u.hi) (hu : u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo)
-    (hw : w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ r_data.toList.length) :
-    z.hi ≤ r_data.toList.length := by
-  have := z.inside.2.2.1
-  omega
-
-private theorem vec_len_eq {α : Type} {s : Slice α} {n : Nat} {v : Vector α n}
-    (h : s.toList = v.toList) : s.toList.length = n := by
-  rw [h, Vector.length_toList]
-
-private theorem win_sub_lo {a b : Nat} (u : Window a b) : a ≤ u.lo := u.inside.1
-private theorem win_sub_mid {a b : Nat} (u : Window a b) : u.lo ≤ u.hi := u.inside.2.1
-private theorem kdf_take_ok {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {a b n : Nat} {u : Window a b} (v : Window r.lo r.hi)
-    (hv : u.lo = v.lo ∧ u.hi = v.hi) (hle : ¬v.hi - v.lo < n) :
-    u.lo ≤ u.lo + n ∧ u.lo + n ≤ r_data.toList.length := by
-  have := v.inside
-  have := r.inside
-  omega
-
-private theorem kdf_not_overflow {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {a b n : Nat} {u : Window a b} (v : Window r.lo r.hi)
-    (hv : u.lo = v.lo ∧ u.hi = v.hi) (hle : ¬v.hi - v.lo < n)
-    (hneg : ¬u.lo + n < 4294967295 + 1) : False := by
-  have := v.inside
-  have := r.inside
-  have := (slice_le_max r_data).2
-  omega
-
-private theorem kdf_not_overflow_self {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {n : Nat} (v : Window r.lo r.hi) (hle : ¬v.hi - v.lo < n)
-    (hneg : ¬v.lo + n < 4294967295 + 1) : False := by
-  have := v.inside
-  have := r.inside
-  have := (slice_le_max r_data).2
-  omega
-
-private theorem kdf_not_take_ok_self {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {n : Nat} (v : Window r.lo r.hi) (hle : ¬v.hi - v.lo < n)
-    (hneg : ¬(v.lo ≤ v.lo + n ∧ v.lo + n ≤ r_data.toList.length)) : False := by
-  have := v.inside
-  have := r.inside
-  exact hneg ⟨by omega, by omega⟩
-
-private theorem kdf_not_take_ok {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {a b n : Nat} {u : Window a b} (v : Window r.lo r.hi)
-    (hv : u.lo = v.lo ∧ u.hi = v.hi) (hle : ¬v.hi - v.lo < n)
-    (hneg : ¬(u.lo ≤ u.lo + n ∧ u.lo + n ≤ r_data.toList.length)) : False :=
-  hneg (kdf_take_ok v hv hle)
-
-private theorem kdf_be4_lt {P : UInt64 → Prop} {Q R : Prop} {v : UInt64} {r : Result PUnit UInt64}
-    (h : ((∀ w, r = ok w → P w ∧ w < 2 ^ 32) ∧ Q) ∧ R)
-    (hok : r = ok v) : v.toNat < 4294967296 := by
-  have hlt := (h.1.1 v hok).2
-  rwa [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-
-private theorem kdf_lo_le2 {a b c d e f : Nat}
-    {u : Window a b} {vm : Window c d} {v : Window e f}
-    (z : Window v.lo v.hi) (h1 : v.lo = vm.lo ∧ v.hi = vm.hi)
-    (h2 : vm.lo = u.lo ∧ vm.hi = u.hi) : u.lo ≤ z.lo :=
-  h2.1 ▸ h1.1 ▸ z.inside.1
-
-private theorem kdf_hi_le2 {a b c d e f : Nat}
-    {u : Window a b} {vm : Window c d} {v : Window e f}
-    (z : Window v.lo v.hi) (h1 : v.lo = vm.lo ∧ v.hi = vm.hi)
-    (h2 : vm.lo = u.lo ∧ vm.hi = u.hi) : z.hi ≤ u.hi :=
-  h2.2 ▸ h1.2 ▸ z.inside.2.2.1
-
-private theorem kdf_lo_le_r {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {c d : Nat} {v : Window c d} (vm : Window r.lo r.hi)
-    (z : Window v.lo v.hi) (h : v.lo = vm.lo ∧ v.hi = vm.hi) : r.lo ≤ z.lo :=
-  Nat.le_trans vm.inside.1 (h.1 ▸ z.inside.1)
-
-private theorem kdf_hi_le_r {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {c d : Nat} {v : Window c d} (vm : Window r.lo r.hi)
-    (z : Window v.lo v.hi) (h : v.lo = vm.lo ∧ v.hi = vm.hi) : z.hi ≤ r.hi :=
-  Nat.le_trans (h.2 ▸ z.inside.2.2.1) vm.inside.2.2.1
-
-private theorem kdf_hi_le_data {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {c d : Nat} {v : Window c d} (vm : Window r.lo r.hi)
-    (z : Window v.lo v.hi) (h : v.lo = vm.lo ∧ v.hi = vm.hi) : z.hi ≤ r_data.toList.length :=
-  Nat.le_trans (kdf_hi_le_r vm z h) r.inside.2.2.1
-
-private theorem kdf_hi_le_len_r {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {a b : Nat} (u : Window a b) (vm : Window r.lo r.hi) (h : u.lo = vm.lo ∧ u.hi = vm.hi) :
-    u.hi ≤ r_data.toList.length :=
-  Nat.le_trans (h.2 ▸ vm.inside.2.2.1) r.inside.2.2.1
-
-private theorem kdf_lo_le {a b c d : Nat} {u : Window a b} {v : Window c d}
-    (z : Window v.lo v.hi) (h : v.lo = u.lo ∧ v.hi = u.hi) : u.lo ≤ z.lo :=
-  h.1 ▸ z.inside.1
-
-private theorem kdf_hi_le {a b c d : Nat} {u : Window a b} {v : Window c d}
-    (z : Window v.lo v.hi) (h : v.lo = u.lo ∧ v.hi = u.hi) : z.hi ≤ u.hi :=
-  h.2 ▸ z.inside.2.2.1
-
-private theorem kdf_add_sub_le {a n len : Nat} (h : a ≤ a + n ∧ a + n ≤ len) :
-    a + (a + n - a) ≤ len := by
-  omega
-
-private theorem kdf_sub_le_len {a n len : Nat} (h : a ≤ a + n ∧ a + n ≤ len) :
-    a + n - a ≤ len :=
-  Nat.le_trans (Nat.sub_le _ _) h.2
-
-private theorem kdf_lo_le_add {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {n : Nat} (u : Window r.lo r.hi) : r.lo ≤ u.lo + n :=
-  Nat.le_trans u.inside.1 (Nat.le_add_right _ _)
-
-private theorem kdf_add_le_hi {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    {n : Nat} (u : Window r.lo r.hi) (h : ¬u.hi - u.lo < n) : u.lo + n ≤ u.hi := by
-  have := u.inside
-  omega
 
 private theorem kdf_win_hi {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
     (u : Window r.lo r.hi) : u.hi ≤ r_data.toList.length :=
@@ -3817,21 +2751,6 @@ private theorem kdf_eq_lit {s1 s2 : Slice UInt8} {a b : Nat} {u : Window a b}
     (ht : f = true) : Window.rest s1 u = s2.toList :=
   of_decide_eq_true (hr.1.symm.trans ht)
 
-private theorem kdf_salt_len {s t : Slice UInt8} (h : s.toList = t.toList) :
-    s.len = t.toList.length := by
-  simp only [Slice.len, h]
-
-private theorem win_sub_hi {a b : Nat} (u : Window a b) : u.hi ≤ b := u.inside.2.2.1
-
-private theorem win_start_eq {a b : Nat} {v : Window a b} {u : Window v.lo v.hi}
-    (h : u = v.start) : u.lo = v.lo ∧ u.hi = v.hi ∧ v.lo ≤ v.hi := by
-  subst h
-  exact ⟨rfl, rfl, v.inside.2.1⟩
-
-private theorem window_rest_nil {α : Type} {s : Slice α} {a b : Nat} {u : Window a b}
-    (h : u.hi = u.lo) : Window.rest s u = [] := by
-  simp [Window.rest, h]
-
 private theorem kdf_advance_drop {r_data : Slice UInt8} {a b c d : Nat}
     {u : Window a b} {v : Window c d} {n : Nat}
     (hv : v.lo = u.lo + n ∧ v.hi = u.hi) (_hsub : u.lo + n ≤ u.hi) :
@@ -3901,21 +2820,28 @@ private theorem kdf_none_close {bs mid tail : List UInt8}
     kdfP bs = some (.none, tail) := by
   simp only [kdfP, parser_bind, parser_pure, parser_failure, bindP, h1, h2, ↓reduceIte, pureP]
 
+/-- Parsed components of a `bcrypt` KDF section for `kdf_bcrypt_close`. -/
+private structure KdfBcryptParts (bs mid tail opts salt afterSalt : List UInt8)
+    (rounds : UInt64) : Prop where
+  /-- KDF name decoded to `"bcrypt"`. -/
+  h1 : lengthPrefixed maxKdfNameLen bs = some (bcryptBytes, mid)
+  /-- KDF options decoded to `opts`. -/
+  h2 : lengthPrefixed maxKdfOptsLen mid = some (opts, tail)
+  /-- Salt decoded from `opts`. -/
+  h3 : lengthPrefixed maxBcryptSaltLen opts = some (salt, afterSalt)
+  /-- Round count decoded from the remainder of `opts`. -/
+  h4 : be4 afterSalt = some (rounds.toNat, [])
+  /-- Salt is non-empty. -/
+  hsalt : 1 ≤ salt.length
+  /-- Round count is positive. -/
+  hrounds : 0 < rounds.toNat
+
 private theorem kdf_bcrypt_close {bs mid tail opts salt afterSalt : List UInt8}
-    {rounds : UInt64}
-    (h1 : lengthPrefixed maxKdfNameLen bs = some (bcryptBytes, mid))
-    (h2 : lengthPrefixed maxKdfOptsLen mid = some (opts, tail))
-    (h3 : lengthPrefixed maxBcryptSaltLen opts = some (salt, afterSalt))
-    (h4 : be4 afterSalt = some (rounds.toNat, []))
-    (hsalt : 1 ≤ salt.length) (hrounds : 0 < rounds.toNat) :
+    {rounds : UInt64} (h : KdfBcryptParts bs mid tail opts salt afterSalt rounds) :
     kdfP bs = some (.bcrypt salt rounds.toUInt32, tail) := by
   have hne : bcryptBytes ≠ noneBytes := by decide
   have hu32 : UInt32.ofNat rounds.toNat = rounds.toUInt32 := rfl
-  have hrt : (UInt32.ofNat rounds.toNat).toNat = rounds.toNat := by
-    have hlt := be4_lt h4
-    simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hlt]
-  simp only [kdfP, parser_bind, parser_seqRight, parser_pure, parser_failure, bindP, h1, h2, hne,
-    ↓reduceIte]
+  simp only [kdfP, parser_bind, parser_pure, parser_failure, bindP, h.h1, h.h2, hne, ↓reduceIte]
   have hwin : within opts
       (do
         let s ← lengthPrefixed maxBcryptSaltLen
@@ -3925,11 +2851,11 @@ private theorem kdf_bcrypt_close {bs mid tail opts salt afterSalt : List UInt8}
       some (OpenSshKdf.bcrypt salt rounds.toUInt32) := by
     rw [within_some]
     have hrt' : rounds.toUInt32.toNat = rounds.toNat := by
-      have hlt := be4_lt h4
+      have hlt := be4_lt h.h4
       change (UInt32.ofNat rounds.toNat).toNat = rounds.toNat
       simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hlt]
-    simp only [parser_bind, parser_pure, bindP, h3, u32BE, mapP, h4, guardP, hu32, hrt', hsalt,
-      hrounds, and_self, decide_true, ↓reduceIte, pureP]
+    simp only [parser_bind, parser_pure, bindP, h.h3, u32BE, mapP, h.h4, guardP, hu32, hrt',
+      h.hsalt, h.hrounds, and_self, decide_true, ↓reduceIte, pureP]
   simp only [parser_bind, parser_pure] at hwin
   simp only [hwin, pureP]
 
@@ -4113,34 +3039,24 @@ private mp def writeCipherNameExec (w : &mut Writer UInt8) (c : OpenSshCipher) r
 
 mp prove writeCipherNameExec by
   mp_vcgen
+  all_goals try have := w.inside
+  all_goals try have := w_data.bounded
   all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp_all only [writeCipherNameExec.Pre, writeCipherNameExec.Post, writeLengthPrefixed.Pre,
       writeLengthPrefixed.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
       Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, true_and, sizeMax_eq,
       ↓reduceIte, OpenSshCipher.nameBytes, Vector.toList_mk]
-  mp_case obligation =>
-    exfalso
-    omega
-  all_goals
-    first
-    | exact trivial
-    | exact Nat.le_refl _
-    | decide
-    | exact (slice_le_max _).2
-    | exact (window_vec_bounds _ _ (by assumption)).2.2.1
-    | exact window_vec_bounds _ _ (by assumption)
-    | exact window_sub_bounds _ _
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _
+    | (exfalso
+       omega)
     | (simp only [List.length_cons, List.length_nil] at *
-       repeat' apply And.intro
-       all_goals
-         first
-         | exact trivial
-         | exact Nat.zero_le _
-         | (rw [← h_writeLengthPrefixed.1.2.1]; exact h_writeLengthPrefixed.1.1)
-         | omega)
+       first
+       | omega
+       | (rw [← h_writeLengthPrefixed.1.2.1]
+          exact h_writeLengthPrefixed.1.1)
+       | grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
 
 private mp def encodeKdfExec (w : &mut Writer UInt8) (kind : OpenSshKdfKind) (salt : &[UInt8])
     (rounds : UInt32) requires
@@ -4198,9 +3114,8 @@ mp prove encodeKdfExec by
           salt.toList.length + 8 := by
         simp only [List.length_append, length_fmtBE]
         omega
-      rw [← h_writeBE4_2.1.2.1, h_writeBE4_2.1.1,
-        ← h_writeLengthPrefixed_2.1.2.1, h_writeLengthPrefixed_2.1.1,
-        ← h_writeBE4.1.2.1, h_writeBE4.1.1,
+      rw [← h_writeBE4_2.1.2.1, h_writeBE4_2.1.1, ← h_writeLengthPrefixed_2.1.2.1,
+        h_writeLengthPrefixed_2.1.1, ← h_writeBE4.1.2.1, h_writeBE4.1.1,
         ← h_writeLengthPrefixed.1.2.1, h_writeLengthPrefixed.1.1]
       simp only [List.append_assoc, Nat.mod_eq_of_lt hlt, hrt, hmod, hslen, true_and, and_true]
       rw [h_writeBE4_2.1.2.1]
@@ -4210,28 +3125,21 @@ mp prove encodeKdfExec by
             a + 4 + (1 + 1 + 1 + 1 + 1 + 1) + 4 + 4 + b + 4 ≤ a + 54 :=
         fun a b hb => by omega
       exact hbd _ _ hs
-  all_goals
-    first
-    | exact trivial
-    | decide
-    | exact Nat.le_refl _
-    | exact (slice_le_max _).2
+  all_goals first
+    | exact trivial | decide | exact Nat.le_refl _ | exact (slice_le_max _).2
     | (have h1 := (by assumption : Window 0 w_data.toList.length).inside
        have h2 := (slice_le_max w_data).2
        simp only [sizeMax_eq] at h1
-       try
+       try (
          have hlt : rounds.toNat < 2 ^ 32 := rounds.toBitVec.isLt
          have hrt : rounds.toUInt64.toNat = rounds.toNat := by simp
-         simp only [hrt]
-       try
+         simp only [hrt])
+       try (
          have hmod : (salt.toList.length + 8) % 2 ^ 64 = salt.toList.length + 8 :=
            Nat.mod_eq_of_lt (by omega)
-         simp only [hmod]
-       first
-       | exact trivial
-       | (repeat' apply And.intro
-          all_goals first | exact trivial | exact Nat.zero_le _ | decide | omega)
-       | omega)
+         simp only [hmod])
+       repeat' apply And.intro
+       all_goals first | exact trivial | exact Nat.zero_le _ | decide | omega)
 
 private mp def encodeOpenSshEnvelopeHeaderExec (w : &mut Writer UInt8) (cipher : OpenSshCipher)
     (kind : OpenSshKdfKind) (salt : &[UInt8]) (rounds : UInt32) requires
@@ -4257,30 +3165,19 @@ mp prove encodeOpenSshEnvelopeHeaderExec by
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
       Vector.length_toList, Vector.toList_mk, List.length_cons, List.length_nil,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq]
-  mp_case obligation =>
-    exfalso
-    omega
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _
+    | (exfalso
+       omega)
+    | (fail_if_success show written _ _ = _ ∧ _
+       fail_if_success show (written _ _ = _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
-    first
-    | exact trivial
-    | decide
-    | exact Nat.le_refl _
-    | exact (slice_le_max _).2
-    | (rw [← h_writeU8.1.2.1, h_writeU8.1.1, ← h_writeBytes.1.2.1, h_writeBytes.1.1]
-       simp only [openSshMagicBytes, Vector.toList_mk, List.append_assoc, UInt8.ofNat_toNat]
-       repeat' apply And.intro
-       all_goals first | exact trivial | omega)
-    | (have _h_wi := ‹Window 0 w_data.toList.length›.inside
-       have _h_wmax := (slice_le_max w_data).2
-       repeat' apply And.intro
-       all_goals
-         first
-         | exact trivial
-         | exact Nat.zero_le _
-         | decide
-         | omega
-         | (rw [← h_writeU8.1.2.1, h_writeU8.1.1, ← h_writeBytes.1.2.1, h_writeBytes.1.1]
-            simp only [openSshMagicBytes, Vector.toList_mk, List.append_assoc, UInt8.ofNat_toNat]))
+    try (
+      rw [← h_writeU8.1.2.1, h_writeU8.1.1, ← h_writeBytes.1.2.1, h_writeBytes.1.1]
+      simp only [openSshMagicBytes, Vector.toList_mk, List.append_assoc, UInt8.ofNat_toNat])
+    repeat' apply And.intro
+    all_goals first | rfl | exact trivial | omega
 
 private mp def encodeOpenSshEnvelopePubExec (w : &mut Writer UInt8) (pk : &[UInt8]) requires
     pk.len = ed25519PubKeyLen ∧ w.pos + 4 + 4 + ed25519PubBlobLen ≤ w.end ensures
@@ -4298,28 +3195,22 @@ mp prove encodeOpenSshEnvelopePubExec by
       Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
       and_self, ↓reduceIte, sizeMax_eq]
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _
+    | (fail_if_success show written _ _ = _ ∧ _
+       fail_if_success show (written _ _ = _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
-    first
-    | exact trivial
-    | decide
-    | exact Nat.le_refl _
-    | exact (slice_le_max _).2
-    | (have _h_wi := ‹Window 0 w_data.toList.length›.inside
-       have _h_wmax := (slice_le_max w_data).2
-       repeat' apply And.intro
-       all_goals
-         first
-         | exact trivial
-         | exact Nat.zero_le _
-         | decide
-         | omega
-         | (have hpk_len : (encodeEd25519PubBlob pk.toList).length = 51 :=
-              length_encodeEd25519PubBlob (by dsimp only [ed25519PubKeyLen]; omega)
-            rw [← h_encodeEd25519PubBlobExec.1.2.1, h_encodeEd25519PubBlobExec.1.1,
-              ← h_writeBE4_2.1.2.1, h_writeBE4_2.1.1,
-              ← h_writeBE4.1.2.1, h_writeBE4.1.1]
-            simp only [fmtLengthPrefixed, hpk_len, List.append_assoc]
-            rfl))
+    have hpk_len : (encodeEd25519PubBlob pk.toList).length = 51 :=
+      length_encodeEd25519PubBlob (by
+        dsimp only [ed25519PubKeyLen]
+        omega)
+    try (
+      rw [← h_encodeEd25519PubBlobExec.1.2.1, h_encodeEd25519PubBlobExec.1.1,
+        ← h_writeBE4_2.1.2.1, h_writeBE4_2.1.1, ← h_writeBE4.1.2.1, h_writeBE4.1.1]
+      simp only [fmtLengthPrefixed, hpk_len, List.append_assoc])
+    repeat' apply And.intro
+    all_goals first | rfl | exact trivial | omega
 
 public mp def encodeOpenSshEnvelopeExec (w : &mut Writer UInt8) (cipher : OpenSshCipher)
     (kind : OpenSshKdfKind) (salt pk priv tag : &[UInt8]) (rounds : UInt32) requires
@@ -4350,28 +3241,21 @@ mp prove encodeOpenSshEnvelopeExec by
       Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.add_zero,
       Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq]
-  mp_case obligation =>
-    exfalso
-    omega
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _
+    | (exfalso
+       omega)
+    | (fail_if_success show written _ _ = _ ∧ _
+       fail_if_success show (written _ _ = _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
-    first
-    | exact trivial
-    | decide
-    | exact Nat.le_refl _
-    | exact (slice_le_max _).2
-    | (have _h_wi := ‹Window 0 w_data.toList.length›.inside
-       have _h_wmax := (slice_le_max w_data).2
-       repeat' apply And.intro
-       all_goals
-         first
-         | exact trivial
-         | exact Nat.zero_le _
-         | decide
-         | omega
-         | (rw [← h_writeBytes.1.2.1, h_writeBytes.1.1,
-              ← h_writeLengthPrefixed.1.2.1, h_writeLengthPrefixed.1.1,
-              ← h_encodeOpenSshEnvelopePubExec.1.2.1, h_encodeOpenSshEnvelopePubExec.1.1]
-            simp only [encodeOpenSshEnvelope, fmtLengthPrefixed, List.append_assoc]))
+    try (
+      rw [← h_writeBytes.1.2.1, h_writeBytes.1.1, ← h_writeLengthPrefixed.1.2.1,
+        h_writeLengthPrefixed.1.1, ← h_encodeOpenSshEnvelopePubExec.1.2.1,
+        h_encodeOpenSshEnvelopePubExec.1.1]
+      simp only [encodeOpenSshEnvelope, fmtLengthPrefixed, List.append_assoc])
+    repeat' apply And.intro
+    all_goals first | rfl | exact trivial | omega
 
 private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) requires
     maxBcryptSaltLen ≤ saltOut.len ensures
@@ -4412,37 +3296,47 @@ private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) re
 
 mp prove decodeKdfExec by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := saltOut.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [decodeKdfExec.Pre, decodeKdfExec.Post, readBE4.Pre, readBE4.Post,
       readerEq.Pre, readerEq.Post, readLengthPrefixed.Pre, readLengthPrefixed.Post,
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq,
       decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals
-    try
-      first
-      | exact kdf_salt_len (by assumption)
-      | exact trivial
-      | exact kdf_err_close
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | decide
-      | exact kdf_salt_len (by assumption)
-  mp_case obligation =>
+  all_goals try exact trivial
+  all_goals try exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
+  all_goals try (
+    show Lean.Order.bot PUnit.unit
     exfalso
-    first
-    | exact (by assumption : ¬Window.lo _ ≤ Window.hi _) (win_sub_mid _)
-    | exact False.elim (kdf_not_take_ok _ (by assumption) (by assumption) (by assumption))
-    | exact kdf_not_take_ok_self (by assumption) (by assumption) (by assumption)
-    | exact kdf_not_overflow _ (by assumption) (by assumption) (by assumption)
-    | exact kdf_not_overflow_self (by assumption) (by assumption) (by assumption)
-    | (have := kdf_be4_lt (by assumption) (by assumption); omega)
+    grind only [Window.inside, Slice.bounded, sizeMax_eq])
+  all_goals try (
+    have hlt := (h_readBE4.1.1 _ h_ok).2
+    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+    exfalso
+    omega)
+  all_goals try (
+    have hlt := (h_readBE4_2.1.1 _ h_ok_2).2
+    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+    exfalso
+    omega)
+  all_goals try (
+    have hlt := (h_readBE4_3.1.1 _ h_ok_4).2
+    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+    exfalso
+    omega)
+  all_goals try (
+    have := h_readerEq.2
+    simp only [this, Window.start_lo, Window.start_hi])
+  all_goals try (
+    have := h_readerEq_2.2
+    simp only [this, Window.start_lo, Window.start_hi])
+  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+    = Slice.toList_ofVector, = List.length_take, = List.length_drop]
+  all_goals try (
+    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq, = Slice.toList_ofVector])
   case post.ok.else.else.then.ok.else =>
     refine And.intro (fun kd hkd => ?_) (fun h => nomatch h)
     injection hkd with hkd'
@@ -4465,115 +3359,68 @@ mp prove decodeKdfExec by
     have hbe1 := (h_readBE4.1.1 _ (by assumption)).1
     have hbe2 := (h_readBE4_2.1.1 _ (by assumption)).1
     have hbe3 := (h_readBE4_3.1.1 _ (by assumption)).1
-    have hlp_s := (h_readLengthPrefixed.1.1 _ (by assumption)).1
-    have hsalt_max := (h_readLengthPrefixed.1.1 _ (by assumption)).2.1
-    refine And.intro ?_ hsalt_max
+    have hlpS := (h_readLengthPrefixed.1.1 _ (by assumption)).1
+    refine And.intro ?_ (h_readLengthPrefixed.1.1 _ (by assumption)).2.1
     have hlp1 := by
       apply kdf_step_lp (maxLen := maxKdfNameLen) hbe1
       all_goals first | assumption | exact kdf_win_hi _
     have hlp2 := by
       apply kdf_step_lp (maxLen := maxKdfOptsLen) hbe2
       all_goals first | assumption | exact kdf_win_hi _
-    have hname := kdf_eq_lit h_readerEq_2 h_then
-    have hlp_s' :=
-      kdf_lp_rw hlp_s (kdf_slice_eq_ite (by assumption) (by assumption)) (by assumption)
-    have ha : ∀ {n m : Nat} {v : Vector UInt8 m}, a.toList = v.toList →
-        List.take n a.toList = List.take n v.toList := fun h => by rw [h]
+    have hlpS' := kdf_lp_rw hlpS (kdf_slice_eq_ite (by assumption) (by assumption)) (by assumption)
     dsimp only [KdfData.toSpec]
-    rw [ha (by assumption)]
-    apply kdf_bcrypt_close (by
+    rw [show List.take _ a.toList = List.take _ _ from congrArg (List.take _) (by assumption)]
+    apply kdf_bcrypt_close ⟨by
       apply kdf_eq_bcrypt_lp hlp1 (by assumption) (by assumption) (by assumption)
-        (by assumption) h_readerEq.2 (by assumption) (by assumption) hname
-        (by assumption)) hlp2 hlp_s'
-    · exact kdf_be4_eq_nil hbe3 (kdf_slice_eq_ite (by assumption) (by assumption))
-        (by assumption) (by assumption) (by assumption) (by assumption)
-    · exact (by
-        have hpos : ∀ {n : Nat} {ys : List UInt8}, ¬n = 0 → n ≤ ys.length →
-            1 ≤ (ys.take n).length := fun hn hle => by rw [List.length_take]; omega
-        exact hpos (by assumption) (by
-          rw [Vector.length_toList]
-          exact (h_readLengthPrefixed.1.1 _ (by assumption)).2.2))
-    · exact (by
-        have hpos : ∀ {z : UInt64}, ¬z = 0 → 0 < z.toNat := fun hz =>
-          Nat.pos_of_ne_zero fun h0 => hz (UInt64.toNat_inj.mp (by simpa using h0))
-        exact hpos (by assumption))
-  mp_case post =>
-    repeat' apply And.intro
-    all_goals
-      try
-        first
-        | exact kdf_err_close.1
-        | exact (fun _h : (err () : Result Unit KdfData) = err () => trivial)
-        | exact (fun h : (ok _ : Result Unit KdfData) = err () => nomatch h)
-        | exact (fun _ => trivial)
-        | exact kdf_salt_len (by assumption)
-        | exact (slice_le_max r_data).2
-        | exact (slice_le_max _).2
-        | exact Nat.zero_le _
-        | exact Nat.le_refl _
-        | decide
-        | exact rfl
-        | exact win_sub_lo _
-        | exact win_sub_mid _
-        | exact win_sub_hi _
-        | exact kdf_lo_le _ (by assumption)
-        | exact kdf_hi_le _ (by assumption)
-        | exact kdf_lo_le2 _ (by assumption) (by assumption)
-        | exact kdf_hi_le2 _ (by assumption) (by assumption)
-        | exact kdf_lo_le_r _ _ (by assumption)
-        | exact kdf_hi_le_r _ _ (by assumption)
-        | exact kdf_hi_le_data _ _ (by assumption)
-        | exact kdf_hi_le_len_r _ _ (by assumption)
-        | exact Nat.le_trans r.inside.2.2.1 (slice_le_max r_data).2
-        | exact Nat.le_trans (kdf_win_hi _) (slice_le_max r_data).2
-        | exact Nat.le_trans (kdf_hi_le_data _ _ (by assumption)) (slice_le_max r_data).2
-        | exact Nat.le_trans (kdf_hi_le_len_r _ _ (by assumption)) (slice_le_max r_data).2
-        | exact kdf_add_sub_le (by assumption)
-        | exact kdf_sub_le_len (by assumption)
-        | exact kdf_lo_le_add _
-        | exact kdf_add_le_hi _ (by assumption)
-        | exact Nat.le_trans (kdf_sub_le_len (by assumption)) (slice_le_max r_data).2
-        | exact Nat.le_trans (kdf_add_le_hi _ (by assumption)) (kdf_win_hi _)
-  all_goals
-    first
-    | exact fun _ h => nomatch h
-    | (apply kdf_ofVec_len; assumption)
-    | (apply kdf_sub_le_len; assumption)
-    | (apply kdf_sub_le_take <;> assumption)
-    | (apply kdf_hi_le_data2 <;> assumption)
-    | (apply kdf_hi_le_take <;> assumption)
-    | (apply kdf_hi_le_data3 <;> assumption)
-    | (apply kdf_hi_le_take2 <;> assumption)
-    | (simp_all only [Window.start_lo, Window.start_hi]
-       first
-       | (apply kdf_sub_le_take <;> assumption)
-       | exact kdf_sub_le_len (by assumption)
-       | (repeat' apply kdf_hi_le_by_win
-          have hlen := kdf_take_len_eq (by assumption) (by assumption)
-          omega))
+        (by assumption) h_readerEq.2 (by assumption) (by assumption)
+        (kdf_eq_lit h_readerEq_2 h_then) (by assumption), hlp2, hlpS',
+      kdf_be4_eq_nil hbe3 (kdf_slice_eq_ite (by assumption) (by assumption))
+        (by assumption) (by assumption) (by assumption) (by assumption),
+      by
+        rw [List.length_take, Vector.length_toList]
+        have := (h_readLengthPrefixed.1.1 _ (by assumption)).2.2
+        omega,
+      Nat.pos_of_ne_zero fun h0 =>
+        (by assumption : ¬_ = (0 : UInt64)) (UInt64.toNat_inj.mp (by simpa using h0))⟩
 
-private theorem env_ok_close {raw r2 r3 r4 r5 r6 r7 : List UInt8}
-    {cipher : OpenSshCipher} {cBytes : List UInt8} {kdf : OpenSshKdf}
-    {pk priv tagBytes : List UInt8}
-    (hlen : raw.length ≤ maxKeyEnvelopeLen)
-    (htag : tag openSshMagicBytes raw = some ((), r2))
-    (hc_lp : lengthPrefixed maxCipherNameLen r2 = some (cBytes, r3))
-    (hc_of : OpenSshCipher.ofBytes cBytes = some cipher)
-    (hkdf : kdfP r3 = some (kdf, r4))
-    (hck : cipherKdfOk cipher kdf = true)
-    (hnk : be4 r4 = some (1, r5))
-    (hpk : ed25519PubBlobFieldP r5 = some (pk, r6))
-    (hpriv : lengthPrefixed maxPrivSectionLen r6 = some (priv, r7))
-    (hpmin : openSshCheckintsBytes ≤ priv.length)
-    (hpmod : priv.length % cipher.blockSize = 0)
-    (htake : take cipher.authLen r7 = some (tagBytes, [])) :
+/-- Parsed sections of an `openssh-key-v1` envelope for `env_ok_close`. -/
+private structure EnvOkParts (raw r2 r3 r4 r5 r6 r7 : List UInt8) (cipher : OpenSshCipher)
+    (cBytes : List UInt8) (kdf : OpenSshKdf) (pk priv tagBytes : List UInt8) : Prop where
+  /-- Envelope byte length fits within `maxKeyEnvelopeLen`. -/
+  hlen : raw.length ≤ maxKeyEnvelopeLen
+  /-- Magic header `"openssh-key-v1\0"` matched. -/
+  htag : tag openSshMagicBytes raw = some ((), r2)
+  /-- Cipher name string decoded. -/
+  hc_lp : lengthPrefixed maxCipherNameLen r2 = some (cBytes, r3)
+  /-- Cipher name classified to `cipher`. -/
+  hc_of : OpenSshCipher.ofBytes cBytes = some cipher
+  /-- KDF section decoded. -/
+  hkdf : kdfP r3 = some (kdf, r4)
+  /-- Cipher and KDF pairing is valid. -/
+  hck : cipherKdfOk cipher kdf = true
+  /-- Number of keys is 1. -/
+  hnk : be4 r4 = some (1, r5)
+  /-- Public key blob field decoded to `pk`. -/
+  hpk : ed25519PubBlobFieldP r5 = some (pk, r6)
+  /-- Private section length-prefixed field decoded. -/
+  hpriv : lengthPrefixed maxPrivSectionLen r6 = some (priv, r7)
+  /-- Private section has at least `openSshCheckintsBytes` bytes. -/
+  hpmin : openSshCheckintsBytes ≤ priv.length
+  /-- Private section length is a multiple of the cipher block size. -/
+  hpmod : priv.length % cipher.blockSize = 0
+  /-- Trailing authentication tag bytes consumed the remainder. -/
+  htake : take cipher.authLen r7 = some (tagBytes, [])
+
+private theorem env_ok_close {raw r2 r3 r4 r5 r6 r7 cBytes pk priv tagBytes : List UInt8}
+    {cipher : OpenSshCipher} {kdf : OpenSshKdf}
+    (h : EnvOkParts raw r2 r3 r4 r5 r6 r7 cipher cBytes kdf pk priv tagBytes) :
     decodeOpenSshEnvelope raw = some ⟨cipher, kdf, pk, priv, tagBytes⟩ := by
-  simp only [decodeOpenSshEnvelope, hlen, ↓reduceIte]
+  simp only [decodeOpenSshEnvelope, h.hlen, ↓reduceIte]
   rw [within_some]
-  simp only [openSshEnvelopeP, parser_bind, parser_seqRight, parser_pure, parser_failure,
-    seqRightP, bindP, htag, hc_lp, hc_of, hkdf, guardP, hck,
-    hnk, beq_self_eq_true, hpk, hpriv, hpmin, hpmod, and_self, decide_true, ↓reduceIte,
-    htake, pureP]
+  simp only [openSshEnvelopeP, parser_bind, parser_pure, parser_failure,
+    bindP, h.htag, h.hc_lp, h.hc_of, h.hkdf, guardP, h.hck,
+    h.hnk, beq_self_eq_true, h.hpk, h.hpriv, h.hpmin, h.hpmod, and_self, decide_true, ↓reduceIte,
+    h.htake, pureP]
 
 private theorem env_cipherKdfOk_eq {c : OpenSshCipher} {kd : KdfData} {salt : List UInt8}
     (h : (match c, kd.kind with
@@ -4582,100 +3429,8 @@ private theorem env_cipherKdfOk_eq {c : OpenSshCipher} {kd : KdfData} {salt : Li
     cipherKdfOk c (kd.toSpec salt) = true := by
   cases c <;> cases hk : kd.kind <;> simp_all [cipherKdfOk, KdfData.toSpec]
 
-private theorem env_tag_take {bs out : List UInt8} {n len : Nat}
-    (hl : n = bs.length) (heq : len = bs.length) (hdrop : out.take n = bs) :
-    take len bs = some (out.take n, []) := by
-  subst hl heq
-  simp only [take, Nat.le_refl, ↓reduceIte, List.take_length, List.drop_length, hdrop]
-
-private theorem env_priv_len_eq {n m : Nat} {v : Vector UInt8 m} (h : n ≤ m) :
-    (v.toList.take n).length = n := by
-  rw [List.length_take, Vector.length_toList]
-  omega
-
 private theorem env_auth_le {c : OpenSshCipher} : c.authLen ≤ openSshAeadTagLen := by
   cases c <;> decide
-
-private theorem env_len_ge32 {s t : Slice UInt8} (h1 : 32 ≤ t.toList.length)
-    (h2 : s.toList = t.toList) : 32 ≤ s.toList.length := by
-  have := congrArg List.length h2
-  omega
-
-private theorem env_r_hi_max {s : Slice UInt8} {a b : Nat} {u : Window 0 s.toList.length}
-    (v : Window u.lo u.hi) {w : Window a b} (h : w.lo = v.lo ∧ w.hi = v.hi) :
-    w.hi ≤ 4294967295 := by
-  have := v.inside.2.2.1
-  have := u.inside.2.2.1
-  have := (slice_le_max s).2
-  omega
-
-private theorem env_magic_tag_rw {r_data s1 s2 : Slice UInt8} {a b c d e f g h : Nat}
-    {r : Window 0 r_data.toList.length} {u1 : Window a b} {b1 : Window u1.lo u1.hi}
-    {u1' : Window c d} {u2 : Window e f} {b2 : Window u2.lo u2.hi} {v : Window g h}
-    {nul : UInt8}
-    (ht : tag (#b"openssh-key-v1").toList (Window.rest s1 u1) = some ((), Window.rest s1 b1))
-    (hs1 : s1.toList = r_data.toList) (hu1 : u1.lo = r.lo ∧ u1.hi = r.hi)
-    (hu1' : u1'.lo = b1.lo ∧ u1'.hi = b1.hi)
-    (hu : u8 (Window.rest s2 u2) = some (nul, Window.rest s2 b2))
-    (hs2 : s2.toList = r_data.toList) (hu2 : u2.lo = u1'.lo ∧ u2.hi = u1'.hi)
-    (hv : v.lo = b2.lo ∧ v.hi = b2.hi) (hnul : ¬nul ≠ 0) :
-    tag openSshMagicBytes (Window.rest r_data r) = some ((), Window.rest r_data v) := by
-  have hn0 : nul = 0 := Classical.not_not.mp hnul
-  subst hn0
-  have ht' : tag (#b"openssh-key-v1").toList (Window.rest r_data r) =
-      some ((), Window.rest r_data u1') := by
-    simpa only [Window.rest, hs1, hu1.1, hu1.2, hu1'.1, hu1'.2] using ht
-  have hu' : u8 (Window.rest r_data u1') = some (0, Window.rest r_data v) := by
-    simpa only [Window.rest, hs2, hu2.1, hu2.2, hv.1, hv.2] using hu
-  exact env_magic_tag ht' hu'
-
-private theorem env_rest_rw {s1 s2 : Slice UInt8} {a b c d : Nat}
-    {u1 : Window a b} {u2 : Window c d} (hs : s1.toList = s2.toList)
-    (hu : u1.lo = u2.lo ∧ u1.hi = u2.hi) : Window.rest s1 u1 = Window.rest s2 u2 := by
-  simp only [Window.rest, hs, hu.1, hu.2]
-
-private theorem env_be4_one_rw {r_data s : Slice UInt8} {a b c d e f : Nat}
-    {u : Window a b} {u_be : Window c d} {b_be : Window u_be.lo u_be.hi} {v : Window e f}
-    {z : UInt64} (hbe : be4 (Window.rest s u_be) = some (z.toNat, Window.rest s b_be))
-    (hs : s.toList = r_data.toList) (hu : u_be.lo = u.lo ∧ u_be.hi = u.hi)
-    (hv : v.lo = b_be.lo ∧ v.hi = b_be.hi) (h1 : ¬z ≠ 1) :
-    be4 (Window.rest r_data u) = some (1, Window.rest r_data v) := by
-  have hz : z = 1 := Classical.not_not.mp h1
-  subst hz
-  simpa only [Window.rest, hs, hu.1, hu.2, hv.1, hv.2, UInt64.toNat_one] using hbe
-
-private theorem env_kdf_rw {r_data s : Slice UInt8} {a b c d e f : Nat}
-    {u : Window a b} {u_k : Window c d} {b_k : Window u_k.lo u_k.hi} {v : Window e f}
-    {k : OpenSshKdf}
-    (hk : kdfP (Window.rest s u_k) = some (k, Window.rest s b_k))
-    (hs : s.toList = r_data.toList) (hu : u_k.lo = u.lo ∧ u_k.hi = u.hi)
-    (hv : v.lo = b_k.lo ∧ v.hi = b_k.hi) :
-    kdfP (Window.rest r_data u) = some (k, Window.rest r_data v) := by
-  simpa only [Window.rest, hs, hu.1, hu.2, hv.1, hv.2] using hk
-
-private theorem env_lp_out_rw {maxLen : Nat} {r_data s : Slice UInt8} {a b c d e f : Nat}
-    {u : Window a b} {u_l : Window c d} {b_l : Window u_l.lo u_l.hi} {v : Window e f}
-    {payload : List UInt8}
-    (hlp : lengthPrefixed maxLen (Window.rest s u_l) = some (payload, Window.rest s b_l))
-    (hs : s.toList = r_data.toList) (hu : u_l.lo = u.lo ∧ u_l.hi = u.hi)
-    (hv : v.lo = b_l.lo ∧ v.hi = b_l.hi) :
-    lengthPrefixed maxLen (Window.rest r_data u) = some (payload, Window.rest r_data v) := by
-  simpa only [Window.rest, hs, hu.1, hu.2, hv.1, hv.2] using hlp
-
-private theorem env_take_eq {s1 s2 : Slice UInt8} {a b c d e f : Nat}
-    {u : Window a b} {b_c : Window u.lo u.hi} {v : Window c d}
-    {w_end : Window e f} {n len : Nat} {out : List UInt8}
-    (hs : s1.toList = s2.toList)
-    (hcopy : n = (Window.rest s1 u).length ∧ out.take n = Window.rest s1 u)
-    (hempty : Window.rest s1 b_c = [])
-    (h1 : len = n) (h2 : w_end.lo = b_c.lo ∧ w_end.hi = b_c.hi)
-    (hv : u.lo = v.lo ∧ u.hi = v.hi) :
-    take len (Window.rest s2 v) = some (out.take n, []) ∧ Window.rest s2 w_end = [] := by
-  have hrest : Window.rest s1 u = Window.rest s2 v := env_rest_rw hs hv
-  have hend : Window.rest s2 w_end = [] := by
-    rw [env_rest_rw hs.symm h2, hempty]
-  exact ⟨env_tag_take (hrest ▸ hcopy.1)
-    (h1.trans (hrest ▸ hcopy.1)) (hrest ▸ hcopy.2), hend⟩
 
 public mp def decodeOpenSshEnvelopeExec (r : &mut Reader UInt8)
     (saltOut pkOut privOut tagOut : &mut [UInt8]) requires
@@ -4728,21 +3483,6 @@ public mp def decodeOpenSshEnvelopeExec (r : &mut Reader UInt8)
   let tagLen := try? copyToSlice (&mut r) (&mut tagOut)
   return ok ⟨cipher, kd.kind, kd.saltLen, kd.rounds, privLen, tagLen⟩
 
-private theorem neg_true (h : ¬True) : False := h trivial
-
-private theorem neg_self_bounds {n : Nat} (h : ¬(0 ≤ n ∧ n ≤ n)) : False :=
-  h ⟨Nat.zero_le _, Nat.le_refl _⟩
-
-private theorem neg_win_mid {a b : Nat} {w : Window a b} (h : ¬w.lo ≤ w.hi) : False :=
-  h (win_sub_mid w)
-
-private theorem neg_be4_max {P : UInt64 → Prop} {Q R : Prop} {v : UInt64}
-    {r : Result PUnit UInt64}
-    (hneg : ¬v.toNat ≤ 4294967295)
-    (h : ((∀ w, r = ok w → P w ∧ w < 2 ^ 32) ∧ Q) ∧ R)
-    (hok : r = ok v) : False :=
-  hneg (Nat.le_of_lt_succ (kdf_be4_lt h hok))
-
 private theorem cipher_blockSize_ne_zero {c : OpenSshCipher} {r : Nat}
     (hz : ¬¬r = 0) (hr : r = c.blockSize) : False := by
   have hpos : c.blockSize ≠ 0 := by
@@ -4776,11 +3516,6 @@ private theorem env_lp_list {maxLen : Nat} {d xs : List UInt8} {lo hi n : Nat}
   dsimp only [bindP, seqRightP, guardP, pureP]
   rw [hbe]
   simp only [hle, ↓reduceIte, htake, hwithin]
-
-private theorem env_hi_le_data {s d : Slice UInt8} (hs : s.toList = d.toList) :
-    s.toList.length ≤ d.toList.length := by
-  rw [hs]
-  exact Nat.le_refl _
 
 private theorem env_slice_take {d x : List UInt8} {lo n : Nat}
     (h : if lo = 0 ∧ lo + n - lo = d.length then x = d
@@ -4831,30 +3566,26 @@ private theorem env_take_end {d : List UInt8} {lo n : Nat} (h : lo + n ≤ d.len
   simp only [take, hlen, Nat.le_refl, ↓reduceIte, List.take_take, Nat.min_self,
     List.drop_take, Nat.sub_self, List.take_zero]
 
-private theorem env_ge_of_eq {n : Nat} {a b : Slice UInt8}
-    (h2 : n ≤ b.toList.length) (h1 : a.toList = b.toList) : n ≤ a.toList.length := by
-  rw [h1]
-  exact h2
-
-private theorem env_hi_le_max {a b : Nat} {z : Window a b} (h : b ≤ 4294967295) :
-    z.hi ≤ 4294967295 :=
-  Nat.le_trans z.inside.2.2.1 h
-
-private theorem env_sub_hi_le {a b lo hi c : Nat} {d : List UInt8} {x : Slice UInt8}
-    {z : Window a b} (hz : z.lo = 0 ∧ z.hi = lo + c - lo) (hc : ¬hi - lo < c)
-    (hbound : lo ≤ lo + c ∧ lo + c ≤ d.length)
-    (hx : if lo = 0 ∧ lo + c - lo = d.length then x.toList = d
-          else x.toList = List.take (lo + c - lo) (List.drop lo d)) :
-    z.hi ≤ x.toList.length := by
-  rw [hz.2]
-  split at hx
-  · rw [hx]
-    omega
-  · rw [hx, List.length_take, List.length_drop]
-    omega
+/-- Close window-bounds goals for a `takeReader` sub-slice directly from the goal's `z` and `x`. -/
+private theorem take_sub_bounds {s x : Slice UInt8} {a b c d n : Nat}
+    {w : Window a b} {z : Window c d}
+    (h : (z.lo = 0 ∧ z.hi = w.lo + n - w.lo) ∧ (w.lo ≤ w.lo + n ∧ w.lo + n ≤ s.toList.length))
+    (ht : if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = List.take (w.lo + n - w.lo) (List.drop w.lo s.toList)) :
+    0 ≤ z.lo ∧ z.lo ≤ z.hi ∧ z.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+  have hx := take_len_eq ht h.2.2
+  have hs := s.bounded
+  rw [sizeMax_eq] at hs
+  omega
 
 mp prove decodeOpenSshEnvelopeExec by
   mp_vcgen
+  all_goals try have := r_data.bounded
+  all_goals try have := saltOut.bounded
+  all_goals try have := pkOut.bounded
+  all_goals try have := privOut.bounded
+  all_goals try have := tagOut.bounded
+  all_goals try have := r.inside
   all_goals
     simp only [decodeOpenSshEnvelopeExec.Pre, decodeOpenSshEnvelopeExec.Post, expectTag.Pre,
       expectTag.Post, readU8.Pre, readU8.Post, readBE4.Pre, readBE4.Post,
@@ -4866,165 +3597,100 @@ mp prove decodeOpenSshEnvelopeExec by
       Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
       ↓reduceIte, sizeMax_eq, decide_eq_true_eq, bne_iff_ne,
       Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals
-    try
-      first
-      | exact kdf_salt_len (by assumption)
-      | exact trivial
-      | exact kdf_err_close
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | decide
+  all_goals try first
+    | exact trivial
+    | exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
+    | exact slice_le_max _
+    | exact slice_bounds_self _
+    | exact slice_bounds_zero_self _
+    | exact slice_len_eq (by assumption)
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact Nat.le_refl _
+    | decide
   mp_case obligation =>
     exfalso
+    try (
+      have hlt := (h_readBE4.1.1 _ h_ok_3).2
+      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+      omega)
+    try (
+      have hlt := (h_readBE4_2.1.1 _ h_ok_6).2
+      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+      omega)
+    try (
+      have hlt := (h_readBE4_3.1.1 _ h_ok_7).2
+      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
+      omega)
     first
-    | (apply neg_true; assumption)
-    | (apply neg_self_bounds; assumption)
-    | (apply neg_win_mid; assumption)
-    | (apply kdf_not_take_ok <;> assumption)
-    | (apply kdf_not_take_ok_self <;> assumption)
-    | (apply kdf_not_overflow <;> assumption)
-    | (apply kdf_not_overflow_self <;> assumption)
-    | (apply neg_be4_max <;> assumption)
+    | done
     | (apply cipher_blockSize_ne_zero <;> assumption)
-  case post.else.ok.ok.else.ok.else.else.ok.ok.else.ok.else.ok.else.else.ok.ok.then.else.else.ok =>
-    exact And.intro (fun _ _ => absurd trivial (by assumption)) (fun h => nomatch h)
+    | grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq]
+  all_goals try (
+    fail_if_success show (∀ _, _) ∧ _
+    grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+      = Slice.toList_ofVector, = List.length_take, = List.length_drop])
+  all_goals try exact take_sub_bounds ⟨by assumption, by assumption⟩ (by assumption)
+  all_goals try (
+    fail_if_success show (∀ _, _) ∧ _
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+      = Slice.toList_ofVector, = List.length_take, = List.length_drop])
   case post.else.ok.ok.else.ok.else.else.ok.ok.else.ok.else.ok.else.else.ok.ok.else.else.else.ok =>
     refine And.intro (fun d hd => ?_) (fun h => nomatch h)
     injection hd with hd'
     subst hd'
-    have hraw_len := env_raw_len_le (r_data := r_data) h_else
+    have hrawLen := env_raw_len_le (r_data := r_data) h_else
     simp_all only [Vector.toList_mk, Slice.toList_ofVector, OpenSshEnvelopeData.toSpec,
       and_self, true_and]
-    have h_et := h_expectTag.1.1 trivial
-    have h_u8 := h_readU8.1.1 _ rfl
-    have h_b1 := (h_readBE4.1.1 _ rfl).1
-    have h_cc := (h_classifyCipherExec.1 _ rfl).1
-    have h_kd := h_decodeKdfExec.1 _ rfl
-    have h_b2 := (h_readBE4_2.1.1 _ rfl).1
-    have h_b3 := (h_readBE4_3.1.1 _ rfl).1
-    have h_pk := (h_decodeEd25519PubBlobExec.1 trivial).1
-    have h_pr := h_readLengthPrefixed.1.1 _ rfl
-    have h_cp := h_copyToSlice.1.1 _ rfl
-    have h_nul : _ = (0 : UInt8) := Classical.not_not.mp h_else_2
-    have h_nkeys : _ = (1 : UInt64) := Classical.not_not.mp h_else_6
-    have h_mod : _ % _ = 0 := Classical.not_not.mp h_else_10
-    have h_auth : _ = _ := Classical.not_not.mp h_else_11
-    have h_kd1 := h_kd.1
-    have h_kd2 := h_kd.2
-    have h_pr1 := h_pr.1
-    have h_pr2 := h_pr.2.1
-    have h_pr3 := h_pr.2.2
-    have h_cp1 := h_cp.1
-    have h_cp4 := h_cp.2.2.2
+    have hEt := h_expectTag.1.1 trivial
+    have hU8 := h_readU8.1.1 _ rfl
+    have hB1 := (h_readBE4.1.1 _ rfl).1
+    have hCc := (h_classifyCipherExec.1 _ rfl).1
+    have ⟨hKd1, _⟩ := h_decodeKdfExec.1 _ rfl
+    have hB2 := (h_readBE4_2.1.1 _ rfl).1
+    have hB3 := (h_readBE4_3.1.1 _ rfl).1
+    have hPk := (h_decodeEd25519PubBlobExec.1 trivial).1
+    have ⟨hPr1, _, hPr3⟩ := h_readLengthPrefixed.1.1 _ rfl
+    have ⟨hCp1, _, _, hCp4⟩ := h_copyToSlice.1.1 _ rfl
+    have hNul : _ = (0 : UInt8) := Classical.not_not.mp h_else_2
+    have hNkeys : _ = (1 : UInt64) := Classical.not_not.mp h_else_6
+    have hMod : _ % _ = 0 := Classical.not_not.mp h_else_10
+    have hAuth : _ = _ := Classical.not_not.mp h_else_11
     clear h_expectTag h_readU8 h_readBE4 h_classifyCipherExec h_decodeKdfExec
       h_readBE4_2 h_readBE4_3 h_decodeEd25519PubBlobExec h_readLengthPrefixed h_copyToSlice
-      h_kd h_pr h_cp
     simp_all only [Window.rest, UInt64.toNat_one, and_true]
-    have htag := env_magic_tag h_et h_u8
-    have h_c_lp := env_lp_list h_b1 h_else_3 h_else_4 (by
-      exact Nat.le_trans (kdf_win_hi _) (by apply env_hi_le_data; assumption))
-    have h_cc' := by
-      apply env_cc_rw (d := r_data.toList) h_cc
-      assumption
-    have h_bl_lp := env_lp_list h_b3 h_else_7 h_else_8 (by
-      exact Nat.le_trans (kdf_win_hi _) (by apply env_hi_le_data; assumption))
-    have h_pk' := by
-      apply env_pk_rw (d := r_data.toList) h_pk
-      assumption
-    have hpk_field := env_pubBlobField h_bl_lp h_pk'
-    have h_env := env_ok_close hraw_len htag h_c_lp h_cc' h_kd1
-      (env_cipherKdfOk_eq (env_not_bnot h_else_5))
-      h_b2 hpk_field h_pr1
-      (by
+    have hCLp := env_lp_list hB1 h_else_3 h_else_4 (by grind only [Window.inside])
+    have hBlLp := env_lp_list hB3 h_else_7 h_else_8 (by grind only [Window.inside])
+    have hEnv := env_ok_close ⟨hrawLen, env_magic_tag hEt hU8, hCLp,
+      by
+        apply env_cc_rw (d := r_data.toList) hCc
+        assumption,
+      hKd1, env_cipherKdfOk_eq (env_not_bnot h_else_5), hB2,
+      env_pubBlobField hBlLp (by
+        apply env_pk_rw (d := r_data.toList) hPk
+        assumption),
+      hPr1,
+      by
         rw [env_priv_len (by
           rw [Vector.length_toList]
-          apply Nat.le_trans h_pr3
-          apply Nat.le_of_eq
-          apply congrArg List.length
-          symm
-          assumption)]
+          exact Nat.le_trans hPr3 (Nat.le_of_eq (congrArg List.length (by
+            symm
+            assumption))))]
         dsimp only [openSshCheckintsBytes]
-        omega)
-      (by
+        omega,
+      by
         rw [env_priv_len (by
           rw [Vector.length_toList]
-          apply Nat.le_trans h_pr3
-          apply Nat.le_of_eq
-          apply congrArg List.length
-          symm
-          assumption)]
-        exact h_mod)
-      (env_take_end (env_lo_add_le_data h_auth (Nat.le_refl _) (by assumption)))
-    refine ⟨h_env, Nat.le_trans (List.length_take_le _ _) env_auth_le⟩
-  mp_case pre =>
-    first
-    | exact env_ge_of_eq h_pre.1 (by assumption)
-    | exact env_ge_of_eq h_pre.2.1 (by assumption)
-    | exact env_ge_of_eq h_pre.2.2.1 (by assumption)
-    | exact env_ge_of_eq h_pre.2.2.2 (by assumption)
-  mp_case post =>
-    repeat' apply And.intro
-    all_goals
-      try
-        first
-        | exact env_ge_of_eq h_pre.1 (by assumption)
-        | exact env_ge_of_eq h_pre.2.1 (by assumption)
-        | exact env_ge_of_eq h_pre.2.2.1 (by assumption)
-        | exact env_ge_of_eq h_pre.2.2.2 (by assumption)
-        | (apply env_sub_hi_le <;> assumption)
-        | exact kdf_err_close.1
-        | exact fun _ h => nomatch h
-        | exact (fun _ : (err () : Result Unit OpenSshEnvelopeData) = err () => trivial)
-        | exact (fun h : (ok _ : Result Unit OpenSshEnvelopeData) = err () => nomatch h)
-        | exact (fun _ => trivial)
-        | exact trivial
-        | exact Nat.zero_le _
-        | exact Nat.le_refl _
-        | exact rfl
-        | decide
-        | exact (slice_le_max r_data).2
-        | exact (slice_le_max _).2
-        | (apply kdf_salt_len; assumption)
-        | (apply kdf_ofVec_len; assumption)
-        | (apply env_hi_le_max; exact (slice_le_max r_data).2)
-        | (apply env_hi_le_max; apply env_hi_le_data; assumption)
-        | (apply env_hi_le_max; apply kdf_hi_le_by_win; exact (slice_le_max r_data).2)
-        | exact win_sub_lo _
-        | exact win_sub_mid _
-        | exact win_sub_hi _
-        | (apply kdf_lo_le; assumption)
-        | (apply kdf_hi_le; assumption)
-        | (apply kdf_lo_le2 <;> assumption)
-        | (apply kdf_hi_le2 <;> assumption)
-        | (apply kdf_lo_le_r <;> assumption)
-        | (apply kdf_hi_le_r <;> assumption)
-        | (apply kdf_hi_le_data <;> assumption)
-        | (apply kdf_hi_le_len_r <;> assumption)
-        | (apply kdf_add_sub_le; assumption)
-        | (apply kdf_sub_le_len; assumption)
-        | (apply kdf_sub_le_take <;> assumption)
-        | (apply kdf_hi_le_data2 <;> assumption)
-        | (apply kdf_hi_le_take <;> assumption)
-        | (apply kdf_hi_le_data3 <;> assumption)
-        | (apply kdf_hi_le_take2 <;> assumption)
-        | exact kdf_lo_le_add _
-        | (apply kdf_add_le_hi; assumption)
-        | (apply Nat.le_trans (kdf_sub_le_len (by assumption)) (slice_le_max r_data).2)
-        | (apply Nat.le_trans (kdf_add_le_hi _ (by assumption)) (kdf_win_hi _))
-        | (repeat' apply kdf_hi_le_by_win
-           first
-           | exact Nat.le_refl _
-           | exact (slice_le_max r_data).2
-           | (apply env_hi_le_data; assumption)
-           | (have hlen := kdf_take_len_eq (by assumption) (by assumption)
-              omega))
+          exact Nat.le_trans hPr3 (Nat.le_of_eq (congrArg List.length (by
+            symm
+            assumption))))]
+        exact hMod,
+      env_take_end (env_lo_add_le_data hAuth (Nat.le_refl _) (by assumption))⟩
+    exact ⟨hEnv, Nat.le_trans (List.length_take_le _ _) env_auth_le⟩
 
 section ConstantTime
 
@@ -5100,39 +3766,19 @@ private mp def writeOpenSshPaddingCT (w : &mut Writer (Labeled ℓ UInt8)) (padL
 
 mp prove writeOpenSshPaddingCT by
   mp_vcgen
+  all_goals try have hsp := Range.split_usize hsplit
   all_goals
-    try have hsp := Range.split_usize hsplit
-  all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp only [writeOpenSshPaddingCT.Pre, writeOpenSshPaddingCT.Post, writeU8.Pre, writeU8.Post,
       Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, List.length_append, List.length_singleton,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, true_and, ↓reduceIte,
       sizeMax_eq, Scalar.toNat, id_eq] at *
-  all_goals
-    try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | decide
-      | exact Nat.le_refl _
-      | exact (slice_le_max _).2
-      | exact slice_len_vec _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact (window_vec_bounds _ _ (by assumption)).2.2.1
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | (have hlen_x : ∀ {a : Slice (Labeled ℓ UInt8)} {n : Nat}
-             (v : Vector (Labeled ℓ UInt8) n),
-             a.toList = v.toList → a.toList.length = n :=
-           fun _ h => by rw [h, Vector.length_toList]
-         try have := hlen_x _ (by assumption)
-         have := w.inside; have := w_data.bounded; omega)
-      | (refine ⟨Nat.le_refl _, ?_⟩; simp_all only [Vector.length_toList])
-      | (have := w.inside; have := w_data.bounded; omega)
-      | omega
+  all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _ | omega
+    | (fail_if_success show _ = _ ∧ _ = _ ∧ _
+       fail_if_success show (_ = _ ∧ _ = _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case loop_entry =>
     repeat' constructor
     all_goals first | rfl | simp [openSshPadding]
@@ -5141,35 +3787,26 @@ mp prove writeOpenSshPaddingCT by
     have hpref : pref.length < padLen := by
       simp only [decide_eq_true_eq] at h_then
       omega
-    have hm1 : min pref.length padLen = pref.length := Nat.min_eq_left (Nat.le_of_lt hpref)
-    have hm2 : min (pref.length + 1) padLen = pref.length + 1 := Nat.min_eq_left hpref
-    rw [hm1] at hwp hwb
-    have hstep_hi : _ := h_writeU8.1.2.2
-    have _hstep_lo : _ := h_writeU8.1.2.1
-    repeat' constructor
-    · mp_split_hyps; omega
-    · rw [hm2]; omega
-    · mp_split_hyps
-      simp_all only [openSshPadding, List.range_succ, List.map_append, List.append_assoc,
-        List.map_singleton, UInt8.toNat_ofNat']
-      rw [Nat.mod_eq_of_lt (by omega : pref.length + 1 < 2 ^ 8)]
+    rw [Nat.min_eq_left (Nat.le_of_lt hpref)] at hwp hwb
+    rw [Nat.min_eq_left hpref]
+    refine ⟨by omega, by omega, ?_⟩
+    mp_split_hyps
+    simp_all only [openSshPadding, List.range_succ, List.map_append, List.append_assoc,
+      List.map_singleton, UInt8.toNat_ofNat']
+    rw [Nat.mod_eq_of_lt (by omega : pref.length + 1 < 2 ^ 8)]
   case loop_step.i.else =>
     obtain ⟨hwe, hwp, hwb⟩ := hinv
     have hge : padLen ≤ pref.length := by
       simp only [decide_eq_true_eq, Nat.not_lt] at h_else
       omega
-    have hm1 : min pref.length padLen = padLen := Nat.min_eq_right hge
-    have hm2 : min (pref.length + 1) padLen = padLen := Nat.min_eq_right (by omega)
-    repeat' constructor
-    · exact hwe
-    · rw [hm2, ← hm1]; exact hwp
-    · rw [hm2, ← hm1]; exact hwb
+    rw [Nat.min_eq_right hge] at hwp hwb
+    rw [Nat.min_eq_right (by omega)]
+    exact ⟨hwe, hwp, hwb⟩
   case loop_exit.i =>
     obtain ⟨hwe, hwp, hwb⟩ := hinv
     have h16 : ({ lo := 0, hi := 16 } : Range Nat).toList.length = 16 := by decide
     rw [h16, Nat.min_eq_right (by omega)] at hwp hwb
-    repeat' constructor
-    all_goals first | exact hwb | exact hwp | exact hwe
+    exact ⟨⟨hwb, hwp, hwe⟩, hwe⟩
 
 -- Encode an `ssh-ed25519` private key block into a secrecy-polymorphic writer using
 -- `Codec.writeBE4`, `Codec.writeLengthPrefixed`, and `writeOpenSshPaddingCT` in constant time.
@@ -5201,78 +3838,35 @@ public mp def encodeEd25519PrivBlockCT (w : &mut Writer (Labeled ℓ UInt8))
 mp prove encodeEd25519PrivBlockCT by
   mp_vcgen
   all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp only [encodeEd25519PrivBlockCT.Pre, encodeEd25519PrivBlockCT.Post, writeBE4.Pre,
       writeBE4.Post, writeLengthPrefixed.Pre, writeLengthPrefixed.Post,
       writeOpenSshPaddingCT.Pre, writeOpenSshPaddingCT.Post, Window.pos, Window.end,
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
       Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
       ↓reduceIte, sizeMax_eq, Scalar.toNat, id_eq] at *
-  all_goals
-    try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-  all_goals
-    try rcases h_pre with ⟨h_ci, h_alg, h_pk, h_sk, h_cmt, h_bs, h_cap⟩
-    try
-      first
-      | exact trivial
-      | decide
-      | exact Nat.le_refl _
-      | exact (slice_le_max _).2
-      | exact (window_vec_bounds _ _ (by assumption)).2.2.1
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | (have hlen_w := congrArg List.length (by assumption : _ = w_data.toList)
-         have := w.inside; have := w_data.bounded
-         exact ⟨Nat.zero_le _, by omega, by omega, by omega⟩)
-      | (refine ⟨Nat.le_refl _, ?_⟩
-         try clear h_writeBE4
-         try clear h_writeBE4_2
-         try clear h_writeLengthPrefixed
-         try clear h_writeLengthPrefixed_2
-         try clear h_writeLengthPrefixed_3
-         try clear h_writeLengthPrefixed_4
-         try clear h_writeOpenSshPaddingCT
-         try clear h_pre
-         simp_all only [Vector.length_toList])
-      | (refine ⟨?_, (Window.inside _).2.1, ?_, ?_⟩
-         all_goals first
-           | omega
-           | (rw [← sizeMax_eq]; exact (Window.inside _).2.2.2))
-      | (have : ed25519AlgBytes.length = 11 := by decide
-         try have := h_writeBE4.1.2.1
-         try have := h_writeBE4_2.1.2.1
-         try have := h_writeLengthPrefixed.1.2.1
-         try have := h_writeLengthPrefixed_2.1.2.1
-         try have := h_writeLengthPrefixed_3.1.2.1
-         try have := h_writeLengthPrefixed_4.1.2.1
-         try have := congrArg List.length (by assumption : _ = alg.toList)
-         try have := congrArg List.length (by assumption : alg.toList = ed25519AlgBytes)
-         try have := congrArg List.length (by assumption : _ = pk.toList)
-         try have := congrArg List.length (by assumption : _ = sk.toList)
-         try have := congrArg List.length (by assumption : _ = comment.toList)
-         rcases h_bs with rfl | rfl <;> omega)
-      | (exfalso
-         have := Nat.mod_lt (131 + comment.toList.length) (by omega : 0 < blockSize)
-         omega)
-      | (exfalso; omega)
-      | omega
-  all_goals
-    try (
-      have h11 : ed25519AlgBytes.length = 11 := by decide
-      omega)
+  all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
+  all_goals try rcases h_pre with ⟨h_ci, h_alg, h_pk, h_sk, h_cmt, h_bs, h_cap⟩
+  all_goals try have h11 : ed25519AlgBytes.length = 11 := by decide
+  all_goals try first
+    | exact trivial | decide | exact Nat.le_refl _ | omega
+    | (exfalso
+       have := Nat.mod_lt (131 + comment.toList.length) (by omega : 0 < blockSize)
+       rcases h_bs with rfl | rfl <;> omega)
+    | (fail_if_success show (written _ _ = _ ∧ _) ∧ _
+       fail_if_success show written _ _ = _ ∧ _
+       rcases h_bs with rfl | rfl <;>
+         grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+           = List.length_append])
   case post =>
     have hci : checkint.toUInt32.toNat = checkint.toNat := by
       rw [UInt64.toNat_toUInt32]
       exact Nat.mod_eq_of_lt h_ci
-    have halg : ed25519AlgBytes.length = 11 := by decide
     have hbodyLen :
         (fmtBE 4 checkint.toNat ++ fmtBE 4 checkint.toNat ++
           fmtLengthPrefixed ed25519AlgBytes ++ fmtLengthPrefixed pk.toList ++
           fmtLengthPrefixed sk.toList ++ fmtLengthPrefixed comment.toList).length =
           131 + comment.toList.length := by
-      simp only [List.length_append, length_fmtBE, length_fmtLengthPrefixed, halg, h_pk, h_sk]
+      simp only [List.length_append, length_fmtBE, length_fmtLengthPrefixed, h11, h_pk, h_sk]
       omega
     have hci2 : checkint.toNat.toUInt32.toNat = checkint.toNat := by
       simp only [Nat.toUInt32, UInt32.toNat_ofNat', Nat.mod_eq_of_lt h_ci]

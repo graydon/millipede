@@ -2,6 +2,7 @@ module
 
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
+public import Millipede.Examples.Ssh.WireCodec
 
 /-!
 # RFC 4254 channel requests and terminal modes
@@ -24,6 +25,7 @@ set_option mp.autoProve false
 namespace Millipede.Examples.Ssh.Channel
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
+open Millipede.Examples.Ssh.WireCodec
 
 /-! ## Protocol constants and bounds -/
 
@@ -512,36 +514,25 @@ private theorem sshU32_fmt (v : UInt32) (tail : List UInt8) :
 
 private theorem typeBytes_len_le (r : ChannelReq) :
     r.typeBytes.length ≤ maxChanReqTypeLen ∧ r.typeBytes.length < 2 ^ 32 := by
-  cases r <;> (simp only [ChannelReq.typeBytes]; decide)
+  cases r
+  all_goals
+    simp only [ChannelReq.typeBytes]
+    decide
 
-/-- `decodeChannelRequest` inverts `encodeChannelRequest` on every well-formed packet. -/
-public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellFormed) :
-    decodeChannelRequest (encodeChannelRequest p) = some p := by
-  have hle := length_encodeChannelRequest hwf
-  rw [decodeChannelRequest, ite_eq_left hle, within_some]
-  obtain ⟨ht1, ht2⟩ := typeBytes_len_le p.req
-  simp only [encodeChannelRequest, channelRequestP, fmtU8, List.append_assoc, List.cons_append,
-    List.nil_append, parser_bind, parser_pure, parser_seqRight, bindP, seqRightP]
-  rw [u8_cons]
-  simp only [beq_self_eq_true, guardP_true, pureP_eq]
-  rw [sshU32_fmt p.recipientChannel]
-  dsimp only
-  rw [lengthPrefixed_fmt maxChanReqTypeLen _ _ ht1 ht2]
-  dsimp only
-  rw [show
-      (if p.req.wantReply = true then 1 else 0) :: p.req.bodyBytes =
-        fmtU8 (if p.req.wantReply then 1 else 0) ++ p.req.bodyBytes
-      from rfl]
-  rw [sshBool_fmt p.req.wantReply]
-  dsimp only
-  cases hreq : p.req with
-  | ptyReq wr term cols rows xpix ypix
-    modes =>
-    simp only [ChannelReqPacket.WellFormed, hreq] at hwf
+/-- `parseChannelReqBody` inverts `ChannelReq.bodyBytes` for `pty-req` and `window-change`. -/
+private theorem parseChannelReqBody_encode_pty {req : ChannelReq}
+    (hwf : (ChannelReqPacket.mk 0 req).WellFormed)
+    (hcase : (∃ wr t c r x y m, req = .ptyReq wr t c r x y m) ∨
+      (∃ c r x y, req = .windowChange c r x y)) :
+    parseChannelReqBody req.typeBytes req.wantReply req.bodyBytes = some (req, []) := by
+  rcases hcase with ⟨wr, term, cols, rows, xpix, ypix, modes, rfl⟩ | ⟨cols, rows, xpix, ypix, rfl⟩
+  · simp only [ChannelReqPacket.WellFormed] at hwf
     have htm : term.length < 2 ^ 32 := by
-      unfold maxTermLen at hwf; omega
+      unfold maxTermLen at hwf
+      omega
     have hmd : modes.length < 2 ^ 32 := by
-      unfold maxModesLen at hwf; omega
+      unfold maxModesLen at hwf
+      omega
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, ↓reduceIte, parser_bind, parser_pure, bindP, List.append_assoc]
     rw [lengthPrefixed_fmt maxTermLen term _ hwf.1 htm]
@@ -556,12 +547,10 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
     dsimp only
     rw [show fmtLengthPrefixed modes = fmtLengthPrefixed modes ++ [] by simp,
       lengthPrefixed_fmt maxModesLen modes [] hwf.2 hmd]
-    simp [pureP, ← hreq]
-  | windowChange cols rows xpix
-    ypix =>
-    simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
-      ChannelReq.bodyBytes, Bool.not_false, guardP_true, parser_bind, parser_pure, parser_seqRight,
-      bindP, seqRightP, List.append_assoc,
+    simp [pureP]
+  · simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
+      ChannelReq.bodyBytes, Bool.not_false, guardP_true, parser_bind, parser_pure,
+      bindP, List.append_assoc,
       show (#b"window-change").toList ≠ (#b"pty-req").toList by decide, ↓reduceIte]
     rw [sshU32_fmt cols]
     dsimp only
@@ -570,57 +559,88 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
     rw [sshU32_fmt xpix]
     dsimp only
     rw [show fmtBE 4 ypix.toNat = fmtBE 4 ypix.toNat ++ [] by simp, sshU32_fmt ypix]
-    simp [pureP, ← hreq]
-  | shell
-    wr =>
+    simp [pureP]
+
+/-- `parseChannelReqBody` inverts `ChannelReq.bodyBytes` for every well-formed `ChannelReq`. -/
+private theorem parseChannelReqBody_encode {req : ChannelReq}
+    (hwf : (ChannelReqPacket.mk 0 req).WellFormed) :
+    parseChannelReqBody req.typeBytes req.wantReply req.bodyBytes = some (req, []) := by
+  cases req with
+  | ptyReq wr term cols rows xpix ypix modes =>
+    exact parseChannelReqBody_encode_pty hwf (Or.inl ⟨wr, term, cols, rows, xpix, ypix, modes, rfl⟩)
+  | windowChange cols rows xpix ypix =>
+    exact parseChannelReqBody_encode_pty hwf (Or.inr ⟨cols, rows, xpix, ypix, rfl⟩)
+  | shell wr =>
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"shell").toList ≠ (#b"pty-req").toList by decide,
       show (#b"shell").toList ≠ (#b"window-change").toList by decide, ↓reduceIte, parser_pure,
       pureP]
-    simp [← hreq]
   | exec wr cmd =>
-    simp only [ChannelReqPacket.WellFormed, hreq] at hwf
+    simp only [ChannelReqPacket.WellFormed] at hwf
     have hcm : cmd.length < 2 ^ 32 := by
-      unfold maxCmdLen at hwf; omega
+      unfold maxCmdLen at hwf
+      omega
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
       show (#b"exec").toList ≠ (#b"window-change").toList by decide,
       show (#b"exec").toList ≠ (#b"shell").toList by decide, ↓reduceIte, parser_bind, parser_pure,
-      parser_seqRight, bindP, seqRightP]
+      bindP]
     rw [show fmtLengthPrefixed cmd = fmtLengthPrefixed cmd ++ [] by simp,
       lengthPrefixed_fmt maxCmdLen cmd [] hwf.2 hcm]
-    simp [hwf.1, guardP, pureP, ← hreq]
+    simp [hwf.1, guardP, pureP]
   | subsystem wr name =>
-    simp only [ChannelReqPacket.WellFormed, hreq] at hwf
+    simp only [ChannelReqPacket.WellFormed] at hwf
     have hnm : name.length < 2 ^ 32 := by
-      unfold maxSubsysLen at hwf; omega
+      unfold maxSubsysLen at hwf
+      omega
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
       show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
       show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
       show (#b"subsystem").toList ≠ (#b"exec").toList by decide, ↓reduceIte, parser_bind,
-      parser_pure, parser_seqRight, bindP, seqRightP]
+      parser_pure, bindP]
     rw [show fmtLengthPrefixed name = fmtLengthPrefixed name ++ [] by simp,
       lengthPrefixed_fmt maxSubsysLen name [] hwf.2 hnm]
-    simp [hwf.1, guardP, pureP, ← hreq]
+    simp [hwf.1, guardP, pureP]
   | env wr name value =>
-    simp only [ChannelReqPacket.WellFormed, hreq] at hwf
+    simp only [ChannelReqPacket.WellFormed] at hwf
     have hnm : name.length < 2 ^ 32 := by
-      unfold maxEnvNameLen at hwf; omega
+      unfold maxEnvNameLen at hwf
+      omega
     have hvl : value.length < 2 ^ 32 := by
-      unfold maxEnvValLen at hwf; omega
+      unfold maxEnvValLen at hwf
+      omega
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"env").toList ≠ (#b"pty-req").toList by decide,
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
       show (#b"env").toList ≠ (#b"exec").toList by decide,
       show (#b"env").toList ≠ (#b"subsystem").toList by decide, ↓reduceIte, parser_bind,
-      parser_pure, parser_seqRight, bindP, seqRightP]
+      parser_pure, bindP]
     rw [lengthPrefixed_fmt maxEnvNameLen name _ hwf.2.1 hnm]
     simp only [hwf.1, decide_true, guardP_true, pureP_eq]
     rw [show fmtLengthPrefixed value = fmtLengthPrefixed value ++ [] by simp,
       lengthPrefixed_fmt maxEnvValLen value [] hwf.2.2 hvl]
-    simp [← hreq]
+
+/-- `decodeChannelRequest` inverts `encodeChannelRequest` on every well-formed packet. -/
+public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellFormed) :
+    decodeChannelRequest (encodeChannelRequest p) = some p := by
+  have hle := length_encodeChannelRequest hwf
+  rw [decodeChannelRequest, ite_eq_left hle, within_some]
+  obtain ⟨ht1, ht2⟩ := typeBytes_len_le p.req
+  simp only [encodeChannelRequest, channelRequestP, fmtU8, List.append_assoc, List.cons_append,
+    List.nil_append, parser_bind, parser_pure, bindP]
+  rw [u8_cons]
+  simp only [beq_self_eq_true, guardP_true, pureP_eq]
+  rw [sshU32_fmt p.recipientChannel]
+  dsimp only
+  rw [lengthPrefixed_fmt maxChanReqTypeLen _ _ ht1 ht2]
+  dsimp only
+  rw [show (if p.req.wantReply = true then 1 else 0) :: p.req.bodyBytes =
+      fmtU8 (if p.req.wantReply then 1 else 0) ++ p.req.bodyBytes from rfl,
+    sshBool_fmt p.req.wantReply]
+  dsimp only
+  rw [parseChannelReqBody_encode (req := p.req) (by simpa [ChannelReqPacket.WellFormed] using hwf)]
 
 /-! ## Executable data records and private proof helpers -/
 
@@ -682,151 +702,6 @@ public theorem chanReqValid_toSpec {d : ChannelReqData} {str1 str2 : List UInt8}
   all_goals
     simp [ChannelReqData.toSpec, ChannelReqPacket.WellFormed, reqKindPtyReq, reqKindWindowChange,
       reqKindShell, reqKindExec, reqKindSubsystem, reqKindEnv, *]
-
-private theorem slice_le_max {α : Type} (s : Slice α) :
-    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded; simp only [sizeMax_eq] at hb; exact ⟨Nat.le_refl _, hb⟩
-
-private theorem slice_bounds_self {α : Type} (s : Slice α) :
-    0 + s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded; simp only [sizeMax_eq] at hb; exact ⟨by omega, hb⟩
-
-private theorem slice_bounds_zero_self {α : Type} (s : Slice α) :
-    0 + 0 + (s.toList.length - 0) ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded; simp only [sizeMax_eq] at hb; exact ⟨by omega, hb⟩
-
-private theorem slice_len_eq {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
-private theorem slice_len_vec {α : Type} {s x : Slice α} (v : Vector α s.toList.length)
-    (h : x.toList = v.toList) :
-    s.toList.length ≤ s.toList.length ∧ x.toList.length = s.toList.length :=
-  ⟨Nat.le_refl _, by rw [h, Vector.length_toList]⟩
-
-private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
-    (h : a.toList = b.toList) :
-    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
-      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
-  have hl := congrArg List.length h
-  simp only [Slice.toList_ofVector, Vector.length_toList]
-  exact ⟨by omega, by omega⟩
-
-private theorem window_bounds_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
-  have hw := w.inside; simp only [sizeMax_eq] at hw
-  have hl := congrArg List.length h
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_eq {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
-  have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
-  have hl := congrArg List.length h
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) : r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
-  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
-
-private theorem window_sub_bounds_via {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window 0 b.toList.length) (u : Window w.lo w.hi) (heq : w.lo = r.lo ∧ w.hi = r.hi) :
-    r.lo ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside; have hu := u.inside; simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_chain {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w' : Window r.lo r.hi) (w : Window 0 b.toList.length) (u : Window w.lo w.hi)
-    (heq : w.lo = w'.lo ∧ w.hi = w'.hi) :
-    r.lo ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside; have hw' := w'.inside; have hu := u.inside; simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-private theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hw := w.inside; simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_vec_bounds {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
-  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-  · rw [ite_eq_left hc] at ht; rw [ht]; exact ⟨by omega, by omega, by omega, by omega⟩
-  · rw [ite_eq_right hc] at ht; rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem window_eq_bounds {α : Type} {a b : Nat} {s x : Slice α} (w : Window a b)
-    (hb : b ≤ s.toList.length) (h : x.toList = s.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  have hm := slice_le_max s
-  have hl : x.toList.length = s.toList.length := congrArg List.length h
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-private theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat} {r : Window 0 s.toList.length}
-    {w : Window r.lo r.hi} {sa sb ra rb : Nat} {sub : Window sa sb} {rem : Window ra rb}
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi)
-    (hn : n ≤ w.hi - w.lo) :
-    Window.rest x sub = (Window.rest s w).take n ∧
-      Window.rest s rem = (Window.rest s w).drop n := by
-  have hw := w.inside
-  have htake : x.toList = (s.toList.drop w.lo).take n := by
-    by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-    · rw [ite_eq_left hc] at ht; simp [ht, hc.1, show n = s.toList.length by omega]
-    · rw [ite_eq_right hc] at ht; simpa using ht
-  constructor
-  · change
-      (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
-        ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
-    rw [hsub.1, hsub.2, List.drop_zero, htake, List.take_take, Nat.min_eq_left (by omega),
-      List.take_take, Nat.min_eq_left hn]
-    simp
-  · change
-      (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
-        ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
-    rw [hrem.1, hrem.2, List.drop_take, List.drop_drop]
-    simp [Nat.sub_sub]
-
-private theorem window_rest_eq_of_eq {α : Type} {s1 s2 : Slice α} {lo1 hi1 lo2 hi2 : Nat}
-    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) (hs : s1.toList = s2.toList)
-    (hw : w1.lo = w2.lo ∧ w1.hi = w2.hi) : Window.rest s1 w1 = Window.rest s2 w2 := by
-  change (s1.toList.drop w1.lo).take (w1.hi - w1.lo) = (s2.toList.drop w2.lo).take (w2.hi - w2.lo)
-  rw [hs, hw.1, hw.2]
-
-private theorem lp_err_none {maxLen outLen : Nat} {bs : List UInt8} (hle : maxLen ≤ outLen)
-    (h :
-      lengthPrefixed maxLen bs = none ∨
-        ∃ payload tail, lengthPrefixed maxLen bs = some (payload, tail) ∧ outLen < payload.length) :
-    lengthPrefixed maxLen bs = none := by
-  rcases h with hnone | ⟨payload, tail, hsome, hgt⟩
-  · exact hnone
-  · obtain ⟨n, _, _, hm, _, rfl, _⟩ := (lengthPrefixed_eq_some _ _ _ _).mp hsome
-    rw [List.length_take] at hgt
-    omega
-
-private theorem lp_len_le {maxLen : Nat} {bs payload tail : List UInt8}
-    (h : lengthPrefixed maxLen bs = some (payload, tail)) : payload.length ≤ maxLen := by
-  obtain ⟨n, _, _, hm, _, rfl, _⟩ := (lengthPrefixed_eq_some _ _ _ _).mp h
-  rw [List.length_take]; omega
 
 /-! ## Executable RFC 4254 §8 terminal modes validator -/
 
@@ -954,6 +829,181 @@ public mp def validateTermModes (r : &mut Reader UInt8) ensures
     return ok count
   return err ()
 
+/-- Step `validateTermModes` loop invariant to `failed = true` when remaining suffix fails. -/
+private theorem modes_fail_of_rem {rData : Slice UInt8} {r : Window 0 rData.toList.length}
+    {r' : Window r.lo r.hi} {k : Nat}
+    (h : r.hi - r.lo ≤ 512 ∧ ModesPrefix k (Window.rest rData r) (Window.rest rData r') ∧
+      decodeTermModesFrom (Window.rest rData r').length (Window.rest rData r') = none) :
+    decodeTermModes (Window.rest rData r) = none := by
+  rcases h with ⟨hle, hpref, hrem⟩
+  rw [decodeTermModes, ite_eq_left (by
+    rw [Window.rest_length_of_slice]
+    dsimp only [maxModesLen]
+    omega)]
+  have hmn := modesPrefix_step_none hpref hrem
+  simp only [Window.rest, List.length_take, List.length_drop] at hmn
+  rw [within, List.length_take, List.length_drop, hmn]
+
+/-- Suffix failure when `u8` returns `none`, an invalid opcode, trailing bytes after `0`, or
+truncated `be4` argument. -/
+private theorem modes_rem_none_of_step {xs : List UInt8}
+    (h : u8 xs = none ∨
+      (∃ tail, u8 xs = some (0, tail) ∧ 0 < tail.length) ∨
+      (∃ op tail, u8 xs = some (op, tail) ∧ op ≠ ttyOpEnd ∧
+        (ttyOpMaxArg.toNat < op.toNat ∨ (op.toNat ≤ ttyOpMaxArg.toNat ∧ be4 tail = none)))) :
+    decodeTermModesFrom xs.length xs = none := by
+  rcases h with hnone | ⟨tail, hu, htl⟩ | ⟨op, tail, hu, hne, hbad⟩
+  · rw [(u8_eq_none _).mp hnone]
+    rfl
+  · rw [(u8_eq_some _ _ _).mp hu]
+    cases tail with
+    | nil => simp at htl
+    | cons _ _ =>
+      rw [List.length_cons, decodeTermModesFrom]
+      simp [parser_bind, parser_pure, bindP, u8_cons, ttyOpEnd, eofP]
+  · rw [(u8_eq_some _ _ _).mp hu, List.length_cons, decodeTermModesFrom]
+    rcases hbad with hgt | ⟨hle, hbe⟩
+    · simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne, ↓reduceIte]
+      rw [ite_eq_right (by omega)]
+      rfl
+    · simp [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne, hle, hbe]
+
+/-- Witness that `decodeTermModes` succeeded with `k` modes and reached EOF. -/
+private structure ModesOk (bs rem : List UInt8) (k : Nat) : Prop where
+  /-- Decoded terminal mode list and length. -/
+  ex : ∃ ms, decodeTermModes bs = some ms ∧ ms.length = k
+  /-- Remaining slice is empty. -/
+  eof : rem = []
+
+/-- Step `validateTermModes` loop invariant to `succeeded = true` on `TTY_OP_END` at EOF. -/
+private theorem modes_succeed_of_end {rData : Slice UInt8} {r : Window 0 rData.toList.length}
+    {r' w : Window r.lo r.hi} {k : Nat}
+    (h : (r.hi - r.lo ≤ 512 ∧ w.hi - w.lo = 0) ∧
+      ModesPrefix k (Window.rest rData r) (Window.rest rData r') ∧
+      u8 (Window.rest rData r') = some (0, Window.rest rData w)) :
+    ModesOk (Window.rest rData r) (Window.rest rData w) k := by
+  rcases h with ⟨⟨hle, hw0⟩, hpref, hu⟩
+  have hnil : Window.rest rData w = [] := Window.rest_empty rData w (by
+    have := w.inside
+    omega)
+  have hrem : decodeTermModesFrom (Window.rest rData r').length (Window.rest rData r') =
+      some ([], []) := by
+    rw [(u8_eq_some _ _ _).mp hu, hnil, List.length_singleton, decodeTermModesFrom]
+    simp [parser_bind, parser_pure, bindP, u8_cons, ttyOpEnd, eofP, pureP]
+  obtain ⟨total, htot, hlen⟩ := modesPrefix_step_some hpref hrem
+  refine ⟨⟨total, ?_, by simpa using hlen⟩, hnil⟩
+  rw [decodeTermModes, ite_eq_left (by
+    rw [Window.rest_length_of_slice]
+    dsimp only [maxModesLen]
+    omega), within_some]
+  exact htot
+
+/-- Contradict an active `ModesPrefix` when the iteration budget `cur ≥ r.hi - r.lo` is exhausted. -/
+private theorem modes_budget_contradiction {rData : Slice UInt8} {r : Window 0 rData.toList.length}
+    {r' : Window r.lo r.hi} {k cur : Nat}
+    (h : cur = k ∧ r.hi - r.lo ≤ cur ∧ ModesPrefix k (Window.rest rData r) (Window.rest rData r') ∧
+      0 < r.hi - r.lo) : False := by
+  have hlen := modesPrefix_len h.2.2.1
+  have hrl := Window.rest_length_of_slice rData r
+  omega
+
+/-- Step `validateTermModes` loop invariant for the active branch (`failed' = false`,
+`succeeded' = false`). -/
+private theorem modes_active_inv {rData : Slice UInt8} {r : Window 0 rData.toList.length}
+    {r' : Window r.lo r.hi} {cnt prefLen : Nat} {f s : Bool}
+    (h : (cnt ≤ 512 ∧
+        if f = true then decodeTermModes (Window.rest rData r) = none
+        else if s = true then
+          ∃ ms, decodeTermModes (Window.rest rData r) = some ms ∧ ms.length = cnt ∧
+            Window.rest rData r' = []
+        else cnt = prefLen ∧ ModesPrefix cnt (Window.rest rData r) (Window.rest rData r')) ∧
+      ¬f = true ∧ ¬s = true) :
+    cnt = prefLen ∧ ModesPrefix cnt (Window.rest rData r) (Window.rest rData r') := by
+  have h2 := h.1.2
+  rw [ite_eq_right h.2.1, ite_eq_right h.2.2] at h2
+  exact h2
+
+/-- Transport a parser success across equal slice lists and source/remainder window endpoints. -/
+private theorem modes_parser_step {α : Type} {p : Parser α} {x rData : Slice UInt8}
+    {wlo whi blo bhi rlo rhi ulo uhi : Nat} {v : α}
+    (h : p ((x.toList.drop wlo).take (whi - wlo)) =
+        some (v, (x.toList.drop blo).take (bhi - blo)) ∧
+      x.toList = rData.toList ∧ (wlo = rlo ∧ whi = rhi) ∧ (ulo = blo ∧ uhi = bhi)) :
+    p ((rData.toList.drop rlo).take (rhi - rlo)) =
+      some (v, (rData.toList.drop ulo).take (uhi - ulo)) := by
+  rcases h with ⟨hp, hs, ⟨h1, h2⟩, ⟨h3, h4⟩⟩
+  rwa [hs, h1, h2, ← h3, ← h4] at hp
+
+/-- Transport a parser `none` result across equal slice lists and source window endpoints. -/
+private theorem modes_parser_none {α : Type} {p : Parser α} {x rData : Slice UInt8}
+    {wlo whi rlo rhi : Nat}
+    (h : p ((x.toList.drop wlo).take (whi - wlo)) = none ∧
+      x.toList = rData.toList ∧ wlo = rlo ∧ whi = rhi) :
+    p ((rData.toList.drop rlo).take (rhi - rlo)) = none := by
+  rcases h with ⟨hp, hs, h1, h2⟩
+  rwa [hs, h1, h2] at hp
+
+/-- Convert `¬decide (a < b) = true` or `¬a < b` to `b ≤ a`. -/
+private theorem le_of_not_dec_lt {a b : Nat} (h : ¬decide (a < b) = true) : b ≤ a :=
+  Nat.not_lt.mp (fun hlt => h (decide_eq_true hlt))
+
+/-- Convert `¬(159 < op)` into `op.toNat ≤ ttyOpMaxArg.toNat`. -/
+private theorem op_le_max_arg {op : UInt8} (h : ¬(159 : UInt8) < op) :
+    op.toNat ≤ ttyOpMaxArg.toNat := by
+  rw [UInt8.lt_iff_toNat_lt] at h
+  have : (159 : UInt8).toNat = 159 := by decide
+  simp only [ttyOpMaxArg]
+  omega
+
+/-- Transport `readU8` + `readBE4` step onto `Window.rest` endpoints. -/
+private theorem modes_step_pair_raw {rData x1 x2 : Slice UInt8}
+    {r : Window 0 rData.toList.length} {r' w : Window r.lo r.hi}
+    {w1l w1h b1l b1h u1l u1h w2l w2h b2l b2h cnt prefLen arg : Nat} {op : UInt8}
+    (h : (u8 ((x1.toList.drop w1l).take (w1h - w1l)) =
+          some (op, (x1.toList.drop b1l).take (b1h - b1l)) ∧
+        be4 ((x2.toList.drop w2l).take (w2h - w2l)) =
+          some (arg, (x2.toList.drop b2l).take (b2h - b2l)) ∧
+        op ≠ 0 ∧ op.toNat ≤ ttyOpMaxArg.toNat ∧ r.hi - r.lo ≤ 512) ∧
+      ((cnt = prefLen ∧ ModesPrefix cnt (Window.rest rData r) (Window.rest rData r')) ∧
+        (x1.toList = rData.toList ∧ x2.toList = rData.toList) ∧
+        (w1l = r'.lo ∧ w1h = r'.hi) ∧ (u1l = b1l ∧ u1h = b1h) ∧
+        (w2l = u1l ∧ w2h = u1h) ∧ (w.lo = b2l ∧ w.hi = b2h))) :
+    cnt + 1 ≤ 512 ∧ cnt + 1 = prefLen + 1 ∧
+      ModesPrefix (cnt + 1) (Window.rest rData r) (Window.rest rData w) := by
+  rcases h with ⟨h2, h1⟩
+  rcases h1 with ⟨⟨hc, hpref⟩, ⟨hx1, hx2⟩, ⟨hw1l, hw1h⟩, ⟨hu1l, hu1h⟩, ⟨hw2l, hw2h⟩, ⟨hwl, hwh⟩⟩
+  rcases h2 with ⟨hu, hbe, hne, hle, hrle⟩
+  rw [hx1, hw1l, hw1h] at hu
+  rw [hx2, hw2l, hw2h, hu1l, hu1h, ← hwl, ← hwh] at hbe
+  have hml := modesPrefix_len hpref
+  have hrl := Window.rest_length_of_slice rData r
+  have hgt : 0 < (Window.rest rData r').length := by
+    simp only [Window.rest]
+    rw [(u8_eq_some _ _ _).mp hu]
+    simp
+  exact ⟨by omega, by omega, ⟨_, op, arg, _, hpref, hu, by simpa [ttyOpEnd] using hne, hle, hbe⟩⟩
+
+/-- Close the `validateTermModes` `readBE4` error step directly from raw slice endpoints. -/
+private theorem modes_err_be4_raw {rData x1 x2 : Slice UInt8}
+    {r : Window 0 rData.toList.length} {r' : Window r.lo r.hi}
+    {w1l w1h b1l b1h u1l u1h w2l w2h k : Nat} {op : UInt8}
+    (h : (u8 ((x1.toList.drop w1l).take (w1h - w1l)) =
+          some (op, (x1.toList.drop b1l).take (b1h - b1l)) ∧
+        be4 ((x2.toList.drop w2l).take (w2h - w2l)) = none ∧
+        op ≠ 0 ∧ op.toNat ≤ ttyOpMaxArg.toNat ∧ r.hi - r.lo ≤ 512) ∧
+      (ModesPrefix k (Window.rest rData r) (Window.rest rData r') ∧
+        (x1.toList = rData.toList ∧ x2.toList = rData.toList) ∧
+        (w1l = r'.lo ∧ w1h = r'.hi) ∧ (u1l = b1l ∧ u1h = b1h) ∧ (w2l = u1l ∧ w2h = u1h))) :
+    decodeTermModes (Window.rest rData r) = none := by
+  rcases h with ⟨h2, h1⟩
+  rcases h1 with ⟨hpref, ⟨hx1, hx2⟩, ⟨hw1l, hw1h⟩, ⟨hu1l, hu1h⟩, ⟨hw2l, hw2h⟩⟩
+  rcases h2 with ⟨hu, hbe, hne, hle, hrle⟩
+  rw [hx1, hw1l, hw1h] at hu
+  rw [hx2, hw2l, hw2h, hu1l, hu1h] at hbe
+  exact modes_fail_of_rem ⟨hrle, hpref,
+    modes_rem_none_of_step (Or.inr (Or.inr ⟨op, _, hu, by simpa [ttyOpEnd] using hne,
+      Or.inr ⟨hle, hbe⟩⟩))⟩
+
 mp prove validateTermModes by
   mp_vcgen
   all_goals try have := r.inside
@@ -963,397 +1013,110 @@ mp prove validateTermModes by
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Scalar.toNat, id_eq,
       Nat.zero_add, and_self, ↓reduceIte, sizeMax_eq, decide_eq_true_eq, beq_iff_eq,
       List.length_append, List.length_singleton, reduceCtorEq, false_implies, true_implies] at *
+  all_goals try have h512 : r.hi - r.lo ≤ 512 := le_of_not_dec_lt h_else
   all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | (intro n hn; cases hn)
-      | (have := r.inside; exfalso; simp only [sizeMax_eq] at this; omega)
-      | (have := r.inside; omega)
-      | ( have h_in_fn :
-            ∀ {P : Unit → Prop} {a b : Nat} {u v : Window a b},
-              (∀ e : Unit, P e → u = v) → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-            fun {_ _ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-          have := h_in_fn h_readU8.2
-          have := r.inside
-          exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( have h_in_fn :
-            ∀ {P : Unit → Prop} {a b : Nat} {u v : Window a b},
-              (∀ e : Unit, P e → u = v) → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-            fun {_ _ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-          have := h_in_fn h_readBE4.2
-          have := r.inside
-          exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( have h159 : ∀ {op : UInt8}, ¬decide (159 < op) = true → op.toNat ≤ ttyOpMaxArg.toNat :=
-            fun {op} h => by
-            simp only [ttyOpMaxArg]
-            have hle : ¬159 < op := fun hlt => h (decide_eq_true hlt)
-            rw [UInt8.lt_iff_toNat_lt] at hle
-            have h159n : (159 : UInt8).toNat = 159 := by decide
-            omega
-          exact h159 (by assumption))
-      | omega
+  all_goals try first
+    | exact trivial | exact slice_le_max _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | (intro _ hn
+       cases hn)
+    | (exfalso
+       omega)
+    | omega
+    | (have := (‹Window _ _›).inside
+       exact ⟨by omega, by omega, by omega, by omega⟩)
   case post.then =>
-    have := r.inside
-    have hgt : 512 < r.hi - r.lo := by
-      first
-      | omega
-      | exact of_decide_eq_true h_then
-    simp only [decodeTermModes, maxModesLen, sizeMax_eq] at *
-    rw [ite_eq_right
-        (by
-          rw [Window.rest_length_of_slice]; omega)]
+    have hgt : 512 < r.hi - r.lo := of_decide_eq_true h_then
+    rw [decodeTermModes, ite_eq_right (by
+      rw [Window.rest_length_of_slice]
+      dsimp [maxModesLen]
+      omega)]
     exact ⟨fun _ => trivial, rfl⟩
   case post.else.then =>
-    simp [decodeTermModes, within, failP, Window.rest_empty r_data r (by omega),
-      decodeTermModesFrom]
-  case loop_entry.else.else =>
-    refine ⟨by omega, ?_⟩
-    exact ⟨rfl, rfl⟩
+    simp [decodeTermModes, within, failP, Window.rest_empty r_data r (by omega), decodeTermModesFrom]
+  case loop_entry.else.else => exact ⟨by omega, rfl, rfl⟩
   case loop_step.else.else.then =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    by_cases hf : failed' = true
-    · rw [if_pos hf] at hinv' ⊢
-      exact ⟨hcnt, hinv'⟩
-    · rw [if_neg hf] at hinv' ⊢
-      by_cases hs : succeeded' = true
-      · rw [if_pos hs] at hinv' ⊢
-        exact ⟨hcnt, hinv'⟩
-      · rw [if_neg hs] at hinv' ⊢
-        obtain ⟨hce, hpref⟩ := hinv'
-        have hlen := modesPrefix_len hpref
-        have hrl : (Window.rest r_data r).length = r.hi - r.lo :=
-          Window.rest_length_of_slice r_data r
-        simp only [Window.rest] at hrl
-        rw [hrl] at hlen
-        have hge : r.hi - r.lo ≤ cur := of_decide_eq_true h_then
-        omega
-  case loop_step.else.else.else.then =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : failed' = true := by simpa using h_then
-    rw [if_pos hf] at hinv' ⊢
-    exact ⟨hcnt, hinv'⟩
-  case loop_step.else.else.else.else.then =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : succeeded' = true := by simpa using h_then
-    rw [if_neg hf, if_pos hs] at hinv' ⊢
-    exact ⟨hcnt, hinv'⟩
+    have hle : r.hi - r.lo ≤ cur := of_decide_eq_true h_then
+    by_cases hfb : failed' = true
+    · exact ⟨hinv.1, by simpa [hfb] using hinv.2⟩
+    · by_cases hsb : succeeded' = true
+      · exact ⟨hinv.1, by simpa [hfb, hsb] using hinv.2⟩
+      · have hact := modes_active_inv ⟨hinv, hfb, hsb⟩
+        exact absurd (modes_budget_contradiction ⟨by omega, hle, hact.2, by omega⟩) id
+  case loop_step.else.else.else.then => exact ⟨hinv.1, by simpa [h_then] using hinv.2⟩
+  case loop_step.else.else.else.else.then => exact ⟨hinv.1, by simpa [h_else_4, h_then] using hinv.2⟩
   case loop_step.else.else.else.else.else.err =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨_, hpref⟩ := hinv'
-    have _ := Window.rest_length_of_slice r_data r
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 512 := by
-      first
-      | omega
-      | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    rw [decodeTermModes,
-      ite_eq_left
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxModesLen]; omega)]
-    have hnone := h_readU8.1.2 h_err
-    rw [hrest_eq (by assumption) (by assumption)] at hnone
-    have hnil : Window.rest r_data r' = [] := (u8_eq_none _).mp hnone
-    have : decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
-      rw [hnil]
-      rfl
-    have hmn : decodeTermModesFrom (Window.rest r_data r).length (Window.rest r_data r) = none :=
-      modesPrefix_step_none hpref this
-    simp only [Window.rest, List.length_take, List.length_drop] at hmn
-    rw [within, List.length_take, List.length_drop, hmn]
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    have hnone : u8 (Window.rest r_data r') = none :=
+      modes_parser_none ⟨h_readU8.1.2 h_err, by assumption, by assumption⟩
+    exact ⟨hinv.1, modes_fail_of_rem ⟨h512, hact.2, modes_rem_none_of_step (Or.inl hnone)⟩⟩
   case loop_step.else.else.else.else.else.ok.then.then =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨_, hpref⟩ := hinv'
-    have _ := Window.rest_length_of_slice r_data r
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have hrest_eq2 :
-      ∀ {s : Slice UInt8} {a b c d : Nat} {v : Window a b} {w' : Window c d},
-        s.toList = r_data.toList →
-          w'.lo = v.lo ∧ w'.hi = v.hi → Window.rest s v = Window.rest r_data w' :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have hnil_fn : ∀ {u : Window r.lo r.hi}, u.hi - u.lo = 0 → Window.rest r_data u = [] :=
-      fun {u} hu =>
-      Window.rest_empty r_data u
-        (by
-          have := u.inside; omega)
-    have hnil := hnil_fn (by omega)
-    have hu8 := h_readU8.1.1 _ h_ok
-    have hcons := (u8_eq_some _ _ _).mp hu8
-    have hrem :
-      decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') =
-        some ([], []) := by
-      have e1 : Window.rest _ _ = Window.rest r_data r' := hrest_eq (by assumption) (by assumption)
-      have e2 : Window.rest _ _ = Window.rest r_data w := hrest_eq2 (by assumption) (by assumption)
-      rw [← e1, hcons, e2, hnil, List.length_singleton, decodeTermModesFrom]
-      simp only [parser_bind, parser_pure, bindP, u8_cons, h_then, ↓reduceIte, eofP, pureP]
-    obtain ⟨total, htot, hlen⟩ := modesPrefix_step_some hpref hrem
-    refine ⟨by omega, ?_⟩
-    rw [if_neg hf]
-    refine
-      ⟨total, ?_, by
-        simp at hlen; omega, hnil⟩
-    have hle256 : r.hi - r.lo ≤ 512 := by
-      first
-      | omega
-      | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    rw [decodeTermModes,
-      ite_eq_left
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxModesLen]; omega),
-      within_some]
-    exact htot
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    have hu : u8 (Window.rest r_data r') = some (_, Window.rest r_data w) :=
+      modes_parser_step ⟨h_readU8.1.1 _ h_ok, by assumption, by assumption, by assumption⟩
+    have hok := modes_succeed_of_end ⟨⟨h512, by omega⟩, hact.2, by simpa [h_then] using hu⟩
+    obtain ⟨ms, hdec, hlen⟩ := hok.ex
+    refine ⟨hinv.1, ?_⟩
+    rw [ite_eq_right h_else_4]
+    exact ⟨ms, hdec, hlen, hok.eof⟩
   case loop_step.else.else.else.else.else.ok.then.else =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨_, hpref⟩ := hinv'
-    have _ := Window.rest_length_of_slice r_data r
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have hu8 := h_readU8.1.1 _ h_ok
-    have hcons := (u8_eq_some _ _ _).mp hu8
-    have _ : Window.rest r_data w ≠ [] := by
-      intro h
-      have hlen := congrArg List.length h
-      have hlen_sub :
-        ∀ {a b : Nat} (v : Window a b),
-          v.hi ≤ r_data.toList.length → (Window.rest r_data v).length = v.hi - v.lo :=
-        fun v hv => by
-        have := v.inside; simp only [Window.rest, List.length_take, List.length_drop]; omega
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    have hu : u8 (Window.rest r_data r') = some (_, Window.rest r_data w) :=
+      modes_parser_step ⟨h_readU8.1.1 _ h_ok, by assumption, by assumption, by assumption⟩
+    have hw_len : (Window.rest r_data w).length = w.hi - w.lo := by
       have := w.inside
-      have := r.inside
-      simp only [sizeMax_eq, List.length_nil] at *
-      rw [hlen_sub w (by omega)] at hlen
+      simp only [Window.rest, List.length_take, List.length_drop]
       omega
-    have hrem :
-      decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
-      have e1 : Window.rest _ _ = Window.rest r_data r' := hrest_eq (by assumption) (by assumption)
-      rw [← e1, hcons]
-      have hsub_eq :
-        ∀ {s : Slice UInt8} {a b : Nat} {u : Window a b},
-          s.toList = r_data.toList →
-            w.lo = u.lo ∧ w.hi = u.hi → Window.rest s u = Window.rest r_data w :=
-        fun hs ⟨hl, hh⟩ => by simp only [Window.rest, hs, hl, hh]
-      rw [hsub_eq (by assumption) (by assumption)]
-      have htl_len : 0 < (Window.rest r_data w).length := by
-        have := w.inside
-        have := r.inside
-        have hlen_sub : (Window.rest r_data w).length = w.hi - w.lo := by
-          simp only [Window.rest, List.length_take, List.length_drop]
-          omega
-        omega
-      cases htl : Window.rest r_data w with
-      | nil => simp [htl] at htl_len
-      | cons _ _ =>
-        rw [List.length_cons, decodeTermModesFrom]
-        simp only [parser_bind, parser_pure, bindP, u8_cons, h_then, ↓reduceIte, eofP]
-    refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 512 := by
-      first
-      | omega
-      | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    rw [decodeTermModes,
-      ite_eq_left
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxModesLen]; omega)]
-    have hmn : decodeTermModesFrom (Window.rest r_data r).length (Window.rest r_data r) = none :=
-      modesPrefix_step_none hpref hrem
-    simp only [Window.rest, List.length_take, List.length_drop] at hmn
-    rw [within, List.length_take, List.length_drop, hmn]
+    exact ⟨hinv.1, modes_fail_of_rem ⟨h512, hact.2,
+      modes_rem_none_of_step (Or.inr (Or.inl ⟨_, by simpa [h_then] using hu, by
+        rw [hw_len]
+        omega⟩))⟩⟩
   case loop_step.else.else.else.else.else.ok.else.then =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨_, hpref⟩ := hinv'
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have hcons := (u8_eq_some _ _ _).mp (h_readU8.1.1 _ h_ok)
-    have hgt_fn : ∀ {op : UInt8}, 159 < op → ttyOpMaxArg.toNat < op.toNat := fun h => by
-      rw [UInt8.lt_iff_toNat_lt] at h
-      simpa only [ttyOpMaxArg] using h
-    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
-    have hrem :
-      decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
-      rw [← hrest_eq (by assumption) (by assumption), hcons, List.length_cons, decodeTermModesFrom]
-      simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne0_fn h_else_6,
-        ↓reduceIte]
-      have := hgt_fn h_then
-      rw [if_neg (by omega)]
-      rfl
-    refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    rw [decodeTermModes,
-      ite_eq_left
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxModesLen]; omega)]
-    have hmn := modesPrefix_step_none hpref hrem
-    simp only [List.length_take, List.length_drop] at hmn
-    rw [within, List.length_take, List.length_drop, hmn]
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    have hu : u8 (Window.rest r_data r') = some (_, Window.rest r_data w) :=
+      modes_parser_step ⟨h_readU8.1.1 _ h_ok, by assumption, by assumption, by assumption⟩
+    have hgt := UInt8.lt_iff_toNat_lt.mp h_then
+    exact ⟨hinv.1, modes_fail_of_rem ⟨h512, hact.2,
+      modes_rem_none_of_step (Or.inr (Or.inr ⟨_, _, hu, by simpa [ttyOpEnd] using h_else_6,
+        Or.inl (by simpa [ttyOpMaxArg] using hgt)⟩))⟩⟩
   case loop_step.else.else.else.else.else.ok.else.else.err =>
-    obtain ⟨hcnt, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨_, hpref⟩ := hinv'
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 : Nat} {u : Window lo1 hi1} {v : Window lo2 hi2},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have hrest_r :
-      ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 : Nat} {u : Window lo1 hi1} {v : Window lo2 hi2},
-        s.toList = r_data.toList →
-          v.lo = u.lo ∧ v.hi = u.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have _ := (u8_eq_some _ _ _).mp (h_readU8.1.1 _ h_ok)
-    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
-    have hle159 : ∀ {op : UInt8}, ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
-      rw [UInt8.lt_iff_toNat_lt] at h
-      have h159n : (159 : UInt8).toNat = 159 := by decide
-      simp only [ttyOpMaxArg]
-      omega
-    have hbe_none := h_readBE4.1.2 h_err
-    have hrem :
-      decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
-      have hu1 := h_readU8.1.1 _ h_ok
-      rw [hrest_eq (by assumption) (by assumption)] at hu1
-      have hcons1 := (u8_eq_some _ _ _).mp hu1
-      rw [hcons1, List.length_cons, decodeTermModesFrom]
-      simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne0_fn h_else_6,
-        ↓reduceIte, hle159 h_else_7]
-      rw [hrest_eq (by assumption) (by assumption)] at hbe_none
-      rw [hrest_r (by assumption) (by assumption), hbe_none]
-    refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    rw [decodeTermModes,
-      ite_eq_left
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxModesLen]; omega)]
-    have hmn := modesPrefix_step_none hpref hrem
-    simp only [List.length_take, List.length_drop] at hmn
-    rw [within, List.length_take, List.length_drop, hmn]
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    exact ⟨hinv.1, modes_err_be4_raw
+      ⟨⟨h_readU8.1.1 _ h_ok, h_readBE4.1.2 h_err, h_else_6, op_le_max_arg h_else_7, h512⟩,
+        ⟨hact.2, ⟨by assumption, by assumption⟩, by assumption, by assumption, by assumption⟩⟩⟩
   case loop_step.else.else.else.else.else.ok.else.else.ok =>
-    obtain ⟨_, hinv'⟩ := hinv
-    have hf : ¬failed' = true := by simpa using h_else_4
-    have hs : ¬succeeded' = true := by simpa using h_else_5
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨hce, hpref⟩ := hinv'
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {lo1 hi1 lo2 hi2 : Nat} {u : Window lo1 hi1} {v : Window lo2 hi2},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    have h_rhs :
-      ∀ {α : Type} {f : List UInt8 → Option (α × List UInt8)} {a : List UInt8} {s : Slice UInt8}
-        {x : α} {l1 h1 l2 h2 : Nat} {u : Window l1 h1} {v : Window l2 h2},
-        f a = some (x, Window.rest s u) →
-          s.toList = r_data.toList →
-          v.lo = u.lo ∧ v.hi = u.hi → f a = some (x, Window.rest r_data v) :=
-      fun hf hs ⟨hl, hh⟩ => by simpa only [Window.rest, hs, hl, hh] using hf
-    have hu8_r := h_rhs (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [hrest_eq (by assumption) (by assumption)] at hu8_r
-    have hbe_r := h_rhs (h_readBE4.1.1 _ h_ok_2).1 (by assumption) (by assumption)
-    rw [hrest_eq (by assumption) (by assumption)] at hbe_r
-    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
-    have hle159_fn : ∀ {op : UInt8}, ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
-      rw [UInt8.lt_iff_toNat_lt] at h
-      have h159n : (159 : UInt8).toNat = 159 := by decide
-      simp only [ttyOpMaxArg]
-      omega
-    have _ := modesPrefix_len hpref
-    have hrl := Window.rest_length_of_slice r_data r
-    have _ : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    simp only [Window.rest] at hrl
-    refine ⟨by omega, ?_⟩
-    rw [if_neg hf, if_neg hs]
-    exact
-      ⟨by
-        simp; omega, ⟨_, _, _, _, hpref, hu8_r, hne0_fn h_else_6, hle159_fn h_else_7, hbe_r⟩⟩
-  case
-    loop_step.else.else.else.else.else =>
-    have h_in_fn : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
-      ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-    have := h_in_fn (by assumption : Window _ _)
-    have := r.inside
-    have := r'.inside
-    try omega
-  case obligation.loop_step.else.else.else.else.else.ok.then =>
-    exfalso
-    have hw_in : ∀ {a b : Nat} (u : Window a b), u.lo ≤ u.hi := fun u => u.inside.2.1
-    exact absurd (hw_in (by assumption : Window r.lo r.hi)) (by assumption)
-  case
-    loop_step.else.else.else.else.else.ok.else.else =>
-    have h_bd :
-      ∀ {α : Type} {f : List UInt8 → Option (α × List UInt8)} {s : Slice UInt8} {a b c d : Nat}
-        {u : Window a b} {v : Window c d} {x : α},
-        f (Window.rest s u) = some (x, Window.rest s v) →
-          a ≤ u.lo ∧ u.hi ≤ b ∧ c ≤ v.lo ∧ v.lo ≤ v.hi ∧ v.hi ≤ d :=
-      fun {_ _ _ _ _ _ _ u v _} _ =>
-      ⟨u.inside.1, u.inside.2.2.1, v.inside.1, v.inside.2.1, v.inside.2.2.1⟩
-    have := h_bd (h_readU8.1.1 _ h_ok)
-    have h_be_in :
-      ∀ {a b : Nat} {u v : Window a b} {P : Unit → Prop},
-        (∀ e, P e → u = v) → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-      fun {_ _ u _ _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-    have := h_be_in h_readBE4.2
-    have := r.inside
-    have := r'.inside
-    simp only [sizeMax_eq] at *
-    omega
-  case loop_exit.else.else.then =>
-    have hf : failed' = true := by simpa using h_then
-    have hinv' := hinv.2
-    rw [if_pos hf] at hinv'
-    exact ⟨fun _ => trivial, hinv'⟩
+    have hact := modes_active_inv ⟨hinv, h_else_4, h_else_5⟩
+    have hst := modes_step_pair_raw (w := w)
+      ⟨⟨h_readU8.1.1 _ h_ok, (h_readBE4.1.1 _ h_ok_2).1, h_else_6, op_le_max_arg h_else_7, h512⟩,
+        ⟨hact, ⟨by assumption, by assumption⟩, by assumption, by assumption, by assumption,
+          by assumption⟩⟩
+    refine ⟨hst.1, ?_⟩
+    rw [ite_eq_right h_else_4, ite_eq_right h_else_5]
+    exact hst.2
+  case loop_exit.else.else.then => exact ⟨fun _ => trivial, by simpa [h_then] using hinv.2⟩
   case loop_exit.else.else.else.then =>
-    have hf : ¬failed' = true := by simpa using h_else_3
-    have hs : succeeded' = true := by simpa using h_then
-    have hinv' := hinv.2
-    rw [if_neg hf, if_pos hs] at hinv'
-    exact
-      ⟨fun n hn => by
-        cases hn; exact hinv', trivial⟩
+    exact ⟨fun _ hn => by
+        cases hn
+        simpa [h_else_3, h_then] using hinv.2,
+      trivial⟩
   case loop_exit.else.else.else.else =>
-    have hf : ¬failed' = true := by simpa using h_else_3
-    have hs : ¬succeeded' = true := by simpa using h_else_4
-    have hinv' := hinv.2
-    rw [if_neg hf, if_neg hs] at hinv'
-    obtain ⟨hce, hpref⟩ := hinv'
-    have hlen := modesPrefix_len hpref
-    have hrl : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
-    simp only [Window.rest] at hrl
-    rw [hrl] at hlen
-    have h256 : ({ lo := 0, hi := 512 } : Range Nat).toList.length = 512 := length_range_usize 512
-    have hlo : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
-    omega
+    have hact := modes_active_inv ⟨hinv, h_else_3, h_else_4⟩
+    have := length_range_usize 512
+    exact absurd (modes_budget_contradiction (r' := r') (cur := 512)
+      ⟨by omega, by omega, hact.2, by omega⟩) id
+  all_goals
+    first
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain r _ r' ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain r _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | (try have := r'.inside
+       try have := w.inside
+       try have := (‹Window _ _›).inside
+       first | omega | exact ⟨by omega, by omega, by omega, by omega⟩)
 
 /-! ## Executable RFC 4254 §6 channel request decoder and encoder -/
 
@@ -1374,72 +1137,46 @@ private mp def atomic readSshBool (r : &mut Reader UInt8) ensures
 
 mp prove readSshBool by
   mp_vcgen
+  all_goals try have := r.inside
   all_goals
     simp only [readSshBool.Pre, sshBool, parser_bind, parser_pure, parser_failure, bindP,
       Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, Nat.zero_add, Nat.add_zero, sizeMax_eq,
       beq_iff_eq, and_true, reduceCtorEq, false_implies, true_implies] at *
+  all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
+  all_goals try first
+    | exact trivial | omega
+    | (exfalso
+       omega)
+    | (fail_if_success show _ = _
+       grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq])
+  case post.then => simp [Window.rest_empty r_data r (by omega), u8]
   all_goals
-    try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      |
-        (have := r.inside;
-         exact
-           ⟨by omega, by omega, by omega, by
-             simp only [sizeMax_eq] at this; omega⟩)
-      | (have := r.inside; exfalso; simp only [sizeMax_eq] at this; omega)
-      | (have := r.inside; omega)
-      | omega
-  case post.then => exact by simp [Window.rest_empty r_data r (by omega), u8]
-  all_goals
-    have hpos : 0 < (Window.rest r_data r).length := by
-      rw [Window.rest_length_of_slice]
-      omega
-    have h0 : r.lo < r_data.toList.length := by
-      have := r.inside
-      omega
-    have hrest :
-      Window.rest r_data r = r_data.toVector[r.lo]'h0 :: (Window.rest r_data r).drop 1 := by
+    have h0 : r.lo < r_data.toList.length := by omega
+    have hrest : Window.rest r_data r = r_data.toVector[r.lo]'h0 :: (Window.rest r_data r).drop 1 := by
       cases hr : Window.rest r_data r with
-      | nil => simp [hr] at hpos
-      | cons x
-        xs =>
-        have he : r_data.toVector[r.lo]'h0 = x := by
-          have := r.inside
-          have hcons : r_data.toList[r.lo]'h0 = x := by
-            have := congrArg List.head? hr
-            rw [Window.rest, List.head?_take, List.head?_drop] at this
-            simp [List.getElem?_eq_getElem h0] at this
-            exact this.2
-          simpa [Slice.toVector] using hcons
-        simp [he]
-  case
-    post.else.then =>
-    have hdrop :
-      ∀ (u : Window r.lo r.hi),
-        u.lo = r.lo + 1 → u.hi = r.hi → Window.rest r_data u = (Window.rest r_data r).drop 1 :=
-      fun u hl hh => Window.rest_advance r_data r u 1 hl hh
-    have hdw := hdrop (by assumption) (by omega) (by omega)
-    simp only [Window.rest] at hrest hdw ⊢
-    rw [hrest]
-    simp [u8, h_then, hdw, pureP]
-  case
-    post.else.else.then =>
-    have hdrop :
-      ∀ (u : Window r.lo r.hi),
-        u.lo = r.lo + 1 → u.hi = r.hi → Window.rest r_data u = (Window.rest r_data r).drop 1 :=
-      fun u hl hh => Window.rest_advance r_data r u 1 hl hh
-    have hdw := hdrop (by assumption) (by omega) (by omega)
-    simp only [Window.rest] at hrest hdw ⊢
-    rw [hrest]
-    simp [u8, h_then, hdw, pureP]
-  case post.else.else.else =>
+      | nil =>
+        have := Window.rest_length_of_slice r_data r
+        rw [hr] at this
+        simp at this
+        omega
+      | cons x xs =>
+        have hcons : r_data.toList[r.lo]'h0 = x := by
+          have := congrArg List.head? hr
+          rw [Window.rest, List.head?_take, List.head?_drop] at this
+          simp [List.getElem?_eq_getElem h0] at this
+          exact this.2
+        simp [Slice.toVector, hcons]
     simp only [Window.rest] at hrest ⊢
     rw [hrest]
+  case post.else.then =>
+    have hdw := Window.rest_advance r_data r x 1 (by omega) (by omega)
+    simp only [Window.rest] at hdw
+    simp [u8, h_then, hdw, pureP]
+  case post.else.else.then =>
+    have hdw := Window.rest_advance r_data r x 1 (by omega) (by omega)
+    simp only [Window.rest] at hdw
+    simp [u8, h_then, hdw, pureP]
+  case post.else.else.else =>
     simp [u8, h_else_2, h_else_3, failP]
 
 private mp def atomic readSshU32 (r : &mut Reader UInt8) ensures
@@ -1451,68 +1188,38 @@ private mp def atomic readSshU32 (r : &mut Reader UInt8) ensures
 
 mp prove readSshU32 by
   mp_vcgen
+  all_goals try have := r.inside
   all_goals
     simp only [readSshU32.Pre, readSshU32.Post, readBE4.Pre, readBE4.Post, sshU32, u32BE, mapP,
       Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
       sizeMax_eq, and_true, reduceCtorEq, false_implies, true_implies] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | ( have h_in_fn :
-            ∀ {P : Unit → Prop} {a b : Nat} {u v : Window a b},
-              (∀ e : Unit, P e → u = v) → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-            fun {_ _ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-          have hb := h_in_fn h_readBE4.2
-          have hr := r.inside
-          simp only [sizeMax_eq] at hr
-          exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( have hlt := UInt64.lt_iff_toNat_lt.mp (h_readBE4.1.1 _ h_ok).2
-          exact absurd hlt (by assumption))
-      | (intro v hv; cases hv)
+  all_goals try first
+    | exact trivial | exact slice_le_max _
+    | (have hlt := UInt64.lt_iff_toNat_lt.mp (h_readBE4.1.1 _ h_ok).2
+       exact absurd hlt (by assumption))
+    | (intro _ hv
+       cases hv)
+    | (fail_if_success show (∀ _, _) ∧ _
+       fail_if_success show ((∀ _, _) ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq])
   case post.err =>
     have h0 := h_readBE4.1.2 h_err
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length},
-        s.toList = r_data.toList →
-          u.lo = r.lo ∧ u.hi = r.hi → Window.rest s u = Window.rest r_data r :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at h0
-    simp only [Window.rest] at h0
-    refine ⟨⟨fun _ => trivial, by rw [h0]⟩, fun _ => ?_⟩
     have hb := h_readBE4.2 _ h_err
-    have hwin_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi},
-        u.lo = r.lo ∧ u.hi = r.hi → v = u.start → w.lo = v.lo ∧ w.hi = v.hi → w = r.start := by
-      intro s u v ⟨hlo1, hhi1⟩ hv ⟨hlo2, hhi2⟩
-      have h1 : w.lo = r.lo := by rw [hlo2, hv, Window.start_lo, hlo1]
-      have h2 : w.hi = r.hi := by rw [hhi2, hv, Window.start_hi, hhi1]
-      cases w; cases r; dsimp only at h1 h2; simp only [Window.start, h1, h2]
-    exact hwin_eq (by assumption) hb (by assumption)
+    refine ⟨⟨fun _ => trivial, ?_⟩, fun _ => ?_⟩
+    · simp_all [Window.rest]
+    · cases w
+      cases r
+      simp_all [Window.start]
   case post.ok =>
     obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
-    have hbe_rw :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi} {n : Nat},
-        be4 (Window.rest s u) = some (n, Window.rest s v) →
-          s.toList = r_data.toList →
-          u.lo = r.lo ∧ u.hi = r.hi →
-          w.lo = v.lo ∧ w.hi = v.hi →
-          be4 (Window.rest r_data r) = some (n, Window.rest r_data w) := by
-      intro s u v n hb hs ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
-      simp only [Window.rest, hs, hl1, hh1, hl2, hh2] at hb ⊢
-      exact hb
-    have hbe' := hbe_rw hbe (by assumption) (by assumption) (by assumption)
+    have hbe' : be4 (Window.rest r_data r) = some (UInt64.toNat ‹UInt64›, Window.rest r_data w) := by
+      simp_all [Window.rest]
     simp only [Window.rest] at hbe'
     rw [hbe']
-    have hto : ∀ (u : UInt64), u.toUInt32 = UInt32.ofNat u.toNat := fun u =>
-      UInt32.toNat_inj.mp (by simp only [UInt64.toNat_toUInt32, UInt32.toNat_ofNat'])
-    rw [hto]
-    exact
-      ⟨fun _ hv => by
-        cases hv; rfl, fun _ => trivial⟩
+    refine ⟨fun _ hv => ?_, fun _ => trivial⟩
+    cases hv
+    exact congrArg (fun x => some (x, _))
+      (UInt32.toNat_inj.mp (by simp [UInt64.toNat_toUInt32, UInt32.toNat_ofNat']))
 
 private mp def classifyReqType (r : &mut Reader UInt8) ensures
   (∀ k,
@@ -1556,8 +1263,10 @@ mp prove classifyReqType by
       | exact trivial
       | exact Nat.le_refl _
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_bounds_eq _ (by assumption))
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_sub_bounds_eq _ _ (by assumption))
       |
         exact
           ⟨r.inside.2.1, Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
@@ -1595,104 +1304,64 @@ mp prove decodePtyBody by
       parser_pure, bindP, pureP, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte,
       sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | ( have _ := slice_len_eq (by assumption : _ = str1Out.toList)
-          have _ := slice_len_eq (by assumption : _ = str2Out.toList)
-          exact ⟨by omega, by omega⟩)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | (intro d hd; cases hd)
-      | omega
-  all_goals
-    try
-      have _ :
-        ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d},
-          s.toList = r_data.toList →
-            u.lo = v.lo ∧ u.hi = v.hi →
-            List.take (u.hi - u.lo) (List.drop u.lo s.toList) =
-              List.take (v.hi - v.lo) (List.drop v.lo r_data.toList) :=
-        fun hs ⟨hl, hh⟩ => by rw [hs, hl, hh]
-  case
-    post.err =>
-    have hxlen : 64 ≤ x.toList.length := by
-      have heq : x.toList = str1Out.toList := by assumption
-      rw [heq]; omega
-    have hn := lp_err_none hxlen (h_readLengthPrefixed.1.2 h_err)
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    simp_all only [Window.rest]
-  case post.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    have h2 := h_readSshU32.1.2 h_err
-    simp only [Window.rest] at h1 h2 ⊢
-    mp_split_hyps
-    simp_all only []
-  case post.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    have h2 := h_readSshU32.1.1 _ h_ok_2
-    have h3 := h_readSshU32_2.1.2 h_err
-    simp only [Window.rest] at h1 h2 h3 ⊢
-    mp_split_hyps
-    simp_all only []
-  case post.ok.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    have h2 := h_readSshU32.1.1 _ h_ok_2
-    have h3 := h_readSshU32_2.1.1 _ h_ok_3
-    have h4 := h_readSshU32_3.1.2 h_err
-    simp only [Window.rest] at h1 h2 h3 h4 ⊢
-    mp_split_hyps
-    simp_all only []
-  case post.ok.ok.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    have h2 := h_readSshU32.1.1 _ h_ok_2
-    have h3 := h_readSshU32_2.1.1 _ h_ok_3
-    have h4 := h_readSshU32_3.1.1 _ h_ok_4
-    have h5 := h_readSshU32_4.1.2 h_err
-    simp only [Window.rest] at h1 h2 h3 h4 h5 ⊢
-    mp_split_hyps
-    simp_all only []
-  case
-    post.ok.ok.ok.ok.ok.err =>
-    have hxlen : 512 ≤ x.toList.length := by
-      have heq : x.toList = str2Out.toList := by assumption
-      rw [heq]; omega
-    have hn := lp_err_none hxlen (h_readLengthPrefixed_2.1.2 h_err)
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    have h2 := h_readSshU32.1.1 _ h_ok_2
-    have h3 := h_readSshU32_2.1.1 _ h_ok_3
-    have h4 := h_readSshU32_3.1.1 _ h_ok_4
-    have h5 := h_readSshU32_4.1.1 _ h_ok_5
-    simp only [Window.rest] at h1 h2 h3 h4 h5 hn ⊢
-    mp_split_hyps
-    simp_all only []
+  all_goals try first
+    | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
+    | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | (have := slice_len_eq (by assumption : _ = str1Out.toList)
+       have := slice_len_eq (by assumption : _ = str2Out.toList)
+       exact ⟨by omega, by omega⟩)
+    | (intro _ hd
+       cases hd)
+    | omega
   case post.ok.ok.ok.ok.ok.ok =>
     obtain ⟨hl1, hm1, _⟩ := h_readLengthPrefixed.1.1 _ h_ok
     obtain ⟨hl2, hm2, _⟩ := h_readLengthPrefixed_2.1.1 _ h_ok_6
-    refine ⟨fun d hd => ?_, (fun h => nomatch h)⟩
-    injection hd with hd'; subst hd'
+    refine ⟨fun _ hd => ?_, fun h => nomatch h⟩
+    cases hd
     refine ⟨?_, rfl, rfl, hm1, hm2⟩
-    have h2 := h_readSshU32.1.1 _ h_ok_2
-    have h3 := h_readSshU32_2.1.1 _ h_ok_3
-    have h4 := h_readSshU32_3.1.1 _ h_ok_4
-    have h5 := h_readSshU32_4.1.1 _ h_ok_5
-    simp only [Window.rest] at hl1 hl2 h2 h3 h4 h5 ⊢
+    have := h_readSshU32.1.1 _ h_ok_2
+    have := h_readSshU32_2.1.1 _ h_ok_3
+    have := h_readSshU32_3.1.1 _ h_ok_4
+    have := h_readSshU32_4.1.1 _ h_ok_5
+    simp only [Window.rest] at *
     mp_split_hyps
     simp_all only [ChannelReqData.toSpec, ↓reduceIte]
+  all_goals
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    try have := (h_readLengthPrefixed.1.1 _ h_ok).1
+    try have := h_readSshU32.1.1 _ h_ok_2
+    try have := h_readSshU32_2.1.1 _ h_ok_3
+    try have := h_readSshU32_3.1.1 _ h_ok_4
+    try have := h_readSshU32_4.1.1 _ h_ok_5
+    try have := h_readSshU32.1.2 h_err
+    try have := h_readSshU32_2.1.2 h_err
+    try have := h_readSshU32_3.1.2 h_err
+    try have := h_readSshU32_4.1.2 h_err
+    try (
+      have hx : 64 ≤ x.toList.length := by
+        have heq : x.toList = str1Out.toList := by assumption
+        rw [heq]
+        omega
+      have := lp_err_none hx (h_readLengthPrefixed.1.2 h_err))
+    try (
+      have hx : 512 ≤ x.toList.length := by
+        have heq : x.toList = str2Out.toList := by assumption
+        rw [heq]
+        omega
+      have := lp_err_none hx (h_readLengthPrefixed_2.1.2 h_err))
+    simp only [Window.rest] at *
+    mp_split_hyps
+    simp_all only []
 
 private mp def decodeWindowChangeBody (r : &mut Reader UInt8) (ch : UInt32) (wr : Bool) ensures
   (∀ d,
@@ -1719,68 +1388,43 @@ mp prove decodeWindowChangeBody by
       seqRightP, guardP, pureP, show (#b"window-change").toList ≠ (#b"pty-req").toList by decide,
       Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
       sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | (intro d hd; cases hd)
-  all_goals
-    try
-      have _ :
-        ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d},
-          s.toList = r_data.toList →
-            u.lo = v.lo ∧ u.hi = v.hi →
-            List.take (u.hi - u.lo) (List.drop u.lo s.toList) =
-              List.take (v.hi - v.lo) (List.drop v.lo r_data.toList) :=
-        fun hs ⟨hl, hh⟩ => by rw [hs, hl, hh]
+  all_goals try first
+    | exact trivial | exact slice_le_max _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | (intro _ hd
+       cases hd)
   case post.then => exact ⟨(fun _ h => nomatch h), fun _ => by simp [h_then]⟩
-  case post.else.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := h_readSshU32.1.2 h_err
-    simp only [Window.rest] at h1 ⊢
-    mp_split_hyps
-    simp_all only [Bool.not_false, ↓reduceIte]
-  case post.else.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := h_readSshU32.1.1 _ h_ok
-    have h2 := h_readSshU32_2.1.2 h_err
-    simp only [Window.rest] at h1 h2 ⊢
-    mp_split_hyps
-    simp_all only [Bool.not_false, ↓reduceIte]
-  case post.else.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := h_readSshU32.1.1 _ h_ok
-    have h2 := h_readSshU32_2.1.1 _ h_ok_2
-    have h3 := h_readSshU32_3.1.2 h_err
-    simp only [Window.rest] at h1 h2 h3 ⊢
-    mp_split_hyps
-    simp_all only [Bool.not_false, ↓reduceIte]
-  case post.else.ok.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    have h1 := h_readSshU32.1.1 _ h_ok
-    have h2 := h_readSshU32_2.1.1 _ h_ok_2
-    have h3 := h_readSshU32_3.1.1 _ h_ok_3
-    have h4 := h_readSshU32_4.1.2 h_err
-    simp only [Window.rest] at h1 h2 h3 h4 ⊢
-    mp_split_hyps
-    simp_all only [Bool.not_false, ↓reduceIte]
   case post.else.ok.ok.ok.ok =>
-    refine ⟨fun d hd => ?_, (fun h => nomatch h)⟩
-    injection hd with hd'; subst hd'
-    have h1 := h_readSshU32.1.1 _ h_ok
-    have h2 := h_readSshU32_2.1.1 _ h_ok_2
-    have h3 := h_readSshU32_3.1.1 _ h_ok_3
-    have h4 := h_readSshU32_4.1.1 _ h_ok_4
-    simp only [Window.rest] at h1 h2 h3 h4 ⊢
+    refine ⟨fun _ hd => ?_, fun h => nomatch h⟩
+    cases hd
+    have := h_readSshU32.1.1 _ h_ok
+    have := h_readSshU32_2.1.1 _ h_ok_2
+    have := h_readSshU32_3.1.1 _ h_ok_3
+    have := h_readSshU32_4.1.1 _ h_ok_4
+    simp only [Window.rest] at *
     mp_split_hyps
     simp_all only [ChannelReqData.toSpec, Bool.not_false, reqKindPtyReq, reqKindWindowChange,
       show (2 : UInt8) ≠ 1 by decide, ↓reduceIte, and_self]
+  all_goals
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    try have := h_readSshU32.1.1 _ h_ok
+    try have := h_readSshU32_2.1.1 _ h_ok_2
+    try have := h_readSshU32_3.1.1 _ h_ok_3
+    try have := h_readSshU32.1.2 h_err
+    try have := h_readSshU32_2.1.2 h_err
+    try have := h_readSshU32_3.1.2 h_err
+    try have := h_readSshU32_4.1.2 h_err
+    simp only [Window.rest] at *
+    mp_split_hyps
+    simp_all only [Bool.not_false, ↓reduceIte]
 
 private mp def decodeChannelReqBodyExec (r : &mut Reader UInt8) (ch : UInt32) (kind : UInt8)
   (wr : Bool) (reqTypeBytes : &[UInt8]) (str1Out str2Out : &mut [UInt8]) requires
@@ -1823,6 +1467,75 @@ private mp def decodeChannelReqBodyExec (r : &mut Reader UInt8) (ch : UInt32) (k
   let len2 := try? readLengthPrefixed (&mut r) maxEnvValLen (&mut str2Out)
   return ok ⟨ch, reqKindEnv, wr, 0, 0, 0, 0, len1, len2⟩
 
+/-- Extract the canonical wire `reqTypeBytes` for each numeric `kind` in `decodeChannelReqBodyExec`. -/
+private structure ReqKindMap (kind : UInt8) (bs : List UInt8) : Prop where
+  /-- `pty-req` tag bytes. -/
+  hPty : kind = reqKindPtyReq → bs = (#b"pty-req").toList
+  /-- `window-change` tag bytes. -/
+  hWin : kind = reqKindWindowChange → bs = (#b"window-change").toList
+  /-- `shell` tag bytes. -/
+  hShell : kind = reqKindShell → bs = (#b"shell").toList
+  /-- `exec` tag bytes. -/
+  hExec : kind = reqKindExec → bs = (#b"exec").toList
+  /-- `subsystem` tag bytes. -/
+  hSubsys : kind = reqKindSubsystem → bs = (#b"subsystem").toList
+  /-- `env` tag bytes when none of the earlier kinds match. -/
+  hEnv : kind ≠ reqKindPtyReq → kind ≠ reqKindWindowChange → kind ≠ reqKindShell →
+    kind ≠ reqKindExec → kind ≠ reqKindSubsystem → bs = (#b"env").toList
+
+/-- Build `ReqKindMap` from the `decodeChannelReqBodyExec` disjunction precondition. -/
+private theorem reqTypeBytes_of_kind {kind : UInt8} {bs : List UInt8}
+    (hpre : (kind.toNat = reqKindPtyReq.toNat ∧ bs = (#b"pty-req").toList) ∨
+      (kind.toNat = reqKindWindowChange.toNat ∧ bs = (#b"window-change").toList) ∨
+      (kind.toNat = reqKindShell.toNat ∧ bs = (#b"shell").toList) ∨
+      (kind.toNat = reqKindExec.toNat ∧ bs = (#b"exec").toList) ∨
+      (kind.toNat = reqKindSubsystem.toNat ∧ bs = (#b"subsystem").toList) ∨
+      (kind.toNat = reqKindEnv.toNat ∧ bs = (#b"env").toList)) :
+    ReqKindMap kind bs := by
+  rcases hpre with ⟨hk, hb⟩ | ⟨hk, hb⟩ | ⟨hk, hb⟩ | ⟨hk, hb⟩ | ⟨hk, hb⟩ | ⟨hk, hb⟩
+  all_goals
+    have hk' : kind = _ := UInt8.toNat_inj.mp hk
+    subst hk'
+    refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_,
+      fun h1 h2 h3 h4 h5 => ?_⟩
+    all_goals
+      first
+      | exact hb
+      | cases h
+      | exact absurd rfl h1
+      | exact absurd rfl h2
+      | exact absurd rfl h3
+      | exact absurd rfl h4
+      | exact absurd rfl h5
+
+/-- Length of a `take n` prefix of a length-`m` vector when `n ≤ m`. -/
+private theorem vec_take_len {α : Type} {n m : Nat} {v : Vector α m} (h : n ≤ m) :
+    (v.toList.take n).length = n := by
+  rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
+
+/-- Unfold `parseChannelReqBody` on `exec`, `subsystem`, or `env` requests when the first
+length-prefixed field fails. -/
+private theorem parseBody_lp1_none {rt bs : List UInt8} {wr : Bool} {maxLen : Nat}
+    (h : ((rt = (#b"exec").toList ∧ maxLen = maxCmdLen) ∨
+        (rt = (#b"subsystem").toList ∧ maxLen = maxSubsysLen) ∨
+        (rt = (#b"env").toList ∧ maxLen = maxEnvNameLen)) ∧
+      lengthPrefixed maxLen bs = none) :
+    parseChannelReqBody rt wr bs = none := by
+  rcases h with ⟨hcase, hnone⟩
+  rcases hcase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals simp [parseChannelReqBody, parser_bind, bindP, hnone]
+
+/-- Unfold `parseChannelReqBody` on `exec`, `subsystem`, or `env` when the first field is empty. -/
+private theorem parseBody_lp1_empty {rt bs tail : List UInt8} {wr : Bool} {maxLen : Nat}
+    (h : ((rt = (#b"exec").toList ∧ maxLen = maxCmdLen) ∨
+        (rt = (#b"subsystem").toList ∧ maxLen = maxSubsysLen) ∨
+        (rt = (#b"env").toList ∧ maxLen = maxEnvNameLen)) ∧
+      lengthPrefixed maxLen bs = some ([], tail)) :
+    parseChannelReqBody rt wr bs = none := by
+  rcases h with ⟨hcase, hsome⟩
+  rcases hcase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals simp [parseChannelReqBody, parser_bind, parser_pure, bindP, guardP, hsome]
+
 mp prove decodeChannelReqBodyExec by
   mp_vcgen
   all_goals
@@ -1831,441 +1544,127 @@ mp prove decodeChannelReqBodyExec by
       readLengthPrefixed.Pre, readLengthPrefixed.Post, Window.start_lo, Window.start_hi, Slice.len,
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq, beq_iff_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | ( have h1 := slice_len_eq (by assumption : _ = str1Out.toList)
-          have h2 := slice_len_eq (by assumption : _ = str2Out.toList)
-          exact ⟨by omega, by omega⟩)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | (intro d hd; cases hd)
-      | omega
-  case
-    post.then =>
-    have hrt : reqTypeBytes.toList = (#b"pty-req").toList := by
-      rcases h_pre.2.2 with ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · exact h
-      all_goals simp [h_then, ] at hk
+  all_goals try first
+    | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
+    | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | (have := slice_len_eq (by assumption : _ = str1Out.toList)
+       have := slice_len_eq (by assumption : _ = str2Out.toList)
+       exact ⟨by omega, by omega⟩)
+    | (intro _ hd
+       cases hd)
+    | omega
+  all_goals have hkind := reqTypeBytes_of_kind h_pre.2.2
+  case post.then =>
+    have hrt := hkind.hPty h_then
     refine ⟨fun d hd => ?_, fun he => ?_⟩
-    · obtain ⟨hp, hc, _, h1, h2⟩ := h_decodePtyBody.1 d hd
+    · rcases h_decodePtyBody.1 d hd with ⟨hp, hc, _, h1, h2⟩
       refine ⟨?_, hc, by omega, by omega⟩
       mp_split_hyps
       simp_all only [Window.rest]
     · rw [hrt]
-      have he' := h_decodePtyBody.2 he
+      have := h_decodePtyBody.2 he
       mp_split_hyps
       simp_all only [Window.rest]
-  case
-    post.else.then =>
-    have hrt : reqTypeBytes.toList = (#b"window-change").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · exact h
-      all_goals simp [h_then, ] at hk
+  case post.else.then =>
+    have hrt := hkind.hWin h_then
     refine ⟨fun d hd => ?_, fun he => ?_⟩
-    · obtain ⟨hp, hc, _, h1, h2⟩ := h_decodeWindowChangeBody.1 d hd
+    · rcases h_decodeWindowChangeBody.1 d hd with ⟨hp, hc, _, h1, h2⟩
       refine ⟨?_, hc, by omega, by omega⟩
       mp_split_hyps
       simp_all only [Window.rest, List.take_zero]
     · rw [hrt]
-      have he' := h_decodeWindowChangeBody.2 he
+      have := h_decodeWindowChangeBody.2 he
       mp_split_hyps
       simp_all only [Window.rest]
-  case
-    post.else.else.then =>
-    have hrt : reqTypeBytes.toList = (#b"shell").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      all_goals simp [h_then, ] at hk
+  case post.else.else.then =>
+    have hrt := hkind.hShell h_then
     refine ⟨fun _ h => ?_, fun h => by cases h⟩
-    injection h with h'; subst h'
+    cases h
     simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, parser_pure, pureP, reqKindPtyReq,
       reqKindWindowChange, reqKindShell]
-  case
-    post.else.else.else.then.err =>
-    have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      all_goals simp [h_then, ] at hk
-    have lp_eq :
-      ∀ {maxLen outLen : Nat} {x : Slice UInt8} {wlo whi rlo rhi : Nat},
-        maxLen ≤ outLen →
-          (lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) = none ∨
-            ∃ payload tail,
-              lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) =
-                  some (payload, tail) ∧
-                outLen < payload.length) →
-          x.toList = r_data.toList →
-          wlo = rlo ∧ whi = rhi →
-          lengthPrefixed maxLen (List.take (rhi - rlo) (List.drop rlo r_data.toList)) = none :=
-      fun hle h hs ⟨hl, hh⟩ => by
-      have hn := lp_err_none hle h
-      rw [hs, hl, hh] at hn
-      exact hn
-    have hn' :=
-      lp_eq
-        (by
-          have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 256 ≤ _)
-        (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, parser_bind, bindP, ↓reduceIte,
-      show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"exec").toList ≠ (#b"window-change").toList by decide,
-      show (#b"exec").toList ≠ (#b"shell").toList by decide]
-  case
-    post.else.else.else.then.ok.then =>
-    have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      all_goals simp [h_then, ] at hk
-    have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, parser_bind, parser_seqRight,
-      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
-      show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"exec").toList ≠ (#b"window-change").toList by decide,
-      show (#b"exec").toList ≠ (#b"shell").toList by decide]
-    have h0 : (decide (1 ≤ 0) = true) = False := by decide
-    simp only [h0, ↓reduceIte]
-  case
-    post.else.else.else.then.ok.else =>
-    have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      all_goals simp [h_then, ] at hk
-    obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
-    have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
-      rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
-    have hlp_rd :
-      ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
-        {res : Option (List UInt8 × List UInt8)},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s.toList)) = res →
-          s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo r_data.toList)) = res := by
-      intro s a b c d u v m res h hs ⟨hl, hh⟩
-      rw [hs, hl, hh] at h
-      exact h
-    simp only [Window.rest] at hl1
-    have hl1r := hlp_rd hl1 (by assumption) (by assumption)
-    refine ⟨fun _ h => ?_, fun h => by cases h⟩
-    injection h with h'
-    subst h'
-    refine
-      ⟨?_, rfl, by
-        dsimp only; exact hm1, Nat.zero_le _⟩
-    simp only [Window.rest]
-    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxCmdLen, parser_bind, parser_seqRight,
-      parser_pure, bindP, seqRightP, guardP, pureP, hl1r, hlen_eq hle1,
-      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_4), ↓reduceIte, reqKindPtyReq,
-      reqKindWindowChange, reqKindShell, reqKindExec, (by assumption : _ = r_data.toList),
-      (by assumption : w.lo = _ ∧ w.hi = _), (by assumption : a.toList = _)]
-  case
-    post.else.else.else.else.then.err =>
-    have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      · simp [h_then] at hk
-    have lp_eq :
-      ∀ {maxLen outLen : Nat} {x : Slice UInt8} {wlo whi rlo rhi : Nat},
-        maxLen ≤ outLen →
-          (lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) = none ∨
-            ∃ payload tail,
-              lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) =
-                  some (payload, tail) ∧
-                outLen < payload.length) →
-          x.toList = r_data.toList →
-          wlo = rlo ∧ whi = rhi →
-          lengthPrefixed maxLen (List.take (rhi - rlo) (List.drop rlo r_data.toList)) = none :=
-      fun hle h hs ⟨hl, hh⟩ => by
-      have hn := lp_err_none hle h
-      rw [hs, hl, hh] at hn
-      exact hn
-    have hn' :=
-      lp_eq
-        (by
-          have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 64 ≤ _)
-        (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, parser_bind, bindP, ↓reduceIte,
-      show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"exec").toList by decide]
-  case
-    post.else.else.else.else.then.ok.then =>
-    have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      · simp [h_then] at hk
-    have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, parser_bind, parser_seqRight,
-      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
-      show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"exec").toList by decide]
-    have h0 : (decide (1 ≤ 0) = true) = False := by decide
-    simp only [h0, ↓reduceIte]
-  case
-    post.else.else.else.else.then.ok.else =>
-    have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · simp [h_then] at hk
-      · exact h
-      · simp [h_then] at hk
-    obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
-    have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
-      rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
-    have hlp_rd :
-      ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
-        {res : Option (List UInt8 × List UInt8)},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s.toList)) = res →
-          s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo r_data.toList)) = res := by
-      intro s a b c d u v m res h hs ⟨hl, hh⟩
-      rw [hs, hl, hh] at h
-      exact h
-    simp only [Window.rest] at hl1
-    have hl1r := hlp_rd hl1 (by assumption) (by assumption)
-    refine ⟨fun _ h => ?_, fun h => by cases h⟩
-    injection h with h'
-    subst h'
-    refine
-      ⟨?_, rfl, by
-        dsimp only; exact Nat.le_trans hm1 (by decide), Nat.zero_le _⟩
-    simp only [Window.rest]
-    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxSubsysLen, parser_bind,
-      parser_seqRight, parser_pure, bindP, seqRightP, guardP, pureP, hl1r, hlen_eq hle1,
-      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_5), ↓reduceIte, reqKindPtyReq,
-      reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem,
-      (by assumption : _ = r_data.toList), (by assumption : w.lo = _ ∧ w.hi = _),
-      (by assumption : a.toList = _)]
-  case
-    post.else.else.else.else.else.err =>
-    have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_4
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_5
-      · exact h
-    have lp_eq :
-      ∀ {maxLen outLen : Nat} {x : Slice UInt8} {wlo whi rlo rhi : Nat},
-        maxLen ≤ outLen →
-          (lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) = none ∨
-            ∃ payload tail,
-              lengthPrefixed maxLen (List.take (whi - wlo) (List.drop wlo x.toList)) =
-                  some (payload, tail) ∧
-                outLen < payload.length) →
-          x.toList = r_data.toList →
-          wlo = rlo ∧ whi = rhi →
-          lengthPrefixed maxLen (List.take (rhi - rlo) (List.drop rlo r_data.toList)) = none :=
-      fun hle h hs ⟨hl, hh⟩ => by
-      have hn := lp_err_none hle h
-      rw [hs, hl, hh] at hn
-      exact hn
-    have hn' :=
-      lp_eq
-        (by
-          have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 64 ≤ _)
-        (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, parser_bind, bindP, ↓reduceIte,
-      show (#b"env").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"env").toList ≠ (#b"window-change").toList by decide,
-      show (#b"env").toList ≠ (#b"shell").toList by decide,
-      show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide]
-  case
-    post.else.else.else.else.else.ok.then =>
-    have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_4
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_5
-      · exact h
-    have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, parser_bind, parser_seqRight,
-      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
-      show (#b"env").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"env").toList ≠ (#b"window-change").toList by decide,
-      show (#b"env").toList ≠ (#b"shell").toList by decide,
-      show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide]
-    have h0 : (decide (1 ≤ 0) = true) = False := by decide
-    simp only [h0, ↓reduceIte]
-  case
-    post.else.else.else.else.else.ok.else.err =>
-    have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_4
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_5
-      · exact h
-    obtain ⟨hl1, _, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
-    have hn2 :=
-      lp_err_none
-        (by
-          have := congrArg List.length (by assumption : _ = str2Out.toList); omega : 256 ≤ _)
-        (h_readLengthPrefixed_2.1.2 h_err)
-    have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
-      rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
-    have hlp_rd :
-      ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
-        {res : Option (List UInt8 × List UInt8)},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s.toList)) = res →
-          s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo r_data.toList)) = res := by
-      intro s a b c d u v m res h hs ⟨hl, hh⟩
-      rw [hs, hl, hh] at h
-      exact h
-    simp only [Window.rest] at hl1 hn2
-    have hl1r := hlp_rd hl1 (by assumption) (by assumption)
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp only [Window.rest]
-    have hnone_rd :
-      ∀ {s1 s2 : Slice UInt8} {a b c d e f : Nat} {u : Window a b} {v1 : Window e f}
-        {v : Window c d} {m : Nat},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s1.toList)) = none →
-          s1.toList = r_data.toList →
-          s2.toList = r_data.toList →
-          u.lo = v1.lo ∧ u.hi = v1.hi →
-          v1.lo = v.lo ∧ v1.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo s2.toList)) = none := by
-      intro s1 s2 a b c d e f u v1 v m h hs1 hs2 ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
-      rw [hs1, hl1, hh1, hl2, hh2, ← hs2] at h
-      exact h
-    simp only [hl1r, hrt, parseChannelReqBody, maxEnvNameLen, maxEnvValLen, parser_bind,
-      parser_seqRight, parser_pure, bindP, seqRightP, guardP,
-      show (#b"env").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"env").toList ≠ (#b"window-change").toList by decide,
-      show (#b"env").toList ≠ (#b"shell").toList by decide,
-      show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide, ↓reduceIte, hlen_eq hle1,
-      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_6), decide_true]
-    rw [hnone_rd hn2 (by assumption) (by assumption) (by assumption) (by assumption)]
-  case
-    post.else.else.else.else.else.ok.else.ok =>
-    have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_4
-      · exact absurd (UInt8.toNat_inj.mp hk) h_else_5
-      · exact h
-    obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
-    obtain ⟨hl2, hm2, _⟩ := h_readLengthPrefixed_2.1.1 _ h_ok_2
-    have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
-      rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
-    have hlp_rd :
-      ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
-        {res : Option (List UInt8 × List UInt8)},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s.toList)) = res →
-          s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo r_data.toList)) = res := by
-      intro s a b c d u v m res h hs ⟨hl, hh⟩
-      rw [hs, hl, hh] at h
-      exact h
-    simp only [Window.rest] at hl1 hl2
-    have hl1r := hlp_rd hl1 (by assumption) (by assumption)
-    refine ⟨fun _ h => ?_, fun h => by cases h⟩
-    injection h with h'
-    subst h'
-    refine
-      ⟨?_, rfl, by
-        dsimp only; exact Nat.le_trans hm1 (by decide), by
-        dsimp only; exact Nat.le_trans hm2 (by decide)⟩
-    simp only [Window.rest]
-    have hlp_s :
-      ∀ {s1 s2 : Slice UInt8} {a b c d e f : Nat} {u : Window a b} {v1 : Window e f}
-        {v : Window c d} {m : Nat} {res : Option (List UInt8 × List UInt8)},
-        lengthPrefixed m (List.take (u.hi - u.lo) (List.drop u.lo s1.toList)) = res →
-          s1.toList = r_data.toList →
-          s2.toList = r_data.toList →
-          u.lo = v1.lo ∧ u.hi = v1.hi →
-          v1.lo = v.lo ∧ v1.hi = v.hi →
-          lengthPrefixed m (List.take (v.hi - v.lo) (List.drop v.lo s2.toList)) = res := by
-      intro s1 s2 a b c d e f u v1 v m res h hs1 hs2 ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
-      rw [hs1, hl1, hh1, hl2, hh2, ← hs2] at h
-      exact h
-    simp only [hl1r, hrt, parseChannelReqBody, ChannelReqData.toSpec, maxEnvNameLen, maxEnvValLen,
-      parser_bind, parser_seqRight, parser_pure, bindP, seqRightP, guardP, pureP, hlen_eq hle1,
-      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_6), decide_true, ↓reduceIte,
-      show (#b"env").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"env").toList ≠ (#b"window-change").toList by decide,
-      show (#b"env").toList ≠ (#b"shell").toList by decide,
-      show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide, reqKindPtyReq, reqKindWindowChange,
-      reqKindShell, reqKindExec, reqKindSubsystem]
-    rw [hlp_s hl2 (by assumption) (by assumption) (by assumption) (by assumption)]
-    have h_eq_r :
-      ∀ {s1 s2 : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d},
-        s1.toList = s2.toList →
-          v.lo = u.lo ∧ v.hi = u.hi →
-          List.take (u.hi - u.lo) (List.drop u.lo s1.toList) =
-            List.take (v.hi - v.lo) (List.drop v.lo s2.toList) := by
-      intro s1 s2 a b c d u v hs ⟨hl, hh⟩
-      rw [hs, hl, hh]
-    rw [h_eq_r (by assumption : _ = r_data.toList) (by assumption : w.lo = _ ∧ w.hi = _)]
-    simp only [show ((6 : UInt8) = 1) = False by decide, show ((6 : UInt8) = 2) = False by decide,
-      show ((6 : UInt8) = 3) = False by decide, show ((6 : UInt8) = 4) = False by decide,
-      show ((6 : UInt8) = 5) = False by decide, ↓reduceIte, Prod.mk.injEq, Option.some.injEq,
-      ChannelReq.env.injEq, and_true, true_and]
-    have hvec_eq :
-      ∀ {m1 m2 : Nat} {v1 : Vector UInt8 m1} {v2 : Vector UInt8 m2},
-        v1.toList = v2.toList → ∀ n, v2.toList.take n = v1.toList.take n :=
-      fun h _ => by rw [h]
-    exact
-      ⟨hvec_eq (m1 := str1Out.toList.length) (by assumption) _,
-        hvec_eq (m1 := str2Out.toList.length) (by assumption) _⟩
+  all_goals
+    try have hrt := hkind.hExec h_then
+    try have hrt := hkind.hSubsys h_then
+    try have hrt := hkind.hEnv h_else h_else_2 h_else_3 h_else_4 h_else_5
+    first
+    | (have hn := lp_err_transport
+         (by
+           have := congrArg List.length (by assumption : _ = str1Out.toList)
+           omega)
+         (h_readLengthPrefixed.1.2 h_err)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩
+       refine ⟨(fun _ h => nomatch h), fun _ => parseBody_lp1_none ⟨?_, hn⟩⟩
+       first
+       | exact Or.inl ⟨hrt, rfl⟩
+       | exact Or.inr (Or.inl ⟨hrt, rfl⟩)
+       | exact Or.inr (Or.inr ⟨hrt, rfl⟩))
+    | (have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
+       simp only [Window.rest, ‹_ = 0›, List.take_zero] at hl1
+       have hl1r := (parser_rest_transport (p := lengthPrefixed _)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans hl1
+       refine ⟨(fun _ h => nomatch h), fun _ => parseBody_lp1_empty ⟨?_, hl1r⟩⟩
+       first
+       | exact Or.inl ⟨hrt, rfl⟩
+       | exact Or.inr (Or.inl ⟨hrt, rfl⟩)
+       | exact Or.inr (Or.inr ⟨hrt, rfl⟩))
+    | (obtain ⟨hl1, _, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
+       have hn2 := lp_err_none
+         (by
+           have := congrArg List.length (by assumption : _ = str2Out.toList)
+           omega : 256 ≤ _)
+         (h_readLengthPrefixed_2.1.2 h_err)
+       simp only [Window.rest] at hl1 hn2
+       have hl1r := (parser_rest_transport (p := lengthPrefixed _)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans hl1
+       refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+       simp only [Window.rest, hl1r, hrt, parseChannelReqBody, maxEnvNameLen, maxEnvValLen,
+         parser_bind, parser_seqRight, parser_pure, bindP, seqRightP, guardP, vec_take_len hle1,
+         Nat.succ_le_of_lt (Nat.pos_of_ne_zero ‹_ ≠ 0›), decide_true, ↓reduceIte,
+         show (#b"env").toList ≠ (#b"pty-req").toList by decide,
+         show (#b"env").toList ≠ (#b"window-change").toList by decide,
+         show (#b"env").toList ≠ (#b"shell").toList by decide,
+         show (#b"env").toList ≠ (#b"exec").toList by decide,
+         show (#b"env").toList ≠ (#b"subsystem").toList by decide]
+       mp_split_hyps
+       simp_all only [])
+    | (obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
+       try obtain ⟨hl2, hm2, _⟩ := h_readLengthPrefixed_2.1.1 _ h_ok_2
+       refine ⟨fun _ h => ?_, fun h => by cases h⟩
+       cases h
+       dsimp only
+       refine ⟨?_, rfl, by omega, by omega⟩
+       simp only [Window.rest] at *
+       mp_split_hyps
+       simp_all only [parseChannelReqBody, ChannelReqData.toSpec, maxCmdLen, maxSubsysLen,
+         maxEnvNameLen, maxEnvValLen, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+         guardP, pureP, vec_take_len hle1, Nat.succ_le_of_lt (Nat.pos_of_ne_zero ‹_ ≠ 0›),
+         decide_true, ↓reduceIte, reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec,
+         reqKindSubsystem, reqKindEnv,
+         show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
+         show (#b"exec").toList ≠ (#b"window-change").toList by decide,
+         show (#b"exec").toList ≠ (#b"shell").toList by decide,
+         show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
+         show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
+         show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
+         show (#b"subsystem").toList ≠ (#b"exec").toList by decide,
+         show (#b"env").toList ≠ (#b"pty-req").toList by decide,
+         show (#b"env").toList ≠ (#b"window-change").toList by decide,
+         show (#b"env").toList ≠ (#b"shell").toList by decide,
+         show (#b"env").toList ≠ (#b"exec").toList by decide,
+         show (#b"env").toList ≠ (#b"subsystem").toList by decide]
+       try simp only [show (6 : UInt8) ≠ 1 by decide, show (6 : UInt8) ≠ 2 by decide,
+         show (6 : UInt8) ≠ 3 by decide, show (6 : UInt8) ≠ 4 by decide,
+         show (6 : UInt8) ≠ 5 by decide, ↓reduceIte])
 
 -- Decode an RFC 4254 §6 `SSH_MSG_CHANNEL_REQUEST` from `r` into `d`, copying variable strings
 -- into `str1Out` and `str2Out`. Leaves `r` and output slices unchanged on error.
@@ -2365,8 +1764,75 @@ public mp def decodeChannelRequestExec (r : &mut Reader UInt8)
     return err ()
   return ok d
 
+/-- Identify the `takeReader` sub-reader bytes with the `restSlice` slice bytes. -/
+private theorem chan_req_type_slice_eq {rData s1 s2 : Slice UInt8}
+    {n wlo ulo uhi vlo vhi : Nat}
+    (h : (if wlo = 0 ∧ wlo + n - wlo = rData.toList.length then s1.toList = rData.toList
+        else s1.toList = (rData.toList.drop wlo).take (wlo + n - wlo)) ∧
+      (if wlo + ulo = 0 ∧ uhi - ulo = rData.toList.length then s2.toList = rData.toList
+        else s2.toList = (rData.toList.drop (wlo + ulo)).take (uhi - ulo)) ∧
+      (vlo = ulo ∧ vhi = uhi) ∧ (ulo = 0 ∧ uhi = wlo + n - wlo)) :
+    (s1.toList.drop vlo).take (vhi - vlo) = s2.toList := by
+  rcases h with ⟨h1, h2, hrest⟩
+  rcases hrest with ⟨⟨hv1, hv2⟩, ⟨hu1, hu2⟩⟩
+  rw [hv1, hv2, hu1, hu2]
+  rw [hu1, hu2] at h2
+  by_cases hc : wlo = 0 ∧ wlo + n - wlo = rData.toList.length
+  · rw [ite_eq_left hc] at h1
+    have hc2 : wlo + 0 = 0 ∧ wlo + n - wlo - 0 = rData.toList.length := by omega
+    rw [ite_eq_left hc2] at h2
+    simp [h1, h2, hc.2]
+  · rw [ite_eq_right hc] at h1
+    have hc2 : ¬(wlo + 0 = 0 ∧ wlo + n - wlo - 0 = rData.toList.length) := by omega
+    rw [ite_eq_right hc2] at h2
+    simp [h1, h2, List.take_take]
+
+/-- Lift `classifyReqType` output disjunction onto the `UInt8.toNat` precondition of
+`decodeChannelReqBodyExec`. -/
+private theorem classify_to_body_pre {k : UInt8} {bs : List UInt8}
+    (h : (k = reqKindPtyReq ∧ bs = (#b"pty-req").toList) ∨
+      (k = reqKindWindowChange ∧ bs = (#b"window-change").toList) ∨
+      (k = reqKindShell ∧ bs = (#b"shell").toList) ∨
+      (k = reqKindExec ∧ bs = (#b"exec").toList) ∨
+      (k = reqKindSubsystem ∧ bs = (#b"subsystem").toList) ∨
+      (k = reqKindEnv ∧ bs = (#b"env").toList)) :
+    (k.toNat = reqKindPtyReq.toNat ∧ bs = (#b"pty-req").toList) ∨
+      (k.toNat = reqKindWindowChange.toNat ∧ bs = (#b"window-change").toList) ∨
+      (k.toNat = reqKindShell.toNat ∧ bs = (#b"shell").toList) ∨
+      (k.toNat = reqKindExec.toNat ∧ bs = (#b"exec").toList) ∨
+      (k.toNat = reqKindSubsystem.toNat ∧ bs = (#b"subsystem").toList) ∨
+      (k.toNat = reqKindEnv.toNat ∧ bs = (#b"env").toList) := by
+  rcases h with ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩
+  · exact Or.inl ⟨congrArg UInt8.toNat hk, hs⟩
+  · exact Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩)
+  · exact Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩))))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨congrArg UInt8.toNat hk, hs⟩))))
+
+/-- Close failure branches of `decodeChannelRequestExec` once `u8`, `sshU32`, and optional
+`lengthPrefixed` / `sshBool` results are known. -/
+private theorem chanReq_within_fail {bs : List UInt8}
+    (hlen : bs.length ≤ maxChanReqWireLen) (hp : within bs channelRequestP = none) :
+    decodeChannelRequest bs = none := by
+  rw [decodeChannelRequest, ite_eq_left hlen, hp]
+
+/-- Window-indexed wrapper for `take_reader_rest_raw` fixing `w`, `sub`, and `rem` endpoints. -/
+private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Nat}
+    {w rem : Window alo ahi} {sub : Window blo bhi}
+    (ht : if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hoff : TakeReaderOffsets n w.lo w.hi sub.lo sub.hi rem.lo rem.hi) :
+    (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).take n ∧
+    (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
+  take_reader_rest_raw ht hoff
+
 mp prove decodeChannelRequestExec by
   mp_vcgen
+  all_goals try have := r.inside
+  all_goals try have := r_data.bounded
   all_goals
     simp only [decodeChannelRequestExec.Pre, decodeChannelRequestExec.Post, readU8.Pre, readU8.Post,
       readSshU32.Pre, readSshU32.Post, readBE4.Pre, readBE4.Post, classifyReqType.Pre,
@@ -2375,372 +1841,190 @@ mp prove decodeChannelRequestExec by
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq, decide_eq_true_eq, bne_iff_ne,
       Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact slice_len_eq (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | ( have h1 := slice_len_eq (by assumption : _ = str1Out.toList)
-          have _ := slice_len_eq (by assumption : _ = str2Out.toList)
-          exact ⟨by omega, by omega⟩)
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | (intro d hd; cases hd)
-      | omega
-  case post.then =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest,
-      ite_eq_right
-        (by
-          rw [Window.rest_length_of_slice]; dsimp only [maxChanReqWireLen]
-          have := of_decide_eq_true h_then
-          omega)]
-  case post.else.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have hnone : u8 (Window.rest r_data r) = none := by
-      rw [← rest_eq_target (by assumption) (by assumption)]
-      exact h_readU8.1.2 h_err
-    simp only [Window.rest] at hnone ⊢
-    simp [within, channelRequestP, parser_bind, bindP, hnone]
-  case post.else.ok.then =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have h_u8_r := h_readU8.1.1 _ h_ok
-    rw [rest_eq_target (by assumption) (by assumption)] at h_u8_r
-    simp only [Window.rest] at h_u8_r ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, h_u8_r, h_then]
-  case post.else.ok.else.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := h_readSshU32.1.2 h_err
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    simp only [Window.rest] at hu1 hu2 ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, sshMsgChannelRequest]
-  case post.else.ok.else.ok.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hnone :=
-      (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
-        (Or.inl <| by
-          have := (be4_eq_none _).mp (h_readBE4.1.2 h_err)
-          rwa [rest_eq_target (by assumption) (by assumption)] at this)
-    simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
-  case post.else.ok.else.ok.ok.then =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe
-    have hnone :=
-      (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr (Or.inr ⟨_, _, hbe, Or.inl (by omega)⟩)
-    simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
-  case post.else.ok.else.ok.ok.else.then =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have hnone :=
-      (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
-        (Or.inr
-          ⟨_, _, hbe',
-            Or.inr
-              (by
-                rw [rest_len_sub (r := r) w]; omega)⟩)
-    simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
-  case obligation.else.ok.else.ok.ok.else.else =>
-    exfalso
-    have := w.inside
-    have := r.inside
-    simp only [sizeMax_eq] at *
-    omega
-  case post.else.ok.else.ok.ok.else.else.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest (by assumption) (by assumption) (by assumption) (by omega)
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨_, _, hbe', by
-          dsimp only [maxChanReqTypeLen]; omega, by
-          rw [rest_len_sub (r := r) _]; omega, htr.1, htr.2⟩
-    have hbad := h_classifyReqType.2 h_err
-    rw [rest_eq_target rfl (by assumption)] at hbad
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    simp only [Window.rest] at hu1 hu2 hlp hbad ⊢
-    simp only [Vector.toList_mk] at hbad
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, parser_failure, bindP,
-      seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, parseChannelReqBody, hbad.1,
-      hbad.2.1, hbad.2.2.1, hbad.2.2.2.1, hbad.2.2.2.2.1, hbad.2.2.2.2.2, failP]
-    split
-    · next heq =>
-        split at heq
-        all_goals contradiction
-    · rfl
-  case post.else.ok.else.ok.ok.else.else.ok.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest (by assumption) (by assumption) (by assumption) (by omega)
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨_, _, hbe', by
-          dsimp only [maxChanReqTypeLen]; omega, by
-          rw [rest_len_sub (r := r) _]; omega, htr.1, htr.2⟩
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hbool := h_readSshBool.1.2 h_err
-    rw [rest_eq_target (by assumption) (by assumption)] at hbool
-    simp only [Window.rest] at hu1 hu2 hlp hbool ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, hbool]
-  case
-    post.else.ok.else.ok.ok.else.else.ok.ok.err =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest (by assumption) (by assumption) (by assumption) (by omega)
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨_, _, hbe', by
-          dsimp only [maxChanReqTypeLen]; omega, by
-          rw [rest_len_sub (r := r) _]; omega, htr.1, htr.2⟩
-    have hbn := h_decodeChannelReqBodyExec.2 h_err
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbool
-    rw [rest_eq_target (by assumption) (by assumption)] at hbn
-    rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ←
-      htr.1] at hbn
-    simp only [Window.rest] at hu1 hu2 hlp hbool hbn ⊢
-    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
-      guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, hbool, hbn]
-  case
-    post.else.ok.else.ok.ok.else.else.ok.ok.ok.then =>
-    refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest (by assumption) (by assumption) (by assumption) (by omega)
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨_, _, hbe', by
-          dsimp only [maxChanReqTypeLen]; omega, by
-          rw [rest_len_sub (r := r) _]; omega, htr.1, htr.2⟩
-    obtain ⟨hbd, _, _, _⟩ := h_decodeChannelReqBodyExec.1 _ h_ok_6
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbool
-    have hbd' := rhs_eq_target hbd (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbd'
-    have ⟨r_ne, hbd_ne, hne'⟩ := rest_ne_step hbd' (by omega) r.inside.2.2.1
-    rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ←
-      htr.1] at hbd_ne
-    simp only [Window.rest] at hu1 hu2 hlp hbool hbd_ne hne' ⊢
-    rw [within, channelRequestP, parser_bind, bindP, hu1]
-    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
-      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd_ne, pureP]
-    cases r_ne with
-    | nil => contradiction
-    | cons _ _ => rfl
-  case
-    post.else.ok.else.ok.ok.else.else.ok.ok.ok.else =>
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest (by assumption) (by assumption) (by assumption) (by omega)
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some _ _ _ _).mpr
-        ⟨_, _, hbe', by
-          dsimp only [maxChanReqTypeLen]; omega, by
-          rw [rest_len_sub (r := r) _]; omega, htr.1, htr.2⟩
-    obtain ⟨hbd, hch, h1, h2⟩ := h_decodeChannelReqBodyExec.1 _ h_ok_6
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5) (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbool
-    have hbd' := rhs_eq_target hbd (by assumption) (by assumption)
-    rw [rest_eq_target (by assumption) (by assumption)] at hbd'
-    have hbd'' := rest_nil_step hbd' (by omega)
-    rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ←
-      htr.1] at hbd''
-    refine ⟨fun d' hd' => ?_, fun h => by cases h⟩
-    injection hd' with hd''; subst hd''
-    refine
-      ⟨?_, h1, h2,
-        Window.rest_empty r_data _
-          (by
-            have := r.inside; omega)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    simp only [Window.rest] at hu1 hu2 hlp hbool hbd'' ⊢
-    rw [within, channelRequestP, parser_bind, bindP, hu1]
-    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
-      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd'', pureP,
-      Option.some.injEq, ChannelReqPacket.mk.injEq, ChannelReqData.toSpec]
-    refine ⟨UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by exact hch.symm)), ?_⟩
-    clear h_readU8 h_readSshU32 h_readBE4 h_classifyReqType h_readSshBool h_decodeChannelReqBodyExec
-      hbe htr hlp hu1 hu2 hbool hbd hbd' hbd''
-    simp_all only []
+  all_goals try first
+    | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
+    | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | (intro _ hd
+       cases hd)
+    | omega
   mp_case obligation =>
     exfalso
-    have h_not_le : ∀ {a b : Nat} (u : Window a b), ¬u.lo ≤ u.hi → False := fun u h =>
-      h u.inside.2.1
-    first
-    | exact h_not_le _ (by assumption)
-    | ( obtain ⟨_, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-        have hpow : UInt64.toNat (2 ^ 32) = 4294967296 := by decide
-        rw [UInt64.lt_iff_toNat_lt, hpow] at hlt
-        omega)
-    | ( have hw_in := (by assumption : Window r.lo r.hi).inside
-        have _ := r.inside
-        have _ := slice_le_max r_data
-        simp only [sizeMax_eq] at *
-        omega)
+    try (
+      obtain ⟨_, hlt⟩ := h_readBE4.1.1 _ h_ok_3
+      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt)
+    grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq]
   mp_case pre =>
-    have hlen1 := slice_len_eq (by assumption : _ = str1Out.toList)
-    have hlen2 := slice_len_eq (by assumption : _ = str2Out.toList)
+    have := slice_len_eq (by assumption : _ = str1Out.toList)
+    have := slice_len_eq (by assumption : _ = str2Out.toList)
     have hcls := h_classifyReqType.1 _ h_ok_4
-    have htype_eq :
-      ∀ {s1 s2 : Slice UInt8} {a b c d e f n : Nat} {w' : Window a b} {u : Window c d}
-        {v : Window e f},
-        (if w'.lo = 0 ∧ w'.lo + n - w'.lo = r_data.toList.length then s1.toList = r_data.toList
-          else s1.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo r_data.toList)) →
-          (if w'.lo + u.lo = 0 ∧ u.hi - u.lo = r_data.toList.length then s2.toList = r_data.toList
-          else s2.toList = List.take (u.hi - u.lo) (List.drop (w'.lo + u.lo) r_data.toList)) →
-          v.lo = u.lo ∧ v.hi = u.hi →
-          u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo → Window.rest s1 v = s2.toList :=
-      fun {s1 s2 _ _ _ _ _ _ n w' u v} h1 h2 ⟨hv1, hv2⟩ ⟨hu1, hu2⟩ => by
-      simp only [Window.rest, hv1, hv2, hu1, hu2]
-      by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = r_data.toList.length
-      · rw [ite_eq_left hc] at h1
-        have hc2 : w'.lo + u.lo = 0 ∧ u.hi - u.lo = r_data.toList.length := by omega
-        rw [ite_eq_left hc2] at h2
-        simp [h1, h2, hc.2]
-      · rw [ite_eq_right hc] at h1
-        have hc2 : ¬(w'.lo + u.lo = 0 ∧ u.hi - u.lo = r_data.toList.length) := by omega
-        rw [ite_eq_right hc2] at h2
-        simp [h1, h2, hu1, hu2, Nat.add_zero, Nat.sub_zero, List.take_take]
-    have hteq := htype_eq (by assumption) (by assumption) (by assumption) (by assumption)
+    have hteq := chan_req_type_slice_eq ⟨by assumption, by assumption, by assumption, by assumption⟩
+    simp only [Window.rest] at hcls
     rw [hteq] at hcls
-    refine ⟨by omega, by omega, ?_⟩
-    rcases hcls with ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩
-    · exact Or.inl ⟨congrArg UInt8.toNat hk, hs⟩
-    · exact Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩)
-    · exact Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩))
-    · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩)))
-    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩))))
-    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨congrArg UInt8.toNat hk, hs⟩))))
-  mp_case post =>
-    have h_rm := (slice_le_max r_data).2
-    have h_lo_hi : ∀ {a b : Nat} (u : Window a b), u.lo ≤ u.hi := fun u => u.inside.2.1
-    have h_hi_b : ∀ {a b : Nat} (u : Window a b), u.hi ≤ b := fun u => u.inside.2.2.1
-    repeat' apply And.intro
-    all_goals
-      first
-      | exact h_rm
-      | exact (slice_le_max _).2
-      | exact Nat.zero_le _
-      | exact h_lo_hi _
-      | exact h_hi_b _
-      | ( have h_r := r.inside
-          have h_u := (by assumption : Window r.lo r.hi).inside
-          have _ := (by assumption : _ ∧ _ ≤ r_data.toList.length)
-          omega)
-      | ( have _ := (by assumption : _ = 0 ∧ _ = _ - _)
-          have _ := (by assumption : _ ∧ _ ≤ r_data.toList.length)
-          omega)
-      | ( have h_c :
-            ∀ {a b c d e f n : Nat} {w' : Window a b} {u : Window c d} {v : Window e f}
-              (z : Window v.lo v.hi),
-              v.lo = u.lo ∧ v.hi = u.hi →
-                u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo →
-                w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ r_data.toList.length →
-                z.hi ≤ r_data.toList.length :=
-            fun z ⟨_, _⟩ ⟨_, _⟩ ⟨_, _⟩ => by
-            have h1 := z.inside.2.2.1
-            omega
-          apply h_c
-          all_goals assumption)
-      | ( have h_tr_hi :
-            ∀ {s x : Slice UInt8} {n a b c d : Nat} {w' : Window a b} {u : Window c d},
-              (@ite Prop (w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length) instDecidableAnd
-                  (x.toList = s.toList)
-                  (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) →
-                u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo →
-                w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length → u.hi ≤ x.toList.length :=
-            fun {s x n _ _ _ _ w' u} ht ⟨_, hu⟩ ⟨_, hw⟩ => by
-            by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
-            · have hxs : x.toList = s.toList := by
-                rw [show @ite Prop _ instDecidableAnd _ _ = (x.toList = s.toList) from
-                    ite_eq_left hc] at ht
-                exact ht
-              have := congrArg List.length hxs; omega
-            · have hxt : x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList) := by
-                rw [show
-                    @ite Prop _ instDecidableAnd _ _ =
-                      (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))
-                    from ite_eq_right hc] at ht
-                exact ht
-              have := congrArg List.length hxt
-              simp only [List.length_take, List.length_drop] at this; omega
-          apply h_tr_hi
-          all_goals assumption)
+    exact ⟨by omega, by omega, classify_to_body_pre hcls⟩
+  case post.then =>
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    rw [decodeChannelRequest, ite_eq_right (by
+      rw [Window.rest_length_of_slice]
+      dsimp only [maxChanReqWireLen]
+      have hgt := of_decide_eq_true h_then
+      omega)]
+  all_goals try (
+    fail_if_success show (∀ _, _) ∧ _
+    try (
+      obtain ⟨_, hlt⟩ := h_readBE4.1.1 _ (by assumption)
+      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt)
+    try (
+      have := take_len_eq (by assumption)
+        (by grind only [Window.inside, Slice.bounded, sizeMax_eq]))
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+      = List.length_take, = List.length_drop])
+  case post.else.ok.else.ok.ok.else.else.ok.ok.ok.else =>
+    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
+    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
+    have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
+    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
+    have htr := take_reader_rest_win (by assumption)
+      ⟨And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption), by omega⟩
+    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
+      (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
+        ⟨_, _, hbe',
+          by
+            dsimp only [maxChanReqTypeLen]
+            omega,
+          by
+            rw [rest_len_sub (r := r) _]
+            omega,
+          htr.1, htr.2⟩
+    rcases h_decodeChannelReqBodyExec.1 _ h_ok_6 with ⟨hbd, hch, h1, h2⟩
+    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
+    rw [rest_eq_target (by assumption) (by assumption)] at hu1
+    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
+    rw [rest_eq_target (by assumption) (by assumption)] at hu2
+    have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5) (by assumption) (by assumption)
+    rw [rest_eq_target (by assumption) (by assumption)] at hbool
+    have hbd' := rest_nil_step (by
+      have htmp := rhs_eq_target hbd (by assumption) (by assumption)
+      rwa [rest_eq_target (by assumption) (by assumption)] at htmp) (by omega)
+    rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ← htr.1] at hbd'
+    refine ⟨fun _ hd' => ?_, fun h => by cases h⟩
+    cases hd'
+    refine ⟨?_, h1, h2, Window.rest_empty r_data _ (by omega)⟩
+    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
+    simp only [Window.rest] at hu1 hu2 hlp hbool hbd' ⊢
+    rw [within, channelRequestP, parser_bind, bindP, hu1]
+    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
+      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd', pureP,
+      Option.some.injEq, ChannelReqPacket.mk.injEq, ChannelReqData.toSpec]
+    refine ⟨UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq hch.symm), ?_⟩
+    clear h_readU8 h_readSshU32 h_readBE4 h_classifyReqType h_readSshBool h_decodeChannelReqBodyExec
+      hbe htr hlp hu1 hu2 hbool hbd hbd'
+    simp_all only []
+  all_goals
+    refine ⟨(fun _ h => nomatch h), fun _ => chanReq_within_fail (decode_chan_req_prefix h_else) ?_⟩
+    try (
+      have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok) (by assumption) (by assumption)
+      rw [rest_eq_target (by assumption) (by assumption)] at hu1)
+    try (
+      have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2) (by assumption) (by assumption)
+      rw [rest_eq_target (by assumption) (by assumption)] at hu2)
+    try (
+      have hbe := (h_readBE4.1.1 _ h_ok_3).1
+      have hlt := (h_readBE4.1.1 _ h_ok_3).2
+      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
+      have hbe := rhs_eq_target hbe (by assumption) (by assumption)
+      rw [rest_eq_target (by assumption) (by assumption)] at hbe)
+    try (
+      have htr := take_reader_rest_win (by assumption)
+        ⟨And.left (by assumption), And.right (by assumption),
+          And.left (by assumption), And.right (by assumption), by omega⟩
+      have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
+        (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
+          ⟨_, _, hbe,
+            by
+              dsimp only [maxChanReqTypeLen]
+              omega,
+            by
+              rw [rest_len_sub (r := r) _]
+              omega,
+            htr.1, htr.2⟩)
+    try (
+      have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5) (by assumption) (by assumption)
+      rw [rest_eq_target (by assumption) (by assumption)] at hbool)
+    try (
+      have hnone : u8 (Window.rest r_data r) = none := by
+        rw [← rest_eq_target (by assumption) (by assumption)]
+        exact h_readU8.1.2 h_err)
+    try (
+      have hu2e := h_readSshU32.1.2 h_err
+      rw [rest_eq_target (by assumption) (by assumption)] at hu2e)
+    try (
+      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr (Or.inl <| by
+        have := (be4_eq_none _).mp (h_readBE4.1.2 h_err)
+        rwa [rest_eq_target (by assumption) (by assumption)] at this))
+    try (
+      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
+        (Or.inr ⟨_, _, hbe, Or.inl (by omega)⟩))
+    try (
+      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
+        (Or.inr ⟨_, _, hbe, Or.inr (by
+          rw [rest_len_sub (r := r) w]
+          omega)⟩))
+    try (
+      have hboole := h_readSshBool.1.2 h_err
+      rw [rest_eq_target (by assumption) (by assumption)] at hboole)
+    try (
+      have hbn := h_decodeChannelReqBodyExec.2 h_err
+      rw [rest_eq_target (by assumption) (by assumption)] at hbn
+      rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ← htr.1] at hbn)
+    try (
+      have hbad := h_classifyReqType.2 h_err
+      rw [rest_eq_target rfl (by assumption)] at hbad
+      simp only [Vector.toList_mk] at hbad)
+    try (
+      have hbd := rhs_eq_target (h_decodeChannelReqBodyExec.1 _ h_ok_6).1 (by assumption) (by assumption)
+      rw [rest_eq_target (by assumption) (by assumption)] at hbd
+      obtain ⟨r_ne, hbd_ne, hne'⟩ := rest_ne_step hbd (by omega) r.inside.2.2.1
+      rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ← htr.1] at hbd_ne)
+    try have hop := op_eq_chan_req h_else_2
+    simp only [Window.rest] at *
+    first
+    | (simp only [within, channelRequestP, parser_bind, bindP, hnone])
+    | (rw [within, channelRequestP, parser_bind, bindP, hu1]
+       simp only [parser_seqRight, parser_bind, parser_pure, parser_failure, seqRightP, guardP,
+         failP, bindP, sshMsgChannelRequest]
+       first
+       | (have hne : (_ == (98 : UInt8)) = false := beq_false_of_ne h_then
+          simp only [hne, Bool.false_eq_true, ↓reduceIte])
+       | (simp only [hop, sshMsgChannelRequest, beq_self_eq_true, ↓reduceIte]
+          first
+          | (simp only [hu2e])
+          | (simp only [hu2]
+             first
+             | (simp only [hlpN])
+             | (simp only [hlp]
+                first
+                | (simp only [hboole])
+                | (simp only [hbool, hbn])
+                | (simp only [hbool, hbd_ne, pureP]
+                   cases r_ne with
+                   | nil => contradiction
+                   | cons _ _ => rfl)
+                | (cases sshBool _ with
+                   | none => rfl
+                   | some p =>
+                     rcases p with ⟨wr, rem⟩
+                     simp [parseChannelReqBody, hbad, Vector.toList_mk, parser_failure, failP])))))
 
 private mp def writeChanPrefix (w : &mut Writer UInt8) (ch : UInt32) (reqType : &[UInt8])
   (wr : Bool) requires reqType.len ≤ maxChanReqTypeLen ∧ w.pos + 10 + reqType.len ≤ w.end ensures
@@ -2757,47 +2041,21 @@ private mp def writeChanPrefix (w : &mut Writer UInt8) (ch : UInt32) (reqType : 
 
 mp prove writeChanPrefix by
   mp_vcgen
+  all_goals try have := w.inside
+  all_goals try have := w_data.bounded
   all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp only [writeChanPrefix.Pre, writeChanPrefix.Post, writeU8.Pre, writeU8.Post, writeBE4.Pre,
       writeBE4.Post, writeLengthPrefixed.Pre, writeLengthPrefixed.Post, Window.pos, Window.end,
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
       Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
       sizeMax_eq, UInt32.toNat_toUInt64] at *
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | omega
+    | (have := UInt32.toNat_lt ch
+       omega)
+    | (fail_if_success show (_ ∧ _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact slice_le_max _
-      | exact (slice_le_max _).2
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | ( have hlen := congrArg List.length (by assumption : _ = w_data.toList)
-          try have hrt := congrArg List.length (by assumption : _ = reqType.toList)
-          have hw_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
-            ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-          try have := hw_in (by assumption : Window 0 w_data.toList.length)
-          have := w.inside; have := w_data.bounded; omega)
-      | (have := UInt32.toNat_lt ch; omega)
-      | ( refine ⟨Nat.le_refl _, ?_⟩
-          try clear h_writeU8 h_writeBE4 h_writeLengthPrefixed h_pre
-          simp_all only [Vector.length_toList])
-      | omega
-  case post.then =>
-    simp_all only [fmtU8, List.append_assoc, and_true, ↓reduceIte]
-    refine ⟨?_, by omega⟩
-    rw [← h_writeU8_2.1.2.1, h_writeU8_2.1.1, ← h_writeLengthPrefixed.1.2.1,
-      h_writeLengthPrefixed.1.1, ← h_writeBE4.1.2.1, h_writeBE4.1.1, ← h_writeU8.1.2.1,
-      h_writeU8.1.1]
-    simp only [List.append_assoc]
-    rfl
-  case
-    post.else =>
     simp_all only [fmtU8, List.append_assoc, and_true, ↓reduceIte, Bool.false_eq_true]
     refine ⟨?_, by omega⟩
     rw [← h_writeU8_2.1.2.1, h_writeU8_2.1.1, ← h_writeLengthPrefixed.1.2.1,
@@ -2818,40 +2076,22 @@ private mp def writeWinDims (w : &mut Writer UInt8) (cols rows xpix ypix : UInt3
 
 mp prove writeWinDims by
   mp_vcgen
+  all_goals try have := w.inside
+  all_goals try have := w_data.bounded
   all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp only [writeWinDims.Pre, writeWinDims.Post, writeBE4.Pre, writeBE4.Post, Window.pos,
       Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
       and_self, ↓reduceIte, sizeMax_eq, UInt32.toNat_toUInt64] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact slice_le_max _
-      | exact (slice_le_max _).2
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | ( have hlen := congrArg List.length (by assumption : _ = w_data.toList)
-          try have hrt := congrArg List.length (by assumption : _ = reqType.toList)
-          have hw_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
-            ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-          try have := hw_in (by assumption : Window 0 w_data.toList.length)
-          have := w.inside; have := w_data.bounded; omega)
-      | ( have := UInt32.toNat_lt cols
-          have := UInt32.toNat_lt rows
-          have := UInt32.toNat_lt xpix
-          have := UInt32.toNat_lt ypix
-          omega)
-      | ( refine ⟨Nat.le_refl _, ?_⟩
-          try clear h_writeBE4 h_writeBE4_2 h_writeBE4_3 h_pre
-          simp_all only [Vector.length_toList])
-      | omega
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | omega
+    | (have := UInt32.toNat_lt cols
+       have := UInt32.toNat_lt rows
+       have := UInt32.toNat_lt xpix
+       have := UInt32.toNat_lt ypix
+       omega)
+    | (fail_if_success show (_ ∧ _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case post =>
     simp_all only [List.append_assoc, and_true]
     rw [← h_writeBE4_4.1.2.1, h_writeBE4_4.1.1, ← h_writeBE4_3.1.2.1, h_writeBE4_3.1.1, ←
@@ -2888,313 +2128,70 @@ public mp def encodeChannelRequestExec (w : &mut Writer UInt8) (d : &ChannelReqD
     writeLengthPrefixed (&mut w) str1
     writeLengthPrefixed (&mut w) str2
 
+/-- Every valid channel request satisfies `str1.length ≤ 256 ∧ str2.length ≤ 512`. -/
+private theorem chanReqValid_len_le {d : ChannelReqData} {s1 s2 : List UInt8}
+    (h : chanReqValid d s1 s2) : s1.length ≤ 256 ∧ s2.length ≤ 512 := by
+  rcases h with ⟨_, h1, h2⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, h2, rfl⟩ |
+    ⟨_, _, h2, rfl⟩ | ⟨_, _, h2, h3⟩
+  all_goals simp only [maxTermLen, maxModesLen, maxCmdLen, maxSubsysLen, maxEnvNameLen,
+    maxEnvValLen, List.length_nil] at *
+  all_goals omega
+
 mp prove encodeChannelRequestExec by
   mp_vcgen
+  all_goals try have := w.inside
+  all_goals try have := w_data.bounded
+  all_goals try have := chanReqValid_len_le h_pre.1
   all_goals
-    try have := w.inside
-    try have := w_data.bounded
     simp only [encodeChannelRequestExec.Pre, encodeChannelRequestExec.Post, writeChanPrefix.Pre,
       writeChanPrefix.Post, writeWinDims.Pre, writeWinDims.Post, writeLengthPrefixed.Pre,
       writeLengthPrefixed.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len,
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq, beq_iff_eq] at *
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | decide | omega
+    | (show Lean.Order.bot PUnit.unit
+       exfalso
+       omega)
+    | (fail_if_success show (_ ∧ _ ∧ _) ∧ _
+       try have := congrArg List.length (by assumption : _ = Vector.toList (Vector.mk { toList := _ :: _ } _))
+       simp only [Vector.toList_mk, List.length_cons, List.length_nil] at *
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
-    try (
-        show Lean.Order.bot PUnit.unit
-        exfalso
-        omega)
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact ⟨Nat.le_refl _, by decide⟩
-      | decide
-      | exact slice_le_max _
-      | exact (slice_le_max _).2
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_via _ _ _ (by assumption)
-      | exact window_sub_bounds_chain _ _ _ _ (by assumption)
-      | exact window_eq_bounds w (Nat.le_refl _) (by assumption)
-      | ( have := h_writeChanPrefix.1.2.1
-          try have := h_writeLengthPrefixed.1.2.1
-          try have := h_writeWinDims.1.2.1
-          try have := h_writeLengthPrefixed_2.1.2.1
-          have := h_pre.2
-          simp only [Vector.length_toList, maxChanReqWireLen, maxChanReqTypeLen, maxTermLen,
-            maxModesLen, maxCmdLen, maxSubsysLen, maxEnvNameLen, maxEnvValLen] at *
-          first
-          | ( have hl : ∀ {xs ys : List UInt8}, xs = ys → xs.length = ys.length := fun h =>
-                congrArg List.length h
-              have hrt := hl (by assumption : _ = (Vector.mk _ _).toList)
-              simp only [Vector.length_toList, List.length_cons, List.length_nil] at hrt
-              refine ⟨by omega, by omega⟩)
-          | ( have hl : ∀ {xs ys : List UInt8}, xs = ys → xs.length = ys.length := fun h =>
-                congrArg List.length h
-              have h1 := hl (by assumption : _ = str1.toList)
-              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ |
-                  ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;>
-                omega)
-          | ( have hl : ∀ {xs ys : List UInt8}, xs = ys → xs.length = ys.length := fun h =>
-                congrArg List.length h
-              have h2 := hl (by assumption : _ = str2.toList)
-              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ |
-                  ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;>
-                omega)
-          | omega)
-      | ( refine ⟨Nat.le_refl _, ?_⟩
-          have hlen := fun {s1 s2 : List UInt8} (h : s1 = s2) => congrArg List.length h
-          first
-          | rfl
-          | exact hlen (by assumption : _ = w_data.toList)
-          | ( try clear h_writeChanPrefix
-              try clear h_writeLengthPrefixed
-              try clear h_writeWinDims
-              try clear h_writeLengthPrefixed_2
-              try clear h_pre
-              simp_all only [Vector.length_toList]))
-  all_goals
-    try (
-        have := h_pre.2
-        simp only [Vector.length_toList, maxChanReqWireLen, maxChanReqTypeLen, maxTermLen,
-          maxModesLen, maxCmdLen, maxSubsysLen, maxEnvNameLen, maxEnvValLen] at *
-        first
-        | omega
-        | ( refine ⟨by decide, ?_⟩
-            rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ |
-                ⟨_, _, _, _⟩ <;>
-              omega))
-  mp_case obligation =>
-    exfalso
-    omega
-  mp_case pre =>
-    try have _ := h_writeChanPrefix.1.2.1
-    try have _ := h_writeLengthPrefixed.1.2.1
-    try have _ := h_writeWinDims.1.2.1
-    try have hl4 := h_writeLengthPrefixed_2.1.2.1
-    have hv := h_pre.1
-    have _ := h_pre.2
-    rcases hv with ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _, _⟩ |
-      ⟨hk, _, _, _⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
+    all_goals try (
+      have hc := h_then.symm.trans hk
+      simp only [reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem,
+        reqKindEnv] at hc
+      cases hc)
+    all_goals try exact absurd (by simpa [reqKindPtyReq, reqKindWindowChange, reqKindShell,
+      reqKindExec, reqKindSubsystem, reqKindEnv] using hk) (by assumption)
     all_goals
-      try
-        simp only [maxTermLen, maxModesLen, maxCmdLen, maxSubsysLen, maxEnvNameLen,
-          maxEnvValLen] at *
-    all_goals try exact absurd (h_then.symm.trans hk) (by decide)
-    all_goals
-      try
-        exact
-          absurd
-            (by
-              simpa [reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec,
-                reqKindSubsystem, reqKindEnv] using hk)
-            (by assumption)
-    all_goals
-      first
-      | omega
-      | ( have h1 :=
-            congrArg List.length
-              (by assumption : _ = Vector.toList (Vector.mk { toList := _ :: _ } _))
-          simp only [Vector.toList_mk, List.length_cons, List.length_nil] at h1
-          first
-          | exact ⟨by omega, by omega⟩
-          | omega)
-      | ( have h1 := congrArg List.length (by assumption : _ = str1.toList)
-          try (
-              have hx1 :=
-                congrArg List.length
-                  (by assumption : _ = Vector.toList (Vector.mk { toList := _ :: _ } _))
-              simp only [Vector.toList_mk, List.length_cons, List.length_nil] at hx1)
-          first
-          | exact ⟨by omega, by omega⟩
-          | omega)
-      | ( have h1 := congrArg List.length (by assumption : _ = str2.toList)
-          try (have hs1 := congrArg List.length (by assumption : _ = str1.toList))
-          try (
-              have hx1 := congrArg List.length (by assumption : _ = (#b"pty-req").toList)
-              have hlen7 : (#b"pty-req").toList.length = 7 := by decide
-              rw [hlen7] at hx1)
-          try (
-              have hx1 := congrArg List.length (by assumption : _ = (#b"env").toList)
-              have hlen3 : (#b"env").toList.length = 3 := by decide
-              rw [hlen3] at hx1)
-          first
-          | exact ⟨by omega, by omega⟩
-          | omega)
-  case post.then =>
-    refine ⟨?_, ?_⟩
-    · rcases h_pre.1 with ⟨hk, h1, h2⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-      · refine ⟨?_, ?_, ?_⟩
-        · have hw1 := h_writeChanPrefix.1.1
-          have hw2 := h_writeLengthPrefixed.1.1
-          have hw3 := h_writeWinDims.1.1
-          have hw4 := h_writeLengthPrefixed_2.1.1
-          clear h_writeChanPrefix h_writeLengthPrefixed h_writeWinDims h_writeLengthPrefixed_2
-          simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-            ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindPtyReq,
-            ↓reduceIte, Vector.toList_mk, sshMsgChannelRequest]
-        · have hl1 := h_writeChanPrefix.1.2.1
-          have hl2 := h_writeLengthPrefixed.1.2.1
-          have hl3 := h_writeWinDims.1.2.1
-          have hl4 := h_writeLengthPrefixed_2.1.2.1
-          have ha1 := h_writeChanPrefix.1.2.2
-          clear h_writeLengthPrefixed_2 h_writeWinDims h_writeLengthPrefixed h_writeChanPrefix
-          simp only [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-            ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, ↓reduceIte,
-            length_fmtBE, length_fmtLengthPrefixed, List.length_append, List.length_cons,
-            List.length_nil, Vector.toList_mk, List.append_assoc]
-          simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
-          omega
-        · omega
-      all_goals
-        rw [hk] at h_then
-        exact absurd h_then (by decide)
-    · omega
-  case
-    post.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-    · rw [hk] at h_else
-      exact absurd h_else (by decide)
-    · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
-      · have hw1 := h_writeChanPrefix.1.1
-        have hw2 := h_writeWinDims.1.1
-        clear h_writeWinDims h_writeChanPrefix
-        simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindWindowChange,
-          ↓reduceIte, Vector.toList_mk, sshMsgChannelRequest]
-      · have hl1 := h_writeChanPrefix.1.2.1
-        have hl2 := h_writeWinDims.1.2.1
-        clear h_writeWinDims h_writeChanPrefix
-        simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, reqKindWindowChange,
+      try have hw1 := h_writeChanPrefix.1.1
+      try have hw2 := h_writeLengthPrefixed.1.1
+      try have hw3 := h_writeWinDims.1.1
+      try have hw4 := h_writeLengthPrefixed_2.1.1
+      try have hl1 := h_writeChanPrefix.1.2.1
+      try have hl2 := h_writeLengthPrefixed.1.2.1
+      try have hl3 := h_writeWinDims.1.2.1
+      try have hl4 := h_writeLengthPrefixed_2.1.2.1
+      try have he1 := h_writeChanPrefix.1.2.2
+      try have he2 := h_writeLengthPrefixed.1.2.2
+      try have he3 := h_writeWinDims.1.2.2
+      try have he4 := h_writeLengthPrefixed_2.1.2.2
+      try clear h_writeLengthPrefixed_2 h_writeWinDims h_writeLengthPrefixed h_writeChanPrefix
+      refine ⟨⟨?_, ?_, by omega⟩, by omega⟩
+      · simp_all only [List.append_assoc, List.append_nil, encodeChannelRequest,
+          ChannelReqData.toSpec, ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes,
+          reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem,
+          reqKindEnv, ↓reduceIte, Vector.toList_mk, sshMsgChannelRequest]
+      · simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
+          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq,
+          reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem, reqKindEnv,
           length_fmtBE, length_fmtLengthPrefixed, List.length_append, List.length_cons,
           List.length_nil, Vector.toList_mk]
         simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
         try omega
-      · omega
-    all_goals
-      rw [hk] at h_then
-      exact absurd h_then (by decide)
-  case
-    post.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-    · rw [hk] at h_else
-      exact absurd h_else (by decide)
-    · rw [hk] at h_else_2
-      exact absurd h_else_2 (by decide)
-    · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
-      · have hw1 := h_writeChanPrefix.1.1
-        clear h_writeChanPrefix
-        simp_all only [List.append_assoc, List.append_nil, encodeChannelRequest,
-          ChannelReqData.toSpec, ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes,
-          reqKindShell, ↓reduceIte, Vector.toList_mk, sshMsgChannelRequest]
-      · have hl1 := h_writeChanPrefix.1.2.1
-        clear h_writeChanPrefix
-        simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, reqKindWindowChange,
-          reqKindShell, length_fmtBE, length_fmtLengthPrefixed, List.length_append,
-          List.length_cons, List.length_nil, Vector.toList_mk]
-        simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
-        try omega
-      · omega
-    all_goals
-      rw [hk] at h_then
-      exact absurd h_then (by decide)
-  case
-    post.else.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
-    · rw [hk] at h_else
-      exact absurd h_else (by decide)
-    · rw [hk] at h_else_2
-      exact absurd h_else_2 (by decide)
-    · rw [hk] at h_else_3
-      exact absurd h_else_3 (by decide)
-    · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
-      · have hw1 := h_writeChanPrefix.1.1
-        have hw2 := h_writeLengthPrefixed.1.1
-        clear h_writeLengthPrefixed h_writeChanPrefix
-        simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindExec, ↓reduceIte,
-          Vector.toList_mk, sshMsgChannelRequest]
-      · have hl1 := h_writeChanPrefix.1.2.1
-        have hl2 := h_writeLengthPrefixed.1.2.1
-        clear h_writeLengthPrefixed h_writeChanPrefix
-        simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, reqKindWindowChange,
-          reqKindShell, reqKindExec, length_fmtBE, length_fmtLengthPrefixed, List.length_append,
-          List.length_cons, List.length_nil, Vector.toList_mk]
-        simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
-        try omega
-      · omega
-    all_goals
-      rw [hk] at h_then
-      exact absurd h_then (by decide)
-  case
-    post.else.else.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩ | ⟨hk, _⟩
-    · rw [hk] at h_else
-      exact absurd h_else (by decide)
-    · rw [hk] at h_else_2
-      exact absurd h_else_2 (by decide)
-    · rw [hk] at h_else_3
-      exact absurd h_else_3 (by decide)
-    · rw [hk] at h_else_4
-      exact absurd h_else_4 (by decide)
-    · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
-      · have hw1 := h_writeChanPrefix.1.1
-        have hw2 := h_writeLengthPrefixed.1.1
-        clear h_writeLengthPrefixed h_writeChanPrefix
-        simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindSubsystem,
-          ↓reduceIte, Vector.toList_mk, sshMsgChannelRequest]
-      · have hl1 := h_writeChanPrefix.1.2.1
-        have hl2 := h_writeLengthPrefixed.1.2.1
-        clear h_writeLengthPrefixed h_writeChanPrefix
-        simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, reqKindWindowChange,
-          reqKindShell, reqKindExec, reqKindSubsystem, length_fmtBE, length_fmtLengthPrefixed,
-          List.length_append, List.length_cons, List.length_nil, Vector.toList_mk]
-        simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
-        try omega
-      · omega
-    all_goals
-      rw [hk] at h_then
-      exact absurd h_then (by decide)
-  case
-    post.else.else.else.else.else =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩
-    · rw [hk] at h_else
-      exact absurd h_else (by decide)
-    · rw [hk] at h_else_2
-      exact absurd h_else_2 (by decide)
-    · rw [hk] at h_else_3
-      exact absurd h_else_3 (by decide)
-    · rw [hk] at h_else_4
-      exact absurd h_else_4 (by decide)
-    · rw [hk] at h_else_5
-      exact absurd h_else_5 (by decide)
-    · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
-      · have hw1 := h_writeChanPrefix.1.1
-        have hw2 := h_writeLengthPrefixed.1.1
-        have hw3 := h_writeLengthPrefixed_2.1.1
-        clear h_writeLengthPrefixed_2 h_writeLengthPrefixed h_writeChanPrefix
-        simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindEnv, ↓reduceIte,
-          Vector.toList_mk, sshMsgChannelRequest]
-      · have hl1 := h_writeChanPrefix.1.2.1
-        have hl2 := h_writeLengthPrefixed.1.2.1
-        have hl3 := h_writeLengthPrefixed_2.1.2.1
-        clear h_writeLengthPrefixed_2 h_writeLengthPrefixed h_writeChanPrefix
-        simp [encodeChannelRequest, ChannelReqData.toSpec, ChannelReq.typeBytes,
-          ChannelReq.wantReply, ChannelReq.bodyBytes, fmtU8, hk, reqKindPtyReq, reqKindWindowChange,
-          reqKindShell, reqKindExec, reqKindSubsystem, reqKindEnv, length_fmtBE,
-          length_fmtLengthPrefixed, List.length_append, List.length_cons, List.length_nil,
-          Vector.toList_mk]
-        simp_all only [Vector.toList_mk, List.length_cons, List.length_nil]
-        try omega
-      · omega
 
 end Millipede.Examples.Ssh.Channel
 
