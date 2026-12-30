@@ -30,18 +30,17 @@ private theorem powerOfTwo_held {state : MachState} {src : Src} {k : Nat} {y : B
   | loc _ => simp [powerOfTwo] at h
   | imm value =>
     simp only [powerOfTwo] at h
-    split at h
-    · next hw =>
-        cases h
-        cases held
-        have pos : wordOf value ≠ 0 := by
-          rw [hw]
-          exact Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _)
-        exact
-          ⟨by
-            erw [BitVec.toNat_ofNat]
-            exact hw, (Nat.log2_lt pos).mpr (Nat.mod_lt _ (Nat.two_pow_pos _))⟩
-    · cases h
+    split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+    subst h
+    cases held
+    rename_i hw
+    have pos : wordOf value ≠ 0 := by
+      rw [hw]
+      exact Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _)
+    exact
+      ⟨by
+        erw [BitVec.toNat_ofNat]
+        exact hw, (Nat.log2_lt pos).mpr (Nat.mod_lt _ (Nat.two_pow_pos _))⟩
 
 /-- A multiplication, division, or remainder by the word `2^k` is a shift left, a shift right, or a
 mask of `k` bits. -/
@@ -50,95 +49,93 @@ private theorem eval_powerOfTwo {x y : BitVec 64} {k : Nat} (hy : y.toNat = 2 ^ 
       BinOp.eval .udiv x y = BinOp.eval .shr x (BitVec.ofNat 64 k) ∧
       BinOp.eval .urem x y = BinOp.eval .band x (BitVec.ofNat 64 (2 ^ k - 1)) := by
   have ne : y ≠ 0 := fun e => by
+    have := Nat.two_pow_pos k
     simp [e] at hy
-    have hpos := Nat.two_pow_pos k
     omega
-  have small : k % 2 ^ 64 % 64 = k := by omega
   refine ⟨?_, ?_, ?_⟩ <;> apply BitVec.eq_of_toNat_eq <;>
     simp only [BinOp.eval, ne, ite_false, BitVec.toNat_mul, BitVec.toNat_shiftLeft,
       BitVec.toNat_udiv, BitVec.toNat_ushiftRight, BitVec.toNat_umod, BitVec.toNat_and,
-      BitVec.toNat_ofNat, hy, small, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
-  · rw [Nat.mod_eq_of_lt
-        (Nat.lt_of_lt_of_le (Nat.sub_lt (Nat.two_pow_pos _) Nat.one_pos)
-          (Nat.pow_le_pow_right (by decide) (by omega))),
-      Nat.and_two_pow_sub_one_eq_mod]
+      BitVec.toNat_ofNat, hy, show k % 2 ^ 64 % 64 = k by omega, Nat.shiftLeft_eq,
+      Nat.shiftRight_eq_div_pow]
+  rw [Nat.mod_eq_of_lt
+      (Nat.lt_of_lt_of_le (Nat.sub_lt (Nat.two_pow_pos _) Nat.one_pos)
+        (Nat.pow_le_pow_right (by decide) (by omega))),
+    Nat.and_two_pow_sub_one_eq_mod]
 
 /-- Combined preconditions for `bin_runs` and `binQuick_runs`. This is proof-only evidence. -/
-public structure BinRunsReady (b : BinSite) (op : BinOp) : Prop where
+private structure BinRunsReady (site : PatSite) (inputs : BinInputs) (dst : Loc Reg) (op : BinOp) :
+    Prop where
   /-- the frame uses 8-byte words -/
-  wordBytes : b.site.ctx.frame.wordBytes = 8
+  wordBytes : site.ctx.frame.wordBytes = 8
   /-- site, binary operands, and kept-register invariants hold -/
-  rcx : BinRcxReady b
+  rcx : BinRcxReady site inputs
   /-- save slots are present whenever the binary operation needs them -/
   saves :
-    needsSaveSlots (.bin b.dst op b.inputs.lhs b.inputs.rhs) = true →
-      b.site.ctx.frame.saveSlots = saveOrder.length
+    needsSaveSlots (.bin dst op inputs.lhs inputs.rhs) = true →
+      site.ctx.frame.saveSlots = saveOrder.length
 
-/-- A shift by immediate `k` computes the shift of `b.inputs.lhsVal` by `k` into `b.site.dst`. -/
-private theorem bin_immShift {b : BinSite} {sop : ShiftOp} {op : BinOp} (ready : BinRcxReady b)
-    (k : Nat)
-    (matchOp : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr) ∨ (op = .sar ∧ sop = .sar)) :
-    BinDoneSite b.site
-      (selectShift (b.site.ctx.keeps b.site.pc b.site.dst .rcx) sop b.site.dst
-        (b.site.ctx.src b.inputs.lhs) (.imm k))
-      (op.eval b.inputs.lhsVal (BitVec.ofNat 64 k)) :=
-  bin_shift (b :=
-    { b with
-      inputs :=
-        { b.inputs with
-          rhs := .imm k, rhsVal := BitVec.ofNat 64 k } })
-    (op := op) (sop := sop)
+/-- Maps a `ShiftOp` to its corresponding `BinOp`. -/
+private def shiftBinOp : ShiftOp → BinOp
+  | .shl => .shl
+  | .shr => .shr
+  | .sar => .sar
+
+/-- A shift by immediate `k` computes the shift of `inputs.lhsVal` by `k` into `site.dst`. -/
+private theorem bin_immShift {site : PatSite} {inputs : BinInputs} (sop : ShiftOp)
+    (ready : BinRcxReady site inputs) (k : Nat) :
+    BinDoneSite site
+      (selectShift (site.ctx.keeps site.pc site.dst .rcx) sop site.dst (site.ctx.src inputs.lhs)
+        (.imm k))
+      ((shiftBinOp sop).eval inputs.lhsVal (BitVec.ofNat 64 k)) :=
+  bin_shift (inputs :=
+    { inputs with
+      rhs := .imm k, rhsVal := BitVec.ofNat 64 k })
+    (op := shiftBinOp sop) (sop := sop)
     ⟨⟨ready.base.siteOk, ⟨ready.base.operands.lhsOk, trivial, ready.base.operands.lhsHeld, rfl⟩⟩,
       ready.kept⟩
-    matchOp
+    (by cases sop <;> simp [shiftBinOp])
 
 /-- The pattern of every binary operation puts Lin's value in its destination. -/
-public theorem bin_runs {b : BinSite} {op : BinOp} (ready : BinRunsReady b op) :
-    BinDoneSite b.site
-      (selectBin b.site.ctx b.site.pc b.site.dst op (b.site.ctx.src b.inputs.lhs)
-        (b.site.ctx.src b.inputs.rhs))
-      (op.eval b.inputs.lhsVal b.inputs.rhsVal) := by
-  have dstOk : target.DstOk b.site.ctx.frame.stackBytes b.site.dst := by
-    rw [ready.rcx.base.siteOk.dstEq]
-    exact dstOk_spot ready.rcx.base.siteOk.locOk
-  have wideReady : b.site.ctx.frame.saveSlots = saveOrder.length → WideBinReady b.site b.inputs :=
+private theorem bin_runs {site : PatSite} {inputs : BinInputs} {dst : Loc Reg} {op : BinOp}
+    (ready : BinRunsReady site inputs dst op) :
+    BinDoneSite site
+      (selectBin site.ctx site.pc site.dst op (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
+      (op.eval inputs.lhsVal inputs.rhsVal) := by
+  have wideReady : site.ctx.frame.saveSlots = saveOrder.length → WideBinReady site inputs :=
     fun saveSlots =>
-    { wide := ⟨ready.wordBytes, ready.rcx.base.siteOk.body, dstOk, ready.rcx.kept, saveSlots⟩
-      operands := ready.rcx.base.operands }
+    ⟨⟨ready.wordBytes, ready.rcx.base.siteOk, ready.rcx.kept, saveSlots⟩, ready.rcx.base.operands⟩
   cases op
   case add | sub | band | bor | bxor => exact bin_alu ready.rcx.base rfl
-  case mulhu => exact bin_mulhu b.site b.inputs (wideReady (ready.saves rfl))
-  case sdiv => exact bin_div b.site b.inputs true false (wideReady (ready.saves rfl))
-  case srem => exact bin_div b.site b.inputs true true (wideReady (ready.saves rfl))
+  case mulhu => exact bin_mulhu site inputs (wideReady (ready.saves rfl))
+  case sdiv => exact bin_div site inputs true false (wideReady (ready.saves rfl))
+  case srem => exact bin_div site inputs true true (wideReady (ready.saves rfl))
   case mul =>
     simp only [selectBin]
-    cases hk : powerOfTwo (b.site.ctx.src b.inputs.rhs) with
+    cases hk : powerOfTwo (site.ctx.src inputs.rhs) with
     | none => exact bin_mul ready.rcx.base
     | some k =>
       obtain ⟨hy, hk64⟩ := powerOfTwo_held hk ready.rcx.base.operands.rhsHeld
-      rw [(eval_powerOfTwo (x := b.inputs.lhsVal) hy hk64).1]
-      exact bin_immShift (sop := .shl) (op := .shl) ready.rcx k (.inl ⟨rfl, rfl⟩)
+      rw [(eval_powerOfTwo (x := inputs.lhsVal) hy hk64).1]
+      exact bin_immShift .shl ready.rcx k
   case udiv =>
     simp only [selectBin]
-    cases hk : powerOfTwo (b.site.ctx.src b.inputs.rhs) with
-    | none => exact bin_div b.site b.inputs false false (wideReady (ready.saves rfl))
+    cases hk : powerOfTwo (site.ctx.src inputs.rhs) with
+    | none => exact bin_div site inputs false false (wideReady (ready.saves rfl))
     | some k =>
       obtain ⟨hy, hk64⟩ := powerOfTwo_held hk ready.rcx.base.operands.rhsHeld
-      rw [(eval_powerOfTwo (x := b.inputs.lhsVal) hy hk64).2.1]
-      exact bin_immShift (sop := .shr) (op := .shr) ready.rcx k (.inr (.inl ⟨rfl, rfl⟩))
+      rw [(eval_powerOfTwo (x := inputs.lhsVal) hy hk64).2.1]
+      exact bin_immShift .shr ready.rcx k
   case urem =>
     simp only [selectBin]
-    cases hk : powerOfTwo (b.site.ctx.src b.inputs.rhs) with
-    | none => exact bin_div b.site b.inputs false true (wideReady (ready.saves rfl))
+    cases hk : powerOfTwo (site.ctx.src inputs.rhs) with
+    | none => exact bin_div site inputs false true (wideReady (ready.saves rfl))
     | some k =>
       obtain ⟨hy, hk64⟩ := powerOfTwo_held hk ready.rcx.base.operands.rhsHeld
-      rw [(eval_powerOfTwo (x := b.inputs.lhsVal) hy hk64).2.2]
+      rw [(eval_powerOfTwo (x := inputs.lhsVal) hy hk64).2.2]
       exact
-        bin_alu (b :=
-          { b with
-            inputs :=
-              { b.inputs with
-                rhs := .imm (2 ^ k - 1), rhsVal := BitVec.ofNat 64 (2 ^ k - 1) } })
+        bin_alu (inputs :=
+          { inputs with
+            rhs := .imm (2 ^ k - 1), rhsVal := BitVec.ofNat 64 (2 ^ k - 1) })
           (op := .band)
           ⟨ready.rcx.base.siteOk,
             ⟨ready.rcx.base.operands.lhsOk, trivial, ready.rcx.base.operands.lhsHeld, rfl⟩⟩
@@ -169,19 +166,13 @@ private theorem commutesAlu_eval {op : BinOp} (comm : commutesAlu op = true) (a 
       BitVec.xor_comm]
 
 /-- A pattern of `selectQuick` puts Lin's value in its destination. -/
-private theorem quick_runs {b : BinSite} {op : BinOp} {code : List Instr} (ready : BinRcxReady b)
+private theorem quick_runs {site : PatSite} {inputs : BinInputs} {op : BinOp} {code : List Instr}
+    (ready : BinRcxReady site inputs)
     (quick :
-      selectQuick b.site.dst op (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs) =
-        some code) :
-    BinDoneSite b.site code (op.eval b.inputs.lhsVal b.inputs.rhsVal) := by
-  let swapped : BinSite :=
-    { b with
-      inputs :=
-        { lhs := b.inputs.rhs
-          rhs := b.inputs.lhs
-          lhsVal := b.inputs.rhsVal
-          rhsVal := b.inputs.lhsVal } }
-  have swappedReady : BinPatReady swapped :=
+      selectQuick site.dst op (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) = some code) :
+    BinDoneSite site code (op.eval inputs.lhsVal inputs.rhsVal) := by
+  let swapped : BinInputs := ⟨inputs.rhs, inputs.lhs, inputs.rhsVal, inputs.lhsVal⟩
+  have swappedReady : PatBinReady site swapped :=
     ⟨ready.base.siteOk,
       ⟨ready.base.operands.rhsOk, ready.base.operands.lhsOk, ready.base.operands.rhsHeld,
         ready.base.operands.lhsHeld⟩⟩
@@ -195,23 +186,20 @@ private theorem quick_runs {b : BinSite} {op : BinOp} {code : List Instr} (ready
   · obtain ⟨rfl, mask⟩ := ‹_ ∧ _›
     cases quick
     erw [low32Mask_held mask ready.base.operands.lhsHeld,
-      show BinOp.eval .band _ b.inputs.rhsVal = BinOp.eval .band b.inputs.rhsVal _ from
+      show BinOp.eval .band _ inputs.rhsVal = BinOp.eval .band inputs.rhsVal _ from
         BitVec.and_comm _ _]
     exact bin_low32 ready.base.siteOk ready.base.operands.rhsHeld
   split at quick
   · subst ‹op = .mul›
-    cases hk : powerOfTwo (b.site.ctx.src b.inputs.lhs) <;>
+    cases hk : powerOfTwo (site.ctx.src inputs.lhs) <;>
       simp only [hk, Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq] at quick
     subst quick
     obtain ⟨hx, hk64⟩ := powerOfTwo_held hk ready.base.operands.lhsHeld
     erw [show
-        BinOp.eval .mul b.inputs.lhsVal b.inputs.rhsVal =
-          BinOp.eval .mul b.inputs.rhsVal b.inputs.lhsVal
+        BinOp.eval .mul inputs.lhsVal inputs.rhsVal = BinOp.eval .mul inputs.rhsVal inputs.lhsVal
         from BitVec.mul_comm _ _,
-      (eval_powerOfTwo (x := b.inputs.rhsVal) hx hk64).1]
-    exact
-      bin_immShift (b := swapped) (sop := .shl) (op := .shl) ⟨swappedReady, ready.kept⟩ _
-        (.inl ⟨rfl, rfl⟩)
+      (eval_powerOfTwo (x := inputs.rhsVal) hx hk64).1]
+    exact bin_immShift (inputs := swapped) .shl ⟨swappedReady, ready.kept⟩ _
   split at quick
   · obtain ⟨comm, -⟩ := ‹_ ∧ _›
     cases quick
@@ -221,15 +209,15 @@ private theorem quick_runs {b : BinSite} {op : BinOp} {code : List Instr} (ready
 
 /-- The pattern of every binary operation puts Lin's value in its destination, whether
 `selectQuick` gives it or `selectBin`. -/
-private theorem binQuick_runs {b : BinSite} {op : BinOp} (ready : BinRunsReady b op) :
-    BinDoneSite b.site
-      (selectBinQuick b.site.ctx b.site.pc b.site.dst op (b.site.ctx.src b.inputs.lhs)
-        (b.site.ctx.src b.inputs.rhs))
-      (op.eval b.inputs.lhsVal b.inputs.rhsVal) := by
+private theorem binQuick_runs {site : PatSite} {inputs : BinInputs} {dst : Loc Reg} {op : BinOp}
+    (ready : BinRunsReady site inputs dst op) :
+    BinDoneSite site
+      (selectBinQuick site.ctx site.pc site.dst op (site.ctx.src inputs.lhs)
+        (site.ctx.src inputs.rhs))
+      (op.eval inputs.lhsVal inputs.rhsVal) := by
   unfold selectBinQuick
-  cases quick :
-    selectQuick b.site.dst op (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs) with
-  | some code => exact quick_runs ready.rcx quick
+  cases quick : selectQuick site.dst op (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) with
+  | some _ => exact quick_runs ready.rcx quick
   | none => exact bin_runs ready
 
 /-! ## Labels -/
@@ -242,59 +230,46 @@ private def notLabel (instr : Instr) : Bool :=
 
 /-- Code with no `label` instruction defines no label. -/
 private theorem noLabels_of {code : List Instr} (h : code.all notLabel = true) :
-    target.NoLabels code := by
-  intro instr hi l e
+    target.NoLabels code := fun instr hi l e => by
   have hall := List.all_eq_true.mp h instr hi
-  cases instr <;>
-    first
-    | ( simp [notLabel, ctlOf] at hall
-        done)
-    | cases e
+  change ctlOf instr = .label l at e
+  cases instr <;> simp [notLabel, ctlOf] at hall e
 
-/-- A move is no label. -/
-private theorem moveTo_notLabel (dst : Spot) (src : Src) :
-    (moveTo dst src).all notLabel = true := by
-  cases dst <;> rcases src with (s | o) | imm <;> simp only [moveTo] <;> (try split) <;>
-    simp [notLabel, ctlOf]
+/-- `moveTo`, `toReg`, `toAluSrc`, and `aluInstr` emit no labels. -/
+private theorem helper_notLabel :
+    (∀ dst src, (moveTo dst src).all notLabel = true) ∧
+      (∀ scratch src, (toReg scratch src).code.all notLabel = true) ∧
+      (∀ scratch src, (toAluSrc scratch src).code.all notLabel = true) ∧
+      ∀ op dst operand, notLabel (aluInstr op dst operand) = true := by
+  have hmove : ∀ dst src, (moveTo dst src).all notLabel = true := fun dst src => by
+    cases dst <;> rcases src with (s | o) | imm <;> simp only [moveTo] <;> (try split) <;>
+      simp [notLabel, ctlOf]
+  have htoReg : ∀ scratch src, (toReg scratch src).code.all notLabel = true := fun s src => by
+    rcases src with (r | o) | imm <;> simp [toReg, hmove]
+  exact
+    ⟨hmove, htoReg, fun s src => by
+      rcases src with (r | o) | imm <;> simp only [toAluSrc] <;> (try split) <;>
+        simp [htoReg, notLabel, ctlOf],
+      fun _ _ operand => by cases operand <;> rfl⟩
 
-/-- Bringing a source into a register is no label. -/
-private theorem toReg_notLabel (scratch : Reg) (src : Src) :
-    (toReg scratch src).code.all notLabel = true := by
-  rcases src with (s | o) | imm <;> simp [toReg, moveTo_notLabel]
-
-/-- Preparing an ALU operand is no label. -/
-private theorem toAluSrc_notLabel (scratch : Reg) (src : Src) :
-    (toAluSrc scratch src).code.all notLabel = true := by
-  rcases src with (s | o) | imm <;> simp only [toAluSrc] <;> (try split) <;>
-    simp [toReg_notLabel, notLabel, ctlOf]
-
-/-- An ALU instruction is no label. -/
-private theorem aluInstr_notLabel (op : AluOp) (dst : Reg) (operand : AluSrc) :
-    notLabel (aluInstr op dst operand) = true := by cases operand <;> rfl
-
-/-- A parallel move is a sequence of moves. -/
-private theorem parallelMove_code {temp : Reg} {ms : List (Backend.Move Spot)} {code : List Instr}
-    (h : moves.parallelMove temp ms = .ok code) : code.all notLabel = true := by
-  obtain ⟨seq, hgo, rfl⟩ :=
+/-- A parallel move is a sequence of moves, so it emits no labels. -/
+private theorem parallelMove_notLabel {temp : Reg} {ms : List (Backend.Move Spot)}
+    {code : List Instr} (h : moves.parallelMove temp ms = .ok code) : code.all notLabel = true := by
+  obtain ⟨seq, _, rfl⟩ :=
     SelTarget.parallelMove_seq (t := { target with kit := { kit with temp } }) h
-  clear hgo h
   change (seq.flatMap fun m => moveTo m.dst m.src).all notLabel = true
-  induction seq with
-  | nil => rfl
-  | cons m rest ih =>
-    simp only [List.flatMap_cons, List.all_append]
-    rw [moveTo_notLabel m.dst m.src, Bool.true_and]
-    exact ih
+  rw [List.all_eq_true]
+  intro instr hi
+  obtain ⟨m, _, hm⟩ := List.mem_flatMap.mp hi
+  exact List.all_eq_true.mp (helper_notLabel.1 m.dst m.src) instr hm
 
 /-- Code that is no label is a label only where it is `label l`. -/
 private theorem all_notLabel {code : List Instr} (q : Instr → Bool) (h : code.all notLabel = true) :
-    code.all (fun i => notLabel i || q i) = true := by
-  simp only [List.all_eq_true] at h ⊢
-  intro i hi
-  simp [h i hi]
+    code.all (fun i => notLabel i || q i) = true :=
+  List.all_eq_true.mpr fun i hi => by simp [List.all_eq_true.mp h i hi]
 
 /-- Parameters describing a binary instruction selection site for label checks. This is data. -/
-public structure BinSelectSite where
+private structure BinSelectSite where
   /-- selection context -/
   ctx : SelCtx
   /-- linear instruction index -/
@@ -308,61 +283,49 @@ public structure BinSelectSite where
   /-- right source operand -/
   rhs : Src
 
-/-- Only a division's pattern defines a label, its own. -/
-public theorem bin_labels (s : BinSelectSite) :
-    ∀ instr ∈ selectBin s.ctx s.pc s.dst s.op s.lhs s.rhs,
-      ∀ l, ctlOf instr = .label l → l = s.ctx.freshBase + s.pc := by
-  have key :
-    (selectBin s.ctx s.pc s.dst s.op s.lhs s.rhs).all
-        (fun i => notLabel i || i == .label (s.ctx.freshBase + s.pc)) =
-      true := by
-    cases s.op <;> simp only [selectBin, selectShift, selectRotl32] <;> (repeat' split) <;>
-      simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
-        wideRestore, Sel.finish, List.all_append, List.all_cons, List.all_nil, List.all_map,
-        Function.comp_def, all_notLabel _ (moveTo_notLabel _ _),
-        all_notLabel _ (toReg_notLabel _ _), all_notLabel _ (toAluSrc_notLabel _ _),
-        aluInstr_notLabel] <;>
-      simp [notLabel, ctlOf, List.all_eq_true]
-  intro instr hi l e
-  rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp key instr hi) with h | h
-  · cases instr <;>
-      first
-      | ( simp [notLabel, ctlOf] at h
-          done)
-      | cases e
-  · rw [beq_iff_eq.mp h] at e
-    cases e
-    rfl
-
-/-- A pattern of `selectQuick` defines no label. -/
-private theorem quick_notLabel {dst : Spot} {op : BinOp} {lhs rhs : Src} {code : List Instr}
-    (quick : selectQuick dst op lhs rhs = some code) : code.all notLabel = true := by
-  simp only [selectQuick] at quick
-  repeat' split at quick
-  all_goals
-    first
-    |
-      (cases hk : powerOfTwo lhs <;>
-          simp only [hk, Option.map_none, Option.map_some, reduceCtorEq,
-            Option.some.injEq] at quick)
-    | simp only [reduceCtorEq, Option.some.injEq] at quick
-  all_goals subst quick
-  all_goals
-    simp [selectLow32, selectShift, selectAlu, moveTo_notLabel, toReg_notLabel, toAluSrc_notLabel,
-      ↓aluInstr_notLabel, notLabel, ctlOf]
-
 /-- Only a division's pattern defines a label, its own, whether `selectQuick` gives the pattern or
 `selectBin`. -/
 private theorem binQuick_labels (s : BinSelectSite) :
     ∀ instr ∈ selectBinQuick s.ctx s.pc s.dst s.op s.lhs s.rhs,
       ∀ l, ctlOf instr = .label l → l = s.ctx.freshBase + s.pc := by
+  obtain ⟨hmove, htoReg, hrest⟩ := helper_notLabel
+  obtain ⟨htoAlu, halu⟩ := hrest
   unfold selectBinQuick
   cases quick : selectQuick s.dst s.op s.lhs s.rhs with
-  | some => exact fun i hi l e => (noLabels_of (quick_notLabel quick) i hi l e).elim
-  | none => exact bin_labels s
+  | some code =>
+    refine fun i hi l e => (noLabels_of ?_ i hi l e).elim
+    simp only [selectQuick] at quick
+    repeat' split at quick
+    all_goals
+      first
+      |
+        (cases hk : powerOfTwo s.lhs <;>
+            simp only [hk, Option.map_none, Option.map_some, reduceCtorEq,
+              Option.some.injEq] at quick)
+      | simp only [reduceCtorEq, Option.some.injEq] at quick
+    all_goals subst quick
+    all_goals
+      simp [selectLow32, selectShift, selectAlu, hmove, htoReg, htoAlu, ↓halu, notLabel, ctlOf]
+  | none =>
+    have key :
+      (selectBin s.ctx s.pc s.dst s.op s.lhs s.rhs).all
+          (fun i => notLabel i || i == .label (s.ctx.freshBase + s.pc)) =
+        true := by
+      cases s.op <;> simp only [selectBin, selectShift, selectRotl32] <;> (repeat' split) <;>
+        simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
+          wideRestore, Sel.finish, List.all_append, List.all_cons, List.all_nil, List.all_map,
+          Function.comp_def, all_notLabel _ (hmove _ _), all_notLabel _ (htoReg _ _),
+          all_notLabel _ (htoAlu _ _), halu] <;>
+        simp [notLabel, ctlOf, List.all_eq_true]
+    intro instr hi l e
+    rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp key instr hi) with h | h
+    · cases instr <;> simp [notLabel, ctlOf] at h e
+    · rw [beq_iff_eq.mp h] at e
+      cases e
+      rfl
 
 /-- The pieces other than binary operations and labels define no label. -/
-public theorem pieces_noLabels (ctx : SelCtx) :
+private theorem pieces_noLabels (ctx : SelCtx) :
     (∀ dst total code, selectFrameAddr ctx dst total = .ok code → target.NoLabels code) ∧
       (∀ dst width addr offset code,
         selectLoad ctx dst width addr offset = .ok code → target.NoLabels code) ∧
@@ -373,135 +336,126 @@ public theorem pieces_noLabels (ctx : SelCtx) :
       (∀ args code, syscallSetup ctx args = .ok code → target.NoLabels code) ∧
       target.NoLabels [Instr.movRR .r11 .rax] ∧
       (∀ frame, target.NoLabels (enter frame)) ∧ (∀ frame, target.NoLabels (leave frame)) := by
+  obtain ⟨hmove, htoReg, hrest⟩ := helper_notLabel
+  obtain ⟨htoAlu, halu⟩ := hrest
   refine
-    ⟨fun dst total code h => noLabels_of ?_, fun dst width addr offset code h => noLabels_of ?_,
-      fun width addr offset src code h => noLabels_of ?_, fun src l => noLabels_of ?_,
-      fun cmp lhs rhs l => noLabels_of ?_, fun args code h =>
+    ⟨fun _dst _total _code h => noLabels_of ?_, fun _dst width _addr _off _code h => noLabels_of ?_,
+      fun width _addr _off _src _code h => noLabels_of ?_, fun _src _lbl => noLabels_of ?_,
+      fun _cmp _lhs _rhs _lbl => noLabels_of ?_, fun _args _code h =>
       noLabels_of
         (by
           obtain ⟨ok⟩ := syscallSetup_ok h
           rw [ok.codeEq]
-          simp only [List.all_append, parallelMove_code ok.moved, Bool.true_and, r10Copy]
-          split <;> simp [moveTo_notLabel]),
-      noLabels_of rfl, fun frame => noLabels_of ?_, fun frame => noLabels_of ?_⟩
+          simp only [List.all_append, parallelMove_notLabel ok.moved, Bool.true_and, r10Copy]
+          split <;> simp [hmove]),
+      noLabels_of rfl, fun _ => noLabels_of ?_, fun _ => noLabels_of ?_⟩
   all_goals
     try (
-        simp only [selectFrameAddr, selectLoad, selectStore, bind, Except.bind, pure,
-          Except.pure] at h
-        split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+        have h := disp_bind_ok h
+        simp only [pure, Except.pure, Except.ok.injEq] at h
         subst h)
   all_goals
     (try cases width) <;>
-      simp [kit, enter, leave, moveTo_notLabel, toReg_notLabel, toAluSrc_notLabel,
-        ↓aluInstr_notLabel, loadInstr, storeInstr, notLabel, ctlOf]
+      simp [kit, enter, leave, hmove, htoReg, htoAlu, ↓halu, loadInstr, storeInstr, notLabel, ctlOf]
 
 /-- The indexed accesses define no label. -/
-public theorem idx_noLabels (ctx : SelCtx) :
+private theorem idx_noLabels (ctx : SelCtx) :
     (∀ dst width b i scale offset code,
         selectLoadIdx ctx dst width b i scale offset = .ok code → target.NoLabels code) ∧
       (∀ width b i scale offset src code,
         selectStoreIdx ctx width b i scale offset src = .ok code → target.NoLabels code) := by
+  have hmove := helper_notLabel.1
+  have htoReg := helper_notLabel.2.1
   refine
-    ⟨fun dst width b i scale offset code h => noLabels_of ?_,
-      fun width b i scale offset src code h => noLabels_of ?_⟩
+    ⟨fun _dst width _b _i _sc _off _code h => noLabels_of ?_,
+      fun width _b _i _sc _off _src _code h => noLabels_of ?_⟩
   all_goals
-    simp only [selectLoadIdx, selectStoreIdx, bind, Except.bind, pure, Except.pure] at h
+    have h := disp_bind_ok h
     repeat' split at h
-    all_goals simp only [Except.ok.injEq, reduceCtorEq] at h
+    all_goals simp only [pure, Except.pure, Except.ok.injEq] at h
     all_goals subst h
-  all_goals
-    cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel, ctlOf]
+  all_goals cases width <;> simp [hmove, htoReg, loadInstr, storeInstr, notLabel, ctlOf]
+
+/-! ## Assembly into `target.Patterns` -/
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 public theorem patterns : target.Patterns where
   moveTo_runs := moveTo_runs
-  moveTo_noLabels dst src := noLabels_of (moveTo_notLabel dst src)
-  bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept saves
-    hwb :=
-    (binQuick_runs (b :=
-        { site := { ctx, pc, base, dst := ctx.spot dst, state }
-          dst
-          inputs := { lhs, rhs, lhsVal := x, rhsVal := y } })
-        ⟨hwb, ⟨⟨⟨rfl, body, ok⟩, ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩⟩, kept⟩, saves⟩).toBinRuns
+  moveTo_noLabels dst src := noLabels_of (helper_notLabel.1 dst src)
+  bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept saves hwb :=
+    (binQuick_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (inputs := ⟨lhs, rhs, x, y⟩)
+        ⟨hwb, ⟨⟨PatReady.ofLoc rfl body ok, ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩⟩, kept⟩,
+          saves⟩).toBinRuns
   bin_labels ctx pc dst op lhs rhs := binQuick_labels ⟨ctx, pc, dst, op, lhs, rhs⟩
-  frameAddr_runs ctx pc base state dst total code selected body ok := by
-    obtain ⟨next, out⟩ :=
-      frameAddr_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok
-    exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
-  load_runs ctx pc base state dst width addr offset code addrVal value selected body ok addrOk
-    addrHeld
-    loaded := by
-    obtain ⟨next, out⟩ :=
-      load_runs (site := { ctx, pc, base, dst := ctx.spot dst, state })
-        ⟨rfl, selected, body, ok, addrOk, addrHeld, loaded⟩
-    exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
-  store_runs ctx base state width addr offset src code addrVal value mem selected body addrOk srcOk
+  frameAddr_runs ctx pc base state dst total code selected body ok :=
+    let ⟨n, o⟩ :=
+      frameAddr_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (PatReady.ofLoc rfl body ok)
+        selected
+    ⟨n, o.run, o.valueHeld, o.patDone⟩
+  load_runs ctx pc base state dst width addr offset code a value selected body ok _ addrHeld loaded :=
+    let ⟨n, o⟩ :=
+      load_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (op :=
+        ⟨width, addr, offset, a, value, code⟩) (PatReady.ofLoc rfl body ok) selected addrHeld loaded
+    ⟨n, o.run, o.valueHeld, o.patDone⟩
+  store_runs ctx base state width addr offset src code a value mem selected body addrOk srcOk
     addrHeld srcHeld
-    stored := by
-    obtain ⟨next, out⟩ := store_runs ⟨selected, body, addrOk, srcOk, addrHeld, srcHeld, stored⟩
-    exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
-  loadIdx_runs ctx pc base state dst width baseOp indexOp scale offset code x y value selected body
-    ok baseOk indexOk baseHeld indexHeld
-    loaded := by
-    obtain ⟨next, out⟩ :=
-      loadIdx_runs (site := { ctx, pc, base, dst := ctx.spot dst, state })
-        ⟨rfl, selected, body, ok, baseOk, indexOk, baseHeld, indexHeld, loaded⟩
-    exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
-  storeIdx_runs ctx base state width baseOp indexOp scale offset src code x y value mem selected
-    body baseOk indexOk srcOk baseHeld indexHeld srcHeld
-    stored := by
-    obtain ⟨next, out⟩ :=
-      storeIdx_runs ⟨selected, body, baseOk, indexOk, srcOk, baseHeld, indexHeld, srcHeld, stored⟩
-    exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
+    stored :=
+    let ⟨n, o⟩ :=
+      store_runs (site := ⟨ctx, 0, base, .reg .r11, state⟩) (inputs := ⟨addr, src, a, value⟩) (op :=
+        ⟨width, offset, code, mem⟩) ⟨body.defined, ⟨addrOk, srcOk, addrHeld, srcHeld⟩⟩ selected
+        stored
+    ⟨n, o.straight, o.memEq, o.defined, o.regWrites⟩
+  loadIdx_runs ctx pc base state dst width b i scale offset code x y value selected body ok bOk iOk
+    bHeld iHeld
+    loaded :=
+    let ⟨n, o⟩ :=
+      loadIdx_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (inputs := ⟨b, i, x, y⟩) (op :=
+        ⟨width, scale, offset, value, code⟩) ⟨PatReady.ofLoc rfl body ok, ⟨bOk, iOk, bHeld, iHeld⟩⟩
+        selected loaded
+    ⟨n, o.run, o.valueHeld, o.patDone⟩
+  storeIdx_runs ctx base state width b i scale offset src code x y value mem selected body bOk iOk
+    srcOk bHeld iHeld srcHeld
+    stored :=
+    let ⟨n, o⟩ :=
+      storeIdx_runs (site := ⟨ctx, 0, base, .reg .r11, state⟩) (inputs := ⟨b, i, x, y⟩) (op :=
+        ⟨width, scale, offset, src, value, code, mem⟩)
+        ⟨body.defined, ⟨bOk, iOk, bHeld, iHeld⟩, srcOk, srcHeld, stored⟩ selected
+    ⟨n, o.straight, o.memEq, o.defined, o.regWrites⟩
   idx_noLabels := idx_noLabels
-  jnz_runs ctx _ state loc label value _ _ held := by
-    obtain ⟨split, out⟩ := jnz_runs (ctx := ctx) (label := label) held
-    exact
-      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctl, out.straight,
-        out.holdsNext, out.scratchWrites⟩
-  jcmp_runs ctx _ state cmp lhs rhs label _ _ body lhsOk rhsOk lhsHeld rhsHeld := by
-    obtain ⟨split, out⟩ :=
-      jcmp_runs (ctx := ctx) (label := label) ⟨body, lhsOk, rhsOk, lhsHeld, rhsHeld⟩
-    exact
-      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctl, out.straight,
-        out.holdsNext, out.scratchWrites⟩
+  jnz_runs ctx _ state loc l value _ _ held :=
+    let ⟨o⟩ := jnz_runs (ctx := ctx) (label := l) held
+    ⟨o.pre, o.branch, o.holds, o.next, o.codeEq, o.ctl, o.straight, o.holdsNext, o.scratchWrites⟩
+  jcmp_runs ctx _ state cmp lhs rhs l x y body lhsOk rhsOk lhsHeld rhsHeld :=
+    let ⟨o⟩ :=
+      jcmp_runs (site := ⟨ctx, 0, 0, .reg .r11, state⟩) (inputs := ⟨lhs, rhs, x, y⟩) (cmp := cmp)
+        (label := l) body.defined ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
+    ⟨o.pre, o.branch, o.holds, o.next, o.codeEq, o.ctl, o.straight, o.holdsNext, o.scratchWrites⟩
   pieces_noLabels := pieces_noLabels
   enter_runs := enter_runs
   leave_runs := leave_runs
-  ret_step env placement instrs asm state i retAddr sp placed get rip running retLoad spHeld := by
-    obtain ⟨next, out⟩ :=
-      ret_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
-        ⟨retLoad, spHeld⟩
-    exact
-      ⟨next, out.stepped, out.rip, out.rsp, out.regs, out.mem, out.undef, out.world, out.running⟩
-  call_step env placement instrs asm state i sym addr sp placed get rip running symbol notC spHeld _
-    room writable
-    defined := by
-    obtain ⟨next, out⟩ :=
-      call_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
-        ⟨symbol, notC, spHeld, room, writable, defined⟩
-    exact
-      ⟨next, out.stepped, out.rip, out.rsp, out.retLoad, out.keptRegs, out.bytes, out.regions,
-        out.defined, out.world, out.running⟩
-  ccall_step env placement instrs asm state i sym addr sp meaning args linMem hidden outcome placed
-    get rip running symbol cCall _ spHeld aligned room writable defined _ argsAt view
-    meaningOk :=
-    ccall_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
-      ⟨symbol, cCall, spHeld, aligned, room, writable, defined, argsAt, view, meaningOk⟩
-  hccall_step := by
-    intro env pl ins asm st i sym addr sp m args lm hid out isSome
-    exact absurd isSome (by decide)
+  ret_step env pl ins asm st i ra sp placed get rip run retLoad spHeld :=
+    let ⟨n, o⟩ :=
+      ret_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩ ⟨retLoad, spHeld⟩
+    ⟨n, o.stepped, o.rip, o.rsp, o.regs, o.mem, o.undef, o.world, o.running⟩
+  call_step env pl ins asm st i sym tgt sp placed get rip run symA notC spHeld _ room wr def_ :=
+    let ⟨n, o⟩ :=
+      call_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩
+        ⟨symA, notC, spHeld, room, wr, def_⟩
+    ⟨n, o.stepped, o.rip, o.rsp, o.retLoad, o.keptRegs, o.bytes, o.regions, o.defined, o.world,
+      o.running⟩
+  ccall_step env pl ins asm st i sym tgt sp m args lm hid out placed get rip run symA cC _ spH al
+    room wr def_ _ argsAt view
+    mOk :=
+    ccall_step (site := ⟨env, pl, ins, asm, st, i⟩) (c := ⟨sym, tgt, sp, m, args, lm, hid, out⟩)
+      ⟨placed, get, rip, run⟩ ⟨symA, cC, spH, al, room, wr, def_, argsAt, view, mOk⟩
+  hccall_step env pl ins asm st i sym tgt sp m args lm hid out isSome := absurd isSome (by decide)
   setup_runs := setup_runs
-  trap_step env placement instrs asm state i vals outcome placed get rip running ready defined
-    perform := by
-    obtain ⟨next, out⟩ :=
-      trap_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
-        ⟨ready, defined, perform⟩
-    refine ⟨next, out.stepped, out.rsp, out.world, out.onExit, fun exits => ?_⟩
-    have ret := out.onReturn exits
-    obtain ⟨final, cp⟩ := ret.copied
-    exact
-      ⟨ret.running, ret.rip, final, cp.straight, cp.r11, cp.keptRegs, cp.defRegs, cp.mem,
-        cp.defined, cp.world, cp.running⟩
+  trap_step env pl ins asm st i vals out placed get rip run ready def_ perf :=
+    let ⟨n, o⟩ :=
+      trap_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩ ⟨ready, def_, perf⟩
+    ⟨n, o.stepped, o.rsp, o.world, o.onExit, fun ex =>
+      let ⟨r⟩ := o.onReturn ex
+      ⟨r.running, r.rip, r.final, r.straight, r.r11, r.keptRegs, r.defRegs, r.mem, r.defined,
+        r.world, r.finalRunning⟩⟩
 
 end Millipede.X64.Sel

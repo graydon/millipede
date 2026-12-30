@@ -7,12 +7,12 @@ public import Millipede.Backend.SelMoves
 # x86-64's operand loaders, pattern finish combinators, memory accesses, and jumps
 
 This module builds the reusable Hoare building blocks for x86-64 instruction selection on top of
-`Backend.MachRun.StraightHoare`:
+`SelOkRun`:
 
 - `hoare_toReg`, `hoare_toAluSrc`, `hoare_operands`, and `hoare_regPair` load operands into
   scratch registers `r11` and `r10`.
-- `patDone_mk`, `patDone_scratch`, `finish_straight`, `finish_load`, and `finish_store` complete
-  straight-line value, load, and store patterns into `StraightPatOut` and `StorePatOut`.
+- `patDone_mk`, `finish_straight`, `finish_scratch`, `finish_load`, and `finish_store` complete
+  straight-line value, load, and store patterns into `SelTarget.StraightBin` and `StorePatOut`.
 - `frameAddr_runs`, `load_runs`, `store_runs`, `jnz_runs`, and `jcmp_runs` discharge the
   corresponding fields of `SelTarget.Patterns`, and `StepAt`/`StepAtReady` package the common
   placed-instruction entry site shared by `ret_step`, `call_step`, `ccall_step`, and `trap_step`.
@@ -22,7 +22,7 @@ namespace Millipede.X64.Sel
 
 open Millipede.Backend
 open MachState (stored storeAt_some)
-open Millipede.Backend.SelTarget (Writes codeAddr)
+open Millipede.Backend.SelTarget (Writes codeAddr StraightBin)
 open Millipede.Lin (Loc)
 open Millipede.Flat (Width)
 
@@ -44,6 +44,24 @@ public abbrev BinOperands (site : PatSite) (inputs : BinInputs) : Prop :=
 public abbrev BinDoneSite (site : PatSite) (code : List Instr) (value : BitVec 64) : Prop :=
   SelTarget.BinDoneSite site code value
 
+/-- Common site preconditions for straight-line patterns writing `site.dst`. This is proof-only
+evidence. -/
+public structure PatReady (site : PatSite) : Prop where
+  /-- `site.state` lies in the body of the frame -/
+  body : target.InBody site.base site.ctx.frame.stackBytes site.state
+  /-- `site.dst` is an accepted destination spot -/
+  dstOk : target.DstOk site.ctx.frame.stackBytes site.dst
+  /-- `site.dst` is not the scratch register `r10` -/
+  notR10 : site.dst ≠ .reg .r10
+
+/-- Combined site and two-operand preconditions shared by binary and indexed patterns. This is
+proof-only evidence. -/
+public structure PatBinReady (site : PatSite) (inputs : BinInputs) : Prop where
+  /-- site frame body and destination spot are valid -/
+  siteOk : PatReady site
+  /-- both source operands are well-formed and hold their entry words -/
+  operands : BinOperands site inputs
+
 /-- The spot of a location selection accepts is one a move may write. -/
 public theorem dstOk_spot {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.frame dst) :
     target.DstOk ctx.frame.stackBytes (ctx.spot dst) := by
@@ -55,6 +73,19 @@ public theorem dstOk_spot {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.
     show ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes
     simp only [Frame.stackBytes, Frame.rbpOffset]
     omega
+
+/-- Builds `PatReady` from a frame body invariant and an accepted Lin location `dst`. -/
+public theorem PatReady.ofLoc {site : PatSite} {dst : Loc Reg}
+    (dstEq : site.dst = site.ctx.spot dst)
+    (body : target.InBody site.base site.ctx.frame.stackBytes site.state)
+    (locOk : target.LocOk site.ctx.frame dst) : PatReady site := by
+  refine ⟨body, ?_, ?_⟩
+  · rw [dstEq]
+    exact dstOk_spot locOk
+  · rw [dstEq]
+    cases dst with
+    | reg r => exact fun h => (allocatable_ne locOk).2.1 (Backend.Spot.reg.inj h)
+    | stack _ => exact fun h => nomatch h
 
 /-- The source of an operand selection accepts that is a register is an allocatable one. -/
 public theorem src_reg_ok {ctx : SelCtx} {op : Lin.Operand (Loc Reg)}
@@ -72,11 +103,10 @@ public theorem toReg_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)}
   · exact ⟨(src_reg_ok ok r h).1, (src_reg_ok ok r h).2.1⟩
   all_goals simp [toReg]
 
-/-- A displacement selection accepts is the offset. -/
-public theorem disp_ok {ctx : SelCtx} {offset : Nat} {d : Int} (h : disp ctx offset = .ok d) :
-    d = (offset : Int) := by
-  simp only [disp] at h
-  split at h <;> simp_all [Backend.SelCtx.refuse]
+/-- Unpacks `disp ctx offset >>= fun d => k d = .ok v` into `k (offset : Int) = .ok v`. -/
+public theorem disp_bind_ok {α : Type} {ctx : SelCtx} {offset : Nat} {k : Int → Except String α}
+    {v : α} (h : (disp ctx offset >>= k) = .ok v) : k (offset : Int) = .ok v := by
+  by_cases hlt : offset < 2147483648 <;> simp_all [disp, bind, Except.bind, Backend.SelCtx.refuse]
 
 /-- The register `resultReg` names for an accepted spot is not `rsp`, and is `r11` or the spot's. -/
 public theorem resultReg_ok {size : Nat} {dst : Spot} (ok : target.DstOk size dst) :
@@ -85,29 +115,35 @@ public theorem resultReg_ok {size : Nat} {dst : Spot} (ok : target.DstOk size ds
   | reg d => exact ⟨dstOk_ne_rsp ok d rfl, .inr rfl⟩
   | slot => exact ⟨(by decide : Reg.r11 ≠ .rsp), .inl rfl⟩
 
+/-- Both `r11` and `r10` belong to `scratchRegs`. -/
+private theorem scratch_r11_r10 : ∀ r ∈ ([.r11, .r10] : List Reg), r ∈ scratchRegs := by decide
+
 /-! ## Hoare rules for loading operands -/
 
 /-- The word an ALU operand holds. -/
-public def AluSrc.value (state : MachState) : AluSrc → Option (BitVec 64)
-  | .reg r => state.regs r
+public def AluSrc.value (regs : Reg → Option (BitVec 64)) : AluSrc → Option (BitVec 64)
+  | .reg r => regs r
   | .imm value => some (BitVec.ofInt 64 value)
 
-/-- `aluInstr op dst operand` computes the operation on `lhs` and `rhs`. -/
-public theorem exec_aluInstr {op : AluOp} {dst : Reg} {operand : AluSrc} {state : MachState}
-    {lhs rhs : BitVec 64} (held : state.regs dst = some lhs ∧ operand.value state = some rhs) :
-    ∀ rip : BitVec 64,
-      execPlain state rip (aluInstr op dst operand) =
-        some
-          {
-            (match (op.eval lhs rhs).value with
-            | some value => state.setReg dst value
-            | none => state) with
-            flags := (op.eval lhs rhs).flags, rip } := by
-  intro rip
+/-- `execPlain` on `aluInstr op dst operand` evaluates `op.eval lhs rhs`. -/
+public theorem execPlain_aluInstr {op : AluOp} {dst : Reg} {operand : AluSrc} {s : MachState}
+    {lhs rhs : BitVec 64} (held : s.regs dst = some lhs ∧ operand.value s.regs = some rhs) :
+    execPlain s s.rip (aluInstr op dst operand) =
+      some
+        {
+          (match (op.eval lhs rhs).value with
+          | some v => s.setReg dst v
+          | none => s) with
+          flags := (op.eval lhs rhs).flags, rip := s.rip } := by
   obtain ⟨hl, hr⟩ := held
   cases operand <;> simp only [AluSrc.value, Option.some.injEq] at hr <;> (try subst hr) <;>
     simp only [aluInstr, execPlain, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
+
+/-- `pureWrites` accepts `aluInstr op dst operand` whenever `dst ≠ rsp`. -/
+public theorem pureWrites_aluInstr {op : AluOp} {dst : Reg} {operand : AluSrc} (ne : dst ≠ .rsp) :
+    pureWrites (aluInstr op dst operand) = some (if op == .cmp then [] else [dst]) := by
+  cases operand <;> simp [aluInstr, pureWrites, ne]
 
 /-- Bringing a source into a register other than `rsp` satisfies `StraightHoare`, writing only
 `scratch`. -/
@@ -116,40 +152,37 @@ public theorem hoare_toReg (scratch : Reg) (notRsp : scratch ≠ .rsp) (src : Sr
     StraightHoare target (toReg scratch src).code (.reg scratch)
       (fun s => target.srcValue s src = some value)
       (fun s => s.regs (toReg scratch src).reg = some value) := by
-  intro state held
   rcases src with (r | offset) | imm
-  · exact
+  · exact fun state held =>
       ⟨state,
         (StraightRun.refl target state).mono
           ⟨by simp [SelFootprint.empty], by simp [SelFootprint.empty]⟩,
         held⟩
-  all_goals exact hoare_moveTo_reg scratch notRsp _ state held
+  all_goals exact hoare_moveTo_reg scratch notRsp _
 
 /-- Preparing an ALU operand in `scratch ≠ rsp` satisfies `StraightHoare`, writing only `scratch`. -/
 public theorem hoare_toAluSrc (scratch : Reg) (notRsp : scratch ≠ .rsp) (src : Src)
     {value : BitVec 64} :
     StraightHoare target (toAluSrc scratch src).code (.reg scratch)
       (fun s => target.srcValue s src = some value)
-      (fun s => (toAluSrc scratch src).operand.value s = some value) := by
-  intro state held
+      (fun s => (toAluSrc scratch src).operand.value s.regs = some value) := by
   rcases src with (r | offset) | imm
-  · exact
+  · exact fun state held =>
       ⟨state,
         (StraightRun.refl target state).mono
           ⟨by simp [SelFootprint.empty], by simp [SelFootprint.empty]⟩,
         held⟩
-  · exact hoare_toReg scratch notRsp (.loc (.slot offset)) state held
-  · simp only [SelTarget.srcValue] at held
-    have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
-    subst hval
-    cases h : imm32Of imm with
+  · exact hoare_toReg scratch notRsp (.loc (.slot offset))
+  · cases h : imm32Of imm with
     | some i =>
       simp only [toAluSrc, h]
-      refine
+      refine fun state held =>
         ⟨state,
           (StraightRun.refl target state).mono
             ⟨by simp [SelFootprint.empty], by simp [SelFootprint.empty]⟩,
           ?_⟩
+      have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
+      subst hval
       simp only [AluSrc.value, Option.some.injEq]
       simp only [imm32Of, Backend.wordOf] at h
       apply BitVec.eq_of_toNat_eq
@@ -158,62 +191,66 @@ public theorem hoare_toAluSrc (scratch : Reg) (notRsp : scratch ≠ .rsp) (src :
         omega
     | none =>
       simp only [toAluSrc, h]
-      refine
-        ⟨_,
-          StraightRun.setReg (instr := .movRI scratch (wordOf imm)) (r := scratch) (val :=
-            BitVec.ofNat 64 (wordOf imm)) (fl := state.flags) ⟨by simp [keepsRsp, notRsp], rfl⟩,
-          ?_⟩
-      simp [AluSrc.value, MachState.setReg, ofNat_wordOf]
+      exact
+        StraightHoare.of_straight (code := [.movRI scratch (wordOf imm)]) (rs := [scratch])
+          (by simp [pureWrites, notRsp]) fun _ held => by
+          have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
+          subst hval
+          simp [straightExec, execPlain, AluSrc.value, MachState.setReg, ofNat_wordOf]
 
-/-- Preconditions for loading a pair of operands `lhs` and `rhs` into `r11` and `r10`. This is
-proof-only evidence. -/
-public structure PairReady (lhs rhs : Src) (x y : BitVec 64) (s : MachState) : Prop where
-  /-- no byte in memory is undefined -/
-  defined : ∀ a, s.undef a = false
-  /-- `lhs` holds `x` -/
-  lhsHeld : target.srcValue s lhs = some x
-  /-- `rhs` holds `y` -/
-  rhsHeld : target.srcValue s rhs = some y
-  /-- neither operand reads the scratch registers `r10` or `r11` -/
-  notScratch : ∀ r, lhs = .loc (.reg r) ∨ rhs = .loc (.reg r) → r ≠ .r10 ∧ r ≠ .r11
+/-- Loads `inputs.lhs` via `toReg .r11` and `inputs.rhs` via `toAluSrc .r10` (`asAlu = true`) or
+`toReg .r10` (`asAlu = false`), preserving `inputs.lhs` across the second load. -/
+private theorem hoare_binPair {site : PatSite} {inputs : BinInputs} (asAlu : Bool)
+    (defined : ∀ a, site.state.undef a = false) (ops : BinOperands site inputs) :
+    ∃ m,
+      StraightRun target
+          ((toReg .r11 (site.ctx.src inputs.lhs)).code ++
+            if asAlu then (toAluSrc .r10 (site.ctx.src inputs.rhs)).code
+            else (toReg .r10 (site.ctx.src inputs.rhs)).code)
+          (.ofRegs [.r11, .r10]) site.state m ∧
+        (m.regs (toReg .r11 (site.ctx.src inputs.lhs)).reg = some inputs.lhsVal ∧
+          if asAlu then
+            (toAluSrc .r10 (site.ctx.src inputs.rhs)).operand.value m.regs = some inputs.rhsVal
+          else m.regs (toReg .r10 (site.ctx.src inputs.rhs)).reg = some inputs.rhsVal) := by
+  obtain ⟨m1, r1, hx1⟩ :=
+    hoare_toReg .r11 (by decide) (site.ctx.src inputs.lhs) site.state ops.lhsHeld
+  have hr1 : target.srcValue m1 (site.ctx.src inputs.rhs) = some inputs.rhsVal :=
+    (r1.srcValue_kept _ defined fun r e hm =>
+          (src_reg_ok ops.rhsOk r e).2.2 (List.mem_singleton.mp hm)).trans
+      ops.rhsHeld
+  cases asAlu
+  · obtain ⟨m2, r2, hy2⟩ := hoare_toReg .r10 (by decide) (site.ctx.src inputs.rhs) m1 hr1
+    exact ⟨m2, r1.append r2, (keptReg r2 _ (toReg_ne ops.lhsOk).2).trans hx1, hy2⟩
+  · obtain ⟨m2, r2, hy2⟩ := hoare_toAluSrc .r10 (by decide) (site.ctx.src inputs.rhs) m1 hr1
+    exact ⟨m2, r1.append r2, (keptReg r2 _ (toReg_ne ops.lhsOk).2).trans hx1, hy2⟩
 
-/-- Loads `lhs` via `toReg .r11` and `rhs` via any single-register `r10` loader, preserving `lhs`
-in its register across the second load. -/
-private theorem hoare_pair {lhs rhs : Src} {code2 : List Instr} {x y : BitVec 64}
-    {Q2 : MachState → Prop}
-    (h2 : StraightHoare target code2 (.reg .r10) (fun s => target.srcValue s rhs = some y) Q2) :
-    StraightHoare target ((toReg .r11 lhs).code ++ code2) (.ofRegs [.r11, .r10])
-      (PairReady lhs rhs x y) (fun s => s.regs (toReg .r11 lhs).reg = some x ∧ Q2 s) := by
-  intro state ready
-  obtain ⟨m1, r1, hx1⟩ := hoare_toReg .r11 (by decide) lhs state ready.lhsHeld
-  have hr1 : target.srcValue m1 rhs = some y :=
-    (r1.srcValue_kept rhs ready.defined fun r e hm =>
-          (ready.notScratch r (.inr e)).2 (List.mem_singleton.mp hm)).trans
-      ready.rhsHeld
-  obtain ⟨m2, r2, hy2⟩ := h2 m1 hr1
-  have notR10 : (toReg .r11 lhs).reg ≠ .r10 := by
-    rcases lhs with (r | n) | imm <;> simp [toReg]
-    exact (ready.notScratch r (.inl rfl)).1
-  exact ⟨m2, r1.append r2, (keptReg r2 _ notR10).trans hx1, hy2⟩
+/-- Loading `inputs.lhs` into `r11` and `inputs.rhs` as an ALU operand into `r10` writes only
+`r11` and `r10`. -/
+public theorem hoare_operands {site : PatSite} {inputs : BinInputs}
+    (defined : ∀ a, site.state.undef a = false) (ops : BinOperands site inputs) :
+    ∃ m,
+      StraightRun target
+          ((toReg .r11 (site.ctx.src inputs.lhs)).code ++
+            (toAluSrc .r10 (site.ctx.src inputs.rhs)).code)
+          (.ofRegs [.r11, .r10]) site.state m ∧
+        (m.regs (toReg .r11 (site.ctx.src inputs.lhs)).reg = some inputs.lhsVal ∧
+          (toAluSrc .r10 (site.ctx.src inputs.rhs)).operand.value m.regs = some inputs.rhsVal) :=
+  hoare_binPair true defined ops
 
-/-- Loading `lhs` into `r11` and `rhs` as an ALU operand into `r10` satisfies `StraightHoare`,
-writing only `r11` and `r10`. -/
-public theorem hoare_operands (lhs rhs : Src) {x y : BitVec 64} :
-    StraightHoare target ((toReg .r11 lhs).code ++ (toAluSrc .r10 rhs).code) (.ofRegs [.r11, .r10])
-      (PairReady lhs rhs x y)
-      (fun s =>
-        s.regs (toReg .r11 lhs).reg = some x ∧ (toAluSrc .r10 rhs).operand.value s = some y) :=
-  hoare_pair (hoare_toAluSrc .r10 (by decide) rhs)
+/-- Loading `inputs.lhs` and `inputs.rhs` into registers using `r11` and `r10` writes only `r11`
+and `r10`. -/
+public theorem hoare_regPair {site : PatSite} {inputs : BinInputs}
+    (defined : ∀ a, site.state.undef a = false) (ops : BinOperands site inputs) :
+    ∃ m,
+      StraightRun target
+          ((toReg .r11 (site.ctx.src inputs.lhs)).code ++
+            (toReg .r10 (site.ctx.src inputs.rhs)).code)
+          (.ofRegs [.r11, .r10]) site.state m ∧
+        (m.regs (toReg .r11 (site.ctx.src inputs.lhs)).reg = some inputs.lhsVal ∧
+          m.regs (toReg .r10 (site.ctx.src inputs.rhs)).reg = some inputs.rhsVal) :=
+  hoare_binPair false defined ops
 
-/-- Loading two operands into registers using `r11` and `r10` satisfies `StraightHoare`, writing
-only `r11` and `r10`. -/
-public theorem hoare_regPair (lhs rhs : Src) {x y : BitVec 64} :
-    StraightHoare target ((toReg .r11 lhs).code ++ (toReg .r10 rhs).code) (.ofRegs [.r11, .r10])
-      (PairReady lhs rhs x y)
-      (fun s => s.regs (toReg .r11 lhs).reg = some x ∧ s.regs (toReg .r10 rhs).reg = some y) :=
-  hoare_pair (hoare_toReg .r10 (by decide) rhs)
-
-/-! ## Pattern completion combinators (`PatDone`, `finish_straight`, `finish_load`, `finish_store`) -/
+/-! ## Pattern completion combinators -/
 
 /-- Evidence that every register and frame word in `fp` is allowed to be written by a pattern at
 `site` reaching `mid`. This is proof-only evidence. -/
@@ -246,49 +283,17 @@ public theorem patDone_mk {site : PatSite} {mid : MachState} {fp : SelFootprint 
   · unfold Backend.SelCtx.keeps at keep
     cases h : site.ctx.live.liveAfterAt site.pc (site.ctx.regNum r)
     · exact .inr (.inr (.inr (.inl ⟨h, callee⟩)))
-    · cases hdst : site.dst with
-      | reg d =>
-        simp [hdst, Backend.Spot.isReg, h] at keep
-        subst keep
-        exact .inl (List.mem_singleton_self _)
-      | slot _ => simp [hdst, Backend.Spot.isReg, h] at keep
+    · cases hdst : site.dst <;> simp [hdst, Backend.Spot.isReg, h] at keep
+      subst keep
+      exact .inl (List.mem_singleton_self _)
   · exact .inr (.inr (.inr (.inr same)))
-
-/-- Code writing only scratch registers and the destination register satisfies `PatDone`. -/
-private theorem patDone_scratch {site : PatSite} {mid : MachState} {regs : List Reg}
-    (writes : target.Writes regs [] site.state mid)
-    (which : (∀ r ∈ regs, r = .r10 ∨ r = .r11 ∨ site.dst = .reg r) ∧ site.dst ≠ .reg .rsp) :
-    target.PatDone site.ctx site.pc site.base site.dst site.state mid :=
-  patDone_mk (fp := .ofRegs regs) writes
-    ⟨fun h => by
-      rcases which.1 .rsp h with e | e | e
-      · cases e
-      · cases e
-      · exact which.2 e, fun r hr => by
-      rcases which.1 r hr with rfl | rfl | heq
-      · exact .inl rfl
-      · exact .inr (.inl rfl)
-      · exact .inr (.inr (.inl heq)), by simp [SelFootprint.ofRegs]⟩
-
-/-- Evidence that straight-line pattern code runs from `start` to `next`, leaves `value` in
-`site.dst`, and satisfies `PatDone` from `site.state`. This is proof-only evidence. -/
-public structure StraightPatOut (site : PatSite) (code : List Instr) (value : BitVec 64)
-    (start next : MachState) : Prop where
-  /-- `code` runs as straight-line code from `start` to `next` -/
-  straight : target.Straight code start next
-  /-- `site.dst` holds `value` in `next` -/
-  valueHeld : target.spotValue next site.dst = some value
-  /-- only allowed registers and frame words were modified since `site.state` -/
-  patDone : target.PatDone site.ctx site.pc site.base site.dst site.state next
 
 /-- Preconditions for `finish_straight` appending `moveTo site.dst (.loc (.reg res))`. This is
 proof-only evidence. -/
 public structure FinishReady (site : PatSite) (pre : List Instr) (res : Reg) (value : BitVec 64)
     (start mid : MachState) : Prop where
-  /-- `site.state` lies in the body of the frame -/
-  body : target.InBody site.base site.ctx.frame.stackBytes site.state
-  /-- `site.dst` is a valid destination spot -/
-  dstOk : target.DstOk site.ctx.frame.stackBytes site.dst
+  /-- `site` has a valid frame body and destination spot -/
+  siteOk : PatReady site
   /-- `pre` runs straight from `start` to `mid` -/
   straight : target.Straight pre start mid
   /-- `mid` satisfies `PatDone` from `site.state` -/
@@ -298,28 +303,33 @@ public structure FinishReady (site : PatSite) (pre : List Instr) (res : Reg) (va
   /-- `res` is either `r11` or the destination register -/
   resOk : res = .r11 ∨ site.dst = .reg res
 
+/-- Outcome of `finish_straight` running from `start` to `next`. This is proof-only evidence. -/
+public structure PatFinishOut (site : PatSite) (code : List Instr) (value : BitVec 64)
+    (start next : MachState) : Prop where
+  /-- `code` runs straight from `start` to `next` -/
+  straight : target.Straight code start next
+  /-- `site.dst` holds `value` in `next` -/
+  valueHeld : target.spotValue next site.dst = some value
+  /-- only allowed registers and frame words changed since `site.state` -/
+  patDone : target.PatDone site.ctx site.pc site.base site.dst site.state next
+
 /-- Appends `moveTo site.dst (.loc (.reg res))` onto a straight-line prefix from `start` to `mid`
 that satisfies `PatDone` from `site.state` and leaves `value` in `res`. -/
 public theorem finish_straight {site : PatSite} {pre : List Instr} {res : Reg} {value : BitVec 64}
     {start mid : MachState} (ready : FinishReady site pre res value start mid) :
-    ∃ next, StraightPatOut site (pre ++ moveTo site.dst (.loc (.reg res))) value start next := by
-  have body := ready.body
-  have dstOk := ready.dstOk
-  have straight := ready.straight
-  have patDone := ready.patDone
-  have held := ready.held
-  have resOk := ready.resOk
-  obtain ⟨regs, words, hpd⟩ := patDone
+    ∃ next, PatFinishOut site (pre ++ moveTo site.dst (.loc (.reg res))) value start next := by
+  have dstOk := ready.siteOk.dstOk
+  obtain ⟨regs, words, hpd⟩ := ready.patDone
   obtain ⟨writes, noSp, hok⟩ := hpd
   obtain ⟨regOk, wordOk⟩ := hok
-  have body' := SelTarget.InBody.of_writes body ⟨regs, words, writes, writes.regs _ noSp⟩
+  have body' :=
+    SelTarget.InBody.of_writes ready.siteOk.body ⟨regs, words, writes, writes.regs _ noSp⟩
   have srcScratch :
     ∀ r,
       (Lin.Operand.loc (.reg res) : Src) = .loc (.reg r) →
         r ∈ target.kit.conv.scratch → r = target.kit.temp ∨ r = target.kit.moveScratch := by
-    intro r e hr
-    cases e
-    rcases resOk with rfl | hdst
+    rintro r ⟨⟩ hr
+    rcases ready.resOk with rfl | hdst
     · exact .inr rfl
     · rw [hdst] at dstOk
       rcases (dstOk : res ∈ regConv.allocatable ∨ res = .r10) with ha | rfl
@@ -329,11 +339,11 @@ public theorem finish_straight {site : PatSite} {pre : List Instr} {res : Reg} {
       · exact .inl rfl
   obtain ⟨next, stFin, hrest⟩ :=
     moveTo_runs site.base site.ctx.frame.stackBytes mid site.dst (.loc (.reg res)) value body' dstOk
-      srcScratch held
+      srcScratch ready.held
   obtain ⟨valHeld, regs', hrest2⟩ := hrest
   obtain ⟨writes', which⟩ := hrest2
   refine
-    ⟨next, straight.append stFin, valHeld, regs ++ regs',
+    ⟨next, ready.straight.append stFin, valHeld, regs ++ regs',
       words ++ target.spotWords site.base site.dst, writes.trans writes', fun hm =>
       (List.mem_append.mp hm).elim noSp fun hm => ?_, fun r hr => ?_, fun w hw =>
       (List.mem_append.mp hw).elim (wordOk w) .inl⟩
@@ -342,9 +352,7 @@ public theorem finish_straight {site : PatSite} {pre : List Instr} {res : Reg} {
       | reg d =>
         rw [hdst] at hs
         exact dstOk_ne_rsp dstOk d hdst (List.mem_singleton.mp hs).symm
-      | slot _ =>
-        rw [hdst] at hs
-        cases hs
+      | slot _ => simp [hdst, SelTarget.spotRegs] at hs
     · cases hs
     · revert hs
       decide
@@ -358,13 +366,15 @@ public theorem finish_straight {site : PatSite} {pre : List Instr} {res : Reg} {
           (·.imp_right (·.imp_right (·.imp_right ((writes'.regs r e).trans ·))))
 
 /-- Preconditions for `finish_scratch` completing a scratch/destination-only `StraightRun`. This is
-proof-only evidence. -/
-public structure FinishScratchReady (site : PatSite) (pre : List Instr) (regs : List Reg)
-    (res : Reg) (value : BitVec 64) (mid : MachState) : Prop where
-  /-- `site.state` lies in the body of the frame -/
-  body : target.InBody site.base site.ctx.frame.stackBytes site.state
-  /-- `site.dst` is a valid destination spot -/
-  dstOk : target.DstOk site.ctx.frame.stackBytes site.dst
+a mix: `regs` and `mid` are data, and the remaining fields are proofs. -/
+public structure FinishScratchReady (site : PatSite) (pre : List Instr) (res : Reg)
+    (value : BitVec 64) where
+  /-- register footprint of `pre` -/
+  regs : List Reg
+  /-- intermediate state reached after `pre` -/
+  mid : MachState
+  /-- `site` has a valid frame body and destination spot -/
+  siteOk : PatReady site
   /-- `pre` runs straight writing only `regs` -/
   run : StraightRun target pre (.ofRegs regs) site.state mid
   /-- every modified register is scratch or the destination register -/
@@ -375,68 +385,85 @@ public structure FinishScratchReady (site : PatSite) (pre : List Instr) (regs : 
   resOk : res = .r11 ∨ site.dst = .reg res
 
 /-- Appends `moveTo site.dst (.loc (.reg res))` onto a scratch/destination-only `StraightRun`
-from `site.state` to `mid` leaving `value` in `res`. -/
-public theorem finish_scratch {site : PatSite} {pre : List Instr} {res : Reg} {value : BitVec 64} :
-    ∀ {regs : List Reg} {mid : MachState},
-      FinishScratchReady site pre regs res value mid →
-        ∃ next,
-          StraightPatOut site (pre ++ moveTo site.dst (.loc (.reg res))) value site.state next :=
-  fun ready =>
-  finish_straight
-    ⟨ready.body, ready.dstOk, ready.run.straight,
-      patDone_scratch ready.run.writes ⟨ready.regsOk, fun e => dstOk_ne_rsp ready.dstOk _ e rfl⟩,
-      ready.held, ready.resOk⟩
+from `site.state` to `mid` leaving `value` in `res`, producing `StraightBin`. -/
+public theorem finish_scratch {site : PatSite} {pre : List Instr} {res : Reg} {value : BitVec 64}
+    (ready : FinishScratchReady site pre res value) :
+    ∃ next, StraightBin site (pre ++ moveTo site.dst (.loc (.reg res))) value next := by
+  obtain ⟨next, out⟩ :=
+    finish_straight
+      ⟨ready.siteOk, ready.run.straight,
+        patDone_mk ready.run.writes
+          ⟨fun h => by
+            rcases ready.regsOk .rsp h with e | e | e
+            · cases e
+            · cases e
+            · exact dstOk_ne_rsp ready.siteOk.dstOk _ e rfl, fun r hr =>
+            (ready.regsOk r hr).imp_right (·.imp_right .inl), by simp [SelFootprint.ofRegs]⟩,
+        ready.held, ready.resOk⟩
+  exact ⟨next, ready.siteOk.body.sp, out.straight, out.valueHeld, out.patDone⟩
 
-/-- Preconditions for `finish_load` appending `loadInstr` and the final move onto a scratch-only
-prefix. This is proof-only evidence. -/
-public structure FinishLoadReady (site : PatSite) (pre : List Instr) (width : Width) (addrMem : Mem)
-    (value : BitVec 64) (regs : List Reg) (mid : MachState) (effAddr : Nat) : Prop where
-  /-- `site.state` lies in the body of the frame -/
-  body : target.InBody site.base site.ctx.frame.stackBytes site.state
-  /-- `site.dst` is a valid destination spot -/
-  dstOk : target.DstOk site.ctx.frame.stackBytes site.dst
-  /-- `pre` runs straight writing only `regs` -/
-  run : StraightRun target pre (.ofRegs regs) site.state mid
-  /-- every modified register is `r10` or `r11` -/
-  regsScratch : ∀ r ∈ regs, r = .r10 ∨ r = .r11
-  /-- `addrMem` evaluates to `effAddr` in `mid` -/
-  addr : mid.addr addrMem = some effAddr
-  /-- reading `width` bytes at `effAddr` in `site.state.mem` yields `value` -/
-  loaded : loadWord 64 site.state.mem width.bytes effAddr = some value
+/-- Target memory access specification pairing access width, addressing mode, effective address, and
+word value. This is data. -/
+public structure MemAccess where
+  /-- byte width of the memory operation -/
+  width : Width
+  /-- x86-64 addressing mode -/
+  addrMem : Mem
+  /-- effective byte address -/
+  effAddr : Nat
+  /-- word read from or written to memory -/
+  value : BitVec 64
 
-/-- Appends `loadInstr width (resultReg site.dst) addrMem` and the final move onto a scratch-only
-prefix leaving `addrMem` at `effAddr`. Shared by `load_runs` and `loadIdx_runs`. -/
-public theorem finish_load {site : PatSite} {pre : List Instr} {width : Width} {addrMem : Mem}
-    {value : BitVec 64} :
-    ∀ {regs : List Reg} {mid : MachState} {effAddr : Nat},
-      FinishLoadReady site pre width addrMem value regs mid effAddr →
-        ∃ next,
-          StraightPatOut site
-            ((pre ++ [loadInstr width (resultReg site.dst) addrMem]) ++
-              moveTo site.dst (.loc (.reg (resultReg site.dst))))
-            value site.state next := by
-  intro regs mid effAddr ready
-  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok ready.dstOk
-  have hdef : ∀ a, mid.undef a = false := ready.run.writes.defined ready.body.defined
-  have hmem : mid.mem = site.state.mem := ready.run.writes.mem_eq
-  have machLoad : mid.load width.bytes addrMem = some value := by
+/-- Preconditions for `finish_load` appending `loadInstr` and the final move onto a `[r11, r10]`
+prefix. This is a mix: `mid` is data, and the remaining fields are proofs. -/
+public structure FinishLoadReady (site : PatSite) (pre : List Instr) (acc : MemAccess) where
+  /-- intermediate state reached after `pre` -/
+  mid : MachState
+  /-- `site` has a valid frame body and destination spot -/
+  siteOk : PatReady site
+  /-- `pre` runs straight writing only `r11` and `r10` -/
+  run : StraightRun target pre (.ofRegs [.r11, .r10]) site.state mid
+  /-- `acc.addrMem` evaluates to `acc.effAddr` in `mid` -/
+  addr : mid.addr acc.addrMem = some acc.effAddr
+  /-- reading `acc.width` bytes at `acc.effAddr` in `site.state.mem` yields `acc.value` -/
+  loaded : loadWord 64 site.state.mem acc.width.bytes acc.effAddr = some acc.value
+
+/-- Appends `loadInstr acc.width (resultReg site.dst) acc.addrMem` and the final move onto a
+`[r11, r10]` prefix leaving `acc.addrMem` at `acc.effAddr`. Shared by `load_runs` and
+`loadIdx_runs`. -/
+public theorem finish_load {site : PatSite} {pre : List Instr} {acc : MemAccess}
+    (ready : FinishLoadReady site pre acc) :
+    ∃ next,
+      StraightBin site
+        ((pre ++ [loadInstr acc.width (resultReg site.dst) acc.addrMem]) ++
+          moveTo site.dst (.loc (.reg (resultReg site.dst))))
+        acc.value next := by
+  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok ready.siteOk.dstOk
+  have hdef : ∀ a, ready.mid.undef a = false := ready.run.writes.defined ready.siteOk.body.defined
+  have hmem : ready.mid.mem = site.state.mem := ready.run.writes.mem_eq
+  have machLoad : ready.mid.load acc.width.bytes acc.addrMem = some acc.value := by
     simp [MachState.load, MachState.loadAt, ready.addr, hmem, ready.loaded, MachState.anyUndef,
       hdef]
+  let res : Reg := resultReg site.dst
   have rLoad :=
-    StraightRun.setReg (instr := loadInstr width (resultReg site.dst) addrMem) (r :=
-      resultReg site.dst) (val := value) (fl := mid.flags) (state := mid)
-      ⟨by cases width <;> simp [loadInstr, keepsRsp, resNotRsp], by
-        cases h : width <;>
+    StraightRun.of_straight (code := ([loadInstr acc.width res acc.addrMem] : List Instr)) (rs :=
+      [res]) (src := ready.mid) (dst :=
+      { ready.mid.setReg res acc.value with rip := ready.mid.rip })
+      (by
+        rw [codeWrites_singleton]
+        cases acc.width <;> simp [pureWrites, loadInstr, res, resNotRsp])
+      (by
+        cases h : acc.width <;>
           · simp only [h, Width.bytes] at machLoad
-            simp [loadInstr, execPlain, machLoad]
-            rfl⟩
+            simp [straightExec, loadInstr, execPlain, machLoad])
   exact
     finish_scratch
-      ⟨ready.body, ready.dstOk, ready.run.append rLoad, fun r hr =>
-        (List.mem_append.mp hr).elim (fun h => (ready.regsScratch r h).imp_right .inl) fun h => by
-          rw [List.mem_singleton.mp h]
-          exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr),
-        by simp [MachState.setReg], resOk⟩
+      ⟨[Reg.r11, Reg.r10] ++ [res], _, ready.siteOk, ready.run.append rLoad, fun r hr => by
+        simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
+        rcases hr with (rfl | rfl) | rfl
+        · exact .inr (.inl rfl)
+        · exact .inl rfl
+        · exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr), by simp [MachState.setReg, res], resOk⟩
 
 /-- Evidence that a store pattern runs straight from `state` to `next`, updates memory to `mem`,
 keeps all bytes defined, and writes only scratch registers. This is proof-only evidence. -/
@@ -451,209 +478,178 @@ public structure StorePatOut (code : List Instr) (state : MachState) (mem : Memo
   /-- only scratch registers are modified -/
   regWrites : ∃ regs : List Reg, target.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ scratchRegs
 
-/-- Preconditions for `finish_store` appending `storeInstr width addrMem valReg` onto a
-scratch-only prefix. This is proof-only evidence. -/
-public structure FinishStoreReady (pre : List Instr) (state : MachState) (width : Width)
-    (addrMem : Mem) (valReg : Reg) (regs : List Reg) (mid : MachState) (effAddr : Nat)
-    (value : BitVec 64) (mem : Memory) : Prop where
+/-- Preconditions for `finish_store` appending `storeInstr acc.width acc.addrMem valReg` onto a
+`[r11, r10]` prefix. This is a mix: `mid` is data, and the remaining fields are proofs. -/
+public structure FinishStoreReady (pre : List Instr) (state : MachState) (acc : MemAccess)
+    (valReg : Reg) (mem : Memory) where
+  /-- intermediate state reached after `pre` -/
+  mid : MachState
   /-- no byte in `state` is undefined -/
   defined : ∀ a, state.undef a = false
-  /-- `pre` runs straight writing only `regs` -/
-  run : StraightRun target pre (.ofRegs regs) state mid
-  /-- every modified register is scratch -/
-  regsScratch : ∀ r ∈ regs, r ∈ scratchRegs
-  /-- `addrMem` evaluates to `effAddr` in `mid` -/
-  addr : mid.addr addrMem = some effAddr
-  /-- `valReg` holds `value` in `mid` -/
-  val : mid.regs valReg = some value
-  /-- storing `value` at `effAddr` in `state.mem` yields `mem` -/
-  stored : storeWord state.mem width.bytes effAddr value = some mem
+  /-- `pre` runs straight writing only `r11` and `r10` -/
+  run : StraightRun target pre (.ofRegs [.r11, .r10]) state mid
+  /-- `acc.addrMem` evaluates to `acc.effAddr` in `mid` -/
+  addr : mid.addr acc.addrMem = some acc.effAddr
+  /-- `valReg` holds `acc.value` in `mid` -/
+  val : mid.regs valReg = some acc.value
+  /-- storing `acc.value` at `acc.effAddr` in `state.mem` yields `mem` -/
+  stored : storeWord state.mem acc.width.bytes acc.effAddr acc.value = some mem
 
-/-- Appends `storeInstr width addrMem valReg` onto a scratch-only prefix leaving `addrMem` at
-`effAddr` and `valReg` holding `value`. Shared by `store_runs` and `storeIdx_runs`. -/
-public theorem finish_store {pre : List Instr} {state : MachState} {width : Width} {addrMem : Mem}
-    {valReg : Reg} :
-    ∀ {regs : List Reg} {mid : MachState} {effAddr : Nat} {value : BitVec 64} {mem : Memory},
-      FinishStoreReady pre state width addrMem valReg regs mid effAddr value mem →
-        ∃ next, StorePatOut (pre ++ [storeInstr width addrMem valReg]) state mem next := by
-  intro regs mid effAddr value mem ready
+/-- Appends `storeInstr acc.width acc.addrMem valReg` onto a `[r11, r10]` prefix leaving
+`acc.addrMem` at `acc.effAddr` and `valReg` holding `acc.value`. Shared by `store_runs` and
+`storeIdx_runs`. -/
+public theorem finish_store {pre : List Instr} {state : MachState} {acc : MemAccess} {valReg : Reg}
+    {mem : Memory} (ready : FinishStoreReady pre state acc valReg mem) :
+    ∃ next, StorePatOut (pre ++ [storeInstr acc.width acc.addrMem valReg]) state mem next := by
   obtain ⟨writable, hmemEq⟩ := SelTarget.storeWord_some.mp ready.stored
-  have hmem : mid.mem = state.mem := ready.run.writes.mem_eq
-  have wrMid : mid.mem.writable effAddr width.bytes = true := by
+  have hmem : ready.mid.mem = state.mem := ready.run.writes.mem_eq
+  have wrMid : ready.mid.mem.writable acc.effAddr acc.width.bytes = true := by
     rw [hmem]
     exact writable
-  have st : mid.store width.bytes addrMem value = some (stored mid width.bytes effAddr value) := by
+  have st :
+    ready.mid.store acc.width.bytes acc.addrMem acc.value =
+      some (stored ready.mid acc.width.bytes acc.effAddr acc.value) := by
     simp only [MachState.store, ready.addr, Option.bind_eq_bind, Option.bind_some]
-    exact storeAt_some value wrMid
+    exact storeAt_some acc.value wrMid
   have rStore :=
-    StraightRun.store (instr := storeInstr width addrMem valReg) (count := width.bytes) (addr :=
-      effAddr) (val := value) (state := mid)
-      ⟨by cases width <;> decide, by cases width <;> simp [storeInstr, keepsRsp], by
-        cases h : width <;>
+    StraightRun.store (instr := storeInstr acc.width acc.addrMem valReg) (count := acc.width.bytes)
+      (addr := acc.effAddr) (val := acc.value) (state := ready.mid) (by cases acc.width <;> rfl)
+      (by
+        cases h : acc.width <;>
           · simp only [h, Width.bytes] at st
-            simp [storeInstr, execPlain, ready.val, st, Width.bytes]⟩
+            simp [storeInstr, execPlain, ready.val, st, Width.bytes])
   have rAll := ready.run.append rStore
   exact
-    ⟨_, rAll.straight, by simp [hmem, hmemEq], rAll.writes.defined ready.defined, regs,
+    ⟨_, rAll.straight, by simp [hmem, hmemEq], rAll.writes.defined ready.defined, [.r11, .r10],
       ⟨ready.run.writes.regs, ready.run.writes.defRegs, ready.run.writes.world,
         ready.run.writes.exitStatus⟩,
-      ready.regsScratch⟩
+      scratch_r11_r10⟩
 
 /-! ## Frame addresses, loads, stores, and conditional jumps -/
 
 /-- The address of a frame word goes to the destination. -/
-public theorem frameAddr_runs {site : PatSite} {dst : Loc Reg} {total : Nat} {code : List Instr} :
-    site.dst = site.ctx.spot dst →
-      selectFrameAddr site.ctx (site.ctx.spot dst) total = .ok code →
-      target.InBody site.base site.ctx.frame.stackBytes site.state →
-      target.LocOk site.ctx.frame dst →
-      ∃ next,
-        StraightPatOut site code (BitVec.ofNat 64 (site.base.toNat + total)) site.state next := by
-  intro dstEq selected body locOk
-  simp only [selectFrameAddr, bind, Except.bind, pure, Except.pure] at selected
-  split at selected <;> simp only [Except.ok.injEq, reduceCtorEq] at selected
-  obtain rfl := disp_ok ‹_›
-  have hcode :
-    code =
-      [.lea (resultReg site.dst) { base := .rsp, disp := (total : Int) }] ++
-        moveTo site.dst (.loc (.reg (resultReg site.dst))) := by
-    rw [← selected, dstEq]
-  have dstOk : target.DstOk site.ctx.frame.stackBytes site.dst := by
-    rw [dstEq]
-    exact dstOk_spot locOk
-  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok dstOk
-  have sp : site.state.regs .rsp = some site.base := body.sp
-  have haddr :
-    BitVec.ofNat 64 ((site.base.toNat + total) % 18446744073709551616) =
-      BitVec.ofNat 64 (site.base.toNat + total) :=
-    BitVec.eq_of_toNat_eq (by simp)
-  let res := resultReg site.dst
+public theorem frameAddr_runs {site : PatSite} {total : Nat} {code : List Instr}
+    (ready : PatReady site) (selected : selectFrameAddr site.ctx site.dst total = .ok code) :
+    ∃ next, StraightBin site code (BitVec.ofNat 64 (site.base.toNat + total)) next := by
+  have hok := disp_bind_ok selected
+  simp only [pure, Except.pure, Except.ok.injEq] at hok
+  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok ready.dstOk
+  let base64 : BitVec 64 := site.base
+  have sp : site.state.regs .rsp = some base64 := ready.body.sp
+  let res : Reg := resultReg site.dst
   have rLea :=
-    StraightRun.setReg (instr := .lea res { base := .rsp, disp := (total : Int) }) (r := res)
-      (val := BitVec.ofNat 64 (site.base.toNat + total)) (fl := site.state.flags) (state :=
-      site.state)
-      ⟨by simp [keepsRsp, res, resNotRsp], by
-        simp [execPlain, MachState.addr, sp, Option.bind, res]
-        erw [haddr]
-        simp [MachState.setReg]⟩
-  rw [hcode]
+    StraightRun.of_straight (code := [.lea res { base := .rsp, disp := (total : Int) }]) (rs :=
+      [res]) (src := site.state) (dst :=
+      { site.state.setReg res (BitVec.ofNat 64 (base64.toNat + total)) with rip := site.state.rip })
+      (by simp [pureWrites, res, resNotRsp])
+      (by
+        simp only [straightExec, execPlain, MachState.addr, sp, Option.bind_eq_bind,
+          Option.bind_some, Option.pure_def]
+        rw [show
+            BitVec.ofNat 64 (base64 + BitVec.ofInt 64 (total : Int)).toNat =
+              BitVec.ofNat 64 (base64.toNat + total)
+            from BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_add])])
+  rw [← hok]
   exact
     finish_scratch
-      ⟨body, dstOk, rLea, fun r hr => by
+      ⟨[res], _, ready, rLea, fun r hr => by
         rw [List.mem_singleton.mp hr]
-        exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr), by simp [MachState.setReg, res], resOk⟩
+        exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr), by
+        simp [MachState.setReg, res, base64]
+        rfl, resOk⟩
 
-/-- Preconditions for `load_runs`. This is proof-only evidence. -/
-public structure LoadReady (site : PatSite) (dst : Loc Reg) (width : Width)
-    (addr : Lin.Operand (Loc Reg)) (offset : Nat) (code : List Instr) (addrVal value : BitVec 64) :
-    Prop where
-  /-- `site.dst` is the spot of `dst` -/
-  dstEq : site.dst = site.ctx.spot dst
-  /-- `selectLoad` succeeded with `code` -/
-  selected : selectLoad site.ctx (site.ctx.spot dst) width (site.ctx.src addr) offset = .ok code
-  /-- `site.state` lies in the body of the frame -/
-  body : target.InBody site.base site.ctx.frame.stackBytes site.state
-  /-- `dst` is an accepted location -/
-  locOk : target.LocOk site.ctx.frame dst
-  /-- `addr` is an accepted operand -/
-  addrOk : target.OperandOk site.ctx.frame addr
-  /-- `addr` holds `addrVal` -/
-  addrHeld : target.srcValue site.state (site.ctx.src addr) = some addrVal
-  /-- reading `width` bytes at `effectiveAddr addrVal offset` yields `value` -/
-  loaded : loadWord 64 site.state.mem width.bytes (effectiveAddr addrVal offset) = some value
+/-- Data parameters for a base-plus-offset load pattern. This is data. -/
+public structure LoadOp where
+  /-- byte width of the load -/
+  width : Width
+  /-- base address operand -/
+  addr : Lin.Operand (Loc Reg)
+  /-- byte displacement -/
+  offset : Nat
+  /-- base address word -/
+  addrVal : BitVec 64
+  /-- loaded word -/
+  value : BitVec 64
+  /-- selected instruction sequence -/
+  code : List Instr
 
 /-- A load puts the word it reads in the destination. -/
-public theorem load_runs {site : PatSite} {dst : Loc Reg} {width : Width}
-    {addr : Lin.Operand (Loc Reg)} {code : List Instr} :
-    ∀ {offset : Nat} {addrVal value : BitVec 64},
-      LoadReady site dst width addr offset code addrVal value →
-        ∃ next, StraightPatOut site code value site.state next := by
-  intro offset addrVal value ready
-  have selected := ready.selected
-  simp only [selectLoad, bind, Except.bind, pure, Except.pure] at selected
-  split at selected <;> simp only [Except.ok.injEq, reduceCtorEq] at selected
-  obtain rfl := disp_ok ‹_›
-  have hcode :
-    code =
-      ((toReg .r11 (site.ctx.src addr)).code ++
-          [loadInstr width (resultReg site.dst)
-              { base := (toReg .r11 (site.ctx.src addr)).reg, disp := offset }]) ++
-        moveTo site.dst (.loc (.reg (resultReg site.dst))) := by
-    rw [← selected, ready.dstEq]
-  have dstOk : target.DstOk site.ctx.frame.stackBytes site.dst := by
-    rw [ready.dstEq]
-    exact dstOk_spot ready.locOk
+public theorem load_runs {site : PatSite} {op : LoadOp} (ready : PatReady site)
+    (selected :
+      selectLoad site.ctx site.dst op.width (site.ctx.src op.addr) op.offset = .ok op.code)
+    (addrHeld : target.srcValue site.state (site.ctx.src op.addr) = some op.addrVal)
+    (loaded :
+      loadWord 64 site.state.mem op.width.bytes (effectiveAddr op.addrVal op.offset) =
+        some op.value) :
+    ∃ next, StraightBin site op.code op.value next := by
+  have hok := disp_bind_ok selected
+  simp only [pure, Except.pure, Except.ok.injEq] at hok
   obtain ⟨loadedSt, r1, held⟩ :=
-    hoare_toReg .r11 (by decide) (site.ctx.src addr) site.state ready.addrHeld
-  rw [hcode]
+    hoare_toReg .r11 (by decide) (site.ctx.src op.addr) site.state addrHeld
+  rw [← hok]
   exact
-    finish_load
-      ⟨ready.body, dstOk, r1, fun _ hr => .inr (List.mem_singleton.mp hr), by
-        simp [MachState.addr, held, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod], ready.loaded⟩
+    finish_load (acc :=
+      ⟨op.width, { base := (toReg .r11 (site.ctx.src op.addr)).reg, disp := op.offset },
+        effectiveAddr op.addrVal op.offset, op.value⟩)
+      ⟨loadedSt, ready,
+        r1.mono
+          ⟨fun _ hr => List.mem_cons.mpr (.inl (List.mem_singleton.mp hr)), fun _ h => nomatch h⟩,
+        by simp [MachState.addr, held, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod], loaded⟩
 
-/-- Preconditions for `store_runs`. This is proof-only evidence. -/
-public structure StoreReady (ctx : SelCtx) (state : MachState) (width : Width)
-    (base addrVal value : BitVec 64) (addr src : Lin.Operand (Loc Reg)) (offset : Nat)
-    (code : List Instr) (mem : Memory) : Prop where
-  /-- `selectStore` succeeded with `code` -/
-  selected : selectStore ctx width (ctx.src addr) offset (ctx.src src) = .ok code
-  /-- `state` lies in the body of the frame -/
-  body : target.InBody base ctx.frame.stackBytes state
-  /-- `addr` is an accepted operand -/
-  addrOk : target.OperandOk ctx.frame addr
-  /-- `src` is an accepted operand -/
-  srcOk : target.OperandOk ctx.frame src
-  /-- `addr` holds `addrVal` -/
-  addrHeld : target.srcValue state (ctx.src addr) = some addrVal
-  /-- `src` holds `value` -/
-  srcHeld : target.srcValue state (ctx.src src) = some value
-  /-- storing `value` at `effectiveAddr addrVal offset` yields `mem` -/
-  stored : storeWord state.mem width.bytes (effectiveAddr addrVal offset) value = some mem
+/-- Data parameters for a base-plus-offset store pattern. This is data. -/
+public structure StoreOp where
+  /-- byte width of the store -/
+  width : Width
+  /-- byte displacement -/
+  offset : Nat
+  /-- selected instruction sequence -/
+  code : List Instr
+  /-- memory after the store -/
+  mem : Memory
 
 /-- A store writes the memory as Lin's store does, and changes only scratch registers. -/
-public theorem store_runs {ctx : SelCtx} {state : MachState} {width : Width} {code : List Instr}
-    {mem : Memory} :
-    ∀ {base addrVal value : BitVec 64} {addr src : Lin.Operand (Loc Reg)} {offset : Nat},
-      StoreReady ctx state width base addrVal value addr src offset code mem →
-        ∃ next, StorePatOut code state mem next := by
-  intro base addrVal value addr src offset ready
-  have selected := ready.selected
-  simp only [selectStore, bind, Except.bind, pure, Except.pure] at selected
-  split at selected <;> simp only [Except.ok.injEq, reduceCtorEq] at selected
-  obtain rfl := disp_ok ‹_›
-  obtain ⟨m2, r12, hvals⟩ :=
-    hoare_regPair (ctx.src addr) (ctx.src src) state
-      ⟨ready.body.defined, ready.addrHeld, ready.srcHeld, fun r e =>
-        e.elim (fun e => (src_reg_ok ready.addrOk r e).2) (fun e => (src_reg_ok ready.srcOk r e).2)⟩
-  rw [← selected]
+public theorem store_runs {site : PatSite} {inputs : BinInputs} {op : StoreOp}
+    (ready : (∀ a, site.state.undef a = false) ∧ BinOperands site inputs)
+    (selected :
+      selectStore site.ctx op.width (site.ctx.src inputs.lhs) op.offset (site.ctx.src inputs.rhs) =
+        .ok op.code)
+    (stored :
+      storeWord site.state.mem op.width.bytes (effectiveAddr inputs.lhsVal op.offset)
+          inputs.rhsVal =
+        some op.mem) :
+    ∃ next, StorePatOut op.code site.state op.mem next := by
+  have hok := disp_bind_ok selected
+  simp only [pure, Except.pure, Except.ok.injEq] at hok
+  obtain ⟨m2, r12, hvals⟩ := hoare_regPair ready.1 ready.2
+  let x64 : BitVec 64 := inputs.lhsVal
+  have hlhs : m2.regs (toReg .r11 (site.ctx.src inputs.lhs)).reg = some x64 := hvals.1
+  rw [← hok]
   exact
-    finish_store
-      ⟨ready.body.defined, r12, fun r hr => by
-        rcases List.mem_cons.mp hr with rfl | hr
-        · exact r10_r11_scratch.2
-        · rw [List.mem_singleton.mp hr]
-          exact r10_r11_scratch.1,
-        by simp [MachState.addr, hvals.1, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod],
-        hvals.2, ready.stored⟩
+    finish_store (acc :=
+      ⟨op.width, { base := (toReg .r11 (site.ctx.src inputs.lhs)).reg, disp := op.offset },
+        effectiveAddr x64 op.offset, inputs.rhsVal⟩)
+      ⟨m2, ready.1, r12, by
+        simp [MachState.addr, hlhs, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod], hvals.2,
+        stored⟩
 
 /-- The condition code of a Lin comparison holds on the flags of `cmp` exactly when it does. -/
 public theorem cmp_flags (cmp : Lin.Cmp) (lhs rhs : BitVec 64) :
     (condOfCmp cmp).eval (AluOp.eval .cmp lhs rhs).flags = some (cmp.eval lhs rhs) := by
   have zero : (lhs - rhs == 0#64) = decide (lhs.toNat = rhs.toNat) := by
-    have key : lhs - rhs = 0#64 ↔ lhs.toNat = rhs.toNat := by
-      rw [BitVec.toNat_eq, BitVec.toNat_sub]
-      simp
-      omega
-    by_cases h : lhs.toNat = rhs.toNat <;> simp_all
+    apply Bool.eq_iff_iff.mpr
+    simp [BitVec.toNat_eq, BitVec.toNat_sub]
+    omega
   cases cmp <;>
     simp [condOfCmp, Cond.eval, AluOp.eval, resultFlags, Lin.Cmp.eval, zero, BitVec.toNat_inj] <;>
     · apply Bool.eq_iff_iff.mpr
       simp [BitVec.toNat_eq]
       try omega
 
-/-- Split of a conditional jump pattern into its straight-line prefix, final branch instruction,
-branch predicate, and post-prefix state. This is data. -/
-public structure BranchSplit where
+/-- Witness of a conditional jump pattern `code` targeting `label`, taken iff `taken` holds and
+writing only scratch registers. This is a mix: `pre`, `branch`, `holds`, and `next` are data, and
+the remaining fields are proofs. -/
+public structure BranchPatOut (code : List Instr) (label : Nat) (state : MachState)
+    (taken : Bool) where
   /-- straight-line prefix preceding the branch -/
   pre : List Instr
   /-- final conditional branch instruction -/
@@ -662,91 +658,64 @@ public structure BranchSplit where
   holds : MachState → Option Bool
   /-- machine state reached after `pre` -/
   next : MachState
-
-/-- Evidence that `split` witnesses a conditional jump pattern `code` targeting `label`, taken iff
-`taken` holds and writing only scratch registers. This is proof-only evidence. -/
-public structure BranchPatOut (code : List Instr) (label : Nat) (state : MachState) (taken : Bool)
-    (split : BranchSplit) : Prop where
-  /-- `code` equals `split.pre ++ [split.branch]` -/
-  codeEq : code = split.pre ++ [split.branch]
-  /-- `split.branch` is a conditional branch targeting `label` under `split.holds` -/
-  ctl : ctlOf split.branch = .branch split.holds label
-  /-- `split.pre` runs straight from `state` to `split.next` -/
-  straight : target.Straight split.pre state split.next
-  /-- the branch condition evaluates to `taken` in `split.next` -/
-  holdsNext : split.holds split.next = some taken
-  /-- only scratch registers are modified between `state` and `split.next` -/
-  scratchWrites : ∃ regs, target.Writes regs [] state split.next ∧ ∀ r ∈ regs, r ∈ scratchRegs
+  /-- `code` equals `pre ++ [branch]` -/
+  codeEq : code = pre ++ [branch]
+  /-- `branch` is a conditional branch targeting `label` under `holds` -/
+  ctl : ctlOf branch = .branch holds label
+  /-- `pre` runs straight from `state` to `next` -/
+  straight : target.Straight pre state next
+  /-- the branch condition evaluates to `taken` in `next` -/
+  holdsNext : holds next = some taken
+  /-- only scratch registers are modified between `state` and `next` -/
+  scratchWrites : ∃ regs, target.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ scratchRegs
 
 /-- A conditional jump on a register or frame word ends in a branch taken when it is nonzero. -/
 public theorem jnz_runs {ctx : SelCtx} {state : MachState} {loc : Loc Reg} {label : Nat}
     {value : BitVec 64} (held : target.spotValue state (ctx.spot loc) = some value) :
-    ∃ split, BranchPatOut (kit.jnz (.loc (ctx.spot loc)) label) label state (value != 0) split := by
+    Nonempty (BranchPatOut (kit.jnz (.loc (ctx.spot loc)) label) label state (value != 0)) := by
   obtain ⟨m, r1, regHeld⟩ := hoare_toReg .r11 (by decide) (.loc (ctx.spot loc)) state held
   let r := (toReg .r11 (.loc (ctx.spot loc))).reg
-  have rFull :=
-    r1.append
-      (StraightRun.flags (instr := .testRR r r) (fl := resultFlags value false false) (state := m)
-        (by simp [keepsRsp]) (by simp [execPlain, r, regHeld]))
-  refine
-    ⟨⟨((toReg .r11 (.loc (ctx.spot loc))).code ++ [.testRR r r] : List Instr), .jcc .ne label,
-        (Cond.ne.eval ·.flags), _⟩,
-      by simp [kit, r, List.append_assoc], rfl, rFull.straight, by
-      simp [Cond.eval, resultFlags, bne], [.r11], by
-      simpa [SelFootprint.append, SelFootprint.reg, SelFootprint.empty] using rFull.writes,
-      fun r hr => by
-      rw [List.mem_singleton.mp hr]
-      exact r10_r11_scratch.2⟩
-
-/-- Preconditions for `jcmp_runs`. This is proof-only evidence. -/
-public structure JcmpReady (ctx : SelCtx) (state : MachState) (base x y : BitVec 64)
-    (lhs rhs : Lin.Operand (Loc Reg)) : Prop where
-  /-- `state` lies in the body of the frame -/
-  body : target.InBody base ctx.frame.stackBytes state
-  /-- `lhs` is an accepted operand -/
-  lhsOk : target.OperandOk ctx.frame lhs
-  /-- `rhs` is an accepted operand -/
-  rhsOk : target.OperandOk ctx.frame rhs
-  /-- `lhs` holds `x` -/
-  lhsHeld : target.srcValue state (ctx.src lhs) = some x
-  /-- `rhs` holds `y` -/
-  rhsHeld : target.srcValue state (ctx.src rhs) = some y
+  have rTest :=
+    StraightRun.of_straight (code := [.testRR r r]) (rs := []) (src := m) (dst :=
+      { m with flags := resultFlags value false false }) rfl
+      (by simp [straightExec, execPlain, r, regHeld])
+  have rFull := r1.append rTest
+  exact
+    ⟨⟨(toReg .r11 (.loc (ctx.spot loc))).code ++ [.testRR r r], .jcc .ne label,
+        (Cond.ne.eval ·.flags), _, by simp [kit, r, List.append_assoc], rfl, rFull.straight, by
+        simp [Cond.eval, resultFlags, bne], [.r11],
+        rFull.writes.mono (fun _ hr => (List.mem_append.mp hr).elim id (fun h => nomatch h))
+          (fun _ h => nomatch h),
+        fun _ hr => by
+        rw [List.mem_singleton.mp hr]
+        exact r10_r11_scratch.2⟩⟩
 
 /-- A comparison and jump ends in a branch taken when the comparison holds. -/
-public theorem jcmp_runs {ctx : SelCtx} {state : MachState} {cmp : Lin.Cmp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {label : Nat} :
-    ∀ {base x y : BitVec 64},
-      JcmpReady ctx state base x y lhs rhs →
-        ∃ split,
-          BranchPatOut (kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) label) label state (cmp.eval x y)
-            split := by
-  intro base x y ready
-  obtain ⟨mid, rOps, hvals⟩ :=
-    hoare_operands (ctx.src lhs) (ctx.src rhs) state
-      ⟨ready.body.defined, ready.lhsHeld, ready.rhsHeld, fun r e =>
-        e.elim (fun e => (src_reg_ok ready.lhsOk r e).2) (fun e => (src_reg_ok ready.rhsOk r e).2)⟩
-  let lr := (toReg .r11 (ctx.src lhs)).reg
-  let ro := (toAluSrc .r10 (ctx.src rhs)).operand
+public theorem jcmp_runs {site : PatSite} {inputs : BinInputs} {cmp : Lin.Cmp} {label : Nat}
+    (defined : ∀ a, site.state.undef a = false) (ops : BinOperands site inputs) :
+    Nonempty
+      (BranchPatOut (kit.jcmp cmp (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) label) label
+        site.state (cmp.eval inputs.lhsVal inputs.rhsVal)) := by
+  obtain ⟨mid, rOps, hvals⟩ := hoare_operands defined ops
+  let lr := (toReg .r11 (site.ctx.src inputs.lhs)).reg
+  let ro := (toAluSrc .r10 (site.ctx.src inputs.rhs)).operand
+  have hstep := execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) hvals
   have rCmp :=
-    StraightRun.flags (instr := aluInstr .cmp lr ro) (fl := (AluOp.eval .cmp x y).flags) (state :=
-      mid) (by cases ro <;> simp [aluInstr, keepsRsp, lr, (toReg_ne ready.lhsOk).1])
+    StraightRun.of_straight (code := [aluInstr .cmp lr ro]) (rs := []) (src := mid) (dst :=
+      { mid with flags := (AluOp.eval .cmp inputs.lhsVal inputs.rhsVal).flags })
       (by
-        rw [exec_aluInstr (op := .cmp) (dst := lr) (operand := ro) hvals mid.rip]
-        rfl)
+        simp [pureWrites_aluInstr (op := .cmp) (dst := lr) (operand := ro) (toReg_ne ops.lhsOk).1])
+      (by simp only [straightExec, hstep, AluOp.eval, Option.bind_some])
   have rFull := rOps.append rCmp
-  refine
-    ⟨⟨(((toReg .r11 (ctx.src lhs)).code ++ (toAluSrc .r10 (ctx.src rhs)).code) ++
-            [aluInstr .cmp lr ro] :
-          List Instr),
-        .jcc (condOfCmp cmp) label, ((condOfCmp cmp).eval ·.flags), _⟩,
-      by simp [kit, lr, ro, List.append_assoc], rfl, rFull.straight, cmp_flags cmp x y,
-      [.r11, .r10], by
-      simpa [SelFootprint.append, SelFootprint.ofRegs, SelFootprint.empty] using rFull.writes,
-      fun r hr => by
-      rcases List.mem_cons.mp hr with rfl | hr
-      · exact r10_r11_scratch.2
-      · rw [List.mem_singleton.mp hr]
-        exact r10_r11_scratch.1⟩
+  exact
+    ⟨⟨((toReg .r11 (site.ctx.src inputs.lhs)).code ++
+            (toAluSrc .r10 (site.ctx.src inputs.rhs)).code) ++
+          [aluInstr .cmp lr ro],
+        .jcc (condOfCmp cmp) label, ((condOfCmp cmp).eval ·.flags), _, by
+        simp [kit, lr, ro, List.append_assoc], rfl, rFull.straight, cmp_flags cmp _ _, [.r11, .r10],
+        rFull.writes.mono (fun _ hr => (List.mem_append.mp hr).elim id (fun h => nomatch h))
+          (fun _ h => nomatch h),
+        scratch_r11_r10⟩⟩
 
 /-! ## Shared placed-instruction step site for `ret`, `call`, `ccall`, and `syscall` -/
 
