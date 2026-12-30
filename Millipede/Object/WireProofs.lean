@@ -12,9 +12,9 @@ Theorem map:
 - `Record.bytes_length`, `Record.readLe_at_eq`, `Record.slice_at_eq`, `Record.take_head_prefix`,
   and `Record.drop_end` prove byte lengths and field readback for declarative fixed-width
   `Wire.Record` specifications.
-- `zeros_eq_of_all_zero`, `decodeSigned_mod`, `StringTable.drop_padded`, and
-  `StringTable.readName_at` factor zero-filled section, signed two's-complement, and
-  string-table readback across formats.
+- `zeros_eq_of_all_zero`, `decodeSigned_mod`, `StringTable.readName_at`,
+  `StringTable.buildFrom_read_at`, and `StringTable.build_read_at` factor zero-filled section,
+  signed two's-complement, and string-table readback across formats.
 - `ok_bind`, `range_map_eq`, `range_mapM_ok`, `range_filterMapM_some_ok`,
   `RecordTableView.Valid.drop_at`, `RecordTableView.Valid.map_eq`,
   `RecordTableView.Valid.mapM_ok`, `RecordTableView.Valid.mapM_zip_ok`, and
@@ -528,8 +528,7 @@ public theorem decodeSigned_mod {bits : Nat} (pos : 0 < bits) {x : Int}
     · have : x % (2 ^ (m + 1) : Int) = x := Int.emod_eq_of_lt (by omega) (by omega)
       split <;> omega
 
-/-- Dropping `table.offset index` bytes from `table.bytes ++ pad` exposes `cString names[index]`. -/
-public theorem StringTable.drop_padded {table : StringTable} {names : List String}
+private theorem StringTable.drop_padded {table : StringTable} {names : List String}
     (holds : table.Holds names) {index : Nat} (inRange : index < names.length) (pad : List UInt8) :
     ∃ tail, (table.bytes ++ pad).drop (table.offset index) = cString names[index] ++ tail := by
   obtain ⟨rest, found⟩ := holds.2 index inRange
@@ -615,9 +614,9 @@ public theorem groupedRelocs_filter_nonempty (obj : Obj.Object) (renum : Obj.Rel
 /-- Reading section `k`'s relocations from a valid `RecordTableView` over `groupedRelocs obj`
 produces section `k`'s renumbered relocations. -/
 public theorem RecordTableView.Valid.groupedRelocs_section_ok {obj : Obj.Object}
-    {view : RecordTableView Obj.Reloc} (valid : view.Valid)
-    (hItems : view.items = groupedRelocs obj) {k : Nat} (own : k < obj.sections.length) :
-    ∀ (read : Nat → Except String Obj.Reloc) (renum : Obj.Reloc → Obj.Reloc),
+    {view : RecordTableView Obj.Reloc} {k : Nat} (valid : view.Valid)
+    (own : view.items = groupedRelocs obj ∧ k < obj.sections.length) :
+    ∀ {read : Nat → Except String Obj.Reloc} {renum : Obj.Reloc → Obj.Reloc},
       let secOff := view.base + view.stride * ((List.range k).flatMap (sectionRelocs obj)).length
       (∀ j (inSec : j < (sectionRelocs obj k).length) tail,
           view.file.drop (secOff + view.stride * j) = view.enc (sectionRelocs obj k)[j] ++ tail →
@@ -626,13 +625,13 @@ public theorem RecordTableView.Valid.groupedRelocs_section_ok {obj : Obj.Object}
           .ok ((sectionRelocs obj k).map renum) := by
   intro read renum secOff readAt
   obtain ⟨tail, hDrop⟩ := valid.dropped
-  obtain ⟨rest, hSplit⟩ := groupedRelocs_split own
+  obtain ⟨rest, hSplit⟩ := groupedRelocs_split own.2
   have secTable :
     RecordTableView.Valid
       { file := view.file, base := secOff, stride := view.stride, enc := view.enc,
         items := sectionRelocs obj k } :=
     ⟨valid.sized, (rest.map view.enc).flatten ++ tail, by
-      rw [← List.drop_drop, hDrop, hItems, hSplit]
+      rw [← List.drop_drop, hDrop, own.1, hSplit]
       simp only [List.map_append, List.flatten_append, List.append_assoc]
       exact List.drop_left' (by rw [length_flatten_records _ valid.sized, Nat.mul_comm])⟩
   exact secTable.mapM_ok (read := fun _ off => read off) (decode := renum) readAt
@@ -673,7 +672,10 @@ public structure RelocRoundTrip (norm : RelocNorm) (obj got : Obj.Object) : Prop
 /-- Any decoded object `got` satisfying `RelocRoundTrip` equals `norm.apply obj`. -/
 public theorem RelocRoundTrip.ok {norm : RelocNorm} {obj got : Obj.Object}
     (rt : RelocRoundTrip norm obj got) : got = norm.apply obj := by
-  rcases rt with ⟨hSec, hSym, hRel, hMach⟩
+  have hSec := rt.sectionsEq
+  have hSym := rt.symbolsEq
+  have hRel := rt.relocsEq
+  have hMach := rt.machineEq
   cases got
   simp only [RelocNorm.apply, Obj.Object.mk.injEq] at hSec hSym hRel hMach ⊢
   exact ⟨hSec, hSym, hRel, hMach⟩

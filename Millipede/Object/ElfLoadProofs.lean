@@ -166,7 +166,10 @@ private theorem loadHeaderBytes_eq_wire (w : WordWidth) (placed : PlacedSegment)
 theorem readProgramHeader_load (w : WordWidth) (placed : PlacedSegment) (fits : HeaderFits w placed)
     (rest : List UInt8) :
     readProgramHeader w (loadHeaderBytes w placed ++ rest) 0 = placed.header := by
-  rcases fits with ⟨hOff, hVaddr, hFile, hMem⟩
+  have hOff := fits.offset
+  have hVaddr := fits.vaddr
+  have hFile := fits.fileSize
+  have hMem := fits.memSize
   have hFlags : segmentFlags placed.segment.kind < 256 ^ 4 := by
     cases placed.segment.kind <;> decide
   rw [loadHeaderBytes_eq_wire]

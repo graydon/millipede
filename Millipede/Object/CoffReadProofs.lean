@@ -123,15 +123,25 @@ private theorem relocatableBytes_eq_parts (obj : Object) :
     relocatableBytes obj = PartList.bytes (relocatableParts obj) := by
   simp [relocatableBytes, relocatableParts, PartList.bytes]
 
-private theorem relocatable_drop (obj : Object) :
+/-- The slices and total length of `relocatableBytes obj`. This is proof-only evidence. -/
+private structure FileParts (obj : Object) : Prop where
+  /-- dropping to `dataStart` exposes section bodies and the trailing tables -/
+  data :
     (relocatableBytes obj).drop (layout obj).dataStart =
-        bodies obj ++ (relocTable obj ++ (symbolTable obj ++ (symbolNames obj).bytes)) ∧
-      (relocatableBytes obj).drop (layout obj).relStart =
-        relocTable obj ++ (symbolTable obj ++ (symbolNames obj).bytes) ∧
-      (relocatableBytes obj).drop (layout obj).symStart =
-        symbolTable obj ++ (symbolNames obj).bytes ∧
-      (relocatableBytes obj).drop (layout obj).strStart = (symbolNames obj).bytes ∧
-      (relocatableBytes obj).length = (layout obj).strStart + (symbolNames obj).bytes.length := by
+      bodies obj ++ (relocTable obj ++ (symbolTable obj ++ (symbolNames obj).bytes))
+  /-- dropping to `relStart` exposes the relocation table, symbol table, and string table -/
+  relocs :
+    (relocatableBytes obj).drop (layout obj).relStart =
+      relocTable obj ++ (symbolTable obj ++ (symbolNames obj).bytes)
+  /-- dropping to `symStart` exposes the symbol table and string table -/
+  symbols :
+    (relocatableBytes obj).drop (layout obj).symStart = symbolTable obj ++ (symbolNames obj).bytes
+  /-- dropping to `strStart` exposes the string table -/
+  strings : (relocatableBytes obj).drop (layout obj).strStart = (symbolNames obj).bytes
+  /-- the file ends right after the string table -/
+  length : (relocatableBytes obj).length = (layout obj).strStart + (symbolNames obj).bytes.length
+
+private theorem relocatable_parts (obj : Object) : FileParts obj := by
   have hRelLen : (relocTable obj).length = relocSize * (MachO.groupedRelocs obj).length := by
     rw [relocTable, length_flatten_records _ relocBytes_length, Nat.mul_comm]
   have hDrop := fun {idx off} (h : off = PartList.offset (relocatableParts obj) idx) =>
@@ -188,7 +198,7 @@ private theorem flags_read (kind : SectionKind) :
 
 private theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) : (objectSectionHeader obj k).Fits := by
-  have hFileLen := (relocatable_drop obj).2.2.2.2
+  have hFileLen := (relocatable_parts obj).length
   have hFile := wellFormed.file
   obtain ⟨tail, split⟩ := bodies_split own
   obtain ⟨rest, grouped⟩ := Wire.groupedRelocs_split own
@@ -240,7 +250,7 @@ private theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : N
       ((relocatableBytes obj).drop ((layout obj).dataStart + bodyOffset obj k)).take
           obj.sections[k].bytes.length =
         obj.sections[k].bytes := by
-      rw [← List.drop_drop, (relocatable_drop obj).1, split, bodyOffset]
+      rw [← List.drop_drop, (relocatable_parts obj).data, split, bodyOffset]
       simp
     simp [bss, contents]
 
@@ -291,14 +301,14 @@ private theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
         (obj.symbols.map fun sym =>
           { sym with
             global := sym.global || sym.def?.isNone, size := 0 }) := by
-  have hFileLen := (relocatable_drop obj).2.2.2.2
+  have hFileLen := (relocatable_parts obj).length
   have hFile := wellFormed.file
   have table :
     RecordTableView.Valid
       { file := relocatableBytes obj, base := (layout obj).symStart, stride := symbolSize,
         enc := fun entry : Nat × Symbol => symbolBytes ((symbolNames obj).offset entry.1) entry.2,
         items := (List.range obj.symbols.length).zip obj.symbols } :=
-    ⟨fun _ => symbolBytes_length _ _, (symbolNames obj).bytes, (relocatable_drop obj).2.2.1⟩
+    ⟨fun _ => symbolBytes_length _ _, (symbolNames obj).bytes, (relocatable_parts obj).symbols⟩
   exact
     table.mapM_zip_ok (read := fun f o =>
       readSymbol f (symbolNames obj).bytes obj.sections.length o) (decode := fun sym =>
@@ -330,42 +340,50 @@ private theorem readReloc_bytes {obj : Object} {reloc : Reloc} (wellFormed : Wel
     readReloc (relocBytes reloc ++ rest) (obj.sections.map normalSection) obj.symbols.length
         reloc.sectionIdx 0 =
       .ok reloc := by
-  have hFileLen := (relocatable_drop obj).2.2.2.2
+  have hFileLen := (relocatable_parts obj).length
   have hFile := wellFormed.file
   have hSymCount : obj.symbols.length < 2 ^ 32 := by
     simp only [layout, symbolSize] at hFileLen
     omega
   have hRel := wellFormed.relocs reloc hMem
+  have hOff := hRel.2.2.1
+  have hSymLt := hRel.2.1
   have hSecBytes :
     ((obj.sections.map normalSection).getD reloc.sectionIdx default).bytes =
       (obj.sections.getD reloc.sectionIdx default).bytes := by
     simp [List.getD_eq_getElem?_getD, hRel.1, normalSection]
-  cases reloc with
-  | mk sectionIdx at' sym kind addend =>
-    dsimp only at hRel hSecBytes ⊢
-    have hType : rel32Type addend = 4 ∨ (5 ≤ rel32Type addend ∧ rel32Type addend ≤ 9) := by
-      unfold rel32Type
-      split <;> omega
-    have hRelType : relocType ⟨sectionIdx, at', sym, kind, addend⟩ < 256 ^ 2 := by
-      cases kind <;> simp only [relocType, relAddr64] <;> omega
-    simp only [readReloc, relocBytes, List.append_assoc, Nat.zero_add, readLe_skip_le,
-      Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self,
-      readLe_here_le (by omega : at' < 256 ^ 4), readLe_here_le (by omega : sym < 256 ^ 4),
-      readLe_here_le hRelType, hSecBytes]
-    rcases hRel.2.2.2 with ⟨rfl, low, high, field⟩ | ⟨rfl, low, high, field⟩
-    · have back := (decodeSigned_mod (bits := 32) (by decide) low high).2
-      have hNe : rel32Type addend ≠ relAddr64 := by
-        simp only [relAddr64]
-        omega
-      simp only [relocType, signed, field, Nat.not_le.mpr hRel.2.1, hNe,
-        show 4 ≤ rel32Type addend ∧ rel32Type addend ≤ 9 by omega, and_self, ite_false, ite_true,
-        pure, Except.pure, Except.ok.injEq, Reloc.mk.injEq, true_and]
-      simp only [Nat.reduceSub, Nat.reducePow, Int.reducePow] at back ⊢
+  have hType :
+    rel32Type reloc.addend = 4 ∨ (5 ≤ rel32Type reloc.addend ∧ rel32Type reloc.addend ≤ 9) := by
+    unfold rel32Type
+    split <;> omega
+  have hRelType : relocType reloc < 256 ^ 2 := by
+    cases hk : reloc.kind <;> simp only [relocType, hk, relAddr64] <;> omega
+  simp only [readReloc, relocBytes, List.append_assoc, Nat.zero_add, readLe_skip_le,
+    Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self,
+    readLe_here_le (by omega : reloc.offset < 256 ^ 4),
+    readLe_here_le (by omega : reloc.symbol < 256 ^ 4), readLe_here_le hRelType, hSecBytes]
+  rcases hRel.2.2.2 with ⟨hKind, hBounds⟩ | ⟨hKind, hBounds⟩
+  · obtain ⟨low, high, field⟩ := hBounds
+    have back := (decodeSigned_mod (bits := 32) (by decide) low high).2
+    have hNe : rel32Type reloc.addend ≠ relAddr64 := by
+      simp only [relAddr64]
       omega
-    · have back := (decodeSigned_mod (bits := 64) (by decide) low high).2
-      simp only [relocType, signed, field, Nat.not_le.mpr hRel.2.1, ite_false, ite_true, pure,
-        Except.pure, Except.ok.injEq, Reloc.mk.injEq, true_and]
-      exact back
+    simp only [relocType, hKind, signed, field, Nat.not_le.mpr hSymLt, hNe,
+      show 4 ≤ rel32Type reloc.addend ∧ rel32Type reloc.addend ≤ 9 by omega, and_self, ite_false,
+      ite_true, pure, Except.pure, Except.ok.injEq]
+    cases reloc
+    dsimp only at hKind back ⊢
+    rw [hKind]
+    simp only [Reloc.mk.injEq, true_and]
+    simp only [Nat.reduceSub, Nat.reducePow, Int.reducePow] at back ⊢
+    omega
+  · obtain ⟨low, high, field⟩ := hBounds
+    have back := (decodeSigned_mod (bits := 64) (by decide) low high).2
+    simp only [relocType, hKind, signed, field, Nat.not_le.mpr hSymLt, ite_false, ite_true, pure,
+      Except.pure, Except.ok.injEq, back]
+    cases reloc
+    dsimp only at hKind
+    simp only [hKind]
 
 private theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.sections.length).mapM
@@ -378,7 +396,7 @@ private theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     RecordTableView.Valid
       { file := relocatableBytes obj, base := (layout obj).relStart, stride := relocSize,
         enc := relocBytes, items := Wire.groupedRelocs obj } :=
-    ⟨relocBytes_length, symbolTable obj ++ (symbolNames obj).bytes, (relocatable_drop obj).2.1⟩
+    ⟨relocBytes_length, symbolTable obj ++ (symbolNames obj).bytes, (relocatable_parts obj).relocs⟩
   refine mapM_ok_of_mem fun k mem => ?_
   have own := List.mem_range.mp mem
   have hSec : MachO.sectionRelocs obj = Wire.sectionRelocs obj := rfl
@@ -386,10 +404,9 @@ private theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
         simp [List.getD_eq_getElem?_getD, own],
     objectSectionHeader, hSec]
   simpa only [List.map_id] using
-    table.groupedRelocs_section_ok rfl own
-      (fun off =>
-        readReloc (relocatableBytes obj) (obj.sections.map normalSection) obj.symbols.length k off)
-      id fun j inside tail hDrop => by
+    table.groupedRelocs_section_ok ⟨rfl, own⟩ (read := fun off =>
+      readReloc (relocatableBytes obj) (obj.sections.map normalSection) obj.symbols.length k off)
+      (renum := id) fun j inside tail hDrop => by
       dsimp only at hDrop ⊢
       rw [show
           ∀ f o,
@@ -415,30 +432,43 @@ private theorem coffNorm_apply (obj : Object) : coffNorm.apply obj = normalize o
   simp only [MachO.groupedRelocs, Wire.groupedRelocs, List.map_id']
   rfl
 
+/-- The five COFF file header fields read back from `relocatableBytes obj`. This is proof-only
+evidence. -/
+private structure FileHeaderReads (obj : Object) : Prop where
+  /-- the COFF machine field is `machineAmd64` -/
+  machine : readLe (relocatableBytes obj) 0 2 = machineAmd64
+  /-- the section count field matches `obj.sections.length` -/
+  sections : readLe (relocatableBytes obj) 2 2 = obj.sections.length
+  /-- the symbol table offset matches `(layout obj).symStart` -/
+  symStart : readLe (relocatableBytes obj) 8 4 = (layout obj).symStart
+  /-- the symbol count matches `obj.symbols.length` -/
+  symbols : readLe (relocatableBytes obj) 12 4 = obj.symbols.length
+  /-- the optional header size is zero -/
+  optSize : readLe (relocatableBytes obj) 16 2 = 0
+
 /-- Reading the COFF relocatable file the writer gives for a well-formed object gives the object
 in the form the writer stores it. The proof instantiates `Wire.RelocRoundTrip`. -/
 public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
-  have hFileLen := (relocatable_drop obj).2.2.2.2
+  have hFileLen := (relocatable_parts obj).length
   have hFile := wellFormed.file
   have count := wellFormed.count.1
   have symbols : obj.symbols.length < 2 ^ 32 := by
     simp only [layout, symbolSize] at hFileLen
     omega
-  have hdr :
-    readLe (relocatableBytes obj) 0 2 = machineAmd64 ∧
-      readLe (relocatableBytes obj) 2 2 = obj.sections.length ∧
-      readLe (relocatableBytes obj) 8 4 = (layout obj).symStart ∧
-      readLe (relocatableBytes obj) 12 4 = obj.symbols.length ∧
-      readLe (relocatableBytes obj) 16 2 = 0 := by
+  have hdr : FileHeaderReads obj := by
     have hSymLt : (layout obj).symStart < 256 ^ 4 := by
       simp only [layout] at hFileLen ⊢
       omega
-    simp only [relocatableBytes, fileHeader, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff,
-      Nat.reduceSub, Nat.le_refl, Nat.sub_self, readLe_here_le (by decide : machineAmd64 < 256 ^ 2),
-      readLe_here_le (by omega : obj.sections.length < 256 ^ 2), readLe_here_le hSymLt,
-      readLe_here_le (by omega : obj.symbols.length < 256 ^ 4),
-      readLe_here_le (by decide : 0 < 256 ^ 2), and_self]
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    all_goals
+      simp only [relocatableBytes, fileHeader, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff,
+        Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+    · exact readLe_here_le (by decide)
+    · exact readLe_here_le (by omega)
+    · exact readLe_here_le hSymLt
+    · exact readLe_here_le (by omega)
+    · exact readLe_here_le (by decide)
   have headers :
     (List.range obj.sections.length).map
         (fun k =>
@@ -462,9 +492,9 @@ public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : Wel
   have hDropStr :
     (relocatableBytes obj).drop ((layout obj).symStart + symbolSize * obj.symbols.length) =
       (symbolNames obj).bytes :=
-    (relocatable_drop obj).2.2.2.1
-  simp only [readRelocatable, hdr.1, hdr.2.1, hdr.2.2.1, hdr.2.2.2.1, hdr.2.2.2.2, ne_eq,
-    not_true_eq_false, ite_false, headers, sections, hDropStr, symbols_read wellFormed,
+    (relocatable_parts obj).strings
+  simp only [readRelocatable, hdr.machine, hdr.sections, hdr.symStart, hdr.symbols, hdr.optSize,
+    ne_eq, not_true_eq_false, ite_false, headers, sections, hDropStr, symbols_read wellFormed,
     relocs_read wellFormed, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
   have hSec : MachO.sectionRelocs obj = Wire.sectionRelocs obj := rfl
   exact
