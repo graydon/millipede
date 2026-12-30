@@ -34,10 +34,7 @@ mutual
 private theorem held_get :
     ∀ {v : Val} {sel : List Nat} {w : Val},
       v.get sel = some w → ∀ x ∈ held w, ∃ y ∈ held v, y.span = x.span
-  | _, [], _, h, x, hx => by
-    simp [Val.get] at h
-    subst h
-    exact ⟨x, hx, rfl⟩
+  | _, [], _, h, x, hx => ⟨x, by simpa [Option.some.inj h] using hx, rfl⟩
   | v, k :: _, _, h, x, hx => by
     cases v <;> simp only [Val.get, reduceCtorEq] at h
     split at h <;> try cases h
@@ -57,11 +54,6 @@ private theorem heldElems_get :
     exact ⟨z, by simp [heldElems, hz], hspan⟩
 end
 
-/-- A value whose references point below a level points below it. -/
-public theorem pointsBelow_of_held {lvl : Nat} {v : Val}
-    (h : ∀ x ∈ held v, x.span.path.root < lvl) : pointsBelow lvl v = true :=
-  (pointsBelow_held v).mpr h
-
 /-- A part of a value without references holds none. -/
 public theorem get_refFree {cell : Val} {sel : List Nat} {w : Val} (hc : refFree cell = true)
     (h : cell.get sel = some w) : refFree w = true :=
@@ -73,14 +65,6 @@ public theorem State.get_eq (st : State) (path : Path) :
     st.get path = (st.cellAt path.root).bind (·.get path.sel) := by
   unfold State.get
   cases st.cellAt path.root <;> rfl
-
-/-- A cell of the store is one of its cells. -/
-public theorem State.cellAt_mem {st : State} {lvl : Nat} {cell : Val}
-    (h : st.cellAt lvl = some cell) : cell ∈ st.cells := by
-  unfold State.cellAt at h
-  split at h
-  · exact List.mem_of_getElem? h
-  · cases h
 
 /-- The value at a path in a cell without references holds none. -/
 public theorem State.get_refFree {st : State} {path : Path} {w : Val}
@@ -95,10 +79,10 @@ public theorem State.get_refFree {st : State} {path : Path} {w : Val}
 private theorem State.get_snoc {st : State} {path : Path} {k : Nat} {w : Val}
     (h : st.get { path with sel := path.sel ++ [k] } = some w) :
     ∃ wb, st.get path = some wb ∧ wb.get [k] = some w := by
-  simp only [State.get_eq, Val.get_append] at h ⊢
-  obtain ⟨c, hc, hget⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨wb, hwb, hw⟩ := Option.bind_eq_some_iff.mp hget
-  exact ⟨wb, Option.bind_eq_some_iff.mpr ⟨c, hc, hwb⟩, hw⟩
+  simp only [State.get_eq, Val.get_append, Option.bind_eq_some_iff] at h ⊢
+  obtain ⟨c, hc, hget⟩ := h
+  obtain ⟨wb, hwb, hw⟩ := hget
+  exact ⟨wb, ⟨c, hc, hwb⟩, hw⟩
 
 /-- A reference held by a value in the store points at a cell without references. -/
 private theorem get_pointsAt {st : State} {path : Path} {w : Val}
@@ -126,15 +110,6 @@ public theorem shapeOk_slice {ex : Bool} {t : Ty} {v : Val} (h : shapeOk (.slice
     Lower.Ty.holdsRef t = false ∧ ∃ arr start len, v = .slice arr start len := by
   cases v <;> simp_all [shapeOk]
 
-/-- A value with the shape of a pair of exclusive references is a pair of references. -/
-public theorem shapeOk_pair {a b : Ty} {v : Val}
-    (h : shapeOk (.struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false) v = true) :
-    Lower.Ty.holdsRef a = false ∧
-      Lower.Ty.holdsRef b = false ∧ ∃ p q, v = .agg [.ref p, .ref q] := by
-  simp only [shapeOk, refPair, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
-  refine ⟨h.1.1, h.1.2, ?_⟩
-  split at h <;> simp_all
-
 /-- A field of a pair of exclusive references is one of the two references. -/
 public theorem pair_get {a b t : Ty} {k : Nat}
     (hk : (TyList.cons (.ref true a) (.cons (.ref true b) .nil)).get? k = some t) :
@@ -145,10 +120,6 @@ public theorem pair_get {a b t : Ty} {k : Nat}
 @[expose]
 public def TyOk (t : Ty) : Prop :=
   ∃ v, shapeOk t v = true
-
-/-- A value witnessing `shapeOk t v` establishes `TyOk t`. -/
-private theorem TyOk.of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) : TyOk t :=
-  ⟨v, h⟩
 
 /-- The target of a reference a place may have holds no reference. -/
 public theorem TyOk.ref {ex : Bool} {t : Ty} (h : TyOk (.ref ex t)) : Lower.Ty.holdsRef t = false :=
@@ -190,22 +161,6 @@ public theorem TyOk.struct {fs : TyList} {l : Bool} (h : TyOk (.struct fs l)) :
     | exact .inl ⟨_, _, ⟨‹_›, hv.1.1, hv.1.2⟩⟩
     | exact .inr hv.1
 
-/-- A value with the shape of a type and without references is of a type without
-references. -/
-public theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true)
-    (hv : refFree v = true) : Lower.Ty.holdsRef t = false := by
-  cases t with
-  | ref _ _
-  | slice _ _ => cases v <;> simp_all [shapeOk, refFree, pointsBelow]
-  | struct fs l =>
-    cases hp : refPair fs l
-    · simp_all [shapeOk]
-    obtain ⟨rfl, rfl⟩ := refPair_eq hp
-    have hpair := shapeOk_pair h
-    obtain ⟨_, _, rfl⟩ := hpair.2.2
-    simp [refFree, pointsBelow, allPointBelow] at hv
-  | _ => simp_all [shapeOk]
-
 /-- The type of a place depends only on the variables and the word's width. -/
 public theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
     ∀ p, Check.placeTy c p = Check.placeTy c' p
@@ -242,91 +197,45 @@ private theorem PlaceAt.of_cell {st : State} {t : Ty} {path : Path}
   ⟨⟨.unit, shapeOk_of_refFree ht rfl⟩, fun _ hw =>
     shapeOk_of_refFree ht (State.get_refFree hcell hw), fun _ => hcell⟩
 
-/-- Data identifying a field projection on a structure type. This is data. -/
-private structure StructField where
-  /-- the structure's field types -/
-  fields : TyList
-  /-- whether the structure is linear -/
-  linear : Bool
-  /-- the projected field index -/
-  index : Nat
-  /-- the projected field type -/
-  fieldTy : Ty
-
 /-- A field projected from a place satisfying `PlaceAt` also satisfies `PlaceAt`. -/
-private theorem PlaceAt.field_step {st : State} {bp : Path} {f : StructField}
-    (ih : PlaceAt st (.struct f.fields f.linear) bp) (hk : f.fields.get? f.index = some f.fieldTy) :
-    PlaceAt st f.fieldTy ⟨bp.root, bp.sel ++ [f.index]⟩ := by
+private theorem PlaceAt.field_step {st : State} {bp : Path} {fs : TyList} {l : Bool}
+    (ih : PlaceAt st (.struct fs l) bp) :
+    ∀ {k : Nat} {ft : Ty}, fs.get? k = some ft → PlaceAt st ft ⟨bp.root, bp.sel ++ [k]⟩ := by
+  intro k ft hk
   rcases ih.ty.struct with ⟨a, b, rpt⟩ | hfree
-  · obtain ⟨hfs, hlin⟩ := refPair_eq rpt.isPair
-    have hk' := hk
-    rw [hfs] at hk'
-    have ih' : PlaceAt st (.struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false) bp := by
-      rw [← hfs, ← hlin]
-      exact ih
-    rcases pair_get hk' with ⟨hi, ht⟩ | ⟨hi, ht⟩ <;>
-      ( rw [hi, ht]
-        refine
-          ⟨⟨.ref ⟨0, []⟩, by simp [shapeOk, rpt.firstNoRef, rpt.secondNoRef]⟩, fun _ hw => ?_,
-            fun hr => by cases hr⟩
-        obtain ⟨_, hwb, hw⟩ := State.get_snoc hw
-        have hpair := shapeOk_pair (ih'.shape _ hwb)
-        obtain ⟨_, _, rfl⟩ := hpair.2.2
-        simp only [Val.get, List.getElem?_cons_zero, List.getElem?_cons_succ,
-          Option.some.injEq] at hw
-        subst hw
-        simp [shapeOk, rpt.firstNoRef, rpt.secondNoRef])
+  · obtain ⟨rfl, rfl⟩ := refPair_eq rpt.isPair
+    rcases pair_get hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      refine
+        ⟨⟨.ref ⟨0, []⟩, by simp [shapeOk, rpt.firstNoRef, rpt.secondNoRef]⟩, fun _ hw => ?_, by
+          simp [Lower.Ty.holdsRef]⟩
+    all_goals
+      obtain ⟨_, hwb, hw⟩ := State.get_snoc hw
+      obtain ⟨_, _, rfl⟩ := (shapeOk_pair (ih.shape _ hwb)).2.2
+      simp [Val.get] at hw
+      subst hw
+      simp [shapeOk, rpt.firstNoRef, rpt.secondNoRef]
   · exact .of_cell (holdsRef_fieldTy hfree hk) (ih.cell hfree)
 
-/-- Inputs describing a variable place resolution check. This is data. -/
-private structure VarPlaceCheck where
-  /-- the target word width -/
-  width : Width
-  /-- the De Bruijn index of the variable -/
-  idx : Nat
-  /-- the type of the variable place -/
-  ty : Ty
-  /-- the resolved path in the store -/
-  path : Path
-
-/-- Proof-only evidence that variable place `chk.idx` has type `chk.ty` and resolves to
-`chk.path`. -/
-private structure VarPlaceOk (g : Ghost) (st : State) (chk : VarPlaceCheck) : Prop where
-  /-- the variable place has type `chk.ty` -/
-  typed : Check.placeTy g.ctx (.var chk.idx) = .ok chk.ty
-  /-- the variable place resolves to `chk.path` -/
-  resolved : (Place.var chk.idx).resolve chk.width st = some chk.path
-
 /-- A variable place satisfies `PlaceAt` at its resolved path. -/
-private theorem resolve_placeAt_var {g : Ghost} {live : List Nat} {st : State} {chk : VarPlaceCheck}
-    (hinv : g.Inv live st) (ok : VarPlaceOk g st chk) : PlaceAt st chk.ty chk.path := by
-  have ht := ok.typed
-  have hp := ok.resolved
+private theorem resolve_placeAt_var {g : Ghost} {live : List Nat} {st : State} {width : Width}
+    (hinv : g.Inv live st) :
+    ∀ {idx : Nat} {t : Ty} {path : Path},
+      Check.placeTy g.ctx (.var idx) = .ok t →
+        (Place.var idx).resolve width st = some path → PlaceAt st t path := by
+  intro idx t path ht hp
   simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at ht
-  rcases hvar : g.ctx.vars[chk.idx]? with _ | var <;>
+  rcases hvar : g.ctx.vars[idx]? with _ | var <;>
     simp [hvar, bind, Except.bind, pure, Except.pure] at ht
-  have hidx := (List.getElem?_eq_some_iff.mp hvar).1
   simp only [Place.resolve] at hp
-  split at hp
-  · have hpath : chk.path = ⟨st.cells.length - 1 - chk.idx, []⟩ := (Option.some.inj hp).symm
-    rw [hpath, ← ht]
-    rw [show st.cells.length - 1 - chk.idx = g.base + level g.ctx chk.idx
-        by
-        rw [hinv.len]
-        unfold level
-        omega]
-    have hv : st.cellAt (g.base + level g.ctx chk.idx) = some st.cells[chk.idx] := by
-      rw [cellAt_var hinv.len hidx]
-      exact
-        List.getElem?_eq_getElem
-          (by
-            rw [hinv.len]
-            omega)
-    have hs := hinv.shapes _ _ _ (Ghost.varTy_level hvar) hv
-    exact
-      ⟨.of_shapeOk hs, fun _ hw => by simp_all [State.get_eq, Val.get], fun hr => by
-        simp [hv, refFree_of_shapeOk hr hs]⟩
-  · cases hp
+  split at hp <;> cases hp
+  rw [← ht, show st.cells.length - 1 - idx = g.base + level g.ctx idx by grind [hinv.len, level]]
+  have hv : st.cellAt (g.base + level g.ctx idx) = some st.cells[idx] := by
+    rw [cellAt_var hinv.len (List.getElem?_eq_some_iff.mp hvar).1]
+    exact List.getElem?_eq_getElem (by grind [hinv.len])
+  have hs := hinv.shapes _ _ _ (Ghost.varTy_level hvar) hv
+  exact
+    ⟨⟨_, hs⟩, fun _ hw => by simp_all [State.get_eq, Val.get], fun hr => by
+      simp [hv, refFree_of_shapeOk hr hs]⟩
 
 /-- The value at the path a place resolves to has the shape of the place's type, and lies in a
 cell without references when the type holds none. -/
@@ -334,21 +243,19 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
     (hinv : g.Inv live st) :
     ∀ {p : Place} {t : Ty} {path : Path},
       Check.placeTy g.ctx p = .ok t → p.resolve width st = some path → PlaceAt st t path
-  | .var idx, t, path, ht, hp => resolve_placeAt_var (chk := ⟨width, idx, t, path⟩) hinv ⟨ht, hp⟩
+  | .var _, _, _, ht, hp => resolve_placeAt_var hinv ht hp
   | .field base k, _, _, ht, hp => by
-    simp only [Check.placeTy, Check.placeWritable.placeTy] at ht
-    obtain ⟨tb, htb, ht⟩ := bind_eq_ok ht
+    obtain ⟨_, htb, ht⟩ :=
+      bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
     cases hbp : base.resolve width st <;>
       simp only [Place.resolve, hbp, reduceCtorEq, Option.some.injEq] at hp
     subst hp
     have ih := resolve_placeAt hinv htb hbp
-    split at ht <;> try exact absurd ht throw_ne_ok
-    split at ht <;> try exact absurd ht throw_ne_ok
-    next fs l _ t' hk =>
-      rw [pure_eq_ok ht]
-      exact ih.field_step (f := ⟨fs, l, k, t'⟩) hk
+    split at ht <;> (try split at ht) <;> try exact absurd ht throw_ne_ok
+    rw [pure_eq_ok ht]
+    exact ih.field_step ‹_›
   | .index base _, _, _, ht, hp => by
-    obtain ⟨tb, htb, ht⟩ :=
+    obtain ⟨_, htb, ht⟩ :=
       bind_eq_ok
         (bind_unit_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht))
     simp only [Place.resolve] at hp
@@ -370,7 +277,7 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
           .of_cell (shapeOk_slice (ih.shape _ hsl)).1
             (get_pointsAt hinv.cells hsl ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held]))
   | .deref base, _, _, ht, hp => by
-    obtain ⟨tb, htb, ht⟩ :=
+    obtain ⟨_, htb, ht⟩ :=
       bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
     simp only [Place.resolve] at hp
     split at hp <;> try cases hp

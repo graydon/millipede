@@ -61,7 +61,7 @@ private theorem stepMeet_of_may {a b : Step} {j : Nat} (ha : stepMay a j = true)
 public theorem stepsMatch_append :
     ∀ {steps : List Step} {sel : List Nat} (t : List Nat),
       stepsMatch steps sel = true → stepsMatch steps (sel ++ t) = true
-  | [], _, _, _ => by simp [stepsMatch]
+  | [], _, _, _ => rfl
   | s :: steps, [], _, h => by simp [stepsMatch_nil_right] at h
   | s :: steps, j :: sel, t, h => by
     simp only [stepsMatch_cons, Bool.and_eq_true, List.cons_append] at h ⊢
@@ -79,9 +79,9 @@ public theorem Exact.snoc :
         ∀ {s : Step} {j : Nat}, stepMay s j = true → Exact (steps ++ [s]) (sel ++ [j])
   | [], [], _, _, _, hs => by simp [Exact, stepsMatch_cons, hs, stepsMatch]
   | _ :: _, _ :: _, ⟨hm, hl⟩, _, _, hs => by
-    simp only [Exact, stepsMatch_cons, Bool.and_eq_true, List.cons_append] at hm ⊢
+    simp only [stepsMatch_cons, Bool.and_eq_true] at hm
     have hrest := Exact.snoc ⟨hm.2, by simpa using hl⟩ hs
-    exact ⟨⟨hm.1, hrest.1⟩, by simpa using hrest.2⟩
+    exact ⟨by simp [stepsMatch_cons, hm.1, hrest.1], by simpa using hrest.2⟩
   | [], _ :: _, ⟨_, hl⟩, _, _, _ | _ :: _, [], ⟨_, hl⟩, _, _, _ => by cases hl
 
 /-- Whether one list of selectors is a prefix of the other. -/
@@ -90,7 +90,7 @@ public def Comparable (a b : List Nat) : Prop :=
   a <+: b ∨ b <+: a
 
 /-- Two non-empty comparable selector lists have equal heads and comparable tails. -/
-public theorem Comparable.cons {j j' : Nat} {a b : List Nat} (h : Comparable (j :: a) (j' :: b)) :
+private theorem Comparable.cons {j j' : Nat} {a b : List Nat} (h : Comparable (j :: a) (j' :: b)) :
     j = j' ∧ Comparable a b := by rcases h with ⟨t, ⟨⟩⟩ | ⟨t, ⟨⟩⟩ <;> simp [Comparable]
 
 /-- The steps of two places whose paths are comparable overlap, when the steps of one match its
@@ -98,16 +98,15 @@ path and the steps of the other give its path exactly. -/
 public theorem overlap_exact :
     ∀ {A B : List Step} {s1 s2 : List Nat},
       stepsMatch A s1 = true → Exact B s2 → Comparable s1 s2 → overlap A B = true
-  | [], _, _, _, _, _, _ => by simp [overlap]
+  | [], _, _, _, _, _, _ => rfl
   | _ :: _, [], _, _, _, _, _ => overlap_nil_right _
   | _ :: _, _ :: _, [], _, hA, _, _ => by simp [stepsMatch_nil_right] at hA
   | _ :: _, _ :: _, _ :: _, [], _, hB, _ => by cases hB.2
   | a :: A, b :: B, _ :: _, _ :: _, hA, ⟨hBm, hBl⟩, hc => by
     obtain ⟨rfl, hc'⟩ := hc.cons
     simp only [stepsMatch_cons, Bool.and_eq_true] at hA hBm
-    rw [overlap_cons, stepMeet_of_may hA.1 hBm.1,
+    simp [overlap_cons, stepMeet_of_may hA.1 hBm.1,
       overlap_exact hA.2 ⟨hBm.2, by simpa using hBl⟩ hc']
-    rfl
 
 /-! ## Spans -/
 
@@ -129,11 +128,9 @@ private theorem Span.touches_iff {a b : Span} :
         ∃ t, y.path.sel = x.path.sel ++ t ∧ x.touchTail y t = true :=
     fun x y => by
     simp only [Bool.and_eq_true, List.isPrefixOf_iff_prefix, Span.touchBelow]
-    refine ⟨fun ⟨⟨t, ht⟩, h⟩ => ⟨t, ht.symm, ?_⟩, fun ⟨t, ht, h⟩ => ⟨⟨t, ht.symm⟩, ?_⟩⟩
-    · rw [← ht, List.drop_left] at h
-      cases t <;> exact h
-    · rw [ht, List.drop_left]
-      cases t <;> exact h
+    refine
+      ⟨fun ⟨⟨t, ht⟩, h⟩ => ⟨t, ht.symm, by cases t <;> simpa [← ht, Span.touchTail] using h⟩,
+        fun ⟨t, ht, h⟩ => ⟨⟨t, ht.symm⟩, by cases t <;> simpa [ht, Span.touchTail] using h⟩⟩
   simp only [Span.touches, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, below]
 
 /-- How a new reference lies inside a reference or slice it is made through: below the place,
@@ -154,9 +151,9 @@ public inductive Within (X Y : Span) : Prop
 /-- A span that touches an element of a span touches the span at its path. -/
 private theorem touchAtPath_of_elem {a Y : Span} {j : Nat} (ha : a.hasElem j = true)
     (hy : Y.hasElem j = true) : a.touchAtPath Y = true := by
-  unfold Span.hasElem at ha hy
-  unfold Span.touchAtPath
-  rcases hr : a.run with _ | ⟨t, k⟩ <;> rcases hs : Y.run with _ | ⟨s, n⟩ <;> simp_all <;> omega
+  rcases hr : a.run with _ | ⟨t, k⟩ <;> rcases hs : Y.run with _ | ⟨s, n⟩ <;>
+    simp_all [Span.hasElem, Span.touchAtPath] <;>
+    omega
 
 /-- A span that touches a slice, at its path or below it, touches every slice around it. -/
 private theorem touchTail_within {a X Y : Span} {t : List Nat}
@@ -177,7 +174,7 @@ public theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X 
   obtain ⟨hr, h⟩ := Span.touches_iff.mp h
   refine Span.touches_iff.mpr ⟨hr.trans (by cases hw <;> assumption), ?_⟩
   cases hw with
-  | below j u hroot hsel helem =>
+  | below j u _ hsel helem =>
     rw [hsel] at h
     rcases h with ⟨t, ht, hb⟩ | ⟨t, ht, hb⟩
     · rcases List.append_eq_append_iff.mp ht with ⟨c, hc, hct⟩ | ⟨m, hm, htm⟩
@@ -185,8 +182,7 @@ public theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X 
         rcases c with _ | ⟨_, c⟩ <;> simp at hct
         · subst hct
           exact touchAtPath_of_elem helem hb
-        · rw [Span.touchTail, ← hct.1]
-          exact helem
+        · simpa [Span.touchTail, ← hct.1] using helem
       · refine .inl ⟨m, hm, ?_⟩
         rcases m with _ | ⟨_, m⟩
         · simp at htm
@@ -198,8 +194,8 @@ public theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X 
   | whole _ hsel hrun =>
     rw [hsel] at h
     exact
-      h.imp (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).2 hb⟩)
-        (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).1 hb⟩)
+      h.imp (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).2 hb⟩) fun ⟨t, ht, hb⟩ =>
+        ⟨t, ht, (touchTail_within hrun).1 hb⟩
 
 /-- Two spans that touch have one root and comparable selectors. -/
 public theorem touches_comparable {a b : Span} (h : a.touches b = true) :
@@ -247,6 +243,61 @@ public theorem reachesVia_of_exactVia {x : Held} {steps : List Step} {path : Pat
   refine ⟨h.below, ?_⟩
   cases hte <;> simp_all [Exact]
 
+/-- Steps longer than a slot's selectors that select the slot go on after it, and go on by more
+when more steps follow. -/
+private theorem afterSlot_long :
+    ∀ {sel : List Nat} {steps t : List Step},
+      afterSlot sel steps = some t →
+        sel.length < steps.length →
+        t ≠ [] ∧ ∀ more, afterSlot sel (steps ++ more) = some (t ++ more)
+  | [], _, _, h, hl => by
+    cases h
+    exact ⟨List.ne_nil_of_length_pos hl, fun _ => rfl⟩
+  | _ :: _, [], _, _, hl => by simp at hl
+  | _ :: _, s :: _, _, h, hl => by
+    cases s <;> simp only [afterSlot, List.cons_append] at h ⊢ <;> try contradiction
+    split at h <;> simp_all
+    exact afterSlot_long h (by simpa using hl)
+
+/-- The steps that select a slot field by field, and then go on, go on after the slot. -/
+public theorem afterSlot_map (t : List Step) :
+    ∀ sel : List Nat, afterSlot sel (sel.map .field ++ t) = some t
+  | [] => rfl
+  | k :: sel => by simp [afterSlot, afterSlot_map t sel]
+
+/-- A path reached through a reference by a dereference or an index lies inside the reference. -/
+public theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
+    (hnc : x.sel.length < steps.length) (run : Option (Nat × Nat)) :
+    ∀ a : Span, a.touches ⟨p, run⟩ = true → a.touches x.span = true := fun _ =>
+  touches_within
+    (by
+      obtain ⟨t, ht, hte⟩ := h.tail
+      obtain ⟨u, hu⟩ := h.below
+      cases hte with
+      | copy => exact absurd rfl (afterSlot_long ht hnc).1
+      | deref hrun _ =>
+        cases u with
+        | nil => exact .whole h.root (by simpa using hu.symm) (.inl hrun)
+        | cons j u => exact .below j u h.root hu.symm (by simp [Span.hasElem, hrun])
+      | index hrun _ hd _ _ =>
+        rw [← hu, List.drop_left] at hd
+        subst hd
+        exact .below _ _ h.root hu.symm (by grind [Span.hasElem]))
+
+/-- Appending one matching step and selector past a slot preserves `ExactVia`. -/
+public theorem ExactVia.snoc {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
+    (hnc : x.sel.length < steps.length) :
+    ∀ {step : Step} {sel : Nat},
+      stepMay step sel = true → ExactVia x (steps ++ [step]) ⟨p.root, p.sel ++ [sel]⟩ := by
+  intro step sel hs
+  obtain ⟨t, ht, hte⟩ := h.tail
+  have hdrop := List.drop_append_of_le_length (l₂ := [sel]) h.below.length_le
+  refine ⟨h.root, h.below.trans (List.prefix_append _ _), _, (afterSlot_long ht hnc).2 _, ?_⟩
+  cases hte with
+  | copy => exact absurd rfl (afterSlot_long ht hnc).1
+  | deref hrun hex => exact .deref hrun (by simpa [hdrop] using hex.snoc hs)
+  | index hrun hlt hd hmay hex => exact .index hrun hlt (by simp [hdrop, hd]) hmay (hex.snoc hs)
+
 /-- A loan that reaches a path through a reference reaches every path below it. -/
 public theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path}
     (h : reachesVia y L p = true) (hroot : p'.root = p.root) (hp : p.sel <+: p'.sel) :
@@ -254,22 +305,17 @@ public theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path}
   obtain ⟨t, ht⟩ := hp
   simp only [reachesVia, Bool.and_eq_true, beq_iff_eq, List.isPrefixOf_iff_prefix] at h ⊢
   obtain ⟨⟨hr, hpre⟩, hm⟩ := h
-  refine ⟨⟨hroot.trans hr, ?_⟩, ?_⟩
-  · rw [← ht]
-    exact hpre.trans (List.prefix_append _ _)
-  · rw [← ht, List.drop_append_of_le_length hpre.length_le]
-    split at hm <;> simp_all [stepsMatch_append]
+  refine ⟨⟨hroot.trans hr, by simpa [← ht] using hpre.trans (List.prefix_append _ _)⟩, ?_⟩
+  rw [← ht, List.drop_append_of_le_length hpre.length_le]
+  split at hm <;> simp_all [stepsMatch_append]
 
 /-- Two lists of steps that both select one slot overlap when their steps after the slot do. -/
 private theorem overlap_afterSlot :
     ∀ {sel : List Nat} {A B tA tB : List Step},
       afterSlot sel A = some tA →
         afterSlot sel B = some tB → overlap tA tB = true → overlap A B = true
-  | [], _, _, _, _, hA, hB, h => by
-    cases hA
-    cases hB
-    exact h
-  | _ :: _, [], B, _, _, _, _, _ => by cases B <;> simp [overlap]
+  | [], _, _, _, _, hA, hB, h => by grind [afterSlot]
+  | _ :: _, [], B, _, _, _, _, _ => by cases B <;> rfl
   | _ :: _, _ :: _, [], _, _, _, _, _ => overlap_nil_right _
   | k :: sel, .field j :: A, .field j' :: B, _, _, hA, hB, h => by
     simp only [afterSlot, beq_iff_eq] at hA hB
@@ -281,7 +327,7 @@ private theorem overlap_afterSlot :
   | _ :: _, .index _ :: _, _, _, _, hA, _, _ | _ :: _, .deref :: _, _, _, _, hA, _, _ => by cases hA
 
 /-- Dropping a common prefix from two comparable selector lists leaves comparable tails. -/
-public theorem Comparable.drop {base a b : List Nat} (h : Comparable a b) (ha : base <+: a)
+private theorem Comparable.drop {base a b : List Nat} (h : Comparable a b) (ha : base <+: a)
     (hb : base <+: b) : Comparable (a.drop base.length) (b.drop base.length) := by
   obtain ⟨ta, rfl⟩ := ha
   obtain ⟨tb, rfl⟩ := hb
@@ -297,24 +343,21 @@ public theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reach
   obtain ⟨⟨_, hpre⟩, hm⟩ := hy
   have hcd := hc.drop hpre hp.below
   split at hm <;> try contradiction
-  · rename_i heq
-    exact overlap_afterSlot heq hS (by simp [overlap])
-  · rename_i rest heq hrun
-    refine overlap_afterSlot heq hS ?_
+  · exact overlap_afterSlot ‹_› hS (by simp [overlap])
+  · refine overlap_afterSlot ‹_› hS ?_
     cases hte with
     | copy => exact overlap_nil_right _
     | deref _ hexact => simpa [overlap_cons, stepMeet] using overlap_exact hm hexact hcd
-    | index hrun' => simp [hrun] at hrun'
-  · rename_i a rest start len j sel heq hrun hsel
+    | index hrun' => simp_all
+  · rename_i a _rest _start _len _j _sel heq hrun hsel
     refine overlap_afterSlot heq hS ?_
     simp only [Bool.and_eq_true] at hm
     cases hte with
     | copy => exact overlap_nil_right _
-    | deref hrun' => simp [hrun] at hrun'
+    | deref hrun' => simp_all
     | @index b restB startB lenB iB selB hrun' _ hdrop hmay
       hexact =>
-      simp only [hrun, Option.some.injEq, Prod.mk.injEq] at hrun'
-      obtain ⟨rfl, rfl⟩ := hrun'
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hrun.symm.trans hrun'))
       rw [hsel, hdrop] at hcd
       obtain ⟨rfl, hcd'⟩ := hcd.cons
       rw [overlap_cons, overlap_exact hm.2 hexact hcd', Bool.and_true]

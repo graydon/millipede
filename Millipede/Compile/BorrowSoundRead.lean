@@ -8,9 +8,8 @@ public import Millipede.Compile.BorrowSoundPlace
 `placeTy_var`, `placeTy_field`, `placeTy_index` and `placeTy_deref` take apart the type check of
 a place. The only places whose types hold references are variables and the two fields of a pair
 of exclusive references, `place_ref_cases`, and every place's type is one a variable may have.
-`readChecked_ok` takes apart what the borrow checker computes for a read of a place, and
-`access_refuses` says which live loans its access to the place refuses. `read_keeps`, in
-`Millipede.Compile.BorrowSoundBorrow`, uses them.
+`readChecked_ok` takes apart what the borrow checker computes for a read of a place. `read_keeps`,
+in `Millipede.Compile.BorrowSoundBorrow`, uses them.
 -/
 
 namespace Millipede.Borrow.NoAlias
@@ -29,79 +28,55 @@ public theorem placeTy_var {c : Check.Ctx} {idx : Nat} {t : Ty} :
 public theorem placeTy_field {c : Check.Ctx} {base : Place} {k : Nat} {t : Ty}
     (h : Check.placeTy c (.field base k) = .ok t) :
     ∃ fs l, Check.placeTy c base = .ok (.struct fs l) ∧ fs.get? k = some t := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨_, htb, h⟩ := bind_eq_ok h
+  obtain ⟨_, htb, h⟩ :=
+    bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using h)
   split at h <;> (try split at h) <;> try exact absurd h throw_ne_ok
-  refine ⟨_, _, htb, ?_⟩
-  rw [pure_eq_ok h]
-  assumption
+  exact ⟨_, _, htb, by simpa [pure_eq_ok h] using ‹_›⟩
 
 /-- Type-checking an index place yields an array or slice type for the base place. -/
 public theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
     (h : Check.placeTy c (.index base a) = .ok t) :
     (∃ n, Check.placeTy c base = .ok (.arr t n)) ∨
       ∃ ex, Check.placeTy c base = .ok (.slice ex t) := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨_, htb, h⟩ := bind_eq_ok (bind_unit_ok h)
+  obtain ⟨_, htb, h⟩ :=
+    bind_eq_ok (bind_unit_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using h))
   split at h
-  · cases pure_eq_ok h
-    exact .inl ⟨_, htb⟩
-  · cases pure_eq_ok h
-    exact .inr ⟨_, htb⟩
+  · exact .inl ⟨_, by simpa [pure_eq_ok h] using htb⟩
+  · exact .inr ⟨_, by simpa [pure_eq_ok h] using htb⟩
   · exact absurd h throw_ne_ok
 
 /-- Type-checking a dereference place yields a reference type for the base place. -/
 public theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
     (h : Check.placeTy c (.deref base) = .ok t) : ∃ ex, Check.placeTy c base = .ok (.ref ex t) := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨_, htb, h⟩ := bind_eq_ok h
+  obtain ⟨_, htb, h⟩ :=
+    bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using h)
   split at h
-  · cases pure_eq_ok h
-    exact ⟨_, htb⟩
+  · exact ⟨_, by simpa [pure_eq_ok h] using htb⟩
   · exact absurd h throw_ne_ok
 
 /-! ## The places whose types hold references -/
 
-/-- A variable index paired with its context entry. This is data. -/
-public structure VarAt where
-  /-- the De Bruijn index of the variable -/
-  idx : Nat
-  /-- the variable entry recorded in `Check.Ctx.vars` -/
-  var : Check.Var
-
 /-- A variable's cell exists and has the shape of the variable's type. -/
-public theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
-    {entry : VarAt} (hvar : g.ctx.vars[entry.idx]? = some entry.var) :
-    ∃ v, st.cellAt (g.base + level g.ctx entry.idx) = some v ∧ shapeOk entry.var.ty v = true := by
-  have hidx : entry.idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
+public theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
+    ∀ {idx : Nat} {var : Check.Var},
+      g.ctx.vars[idx]? = some var →
+        ∃ v, st.cellAt (g.base + level g.ctx idx) = some v ∧ shapeOk var.ty v = true := by
+  intro idx var hvar
+  have hidx := (List.getElem?_eq_some_iff.mp hvar).1
   have hcell := cellAt_var h.len hidx
-  cases hv : st.cells[entry.idx]? with
-  | none =>
-    have hnone := List.getElem?_eq_none_iff.mp hv
-    rw [h.len] at hnone
-    omega
+  cases hv : st.cells[idx]? with
+  | none => grind [h.len, List.getElem?_eq_none_iff]
   | some v => exact ⟨v, hcell.trans hv, h.shapes _ _ v (Ghost.varTy_level hvar) (hcell.trans hv)⟩
 
-/-- Inputs describing the resolution of a variable place to a store path. This is data. -/
-public structure VarResolve where
-  /-- the target word width -/
-  width : Width
-  /-- the De Bruijn index of the variable -/
-  idx : Nat
-  /-- the resolved path in the store -/
-  path : Path
-
 /-- A variable in scope resolves to the start of its cell. -/
-public theorem resolve_var {g : Ghost} {st : State} {r : VarResolve}
-    (hlen : st.cells.length = g.base + g.ctx.vars.length) (hidx : r.idx < g.ctx.vars.length)
-    (hr : (Place.var r.idx).resolve r.width st = some r.path) :
-    r.path = ⟨g.base + level g.ctx r.idx, []⟩ := by
+public theorem resolve_var {g : Ghost} {st : State}
+    (hlen : st.cells.length = g.base + g.ctx.vars.length) :
+    ∀ {width : Width} {idx : Nat} {path : Path},
+      idx < g.ctx.vars.length →
+        (Place.var idx).resolve width st = some path → path = ⟨g.base + level g.ctx idx, []⟩ := by
+  intro width idx path hidx hr
   simp only [Place.resolve] at hr
-  split at hr
-  · rw [← Option.some.inj hr]
-    simp only [level, Path.mk.injEq, and_true]
-    omega
-  · cases hr
+  split at hr <;> grind [level]
 
 /-- Data identifying a field of a variable holding a pair of exclusive references. This is data. -/
 public structure PairField where
@@ -138,7 +113,7 @@ public theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g
             (∃ idx, p = .var idx) ∨ ∃ pf : PairField, PairFieldPlace g.ctx p t pf)
   | .var idx, _, ht => by
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht
-    obtain ⟨v, _, hv⟩ := h.varCell (entry := ⟨idx, var⟩) hvar
+    obtain ⟨v, _, hv⟩ := h.varCell hvar
     exact ⟨⟨v, hv⟩, fun _ => .inl ⟨idx, rfl⟩⟩
   | .field base k, _, ht => by
     obtain ⟨_, _, hfld⟩ := placeTy_field ht
@@ -172,8 +147,7 @@ public theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g
 public theorem accessPlace_access {c : Check.Ctx} {loans : List Loan} {live : List Nat} {w : Bool}
     {p : Place} (h : accessPlace c loans live w p = .ok ()) : access c loans live w p = .ok () := by
   unfold accessPlace at h
-  obtain ⟨⟨⟩, h, _⟩ := bind_eq_ok h
-  exact h
+  exact (bind_eq_ok h).choose_spec.1
 
 /-- Proof-only evidence extracted from an accepted `readChecked` call, holding the place's type,
 the access check at exclusiveness `holdsExclusive ty`, and the computed borrow targets. -/
@@ -202,44 +176,5 @@ public theorem readChecked_ok {c : Check.Ctx} {loans : List Loan} {live : List N
   refine ⟨ty, hty, accessPlace_access hacc, ?_⟩
   simp only [readTargets, hty, bind, Except.bind, pure, Except.pure] at h
   split at h <;> cases h <;> simp_all
-
-/-- Inputs to one `Borrow.access` check on a place. This is data. -/
-public structure AccessCheck where
-  /-- the type-checking context -/
-  ctx : Check.Ctx
-  /-- active loans in scope -/
-  loans : List Loan
-  /-- live variable levels -/
-  live : List Nat
-  /-- whether the access writes to the place -/
-  write : Bool
-  /-- the accessed place -/
-  place : Place
-
-/-- Proof-only evidence that an active loan `l` overlaps the place checked by `chk` from a
-distinct live holder. -/
-public structure AccessConflict (chk : AccessCheck) (l : Loan) : Prop where
-  /-- the loan is in `chk.loans` -/
-  mem : l ∈ chk.loans
-  /-- the loan's holder is live -/
-  liveHolder : l.holder ∈ chk.live
-  /-- the loan's holder differs from the place's root variable -/
-  otherHolder : l.holder ≠ (rootPath chk.ctx chk.place).1
-  /-- the loan targets the place's root variable -/
-  sameRoot : l.target.root = (rootPath chk.ctx chk.place).1
-  /-- the loan's path overlaps the place's path -/
-  overlaps : overlap l.target.path (rootPath chk.ctx chk.place).2 = true
-
-/-- An access that the checker accepts conflicts with no live loan of another holder on its
-root at an overlapping place, unless both are shared. -/
-public theorem access_refuses {chk : AccessCheck} {l : Loan}
-    (h : access chk.ctx chk.loans chk.live chk.write chk.place = .ok ())
-    (conf : AccessConflict chk l) : l.target.exclusive = false ∧ chk.write = false := by
-  have hacc := access_ok h l conf.mem
-  have hlive := conf.liveHolder
-  have hne := conf.otherHolder
-  have hroot := conf.sameRoot
-  have hov := conf.overlaps
-  simpa [hlive, hne, hroot, hov] using hacc
 
 end Millipede.Borrow.NoAlias
