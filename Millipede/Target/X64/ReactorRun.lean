@@ -602,6 +602,7 @@ private abbrev stubCore : StubCore link where
   patterns := Sel.patterns
   oneStep := Sel.oneStep
   facts := link_facts
+  isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   frameHoldsRoot := frameHoldsRoot
   stubStack_mod16 rootBytes := by
     show (8 + rootReserve rootBytes) % 16 = 0

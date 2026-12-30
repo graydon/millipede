@@ -800,6 +800,7 @@ private abbrev stubCore : StubCore link where
   patterns := patterns
   oneStep := oneStep
   facts := link_facts
+  isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   frameHoldsRoot := frameHoldsRoot
   stubStack_mod16 rootBytes := by
     show (16 + roundUp16 rootBytes) % 16 = 0

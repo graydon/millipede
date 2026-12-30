@@ -354,15 +354,19 @@ public structure StubCore (L : LinkTarget) where
   argReg_at0 : L.kit.conv.args[0]? = some argReg
   /-- initial machine state memory equals the loaded image memory -/
   startMem : ∀ loaded, L.mem (L.start loaded) = loaded.memory
+  /-- evidence that `L` targets Linux ELF -/
+  isElfLinux : IsElfLinux L
 
 /-- Every `StubCore` satisfies `ReactorCode.CallEntersEnv` for any valid `HeadlineRun`. -/
 private theorem StubCore.callEntersEnv {L : LinkTarget} (core : StubCore L) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) :
     ReactorCode.CallEntersEnv L run := by
-  have info := StackInfo.ofPlaced (load_stack (L := L) assumptions.loads)
+  have info := StackInfo.ofPlaced (load_stack (L := L) assumptions.loads core.isElfLinux)
   have htop := info.topAligned
   have hmod := core.stubStack_mod16 (run.rootBytes L.width)
-  have fits := code.stackFits core.facts core.frameHoldsRoot assumptions
+  have fits :=
+    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+      assumptions
   have hroot := fits.root
   refine ⟨core.laws, core.patterns, fits, ?_, core.retBytes_le⟩
   simp only [HeadlineRun.rootAddr] at hroot ⊢
@@ -390,7 +394,9 @@ private theorem StubCore.rootSpIn {L : LinkTarget} (core : StubCore L) {run : He
       code.InFrame state →
         ∀ {low : Nat}, low ≤ run.rootAddr L → L.SpIn low (run.rootAddr L) state := by
   intro state frame low hlow
-  have fits := code.stackFits core.facts core.frameHoldsRoot assumptions
+  have fits :=
+    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+      assumptions
   have hbelow := fits.belowBits
   have hroot := fits.root
   have rootNat : (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L :=
@@ -609,7 +615,9 @@ public theorem StubCore.initEnters_call {L : LinkTarget} (core : StubCore L) {ru
         prefLen + 1 ≤ (L.stubSteps (run.rootBytes L.width)).1 →
         InitEnters code (codeAddr code.placement code.asm (prefLen + 1) L.wordBits) := by
   intro prefLen steps1 mid pro reaches getCall hArg bound
-  have fits := code.stackFits core.facts core.frameHoldsRoot assumptions
+  have fits :=
+    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+      assumptions
   have hroot := fits.root
   obtain ⟨entry, callOut⟩ :=
     code.call_enters (core.callEntersEnv assumptions code) (callee := code.init) (state := mid)
@@ -635,7 +643,9 @@ public theorem StubCore.initEnters_move {L : LinkTarget} (core : StubCore L) {ru
         InitEnters code (codeAddr code.placement code.asm (prefLen + 2) L.wordBits) := by
   intro prefLen steps1 mid pro ready bound
   obtain ⟨steps2, entry, ent⟩ := core.moveAndCall ready
-  have fits := code.stackFits core.facts core.frameHoldsRoot assumptions
+  have fits :=
+    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+      assumptions
   have hroot := fits.root
   have hFewer1 := pro.fewer
   have hPos2 := ent.positive

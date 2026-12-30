@@ -501,6 +501,7 @@ private abbrev stubCore {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.tar
   patterns := pat
   oneStep := oneStep ls
   facts := ready.facts
+  isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   frameHoldsRoot rootBytes := by
     dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
     simp only [reactorStack, roundUp16]
@@ -582,7 +583,8 @@ public def reactorRun_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.ta
           rw [hstart]
           simp [LinkTargetSpec.linkTarget, linkTargetOf, MachState.get, startState, info.pointer]⟩
     initEnters := fun {run} assumptions code reaches => by
-      have fits := code.stackFits ready.facts core.frameHoldsRoot assumptions
+      have fits :=
+        code.stackFits_of (StackBoundsReady.linux ready.facts core.frameHoldsRoot) assumptions
       have info := StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads)
       have hbelow : run.config.stackTop < 2 ^ spec.xlen := by
         simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits
