@@ -362,6 +362,38 @@ public theorem setup_runs : target.SetupRunsFor target.trapReady := by
 
 /-! ## The trap -/
 
+/-- Post-copy state reached by `mov r11, rax` after a non-exiting `syscall`. This is proof-only
+evidence. -/
+public structure TrapReturnCopy (site : StepAt) (outcome : CallOutcome 64)
+    (next final : MachState) : Prop where
+  /-- `mov r11, rax` runs straight from `next` to `final` -/
+  straight : target.Straight [.movRR .r11 .rax] next final
+  /-- `r11` holds the syscall's result word -/
+  r11 : final.regs .r11 = outcome.results.head?
+  /-- every register outside `saveOrder` and `scratchRegs` is preserved -/
+  keptRegs : ∀ r, r ∉ saveOrder → r ∉ scratchRegs → final.regs r = site.state.regs r
+  /-- every register defined before the syscall remains defined -/
+  defRegs : ∀ r, (site.state.regs r).isSome → (final.regs r).isSome
+  /-- memory equals `outcome.mem` -/
+  mem : final.mem = outcome.mem
+  /-- no byte is undefined -/
+  defined : ∀ a, final.undef a = false
+  /-- world equals `outcome.world` -/
+  world : final.world = outcome.world
+  /-- the machine remains running -/
+  running : final.exitStatus = none
+
+/-- Non-exiting return outcome of stepping an assembled `syscall` trap. This is proof-only
+evidence. -/
+public structure TrapReturnOut (site : StepAt) (outcome : CallOutcome 64) (next : MachState) :
+    Prop where
+  /-- the machine remains running after the trap -/
+  running : next.exitStatus = none
+  /-- `rip` advances to `site.pc + 1` -/
+  rip : next.rip = codeAddr site.placement site.asm (site.pc + 1)
+  /-- `mov r11, rax` copies the return word into `r11` and satisfies `TrapReturnCopy` -/
+  copied : ∃ final, TrapReturnCopy site outcome next final
+
 /-- Outcome of stepping an assembled `syscall` trap, matching `SelTarget.Patterns.trap_step`. This
 is proof-only evidence. -/
 public structure TrapOut (site : StepAt) (vals : List (BitVec 64)) (outcome : CallOutcome 64)
@@ -375,29 +407,26 @@ public structure TrapOut (site : StepAt) (vals : List (BitVec 64)) (outcome : Ca
   /-- exiting syscalls set `exitStatus` -/
   onExit : linuxSyscallExits (vals.headD 0).toNat = true → next.exitStatus.isSome
   /-- non-exiting syscalls continue at `site.pc + 1` and copy the return value into `r11` -/
-  onReturn :
-    linuxSyscallExits (vals.headD 0).toNat = false →
-      next.exitStatus = none ∧
-        next.rip = codeAddr site.placement site.asm (site.pc + 1) ∧
-        ∃ final,
-          target.Straight [.movRR .r11 .rax] next final ∧
-            final.regs .r11 = outcome.results.head? ∧
-            (∀ r, r ∉ saveOrder → r ∉ scratchRegs → final.regs r = site.state.regs r) ∧
-            (∀ r, (site.state.regs r).isSome → (final.regs r).isSome) ∧
-            final.mem = outcome.mem ∧
-            (∀ a, final.undef a = false) ∧ final.world = outcome.world ∧ final.exitStatus = none
+  onReturn : linuxSyscallExits (vals.headD 0).toNat = false → TrapReturnOut site outcome next
+
+/-- Preconditions for `trap_step` at an assembled `syscall`. This is proof-only evidence. -/
+public structure TrapReady (site : StepAt) (vals : List (BitVec 64)) (outcome : CallOutcome 64) :
+    Prop where
+  /-- the syscall number and arguments sit in their ABI registers -/
+  ready : trapReady site.state vals
+  /-- no byte is undefined -/
+  defined : ∀ a, site.state.undef a = false
+  /-- the syscall specification performs `vals` yielding `outcome` -/
+  perform :
+    site.env.syscalls.perform site.env.oracle site.state.world site.state.mem vals = some outcome
 
 /-- The trap makes the system call in one step at an assembled `syscall`. -/
 public theorem trap_step {site : StepAt} {vals : List (BitVec 64)} {outcome : CallOutcome 64}
-    (ready : StepAtReady site .syscall)
-    (h :
-      trapReady site.state vals ∧
-        (∀ a, site.state.undef a = false) ∧
-        site.env.syscalls.perform site.env.oracle site.state.world site.state.mem vals =
-          some outcome) :
+    (ready : StepAtReady site .syscall) (trap : TrapReady site vals outcome) :
     ∃ next, TrapOut site vals outcome next := by
-  obtain ⟨htrap, hdef, hperform⟩ := h
-  obtain ⟨number, rest, hfields⟩ := htrap
+  have hdef := trap.defined
+  have hperform := trap.perform
+  obtain ⟨number, rest, hfields⟩ := trap.ready
   obtain ⟨hvalsEq, harity, hrax⟩ := hfields
   obtain ⟨hraxEq, hargs⟩ := hrax
   rw [hvalsEq] at hperform
@@ -441,19 +470,19 @@ public theorem trap_step {site : StepAt} {vals : List (BitVec 64)} {outcome : Ca
   cases hbuf : (site.env.syscalls.buffers number.toNat (rest.map (·.toNat))).output <;>
     exact
       ⟨by simp [exits], rfl, _,
-        (StraightRun.setReg (instr := .movRR .r11 .rax) (r := .r11) (val := result) (fl :=
-            site.state.flags)
-            ⟨by simp [keepsRsp], by
-              simp [execPlain, MachState.setReg, MachState.forgetRegs,
-                MachState.markBytes]⟩).straight,
-        by simp [results, MachState.setReg], fun r => by
-        cases r <;>
-          simp [saveOrder, scratchRegs, MachState.setReg, MachState.forgetRegs,
-            MachState.markBytes],
-        fun r h => by
-        cases r <;> simp_all [MachState.setReg, MachState.forgetRegs, MachState.markBytes], by
-        simp [MachState.setReg], fun a => by
-        simp [MachState.setReg, MachState.forgetRegs, MachState.markBytes, hdef], rfl, by
-        simp [exits, MachState.setReg]⟩
+        ⟨(StraightRun.setReg (instr := .movRR .r11 .rax) (r := .r11) (val := result) (fl :=
+              site.state.flags)
+              ⟨by simp [keepsRsp], by
+                simp [execPlain, MachState.setReg, MachState.forgetRegs,
+                  MachState.markBytes]⟩).straight,
+          by simp [results, MachState.setReg], fun r => by
+          cases r <;>
+            simp [saveOrder, scratchRegs, MachState.setReg, MachState.forgetRegs,
+              MachState.markBytes],
+          fun r h => by
+          cases r <;> simp_all [MachState.setReg, MachState.forgetRegs, MachState.markBytes], by
+          simp [MachState.setReg], fun a => by
+          simp [MachState.setReg, MachState.forgetRegs, MachState.markBytes, hdef], rfl, by
+          simp [exits, MachState.setReg]⟩⟩
 
 end Millipede.X64.Sel

@@ -15,9 +15,8 @@ register, memory, and undefinedness `Footprint`, and `Hoare` lifts `PureRun` int
 Hoare logic with `Hoare.seq`, `Hoare.frame`, `Hoare.widen`, and `Hoare.forRange`.
 
 For instruction-selection proofs over `SelTarget`, `StraightRun` and `StraightHoare` package
-`SelTarget.Straight` with a `SelFootprint` of written registers and frame words, and `SpRun` and
-`SpHoare` package `SelTarget.RunsIn` with an `SpFrame` combining stack-pointer bounds and write
-footprints.
+`SelTarget.Straight` with a `SelFootprint` of written registers and frame words, and `SpRun`
+packages `SelTarget.RunsIn` with an `SpFrame` combining stack-pointer bounds and write footprints.
 -/
 
 namespace Millipede.Backend
@@ -324,7 +323,7 @@ public theorem Hoare.forRange {m : MachModel} {fp : Footprint m.Reg} {stepLen : 
     rw [Nat.succ_mul]
     exact rPrev.seqSame rNext
 
-/-! ## Target-generic code-list Hoare runs (`StraightRun`, `StraightHoare`, `SpRun`, `SpHoare`) -/
+/-! ## Target-generic code-list Hoare runs (`StraightRun`, `StraightHoare`, `SpRun`) -/
 
 /-- Explicit list of registers and frame word addresses modified by a selected instruction
 sequence. This is data. -/

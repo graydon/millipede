@@ -62,7 +62,7 @@ public structure BinRcxReady (b : BinSite) : Prop where
   kept : target.KeptHeld b.site.ctx b.site.pc b.site.dst b.site.state
 
 /-- Lifts a `StraightPatOut` into `BinDoneSite`. -/
-public theorem binDone_of_straight {site : PatSite} {code : List Instr} {value : BitVec 64}
+private theorem binDone_of_straight {site : PatSite} {code : List Instr} {value : BitVec 64}
     (body : target.InBody site.base site.ctx.frame.stackBytes site.state)
     (out : ∃ next, StraightPatOut site code value site.state next) :
     BinDoneSite site code value := by
@@ -96,12 +96,12 @@ private theorem unary_result_runs {site : PatSite} {dst : Loc Reg} {pre : List I
   obtain ⟨resNotRsp, resOk⟩ := resultReg_ok dstOk
   exact
     binDone_of_straight ready.body
-      (finish_scratch ready.body dstOk (rPre.append (StraightRun.setReg ⟨keeps, ran⟩))
-        (fun r hr => by
+      (finish_scratch
+        ⟨ready.body, dstOk, rPre.append (StraightRun.setReg ⟨keeps, ran⟩), fun r hr => by
           rcases List.mem_append.mp hr with hr | hr <;>
             · rw [List.mem_singleton.mp hr]
-              exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr))
-        (by simp [MachState.setReg]) resOk)
+              exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr),
+          by simp [MachState.setReg], resOk⟩)
 
 /-! ## In-place two-operand patterns (`bin_alu`, `bin_mul`) -/
 
@@ -206,15 +206,16 @@ private theorem inPlace_bin_runs {b : BinSite} {rhsCode : List Instr} {instr : I
   obtain ⟨m2, r2, hrest⟩ := hstep m1 rhsKept held1
   exact
     binDone_of_straight ready.siteOk.body
-      (finish_scratch ready.siteOk.body ip.dstOk ((r1.append r2).append (StraightRun.setReg hrest))
-        (fun r hr => by
+      (finish_scratch
+        ⟨ready.siteOk.body, ip.dstOk, (r1.append r2).append (StraightRun.setReg hrest), fun r hr =>
+          by
           have hr' : r ∈ ([t] ++ [.r10]) ++ [t] := hr
           simp only [List.mem_append, List.mem_singleton] at hr'
           rcases hr' with (rfl | rfl) | rfl
           · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr)
           · exact .inl rfl
-          · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr))
-        (by simp [MachState.setReg]) ip.isR11OrDst)
+          · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr), by simp [MachState.setReg],
+          ip.isR11OrDst⟩)
 
 /-- The ALU pattern computes in the destination's register, or in `r11` when `rhs` reads it. -/
 public theorem bin_alu {b : BinSite} {op : BinOp} {aluOp : AluOp} (ready : BinPatReady b)
@@ -362,16 +363,14 @@ public theorem bin_setcc {b : BinSite} {op : BinOp} {cond : Cond} (ready : BinPa
         rfl⟩
   have hdone :=
     binDone_of_straight ready.siteOk.body
-      (finish_scratch (value := op.eval b.inputs.lhsVal b.inputs.rhsVal) ready.siteOk.body dstOk
-        (rOps.append (rCmp.append rSet))
-        (fun r hr => by
+      (finish_scratch (value := op.eval b.inputs.lhsVal b.inputs.rhsVal)
+        ⟨ready.siteOk.body, dstOk, rOps.append (rCmp.append rSet), fun r hr => by
           have hr' : r ∈ [.r11, .r10] ++ ([] ++ [res]) := hr
           simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, false_or] at hr'
           rcases hr' with (rfl | rfl) | rfl
           · exact .inr (.inl rfl)
           · exact .inl rfl
-          · exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr))
-        (by simp [MachState.setReg, res]) resOk)
+          · exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr), by simp [MachState.setReg, res], resOk⟩)
   have hcode :
     selectSetcc cond b.site.dst (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs) =
       (((toReg .r11 (b.site.ctx.src b.inputs.lhs)).code ++
@@ -489,7 +488,7 @@ private theorem binWithRcx_runs {b : BinSite} {spot : Spot} (ready : BinRcxReady
   rw [hrhs]
   exact
     binDone_of_straight ready.base.siteOk.body
-      (finish_straight ready.base.siteOk.body dstOk rAll.straight hPat hR11 (.inl rfl))
+      (finish_straight ⟨ready.base.siteOk.body, dstOk, rAll.straight, hPat, hR11, .inl rfl⟩)
 
 /-- The shift patterns run by an immediate or by `cl`, keeping a live `rcx` in `r10`. -/
 public theorem bin_shift {b : BinSite} {op : BinOp} {sop : ShiftOp} (ready : BinRcxReady b)

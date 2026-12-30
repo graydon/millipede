@@ -432,32 +432,39 @@ public theorem patterns : target.Patterns where
     addrHeld
     loaded := by
     obtain ⟨next, out⟩ :=
-      load_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok addrOk
-        addrHeld loaded
+      load_runs (site := { ctx, pc, base, dst := ctx.spot dst, state })
+        ⟨rfl, selected, body, ok, addrOk, addrHeld, loaded⟩
     exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
   store_runs ctx base state width addr offset src code addrVal value mem selected body addrOk srcOk
     addrHeld srcHeld
     stored := by
-    obtain ⟨next, out⟩ := store_runs selected body addrOk srcOk addrHeld srcHeld stored
+    obtain ⟨next, out⟩ := store_runs ⟨selected, body, addrOk, srcOk, addrHeld, srcHeld, stored⟩
     exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
   loadIdx_runs ctx pc base state dst width baseOp indexOp scale offset code x y value selected body
     ok baseOk indexOk baseHeld indexHeld
     loaded := by
     obtain ⟨next, out⟩ :=
-      loadIdx_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok
-        baseOk indexOk baseHeld indexHeld loaded
+      loadIdx_runs (site := { ctx, pc, base, dst := ctx.spot dst, state })
+        ⟨rfl, selected, body, ok, baseOk, indexOk, baseHeld, indexHeld, loaded⟩
     exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
   storeIdx_runs ctx base state width baseOp indexOp scale offset src code x y value mem selected
     body baseOk indexOk srcOk baseHeld indexHeld srcHeld
     stored := by
     obtain ⟨next, out⟩ :=
-      storeIdx_runs selected body baseOk indexOk srcOk baseHeld indexHeld srcHeld stored
+      storeIdx_runs ⟨selected, body, baseOk, indexOk, srcOk, baseHeld, indexHeld, srcHeld, stored⟩
     exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
   idx_noLabels := idx_noLabels
-  jnz_runs ctx _ state loc label value _ _ held :=
-    (jnz_runs (ctx := ctx) (label := label) held).existsSplit
-  jcmp_runs ctx _ state cmp lhs rhs label _ _ body lhsOk rhsOk lhsHeld rhsHeld :=
-    (jcmp_runs (ctx := ctx) (label := label) body lhsOk rhsOk lhsHeld rhsHeld).existsSplit
+  jnz_runs ctx _ state loc label value _ _ held := by
+    obtain ⟨split, out⟩ := jnz_runs (ctx := ctx) (label := label) held
+    exact
+      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctl, out.straight,
+        out.holdsNext, out.scratchWrites⟩
+  jcmp_runs ctx _ state cmp lhs rhs label _ _ body lhsOk rhsOk lhsHeld rhsHeld := by
+    obtain ⟨split, out⟩ :=
+      jcmp_runs (ctx := ctx) (label := label) ⟨body, lhsOk, rhsOk, lhsHeld, rhsHeld⟩
+    exact
+      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctl, out.straight,
+        out.holdsNext, out.scratchWrites⟩
   pieces_noLabels := pieces_noLabels
   enter_runs := enter_runs
   leave_runs := leave_runs
@@ -471,16 +478,16 @@ public theorem patterns : target.Patterns where
     room writable
     defined := by
     obtain ⟨next, out⟩ :=
-      call_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩ symbol
-        notC spHeld room writable defined
+      call_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
+        ⟨symbol, notC, spHeld, room, writable, defined⟩
     exact
       ⟨next, out.stepped, out.rip, out.rsp, out.retLoad, out.keptRegs, out.bytes, out.regions,
         out.defined, out.world, out.running⟩
   ccall_step env placement instrs asm state i sym addr sp meaning args linMem hidden outcome placed
     get rip running symbol cCall _ spHeld aligned room writable defined _ argsAt view
     meaningOk :=
-    ccall_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩ symbol
-      cCall spHeld aligned room writable defined argsAt view meaningOk
+    ccall_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
+      ⟨symbol, cCall, spHeld, aligned, room, writable, defined, argsAt, view, meaningOk⟩
   hccall_step := by
     intro env pl ins asm st i sym addr sp m args lm hid out isSome
     exact absurd isSome (by decide)
@@ -490,6 +497,11 @@ public theorem patterns : target.Patterns where
     obtain ⟨next, out⟩ :=
       trap_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
         ⟨ready, defined, perform⟩
-    exact ⟨next, out.stepped, out.rsp, out.world, out.onExit, out.onReturn⟩
+    refine ⟨next, out.stepped, out.rsp, out.world, out.onExit, fun exits => ?_⟩
+    have ret := out.onReturn exits
+    obtain ⟨final, cp⟩ := ret.copied
+    exact
+      ⟨ret.running, ret.rip, final, cp.straight, cp.r11, cp.keptRegs, cp.defRegs, cp.mem,
+        cp.defined, cp.world, cp.running⟩
 
 end Millipede.X64.Sel

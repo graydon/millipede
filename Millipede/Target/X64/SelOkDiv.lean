@@ -66,42 +66,52 @@ private theorem writes_wideRegs (state : MachState) (raxVal rdxVal r11Val : BitV
       state.rip flags
   exact writes_mono (writes_trans (writes_trans s1 s2) s3) (by simp [wideRegs]) (by simp)
 
+/-- Preconditions for `run_saves` storing live wide registers to their save slots. This is
+proof-only evidence. -/
+private structure SaveReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg)
+    (state : MachState) : Prop where
+  /-- `state` lies in the body of the frame -/
+  body : target.InBody base ctx.frame.stackBytes state
+  /-- the frame uses 8-byte words -/
+  wordBytes : ctx.frame.wordBytes = 8
+  /-- all save slots are allocated -/
+  saveSlots : ctx.frame.saveSlots = saveOrder.length
+  /-- no register is saved twice -/
+  nodup : kept.Nodup
+  /-- every register to save is `rax` or `rdx` and holds a defined word -/
+  regs : ∀ r ∈ kept, (r = .rax ∨ r = .rdx) ∧ (state.regs r).isSome
+
 /-- Storing the live subset `kept ⊆ {rax, rdx}` to their save slots runs straight, writes only
 those save-slot words, and leaves each register's word in its slot. -/
-private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (state : MachState) :
-    target.InBody base ctx.frame.stackBytes state →
-      ctx.frame.wordBytes = 8 →
-      ctx.frame.saveSlots = saveOrder.length →
-      kept.Nodup →
-      (∀ r ∈ kept, (r = .rax ∨ r = .rdx) ∧ (state.regs r).isSome) →
-      ∃ next,
-        StraightRun target (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r)
-            ⟨[], kept.map fun r => base.toNat + saveOffset ctx r⟩ state next ∧
-          ∀ r ∈ kept, target.spotValue next (.slot (saveOffset ctx r)) = state.regs r := by
+private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (state : MachState)
+    (ready : SaveReady ctx base kept state) :
+    ∃ next,
+      StraightRun target (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r)
+          ⟨[], kept.map fun r => base.toNat + saveOffset ctx r⟩ state next ∧
+        ∀ r ∈ kept, target.spotValue next (.slot (saveOffset ctx r)) = state.regs r := by
   induction kept generalizing state with
-  | nil =>
-    intro _hBody _hWb _hSlots _hNodup _hRegs
-    exact ⟨state, StraightRun.refl target state, by simp⟩
-  | cons r rest ih =>
-    intro body hwb hslots hnodup hregs
-    obtain ⟨hrax, hrdx, hfits⟩ := saveOffset_ok ctx hwb hslots
-    have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := body.noWrap
-    have hr : r = .rax ∨ r = .rdx := (hregs r (by simp)).1
+  | nil => exact ⟨state, StraightRun.refl target state, by simp⟩
+  | cons r rest
+    ih =>
+    obtain ⟨hrax, hrdx, hfits⟩ := saveOffset_ok ctx ready.wordBytes ready.saveSlots
+    have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
+    have hr : r = .rax ∨ r = .rdx := (ready.regs r (by simp)).1
     have offsetFits : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
       rcases hr with rfl | rfl <;> omega
-    obtain ⟨val, held⟩ := Option.isSome_iff_exists.mp (hregs r (by simp)).2
-    have hwr0 : state.mem.writable base.toNat ctx.frame.stackBytes = true := body.writable
+    obtain ⟨val, held⟩ := Option.isSome_iff_exists.mp (ready.regs r (by simp)).2
+    have hwr0 : state.mem.writable base.toNat ctx.frame.stackBytes = true := ready.body.writable
     have hwr : state.mem.writable (base.toNat + saveOffset ctx r) 8 = true :=
       SelTarget.writable_sub hwr0 (by omega) (by omega)
     obtain ⟨m1, r1, hslot1⟩ :=
       hoare_storeSlot (offset := saveOffset ctx r) (addr := base.toNat + saveOffset ctx r) (src :=
-        r) (value := val) state ⟨addr_rsp body.sp (by omega), hwr, held⟩
-    have body1 : target.InBody base ctx.frame.stackBytes m1 := r1.inBody body
+        r) (value := val) state ⟨addr_rsp ready.body.sp (by omega), hwr, held⟩
+    have body1 : target.InBody base ctx.frame.stackBytes m1 := r1.inBody ready.body
     obtain ⟨next, rRest, hsavedRest⟩ :=
-      ih m1 body1 hwb hslots (List.nodup_cons.mp hnodup).2 fun r' hr' =>
-        ⟨(hregs r' (by simp [hr'])).1, by
-          rw [writes_kept r1.writes List.not_mem_nil]
-          exact (hregs r' (by simp [hr'])).2⟩
+      ih m1
+        ⟨body1, ready.wordBytes, ready.saveSlots, (List.nodup_cons.mp ready.nodup).2, fun r' hr' =>
+          ⟨(ready.regs r' (by simp [hr'])).1, by
+            rw [writes_kept r1.writes List.not_mem_nil]
+            exact (ready.regs r' (by simp [hr'])).2⟩⟩
     refine ⟨next, r1.append rRest, fun r' hr' => ?_⟩
     rcases List.mem_cons.mp hr' with rfl | inRest
     · have spNext : next.regs .rsp = some base := rRest.straight.sp.trans body1.sp
@@ -112,9 +122,10 @@ private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (s
         intro w hw
         obtain ⟨other, hother, rfl⟩ := List.mem_map.mp hw
         have hne : r' ≠ other := fun eq => by
-          rw [eq] at hnodup
-          exact (List.nodup_cons.mp hnodup).1 hother
-        have ho : other = .rax ∨ other = .rdx := (hregs other (by simp [hother])).1
+          have hnd := ready.nodup
+          rw [eq] at hnd
+          exact (List.nodup_cons.mp hnd).1 hother
+        have ho : other = .rax ∨ other = .rdx := (ready.regs other (by simp [hother])).1
         erw [SelTarget.wordAt_addr base (by omega)]
         change
           base.toNat + saveOffset ctx r' + 8 ≤ base.toNat + saveOffset ctx other ∨
@@ -326,12 +337,12 @@ private theorem wide_start (site : PatSite) (inputs : BinInputs)
   obtain ⟨afterRhs, rRhs, hR11⟩ :=
     hoare_moveTo_reg .r11 (by decide) (site.ctx.src inputs.rhs) site.state ready.operands.rhsHeld
   obtain ⟨afterSaves, rSaves, hSaved⟩ :=
-    run_saves (wideKept site.ctx site.pc site.dst) afterRhs (rRhs.inBody ready.wide.body)
-      ready.wide.wordBytes ready.wide.saveSlots (wideKept_nodup site.ctx site.pc site.dst)
-      fun r hr =>
-      ⟨(mem_wideKept hr).1, by
-        rw [keptReg rRhs r (wideKept_ne hr).1]
-        exact ready.wide.kept r (mem_wideKept hr).2⟩
+    run_saves (wideKept site.ctx site.pc site.dst) afterRhs
+      ⟨rRhs.inBody ready.wide.body, ready.wide.wordBytes, ready.wide.saveSlots,
+        wideKept_nodup site.ctx site.pc site.dst, fun r hr =>
+        ⟨(mem_wideKept hr).1, by
+          rw [keptReg rRhs r (wideKept_ne hr).1]
+          exact ready.wide.kept r (mem_wideKept hr).2⟩⟩
   have r12 := rRhs.append rSaves
   have lhsKept := wide_start_lhs_kept ready.wide ready.operands r12.writes
   obtain ⟨afterStart, rLhs, hRax⟩ :=
@@ -410,7 +421,7 @@ private theorem wide_finish_runs {site : PatSite} {before : MachState} {value : 
         rcases (mem_wideKept hr).1 with rfl | rfl <;> decide⟩
   have hR11 : afterRestore.regs .r11 = some value :=
     (rRest.kept .r11 fun h => (wideKept_ne h).1 rfl).trans r11
-  exact finish_straight ready.body ready.dstOk rRest.straight hPat hR11 (.inl rfl)
+  exact finish_straight ⟨ready.body, ready.dstOk, rRest.straight, hPat, hR11, .inl rfl⟩
 
 /-! ## Division pattern -/
 
