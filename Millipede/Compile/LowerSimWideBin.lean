@@ -8,12 +8,10 @@ import Millipede.Core.Sem
 # Simulation of wide 64-bit binary operations on 32-bit targets
 
 Simulation proofs for shifts, division, modulo, and top-level dispatch of `binWideCode`, driven by
-`LowerSimHoare` Hoare triples (`FlatSpec.seqs_cons`, `FlatSpec.ite`, `FlatSpec.frame`,
-`FlatSpec.of_isPure`, `WidePairPost.of_flatSpec`) and the limb homomorphism in `LowerSimLimb64`.
-`binWide_shl_reaches` handles 64-bit left shifts, `binWide_shr_reaches` handles logical and
-arithmetic right shifts, `binWide_udiv_reaches` and `binWide_sdiv_reaches` handle unsigned and
-signed 64-bit division and modulo, and `binWideCode_reaches` dispatches all non-comparison 64-bit
-binary operators.
+`LowerSimHoare` Hoare triples and the limb homomorphism in `LowerSimLimb64`. `binWide_shl_reaches`
+handles 64-bit left shifts, `binWide_shr_reaches` handles logical and arithmetic right shifts,
+`binWide_udiv_reaches` and `binWide_sdiv_reaches` handle unsigned and signed 64-bit division and
+modulo, and `binWideCode_reaches` dispatches all non-comparison 64-bit binary operators.
 -/
 
 namespace Millipede.Lower.Sim
@@ -68,11 +66,15 @@ private theorem bv32_sub_ge32_shift {b : Nat} (hbGe32 : 32 ≤ b) (hbLt64 : b < 
 
 /-! ## Wide 64-bit shifts -/
 
-/-- Precondition holding the evaluated low/high limbs of `lhs` and low limb of `rhs` for shifts. -/
-private abbrev ShiftPre (c : WideBinCtx) (st : Flat.State 32) : Prop :=
-  c.lhsLo.eval st.frame = lo32 (BitVec.ofNat 64 c.lhsVal) ∧
-    c.lhsHi.eval st.frame = hi32 (BitVec.ofNat 64 c.lhsVal) ∧
-    c.rhsLo.eval st.frame = BitVec.ofNat 32 c.rhsVal
+/-- Precondition holding the evaluated low/high limbs of `lhs` and low limb of `rhs` for shifts.
+This is proof-only evidence. -/
+private structure ShiftPre (c : WideBinCtx) (st : Flat.State 32) : Prop where
+  /-- low 32-bit limb of `lhs` -/
+  lhsLo : c.lhsLo.eval st.frame = lo32 (BitVec.ofNat 64 c.lhsVal)
+  /-- high 32-bit limb of `lhs` -/
+  lhsHi : c.lhsHi.eval st.frame = hi32 (BitVec.ofNat 64 c.lhsVal)
+  /-- low 32-bit limb of `rhs` holding the shift amount -/
+  rhsLo : c.rhsLo.eval st.frame = BitVec.ofNat 32 c.rhsVal
 
 /-- Postcondition holding the low and high 32-bit limbs of `c.resultVal` in `(c.dstLo, c.dstHi)`. -/
 private abbrev PairOut (c : WideBinCtx) (st : Flat.State 32) : Prop :=
@@ -91,8 +93,10 @@ private structure WideShiftBranches (c : WideBinCtx) (ltBranch geBranch : Flat.S
               [.bin (c.alloc.nextSlot + 1) .ult c.rhsLo (.imm 32),
                 .ite (.slot (c.alloc.nextSlot + 1)) ltBranch geBranch])] =
       c.code
-  /-- slot counter does not decrease and work bound is unchanged -/
-  allocOk : c.alloc.nextSlot ≤ c.after.nextSlot ∧ c.after.work = c.alloc.work
+  /-- slot counter does not decrease -/
+  slotsLe : c.alloc.nextSlot ≤ c.after.nextSlot
+  /-- work bound is unchanged -/
+  workEq : c.after.work = c.alloc.work
   /-- shift amount fits below 64 -/
   rhsLt64 : c.rhsVal < 64
   /-- zero shift preserves `lhsVal` -/
@@ -144,16 +148,17 @@ private theorem wideShift_nonzero_spec {c : WideBinCtx} {ltBranch geBranch : Fla
           simp only [pureWrites, List.mem_singleton] at hd
           omega)
         fun st hPre =>
-        ⟨⟨(operand_eval_set_ge args.aloBelow (by omega)).trans hPre.1,
-            (operand_eval_set_ge args.ahiBelow (by omega)).trans hPre.2.1,
-            (operand_eval_set_ge args.bloBelow (by omega)).trans hPre.2.2⟩,
+        ⟨⟨(operand_eval_set_ge args.aloBelow (by omega)).trans hPre.lhsLo,
+            (operand_eval_set_ge args.ahiBelow (by omega)).trans hPre.lhsHi,
+            (operand_eval_set_ge args.bloBelow (by omega)).trans hPre.rhsLo⟩,
           by
-          simp only [runPure, set_slots_self, Operand.eval_imm, hPre.2.2, Flat.BinOp.eval,
+          simp only [runPure, set_slots_self, Operand.eval_imm, hPre.rhsLo, Flat.BinOp.eval,
             BitVec.toNat_ofNat, Nat.mod_eq_of_lt hMod32, show (32#32).toNat = 32 by decide]
           split <;> rfl⟩
   exact
     (hGuard.seqs_cons (ss := [_])
-          ((FlatSpec.ite_bool (cond := decide (c.rhsVal < 32))
+          ((FlatSpec.ite_bool (br :=
+                ⟨c.alloc.nextSlot + 1, decide (c.rhsVal < 32), ltBranch, geBranch⟩)
                 (fun hlt => br.onLt32 hPos (of_decide_eq_true hlt)) fun hge =>
                 br.onGe32 (Nat.le_of_not_lt (of_decide_eq_false hge))).conseq
             (fun _ h => ⟨h.1, by simpa using h.2⟩) fun _ h => h)).castCost
@@ -210,9 +215,10 @@ private theorem wideShift_dispatch {c : WideBinCtx} {ltBranch geBranch : Flat.St
         have hVal0 := br.onZero hPre.2
         dsimp only [runPure, seqs]
         exact
-          ⟨by simp only [Frame.set_slots, args.hrNe, ↓reduceIte, hPre.1.1, lo32_ofNat, hVal0], by
+          ⟨by simp only [Frame.set_slots, args.hrNe, ↓reduceIte, hPre.1.lhsLo, lo32_ofNat, hVal0],
+            by
             simp only [Frame.set_slots, ↓reduceIte, operand_eval_set_not_mem args.rloNot.ahi,
-              hPre.1.2.1, hi32_ofNat args.ha, hVal0]⟩
+              hPre.1.lhsHi, hi32_ofNat args.ha, hVal0]⟩
   have hIte :
     FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0
       (fun st =>
@@ -222,21 +228,23 @@ private theorem wideShift_dispatch {c : WideBinCtx} {ltBranch geBranch : Flat.St
           [.bin (c.alloc.nextSlot + 1) .ult c.rhsLo (.imm 32),
             .ite (.slot (c.alloc.nextSlot + 1)) ltBranch geBranch]))
       (PairOut c) :=
-    (FlatSpec.ite_bool (cond := decide (c.rhsVal = 0))
+    (FlatSpec.ite_bool (br :=
+          ⟨c.alloc.nextSlot, decide (c.rhsVal = 0),
+            seqs [.mov c.dstLo c.lhsLo, .mov c.dstHi c.lhsHi],
+            seqs
+              [.bin (c.alloc.nextSlot + 1) .ult c.rhsLo (.imm 32),
+                .ite (.slot (c.alloc.nextSlot + 1)) ltBranch geBranch]⟩)
           (fun h0 => hCopy.conseq (fun _ h => ⟨h, of_decide_eq_true h0⟩) fun _ h => h) fun hne =>
           wideShift_nonzero_spec req br (Nat.pos_of_ne_zero (of_decide_eq_false hne))).conseq
       (fun _ h => ⟨h.1, by simpa using h.2⟩) fun _ h => h
-  have hWorkEq := br.allocOk.2
-  refine WidePairPost.of_flatSpec br.allocOk.1 (by omega) ?_
+  have hWorkEq := br.workEq
+  refine WidePairPost.of_flatSpec br.slotsLe (by omega) ?_
   rw [← br.codeEq]
   exact ((wideShift_isZero_spec req br.rhsLt64).seqs_cons (ss := [_]) hIte).castCost (by omega)
 
 /-- Hoare spec for the `0 < rhsVal < 32` branch of 64-bit `shl`. -/
-private theorem shl_lt32_spec {c : WideBinCtx} (req : WideBinReq c)
-    (hRes :
-      BitVec.ofNat 64 (valNumber c.resultVal) = BitVec.ofNat 64 c.lhsVal <<< c.rhsVal ∧
-        valNumber c.resultVal < 2 ^ 64)
-    (hb : 0 < c.rhsVal ∧ c.rhsVal < 32) :
+private theorem shl_lt32_spec {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shl)
+    (hbPos : 0 < c.rhsVal) (hb32 : c.rhsVal < 32) :
     FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 (ShiftPre c)
       (seqs
         [.bin (c.alloc.nextSlot + 2) .sub (.imm 32) c.rhsLo,
@@ -248,34 +256,50 @@ private theorem shl_lt32_spec {c : WideBinCtx} (req : WideBinReq c)
   have args := req.args
   have hrLoLt := args.hrlo_lt
   have hrHiLt := args.hrhi_lt
+  have hB :=
+    binApply_w32_wide (bin := ⟨c.op, c.scalarTy, c.lhsVal, c.rhsVal, c.resultVal⟩) req.tyWide
+      ⟨args.ha, args.hb⟩ req.applied
+  have hRes64 :
+    BitVec.ofNat 64 (valNumber c.resultVal) = BitVec.ofNat 64 c.lhsVal <<< c.rhsVal := by
+    rcases req.tyWide with hTy | hTy <;>
+      simpa [hop, hTy, binOpOf, Flat.BinOp.eval, Nat.mod_eq_of_lt (by omega : c.rhsVal < 2 ^ 64),
+        Nat.mod_eq_of_lt (by omega : c.rhsVal < 64)] using hB.1
   refine
     pure_pair_spec rfl
       (fun d hd => by
         simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         omega)
       fun st hPre => ?_
-  have hLimbs :=
-    limbs_of_pair64 (pair64_shl_lt32 (BitVec.ofNat 64 c.lhsVal) hb.1 hb.2) hRes.1 hRes.2
+  have hLimbs := limbs_of_pair64 (pair64_shl_lt32 (BitVec.ofNat 64 c.lhsVal) hbPos hb32) hRes64 hB.2
   have hbMod : (BitVec.ofNat 32 c.rhsVal).toNat % 32 = c.rhsVal := by
     simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : c.rhsVal < 2 ^ 32),
-      Nat.mod_eq_of_lt hb.2]
+      Nat.mod_eq_of_lt hb32]
   refine ⟨?_, ?_⟩
   · dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge args.aloBelow,
       operand_eval_set_ge args.bloBelow, operand_eval_set_not_mem args.rhiNot.alo,
-      operand_eval_set_not_mem args.rhiNot.blo, hPre.1, hPre.2.2, Flat.BinOp.eval, hbMod]
+      operand_eval_set_not_mem args.rhiNot.blo, hPre.lhsLo, hPre.rhsLo, Flat.BinOp.eval, hbMod]
     exact hLimbs.1
   · dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe.symm,
       Operand.eval_slot, Operand.eval_imm, operand_eval_set_ge args.aloBelow,
-      operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bloBelow, hPre.1, hPre.2.1,
-      hPre.2.2, Flat.BinOp.eval, hbMod, bv32_sub_32_shift hb.1 hb.2]
+      operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bloBelow, hPre.lhsLo, hPre.lhsHi,
+      hPre.rhsLo, Flat.BinOp.eval, hbMod, bv32_sub_32_shift hbPos hb32]
     exact hLimbs.2
+
+/-- Shift-amount bound and allocator growth extracted from lowering 64-bit `shl` or `shr`. This is
+proof-only evidence. -/
+private structure WideShiftSetup (c : WideBinCtx) : Prop where
+  /-- shift amount is strictly below 64 -/
+  rhsLt64 : c.rhsVal < 64
+  /-- slot counter does not decrease -/
+  slotsLe : c.alloc.nextSlot ≤ c.after.nextSlot
+  /-- work bound is unchanged -/
+  workEq : c.after.work = c.alloc.work
 
 /-- Unpacks shift-amount bound and allocator growth for 64-bit `shl` and `shr`. -/
 private theorem wideShift_setup {c : WideBinCtx} (req : WideBinReq c)
-    (hop : c.op = .shl ∨ c.op = .shr) :
-    c.rhsVal < 64 ∧ c.alloc.nextSlot ≤ c.after.nextSlot ∧ c.after.work = c.alloc.work := by
+    (hop : c.op = .shl ∨ c.op = .shr) : WideShiftSetup c := by
   have hApp := req.applied
   have hbLt64 : c.rhsVal < 64 := by
     by_cases hb64 : c.rhsVal < 64
@@ -288,15 +312,18 @@ private theorem wideShift_setup {c : WideBinCtx} (req : WideBinReq c)
   rcases hop with hOp | hOp <;>
     · rw [hOp] at hL
       obtain ⟨-, hafter⟩ := Prod.mk.inj (Except.ok.inj hL)
-      rw [← hafter]
-      dsimp [binWideCode, freshSlot]
-      exact ⟨hbLt64, by omega, rfl⟩
+      refine ⟨hbLt64, ?_, ?_⟩
+      · rw [← hafter]
+        dsimp [binWideCode, freshSlot]
+        omega
+      · rw [← hafter]
 
 /-- Simulation proof for 64-bit `shl` lowered by `binWideCode`. -/
 private theorem binWide_shl_reaches {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shl) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have args := req.args
-  obtain ⟨hbLt64, hAllocOk⟩ := wideShift_setup req (.inl hop)
+  have hSetup := wideShift_setup req (.inl hop)
+  have hbLt64 := hSetup.rhsLt64
   have hB :=
     binApply_w32_wide (bin := ⟨c.op, c.scalarTy, c.lhsVal, c.rhsVal, c.resultVal⟩) req.tyWide
       ⟨args.ha, args.hb⟩ req.applied
@@ -312,12 +339,11 @@ private theorem binWide_shl_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
   have hrHiLt := args.hrhi_lt
   refine
     wideShift_dispatch req
-      ⟨hcode, hAllocOk, hbLt64, fun hb0 => by
+      ⟨hcode, hSetup.slotsLe, hSetup.workEq, hSetup.rhsLt64, fun hb0 => by
         have hNat := congrArg BitVec.toNat hRes64
         simpa [hb0, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hB.2, Nat.mod_eq_of_lt args.ha] using hNat,
-        fun hbPos hb32 => by
-        simpa [Nat.add_assoc] using shl_lt32_spec req ⟨hRes64, hB.2⟩ ⟨hbPos, hb32⟩, fun hbGe32 =>
-        ?_⟩
+        fun hbPos hb32 => by simpa [Nat.add_assoc] using shl_lt32_spec req hop hbPos hb32,
+        fun hbGe32 => ?_⟩
   refine
     pure_pair_spec rfl
       (fun d hd => by
@@ -325,15 +351,16 @@ private theorem binWide_shl_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
         omega)
       fun st hPre => ?_
   have hLimbs :=
-    limbs_of_pair64 (pair64_shl_ge32 (BitVec.ofNat 64 c.lhsVal) ⟨hbGe32, hbLt64⟩) hRes64 hB.2
+    limbs_of_pair64 (pair64_shl_ge32 (BitVec.ofNat 64 c.lhsVal) ⟨hbGe32, hSetup.rhsLt64⟩) hRes64
+      hB.2
   refine ⟨?_, ?_⟩
   · dsimp only [runPure, seqs]
     simp only [Frame.set_slots, ↓reduceIte]
     exact hLimbs.1
   · dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ↓reduceIte, args.hrNe.symm, Operand.eval_slot,
-      Operand.eval_imm, operand_eval_set_ge args.aloBelow, hPre.1, hPre.2.2, Flat.BinOp.eval,
-      bv32_sub_ge32_shift hbGe32 hbLt64]
+      Operand.eval_imm, operand_eval_set_ge args.aloBelow, hPre.lhsLo, hPre.rhsLo, Flat.BinOp.eval,
+      bv32_sub_ge32_shift hbGe32 hSetup.rhsLt64]
     exact hLimbs.2
 
 /-- Limb identities for 64-bit right shifts (`0 < b < 32` and `32 ≤ b < 64`), dispatching by
@@ -394,7 +421,7 @@ private theorem shr_limbs {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .s
 
 /-- Hoare spec for the `32 ≤ rhsVal < 64` branch of 64-bit `shr`. -/
 private theorem shr_ge32_spec {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shr)
-    (hb : 32 ≤ c.rhsVal ∧ c.rhsVal < 64) :
+    (hbGe : 32 ≤ c.rhsVal) (hbLt : c.rhsVal < 64) :
     FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 (ShiftPre c)
       (seqs
         [.bin (c.alloc.nextSlot + 3) .sub c.rhsLo (.imm 32),
@@ -405,7 +432,7 @@ private theorem shr_ge32_spec {c : WideBinCtx} (req : WideBinReq c) (hop : c.op 
   have args := req.args
   have hrLoLt := args.hrlo_lt
   have hrHiLt := args.hrhi_lt
-  have hShr := (shr_limbs req hop hb.2).2.1 hb.1
+  have hShr := (shr_limbs req hop hbLt).2.1 hbGe
   rcases req.tyWide with hTy | hTy <;>
     simp only [hTy, Scalar.signed, Bool.false_eq_true, ↓reduceIte] <;>
     refine
@@ -418,7 +445,7 @@ private theorem shr_ge32_spec {c : WideBinCtx} (req : WideBinReq c) (hop : c.op 
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ↓reduceIte, args.hrNe, Operand.eval_slot,
       Operand.eval_imm, operand_eval_set_not_mem args.rloNot.ahi, operand_eval_set_ge args.ahiBelow,
-      hPre.2.1, hPre.2.2, Flat.BinOp.eval, bv32_sub_ge32_shift hb.1 hb.2]
+      hPre.lhsHi, hPre.rhsLo, Flat.BinOp.eval, bv32_sub_ge32_shift hbGe hbLt]
     first
     | exact (hShr.1 hTy).1
     | exact (hShr.1 hTy).2
@@ -429,8 +456,8 @@ private theorem shr_ge32_spec {c : WideBinCtx} (req : WideBinReq c) (hop : c.op 
 private theorem binWide_shr_reaches {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shr) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have args := req.args
-  obtain ⟨hbLt64, hAllocOk⟩ := wideShift_setup req (.inr hop)
-  have hShr := shr_limbs req hop hbLt64
+  have hSetup := wideShift_setup req (.inr hop)
+  have hShr := shr_limbs req hop hSetup.rhsLt64
   have hL := req.lowered
   rw [hop] at hL
   obtain ⟨hcode, -⟩ := Prod.mk.inj (Except.ok.inj hL)
@@ -438,8 +465,8 @@ private theorem binWide_shr_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
   have hrHiLt := args.hrhi_lt
   refine
     wideShift_dispatch req
-      ⟨hcode, hAllocOk, hbLt64, hShr.2.2, fun hbPos hb32 => ?_, fun hbGe32 => by
-        simpa [Nat.add_assoc] using shr_ge32_spec req hop ⟨hbGe32, hbLt64⟩⟩
+      ⟨hcode, hSetup.slotsLe, hSetup.workEq, hSetup.rhsLt64, hShr.2.2, fun hbPos hb32 => ?_,
+        fun hbGe32 => by simpa [Nat.add_assoc] using shr_ge32_spec req hop hbGe32 hSetup.rhsLt64⟩
   refine
     pure_pair_spec rfl
       (fun d hd => by
@@ -453,80 +480,107 @@ private theorem binWide_shr_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
   · dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe,
       Operand.eval_slot, Operand.eval_imm, operand_eval_set_ge args.aloBelow,
-      operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bloBelow, hPre.1, hPre.2.1,
-      hPre.2.2, Flat.BinOp.eval, hbMod, bv32_sub_32_shift hbPos hb32]
+      operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bloBelow, hPre.lhsLo, hPre.lhsHi,
+      hPre.rhsLo, Flat.BinOp.eval, hbMod, bv32_sub_32_shift hbPos hb32]
     exact (hShr.1 hbPos hb32).1
   · dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge args.ahiBelow,
       operand_eval_set_ge args.bloBelow, operand_eval_set_not_mem args.rloNot.ahi,
-      operand_eval_set_not_mem args.rloNot.blo, hPre.2.1, hPre.2.2]
+      operand_eval_set_not_mem args.rloNot.blo, hPre.lhsHi, hPre.rhsLo]
     exact (hShr.1 hbPos hb32).2
 
 /-! ## Wide 64-bit unsigned division and modulo -/
 
+/-- Slot holding the low limb of the selected quotient or remainder after `udiv64Code`. -/
+private def udivOutLo (op : Core.BinOp) (n : Nat) : Nat :=
+  if op == Core.BinOp.div then n else n + 2
+
+/-- Slot holding the high limb of the selected quotient or remainder after `udiv64Code`. -/
+private def udivOutHi (op : Core.BinOp) (n : Nat) : Nat :=
+  if op == Core.BinOp.div then n + 1 else n + 3
+
+/-- Division or modulo operator, fixed scalar type, and nonzero divisor evidence. This is
+proof-only evidence. -/
+private structure DivModCase (c : WideBinCtx) (ty : Scalar) : Prop where
+  /-- operator is `div` or `mod` -/
+  op : c.op = .div ∨ c.op = .mod
+  /-- scalar type equals `ty` -/
+  tyEq : c.scalarTy = ty
+  /-- divisor is nonzero -/
+  rhsNe0 : c.rhsVal ≠ 0
+
+/-- Quotient and remainder limbs produced in slots `c.alloc.nextSlot .. + 3` by `udiv64Code`. This
+is proof-only evidence. -/
+private structure UdivLimbs (c : WideBinCtx) (st : Flat.State 32) : Prop where
+  /-- low limb of the unsigned quotient -/
+  qlo : st.frame.slots c.alloc.nextSlot = BitVec.ofNat 32 ((c.lhsVal / c.rhsVal) % 2 ^ 32)
+  /-- high limb of the unsigned quotient -/
+  qhi : st.frame.slots (c.alloc.nextSlot + 1) = BitVec.ofNat 32 ((c.lhsVal / c.rhsVal) / 2 ^ 32)
+  /-- low limb of the unsigned remainder -/
+  rlo : st.frame.slots (c.alloc.nextSlot + 2) = BitVec.ofNat 32 ((c.lhsVal % c.rhsVal) % 2 ^ 32)
+  /-- high limb of the unsigned remainder -/
+  rhi : st.frame.slots (c.alloc.nextSlot + 3) = BitVec.ofNat 32 ((c.lhsVal % c.rhsVal) / 2 ^ 32)
+
 /-- Unpacks the lowered monadic computation of unsigned 64-bit division or modulo. -/
-private theorem udiv_lower_ok {c : WideBinCtx} (req : WideBinReq c)
-    (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .u64) :
+private theorem udiv_lower_ok {c : WideBinCtx} (req : WideBinReq c) (hCase : DivModCase c .u64) :
     (do
         let (divCode, alloc1) ←
           udiv64Code c.lhsLo c.lhsHi c.rhsLo c.rhsHi c.alloc.nextSlot (c.alloc.nextSlot + 1)
               (c.alloc.nextSlot + 2) (c.alloc.nextSlot + 3)
               { c.alloc with nextSlot := c.alloc.nextSlot + 4 }
-        let outLo := if c.op == Core.BinOp.div then c.alloc.nextSlot else c.alloc.nextSlot + 2
-        let outHi := if c.op == Core.BinOp.div then c.alloc.nextSlot + 1 else c.alloc.nextSlot + 3
-        .ok (seqs [divCode, .mov c.dstLo (.slot outLo), .mov c.dstHi (.slot outHi)], alloc1)) =
+        .ok
+            (seqs
+                [divCode, .mov c.dstLo (.slot (udivOutLo c.op c.alloc.nextSlot)),
+                  .mov c.dstHi (.slot (udivOutHi c.op c.alloc.nextSlot))],
+              alloc1)) =
       .ok (c.code, c.after) := by
   have hL := req.lowered
-  rw [hty] at hL
-  rcases hop with hOp | hOp <;>
+  rw [hCase.tyEq] at hL
+  rcases hCase.op with hOp | hOp <;>
     · rw [hOp] at hL ⊢
       simp only [binWideCode, Scalar.signed, ↓reduceIte, Bool.not_false] at hL
       dsimp only [Bind.bind, Pure.pure, freshSlot, StateT.bind, StateT.pure, Except.bind,
         Except.pure, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet] at hL
       rw [show c.alloc.nextSlot + 1 + 1 + 1 + 1 = c.alloc.nextSlot + 4 by omega] at hL
+      simp only [udivOutLo, udivOutHi, beq_self_eq_true, ↓reduceIte,
+        show (Core.BinOp.mod == Core.BinOp.div) = false by decide, Bool.false_eq_true]
+      simp only [Nat.add_assoc] at hL ⊢
       exact hL
 
 /-- Selects the quotient or remainder output limbs after `udiv64Code` for unsigned `div`/`mod`. -/
 private theorem udiv_select_spec {c : WideBinCtx} {stDiv : Flat.State 32} (req : WideBinReq c)
-    (hCase : (c.op = .div ∨ c.op = .mod) ∧ c.scalarTy = .u64 ∧ c.rhsVal ≠ 0)
-    (hDiv :
-      stDiv.frame.slots c.alloc.nextSlot = BitVec.ofNat 32 ((c.lhsVal / c.rhsVal) % 2 ^ 32) ∧
-        stDiv.frame.slots (c.alloc.nextSlot + 1) =
-          BitVec.ofNat 32 ((c.lhsVal / c.rhsVal) / 2 ^ 32) ∧
-        stDiv.frame.slots (c.alloc.nextSlot + 2) =
-          BitVec.ofNat 32 ((c.lhsVal % c.rhsVal) % 2 ^ 32) ∧
-        stDiv.frame.slots (c.alloc.nextSlot + 3) =
-          BitVec.ofNat 32 ((c.lhsVal % c.rhsVal) / 2 ^ 32)) :
-    let outLo := if c.op == Core.BinOp.div then c.alloc.nextSlot else c.alloc.nextSlot + 2
-    let outHi := if c.op == Core.BinOp.div then c.alloc.nextSlot + 1 else c.alloc.nextSlot + 3
+    (hCase : DivModCase c .u64) (hDiv : UdivLimbs c stDiv) :
     FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 (fun st => st = stDiv)
-      (seqs [.mov c.dstLo (.slot outLo), .mov c.dstHi (.slot outHi)]) (PairOut c) := by
+      (seqs
+        [.mov c.dstLo (.slot (udivOutLo c.op c.alloc.nextSlot)),
+          .mov c.dstHi (.slot (udivOutHi c.op c.alloc.nextSlot))])
+      (PairOut c) := by
   have args := req.args
   have hrLoLt := args.hrlo_lt
-  let outLo := if c.op == Core.BinOp.div then c.alloc.nextSlot else c.alloc.nextSlot + 2
-  let outHi := if c.op == Core.BinOp.div then c.alloc.nextSlot + 1 else c.alloc.nextSlot + 3
-  have hOutHiNe : outHi ≠ c.dstLo := by
-    dsimp only [outHi]
+  have hOutHiNe : udivOutHi c.op c.alloc.nextSlot ≠ c.dstLo := by
+    unfold udivOutHi
     split <;> omega
   have hVals :
-    stDiv.frame.slots outLo = BitVec.ofNat 32 (valNumber c.resultVal % 2 ^ 32) ∧
-      stDiv.frame.slots outHi = BitVec.ofNat 32 (valNumber c.resultVal / 2 ^ 32) := by
+    stDiv.frame.slots (udivOutLo c.op c.alloc.nextSlot) =
+        BitVec.ofNat 32 (valNumber c.resultVal % 2 ^ 32) ∧
+      stDiv.frame.slots (udivOutHi c.op c.alloc.nextSlot) =
+        BitVec.ofNat 32 (valNumber c.resultVal / 2 ^ 32) := by
     have hApp := req.applied
-    rw [hCase.2.1] at hApp
-    rcases hCase.1 with hOp | hOp <;>
+    rw [hCase.tyEq] at hApp
+    rcases hCase.op with hOp | hOp <;>
       · rw [hOp] at hApp
         simp [Core.BinOp.apply, Core.BinOp.applyNat, Scalar.signed, Core.BinOp.isSigned,
-          Scalar.hasArith, hCase.2.2, Scalar.result] at hApp
+          Scalar.hasArith, hCase.rhsNe0, Scalar.result] at hApp
         rw [← hApp]
         exact
           ⟨by
             first
-            | simpa [outLo, hOp, valNumber] using hDiv.1
-            | simpa [outLo, hOp, valNumber] using hDiv.2.2.1,
+            | simpa [udivOutLo, hOp, valNumber] using hDiv.qlo
+            | simpa [udivOutLo, hOp, valNumber] using hDiv.rlo,
             by
             first
-            | simpa [outHi, hOp, valNumber] using hDiv.2.1
-            | simpa [outHi, hOp, valNumber] using hDiv.2.2.2⟩
+            | simpa [udivOutHi, hOp, valNumber] using hDiv.qhi
+            | simpa [udivOutHi, hOp, valNumber] using hDiv.rhi⟩
   refine
     pure_pair_spec rfl
       (fun d hd => by
@@ -543,11 +597,11 @@ private theorem udiv_select_spec {c : WideBinCtx} {stDiv : Flat.State 32} (req :
 
 /-- Simulation proof for unsigned 64-bit `div` and `mod` lowered by `binWideCode`. -/
 private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
-    (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .u64) (hbNe0 : c.rhsVal ≠ 0) :
+    (hCase : DivModCase c .u64) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have args := req.args
   let alloc0 : Alloc := { c.alloc with nextSlot := c.alloc.nextSlot + 4 }
-  obtain ⟨res, hdiv, hlow⟩ := except_bind_ok.1 (udiv_lower_ok req hop hty)
+  obtain ⟨res, hdiv, hlow⟩ := except_bind_ok.1 (udiv_lower_ok req hCase)
   rcases res with ⟨divCode, alloc1⟩
   obtain ⟨hcode, hafter⟩ := Prod.mk.inj (Except.ok.inj hlow)
   let uSpec : Udiv64Spec :=
@@ -569,7 +623,8 @@ private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
           | exact args.ahiBelow m hm
           | exact args.bloBelow m hm
           | exact args.bhiBelow m hm,
-        args.halo, args.hahi, args.hblo, args.hbhi, args.ha, args.hb, Nat.pos_of_ne_zero hbNe0⟩
+        args.halo, args.hahi, args.hblo, args.hbhi, args.ha, args.hb,
+        Nat.pos_of_ne_zero hCase.rhsNe0⟩
   have hDivSpec :
     FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 64
       (fun st => st = c.startState) divCode (fun st => st = stDiv) := by
@@ -597,7 +652,7 @@ private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
   rw [← hcode]
   exact
     (hDivSpec.seqs_cons
-          (udiv_select_spec req ⟨hop, hty, hbNe0⟩
+          (udiv_select_spec req hCase
             ⟨hDiv.quotLoVal, hDiv.quotHiVal, hDiv.remLoVal, hDiv.remHiVal⟩)).castCost
       (by
         rw [← hafter, hWork]
@@ -624,14 +679,23 @@ private theorem abs_bv64_eq {x : Nat} (hx : x < 2 ^ 64) :
   · rfl
   · exact neg_ofNat64 hx
 
+/-- Unsigned quotient or remainder of operand magnitudes for signed 64-bit `div` or `mod`. -/
+private def sdivMag (isDiv : Bool) (a b : Nat) : Nat :=
+  if isDiv then sdivAbs a / sdivAbs b else sdivAbs a % sdivAbs b
+
+/-- Whether signed 64-bit `div` or `mod` negates the unsigned magnitude result. -/
+private def sdivDoNeg (isDiv : Bool) (a b : Nat) : Bool :=
+  if isDiv then (a < 2 ^ 63) != (b < 2 ^ 63) else !(a < 2 ^ 63)
+
+/-- Conditional 64-bit two's-complement negation. -/
+private def condNeg64Val (doNeg : Bool) (x : Nat) : Nat :=
+  if doNeg then neg64Val x else x
+
 /-- Signed 64-bit division and modulo equal the sign-restored unsigned quotient or remainder of
 the operand magnitudes. -/
 private theorem sdiv_val_eq {isDiv : Bool} {a b : Nat} {v : Val} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (happly : Core.BinOp.apply .w32 (if isDiv then .div else .mod) .i64 a b = some v) :
-    let mag := if isDiv then sdivAbs a / sdivAbs b else sdivAbs a % sdivAbs b
-    let doNeg := if isDiv then (a < 2 ^ 63) != (b < 2 ^ 63) else !(a < 2 ^ 63)
-    valNumber v = if doNeg then (2 ^ 64 - mag) % 2 ^ 64 else mag := by
-  intro mag doNeg
+    valNumber v = condNeg64Val (sdivDoNeg isDiv a b) (sdivMag isDiv a b) := by
   have hW :=
     binApply_w32_wide (bin := ⟨if isDiv then .div else .mod, .i64, a, b, v⟩) (.inr rfl) ⟨ha, hb⟩
       happly
@@ -645,14 +709,15 @@ private theorem sdiv_val_eq {isDiv : Bool} {a b : Nat} {v : Val} (ha : a < 2 ^ 6
     cases isDiv <;>
       simp [Core.BinOp.apply, Core.BinOp.applySigned, Scalar.signed, Core.BinOp.isSigned,
         Scalar.toInt, Scalar.size, Scalar.result] at happly
-  have hMagLt : mag < 2 ^ 64 := by
-    dsimp only [mag]
+  have hMagLt : sdivMag isDiv a b < 2 ^ 64 := by
+    unfold sdivMag
     cases isDiv
     · exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) haxLt
     · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) haxLt
   have hRes :
     BitVec.ofNat 64 (valNumber v) =
-      if doNeg then -BitVec.ofNat 64 mag else BitVec.ofNat 64 mag := by
+      if sdivDoNeg isDiv a b then -BitVec.ofNat 64 (sdivMag isDiv a b)
+      else BitVec.ofNat 64 (sdivMag isDiv a b) := by
     have h1 := hW.1
     have hDivEq :
       BitVec.ofNat 64 (sdivAbs a) / BitVec.ofNat 64 (sdivAbs b) =
@@ -675,14 +740,15 @@ private theorem sdiv_val_eq {isDiv : Bool} {a b : Nat} {v : Val} (ha : a < 2 ^ 6
         | ( have hAbs := srem64_eq_abs (BitVec.ofNat 64 a) (BitVec.ofNat 64 b)
             simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb, abs_bv64_eq ha,
               abs_bv64_eq hb] at hAbs
-            simpa [mag, doNeg, hModEq] using h1.trans hAbs)
+            simpa [sdivMag, sdivDoNeg, hModEq] using h1.trans hAbs)
         | ( have hAbs := sdiv64_eq_abs (BitVec.ofNat 64 a) (BitVec.ofNat 64 b)
             simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb, abs_bv64_eq ha,
               abs_bv64_eq hb] at hAbs
-            simpa [mag, doNeg, hDivEq] using h1.trans hAbs)
+            simpa [sdivMag, sdivDoNeg, hDivEq] using h1.trans hAbs)
   have hToNat := congrArg BitVec.toNat hRes
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hW.2] at hToNat
   rw [hToNat]
+  unfold condNeg64Val neg64Val
   split
   · rw [neg_ofNat64 hMagLt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))]
   · rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hMagLt]
@@ -690,31 +756,33 @@ private theorem sdiv_val_eq {isDiv : Bool} {a b : Nat} {v : Val} (ha : a < 2 ^ 6
 /-- Unified Hoare spec for conditional 64-bit negation `.ite (.slot sign) negCode (mov dst src)`,
 reused for extracting `|a|`, extracting `|b|`, and restoring the result sign in signed `div`/`mod`. -/
 private theorem condNeg64_spec {s : Neg64Spec} {signSlot : Nat} {doNeg : Bool} (req : Neg64Req s) :
-    s.alloc.nextSlot ≤ s.after.nextSlot ∧
-      s.after.work = s.alloc.work ∧
-        FlatSpec s.flatCtx (Footprint.pair s.alloc.nextSlot s.dstLo s.dstHi) 0
-          (fun st =>
-            s.srcLo.eval st.frame = BitVec.ofNat 32 (s.inputVal % 2 ^ 32) ∧
-              s.srcHi.eval st.frame = BitVec.ofNat 32 (s.inputVal / 2 ^ 32) ∧
-              st.frame.slots signSlot = if doNeg then 1#32 else 0#32)
-          (.ite (.slot signSlot) s.code (seqs [.mov s.dstLo s.srcLo, .mov s.dstHi s.srcHi]))
-          (fun st =>
-            let out := if doNeg then (2 ^ 64 - s.inputVal) % 2 ^ 64 else s.inputVal
-            st.frame.slots s.dstLo = BitVec.ofNat 32 (out % 2 ^ 32) ∧
-              st.frame.slots s.dstHi = BitVec.ofNat 32 (out / 2 ^ 32)) := by
-  obtain ⟨hNext, hWork, hNegSpec⟩ := neg64Code_spec req
-  refine ⟨hNext, hWork, ?_⟩
+    AllocFlatSpec s.flatCtx (Footprint.pair s.alloc.nextSlot s.dstLo s.dstHi) 0 s.alloc s.after
+      (fun st =>
+        s.srcLo.eval st.frame = BitVec.ofNat 32 (s.inputVal % 2 ^ 32) ∧
+          s.srcHi.eval st.frame = BitVec.ofNat 32 (s.inputVal / 2 ^ 32) ∧
+          st.frame.slots signSlot = if doNeg then 1#32 else 0#32)
+      (.ite (.slot signSlot) s.code (seqs [.mov s.dstLo s.srcLo, .mov s.dstHi s.srcHi]))
+      (fun st =>
+        st.frame.slots s.dstLo = BitVec.ofNat 32 (condNeg64Val doNeg s.inputVal % 2 ^ 32) ∧
+          st.frame.slots s.dstHi = BitVec.ofNat 32 (condNeg64Val doNeg s.inputVal / 2 ^ 32)) := by
+  have hNeg := neg64Code_spec req
+  refine ⟨hNeg.nextLe, hNeg.workEq, ?_⟩
   refine
-    (FlatSpec.ite_bool (cond := doNeg) (fun hT => by simpa [hT] using hNegSpec) fun hF =>
+    (FlatSpec.ite_bool (br :=
+          ⟨signSlot, doNeg, s.code, seqs [.mov s.dstLo s.srcLo, .mov s.dstHi s.srcHi]⟩)
+          (fun hT => by
+            dsimp only at hT
+            simpa [condNeg64Val, hT] using hNeg.spec)
+          fun hF =>
           FlatSpec.of_isPure rfl
             (fun d hd => by
               simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
               simp only [Footprint.pair]
               omega)
             fun st hPre => by
-            dsimp only [runPure, seqs]
-            simpa [hF, Frame.set_slots, req.dstNe, operand_eval_set_not_mem req.srcHiNotDstLo] using
-              hPre).conseq
+            dsimp only [runPure, seqs] at hF ⊢
+            simpa [condNeg64Val, hF, Frame.set_slots, req.dstNe,
+              operand_eval_set_not_mem req.srcHiNotDstLo] using hPre).conseq
       (fun _ h => And.intro (And.intro h.1 h.2.1) h.2.2) fun _ h => h
 
 /-- Expands `binWideCode` for signed 64-bit division and modulo. -/
@@ -807,18 +875,53 @@ private structure SdivAbsPost (c : WideBinCtx) (st : Flat.State 32) : Prop where
   /-- high word of `|rhs|` -/
   bxhi : st.frame.slots (c.alloc.nextSlot + 9) = BitVec.ofNat 32 (sdivAbs c.rhsVal / 2 ^ 32)
 
+/-- Post-state after extracting both sign bits before magnitude negation. This is proof-only
+evidence. -/
+private structure SdivSignsPost (c : WideBinCtx) (st : Flat.State 32) : Prop where
+  /-- low 32-bit limb of `lhs` -/
+  lhsLo : c.lhsLo.eval st.frame = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32)
+  /-- high 32-bit limb of `lhs` -/
+  lhsHi : c.lhsHi.eval st.frame = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32)
+  /-- low 32-bit limb of `rhs` -/
+  rhsLo : c.rhsLo.eval st.frame = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32)
+  /-- high 32-bit limb of `rhs` -/
+  rhsHi : c.rhsHi.eval st.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32)
+  /-- sign bit of `lhs` -/
+  sa : st.frame.slots (c.alloc.nextSlot + 4) = sdivSign c.lhsVal
+  /-- sign bit of `rhs` -/
+  sb : st.frame.slots (c.alloc.nextSlot + 5) = sdivSign c.rhsVal
+
+/-- Frame invariant preserved across extracting `|lhs|`: `rhs` operands and both sign bits. This is
+proof-only evidence. -/
+private structure SdivMidFrame (c : WideBinCtx) (st : Flat.State 32) : Prop where
+  /-- low 32-bit limb of `rhs` -/
+  rhsLo : c.rhsLo.eval st.frame = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32)
+  /-- high 32-bit limb of `rhs` -/
+  rhsHi : c.rhsHi.eval st.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32)
+  /-- sign bit of `lhs` -/
+  sa : st.frame.slots (c.alloc.nextSlot + 4) = sdivSign c.lhsVal
+  /-- sign bit of `rhs` -/
+  sb : st.frame.slots (c.alloc.nextSlot + 5) = sdivSign c.rhsVal
+
+/-- Frame invariant preserved across extracting `|rhs|`: both sign bits and `|lhs|` limbs. This is
+proof-only evidence. -/
+private structure SdivLeftDone (c : WideBinCtx) (st : Flat.State 32) : Prop where
+  /-- sign bit of `lhs` -/
+  sa : st.frame.slots (c.alloc.nextSlot + 4) = sdivSign c.lhsVal
+  /-- sign bit of `rhs` -/
+  sb : st.frame.slots (c.alloc.nextSlot + 5) = sdivSign c.rhsVal
+  /-- low word of `|lhs|` -/
+  axlo : st.frame.slots (c.alloc.nextSlot + 6) = BitVec.ofNat 32 (sdivAbs c.lhsVal % 2 ^ 32)
+  /-- high word of `|lhs|` -/
+  axhi : st.frame.slots (c.alloc.nextSlot + 7) = BitVec.ofNat 32 (sdivAbs c.lhsVal / 2 ^ 32)
+
 /-- Hoare spec for extracting both sign bits `sa` and `sb` before magnitude negation. -/
 private theorem sdiv_signs_spec {c : WideBinCtx} (req : WideBinReq c) :
-    let n := c.alloc.nextSlot
-    FlatSpec c.flatCtx (Footprint.fresh n) 0 (fun st => st = c.startState)
-      (seqs [.bin (n + 4) .shr c.lhsHi (.imm 31), .bin (n + 5) .shr c.rhsHi (.imm 31)])
-      (fun st =>
-        c.lhsLo.eval st.frame = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) ∧
-          c.lhsHi.eval st.frame = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) ∧
-          c.rhsLo.eval st.frame = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32) ∧
-          c.rhsHi.eval st.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) ∧
-          st.frame.slots (n + 4) = sdivSign c.lhsVal ∧
-          st.frame.slots (n + 5) = sdivSign c.rhsVal) := by
+    FlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 0 (fun st => st = c.startState)
+      (seqs
+        [.bin (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31),
+          .bin (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31)])
+      (SdivSignsPost c) := by
   have args := req.args
   let n := c.alloc.nextSlot
   have hWrites :
@@ -851,9 +954,8 @@ private theorem sdiv_signs_spec {c : WideBinCtx} (req : WideBinReq c) :
       args.hbhi, sdiv_sign_bit31 args.hb]
 
 /-- Conditional negation of `x` when `x ≥ 2 ^ 63` equals `sdivAbs x`. -/
-private theorem sdivAbs_eq_ite (x : Nat) :
-    (if !(x < 2 ^ 63) then (2 ^ 64 - x) % 2 ^ 64 else x) = sdivAbs x := by
-  unfold sdivAbs
+private theorem sdivAbs_eq_ite (x : Nat) : condNeg64Val (!(x < 2 ^ 63)) x = sdivAbs x := by
+  unfold condNeg64Val neg64Val sdivAbs
   by_cases h : x < 2 ^ 63 <;> simp [h]
 
 /-- A pair footprint above `n` with both pair slots `≥ n` fits inside `Footprint.fresh n`. -/
@@ -877,33 +979,42 @@ private theorem not_pair_of_lt {m a b k : Nat} (hm : k < m) (ha : k < a) (hb : k
   simp only [Footprint.pair] at h
   omega
 
+/-- Slot ordering witnesses for framing `condNeg64_spec` over preserved slots below `keepBelow`.
+This is proof-only evidence. -/
+private structure AbsFrameBounds (base keepBelow : Nat) (s : Neg64Spec) : Prop where
+  /-- preserved cutoff lies at or above `base` -/
+  baseLe : base ≤ keepBelow
+  /-- allocator start lies at or above `keepBelow` -/
+  keepAlloc : keepBelow ≤ s.alloc.nextSlot
+  /-- low destination slot lies at or above `keepBelow` -/
+  keepLo : keepBelow ≤ s.dstLo
+  /-- high destination slot lies at or above `keepBelow` -/
+  keepHi : keepBelow ≤ s.dstHi
+
 /-- Framed conditional negation of `x` into `(dstLo, dstHi)` with `sdivAbs` in the postcondition,
 weakened to `Footprint.fresh base`. -/
 private theorem condNeg64_abs_spec {s : Neg64Spec} {signSlot base keepBelow : Nat}
-    {R : Flat.State 32 → Prop} (req : Neg64Req s)
-    (hBase :
-      base ≤ keepBelow ∧ keepBelow ≤ s.alloc.nextSlot ∧ keepBelow ≤ s.dstLo ∧ keepBelow ≤ s.dstHi)
+    {R : Flat.State 32 → Prop} (req : Neg64Req s) (hBase : AbsFrameBounds base keepBelow s)
     (hFrame : ∀ st st', (∀ k < keepBelow, st'.frame.slots k = st.frame.slots k) → R st → R st') :
-    s.alloc.nextSlot ≤ s.after.nextSlot ∧
-      s.after.work = s.alloc.work ∧
-      FlatSpec s.flatCtx (Footprint.fresh base) 0
-        (fun st =>
-          (s.srcLo.eval st.frame = BitVec.ofNat 32 (s.inputVal % 2 ^ 32) ∧
-              s.srcHi.eval st.frame = BitVec.ofNat 32 (s.inputVal / 2 ^ 32) ∧
-              st.frame.slots signSlot = sdivSign s.inputVal) ∧
-            R st)
-        (.ite (.slot signSlot) s.code (seqs [.mov s.dstLo s.srcLo, .mov s.dstHi s.srcHi]))
-        (fun st =>
-          (st.frame.slots s.dstLo = BitVec.ofNat 32 (sdivAbs s.inputVal % 2 ^ 32) ∧
-              st.frame.slots s.dstHi = BitVec.ofNat 32 (sdivAbs s.inputVal / 2 ^ 32)) ∧
-            R st) := by
+    AllocFlatSpec s.flatCtx (Footprint.fresh base) 0 s.alloc s.after
+      (fun st =>
+        (s.srcLo.eval st.frame = BitVec.ofNat 32 (s.inputVal % 2 ^ 32) ∧
+            s.srcHi.eval st.frame = BitVec.ofNat 32 (s.inputVal / 2 ^ 32) ∧
+            st.frame.slots signSlot = sdivSign s.inputVal) ∧
+          R st)
+      (.ite (.slot signSlot) s.code (seqs [.mov s.dstLo s.srcLo, .mov s.dstHi s.srcHi]))
+      (fun st =>
+        (st.frame.slots s.dstLo = BitVec.ofNat 32 (sdivAbs s.inputVal % 2 ^ 32) ∧
+            st.frame.slots s.dstHi = BitVec.ofNat 32 (sdivAbs s.inputVal / 2 ^ 32)) ∧
+          R st) := by
   have h := condNeg64_spec (s := s) (signSlot := signSlot) (doNeg := !(s.inputVal < 2 ^ 63)) req
-  obtain ⟨hb, hk1, hkRest⟩ := hBase
-  have hk2 := hkRest.1
-  have hk3 := hkRest.2
+  have hb := hBase.baseLe
+  have hk1 := hBase.keepAlloc
+  have hk2 := hBase.keepLo
+  have hk3 := hBase.keepHi
   exact
-    ⟨h.1, h.2.1,
-      ((h.2.2.conseq (fun _ p => p) fun _ q => by
+    ⟨h.nextLe, h.workEq,
+      ((h.spec.conseq (fun _ p => p) fun _ q => by
                 rw [sdivAbs_eq_ite] at q
                 exact q).frame
             fun st st' hFp hR =>
@@ -915,27 +1026,23 @@ private theorem condNeg64_abs_spec {s : Neg64Spec} {signSlot base keepBelow : Na
 private theorem sdiv_abs_pair_spec {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     {negA negB divCode : Flat.Stmt} (req : WideBinReq c)
     (hLow : SdivPrefixLower c alloc1 alloc2 alloc3 negA negB divCode) :
-    c.alloc.nextSlot + 10 ≤ alloc2.nextSlot ∧
-      alloc2.work = c.alloc.work ∧
-      FlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 0 (fun st => st = c.startState)
-        (seqs
-          [.bin (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31),
-            .bin (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31),
-            .ite (.slot (c.alloc.nextSlot + 4)) negA
-              (seqs [.mov (c.alloc.nextSlot + 6) c.lhsLo, .mov (c.alloc.nextSlot + 7) c.lhsHi]),
-            .ite (.slot (c.alloc.nextSlot + 5)) negB
-              (seqs [.mov (c.alloc.nextSlot + 8) c.rhsLo, .mov (c.alloc.nextSlot + 9) c.rhsHi])])
-        (SdivAbsPost c) := by
+    AllocFlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 0
+      { c.alloc with nextSlot := c.alloc.nextSlot + 10 } alloc2 (fun st => st = c.startState)
+      (seqs
+        [.bin (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31),
+          .bin (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31),
+          .ite (.slot (c.alloc.nextSlot + 4)) negA
+            (seqs [.mov (c.alloc.nextSlot + 6) c.lhsLo, .mov (c.alloc.nextSlot + 7) c.lhsHi]),
+          .ite (.slot (c.alloc.nextSlot + 5)) negB
+            (seqs [.mov (c.alloc.nextSlot + 8) c.rhsLo, .mov (c.alloc.nextSlot + 9) c.rhsHi])])
+      (SdivAbsPost c) := by
   have args := req.args
   let n := c.alloc.nextSlot
-  obtain ⟨h1n, h1w, hStepA⟩ :=
+  have hStepA :=
     condNeg64_abs_spec (s :=
       ⟨c.flatCtx, { c.alloc with nextSlot := n + 10 }, alloc1, negA, c.lhsLo, c.lhsHi, n + 6, n + 7,
         c.lhsVal⟩)
-      (signSlot := n + 4) (base := n) (keepBelow := n + 6) (R := fun st =>
-      c.rhsLo.eval st.frame = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32) ∧
-        c.rhsHi.eval st.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) ∧
-        st.frame.slots (n + 4) = sdivSign c.lhsVal ∧ st.frame.slots (n + 5) = sdivSign c.rhsVal)
+      (signSlot := n + 4) (base := n) (keepBelow := n + 6) (R := SdivMidFrame c)
       ⟨hLow.1, show n + 6 ≠ n + 7 by omega, show n + 6 < n + 10 by omega,
         show n + 7 < n + 10 by omega, fun m hm =>
         Nat.lt_trans (args.aloBelow m hm) (show n < n + 10 by omega), fun m hm =>
@@ -943,21 +1050,19 @@ private theorem sdiv_abs_pair_spec {c : WideBinCtx} {alloc1 alloc2 alloc3 : Allo
         slot_not_mem_of_ge args.ahiBelow (Nat.le_add_right n 6), args.ha⟩
       ⟨show n ≤ n + 6 by omega, show n + 6 ≤ n + 10 by omega, Nat.le_refl _,
         show n + 6 ≤ n + 7 by omega⟩
-      (fun _ _ hEq ⟨hRlo, hRhi, hS⟩ =>
+      (fun _ _ hEq hMid =>
         ⟨(operand_eval_of_lt (fun m hm => Nat.lt_trans (args.bloBelow m hm) (by omega)) hEq).trans
-            hRlo,
+            hMid.rhsLo,
           (operand_eval_of_lt (fun m hm => Nat.lt_trans (args.bhiBelow m hm) (by omega)) hEq).trans
-            hRhi,
-          (hEq _ (by omega)).trans hS.1, (hEq _ (by omega)).trans hS.2⟩)
+            hMid.rhsHi,
+          (hEq _ (by omega)).trans hMid.sa, (hEq _ (by omega)).trans hMid.sb⟩)
+  have h1n := hStepA.nextLe
+  have h1w := hStepA.workEq
   dsimp only at h1n h1w
-  obtain ⟨h2n, h2w, hStepB⟩ :=
+  have hStepB :=
     condNeg64_abs_spec (s :=
       ⟨c.flatCtx, alloc1, alloc2, negB, c.rhsLo, c.rhsHi, n + 8, n + 9, c.rhsVal⟩) (signSlot :=
-      n + 5) (base := n) (keepBelow := n + 8) (R := fun st =>
-      st.frame.slots (n + 4) = sdivSign c.lhsVal ∧
-        st.frame.slots (n + 5) = sdivSign c.rhsVal ∧
-        st.frame.slots (n + 6) = BitVec.ofNat 32 (sdivAbs c.lhsVal % 2 ^ 32) ∧
-        st.frame.slots (n + 7) = BitVec.ofNat 32 (sdivAbs c.lhsVal / 2 ^ 32))
+      n + 5) (base := n) (keepBelow := n + 8) (R := SdivLeftDone c)
       ⟨hLow.2.1, show n + 8 ≠ n + 9 by omega, show n + 8 < alloc1.nextSlot by omega,
         show n + 9 < alloc1.nextSlot by omega, fun m hm =>
         Nat.lt_of_lt_of_le (args.bloBelow m hm) (show n ≤ alloc1.nextSlot by omega), fun m hm =>
@@ -965,39 +1070,46 @@ private theorem sdiv_abs_pair_spec {c : WideBinCtx} {alloc1 alloc2 alloc3 : Allo
         slot_not_mem_of_ge args.bhiBelow (Nat.le_add_right n 8), args.hb⟩
       ⟨show n ≤ n + 8 by omega, show n + 8 ≤ alloc1.nextSlot by omega, Nat.le_refl _,
         show n + 8 ≤ n + 9 by omega⟩
-      (fun _ _ hEq ⟨hSa, hSb, hAx⟩ =>
-        ⟨(hEq _ (by omega)).trans hSa, (hEq _ (by omega)).trans hSb, (hEq _ (by omega)).trans hAx.1,
-          (hEq _ (by omega)).trans hAx.2⟩)
+      (fun _ _ hEq hLeft =>
+        ⟨(hEq _ (by omega)).trans hLeft.sa, (hEq _ (by omega)).trans hLeft.sb,
+          (hEq _ (by omega)).trans hLeft.axlo, (hEq _ (by omega)).trans hLeft.axhi⟩)
+  have h2n := hStepB.nextLe
+  have h2w := hStepB.workEq
   dsimp only at h2n h2w
-  refine ⟨Nat.le_trans h1n h2n, h2w.trans h1w, ?_⟩
+  refine
+    ⟨Nat.le_trans h1n h2n, by
+      dsimp only
+      omega, ?_⟩
   have hPref :=
     (sdiv_signs_spec req).seqs_append (ys := [_])
-      (hStepA.conseq (fun _ ⟨hLlo, hLhi, hRlo, hRhi, hS⟩ => ⟨⟨hLlo, hLhi, hS.1⟩, ⟨hRlo, hRhi, hS⟩⟩)
+      (hStepA.spec.conseq (fun _ h => ⟨⟨h.lhsLo, h.lhsHi, h.sa⟩, ⟨h.rhsLo, h.rhsHi, h.sa, h.sb⟩⟩)
         fun _ h => h)
   exact
     (hPref.seqs_append (ys := [_])
-          (hStepB.conseq
-            (fun _ ⟨hAx, hRlo, hRhi, hS⟩ => ⟨⟨hRlo, hRhi, hS.2⟩, ⟨hS.1, hS.2, hAx.1, hAx.2⟩⟩)
-            fun _ ⟨hBx, hSa, hSb, hAx⟩ => ⟨hSa, hSb, hAx.1, hAx.2, hBx.1, hBx.2⟩)).castCost
+          (hStepB.spec.conseq
+            (fun _ h => ⟨⟨h.2.rhsLo, h.2.rhsHi, h.2.sb⟩, ⟨h.2.sa, h.2.sb, h.1.1, h.1.2⟩⟩) fun _ h =>
+            ⟨h.2.sa, h.2.sb, h.2.axlo, h.2.axhi, h.1.1, h.1.2⟩)).castCost
       rfl
 
 /-- Hoare spec for the full 5-statement prefix of signed 64-bit `div` and `mod`. -/
 private theorem sdiv_prefix_spec {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     {negA negB divCode : Flat.Stmt} (req : WideBinReq c) (hbNe0 : c.rhsVal ≠ 0)
     (hLow : SdivPrefixLower c alloc1 alloc2 alloc3 negA negB divCode) :
-    c.alloc.nextSlot + 10 ≤ alloc3.nextSlot ∧
-      alloc3.work = c.alloc.work + 64 ∧
-      FlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 64 (fun st => st = c.startState)
-        (seqs
-          [.bin (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31),
-            .bin (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31),
-            .ite (.slot (c.alloc.nextSlot + 4)) negA
-              (seqs [.mov (c.alloc.nextSlot + 6) c.lhsLo, .mov (c.alloc.nextSlot + 7) c.lhsHi]),
-            .ite (.slot (c.alloc.nextSlot + 5)) negB
-              (seqs [.mov (c.alloc.nextSlot + 8) c.rhsLo, .mov (c.alloc.nextSlot + 9) c.rhsHi]),
-            divCode])
-        (SdivPrefixPost c) := by
-  obtain ⟨h2n, h2w, hAbsSpec⟩ := sdiv_abs_pair_spec req hLow
+    AllocFlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 64
+      { c.alloc with nextSlot := c.alloc.nextSlot + 10 } alloc3 (fun st => st = c.startState)
+      (seqs
+        [.bin (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31),
+          .bin (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31),
+          .ite (.slot (c.alloc.nextSlot + 4)) negA
+            (seqs [.mov (c.alloc.nextSlot + 6) c.lhsLo, .mov (c.alloc.nextSlot + 7) c.lhsHi]),
+          .ite (.slot (c.alloc.nextSlot + 5)) negB
+            (seqs [.mov (c.alloc.nextSlot + 8) c.rhsLo, .mov (c.alloc.nextSlot + 9) c.rhsHi]),
+          divCode])
+      (SdivPrefixPost c) := by
+  have hAbs := sdiv_abs_pair_spec req hLow
+  have h2n := hAbs.nextLe
+  have h2w := hAbs.workEq
+  dsimp only at h2n h2w
   let n := c.alloc.nextSlot
   have hDivAlloc : alloc2.nextSlot ≤ alloc3.nextSlot ∧ alloc3.work = alloc2.work + 64 := by
     obtain ⟨_, hA⟩ := Prod.mk.inj (Except.ok.inj hLow.2.2)
@@ -1041,72 +1153,97 @@ private theorem sdiv_prefix_spec {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
           rfl,
         (hDiv.frame.slots _ hKeepSa).trans hPre.sa, (hDiv.frame.slots _ hKeepSb).trans hPre.sb,
         hDiv.quotLoVal, hDiv.quotHiVal, hDiv.remLoVal, hDiv.remHiVal⟩
-  exact ⟨by omega, by omega, (hAbsSpec.seqs_append hDivSpec).castCost (by omega)⟩
+  exact
+    ⟨by
+      dsimp only
+      omega, by
+      dsimp only
+      omega, (hAbs.spec.seqs_append hDivSpec).castCost (by omega)⟩
 
-section
+/-- Parameters for sign restoration into `(c.dstLo, c.dstHi)` from fresh slots `(srcLo, srcHi)`.
+This is data. -/
+private structure SdivRestoreSpec where
+  /-- allocator state before lowering `neg64Code` -/
+  allocIn : Alloc
+  /-- lowered negation code -/
+  negCode : Flat.Stmt
+  /-- fresh slot holding the low magnitude limb -/
+  srcLo : Nat
+  /-- fresh slot holding the high magnitude limb -/
+  srcHi : Nat
+  /-- slot holding the negation sign flag -/
+  signSlot : Nat
+  /-- unsigned 64-bit magnitude -/
+  mag : Nat
+  /-- whether the result must be negated -/
+  doNeg : Bool
 
-variable {c : WideBinCtx} {allocIn : Alloc} {negCode : Flat.Stmt} {srcLo srcHi signSlot mag : Nat}
-  {doNeg : Bool}
+/-- Preconditions for sign restoration after unsigned magnitude division. This is proof-only
+evidence. -/
+private structure SdivRestoreReq (c : WideBinCtx) (r : SdivRestoreSpec) : Prop where
+  /-- low source slot lies at or above `c.alloc.nextSlot` -/
+  loGe : c.alloc.nextSlot ≤ r.srcLo
+  /-- low source slot was allocated before `r.allocIn` -/
+  loLt : r.srcLo < r.allocIn.nextSlot
+  /-- high source slot lies at or above `c.alloc.nextSlot` -/
+  hiGe : c.alloc.nextSlot ≤ r.srcHi
+  /-- high source slot was allocated before `r.allocIn` -/
+  hiLt : r.srcHi < r.allocIn.nextSlot
+  /-- unsigned magnitude fits in 64 bits -/
+  magLt : r.mag < 2 ^ 64
+  /-- `neg64Code` lowered to `(r.negCode, c.after)` -/
+  negOk :
+    neg64Code (.slot r.srcLo) (.slot r.srcHi) c.dstLo c.dstHi r.allocIn = .ok (r.negCode, c.after)
 
-/-- Conditional sign restoration into `(c.dstLo, c.dstHi)` from fresh slots `(srcLo, srcHi)`. -/
-private theorem sdiv_restore_spec (req : WideBinReq c)
-    (hBounds :
-      c.alloc.nextSlot ≤ srcLo ∧
-        srcLo < allocIn.nextSlot ∧
-        c.alloc.nextSlot ≤ srcHi ∧ srcHi < allocIn.nextSlot ∧ mag < 2 ^ 64)
-    (hNeg :
-      neg64Code (.slot srcLo) (.slot srcHi) c.dstLo c.dstHi allocIn = .ok (negCode, c.after)) :
-    c.alloc.nextSlot ≤ c.after.nextSlot ∧
-      c.after.work = allocIn.work ∧
-        FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0
-          (fun st =>
-            st.frame.slots srcLo = BitVec.ofNat 32 (mag % 2 ^ 32) ∧
-              st.frame.slots srcHi = BitVec.ofNat 32 (mag / 2 ^ 32) ∧
-              st.frame.slots signSlot = if doNeg then 1#32 else 0#32)
-          (.ite (.slot signSlot) negCode
-            (seqs [.mov c.dstLo (.slot srcLo), .mov c.dstHi (.slot srcHi)]))
-          (fun st =>
-            let out := if doNeg then (2 ^ 64 - mag) % 2 ^ 64 else mag
-            st.frame.slots c.dstLo = BitVec.ofNat 32 (out % 2 ^ 32) ∧
-              st.frame.slots c.dstHi = BitVec.ofNat 32 (out / 2 ^ 32)) := by
+/-- Conditional sign restoration into `(c.dstLo, c.dstHi)` from fresh slots `(r.srcLo, r.srcHi)`. -/
+private theorem sdiv_restore_spec {c : WideBinCtx} {r : SdivRestoreSpec} (req : WideBinReq c)
+    (hRest : SdivRestoreReq c r) :
+    AllocFlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 r.allocIn c.after
+      (fun st =>
+        st.frame.slots r.srcLo = BitVec.ofNat 32 (r.mag % 2 ^ 32) ∧
+          st.frame.slots r.srcHi = BitVec.ofNat 32 (r.mag / 2 ^ 32) ∧
+          st.frame.slots r.signSlot = if r.doNeg then 1#32 else 0#32)
+      (.ite (.slot r.signSlot) r.negCode
+        (seqs [.mov c.dstLo (.slot r.srcLo), .mov c.dstHi (.slot r.srcHi)]))
+      (fun st =>
+        st.frame.slots c.dstLo = BitVec.ofNat 32 (condNeg64Val r.doNeg r.mag % 2 ^ 32) ∧
+          st.frame.slots c.dstHi = BitVec.ofNat 32 (condNeg64Val r.doNeg r.mag / 2 ^ 32)) := by
   have args := req.args
   have hrLoLt := args.hrlo_lt
   have hrHiLt := args.hrhi_lt
-  obtain ⟨hLoGe, hLoLt, hHiRest⟩ := hBounds
-  obtain ⟨hHiGe, hHiLt, hMagLt⟩ := hHiRest
+  have hLoGe := hRest.loGe
+  have hLoLt := hRest.loLt
+  have hHiGe := hRest.hiGe
+  have hHiLt := hRest.hiLt
   let s : Neg64Spec :=
-    ⟨c.flatCtx, allocIn, c.after, negCode, .slot srcLo, .slot srcHi, c.dstLo, c.dstHi, mag⟩
+    ⟨c.flatCtx, r.allocIn, c.after, r.negCode, .slot r.srcLo, .slot r.srcHi, c.dstLo, c.dstHi,
+      r.mag⟩
   have hCond :=
-    condNeg64_spec (s := s) (signSlot := signSlot) (doNeg := doNeg)
-      ⟨hNeg, args.hrNe, show c.dstLo < allocIn.nextSlot by omega,
-        show c.dstHi < allocIn.nextSlot by omega, fun m hm => by
+    condNeg64_spec (s := s) (signSlot := r.signSlot) (doNeg := r.doNeg)
+      ⟨hRest.negOk, args.hrNe, show c.dstLo < r.allocIn.nextSlot by omega,
+        show c.dstHi < r.allocIn.nextSlot by omega, fun m hm => by
         simp only [s, operandSlots, List.mem_singleton] at hm ⊢
         omega, fun m hm => by
         simp only [s, operandSlots, List.mem_singleton] at hm ⊢
-        omega, slot_not_mem_ne (show c.dstLo ≠ srcHi by omega), hMagLt⟩
-  have hNext := hCond.1
-  dsimp only [s] at hNext
+        omega, slot_not_mem_ne (show c.dstLo ≠ r.srcHi by omega), hRest.magLt⟩
   exact
-    ⟨by omega, hCond.2.1,
-      hCond.2.2.weaken
+    ⟨hCond.nextLe, hCond.workEq,
+      hCond.spec.weaken
         ⟨fun k hk => by
           simp only [s, Footprint.pair] at hk ⊢
           omega, id⟩⟩
 
-end
-
 /-- Hoare spec for computing the signed-quotient negation sign `sa ^^^ sb`. -/
 private theorem sdiv_xor_spec {c : WideBinCtx} {negSign : Nat}
     (hGe : c.alloc.nextSlot + 10 ≤ negSign) :
-    let n := c.alloc.nextSlot
-    FlatSpec c.flatCtx (Footprint.pair n c.dstLo c.dstHi) 0 (SdivPrefixPost c)
-      (.bin negSign .bxor (.slot (n + 4)) (.slot (n + 5)))
+    FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 (SdivPrefixPost c)
+      (.bin negSign .bxor (.slot (c.alloc.nextSlot + 4)) (.slot (c.alloc.nextSlot + 5)))
       (fun st =>
-        st.frame.slots n = BitVec.ofNat 32 ((sdivAbs c.lhsVal / sdivAbs c.rhsVal) % 2 ^ 32) ∧
-          st.frame.slots (n + 1) =
+        st.frame.slots c.alloc.nextSlot =
+            BitVec.ofNat 32 ((sdivAbs c.lhsVal / sdivAbs c.rhsVal) % 2 ^ 32) ∧
+          st.frame.slots (c.alloc.nextSlot + 1) =
             BitVec.ofNat 32 ((sdivAbs c.lhsVal / sdivAbs c.rhsVal) / 2 ^ 32) ∧
-          st.frame.slots negSign =
-            if (c.lhsVal < 2 ^ 63) != (c.rhsVal < 2 ^ 63) then 1#32 else 0#32) := by
+          st.frame.slots negSign = if sdivDoNeg true c.lhsVal c.rhsVal then 1#32 else 0#32) := by
   let n := c.alloc.nextSlot
   refine
     pure_pair_spec rfl
@@ -1121,23 +1258,33 @@ private theorem sdiv_xor_spec {c : WideBinCtx} {negSign : Nat}
     rw [set_slots_ne (by omega)]
     exact hP.qhi
   · dsimp only [runPure]
-    simp only [set_slots_self, Operand.eval_slot, hP.sa, hP.sb, sdivSign, Flat.BinOp.eval]
+    simp only [set_slots_self, Operand.eval_slot, hP.sa, hP.sb, sdivSign, sdivDoNeg,
+      Flat.BinOp.eval]
     by_cases ha63 : c.lhsVal < 2 ^ 63 <;> by_cases hb63 : c.rhsVal < 2 ^ 63 <;>
       simp [ha63, hb63] <;>
       rfl
 
-section
-
-variable {c : WideBinCtx} {pfx tail : List Flat.Stmt} {isDiv : Bool}
+/-- Prefix/suffix split and semantic evidence for completing signed 64-bit `div` or `mod`. This is
+proof-only evidence. -/
+private structure SdivFinishReq (c : WideBinCtx) (pfx tail : List Flat.Stmt) (isDiv : Bool) :
+    Prop where
+  /-- slot counter does not decrease -/
+  nextLe : c.alloc.nextSlot ≤ c.after.nextSlot
+  /-- total work bound increases by 64 -/
+  workEq : c.after.work = c.alloc.work + 64
+  /-- lowered statement splits into `pfx ++ tail` -/
+  codeEq : seqs (pfx ++ tail) = c.code
+  /-- Core signed division or modulo evaluates to `c.resultVal` -/
+  applied :
+    Core.BinOp.apply .w32 (if isDiv then .div else .mod) .i64 c.lhsVal c.rhsVal = some c.resultVal
+  /-- left operand fits in 64 bits -/
+  lhsLt : c.lhsVal < 2 ^ 64
+  /-- right operand fits in 64 bits -/
+  rhsLt : c.rhsVal < 2 ^ 64
 
 /-- Combines the signed division/modulo prefix with its sign-restoring suffix into `WidePairPost`. -/
-private theorem sdiv_finish
-    (hBounds : c.alloc.nextSlot ≤ c.after.nextSlot ∧ c.after.work = c.alloc.work + 64)
-    (hMeta :
-      seqs (pfx ++ tail) = c.code ∧
-        Core.BinOp.apply .w32 (if isDiv then .div else .mod) .i64 c.lhsVal c.rhsVal =
-          some c.resultVal ∧
-        c.lhsVal < 2 ^ 64 ∧ c.rhsVal < 2 ^ 64)
+private theorem sdiv_finish {c : WideBinCtx} {pfx tail : List Flat.Stmt} {isDiv : Bool}
+    (hReq : SdivFinishReq c pfx tail isDiv)
     (hPre :
       FlatSpec c.flatCtx (Footprint.fresh c.alloc.nextSlot) 64 (fun st => st = c.startState)
         (seqs pfx) (SdivPrefixPost c))
@@ -1145,64 +1292,67 @@ private theorem sdiv_finish
       FlatSpec c.flatCtx (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) 0 (SdivPrefixPost c)
         (seqs tail)
         (fun st =>
-          let mag :=
-            if isDiv then sdivAbs c.lhsVal / sdivAbs c.rhsVal
-            else sdivAbs c.lhsVal % sdivAbs c.rhsVal
-          let doNeg :=
-            if isDiv then (c.lhsVal < 2 ^ 63) != (c.rhsVal < 2 ^ 63) else !(c.lhsVal < 2 ^ 63)
-          let out := if doNeg then (2 ^ 64 - mag) % 2 ^ 64 else mag
-          st.frame.slots c.dstLo = BitVec.ofNat 32 (out % 2 ^ 32) ∧
-            st.frame.slots c.dstHi = BitVec.ofNat 32 (out / 2 ^ 32))) :
+          st.frame.slots c.dstLo =
+              BitVec.ofNat 32
+                (condNeg64Val (sdivDoNeg isDiv c.lhsVal c.rhsVal)
+                    (sdivMag isDiv c.lhsVal c.rhsVal) %
+                  2 ^ 32) ∧
+            st.frame.slots c.dstHi =
+              BitVec.ofNat 32
+                (condNeg64Val (sdivDoNeg isDiv c.lhsVal c.rhsVal)
+                    (sdivMag isDiv c.lhsVal c.rhsVal) /
+                  2 ^ 32))) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have hWeaken :
     (Footprint.fresh c.alloc.nextSlot).Le (Footprint.pair c.alloc.nextSlot c.dstLo c.dstHi) :=
     ⟨fun k hk => by
       simp only [Footprint.fresh, Footprint.pair] at hk ⊢
       omega, id⟩
-  refine WidePairPost.of_flatSpec hBounds.1 (by omega) ?_
-  rw [← hMeta.1]
+  have hWork := hReq.workEq
+  refine WidePairPost.of_flatSpec hReq.nextLe (by omega) ?_
+  rw [← hReq.codeEq]
   exact
     (((hPre.weaken hWeaken).seqs_append hTail).conseq (fun _ h => h) fun _ h => by
-          rw [sdiv_val_eq (isDiv := isDiv) hMeta.2.2.1 hMeta.2.2.2 hMeta.2.1]
-          simpa using h).castCost
+          rw [sdiv_val_eq (isDiv := isDiv) hReq.lhsLt hReq.rhsLt hReq.applied]
+          exact h).castCost
       (by omega)
-
-end
 
 /-- Simulation proof for signed 64-bit `div` and `mod` lowered by `binWideCode`. -/
 private theorem binWide_sdiv_reaches {c : WideBinCtx} (req : WideBinReq c)
-    (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .i64) (hbNe0 : c.rhsVal ≠ 0) :
+    (hCase : DivModCase c .i64) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have hlow := req.lowered
-  rw [hty, binWideCode_divMod_i64 hop c] at hlow
+  rw [hCase.tyEq, binWideCode_divMod_i64 hCase.op c] at hlow
   obtain ⟨resA, hnegA, hlow⟩ := except_bind_ok.1 hlow
   obtain ⟨resB, hnegB, hlow⟩ := except_bind_ok.1 hlow
   obtain ⟨resD, hdiv, hlow⟩ := except_bind_ok.1 hlow
-  obtain ⟨h3n, h3w, hPreSpec⟩ := sdiv_prefix_spec req hbNe0 ⟨hnegA, hnegB, hdiv⟩
+  have hPre := sdiv_prefix_spec req hCase.rhsNe0 ⟨hnegA, hnegB, hdiv⟩
+  have h3n := hPre.nextLe
+  have h3w := hPre.workEq
+  dsimp only at h3n h3w
   have hApp := req.applied
-  rw [hty] at hApp
+  rw [hCase.tyEq] at hApp
   let n := c.alloc.nextSlot
-  rcases hop with hOp | hOp <;> rw [hOp] at hlow hApp
+  rcases hCase.op with hOp | hOp <;> rw [hOp] at hlow hApp
   · simp only [beq_self_eq_true, ↓reduceIte] at hlow
     obtain ⟨resQ, hnegQ, hlow⟩ := except_bind_ok.1 hlow
     rcases resQ with ⟨negQ, allocQ⟩
     obtain ⟨hCode, hAfter⟩ := Prod.mk.inj (Except.ok.inj hlow)
     dsimp only at hCode hAfter
     rw [hAfter] at hnegQ
-    obtain ⟨hNext, hWork, hRest⟩ :=
-      sdiv_restore_spec (signSlot := resD.2.nextSlot) (mag := sdivAbs c.lhsVal / sdivAbs c.rhsVal)
-        (doNeg := (c.lhsVal < 2 ^ 63) != (c.rhsVal < 2 ^ 63)) req
+    have hRest :=
+      sdiv_restore_spec (r :=
+        ⟨{ resD.2 with nextSlot := resD.2.nextSlot + 1 }, negQ, n, n + 1, resD.2.nextSlot,
+          sdivMag true c.lhsVal c.rhsVal, sdivDoNeg true c.lhsVal c.rhsVal⟩)
+        req
         ⟨Nat.le_refl _, show n < resD.2.nextSlot + 1 by omega, show n ≤ n + 1 by omega,
           show n + 1 < resD.2.nextSlot + 1 by omega,
-          Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (sdiv_abs_lt req.args.ha)⟩
-        hnegQ
+          Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (sdiv_abs_lt req.args.ha), hnegQ⟩
+    have hNext : resD.2.nextSlot + 1 ≤ c.after.nextSlot := hRest.nextLe
+    have hWork : c.after.work = resD.2.work + 0 := hRest.workEq
     exact
-      sdiv_finish (isDiv := true)
-        ⟨hNext, by
-          dsimp at hWork
-          omega⟩
-        ⟨hCode, hApp, req.args.ha, req.args.hb⟩ hPreSpec
-        ((sdiv_xor_spec h3n).seqs_cons (ss := [_]) hRest)
+      sdiv_finish (isDiv := true) ⟨by omega, by omega, hCode, hApp, req.args.ha, req.args.hb⟩
+        hPre.spec ((sdiv_xor_spec h3n).seqs_cons (ss := [_]) hRest.spec)
   · simp only [show (Core.BinOp.mod == Core.BinOp.div) = false by decide, Bool.false_eq_true,
       ↓reduceIte] at hlow
     obtain ⟨resR, hnegR, hlow⟩ := except_bind_ok.1 hlow
@@ -1210,16 +1360,21 @@ private theorem binWide_sdiv_reaches {c : WideBinCtx} (req : WideBinReq c)
     obtain ⟨hCode, hAfter⟩ := Prod.mk.inj (Except.ok.inj hlow)
     dsimp only at hCode hAfter
     rw [hAfter] at hnegR
-    obtain ⟨hNext, hWork, hRest⟩ :=
-      sdiv_restore_spec (signSlot := n + 4) (mag := sdivAbs c.lhsVal % sdivAbs c.rhsVal) (doNeg :=
-        !(c.lhsVal < 2 ^ 63)) req
-        ⟨by omega, by omega, by omega, by omega,
-          Nat.lt_of_le_of_lt (Nat.mod_le _ _) (sdiv_abs_lt req.args.ha)⟩
-        hnegR
+    have hRest :=
+      sdiv_restore_spec (r :=
+        ⟨resD.2, negR, n + 2, n + 3, n + 4, sdivMag false c.lhsVal c.rhsVal,
+          sdivDoNeg false c.lhsVal c.rhsVal⟩)
+        req
+        ⟨show n ≤ n + 2 by omega, show n + 2 < resD.2.nextSlot by omega, show n ≤ n + 3 by omega,
+          show n + 3 < resD.2.nextSlot by omega,
+          Nat.lt_of_le_of_lt (Nat.mod_le _ _) (sdiv_abs_lt req.args.ha), hnegR⟩
+    have hNext : resD.2.nextSlot ≤ c.after.nextSlot := hRest.nextLe
+    have hWork : c.after.work = resD.2.work + 0 := hRest.workEq
     exact
-      sdiv_finish (isDiv := false) ⟨hNext, by omega⟩ ⟨hCode, hApp, req.args.ha, req.args.hb⟩
-        hPreSpec
-        (hRest.conseq (fun _ (h : SdivPrefixPost c _) => ⟨h.remLo, h.remHi, h.sa⟩) fun _ h => h)
+      sdiv_finish (isDiv := false) ⟨by omega, by omega, hCode, hApp, req.args.ha, req.args.hb⟩
+        hPre.spec
+        (hRest.spec.conseq (fun _ (h : SdivPrefixPost c _) => ⟨h.remLo, h.remHi, h.sa⟩) fun _ h =>
+          h)
 
 /-- Simulation proof for 64-bit `div` and `mod`, dispatching by signedness. -/
 private theorem binWide_div_reaches {c : WideBinCtx} (req : WideBinReq c)
@@ -1233,8 +1388,8 @@ private theorem binWide_div_reaches {c : WideBinCtx} (req : WideBinReq c)
       simp [hTy, hOp, Core.BinOp.apply, Core.BinOp.applyNat, Core.BinOp.applySigned, Scalar.signed,
         Core.BinOp.isSigned, Scalar.toInt, Scalar.size, Scalar.hasArith, Scalar.result] at hApp
   rcases req.tyWide with hTy | hTy
-  · exact binWide_udiv_reaches req hop hTy hbNe0
-  · exact binWide_sdiv_reaches req hop hTy hbNe0
+  · exact binWide_udiv_reaches req ⟨hop, hTy, hbNe0⟩
+  · exact binWide_sdiv_reaches req ⟨hop, hTy, hbNe0⟩
 
 /-- Running `binWideCode` computes the 64-bit wide binary operation into `(c.dstLo, c.dstHi)`. -/
 public theorem binWideCode_reaches {c : WideBinCtx} (req : WideBinReq c)

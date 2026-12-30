@@ -590,11 +590,8 @@ private theorem writeNat_wide_halves {bits : Nat} (hBits : bits = 32) (mem : Mem
 
 /-- Proves `copy` of two wide scalar words into memory leaves what `Stored` requires. -/
 private theorem copy_mem_wide {lo hi : Flat.Operand} {b p val : Nat} {scalar : Scalar}
+    (ready : CopyReady homeOf alloc mid fst ty v src (.mem b p))
     (info : WideSrcInfo width fst.frame ty v lo hi scalar val)
-    (room :
-      0 < ty.size width →
-        (fst.frame.slots b).toNat + p + ty.size width ≤ 2 ^ width.bits ∧
-          fst.mem.writable ((fst.frame.slots b).toNat + p) (ty.size width) = true)
     (lowered :
       (do
             let fw ← accessOf width.bytes
@@ -611,7 +608,7 @@ private theorem copy_mem_wide {lo hi : Flat.Operand} {b p val : Nat} {scalar : S
   obtain ⟨wBytes, -⟩ := accessOf_ok stepAcc.first
   obtain ⟨hBits, hBytes, hS8⟩ := wide_scalar_w32 info.wide
   have hSz8 : Ty.size width (.scalar scalar) = 8 := by simp [Ty.size, Ty.shape, hS8]
-  obtain ⟨fitsDst, writable⟩ := room (by omega)
+  obtain ⟨fitsDst, writable⟩ := ready.room b p rfl (by omega)
   have at0 := effectiveAddr_of_fits (word := fst.frame.slots b) (by omega) fitsDst
   have at4 :
     effectiveAddr (fst.frame.slots b) (p + width.bytes) = (fst.frame.slots b).toNat + p + 4 := by
@@ -770,10 +767,10 @@ public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : A
     | pair f =>
       rcases srcAt_pair ready.holds with ⟨_, _, rfl⟩ | ⟨_, _, info⟩
       · exact absurd ready.fits (by simp [destFits])
-      · exact copy_mem_wide info (ready.room b p rfl) lowered
+      · exact copy_mem_wide ready info lowered
     | wide lo hi =>
       obtain ⟨scalar, val, info⟩ := WideSrcInfo.of_srcAt ready.holds
-      exact copy_mem_wide info (ready.room b p rfl) lowered
+      exact copy_mem_wide ready info lowered
     | word _ => exact copy_mem_word ready lowered
     | mem a o => exact (flat a o b p rfl rfl).elim
   | wide _ _ =>
@@ -869,17 +866,24 @@ private theorem atomSrc_found_lit {alloc mid : Alloc} (inv : Inv run scope alloc
       atomFound_inPlace ⟨by simp [Ty.admits, nLt], _, by simp [wordOf, inv.scopeWidth, hLe], rfl⟩
         (by simp [srcSlots]) (by simp) (by simp)
 
+/-- Scope lookup witness placing variable `idx` at `home`. This is proof-only evidence. -/
+private structure VarAt (scope : Scope) (idx : Nat) (var : Var) (home : Home) : Prop where
+  /-- variable `idx` resolves to `var` in `scope` -/
+  lookup : scope.vars[idx]? = some var
+  /-- variable `var` resides at `home` -/
+  homeEq : var.home = home
+
 /-- Proves `atomSrc_found` for a variable stored in a slot or slot pair. -/
 private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run scope alloc st fst)
-    (hv : scope.vars[idx]? = some var ∧ var.home = .slot m)
+    (hv : VarAt scope idx var (.slot m))
     (lowered : atomSrc scope (.var idx) alloc = .ok ((code, src, ty), mid))
     (value : (Atom.var idx).eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
-  have cell := cellsOf_var (run := run) hv.1
+  have cell := cellsOf_var (run := run) hv.lookup
   have holds := inv.cells.2 idx _ _ cell value
   have slotBelow : ∀ n ∈ (varCell width run.dataAddr var).slots, n < alloc.nextSlot := fun n h =>
     (inv.allocated.slots n (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? cell, h⟩)).1
-  simp only [atomSrc, varSrc, hv.1, hv.2] at lowered
+  simp only [atomSrc, varSrc, hv.lookup, hv.homeEq] at lowered
   by_cases hWide : Ty.isWide scope.width var.ty = true
   · simp only [hWide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at lowered
     obtain ⟨hTriple, rfl⟩ := lowered
@@ -887,13 +891,14 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
     cases hTyEq : var.ty <;> simp [hTyEq, Ty.isWide] at hWide
     rename_i s'
     have hCellEq : varCell width run.dataAddr var = ⟨.scalar s', .pair m, var.writable⟩ := by
-      simp [varCell, hv.2, hTyEq, Ty.isWide, ← inv.scopeWidth, hWide]
+      simp [varCell, hv.homeEq, hTyEq, Ty.isWide, ← inv.scopeWidth, hWide]
     rw [hCellEq] at holds
     cases v <;> simp [Holds] at holds
     obtain ⟨rfl, hWideHolds⟩ := holds
+    obtain ⟨hW, hAd, hLimbs⟩ := hWideHolds
+    obtain ⟨hLo, hHi⟩ := hLimbs
     exact
-      atomFound_inPlace
-        ⟨s', _, rfl, rfl, hWideHolds.1, hWideHolds.2.1, hWideHolds.2.2.1, hWideHolds.2.2.2⟩
+      atomFound_inPlace ⟨s', _, rfl, rfl, hW, hAd, hLo, hHi⟩
         (fun k hk =>
           slotBelow k
             (by
@@ -908,7 +913,7 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
       obtain ⟨hTriple, rfl⟩ := lowered
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
       have hCellEq : varCell width run.dataAddr var = ⟨.slice e el, .pair m, var.writable⟩ := by
-        simp [varCell, hv.2, hTy, Ty.isWide]
+        simp [varCell, hv.homeEq, hTy, Ty.isWide]
       rw [hCellEq] at holds slotBelow cell
       exact
         atomFound_inPlace holds (fun n h => slotBelow n (by simpa [Cell.slots, srcSlots] using h))
@@ -922,7 +927,7 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
       obtain ⟨hTriple, rfl⟩ := lowered
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
       have hCellEq : varCell width run.dataAddr var = ⟨var.ty, .slot m, var.writable⟩ := by
-        simp [varCell, hv.2, hTy, hwW]
+        simp [varCell, hv.homeEq, hTy, hwW]
       rw [hCellEq] at holds slotBelow
       rw [hTy] at holds
       exact
@@ -931,18 +936,18 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
 
 /-- Proves `atomSrc_found` for a variable stored in the stack frame. -/
 private theorem atomSrc_found_var_frame {idx off : Nat} {var : Var}
-    (inv : Inv run scope alloc st fst) (hv : scope.vars[idx]? = some var ∧ var.home = .frame off)
+    (inv : Inv run scope alloc st fst) (hv : VarAt scope idx var (.frame off))
     (lowered : atomSrc scope (.var idx) alloc = .ok ((code, src, ty), mid))
     (value : (Atom.var idx).eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
-  have cell := cellsOf_var (run := run) hv.1
+  have cell := cellsOf_var (run := run) hv.lookup
   have holds := inv.cells.2 idx _ _ cell value
-  simp only [atomSrc, varSrc, hv.1, hv.2] at lowered
+  simp only [atomSrc, varSrc, hv.lookup, hv.homeEq] at lowered
   have hFresh := freshSlot_bind_ok lowered
   obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 hFresh
   obtain ⟨rfl, rfl, rfl⟩ := hTriple
   rw [show varCell width run.dataAddr var = ⟨var.ty, .mem (run.dataAddr + off), var.writable⟩ by
-      simp [varCell, hv.2]] at holds cell
+      simp [varCell, hv.homeEq]] at holds cell
   obtain ⟨bytes, enc, read⟩ := holds
   have len := Ty.encodeIn_length width _ _ v bytes enc
   obtain ⟨fits, readable, -⟩ :=
@@ -1448,33 +1453,33 @@ private theorem toDestWide_copyReady {fst₁ : Flat.State width.bits}
     (holds :
       SrcAt (homeIn run scope) fst₁ ty v (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1)))) :
     CopyReady (homeIn run scope) mid after fst₁ ty v
-      (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1))) dest
-    where
-  grows := by omega
-  holds := holds
-  srcBelow k hk := by
-    simp only [srcSlots, operandSlots, List.mem_append, List.mem_singleton] at hk
-    omega
-  destBelow k hk := by
-    have hkMid := ready.dest.reads k hk
-    omega
-  fits := ready.dest.fits
-  room a o h pos := by
-    have hReady := ready
-    rw [h] at hReady
-    have aBelow : a < mid.nextSlot := hReady.dest.reads a (by simp [destReads])
-    rw [fresh.slots a aBelow, fresh.mem]
-    exact DestOk.room hReady pos
-  pairApart :=
-    ⟨nofun, fun _ _ g hs hd => by
-      cases hs
-      have hReady := ready
-      rw [hd] at hReady
-      have hBelow := (hReady.dest.below g List.mem_cons_self).1
-      intro eq
-      injection eq with hEq
-      omega, nofun⟩
-  memApart := nofun
+      (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1))) dest := by
+  refine
+    { grows := by omega
+      holds := holds
+      srcBelow := fun k hk => by
+        simp only [srcSlots, operandSlots, List.mem_append, List.mem_singleton] at hk
+        omega
+      destBelow := fun k hk => by
+        have hkMid := ready.dest.reads k hk
+        omega
+      fits := ready.dest.fits
+      room := fun a o h pos => by
+        have hReady := ready
+        rw [h] at hReady
+        have aBelow : a < mid.nextSlot := hReady.dest.reads a (by simp [destReads])
+        rw [fresh.slots a aBelow, fresh.mem]
+        exact DestOk.room hReady pos
+      pairApart :=
+        ⟨nofun, fun _ _ g hs hd => by
+          cases hs
+          have hReady := ready
+          rw [hd] at hReady
+          have hBelow := (hReady.dest.below g List.mem_cons_self).1
+          intro eq
+          injection eq with hEq
+          omega, nofun⟩
+      memApart := nofun }
 
 /-- `toDestWide` stores the two-word result that `make` computes at the destination. -/
 public theorem toDestWide_stored {mid after : Alloc} {make : Nat → Nat → M Flat.Stmt} {s : Scalar}

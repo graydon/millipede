@@ -204,20 +204,35 @@ public structure Neg64Req (spec : Neg64Spec) : Prop where
   /-- input value fits in 64 bits -/
   inputLt : spec.inputVal < 2 ^ 64
 
-/-- `neg64Code` satisfies a zero-cost `FlatSpec` computing the 64-bit two's complement
-`(2 ^ 64 - x) % 2 ^ 64` into `(dstLo, dstHi)` with monotonic allocator growth. -/
+/-- Two's-complement 64-bit negation `(2 ^ 64 - x) % 2 ^ 64`. -/
+@[expose]
+public def neg64Val (x : Nat) : Nat :=
+  (2 ^ 64 - x) % 2 ^ 64
+
+/-- Hoare triple paired with monotonic allocator slot growth and exact work accounting. This is
+proof-only evidence. -/
+public structure AllocFlatSpec {w : Nat} (ctx : Flat.Ctx w) (fp : Footprint) (cost : Nat)
+    (alloc after : Alloc) (P : Flat.State w → Prop) (code : Flat.Stmt) (Q : Flat.State w → Prop) :
+    Prop where
+  /-- slot counter does not decrease -/
+  nextLe : alloc.nextSlot ≤ after.nextSlot
+  /-- work bound increases by `cost` -/
+  workEq : after.work = alloc.work + cost
+  /-- lowered statement satisfies the Hoare triple -/
+  spec : FlatSpec ctx fp cost P code Q
+
+/-- `neg64Code` satisfies a zero-cost `AllocFlatSpec` computing the 64-bit two's complement
+`neg64Val spec.inputVal` into `(dstLo, dstHi)`. -/
 public theorem neg64Code_spec {spec : Neg64Spec} (req : Neg64Req spec) :
-    spec.alloc.nextSlot ≤ spec.after.nextSlot ∧
-      spec.after.work = spec.alloc.work ∧
-        FlatSpec spec.flatCtx (Footprint.pair spec.alloc.nextSlot spec.dstLo spec.dstHi) 0
-          (fun st =>
-            spec.srcLo.eval st.frame = BitVec.ofNat 32 (spec.inputVal % 2 ^ 32) ∧
-              spec.srcHi.eval st.frame = BitVec.ofNat 32 (spec.inputVal / 2 ^ 32))
-          spec.code
-          (fun st =>
-            let out := (2 ^ 64 - spec.inputVal) % 2 ^ 64
-            st.frame.slots spec.dstLo = BitVec.ofNat 32 (out % 2 ^ 32) ∧
-              st.frame.slots spec.dstHi = BitVec.ofNat 32 (out / 2 ^ 32)) := by
+    AllocFlatSpec spec.flatCtx (Footprint.pair spec.alloc.nextSlot spec.dstLo spec.dstHi) 0
+      spec.alloc spec.after
+      (fun st =>
+        spec.srcLo.eval st.frame = BitVec.ofNat 32 (spec.inputVal % 2 ^ 32) ∧
+          spec.srcHi.eval st.frame = BitVec.ofNat 32 (spec.inputVal / 2 ^ 32))
+      spec.code
+      (fun st =>
+        st.frame.slots spec.dstLo = BitVec.ofNat 32 (neg64Val spec.inputVal % 2 ^ 32) ∧
+          st.frame.slots spec.dstHi = BitVec.ofNat 32 (neg64Val spec.inputVal / 2 ^ 32)) := by
   have hPureEq := freshSlot_bind_ok (by simpa only [neg64Code] using req.lowered)
   obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 hPureEq
   have hLimbs :=
@@ -229,7 +244,9 @@ public theorem neg64Code_spec {spec : Neg64Spec} (req : Neg64Req spec) :
   refine
     ⟨by
       rw [← hAfter]
-      simp, by rw [← hAfter],
+      simp, by
+      rw [← hAfter]
+      rfl,
       FlatSpec.of_isPure
         (by
           rw [← hCode]
@@ -724,28 +741,36 @@ private def udiv64SubCode (spec : Udiv64Spec) : Flat.Stmt :=
       .bin (spec.outBase + 3) .sub (.slot (spec.outBase + 3)) (.slot (spec.alloc.nextSlot + 10)),
       .bin spec.outBase .bor (.slot spec.outBase) (.imm 1)]
 
-section
+/-- Branch site for a boolean flag-tested `Flat.Stmt.ite`: flag slot, boolean condition, and
+then/else statements. This is data. -/
+public structure BoolBranch where
+  /-- slot holding `1#32` when `cond` is true and `0#32` otherwise -/
+  flag : Nat
+  /-- boolean branch condition -/
+  cond : Bool
+  /-- statement executed when `cond = true` -/
+  thenStmt : Flat.Stmt
+  /-- statement executed when `cond = false` -/
+  elseStmt : Flat.Stmt
 
-variable {ctx : Flat.Ctx 32} {fp : Footprint} {flag : Nat} {P Q : Flat.State 32 → Prop}
-  {t e : Flat.Stmt} {cond : Bool}
-
-/-- Hoare rule for branching on a slot holding `1#32` when `cond = true` and `0#32` when
-`cond = false`. -/
-public theorem FlatSpec.ite_bool (ht : cond = true → FlatSpec ctx fp 0 P t Q)
-    (he : cond = false → FlatSpec ctx fp 0 P e Q) :
-    FlatSpec ctx fp 0 (fun st => P st ∧ st.frame.slots flag = if cond then 1#32 else 0#32)
-      (.ite (.slot flag) t e) Q := by
-  cases cond
-  · refine FlatSpec.ite ?_ (fun st hPre => he rfl st hPre.1.1)
+/-- Hoare rule for branching on a slot holding `1#32` when `br.cond = true` and `0#32` when
+`br.cond = false`. -/
+public theorem FlatSpec.ite_bool {ctx : Flat.Ctx 32} {fp : Footprint} {P Q : Flat.State 32 → Prop}
+    {br : BoolBranch} (ht : br.cond = true → FlatSpec ctx fp 0 P br.thenStmt Q)
+    (he : br.cond = false → FlatSpec ctx fp 0 P br.elseStmt Q) :
+    FlatSpec ctx fp 0 (fun st => P st ∧ st.frame.slots br.flag = if br.cond then 1#32 else 0#32)
+      (.ite (.slot br.flag) br.thenStmt br.elseStmt) Q := by
+  cases hCond : br.cond
+  · refine FlatSpec.ite ?_ (fun st hPre => he hCond st hPre.1.1)
     intro st hPre
-    exact absurd (by simpa [Flat.Operand.eval] using hPre.1.2) hPre.2
-  · refine FlatSpec.ite (fun st hPre => ht rfl st hPre.1.1) ?_
+    exact absurd (by simpa [Flat.Operand.eval, hCond] using hPre.1.2) hPre.2
+  · refine FlatSpec.ite (fun st hPre => ht hCond st hPre.1.1) ?_
     intro st hPre
-    have h0 : st.frame.slots flag = 0#32 := by simpa [Flat.Operand.eval] using hPre.2
-    rw [hPre.1.2] at h0
+    have h0 : st.frame.slots br.flag = 0#32 := by simpa [Flat.Operand.eval] using hPre.2
+    have h1 := hPre.1.2
+    simp only [↓reduceIte] at h1
+    rw [h1] at h0
     cases h0
-
-end
 
 /-- Divisor operands are disjoint from `spec.footprint`. -/
 private theorem udiv64_den_disj {spec : Udiv64Spec} (req : Udiv64Req spec) :
@@ -764,28 +789,37 @@ private theorem udiv64_den_disj {spec : Udiv64Spec} (req : Udiv64Req spec) :
     ⟨aux spec.denLo (by simp) (fun k hk => (req.outDisj k hk).blo),
       aux spec.denHi (by simp) (fun k hk => (req.outDisj k hk).bhi)⟩
 
-section
+/-- Pure sub-block inside `udiv64` together with its local footprint and inclusion in
+`spec.footprint`. This is a mix of data and proof obligations. -/
+private structure Udiv64PureStep (spec : Udiv64Spec) where
+  /-- local write-footprint of `code` -/
+  fp : Footprint
+  /-- straight-line register-only Flat statement -/
+  code : Flat.Stmt
+  /-- `code` is accepted by `isPure` -/
+  pure : isPure code = true
+  /-- every write of `code` lies inside `fp` -/
+  writes : ∀ d ∈ pureWrites code, fp.slots d
+  /-- local footprint lies inside `spec.footprint` -/
+  le : fp.Le spec.footprint
 
-variable {spec : Udiv64Spec} {fp : Footprint} {code : Flat.Stmt} {P Q : Flat.State 32 → Prop}
-
-/-- Pure Hoare step inside `udiv64` whose write footprint `fp` lies within `spec.footprint`,
-providing frame preservation on `fp` and divisor operand preservation. -/
-private theorem udiv64_pure_step (req : Udiv64Req spec)
-    (hPure : isPure code = true ∧ ∀ d ∈ pureWrites code, fp.slots d) (hLe : fp.Le spec.footprint)
+/-- Pure Hoare step inside `udiv64` whose write footprint lies within `spec.footprint`, providing
+frame preservation on `step.fp` and divisor operand preservation. -/
+private theorem udiv64_pure_step {spec : Udiv64Spec} {P Q : Flat.State 32 → Prop}
+    (req : Udiv64Req spec) (step : Udiv64PureStep spec)
     (hPost :
       ∀ st,
         P st →
-          FramePreserved fp 0 st { st with frame := runPure st.frame code } →
-          (spec.denLo.eval (runPure st.frame code) = spec.denLo.eval st.frame ∧
-            spec.denHi.eval (runPure st.frame code) = spec.denHi.eval st.frame) →
-          Q { st with frame := runPure st.frame code }) :
-    FlatSpec spec.flatCtx spec.footprint 0 P code Q := by
+          FramePreserved step.fp 0 st { st with frame := runPure st.frame step.code } →
+          (spec.denLo.eval (runPure st.frame step.code) = spec.denLo.eval st.frame ∧
+            spec.denHi.eval (runPure st.frame step.code) = spec.denHi.eval st.frame) →
+          Q { st with frame := runPure st.frame step.code }) :
+    FlatSpec spec.flatCtx spec.footprint 0 P step.code Q := by
   have hDen := udiv64_den_disj req
-  refine (FlatSpec.of_isPure (fp := fp) hPure.1 hPure.2 fun st hP => ?_).weaken hLe
-  have hFp := FramePreserved.of_isPure (fp := fp) (st := st) hPure.1 hPure.2
-  exact hPost st hP hFp ⟨(hFp.mono hLe rfl).eval_eq hDen.1, (hFp.mono hLe rfl).eval_eq hDen.2⟩
-
-end
+  refine (FlatSpec.of_isPure (fp := step.fp) step.pure step.writes fun st hP => ?_).weaken step.le
+  have hFp := FramePreserved.of_isPure (fp := step.fp) (st := st) step.pure step.writes
+  exact
+    hPost st hP hFp ⟨(hFp.mono step.le rfl).eval_eq hDen.1, (hFp.mono step.le rfl).eval_eq hDen.2⟩
 
 /-- Hoare spec for `udiv64InitStmts`, establishing `Udiv64Inv spec 0` and `cnt = 0`. -/
 private theorem udiv64_init_spec {spec : Udiv64Spec} (req : Udiv64Req spec) :
@@ -796,12 +830,12 @@ private theorem udiv64_init_spec {spec : Udiv64Spec} (req : Udiv64Req spec) :
   have hZero : spec.dividend / 2 ^ 64 = 0 := Nat.div_eq_of_lt req.dividendLt
   have hNumHiBelow := req.opsBelow spec.numHi (by simp)
   refine
-    udiv64_pure_step (fp := spec.footprint) req
-      ⟨rfl, fun d hd => by
+    udiv64_pure_step req
+      ⟨spec.footprint, seqs (udiv64InitStmts spec), rfl, fun d hd => by
         simp only [udiv64InitStmts, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         simp only [Udiv64Spec.footprint]
-        omega⟩
-      ⟨fun _ => id, id⟩ fun st hEq _ hDen => ?_
+        omega, ⟨fun _ => id, id⟩⟩
+      fun st hEq _ hDen => ?_
   subst hEq
   refine
     ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, hDen.1.trans (by rw [req.denLoVal, lo32_ofNat]),
@@ -820,18 +854,20 @@ private theorem udiv64_init_spec {spec : Udiv64Spec} (req : Udiv64Req spec) :
       Nat.zero_mod]
     rfl
 
+/-- Shifted remainder candidate `2 * r + topBit(dividend <<< iter)` in one division iteration. -/
+private abbrev udiv64RNext (dividend divisor iter : Nat) : Nat :=
+  2 * ((dividend / 2 ^ (64 - iter)) % divisor) + (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63
+
 /-- Hoare spec for shifting `(remLo, remHi)` left by 1 with incoming bit `topX`. -/
 private theorem udiv64_shiftR_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Req spec)
     (hMath : Udiv64StepMath spec.dividend spec.divisor iter) :
-    let rNext :=
-      2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-        (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63
     FlatSpec spec.flatCtx spec.footprint 0
       (fun st =>
         Udiv64Inv spec iter st ∧ st.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter)
       (seqs (udiv64ShiftRStmts spec))
       (fun st =>
-        Udiv64Regs spec iter ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) rNext st ∧
+        Udiv64Regs spec iter ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)
+            (udiv64RNext spec.dividend spec.divisor iter) st ∧
           st.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter) := by
   let fpR : Footprint :=
     ⟨fun k =>
@@ -847,14 +883,14 @@ private theorem udiv64_shiftR_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv6
           hTopLt).trans
       (shl1_or_ofNat64 hMath.remLt63 hTopLt)
   refine
-    udiv64_pure_step (fp := fpR) req
-      ⟨rfl, fun d hd => by
+    udiv64_pure_step req
+      ⟨fpR, seqs (udiv64ShiftRStmts spec), rfl, fun d hd => by
         simp only [udiv64ShiftRStmts, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         simp only [fpR]
-        omega⟩
-      ⟨fun k hk => by
-        simp only [fpR, Udiv64Spec.footprint] at hk ⊢
-        omega, id⟩
+        omega,
+        ⟨fun k hk => by
+          simp only [fpR, Udiv64Spec.footprint] at hk ⊢
+          omega, id⟩⟩
       fun st hPre hFp hDen => ?_
   have hInv := hPre.1
   have keep :
@@ -913,14 +949,14 @@ private theorem udiv64_shiftXQ_spec {spec : Udiv64Spec} {iter rNext : Nat} (req 
   have hOut := req.outLt
   have hPairs := udiv64_shiftXQ_pairs hMath
   refine
-    udiv64_pure_step (fp := fpXQ) req
-      ⟨rfl, fun d hd => by
+    udiv64_pure_step req
+      ⟨fpXQ, seqs (udiv64ShiftXQStmts spec), rfl, fun d hd => by
         simp only [udiv64ShiftXQStmts, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         simp only [fpXQ]
-        omega⟩
-      ⟨fun k hk => by
-        simp only [fpXQ, Udiv64Spec.footprint] at hk ⊢
-        omega, id⟩
+        omega,
+        ⟨fun k hk => by
+          simp only [fpXQ, Udiv64Spec.footprint] at hk ⊢
+          omega, id⟩⟩
       fun st hPre hFp hDen => ?_
   have hRegs := hPre.1
   have keep :
@@ -975,14 +1011,14 @@ private theorem udiv64_ge_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Req
   have hDenLoB := req.opsBelow spec.denLo (by simp)
   have hDenHiB := req.opsBelow spec.denHi (by simp)
   refine
-    udiv64_pure_step (fp := fpGe) req
-      ⟨rfl, fun d hd => by
+    udiv64_pure_step req
+      ⟨fpGe, seqs (udiv64GeStmts spec), rfl, fun d hd => by
         simp only [udiv64GeStmts, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         simp only [fpGe]
-        omega⟩
-      ⟨fun k hk => by
-        simp only [fpGe, Udiv64Spec.footprint] at hk ⊢
-        omega, id⟩
+        omega,
+        ⟨fun k hk => by
+          simp only [fpGe, Udiv64Spec.footprint] at hk ⊢
+          omega, id⟩⟩
       fun st hPre hFp hDen => ?_
   refine
     ⟨hPre.1.congr (fun k hk => hFp.slots k (Nat.not_le.2 (by omega))) hDen,
@@ -1004,16 +1040,14 @@ private theorem udiv64_ge_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Req
 /-- Pair-level subtraction and quotient-bit identities when `divisor ≤ rNext`. -/
 private theorem udiv64_sub_pairs {dividend divisor iter : Nat}
     (hMath : Udiv64StepMath dividend divisor iter)
-    (hle :
-      divisor ≤
-        2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
-          (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63) :
-    let rNext :=
-      2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
-        (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63
-    pair64 (lo32 (BitVec.ofNat 64 rNext) - lo32 (BitVec.ofNat 64 divisor))
-          (hi32 (BitVec.ofNat 64 rNext) - hi32 (BitVec.ofNat 64 divisor) -
-            borrow32 (lo32 (BitVec.ofNat 64 rNext)) (lo32 (BitVec.ofNat 64 divisor))) =
+    (hle : divisor ≤ udiv64RNext dividend divisor iter) :
+    pair64
+          (lo32 (BitVec.ofNat 64 (udiv64RNext dividend divisor iter)) -
+            lo32 (BitVec.ofNat 64 divisor))
+          (hi32 (BitVec.ofNat 64 (udiv64RNext dividend divisor iter)) -
+            hi32 (BitVec.ofNat 64 divisor) -
+            borrow32 (lo32 (BitVec.ofNat 64 (udiv64RNext dividend divisor iter)))
+              (lo32 (BitVec.ofNat 64 divisor))) =
         BitVec.ofNat 64 ((dividend / 2 ^ (64 - (iter + 1))) % divisor) ∧
       pair64 (lo32 (BitVec.ofNat 64 (2 * ((dividend / 2 ^ (64 - iter)) / divisor))) ||| 1#32)
           (hi32 (BitVec.ofNat 64 (2 * ((dividend / 2 ^ (64 - iter)) / divisor)))) =
@@ -1033,11 +1067,10 @@ private theorem udiv64_sub_pairs {dividend divisor iter : Nat}
 /-- Hoare spec for the taken subtraction branch (`divisor ≤ rNext`) of one division iteration. -/
 private theorem udiv64_sub_taken_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Req spec)
     (hMath : Udiv64StepMath spec.dividend spec.divisor iter) :
-    let rNext :=
-      2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-        (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63
     FlatSpec spec.flatCtx spec.footprint 0
-      (fun st => Udiv64IterState spec iter st ∧ spec.divisor ≤ rNext) (udiv64SubCode spec)
+      (fun st =>
+        Udiv64IterState spec iter st ∧ spec.divisor ≤ udiv64RNext spec.dividend spec.divisor iter)
+      (udiv64SubCode spec)
       (fun st =>
         Udiv64Inv spec (iter + 1) st ∧
           st.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter) := by
@@ -1050,14 +1083,14 @@ private theorem udiv64_sub_taken_spec {spec : Udiv64Spec} {iter : Nat} (req : Ud
   have hDenHiB := req.opsBelow spec.denHi (by simp)
   have hRemLoNotBhi := (req.outDisj 2 (by decide)).bhi
   refine
-    udiv64_pure_step (fp := fpSub) req
-      ⟨rfl, fun d hd => by
+    udiv64_pure_step req
+      ⟨fpSub, udiv64SubCode spec, rfl, fun d hd => by
         simp only [udiv64SubCode, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
         simp only [fpSub]
-        omega⟩
-      ⟨fun k hk => by
-        simp only [fpSub, Udiv64Spec.footprint] at hk ⊢
-        omega, id⟩
+        omega,
+        ⟨fun k hk => by
+          simp only [fpSub, Udiv64Spec.footprint] at hk ⊢
+          omega, id⟩⟩
       fun st hPre hFp hDen => ?_
   have hSh := hPre.1.shifted
   have hPairs := udiv64_sub_pairs hMath hPre.2
@@ -1090,11 +1123,10 @@ private theorem udiv64_sub_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Re
       (fun st =>
         Udiv64Inv spec (iter + 1) st ∧
           st.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter) :=
-  (FlatSpec.ite_bool (cond :=
-        decide
-          (spec.divisor ≤
-            2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-              (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63))
+  (FlatSpec.ite_bool (br :=
+        ⟨spec.alloc.nextSlot + 7,
+          decide (spec.divisor ≤ udiv64RNext spec.dividend spec.divisor iter), udiv64SubCode spec,
+          .skip⟩)
         (fun hle =>
           (udiv64_sub_taken_spec req hMath).conseq (fun _ h => ⟨h, of_decide_eq_true hle⟩)
             fun _ h => h)
@@ -1105,7 +1137,7 @@ private theorem udiv64_sub_spec {spec : Udiv64Spec} {iter : Nat} (req : Udiv64Re
             rw [Udiv64Inv, ← hMath.quotNext, ← hMath.remNext, ite_eq_right hGt, ite_eq_right hGt]
             exact ⟨h.shifted, h.cnt⟩)
           fun _ h => h).conseq
-    (fun _ h => ⟨h, by simpa using h.geFlag⟩) fun _ h => h
+    (fun _ h => ⟨h, by simpa [udiv64RNext] using h.geFlag⟩) fun _ h => h
 
 /-- Body statement list of the 64-iteration restoring division loop. -/
 private def udiv64BodyStmts (spec : Udiv64Spec) : List Flat.Stmt :=
