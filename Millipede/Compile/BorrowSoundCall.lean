@@ -478,18 +478,8 @@ public theorem shapeOk_atom (site : AtomShapeSite) (hinv : site.ghost.Inv site.l
 public theorem mapM_getElem? {f : Atom → Option Val} :
     ∀ {args : List Atom} {vals : List Val},
       args.mapM f = some vals →
-        ∀ (i : Nat) (v : Val), vals[i]? = some v → ∃ a, args[i]? = some a ∧ f a = some v
-  | [], _, h, _, _, hv => by
-    cases h
-    cases hv
-  | a :: _, _, h, i, v, hv => by
-    obtain ⟨w, ws, hcons⟩ := mapM_cons_ok h
-    rw [hcons.eq] at hv
-    rcases i with _ | i
-    · refine ⟨a, rfl, ?_⟩
-      rw [← Option.some.inj hv]
-      exact hcons.head
-    · exact mapM_getElem? hcons.tail i v hv
+        ∀ (i : Nat) (v : Val), vals[i]? = some v → ∃ a, args[i]? = some a ∧ f a = some v :=
+  fun h _ _ hv => mapM_option_getElem? h hv
 
 /-- Index, parameter type, and argument value identifying one slot of `State.passArgs`. This is
 data. -/
@@ -512,23 +502,27 @@ public structure PassedArg (st : State) (tys : List Ty) (vals : List Val) (w : V
   /-- passing `v` for parameter type `ty` yields `w` -/
   passed : st.passArg ty v = some w
 
+/-- Any element on the right of a `Forall₂` comes from a matching index on the left. -/
+private theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {b : β} :
+    ∀ {xs : List α} {ys : List β},
+      Forall₂ R xs ys → b ∈ ys → ∃ (i : Nat) (a : α), xs[i]? = some a ∧ R a b
+  | _, _, .nil, hb => by cases hb
+  | _, _, .cons h1 hrest, hb => by
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact ⟨0, _, rfl, h1⟩
+    · obtain ⟨i, a, hmem⟩ := forall₂_mem_right hrest hb
+      exact ⟨i + 1, a, hmem⟩
+
 /-- Every value in the result of `State.passArgs` comes from a `PassedSlot` satisfying
 `PassedArg`. -/
-private theorem passArgs_mem_slot {st : State} :
-    ∀ {tys : List Ty} {vals passed : List Val},
-      st.passArgs tys vals = some passed →
-        ∀ w ∈ passed, ∃ slot : PassedSlot, PassedArg st tys vals w slot.index slot.ty slot.val
-  | [], [], _, h, _, hw => by
-    cases h
-    cases hw
-  | ty :: _, v :: _, _, h, w, hw => by
-    simp only [State.passArgs] at h
-    split at h <;> cases h
-    rcases List.mem_cons.mp hw with rfl | hw
-    · exact ⟨⟨0, ty, v⟩, ⟨rfl, rfl, ‹_›⟩⟩
-    · obtain ⟨slot, parg⟩ := passArgs_mem_slot ‹_› w hw
-      exact ⟨⟨slot.index + 1, slot.ty, slot.val⟩, ⟨parg.tyAt, parg.valAt, parg.passed⟩⟩
-  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => by simp [State.passArgs] at h
+private theorem passArgs_mem_slot {st : State} {tys : List Ty} {vals passed : List Val}
+    (h : st.passArgs tys vals = some passed) :
+    ∀ w ∈ passed, ∃ slot : PassedSlot, PassedArg st tys vals w slot.index slot.ty slot.val := by
+  intro w hw
+  have ⟨hfa, _⟩ := State.passArgs_iff_forall₂.mp h
+  obtain ⟨i, p, hmem⟩ := forall₂_mem_right hfa hw
+  obtain ⟨hty, hv⟩ := List.getElem?_zip_eq_some.mp hmem.1
+  exact ⟨⟨i, p.1, p.2⟩, ⟨hty, hv, hmem.2⟩⟩
 
 /-- Every value in the result of `State.passArgs` comes from some parameter index `i`, parameter
 type `ty`, and evaluated argument value `v`. -/

@@ -873,19 +873,13 @@ public theorem ite_keeps {ctx : Ctx} (cond : Atom) {a b : Exp} (hka : Keeps ctx 
 /-! ## Arms -/
 
 /-- Arm `k` of a list of arms. -/
-@[expose]
-public def armAt : ExpList → Nat → Option Exp
-  | .nil, _ => none
-  | .cons arm _, 0 => some arm
-  | .cons _ rest, k + 1 => armAt rest k
+public abbrev armAt : ExpList → Nat → Option Exp :=
+  ExpList.armAt
 
 /-- Evaluating arm `k` matches looking up `armAt arms k` and evaluating it. -/
-public theorem evalArm_eq (ctx : Ctx) :
-    ∀ (arms : ExpList) (k : Nat) (st : State),
-      arms.evalArm ctx k st = (armAt arms k).bind fun arm => arm.eval ctx st
-  | .nil, _, _ => rfl
-  | .cons _ _, 0, _ => by simp [ExpList.evalArm, armAt]
-  | .cons _ rest, k + 1, st => by simp [ExpList.evalArm, armAt, evalArm_eq ctx rest k st]
+public theorem evalArm_eq (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State) :
+    arms.evalArm ctx k st = (armAt arms k).bind fun arm => arm.eval ctx st :=
+  arms.evalArm_eq ctx k st
 
 /-- Collecting checked visits of arm `k` matches looking up `armAt arms k`. -/
 public theorem cvisitArm_eq (ctx : Ctx) :
@@ -894,42 +888,26 @@ public theorem cvisitArm_eq (ctx : Ctx) :
         match armAt arms k with
         | some arm => cvisits ctx (armGhost k) arm st
         | none => []
-  | _, .nil, _, _ => by simp [cvisitArm, armAt]
-  | _, .cons _ _, 0, _ => by simp [cvisitArm, armAt]
+  | _, .nil, _, _ => by simp [cvisitArm, armAt, ExpList.armAt]
+  | _, .cons _ _, 0, _ => by simp [cvisitArm, armAt, ExpList.armAt]
   | armGhost, .cons _ rest, k + 1, st => by
-    simp [cvisitArm, armAt, cvisitArm_eq ctx (fun i => armGhost (i + 1)) rest k st]
+    simp [cvisitArm, armAt, ExpList.armAt, cvisitArm_eq ctx (fun i => armGhost (i + 1)) rest k st]
 
 /-- An arm indexed from a `KeepsArms` list keeps the invariant. -/
-public theorem keepsArms_at {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
-      KeepsArms ctx arms → armAt arms k = some arm → Keeps ctx arm
-  | .nil, _, _, _, h => by cases h
-  | .cons _ _, 0, _, hk, h => by
-    cases h
-    exact hk.1
-  | .cons _ _, _ + 1, _, hk, h => keepsArms_at hk.2 h
-
-/-- What a function of the arms gives for one arm, when it gives the arms' values one after the
-other, is among what it gives for the arms. -/
-private theorem mem_of_armAt {α : Type} {f : Exp → List α} {fs : ExpList → List α}
-    (hcons : ∀ arm rest, fs (.cons arm rest) = f arm ++ fs rest) :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm → ∀ x ∈ f arm, x ∈ fs arms
-  | .nil, _, _, h => by cases h
-  | .cons _ _, 0, _, h => fun x hx => by
-    cases h
-    simp [hcons, hx]
-  | .cons _ rest, k + 1, _, h => fun x hx => by simp [hcons, mem_of_armAt hcons (k := k) h x hx]
+public theorem keepsArms_at {ctx : Ctx} {arms : ExpList} {k : Nat} {arm : Exp}
+    (hk : KeepsArms ctx arms) (h : armAt arms k = some arm) : Keeps ctx arm :=
+  hk.at h
 
 /-- Every callee of an arm is a callee of the arm list. -/
 public theorem callees_at {arms : ExpList} {k : Nat} {arm : Exp} (h : armAt arms k = some arm) :
-    ∀ s ∈ arm.callees, s ∈ arms.callees :=
-  mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) h
+    ∀ s ∈ arm.callees, s ∈ arms.callees := fun _ hs =>
+  ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) h hs
 
 /-- Every variable used in an enum arm appears in `usedArms`. -/
 public theorem usedArms_at {c : Check.Ctx} {arms : ExpList} {k : Nat} {arm : Exp}
     (h : armAt arms k = some arm) :
-    ∀ x ∈ usedLevels (c.push .unit .payload) arm, x ∈ usedArms c arms :=
-  mem_of_armAt (fs := usedArms c) (fun _ _ => rfl) h
+    ∀ x ∈ usedLevels (c.push .unit .payload) arm, x ∈ usedArms c arms := fun _ hx =>
+  ExpList.mem_of_armAt (fs := usedArms c) (fun _ _ => rfl) h hx
 
 /-- An arm indexed from a well-typed `switch` arm list is well-typed and matches the joined type. -/
 public theorem casesTy_at {c : Check.Ctx} :
@@ -1039,7 +1017,7 @@ public theorem switch_keeps {ctx : Ctx} (hdr : SwitchHeader) {arms : ExpList} {d
                 rw [sp.eq]
                 exact List.mem_append_left _ (hsub x hx)⟩⟩,
             fun x hx => by
-            simp [usedLevels, mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat x hx]⟩
+            simp [usedLevels, ExpList.mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat hx]⟩
         keeps := keepsArms_at harms hat
         calls := callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls
         good := hgood }
@@ -1125,37 +1103,46 @@ private structure LoopStepOk (spec : LoopStepSpec) : Prop where
         ∀ cv ∈ cvisits spec.ctx spec.bodyGhost spec.body (s.push (.scalar spec.ty i)),
           cv.good = true
 
-/-- A loop's iterations keep the invariant when each iteration from a good state does. -/
-private theorem loop_iterate_keeps {spec : LoopStepSpec} (ok : LoopStepOk spec) :
+/-- Every visit emitted by a loop's `visitIterate` is good when each iteration keeps `spec.live`. -/
+private theorem loop_visitIterate_keeps {spec : LoopStepSpec} (ok : LoopStepOk spec) :
     ∀ count i s,
       spec.ghost.Inv spec.live s →
-        (∀
-            cv ∈
-              visitIterate
-                (fun i s => cvisits spec.ctx spec.bodyGhost spec.body (s.push (.scalar spec.ty i)))
-                spec.run count i s,
-            cv.good = true) ∧
-          ∀ out, Exp.iterate spec.run count i s = some out → spec.ghost.post spec.exp out = true
-  | 0, _, s, hs =>
-    ⟨by simp [visitIterate], fun _ h => by
-      cases h
-      exact ok.done s hs⟩
-  | count + 1, i, s, hs => by
-    refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
-    · simp only [visitIterate, List.mem_append] at hcv
-      rcases hcv with hcv | hcv
-      · exact ok.bodyVisits s i (ok.start s i hs) cv hcv
-      · split at hcv <;>
-          first
-          | exact (loop_iterate_keeps ok count _ _ (ok.next s i _ hs ‹_›)).1 cv hcv
-          | cases hcv
-    · simp only [Exp.iterate] at hout
-      split at hout <;> (try cases hout) <;>
+        ∀
+          cv ∈
+            visitIterate
+              (fun i s => cvisits spec.ctx spec.bodyGhost spec.body (s.push (.scalar spec.ty i)))
+              spec.run count i s,
+          cv.good = true
+  | 0, _, _, _ => by simp [visitIterate]
+  | count + 1, i, s, hs => fun cv hcv => by
+    simp only [visitIterate, List.mem_append] at hcv
+    rcases hcv with hcv | hcv
+    · exact ok.bodyVisits s i (ok.start s i hs) cv hcv
+    · split at hcv <;>
         first
-        | exact (loop_iterate_keeps ok count _ _ (ok.next s i _ hs ‹_›)).2 out hout
-        | exact ok.done _ (ok.next s i _ hs ‹_›)
-        | ( rw [post_exit (by simp)]
-            exact Ghost.inv_iff.mpr ((ok.next s i _ hs ‹_›).mono ok.liveSub))
+        | exact loop_visitIterate_keeps ok count _ _ (ok.next s i _ hs ‹_›) cv hcv
+        | cases hcv
+
+/-- A loop's iterations keep the invariant when each iteration from a good state does. -/
+private theorem loop_iterate_keeps {spec : LoopStepSpec} (ok : LoopStepOk spec) (count i : Nat)
+    (s : State) (hs : spec.ghost.Inv spec.live s) :
+    (∀
+        cv ∈
+          visitIterate
+            (fun i s => cvisits spec.ctx spec.bodyGhost spec.body (s.push (.scalar spec.ty i)))
+            spec.run count i s,
+        cv.good = true) ∧
+      ∀ out, Exp.iterate spec.run count i s = some out → spec.ghost.post spec.exp out = true :=
+  ⟨loop_visitIterate_keeps ok count i s hs, fun _ hout =>
+    Exp.iterate_inv (inv := fun _ _ s => spec.ghost.Inv spec.live s) (post := fun out =>
+      spec.ghost.post spec.exp out = true)
+      { done := fun h => ok.done _ h
+        cont := fun h ran _ => ok.next _ _ _ h ran
+        brk := fun h ran => ok.done _ (ok.next _ _ _ h ran)
+        ret := fun h ran => by
+          rw [post_exit (by simp)]
+          exact Ghost.inv_iff.mpr ((ok.next _ _ _ h ran).mono ok.liveSub) }
+      hs hout⟩
 
 /-- The counter type, bounds, and iteration limit of a `loop`. This is data. -/
 public structure LoopHeader where
