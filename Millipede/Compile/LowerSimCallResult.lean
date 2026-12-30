@@ -705,7 +705,8 @@ private theorem resultCode_stored_mem_two {width : Width} (inp : ResultCodeInput
   have maskSkip := maskOf_skip_nonScalar (dsts := inp.dsts) memCase.notWord memCase.notWide
   have destMem := ready.storeReady
   rw [memCase.destEq] at destMem
-  obtain ⟨hGt, hLe⟩ := And.intro memCase.sizeGt memCase.sizeLe
+  have hGt := memCase.sizeGt
+  have hLe := memCase.sizeLe
   obtain ⟨fits, writable⟩ := DestOk.room destMem (by omega)
   have at_ := effectiveAddr_of_fits (by omega) fits
   have aBelow : a < inp.invCtx.alloc.nextSlot :=

@@ -1702,7 +1702,9 @@ private theorem frameWide_write_bytes {e : Entry .w32} {cur : ParamsCursor .w32}
     (grows_wordToBytes 4 4 (.slot cur.slot) spec.allocDataOut.nextSlot 0 _ spec.loStmt
         spec.allocLoOut ok.loStoreOk).slots
   dsimp only at g1s
-  obtain ⟨g0s, slotLt, hFits⟩ := And.intro ok.growsData.slots (And.intro ok.slotBelow ok.roomFits)
+  have g0s := ok.growsData.slots
+  have slotLt := ok.slotBelow
+  have hFits := ok.roomFits
   obtain ⟨fst1, reach1, fresh1⟩ :=
     wordToBytes_reaches
       ⟨e.flat, { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 },
