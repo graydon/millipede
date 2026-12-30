@@ -77,8 +77,9 @@ private theorem take_compact {src dst : List UInt8} {pos len : Nat} (hlen : len 
     (hdst : len - pos ≤ dst.length) (hcopy : ∀ j, j < len - pos → dst[j]? = src[pos + j]?) :
     dst.take (len - pos) = (src.take len).drop pos := by
   apply List.ext_getElem (by simp [Nat.min_eq_left hdst, Nat.min_eq_left hlen])
-  intro i h1 _; simp only [List.length_take, Nat.min_eq_left hdst] at h1
-  have hq := hcopy i h1;
+  intro i h1 _
+  simp only [List.length_take, Nat.min_eq_left hdst] at h1
+  have hq := hcopy i h1
   rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)] at hq
   simpa [List.getElem_take, List.getElem_drop] using Option.some.inj hq
 

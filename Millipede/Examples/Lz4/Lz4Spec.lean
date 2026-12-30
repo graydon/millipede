@@ -32,31 +32,39 @@ The format document names these numbers, and the codec's code uses the names. Th
 -/
 
 /-- The width in bits of each of a token's two nibbles. -/
-abbrev nibbleBits : Nat := 4
+abbrev nibbleBits : Nat :=
+  4
 
 /-- The largest nibble of a token, which says that extension bytes follow it; also the mask of a
 token's low nibble. The document's `RUN_MASK` and `ML_MASK`. -/
-abbrev nibbleMax : Nat := 15
+abbrev nibbleMax : Nat :=
+  15
 
 /-- An extension byte of this value is followed by another. -/
-abbrev extMore : Nat := 255
+abbrev extMore : Nat :=
+  255
 
 /-- The fewest bytes a match copies, which the token's low nibble counts from. The document's
 `MINMATCH`. -/
-abbrev minMatch : Nat := 4
+abbrev minMatch : Nat :=
+  4
 
 /-- The bytes at the end of a block's output that are literals. The document's `LASTLITERALS`. -/
-abbrev lastLiterals : Nat := 5
+abbrev lastLiterals : Nat :=
+  5
 
 /-- The bytes before the end of a block's output within which no match starts. The document's
 `MFLIMIT`. -/
-abbrev matchLimit : Nat := 12
+abbrev matchLimit : Nat :=
+  12
 
 /-- The bytes of an offset: a match starts at most `offsetLimit - 1` bytes back. -/
-abbrev offsetLimit : Nat := 65536
+abbrev offsetLimit : Nat :=
+  65536
 
 /-- The most bytes a block decompresses to, which is the most the encoder takes at once. -/
-abbrev blockMax : Nat := 65536
+abbrev blockMax : Nat :=
+  65536
 
 end Millipede.Examples.Lz4
 
@@ -86,7 +94,8 @@ def expand (out : List UInt8) : List Seq → List UInt8
   | s :: rest => expand (copyMatch s.offset (out ++ s.lits) s.length) rest
 
 /-- The output of a run of sequences. -/
-def decode (seqs : List Seq) : List UInt8 := expand [] seqs
+def decode (seqs : List Seq) : List UInt8 :=
+  expand [] seqs
 
 /-- Whether every match of `seqs` reaches back only into bytes already written, when `before`
 bytes precede the sequences: a match's offset is at least one and at most the bytes before it. -/
@@ -126,18 +135,20 @@ def parseFrom : Nat → List UInt8 → Option (List Seq)
   | _ + 1, [] => none
   | fuel + 1, token :: bytes =>
     (lengthOf (token.toNat / 16) 0 bytes).bind fun lit =>
-      if lit.rest.length < lit.value then none else
-      match lit.rest.drop lit.value with
-      | [] => some [⟨lit.rest.take lit.value, 0, 0⟩]
-      | [_] => none
-      | lo :: hi :: bytes =>
-        (lengthOf (token.toNat % 16) 4 bytes).bind fun len =>
-          (parseFrom fuel len.rest).map
-            (⟨lit.rest.take lit.value, lo.toNat + 256 * hi.toNat, len.value⟩ :: ·)
+      if lit.rest.length < lit.value then none
+      else
+        match lit.rest.drop lit.value with
+        | [] => some [⟨lit.rest.take lit.value, 0, 0⟩]
+        | [_] => none
+        | lo :: hi :: bytes =>
+          (lengthOf (token.toNat % 16) 4 bytes).bind fun len =>
+            (parseFrom fuel len.rest).map
+              (⟨lit.rest.take lit.value, lo.toNat + 256 * hi.toNat, len.value⟩ :: ·)
 
 /-- The sequences of a block. Each sequence takes at least one byte, so as many steps as the block
 has bytes are enough. -/
-def parse (block : List UInt8) : Option (List Seq) := parseFrom block.length block
+def parse (block : List UInt8) : Option (List Seq) :=
+  parseFrom block.length block
 
 /-- What a block decompresses to when the output has room for `capacity` bytes: the expansion of
 its sequences, when they parse, every match reaches back into bytes already written, and the
@@ -161,7 +172,8 @@ def extBytes (rest : Nat) : List UInt8 :=
 
 /-- The bytes after a token that extend a length `len` held in a nibble as `min len 15`: none when
 `len` is under 15, and the extension by `len - 15` otherwise. -/
-def lengthExt (len : Nat) : List UInt8 := if 15 ≤ len then extBytes (len - 15) else []
+def lengthExt (len : Nat) : List UInt8 :=
+  if 15 ≤ len then extBytes (len - 15) else []
 
 /-- The first half of a sequence: the token, whose high nibble counts the literals and whose low
 nibble is `matchNibble`, then the extension of the literal count, then the literals. -/
@@ -181,7 +193,8 @@ def seqBytes (s : Seq) : List UInt8 :=
   else literalBytes s.lits (min (s.length - 4) 15) ++ matchBytes s.offset s.length
 
 /-- The bytes of a block made of the sequences `seqs`. -/
-def format (seqs : List Seq) : List UInt8 := seqs.flatMap seqBytes
+def format (seqs : List Seq) : List UInt8 :=
+  seqs.flatMap seqBytes
 
 /-- The rules that the format document sets on the sequences of a block and that an encoder must
 keep, beyond what `parse` checks. This is proof-only evidence, and each field is one rule. -/
@@ -207,6 +220,7 @@ def Encodes (data block : List UInt8) : Prop :=
 
 /-- The room an encoder may need to write a block for `n` bytes of input, as liblz4's
 `LZ4_COMPRESSBOUND` gives it. -/
-def compressBound (n : Nat) : Nat := n + n / 255 + 16
+def compressBound (n : Nat) : Nat :=
+  n + n / 255 + 16
 
 end Millipede.Examples.Lz4.Spec
