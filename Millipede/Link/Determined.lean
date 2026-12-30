@@ -8,20 +8,13 @@ public import Millipede.Compile.CCallProof
 
 `Lower.Represents` fixes every byte a call leaves outside its free stack: the final values of
 its exclusive references and slices and its hidden result are written at their spans, and every
-other byte keeps its value. This file proves that the canonical outcome, which `canonicalCalls`
-builds, is the memory those writes give, and that every outcome that represents the same Core
-result holds the same bytes outside the free stack.
+other byte keeps its value. This file proves that the canonical outcome built by `canonicalCalls`
+applies those writes (`canonicalOutcome_eq`), represents the Core result (`canonical_represents`),
+and agrees with every other representing outcome outside the free stack (`represents_agree`).
 
-A call's writes are the spans its exclusive parameters and its hidden result pass, each with the
-encoding of its final value or of the result. `finalWrites` lists the writes of the parameters,
-in the order `Lower.finalsRepresent` reads them, and `finalWrites_spans` shows that their spans
-are exactly the exclusive spans `Lower.argsView` gives. `exclusiveApart` keeps the exclusive spans
-apart, so the writes land on disjoint bytes and `applyWrites_readBytes` reads each one back.
-
-`canonicalOutcome_eq` shows that the canonical outcome's memory applies the writes, and
-`represents_bytes` that a memory which represents the result agrees with it outside the free
-stack. `canonical_represents` shows that the canonical outcome represents the result, when the
-result is `Representable`: its final values and result encode at the sizes of their spans.
+Disjoint byte-span framing and readback are delegated directly to `Lower.Sim.applySpanWrites`,
+`Lower.Sim.applySpanWrites_writesOnly`, and `Lower.Sim.applySpanWrites_readBytes` (built on
+`LowerSimBytes`'s `Memory.WritesOnly` and `Bytes.overlay`).
 -/
 
 namespace Millipede.Link
@@ -65,33 +58,51 @@ public def finalWrites (width : Core.Width) :
 public def applyWrites (mem : Memory) (writes : List SpanWrite) : Memory :=
   writes.foldl (fun mem write => mem.writeBytes write.span.addr write.bytes) mem
 
-/-- Applying no writes leaves memory unchanged. -/
-@[simp]
-theorem applyWrites_nil (mem : Memory) : applyWrites mem [] = mem :=
-  rfl
+/-- `applyWrites` is `Lower.Sim.applySpanWrites` over the mapped `(span, bytes)` pairs. -/
+private theorem applyWrites_eq_applySpanWrites (mem : Memory) (writes : List SpanWrite) :
+    applyWrites mem writes = Sim.applySpanWrites mem (writes.map fun w => (w.span, w.bytes)) := by
+  simp [applyWrites, Sim.applySpanWrites, List.foldl_map]
 
-/-- Applying a write followed by more writes applies the first write and then the rest. -/
-theorem applyWrites_cons (mem : Memory) (write : SpanWrite) (writes : List SpanWrite) :
-    applyWrites mem (write :: writes) =
-      applyWrites (mem.writeBytes write.span.addr write.bytes) writes :=
-  rfl
+/-- Applying writes whose byte lengths match their spans modifies only those spans. -/
+private theorem applyWrites_writesOnly {mem : Memory} {writes : List SpanWrite}
+    (lengths : ∀ write ∈ writes, write.bytes.length = write.span.len) :
+    Memory.WritesOnlySpans (writes.map (·.span)) mem (applyWrites mem writes) := by
+  rw [applyWrites_eq_applySpanWrites]
+  have hWO :=
+    Sim.applySpanWrites_writesOnly (mem := mem) (writes := writes.map fun w => (w.span, w.bytes))
+      fun w hm => by
+      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hm
+      exact Nat.le_of_eq (lengths u hu)
+  simpa [List.map_map, Function.comp_def] using hWO
 
-/-- Applying concatenated write lists applies the first list and then the second. -/
-theorem applyWrites_append (mem : Memory) (writes more : List SpanWrite) :
-    applyWrites mem (writes ++ more) = applyWrites (applyWrites mem writes) more := by
-  simp [applyWrites, List.foldl_append]
-
-/-- Applying writes preserves the memory's regions. -/
-@[simp]
-theorem applyWrites_regions (mem : Memory) :
-    ∀ writes : List SpanWrite, (applyWrites mem writes).regions = mem.regions
-  | [] => rfl
-  | write :: writes => by
-    rw [applyWrites_cons, applyWrites_regions _ writes]
-    rfl
+/-- Applying pairwise-disjoint writes whose byte lengths match their spans lets each write be read
+back verbatim. -/
+private theorem applyWrites_readBytes {mem : Memory} {writes : List SpanWrite}
+    (pairwise : writes.Pairwise fun w v => w.span.disjoint v.span = true)
+    (lengths : ∀ write ∈ writes, write.bytes.length = write.span.len) :
+    ∀ write ∈ writes,
+      (applyWrites mem writes).readBytes write.span.addr write.bytes.length = write.bytes := by
+  intro write member
+  rw [applyWrites_eq_applySpanWrites, lengths write member]
+  have hPair :
+    (writes.map fun w => (w.span, w.bytes)).Pairwise fun a b => a.1.disjoint b.1 = true := by
+    rwa [List.pairwise_map]
+  have hFits : ∀ u ∈ writes.map fun w => (w.span, w.bytes), u.2.length ≤ u.1.len := by
+    intro u hu
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hu
+    exact Nat.le_of_eq (lengths w hw)
+  have hRead :=
+    Sim.applySpanWrites_readBytes (mem := mem) hPair hFits (write.span, write.bytes)
+      (List.mem_map_of_mem member)
+  have hDrop : (mem.readBytes write.span.addr write.span.len).drop write.bytes.length = [] :=
+    List.drop_eq_nil_of_le
+      (by
+        rw [Sim.readBytes_length, lengths write member]
+        exact Nat.le_refl _)
+  simpa [Sim.Bytes.overlay, hDrop] using hRead
 
 /-- Writing the finals as `writeFinals` does applies the writes `finalWrites` gives. -/
-theorem writeFinals_of_finalWrites {width : Core.Width} :
+private theorem writeFinals_of_finalWrites {width : Core.Width} :
     ∀ {tys : List Core.Ty} {spans : List Span} {finals : List Core.Val} {writes : List SpanWrite}
       (mem : Memory),
       finalWrites width tys spans finals = some writes →
@@ -131,7 +142,7 @@ theorem writeFinals_of_finalWrites {width : Core.Width} :
 
 /-- Whether memory holds the finals, as `Lower.finalsRepresent` says, is whether it holds the
 bytes of each of their writes. -/
-theorem finalsRepresent_iff {width : Core.Width} {mem : Memory} :
+private theorem finalsRepresent_iff {width : Core.Width} {mem : Memory} :
     ∀ {tys : List Core.Ty} {spans : List Span} {finals : List Core.Val} {writes : List SpanWrite},
       finalWrites width tys spans finals = some writes →
         (finalsRepresent width mem tys spans finals = true ↔
@@ -198,50 +209,37 @@ public theorem paramClasses_cons {width : Core.Width} {index : Nat} {ty : Core.T
       cases h
       exact ⟨cls, rest, ⟨clsOk, restOk, rfl⟩⟩
 
-/-- The class of a reference parameter is `ref`, of a slice parameter `slice`, and of any other
-parameter `none`, `wide` or a word. -/
-theorem ParamClass.ofTy_cases {width : Core.Width} {index : Nat} {ty : Core.Ty} {cls : ParamClass}
-    (h : ParamClass.ofTy width index ty = .ok cls) :
-    (∀ exclusive target, ty = .ref exclusive target → cls = .ref) ∧
-      (∀ exclusive elem, ty = .slice exclusive elem → cls = .slice) ∧
-      ((∀ exclusive target, ty ≠ .ref exclusive target) →
-        (∀ exclusive elem, ty ≠ .slice exclusive elem) →
-        cls = .none ∨ cls = .wide ∨ ∃ bytes, cls = .word bytes) := by
-  unfold ParamClass.ofTy at h
-  dsimp only at h
-  split at h
-  · cases h
-    simp
-  · cases h
-    split <;> simp
-  · split at h <;> cases h
-    simp
-  · split at h <;> cases h
-    simp
-  · rename_i other notUnit notScalar notRef notSlice
-    split at h
-    · cases h
-    split at h <;> cases h
-    exact
-      ⟨fun _ _ isRef => absurd isRef (notRef _ _), fun _ _ isSlice => absurd isSlice (notSlice _ _),
-        fun _ _ => .inr (.inr ⟨_, rfl⟩)⟩
-
-/-- A non-reference, non-slice parameter class passes no span in `paramView`. -/
+/-- A non-reference, non-slice parameter passes no span in `paramView`. -/
 private theorem paramView_span_none {width : Core.Width} {mem : Memory} {cls : ParamClass}
-    {ty : Core.Ty} {vw : Core.Val × List Nat}
-    (hNonByRef :
-      (∀ e t, ty ≠ .ref e t) ∧
-        (∀ e t, ty ≠ .slice e t) ∧ (cls = .none ∨ cls = .wide ∨ ∃ bytes, cls = .word bytes)) :
+    {ty : Core.Ty} (vw : Core.Val × List Nat) (plain : ty.isByRef = false) :
     (paramView width mem cls ty vw.1 vw.2).span = none := by
-  rcases hNonByRef with ⟨notRef, notSlice, other⟩
-  rcases other with rfl | rfl | ⟨bytes, rfl⟩ <;> unfold paramView <;> split <;> (try split) <;>
+  unfold paramView
+  split
+  all_goals
     first
     | rfl
-    | simp_all
+    | (split <;> rfl)
+    | simp [Core.Ty.isByRef] at plain
+
+/-- `ParamClass.ofTy` classifies references as `.ref` and slices as `.slice`. -/
+private theorem ofTy_byRef {width : Core.Width} {index : Nat} {ty : Core.Ty} {cls : ParamClass}
+    (h : ParamClass.ofTy width index ty = .ok cls) :
+    (∀ e t, ty = .ref e t → cls = .ref) ∧ (∀ e t, ty = .slice e t → cls = .slice) := by
+  refine ⟨fun e t hty => ?_, fun e t hty => ?_⟩
+  · subst hty
+    unfold ParamClass.ofTy at h
+    dsimp only at h
+    split at h <;> cases h
+    rfl
+  · subst hty
+    unfold ParamClass.ofTy at h
+    dsimp only at h
+    split at h <;> cases h
+    rfl
 
 /-- The writes of the finals of a call whose words represent its arguments, under the classes the
 convention gives, are made at the exclusive spans `Lower.argsView` gives, in order. -/
-theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
+private theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
     ∀ {tys : List Core.Ty} {index : Nat} {classes : List ParamClass} {vals : List Core.Val}
       {words : List Nat} {rest : List Span} {finals : List Core.Val} {writes : List SpanWrite},
       paramClasses width index tys = .ok classes →
@@ -266,14 +264,13 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
     have restOk := consOk.tailOk
     have hEq := consOk.eq
     subst hEq
-    obtain ⟨isRef, isSlice, other⟩ := ParamClass.ofTy_cases clsOk
     rcases vals with _ | ⟨v, vals⟩
     · simp [argsView] at represents
     simp only [argsView, Bool.and_eq_true] at represents h ⊢
     obtain ⟨here, later⟩ := represents
     cases ty with
     | ref exclusive target =>
-      cases isRef exclusive target rfl
+      cases (ofTy_byRef clsOk).1 exclusive target rfl
       rcases hw : words.take 1 with _ | ⟨addr, _ | ⟨_, _⟩⟩ <;>
         simp only [ParamClass.wordCount, hw, paramView, Bool.false_eq_true] at here h ⊢
       cases encoded : target.encode width v <;> simp only [encoded, Bool.false_eq_true] at here h ⊢
@@ -281,12 +278,12 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
       cases exclusive
       · simpa [ParamClass.wordCount] using ih restOk later h
       · rcases finals with _ | ⟨_, _⟩ <;> simp only [finalWrites, reduceCtorEq] at h
-        simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-        obtain ⟨_, -, hBind⟩ := h
+        obtain ⟨_, -, hBind⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
         obtain ⟨_, restOk', rfl⟩ := hBind
-        simpa [ParamClass.wordCount] using ih restOk later restOk'
+        simpa [ParamClass.wordCount] using
+          ih restOk later (by simpa [ParamClass.wordCount] using restOk')
     | slice exclusive elem =>
-      cases isSlice exclusive elem rfl
+      cases (ofTy_byRef clsOk).2 exclusive elem rfl
       rcases hw : words.take 2 with _ | ⟨addr, _ | ⟨len, _ | ⟨_, _⟩⟩⟩ <;>
         simp only [ParamClass.wordCount, hw, paramView, Bool.false_eq_true] at here h ⊢
       cases v with
@@ -301,110 +298,17 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
           cases final <;> simp only [reduceCtorEq] at h
           obtain ⟨_, -, hBind⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
           obtain ⟨_, restOk', rfl⟩ := hBind
-          simpa [ParamClass.wordCount] using ih restOk later restOk'
+          simpa [ParamClass.wordCount] using
+            ih restOk later (by simpa [ParamClass.wordCount] using restOk')
       | _ => simp at here
     | _ =>
-      rw [paramView_span_none (vw := (v, words.take cls.wordCount))
-          ⟨by simp, by simp, other (by simp) (by simp)⟩] at h ⊢
+      rw [paramView_span_none (v, words.take cls.wordCount) rfl] at h ⊢
       exact ih restOk later h
-
-/-! ## Disjoint writes -/
-
-/-- A byte of memory a list of writes leaves alone keeps its value. -/
-theorem applyWrites_outside {addr : Nat} :
-    ∀ {mem : Memory} {writes : List SpanWrite},
-      (∀ write ∈ writes, ¬(write.span.addr ≤ addr ∧ addr < write.span.addr + write.bytes.length)) →
-        (applyWrites mem writes).bytes addr = mem.bytes addr
-  | _, [], _ => rfl
-  | mem, write :: writes, outside => by
-    rw [applyWrites_cons,
-      applyWrites_outside (fun w member => outside w (List.mem_cons_of_mem _ member))]
-    simp only [Memory.writeBytes, outside write List.mem_cons_self, ↓reduceIte]
-
-/-- Memory holds bytes at an address when it holds each of them. -/
-public theorem Memory.readBytes_eq_iff {mem : Memory} {addr : Nat} {bytes : List UInt8} :
-    mem.readBytes addr bytes.length = bytes ↔
-      ∀ i (lt : i < bytes.length), mem.bytes (addr + i) = bytes[i] := by
-  simp only [Memory.readBytes, List.ext_getElem_iff, List.length_map, List.length_range,
-    List.getElem_map, List.getElem_range, true_and]
-  exact ⟨fun h i lt => h i lt lt, fun h i lt _ => h i lt⟩
-
-/-- Two spans that are disjoint share no address. -/
-theorem Span.not_contains_of_disjoint {s t : Span} {a : Nat} (disjoint : s.disjoint t = true)
-    (inS : s.contains a = true) : t.contains a = false := by
-  simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-    Bool.and_eq_true] at disjoint inS ⊢
-  simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
-  omega
-
-/-- The writes of a list whose spans are pairwise disjoint and as long as their bytes can each be
-read back after all of them. -/
-theorem applyWrites_readBytes :
-    ∀ {mem : Memory} {writes : List SpanWrite},
-      writes.Pairwise (fun w v => w.span.disjoint v.span = true) →
-        (∀ write ∈ writes, write.bytes.length = write.span.len) →
-        ∀ write ∈ writes,
-          (applyWrites mem writes).readBytes write.span.addr write.bytes.length = write.bytes
-  | _, [], _, _, _, member => by cases member
-  | mem, first :: writes, pairwise, lengths, write, member => by
-    rw [List.pairwise_cons] at pairwise
-    rw [applyWrites_cons]
-    rcases List.mem_cons.mp member with rfl | later
-    · -- the later writes leave the first write's bytes alone
-      rw [Memory.readBytes_eq_iff]
-      intro i lt
-      have inFirst : write.span.contains (write.span.addr + i) = true := by
-        simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
-        have := lengths write List.mem_cons_self
-        omega
-      rw [applyWrites_outside fun w wMember inW => by
-          have notIn := Span.not_contains_of_disjoint (pairwise.1 w wMember) inFirst
-          have := lengths w (List.mem_cons_of_mem _ wMember)
-          simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not] at notIn
-          omega]
-      simp only [Memory.writeBytes,
-        show
-            (write.span.addr ≤ write.span.addr + i ∧
-                write.span.addr + i < write.span.addr + write.bytes.length) =
-              True
-            from eq_true ⟨by omega, by omega⟩,
-        ite_true, Nat.add_sub_cancel_left, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt,
-        Option.getD_some]
-    · exact
-        applyWrites_readBytes pairwise.2
-          (fun w wMember => lengths w (List.mem_cons_of_mem _ wMember)) write later
-
-/-- Proof-only hypothesis bundle for `applyWrites_determined`. -/
-private structure WritesHeld (other : Memory) where
-  /-- the list of span writes -/
-  writes : List SpanWrite
-  /-- writes are pairwise disjoint -/
-  pairwise : writes.Pairwise fun w v => w.span.disjoint v.span = true
-  /-- each write's byte list matches its span length -/
-  lengths : ∀ write ∈ writes, write.bytes.length = write.span.len
-  /-- `other` holds the bytes of every write -/
-  held : ∀ write ∈ writes, other.readBytes write.span.addr write.bytes.length = write.bytes
-
-/-- A memory that holds the bytes of a write agrees, inside the write, with memory the writes
-are applied to, when the writes are disjoint and as long as their spans. -/
-private theorem applyWrites_determined {mem other : Memory} (hw : WritesHeld other)
-    {write : SpanWrite} (member : write ∈ hw.writes) {addr : Nat}
-    (inside : write.span.contains addr = true) :
-    other.bytes addr = (applyWrites mem hw.writes).bytes addr := by
-  have length := hw.lengths write member
-  simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at inside
-  have lt : addr - write.span.addr < write.bytes.length := by omega
-  have mine := Memory.readBytes_eq_iff.mp (hw.held write member) _ lt
-  have theirs :=
-    Memory.readBytes_eq_iff.mp
-      (applyWrites_readBytes (mem := mem) hw.pairwise hw.lengths write member) _ lt
-  rw [show write.span.addr + (addr - write.span.addr) = addr by omega] at mine theirs
-  rw [mine, theirs]
 
 /-! ## The canonical outcome -/
 
-/-- One call as Lower sees it on x86-64: the signature and its convention, the argument words,
-the memory the call starts from, and the Core arguments the words stand for. This is data. -/
+/-- One call as Lower sees it: the signature and its convention, the argument words, the memory
+the call starts from, and the Core arguments the words stand for. This is data. -/
 public structure CallSite where
   /-- the callee's signature -/
   sig : Core.Sig
@@ -441,48 +345,6 @@ public def resultWrites (call : CallSite) (result : Core.Val) (width : Core.Widt
   | some span, some bytes => [⟨span, bytes⟩]
   | _, _ => []
 
-end CallSite
-
-/-- A Core result can be written as a call's outcome: the final values encode at the sizes of the
-spans of their parameters, a result of class `none` encodes to no bytes, and any other result
-encodes, at the hidden buffer's size when it goes through one. This is proof-only evidence. -/
-public structure Representable (call : CallSite) (r : Core.CallResult)
-    (width : Core.Width := .w64) : Prop where
-  /-- the finals encode at the sizes of their spans -/
-  finals :
-    ∃ writes,
-      finalWrites width call.sig.params (call.view width).spans r.finals = some writes ∧
-        ∀ write ∈ writes, write.bytes.length = write.span.len
-  /-- the result takes the form its class asks -/
-  result :
-    match call.conv.result with
-    | .none => call.sig.result.encode width r.result = some []
-    | .words _ _ => (call.sig.result.encode width r.result).isSome = true
-    | .hidden size =>
-      ∃ bytes, call.sig.result.encode width r.result = some bytes ∧ bytes.length = size
-
-/-- The number held in bytes is below the bytes' range. -/
-public theorem bytesToNat_lt (bytes : List UInt8) :
-    Core.Layout.bytesToNat bytes < 2 ^ (8 * bytes.length) := by
-  have h := Lower.Sim.bytesToNat_lt bytes
-  rwa [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul] at h
-
-/-- The convention of a signature takes the classes of its parameters and of its result. -/
-public theorem Convention.ofSig_ok {width : Core.Width} {sig : Core.Sig} {conv : Convention}
-    (ok : Convention.ofSig width sig = .ok conv) :
-    paramClasses width 0 sig.params = .ok conv.params ∧
-      ResultClass.ofTy width sig.result = .ok conv.result := by
-  simp only [Convention.ofSig, bind, Except.bind] at ok
-  split at ok
-  · cases ok
-  · split at ok
-    · cases ok
-    · rename_i params paramsOk _ result resultOk
-      cases ok
-      exact ⟨paramsOk, resultOk⟩
-
-namespace CallSite
-
 /-- The spans a call passes: those of its arguments, then the hidden buffer's. -/
 public theorem view_spans (call : CallSite) (width : Core.Width := .w64) :
     (call.view width).spans =
@@ -503,6 +365,31 @@ public theorem view_facts {width : Core.Width} {call : CallSite}
   exact ⟨represents.1.1.1, represents.1.1.2, represents.2⟩
 
 end CallSite
+
+/-- A Core result can be written as a call's outcome: the final values encode at the sizes of the
+spans of their parameters, a result of class `none` encodes to no bytes, and any other result
+encodes, at the hidden buffer's size when it goes through one. This is proof-only evidence. -/
+public structure Representable (call : CallSite) (r : Core.CallResult)
+    (width : Core.Width := .w64) : Prop where
+  /-- the finals encode at the sizes of their spans -/
+  finals :
+    ∃ writes,
+      finalWrites width call.sig.params (call.view width).spans r.finals = some writes ∧
+        ∀ write ∈ writes, write.bytes.length = write.span.len
+  /-- the result takes the form its class asks -/
+  result :
+    match call.conv.result with
+    | .none => call.sig.result.encode width r.result = some []
+    | .words _ _ => (call.sig.result.encode width r.result).isSome = true
+    | .hidden size =>
+      ∃ bytes, call.sig.result.encode width r.result = some bytes ∧ bytes.length = size
+
+/-- The convention of a signature takes the classes of its parameters and of its result. -/
+public theorem Convention.ofSig_ok {width : Core.Width} {sig : Core.Sig} {conv : Convention}
+    (ok : Convention.ofSig width sig = .ok conv) :
+    paramClasses width 0 sig.params = .ok conv.params ∧
+      ResultClass.ofTy width sig.result = .ok conv.result :=
+  Sim.ofSig_parts ok
 
 /-- The writes of a call's outcome: its finals', then its hidden result's. -/
 @[expose]
@@ -533,9 +420,8 @@ private theorem allWrites_spans {width : Core.Width} (rc : RepCall width) {final
       ∀ write ∈ allWrites rc.call finals rc.r width, write.bytes.length = write.span.len := by
   obtain ⟨finalsOk, lengths⟩ := hFinals
   obtain ⟨-, argsOk, -⟩ := rc.call.view_facts rc.ok.represents
-  have classes := (Convention.ofSig_ok rc.ok.conv).1
   rw [rc.call.view_spans width] at finalsOk ⊢
-  have argSpans := finalWrites_spans classes argsOk finalsOk
+  have argSpans := finalWrites_spans (Convention.ofSig_ok rc.ok.conv).1 argsOk finalsOk
   have result := rc.repr.result
   simp only [allWrites, CallSite.resultWrites, List.map_append, List.filter_append, argSpans,
     List.mem_append]
@@ -575,7 +461,7 @@ public theorem canonicalOutcome_eq {width : Core.Width} (rc : RepCall width)
   obtain ⟨length, -, -⟩ := rc.call.view_facts rc.ok.represents
   have result := rc.repr.result
   simp only [canonicalOutcome, writeFinals_of_finalWrites rc.call.mem finalsOk, bind,
-    Option.bind_some, allWrites, applyWrites_append]
+    Option.bind_some, allWrites, applyWrites, List.foldl_append]
   cases conv : rc.call.conv.result with
   | none => simp [placeResult, CallSite.resultWrites, hiddenSpan, conv]
   | words count size =>
@@ -588,19 +474,10 @@ public theorem canonicalOutcome_eq {width : Core.Width} (rc : RepCall width)
     rcases words : rc.call.words with _ | ⟨first, tail⟩
     · simp [words, Convention.argWords, conv] at length
       omega
-    · simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words, applyWrites]
+    · simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words]
 
-/-- Lists of machine words with the same numbers are equal. -/
-theorem map_toNat_inj {wordBits : Nat} :
-    ∀ {mine theirs : List (BitVec wordBits)},
-      mine.map BitVec.toNat = theirs.map BitVec.toNat → mine = theirs
-  | [], [], _ => rfl
-  | a :: mine, b :: theirs, h => by
-    simp only [List.map_cons, List.cons.injEq] at h
-    rw [BitVec.eq_of_toNat_eq h.1, map_toNat_inj h.2]
-
-/-- Two lists of result words representing the same Core result under the same result class.
-This is a mix of data and proof-only evidence. -/
+/-- Two lists of result words representing the same Core result under the same result class. This
+is a mix of data and proof-only evidence. -/
 private structure ResultPair (width : Core.Width) where
   /-- result class under which both word lists represent `val` -/
   cls : ResultClass
@@ -625,31 +502,28 @@ private structure ResultPair (width : Core.Width) where
 
 /-- Two lists of result words that represent the same result under the same class are equal. -/
 private theorem results_agree {width : Core.Width} (p : ResultPair width) : p.mine = p.theirs := by
-  apply map_toNat_inj
-  have h1 := p.represents
-  have h2 := p.represents'
-  cases hCls : p.cls with
-  | none =>
-    simp only [hCls, resultRepresents, Bool.and_eq_true, List.isEmpty_iff,
-      List.map_eq_nil_iff] at h1 h2
-    rw [h1.1, h2.1]
-  | words count
-    size =>
-    cases encoded : p.ty.encode width p.val <;>
-      simp only [hCls, resultRepresents, encoded, beq_iff_eq, Bool.false_eq_true] at h1 h2
-    rw [h1, h2]
-  | hidden size =>
-    cases encoded : p.ty.encode width p.val with
+  have mapEq : p.mine.map BitVec.toNat = p.theirs.map BitVec.toNat := by
+    have h1 := p.represents
+    have h2 := p.represents'
+    cases hCls : p.cls with
     | none =>
-      cases hWords : p.words <;>
-        simp only [hCls, hWords, resultRepresents, encoded, Bool.false_eq_true] at h1
-    | some bytes =>
-      cases hWords : p.words with
-      | nil => simp only [hCls, hWords, resultRepresents, encoded, Bool.false_eq_true] at h1
-      | cons addr
-        rest =>
-        simp only [hCls, hWords, resultRepresents, encoded, Bool.and_eq_true, beq_iff_eq] at h1 h2
-        rw [h1.1, h2.1]
+      simp only [hCls, resultRepresents, Bool.and_eq_true, List.isEmpty_iff,
+        List.map_eq_nil_iff] at h1 h2
+      rw [h1.1, h2.1]
+    | words _
+      _ =>
+      cases encoded : p.ty.encode width p.val <;>
+        simp only [hCls, resultRepresents, encoded, beq_iff_eq, Bool.false_eq_true] at h1 h2
+      rw [h1, h2]
+    | hidden
+      _ =>
+      cases encoded : p.ty.encode width p.val <;> cases hWords : p.words <;>
+        simp only [hCls, hWords, resultRepresents, encoded, Bool.and_eq_true, beq_iff_eq,
+          Bool.false_eq_true] at h1 h2
+      rw [h1.1, h2.1]
+  exact
+    List.ext_getElem (by simpa using congrArg List.length mapEq) fun i h₁ h₂ =>
+      BitVec.eq_of_toNat_eq (by simpa [h₁, h₂] using congrArg (·[i]?) mapEq)
 
 /-- The writes of a call's outcome, with the facts the proofs below read off them: they are made at
 exactly the call's exclusive spans, which keeps them apart, and each is as long as its span. This
@@ -678,25 +552,9 @@ public theorem Representable.writes {width : Core.Width} {call : CallSite} (ok :
   rw [← spans, List.pairwise_map] at apart
   exact ⟨⟨finals, finalsOk, spans, allLengths, apart⟩⟩
 
-/-- An address inside no exclusive span of a call is inside no write of its outcome. -/
-theorem OutcomeWrites.outside {width : Core.Width} {call : CallSite} {r : Core.CallResult}
-    (writes : OutcomeWrites call r width) {addr : Nat}
-    (apart : ∀ span ∈ (call.view width).spans, span.exclusive → span.contains addr = false) :
-    ∀ write ∈ allWrites call writes.finals r width,
-      ¬(write.span.addr ≤ addr ∧ addr < write.span.addr + write.bytes.length) := by
-  intro write member inside
-  have spanIn : write.span ∈ (call.view width).spans.filter (·.exclusive) := by
-    rw [← writes.spans]
-    exact List.mem_map_of_mem member
-  rw [List.mem_filter] at spanIn
-  have notIn := apart write.span spanIn.1 spanIn.2
-  have length := writes.lengths write member
-  simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not] at notIn
-  omega
-
 /-- The hidden write of a result that goes through the hidden pointer is held by a memory that
 holds the result there, as `Lower.resultRepresents` asks. -/
-theorem resultWrites_held {width : Core.Width} {call : CallSite} {result : Core.Val}
+private theorem resultWrites_held {width : Core.Width} {call : CallSite} {result : Core.Val}
     {results : List Nat} {mem : Memory}
     (represents :
       resultRepresents width call.conv.result call.sig.result result call.words results mem =
@@ -731,7 +589,7 @@ private theorem toNat_resultWords {width : Core.Width} {ty : Core.Ty} {bytes : L
         rcases h.2.2 with rfl | rfl <;>
           simpa [Core.Ty.size, Core.Ty.shape, Core.Scalar.bytes] using len
       have lt32 : Core.Layout.bytesToNat bytes < 2 ^ 32 := by
-        simpa [sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
+        simpa [sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using Sim.bytesToNat_lt bytes
       have ltW : Core.Scalar.word width .i32 (Core.Layout.bytesToNat bytes) < 2 ^ width.bits := by
         rcases width.valid with hw | hw
         · simp [Core.Scalar.word, hw, lt32]
@@ -745,10 +603,14 @@ private theorem toNat_resultWords {width : Core.Width} {ty : Core.Ty} {bytes : L
       simp only [List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ltW]
   · simp only [List.map_map, resultWords]
     refine List.map_congr_left fun k _ => ?_
-    have small := bytesToNat_lt (Core.Layout.window bytes (width.bytes * k) width.bytes)
+    have small := Sim.bytesToNat_lt (Core.Layout.window bytes (width.bytes * k) width.bytes)
     have short : (Core.Layout.window bytes (width.bytes * k) width.bytes).length ≤ width.bytes := by
       simp only [Core.Layout.window, List.length_take, List.length_drop]
       omega
+    have powEq :
+      (256 : Nat) ^ (Core.Layout.window bytes (width.bytes * k) width.bytes).length =
+        2 ^ (8 * (Core.Layout.window bytes (width.bytes * k) width.bytes).length) := by
+      rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul]
     have fits :
       2 ^ (8 * (Core.Layout.window bytes (width.bytes * k) width.bytes).length) ≤ 2 ^ width.bits :=
       Nat.pow_le_pow_right (by omega)
@@ -773,10 +635,15 @@ public theorem canonical_represents {width : Core.Width} (rc : RepCall width) (f
   rw [outIs, Option.some.injEq] at canonical
   subst canonical
   have readBack := applyWrites_readBytes (mem := rc.call.mem) writes.pairwise writes.lengths
+  have writesOnly := applyWrites_writesOnly (mem := rc.call.mem) writes.lengths
   refine
     ⟨rfl, ?_,
       (finalsRepresent_iff writes.finalsOk).mpr fun w m => readBack w (List.mem_append_left _ m),
-      ⟨applyWrites_regions _ _, fun _ _ apart => applyWrites_outside (writes.outside apart)⟩⟩
+      ⟨writesOnly.regions, fun a _ apart =>
+        writesOnly.outside a fun span hs => by
+          rw [writes.spans] at hs
+          obtain ⟨inSpans, ex⟩ := List.mem_filter.mp hs
+          exact apart span inSpans ex⟩⟩
   have result := rc.repr.result
   have length := (rc.call.view_facts rc.ok.represents).1
   unfold placeResult at placed
@@ -836,10 +703,11 @@ public theorem represents_agree {width : Core.Width} {call : CallSite} {r : Core
   have hCan := pair.canonical
   rw [outIs, Option.some.injEq] at hCan
   rw [← hCan] at mine ⊢
+  have writesOnly := applyWrites_writesOnly (mem := call.mem) writes.lengths
   refine
     ⟨pair.represents.world,
-      results_agree ⟨_, _, _, _, _, _, _, _, pair.represents.result, mine.result⟩, by
-      simp [pair.represents.untouched.1], fun addr notFree => ?_⟩
+      results_agree ⟨_, _, _, _, _, _, _, _, pair.represents.result, mine.result⟩,
+      pair.represents.untouched.1.trans writesOnly.regions.symm, fun addr notFree => ?_⟩
   have held :
     ∀ write ∈ allWrites call writes.finals r width,
       out'.mem.readBytes write.span.addr write.bytes.length = write.bytes :=
@@ -849,7 +717,16 @@ public theorem represents_agree {width : Core.Width} {call : CallSite} {r : Core
       (resultWrites_held pair.represents.result write)
   by_cases inside : ∃ write ∈ allWrites call writes.finals r width, write.span.contains addr = true
   · obtain ⟨write, member, contains⟩ := inside
-    exact applyWrites_determined ⟨_, writes.pairwise, writes.lengths, held⟩ member contains
+    have len := writes.lengths write member
+    simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at contains
+    have lt : addr - write.span.addr < write.bytes.length := by omega
+    have hMine := congrArg (·[addr - write.span.addr]?) (held write member)
+    have hTheirs :=
+      congrArg (·[addr - write.span.addr]?)
+        (applyWrites_readBytes (mem := call.mem) writes.pairwise writes.lengths write member)
+    simp only [Memory.readBytes, List.getElem?_map, List.getElem?_range lt, Option.map_some,
+      show write.span.addr + (addr - write.span.addr) = addr by omega] at hMine hTheirs
+    exact Option.some.inj (hMine.trans hTheirs.symm)
   · have apart : ∀ span ∈ (call.view width).spans, span.exclusive → span.contains addr = false := by
       intro span member exclusive
       have inFilter : span ∈ (call.view width).spans.filter (·.exclusive) :=
@@ -859,6 +736,10 @@ public theorem represents_agree {width : Core.Width} {call : CallSite} {r : Core
       cases h : write.span.contains addr
       · rfl
       · exact absurd ⟨write, writeMember, h⟩ inside
-    rw [pair.represents.untouched.2 addr notFree apart, applyWrites_outside (writes.outside apart)]
+    rw [pair.represents.untouched.2 addr notFree apart,
+      writesOnly.outside addr fun span hs => by
+        rw [writes.spans] at hs
+        obtain ⟨inSpans, ex⟩ := List.mem_filter.mp hs
+        exact apart span inSpans ex]
 
 end Millipede.Link

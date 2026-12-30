@@ -435,30 +435,28 @@ public structure BinOpOk (width : Width) (call : BinOpCall) : Prop where
   /-- `BinOp.apply` evaluates to `call.val` -/
   applied : call.op.apply width call.scalar call.lhs call.rhs = some call.val
 
+/-- A `Scalar.result` outcome with an in-range numeral fits its scalar type. -/
+private theorem valOk_scalar_result {frame : TyFrame} {s : Scalar} {v : Val} :
+    ∀ {flag : Bool} {n : Nat},
+      n < s.size frame.width → s.result flag n = some v → ValOk frame (.scalar s) v := by
+  intro flag n lt h
+  simp only [Scalar.result] at h
+  split at h <;> cases h
+  exact valOk_scalar lt
+
+/-- `Scalar.ofInt` always produces a numeral below `s.size width`. -/
+private theorem ofInt_lt (width : Width) (s : Scalar) (z : Int) :
+    s.ofInt width z < s.size width := by
+  have pos : (0 : Int) < s.size width := by exact_mod_cast size_pos width s
+  have hlt := Int.emod_lt_of_pos z pos
+  simp only [Scalar.ofInt]
+  omega
+
 /-- A signed binary scalar operation produces a value of its result type. -/
 private theorem binOp_signed_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOpOk frame.width call)
     (signed : (call.scalar.signed && call.op.isSigned) = true) : ValOk frame call.ty call.val := by
   have typed := ok.typed
   have applied := ok.applied
-  have boolOk : ∀ flag : Bool, ValOk frame (.scalar .bool) (.bool flag) := fun flag =>
-    .of_fits rfl (fits_scalar.mpr ⟨_, rfl, by cases flag <;> simp [Scalar.size]⟩)
-  have ofIntOk :
-    ∀ flag z,
-      call.scalar.result flag (call.scalar.ofInt frame.width z) = some call.val →
-        ValOk frame (.scalar call.scalar) call.val :=
-    fun flag z h => by
-    simp only [Scalar.result] at h
-    split at h
-    · have hval := Option.some.inj h
-      have pos : (0 : Int) < call.scalar.size frame.width := by
-        exact_mod_cast size_pos frame.width call.scalar
-      have hlt := Int.emod_lt_of_pos z pos
-      have bound : call.scalar.ofInt frame.width z < call.scalar.size frame.width := by
-        simp only [Scalar.ofInt]
-        omega
-      rw [← hval]
-      exact valOk_scalar bound
-    · exact nomatch h
   simp only [BinOp.apply, signed, ↓reduceIte] at applied
   cases hop : call.op with
   | add
@@ -469,57 +467,16 @@ private theorem binOp_signed_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOp
   | shr =>
     rw [hop] at typed applied
     rw [binTy_arith typed]
-    exact ofIntOk _ _ applied
+    exact valOk_scalar_result (ofInt_lt frame.width call.scalar _) applied
   | lt
   | le =>
     rw [hop] at typed applied
-    rw [binTy_arith typed]
-    have hval := Option.some.inj applied
-    rw [← hval]
-    exact boolOk _
+    rw [binTy_arith typed, ← Option.some.inj applied]
+    exact .of_fits rfl (fits_scalar.mpr ⟨_, rfl, by split <;> simp [Scalar.size]⟩)
   | _ =>
     rw [hop] at applied
     simp only [BinOp.applySigned] at applied
     cases applied
-
-/-- Inputs to `Scalar.result` for `valOk_scalar_result`. This is data. -/
-private structure ScalarResultIn where
-  /-- the scalar type -/
-  scalar : Scalar
-  /-- the signedness flag passed to `Scalar.result` -/
-  flag : Bool
-  /-- the raw result numeral -/
-  num : Nat
-
-/-- A `Scalar.result` outcome with an in-range numeral fits its scalar type. -/
-private theorem valOk_scalar_result {frame : TyFrame} {r : ScalarResultIn} {v : Val}
-    (lt : r.num < r.scalar.size frame.width) (h : r.scalar.result r.flag r.num = some v) :
-    ValOk frame (.scalar r.scalar) v := by
-  simp only [Scalar.result] at h
-  split at h <;> cases h
-  exact valOk_scalar lt
-
-/-- Unsigned bitwise binary operations preserve scalar typing. -/
-private theorem binOp_bit_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOpOk frame.width call)
-    (hnat : (call.scalar.signed && call.op.isSigned) = false)
-    (hbit : call.op = .band ∨ call.op = .bor ∨ call.op = .bxor) : ValOk frame call.ty call.val := by
-  have fitsA := ok.fitsLhs
-  have fitsB := ok.fitsRhs
-  have typed := ok.typed
-  have applied := ok.applied
-  obtain ⟨k, pow⟩ := size_pow frame.width call.scalar
-  rw [BinOp.apply_of_nat hnat] at applied
-  rcases hbit with hop | hop | hop
-  all_goals
-    rw [hop] at typed applied
-    rw [binTy_arith typed]
-    simp only [BinOp.applyNat] at applied
-    refine valOk_scalar_result (r := ⟨call.scalar, _, _⟩) ?_ applied
-    rw [pow] at fitsA fitsB ⊢
-    first
-    | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
-    | exact Nat.or_lt_two_pow fitsA fitsB
-    | exact Nat.xor_lt_two_pow fitsA fitsB
 
 /-- An operation on numbers of a scalar type gives a value of its result type. -/
 public theorem binOp_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOpOk frame.width call) :
@@ -532,55 +489,33 @@ public theorem binOp_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOpOk frame
   have typed := ok.typed
   have applied := ok.applied
   rw [BinOp.apply_of_nat hnat] at applied
-  cases hop : call.op with
-  | eq
-  | ne
-  | lt
-  | le =>
-    rw [hop] at typed applied
-    rw [binTy_arith typed, ← Option.some.inj applied]
+  cases hop : call.op <;> rw [hop] at typed applied <;> rw [binTy_arith typed] <;>
+    simp only [BinOp.applyNat] at applied
+  case eq | ne | lt | le =>
+    rw [← Option.some.inj applied]
     exact .of_fits rfl (fits_scalar.mpr ⟨_, rfl, by split <;> simp [Scalar.size]⟩)
-  | add
-  | sub
-  | mul =>
-    rw [hop] at typed applied
-    rw [binTy_arith typed]
-    simp only [BinOp.applyNat, Scalar.result, Bool.and_eq_true, decide_eq_true_eq] at applied
+  case add | sub |
+    mul =>
+    simp only [Scalar.result, Bool.and_eq_true, decide_eq_true_eq] at applied
     split at applied
     · rw [← Option.some.inj applied]
       exact valOk_scalar (by omega)
     · exact nomatch applied
-  | div
-  | mod
-  | shr =>
-    rw [hop] at typed applied
-    rw [binTy_arith typed]
-    simp only [BinOp.applyNat] at applied
-    refine valOk_scalar_result (r := ⟨call.scalar, _, _⟩) ?_ applied
+  case div => exact valOk_scalar_result (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) fitsA) applied
+  case mod => exact valOk_scalar_result (Nat.lt_of_le_of_lt (Nat.mod_le _ _) fitsA) applied
+  case shr => exact valOk_scalar_result (Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) fitsA) applied
+  case addW | subW | mulW | shl =>
+    exact valOk_scalar_result (Nat.mod_lt _ (size_pos frame.width call.scalar)) applied
+  case mulHi =>
+    exact valOk_scalar_result (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)) applied
+  case band | bor | bxor =>
+    obtain ⟨k, pow⟩ := size_pow frame.width call.scalar
+    refine valOk_scalar_result ?_ applied
+    rw [pow] at fitsA fitsB ⊢
     first
-    | exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) fitsA
-    | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) fitsA
-    | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) fitsA
-  | addW
-  | subW
-  | mulW
-  | shl =>
-    rw [hop] at typed applied
-    rw [binTy_arith typed]
-    simp only [BinOp.applyNat] at applied
-    exact
-      valOk_scalar_result (r := ⟨call.scalar, _, _⟩)
-        (Nat.mod_lt _ (size_pos frame.width call.scalar)) applied
-  | mulHi =>
-    rw [hop] at typed applied
-    rw [binTy_arith typed]
-    simp only [BinOp.applyNat] at applied
-    exact
-      valOk_scalar_result (r := ⟨call.scalar, _, _⟩)
-        (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)) applied
-  | band => exact binOp_bit_ok call ok hnat (.inl hop)
-  | bor => exact binOp_bit_ok call ok hnat (.inr (.inl hop))
-  | bxor => exact binOp_bit_ok call ok hnat (.inr (.inr hop))
+    | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
+    | exact Nat.or_lt_two_pow fitsA fitsB
+    | exact Nat.xor_lt_two_pow fitsA fitsB
 
 /-- Inputs of a checked scalar operation together with its evaluated value. This is data. -/
 public structure CheckedOpCall where
@@ -646,91 +581,61 @@ public structure UnOpOk (width : Width) (call : UnOpCall) : Prop where
   /-- `UnOp.apply` evaluates to `call.val` -/
   applied : call.op.apply width call.scalar call.arg = some call.val
 
-/-- The cast unary operations `toU64`, `toU8`, `toU8W`, and `toUsize` yield values of their result
-type. -/
-private theorem unOp_cast_ok {frame : TyFrame} (call : UnOpCall) (ok : UnOpOk frame.width call)
-    (hcast : call.op = .toU64 ∨ call.op = .toU8 ∨ call.op = .toU8W ∨ call.op = .toUsize) :
-    ValOk frame call.ty call.val := by
-  have fitsA := ok.fitsArg
-  have typed := ok.typed
-  have applied := ok.applied
-  rcases hcast with hop | hop | hop | hop
-  · rw [hop] at typed applied
-    rw [← Except.ok.inj typed, ← Option.some.inj applied]
-    have hle := Nat.le_of_dvd (by decide) (Scalar.size_dvd frame.width call.scalar)
-    exact
-      valOk_scalar
-        (by
-          simp only [Scalar.size]
-          omega)
-  · rw [hop] at typed applied
-    rw [← Except.ok.inj typed]
-    simp only [UnOp.apply] at applied
-    split at applied
-    · rw [← Option.some.inj applied]
-      exact
-        valOk_scalar
-          (by
-            simp only [Scalar.size]
-            omega)
-    · exact nomatch applied
-  · rw [hop] at typed applied
-    rw [← Except.ok.inj typed, ← Option.some.inj applied]
-    exact
-      valOk_scalar
-        (by
-          simp only [Scalar.size]
-          omega)
-  · rw [hop] at typed applied
-    rw [← Except.ok.inj typed]
-    simp only [UnOp.apply] at applied
-    split at applied
-    · rw [← Option.some.inj applied]
-      have hpos := Nat.two_pow_pos frame.width.bits
-      exact
-        valOk_scalar
-          (by
-            simp only [Scalar.size, Width.max] at *
-            omega)
-    · exact nomatch applied
-
 /-- A unary operation on a number of a scalar type gives a value of its result type. -/
 public theorem unOp_ok {frame : TyFrame} (call : UnOpCall) (ok : UnOpOk frame.width call) :
     ValOk frame call.ty call.val := by
   have fitsA := ok.fitsArg
   have typed := ok.typed
   have applied := ok.applied
-  cases hop : call.op
+  cases hop : call.op <;> rw [hop] at typed applied
   case conv t =>
-    rw [hop] at typed applied
     simp only [Check.unTy] at typed
-    split at typed
-    · rw [← Except.ok.inj typed]
-      obtain ⟨n', hconv⟩ := UnOp.conv_word applied fitsA
-      rw [hconv.eq]
-      exact valOk_scalar hconv.lt
-    · exact nomatch typed
+    split at typed <;> try cases typed
+    rw [← Except.ok.inj typed]
+    obtain ⟨_, hconv⟩ := UnOp.conv_word applied fitsA
+    rw [hconv.eq]
+    exact valOk_scalar hconv.lt
   case convW t =>
-    rw [hop] at typed applied
     simp only [Check.unTy] at typed
-    split at typed
-    · rw [← Except.ok.inj typed, UnOp.convW_number applied]
-      exact valOk_scalar (Nat.mod_lt _ (size_pos frame.width t))
-    · exact nomatch typed
-  case not =>
-    rw [hop] at typed applied
-    cases hs : call.scalar <;> rw [hs] at typed applied fitsA
-    all_goals try simp only [Check.unTy, reduceCtorEq] at typed
+    split at typed <;> try cases typed
+    rw [← Except.ok.inj typed, UnOp.convW_number applied]
+    exact valOk_scalar (Nat.mod_lt _ (size_pos frame.width t))
+  case
+    not =>
+    cases hs : call.scalar <;> rw [hs] at typed applied fitsA <;>
+      try simp only [Check.unTy, reduceCtorEq] at typed
     all_goals
       rw [← Except.ok.inj typed, ← Option.some.inj applied]
-      exact
-        valOk_scalar
-          (by
-            simp only [Scalar.size] at fitsA ⊢
-            omega)
-  case toU64 => exact unOp_cast_ok call ok (.inl hop)
-  case toU8 => exact unOp_cast_ok call ok (.inr (.inl hop))
-  case toU8W => exact unOp_cast_ok call ok (.inr (.inr (.inl hop)))
-  case toUsize => exact unOp_cast_ok call ok (.inr (.inr (.inr hop)))
+      refine valOk_scalar ?_
+      simp only [Scalar.size] at fitsA ⊢
+      omega
+  case toU64 =>
+    rw [← Except.ok.inj typed, ← Option.some.inj applied]
+    have hle := Nat.le_of_dvd (by decide) (Scalar.size_dvd frame.width call.scalar)
+    refine valOk_scalar ?_
+    simp only [Scalar.size]
+    omega
+  case toU8 =>
+    rw [← Except.ok.inj typed]
+    simp only [UnOp.apply] at applied
+    split at applied <;> try cases applied
+    rw [← Option.some.inj applied]
+    refine valOk_scalar ?_
+    simp only [Scalar.size]
+    omega
+  case toU8W =>
+    rw [← Except.ok.inj typed, ← Option.some.inj applied]
+    refine valOk_scalar ?_
+    simp only [Scalar.size]
+    omega
+  case toUsize =>
+    rw [← Except.ok.inj typed]
+    simp only [UnOp.apply] at applied
+    split at applied <;> try cases applied
+    rw [← Option.some.inj applied]
+    have hpos := Nat.two_pow_pos frame.width.bits
+    refine valOk_scalar ?_
+    simp only [Scalar.size, Width.max] at *
+    omega
 
 end Millipede.TypeSound

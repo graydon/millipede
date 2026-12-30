@@ -750,9 +750,11 @@ theorem importName_image {image : Image} {code data : Segment} {rest : List Segm
     ⟨fun _ => by simp [importSymbolBytes, length_le, nlistSize],
       (linkEdit image).strings ++ (linkEdit image).indirect, slices.symDrop⟩
   obtain ⟨stail, hSymAt⟩ := symTable.drop_at (index := i) (by simpa using inRange)
-  have names := StringTable.build_holds (image.imports.map ImageImport.symbol)
-  have nameIn := StringTable.offset_lt names i (by simpa using inRange)
-  obtain ⟨tail, named⟩ := names.2 i (by simpa using inRange)
+  have hName :=
+    StringTable.build_read_at (names := image.imports.map ImageImport.symbol) (index := i)
+      (by simpa using inRange) (by simpa using (fitted.importsFit.each i inRange).2.2)
+      (zeros (alignUp (importNames image).bytes.length 8 - (importNames image).bytes.length))
+  simp only [List.getElem_map] at hName
   have hSym :
     readLe (executableBytes image)
         ((importTables image).symoff +
@@ -768,15 +770,7 @@ theorem importName_image {image : Image} {code data : Segment} {rest : List Segm
     omega
   simp only [ImportTables.name, show (importTables image).file = executableBytes image from rfl,
     hSym, show (importTables image).strings = (linkEdit image).strings from slices.strSlice]
-  exact
-    readName_of_drop
-      ⟨tail ++
-          zeros (alignUp (importNames image).bytes.length 8 - (importNames image).bytes.length),
-        by
-        simp only [linkEdit, paddedTable, importNames] at named nameIn ⊢
-        rw [List.drop_append_of_le_length (Nat.le_of_lt nameIn), named]
-        simp⟩
-      (fitted.importsFit.each i inRange).2.2
+  exact hName.2
 
 /-- The loader finds each import of an image that fits at its stub plus the slide. -/
 theorem stubImports_image {image : Image} {code data : Segment} {rest : List Segment}
@@ -790,15 +784,11 @@ theorem stubImports_image {image : Image} {code data : Segment} {rest : List Seg
   rw [stubImports]
   simp only [stubsHeader, executableSection, isCode,
     Nat.mul_div_cancel_left _ (by decide : 0 < stubSize)]
-  conv =>
-    rhs
-    rw [← map_range_getD image.imports, List.map_map]
   exact
-    mapM_ok_of_mem fun i mem => by
-      have inRange := List.mem_range.mp mem
+    range_mapM_ok fun i inRange => by
       rw [Nat.zero_add, importName_image fitted inRange]
-      simp [List.getD_eq_getElem?_getD, inRange, (fitted.importsFit.each i inRange).1, pure,
-        Except.pure, bind, Except.bind, Nat.add_assoc]
+      simp [(fitted.importsFit.each i inRange).1, pure, Except.pure, bind, Except.bind,
+        Nat.add_assoc]
 
 /-- The words dyld writes for an image that fits are those of its imports at the slide. -/
 theorem pointerSlots_image {image : Image} {code data : Segment}
@@ -808,13 +798,7 @@ theorem pointerSlots_image {image : Image} {code data : Segment}
       image.imports.map fun imp => slide + imp.slot := by
   rw [pointerSlots]
   simp only [gotHeader, executableSection, isData, Nat.mul_div_cancel_left _ (by decide : 0 < 8)]
-  conv =>
-    rhs
-    rw [← map_range_getD image.imports, List.map_map]
-  exact
-    List.map_congr_left fun i mem => by
-      have inRange := List.mem_range.mp mem
-      simp [List.getD_eq_getElem?_getD, inRange, (importsFit.each i inRange).2.1, Nat.add_assoc]
+  exact range_map_eq fun i inRange => by simp [(importsFit.each i inRange).2.1, Nat.add_assoc]
 
 /-! ## The commands found by type -/
 
