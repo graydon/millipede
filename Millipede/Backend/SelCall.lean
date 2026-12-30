@@ -572,20 +572,30 @@ private theorem agrees_past {t : SelTarget} {e : t.EffectEnvelope} {next final :
       leaveView := fun a h =>
         agrees.leaveView a (by simpa only [leaveFrame, Memory.readable, ek.regions] using h) }
 
+/-- Preconditions for deriving post-step agreement across an `EffectEnvelope`. This is proof-only
+evidence. -/
+private structure EffectPostReq (t : SelTarget) (e : t.EffectEnvelope)
+    (next final after : t.State) : Prop where
+  /-- the enclosing envelope preconditions hold -/
+  envReq : t.EffectEnvelopeReq e
+  /-- Phase 1 established `EffectMidReady` -/
+  mid : t.EffectMidReady e
+  /-- Phase 2 bridged `next` to `final` meeting `EffectKept` -/
+  ek : t.EffectKept e next final
+  /-- the starting machine state agrees with `e.lin` -/
+  agrees : t.Agrees (t.kit.ctxOf e.image.fn) e.frameAt e.lin e.mach
+  /-- Phase 3 completed post-step moves meeting `EffectPostDone` -/
+  postDone : t.EffectPostDone e final after
+
 /-- Completing `EffectPostDone` against `agrees_past` produces post-step `Agrees` for `e.lin'`. -/
 private theorem effect_post_agrees {t : SelTarget} (laws : t.Laws) {e : t.EffectEnvelope}
-    (req : t.EffectEnvelopeReq e) :
-    ∀ {next final after : t.State},
-      (t.EffectMidReady e ∧ t.EffectKept e next final) →
-        (t.Agrees (t.kit.ctxOf e.image.fn) e.frameAt e.lin e.mach ∧
-          t.EffectPostDone e final after) →
-        t.Agrees (t.kit.ctxOf e.image.fn) e.frameAt e.lin' after := by
-  intro next final after ⟨mid, ek⟩ ⟨agrees, postDone⟩
-  obtain ⟨regs, post, postIn⟩ := postDone.post
+    {next final after : t.State} (p : EffectPostReq t e next final after) :
+    t.Agrees (t.kit.ctxOf e.image.fn) e.frameAt e.lin' after := by
+  obtain ⟨regs, post, postIn⟩ := p.postDone.post
   have := (frame_words (t.frameOf e.image.fn)).2.2.2
-  have past := agrees_past mid.agreesMid ek
+  have past := agrees_past p.mid.agreesMid p.ek
   have around : EffectAround e final after :=
-    ⟨agrees, mid.pre, ek.kept, ⟨regs, post, postIn⟩, postDone.straight.sp⟩
+    ⟨p.agrees, p.mid.pre, p.ek.kept, ⟨regs, post, postIn⟩, p.postDone.straight.sp⟩
   refine
     past.of_writes (ps :=
       ⟨t.kit.ctxOf e.image.fn, e.frameAt,
@@ -593,18 +603,18 @@ private theorem effect_post_agrees {t : SelTarget} (laws : t.Laws) {e : t.Effect
           pc := t.pastCode e.image.fn, mem := e.lin'.mem, world := e.lin'.world },
         e.lin', final, after⟩)
       { writes :=
-          ⟨⟨regs, _, post, fun r hr cal => .inl (req.dstsSaved r (postIn r hr cal) cal), fun w hw =>
-              by
+          ⟨⟨regs, _, post, fun r hr cal => .inl (p.envReq.dstsSaved r (postIn r hr cal) cal),
+              fun w hw => by
               obtain ⟨n, hn, rfl⟩ := mem_spotWords hw
-              have := ((locOk_spot laws (req.dstsOk _ hn)).2.2 n rfl).2
+              have := ((locOk_spot laws (p.envReq.dstsOk _ hn)).2.2 n rfl).2
               dsimp only
               refine ⟨by omega, ?_⟩
               rw [ctxOf_frame]
               omega⟩,
-            postDone.straight.sp⟩
+            p.postDone.straight.sp⟩
         memEq := rfl
         worldEq := rfl
-        live := postDone.live around }
+        live := p.postDone.live around }
 
 /-- Four-phase external-step simulation theorem. Runs `e.pre` to `e.midAtCall`, invokes
 `req.external` for the middle call or trap, and on normal return composes `e.postHead ++ e.postTail`
@@ -648,7 +658,7 @@ public theorem EffectEnvelope.run {t : SelTarget} (laws : t.Laws) {e : t.EffectE
   rcases stepOut.done with ⟨final, ek, postFn⟩ | early
   · obtain ⟨after, postDone⟩ := postFn (agrees_past midReady.agreesMid ek)
     have runPost := ek.runHead.append postDone.straight
-    have agrees' := effect_post_agrees laws req ⟨midReady, ek⟩ ⟨agrees, postDone⟩
+    have agrees' := effect_post_agrees laws ⟨req, midReady, ek, agrees, postDone⟩
     have cs :=
       runPost.codeSteps
         ⟨(PieceAt.append (first := [e.instr]) pieces.2).2, agrees'.spIn.of_sp runPost.sp.symm⟩
@@ -738,34 +748,51 @@ private theorem wordBytes_apart {t : SelTarget} (hbits : t.wordBits = 32 ∨ t.w
     a + t.wordBytes ≤ b ∨ b + t.wordBytes ≤ a := by
   rcases hbits with h | h <;> simp only [wordBytes, h] at * <;> omega
 
+/-- Single frame-word store step inside `stores_run`. This is a mix: `x`, `mid`, `written`, and
+`req` carry data, and the remaining fields are proof-only evidence. -/
+private structure StoreStepDone {t : SelTarget} {α : Type} (sp : t.StoresSpec α)
+    (rest : List α) where
+  /-- stored head item -/
+  x : α
+  /-- machine state after storing `x` -/
+  mid : t.State
+  /-- enclosing `StoresRun` preconditions for `x :: rest` -/
+  req : StoresRun sp (x :: rest)
+  /-- scratch registers written by storing `x` -/
+  written : List t.Reg
+  /-- only `written` and `x`'s slot were modified -/
+  writes : t.Writes written [sp.base.toNat + sp.offset x] req.state mid
+  /-- the stack pointer is unchanged -/
+  spEq : t.regs mid t.sp = t.regs req.state t.sp
+  /-- every written register is scratch -/
+  scratch : ∀ r ∈ written, r ∈ t.kit.conv.scratch
+
 /-- A single frame-word store preserves the source value of every remaining item in `stores_run`. -/
-private theorem store_step_keeps {t : SelTarget} {α : Type} (laws : t.Laws) {sp : t.StoresSpec α} :
-    ∀ {x : α} {rest : List α} (req : StoresRun sp (x :: rest)) {mid : t.State}
-      {written : List t.Reg},
-      (t.Writes written [sp.base.toNat + sp.offset x] req.state mid ∧
-          t.regs mid t.sp = t.regs req.state t.sp) →
-        (∀ r ∈ written, r ∈ t.kit.conv.scratch) →
-        ∀ {y : α}, y ∈ rest → t.srcValue mid (sp.src y) = t.srcValue req.state (sp.src y) := by
-  intro x rest req mid written ⟨writes, hsp⟩ scratch y hy
-  have hx := req.each x List.mem_cons_self
-  have yOk := req.each y (List.mem_cons_of_mem _ hy)
-  have := req.body.noWrap
+private theorem store_step_keeps {t : SelTarget} {α : Type} (laws : t.Laws) {sp : t.StoresSpec α}
+    {rest : List α} (step : StoreStepDone sp rest) :
+    ∀ y ∈ rest, t.srcValue step.mid (sp.src y) = t.srcValue step.req.state (sp.src y) := by
+  intro y hy
+  have hx := step.req.each step.x List.mem_cons_self
+  have yOk := step.req.each y (List.mem_cons_of_mem _ hy)
+  have := step.req.body.noWrap
   have fits := hx.fits
   cases e : sp.src y with
   | imm _ => rfl
   | loc s =>
     cases s with
-    | reg r => exact writes.regs r fun hw => yOk.notScratch r e (scratch r hw)
+    | reg r => exact step.writes.regs r fun hw => yOk.notScratch r e (step.scratch r hw)
     | slot o =>
       obtain ⟨h8', _, ne⟩ := yOk.slotDisjoint o e
       exact
-        writes.slot_apart
-          ⟨_, hsp.trans req.body.sp, req.body.sp, req.body.defined, fun w hw => by
+        step.writes.slot_apart
+          ⟨_, step.spEq.trans step.req.body.sp, step.req.body.sp, step.req.body.defined, fun w hw =>
+            by
             simp only [List.mem_singleton] at hw
             subst hw
             rw [wordAt_addr _ (by omega)]
             rcases
-                wordBytes_apart laws.wordBits_eq h8' hx.aligned (ne x List.mem_cons_self).symm with
+                wordBytes_apart laws.wordBits_eq h8' hx.aligned
+                  (ne step.x List.mem_cons_self).symm with
                 h | h <;>
               omega⟩
 
@@ -794,7 +821,7 @@ public theorem stores_run {t : SelTarget} {α : Type} (tp : t.TargetProof) {sp :
     have := req.body.noWrap
     have fits := hx.fits
     have same : ∀ y ∈ rest, t.srcValue mid (sp.src y) = t.srcValue req.state (sp.src y) :=
-      fun _ hy => store_step_keeps tp.laws req ⟨writes, hm.1.sp⟩ scratch hy
+      store_step_keeps tp.laws ⟨x, mid, req, written, writes, hm.1.sp, scratch⟩
     have nodup := req.nodup
     simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at nodup
     obtain ⟨next, restOut⟩ :=
@@ -1271,37 +1298,54 @@ private theorem call_args_kept {t : SelTarget} (laws : t.Laws) {c : t.CallSite} 
             rw [wordAt_addr _ (by omega)]
             omega⟩
 
+/-- Context and evidence showing outgoing stack arguments survive the register-argument moves.
+This is a mix: `argCode`, `mid1`, `mid`, and `regs2` are data, and the remaining fields are
+proof-only evidence. -/
+private structure StackWordReq (t : SelTarget) (c : t.CallSite) (mode : CallMode) where
+  /-- instructions emitted for register-argument moves -/
+  argCode : List t.Instr
+  /-- machine state after storing stack arguments -/
+  mid1 : t.State
+  /-- machine state after register-argument moves -/
+  mid : t.State
+  /-- registers written by the register-argument moves -/
+  regs2 : List t.Reg
+  /-- call-argument preconditions hold -/
+  req : CallArgsReq t c mode argCode
+  /-- outgoing stack arguments were stored into `mid1` -/
+  stOut : t.StoresOut c.frameAt.sp (t.wordBytes * ·.2) Prod.fst (c.stackArgs mode) c.mach mid1
+  /-- register-argument moves wrote no memory -/
+  writes2 : t.Writes regs2 [] mid1 mid
+  /-- stack pointer at `mid` equals `c.frameAt.sp` -/
+  spMid : t.regs mid t.sp = c.frameAt.sp
+
 /-- Each outgoing stack argument keeps its stored word after register-argument moves. -/
 private theorem call_args_stack_word {t : SelTarget} (laws : t.Laws) {c : t.CallSite}
-    {mode : CallMode} {argCode : List t.Instr} :
-    ∀ {mid1 mid : t.State} {regs2 : List t.Reg} {i : Nat},
-      (CallArgsReq t c mode argCode ∧
-          t.StoresOut c.frameAt.sp (t.wordBytes * ·.2) Prod.fst (c.stackArgs mode) c.mach mid1) →
-        (t.Writes regs2 [] mid1 mid ∧ t.regs mid t.sp = c.frameAt.sp) →
-        (h :
-            i < (Lin.Operand.evalList c.lin.vals c.args).length ∧
-              (t.kit.conv.argRegs mode.isHidden).length ≤ i) →
-          t.wordAt mid c.frameAt.sp
-              (t.wordBytes * (i - (t.kit.conv.argRegs mode.isHidden).length)) =
-            some ((Lin.Operand.evalList c.lin.vals c.args)[i]'h.1) := by
-  intro mid1 mid regs2 i ⟨req, stOut⟩ ⟨writes2, spMid⟩ ⟨hi, above⟩
+    {mode : CallMode} (sw : StackWordReq t c mode) :
+    ∀ i (hi : i < (Lin.Operand.evalList c.lin.vals c.args).length),
+      (t.kit.conv.argRegs mode.isHidden).length ≤ i →
+        t.wordAt sw.mid c.frameAt.sp
+            (t.wordBytes * (i - (t.kit.conv.argRegs mode.isHidden).length)) =
+          some (Lin.Operand.evalList c.lin.vals c.args)[i] := by
+  intro i hi above
   let ctx := t.kit.ctxOf c.image.fn
   let argRegs := t.kit.conv.argRegs mode.isHidden
-  obtain ⟨_, writes1, -⟩ := stOut.writes
-  have sp1 := stOut.straight.sp.trans req.agrees.sp
+  obtain ⟨_, writes1, -⟩ := sw.stOut.writes
+  have sp1 := sw.stOut.straight.sp.trans sw.req.agrees.sp
   have hi' : i < c.args.length := by simpa [Lin.Operand.evalList] using hi
   have hv :=
-    stOut.stored _
+    sw.stOut.stored _
       ((List.mk_mem_zipIdx_iff_getElem? (l := (c.args.map ctx.src).drop argRegs.length) (x :=
             ctx.src c.args[i]) (i := i - argRegs.length)).mpr
         (by
           simp only [argRegs, List.getElem?_drop, List.getElem?_map, Nat.add_sub_of_le above,
             List.getElem?_eq_getElem hi', Option.map_some]))
-  rw [req.argVal laws (List.getElem_mem hi')] at hv
+  rw [sw.req.argVal laws (List.getElem_mem hi')] at hv
   have kept :=
-    writes2.slot_apart (offset := t.wordBytes * (i - argRegs.length))
-      ⟨_, spMid, sp1, writes1.defined req.agrees.defined, fun _ => False.elim ∘ List.not_mem_nil⟩
-  simp only [spotValue, spMid, sp1, Option.bind_some, Lin.Operand.evalList,
+    sw.writes2.slot_apart (offset := t.wordBytes * (i - argRegs.length))
+      ⟨_, sw.spMid, sp1, writes1.defined sw.req.agrees.defined, fun _ =>
+        False.elim ∘ List.not_mem_nil⟩
+  simp only [spotValue, sw.spMid, sp1, Option.bind_some, Lin.Operand.evalList,
     List.getElem_map] at kept hv ⊢
   exact kept.trans hv
 
@@ -1368,7 +1412,7 @@ private theorem call_args_run {t : SelTarget} (tp : t.TargetProof) {c : t.CallSi
           regOut.held i (by simpa [tr] using hi) (by simpa [tr, Lin.Operand.evalList] using hi')
         simpa [tr, List.getElem_map, spotValue, List.getD_eq_getElem?_getD,
           List.getElem?_eq_getElem hi'] using hheld,
-        fun i h above => call_args_stack_word tp.laws ⟨req, stOut⟩ ⟨writes2, spMid⟩ ⟨h, above⟩⟩,
+        call_args_stack_word tp.laws ⟨argCode, mid1, mid, regs2, req, stOut, writes2, spMid⟩⟩,
       regs1 ++ regs2, _, writes1.trans writes2, regOut.straight.sp.trans stOut.straight.sp,
       fun r hr =>
       not_callee tp.laws
@@ -1777,15 +1821,31 @@ private theorem call_runs_lin {t : SelTarget} (cp : t.TargetProof) {c : CallRunC
               regions := exit.regions.trans regions }
           ⟨e, exitOk_frameKept base sr rfl e⟩⟩
 
+/-- Preconditions for a one-step C-call execution. This is a mix: `addr` and `cMeaning` are data,
+and the remaining fields are proof-only evidence. -/
+private structure CCallReq (t : SelTarget) (c : CallRunCtx t) (pat : List t.Instr)
+    (d : CallDecomp t) where
+  /-- target symbol address -/
+  addr : Nat
+  /-- C-call semantic meaning at `addr` -/
+  cMeaning : World → List (BitVec t.wordBits) → Memory → Option (CallOutcome t.wordBits)
+  /-- base call preconditions hold -/
+  base : CallRunBase t c
+  /-- symbol room and stack layout hold -/
+  sr : CallSymRoom t c addr
+  /-- `addr` is registered as a C-call entry with `cMeaning` -/
+  hc : t.cCall c.site.image.env addr = some cMeaning
+  /-- calling-convention decomposition of `pat` -/
+  spec : CallModeSpec t c.site pat d
+
 /-- One-step C-call execution for both direct and hidden-return calls via `ccall_step` or
 `hccall_step`. -/
 private theorem ccall_runs_mode {t : SelTarget} (patterns : t.Patterns) {c : CallRunCtx t}
-    {pat : List t.Instr} {d : CallDecomp t} (base : CallRunBase t c) :
-    ∀ {addr cMeaning},
-      (CallSymRoom t c addr ∧ t.cCall c.site.image.env addr = some cMeaning) →
-        CallModeSpec t c.site pat d →
-        ∃ steps final, CallRunOut t c (d.mode.exitOutcome c.outcome) steps final := by
-  intro addr cMeaning ⟨sr, hc⟩ spec
+    {pat : List t.Instr} {d : CallDecomp t} (req : CCallReq t c pat d) :
+    ∃ steps final, CallRunOut t c (d.mode.exitOutcome c.outcome) steps final := by
+  have base := req.base
+  have sr := req.sr
+  have hc := req.hc
   have placed := base.at_.placed
   have agrees := base.agrees
   have called := mem_callSyms (List.mem_of_getElem? base.hget) rfl
@@ -1795,38 +1855,41 @@ private theorem ccall_runs_mode {t : SelTarget} (patterns : t.Patterns) {c : Cal
     rw [hide_hidden (sr.stackIn t.retBytes sr.room)]
     exact agrees.mem
   have hreal :=
-    placed.callees.realiseC c.site.sym called addr cMeaning sr.haddr hc (t.world c.state) c.argVals
-      c.site.lin.mem c.outcome
+    placed.callees.realiseC c.site.sym called req.addr req.cMeaning sr.haddr hc (t.world c.state)
+      c.argVals c.site.lin.mem c.outcome
       (by
         rw [agrees.world]
         exact base.meaning)
   cases hm : d.mode with
   | direct =>
-    have notListed := spec.notHidden hm
+    have notListed := req.spec.notHidden hm
     obtain ⟨next, hstep, exit⟩ :=
       patterns.ccall_step c.site.image.env c.site.image.placement c.site.image.instrs
-        c.site.image.asm c.state c.index c.site.sym addr c.site.frameAt.sp cMeaning _ c.site.lin.mem
-        _ c.outcome (placed.placedIn base.codeIn) base.instr base.pc agrees.running sr.haddr hc
+        c.site.image.asm c.state c.index c.site.sym req.addr c.site.frameAt.sp req.cMeaning _
+        c.site.lin.mem _ c.outcome (placed.placedIn base.codeIn) base.instr base.pc agrees.running
+        sr.haddr hc
         (fun h => by
-          cases e : t.cHiddenAt c.site.image.env addr
+          cases e : t.cHiddenAt c.site.image.env req.addr
           · rfl
           have h' :=
-            (placed.callees.hiddenAt h c.site.sym called addr sr.haddr (by simp [hc])).mpr e
+            (placed.callees.hiddenAt h c.site.sym called req.addr sr.haddr (by simp [hc])).mpr e
           rw [notListed h] at h'
           cases h')
         agrees.sp agrees.inBody.aligned sr.spGeRet sr.callerWritable agrees.defined
         agrees.keptDefined (base.args.congr (t.kit.conv.argRegs_ordinary notListed)) hmem hreal
     exact ccall_done (mode := .direct) base sr hstep exit
   | hidden =>
-    obtain ⟨isSome, isHidden⟩ := spec.isHidden hm
+    obtain ⟨isSome, isHidden⟩ := req.spec.isHidden hm
     have hiddenAt :=
-      (placed.callees.hiddenAt isSome c.site.sym called addr sr.haddr (by simp [hc])).mp isHidden
+      (placed.callees.hiddenAt isSome c.site.sym called req.addr sr.haddr (by simp [hc])).mp
+        isHidden
     obtain ⟨next, hstep, exit⟩ :=
       patterns.hccall_step c.site.image.env c.site.image.placement c.site.image.instrs
-        c.site.image.asm c.state c.index c.site.sym addr c.site.frameAt.sp cMeaning _ c.site.lin.mem
-        _ c.outcome isSome (placed.placedIn base.codeIn) base.instr base.pc agrees.running sr.haddr
-        hc hiddenAt agrees.sp agrees.inBody.aligned sr.spGeRet sr.callerWritable agrees.defined
-        agrees.keptDefined (by simpa only [isHidden] using base.args) hmem hreal
+        c.site.image.asm c.state c.index c.site.sym req.addr c.site.frameAt.sp req.cMeaning _
+        c.site.lin.mem _ c.outcome isSome (placed.placedIn base.codeIn) base.instr base.pc
+        agrees.running sr.haddr hc hiddenAt agrees.sp agrees.inBody.aligned sr.spGeRet
+        sr.callerWritable agrees.defined agrees.keptDefined
+        (by simpa only [isHidden] using base.args) hmem hreal
     exact ccall_done (mode := .hidden) base sr hstep exit
 
 /-- Unified call execution for both direct and hidden-return calls: dispatches Millipede callees
@@ -1847,7 +1910,7 @@ private theorem call_runs_mode {t : SelTarget} (tp : t.TargetProof) {c : CallRun
         ⟨steps, final, out.stepsLe, out.ran, out.within,
           out.res.imp_left fun ⟨exit, kept⟩ =>
             ⟨{ exit with results := fun _ h => absurd h (Nat.not_lt_zero _) }, kept⟩⟩
-  | some cMeaning => exact ccall_runs_mode tp.patterns base ⟨sr, hc⟩ spec
+  | some cMeaning => exact ccall_runs_mode tp.patterns ⟨addr, cMeaning, base, sr, hc, spec⟩
 
 /-! ## Moving call results and completing the call pattern -/
 
@@ -1869,25 +1932,42 @@ private abbrev callResultsTransfer {t : SelTarget} (c : t.CallSite) (final : t.S
   ⟨c.frameAt.sp, (t.frameOf c.image.fn).stackBytes, final, c.dsts.map (t.kit.ctxOf c.image.fn).spot,
     t.kit.conv.results.map fun r => .loc (.reg r), fun i => results.getD i 0, code⟩
 
+/-- Preconditions for running the direct call-result `SpotTransfer`. This is a mix: `pat` and `d`
+are data, and the remaining fields are proof-only evidence. -/
+private structure ResultsReady (t : SelTarget) (c : t.CallSite) (final : t.State)
+    (results : List (BitVec t.wordBits)) where
+  /-- selected call pattern -/
+  pat : List t.Instr
+  /-- unpacked call mode and code pieces -/
+  d : CallDecomp t
+  /-- every destination location is accepted by selection -/
+  dstsOk : ∀ loc ∈ c.dsts, t.kit.locOk c.image.fn loc = true
+  /-- calling-convention decomposition of `pat` -/
+  spec : CallModeSpec t c pat d
+  /-- the call uses direct register returns -/
+  hmode : d.mode = .direct
+  /-- destination count matches returned result count -/
+  hlen : c.dsts.length = results.length
+  /-- `final` is in the body of the caller's frame -/
+  body : t.InBody c.frameAt.sp (t.frameOf c.image.fn).stackBytes final
+  /-- each result register holds its returned word in `final` -/
+  held :
+    ∀ i (h : i < results.length) (h' : i < t.kit.conv.results.length),
+      t.regs final t.kit.conv.results[i] = some results[i]
+
 /-- After a callee returns, the result `SpotTransfer` leaves each destination holding its result
 word and writes only destination spots and non-callee-saved or destination registers. -/
-private theorem call_results_run {t : SelTarget} (tp : t.TargetProof) {c : t.CallSite} :
-    ∀ {final : t.State} {results : List (BitVec t.wordBits)} {pat : List t.Instr}
-      {d : CallDecomp t},
-      ((∀ loc ∈ c.dsts, t.kit.locOk c.image.fn loc = true) ∧ CallModeSpec t c pat d) →
-        (c.dsts.length = results.length ∧ d.mode = .direct) →
-        (t.InBody c.frameAt.sp (t.frameOf c.image.fn).stackBytes final ∧
-          ∀ i (h : i < results.length) (h' : i < t.kit.conv.results.length),
-            t.regs final t.kit.conv.results[i] = some results[i]) →
-        ∃ after, (callResultsTransfer c final results d.resultCode).Out after := by
-  intro final results pat d ⟨dstsOk, spec⟩ ⟨hlen, hmode⟩ ⟨body, held⟩
-  obtain ⟨_, hdist, hres⟩ := spec.directResults hmode
+private theorem call_results_run {t : SelTarget} (tp : t.TargetProof) {c : t.CallSite}
+    {final : t.State} {results : List (BitVec t.wordBits)}
+    (ready : ResultsReady t c final results) :
+    ∃ after, (callResultsTransfer c final results ready.d.resultCode).Out after := by
+  obtain ⟨_, hdist, hres⟩ := ready.spec.directResults ready.hmode
   refine
     SpotTransfer.run (tp.laws.moveLaws tp.patterns) (tr :=
-      callResultsTransfer c final results d.resultCode)
-      { body
+      callResultsTransfer c final results ready.d.resultCode)
+      { body := ready.body
         nodup := allDistinct_nodup hdist
-        dstOk := DstSpotOk.of_locs tp.laws dstsOk
+        dstOk := DstSpotOk.of_locs tp.laws ready.dstsOk
         srcOk := fun i _ hs s he => by
           simp only [List.length_map, List.getElem_map, Lin.Operand.loc.injEq] at hs he
           subst he
@@ -1895,11 +1975,11 @@ private theorem call_results_run {t : SelTarget} (tp : t.TargetProof) {c : t.Cal
         held := fun i hd hs => by
           simp only [List.length_map] at hd hs
           have hiRes : i < results.length := by
-            rw [← hlen]
+            rw [← ready.hlen]
             exact hd
           simp only [List.getElem_map, srcValue, spotValue, List.getD_eq_getElem?_getD,
             List.getElem?_eq_getElem hiRes, Option.getD_some]
-          exact held i hiRes hs
+          exact ready.held i hiRes hs
         hcode := by
           rw [resultMoves_eq_zipMoves] at hres
           exact hres }
@@ -1916,63 +1996,115 @@ private structure CallLinInfo (t : SelTarget) (c : t.CallSite)
   /-- Lin stepped the call yielding `outcome` and `vals` -/
   linCall : LinCallStep c junk outcome vals
 
+/-- Context and evidence showing a non-destination live location keeps its Lin value across a call.
+This is a mix: `mid`, `final`, `after`, `loc`, `junk`, `outcome`, and `vals` are data, and the
+remaining fields are proof-only evidence. -/
+private structure CallKeptReq (t : SelTarget) (c : t.CallSite) (d : CallDecomp t) where
+  /-- state after pre-call argument moves -/
+  mid : t.State
+  /-- state after callee return -/
+  final : t.State
+  /-- state after post-call result moves -/
+  after : t.State
+  /-- live non-destination location -/
+  loc : Loc t.Reg
+  /-- junk word generator for clobbered registers -/
+  junk : Nat → Loc t.Reg → Word t.wordBits
+  /-- callee outcome -/
+  outcome : CallOutcome t.wordBits
+  /-- post-call Lin value map -/
+  vals : Loc t.Reg → Word t.wordBits
+  /-- frame-preservation evidence across the envelope -/
+  around : EffectAround (callEnvelope c d mid) final after
+  /-- selection and Lin-step facts for `c` -/
+  info : CallLinInfo t c junk outcome vals
+  /-- `loc` is not one of the call's destinations -/
+  notDst : loc ∉ c.dsts
+  /-- `loc` is live after the call -/
+  live :
+    ((t.kit.ctxOf c.image.fn).live.liveBefore (c.lin.pc + 1)).contains (t.kit.locIndex loc) = true
+
 /-- Every location live after a call that is not a destination keeps its Lin word in its spot. -/
 private theorem call_kept_live {t : SelTarget} (laws : t.Laws) {c : t.CallSite} {d : CallDecomp t}
-    {mid final after : t.State} (around : EffectAround (callEnvelope c d mid) final after) :
-    ∀ {junk outcome vals} {loc : Loc t.Reg},
-      CallLinInfo t c junk outcome vals →
-        (loc ∉ c.dsts ∧
-          ((t.kit.ctxOf c.image.fn).live.liveBefore (c.lin.pc + 1)).contains (t.kit.locIndex loc) =
-            true) →
-        t.spotValue after ((t.kit.ctxOf c.image.fn).spot loc) = some (vals loc) := by
-  intro junk outcome vals loc info ⟨hdst, live⟩
-  rcases live_after_call laws info.ok info.hget live with h | ⟨before, notCaller⟩
-  · exact absurd h hdst
-  have locOk := live_locOk laws (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) info.ok before
-  have hlive := around.agrees.live loc before
-  rw [setVals_other info.linCall.setVals hdst]
-  cases loc with
-  | reg r =>
-    obtain ⟨ns, nr⟩ := (locOk_spot laws locOk).2.1 r rfl
-    have callee := (laws.saved_ok r nr ns).1.resolve_left (notCaller r rfl)
+    (req : CallKeptReq t c d) :
+    t.spotValue req.after ((t.kit.ctxOf c.image.fn).spot req.loc) = some (req.vals req.loc) := by
+  rcases live_after_call laws req.info.ok req.info.hget req.live with h | ⟨before, notCaller⟩
+  · exact absurd h req.notDst
+  have locOk := live_locOk laws (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) req.info.ok before
+  have hlive := req.around.agrees.live req.loc before
+  rw [setVals_other req.info.linCall.setVals req.notDst]
+  cases hloc : req.loc with
+  | reg
+    r =>
+    have hok : t.kit.locOk c.image.fn (.reg r) = true := by
+      rw [← hloc]
+      exact locOk
+    obtain ⟨ns, nr⟩ := (locOk_spot laws hok).2.1 r rfl
+    have callee := (laws.saved_ok r nr ns).1.resolve_left (notCaller r hloc)
     have kept : t.kit.conv.callClobbers (.reg r) = false :=
-      Bool.eq_false_iff.mpr fun h => notCaller r rfl (List.contains_iff_mem.mp h)
+      Bool.eq_false_iff.mpr fun h => notCaller r hloc (List.contains_iff_mem.mp h)
     simp only [kept, Bool.false_eq_true, ite_false]
+    rw [hloc] at hlive
     rw [← hlive]
-    exact around.reg callee hdst
-  | stack n =>
+    exact req.around.reg callee (by simpa [hloc] using req.notDst)
+  | stack
+    n =>
+    have hok : t.kit.locOk c.image.fn (.stack n) = true := by
+      rw [← hloc]
+      exact locOk
     simp only [RegConv.callClobbers, Bool.false_eq_true, ite_false]
+    rw [hloc] at hlive
     rw [← hlive]
-    exact around.slot laws hdst ((locOk_spot laws locOk).2.2 n rfl).1
+    exact
+      req.around.slot laws (by simpa [hloc] using req.notDst) ((locOk_spot laws hok).2.2 n rfl).1
+
+/-- Preconditions for Phase 3 post-call simulation. This is a mix: `pat`, `junk`, `outcome`, and
+`vals` are data, and the remaining fields are proof-only evidence. -/
+private structure CallPostReq (t : SelTarget) (c : t.CallSite) (d : CallDecomp t)
+    (mid final : t.State) where
+  /-- selected call pattern -/
+  pat : List t.Instr
+  /-- junk word generator for clobbered registers -/
+  junk : Nat → Loc t.Reg → Word t.wordBits
+  /-- callee outcome -/
+  outcome : CallOutcome t.wordBits
+  /-- post-call Lin value map -/
+  vals : Loc t.Reg → Word t.wordBits
+  /-- selection and Lin-step facts for `c` -/
+  info : CallLinInfo t c junk outcome vals
+  /-- every destination location is accepted by selection -/
+  dstsOk : ∀ loc ∈ c.dsts, t.kit.locOk c.image.fn loc = true
+  /-- calling-convention decomposition of `pat` -/
+  spec : CallModeSpec t c pat d
+  /-- post-return state agrees with Lin past the code -/
+  past :
+    t.Agrees (t.kit.ctxOf c.image.fn) c.frameAt
+      { c.lin with
+        pc := t.pastCode c.image.fn, mem := outcome.mem, world := outcome.world }
+      final
+  /-- callee exit satisfies `ExitOk` -/
+  exit :
+    t.ExitOk (callEnvelope c d mid).midAtCall (c.frameAt.sp - BitVec.ofNat t.wordBits t.retBytes)
+      (callEnvelope c d mid).retAddr (c.image.placement.symbolStack c.sym)
+      (c.frameAt.hidden (t.frameOf c.image.fn)) (d.mode.exitOutcome outcome) final
 
 /-- Unified Phase 3 post-call simulation for both direct and hidden-return calls, producing
 `EffectPostDone` for `EffectEnvelope.run`. -/
 private theorem call_post_done {t : SelTarget} (tp : t.TargetProof) {c : t.CallSite}
-    {d : CallDecomp t} {mid final : t.State} :
-    ∀ {pat junk outcome vals},
-      CallLinInfo t c junk outcome vals →
-        ((∀ loc ∈ c.dsts, t.kit.locOk c.image.fn loc = true) ∧ CallModeSpec t c pat d) →
-        (t.Agrees (t.kit.ctxOf c.image.fn) c.frameAt
-            { c.lin with
-              pc := t.pastCode c.image.fn, mem := outcome.mem, world := outcome.world }
-            final ∧
-          t.ExitOk (callEnvelope c d mid).midAtCall
-            (c.frameAt.sp - BitVec.ofNat t.wordBits t.retBytes) (callEnvelope c d mid).retAddr
-            (c.image.placement.symbolStack c.sym) (c.frameAt.hidden (t.frameOf c.image.fn))
-            (d.mode.exitOutcome outcome) final) →
-        ∃ after, t.EffectPostDone (callEnvelope c d mid) final after := by
-  intro pat junk outcome vals info ⟨dstsOk, spec⟩ ⟨past, exit⟩
+    {d : CallDecomp t} {mid final : t.State} (req : CallPostReq t c d mid final) :
+    ∃ after, t.EffectPostDone (callEnvelope c d mid) final after := by
   cases hmode : d.mode with
   | direct =>
-    obtain ⟨few, hdist, -⟩ := spec.directResults hmode
+    obtain ⟨few, hdist, -⟩ := req.spec.directResults hmode
     have distinct := allDistinct_nodup hdist
     rw [List.length_map] at few
     obtain ⟨len, hset⟩ :=
-      setVals_getElem info.linCall.setVals
+      setVals_getElem req.info.linCall.setVals
         (List.Pairwise.of_map _ (fun _ _ h e => h (by rw [e])) distinct)
     obtain ⟨after, resOut⟩ :=
-      call_results_run tp ⟨dstsOk, spec⟩ ⟨len, hmode⟩
-        ⟨past.inBody, by simpa [hmode, CallMode.exitOutcome] using exit.results⟩
+      call_results_run tp
+        ⟨req.pat, d, req.dstsOk, req.spec, hmode, len, req.past.inBody, by
+          simpa [hmode, CallMode.exitOutcome] using req.exit.results⟩
     obtain ⟨wregs, wwrites, wcallee⟩ := resOut.writes.calleeIn tp.laws
     refine ⟨after, resOut.straight, ⟨wregs, wwrites, fun r hr cal => ?_⟩, fun around loc live => ?_⟩
     · obtain ⟨loc, hloc, he⟩ := List.mem_map.mp (wcallee r hr cal)
@@ -1982,30 +2114,33 @@ private theorem call_post_done {t : SelTarget} (tp : t.TargetProof) {c : t.CallS
             rw [he]
             exact List.mem_singleton_self _)
       rwa [hreg]
-    · simp only [info.linCall.linEq] at live ⊢
+    · simp only [req.info.linCall.linEq] at live ⊢
       by_cases hdst : loc ∈ c.dsts
       · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hdst
-        have hj' : j < outcome.results.length := by rwa [← len]
+        have hj' : j < req.outcome.results.length := by rwa [← len]
         have hheld := resOut.held j (by simpa using hj) (by simpa using Nat.lt_of_lt_of_le hj few)
         simp only [List.getElem_map, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj',
           Option.getD_some] at hheld
         exact hheld.trans (congrArg some (hset j hj hj').symm)
-      · exact call_kept_live tp.laws around info ⟨hdst, live⟩
+      · exact
+          call_kept_live tp.laws
+            ⟨mid, final, after, loc, req.junk, req.outcome, req.vals, around, req.info, hdst, live⟩
   | hidden =>
-    obtain ⟨hpostNil, hdead⟩ := spec.hiddenDead hmode
+    obtain ⟨hpostNil, hdead⟩ := req.spec.hiddenDead hmode
     refine
       ⟨final, by simpa [hpostNil] using Straight.nil final,
         ⟨[], (Writes.refl _).mono (List.nil_subset _) (List.nil_subset _), fun _ h =>
           absurd h List.not_mem_nil⟩,
         fun around loc live => by
-        simp only [info.linCall.linEq] at live ⊢
+        simp only [req.info.linCall.linEq] at live ⊢
         exact
-          call_kept_live tp.laws around info
-            ⟨fun hd =>
+          call_kept_live tp.laws
+            ⟨mid, final, final, loc, req.junk, req.outcome, req.vals, around, req.info, fun hd =>
               Bool.false_ne_true
                 ((hdead loc hd).symm.trans
                   (liveAfterAt_of_succ
-                    ⟨info.hget, by simp only [StepAt.successors_next, List.mem_singleton], live⟩)),
+                    ⟨req.info.hget, by simp only [StepAt.successors_next, List.mem_singleton],
+                      live⟩)),
               live⟩⟩
 
 /-- The pattern of a call simulates Lin's step by placing arguments, calling the target, and moving
@@ -2067,8 +2202,9 @@ public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
               exit.world,
             by simpa [linCall.linEq] using regions⟩,
           fun past =>
-          call_post_done ⟨laws, patterns⟩ ⟨ok, hget, linCall⟩ ⟨dstsOk, spec⟩
-            ⟨by simpa [linCall.linEq] using past, exit⟩⟩
+          call_post_done ⟨laws, patterns⟩
+            ⟨pat, junk, outcome, vals, ⟨ok, hget, linCall⟩, dstsOk, spec, by
+              simpa [linCall.linEq] using past, exit⟩⟩
   · exact
       .inr
         (early.extend

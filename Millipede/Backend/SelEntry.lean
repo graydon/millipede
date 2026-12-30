@@ -359,19 +359,18 @@ private structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat)
   /-- the head runs within the frame -/
   ran : t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed
 
-/-- **After the head of the prologue, each parameter word is where it arrives**: in its argument
+/-- After the head of the prologue, each parameter word sits where it arrives: in its argument
 register, which the head keeps, or in the caller's stack word above the frame, which it does not
 write. -/
-private theorem head_args {t : SelTarget} (laws : t.Laws) :
-    ∀ {c : t.EntryCtx} {headed : t.State},
-      t.EntrySpec c →
-        (t.HeadRan (t.frameOf c.image.fn) (c.run.sp.toNat + t.retBytes) c.run.entry headed ∧
-          c.run.args.length = c.image.fn.params.length) →
-        ∀ i,
-          i < c.image.fn.params.length →
-            t.spotValue headed (t.srcSpot c.image.fn.hiddenResult (t.frameOf c.image.fn) i) =
-              some (c.run.args.getD i 0) := by
-  intro c headed spec ⟨head, hlen⟩ i hi
+private theorem head_args {t : SelTarget} (laws : t.Laws) {c : t.EntryCtx} {headed : t.State}
+    (spec : t.EntrySpec c)
+    (head : t.HeadRan (t.frameOf c.image.fn) (c.run.sp.toNat + t.retBytes) c.run.entry headed) :
+    c.run.args.length = c.image.fn.params.length →
+      ∀ i,
+        i < c.image.fn.params.length →
+          t.spotValue headed (t.srcSpot c.image.fn.hiddenResult (t.frameOf c.image.fn) i) =
+            some (c.run.args.getD i 0) := by
+  intro hlen i hi
   have fits := (select_ok spec.sel).paramsFit
   have noWrap := spec.ready.ok.noWrap
   have room := spec.ready.ok.stackRoom
@@ -743,7 +742,7 @@ public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Pattern
   have len : c.image.fn.params.length = c.run.args.length := (setVals_getElem linOut.vals nodup).1
   let spVal := c.run.sp.toNat + t.retBytes - (t.frameOf c.image.fn).stackBytes
   have spNat : (BitVec.ofNat t.wordBits spVal).toNat = spVal := ofNat_toNat_of_lt (by omega)
-  have hArgs := head_args laws spec ⟨head, len.symm⟩
+  have hArgs := head_args laws spec head len.symm
   obtain ⟨mach, paramsOut⟩ :=
     SpotTransfer.run (laws.moveLaws patterns) (tr := paramTransfer c paramCode headed)
       { body

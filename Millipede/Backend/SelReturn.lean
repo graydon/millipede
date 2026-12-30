@@ -519,27 +519,37 @@ private theorem return_prefix_run {t : SelTarget} (laws : t.Laws) (patterns : t.
         leftIn, retLeft, exitEq.trans (writes.exitStatus.trans agrees.running), movesOut,
         ⟨saved, other, mem, defRegs, regions⟩⟩
 
+/-- Preconditions for completing the return sequence with the final `ret` instruction. This is
+proof-only evidence. -/
+private structure ReturnFinishReq (t : SelTarget) (p : ReturnPrefixCtx t) (d : ReturnPrefixData t) :
+    Prop where
+  /-- top-level `selectReturn` preconditions hold -/
+  baseReq : t.SelectReturnReq p.base
+  /-- Lin's return step matches `p.vals` and `p.base.out` -/
+  retStep :
+    ReturnedStep
+      ⟨p.base.image.fn.code, p.base.lin, t.dataAddrAt (t.frameOf p.base.image.fn) p.base.run.sp,
+        (t.frameOf p.base.image.fn).dataBytes, p.base.out⟩
+      p.vals
+  /-- the full return pattern length is within `maxInstrLen` -/
+  patLength :
+    (p.code ++ t.kit.leave (t.frameOf p.base.image.fn) ++ [t.kit.ret]).length ≤
+      t.kit.maxInstrLen p.base.image.fn
+  /-- `t.kit.ret` sits immediately after the result moves and epilogue -/
+  retAt :
+    p.base.image.instrs[t.patternStart p.base.image.fn p.base.lin.pc + p.code.length +
+          (t.kit.leave (t.frameOf p.base.image.fn)).length]? =
+      some t.kit.ret
+  /-- the result moves and epilogue ran to `d.left` -/
+  pre : ReturnPrefixOut t p d
+
 /-- The `ret` instruction completes the return sequence from `d.left`. -/
 private theorem return_finish_step {t : SelTarget} (tp : t.TargetProof) {p : ReturnPrefixCtx t}
-    (hreq :
-      t.SelectReturnReq p.base ∧
-        ReturnedStep
-          ⟨p.base.image.fn.code, p.base.lin, t.dataAddrAt (t.frameOf p.base.image.fn) p.base.run.sp,
-            (t.frameOf p.base.image.fn).dataBytes, p.base.out⟩
-          p.vals)
-    (hpat :
-      (p.code ++ t.kit.leave (t.frameOf p.base.image.fn) ++ [t.kit.ret]).length ≤
-          t.kit.maxInstrLen p.base.image.fn ∧
-        p.base.image.instrs[t.patternStart p.base.image.fn p.base.lin.pc + p.code.length +
-              (t.kit.leave (t.frameOf p.base.image.fn)).length]? =
-          some t.kit.ret) :
-    ∀ {d : ReturnPrefixData t},
-      ReturnPrefixOut t p d →
-        ∃ steps final,
-          t.ReturnOut p.base.image p.base.run p.base.need p.base.mach p.base.out steps final := by
-  intro d pre
-  obtain ⟨req, retStep⟩ := hreq
-  obtain ⟨patLength, retAt⟩ := hpat
+    {d : ReturnPrefixData t} (fin : ReturnFinishReq t p d) :
+    ∃ steps final,
+      t.ReturnOut p.base.image p.base.run p.base.need p.base.mach p.base.out steps final := by
+  have req := fin.baseReq
+  have pre := fin.pre
   have noWrap := req.at_.agrees.noWrap
   simp only [EntryRun.frameAt] at noWrap
   have leftMem : t.mem d.left = t.mem p.base.mach :=
@@ -550,7 +560,7 @@ private theorem return_finish_step {t : SelTarget} (tp : t.TargetProof) {p : Ret
       (by
         rw [tp.laws.mem_withPc, leftMem]
         exact req.placed.placedIn req.at_.codeIn)
-      retAt (tp.laws.pc_withPc _ _) (by rw [tp.laws.exitStatus_withPc, pre.exitLeft])
+      fin.retAt (tp.laws.pc_withPc _ _) (by rw [tp.laws.exitStatus_withPc, pre.exitLeft])
       ((tp.laws.retAt_withPc _ _ _).mpr pre.retLeft)
       (by
         rw [tp.laws.regs_withPc]
@@ -568,6 +578,7 @@ private theorem return_finish_step {t : SelTarget} (tp : t.TargetProof) {p : Ret
       simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
     have hcountLe := pre.countLe
+    have patLength := fin.patLength
     refine ⟨d.count + 1, final, ?_, ?_, ?_, ?_⟩
     · simp at patLength hcountLe ⊢
       omega
@@ -581,8 +592,8 @@ private theorem return_finish_step {t : SelTarget} (tp : t.TargetProof) {p : Ret
                 ⟨_, spFinal, by omega, by omega⟩⟩⟩
     · exact
         return_exitOk tp.laws
-          ⟨req.at_.agrees, retStep, pre.moves, pre.epilogue, pcFinal, spFinal, regsFinal, memFinal,
-            undefFinal, worldFinal, exitFinal⟩
+          ⟨req.at_.agrees, fin.retStep, pre.moves, pre.epilogue, pcFinal, spFinal, regsFinal,
+            memFinal, undefFinal, worldFinal, exitFinal⟩
 
 /-- A return gives back what Lin returns. From a machine state at the pattern of a `ret` that
 agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk` says,
@@ -617,7 +628,7 @@ public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
           (t.kit.leave (t.frameOf c.image.fn)).length]? =
       some t.kit.ret := by
     simpa [Nat.add_assoc, ctxOf_frame] using parts.2 0 (by simp)
-  exact return_finish_step ⟨laws, patterns⟩ ⟨req, retStep⟩ ⟨patLength, retAt⟩ pre
+  exact return_finish_step ⟨laws, patterns⟩ ⟨req, retStep, patLength, retAt, pre⟩
 
 end SelTarget
 

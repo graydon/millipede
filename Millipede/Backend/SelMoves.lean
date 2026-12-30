@@ -11,9 +11,9 @@ are scratch-free and word-aligned (`SrcSpotOk`), and every paired source holds i
 `MoveKit.parallelMove` runs straight, leaves every paired destination holding its source word, and
 writes only the destination spots and scratch registers (`MovesWrite`).
 
-The proof layers over `parallelMove_runs`, which lifts `parallelMoveGo_correct` and
-`movesCode_runs` onto `Patterns.moveTo_runs`. `SelEntry`, `SelReturn`, `SelCall`, and `SelFixed`
-all instantiate `SpotTransfer.run` directly.
+`SpotTransfer.run` layers `parallelMoveGo_correct` and `movesCode_runs` over
+`Patterns.moveTo_runs`. `SelEntry`, `SelReturn`, `SelCall`, and `SelFixed` all instantiate
+`SpotTransfer.run` directly.
 -/
 
 namespace Millipede.Backend
@@ -244,6 +244,16 @@ private structure MoveSpots (t : SelTarget) where
   /-- the spots whose words are known before the moves -/
   known : List (Spot t.Reg)
 
+/-- Distinct frame-word slots named in `place` do not overlap in memory. -/
+private def SlotsApart (t : SelTarget) (place : MoveSpots t) : Prop :=
+  ∀ o o',
+    Spot.slot o ∈ place.spots →
+      Spot.slot o' ∈ place.spots →
+      o ≠ o' →
+      o' + t.wordBytes ≤ place.size →
+      (place.base + BitVec.ofNat t.wordBits o).toNat + t.wordBytes ≤ place.base.toNat + o' ∨
+        place.base.toNat + o' + t.wordBytes ≤ (place.base + BitVec.ofNat t.wordBits o).toNat
+
 /-- The state moves between spots of `place` start from. This is proof-only evidence. -/
 private structure MovesStart (t : SelTarget) (place : MoveSpots t)
     (moves : List (Move (Spot t.Reg))) (state : t.State) (store : Spot t.Reg → BitVec t.wordBits) :
@@ -251,14 +261,7 @@ private structure MovesStart (t : SelTarget) (place : MoveSpots t)
   /-- no register spot is a scratch register except the temporary -/
   regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp
   /-- a frame word does not overlap a different word of the frame -/
-  apart :
-    ∀ o o',
-      Spot.slot o ∈ place.spots →
-        Spot.slot o' ∈ place.spots →
-        o ≠ o' →
-        o' + t.wordBytes ≤ place.size →
-        (place.base + BitVec.ofNat t.wordBits o).toNat + t.wordBytes ≤ place.base.toNat + o' ∨
-          place.base.toNat + o' + t.wordBytes ≤ (place.base + BitVec.ofNat t.wordBits o).toNat
+  apart : SlotsApart t place
   /-- the known spots are among them -/
   knownIn : ∀ s ∈ place.known, s ∈ place.spots
   /-- so are the destinations -/
@@ -270,8 +273,8 @@ private structure MovesStart (t : SelTarget) (place : MoveSpots t)
   /-- the state is in the body of a frame -/
   body : t.InBody place.base place.size state
 
-/-- Frame words at distinct multiples of `t.wordBytes` (inside the frame or above it below
-`2 ^ (t.wordBits - 1)`) do not overlap. -/
+/-- Frame words at distinct multiples of `t.wordBytes` inside the frame or above it below
+`2 ^ (t.wordBits - 1)` do not overlap. -/
 private theorem slots_apart {t : SelTarget} {place : MoveSpots t}
     (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
     (noWrap : place.base.toNat + place.size < 2 ^ t.wordBits)
@@ -280,13 +283,7 @@ private theorem slots_apart {t : SelTarget} {place : MoveSpots t}
         Spot.slot o ∈ place.spots →
           o % t.wordBytes = 0 ∧
             (o + t.wordBytes ≤ place.size ∨ place.size ≤ o ∧ o < 2 ^ (t.wordBits - 1))) :
-    ∀ o o',
-      Spot.slot o ∈ place.spots →
-        Spot.slot o' ∈ place.spots →
-        o ≠ o' →
-        o' + t.wordBytes ≤ place.size →
-        (place.base + BitVec.ofNat t.wordBits o).toNat + t.wordBytes ≤ place.base.toNat + o' ∨
-          place.base.toNat + o' + t.wordBytes ≤ (place.base + BitVec.ofNat t.wordBits o).toNat := by
+    SlotsApart t place := by
   intro o o' ho ho' ne fit
   have h1 := slots o ho
   have h2 := slots o' ho'
@@ -302,36 +299,51 @@ private theorem slots_apart {t : SelTarget} {place : MoveSpots t}
       · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
         omega
 
-/-- Outcome of executing one move inside `place`. This is proof-only evidence. -/
-private structure MoveStepOut (t : SelTarget) (place : MoveSpots t) (state : t.State)
-    (store : Spot t.Reg → BitVec t.wordBits) (move : Move (Spot t.Reg)) (next : t.State) :
-    Prop where
-  /-- the move code runs straight from `state` to `next` -/
-  straight : t.Straight (t.kit.moveTo move.dst move.src) state next
+/-- Context for executing a single move inside `place`. This is data. -/
+private structure MoveStepCtx (t : SelTarget) where
+  /-- frame and spot set for the enclosing sequence -/
+  place : MoveSpots t
+  /-- enclosing list of moves -/
+  moves : List (Move (Spot t.Reg))
+  /-- machine state before the move -/
+  state : t.State
+  /-- logical word store before the move -/
+  store : Spot t.Reg → BitVec t.wordBits
+  /-- single move to execute -/
+  move : Move (Spot t.Reg)
+
+/-- Preconditions for executing a single move in `c`. This is proof-only evidence. -/
+private structure MoveStepReq {t : SelTarget} (c : MoveStepCtx t) : Prop where
+  /-- the enclosing state satisfies `MovesStart` -/
+  start : MovesStart t c.place c.moves c.state c.store
+  /-- the move belongs to the enclosing list -/
+  mem : c.move ∈ c.moves
+  /-- if the move reads a spot, that spot is known -/
+  srcKnown : ∀ s, c.move.src = .loc s → s ∈ c.place.known
+
+/-- Outcome of executing one move in `c`. This is proof-only evidence. -/
+private structure MoveStepOut {t : SelTarget} (c : MoveStepCtx t) (next : t.State) : Prop where
+  /-- the move code runs straight from `c.state` to `next` -/
+  straight : t.Straight (t.kit.moveTo c.move.dst c.move.src) c.state next
   /-- the destination holds the evaluated source word -/
-  dstVal : t.spotValue next move.dst = some (move.src.eval store)
-  /-- every other spot in `place` keeps its previous value -/
-  kept : ∀ s ∈ place.spots, s ≠ move.dst → t.spotValue next s = t.spotValue state s
+  dstVal : t.spotValue next c.move.dst = some (c.move.src.eval c.store)
+  /-- every other spot in `c.place` keeps its previous value -/
+  kept : ∀ s ∈ c.place.spots, s ≠ c.move.dst → t.spotValue next s = t.spotValue c.state s
   /-- only the destination and scratch registers were written -/
-  writes : t.MovesWrite place.base [move.dst] state next
+  writes : t.MovesWrite c.place.base [c.move.dst] c.state next
 
 /-- One move runs as `Move.exec` says, and every other spot of the set keeps its word. -/
-private theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {place : MoveSpots t} :
-    ∀ {moves : List (Move (Spot t.Reg))} {state : t.State} {store : Spot t.Reg → BitVec t.wordBits}
-      {move : Move (Spot t.Reg)},
-      MovesStart t place moves state store →
-        move ∈ moves →
-        (∀ s, move.src = .loc s → s ∈ place.known) →
-        ∃ next, MoveStepOut t place state store move next := by
-  intro moves state store move start hmove srcKnown
-  have srcValue : t.srcValue state move.src = some (move.src.eval store) := by
-    cases h : move.src with
-    | loc s => exact start.holds s (srcKnown s h)
+private theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {c : MoveStepCtx t}
+    (req : MoveStepReq c) : ∃ next, MoveStepOut c next := by
+  have start := req.start
+  have srcValue : t.srcValue c.state c.move.src = some (c.move.src.eval c.store) := by
+    cases h : c.move.src with
+    | loc s => exact start.holds s (req.srcKnown s h)
     | imm _ => rfl
   obtain ⟨next, hnext⟩ :=
-    moveLaws.moveTo_runs place.base place.size state move.dst move.src _ start.body
-      (start.dstOk move hmove)
-      (fun r e hs => .inl ((start.regs r (start.knownIn _ (srcKnown _ e))).resolve_left (· hs)))
+    moveLaws.moveTo_runs c.place.base c.place.size c.state c.move.dst c.move.src _ start.body
+      (start.dstOk c.move req.mem)
+      (fun r e hs => .inl ((start.regs r (start.knownIn _ (req.srcKnown _ e))).resolve_left (· hs)))
       srcValue
   obtain ⟨regs, writes, which⟩ := hnext.2.2
   refine ⟨next, hnext.1, hnext.2.1, fun s hs ne => ?_, regs, by simpa using writes, fun r hr => ?_⟩
@@ -339,7 +351,8 @@ private theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {place : Mov
     | reg r =>
       refine writes.regs r fun hr => ?_
       rcases which r hr with h | ⟨rfl, -⟩ | ⟨scratch, notTemp, -⟩
-      · cases hd : move.dst <;> simp only [hd, spotRegs, List.mem_singleton, List.not_mem_nil] at h
+      · cases hd : c.move.dst <;>
+          simp only [hd, spotRegs, List.mem_singleton, List.not_mem_nil] at h
         subst h
         exact ne hd.symm
       · exact
@@ -351,17 +364,17 @@ private theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {place : Mov
       refine
         writes.slot_apart
           ⟨_, hnext.1.sp.trans start.body.sp, start.body.sp, start.body.defined, fun w hw => ?_⟩
-      cases hd : move.dst with
+      cases hd : c.move.dst with
       | reg _ => simp [hd, spotWords] at hw
       | slot o' =>
         simp only [hd, spotWords, List.mem_singleton] at hw
         subst hw
-        have dstIn' : Spot.slot o' ∈ place.spots := by
+        have dstIn' : Spot.slot o' ∈ c.place.spots := by
           rw [← hd]
-          exact start.dstsIn move hmove
+          exact start.dstsIn c.move req.mem
         exact
           start.apart o o' hs dstIn' (fun e => ne (by rw [hd, e]))
-            (by simpa [hd, DstOk] using start.dstOk move hmove)
+            (by simpa [hd, DstOk] using start.dstOk c.move req.mem)
   · rcases which r hr with h | ⟨rfl, -⟩ | ⟨scratch, -⟩
     · exact .inl (by simpa using h)
     · exact .inr moveLaws.moveScratch_scratch
@@ -390,7 +403,9 @@ private theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
       simp⟩
   | place, move :: rest, state, store, start, known => by
     obtain ⟨srcKnown, restKnown⟩ := known
-    obtain ⟨first, firstOut⟩ := moveTo_kept moveLaws start (List.mem_cons_self ..) srcKnown
+    obtain ⟨first, firstOut⟩ :=
+      moveTo_kept moveLaws (c := ⟨place, move :: rest, state, store, move⟩)
+        ⟨start, List.mem_cons_self .., srcKnown⟩
     have dstIn := start.dstsIn move (List.mem_cons_self ..)
     obtain ⟨regs, writes, -⟩ := firstOut.writes
     have nextStart :
@@ -684,9 +699,8 @@ private theorem mkSeqStart {t : SelTarget} (moveLaws : t.MoveLaws) {tr : t.SpotT
         simp [hv]
       body := req.body }
 
-/-- **Unified `SpotTransfer` Hoare triple.** Running `parallelMove` on any valid zipped spot
-transfer executes straight, places every paired source word in its destination spot, and writes
-only destination spots and scratch registers. -/
+/-- Running `parallelMove` on any valid zipped spot transfer executes straight, places every paired
+source word in its destination spot, and writes only destination spots and scratch registers. -/
 public theorem run {t : SelTarget} (moveLaws : t.MoveLaws) {tr : t.SpotTransfer} (req : tr.Req) :
     ∃ final, tr.Out final := by
   let moves := zipMoves tr.dsts tr.srcs
