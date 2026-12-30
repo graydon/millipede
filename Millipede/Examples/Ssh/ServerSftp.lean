@@ -44,12 +44,6 @@ public abbrev sftpFxFailure : UInt64 := 4
 /-- SFTP v3 status code `SSH_FX_OP_UNSUPPORTED`. -/
 public abbrev sftpFxOpUnsupported : UInt64 := 8
 
-/-- POSIX `O_EXCL` flag on Linux. -/
-private abbrev oExclFlag : UInt64 := 0x80
-
-/-- POSIX `O_APPEND` flag on Linux. -/
-private abbrev oAppendFlag : UInt64 := 0x400
-
 /-- Handle access-mode bitmask for read-only SFTP handles. -/
 private abbrev sftpHandleModeRead : UInt8 := 1
 
@@ -463,18 +457,8 @@ public mp def sftpReplyReaddir (pipe : &mut PacketPipe) (psec : &mut PacketSec)
     return err ()
   return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
 
-/- Send an SFTP `FXP_NAME` reply for `FXP_REALPATH` (`"."`). -/
-public mp def sftpReplyRealpath (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
-  (reqId : UInt32)
-  ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
-  let total := encodeSftpRealpathName (&mut sftpOutBuf) reqId
-  if total > 1024 then
-    return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
-
 /- Send an SFTP `FXP_NAME` reply carrying canonical jail-relative `path` (`1 ≤ path.len ≤ 255`). -/
-public mp def sftpReplyRealpathPath (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+private mp def sftpReplyRealpathPath (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (path : &[UInt8])
   requires 1 ≤ path.len ∧ path.len ≤ 255
@@ -486,7 +470,7 @@ public mp def sftpReplyRealpathPath (pipe : &mut PacketPipe) (psec : &mut Packet
 
 /- Send `SSH_MSG_CHANNEL_REQUEST(remoteId, "exit-status", false, exitCode)` for clean SFTP
 subsystem teardown. -/
-public mp def sftpSendExitStatus (remoteId exitCode : UInt32) (pipe : &mut PacketPipe)
+private mp def sftpSendExitStatus (remoteId exitCode : UInt32) (pipe : &mut PacketPipe)
   (psec : &mut PacketSec)
   ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
     pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys :
@@ -529,7 +513,7 @@ private mp def sftpDrainPeerClose (pipe : &mut PacketPipe) (psec : &mut PacketSe
 replenishing the local SSH channel window when `sftpWindowReplenishThreshold` bytes are consumed
 and recording peer `CHANNEL_EOF`/`CHANNEL_CLOSE` or rejecting unknown `CHANNEL_REQUEST`s. -/
 set_option maxRecDepth 2048 in
-public mp def sftpRxRefillStep (r : &mut ServerRoot)
+private mp def sftpRxRefillStep (r : &mut ServerRoot)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ r.sftp.rxLen ≤ 4096
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -576,7 +560,7 @@ public mp def sftpRxRefillStep (r : &mut ServerRoot)
 /- Refill `r.sftp.rxBuf` from incoming `SSH_MSG_CHANNEL_DATA` packets until at least `need` bytes
 are buffered or peer EOF/CLOSE is reached. -/
 set_option maxRecDepth 2048 in
-public mp def sftpRxEnsureBytes (r : &mut ServerRoot) (need : UInt64)
+private mp def sftpRxEnsureBytes (r : &mut ServerRoot) (need : UInt64)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ need ≤ 4096
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -623,7 +607,7 @@ private mp def sftpRxDrainChunk (r : &mut ServerRoot) (rem : &mut UInt64)
 /- Drain `total` bytes from `r.sftp.rxBuf` in `≤ 512`-byte chunks so oversized non-`FXP_WRITE`
 packets recover cleanly without losing SFTP stream framing. -/
 set_option maxRecDepth 2048 in
-public mp def sftpRxDrainBytes (r : &mut ServerRoot) (total : UInt64)
+private mp def sftpRxDrainBytes (r : &mut ServerRoot) (total : UInt64)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ total ≤ 131076
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -702,7 +686,10 @@ private mp def sftpStreamWriteChunk (r : &mut ServerRoot) (slot : UInt32)
     writeOk := false
     return ok ()
   match tryPwrite r.sftp.handleFds[slot.toUsize] (&r.sftp.sftpBuf[0...<chunk]) off with
-  | ok _ => return ok ()
+  | ok nw =>
+    if nw != chunk then
+      writeOk := false
+    return ok ()
   | err _ =>
     writeOk := false
     return ok ()
@@ -710,7 +697,7 @@ private mp def sftpStreamWriteChunk (r : &mut ServerRoot) (slot : UInt32)
 /- Handle a streamed `FXP_WRITE` packet larger than 1024 bytes directly from `r.sftp.rxBuf` in
 `≤ 512`-byte chunks, always draining the entire payload so SFTP framing stays intact on error. -/
 set_option maxRecDepth 2048 in
-public mp def serverSftpStreamWrite (r : &mut ServerRoot)
+private mp def serverSftpStreamWrite (r : &mut ServerRoot)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -760,6 +747,89 @@ public mp def serverOpenJailedPath (hasRoot : Bool) (rootFd : UInt64) (rootLen :
     | ok fd => return ok fd
     | err _ => return err ()
 
+/- Lstat a jailed SFTP path anchored at `rootFd` via `openat2(RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryLstatPath` otherwise. -/
+private mp def serverLstatJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
+  (joined : &Arr UInt8 256) (jLen : usize) (st16 : &mut Arr UInt8 16)
+  requires rootLen ≤ 255 ∧ jLen ≤ 256
+  ensures hasRoot = true → ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_beneath" :
+  Result Unit Unit := do
+  if hasRoot then
+    let rLen := rootLen.toUsize
+    if jLen > rLen + 1 then
+      match tryLstatBeneath rootFd (&joined[rLen + 1...<jLen]) (&mut st16) with
+      | ok _ => return ok ()
+      | err _ => return err ()
+    else
+      match tryLstatBeneath rootFd (&".") (&mut st16) with
+      | ok _ => return ok ()
+      | err _ => return err ()
+  else
+    match tryLstatPath (&joined[0...<jLen]) (&mut st16) with
+    | ok _ => return ok ()
+    | err _ => return err ()
+
+/- Create a jailed directory anchored at `rootFd` via `openat2(RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryMkdirAt` otherwise. -/
+private mp def serverMkdirJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
+  (joined : &Arr UInt8 256) (jLen : usize) (mode : UInt64)
+  requires rootLen ≤ 255 ∧ jLen ≤ 256
+  ensures hasRoot = true ∧ result = ok () →
+    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_mkdir_beneath" : Result Unit Unit := do
+  if hasRoot then
+    let rLen := rootLen.toUsize
+    if jLen > rLen + 1 then
+      match tryMkdirBeneath rootFd (&joined[rLen + 1...<jLen]) mode with
+      | ok _ => return ok ()
+      | err _ => return err ()
+    else
+      return err ()
+  else
+    match tryMkdirAt (&joined[0...<jLen]) mode with
+    | ok _ => return ok ()
+    | err _ => return err ()
+
+/- Unlink a jailed file or directory anchored at `rootFd` via `openat2(RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryUnlinkAt` otherwise. -/
+private mp def serverUnlinkJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
+  (joined : &Arr UInt8 256) (jLen : usize) (uFlags : UInt64)
+  requires rootLen ≤ 255 ∧ jLen ≤ 256
+  ensures hasRoot = true ∧ result = ok () →
+    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_unlink_beneath" : Result Unit Unit := do
+  if hasRoot then
+    let rLen := rootLen.toUsize
+    if jLen > rLen + 1 then
+      match tryUnlinkBeneath rootFd (&joined[rLen + 1...<jLen]) uFlags with
+      | ok _ => return ok ()
+      | err _ => return err ()
+    else
+      return err ()
+  else
+    match tryUnlinkAt (&joined[0...<jLen]) uFlags with
+    | ok _ => return ok ()
+    | err _ => return err ()
+
+/- Rename a jailed path pair anchored at `rootFd` via `openat2(RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryRenameAt` otherwise. -/
+private mp def serverRenameJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
+  (oldJoined : &Arr UInt8 256) (oJLen : usize) (newJoined : &Arr UInt8 256) (nJLen : usize)
+  requires rootLen ≤ 255 ∧ oJLen ≤ 256 ∧ nJLen ≤ 256
+  ensures hasRoot = true ∧ result = ok () →
+    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_rename_beneath" : Result Unit Unit := do
+  if hasRoot then
+    let rLen := rootLen.toUsize
+    if oJLen > rLen + 1 && nJLen > rLen + 1 then
+      match tryRenameBeneath rootFd (&oldJoined[rLen + 1...<oJLen])
+          (&newJoined[rLen + 1...<nJLen]) with
+      | ok _ => return ok ()
+      | err _ => return err ()
+    else
+      return err ()
+  else
+    match tryRenameAt (&oldJoined[0...<oJLen]) (&newJoined[0...<nJLen]) with
+    | ok _ => return ok ()
+    | err _ => return err ()
+
 /- Handle SFTP `FXP_OPEN` and `FXP_OPENDIR` in jailed filesystem mode. -/
 set_option maxRecDepth 2048 in
 public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
@@ -806,8 +876,8 @@ public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqI
           rwMode := sftpHandleModeWrite
         let cFlag : UInt64 := if (pflags &&& sftpFxfCreat) != 0 then oCreat else 0
         let tFlag : UInt64 := if (pflags &&& sftpFxfTrunc) != 0 then oTrunc else 0
-        let aFlag : UInt64 := if (pflags &&& sftpFxfAppend) != 0 then oAppendFlag else 0
-        let eFlag : UInt64 := if (pflags &&& sftpFxfExcl) != 0 then oExclFlag else 0
+        let aFlag : UInt64 := if (pflags &&& sftpFxfAppend) != 0 then oAppend else 0
+        let eFlag : UInt64 := if (pflags &&& sftpFxfExcl) != 0 then oExcl else 0
         openFlags := rwFlag ||| cFlag ||| tFlag ||| aFlag ||| eFlag
       let createMode : UInt64 :=
         if !isDir && (openFlags &&& oCreat) != 0 then sftpDefaultFileMode else 0
@@ -866,7 +936,11 @@ public mp def serverSftpHandleWrite (r : &mut ServerRoot) (reqId : UInt32) (sl64
       try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
-    | ok _ =>
+    | ok nw =>
+      if nw != dLen then
+        try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
+          (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
+        return ok false
       try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
       return ok false
@@ -996,7 +1070,7 @@ public mp def serverSftpDoReaddir (r : &mut ServerRoot) (reqId : UInt32) (sl64 :
 
 /- Handle SFTP `FXP_REALPATH` using lexical jail-confined canonicalization. -/
 set_option maxRecDepth 2048 in
-public mp def serverSftpHandleRealpath (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
+private mp def serverSftpHandleRealpath (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -1029,7 +1103,7 @@ public mp def serverSftpHandleRealpath (r : &mut ServerRoot) (reqId : UInt32) (s
 
 /- Handle SFTP `FXP_RENAME` inside the jail. -/
 set_option maxRecDepth 2048 in
-public mp def serverSftpHandleRename (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
+private mp def serverSftpHandleRename (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -1071,7 +1145,8 @@ public mp def serverSftpHandleRename (r : &mut ServerRoot) (reqId : UInt32) (sl6
           (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
         return ok false
       | ok nJLen =>
-        match tryRenameAt (&oldJoined[0...<oJLen]) (&newJoined[0...<nJLen]) with
+        match serverRenameJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen
+            (&oldJoined) oJLen (&newJoined) nJLen with
         | ok _ =>
           try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
             (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
@@ -1083,7 +1158,7 @@ public mp def serverSftpHandleRename (r : &mut ServerRoot) (reqId : UInt32) (sl6
 
 /- Handle SFTP `FXP_REMOVE`, `FXP_MKDIR`, `FXP_RMDIR`, and `FXP_RENAME` inside the jail. -/
 set_option maxRecDepth 2048 in
-public mp def serverSftpHandleFsOps (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
+private mp def serverSftpHandleFsOps (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
@@ -1119,7 +1194,8 @@ public mp def serverSftpHandleFsOps (r : &mut ServerRoot) (pktType : UInt8) (req
         return ok false
       | ok jLen =>
         if pktType == fxpMkdir then
-          match tryMkdirAt (&joined[0...<jLen]) sftpDefaultDirMode with
+          match serverMkdirJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen
+              (&joined) jLen sftpDefaultDirMode with
           | ok _ =>
             try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
               (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
@@ -1130,7 +1206,8 @@ public mp def serverSftpHandleFsOps (r : &mut ServerRoot) (pktType : UInt8) (req
             return ok false
         let uFlags : UInt64 := if pktType == fxpRmdir then atRemovedir else 0
         let failCode : UInt64 := if pktType == fxpRmdir then sftpFxFailure else sftpFxNoSuchFile
-        match tryUnlinkAt (&joined[0...<jLen]) uFlags with
+        match serverUnlinkJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen
+            (&joined) jLen uFlags with
         | ok _ =>
           try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
             (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
@@ -1185,7 +1262,8 @@ public mp def serverSftpHandleStatDir (r : &mut ServerRoot) (pktType : UInt8) (r
         return ok false
       | ok jLen =>
         let mut st16 : Arr UInt8 16 := .replicate _ 0
-        match tryLstatPath (&joined[0...<jLen]) (&mut st16) with
+        match serverLstatJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen
+            (&joined) jLen (&mut st16) with
         | err _ =>
           try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
             (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
@@ -1327,7 +1405,7 @@ public mp def serverSftpDispatch (r : &mut ServerRoot) requires
 
 /- Stream-mode SFTP `INIT` -> `VERSION` preserving any pipelined bytes in `r.sftp.rxBuf`. -/
 set_option maxRecDepth 2048 in
-public mp def serverSftpInitStream (r : &mut ServerRoot)
+private mp def serverSftpInitStream (r : &mut ServerRoot)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧

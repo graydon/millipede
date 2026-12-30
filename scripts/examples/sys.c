@@ -3,8 +3,9 @@
    reads one byte from a file descriptor and returns it, or 256 at the end of the input or on an
    error, and `mp_writebyte` writes one byte and returns what `write` returns. `mp_open`,
    `mp_open`, `mp_open_beneath`, `mp_recvfrom`, `mp_clock_gettime`, `mp_poll`, `mp_ioctl`, `mp_nonblock`,
-   `mp_accept`, `mp_setsockopt_reuseaddr`, `mp_fstat_size`, `mp_lstat_path`, `mp_mkdirat`,
-   `mp_unlinkat`, `mp_renameat`, `mp_fork`, `mp_setsid`, `mp_ioctl_int`, `mp_wait4`, and
+   `mp_accept`, `mp_setsockopt_reuseaddr`, `mp_fstat_size`, `mp_lstat_path`, `mp_lstat_beneath`,
+   `mp_mkdirat`, `mp_mkdir_beneath`, `mp_unlinkat`, `mp_unlink_beneath`, `mp_renameat`,
+   `mp_rename_beneath`, `mp_fork`, `mp_setsid`, `mp_ioctl_int`, `mp_wait4`, and
    `mp_exec_sh` are the remaining C shims of Millipede/Lib/Sys.lean whose system calls take
    non-slice pointers or NUL-terminated paths. `mp_send` is that of Millipede/Examples/Wg/WgSend.lean. */
 #include <stdint.h>
@@ -13,6 +14,7 @@ enum {
   /* x86-64 Linux syscall numbers */
   SYS_READ = 0,
   SYS_WRITE = 1,
+  SYS_CLOSE = 3,
   SYS_FSTAT = 5,
   SYS_POLL = 7,
   SYS_IOCTL = 16,
@@ -41,6 +43,10 @@ enum {
   /* Directory / openat2 / fcntl / socket constants */
   SYS_AT_FDCWD = -100,
   SYS_AT_SYMLINK_NOFOLLOW = 0x100,
+  SYS_AT_EMPTY_PATH = 0x1000,
+  SYS_O_DIRECTORY = 0200000,
+  SYS_O_NOFOLLOW = 0400000,
+  SYS_O_PATH = 010000000,
   SYS_RESOLVE_NO_SYMLINKS = 0x04,
   SYS_RESOLVE_BENEATH = 0x08,
   SYS_F_GETFL = 3,
@@ -272,6 +278,118 @@ uint64_t mp_renameat(const unsigned char *oldp, uint64_t oldlen, const unsigned 
   if (err < 0) return (uint64_t)err;
   return (uint64_t)syscall6(SYS_RENAMEAT, SYS_AT_FDCWD, (long)oname, SYS_AT_FDCWD,
                             (long)nname, 0, 0);
+}
+
+/* Resolve the parent directory of relative `path` beneath `dirfd` using
+   `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` and return the parent fd along with a
+   pointer to the final non-empty, non-`.`/`..` path component. Sets `*close_fd_out` to the
+   opened parent fd (or `-1` when `dirfd` itself is used). */
+static long open_parent_beneath(uint64_t dirfd, const char *path, uint64_t len,
+                                const char **base_out, long *close_fd_out) {
+  if (len == 0 || path[len - 1] == '/') return -SYS_EINVAL;
+  long slash = -1;
+  for (uint64_t i = 0; i < len; i++) {
+    if (path[i] == '/') slash = (long)i;
+  }
+  const char *base = (slash < 0) ? path : (path + slash + 1);
+  uint64_t blen = (slash < 0) ? len : (len - (uint64_t)slash - 1);
+  if (blen == 0) return -SYS_EINVAL;
+  if (blen == 1 && base[0] == '.') return -SYS_EINVAL;
+  if (blen == 2 && base[0] == '.' && base[1] == '.') return -SYS_EINVAL;
+  *base_out = base;
+  if (slash < 0) {
+    *close_fd_out = -1;
+    return (long)dirfd;
+  }
+  if (slash == 0) return -SYS_EINVAL;
+  char parent[SYS_PATH_BUF_SIZE];
+  for (long i = 0; i < slash; i++) parent[i] = path[i];
+  parent[slash] = 0;
+  struct sys_open_how how;
+  how.flags = SYS_O_PATH | SYS_O_DIRECTORY;
+  how.mode = 0;
+  how.resolve = SYS_RESOLVE_BENEATH | SYS_RESOLVE_NO_SYMLINKS;
+  long pfd = syscall6(SYS_OPENAT2, (long)dirfd, (long)parent, (long)&how, (long)sizeof(how), 0, 0);
+  if (pfd < 0) return pfd;
+  *close_fd_out = pfd;
+  return pfd;
+}
+
+/* `openat2(dirfd, path, O_PATH | O_NOFOLLOW, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` followed by
+   `newfstatat(fd, "", &st, AT_EMPTY_PATH)` packing `(size:8, mode:4, mtime:4)` into `out16`. */
+uint64_t mp_lstat_beneath(uint64_t dirfd, const unsigned char *path, uint64_t len,
+                          unsigned char *out16, uint64_t out16_len) {
+  char name[SYS_PATH_BUF_SIZE];
+  unsigned char st[SYS_STAT_SIZE];
+  if (out16_len < SYS_STAT16_SIZE) return (uint64_t)-SYS_EINVAL;
+  long err = copy_cstr(name, sizeof(name), path, len);
+  if (err < 0) return (uint64_t)err;
+  struct sys_open_how how;
+  how.flags = SYS_O_PATH | SYS_O_NOFOLLOW;
+  how.mode = 0;
+  how.resolve = SYS_RESOLVE_BENEATH | SYS_RESOLVE_NO_SYMLINKS;
+  long fd = syscall6(SYS_OPENAT2, (long)dirfd, (long)name, (long)&how, (long)sizeof(how), 0, 0);
+  if (fd < 0) return (uint64_t)fd;
+  long r = syscall6(SYS_NEWFSTATAT, fd, (long)"", (long)st, SYS_AT_EMPTY_PATH, 0, 0);
+  syscall3(SYS_CLOSE, fd, 0, 0);
+  if (r < 0) return (uint64_t)r;
+  pack_stat16(st, out16);
+  return 0;
+}
+
+/* `mkdirat` on the parent directory resolved beneath `dirfd` with `RESOLVE_BENEATH |
+   RESOLVE_NO_SYMLINKS`. */
+uint64_t mp_mkdir_beneath(uint64_t dirfd, const unsigned char *path, uint64_t len, uint64_t mode) {
+  char name[SYS_PATH_BUF_SIZE];
+  long err = copy_cstr(name, sizeof(name), path, len);
+  if (err < 0) return (uint64_t)err;
+  const char *base = 0;
+  long close_fd = -1;
+  long pfd = open_parent_beneath(dirfd, name, len, &base, &close_fd);
+  if (pfd < 0) return (uint64_t)pfd;
+  long r = syscall3(SYS_MKDIRAT, pfd, (long)base, (long)mode);
+  if (close_fd >= 0) syscall3(SYS_CLOSE, close_fd, 0, 0);
+  return (uint64_t)r;
+}
+
+/* `unlinkat` on the parent directory resolved beneath `dirfd` with `RESOLVE_BENEATH |
+   RESOLVE_NO_SYMLINKS`. */
+uint64_t mp_unlink_beneath(uint64_t dirfd, const unsigned char *path, uint64_t len,
+                           uint64_t flags) {
+  char name[SYS_PATH_BUF_SIZE];
+  long err = copy_cstr(name, sizeof(name), path, len);
+  if (err < 0) return (uint64_t)err;
+  const char *base = 0;
+  long close_fd = -1;
+  long pfd = open_parent_beneath(dirfd, name, len, &base, &close_fd);
+  if (pfd < 0) return (uint64_t)pfd;
+  long r = syscall3(SYS_UNLINKAT, pfd, (long)base, (long)flags);
+  if (close_fd >= 0) syscall3(SYS_CLOSE, close_fd, 0, 0);
+  return (uint64_t)r;
+}
+
+/* `renameat` with both parent directories resolved beneath `dirfd` with `RESOLVE_BENEATH |
+   RESOLVE_NO_SYMLINKS`. */
+uint64_t mp_rename_beneath(uint64_t dirfd, const unsigned char *oldp, uint64_t oldlen,
+                           const unsigned char *newp, uint64_t newlen) {
+  char oname[SYS_PATH_BUF_SIZE], nname[SYS_PATH_BUF_SIZE];
+  long err = copy_cstr(oname, sizeof(oname), oldp, oldlen);
+  if (err < 0) return (uint64_t)err;
+  err = copy_cstr(nname, sizeof(nname), newp, newlen);
+  if (err < 0) return (uint64_t)err;
+  const char *obase = 0, *nbase = 0;
+  long oclose = -1, nclose = -1;
+  long opfd = open_parent_beneath(dirfd, oname, oldlen, &obase, &oclose);
+  if (opfd < 0) return (uint64_t)opfd;
+  long npfd = open_parent_beneath(dirfd, nname, newlen, &nbase, &nclose);
+  if (npfd < 0) {
+    if (oclose >= 0) syscall3(SYS_CLOSE, oclose, 0, 0);
+    return (uint64_t)npfd;
+  }
+  long r = syscall6(SYS_RENAMEAT, opfd, (long)obase, npfd, (long)nbase, 0, 0);
+  if (oclose >= 0) syscall3(SYS_CLOSE, oclose, 0, 0);
+  if (nclose >= 0) syscall3(SYS_CLOSE, nclose, 0, 0);
+  return (uint64_t)r;
 }
 
 /* `fork()`: 0 in child, child PID in parent, or a negated error number. */

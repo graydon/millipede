@@ -39,15 +39,20 @@ public abbrev pollTimeoutMs : UInt64 := 50
 public abbrev sftpRxBufCap : usize := 8192
 
 /-- Trace predicate excluding all filesystem externs (`mp_open`, `mp_open_beneath`, `mp_lstat_path`,
-`mp_mkdirat`, `mp_unlinkat`, `mp_renameat`, `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
+`mp_lstat_beneath`, `mp_mkdirat`, `mp_mkdir_beneath`, `mp_unlinkat`, `mp_unlink_beneath`,
+`mp_renameat`, `mp_rename_beneath`, `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
 @[expose]
 public def PreAuthFsSafe (e : Event) : Prop :=
   e.call.name ≠ .cfn "mp_open" ∧
   e.call.name ≠ .cfn "mp_open_beneath" ∧
   e.call.name ≠ .cfn "mp_lstat_path" ∧
+  e.call.name ≠ .cfn "mp_lstat_beneath" ∧
   e.call.name ≠ .cfn "mp_mkdirat" ∧
+  e.call.name ≠ .cfn "mp_mkdir_beneath" ∧
   e.call.name ≠ .cfn "mp_unlinkat" ∧
+  e.call.name ≠ .cfn "mp_unlink_beneath" ∧
   e.call.name ≠ .cfn "mp_renameat" ∧
+  e.call.name ≠ .cfn "mp_rename_beneath" ∧
   e.call.name ≠ .cfn "mp_pread" ∧
   e.call.name ≠ .cfn "mp_pwrite" ∧
   e.call.name ≠ .cfn "mp_getdents64"

@@ -314,6 +314,31 @@ if [ "$sftp_esc_rc" -eq 0 ] || [ "$srv3b_rc" -ne 0 ] || [ -e "$work/escaped_pass
 fi
 echo "PASS: Live OpenSSH /usr/bin/sftp traversal get ../etc/passwd rejected cleanly"
 
+# (c3) Live OpenSSH /usr/bin/sftp symlink-escape rejection (openat2 RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)
+ln -s /etc "$work/jail/escape_link"
+port3c=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port3c" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv3c=$!
+sleep 0.2
+set +e
+printf 'get escape_link/passwd %s/symlink_passwd\n' "$work" | timeout 12s sftp -v -P "$port3c" \
+  -i "$work/client_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+  -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+  -b - test@127.0.0.1 >"$work/sftp_symlink.log" 2>&1
+sftp_sym_rc=$?
+wait "$srv3c"
+srv3c_rc=$?
+set -e
+rm -f "$work/jail/escape_link"
+if [ "$sftp_sym_rc" -eq 0 ] || [ "$srv3c_rc" -ne 0 ] || [ -e "$work/symlink_passwd" ]; then
+  echo "FAIL: Live OpenSSH sftp symlink-escape rejection failed (sftp=$sftp_sym_rc server=$srv3c_rc)"
+  cat "$work/sftp_symlink.log"
+  exit 1
+fi
+echo "PASS: Live OpenSSH /usr/bin/sftp symlink escape escape_link/passwd rejected cleanly"
+
 # (d) Interactive PTY --exec over TCP
 port4=$(pick_port)
 timeout 15s "$work/sshServer.run" --listen "$port4" --host-key "$work/host_key" \
