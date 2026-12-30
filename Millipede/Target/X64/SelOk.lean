@@ -9,9 +9,9 @@ public import Millipede.Target.X64.SelOkIdx
 /-!
 # x86-64 meets what generic selection asks of a target
 
-`patterns : target.Patterns` collects the theorems of `SelOkPieces`, `SelOkBin`, `SelOkDiv`,
-`SelOkFrame`, `SelOkCall`, and `SelOkSyscall`, with `bin_runs` and the facts about labels: only a
-division's pattern defines a label, its own.
+`patterns : target.Patterns` collects the theorems of `SelOkRun`, `SelOkPieces`, `SelOkBin`,
+`SelOkDiv`, `SelOkFrame`, `SelOkCall`, `SelOkSyscall`, and `SelOkIdx`, together with `bin_runs`
+and the label-hygiene theorems showing that only a division's pattern defines a label, its own.
 -/
 
 namespace Millipede.X64.Sel
@@ -168,9 +168,7 @@ private theorem commutesAlu_eval {op : BinOp} (comm : commutesAlu op = true) (a 
     simp_all [commutesAlu, BinOp.eval, BitVec.add_comm, BitVec.and_comm, BitVec.or_comm,
       BitVec.xor_comm]
 
-/-- A pattern of `selectQuick` puts Lin's value in its destination. Each is a pattern of
-`selectBin`'s on other operands: a mask of the low half is `bin_low32`, a multiplication by `2^k`
-on the left is a shift of the right operand, and a swapped commutative operation is `bin_alu`. -/
+/-- A pattern of `selectQuick` puts Lin's value in its destination. -/
 private theorem quick_runs {b : BinSite} {op : BinOp} {code : List Instr} (ready : BinRcxReady b)
     (quick :
       selectQuick b.site.dst op (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs) =
@@ -212,15 +210,7 @@ private theorem quick_runs {b : BinSite} {op : BinOp} {code : List Instr} (ready
         from BitVec.mul_comm _ _,
       (eval_powerOfTwo (x := b.inputs.rhsVal) hx hk64).1]
     exact
-      bin_shift (b :=
-        { swapped with
-          inputs :=
-            { swapped.inputs with
-              rhs := .imm _, rhsVal := BitVec.ofNat 64 _ } })
-        (sop := .shl)
-        ⟨⟨ready.base.siteOk,
-            ⟨ready.base.operands.rhsOk, trivial, ready.base.operands.rhsHeld, rfl⟩⟩,
-          ready.kept⟩
+      bin_immShift (b := swapped) (sop := .shl) (op := .shl) ⟨swappedReady, ready.kept⟩ _
         (.inl ⟨rfl, rfl⟩)
   split at quick
   · obtain ⟨comm, -⟩ := ‹_ ∧ _›
@@ -436,79 +426,61 @@ public theorem patterns : target.Patterns where
   bin_labels ctx pc dst op lhs rhs := binQuick_labels ⟨ctx, pc, dst, op, lhs, rhs⟩
   frameAddr_runs ctx pc base state dst total code selected body ok := by
     obtain ⟨next, out⟩ :=
-      frameAddr_runs (site := { ctx, pc, base, dst := ctx.spot dst, state })
-        ⟨rfl, selected, body, ok⟩
+      frameAddr_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok
     exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
   load_runs ctx pc base state dst width addr offset code addrVal value selected body ok addrOk
     addrHeld
     loaded := by
     obtain ⟨next, out⟩ :=
-      load_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) (spec :=
-        ⟨dst, width, addr, offset, code, addrVal, value⟩)
-        ⟨rfl, selected, body, ok, addrOk, addrHeld, loaded⟩
+      load_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok addrOk
+        addrHeld loaded
     exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
   store_runs ctx base state width addr offset src code addrVal value mem selected body addrOk srcOk
     addrHeld srcHeld
     stored := by
-    obtain ⟨next, out⟩ :=
-      store_runs (spec := ⟨ctx, base, state, width, addr, offset, src, code, addrVal, value, mem⟩)
-        ⟨selected, body, addrOk, srcOk, addrHeld, srcHeld, stored⟩
+    obtain ⟨next, out⟩ := store_runs selected body addrOk srcOk addrHeld srcHeld stored
     exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
   loadIdx_runs ctx pc base state dst width baseOp indexOp scale offset code x y value selected body
     ok baseOk indexOk baseHeld indexHeld
     loaded := by
     obtain ⟨next, out⟩ :=
-      loadIdx_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) (spec :=
-        ⟨dst, width, baseOp, indexOp, scale, offset, code, x, y, value⟩)
-        ⟨rfl, selected, body, ok, baseOk, indexOk, baseHeld, indexHeld, loaded⟩
+      loadIdx_runs (site := { ctx, pc, base, dst := ctx.spot dst, state }) rfl selected body ok
+        baseOk indexOk baseHeld indexHeld loaded
     exact ⟨next, out.straight, out.valueHeld, out.patDone⟩
   storeIdx_runs ctx base state width baseOp indexOp scale offset src code x y value mem selected
     body baseOk indexOk srcOk baseHeld indexHeld srcHeld
     stored := by
     obtain ⟨next, out⟩ :=
-      storeIdx_runs (spec :=
-        ⟨ctx, base, state, width, baseOp, indexOp, scale, offset, src, code, x, y, value, mem⟩)
-        ⟨selected, body, baseOk, indexOk, srcOk, baseHeld, indexHeld, srcHeld, stored⟩
+      storeIdx_runs selected body baseOk indexOk srcOk baseHeld indexHeld srcHeld stored
     exact ⟨next, out.straight, out.memEq, out.defined, out.regWrites⟩
   idx_noLabels := idx_noLabels
-  jnz_runs ctx base state loc label value body ok held := by
-    obtain ⟨split, out⟩ := jnz_runs label ⟨body, ok, held⟩
-    exact
-      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctlEq, out.straight,
-        out.holdsEq, out.writesOk⟩
-  jcmp_runs ctx base state cmp lhs rhs label x y body lhsOk rhsOk lhsHeld rhsHeld := by
-    obtain ⟨split, out⟩ :=
-      jcmp_runs (spec := ⟨ctx, base, state, cmp, lhs, rhs, label, x, y⟩)
-        ⟨body, lhsOk, rhsOk, lhsHeld, rhsHeld⟩
-    exact
-      ⟨split.pre, split.branch, split.holds, split.next, out.codeEq, out.ctlEq, out.straight,
-        out.holdsEq, out.writesOk⟩
+  jnz_runs ctx _ state loc label value _ _ held :=
+    (jnz_runs (ctx := ctx) (label := label) held).existsSplit
+  jcmp_runs ctx _ state cmp lhs rhs label _ _ body lhsOk rhsOk lhsHeld rhsHeld :=
+    (jcmp_runs (ctx := ctx) (label := label) body lhsOk rhsOk lhsHeld rhsHeld).existsSplit
   pieces_noLabels := pieces_noLabels
   enter_runs := enter_runs
   leave_runs := leave_runs
   ret_step env placement instrs asm state i retAddr sp placed get rip running retLoad spHeld := by
     obtain ⟨next, out⟩ :=
-      ret_step (s := ⟨env, placement, instrs, asm, state, i, retAddr, sp⟩)
-        ⟨placed, get, rip, running, retLoad, spHeld⟩
+      ret_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
+        ⟨retLoad, spHeld⟩
     exact
       ⟨next, out.stepped, out.rip, out.rsp, out.regs, out.mem, out.undef, out.world, out.running⟩
-  call_step env placement instrs asm state i sym addr sp placed get rip running symbol notC spHeld
-    aligned room writable
+  call_step env placement instrs asm state i sym addr sp placed get rip running symbol notC spHeld _
+    room writable
     defined := by
     obtain ⟨next, out⟩ :=
-      call_step (s := ⟨env, placement, instrs, asm, state, i, sym, addr, sp⟩)
-        ⟨placed, get, rip, running, symbol, notC, spHeld, aligned, room, writable, defined⟩
+      call_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩ symbol
+        notC spHeld room writable defined
     exact
       ⟨next, out.stepped, out.rip, out.rsp, out.retLoad, out.keptRegs, out.bytes, out.regions,
         out.defined, out.world, out.running⟩
   ccall_step env placement instrs asm state i sym addr sp meaning args linMem hidden outcome placed
-    get rip running symbol cCall _ spHeld aligned room writable defined kept argsAt view
+    get rip running symbol cCall _ spHeld aligned room writable defined _ argsAt view
     meaningOk :=
-    ccall_step (spec :=
-      ⟨⟨env, placement, instrs, asm, state, i, sym, addr, sp⟩, meaning, args, linMem, hidden,
-        outcome⟩)
-      ⟨placed, get, rip, running, symbol, cCall, spHeld, aligned, room, writable, defined, kept,
-        argsAt, view, meaningOk⟩
+    ccall_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩ symbol
+      cCall spHeld aligned room writable defined argsAt view meaningOk
   hccall_step := by
     intro env pl ins asm st i sym addr sp m args lm hid out isSome
     exact absurd isSome (by decide)
@@ -516,12 +488,8 @@ public theorem patterns : target.Patterns where
   trap_step env placement instrs asm state i vals outcome placed get rip running ready defined
     perform := by
     obtain ⟨next, out⟩ :=
-      trap_step (s := ⟨env, placement, instrs, asm, state, i, vals, outcome⟩)
-        ⟨placed, get, rip, running, ready, defined, perform⟩
-    refine ⟨next, out.stepped, out.rsp, out.world, out.onExit, fun exits => ?_⟩
-    obtain ⟨final, ret⟩ := out.onReturn exits
-    exact
-      ⟨ret.nextRunning, ret.nextRip, final, ret.straight, ret.r11, ret.keptRegs, ret.defRegs,
-        ret.mem, ret.defined, ret.world, ret.running⟩
+      trap_step (site := ⟨env, placement, instrs, asm, state, i⟩) ⟨placed, get, rip, running⟩
+        ⟨ready, defined, perform⟩
+    exact ⟨next, out.stepped, out.rsp, out.world, out.onExit, out.onReturn⟩
 
 end Millipede.X64.Sel
