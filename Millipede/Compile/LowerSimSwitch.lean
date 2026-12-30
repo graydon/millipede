@@ -7,12 +7,12 @@ public import Millipede.Compile.LowerSimControlProofs
 # The simulation of a `match` on numerals and shared tag-test chains
 
 `switch_sim` proves that a `match` on numerals simulates when its arms and its default do. Its
-code finds the scrutinee's word (or 32-bit limb pair on 32-bit targets for 64-bit scalars) and
+code finds the scrutinee's word, or 32-bit limb pair on 32-bit targets for 64-bit scalars, and
 then runs a chain of tests, one per case, each comparing the scrutinee with the case's numeral
 into a fresh slot and running the case's arm when they are equal.
 
 `TagChain` and `TagChain.ends` factor the shared structural chain induction over `ExpList` used
-by `lowerCases`, `lowerCasesWide`, and `lowerArms` (in `LowerSimMatch`). `branch_ends` supplies
+by `lowerCases`, `lowerCasesWide`, and `lowerArms` in `LowerSimMatch`. `branch_ends` supplies
 the chosen arm's or default's `Finish` from the state after the tests, which change only
 temporaries.
 -/
@@ -123,7 +123,7 @@ public theorem ChainReady.test {w : Nat} (step : ChainStep w)
 /-- Active position inside a compiled tag-test chain: tag cursor, remaining arms, allocator
 bounds, lowered statement, and Flat state. This is data. -/
 public structure ChainAt (w : Nat) (Cursor : Type) where
-  /-- tag cursor (remaining case numerals for `switch`, or next tag index for `matchEnum`) -/
+  /-- tag cursor: remaining case numerals for `switch`, or next tag index for `matchEnum` -/
   cursor : Cursor
   /-- remaining arm expressions -/
   arms : ExpList
@@ -136,9 +136,8 @@ public structure ChainAt (w : Nat) (Cursor : Type) where
   /-- Flat state at entry to this chain segment -/
   fst : Flat.State w
 
-/-- Specification of a compiled tag-test chain (`lowerCases`, `lowerCasesWide`, or `lowerArms`)
-over `ExpList`, factoring the shared structural induction into `TagChain.ends`. This is a mix of
-data and specifications. -/
+/-- Specification of a compiled tag-test chain over `ExpList`, factoring the shared structural
+induction into `TagChain.ends`. This is a mix of data and specifications. -/
 public structure TagChain (w : Nat) (Cursor : Type) where
   /-- Flat execution context -/
   ctx : Flat.Ctx w
@@ -169,8 +168,7 @@ private def expListLen : ExpList → Nat
   | .nil => 0
   | .cons _ rest => expListLen rest + 1
 
-/-- Walks any compiled tag-test chain (`lowerCases`, `lowerCasesWide`, or `lowerArms`) by
-induction on the number of remaining arms in `pos.arms`. -/
+/-- Walks any compiled tag-test chain by induction on the number of remaining arms in `pos.arms`. -/
 public theorem TagChain.ends {w : Nat} {Cursor : Type} (chain : TagChain w Cursor)
     (pos : ChainAt w Cursor) (hLow : chain.lowers pos) (hReady : chain.ready pos) :
     ∃ o, Ends chain.ctx pos.code pos.fst o ∧ chain.goal o := by
@@ -225,7 +223,7 @@ private structure ChainReadyWide (alloc : Alloc) (fst : Flat.State 32) (lo hi : 
   /-- the cases fit 64 bits -/
   casesSmall : ∀ c ∈ cases, c < 2 ^ 64
 
-/-- One test of a wide chain compares `s.op` (low word) and `hi` (high word) against `s.caseVal`'s
+/-- One test of a wide chain compares low word `s.op` and high word `hi` against `s.caseVal`'s
 32-bit limbs into `s.alloc.nextSlot .. +2` and branches to `s.thenCode` or `s.elseCode`. -/
 private theorem ChainReadyWide.test (s : ChainStep 32) {hi : Flat.Operand}
     (ready : ChainReadyWide s.alloc s.fst s.op hi s.cases s.scrutVal)
@@ -524,8 +522,11 @@ private structure SwitchChainMode {width : Width} (s : SwitchStart width) where
 
 /-- Post-scrutinee, post-default state passed into `switch_chain_ends`. This is a mix of data and
 specifications. -/
-private structure SwitchChainRun {width : Width} {s : SwitchStart width}
-    (mode : SwitchChainMode s) where
+private structure SwitchChainRun (width : Width) where
+  /-- switch start context -/
+  s : SwitchStart width
+  /-- narrow or wide chain lowering mode -/
+  mode : SwitchChainMode s
   /-- start obligations of the enclosing switch -/
   ok : SwitchStartOk s
   /-- allocator state after lowering the scrutinee -/
@@ -547,40 +548,41 @@ private structure SwitchChainRun {width : Width} {s : SwitchStart width}
   freshScrut :
     OnlyFresh s.midSrc { s.base.flatState with cost := s.base.flatState.cost + 1 } fstScrut
 
-/-- Chain-position invariant carried across `TagChain.ends` for numeral switches. -/
-private def switchChainReady {width : Width} {s : SwitchStart width} {mode : SwitchChainMode s}
-    (cr : SwitchChainRun mode) (p : ChainAt width.bits (List Nat × Nat)) : Prop :=
-  mode.ready p.before p.fst p.cursor.1 ∧
-    Alloc.Grows cr.afterDflt p.before ∧
-    OnlyFresh cr.afterDflt cr.fstScrut p.fst ∧
-    (firstCase p.cursor.1 s.scrutVal = none → firstCase s.term.cases s.scrutVal = none) ∧
-    (∀ k,
-      firstCase p.cursor.1 s.scrutVal = some k →
-        firstCase s.term.cases s.scrutVal = some (p.cursor.2 + k)) ∧
-    ∀ k arm, armAt p.arms k = some arm → armAt s.term.arms (p.cursor.2 + k) = some arm
-
-section switchHelpers
-
--- Shared width, switch start, chain mode, run state, matched arm, allocator bounds, and Flat state.
-variable {width : Width} {s : SwitchStart width} {mode : SwitchChainMode s}
-  {cr : SwitchChainRun mode} {arm : Exp} {idx : Nat} {mBefore afterArm m₁ : Alloc}
-  {armCode chainCode scrutCode : Flat.Stmt} {fst₁ : Flat.State width.bits}
-  {Q : Flat.State width.bits → Prop}
+/-- Chain-position invariant carried across `TagChain.ends` for numeral switches. This is
+proof-only evidence. -/
+private structure SwitchChainReady {width : Width} (cr : SwitchChainRun width)
+    (p : ChainAt width.bits (List Nat × Nat)) : Prop where
+  /-- scrutinee operands remain ready for the remaining cases -/
+  ready : cr.mode.ready p.before p.fst p.cursor.1
+  /-- allocator grows from the default branch to `p.before` -/
+  grows : Alloc.Grows cr.afterDflt p.before
+  /-- only temporaries above `cr.afterDflt` changed since the scrutinee -/
+  fresh : OnlyFresh cr.afterDflt cr.fstScrut p.fst
+  /-- missing match in the remaining cases implies missing match in all cases -/
+  noneMap :
+    firstCase p.cursor.1 cr.s.scrutVal = none → firstCase cr.s.term.cases cr.s.scrutVal = none
+  /-- match at relative offset `k` shifts to `p.cursor.2 + k` in all cases -/
+  someMap :
+    ∀ k,
+      firstCase p.cursor.1 cr.s.scrutVal = some k →
+        firstCase cr.s.term.cases cr.s.scrutVal = some (p.cursor.2 + k)
+  /-- arm at relative offset `k` shifts to `p.cursor.2 + k` in all arms -/
+  armMap : ∀ k arm, armAt p.arms k = some arm → armAt cr.s.term.arms (p.cursor.2 + k) = some arm
 
 /-- When no case matches, the default branch ends with the switch's `Finish`. -/
-private theorem switch_dflt_ends (cr : SwitchChainRun mode)
-    (hNone : firstCase s.term.cases s.scrutVal = none)
+private theorem switch_dflt_ends {width : Width} {fst₁ : Flat.State width.bits}
+    (cr : SwitchChainRun width) (hNone : firstCase cr.s.term.cases cr.s.scrutVal = none)
     (fresh : OnlyFresh cr.afterDflt cr.fstScrut fst₁) :
-    ∃ o, Ends s.base.run.flat cr.dfltCode fst₁ o ∧ s.finish o := by
+    ∃ o, Ends cr.s.base.run.flat cr.dfltCode fst₁ o ∧ cr.s.finish o := by
   have gDflt := simGrows_lowerExp cr.dfltOk
   have evalDflt := cr.ok.evalBranch
   have soundDflt := cr.ok.soundBranch
   simp only [hNone] at evalDflt soundDflt
   exact
     branch_ends
-      ⟨s.base, s.term.exp, s.term.dflt,
-        ⟨s.base.low.scope, s.base.low.dest, cr.afterScrut, cr.afterDflt, cr.dfltCode⟩, s.dfltTy,
-        fst₁, s.out⟩
+      ⟨cr.s.base, cr.s.term.exp, cr.s.term.dflt,
+        ⟨cr.s.base.low.scope, cr.s.base.low.dest, cr.afterScrut, cr.afterDflt, cr.dfltCode⟩,
+        cr.s.dfltTy, fst₁, cr.s.out⟩
       cr.ok.simDflt
       ⟨cr.dfltOk, cr.ok.growsSrc.trans cr.growsScrut, cr.growsChain, cr.ok.typed.dfltTyped,
         (join_some cr.ok.typed.joined).2, cr.ok.borrowDflt,
@@ -592,118 +594,163 @@ private theorem switch_dflt_ends (cr : SwitchChainRun mode)
           (fresh.mono (cr.ok.growsSrc.trans (cr.growsScrut.trans gDflt)).slots),
         fun v m => soundDflt v (List.mem_cons_of_mem _ m), evalDflt⟩
 
+/-- Selected switch arm data and lowering bounds passed to `switch_arm_ends`. This is a mix of
+data and proof obligations. -/
+private structure SwitchArmReq {width : Width} (cr : SwitchChainRun width) where
+  /-- matched arm expression -/
+  arm : Exp
+  /-- index of the matched case in `cr.s.term.cases` -/
+  idx : Nat
+  /-- allocator state before testing this case -/
+  mBefore : Alloc
+  /-- allocator state after lowering `arm` -/
+  afterArm : Alloc
+  /-- lowered Flat code of `arm` -/
+  armCode : Flat.Stmt
+  /-- Flat state after the equality test -/
+  fst₁ : Flat.State width.bits
+  /-- `cr.s.scrutVal` matches at `idx` -/
+  hit : firstCase cr.s.term.cases cr.s.scrutVal = some idx
+  /-- `arm` sits at index `idx` in `cr.s.term.arms` -/
+  atArm : armAt cr.s.term.arms idx = some arm
+  /-- lowering `arm` succeeds -/
+  armOk :
+    lowerExp cr.s.base.low.scope arm cr.s.base.low.dest
+        { mBefore with nextSlot := mBefore.nextSlot + cr.mode.slotBump } =
+      .ok (armCode, afterArm)
+  /-- allocator grows from the default branch to `mBefore` -/
+  growsBefore : Alloc.Grows cr.afterDflt mBefore
+  /-- allocator grows from `afterArm` to `cr.s.base.low.after` -/
+  growsAfter : Alloc.Grows afterArm cr.s.base.low.after
+  /-- only temporaries above `cr.afterDflt` changed since the scrutinee -/
+  fresh : OnlyFresh cr.afterDflt cr.fstScrut fst₁
+
 /-- When a switch case matches, the selected arm ends with the switch's `Finish`. -/
-private theorem switch_arm_ends (hHit : firstCase s.term.cases s.scrutVal = some idx)
-    (hAt : armAt s.term.arms idx = some arm)
-    (hArmOk :
-      lowerExp s.base.low.scope arm s.base.low.dest
-          { mBefore with nextSlot := mBefore.nextSlot + mode.slotBump } =
-        .ok (armCode, afterArm))
-    (hBounds :
-      Alloc.Grows cr.afterDflt mBefore ∧
-        Alloc.Grows afterArm s.base.low.after ∧ OnlyFresh cr.afterDflt cr.fstScrut fst₁) :
-    ∃ o, Ends s.base.run.flat armCode fst₁ o ∧ s.finish o := by
+private theorem switch_arm_ends {width : Width} {cr : SwitchChainRun width}
+    (req : SwitchArmReq cr) :
+    ∃ o, Ends cr.s.base.run.flat req.armCode req.fst₁ o ∧ cr.s.finish o := by
   have gDflt := simGrows_lowerExp cr.dfltOk
-  have ar := armAt_some hAt
+  have ar := armAt_some req.atArm
   have evalArm := cr.ok.evalBranch
   have soundArm := cr.ok.soundBranch
-  simp only [hHit, ar.eval, ar.visit] at evalArm soundArm
-  obtain ⟨tk, armTyped, sameTy⟩ := casesTy_at cr.ok.typed.armsTyped hAt
+  simp only [req.hit, ar.eval, ar.visit] at evalArm soundArm
+  obtain ⟨tk, armTyped, sameTy⟩ := casesTy_at cr.ok.typed.armsTyped req.atArm
   obtain ⟨_, borrowArms⟩ := cr.ok.borrowArms
   exact
     branch_ends
-      ⟨s.base, s.term.exp, arm, ⟨s.base.low.scope, s.base.low.dest, _, _, _⟩, tk, fst₁, s.out⟩
+      ⟨cr.s.base, cr.s.term.exp, req.arm, ⟨cr.s.base.low.scope, cr.s.base.low.dest, _, _, _⟩, tk,
+        req.fst₁, cr.s.out⟩
       (ar.sim width cr.ok.simArms)
-      ⟨hArmOk,
+      ⟨req.armOk,
         cr.ok.growsSrc.trans
           (cr.growsScrut.trans
-            (gDflt.trans (hBounds.1.trans (Alloc.Grows.bump mBefore mode.slotBump)))),
-        hBounds.2.1, armTyped, fun t ht => (join_some cr.ok.typed.joined).1 t (sameTy t ht),
-        borrowCases_at borrowArms hAt,
+            (gDflt.trans (req.growsBefore.trans (Alloc.Grows.bump req.mBefore cr.mode.slotBump)))),
+        req.growsAfter, armTyped, fun t ht => (join_some cr.ok.typed.joined).1 t (sameTy t ht),
+        borrowCases_at borrowArms req.atArm,
         ⟨fun x h => by simp [SwitchTerm.exp, callSites, ar.calls x h], fun x h => by
           simp [SwitchTerm.exp, externSites, ar.externs x h], fun x h => by
           simp [SwitchTerm.exp, syscallSites, ar.syscalls x h]⟩,
         cr.ok.before,
         (cr.freshScrut.mono cr.ok.growsSrc.slots).trans
-          (hBounds.2.2.mono (cr.ok.growsSrc.trans (cr.growsScrut.trans gDflt)).slots),
+          (req.fresh.mono (cr.ok.growsSrc.trans (cr.growsScrut.trans gDflt)).slots),
         fun v m => soundArm v (List.mem_cons_of_mem _ m), evalArm⟩
 
-/-- Unified switch chain simulation instantiating `TagChain.ends` for both narrow (`lowerCases`)
-and wide (`lowerCasesWide`) numeral switches. -/
-private theorem switch_chain_ends (cr : SwitchChainRun mode)
+/-- Unified switch chain simulation instantiating `TagChain.ends` for both narrow and wide numeral
+switches. -/
+private theorem switch_chain_ends {width : Width} {chainCode : Flat.Stmt}
+    (cr : SwitchChainRun width)
     (hLow :
-      mode.lowerFn cr.dfltCode s.term.cases s.term.arms cr.afterDflt =
-        .ok (chainCode, s.base.low.after))
-    (hReady : mode.ready cr.afterDflt cr.fstScrut s.term.cases) :
-    ∃ o, Ends s.base.run.flat chainCode cr.fstScrut o ∧ s.finish o :=
-  ({      ctx := s.base.run.flat, goal := s.finish
+      cr.mode.lowerFn cr.dfltCode cr.s.term.cases cr.s.term.arms cr.afterDflt =
+        .ok (chainCode, cr.s.base.low.after))
+    (hReady : cr.mode.ready cr.afterDflt cr.fstScrut cr.s.term.cases) :
+    ∃ o, Ends cr.s.base.run.flat chainCode cr.fstScrut o ∧ cr.s.finish o :=
+  ({      ctx := cr.s.base.run.flat, goal := cr.s.finish
           lowers := fun p =>
-            mode.lowerFn cr.dfltCode p.cursor.1 p.arms p.before = .ok (p.code, s.base.low.after)
-          ready := switchChainReady cr
+            cr.mode.lowerFn cr.dfltCode p.cursor.1 p.arms p.before =
+              .ok (p.code, cr.s.base.low.after)
+          ready := SwitchChainReady cr
           onNil := fun {p} hNil hL hR => by
             rw [hNil] at hL
             cases hc : p.cursor.1 with
-            | cons _ _ => exact (mode.noMismatchNil (by rwa [hc] at hL)).elim
+            | cons _ _ => exact (cr.mode.noMismatchNil (by rwa [hc] at hL)).elim
             | nil =>
-              obtain ⟨hEq, _⟩ := mode.nilPure (by rwa [hc] at hL)
-              obtain ⟨_, _, hRest⟩ := hR
-              obtain ⟨hFresh, hNone, _⟩ := hRest
+              obtain ⟨hEq, _⟩ := cr.mode.nilPure (by rwa [hc] at hL)
               rw [← hEq]
-              exact switch_dflt_ends cr (hNone (by simp [hc, firstCase])) hFresh
+              exact switch_dflt_ends cr (hR.noneMap (by simp [hc, firstCase])) hR.fresh
           onCons := fun {arm rest p} hCons hL hR ih => by
             rw [hCons] at hL
             cases hc : p.cursor.1 with
-            | nil => exact (mode.noMismatchCons (by rwa [hc] at hL)).elim
+            | nil => exact (cr.mode.noMismatchCons (by rwa [hc] at hL)).elim
             | cons c cs =>
               rw [hc] at hL
-              obtain ⟨hReadyP, hGrowsP, hFreshRest⟩ := hR
-              obtain ⟨hFreshP, hNoneMap, hTailMap⟩ := hFreshRest
-              obtain ⟨hSomeMap, hArmMap⟩ := hTailMap
+              have hReadyP := hR.ready
+              have hNoneMap := hR.noneMap
+              have hSomeMap := hR.someMap
+              have hArmMap := hR.armMap
               rw [hc] at hReadyP hNoneMap hSomeMap
               rw [hCons] at hArmMap
               refine
-                mode.stepTest hL hReadyP fun hArmOk hOthersOk gOthers fst₁ fresh₁ readyTail => ?_
+                cr.mode.stepTest hL hReadyP fun hArmOk hOthersOk gOthers fst₁ fresh₁ readyTail => ?_
               have gArm :=
-                (Alloc.Grows.bump p.before mode.slotBump).trans (simGrows_lowerExp hArmOk)
-              have freshStep := hFreshP.trans (fresh₁.mono hGrowsP.slots)
-              by_cases same : s.scrutVal = c
+                (Alloc.Grows.bump p.before cr.mode.slotBump).trans (simGrows_lowerExp hArmOk)
+              have freshStep := hR.fresh.trans (fresh₁.mono hR.grows.slots)
+              by_cases same : cr.s.scrutVal = c
               · simpa [same] using
-                  switch_arm_ends (cr := cr) (hSomeMap 0 (by simp [firstCase, same]))
-                    (hArmMap 0 arm rfl) hArmOk ⟨hGrowsP, gOthers, freshStep⟩
+                  switch_arm_ends (cr := cr)
+                    ⟨arm, p.cursor.2, p.before, _, _, fst₁, hSomeMap 0 (by simp [firstCase, same]),
+                      hArmMap 0 arm rfl, hArmOk, hR.grows, gOthers, freshStep⟩
               · have rest' :
-                  firstCase (c :: cs) s.scrutVal = (firstCase cs s.scrutVal).map (· + 1) := by
+                  firstCase (c :: cs) cr.s.scrutVal = (firstCase cs cr.s.scrutVal).map (· + 1) := by
                   simp [firstCase, Ne.symm same]
                 simpa [same] using
                   ih (cs, p.cursor.2 + 1) _ _ fst₁ hOthersOk
-                    ⟨readyTail, hGrowsP.trans gArm, freshStep, fun hN =>
+                    ⟨readyTail, hR.grows.trans gArm, freshStep, fun hN =>
                       hNoneMap (by simp [rest', hN]), fun k hS => by
                       simpa [Nat.add_assoc, Nat.add_comm 1 k] using
                         hSomeMap (k + 1) (by simp [rest', hS]),
                       fun k arm' hA => by
                       simpa [Nat.add_assoc, Nat.add_comm 1 k] using hArmMap (k + 1) arm' hA⟩ } :
         TagChain width.bits (List Nat × Nat)).ends
-    ⟨(s.term.cases, 0), s.term.arms, cr.afterDflt, s.base.low.after, chainCode, cr.fstScrut⟩ hLow
+    ⟨(cr.s.term.cases, 0), cr.s.term.arms, cr.afterDflt, cr.s.base.low.after, chainCode,
+      cr.fstScrut⟩
+    hLow
     ⟨hReady, Alloc.Grows.refl _, OnlyFresh.refl _ _, id, fun _ h => by simpa using h, fun _ _ h =>
       by simpa using h⟩
 
+/-- Context for running a switch after evaluating its scrutinee. This is a mix of data and
+specifications. -/
+private structure SwitchAfterCtx (width : Width) where
+  /-- switch start context -/
+  s : SwitchStart width
+  /-- narrow or wide chain lowering mode -/
+  mode : SwitchChainMode s
+  /-- allocator state after lowering the scrutinee -/
+  m₁ : Alloc
+  /-- lowered Flat code of the scrutinee -/
+  scrutCode : Flat.Stmt
+  /-- postcondition established by the scrutinee `FreshPhase` -/
+  Q : Flat.State width.bits → Prop
+
 /-- Shared post-scrutinee runner: unpacks the default branch and case chain, executes the
 scrutinee `FreshPhase` followed by `switch_chain_ends`, and wraps `.tick 1`. -/
-private theorem switch_after_scrut (ok : SwitchStartOk s)
+private theorem switch_after_scrut {width : Width} {ac : SwitchAfterCtx width}
+    (ok : SwitchStartOk ac.s)
     (hRest :
       (do
-            let dfltCode ← lowerExp s.base.low.scope s.term.dflt s.base.low.dest
-            let chain ← mode.lowerFn dfltCode s.term.cases s.term.arms
-            pure (seqs [.tick 1, scrutCode, chain]))
-          m₁ =
-        .ok (s.base.low.code, s.base.low.after))
+            let dfltCode ← lowerExp ac.s.base.low.scope ac.s.term.dflt ac.s.base.low.dest
+            let chain ← ac.mode.lowerFn dfltCode ac.s.term.cases ac.s.term.arms
+            pure (seqs [.tick 1, ac.scrutCode, chain]))
+          ac.m₁ =
+        .ok (ac.s.base.low.code, ac.s.base.low.after))
     (scrutPh :
-      FreshPhase s.base.run.flat s.midSrc m₁ scrutCode
-        { s.base.flatState with cost := s.base.flatState.cost + 1 } Q)
+      FreshPhase ac.s.base.run.flat ac.s.midSrc ac.m₁ ac.scrutCode
+        { ac.s.base.flatState with cost := ac.s.base.flatState.cost + 1 } ac.Q)
     (mkReady :
       ∀ {dfltCode : Flat.Stmt} {m₂ : Alloc} {fst₁ : Flat.State width.bits},
-        lowerExp s.base.low.scope s.term.dflt s.base.low.dest m₁ = .ok (dfltCode, m₂) →
-          Q fst₁ → mode.ready m₂ fst₁ s.term.cases) :
-    ∃ fuel, s.finish (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
+        lowerExp ac.s.base.low.scope ac.s.term.dflt ac.s.base.low.dest ac.m₁ = .ok (dfltCode, m₂) →
+          ac.Q fst₁ → ac.mode.ready m₂ fst₁ ac.s.term.cases) :
+    ∃ fuel,
+      ac.s.finish (Flat.exec ac.s.base.run.flat fuel ac.s.base.low.code ac.s.base.flatState) := by
   obtain ⟨dfltCode, m₂, hDflt⟩ := simBind_ok hRest
   obtain ⟨chain, _, hChain⟩ := simBind_ok hDflt.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hChain.2
@@ -711,43 +758,61 @@ private theorem switch_after_scrut (ok : SwitchStartOk s)
   obtain ⟨fst₁, rScrut⟩ := scrutPh
   obtain ⟨o, ends, finish⟩ :=
     switch_chain_ends
-      ⟨ok, m₁, m₂, dfltCode, fst₁, rScrut.grows, hDflt.1, mode.grows hChain.1, rScrut.fresh⟩
+      ⟨ac.s, ac.mode, ok, ac.m₁, m₂, dfltCode, fst₁, rScrut.grows, hDflt.1, ac.mode.grows hChain.1,
+        rScrut.fresh⟩
       hChain.1 (mkReady hDflt.1 rScrut.post)
   obtain ⟨_, fuel, ran⟩ :=
-    Ends.seq_normal (Reaches.tick (ctx := s.base.run.flat) s.base.flatState 1)
+    Ends.seq_normal (Reaches.tick (ctx := ac.s.base.run.flat) ac.s.base.flatState 1)
       (Ends.seq_normal rScrut.reaches ends)
   exact ⟨fuel, by simpa only [← codeEq, ran] using finish⟩
 
-end switchHelpers
-
-section switchStep
-
--- Shared switch start, default code, operands, case components, allocators, and Flat state.
-variable {width : Width} {s : SwitchStart width} {s32 : SwitchStart .w32}
-  {dfltCode code : Flat.Stmt} {op alo ahi : Flat.Operand} {c : Nat} {cs : List Nat} {arm : Exp}
-  {rest : ExpList} {m m' : Alloc} {fst : Flat.State width.bits} {fst32 : Flat.State 32}
+/-- Context for one cons step of `lowerCases` or `lowerCasesWide`. This is data. -/
+private structure SwitchStepCtx (width : Width) where
+  /-- switch start context -/
+  s : SwitchStart width
+  /-- lowered default branch statement -/
+  dfltCode : Flat.Stmt
+  /-- lowered code for this chain segment -/
+  code : Flat.Stmt
+  /-- head case numeral -/
+  c : Nat
+  /-- tail case numerals -/
+  cs : List Nat
+  /-- head arm expression -/
+  arm : Exp
+  /-- tail arm expressions -/
+  rest : ExpList
+  /-- allocator state before this segment -/
+  m : Alloc
+  /-- allocator state after this segment -/
+  m' : Alloc
+  /-- Flat state at entry to this segment -/
+  fst : Flat.State width.bits
 
 /-- One step of `lowerCasesWide` unpacks the arm and tail and executes `ChainReadyWide.test`. -/
-private theorem switch_wide_step
+private theorem switch_wide_step {st : SwitchStepCtx .w32} {alo ahi : Flat.Operand}
     (hL :
-      lowerCasesWide s32.base.low.scope (c :: cs) (.cons arm rest) dfltCode alo ahi
-          s32.base.low.dest m =
-        .ok (code, m'))
-    (hR : ChainReadyWide m fst32 alo ahi (c :: cs) s32.scrutVal)
+      lowerCasesWide st.s.base.low.scope (st.c :: st.cs) (.cons st.arm st.rest) st.dfltCode alo ahi
+          st.s.base.low.dest st.m =
+        .ok (st.code, st.m'))
+    (hR : ChainReadyWide st.m st.fst alo ahi (st.c :: st.cs) st.s.scrutVal)
     (cont :
       ∀ {armCode afterArm othersCode},
-        lowerExp s32.base.low.scope arm s32.base.low.dest { m with nextSlot := m.nextSlot + 3 } =
+        lowerExp st.s.base.low.scope st.arm st.s.base.low.dest
+              { st.m with nextSlot := st.m.nextSlot + 3 } =
             .ok (armCode, afterArm) →
-          lowerCasesWide s32.base.low.scope cs rest dfltCode alo ahi s32.base.low.dest afterArm =
-            .ok (othersCode, m') →
-          Alloc.Grows afterArm m' →
+          lowerCasesWide st.s.base.low.scope st.cs st.rest st.dfltCode alo ahi st.s.base.low.dest
+              afterArm =
+            .ok (othersCode, st.m') →
+          Alloc.Grows afterArm st.m' →
           ∀ fst₁,
-            OnlyFresh m fst32 fst₁ →
-              ChainReadyWide afterArm fst₁ alo ahi cs s32.scrutVal →
+            OnlyFresh st.m st.fst fst₁ →
+              ChainReadyWide afterArm fst₁ alo ahi st.cs st.s.scrutVal →
               ∃ o,
-                Ends s32.base.run.flat (if s32.scrutVal = c then armCode else othersCode) fst₁ o ∧
-                  s32.finish o) :
-    ∃ o, Ends s32.base.run.flat code fst32 o ∧ s32.finish o := by
+                Ends st.s.base.run.flat (if st.s.scrutVal = st.c then armCode else othersCode) fst₁
+                    o ∧
+                  st.s.finish o) :
+    ∃ o, Ends st.s.base.run.flat st.code st.fst o ∧ st.s.finish o := by
   simp only [lowerCasesWide, testEq] at hL
   obtain ⟨_, _, hLo⟩ := simBind_ok hL
   have hLoP := simFresh_bind_ok hLo.1
@@ -759,45 +824,49 @@ private theorem switch_wide_step
   obtain ⟨othersCode, afterOthers, hOthers⟩ := simBind_ok hArm.2
   obtain ⟨hCode, rfl⟩ := M.pure_ok.1 hOthers.2
   have hArm3 :
-    lowerExp s32.base.low.scope arm s32.base.low.dest { m with nextSlot := m.nextSlot + 3 } =
+    lowerExp st.s.base.low.scope st.arm st.s.base.low.dest
+        { st.m with nextSlot := st.m.nextSlot + 3 } =
       .ok (armCode, afterArm) := by
     simpa only [Nat.add_assoc] using hArm.1
-  have gArm := (Alloc.Grows.bump m 3).trans (simGrows_lowerExp hArm3)
+  have gArm := (Alloc.Grows.bump st.m 3).trans (simGrows_lowerExp hArm3)
   rw [← hCode]
   dsimp only
   simp only [Nat.add_assoc]
   exact
     hR.test
-      ⟨s32.base.run.flat, m, fst32, alo, c :: cs, s32.scrutVal, c, m.nextSlot, armCode, othersCode,
-        _⟩
-      (hR.casesSmall c (by simp)) fun fst' fresh' loW hiW =>
+      ⟨st.s.base.run.flat, st.m, st.fst, alo, st.c :: st.cs, st.s.scrutVal, st.c, st.m.nextSlot,
+        armCode, othersCode, _⟩
+      (hR.casesSmall st.c (by simp)) fun fst' fresh' loW hiW =>
       cont hArm3 hOthers.1
-        (lowerCasesWide_grows rest s32.base.low.scope cs dfltCode alo ahi s32.base.low.dest afterArm
-          othersCode afterOthers hOthers.1)
+        (lowerCasesWide_grows st.rest st.s.base.low.scope st.cs st.dfltCode alo ahi
+          st.s.base.low.dest afterArm othersCode st.m' hOthers.1)
         fst' fresh'
         ⟨loW, hiW, fun j hj => Nat.lt_of_lt_of_le (hR.below j hj) gArm.slots, hR.small,
           fun c' hc' => hR.casesSmall c' (by simp [hc'])⟩
 
 /-- One step of `lowerCases` unpacks the arm and tail and executes `ChainReady.test`. -/
-private theorem switch_narrow_step
+private theorem switch_narrow_step {width : Width} {st : SwitchStepCtx width} {op : Flat.Operand}
     (hL :
-      lowerCases s.base.low.scope (c :: cs) (.cons arm rest) dfltCode op s.base.low.dest m =
-        .ok (code, m'))
-    (hR : ChainReady m fst op (c :: cs) s.scrutVal)
+      lowerCases st.s.base.low.scope (st.c :: st.cs) (.cons st.arm st.rest) st.dfltCode op
+          st.s.base.low.dest st.m =
+        .ok (st.code, st.m'))
+    (hR : ChainReady st.m st.fst op (st.c :: st.cs) st.s.scrutVal)
     (cont :
       ∀ {armCode afterArm othersCode},
-        lowerExp s.base.low.scope arm s.base.low.dest { m with nextSlot := m.nextSlot + 1 } =
+        lowerExp st.s.base.low.scope st.arm st.s.base.low.dest
+              { st.m with nextSlot := st.m.nextSlot + 1 } =
             .ok (armCode, afterArm) →
-          lowerCases s.base.low.scope cs rest dfltCode op s.base.low.dest afterArm =
-            .ok (othersCode, m') →
-          Alloc.Grows afterArm m' →
+          lowerCases st.s.base.low.scope st.cs st.rest st.dfltCode op st.s.base.low.dest afterArm =
+            .ok (othersCode, st.m') →
+          Alloc.Grows afterArm st.m' →
           ∀ fst₁,
-            OnlyFresh m fst fst₁ →
-              ChainReady afterArm fst₁ op cs s.scrutVal →
+            OnlyFresh st.m st.fst fst₁ →
+              ChainReady afterArm fst₁ op st.cs st.s.scrutVal →
               ∃ o,
-                Ends s.base.run.flat (if s.scrutVal = c then armCode else othersCode) fst₁ o ∧
-                  s.finish o) :
-    ∃ o, Ends s.base.run.flat code fst o ∧ s.finish o := by
+                Ends st.s.base.run.flat (if st.s.scrutVal = st.c then armCode else othersCode) fst₁
+                    o ∧
+                  st.s.finish o) :
+    ∃ o, Ends st.s.base.run.flat st.code st.fst o ∧ st.s.finish o := by
   simp only [lowerCases_cons_cons, testEq] at hL
   obtain ⟨_, _, hTest⟩ := simBind_ok hL
   have hTestP := simFresh_bind_ok hTest.1
@@ -805,20 +874,19 @@ private theorem switch_narrow_step
   obtain ⟨armCode, afterArm, hArm⟩ := simBind_ok hTest.2
   obtain ⟨othersCode, afterOthers, hOthers⟩ := simBind_ok hArm.2
   obtain ⟨hCode, rfl⟩ := M.pure_ok.1 hOthers.2
-  have gArm := (Alloc.Grows.bump m 1).trans (simGrows_lowerExp hArm.1)
+  have gArm := (Alloc.Grows.bump st.m 1).trans (simGrows_lowerExp hArm.1)
   rw [← hCode]
   exact
     hR.test
-      ⟨s.base.run.flat, m, fst, op, c :: cs, s.scrutVal, c, m.nextSlot, armCode, othersCode, _⟩
-      ⟨Nat.le_refl _, hR.casesSmall c (by simp), fun fst' fresh' word =>
+      ⟨st.s.base.run.flat, st.m, st.fst, op, st.c :: st.cs, st.s.scrutVal, st.c, st.m.nextSlot,
+        armCode, othersCode, _⟩
+      ⟨Nat.le_refl _, hR.casesSmall st.c (by simp), fun fst' fresh' word =>
         cont hArm.1 hOthers.1
-          (lowerCases_grows rest s.base.low.scope cs dfltCode op s.base.low.dest afterArm othersCode
-            afterOthers hOthers.1)
+          (lowerCases_grows st.rest st.s.base.low.scope st.cs st.dfltCode op st.s.base.low.dest
+            afterArm othersCode st.m' hOthers.1)
           fst' fresh'
           ⟨hR.w_pos, word, fun j hj => Nat.lt_of_lt_of_le (hR.below j hj) gArm.slots, hR.small,
             fun c' hc' => hR.casesSmall c' (by simp [hc'])⟩⟩
-
-end switchStep
 
 /-- A 64-bit scalar `match` on a 32-bit target simulates when its arms and default do. -/
 private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
@@ -840,17 +908,21 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     rcases hw32s with h | h <;> simp [h, Scalar.bytes, Width.bytes, Width.w32]
   have hbelow := atomWide_below ok.invMid ok.scrutEval hWide.1
   exact
-    switch_after_scrut (mode :=
-      { lowerFn := fun d cs arms =>
-          lowerCasesWide s.base.low.scope cs arms d alo ahi s.base.low.dest
-        ready := fun m fst cs => ChainReadyWide m fst alo ahi cs s.scrutVal
-        slotBump := 3
-        grows := fun {d cs arms m code m'} h =>
-          lowerCasesWide_grows arms s.base.low.scope cs d alo ahi s.base.low.dest m code m' h
-        nilPure := M.pure_ok.1
-        noMismatchNil := by simp [lowerCasesWide]
-        noMismatchCons := by simp [lowerCasesWide]
-        stepTest := fun hL hR cont => switch_wide_step hL hR cont }) ok hWide.2
+    switch_after_scrut (ac :=
+      ⟨s, {
+          lowerFn := fun d cs arms =>
+            lowerCasesWide s.base.low.scope cs arms d alo ahi s.base.low.dest
+          ready := fun m fst cs => ChainReadyWide m fst alo ahi cs s.scrutVal
+          slotBump := 3
+          grows := fun {d cs arms m code m'} h =>
+            lowerCasesWide_grows arms s.base.low.scope cs d alo ahi s.base.low.dest m code m' h
+          nilPure := M.pure_ok.1
+          noMismatchNil := by simp [lowerCasesWide]
+          noMismatchCons := by simp [lowerCasesWide]
+          stepTest := fun {d c cs arm rest m m' code fst} hL hR cont =>
+            switch_wide_step (st := ⟨s, d, code, c, cs, arm, rest, m, m', fst⟩) hL hR cont },
+        m₁, wideCode, _⟩)
+      ok hWide.2
       (FreshPhase.of_atomWide (call := ⟨s.term.scrut, s.scalar, s.scrutVal, wideCode, alo, ahi, m₁⟩)
         ok.invMid ⟨hWide.1, ok.scrutEval, hwLt⟩)
       fun hDflt hWords =>
@@ -891,17 +963,20 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
   obtain ⟨opCode, op⟩ := opRes
   have hle := narrow_scalar_size_le hNarrow
   exact
-    switch_after_scrut (mode :=
-      { lowerFn := fun d cs arms => lowerCases s.base.low.scope cs arms d op s.base.low.dest
-        ready := fun m fst cs => ChainReady m fst op cs s.scrutVal
-        slotBump := 1
-        grows := fun {d cs arms m code m'} h =>
-          lowerCases_grows arms s.base.low.scope cs d op s.base.low.dest m code m' h
-        nilPure := M.pure_ok.1
-        noMismatchNil := by simp [lowerCases_cons_nil]
-        noMismatchCons := by simp [lowerCases_nil_cons]
-        stepTest := fun hL hR cont => switch_narrow_step hL hR cont }) ok hOp.2
-      (FreshPhase.of_atomOperand ok.invMid hOp.1 ok.scrutEval) fun hDflt opWord =>
+    switch_after_scrut (ac :=
+      ⟨s, {
+          lowerFn := fun d cs arms => lowerCases s.base.low.scope cs arms d op s.base.low.dest
+          ready := fun m fst cs => ChainReady m fst op cs s.scrutVal
+          slotBump := 1
+          grows := fun {d cs arms m code m'} h =>
+            lowerCases_grows arms s.base.low.scope cs d op s.base.low.dest m code m' h
+          nilPure := M.pure_ok.1
+          noMismatchNil := by simp [lowerCases_cons_nil]
+          noMismatchCons := by simp [lowerCases_nil_cons]
+          stepTest := fun {d c cs arm rest m m' code fst} hL hR cont =>
+            switch_narrow_step (st := ⟨s, d, code, c, cs, arm, rest, m, m', fst⟩) hL hR cont },
+        m₁, opCode, _⟩)
+      ok hOp.2 (FreshPhase.of_atomOperand ok.invMid hOp.1 ok.scrutEval) fun hDflt opWord =>
       ⟨by rcases width.valid with h | h <;> simp [h], by
         simpa only [Scalar.word_of_ne width ok.typed.notI32] using opWord, fun j hj =>
         Nat.lt_of_lt_of_le

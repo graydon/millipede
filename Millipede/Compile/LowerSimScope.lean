@@ -12,8 +12,8 @@ one more innermost cell, given a home allocated after the outer cells that holds
 cell, so the cells below the new one hold their values whether or not it is in scope.
 
 `ScopeBracket` packages the shared single-variable scope entry, body execution, and scope exit
-(`Inv.push`, `DestOk.push`, `ScopeBracket.keepsPop`, `Inv.pop`) used by `letIn`, `matchEnum` arms,
-and `loop` counters.
+via `Inv.push`, `DestOk.push`, `ScopeBracket.keepsPop`, and `Inv.pop` for `letIn`, `matchEnum`
+arms, and `loop` counters.
 
 `Inv.writeApart` shows that writing bytes that share none with a cell, and that the run may
 change, keeps `Inv`, which is how writing fresh storage or the hidden result buffer keeps it. The
@@ -314,7 +314,7 @@ public theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span
     exact ⟨_, rfl, h.symm⟩
 
 /-- A destination fresh relative to `scope` stays fresh when pushing a variable with `FreshHome`. -/
--- readability-allow: binders (public LowerSimLet API called by LowerCtExpr)
+-- readability-allow: binders (public LowerSimScope API called by LowerCtStep)
 public theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {nv : Var}
     {dest : Dest} {fst : Flat.State width.bits} {a b : Alloc} {ty : Ty}
     (h : DestOk run scope a fst ty dest) (home : FreshHome run a b nv) :
@@ -402,9 +402,9 @@ public structure FreshSpan {width : Width} (run : Run width) (scope : Scope) (me
   /-- every byte of the span lies in the free stack -/
   inFree : ∀ a, span.contains a = true → run.free a = true
 
-/-- Context for a single-variable scope extension pushing `var` (allocated from `outer.alloc` to
-`inBody`) holding `val` at Flat state `fstB`, running a body into `dest`, and popping `var` back
-into `outer.scope`. This is data. -/
+/-- Context for a single-variable scope extension that pushes `var`, allocated from `outer.alloc`
+to `inBody`, holding `val` at Flat state `fstB`, runs a body into `dest`, and pops `var` back into
+`outer.scope`. This is data. -/
 public structure ScopeBracket (width : Width) where
   /-- outer run, scope, allocator, pre-push Core state, and pre-term Flat state -/
   outer : InvStateCtx width

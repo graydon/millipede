@@ -114,31 +114,39 @@ private theorem seq_typed {ctx : Check.Ctx} {first second : Exp} {ty : Option Ty
   · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hSecond
   · exact hSecond
 
-section seqStop
+/-- Context for an early exit from the first expression of a `seq`. This is data. -/
+private structure SeqStopCtx (width : Width) where
+  /-- enclosing expression simulation context -/
+  base : ExpSimCtx width
+  /-- lowered Flat code of the first expression -/
+  codeFirst : Flat.Stmt
+  /-- lowered Flat code of the second expression -/
+  codeSecond : Flat.Stmt
+  /-- checked type of the first expression -/
+  tyFirst : Option Ty
+  /-- Core outcome of the first expression -/
+  out : Core.Outcome
+  /-- fuel used to run `codeFirst` -/
+  fuelFirst : Nat
 
--- Shared expression context, branch statements, checked type, outcome, and fuel for early seq exit.
-variable {width : Width} {c : ExpSimCtx width} {codeFirst codeSecond : Flat.Stmt}
-  {tyFirst : Option Ty} {out : Core.Outcome} {fuelFirst : Nat}
-
-/-- Unpacks a `seq` whose first expression exits early (`break`, `continue`, or `return`). -/
-private theorem seq_stop_finish
-    (codeEq : Flat.Stmt.seq (.tick 1) (.seq codeFirst codeSecond) = c.low.code)
+/-- Unpacks a `seq` whose first expression exits early via `break`, `continue`, or `return`. -/
+private theorem seq_stop_finish {width : Width} {s : SeqStopCtx width}
+    (codeEq : Flat.Stmt.seq (.tick 1) (.seq s.codeFirst s.codeSecond) = s.base.low.code)
     (finFirst :
-      Finish c.run c.low.scope c.low.before tyFirst .none
-        { c.flatState with cost := c.flatState.cost + 1 } out
-        (Flat.exec c.run.flat fuelFirst codeFirst
-          { c.flatState with cost := c.flatState.cost + 1 }))
-    (notNorm : ∀ v, out.signal ≠ .normal v) :
+      Finish s.base.run s.base.low.scope s.base.low.before s.tyFirst .none
+        { s.base.flatState with cost := s.base.flatState.cost + 1 } s.out
+        (Flat.exec s.base.run.flat s.fuelFirst s.codeFirst
+          { s.base.flatState with cost := s.base.flatState.cost + 1 }))
+    (notNorm : ∀ v, s.out.signal ≠ .normal v) :
     ∃ fuel,
-      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.flatState out
-        (Flat.exec c.run.flat fuel c.low.code c.flatState) := by
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out
+        (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
   obtain ⟨fin, stops⟩ := finFirst.stop notNorm
-  refine ⟨fuelFirst + 2, ?_⟩
+  refine ⟨s.fuelFirst + 2, ?_⟩
   rw [← codeEq, exec_tick,
-    exec_seq_stop ⟨⟨c.run.flat, codeFirst, _⟩, codeSecond, fuelFirst, _⟩ rfl stops]
+    exec_seq_stop ⟨⟨s.base.run.flat, s.codeFirst, _⟩, s.codeSecond, s.fuelFirst, _⟩ rfl stops]
   exact fin.restart rfl rfl
-
-end seqStop
 
 /-- A sequence simulates when its two terms do. The first term runs with no destination, and
 when it finishes normally the second runs from the state it leaves and its finish is the
@@ -201,7 +209,10 @@ public theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim w
       eval =>
       simp only [Option.some.injEq] at eval
       subst eval
-      exact seq_stop_finish (c := ⟨run, low, chk, st, fst⟩) codeEq finFirst (by simp)
+      exact
+        seq_stop_finish (s :=
+          ⟨⟨run, low, chk, st, fst⟩, codeFirst, codeSecond, tyFirst, _, fuelFirst⟩) codeEq finFirst
+          (by simp)
 
 /-! ## Branches -/
 
@@ -400,6 +411,23 @@ private theorem evalScalar_bool_eval {width : Width} {cells : List Val} {cond : 
   split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
   next eq => rw [eq, h]
 
+/-- Unpacked type and borrow checking evidence for both branches of an `ite`. This is proof-only
+evidence. -/
+private structure IteChecked (chk : Checked) (thenBranch elseBranch : Exp)
+    (tyThen tyElse : Option Ty) : Prop where
+  /-- then-branch type-checks to `tyThen` -/
+  thenTyped : Check.typeOf chk.ctx thenBranch = .ok tyThen
+  /-- any normal then-branch type matches the enclosing conditional's type -/
+  thenSame : ∀ t, tyThen = some t → chk.ty = some t
+  /-- else-branch type-checks to `tyElse` -/
+  elseTyped : Check.typeOf chk.ctx elseBranch = .ok tyElse
+  /-- any normal else-branch type matches the enclosing conditional's type -/
+  elseSame : ∀ t, tyElse = some t → chk.ty = some t
+  /-- then-branch passes borrow checking -/
+  thenBorrowed : ∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter thenBranch = .ok r
+  /-- else-branch passes borrow checking -/
+  elseBorrowed : ∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter elseBranch = .ok r
+
 /-- Unpacks type and borrow checking for both branches of an `ite` expression. -/
 private theorem ite_checked {chk : Checked} {cond : Atom} {thenBranch elseBranch : Exp}
     (typed : Check.typeOf chk.ctx (.ite cond thenBranch elseBranch) = .ok chk.ty)
@@ -407,12 +435,7 @@ private theorem ite_checked {chk : Checked} {cond : Atom} {thenBranch elseBranch
       ∃ r,
         Borrow.borrowExp chk.ctx chk.loans chk.liveAfter (.ite cond thenBranch elseBranch) =
           .ok r) :
-    (∃ tyThen,
-        Check.typeOf chk.ctx thenBranch = .ok tyThen ∧ ∀ t, tyThen = some t → chk.ty = some t) ∧
-      (∃ tyElse,
-        Check.typeOf chk.ctx elseBranch = .ok tyElse ∧ ∀ t, tyElse = some t → chk.ty = some t) ∧
-      (∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter thenBranch = .ok r) ∧
-      ∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter elseBranch = .ok r := by
+    ∃ tyThen tyElse, IteChecked chk thenBranch elseBranch tyThen tyElse := by
   obtain ⟨_, _, hTy1⟩ := simExBind_ok (by simpa only [Check.typeOf] using typed)
   obtain ⟨tyThen, hTyThen, hTy2⟩ := simExBind_ok hTy1
   obtain ⟨tyElse, hTyElse, hJoin⟩ := simExBind_ok hTy2
@@ -421,7 +444,7 @@ private theorem ite_checked {chk : Checked} {cond : Atom} {thenBranch elseBranch
   obtain ⟨_, _, hB1⟩ := simExBind_ok (by simpa only [Borrow.borrowExp] using hB0)
   obtain ⟨tThen, hBThen, hB2⟩ := simExBind_ok hB1
   obtain ⟨tElse, hBElse, _⟩ := simExBind_ok hB2
-  exact ⟨⟨tyThen, hTyThen, sameThen⟩, ⟨tyElse, hTyElse, sameElse⟩, ⟨tThen, hBThen⟩, ⟨tElse, hBElse⟩⟩
+  exact ⟨tyThen, tyElse, hTyThen, sameThen, hTyElse, sameElse, ⟨tThen, hBThen⟩, ⟨tElse, hBElse⟩⟩
 
 /-- A conditional simulates when its branches do. The condition's code changes only temporaries
 and leaves the condition's word in its operand, so the Flat `ite` runs the branch Core runs, and
@@ -436,10 +459,7 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
   obtain ⟨elseCode, _, hElse⟩ := simBind_ok hThen.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hElse.2
   simp only [seqs] at codeEq
-  obtain ⟨hThenTy, hElseTy, hBor⟩ := ite_checked before.typed before.borrowed
-  obtain ⟨tyThen, hTyThen, sameThen⟩ := hThenTy
-  obtain ⟨tyElse, hTyElse, sameElse⟩ := hElseTy
-  obtain ⟨hBThen, hBElse⟩ := hBor
+  obtain ⟨tyThen, tyElse, hChk⟩ := ite_checked before.typed before.borrowed
   have gCond := simGrows_atomOperand hCond.1
   have soundIte := before.sound
   rw [Borrow.NoAlias.visits.eq_def] at soundIte
@@ -462,9 +482,9 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
               ⟨⟨run, low, chk, st, fst⟩, .ite cond thenBranch elseBranch, thenBranch,
                 ⟨low.scope, low.dest, afterCond, afterThen, thenCode⟩, tyThen, fstCond, out⟩
               simThen
-              ⟨hThen.1, gCond, simGrows_lowerExp hElse.1, hTyThen, sameThen, hBThen, by
-                sites_within, before, freshCond, fun v m => soundIte v (by simp [condValue, m]),
-                eval⟩
+              ⟨hThen.1, gCond, simGrows_lowerExp hElse.1, hChk.thenTyped, hChk.thenSame,
+                hChk.thenBorrowed, by sites_within, before, freshCond, fun v m =>
+                soundIte v (by simp [condValue, m]), eval⟩
           have nonzero : condRes.2.eval fstCond.frame ≠ 0 := by
             simp only [opWord]
             rcases width.valid with h | h <;> simp [h]
@@ -478,8 +498,8 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
               ⟨⟨run, low, chk, st, fst⟩, .ite cond thenBranch elseBranch, elseBranch,
                 ⟨low.scope, low.dest, afterThen, low.after, elseCode⟩, tyElse, fstCond, out⟩
               simElse
-              ⟨hElse.1, gCond.trans (simGrows_lowerExp hThen.1), Alloc.Grows.refl _, hTyElse,
-                sameElse, hBElse, by sites_within, before, freshCond, fun v m =>
+              ⟨hElse.1, gCond.trans (simGrows_lowerExp hThen.1), Alloc.Grows.refl _, hChk.elseTyped,
+                hChk.elseSame, hChk.elseBorrowed, by sites_within, before, freshCond, fun v m =>
                 soundIte v (by simp [condValue, m]), eval⟩
           exact
             ⟨o, Ends.ite_false (a := thenCode) (cond := condRes.2) (by simp [opWord]) ends, finish⟩

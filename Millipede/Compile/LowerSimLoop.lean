@@ -13,12 +13,12 @@ header slots and runs a Flat `loop` whose body tests the counter against the bou
 counter into the data block when the body borrows it, runs the body inside a `block`, and
 increments the counter. Core runs the loop by `Exp.iterate`.
 
-The simulation tower is proved once over a parametric `CounterRep width ty` (`ParamLoop.Head.exit`,
-`enter`, `leave`, `prefix`, `step_continue`, `next`, and `loop`), using `ScopeBracket.keepsPop`,
-`ScopeBracket.freshSpan`, `Inv.withLoop`, and `FreshPhase.of_isPure`. It is instantiated for
-single-word counters (`LoopCode` / `LoopRun`, re-exporting `LoopRun.Head.enter`,
-`LoopRun.Entered.leave`, and `LoopRun.Head.prefix` for `LowerCtExpr`) and split 64-bit counters on
-32-bit targets (`LoopCodeWide`).
+The simulation tower is proved once over a parametric `CounterRep width ty` across
+`ParamLoop.Head.exit`, `enter`, `leave`, `prefix`, `step_continue`, `next`, and `loop`, using
+`ScopeBracket.keepsPop`, `ScopeBracket.freshSpan`, `Inv.withLoop`, and `FreshPhase.of_isPure`. It
+is instantiated for single-word counters via `LoopCode` and `LoopRun`, re-exporting
+`LoopRun.Head.enter`, `LoopRun.Entered.leave`, and `LoopRun.Head.prefix` for `LowerCtExpr`, and
+for split 64-bit counters on 32-bit targets via `LoopCodeWide`.
 -/
 
 namespace Millipede.Lower
@@ -137,40 +137,57 @@ private structure BorrowedCounterData where
   /-- memory access width for the store -/
   memWidth : Flat.Width
 
-/-- Proof obligations connecting `BorrowedCounterData` to a borrowed loop counter's frame home and
-store sequence. This is proof-only evidence. -/
-private structure BorrowedHomeOk (width : Width) (ty : Scalar) (afterSlots inBody : Alloc)
-    (home : Home) (store : Flat.Stmt) (storeOps : List Flat.Stmt) (memBytes : Nat)
-    (b : BorrowedCounterData) : Prop where
+/-- Flat state after `.frameAddr b.afterAlloc.nextSlot b.off` writes the data-block address. -/
+private abbrev frameAddrState {width : Width} (fstT : Flat.State width.bits)
+    (b : BorrowedCounterData) : Flat.State width.bits :=
+  { fstT with
+    frame :=
+      fstT.frame.set b.afterAlloc.nextSlot (BitVec.ofNat width.bits (fstT.frame.dataAddr + b.off)) }
+
+/-- Specification parameters for a borrowed loop counter stored in the data block. This is data. -/
+private structure BorrowedHomeSpec (width : Width) where
+  /-- counter scalar type -/
+  ty : Scalar
+  /-- allocator state after reserving header slots -/
+  afterSlots : Alloc
+  /-- allocator state at loop body entry -/
+  inBody : Alloc
+  /-- counter variable's home -/
+  home : Home
+  /-- full counter store statement -/
+  store : Flat.Stmt
+  /-- store instructions following `.frameAddr` -/
+  storeOps : List Flat.Stmt
+  /-- byte width of each store instruction -/
+  memBytes : Nat
+  /-- unpacked borrowed counter data -/
+  b : BorrowedCounterData
+
+/-- Proof obligations connecting `s.b` to a borrowed loop counter's frame home and store sequence.
+This is proof-only evidence. -/
+private structure BorrowedHomeOk {width : Width} (s : BorrowedHomeSpec width) : Prop where
   /-- `allocData` allocates the counter in the data block -/
-  alloc : allocData width (.scalar ty) afterSlots = .ok (b.off, b.afterAlloc)
-  /-- address slot is `b.afterAlloc.nextSlot` -/
-  slotEq : b.addrSlot = b.afterAlloc.nextSlot
+  alloc : allocData width (.scalar s.ty) s.afterSlots = .ok (s.b.off, s.b.afterAlloc)
+  /-- address slot is `s.b.afterAlloc.nextSlot` -/
+  slotEq : s.b.addrSlot = s.b.afterAlloc.nextSlot
   /-- body allocator bumps past the address slot -/
-  inBodyEq : inBody = { b.afterAlloc with nextSlot := b.addrSlot + 1 }
-  /-- store access width matches `memBytes` -/
-  widthEq : b.memWidth.bytes = memBytes
-  /-- counter home is `.frame b.off` -/
-  homeEq : home = .frame b.off
-  /-- store code computes the frame address and then runs `storeOps` -/
-  storeEq : store = seqs (.frameAddr b.addrSlot b.off :: storeOps)
+  inBodyEq : s.inBody = { s.b.afterAlloc with nextSlot := s.b.addrSlot + 1 }
+  /-- store access width matches `s.memBytes` -/
+  widthEq : s.b.memWidth.bytes = s.memBytes
+  /-- counter home is `.frame s.b.off` -/
+  homeEq : s.home = .frame s.b.off
+  /-- store code computes the frame address and then runs `s.storeOps` -/
+  storeEq : s.store = seqs (.frameAddr s.b.addrSlot s.b.off :: s.storeOps)
 
-section loopHelpers
-
--- word width, counter scalar type, allocators, home, store, and body components
-variable {width : Width} {ty : Scalar} {afterSlots inBody before after : Alloc} {home : Home}
-  {store code : Flat.Stmt} {storeOps : List Flat.Stmt} {memBytes : Nat} {b : BorrowedCounterData}
-  {scope : Scope} {body : Exp} {mkCode : Flat.Stmt → Flat.Stmt}
-
-/-- A borrowed counter's allocator grows from `afterSlots` to `inBody`. -/
-private theorem BorrowedHomeOk.grows
-    (h : BorrowedHomeOk width ty afterSlots inBody home store storeOps memBytes b) :
-    Alloc.Grows afterSlots inBody := by
+/-- A borrowed counter's allocator grows from `s.afterSlots` to `s.inBody`. -/
+private theorem BorrowedHomeOk.grows {width : Width} {s : BorrowedHomeSpec width}
+    (h : BorrowedHomeOk s) : Alloc.Grows s.afterSlots s.inBody := by
   rw [h.inBodyEq, h.slotEq]
   exact (simGrows_allocData h.alloc).trans (Alloc.Grows.bump _ 1)
 
 /-- Unpacks three consecutive `freshSlot` binds in `M`. -/
-private theorem simFresh3_bind_ok {α : Type} {cont : Nat → Nat → Nat → M α} {result : α}
+private theorem simFresh3_bind_ok {α : Type} {before after : Alloc} {cont : Nat → Nat → Nat → M α}
+    {result : α}
     (h :
       (freshSlot >>= fun s0 => freshSlot >>= fun s1 => freshSlot >>= cont s0 s1) before =
         .ok (result, after)) :
@@ -181,26 +198,20 @@ private theorem simFresh3_bind_ok {α : Type} {cont : Nat → Nat → Nat → M 
   have h2 := simFresh_bind_ok h1
   simpa only [Nat.add_assoc] using simFresh_bind_ok h2
 
-/-- Unpacks the shared `(pure (home, store) >>= ... >>= lowerExp ... >>= pure ...)` tail of loop
-lowering. -/
-private theorem lowered_loop_tail
+/-- Unpacks the shared `(pure x >>= fun p => f p >>= fun inner => pure (mkCode p inner))` tail of
+loop lowering. -/
+private theorem lowered_loop_tail {x : Home × Flat.Stmt} {f : Home × Flat.Stmt → M Flat.Stmt}
+    {mkCode : Home × Flat.Stmt → Flat.Stmt → Flat.Stmt} {before after : Alloc} {code : Flat.Stmt}
     (h :
-      ((pure (home, store) : M (Home × Flat.Stmt)) >>= fun p =>
-            lowerExp { scope.push ⟨.scalar ty, p.1, false⟩ with inLoop := true } body .none >>=
-              fun inner => pure (mkCode inner))
+      ((pure x : M (Home × Flat.Stmt)) >>= fun p => f p >>= fun inner => pure (mkCode p inner))
           before =
         .ok (code, after)) :
-    ∃ inner,
-      lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none before =
-          .ok (inner, after) ∧
-        mkCode inner = code := by
+    ∃ inner, f x before = .ok (inner, after) ∧ mkCode x inner = code := by
   obtain ⟨_, _, hPair⟩ := simBind_ok h
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hPair.1
   obtain ⟨inner, afterBody, hInner⟩ := simBind_ok hPair.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hInner.2
   exact ⟨inner, hInner.1, codeEq⟩
-
-end loopHelpers
 
 /-- Borrow checking a loop implies borrow checking its body with the counter bound and `inLoop`
 set. -/
@@ -331,156 +342,234 @@ private structure CounterRep.Ok {width : Width} {ty : Scalar} (rep : CounterRep 
         rep.holdsSlots i upper fstT.frame →
         ∃ fstS, EnterStoreOut rep run scope before i upper st fst₀ fstT fstS
 
-section frameHelpers
+/-- Inputs for `CounterRep.freshHome_frame`. This is data. -/
+private structure FreshFrameReq (width : Width) where
+  /-- counter scalar type -/
+  ty : Scalar
+  /-- counter representation -/
+  rep : CounterRep width ty
+  /-- enclosing function run -/
+  run : Run width
+  /-- store instructions following `.frameAddr` -/
+  storeOps : List Flat.Stmt
+  /-- byte width of each store instruction -/
+  memBytes : Nat
+  /-- unpacked borrowed counter data -/
+  b : BorrowedCounterData
 
--- word width, counter scalar type, counter representation, run, and Flat context/state
-variable {width : Width} {ty : Scalar} {rep : CounterRep width ty} {run : Run width}
-  {ctx : Flat.Ctx width.bits} {fst : Flat.State width.bits}
+/-- Borrowed home specification associated with a `FreshFrameReq`. -/
+private abbrev FreshFrameReq.homeSpec {width : Width} (q : FreshFrameReq width) :
+    BorrowedHomeSpec width :=
+  ⟨q.ty, q.rep.afterSlots, q.rep.inBody, q.rep.home, q.rep.store, q.storeOps, q.memBytes, q.b⟩
 
 /-- Shared fresh-home proof for a borrowed loop counter allocated in the data block. -/
-private theorem CounterRep.freshHome_frame {storeOps : List Flat.Stmt} {memBytes : Nat}
-    {b : BorrowedCounterData} (grows : Alloc.Grows rep.afterHi rep.inBody)
-    (dataFits : rep.inBody.dataMax ≤ run.dataBytes)
-    (bOk :
-      BorrowedHomeOk width ty rep.afterSlots rep.inBody rep.home rep.store storeOps memBytes b) :
-    FreshHome run rep.afterHi rep.inBody rep.counterVar := by
+private theorem CounterRep.freshHome_frame {width : Width} {q : FreshFrameReq width}
+    (grows : Alloc.Grows q.rep.afterHi q.rep.inBody)
+    (dataFits : q.rep.inBody.dataMax ≤ q.run.dataBytes) (bOk : BorrowedHomeOk q.homeSpec) :
+    FreshHome q.run q.rep.afterHi q.rep.inBody q.rep.counterVar := by
   obtain ⟨le, top, -⟩ := allocData_ok bOk.alloc
-  rw [CounterRep.counterVar, bOk.homeEq]
+  have hHome : q.rep.home = .frame q.b.off := bOk.homeEq
+  have hInBody : q.rep.inBody = { q.b.afterAlloc with nextSlot := q.b.addrSlot + 1 } := bOk.inBodyEq
+  have hSlot : q.b.addrSlot = q.b.afterAlloc.nextSlot := bOk.slotEq
+  rw [CounterRep.counterVar, hHome]
   refine ⟨grows, dataFits, fun _ hn => by simp [varCell, Cell.slots] at hn, fun off' h => ?_⟩
   simp only [Home.frame.injEq] at h
   subst h
-  rw [bOk.inBodyEq, bOk.slotEq]
+  rw [hInBody, hSlot]
   exact ⟨le, Nat.le_of_eq top.symm⟩
 
-/-- Single-word store from a header slot into an allocated data-block frame address. -/
-private theorem reaches_frame_store {w : Flat.Width} {addrSlot srcSlot base off val : Nat}
-    (hAddr : (fst.frame.slots addrSlot).toNat = base ∧ base + off < 2 ^ width.bits)
-    (hSrc : fst.frame.slots srcSlot = BitVec.ofNat width.bits val ∧ val < 2 ^ width.bits)
-    (hWr : fst.mem.writable (base + off) w.bytes = true) :
-    Reaches ctx (.store w (.slot addrSlot) off (.slot srcSlot)) fst
-      { fst with mem := fst.mem.writeBytes (base + off) (Memory.natBytes val w.bytes) } := by
-  simpa only [Memory.writeNat, Flat.Operand.eval, hSrc.1, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt hSrc.2] using
-    Reaches.store (ctx := ctx) (st := fst) (width := w) (base := .slot addrSlot) (offset := off)
-      (addr := base + off) (src := .slot srcSlot)
-      (effectiveAddr_ofNat (base := base) hAddr.2 hAddr.1) hWr
+/-- Operands and target address for a single-word frame store. This is data. -/
+private structure FrameStoreOp (bits : Nat) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx bits
+  /-- Flat state before the store -/
+  fst : Flat.State bits
+  /-- memory access width -/
+  w : Flat.Width
+  /-- slot holding the base frame address -/
+  addrSlot : Nat
+  /-- slot holding the stored word -/
+  srcSlot : Nat
+  /-- base address in memory -/
+  base : Nat
+  /-- byte offset added to `base` -/
+  off : Nat
+  /-- natural value stored -/
+  val : Nat
 
-end frameHelpers
+/-- Proof obligations for executing a single-word frame store. This is proof-only evidence. -/
+private structure FrameStoreReady {bits : Nat} (op : FrameStoreOp bits) : Prop where
+  /-- `op.addrSlot` evaluates to `op.base` -/
+  addrEq : (op.fst.frame.slots op.addrSlot).toNat = op.base
+  /-- effective address does not overflow `2 ^ bits` -/
+  addrNoWrap : op.base + op.off < 2 ^ bits
+  /-- `op.srcSlot` holds `BitVec.ofNat bits op.val` -/
+  srcEq : op.fst.frame.slots op.srcSlot = BitVec.ofNat bits op.val
+  /-- `op.val` fits in `bits` bits -/
+  valSmall : op.val < 2 ^ bits
+  /-- destination bytes are writable in `op.fst.mem` -/
+  writable : op.fst.mem.writable (op.base + op.off) op.w.bytes = true
+
+/-- Single-word store from a header slot into an allocated data-block frame address. -/
+private theorem reaches_frame_store {bits : Nat} (op : FrameStoreOp bits) (h : FrameStoreReady op) :
+    Reaches op.ctx (.store op.w (.slot op.addrSlot) op.off (.slot op.srcSlot)) op.fst
+      { op.fst with
+        mem := op.fst.mem.writeBytes (op.base + op.off) (Memory.natBytes op.val op.w.bytes) } := by
+  simpa only [Memory.writeNat, Flat.Operand.eval, h.srcEq, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt h.valSmall] using
+    Reaches.store (ctx := op.ctx) (st := op.fst) (width := op.w) (base := .slot op.addrSlot)
+      (offset := op.off) (addr := op.base + op.off) (src := .slot op.srcSlot)
+      (effectiveAddr_ofNat (base := op.base) h.addrNoWrap h.addrEq) h.writable
+
+/-- Context for storing a borrowed counter into the data block via `enterFrame_shared`. This is
+data. -/
+private structure BorrowedStoreCtx (width : Width) where
+  /-- counter scalar type -/
+  ty : Scalar
+  /-- counter representation -/
+  rep : CounterRep width ty
+  /-- enclosing function run -/
+  run : Run width
+  /-- enclosing lowering scope -/
+  scope : Scope
+  /-- allocator state before the loop -/
+  before : Alloc
+  /-- current counter value -/
+  idx : Nat
+  /-- loop upper bound -/
+  upper : Nat
+  /-- Core state before the body -/
+  st : State
+  /-- Flat state before the loop -/
+  fst₀ : Flat.State width.bits
+  /-- Flat state after the loop test -/
+  fstT : Flat.State width.bits
+  /-- store instructions following `.frameAddr` -/
+  storeOps : List Flat.Stmt
+  /-- byte width of each store instruction -/
+  memBytes : Nat
+  /-- unpacked borrowed counter data -/
+  b : BorrowedCounterData
+
+/-- Borrowed home specification associated with a `BorrowedStoreCtx`. -/
+private abbrev BorrowedStoreCtx.homeSpec {width : Width} (ctx : BorrowedStoreCtx width) :
+    BorrowedHomeSpec width :=
+  ⟨ctx.ty, ctx.rep.afterSlots, ctx.rep.inBody, ctx.rep.home, ctx.rep.store, ctx.storeOps,
+    ctx.memBytes, ctx.b⟩
 
 /-- Proof obligations for storing a borrowed counter into the data block via `enterFrame_shared`.
 This is proof-only evidence. -/
-private structure BorrowedStoreReq {width : Width} {ty : Scalar} (rep : CounterRep width ty)
-    (run : Run width) (scope : Scope) (before : Alloc) (idx upper : Nat) (st : State)
-    (fst₀ fstT : Flat.State width.bits) : Prop where
-  /-- counter fits in `ty` -/
-  small : idx < ty.size width
-  /-- allocator grows from `before` to `rep.afterHi` -/
-  growsHi : Alloc.Grows before rep.afterHi
-  /-- counter home is fresh between `rep.afterHi` and `rep.inBody` -/
-  freshHome : FreshHome run rep.afterHi rep.inBody rep.counterVar
+private structure BorrowedStoreReq {width : Width} (ctx : BorrowedStoreCtx width) : Prop where
+  /-- counter fits in `ctx.ty` -/
+  small : ctx.idx < ctx.ty.size width
+  /-- allocator grows from `ctx.before` to `ctx.rep.afterHi` -/
+  growsHi : Alloc.Grows ctx.before ctx.rep.afterHi
+  /-- counter home is fresh between `ctx.rep.afterHi` and `ctx.rep.inBody` -/
+  freshHome : FreshHome ctx.run ctx.rep.afterHi ctx.rep.inBody ctx.rep.counterVar
   /-- `holdsSlots` depends only on the reserved header slots -/
   holdsCongr :
     ∀ {f₁ f₂ : Flat.Frame width.bits},
       (∀ n,
-          rep.afterHi.nextSlot ≤ n →
-            n < rep.afterHi.nextSlot + rep.slotCount → f₂.slots n = f₁.slots n) →
-        rep.holdsSlots idx upper f₁ → rep.holdsSlots idx upper f₂
-  /-- state invariant holds in `fstT` at `rep.afterHi` -/
-  invT : Inv run scope rep.afterHi st fstT
-  /-- outer state from `fst₀` is kept in `fstT` -/
-  keepsT : Keeps run scope before none .none fst₀ fstT
-  /-- counter and bound slots hold `(idx, upper)` in `fstT` -/
-  holdsT : rep.holdsSlots idx upper fstT.frame
+          ctx.rep.afterHi.nextSlot ≤ n →
+            n < ctx.rep.afterHi.nextSlot + ctx.rep.slotCount → f₂.slots n = f₁.slots n) →
+        ctx.rep.holdsSlots ctx.idx ctx.upper f₁ → ctx.rep.holdsSlots ctx.idx ctx.upper f₂
+  /-- state invariant holds in `ctx.fstT` at `ctx.rep.afterHi` -/
+  invT : Inv ctx.run ctx.scope ctx.rep.afterHi ctx.st ctx.fstT
+  /-- outer state from `ctx.fst₀` is kept in `ctx.fstT` -/
+  keepsT : Keeps ctx.run ctx.scope ctx.before none .none ctx.fst₀ ctx.fstT
+  /-- counter and bound slots hold `(ctx.idx, ctx.upper)` in `ctx.fstT` -/
+  holdsT : ctx.rep.holdsSlots ctx.idx ctx.upper ctx.fstT.frame
 
-section borrowedStore
+/-- Writing `bytes` to a `FreshSpan` of length `bytes.length` preserves `Inv`. -/
+private theorem inv_write_freshSpan {width : Width} {c : InvStateCtx width} {addr : Nat}
+    {bytes : List UInt8} (inv : Inv c.run c.scope c.alloc c.state c.flatState)
+    (span : FreshSpan c.run c.scope c.flatState.mem ⟨addr, bytes.length, false⟩) :
+    Inv c.run c.scope c.alloc c.state
+      { c.flatState with mem := c.flatState.mem.writeBytes addr bytes } :=
+  inv.writeApart
+    (fun cell hc sp hsp => by
+      rw [Span.disjoint_comm]
+      exact span.apartCells cell hc sp hsp)
+    fun x lo hi =>
+    .inl
+      (span.inFree x
+        (by
+          simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+          exact ⟨lo, hi⟩))
 
--- word width, counter type, counter representation, run, scope, and allocator before the loop
-variable {width : Width} {ty : Scalar} {rep : CounterRep width ty} {run : Run width} {scope : Scope}
-  {before : Alloc}
--- iteration index, upper bound, Core state, Flat states, and borrowed-home metadata
-variable {idx upper : Nat} {st : State} {fst₀ fstT : Flat.State width.bits}
-  {storeOps : List Flat.Stmt} {memBytes : Nat} {b : BorrowedCounterData}
-
-/-- Shared borrowed-counter store lemma running `.frameAddr` followed by `storeOps` and proving
+/-- Shared borrowed-counter store lemma running `.frameAddr` followed by `ctx.storeOps` and proving
 `Inv.writeOnly` and `Keeps.writeOnly` via `ScopeBracket.freshSpan`. -/
-private theorem enterFrame_shared
-    (bOk : BorrowedHomeOk width ty rep.afterSlots rep.inBody rep.home rep.store storeOps memBytes b)
-    (req : BorrowedStoreReq rep run scope before idx upper st fst₀ fstT)
+private theorem enterFrame_shared {width : Width} {ctx : BorrowedStoreCtx width}
+    (bOk : BorrowedHomeOk ctx.homeSpec) (req : BorrowedStoreReq ctx)
     (reach :
-      let fstF : Flat.State width.bits :=
-        { fstT with
-          frame :=
-            fstT.frame.set b.afterAlloc.nextSlot
-              (BitVec.ofNat width.bits (fstT.frame.dataAddr + b.off)) }
-      FreshSpan run scope fstT.mem ⟨run.dataAddr + b.off, (Ty.scalar ty).size width, false⟩ →
-        (fstF.frame.slots b.afterAlloc.nextSlot).toNat = run.dataAddr + b.off →
-        Reaches run.flat (seqs storeOps) fstF
-          { fstF with
+      FreshSpan ctx.run ctx.scope ctx.fstT.mem
+          ⟨ctx.run.dataAddr + ctx.b.off, (Ty.scalar ctx.ty).size width, false⟩ →
+        ((frameAddrState ctx.fstT ctx.b).frame.slots ctx.b.afterAlloc.nextSlot).toNat =
+          ctx.run.dataAddr + ctx.b.off →
+        Reaches ctx.run.flat (seqs ctx.storeOps) (frameAddrState ctx.fstT ctx.b)
+          { frameAddrState ctx.fstT ctx.b with
             mem :=
-              fstT.mem.writeBytes (run.dataAddr + b.off) (Memory.natBytes idx (ty.bytes width)) }) :
-    ∃ fstS, EnterStoreOut rep run scope before idx upper st fst₀ fstT fstS := by
+              ctx.fstT.mem.writeBytes (ctx.run.dataAddr + ctx.b.off)
+                (Memory.natBytes ctx.idx (ctx.ty.bytes width)) }) :
+    ∃ fstS,
+      EnterStoreOut ctx.rep ctx.run ctx.scope ctx.before ctx.idx ctx.upper ctx.st ctx.fst₀ ctx.fstT
+        fstS := by
   have hSlots := req.growsHi.slots
   have hTop := req.growsHi.top
   obtain ⟨offLe, -, tSlot⟩ := allocData_ok bOk.alloc
-  dsimp only [CounterRep.afterSlots] at offLe tSlot
+  dsimp only [BorrowedStoreCtx.homeSpec, CounterRep.afterSlots] at offLe tSlot
+  have hHome : ctx.rep.home = .frame ctx.b.off := bOk.homeEq
+  have hStore : ctx.rep.store = seqs (.frameAddr ctx.b.addrSlot ctx.b.off :: ctx.storeOps) :=
+    bOk.storeEq
+  have hSlot : ctx.b.addrSlot = ctx.b.afterAlloc.nextSlot := bOk.slotEq
   have vc :
-    varCell width run.dataAddr rep.counterVar =
-      ⟨.scalar ty, .mem (run.dataAddr + b.off), false⟩ := by
-    simp [varCell, bOk.homeEq]
+    varCell width ctx.run.dataAddr ctx.rep.counterVar =
+      ⟨.scalar ctx.ty, .mem (ctx.run.dataAddr + ctx.b.off), false⟩ := by
+    simp [varCell, hHome]
   let br : ScopeBracket width :=
-    ⟨⟨run, scope, rep.afterHi, st, fstT⟩, rep.inBody, rep.counterVar, .none, .scalar ty idx, fstT⟩
+    ⟨⟨ctx.run, ctx.scope, ctx.rep.afterHi, ctx.st, ctx.fstT⟩, ctx.rep.inBody, ctx.rep.counterVar,
+      .none, .scalar ctx.ty ctx.idx, ctx.fstT⟩
   have span :
-    FreshSpan run scope fstT.mem ⟨run.dataAddr + b.off, (Ty.scalar ty).size width, false⟩ :=
+    FreshSpan ctx.run ctx.scope ctx.fstT.mem
+      ⟨ctx.run.dataAddr + ctx.b.off, (Ty.scalar ctx.ty).size width, false⟩ :=
     br.freshSpan req.invT req.freshHome (by simp [br, vc, Cell.span])
-  have pos : 0 < ty.bytes width := by
-    rcases width.valid with hw | hw <;> cases hty : ty <;> simp [Scalar.bytes, Width.bytes, hw]
-  have hEnd : run.dataAddr + b.off + ty.bytes width ≤ 2 ^ width.bits := by
+  have pos : 0 < ctx.ty.bytes width := by
+    rcases width.valid with hw | hw <;> cases hty : ctx.ty <;> simp [Scalar.bytes, Width.bytes, hw]
+  have hEnd : ctx.run.dataAddr + ctx.b.off + ctx.ty.bytes width ≤ 2 ^ width.bits := by
     simpa [Ty.size, Ty.shape] using span.endBound
-  let addr := BitVec.ofNat width.bits (fstT.frame.dataAddr + b.off)
-  let bytes := Memory.natBytes idx (ty.bytes width)
-  let fstF : Flat.State width.bits :=
-    { fstT with frame := fstT.frame.set b.afterAlloc.nextSlot addr }
+  let bytes := Memory.natBytes ctx.idx (ctx.ty.bytes width)
+  let fstF := frameAddrState ctx.fstT ctx.b
   let fstS : Flat.State width.bits :=
-    { fstF with mem := fstT.mem.writeBytes (run.dataAddr + b.off) bytes }
-  have hAddr : (fstF.frame.slots b.afterAlloc.nextSlot).toNat = run.dataAddr + b.off := by
-    simp [fstF, addr, req.invT.dataAddr,
-      Nat.mod_eq_of_lt (show run.dataAddr + b.off < 2 ^ width.bits by omega)]
-  have invF :=
-    (OnlyFresh.set (show rep.afterHi.nextSlot ≤ b.afterAlloc.nextSlot by omega) addr).inv req.invT
-  have invS : Inv run scope rep.afterHi st fstS :=
-    invF.writeApart
-      (fun cell hc sp hsp => by
-        rw [Span.disjoint_comm]
-        have h := span.apartCells cell hc sp hsp
-        simp only [Span.disjoint, bytes, Memory.natBytes_length, Ty.size, Ty.shape] at h ⊢
-        exact h)
-      fun x lo hi =>
-      .inl
-        (span.inFree x
-          (by
-            simp only [Span.contains, Ty.size, Ty.shape, Bool.and_eq_true, decide_eq_true_eq]
-            simp only [bytes, Memory.natBytes_length] at hi
-            exact ⟨lo, decide_eq_true hi⟩))
+    { fstF with mem := ctx.fstT.mem.writeBytes (ctx.run.dataAddr + ctx.b.off) bytes }
+  have hAddr :
+    (fstF.frame.slots ctx.b.afterAlloc.nextSlot).toNat = ctx.run.dataAddr + ctx.b.off := by
+    simp [fstF, req.invT.dataAddr,
+      Nat.mod_eq_of_lt (show ctx.run.dataAddr + ctx.b.off < 2 ^ width.bits by omega)]
+  have invF : Inv ctx.run ctx.scope ctx.rep.afterHi ctx.st fstF :=
+    (OnlyFresh.set (show ctx.rep.afterHi.nextSlot ≤ ctx.b.afterAlloc.nextSlot by omega) _).inv
+      req.invT
+  have invS : Inv ctx.run ctx.scope ctx.rep.afterHi ctx.st fstS :=
+    inv_write_freshSpan (c := ⟨ctx.run, ctx.scope, ctx.rep.afterHi, ctx.st, fstF⟩) invF
+      (by simpa [fstF, frameAddrState, bytes, Memory.natBytes_length, Ty.size, Ty.shape] using span)
+  have keepsF : Keeps ctx.run ctx.scope ctx.before none .none ctx.fst₀ fstF :=
+    req.keepsT.then
+      (OnlyFresh.set (show ctx.before.nextSlot ≤ ctx.b.afterAlloc.nextSlot by omega) _).keeps
   have keepsS :=
-    (req.keepsT.then
-          (OnlyFresh.set (show before.nextSlot ≤ b.afterAlloc.nextSlot by omega) addr).keeps).then
-      (Keeps.writeOnly (Memory.WritesOnly.writeBytes fstF.mem (run.dataAddr + b.off) bytes)
-        (Nat.add_le_add_left (Nat.le_trans hTop offLe) run.dataAddr))
+    keepsF.then
+      (Keeps.writeOnly (Memory.WritesOnly.writeBytes fstF.mem (ctx.run.dataAddr + ctx.b.off) bytes)
+        (Nat.add_le_add_left (Nat.le_trans hTop offLe) ctx.run.dataAddr))
   refine
-    ⟨fstS, ?_, invS, by
-      rw [vc]
-      exact
-        ⟨bytes, by simp [bytes, Ty.encodeIn, Ty.encode, req.small],
-          readBytes_writeBytes_self fstT.mem _ bytes⟩,
-      keepsS,
+    ⟨fstS, ?_, invS, ?_, keepsS,
       req.holdsCongr
         (fun n _ lt => by
-          simp [fstS, fstF, Frame.set_slots, show n ≠ b.afterAlloc.nextSlot by omega])
+          simp [fstS, fstF, Frame.set_slots, show n ≠ ctx.b.afterAlloc.nextSlot by omega])
         req.holdsT⟩
-  rw [bOk.storeEq, bOk.slotEq]
-  exact (Reaches.frameAddr _ b.afterAlloc.nextSlot b.off).seqs_cons (reach span hAddr)
-
-end borrowedStore
+  · rw [hStore, hSlot]
+    exact (Reaches.frameAddr _ ctx.b.afterAlloc.nextSlot ctx.b.off).seqs_cons (reach span hAddr)
+  · rw [vc]
+    exact
+      ⟨bytes, by simp [bytes, Ty.encodeIn, Ty.encode, req.small],
+        readBytes_writeBytes_self ctx.fstT.mem _ bytes⟩
 
 /-- Fixed data for one run of a parametric loop. This is data. -/
 private structure ParamLoop (width : Width) where
@@ -616,10 +705,18 @@ private structure ParamBodyKeep {width : Width} (p : ParamLoop width) (st' : Sta
 
 section paramLoop
 
--- word width, parametric loop, current index, and iteration states
-variable {width : Width} {p : ParamLoop width} {i : Nat} {st stB : State}
-  {fst fstT fstS fstB : Flat.State width.bits} {tyBody : Option Ty} {vals : List (Word width.bits)}
-  {v : Val}
+-- the target word width
+variable {width : Width}
+-- the parametric loop specification
+variable {p : ParamLoop width}
+-- the current counter value
+variable {i : Nat}
+-- Core states before and after the loop body
+variable {st stB : State}
+-- Flat states at head, post-test, body entry, and body exit
+variable {fst fstT fstS fstB : Flat.State width.bits}
+-- returned Flat words and Core value on early return
+variable {vals : List (Word width.bits)} {v : Val}
 
 /-- The checker's context of a `ParamLoop` body agrees with its scope. -/
 private theorem ParamLoop.Ok.bodyAgrees (ok : p.Ok) : Agrees p.bodyScope p.bodyCtx :=
@@ -909,20 +1006,27 @@ private structure LoopSimReady {width : Width} (s : LoopSimCtx width) : Prop whe
         (s.hiVal - s.loVal) s.loVal s.base.state.tick =
       some s.out
 
-section loopRun
-
--- word width, loop context, counter representation, body lowering, and initialization statements
-variable {width : Width} {s : LoopSimCtx width} {rep : CounterRep width s.term.ty}
-  {inner : Flat.Stmt} {afterBody : Alloc} {initStmts : List Flat.Stmt}
+/-- Bundled lowering pieces for instantiating `ParamLoop` from `LoopSimCtx`. This is data. -/
+private structure LoopPlan (width : Width) where
+  /-- loop simulation context -/
+  s : LoopSimCtx width
+  /-- counter representation for `s.term.ty` -/
+  rep : CounterRep width s.term.ty
+  /-- lowered loop body statement -/
+  inner : Flat.Stmt
+  /-- allocator state after lowering the body -/
+  afterBody : Alloc
+  /-- initialization statements executed before the Flat loop -/
+  initStmts : List Flat.Stmt
 
 /-- Builds `ParamLoop.Ok` from `LoopSimReady` plus representation and body lowering evidence. -/
-private theorem LoopSimReady.paramOk (ready : LoopSimReady s)
-    (repOk : rep.Ok s.base.run s.base.low.scope s.base.low.before s.hiVal)
+private theorem LoopPlan.paramOk {width : Width} {pl : LoopPlan width} (ready : LoopSimReady pl.s)
+    (repOk : pl.rep.Ok pl.s.base.run pl.s.base.low.scope pl.s.base.low.before pl.s.hiVal)
     (bodyLowered :
-      lowerExp (rep.bodyScope s.base.low.scope) s.term.body .none rep.inBody =
-        .ok (inner, afterBody))
-    (afterEq : s.base.low.after = { afterBody with dataTop := rep.afterHi.dataTop }) :
-    (ParamLoop.mk s.base s.term rep inner afterBody s.out s.hiVal).Ok :=
+      lowerExp (pl.rep.bodyScope pl.s.base.low.scope) pl.s.term.body .none pl.rep.inBody =
+        .ok (pl.inner, pl.afterBody))
+    (afterEq : pl.s.base.low.after = { pl.afterBody with dataTop := pl.rep.afterHi.dataTop }) :
+    (ParamLoop.mk pl.s.base pl.s.term pl.rep pl.inner pl.afterBody pl.s.out pl.s.hiVal).Ok :=
   { repOk, bodyLowered, afterEq, sim := ready.sim, fits := ready.before.fits
     workFits := ready.before.workFits, typed := ready.typedBody
     borrowed := loop_borrowed_body ready.before.borrowed, agrees := ready.before.agrees
@@ -934,21 +1038,22 @@ private theorem LoopSimReady.paramOk (ready : LoopSimReady s)
 
 /-- Shared simulation runner that executes `ParamLoop.Head.loop` after a verified loop
 initialization prefix. -/
-private theorem loop_sim_run (ready : LoopSimReady s)
-    (ok : (ParamLoop.mk s.base s.term rep inner afterBody s.out s.hiVal).Ok)
+private theorem loop_sim_run {width : Width} {pl : LoopPlan width} (ready : LoopSimReady pl.s)
+    (ok : (ParamLoop.mk pl.s.base pl.s.term pl.rep pl.inner pl.afterBody pl.s.out pl.s.hiVal).Ok)
     (codeEq :
-      s.base.low.code = .seq (.tick 1) (seqs (initStmts ++ [.block (.loop (rep.iteration inner))])))
+      pl.s.base.low.code =
+        .seq (.tick 1) (seqs (pl.initStmts ++ [.block (.loop (pl.rep.iteration pl.inner))])))
     (initPhase :
-      FreshPhase s.base.run.flat s.base.low.before s.base.low.before (seqs initStmts)
-        { s.base.flatState with cost := s.base.flatState.cost + 1 } fun fstInit =>
-        rep.holdsSlots s.loVal s.hiVal fstInit.frame) :
+      FreshPhase pl.s.base.run.flat pl.s.base.low.before pl.s.base.low.before (seqs pl.initStmts)
+        { pl.s.base.flatState with cost := pl.s.base.flatState.cost + 1 } fun fstInit =>
+        pl.rep.holdsSlots pl.s.loVal pl.s.hiVal fstInit.frame) :
     ∃ fuel,
-      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
-        s.base.flatState s.out
-        (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
+      Finish pl.s.base.run pl.s.base.low.scope pl.s.base.low.before pl.s.base.chk.ty
+        pl.s.base.low.dest pl.s.base.flatState pl.s.out
+        (Flat.exec pl.s.base.run.flat fuel pl.s.base.low.code pl.s.base.flatState) := by
   obtain ⟨fstInit, hInit⟩ := initPhase
   obtain ⟨o, ends, done⟩ :=
-    ParamLoop.Head.loop (i := s.loVal) (st := s.base.state.tick) (fst := fstInit) ok
+    ParamLoop.Head.loop (i := pl.s.loVal) (st := pl.s.base.state.tick) (fst := fstInit) ok
       { inv := hInit.fresh.inv ready.before.inv.tick
         keeps := Keeps.tick.then hInit.fresh.keeps, holds := hInit.post
         small := ready.before.inv.atom_lt (Atom.evalScalar_eval ready.loEval)
@@ -961,12 +1066,10 @@ private theorem loop_sim_run (ready : LoopSimReady s)
                 ite_true]
               exact List.mem_cons_of_mem _ mem) }
   obtain ⟨_, fuel, exec⟩ :=
-    Ends.seq_normal (Reaches.tick s.base.flatState 1)
-      (Ends.seqs_append hInit.reaches (ys := [.block (.loop (rep.iteration inner))])
+    Ends.seq_normal (Reaches.tick pl.s.base.flatState 1)
+      (Ends.seqs_append hInit.reaches (ys := [.block (.loop (pl.rep.iteration pl.inner))])
         (Ends.block ends) (by simp))
   exact ⟨fuel, by simpa only [ParamLoop.done, codeEq, exec, ready.tyUnit] using done⟩
-
-end loopRun
 
 /-! ## Single-word loops and public `LoopRun` API -/
 
@@ -1070,8 +1173,9 @@ public structure LoopCode.Ok (scope : Scope) (ty : Scalar) (lo hi : Atom) (body 
 private theorem CounterHome.unpackBorrowed {width : Width} {ty : Scalar} {c : LoopCode}
     (h : CounterHome width ty true c) :
     ∃ b : BorrowedCounterData,
-      BorrowedHomeOk width ty c.afterSlots c.inBody c.home c.store
-        [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.counter)] (ty.bytes width) b := by
+      BorrowedHomeOk (width := width)
+        ⟨ty, c.afterSlots, c.inBody, c.home, c.store,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.counter)], ty.bytes width, b⟩ := by
   simp only [CounterHome, ↓reduceIte] at h
   obtain ⟨off, a, hInner⟩ := h
   obtain ⟨t, w, hSpec⟩ := hInner
@@ -1290,9 +1394,16 @@ private abbrev LoopRun.toParam {width : Width} (r : LoopRun width) (st : State) 
 
 section narrowRep
 
--- word width, single-word loop run, counter index, Core state, and Flat states
-variable {width : Width} {r : LoopRun width} {idx : Nat} {st : State}
-  {fst₀ fstT : Flat.State width.bits}
+-- the target word width
+variable {width : Width}
+-- the single-word loop run
+variable {r : LoopRun width}
+-- the current counter value
+variable {idx : Nat}
+-- the Core state
+variable {st : State}
+-- the post-test Flat state
+variable {fstT : Flat.State width.bits}
 
 /-- Fresh-home proof for a single-word loop counter. -/
 private theorem narrow_freshHome (ok : r.Ok) :
@@ -1307,8 +1418,10 @@ private theorem narrow_freshHome (ok : r.Ok) :
     obtain ⟨b, bOk⟩ := CounterHome.unpackBorrowed home
     rw [ok.scopeWidth] at bOk
     exact
-      CounterRep.freshHome_frame (rep := r.code.toRep width r.ty) grows
-        (Nat.le_trans body.size fits) bOk
+      CounterRep.freshHome_frame (q :=
+        ⟨r.ty, r.code.toRep width r.ty, r.run,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)], r.ty.bytes width, b⟩)
+        grows (Nat.le_trans body.size fits) bOk
   | false =>
     rw [hb] at home
     simp only [CounterHome, Bool.false_eq_true, ↓reduceIte] at home
@@ -1351,25 +1464,23 @@ private theorem narrow_testRunOut {i : Nat} {fst : Flat.State width.bits} (ok : 
 /-- Executing the single-word borrowed counter store writes `Memory.natBytes idx (r.ty.bytes width)`. -/
 private theorem narrow_store_reach {b : BorrowedCounterData} (ok : r.Ok)
     (bOk :
-      BorrowedHomeOk width r.ty r.code.afterSlots r.code.inBody r.code.home r.code.store
-        [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)] (r.ty.bytes width) b)
+      BorrowedHomeOk (width := width)
+        ⟨r.ty, r.code.afterSlots, r.code.inBody, r.code.home, r.code.store,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)], r.ty.bytes width, b⟩)
     (small : idx < r.ty.size width)
     (holdsT : (r.code.toRep width r.ty).holdsSlots idx r.upper fstT.frame) :
-    let fstF : Flat.State width.bits :=
-      { fstT with
-        frame :=
-          fstT.frame.set b.afterAlloc.nextSlot
-            (BitVec.ofNat width.bits (fstT.frame.dataAddr + b.off)) }
     FreshSpan r.run r.low.scope fstT.mem
         ⟨r.run.dataAddr + b.off, (Ty.scalar r.ty).size width, false⟩ →
-      (fstF.frame.slots b.afterAlloc.nextSlot).toNat = r.run.dataAddr + b.off →
-      Reaches r.run.flat (seqs [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)]) fstF
-        { fstF with
+      ((frameAddrState fstT b).frame.slots b.afterAlloc.nextSlot).toNat = r.run.dataAddr + b.off →
+      Reaches r.run.flat (seqs [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)])
+        (frameAddrState fstT b)
+        { frameAddrState fstT b with
           mem :=
             fstT.mem.writeBytes (r.run.dataAddr + b.off)
               (Memory.natBytes idx (r.ty.bytes width)) } := by
-  intro fstF span hAddr
+  intro span hAddr
   obtain ⟨-, -, tSlot⟩ := allocData_ok bOk.alloc
+  dsimp only at tSlot
   have hEnd : r.run.dataAddr + b.off + r.ty.bytes width ≤ 2 ^ width.bits := span.endBound
   have pos : 0 < r.ty.bytes width := by
     rcases width.valid with hw | hw <;> cases h : r.ty <;> simp [Scalar.bytes, Width.bytes, hw]
@@ -1381,12 +1492,14 @@ private theorem narrow_store_reach {b : BorrowedCounterData} (ok : r.Ok)
     simpa [Ty.size, Ty.shape] using span.writable
   rw [bOk.slotEq]
   simpa only [seqs, Nat.add_zero, bOk.widthEq] using
-    reaches_frame_store (fst := fstF) (w := b.memWidth) (addrSlot := b.afterAlloc.nextSlot)
-      (srcSlot := r.code.counter) (base := r.run.dataAddr + b.off) (off := 0) (val := idx)
-      ⟨hAddr, by omega⟩
-      ⟨by simp [fstF, Frame.set_slots, tSlot, LoopCode.counter, LoopCode.afterSlots, holdsT.1],
-        hSmall⟩
-      hWr
+    reaches_frame_store
+      ⟨r.run.flat, frameAddrState fstT b, b.memWidth, b.afterAlloc.nextSlot, r.code.counter,
+        r.run.dataAddr + b.off, 0, idx⟩
+      ⟨hAddr, by
+        dsimp only
+        omega, by
+        dsimp only
+        simp [Frame.set_slots, tSlot, LoopCode.counter, LoopCode.afterSlots, holdsT.1], hSmall, hWr⟩
 
 /-- Establishes `CounterRep.Ok` for a single-word loop counter. -/
 private theorem narrow_repOk (ok : r.Ok) :
@@ -1418,7 +1531,11 @@ private theorem narrow_repOk (ok : r.Ok) :
     obtain ⟨b, bOk⟩ := CounterHome.unpackBorrowed home
     rw [ok.scopeWidth] at bOk
     exact
-      enterFrame_shared bOk ⟨small, growsHi, freshH, hCongr, invT, keepsT, holdsT⟩
+      enterFrame_shared (ctx :=
+        ⟨r.ty, r.code.toRep width r.ty, r.run, r.low.scope, r.low.before, i, r.upper, st, fst₀,
+          fstT, [.store b.memWidth (.slot b.addrSlot) 0 (.slot r.code.counter)], r.ty.bytes width,
+          b⟩)
+        bOk ⟨small, growsHi, freshH, hCongr, invT, keepsT, holdsT⟩
         (narrow_store_reach ok bOk small holdsT)
   | false =>
     rw [hb] at home
@@ -1584,7 +1701,9 @@ private theorem loop_sim_narrow {width : Width} {s : LoopSimCtx width} (ready : 
       Nat.lt_of_lt_of_le (ready.before.inv.atom_lt (Atom.evalScalar_eval ready.hiEval))
         (Nat.le_of_eq counterSize)⟩
   exact
-    loop_sim_run (initStmts := [c.loCode, c.hiCode, .mov c.bound c.hiOp, .mov c.counter c.loOp])
+    loop_sim_run (pl :=
+      ⟨s, c.toRep width s.term.ty, c.inner, c.afterBody,
+        [c.loCode, c.hiCode, .mov c.bound c.hiOp, .mov c.counter c.loOp]⟩)
       ready (ok.toParamOk (st := s.base.state))
       (by simpa [seqs, LoopCode.iteration, CounterRep.iteration] using codeOk.code)
       (narrow_init_run ready notI32 codeOk)
@@ -1677,10 +1796,11 @@ private abbrev LoopCodeWide.toRep (c : LoopCodeWide) : CounterRep .w32 .u64 wher
 private abbrev CounterHomeWide (borrowed : Bool) (c : LoopCodeWide) : Prop :=
   if borrowed then
     ∃ b : BorrowedCounterData,
-      BorrowedHomeOk .w32 .u64 c.toRep.afterSlots c.inBody c.home c.store
-        [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
-          .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)]
-        4 b
+      BorrowedHomeOk (width := .w32)
+        ⟨.u64, c.toRep.afterSlots, c.inBody, c.home, c.store,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
+            .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)],
+          4, b⟩
   else c.home = .slot c.cLo ∧ c.store = .skip ∧ c.inBody = c.toRep.afterSlots
 
 /-- The body of a wide loop is lowered from an allocation state at or after its nine slots. -/
@@ -1819,9 +1939,22 @@ private theorem wide_inc_limbs {i : Nat} {lo hi : Word Width.w32.bits} (hIncLt :
 
 section wideRep
 
--- wide loop code, run, scope, allocator, index, bound, Core state, and Flat states
-variable {run : Run .w32} {scope : Scope} {lo hi : Atom} {body : Exp} {low : Lowered}
-  {c : LoopCodeWide} {i upper : Nat} {st : State} {fst₀ fstT : Flat.State Width.w32.bits}
+-- the 32-bit function run
+variable {run : Run .w32}
+-- the lowering scope
+variable {scope : Scope}
+-- the lower and upper bound atoms
+variable {lo hi : Atom}
+-- the loop body expression
+variable {body : Exp}
+-- the lowered loop bundle
+variable {low : Lowered}
+-- the lowered wide loop pieces
+variable {c : LoopCodeWide}
+-- the current counter and upper bound
+variable {i upper : Nat}
+-- the post-test Flat state
+variable {fstT : Flat.State Width.w32.bits}
 
 /-- Five-instruction 64-bit unsigned `<` comparison establishes `c.toRep.testPost` via
 `FreshPhase.of_isPure` and `LowerSimLimb64.pair64_cmp_ult`. -/
@@ -1910,8 +2043,14 @@ private theorem wide_freshHome (codeOk : c.Ok scope lo hi body low)
   cases hb : borrowsAt 0 body with
   | true =>
     simp only [hb, CounterHomeWide, ↓reduceIte] at hHome
-    obtain ⟨_, bOk⟩ := hHome
-    exact CounterRep.freshHome_frame (rep := c.toRep) grows (Nat.le_trans bodyG.size fits) bOk
+    obtain ⟨b, bOk⟩ := hHome
+    exact
+      CounterRep.freshHome_frame (q :=
+        ⟨.u64, c.toRep, run,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
+            .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)],
+          4, b⟩)
+        grows (Nat.le_trans bodyG.size fits) bOk
   | false =>
     simp only [hb, CounterHomeWide, Bool.false_eq_true, ↓reduceIte] at hHome
     obtain ⟨homeEq, -, inBody⟩ := hHome
@@ -1927,55 +2066,53 @@ private theorem wide_freshHome (codeOk : c.Ok scope lo hi body low)
 `Memory.natBytes i 8`. -/
 private theorem wide_store_reach {b : BorrowedCounterData}
     (bOk :
-      BorrowedHomeOk .w32 .u64 c.toRep.afterSlots c.inBody c.home c.store
-        [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
-          .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)]
-        4 b)
+      BorrowedHomeOk (width := .w32)
+        ⟨.u64, c.toRep.afterSlots, c.inBody, c.home, c.store,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
+            .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)],
+          4, b⟩)
     (hSmall : i < 2 ^ 64) (holdsT : WideSlots c i upper fstT.frame)
     (span :
       FreshSpan run scope fstT.mem ⟨run.dataAddr + b.off, (Ty.scalar .u64).size .w32, false⟩) :
-    let fstF : Flat.State Width.w32.bits :=
-      { fstT with
-        frame :=
-          fstT.frame.set b.afterAlloc.nextSlot
-            (BitVec.ofNat Width.w32.bits (fstT.frame.dataAddr + b.off)) }
-    (fstF.frame.slots b.afterAlloc.nextSlot).toNat = run.dataAddr + b.off →
+    ((frameAddrState fstT b).frame.slots b.afterAlloc.nextSlot).toNat = run.dataAddr + b.off →
       Reaches run.flat
         (seqs
           [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
             .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)])
-        fstF
-        { fstF with mem := fstT.mem.writeBytes (run.dataAddr + b.off) (Memory.natBytes i 8) } := by
-  intro fstF hAddr
+        (frameAddrState fstT b)
+        { frameAddrState fstT b with
+          mem := fstT.mem.writeBytes (run.dataAddr + b.off) (Memory.natBytes i 8) } := by
+  intro hAddr
   obtain ⟨-, -, tSlot⟩ := allocData_ok bOk.alloc
+  dsimp only at tSlot
   have hEnd : run.dataAddr + b.off + 8 ≤ 2 ^ 32 := by
     simpa [Ty.size, Ty.shape, Scalar.bytes, Width.bytes, Width.bits, Width.w32] using span.endBound
   have hWr : fstT.mem.writable (run.dataAddr + b.off) 8 = true := by
     simpa [Ty.size, Ty.shape, Scalar.bytes, Width.bytes] using span.writable
   have storeLimb (mem : Memory) (srcSlot off val : Nat) (hOff : off + 4 ≤ 8) (hVal : val < 2 ^ 32)
-    (hSlot : fstF.frame.slots srcSlot = BitVec.ofNat Width.w32.bits val)
+    (hSlot : (frameAddrState fstT b).frame.slots srcSlot = BitVec.ofNat Width.w32.bits val)
     (hM : mem.writable (run.dataAddr + b.off) 8 = true) :
     Reaches run.flat (.store b.memWidth (.slot b.afterAlloc.nextSlot) off (.slot srcSlot))
-      { fstF with mem }
-      { fstF with mem := mem.writeBytes (run.dataAddr + b.off + off) (Memory.natBytes val 4) } := by
+      { frameAddrState fstT b with mem }
+      { frameAddrState fstT b with
+        mem := mem.writeBytes (run.dataAddr + b.off + off) (Memory.natBytes val 4) } := by
     simpa only [bOk.widthEq] using
-      reaches_frame_store (ctx := run.flat) (fst := { fstF with mem }) (w := b.memWidth)
-        (addrSlot := b.afterAlloc.nextSlot) (srcSlot := srcSlot) (base := run.dataAddr + b.off)
-        (off := off) (val := val)
-        ⟨hAddr, by simpa [Width.w32] using (show run.dataAddr + b.off + off < 2 ^ 32 by omega)⟩
-        ⟨hSlot, by simpa [Width.w32] using hVal⟩
-        (by
+      reaches_frame_store
+        ⟨run.flat, { frameAddrState fstT b with mem }, b.memWidth, b.afterAlloc.nextSlot, srcSlot,
+          run.dataAddr + b.off, off, val⟩
+        ⟨hAddr, by simpa [Width.w32] using (show run.dataAddr + b.off + off < 2 ^ 32 by omega),
+          hSlot, by simpa [Width.w32] using hVal, by
           rw [bOk.widthEq]
-          simpa using writable_within hM (start := off) (len := 4) hOff)
+          simpa using writable_within hM (start := off) (len := 4) hOff⟩
   rw [bOk.slotEq]
   have r1 :=
     storeLimb fstT.mem c.cLo 0 (i % 2 ^ 32) (by omega) (Nat.mod_lt i (by decide))
-      (by simp [fstF, Frame.set_slots, tSlot, LoopCodeWide.cLo, holdsT.counterLo]) hWr
+      (by simp [Frame.set_slots, tSlot, LoopCodeWide.cLo, holdsT.counterLo]) hWr
   simp only [Nat.add_zero] at r1
   have r2 :=
     storeLimb (fstT.mem.writeBytes (run.dataAddr + b.off) (Memory.natBytes (i % 2 ^ 32) 4)) c.cHi 4
       (i / 2 ^ 32) (by omega) (by omega)
-      (by simp [fstF, Frame.set_slots, tSlot, LoopCodeWide.cHi, holdsT.counterHi])
+      (by simp [Frame.set_slots, tSlot, LoopCodeWide.cHi, holdsT.counterHi])
       (by simpa [writable_writeBytes] using hWr)
   rw [writeBytes_split_u64 fstT.mem (run.dataAddr + b.off) i hSmall] at r2
   exact r1.seqs_cons r2
@@ -2006,7 +2143,12 @@ private theorem wide_repOk {upper : Nat} (codeOk : c.Ok scope lo hi body low)
     simp only [hb, CounterHomeWide, ↓reduceIte] at hHome
     obtain ⟨b, bOk⟩ := hHome
     exact
-      enterFrame_shared bOk ⟨small, growsHi, freshH, hCongr, invT, keepsT, holdsT⟩ fun span hAddr =>
+      enterFrame_shared (ctx :=
+        ⟨.u64, c.toRep, run, scope, low.before, i, upper, st, fst₀, fstT,
+          [.store b.memWidth (.slot b.addrSlot) 0 (.slot c.cLo),
+            .store b.memWidth (.slot b.addrSlot) 4 (.slot c.cHi)],
+          4, b⟩)
+        bOk ⟨small, growsHi, freshH, hCongr, invT, keepsT, holdsT⟩ fun span hAddr =>
         wide_store_reach bOk small holdsT span hAddr
   | false =>
     simp only [hb, CounterHomeWide, Bool.false_eq_true, ↓reduceIte] at hHome
@@ -2024,6 +2166,18 @@ private theorem wide_repOk {upper : Nat} (codeOk : c.Ok scope lo hi body low)
       simp [Holds, Ty.admits, Scalar.size, hSmall64, holdsT.counterLo, holdsT.counterHi,
         Scalar.bytes, Width.bytes, Width.w32]
 
+/-- Postcondition of `wide_mov_limbs`: the four wide-loop header slots hold the four bound
+operands from `f₀`. This is proof-only evidence. -/
+private structure WideMovedLimbs (c : LoopCodeWide) (f₀ f₁ : Flat.Frame Width.w32.bits) : Prop where
+  /-- low counter slot holds `c.loLo` -/
+  cLoEq : f₁.slots c.cLo = c.loLo.eval f₀
+  /-- high counter slot holds `c.loHi` -/
+  cHiEq : f₁.slots c.cHi = c.loHi.eval f₀
+  /-- low bound slot holds `c.hiLo` -/
+  bLoEq : f₁.slots c.bLo = c.hiLo.eval f₀
+  /-- high bound slot holds `c.hiHi` -/
+  bHiEq : f₁.slots c.bHi = c.hiHi.eval f₀
+
 /-- Pure four-move phase copying `(hiLo, hiHi, loLo, loHi)` into `(bLo, bHi, cLo, cHi)`. -/
 private theorem wide_mov_limbs {fst₂ : Flat.State Width.w32.bits}
     (hSlotsGe : low.before.nextSlot ≤ c.afterHi.nextSlot)
@@ -2033,11 +2187,7 @@ private theorem wide_mov_limbs {fst₂ : Flat.State Width.w32.bits}
           c.afterHi.nextSlot ≤ k → op.eval (f.set k v) = op.eval f) :
     FreshPhase run.flat low.before low.before
       (seqs [.mov c.bLo c.hiLo, .mov c.bHi c.hiHi, .mov c.cLo c.loLo, .mov c.cHi c.loHi]) fst₂
-      fun f =>
-      f.frame.slots c.cLo = c.loLo.eval fst₂.frame ∧
-        f.frame.slots c.cHi = c.loHi.eval fst₂.frame ∧
-        f.frame.slots c.bLo = c.hiLo.eval fst₂.frame ∧
-        f.frame.slots c.bHi = c.hiHi.eval fst₂.frame :=
+      fun f => WideMovedLimbs c fst₂.frame f.frame :=
   FreshPhase.of_isPure (by simp [seqs, isPure])
     (fun d hd => by
       simp only [seqs, pureWrites, List.mem_append, List.mem_singleton, LoopCodeWide.bLo,
@@ -2101,15 +2251,14 @@ private theorem wide_init_run {s : LoopSimCtx .w32} {c : LoopCodeWide} (ready : 
             · exact Nat.lt_of_lt_of_le (hLoBel m (by simp [hm])) growsHi.slots
             · exact hHiBel m (by simp [hm]))
           hLe)
-  obtain ⟨hCLo, hCHi, hB⟩ := hMov.post
   exact
     ⟨fst₆, Reaches.seqs_cons wLo.reaches (Reaches.seqs_cons wHi.reaches hMov.reaches),
       (wLo.fresh.trans (wHi.fresh.mono growsLo.slots)).trans hMov.fresh, Alloc.Grows.refl _,
-      ⟨hCLo.trans
+      ⟨hMov.post.cLoEq.trans
           ((wHi.fresh.operand fun k hk => hLoBel k (by simp [hk, operandSlots])).trans wLo.post.1),
-        hCHi.trans
+        hMov.post.cHiEq.trans
           ((wHi.fresh.operand fun k hk => hLoBel k (by simp [hk, operandSlots])).trans wLo.post.2),
-        hB.1.trans wHi.post.1, hB.2.trans wHi.post.2⟩⟩
+        hMov.post.bLoEq.trans wHi.post.1, hMov.post.bHiEq.trans wHi.post.2⟩⟩
 
 /-- A wide `u64` loop on a 32-bit target simulates when its body does. -/
 private theorem loop_sim_wide {s : LoopSimCtx .w32} (ready : LoopSimReady s)
@@ -2129,13 +2278,15 @@ private theorem loop_sim_wide {s : LoopSimCtx .w32} (ready : LoopSimReady s)
     | mk ty lo hi limit body =>
       dsimp only at hty
       subst hty
-      exact
-        loop_sim_run (initStmts :=
+      let pl : LoopPlan .w32 :=
+        ⟨⟨base, ⟨.u64, lo, hi, limit, body⟩, out, loVal, hiVal⟩, c.toRep, c.inner, c.afterBody,
           [c.loCode, c.hiCode, .mov c.bLo c.hiLo, .mov c.bHi c.hiHi, .mov c.cLo c.loLo,
-            .mov c.cHi c.loHi])
-          ready
-          (ready.paramOk (wide_repOk codeOk ready.before.fits upperLt) codeOk.body codeOk.after)
-          (by simpa [seqs] using codeOk.code) (wide_init_run ready rfl codeOk)
+            .mov c.cHi c.loHi]⟩
+      exact
+        loop_sim_run (pl := pl) ready
+          (LoopPlan.paramOk (pl := pl) ready (wide_repOk codeOk ready.before.fits upperLt)
+            codeOk.body codeOk.after)
+          (by simpa [pl, seqs] using codeOk.code) (wide_init_run ready rfl codeOk)
 
 /-! ## Top-level loop simulation -/
 
