@@ -43,6 +43,9 @@ The following tracks are in flight.
   `Dwarf.lean` (Wave 1).
 - `Track Abs-1c-TranslateCpsWP` runs on `--mem 24G --cpus 48-59`, adding `CpsWP`/`CpsLens`/`SimStep`
   in `Millipede/Translate/Sound.lean` (Wave 1).
+- `Track Ssh-Stage1-SplitAndBundles` runs on `--mem 24G --cpus 0-11`, extracting `SshWire.lean` +
+  `PacketPipe`/`PacketSec`/`KeyFileScratch` and splitting `SshServer.lean` and `SshClient.lean`
+  into 11 fast-rechecking submodules (Stage 1 of `doc/plans/ssh_abstraction_and_openssh.md`).
 
 ## Live queue
 
@@ -51,10 +54,9 @@ The following work items are queued in priority order.
 1. Merge `Cleanup-Pass5a` + `Cleanup-Pass5b` (`merge-b14`), driving `-- readability-allow` across
    all 8 compiler directories down to `104`.
 2. Execute `doc/plans/proof_abstraction_roadmap.md` Waves 1–4 (~39,000–54,000 est. LOC reduction
-   across 18 deep proof abstractions: `SelOverlay`, `ObjectWire`, `TranslateCpsWP` →
-   `LowerSimLimb64`, `LowerSimHoare`, `LabelCheckUnify`, `CoreFoundations` → `OptCfgSim`,
-   `SelEffectEnvelope`, `ParametricLink`, `MachRunAndFixedIsa` → `MemSpanAndRep`, `FreshPhase`,
-   `CtStepCalculus`).
+   across 18 deep proof abstractions) in parallel with `doc/plans/ssh_abstraction_and_openssh.md`
+   Stages 1–4 (submodule split, abstractions, stock OpenSSH 10.0 `ssh`/`sftp` interop, and
+   high-level `Headline.Holds` SSH/SFTP theorems).
 3. Revisit compiler LOC ceiling and next `doc/agents/NEXT.md` items (`CT-Backend`, tighter cost
    bounds) once the abstraction passes bring proof LOC down cleanly.
 4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
