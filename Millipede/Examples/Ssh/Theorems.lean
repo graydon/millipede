@@ -205,7 +205,7 @@ public theorem sshServer_getdents64_and_sftp_canonical :
 `mp.constantTime true`, lifted to `Headline.Holds` via `sshServer_headline_invariant` and
 `sshClient_headline_invariant`. -/
 public theorem ssh_secret_custody_and_ct {r : ServerRoot} (hinv : ServerRoot.Inv r) :
-    r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 :=
+    r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 :=
   ⟨hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2.1, hinv.2.2.2.2.2.1⟩
 
 /-- `D2`: Zeroization & cleanup: `CipherKeys.zeroize` and `CipherState.zeroize` clear AEAD state
@@ -224,7 +224,8 @@ public theorem ssh_zeroization_preserves_inv :
 
 /-- `F1`: Adversarial resource bounds lifted from `Headline.Holds`: `sshServer` and `sshClient`
 have statically bounded stack (`stackBound`) and per-step execution (`stepBound`), bounded SFTP
-handles (`maxHandles = 16`), and bounded wire frames (`sessionWireMax = 2048`). -/
+handles (`maxHandles = 16`), and bounded wire frames (`sessionWireMax = 4160`). -/
+-- readability-allow: binders (matches Headline.Holds implicit parameters verbatim)
 public theorem ssh_headline_bounded_resources {toolchain : Toolchain}
     {meaning : Oracle → Core.Env} {entry : ProgramEntry} {oracle : Oracle}
     {sourceStart : Reactor.State} {machine : Semantics} {start : machine.State}
@@ -232,7 +233,7 @@ public theorem ssh_headline_bounded_resources {toolchain : Toolchain}
     (holds :
       Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) entry) machine
         sourceStart start stackPointer stackTop stackBound stepBound) :
-    Sftp.maxHandles = 16 ∧ sessionPayloadMax = 1920 ∧ sessionWireMax = 2048 ∧
+    Sftp.maxHandles = 16 ∧ sessionPayloadMax = 4096 ∧ sessionWireMax = 4160 ∧
     (∀ bound : Nat, stackBound = some bound →
       ∀ (steps : Nat) (trace : List Event) (state : machine.State),
         machine.StarN steps start trace state →
@@ -329,45 +330,73 @@ ChaCha20-Poly1305 key-extension blocks for initial key exchange (`sessionId = H`
 `clientKexInit`, `serverKexRespond`, and `clientKexFinish` over a shared transcript and
 unmodified wire shares `qcC` and `qsS`. -/
 public structure HybridKexHandshake where
-  /-- Client/server identification strings and `KEXINIT` payloads. -/
+  /-- Client version identification string `V_C`. -/
   vc : Slice UInt8
+  /-- Server version identification string `V_S`. -/
   vs : Slice UInt8
+  /-- Client `KEXINIT` payload `I_C`. -/
   ic : Slice UInt8
+  /-- Server `KEXINIT` payload `I_S`. -/
   is : Slice UInt8
-  /-- Server Ed25519 host keypair and peer randomness. -/
+  /-- Server Ed25519 host public key. -/
   hostPk : Vector UInt8 32
+  /-- Server Ed25519 host secret seed. -/
   hostSk : Vector UInt8 32
+  /-- Client 96-byte KEX randomness. -/
   rand96 : Vector UInt8 96
+  /-- Server 64-byte KEX randomness. -/
   rand64 : Vector UInt8 64
-  /-- Wire `SSH_MSG_KEX_HYBRID_INIT` and `SSH_MSG_KEX_HYBRID_REPLY` packets. -/
+  /-- Wire `SSH_MSG_KEX_HYBRID_INIT` packet. -/
   initPkt : Slice UInt8
+  /-- Wire `SSH_MSG_KEX_HYBRID_REPLY` packet. -/
   replyPkt : Slice UInt8
-  /-- Outputs of compiled `clientKexInit`. -/
+  /-- Client ML-KEM-768 encapsulation key output. -/
   ekC : Vector UInt8 1184
+  /-- Client ML-KEM-768 decapsulation key output. -/
   dkC : Vector UInt8 2400
+  /-- Client X25519 ephemeral secret key output. -/
   xSkC : Vector UInt8 32
+  /-- Client hybrid public share `Q_C` output. -/
   qcC : Vector UInt8 1216
+  /-- Client `KEX_HYBRID_INIT` wire buffer output. -/
   initOut : Vector UInt8 1920
+  /-- Client `clientKexInit` result. -/
   resInit : Result Unit usize
-  /-- Outputs of compiled `serverKexRespond`. -/
+  /-- Server ML-KEM-768 encapsulation key scratch output. -/
   ekS : Vector UInt8 1184
+  /-- Server ML-KEM-768 ciphertext output. -/
   ctS : Vector UInt8 1088
+  /-- Server hybrid public share `Q_S` output. -/
   qsS : Vector UInt8 1120
-  trS : Vector UInt8 3360
+  /-- Server exchange transcript buffer output. -/
+  trS : Vector UInt8 6144
+  /-- Server `KEX_HYBRID_REPLY` wire buffer output. -/
   replyOut : Vector UInt8 1920
+  /-- Server outgoing payload AEAD key `K_2`. -/
   encS : Vector UInt8 32
+  /-- Server incoming payload AEAD key `K_2`. -/
   decS : Vector UInt8 32
+  /-- Server outgoing length-cipher key `K_1`. -/
   encLenS : Vector UInt8 32
+  /-- Server incoming length-cipher key `K_1`. -/
   decLenS : Vector UInt8 32
+  /-- Server derived session identifier `H`. -/
   sessionIdS : Vector UInt8 32
+  /-- Server `KEX_HYBRID_REPLY` payload length. -/
   replyLen : usize
-  /-- Outputs of compiled `clientKexFinish`. -/
+  /-- Client ML-KEM-768 ciphertext scratch output. -/
   ctC : Vector UInt8 1088
-  trC : Vector UInt8 3360
+  /-- Client exchange transcript buffer output. -/
+  trC : Vector UInt8 6144
+  /-- Client outgoing payload AEAD key `K_2`. -/
   encC : Vector UInt8 32
+  /-- Client incoming payload AEAD key `K_2`. -/
   decC : Vector UInt8 32
+  /-- Client outgoing length-cipher key `K_1`. -/
   encLenC : Vector UInt8 32
+  /-- Client incoming length-cipher key `K_1`. -/
   decLenC : Vector UInt8 32
+  /-- Client derived session identifier `H`. -/
   sessionIdC : Vector UInt8 32
   /-- Compiled `clientKexInit` postcondition. -/
   hInit : ∃ ek0 dk0 xSk0 qc0 init0,

@@ -258,6 +258,7 @@ if command -v sftp >/dev/null 2>&1; then
   else
     echo "INFO: OpenSSH sftp probe exited sftp_rc=$sftp_rc srv_rc=$srv3_rc"
   fi
+  tail -n 20 "$work/sftp_interop.log" | sed 's/^/  [sftp] /'
 fi
 
 # (d) Interactive PTY --exec over TCP
@@ -303,3 +304,61 @@ if ! grep -q "hello_shell_ssh" "$work/pty_shell.out"; then
   exit 1
 fi
 echo "PASS: TCP PTY --shell"
+
+# (f) Live OpenSSH /usr/bin/ssh non-interactive exec
+port6=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port6" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv6=$!
+sleep 0.2
+set +e
+timeout 15s ssh -v -p "$port6" -i "$work/client_key" \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+  -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+  test@127.0.0.1 "echo hello_openssh_exec" </dev/null >"$work/openssh_exec.out" 2>"$work/openssh_exec.err"
+cli6_rc=$?
+wait "$srv6"
+srv6_rc=$?
+set -e
+if [ "$cli6_rc" -ne 0 ] || [ "$srv6_rc" -ne 0 ]; then
+  echo "FAIL: Live OpenSSH exec exited ssh=$cli6_rc server=$srv6_rc"
+  cat "$work/openssh_exec.err"
+  exit 1
+fi
+if ! grep -q "hello_openssh_exec" "$work/openssh_exec.out"; then
+  echo "FAIL: Live OpenSSH exec output missing hello_openssh_exec:"
+  cat "$work/openssh_exec.out"
+  cat "$work/openssh_exec.err"
+  exit 1
+fi
+echo "PASS: Live OpenSSH /usr/bin/ssh exec \"echo hello_openssh_exec\""
+
+# (g) Live OpenSSH /usr/bin/ssh -tt interactive PTY shell
+port7=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port7" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv7=$!
+sleep 0.2
+set +e
+printf 'echo hello_openssh_tty\nexit\n' | timeout 15s ssh -v -tt -p "$port7" -i "$work/client_key" \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+  -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+  test@127.0.0.1 >"$work/openssh_tty.out" 2>"$work/openssh_tty.err"
+cli7_rc=$?
+wait "$srv7"
+srv7_rc=$?
+set -e
+if [ "$cli7_rc" -ne 0 ] || [ "$srv7_rc" -ne 0 ]; then
+  echo "FAIL: Live OpenSSH -tt PTY exited ssh=$cli7_rc server=$srv7_rc"
+  cat "$work/openssh_tty.err"
+  exit 1
+fi
+if ! grep -q "hello_openssh_tty" "$work/openssh_tty.out"; then
+  echo "FAIL: Live OpenSSH -tt PTY output missing hello_openssh_tty:"
+  cat "$work/openssh_tty.out"
+  cat "$work/openssh_tty.err"
+  exit 1
+fi
+echo "PASS: Live OpenSSH /usr/bin/ssh -tt interactive PTY"

@@ -46,8 +46,8 @@ public mp def serverCloseSocketsAndExit (tcpMode : Bool) (outFd listenFd : UInt6
 public mp def serverBannerInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
-  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .init ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .init ∧
   r'.auth = r.auth ∧
   r'.pipe.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do

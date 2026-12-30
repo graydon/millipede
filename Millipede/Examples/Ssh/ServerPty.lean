@@ -6,8 +6,10 @@ public import Millipede.Examples.Ssh.ServerTypes
 # SSH Server Channel Requests, PTY/Shell/Exec Spawn, and Multiplexing Loop
 
 This module handles `SSH_MSG_CHANNEL_REQUEST` dispatch (`pty-req`, `subsystem`, `shell`, `exec`,
-`env`, `window-change`), PTY master creation and `/bin/sh` child execution, poll-based socket/PTY
-I/O multiplexing, and clean shell teardown.
+`env`, `window-change`, plus RFC 4254 §5.4 `CHANNEL_FAILURE` for unknown requests), PTY master
+creation and `/bin/sh` child execution, poll-based socket/PTY I/O multiplexing with remote
+channel ID addressing and local window replenishment, and clean child exit-status + EOF + CLOSE
+teardown.
 -/
 
 set_option experimental.vcgen true
@@ -24,9 +26,17 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
+/-- Numeric tag indicating an unrecognized `SSH_MSG_CHANNEL_REQUEST` type. -/
+public abbrev reqKindUnknown : UInt8 :=
+  0
+
+/-- Wire length of `SSH_MSG_CHANNEL_REQUEST("exit-status", false, u32)` (25 bytes). -/
+public abbrev exitStatusReqLen : usize :=
+  25
+
 /-- Decoded scalar fields of an incoming `SSH_MSG_CHANNEL_REQUEST`. This is data. -/
 public structure DecodedChanReq where
-  /-- Request kind tag (`reqKindPtyReq`, `reqKindSubsystem`, `reqKindShell`, `reqKindExec`, `reqKindEnv`). -/
+  /-- Request kind tag (`reqKindUnknown` or `reqKindPtyReq`..`reqKindEnv`). -/
   kind : UInt8
   /-- Whether the peer requested a reply (`CHANNEL_SUCCESS`/`CHANNEL_FAILURE`). -/
   wantReply : Bool
@@ -38,9 +48,10 @@ public structure DecodedChanReq where
   str1Len : UInt64
   deriving Data
 
-/- Transition `ch` to active subsystem/shell phase and send `SSH_MSG_CHANNEL_SUCCESS`. -/
+/- Transition `ch` to active subsystem/shell phase and send `SSH_MSG_CHANNEL_SUCCESS` if
+`wantReply`. -/
 public mp def serverSendChannelSuccess (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (ch : &mut Sftp.Channel)
+  (ch : &mut Sftp.Channel) (wantReply : Bool)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
   (result = ok () → ch'.phase.toNat = 2) : Result Unit Unit := do
@@ -48,28 +59,66 @@ public mp def serverSendChannelSuccess (pipe : &mut PacketPipe) (psec : &mut Pac
   Sftp.Channel.acceptSftp (&mut ch) (&mut okFlag)
   if !okFlag then
     return err ()
-  return sendChannelCtrl sshMsgChannelSuccess (&mut pipe) (&mut psec)
+  if wantReply then
+    return sendChannelCtrlTo sshMsgChannelSuccess ch.remoteId (&mut pipe) (&mut psec)
+  return ok ()
 
-/- Close PTY master, reap child process, and zeroize keys without mutating `ServerRoot`. -/
+/- Encode and send `SSH_MSG_CHANNEL_REQUEST(remoteId, "exit-status", false, exitCode)`. -/
+public mp def serverSendExitStatus (remoteId exitCode : UInt32) (pipe : &mut PacketPipe)
+  (psec : &mut PacketSec) ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  let mut buf : Arr UInt8 exitStatusReqLen := .replicate _ 0
+  let mut w := buf.writer
+  Codec.writeU8 (&mut w) Sftp.sshMsgChannelRequest
+  Codec.writeBE4 (&mut w) remoteId.toUInt64
+  Codec.writeLengthPrefixed (&mut w) (&"exit-status")
+  Codec.writeU8 (&mut w) 0
+  Codec.writeBE4 (&mut w) exitCode.toUInt64
+  return sendPkt (&buf[0...<exitStatusReqLen]) (&mut pipe) (&mut psec)
+
+/- Wait for peer's `SSH_MSG_CHANNEL_CLOSE` (skipping a preceding `CHANNEL_EOF` if any) so TCP
+shuts down cleanly with FIN instead of RST. -/
+private mp def serverDrainPeerClose (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  ensures pipe'.cipher.active = pipe.cipher.active : Unit := do
+  match recvAppPkt (&mut pipe) (&mut psec) with
+  | err _ => return ()
+  | ok n =>
+    if n ≥ 1 && n ≤ sessionPayloadMax && pipe.io.pkt[0] != sshMsgChannelClose then
+      match recvAppPkt (&mut pipe) (&mut psec) with
+      | ok _ => return ()
+      | err _ => return ()
+
+/- Reap child process, send `"exit-status"` + `EOF` + `CLOSE` on `remoteId`, drain peer `CLOSE`,
+close PTY master, and zeroize keys without mutating `ServerRoot`. -/
 public mp def serverFinishShellCleanup (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (hostSk : &mut Arr (Secret UInt8) 32)
-  (proc : &PtyProcState) (isFailure localEof : Bool)
+  (proc : &PtyProcState) (remoteId : UInt32) (isFailure localEof remoteClose : Bool)
   ensures pipe'.cipher.active = false : Unit := do
-  if !isFailure then
-    if !localEof then
-      match sendChannelCtrl sshMsgChannelEof (&mut pipe) (&mut psec) with
-      | ok _ => let _ := 0
-      | err _ => let _ := 0
-    match sendChannelCtrl sshMsgChannelClose (&mut pipe) (&mut psec) with
-    | ok _ => let _ := 0
-    | err _ => let _ := 0
-  if proc.ptyOpen then
-    closeQuietly proc.ptyMasterFd
+  let mut exitCode : UInt32 := 0
   if proc.childPid != 0 then
     let mut waitSt : Arr UInt8 4 := .replicate _ 0
     match tryWaitPid proc.childPid (&mut waitSt) 0 with
+    | ok _ =>
+      let sig := waitSt[0] &&& 0x7f
+      if sig == 0 then
+        exitCode := waitSt[1].toUInt32
+      else
+        exitCode := (128 : UInt32) ||| sig.toUInt32
+    | err _ => let _ := 0
+  if !isFailure then
+    match serverSendExitStatus remoteId exitCode (&mut pipe) (&mut psec) with
     | ok _ => let _ := 0
     | err _ => let _ := 0
+    if !localEof then
+      match sendChannelCtrlTo sshMsgChannelEof remoteId (&mut pipe) (&mut psec) with
+      | ok _ => let _ := 0
+      | err _ => let _ := 0
+    match sendChannelCtrlTo sshMsgChannelClose remoteId (&mut pipe) (&mut psec) with
+    | ok _ => let _ := 0
+    | err _ => let _ := 0
+    if !remoteClose then
+      serverDrainPeerClose (&mut pipe) (&mut psec)
+  if proc.ptyOpen then
+    closeQuietly proc.ptyMasterFd
   PacketSec.zeroize (&mut psec)
   zeroizeSec32 (&mut hostSk)
   CipherState.zeroize (&mut pipe.cipher)
@@ -79,7 +128,7 @@ public mp def serverFinishShell (r : &mut ServerRoot) (isFailure : Bool)
   requires ServerRoot.Inv r ∧ (isFailure = false → r.phase = .shellActive)
   ensures ServerRoot.Inv r' : Unit := do
   serverFinishShellCleanup (&mut r.pipe) (&mut r.pipeSec) (&mut r.sec.hostSk)
-    (&r.pty.proc) isFailure r.pty.localEof
+    (&r.pty.proc) r.chan.remoteId isFailure r.pty.localEof r.pty.remoteClose
   r.pty.proc.ptyOpen := false
   r.pty.proc.childPid := 0
   if !isFailure then
@@ -112,13 +161,14 @@ public mp def serverSpawnPtyIo (ptsNameBuf : &mut Arr UInt8 32) (cmd : &[UInt8])
         pidOut := pid
         return ok ()
 
-/- Send `SSH_MSG_CHANNEL_SUCCESS` if `wantReply`, then open PTY master and fork/exec `/bin/sh`. -/
+/- Send `SSH_MSG_CHANNEL_SUCCESS` on `remoteId` if `wantReply`, then open PTY master and
+fork/exec `/bin/sh`. -/
 public mp def serverSpawnPtyReplyAndExec (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (ptsNameBuf : &mut Arr UInt8 32) (cmd : &[UInt8])
+  (remoteId : UInt32) (ptsNameBuf : &mut Arr UInt8 32) (cmd : &[UInt8])
   (ptyRows ptyCols : UInt64) (wantReply : Bool) (mfdOut pidOut : &mut UInt64)
   ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   if wantReply then
-    match sendChannelCtrl sshMsgChannelSuccess (&mut pipe) (&mut psec) with
+    match sendChannelCtrlTo sshMsgChannelSuccess remoteId (&mut pipe) (&mut psec) with
     | err _ => return err ()
     | ok _ =>
       return serverSpawnPtyIo (&mut ptsNameBuf) cmd ptyRows ptyCols (&mut mfdOut) (&mut pidOut)
@@ -141,24 +191,41 @@ public mp def serverTrySpawnPtyShell (pipe : &mut PacketPipe) (psec : &mut Packe
   let clen := ptyCmdLen.toUsize
   let mut mfd : UInt64 := 0
   let mut pid : UInt64 := 0
-  try? serverSpawnPtyReplyAndExec (&mut pipe) (&mut psec) (&mut ptsNameBuf)
+  try? serverSpawnPtyReplyAndExec (&mut pipe) (&mut psec) chan.remoteId (&mut ptsNameBuf)
     (&ptyCmd[0...<clen]) proc.ptyRows proc.ptyCols wantReply (&mut mfd) (&mut pid)
   proc.ptyMasterFd := mfd
   proc.childPid := pid
   proc.ptyOpen := true
   return ok ()
 
-/- Decode one `SSH_MSG_CHANNEL_REQUEST` packet into `req`, storing its first string in `ptyCmd`. -/
+/- Parse generic RFC 4254 §5.4 `SSH_MSG_CHANNEL_REQUEST` header to extract `wantReply` for
+unrecognized request types (e.g. `"auth-agent-req@openssh.com"`, `"eow@openssh.com"`). -/
+private mp def decodeUnknownChannelReq (pkt : &[UInt8]) (wantReplyOut : &mut Bool)
+  ensures True : Result Unit Unit := do
+  if pkt.len < 10 || pkt[0] != Sftp.sshMsgChannelRequest then
+    return err ()
+  let s := &pkt[5...<pkt.len]
+  let mut r := s.reader
+  let typeLen64 := try? Codec.readBE4 (&mut r)
+  if typeLen64 > 128 then
+    return err ()
+  let wrOff := 9 + typeLen64.toUsize
+  if wrOff ≥ pkt.len then
+    return err ()
+  wantReplyOut := pkt[wrOff] != 0
+  return ok ()
+
+/- Decode one `SSH_MSG_CHANNEL_REQUEST` packet into `req`, storing its first string in `ptyCmd`
+and terminal modes/secondary string in `modesBuf`. Unrecognized requests decode as
+`reqKindUnknown` with their `wantReply` flag preserved. -/
 public mp def serverDecodeChannelReq (pkt : &[UInt8])
-  (ptyCmd : &mut Arr UInt8 256) (bufB : &mut Arr UInt8 sessionBannerMax)
+  (ptyCmd : &mut Arr UInt8 256) (modesBuf : &mut Arr UInt8 512)
   (req : &mut DecodedChanReq)
   requires True
   ensures (result = ok () → req'.str1Len ≤ 256) : Result Unit Unit := do
   let mut reqR := pkt.reader
   match decodeChannelRequestExec (&mut reqR) (&mut ptyCmd[0...<256])
-      (&mut bufB[0...<sessionBannerMax]) with
-  | err _ =>
-    return err ()
+      (&mut modesBuf[0...<512]) with
   | ok d =>
     if d.str1Len > 256 then
       return err ()
@@ -169,6 +236,15 @@ public mp def serverDecodeChannelReq (pkt : &[UInt8])
       req.rows := d.rows
       req.str1Len := d.str1Len.toUInt64
       return ok ()
+  | err _ =>
+    let mut wr := false
+    try? decodeUnknownChannelReq pkt (&mut wr)
+    req.kind := reqKindUnknown
+    req.wantReply := wr
+    req.cols := 0
+    req.rows := 0
+    req.str1Len := 0
+    return ok ()
 
 /- Check whether `ptyCmd[0..<4]` equals `"sftp"`. -/
 public mp def serverIsSftpSubsystem (ptyCmd : &Arr UInt8 256)
@@ -179,7 +255,8 @@ public mp def serverIsSftpSubsystem (ptyCmd : &Arr UInt8 256)
 
 /- Handle a decoded `SSH_MSG_CHANNEL_REQUEST` using bundled `PacketPipe`, `PacketSec`,
 `DecodedChanReq`, and `PtyProcState`. Returns `0` (stay `.channelOpen`), `1` (`.sftpReady`),
-`2` (`.shellActive`), or `3` (reject). -/
+`2` (`.shellActive`), or `3` (reject). Unknown requests reply `CHANNEL_FAILURE` iff `wantReply`
+and keep the channel open. -/
 public mp def serverHandleChannelReqIo (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (chan : &mut Sftp.Channel) (ptsNameBuf : &mut Arr UInt8 32)
   (ptyCmd : &Arr UInt8 256) (req : &DecodedChanReq) (proc : &mut PtyProcState)
@@ -194,7 +271,7 @@ public mp def serverHandleChannelReqIo (pipe : &mut PacketPipe) (psec : &mut Pac
     proc.ptyCols := if req.cols == 0 then ptyDefaultCols else req.cols.toUInt64
     proc.ptyRows := if req.rows == 0 then ptyDefaultRows else req.rows.toUInt64
     if req.wantReply then
-      match sendChannelCtrl sshMsgChannelSuccess (&mut pipe) (&mut psec) with
+      match sendChannelCtrlTo sshMsgChannelSuccess chan.remoteId (&mut pipe) (&mut psec) with
       | err _ => return 3
       | ok _ => return 0
     else
@@ -205,7 +282,7 @@ public mp def serverHandleChannelReqIo (pipe : &mut PacketPipe) (psec : &mut Pac
     else if !serverIsSftpSubsystem (&ptyCmd) then
       return 3
     else
-      match serverSendChannelSuccess (&mut pipe) (&mut psec) (&mut chan) with
+      match serverSendChannelSuccess (&mut pipe) (&mut psec) (&mut chan) req.wantReply with
       | err _ => return 3
       | ok _ => return 1
   else if req.kind == reqKindShell then
@@ -223,13 +300,18 @@ public mp def serverHandleChannelReqIo (pipe : &mut PacketPipe) (psec : &mut Pac
       | ok _ => return 2
   else if req.kind == reqKindEnv then
     if req.wantReply then
-      match sendChannelCtrl sshMsgChannelSuccess (&mut pipe) (&mut psec) with
+      match sendChannelCtrlTo sshMsgChannelSuccess chan.remoteId (&mut pipe) (&mut psec) with
       | err _ => return 3
       | ok _ => return 0
     else
       return 0
   else
-    return 3
+    if req.wantReply then
+      match sendChannelCtrlTo sshMsgChannelFailure chan.remoteId (&mut pipe) (&mut psec) with
+      | err _ => return 3
+      | ok _ => return 0
+    else
+      return 0
 
 /- Receive and decode one `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` without touching `r.chan`. -/
 public mp def serverRecvAndDecodeChannelReq (r : &mut ServerRoot) (req : &mut DecodedChanReq)
@@ -238,11 +320,11 @@ public mp def serverRecvAndDecodeChannelReq (r : &mut ServerRoot) (req : &mut De
   r'.phase = r.phase ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.chan = r.chan ∧
   r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧ r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧
   (result = ok () → req'.str1Len ≤ 256) : Result Unit Unit := do
-  let n := try? recvPkt (&mut r.pipe) (&mut r.pipeSec)
+  let n := try? recvAppPkt (&mut r.pipe) (&mut r.pipeSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   try? serverDecodeChannelReq (&r.pipe.io.pkt[0...<n]) (&mut r.pty.ptyCmd)
-    (&mut r.scratch.bufB) (&mut req)
+    (&mut r.pty.modesBuf) (&mut req)
   if req.str1Len > 256 then
     return err ()
   return ok ()
@@ -270,7 +352,7 @@ public mp def serverChannelOpenInner (r : &mut ServerRoot)
   return ok next
 
 /- Handle an `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` (`"pty-req"`, `"sftp"`, `"shell"`,
-`"exec"`, `"env"`). -/
+`"exec"`, `"env"`, or unknown requests). -/
 public mp def serverStepChannelOpen (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures ServerRoot.Inv r' : Unit := do
   match serverChannelOpenInner (&mut r) with
@@ -286,24 +368,29 @@ public mp def serverStepChannelOpen (r : &mut ServerRoot)
       serverFailReject (&mut r)
 
 /- Process one decrypted SSH packet received during `.shellActive`.
-Returns `ok 0` to continue, `ok 1` on `EOF`, `ok 2` on close, or `err ()` on protocol error. -/
+Returns `ok 0` to continue, `ok 1` on `EOF`, `ok 2` on close, `ok 3` to send `CHANNEL_FAILURE`,
+or `err ()` on protocol error. Writes received `CHANNEL_DATA` length to `dataLenOut` for window
+replenishment. -/
 public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMasterFd : UInt64)
-  (shellInBuf : &mut Arr UInt8 1024) (bufA bufB : &mut Arr UInt8 sessionBannerMax)
+  (shellInBuf : &mut Arr UInt8 sessionPayloadMax) (bufA : &mut Arr UInt8 sessionBannerMax)
+  (modesBuf : &mut Arr UInt8 512) (dataLenOut : &mut UInt32)
   requires 1 ≤ pkt.len ∧ pkt.len ≤ sessionPayloadMax ensures True : Result Unit UInt64 := do
+  dataLenOut := 0
   let msg := pkt[0]
   if msg == sshMsgChannelData then
-    match parseChannelData1024 pkt (&mut shellInBuf) with
+    match parseChannelDataSlice pkt sessionPayloadMax (&mut shellInBuf[0...<sessionPayloadMax]) with
     | err _ =>
       return err ()
     | ok dlen =>
-      if dlen > 0 && dlen ≤ 1024 && ptyOpen then
+      dataLenOut := dlen.toUInt32
+      if dlen > 0 && dlen ≤ sessionPayloadMax && ptyOpen then
         if !Io.writeAll ptyMasterFd (&shellInBuf[0...<dlen]) then
           return ok 2
       return ok 0
   else if msg == Sftp.sshMsgChannelRequest then
     let mut reqR := pkt.reader
     match decodeChannelRequestExec (&mut reqR) (&mut bufA[0...<sessionBannerMax])
-        (&mut bufB[0...<sessionBannerMax]) with
+        (&mut modesBuf[0...<512]) with
     | ok d =>
       if d.kind == reqKindWindowChange && ptyOpen then
         let rows := if d.rows == 0 then ptyDefaultRows else d.rows.toUInt64
@@ -311,9 +398,18 @@ public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMast
         match trySetWinsize ptyMasterFd rows cols with
         | ok _ => return ok 0
         | err _ => return ok 0
+      if d.wantReply then
+        return ok 3
       return ok 0
     | err _ =>
-      return ok 0
+      let mut wr := false
+      match decodeUnknownChannelReq pkt (&mut wr) with
+      | ok _ =>
+        if wr then
+          return ok 3
+        return ok 0
+      | err _ =>
+        return ok 0
   else if msg == sshMsgChannelEof then
     return ok 1
   else if msg == sshMsgChannelClose then
@@ -324,26 +420,31 @@ public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMast
 public mp def serverPollReadPty (r : &mut ServerRoot) (revPty : UInt64) (doneOut : &mut Bool)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive
   ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
-  if !doneOut && (revPty &&& pollIn) != 0 then
+  if !doneOut && (revPty &&& (pollIn ||| pollHup)) != 0 then
     let n := fdRead r.pty.proc.ptyMasterFd (&mut r.pty.shellInBuf[0...<1024])
     if n > 0 && n ≤ 1024 then
       let dlen := n.toUsize
-      let plen := buildChannelData1024 (&r.pty.shellInBuf[0...<dlen]) (&mut r.pty.shellOutBuf)
+      let plen := buildChannelDataTo r.chan.remoteId (&r.pty.shellInBuf[0...<dlen])
+        (&mut r.pty.shellOutBuf[0...<sessionPayloadMax])
       if plen ≥ 1 && plen ≤ sessionPayloadMax then
         match sendPkt (&r.pty.shellOutBuf[0...<plen]) (&mut r.pipe) (&mut r.pipeSec) with
         | err _ => doneOut := true
         | ok _ => let _ := 0
     else if n == 0 || (n < 0 && n != errAgain) then
       doneOut := true
-  else if !doneOut && (revPty &&& (pollHup ||| pollErr)) != 0 then
+    else if (revPty &&& (pollHup ||| pollErr)) != 0 then
+      doneOut := true
+  else if !doneOut && (revPty &&& pollErr) != 0 then
     doneOut := true
 
-/- Receive and process one SSH packet during `.shellActive` (shared by poll & drain). -/
-public mp def serverStepShellDrain (r : &mut ServerRoot)
-  (doneOut failOut : &mut Bool)
-  requires ServerRoot.Inv r ∧ r.phase = .shellActive
-  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
-  match recvPkt (&mut r.pipe) (&mut r.pipeSec) with
+/- Receive and process one SSH packet during `.shellActive` without mutating `ServerRoot`. -/
+private mp def serverDrainOnePkt (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  (remoteId : UInt32) (ptyOpen : Bool) (ptyMasterFd : UInt64)
+  (shellInBuf : &mut Arr UInt8 sessionPayloadMax)
+  (bufA : &mut Arr UInt8 256) (modesBuf : &mut Arr UInt8 512)
+  (remoteEof remoteClose doneOut failOut : &mut Bool)
+  ensures pipe'.cipher.active = pipe.cipher.active ∧ pipe'.cipher.epoch = pipe.cipher.epoch : Unit := do
+  match recvAppPkt (&mut pipe) (&mut psec) with
   | err _ =>
     doneOut := true
   | ok n =>
@@ -351,16 +452,36 @@ public mp def serverStepShellDrain (r : &mut ServerRoot)
       doneOut := true
       failOut := true
     else
-      match serverHandleShellPacket (&r.pipe.io.pkt[0...<n]) r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
-          (&mut r.pty.shellInBuf) (&mut r.scratch.bufA) (&mut r.scratch.bufB) with
+      let mut dataLen : UInt32 := 0
+      match serverHandleShellPacket (&pipe.io.pkt[0...<n]) ptyOpen ptyMasterFd
+          (&mut shellInBuf) (&mut bufA) (&mut modesBuf) (&mut dataLen) with
       | err _ =>
         doneOut := true
         failOut := true
       | ok code =>
+        if dataLen > 0 then
+          match sendWindowAdjust remoteId dataLen (&mut pipe) (&mut psec) with
+          | ok _ => let _ := 0
+          | err _ => doneOut := true
         if code == 1 then
-          r.pty.remoteEof := true
+          remoteEof := true
         else if code == 2 then
+          remoteClose := true
           doneOut := true
+        else if code == 3 then
+          match sendChannelCtrlTo sshMsgChannelFailure remoteId (&mut pipe) (&mut psec) with
+          | ok _ => let _ := 0
+          | err _ => doneOut := true
+
+/- Receive and process one SSH packet during `.shellActive` (shared by poll & drain). -/
+public mp def serverStepShellDrain (r : &mut ServerRoot)
+  (doneOut failOut : &mut Bool)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive
+  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  serverDrainOnePkt (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId r.pty.proc.ptyOpen
+    r.pty.proc.ptyMasterFd (&mut r.pty.shellInBuf) (&mut r.scratch.bufA)
+    (&mut r.pty.modesBuf) (&mut r.pty.remoteEof) (&mut r.pty.remoteClose)
+    (&mut doneOut) (&mut failOut)
 
 /- Handle `revSock` readiness during `serverStepShellPoll`. -/
 public mp def serverPollReadSock (r : &mut ServerRoot)

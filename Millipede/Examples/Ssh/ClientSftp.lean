@@ -93,7 +93,7 @@ public mp def clientSftpRecv (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (bufC : &mut Arr UInt8 sessionBannerMax) (minReplyLen : usize)
   requires sftpHdrLen ≤ minReplyLen ∧ minReplyLen ≤ sessionBannerMax ensures
   pipe'.cipher.active = pipe.cipher.active ∧ (∀ pt, result = ok pt → True) : Result Unit UInt8 := do
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   return clientParseSftpType (&pipe.io.pkt[0...<n]) (&mut bufC) minReplyLen
@@ -154,7 +154,7 @@ public mp def clientCloseChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec
   Result Unit Unit := do
   Sftp.Channel.closeChan (&mut ch)
   try? sendChannelCtrl sshMsgChannelClose (&mut pipe) (&mut psec)
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelClose then
     return err ()
   return ok ()
@@ -204,7 +204,7 @@ public mp def clientSftpLargeRpc (pipe : &mut PacketPipe) (psec : &mut PacketSec
   if dl == 0 || dl > sessionPayloadMax then
     return err ()
   try? sendPkt (&kexOutBuf[0...<dl]) (&mut pipe) (&mut psec)
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelData then
     return err ()
   return clientParseLargeSftpReply (&pipe.io.pkt[0...<n]) (&mut sftpBuf) (&mut replyLen)

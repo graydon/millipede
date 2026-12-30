@@ -14,9 +14,9 @@ and client reactors.
 - `PacketSec` groups the guarded AEAD `CipherKeys` and secret plaintext wire staging buffer `ptSec`
   separately from long-term identity keys so both can be borrowed concurrently.
 - `KeyFileScratch` groups the four scratch buffers required to parse OpenSSH Ed25519 key files.
-- `sendPkt`, `recvPkt`, `sendChannelCtrl`, `unwrapSftpChannelData`, `decodeSftpSlot`,
-  `closeQuietly`, zeroization routines, banner/KEXINIT helpers, and random cookie helpers unify
-  shared server and client logic in one `mp unit`.
+- `sendPkt`, `recvPkt`, `recvAppPkt`, `sendChannelCtrlTo`, `sendWindowAdjust`,
+  `unwrapSftpChannelData`, `decodeSftpSlot`, `closeQuietly`, zeroization routines, banner/KEXINIT
+  helpers, and random cookie helpers unify shared server and client logic in one `mp unit`.
 -/
 
 set_option experimental.vcgen true
@@ -31,6 +31,22 @@ open Millipede.Examples.Ssh.Base64 Millipede.Examples.Ssh.KexAuth
 open Millipede.Examples.Ssh.Channel Millipede.Examples.Ssh.Keys Millipede.Examples.Ssh.Sftp
 open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
+
+/-- RFC 8308 `SSH_MSG_EXT_INFO` (7). -/
+public abbrev sshMsgExtInfo : UInt8 :=
+  7
+
+/-- RFC 4254 §4 `SSH_MSG_GLOBAL_REQUEST` (80). -/
+public abbrev sshMsgGlobalRequest : UInt8 :=
+  80
+
+/-- RFC 4254 §4 `SSH_MSG_REQUEST_FAILURE` (82). -/
+public abbrev sshMsgRequestFailure : UInt8 :=
+  82
+
+/-- Wire length of `SSH_MSG_CHANNEL_WINDOW_ADJUST` (9 bytes). -/
+public abbrev sessionWindowAdjustLen : usize :=
+  9
 
 /-- Public transport pipe bundling the output descriptor, buffered `IoStream`, and `CipherState`.
 This is data. -/
@@ -100,6 +116,14 @@ public theorem trace_calls_eq (name : ExternName) (e : Event) :
     Trace.Calls name e = (e.call.name = name) :=
   rfl
 
+/-- Any trace consisting solely of calls to syscall `n` satisfies `Trace.Always IsSyscallEvent`.
+Applies `Trace.Always.mono` pointwise. -/
+@[grind ->]
+public theorem trace_always_isSyscall_of_calls (n : Nat) (w : List Event)
+    (h : Trace.Always (Trace.Calls (.syscall n)) w) :
+    Trace.Always IsSyscallEvent w :=
+  Trace.Always.mono h fun _ he => Or.inl ⟨n, he⟩
+
 /- Close a file descriptor, ignoring any close error. -/
 public mp def closeQuietly (fd : UInt64)
   ensures Trace.Always (Trace.Calls (.syscall 3)) events : Unit := do
@@ -125,11 +149,11 @@ mp prove zeroizeSecretWire32At by
   all_goals simp_all [zeroizeSecretWire32At.Pre, sizeMax_eq]
   all_goals first | trivial | omega
 
-/- Zeroize a `Secret UInt8` wire buffer on close or error. -/
+/- Zeroize a `sessionWireMax` (`130 * 32 = 4160`) `Secret UInt8` wire buffer on close or error. -/
 set_option mp.autoProve false in
 public mp def zeroizeSecretWire (buf : &mut Arr (Secret UInt8) sessionWireMax)
   ensures True : Unit := do
-  for c in 0...<64 invariant _ _ => True do
+  for c in 0...<130 invariant _ _ => True do
     let base : usize := c * 32
     zeroizeSecretWire32At (&mut buf) base
 
@@ -155,13 +179,13 @@ public mp def fillSecretKey32 (val : UInt8) (out : &mut Arr (Secret UInt8) 32) :
   for i in 0...<32 do
     out[i] := val
 
-/- Copy banner bytes up to CR/LF/NUL (at most 64 bytes) into `dst`. -/
-public mp def extractBannerId (src : &Arr UInt8 sessionBannerMax) (dst : &mut Arr UInt8 64)
-  ensures result ≤ 64 : usize := do
+/- Copy banner bytes up to CR/LF/NUL (at most 253 bytes per RFC 4253 §4.2) into `dst`. -/
+public mp def extractBannerId (src : &Arr UInt8 sessionBannerMax) (dst : &mut Arr UInt8 256)
+  ensures result ≤ 256 : usize := do
   let mut len : usize := 0
   let mut done := false
-  for i in 0...<64
-      invariant _ _ => len' ≤ 64 do
+  for i in 0...<253
+      invariant _ _ => len' ≤ 253 do
     if !done then
       let b := src[i]
       if b == crByte then
@@ -171,16 +195,27 @@ public mp def extractBannerId (src : &Arr UInt8 sessionBannerMax) (dst : &mut Ar
       else if b == 0 then
         done := true
       else
-        if len < 64 then
+        if len < 253 then
           dst[len] := b
           len := len + 1
   return len
 
-/- Copy `src` (`src.len ≤ 300`) into `dst`. -/
-public mp def copyU8Arr300 (src : &[UInt8]) (dst : &mut Arr UInt8 300) requires
-  src.len ≤ 300 ensures result ≤ 300 : usize := do
+/- Copy `src` (`src.len ≤ 2048`) into `dst`. -/
+public mp def copyU8Arr2048 (src : &[UInt8]) (dst : &mut Arr UInt8 2048) requires
+  src.len ≤ 2048 ensures result ≤ 2048 : usize := do
   let mut i : usize := 0
-  for idx in 0...<300
+  for idx in 0...<2048
+      invariant _ _ => i' ≤ src.len do
+    if idx < src.len then
+      dst[idx] := src[idx]
+      i := idx + 1
+  return i
+
+/- Copy `src` (`src.len ≤ 512`) into `dst`. -/
+public mp def copyU8Arr512 (src : &[UInt8]) (dst : &mut Arr UInt8 512) requires
+  src.len ≤ 512 ensures result ≤ 512 : usize := do
+  let mut i : usize := 0
+  for idx in 0...<512
       invariant _ _ => i' ≤ src.len do
     if idx < src.len then
       dst[idx] := src[idx]
@@ -189,14 +224,14 @@ public mp def copyU8Arr300 (src : &[UInt8]) (dst : &mut Arr UInt8 300) requires
 
 /- Check whether `hay` contains `needle` as a contiguous subslice. -/
 public mp def sliceContains (hay needle : &[UInt8]) requires
-  hay.len ≤ 2048 ∧ needle.len ≤ 64 ensures True : Bool := do
+  hay.len ≤ 4096 ∧ needle.len ≤ 64 ensures True : Bool := do
   if needle.len == 0 then
     return true
   if hay.len < needle.len then
     return false
   let mut found := false
   let limit := hay.len - needle.len + 1
-  for i in 0...<2048 invariant _ _ => True do
+  for i in 0...<4096 invariant _ _ => True do
     if !found && i < limit then
       if sliceEq (&hay[i...<i + needle.len]) needle then
         found := true
@@ -219,7 +254,7 @@ public mp def kexInitHasToken (pkt tok : &[UInt8]) requires
     | err _ => return false
     | ok klen =>
       let rem := r.restSlice
-      if klen > 1024 || klen.toUsize > rem.len then
+      if klen > 2048 || klen.toUsize > rem.len then
         return false
       return sliceContains (&rem[0...<klen.toUsize]) tok
 
@@ -273,16 +308,102 @@ public mp def recvPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec) ensures
   Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit usize := do
   return recvStreamPacket (&mut pipe.io) (&mut pipe.cipher) (&psec.cipherKeys) (&mut psec.ptSec)
 
-/- Encode and send a 5-byte channel control message (`CHANNEL_SUCCESS`, `CHANNEL_EOF`, or
-`CHANNEL_CLOSE`) on channel 0. -/
-public mp def sendChannelCtrl (msgType : UInt8) (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+/- Parse the `want_reply` byte of an `SSH_MSG_GLOBAL_REQUEST` (80) packet. -/
+private mp def parseGlobalReqWantReply (pkt : &[UInt8]) (n : usize)
+  requires 1 ≤ n ∧ n ≤ pkt.len ensures True : Bool := do
+  if n < 6 then
+    return false
+  let s := &pkt[1...<n]
+  let mut r := s.reader
+  match Codec.readBE4 (&mut r) with
+  | err _ => return false
+  | ok nameLen64 =>
+    if nameLen64 > 256 then
+      return false
+    let wrOff := 5 + nameLen64.toUsize
+    if wrOff ≥ n then
+      return false
+    return pkt[wrOff] != 0
+
+/- Receive the next application-level SSH packet post-`NEWKEYS`: skips `SSH_MSG_IGNORE` (2),
+`SSH_MSG_DEBUG` (4), `SSH_MSG_EXT_INFO` (7), and `SSH_MSG_CHANNEL_WINDOW_ADJUST` (93), and
+replies `SSH_MSG_REQUEST_FAILURE` (82) to `SSH_MSG_GLOBAL_REQUEST` (80) when `want_reply != 0`. -/
+public mp def recvAppPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec) ensures
+  pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  pipe'.cipher.epoch = pipe.cipher.epoch ∧
+  psec'.cipherKeys = psec.cipherKeys ∧
+  (∀ n, result = ok n → 1 ≤ n ∧ n ≤ sessionPayloadMax) ∧
+  Trace.Always IsSyscallEvent events : Result Unit usize := do
+  let mut done := false
+  let mut failed := false
+  let mut outLen : usize := 0
+  for _ in 0...<32
+      invariant _ _ =>
+        pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+        pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys ∧
+        (done' = true → 1 ≤ outLen' ∧ outLen' ≤ sessionPayloadMax) ∧
+        Trace.Always IsSyscallEvent events do
+    if !done && !failed then
+      match recvPkt (&mut pipe) (&mut psec) with
+      | err _ => failed := true
+      | ok n =>
+        if n < 1 || n > sessionPayloadMax then
+          failed := true
+        else if pipe.cipher.active then
+          let msg := pipe.io.pkt[0]
+          if msg == sshMsgIgnore || msg == sshMsgDebug || msg == sshMsgExtInfo ||
+              msg == sshMsgChannelWindowAdjust then
+            let _ := 0
+          else if msg == sshMsgGlobalRequest then
+            if parseGlobalReqWantReply (&pipe.io.pkt) n then
+              let mut failPkt : Arr UInt8 1 := .replicate _ 0
+              failPkt[0] := sshMsgRequestFailure
+              match sendPkt (&failPkt[0...<1]) (&mut pipe) (&mut psec) with
+              | ok _ => let _ := 0
+              | err _ => failed := true
+          else
+            outLen := n
+            done := true
+        else
+          outLen := n
+          done := true
+  if done && !failed then
+    return ok outLen
+  return err ()
+
+/- Encode and send a 5-byte channel control message (`CHANNEL_SUCCESS`, `CHANNEL_FAILURE`,
+`CHANNEL_EOF`, or `CHANNEL_CLOSE`) addressed to `recipientId`. -/
+public mp def sendChannelCtrlTo (msgType : UInt8) (recipientId : UInt32)
+  (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
   pipe'.cipher.epoch = pipe.cipher.epoch ∧
   psec'.cipherKeys = psec.cipherKeys ∧
   Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let mut buf : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
-  encodeChannelCtrl msgType (&mut buf)
+  encodeChannelCtrlTo msgType recipientId (&mut buf)
   return sendPkt (&buf[0...<sessionChannelCtrlLen]) (&mut pipe) (&mut psec)
+
+/- Encode and send a 5-byte channel control message on channel 0. -/
+public mp def sendChannelCtrl (msgType : UInt8) (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  pipe'.cipher.epoch = pipe.cipher.epoch ∧
+  psec'.cipherKeys = psec.cipherKeys ∧
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
+  return sendChannelCtrlTo msgType 0 (&mut pipe) (&mut psec)
+
+/- Encode and send `SSH_MSG_CHANNEL_WINDOW_ADJUST` (93) to `recipientId`. -/
+public mp def sendWindowAdjust (recipientId bytesToAdd : UInt32)
+  (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  pipe'.cipher.epoch = pipe.cipher.epoch ∧
+  psec'.cipherKeys = psec.cipherKeys ∧
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
+  let mut buf : Arr UInt8 sessionWindowAdjustLen := .replicate _ 0
+  let mut w := buf.writer
+  Codec.writeU8 (&mut w) sshMsgChannelWindowAdjust
+  Codec.writeBE4 (&mut w) recipientId.toUInt64
+  Codec.writeBE4 (&mut w) bytesToAdd.toUInt64
+  return sendPkt (&buf[0...<sessionWindowAdjustLen]) (&mut pipe) (&mut psec)
 
 /- Unwrap an SFTP packet from an `SSH_MSG_CHANNEL_DATA` payload into `sftpBuf`, returning its
 byte length. -/

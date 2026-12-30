@@ -37,7 +37,7 @@ public abbrev maxTermLen : Nat :=
 
 /-- Maximum length in bytes of RFC 4254 §8 encoded terminal modes. -/
 public abbrev maxModesLen : Nat :=
-  256
+  512
 
 /-- Maximum length in bytes of an `exec` command string. -/
 public abbrev maxCmdLen : Nat :=
@@ -61,7 +61,7 @@ public abbrev maxReqStr1Len : Nat :=
 
 /-- Output buffer size for the secondary variable-length string of a channel request. -/
 public abbrev maxReqStr2Len : Nat :=
-  256
+  512
 
 /-- Maximum length in bytes of a channel request type name. -/
 public abbrev maxChanReqTypeLen : Nat :=
@@ -69,7 +69,7 @@ public abbrev maxChanReqTypeLen : Nat :=
 
 /-- Maximum wire size in bytes of a supported `SSH_MSG_CHANNEL_REQUEST` message. -/
 public abbrev maxChanReqWireLen : Nat :=
-  512
+  1024
 
 /-- RFC 4254 §8 opcode terminating encoded terminal modes (`TTY_OP_END`). -/
 public abbrev ttyOpEnd : UInt8 :=
@@ -999,7 +999,7 @@ mp prove validateTermModes by
       | omega
   case post.then =>
     have := r.inside
-    have hgt : 256 < r.hi - r.lo := by
+    have hgt : 512 < r.hi - r.lo := by
       first
       | omega
       | exact of_decide_eq_true h_then
@@ -1056,7 +1056,7 @@ mp prove validateTermModes by
           u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
       fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
     refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 256 := by
+    have hle256 : r.hi - r.lo ≤ 512 := by
       first
       | omega
       | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
@@ -1112,7 +1112,7 @@ mp prove validateTermModes by
     refine
       ⟨total, ?_, by
         simp at hlen; omega, hnil⟩
-    have hle256 : r.hi - r.lo ≤ 256 := by
+    have hle256 : r.hi - r.lo ≤ 512 := by
       first
       | omega
       | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
@@ -1172,7 +1172,7 @@ mp prove validateTermModes by
         rw [List.length_cons, decodeTermModesFrom]
         simp only [parser_bind, parser_pure, bindP, u8_cons, h_then, ↓reduceIte, eofP]
     refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 256 := by
+    have hle256 : r.hi - r.lo ≤ 512 := by
       first
       | omega
       | exact Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
@@ -1209,7 +1209,7 @@ mp prove validateTermModes by
       rw [if_neg (by omega)]
       rfl
     refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 256 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
+    have hle256 : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
     rw [decodeTermModes,
       ite_eq_left
         (by
@@ -1252,7 +1252,7 @@ mp prove validateTermModes by
       rw [hrest_eq (by assumption) (by assumption)] at hbe_none
       rw [hrest_r (by assumption) (by assumption), hbe_none]
     refine ⟨by omega, ?_⟩
-    have hle256 : r.hi - r.lo ≤ 256 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
+    have hle256 : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
     rw [decodeTermModes,
       ite_eq_left
         (by
@@ -1290,7 +1290,7 @@ mp prove validateTermModes by
       omega
     have _ := modesPrefix_len hpref
     have hrl := Window.rest_length_of_slice r_data r
-    have _ : r.hi - r.lo ≤ 256 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
+    have _ : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
     simp only [Window.rest] at hrl
     refine ⟨by omega, ?_⟩
     rw [if_neg hf, if_neg hs]
@@ -1351,8 +1351,8 @@ mp prove validateTermModes by
     have hrl : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
     simp only [Window.rest] at hrl
     rw [hrl] at hlen
-    have h256 : ({ lo := 0, hi := 256 } : Range Nat).toList.length = 256 := length_range_usize 256
-    have hlo : r.hi - r.lo ≤ 256 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
+    have h256 : ({ lo := 0, hi := 512 } : Range Nat).toList.length = 512 := length_range_usize 512
+    have hlo : r.hi - r.lo ≤ 512 := Nat.not_lt.mp (fun h => h_else (decide_eq_true h))
     omega
 
 /-! ## Executable RFC 4254 §6 channel request decoder and encoder -/
@@ -1667,7 +1667,7 @@ mp prove decodePtyBody by
     simp_all only []
   case
     post.ok.ok.ok.ok.ok.err =>
-    have hxlen : 256 ≤ x.toList.length := by
+    have hxlen : 512 ≤ x.toList.length := by
       have heq : x.toList = str2Out.toList := by assumption
       rw [heq]; omega
     have hn := lp_err_none hxlen (h_readLengthPrefixed_2.1.2 h_err)
@@ -2222,7 +2222,7 @@ mp prove decodeChannelReqBodyExec by
     refine
       ⟨?_, rfl, by
         dsimp only; exact Nat.le_trans hm1 (by decide), by
-        dsimp only; exact hm2⟩
+        dsimp only; exact Nat.le_trans hm2 (by decide)⟩
     simp only [Window.rest]
     have hlp_s :
       ∀ {s1 s2 : Slice UInt8} {a b c d e f : Nat} {u : Window a b} {v1 : Window e f}
@@ -2309,7 +2309,7 @@ private theorem slice_eq_take_rest {r_data s : Slice UInt8} {n a b c d : Nat} {w
       show w'.lo + n - w'.lo = n by omega]
 
 private theorem decode_chan_req_prefix {r_data : Slice UInt8} {r : Window 0 r_data.toList.length}
-    (h : ¬decide (512 < r.hi - r.lo) = true) :
+    (h : ¬decide (1024 < r.hi - r.lo) = true) :
     (Window.rest r_data r).length ≤ maxChanReqWireLen := by
   rw [Window.rest_length_of_slice]
   dsimp only [maxChanReqWireLen]

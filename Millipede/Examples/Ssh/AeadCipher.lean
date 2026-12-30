@@ -419,15 +419,15 @@ mp def sshNonceOfBE (seq : UInt64) (out : &mut Arr LE4 3)
   sshNonceOfDir true seq (&mut out)
 
 set_option mp.autoProve false in
-mp def widenSlice2048 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 2048)
-    requires src.len ≤ 2048
-    ensures ∀ i (h : i < src.len ∧ i < 2048), (declassify dst'[i]).toNat = src[i].toNat : Unit := do
-  for i in 0...<min src.len 2048 invariant pref _ =>
-      ∀ j (h : j < src.len ∧ j < 2048), j < pref.length → (declassify dst'[j]).toNat = src[j].toNat do
+mp def widenSlice4160 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 4160)
+    requires src.len ≤ 4160
+    ensures ∀ i (h : i < src.len ∧ i < 4160), (declassify dst'[i]).toNat = src[i].toNat : Unit := do
+  for i in 0...<min src.len 4160 invariant pref _ =>
+      ∀ j (h : j < src.len ∧ j < 4160), j < pref.length → (declassify dst'[j]).toNat = src[j].toNat do
     let b : Secret UInt8 := src[i]
     dst[i] := b
 
-mp prove widenSlice2048 by
+mp prove widenSlice4160 by
   mp_vcgen
   case loop_entry.i => simp_all
   case loop_step.i.then =>
@@ -441,25 +441,29 @@ mp prove widenSlice2048 by
     simp only [List.length_append, List.length_singleton] at hl
     simp only [Vector.getElem_set]
     split
-    · subst_vars; simp [Slice.toVector, declassify]
+    · subst_vars
+      simp [Slice.toVector, declassify]
     · exact hinv j hj (by omega)
   case loop_exit.i =>
-    simp only [widenSlice2048.Post] at *
-    have h2048 : ({ lo := 0, hi := 2048 } : Range Nat).toList.length = 2048 := by simp [Range.toList]
-    rw [h2048] at hinv
+    simp only [widenSlice4160.Post] at *
+    have h4160 : ({ lo := 0, hi := 4160 } : Range Nat).toList.length = 4160 := by simp [Range.toList]
+    rw [h4160] at hinv
     intro j hj
     exact hinv j hj (by omega)
-  all_goals (obtain ⟨rfl, -⟩ := Range.split_usize hsplit; simp_all [widenSlice2048.Pre, Slice.len]; try omega)
+  all_goals
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp_all [widenSlice4160.Pre, Slice.len]
+    try omega
 
 set_option mp.autoProve false in
-mp def declassifySlice2048 (src : &Arr (Secret UInt8) 2048) (n : usize) (dst : &mut [UInt8])
-    requires n ≤ 2048 ∧ n ≤ dst.len
-    ensures ∀ i (h : i < n ∧ i < 2048 ∧ i < dst.len), dst'[i].toNat = (declassify src[i]).toNat : Unit := do
-  for i in 0...<min n 2048 invariant pref _ =>
-      ∀ j (h : j < n ∧ j < 2048 ∧ j < dst.len), j < pref.length → dst'[j].toNat = (declassify src[j]).toNat do
+mp def declassifySlice4160 (src : &Arr (Secret UInt8) 4160) (n : usize) (dst : &mut [UInt8])
+    requires n ≤ 4160 ∧ n ≤ dst.len
+    ensures ∀ i (h : i < n ∧ i < 4160 ∧ i < dst.len), dst'[i].toNat = (declassify src[i]).toNat : Unit := do
+  for i in 0...<min n 4160 invariant pref _ =>
+      ∀ j (h : j < n ∧ j < 4160 ∧ j < dst.len), j < pref.length → dst'[j].toNat = (declassify src[j]).toNat do
     dst[i] := declassify src[i]
 
-mp prove declassifySlice2048 by
+mp prove declassifySlice4160 by
   mp_vcgen
   case loop_entry.i => simp_all
   case loop_step.i.then =>
@@ -473,15 +477,19 @@ mp prove declassifySlice2048 by
     simp only [List.length_append, List.length_singleton] at hl
     simp only [Vector.getElem_set]
     split
-    · subst_vars; simp [declassify]
+    · subst_vars
+      simp [declassify]
     · exact hinv j hj (by omega)
   case loop_exit.i =>
-    simp only [declassifySlice2048.Post] at *
-    have h2048 : ({ lo := 0, hi := 2048 } : Range Nat).toList.length = 2048 := by simp [Range.toList]
-    rw [h2048] at hinv
+    simp only [declassifySlice4160.Post] at *
+    have h4160 : ({ lo := 0, hi := 4160 } : Range Nat).toList.length = 4160 := by simp [Range.toList]
+    rw [h4160] at hinv
     intro j hj
     exact hinv j hj (by omega)
-  all_goals (obtain ⟨rfl, -⟩ := Range.split_usize hsplit; simp_all [declassifySlice2048.Pre, Slice.len]; try omega)
+  all_goals
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp_all [declassifySlice4160.Pre, Slice.len]
+    try omega
 
 set_option mp.autoProve false in
 public mp def copyArr32 (src : &Arr UInt8 32) (dst : &mut Arr UInt8 32)
@@ -561,13 +569,13 @@ using `ptSec` as the secret plaintext staging buffer. Exposes `Rfc8439.aeadSeal`
 `Aead.aeadSeal.Post`. -/
 set_option mp.autoProve false in
 public mp def sshAeadSeal (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &[UInt8])
-    (pt : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 2048) (out : &mut [UInt8]) ensures
+    (pt : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 4160) (out : &mut [UInt8]) ensures
     (∀ n, result = ok n → n = pt.len + 16 ∧
       (out'.toList.map UInt8.toNat).take n =
         Rfc8439.aeadSeal (sshKeyNats key) (sshNonceNatsBE seq)
           (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat)) :
     Result Unit usize := do
-  if pt.len > 2048 then
+  if pt.len > 4160 then
     return err ()
   if aad.len > 256 then
     return err ()
@@ -578,7 +586,7 @@ public mp def sshAeadSeal (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &
   sshAeadKey (&key) (&mut kw)
   let mut nonce : Arr LE4 3 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   sshNonceOfBE seq (&mut nonce)
-  widenSlice2048 pt (&mut ptSec)
+  widenSlice4160 pt (&mut ptSec)
   match aeadSeal (&kw) (&nonce) aad (&ptSec[0...<pt.len]) out with
   | err _ => return err ()
   | ok n => return ok n
@@ -590,28 +598,43 @@ mp prove sshAeadSeal by
   all_goals try have := aad.bounded
   all_goals
     simp only [sshAeadSeal.Pre, sshAeadSeal.Post, sshAeadKey.Pre, sshNonceOfBE.Pre,
-      widenSlice2048.Pre, aeadSeal.Pre, Slice.len, Slice.toList_ofVector,
+      widenSlice4160.Pre, aeadSeal.Pre, Slice.len, Slice.toList_ofVector,
       Vector.length_toList, Scalar.toNat_usize, Scalar.bound_usize, sizeMax, decide_eq_true_eq,
       true_and, and_self, ↓reduceIte, Nat.sub_zero] at *
-  mp_case obligation => exfalso; omega
-  all_goals try (intro _ hn; cases hn)
-  all_goals try (first | trivial | omega |
-    (rename_i hx; first
-      | (have hxl := congrArg List.length hx; simp only [Vector.length_toList] at hxl; omega)
-      | (split at hx <;> {
-          have hxl := congrArg List.length hx
-          simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
-          omega })))
-  all_goals try (rename_i hif _; split at hif <;> {
-    have hxl := congrArg List.length hif
-    simp only [Vector.length_toList] at hxl
-    omega })
+  mp_case obligation =>
+    exfalso
+    omega
+  all_goals
+    try
+      intro _ hn
+      cases hn
+  all_goals
+    try
+      first
+      | trivial
+      | omega
+      | (rename_i hx
+         first
+         | (have hxl := congrArg List.length hx
+            simp only [Vector.length_toList] at hxl
+            omega)
+         | (split at hx <;> {
+             have hxl := congrArg List.length hx
+             simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
+             omega }))
+  all_goals
+    try
+      rename_i hif _
+      split at hif <;> {
+        have hxl := congrArg List.length hif
+        simp only [Vector.length_toList] at hxl
+        omega }
   case post.else.else.else.ok.refl =>
     rename_i h_pt_eq h_aad_eq hif _ hx
     have h_aeadSeal := ‹aeadSeal.Post _ _ _ _ _ _ _›
     have h_sshAeadKey := ‹sshAeadKey.Post _ _ _ _›
     have h_sshNonceOfBE := ‹sshNonceOfBE.Post _ _ _ _›
-    have h_widenSlice2048 := ‹widenSlice2048.Post _ _ _ _›
+    have h_widenSlice4160 := ‹widenSlice4160.Post _ _ _ _›
     obtain ⟨hnEq, hseal⟩ := h_aeadSeal _ ‹_ = ok _›
     refine ⟨?_, ?_⟩
     · split at hif <;> have hlen := congrArg List.length hif <;>
@@ -619,7 +642,8 @@ mp prove sshAeadSeal by
           Slice.len] at hlen hnEq ⊢ <;> omega
     · rw [hx, hseal, h_sshAeadKey, h_sshNonceOfBE]
       congr 1
-      · rw [h_aad_eq]; simp
+      · rw [h_aad_eq]
+        simp
       · have hx2len := congrArg List.length h_pt_eq
         simp only [Vector.length_toList] at hx2len
         apply List.ext_getElem
@@ -629,7 +653,7 @@ mp prove sshAeadSeal by
             omega
         · intro i hi1 hi2
           simp only [List.getElem_map, List.length_map] at hi1 hi2 ⊢
-          have := h_widenSlice2048 i ⟨by simpa [Slice.len, hx2len] using hi2, by omega⟩
+          have := h_widenSlice4160 i ⟨by simpa [Slice.len, hx2len] using hi2, by omega⟩
           split at hif <;> simp_all [declassify]
 
 /- Open `ct` and 16-byte `tag` with `aad` under `key` and big-endian `seq` into `out`
@@ -637,18 +661,18 @@ mp prove sshAeadSeal by
 `Rfc8439.aeadOpen` from `Aead.aeadOpen.Post`. -/
 set_option mp.autoProve false in
 public mp def sshAeadOpen (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &[UInt8])
-    (ct : &[UInt8]) (tag : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 2048)
+    (ct : &[UInt8]) (tag : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 4160)
     (out : &mut [UInt8]) ensures
     (∀ n, result = ok n → n = ct.len ∧
       Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNatsBE seq)
         (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
         (tag.toList.map UInt8.toNat) = some ((out'.toList.map UInt8.toNat).take n)) ∧
-    (result = err () → ct.len > 2048 ∨ aad.len > 256 ∨ tag.len ≠ 16 ∨ out.len < ct.len ∨
+    (result = err () → ct.len > 4160 ∨ aad.len > 256 ∨ tag.len ≠ 16 ∨ out.len < ct.len ∨
       Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNatsBE seq)
         (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
         (tag.toList.map UInt8.toNat) = none) :
     Result Unit usize := do
-  if ct.len > 2048 then
+  if ct.len > 4160 then
     return err ()
   if aad.len > 256 then
     return err ()
@@ -664,7 +688,7 @@ public mp def sshAeadOpen (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &
   match aeadOpen (&kw) (&nonce) aad ct tag (&mut ptSec[0...<ct.len]) with
   | err _ => return err ()
   | ok n =>
-    declassifySlice2048 (&ptSec) ct.len out
+    declassifySlice4160 (&ptSec) ct.len out
     return ok n
 
 mp prove sshAeadOpen by
@@ -675,35 +699,61 @@ mp prove sshAeadOpen by
   all_goals try have := tag.bounded
   all_goals
     simp only [sshAeadOpen.Pre, sshAeadOpen.Post, sshAeadKey.Pre, sshNonceOfBE.Pre,
-      declassifySlice2048.Pre, aeadOpen.Pre, Slice.len, Slice.toList_ofVector,
+      declassifySlice4160.Pre, aeadOpen.Pre, Slice.len, Slice.toList_ofVector,
       Vector.length_toList, sizeMax, bne_iff_ne, ne_eq,
       decide_eq_true_eq, true_and, and_self, ↓reduceIte, Nat.sub_zero] at *
-  mp_case obligation => exfalso; omega
+  mp_case obligation =>
+    exfalso
+    omega
   all_goals
     try (
       refine ⟨fun _ hn => ?_, fun _ => ?_⟩
       · cases hn
-      · try (left; omega)
-        try (right; left; omega)
-        try (right; right; left; omega)
-        try (right; right; right; left; omega))
-  all_goals try (first | trivial | omega |
-    (rename_i hx; first
-      | (have hxl := congrArg List.length hx; simp only [Vector.length_toList] at hxl; omega)
-      | (split at hx <;> {
-          have hxl := congrArg List.length hx
-          simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
-          omega })))
-  all_goals try (rename_i hif _; split at hif <;> {
-    have hxl := congrArg List.length hif
-    simp only [Vector.length_toList] at hxl
-    omega })
+      · try
+          left
+          omega
+        try
+          right
+          left
+          omega
+        try
+          right
+          right
+          left
+          omega
+        try
+          right
+          right
+          right
+          left
+          omega)
+  all_goals
+    try
+      first
+      | trivial
+      | omega
+      | (rename_i hx
+         first
+         | (have hxl := congrArg List.length hx
+            simp only [Vector.length_toList] at hxl
+            omega)
+         | (split at hx <;> {
+             have hxl := congrArg List.length hx
+             simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
+             omega }))
+  all_goals
+    try
+      rename_i hif _
+      split at hif <;> {
+        have hxl := congrArg List.length hif
+        simp only [Vector.length_toList] at hxl
+        omega }
   case post.else.else.else.else.ok =>
     rename_i h_aad_eq h_ct_eq h_tag_eq _ hif2 h_out_eq hx
     have h_aeadOpen := ‹aeadOpen.Post _ _ _ _ _ _ _ _›
     have h_sshAeadKey := ‹sshAeadKey.Post _ _ _ _›
     have h_sshNonceOfBE := ‹sshNonceOfBE.Post _ _ _ _›
-    have h_declassifySlice2048 := ‹declassifySlice2048.Post _ _ _ _ _›
+    have h_declassifySlice4160 := ‹declassifySlice4160.Post _ _ _ _ _›
     refine ⟨fun n hn => ?_, fun h => by cases h⟩
     cases hn
     obtain ⟨hnEq, hopen⟩ := h_aeadOpen.1.1 _ ‹_ = ok _›
@@ -725,7 +775,7 @@ mp prove sshAeadOpen by
     · intro i hi1 hi2
       simp only [List.getElem_take, List.getElem_map, List.length_take, List.length_map] at hi1 hi2 ⊢
       simp only [Vector.length_toList] at hi2
-      have hdec := h_declassifySlice2048 i ⟨by omega, by omega, by simp only [Slice.len, houtlen]; omega⟩
+      have hdec := h_declassifySlice4160 i ⟨by omega, by omega, by simp only [Slice.len, houtlen]; omega⟩
       simp only [declassify] at hdec
       have hxlen := congrArg List.length hx
       simp only [Vector.length_toList] at hxlen
@@ -915,6 +965,161 @@ mp prove decodeEd25519SigBlob by
   all_goals try simp only [decodeEd25519SigBlob.Pre, decodeEd25519SigBlob.Post,
     Scalar.toNat_usize, Scalar.bound_usize, sizeMax, bne_iff_ne, ne_eq] at *
   all_goals first | trivial | omega
+
+
+/- Extract the low 8 bits of a secret `UInt64` word. -/
+set_option mp.autoProve false in
+private mp def lowByte (x : Secret UInt64) ensures True : Secret UInt8 :=
+  (x &&& 255).toUInt8
+
+mp prove lowByte by
+  mp_vcgen
+  all_goals
+    first
+    | exact trivial
+    | exact toNat_and_255_lt x
+    | (exfalso
+       have hlt := toNat_and_255_lt x
+       simp_all [Scalar.toNat_u64]
+       omega)
+
+/- Poly1305 final partial-block accumulation without the `2^128` padding bit (`hibits = 0`),
+used when the `0x01` terminator byte has already been placed inside the 16-byte block. -/
+private mp def polyBlockNoPad (st : &mut Poly) (t0 t1 t2 t3 : Secret UInt64)
+    ensures True : Unit := do
+  let h0 := st.acc[0] +% (t0 &&& polyLimbMask)
+  let h1 := st.acc[1] +% (((t0 >>> polyLimbBits) ||| (t1 <<< 6)) &&& polyLimbMask)
+  let h2 := st.acc[2] +% (((t1 >>> 20) ||| (t2 <<< 12)) &&& polyLimbMask)
+  let h3 := st.acc[3] +% (((t2 >>> 14) ||| (t3 <<< 18)) &&& polyLimbMask)
+  let h4 := st.acc[4] +% (t3 >>> 8)
+  let r0 := st.r[0]
+  let r1 := st.r[1]
+  let r2 := st.r[2]
+  let r3 := st.r[3]
+  let r4 := st.r[4]
+  let s1 := r1 *% polyFold
+  let s2 := r2 *% polyFold
+  let s3 := r3 *% polyFold
+  let s4 := r4 *% polyFold
+  let d0 := h0 *% r0 +% h1 *% s4 +% h2 *% s3 +% h3 *% s2 +% h4 *% s1
+  let d1 := h0 *% r1 +% h1 *% r0 +% h2 *% s4 +% h3 *% s3 +% h4 *% s2 +% (d0 >>> polyLimbBits)
+  let d2 := h0 *% r2 +% h1 *% r1 +% h2 *% r0 +% h3 *% s4 +% h4 *% s3 +% (d1 >>> polyLimbBits)
+  let d3 := h0 *% r3 +% h1 *% r2 +% h2 *% r1 +% h3 *% r0 +% h4 *% s4 +% (d2 >>> polyLimbBits)
+  let d4 := h0 *% r4 +% h1 *% r3 +% h2 *% r2 +% h3 *% r1 +% h4 *% r0 +% (d3 >>> polyLimbBits)
+  let e0 := (d0 &&& polyLimbMask) +% (d4 >>> polyLimbBits) *% polyFold
+  st.acc[0] := e0 &&& polyLimbMask
+  st.acc[1] := (d1 &&& polyLimbMask) +% (e0 >>> polyLimbBits)
+  st.acc[2] := d2 &&& polyLimbMask
+  st.acc[3] := d3 &&& polyLimbMask
+  st.acc[4] := d4 &&& polyLimbMask
+
+/- Compute the OpenSSH `chacha20-poly1305@openssh.com` Poly1305 tag over raw `enc_length || ct`
+(without RFC 8439 zero-padding or length trailer) using the ChaCha20 block-0 one-time key. -/
+private mp def sshPolyMac (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3)
+    (data : &[UInt8]) (tagOut : &mut Arr (Secret UInt8) 16)
+    requires data.len ≤ 4160 ensures True : Unit := do
+  let mut st0 : Arr (Secret UInt64) 16 := .replicate _ 0
+  chachaState (&kw) 0 (&nw) (&mut st0)
+  let mut otk : Arr (Secret UInt64) 16 := .replicate _ 0
+  chachaBlock (&st0) (&mut otk)
+  let mut pst : Poly := ⟨.replicate _ 0, .replicate _ 0, .replicate _ 0⟩
+  polyInit (&otk) (&mut pst)
+  let fullLen := (data.len / 16) * 16
+  if fullLen > 0 then
+    polyPadded (&mut pst) (&data[0...<fullLen])
+  let rem := data.len - fullLen
+  if rem > 0 && rem < 16 then
+    let mut last : Arr UInt8 16 := .replicate _ 0
+    for k in 0...<16 do
+      if k < rem && fullLen + k < data.len then
+        last[k] := data[fullLen + k]
+    last[rem] := 1
+    let t0 := wordAt (&last[0...<16]) 0
+    let t1 := wordAt (&last[0...<16]) 4
+    let t2 := wordAt (&last[0...<16]) 8
+    let t3 := wordAt (&last[0...<16]) 12
+    polyBlockNoPad (&mut pst) t0 t1 t2 t3
+  let mut tagWords : Arr (Secret UInt64) 4 := .replicate _ 0
+  polyFinish (&pst) (&mut tagWords)
+  for w in 0...<4 do
+    let tw := tagWords[w]
+    tagOut[4 * w] := lowByte tw
+    tagOut[4 * w + 1] := lowByte (tw >>> 8)
+    tagOut[4 * w + 2] := lowByte (tw >>> 16)
+    tagOut[4 * w + 3] := lowByte (tw >>> 24)
+
+/- XOR `buf[0...<n]` in place with the ChaCha20 keystream starting at block counter `1`. -/
+private mp def sshChaChaXorInPlace (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3)
+    (buf : &mut Arr (Secret UInt8) 4160) (n : usize)
+    requires n ≤ 4160 ensures True : Unit := do
+  for blk in 0...<65 do
+    let base := blk * 64
+    if base < n then
+      let mut st : Arr (Secret UInt64) 16 := .replicate _ 0
+      chachaState (&kw) (1 + blk.toUInt64) (&nw) (&mut st)
+      let mut ks : Arr (Secret UInt64) 16 := .replicate _ 0
+      chachaBlock (&st) (&mut ks)
+      for j in 0...<16 do
+        let w := ks[j]
+        let off := base + 4 * j
+        if off < n then
+          buf[off] := buf[off] ^^^ lowByte w
+        if off + 1 < n then
+          buf[off + 1] := buf[off + 1] ^^^ lowByte (w >>> 8)
+        if off + 2 < n then
+          buf[off + 2] := buf[off + 2] ^^^ lowByte (w >>> 16)
+        if off + 3 < n then
+          buf[off + 3] := buf[off + 3] ^^^ lowByte (w >>> 24)
+
+/- Seal an OpenSSH `chacha20-poly1305@openssh.com` packet body `pt` into
+`aeadBuf[4...<4 + pt.len + 16]` (assuming `aeadBuf[0...<4]` already holds `enc_length`). -/
+public mp def sshOpenSshSeal (key : &Arr (Secret UInt8) 32) (seq : UInt64)
+    (pt : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 4160) (aeadBuf : &mut Arr UInt8 4160)
+    requires pt.len ≤ 4140 ensures True : Unit := do
+  let mut kwSec : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
+    ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
+  sshAeadKey (&key) (&mut kwSec)
+  let mut kw : Arr (Secret UInt64) 8 := .replicate _ 0
+  keyWords (&kwSec) (&mut kw)
+  let mut nonce : Arr LE4 3 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
+  sshNonceOfBE seq (&mut nonce)
+  let mut nw : Arr UInt64 3 := .replicate _ 0
+  nonceWords (&nonce) (&mut nw)
+  widenSlice4160 pt (&mut ptSec)
+  sshChaChaXorInPlace (&kw) (&nw) (&mut ptSec) pt.len
+  declassifySlice4160 (&ptSec) pt.len (&mut aeadBuf[4...<4 + pt.len])
+  let mut tagSec : Arr (Secret UInt8) 16 := .replicate _ 0
+  sshPolyMac (&kw) (&nw) (&aeadBuf[0...<4 + pt.len]) (&mut tagSec)
+  for i in 0...<16 do
+    aeadBuf[4 + pt.len + i] := declassify tagSec[i]
+
+/- Verify the Poly1305 tag in constant time and open an OpenSSH `chacha20-poly1305@openssh.com`
+packet from `aeadBuf[0...<4 + pktLen + 16]` into `wireOut[4...<4 + pktLen]`. -/
+public mp def sshOpenSshOpen (key : &Arr (Secret UInt8) 32) (seq : UInt64)
+    (aeadBuf : &Arr UInt8 4160) (pktLen : usize)
+    (ptSec : &mut Arr (Secret UInt8) 4160) (wireOut : &mut Arr UInt8 4160)
+    requires pktLen ≤ 4140 ensures True : Result Unit Unit := do
+  let mut kwSec : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
+    ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
+  sshAeadKey (&key) (&mut kwSec)
+  let mut kw : Arr (Secret UInt64) 8 := .replicate _ 0
+  keyWords (&kwSec) (&mut kw)
+  let mut nonce : Arr LE4 3 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
+  sshNonceOfBE seq (&mut nonce)
+  let mut nw : Arr UInt64 3 := .replicate _ 0
+  nonceWords (&nonce) (&mut nw)
+  let mut tagSec : Arr (Secret UInt8) 16 := .replicate _ 0
+  sshPolyMac (&kw) (&nw) (&aeadBuf[0...<4 + pktLen]) (&mut tagSec)
+  let mut diff : Secret UInt64 := 0
+  for i in 0...<16 do
+    let got : Secret UInt8 := aeadBuf[4 + pktLen + i]
+    diff := diff ||| (tagSec[i] ^^^ got).toUInt64
+  if tagHolds diff == 0 then
+    return err ()
+  widenSlice4160 (&aeadBuf[4...<4 + pktLen]) (&mut ptSec)
+  sshChaChaXorInPlace (&kw) (&nw) (&mut ptSec) pktLen
+  declassifySlice4160 (&ptSec) pktLen (&mut wireOut[4...<4 + pktLen])
+  return ok ()
 
 
 end Millipede.Examples.Ssh.Crypto

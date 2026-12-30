@@ -99,7 +99,7 @@ Unfolds `Sftp.Channel.Wf` and `sessionChannelMaxPkt`. -/
 public theorem channel_wf_init :
     Sftp.Channel.Wf
       (Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false) = True := by
-  simp [Sftp.Channel.Wf, sessionChannelMaxPkt]
+  simp [Sftp.Channel.Wf, sessionChannelMaxPkt, Sftp.sshMaxPacket]
 
 /-- Initial `UserAuthState` value satisfies `Spec.UserAuthWf`.
 Unfolds `Spec.UserAuthWf` and `sessionAuthMaxAttempts`. -/
@@ -151,20 +151,20 @@ public structure ServerSecret where
 public structure ServerTranscript where
   /-- 32-byte session identifier `H`. -/
   sessionId : Arr UInt8 32
-  /-- Client banner `V_C` (without CR/LF). -/
-  vcBuf : Arr UInt8 64
+  /-- Client banner `V_C` (without CR/LF, up to 253 bytes). -/
+  vcBuf : Arr UInt8 256
   /-- Length of `vcBuf`. -/
   vcLen : usize
-  /-- Server banner `V_S` (without CR/LF). -/
-  vsBuf : Arr UInt8 64
+  /-- Server banner `V_S` (without CR/LF, up to 253 bytes). -/
+  vsBuf : Arr UInt8 256
   /-- Length of `vsBuf`. -/
   vsLen : usize
-  /-- Client `KEXINIT` payload `I_C`. -/
-  icBuf : Arr UInt8 300
+  /-- Client `KEXINIT` payload `I_C` (up to 2048 bytes for OpenSSH 10.0). -/
+  icBuf : Arr UInt8 2048
   /-- Length of `icBuf`. -/
   icLen : usize
-  /-- Server `KEXINIT` payload `I_S`. -/
-  isBuf : Arr UInt8 300
+  /-- Server `KEXINIT` payload `I_S` (up to 512 bytes). -/
+  isBuf : Arr UInt8 512
   /-- Length of `isBuf`. -/
   isLen : usize
   /-- Whether OpenSSH `strict-kex` was negotiated. -/
@@ -185,8 +185,8 @@ public structure ServerKexBufs where
   qsBuf : Arr UInt8 1120
   /-- KEX reply output buffer. -/
   kexOutBuf : Arr UInt8 1920
-  /-- 3360-byte scratch backing exchange hash transcript. -/
-  trPub : Arr UInt8 3360
+  /-- 6144-byte scratch backing exchange hash transcript. -/
+  trPub : Arr UInt8 6144
   /-- CSPRNG scratch buffer. -/
   randBuf : Arr UInt8 96
   deriving Data
@@ -250,14 +250,18 @@ public structure ServerPtyState where
   ptyCmdLen : usize
   /-- `/dev/pts/<N>` scratch buffer. -/
   ptsNameBuf : Arr UInt8 32
+  /-- 512-byte terminal modes / secondary channel-request string buffer. -/
+  modesBuf : Arr UInt8 512
   /-- PTY/shell outgoing packet staging buffer. -/
   shellOutBuf : Arr UInt8 sessionPayloadMax
   /-- PTY/shell incoming data buffer. -/
-  shellInBuf : Arr UInt8 1024
+  shellInBuf : Arr UInt8 sessionPayloadMax
   /-- Whether `SSH_MSG_CHANNEL_EOF` was received from peer. -/
   remoteEof : Bool
   /-- Whether `SSH_MSG_CHANNEL_EOF` was sent to peer. -/
   localEof : Bool
+  /-- Whether `SSH_MSG_CHANNEL_CLOSE` was received from peer. -/
+  remoteClose : Bool
   deriving Data
 
 /-- Mutable state of the SSH/SFTP server reactor. This is data. -/
@@ -372,10 +376,10 @@ public abbrev ServerRoot.model (r : ServerRoot) : SshServerModel :=
 /-- Concrete buffer-length well-formedness on `ServerRoot`. -/
 public abbrev ServerRoot.BufWf (r : ServerRoot) : Prop :=
   r.cfg.rootLen ≤ 255 ∧
-  r.tr.vcLen ≤ 64 ∧
-  r.tr.vsLen ≤ 64 ∧
-  r.tr.icLen ≤ 300 ∧
-  r.tr.isLen ≤ 300 ∧
+  r.tr.vcLen ≤ 256 ∧
+  r.tr.vsLen ≤ 256 ∧
+  r.tr.icLen ≤ 2048 ∧
+  r.tr.isLen ≤ 512 ∧
   r.pty.ptyCmdLen ≤ 256
 
 /-- Protocol-level invariant on the abstract `SshServerModel` (independent of concrete buffer
@@ -447,8 +451,8 @@ public mp def serverClosePtyIfOpen (ptyOpen : Bool) (ptyMasterFd : UInt64)
 `closed`. -/
 public mp def serverFailReject (r : &mut ServerRoot) requires
   Spec.UserAuthWf r.auth ∧ r.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r.chan ∧
-  r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧
-  r.tr.isLen ≤ 300 ∧ r.pty.ptyCmdLen ≤ 256 ensures
+  r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧
+  r.tr.isLen ≤ 512 ∧ r.pty.ptyCmdLen ≤ 256 ensures
   ServerRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverZeroizeSecrets (&mut r)

@@ -105,7 +105,7 @@ Unfolds `Sftp.Channel.Wf` and `sessionChannelMaxPkt`. -/
 public theorem channel_wf_init :
     Sftp.Channel.Wf
       (Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false) = True := by
-  simp [Sftp.Channel.Wf, sessionChannelMaxPkt]
+  simp [Sftp.Channel.Wf, sessionChannelMaxPkt, Sftp.sshMaxPacket]
 
 /-- Long-term user secret key material for the SSH/SFTP client. This is data. -/
 public structure ClientSecret where
@@ -122,19 +122,19 @@ public structure ClientTranscript where
   /-- 32-byte client Ed25519 user public key. -/
   userPk : Arr UInt8 32
   /-- Client banner `V_C` (without CR/LF). -/
-  vcBuf : Arr UInt8 64
+  vcBuf : Arr UInt8 256
   /-- Length of `vcBuf`. -/
   vcLen : usize
   /-- Server banner `V_S` (without CR/LF). -/
-  vsBuf : Arr UInt8 64
+  vsBuf : Arr UInt8 256
   /-- Length of `vsBuf`. -/
   vsLen : usize
   /-- Client `KEXINIT` payload `I_C`. -/
-  icBuf : Arr UInt8 300
+  icBuf : Arr UInt8 2048
   /-- Length of `icBuf`. -/
   icLen : usize
   /-- Server `KEXINIT` payload `I_S`. -/
-  isBuf : Arr UInt8 300
+  isBuf : Arr UInt8 512
   /-- Length of `isBuf`. -/
   isLen : usize
   /-- Whether OpenSSH `kex-strict` was negotiated. -/
@@ -157,8 +157,8 @@ public structure ClientKexBufs where
   kexOutBuf : Arr UInt8 1920
   /-- 2400-byte scratch backing ML-KEM-768 decapsulation key. -/
   dkPub : Arr UInt8 2400
-  /-- 3360-byte scratch backing exchange hash transcript. -/
-  trPub : Arr UInt8 3360
+  /-- 6144-byte scratch backing exchange hash transcript. -/
+  trPub : Arr UInt8 6144
   /-- CSPRNG scratch buffer. -/
   randBuf : Arr UInt8 96
   deriving Data
@@ -179,7 +179,7 @@ public structure ClientScratchBufs where
   cmdBuf : Arr UInt8 4096
   /-- OpenSSH key-file decoding scratch buffers. -/
   keyScratch : KeyFileScratch
-  /-- 512-byte channel request buffer. -/
+  /-- 1024-byte channel request buffer. -/
   reqBuf : Arr UInt8 sessionChannelReqMax
   /-- User-auth signature input scratch (public). -/
   signDataBuf : Arr UInt8 512
@@ -304,10 +304,10 @@ public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
 public abbrev ClientRoot.BufWf (r : ClientRoot) : Prop :=
   r.cfg.testPathLen ≤ 255 ∧
   r.cfg.execCmdLen ≤ 255 ∧
-  r.tr.vcLen ≤ 64 ∧
-  r.tr.vsLen ≤ 64 ∧
-  r.tr.icLen ≤ 300 ∧
-  r.tr.isLen ≤ 300
+  r.tr.vcLen ≤ 256 ∧
+  r.tr.vsLen ≤ 256 ∧
+  r.tr.icLen ≤ 2048 ∧
+  r.tr.isLen ≤ 512
 
 /-- Protocol-level invariant on the abstract `SshClientModel`, including `A2` Ed25519
 host-key pinning over `sessionId`. -/
@@ -390,7 +390,7 @@ public mp def clientRecvOpenConfirm (pipe : &mut PacketPipe) (psec : &mut Packet
   Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
   psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 1) :
   Result Unit Unit := do
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelOpenConfirm then
     return err ()
   let mut okFlag := false
@@ -425,7 +425,7 @@ public mp def clientRecvChannelSuccess (pipe : &mut PacketPipe) (psec : &mut Pac
   Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
   psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 2) :
   Result Unit Unit := do
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelSuccess then
     return err ()
   let mut okFlag := false
@@ -446,7 +446,7 @@ public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Ar
 `closed`. -/
 public mp def clientFailReject (r : &mut ClientRoot) requires
   Sftp.Channel.Wf r.chan ∧ r.cfg.testPathLen ≤ 255 ∧ r.cfg.execCmdLen ≤ 255 ∧
-  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
   ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected : Unit := do
   clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
   zeroizeSec32 (&mut r.sec.userSk)

@@ -58,18 +58,18 @@ private abbrev sftpRealpathNameBodyLen : UInt64 := 23
 public abbrev sftpRealpathDot : List UInt8 :=
   [('.').toNat.toUInt8]
 
-/- Build `SSH_MSG_CHANNEL_DATA` wrapping `sftpPayload` in `kexOutBuf`. -/
-public mp def serverBuildLargeChannelDataPayload (sftpPayload : &[UInt8])
+/- Build `SSH_MSG_CHANNEL_DATA` wrapping `sftpPayload` addressed to `remoteId` in `kexOutBuf`. -/
+public mp def serverBuildLargeChannelDataPayload (remoteId : UInt32) (sftpPayload : &[UInt8])
   (kexOutBuf : &mut Arr UInt8 1920) requires sftpPayload.len ≤ 1024 ensures
   result ≤ 1920 : usize := do
-  return buildChannelDataSlice sftpPayload (&mut kexOutBuf[0...<1920])
+  return buildChannelDataTo remoteId sftpPayload (&mut kexOutBuf[0...<1920])
 
-/- Wrap `sftpPayload` in `SSH_MSG_CHANNEL_DATA` and send it over `pipe`. -/
+/- Wrap `sftpPayload` in `SSH_MSG_CHANNEL_DATA` addressed to `remoteId` and send it over `pipe`. -/
 public mp def sftpSendLarge (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpPayload : &[UInt8]) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpPayload : &[UInt8]) (kexOutBuf : &mut Arr UInt8 1920)
   requires sftpPayload.len ≤ 1024 ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
-  let dl := serverBuildLargeChannelDataPayload sftpPayload (&mut kexOutBuf)
+  let dl := serverBuildLargeChannelDataPayload remoteId sftpPayload (&mut kexOutBuf)
   if dl == 0 || dl > sessionPayloadMax then
     return err ()
   return sendPkt (&kexOutBuf[0...<dl]) (&mut pipe) (&mut psec)
@@ -114,13 +114,13 @@ mp prove encodeSftpStatusBuf2 by
 
 /- Send an SFTP `FXP_STATUS` reply with status `code`. -/
 public mp def sftpReplyStatus (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (code : UInt64) ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let sLen := encodeSftpStatusBuf2 (&mut sftpOutBuf) reqId code
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Decode little-endian 64-bit integer from `b[off...<off+8]`. -/
 public mp def readLE8 (b : &[UInt8]) (off : usize) requires off + 8 ≤ b.len : UInt64 := do
@@ -150,7 +150,7 @@ public mp def encodeSftpAttrsBuf (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UIn
 
 /- Send an SFTP `FXP_ATTRS` reply from a 16-byte `pack_stat16` buffer. -/
 public mp def sftpReplyAttrs (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (st16 : &Arr UInt8 16) ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let sz := readLE8 (&st16[0...<16]) 0
@@ -159,7 +159,7 @@ public mp def sftpReplyAttrs (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   let sLen := encodeSftpAttrsBuf (&mut sftpOutBuf) reqId sz mode mtime
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_HANDLE` reply into `sftpOutBuf`. -/
 set_option mp.autoProve false in
@@ -197,13 +197,13 @@ mp prove encodeSftpHandleBuf2 by
 
 /- Send an SFTP `FXP_HANDLE` reply for 4-byte handle `slot`. -/
 public mp def sftpReplyHandle (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId slot : UInt32) ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let sLen := encodeSftpHandleBuf2 (&mut sftpOutBuf) reqId slot
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_DATA` reply into `sftpOutBuf`. -/
 set_option mp.autoProve false in
@@ -244,13 +244,13 @@ mp prove encodeSftpDataBuf by
 
 /- Send an SFTP `FXP_DATA` reply with `dataBuf`. -/
 public mp def sftpReplyData (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (dataBuf : &[UInt8]) requires
   dataBuf.len ≤ 512 ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let sLen := encodeSftpDataBuf (&mut sftpOutBuf) reqId dataBuf
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Parse `SftpHdr` from an `SSH_MSG_CHANNEL_DATA` packet payload. -/
 public mp def parseSftpHdrFromPkt (pkt : &[UInt8]) (bufC : &mut Arr UInt8 sessionBannerMax)
@@ -268,16 +268,17 @@ public mp def serverRecvSftpHdr (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (bufC : &mut Arr UInt8 sessionBannerMax) (minLen : usize)
   requires sftpHdrLen ≤ minLen ∧ minLen ≤ sessionBannerMax ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit SftpHdr := do
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   return parseSftpHdrFromPkt (&pipe.io.pkt[0...<n]) (&mut bufC) minLen
 
-/- Wrap an SFTP reply of length `sLen` from `bufA` in `SSH_MSG_CHANNEL_DATA` and send it. -/
+/- Wrap an SFTP reply of length `sLen` from `bufA` in `SSH_MSG_CHANNEL_DATA` addressed to
+`remoteId` and send it. -/
 public mp def serverSendSftpPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (bufA bufB : &mut Arr UInt8 sessionBannerMax) (sLen : usize) requires
+  (remoteId : UInt32) (bufA bufB : &mut Arr UInt8 sessionBannerMax) (sLen : usize) requires
   sLen ≤ sessionSftpDataMax ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
-  let dl := buildChannelDataPayload (&bufA[0...<sLen]) (&mut bufB)
+  let dl := buildChannelDataTo remoteId (&bufA[0...<sLen]) (&mut bufB[0...<sessionBannerMax])
   if dl == 0 || dl > sessionBannerMax then
     return err ()
   return sendPkt (&bufB[0...<dl]) (&mut pipe) (&mut psec)
@@ -290,17 +291,17 @@ public mp def encodeSftpVersionBuf (bufA : &mut Arr UInt8 sessionBannerMax) ensu
 
 /- Stage 5a: process SFTP v3 `INIT` and reply with `VERSION`. -/
 public mp def serverSftpInit (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) ensures
+  (remoteId : UInt32) (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let h := try? serverRecvSftpHdr (&mut pipe) (&mut psec) (&mut bufC) sftpHdrLen
   if h.pktType != fxpInit then
     return err ()
   try? encodeSftpVersionBuf (&mut bufA)
-  return serverSendSftpPkt (&mut pipe) (&mut psec) (&mut bufA) (&mut bufB) sftpHdrLen
+  return serverSendSftpPkt (&mut pipe) (&mut psec) remoteId (&mut bufA) (&mut bufB) sftpHdrLen
 
 /- Stage 5b (stdio mode): process SFTP v3 `OPEN`, allocate handle, and reply with `HANDLE`. -/
 public mp def serverSftpOpen (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftp : &mut ServerSftpState) (bufC : &mut Arr UInt8 sessionBannerMax)
+  (remoteId : UInt32) (sftp : &mut ServerSftpState) (bufC : &mut Arr UInt8 sessionBannerMax)
   (kexOutBuf : &mut Arr UInt8 1920) ensures
   pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let h := try? serverRecvSftpHdr (&mut pipe) (&mut psec) (&mut bufC) sftpHdrLen
@@ -311,7 +312,8 @@ public mp def serverSftpOpen (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   if !okAlloc then
     return err ()
   sftp.handleSlot := slot
-  return sftpReplyHandle (&mut pipe) (&mut psec) (&mut sftp.sftpOutBuf) (&mut kexOutBuf) h.reqId slot
+  return sftpReplyHandle (&mut pipe) (&mut psec) remoteId (&mut sftp.sftpOutBuf) (&mut kexOutBuf)
+    h.reqId slot
 
 /- Receive `SSH_MSG_CHANNEL_CLOSE` and send `SSH_MSG_CHANNEL_CLOSE` reply. -/
 public mp def serverCloseChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
@@ -319,11 +321,11 @@ public mp def serverCloseChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
   (result = ok () → ch'.phase.toNat = 3) : Result Unit Unit := do
-  let n := try? recvPkt (&mut pipe) (&mut psec)
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelClose then
     return err ()
   Sftp.Channel.closeChan (&mut ch)
-  return sendChannelCtrl sshMsgChannelClose (&mut pipe) (&mut psec)
+  return sendChannelCtrlTo sshMsgChannelClose ch.remoteId (&mut pipe) (&mut psec)
 
 /- Stage 5c (stdio mode): process SFTP v3 `CLOSE`, release handle, reply `STATUS`, and close
 channel. -/
@@ -340,8 +342,8 @@ public mp def serverSftpClose (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   HandleTable.close (&mut sftp.handles) sftp.handleSlot (&mut okClose)
   if !okClose then
     return err ()
-  try? sftpReplyStatus (&mut pipe) (&mut psec) (&mut sftp.sftpOutBuf) (&mut kexOutBuf) h.reqId
-    sftpStatusCodeOk
+  try? sftpReplyStatus (&mut pipe) (&mut psec) ch.remoteId (&mut sftp.sftpOutBuf) (&mut kexOutBuf)
+    h.reqId sftpStatusCodeOk
   return serverCloseChannel (&mut pipe) (&mut psec) (&mut ch)
 
 /- Decode SFTP `FXP_OPEN` / `FXP_OPENDIR` / `FXP_LSTAT` path into `relBuf` and `pflags`. -/
@@ -455,7 +457,7 @@ mp prove encodeSftpRealpathName by
 
 /- Send an SFTP `FXP_NAME` reply for a `getdents64` record in `dentBuf[0...<nb64]`. -/
 public mp def sftpReplyReaddir (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (dentBuf : &Arr UInt8 512) (nb64 : UInt64)
   ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   if nb64 > 512 then
@@ -463,17 +465,17 @@ public mp def sftpReplyReaddir (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   let total := encodeSftpReaddirName (&mut sftpOutBuf) reqId (&dentBuf) nb64.toUsize
   if total > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
 
 /- Send an SFTP `FXP_NAME` reply for `FXP_REALPATH` (`"."`). -/
 public mp def sftpReplyRealpath (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
+  (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32)
   ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
   let total := encodeSftpRealpathName (&mut sftpOutBuf) reqId
   if total > 1024 then
     return err ()
-  return sftpSendLarge (&mut pipe) (&mut psec) (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
+  return sftpSendLarge (&mut pipe) (&mut psec) remoteId (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
 
 /- Open a jailed SFTP path using `tryOpenBeneath` when `hasRoot`, or `tryOpen` otherwise. -/
 public mp def serverOpenJailedPath (hasRoot : Bool) (rootFd : UInt64) (rootLen : UInt64)
@@ -511,12 +513,12 @@ public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqI
   match validateAndJoinJailedPath (&r.cfg.rootPath[0...<r.cfg.rootLen.toUsize])
       (&relBuf[0...<relLen]) (&mut joined) with
   | err _ =>
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
     return ok false
   | ok jLen =>
     if jLen > 256 then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
       return ok false
     let isDir := pktType == fxpOpendir
@@ -541,7 +543,7 @@ public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqI
     match serverOpenJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen (&joined) jLen
         openFlags createMode with
     | err _ =>
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
       return ok false
     | ok fd =>
@@ -549,11 +551,11 @@ public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqI
       let slot := HandleTable.allocMode (&mut r.sftp.handles) isDir rwMode (&mut okAlloc)
       if !okAlloc || slot ≥ maxHandles then
         closeQuietly fd
-        try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
-          (&mut r.kex.kexOutBuf) reqId sftpFxFailure
+        try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
+          (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
         return ok false
       r.sftp.handleFds[slot.toUsize] := fd
-      try? sftpReplyHandle (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyHandle (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId slot
       return ok false
 
@@ -572,7 +574,7 @@ public mp def serverSftpHandleWrite (r : &mut ServerRoot) (reqId : UInt32) (sl64
     (&mut dataBuf) (&mut dLen64)
   let dLen := dLen64.toUsize
   if slot64 ≥ maxHandles || dLen > 512 then
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let slot := slot64.toUInt32
@@ -580,16 +582,16 @@ public mp def serverSftpHandleWrite (r : &mut ServerRoot) (reqId : UInt32) (sl64
   HandleTable.checkIoMode (&mut r.sftp.handles) slot offset dLen.toUInt32 sftpHandleModeWrite false
     (&mut okIo)
   if !okIo then
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   match tryPwrite r.sftp.handleFds[slot.toUsize] (&dataBuf[0...<dLen]) offset with
   | err _ =>
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok _ =>
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
     return ok false
 
@@ -606,7 +608,7 @@ public mp def serverSftpHandleRead (r : &mut ServerRoot) (reqId : UInt32) (sl64 
   let slot64 := try? decodeSftpReadReq (&r.sftp.sftpBuf[sftpHdrLen...<sl]) (&mut offset)
     (&mut reqLen64)
   if slot64 ≥ maxHandles then
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let slot := slot64.toUInt32
@@ -615,21 +617,21 @@ public mp def serverSftpHandleRead (r : &mut ServerRoot) (reqId : UInt32) (sl64 
   HandleTable.checkIoMode (&mut r.sftp.handles) slot offset wantLen.toUInt32 sftpHandleModeRead
     false (&mut okIo)
   if !okIo then
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let mut dataBuf : Arr UInt8 512 := .replicate _ 0
   match tryPread r.sftp.handleFds[slot.toUsize] (&mut dataBuf) wantLen offset with
   | err _ =>
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok nr =>
     if nr == 0 || nr > 512 then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxEof
       return ok false
-    try? sftpReplyData (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyData (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId (&dataBuf[0...<nr])
     return ok false
 
@@ -643,7 +645,7 @@ public mp def serverSftpHandleIo (r : &mut ServerRoot) (pktType : UInt8) (reqId 
     let sl := sl64.toUsize
     let slot64 := try? decodeSftpSlot (&r.sftp.sftpBuf[sftpHdrLen...<sl])
     if slot64 ≥ maxHandles then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     let slot := slot64.toUInt32
@@ -651,11 +653,11 @@ public mp def serverSftpHandleIo (r : &mut ServerRoot) (pktType : UInt8) (reqId 
     let mut okClose := false
     HandleTable.close (&mut r.sftp.handles) slot (&mut okClose)
     if !okClose then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     closeQuietly fd
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
     return ok false
   if pktType == fxpRead then
@@ -673,15 +675,15 @@ public mp def serverSftpDoReaddirSend (r : &mut ServerRoot) (reqId : UInt32) (sl
   let mut dentBuf : Arr UInt8 512 := .replicate _ 0
   match tryGetdents64 r.sftp.handleFds[slot64.toUsize] (&mut dentBuf) with
   | err _ =>
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok nb =>
     if nb == 0 || nb > 512 then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxEof
       return ok false
-    try? sftpReplyReaddir (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyReaddir (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId (&dentBuf) nb.toUInt64
     return ok false
 
@@ -696,7 +698,7 @@ public mp def serverSftpDoReaddir (r : &mut ServerRoot) (reqId : UInt32) (sl64 :
   let slot64 := try? decodeSftpSlot (&r.sftp.sftpBuf[sftpHdrLen...<sl])
   if slot64 ≥ maxHandles || !r.sftp.handles.active[slot64.toUsize] ||
       !r.sftp.handles.isDir[slot64.toUsize] then
-    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   return serverSftpDoReaddirSend (&mut r) reqId slot64
@@ -711,10 +713,10 @@ public mp def serverSftpHandleReaddir (r : &mut ServerRoot) (pktType : UInt8) (r
   if pktType == fxpReaddir then
     return serverSftpDoReaddir (&mut r) reqId sl64
   if pktType == fxpRealpath then
-    try? sftpReplyRealpath (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+    try? sftpReplyRealpath (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
       (&mut r.kex.kexOutBuf) reqId
     return ok false
-  try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+  try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
     (&mut r.kex.kexOutBuf) reqId sftpFxOpUnsupported
   return ok false
 
@@ -736,34 +738,34 @@ public mp def serverSftpHandleStatDir (r : &mut ServerRoot) (pktType : UInt8) (r
     match validateAndJoinJailedPath (&r.cfg.rootPath[0...<r.cfg.rootLen.toUsize])
         (&relBuf[0...<relLen]) (&mut joined) with
     | err _ =>
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
       return ok false
     | ok jLen =>
       let mut st16 : Arr UInt8 16 := .replicate _ 0
       match tryLstatPath (&joined[0...<jLen]) (&mut st16) with
       | err _ =>
-        try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
-          (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
+        try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
+          (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
         return ok false
       | ok _ =>
-        try? sftpReplyAttrs (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+        try? sftpReplyAttrs (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
           (&mut r.kex.kexOutBuf) reqId (&st16)
         return ok false
   if pktType == fxpFstat then
     let slot64 := try? decodeSftpSlot (&r.sftp.sftpBuf[sftpHdrLen...<sl])
     if slot64 ≥ maxHandles || !r.sftp.handles.active[slot64.toUsize] then
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     let mut st16 : Arr UInt8 16 := .replicate _ 0
     match tryFstatSize r.sftp.handleFds[slot64.toUsize] (&mut st16) with
     | err _ =>
-      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyStatus (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     | ok _ =>
-      try? sftpReplyAttrs (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.sftpOutBuf)
+      try? sftpReplyAttrs (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.sftpOutBuf)
         (&mut r.kex.kexOutBuf) reqId (&st16)
       return ok false
   return serverSftpHandleReaddir (&mut r) pktType reqId sl64
@@ -778,7 +780,7 @@ public mp def serverSftpHandleClose (r : &mut ServerRoot) requires
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
   serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
   Sftp.Channel.closeChan (&mut r.chan)
-  try? sendChannelCtrl sshMsgChannelClose (&mut r.pipe) (&mut r.pipeSec)
+  try? sendChannelCtrlTo sshMsgChannelClose r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
   return ok true
 
 /- Dispatch a parsed SFTP request `(pktType, reqId, sl64)` in jailed SFTP mode. -/
@@ -803,7 +805,7 @@ public mp def serverRecvSftpPkt (r : &mut ServerRoot) (msgTypeOut : &mut UInt8) 
   r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
   (∀ sl, result = ok sl → (msgTypeOut' = sshMsgChannelData.toNat → 9 ≤ sl) ∧ sl ≤ 1024) :
   Result Unit UInt64 := do
-  let n := try? recvPkt (&mut r.pipe) (&mut r.pipeSec)
+  let n := try? recvAppPkt (&mut r.pipe) (&mut r.pipeSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   let msgType := r.pipe.io.pkt[0]
@@ -862,14 +864,14 @@ public mp def serverSftpDispatch (r : &mut ServerRoot) requires
 public mp def serverSftpInitInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpReady ensures
   ServerRoot.Inv r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
-  return serverSftpInit (&mut r.pipe) (&mut r.pipeSec)
+  return serverSftpInit (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
     (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC)
 
 /- Inner helper for stdio `serverSftpOpen`. -/
 public mp def serverSftpOpenInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures
   ServerRoot.Inv r' ∧ r'.phase = .sftpOpen : Result Unit Unit := do
-  return serverSftpOpen (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp)
+  return serverSftpOpen (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp)
     (&mut r.scratch.bufC) (&mut r.kex.kexOutBuf)
 
 /- Run `.sftpOpen` step of the SSH/SFTP server reactor. -/
@@ -893,8 +895,8 @@ public mp def serverStepSftpOpen (r : &mut ServerRoot) requires
 public mp def serverSftpCloseInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
-  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .sftpHandleOpen ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .sftpHandleOpen ∧
   (result = ok () → ServerRoot.Inv r') : Result Unit Unit := do
   return serverSftpClose (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp) (&mut r.chan)
     (&mut r.scratch.bufC) (&mut r.kex.kexOutBuf)

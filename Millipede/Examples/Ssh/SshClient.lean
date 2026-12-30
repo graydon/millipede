@@ -32,7 +32,7 @@ open Millipede.Examples.Ssh.SshWire
 public mp def clientBannerInner (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧ r.phase = .init ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cfg.testPathLen ≤ 255 ∧ r'.cfg.execCmdLen ≤ 255 ∧
-  r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧ r'.tr.isLen ≤ 300 ∧
+  r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧ r'.tr.isLen ≤ 512 ∧
   r'.phase = .init ∧ r'.pipe.cipher.active = false ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
   try? clientInitTcpConnect (&mut r)

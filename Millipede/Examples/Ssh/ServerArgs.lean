@@ -230,6 +230,7 @@ public mp def serverInit (r : &mut ServerRoot) ensures
   r.pty.ptyCmdLen := 0
   r.pty.remoteEof := false
   r.pty.localEof := false
+  r.pty.remoteClose := false
   if !initOk then
     r.phase := .rejected
     r.failed := true

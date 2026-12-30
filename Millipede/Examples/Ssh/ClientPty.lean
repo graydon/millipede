@@ -65,12 +65,12 @@ mp prove encodeShellReq by
   all_goals try omega
   all_goals try decide
 
-/-- Encoded `"exec"` channel request fits inside the 512-byte channel request buffer when `cmd`
+/-- Encoded `"exec"` channel request fits inside the 1024-byte channel request buffer when `cmd`
 has length between 1 and 255.
 Establishes `ChannelReqPacket.WellFormed` and invokes `length_encodeChannelRequest`. -/
 private theorem encodeExecReq_len (cmd : List UInt8) (h1 : 1 ≤ cmd.length) (h2 : cmd.length ≤ 255) :
     (encodeChannelRequest
-      ((ChannelReqData.mk 0 4 true 0 0 0 0 cmd.length 0).toSpec cmd [])).length ≤ 512 := by
+      ((ChannelReqData.mk 0 4 true 0 0 0 0 cmd.length 0).toSpec cmd [])).length ≤ 1024 := by
   have hwf : ((ChannelReqData.mk 0 4 true 0 0 0 0 cmd.length 0).toSpec cmd []).WellFormed := by
     simp [ChannelReqData.toSpec, ChannelReqPacket.WellFormed, reqKindPtyReq,
       reqKindWindowChange, reqKindShell, reqKindExec, maxCmdLen]
@@ -128,7 +128,7 @@ public mp def clientStagePtyShell (pipe : &mut PacketPipe) (psec : &mut PacketSe
   if ptyLen == 0 || ptyLen > sessionChannelReqMax then
     return err ()
   try? sendPkt (&reqBuf[0...<ptyLen]) (&mut pipe) (&mut psec)
-  let n1 := try? recvPkt (&mut pipe) (&mut psec)
+  let n1 := try? recvAppPkt (&mut pipe) (&mut psec)
   if n1 < 1 || n1 > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelSuccess then
     return err ()
   let reqLen := encodeShellOrExecReq isExec cmd (&mut reqBuf)
@@ -194,7 +194,7 @@ public mp def clientPollReadSock (pipe : &mut PacketPipe) (psec : &mut PacketSec
   (shellInBuf : &mut Arr UInt8 1024) (revSock : UInt64) (doneOut failOut : &mut Bool)
   ensures pipe'.cipher.active = pipe.cipher.active : Unit := do
   if !doneOut && (revSock &&& pollIn) != 0 then
-    match recvPkt (&mut pipe) (&mut psec) with
+    match recvAppPkt (&mut pipe) (&mut psec) with
     | err _ =>
       doneOut := true
     | ok n =>
@@ -270,7 +270,7 @@ public mp def clientStepShellPollAndFinish (r : &mut ClientRoot)
 public mp def clientDrainOnePkt (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (shellInBuf : &mut Arr UInt8 1024) (failOut : &mut Bool)
   ensures pipe'.cipher.active = pipe.cipher.active : Bool := do
-  match recvPkt (&mut pipe) (&mut psec) with
+  match recvAppPkt (&mut pipe) (&mut psec) with
   | err _ =>
     return true
   | ok n =>
