@@ -11,6 +11,10 @@ one more innermost cell, given a home allocated after the outer cells that holds
 `Inv.pop` drops the cell again. Both rest on `Holds.congrHome`: every reference points at an older
 cell, so the cells below the new one hold their values whether or not it is in scope.
 
+`ScopeBracket` packages the shared single-variable scope entry, body execution, and scope exit
+(`Inv.push`, `DestOk.push`, `ScopeBracket.keepsPop`, `Inv.pop`) used by `letIn`, `matchEnum` arms,
+and `loop` counters.
+
 `Inv.writeApart` shows that writing bytes that share none with a cell, and that the run may
 change, keeps `Inv`, which is how writing fresh storage or the hidden result buffer keeps it. The
 file also holds what `ret_sim` in `Compile/LowerSim.lean` needs of the lowering of `return`: the
@@ -38,7 +42,7 @@ public theorem cellAt_cons {cells : List Cell} {level : Nat} (cell : Cell)
     List.getElem?_cons_succ]
 
 /-- A new innermost cell leaves where the paths into the existing cells live. -/
-public theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : Cell)
+private theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : Cell)
     (lt : path.root < cells.length) :
     pathHome width (cell :: cells) path = pathHome width cells path := by
   simp only [pathHome, cellAt_cons cell lt]
@@ -113,7 +117,7 @@ end
 
 /-- Whether a cell holds a value depends only on where the paths the value's references name
 live. -/
-public theorem Holds.congrHome {fst : Flat.State width.bits} {cell : Cell} {v : Val}
+private theorem Holds.congrHome {fst : Flat.State width.bits} {cell : Cell} {v : Val}
     (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path)
     (below : pointsBelow lvl v = true) (h : Holds width homeOf fst cell v) :
     Holds width homeOf' fst cell v := by
@@ -135,29 +139,17 @@ end congr
 
 /-- Two spans that share no byte are disjoint. -/
 private theorem Span.disjoint_of_bytes {s t : Span}
-    (apart : ∀ a, s.contains a = true → t.contains a = true → False) : s.disjoint t = true := by
-  by_cases h : s.disjoint t = true
-  · exact h
-  · simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at h
-    rcases Nat.le_total s.addr t.addr with le | le
-    · exact
-        absurd
-          (by
-            simp [Span.contains]
-            omega)
-          (apart t.addr
-            (by
-              simp [Span.contains, le]
-              omega))
-    · exact
-        absurd
-          (by
-            simp [Span.contains, le]
-            omega)
-          (apart s.addr
-            (by
-              simp [Span.contains]
-              omega))
+    (apart : ∀ a, s.contains a = true → t.contains a = true → False) : s.disjoint t = true :=
+  Classical.byContradiction fun h => by
+    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at h
+    exact
+      apart (max s.addr t.addr)
+        (by
+          simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+          omega)
+        (by
+          simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+          omega)
 
 /-- Disjointness of spans does not depend on their order. -/
 public theorem Span.disjoint_comm (s t : Span) : s.disjoint t = t.disjoint s := by
@@ -201,42 +193,48 @@ private theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {n
     homeIn run (scope.push nv) path = homeIn run scope path := by
   simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
 
-/-! ## Leaving a scope -/
+/-! ## Shared state contexts and scope bracketing -/
 
-/-- Target parameters for hidden-buffer lemmas. This is data. -/
-private structure HiddenCtx (width : Width) where
-  /-- runtime context -/
+/-- Shared state tuple for lemmas parameterized by a single `Inv` relation. This is data. -/
+public structure InvStateCtx (width : Width) where
+  /-- enclosing function run -/
   run : Run width
-  /-- lexical scope -/
+  /-- current lowering scope -/
   scope : Scope
-  /-- Flat memory -/
-  mem : Memory
+  /-- current allocator state -/
+  alloc : Alloc
+  /-- Core state -/
+  state : State
+  /-- Flat state -/
+  flatState : Flat.State width.bits
 
-/-- Unpacked hidden-buffer invariants from `HiddenOk` for projection by name. This is proof-only
-evidence. -/
-private structure HiddenBufInfo {width : Width} (c : HiddenCtx width) (bytes : Nat) : Prop where
-  /-- hidden buffer ends below `2 ^ bits` -/
-  endBound : c.run.hidden + bytes ≤ 2 ^ width.bits
-  /-- hidden buffer is writable -/
-  writable : c.mem.writable c.run.hidden bytes = true
-  /-- hidden buffer bytes lie outside the free stack and inside an exclusive run span -/
-  bytesOk :
-    ∀ a,
-      c.run.hidden ≤ a →
-        a < c.run.hidden + bytes →
-        c.run.free a = false ∧ ∃ span ∈ c.run.spans, span.exclusive = true ∧ span.contains a = true
-  /-- hidden buffer is disjoint from every cell span in `c.scope` -/
-  apartCells :
-    ∀ cell ∈ cellsOf c.run c.scope,
-      ∀ s, cell.span width = some s → s.disjoint ⟨c.run.hidden, bytes, true⟩ = true
+/-- Shared context for expression simulation lemmas starting from `Before`. This is data. -/
+public structure ExpSimCtx (width : Width) where
+  /-- enclosing function run -/
+  run : Run width
+  /-- lowered expression bundle -/
+  low : Lowered
+  /-- type- and borrow-checked expression bundle -/
+  chk : Checked
+  /-- Core state before the expression -/
+  state : State
+  /-- Flat state before the expression -/
+  flatState : Flat.State width.bits
 
-/-- Repackages `HiddenOk` at `bytes` into `HiddenBufInfo` for named field projection. -/
-private theorem HiddenBufInfo.of_hiddenOk {width : Width} {c : HiddenCtx width} {bytes : Nat}
-    (hOk : HiddenOk c.run c.scope c.mem) (hRes : c.scope.result = .hidden bytes) :
-    HiddenBufInfo c bytes := by
-  have h := hOk bytes hRes
-  revert h
-  simpa only [and_imp] using @HiddenBufInfo.mk width c bytes
+/-- A run's first visit is the term's own. -/
+public theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : State) :
+    (⟨e, st⟩ : Borrow.NoAlias.Visit) ∈ Borrow.NoAlias.visits ctx e st := by
+  cases e <;> simp [Borrow.NoAlias.visits]
+
+/-- `Inv` does not read whether the code is inside a loop. -/
+public theorem Inv.withLoop {width : Width} {c : InvStateCtx width}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState) (b : Bool) :
+    Inv c.run { c.scope with inLoop := b } c.alloc c.state c.flatState :=
+  { inv with
+    allocated :=
+      ⟨inv.allocated.slots, inv.allocated.hidden, inv.allocated.data, inv.allocated.top⟩ }
+
+/-! ## Leaving a scope -/
 
 /-- Dropping the innermost variable's cell keeps `Inv`, because the cells below it hold no
 reference to it. -/
@@ -248,11 +246,17 @@ public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc 
   rw [cellsOf_push, List.length_cons] at len
   have down := pointsDown_iff.1 inv.refsDown
   have mem : ∀ c ∈ cellsOf run scope, c ∈ cellsOf run (scope.push nv) := fun c h => by
-    rw [cellsOf_push]
-    exact List.mem_cons_of_mem _ h
+    simp [cellsOf_push, h]
   refine
     { inv with
-      cells := ⟨by simp [State.pop, len], fun i cell v hc hv => ?_⟩
+      cells :=
+        ⟨by simp [State.pop, len], fun i cell v hc hv => by
+          simp only [State.pop, List.getElem?_tail] at hv
+          have lt := (List.getElem?_eq_some_iff.1 hc).1
+          exact
+            (inv.cells.2 (i + 1) cell v (by simpa [cellsOf_push] using hc) hv).congrHome
+              (fun _ lt => (homeIn_push lt).symm)
+              (pointsBelow_mono (by omega) v (down (i + 1) v hv))⟩
       slots := (List.nodup_append.1 (by simpa [cellsOf_push] using inv.slots)).2.1
       allocated :=
         { inv.allocated with
@@ -263,8 +267,8 @@ public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc 
           (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)
       hiddenBuf := fun bytes h =>
-        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope.push nv, fst.mem⟩) inv.hiddenBuf h
-        ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc => hb.apartCells cell (mem cell hc)⟩
+        let ⟨hEnd, hWr, hRest⟩ := inv.hiddenBuf bytes h
+        ⟨hEnd, hWr, hRest.1, fun cell hc => hRest.2 cell (mem cell hc)⟩
       refsDown :=
         pointsDown_iff.2 fun i v hv => by
           cases hcs : st.cells with
@@ -273,14 +277,6 @@ public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc 
             simp only [State.pop, hcs, List.tail_cons] at hv ⊢
             simpa [hcs, show cs.length - (i + 1) = cs.length - 1 - i by omega] using
               down (i + 1) v (by simpa [hcs] using hv) }
-  simp only [State.pop, List.getElem?_tail] at hv
-  have lt := (List.getElem?_eq_some_iff.1 hc).1
-  have hcPush : (cellsOf run (scope.push nv))[i + 1]? = some cell := by
-    rw [cellsOf_push]
-    exact hc
-  exact
-    (inv.cells.2 (i + 1) cell v hcPush hv).congrHome (fun _ lt => (homeIn_push lt).symm)
-      (pointsBelow_mono (by omega) v (down (i + 1) v hv))
 
 /-! ## Entering a scope -/
 
@@ -299,6 +295,13 @@ public structure FreshHome {width : Width} (run : Run width) (alloc alloc' : All
   bytes :
     ∀ off, nv.home = .frame off → alloc.dataTop ≤ off ∧ off + nv.ty.size width ≤ alloc'.dataTop
 
+/-- New storage from a later allocation state is new from an earlier one. -/
+public theorem FreshHome.mono {width : Width} {run : Run width} {a b c : Alloc} {nv : Var}
+    (h : FreshHome run b c nv) (grows : Alloc.Grows a b) : FreshHome run a c nv :=
+  ⟨grows.trans h.grows, h.fits, fun n hn =>
+    ⟨Nat.le_trans grows.slots (h.slots n hn).1, (h.slots n hn).2⟩, fun off hh =>
+    ⟨Nat.le_trans grows.top (h.bytes off hh).1, (h.bytes off hh).2⟩⟩
+
 /-- A variable's cell has a span only when its home is in the data block. -/
 public theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span}
     (h : (varCell width dataAddr v).span width = some s) :
@@ -310,13 +313,29 @@ public theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span
   · simp only [varCell, hv, Cell.span, Option.some.injEq] at h
     exact ⟨_, rfl, h.symm⟩
 
-/-- Bytes in the hidden result buffer lie outside the free stack. -/
-private theorem hiddenBuf_notFree {width : Width} {ctx : HiddenCtx width} {bytes a : Nat}
-    (hHidden : HiddenOk ctx.run ctx.scope ctx.mem) (hRes : ctx.scope.result = .hidden bytes)
-    (hIn : Span.contains ⟨ctx.run.hidden, bytes, true⟩ a = true) : ctx.run.free a = false := by
-  have h := hHidden bytes hRes
-  simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at hIn
-  grind
+/-- A destination fresh relative to `scope` stays fresh when pushing a variable with `FreshHome`. -/
+-- readability-allow: binders (public LowerSimLet API called by LowerCtExpr)
+public theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {nv : Var}
+    {dest : Dest} {fst : Flat.State width.bits} {a b : Alloc} {ty : Ty}
+    (h : DestOk run scope a fst ty dest) (home : FreshHome run a b nv) :
+    DestOk run (scope.push nv) a fst ty dest
+    where
+  below := h.below
+  fits := h.fits
+  noWrap := h.noWrap
+  fresh := by
+    obtain ⟨freeSlots, freeBytes⟩ := h.fresh
+    simp only [cellsOf_push, List.mem_cons, forall_eq_or_imp]
+    refine ⟨fun n hn => ⟨fun inCell => ?_, freeSlots n hn⟩, fun cell hc s hs pos => ?_⟩
+    · have := (home.slots n inCell).1
+      have := (h.below n hn).1
+      omega
+    obtain ⟨lo, hi, apart⟩ := freeBytes cell hc s hs pos
+    refine ⟨lo, hi, fun t ht => ?_, apart⟩
+    obtain ⟨off, hh, rfl⟩ := varCell_span ht
+    have := (home.bytes off hh).1
+    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+    omega
 
 /-- A new variable's cell, in new storage, shares no byte with the cells of the scope or the
 hidden result buffer, and its bytes are readable, writable and in the free stack. -/
@@ -330,32 +349,22 @@ public theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope}
       s.addr + s.len ≤ 2 ^ width.bits ∧
       fst.mem.readable s.addr s.len = true ∧
       fst.mem.writable s.addr s.len = true ∧ ∀ a, s.contains a = true → run.free a = true := by
-  have runOk := inv.runOk
   obtain ⟨off, homeEq, rfl⟩ := varCell_span hs
   obtain ⟨lo, hi⟩ := home.bytes off homeEq
   have top := home.grows.fit inv.allocated.top
   have fits := home.fits
+  have blockEnd := inv.runOk.blockEnd
   have free :
     ∀ a,
       Span.contains ⟨run.dataAddr + off, nv.ty.size width, nv.writable⟩ a = true →
         run.free a = true :=
     fun a h => by
     simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact runOk.block a (by omega) (by omega)
-  refine
-    ⟨fun c hc t ht => ?_, fun bytes hRes => ?_, by
-      have := runOk.blockEnd
-      simp
-      omega,
-      (frame_access inv.regions (by simp)
-          (by
-            simp
-            omega)).1,
-      (frame_access inv.regions (by simp)
-          (by
-            simp
-            omega)).2,
-      free⟩
+    exact inv.runOk.block a (by omega) (by omega)
+  have hAcc :=
+    frame_access inv.regions (addr := run.dataAddr + off) (len := nv.ty.size width)
+      (Nat.le_add_right _ _) (by omega)
+  refine ⟨fun c hc t ht => ?_, fun bytes hRes => ?_, ?_, hAcc.1, hAcc.2, free⟩
   · simp only [cellsOf, List.mem_append, List.mem_map] at hc
     rcases hc with ⟨w, hw, rfl⟩ | target
     · obtain ⟨off', hh, rfl⟩ := varCell_span ht
@@ -364,16 +373,20 @@ public theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope}
       omega
     · exact
         Span.disjoint_of_bytes fun a h h' => by
-          simpa [runOk.targets c target t ht a h'] using free a h
+          simpa [inv.runOk.targets c target t ht a h'] using free a h
   · exact
       Span.disjoint_of_bytes fun a h h' => by
-        have h₁ := free a h
-        have h₂ := hiddenBuf_notFree (ctx := ⟨run, scope, fst.mem⟩) inv.hiddenBuf hRes h'
-        rw [h₁] at h₂
+        obtain ⟨_, _, hRest⟩ := inv.hiddenBuf bytes hRes
+        simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h'
+        have h₂ := (hRest.1 a h'.1 (by omega)).1
+        rw [free a h] at h₂
         cases h₂
+  · dsimp only
+    omega
 
-/-- Structured properties of a fresh variable's memory span. This is proof-only evidence. -/
-private structure FreshSpanInfo {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
+/-- Structured properties of a fresh variable's memory span, shared by `Inv.push` and borrowed
+loop-counter stores. This is proof-only evidence. -/
+public structure FreshSpan {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
     (span : Span) : Prop where
   /-- the span shares no byte with existing cells -/
   apartCells : ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → span.disjoint t = true
@@ -389,75 +402,75 @@ private structure FreshSpanInfo {width : Width} (run : Run width) (scope : Scope
   /-- every byte of the span lies in the free stack -/
   inFree : ∀ a, span.contains a = true → run.free a = true
 
-/-- Context for pushing one newly allocated variable into a scope. This is data. -/
-private structure PushCtx (width : Width) where
-  /-- the run environment -/
-  run : Run width
-  /-- the outer variable scope -/
-  scope : Scope
-  /-- the allocation state before the variable -/
-  alloc : Alloc
-  /-- the allocation state after the variable -/
-  alloc' : Alloc
-  /-- the Core state -/
-  st : Core.State
-  /-- the Flat state -/
-  fst : Flat.State width.bits
-  /-- the newly bound variable -/
-  nv : Var
+/-- Context for a single-variable scope extension pushing `var` (allocated from `outer.alloc` to
+`inBody`) holding `val` at Flat state `fstB`, running a body into `dest`, and popping `var` back
+into `outer.scope`. This is data. -/
+public structure ScopeBracket (width : Width) where
+  /-- outer run, scope, allocator, pre-push Core state, and pre-term Flat state -/
+  outer : InvStateCtx width
+  /-- allocator state at entry to the inner scope -/
+  inBody : Alloc
+  /-- newly bound variable -/
+  var : Var
+  /-- destination of the enclosing term -/
+  dest : Dest
+  /-- bound Core value -/
+  val : Val
+  /-- Flat state at entry to the inner scope -/
+  fstB : Flat.State width.bits
 
-/-- Repackages `FreshHome.span` into `FreshSpanInfo` for projection by name. -/
-private theorem FreshHome.spanInfo {width : Width} {ctx : PushCtx width} {span : Span}
-    (inv : Inv ctx.run ctx.scope ctx.alloc ctx.st ctx.fst)
-    (home : FreshHome ctx.run ctx.alloc ctx.alloc' ctx.nv)
-    (hs : (varCell width ctx.run.dataAddr ctx.nv).span width = some span) :
-    FreshSpanInfo ctx.run ctx.scope ctx.fst.mem span := by
+/-- Repackages `FreshHome.span` for a `ScopeBracket`'s variable into `FreshSpan`. -/
+public theorem ScopeBracket.freshSpan {width : Width} {b : ScopeBracket width} {span : Span}
+    (inv : Inv b.outer.run b.outer.scope b.outer.alloc b.outer.state b.outer.flatState)
+    (home : FreshHome b.outer.run b.outer.alloc b.inBody b.var)
+    (hs : (varCell width b.outer.run.dataAddr b.var).span width = some span) :
+    FreshSpan b.outer.run b.outer.scope b.outer.flatState.mem span := by
   have h := home.span inv hs
   revert h
-  simpa only [and_imp] using @FreshSpanInfo.mk width ctx.run ctx.scope ctx.fst.mem span
+  simpa only [and_imp] using
+    @FreshSpan.mk width b.outer.run b.outer.scope b.outer.flatState.mem span
 
-/-- Pushing a variable in fresh storage preserves `Allocated` at `ctx.alloc'`. -/
-private theorem Inv.push_allocated {width : Width} {ctx : PushCtx width}
-    (inv : Inv ctx.run ctx.scope ctx.alloc ctx.st ctx.fst)
-    (home : FreshHome ctx.run ctx.alloc ctx.alloc' ctx.nv) :
-    Allocated ctx.run (ctx.scope.push ctx.nv) ctx.alloc' := by
-  have notHidden : ∀ n ∈ (varCell width ctx.run.dataAddr ctx.nv).slots, n ∉ hiddenSlots ctx.scope :=
-    fun n h mem => by
-    have := inv.allocated.hidden n mem
-    have := (home.slots n h).1
-    omega
-  refine
-    { slots := fun n h => by
-        rw [cellsOf_push, List.flatMap_cons, List.mem_append] at h
-        exact
-          h.elim (fun h => ⟨(home.slots n h).2, notHidden n h⟩) fun h =>
-            ⟨Nat.lt_of_lt_of_le (inv.allocated.slots n h).1 home.grows.slots,
-              (inv.allocated.slots n h).2⟩
-      hidden := fun n h => Nat.lt_of_lt_of_le (inv.allocated.hidden n h) home.grows.slots
-      data := fun w h off hw =>
-        (List.mem_cons.1 h).elim
-          (fun eq => by
-            subst eq
-            exact (home.bytes off hw).2)
-          fun h => Nat.le_trans (inv.allocated.data w h off hw) home.grows.top
-      top := home.grows.fit inv.allocated.top }
+/-- Pushing a variable in fresh storage preserves `Allocated` at `b.inBody`. -/
+private theorem Inv.push_allocated {width : Width} {b : ScopeBracket width}
+    (inv : Inv b.outer.run b.outer.scope b.outer.alloc b.outer.state b.outer.flatState)
+    (home : FreshHome b.outer.run b.outer.alloc b.inBody b.var) :
+    Allocated b.outer.run (b.outer.scope.push b.var) b.inBody
+    where
+  slots n h := by
+    rw [cellsOf_push, List.flatMap_cons, List.mem_append] at h
+    exact
+      h.elim
+        (fun h =>
+          ⟨(home.slots n h).2, fun mem => by
+            have := inv.allocated.hidden n mem
+            have := (home.slots n h).1
+            omega⟩)
+        fun h =>
+        ⟨Nat.lt_of_lt_of_le (inv.allocated.slots n h).1 home.grows.slots,
+          (inv.allocated.slots n h).2⟩
+  hidden n h := Nat.lt_of_lt_of_le (inv.allocated.hidden n h) home.grows.slots
+  data w h off hw :=
+    (List.mem_cons.1 h).elim
+      (fun eq => by
+        subst eq
+        exact (home.bytes off hw).2)
+      fun h => Nat.le_trans (inv.allocated.data w h off hw) home.grows.top
+  top := home.grows.fit inv.allocated.top
 
 /-- Pushing a variable in fresh storage preserves `CellsApart`. -/
-private theorem Inv.push_apart {width : Width} {ctx : PushCtx width}
-    (inv : Inv ctx.run ctx.scope ctx.alloc ctx.st ctx.fst)
-    (home : FreshHome ctx.run ctx.alloc ctx.alloc' ctx.nv) :
-    CellsApart width (cellsOf ctx.run (ctx.scope.push ctx.nv)) := by
+private theorem Inv.push_apart {width : Width} {b : ScopeBracket width}
+    (inv : Inv b.outer.run b.outer.scope b.outer.alloc b.outer.state b.outer.flatState)
+    (home : FreshHome b.outer.run b.outer.alloc b.inBody b.var) :
+    CellsApart width (cellsOf b.outer.run (b.outer.scope.push b.var)) := by
   intro i j ne s t hs ht ex
   rw [cellsOf_push] at hs ht
   rcases i with _ | i <;> rcases j with _ | j
   · exact absurd rfl ne
   · obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 ht
-    exact
-      (FreshHome.spanInfo (ctx := ctx) inv home hs).apartCells c (List.mem_of_getElem? hc) t span
+    exact (b.freshSpan inv home hs).apartCells c (List.mem_of_getElem? hc) t span
   · obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
     rw [Span.disjoint_comm]
-    exact
-      (FreshHome.spanInfo (ctx := ctx) inv home ht).apartCells c (List.mem_of_getElem? hc) s span
+    exact (b.freshSpan inv home ht).apartCells c (List.mem_of_getElem? hc) s span
   · exact inv.apart i j (by omega) s t hs ht ex
 
 /-- A new innermost variable, in new storage that holds its value, extends `Inv` to the scope
@@ -468,44 +481,39 @@ public theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc
     (inv : Inv run scope alloc st fst) (home : FreshHome run alloc alloc' nv)
     (holds : Holds width (homeIn run scope) fst (varCell width run.dataAddr nv) v)
     (down : pointsDown (st.push v) = true) : Inv run (scope.push nv) alloc' (st.push v) fst := by
-  let ctx : PushCtx width := ⟨run, scope, alloc, alloc', st, fst, nv⟩
+  let b : ScopeBracket width := ⟨⟨run, scope, alloc, st, fst⟩, alloc', nv, .none, v, fst⟩
   have len := inv.cells.1
   have pushDown := pointsDown_iff.1 down
-  have freshSlots :
-    ∀ n ∈ (varCell width run.dataAddr nv).slots, n ∉ (cellsOf run scope).flatMap Cell.slots :=
-    fun n h mem => by
-    have := (inv.allocated.slots n mem).1
-    have := (home.slots n h).1
-    omega
   refine
     { inv with
       cells := ⟨by simp [State.push, cellsOf_push, len], fun i cell w hc hw => ?_⟩
       slots := by
         rw [cellsOf_push, List.flatMap_cons, List.nodup_append]
-        refine ⟨?_, inv.slots, fun a ha b hb eq => ?_⟩
+        refine ⟨?_, inv.slots, fun a ha c hc eq => ?_⟩
         · unfold Cell.slots
           split <;> simp
         · rw [eq] at ha
-          exact freshSlots b ha hb
-      allocated := Inv.push_allocated (ctx := ctx) inv home
-      apart := Inv.push_apart (ctx := ctx) inv home
+          have := (inv.allocated.slots c hc).1
+          have := (home.slots c ha).1
+          omega
+      allocated := Inv.push_allocated (b := b) inv home
+      apart := Inv.push_apart (b := b) inv home
       spans := fun c h s hs => by
         rw [cellsOf_push] at h
         rcases List.mem_cons.1 h with rfl | hOld
-        · have info := FreshHome.spanInfo (ctx := ctx) inv home hs
+        · have info := b.freshSpan inv home hs
           exact
             ⟨info.endBound, info.readable, fun _ =>
               ⟨info.writable, fun a h => .inl (info.inFree a h)⟩⟩
         · exact inv.spans c hOld s hs
       hiddenBuf := fun bytes h =>
-        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope, fst.mem⟩) inv.hiddenBuf h
-        ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc s hs => by
+        let ⟨hEnd, hWr, hRest⟩ := inv.hiddenBuf bytes h
+        ⟨hEnd, hWr, hRest.1, fun cell hc s hs => by
           rw [cellsOf_push] at hc
           rcases List.mem_cons.1 hc with rfl | hcOld
-          · exact (FreshHome.spanInfo (ctx := ctx) inv home hs).apartHidden bytes h
-          · exact hb.apartCells cell hcOld s hs⟩
+          · exact (b.freshSpan inv home hs).apartHidden bytes h
+          · exact hRest.2 cell hcOld s hs⟩
       refsDown := down }
-  -- each cell holds its value, whose references name cells below it
   rw [cellsOf_push] at hc
   have below := pushDown i w hw
   simp only [State.push, List.length_cons] at below hw
@@ -513,13 +521,169 @@ public theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc
     simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hc hw
   · subst hc hw
     exact holds.congrHome (fun _ lt => homeIn_push lt) (by simpa [len] using below)
-  · exact
+  · have := (List.getElem?_eq_some_iff.1 hc).1
+    exact
       (inv.cells.2 i cell w hc hw).congrHome (fun _ lt => homeIn_push lt)
-        (pointsBelow_mono
-          (by
-            have := (List.getElem?_eq_some_iff.1 hc).1
-            omega)
-          w below)
+        (pointsBelow_mono (by omega) w below)
+
+/-! ## Single-variable scope bracket -/
+
+/-- Proof obligations for entering a `ScopeBracket`: prefix code kept outer cells, outer cells lie
+in `b.outer.alloc`, `b.var` occupies fresh storage up to `b.inBody`, `Inv` holds at `b.fstB`, and
+`b.var`'s cell holds `b.val`. This is proof-only evidence. -/
+public structure ScopeBracket.Ready {width : Width} (b : ScopeBracket width) : Prop where
+  /-- prefix code before the body kept outer slots and memory -/
+  keeps : Keeps b.outer.run b.outer.scope b.outer.alloc none .none b.outer.flatState b.fstB
+  /-- outer cells lie in `b.outer.alloc` -/
+  allocated : Allocated b.outer.run b.outer.scope b.outer.alloc
+  /-- the bound variable occupies fresh storage -/
+  fresh : FreshHome b.outer.run b.outer.alloc b.inBody b.var
+  /-- outer `Inv` holds at `b.fstB` -/
+  inv : Inv b.outer.run b.outer.scope b.outer.alloc b.outer.state b.fstB
+  /-- the bound variable's cell holds `b.val` -/
+  holds :
+    Holds width (homeIn b.outer.run b.outer.scope) b.fstB (varCell width b.outer.run.dataAddr b.var)
+      b.val
+
+/-- Pushing the bound variable onto the scope preserves `Keeps` across `b`. -/
+private theorem ScopeBracket.keepsPush {width : Width} {b : ScopeBracket width}
+    (h : Keeps b.outer.run b.outer.scope b.outer.alloc none .none b.outer.flatState b.fstB) :
+    Keeps b.outer.run (b.outer.scope.push b.var) b.outer.alloc none .none b.outer.flatState b.fstB
+    where
+  slots n below cells := h.slots n below fun cell hc => cells cell (by simp [cellsOf_push, hc])
+  bytes addr lo hi cells :=
+    h.bytes addr lo hi fun cell hc => cells cell (by simp [cellsOf_push, hc])
+
+/-- What a term in the pushed scope leaves alone it leaves alone in the outer scope from an earlier
+allocation state below the variable's fresh storage. -/
+public theorem ScopeBracket.keepsPop {width : Width} {b : ScopeBracket width} {ty : Option Ty}
+    {fstE : Flat.State width.bits} (fresh : FreshHome b.outer.run b.outer.alloc b.inBody b.var)
+    (h : Keeps b.outer.run (b.outer.scope.push b.var) b.inBody ty b.dest b.fstB fstE) :
+    Keeps b.outer.run b.outer.scope b.outer.alloc ty b.dest b.fstB fstE
+    where
+  slots n below cells notDest :=
+    h.slots n (Nat.lt_of_lt_of_le below fresh.grows.slots)
+      (fun c hc hn => by
+        rw [cellsOf_push] at hc
+        rcases List.mem_cons.1 hc with rfl | hc
+        · have := (fresh.slots n hn).1
+          omega
+        · exact cells c hc hn)
+      notDest
+  bytes addr lo hi cells _ :=
+    h.bytes addr lo (Nat.lt_of_lt_of_le hi (Nat.add_le_add_left fresh.grows.top _))
+      (fun c hc t ht => by
+        rw [cellsOf_push] at hc
+        rcases List.mem_cons.1 hc with rfl | hc
+        · obtain ⟨off, hh, rfl⟩ := varCell_span ht
+          have := (fresh.bytes _ hh).1
+          simp [Span.contains]
+          omega
+        · exact cells c hc t ht)
+      ‹_›
+
+/-- Body execution parameters for `ScopeBracket.run`. This is data. -/
+public structure ScopeBody (width : Width) where
+  /-- enclosing scope bracket -/
+  bracket : ScopeBracket width
+  /-- allocator state after lowering the body -/
+  after : Alloc
+  /-- body Core expression -/
+  exp : Exp
+  /-- lowered body statement -/
+  code : Flat.Stmt
+  /-- outer checked metadata -/
+  chk : Checked
+  /-- body checked metadata -/
+  chkB : Checked
+  /-- Core outcome of the body -/
+  out : Core.Outcome
+
+/-- Proof obligations for running a `let` body or `match` arm inside a `ScopeBracket`. This is
+proof-only evidence. -/
+public structure ScopeBody.Ready {width : Width} (sb : ScopeBody width) : Prop where
+  /-- pre-body scope bracket evidence -/
+  bound : sb.bracket.Ready
+  /-- body simulation hypothesis -/
+  sim : ExpSim width sb.exp
+  /-- every visit of the body is sound -/
+  sound :
+    ∀
+      visit ∈
+        Borrow.NoAlias.visits sb.bracket.outer.run.core sb.exp
+          (sb.bracket.outer.state.push sb.bracket.val),
+      VisitOk width sb.bracket.outer.run.core visit
+  /-- constructor building `Before` for the body from its pushed `Inv` and `DestOk` -/
+  mkBefore :
+    Inv sb.bracket.outer.run (sb.bracket.outer.scope.push sb.bracket.var) sb.bracket.inBody
+        (sb.bracket.outer.state.push sb.bracket.val) sb.bracket.fstB →
+      (∀ t,
+        sb.chkB.ty = some t →
+          DestOk sb.bracket.outer.run (sb.bracket.outer.scope.push sb.bracket.var) sb.bracket.inBody
+            sb.bracket.fstB t sb.bracket.dest) →
+      Before sb.bracket.outer.run
+        ⟨sb.bracket.outer.scope.push sb.bracket.var, sb.bracket.dest, sb.bracket.inBody, sb.after,
+          sb.code⟩
+        sb.chkB sb.exp (sb.bracket.outer.state.push sb.bracket.val) sb.bracket.fstB
+  /-- outer destination is valid for the outer checked type -/
+  destOk :
+    ∀ t,
+      sb.chk.ty = some t →
+        DestOk sb.bracket.outer.run sb.bracket.outer.scope sb.bracket.outer.alloc
+          sb.bracket.outer.flatState t sb.bracket.dest
+  /-- body checked type implies outer checked type -/
+  same : ∀ t, sb.chkB.ty = some t → sb.chk.ty = some t
+  /-- normal body result holds no reference to the bound variable -/
+  escape :
+    ∀ v',
+      sb.out.signal = .normal v' →
+        Borrow.NoAlias.pointsBelow (cellsOf sb.bracket.outer.run sb.bracket.outer.scope).length v' =
+          true
+  /-- body evaluates to `sb.out` -/
+  eval :
+    sb.exp.eval sb.bracket.outer.run.core (sb.bracket.outer.state.push sb.bracket.val) = some sb.out
+
+/-- Runs a body in a single-variable `ScopeBracket` via `Inv.push` and pops the variable back into
+the enclosing term's `Finish` via `Inv.pop` and `ScopeBracket.keepsPop`. -/
+public theorem ScopeBracket.run {width : Width} {sb : ScopeBody width} (h : sb.Ready) :
+    ∃ fuel,
+      Finish sb.bracket.outer.run sb.bracket.outer.scope sb.bracket.outer.alloc sb.chk.ty
+        sb.bracket.dest sb.bracket.outer.flatState sb.out.pop
+        (Flat.exec sb.bracket.outer.run.flat fuel sb.code sb.bracket.fstB) := by
+  have b := h.bound
+  have destBody := fun t ht =>
+    ((h.destOk t (h.same t ht)).push b.fresh).keep (sb.bracket.keepsPush b.keeps) b.fresh.grows
+  have down := ((Bool.and_eq_true _ _).mp (h.sound _ (visits_self _ _ _)).1).1
+  obtain ⟨fuel, fin⟩ :=
+    h.sim sb.bracket.outer.run _ sb.chkB _ sb.bracket.fstB sb.out
+      (h.mkBefore (b.inv.push b.fresh b.holds down) fun t ht => (destBody t ht).1) h.eval
+  refine ⟨fuel, Finish.retype ?_ h.same⟩
+  have keeps := fun {fstE} k =>
+    b.keeps.trans (sb.bracket.keepsPop b.fresh (fstE := fstE) k) (Alloc.Grows.refl _) fun t ht =>
+      (destBody t ht).2
+  have popInv :=
+    fun {st fstE}
+      (inv :
+        Inv sb.bracket.outer.run (sb.bracket.outer.scope.push sb.bracket.var) sb.bracket.inBody st
+          fstE) =>
+    inv.pop.realloc b.allocated
+  generalize Flat.exec sb.bracket.outer.run.flat fuel sb.code sb.bracket.fstB = o at fin
+  match o, fin with
+  | .normal fstE, ⟨k, rest⟩ =>
+    refine ⟨keeps k, ?_⟩
+    revert rest
+    simp only [Outcome.pop]
+    cases signal : sb.out.signal with
+    | normal v =>
+      rintro ⟨tyOk, inv, holds⟩
+      exact
+        ⟨tyOk, popInv inv, fun t cell ht hc =>
+          (holds t cell ht hc).congrHome
+            (fun _ lt => by simp only [homeIn, cellsOf_push, pathHome_cons _ lt])
+            (h.escape v signal)⟩
+    | _ => exact id
+  | .branch _ _, ⟨k, signal, inv⟩ => exact ⟨keeps k, signal, popInv inv⟩
+  | .ret _ _, ⟨v, signal, returns, inv⟩ => exact ⟨v, signal, returns, popInv inv⟩
 
 /-! ## Writing the hidden result buffer -/
 
@@ -537,16 +701,17 @@ public theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome
   split at h <;> try simpa only [SliceHolds, frame] using h
   next addr place =>
     obtain ⟨bytes, enc, read⟩ := h
-    refine ⟨bytes, enc, Eq.trans (List.map_congr_left fun i hi => ?_) read⟩
-    have := Ty.encodeIn_length width homeOf cell.ty v bytes enc
+    have len := Ty.encodeIn_length width homeOf cell.ty v bytes enc
     exact
-      mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
-        (by
-          simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
-          exact
-            ⟨Nat.le_add_right _ _, by
-              have := List.mem_range.1 hi
-              omega⟩)
+      ⟨bytes, enc,
+        Eq.trans
+          (List.map_congr_left fun i hi =>
+            mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
+              (by
+                have := List.mem_range.1 hi
+                simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+                omega))
+          read⟩
 
 /-- A byte that a write changes lies in the bytes written. -/
 public theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
@@ -682,11 +847,7 @@ public theorem resultWords_scalar {width : Width} {s : Scalar} {n : Nat}
   have lt := Nat.lt_of_lt_of_le fits (Layout.scalar_size_le width s)
   simp only [resultWords, List.range_one, List.map_cons, List.map_nil, Nat.mul_zero, Layout.window,
     List.drop_zero, List.cons.injEq, and_true]
-  rw [List.take_of_length_le
-      (by
-        simp
-        omega),
-    Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt lt]
+  rw [List.take_of_length_le (by simp [small]), Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt lt]
 
 /-- The result words of the bytes of at most two words read from memory are the numbers of their
 first word's bytes and of the rest. -/
@@ -742,10 +903,8 @@ public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees 
   | lit =>
     rw [ha] at typed lowered
     simp only [atomSrc, Check.atomTy] at lowered typed
-    split at lowered <;> simp only [M.pure_ok] at lowered
-    · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
-      exact (triple_third_eq lowered.1).symm.trans typed
-    · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
+    split at lowered <;> simp only [M.pure_ok] at lowered <;>
+      (split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed) <;>
       exact (triple_third_eq lowered.1).symm.trans typed
   | var idx =>
     rw [ha] at typed lowered
@@ -922,12 +1081,6 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) (site : S
     cases bits
     rfl
   subst wEq
-  have sext64 :
-    ∀ w : BitVec Width.w64.bits,
-      Flat.BinOp.sar.eval (Flat.BinOp.shl.eval w (BitVec.ofNat Width.w64.bits 32))
-          (BitVec.ofNat Width.w64.bits 32) =
-        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) :=
-    sext_eval
   let shl := Flat.BinOp.shl.eval (site.op.eval site.fst.frame) (BitVec.ofNat Width.w64.bits 32)
   let fst₁ : Flat.State Width.w64.bits := { site.fst with frame := site.fst.frame.set site.dst shl }
   refine
@@ -935,16 +1088,17 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) (site : S
       (Reaches.bin site.fst site.dst .shl site.op (.imm 32)).seq
         (Reaches.bin fst₁ site.dst .sar (.slot site.dst) (.imm 32)),
       (OnlyFresh.set ht _).trans (OnlyFresh.set ht _), ?_⟩
-  simp only [fst₁, Frame.set_slots, ↓reduceIte,
-    show Flat.Operand.eval (site.fst.frame.set site.dst shl) (.slot site.dst) = shl by
-        simp [Flat.Operand.eval, Frame.set_slots],
-    show
-        Flat.Operand.eval (site.fst.frame.set site.dst shl) (.imm 32) =
-          BitVec.ofNat Width.w64.bits 32
-        from rfl,
-    shl, sext64, BitVec.toNat_ofNat]
-  have := Nat.mod_lt (site.op.eval site.fst.frame).toNat (by decide : 0 < 2 ^ 32)
-  simp only [Scalar.word, show Width.w64.bits = 64 from rfl]
+  have hMod := Nat.mod_lt (site.op.eval site.fst.frame).toNat (by decide : 0 < 2 ^ 32)
+  have hSext :
+    Flat.BinOp.sar.eval shl (BitVec.ofNat Width.w64.bits 32) =
+      BitVec.ofNat Width.w64.bits
+        (Scalar.word .w64 .i32 ((site.op.eval site.fst.frame).toNat % 2 ^ 32)) :=
+    sext_eval (site.op.eval site.fst.frame)
+  have hEvalSlot : Flat.Operand.eval fst₁.frame (.slot site.dst) = shl := by
+    simp [fst₁, Flat.Operand.eval, Frame.set_slots]
+  simp only [fst₁, Frame.set_slots, ↓reduceIte, hEvalSlot,
+    show Flat.Operand.eval fst₁.frame (.imm 32) = BitVec.ofNat Width.w64.bits 32 from rfl, hSext,
+    BitVec.toNat_ofNat, Scalar.word, show Width.w64.bits = 64 from rfl]
   split <;> omega
 
 end Millipede.Lower.Sim
