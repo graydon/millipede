@@ -65,7 +65,7 @@ private theorem preserved : Preserved := fun ctx callable f args world hprem cv 
     |
       exact
         (keeps_all ctx f.body _ _ hprem.calleesRefFree
-              (entry_good ctx callable f args world hprem ‹_›)).1
+              (entry_good ⟨ctx, callable, f, args, world⟩ hprem ‹_›)).1
           cv hcv
 
 /-- The borrow checker is sound. -/

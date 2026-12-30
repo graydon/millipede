@@ -500,12 +500,26 @@ private theorem argsView_refFree {width : Width} {mem : Memory} :
   | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h =>
     by simp [argsView] at h
 
+/-- Inputs to `callView` packed for lemmas about represented calls. This is data. -/
+public structure CallViewSite where
+  /-- target word width -/
+  width : Width
+  /-- Core signature of the call -/
+  sig : Sig
+  /-- ABI convention of the call -/
+  conv : Convention
+  /-- Core argument values -/
+  vals : List Val
+  /-- machine argument words -/
+  words : List Nat
+  /-- entry memory -/
+  mem : Memory
+
 /-- The arguments of a call that its words and memory represent hold no reference. -/
--- readability-allow: binders (public API matching 6-argument callView called by Link/Realise, LowerSimFn, LowerCt, WindowsFlat)
-public theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
-    {words : List Nat} {mem : Memory}
-    (represents : (callView width sig conv vals words mem).represents = true) :
-    ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by
+public theorem callView_refFree (site : CallViewSite)
+    (represents :
+      (callView site.width site.sig site.conv site.vals site.words site.mem).represents = true) :
+    ∀ v ∈ site.vals, Borrow.NoAlias.refFree v = true := by
   simp only [callView, Bool.and_eq_true] at represents
   exact argsView_refFree represents.1.1.2
 

@@ -83,8 +83,16 @@ public theorem atomOperand_pub_eq {cs : CtState} {req : AtomPubReq} (ct : CtInv 
     (h : req.Ok cs) : ∃ fst₁' fst₂', AtomPubOut cs req fst₁' fst₂' := by
   have hev₂ : req.atom.eval .w64 cs.st₂.cells = some (.scalar req.scalar req.val) := by
     rw [← Rel.atom_eq (q := ⟨.w64, req.atom, req.label⟩) ct.rel ⟨h.labelOk, h.pub⟩, h.eval₁]
-  obtain ⟨f₁, fst₁', hw₁⟩ := atomOperand_word ct.inv₁ h.lowered h.eval₁
-  obtain ⟨f₂, fst₂', hw₂⟩ := atomOperand_word ct.inv₂ h.lowered hev₂
+  obtain ⟨f₁, fst₁', hw₁⟩ :=
+    atomOperand_word
+      ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁, req.code, req.op, req.after, req.scalar,
+        req.val⟩
+      ct.inv₁ h.lowered h.eval₁
+  obtain ⟨f₂, fst₂', hw₂⟩ :=
+    atomOperand_word
+      ⟨cs.pr.run₂, cs.scope, cs.alloc, cs.st₂, cs.fst₂, req.code, req.op, req.after, req.scalar,
+        req.val⟩
+      ct.inv₂ h.lowered hev₂
   have r₁ : Reaches cs.pr.lctx₁.ctx req.code cs.fst₁ fst₁' := ct.reach₁ ⟨f₁, hw₁.1⟩
   have r₂ : Reaches cs.pr.lctx₂.ctx req.code cs.fst₂ fst₂' := ct.reach₂ ⟨f₂, hw₂.1⟩
   have hsf :=
@@ -315,9 +323,13 @@ private theorem finishPlace {cs : CtState} {q : PlaceQuery} (ct : CtInv cs) (hq 
   have hr₂ : q.place.resolve cs.scope.width cs.st₂ = some q.path := by
     rw [hsw]
     exact hres₂
-  obtain ⟨_, pf₁Pair, _⟩ := resolvePlace_found ct.inv₁ hq.agrees q.place ⟨hq.lowered, hq.typed, hr₁⟩
+  obtain ⟨_, pf₁Pair, _⟩ :=
+    resolvePlace_found (c := ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁⟩) ct.inv₁ hq.agrees
+      q.place ⟨hq.lowered, hq.typed, hr₁⟩
   obtain ⟨fst₁', pf₁⟩ := pf₁Pair
-  obtain ⟨_, pf₂Pair, _⟩ := resolvePlace_found ct.inv₂ hq.agrees q.place ⟨hq.lowered, hq.typed, hr₂⟩
+  obtain ⟨_, pf₂Pair, _⟩ :=
+    resolvePlace_found (c := ⟨cs.pr.run₂, cs.scope, cs.alloc, cs.st₂, cs.fst₂⟩) ct.inv₂ hq.agrees
+      q.place ⟨hq.lowered, hq.typed, hr₂⟩
   obtain ⟨fst₂', pf₂⟩ := pf₂Pair
   refine ⟨fst₁', fst₂', hres₂, pf₁, pf₂, hsl pf₁ pf₂, fun a o hloc => ?_⟩
   have hat₁ := pf₁.at_

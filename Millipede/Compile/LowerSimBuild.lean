@@ -662,7 +662,10 @@ private theorem part_written {c : PartWriteCtx width} (req : PartWriteReq c) :
   obtain ⟨rSrc, stepSrc⟩ := BindStep.of_bind lowered
   obtain ⟨rCp, stepCp⟩ := BindStep.of_bind stepSrc.next
   obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 stepCp.next
-  have tyEq := atomSrc_typed req.ok.agrees req.pok.typed stepSrc.first
+  have tyEq : rSrc.val.2.2 = c.part.1.1 :=
+    atomSrc_typed req.ok.agrees
+      ⟨c.part.2, c.part.1.1, c.mid, rSrc.mid, rSrc.val.1, rSrc.val.2.1, rSrc.val.2.2⟩ req.pok.typed
+      stepSrc.first
   have copyOk := stepCp.first
   rw [req.ok.ready.inv.scopeWidth] at copyOk
   have g₁ := grows_atomSrc c.building.scope c.part.2 c.mid rSrc.val rSrc.mid stepSrc.first

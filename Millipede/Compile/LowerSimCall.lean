@@ -134,9 +134,9 @@ private theorem inv_afterCall {width : Width} {c : AfterCallCtx width} (inp : Af
             world := c.fstAfter.world, steps := c.steps }
           { c.invCtx.flatState with
             mem := c.fstAfter.mem, world := c.fstAfter.world }).frame
-    (fun n mem =>
-      inp.slots n (mem.elim (inp.inv.allocated.slots n · |>.1) (inp.inv.allocated.hidden n)))
-    rfl rfl inp.dataAddr inp.costEq
+    ⟨fun n mem =>
+      inp.slots n (mem.elim (inp.inv.allocated.slots n · |>.1) (inp.inv.allocated.hidden n)), rfl,
+      rfl, inp.dataAddr, inp.costEq⟩
 
 /-! ## Reaching the callee -/
 
@@ -195,7 +195,12 @@ private theorem callee_outcome {width : Width} {c : CalleeOutcomeCtx width}
           Answers c.run c.sig c.conv c.passed c.words c.mem c.result raw out :=
     @fun raw out rep same world cut =>
       have rawLen :=
-        cut.1.trans ((List.length_map ..).symm.trans (resultRepresents_length rep.result))
+        cut.1.trans
+          ((List.length_map ..).symm.trans
+            (resultRepresents_length
+              ⟨width, c.conv.result, c.sig.result, c.result.result, c.words,
+                out.results.map BitVec.toNat, out.mem⟩
+              rep.result))
       ⟨rawLen, rep, same, world, by
         simpa only [Convention.resultWords, List.take_of_length_le (Nat.le_of_eq rawLen)] using cut⟩
   rcases hsym with hCal | hCal
@@ -824,7 +829,9 @@ private theorem call_step {width : Width} {c : CallStepCtx width} (inp : CallSte
   have inv := inp.start.inv
   obtain ⟨passed, passOk, answer⟩ := inp.core.answer
   obtain ⟨passed', passOk', view⟩ :=
-    callView_holds inv inp.start.convOk inp.start.args inp.start.hidden inp.start.sound
+    callView_holds (c := c.invCtx) inv (call :=
+      ⟨c.cCall, c.sig, c.conv, c.vals, c.argWords, c.hiddenWords⟩)
+      ⟨inp.start.convOk, inp.start.args, inp.start.hidden, inp.start.sound⟩
   rw [passOk] at passOk'
   cases passOk'
   have input := callInput_of_start inp view
@@ -2106,8 +2113,8 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
       pOk.stmtOk
   have growsRes :=
     growsStmt.trans
-      (grows_resultCodeOf width sig.result p.conv.result p.dsts p.hidden.dest p.allocStmt
-        p.resultCode p.allocRes pOk.resOk)
+      (grows_resultCodeOf sig.result p.conv.result p.dsts p.hidden.dest p.allocStmt p.resultCode
+        p.allocRes pOk.resOk)
   have hResSize := growsRes.size
   have hBeforeFits := before.fits
   rw [← pOk.afterEq] at hBeforeFits

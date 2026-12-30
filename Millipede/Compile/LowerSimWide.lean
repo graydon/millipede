@@ -998,70 +998,126 @@ private theorem operand_ne_of_below_ge {op : Flat.Operand} {n k : Nat}
     (hbel : ∀ m ∈ operandSlots op, m < n) (hge : n ≤ k) : ∀ m ∈ operandSlots op, m ≠ k :=
   fun m hm => Nat.ne_of_lt (Nat.lt_of_lt_of_le (hbel m hm) hge)
 
-/-- `binWideCmpCode` computes a 64-bit comparison into slot `t`, writing only `t` and slots at
-or above `alloc.nextSlot`. -/
--- readability-allow: binders (public LowerSimWide API called by LowerSimValueProofs)
-public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {code : Flat.Stmt}
-    {op : BinOp} {ty : Scalar} {t : Nat} {alo ahi blo bhi : Flat.Operand} {st : Flat.State 32}
-    {x y : Nat} {v : Val}
-    (lowered : binWideCmpCode op ty t alo ahi blo bhi alloc = .ok (code, after))
-    (aloBelow : ∀ n ∈ operandSlots alo, n < alloc.nextSlot)
-    (ahiBelow : ∀ n ∈ operandSlots ahi, n < alloc.nextSlot)
-    (bloBelow : ∀ n ∈ operandSlots blo, n < alloc.nextSlot)
-    (bhiBelow : ∀ n ∈ operandSlots bhi, n < alloc.nextSlot)
-    (halo : alo.eval st.frame = BitVec.ofNat 32 (x % 2 ^ 32))
-    (hahi : ahi.eval st.frame = BitVec.ofNat 32 (x / 2 ^ 32))
-    (hblo : blo.eval st.frame = BitVec.ofNat 32 (y % 2 ^ 32))
-    (hbhi : bhi.eval st.frame = BitVec.ofNat 32 (y / 2 ^ 32)) (hx : x < 2 ^ 64) (hy : y < 2 ^ 64)
-    (h : op.apply ⟨32, Or.inl rfl⟩ ty x y = some v) (hty : ty = .u64 ∨ ty = .i64) :
-    ∃ st', BinWideCmpPost ctx alloc after code t st v st' := by
+/-- Inputs of a 64-bit comparison lowered on a 32-bit target. This is data. -/
+public structure BinWideCmpSite where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx 32
+  /-- allocator state before lowering the comparison -/
+  alloc : Alloc
+  /-- allocator state after lowering the comparison -/
+  after : Alloc
+  /-- lowered Flat comparison code -/
+  code : Flat.Stmt
+  /-- Core comparison operator -/
+  op : BinOp
+  /-- 64-bit operand scalar type -/
+  ty : Scalar
+  /-- destination slot for the boolean result -/
+  dst : Nat
+  /-- left low-word operand -/
+  alo : Flat.Operand
+  /-- left high-word operand -/
+  ahi : Flat.Operand
+  /-- right low-word operand -/
+  blo : Flat.Operand
+  /-- right high-word operand -/
+  bhi : Flat.Operand
+  /-- starting Flat state -/
+  st : Flat.State 32
+  /-- left 64-bit numeric value -/
+  lhs : Nat
+  /-- right 64-bit numeric value -/
+  rhs : Nat
+  /-- Core comparison result value -/
+  val : Val
+
+/-- Proof obligations for `binWideCmpCode_reaches`. This is proof-only evidence. -/
+public structure BinWideCmpReq (s : BinWideCmpSite) : Prop where
+  /-- `binWideCmpCode` lowered to `(s.code, s.after)` -/
+  lowered : binWideCmpCode s.op s.ty s.dst s.alo s.ahi s.blo s.bhi s.alloc = .ok (s.code, s.after)
+  /-- left low operand slots lie below `s.alloc.nextSlot` -/
+  aloBelow : ∀ n ∈ operandSlots s.alo, n < s.alloc.nextSlot
+  /-- left high operand slots lie below `s.alloc.nextSlot` -/
+  ahiBelow : ∀ n ∈ operandSlots s.ahi, n < s.alloc.nextSlot
+  /-- right low operand slots lie below `s.alloc.nextSlot` -/
+  bloBelow : ∀ n ∈ operandSlots s.blo, n < s.alloc.nextSlot
+  /-- right high operand slots lie below `s.alloc.nextSlot` -/
+  bhiBelow : ∀ n ∈ operandSlots s.bhi, n < s.alloc.nextSlot
+  /-- left low operand holds `s.lhs % 2 ^ 32` -/
+  halo : s.alo.eval s.st.frame = BitVec.ofNat 32 (s.lhs % 2 ^ 32)
+  /-- left high operand holds `s.lhs / 2 ^ 32` -/
+  hahi : s.ahi.eval s.st.frame = BitVec.ofNat 32 (s.lhs / 2 ^ 32)
+  /-- right low operand holds `s.rhs % 2 ^ 32` -/
+  hblo : s.blo.eval s.st.frame = BitVec.ofNat 32 (s.rhs % 2 ^ 32)
+  /-- right high operand holds `s.rhs / 2 ^ 32` -/
+  hbhi : s.bhi.eval s.st.frame = BitVec.ofNat 32 (s.rhs / 2 ^ 32)
+  /-- left value fits in 64 bits -/
+  lhsLt : s.lhs < 2 ^ 64
+  /-- right value fits in 64 bits -/
+  rhsLt : s.rhs < 2 ^ 64
+  /-- Core operator yields `s.val` -/
+  applied : s.op.apply ⟨32, Or.inl rfl⟩ s.ty s.lhs s.rhs = some s.val
+  /-- scalar type is 64-bit -/
+  tyWide : s.ty = .u64 ∨ s.ty = .i64
+
+/-- `binWideCmpCode` computes a 64-bit comparison into slot `s.dst`, writing only `s.dst` and
+slots at or above `s.alloc.nextSlot`. -/
+public theorem binWideCmpCode_reaches (s : BinWideCmpSite) (req : BinWideCmpReq s) :
+    ∃ st', BinWideCmpPost s.ctx s.alloc s.after s.code s.dst s.st s.val st' := by
+  have lowered := req.lowered
   simp only [binWideCmpCode] at lowered
   have h1 := freshSlot_bind_ok lowered
   have h2 := freshSlot_bind_ok h1
   have rest := freshSlot_bind_ok h2
   have cmpReq :
     CmpReq
-      ⟨ctx, t, alloc.nextSlot, alloc.nextSlot + 1, alloc.nextSlot + 1 + 1, op, ty, alo, ahi, blo,
-        bhi, st, x, y, v⟩ :=
-    ⟨operand_ne_of_below_ge aloBelow (Nat.le_refl _),
-      operand_ne_of_below_ge aloBelow (Nat.le_succ _),
-      operand_ne_of_below_ge ahiBelow (Nat.le_refl _),
-      operand_ne_of_below_ge bloBelow (Nat.le_refl _),
-      operand_ne_of_below_ge bloBelow (Nat.le_succ _),
-      operand_ne_of_below_ge bhiBelow (Nat.le_refl _), Nat.ne_of_lt (Nat.lt_succ_self _),
+      ⟨s.ctx, s.dst, s.alloc.nextSlot, s.alloc.nextSlot + 1, s.alloc.nextSlot + 1 + 1, s.op, s.ty,
+        s.alo, s.ahi, s.blo, s.bhi, s.st, s.lhs, s.rhs, s.val⟩ :=
+    ⟨operand_ne_of_below_ge req.aloBelow (Nat.le_refl _),
+      operand_ne_of_below_ge req.aloBelow (Nat.le_succ _),
+      operand_ne_of_below_ge req.ahiBelow (Nat.le_refl _),
+      operand_ne_of_below_ge req.bloBelow (Nat.le_refl _),
+      operand_ne_of_below_ge req.bloBelow (Nat.le_succ _),
+      operand_ne_of_below_ge req.bhiBelow (Nat.le_refl _), Nat.ne_of_lt (Nat.lt_succ_self _),
       Nat.ne_of_lt (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)),
       Nat.ne_of_lt (Nat.lt_succ_self _), fun k hk _ =>
       ⟨Nat.ne_of_lt hk, Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_succ_self _)),
         Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)))⟩,
-      halo, hahi, hblo, hbhi, hx, hy, h, hty⟩
-  cases op
+      req.halo, req.hahi, req.hblo, req.hbhi, req.lhsLt, req.rhsLt, req.applied, req.tyWide⟩
+  cases hop : s.op
   case eq | ne =>
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 rest
+    rw [hop] at rest
+    obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
+    rw [← hCode, ← hAfter]
     obtain ⟨st', out⟩ :=
       binWideCmp_eq_ne cmpReq
         (by
           first
-          | exact .inl rfl
-          | exact .inr rfl)
+          | exact .inl hop
+          | exact .inr hop)
     exact
       ⟨st', by
         dsimp only
-        omega, rfl, out.reach, out.preserved, out.dataAddr, out.mem, out.world, out.cost,
-        out.isBool, out.valLt2, out.dstVal⟩
+        omega, rfl, by simpa [hop] using out.reach, out.preserved, out.dataAddr, out.mem, out.world,
+        out.cost, out.isBool, out.valLt2, out.dstVal⟩
   case lt | le =>
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 rest
+    rw [hop] at rest
+    obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
+    rw [← hCode, ← hAfter]
     obtain ⟨st', out⟩ :=
       binWideCmp_lt_le cmpReq
         (by
           first
-          | exact .inl rfl
-          | exact .inr rfl)
+          | exact .inl hop
+          | exact .inr hop)
     exact
       ⟨st', by
         dsimp only
-        omega, rfl, out.reach, out.preserved, out.dataAddr, out.mem, out.world, out.cost,
-        out.isBool, out.valLt2, out.dstVal⟩
-  all_goals simp only [M.refuse_ok] at rest
+        omega, rfl, by simpa [hop] using out.reach, out.preserved, out.dataAddr, out.mem, out.world,
+        out.cost, out.isBool, out.valLt2, out.dstVal⟩
+  all_goals
+    rw [hop] at rest
+    simp only [M.refuse_ok] at rest
 
 /-- Setting bit 0 of an even natural number adds 1. -/
 private theorem two_mul_or_one (k : Nat) : (2 * k) ||| 1 = 2 * k + 1 := by

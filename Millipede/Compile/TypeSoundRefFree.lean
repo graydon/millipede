@@ -470,7 +470,10 @@ private theorem fn_refFree_ret {s : FnRefFreeSite} (chk : CheckedFn s.ctx.width 
   rw [rv.sameResult] at atomTy
   exact
     Borrow.NoAlias.refFree_of_shapeOk chk.resultNoRef
-      (Borrow.NoAlias.shapeOk_atom good.inv atomTy rv.evals)
+      (Borrow.NoAlias.shapeOk_atom
+        ⟨cv.ghost, cv.ghost.liveAfter ++ Borrow.usedLevels cv.ghost.ctx cv.visit.exp,
+          cv.visit.state, s.ctx.width, a, s.fn.sig.result, s.val⟩
+        good.inv atomTy rv.evals)
 
 /-- A checked function gives back no reference when passed none when its callees do the
 same: the borrow checker's invariant holds at its end, where the target cells hold no reference,
@@ -491,7 +494,7 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
   let g := Ghost.entry ctx.width (callSites f.body) f entry.targets.length
   have keeps :=
     Borrow.NoAlias.keeps_all ctx f.body g _ prem.calleesRefFree
-      (Borrow.NoAlias.entry_good ctx _ f passed world prem entryIs)
+      (Borrow.NoAlias.entry_good ⟨ctx, _, f, passed, world⟩ prem entryIs)
   obtain ⟨targetsFree, resultFree⟩ :
     (∀ lvl < entry.targets.length, (out.state.cellAt lvl).all refFree = true) ∧
       refFree result = true :=

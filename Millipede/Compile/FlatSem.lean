@@ -236,9 +236,8 @@ private theorem exec_fuel_succ {width : Nat} {ctx : Ctx width} {s : Stmt} {st : 
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
--- readability-allow: binders (public API called positionally by Backend/FlatLeakage.lean and Compile/LowerSimFresh.lean)
-public theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt)
-    (st : State width) (h : exec ctx fuel s st ≠ .outOfFuel) :
+public theorem exec_fuel_mono {width : Nat} {ctx : Ctx width} {s : Stmt} {st : State width}
+    (fuel extra : Nat) (h : exec ctx fuel s st ≠ .outOfFuel) :
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl

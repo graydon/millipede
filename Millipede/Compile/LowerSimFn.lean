@@ -136,7 +136,7 @@ private structure Sext32Out {width : Width} (c : ReturnCtx width) (op : Flat.Ope
 private theorem sext32_step {width : Width} {c : ReturnCtx width} (bits : width.bits = 64)
     (op : Flat.Operand) : ∃ fstNext, Sext32Out c op fstNext := by
   obtain ⟨fstNext, reach, hRest⟩ :=
-    sext32_reaches (ctx := c.run.flat) (fst := c.fst) bits (alloc := c.mid) (Nat.le_refl _) op
+    sext32_reaches bits ⟨c.run.flat, c.mid, c.fst, c.mid.nextSlot, op⟩ (Nat.le_refl _)
   exact ⟨fstNext, reach, hRest.1, hRest.2⟩
 
 /-- Data inputs for `return_sext32`. This is data. -/
@@ -656,7 +656,10 @@ private theorem bytesToWord_step {width : Width} {step : BytesToWordStepIn width
     (ok : BytesToWordStepOk step) : ∃ fstNext, BytesToWordStepOut step fstNext := by
   have hBelow := ok.slotBelow
   have hRes :=
-    bytesToWord_fresh (ctx := step.flat) (fst := step.fst) ok.lowered
+    bytesToWord_fresh
+      ⟨step.flat, step.alloc, step.allocAfter, step.len, step.slot, step.offset, step.code,
+        step.fst⟩
+      ok.lowered
       { bits := width.valid, srcBelow := Nat.lt_trans hBelow (Nat.lt_succ_self _),
         dstBelow := Nat.lt_succ_self _, apart := Nat.ne_of_gt hBelow, small := ok.small,
         fits := ok.fits, readable := ok.readable }
@@ -1231,45 +1234,67 @@ public def TempSrc (width : Width) (ty : Ty) (dest : Dest) (src : Src) : Prop :=
       Lower.Ty.isWide width ty = true ∧ dest = .pair n ∧ src = .wide (.slot n) (.slot (n + 1))) ∨
     ∃ t, dest = .mem t 0 ∧ src = .mem t 0
 
+/-- Outputs of a `tempFor` lowering step. This is data. -/
+public structure TempForOut where
+  /-- setup statement for the temporary home -/
+  code : Flat.Stmt
+  /-- destination descriptor for the temporary -/
+  dest : Dest
+  /-- source descriptor for reading the temporary back -/
+  src : Src
+  /-- allocator state after `tempFor` -/
+  after : Alloc
+
+/-- Scalar case of `tempFor_shape`. -/
+private theorem tempFor_shape_scalar {width : Width} {s : Scalar} {a : Alloc} (out : TempForOut)
+    (h : tempFor width (.scalar s) a = .ok ((out.code, out.dest, out.src), out.after)) :
+    ∃ home,
+      HomeShape width (.scalar s) a home out.code out.dest out.after ∧
+        TempSrc width (.scalar s) out.dest out.src := by
+  simp only [tempFor] at h
+  by_cases hw : width.bytes < s.bytes width
+  · simp only [hw, ↓reduceIte] at h
+    obtain ⟨n1, a1, h1⟩ := simBind_ok h
+    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
+    obtain ⟨n2, a2, h2⟩ := simBind_ok h1.2
+    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h2.2
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
+    refine ⟨.slot a.nextSlot, ?_, by simp [TempSrc, Lower.Ty.isWide, hw]⟩
+    simpa [Nat.add_assoc] using
+      HomeShape.wide (width := width) (ty := .scalar s) (alloc := a) (by simp [Lower.Ty.isWide, hw])
+  · simp only [hw, ↓reduceIte] at h
+    obtain ⟨n1, a1, h1⟩ := simBind_ok h
+    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h1.2
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
+    exact
+      ⟨.slot a.nextSlot,
+        .slot (by simpa [Ty.isWord] using Nat.not_lt.1 hw) (by simp [Lower.Ty.isWide, hw]), by
+        simp [TempSrc]⟩
+
 /-- `tempFor` gives a home as a `let`'s variable gets one, with the source of its value. -/
--- readability-allow: binders (public LowerSimFn API called by LowerCt, LowerCtExpr)
-public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} {dest : Dest}
-    {src : Src} (h : tempFor width ty a = .ok ((dc, dest, src), a')) :
-    ∃ home, HomeShape width ty a home dc dest a' ∧ TempSrc width ty dest src := by
+public theorem tempFor_shape {width : Width} {ty : Ty} {a : Alloc} (out : TempForOut)
+    (h : tempFor width ty a = .ok ((out.code, out.dest, out.src), out.after)) :
+    ∃ home,
+      HomeShape width ty a home out.code out.dest out.after ∧
+        TempSrc width ty out.dest out.src := by
   cases ty with
   | unit =>
-    obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h
-    obtain ⟨rfl, rfl, rfl⟩ := hTriple
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
     exact ⟨.none, .none rfl, by simp [TempSrc]⟩
-  | scalar s =>
-    simp only [tempFor] at h
-    by_cases hw : width.bytes < s.bytes width
-    · simp only [hw, ↓reduceIte] at h
-      obtain ⟨n1, a1, h1⟩ := simBind_ok h
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-      obtain ⟨n2, a2, h2⟩ := simBind_ok h1.2
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
-      obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
-      obtain ⟨rfl, rfl, rfl⟩ := hTriple
-      refine ⟨.slot a.nextSlot, ?_, by simp [TempSrc, Lower.Ty.isWide, hw]⟩
-      simpa [Nat.add_assoc] using
-        HomeShape.wide (width := width) (ty := .scalar s) (alloc := a)
-          (by simp [Lower.Ty.isWide, hw])
-    · simp only [hw, ↓reduceIte] at h
-      obtain ⟨n1, a1, h1⟩ := simBind_ok h
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-      obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h1.2
-      obtain ⟨rfl, rfl, rfl⟩ := hTriple
-      exact
-        ⟨.slot a.nextSlot,
-          .slot (by simpa [Ty.isWord] using Nat.not_lt.1 hw) (by simp [Lower.Ty.isWide, hw]), by
-          simp [TempSrc]⟩
+  | scalar _ => exact tempFor_shape_scalar out h
   | ref _ _ =>
     simp only [tempFor] at h
     obtain ⟨n1, a1, h1⟩ := simBind_ok h
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-    obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h1.2
-    obtain ⟨rfl, rfl, rfl⟩ := hTriple
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h1.2
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
     exact ⟨.slot a.nextSlot, .slot rfl rfl, by simp [TempSrc]⟩
   | slice _ _ =>
     simp only [tempFor] at h
@@ -1277,8 +1302,9 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
     obtain ⟨n2, a2, h2⟩ := simBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
-    obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
-    obtain ⟨rfl, rfl, rfl⟩ := hTriple
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h2.2
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
     refine ⟨.slot a.nextSlot, ?_, by simp [TempSrc]⟩
     simpa [Nat.add_assoc] using HomeShape.pair (width := width) _ _ rfl
   | arr _ _
@@ -1289,8 +1315,9 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
     obtain ⟨off, a1, h1⟩ := simBind_ok h
     obtain ⟨t, a2, h2⟩ := simBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
-    obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
-    obtain ⟨rfl, rfl, rfl⟩ := hTriple
+    obtain ⟨hTriple, hAfter⟩ := M.pure_ok.1 h2.2
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
     exact ⟨.frame off, .frame off a1 (by simp) (by simp) h1.1, by simp [TempSrc]⟩
 
 /-- A destination stays one in a state whose slots that hold its address are the same. -/
@@ -1962,7 +1989,7 @@ private theorem fn_checked_body {width : Width} {f : Core.Fn} {conv : Convention
     repeat' split at h
     all_goals
       first
-      | exact ⟨_, (Borrow.borrowExp_inLoop ctx false [] [] [] f.body).symm.trans ‹_›⟩
+      | exact ⟨_, (Borrow.borrowExp_inLoop (ctx := ctx) ⟨false, []⟩ f.body).symm.trans ‹_›⟩
       | cases h
   exact ⟨tyB, typed, tyIs, borrowed, borrowOk⟩
 
@@ -2178,7 +2205,13 @@ private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
           inp.entry.mem inp.entry.view.spans ⟨inp.result, inp.finals, inp.out.state.world⟩
           flatOut := by
   have len : inp.retData.vals.length = inp.entry.flatFn.results := by
-    rw [← List.length_map (f := BitVec.toNat), resultRepresents_length r.returns, ← r.lOk.fnEq]
+    rw [← List.length_map (f := BitVec.toNat),
+      resultRepresents_length
+        ⟨width, inp.entry.conv.result, inp.entry.fn.sig.result, inp.result, [inp.entry.run.hidden],
+          inp.retData.vals.map BitVec.toNat,
+          leaveFrame inp.retData.fstOut.mem inp.entry.dataAddr inp.entry.flatFn.dataBytes⟩
+        r.returns,
+      ← r.lOk.fnEq]
     rfl
   have params' :
     (inp.entry.words.map (BitVec.ofNat width.bits)).length = inp.entry.flatFn.params := by
@@ -2199,7 +2232,11 @@ private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
   · have hSteps1 : inp.out.state.steps ≤ inp.entry.fn.body.stepBound width := by
       simpa [r.premises.sameWidth] using
         Exp.eval_steps_le inp.entry.core inp.entry.fn.body _ inp.out r.evalBody
-    have hSteps2 := Fn.steps_le_sized r.hen r.evalBody
+    have hSteps2 :=
+      Fn.steps_le_sized
+        ⟨inp.entry.core, inp.entry.fn, inp.entry.vals, inp.cells, inp.entry.world, inp.out⟩ r.hen
+        r.evalBody
+    dsimp only at hSteps2
     have hc := charge_le r.invF.cost r.le
     rw [show inp.entry.run.work = inp.entry.flatFn.work from rfl] at hc
     have hMul :=
@@ -2286,7 +2323,9 @@ private theorem fn_sim_before {width : Width} {c : FnBeforeCtx width} (inp : FnB
   have prem :
     Borrow.NoAlias.Premises c.entry.core (callSites c.entry.fn.body) c.entry.fn c.entry.vals :=
     ⟨by simpa [inp.premises.sameWidth] using inp.premises.checked.1, by
-      simpa [inp.premises.sameWidth] using inp.premises.checked.2, callView_refFree inp.view,
+      simpa [inp.premises.sameWidth] using inp.premises.checked.2,
+      callView_refFree
+        ⟨width, c.entry.fn.sig, c.entry.conv, c.entry.vals, c.entry.words, c.entry.mem⟩ inp.view,
       inp.premises.calleesRefFree⟩
   exact
     { lowered := inp.lOk.bodyOk, fits := inp.fitsBody,
@@ -2357,7 +2396,9 @@ private theorem paramsInv_run {width : Width} {inp : ParamsInvIn width} (ok : in
         .ok (inp.lowered.params, inp.lowered.afterParams))
     (fits : inp.lowered.afterParams.dataMax ≤ inp.entry.run.dataBytes) :
     ∃ fstP, ParamsInvOut inp fstP := by
-  obtain ⟨paramTys, paramW, hState⟩ := ok.paramsInv hen paramsOk fits
+  obtain ⟨paramTys, paramW, hState⟩ :=
+    ok.paramsInv (spec := ⟨inp.cells, inp.lowered.params, inp.lowered.afterParams⟩)
+      ⟨hen, paramsOk, fits⟩
   obtain ⟨fstP, reachP, invP⟩ := hState
   exact ⟨fstP, paramTys, paramW, reachP, invP⟩
 
@@ -2409,6 +2450,14 @@ private theorem fn_meaning_parts {core : Core.Ctx} {fn : Core.Fn} {vals : List V
           simp only [sigResult, finalsOk, Option.some.injEq] at called
           exact ⟨⟨en, out, result, finals⟩, hen, evalBody, sigResult, finalsOk, called.symm⟩
 
+/-- A `HomeShape` whose destination is `.none` forces its type to be `Unit`. -/
+private theorem homeShape_none_unit {width : Width} {ty : Ty} {a a' : Alloc} {home : Home} :
+    ∀ {tc dest}, HomeShape width ty a home tc dest a' → dest = .none → ty = .unit := by
+  intro tc dest shape h
+  cases shape with
+  | none hty => exact hty
+  | _ => cases h
+
 /-- A lowered function realises its Core meaning when its body simulates. -/
 public theorem fn_sim {width : Width} (c : FnSimCtx width) (simBody : ExpSim width c.fn.body)
     (lowered : lowerFn width c.fn = .ok c.flatFn)
@@ -2440,9 +2489,14 @@ public theorem fn_sim {width : Width} (c : FnSimCtx width) (simBody : ExpSim wid
   obtain ⟨fstP, pOut⟩ :=
     paramsInv_run (inp := ⟨e, l, md.cells⟩) ok mOk.hen lOk.paramsOk
       (fitsAt _ (g2.trans (g3.trans g4)))
-  obtain ⟨home, shape, srcIs⟩ := tempFor_shape lOk.tempOk
+  obtain ⟨home, shape, srcIs⟩ := tempFor_shape ⟨l.tempCode, l.dest, l.src, l.afterTemp⟩ lOk.tempOk
+  dsimp only at shape srcIs
+  let cP : InvStateCtx width :=
+    ⟨e.run, { e.scope with vars := l.params.vars.reverse }, l.afterParams,
+      ⟨md.cells.params.reverse ++ md.cells.targets.reverse, e.world, 0⟩, fstP⟩
   obtain ⟨fstQ, reachQ, hTemp⟩ :=
-    letHome pOut.inv (nv := ⟨c.fn.sig.result, home, true⟩) shape (fitsAt _ (g3.trans g4))
+    letHome (c := cP) pOut.inv ⟨⟨c.fn.sig.result, home, true⟩, l.tempCode, l.dest, l.afterTemp⟩
+      shape (fitsAt _ (g3.trans g4))
   obtain ⟨fst2, initOut⟩ :=
     fn_init_dest (inp :=
       ⟨e, l.params.vars.reverse, l.afterParams, l.afterTemp, fstQ, home, l.dest, l.src⟩) srcIs
@@ -2456,14 +2510,8 @@ public theorem fn_sim {width : Width} (c : FnSimCtx width) (simBody : ExpSim wid
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ _ fst2 md.out before mOk.evalBody
   obtain ⟨retData, retOut⟩ :=
     fn_body_return (c := ⟨e, l, tyB, md.out, md.result, fst2, fuel⟩)
-      ⟨lOk, finish, hChk.tyIs, mOk.sigResult, hTemp.home.dest.reframe initOut.kept, srcIs, fun h =>
-        by
-        have hShape := shape
-        rw [h] at hShape
-        generalize l.tempCode = tc at hShape
-        generalize l.afterTemp = at_ at hShape
-        cases hShape
-        assumption, (ofSig_parts convOk).2, fitsAt _ (g3.trans g4), g3.slots⟩
+      ⟨lOk, finish, hChk.tyIs, mOk.sigResult, hTemp.home.dest.reframe initOut.kept, srcIs,
+        homeShape_none_unit shape, (ofSig_parts convOk).2, fitsAt _ (g3.trans g4), g3.slots⟩
   obtain ⟨-, fuelAll, ran⟩ :
     Ends c.flat c.flatFn.body e.start
       (.ret retData.vals { retData.fstOut with cost := retData.fstOut.cost + retData.charged }) :=

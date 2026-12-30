@@ -217,7 +217,7 @@ private theorem CounterHome.unpackBorrowed {width : Width} {ty : Scalar} {c : Lo
   constructor <;> grind
 
 /-- A Core loop term's components for unpacking its lowering. This is data. -/
-private structure LoopTerm where
+public structure LoopTerm where
   /-- counter scalar type -/
   ty : Scalar
   /-- lower bound atom -/
@@ -274,13 +274,13 @@ private theorem lowered_loop {term : LoopTerm} {low : Lowered}
 
 /-- A well-typed loop has type `Unit`, a `usize` or `u64` counter, and a well-typed body in the
 extended context with `inLoop` set. -/
--- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr, TypeSoundExp)
-public theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    {t : Option Ty} (h : Check.typeOf ctx (.loop ty lo hi limit body) = .ok t) :
+public theorem typed_loop {ctx : Check.Ctx} (term : LoopTerm) {t : Option Ty}
+    (h : Check.typeOf ctx (.loop term.ty term.lo term.hi term.limit term.body) = .ok t) :
     t = some .unit ∧
-      (ty = .usize ∨ ty = .u64) ∧
+      (term.ty = .usize ∨ term.ty = .u64) ∧
       ∃ tyBody,
-        Check.typeOf ((ctx.push (.scalar ty) .counter).withLoop true) body = .ok tyBody := by
+        Check.typeOf ((ctx.push (.scalar term.ty) .counter).withLoop true) term.body =
+          .ok tyBody := by
   simp only [Check.typeOf] at h
   obtain ⟨_, hLo⟩ := simExBind_ok h
   obtain ⟨_, hHi⟩ := simExBind_ok hLo.2
@@ -681,11 +681,9 @@ private theorem LoopRun.Ok.freshHome {width : Width} {r : LoopRun width} (ok : r
       cases h
 
 /-- The checker's context with one more variable describes the scope with it. -/
--- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr)
-public theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty)
-    (home : Home) {writable : Bool} {binder : Check.Binder}
-    (local_ : (binder == .local) = writable) :
-    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder)
+public theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (v : Var)
+    {binder : Check.Binder} (local_ : (binder == .local) = v.writable) :
+    Agrees (scope.push v) (ctx.push v.ty binder)
     where
   width := h.width
   vars := by simp [Scope.push, Check.Ctx.push, h.vars]
@@ -1019,7 +1017,7 @@ public theorem LoopRun.Entered.leave {width : Width} {r : LoopRun width} {i : Na
 /-- The checker's context of the body describes the body's scope. -/
 private theorem LoopRun.Ok.bodyAgrees {width : Width} {r : LoopRun width} (ok : r.Ok) :
     Agrees r.bodyScope r.bodyCtx :=
-  let h := ok.agrees.push (.scalar r.ty) r.code.home (binder := .counter) (writable := false) rfl
+  let h := ok.agrees.push ⟨.scalar r.ty, r.code.home, false⟩ (binder := .counter) rfl
   { h with inLoop := rfl }
 
 /-- Executing one iteration's prefix runs the bound test, skips the exit branch, and stores the
@@ -2270,7 +2268,7 @@ private theorem LoopRunWide.Entered.leave {c : WideLeaveCtx} (inp : WideLeaveIn 
 /-- The checker's context for a wide loop body describes the body's scope. -/
 private theorem LoopRunWide.Ok.bodyAgrees {r : LoopRunWide} (ok : r.Ok) :
     Agrees (r.code.bodyScope r.low.scope) r.bodyCtx :=
-  let h := ok.agrees.push (.scalar .u64) r.code.home (binder := .counter) (writable := false) rfl
+  let h := ok.agrees.push ⟨.scalar .u64, r.code.home, false⟩ (binder := .counter) rfl
   { h with inLoop := rfl }
 
 /-- Context for prefixing a wide iteration continuation with its head test and counter store. This
@@ -2741,11 +2739,8 @@ private theorem loop_borrowed_body {chk : Checked} {term : LoopTerm}
   obtain ⟨r', h3⟩ := simExBind_ok h2.2
   exact
     ⟨r',
-      (Borrow.borrowExp_inLoop (chk.ctx.push (.scalar term.ty) .counter) true chk.ctx.callable
-            chk.loans
-            (chk.liveAfter ++
-              Borrow.usedLevels chk.ctx (.loop term.ty term.lo term.hi term.limit term.body))
-            term.body).trans
+      (Borrow.borrowExp_inLoop (ctx := chk.ctx.push (.scalar term.ty) .counter)
+            ⟨true, chk.ctx.callable⟩ term.body).trans
         h3.1⟩
 
 /-- Inputs for simulating a loop after evaluating its bounds. This is data. -/
@@ -3043,7 +3038,10 @@ private theorem loop_sim_narrow_init {width : Width} {s : LoopSimCtx width} {c :
             .ok ((c.loCode, .slot k), c.afterLo) := by
           rw [← hk]
           exact codeOk.lo
-        exact atomOperand_below ready.before.inv hLo']
+        exact
+          atomOperand_below (c :=
+            ⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state, s.base.flatState⟩)
+            ready.before.inv ⟨s.term.lo, c.loCode, k, c.afterLo⟩ hLo']
   have fresh : s.base.low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
   have only :
     OnlyFresh s.base.low.before { s.base.flatState with cost := s.base.flatState.cost + 1 } fst₄ :=
@@ -3117,7 +3115,7 @@ evaluating the bounds. -/
 public theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sim : ExpSim width body) : ExpSim width (.loop ty lo hi limit body) := by
   intro run low chk st fst out before eval
-  obtain ⟨tyUnit, counterTy, typedBody⟩ := typed_loop before.typed
+  obtain ⟨tyUnit, counterTy, typedBody⟩ := typed_loop ⟨ty, lo, hi, limit, body⟩ before.typed
   have coreWidth := before.inv.runOk.coreWidth
   simp only [Exp.eval, coreWidth] at eval
   cases loEval : lo.evalScalar width st.cells ty with

@@ -629,7 +629,9 @@ private theorem twoAtom_pub_reaches {cs : CtState} (ct : CtInv cs) (req : TwoAto
   have ha_lt : ∀ k, req.a = .slot k → k < req.a₁.nextSlot := fun k hk => by
     have hlow := req.low₁
     rw [hk] at hlow
-    exact atomOperand_below ct.inv₁ hlow
+    exact
+      atomOperand_below (c := ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁⟩) ct.inv₁
+        ⟨req.lhs, req.c1, k, req.a₁⟩ hlow
   have hd₂ :=
     (req.destAgree.of_onlyFresh hg₁ out₁.fresh₁ out₁.fresh₂).of_onlyFresh hg₂ out₂.fresh₁
       out₂.fresh₂
@@ -649,7 +651,9 @@ private theorem twoAtom_pub_reaches {cs : CtState} (ct : CtInv cs) (req : TwoAto
       subst h'
       have hlow := req.low₂
       rw [hb] at hlow
-      exact atomOperand_below ct₁.inv₁ hlow
+      exact
+        atomOperand_below (c := ⟨cs.pr.run₁, cs.scope, req.a₁, cs.st₁, m₁₁⟩) ct₁.inv₁
+          ⟨req.rhs, req.c2, k, req.a₂⟩ hlow
   · refine
       ((hd₂.frameAgree hda).or (FrameAgree.ofOp hda ?_)).or
         (FrameAgree.ofOp hda (out₂.word₁.trans out₂.word₂.symm))
@@ -2507,8 +2511,12 @@ private structure HomeShapeIn (cs : CtState) where
 private theorem homeShape_sameLeak {cs : CtState} (ct : CtInv cs) (req : HomeShapeIn cs) :
     ∃ fstH₁ fstH₂,
       HomePrep cs.pr cs.scope cs.alloc req.a₁ req.nv req.hc req.hd cs.fst₁ cs.fst₂ fstH₁ fstH₂ := by
-  obtain ⟨fstH₁, hr₁, hof₁⟩ := letHome ct.inv₁ req.shape req.fits₁
-  obtain ⟨fstH₂, hr₂, hof₂⟩ := letHome ct.inv₂ req.shape req.fits₂
+  obtain ⟨fstH₁, hr₁, hof₁⟩ :=
+    letHome (c := ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁⟩) ct.inv₁
+      ⟨req.nv, req.hc, req.hd, req.a₁⟩ req.shape req.fits₁
+  obtain ⟨fstH₂, hr₂, hof₂⟩ :=
+    letHome (c := ⟨cs.pr.run₂, cs.scope, cs.alloc, cs.st₂, cs.fst₂⟩) ct.inv₂
+      ⟨req.nv, req.hc, req.hd, req.a₁⟩ req.shape req.fits₂
   have hnc : DestNotCell cs.pr cs.scope req.hd := fun a o heq =>
     ⟨hof₁.2.dest.fresh.1 a (by simp [heq, destSlots]),
       hof₂.2.dest.fresh.1 a (by simp [heq, destSlots])⟩
@@ -3549,7 +3557,7 @@ private theorem assign_sameLeak {pe : PairEnv} {p : Core.Place} {rhs : Exp}
         rw [← hg.ct.inv₁.scopeWidth]
         exact ccOk')
   obtain ⟨home, shape, srcIs⟩ :=
-    tempFor_shape (ty := t)
+    tempFor_shape (ty := t) ⟨tc, td, ts, a₂⟩
       (by
         rw [← resolvePlace_ty hg.r₁.before.agrees p r₀Ok.1 hta.typedP]
         exact tempOk.1)
@@ -3928,13 +3936,13 @@ private theorem letIn_runBody {pe ty bound body} {lc : LetCtx pe ty bound body} 
         pushVar_oneRun hlc.gok.r₁
           ⟨body, nv, lc.aBody, lc.aAfter, lc.bodyCode, lc.g.chk.ty, .local, lc.loansB, b.stB₁,
             b.fstB₁, b.v₁, outBody₁, fh₁, bi₁.keeps, bi₁.invPush,
-            hlc.gok.r₁.before.agrees.push nv.ty nv.home (by simp), hlc.fits₁, hlc.work₁, hlc.bodyOk,
-            bi₁.typedBody, fun _ h => h, hlc.borrowBody, swBody, evBody₁, letIn_body_visits hev₁⟩,
+            hlc.gok.r₁.before.agrees.push nv rfl, hlc.fits₁, hlc.work₁, hlc.bodyOk, bi₁.typedBody,
+            fun _ h => h, hlc.borrowBody, swBody, evBody₁, letIn_body_visits hev₁⟩,
         pushVar_oneRun hlc.gok.r₂
           ⟨body, nv, lc.aBody, lc.aAfter, lc.bodyCode, lc.g.chk.ty, .local, lc.loansB, b.stB₂,
             b.fstB₂, b.v₂, outBody₂, fh₂, bi₂.keeps, bi₂.invPush,
-            hlc.gok.r₂.before.agrees.push nv.ty nv.home (by simp), hlc.fits₂, hlc.work₂, hlc.bodyOk,
-            bi₂.typedBody, fun _ h => h, hlc.borrowBody, swBody, evBody₂, letIn_body_visits hev₂⟩,
+            hlc.gok.r₂.before.agrees.push nv rfl, hlc.fits₂, hlc.work₂, hlc.bodyOk, bi₂.typedBody,
+            fun _ h => h, hlc.borrowBody, swBody, evBody₂, letIn_body_visits hev₂⟩,
         b.hchkBody, b.hlowBody,
         destAgree_of_keeps
           ⟨lc.g.low.before, lc.aBody, none, .none, lc.g.low.dest, lc.g.fst₁, lc.g.fst₂, b.fstB₁,
@@ -4249,7 +4257,7 @@ private theorem letIn_sameLeak {pe : PairEnv} {ty : Ty} {bound body : Exp}
     SameLeakHyp pe (.letIn ty bound body) := fun g hg => by
   obtain ⟨_, inner, hafter⟩ :=
     withinScope_ok (by simpa only [lowerExp_letIn] using hg.r₁.before.lowered)
-  obtain ⟨vhome, _, homeOk⟩ := mBind_ok inner
+  obtain ⟨vhome, aHome, homeOk⟩ := mBind_ok inner
   obtain ⟨hdPair, aBound, destOk⟩ := mBind_ok homeOk.2
   rcases hdPair with ⟨hc, hdH⟩
   obtain ⟨boundCode, aBody, boundOk⟩ := mBind_ok destOk.2
@@ -4290,8 +4298,11 @@ private theorem letIn_sameLeak {pe : PairEnv} {ty : Ty} {bound body : Exp}
       ⟨Alloc.Grows.refl _, gH, Nat.le_trans (gB.trans gBody).size fitsAll₁,
         Nat.le_trans (gB.trans gBody).size fitsAll₂, Nat.le_trans gBody.size fitsAll₁,
         Nat.le_trans gBody.size fitsAll₂, Nat.le_trans gBody.work workAll₁,
-        Nat.le_trans gBody.work workAll₂, homeShape homeOk.1 destOk.1, boundOk.1, htl.typedB,
-        fun t' ht => (htl.someB t' ht).1, ⟨_, borrowB⟩, swB, hev₁, hev₂, fun _ mv => by
+        Nat.le_trans gBody.work workAll₂,
+        homeShape ⟨g.low.scope.width, ty, g.low.before, aHome, aBound, vhome, hc, hdH⟩ homeOk.1
+          destOk.1,
+        boundOk.1, htl.typedB, fun t' ht => (htl.someB t' ht).1, ⟨_, borrowB⟩, swB, hev₁, hev₂,
+        fun _ mv => by
         rw [Borrow.NoAlias.visits.eq_def]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ mv)⟩
   let lc : LetCtx pe ty bound body :=
@@ -4645,7 +4656,8 @@ private structure SwitchTypedOut (ctx : Check.Ctx) (scrut : Atom) (cases : List 
 private theorem typed_switch_out {ctx scrut cases arms dflt ty}
     (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :
     ∃ d : SwitchTypedData, SwitchTypedOut ctx scrut cases arms dflt ty d := by
-  have ⟨s, aTy, dTy, scrutTy, notI32, fits, armsTyped, dfltTyped, joined⟩ := typed_switch h
+  have ⟨s, aTy, dTy, scrutTy, notI32, fits, armsTyped, dfltTyped, joined⟩ :=
+    typed_switch ⟨scrut, cases, arms, dflt⟩ h
   exact ⟨⟨s, aTy, dTy⟩, scrutTy, notI32, fits, armsTyped, dfltTyped, joined⟩
 
 /-- Data and proof premises for `switch_chain_sameLeak`. This is data and proof. -/
@@ -4770,20 +4782,21 @@ private theorem switch_chain_sameLeak {pe scrut cases arms dflt}
         q.op.eval fst'.frame = BitVec.ofNat 64 q.n →
         scrut.eval .w64 st.cells = some (.scalar q.sd.scalar q.n) →
         ChainReady q.m₂ fst' q.op cases q.n :=
-    fun inv₀ ew vs =>
-    ⟨by decide, ew, fun j hj =>
-      Nat.lt_of_lt_of_le
-        (atomOperand_below inv₀
+    @fun run fst0 fst' st inv₀ ew vs =>
+      ⟨by decide, ew, fun j hj =>
+        Nat.lt_of_lt_of_le
+          (atomOperand_below (c := ⟨run, g.low.scope, q.m₀, st.tick, fst0⟩) inv₀
+            ⟨scrut, q.c₁, j, q.m₁⟩
+            (by
+              have h₁ := q.h₁
+              rw [hj] at h₁
+              exact h₁))
+          g₂.slots,
+        Nat.lt_of_lt_of_le (inv₀.atom_lt vs) hle, fun c' hc' =>
+        Nat.lt_of_lt_of_le (q.ts.fits c' hc')
           (by
-            have h₁ := q.h₁
-            rw [hj] at h₁
-            exact h₁))
-        g₂.slots,
-      Nat.lt_of_lt_of_le (inv₀.atom_lt vs) hle, fun c' hc' =>
-      Nat.lt_of_lt_of_le (q.ts.fits c' hc')
-        (by
-          rw [hg.r₁.before.agrees.width, hg.ct.inv₁.scopeWidth]
-          exact hle)⟩
+            rw [hg.r₁.before.agrees.width, hg.ct.inv₁.scopeWidth]
+            exact hle)⟩
   exact
     cases_sameLeak (env := ⟨pe.lctx₁, pe.lctx₂, g.low.scope, q.dfltCode, q.op, g.low.dest, q.n⟩)
       cases arms (st := ⟨q.m₂, g.low.after, q.chain, q.fst₁', q.fst₂'⟩)
@@ -5517,15 +5530,15 @@ private theorem matchEnum_arm_body {pe scrut arms} {mc : MatchCtx pe scrut arms}
         pushVar_oneRun hmc.gok.r₁
           ⟨mc.arm, nv, q.aBind, q.aBody, q.bodyCode, tyArm, .payload, mc.g.chk.loans, mc.g.st₁.tick,
             fstB₁, mc.payload, mc.outArm₁, fh₁, cp.mc₁.keeps, cp.mc₁.inv,
-            hmc.gok.r₁.before.agrees.push q.pty q.nvH (binder := .payload) (by simp), q.fits₁,
-            q.work₁, q.bodyOk, typedArm, same, ⟨_, borrowArm⟩, swArm, hmc.evalA₁,
+            hmc.gok.r₁.before.agrees.push nv (binder := .payload) rfl, q.fits₁, q.work₁, q.bodyOk,
+            typedArm, same, ⟨_, borrowArm⟩, swArm, hmc.evalA₁,
             matchEnum_arm_visits (mc := mc)
               ⟨hmc.hat, hmc.hres₁, hmc.hget₁, hmc.gok.ct.inv₁.runOk.coreWidth⟩⟩,
         pushVar_oneRun hmc.gok.r₂
           ⟨mc.arm, nv, q.aBind, q.aBody, q.bodyCode, tyArm, .payload, mc.g.chk.loans, mc.g.st₂.tick,
             fstB₂, mc.payload, mc.outArm₂, fh₂, cp.mc₂.keeps, cp.mc₂.inv,
-            hmc.gok.r₂.before.agrees.push q.pty q.nvH (binder := .payload) (by simp), q.fits₂,
-            q.work₂, q.bodyOk, typedArm, same, ⟨_, borrowArm⟩, swArm, hmc.evalA₂,
+            hmc.gok.r₂.before.agrees.push nv (binder := .payload) rfl, q.fits₂, q.work₂, q.bodyOk,
+            typedArm, same, ⟨_, borrowArm⟩, swArm, hmc.evalA₂,
             matchEnum_arm_visits (mc := mc)
               ⟨hmc.hat, hmc.hres₂, hmc.hget₂, hmc.gok.ct.inv₂.runOk.coreWidth⟩⟩,
         hoArm, ctLowerOkArms_at hmc.hlowOk hmc.hat,
@@ -5653,7 +5666,7 @@ private theorem matchEnum_arm_sameLeak {pe scrut arms} {mc : MatchCtx pe scrut a
   obtain ⟨_, _, hwithin⟩ := mBind_ok hlowA
   obtain ⟨hcodeA, htopA⟩ := M.pure_ok.1 hwithin.2
   obtain ⟨_, inner, hwithin_top⟩ := withinScope_ok hwithin.1
-  obtain ⟨vhome, _, homeOk⟩ := mBind_ok inner
+  obtain ⟨vhome, aFor, homeOk⟩ := mBind_ok inner
   obtain ⟨hdPair, aHome, destOk⟩ := mBind_ok homeOk.2
   rcases hdPair with ⟨hc, hdH⟩
   obtain ⟨bindCode, aBind, bindOk⟩ := mBind_ok destOk.2
@@ -5682,7 +5695,9 @@ private theorem matchEnum_arm_sameLeak {pe scrut arms} {mc : MatchCtx pe scrut a
   have gTail := (grows_copy' bindOk64).trans (grows_lowerExp' bodyOk.1)
   obtain ⟨fstH₁, fstH₂, hp⟩ :=
     homeShape_sameLeak ctA
-      ⟨aHome, ⟨md.pty, vhome, false⟩, hc, hdH, homeShape homeOk.1 destOk.1,
+      ⟨aHome, ⟨md.pty, vhome, false⟩, hc, hdH,
+        homeShape ⟨mc.g.low.scope.width, md.pty, a.m₀, aFor, aHome, vhome, hc, hdH⟩ homeOk.1
+          destOk.1,
         Nat.le_trans gTail.size fits₁, Nat.le_trans gTail.size fits₂⟩
   have aBelow : mc.a < q.m₁.nextSlot := (q.pok.found₁.below mc.a (by simp [locSlots])).1
   have ha_m1 : mc.a < ({ q.m₁ with nextSlot := q.m₁.nextSlot + 1 } : Alloc).nextSlot :=
@@ -6101,6 +6116,32 @@ private structure LoopExitOk (c : LoopCode) (i h : Nat) (f₁ f₂ : Flat.State 
   /-- second frame holds `h` in `c.bound` -/
   b₂ : f₂.frame.slots c.bound = BitVec.ofNat 64 h
 
+/-- When `c.counter < c.bound` evaluates to zero, `c.iteration` immediately branches out with depth
+1. -/
+private theorem loop_iter_exit_exec {ctx : Flat.Ctx 64} {c : LoopCode} {f : Flat.State 64}
+    (hult : Flat.BinOp.eval .ult (f.frame.slots c.counter) (f.frame.slots c.bound) = 0#64) :
+    ∃ fe, Flat.exec ctx fe c.iteration f = .branch 1 { f with frame := f.frame.set c.test 0#64 } :=
+  ⟨_,
+    exec_seq_normal
+      ⟨⟨ctx, .bin c.test .ult (.slot c.counter) (.slot c.bound), f⟩,
+        .seq (.ite (.slot c.test) .skip (.br 1))
+          (seqs [c.store, .block c.inner, .bin c.counter .add (.slot c.counter) (.imm 1), .br 0]),
+        1, 3, { f with frame := f.frame.set c.test 0#64 },
+        .branch 1 { f with frame := f.frame.set c.test 0#64 }⟩
+      (by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, hult] :
+        Flat.exec ctx 1 (.bin c.test .ult (.slot c.counter) (.slot c.bound)) f =
+          .normal { f with frame := f.frame.set c.test 0#64 })
+      (exec_seq_stop
+        ⟨⟨ctx, .ite (.slot c.test) .skip (.br 1), { f with frame := f.frame.set c.test 0#64 }⟩,
+          seqs [c.store, .block c.inner, .bin c.counter .add (.slot c.counter) (.imm 1), .br 0], 2,
+          .branch 1 { f with frame := f.frame.set c.test 0#64 }⟩
+        (by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, Frame.set_slots] :
+          Flat.exec ctx 2 (.ite (.slot c.test) .skip (.br 1))
+              { f with frame := f.frame.set c.test 0#64 } =
+            .branch 1 { f with frame := f.frame.set c.test 0#64 })
+        (by simp))
+      (by simp)⟩
+
 /-- When `h ≤ i`, a loop iteration immediately exits via `br 1` with equal leakage traces. -/
 private theorem loop_iter_exit {lctx₁ lctx₂ : Flat.LeakCtx 64} {c : LoopCode} {i h : Nat}
     {f₁ f₂ : Flat.State 64} (hok : LoopExitOk c i h f₁ f₂) :
@@ -6108,28 +6149,8 @@ private theorem loop_iter_exit {lctx₁ lctx₂ : Flat.LeakCtx 64} {c : LoopCode
   have hult : Flat.BinOp.eval .ult (BitVec.ofNat 64 i) (BitVec.ofNat 64 h) = 0#64 := by
     simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hok.small,
       Nat.mod_eq_of_lt hok.upper, Nat.not_lt.2 hok.done]
-  have mkExit :
-    ∀ (ctx : Flat.Ctx 64) (f : Flat.State 64),
-      f.frame.slots c.counter = BitVec.ofNat 64 i →
-        f.frame.slots c.bound = BitVec.ofNat 64 h →
-        ∃ fe,
-          Flat.exec ctx fe c.iteration f = .branch 1 { f with frame := f.frame.set c.test 0#64 } :=
-    fun ctx f hc hb =>
-    ⟨_,
-      exec_seq_normal
-        (by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, hc, hb, hult] :
-          Flat.exec ctx 1 (.bin c.test .ult (.slot c.counter) (.slot c.bound)) f =
-            .normal { f with frame := f.frame.set c.test 0#64 })
-        (exec_seq_stop (second :=
-          seqs [c.store, .block c.inner, .bin c.counter .add (.slot c.counter) (.imm 1), .br 0])
-          (by simp [Flat.exec, Flat.execSimple, Flat.Operand.eval, Frame.set_slots] :
-            Flat.exec ctx 2 (.ite (.slot c.test) .skip (.br 1))
-                { f with frame := f.frame.set c.test 0#64 } =
-              .branch 1 { f with frame := f.frame.set c.test 0#64 })
-          (by simp))
-        (by simp)⟩
-  obtain ⟨fe₁, he₁⟩ := mkExit lctx₁.ctx f₁ hok.c₁ hok.b₁
-  obtain ⟨fe₂, he₂⟩ := mkExit lctx₂.ctx f₂ hok.c₂ hok.b₂
+  obtain ⟨fe₁, he₁⟩ := loop_iter_exit_exec (c := c) (f := f₁) (by simpa [hok.c₁, hok.b₁] using hult)
+  obtain ⟨fe₂, he₂⟩ := loop_iter_exit_exec (c := c) (f := f₂) (by simpa [hok.c₂, hok.b₂] using hult)
   refine
     SameLeak.loop_stop
       ⟨⟨fe₁,
@@ -6454,7 +6475,7 @@ private theorem loop_iter_body {pe ty lo hi limit body lc rem hs} (hlc : lc.Ok)
   have hagB :
     Agrees (lc.c.bodyScope lc.g.low.scope ty)
       ((lc.g.chk.ctx.push (.scalar ty) .counter).withLoop true) :=
-    { hlc.ok₁.agrees.push (.scalar ty) lc.c.home (binder := .counter) (writable := false) rfl with
+    { hlc.ok₁.agrees.push ⟨.scalar ty, lc.c.home, false⟩ (binder := .counter) rfl with
       inLoop := rfl }
   let bodyLow : Lowered :=
     ⟨lc.c.bodyScope lc.g.low.scope ty, .none, lc.c.inBody, lc.c.afterBody, lc.c.inner⟩
@@ -6944,7 +6965,11 @@ private theorem loop_mkInit (q : LoopInitIn) :
         fun k hk => by
         have hlo := q.codeOk.lo
         rw [hk] at hlo
-        exact atomOperand_below q.inv.tick hlo]
+        exact
+          atomOperand_below (c :=
+            ⟨q.lr.run, q.lr.low.scope, q.lr.low.before, q.st.tick,
+              { q.lr.fst with cost := q.lr.fst.cost + 1 }⟩)
+            q.inv.tick ⟨q.lr.lo, q.lr.code.loCode, k, q.lr.code.afterLo⟩ hlo]
   · simp only [Frame.set_slots, hbc, ↓reduceIte]
     exact q.eH
 
@@ -7070,7 +7095,7 @@ private theorem loop_visits_mem {ty lo hi limit body run st l h}
 /-- Running the lowered loop once both public bounds are evaluated yields `g.Goal`. -/
 private theorem loop_bounds_sameLeak {pe ty lo hi limit body}
     {g : ExpCtx pe (.loop ty lo hi limit body)} (hg : g.Ok) (q : LoopBoundsIn g) : g.Goal := by
-  have htl := typed_loop hg.r₁.before.typed
+  have htl := typed_loop ⟨ty, lo, hi, limit, body⟩ hg.r₁.before.typed
   obtain ⟨fstL₁, fstL₂, aLo⟩ :=
     atomOperand_pub_eq (req := ⟨lo, q.c.loCode, q.c.loOp, q.c.afterLo, q.llo, ty, q.l⟩) hg.ct.tick
       ⟨q.codeOk.lo, q.lct.loOk, q.lct.loPub, Atom.evalScalar_eval q.hlo₁⟩
@@ -7137,7 +7162,7 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
     rw [hg.ct.inv₁.scopeWidth]
     cases ty <;> decide
   obtain ⟨c, codeOk⟩ := loop_lowered_ok hnw hg.r₁.before.lowered
-  have htl := typed_loop hg.r₁.before.typed
+  have htl := typed_loop ⟨ty, lo, hi, limit, body⟩ hg.r₁.before.typed
   obtain ⟨tyBody, typedBody⟩ := htl.2.2
   obtain ⟨_, borrowBody⟩ :
     ∃ xB,
@@ -7151,7 +7176,8 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
     obtain ⟨xB, hB, _⟩ := exBind_ok h2
     exact
       ⟨xB, by
-        rw [Borrow.borrowExp_inLoop (g.chk.ctx.push (.scalar ty) .counter) true]
+        rw [Borrow.borrowExp_inLoop (ctx := g.chk.ctx.push (.scalar ty) .counter)
+            ⟨true, (g.chk.ctx.push (.scalar ty) .counter).callable⟩]
         exact hB⟩
   obtain ⟨llo, lhi, lct⟩ := loop_ctCheck_ok (g := g) hg.hchk
   obtain ⟨oB, hoB⟩ := lct.bodyOk
@@ -7307,7 +7333,7 @@ private theorem hidden_onlyFresh {ctx scope a₁ a₂ sig conv dest hidden fst f
       cases d <;> simp [memDest, M.pure_ok, M.refuse_ok] at hm
       exact ⟨by rw [hm.1.1.1, hm.1.1.2], hm.1.2⟩
     subst hd_eq
-    obtain ⟨_, shape, _⟩ := tempFor_shape ht.1
+    obtain ⟨_, shape, _⟩ := tempFor_shape ⟨_, .mem a o, _, a'⟩ ht.1
     cases shape with
     | frame _ a_d _ _ _ =>
       have hns := (allocData_ok (by assumption)).2.2
@@ -7883,7 +7909,9 @@ private theorem call_finals_refFree {labels env o callee sig passed w rc}
   | fn sym => exact (envOk.refFree sym _ _ _ rc passedFree hc).2
   | externC _
   | syscall _ =>
-    exact (Borrow.NoAlias.callExtern_refFree (by simpa only [Core.Ctx.call] using hc)).2
+    exact
+      (Borrow.NoAlias.callExtern_refFree ⟨⟨.w64, env o, o⟩, _, sig, passed, w⟩
+          (by simpa only [Core.Ctx.call] using hc)).2
 
 /-- A Core call followed by write-back preserves every reference cell. -/
 private theorem call_keepsRefs {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
@@ -8005,12 +8033,14 @@ private theorem call_mkView {pe callee sig args g q}
   have holdsH := awo.holds
   rw [← hwords] at holdsH
   obtain ⟨w', hp', hcv⟩ :=
-    callView_holds (sig := ⟨sig.params, .unit⟩) (conv := ⟨q.conv.params, .none⟩) (hw := [])
-      ((freshH.inv invA).realloc (invA.allocated.grow gHid))
-      (by
+    callView_holds (c := ⟨v.run, g.low.scope, q.a₄, v.st.tick, v.fstH⟩)
+      ((freshH.inv invA).realloc (invA.allocated.grow gHid)) (call :=
+      ⟨q.cCall, ⟨sig.params, .unit⟩, ⟨q.conv.params, .none⟩, v.vals,
+        q.words.map fun op => (op.eval v.fstH.frame).toNat, []⟩)
+      ⟨by
         simp [Convention.ofSig, paramsOk, ResultClass.ofTy, Ty.holdsRef, bind, Except.bind, pure,
-          Except.pure])
-      holdsH (by simp [HiddenWords]) sound.2
+          Except.pure],
+        holdsH, by simp [HiddenWords], sound.2⟩
   obtain rfl : v.passed = w' := by
     have hp_eq : v.st.tick.passArgs sig.params v.vals = v.st.passArgs sig.params v.vals := by
       simpa [Core.State.tick, Core.State.addSteps] using

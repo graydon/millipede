@@ -376,7 +376,7 @@ private theorem borrow_ok (ctx : Ctx) (exclusive : Bool) (p : Place) :
     ExpOk ctx (.borrow exclusive p) := by
   intro scope st ty out run typed eval
   obtain ⟨t, typedP, checks⟩ := by simpa only [Check.typeOf, Lower.Sim.except_bind_ok] using typed
-  obtain ⟨-, rest⟩ := Lower.Sim.expectWritableIf_ok checks
+  obtain ⟨-, rest⟩ := Lower.Sim.expectWritableIf_ok ⟨scope.check, p, "`&mut`", exclusive⟩ checks
   obtain ⟨ok, hty⟩ := ite_throw_first rest
   cases hty
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
@@ -421,7 +421,8 @@ private theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Ato
   obtain ⟨w, got, okW⟩ := run.ok.store.get to
   rw [got] at eval
   split at typed
-  · obtain rfl := pure_eq_ok (Lower.Sim.expectWritableIf_ok typed).2
+  · obtain rfl :=
+      pure_eq_ok (Lower.Sim.expectWritableIf_ok ⟨scope.check, p, "`&mut` slice", exclusive⟩ typed).2
     obtain ⟨noRef, fits⟩ := okW.plain (fun _ => by simp [RefOk]) nofun
     obtain ⟨elems, arr⟩ := fits_arr.mp fits
     rw [arr.valEq] at eval
@@ -1292,7 +1293,8 @@ public structure LoopBodyReady (s : LoopBodyStep) : Prop where
 
 /-- A checked `loop` yields a `LoopBodyReady` witness for its body and iterations. -/
 public theorem loop_body_run {s : LoopBodyStep} (pre : LoopBodyPremises s) : LoopBodyReady s := by
-  obtain ⟨tyUnit, -, typedBody⟩ := Lower.Sim.typed_loop pre.typed
+  obtain ⟨tyUnit, -, typedBody⟩ :=
+    Lower.Sim.typed_loop ⟨s.scalar, s.lo, s.hi, s.limit, s.body⟩ pre.typed
   have typedHi : Check.atomTy s.scope.check s.hi = .ok (.scalar s.scalar) := by
     obtain ⟨_, -, typed'⟩ := bind_eq_ok pre.typed
     obtain ⟨_, typedHi, -⟩ := bind_eq_ok typed'

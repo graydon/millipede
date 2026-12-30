@@ -187,33 +187,32 @@ private theorem entry_inv (run : FnRun) {entry : EntryCells}
     obtain ⟨_, _, hroot⟩ := entry_held_bounds run spec a ha
     simp [Ghost.covered, Ghost.entry, hroot]
 
--- readability-allow: binders (public API called by TypeSoundRefFree.lean)
 /-- The visit of the body of a function that passes the checks, at its entry, is good. -/
-public theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
-    (world : World) {entry : EntryCells} (hprem : Premises ctx callable f args)
-    (hentry : entryCells f.sig.params args 0 = some entry) :
+public theorem entry_good (run : FnRun) {entry : EntryCells}
+    (hprem : Premises run.ctx run.callable run.fn run.args)
+    (hentry : entryCells run.fn.sig.params run.args 0 = some entry) :
     CVisit.good
         { visit :=
-            { exp := f.body
+            { exp := run.fn.body
               state :=
                 { cells := entry.params.reverse ++ entry.targets.reverse
-                  world := world
+                  world := run.world
                   steps := 0 } }
-          ghost := Ghost.entry ctx.width callable f entry.targets.length } =
+          ghost := Ghost.entry run.ctx.width run.callable run.fn entry.targets.length } =
       true := by
   have spec := entrySpec hprem.args hentry
-  let g := Ghost.entry ctx.width callable f entry.targets.length
+  let g := Ghost.entry run.ctx.width run.callable run.fn entry.targets.length
   have hchecked := hprem.checked
   unfold Check.fn at hchecked
   split at hchecked <;> try cases hchecked
   have hparamOk := (ofSig_ok ‹_›).1
-  have htyped : ∃ t, Check.typeOf g.ctx f.body = .ok t := by
+  have htyped : ∃ t, Check.typeOf g.ctx run.fn.body = .ok t := by
     dsimp only at hchecked
     split at hchecked <;>
       first
       | exact ⟨_, ‹_›⟩
       | cases hchecked
-  have hborrowed : ∃ t, borrowExp g.borrowCtx g.loans g.liveAfter f.body = .ok t := by
+  have hborrowed : ∃ t, borrowExp g.borrowCtx g.loans g.liveAfter run.fn.body = .ok t := by
     have h := hprem.borrowed
     unfold Borrow.fn at h
     dsimp only at h
@@ -223,6 +222,6 @@ public theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn)
       | exact ⟨_, ‹_›⟩
       | cases h
       | simp [bind, Except.bind] at h
-  exact good_iff.mpr ⟨entry_inv ⟨ctx, callable, f, args, world⟩ spec hparamOk, htyped, hborrowed⟩
+  exact good_iff.mpr ⟨entry_inv run spec hparamOk, htyped, hborrowed⟩
 
 end Millipede.Borrow.NoAlias

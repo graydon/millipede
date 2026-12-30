@@ -3495,19 +3495,36 @@ private theorem entryRefInfos_hold {tys : List Ty} {vals : List Val} {en : Entry
     · subst hjty
       trivial
 
+/-- A function call's context, function, arguments, entry cells, world, and body outcome. This is
+data. -/
+public structure FnEntryRun where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- function being evaluated -/
+  fn : Fn
+  /-- argument values passed at entry -/
+  vals : List Val
+  /-- entry cells allocated for the parameters and targets -/
+  entry : EntryCells
+  /-- world state at entry -/
+  world : World
+  /-- outcome produced by evaluating the body -/
+  out : Outcome
+
 /-- The steps of a function's body stay within `Fn.sized` at the sizes of its arguments, from
 its entry cells, by `Exp.eval_steps_sizedField` from `entryFacts` and `entryRefInfos`. -/
--- readability-allow: binders (public API called from Millipede/Compile/LowerSimFn.lean)
-public theorem Fn.steps_le_sized {ctx : Ctx} {f : Fn} {vals : List Val} {en : EntryCells}
-    {world : World} {out : Outcome} (entry : entryCells f.sig.params vals 0 = some en)
+public theorem Fn.steps_le_sized (run : FnEntryRun)
+    (entry : entryCells run.fn.sig.params run.vals 0 = some run.entry)
     (ran :
-      f.body.eval ctx { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } =
-        some out) :
-    out.state.steps ≤ f.sized.eval (vals.map Val.size) := by
-  have hlen := entryCells_length f.sig.params vals 0 en entry
+      run.fn.body.eval run.ctx
+          { cells := run.entry.params.reverse ++ run.entry.targets.reverse, world := run.world,
+            steps := 0 } =
+        some run.out) :
+    run.out.state.steps ≤ run.fn.sized.eval (run.vals.map Val.size) := by
+  have hlen := entryCells_length run.fn.sig.params run.vals 0 run.entry entry
   simpa [Fn.sized, hlen] using
-    Exp.eval_steps_sizedField ctx (vals.map Val.size) f.body (entryRefInfos f.sig.params)
-      ((entryFacts vals.length).map FieldFact.leaf) _ out (entryFacts_hold entry).toField
-      (by simpa [hlen] using entryRefInfos_hold entry) ran
+    Exp.eval_steps_sizedField run.ctx (run.vals.map Val.size) run.fn.body
+      (entryRefInfos run.fn.sig.params) ((entryFacts run.vals.length).map FieldFact.leaf) _ run.out
+      (entryFacts_hold entry).toField (by simpa [hlen] using entryRefInfos_hold entry) ran
 
 end Millipede.Core

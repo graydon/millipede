@@ -235,7 +235,7 @@ private theorem word_i32_mod64 {b : Nat} (hb : b < 32) :
   split <;> omega
 
 /-- Inputs for a binary operation on any single-word scalar type. This is data. -/
-private structure ScalarBinCase where
+public structure ScalarBinCase where
   /-- the Core binary operator -/
   op : Core.BinOp
   /-- the operand scalar type -/
@@ -249,7 +249,7 @@ private structure ScalarBinCase where
 
 /-- Both operands of a binary operation lie below the scalar type's modulus. This is proof-only
 evidence. -/
-private structure OperandBounds (width : Width) (ty : Scalar) (bin : ScalarBinCase) : Prop where
+public structure OperandBounds (width : Width) (ty : Scalar) (bin : ScalarBinCase) : Prop where
   /-- the left operand lies below the scalar's modulus -/
   lhsLt : bin.lhs < ty.size width
   /-- the right operand lies below the scalar's modulus -/
@@ -949,55 +949,49 @@ private theorem binWord_number {width : Width} (bin : ScalarBinCase)
     simpa only [hop] using binWord_number_divMulHi bin bounds (.inl ⟨.inr hop, unsigned hop rfl⟩) h
   case mulHi => simpa only [hop] using binWord_number_divMulHi bin bounds (.inr hop) h
 
-/-- The result type of an operation on any type but `Int32` is not `Int32`. -/
-private theorem binResult_ne (op : Core.BinOp) {ty : Scalar} (hty : ty ≠ .i32) :
-    binResult op ty ≠ .i32 := by cases op <;> simp [binResult, hty]
-
 /-- A binary operation's Flat code on the operands' words leaves the word of the Core result for
 any single-word scalar. -/
--- readability-allow: binders (public API called positionally by Compile/LowerSimValueProofs.lean)
-public theorem binWord_correct {width : Width} (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
-    (small : ty.bytes width ≤ width.bytes) (ha : a < ty.size width) (hb : b < ty.size width)
-    (h : op.apply width ty a b = some v) :
-    binWord width op ty (BitVec.ofNat width.bits (ty.word width a))
-        (BitVec.ofNat width.bits (ty.word width b)) =
-      BitVec.ofNat width.bits ((binResult op ty).word width (valNumber v)) := by
-  by_cases hty : ty = .i32 ∧ width.bits = 64
-  · obtain ⟨rfl, hw⟩ := hty
+public theorem binWord_correct {width : Width} (bin : ScalarBinCase)
+    (small : bin.ty.bytes width ≤ width.bytes) (bounds : OperandBounds width bin.ty bin)
+    (h : bin.op.apply width bin.ty bin.lhs bin.rhs = some bin.result) :
+    binWord width bin.op bin.ty (BitVec.ofNat width.bits (bin.ty.word width bin.lhs))
+        (BitVec.ofNat width.bits (bin.ty.word width bin.rhs)) =
+      BitVec.ofNat width.bits ((binResult bin.op bin.ty).word width (valNumber bin.result)) := by
+  by_cases hty : bin.ty = .i32 ∧ width.bits = 64
+  · obtain ⟨htyEq, hw⟩ := hty
     obtain rfl : width = .w64 := by
       cases width
       subst hw
       rfl
-    exact binWord_i32 ⟨op, .i32, a, b, v⟩ ⟨ha, hb⟩ h
-  have h1 : ty.word width a = a := by
-    by_cases h32 : ty = .i32
-    · subst h32
-      have hw : width.bits = 32 := by
-        rcases width.valid with hw | hw
-        · exact hw
-        · exact absurd ⟨rfl, hw⟩ hty
-      simp [Scalar.word, hw]
-    · exact Scalar.word_of_ne width h32 a
-  have h2 : ty.word width b = b := by
-    by_cases h32 : ty = .i32
-    · subst h32
-      have hw : width.bits = 32 := by
-        rcases width.valid with hw | hw
-        · exact hw
-        · exact absurd ⟨rfl, hw⟩ hty
-      simp [Scalar.word, hw]
-    · exact Scalar.word_of_ne width h32 b
-  have h3 : (binResult op ty).word width (valNumber v) = valNumber v := by
-    by_cases h32 : binResult op ty = .i32
+    rw [htyEq] at bounds h ⊢
+    exact binWord_i32 bin bounds h
+  have h1 : bin.ty.word width bin.lhs = bin.lhs := by
+    by_cases h32 : bin.ty = .i32
     · have hw : width.bits = 32 := by
         rcases width.valid with hw | hw
         · exact hw
-        · cases op <;> simp [binResult] at h32 <;> exact absurd ⟨h32, hw⟩ hty
+        · exact absurd ⟨h32, hw⟩ hty
+      simp [h32, Scalar.word, hw]
+    · exact Scalar.word_of_ne width h32 bin.lhs
+  have h2 : bin.ty.word width bin.rhs = bin.rhs := by
+    by_cases h32 : bin.ty = .i32
+    · have hw : width.bits = 32 := by
+        rcases width.valid with hw | hw
+        · exact hw
+        · exact absurd ⟨h32, hw⟩ hty
+      simp [h32, Scalar.word, hw]
+    · exact Scalar.word_of_ne width h32 bin.rhs
+  have h3 : (binResult bin.op bin.ty).word width (valNumber bin.result) = valNumber bin.result := by
+    by_cases h32 : binResult bin.op bin.ty = .i32
+    · have hw : width.bits = 32 := by
+        rcases width.valid with hw | hw
+        · exact hw
+        · cases hop : bin.op <;> simp [hop, binResult] at h32 <;> exact absurd ⟨h32, hw⟩ hty
       rw [h32]
       simp [Scalar.word, hw]
     · exact Scalar.word_of_ne width h32 _
   rw [h1, h2, h3]
-  exact binWord_number ⟨op, ty, a, b, v⟩ ⟨⟨ha, hb⟩, hty, small⟩ h
+  exact binWord_number bin ⟨bounds, hty, small⟩ h
 
 /-- Setting a slot to the value it holds leaves the frame as it was. -/
 public theorem Frame.set_same {w : Nat} (frame : Flat.Frame w) (r : Nat) :
@@ -1062,15 +1056,38 @@ public theorem ofNat_word_of_wide {width : Width} {s : Scalar} {n : Nat} (hn : n
           split <;> omega)
   · rw [Scalar.word_of_ne width hs]
 
+/-- Flat execution context, fuel, and starting state for scalar code lemmas. This is data. -/
+public structure FlatRun (width : Width) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx width.bits
+  /-- base fuel budget -/
+  fuel : Nat
+  /-- starting Flat state -/
+  state : Flat.State width.bits
+
+/-- Parameters of a single-word Flat binary operation instruction. This is data. -/
+public structure BinInstr where
+  /-- Core binary operator -/
+  op : Core.BinOp
+  /-- operand scalar type -/
+  ty : Scalar
+  /-- destination slot -/
+  dst : Nat
+  /-- left operand -/
+  lhs : Flat.Operand
+  /-- right operand -/
+  rhs : Flat.Operand
+
 /-- Running `canonOf` on a slot whose low bytes hold a scalar's number sets the slot to the
 scalar's word: a narrow unsigned scalar is masked, an `Int32` on a 64-bit target is sign-extended,
 and a scalar that fills the word is its word already. -/
--- readability-allow: binders (public API called positionally by five LowerSim* modules)
-public theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Nat)
-    (s : Scalar) (r n : Nat) (st : Flat.State width.bits)
-    (low : (st.frame.slots r).toNat % 2 ^ (8 * s.bytes width) = n) :
-    Flat.exec ctx (fuel + 2) (canonOf width s r) st =
-      .normal { st with frame := st.frame.set r (BitVec.ofNat width.bits (s.word width n)) } := by
+public theorem exec_canonOf_word {width : Width} (run : FlatRun width) (s : Scalar) (r : Nat)
+    {n : Nat} (low : (run.state.frame.slots r).toNat % 2 ^ (8 * s.bytes width) = n) :
+    Flat.exec run.ctx (run.fuel + 2) (canonOf width s r) run.state =
+      .normal
+        { run.state with
+          frame := run.state.frame.set r (BitVec.ofNat width.bits (s.word width n)) } := by
+  rcases run with ⟨ctx, fuel, st⟩
   have bytes : width.bits = 8 * width.bytes := by
     rcases width.valid with h | h <;> simp [Width.bytes, h]
   unfold canonOf
@@ -1119,23 +1136,25 @@ public theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fu
     simp [Flat.exec, Flat.execSimple, word, Frame.set_same]
 
 /-- Running `binCode` sets its destination slot to `binWord` of the operands' words. -/
--- readability-allow: binders (public API called positionally by Compile/LowerSimValueProofs.lean)
-public theorem exec_binCode {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Nat)
-    (op : Core.BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Operand) (st : Flat.State width.bits) :
-    Flat.exec ctx (fuel + 3) (binCode width op ty t a b) st =
+public theorem exec_binCode {width : Width} (run : FlatRun width) (instr : BinInstr) :
+    Flat.exec run.ctx (run.fuel + 3) (binCode width instr.op instr.ty instr.dst instr.lhs instr.rhs)
+        run.state =
       .normal
-        { st with
-          frame := st.frame.set t (binWord width op ty (a.eval st.frame) (b.eval st.frame)) } := by
-  rcases hm : binOpOf width op ty with ⟨fop, _ | m⟩
+        { run.state with
+          frame :=
+            run.state.frame.set instr.dst
+              (binWord width instr.op instr.ty (instr.lhs.eval run.state.frame)
+                (instr.rhs.eval run.state.frame)) } := by
+  rcases hm : binOpOf width instr.op instr.ty with ⟨fop, _ | m⟩
   · simp [binCode, binWord, hm, Flat.exec, Flat.execSimple]
   · simp only [binCode, binWord, hm, Flat.exec, Flat.execSimple]
     split
     · rw [exec_canonOf]
       simp [Flat.Frame.set]
       funext k
-      by_cases hk : k = t <;> simp [hk]
+      by_cases hk : k = instr.dst <;> simp [hk]
     · simp [Flat.exec, Flat.execSimple, Flat.Frame.set, Flat.Operand.eval, Flat.BinOp.eval]
       funext k
-      by_cases hk : k = t <;> simp [hk]
+      by_cases hk : k = instr.dst <;> simp [hk]
 
 end Millipede.Lower

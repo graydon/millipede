@@ -31,9 +31,9 @@ variable {w : Nat} {ctx : Flat.Ctx w} {st st' mid : Flat.State w} {out : Flat.Ou
 /-- Composes two sequential `Reaches` steps into one `Reaches` over `.seq`. -/
 public theorem Reaches.seq (first : Reaches ctx a st mid) (second : Reaches ctx b mid st') :
     Reaches ctx (.seq a b) st st' :=
-  let ⟨_, e₁⟩ := first;
-  let ⟨_, e₂⟩ := second;
-  ⟨_, exec_seq_normal e₁ e₂ (by simp)⟩
+  let ⟨f₁, e₁⟩ := first;
+  let ⟨f₂, e₂⟩ := second;
+  ⟨_, exec_seq_normal ⟨⟨ctx, a, st⟩, b, f₁, f₂, mid, .normal st'⟩ e₁ e₂ (by simp)⟩
 
 /-- Executing `skip` reaches the same Flat state in one step. -/
 public theorem Reaches.skip (st : Flat.State w) : Reaches ctx .skip st st :=
@@ -87,9 +87,9 @@ public theorem Reaches.ends {code : Flat.Stmt} {st st' : Flat.State w}
 /-- Composes a normal `Reaches` prefix with an `Ends` suffix in a `.seq`. -/
 public theorem Ends.seq_normal (first : Reaches ctx a st mid) (second : Ends ctx b mid out) :
     Ends ctx (.seq a b) st out :=
-  let ⟨_, e₁⟩ := first
-  let ⟨fueled, _, e₂⟩ := second
-  ⟨fueled, _, exec_seq_normal e₁ e₂ fueled⟩
+  let ⟨f₁, e₁⟩ := first
+  let ⟨fueled, f₂, e₂⟩ := second
+  ⟨fueled, _, exec_seq_normal ⟨⟨ctx, a, st⟩, b, f₁, f₂, mid, out⟩ e₁ e₂ fueled⟩
 
 /-- Prepends a normal `Reaches` step to an `Ends` derivation over a nonempty `seqs`. -/
 public theorem Ends.seqs_cons {s y : Flat.Stmt} {ys : List Flat.Stmt} (first : Reaches ctx s st mid)
@@ -99,10 +99,11 @@ public theorem Ends.seqs_cons {s y : Flat.Stmt} {ys : List Flat.Stmt} (first : R
 /-- When the first statement of `seqs` exits abnormally, the sequence ends with that outcome. -/
 public theorem Ends.seqs_stop {ys : List Flat.Stmt} (first : Ends ctx s st out)
     (stops : ∀ mid, out ≠ .normal mid) : Ends ctx (seqs (s :: ys)) st out := by
-  cases ys
-  · exact first
-  let ⟨fueled, _, e⟩ := first
-  exact ⟨fueled, _, exec_seq_stop e stops⟩
+  cases ys with
+  | nil => exact first
+  | cons y ys' =>
+    let ⟨fueled, f, e⟩ := first
+    exact ⟨fueled, _, exec_seq_stop ⟨⟨ctx, s, st⟩, seqs (y :: ys'), f, out⟩ e stops⟩
 
 /-- Executing `br depth` ends immediately with `.branch depth st`. -/
 public theorem Ends.br (st : Flat.State w) (depth : Nat) :

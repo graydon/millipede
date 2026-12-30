@@ -371,7 +371,12 @@ private theorem seq_second_step {width : Width} (s : SeqSecondState width)
               exact mem)
         dest := fun t ht => (destSecond t ht).1 } ready.evalSecond
   refine ⟨max s.fuelFirst fuelSecond + 2, ?_⟩
-  rw [ready.partsOk.codeEq, exec_tick, exec_seq_normal ready.execFirst rfl finishSecond.fueled]
+  rw [ready.partsOk.codeEq, exec_tick,
+    exec_seq_normal
+      ⟨⟨s.run.flat, s.parts.codeFirst, { s.fst with cost := s.fst.cost + 1 }⟩, s.parts.codeSecond,
+        s.fuelFirst, fuelSecond, s.fstFirst,
+        Flat.exec s.run.flat fuelSecond s.parts.codeSecond s.fstFirst⟩
+      ready.execFirst rfl finishSecond.fueled]
   exact
     finishSecond.after
       ⟨keepsFirst.weaken, ready.partsOk.growsFirst, ready.before.inv.allocated, fun t ht =>
@@ -431,7 +436,12 @@ public theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim w
       subst eval
       obtain ⟨finish, stops⟩ := finishFirst.stop (by simp)
       refine ⟨fuelFirst + 2, ?_⟩
-      rw [partsOk.codeEq, exec_tick, exec_seq_stop rfl stops]
+      rw [partsOk.codeEq, exec_tick,
+        exec_seq_stop
+          ⟨⟨run.flat, parts.codeFirst, { fst with cost := fst.cost + 1 }⟩, parts.codeSecond,
+            fuelFirst,
+            Flat.exec run.flat fuelFirst parts.codeFirst { fst with cost := fst.cost + 1 }⟩
+          rfl stops]
       exact finish.restart rfl rfl
 
 /-! ## Branches -/
@@ -739,7 +749,11 @@ public theorem atomOperand_word_view {width : Width} (query : AtomWordQuery widt
     (value :
       query.atom.eval width query.invCtx.state.cells = some (.scalar query.scalar query.val)) :
     ∃ fst', AtomWordOut query fst' := by
-  obtain ⟨fuel, fst', hStep⟩ := atomOperand_word inv lowered value
+  obtain ⟨fuel, fst', hStep⟩ :=
+    atomOperand_word
+      ⟨query.invCtx.run, query.invCtx.scope, query.invCtx.alloc, query.invCtx.state,
+        query.invCtx.flatState, query.code, query.operand, query.after, query.scalar, query.val⟩
+      inv lowered value
   obtain ⟨exec, fresh, word⟩ := hStep
   exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
 

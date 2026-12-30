@@ -266,14 +266,6 @@ public def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : A
     ∃ d : StoredWideData width, StoredWide width alloc ty v fst₀ fst lo hi d
   | .wide _ _ => False
 
-/-- Extracts the `OnlyFresh` frame update from `Stored` at a `.pair` destination. -/
-private theorem Stored.pair_fresh {homeOf : Path → Option PathHome} {n : Nat}
-    (stored : Stored homeOf alloc ty v fst₀ fst (.pair n)) :
-    ∃ w₁ w₂,
-      OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set n w₁).set (n + 1) w₂ } fst ∧
-        Holds width homeOf fst ⟨ty, .pair n, true⟩ v :=
-  stored
-
 /-- Extracts the `OnlyFresh` frame update from `Stored` at a `.wide (.slot lo) (.slot hi)`
 destination. -/
 private theorem Stored.wide_fresh {homeOf : Path → Option PathHome} {lo hi : Nat}
@@ -434,7 +426,8 @@ public theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty des
     obtain ⟨w, fresh, holds⟩ := stored
     exact
       ⟨fresh.inv
-          (inv.frame (fun m hm => by simp [notCell n (by simp [destSlots]) m hm]) rfl rfl rfl rfl),
+          (inv.frame
+            ⟨fun m hm => by simp [notCell n (by simp [destSlots]) m hm], rfl, rfl, rfl, rfl⟩),
         fun _ hc => by
         cases hc
         exact holds⟩
@@ -443,10 +436,10 @@ public theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty des
     exact
       ⟨hPair.1.inv
           (inv.frame
-            (fun m hm => by
+            ⟨fun m hm => by
               simp [notCell n (by simp [destSlots]) m hm,
-                notCell (n + 1) (by simp [destSlots]) m hm])
-            rfl rfl rfl rfl),
+                notCell (n + 1) (by simp [destSlots]) m hm],
+              rfl, rfl, rfl, rfl⟩),
         fun _ hc => by
         cases hc
         exact hPair.2⟩
@@ -457,10 +450,10 @@ public theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty des
     exact
       ⟨fresh.inv
           (inv.frame
-            (fun m hm => by
+            ⟨fun m hm => by
               simp [notCell nlo (by simp [destSlots, operandSlots]) m hm,
-                notCell nhi (by simp [destSlots, operandSlots]) m hm])
-            rfl rfl rfl rfl),
+                notCell nhi (by simp [destSlots, operandSlots]) m hm],
+              rfl, rfl, rfl, rfl⟩),
         fun _ hc => by simp [destCell] at hc⟩
   | mem a o => exact stored_fresh_mem ready stored
 
@@ -560,45 +553,76 @@ private theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 ne
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h | .ref _,
     _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
+/-- Byte splice describing an in-place update to a path's encoded representation. This is data. -/
+public structure PathWrite where
+  /-- byte address of the path's home -/
+  addr : Nat
+  /-- previous Core value at the path -/
+  old : Val
+  /-- replacement Core value at the path -/
+  val : Val
+  /-- unchanged bytes before the modified slice -/
+  pre : List UInt8
+  /-- previous bytes of the modified slice -/
+  mid : List UInt8
+  /-- replacement bytes of the modified slice -/
+  mid' : List UInt8
+  /-- unchanged bytes after the modified slice -/
+  post : List UInt8
+
+/-- Proof obligations for `Inv.writePath`. This is proof-only evidence. -/
+public structure PathWriteOk {width : Width} (run : Run width) (scope : Scope) (st : State)
+    (path : Path) (ty : Ty) (w : PathWrite) : Prop where
+  /-- the path lives at writable address `w.addr` with type `ty` -/
+  home : homeIn run scope path = some ⟨w.addr, ty, true⟩
+  /-- the stored type contains no references -/
+  noRef : Lower.Ty.holdsRef ty = false
+  /-- `st` currently holds `w.old` at `path` -/
+  get : st.get path = some w.old
+  /-- `w.old` encodes as `w.pre ++ w.mid ++ w.post` -/
+  oldEnc : ty.encode width w.old = some (w.pre ++ w.mid ++ w.post)
+  /-- `w.val` encodes as `w.pre ++ w.mid' ++ w.post` -/
+  newEnc : ty.encode width w.val = some (w.pre ++ w.mid' ++ w.post)
+  /-- replacement slice has the same byte length as the previous slice -/
+  same : w.mid'.length = w.mid.length
+
 /-- Writing, at the home of a place of a type without references that may be written, the bytes
 by which a new value's encoding differs from the old value's sets the place in Core and keeps
 `Inv`. The new encoding keeps the old one's bytes before and after the run written. -/
--- readability-allow: binders (public LowerSimStore API called by LowerSimCallArgs)
-public theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
-    (home : homeIn run scope path = some ⟨addr, ty, true⟩) (noRef : Lower.Ty.holdsRef ty = false)
-    {old v : Val} {pre mid mid' post : List UInt8} (get : st.get path = some old)
-    (oldEnc : ty.encode width old = some (pre ++ mid ++ post))
-    (newEnc : ty.encode width v = some (pre ++ mid' ++ post)) (same : mid'.length = mid.length) :
+public theorem Inv.writePath (inv : Inv run scope alloc st fst) {w : PathWrite}
+    (ok : PathWriteOk run scope st path ty w) :
     ∃ st',
-      st.set path v = some st' ∧
+      st.set path w.val = some st' ∧
         Inv run scope alloc st'
-          { fst with mem := fst.mem.writeBytes (addr + pre.length) mid' } := by
-  obtain ⟨ty₀, base, hPair⟩ := homeIn_cell home
-  obtain ⟨cv, hRoot⟩ := cell_of_cellAt inv hPair.1 v
+          { fst with mem := fst.mem.writeBytes (w.addr + w.pre.length) w.mid' } := by
+  obtain ⟨ty₀, base, hPair⟩ := homeIn_cell ok.home
+  obtain ⟨cv, hRoot⟩ := cell_of_cellAt inv hPair.1 w.val
   obtain ⟨ob, oenc, oread⟩ := inv.cells.2 _ _ cv hRoot.cellAt hRoot.valAt
-  obtain ⟨slice, hSlice⟩ := Ty.encodeIn_set path.sel ty₀ cv ob base (addr, ty) oenc hPair.2
+  obtain ⟨slice, hSlice⟩ := Ty.encodeIn_set path.sel ty₀ cv ob base (w.addr, ty) oenc hPair.2
   have penc := hSlice.enc
   have replace := hSlice.replace
-  simp only [Ty.encodeIn_eq width _ ty noRef] at penc replace
-  have hPartEq : slice.part = old := by
+  simp only [Ty.encodeIn_eq width _ ty ok.noRef] at penc replace
+  have hPartEq : slice.part = w.old := by
+    have get := ok.get
     simp only [State.get, State.cellAt_index hRoot.lt, hRoot.valAt] at get
     rw [hSlice.getEq] at get
-    cases get
-    rfl
-  rw [hPartEq, oldEnc] at penc
-  have hBytesEq : slice.partBytes = pre ++ mid ++ post := (Option.some.inj penc).symm
-  obtain ⟨new, nset, nenc⟩ := replace v _ newEnc
+    exact Option.some.inj get
+  rw [hPartEq, ok.oldEnc] at penc
+  have hBytesEq : slice.partBytes = w.pre ++ w.mid ++ w.post := (Option.some.inj penc).symm
+  obtain ⟨new, nset, nenc⟩ := replace w.val _ ok.newEnc
   have olen := Ty.encodeIn_length width _ ty₀ cv ob oenc
   have hLt := hRoot.lt
-  have hAddr : base + slice.pre.length = addr := hSlice.addrEq
+  have hAddr : base + slice.pre.length = w.addr := hSlice.addrEq
+  have hSame := ok.same
   refine
     ⟨_, hRoot.setEq _ nset,
       inv.update
         ⟨by omega, fun m _ _ => rfl, fun x ne => ?_, rfl, rfl, rfl, rfl, fun c' hc' => ?_,
-          pointsBelow_set (Borrow.NoAlias.encode_refFree width ty v _ newEnc)
+          pointsBelow_set (Borrow.NoAlias.encode_refFree width ty w.val _ ok.newEnc)
             (pointsDown_iff.1 inv.refsDown _ cv hRoot.valAt) nset⟩⟩
   · have hCh := writeBytes_changed ne
-    have hLen : (slice.pre ++ (pre ++ mid ++ post) ++ slice.post).length = ty₀.size width := by
+    have hLen :
+      (slice.pre ++ (w.pre ++ w.mid ++ w.post) ++ slice.post).length = ty₀.size width := by
       rw [← hBytesEq, ← hSlice.bytesEq]
       exact olen
     refine ⟨_, _, ⟨hRoot.cellAt, rfl, rfl, ?_⟩⟩
@@ -606,14 +630,14 @@ public theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
     omega
   · rw [hRoot.cellAt] at hc'
     cases hc'
-    refine ⟨slice.pre ++ (pre ++ mid' ++ post) ++ slice.post, nenc, ?_⟩
-    rw [show addr + pre.length = base + (slice.pre ++ pre).length
+    refine ⟨slice.pre ++ (w.pre ++ w.mid' ++ w.post) ++ slice.post, nenc, ?_⟩
+    rw [show w.addr + w.pre.length = base + (slice.pre ++ w.pre).length
         by
         simp
         omega]
     simpa using
-      readBytes_writeBytes_inside (mem := fst.mem) (pre := slice.pre ++ pre) (old := mid) (post :=
-        post ++ slice.post) (by simpa [hSlice.bytesEq, hBytesEq] using oread) same
+      readBytes_writeBytes_inside (mem := fst.mem) (pre := slice.pre ++ w.pre) (old := w.mid)
+        (post := w.post ++ slice.post) (by simpa [hSlice.bytesEq, hBytesEq] using oread) ok.same
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 public theorem stored_finish (ready : StoreReady run scope alloc st fst₀ ty dest)
@@ -638,8 +662,9 @@ private theorem stored_place_mem {a o : Nat} (inv : Inv run scope alloc st fst�
   simp only [Ty.encodeIn_eq width _ ty destOk.noRef] at enc oenc
   have len := (Layout.roundTrip width _ _ _ enc).1
   obtain ⟨st', set, inv'⟩ :=
-    inv.writePath home destOk.noRef get (pre := []) (post := []) (by simpa using oenc)
-      (by simpa using enc) (by rw [len, (Layout.roundTrip width _ _ _ oenc).1])
+    inv.writePath (w := ⟨addr, old, v, [], ob, bytes, []⟩)
+      ⟨home, destOk.noRef, get, by simpa using oenc, by simpa using enc, by
+        rw [len, (Layout.roundTrip width _ _ _ oenc).1]⟩
   refine ⟨st', set, fresh.inv ?_⟩
   rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
   · rw [List.eq_nil_of_length_eq_zero (len.trans zero), writeBytes_nil] at inv' ⊢

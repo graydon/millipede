@@ -675,17 +675,36 @@ private theorem triple_third_eq {α β γ : Type} {a a' : α} {b b' : β} {c c' 
   cases h
   rfl
 
+/-- Inputs and outputs of an `atomSrc` call paired with the checked atom type. This is data. -/
+public structure AtomSrcCall where
+  /-- atom being lowered -/
+  atom : Atom
+  /-- checked Core type of the atom -/
+  expectedTy : Ty
+  /-- allocator before `atomSrc` -/
+  alloc : Alloc
+  /-- allocator after `atomSrc` -/
+  mid : Alloc
+  /-- emitted Flat statement -/
+  code : Flat.Stmt
+  /-- emitted source descriptor -/
+  src : Src
+  /-- type reported by `atomSrc` -/
+  ty : Ty
+
 /-- The type `atomSrc` gives an atom is the type the checker gives it. -/
--- readability-allow: binders (public LowerSimScope API called by LowerSim, LowerSimCallArgs, LowerSimSwitch, and LowerSimValueProofs)
 public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx)
-    {a : Atom} {t : Ty} (typed : Check.atomTy ctx a = .ok t) {alloc mid : Alloc} {code : Flat.Stmt}
-    {src : Src} {ty : Ty} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) :
-    ty = t := by
-  cases a with
+    (call : AtomSrcCall) (typed : Check.atomTy ctx call.atom = .ok call.expectedTy)
+    (lowered :
+      atomSrc scope call.atom call.alloc = .ok ((call.code, call.src, call.ty), call.mid)) :
+    call.ty = call.expectedTy := by
+  cases ha : call.atom with
   | unit =>
+    rw [ha] at typed lowered
     simp only [atomSrc, Check.atomTy, M.pure_ok, Except.ok.injEq] at lowered typed
     exact (triple_third_eq lowered.1).symm.trans typed
   | lit =>
+    rw [ha] at typed lowered
     simp only [atomSrc, Check.atomTy] at lowered typed
     split at lowered <;> simp only [M.pure_ok] at lowered
     · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
@@ -693,6 +712,7 @@ public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees 
     · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
       exact (triple_third_eq lowered.1).symm.trans typed
   | var idx =>
+    rw [ha] at typed lowered
     have same := congrArg (·[idx]?) agrees.vars
     simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
     simp only [atomSrc, varSrc] at lowered
@@ -747,24 +767,46 @@ public abbrev BytesToWordFreshRun {w : Nat} (ctx : Flat.Ctx w) (mid after : Allo
       BitVec.ofNat w
         (Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots src).toNat + off) size))
 
+/-- Parameters of a fresh `bytesToWord` execution. This is data. -/
+public structure BytesToWordSite (w : Nat) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx w
+  /-- allocator state before reserving the destination slot -/
+  mid : Alloc
+  /-- allocator state after `bytesToWord` -/
+  after : Alloc
+  /-- number of bytes to read -/
+  size : Nat
+  /-- base address slot -/
+  src : Nat
+  /-- byte offset from the base slot -/
+  off : Nat
+  /-- lowered Flat code -/
+  code : Flat.Stmt
+  /-- starting Flat state -/
+  fst : Flat.State w
+
 /-- `bytesToWord` into the first free slot leaves there the number of the bytes it reads,
 changes no slot allocated before, and takes one more fresh slot. -/
--- readability-allow: binders (public LowerSimScope API called by LowerSimCallArgs and LowerSimFn)
-public theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc}
-    {size src off : Nat} {code : Flat.Stmt} {fst : Flat.State w}
+public theorem bytesToWord_fresh {w : Nat} (site : BytesToWordSite w)
     (lowered :
-      bytesToWord (w / 8) size src off mid.nextSlot { mid with nextSlot := mid.nextSlot + 1 } =
-        .ok (code, after))
-    (ok : WordReadOk { mid with nextSlot := mid.nextSlot + 1 } fst size src off mid.nextSlot) :
-    ∃ fst', BytesToWordFreshRun ctx mid after size src off code fst fst' := by
+      bytesToWord (w / 8) site.size site.src site.off site.mid.nextSlot
+          { site.mid with nextSlot := site.mid.nextSlot + 1 } =
+        .ok (site.code, site.after))
+    (ok :
+      WordReadOk { site.mid with nextSlot := site.mid.nextSlot + 1 } site.fst site.size site.src
+        site.off site.mid.nextSlot) :
+    ∃ fst',
+      BytesToWordFreshRun site.ctx site.mid site.after site.size site.src site.off site.code
+        site.fst fst' := by
   obtain ⟨fst', reach, fresh⟩ := bytesToWord_reaches lowered ok
   refine
     ⟨fst', reach, (OnlyFresh.set (Nat.le_refl _) _).trans (fresh.mono (by simp)), ?_, by
-      simpa using fresh.slots mid.nextSlot (by simp)⟩
+      simpa using fresh.slots site.mid.nextSlot (by simp)⟩
   simp only [bytesToWord, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
   obtain ⟨_, a₁, hStep⟩ := lowered
-  have ha₁ : a₁ = { mid with nextSlot := mid.nextSlot + 1 + 1 } := hStep.1.2
-  have hafter : a₁ = after := hStep.2.2
+  have ha₁ : a₁ = { site.mid with nextSlot := site.mid.nextSlot + 1 + 1 } := hStep.1.2
+  have hafter : a₁ = site.after := hStep.2.2
   rw [← hafter, ha₁]
 
 /-- The number of at most eight bytes is below `2 ^ 64`. -/
@@ -775,23 +817,42 @@ public theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : 
   simp only [readBytes_length] at *
   omega
 
+/-- Inputs to `resultRepresents` packed for length lemmas. This is data. -/
+public structure ResultRepSite where
+  /-- target word width -/
+  width : Width
+  /-- ABI result class -/
+  cls : ResultClass
+  /-- Core result type -/
+  ty : Ty
+  /-- Core result value -/
+  val : Val
+  /-- call argument words -/
+  words : List Nat
+  /-- returned machine words -/
+  results : List Nat
+  /-- post-call memory -/
+  mem : Memory
+
 /-- Results that represent a value are as many as the result class's words. -/
--- readability-allow: binders (public LowerSimScope API called by LowerSimCall and LowerSimFn)
-public theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
-    {words results : List Nat} {mem : Memory}
-    (h : resultRepresents width cls ty v words results mem = true) :
-    results.length = cls.wordCount := by
-  unfold resultRepresents at h
-  split at h <;> (try split at h) <;>
-    simp only [ResultClass.wordCount, resultWordsFor, resultWords, Bool.and_eq_true,
-      Bool.false_eq_true, beq_iff_eq] at h ⊢
-  · simp only [List.isEmpty_iff.1 h.1, List.length_nil]
-  · split at h
+public theorem resultRepresents_length (site : ResultRepSite)
+    (h :
+      resultRepresents site.width site.cls site.ty site.val site.words site.results site.mem =
+        true) :
+    site.results.length = site.cls.wordCount := by
+  cases hcls : site.cls
+  · simp only [hcls, resultRepresents, ResultClass.wordCount, Bool.and_eq_true] at h ⊢
+    simp only [List.isEmpty_iff.1 h.1, List.length_nil]
+  · simp only [hcls, resultRepresents, ResultClass.wordCount] at h ⊢
+    split at h <;> simp only [resultWordsFor, resultWords, beq_iff_eq, Bool.false_eq_true] at h
+    split at h
     · next hc =>
         rw [h, hc.2.1]
         rfl
     · rw [h, List.length_map, List.length_range]
-  · rw [h.1]
+  · simp only [hcls, resultRepresents, ResultClass.wordCount] at h ⊢
+    split at h <;> simp only [Bool.and_eq_true, Bool.false_eq_true, beq_iff_eq] at h
+    rw [h.1]
     rfl
 
 /-- Postcondition of `sext32_reaches` stating that `sext32 t op` reaches `fst'` using only fresh
@@ -802,12 +863,24 @@ public abbrev Sext32Run {width : Width} (ctx : Flat.Ctx width.bits) (alloc : All
     OnlyFresh alloc fst fst' ∧
     (fst'.frame.slots t).toNat = Scalar.word .w64 .i32 ((op.eval fst.frame).toNat % 2 ^ 32)
 
+/-- Execution site for `sext32_reaches`. This is data. -/
+public structure Sext32Site (width : Width) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx width.bits
+  /-- allocator state before the sign extension -/
+  alloc : Alloc
+  /-- starting Flat state -/
+  fst : Flat.State width.bits
+  /-- destination slot -/
+  dst : Nat
+  /-- source operand to sign-extend -/
+  op : Flat.Operand
+
 /-- Running `sext32 t op` puts the sign-extended low 32 bits of `op` into slot `t`, touching no
 earlier slot. -/
--- readability-allow: binders (public LowerSimScope API called by LowerSimCallArgs and LowerSimFn)
-public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
-    {alloc : Alloc} {fst : Flat.State width.bits} {t : Nat} (ht : alloc.nextSlot ≤ t)
-    (op : Flat.Operand) : ∃ fst', Sext32Run ctx alloc t op fst fst' := by
+public theorem sext32_reaches {width : Width} (bits : width.bits = 64) (site : Sext32Site width)
+    (ht : site.alloc.nextSlot ≤ site.dst) :
+    ∃ fst', Sext32Run site.ctx site.alloc site.dst site.op site.fst fst' := by
   have wEq : width = .w64 := by
     cases width
     cases bits
@@ -819,19 +892,22 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Fl
           (BitVec.ofNat Width.w64.bits 32) =
         BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) :=
     sext_eval
-  let shl := Flat.BinOp.shl.eval (op.eval fst.frame) (BitVec.ofNat Width.w64.bits 32)
-  let fst₁ : Flat.State Width.w64.bits := { fst with frame := fst.frame.set t shl }
+  let shl := Flat.BinOp.shl.eval (site.op.eval site.fst.frame) (BitVec.ofNat Width.w64.bits 32)
+  let fst₁ : Flat.State Width.w64.bits := { site.fst with frame := site.fst.frame.set site.dst shl }
   refine
-    ⟨{ fst₁ with frame := fst₁.frame.set t _ },
-      (Reaches.bin fst t .shl op (.imm 32)).seq (Reaches.bin fst₁ t .sar (.slot t) (.imm 32)),
+    ⟨{ fst₁ with frame := fst₁.frame.set site.dst _ },
+      (Reaches.bin site.fst site.dst .shl site.op (.imm 32)).seq
+        (Reaches.bin fst₁ site.dst .sar (.slot site.dst) (.imm 32)),
       (OnlyFresh.set ht _).trans (OnlyFresh.set ht _), ?_⟩
   simp only [fst₁, Frame.set_slots, ↓reduceIte,
-    show Flat.Operand.eval (fst.frame.set t shl) (.slot t) = shl by
+    show Flat.Operand.eval (site.fst.frame.set site.dst shl) (.slot site.dst) = shl by
         simp [Flat.Operand.eval, Frame.set_slots],
-    show Flat.Operand.eval (fst.frame.set t shl) (.imm 32) = BitVec.ofNat Width.w64.bits 32 from
-        rfl,
+    show
+        Flat.Operand.eval (site.fst.frame.set site.dst shl) (.imm 32) =
+          BitVec.ofNat Width.w64.bits 32
+        from rfl,
     shl, sext64, BitVec.toNat_ofNat]
-  have := Nat.mod_lt (op.eval fst.frame).toNat (by decide : 0 < 2 ^ 32)
+  have := Nat.mod_lt (site.op.eval site.fst.frame).toNat (by decide : 0 < 2 ^ 32)
   simp only [Scalar.word, show Width.w64.bits = 64 from rfl]
   split <;> omega
 

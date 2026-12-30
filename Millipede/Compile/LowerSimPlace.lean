@@ -576,8 +576,13 @@ private theorem atomOperand_usize {width : Width} {c : AtomUsizeCtx width}
     (ok : atomOperand c.sim.scope c.atom c.sim.alloc = .ok ((c.code, c.op), c.after))
     (ev : Atom.evalScalar width c.sim.st.cells .usize c.atom = some c.val) :
     ∃ fst', AtomUsizeOut c.sim.run c.sim.alloc c.code c.op c.sim.fst fst' c.val := by
-  obtain ⟨fuel, fst', hRun⟩ := atomOperand_word inv ok (Atom.evalScalar_eval ev)
+  obtain ⟨fuel, fst', hRun⟩ :=
+    atomOperand_word
+      ⟨c.sim.run, c.sim.scope, c.sim.alloc, c.sim.st, c.sim.fst, c.code, c.op, c.after, .usize,
+        c.val⟩
+      inv ok (Atom.evalScalar_eval ev)
   have hWord := hRun.2.2
+  dsimp only at hWord
   rw [Scalar.word_of_ne width (by decide)] at hWord
   exact ⟨fst', ⟨fuel, hRun.1⟩, hRun.2.1, hWord⟩
 
@@ -1981,7 +1986,11 @@ private theorem found_index {width : Width} {ic : IndexCase width}
       have hStep := stepIdx.first
       dsimp only at hk
       rw [show rIdx.val = (rIdx.val.1, .slot k) from Prod.ext rfl hk] at hStep
-      exact atomOperand_below inv₁ hStep, hi, resolved⟩
+      exact
+        atomOperand_below (c :=
+          ⟨ic.baseCase.sim.run, ic.baseCase.sim.scope, rBase.mid, ic.baseCase.sim.st, fst₁⟩) inv₁
+          ⟨ic.idxAtom, rIdx.val.1, k, rIdx.mid⟩ hStep,
+      hi, resolved⟩
   have rest := stepIdx.next
   rcases hShape with ⟨n, rfl⟩ | ⟨ex, rfl⟩
   · cases hLoc : rBase.val.loc with
@@ -2001,22 +2010,23 @@ private theorem found_index {width : Width} {ic : IndexCase width}
 
 /-- The code of a resolved place leaves the place where its location says, from related states
 and a checker's context that describes the scope, by induction over the place. -/
--- readability-allow: binders (public LowerSimPlace API called by LowerCtAtoms and LowerSimAssign)
-public theorem resolvePlace_found {width : Width} {run : Run width} {scope : Scope}
-    {ctx : Check.Ctx} {alloc : Alloc} {st : State} {fst : Flat.State width.bits}
-    (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) :
-    ∀ p : Core.Place, BaseFound run scope ctx st alloc fst p
+public theorem resolvePlace_found {width : Width} {c : InvStateCtx width} {ctx : Check.Ctx}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState) (agrees : Agrees c.scope ctx) :
+    ∀ p : Core.Place, BaseFound c.run c.scope ctx c.state c.alloc c.flatState p
   | .var _, r, mid, t, path, h =>
-    found_var (pc := ⟨⟨run, scope, alloc, st, fst⟩, ctx, r, mid, t, path⟩) inv agrees h
+    found_var (pc := ⟨⟨c.run, c.scope, c.alloc, c.state, c.flatState⟩, ctx, r, mid, t, path⟩) inv
+      agrees h
   | .field base k, r, mid, t, path, h =>
-    found_field (fc := ⟨⟨⟨run, scope, alloc, st, fst⟩, ctx, r, mid, t, path⟩, base, k⟩) inv h
+    found_field (fc :=
+      ⟨⟨⟨c.run, c.scope, c.alloc, c.state, c.flatState⟩, ctx, r, mid, t, path⟩, base, k⟩) inv h
       (resolvePlace_found inv agrees base)
   | .index base i, r, mid, t, path, h =>
-    found_index (ic := ⟨⟨⟨run, scope, alloc, st, fst⟩, ctx, r, mid, t, path⟩, base, i⟩) inv h
+    found_index (ic :=
+      ⟨⟨⟨c.run, c.scope, c.alloc, c.state, c.flatState⟩, ctx, r, mid, t, path⟩, base, i⟩) inv h
       (resolvePlace_found inv agrees base)
   | .deref base, r, mid, t, path, h =>
-    found_deref (pc := ⟨⟨run, scope, alloc, st, fst⟩, ctx, r, mid, t, path⟩) inv h
-      (resolvePlace_found inv agrees base)
+    found_deref (pc := ⟨⟨c.run, c.scope, c.alloc, c.state, c.flatState⟩, ctx, r, mid, t, path⟩) inv
+      h (resolvePlace_found inv agrees base)
 
 /-- A term on a place resolves the place after its tick as `resolvePlace_found` says, when Core
 resolves it before the tick. -/
@@ -2027,7 +2037,8 @@ public theorem Before.placeFound {width : Width} {run : Run width} {low : Lowere
     (lowered : resolvePlace low.scope p low.before = .ok (r, mid))
     (typed : Check.placeTy chk.ctx p = .ok t) (resolved : p.resolve run.core.width st = some path) :
     Found run low.scope chk.ctx low.before mid { fst with cost := fst.cost + 1 } p r t path :=
-  resolvePlace_found before.inv.tick before.agrees p
+  resolvePlace_found (c := ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩)
+    before.inv.tick before.agrees p
     ⟨lowered, typed, by
       rw [before.inv.runOk.coreWidth] at resolved
       rw [before.inv.scopeWidth]
@@ -3210,14 +3221,29 @@ public theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : Stri
         ↓reduceIte, reduceCtorEq] at h
     | true => rfl
 
-/-- The checker's test that a place may be written when `ex` holds passes, and so does what
-follows it. -/
--- readability-allow: binders (public LowerSimPlace API called by TypeSoundExp)
-public theorem expectWritableIf_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {ex : Bool}
-    {α : Type} {k : Except String α} {r : α}
-    (h : (if ex = true then Check.expectWritable ctx p what >>= fun _ => k else k) = .ok r) :
-    (ex = true → Check.placeWritable ctx p = .ok true) ∧ k = .ok r := by
-  cases ex <;> simp only [Bool.false_eq_true, ↓reduceIte, except_bind_ok] at h
+/-- Inputs to a conditional writability check in Core's type checker. This is data. -/
+public structure WriteCheck where
+  /-- checker context -/
+  ctx : Check.Ctx
+  /-- place being checked -/
+  place : Core.Place
+  /-- diagnostic description passed to `expectWritable` -/
+  what : String
+  /-- whether exclusive writability is required -/
+  exclusive : Bool
+
+/-- The checker's test that a place may be written when `check.exclusive` holds passes, and so
+does what follows it. -/
+public theorem expectWritableIf_ok (check : WriteCheck) {α : Type} {k : Except String α} {r : α}
+    (h :
+      (if check.exclusive = true then
+          Check.expectWritable check.ctx check.place check.what >>= fun _ => k
+        else k) =
+        .ok r) :
+    (check.exclusive = true → Check.placeWritable check.ctx check.place = .ok true) ∧
+      k = .ok r := by
+  cases hex : check.exclusive <;> rw [hex] at h <;>
+    simp only [Bool.false_eq_true, ↓reduceIte, except_bind_ok] at h
   · exact ⟨nofun, h⟩
   · obtain ⟨u, ok, rest⟩ := h
     exact ⟨fun _ => expectWritable_ok ok, rest⟩
@@ -3236,7 +3262,7 @@ public theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
   simp only [lowerExp_borrow, lowerBorrow] at lowered
   obtain ⟨rRes, stepRes⟩ := BindStep.of_bind lowered
   obtain ⟨t, typedP, checks⟩ := by simpa only [Check.typeOf, except_bind_ok] using before.typed
-  obtain ⟨wr, rest'⟩ := expectWritableIf_ok checks
+  obtain ⟨wr, rest'⟩ := expectWritableIf_ok ⟨chk.ctx, p, "`&mut`", exclusive⟩ checks
   have chkTy := (ite_throw_ok rest').2
   obtain ⟨path, hres, rfl⟩ := by simpa only [Exp.eval, Option.map_eq_some_iff] using eval
   have hFound := before.placeFound stepRes.first typedP hres
@@ -3269,11 +3295,11 @@ public theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
       cases exclusive <;> simp [wordOf, refAddr, hHomeInfo.homeEq, hHomeInfo.tyEq, hTyEq]
       exact (hFound.writable (wr rfl)).home hHomeInfo.homeEq
     obtain ⟨fst₂, reach, stored⟩ :=
-      toDest_stored (word := home.addr) (v := .ref path) ready rfl hWordOf
-        (fun dst => by
+      toDest_stored (word := home.addr) (v := .ref path) ready
+        ⟨rfl, hWordOf, fun dst => by
           simpa [Flat.BinOp.eval, hHomeInfo.wordEq] using
-            Reaches.bin fst₁ dst .add (.slot a) (.imm o))
-        cOk
+            Reaches.bin fst₁ dst .add (.slot a) (.imm o),
+          cOk⟩
     exact ⟨fst₂, found.reach.seq reach, stored⟩
 
 /-- Context for the resolved memory-pair tail of `borrow2_sim`. This is data. -/
@@ -3761,7 +3787,9 @@ public theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.b
     rw [before.inv.runOk.coreWidth] at hq
     rw [before.inv.scopeWidth]
     exact (Core.Place.resolve_addSteps _ st 1 q).trans hq
-  have hFQ := resolvePlace_found inv₁ before.agrees q ⟨stepQ.first, hTyped.typedQ, hq'⟩
+  have hFQ :=
+    resolvePlace_found (c := ⟨run, low.scope, rP.mid, st.tick, fst₁⟩) inv₁ before.agrees q
+      ⟨stepQ.first, hTyped.typedQ, hq'⟩
   obtain ⟨fst₂, fQ⟩ := hFQ.found
   have rest := stepQ.next
   cases hLp : rP.val.loc with
@@ -3991,7 +4019,7 @@ private theorem sliceTail_stored {width : Width} {s : SliceTailCtx width}
   exact
     ⟨fst',
       Reaches.seqs_cons out₅.reach
-        (Reaches.seqs_cons (Reaches.bin_to lenVal)
+        (Reaches.seqs_cons (Reaches.bin_to ⟨L, .sub, s.args.hop, s.args.lop⟩ lenVal)
           (Reaches.seqs_cons (reaches_mov_slot hMovPtr)
             (Reaches.seqs_cons (reaches_mov_slot hMovLen) reach))),
       Stored.prefix
@@ -4260,7 +4288,8 @@ private theorem slice_sim_arr {width : Width} {s : SliceSimCtx width} {sp : Slic
   obtain ⟨-, hMidL⟩ := freshSlot_ok.1 sL.first
   obtain ⟨rC3, sC3⟩ := BindStep.of_bind sL.next
   obtain ⟨lowCode, hAfter⟩ := M.pure_ok.1 sC3.next
-  obtain ⟨wr, checks⟩ := expectWritableIf_ok req.checks
+  obtain ⟨wr, checks⟩ :=
+    expectWritableIf_ok ⟨s.chk.ctx, s.place, "`&mut` slice", s.exclusive⟩ req.checks
   have hAt :
     LocAt s.run s.low.scope s.fst₁ (.arr sp.elem sp.count) sp.path (.mem sp.addr sp.off) := by
     simpa [req.tyEq, req.locEq] using req.found.at_
@@ -4286,10 +4315,6 @@ private theorem slice_sim_arr {width : Width} {s : SliceSimCtx width} {sp : Slic
   have c3Ok := sC3.first
   rw [hPEq, hMidL, hMidP, hMidLen, hAfter] at c3Ok
   rw [hBEq, hLenEq, hPEq, hMidLen] at lowCode
-  have hBaseLt :
-    s.afterHi.nextSlot < ({ s.afterHi with nextSlot := s.afterHi.nextSlot + 1 }).nextSlot := by
-    simp only
-    omega
   have hTail :=
     slice_sim_tail pre (d :=
       ⟨sp.elem, .bin s.afterHi.nextSlot .add (.slot sp.addr) (.imm sp.off), rAc.val.1, rC3.val,
@@ -4298,9 +4323,11 @@ private theorem slice_sim_arr {width : Width} {s : SliceSimCtx width} {sp : Slic
         { s.fst₃ with
           frame := s.fst₃.frame.set s.afterHi.nextSlot (BitVec.ofNat width.bits home.addr) },
         sp.path, home, sp.count, 0⟩)
-      ⟨acOk, c3Ok, lowCode, Reaches.bin_to hBinEq, OnlyFresh.set (Nat.le_refl _) _,
-        Alloc.Grows.bump _ 1, by simpa only [pure, Except.pure, Except.ok.injEq] using checks.symm,
-        ⟨hBaseLt, ⟨hHome.homeEq, hHome.tyEq, hBaseWr⟩, by
+      ⟨acOk, c3Ok, lowCode,
+        Reaches.bin_to ⟨s.afterHi.nextSlot, .add, .slot sp.addr, .imm sp.off⟩ hBinEq,
+        OnlyFresh.set (Nat.le_refl _) _, Alloc.Grows.bump _ 1, by
+        simpa only [pure, Except.pure, Except.ok.injEq] using checks.symm,
+        ⟨Nat.lt_succ_self s.afterHi.nextSlot, ⟨hHome.homeEq, hHome.tyEq, hBaseWr⟩, by
           simp only [Frame.set_slots, ↓reduceIte, Nat.zero_mul, Nat.add_zero],
           ⟨req.loLeHi, pre.hiLt, by
             have hHiLe := req.hiLeCount
@@ -4521,7 +4548,9 @@ private theorem slice_sim_eval_bounds {width : Width} {b : SliceBoundsCtx width}
         .ok ((b.loRes.val.1, b.loRes.val.2), b.loRes.mid) :=
       req.hLo
     rw [hk] at hLo
-    exact atomOperand_below inv₁ hLo
+    exact
+      atomOperand_below (c := ⟨b.run, b.low.scope, b.placeRes.mid, b.st.tick, b.fst₁⟩) inv₁
+        ⟨b.loAtom, b.loRes.val.1, k, b.loRes.mid⟩ hLo
   have below₃ :
     ∀ k, (b.loRes.val.2 = .slot k ∨ b.hiRes.val.2 = .slot k) → k < b.hiRes.mid.nextSlot := by
     rintro k (hk | hk)
@@ -4531,7 +4560,9 @@ private theorem slice_sim_eval_bounds {width : Width} {b : SliceBoundsCtx width}
           .ok ((b.hiRes.val.1, b.hiRes.val.2), b.hiRes.mid) :=
         req.hHi
       rw [hk] at hHi
-      exact atomOperand_below inv₂ hHi
+      exact
+        atomOperand_below (c := ⟨b.run, b.low.scope, b.loRes.mid, b.st.tick, fst₂⟩) inv₂
+          ⟨b.hiAtom, b.hiRes.val.1, k, b.hiRes.mid⟩ hHi
   exact
     ⟨fst₂, fst₃,
       ⟨req.before, req.found.reach, outL.reach, outH.reach,

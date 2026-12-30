@@ -4508,7 +4508,9 @@ private theorem call_free {cc : CalleeCtx} {s : CallFreeSite}
   | externC _
   | syscall _ =>
     rw [hcal] at hc
-    exact (callExtern_refFree (by simpa only [Ctx.call] using hc)).2
+    exact
+      (callExtern_refFree ⟨⟨cc.width, cc.env s.oracle, s.oracle⟩, _, s.sig, s.passed, s.world⟩
+          (by simpa only [Ctx.call] using hc)).2
 
 /-- Agreement on lists implies agreement on their head elements. -/
 public theorem PublicAgree.head {l : LabelTree} {ls : List LabelTree} {v₁ v₂ : Val}
