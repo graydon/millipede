@@ -80,13 +80,16 @@ Three recurring checks monitor the workspace.
 - Hourly watchdog on `0 * * * *` checks for spinning `lean` processes over 45 minutes, duplicate
   `lake` trees, and RAM headroom below 110 GiB, keeping 3 to 4 disjoint tracks active below
   90 GiB.
-- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `acb1003e`
-  (`243fc173..acb1003e`, iter 5, 64 commits): `lean-readability.py --diff` 0 findings,
-  `--enforced` (8/8 dirs, 420 files) 0 findings, `lean-code.pl` 0 findings, `test-readability.sh`
-  green; total `-- readability-allow` across 8 compiler dirs stayed at `104` (`Backend 6`,
-  `Compile 23`, `Core 2`, `Link 20`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0`
-  `length` allows); all 16 abstraction and SSH merges passed independent cold-reader review before
-  landing.
+- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `70d640ad`
+  (`acb1003e..70d640ad`, iter 6, 44 commits covering `Abs-4b`, `Abs-4c`, all 10/10 Round 2 tracks,
+  and `Ssh-Stage3`): `lean-readability.py --diff` 0 findings, `--enforced` (8/8 dirs) 0 findings,
+  `lean-code.pl` 0 findings, `test-readability.sh` green, 0 raw `▸` casts added; total
+  `-- readability-allow` across 8 compiler dirs stayed at `104` (`Backend 6`, `Compile 23`,
+  `Core 2`, `Link 20`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0` `length` allows,
+  `0` stale/orphan allows); all 8 merges (`merge-b21`..`merge-b28`) passed independent cold-reader
+  review before landing, and linter hardening gaps (`stale-escape`/`orphan-escape`,
+  `:= fun ... => by`, `_split_theorem` `let`/`match`, `theorem ... where`, `rcases`/`have`,
+  `.2.2.2`, post-colon `→`) are audited and queued for post-Wave-3A enforcement.
 - Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `4d8f81ff`
   (`6d3805a6..4d8f81ff`, iter 4): all scripts passed (`modularity: ok`, `ref-guard: ok`,
   `scan-seeds: ok` 10/10, `test-meta-audit: ok` 605 modules / 0 findings, `elab-lib: ok`,
