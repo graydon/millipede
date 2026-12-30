@@ -13787,14 +13787,14 @@ _private.Millipede.Tests.SshKeys.0.Millipede.Tests.SshKeys.roundTripEd25519PubBl
 Millipede.Tests.SshKeys.validateModesWrapper : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) → Option (Prod (Millipede.Result Unit Nat) (Millipede.Window r.lo r.hi)) #11900204162535663893 := fun r_data r => _private.Millipede.Tests.SshKeys.0.Millipede.Tests.SshKeys.validateModesWrapper_body✝ r_data r #8450224151306747549
 Millipede.Tests.SshKeys.validateModesWrapper.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <643 characters> #6045832353896468600
 Millipede.Tests.SshKeys.validateModesWrapper.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.SshKeys.0.Millipede.Tests.SshKeys.validateModesWrapper.core width     Millipede.Tests.SshKeys.validateModesWrapper.specs Millipede.Tests.SshKeys.validateModesWrapper.coreSpec #4002477514127818016
-Millipede.Tests.SshKeys.validateModesWrapper.CostLe : Prop #16206377925492777055 := <408 characters> #7381157734329716490
+Millipede.Tests.SshKeys.validateModesWrapper.CostLe : Prop #16206377925492777055 := <408 characters> #5029234238549694205
 Millipede.Tests.SshKeys.validateModesWrapper.DenoteEq : Prop #16206377925492777055 := <462 characters> #2416730147105604934
 Millipede.Tests.SshKeys.validateModesWrapper.Post : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) → Millipede.Result Unit Nat → Millipede.Window r.lo r.hi → Prop #1514889191488854570 := <418 characters> #2509403939402452481
 Millipede.Tests.SshKeys.validateModesWrapper.Pre : (r_data : Millipede.Slice UInt8) → Millipede.Window 0 r_data.len → Prop #13347052838794702719 := fun r_data r => True #17783698703851380271
 Millipede.Tests.SshKeys.validateModesWrapper.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.SshKeys.0.Millipede.Tests.SshKeys.validateModesWrapper.core width     Millipede.Tests.SshKeys.validateModesWrapper.specs Millipede.Tests.SshKeys.validateModesWrapper.coreSpec #13620671539031008185
 Millipede.Tests.SshKeys.validateModesWrapper.contract : Millipede.Tests.SshKeys.validateModesWrapper.Contract #14321334833363540764
 Millipede.Tests.SshKeys.validateModesWrapper.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1852 characters> #2782367107440592212
-Millipede.Tests.SshKeys.validateModesWrapper.cost : Nat #17138770655250818868 := 2097152 #16548397958879395332
+Millipede.Tests.SshKeys.validateModesWrapper.cost : Nat #17138770655250818868 := 4194304 #14962778487551085380
 Millipede.Tests.SshKeys.validateModesWrapper.cost_le : Millipede.Tests.SshKeys.validateModesWrapper.CostLe #17454120779097642400
 Millipede.Tests.SshKeys.validateModesWrapper.denote_eq : Millipede.Tests.SshKeys.validateModesWrapper.DenoteEq #8529729784544911368
 Millipede.Tests.SshKeys.validateModesWrapper.pre_of_isSome : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Eq (Option.isSome (Millipede.Tests.SshKeys.validateModesWrapper r_data r)) Bool.true →       Millipede.Tests.SshKeys.validateModesWrapper.Pre r_data r #17401401664980124629
