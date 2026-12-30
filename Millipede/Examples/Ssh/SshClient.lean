@@ -100,7 +100,8 @@ public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
 
 mp program sshClient units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args,
-  Millipede.Lib.Crypto.Sha256, Millipede.Lib.Crypto.Field25519, Millipede.Lib.Crypto.Ed25519,
+  Millipede.Lib.Crypto.Sha256, Millipede.Lib.Crypto.Sha512, Millipede.Lib.Crypto.Field25519,
+  Millipede.Lib.Crypto.Ed25519,
   Millipede.Lib.Crypto.Sha3, Millipede.Lib.Crypto.MlKemNtt, Millipede.Lib.Crypto.MlKem,
   Millipede.Lib.Crypto.CtA,
   Millipede.Lib.Crypto.X25519, Millipede.Lib.Crypto.Poly1305,
