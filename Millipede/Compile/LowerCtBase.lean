@@ -153,19 +153,21 @@ public theorem ctCheck_exit_false' {scope : LabelCheck.Scope} {cells : List Labe
 
 /-! ## Extra constant-time checks for lowering -/
 
+/-- If `unbind r = .ok o`, then `r = .ok o`. -/
+public theorem unbind_ok {α : Type} {r : Result α} {o : α} (h : unbind r = .ok o) : r = .ok o := by
+  cases r with
+  | ok _ => simpa [unbind] using h
+  | error e =>
+    cases e with
+    | refuse _ => simp [unbind] at h
+    | raise i _ _ => cases i <;> simp [unbind, LabelCheck.refuse] at h
+
 /-- If `retryBody` succeeds, `f` succeeds at `retryLetTree`. The proof proceeds by structural
 induction on the retry fuel `n`. -/
 public theorem retryLetTree_ok {f : LabelTree → Result Out} {n : Nat} {t : LabelTree} {o : Out}
     (h : retryBody f n t = .ok o) : f (retryLetTree f n t) = .ok o := by
   induction n generalizing t with
-  | zero =>
-    simp only [retryBody, retryLetTree, unbind] at h ⊢
-    cases hf : f t with
-    | ok _ => simp_all
-    | error e =>
-      cases e with
-      | refuse _ => simp [hf] at h
-      | raise i _ _ => cases i <;> simp [hf, LabelCheck.refuse] at h
+  | zero => exact unbind_ok h
   | succ n ih =>
     simp only [retryBody, retryLetTree] at h ⊢
     cases hf : f t with
@@ -189,20 +191,13 @@ public theorem retryLetTree_ok {f : LabelTree → Result Out} {n : Nat} {t : Lab
 
 /-! ## Leakage equivalence `SameLeak` and combinators -/
 
-/-- Evidence that two Flat runs of `stmt` at fuels `f₁` and `f₂` produce equal, defined leakage
-traces. This is proof-only evidence. -/
-public structure SameLeakTrace (lctx₁ lctx₂ : Flat.LeakCtx 64) (stmt : Flat.Stmt)
-    (fst₁ fst₂ : Flat.State 64) (f₁ f₂ : Nat) : Prop where
-  /-- both runs emit the same leakage trace option -/
-  eq : Flat.Stmt.leak lctx₁ f₁ stmt fst₁ = Flat.Stmt.leak lctx₂ f₂ stmt fst₂
-  /-- the shared leakage trace is defined -/
-  defined : (Flat.Stmt.leak lctx₁ f₁ stmt fst₁).isSome
-
 /-- Two Flat runs of `stmt` emit the same defined leakage trace at some pair of fuels. -/
 @[expose]
 public def SameLeak (lctx₁ lctx₂ : Flat.LeakCtx 64) (stmt : Flat.Stmt) (fst₁ fst₂ : Flat.State 64) :
     Prop :=
-  ∃ f₁ f₂, SameLeakTrace lctx₁ lctx₂ stmt fst₁ fst₂ f₁ f₂
+  ∃ f₁ f₂,
+    Flat.Stmt.leak lctx₁ f₁ stmt fst₁ = Flat.Stmt.leak lctx₂ f₂ stmt fst₂ ∧
+      (Flat.Stmt.leak lctx₁ f₁ stmt fst₁).isSome
 
 /-- Evidence that running `stmt` with `f` fuel neither runs out of fuel nor gets stuck. This is
 proof-only evidence. -/
@@ -273,6 +268,14 @@ public theorem Reaches.seq_inv {w : Nat} {ctx : Flat.Ctx w} {first second : Flat
   cases ha : Flat.exec ctx n first st <;> simp [ha] at hf
   exact ⟨_, ⟨n, ha⟩, ⟨n, hf⟩⟩
 
+/-- Stripping one known normal-reaching prefix from `Reaches` on a sequence yields `Reaches` on
+the tail. -/
+public theorem Reaches.seq_tail {ctx : Flat.Ctx 64} {first second : Flat.Stmt}
+    {st mid out : Flat.State 64} (h : Reaches ctx (.seq first second) st out)
+    (r : Reaches ctx first st mid) : Reaches ctx second mid out := by
+  obtain ⟨m, r₁, r₂⟩ := Reaches.seq_inv h
+  rwa [reaches_det rfl r₁ r] at r₂
+
 /-- When a sequence neither runs out of fuel nor gets stuck and its first statement reaches `mid`,
 its second statement produces the same outcome from `mid`. -/
 public theorem exec_seq_not_stuck {f : Nat} {ctx : Flat.Ctx 64} {first second : Flat.Stmt}
@@ -304,14 +307,13 @@ public theorem SameLeak.leak_eq {f₁ f₂ lctx₁ lctx₂ stmt fst₁ fst₂}
     Flat.Stmt.leak lctx₁ f₁ stmt fst₁ = Flat.Stmt.leak lctx₂ f₂ stmt fst₂ := by
   obtain ⟨g₁, g₂, htr⟩ := h
   have hdef₂' : (Flat.Stmt.leak lctx₂ g₂ stmt fst₂).isSome := by
-    rw [← htr.eq]
-    exact htr.defined
+    rw [← htr.1]
+    exact htr.2
   calc
     Flat.Stmt.leak lctx₁ f₁ stmt fst₁ = Flat.Stmt.leak lctx₁ (max f₁ g₁) stmt fst₁ :=
       (Flat.Stmt.leak_fuel_le (Nat.le_max_left f₁ g₁) hdef₁).symm
-    _ = Flat.Stmt.leak lctx₁ g₁ stmt fst₁ :=
-      Flat.Stmt.leak_fuel_le (Nat.le_max_right f₁ g₁) htr.defined
-    _ = Flat.Stmt.leak lctx₂ g₂ stmt fst₂ := htr.eq
+    _ = Flat.Stmt.leak lctx₁ g₁ stmt fst₁ := Flat.Stmt.leak_fuel_le (Nat.le_max_right f₁ g₁) htr.2
+    _ = Flat.Stmt.leak lctx₂ g₂ stmt fst₂ := htr.1
     _ = Flat.Stmt.leak lctx₂ (max g₂ f₂) stmt fst₂ :=
       (Flat.Stmt.leak_fuel_le (Nat.le_max_left g₂ f₂) hdef₂').symm
     _ = Flat.Stmt.leak lctx₂ f₂ stmt fst₂ := Flat.Stmt.leak_fuel_le (Nat.le_max_right g₂ f₂) hdef₂
@@ -350,9 +352,7 @@ public theorem SameLeak.uncharge {d₁ d₂ : Nat} {lctx₁ lctx₂ : Flat.LeakC
         { fst₂ with cost := fst₂.cost + d₂ }) :
     SameLeak lctx₁ lctx₂ stmt fst₁ fst₂ := by
   obtain ⟨f₁, f₂, htr⟩ := h
-  refine ⟨f₁, f₂, ?_, ?_⟩
-  · simpa only [leak_addCost] using htr.eq
-  · simpa only [leak_addCost] using htr.defined
+  exact ⟨f₁, f₂, by simpa only [leak_addCost] using htr.1, by simpa only [leak_addCost] using htr.2⟩
 
 /-- One `Flat.exec` and two defined `Stmt.leak` calls preserve their values at their common
 maximum fuel. -/
@@ -376,21 +376,18 @@ public theorem SameLeak.seq_normal {lctx₁ lctx₂ : Flat.LeakCtx 64} {first se
   obtain ⟨f₂, er₂⟩ := ha.reach₂
   obtain ⟨fa₁, fa₂, hta⟩ := ha.sameLeak
   obtain ⟨fb₁, fb₂, htb⟩ := hb
-  have hdefa₂ : (Flat.Stmt.leak lctx₂ fa₂ first fst₂).isSome := by
-    rw [← hta.eq]
-    exact hta.defined
-  have hdefb₂ : (Flat.Stmt.leak lctx₂ fb₂ second mid₂).isSome := by
-    rw [← htb.eq]
-    exact htb.defined
-  obtain ⟨e₁, l₁, l₁'⟩ := exec_leak_pair (ne_outOfFuel_of_eq er₁ nofun) hta.defined htb.defined
-  obtain ⟨e₂, l₂, l₂'⟩ := exec_leak_pair (ne_outOfFuel_of_eq er₂ nofun) hdefa₂ hdefb₂
-  obtain ⟨ta, hta₁⟩ := Option.isSome_iff_exists.1 hta.defined
-  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.defined
-  have hta₂ : Flat.Stmt.leak lctx₂ fa₂ first fst₂ = some ta := by rw [← hta.eq, hta₁]
-  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ second mid₂ = some tb := by rw [← htb.eq, htb₁]
-  refine ⟨max f₁ (max fa₁ fb₁) + 1, max f₂ (max fa₂ fb₂) + 1, ?_, ?_⟩
-  · simp [Flat.Stmt.leak, e₁, er₁, e₂, er₂, l₁, l₂, l₁', l₂', hta₁, hta₂, htb₁, htb₂]
-  · simp [Flat.Stmt.leak, e₁, er₁, l₁, l₁', hta₁, htb₁]
+  obtain ⟨ta, hta₁⟩ := Option.isSome_iff_exists.1 hta.2
+  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.2
+  have hta₂ : Flat.Stmt.leak lctx₂ fa₂ first fst₂ = some ta := hta.1.symm.trans hta₁
+  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ second mid₂ = some tb := htb.1.symm.trans htb₁
+  obtain ⟨e₁, l₁, l₁'⟩ := exec_leak_pair (ne_outOfFuel_of_eq er₁ nofun) hta.2 htb.2
+  obtain ⟨e₂, l₂, l₂'⟩ :=
+    exec_leak_pair (ne_outOfFuel_of_eq er₂ nofun) (Option.isSome_iff_exists.2 ⟨_, hta₂⟩)
+      (Option.isSome_iff_exists.2 ⟨_, htb₂⟩)
+  exact
+    ⟨max f₁ (max fa₁ fb₁) + 1, max f₂ (max fa₂ fb₂) + 1, by
+      simp [Flat.Stmt.leak, e₁, er₁, e₂, er₂, l₁, l₂, l₁', l₂', hta₁, hta₂, htb₁, htb₂], by
+      simp [Flat.Stmt.leak, e₁, er₁, l₁, l₁', hta₁, htb₁]⟩
 
 /-- `SameLeak` composes sequentially by splitting two reaching derivations of `.seq first second`. -/
 public theorem SameLeak.seq_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {first second : Flat.Stmt}
@@ -407,6 +404,43 @@ public theorem SameLeak.seq_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {first seco
   rw [reaches_det rfl rm₂ ha.reach₂] at rb₂
   exact SameLeak.seq_normal ha (hb ⟨rb₁, rb₂⟩)
 
+/-- Sequential composition of two `StepSameLeak` steps into one `.seq` step. -/
+public theorem StepSameLeak.trans {lctx₁ lctx₂ : Flat.LeakCtx 64} {s₁ s₂ : Flat.Stmt}
+    {a₁ a₂ b₁ b₂ c₁ c₂ : Flat.State 64} (h₁ : StepSameLeak lctx₁ lctx₂ s₁ a₁ a₂ b₁ b₂)
+    (h₂ : StepSameLeak lctx₁ lctx₂ s₂ b₁ b₂ c₁ c₂) :
+    StepSameLeak lctx₁ lctx₂ (.seq s₁ s₂) a₁ a₂ c₁ c₂ :=
+  ⟨h₁.reach₁.seq h₂.reach₁, h₁.reach₂.seq h₂.reach₂, SameLeak.seq_normal h₁ h₂.sameLeak⟩
+
+/-- A single `.tick 1` instruction forms a `StepSameLeak`. -/
+public theorem StepSameLeak.tick {lctx₁ lctx₂ : Flat.LeakCtx 64} {fst₁ fst₂ : Flat.State 64} :
+    StepSameLeak lctx₁ lctx₂ (.tick 1) fst₁ fst₂ { fst₁ with cost := fst₁.cost + 1 }
+      { fst₂ with cost := fst₂.cost + 1 } :=
+  ⟨Reaches.tick _ 1, Reaches.tick _ 1, ⟨1, 1, rfl, rfl⟩⟩
+
+/-- Relational tail Hoare judgment: whenever two runs of `stmt` from `(fst₁, fst₂)` reach
+`(final₁, final₂)`, they emit identical leakage traces. -/
+@[expose]
+public def CtTail (lctx₁ lctx₂ : Flat.LeakCtx 64) (stmt : Flat.Stmt)
+    (fst₁ fst₂ final₁ final₂ : Flat.State 64) : Prop :=
+  PairReaches lctx₁.ctx lctx₂.ctx stmt fst₁ fst₂ final₁ final₂ → SameLeak lctx₁ lctx₂ stmt fst₁ fst₂
+
+/-- Prepending a `StepSameLeak` prefix lifts `CtTail` across `.seq`. -/
+public theorem CtTail.seq_step {lctx₁ lctx₂ : Flat.LeakCtx 64} {first second : Flat.Stmt}
+    {fst₁ fst₂ mid₁ mid₂ final₁ final₂ : Flat.State 64}
+    (ha : StepSameLeak lctx₁ lctx₂ first fst₁ fst₂ mid₁ mid₂)
+    (hb : CtTail lctx₁ lctx₂ second mid₁ mid₂ final₁ final₂) :
+    CtTail lctx₁ lctx₂ (.seq first second) fst₁ fst₂ final₁ final₂ := fun hr =>
+  SameLeak.seq_tail ha hr hb
+
+/-- Prepending `.tick 1` lifts `CtTail` across `.seq (.tick 1) body`. -/
+public theorem CtTail.withTick {lctx₁ lctx₂ : Flat.LeakCtx 64} {body : Flat.Stmt}
+    {fst₁ fst₂ final₁ final₂ : Flat.State 64}
+    (hb :
+      CtTail lctx₁ lctx₂ body { fst₁ with cost := fst₁.cost + 1 }
+        { fst₂ with cost := fst₂.cost + 1 } final₁ final₂) :
+    CtTail lctx₁ lctx₂ (.seq (.tick 1) body) fst₁ fst₂ final₁ final₂ :=
+  CtTail.seq_step StepSameLeak.tick hb
+
 /-- Whether a Flat outcome exits a sequence early via a branch or return. -/
 @[expose]
 public def IsSeqStop {w : Nat} (o : Flat.Outcome w) : Prop :=
@@ -418,66 +452,28 @@ return. -/
 public def IsLoopStop {w : Nat} (o : Flat.Outcome w) : Prop :=
   (∃ s', o = .normal s') ∨ (∃ d s', o = .branch (d + 1) s') ∨ (∃ vs s', o = .ret vs s')
 
-/-- Evidence that one run stops a sequence early at fuel `f`. This is proof-only evidence. -/
-public structure SeqStopAt (ctx : Flat.Ctx 64) (stmt : Flat.Stmt) (fst : Flat.State 64) (f : Nat) :
-    Prop where
-  /-- the execution outcome exits the sequence early -/
-  isStop : IsSeqStop (Flat.exec ctx f stmt fst)
-
-/-- Evidence that both runs stop early when executing a statement. This is proof-only evidence. -/
-public structure PairSeqStop (ctx₁ ctx₂ : Flat.Ctx 64) (stmt : Flat.Stmt)
-    (fst₁ fst₂ : Flat.State 64) : Prop where
-  /-- the first run stops early at some fuel -/
-  stop₁ : ∃ f, SeqStopAt ctx₁ stmt fst₁ f
-  /-- the second run stops early at some fuel -/
-  stop₂ : ∃ f, SeqStopAt ctx₂ stmt fst₂ f
-
-/-- Evidence that both runs continue a loop via `branch 0` into `mid₁` and `mid₂`. This is
-proof-only evidence. -/
-public structure PairLoopCont (ctx₁ ctx₂ : Flat.Ctx 64) (body : Flat.Stmt)
-    (fst₁ fst₂ mid₁ mid₂ : Flat.State 64) : Prop where
-  /-- the first run takes `branch 0` to `mid₁` -/
-  cont₁ : ∃ f, Flat.exec ctx₁ f body fst₁ = .branch 0 mid₁
-  /-- the second run takes `branch 0` to `mid₂` -/
-  cont₂ : ∃ f, Flat.exec ctx₂ f body fst₂ = .branch 0 mid₂
-
-/-- Evidence that one run exits a loop body at fuel `f`. This is proof-only evidence. -/
-public structure LoopStopAt (ctx : Flat.Ctx 64) (body : Flat.Stmt) (fst : Flat.State 64) (f : Nat) :
-    Prop where
-  /-- the execution outcome exits the loop -/
-  isStop : IsLoopStop (Flat.exec ctx f body fst)
-
-/-- Evidence that both runs exit a loop body via a loop-stopping outcome. This is proof-only
-evidence. -/
-public structure PairLoopStop (ctx₁ ctx₂ : Flat.Ctx 64) (body : Flat.Stmt)
-    (fst₁ fst₂ : Flat.State 64) : Prop where
-  /-- the first run exits the loop at some fuel -/
-  stop₁ : ∃ f, LoopStopAt ctx₁ body fst₁ f
-  /-- the second run exits the loop at some fuel -/
-  stop₂ : ∃ f, LoopStopAt ctx₂ body fst₂ f
-
 /-- `SameLeak` holds on a sequence whose first statement stops early on both runs. -/
-public theorem SameLeak.seq_stop {lctx₁ lctx₂ : Flat.LeakCtx 64} {first second : Flat.Stmt}
-    {fst₁ fst₂ : Flat.State 64} (hstop : PairSeqStop lctx₁.ctx lctx₂.ctx first fst₁ fst₂)
+public theorem SameLeak.seq_stop {lctx₁ lctx₂ first second fst₁ fst₂}
+    (hstop :
+      (∃ f, IsSeqStop (Flat.exec lctx₁.ctx f first fst₁)) ∧
+        ∃ f, IsSeqStop (Flat.exec lctx₂.ctx f first fst₂))
     (ha : SameLeak lctx₁ lctx₂ first fst₁ fst₂) :
     SameLeak lctx₁ lctx₂ (.seq first second) fst₁ fst₂ := by
-  obtain ⟨f₁, s₁⟩ := hstop.stop₁
-  obtain ⟨f₂, s₂⟩ := hstop.stop₂
+  obtain ⟨f₁, s₁⟩ := hstop.1
+  obtain ⟨f₂, s₂⟩ := hstop.2
   obtain ⟨fa₁, fa₂, hta⟩ := ha
-  obtain ⟨ta, hta₁⟩ := Option.isSome_iff_exists.1 hta.defined
-  have hta₂ : Flat.Stmt.leak lctx₂ fa₂ first fst₂ = some ta := by rw [← hta.eq, hta₁]
-  have step₁ : Flat.Stmt.leak lctx₁ (max f₁ fa₁ + 1) (.seq first second) fst₁ = some ta := by
-    rcases s₁.isStop with ⟨_, _, e₁⟩ | ⟨_, _, e₁⟩ <;>
-      simp [Flat.Stmt.leak,
-        Flat.exec_fuel_le (Nat.le_max_left f₁ fa₁) (ne_outOfFuel_of_eq e₁ nofun), e₁,
-        Flat.Stmt.leak_fuel_le (Nat.le_max_right f₁ fa₁) hta.defined, hta₁]
-  have step₂ : Flat.Stmt.leak lctx₂ (max f₂ fa₂ + 1) (.seq first second) fst₂ = some ta := by
-    rcases s₂.isStop with ⟨_, _, e₂⟩ | ⟨_, _, e₂⟩ <;>
-      simp [Flat.Stmt.leak,
-        Flat.exec_fuel_le (Nat.le_max_left f₂ fa₂) (ne_outOfFuel_of_eq e₂ nofun), e₂,
-        Flat.Stmt.leak_fuel_le (Nat.le_max_right f₂ fa₂) (Option.isSome_iff_exists.2 ⟨ta, hta₂⟩),
-        hta₂]
-  exact ⟨max f₁ fa₁ + 1, max f₂ fa₂ + 1, by rw [step₁, step₂], by simp [step₁]⟩
+  obtain ⟨ta, hta₁⟩ := Option.isSome_iff_exists.1 hta.2
+  have hta₂ : Flat.Stmt.leak lctx₂ fa₂ first fst₂ = some ta := hta.1.symm.trans hta₁
+  have step :
+    ∀ {lctx : Flat.LeakCtx 64} {f fa fst},
+      IsSeqStop (Flat.exec lctx.ctx f first fst) →
+        Flat.Stmt.leak lctx fa first fst = some ta →
+        Flat.Stmt.leak lctx (max f fa + 1) (.seq first second) fst = some ta :=
+    fun {_ f fa _} hs hl => by
+    rcases hs with ⟨_, _, e⟩ | ⟨_, _, e⟩ <;>
+      simp [Flat.Stmt.leak, Flat.exec_fuel_le (Nat.le_max_left f fa) (ne_outOfFuel_of_eq e nofun),
+        e, Flat.Stmt.leak_fuel_le (Nat.le_max_right f fa) (Option.isSome_iff_exists.2 ⟨_, hl⟩), hl]
+  exact ⟨max f₁ fa₁ + 1, max f₂ fa₂ + 1, by rw [step s₁ hta₁, step s₂ hta₂], by simp [step s₁ hta₁]⟩
 
 /-- Prepending a single `.tick 1` statement preserves `SameLeak`. -/
 public theorem SameLeak.tick_seq {lctx₁ lctx₂ : Flat.LeakCtx 64} {stmt : Flat.Stmt}
@@ -486,19 +482,7 @@ public theorem SameLeak.tick_seq {lctx₁ lctx₂ : Flat.LeakCtx 64} {stmt : Fla
       SameLeak lctx₁ lctx₂ stmt { fst₁ with cost := fst₁.cost + 1 }
         { fst₂ with cost := fst₂.cost + 1 }) :
     SameLeak lctx₁ lctx₂ (.seq (.tick 1) stmt) fst₁ fst₂ :=
-  SameLeak.seq_normal ⟨Reaches.tick _ 1, Reaches.tick _ 1, ⟨1, 1, rfl, rfl⟩⟩ h
-
-/-- Splitting a leading `.tick 1` from two reaching derivations reduces `SameLeak` to the tail. -/
-public theorem SameLeak.tick_tail {lctx₁ lctx₂ : Flat.LeakCtx 64} {stmt : Flat.Stmt}
-    {fst₁ fst₂ final₁ final₂ : Flat.State 64}
-    (hr : PairReaches lctx₁.ctx lctx₂.ctx (.seq (.tick 1) stmt) fst₁ fst₂ final₁ final₂)
-    (hs :
-      PairReaches lctx₁.ctx lctx₂.ctx stmt { fst₁ with cost := fst₁.cost + 1 }
-          { fst₂ with cost := fst₂.cost + 1 } final₁ final₂ →
-        SameLeak lctx₁ lctx₂ stmt { fst₁ with cost := fst₁.cost + 1 }
-          { fst₂ with cost := fst₂.cost + 1 }) :
-    SameLeak lctx₁ lctx₂ (.seq (.tick 1) stmt) fst₁ fst₂ :=
-  SameLeak.seq_tail ⟨Reaches.tick _ 1, Reaches.tick _ 1, ⟨1, 1, rfl, rfl⟩⟩ hr hs
+  SameLeak.seq_normal StepSameLeak.tick h
 
 /-- Prepending a `.mov` statement preserves `SameLeak`. -/
 public theorem SameLeak.mov_seq {lctx₁ lctx₂ : Flat.LeakCtx 64} {dst : Nat} {src : Flat.Operand}
@@ -509,31 +493,18 @@ public theorem SameLeak.mov_seq {lctx₁ lctx₂ : Flat.LeakCtx 64} {dst : Nat} 
     SameLeak lctx₁ lctx₂ (.seq (.mov dst src) rest) fst₁ fst₂ :=
   SameLeak.seq_normal ⟨Reaches.mov _ _ _, Reaches.mov _ _ _, ⟨1, 1, rfl, rfl⟩⟩ h
 
-/-- Parameters of a single Flat binary instruction. This is data. -/
-public structure BinStep where
-  /-- destination frame slot -/
-  dst : Nat
-  /-- binary operation -/
-  op : Flat.BinOp
-  /-- left operand -/
-  lhs : Flat.Operand
-  /-- right operand -/
-  rhs : Flat.Operand
-
 /-- Prepending a fixed-latency `.bin` statement preserves `SameLeak`. -/
-public theorem SameLeak.bin_nvl_seq {lctx₁ lctx₂ : Flat.LeakCtx 64} {b : BinStep} {rest : Flat.Stmt}
-    {fst₁ fst₂ : Flat.State 64} (hnvl : b.op.isVarLatency = false)
+public theorem SameLeak.bin_nvl_seq {lctx₁ lctx₂ dst op lhs rhs rest fst₁ fst₂}
+    (hnvl : op.isVarLatency = false)
     (h :
       SameLeak lctx₁ lctx₂ rest
         { fst₁ with
-          frame :=
-            fst₁.frame.set b.dst (b.op.eval (b.lhs.eval fst₁.frame) (b.rhs.eval fst₁.frame)) }
+          frame := fst₁.frame.set dst (op.eval (lhs.eval fst₁.frame) (rhs.eval fst₁.frame)) }
         { fst₂ with
-          frame :=
-            fst₂.frame.set b.dst (b.op.eval (b.lhs.eval fst₂.frame) (b.rhs.eval fst₂.frame)) }) :
-    SameLeak lctx₁ lctx₂ (.seq (.bin b.dst b.op b.lhs b.rhs) rest) fst₁ fst₂ :=
+          frame := fst₂.frame.set dst (op.eval (lhs.eval fst₂.frame) (rhs.eval fst₂.frame)) }) :
+    SameLeak lctx₁ lctx₂ (.seq (.bin dst op lhs rhs) rest) fst₁ fst₂ :=
   SameLeak.seq_normal
-    ⟨Reaches.bin fst₁ b.dst b.op b.lhs b.rhs, Reaches.bin fst₂ b.dst b.op b.lhs b.rhs,
+    ⟨Reaches.bin fst₁ dst op lhs rhs, Reaches.bin fst₂ dst op lhs rhs,
       ⟨1, 1, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hnvl], by
         simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hnvl]⟩⟩
     h
@@ -546,8 +517,8 @@ public theorem SameLeak.ite_true {lctx₁ lctx₂ cond thenBr elseBr fst₁ fst�
   obtain ⟨f₁, f₂, htr⟩ := ht
   refine ⟨f₁ + 1, f₂ + 1, ?_, ?_⟩
   · simp [Flat.Stmt.leak, show cond.eval fst₁.frame ≠ 0#64 from hz₁,
-      show cond.eval fst₂.frame ≠ 0#64 from hz₂, htr.eq]
-  · simp [Flat.Stmt.leak, show cond.eval fst₁.frame ≠ 0#64 from hz₁, htr.defined]
+      show cond.eval fst₂.frame ≠ 0#64 from hz₂, htr.1]
+  · simp [Flat.Stmt.leak, show cond.eval fst₁.frame ≠ 0#64 from hz₁, htr.2]
 
 /-- `SameLeak` holds on `.ite` when both runs take the false branch. -/
 public theorem SameLeak.ite_false {lctx₁ lctx₂ cond thenBr elseBr fst₁ fst₂}
@@ -557,64 +528,62 @@ public theorem SameLeak.ite_false {lctx₁ lctx₂ cond thenBr elseBr fst₁ fst
   obtain ⟨f₁, f₂, htr⟩ := he
   refine ⟨f₁ + 1, f₂ + 1, ?_, ?_⟩
   · simp [Flat.Stmt.leak, show cond.eval fst₁.frame = 0#64 from hz₁,
-      show cond.eval fst₂.frame = 0#64 from hz₂, htr.eq]
-  · simp [Flat.Stmt.leak, show cond.eval fst₁.frame = 0#64 from hz₁, htr.defined]
+      show cond.eval fst₂.frame = 0#64 from hz₂, htr.1]
+  · simp [Flat.Stmt.leak, show cond.eval fst₁.frame = 0#64 from hz₁, htr.2]
 
 /-- Wrapping a statement inside `.block` preserves `SameLeak`. -/
 public theorem SameLeak.block {lctx₁ lctx₂ : Flat.LeakCtx 64} {body : Flat.Stmt}
     {fst₁ fst₂ : Flat.State 64} (h : SameLeak lctx₁ lctx₂ body fst₁ fst₂) :
     SameLeak lctx₁ lctx₂ (.block body) fst₁ fst₂ := by
   obtain ⟨f₁, f₂, htr⟩ := h
-  exact ⟨f₁ + 1, f₂ + 1, htr.eq, htr.defined⟩
+  exact ⟨f₁ + 1, f₂ + 1, htr.1, htr.2⟩
 
 /-- A `.loop` preserves `SameLeak` across one continuing iteration that takes `branch 0`. -/
-public theorem SameLeak.loop_step {lctx₁ lctx₂ : Flat.LeakCtx 64} {body : Flat.Stmt}
-    {fst₁ fst₂ mid₁ mid₂ : Flat.State 64}
-    (hc : PairLoopCont lctx₁.ctx lctx₂.ctx body fst₁ fst₂ mid₁ mid₂)
+public theorem SameLeak.loop_step {lctx₁ lctx₂ body fst₁ fst₂ mid₁ mid₂}
+    (hc :
+      (∃ f, Flat.exec lctx₁.ctx f body fst₁ = .branch 0 mid₁) ∧
+        ∃ f, Flat.exec lctx₂.ctx f body fst₂ = .branch 0 mid₂)
     (hb : SameLeak lctx₁ lctx₂ body fst₁ fst₂)
     (hrest : SameLeak lctx₁ lctx₂ (.loop body) mid₁ mid₂) :
     SameLeak lctx₁ lctx₂ (.loop body) fst₁ fst₂ := by
-  obtain ⟨f₁, e₁⟩ := hc.cont₁
-  obtain ⟨f₂, e₂⟩ := hc.cont₂
+  obtain ⟨f₁, e₁⟩ := hc.1
+  obtain ⟨f₂, e₂⟩ := hc.2
   obtain ⟨fb₁, fb₂, htb⟩ := hb
   obtain ⟨fr₁, fr₂, htr⟩ := hrest
-  have hdefb₂ : (Flat.Stmt.leak lctx₂ fb₂ body fst₂).isSome := by
-    rw [← htb.eq]
-    exact htb.defined
-  have hdefr₂ : (Flat.Stmt.leak lctx₂ fr₂ (.loop body) mid₂).isSome := by
-    rw [← htr.eq]
-    exact htr.defined
-  obtain ⟨pe₁, pl₁, pl₁'⟩ := exec_leak_pair (ne_outOfFuel_of_eq e₁ nofun) htb.defined htr.defined
-  obtain ⟨pe₂, pl₂, pl₂'⟩ := exec_leak_pair (ne_outOfFuel_of_eq e₂ nofun) hdefb₂ hdefr₂
-  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.defined
-  obtain ⟨tr, htr₁⟩ := Option.isSome_iff_exists.1 htr.defined
-  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ body fst₂ = some tb := by rw [← htb.eq, htb₁]
-  have htr₂ : Flat.Stmt.leak lctx₂ fr₂ (.loop body) mid₂ = some tr := by rw [← htr.eq, htr₁]
-  refine ⟨max f₁ (max fb₁ fr₁) + 1, max f₂ (max fb₂ fr₂) + 1, ?_, ?_⟩
-  · simp [Flat.Stmt.leak, pe₁, e₁, pe₂, e₂, pl₁, pl₂, pl₁', pl₂', htb₁, htb₂, htr₁, htr₂]
-  · simp [Flat.Stmt.leak, pe₁, e₁, pl₁, pl₁', htb₁, htr₁]
+  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.2
+  obtain ⟨tr, htr₁⟩ := Option.isSome_iff_exists.1 htr.2
+  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ body fst₂ = some tb := htb.1.symm.trans htb₁
+  have htr₂ : Flat.Stmt.leak lctx₂ fr₂ (.loop body) mid₂ = some tr := htr.1.symm.trans htr₁
+  obtain ⟨pe₁, pl₁, pl₁'⟩ := exec_leak_pair (ne_outOfFuel_of_eq e₁ nofun) htb.2 htr.2
+  obtain ⟨pe₂, pl₂, pl₂'⟩ :=
+    exec_leak_pair (ne_outOfFuel_of_eq e₂ nofun) (Option.isSome_iff_exists.2 ⟨_, htb₂⟩)
+      (Option.isSome_iff_exists.2 ⟨_, htr₂⟩)
+  exact
+    ⟨max f₁ (max fb₁ fr₁) + 1, max f₂ (max fb₂ fr₂) + 1, by
+      simp [Flat.Stmt.leak, pe₁, e₁, pe₂, e₂, pl₁, pl₂, pl₁', pl₂', htb₁, htb₂, htr₁, htr₂], by
+      simp [Flat.Stmt.leak, pe₁, e₁, pl₁, pl₁', htb₁, htr₁]⟩
 
 /-- A `.loop` preserves `SameLeak` when both iterations end with a loop-stopping outcome. -/
-public theorem SameLeak.loop_stop {lctx₁ lctx₂ : Flat.LeakCtx 64} {body : Flat.Stmt}
-    {fst₁ fst₂ : Flat.State 64} (hstop : PairLoopStop lctx₁.ctx lctx₂.ctx body fst₁ fst₂)
+public theorem SameLeak.loop_stop {lctx₁ lctx₂ body fst₁ fst₂}
+    (hstop :
+      (∃ f, IsLoopStop (Flat.exec lctx₁.ctx f body fst₁)) ∧
+        ∃ f, IsLoopStop (Flat.exec lctx₂.ctx f body fst₂))
     (hb : SameLeak lctx₁ lctx₂ body fst₁ fst₂) : SameLeak lctx₁ lctx₂ (.loop body) fst₁ fst₂ := by
-  obtain ⟨f₁, s₁⟩ := hstop.stop₁
-  obtain ⟨f₂, s₂⟩ := hstop.stop₂
+  obtain ⟨f₁, s₁⟩ := hstop.1
+  obtain ⟨f₂, s₂⟩ := hstop.2
   obtain ⟨fb₁, fb₂, htb⟩ := hb
-  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.defined
-  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ body fst₂ = some tb := by rw [← htb.eq, htb₁]
-  have step₁ : Flat.Stmt.leak lctx₁ (max f₁ fb₁ + 1) (.loop body) fst₁ = some tb := by
-    rcases s₁.isStop with ⟨_, e₁⟩ | ⟨_, _, e₁⟩ | ⟨_, _, e₁⟩ <;>
-      simp [Flat.Stmt.leak,
-        Flat.exec_fuel_le (Nat.le_max_left f₁ fb₁) (ne_outOfFuel_of_eq e₁ nofun), e₁,
-        Flat.Stmt.leak_fuel_le (Nat.le_max_right f₁ fb₁) htb.defined, htb₁]
-  have step₂ : Flat.Stmt.leak lctx₂ (max f₂ fb₂ + 1) (.loop body) fst₂ = some tb := by
-    rcases s₂.isStop with ⟨_, e₂⟩ | ⟨_, _, e₂⟩ | ⟨_, _, e₂⟩ <;>
-      simp [Flat.Stmt.leak,
-        Flat.exec_fuel_le (Nat.le_max_left f₂ fb₂) (ne_outOfFuel_of_eq e₂ nofun), e₂,
-        Flat.Stmt.leak_fuel_le (Nat.le_max_right f₂ fb₂) (Option.isSome_iff_exists.2 ⟨tb, htb₂⟩),
-        htb₂]
-  exact ⟨max f₁ fb₁ + 1, max f₂ fb₂ + 1, by rw [step₁, step₂], by simp [step₁]⟩
+  obtain ⟨tb, htb₁⟩ := Option.isSome_iff_exists.1 htb.2
+  have htb₂ : Flat.Stmt.leak lctx₂ fb₂ body fst₂ = some tb := htb.1.symm.trans htb₁
+  have step :
+    ∀ {lctx : Flat.LeakCtx 64} {f fb fst},
+      IsLoopStop (Flat.exec lctx.ctx f body fst) →
+        Flat.Stmt.leak lctx fb body fst = some tb →
+        Flat.Stmt.leak lctx (max f fb + 1) (.loop body) fst = some tb :=
+    fun {_ f fb _} hs hl => by
+    rcases hs with ⟨_, e⟩ | ⟨_, _, e⟩ | ⟨_, _, e⟩ <;>
+      simp [Flat.Stmt.leak, Flat.exec_fuel_le (Nat.le_max_left f fb) (ne_outOfFuel_of_eq e nofun),
+        e, Flat.Stmt.leak_fuel_le (Nat.le_max_right f fb) (Option.isSome_iff_exists.2 ⟨_, hl⟩), hl]
+  exact ⟨max f₁ fb₁ + 1, max f₂ fb₂ + 1, by rw [step s₁ htb₁, step s₂ htb₂], by simp [step s₁ htb₁]⟩
 
 /-! ## Semantic `SafeFlat` and straight-line checker `flatSafe`/`flatPost` -/
 
@@ -719,33 +688,6 @@ public structure SafeFlatBr (pub : SlotSet) (brs : Nat → SlotSet) (stmt : Flat
 public abbrev SafeFlat (pub : SlotSet) (stmt : Flat.Stmt) (post : SlotSet) : Prop :=
   SafeFlatBr pub noBr stmt post
 
-/-- A pair of Flat executions of a statement with their leakage contexts and start and end
-states. This is data. -/
-public structure FlatPairRun where
-  /-- leakage context of the first run -/
-  lctx₁ : Flat.LeakCtx 64
-  /-- leakage context of the second run -/
-  lctx₂ : Flat.LeakCtx 64
-  /-- initial Flat state of the first run -/
-  fst₁ : Flat.State 64
-  /-- initial Flat state of the second run -/
-  fst₂ : Flat.State 64
-  /-- resulting Flat state of the first run -/
-  fst₁' : Flat.State 64
-  /-- resulting Flat state of the second run -/
-  fst₂' : Flat.State 64
-
-/-- Evidence that a `FlatPairRun` starts in `FrameAgree pub` states and reaches its end states via
-`stmt`. This is proof-only evidence. -/
-public structure FlatPairRun.SafeReaches (r : FlatPairRun) (pub : SlotSet) (stmt : Flat.Stmt) :
-    Prop where
-  /-- both start states agree on `pub` -/
-  agree : FrameAgree pub r.fst₁ r.fst₂
-  /-- the first run reaches `r.fst₁'` -/
-  reach₁ : Reaches r.lctx₁.ctx stmt r.fst₁ r.fst₁'
-  /-- the second run reaches `r.fst₂'` -/
-  reach₂ : Reaches r.lctx₂.ctx stmt r.fst₂ r.fst₂'
-
 /-- An operand reading in `p` evaluates identically in `FrameAgree p` states. -/
 private theorem Operand.eval_eq_of_readsIn {p : SlotSet} {fst₁ fst₂ : Flat.State 64}
     {op : Flat.Operand} (h : Operand.readsIn p op) (hag : FrameAgree p fst₁ fst₂) :
@@ -840,14 +782,13 @@ public def flatSafe (pub : SlotSet) (brs : Nat → SlotSet) : Flat.Stmt → Prop
   | .ite cond t e => Operand.readsIn pub cond ∧ flatSafe pub brs t ∧ flatSafe pub brs e
   | .block _ | .loop _ | .call .. | .syscall .. => False
 
-/-- Applying `SafeFlatBr` to a reaching `FlatPairRun` yields `SameLeak` and post-state
-`FrameAgree`. -/
-public theorem SafeFlatBr.reaches {pub post : SlotSet} {brs : Nat → SlotSet} {stmt : Flat.Stmt}
-    {r : FlatPairRun} (hs : SafeFlatBr pub brs stmt post) (hr : r.SafeReaches pub stmt) :
-    SameLeak r.lctx₁ r.lctx₂ stmt r.fst₁ r.fst₂ ∧ FrameAgree post r.fst₁' r.fst₂' := by
+/-- Applying `SafeFlatBr` to two reaching runs yields `SameLeak` and post-state `FrameAgree`. -/
+public theorem SafeFlatBr.reaches {pub post brs stmt lctx₁ lctx₂ fst₁ fst₂ fst₁' fst₂'}
+    (hs : SafeFlatBr pub brs stmt post) (hag : FrameAgree pub fst₁ fst₂)
+    (hr : PairReaches lctx₁.ctx lctx₂.ctx stmt fst₁ fst₂ fst₁' fst₂') :
+    SameLeak lctx₁ lctx₂ stmt fst₁ fst₂ ∧ FrameAgree post fst₁' fst₂' := by
   obtain ⟨sl, oa⟩ :=
-    hs.sound hr.agree hr.reach₁.choose_spec (by simp) (by simp) hr.reach₂.choose_spec (by simp)
-      (by simp)
+    hs.sound hag hr.run₁.choose_spec (by simp) (by simp) hr.run₂.choose_spec (by simp) (by simp)
   exact ⟨sl, oa.1⟩
 
 /-- Any `SafeFlat` statement leaves the external world unchanged when it reaches a normal state. -/
@@ -862,20 +803,35 @@ public theorem SafeFlat.reaches_world {pub post : SlotSet} {stmt : Flat.Stmt} {c
 
 /-- Splitting a `SafeFlat` prefix off a sequence provides `FrameAgree post` on the intermediate
 states for the tail. -/
-public theorem SameLeak.seq_safe {pub post : SlotSet} {first second : Flat.Stmt} {r : FlatPairRun}
-    (ha : SafeFlat pub first post) (hr : r.SafeReaches pub (.seq first second))
+public theorem SameLeak.seq_safe {pub post first second lctx₁ lctx₂ fst₁ fst₂ fst₁' fst₂'}
+    (ha : SafeFlat pub first post) (hag : FrameAgree pub fst₁ fst₂)
+    (hr : PairReaches lctx₁.ctx lctx₂.ctx (.seq first second) fst₁ fst₂ fst₁' fst₂')
     (hb :
       ∀ m₁ m₂,
-        PairReaches r.lctx₁.ctx r.lctx₂.ctx first r.fst₁ r.fst₂ m₁ m₂ →
+        PairReaches lctx₁.ctx lctx₂.ctx first fst₁ fst₂ m₁ m₂ →
           FrameAgree post m₁ m₂ →
-          PairReaches r.lctx₁.ctx r.lctx₂.ctx second m₁ m₂ r.fst₁' r.fst₂' →
-          SameLeak r.lctx₁ r.lctx₂ second m₁ m₂) :
-    SameLeak r.lctx₁ r.lctx₂ (.seq first second) r.fst₁ r.fst₂ := by
-  obtain ⟨m₁, rm₁, rb₁⟩ := Reaches.seq_inv hr.reach₁
-  obtain ⟨m₂, rm₂, rb₂⟩ := Reaches.seq_inv hr.reach₂
-  obtain ⟨sl, hag'⟩ :=
-    ha.reaches (r := ⟨r.lctx₁, r.lctx₂, r.fst₁, r.fst₂, m₁, m₂⟩) ⟨hr.agree, rm₁, rm₂⟩
+          PairReaches lctx₁.ctx lctx₂.ctx second m₁ m₂ fst₁' fst₂' →
+          SameLeak lctx₁ lctx₂ second m₁ m₂) :
+    SameLeak lctx₁ lctx₂ (.seq first second) fst₁ fst₂ := by
+  obtain ⟨m₁, rm₁, rb₁⟩ := Reaches.seq_inv hr.run₁
+  obtain ⟨m₂, rm₂, rb₂⟩ := Reaches.seq_inv hr.run₂
+  obtain ⟨sl, hag'⟩ := ha.reaches hag ⟨rm₁, rm₂⟩
   exact SameLeak.seq_normal ⟨rm₁, rm₂, sl⟩ (hb m₁ m₂ ⟨rm₁, rm₂⟩ hag' ⟨rb₁, rb₂⟩)
+
+/-- A `SafeFlat` statement with matching `FrameAgree pub` pre-states satisfies `CtTail`. -/
+public theorem CtTail.of_safeFlat {pub post lctx₁ lctx₂ stmt fst₁ fst₂ final₁ final₂}
+    (hs : SafeFlat pub stmt post) (hag : FrameAgree pub fst₁ fst₂) :
+    CtTail lctx₁ lctx₂ stmt fst₁ fst₂ final₁ final₂ := fun hr => (hs.reaches hag hr).1
+
+/-- Prepending a `SafeFlat` prefix to a `CtTail` threads `FrameAgree post` into the continuation. -/
+public theorem CtTail.seq_safe {pub post lctx₁ lctx₂ first second fst₁ fst₂ final₁ final₂}
+    (ha : SafeFlat pub first post) (hag : FrameAgree pub fst₁ fst₂)
+    (hb :
+      ∀ m₁ m₂,
+        PairReaches lctx₁.ctx lctx₂.ctx first fst₁ fst₂ m₁ m₂ →
+          FrameAgree post m₁ m₂ → CtTail lctx₁ lctx₂ second m₁ m₂ final₁ final₂) :
+    CtTail lctx₁ lctx₂ (.seq first second) fst₁ fst₂ final₁ final₂ := fun hr =>
+  SameLeak.seq_safe ha hag hr hb
 
 /-- `SafeFlatBr` is monotone under strengthening the precondition and weakening the postcondition
 and branch invariants. -/
@@ -923,18 +879,14 @@ public theorem SafeFlatBr.seq {pub mid post : SlotSet} {brs : Nat → SlotSet}
   obtain ⟨f₁, rfl⟩ := exec_pos (by rwa [e₁])
   obtain ⟨f₂, rfl⟩ := exec_pos (by rwa [e₂])
   simp only [Flat.exec] at e₁ e₂
-  cases ea₁ : Flat.exec lctx₁.ctx f₁ first fst₁ with
-  | outOfFuel => exact absurd (by simpa [ea₁] using e₁.symm) hne₁
-  | stuck => exact absurd (by simpa [ea₁] using e₁.symm) hns₁
-  | normal _
-  | branch _ _
-  | ret _ _ =>
-    cases ea₂ : Flat.exec lctx₂.ctx f₂ first fst₂ with
-    | outOfFuel => exact absurd (by simpa [ea₂] using e₂.symm) hne₂
-    | stuck => exact absurd (by simpa [ea₂] using e₂.symm) hns₂
-    | normal _
-    | branch _ _
-    | ret _ _ =>
+  cases ea₁ : Flat.exec lctx₁.ctx f₁ first fst₁ <;>
+    try exact absurd (by simpa [ea₁] using e₁.symm) hne₁
+  all_goals try exact absurd (by simpa [ea₁] using e₁.symm) hns₁
+  all_goals
+    cases ea₂ : Flat.exec lctx₂.ctx f₂ first fst₂ <;>
+      try exact absurd (by simpa [ea₂] using e₂.symm) hne₂
+    all_goals try exact absurd (by simpa [ea₂] using e₂.symm) hns₂
+    all_goals
       rw [ea₁] at e₁
       rw [ea₂] at e₂
       obtain ⟨pa, oa⟩ := ha.sound hag ea₁ (by simp) (by simp) ea₂ (by simp) (by simp)
@@ -943,9 +895,9 @@ public theorem SafeFlatBr.seq {pub mid post : SlotSet} {brs : Nat → SlotSet}
       | ( obtain ⟨pb, ob⟩ := hb.sound oa.1 e₁ hne₁ hns₁ e₂ hne₂ hns₂
           exact ⟨SameLeak.seq_normal ⟨⟨_, ea₁⟩, ⟨_, ea₂⟩, pa⟩ pb, ob.of_worlds oa.2.1 oa.2.2⟩)
       | ( subst e₁ e₂
-          exact ⟨SameLeak.seq_stop ⟨⟨_, ⟨.inl ⟨_, _, ea₁⟩⟩⟩, ⟨_, ⟨.inl ⟨_, _, ea₂⟩⟩⟩⟩ pa, oa⟩)
+          exact ⟨SameLeak.seq_stop ⟨⟨_, .inl ⟨_, _, ea₁⟩⟩, ⟨_, .inl ⟨_, _, ea₂⟩⟩⟩ pa, oa⟩)
       | ( subst e₁ e₂
-          exact ⟨SameLeak.seq_stop ⟨⟨_, ⟨.inr ⟨_, _, ea₁⟩⟩⟩, ⟨_, ⟨.inr ⟨_, _, ea₂⟩⟩⟩⟩ pa, oa⟩)
+          exact ⟨SameLeak.seq_stop ⟨⟨_, .inr ⟨_, _, ea₁⟩⟩, ⟨_, .inr ⟨_, _, ea₂⟩⟩⟩ pa, oa⟩)
 
 /-- Conditional branch rule for `SafeFlatBr` on a public condition operand. -/
 public theorem SafeFlatBr.ite {pub post brs cond thenBr elseBr} (hc : Operand.readsIn pub cond)
@@ -982,18 +934,14 @@ private theorem SafeFlatBr.block {pub post : SlotSet} {brs : Nat → SlotSet} {b
   obtain ⟨f₁, rfl⟩ := exec_pos (by rwa [e₁])
   obtain ⟨f₂, rfl⟩ := exec_pos (by rwa [e₂])
   simp only [Flat.exec] at e₁ e₂
-  cases eb₁ : Flat.exec lctx₁.ctx f₁ body fst₁ with
-  | outOfFuel => exact absurd (by simpa [eb₁] using e₁.symm) hne₁
-  | stuck => exact absurd (by simpa [eb₁] using e₁.symm) hns₁
-  | normal _
-  | branch _ _
-  | ret _ _ =>
-    cases eb₂ : Flat.exec lctx₂.ctx f₂ body fst₂ with
-    | outOfFuel => exact absurd (by simpa [eb₂] using e₂.symm) hne₂
-    | stuck => exact absurd (by simpa [eb₂] using e₂.symm) hns₂
-    | normal _
-    | branch _ _
-    | ret _ _ =>
+  cases eb₁ : Flat.exec lctx₁.ctx f₁ body fst₁ <;>
+    try exact absurd (by simpa [eb₁] using e₁.symm) hne₁
+  all_goals try exact absurd (by simpa [eb₁] using e₁.symm) hns₁
+  all_goals
+    cases eb₂ : Flat.exec lctx₂.ctx f₂ body fst₂ <;>
+      try exact absurd (by simpa [eb₂] using e₂.symm) hne₂
+    all_goals try exact absurd (by simpa [eb₂] using e₂.symm) hns₂
+    all_goals
       rw [eb₁] at e₁
       rw [eb₂] at e₂
       try dsimp only at e₁ e₂
@@ -1004,13 +952,11 @@ private theorem SafeFlatBr.block {pub post : SlotSet} {brs : Nat → SlotSet} {b
           exact ⟨pb.block, ob⟩)
       | ( obtain ⟨rfl, hd, hw⟩ := ob
           rename_i d₁ _ _
-          cases d₁ with
-          | zero =>
-            subst e₁ e₂
-            exact ⟨pb.block, hd, hw.1, hw.2⟩
-          | succ _ =>
-            subst e₁ e₂
-            exact ⟨pb.block, rfl, hd, hw.1, hw.2⟩)
+          cases d₁ <;>
+            ( subst e₁ e₂
+              first
+              | exact ⟨pb.block, hd, hw.1, hw.2⟩
+              | exact ⟨pb.block, rfl, hd, hw.1, hw.2⟩))
 
 /-- Loop rule for `SafeFlatBr`, invariant under `branch 0` and shifting outer exits. -/
 private theorem SafeFlatBr.loop {pub post : SlotSet} {brs : Nat → SlotSet} {body : Flat.Stmt}
@@ -1028,29 +974,24 @@ private theorem SafeFlatBr.loop {pub post : SlotSet} {brs : Nat → SlotSet} {bo
   | succ f₁ ih =>
     obtain ⟨f₂, rfl⟩ := exec_pos (by rwa [e₂])
     simp only [Flat.exec] at e₁ e₂
-    cases eb₁ : Flat.exec lctx₁.ctx f₁ body fst₁ with
-    | outOfFuel => exact absurd (by simpa [eb₁] using e₁.symm) hne₁
-    | stuck => exact absurd (by simpa [eb₁] using e₁.symm) hns₁
-    | normal _
-    | branch _ _
-    | ret _ _ =>
-      cases eb₂ : Flat.exec lctx₂.ctx f₂ body fst₂ with
-      | outOfFuel => exact absurd (by simpa [eb₂] using e₂.symm) hne₂
-      | stuck => exact absurd (by simpa [eb₂] using e₂.symm) hns₂
-      | normal _
-      | branch _ _
-      | ret _ _ =>
+    cases eb₁ : Flat.exec lctx₁.ctx f₁ body fst₁ <;>
+      try exact absurd (by simpa [eb₁] using e₁.symm) hne₁
+    all_goals try exact absurd (by simpa [eb₁] using e₁.symm) hns₁
+    all_goals
+      cases eb₂ : Flat.exec lctx₂.ctx f₂ body fst₂ <;>
+        try exact absurd (by simpa [eb₂] using e₂.symm) hne₂
+      all_goals try exact absurd (by simpa [eb₂] using e₂.symm) hns₂
+      all_goals
         rw [eb₁] at e₁
         rw [eb₂] at e₂
         obtain ⟨pb, ob⟩ := hb.sound hag eb₁ (by simp) (by simp) eb₂ (by simp) (by simp)
         first
         | exact False.elim ob
         | ( subst e₁ e₂
-            exact ⟨SameLeak.loop_stop ⟨⟨_, ⟨.inl ⟨_, eb₁⟩⟩⟩, ⟨_, ⟨.inl ⟨_, eb₂⟩⟩⟩⟩ pb, ob⟩)
+            exact ⟨SameLeak.loop_stop ⟨⟨_, .inl ⟨_, eb₁⟩⟩, ⟨_, .inl ⟨_, eb₂⟩⟩⟩ pb, ob⟩)
         | ( subst e₁ e₂
             exact
-              ⟨SameLeak.loop_stop ⟨⟨_, ⟨.inr (.inr ⟨_, _, eb₁⟩)⟩⟩, ⟨_, ⟨.inr (.inr ⟨_, _, eb₂⟩)⟩⟩⟩
-                  pb,
+              ⟨SameLeak.loop_stop ⟨⟨_, .inr (.inr ⟨_, _, eb₁⟩)⟩, ⟨_, .inr (.inr ⟨_, _, eb₂⟩)⟩⟩ pb,
                 ob⟩)
         | ( obtain ⟨rfl, hd, hw⟩ := ob
             rename_i d₁ _ _
@@ -1061,8 +1002,7 @@ private theorem SafeFlatBr.loop {pub post : SlotSet} {brs : Nat → SlotSet} {bo
             | succ _ =>
               subst e₁ e₂
               exact
-                ⟨SameLeak.loop_stop ⟨⟨_, ⟨.inr (.inl ⟨_, _, eb₁⟩)⟩⟩, ⟨_, ⟨.inr (.inl ⟨_, _, eb₂⟩)⟩⟩⟩
-                    pb,
+                ⟨SameLeak.loop_stop ⟨⟨_, .inr (.inl ⟨_, _, eb₁⟩)⟩, ⟨_, .inr (.inl ⟨_, _, eb₂⟩)⟩⟩ pb,
                   rfl, hd, hw.1, hw.2⟩)
 
 /-- Soundness of `flatSafe` on `.bin`. -/
@@ -1075,15 +1015,13 @@ private theorem flatSafe_bin {pub brs dst op lhs rhs}
   obtain ⟨_, rfl⟩ := exec_pos (by rwa [e₂])
   simp only [Flat.exec, Flat.execSimple] at e₁ e₂
   subst e₁ e₂
-  have hlk :
-    Flat.Stmt.leak lctx₁ 1 (.bin dst op lhs rhs) fst₁ =
-      Flat.Stmt.leak lctx₂ 1 (.bin dst op lhs rhs) fst₂ := by
-    by_cases hv : op.isVarLatency = true
-    · simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hv, Operand.eval_eq_of_readsIn (hl hv) hag,
-        Operand.eval_eq_of_readsIn (hr hv) hag]
-    · simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hv]
   refine
-    ⟨⟨1, 1, hlk, by
+    ⟨⟨1, 1, by
+        by_cases hv : op.isVarLatency = true <;>
+          simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hv,
+            fun h => Operand.eval_eq_of_readsIn (hl h) hag,
+            fun h => Operand.eval_eq_of_readsIn (hr h) hag],
+        by
         by_cases hv : op.isVarLatency = true <;> simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hv]⟩,
       hag.set_eq.mono fun k hk => ?_, rfl, rfl⟩
   by_cases h : k = dst <;> simp [h] at hk ⊢
@@ -1106,16 +1044,15 @@ private theorem flatSafe_load {pub brs dst w base off} (hs : Operand.readsIn pub
       simp only [hr₁] at e₁
       simp only [hr₂] at e₂
       subst e₁ e₂
-      have hlk :
-        Flat.Stmt.leak lctx₁ 1 (.load dst w base off) fst₁ =
-          Flat.Stmt.leak lctx₂ 1 (.load dst w base off) fst₂ := by
-        simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, hr₁, hr₂, Option.map_some]
-        rw [Operand.eval_eq_of_readsIn hs hag]
       refine
-        ⟨⟨1, 1, hlk, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hr₁]⟩,
-          hag.set_eq.mono fun k hk => ?_, rfl, rfl⟩
-      by_cases h : k = dst <;> simp [h] at hk ⊢
-      exact hk
+        ⟨⟨1, 1, by
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, hr₁, hr₂, Option.map_some]
+            rw [Operand.eval_eq_of_readsIn hs hag], by
+            simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hr₁]⟩,
+          hag.set_eq.mono fun k hk => by
+            by_cases h : k = dst <;> simp [h] at hk ⊢
+            exact hk,
+          rfl, rfl⟩
 
 /-- Soundness of `flatSafe` on `.store`. -/
 private theorem flatSafe_store {pub brs w base off src} (hs : Operand.readsIn pub base) :
@@ -1136,12 +1073,12 @@ private theorem flatSafe_store {pub brs w base off src} (hs : Operand.readsIn pu
       simp only [hw₁] at e₁
       simp only [hw₂] at e₂
       subst e₁ e₂
-      have hlk :
-        Flat.Stmt.leak lctx₁ 1 (.store w base off src) fst₁ =
-          Flat.Stmt.leak lctx₂ 1 (.store w base off src) fst₂ := by
-        simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, hw₁, hw₂, Option.map_some]
-        rw [Operand.eval_eq_of_readsIn hs hag]
-      exact ⟨⟨1, 1, hlk, by simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hw₁]⟩, hag, rfl, rfl⟩
+      exact
+        ⟨⟨1, 1, by
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, hw₁, hw₂, Option.map_some]
+            rw [Operand.eval_eq_of_readsIn hs hag], by
+            simp [Flat.Stmt.leak, Flat.Stmt.leakSimple, hw₁]⟩,
+          hag, rfl, rfl⟩
 
 /-- Soundness of the syntactic checker `flatSafe` with respect to `SafeFlatBr`. The proof
 proceeds by structural recursion over `stmt`. -/
@@ -1271,6 +1208,14 @@ private theorem SafeFlatBr.seqs_inv {pub : SlotSet} {brs : Nat → SlotSet} {xs 
     | nil => exact h x (by simp)
     | cons y ys => exact .seq (h x (by simp)) (ih fun z hz => h z (by simp [hz]))
 
+/-- A head statement and a non-empty `seqs` tail compose under `SafeFlatBr`. -/
+private theorem SafeFlatBr.seqs_cons_ne {pub mid post brs x xs} (hne : xs ≠ [])
+    (hx : SafeFlatBr pub brs x mid) (hxs : SafeFlatBr mid brs (seqs xs) post) :
+    SafeFlatBr pub brs (seqs (x :: xs)) post := by
+  cases xs with
+  | nil => exact absurd rfl hne
+  | cons _ _ => exact .seq hx hxs
+
 /-- A head statement and a `pub`-invariant `seqs` tail compose under `SafeFlatBr`. -/
 public theorem SafeFlatBr.seqs_cons {pub post : SlotSet} {brs : Nat → SlotSet} {x : Flat.Stmt}
     {xs : List Flat.Stmt} (hx : SafeFlatBr pub brs x post)
@@ -1289,29 +1234,6 @@ private theorem safe_flatMap {α : Type} {pub : SlotSet} {brs : Nat → SlotSet}
 
 /-! ## Lowering primitive derivations -/
 
-/-- Shared slot-set and allocator window for `SafeFlat` derivations on `Lower` helpers. This is
-data. -/
-public structure SafeIn where
-  /-- slots known to hold equal values across both runs -/
-  pub : SlotSet
-  /-- allocator state before the helper runs -/
-  alloc : Alloc
-  /-- allocator state after the helper runs -/
-  after : Alloc
-
-/-- Shared lowering context for `SafeFlat` derivations that also take a `Lower.Scope`. This is
-data. -/
-public structure SafeScopeIn extends SafeIn where
-  /-- variable scope passed to the lowering helper -/
-  scope : Lower.Scope
-
-/-- Preconditions for scope-taking `SafeFlat` derivations. This is proof-only evidence. -/
-public structure SafeScopeIn.Ok (s : SafeScopeIn) : Prop where
-  /-- the scope targets 64-bit Flat -/
-  width : s.scope.width = .w64
-  /-- every public slot lies below `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-
 /-- Any memory base slot of `src` belongs to `pub`. -/
 @[expose]
 public def SrcPub (pub : SlotSet) (src : Src) : Prop :=
@@ -1322,45 +1244,25 @@ public def SrcPub (pub : SlotSet) (src : Src) : Prop :=
 public def DestPub (pub : SlotSet) (dest : Dest) : Prop :=
   ∀ b p, dest = .mem b p → pub b
 
-/-- Evidence for lifting a per-element `SafeFlat` lemma across `List.mapM`. This is proof-only
-evidence. -/
-public structure SafeMapM (α : Type) (s : SafeIn) (f : α → M Flat.Stmt) (xs : List α)
-    (ws : List Flat.Stmt) : Prop where
-  /-- `s.pub` is bounded by `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-  /-- each element produces `SafeFlat` code and grows `nextSlot` -/
-  step :
-    ∀ x a w a',
-      s.pub.Bounded a.nextSlot →
-        f x a = .ok (w, a') → SafeFlat s.pub w s.pub ∧ a.nextSlot ≤ a'.nextSlot
-  /-- mapping `f` over `xs` succeeds with statements `ws` -/
-  mapped : xs.mapM f s.alloc = .ok (ws, s.after)
-
 /-- Per-element `SafeFlat` preservation lifts across `List.mapM` in `M`. -/
-public theorem safe_mapM {α : Type} {s : SafeIn} {f : α → M Flat.Stmt} {xs : List α}
-    {ws : List Flat.Stmt} (h : SafeMapM α s f xs ws) : SafeFlat s.pub (seqs ws) s.pub := by
-  rcases s with ⟨pub, alloc, after⟩
-  have ⟨hb, hstep, hmap⟩ := h
-  dsimp only at *
-  have go :
-    ∀ (xs : List α) (alloc after : Alloc) (ws : List Flat.Stmt),
-      pub.Bounded alloc.nextSlot →
-        xs.mapM f alloc = .ok (ws, after) → SafeFlat pub (seqs ws) pub := by
-    intro xs
-    induction xs with
-    | nil =>
-      intro alloc after ws _ hm
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa only [List.mapM_nil] using hm)
-      exact .skip
-    | cons x xs ih =>
-      intro alloc after ws hb' hm
-      rw [List.mapM_cons] at hm
-      obtain ⟨w, a₁, h1⟩ := mBind_ok hm
-      obtain ⟨ws', a₂, h2⟩ := mBind_ok h1.2
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-      obtain ⟨hsw, hle⟩ := hstep x alloc w a₁ hb' h1.1
-      exact SafeFlatBr.seqs_cons hsw (ih a₁ a₂ ws' (SlotSet.bounded_mono hb' hle) h2.1)
-  exact go xs alloc after ws hb hmap
+public theorem safe_mapM {α : Type} {pub alloc after f xs ws}
+    (hb : pub.Bounded (alloc : Alloc).nextSlot)
+    (hstep :
+      ∀ (x : α) (a : Alloc) w (a' : Alloc),
+        pub.Bounded a.nextSlot →
+          (f : α → M Flat.Stmt) x a = .ok (w, a') → SafeFlat pub w pub ∧ a.nextSlot ≤ a'.nextSlot)
+    (hmap : (xs : List α).mapM f alloc = .ok (ws, after)) : SafeFlat pub (seqs ws) pub := by
+  induction xs generalizing alloc after ws with
+  | nil =>
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa only [List.mapM_nil] using hmap)
+    exact .skip
+  | cons x xs ih =>
+    rw [List.mapM_cons] at hmap
+    obtain ⟨w, a₁, h1⟩ := mBind_ok hmap
+    obtain ⟨ws', a₂, h2⟩ := mBind_ok h1.2
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
+    obtain ⟨hsw, hle⟩ := hstep x alloc w a₁ hb h1.1
+    exact SafeFlatBr.seqs_cons hsw (ih (SlotSet.bounded_mono hb hle) h2.1)
 
 /-- `Lower.canonOf` preserves every public slot, including `r`. -/
 private theorem safe_canonOf {pub : SlotSet} (s : Scalar) (r : Nat) :
@@ -1433,53 +1335,37 @@ public theorem safe_binCode {pub op ty t} (a b : Flat.Operand)
             by_cases h : k = t <;> simp [h] at hk ⊢ <;> exact hk
 
 /-- `Lower.wordToBytes` is `SafeFlat` when the destination address slot is public. -/
-private theorem safe_wordToBytes {s : SafeIn} {size dst offset word code}
-    (hb : s.pub.Bounded s.alloc.nextSlot) (hdst : s.pub dst)
-    (hlow : Lower.wordToBytes 8 size word dst offset s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code s.pub := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
-  simp only [Lower.wordToBytes] at hlow
-  obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok hlow
+private theorem safe_wordToBytes {pub alloc after size dst offset word code}
+    (hb : pub.Bounded alloc.nextSlot) (hdst : pub dst)
+    (hlow : Lower.wordToBytes 8 size word dst offset alloc = .ok (code, after)) :
+    SafeFlat pub code pub := by
+  obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok (by simpa only [Lower.wordToBytes] using hlow)
   exact
     safe_flatMap fun _ _ st hs => by
       rcases (by simpa using hs) with rfl | rfl
       · exact (SafeFlatBr.bin_nvl rfl).drop_noBr hb (Nat.le_refl _)
       · exact .store hdst
 
-/-- Preconditions for `safe_bytesToWord`. This is proof-only evidence. -/
-private structure BytesToWordOk (s : SafeIn) (src dst : Nat) : Prop where
-  /-- `s.pub` is bounded by `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-  /-- the source base address slot is public -/
-  srcPub : s.pub src
-  /-- the destination slot lies above every public slot -/
-  dstBounded : s.pub.Bounded dst
-
 /-- `Lower.bytesToWord` is `SafeFlat` when the source address slot is public and `dst` is fresh. -/
-private theorem safe_bytesToWord {s : SafeIn} {size src offset dst : Nat} {code : Flat.Stmt}
-    (h : BytesToWordOk s src dst)
-    (hlow : Lower.bytesToWord 8 size src offset dst s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code s.pub ∧ s.alloc.nextSlot ≤ s.after.nextSlot := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
-  simp only [Lower.bytesToWord] at hlow
-  obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok hlow
+private theorem safe_bytesToWord {pub alloc after size src offset dst code}
+    (h : pub.Bounded alloc.nextSlot ∧ pub src ∧ pub.Bounded dst)
+    (hlow : Lower.bytesToWord 8 size src offset dst alloc = .ok (code, after)) :
+    SafeFlat pub code pub ∧ alloc.nextSlot ≤ after.nextSlot := by
+  obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok (by simpa only [Lower.bytesToWord] using hlow)
   refine
-    ⟨SafeFlatBr.seqs_cons (SafeFlatBr.mov.drop_noBr h.dstBounded (Nat.le_refl _))
+    ⟨SafeFlatBr.seqs_cons (SafeFlatBr.mov.drop_noBr h.2.2 (Nat.le_refl _))
         (safe_flatMap fun _ _ st hs => by
           rcases (by simpa using hs) with rfl | rfl | rfl
-          · exact (SafeFlatBr.load (by simpa using h.srcPub)).drop_noBr h.bounded (Nat.le_refl _)
-          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.bounded (Nat.le_refl _)
-          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.dstBounded (Nat.le_refl _)),
+          · exact (SafeFlatBr.load (by simpa using h.2.1)).drop_noBr h.1 (Nat.le_refl _)
+          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.1 (Nat.le_refl _)
+          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.2.2 (Nat.le_refl _)),
       Nat.le_succ _⟩
 
 /-- Loop-tail address increments and counter bump for `safe_wordLoop` preserve `pub.add slot`. -/
 private theorem safe_wordLoop_addrs {pub : SlotSet} {slot wb : Nat} (addrs : List Nat)
     (haddrs : ∀ a ∈ addrs, pub a) :
     let inv := pub.add slot
-    let brL : Nat → SlotSet := fun d =>
-      match d with
+    let brL : Nat → SlotSet := fun
       | 0 => inv
       | 1 => pub
       | _ => noBr 0
@@ -1496,66 +1382,37 @@ private theorem safe_wordLoop_addrs {pub : SlotSet} {slot wb : Nat} (addrs : Lis
         (SafeFlatBr.br (pub := inv) fun _ h => h)
   | cons a as ih =>
     simp only [List.map_cons, List.cons_append]
-    have hne :
-      (List.map (fun a => Flat.Stmt.bin a .add (.slot a) (.imm wb)) as ++
-          [.bin slot .add (.slot slot) (.imm 1), .br 0]) ≠
-        [] := by
-      simp
-    have hih := ih fun x hx => haddrs x (by simp [hx])
-    cases hls :
-      List.map (fun a => Flat.Stmt.bin a .add (.slot a) (.imm wb)) as ++
-        [.bin slot .add (.slot slot) (.imm 1), .br 0] with
-    | nil => exact absurd hls hne
-    | cons _ _ =>
-      rw [hls] at hih
-      exact
-        .seq
-          ((SafeFlatBr.bin_pub (pub := inv) (by simp [inv, haddrs a (by simp)])
-                (by simp)).weaken_post
-            fun _ => Or.inr)
-          hih
+    exact
+      SafeFlatBr.seqs_cons_ne (by simp)
+        ((SafeFlatBr.bin_pub (pub := inv) (by simp [inv, haddrs a (by simp)]) (by simp)).weaken_post
+          fun _ => Or.inr)
+        (ih fun x hx => haddrs x (by simp [hx]))
 
 /-- `Lower.wordLoop` is `SafeFlat` when every bumped address slot is public and the body piece
-preserves `s.pub.add s.alloc.nextSlot`. -/
-private theorem safe_wordLoop {s : SafeIn} {wb words addrs piece code}
-    (haddrs : ∀ a ∈ addrs, s.pub a)
-    (hpiece :
-      ∀ brs', SafeFlatBr (s.pub.add s.alloc.nextSlot) brs' piece (s.pub.add s.alloc.nextSlot))
-    (hlow : Lower.wordLoop wb words addrs piece s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code s.pub := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
-  have h1 := freshSlot_bind_ok (by simpa only [Lower.wordLoop] using hlow)
-  have h2 := freshSlot_bind_ok h1
-  obtain ⟨_, mid, h3⟩ := mBind_ok h2
+preserves `pub.add alloc.nextSlot`. -/
+private theorem safe_wordLoop {pub alloc after wb words addrs piece code}
+    (haddrs : ∀ a ∈ addrs, pub a)
+    (hpiece : ∀ brs', SafeFlatBr (pub.add alloc.nextSlot) brs' piece (pub.add alloc.nextSlot))
+    (hlow : Lower.wordLoop wb words addrs piece alloc = .ok (code, after)) :
+    SafeFlat pub code pub := by
+  obtain ⟨_, mid, h3⟩ :=
+    mBind_ok (freshSlot_bind_ok (freshSlot_bind_ok (by simpa only [Lower.wordLoop] using hlow)))
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h3.2
   let inv := pub.add alloc.nextSlot
-  let brL : Nat → SlotSet := fun d =>
-    match d with
+  let brL : Nat → SlotSet := fun
     | 0 => inv
     | 1 => pub
     | _ => noBr 0
-  have htail := safe_wordLoop_addrs (pub := pub) (slot := alloc.nextSlot) (wb := wb) addrs haddrs
-  refine .seq (SafeFlatBr.mov_pub trivial) (.block (.loop ?_))
   have hbody :
     SafeFlatBr inv brL
       (seqs
         (piece ::
           ((addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm wb)) ++
             [.bin alloc.nextSlot .add (.slot alloc.nextSlot) (.imm 1), .br 0])))
-      pub := by
-    have hne :
-      ((addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm wb)) ++
-          [.bin alloc.nextSlot .add (.slot alloc.nextSlot) (.imm 1), .br 0]) ≠
-        [] := by
-      simp
-    cases hls :
-      (addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm wb)) ++
-        [.bin alloc.nextSlot .add (.slot alloc.nextSlot) (.imm 1), .br 0] with
-    | nil => exact absurd hls hne
-    | cons _ _ =>
-      rw [hls] at htail
-      exact .seq (hpiece brL) htail
+      pub :=
+    SafeFlatBr.seqs_cons_ne (by simp) (hpiece brL)
+      (safe_wordLoop_addrs (pub := pub) (slot := alloc.nextSlot) (wb := wb) addrs haddrs)
+  refine .seq (SafeFlatBr.mov_pub trivial) (.block (.loop ?_))
   simpa only [List.cons_append, List.nil_append, List.append_assoc, seqs] using
     SafeFlatBr.seq (SafeFlatBr.bin_pub (pub := inv) (by simp [inv]) (by simp))
       (.seq (.ite (by simp) .skip (.br fun _ hk => .inr (.inr hk)))
@@ -1568,51 +1425,35 @@ private theorem safe_wordLoop {s : SafeIn} {wb words addrs piece code}
             fun _ h => h)))
 
 /-- `Lower.zeroBytes` is `SafeFlat` when the destination address slot is public. -/
-public theorem safe_zeroBytes {s : SafeIn} {size dst offset : Nat} {code : Flat.Stmt}
-    (hdst : s.pub dst) (hlow : Lower.zeroBytes 8 size dst offset s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code s.pub := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
+public theorem safe_zeroBytes {pub alloc after size dst offset code} (hdst : pub dst)
+    (hlow : Lower.zeroBytes 8 size dst offset alloc = .ok (code, after)) :
+    SafeFlat pub code pub := by
   by_cases hle : size ≤ unrollLimit
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa only [Lower.zeroBytes, hle, ↓reduceIte] using hlow)
     exact
       SafeFlatBr.seqs_inv fun st hs => by
         obtain ⟨_, _, rfl⟩ := List.mem_map.1 hs
         exact .store hdst
-  · have h1 := freshSlot_bind_ok (by simpa only [Lower.zeroBytes, hle, ↓reduceIte] using hlow)
-    obtain ⟨w, a₁, hacc⟩ := mBind_ok h1
+  · obtain ⟨w, a₁, hacc⟩ :=
+      mBind_ok (freshSlot_bind_ok (by simpa only [Lower.zeroBytes, hle, ↓reduceIte] using hlow))
     obtain ⟨lp, a₂, hlp⟩ := mBind_ok hacc.2
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlp.2
     obtain ⟨_, rfl⟩ := accessOf_ok hacc.1
     exact
       .seq (SafeFlatBr.mov_pub hdst)
         ((SafeFlatBr.seqs_cons
-            (safe_wordLoop (s :=
-              ⟨pub.add alloc.nextSlot, { alloc with nextSlot := alloc.nextSlot + 1 }, a₂⟩)
-              (fun _ ha => by simp_all) (fun _ => .store (by simp)) hlp.1)
+            (safe_wordLoop (pub := pub.add alloc.nextSlot) (fun _ ha => by simp_all)
+              (fun _ => .store (by simp)) hlp.1)
             (SafeFlatBr.seqs_inv (pub := pub.add alloc.nextSlot) fun st hs => by
               obtain ⟨_, _, rfl⟩ := List.mem_map.1 hs
               exact .store (by simp))).drop_add)
 
-/-- Preconditions for `safe_copyBytes`. This is proof-only evidence. -/
-private structure CopyBytesOk (s : SafeIn) (src dst : Nat) : Prop where
-  /-- `s.pub` is bounded by `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-  /-- the source address slot is public -/
-  srcPub : s.pub src
-  /-- the destination address slot is public -/
-  dstPub : s.pub dst
-
 /-- `Lower.copyBytes` is `SafeFlat` when source and destination address slots are public. -/
-private theorem safe_copyBytes {s : SafeIn} {size src srcOff dst dstOff : Nat} {code : Flat.Stmt}
-    (h : CopyBytesOk s src dst)
-    (hlow : Lower.copyBytes 8 size src srcOff dst dstOff s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code s.pub := by
-  rcases s with ⟨pub, alloc, after⟩
-  have hb := h.bounded
-  have hsrc := h.srcPub
-  have hdst := h.dstPub
-  dsimp only at *
+private theorem safe_copyBytes {pub alloc after size src srcOff dst dstOff code}
+    (h : pub.Bounded alloc.nextSlot ∧ pub src ∧ pub dst)
+    (hlow : Lower.copyBytes 8 size src srcOff dst dstOff alloc = .ok (code, after)) :
+    SafeFlat pub code pub := by
+  obtain ⟨hb, hsrc, hdst⟩ := h
   have h1 := freshSlot_bind_ok (by simpa only [Lower.copyBytes] using hlow)
   by_cases hle : size ≤ unrollLimit
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa only [hle, ↓reduceIte] using h1)
@@ -1622,8 +1463,7 @@ private theorem safe_copyBytes {s : SafeIn} {size src srcOff dst dstOff : Nat} {
         · exact (SafeFlatBr.load (by simpa using hsrc)).drop_noBr hb (Nat.le_refl _)
         · exact .store hdst
   · have h2 := freshSlot_bind_ok (by simpa only [hle, ↓reduceIte] using h1)
-    have h3 := freshSlot_bind_ok h2
-    obtain ⟨w, a₁, hacc⟩ := mBind_ok h3
+    obtain ⟨w, a₁, hacc⟩ := mBind_ok (freshSlot_bind_ok h2)
     obtain ⟨lp, a₂, hlp⟩ := mBind_ok hacc.2
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlp.2
     have ha₁ := (accessOf_ok hacc.1).2
@@ -1651,7 +1491,7 @@ private theorem safe_copyBytes {s : SafeIn} {size src srcOff dst dstOff : Nat} {
       .seq (SafeFlatBr.mov_pub hsrc)
         (.seq (SafeFlatBr.mov_pub (by simp [hdst]))
           ((SafeFlatBr.seqs_cons
-                (safe_wordLoop (s := ⟨pub₂, a₁, a₂⟩)
+                (safe_wordLoop (pub := pub₂)
                   (fun a ha => by rcases List.mem_cons.1 ha with rfl | hm <;> simp_all [pub₂, pub₁])
                   (fun _ => .seq (hld hnot₃ (by simp [pub₂, pub₁]) _ _) (.store (by simp [pub₂])))
                   hlp.1)
@@ -1662,11 +1502,9 @@ private theorem safe_copyBytes {s : SafeIn} {size src srcOff dst dstOff : Nat} {
             fun _ hk => .inr (.inr hk)))
 
 /-- `Lower.copy` on a `.mem` source into a `.slot` destination is `SafeFlat`. -/
-private theorem safe_copy_mem_slot {s : SafeIn} {ty : Ty} {a o n : Nat} {code : Flat.Stmt}
-    (ha : s.pub a) (hlow : Lower.copy .w64 ty (.mem a o) (.slot n) s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code (s.pub.clear (destWrites (.slot n))) := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
+private theorem safe_copy_mem_slot {pub alloc after ty a o n code} (ha : pub a)
+    (hlow : Lower.copy .w64 ty (.mem a o) (.slot n) alloc = .ok (code, after)) :
+    SafeFlat pub code (pub.clear (destWrites (.slot n))) := by
   obtain ⟨_, a₁, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
   obtain ⟨w, a₂, h2⟩ := mBind_ok h1.2
   have hld : SafeFlat pub (.load n w (.slot a) o) (pub.clear (destWrites (.slot n))) :=
@@ -1687,38 +1525,23 @@ private theorem safe_copy_mem_slot {s : SafeIn} {ty : Ty} {a o n : Nat} {code : 
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
     exact hld
 
-/-- Inputs specifying one 64-bit `Lower.copy` call. This is data. -/
-public structure CopyReq where
-  /-- Core type being copied -/
-  ty : Ty
-  /-- source location -/
-  src : Src
-  /-- destination location -/
-  dest : Dest
-
-/-- Preconditions for `safe_copy`. This is proof-only evidence. -/
-public structure CopySafeOk (s : SafeIn) (req : CopyReq) : Prop where
-  /-- `s.pub` is bounded by `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-  /-- any memory source has its base slot in `s.pub` -/
-  srcPub : SrcPub s.pub req.src
-  /-- any memory destination has its base slot in `s.pub` -/
-  destPub : DestPub s.pub req.dest
-  /-- a memory source base slot never aliases the first slot of a `.pair` destination -/
-  pairNe : ∀ a o g, req.src = .mem a o → req.dest = .pair g → a ≠ g
-
-/-- `Lower.copy` is `SafeFlat` and clears only the slots written by `req.dest`. -/
-public theorem safe_copy {s : SafeIn} {req : CopyReq} {code : Flat.Stmt} (h : CopySafeOk s req)
-    (hlow : Lower.copy .w64 req.ty req.src req.dest s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code (s.pub.clear (destWrites req.dest)) := by
-  rcases s with ⟨pub, alloc, after⟩
-  rcases req with ⟨ty, src, dest⟩
-  have hb := h.bounded
-  have hsrc := h.srcPub
-  have hdest := h.destPub
-  have hpair := h.pairNe
-  dsimp only [SrcPub, DestPub] at *
+/-- `Lower.copy` is `SafeFlat` and clears only the slots written by `dest`. -/
+public theorem safe_copy {pub alloc after ty src dest code}
+    (h :
+      pub.Bounded alloc.nextSlot ∧
+        SrcPub pub src ∧ DestPub pub dest ∧ ∀ a o g, src = .mem a o → dest = .pair g → a ≠ g)
+    (hlow : Lower.copy .w64 ty src dest alloc = .ok (code, after)) :
+    SafeFlat pub code (pub.clear (destWrites dest)) := by
   have hcl : pub.Le (pub.clear (destWrites dest)) := fun _ hk => hk.1
+  have hpair_ok :
+    ∀ {s : Flat.Stmt} {g : Nat},
+      flatSafe pub noBr s →
+        (∀ k, pub k → k ≠ g → k ≠ g + 1 → flatPost pub s k) →
+        SafeFlat pub s (pub.clear (destWrites (.pair g))) :=
+    fun hs hp =>
+    SafeFlatBr.of_flat hs fun k ⟨hk, hne⟩ => by
+      simp [destWrites] at hne
+      exact hp k hk hne.1 hne.2
   cases dest <;> cases src <;> try exact (M.refuse_ok.1 hlow).elim
   all_goals
     try
@@ -1729,35 +1552,28 @@ public theorem safe_copy {s : SafeIn} {req : CopyReq} {code : Flat.Stmt} (h : Co
       SafeFlatBr.of_flat (by simp) fun k ⟨hk, hne⟩ => by
         simp [destWrites] at hne
         simp [hne, hk]
-  · exact safe_copy_mem_slot (s := ⟨pub, alloc, after⟩) (hsrc _ _ rfl) hlow
+  · exact safe_copy_mem_slot (h.2.1 _ _ rfl) hlow
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
-    exact
-      SafeFlatBr.of_flat (by simp [seqs]) fun k ⟨hk, hne⟩ => by
-        simp [destWrites] at hne
-        simp [seqs, hne.1, hne.2, hk]
+    exact hpair_ok (by simp [seqs]) fun _ hk h1 h2 => by simp [seqs, h1, h2, hk]
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
-    exact
-      SafeFlatBr.of_flat (by simp [seqs]) fun k ⟨hk, hne⟩ => by
-        simp [destWrites] at hne
-        simp [seqs, hne.1, hne.2, hk]
+    exact hpair_ok (by simp [seqs]) fun _ hk h1 h2 => by simp [seqs, h1, h2, hk]
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
     exact
-      SafeFlatBr.of_flat (by simp [seqs, hsrc _ _ rfl, hpair _ _ _ rfl rfl]) fun k ⟨hk, hne⟩ => by
-        simp [destWrites] at hne
-        simp [seqs, hne.1, hne.2, hk]
+      hpair_ok (by simp [seqs, h.2.1 _ _ rfl, h.2.2.2 _ _ _ rfl rfl]) fun _ hk h1 h2 => by
+        simp [seqs, h1, h2, hk]
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨_, _, h2⟩ := mBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-    exact SafeFlatBr.of_flat (by simp [hdest _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [h.2.2.1 _ _ rfl]) hcl
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
-    exact SafeFlatBr.of_flat (by simp [seqs, hdest _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [seqs, h.2.2.1 _ _ rfl]) hcl
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
-    exact SafeFlatBr.of_flat (by simp [seqs, hdest _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [seqs, h.2.2.1 _ _ rfl]) hcl
   · exact
-      (safe_copyBytes (s := ⟨pub, alloc, after⟩) ⟨hb, hsrc _ _ rfl, hdest _ _ rfl⟩
+      (safe_copyBytes ⟨h.1, h.2.1 _ _ rfl, h.2.2.1 _ _ rfl⟩
             (by simpa [Lower.copy, show Width.w64.bytes = 8 by rfl] using hlow)).weaken_post
         hcl
 
@@ -1790,13 +1606,10 @@ public structure SafeAtomSrcOut (pub : SlotSet) (alloc after : Alloc) (code : Fl
   le : (srcPost pub src).Le pub
 
 /-- `Lower.atomSrc` is `SafeFlat` and satisfies `SafeAtomSrcOut`. -/
-public theorem safe_atomSrc_step {s : SafeScopeIn} {atom : Atom} {res : Flat.Stmt × Src × Ty}
-    (hb : s.pub.Bounded s.alloc.nextSlot)
-    (hsrc : Lower.atomSrc s.scope atom s.alloc = .ok (res, s.after)) :
-    SafeAtomSrcOut s.pub s.alloc s.after res.1 res.2.1 := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
+public theorem safe_atomSrc_step {pub scope alloc after atom res} (hb : pub.Bounded alloc.nextSlot)
+    (hsrc : Lower.atomSrc scope atom alloc = .ok (res, after)) :
+    SafeAtomSrcOut pub alloc after res.1 res.2.1 := by
   rcases res with ⟨code, src, ty⟩
-  dsimp only at *
   have hg := grows_atomSrc' hsrc
   have core :
     SafeFlat pub code (srcPost pub src) ∧
@@ -1844,17 +1657,14 @@ public theorem safe_atomSrc_step {s : SafeScopeIn} {atom : Atom} {res : Flat.Stm
     exact SlotSet.bounded_mono (SlotSet.bounded_add hb (Nat.le_refl _)) hlt
   | _ => exact SlotSet.bounded_mono hb hg.slots
 
-/-- `Lower.atomOperand` is `SafeFlat` and preserves `s.pub`. -/
-public theorem safe_atomOperand {s : SafeScopeIn} {atom : Atom} {res : Flat.Stmt × Flat.Operand}
-    (hs : s.Ok) (hlow : Lower.atomOperand s.scope atom s.alloc = .ok (res, s.after)) :
-    SafeFlat s.pub res.1 s.pub := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
+/-- `Lower.atomOperand` is `SafeFlat` and preserves `pub`. -/
+public theorem safe_atomOperand {pub scope alloc after atom res} (hsw : scope.width = .w64)
+    (hb : pub.Bounded alloc.nextSlot)
+    (hlow : Lower.atomOperand scope atom alloc = .ok (res, after)) : SafeFlat pub res.1 pub := by
   rcases res with ⟨code, op⟩
-  obtain ⟨hsw, hb⟩ := hs
-  dsimp only at *
   obtain ⟨res₁, mid, hstep⟩ := mBind_ok (by simpa only [Lower.atomOperand] using hlow)
   rcases res₁ with ⟨c₁, src, ty⟩
-  have hsrcOut := safe_atomSrc_step (s := ⟨⟨pub, alloc, mid⟩, scope⟩) hb hstep.1
+  have hsrcOut := safe_atomSrc_step (pub := pub) hb hstep.1
   have htail := hstep.2
   cases src with
   | word _ =>
@@ -1871,9 +1681,7 @@ public theorem safe_atomOperand {s : SafeScopeIn} {atom : Atom} {res : Flat.Stmt
       exact hcopy.1
     exact
       .seq hsrcOut.safe
-        ((safe_copy (s :=
-              ⟨srcPost pub (.mem addr off), { mid with nextSlot := mid.nextSlot + 1 }, a₂⟩) (req :=
-              ⟨ty, .mem addr off, .slot mid.nextSlot⟩)
+        ((safe_copy
               ⟨SlotSet.bounded_mono hsrcOut.bounded (Nat.le_succ _), fun _ _ h => by
                 cases h
                 simp, by rintro _ _ ⟨⟩, by rintro _a _o _g _h ⟨⟩⟩
@@ -1886,15 +1694,12 @@ public theorem safe_atomOperand {s : SafeScopeIn} {atom : Atom} {res : Flat.Stmt
             omega⟩)
   | _ => exact (M.refuse_ok.1 htail).elim
 
-/-- `Lower.indexAddr` is `SafeFlat` and marks its output slot `t = s.alloc.nextSlot` as public. -/
-public theorem safe_indexAddr {s : SafeIn} {base idx sz t code} (hb : Operand.readsIn s.pub base)
-    (hi : Operand.readsIn s.pub idx)
-    (hlow : Lower.indexAddr base idx sz s.alloc = .ok ((code, t), s.after)) :
-    SafeFlat s.pub code (s.pub.add t) ∧ t = s.alloc.nextSlot := by
-  rcases s with ⟨pub, alloc, after⟩
-  dsimp only at *
-  simp only [Lower.indexAddr] at hlow
-  have h1 := freshSlot_bind_ok hlow
+/-- `Lower.indexAddr` is `SafeFlat` and marks its output slot `t = alloc.nextSlot` as public. -/
+public theorem safe_indexAddr {pub alloc after base idx sz t code} (hb : Operand.readsIn pub base)
+    (hi : Operand.readsIn pub idx)
+    (hlow : Lower.indexAddr base idx sz alloc = .ok ((code, t), after)) :
+    SafeFlat pub code (pub.add t) ∧ t = alloc.nextSlot := by
+  have h1 := freshSlot_bind_ok (by simpa only [Lower.indexAddr] using hlow)
   split at h1
   · obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 h1
     exact ⟨SafeFlatBr.bin_pub hb hi, rfl⟩
@@ -1905,31 +1710,12 @@ public theorem safe_indexAddr {s : SafeIn} {base idx sz t code} (hb : Operand.re
           fun _ hk => hk.elim Or.inl fun hm => Or.inr (Or.inr hm),
         rfl⟩
 
-/-- Inputs specifying one `Lower.toDest` call. This is data. -/
-public structure ToDestReq where
-  /-- Core type of the value written to `dest` -/
-  ty : Ty
-  /-- target destination -/
-  dest : Dest
-  /-- statement generator taking a fresh temporary slot -/
-  make : Nat → Flat.Stmt
-
-/-- Preconditions for `safe_toDest`. This is proof-only evidence. -/
-public structure ToDestOk (s : SafeIn) (req : ToDestReq) : Prop where
-  /-- `s.pub` is bounded by `s.alloc.nextSlot` -/
-  bounded : s.pub.Bounded s.alloc.nextSlot
-  /-- any memory destination has its base slot in `s.pub` -/
-  destPub : DestPub s.pub req.dest
-  /-- `req.make t` is `SafeFlat` into `s.pub.set t False` for every slot `t` -/
-  makeSafe : ∀ t, SafeFlat s.pub (req.make t) (s.pub.set t False)
-
-/-- `Lower.toDest` is `SafeFlat` when `req.make` is `SafeFlat` into any temporary slot. -/
-public theorem safe_toDest {s : SafeIn} {req : ToDestReq} {code : Flat.Stmt} (h : ToDestOk s req)
-    (hlow : Lower.toDest .w64 req.ty req.dest req.make s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code (s.pub.clear (destWrites req.dest)) := by
-  rcases s with ⟨pub, alloc, after⟩
-  rcases req with ⟨ty, dest, make⟩
-  dsimp only at *
+/-- `Lower.toDest` is `SafeFlat` when `make` is `SafeFlat` into any temporary slot. -/
+public theorem safe_toDest {pub alloc after ty dest make code}
+    (h :
+      pub.Bounded alloc.nextSlot ∧ DestPub pub dest ∧ ∀ t, SafeFlat pub (make t) (pub.set t False))
+    (hlow : Lower.toDest .w64 ty dest make alloc = .ok (code, after)) :
+    SafeFlat pub code (pub.clear (destWrites dest)) := by
   cases dest with
   | none =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
@@ -1937,19 +1723,16 @@ public theorem safe_toDest {s : SafeIn} {req : ToDestReq} {code : Flat.Stmt} (h 
   | slot n =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
     exact
-      (h.makeSafe n).weaken_post fun k ⟨hk, hne⟩ => by
+      (h.2.2 n).weaken_post fun k ⟨hk, hne⟩ => by
         simp [destWrites] at hne
         simp [hne, hk]
   | _ =>
-    simp only [Lower.toDest] at hlow
-    obtain ⟨c₂, a₂, hcp⟩ := mBind_ok (freshSlot_bind_ok hlow)
+    obtain ⟨c₂, a₂, hcp⟩ := mBind_ok (freshSlot_bind_ok (by simpa only [Lower.toDest] using hlow))
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hcp.2
     exact
-      .seq ((h.makeSafe alloc.nextSlot).drop_noBr h.bounded (Nat.le_refl _))
-        (safe_copy (s := ⟨pub, { alloc with nextSlot := alloc.nextSlot + 1 }, a₂⟩) (req :=
-          ⟨ty, .word (.slot alloc.nextSlot), _⟩)
-          ⟨SlotSet.bounded_mono h.bounded (Nat.le_succ _), by rintro _ _ ⟨⟩, h.destPub, by
-            rintro _ _ _ ⟨⟩ _⟩
+      .seq ((h.2.2 alloc.nextSlot).drop_noBr h.1 (Nat.le_refl _))
+        (safe_copy
+          ⟨SlotSet.bounded_mono h.1 (Nat.le_succ _), by rintro _ _ ⟨⟩, h.2.1, by rintro _ _ _ ⟨⟩ _⟩
           hcp.1)
 
 /-- Proof-only outcome of `safe_tempFor`, recording safety, memory slot placement, and freshness
@@ -1968,30 +1751,27 @@ public structure SafeTempOut (pub : SlotSet) (alloc after : Alloc) (code : Flat.
   slotsGe : ∀ n ∈ destSlots dest, alloc.nextSlot ≤ n
 
 /-- `Lower.tempFor` is `SafeFlat` and satisfies `SafeTempOut`. -/
-public theorem safe_tempFor {s : SafeIn} {ty : Ty} {res : Flat.Stmt × Dest × Src}
-    (hlow : Lower.tempFor .w64 ty s.alloc = .ok (res, s.after)) :
-    SafeTempOut s.pub s.alloc s.after res.1 res.2.1 res.2.2 := by
-  rcases s with ⟨pub, alloc, after⟩
+public theorem safe_tempFor {pub alloc after ty res}
+    (hlow : Lower.tempFor .w64 ty alloc = .ok (res, after)) :
+    SafeTempOut pub alloc after res.1 res.2.1 res.2.2 := by
   rcases res with ⟨code, dest, src⟩
-  dsimp only at *
   cases ty with
   | unit =>
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 hlow
     exact ⟨.skip, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by simp [destSlots]⟩
   | scalar sc =>
     have hn : ¬(Width.w64.bytes < sc.bytes .w64) := by cases sc <;> decide
-    simp only [Lower.tempFor, hn, ↓reduceIte] at hlow
-    obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok hlow
+    obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok (by simpa only [Lower.tempFor, hn, ↓reduceIte] using hlow)
     exact ⟨.skip, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by simp [destSlots]⟩
   | ref _ _ =>
-    simp only [Lower.tempFor] at hlow
-    obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok hlow
+    obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok (by simpa only [Lower.tempFor] using hlow)
     exact ⟨.skip, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by simp [destSlots]⟩
-  | slice _ _ =>
-    simp only [Lower.tempFor] at hlow
-    obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok (freshSlot_bind_ok hlow)
+  | slice _
+    _ =>
+    obtain ⟨⟨⟩, rfl⟩ :=
+      freshSlot_pure_ok (freshSlot_bind_ok (by simpa only [Lower.tempFor] using hlow))
     exact
-      ⟨.skip, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, fun n hn => by
+      ⟨.skip, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, by rintro _ _ ⟨⟩, fun _ hn => by
         simp [destSlots] at hn
         omega⟩
   | arr _ _
@@ -2001,66 +1781,25 @@ public theorem safe_tempFor {s : SafeIn} {ty : Ty} {res : Flat.Stmt × Dest × S
     obtain ⟨off, a₁, had⟩ := mBind_ok (by simpa only [Lower.tempFor] using hlow)
     obtain ⟨⟨⟩, rfl⟩ := freshSlot_pure_ok had.2
     have hns := (allocData_ok had.1).2.2
-    exact
-      ⟨.frameAddr, fun _ _ h => by
-        cases h
-        exact hns, fun _ _ h => by
-        cases h
-        rfl, fun _ _ h => by
-        cases h
-        simp [hns], fun n hn => by
-        simp [destSlots] at hn
-        omega⟩
-
-/-- Preconditions for `safe_emitReturn`. This is proof-only evidence. -/
-public structure EmitReturnOk (s : SafeScopeIn) (src : Src) : Prop where
-  /-- scope targets 64-bit Flat and `s.pub` is bounded by `s.alloc.nextSlot` -/
-  scopeOk : s.Ok
-  /-- any hidden return pointer slot lies in `s.pub` -/
-  hiddenPub : ∀ bytes, s.scope.result = .hidden bytes → s.pub s.scope.hiddenSlot
-  /-- any memory source has its base slot in `s.pub` -/
-  srcPub : SrcPub s.pub src
-
-/-- Word-result memory-source branch of `safe_emitReturn`. -/
-private theorem safe_emitReturn_words_mem {s : SafeScopeIn} {post a o n bytes code} (hs : s.Ok)
-    (ha : s.pub a) (hr : s.scope.result = .words n bytes)
-    (hlow : Lower.emitReturn s.scope (.mem a o) s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code post := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
-  have hsw := hs.width
-  have hb := hs.bounded
-  dsimp only at hsw hb ha hr hlow ⊢
-  simp only [Lower.emitReturn, hr, hsw, show Width.w64.bytes = 8 by rfl] at hlow
-  obtain ⟨c₁, a₁, hfirst⟩ := mBind_ok (freshSlot_bind_ok hlow)
-  obtain ⟨hf, hle₁⟩ :=
-    safe_bytesToWord (s := ⟨pub, { alloc with nextSlot := alloc.nextSlot + 1 }, a₁⟩)
-      ⟨SlotSet.bounded_mono hb (Nat.le_succ _), ha, hb⟩ hfirst.1
-  have hb₁ := SlotSet.bounded_mono hb (Nat.le_trans (Nat.le_succ _) hle₁)
-  have hrest := hfirst.2
-  split at hrest
-  · split at hrest <;> (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hrest)
-    · exact .seq hf (.seq (safe_sext32 _ _) .ret)
-    · exact .seq hf .ret
-  · obtain ⟨c₂, a₂, hsec⟩ := mBind_ok (freshSlot_bind_ok hrest)
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hsec.2
-    exact
-      .seq hf
-        (.seq
-          (safe_bytesToWord (s := ⟨pub, { a₁ with nextSlot := a₁.nextSlot + 1 }, a₂⟩)
-              ⟨SlotSet.bounded_mono hb₁ (Nat.le_succ _), ha, hb₁⟩ hsec.1).1
-          .ret)
+    refine ⟨.frameAddr, ?_, ?_, ?_, fun _ hn => ?_⟩
+    · rintro _ _ ⟨⟩
+      exact hns
+    · rintro _ _ ⟨⟩
+      rfl
+    · rintro _ _ ⟨⟩
+      simp [hns]
+    · simp [destSlots] at hn
+      omega
 
 /-- `Lower.emitReturn` is `SafeFlat` into any postcondition when source and hidden slots are
 public. -/
-public theorem safe_emitReturn {s : SafeScopeIn} {post : SlotSet} {src : Src} {code : Flat.Stmt}
-    (h : EmitReturnOk s src) (hlow : Lower.emitReturn s.scope src s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code post := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
-  have hsw := h.scopeOk.width
-  have hb := h.scopeOk.bounded
-  have hhid := h.hiddenPub
-  have hsrc := h.srcPub
-  dsimp only [SrcPub] at *
+public theorem safe_emitReturn {pub scope alloc after post src code}
+    (h :
+      scope.width = .w64 ∧
+        pub.Bounded alloc.nextSlot ∧
+        (∀ bytes, scope.result = .hidden bytes → pub scope.hiddenSlot) ∧ SrcPub pub src)
+    (hlow : Lower.emitReturn scope src alloc = .ok (code, after)) : SafeFlat pub code post := by
+  rcases h with ⟨hsw, hb, hhid, hsrc⟩
   cases hr : scope.result with
   | none =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [Lower.emitReturn, hr] using hlow)
@@ -2078,9 +1817,24 @@ public theorem safe_emitReturn {s : SafeScopeIn} {post : SlotSet} {src : Src} {c
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [Lower.emitReturn, hr] using hlow)
       exact .ret
     | mem a o =>
-      exact
-        safe_emitReturn_words_mem (s := ⟨⟨pub, alloc, after⟩, scope⟩) ⟨hsw, hb⟩ (hsrc a o rfl) hr
-          hlow
+      simp only [Lower.emitReturn, hr, hsw, show Width.w64.bytes = 8 by rfl] at hlow
+      obtain ⟨c₁, a₁, hfirst⟩ := mBind_ok (freshSlot_bind_ok hlow)
+      obtain ⟨hf, hle₁⟩ :=
+        safe_bytesToWord ⟨SlotSet.bounded_mono hb (Nat.le_succ _), hsrc a o rfl, hb⟩ hfirst.1
+      have hb₁ := SlotSet.bounded_mono hb (Nat.le_trans (Nat.le_succ _) hle₁)
+      have hrest := hfirst.2
+      split at hrest
+      · split at hrest <;> (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hrest)
+        · exact .seq hf (.seq (safe_sext32 _ _) .ret)
+        · exact .seq hf .ret
+      · obtain ⟨c₂, a₂, hsec⟩ := mBind_ok (freshSlot_bind_ok hrest)
+        obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hsec.2
+        exact
+          .seq hf
+            (.seq
+              (safe_bytesToWord ⟨SlotSet.bounded_mono hb₁ (Nat.le_succ _), hsrc a o rfl, hb₁⟩
+                  hsec.1).1
+              .ret)
     | _ => simp [Lower.emitReturn, hr, M.refuse_ok] at hlow
   | hidden bytes =>
     cases src with
@@ -2088,198 +1842,114 @@ public theorem safe_emitReturn {s : SafeScopeIn} {post : SlotSet} {src : Src} {c
       o =>
       obtain ⟨c₁, a₁, hc⟩ := mBind_ok (by simpa only [Lower.emitReturn, hr] using hlow)
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hc.2
-      have hc64 :
-        Lower.copy .w64 scope.resultTy (.mem a o) (.mem scope.hiddenSlot 0) alloc =
-          .ok (c₁, a₁) := by
-        rw [← hsw]
-        exact hc.1
       exact
         .seq
-          (safe_copy (s := ⟨pub, alloc, a₁⟩) (req :=
-            ⟨scope.resultTy, .mem a o, .mem scope.hiddenSlot 0⟩)
-            ⟨hb, fun _ _ hm => by
-              cases hm
-              exact hsrc a o rfl, fun _ _ hm => by
-              cases hm
-              exact hhid bytes hr, by rintro _a _o _g _h ⟨⟩⟩
-            hc64)
+          (safe_copy (src := .mem a o) (dest := .mem scope.hiddenSlot 0)
+            ⟨hb, fun _ _ hm =>
+              match hm with
+              | rfl => hsrc a o rfl,
+              fun _ _ hm =>
+              match hm with
+              | rfl => hhid bytes hr,
+              by rintro _a _o _g _h ⟨⟩⟩
+            (by
+              rw [← hsw]
+              exact hc.1))
           .ret
     | _ => simp [Lower.emitReturn, hr, M.refuse_ok] at hlow
 
-/-- Inputs specifying one `Lower.lowerParams` call. This is data. -/
-public structure ParamsIn where
-  /-- body expression whose borrow usage governs parameter spilling -/
-  body : Exp
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- remaining ABI parameter classes -/
-  clss : List ParamClass
-  /-- next ABI parameter slot index -/
-  slot : Nat
-  /-- total parameter count -/
-  count : Nat
-
-/-- Inputs specifying one spilled word parameter in `safe_lowerParams_spill`. This is data. -/
-private structure ParamsSpill extends ParamsIn where
-  /-- Core type of the spilled parameter -/
-  ty : Ty
-  /-- byte size of the spilled ABI word -/
-  bytes : Nat
-
-/-- Spill-to-frame helper for `safe_lowerParams`. -/
-private theorem safe_lowerParams_spill {p : ParamsSpill} {a a' : Alloc} {out : Lower.Params}
-    (ih :
-      ∀ {a₁ a₂ rest},
-        Lower.lowerParams .w64 p.body p.tys p.clss (p.slot + (ParamClass.word p.bytes).wordCount)
-              p.count a₁ =
-            .ok (rest, a₂) →
-          SafeFlat (fun _ => False) rest.entry (fun _ => False))
-    (hs :
-      (do
-            let off ← allocData .w64 p.ty
-            let t ← freshSlot
-            let st ← Lower.wordToBytes 8 p.bytes (.slot p.slot) t 0
-            let pair ← pure (Var.mk p.ty (.frame off) false, seqs [.frameAddr t off, st])
-            let rest ←
-              Lower.lowerParams .w64 p.body p.tys p.clss
-                  (p.slot + (ParamClass.word p.bytes).wordCount) p.count
-            pure (Lower.Params.mk (pair.1 :: rest.vars) (pair.2.seq rest.entry)) : M Lower.Params)
-          a =
-        .ok (out, a')) :
-    SafeFlat (fun _ => False) out.entry (fun _ => False) := by
-  have hwb1 :
-    ∀ {a_d : Alloc}, (SlotSet.add (fun _ => False) a_d.nextSlot).Bounded (a_d.nextSlot + 1) :=
-    SlotSet.bounded_add (fun _ => False.elim) (Nat.le_refl _)
-  obtain ⟨off, a₁, h1⟩ := mBind_ok hs
-  obtain ⟨st, a₂, h3⟩ := mBind_ok (freshSlot_bind_ok h1.2)
-  obtain ⟨rest, a₃, h5⟩ := mBind_ok (mPure_bind_ok h3.2)
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h5.2
-  exact
-    .seq
-      (SafeFlatBr.seq .frameAddr
-          (safe_wordToBytes (s :=
-            ⟨SlotSet.add (fun _ => False) a₁.nextSlot, { a₁ with nextSlot := a₁.nextSlot + 1 }, a₂⟩)
-            hwb1 (by simp) h3.1)).drop_add
-      (ih h5.1)
-
-/-- Spilled wide-parameter branch of `safe_lowerParams`. -/
-private theorem safe_lowerParams_wide {p : ParamsIn} {ty : Ty} {a a' : Alloc} {out : Lower.Params}
-    (ih :
-      ∀ {a₁ a₂ rest},
-        Lower.lowerParams .w64 p.body p.tys p.clss (p.slot + ParamClass.wide.wordCount) p.count a₁ =
-            .ok (rest, a₂) →
-          SafeFlat (fun _ => False) rest.entry (fun _ => False))
+/-- Word-spill step helper for `safe_lowerParams`. -/
+private theorem safe_lowerParam_spill {ty bytes slot alloc after} {rest : M Lower.Params} {out}
+    (hrest : ∀ {p a a'}, rest a = .ok (p, a') → SafeFlat (fun _ => False) p.entry (fun _ => False))
     (hs :
       (do
             let off ← allocData .w64 ty
             let t ← freshSlot
-            let s1 ← Lower.wordToBytes 8 8 (.slot p.slot) t 0
-            let s2 ← Lower.wordToBytes 8 8 (.slot (p.slot + 1)) t 8
-            let pair ← pure (Var.mk ty (.frame off) false, seqs [.frameAddr t off, s1, s2])
-            let rest ←
-              Lower.lowerParams .w64 p.body p.tys p.clss (p.slot + ParamClass.wide.wordCount)
-                  p.count
-            pure (Lower.Params.mk (pair.1 :: rest.vars) (pair.2.seq rest.entry)) : M Lower.Params)
-          a =
-        .ok (out, a')) :
+            let st ← Lower.wordToBytes 8 bytes (.slot slot) t 0
+            let pair ← pure (Var.mk ty (.frame off) false, seqs [.frameAddr t off, st])
+            let r ← rest
+            pure (Lower.Params.mk (pair.1 :: r.vars) (pair.2.seq r.entry)) : M Lower.Params)
+          alloc =
+        .ok (out, after)) :
     SafeFlat (fun _ => False) out.entry (fun _ => False) := by
-  have hwb1 :
-    ∀ {a_d : Alloc}, (SlotSet.add (fun _ => False) a_d.nextSlot).Bounded (a_d.nextSlot + 1) :=
-    SlotSet.bounded_add (fun _ => False.elim) (Nat.le_refl _)
   obtain ⟨off, a₁, h1⟩ := mBind_ok hs
-  obtain ⟨s1, a₂, h3⟩ := mBind_ok (freshSlot_bind_ok h1.2)
-  obtain ⟨s2, a₃, h4⟩ := mBind_ok h3.2
-  obtain ⟨rest, a₄, h6⟩ := mBind_ok (mPure_bind_ok h4.2)
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h6.2
+  obtain ⟨st, a₂, h3⟩ := mBind_ok (freshSlot_bind_ok h1.2)
+  obtain ⟨r, a₃, h5⟩ := mBind_ok (mPure_bind_ok h3.2)
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h5.2
   exact
     .seq
       (SafeFlatBr.seq .frameAddr
-          (.seq
-            (safe_wordToBytes (s :=
-              ⟨SlotSet.add (fun _ => False) a₁.nextSlot, { a₁ with nextSlot := a₁.nextSlot + 1 },
-                a₂⟩)
-              hwb1 (by simp) h3.1)
-            (safe_wordToBytes (s := ⟨SlotSet.add (fun _ => False) a₁.nextSlot, a₂, a₃⟩)
-              (SlotSet.bounded_mono hwb1 (grows_wordToBytes' h3.1).slots) (by simp) h4.1))).drop_add
-      (ih h6.1)
+          (safe_wordToBytes (pub := SlotSet.add (fun _ => False) a₁.nextSlot)
+            (SlotSet.bounded_add (fun _ => False.elim) (Nat.le_refl _)) (by simp) h3.1)).drop_add
+      (hrest h5.1)
 
 /-- `Lower.lowerParams` entry code is `SafeFlat` from an empty public slot set. -/
-public theorem safe_lowerParams {p : ParamsIn} {alloc after : Alloc} {params : Lower.Params}
-    (h : Lower.lowerParams .w64 p.body p.tys p.clss p.slot p.count alloc = .ok (params, after)) :
+public theorem safe_lowerParams {body tys clss slot count alloc after params}
+    (h : Lower.lowerParams .w64 body tys clss slot count alloc = .ok (params, after)) :
     SafeFlat (fun _ => False) params.entry (fun _ => False) := by
-  have go :
-    ∀ tys clss {slot alloc after params},
-      Lower.lowerParams .w64 p.body tys clss slot p.count alloc = .ok (params, after) →
-        SafeFlat (fun _ => False) params.entry (fun _ => False) := by
-    intro tys
-    induction tys with
+  induction tys generalizing clss slot alloc after params with
+  | nil =>
+    cases clss with
     | nil =>
-      intro clss slot alloc after params h
-      cases clss with
-      | nil =>
-        obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h
-        exact .skip
-      | cons _ _ => simp [Lower.lowerParams, M.refuse_ok] at h
-    | cons ty tys ih =>
-      intro clss slot alloc after params h
-      cases clss with
-      | nil => simp [Lower.lowerParams, M.refuse_ok] at h
-      | cons cls clss =>
-        simp only [Lower.lowerParams] at h
-        cases cls with
-        | none
-        | ref
-        | slice =>
-          obtain ⟨rest, a₁, h2⟩ := mBind_ok (mPure_bind_ok h)
-          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-          exact .seq .skip (ih clss h2.1)
-        | word bytes =>
-          cases ty with
-          | scalar s =>
-            dsimp only at h
-            split at h
-            · exact
-                safe_lowerParams_spill (p := ⟨⟨p.body, tys, clss, slot, p.count⟩, .scalar s, bytes⟩)
-                  (fun hr => ih clss hr) h
-            · obtain ⟨rest, a₁, h2⟩ := mBind_ok (mPure_bind_ok h)
-              obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-              exact .seq ((safe_canonOf s slot).weaken_post fun _ => False.elim) (ih clss h2.1)
-          | _ =>
-            exact
-              safe_lowerParams_spill (p := ⟨⟨p.body, tys, clss, slot, p.count⟩, _, bytes⟩)
-                (fun hr => ih clss hr) h
-        | wide =>
+      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h
+      exact .skip
+    | cons _ _ => simp [Lower.lowerParams, M.refuse_ok] at h
+  | cons ty tys ih =>
+    cases clss with
+    | nil => simp [Lower.lowerParams, M.refuse_ok] at h
+    | cons cls clss =>
+      simp only [Lower.lowerParams] at h
+      cases cls with
+      | none
+      | ref
+      | slice =>
+        obtain ⟨rest, _, h2⟩ := mBind_ok (mPure_bind_ok h)
+        obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
+        exact .seq .skip (ih h2.1)
+      | word bytes =>
+        cases ty with
+        | scalar s =>
           dsimp only at h
           split at h
-          · exact
-              safe_lowerParams_wide (p := ⟨p.body, tys, clss, slot, p.count⟩) (fun hr => ih clss hr)
-                h
-          · obtain ⟨rest, a₁, h2⟩ := mBind_ok (mPure_bind_ok h)
+          · exact safe_lowerParam_spill (fun hr => ih hr) h
+          · obtain ⟨rest, _, h2⟩ := mBind_ok (mPure_bind_ok h)
             obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-            exact .seq .skip (ih clss h2.1)
-  exact go p.tys p.clss h
-
-/-- Inputs specifying one `Lower.argWords` call. This is data. -/
-private structure ArgWordReq where
-  /-- whether the callee uses the C calling convention -/
-  cCall : Bool
-  /-- ABI class of the argument -/
-  cls : ParamClass
-  /-- Core atom passed as the argument -/
-  atom : Atom
+            exact .seq ((safe_canonOf s slot).weaken_post fun _ => False.elim) (ih h2.1)
+        | _ => exact safe_lowerParam_spill (fun hr => ih hr) h
+      | wide =>
+        dsimp only at h
+        split at h
+        · obtain ⟨off, a₁, h1⟩ := mBind_ok h
+          obtain ⟨s1, a₂, h3⟩ := mBind_ok (freshSlot_bind_ok h1.2)
+          obtain ⟨s2, a₃, h4⟩ := mBind_ok h3.2
+          obtain ⟨rest, _, h6⟩ := mBind_ok (mPure_bind_ok h4.2)
+          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h6.2
+          have hwb1 :=
+            SlotSet.bounded_add (p := fun _ => False) (n := a₁.nextSlot) (fun _ => False.elim)
+              (Nat.le_refl _)
+          exact
+            .seq
+              (SafeFlatBr.seq .frameAddr
+                  (.seq
+                    (safe_wordToBytes (pub := SlotSet.add (fun _ => False) a₁.nextSlot) hwb1
+                      (by simp) h3.1)
+                    (safe_wordToBytes (pub := SlotSet.add (fun _ => False) a₁.nextSlot)
+                      (SlotSet.bounded_mono hwb1 (grows_wordToBytes' h3.1).slots) (by simp)
+                      h4.1))).drop_add
+              (ih h6.1)
+        · obtain ⟨rest, _, h2⟩ := mBind_ok (mPure_bind_ok h)
+          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
+          exact .seq .skip (ih h2.1)
 
 /-- `Lower.argWords` on a word-classed argument is `SafeFlat`. -/
-private theorem safe_argWords_word {s : SafeScopeIn} {req : ArgWordReq} {bytes : Nat}
-    {res : Flat.Stmt × List Flat.Operand} (hs : s.Ok)
-    (hlow : Lower.argWords s.scope req.cCall (.word bytes) req.atom s.alloc = .ok (res, s.after)) :
-    SafeFlat s.pub res.1 s.pub := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
+private theorem safe_argWords_word {pub scope alloc after cCall bytes atom res}
+    (hsw : scope.width = .w64) (hb : pub.Bounded alloc.nextSlot)
+    (hlow : Lower.argWords scope cCall (.word bytes) atom alloc = .ok (res, after)) :
+    SafeFlat pub res.1 pub := by
   rcases res with ⟨code, ws⟩
-  obtain ⟨hsw, hb⟩ := hs
-  dsimp only at *
   obtain ⟨res₁, mid, hstep⟩ := mBind_ok (by simpa only [Lower.argWords] using hlow)
   rcases res₁ with ⟨c₁, src, ty⟩
-  have hsrcOut := safe_atomSrc_step (s := ⟨⟨pub, alloc, mid⟩, scope⟩) hb hstep.1
+  have hsrcOut := safe_atomSrc_step (pub := pub) hb hstep.1
   have hg := grows_atomSrc' hstep.1
   have htail := hstep.2
   cases src with
@@ -2299,8 +1969,7 @@ private theorem safe_argWords_word {s : SafeScopeIn} {req : ArgWordReq} {bytes :
     have haddr := hsrcOut.memSlot addr off rfl
     subst haddr
     have hrd_sf :=
-      (safe_bytesToWord (s :=
-          ⟨pub.add alloc.nextSlot, { mid with nextSlot := mid.nextSlot + 1 }, a₂⟩)
+      (safe_bytesToWord (pub := pub.add alloc.nextSlot)
           ⟨SlotSet.bounded_mono hsrcOut.bounded (Nat.le_succ _), by simp, hsrcOut.bounded⟩
           hrd.1).1.drop_add
     have hrest := hrd.2
@@ -2311,16 +1980,12 @@ private theorem safe_argWords_word {s : SafeScopeIn} {req : ArgWordReq} {bytes :
       exact .seq hsrcOut.safe hrd_sf
   | _ => exact (M.refuse_ok.1 htail).elim
 
-/-- `Lower.argWords` is `SafeFlat` and preserves `s.pub`. -/
-private theorem safe_argWords {s : SafeScopeIn} {req : ArgWordReq}
-    {res : Flat.Stmt × List Flat.Operand} (hs : s.Ok)
-    (hlow : Lower.argWords s.scope req.cCall req.cls req.atom s.alloc = .ok (res, s.after)) :
-    SafeFlat s.pub res.1 s.pub := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
-  rcases req with ⟨cCall, cls, atom⟩
+/-- `Lower.argWords` is `SafeFlat` and preserves `pub`. -/
+private theorem safe_argWords {pub scope alloc after cCall cls atom res} (hsw : scope.width = .w64)
+    (hb : pub.Bounded alloc.nextSlot)
+    (hlow : Lower.argWords scope cCall cls atom alloc = .ok (res, after)) :
+    SafeFlat pub res.1 pub := by
   rcases res with ⟨code, ws⟩
-  obtain ⟨hsw, hb⟩ := hs
-  dsimp only at *
   cases cls with
   | none =>
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 hlow
@@ -2328,23 +1993,20 @@ private theorem safe_argWords {s : SafeScopeIn} {req : ArgWordReq}
   | ref =>
     obtain ⟨res₁, mid, hstep⟩ := mBind_ok (by simpa only [Lower.argWords] using hlow)
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 hstep.2
-    exact safe_atomOperand (s := ⟨⟨pub, alloc, mid⟩, scope⟩) ⟨hsw, hb⟩ hstep.1
+    exact safe_atomOperand hsw hb hstep.1
   | slice =>
     obtain ⟨res₁, mid, hstep⟩ := mBind_ok (by simpa only [Lower.argWords] using hlow)
     rcases res₁ with ⟨c₁, src, ty⟩
     have htail := hstep.2
     cases src <;> try simp [M.refuse_ok] at htail
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 htail
-    exact (safe_atomSrc_step (s := ⟨⟨pub, alloc, mid⟩, scope⟩) hb hstep.1).safe
-  | word bytes =>
-    exact
-      safe_argWords_word (s := ⟨⟨pub, alloc, after⟩, scope⟩) (req := ⟨cCall, .word bytes, atom⟩)
-        ⟨hsw, hb⟩ hlow
+    exact (safe_atomSrc_step (pub := pub) hb hstep.1).safe
+  | word bytes => exact safe_argWords_word hsw hb hlow
   | wide =>
     obtain ⟨resW, aW, hwide⟩ := mBind_ok (by simpa only [Lower.argWords, atomWide] using hlow)
     obtain ⟨resS, mid, hsrc⟩ := mBind_ok hwide.1
     rcases resS with ⟨c₁, src, ty⟩
-    have hsrcOut := safe_atomSrc_step (s := ⟨⟨pub, alloc, mid⟩, scope⟩) hb hsrc.1
+    have hsrcOut := safe_atomSrc_step (pub := pub) hb hsrc.1
     have htail := hsrc.2
     cases src with
     | wide _ _ =>
@@ -2366,52 +2028,27 @@ private theorem safe_argWords {s : SafeScopeIn} {req : ArgWordReq}
               ((SafeFlatBr.load (by simp)).drop_noBr hsrcOut.bounded (Nat.le_succ _)))).drop_add
     | _ => exact (M.refuse_ok.1 htail).elim
 
-/-- Inputs specifying one `Lower.argsWords` call. This is data. -/
-public structure ArgsWordsReq where
-  /-- whether the callee uses the C calling convention -/
-  cCall : Bool
-  /-- ABI classes of the arguments -/
-  clss : List ParamClass
-  /-- Core atoms passed as arguments -/
-  args : List Atom
-
-/-- `Lower.argsWords` is `SafeFlat` and preserves `s.pub`. -/
-public theorem safe_argsWords {s : SafeScopeIn} {req : ArgsWordsReq}
-    {res : Flat.Stmt × List Flat.Operand} (hs : s.Ok)
-    (hlow : Lower.argsWords s.scope req.cCall req.clss req.args s.alloc = .ok (res, s.after)) :
-    SafeFlat s.pub res.1 s.pub := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
-  rcases req with ⟨cCall, clss, args⟩
-  obtain ⟨hw, hb⟩ := hs
-  dsimp only at *
-  have go :
-    ∀ clss args alloc after res,
-      pub.Bounded alloc.nextSlot →
-        Lower.argsWords scope cCall clss args alloc = .ok (res, after) →
-        SafeFlat pub res.1 pub := by
-    intro clss
-    induction clss with
+/-- `Lower.argsWords` is `SafeFlat` and preserves `pub`. -/
+public theorem safe_argsWords {pub scope alloc after cCall clss args res} (hsw : scope.width = .w64)
+    (hb : pub.Bounded alloc.nextSlot)
+    (hlow : Lower.argsWords scope cCall clss args alloc = .ok (res, after)) :
+    SafeFlat pub res.1 pub := by
+  induction clss generalizing args alloc after res with
+  | nil =>
+    cases args with
     | nil =>
-      intro args alloc after res _ h
-      cases args with
-      | nil =>
-        obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 h
-        exact .skip
-      | cons _ _ => simp [Lower.argsWords, M.refuse_ok] at h
-    | cons c cs ih =>
-      intro args alloc after res hb' h
-      cases args with
-      | nil => simp [Lower.argsWords, M.refuse_ok] at h
-      | cons a as =>
-        obtain ⟨r₁, a₁, h1⟩ := mBind_ok (by simpa only [Lower.argsWords] using h)
-        obtain ⟨r₂, a₂, h2⟩ := mBind_ok h1.2
-        obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 h2.2
-        have hg := grows_argWords scope cCall c a alloc r₁ a₁ h1.1
-        exact
-          .seq
-            (safe_argWords (s := ⟨⟨pub, alloc, a₁⟩, scope⟩) (req := ⟨cCall, c, a⟩) ⟨hw, hb'⟩ h1.1)
-            (ih as a₁ a₂ r₂ (SlotSet.bounded_mono hb' hg.slots) h2.1)
-  exact go clss args alloc after res hb hlow
+      obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 hlow
+      exact .skip
+    | cons _ _ => simp [Lower.argsWords, M.refuse_ok] at hlow
+  | cons c cs ih =>
+    cases args with
+    | nil => simp [Lower.argsWords, M.refuse_ok] at hlow
+    | cons a as =>
+      obtain ⟨r₁, a₁, h1⟩ := mBind_ok (by simpa only [Lower.argsWords] using hlow)
+      obtain ⟨r₂, a₂, h2⟩ := mBind_ok h1.2
+      obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 h2.2
+      have hg := grows_argWords scope cCall c a alloc r₁ a₁ h1.1
+      exact .seq (safe_argWords hsw hb h1.1) (ih (SlotSet.bounded_mono hb hg.slots) h2.1)
 
 /-- Proof-only outcome of `safe_hiddenOf`, packaging the extended public slot set `pub'` together
 with safety of `hid.code` and `hid.copyOut`, monotonicity, boundedness, and destination
@@ -2429,36 +2066,14 @@ public structure SafeHiddenOut (pub pub' : SlotSet) (after : Alloc) (dest : Dest
   /-- any memory destination in `hid.dest` has its base slot in `pub'` -/
   destPub : DestPub pub' hid.dest
 
-/-- Inputs specifying one `Lower.hiddenOf` call. This is data. -/
-public structure HiddenReq where
-  /-- callee signature -/
-  sig : Sig
-  /-- ABI result class -/
-  res : ResultClass
-  /-- call destination -/
-  dest : Dest
-
-/-- Preconditions for `safe_hiddenOf`. This is proof-only evidence. -/
-public structure HiddenOk (s : SafeScopeIn) (dest : Dest) : Prop where
-  /-- scope targets 64-bit Flat and `s.pub` is bounded by `s.alloc.nextSlot` -/
-  scopeOk : s.Ok
-  /-- any memory destination has its base slot in `s.pub` -/
-  destPub : DestPub s.pub dest
-  /-- any `.pair` destination slot lies below `s.alloc.nextSlot` -/
-  pairLt : ∀ g, dest = .pair g → g < s.alloc.nextSlot
-
 /-- `Lower.hiddenOf` produces an extended public slot set satisfying `SafeHiddenOut`. -/
-public theorem safe_hiddenOf {s : SafeScopeIn} {req : HiddenReq} {hid : Hidden}
-    (h : HiddenOk s req.dest)
-    (hlow : Lower.hiddenOf s.scope req.sig req.res req.dest s.alloc = .ok (hid, s.after)) :
-    ∃ pub', SafeHiddenOut s.pub pub' s.after req.dest hid := by
-  rcases s with ⟨⟨pub, alloc, after⟩, scope⟩
-  rcases req with ⟨sig, res, dest⟩
-  have hsw := h.scopeOk.width
-  have hb := h.scopeOk.bounded
-  have hdest := h.destPub
-  have hpair_lt := h.pairLt
-  dsimp only [DestPub] at *
+public theorem safe_hiddenOf {pub scope alloc after sig res dest hid}
+    (h :
+      scope.width = .w64 ∧
+        pub.Bounded alloc.nextSlot ∧ DestPub pub dest ∧ ∀ g, dest = .pair g → g < alloc.nextSlot)
+    (hlow : Lower.hiddenOf scope sig res dest alloc = .ok (hid, after)) :
+    ∃ pub', SafeHiddenOut pub pub' after dest hid := by
+  rcases h with ⟨hsw, hb, hdest, hpair_lt⟩
   cases res with
   | none
   | words _ _ =>
@@ -2475,7 +2090,7 @@ public theorem safe_hiddenOf {s : SafeScopeIn} {req : HiddenReq} {hid : Hidden}
     obtain ⟨rfl, rfl⟩ : d = .mem a o ∧ a₁ = a₂ := by
       cases d <;> simp [memDest, M.pure_ok, M.refuse_ok] at hm
       exact ⟨by rw [hm.1.1.1, hm.1.1.2], hm.1.2⟩
-    have htOut := safe_tempFor (s := ⟨pub, alloc, a₁⟩) ht.1
+    have htOut := safe_tempFor (pub := pub) ht.1
     have ha_eq := htOut.memSlot a o rfl
     have hsrc_eq := htOut.memSrc a o rfl
     have ha_lt := htOut.memBound a o rfl
@@ -2488,8 +2103,7 @@ public theorem safe_hiddenOf {s : SafeScopeIn} {req : HiddenReq} {hid : Hidden}
         SlotSet.le_add _,
         SlotSet.bounded_mono (SlotSet.bounded_mono hb_a₁ (Nat.le_succ _))
           (grows_copy' hout.1).slots,
-        safe_copy (s := ⟨pub', { a₁ with nextSlot := a₁.nextSlot + 1 }, a₃⟩) (req :=
-          ⟨sig.result, .mem alloc.nextSlot 0, dest⟩)
+        safe_copy
           ⟨SlotSet.bounded_mono hb_a₁ (Nat.le_succ _), fun _ _ hm => by
             cases hm
             simp [pub'], fun b p hdp => .inr (hdest b p hdp), fun _ _ g hm hdg => by
@@ -2498,69 +2112,51 @@ public theorem safe_hiddenOf {s : SafeScopeIn} {req : HiddenReq} {hid : Hidden}
           hout.1,
         by rintro _ _ ⟨⟩⟩
 
-/-- Inputs specifying one `Lower.resultCodeOf` call. This is data. -/
-public structure ResultCodeReq where
-  /-- Core result type -/
-  ty : Ty
-  /-- ABI result class -/
-  res : ResultClass
-  /-- Flat destination slots receiving the return words -/
-  dsts : List Nat
-  /-- Core destination for the result value -/
-  dest : Dest
-
-/-- `Lower.resultCodeOf` is `SafeFlat` and clears only `destWrites req.dest`. -/
-public theorem safe_resultCodeOf {s : SafeIn} {req : ResultCodeReq} {code}
-    (hb : s.pub.Bounded s.alloc.nextSlot) (hd : DestPub s.pub req.dest)
-    (hlow :
-      Lower.resultCodeOf .w64 req.ty req.res req.dsts req.dest s.alloc = .ok (code, s.after)) :
-    SafeFlat s.pub code (s.pub.clear (destWrites req.dest)) := by
-  have hcl : s.pub.Le (s.pub.clear (destWrites req.dest)) := fun _ hk => hk.1
-  cases hr : req.res with
+/-- `Lower.resultCodeOf` is `SafeFlat` and clears only `destWrites dest`. -/
+public theorem safe_resultCodeOf {pub alloc after ty res dsts dest code}
+    (hb : pub.Bounded alloc.nextSlot) (hd : DestPub pub dest)
+    (hlow : Lower.resultCodeOf .w64 ty res dsts dest alloc = .ok (code, after)) :
+    SafeFlat pub code (pub.clear (destWrites dest)) := by
+  have hcl : pub.Le (pub.clear (destWrites dest)) := fun _ hk => hk.1
+  cases res with
   | none
   | hidden _ =>
-    rw [hr] at hlow
     obtain ⟨rfl, _⟩ := M.pure_ok.1 hlow
     exact SafeFlatBr.skip.weaken_post hcl
   | words count bytes =>
-    rw [hr] at hlow
-    match count, hds : req.dsts with
+    match count, dsts with
     | 1, [r] =>
-      rw [hds] at hlow
       simp only [Lower.resultCodeOf] at hlow
       split at hlow
-      · exact
-          safe_copy (s := s) (req := ⟨req.ty, .word (.slot r), req.dest⟩)
-            ⟨hb, by rintro _ _ ⟨⟩, hd, by rintro _ _ _ ⟨⟩ _⟩ hlow
-      · cases hde : req.dest with
+      · exact safe_copy ⟨hb, by rintro _ _ ⟨⟩, hd, by rintro _ _ _ ⟨⟩ _⟩ hlow
+      · cases hde : dest with
         | mem a o =>
           rw [hde] at hlow
           exact
-            (safe_wordToBytes (s := s) hb (hd a o hde)
+            (safe_wordToBytes hb (hd a o hde)
                   (by simpa [show Width.w64.bytes = 8 by rfl] using hlow)).weaken_post
               fun _ hk => hk.1
         | _ =>
           rw [hde] at hlow
           obtain ⟨rfl, _⟩ := M.pure_ok.1 hlow
           exact SafeFlatBr.skip.weaken_post fun _ hk => hk.1
-    | 2, [r1, r2] =>
-      rw [hds] at hlow
+    | 2,
+      [r1,
+        r2] =>
       simp only [Lower.resultCodeOf, not_isWide_w64, Bool.false_eq_true, ↓reduceIte] at hlow
-      cases hde : req.dest with
+      cases hde : dest with
       | mem a o =>
         rw [hde] at hlow
         obtain ⟨c₁, a₁, hlo⟩ := mBind_ok hlow
         obtain ⟨c₂, a₂, hhi⟩ := mBind_ok hlo.2
         obtain ⟨rfl, _⟩ := M.pure_ok.1 hhi.2
-        have hlo' : Lower.wordToBytes 8 8 (.slot r1) a o s.alloc = .ok (c₁, a₁) := by
+        have hlo' : Lower.wordToBytes 8 8 (.slot r1) a o alloc = .ok (c₁, a₁) := by
           simpa [show Width.w64.bytes = 8 by rfl] using hlo.1
-        have hhi' : Lower.wordToBytes 8 (bytes - 8) (.slot r2) a (o + 8) a₁ = .ok (c₂, a₂) := by
-          simpa [show Width.w64.bytes = 8 by rfl] using hhi.1
         exact
-          (SafeFlatBr.seq (safe_wordToBytes (s := ⟨s.pub, s.alloc, a₁⟩) hb (hd a o hde) hlo')
-                (safe_wordToBytes (s := ⟨s.pub, a₁, a₂⟩)
-                  (SlotSet.bounded_mono hb (grows_wordToBytes' hlo').slots) (hd a o hde)
-                  hhi')).weaken_post
+          (SafeFlatBr.seq (safe_wordToBytes hb (hd a o hde) hlo')
+                (safe_wordToBytes (SlotSet.bounded_mono hb (grows_wordToBytes' hlo').slots)
+                  (hd a o hde)
+                  (by simpa [show Width.w64.bytes = 8 by rfl] using hhi.1))).weaken_post
             fun _ hk => hk.1
       | _ =>
         rw [hde] at hlow
@@ -2568,7 +2164,6 @@ public theorem safe_resultCodeOf {s : SafeIn} {req : ResultCodeReq} {code}
         exact SafeFlatBr.skip.weaken_post fun _ hk => hk.1
     | 0, _ | _ + 3, _ | 1, [] | 1, _ :: _ :: _ | 2, [] | 2, [_] | 2,
       _ :: _ :: _ :: _ =>
-      rw [hds] at hlow
       obtain ⟨rfl, _⟩ := M.pure_ok.1 hlow
       exact SafeFlatBr.skip.weaken_post hcl
 
