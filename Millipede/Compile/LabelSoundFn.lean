@@ -2031,29 +2031,19 @@ private structure FnNonintTarget where
   /-- the function's declared label summary -/
   own : FnLabels
 
-/-- Every visit of a checked function body satisfies both `Typed` and `VisitRun`. -/
+/-- Every visit of a checked function body is typed. -/
 private theorem fn_body_visits_ok {t : FnNonintTarget} (prem : Premises t.labels t.env t.fn t.own)
     (o : Oracle) {e : TypeSound.FnEntry} (fit : Each PassedFits t.fn.sig.params e.passed)
     (he : Core.entryCells t.fn.sig.params e.passed 0 = some e.entry) :
-    (∀
-        x ∈
-          Borrow.NoAlias.visits ⟨.w64, t.env o, o⟩ t.fn.body
-            ⟨e.entry.params.reverse ++ e.entry.targets.reverse, e.world, 0⟩,
-        TypeSound.Typed ⟨.w64, t.env o, o⟩ x) ∧
-      (∀
-        x ∈
-          Borrow.NoAlias.visits ⟨.w64, t.env o, o⟩ t.fn.body
-            ⟨e.entry.params.reverse ++ e.entry.targets.reverse, e.world, 0⟩,
-        VisitRun ⟨.w64, t.env o, o⟩ x) := by
+    ∀
+      x ∈
+        Borrow.NoAlias.visits ⟨.w64, t.env o, o⟩ t.fn.body
+          ⟨e.entry.params.reverse ++ e.entry.targets.reverse, e.world, 0⟩,
+      TypeSound.Typed ⟨.w64, t.env o, o⟩ x := by
   have hprem : TypeSound.FnPremises ⟨.w64, t.env o, o⟩ t.fn :=
     ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
       prem.envOk.refFree sym o⟩
-  obtain ⟨tyB, ready⟩ := TypeSound.fn_entry_run (e := e) hprem fit he
-  exact
-    ⟨by
-      simpa only [Borrow.NoAlias.fnVisits, he] using
-        TypeSound.fn_typed hprem (world := e.world) fit,
-      visits_run ⟨.w64, t.env o, o⟩ t.fn.body _ _ tyB ready.bodyRun ready.bodyTyped⟩
+  simpa only [Borrow.NoAlias.fnVisits, he] using TypeSound.fn_typed hprem (world := e.world) fit
 
 /-- Data for deriving return-value agreement from `lockLens` and `FnAtOk`. This is data. -/
 private structure FnResultSite where
@@ -2151,9 +2141,9 @@ private theorem noninterferes_of_externs (t : FnNonintTarget)
         ⟨d₁.entry.params.reverse ++ d₁.entry.targets.reverse, w₁, 0⟩,
         ⟨d₂.entry.params.reverse ++ d₂.entry.targets.reverse, w₂, 0⟩, d₁.out, d₂.out⟩)
       (lens := LabelCheck.entryLens t.fn.sig.params)
-      ⟨prem.envOk, ext, agree, vis₁.1, vis₂.1, fun sym sig member own' inst'' hown =>
+      ⟨prem.envOk, ext, agree, vis₁, vis₂, fun sym sig member own' inst'' hown =>
         prem.callees sym sig member own' hown inst'', mk₁.bodyEq, mk₂.bodyEq⟩
-      ⟨atOk.bodyOk, srel, vis₁.2, vis₂.2⟩
+      ⟨atOk.bodyOk, srel⟩
   refine
     ⟨by
       rw [← mk₁.worldEq, ← mk₂.worldEq]
