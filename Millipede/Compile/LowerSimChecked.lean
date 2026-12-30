@@ -826,7 +826,7 @@ private theorem compute_sub_wide {c : WideOpCtx} {res : Val}
       omega
   · exact .inr ⟨rfl, mt hUn.1 (by omega)⟩
 
-/-- Arithmetic prefix (first 10 instructions) of 64-bit checked multiplication. -/
+/-- Arithmetic prefix of 64-bit checked multiplication computing the low limbs and carries. -/
 private def mulWideArithCode (c : WideOpCtx) : Flat.Stmt :=
   seqs
     [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
@@ -837,7 +837,7 @@ private def mulWideArithCode (c : WideOpCtx) : Flat.Stmt :=
       .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
       .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))]
 
-/-- Overflow-flag suffix (last 9 instructions) of 64-bit checked multiplication. -/
+/-- Overflow-flag suffix of 64-bit checked multiplication combining the five overflow conditions. -/
 private def mulWideFlagCode (c : WideOpCtx) : Flat.Stmt :=
   seqs
     [.bin (c.baseSlot + 11) .ne c.ahi (.imm 0), .bin (c.baseSlot + 12) .ne c.bhi (.imm 0),

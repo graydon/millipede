@@ -510,22 +510,22 @@ public theorem pair64_cmp_sle (a b : BitVec 64) :
 
 /-! ## Shared 4-limb 128-bit multiplication -/
 
-/-- Exact 4-limb schoolbook decomposition of `a.zeroExtend 128 * b.zeroExtend 128` into four 32-bit
-words. This is data. -/
-public structure Mul128Limbs (a b : BitVec 64) where
+/-- Exact 4-limb schoolbook decomposition of a 128-bit product into four 32-bit words. This is
+data. -/
+public structure Mul128Limbs where
   /-- low 32 bits of the 128-bit product -/
-  w0 : BitVec 32
+  limb0 : BitVec 32
   /-- bits 32..63 of the 128-bit product -/
-  w1 : BitVec 32
+  limb1 : BitVec 32
   /-- bits 64..95 of the 128-bit product -/
-  w2 : BitVec 32
+  limb2 : BitVec 32
   /-- bits 96..127 of the 128-bit product -/
-  w3 : BitVec 32
+  limb3 : BitVec 32
 
 /-- Computes the four 32-bit limbs of `a * b` using the exact 32-bit carry chain emitted by
 `binWideCode` and `lowerChecked`. -/
 @[expose]
-public def mul128Limbs (a b : BitVec 64) : Mul128Limbs a b :=
+public def mul128Limbs (a b : BitVec 64) : Mul128Limbs :=
   let p00l := lo32 a * lo32 b
   let p00h := Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)
   let p01l := lo32 a * hi32 b
@@ -569,8 +569,8 @@ private theorem add3_bv32_toNat (x y z : BitVec 32) :
   simp only [BitVec.toNat_add] at hc2 ⊢
   omega
 
-/-- Numeric sum of four 32-bit words (with the fourth at most 2) decomposes into a 32-bit word plus
-a carry of at most 3. -/
+/-- Numeric sum of four 32-bit words whose fourth addend is at most 2 decomposes into a 32-bit word
+plus a carry of at most 3. -/
 private theorem add4_bv32_toNat (x y z w : BitVec 32) (hw : w.toNat ≤ 2) :
     x.toNat + y.toNat + z.toNat + w.toNat =
         2 ^ 32 * (carry32 x y + carry32 (x + y) z + carry32 (x + y + z) w).toNat +
@@ -640,7 +640,8 @@ private theorem mul128_nat_sum (a b : BitVec 64) :
     let cmid := carry32 p00h p01l + carry32 (p00h + p01l) p10l
     let chi := carry32 p01h p10h + carry32 (p01h + p10h) p11l + carry32 (p01h + p10h + p11l) cmid
     a.toNat * b.toNat =
-        m.w0.toNat + 2 ^ 32 * m.w1.toNat + 2 ^ 64 * m.w2.toNat + 2 ^ 96 * (p11h.toNat + chi.toNat) ∧
+        m.limb0.toNat + 2 ^ 32 * m.limb1.toNat + 2 ^ 64 * m.limb2.toNat +
+          2 ^ 96 * (p11h.toNat + chi.toNat) ∧
       p11h.toNat + chi.toNat < 2 ^ 32 := by
   dsimp only [mul128Limbs]
   let p00h := Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)
@@ -675,7 +676,7 @@ private theorem mul128_nat_sum (a b : BitVec 64) :
 /-- Schoolbook 4-limb multiplication identity in `BitVec 128`. -/
 private theorem pair128_mul (a b : BitVec 64) :
     let m := mul128Limbs a b
-    pair64 m.w2 m.w3 ++ pair64 m.w0 m.w1 = a.zeroExtend 128 * b.zeroExtend 128 := by
+    pair64 m.limb2 m.limb3 ++ pair64 m.limb0 m.limb1 = a.zeroExtend 128 * b.zeroExtend 128 := by
   have hSum := mul128_nat_sum a b
   dsimp only [mul128Limbs] at hSum ⊢
   apply BitVec.eq_of_toNat_eq
@@ -700,10 +701,10 @@ public theorem pair64_mul (a b : BitVec 64) :
 
 /-- High 64 bits of 4-limb multiplication match `Flat.BinOp.mulhu.eval a b`. -/
 public theorem pair64_mulHi (a b : BitVec 64) :
-    pair64 (mul128Limbs a b).w2 (mul128Limbs a b).w3 = Flat.BinOp.mulhu.eval a b := by
+    pair64 (mul128Limbs a b).limb2 (mul128Limbs a b).limb3 = Flat.BinOp.mulhu.eval a b := by
   have hToNat := congrArg BitVec.toNat (pair128_mul a b)
   rw [pair128_toNat, mul128_toNat] at hToNat
-  have hLoLt := (pair64 (mul128Limbs a b).w0 (mul128Limbs a b).w1).isLt
+  have hLoLt := (pair64 (mul128Limbs a b).limb0 (mul128Limbs a b).limb1).isLt
   have hhiLt : a.toNat * b.toNat / 2 ^ 64 < 2 ^ 64 :=
     Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' a.isLt b.isLt)
   apply BitVec.eq_of_toNat_eq
@@ -738,8 +739,10 @@ public theorem mul_overflow_iff (a b : BitVec 64) :
   have hSum := mul128_nat_sum a b
   have h128 := congrArg BitVec.toNat (pair128_mul a b)
   rw [pair128_toNat, mul128_toNat] at h128
-  have hLoLt := (pair64 (mul128Limbs a b).w0 (mul128Limbs a b).w1).isLt
-  rw [show a.toNat * b.toNat < 2 ^ 64 ↔ (pair64 (mul128Limbs a b).w2 (mul128Limbs a b).w3).toNat = 0
+  have hLoLt := (pair64 (mul128Limbs a b).limb0 (mul128Limbs a b).limb1).isLt
+  rw [show
+      a.toNat * b.toNat < 2 ^ 64 ↔
+        (pair64 (mul128Limbs a b).limb2 (mul128Limbs a b).limb3).toNat = 0
       by omega,
     pair64_toNat]
   have hNeZero : ∀ x : BitVec 32, Flat.BinOp.ne.eval x 0#32 = 0#32 ↔ x = 0#32 := fun x => by

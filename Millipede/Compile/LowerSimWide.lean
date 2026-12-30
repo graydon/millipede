@@ -1580,7 +1580,52 @@ private def udiv64SubFrame (spec : Udiv64Spec) (sGe : Flat.State 32) : Flat.Fram
   let f4 := f3.set spec.remHi (Flat.BinOp.sub.eval (f3.slots spec.remHi) (f3.slots brw))
   f4.set spec.quotLo (Flat.BinOp.bor.eval (f4.slots spec.quotLo) 1#32)
 
-/-- Quotient and remainder limb values in `udiv64SubFrame` when the subtract branch is taken. -/
+/-- Algebraic limb identities for the next remainder and quotient when the subtract branch is
+taken. -/
+private theorem udiv64_sub_taken_pairs {dividend divisor iter : Nat}
+    (hMath : Udiv64StepMath dividend divisor iter)
+    (hle :
+      divisor ≤
+        2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
+          (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63) :
+    pair64
+          (lo32
+              (BitVec.ofNat 64
+                (2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
+                  (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63)) -
+            lo32 (BitVec.ofNat 64 divisor))
+          (hi32
+              (BitVec.ofNat 64
+                (2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
+                  (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63)) -
+            hi32 (BitVec.ofNat 64 divisor) -
+            borrow32
+              (lo32
+                (BitVec.ofNat 64
+                  (2 * ((dividend / 2 ^ (64 - iter)) % divisor) +
+                    (BitVec.ofNat 64 dividend <<< iter).toNat / 2 ^ 63)))
+              (lo32 (BitVec.ofNat 64 divisor))) =
+        BitVec.ofNat 64 ((dividend / 2 ^ (64 - (iter + 1))) % divisor) ∧
+      pair64 (lo32 (BitVec.ofNat 64 (2 * ((dividend / 2 ^ (64 - iter)) / divisor))) ||| 1#32)
+          (hi32 (BitVec.ofNat 64 (2 * ((dividend / 2 ^ (64 - iter)) / divisor)))) =
+        BitVec.ofNat 64 ((dividend / 2 ^ (64 - (iter + 1))) / divisor) := by
+  refine ⟨?_, ?_⟩
+  · rw [pair64_sub_borrow, sub_ofNat64_of_le hMath.remShiftLt64 hle, ← hMath.remNext,
+      ite_eq_left hle]
+  · have h0 := shl1_or_ofNat64 (b := 0) hMath.quotLt63 (by omega)
+    rw [BitVec.or_zero, Nat.add_zero] at h0
+    have h1 := shl1_or_ofNat64 (b := 1) hMath.quotLt63 (by omega)
+    have hOr := pair64_or (BitVec.ofNat 64 (2 * ((dividend / 2 ^ (64 - iter)) / divisor))) 1#64
+    rw [← hMath.quotNext, ite_eq_left hle, ← h1, h0]
+    simpa [lo32, hi32] using hOr
+
+/-- Post-branch frame with the incremented loop counter after `udiv64SubFrame`. -/
+private def udiv64SubNextFrame (spec : Udiv64Spec) (iter : Nat) (sGe : Flat.State 32) :
+    Flat.Frame 32 :=
+  (udiv64SubFrame spec sGe).set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))
+
+/-- Quotient and remainder limb values in `udiv64SubNextFrame` when the subtract branch is
+taken. -/
 private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
     (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
     (hState :
@@ -1588,18 +1633,16 @@ private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : F
         spec.divisor ≤
           2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
             (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63) :
-    let fNext :=
-      (udiv64SubFrame spec sGe).set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))
-    fNext.slots spec.quotLo =
+    (udiv64SubNextFrame spec iter sGe).slots spec.quotLo =
         lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor)) ∧
-      fNext.slots spec.quotHi =
+      (udiv64SubNextFrame spec iter sGe).slots spec.quotHi =
         hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor)) ∧
-      fNext.slots spec.remLo =
+      (udiv64SubNextFrame spec iter sGe).slots spec.remLo =
         lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor)) ∧
-      fNext.slots spec.remHi =
+      (udiv64SubNextFrame spec iter sGe).slots spec.remHi =
         hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor)) := by
   have hSh := hState.1.shifted
-  have hle := hState.2
+  have hPairs := udiv64_sub_taken_pairs hMath hState.2
   let brw := spec.alloc.nextSlot + 10
   let f1 :=
     sGe.frame.set brw (Flat.BinOp.ult.eval (sGe.frame.slots spec.remLo) (spec.denLo.eval sGe.frame))
@@ -1616,52 +1659,19 @@ private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : F
   have hqHi := req.quotHiLt
   have hrLo := req.remLoLt
   have hrHi := req.remHiLt
-  have hSubPair :
-    pair64
-        (lo32
-            (BitVec.ofNat 64
-              (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)) -
-          lo32 (BitVec.ofNat 64 spec.divisor))
-        (hi32
-            (BitVec.ofNat 64
-              (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)) -
-          hi32 (BitVec.ofNat 64 spec.divisor) -
-          borrow32
-            (lo32
-              (BitVec.ofNat 64
-                (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                  (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)))
-            (lo32 (BitVec.ofNat 64 spec.divisor))) =
-      BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor) := by
-    rw [pair64_sub_borrow, sub_ofNat64_of_le hMath.remShiftLt64 hle, ← hMath.remNext,
-      ite_eq_left hle]
-  have hQuotPair :
-    pair64
-        (lo32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) ||| 1#32)
-        (hi32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)))) =
-      BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor) := by
-    have h0 := shl1_or_ofNat64 (b := 0) hMath.quotLt63 (by omega)
-    rw [BitVec.or_zero, Nat.add_zero] at h0
-    have h1 := shl1_or_ofNat64 (b := 1) hMath.quotLt63 (by omega)
-    have hOr :=
-      pair64_or (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) 1#64
-    rw [← hMath.quotNext, ite_eq_left hle, ← h1, h0]
-    simpa [lo32, hi32] using hOr
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp (disch := omega) only [udiv64SubFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      req.qrLoHi, req.qrLoLo, hSh.qloVal, Flat.BinOp.eval]
-    rw [← hQuotPair, lo32_pair64]
-  · simp (disch := omega) only [udiv64SubFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      req.quotNe.symm, req.qrHiHi, req.qrHiLo, hSh.qhiVal]
-    rw [← hQuotPair, hi32_pair64]
-  · dsimp only [udiv64SubFrame]
+  · simp (disch := omega) only [udiv64SubNextFrame, udiv64SubFrame, Frame.set_slots, ite_eq_right,
+      ↓reduceIte, req.qrLoHi, req.qrLoLo, hSh.qloVal, Flat.BinOp.eval]
+    rw [← hPairs.2, lo32_pair64]
+  · simp (disch := omega) only [udiv64SubNextFrame, udiv64SubFrame, Frame.set_slots, ite_eq_right,
+      ↓reduceIte, req.quotNe.symm, req.qrHiHi, req.qrHiLo, hSh.qhiVal]
+    rw [← hPairs.2, hi32_pair64]
+  · dsimp only [udiv64SubNextFrame, udiv64SubFrame]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, req.qrLoLo.symm,
       req.remNe]
     rw [show spec.denLo.eval f1 = _ from hDenLo1, hSh.rloVal]
     change lo32 _ - lo32 _ = _
-    rw [← hSubPair, lo32_pair64]
+    rw [← hPairs.1, lo32_pair64]
   · let f3 := f2.set spec.remHi (Flat.BinOp.sub.eval (f2.slots spec.remHi) (spec.denHi.eval f2))
     let f4 := f3.set spec.remHi (Flat.BinOp.sub.eval (f3.slots spec.remHi) (f3.slots brw))
     let f5 := f4.set spec.quotLo (Flat.BinOp.bor.eval (f4.slots spec.quotLo) 1#32)
@@ -1671,7 +1681,7 @@ private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : F
     simp (disch := omega) only [f2, f1, brw, Frame.set_slots, ite_eq_right, ↓reduceIte,
       req.remNe.symm, hDen0.1, hSh.rhiVal, hSh.rloVal]
     change hi32 _ - hi32 _ - borrow32 (lo32 _) (lo32 _) = _
-    rw [← hSubPair, hi32_pair64]
+    rw [← hPairs.1, hi32_pair64]
 
 /-- Executes the taken subtraction branch of one restoring division iteration. -/
 private theorem udiv64_sub_taken {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}

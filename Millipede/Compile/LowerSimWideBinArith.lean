@@ -340,7 +340,7 @@ public theorem binWide_mul_reaches {c : WideBinCtx} (req : WideBinReq c)
   · simp only [s6, binWideMulFrame, set_slots_self]
     exact hLimbs.2
 
-/-- Stage 1 of `binWide_mulHi_reaches`: all seven 32-bit partial products. -/
+/-- First-stage 32-bit partial-product sequence for `binWide_mulHi_reaches`. -/
 private def mulHiCode1 (c : WideBinCtx) : Flat.Stmt :=
   seqs
     [.bin c.alloc.nextSlot .mulhu c.lhsLo c.rhsLo, .bin (c.alloc.nextSlot + 1) .mul c.lhsLo c.rhsHi,
@@ -350,7 +350,8 @@ private def mulHiCode1 (c : WideBinCtx) : Flat.Stmt :=
       .bin (c.alloc.nextSlot + 5) .mul c.lhsHi c.rhsHi,
       .bin (c.alloc.nextSlot + 6) .mulhu c.lhsHi c.rhsHi]
 
-/-- Stage 2 of `binWide_mulHi_reaches`: middle column sums, carries, and high-limb accumulation. -/
+/-- Second-stage middle-column carry and high-limb accumulation sequence for
+`binWide_mulHi_reaches`. -/
 private def mulHiCode2 (c : WideBinCtx) : Flat.Stmt :=
   seqs
     [.bin (c.alloc.nextSlot + 7) .add (.slot c.alloc.nextSlot) (.slot (c.alloc.nextSlot + 1)),
@@ -476,9 +477,11 @@ private structure MulHiStage2Out (c : WideBinCtx) (f7 f21 : Flat.Frame 32) : Pro
   /-- stage 2 pure execution yields `f21` -/
   exec : execPure f7 (mulHiCode2 c) = some f21
   /-- `dstLo` holds bits 64..95 of the product -/
-  loVal : f21.slots c.dstLo = (mul128Limbs (BitVec.ofNat 64 c.lhsVal) (BitVec.ofNat 64 c.rhsVal)).w2
+  loVal :
+    f21.slots c.dstLo = (mul128Limbs (BitVec.ofNat 64 c.lhsVal) (BitVec.ofNat 64 c.rhsVal)).limb2
   /-- `dstHi` holds bits 96..127 of the product -/
-  hiVal : f21.slots c.dstHi = (mul128Limbs (BitVec.ofNat 64 c.lhsVal) (BitVec.ofNat 64 c.rhsVal)).w3
+  hiVal :
+    f21.slots c.dstHi = (mul128Limbs (BitVec.ofNat 64 c.lhsVal) (BitVec.ofNat 64 c.rhsVal)).limb3
 
 /-- Frame produced by Stage 2 of `binWide_mulHi_reaches` from Stage 1 frame `f7`. -/
 private def mulHiStage2Frame (c : WideBinCtx) (f7 : Flat.Frame 32) (a b : BitVec 64) :
@@ -516,7 +519,8 @@ private def mulHiStage2Frame (c : WideBinCtx) (f7 : Flat.Frame 32) (a b : BitVec
         (n + 17) chi).set
     c.dstHi (p11h + chi)
 
-/-- Computes the carry-propagated high 64-bit limbs `w2` and `w3` of `mul128Limbs` in Stage 2. -/
+/-- Computes the carry-propagated high 64-bit limbs `limb2` and `limb3` of `mul128Limbs` in Stage
+2. -/
 private theorem mulHi_stage2 {c : WideBinCtx} {f7 : Flat.Frame 32} (req : WideBinReq c)
     (st1 : MulHiStage1Out c f7) : ∃ f21, MulHiStage2Out c f7 f21 := by
   let a := BitVec.ofNat 64 c.lhsVal
