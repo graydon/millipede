@@ -17,13 +17,14 @@ It pairs pure Lean mathematical specifications for extended twisted Edwards coor
 
 ## Theorem map
 
-- Extended point primitives: `edNeutralCt`, `edBaseCt`, `ptCmov`, `edNegCt`, `edDblCt`, `edAddCt`,
+- Extended point primitives `edNeutralCt`, `edBaseCt`, `ptCmov`, `edNegCt`, `edDblCt`, `edAddCt`,
   `edEqCt`, and `edScalarMul` match their pure `EdPt` specifications up to `ptMod`.
-- Point codecs: `edEncodeCt` and `edDecodeCt` implement RFC 8032 sections 5.1.2 and 5.1.3.
-- Scalar arithmetic modulo `orderL`: `scCmov`, `scCondSubL`, `scAddModL`, `scDblBitModL`,
-  `scReduce64`, `scMulModL`, `scEncode32`, `scDecode32`, `scLtL`, and `clampScalarBytes`.
-- RFC 8032 protocol operations: `sha512Hash3`, `edDerivePk`, `edSign`, and `edVerify` satisfy
-  `sha512Spec`, `edDerivePkSpec`, `edSignSpec`, and `edVerifySpec`.
+- Point codecs `edEncodeCt` and `edDecodeCt` implement RFC 8032 sections 5.1.2 and 5.1.3.
+- Scalar operations `scCmov`, `scCondSubL`, `scAddModL`, `scDblBitModL`, `scReduce64`,
+  `scMulModL`, `scEncode32`, `scDecode32`, `scLtL`, and `clampScalarBytes` implement constant-time
+  arithmetic modulo `orderL`.
+- Protocol operations `sha512Hash3`, `edDerivePk`, `edSign`, and `edVerify` satisfy `sha512Spec`,
+  `edDerivePkSpec`, `edSignSpec`, and `edVerifySpec`.
 -/
 
 set_option experimental.vcgen true
@@ -2625,10 +2626,19 @@ private def scAddSum (a b sum : Arr UInt64 8) (carry : UInt64) (i : Nat) (hi : i
 private def scAddCarry (a b : Arr UInt64 8) (carry : UInt64) (i : Nat) (hi : i < 8) : UInt64 :=
   (a[i] + b[i] + carry) >>> 32
 
+/-- Proof-only limb-step hypotheses for `scAddModL`. -/
+private structure ScAddStepHyp (a b sum : Arr UInt64 8) (carry : UInt64) (i : Nat) : Prop where
+  /-- Left operand limbs fit in 32 bits. -/
+  boundA : Sc8Bound a
+  /-- Right operand limbs fit in 32 bits. -/
+  boundB : Sc8Bound b
+  /-- Addition loop invariant holds through limb `i`. -/
+  inv : ScAddInv a b sum carry i
+
 private theorem scAddModL_step {a b sum : Arr UInt64 8} {carry : UInt64} {i : Nat} (hi : i < 8)
-    (hab : Sc8Bound a ∧ Sc8Bound b) (hinv : ScAddInv a b sum carry i) :
+    (h : ScAddStepHyp a b sum carry i) :
     ScAddInv a b (scAddSum a b sum carry i hi) (scAddCarry a b carry i hi) (i + 1) := by
-  have hs := scAdd_step a[i] b[i] carry (hab.1 i hi) (hab.2 i hi) hinv.1
+  have hs := scAdd_step a[i] b[i] carry (h.boundA i hi) (h.boundB i hi) h.inv.1
   dsimp only [ScAddInv, scAddSum, scAddCarry]
   refine ⟨hs.1, ?_, ?_⟩
   · intro j hj
@@ -2636,7 +2646,7 @@ private theorem scAddModL_step {a b sum : Arr UInt64 8} {carry : UInt64} {i : Na
     split <;>
       first
       | exact hs.2.1
-      | exact hinv.2.1 j hj
+      | exact h.inv.2.1 j hj
   · have hset :
       scPref (sum.set i ((a[i] + b[i] + carry) &&& 0xffffffff)) (i + 1) =
         scPref sum i + 2 ^ (32 * i) * ((a[i] + b[i] + carry) &&& 0xffffffff).toNat := by
@@ -2650,7 +2660,7 @@ private theorem scAddModL_step {a b sum : Arr UInt64 8} {carry : UInt64} {i : Na
       rw [dite_eq_left hi]
     rw [hset, ha1, hb1,
       show 2 ^ (32 * (i + 1)) = 2 ^ (32 * i) * 2 ^ 32 by rw [Nat.mul_add, Nat.mul_one, Nat.pow_add]]
-    have hinv_s := hinv.2.2
+    have hinv_s := h.inv.2.2
     let lo := ((a[i] + b[i] + carry) &&& 0xffffffff).toNat
     let hiw := ((a[i] + b[i] + carry) >>> 32).toNat
     have hstep' : lo + 2 ^ 32 * hiw = a[i].toNat + b[i].toNat + carry.toNat := hs.2.2
@@ -2679,17 +2689,30 @@ private theorem scAddModL_step {a b sum : Arr UInt64 8} {carry : UInt64} {i : Na
 private def ScAddPost (a b out : Arr UInt64 8) : Prop :=
   Sc8Bound out ∧ scVal out < orderL ∧ scVal out = (scVal a + scVal b) % orderL
 
+/-- Proof-only exit hypotheses for `scAddModL` after `scCondSubL`. -/
+private structure ScAddExitHyp (a b sum out : Arr UInt64 8) (carry : UInt64) : Prop where
+  /-- Left operand value is below `orderL`. -/
+  ltA : scVal a < orderL
+  /-- Right operand value is below `orderL`. -/
+  ltB : scVal b < orderL
+  /-- Addition loop invariant holds after all 8 limbs. -/
+  inv : ScAddInv a b sum carry 8
+  /-- Conditional subtraction output limbs fit in 32 bits. -/
+  boundOut : Sc8Bound out
+  /-- Conditional subtraction output equals `sum - orderL` when `orderL ≤ scVal sum`. -/
+  valOut : scVal out = if orderL ≤ scVal sum then scVal sum - orderL else scVal sum
+
 private theorem scAddModL_exit {a b sum out : Arr UInt64 8} {carry : UInt64}
-    (hpre : scVal a < orderL ∧ scVal b < orderL) (hinv : ScAddInv a b sum carry 8)
-    (hsub :
-      Sc8Bound out ∧ scVal out = if orderL ≤ scVal sum then scVal sum - orderL else scVal sum) :
-    ScAddPost a b out := by
+    (h : ScAddExitHyp a b sum out carry) : ScAddPost a b out := by
+  have hinv := h.inv
   dsimp only [ScAddInv] at hinv
   rw [scPref_eight, scPref_eight, scPref_eight] at hinv
   have hsum : scVal sum = scVal a + scVal b := by
     have hs := hinv.2.2
     have hlt : scVal a + scVal b < 2 ^ 256 := by
       have := two_mul_orderL_lt
+      have := h.ltA
+      have := h.ltB
       dsimp only [orderL] at *
       omega
     have hc : carry.toNat = 0 := by
@@ -2705,13 +2728,15 @@ private theorem scAddModL_exit {a b sum out : Arr UInt64 8} {carry : UInt64}
     rw [hc, Nat.mul_zero, Nat.add_zero] at hs
     exact hs
   have hlt2 : scVal sum < 2 * orderL := by
+    have := h.ltA
+    have := h.ltB
     dsimp only [orderL] at *
     omega
-  refine ⟨hsub.1, ?_, ?_⟩
-  · rw [hsub.2]
+  refine ⟨h.boundOut, ?_, ?_⟩
+  · rw [h.valOut]
     dsimp only [orderL] at *
     split <;> omega
-  · rw [hsub.2, hsum]
+  · rw [h.valOut, hsum]
     by_cases hle : orderL ≤ scVal a + scVal b
     · rw [ite_eq_left hle, Nat.mod_eq_sub_mod hle]
       have hlt : scVal a + scVal b - orderL < orderL := by
@@ -2787,19 +2812,30 @@ private theorem scDblBitModL_step {acc dbl : Arr UInt64 8} {bit carry : UInt64} 
 private def ScDblPost (acc out : Arr UInt64 8) (bit : UInt64) : Prop :=
   Sc8Bound out ∧ scVal out < orderL ∧ scVal out = (2 * scVal acc + bit.toNat) % orderL
 
+/-- Proof-only exit hypotheses for `scDblBitModL` after `scCondSubL`. -/
+private structure ScDblExitHyp (acc dbl out : Arr UInt64 8) (bit carry : UInt64) : Prop where
+  /-- Accumulator value is below `orderL`. -/
+  ltAcc : scVal acc < orderL
+  /-- Incoming bit is `0` or `1`. -/
+  bit01 : bit.toNat = 0 ∨ bit.toNat = 1
+  /-- Doubling loop invariant holds after all 8 limbs. -/
+  inv : ScDblInv acc dbl bit carry 8
+  /-- Conditional subtraction output limbs fit in 32 bits. -/
+  boundOut : Sc8Bound out
+  /-- Conditional subtraction output equals `dbl - orderL` when `orderL ≤ scVal dbl`. -/
+  valOut : scVal out = if orderL ≤ scVal dbl then scVal dbl - orderL else scVal dbl
+
 private theorem scDblBitModL_exit {acc dbl out : Arr UInt64 8} {bit carry : UInt64}
-    (hpre : scVal acc < orderL ∧ (bit.toNat = 0 ∨ bit.toNat = 1))
-    (hinv : ScDblInv acc dbl bit carry 8)
-    (hsub :
-      Sc8Bound out ∧ scVal out = if orderL ≤ scVal dbl then scVal dbl - orderL else scVal dbl) :
-    ScDblPost acc out bit := by
+    (h : ScDblExitHyp acc dbl out bit carry) : ScDblPost acc out bit := by
+  have hinv := h.inv
   dsimp only [ScDblInv] at hinv
   rw [scPref_eight, scPref_eight] at hinv
-  have hbit : bit.toNat ≤ 1 := by rcases hpre.2 with h | h <;> omega
+  have hbit : bit.toNat ≤ 1 := by rcases h.bit01 with hb | hb <;> omega
   have hdbl : scVal dbl = 2 * scVal acc + bit.toNat := by
     have hs := hinv.2.2
     have hlt : 2 * scVal acc + bit.toNat < 2 ^ 256 := by
       have := two_mul_orderL_lt
+      have := h.ltAcc
       dsimp only [orderL] at *
       omega
     have hc : carry.toNat = 0 := by
@@ -2814,11 +2850,13 @@ private theorem scDblBitModL_exit {acc dbl out : Arr UInt64 8} {bit carry : UInt
         omega
     rw [hc, Nat.mul_zero, Nat.add_zero] at hs
     exact hs
-  refine ⟨hsub.1, ?_, ?_⟩
-  · rw [hsub.2]
+  refine ⟨h.boundOut, ?_, ?_⟩
+  · rw [h.valOut]
+    have := h.ltAcc
     dsimp only [orderL] at *
     split <;> omega
-  · rw [hsub.2, hdbl]
+  · rw [h.valOut, hdbl]
+    have := h.ltAcc
     by_cases hle : orderL ≤ 2 * scVal acc + bit.toNat
     · rw [ite_eq_left hle, Nat.mod_eq_sub_mod hle]
       have hlt : 2 * scVal acc + bit.toNat - orderL < orderL := by
@@ -2853,10 +2891,27 @@ private structure ScMulStepHyp (a out dbl add : Arr UInt64 8) (s : Arr UInt8 32)
   kLt : k < 256
   /-- Loop invariant value before processing bit `k`. -/
   invVal : scVal out = ((leNum s.toList / 2 ^ (k + 1)) * scVal a) % orderL
-  /-- Doubled accumulator bounds and value. -/
-  dblOk : Sc8Bound dbl ∧ scVal dbl < orderL ∧ scVal dbl = (2 * scVal out + 0) % orderL
-  /-- Added accumulator bounds and value. -/
-  addOk : Sc8Bound add ∧ scVal add < orderL ∧ scVal add = (scVal dbl + scVal a) % orderL
+  /-- Doubled accumulator limbs fit in 32 bits. -/
+  dblBound : Sc8Bound dbl
+  /-- Doubled accumulator value is below `orderL`. -/
+  dblLt : scVal dbl < orderL
+  /-- Doubled accumulator equals `2 * out mod orderL`. -/
+  dblVal : scVal dbl = (2 * scVal out + 0) % orderL
+  /-- Added accumulator limbs fit in 32 bits. -/
+  addBound : Sc8Bound add
+  /-- Added accumulator value is below `orderL`. -/
+  addLt : scVal add < orderL
+  /-- Added accumulator equals `(dbl + a) mod orderL`. -/
+  addVal : scVal add = (scVal dbl + scVal a) % orderL
+
+/-- Proof-only loop invariant for one bit step of `scMulModL`. -/
+private structure ScMulInv (a out : Arr UInt64 8) (s : Arr UInt8 32) (k : Nat) : Prop where
+  /-- Accumulator limbs fit in 32 bits. -/
+  bound : Sc8Bound out
+  /-- Accumulator value is below `orderL`. -/
+  ltL : scVal out < orderL
+  /-- Accumulator value equals the shifted scalar product modulo `orderL`. -/
+  valEq : scVal out = ((leNum s.toList / 2 ^ k) * scVal a) % orderL
 
 /-- Selected accumulator after processing scalar bit `k` in `scMulModL`. -/
 private def scMulNext (s : Arr UInt8 32) (dbl add : Arr UInt64 8) (k : Nat) (hk : k < 256) :
@@ -2864,27 +2919,24 @@ private def scMulNext (s : Arr UInt8 32) (dbl add : Arr UInt64 8) (k : Nat) (hk 
   if ((s[k / 8]'(by omega)).toUInt64 >>> UInt64.ofNat (k % 8) &&& 1).toNat = 0 then dbl else add
 
 private theorem scMulModL_step {a out dbl add : Arr UInt64 8} {s : Arr UInt8 32} {k : Nat}
-    (h : ScMulStepHyp a out dbl add s k) :
-    Sc8Bound (scMulNext s dbl add k h.kLt) ∧
-      scVal (scMulNext s dbl add k h.kLt) < orderL ∧
-      scVal (scMulNext s dbl add k h.kLt) = ((leNum s.toList / 2 ^ k) * scVal a) % orderL := by
+    (h : ScMulStepHyp a out dbl add s k) : ScMulInv a (scMulNext s dbl add k h.kLt) s k := by
   have hk := h.kLt
   have hlb := leNum_bit s (by omega : k < 8 * 32)
   let q := leNum s.toList / 2 ^ k
   have hq_def : leNum s.toList / 2 ^ k = q := rfl
   have hq2 : leNum s.toList / 2 ^ (k + 1) = q / 2 := by rw [Nat.pow_succ, ← Nat.div_div_eq_div_mul]
-  have hdbl := h.dblOk.2.2
+  have hdbl := h.dblVal
   rw [Nat.add_zero, h.invVal, hq2, Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod, ← Nat.mul_assoc] at hdbl
   dsimp only [scMulNext]
   refine ⟨?_, ?_, ?_⟩
   · split <;>
       first
-      | exact h.dblOk.1
-      | exact h.addOk.1
+      | exact h.dblBound
+      | exact h.addBound
   · split <;>
       first
-      | exact h.dblOk.2.1
-      | exact h.addOk.2.1
+      | exact h.dblLt
+      | exact h.addLt
   · rw [hq_def]
     by_cases hb0 : q % 2 = 0
     · have hb0n : ((s[k / 8]'(by omega)).toUInt64 >>> UInt64.ofNat (k % 8) &&& 1).toNat = 0 := by
@@ -2905,8 +2957,7 @@ private theorem scMulModL_step {a out dbl add : Arr UInt64 8} {s : Arr UInt8 32}
         conv =>
           lhs
           rw [hq1, Nat.add_mul, Nat.one_mul]
-      rw [ite_eq_right (by omega), h.addOk.2.2, hdbl, Nat.add_mod, Nat.mod_mod, ← Nat.add_mod,
-        hqmul]
+      rw [ite_eq_right (by omega), h.addVal, hdbl, Nat.add_mod, Nat.mod_mod, ← Nat.add_mod, hqmul]
 
 /-- Loop invariant for copying `(rBytes, sigS)` into the 64-byte signature buffer in `edSign`. -/
 private def EdSignCopyInv (sig : Arr UInt8 64) (rBytes sigS : Arr UInt8 32) (n : Nat) : Prop :=
@@ -3043,10 +3094,19 @@ private def EdVerifyPost (pk : Arr UInt8 32) (msg : List UInt8) (sig : Arr UInt8
     (res : UInt64) : Prop :=
   (res.toNat = 0 ∨ res.toNat = 1) ∧ (res.toNat = 1 ↔ edVerifySpec pk.toList msg sig.toList = true)
 
+/-- Proof-only witness that both `pk` and `rBytes` decoded successfully in `edVerify`. -/
+private structure EdVerifyDecOk (v : EdVerifyIn) (decA decR : EdPt) : Prop where
+  /-- Decoding `pk` returns `some decA`. -/
+  decPkEq : edDecode v.pk.toList = some decA
+  /-- Decoding `rBytes` returns `some decR`. -/
+  decREq : edDecode v.rBytes.toList = some decR
+  /-- Public key decode flag is `1`. -/
+  okPkOne : v.okPk.toNat = 1
+  /-- Signature `R` decode flag is `1`. -/
+  okROne : v.okR.toNat = 1
+
 private theorem edVerify_d4_eq {v : EdVerifyIn} (h : EdVerifyBridgeHyp v) {decA decR : EdPt}
-    (hdec :
-      edDecode v.pk.toList = some decA ∧
-        edDecode v.rBytes.toList = some decR ∧ v.okPk.toNat = 1 ∧ v.okR.toNat = 1) :
+    (hdec : EdVerifyDecOk v decA decR) :
     edEq (ptVal v.d4) edNeutral =
       edEq
         (edDbl
@@ -3059,9 +3119,11 @@ private theorem edVerify_d4_eq {v : EdVerifyIn} (h : EdVerifyBridgeHyp v) {decA 
                       decA)))))))
         edNeutral := by
   have hptA :=
-    ptMod_cmov_decode (n := v.neut) h.decPk.1 hdec.2.2.1 ((h.decPk.2.2 hdec.2.2.1).2 decA hdec.1)
+    ptMod_cmov_decode (n := v.neut) h.decPk.1 hdec.okPkOne
+      ((h.decPk.2.2 hdec.okPkOne).2 decA hdec.decPkEq)
   have hptR :=
-    ptMod_cmov_decode (n := v.neut) h.decR.1 hdec.2.2.2 ((h.decR.2.2 hdec.2.2.2).2 decR hdec.2.1)
+    ptMod_cmov_decode (n := v.neut) h.decR.1 hdec.okROne
+      ((h.decR.2.2 hdec.okROne).2 decR hdec.decREq)
   have hkA := ptMod_trans h.kAMod (edMul_ptMod _ hptA)
   have hrhs := ptMod_trans h.rhsMod (edAdd_ptMod hptR hkA)
   have hdiff :=
@@ -3084,7 +3146,9 @@ private theorem edVerify_post_bridge {pk rBytes sBytes : Arr UInt8 32} {sig : Ar
   dsimp only [edVerifySpec]
   rw [ite_eq_right (by simp [Vector.length_toList]), ← h.rList, ← h.sList]
   constructor
-  · rintro ⟨hokA, hokR, hokS, heq⟩
+  · intro hall
+    have ⟨hokA, hokR, hrest⟩ := hall
+    have ⟨hokS, heq⟩ := hrest
     obtain ⟨decA, hdecA⟩ := Option.isSome_iff_exists.mp (h.decPk.2.1.mp hokA)
     obtain ⟨decR, hdecR⟩ := Option.isSome_iff_exists.mp (h.decR.2.1.mp hokR)
     have hlt : ¬(orderL ≤ leNum sBytes.toList) := Nat.not_le_of_lt (h.okSIff.mp hokS)
@@ -3146,9 +3210,9 @@ private theorem scCmov_step {dst cur src : Arr UInt64 8} {c : UInt64} {i : Nat} 
     · rw [ite_eq_right hlt, ite_eq_right (by omega : ¬(j < i + 1))]
 
 private theorem edVerify_kA_mod {kScal : Arr UInt8 32} {v : Nat} {ptA kA : ExtPt}
-    (h1 : kScal.toList = leBytes 32 v ∧ leNum kScal.toList = v)
-    (h2 : ptMod (ptVal kA) (edMul (leNum (leBytes 32 v)) (ptVal ptA))) :
-    ptMod (ptVal kA) (edMul v (ptVal ptA)) := by rwa [← h1.1, h1.2] at h2
+    (h1 : kScal.toList = leBytes 32 v) (h2 : leNum kScal.toList = v)
+    (h3 : ptMod (ptVal kA) (edMul (leNum (leBytes 32 v)) (ptVal ptA))) :
+    ptMod (ptVal kA) (edMul v (ptVal ptA)) := by rwa [← h1, h2] at h3
 
 private theorem edSign_drop32 {sk : Arr UInt8 32} {h : Arr UInt8 64}
     (hh : h.toList = sha512Spec sk.toList) :
@@ -3293,11 +3357,14 @@ mp prove scAddModL by
     have hsp := Range.split_usize hsplit
     rw [List.length_append, List.length_singleton, ← hsp.1]
     rw [← hsp.1] at hinv
-    exact scAddModL_step (by omega) ⟨h_pre.1, h_pre.2.1⟩ hinv
+    exact scAddModL_step (by omega) ⟨h_pre.1, h_pre.2.1, hinv⟩
   mp_case pre => exact hinv.2.1
   mp_case loop_exit =>
     rw [length_range_usize 8] at hinv
-    exact scAddModL_exit h_pre.2.2 hinv h_scCondSubL.2.2
+    have ⟨_, hrest⟩ := h_pre
+    have ⟨_, hltA, hltB⟩ := hrest
+    have ⟨_, _, hsub⟩ := h_scCondSubL
+    exact scAddModL_exit ⟨hltA, hltB, hinv, hsub.1, hsub.2⟩
 
 -- Constant-time modular double-and-add-bit `(2 * acc + bit) mod orderL`.
 public mp def scDblBitModL (acc : &mut Arr (Labeled ℓ UInt64) 8) (bit : Labeled ℓ UInt64) requires
@@ -3339,7 +3406,9 @@ mp prove scDblBitModL by
   mp_case pre => exact hinv.2.1
   mp_case loop_exit =>
     rw [length_range_usize 8] at hinv
-    exact scDblBitModL_exit h_pre.2 hinv h_scCondSubL.2.2
+    have ⟨_, hltAcc, hbit⟩ := h_pre
+    have ⟨_, _, hsub⟩ := h_scCondSubL
+    exact scDblBitModL_exit ⟨hltAcc, hbit, hinv, hsub.1, hsub.2⟩
 
 -- Constant-time 512-bit reduction `leNum h % orderL`.
 public mp def scReduce64 (out : &mut Arr (Labeled ℓ UInt64) 8)
@@ -3467,10 +3536,12 @@ mp prove scMulModL by
       rw [List.length_append, List.length_singleton]
       omega
     rw [hm1] at hinv
-    have hstep := scMulModL_step ⟨by omega, hinv.2.2, h_scDblBitModL, h_scAddModL⟩
+    have ⟨hd1, hd2, hd3⟩ := h_scDblBitModL
+    have ⟨ha1, ha2, ha3⟩ := h_scAddModL
+    have hstep := scMulModL_step ⟨by omega, hinv.2.2, hd1, hd2, hd3, ha1, ha2, ha3⟩
     dsimp only [scMulNext] at hstep
     rw [hm2, h_scCmov]
-    exact hstep
+    exact ⟨hstep.bound, hstep.ltL, hstep.valEq⟩
   mp_case loop_exit =>
     have hlen := length_range_usize 256
     simp only [hlen, Nat.sub_self, Nat.pow_zero, Nat.div_one] at hinv
@@ -3913,8 +3984,8 @@ mp prove edVerify by
       exact
         edVerify_post_bridge
           ⟨hrBytes, hsBytes, h_edDecodeCt, h_edDecodeCt_2, h_scLtL.1, h_scLtL.2, h_edScalarMul.2,
-            edVerify_kA_mod h_scEncode32 h_edScalarMul_2.2, h_edAddCt.2, h_edNegCt.2, h_edAddCt_2.2,
-            h_edDblCt.2, h_edDblCt_2.2, h_edDblCt_3.2, h_edEqCt⟩
+            edVerify_kA_mod h_scEncode32.1 h_scEncode32.2 h_edScalarMul_2.2, h_edAddCt.2,
+            h_edNegCt.2, h_edAddCt_2.2, h_edDblCt.2, h_edDblCt_2.2, h_edDblCt_3.2, h_edEqCt⟩
   mp_case obligation =>
     exfalso
     try have _ := Range.split_usize hsplit

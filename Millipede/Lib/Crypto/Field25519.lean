@@ -1418,7 +1418,7 @@ private structure FeCanonQCarry (c : Fe) : Prop where
   valEq : (feCanonCarryU64 c).toNat = feCanonCarryNat c
   /-- Zero carry iff `feVal c < prime`. -/
   ltPrimeIff : (feCanonCarryU64 c).toNat = 0 ↔ feVal c < prime
-  /-- Carry is a single bit (`0` or `1`). -/
+  /-- Carry is `0` or `1`. -/
   isBit : (feCanonCarryU64 c).toNat = 0 ∨ (feCanonCarryU64 c).toNat = 1
 
 private theorem feCanon_q_carry (c : Fe) (hc : FeReduced c) : FeCanonQCarry c := by
@@ -1892,19 +1892,20 @@ private theorem feByte_shift_lt {i : Nat} (_hi : i < 32) :
   rw [Scalar.toNat_u64, u64_mul_lt hlt, u64_ofNat_toNat (by omega), h8n]
   omega
 
-private theorem feEncode_step_inv (out init : Vector UInt8 32) (ws : Vector UInt64 4) {v i : Nat}
-    (hspec : val4 ws = v ∧ i < 32)
-    (hinv :
-      ∀ j (hj : j < 32), out[j] = if j < i then UInt8.ofNat ((v / 256 ^ j) % 256) else init[j]) :
-    ∀ j (hj : j < 32),
-      (out.set i ((ws[i / 8] >>> (UInt64.ofNat (i % 8) * 8)) &&& 0xff).toUInt8)[j] =
-        if j < i + 1 then UInt8.ofNat ((v / 256 ^ j) % 256) else init[j] := by
+/-- Loop invariant for writing the first `k` little-endian bytes of `v` into `out`. -/
+private def FeEncodeInv (out init : Vector UInt8 32) (v k : Nat) : Prop :=
+  ∀ j (hj : j < 32), out[j] = if j < k then UInt8.ofNat ((v / 256 ^ j) % 256) else init[j]
+
+private theorem feEncode_step_inv {out init : Vector UInt8 32} {ws : Vector UInt64 4} {v i : Nat}
+    (hval : val4 ws = v) (hi : i < 32) (hinv : FeEncodeInv out init v i) :
+    FeEncodeInv (out.set i ((ws[i / 8] >>> (UInt64.ofNat (i % 8) * 8)) &&& 0xff).toUInt8) init v
+      (i + 1) := by
   intro j hj
   rw [Vector.getElem_set]
   by_cases hji : j = i
   · subst hji
     simp only [↓reduceIte, show j < j + 1 by omega]
-    exact feEncode_byte_eq ws v hspec.1 hspec.2
+    exact feEncode_byte_eq ws v hval hi
   · rw [ite_eq_right (fun h => hji h.symm), hinv j hj]
     by_cases hlt : j < i
     · simp [hlt, show j < i + 1 by omega]
@@ -2458,7 +2459,7 @@ mp prove feEncode by
     rw [h_feCanon.2.2] at hws
     rw [List.length_append, List.length_singleton, ← hsp]
     rw [← hsp] at hinv
-    exact feEncode_step_inv out' out _ ⟨hws, by omega⟩ hinv.2
+    exact feEncode_step_inv hws (by omega) hinv.2
   mp_case
     loop_exit =>
     have hlen32 : ({ lo := 0, hi := 32 } : Range usize).toList.length = 32 := by decide
