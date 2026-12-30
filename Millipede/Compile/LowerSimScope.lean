@@ -203,42 +203,40 @@ private theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {n
 
 /-! ## Leaving a scope -/
 
-/-- Target parameters for `HiddenBufInfo`. This is data. -/
-private structure HiddenBufAt (width : Width) where
+/-- Target parameters for hidden-buffer lemmas. This is data. -/
+private structure HiddenCtx (width : Width) where
   /-- runtime context -/
   run : Run width
   /-- lexical scope -/
   scope : Scope
   /-- Flat memory -/
   mem : Memory
-  /-- hidden buffer size in bytes -/
-  bytes : Nat
 
 /-- Unpacked hidden-buffer invariants from `HiddenOk` for projection by name. This is proof-only
 evidence. -/
-private structure HiddenBufInfo {width : Width} (c : HiddenBufAt width) : Prop where
+private structure HiddenBufInfo {width : Width} (c : HiddenCtx width) (bytes : Nat) : Prop where
   /-- hidden buffer ends below `2 ^ bits` -/
-  endBound : c.run.hidden + c.bytes ≤ 2 ^ width.bits
+  endBound : c.run.hidden + bytes ≤ 2 ^ width.bits
   /-- hidden buffer is writable -/
-  writable : c.mem.writable c.run.hidden c.bytes = true
+  writable : c.mem.writable c.run.hidden bytes = true
   /-- hidden buffer bytes lie outside the free stack and inside an exclusive run span -/
   bytesOk :
     ∀ a,
       c.run.hidden ≤ a →
-        a < c.run.hidden + c.bytes →
+        a < c.run.hidden + bytes →
         c.run.free a = false ∧ ∃ span ∈ c.run.spans, span.exclusive = true ∧ span.contains a = true
   /-- hidden buffer is disjoint from every cell span in `c.scope` -/
   apartCells :
     ∀ cell ∈ cellsOf c.run c.scope,
-      ∀ s, cell.span width = some s → s.disjoint ⟨c.run.hidden, c.bytes, true⟩ = true
+      ∀ s, cell.span width = some s → s.disjoint ⟨c.run.hidden, bytes, true⟩ = true
 
-/-- Repackages `HiddenOk` at `c.bytes` into `HiddenBufInfo` for named field projection. -/
-private theorem HiddenBufInfo.of_hiddenOk {width : Width} {c : HiddenBufAt width}
-    (hOk : HiddenOk c.run c.scope c.mem) (hRes : c.scope.result = .hidden c.bytes) :
-    HiddenBufInfo c := by
-  have h := hOk c.bytes hRes
+/-- Repackages `HiddenOk` at `bytes` into `HiddenBufInfo` for named field projection. -/
+private theorem HiddenBufInfo.of_hiddenOk {width : Width} {c : HiddenCtx width} {bytes : Nat}
+    (hOk : HiddenOk c.run c.scope c.mem) (hRes : c.scope.result = .hidden bytes) :
+    HiddenBufInfo c bytes := by
+  have h := hOk bytes hRes
   revert h
-  simpa only [and_imp] using @HiddenBufInfo.mk width c
+  simpa only [and_imp] using @HiddenBufInfo.mk width c bytes
 
 /-- Dropping the innermost variable's cell keeps `Inv`, because the cells below it hold no
 reference to it. -/
@@ -265,8 +263,7 @@ public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc 
           (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)
       hiddenBuf := fun bytes h =>
-        let hb :=
-          HiddenBufInfo.of_hiddenOk (c := ⟨run, scope.push nv, fst.mem, bytes⟩) inv.hiddenBuf h
+        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope.push nv, fst.mem⟩) inv.hiddenBuf h
         ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc => hb.apartCells cell (mem cell hc)⟩
       refsDown :=
         pointsDown_iff.2 fun i v hv => by
@@ -312,15 +309,6 @@ public theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span
     split at h <;> cases ht : v.ty <;> simp only [ht, Cell.span, reduceCtorEq] at h
   · simp only [varCell, hv, Cell.span, Option.some.injEq] at h
     exact ⟨_, rfl, h.symm⟩
-
-/-- Run, scope, and memory triple for hidden-buffer lemmas. This is data. -/
-private structure HiddenCtx (width : Width) where
-  /-- the run environment -/
-  run : Run width
-  /-- the current variable scope -/
-  scope : Scope
-  /-- the Flat memory -/
-  mem : Memory
 
 /-- Bytes in the hidden result buffer lie outside the free stack. -/
 private theorem hiddenBuf_notFree {width : Width} {ctx : HiddenCtx width} {bytes a : Nat}
@@ -510,7 +498,7 @@ public theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc
               ⟨info.writable, fun a h => .inl (info.inFree a h)⟩⟩
         · exact inv.spans c hOld s hs
       hiddenBuf := fun bytes h =>
-        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope, fst.mem, bytes⟩) inv.hiddenBuf h
+        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope, fst.mem⟩) inv.hiddenBuf h
         ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc s hs => by
           rw [cellsOf_push] at hc
           rcases List.mem_cons.1 hc with rfl | hcOld
@@ -567,6 +555,71 @@ public theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8
 
 /-! ## Writing storage no cell occupies -/
 
+section writeOnly
+
+-- the width of a word
+variable {width : Width}
+-- the enclosing function run
+variable {run : Run width}
+-- the active variable scope
+variable {scope : Scope}
+-- the allocation state
+variable {alloc : Alloc}
+-- the Core store
+variable {st : Core.State}
+-- the starting Flat state
+variable {fst : Flat.State width.bits}
+
+/-- Proof obligations for `Inv.writeOnly` stating that a write span shares no byte with any cell
+in scope and lies inside bytes `run` may write. This is proof-only evidence. -/
+public structure WriteOnlyOk (run : Run width) (scope : Scope) (span : Span) : Prop where
+  /-- the written span is disjoint from every cell in scope -/
+  apart : ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.disjoint span = true
+  /-- every byte in the written span may be written by `run` -/
+  may : ∀ a, span.contains a = true → run.mayWrite a
+
+/-- Updating memory while keeping regions and writing only inside a span disjoint from all cells
+in scope and permitted by `run.mayWrite` keeps `Inv`. -/
+public theorem Inv.writeOnly {span : Span} {mem' : Memory} (inv : Inv run scope alloc st fst)
+    (writes : Memory.WritesOnly span fst.mem mem') (ok : WriteOnlyOk run scope span) :
+    Inv run scope alloc st { fst with mem := mem' } := by
+  refine
+    { inv with
+      cells :=
+        ⟨inv.cells.1, fun i cell v hc hv =>
+          (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha =>
+            writes.eq_of_disjoint (ok.apart cell (List.mem_of_getElem? hc) s hs) ha⟩
+      spans := by
+        simpa only [SpansOk, Memory.readable, Memory.writable, writes.regions] using inv.spans
+      hiddenBuf := by simpa only [HiddenOk, Memory.writable, writes.regions] using inv.hiddenBuf
+      regions := writes.regions.trans inv.regions
+      untouched := fun a notFree notSpans => by
+        cases hc : span.contains a with
+        | false =>
+          rw [writes.outside a hc]
+          exact inv.untouched a notFree notSpans
+        | true =>
+          rcases ok.may a hc with free | ⟨s, hSpan⟩
+          · rw [free] at notFree
+            cases notFree
+          · rw [notSpans s hSpan.1 hSpan.2.1] at hSpan
+            cases hSpan.2.2 }
+
+/-- Updating memory only inside a span starting at or above `run.dataAddr + alloc.dataTop` keeps
+what every term keeps. -/
+public theorem Keeps.writeOnly {span : Span} {mem' : Memory}
+    (writes : Memory.WritesOnly span fst.mem mem')
+    (above : run.dataAddr + alloc.dataTop ≤ span.addr) :
+    Keeps run scope alloc none .none fst { fst with mem := mem' }
+    where
+  slots _n _below _cells _notDest := rfl
+  bytes addr _lo hi _cells _notDest := by
+    apply writes.outside addr
+    simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    exact .inl (by omega)
+
+end writeOnly
+
 /-- Writing bytes that share none with a cell and that the run may change keeps `Inv`. -/
 -- readability-allow: binders (public LowerSimScope API called by LowerSimFn and LowerSimLoop)
 public theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -576,28 +629,11 @@ public theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} 
       ∀ c ∈ cellsOf run scope,
         ∀ s, c.span width = some s → s.disjoint ⟨addr, data.length, true⟩ = true)
     (may : ∀ a, addr ≤ a → a < addr + data.length → run.mayWrite a) :
-    Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } := by
-  refine
-    { inv with
-      cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := fun a notFree notSpans => ?_ }
-  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
-    have hdisj := apart cell (List.mem_of_getElem? hc) s hs
-    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hdisj
-    simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
-    simp only [Memory.writeBytes]
-    split <;>
-      first
-      | ( exfalso
-          omega)
-      | rfl
-  · simp only [Memory.writeBytes]
-    split
-    · rcases may a (by omega) (by omega) with free | ⟨span, hSpan⟩
-      · rw [free] at notFree
-        cases notFree
-      · rw [notSpans span hSpan.1 hSpan.2.1] at hSpan
-        cases hSpan.2.2
-    · exact inv.untouched a notFree notSpans
+    Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } :=
+  inv.writeOnly (Memory.WritesOnly.writeBytes fst.mem addr data)
+    ⟨apart, fun a ha => by
+      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
+      exact may a ha.1 ha.2⟩
 
 /-! ## Result classes and words -/
 

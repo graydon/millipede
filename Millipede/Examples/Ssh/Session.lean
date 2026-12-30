@@ -668,15 +668,15 @@ public theorem sshGlobalFull_coupled (port : Event → Option (List (Port Sessio
 
 /-- Maximum binary packet wire buffer size used by the session executables. -/
 public abbrev sessionWireMax : usize :=
-  2048
+  4160
 
 /-- Maximum `packet_length` wire body size (`sessionWireMax - 4 - 16` for AEAD tag). -/
 public abbrev sessionWireBodyMax : UInt64 :=
-  2028
+  4140
 
 /-- Maximum binary packet payload size used by the session executables. -/
 public abbrev sessionPayloadMax : usize :=
-  1920
+  4096
 
 /-- Maximum banner line buffer size. -/
 public abbrev sessionBannerMax : usize :=
@@ -694,9 +694,9 @@ public abbrev sessionIoBufMax : usize :=
 public abbrev sessionChannelInitWin : UInt32 :=
   65536
 
-/-- Maximum SSH channel packet size. -/
+/-- Maximum SSH channel packet size (fits cleanly inside `sessionPayloadMax`). -/
 public abbrev sessionChannelMaxPkt : UInt32 :=
-  32768
+  3584
 
 /-- Wire length of `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`. -/
 public abbrev sessionChannelOpenConfLen : usize :=
@@ -708,7 +708,7 @@ public abbrev sessionChannelOpenLen : usize :=
 
 /-- Buffer size for encoding `SSH_MSG_CHANNEL_REQUEST`. -/
 public abbrev sessionChannelReqMax : usize :=
-  512
+  1024
 
 /-- Wire length of `SSH_MSG_CHANNEL_CLOSE` and `SSH_MSG_CHANNEL_SUCCESS`. -/
 public abbrev sessionChannelCtrlLen : usize :=
@@ -724,7 +724,7 @@ public abbrev sessionKexCookieWord : UInt64 :=
 
 /-- Maximum authentication attempts before `UserAuthState` transitions to `.failed`. -/
 public abbrev sessionAuthMaxAttempts : UInt64 :=
-  3
+  10
 
 /-- Base64-encoded length of a 32-byte Ed25519 public key (`"QkJC...="`). -/
 public abbrev sessionAuthKeyB64Len : usize :=
@@ -1047,15 +1047,22 @@ public mp def verifyPubkeyAuth (pkt : &[UInt8]) (expectedPk : &[UInt8])
       | _ =>
         return false
 
-/- Wrap `data` into an `SSH_MSG_CHANNEL_DATA` (94) packet inside `out`, returning the written
-length. -/
-public mp def buildChannelDataSlice (data : &[UInt8]) (out : &mut [UInt8]) requires
-  data.len + 9 ≤ out.len ∧ out.len ≤ sessionPayloadMax ensures result ≤ out.len : usize := do
+/- Wrap `data` into an `SSH_MSG_CHANNEL_DATA` (94) packet addressed to `recipientId` inside `out`,
+returning the written length. -/
+public mp def buildChannelDataTo (recipientId : UInt32) (data : &[UInt8]) (out : &mut [UInt8])
+  requires data.len + 9 ≤ out.len ∧ out.len ≤ sessionPayloadMax ensures result ≤ out.len :
+  usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) sshMsgChannelData
-  Codec.writeBE4 (&mut w) 0
+  Codec.writeBE4 (&mut w) recipientId.toUInt64
   Codec.writeLengthPrefixed (&mut w) data
   return w.pos
+
+/- Wrap `data` into an `SSH_MSG_CHANNEL_DATA` (94) packet on channel 0 inside `out`, returning the
+written length. -/
+public mp def buildChannelDataSlice (data : &[UInt8]) (out : &mut [UInt8]) requires
+  data.len + 9 ≤ out.len ∧ out.len ≤ sessionPayloadMax ensures result ≤ out.len : usize := do
+  return buildChannelDataTo 0 data out
 
 /- Build an `SSH_MSG_CHANNEL_DATA` (94) packet wrapping `sftpPkt` into `out`, returning the
 written length. -/
@@ -1085,13 +1092,13 @@ public mp def parseChannelDataPayload (pkt : &[UInt8])
 public structure IoStream where
   /-- buffered standard input reader state -/
   inp : Io.Input
-  /-- 4096-byte buffer backing `inp` -/
+  /-- `sessionIoBufMax`-byte buffer backing `inp` -/
   ibuf : Arr UInt8 sessionIoBufMax
-  /-- 2048-byte wire framing buffer -/
+  /-- `sessionWireMax`-byte wire framing buffer -/
   wire : Arr UInt8 sessionWireMax
-  /-- 1920-byte decoded payload buffer -/
+  /-- `sessionPayloadMax`-byte decoded payload buffer -/
   pkt : Arr UInt8 sessionPayloadMax
-  /-- 2048-byte AEAD wire staging buffer -/
+  /-- `sessionWireMax`-byte AEAD wire staging buffer -/
   aeadBuf : Arr UInt8 sessionWireMax
   deriving Data
 
@@ -1123,18 +1130,24 @@ public mp def readStreamHdr4 (io : &mut IoStream) (useAead : Bool)
 and `recvSeq` when `useAead`), returning `pktLen64`. -/
 public mp def recvStreamHeader (io : &mut IoStream) (useAead : Bool)
   (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
-  (∀ n, result = ok n → minPacketBodyLen ≤ n.toNat ∧ n.toNat ≤ 2028) ∧
+  (∀ n, result = ok n → 8 ≤ n.toNat ∧ n.toNat ≤ 4140) ∧
     Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
   Result Unit UInt64 := do
   try? readStreamHdr4 (&mut io) useAead (&decLenKey) recvSeq
   let hdrSlice := &io.wire[0...<4]
   let mut hr := hdrSlice.reader
   let pktLen64 := try? Codec.readBE4 (&mut hr)
-  if pktLen64 < minPacketBodyLen.toUInt64 || pktLen64 > sessionWireBodyMax then
+  let minLen : UInt64 :=
+    if useAead then packetBlockSize.toUInt64 else minPacketBodyLen.toUInt64
+  if pktLen64 < minLen || pktLen64 > sessionWireBodyMax then
     return err ()
   let pktLen := pktLen64.toUsize
-  if (pktLen + 4) % packetBlockSize != 0 then
-    return err ()
+  if useAead then
+    if pktLen % packetBlockSize != 0 then
+      return err ()
+  else
+    if (pktLen + 4) % packetBlockSize != 0 then
+      return err ()
   return ok pktLen64
 
 /- Read `n` bytes at `off` into `io.aeadBuf` (when `useAead`) or `io.wire` (when `!useAead`),
@@ -1154,56 +1167,38 @@ public mp def recvStreamBody (io : &mut IoStream) (useAead : Bool) (off64 n64 : 
   else
     return readExact (&mut io.inp) (&mut io.ibuf) (&mut io.wire) off n
 
-/- Open an AEAD-protected packet already staged in `io.aeadBuf[4...<4 + pktLen + aeadTagLen]`
-(with encrypted 4-byte length in `io.aeadBuf[0...<4]` and decrypted length in `io.wire[0...<4]`)
-and decode its payload into `io.pkt`. -/
-set_option mp.autoProve false in
+/- Extract the unpadded SSH payload from an AEAD-decrypted packet body in
+`wire[4...<4 + pktLen]` into `pkt`. -/
+private mp def decodeAeadPayload (wire : &Arr UInt8 sessionWireMax) (pktLen : usize)
+  (pkt : &mut Arr UInt8 sessionPayloadMax)
+  requires packetBlockSize ≤ pktLen ∧ pktLen ≤ sessionWireBodyMax.toNat
+  ensures (∀ n, result = ok n → n ≤ sessionPayloadMax) : Result Unit usize := do
+  let padLen := wire[4].toUsize
+  if padLen < minPaddingLen || 1 + padLen ≥ pktLen then
+    return err ()
+  let dlen := pktLen - 1 - padLen
+  if dlen > sessionPayloadMax then
+    return err ()
+  for i in 0...<sessionPayloadMax do
+    if i < dlen then
+      pkt[i] := wire[5 + i]
+  return ok dlen
+
+/- Open an OpenSSH `chacha20-poly1305@openssh.com` packet already staged in
+`io.aeadBuf[0...<4 + pktLen + aeadTagLen]` and decode its payload into `io.pkt`. -/
 public mp def openStreamAead (io : &mut IoStream) (pktLen : usize) (cs : &mut CipherState)
   (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
-  cs.active = true ∧ minPacketBodyLen ≤ pktLen ∧ pktLen ≤ sessionWireBodyMax.toNat ensures
+  cs.active = true ∧ packetBlockSize ≤ pktLen ∧ pktLen ≤ sessionWireBodyMax.toNat ensures
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) :
   Result Unit usize := do
   let seq := try? CipherState.nextRecvSeq (&mut cs)
-  let _ := try? sshAeadOpen (&ck.decKey) seq (&io.aeadBuf[0...<4])
-    (&io.aeadBuf[4...<4 + pktLen]) (&io.aeadBuf[4 + pktLen...<4 + pktLen + aeadTagLen])
-    (&mut ptSec) (&mut io.wire[4...<4 + pktLen])
-  let dlen := try? decodePacket (&io.wire[0...<4 + pktLen]) (&mut io.pkt[0...<sessionPayloadMax])
-  if dlen > sessionPayloadMax then
-    return err ()
-  return ok dlen
+  try? sshOpenSshOpen (&ck.decKey) seq (&io.aeadBuf) pktLen (&mut ptSec) (&mut io.wire)
+  return decodeAeadPayload (&io.wire) pktLen (&mut io.pkt)
 
-mp prove openStreamAead by
-  mp_vcgen
-  all_goals try clear h_sshAeadOpen h_decodePacket
-  all_goals try have := sizeMax_eq
-  all_goals try simp only [openStreamAead.Pre, openStreamAead.Post,
-    CipherState.nextRecvSeq.Pre, CipherState.nextRecvSeq.Post, sshAeadOpen.Pre,
-    decodePacket.Pre, Slice.len, Slice.toList_ofVector, Vector.length_toList,
-    Scalar.toNat_usize, Scalar.bound_usize, decide_eq_true_eq,
-    Result.ok.injEq, reduceCtorEq, false_implies, implies_true,
-    Nat.sub_zero, true_and, and_self, ↓reduceIte] at *
-  all_goals first
-    | trivial
-    | omega
-    | (simp_all; try omega)
-    | (rename_i ha
-       (try split at ha) <;> {
-         try have hxl := congrArg List.length ha
-         try simp only [Vector.length_toList, List.length_take, List.length_drop, Vector.length_set] at *
-         try omega
-         try (simp_all; try omega) })
-    | (rename_i ha hb
-       (try split at ha) <;> (try split at hb) <;> {
-         try have h1 := congrArg List.length ha
-         try have h2 := congrArg List.length hb
-         try simp only [Vector.length_toList, List.length_take, List.length_drop, Vector.length_set] at *
-         try omega
-         try (simp_all; try omega) })
-
-/- Read an RFC 4253 binary packet (plaintext before `NEWKEYS`, AEAD after `NEWKEYS`) from `io`
-and decode its payload into `io.pkt`. -/
+/- Read an RFC 4253 binary packet (plaintext before `NEWKEYS`, OpenSSH AEAD after `NEWKEYS`)
+from `io` and decode its payload into `io.pkt`. -/
 public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) ensures
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
@@ -1212,14 +1207,17 @@ public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck 
     Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
   Result Unit usize := do
   let pktLen64 := try? recvStreamHeader (&mut io) cs.active (&ck.decLenKey) cs.recvSeq
-  if pktLen64 < minPacketBodyLen.toUInt64 then
-    return err ()
   if pktLen64 > sessionWireBodyMax then
     return err ()
-  let pktLen := pktLen64.toUsize
   if !cs.active then
+    if pktLen64 < minPacketBodyLen.toUInt64 then
+      return err ()
+    let pktLen := pktLen64.toUsize
     try? recvStreamBody (&mut io) false 4 pktLen64
     return decodePacket (&io.wire[0...<4 + pktLen]) (&mut io.pkt[0...<sessionPayloadMax])
+  if pktLen64 < packetBlockSize.toUInt64 then
+    return err ()
+  let pktLen := pktLen64.toUsize
   try? recvStreamBody (&mut io) true 4 (pktLen64 + aeadTagLen.toUInt64)
   return openStreamAead (&mut io) pktLen (&mut cs) (&ck) (&mut ptSec)
 
@@ -1228,10 +1226,33 @@ public mp def readStreamBanner (io : &mut IoStream) (out : &mut Arr UInt8 sessio
   result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize :=
   readBannerLine (&mut io.inp) (&mut io.ibuf) (&mut out)
 
+/- Stage an OpenSSH `chacha20-poly1305@openssh.com` packet (`pktLen % 8 == 0`, `padLen ≥ 4`)
+into `wire[0...<4 + pktLen]`, returning `pktLen`. -/
+private mp def stageAeadWire (payload : &[UInt8]) (wire : &mut Arr UInt8 sessionWireMax)
+  requires 1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax
+  ensures (∀ n, result = ok n → packetBlockSize ≤ n ∧ n ≤ sessionWireBodyMax.toNat) :
+  Result Unit usize := do
+  let rem := (1 + payload.len) % packetBlockSize
+  let pad0 := if rem == 0 then packetBlockSize else packetBlockSize - rem
+  let padLen := if pad0 < minPaddingLen then pad0 + packetBlockSize else pad0
+  let pktLen := 1 + payload.len + padLen
+  if pktLen < packetBlockSize || pktLen > sessionWireBodyMax.toUsize then
+    return err ()
+  let mut w := wire.writer
+  Codec.writeBE4 (&mut w) pktLen.toUInt64
+  wire[4] := padLen.toUInt8
+  for i in 0...<sessionPayloadMax do
+    if i < payload.len then
+      wire[5 + i] := payload[i]
+  for j in 0...<16 do
+    if j < padLen then
+      wire[5 + payload.len + j] := 'Z'
+  return ok pktLen
+
 /- Frame `payload` into `io.wire` (when `!cs.active`) or seal it with OpenSSH
-`chacha20-poly1305@openssh.com` (dual-key length encryption + BE `seq` + non-zero padding)
-into `io.aeadBuf` (when `cs.active`), returning the total byte count to write. -/
-set_option mp.autoProve false in
+`chacha20-poly1305@openssh.com` (dual-key length encryption + BE `seq` + 8-byte `pktLen`
+alignment + Poly1305 over `enc_length || ct`) into `io.aeadBuf` (when `cs.active`), returning
+the total byte count to write. -/
 public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
@@ -1239,16 +1260,17 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionWireMax) : Result Unit usize := do
-  let padLen := minPadForLen payload.len
-  if padLen > aeadTagLen then
-    return err ()
-  let padBuf : Arr UInt8 aeadTagLen := .replicate _ 'Z' -- non-zero padding fill byte ('Z')
-  let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
-    (&mut io.wire[0...<sessionWireMax])
-  if wireLen < packetBlockSize || wireLen > sessionWireMax - aeadTagLen then
-    return err ()
   if !cs.active then
+    let padLen := minPadForLen payload.len
+    if padLen > aeadTagLen then
+      return err ()
+    let padBuf : Arr UInt8 aeadTagLen := .replicate _ 'Z'
+    let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
+      (&mut io.wire[0...<sessionWireMax])
+    if wireLen < packetBlockSize || wireLen > sessionWireMax - aeadTagLen then
+      return err ()
     return ok wireLen
+  let pktLen := try? stageAeadWire payload (&mut io.wire)
   let seq := try? CipherState.nextSendSeq (&mut cs)
   let mut lenOut : Arr UInt8 4 := .replicate _ 0
   sshChaChaCryptLength (&ck.encLenKey) seq (&io.wire[0...<4]) (&mut lenOut)
@@ -1256,40 +1278,8 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   io.aeadBuf[1] := lenOut[1]
   io.aeadBuf[2] := lenOut[2]
   io.aeadBuf[3] := lenOut[3]
-  let _ := try? sshAeadSeal (&ck.encKey) seq (&lenOut[0...<4]) (&io.wire[4...<wireLen])
-    (&mut ptSec) (&mut io.aeadBuf[4...<wireLen + aeadTagLen])
-  return ok (wireLen + aeadTagLen)
-
-mp prove sealStreamPacket by
-  mp_vcgen
-  all_goals try clear h_sshAeadSeal h_encodePacket
-  all_goals try have := payload.bounded
-  all_goals try have := sizeMax_eq
-  all_goals try simp only [sealStreamPacket.Pre, sealStreamPacket.Post,
-    minPadForLen.Pre, minPadForLen.Post, encodePacket.Pre,
-    CipherState.nextSendSeq.Pre, CipherState.nextSendSeq.Post,
-    sshChaChaCryptLength.Pre, sshAeadSeal.Pre,
-    Slice.len, Slice.toList_ofVector, Vector.length_toList,
-    Scalar.toNat_usize, Scalar.bound_usize, decide_eq_true_eq,
-    Result.ok.injEq, reduceCtorEq, false_implies, implies_true,
-    eq_self, true_and, and_self, ↓reduceIte] at *
-  all_goals first
-    | trivial
-    | omega
-    | (simp_all; try omega)
-    | (rename_i ha
-       (try split at ha) <;> {
-         try have hxl := congrArg List.length ha
-         try simp only [Vector.length_toList, List.length_take, List.length_drop, Vector.length_set] at *
-         try omega
-         try (simp_all; try omega) })
-    | (rename_i ha hb
-       (try split at ha) <;> (try split at hb) <;> {
-         try have h1 := congrArg List.length ha
-         try have h2 := congrArg List.length hb
-         try simp only [Vector.length_toList, List.length_take, List.length_drop, Vector.length_set] at *
-         try omega
-         try (simp_all; try omega) })
+  sshOpenSshSeal (&ck.encKey) seq (&io.wire[4...<4 + pktLen]) (&mut ptSec) (&mut io.aeadBuf)
+  return ok (4 + pktLen + aeadTagLen)
 
 /- Write `outLen64` bytes from `io.wire` (plaintext) or `io.aeadBuf` (AEAD) to `fd`. -/
 public mp def writeStreamWire (fd : UInt64) (io : &IoStream) (useAead : Bool)
@@ -1423,12 +1413,19 @@ mp prove sessionNegotiateKex by
   all_goals try (intro _ hn; cases hn; done)
   all_goals try omega
 
-/- Encode a 5-byte channel control message (`SSH_MSG_CHANNEL_CLOSE` or `SSH_MSG_CHANNEL_EOF`). -/
-public mp def encodeChannelCtrl (msgType : UInt8) (buf : &mut Arr UInt8 sessionChannelCtrlLen)
-  ensures True : Unit := do
+/- Encode a 5-byte channel control message (`SSH_MSG_CHANNEL_SUCCESS`, `FAILURE`, `EOF`, or
+`CLOSE`) addressed to `recipientId`. -/
+public mp def encodeChannelCtrlTo (msgType : UInt8) (recipientId : UInt32)
+  (buf : &mut Arr UInt8 sessionChannelCtrlLen) ensures True : Unit := do
   let mut w := buf.writer
   Codec.writeU8 (&mut w) msgType
-  Codec.writeBE4 (&mut w) 0
+  Codec.writeBE4 (&mut w) recipientId.toUInt64
+
+/- Encode a 5-byte channel control message (`SSH_MSG_CHANNEL_CLOSE` or `SSH_MSG_CHANNEL_EOF`) on
+channel 0. -/
+public mp def encodeChannelCtrl (msgType : UInt8) (buf : &mut Arr UInt8 sessionChannelCtrlLen)
+  ensures True : Unit := do
+  encodeChannelCtrlTo msgType 0 (&mut buf)
 
 /- Encode `SSH_MSG_CHANNEL_CLOSE` into `cl`. -/
 public mp def encodeChannelClose (cl : &mut Arr UInt8 sessionChannelCtrlLen) ensures True :
@@ -1704,31 +1701,38 @@ private theorem isSyscallEvent_of_accept (e : Event)
     IsSyscallEvent e :=
   Or.inr (Or.inr h)
 
+/- Close a file descriptor, ignoring any close error. -/
+private mp def sessionCloseFd (fd : UInt64)
+  ensures Trace.Always IsSyscallEvent events : Unit := do
+  match Sys.tryClose fd with
+  | ok _ => return ()
+  | err _ => return ()
+
+/- Configure `SO_REUSEADDR`, bind `127.0.0.1:port`, and listen on socket `fd`. -/
+private mp def tcpBindAndListen (fd port : UInt64) requires 1 ≤ port ∧ port < 65536
+  ensures Trace.Always IsSyscallEvent events : Result Unit Unit := do
+  match Sys.trySetsockoptReuseaddr fd with
+  | err _ => return err ()
+  | ok _ => let _ := 0
+  let mut addr : Arr UInt8 16 := .replicate _ 0
+  Sys.sockaddrIn 127 0 0 1 port (&mut addr)
+  match Sys.tryBind fd (&addr[0...<16]) with
+  | err _ => return err ()
+  | ok _ => let _ := 0
+  match Sys.tryListen fd 4 with
+  | err _ => return err ()
+  | ok _ => return ok ()
+
 public mp def tcpListen (port : UInt64) requires 1 ≤ port ∧ port < 65536
   ensures Trace.Always IsSyscallEvent events : Result Unit UInt64 := do
   match Sys.trySocket Sys.afInet Sys.sockStream 0 with
   | err _ => return err ()
   | ok fd =>
-    match Sys.trySetsockoptReuseaddr fd with
+    match tcpBindAndListen fd port with
+    | ok _ => return ok fd
     | err _ =>
-      match Sys.tryClose fd with
-      | ok _ => return err ()
-      | err _ => return err ()
-    | ok _ =>
-      let mut addr : Arr UInt8 16 := .replicate _ 0
-      Sys.sockaddrIn 127 0 0 1 port (&mut addr)
-      match Sys.tryBind fd (&addr[0...<16]) with
-      | err _ =>
-        match Sys.tryClose fd with
-        | ok _ => return err ()
-        | err _ => return err ()
-      | ok _ =>
-        match Sys.tryListen fd 4 with
-        | err _ =>
-          match Sys.tryClose fd with
-          | ok _ => return err ()
-          | err _ => return err ()
-        | ok _ => return ok fd
+      sessionCloseFd fd
+      return err ()
 
 /- Accept one TCP connection on listening socket `lfd`. -/
 public mp def tcpAccept (lfd : UInt64) ensures Trace.Always IsSyscallEvent events :
@@ -1747,11 +1751,10 @@ public mp def tcpConnect (ip0 ip1 ip2 ip3 : UInt8) (port : UInt64)
     let mut addr : Arr UInt8 16 := .replicate _ 0
     Sys.sockaddrIn ip0 ip1 ip2 ip3 port (&mut addr)
     match Sys.tryConnect fd (&addr[0...<16]) with
-    | err _ =>
-      match Sys.tryClose fd with
-      | ok _ => return err ()
-      | err _ => return err ()
     | ok _ => return ok fd
+    | err _ =>
+      sessionCloseFd fd
+      return err ()
 
 end Millipede.Examples.Ssh.Session
 

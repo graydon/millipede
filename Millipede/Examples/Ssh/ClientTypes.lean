@@ -1,0 +1,475 @@
+module
+
+public import Millipede.Examples.Ssh.SshWire
+
+/-!
+# SSH Client State Types, Invariants, and Shared Channel/Cleanup Helpers
+
+This module defines the `ClientRoot` reactor state, frozen configuration (`ClientConfig`), guarded
+secret storage (`ClientSecret`), handshake transcript and scratch sub-structs, abstract protocol
+model (`SshClientModel`), coupled invariant (`ClientRoot.Inv`), and shared channel-open and
+cleanup helpers used by `ClientArgs`, `ClientHandshake`, `ClientSftp`, `ClientPty`, and
+`SshClient`.
+-/
+
+set_option experimental.vcgen true
+set_option mp.targets "x86_64-linux"
+set_option mp.constantTime true
+
+namespace Millipede.Examples.Ssh.Client
+
+open Millipede Millipede.Lib Millipede.Lib.Io Millipede.Lib.Sys Millipede.Lib.Ssh
+open Millipede.Lib.Crypto
+open Millipede.Examples.Ssh.Base64 Millipede.Examples.Ssh.KexAuth
+open Millipede.Examples.Ssh.Channel Millipede.Examples.Ssh.Keys Millipede.Examples.Ssh.Sftp
+open Millipede.Examples.Ssh.Crypto
+open Millipede.Examples.Ssh.Session
+open Millipede.Examples.Ssh.SshWire
+
+/-- Default client PTY width in columns. -/
+public abbrev clientPtyDefaultCols : UInt64 := 80
+
+/-- Default client PTY height in rows. -/
+public abbrev clientPtyDefaultRows : UInt64 := 24
+
+/-- Poll timeout in milliseconds for client TTY/socket multiplexing. -/
+public abbrev clientPollTimeoutMs : UInt64 := 50
+
+/-- Byte length of `"xterm-256color"` terminal name. -/
+public abbrev clientTermNameLen : usize := 14
+
+/-- Byte length of `SSH_MSG_SERVICE_ACCEPT` for `"ssh-userauth"`. -/
+public abbrev sshServiceAcceptUserauthLen : usize := 17
+
+/-- Minimum byte length of an SFTP `FXP_ATTRS` reply with size/perms/times. -/
+public abbrev sftpAttrsMinLen : usize := 21
+
+/-- Minimum byte length of an SFTP `FXP_DATA` reply. -/
+public abbrev sftpDataMinLen : usize := 13
+
+/-- Expected byte length of `"hello from millipede sftp\n"` in TCP SFTP tests. -/
+public abbrev sftpTestHelloLen : UInt64 := 26
+
+/-- Immutable client configuration loaded at `clientInit` and frozen thereafter. This is data. -/
+public structure ClientConfig where
+  /-- Whether to connect over TCP (`127.0.0.1:<connectPort>`) instead of stdio. -/
+  tcpMode : Bool
+  /-- TCP port to connect to when `tcpMode` is true. -/
+  connectPort : UInt64
+  /-- SFTP test mode: `0` = default, `1` = `--path`, `2` = `--bad-path` (expect reject). -/
+  testMode : UInt64
+  /-- SFTP test path bytes. -/
+  testPath : Arr UInt8 256
+  /-- Length of `testPath` (at most 255). -/
+  testPathLen : UInt64
+  /-- Session mode: `0` = SFTP, `1` = `--shell`, `2` = `--exec`. -/
+  sessionMode : UInt64
+  /-- Command bytes for `--exec`. -/
+  execCmd : Arr UInt8 256
+  /-- Length of `execCmd` (at most 255). -/
+  execCmdLen : UInt64
+  /-- Whether valid keys (`--key`/`--host-pub` or `--test-keys`) were loaded. -/
+  keysLoaded : Bool
+  /-- Whether `--test-keys` was explicitly passed on the CLI. -/
+  testKeys : Bool
+  deriving Data
+
+/-- Guard transition relation for `ClientConfig`. -/
+public abbrev ClientConfig.Step (_a _b : ClientConfig) : Prop := True
+
+/- Initialize `ClientConfig` (sole mutating operation for frozen config fields). -/
+public mp def ClientConfig.init (cfg : &mut ClientConfig) (tcpMode : Bool) (connectPort : UInt64)
+  (testMode : UInt64) (testPath : &Arr UInt8 256) (testPathLen : UInt64)
+  (sessionMode : UInt64) (execCmd : &Arr UInt8 256) (execCmdLen : UInt64)
+  (keysMode : UInt8)
+  requires testPathLen ≤ 255 ∧ execCmdLen ≤ 255
+  ensures cfg'.testPathLen ≤ 255 ∧ cfg'.execCmdLen ≤ 255 : Unit := do
+  cfg.tcpMode := tcpMode
+  cfg.connectPort := connectPort
+  cfg.testMode := testMode
+  cfg.sessionMode := sessionMode
+  for i in 0...<256 do
+    cfg.testPath[i] := testPath[i]
+  for i in 0...<256 do
+    cfg.execCmd[i] := execCmd[i]
+  cfg.testPathLen := testPathLen
+  cfg.execCmdLen := execCmdLen
+  cfg.keysLoaded := keysMode != 0
+  cfg.testKeys := keysMode == 2
+
+mp guard ClientConfig ops [ClientConfig.init] rel ClientConfig.Step
+
+/-- Initial `Sftp.Channel` value satisfies `Sftp.Channel.Wf`.
+Unfolds `Sftp.Channel.Wf` and `sessionChannelMaxPkt`. -/
+@[grind =]
+public theorem channel_wf_init :
+    Sftp.Channel.Wf
+      (Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false) = True := by
+  simp [Sftp.Channel.Wf, sessionChannelMaxPkt, Sftp.sshMaxPacket]
+
+/-- Long-term user secret key material for the SSH/SFTP client. This is data. -/
+public structure ClientSecret where
+  /-- 32-byte client Ed25519 user secret seed. -/
+  userSk : Arr (Secret UInt8) 32
+  deriving Data
+
+/-- KEX transcript and public-key identity state for the SSH/SFTP client. This is data. -/
+public structure ClientTranscript where
+  /-- 32-byte session identifier `H`. -/
+  sessionId : Arr UInt8 32
+  /-- 32-byte expected Ed25519 host public key. -/
+  expectedHostPk : Arr UInt8 32
+  /-- 32-byte client Ed25519 user public key. -/
+  userPk : Arr UInt8 32
+  /-- Client banner `V_C` (without CR/LF). -/
+  vcBuf : Arr UInt8 256
+  /-- Length of `vcBuf`. -/
+  vcLen : usize
+  /-- Server banner `V_S` (without CR/LF). -/
+  vsBuf : Arr UInt8 256
+  /-- Length of `vsBuf`. -/
+  vsLen : usize
+  /-- Client `KEXINIT` payload `I_C`. -/
+  icBuf : Arr UInt8 2048
+  /-- Length of `icBuf`. -/
+  icLen : usize
+  /-- Server `KEXINIT` payload `I_S`. -/
+  isBuf : Arr UInt8 512
+  /-- Length of `isBuf`. -/
+  isLen : usize
+  /-- Whether OpenSSH `kex-strict` was negotiated. -/
+  strictKex : Bool
+  /-- Whether peer's `first_kex_packet_follows` guess matched. -/
+  kexGuessOk : Bool
+  deriving Data
+
+/-- Ephemeral KEX scratch buffers for the SSH/SFTP client. This is data. -/
+public structure ClientKexBufs where
+  /-- ML-KEM-768 encapsulation key scratch. -/
+  ekBuf : Arr UInt8 1184
+  /-- Hybrid client ephemeral public key `Q_C`. -/
+  qcBuf : Arr UInt8 1216
+  /-- ML-KEM-768 ciphertext scratch. -/
+  ctBuf : Arr UInt8 1088
+  /-- Hybrid server ephemeral public key `Q_S`. -/
+  qsBuf : Arr UInt8 1120
+  /-- KEX init output buffer. -/
+  kexOutBuf : Arr UInt8 1920
+  /-- 2400-byte scratch backing ML-KEM-768 decapsulation key. -/
+  dkPub : Arr UInt8 2400
+  /-- 6144-byte scratch backing exchange hash transcript. -/
+  trPub : Arr UInt8 6144
+  /-- CSPRNG scratch buffer. -/
+  randBuf : Arr UInt8 96
+  deriving Data
+
+/-- General-purpose scratch and key-loading buffers for the SSH/SFTP client. This is data. -/
+public structure ClientScratchBufs where
+  /-- 256-byte scratch buffer A. -/
+  bufA : Arr UInt8 256
+  /-- 256-byte scratch buffer B. -/
+  bufB : Arr UInt8 256
+  /-- 256-byte scratch buffer C. -/
+  bufC : Arr UInt8 sessionBannerMax
+  /-- 1024-byte SFTP incoming payload buffer. -/
+  sftpBuf : Arr UInt8 1024
+  /-- 1024-byte SFTP outgoing payload buffer. -/
+  sftpOutBuf : Arr UInt8 1024
+  /-- 4096-byte `/proc/self/cmdline` buffer. -/
+  cmdBuf : Arr UInt8 4096
+  /-- OpenSSH key-file decoding scratch buffers. -/
+  keyScratch : KeyFileScratch
+  /-- 1024-byte channel request buffer. -/
+  reqBuf : Arr UInt8 sessionChannelReqMax
+  /-- User-auth signature input scratch (public). -/
+  signDataBuf : Arr UInt8 512
+  /-- User-auth request output buffer. -/
+  authOutBuf : Arr UInt8 512
+  deriving Data
+
+/-- Local TTY and shell/exec multiplexing state for the SSH/SFTP client. This is data. -/
+public structure ClientPtyState where
+  /-- Whether local stdin TTY was switched to raw mode. -/
+  ttyRawActive : Bool
+  /-- Saved local `termios` for restoring on exit. -/
+  savedTermios : Arr UInt8 64
+  /-- Whether `SSH_MSG_CHANNEL_EOF` was sent to server. -/
+  localEofSent : Bool
+  /-- Outgoing shell/exec channel data buffer. -/
+  shellOutBuf : Arr UInt8 sessionPayloadMax
+  /-- Incoming shell/exec channel data buffer. -/
+  shellInBuf : Arr UInt8 1024
+  deriving Data
+
+/-- Mutable state of the SSH/SFTP client reactor. This is data. -/
+public structure ClientRoot where
+  /-- Frozen client configuration. -/
+  cfg : ClientConfig
+  /-- Whether the reactor has finished and is ready to exit. -/
+  closed : Bool
+  /-- Whether the session ended with an error or auth rejection. -/
+  failed : Bool
+  /-- Current session phase. -/
+  phase : SessionPhase
+  /-- Transport state and sequence numbers. -/
+  transport : TransportSession
+  /-- SFTP channel state. -/
+  chan : Sftp.Channel
+  /-- SFTP handle slot allocated by the server. -/
+  handleSlot : UInt32
+  /-- Transport output fd, buffered `IoStream`, and AEAD `CipherState`. -/
+  pipe : PacketPipe
+  /-- Guarded AEAD keys and secret plaintext wire staging buffer. -/
+  pipeSec : PacketSec
+  /-- Guarded long-term Ed25519 user secret key. -/
+  sec : ClientSecret
+  /-- KEX transcript and public-key state. -/
+  tr : ClientTranscript
+  /-- Ephemeral KEX scratch buffers. -/
+  kex : ClientKexBufs
+  /-- General-purpose scratch buffers. -/
+  scratch : ClientScratchBufs
+  /-- Local TTY and shell/exec multiplexing state. -/
+  pty : ClientPtyState
+  deriving Data
+
+mp guard ClientRoot
+
+/-- Projection accessor for `r.pipe.cipher` preserving compatibility with downstream theorems. -/
+public abbrev ClientRoot.cipher (r : ClientRoot) : CipherState :=
+  r.pipe.cipher
+
+/-- Level-1 abstract protocol model of `ClientRoot`, isolating protocol state from
+concrete scratch-buffer layouts. This is proof-only data. -/
+public structure SshClientModel where
+  /-- Current session phase. -/
+  phase : SessionPhase
+  /-- Whether the reactor has closed. -/
+  closed : Bool
+  /-- Whether the session terminated with an error. -/
+  failed : Bool
+  /-- Transport protocol state. -/
+  transportState : TransportState
+  /-- Whether post-`NEWKEYS` AEAD framing is active. -/
+  cipherActive : Bool
+  /-- Current rekey epoch counter. -/
+  cipherEpoch : UInt64
+  /-- Outgoing packet sequence number. -/
+  seqSend : UInt64
+  /-- Incoming packet sequence number. -/
+  seqRecv : UInt64
+  /-- Active session channel state. -/
+  chan : Sftp.Channel
+  /-- Byte length of the configured SFTP test path. -/
+  testPathLen : Nat
+  /-- Byte length of the configured `--exec` command. -/
+  execCmdLen : Nat
+  /-- Recorded client version banner `V_C`. -/
+  vc : List UInt8
+  /-- Recorded server version banner `V_S`. -/
+  vs : List UInt8
+  /-- Recorded client `KEXINIT` payload `I_C`. -/
+  ic : List UInt8
+  /-- Recorded server `KEXINIT` payload `I_S`. -/
+  is : List UInt8
+  /-- 32-byte exchange hash / session identifier `H`. -/
+  sessionId : List UInt8
+  /-- 32-byte expected server Ed25519 host public key. -/
+  expectedHostPk : List UInt8
+  /-- 32-byte client Ed25519 user public key. -/
+  userPk : List UInt8
+
+/-- Project concrete `ClientRoot` onto its abstract `SshClientModel`. -/
+public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
+  { phase := r.phase
+    closed := r.closed
+    failed := r.failed
+    transportState := r.transport.state
+    cipherActive := r.pipe.cipher.active
+    cipherEpoch := r.pipe.cipher.epoch
+    seqSend := r.pipe.cipher.sendSeq
+    seqRecv := r.pipe.cipher.recvSeq
+    chan := r.chan
+    testPathLen := r.cfg.testPathLen.toNat
+    execCmdLen := r.cfg.execCmdLen.toNat
+    vc := r.tr.vcBuf.toList.take r.tr.vcLen
+    vs := r.tr.vsBuf.toList.take r.tr.vsLen
+    ic := r.tr.icBuf.toList.take r.tr.icLen
+    is := r.tr.isBuf.toList.take r.tr.isLen
+    sessionId := r.tr.sessionId.toList
+    expectedHostPk := r.tr.expectedHostPk.toList
+    userPk := r.tr.userPk.toList }
+
+/-- Concrete buffer-length well-formedness on `ClientRoot`. -/
+public abbrev ClientRoot.BufWf (r : ClientRoot) : Prop :=
+  r.cfg.testPathLen ≤ 255 ∧
+  r.cfg.execCmdLen ≤ 255 ∧
+  r.tr.vcLen ≤ 256 ∧
+  r.tr.vsLen ≤ 256 ∧
+  r.tr.icLen ≤ 2048 ∧
+  r.tr.isLen ≤ 512
+
+/-- Protocol-level invariant on the abstract `SshClientModel`, including `A2` Ed25519
+host-key pinning over `sessionId`. -/
+public abbrev SshClientModel.Inv (m : SshClientModel) : Prop :=
+  Sftp.Channel.Wf m.chan ∧
+  (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
+  (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
+  (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
+  (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+    m.transportState = .connected ∧ m.cipherActive = true) ∧
+  (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+    m.chan.phase.toNat ≥ 2) ∧
+  (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+    ∃ (sig64 : List UInt8), sig64.length = 64 ∧
+      Ed25519.edVerifySpec m.expectedHostPk m.sessionId sig64 = true)
+
+/-- Coupled invariant relating `ClientRoot.phase` to `transport.state`, `chan`,
+transcript lengths, AEAD cipher activation, and `A2` Ed25519 host-key pinning. -/
+public abbrev ClientRoot.Inv (r : ClientRoot) : Prop :=
+  r.model.Inv ∧ r.BufWf
+
+/-- `ClientRoot.Inv` factors cleanly into the abstract `SshClientModel.Inv` and concrete
+`ClientRoot.BufWf`. Holds definitionally by `Iff.rfl`. -/
+public theorem ClientRoot.Inv_iff_model (r : ClientRoot) :
+    ClientRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
+  Iff.rfl
+
+/-- Calling-convention admission lemma for `Channel.encodeChannelRequestExec` used by `mp_vcgen`
+in `ClientSftp` and `ClientPty`.
+Unfolds `Core.Sig.admitsArgs` and discharges scalar range bounds by `omega` and `decide`. -/
+-- readability-allow: binders (mp_vcgen lookup requires explicit signature matching encodeChannelRequestExec)
+public theorem _root_.Millipede.Examples.Ssh.Channel.encodeChannelRequestExec.admits_mp
+    (width : Core.Width) (w_data : Slice UInt8) (w : Window 0 w_data.len) (d : ChannelReqData)
+    (str1 str2 : Slice UInt8) (hpre : encodeChannelRequestExec.Pre w_data w d str1 str2) :
+    Core.Sig.admitsArgs encodeChannelRequestExec.sig width
+        [Data.toVal w_data, Data.toVal w, Data.toVal d, Data.toVal str1, Data.toVal str2] =
+      true := by
+  have hw := Effect.pow_bits_ge width
+  have hsm := sizeMax_eq
+  have hwd := w_data.bounded
+  have hwi := w.inside
+  have hs1 := str1.bounded
+  have hs2 := str2.bounded
+  simp [encodeChannelRequestExec.Pre, Slice.len, Window.pos, Window.end] at hpre
+  simp [encodeChannelRequestExec.sig, Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed,
+    Core.Ty.admits, Core.TyList.admitsAll, Core.Scalar.size, Data.toVal_usize, Data.toVal_bool,
+    Data.toVal_u32, List.all_map, List.all_eq_true, Millipede.toNat_lt_u8, Bool.and_eq_true]
+  repeat' apply And.intro
+  all_goals
+    apply decide_eq_true
+    first
+    | omega
+    | (cases d.wantReply <;> decide)
+    | (have := d.recipientChannel.toNat_lt
+       omega)
+    | (have := d.cols.toNat_lt
+       omega)
+    | (have := d.rows.toNat_lt
+       omega)
+    | (have := d.xpixel.toNat_lt
+       omega)
+    | (have := d.ypixel.toNat_lt
+       omega)
+
+/- Encode `SSH_MSG_CHANNEL_OPEN` for `"session"` into `openBuf`. -/
+public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 sessionChannelOpenLen) ensures
+  result ≤ sessionChannelOpenLen : usize := do
+  let mut ow := openBuf.writer
+  Codec.writeU8 (&mut ow) sshMsgChannelOpen
+  Codec.writeLengthPrefixed (&mut ow) (&"session")
+  Codec.writeBE4 (&mut ow) 0
+  Codec.writeBE4 (&mut ow) sessionChannelInitWin.toUInt64
+  Codec.writeBE4 (&mut ow) sessionChannelMaxPkt.toUInt64
+  return ow.pos
+
+/- Await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` and confirm `ch`. -/
+public mp def clientRecvOpenConfirm (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  (ch : &mut Sftp.Channel)
+  requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 1) :
+  Result Unit Unit := do
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
+  if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelOpenConfirm then
+    return err ()
+  let mut okFlag := false
+  Sftp.Channel.confirmOpen (&mut ch) 0 sessionChannelInitWin sessionChannelMaxPkt (&mut okFlag)
+  if !okFlag then
+    return err ()
+  return ok ()
+
+/- Stage 4a: send `SSH_MSG_CHANNEL_OPEN` and await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`. -/
+public mp def clientOpenChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  (ch : &mut Sftp.Channel)
+  requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 1) :
+  Result Unit Unit := do
+  let mut okFlag := false
+  let c := Sftp.Channel.openInit 0 sessionChannelInitWin sessionChannelMaxPkt (&mut okFlag)
+  if !okFlag then
+    return err ()
+  ch := c
+  let mut openBuf : Arr UInt8 sessionChannelOpenLen := .replicate _ 0
+  let olen := encodeChannelOpen (&mut openBuf)
+  if olen == 0 || olen > sessionChannelOpenLen then
+    return err ()
+  try? sendPkt (&openBuf[0...<olen]) (&mut pipe) (&mut psec)
+  return clientRecvOpenConfirm (&mut pipe) (&mut psec) (&mut ch)
+
+/- Await `SSH_MSG_CHANNEL_SUCCESS` and transition `ch` to active subsystem/shell phase. -/
+public mp def clientRecvChannelSuccess (pipe : &mut PacketPipe) (psec : &mut PacketSec)
+  (ch : &mut Sftp.Channel)
+  requires Sftp.Channel.Wf ch ensures
+  Sftp.Channel.Wf ch' ∧ pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  psec'.cipherKeys = psec.cipherKeys ∧ (result = ok () → ch'.phase.toNat = 2) :
+  Result Unit Unit := do
+  let n := try? recvAppPkt (&mut pipe) (&mut psec)
+  if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelSuccess then
+    return err ()
+  let mut okFlag := false
+  Sftp.Channel.acceptSftp (&mut ch) (&mut okFlag)
+  if !okFlag then
+    return err ()
+  return ok ()
+
+/- Restore local stdin TTY if `ttyRawActive` is set. -/
+public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Arr UInt8 64)
+  requires True ensures True : Unit := do
+  if ttyRawActive then
+    match tryTtyRestore stdinFd (&savedTermios) with
+    | ok _ => return ()
+    | err _ => return ()
+
+/- Restore local TTY if active, zeroize all secrets, and transition `r` to `.rejected` /
+`closed`. -/
+public mp def clientFailReject (r : &mut ClientRoot) requires
+  Sftp.Channel.Wf r.chan ∧ r.cfg.testPathLen ≤ 255 ∧ r.cfg.execCmdLen ≤ 255 ∧
+  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
+  ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected : Unit := do
+  clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
+  zeroizeSec32 (&mut r.sec.userSk)
+  PacketSec.zeroize (&mut r.pipeSec)
+  CipherState.zeroize (&mut r.pipe.cipher)
+  r.pty.ttyRawActive := false
+  r.phase := .rejected
+  r.failed := true
+  r.closed := true
+
+/- Restore local TTY if active, zeroize all secrets, and transition `r` to `.closed`. -/
+public mp def clientCloseClean (r : &mut ClientRoot) requires
+  ClientRoot.Inv r ∧
+  (r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed)
+  ensures ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
+  clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
+  zeroizeSec32 (&mut r.sec.userSk)
+  PacketSec.zeroize (&mut r.pipeSec)
+  CipherState.zeroize (&mut r.pipe.cipher)
+  r.pty.ttyRawActive := false
+  r.phase := .closed
+  r.closed := true
+
+end Millipede.Examples.Ssh.Client
+
+mp unit

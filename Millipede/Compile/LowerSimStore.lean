@@ -308,23 +308,14 @@ public theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst�
   | mem a o =>
     obtain ⟨bytes, enc, fresh⟩ := stored
     have len := Ty.encodeIn_length width _ ty v bytes enc
+    have writes :=
+      Memory.WritesOnly.writeBytes fst₀.mem (effectiveAddr (fst₀.frame.slots a) o) bytes
     refine
       ⟨fun m lt _ _ => fresh.slots m lt, fun x _ _ _ notDest => by
         have outside :=
           notDest ty _ rfl rfl ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
-        exact
-          Classical.byContradiction fun ne => by
-            have hMem :
-              fst.mem = fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes :=
-              fresh.mem
-            have hNe :
-              (fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes).bytes x ≠
-                fst₀.mem.bytes x := by
-              rw [← hMem]
-              exact ne
-            have hChanged := writeBytes_changed hNe
-            simp [Span.contains] at outside
-            omega⟩
+        rw [fresh.mem]
+        exact writes.outside x (by simpa [len] using outside)⟩
   | wide lo hi =>
     cases lo <;> cases hi <;> (try exact False.elim stored)
     obtain ⟨w₁, w₂, fresh⟩ := Stored.wide_fresh stored
@@ -379,23 +370,26 @@ private theorem stored_fresh_mem {a o : Nat}
     by_cases pos : 0 < ty.size width
     · obtain ⟨lo, hi, apart⟩ := freeBytes ⟨ty, .mem _, true⟩ rfl ⟨_, ty.size width, true⟩ rfl pos
       exact
-        inv.writeApart
-          (fun c hc t ht => by
+        inv.writeOnly (Memory.WritesOnly.writeBytes fst₀.mem _ bytes)
+          ⟨fun c hc t ht => by
             rw [Span.disjoint_comm, len]
-            exact apart c hc t ht)
-          (fun x _ _ =>
-            .inl
-              (inv.runOk.block x
-                (by
-                  simp at lo
-                  omega)
-                (by
-                  simp at hi
-                  omega)))
+            exact apart c hc t ht, fun x hx => by
+            simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at hx
+            exact
+              .inl
+                (inv.runOk.block x
+                  (by
+                    simp at lo
+                    omega)
+                  (by
+                    simp at hi
+                    omega))⟩
     · exact
-        inv.writeApart
-          (fun c hc t ht => by simp [Span.disjoint, len, show ty.size width = 0 by omega])
-          (fun x _ _ => by omega)
+        inv.writeOnly (Memory.WritesOnly.writeBytes fst₀.mem _ bytes)
+          ⟨fun c hc t ht => by simp [Span.disjoint, len, show ty.size width = 0 by omega],
+            fun x hx => by
+            simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at hx
+            omega⟩
   · simp only [destCell, aKept, Option.some.injEq] at hc
     subst hc
     refine ⟨bytes, enc, ?_⟩

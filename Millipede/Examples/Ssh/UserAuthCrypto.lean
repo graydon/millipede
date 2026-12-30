@@ -376,6 +376,190 @@ mp prove verifyPubkeyAuthCrypto by
            _, by simp [List.length_take, List.length_drop]; omega,
            sig64, hsigLen, hed⟩
 
+/-- RFC 4252 §7 `SSH_MSG_USERAUTH_PK_OK` (60). -/
+public abbrev msgUserAuthPkOk : UInt8 :=
+  60
+
+/- Encode RFC 4252 §7 `SSH_MSG_USERAUTH_PK_OK` (60) for `ssh-ed25519` and `expectedPk`. -/
+set_option mp.autoProve false in
+public mp def encodeUserAuthPkOk (expectedPk : &Arr UInt8 32) (out : &mut Arr UInt8 256)
+    ensures 1 ≤ result ∧ result ≤ 256 : usize := do
+  let mut pkBlob : Arr UInt8 51 := .replicate _ 0
+  let mut pbw := pkBlob.writer
+  encodeEd25519PubBlobExec (&mut pbw) (&expectedPk[0...<32])
+  let mut w := out.writer
+  Codec.writeU8 (&mut w) msgUserAuthPkOk
+  Codec.writeLengthPrefixed (&mut w) (&"ssh-ed25519")
+  Codec.writeLengthPrefixed (&mut w) (&pkBlob[0...<51])
+  return w.pos
+
+mp prove encodeUserAuthPkOk by
+  mp_vcgen
+  all_goals try clear h_encodeEd25519PubBlobExec
+  all_goals
+    try
+      simp only [encodeUserAuthPkOk.Pre, encodeUserAuthPkOk.Post,
+        encodeEd25519PubBlobExec.Pre, Codec.writeU8.Pre, Codec.writeU8.Post,
+        Codec.writeLengthPrefixed.Pre, Codec.writeLengthPrefixed.Post,
+        Slice.len, Slice.toList_ofVector, Vector.length_toList,
+        Window.pos, Window.end, Nat.zero_add, Nat.sub_zero,
+        sizeMax, and_self, ↓reduceIte] at *
+  all_goals
+    try
+      rename_i hx
+      have hxl := congrArg List.length hx
+      simp only [Vector.length_toList] at hxl
+  all_goals try have := Window.inside ‹_›
+  all_goals try omega
+  all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+
+/- Check that `service == "ssh-connection"` and `alg == "ssh-ed25519"` in a parsed userauth
+request. -/
+private mp def checkPubkeyHeader (pkt : &[UInt8])
+    (svcOff svcLen algOff algLen : usize)
+    requires svcOff + svcLen ≤ pkt.len ∧ algOff + algLen ≤ pkt.len
+    ensures True : Bool := do
+  if svcLen != 14 || algLen != 11 then
+    return false
+  if KexAuth.ctEqBytes (&pkt[svcOff...<svcOff + svcLen]) (&"ssh-connection") == 0 then
+    return false
+  return KexAuth.ctEqBytes (&pkt[algOff...<algOff + algLen]) (&"ssh-ed25519") != 0
+
+/- Verify an unsigned `"publickey"` query by decoding its Ed25519 public key blob and comparing
+it in constant time against `expectedPk`. -/
+set_option mp.autoProve false in
+private mp def verifyPubkeyQueryStep (pkt : &[UInt8]) (blobOff blobLen : usize)
+    (expectedPk : &Arr UInt8 32)
+    requires blobOff ≤ pkt.len ∧ blobLen ≤ pkt.len - blobOff
+    ensures True : Bool := do
+  let blobSlice := &pkt[blobOff...<blobOff + blobLen]
+  let mut br := blobSlice.reader
+  let mut gotPk : Arr UInt8 32 := .replicate _ 0
+  match decodeEd25519PubBlobExec (&mut br) (&mut gotPk[0...<32]) with
+  | err _ => return false
+  | ok _ =>
+    return KexAuth.ctEqBytes (&gotPk[0...<32]) (&expectedPk[0...<32]) != 0
+
+mp prove verifyPubkeyQueryStep by
+  mp_vcgen
+  all_goals try clear h_decodeEd25519PubBlobExec h_ctEqBytes
+  all_goals try have := pkt.bounded
+  all_goals
+    try
+      simp only [verifyPubkeyQueryStep.Pre, verifyPubkeyQueryStep.Post,
+        decodeEd25519PubBlobExec.Pre, KexAuth.ctEqBytes.Pre, Slice.len,
+        Slice.toList_ofVector, Vector.length_toList, Nat.sub_zero, Nat.zero_add,
+        Scalar.toNat_usize, Scalar.bound_usize, sizeMax, ↓reduceIte, and_self] at *
+  all_goals try have := Window.inside ‹Window 0 _›
+  all_goals try have := Window.inside ‹Window _ _›
+  all_goals
+    try
+      have hif := ‹if _ then _ else _›
+      split at hif <;> {
+        have hxl := congrArg List.length hif
+        simp only [Vector.length_toList, List.length_take, List.length_drop] at hxl
+        try omega }
+  all_goals
+    first
+    | trivial
+    | omega
+    | (simp_all [Vector.length_toList, Vector.toList_mk]
+       omega)
+    | grind
+
+/- Process one RFC 4252 `SSH_MSG_USERAUTH_REQUEST` packet: handles `"none"` rejection,
+unsigned `"publickey"` queries (`AuthPhase.pkOk`), signed `"publickey"` Ed25519 verification
+(`AuthPhase.succeeded`), and unknown/invalid methods with bounded retry accounting. -/
+set_option mp.autoProve false in
+public mp def processUserAuthCrypto (sessionId : &Arr UInt8 32) (pkt : &[UInt8])
+    (expectedPk : &Arr UInt8 32) (signData : &mut Arr UInt8 512)
+    (authSt : &mut UserAuthState) requires
+    Spec.UserAuthWf authSt ∧ 0 < authSt.maxAttempts ensures
+    Spec.UserAuthWf authSt' ∧ authSt'.maxAttempts = authSt.maxAttempts ∧
+      (result ≠ .succeeded → authSt.phase ≠ .succeeded → authSt'.phase ≠ .succeeded) ∧
+      (result = .succeeded →
+        authSt'.phase = .succeeded ∧
+        (authSt.phase ≠ .succeeded →
+          ∃ (user service pkBlob sig64 : List UInt8),
+            user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+            Ed25519.edVerifySpec expectedPk.toList
+              (userAuthSignDataSpec sessionId.toList user service pkBlob) sig64 = true)) :
+    AuthPhase := do
+  match parseUserAuthReq pkt with
+  | err _ =>
+    return stepUserAuth (&mut authSt) .publickey false false
+  | ok view =>
+    match view.method with
+    | .none =>
+      return stepUserAuth (&mut authSt) .none false false
+    | .password =>
+      return stepUserAuth (&mut authSt) .password false false
+    | .publickey =>
+      if !checkPubkeyHeader pkt view.service.off view.service.len view.alg.off view.alg.len then
+        return stepUserAuth (&mut authSt) .publickey false false
+      if !view.flag then
+        let matched := verifyPubkeyQueryStep pkt view.blob.off view.blob.len (&expectedPk)
+        let p := stepUserAuth (&mut authSt) .publickey false false
+        match p with
+        | .ready =>
+          if matched then
+            return .pkOk
+          return .ready
+        | _ => return p
+      let authed := verifyPubkeyAuthStep (&sessionId) pkt
+        view.user.off view.user.len view.service.off view.service.len
+        view.blob.off view.blob.len view.extra.off view.extra.len
+        (&expectedPk) (&mut signData)
+      return stepUserAuth (&mut authSt) .publickey false authed
+
+mp prove processUserAuthCrypto by
+  mp_vcgen
+  all_goals try have := pkt.bounded
+  all_goals
+    try
+      simp only [processUserAuthCrypto.Pre, processUserAuthCrypto.Post,
+        parseUserAuthReq.Pre, parseUserAuthReq.Post, checkPubkeyHeader.Pre,
+        verifyPubkeyQueryStep.Pre, verifyPubkeyAuthStep.Pre,
+        stepUserAuth.Pre, stepUserAuth.Post, Spec.UserAuthReqOk,
+        Spec.OkSpan, Spec.SpanOk, Spec.UserAuthWf,
+        Slice.len, sizeMax, reduceCtorEq, false_implies, true_and, and_self, ↓reduceIte] at *
+  all_goals
+    try
+      have _hpar := ‹∀ (v : UserAuthView), _ = ok v → _› _ ‹_ = ok _›
+      simp only [Spec.UserAuthReqOk, Spec.OkSpan, Spec.SpanOk] at _hpar
+  all_goals
+    try
+      rcases h_stepUserAuth with ⟨⟨_, _, _⟩, _, _, _, _, h_sb5⟩
+  all_goals
+    first
+    | trivial
+    | omega
+    | (simp_all
+       done)
+    | (simp_all
+       omega)
+    | (simp_all
+       intro hs hns
+       exact False.elim (h_sb5 hns hs))
+    | (simp_all
+       intro hs hns
+       have htrue : ∀ b : Bool, (b = false → authSt.phase = AuthPhase.succeeded) → b = true := by
+         intro b hb
+         cases b <;> simp_all
+       have hstep := h_verifyPubkeyAuthStep (htrue _ (fun hb =>
+         Classical.byContradiction fun hne => h_sb5 hb hne hs))
+       rcases hstep with ⟨hu, hs', hb, sig64, hsigLen, hed⟩
+       exact ⟨_, by
+                simp [List.length_take, List.length_drop]
+                omega,
+              _, by
+                simp [List.length_take, List.length_drop]
+                omega,
+              _, by
+                simp [List.length_take, List.length_drop]
+                omega,
+              sig64, hsigLen, hed⟩)
+
 end Millipede.Examples.Ssh.Crypto
 
 mp unit
