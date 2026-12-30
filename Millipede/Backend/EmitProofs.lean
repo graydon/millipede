@@ -314,25 +314,44 @@ private theorem relocs_outside_fn (split : RelocSplit) (ok : RelocSplitOk split)
     rw [hMatch.offset]
     exact Or.inr (Nat.le_trans (ok.late other hPart.mem) (Nat.le_add_right _ _))
 
+/-- Inputs to `placeObject` and the resulting object file. This is data. -/
+public structure PlacedObjectCtx where
+  /-- the target text layout controlling alignment and padding -/
+  layout : TextLayout
+  /-- the assembled functions placed into the object -/
+  assembled : List (String × AsmOut)
+  /-- the external symbol names declared by the module -/
+  externs : List String
+  /-- the emitted object file -/
+  obj : Obj.Object
+
+/-- Evidence that `ctx.obj` is a valid output of `placeObject` with positive alignment and
+in-bounds relocations on every assembled function. This is proof-only evidence. -/
+public structure PlacedObjectOk (ctx : PlacedObjectCtx) : Prop where
+  /-- `placeObject` succeeded with `ctx.obj` -/
+  ok : placeObject ctx.layout ctx.assembled ctx.externs = .ok ctx.obj
+  /-- the function alignment is positive -/
+  positive : 0 < ctx.layout.fnAlign
+  /-- every relocation of every assembled function fits within its bytes -/
+  fits :
+    ∀ item ∈ ctx.assembled,
+      ∀ reloc ∈ item.2.relocs, reloc.offset + fieldWidth reloc.kind ≤ item.2.bytes.length
+
 /-- The object of placed functions holds each of them as `FnPlaced` says, when the alignment is
 positive and each function's relocations patch its own bytes. The functions are placed in order by
 `placeFns_from`, so `foldl_textStep` finds each one's bytes at its offset and the relocations of
 the others lie outside them. -/
--- readability-allow: binders (public EmitProofs API called by Link/Placed.placeObject_fn_of)
-public theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut)}
-    {externs : List String} {obj : Obj.Object} (ok : placeObject layout assembled externs = .ok obj)
-    (positive : 0 < layout.fnAlign)
-    (fits :
-      ∀ item ∈ assembled,
-        ∀ reloc ∈ item.2.relocs, reloc.offset + fieldWidth reloc.kind ≤ item.2.bytes.length)
-    {name : String} {asm : AsmOut} (member : (name, asm) ∈ assembled) :
-    ∃ fn : PlacedFn, PlacedFnAt layout obj name asm fn := by
+public theorem placeObject_fn {ctx : PlacedObjectCtx} (placedOk : PlacedObjectOk ctx)
+    {name : String} {asm : AsmOut} (member : (name, asm) ∈ ctx.assembled) :
+    ∃ fn : PlacedFn, PlacedFnAt ctx.layout ctx.obj name asm fn := by
+  have ok := placedOk.ok
   simp only [placeObject, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
-  obtain ⟨relocs, relocsOk, rfl⟩ := ok
-  have items := placeFns_items layout.fnAlign 0 assembled
-  have inOrder := placeFns_from positive 0 assembled
-  have aligned := placeFns_aligned layout.fnAlign 0 assembled
-  generalize placeFns layout.fnAlign 0 assembled = placed at items inOrder aligned relocsOk
+  obtain ⟨relocs, relocsOk, hObj⟩ := ok
+  rw [← hObj]
+  have items := placeFns_items ctx.layout.fnAlign 0 ctx.assembled
+  have inOrder := placeFns_from placedOk.positive 0 ctx.assembled
+  have aligned := placeFns_aligned ctx.layout.fnAlign 0 ctx.assembled
+  generalize placeFns ctx.layout.fnAlign 0 ctx.assembled = placed at items inOrder aligned relocsOk
   have memberMap : (name, asm) ∈ placed.map (fun fn => (fn.name, fn.asm)) := by
     rw [items]
     exact member
@@ -342,17 +361,17 @@ public theorem placeObject_fn {layout : TextLayout} {assembled : List (String ×
     ∀ other ∈ placed,
       ∀ reloc ∈ other.asm.relocs, reloc.offset + fieldWidth reloc.kind ≤ other.asm.bytes.length :=
     fun other otherMem => by
-    have hIn : (other.name, other.asm) ∈ assembled := by
+    have hIn : (other.name, other.asm) ∈ ctx.assembled := by
       rw [← items]
       exact List.mem_map_of_mem otherMem
-    exact fits _ hIn
+    exact placedOk.fits _ hIn
   obtain ⟨before, after, rfl⟩ := List.append_of_mem fnMem
   obtain ⟨early, late⟩ := inOrder.apart
   obtain ⟨front, back, hSplit⟩ := flatMapM_append_ok relocsOk
   obtain ⟨own, after', hCons⟩ := flatMapM_cons_ok hSplit.backOk
   have hRelocsEq : relocs = front ++ (own ++ after') := by rw [hSplit.outEq, hCons.outEq]
   let split : RelocSplit :=
-    { symbols := moduleSymbols (before ++ fn :: after) externs, before, fn, after, front,
+    { symbols := moduleSymbols (before ++ fn :: after) ctx.externs, before, fn, after, front,
       back := after' }
   have outside :=
     relocs_outside_fn split
@@ -361,7 +380,7 @@ public theorem placeObject_fn {layout : TextLayout} {assembled : List (String ×
     obtain ⟨_, _, hPart⟩ := flatMapM_ok_mem relocsOk reloc relocMem
     obtain ⟨_, _, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
     exact hMatch.sectionIdx
-  obtain ⟨-, slices⟩ := foldl_textStep layout.padByte (before ++ fn :: after) [] inOrder
+  obtain ⟨-, slices⟩ := foldl_textStep ctx.layout.padByte (before ++ fn :: after) [] inOrder
   refine ⟨fn, same.1, same.2, ?_⟩
   exact
     { text := ⟨_, rfl, slices fn (by simp)⟩

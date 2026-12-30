@@ -154,10 +154,14 @@ private theorem placed_pc_eq_step {code : MacosCode} {state : MachState} {i : Na
   obtain ⟨bytes, a64Out⟩ := placed_toA64 at_.placed
   have hnoWrap := (at_.placed.codeIn _ a64Out.piece).noWrap
   dsimp only at hnoWrap
-  have hplen := (FixedAsm.patched_of_ok A64.fixedAsm_sound at_.placed.assembled a64Out.patched).1
+  have hplen : bytes.length = code.asm.bytes.length :=
+    (FixedAsm.patched_of_ok A64.fixedAsm_sound ⟨_, _, at_.placed.assembled⟩
+        ⟨_, _, a64Out.patched⟩).1
   obtain ⟨hoff, _, htail⟩ := FixedAsm.assembled_of_ok at_.placed.assembled
   have hlt : i < code.instrs.length := (List.getElem?_eq_some_iff.mp at_.atPc).1
-  have hsucc := FixedAsm.offset_succ at_.placed.assembled at_.atPc
+  have hsucc :
+    code.asm.offsets.getD (i + 1) 0 = code.asm.offsets.getD i 0 + A64.fixedAsm.size instr :=
+    FixedAsm.offset_succ ⟨_, _, at_.placed.assembled⟩ ⟨i, _, at_.atPc⟩
   have hoff_s := FixedAsm.offsets_getD A64.fixedAsm code.instrs 0 (i + 1) hlt
   have hle : code.asm.offsets.getD (i + 1) 0 ≤ code.asm.bytes.length := by
     rw [(htail.2 A64.fixedAsm_sound).1, hoff, hoff_s, Nat.zero_add]
@@ -307,7 +311,8 @@ private theorem macos_codeStep {code : MacosCode} {state : MachState} {pc : Nat}
           simpa [macosTarget, A64.target] using (Option.some.inj hstep).symm
         have hSucc : SelTarget.codeAddr code.placement code.asm (pc + 1) = state.pc := by
           simpa [show BitVec.ofNat 64 (A64.fixedAsm.size (.label l)) = 0 from rfl, ← at_.pc] using
-            FixedAsm.codeAddr_succ (A64.placedFixed a64Out.a64).assembled hget code.placement
+            FixedAsm.codeAddr_succ ⟨_, _, (A64.placedFixed a64Out.a64).assembled⟩ ⟨pc, _, hget⟩
+              code.placement
         refine ⟨0, Nat.zero_le _, ?_, fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
         rw [hStepEq, hSucc]
         exact congrArg some (A64.laws.withPc_pc state)
@@ -1214,7 +1219,11 @@ private theorem callServiceStub_realises {c : ServiceStubCtx} (ready : ServiceSt
   case isFalse => cases hcall
   case isTrue harity =>
     obtain ⟨arity, har, hlen⟩ := harity
-    obtain ⟨out', pv⟩ := SelTarget.perform_view hview hcall
+    obtain ⟨out', pv⟩ :=
+      SelTarget.perform_view (c :=
+        ⟨SyscallSpec.linux, c.env.oracle, entry.world, linMem, BitVec.ofNat 64 c.number :: args⟩)
+        (target := ⟨entry.mem, fun a => hidden a || inRange (sp.toNat + 0 - c.need) c.need a⟩) hview
+        hcall
     have hperfEnv :
       c.env.syscalls.perform c.env.oracle entry.world entry.mem (BitVec.ofNat 64 c.number :: args) =
         some out' := by
@@ -5443,8 +5452,8 @@ private theorem MacosTableCtx.extCFn_at {run : Link.HeadlineRun} (tc : MacosTabl
       ⟨cs.step, List.mem_of_getElem? cs.stepAt, cs.parts, cs.partsOk, cs.fn, cs.fnMem, cs.site⟩
   obtain ⟨entry, entryMem, hEntry⟩ := facts.site (cs.sym, cs.sig) hSiteMem
   have hEntryAt :=
-    Backend.MachEnv.cEntryAt_withC_alone (A64.machEnv run.oracle run.loaded) entryMem
-      (facts.unique entry entryMem) (wordBits := 64) hEntry.2.1
+    Backend.MachEnv.cEntryAt_withC_alone (A64.machEnv run.oracle run.loaded) (wordBits := 64)
+      ⟨entryMem, facts.unique entry entryMem, hEntry.2.1⟩
   have hSymE : (macosProgram run tc.m).symbolAddr cs.sym = some entry.addr := by
     change tc.m.link.symbolAddr cs.sym = _
     rw [← hSymAddrEq cs.sym]
@@ -5650,7 +5659,7 @@ private theorem macos_spIn_ofNat {low high n : Nat} {state : MachState}
 private theorem macos_oneStep : macosTarget.OneStep :=
   fun env placement instrs asm _state _pc _instr _next placed hrun hpc hget plain ran =>
   macos_codeStep (code := ⟨env, placement, instrs, asm⟩) ⟨placed, hrun, hpc⟩
-    (SelTarget.stepCode_plain hget plain ran)
+    (SelTarget.stepCode_plain ⟨_, hget, plain, ran⟩)
 
 /-- A `ReactorCode` with `CodeIn` at `mem` satisfies `macosTarget.Placed` for `reactorInstrs`. -/
 private theorem macos_placed {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
@@ -5721,13 +5730,18 @@ private theorem macos_prologue_runs {s : A64.PrologueSite macosTarget.Env}
     ∃ steps final, A64.PrologueRunOut macosTarget.stepN macosTarget.SpWithin s final steps := by
   obtain ⟨final, out⟩ := A64.prologue_runsIn req.ready
   obtain ⟨steps, hRun⟩ :=
-    SelTarget.RunsIn.machine_le macos_laws macos_oneStep (lift_runsIn out.run) (start := 0)
-      (fun i hi => by
-        rw [Nat.zero_add]
-        exact
-          (congrArg (·[i]?) (A64.reactorInstrs_eq s.stub)).trans
-            ((List.getElem?_append_left hi).trans (List.getElem?_eq_getElem hi)))
-      req.placed req.running
+    SelTarget.RunsIn.machine_le macos_laws macos_oneStep (site :=
+      ⟨s.env, s.placement, A64.reactorInstrs s.stub, s.asm,
+        s.top - A64.reactorStack s.stub.rootBytes, s.top⟩)
+      (slice := ⟨A64.prologue s.stub.rootBytes, 0, s.start, final⟩)
+      { run := lift_runsIn out.run
+        at_ := fun i hi => by
+          rw [Nat.zero_add]
+          exact
+            (congrArg (·[i]?) (A64.reactorInstrs_eq s.stub)).trans
+              ((List.getElem?_append_left hi).trans (List.getElem?_eq_getElem hi))
+        placed := req.placed
+        running := req.running }
   have hStepN := hRun.2.1
   have hWithin := hRun.2.2
   have hWithPc :
@@ -5883,7 +5897,7 @@ private theorem macos_initEnters {run : Link.HeadlineRun}
             simp only [Link.HeadlineRun.rootAddr, hrb, macosLink]
             exact Nat.sub_le _ _)
           (Nat.le_refl _))
-        pro.ran (callOut.spWithin.widen (Nat.le_refl _) hRootTop)⟩
+        ⟨_, pro.ran, callOut.spWithin.widen (Nat.le_refl _) hRootTop⟩⟩
   have hLe1 := pro.fewer
   change steps1 + 1 ≤ (A64.reactorSteps run.rootBytes).1
   simp only [A64.prologue, A64.pushRecord, A64.zeroRoot_length, A64.reactorSteps,
@@ -5952,8 +5966,8 @@ private theorem macos_stepEnters_add {run : Link.HeadlineRun}
     SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 2) =
       macosLoopAddr code := by
     have h :=
-      FixedAsm.codeAddr_succ code.assembled (reactorInstrs_after_prologue run.stub 1 (.label 0) rfl)
-        code.placement
+      FixedAsm.codeAddr_succ ⟨_, _, code.assembled⟩
+        ⟨_, _, reactorInstrs_after_prologue run.stub 1 (.label 0) rfl⟩ code.placement
     change
       SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 2) =
         SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 1)
@@ -6029,7 +6043,7 @@ private theorem macos_stepEnters {run : Link.HeadlineRun}
         (by
           change mid.mem.bytes a = state.mem.bytes a
           rw [addOut.mem]),
-      SelTarget.SpWithin.append addOut.spWithin addOut.stepN callOut.spWithin⟩
+      SelTarget.SpWithin.append addOut.spWithin ⟨_, addOut.stepN, callOut.spWithin⟩⟩
 
 /-- Proof-only outcome of the return branch `b 0` back to `macosLoopAddr code`. -/
 private structure MacosStepReturnOut {run : Link.HeadlineRun}
@@ -6610,7 +6624,7 @@ private theorem macos_answers_beforeInit (site : MacosAnswerSite) {root : Core.V
       SelTarget.SpWithin.append
         (initOut.spWithin.widen (Nat.le_trans initLow (Nat.sub_le_sub_left initOk.reaches.room _))
           (Nat.le_refl _))
-        initOut.stepN (callOut.spWithin.widen initLow rootBelow)⟩
+        ⟨_, initOut.stepN, callOut.spWithin.widen initLow rootBelow⟩⟩
 
 /-- Post-call state for finishing a `.running` reactor transition after `step` returns or exits.
 This is a mix of data and proof-only evidence. -/
@@ -6705,8 +6719,8 @@ private theorem macos_answers_running_finish {site : MacosAnswerSite}
             have := ctx.steps1Le
             have := retOut.stepsLe
             omega⟩,
-        SelTarget.SpWithin.append ctx.within12 ctx.ran12
-          (retOut.spWithin.widen (Nat.sub_le _ _) ctx.rootBelow)⟩
+        SelTarget.SpWithin.append ctx.within12
+          ⟨_, ctx.ran12, retOut.spWithin.widen (Nat.sub_le _ _) ctx.rootBelow⟩⟩
   · obtain ⟨star, matched'⟩ :=
       macos_after_call (code := site.code)
         ⟨site.adds, site.state, ctx.final, ctx.steps1 + ctx.steps2, ctx.root', ctx.world,
@@ -6787,7 +6801,7 @@ private theorem macos_answers_running (site : MacosAnswerSite) {root : Core.Val}
         SelTarget.SpWithin.append
           (enterOut.spWithin.widen
             (Nat.le_trans stepLow (Nat.sub_le_sub_left stepOk.reaches.room _)) rootBelow)
-          enterOut.stepN (callOut.spWithin.widen stepLow rootBelow),
+          ⟨_, enterOut.stepN, callOut.spWithin.widen stepLow rootBelow⟩,
         callOut.ends, congrArg (·.events) hTr.2, congrArg (·.next) hTr.2⟩
 
 /-- Every transition of the source reactor is answered by `macosLink` with matching events, stack

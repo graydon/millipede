@@ -56,17 +56,26 @@ public theorem MachEnv.cEntryAt_withC_none (env : MachEnv) {entries : List CEntr
   rw [cEntryAt_withC env entries wordBits below]
   exact List.find?_eq_none.mpr fun entry member same => absent entry member (by simpa using same)
 
+/-- Evidence that `entry` is the sole entry at its address in `entries` and that its address fits
+in `wordBits` bits. This is proof-only evidence. -/
+public structure CEntryUnique (entries : List CEntry) (entry : CEntry) (wordBits : Nat := 64) :
+    Prop where
+  /-- `entry` belongs to `entries` -/
+  member : entry ∈ entries
+  /-- no other entry in `entries` shares `entry`'s address -/
+  alone : ∀ other ∈ entries, other.addr = entry.addr → other = entry
+  /-- `entry`'s address fits in `wordBits` bits -/
+  below : entry.addr < 2 ^ wordBits
+
 /-- An entry alone at its address below `2^wordBits` is the entry there. -/
--- readability-allow: binders (public MachEnv API called by Target/{A64,RV32,RV64}/CHeadline and MacosProofs)
 public theorem MachEnv.cEntryAt_withC_alone (env : MachEnv) {entries : List CEntry} {entry : CEntry}
-    (member : entry ∈ entries) (alone : ∀ other ∈ entries, other.addr = entry.addr → other = entry)
-    (wordBits : Nat := 64) (below : entry.addr < 2 ^ wordBits) :
+    (wordBits : Nat := 64) (unique : CEntryUnique entries entry wordBits) :
     (env.withC entries).cEntryAt entry.addr wordBits = some entry := by
-  rw [cEntryAt_withC env entries wordBits below]
+  rw [cEntryAt_withC env entries wordBits unique.below]
   cases found : entries.find? (·.addr == entry.addr) with
-  | none => exact absurd (List.find?_eq_none.mp found entry member) (by simp)
+  | none => exact absurd (List.find?_eq_none.mp found entry unique.member) (by simp)
   | some other =>
-    rw [alone other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)]
+    rw [unique.alone other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)]
 
 /-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
 @[expose]

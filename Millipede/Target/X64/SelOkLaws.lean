@@ -215,7 +215,7 @@ public theorem codeStep (site : CodeStepSite target) (ready : CodeStepReady site
 public theorem oneStep : target.OneStep :=
   fun env placement instrs asm state pc _ next placed hrun hpc hget plain ran =>
   codeStep ⟨env, placement, instrs, asm, state, pc, ⟨pc + 1, next⟩⟩
-    ⟨placed, hrun, hpc, SelTarget.stepCode_plain hget plain ran⟩
+    ⟨placed, hrun, hpc, SelTarget.stepCode_plain ⟨_, hget, plain, ran⟩⟩
 
 /-- An assembled function's first instruction is at offset zero. -/
 public theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = .ok asm) :

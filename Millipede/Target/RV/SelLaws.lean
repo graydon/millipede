@@ -178,7 +178,7 @@ private theorem codeAddr_succ_xlen {spec : TargetSpec} {ls : LawsSpec spec} {sit
     site.fn.addr (site.pc + 1) =
       site.fn.addr site.pc +
         BitVec.ofNat spec.xlen ((ls.fixedAsm (asmLong ls site.fn.instrs)).size site.instr) := by
-  simp only [PlacedFn.addr, SelTarget.codeAddr, FixedAsm.offset_succ hasm hget,
+  simp only [PlacedFn.addr, SelTarget.codeAddr, FixedAsm.offset_succ ⟨_, _, hasm⟩ ⟨_, _, hget⟩,
     BitVec.ofNat_add_ofNat, Nat.add_assoc]
 
 /-- Fetching bytes at an address below `2^xlen` agrees between `BitVec xlen` and `BitVec 64`. -/
@@ -202,7 +202,7 @@ private theorem placed_offset_lt_xlen {spec : TargetSpec} (ls : LawsSpec spec) (
     simpa using hcode.noWrap
   have hsound := fixedAsm_sound ls (asmLong ls site.fn.instrs)
   have hasm0 := (placedFixed ls placed).assembled
-  have hplen := (FixedAsm.patched_of_ok hsound hasm0 hpatch).1
+  have hplen := (FixedAsm.patched_of_ok hsound ⟨_, _, hasm0⟩ ⟨_, _, hpatch⟩).1
   obtain ⟨hoff, -, htail⟩ := FixedAsm.assembled_of_ok hasm0
   have hlen := (htail.2 hsound).1
   obtain ⟨hi, _⟩ := List.getElem?_eq_some_iff.mp hget
@@ -317,7 +317,10 @@ private theorem At.step {spec : TargetSpec} {ls : LawsSpec spec} {site : AtSite 
         site.state =
       exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes site.fn.env site.state
         (site.state.pc + BitVec.ofNat spec.xlen instrLength) (machInstrs[site.sub]'pm.subLt) := by
-  obtain ⟨_, hmach', hfetch⟩ := at_.placed.fetch_plain (fixedAsm_sound ls _) at_.get pm.noReloc
+  obtain ⟨_, hmach', hfetch⟩ :=
+    at_.placed.fetch_plain (ctx :=
+      ⟨site.fn.env, site.state.mem, site.fn.placement, site.fn.instrs, site.fn.asm⟩)
+      (fixedAsm_sound ls _) ⟨site.pc, site.instr, at_.get, pm.noReloc⟩
   cases pm.machEq.symm.trans hmach'
   obtain ⟨word, henc, hf⟩ := hfetch site.sub pm.subLt
   have hf' : site.fn.env.fetchBytes site.state.mem site.state.pc = some word := by
@@ -442,7 +445,8 @@ public theorem j_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite sp
         site.state =
       some { site.state with pc := site.fn.addr targetPc } := by
   have fixed := placedFixed ls ready.placed
-  have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label ready.labelIdx) rfl
+  have hoffset :=
+    FixedAsm.label_offset ⟨_, _, fixed.assembled⟩ ⟨_, _, labelIndex_label ready.labelIdx⟩ rfl
   let site0 : AtSite spec :=
     { site with
       sub := 0, instr := .j label }
@@ -601,7 +605,9 @@ private theorem branch_runs {spec : TargetSpec} (ls : LawsSpec spec) (b : Branch
   dsimp only [TargetSpec.target] at hstep
   cases hf : findLabelOffset b.fn.asm.labels b.label with
   | error =>
-    obtain ⟨_, h, -⟩ := fixed.fetch_plain (fixedAsm_sound ls _) hget rfl
+    obtain ⟨_, h, -⟩ :=
+      fixed.fetch_plain (ctx := ⟨b.fn.env, b.state.mem, b.fn.placement, b.fn.instrs, b.fn.asm⟩)
+        (fixedAsm_sound ls _) ⟨b.pc, _, hget, rfl⟩
     simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf, bind, Except.bind] at h
   | ok found =>
     obtain ⟨taken, hholds, hstep⟩ := Option.bind_eq_some_iff.mp hstep
@@ -639,7 +645,7 @@ private theorem branch_runs {spec : TargetSpec} (ls : LawsSpec spec) (b : Branch
           simp [site0, exec, hl, hr, hcond, Cond.eval_invert, hlong, LawsSpec.fixedAsm,
             fixedAsmWith, instrLength])
     · obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
-      have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
+      have hoffset := FixedAsm.label_offset ⟨_, _, fixed.assembled⟩ ⟨_, _, labelIndex_label hk⟩ rfl
       rw [hf] at hoffset
       injection hoffset with hoffset
       cases hlong : asmLong ls b.fn.instrs
@@ -847,7 +853,11 @@ private theorem step_kept_law {spec : TargetSpec} (env : MachEnv) (state next : 
             { regs := state.get, mem := state.mem, world := state.world } <;>
         simp [hp] at hexec
       cases hexec
-      exact SelTarget.MemKept.of_perform hp
+      exact
+        SelTarget.MemKept.of_perform (call :=
+          ⟨syscallAbi, env.syscalls, env.oracle,
+            { regs := state.get, mem := state.mem, world := state.world }⟩)
+          hp
     all_goals exact (execBasic_kept hexec).mem
   | jalRel _ _ =>
     simp only [exec] at hexec
@@ -855,7 +865,8 @@ private theorem step_kept_law {spec : TargetSpec} (env : MachEnv) (state next : 
     · obtain ⟨_, outcome, hcallOut⟩ := callC_outcome (params := ⟨env, _, _⟩) hexec
       have hc := hcallOut.1
       rw [hcallOut.2]
-      split <;> exact SelTarget.MemKept.of_cCallMeaning hc
+      split <;>
+        exact SelTarget.MemKept.of_cCallMeaning (c := ⟨env.oracle, _, state.world, _, state.mem⟩) hc
     · cases hexec
       exact ⟨by simp, fun _ _ => by simp⟩
   | branchRel cond lhs rhs offset =>
@@ -894,8 +905,8 @@ public theorem laws {spec : TargetSpec} (ls : LawsSpec spec) : spec.target.Laws 
     have hasm : (ls.fixedAsm (asmLong ls instrs)).assemble instrs = .ok asm := by
       simpa [TargetSpec.target, ls.asm_eq, assembleWith, LawsSpec.fixedAsm, asmLong] using h
     exact
-      FixedAsm.reloc_symbol (fixedAsm_sound ls (asmLong ls instrs)) hasm hpatch hget (reloc :=
-        ⟨asm.offsets.getD i 0, sym, .jal, 0⟩) rfl
+      FixedAsm.reloc_symbol (fixedAsm_sound ls (asmLong ls instrs)) ⟨instrs, asm, hasm⟩
+        ⟨placement, bytes, hpatch⟩ ⟨i, _, ⟨asm.offsets.getD i 0, sym, .jal, 0⟩, hget, rfl⟩
   case regNum_inj =>
     exact fun r r' h =>
       (Reg.ofNum_num r).symm.trans ((congrArg Reg.ofNum h).trans (Reg.ofNum_num r'))
@@ -1030,8 +1041,10 @@ private theorem call_stepped {spec : TargetSpec} (ls : LawsSpec spec) {site : At
             pc := BitVec.ofNat spec.xlen callee } := by
   have fixed := placedFixed ls req.placed
   obtain ⟨field, hfetch⟩ :=
-    fixed.fetch_reloc (fixedAsm_sound ls _) req.get (reloc :=
-      ⟨site.fn.asm.offsets.getD site.pc 0, sym, .jal, 0⟩) rfl
+    fixed.fetch_reloc (ctx :=
+      ⟨site.fn.env, site.state.mem, site.fn.placement, site.fn.instrs, site.fn.asm⟩)
+      (fixedAsm_sound ls _)
+      ⟨site.pc, _, ⟨site.fn.asm.offsets.getD site.pc 0, sym, .jal, 0⟩, req.get, rfl⟩
   obtain ⟨_, haddress, hok⟩ := hfetch.patched
   rw [req.symAddr, Option.some.injEq] at haddress
   subst haddress
@@ -1154,8 +1167,9 @@ public theorem call_step {spec : TargetSpec} (ls : LawsSpec spec) {ct : CallTarg
     simpa [TargetSpec.target, Option.map_eq_none_iff] using req.noC
   rw [hce] at hstep
   have hcodeAlign : ct.site.fn.placement.codeBase % 4 = 0 := req.placed.aligned
-  have hoffMod :=
-    FixedAsm.offset_mod (fixedAsm_sound ls _) (placedFixed ls req.placed).assembled (ct.site.pc + 1)
+  have hoffMod : ct.site.fn.asm.offsets.getD (ct.site.pc + 1) 0 % 4 = 0 :=
+    FixedAsm.offset_mod (fixedAsm_sound ls _) ⟨_, _, (placedFixed ls req.placed).assembled⟩
+      (ct.site.pc + 1)
   have hxpos := spec.xlen_pos
   have heven : (ct.site.fn.addr (ct.site.pc + 1)).toNat % 2 = 0 := by
     simp only [PlacedFn.addr, SelTarget.codeAddr, BitVec.toNat_ofNat]
@@ -1344,6 +1358,62 @@ private theorem returned_regs_preserved {spec : TargetSpec} {state : MachState s
     returned_get state o pc'
       ((by decide : ∀ r ∈ Reg.s0 :: regConv.calleeSaved, r ∉ callerSavedRegs) r hr)⟩
 
+/-- Evidence tying a C entry and machine C-call outcome to a `CCallStepReq` site. This is a mix:
+`entry` and `machOut` are data, and the remaining fields are proof-only evidence. -/
+private structure CCallReturnedIn {spec : TargetSpec} (d : CCallStepData spec) where
+  /-- resolved C function entry -/
+  entry : CEntry
+  /-- outcome of evaluating the C call on machine memory -/
+  machOut : CallOutcome spec.xlen
+  /-- preconditions of the C call site -/
+  req : CCallStepReq d
+  /-- C call evaluates to `d.outcome` on Lin's memory view -/
+  hmeaning :
+    cCallMeaning d.site.fn.env.oracle entry (spec.target.world d.site.state) d.args d.linMem =
+      some d.outcome
+  /-- C call evaluates to `machOut` on machine memory -/
+  machine :
+    cCallMeaning d.site.fn.env.oracle entry (spec.target.world d.site.state) d.args
+        (spec.target.mem d.site.state) =
+      some machOut
+
+/-- Builds `ExitOk` from the returned state of a RISC-V C call for both direct and hidden
+results. -/
+private theorem ccall_returned_exitOk {spec : TargetSpec} {d : CCallStepData spec}
+    (r : CCallReturnedIn d) :
+    let res := if d.isHidden then { r.machOut with results := [] } else r.machOut
+    let pc' := d.site.fn.addr (d.site.pc + 1)
+    spec.target.ExitOk d.site.state (d.sp - BitVec.ofNat spec.xlen spec.target.retBytes) pc'
+      spec.target.retBytes d.hidden
+      (if d.isHidden then { d.outcome with results := [] } else d.outcome)
+      (d.site.state.returned res pc') := by
+  intro res pc'
+  have hk := returned_regs_preserved (pc' := pc') r.req.running r.req.spAt res
+  let exitCtx : SelTarget.CCallExitCtx spec.target :=
+    { oracle := d.site.fn.env.oracle, entry := r.entry, state := d.site.state,
+      final := d.site.state.returned res pc', sp := d.sp, retAddr := pc', args := d.args,
+      linMem := d.linMem, hidden := d.hidden, outcome := d.outcome, machOut := r.machOut }
+  have exitBase : SelTarget.CCallExitBase spec.target exitCtx :=
+    { view := r.req.view, called := r.hmeaning, machine := r.machine, pc := rfl,
+      running := hk.running, spKept := hk.sp, kept := hk.saved,
+      world := by
+        dsimp only [exitCtx, res]
+        cases d.isHidden <;> rfl
+      mem := by
+        dsimp only [exitCtx, res]
+        cases d.isHidden <;> rfl
+      defined := fun _ => rfl }
+  cases hhid : d.isHidden
+  · simp only [Bool.false_eq_true, ite_false]
+    refine SelTarget.ExitOk.of_cCall spec.target rfl exitBase fun j h h' => ?_
+    have hj : j < 2 := by
+      simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv] using h'
+    have hlen : j < r.machOut.results.length := h
+    simpa [exitCtx, res, hhid, TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv] using
+      returned_results (state := d.site.state) (outcome := r.machOut) (next := pc') j (by omega)
+  · simp only [ite_true]
+    exact SelTarget.ExitOk.of_cCallHidden spec.target rfl exitBase
+
 /-- A call to a C entry takes one step and returns according to `ExitOk`, dropping register results
 when `d.isHidden` is `true`. -/
 public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCallStepData spec}
@@ -1365,46 +1435,29 @@ public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCal
     exact req.meaningOk
   obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
   obtain ⟨machOut, machine, -⟩ :=
-    SelTarget.cCallMeaning_view (hidden := fun a =>
-      d.hidden a || inRange (d.sp.toNat - spec.target.retBytes) spec.target.retBytes a) req.view
-      hmeaning
+    SelTarget.cCallMeaning_view (c :=
+      ⟨d.site.fn.env.oracle, entry, spec.target.world d.site.state, d.args, d.linMem⟩) (target :=
+      ⟨spec.target.mem d.site.state, fun a =>
+        d.hidden a || inRange (d.sp.toNat - spec.target.retBytes) spec.target.retBytes a⟩)
+      req.view hmeaning
   obtain ⟨regs, stack⟩ := callC_args d req.spAt req.argsAt
   let res := if d.isHidden then { machOut with results := [] } else machOut
   let pc' := d.site.fn.addr (d.site.pc + 1)
   rw [count] at regs stack
   have hstepCall := call_stepped ls ⟨req.placed, req.get, req.pcAt, req.running, req.symAddr⟩
-  refine ⟨d.site.state.returned res pc', hstepCall.trans ?_, ?_⟩
-  · rw [hentry]
-    simp [callC, show d.site.state.get .sp = some d.sp from req.spAt, req.aligned,
-      show entry.hiddenResult = d.isHidden by
-          simpa [TargetSpec.target, hentry] using req.hiddenFlag,
-      res, regs, stack, List.take_append_drop]
-    have hm :
-      Millipede.cCallMeaning d.site.fn.env.oracle entry d.site.state.world d.args d.site.state.mem =
-        some machOut := by
-      simpa [TargetSpec.target_wordBits] using machine
-    rw [hm]
-    rfl
-  · have hkept := returned_regs_preserved (pc' := pc') req.running req.spAt
-    cases hhid : d.isHidden
-    · dsimp only [res]
-      simp only [hhid, Bool.false_eq_true, ite_false]
-      have hk := hkept machOut
-      exact
-        SelTarget.ExitOk.of_cCall spec.target rfl req.view hmeaning machine rfl hk.running hk.sp
-          hk.saved
-          (fun j h h' =>
-            have hj : j < 2 := by
-              simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv] using h'
-            returned_results (state := d.site.state) (outcome := machOut) (next := pc') j
-              (by omega))
-          rfl rfl fun _ => rfl
-    · dsimp only [res]
-      simp only [hhid, ite_true]
-      have hk := hkept { machOut with results := [] }
-      exact
-        SelTarget.ExitOk.of_cCallHidden spec.target rfl req.view hmeaning machine rfl hk.running
-          hk.sp hk.saved rfl rfl fun _ => rfl
+  refine
+    ⟨d.site.state.returned res pc', hstepCall.trans ?_,
+      ccall_returned_exitOk ⟨entry, machOut, req, hmeaning, machine⟩⟩
+  rw [hentry]
+  simp [callC, show d.site.state.get .sp = some d.sp from req.spAt, req.aligned,
+    show entry.hiddenResult = d.isHidden by simpa [TargetSpec.target, hentry] using req.hiddenFlag,
+    res, regs, stack, List.take_append_drop]
+  have hm :
+    Millipede.cCallMeaning d.site.fn.env.oracle entry d.site.state.world d.args d.site.state.mem =
+      some machOut := by
+    simpa [TargetSpec.target_wordBits] using machine
+  rw [hm]
+  rfl
 
 /-- Preconditions for stepping an `ecall` instruction at `site`. This is proof-only evidence. -/
 public structure TrapStepReq {spec : TargetSpec} (site : AtSite spec)
@@ -1552,15 +1605,18 @@ public theorem trap_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite
     (req : TrapStepReq site vals outcome) : ∃ next, TrapStepOut site vals outcome next := by
   have hxEq : spec.xlen = 32 ∨ spec.xlen = 64 := spec.xlen_eq
   obtain ⟨number, rest, hreadyTail⟩ :=
-    SyscallAbi.ready_of (abi := syscallAbi) (regs := site.state.get) rfl rfl req.ready
-      (by rcases hxEq with hx | hx <;> rw [hx] <;> decide)
+    SyscallAbi.ready_of ⟨syscallAbi, site.state.get, vals⟩
+      ⟨rfl, rfl, by rcases hxEq with hx | hx <;> rw [hx] <;> decide⟩ req.ready
   obtain ⟨hvals, ready⟩ := hreadyTail
   subst hvals
   have hsys :
     syscallAbi.perform site.fn.env.syscalls site.fn.env.oracle
         { regs := site.state.get, mem := site.state.mem, world := site.state.world } =
       _ :=
-    SyscallAbi.perform_ready ready req.performed
+    SyscallAbi.perform_ready (call :=
+      ⟨syscallAbi, site.fn.env.syscalls, site.fn.env.oracle,
+        { regs := site.state.get, mem := site.state.mem, world := site.state.world }⟩)
+      (inv := ⟨number, rest, outcome⟩) ready req.performed
   have hstep :=
     step0 ls (site := { site with instr := .ecall })
       ⟨req.placed, req.running, req.pcAt, req.get, rfl, rfl, by
@@ -1581,6 +1637,12 @@ public theorem trap_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite
               none := by
             simp at hexit
             simp [hexit]
-          exact trap_continue_out (perform_results req.performed) hexitNone }⟩
+          exact
+            trap_continue_out
+              (perform_results (c :=
+                ⟨spec.target.syscalls site.fn.env, spec.target.oracle site.fn.env,
+                  spec.target.world site.state, spec.target.mem site.state, number :: rest⟩)
+                req.performed)
+              hexitNone }⟩
 
 end Millipede.RV

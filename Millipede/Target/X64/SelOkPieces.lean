@@ -114,7 +114,7 @@ public theorem srcValue_kept {regs : List Reg} {state mid : MachState} {src : Sr
       show (mid.regs .rsp).bind _ = (state.regs .rsp).bind _
       rw [spMid, sp]
       rfl
-    | some _ => exact Writes.slot_apart writes (spMid.trans sp) sp pres.defined (by simp)
+    | some _ => exact Writes.slot_apart writes ⟨_, spMid.trans sp, sp, pres.defined, by simp⟩
   · rfl
 
 /-- Evidence that `toReg scratch src` ran from `state` to `next`, left `value` in the result
@@ -335,7 +335,7 @@ public theorem run_finish {site : PatSite} {res : Reg} {value : BitVec 64} {mid 
   obtain ⟨regs, words, hdone⟩ := ready.done
   obtain ⟨writes, noSp, hok⟩ := hdone
   obtain ⟨regOk, wordOk⟩ := hok
-  have body' := SelTarget.InBody.of_writes ready.body writes (writes.regs _ noSp)
+  have body' := SelTarget.InBody.of_writes ready.body ⟨_, _, writes, writes.regs _ noSp⟩
   have size : ∀ offset, site.dst = .slot offset → offset + 8 ≤ site.ctx.frame.stackBytes := by
     intro offset hslot
     have hok := ready.dstOk

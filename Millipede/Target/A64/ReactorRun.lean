@@ -888,11 +888,16 @@ private theorem prologue_runs {s : PrologueSite MachEnv} (req : ProloguePlaced t
       PrologueRunOut target.stepN target.SpWithin s final steps := by
   obtain ⟨final, whole⟩ := prologue_runsIn req.ready
   obtain ⟨steps, fewer, ranWithin⟩ :=
-    SelTarget.RunsIn.machine_le laws oneStep whole.run
-      (fun i h => by
-        rw [reactorInstrs_eq, Nat.zero_add, List.getElem?_append_left h,
-          List.getElem?_eq_getElem h])
-      req.placed req.running
+    SelTarget.RunsIn.machine_le laws oneStep (site :=
+      ⟨s.env, s.placement, reactorInstrs s.stub, s.asm, s.top - reactorStack s.stub.rootBytes,
+        s.top⟩)
+      (slice := ⟨prologue s.stub.rootBytes, 0, s.start, final⟩)
+      { run := whole.run
+        at_ := fun i h => by
+          rw [reactorInstrs_eq, Nat.zero_add, List.getElem?_append_left h,
+            List.getElem?_eq_getElem h]
+        placed := req.placed
+        running := req.running }
   have withPcEq : target.withPc s.start (SelTarget.codeAddr s.placement s.asm 0) = s.start := by
     rw [← req.pc]
   rw [withPcEq] at ranWithin
@@ -1230,8 +1235,8 @@ public theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions lin
     rwa [HeadlineRun.entrySp_eq] at hsp
   have callWithin :
     target.SpWithin (run.env link) started 1 (run.rootAddr link) run.config.stackTop :=
-    (SelTarget.SpWithin.one (root_spIn hbelow spM') callOut.stepped
-          (root_spIn hbelow entrySp)).widen
+    (SelTarget.SpWithin.one
+          ⟨entry, root_spIn hbelow spM', callOut.stepped, root_spIn hbelow entrySp⟩).widen
       (by
         show run.rootAddr link ≤ run.rootAddr link - 0
         omega)
@@ -1242,7 +1247,7 @@ public theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions lin
         proOut.rootZero,
       SelTarget.SpWithin.append
         (proOut.within.widen (Nat.le_of_eq (by simp [HeadlineRun.rootAddr])) (Nat.le_refl _))
-        proOut.ran callWithin⟩
+        ⟨started, proOut.ran, callWithin⟩⟩
   rw [SelTarget.stepN_add, proOut.ran, Option.bind_some]
   simp [SelTarget.stepN, callOut.stepped]
 
@@ -1262,7 +1267,9 @@ private theorem addr_label {run : HeadlineRun} (code : ReactorCode link run) :
     (reactorInstrs run.stub)[(prologue run.rootBytes).length + 1]? = some (.label 0) := by
     rw [instrs_eq run, List.getElem?_append_right (by omega)]
     simp
-  rw [loopAddr, FixedAsm.codeAddr_succ (placedFixed (code.placed code.codeIn)).assembled labelAt]
+  rw [loopAddr,
+    FixedAsm.codeAddr_succ ⟨_, _, (placedFixed (code.placed code.codeIn)).assembled⟩
+      ⟨_, _, labelAt⟩]
   simp [fixedAsm]
 
 /-- Stepping the `addImm .x0 .sp 0` instruction at the start of the reactor's loop reaches the
@@ -1288,13 +1295,20 @@ private theorem stepEnters_move {run : HeadlineRun} {code : ReactorCode link run
           (by simp [moved, MachState.setReg])).runsIn
       (root_spIn below sp)
   obtain ⟨steps, fewer, ranWithin⟩ :=
-    SelTarget.RunsIn.machine_le laws oneStep moveRun (start := (prologue run.rootBytes).length + 2)
-      (fun i h => by
-        simp only [List.length_singleton, Nat.lt_one_iff] at h
-        subst h
-        rw [instrs_eq run, List.getElem?_append_right (by omega)]
-        simp)
-      (code.placed frame.code) frame.running
+    SelTarget.RunsIn.machine_le laws oneStep (site :=
+      ⟨run.env link, code.placement, reactorInstrs run.stub, code.asm,
+        run.rootAddr link - link.retBytes, run.rootAddr link⟩)
+      (slice :=
+      ⟨[Instr.addImm .x0 .sp 0], (prologue run.rootBytes).length + 2, state,
+        { moved with pc := state.pc }⟩)
+      { run := moveRun
+        at_ := fun i h => by
+          obtain rfl : i = 0 := by simpa using h
+          dsimp only
+          rw [instrs_eq run, List.getElem?_append_right (by omega)]
+          simp
+        placed := code.placed frame.code
+        running := frame.running }
   have withPcEq :
     target.withPc state
         (SelTarget.codeAddr code.placement code.asm ((prologue run.rootBytes).length + 2)) =
@@ -1349,12 +1363,14 @@ public theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions lin
   refine
     ⟨steps + 1, entry, by omega, hbound, ?_, callOut.entered, callOut.world, fun a _ =>
       callOut.bytes a,
-      SelTarget.SpWithin.append ranWithin.2 ranWithin.1
-        (SelTarget.SpWithin.one (root_spIn hbelow (by simp [MachState.setReg, sp])) hstep
-          (root_spIn hbelow
-            (by
-              have hsp := callOut.entered.entryOk.spAt
-              rwa [HeadlineRun.entrySp_eq] at hsp)))⟩
+      SelTarget.SpWithin.append ranWithin.2
+        ⟨_, ranWithin.1,
+          SelTarget.SpWithin.one
+            ⟨entry, root_spIn hbelow (by simp [MachState.setReg, sp]), hstep,
+              root_spIn hbelow
+                (by
+                  have hsp := callOut.entered.entryOk.spAt
+                  rwa [HeadlineRun.entrySp_eq] at hsp)⟩⟩⟩
   rw [SelTarget.stepN_add, ranWithin.1, Option.bind_some]
   change Option.bind _ some = some entry
   rw [hstep]

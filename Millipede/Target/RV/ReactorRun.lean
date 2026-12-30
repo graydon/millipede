@@ -837,9 +837,10 @@ private theorem reactor_enter_of {spec : TargetSpec} {cfg : LinkTargetSpec spec}
           (callOut.memKept a ha).trans (congrArg (fun m => m.bytes a) loadOut.mem)
         within :=
           Backend.SelTarget.SpWithin.append
-            (Backend.SelTarget.SpWithin.one (spIn_of hsp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩)
-              loadOut.stepped (spIn_of loadOut.sp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩))
-            ran1 callOut.spWithin }⟩
+            (Backend.SelTarget.SpWithin.one
+              ⟨_, spIn_of hsp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩, loadOut.stepped,
+                spIn_of loadOut.sp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩⟩)
+            ⟨_, ran1, callOut.spWithin⟩ }⟩
 
 /-- Outcome of running the reactor prologue on the machine up to `initIndex`. This is proof-only
 evidence. -/
@@ -870,6 +871,17 @@ private structure ReactorPrologueOut {spec : TargetSpec} {cfg : LinkTargetSpec s
     cfg.linkTarget.SpWithin (run.env cfg.linkTarget) (cfg.linkTarget.start run.loaded) steps
       (run.rootAddr cfg.linkTarget) run.config.stackTop
 
+/-- The initial loaded stack region is writable over `[stackTop - stackSize, stackTop)`. -/
+private theorem startStack_writable {spec : TargetSpec} {run : HeadlineRun}
+    (info : StackInfo run.config run.loaded) :
+    (startState spec.xlen run.loaded).mem.writable (run.config.stackTop - run.config.stackSize)
+        (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) =
+      true := by
+  have hlow := info.low
+  rw [show run.config.stackTop - (run.config.stackTop - run.config.stackSize) = run.config.stackSize
+      by omega]
+  exact info.writable
+
 /-- Running the reactor prologue on the machine reaches `initIndex` with the root buffer zeroed and
 all callee-saved registers defined. -/
 private theorem reactor_prologue_runs {spec : TargetSpec} {cfg : LinkTargetSpec spec}
@@ -887,27 +899,23 @@ private theorem reactor_prologue_runs {spec : TargetSpec} {cfg : LinkTargetSpec 
     code.initCode.fits
   let start : MachState spec.xlen := startState spec.xlen run.loaded
   have hstart : cfg.linkTarget.start run.loaded = start := congrFun ctx.ready.startEq run.loaded
-  have writableStart :
-    start.mem.writable (run.config.stackTop - run.config.stackSize)
-        (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) =
-      true := by
-    rw [show
-        run.config.stackTop - (run.config.stackTop - run.config.stackSize) = run.config.stackSize by
-        omega]
-    exact info.writable
+  have writableStart := startStack_writable (spec := spec) info
   obtain ⟨final, proOut⟩ :=
     prologue_state_of spec (start := start) (top := run.config.stackTop) (stackLow :=
       run.config.stackTop - run.config.stackSize) (rb := run.rootBytes cfg.linkTarget.width)
       ⟨by simp [start, MachState.get, startState, info.spEq], by omega, hbelow, writableStart⟩
   obtain ⟨_, _, writes⟩ := proOut.writes
   obtain ⟨steps, fewer, hrun⟩ :=
-    Backend.SelTarget.RunsIn.machine_le hlaws (oneStep ctx.ls) (env := run.env cfg.linkTarget)
-      (placement := code.placement) (instrs := rinstrs spec (run.stub cfg.linkTarget.width)) (asm :=
-      code.asm) proOut.runsIn (start := 0)
-      (reactorInstrs_pieceAt spec (run.stub cfg.linkTarget.width))
-      ⟨by simpa [LinkTargetSpec.linkTarget, linkTargetOf, ctx.ready.instrsEq] using code.assembled,
-        code.aligned, ⟨code.bytes, code.patched, code.piece⟩, code.codeIn⟩
-      rfl
+    Backend.SelTarget.RunsIn.machine_le hlaws (oneStep ctx.ls) (site :=
+      ⟨run.env cfg.linkTarget, code.placement, rinstrs spec (run.stub cfg.linkTarget.width),
+        code.asm, run.config.stackTop - reactorStack (run.rootBytes cfg.linkTarget.width),
+        run.config.stackTop⟩)
+      (slice := ⟨_, 0, start, final⟩)
+      ⟨proOut.runsIn, reactorInstrs_pieceAt spec (run.stub cfg.linkTarget.width),
+        ⟨by
+          simpa [LinkTargetSpec.linkTarget, linkTargetOf, ctx.ready.instrsEq] using code.assembled,
+          code.aligned, ⟨code.bytes, code.patched, code.piece⟩, code.codeIn⟩,
+        rfl⟩
   have atStart :
     spec.target.withPc start (codeAddr code.placement code.asm 0 spec.xlen) = start := by
     rw [show codeAddr code.placement code.asm 0 spec.xlen = start.pc from code.start]
@@ -1010,7 +1018,7 @@ private theorem reactor_initEnters {spec : TargetSpec} {cfg : LinkTargetSpec spe
             pro.rootZero
         within :=
           Backend.SelTarget.SpWithin.append (pro.within.widen (Nat.le_refl _) (Nat.le_refl _))
-            pro.ran (entOut.within.widen (Nat.le_refl _) (by omega)) }⟩
+            ⟨_, pro.ran, entOut.within.widen (Nat.le_refl _) (by omega)⟩ }⟩
 
 /-- Site data for stepping from the loop label or return point of `step`. This is data. -/
 private structure ReactorLoopSite {spec : TargetSpec} (cfg : LinkTargetSpec spec)
@@ -1078,7 +1086,8 @@ private theorem reactor_stepEnters {spec : TargetSpec} {cfg : LinkTargetSpec spe
         .ok s.code.asm := by
       simpa [ctx.ls.asm_eq, assembleWith, LawsSpec.fixedAsm, asmLong] using hcodeAsm
     simp only [Backend.SelTarget.codeAddr, loopIndex,
-      Backend.FixedAsm.offset_succ hasm (reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 2),
+      Backend.FixedAsm.offset_succ ⟨_, _, hasm⟩
+          ⟨_, _, reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 2⟩,
       LawsSpec.fixedAsm, fixedAsmWith]
     rfl
   obtain ⟨entry, entOut⟩ :=
@@ -1187,7 +1196,7 @@ private theorem reactor_stepReturns {spec : TargetSpec} {cfg : LinkTargetSpec sp
         pc := rfl
         world := rfl
         mem := rfl
-        within := Backend.SelTarget.SpWithin.one spAt stepped spAt }⟩
+        within := Backend.SelTarget.SpWithin.one ⟨_, spAt, stepped, spAt⟩ }⟩
 
 /-- RISC-V executes its own reactor loop, entering `init`, looping through `step`, and jumping back
 to the loop label after each return. -/

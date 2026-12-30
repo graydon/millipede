@@ -26,7 +26,8 @@ private theorem link_cfacts : link.CFacts where
     rw [Backend.MachEnv.cEntryAt_withC_none _ (wordBits := 64) below absent]
     rfl
   made oracle loaded entries entry member alone below addr sig ofSig := by
-    have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone (wordBits := 64) below
+    have found :=
+      (machEnv oracle loaded).cEntryAt_withC_alone (wordBits := 64) ⟨member, alone, below⟩
     refine ⟨⟨entry, found, ofSig⟩, cCallMeaning oracle entry, ?_⟩
     show (Backend.MachEnv.cEntryAt _ _).map _ = _
     rw [found]

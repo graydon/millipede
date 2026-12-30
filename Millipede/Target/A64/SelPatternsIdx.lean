@@ -91,7 +91,7 @@ private theorem Runs.addrIdx {site : target.PatSite} {inputs : target.BinInputs}
       ops.lhsHeld
   obtain ⟨s4, run4, bIn⟩ :=
     Runs.toReg (b := ⟨site.base, site.ctx.frame.stackBytes, _⟩)
-      (body.of_writes run123.2 run123.1.sp) (mv := ⟨scratch1, site.ctx.src inputs.lhs, x⟩)
+      (body.of_writes ⟨_, _, run123.2, run123.1.sp⟩) (mv := ⟨scratch1, site.ctx.src inputs.lhs, x⟩)
       (show scratch1 ≠ .sp by decide) bKept
   dsimp only at run4 bIn
   have scaledKept : s4.regs scratch0 = some (y * BitVec.ofNat 64 (2 ^ scale)) :=
@@ -124,9 +124,9 @@ private theorem Runs.baseIndex {site : target.PatSite} {inputs : target.BinInput
     (srcValue_kept run1.2 run1.1.sp (operand_apart ops.rhsOk (by simp [scratch0]))).trans
       ops.rhsHeld
   obtain ⟨s2, run2, iIn⟩ :=
-    Runs.toReg (b := ⟨site.base, site.ctx.frame.stackBytes, s1⟩) (body.of_writes run1.2 run1.1.sp)
-      (mv := ⟨scratch1, site.ctx.src inputs.rhs, inputs.rhsVal⟩) (show scratch1 ≠ .sp by decide)
-      iKept
+    Runs.toReg (b := ⟨site.base, site.ctx.frame.stackBytes, s1⟩)
+      (body.of_writes ⟨_, _, run1.2, run1.1.sp⟩) (mv :=
+      ⟨scratch1, site.ctx.src inputs.rhs, inputs.rhsVal⟩) (show scratch1 ≠ .sp by decide) iKept
   dsimp only at run2 iIn
   exact
     ⟨s2,
@@ -436,8 +436,8 @@ private theorem storeIdx_addr_runs {site : target.PatSite} {inputs : target.BinI
     (srcValue_kept out.ran.2 out.ran.1.sp (operand_apart ready.srcOk (by simp))).trans ready.srcHeld
   obtain ⟨s5, run5, srcIn⟩ :=
     Runs.toReg (b := ⟨site.base, site.ctx.frame.stackBytes, s4⟩)
-      (ready.body.of_writes out.ran.2 out.ran.1.sp) (mv := ⟨scratch1, site.ctx.src s.src, s.val⟩)
-      (show scratch1 ≠ .sp by decide) srcKept
+      (ready.body.of_writes ⟨_, _, out.ran.2, out.ran.1.sp⟩) (mv :=
+      ⟨scratch1, site.ctx.src s.src, s.val⟩) (show scratch1 ≠ .sp by decide) srcKept
   dsimp only at run5 srcIn
   have memEq5 : s5.mem = site.state.mem := (out.ran.append run5).2.mem_eq
   have stored5 :

@@ -350,40 +350,92 @@ public theorem offset_zero [Repr I] {asm : FixedAsm I M} {instrs : List I} {out 
   rw [(assembled_of_ok h).1]
   cases instrs <;> rfl
 
-/-- The instruction after instruction `i` is at its offset plus its size. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64 and Target/RV)
-public theorem offset_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
-    (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} (hget : instrs[i]? = some instr) :
-    out.offsets.getD (i + 1) 0 = out.offsets.getD i 0 + asm.size instr := by
-  have hlt : i < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
-  rw [(assembled_of_ok h).1, offsets_getD asm instrs 0 _ hlt,
-    offsets_getD asm instrs 0 _ (Nat.le_of_lt hlt), List.take_add_one, hget]
+/-- A fixed-width instruction list together with its accepted assembly output. This is a mix:
+`instrs` and `out` are data, and `ok` is proof-only evidence. -/
+public structure Assembled [Repr I] (asm : FixedAsm I M) where
+  /-- the instruction list passed to the assembler -/
+  instrs : List I
+  /-- the assembly output returned by the assembler -/
+  out : AsmOut
+  /-- proof that `asm.assemble` accepted `instrs` with `out` -/
+  ok : asm.assemble instrs = .ok out
+
+/-- An instruction located at index `index` in `instrs`. This is a mix: `index` and `instr` are
+data, and `atIdx` is proof-only evidence. -/
+public structure InstrAt (instrs : List I) where
+  /-- instruction index in `instrs` -/
+  index : Nat
+  /-- instruction found at `index` -/
+  instr : I
+  /-- proof that `instrs[index]? = some instr` -/
+  atIdx : instrs[index]? = some instr
+
+/-- An assembly output together with its placement and patched bytes. This is a mix: `placement`
+and `bytes` are data, and `patched` is proof-only evidence. -/
+public structure PatchedOut (out : AsmOut) where
+  /-- linker placement whose symbol addresses were patched into `out` -/
+  placement : Placement
+  /-- patched instruction bytes -/
+  bytes : List UInt8
+  /-- proof that `patchedBytes` succeeded with `bytes` -/
+  patched : patchedBytes placement out = some bytes
+
+/-- A fixed-width instruction at `index` in `instrs` that requests no relocation in `out`. This is
+a mix: `index` and `instr` are data, and `atIdx` and `noReloc` are proof-only evidence. -/
+public structure PlainAt (asm : FixedAsm I M) (instrs : List I) (out : AsmOut) where
+  /-- instruction index in `instrs` -/
+  index : Nat
+  /-- instruction found at `index` -/
+  instr : I
+  /-- proof that `instrs[index]? = some instr` -/
+  atIdx : instrs[index]? = some instr
+  /-- proof that `instr` requests no relocation at its offset -/
+  noReloc : asm.relocAt instr (out.offsets.getD index 0) = none
+
+/-- A fixed-width instruction at `index` in `instrs` that requests `reloc` in `out`. This is a
+mix: `index`, `instr`, and `reloc` are data, and `atIdx` and `relocAt` are proof-only evidence. -/
+public structure RelocAt (asm : FixedAsm I M) (instrs : List I) (out : AsmOut) where
+  /-- instruction index in `instrs` -/
+  index : Nat
+  /-- instruction found at `index` -/
+  instr : I
+  /-- relocation requested by `instr` -/
+  reloc : AsmReloc
+  /-- proof that `instrs[index]? = some instr` -/
+  atIdx : instrs[index]? = some instr
+  /-- proof that `asm.relocAt` emits `reloc` at `index`'s offset -/
+  relocAt : asm.relocAt instr (out.offsets.getD index 0) = some reloc
+
+/-- The instruction after instruction `at_.index` is at its offset plus its size. -/
+public theorem offset_succ [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
+    (at_ : InstrAt code.instrs) :
+    code.out.offsets.getD (at_.index + 1) 0 =
+      code.out.offsets.getD at_.index 0 + asm.size at_.instr := by
+  have hlt : at_.index < code.instrs.length := (List.getElem?_eq_some_iff.mp at_.atIdx).1
+  rw [(assembled_of_ok code.ok).1, offsets_getD asm code.instrs 0 _ hlt,
+    offsets_getD asm code.instrs 0 _ (Nat.le_of_lt hlt), List.take_add_one, at_.atIdx]
   simp
 
 /-- The address after an instruction is its address plus its size. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64 and Target/RV)
-public theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
-    (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} (hget : instrs[i]? = some instr)
-    (placement : Placement) :
-    SelTarget.codeAddr placement out (i + 1) =
-      SelTarget.codeAddr placement out i + BitVec.ofNat 64 (asm.size instr) := by
-  simp only [SelTarget.codeAddr, offset_succ h hget, BitVec.ofNat_add_ofNat, Nat.add_assoc]
+public theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
+    (at_ : InstrAt code.instrs) (placement : Placement) :
+    SelTarget.codeAddr placement code.out (at_.index + 1) =
+      SelTarget.codeAddr placement code.out at_.index + BitVec.ofNat 64 (asm.size at_.instr) := by
+  simp only [SelTarget.codeAddr, offset_succ code at_, BitVec.ofNat_add_ofNat, Nat.add_assoc]
 
 /-- Every offset of an accepted function is a multiple of four. -/
--- readability-allow: binders (public FixedAsm API called by Target/RV/SelLaws)
-public theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
-    {out : AsmOut} (h : asm.assemble instrs = .ok out) (i : Nat) :
-    out.offsets.getD i 0 % 4 = 0 := by
-  rw [(assembled_of_ok h).1]
-  by_cases hi : i ≤ instrs.length
-  · rw [offsets_getD asm instrs 0 i hi, Nat.zero_add]
-    induction instrs.take i with
+public theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) (code : asm.Assembled)
+    (i : Nat) : code.out.offsets.getD i 0 % 4 = 0 := by
+  rw [(assembled_of_ok code.ok).1]
+  by_cases hi : i ≤ code.instrs.length
+  · rw [offsets_getD asm code.instrs 0 i hi, Nat.zero_add]
+    induction code.instrs.take i with
     | nil => rfl
     | cons instr rest ih =>
       have hMod := sound.size_mod instr
       simp only [List.map_cons, List.sum_cons]
       omega
-  · simp [List.getD_eq_getElem?_getD, length_offsets, show instrs.length + 1 ≤ i by omega]
+  · simp [List.getD_eq_getElem?_getD, length_offsets, show code.instrs.length + 1 ≤ i by omega]
 
 /-- Erasing duplicates never lengthens a list, and a list it does not shorten has no duplicates. -/
 private theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
@@ -403,29 +455,35 @@ private theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α
 termination_by l.length
 decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
 
-/-- The label of an accepted function's instruction `k` is at the offset of `k`. -/
--- readability-allow: binders (public FixedAsm API called by Target/{A64,RV,X64})
-public theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
-    (h : asm.assemble instrs = .ok out) {k : Nat} {instr : I} {label : Nat}
-    (hget : instrs[k]? = some instr) (hlabel : asm.label? instr = some label) :
-    findLabelOffset out.labels label = .ok (out.offsets.getD k 0) := by
-  have hAsm := assembled_spec h
+/-- The label of an accepted function's instruction `at_.index` is at the offset of
+`at_.index`. -/
+public theorem label_offset [Repr I] {asm : FixedAsm I M} (code : asm.Assembled)
+    (at_ : InstrAt code.instrs) {label : Nat} (hlabel : asm.label? at_.instr = some label) :
+    findLabelOffset code.out.labels label = .ok (code.out.offsets.getD at_.index 0) := by
+  have hAsm := assembled_spec code.ok
   have hoffsets := hAsm.offsets
   have hlabels := hAsm.labels
   have hd := hAsm.distinct
-  obtain ⟨hlt, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  have hlen : k < (asm.offsets instrs 0).length := by
+  obtain ⟨hlt, hEq⟩ := List.getElem?_eq_some_iff.mp at_.atIdx
+  have hlen : at_.index < (asm.offsets code.instrs 0).length := by
     simp [length_offsets]
     omega
-  have hZipLen : k < (instrs.zip (asm.offsets instrs 0)).length := by
+  have hZipLen : at_.index < (code.instrs.zip (asm.offsets code.instrs 0)).length := by
     simp [length_offsets]
     omega
-  have hmem : ({ label, offset := out.offsets.getD k 0 } : LabelOffset) ∈ out.labels := by
+  have hmem :
+    ({ label, offset := code.out.offsets.getD at_.index 0 } : LabelOffset) ∈ code.out.labels := by
     rw [hlabels, labelOffsets, List.mem_filterMap]
-    refine ⟨_, List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k) hZipLen, ?_⟩
-    simp [hoffsets, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen, hlabel]
-  have hnodup := (eraseDups_nodup (out.labels.map (·.label))).2 (by simpa [labelsDistinct] using hd)
-  have hfind : out.labels.find? (·.label == label) = some ⟨label, out.offsets.getD k 0⟩ := by
+    refine
+      ⟨_,
+        List.getElem_mem (l := code.instrs.zip (asm.offsets code.instrs 0)) (n := at_.index)
+          hZipLen,
+        ?_⟩
+    simp [hoffsets, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen, hEq, hlabel]
+  have hnodup :=
+    (eraseDups_nodup (code.out.labels.map (·.label))).2 (by simpa [labelsDistinct] using hd)
+  have hfind :
+    code.out.labels.find? (·.label == label) = some ⟨label, code.out.offsets.getD at_.index 0⟩ := by
     refine List.find?_eq_some_iff_append.mpr ⟨by simp, ?_⟩
     obtain ⟨pre, post, hsplit⟩ := List.append_of_mem hmem
     refine ⟨pre, post, hsplit, fun x hx => ?_⟩
@@ -584,21 +642,21 @@ private theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : 
 
 /-- Patching an accepted function's relocations keeps the length and leaves of each instruction
 what `PatchedAt` says, whose bytes begin at its offset with what it emits. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64 and Target/RV)
-public theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
-    {out : AsmOut} (h : asm.assemble instrs = .ok out) {placement : Placement} {bytes : List UInt8}
-    (hpatch : patchedBytes placement out = some bytes) :
-    bytes.length = out.bytes.length ∧
-      ∀ k (hk : k < instrs.length),
-        asm.Emits out.labels instrs[k] (out.offsets.getD k 0)
-            (out.bytes.drop (out.offsets.getD k 0)) ∧
-          asm.PatchedAt placement instrs[k] (out.offsets.getD k 0) out.bytes bytes := by
-  have hAsm := assembled_spec h
+public theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound)
+    (code : asm.Assembled) (p : PatchedOut code.out) :
+    p.bytes.length = code.out.bytes.length ∧
+      ∀ k (hk : k < code.instrs.length),
+        asm.Emits code.out.labels code.instrs[k] (code.out.offsets.getD k 0)
+            (code.out.bytes.drop (code.out.offsets.getD k 0)) ∧
+          asm.PatchedAt p.placement code.instrs[k] (code.out.offsets.getD k 0) code.out.bytes
+            p.bytes := by
+  have hAsm := assembled_spec code.ok
   have hoffsets := hAsm.offsets
   obtain ⟨_, hemits, hrelocs⟩ := hAsm.soundPart sound
+  have hpatch := p.patched
   obtain ⟨hplen, -, hat⟩ :=
-    patchFold sound placement instrs 0 out.bytes bytes (by rwa [patchedBytes, hrelocs] at hpatch)
-      (by omega)
+    patchFold sound p.placement code.instrs 0 code.out.bytes p.bytes
+      (by rwa [patchedBytes, hrelocs] at hpatch) (by omega)
   refine ⟨hplen, fun k hk => ⟨hemits k hk, ?_⟩⟩
   rw [hoffsets]
   exact hat k hk
@@ -662,32 +720,52 @@ public theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base at_ : Nat}
   simp [List.ext_getElem_iff, Memory.readBytes, Nat.add_assoc]
   omega
 
-/-- At the address of instruction `i` of a placed function plus `4 * j`, the machine fetches the
-encoding of the `j`th machine instruction the instruction stands for. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
-    {mem : Memory} {placement : Placement} {instrs : List I} {out : AsmOut}
-    (placed : asm.Placed env mem placement instrs out) {i : Nat} {instr : I}
-    (hget : instrs[i]? = some instr) (noReloc : asm.relocAt instr (out.offsets.getD i 0) = none) :
+/-- Data describing where an assembled fixed-width function is placed in machine memory. This is
+data. -/
+public structure PlacedCtx (I : Type) where
+  /-- machine environment holding executable code regions -/
+  env : MachEnv
+  /-- machine memory holding the placed bytes -/
+  mem : Memory
+  /-- linker placement of the function -/
+  placement : Placement
+  /-- source instruction list -/
+  instrs : List I
+  /-- assembled output of `instrs` -/
+  out : AsmOut
+
+/-- At the address of instruction `site.index` of a placed function plus `4 * j`, the machine
+fetches the encoding of the `j`th machine instruction the instruction stands for. -/
+public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound)
+    {ctx : PlacedCtx I} (placed : asm.Placed ctx.env ctx.mem ctx.placement ctx.instrs ctx.out)
+    (site : asm.PlainAt ctx.instrs ctx.out) :
     ∃ machInstrs,
-      asm.machInstrsAt out.labels instr (out.offsets.getD i 0) = .ok machInstrs ∧
+      asm.machInstrsAt ctx.out.labels site.instr (ctx.out.offsets.getD site.index 0) =
+          .ok machInstrs ∧
         ∀ j (h : j < machInstrs.length),
           ∃ word,
             asm.encode machInstrs[j] = some word ∧
-              env.fetchBytes mem
-                  (BitVec.ofNat 64 (placement.codeBase + (out.offsets.getD i 0 + 4 * j))) =
+              ctx.env.fetchBytes ctx.mem
+                  (BitVec.ofNat 64
+                    (ctx.placement.codeBase + (ctx.out.offsets.getD site.index 0 + 4 * j))) =
                 some word := by
   obtain ⟨bytes, hpatch, hplaced⟩ := placed.placed
-  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  obtain ⟨hEmits, hkeep⟩ := (patched_of_ok sound placed.assembled hpatch).2 i hi
+  obtain ⟨hi, hEq⟩ := List.getElem?_eq_some_iff.mp site.atIdx
+  let code : asm.Assembled := ⟨ctx.instrs, ctx.out, placed.assembled⟩
+  obtain ⟨hEmits, hkeep⟩ :=
+    (patched_of_ok sound code ⟨ctx.placement, bytes, hpatch⟩).2 site.index hi
+  dsimp only [code] at hEmits hkeep
+  rw [hEq] at hEmits hkeep
   obtain ⟨machInstrs, hmach, hwords⟩ := hEmits
-  simp only [PatchedAt, noReloc] at hkeep
-  have hsize := sound.machInstrs_size out.labels instrs[i] (out.offsets.getD i 0) machInstrs hmach
+  simp only [PatchedAt, site.noReloc] at hkeep
+  have hsize :=
+    sound.machInstrs_size ctx.out.labels site.instr (ctx.out.offsets.getD site.index 0) machInstrs
+      hmach
   refine ⟨machInstrs, hmach, fun j hj => ?_⟩
   obtain ⟨word, henc, hword⟩ := hwords j hj
   have hfour := sound.encode_length _ _ henc
-  have hMod : (out.offsets.getD i 0 + 4 * j) % 4 = 0 := by
-    have hOffMod := offset_mod sound placed.assembled i
+  have hMod : (ctx.out.offsets.getD site.index 0 + 4 * j) % 4 = 0 := by
+    have hOffMod : ctx.out.offsets.getD site.index 0 % 4 = 0 := offset_mod sound code site.index
     omega
   exact
     ⟨word, henc,
@@ -700,16 +778,13 @@ public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sou
 
 /-- A symbol an accepted function's instruction relocates against has an address in every
 placement whose patch succeeds, since patching looks every relocation's symbol up. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
-    {out : AsmOut} {placement : Placement} {bytes : List UInt8} (h : asm.assemble instrs = .ok out)
-    (hpatch : patchedBytes placement out = some bytes) {i : Nat} {instr : I} {reloc : AsmReloc}
-    (hget : instrs[i]? = some instr)
-    (hreloc : asm.relocAt instr (out.offsets.getD i 0) = some reloc) :
-    ∃ addr, placement.symbolAddr reloc.symbol = some addr := by
-  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  have hat := ((patched_of_ok sound h hpatch).2 i hi).2
-  simp only [PatchedAt, hreloc] at hat
+public theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) (code : asm.Assembled)
+    (p : PatchedOut code.out) (site : asm.RelocAt code.instrs code.out) :
+    ∃ addr, p.placement.symbolAddr site.reloc.symbol = some addr := by
+  obtain ⟨hi, hEq⟩ := List.getElem?_eq_some_iff.mp site.atIdx
+  have hat := ((patched_of_ok sound code p).2 site.index hi).2
+  rw [hEq] at hat
+  simp only [PatchedAt, site.relocAt] at hat
   obtain ⟨_, hPatched, -⟩ := hat
   obtain ⟨addr, haddr, -⟩ := hPatched
   exact ⟨addr, haddr⟩
@@ -725,28 +800,31 @@ public structure FetchedReloc (placement : Placement) (env : MachEnv) (mem : Mem
   /-- the machine fetches `field` at `placement.codeBase + offset` -/
   fetched : env.fetchBytes mem (BitVec.ofNat 64 (placement.codeBase + offset)) = some field
 
-/-- At the address of instruction `i` of a placed function that asks for a relocation, the machine
-fetches the field the linker writes for the relocation, which lies at the instruction's offset. -/
--- readability-allow: binders (public FixedAsm API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
-    {mem : Memory} {placement : Placement} {instrs : List I} {out : AsmOut}
-    (placed : asm.Placed env mem placement instrs out) {i : Nat} {instr : I} {reloc : AsmReloc}
-    (hget : instrs[i]? = some instr)
-    (hreloc : asm.relocAt instr (out.offsets.getD i 0) = some reloc) :
-    ∃ field, FetchedReloc placement env mem (out.offsets.getD i 0) reloc field := by
+/-- At the address of instruction `site.index` of a placed function that asks for a relocation, the
+machine fetches the field the linker writes for the relocation, which lies at the instruction's
+offset. -/
+public theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound)
+    {ctx : PlacedCtx I} (placed : asm.Placed ctx.env ctx.mem ctx.placement ctx.instrs ctx.out)
+    (site : asm.RelocAt ctx.instrs ctx.out) :
+    ∃ field,
+      FetchedReloc ctx.placement ctx.env ctx.mem (ctx.out.offsets.getD site.index 0) site.reloc
+        field := by
   obtain ⟨bytes, hpatch, hplaced⟩ := placed.placed
-  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  have hat := ((patched_of_ok sound placed.assembled hpatch).2 i hi).2
-  simp only [PatchedAt, hreloc] at hat
+  obtain ⟨hi, hEq⟩ := List.getElem?_eq_some_iff.mp site.atIdx
+  let code : asm.Assembled := ⟨ctx.instrs, ctx.out, placed.assembled⟩
+  have hat := ((patched_of_ok sound code ⟨ctx.placement, bytes, hpatch⟩).2 site.index hi).2
+  dsimp only [code] at hat
+  rw [hEq] at hat
+  simp only [PatchedAt, site.relocAt] at hat
   obtain ⟨field, hPatched, hfield⟩ := hat
   obtain ⟨target, htarget, hok⟩ := hPatched
-  have hRelocSound := sound.reloc_spec hreloc
+  have hRelocSound := sound.reloc_spec site.relocAt
   have hLen := (Linker.relocField_length hok).trans hRelocSound.fieldWidth
   exact
     ⟨field,
       { patched := ⟨target, htarget, hok⟩
         offsetEq := hRelocSound.offsetEq
-        fetched := hplaced.fetch ⟨offset_mod sound placed.assembled i, hfield, hLen⟩ }⟩
+        fetched := hplaced.fetch ⟨offset_mod sound code site.index, hfield, hLen⟩ }⟩
 
 end FixedAsm
 
@@ -787,19 +865,30 @@ public theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count 
   obtain ⟨hwritable, rfl⟩ := storeWord_some.mp h
   exact MemKept.of_writeBytes _ hwritable (by simp [Memory.natBytes])
 
+/-- The target ABI, syscall specification, oracle, and machine state passed to
+`SyscallAbi.perform`. This is data. -/
+public structure SyscallAbiCall (R : Type) (wordBits : Nat := 64) where
+  /-- target system call ABI -/
+  abi : SyscallAbi R
+  /-- syscall buffer specification -/
+  spec : SyscallSpec
+  /-- oracle answering extern calls -/
+  oracle : Oracle
+  /-- machine registers, memory, and world before the call -/
+  machine : SyscallMachine R wordBits
+
 /-- A system call keeps the regions and every byte that may not be written, since it writes only
 an output buffer that may be written. -/
--- readability-allow: binders (public SelTarget API called by Target/{A64,RV,X64})
-public theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
-    {spec : SyscallSpec} {oracle : Oracle} {machine : SyscallMachine R wordBits}
-    {effect : SyscallEffect wordBits} (h : abi.perform spec oracle machine = some effect) :
-    MemKept machine.mem effect.mem := by
+public theorem MemKept.of_perform {R : Type} {wordBits : Nat} {call : SyscallAbiCall R wordBits}
+    {effect : SyscallEffect wordBits}
+    (h : call.abi.perform call.spec call.oracle call.machine = some effect) :
+    MemKept call.machine.mem effect.mem := by
   simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.pure_def] at h
-  cases hReg : machine.regs abi.numberReg with
+  cases hReg : call.machine.regs call.abi.numberReg with
   | none => simp [hReg] at h
   | some rawNum =>
     simp only [hReg, Option.bind_some] at h
-    cases hCanon : abi.canonical rawNum.toNat with
+    cases hCanon : call.abi.canonical rawNum.toNat with
     | none => simp [hCanon] at h
     | some number =>
       simp only [hCanon, Option.bind_some] at h
@@ -807,12 +896,12 @@ public theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi 
       | none => simp [hArity] at h
       | some arity =>
         simp only [hArity, Option.bind_some] at h
-        cases hArgs : (abi.argRegs.take arity).mapM machine.regs with
+        cases hArgs : (call.abi.argRegs.take arity).mapM call.machine.regs with
         | none => simp [hArgs] at h
         | some args =>
           simp only [hArgs, Option.bind_some] at h
           cases hPerf :
-            spec.perform oracle machine.world machine.mem
+            call.spec.perform call.oracle call.machine.world call.machine.mem
               (BitVec.ofNat wordBits number :: args) with
           | none => simp [hPerf] at h
           | some outcome =>
@@ -911,10 +1000,9 @@ public theorem mapM_regs {R : Type} {wordBits : Nat} (regs : R → Option (BitVe
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 /-- A system call that `SyscallSpec.perform` makes gives one result word. -/
--- readability-allow: binders (public FixedAsmRuns API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : Oracle}
-    {world : World} {mem : Memory} {vals : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
-    (h : spec.perform oracle world mem vals = some outcome) :
+public theorem perform_results {wordBits : Nat} {c : SelTarget.PerformCtx wordBits}
+    {outcome : CallOutcome wordBits}
+    (h : c.spec.perform c.oracle c.world c.mem c.args = some outcome) :
     outcome.results = [outcome.results.headD 0] := by
   unfold SyscallSpec.perform at h
   split at h
@@ -988,55 +1076,85 @@ private theorem genericReady_spec {R : Type} {wordBits : Nat} {abi : SyscallAbi 
       Exists.elim h2 fun native hGen =>
         ⟨⟨number, rest, native⟩, by grind, by grind, by grind, by grind, by grind⟩
 
+/-- A system call invocation's canonical number, argument words, and model outcome. This is
+data. -/
+public structure SyscallInvocation (wordBits : Nat := 64) where
+  /-- canonical system call number word -/
+  number : BitVec wordBits
+  /-- remaining system call argument words -/
+  rest : List (BitVec wordBits)
+  /-- outcome produced by `SyscallSpec.perform` -/
+  outcome : CallOutcome wordBits
+
 /-- From registers ready for a system call that the shared model makes, the kernel's call has the
 model's result, memory and world, and it ends the process exactly at an exit. -/
--- readability-allow: binders (public SyscallAbi API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
-    {spec : SyscallSpec} {oracle : Oracle} {machine : SyscallMachine R wordBits}
-    {number : BitVec wordBits} {rest : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
-    (ready : abi.Ready machine.regs number rest)
-    (h : spec.perform oracle machine.world machine.mem (number :: rest) = some outcome) :
-    abi.perform spec oracle machine =
+public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat}
+    {call : SelTarget.SyscallAbiCall R wordBits} {inv : SyscallInvocation wordBits}
+    (ready : call.abi.Ready call.machine.regs inv.number inv.rest)
+    (h :
+      call.spec.perform call.oracle call.machine.world call.machine.mem (inv.number :: inv.rest) =
+        some inv.outcome) :
+    call.abi.perform call.spec call.oracle call.machine =
       some
-        { result := outcome.results.headD 0, mem := outcome.mem, world := outcome.world,
+        { result := inv.outcome.results.headD 0, mem := inv.outcome.mem, world := inv.outcome.world,
           exitStatus :=
-            if linuxSyscallExits number.toNat then some ((rest.headD 0).toNat % 256)
+            if linuxSyscallExits inv.number.toNat then some ((inv.rest.headD 0).toNat % 256)
             else none } := by
   obtain ⟨native, hNum⟩ := numberReg_spec ready.numberReg
-  have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
+  have hargs : (call.abi.argRegs.take inv.rest.length).mapM call.machine.regs = some inv.rest :=
     mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
-      have hiBound : i < abi.argRegs.length := by
+      have hiBound : i < call.abi.argRegs.length := by
         simp at hi
         omega
       simpa using ready.args i hi' hiBound
   simp only [SyscallAbi.perform, performService, hNum.reg, BitVec.toNat_ofNat,
     Nat.mod_eq_of_lt hNum.lt, hNum.canon, ready.arity, hargs, BitVec.ofNat_toNat,
     BitVec.setWidth_eq, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
-  rw [perform_results h]
+  rw [perform_results (c :=
+      ⟨call.spec, call.oracle, call.machine.world, call.machine.mem, inv.number :: inv.rest⟩) h]
   rfl
+
+/-- Evidence that `abi` follows the kernel's generic Linux syscall numbering with six argument
+registers on a machine of at least 32 bits. This is proof-only evidence. -/
+public structure SyscallAbi.IsGeneric {R : Type} (abi : SyscallAbi R) (wordBits : Nat) : Prop where
+  /-- `abi.canonical` is the kernel's generic syscall table -/
+  canonical : abi.canonical = genericCanonical
+  /-- `abi` passes arguments in six registers -/
+  argCount : abi.argRegs.length = 6
+  /-- machine words are at least 32 bits wide -/
+  wordBitsGe : 32 ≤ wordBits
+
+/-- A register bank and syscall argument words checked against a generic Linux syscall ABI. This is
+data. -/
+public structure SyscallAbi.GenericQuery (R : Type) (wordBits : Nat := 64) where
+  /-- target system call ABI -/
+  abi : SyscallAbi R
+  /-- register values at the trap instruction -/
+  regs : R → Option (BitVec wordBits)
+  /-- syscall number and argument words expected by the model -/
+  vals : List (BitVec wordBits)
 
 /-- Registers ready for `svc` or `ecall`, under the kernel's generic numbering with six argument
 registers, are ready for the kernel. -/
--- readability-allow: binders (public SyscallAbi API called by Target/A64/SelLaws and Target/RV/SelLaws)
-public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
-    {regs : R → Option (BitVec wordBits)} {vals : List (BitVec wordBits)}
-    (hcanon : abi.canonical = genericCanonical) (hlen : abi.argRegs.length = 6)
+public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat}
+    (query : SyscallAbi.GenericQuery R wordBits) (generic : query.abi.IsGeneric wordBits)
     (h :
       ∃ number rest native,
-        vals = number :: rest ∧
+        query.vals = number :: rest ∧
           genericCanonical native = some number.toNat ∧
-          regs abi.numberReg = some (BitVec.ofNat wordBits native) ∧
+          query.regs query.abi.numberReg = some (BitVec.ofNat wordBits native) ∧
           linuxSyscallArity number.toNat = some rest.length ∧
-          ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length),
-            regs abi.argRegs[i] = some rest[i])
-    (h32 : 32 ≤ wordBits) : ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
+          ∀ i (h : i < rest.length) (h' : i < query.abi.argRegs.length),
+            query.regs query.abi.argRegs[i] = some rest[i]) :
+    ∃ number rest, query.vals = number :: rest ∧ query.abi.Ready query.regs number rest := by
   obtain ⟨w, hSpec⟩ := genericReady_spec h
   have hlt32 : w.native < 2 ^ 32 := genericCanonical_lt hSpec.generic
   have hlt : w.native < 2 ^ wordBits :=
-    Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) h32)
+    Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) generic.wordBitsGe)
   have hRestLe : w.rest.length ≤ 6 := (linuxSyscallArity_bounds hSpec.arity).2
-  have hCanonEq : abi.canonical w.native = some w.number.toNat := by
-    rw [hcanon]
+  have hArgCount := generic.argCount
+  have hCanonEq : query.abi.canonical w.native = some w.number.toNat := by
+    rw [generic.canonical]
     exact hSpec.generic
   exact
     ⟨w.number, w.rest, hSpec.valsEq, ⟨w.native, hlt, hCanonEq, hSpec.reg⟩, hSpec.arity, by omega,

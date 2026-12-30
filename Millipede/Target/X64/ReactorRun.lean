@@ -875,7 +875,7 @@ private theorem reactor_enter {run : HeadlineRun} (assumptions : run.Assumptions
   have hf := movOut.fewer
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, callOut.memKept,
-      SpWithin.append movOut.within movOut.ran callOut.spWithin⟩
+      SpWithin.append movOut.within ⟨_, movOut.ran, callOut.spWithin⟩⟩
   rw [Backend.SelTarget.stepN_add target (run.env link) first 1 s.state, movOut.ran,
     Option.bind_some]
   simpa [target, mid, Backend.SelTarget.stepN] using callOut.stepped
@@ -945,9 +945,11 @@ private theorem reactor_initPrologue {run : HeadlineRun} (assumptions : run.Assu
         defined := fun _ => rfl }
   obtain ⟨steps1, run1⟩ :=
     stepWithin_of
-      (Backend.SelTarget.RunsIn.machine_le Sel.laws Sel.oneStep (env := run.env X64.link)
-        (placement := code.placement) (instrs := reactorInstrs run.stub) (asm := code.asm) pro.ran
-        (start := 0) (reactorInstrs_pieceAt run.stub) (reactor_placed code code.codeIn) rfl)
+      (Backend.SelTarget.RunsIn.machine_le Sel.laws Sel.oneStep (site :=
+        ⟨run.env X64.link, code.placement, reactorInstrs run.stub, code.asm,
+          run.config.stackTop - reactorStack run.stub.rootBytes, run.config.stackTop⟩)
+        (slice := ⟨prologue run.stub.rootBytes, 0, startState run.loaded, final⟩)
+        ⟨pro.ran, reactorInstrs_pieceAt run.stub, reactor_placed code code.codeIn, rfl⟩)
   have hstartPc :
     target.withPc (startState run.loaded) (codeAddr code.placement code.asm 0) =
       startState run.loaded := by
@@ -1023,14 +1025,14 @@ private theorem reactor_initEnters {run : HeadlineRun} (assumptions : run.Assump
               show target.retBytes = 8 from rfl]
             omega)
           (Nat.le_refl _))
-        pro.ran
-        (ent.within.widen
-          (by
-            simp only [target]
-            omega)
-          (by
-            simp only [HeadlineRun.rootAddr]
-            omega))⟩
+        ⟨_, pro.ran,
+          ent.within.widen
+            (by
+              simp only [target]
+              omega)
+            (by
+              simp only [HeadlineRun.rootAddr]
+              omega)⟩⟩
 
 end Millipede.X64
 

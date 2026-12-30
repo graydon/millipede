@@ -370,7 +370,7 @@ public theorem Runs.strSlot {b : BodyCtx} (body : InBody target b.base b.size b.
           b.state.mem.writeNat (b.base.toNat + st.offset) 8 st.value.toNat⟩)
         ⟨rfl, Nat.le_refl 8, stored, ran⟩,
       ?_⟩
-  rw [SelTarget.spotValue_slot_at sp (fun _ => rfl) (by omega)]
+  rw [SelTarget.spotValue_slot_at ⟨sp, fun _ => rfl, by omega⟩]
   exact loadWord_writeNat writable st.value
 
 /-- A move to a register other than `sp` sets it to the source's word. -/
@@ -459,8 +459,8 @@ public theorem moveTo_out (s : MoveToSite) :
             next ∧
           target.spotValue next (.slot offset) = some s.value :=
       let st :=
-        Runs.strSlot (b := ⟨s.body.base, s.body.size, mid⟩) (s.inBody.of_writes first.2 first.1.sp)
-          (st := ⟨r, offset, s.value⟩) held' hok
+        Runs.strSlot (b := ⟨s.body.base, s.body.size, mid⟩)
+          (s.inBody.of_writes ⟨_, _, first.2, first.1.sp⟩) (st := ⟨r, offset, s.value⟩) held' hok
       ⟨_, (first.append st.1).mono (by simp) (by simp), st.2⟩
     rcases hsrc : s.src with (r | from_) | imm
     · simpa [moveTo] using
