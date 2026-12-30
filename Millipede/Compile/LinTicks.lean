@@ -178,7 +178,7 @@ private theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {sp
           omega
 
 /-- The inputs to a `Fn.run` or `Fn.entry` call. This is data. -/
-private structure RunInput (L : Type) (width : Nat) where
+public structure RunInput (L : Type) (width : Nat) where
   /-- the function being invoked -/
   fn : Fn L
   /-- the machine setting -/
@@ -241,24 +241,23 @@ private theorem fn_run_returned_inv {input : RunInput L width} {fuel : Nat} {out
 
 /-- A function of ranked code that returns does so in at most `cost + 1` spans of steps, where
 `cost` is the cost it charges. -/
--- readability-allow: binders (public API called by Link/CostSteps.lean and guarded by Tests/Axioms.lean)
-public theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
-    (ranked : Ranked fn.code rank span) {setting : Setting L width} {args : List (Word width)}
-    {mem : Memory} {world : World} {out : Returned width} (h : fn.Runs setting args mem world out) :
+public theorem Fn.runs_bounded (input : RunInput L width) {rank : Nat → Nat} {span : Nat}
+    (ranked : Ranked input.fn.code rank span) {out : Returned width}
+    (h : input.fn.Runs input.setting input.args input.mem input.world out) :
     ∃ steps,
       steps ≤ (out.cost + 1) * span ∧
-        fn.run setting args mem world steps = some (.returned out) := by
+        input.fn.run input.setting input.args input.mem input.world steps =
+          some (.returned out) := by
   obtain ⟨⟨fuel, ran⟩, -⟩ := h
-  let input : RunInput L width := ⟨fn, setting, args, mem, world⟩
   obtain ⟨state, raw, inv⟩ := fn_run_returned_inv (input := input) ran
   have hleave :
     out =
       { raw with
         outcome :=
           { raw.outcome with
-            mem := leaveFrame raw.outcome.mem setting.dataAddr fn.dataBytes } } := by
-    simpa [Config.leave, input] using inv.leave.symm
-  have ranSteps := ranked.steps_le setting fuel state raw inv.ran
+            mem := leaveFrame raw.outcome.mem input.setting.dataAddr input.fn.dataBytes } } := by
+    simpa [Config.leave] using inv.leave.symm
+  have ranSteps := ranked.steps_le input.setting fuel state raw inv.ran
   obtain ⟨steps, bound, hruns⟩ := ranSteps.bounded
   have below : rank state.pc < span := by
     obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp ranSteps.validPc
@@ -268,7 +267,9 @@ public theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
     rw [hleave, Nat.add_mul, Nat.one_mul]
     show steps ≤ raw.cost * span + span
     omega
-  · simp only [Fn.run, show fn.entry setting args mem world = some state from inv.entry,
+  · simp only [Fn.run,
+      show input.fn.entry input.setting input.args input.mem input.world = some state from
+          inv.entry,
       Option.bind_some, hruns, Option.map_some]
     exact congrArg some inv.leave
 

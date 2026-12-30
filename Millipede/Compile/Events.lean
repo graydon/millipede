@@ -168,29 +168,48 @@ public structure Agrees (classes : ExternName → List String) (scope : Scope) (
     ∀ sym ∈ f.body.callees,
       ∀ cls, Env.Budget (counts classes cls) ((scope.budgetsOf sym).get cls) ctx.env sym
 
+/-- The extern classification, callee scope, and declared budgets used to check one function. This
+is data. -/
+public structure BudgetSpec where
+  /-- classification of each extern into its event classes -/
+  classes : ExternName → List String
+  /-- callee budgets and extern classes read by the check -/
+  scope : Scope
+  /-- per-class event budgets checked against the function -/
+  budgets : Budgets
+
+/-- A function's body passes the budget check of `spec`, and its call context and extern
+classification agree with `spec.scope`. This is proof-only evidence. -/
+public structure FnBudgetOk (spec : BudgetSpec) (ctx : Ctx) (fn : Fn) : Prop where
+  /-- the budget check accepts the function body -/
+  checked : spec.scope.check fn.body spec.budgets = true
+  /-- the extern classification and callees agree with the scope -/
+  agrees : Agrees spec.classes spec.scope ctx fn
+
 /-- A function whose check passes keeps its budgets. A call of a function whose body
-`Scope.check` accepts with `budgets` appends events to the world, at most `budgets.get cls` of
-each class `cls`, when the classification agrees with the scope and the callees keep their
-budgets. A class the scope names is bounded by the check and `Fn.meaning_budget`, and a class it
-does not name weighs nothing, so the body has no events of it. -/
--- readability-allow: binders (public API called by Millipede/Link/Events.lean and Millipede/Meta/Events.lean)
-public theorem fn_within {classes : ExternName → List String} {scope : Scope} {ctx : Ctx} {f : Fn}
-    {budgets : Budgets} (checked : scope.check f.body budgets = true)
-    (agrees : Agrees classes scope ctx f) (cls : String) {args : List Val} {world : World}
-    {r : CallResult} (called : f.meaning ctx args world = some r) :
+`Scope.check` accepts with `spec.budgets` appends events to the world, at most
+`spec.budgets.get cls` of each class `cls`, when the classification agrees with the scope and the
+callees keep their budgets. A class the scope names is bounded by the check and
+`Fn.meaning_budget`, and a class it does not name weighs nothing, so the body has no events of
+it. -/
+public theorem fn_within {spec : BudgetSpec} (site : FnCallSite)
+    (ok : FnBudgetOk spec site.ctx site.fn) (cls : String) {result : CallResult}
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
     ∃ events : World,
-      r.world = world ++ events ∧ World.count (counts classes cls) events ≤ budgets.get cls := by
+      result.world = site.world ++ events ∧
+        World.count (counts spec.classes cls) events ≤ spec.budgets.get cls := by
   -- the run appends at most the event bound of the class
   have weighs :
-    Weighs (counts classes cls) (scope.weight cls) ctx.env f.body.callees f.body.externs :=
-    ⟨fun sym member => agrees.callees sym member cls, fun callee name named member listed => by
-      have := agrees.externs name member cls (by simpa [counts] using listed)
+    Weighs (counts spec.classes cls) (spec.scope.weight cls) site.ctx.env site.fn.body.callees
+      site.fn.body.externs :=
+    ⟨fun sym member => ok.agrees.callees sym member cls, fun callee name named member listed => by
+      have := ok.agrees.externs name member cls (by simpa [counts] using listed)
       cases callee <;> cases named <;> simp_all [Scope.weight]⟩
-  obtain ⟨events, appended, le⟩ := Fn.meaning_budget ⟨ctx, f, args, world⟩ weighs called
+  obtain ⟨events, appended, le⟩ := Fn.meaning_budget site weighs called
   refine ⟨events, appended, Nat.le_trans le ?_⟩
   -- which the check bounds, or which is zero for a class the scope does not name
-  by_cases named : cls ∈ scope.classes
-  · simpa using List.all_eq_true.mp checked cls named
+  by_cases named : cls ∈ spec.scope.classes
+  · simpa using List.all_eq_true.mp ok.checked cls named
   · rw [Scope.weight_of_not_mem named, Exp.eventBound_zero]
     exact Nat.zero_le _
 

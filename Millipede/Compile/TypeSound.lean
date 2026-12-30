@@ -905,8 +905,7 @@ private theorem Scope.Ok.place_index {scope : Scope} {st : State} {p : IndexPlac
   have typed := pre.typed
   have resolved := pre.resolved
   simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
-  obtain ⟨baseTy, baseTyped, typed⟩ :=
-    Borrow.NoAlias.bind_eq_ok (Borrow.NoAlias.expectAtom_bind typed)
+  obtain ⟨baseTy, baseTyped, typed⟩ := Borrow.NoAlias.bind_eq_ok (Borrow.NoAlias.bind_unit_ok typed)
   simp only [Place.resolve] at resolved
   split at resolved <;> try cases resolved
   rename_i basePath i baseResolved _

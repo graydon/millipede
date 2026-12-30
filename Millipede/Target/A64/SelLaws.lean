@@ -900,7 +900,8 @@ public theorem ccall_step_for (isHidden : Bool) {c : CCallCtx} {site : CallSite 
       some c.outcome := by
     rw [hmeaningEq]
     exact ready.meaningOk
-  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
+  obtain ⟨count, -⟩ :=
+    cCallMeaning_arity ⟨c.code.env.oracle, entry, target.world c.state, c.args, c.linMem⟩ hmeaning
   obtain ⟨machOut, machine, -⟩ :=
     SelTarget.cCallMeaning_view (c :=
       ⟨c.code.env.oracle, entry, target.world c.state, c.args, c.linMem⟩) (target :=

@@ -180,11 +180,6 @@ which Core and every level down to Lin use to name a system call on every target
 public def linuxSyscallArity (number : Nat) : Option Nat :=
   (linuxBufferSlots number).map (·.1)
 
-/-- The arity of each modelled system call is the count of its words in `linuxBufferSlots`. -/
-private theorem linuxSyscallArity_slots (number : Nat) :
-    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) :=
-  rfl
-
 /-- Every modelled system call has an x86-64 number below `2 ^ 32` and at most six arguments. -/
 public theorem linuxSyscallArity_bounds {number arity : Nat}
     (h : linuxSyscallArity number = some arity) : number < 2 ^ 32 ∧ arity ≤ 6 := by

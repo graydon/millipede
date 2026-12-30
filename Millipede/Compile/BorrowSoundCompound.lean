@@ -817,13 +817,6 @@ public theorem join_ok {a b r : Option Ty} {what : String} (h : Check.join a b w
   obtain rfl := eq_of_beq ‹_›
   simp
 
--- readability-allow: binders (public API called by TypeSound.lean)
-/-- An `expectAtom` bind succeeds only when its continuation succeeds. -/
-public theorem expectAtom_bind {c : Check.Ctx} {a : Atom} {ty : Ty} {what : String} {α : Type}
-    {k : Unit → Except String α} {r : α} (h : (Check.expectAtom c a ty what >>= k) = .ok r) :
-    k () = .ok r :=
-  bind_unit_ok h
-
 /-! ## `if` -/
 
 /-- An `if` keeps the invariant when its branches, each a `Branch` of it, do. -/
@@ -833,7 +826,7 @@ public theorem ite_keeps {ctx : Ctx} (cond : Atom) {a b : Exp} (hka : Keeps ctx 
   have hgood := good_iff.mp hgood
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht)
+  obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (bind_unit_ok ht)
   obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'
   have hj := join_ok hj
   obtain ⟨xa, xb, sp⟩ := bind_append_ok hb
@@ -1181,7 +1174,7 @@ private theorem typeOf_loop_ok {c : Check.Ctx} {hdr : LoopHeader} {body : Exp} {
     t = some .unit ∧
       ∃ tb,
         Check.typeOf { c.push (.scalar hdr.ty) .counter with inLoop := true } body = .ok tb := by
-  have ht' := expectAtom_bind (expectAtom_bind ht)
+  have ht' := bind_unit_ok (bind_unit_ok ht)
   split at ht'
   rotate_left
   exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok

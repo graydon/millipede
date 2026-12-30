@@ -1158,7 +1158,7 @@ public theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
   obtain ⟨targets, hb⟩ := hgood.borrowed
   have ht' := ht
   simp only [Check.typeOf] at ht'
-  obtain ⟨tp, hpt, ht'⟩ := bind_eq_ok (expectAtom_bind (expectAtom_bind ht'))
+  obtain ⟨tp, hpt, ht'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok ht'))
   obtain ⟨hacc, rfl⟩ := borrowExp_slice_ok hb
   have hshape := fun {path} (h : p.resolve ctx.width st = some path) =>
     (resolve_placeAt hgood.inv hpt h).shape

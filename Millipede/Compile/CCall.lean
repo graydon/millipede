@@ -184,26 +184,39 @@ public theorem Memory.writeBuffers_regions (args : List Nat) :
   | [], _, _ => rfl
   | _ :: bufs, _, _ => (Memory.writeBuffers_regions args bufs _ _).trans rfl
 
+/-- The oracle, C entry, world, argument words, and memory for one call of a C function. This is
+data. -/
+public structure CCallInput (wordBits : Nat) where
+  /-- the oracle answering extern calls -/
+  oracle : Oracle
+  /-- the C function entry being called -/
+  entry : CEntry
+  /-- the world before the call -/
+  world : World
+  /-- the argument words passed to the C function -/
+  args : List (BitVec wordBits)
+  /-- the memory before the call -/
+  mem : Memory
+
 /-- A call of a C function appends one event to the world and keeps the memory's regions. -/
--- readability-allow: binders (public API called by Millipede/Target/{X64,A64,RV}/LinkFacts.lean)
-public theorem cCallMeaning_outcome {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
-    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
-    (called : cCallMeaning oracle entry world args mem = some outcome) :
-    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
+public theorem cCallMeaning_outcome {wordBits : Nat} (call : CCallInput wordBits)
+    {outcome : CallOutcome wordBits}
+    (called : cCallMeaning call.oracle call.entry call.world call.args call.mem = some outcome) :
+    call.world <+: outcome.world ∧ outcome.mem.regions = call.mem.regions := by
   unfold cCallMeaning at called
   simp only at called
   split at called
   · simp only [Option.some.injEq] at called
     subst called
-    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions (args.map (·.toNat)) _ _ mem⟩
+    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions (call.args.map (·.toNat)) _ _ call.mem⟩
   · cases called
 
 /-- The one event a call of a C function appends is a call of that function. -/
--- readability-allow: binders (public API called by Millipede/Target/{A64,RV}/LinkFacts.lean)
-public theorem cCallMeaning_event {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
-    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
-    (called : cCallMeaning oracle entry world args mem = some outcome) :
-    ∃ event : Event, outcome.world = world ++ [event] ∧ event.call.name = .cfn entry.symbol := by
+public theorem cCallMeaning_event {wordBits : Nat} (call : CCallInput wordBits)
+    {outcome : CallOutcome wordBits}
+    (called : cCallMeaning call.oracle call.entry call.world call.args call.mem = some outcome) :
+    ∃ event : Event,
+      outcome.world = call.world ++ [event] ∧ event.call.name = .cfn call.entry.symbol := by
   unfold cCallMeaning at called
   simp only at called
   split at called
@@ -252,13 +265,14 @@ public theorem mapM_some_iff {α β : Type} {f : α → Option β} :
                   omega)⟩,
             rfl⟩
 
-/-- A call of a C function that means anything has as many argument words as the entry says. -/
--- readability-allow: binders (public API called by Millipede/Target/{A64,RV}/SelLaws.lean)
-public theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry}
-    {world : World} {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
-    (called : cCallMeaning oracle entry world args mem = some outcome) :
-    args.length = entry.arity ∧
-      (entry.buffers (args.map (·.toNat))).accessible (args.map (·.toNat)) mem = true := by
+/-- A call of a C function that produces an outcome has as many argument words as the entry says
+and accessible buffers. -/
+public theorem cCallMeaning_arity {wordBits : Nat} (call : CCallInput wordBits)
+    {outcome : CallOutcome wordBits}
+    (called : cCallMeaning call.oracle call.entry call.world call.args call.mem = some outcome) :
+    call.args.length = call.entry.arity ∧
+      (call.entry.buffers (call.args.map (·.toNat))).accessible (call.args.map (·.toNat)) call.mem =
+        true := by
   unfold cCallMeaning at called
   simp only at called
   split at called

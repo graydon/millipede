@@ -119,9 +119,11 @@ public theorem step_events {env : MachEnv} {state next : MachState}
       simp only [exec] at executed
       split at executed
       · -- a call of a C entry adds the event of its extern call
-        obtain ⟨_, outcome, callPair⟩ := callC_outcome executed
+        rename_i entry _
+        obtain ⟨args, outcome, callPair⟩ := callC_outcome executed
         obtain ⟨meant, rfl⟩ := callPair
-        obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+        obtain ⟨event, grown, named⟩ :=
+          cCallMeaning_event ⟨env.oracle, entry, state.world, args, state.mem⟩ meant
         refine ⟨[event], ?_, ?_⟩
         · split <;> exact grown
         · simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named,
@@ -136,7 +138,7 @@ private theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
     (called : meaning world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
   obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
-  exact cCallMeaning_outcome called
+  exact cCallMeaning_outcome ⟨env.oracle, entry, world, args, mem⟩ called
 
 /-- AArch64 gives the composition what it needs. -/
 public theorem link_facts : link.Facts where
