@@ -8,52 +8,54 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `550b0ab1` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
-`MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh --breakdown` reports 210,143 compiler LOC (32,750 `Struct/Ifc`, 42,435
-`Defs/Code`, 32,336 `ThmStmts`, 102,488 `Proofs`, 48.8% proof lines) against the temporary 220,000
+At `1cd256cd` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+`MillipedeLib` + `MillipedeMulti` build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec`
+are green. `scripts/loc.sh --breakdown` reports 208,538 compiler LOC (32,102 `Struct/Ifc`, 42,722
+`Defs/Code`, 32,353 `ThmStmts`, 101,227 `Proofs`, 48.6% proof lines) against the temporary 220,000
 rollout ceiling, 43,440 stdlib LOC, 61,344 examples LOC, and 18,775 test LOC. All six verified
 targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
 `x86_64-windows`) have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
 `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
 `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories** (`Millipede/Backend`,
 `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`,
-`Millipede/Target`, `Millipede/Translate` — 414 files) are ratcheted into `ENFORCED_DIRS` at 0
+`Millipede/Target`, `Millipede/Translate` — 416 files) are ratcheted into `ENFORCED_DIRS` at 0
 readability findings, 0 `-- readability-allow: length` escapes, and 100% `lean-fmt` compliance.
 Boundary-bundling Passes 1–5 eliminated **136** `-- readability-allow: binders` escapes and `-296`
-dead declarations (8-dir total now `104`: `Backend 6`, `Compile 23`, `Core 2`, `Link 20`,
-`Meta 50`, `Object 0`, `Target 0`, `Translate 3`). Wave 1 abstraction `Abs-1a-SelOverlay` landed
-`Millipede/Backend/SelOverlay.lean` (`-554` net LOC, `-1,000` in `Target/`).
+dead declarations (8-dir total `104`). Proof-abstraction Wave 1 + `Abs-3a` landed (`SelOverlay`
+`-554`, `Object/WireProofs` `-55`, `Translate/Sound` `CpsWP`/`CpsLens` `-595`, `Backend/Pipeline`
+`Opt.CfgSim`/`DataflowSim`/`LiveRelSim`/`CodeSlice` `-955` — **`-2,159` net compiler LOC so far**).
 
 ## Active tracks
 
 The following tracks are in flight.
 
-- `Track Abs-1b-ObjectWire` (`899f7ef9`, polishing cold-reader review items on `Object/WireProofs.lean`).
-- `Track Abs-1c-TranslateCpsWP` (`6833434d`, `-595` net LOC in `Translate/Sound.lean`, polishing 7
-  docstring sentences before merge).
+- `Track Abs-3b-SelEffectEnvelope` (`e9eec014`, `-687` `Backend` LOC, cold-reader `CLEAN`, ready
+  for `merge-b16`).
+- `Track Abs-2c-LabelCheckUnify` (`b2f62984`, `-933` `Compile` LOC, polishing 1 `private` + 9
+  docstrings for `merge-b16`).
+- `Track Abs-2d-CoreFoundations` (`d8484d67`, `-507` `Core` LOC, in cold-reader spot-check for
+  `merge-b16`).
 - `Track Abs-2a-LowerSimLimb64` runs on `--mem 24G --cpus 12-23`, adding `LowerSimLimb64.lean`
-  (`BitVec 32 × BitVec 32 ≃ BitVec 64` homomorphism + `LowerScalar.binWord_correct` reuse) and
-  migrating `LowerSimWide*` + `LowerSimChecked`.
-- `Track Abs-3a-OptCfgSim` runs on `--mem 24G --cpus 24-35`, adding `Opt.CfgSim`/`DataflowSim`/
-  `LiveRelSim`/`CodeSlice` across `Backend/Pipeline/*` + `Backend/AllocCheck.lean`.
-- `Track Abs-3b-SelEffectEnvelope` runs on `--mem 24G --cpus 36-47`, unifying direct calls,
-  hidden-return calls, and syscalls across `Backend/SelCall.lean` + `Backend/SelSyscall.lean`.
+  (`BitVec 32 × BitVec 32 ≃ BitVec 64` homomorphism) across `LowerSimWide*` + `LowerSimChecked`.
+- `Track Abs-3c1-ParametricLinkAndMacos` runs on `--mem 28G --cpus 36-47`, generalizing
+  `Millipede/Link/` over format/OS and collapsing `Target/A64/MacosProofs.lean`.
+- `Track Abs-3d1-MachRunAndWindowsProofs` runs on `--mem 24G --cpus 48-59`, lifting
+  `Target/X64/WindowsProofs.lean` onto a frame-effect Hoare algebra.
+- `Track Abs-3d2-FixedIsaAndReactorRun` runs on `--mem 24G --cpus 24-35`, factoring shared
+  `FixedAsmRuns` (`A64`/`RV` `SelLaws`) and shared `ReactorRun` zero-store loops.
 - `Track Ssh-Stage2-OpenSshInterop` runs on `--mem 24G --cpus 0-11` (stacked on `CLEAN`
-  `Ssh-Stage1` `91eebd87`), closing the wire-protocol gaps for live `OpenSSH_10.0p2` `/usr/bin/ssh`
-  `exec` and `-tt` PTY interop.
+  `Ssh-Stage1` `91eebd87`; live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY already passing; adding
+  full `AeadCipher` OpenSSH spec & contracts before Stage 3 `sftp`).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Merge `Abs-1b-ObjectWire` + `Abs-1c-TranslateCpsWP` + `Abs-3a` + `Abs-3b` (`merge-b15`),
-   alongside `Ssh-Stage1` + `Ssh-Stage2`.
+1. Merge `Abs-3b` + `Abs-2c` + `Abs-2d` (`merge-b16`, `~-2,130` net LOC).
 2. Execute remaining tracks in `doc/plans/proof_abstraction_roadmap.md` (`Abs-2b-LowerSimHoare`,
-   `Abs-2c-LabelCheckUnify`, `Abs-2d-CoreFoundations`, `Abs-3c-ParametricLink`,
-   `Abs-3d-MachRunAndFixedIsa`, Wave 4 `MemSpanAndRep`/`FreshPhase`/`CtStepCalculus`) in parallel
-   with `doc/plans/ssh_abstraction_and_openssh.md` Stages 3–4 (OpenSSH `sftp` interop, codec proof
-   compression, and whole-trace `Headline.Holds` SSH/SFTP theorems).
+   `Abs-3c2-WindowsOntoParametricLink`, Wave 4 `MemSpanAndRep`/`FreshPhase`/`CtStepCalculus`) in
+   parallel with `doc/plans/ssh_abstraction_and_openssh.md` Stages 3–4 (OpenSSH `sftp` interop,
+   codec proof compression, and whole-trace `Headline.Holds` SSH/SFTP theorems).
 3. Revisit compiler LOC ceiling and next `doc/agents/NEXT.md` items (`CT-Backend`, tighter cost
    bounds) once the abstraction passes bring proof LOC down cleanly.
 4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
