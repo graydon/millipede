@@ -874,6 +874,188 @@ public theorem writable_writeBytes (mem : Memory) (at_ : Nat) (data : List UInt8
     (addr count : Nat) : (mem.writeBytes at_ data).writable addr count = mem.writable addr count :=
   rfl
 
+/-! ## Byte overlays and memory-span separation -/
+
+/-- Bytes `L` with `b` written over them starting at byte offset `off`. -/
+@[expose]
+public def Bytes.overlay (L : List UInt8) (off : Nat) (b : List UInt8) : List UInt8 :=
+  L.take off ++ b ++ L.drop (off + b.length)
+
+/-- Overlaying `b` inside `L` preserves the total byte length. -/
+public theorem Bytes.overlay_length {L b : List UInt8} {off : Nat}
+    (fits : off + b.length ≤ L.length) : (Bytes.overlay L off b).length = L.length := by
+  simp only [Bytes.overlay, List.length_append, List.length_take, List.length_drop]
+  omega
+
+/-- Overlaying an empty byte list leaves `L` unchanged. -/
+@[simp]
+public theorem Bytes.overlay_nil (L : List UInt8) (off : Nat) : Bytes.overlay L off [] = L := by
+  simp [Bytes.overlay]
+
+/-- Bytes zero over `[lo, hi)` stay zero there when bytes are overlaid before `lo`. -/
+public theorem Bytes.overlay_zero {L b : List UInt8} {off lo hi : Nat}
+    (zero : ∀ i (h : i < L.length), lo ≤ i → i < hi → L[i] = 0) (before : off + b.length ≤ lo) :
+    ∀ i (h : i < (Bytes.overlay L off b).length),
+      lo ≤ i → i < hi → (Bytes.overlay L off b)[i] = 0 := by
+  intro i h lo' hi'
+  simp only [Bytes.overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
+    List.length_append, List.length_take, List.length_drop] at h ⊢
+  repeat' split
+  all_goals
+    first
+    | omega
+    | (apply zero <;> omega)
+
+/-- A slice of bytes that are all zero over `[a, a + k)` equals `Layout.zeros k`. -/
+private theorem take_drop_zeros {L : List UInt8} {a k : Nat} (fit : a + k ≤ L.length)
+    (zero : ∀ i (h : i < L.length), a ≤ i → i < a + k → L[i] = 0) :
+    (L.drop a).take k = Layout.zeros k :=
+  List.ext_getElem
+    (by
+      simp [Layout.zeros]
+      omega)
+    fun i h₁ h₂ => by
+    have hK : i < k := by
+      simp [Layout.zeros] at h₂
+      omega
+    simp only [List.getElem_take, List.getElem_drop, Layout.zeros, List.getElem_replicate]
+    exact zero (a + i) (by omega) (by omega) (by omega)
+
+/-- Two runs of bytes overlaid over zero bytes, the second after the first, leave them with the
+zeros between. -/
+public theorem Bytes.overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
+    (fits : off + gap + b.length + gap' + c.length ≤ L.length)
+    (zero :
+      ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length + gap' + c.length → L[i] = 0) :
+    Bytes.overlay (Bytes.overlay L (off + gap) b) (off + gap + b.length + gap') c =
+      Bytes.overlay L off (Layout.zeros gap ++ b ++ Layout.zeros gap' ++ c) := by
+  have ht1 : (L.take (off + gap) ++ b).length = off + gap + b.length := by
+    simp
+    omega
+  have h1 :=
+    take_drop_zeros (a := off) (k := gap) (by omega) fun i h lo hi => zero i h lo (by omega)
+  have h2 :
+    (Bytes.overlay L (off + gap) b).take (off + gap + b.length + gap') =
+      L.take off ++ Layout.zeros gap ++ b ++ Layout.zeros gap' := by
+    have hLe : (L.take (off + gap) ++ b).length ≤ off + gap + b.length + gap' := by
+      rw [ht1]
+      omega
+    rw [Bytes.overlay, List.take_append, List.take_of_length_le hLe, ht1, Nat.add_sub_cancel_left,
+      List.take_add, h1, take_drop_zeros (by omega) fun i h lo hi => zero i h (by omega) (by omega)]
+  have h3 :
+    (Bytes.overlay L (off + gap) b).drop (off + gap + b.length + gap' + c.length) =
+      L.drop (off + gap + b.length + gap' + c.length) := by
+    have hLe : (L.take (off + gap) ++ b).length ≤ off + gap + b.length + gap' + c.length := by
+      rw [ht1]
+      omega
+    rw [Bytes.overlay, List.drop_append, List.drop_eq_nil_of_le hLe, List.nil_append, ht1,
+      List.drop_drop]
+    congr 1
+    omega
+  have h4 :
+    off + (Layout.zeros gap ++ b ++ Layout.zeros gap' ++ c).length =
+      off + gap + b.length + gap' + c.length := by
+    simp [Layout.zeros]
+    omega
+  rw [Bytes.overlay, h2, h3, Bytes.overlay, h4]
+  simp [List.append_assoc]
+
+/-- Writing `inner` at `addr + off` after writing `outer` at `addr` equals writing
+`Bytes.overlay outer off inner` at `addr`. -/
+public theorem Bytes.writeBytes_overlay (mem : Memory) (addr off : Nat) (outer inner : List UInt8)
+    (inside : off + inner.length ≤ outer.length) :
+    (mem.writeBytes addr outer).writeBytes (addr + off) inner =
+      mem.writeBytes addr (Bytes.overlay outer off inner) := by
+  simp only [Memory.writeBytes, Memory.mk.injEq, and_true]
+  funext a
+  have hl : (outer.take off).length = off := by
+    simp only [List.length_take]
+    omega
+  rw [Bytes.overlay_length inside]
+  by_cases hi : addr + off ≤ a ∧ a < addr + off + inner.length
+  · simp only [hi, show addr ≤ a ∧ a < addr + outer.length by omega, and_self, ↓reduceIte,
+      Bytes.overlay, List.getD_eq_getElem?_getD]
+    rw [List.getElem?_append_left
+        (by
+          simp [hl]
+          omega),
+      List.getElem?_append_right (by omega), hl, show a - addr - off = a - (addr + off) by omega]
+  · simp only [hi, ↓reduceIte]
+    split
+    · simp only [Bytes.overlay, List.getD_eq_getElem?_getD]
+      by_cases lt : a - addr < off
+      · rw [List.getElem?_append_left
+            (by
+              simp [hl]
+              omega),
+          List.getElem?_append_left (by omega), List.getElem?_take_of_lt lt]
+      · rw [List.getElem?_append_right
+            (by
+              simp [hl]
+              omega),
+          List.getElem?_drop]
+        congr 2
+        simp only [List.length_append, hl]
+        omega
+    · rfl
+
+/-- Sub-span of `span` starting `off` bytes into `span` with length `len`. -/
+@[expose]
+public def Span.subspan (span : Span) (off len : Nat) : Span :=
+  ⟨span.addr + off, len, span.exclusive⟩
+
+/-- A sub-span contained in a span disjoint from `other` is also disjoint from `other`. -/
+public theorem Span.disjoint_of_subspan {span other : Span} {off len : Nat}
+    (inside : off + len ≤ span.len) (apart : span.disjoint other = true) :
+    (Span.subspan span off len).disjoint other = true := by
+  simp only [Span.subspan, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at apart ⊢
+  grind
+
+/-- Memory `after` keeps the regions of `before` and changes at most bytes inside `span`. This is
+proof-only evidence. -/
+public structure Memory.WritesOnly (span : Span) (before after : Memory) : Prop where
+  /-- memory regions are unchanged -/
+  regions : after.regions = before.regions
+  /-- every byte outside `span` keeps its prior value -/
+  outside : ∀ a, span.contains a = false → after.bytes a = before.bytes a
+
+/-- Writing `data` at `addr` modifies only the span `⟨addr, data.length, true⟩`. -/
+public theorem Memory.WritesOnly.writeBytes (mem : Memory) (addr : Nat) (data : List UInt8) :
+    Memory.WritesOnly ⟨addr, data.length, true⟩ mem (mem.writeBytes addr data)
+    where
+  regions := rfl
+  outside a h := by
+    simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not] at h
+    simp only [Memory.writeBytes, show ¬(addr ≤ a ∧ a < addr + data.length) by omega, ↓reduceIte]
+
+/-- A `Memory.WritesOnly` update preserves every byte of any span disjoint from `span`. -/
+public theorem Memory.WritesOnly.eq_of_disjoint {span other : Span} {m₀ m₁ : Memory}
+    (writes : Memory.WritesOnly span m₀ m₁) (apart : other.disjoint span = true) {a : Nat}
+    (ha : other.contains a = true) : m₁.bytes a = m₀.bytes a := by
+  apply writes.outside a
+  simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+    Bool.and_eq_true, Bool.and_eq_false_iff, decide_eq_false_iff_not] at apart ha ⊢
+  omega
+
+/-- Reading bytes inside a span disjoint from a `Memory.WritesOnly` footprint returns the prior
+bytes. -/
+public theorem Memory.WritesOnly.readBytes_disjoint {span : Span} {m₀ m₁ : Memory}
+    (writes : Memory.WritesOnly span m₀ m₁) {addr count : Nat}
+    (apart : Span.disjoint ⟨addr, count, true⟩ span = true) :
+    m₁.readBytes addr count = m₀.readBytes addr count := by
+  simp only [Memory.readBytes]
+  refine List.map_congr_left fun i hi => writes.eq_of_disjoint apart ?_
+  have hLt := List.mem_range.1 hi
+  simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+/-- Reading bytes from a span disjoint from `writeBytes` returns the original bytes. -/
+public theorem Memory.readBytes_writeBytes_disjoint {mem : Memory} {addr count at_ : Nat}
+    {data : List UInt8}
+    (apart : Span.disjoint ⟨addr, count, true⟩ ⟨at_, data.length, true⟩ = true) :
+    (mem.writeBytes at_ data).readBytes addr count = mem.readBytes addr count :=
+  (Memory.WritesOnly.writeBytes mem at_ data).readBytes_disjoint apart
+
 /-- Encoding the little-endian integer decoded from `bytes` recovers `bytes`. -/
 public theorem natBytes_bytesToNat :
     ∀ bytes : List UInt8, Memory.natBytes (Layout.bytesToNat bytes) bytes.length = bytes
@@ -1655,18 +1837,6 @@ private theorem copyBytes_chunk_reaches {d : CopyChunkData w} (req : CopyChunkRe
   · dsimp
     omega
 
-/-- Preconditions for the loop branch of `copyBytes_reaches`. This is proof-only evidence. -/
-private structure CopyLoopReq {w : Nat} (alloc after : Alloc) (st : Flat.State w)
-    (slots : CopySlots) (copy : ByteCopy) (code : Flat.Stmt) : Prop where
-  /-- the copy slots and memory are ready -/
-  ready : slots.Ready alloc st copy
-  /-- the copy exceeds `unrollLimit` -/
-  big : ¬copy.size ≤ unrollLimit
-  /-- `copyBytes` lowered to `code` -/
-  lowered :
-    copyBytes (w / 8) copy.size slots.src slots.srcOffset slots.dst slots.dstOffset alloc =
-      .ok (code, after)
-
 /-- Specification of the word-copying loop emitted by `copyBytes` when `copy.size` is large. -/
 private def copyLoopSpec (w : Nat) (alloc : Alloc) (slots : CopySlots) (copy : ByteCopy) :
     WordLoopSpec :=
@@ -1708,18 +1878,22 @@ private theorem copyBytes_loop_ready {alloc : Alloc} {slots : CopySlots} {copy :
 
 /-- Loop branch of `copyBytes_reaches` when `copy.size` exceeds `unrollLimit`. -/
 private theorem copyBytes_loop_reaches {alloc after : Alloc} {slots : CopySlots} {copy : ByteCopy}
-    {code : Flat.Stmt} (req : CopyLoopReq alloc after st slots copy code) :
+    {code : Flat.Stmt} (ready : slots.Ready alloc st copy)
+    (lowered :
+      ¬copy.size ≤ unrollLimit ∧
+        copyBytes (w / 8) copy.size slots.src slots.srcOffset slots.dst slots.dstOffset alloc =
+          .ok (code, after)) :
     ∃ st' charged, CopyBytesOutcome ctx alloc after copy code st st' charged := by
-  have ready := req.ready
   have bits := ready.bits
   have srcBelow := ready.srcBelow
   have dstBelow := ready.dstBelow
   have haccess : accessOf (w / 8) = pure (if w / 8 = 8 then Flat.Width.w8 else .w4) := by
     rcases bits with rfl | rfl <;> rfl
-  have lowered := req.lowered
-  simp only [copyBytes, req.big, ↓reduceIte, haccess, M.bind_ok, freshSlot_ok, wordLoop, addWork_ok,
-    M.pure_ok, and_assoc, exists_and_left, exists_eq_left, exists_eq_left', exists_const] at lowered
-  obtain ⟨rfl, rfl⟩ := lowered
+  have hLow := lowered.2
+  simp only [copyBytes, lowered.1, ↓reduceIte, haccess, M.bind_ok, freshSlot_ok, wordLoop,
+    addWork_ok, M.pure_ok, and_assoc, exists_and_left, exists_eq_left, exists_eq_left',
+    exists_const] at hLow
+  obtain ⟨rfl, rfl⟩ := hLow
   have moved :
     Reaches ctx
       (seqs
@@ -1801,7 +1975,7 @@ public theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy
       simp
       omega
     simpa using same.2 n hNotIn
-  · exact copyBytes_loop_reaches ⟨ready, hSmall, lowered⟩
+  · exact copyBytes_loop_reaches ready ⟨hSmall, lowered⟩
 
 /-! ## `zeroBytes` -/
 
