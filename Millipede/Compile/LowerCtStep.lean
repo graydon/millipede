@@ -141,7 +141,7 @@ public structure ExpCtx.Ok {pe : PairEnv} {e : Exp} (g : ExpCtx pe e) : Prop whe
 public abbrev ExpCtx.Goal {pe : PairEnv} {e : Exp} (g : ExpCtx pe e) : Prop :=
   RefAgree g.cells (g.out .left).state (g.out .right).state ∧ SameLeak pe.lctx g.low.code g.fst
 
-/-- Core run width on each side in `ExpCtx.Ok`. -/
+/-- Core run width on each side in `ExpCtx.Ok`, projected from `(hg.ct.inv s).runOk`. -/
 public theorem ExpCtx.Ok.width {pe e} {g : ExpCtx pe e} (hg : g.Ok) (s : Side) :
     (pe.run s).core.width = .w64 :=
   (hg.ct.inv s).runOk.coreWidth
@@ -220,7 +220,9 @@ public theorem finish_normal_inv {run scope alloc ty dest fst v st' fo}
     (fin : Finish run scope alloc ty dest fst ⟨.normal v, st'⟩ fo) :
     ∃ fst', FinishNormal run scope alloc ty dest fst fst' v st' fo := by
   cases fo with
-  | normal fst' => exact ⟨fst', rfl, fin.1, fin.2.2.1, fin.2.2.2⟩
+  | normal fst' =>
+    obtain ⟨hk, _, hinv⟩ := fin
+    exact ⟨fst', rfl, hk, hinv.1, hinv.2⟩
   | _ => simp [Finish] at fin
 
 /-- A `Finish` proof over `Flat.exec` drops any pre-charged cost offset `d`. -/
@@ -256,7 +258,8 @@ public theorem typed_of_coreEq {c₁ c₂ : Core.Ctx} {e : Exp} {st : Core.State
     (ht : ∀ x ∈ Borrow.NoAlias.visits c₁ e st, TypeSound.Typed c₁ x) :
     ∀ x ∈ Borrow.NoAlias.visits c₂ e st, TypeSound.Typed c₂ x := by rwa [← h]
 
-/-- `LabelSound.lock` applies directly to any `ExpCtx.Ok` bundle. -/
+/-- `LabelSound.lock` applies directly to any `ExpCtx.Ok` bundle by transporting typing and
+evaluation along `hg.rctx.envEq`. -/
 public theorem ExpCtx.Ok.lock {pe e} {g : ExpCtx pe e} (hg : g.Ok) :
     LabelSound.Lock ⟨(pe.lctx .left).labels, g.retTree⟩ g.cells g.ctOut (g.out .left)
       (g.out .right) :=
@@ -752,7 +755,7 @@ public theorem runPushedBody
         destNotCell_push ⟨_, hg.hd⟩ hg.hnc hi.fresh⟩
   exact ⟨hrefBody.pop, slBody⟩
 
-/-! ## Subexpression sequencing rule (`subExp_seq_sameLeak`) -/
+/-! ## Subexpression sequencing rule -/
 
 /-- Normal-termination outcome handed to the continuation of `subExp_seq_sameLeak`. This mixes data
 and proof evidence. -/
@@ -867,9 +870,9 @@ public structure SubExpSeqIn {pe e} (g : ExpCtx pe e) (sub : Exp) (oSub : LabelC
   /-- non-normal outcomes of `sub` propagate their post-states to `g.out` -/
   stopStates : StopStatesEq out g.out
 
-/-- Relational Hoare sequencing rule: runs subexpression `sub` via `ih`, automatically closes
-early exits (`brk`/`cont`/`ret`) via `LabelSound.Lock` and `SameLeak.seq_stop`, and hands unpacked
-normal outcomes in `SubExpNormal` to `hNorm`. -/
+/-- Relational Hoare sequencing rule that runs subexpression `sub` via `ih`, closes early exits
+via `LabelSound.Lock` and `SameLeak.seq_stop`, and hands unpacked normal outcomes in `SubExpNormal`
+to `hNorm`. -/
 public theorem subExp_seq_sameLeak {pe e sub oSub low chk rest fst charge out} {g : ExpCtx pe e}
     (hg : g.Ok) (ih : SameLeakHyp pe sub) (hsub : SubExpSeqIn g sub oSub low chk fst charge out)
     (hNorm :

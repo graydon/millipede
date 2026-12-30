@@ -19,7 +19,7 @@ lowering it with `lowerFn .w64` preserves constant-time leakage noninterference 
   `targetCells_eq_of_shapeAgree`, `entryCells_ref_val_eq`, `argsView_spans_length`,
   `fn_hidden_targets_eq`.
 * Function prologue and epilogue: `entry_init_one`, `entry_preamble`, `entry_before`,
-  `fn_body_ret_sameLeak`, `unpack_lowerFn`, `unpack_meaning`.
+  `fn_body_normal_epilogue`, `lowerFn_body_stage`, `unpack_lowerFn`.
 -/
 
 namespace Millipede.LowerCt
@@ -698,14 +698,15 @@ private theorem fn_hidden_targets_eq {c call inst'} (hcall : LowerCtCall.Ok c ca
     (hshape : ShapeAgree (c.own.at inst').slices call.args₁ call.args₂) :
     (c.entry call .left).run.hidden = (c.entry call .right).run.hidden ∧
       (c.entry call .left).run.targets = (c.entry call .right).run.targets := by
-  have hp₁ := (hok .left).parts
-  have hp₂ := (hok .right).parts
+  obtain ⟨_, hargs₁, hrest₁⟩ := (hok .left).parts
+  obtain ⟨_, hargs₂, hrest₂⟩ := (hok .right).parts
+  obtain ⟨_, _, hsp₁⟩ := hrest₁
+  obtain ⟨_, _, hsp₂⟩ := hrest₂
   have hlen :=
     argsView_spans_length (width := .w64) (mem₁ := call.mem₁) (mem₂ := call.mem₂) (classes :=
       c.conv.params) (tys := c.fn.sig.params) (vals₁ := call.args₁) (vals₂ := call.args₂) (w₁ :=
-      Lower.paramWords c.conv call.words₁) (w₂ := Lower.paramWords c.conv call.words₂) hp₁.2.1
-      hp₂.2.1
-  have hsp := hp₁.2.2.2.2.symm.trans (hcall.sameSpans.trans hp₂.2.2.2.2)
+      Lower.paramWords c.conv call.words₁) (w₂ := Lower.paramWords c.conv call.words₂) hargs₁ hargs₂
+  have hsp := hsp₁.symm.trans (hcall.sameSpans.trans hsp₂)
   have hargs : (c.entry call .left).args.spans = (c.entry call .right).args.spans :=
     List.append_inj_left hsp hlen
   have hhs := List.append_inj_right hsp hlen
@@ -885,7 +886,7 @@ private theorem entry_before {c call tyB} (hc : c.Ok) (hcall : call.Ok c) (q : B
       Borrow.NoAlias.valueNoEscape (c.entry call s).core _ c.fn (c.entry call s).vals
         (c.entry call s).world fnP visit fnMem⟩
 
-/-- Normal-exit epilogue stage for `fn_body_ret_sameLeak`. -/
+/-- Normal-exit epilogue stage for `lowerFn_body_stage`. -/
 private theorem fn_body_normal_epilogue {c call tyB} {fB : Side → Nat}
     {vs : Side → Val × Core.State} (q : BodyStageIn c call)
     (hfin :

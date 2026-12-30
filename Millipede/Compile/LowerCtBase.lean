@@ -28,9 +28,9 @@ namespace Millipede.LowerCt
 open Millipede Millipede.Core Millipede.Core.Noninterference Millipede.LabelCheck
 open Millipede.LabelSound Millipede.CtSound Millipede.Lower Millipede.Lower.Sim Millipede.Flat
 
-/-! ## Symmetric pair functor (`Side`) -/
+/-! ## Symmetric pair functor -/
 
-/-- Selects one of the two runs compared for constant-time leakage noninterference. -/
+/-- Selects one of the two runs compared for constant-time leakage noninterference. This is data. -/
 public inductive Side where
   /-- first compared run -/
   | left
@@ -43,12 +43,13 @@ public def Side.pair {α : Type} (l r : α) : Side → α
   | .left => l
   | .right => r
 
-/-- Builds a `Side`-indexed proof from left and right proofs. -/
+/-- Builds a `Side`-indexed proof from left and right proofs by case split on `Side`. -/
 public theorem Side.both {P : Side → Prop} (hl : P .left) (hr : P .right) : ∀ s, P s
   | .left => hl
   | .right => hr
 
-/-- Extracts a `Side`-indexed family of witnesses from a `Side`-indexed existential. -/
+/-- Extracts a `Side`-indexed witness family from a `Side`-indexed existential by pairing the left
+and right witnesses. -/
 public theorem Side.choose {α : Type} {P : Side → α → Prop} (h : ∀ s, ∃ x, P s x) :
     ∃ f : Side → α, ∀ s, P s (f s) :=
   let ⟨a, ha⟩ := h .left
@@ -405,8 +406,8 @@ public theorem StepSameLeak.tick {lctx : Side → Flat.LeakCtx 64} {fst : Side �
     StepSameLeak lctx (.tick 1) fst fun s => { fst s with cost := (fst s).cost + 1 } :=
   ⟨fun s => Reaches.tick (fst s) 1, ⟨fun _ => 1, rfl, rfl⟩⟩
 
-/-- Relational tail Hoare judgment: whenever two runs of `stmt` from `fst` reach `final`, they
-emit identical leakage traces. -/
+/-- Relational tail Hoare judgment asserting that whenever two runs of `stmt` from `fst` reach
+`final`, they emit identical leakage traces. -/
 @[expose]
 public def CtTail (lctx : Side → Flat.LeakCtx 64) (stmt : Flat.Stmt)
     (fst final : Side → Flat.State 64) : Prop :=
@@ -784,7 +785,8 @@ public theorem SafeFlatBr.drop_add {pub post : SlotSet} {brs : Nat → SlotSet} 
     {k : Nat} (hs : SafeFlatBr pub brs stmt (post.add k)) : SafeFlatBr pub brs stmt post :=
   hs.weaken_post (SlotSet.le_add k)
 
-/-- Weakening `pub.set t P` to `pub.set t False` drops publicity of temporary slot `t`. -/
+/-- Weakening `pub.set t P` to `pub.set t False` drops publicity of temporary slot `t` via
+`weaken_post`. -/
 public theorem SafeFlatBr.set_false {pub : SlotSet} {brs : Nat → SlotSet} {stmt : Flat.Stmt}
     {t : Nat} {P : Prop} (hs : SafeFlatBr pub brs stmt (pub.set t P)) :
     SafeFlatBr pub brs stmt (pub.set t False) :=
@@ -1443,8 +1445,8 @@ public theorem safe_copy {pub alloc after ty src dest code} (h : CopyPub pub all
             (by simpa [Lower.copy, show Width.w64.bytes = 8 by rfl] using hlow)).weaken_post
         hcl
 
-/-- `Lower.copy` from any non-memory source into a destination with public base slot is
-`SafeFlat`. -/
+/-- `Lower.copy` from any non-memory source into a destination with public base slot is `SafeFlat`,
+instantiating `safe_copy` with vacuous source-memory obligations. -/
 public theorem safe_copy_nonMem {pub alloc after ty src dest code} (hb : pub.Bounded alloc.nextSlot)
     (hnm : ∀ a o, src ≠ .mem a o) (hd : DestPub pub dest)
     (hlow : Lower.copy .w64 ty src dest alloc = .ok (code, after)) :
@@ -2164,12 +2166,14 @@ public def ctPub (scope : Lower.Scope) (dest : Dest) : SlotSet :=
     | _ => fun _ => False)
     (.ofDest dest)
 
-/-- A `Reaches` proof in `(cs.pr.run s).flat` transfers to `(cs.pr.lctx s).ctx`. -/
+/-- A `Reaches` proof in `(cs.pr.run s).flat` transfers to `(cs.pr.lctx s).ctx` by rewriting
+`ct.ctx`. -/
 public theorem CtInv.reach {cs : CtState} {stmt : Flat.Stmt} {a b : Flat.State 64} (ct : CtInv cs)
     (s : Side) (h : Reaches (cs.pr.run s).flat stmt a b) : Reaches (cs.pr.lctx s).ctx stmt a b := by
   rwa [← ct.ctx s]
 
-/-- A `Reaches` proof in `(cs.pr.lctx s).ctx` transfers back to `(cs.pr.run s).flat`. -/
+/-- A `Reaches` proof in `(cs.pr.lctx s).ctx` transfers back to `(cs.pr.run s).flat` by rewriting
+`ct.ctx`. -/
 public theorem CtInv.unreach {cs : CtState} {stmt : Flat.Stmt} {a b : Flat.State 64} (ct : CtInv cs)
     (s : Side) (h : Reaches (cs.pr.lctx s).ctx stmt a b) : Reaches (cs.pr.run s).flat stmt a b := by
   rwa [ct.ctx s]
@@ -2218,8 +2222,8 @@ public theorem CtInv.frameAgree {cs : CtState} {dest : Dest} (ct : CtInv cs)
   have hm : cs.scope.hiddenSlot ∈ hiddenSlots cs.scope := by simp [hiddenSlots, hres]
   rw [(ct.inv .left).hidden _ hm, (ct.inv .right).hidden _ hm, ct.hiddenEq]
 
-/-- Lowering an atom via `atomSrc` followed by `copy` into a public memory destination is
-`SafeFlat` and preserves `pub`. -/
+/-- Lowering an atom via `atomSrc` followed by `copy` into a public memory destination is `SafeFlat`
+and preserves `pub`, composing `safe_atomSrc_step` with `safe_copy`. -/
 public theorem safe_atomSrc_copy {pub scope a₀ a₂ atom pty dst off code} (hsw : scope.width = .w64)
     (hb : pub.Bounded a₀.nextSlot) (hdst : pub dst)
     (hlow :
@@ -2249,7 +2253,8 @@ public theorem safe_atomSrc_copy {pub scope a₀ a₂ atom pty dst off code} (hs
         fun k hk => ⟨hso.le k hk, by simp [destWrites]⟩,
       ((grows_atomSrc' hsrc.1).trans (grows_copy' hcp64)).slots⟩
 
-/-- Compositional `SafeFlat` wrapper for `toDest` after `.tick 1` and a `SafeFlat` prefix `c`. -/
+/-- Compositional `SafeFlat` wrapper for `toDest` after `.tick 1` and a `SafeFlat` prefix `c`,
+sequencing `SafeFlatBr.tick`, `hc`, and `safe_toDest`. -/
 public theorem safe_tick_toDest {scope a₁ a₂ dest code c ty make}
     (hc : SafeFlat (ctPub scope dest) c (ctPub scope dest))
     (hb : (ctPub scope dest).Bounded a₁.nextSlot)

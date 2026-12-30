@@ -295,12 +295,14 @@ private theorem finishPlace {cs : CtState} {q : PlaceQuery} (ct : CtInv cs) (hq 
   refine ⟨fst', hres₂, hpf, hsl hpf, fun a o hloc => ?_⟩
   obtain ⟨_, hh₁, ha₁⟩ := by simpa only [hloc] using (hpf .left).at_
   obtain ⟨_, hh₂, ha₂⟩ := by simpa only [hloc] using (hpf .right).at_
+  obtain ⟨_, _, haddr₁⟩ := ha₁
+  obtain ⟨_, _, haddr₂⟩ := ha₂
   rw [ct.homeIn_eq, hh₂] at hh₁
   obtain rfl := Option.some.inj hh₁
   exact
     (by
       simpa [BitVec.add_sub_cancel] using
-        congrArg (· - BitVec.ofNat Width.w64.bits o) (ha₁.2.2.1.trans ha₂.2.2.1.symm) :
+        congrArg (· - BitVec.ofNat Width.w64.bits o) (haddr₁.1.trans haddr₂.1.symm) :
       (fst' .left).frame.slots a = (fst' .right).frame.slots a)
 
 /-- Paired base-place and index-atom resolution data and proofs for `.index`. This mixes data and

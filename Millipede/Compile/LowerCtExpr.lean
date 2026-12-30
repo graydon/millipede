@@ -12,8 +12,8 @@ combinators from `Millipede.Compile.LowerCtBase` and `Millipede.Compile.LowerCtS
 
 ## Theorem map
 
-* Pure `SafeFlat` leaves: `safeFlat_leaf_sameLeak` (covering `.brk`, `.cont`, `.atom`, `.ret`,
-  `.un`, `.len`, `.mk`, and `.ctor`).
+* Pure `SafeFlat` leaves: `leaf_sf` covering `.brk`, `.cont`, `.atom`, `.ret`, `.un`, `.len`,
+  `.mk`, and `.ctor`.
 * Operations, reads, and `refBound`: `bin_sameLeak`, `checked_sameLeak`, `read_sameLeak`,
   `refBound_sameLeak`.
 * Structured control flow: `seq_sameLeak`, `ite_sameLeak`, `assign_sameLeak`, `letIn_sameLeak`.
@@ -280,7 +280,7 @@ private theorem safe_jump_code {scope alloc after dest code e} (hj : e = .brk �
 
 /-! ## Binary, checked, read, and `refBound` expressions -/
 
-/-- Normal-reaching witness for binary scalar expressions (`.bin` and `.checked`) whose operands
+/-- Normal-reaching witness for binary scalar expressions `.bin` and `.checked` whose operands
 evaluate to scalars in `.w64`. -/
 private theorem scalar_bin_reaches {pe e} {g : ExpCtx pe e} (hg : g.Ok)
     (hev : ∀ s, ∃ v, g.out s = ⟨.normal v, (g.st s).tick⟩) :
@@ -614,10 +614,11 @@ private theorem read_core_sameLeak {cs low chk place pl path} {v : Side → Val}
             | simp [destFits, not_isWide_w64] at hfits
         subst hsp
         obtain ⟨_, hh, hty_h⟩ := by simpa only [hloc] using (pok.found .left).at_
-        rcases (ct.inv .left).pathValue hh with ⟨_, v', _, bytes, enc, _⟩
+        obtain ⟨_, v', hpv⟩ := (ct.inv .left).pathValue hh
+        obtain ⟨_, bytes, henc⟩ := hpv
         have :
           Ty.encodeIn .w64 (homeIn (cs.pr.run .left) cs.scope) (.slice ex el) v' = some bytes := by
-          simpa [hty_h.1, resolvePlace_ty hag_s place hres.1 hpty] using enc
+          simpa [hty_h.1, resolvePlace_ty hag_s place hres.1 hpty] using henc.1
         simp [Ty.encodeIn] at this⟩
       hcp64
   exact
@@ -813,7 +814,49 @@ private theorem slice_sub_vals {cs a₁ rCode sx elem f path v₁ m0} (ct : CtIn
             ⟨c, List.mem_of_getElem? (cellAt_index hrc.1).2, by
               simp [Lower.Sim.Cell.slots, ← cplace]⟩)).1⟩
 
-/-- Extracts public labels, place type, and left-side evaluation for a reference-bound slice. -/
+/-- Evaluates both sides of a slice-of-slice initializer using their shared slice value. -/
+private theorem slice_sub_eval {cs req ex place lo hi path array start len lv hv} (ct : CtInv cs)
+    (hb : (req : RefBoundIn cs).bound = .slice ex place lo hi)
+    (hget : ∀ s, (cs.st s).get path = some (.slice array start len))
+    (hres :
+      ∀ s,
+        place.resolve .w64 (cs.st s) = some path ∧
+          lo.evalScalar .w64 (cs.st s).cells .usize = some lv ∧
+          hi.evalScalar .w64 (cs.st s).cells .usize = some hv) :
+    ∀ s, req.out s = ⟨.normal (.slice array (start + lv) (hv - lv)), (cs.st s).tick⟩ := by
+  have ev₁ := (req.run .left).eval
+  have ev₂ := (req.run .right).eval
+  simp only [hb, Exp.eval, (ct.inv .left).runOk.coreWidth, (hres .left).1, (hres .left).2.1,
+    (hres .left).2.2, hget .left] at ev₁
+  simp only [hb, Exp.eval, (ct.inv .right).runOk.coreWidth, (hres .right).1, (hres .right).2.1,
+    (hres .right).2.2, hget .right] at ev₂
+  split at ev₁ <;> simp only [Option.some.injEq, reduceCtorEq] at ev₁
+  rename_i hcond
+  simp only [hcond, true_and, ↓reduceIte, Option.some.injEq] at ev₂
+  exact Side.both ev₁.symm ev₂.symm
+
+/-- Evaluates both sides of an array-slice initializer into the same slice value. -/
+private theorem slice_arr_eval {cs req ex place lo hi rCode elem n a o a₁ path lv hv m0}
+    (ct : CtInv cs) (hb : (req : RefBoundIn cs).bound = .slice ex place lo hi)
+    (hpf :
+      ∀ s,
+        PlaceFound (cs.pr.run s) cs.scope cs.alloc a₁ ⟨rCode, .mem a o, .arr elem n⟩
+          { cs.fst s with cost := (cs.fst s).cost + 1 } ((m0 : Side → Flat.State 64) s) path)
+    (hres :
+      ∀ s,
+        place.resolve .w64 (cs.st s) = some path ∧
+          lo.evalScalar .w64 (cs.st s).cells .usize = some lv ∧
+          hi.evalScalar .w64 (cs.st s).cells .usize = some hv) :
+    ∀ s, req.out s = ⟨.normal (.slice path lv (hv - lv)), (cs.st s).tick⟩ := fun s => by
+  obtain ⟨_, hh, h1⟩ := (hpf s).at_
+  obtain ⟨_, gv, hl⟩ := arr_len_eq (ct.inv s) hh h1.1
+  have ev := (req.run s).eval
+  simp only [hb, Exp.eval, (ct.inv s).runOk.coreWidth, (hres s).1, (hres s).2.1, (hres s).2.2, gv,
+    hl] at ev
+  split at ev <;> simp only [Option.some.injEq, reduceCtorEq] at ev
+  exact ev.symm
+
+/-- Extracts public labels, place type, and paired evaluation for a reference-bound slice. -/
 private theorem slice_pub_checks {cs req ex place lo hi} {P : Prop} (ct : CtInv cs)
     (hb : (req : RefBoundIn cs).bound = .slice ex place lo hi)
     (k :
@@ -826,8 +869,8 @@ private theorem slice_pub_checks {cs req ex place lo hi} {P : Prop} (ct : CtInv 
           lhi.isSecret = false →
           Check.placeTy req.chk.ctx place = .ok pty →
           place.resolve .w64 (cs.st .left) = some path →
-          lo.evalScalar .w64 (cs.st .left).cells .usize = some lv →
-          hi.evalScalar .w64 (cs.st .left).cells .usize = some hv → P) :
+          (∀ s, lo.evalScalar .w64 (cs.st s).cells .usize = some lv) →
+          (∀ s, hi.evalScalar .w64 (cs.st s).cells .usize = some hv) → P) :
     P := by
   obtain ⟨_, _, hrb'⟩ := req.rb
   rw [hb] at hrb'
@@ -849,13 +892,16 @@ private theorem slice_pub_checks {cs req ex place lo hi} {P : Prop} (ct : CtInv 
   cases hp₁ : place.resolve .w64 (cs.st .left) <;> simp [hp₁] at ev₁
   cases hlo₁ : lo.evalScalar .w64 (cs.st .left).cells .usize <;> simp [hlo₁] at ev₁
   cases hhi₁ : hi.evalScalar .w64 (cs.st .left).cells .usize <;> simp [hhi₁] at ev₁
-  exact k pl llo lhi pty _ _ _ hpl' hpi hllo hnb.1 hlhi hnb.2 hpty hp₁ hlo₁ hhi₁
+  exact
+    k pl llo lhi pty _ _ _ hpl' hpi hllo hnb.1 hlhi hnb.2 hpty hp₁
+      (Side.both hlo₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, lo, llo⟩) ct.rel ⟨hllo, hnb.1⟩, hlo₁]))
+      (Side.both hhi₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, hi, lhi⟩) ct.rel ⟨hlhi, hnb.2⟩, hhi₁]))
 
 /-- Reference-bound slice initializers emit equal leakage traces and identical slice values. -/
 private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex place lo hi}
     (ct : CtInv cs) (hb : req.bound = .slice ex place lo hi) : ∃ v, RefBoundOut req v :=
   slice_pub_checks ct hb
-    fun pl llo lhi pty path lv hv hpl hpi hllo hlo0 hlhi hhi0 hpty hp₁ hlo₁ hhi₁ => by
+    fun pl llo lhi pty path lv hv hpl hpi hllo hlo0 hlhi hhi0 hpty hp₁ hloS hhiS => by
     have hlow := (req.run .left).before.lowered
     rw [req.scopeEq, req.beforeEq, hb] at hlow
     obtain ⟨r, a₁, hres⟩ := mBind_ok (by simpa only [lowerExp_slice, lowerSlice] using hlow)
@@ -874,13 +920,9 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex
       twoAtom_pub_reaches (ct.tick.ofFresh hg_r fun s => (pok.found s).fresh)
         (DestAgree.of_onlyFresh (fst := fun s => { cs.fst s with cost := (cs.fst s).cost + 1 })
           req.destAgree hg_r fun s => (pok.found s).fresh)
-        ⟨hl_ok.1, hh_ok.1⟩ ⟨hllo, hlhi, hlo0, hhi0, hlo₁, hhi₁⟩
+        ⟨hl_ok.1, hh_ok.1⟩ ⟨hllo, hlhi, hlo0, hhi0, hloS .left, hhiS .left⟩
     have hresS : ∀ s, place.resolve .w64 (cs.st s) = some path :=
       Side.both hp₁ ((Core.Place.resolve_addSteps _ (cs.st .right) 1 place).symm.trans pok.resolve₂)
-    have hloS : ∀ s, lo.evalScalar .w64 (cs.st s).cells .usize = some lv :=
-      Side.both hlo₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, lo, llo⟩) ct.rel ⟨hllo, hlo0⟩, hlo₁])
-    have hhiS : ∀ s, hi.evalScalar .w64 (cs.st s).cells .usize = some hv :=
-      Side.both hhi₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, hi, lhi⟩) ct.rel ⟨hlhi, hhi0⟩, hhi₁])
     have hrest := hh_ok.2
     rcases r with ⟨rCode, rLoc, rTy⟩
     cases rTy <;> cases rLoc <;> simp only at hrest
@@ -895,30 +937,16 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex
             rw [(tao.fresh .left).slots _ ha_lt, (tao.fresh .right).slots _ ha_lt]
             exact pok.memEq _ o rfl, Nat.le_succ _, mPure_bind_ok (freshSlot_bind_ok hrest),
             SafeFlatBr.bin_pub (pub := pub₃) (by simp [pub₃]) (by simp), SlotSet.le_add _, by simp,
-            fun s => by
-            obtain ⟨_, hh, h1⟩ := (pok.found s).at_
-            obtain ⟨_, gv, hl⟩ := arr_len_eq (ct.inv s) hh h1.1
-            have ev := (req.run s).eval
-            simp only [hb, Exp.eval, (ct.inv s).runOk.coreWidth, hresS s, hloS s, hhiS s, gv,
-              hl] at ev
-            split at ev <;> simp only [Option.some.injEq, reduceCtorEq] at ev
-            exact ev.symm⟩
+            slice_arr_eval ct hb pok.found fun s => ⟨hresS s, hloS s, hhiS s⟩⟩
     · rename_i sx elem f
-      have ev₁ := (req.run .left).eval
-      simp only [hb, Exp.eval, (ct.inv .left).runOk.coreWidth, hp₁, hlo₁, hhi₁] at ev₁
       cases hg₁' : (cs.st .left).get path with
-      | none => simp [hg₁'] at ev₁
+      | none =>
+        have ev₁ := (req.run .left).eval
+        simp [hb, Exp.eval, (ct.inv .left).runOk.coreWidth, hp₁, hloS .left, hhiS .left,
+          hg₁'] at ev₁
       | some v₁ =>
         obtain ⟨_, _, hss⟩ := slice_sub_vals ct (pok.found .left) hg₁'
         obtain ⟨_, spo, hf_lt⟩ := hss
-        have ev₂ := (req.run .right).eval
-        simp only [hb, Exp.eval, (ct.inv .right).runOk.coreWidth, hresS .right, hloS .right,
-          hhiS .right, spo.get₂] at ev₂
-        rw [spo.val₁] at hg₁'
-        simp only [hg₁'] at ev₁
-        split at ev₁ <;> simp only [Option.some.injEq, reduceCtorEq] at ev₁
-        rename_i hcond
-        simp only [hcond, true_and, ↓reduceIte, Option.some.injEq] at ev₂
         exact
           refBound_slice_tail ct (pok.step ct.tick) tao
             ⟨a₃, .skip, f, f, elem, (twoAtomPub req.low.dest r1.2 r2.2).or (.ofSlot f), _,
@@ -928,7 +956,9 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex
               dsimp only [CtState.tick, CtState.withFresh]
               rw [(pok.found .left).fresh.slots _ hf_lt, (pok.found .right).fresh.slots _ hf_lt]
               exact spo.slotEq, Nat.le_refl _, mPure_bind_ok hrest, .skip, fun _ h => h, by
-              simp [twoAtomPub], Side.both ev₁.symm ev₂.symm⟩
+              simp [twoAtomPub],
+              slice_sub_eval ct hb (Side.both (by rwa [spo.val₁] at hg₁') spo.get₂) fun s =>
+                ⟨hresS s, hloS s, hhiS s⟩⟩
 
 /-- Reference-bound variable reads emit equal leakage traces and identical values. -/
 private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundIn cs} {idx} (ct : CtInv cs)
@@ -1074,6 +1104,42 @@ private theorem seq_snd_typed {pe e₁ e₂ ty₁ v₁ st₁' fst₁' f₁ c₁}
   · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hseq_ty
   exact hseq_ty
 
+/-- Unpacks paired Core evaluation of the first subexpression in `.seq e₁ e₂`. -/
+private theorem seq_eval_fst {pe e₁ e₂} {g : ExpCtx pe (.seq e₁ e₂)} (hg : g.Ok) :
+    ∃ out' : Side → Core.Outcome,
+      ∀ s,
+        e₁.eval (pe.run s).core (g.st s).tick = some (out' s) ∧
+          (match some (out' s) with
+            | some ⟨.normal _, st⟩ => e₂.eval (pe.run s).core st
+            | some ⟨sig, st⟩ => some ⟨sig, st⟩
+            | none => none) =
+            some (g.out s) :=
+  Side.choose (P := fun s o =>
+    e₁.eval (pe.run s).core (g.st s).tick = some o ∧
+      (match some o with
+        | some ⟨.normal _, st⟩ => e₂.eval (pe.run s).core st
+        | some ⟨sig, st⟩ => some ⟨sig, st⟩
+        | none => none) =
+        some (g.out s))
+    fun s => by
+    have ev := (hg.run s).eval
+    simp only [Exp.eval] at ev
+    cases h : e₁.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
+    exact ⟨_, rfl, ev⟩
+
+/-- Visits of `e₁` embed into visits of `.seq e₁ e₂`. -/
+private theorem seq_visits_left {c e₁ e₂ st x} (mv : x ∈ Borrow.NoAlias.visits c e₁ st.tick) :
+    x ∈ Borrow.NoAlias.visits c (.seq e₁ e₂) st := by
+  rw [Borrow.NoAlias.visits.eq_def]
+  exact List.mem_cons_of_mem _ (List.mem_append_left _ mv)
+
+/-- Visits of `e₂` after normal termination of `e₁` embed into visits of `.seq e₁ e₂`. -/
+private theorem seq_visits_right {c e₁ e₂ st v st' x}
+    (hev : e₁.eval c st.tick = some ⟨.normal v, st'⟩) (mv : x ∈ Borrow.NoAlias.visits c e₂ st') :
+    x ∈ Borrow.NoAlias.visits c (.seq e₁ e₂) st := by
+  rw [Borrow.NoAlias.visits.eq_def]
+  exact List.mem_cons_of_mem _ (List.mem_append_right _ (by simp [hev, mv]))
+
 /-- Sequencing `.seq e₁ e₂` preserves `RefAgree` and `SameLeak`. -/
 private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakHyp pe e₁)
     (ih₂ : SameLeakHyp pe e₂) : SameLeakHyp pe (.seq e₁ e₂) := fun g hg => by
@@ -1093,19 +1159,7 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
     bind_eq_ok (by simpa only [ctCheck_exit_false' ho₁, Bool.or_false] using hrest)
   have hlowOk := hg.hlow
   simp only [ctLowerOk, Bool.and_eq_true] at hlowOk
-  obtain ⟨out', hev⟩ :=
-    Side.choose (P := fun s o =>
-      e₁.eval (pe.run s).core (g.st s).tick = some o ∧
-        (match some o with
-          | some ⟨.normal _, st⟩ => e₂.eval (pe.run s).core st
-          | some ⟨sig, st⟩ => some ⟨sig, st⟩
-          | none => none) =
-          some (g.out s))
-      fun s => by
-      have ev := (hg.run s).eval
-      simp only [Exp.eval] at ev
-      cases h : e₁.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
-      exact ⟨_, rfl, ev⟩
+  obtain ⟨out', hev⟩ := seq_eval_fst hg
   have sw₁ : SitesWithin e₁ (.seq e₁ e₂) := by sites_within
   have sw₂ : SitesWithin e₂ (.seq e₁ e₂) := by sites_within
   have hsub :=
@@ -1117,9 +1171,7 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
           ⟨h1.1, Nat.le_trans g₂.size (hg.run s).before.fits,
             Nat.le_trans g₂.work (hg.run s).before.workFits, typed₁, ⟨_, borrow₁⟩,
             (hg.run s).before.agrees, sw₁, (hg.run s).before.inv.tick, fun _ _ => destOk_none,
-            (hev s).1, fun _ mv => by
-            rw [Borrow.NoAlias.visits.eq_def]
-            exact List.mem_cons_of_mem _ (List.mem_append_left _ mv)⟩,
+            (hev s).1, fun _ => seq_visits_left⟩,
         fun s sg m => sw₁.1 (s, sg) m, ho₁, hlowOk.1, DestAgree.nonMem (by simp) (by simp),
         fun _ _ => nofun, stopStates_of_match fun s => (hev s).2⟩
       fun n => by
@@ -1136,12 +1188,8 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
                 seq_snd_typed hg typed₁ (n.fn .left).eq (finish_uncharge_exec (n.finC .left)),
                 ⟨_, borrow₂⟩, (hg.run s).before.agrees, sw₂, ct₂.inv s, fun t ht =>
                 (((hg.run s).before.dest t ht).keep (Keeps.tick.then (n.fn s).keeps.weaken) g₁).1,
-                by simpa [n.eq s] using (hev s).2, fun _ mv => by
-                rw [Borrow.NoAlias.visits.eq_def]
-                exact
-                  List.mem_cons_of_mem _
-                    (List.mem_append_right _
-                      (by simp [(hev s).1.trans (congrArg some (n.eq s)), mv]))⟩,
+                by simpa [n.eq s] using (hev s).2, fun _ =>
+                seq_visits_right ((hev s).1.trans (congrArg some (n.eq s)))⟩,
             ho₂, hlowOk.2,
             destAgree_of_keeps hg.hd hg.hnc ⟨g₁, fun s => Keeps.tick.then (n.fn s).keeps.weaken⟩
               (by simp [destWrites]),
@@ -1150,6 +1198,30 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
     ⟨hsub.1, by
       rw [← hcode]
       exact SameLeak.tick_seq hsub.2⟩
+
+/-- Evaluates a public `.ite` condition atom to the same boolean scalar on both sides. -/
+private theorem ite_eval_cond {pe cond tExp eExp lc} {g : ExpCtx pe (.ite cond tExp eExp)}
+    (hg : g.Ok) (hlc : atomLabel g.cells cond = .ok lc) (hlc0 : lc.isSecret = false) :
+    ∃ b, (b = 0 ∨ b = 1) ∧ ∀ s, cond.evalScalar .w64 (g.st s).cells .bool = some b := by
+  have ev₁ := (hg.run .left).eval
+  simp only [Exp.eval, hg.width .left] at ev₁
+  cases hc₁ : cond.evalScalar .w64 (g.st .left).cells .bool <;> simp [hc₁] at ev₁
+  rename_i b
+  have hb01 : b = 0 ∨ b = 1 := by
+    have := (hg.ct.inv .left).tick.atom_lt (Atom.evalScalar_eval hc₁)
+    simp [Scalar.size] at this
+    omega
+  exact
+    ⟨b, hb01,
+      Side.both hc₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, cond, lc⟩) hg.ct.rel ⟨hlc, hlc0⟩, hc₁])⟩
+
+/-- Visits of the selected branch embed into visits of `.ite cond tExp eExp`. -/
+private theorem ite_visits_branch {c cond tExp eExp st b x} (hw : c.width = .w64)
+    (hc : cond.evalScalar .w64 st.cells .bool = some b) (hb01 : b = 0 ∨ b = 1)
+    (mv : x ∈ Borrow.NoAlias.visits c (if b ≠ 0 then tExp else eExp) st.tick) :
+    x ∈ Borrow.NoAlias.visits c (.ite cond tExp eExp) st := by
+  rw [Borrow.NoAlias.visits.eq_def]
+  rcases hb01 with rfl | rfl <;> exact List.mem_cons_of_mem _ (by simpa [hw, hc] using mv)
 
 /-- Conditionals `.ite cond tExp eExp` preserve `RefAgree` and `SameLeak`. -/
 private theorem ite_sameLeak {pe : PairEnv} {cond : Atom} {tExp eExp : Exp}
@@ -1176,20 +1248,11 @@ private theorem ite_sameLeak {pe : PairEnv} {cond : Atom} {tExp eExp : Exp}
   obtain ⟨oE, hoE, _⟩ := exBind_ok hchk2
   have hlowOk := hg.hlow
   simp only [ctLowerOk, Bool.and_eq_true] at hlowOk
-  have ev₁ := (hg.run .left).eval
-  simp only [Exp.eval, hg.width .left] at ev₁
-  cases hc₁ : cond.evalScalar .w64 (g.st .left).cells .bool <;> simp [hc₁] at ev₁
-  rename_i b
   have hlc0 : lc.isSecret = false := Bool.eq_false_iff.2 hns
-  have hcS : ∀ s, cond.evalScalar .w64 (g.st s).cells .bool = some b :=
-    Side.both hc₁ (by rw [← Rel.atom_scalar (q := ⟨.w64, cond, lc⟩) hg.ct.rel ⟨hlc, hlc0⟩, hc₁])
+  obtain ⟨b, hb01, hcS⟩ := ite_eval_cond hg hlc hlc0
   obtain ⟨fst', aout⟩ :=
     atomOperand_pub_eq (req := ⟨cond, rC.1, rC.2, m₁, lc, .bool, b⟩) hg.ct.tick
-      ⟨hC.1, hlc, hlc0, Atom.evalScalar_eval hc₁⟩
-  have hb01 : b = 0 ∨ b = 1 := by
-    have := (hg.ct.inv .left).tick.atom_lt (Atom.evalScalar_eval hc₁)
-    simp [Scalar.size] at this
-    omega
+      ⟨hC.1, hlc, hlc0, Atom.evalScalar_eval (hcS .left)⟩
   have hbr :
     RefAgree g.cells (g.out .left).state (g.out .right).state ∧
       SameLeak pe.lctx (.ite rC.2 tc ec) fst' := by
@@ -1199,9 +1262,7 @@ private theorem ite_sameLeak {pe : PairEnv} {cond : Atom} {tExp eExp : Exp}
           ⟨(grows_atomOperand' hC.1).trans (grows_lowerExp' hT.1), Alloc.Grows.refl _, aout.fresh,
             hoE, hlowOk.2, hE', typedE, (join_some joined).2, ⟨rE, bE⟩, by sites_within, fun s => by
             simpa only [Exp.eval, hg.width s, hcS s, ↓reduceIte] using (hg.run s).eval,
-            fun s _ mv => by
-            rw [Borrow.NoAlias.visits.eq_def]
-            exact List.mem_cons_of_mem _ (by simp [hg.width s, hcS s, mv])⟩
+            fun s _ mv => ite_visits_branch (hg.width s) (hcS s) (.inl rfl) (by simpa using mv)⟩
       exact ⟨href, SameLeak.ite_false (fun s => by simp [aout.word s, Scalar.word]) slE⟩
     · obtain ⟨href, slT⟩ :=
         runBranch hg ihT
@@ -1209,9 +1270,7 @@ private theorem ite_sameLeak {pe : PairEnv} {cond : Atom} {tExp eExp : Exp}
             (join_some joined).1, ⟨rT, bT⟩, by sites_within, fun s => by
             simpa only [Exp.eval, hg.width s, hcS s, show (1 : Nat) ≠ 0 by decide, ↓reduceIte] using
               (hg.run s).eval,
-            fun s _ mv => by
-            rw [Borrow.NoAlias.visits.eq_def]
-            exact List.mem_cons_of_mem _ (by simp [hg.width s, hcS s, mv])⟩
+            fun s _ mv => ite_visits_branch (hg.width s) (hcS s) (.inr rfl) (by simpa using mv)⟩
       exact ⟨href, SameLeak.ite_true (fun s => by simp [aout.word s, Scalar.word]) slT⟩
   exact
     ⟨hbr.1, by
@@ -1331,6 +1390,16 @@ private theorem assign_copy_safe {pe p rhs path stR fstH fstR fstP} {g : ExpCtx 
         have hcc := ac.copyLow
         rwa [(hg.ct.inv .left).scopeWidth] at hcc)
 
+/-- Combines destination agreement and resolved place agreement into `FrameAgree` for copying. -/
+private theorem assign_frameAgree {cs q dest fstP} (hd : DestAgree q.mid dest fstP)
+    (hda : (fstP .left).frame.dataAddr = (fstP .right).frame.dataAddr) (pok : PlaceOk cs q fstP) :
+    FrameAgree ((SlotSet.ofDest dest).or (.ofLoc q.res.loc)) fstP :=
+  (hd.frameAgree hda).or
+    ⟨hda, fun _ hk => by
+      cases hloc : q.res.loc <;> simp [hloc] at hk
+      subst hk
+      exact pok.memEq _ _ hloc⟩
+
 /-- Resolving the target place and copying the temporary in `.assign p rhs` after `rhs` terminates
 normally preserves `RefAgree` and `SameLeak`. -/
 private theorem assign_rhs_norm {pe p rhs fstH tyR oR liveR} {g : ExpCtx pe (.assign p rhs)}
@@ -1375,12 +1444,7 @@ private theorem assign_rhs_norm {pe p rhs fstH tyR oR liveR} {g : ExpCtx pe (.as
   have hdaP :=
     (pok.found .left).fresh.dataAddr.trans
       (ctR.dataAddrEq.trans (pok.found .right).fresh.dataAddr.symm)
-  have hagP : FrameAgree ((SlotSet.ofDest ac.td).or (.ofLoc ac.r.loc)) fstP :=
-    (hdP.frameAgree hdaP).or
-      ⟨hdaP, fun _ hk => by
-        cases hloc : ac.r.loc <;> simp [hloc] at hk
-        subst hk
-        exact pok.memEq _ _ hloc⟩
+  have hagP := assign_frameAgree hdP hdaP pok
   obtain ⟨_, hrt⟩ :=
     Side.choose fun s => by
       obtain ⟨ef, ref⟩ := (hg.run s).reachesNormal (hset s).2.symm (hg.ct.ctx s)
@@ -1402,6 +1466,35 @@ private theorem assign_rhs_norm {pe p rhs fstH tyR oR liveR} {g : ExpCtx pe (.as
       (CtTail.seq_step (pok.step ctR)
           (CtTail.of_safeFlat (assign_copy_safe hg ac (hp.lh .left) pok) hagP))
         hrt⟩
+
+/-- Unpacks paired Core evaluation of the right-hand side in `.assign p rhs`. -/
+private theorem assign_eval_rhs {pe p rhs} {g : ExpCtx pe (.assign p rhs)} (hg : g.Ok) :
+    ∃ outR : Side → Core.Outcome,
+      ∀ s,
+        rhs.eval (pe.run s).core (g.st s).tick = some (outR s) ∧
+          (match some (outR s) with
+            | some ⟨.normal v, st⟩ =>
+              match p.resolve .w64 st with
+              | some path => (st.set path v).map (Outcome.value .unit)
+              | none => none
+            | some ⟨sig, st⟩ => some ⟨sig, st⟩
+            | none => none) =
+            some (g.out s) :=
+  Side.choose (P := fun s o =>
+    rhs.eval (pe.run s).core (g.st s).tick = some o ∧
+      (match some o with
+        | some ⟨.normal v, st⟩ =>
+          match p.resolve .w64 st with
+          | some path => (st.set path v).map (Outcome.value .unit)
+          | none => none
+        | some ⟨sig, st⟩ => some ⟨sig, st⟩
+        | none => none) =
+        some (g.out s))
+    fun s => by
+    have ev := (hg.run s).eval
+    simp only [Exp.eval, hg.width s] at ev
+    cases h : rhs.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
+    exact ⟨_, rfl, ev⟩
 
 /-- Assignments `.assign p rhs` preserve `RefAgree` and `SameLeak`. -/
 private theorem assign_sameLeak {pe : PairEnv} {p : Core.Place} {rhs : Exp}
@@ -1436,22 +1529,7 @@ private theorem assign_sameLeak {pe : PairEnv} {p : Core.Place} {rhs : Exp}
       (by
         rw [← resolvePlace_ty (hg.run .left).before.agrees p r₀Ok.1 hta.place]
         exact tempOk.1)
-  obtain ⟨outR, hev⟩ :=
-    Side.choose (P := fun s o =>
-      rhs.eval (pe.run s).core (g.st s).tick = some o ∧
-        (match some o with
-          | some ⟨.normal v, st⟩ =>
-            match p.resolve .w64 st with
-            | some path => (st.set path v).map (Outcome.value .unit)
-            | none => none
-          | some ⟨sig, st⟩ => some ⟨sig, st⟩
-          | none => none) =
-          some (g.out s))
-      fun s => by
-      have ev := (hg.run s).eval
-      simp only [Exp.eval, hg.width s] at ev
-      cases h : rhs.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
-      exact ⟨_, rfl, ev⟩
+  obtain ⟨outR, hev⟩ := assign_eval_rhs hg
   have swR : SitesWithin rhs (.assign p rhs) := by sites_within
   have g₁ := grows_resolvePlace' r₀Ok.1
   have g₂ := grows_tempFor' tempOk.1
@@ -1788,6 +1866,30 @@ private theorem letIn_plain_branch {pe ty bound body} {g : ExpCtx pe (.letIn ty 
                 letIn_retry_mono n.valAgree⟩,
             refAgree_push_nonref n.refAgree, retryLetTree_ok hretry', hlowOk.2⟩
 
+/-- Unpacks paired Core evaluation of the bound expression in `.letIn ty bound body`. -/
+private theorem letIn_eval_bound {pe ty bound body} {g : ExpCtx pe (.letIn ty bound body)}
+    (hg : g.Ok) :
+    ∃ outB : Side → Core.Outcome,
+      ∀ s,
+        bound.eval (pe.run s).core (g.st s).tick = some (outB s) ∧
+          (match some (outB s) with
+            | some ⟨.normal v, st⟩ => (body.eval (pe.run s).core (st.push v)).map Outcome.pop
+            | some ⟨sig, st⟩ => some ⟨sig, st⟩
+            | none => none) =
+            some (g.out s) :=
+  Side.choose (P := fun s o =>
+    bound.eval (pe.run s).core (g.st s).tick = some o ∧
+      (match some o with
+        | some ⟨.normal v, st⟩ => (body.eval (pe.run s).core (st.push v)).map Outcome.pop
+        | some ⟨sig, st⟩ => some ⟨sig, st⟩
+        | none => none) =
+        some (g.out s))
+    fun s => by
+    have ev := (hg.run s).eval
+    simp only [Exp.eval] at ev
+    cases h : bound.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
+    exact ⟨_, rfl, ev⟩
+
 /-- Local bindings `.letIn ty bound body` preserve `RefAgree` and `SameLeak`. -/
 private theorem letIn_sameLeak {pe : PairEnv} {ty : Ty} {bound body : Exp}
     (ihB : SameLeakHyp pe bound) (ihBody : SameLeakHyp pe body) :
@@ -1810,19 +1912,7 @@ private theorem letIn_sameLeak {pe : PairEnv} {ty : Ty} {bound body : Exp}
   obtain ⟨_, borrowBody, _⟩ := exBind_ok hb2
   have gH := (grows_homeFor' homeOk.1).trans (grows_homeDest' destOk.1)
   have gBody := grows_lowerExp' bodyOk.1
-  obtain ⟨outB, hev⟩ :=
-    Side.choose (P := fun s o =>
-      bound.eval (pe.run s).core (g.st s).tick = some o ∧
-        (match some o with
-          | some ⟨.normal v, st⟩ => (body.eval (pe.run s).core (st.push v)).map Outcome.pop
-          | some ⟨sig, st⟩ => some ⟨sig, st⟩
-          | none => none) =
-          some (g.out s))
-      fun s => by
-      have ev := (hg.run s).eval
-      simp only [Exp.eval] at ev
-      cases h : bound.eval (pe.run s).core (g.st s).tick <;> simp [h] at ev
-      exact ⟨_, rfl, ev⟩
+  obtain ⟨outB, hev⟩ := letIn_eval_bound hg
   let loans :=
     loansB.map (fun x => { holder := (g.chk.ctx.push ty .local).vars.length - 1, target := x }) ++
       g.chk.loans
@@ -1880,6 +1970,135 @@ private theorem switch_scrut_eval {pe scrut cases arms dflt sScrut armsTy dfltTy
       Side.both vScrut₁
         (by rw [← Rel.atom_eq (q := ⟨.w64, scrut, la⟩) hg.ct.rel ⟨hla, hla0⟩, vScrut₁])⟩
 
+/-- Unpacked lowering, typing, scrutinee, and branch data for `switch_dispatch`. This mixes data
+and proof evidence. -/
+private structure SwitchCtx {pe scrut cases arms dflt}
+    (g : ExpCtx pe (.switch scrut cases arms dflt)) where
+  /-- scrutinee scalar type -/
+  sScrut : Core.Scalar
+  /-- joined arm type -/
+  armsTy : Option Ty
+  /-- default branch type -/
+  dfltTy : Option Ty
+  /-- scrutinee label -/
+  la : LabelTree
+  /-- arms CT-check output -/
+  oa : LabelCheck.Out
+  /-- default CT-check output -/
+  od : LabelCheck.Out
+  /-- allocator after `atomSrc` -/
+  m₀ : Alloc
+  /-- allocator after `atomOperand` -/
+  m₁ : Alloc
+  /-- allocator after lowering `dflt` -/
+  m₂ : Alloc
+  /-- lowered scrutinee operand code -/
+  c₁ : Flat.Stmt
+  /-- lowered scrutinee operand -/
+  op : Flat.Operand
+  /-- lowered default branch code -/
+  dfltCode : Flat.Stmt
+  /-- lowered switch chain code -/
+  chain : Flat.Stmt
+  /-- evaluated scrutinee value -/
+  n : Nat
+  /-- Flat states after scrutinee operand lowering -/
+  fst' : Side → Flat.State 64
+  /-- induction hypothesis for arms -/
+  ihArms : SameLeakArmsHyp pe arms
+  /-- induction hypothesis for default branch -/
+  ihDflt : SameLeakHyp pe dflt
+  /-- typing witness for `.switch` -/
+  hts : TypedSwitch g.chk.ctx scrut cases arms dflt g.chk.ty sScrut armsTy dfltTy
+  /-- borrow-check witness for arms -/
+  borrowArms : ∃ r, Borrow.borrowCases g.chk.ctx g.chk.loans g.chk.liveAfter arms = .ok r
+  /-- borrow-check witness for default branch -/
+  borrowDflt : ∃ r, Borrow.borrowExp g.chk.ctx g.chk.loans g.chk.liveAfter dflt = .ok r
+  /-- CT-check witness for arms -/
+  hoa : LabelCheck.ctCheckArms ⟨(pe.lctx .left).labels, g.retTree⟩ g.cells false arms = .ok oa
+  /-- CT-check witness for default branch -/
+  hod : LabelCheck.ctCheck ⟨(pe.lctx .left).labels, g.retTree⟩ g.cells false dflt = .ok od
+  /-- `ctLowerOk` for arms -/
+  lowArms : ctLowerOkArms ⟨(pe.lctx .left).labels, g.retTree⟩ g.cells false arms = true
+  /-- `ctLowerOk` for default branch -/
+  lowDflt : ctLowerOk ⟨(pe.lctx .left).labels, g.retTree⟩ g.cells false dflt = true
+  /-- allocator growth across `atomSrc` -/
+  g₀ : Alloc.Grows g.low.before m₀
+  /-- scrutinee `atomOperand` lowering -/
+  h₁ : atomOperand g.low.scope scrut m₀ = .ok ((c₁, op), m₁)
+  /-- default branch lowering -/
+  h₂ : lowerExp g.low.scope dflt g.low.dest m₁ = .ok (dfltCode, m₂)
+  /-- case-chain lowering -/
+  hchain : lowerCases g.low.scope cases arms dfltCode op g.low.dest m₂ = .ok (chain, g.low.after)
+  /-- scrutinee evaluates to `.scalar sScrut n` on both sides -/
+  vScrutS : ∀ s, scrut.eval .w64 (g.st s).cells = some (.scalar sScrut n)
+  /-- scrutinee operand reaches `fst'` with matching value -/
+  aout :
+    AtomPubOut
+      ⟨pe.toPairRuns, g.cells, g.low.scope, m₀, fun s => (g.st s).tick, fun s =>
+        { g.fst s with cost := (g.fst s).cost + 1 }⟩
+      ⟨scrut, c₁, op, m₁, la, sScrut, n⟩ fst'
+
+/-- Dispatches the lowered `.switch` tag chain via `cases_sameLeak`. -/
+private theorem switch_dispatch {pe scrut cases arms dflt}
+    {g : ExpCtx pe (.switch scrut cases arms dflt)} (hg : g.Ok) (sc : SwitchCtx g) :
+    RefAgree g.cells (g.out .left).state (g.out .right).state ∧
+      SameLeak pe.lctx sc.chain sc.fst' := by
+  have g₂ := grows_lowerExp' sc.h₂
+  have g12 := sc.g₀.trans ((grows_atomOperand' sc.h₁).trans g₂)
+  have hnS : ∀ s, scrut.evalNat .w64 (g.st s).cells = some sc.n := fun s => by
+    simp [Atom.evalNat, sc.vScrutS s]
+  have ct₀ := hg.ct.tick.ofFresh sc.g₀ fun _ => OnlyFresh.refl _ _
+  have hle : sc.sScrut.size .w64 ≤ 2 ^ 64 := by cases sc.sScrut <;> decide
+  have hle' : sc.sScrut.size g.chk.ctx.width ≤ 2 ^ 64 := by
+    rwa [(hg.run .left).before.agrees.width, (hg.ct.inv .left).scopeWidth]
+  exact
+    cases_sameLeak (P := RefAgree g.cells (g.out .left).state (g.out .right).state) cases arms
+      ⟨sc.hchain, fun s =>
+        ⟨by decide, by
+          have hw := sc.aout.word s
+          rwa [Scalar.word_of_ne .w64 sc.hts.notI32] at hw, fun j hj =>
+          Nat.lt_of_lt_of_le
+            (atomOperand_below (c :=
+              ⟨pe.run s, g.low.scope, sc.m₀, (g.st s).tick,
+                { g.fst s with cost := (g.fst s).cost + 1 }⟩)
+              (ct₀.inv s) ⟨scrut, sc.c₁, j, sc.m₁⟩ (by simpa [hj] using sc.h₁))
+            g₂.slots,
+          Nat.lt_of_lt_of_le ((ct₀.inv s).atom_lt (sc.vScrutS s)) hle, fun c' hc' =>
+          Nat.lt_of_lt_of_le (sc.hts.fits c' hc') hle'⟩,
+        fun hnone _ hof =>
+        runBranch hg sc.ihDflt
+          ⟨sc.g₀.trans (grows_atomOperand' sc.h₁),
+            lowerCases_grows arms g.low.scope cases sc.dfltCode sc.op g.low.dest sc.m₂ sc.chain
+              g.low.after sc.hchain,
+            fun s => ((sc.aout.fresh s).mono sc.g₀.slots).trans ((hof s).mono g12.slots), sc.hod,
+            sc.lowDflt, sc.h₂, sc.hts.dfltTyped, (join_some sc.hts.joined).2, sc.borrowDflt, by
+            sites_within, fun s => by
+            simpa only [Exp.eval, hg.width s, hnS s, hnone] using (hg.run s).eval, fun s _ mv => by
+            rw [Borrow.NoAlias.visits.eq_def]
+            exact List.mem_cons_of_mem _ (by simp [hg.width s, hnS s, hnone, mv])⟩,
+        fun k arm mA mA' armCode _ hfirst hat hlowA gA₀ gA₁ hof => by
+        have ar := armAt_some hat
+        obtain ⟨_, armTyped, same⟩ := casesTy_at sc.hts.armsTyped hat
+        obtain ⟨_, hoA⟩ := ctCheckArms_at sc.hoa hat
+        obtain ⟨_, borrowArms⟩ := sc.borrowArms
+        exact
+          runBranch hg (sameLeakArmsHyp_at sc.ihArms hat)
+            ⟨g12.trans gA₀, gA₁, fun s =>
+              ((sc.aout.fresh s).mono sc.g₀.slots).trans ((hof s).mono g12.slots), hoA,
+              ctLowerOkArms_at sc.lowArms hat, hlowA, armTyped, fun t ht =>
+              (join_some sc.hts.joined).1 t (same t ht),
+              borrowCases_at_ok ⟨g.chk.ctx, g.chk.loans, g.chk.liveAfter, arms, k, arm⟩ borrowArms
+                hat,
+              ⟨fun _ m => by simp [callSites, ar.calls _ m], fun _ m => by
+                simp [externSites, ar.externs _ m], fun _ m => by
+                simp [syscallSites, ar.syscalls _ m]⟩,
+              fun s => by
+              simpa only [Exp.eval, hg.width s, hnS s, hfirst, ar.eval] using (hg.run s).eval,
+              fun s _ mv => by
+              rw [Borrow.NoAlias.visits.eq_def]
+              exact List.mem_cons_of_mem _ (by simp [hg.width s, hnS s, hfirst, ar.visit, mv])⟩⟩
+
 /-- Switches `.switch scrut cases arms dflt` preserve `RefAgree` and `SameLeak`. -/
 private theorem switch_sameLeak {pe scrut cases arms dflt} (ihArms : SameLeakArmsHyp pe arms)
     (ihDflt : SameLeakHyp pe dflt) : SameLeakHyp pe (.switch scrut cases arms dflt) := fun g hg =>
@@ -1909,67 +2128,16 @@ private theorem switch_sameLeak {pe scrut cases arms dflt} (ihArms : SameLeakArm
   have hlowOk := hg.hlow
   simp only [ctLowerOk, Bool.and_eq_true] at hlowOk
   have g₀ := grows_atomSrc' h₀.1
-  have g₂ := grows_lowerExp' h₂.1
-  have g12 := g₀.trans ((grows_atomOperand' h₁.1).trans g₂)
-  have hchain :
-    lowerCases g.low.scope cases arms dfltCode op g.low.dest m₂ = .ok (chain, g.low.after) := by
-    simpa [ha₃] using h₃.1
   have hla0 : la.isSecret = false := Bool.eq_false_iff.2 hns
   obtain ⟨n, vScrutS⟩ := switch_scrut_eval hg hts hla hla0
-  have hnS : ∀ s, scrut.evalNat .w64 (g.st s).cells = some n := fun s => by
-    simp [Atom.evalNat, vScrutS s]
-  have ct₀ := hg.ct.tick.ofFresh g₀ fun _ => OnlyFresh.refl _ _
   obtain ⟨fst', aout⟩ :=
-    atomOperand_pub_eq (req := ⟨scrut, c₁, op, m₁, la, sScrut, n⟩) ct₀
-      ⟨h₁.1, hla, hla0, vScrutS .left⟩
-  have hle : sScrut.size .w64 ≤ 2 ^ 64 := by cases sScrut <;> decide
-  have hle' : sScrut.size g.chk.ctx.width ≤ 2 ^ 64 := by
-    rwa [(hg.run .left).before.agrees.width, (hg.ct.inv .left).scopeWidth]
+    atomOperand_pub_eq (req := ⟨scrut, c₁, op, m₁, la, sScrut, n⟩)
+      (hg.ct.tick.ofFresh g₀ fun _ => OnlyFresh.refl _ _) ⟨h₁.1, hla, hla0, vScrutS .left⟩
   obtain ⟨href, slChain⟩ :=
-    cases_sameLeak (P := RefAgree g.cells (g.out .left).state (g.out .right).state) cases arms
-      ⟨hchain, fun s =>
-        ⟨by decide, by
-          have hw := aout.word s
-          rwa [Scalar.word_of_ne .w64 hts.notI32] at hw, fun j hj =>
-          Nat.lt_of_lt_of_le
-            (atomOperand_below (c :=
-              ⟨pe.run s, g.low.scope, m₀, (g.st s).tick,
-                { g.fst s with cost := (g.fst s).cost + 1 }⟩)
-              (ct₀.inv s) ⟨scrut, c₁, j, m₁⟩ (by simpa [hj] using h₁.1))
-            g₂.slots,
-          Nat.lt_of_lt_of_le ((ct₀.inv s).atom_lt (vScrutS s)) hle, fun c' hc' =>
-          Nat.lt_of_lt_of_le (hts.fits c' hc') hle'⟩,
-        fun hnone _ hof =>
-        runBranch hg ihDflt
-          ⟨g₀.trans (grows_atomOperand' h₁.1),
-            lowerCases_grows arms g.low.scope cases dfltCode op g.low.dest m₂ chain g.low.after
-              hchain,
-            fun s => ((aout.fresh s).mono g₀.slots).trans ((hof s).mono g12.slots), hod, hlowOk.2,
-            h₂.1, hts.dfltTyped, (join_some hts.joined).2, ⟨_, borrowDflt⟩, by sites_within,
-            fun s => by simpa only [Exp.eval, hg.width s, hnS s, hnone] using (hg.run s).eval,
-            fun s _ mv => by
-            rw [Borrow.NoAlias.visits.eq_def]
-            exact List.mem_cons_of_mem _ (by simp [hg.width s, hnS s, hnone, mv])⟩,
-        fun k arm mA mA' armCode _ hfirst hat hlowA gA₀ gA₁ hof => by
-        have ar := armAt_some hat
-        obtain ⟨_, armTyped, same⟩ := casesTy_at hts.armsTyped hat
-        obtain ⟨_, hoA⟩ := ctCheckArms_at hoa hat
-        exact
-          runBranch hg (sameLeakArmsHyp_at ihArms hat)
-            ⟨g12.trans gA₀, gA₁, fun s =>
-              ((aout.fresh s).mono g₀.slots).trans ((hof s).mono g12.slots), hoA,
-              ctLowerOkArms_at hlowOk.1 hat, hlowA, armTyped, fun t ht =>
-              (join_some hts.joined).1 t (same t ht),
-              borrowCases_at_ok ⟨g.chk.ctx, g.chk.loans, g.chk.liveAfter, arms, k, arm⟩ borrowArms
-                hat,
-              ⟨fun _ m => by simp [callSites, ar.calls _ m], fun _ m => by
-                simp [externSites, ar.externs _ m], fun _ m => by
-                simp [syscallSites, ar.syscalls _ m]⟩,
-              fun s => by
-              simpa only [Exp.eval, hg.width s, hnS s, hfirst, ar.eval] using (hg.run s).eval,
-              fun s _ mv => by
-              rw [Borrow.NoAlias.visits.eq_def]
-              exact List.mem_cons_of_mem _ (by simp [hg.width s, hnS s, hfirst, ar.visit, mv])⟩⟩
+    switch_dispatch hg
+      ⟨sScrut, _, _, la, _, _, m₀, m₁, m₂, c₁, op, dfltCode, chain, n, fst', ihArms, ihDflt, hts,
+        ⟨_, borrowArms⟩, ⟨_, borrowDflt⟩, hoa, hod, hlowOk.1, hlowOk.2, g₀, h₁.1, h₂.1, by
+        simpa [ha₃] using h₃.1, vScrutS, aout⟩
   exact
     ⟨href, by
       rw [← hcode]
@@ -2523,6 +2691,86 @@ private theorem matchEnum_eval_eq {pe scrut arms} {g : ExpCtx pe (.matchEnum scr
         Side.both hres₁ hres₂, Side.both hget₁ hget₂, hat,
         Side.both evalA₁ (by rwa [← (armAt_some hat).eval]), Side.both hout₁ hout₂⟩⟩
 
+/-- Loads the enum tag and dispatches through `arms_sameLeak` from an unpacked `MatchCtx`. -/
+private theorem matchEnum_dispatch {pe scrut arms tagW chain}
+    {g : ExpCtx pe (.matchEnum scrut arms)} (hg : g.Ok) (mc : MatchCtx g)
+    (tagBytes : Flat.Width.bytes tagW = Width.w64.bytes)
+    (hchain :
+      lowerArms g.low.scope mc.payloads arms 0 (.slot mc.m₁.nextSlot)
+          (.mem mc.a (mc.o + Layout.payloadOffset .w64 (mc.payloads.shapes .w64))) g.low.dest
+          { mc.m₁ with nextSlot := mc.m₁.nextSlot + 1 } =
+        .ok (chain, g.low.after)) :
+    RefAgree g.cells (g.out .left).state (g.out .right).state ∧
+      SameLeak pe.lctx (seqs [mc.r.code, .load mc.m₁.nextSlot tagW (.slot mc.a) mc.o, chain])
+        fun s => { g.fst s with cost := (g.fst s).cost + 1 } := by
+  have rL := fun s => hg.ct.reach s (matchEnum_load_tag hg mc s tagBytes)
+  have slL :=
+    ((SafeFlatBr.load (pub := .ofSlot mc.a) (brs := noBr) (by simp)).reaches
+        (FrameAgree.ofSlot
+          (((mc.pok.found .left).fresh.dataAddr).trans
+            (hg.ct.dataAddrEq.trans (mc.pok.found .right).fresh.dataAddr.symm))
+          (mc.pok.memEq mc.a mc.o mc.locEq))
+        rL).1
+  obtain ⟨href, slChain⟩ :=
+    arms_sameLeak (P :=
+      RefAgree g.cells (mc.me.outArm .left).state.pop (mc.me.outArm .right).state.pop) (fst :=
+      fun s =>
+      { mc.fstP s with frame := (mc.fstP s).frame.set mc.m₁.nextSlot (BitVec.ofNat 64 mc.me.tag) })
+      arms
+      ⟨hchain, fun _ =>
+        ⟨by decide, by simp only [Flat.Operand.eval, Flat.Frame.set, ↓reduceIte], fun _ hj => by
+          cases hj
+          exact Nat.lt_succ_self _, (mc.enumInfo .left).small, by simp⟩,
+        Nat.zero_le _, by simp [mc.me.hat]⟩
+      fun arm₀ m₀ m₀' armCode fstA hat₀ lowA g₀ g₁' freshT => by
+      simp only [Nat.sub_zero, mc.me.hat, Option.some.injEq] at hat₀
+      subst hat₀
+      exact matchEnum_arm_sameLeak hg mc ⟨lowA, g₀, g₁', freshT⟩
+  exact
+    ⟨by
+      rw [← mc.me.popEq .left, ← mc.me.popEq .right]
+      exact href,
+      SameLeak.seq_normal (mc.pok.step hg.ct.tick) (SameLeak.seq_normal ⟨rL, slL⟩ slChain)⟩
+
+/-- Extracts the paired enum home, payload type, payload bytes, and `EnumAtInfo` for `matchEnum`. -/
+private theorem matchEnum_enum_info {pe scrut arms rcode payloads lin a o m₁ fstP}
+    {g : ExpCtx pe (.matchEnum scrut arms)} (hg : g.Ok) (me : MatchEvalOut g)
+    (pok :
+      PlaceOk g.ctState.tick
+        ⟨g.chk.ctx, scrut, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, .enum payloads lin, me.path⟩
+        fstP) :
+    ∃ (eh : Side → PathHome) (pty : Ty) (pb : Side → List UInt8),
+      (∀ s,
+          homeIn (pe.run s) g.low.scope me.path = some (eh s) ∧
+            (eh s).ty = .enum payloads lin ∧
+            (0 < (Ty.enum payloads lin).size .w64 →
+              ((fstP s).frame.slots a).toNat + o = (eh s).addr)) ∧
+        ∀ s,
+          EnumAtInfo (pe.run s) g.low.scope { g.fst s with cost := (g.fst s).cost + 1 } (eh s)
+            payloads me.tag me.payload pty (pb s) := by
+  obtain ⟨eh, hHome⟩ :=
+    Side.choose (P := fun s h =>
+      homeIn (pe.run s) g.low.scope me.path = some h ∧
+        h.ty = .enum payloads lin ∧
+        (0 < (Ty.enum payloads lin).size .w64 → ((fstP s).frame.slots a).toNat + o = h.addr))
+      fun s =>
+      let ⟨h, hh, heh⟩ := (pok.found s).at_
+      ⟨h, hh, heh.1, heh.2.1⟩
+  obtain ⟨pty, pb₁, eo₁⟩ :=
+    Inv.enumAtInfo
+      ⟨g.low.before, (g.st .left).tick, { g.fst .left with cost := (g.fst .left).cost + 1 },
+        me.path, eh .left, payloads, lin, me.tag, me.payload⟩
+      ⟨(hg.ct.inv .left).tick, (hHome .left).1, (hHome .left).2.1, me.get .left⟩
+  obtain ⟨_, pb₂, eo₂⟩ :=
+    Inv.enumAtInfo
+      ⟨g.low.before, (g.st .right).tick, { g.fst .right with cost := (g.fst .right).cost + 1 },
+        me.path, eh .right, payloads, lin, me.tag, me.payload⟩
+      ⟨(hg.ct.inv .right).tick, (hHome .right).1, (hHome .right).2.1, me.get .right⟩
+  have hk₂ := eo₂.getTy
+  rw [eo₁.getTy, Option.some.injEq] at hk₂
+  subst hk₂
+  exact ⟨eh, pty, Side.pair pb₁ pb₂, hHome, Side.both eo₁ eo₂⟩
+
 /-- Enum pattern matching `.matchEnum scrut arms` preserves `RefAgree` and `SameLeak`. -/
 private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : ExpList}
     (ihArms : SameLeakArmsHyp pe arms) : SameLeakHyp pe (.matchEnum scrut arms) := fun g hg => by
@@ -2553,73 +2801,24 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
   obtain ⟨hcode, haC⟩ := M.pure_ok.1 chainOk.2
   obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk.1
   rw [(hg.ct.inv .left).scopeWidth] at chainOk tagBytes
-  obtain ⟨eh, hHome⟩ :=
-    Side.choose (P := fun s h =>
-      homeIn (pe.run s) g.low.scope me.path = some h ∧
-        h.ty = .enum payloads lin ∧
-        (0 < (Ty.enum payloads lin).size .w64 → ((fstP s).frame.slots a).toNat + o = h.addr))
-      fun s =>
-      let ⟨h, hh, heh⟩ := (pok.found s).at_
-      ⟨h, hh, heh.1, heh.2.1⟩
-  obtain ⟨pty, pb₁, eo₁⟩ :=
-    Inv.enumAtInfo
-      ⟨g.low.before, (g.st .left).tick, { g.fst .left with cost := (g.fst .left).cost + 1 },
-        me.path, eh .left, payloads, lin, me.tag, me.payload⟩
-      ⟨(hg.ct.inv .left).tick, (hHome .left).1, (hHome .left).2.1, me.get .left⟩
-  obtain ⟨_, pb₂, eo₂⟩ :=
-    Inv.enumAtInfo
-      ⟨g.low.before, (g.st .right).tick, { g.fst .right with cost := (g.fst .right).cost + 1 },
-        me.path, eh .right, payloads, lin, me.tag, me.payload⟩
-      ⟨(hg.ct.inv .right).tick, (hHome .right).1, (hHome .right).2.1, me.get .right⟩
-  have hk₂ := eo₂.getTy
-  rw [eo₁.getTy, Option.some.injEq] at hk₂
-  subst hk₂
+  obtain ⟨eh, pty, hEnum⟩ := matchEnum_enum_info hg me pok
+  obtain ⟨pb, hHome, eo⟩ := hEnum
   obtain ⟨oArm, hoArm⟩ := ctCheckArms_at me.hoa me.hat
   let mc : MatchCtx g :=
-    ⟨me, payloads, lin, a, o, pty, oArm, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, fstP, eh,
-      Side.pair pb₁ pb₂, ihArms, eo₁.getTy, by
+    ⟨me, payloads, lin, a, o, pty, oArm, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, fstP, eh, pb,
+      ihArms, (eo .left).getTy, by
       simpa [Borrow.NoAlias.refFree, Borrow.NoAlias.pointsBelow] using
         hg.ct.rel.holds₁.get_free (pr := ⟨me.path, me.pl.tree, .enum me.tag me.payload⟩)
           (hg.ct.rel.holds₁.resolve (q := ⟨.w64, scrut, me.pl, me.path⟩) ⟨me.hpl, me.resolve .left⟩)
           (me.get .left),
       armsTyOk, ⟨_, borrowedArms⟩, hoArm,
       ctLowerOkArms_at (by simpa only [ctLowerOk] using hg.hlow) me.hat, rOk.1, rfl, pok, fun s =>
-      (hHome s).1, fun s => (hHome s).2.1, fun s => (hHome s).2.2, Side.both eo₁ eo₂⟩
-  have rL := fun s => hg.ct.reach s (matchEnum_load_tag hg mc s tagBytes)
-  have slL :=
-    ((SafeFlatBr.load (pub := .ofSlot a) (brs := noBr) (by simp [mc])).reaches
-        (FrameAgree.ofSlot
-          (((pok.found .left).fresh.dataAddr).trans
-            (hg.ct.dataAddrEq.trans (pok.found .right).fresh.dataAddr.symm))
-          (pok.memEq a o rfl))
-        rL).1
-  have hchain :
-    lowerArms g.low.scope payloads arms 0 (.slot m₁.nextSlot)
-        (.mem a (o + Layout.payloadOffset .w64 (payloads.shapes .w64))) g.low.dest
-        { m₁ with nextSlot := m₁.nextSlot + 1 } =
-      .ok (chain, g.low.after) := by
-    simpa only [← haC] using chainOk.1
-  obtain ⟨href, slChain⟩ :=
-    arms_sameLeak (P := RefAgree g.cells (me.outArm .left).state.pop (me.outArm .right).state.pop)
-      (fst := fun s =>
-      { fstP s with frame := (fstP s).frame.set m₁.nextSlot (BitVec.ofNat 64 me.tag) }) arms
-      ⟨hchain, fun _ =>
-        ⟨by decide, by simp only [Flat.Operand.eval, Flat.Frame.set, ↓reduceIte], fun _ hj => by
-          cases hj
-          exact Nat.lt_succ_self _, eo₁.small, by simp⟩,
-        Nat.zero_le _, by simp [me.hat]⟩
-      fun arm₀ m₀ m₀' armCode fstA hat₀ lowA g₀ g₁' freshT => by
-      simp only [Nat.sub_zero, me.hat, Option.some.injEq] at hat₀
-      subst hat₀
-      exact matchEnum_arm_sameLeak hg mc ⟨lowA, g₀, g₁', freshT⟩
+      (hHome s).1, fun s => (hHome s).2.1, fun s => (hHome s).2.2, eo⟩
+  have hdisp := matchEnum_dispatch hg mc tagBytes (by simpa only [← haC] using chainOk.1)
   exact
-    ⟨by
-      rw [← me.popEq .left, ← me.popEq .right]
-      exact href, by
+    ⟨hdisp.1, by
       rw [← hcode]
-      exact
-        SameLeak.tick_seq
-          (SameLeak.seq_normal (pok.step hg.ct.tick) (SameLeak.seq_normal ⟨rL, slL⟩ slChain))⟩
+      exact SameLeak.tick_seq hdisp.2⟩
 
 /-! ## Loops using `Lower.Sim.LoopRun` -/
 
@@ -2731,7 +2930,7 @@ private theorem loop_test_step {pe ty lo hi limit body k idx st f rest v}
     simp only [Flat.Operand.eval, hc, hb, hv]
   rwa [hfn]
 
-/-- When no iterations remain (`k = 0`), a loop iteration immediately exits via `br 1` with equal
+/-- When zero iterations remain, a loop iteration immediately exits via `br 1` with equal
 leakage traces. -/
 private theorem loop_iter_exit {pe ty lo hi limit body idx st f}
     {g : ExpCtx pe (.loop ty lo hi limit body)} {lc : LoopCtx g} (hok : LoopHeadOk lc 0 idx st f) :
@@ -2809,7 +3008,8 @@ private theorem loop_step_cont_side {pe ty lo hi limit body rem idx st f fstS st
       rcases hcont with hsig | ⟨_, hsig⟩
       · simp [h', hsig, Finish] at fin
       rw [h', hsig] at fin
-      exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, fin.1, fin.2.2.1⟩
+      obtain ⟨hk, _, hinv⟩ := fin
+      exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, hk, hinv.1⟩
     | branch d m =>
       rcases hcont with hsig | ⟨_, hsig⟩
       · rw [h', hsig] at fin
@@ -3586,7 +3786,8 @@ private theorem call_keepsRefs {pe callee sig args} {g : ExpCtx pe (.call callee
     holds.passArgs (d := ⟨sig.params, q.vals s, q.passed s⟩)
       (fun i ty v hty hv' =>
         ⟨fun e =>
-          let ⟨p, t, pts, lies⟩ := toLies i ty v hty hv' e
+          let ⟨p, rest⟩ := toLies i ty v hty hv' e
+          let ⟨t, pts, lies⟩ := rest
           ⟨⟨p, t⟩, pts, lies⟩,
           fun e =>
           let ⟨_, argOk⟩ := each i ty v hty hv'
@@ -3627,13 +3828,13 @@ private theorem call_mkView {pe callee sig args s} {g : ExpCtx pe (.call callee 
   have gHid :=
     grows_hiddenOf g.low.scope sig q.conv.result g.low.dest q.a₃ q.hidden q.a₄ q.hiddenLow
   have hb := (q.gOk.run s).before
-  have ⟨fstA', rA', freshA, belowA, holdsA⟩ :=
+  obtain ⟨fstA', aw⟩ :=
     argsWords_holds
       ⟨(hb.start q.tyEq).inv, ⟨g.chk.ctx, hb.agrees, q.argsChecked⟩, ⟨0, paramsOk⟩, q.evalArgs s⟩
       q.argsLow
-  have hfstA : fstA = fstA' := reaches_det rfl hrA rA'
+  have hfstA : fstA = fstA' := reaches_det rfl hrA aw.reach
   have invA :=
-    (freshA.inv (hb.start q.tyEq).inv).realloc ((hb.start q.tyEq).inv.allocated.grow gArgs)
+    (aw.fresh.inv (hb.start q.tyEq).inv).realloc ((hb.start q.tyEq).inv.allocated.grow gArgs)
   rw [hfstA] at hrH
   obtain ⟨freshH, hpw⟩ := hidden_onlyFresh (q.gOk.ct.inv .left).scopeWidth q.hiddenLow hrH
   have sound := (hb.sound _ (visits_self _ _ _)).1
@@ -3641,7 +3842,8 @@ private theorem call_mkView {pe callee sig args s} {g : ExpCtx pe (.call callee 
   have hwords :
     q.words.map (fun op => (op.eval fstH.frame).toNat) =
       q.words.map (fun op => (op.eval fstA'.frame).toNat) :=
-    List.map_congr_left fun op hop => congrArg BitVec.toNat (freshH.operand (belowA op hop))
+    List.map_congr_left fun op hop => congrArg BitVec.toNat (freshH.operand (aw.below op hop))
+  have holdsA := aw.holds
   rw [← hwords] at holdsA
   obtain ⟨w', hp', hcv⟩ :=
     callView_holds (c := ⟨pe.run s, g.low.scope, q.a₄, (g.st s).tick, fstH⟩)
@@ -3660,8 +3862,10 @@ private theorem call_mkView {pe callee sig args s} {g : ExpCtx pe (.call callee 
   obtain rfl := Option.some.inj hp'
   have hcv' := congrArg CallView.represents hcv
   simp only [callView, List.nil_append, Lower.paramWords, Bool.and_eq_true] at hcv'
+  obtain ⟨hcvL, _⟩ := hcv'
+  obtain ⟨hcvLL, _⟩ := hcvL
   rw [List.map_append, hpw]
-  exact hcv'.1.1.2
+  exact hcvLL.2
 
 /-- Callee Flat leakage equality for a direct Millipede function call. -/
 private theorem callStmt_fn_calleeLeak {pe sym sig args} {g : ExpCtx pe (.call (.fn sym) sig args)}
@@ -3986,6 +4190,25 @@ private theorem call_exec_sameLeak {pe callee sig args} {g : ExpCtx pe (.call ca
         SameLeak.seq_normal ⟨fun s => (hseqC s).1, slCall⟩
           (CtTail.of_safeFlat sfTail hagC fun s => (hseqC s).2)⟩
 
+/-- Unpacks paired argument evaluation and `passArgs` for `.call callee sig args`. -/
+private theorem call_eval_args {pe callee sig args} {g : ExpCtx pe (.call callee sig args)}
+    (hg : g.Ok) :
+    ∃ vp : Side → List Val × List Val,
+      ∀ s,
+        List.mapM (Atom.eval .w64 (g.st s).cells) args = some (vp s).1 ∧
+          (g.st s).passArgs sig.params (vp s).1 = some (vp s).2 :=
+  Side.choose (P := fun s (x : List Val × List Val) =>
+    List.mapM (Atom.eval .w64 (g.st s).cells) args = some x.1 ∧
+      (g.st s).passArgs sig.params x.1 = some x.2)
+    fun s => by
+    have ev := (hg.run s).eval
+    simp only [Exp.eval, hg.width s] at ev
+    cases hv : List.mapM (Atom.eval .w64 (g.st s).cells) args <;> simp [hv] at ev
+    rename_i v
+    cases hp : (g.st s).passArgs sig.params v <;> simp [hp] at ev
+    rename_i p
+    exact ⟨⟨v, p⟩, rfl, hp⟩
+
 /-- Function, extern, and syscall invocations preserve `RefAgree` and `SameLeak`. -/
 private theorem call_sameLeak {pe : PairEnv} {callee : Callee} {sig : Sig} {args : List Atom} :
     SameLeakHyp pe (.call callee sig args) := fun g hg => by
@@ -4009,18 +4232,7 @@ private theorem call_sameLeak {pe : PairEnv} {callee : Callee} {sig : Sig} {args
     obtain ⟨resultCode, a₇, resOk⟩ := mBind_ok stmtOk.2
     obtain ⟨callEq, _⟩ := M.pure_ok.1 resOk.2
     obtain ⟨dstsEq, a5Eq⟩ := freshSlots_range conv.resultWords dstsM.1
-    obtain ⟨vp, hvp⟩ :=
-      Side.choose (P := fun s (x : List Val × List Val) =>
-        List.mapM (Atom.eval .w64 (g.st s).cells) args = some x.1 ∧
-          (g.st s).passArgs sig.params x.1 = some x.2)
-        fun s => by
-        have ev := (hg.run s).eval
-        simp only [Exp.eval, hg.width s] at ev
-        cases hv : List.mapM (Atom.eval .w64 (g.st s).cells) args <;> simp [hv] at ev
-        rename_i v
-        cases hp : (g.st s).passArgs sig.params v <;> simp [hp] at ev
-        rename_i p
-        exact ⟨⟨v, p⟩, rfl, hp⟩
+    obtain ⟨vp, hvp⟩ := call_eval_args hg
     obtain ⟨rs, hrs⟩ :=
       Side.choose (P := fun s (x : CallResult × Core.State) =>
         (pe.run s).core.call callee sig (vp s).2 (g.st s).world = some x.1 ∧
