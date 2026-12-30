@@ -58,7 +58,7 @@ public theorem MemAgree.writable {P : Nat → Prop} {mem mem' : Memory} (agree :
   simp [Memory.writable, agree.regions]
 
 /-- Memory agreement transfers to any stronger address predicate. -/
-public theorem MemAgree.mono {P Q : Nat → Prop} {mem mem' : Memory} (agree : MemAgree P mem mem')
+private theorem MemAgree.mono {P Q : Nat → Prop} {mem mem' : Memory} (agree : MemAgree P mem mem')
     (imp : ∀ addr, Q addr → P addr) : MemAgree Q mem mem' :=
   ⟨agree.regions, fun addr hq => agree.bytes addr (imp addr hq)⟩
 

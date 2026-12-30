@@ -199,21 +199,21 @@ private theorem steps_append_one {toolchain : Toolchain} {units : List CompiledU
 /-- Every callee of a concrete function in a compile step compiled after `units'` is either an
 earlier function in the same module or declared in `units'`. -/
 private theorem step_calls_earlier {toolchain : Toolchain} {units' : List CompiledUnit}
-    {step : CompileStep} {names : List String} (after : step.After toolchain units')
-    (earlierNames : declaredSymbols units' = names) :
-    ∀ fn ∈ step.module.fns,
-      fn.params.isEmpty = true →
-        ∀ index,
-          step.module.fns[index]? = some fn →
-            ∀ sym ∈ fn.body.callees,
-              sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ names := by
+    {step : CompileStep} (after : step.After toolchain units') :
+    ∀ {index fn},
+      step.module.fns[index]? = some fn →
+        fn.params.isEmpty = true →
+        ∀ sym ∈ fn.body.callees,
+          sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ declaredSymbols units' := by
   obtain ⟨_, facts⟩ := after.compiles.facts
-  intro fn fnMember plain index found sym called
-  rcases facts.callees (facts.concrete ⟨fn, fnMember, plain⟩) index fn found sym called with
+  intro index fn found plain sym called
+  rcases
+    facts.callees (facts.concrete ⟨fn, List.mem_of_getElem? found, plain⟩) index fn found sym
+      called with
     before | ⟨decl, member, named, -⟩
   · exact Or.inl before
   · refine Or.inr ?_
-    rw [← earlierNames, declaredSymbols, ← named]
+    rw [declaredSymbols, ← named]
     exact List.mem_map_of_mem (after.imports decl member)
 
 /-- **Each separate compilation produces a list of compiles with the program's meanings**: every
@@ -254,7 +254,6 @@ public theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core
     have known := mean (by rwa [earlierNames])
     have fresh : ∀ sym ∈ stepNames steps, sym ∉ step.module.fns.map (·.name) :=
       fun sym earlier mine => disjoint sym earlier sym mine rfl
-    have callsEarlier := step_calls_earlier after earlierNames
     refine
       ⟨fun oracle s member fn fnMember plain => ?_, fun s member fn fnMember plain sym called => ?_⟩
     · simp only [List.mem_append, List.mem_singleton] at member
@@ -271,21 +270,22 @@ public theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core
           extendEnv_self (width := toolchain.width) (oracle := oracle) (before := _) distinctModule
             (fun index g found sym called => ?_) fn fnMember
         exact
-          (callsEarlier g (List.mem_of_getElem? found)
-                (facts.concrete ⟨fn, fnMember, plain⟩ g (List.mem_of_getElem? found)) index found
-                sym called).imp_right
-            (fresh sym)
+          (step_calls_earlier after found
+                (facts.concrete ⟨fn, fnMember, plain⟩ g (List.mem_of_getElem? found)) sym
+                called).imp_right
+            fun h => fresh sym (by rwa [← earlierNames])
     · simp only [stepNames, List.flatMap_append, List.mem_append]
       simp only [List.mem_append, List.mem_singleton] at member
       rcases member with earlier | rfl
       · exact Or.inl (known.callees s earlier fn fnMember plain sym called)
       · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
-        rcases callsEarlier fn fnMember plain index found sym called with before | earlier
+        rcases step_calls_earlier after found plain sym called with before | earlier
         · rw [List.map_take] at before
           exact
             Or.inr
               (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _, List.mem_of_mem_take before⟩)
-        · exact Or.inl earlier
+        · rw [earlierNames] at earlier
+          exact Or.inl earlier
 
 /-! ## What the link checks -/
 

@@ -1548,33 +1548,44 @@ private theorem realisesWithin_of_core (fn : FnBuild program) {core : Core.FnMea
   rw [RealisesWithin, ProgramCode.site, kind]
   exact hneed
 
+/-- Inputs for proving the sized-cost realisation clause of `FnBuild.realises`. This is a mix:
+`fn` is data and the remaining fields are proof-only evidence. -/
+private structure SizedRealiseCtx (program : ProgramCode L) where
+  /-- target soundness facts -/
+  proved : L.Facts
+  /-- the compiled function build -/
+  fn : FnBuild program
+  /-- compilation and callee realisation facts for `fn` -/
+  env : FnEnv program fn
+  /-- `program.core fn.src.name` fits `fn.src.sig` -/
+  typed : TypeSound.MeaningFits fn.src.sig (program.core fn.src.name) L.width
+
 /-- A function with a declared size cost realises its size-restricted canonical meaning within the
 evaluated bound. -/
-private theorem realises_sized (proved : L.Facts) (fn : FnBuild program) (env : FnEnv program fn)
-    (typed : TypeSound.MeaningFits fn.src.sig (program.core fn.src.name) L.width) :
+private theorem realises_sized (ctx : SizedRealiseCtx program) :
     ∀ b,
-      program.symbolSized fn.src.name = some b →
+      program.symbolSized ctx.fn.src.name = some b →
         ∀ addr,
-          program.symbolAddr fn.src.name = some addr →
+          program.symbolAddr ctx.fn.src.name = some addr →
             ∀ (allowed : List (List (Option Nat))) (n : Nat),
               (∀ bounds ∈ allowed, ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
-                RealisesWithin (program.site addr fn.src.name) (some n)
+                RealisesWithin (program.site addr ctx.fn.src.name) (some n)
                   fun _ _ world args mem outcome =>
-                  canonicalCalls L.width (fun _ => (program.core fn.src.name).restrict allowed)
-                      program.sigs fn.src.name world (program.hbits.symm ▸ args) mem =
+                  canonicalCalls L.width (fun _ => (program.core ctx.fn.src.name).restrict allowed)
+                      program.sigs ctx.fn.src.name world (program.hbits.symm ▸ args) mem =
                     some (program.hbits.symm ▸ outcome) := by
   intro b isSized addr found allowed n le
-  have sameSig : fn.core.sig = fn.src.sig := by rw [fn.inlined]
-  obtain ⟨own, isOwn, ownLe⟩ := fn.sized b isSized
-  have hsized := fn.coreWithinSized proved env isOwn
+  have sameSig : ctx.fn.core.sig = ctx.fn.src.sig := by rw [ctx.fn.inlined]
+  obtain ⟨own, isOwn, ownLe⟩ := ctx.fn.sized b isSized
+  have hsized := ctx.fn.coreWithinSized ctx.proved ctx.env isOwn
   rw [sameSig] at hsized
   have narrowed :
     RealisesCore
-      { env := program.env, code := (program.paddedPlacementAt fn.addr).code,
-        addr := (program.paddedPlacementAt fn.addr).codeBase,
-        need := L.stackNeed (program.paddedPlacementAt fn.addr) fn.allocated, sig := fn.src.sig,
-        hbits := program.hbits }
-      (some n) ((program.core fn.src.name).restrict allowed) := by
+      { env := program.env, code := (program.paddedPlacementAt ctx.fn.addr).code,
+        addr := (program.paddedPlacementAt ctx.fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt ctx.fn.addr) ctx.fn.allocated,
+        sig := ctx.fn.src.sig, hbits := program.hbits }
+      (some n) ((program.core ctx.fn.src.name).restrict allowed) := by
     refine hsized.narrow fun vals world r _ h => ?_
     obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some h
     refine ⟨full, fun b' isN => ?_⟩
@@ -1586,8 +1597,8 @@ private theorem realises_sized (proved : L.Facts) (fn : FnBuild program) (env : 
         Nat.le_trans (ownLe (vals.map Core.Val.size))
           (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe)⟩
   exact
-    realisesWithin_of_core fn
-      ((typed.mono fun vals world r free h => (Core.FnMeaning.restrict_some h).1).representable
+    realisesWithin_of_core ctx.fn
+      ((ctx.typed.mono fun vals world r free h => (Core.FnMeaning.restrict_some h).1).representable
         L.width)
       narrowed addr found
 
@@ -1650,7 +1661,7 @@ public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFac
       appends := appends
       refFree := fun passed world r free called =>
         TypeSound.fn_refFree premises passed world r free (inlined passed world r free called)
-      sized := realises_sized proved fn ⟨facts, callees⟩ typed }
+      sized := realises_sized ⟨proved, fn, ⟨facts, callees⟩, typed⟩ }
 
 end FnBuild
 

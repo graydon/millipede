@@ -639,7 +639,7 @@ private theorem allocated_stage {parts : UnitParts L.toolchain} {flatModule : Fl
       ⟨(runFn_keeps ⟨L.kit.conv, servFn, alloc, L.wordBits⟩ hRun).1.trans
           (serviceLowerFn_name hServ),
         List.mem_of_getElem? hFlat, hBack⟩
-  exact sLow.comp ⟨rfl, rfl⟩ sAlloc
+  exact sLow.comp rfl rfl sAlloc
 
 /-- A concrete function of a compiled module has a lowered, backend-compiled, and placed
 `FnCodeStage`. -/
@@ -717,16 +717,16 @@ private theorem foldr_max_le {α : Type} {f g : α → Nat} :
 private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index addr : Nat}
     (setting : UnitSetting program step) (compiled : Compiled step parts)
     (fnAt : Compiled.At step parts index)
-    (hReady :
-      fnAt.fn.core ∈ parts.rewritten.fns ∧ program.symbolStack fnAt.src.name = fnAt.decl.stack) :
+    (hStack : program.symbolStack fnAt.src.name = fnAt.decl.stack) :
     L.stackNeed (program.placementAt addr) fnAt.fn.allocated ≤
       program.symbolStack fnAt.src.name := by
   have facts := Driver.compiledFn_facts fnAt.compiled
+  have coreMem : fnAt.fn.core ∈ parts.rewritten.fns := (Driver.compiledFn_core fnAt.compiled).2.2
   refine
     Nat.le_trans (Nat.le_of_eq (stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated))
       (Nat.le_trans (Nat.add_le_add_left (foldr_max_le fun sym member => ?_) _)
         (Nat.le_trans (Nat.le_of_eq (declare_stack fnAt.declared).symm)
-          (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq hReady.2.symm))))
+          (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq hStack.symm))))
   cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
   | some d => simpa [found] using Nat.le_of_eq (setting.known_decl found).2.1
   | none =>
@@ -738,7 +738,7 @@ private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index addr : Nat}
       rw [dfound] at found
       cases found
     · have imp :=
-        Driver.cImports_externs compiled.stepFacts.cImports ⟨fnAt.fn.core, hReady.1, extern⟩
+        Driver.cImports_externs compiled.stepFacts.cImports ⟨fnAt.fn.core, coreMem, extern⟩
       exact Nat.le_of_eq (setting.cStack sym imp)
     · exact setting.placed.services.stackLe sym hSvc
 
@@ -877,7 +877,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
         dataAligned := stage.dataAligned
         dataFits := stage.dataFits
         callSigs := fnBuild_callSigs setting compiled fnAt
-        stack := fnBuild_stack setting compiled fnAt ⟨coreMem, declFacts.2.1⟩
+        stack := fnBuild_stack setting compiled fnAt declFacts.2.1
         declared := hDeclared
         codeLength := hCodeLen
         cost := fun n h =>

@@ -527,14 +527,14 @@ private theorem prologue_keptRegs {rootBytes top : Nat} {start entered storedSta
 /-- A state with `sp` equal to `BitVec.ofNat 64 addr` in `[lo, hi]` with `hi < 2 ^ 63` satisfies
 `SpIn lo hi`. -/
 private theorem spIn_ofNat {lo hi addr : Nat} {st : MachState}
-    (held : st.regs .sp = some (BitVec.ofNat 64 addr)) (hBounds : lo ≤ addr ∧ addr ≤ hi)
+    (held : st.regs .sp = some (BitVec.ofNat 64 addr)) (hLo : lo ≤ addr) (hHiLo : addr ≤ hi)
     (hHi : hi < 2 ^ 63) : target.SpIn lo hi st := by
   have hNat := SelTarget.ofNat_toNat_of_lt (wordBits := 64) (n := addr) (by omega)
   refine ⟨_, held, ?_, ?_⟩
   · rw [hNat]
-    exact hBounds.1
+    exact hLo
   · rw [hNat]
-    exact hBounds.2
+    exact hHiLo
 
 /-- The reactor's prologue runs straight within the frame, zeroing registers and the root. -/
 public theorem prologue_runsIn {rootBytes top stackLow : Nat} {start : MachState}
@@ -573,7 +573,7 @@ public theorem prologue_runsIn {rootBytes top stackLow : Nat} {start : MachState
             simp [execBasic, final, storedSp]
             rfl)
           (by simp [final, MachState.setReg])).runsIn
-      (spIn_ofNat storedSp ⟨Nat.le_refl _, by omega⟩ hbelow)
+      (spIn_ofNat storedSp (Nat.le_refl _) (by omega) hbelow)
   have hProRun :
     target.RunsIn (top - reactorStack rootBytes) top (prologue rootBytes) start final := by
     rw [show
@@ -583,9 +583,9 @@ public theorem prologue_runsIn {rootBytes top stackLow : Nat} {start : MachState
               (zeroRoot rootBytes ++ [.addImm .x0 .sp 0]))
         from by simp [prologue]]
     exact
-      (zrun.runsIn (spIn_ofNat ready.sp ⟨by omega, Nat.le_refl _⟩ hbelow)).append
+      (zrun.runsIn (spIn_ofNat ready.sp (by omega) (Nat.le_refl _) hbelow)).append
         (enterOut.run.append
-          ((zeroOut.run.runsIn (spIn_ofNat enterOut.sp ⟨Nat.le_refl _, by omega⟩ hbelow)).append
+          ((zeroOut.run.runsIn (spIn_ofNat enterOut.sp (Nat.le_refl _) (by omega) hbelow)).append
             addRun))
   exact
     ⟨final, hProRun, zeroOut.exitStatus.trans enterOut.exitStatus, by
@@ -720,6 +720,84 @@ private theorem frameHoldsRoot (rootBytes : Nat) : rootBytes ≤ reactorStack ro
   simp only [roundUp16]
   omega
 
+/-- Executing `add x0, sp, #0` in a reactor frame loads `rootAddr` into `x0`. -/
+private theorem a64_argMoveStep {run : HeadlineRun} {code : ReactorCode link run}
+    {state : MachState} (frame : code.InFrame state) :
+    ∃ mid, ArgMoveOut code .x0 (.addImm .x0 .sp 0) state mid := by
+  have sp : state.regs .sp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
+  let moved : MachState := state.setReg .x0 (BitVec.ofNat 64 (run.rootAddr link))
+  refine
+    ⟨moved, by simp [target, execBasic, moved, MachState.setReg, sp], ?_, by
+      simp [moved, MachState.setReg], rfl, rfl⟩
+  refine
+    ⟨frame.running, by simp [moved, MachState.setReg, sp], fun r member => ?_, frame.stack, fun _ =>
+      rfl, frame.code⟩
+  have hne := (by decide : ∀ r ∈ target.keptRegs, r ≠ .x0) r member
+  simp only [moved, MachState.setReg, hne, ↓reduceIte]
+  exact frame.kept r member
+
+/-- Running the AArch64 reactor prologue from `startState run.loaded` satisfies `PrologueRunSpec`. -/
+private theorem a64_prologueRuns {run : HeadlineRun} (code : ReactorCode link run)
+    (hLoaded : Loader.StackPlaced 0 run.config run.loaded link.stackMaxTop) :
+    ∃ final,
+      PrologueRunSpec (L := link) run (prologue (run.rootBytes link.width)) .x0 true final := by
+  have info := StackInfo.ofPlaced hLoaded
+  have hbelow : run.config.stackTop ≤ 2 ^ 47 := info.below
+  have hsized := info.sized
+  have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
+    code.initCode.fits
+  have hstack := startStack_writable hsized info.writable
+  obtain ⟨final, whole⟩ :=
+    prologue_runsIn (rootBytes := run.rootBytes) (top := run.config.stackTop) (stackLow :=
+      run.stackLow) (start := startState run.loaded)
+      { sp := by simp [startState, info.pointer]
+        aligned := info.topAligned
+        below := by omega
+        frame := by
+          simp only [HeadlineRun.stackLow]
+          omega
+        stack := hstack }
+  exact
+    ⟨final, whole.run, whole.exitStatus, whole.sp, whole.kept, whole.regions, fun _ => rfl,
+      whole.world, whole.rootZero, fun _ => whole.x0⟩
+
+/-- The loop label takes zero bytes, so `loopPc` and `loopPc + 1` share one address. -/
+private theorem a64_labelAddrEq {run : HeadlineRun} (code : ReactorCode link run) :
+    SelTarget.codeAddr code.placement code.asm
+        ((prologue (run.rootBytes link.width)).length + 0 + 1) link.wordBits =
+      SelTarget.codeAddr code.placement code.asm
+        ((prologue (run.rootBytes link.width)).length + 0 + 2) link.wordBits := by
+  have labelAt :
+    (reactorInstrs run.stub)[(prologue run.rootBytes).length + 1]? = some (.label 0) := by
+    rw [reactorInstrs_eq, List.getElem?_append_right (by simp)]
+    simp
+  have h :=
+    FixedAsm.codeAddr_succ ⟨_, _, (placedFixed (code.placed code.codeIn)).assembled⟩ ⟨_, _, labelAt⟩
+      code.placement
+  simp only [fixedAsm] at h
+  exact (by simpa using h.symm)
+
+/-- One step from the AArch64 loop back-branch returns to the loop label address. -/
+private theorem a64_loopBack {run : HeadlineRun} (code : ReactorCode link run) (state : MachState)
+    (frame : code.InFrame state)
+    (atRet :
+      link.pc state =
+        SelTarget.codeAddr code.placement code.asm
+          ((prologue (run.rootBytes link.width)).length + 0 + 4) link.wordBits) :
+    link.RunsToIn (run.env link) state
+      (link.withPc state
+        (SelTarget.codeAddr code.placement code.asm
+          ((prologue (run.rootBytes link.width)).length + 0 + 1) link.wordBits))
+      1 :=
+  codeStep (code := ⟨run.env link, code.placement, reactorInstrs run.stub, code.asm⟩) (next :=
+    ⟨(prologue run.rootBytes).length + 1, state⟩) ⟨code.placed frame.code, frame.running, atRet⟩
+    (by
+      have jumpAt :
+        (reactorInstrs run.stub)[(prologue run.rootBytes).length + 4]? = some (.b 0) := by
+        rw [reactorInstrs_eq, List.getElem?_append_right (by simp)]
+        simp
+      simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop])
+
 /-- Shared `ReactorRunSpec` for Linux AArch64. -/
 private def reactorRunSpec : ReactorRunSpec link where
   laws := laws
@@ -727,14 +805,19 @@ private def reactorRunSpec : ReactorRunSpec link where
   oneStep := oneStep
   facts := link_facts
   isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
-  frameBounds :=
-    ⟨frameHoldsRoot, fun rootBytes => by
-      show (16 + roundUp16 rootBytes) % 16 = 0
-      simp only [roundUp16]
-      omega, by decide⟩
+  frameHoldsRoot := frameHoldsRoot
+  stubStack_mod16 rootBytes := by
+    show (16 + roundUp16 rootBytes) % 16 = 0
+    simp only [roundUp16]
+    omega
+  retBytes_le := by decide
   argReg := .x0
   argReg_at0 := rfl
-  startProps loaded := ⟨rfl, rfl, by simp [startState], rfl, rfl⟩
+  startRunning _ := rfl
+  startWorld _ := rfl
+  startSp loaded := by simp [startState]
+  startPc _ := rfl
+  startMem _ := rfl
   initPreloaded := true
   prefixInstrs := prologue
   argMoveInstr := .addImm .x0 .sp 0
@@ -746,63 +829,16 @@ private def reactorRunSpec : ReactorRunSpec link where
     rw [reactorInstrs_eq]
     simp only [↓reduceIte, List.append_nil]
     rfl
-  argMoveStep {run code state} frame := by
-    have sp : state.regs .sp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
-    let moved : MachState := state.setReg .x0 (BitVec.ofNat 64 (run.rootAddr link))
-    refine
-      ⟨moved, by simp [target, execBasic, moved, MachState.setReg, sp], ?_, by
-        simp [moved, MachState.setReg], rfl, rfl⟩
-    refine
-      ⟨frame.running, by simp [moved, MachState.setReg, sp], fun r member => ?_, frame.stack,
-        fun _ => rfl, frame.code⟩
-    have hne := (by decide : ∀ r ∈ target.keptRegs, r ≠ .x0) r member
-    simp only [moved, MachState.setReg, hne, ↓reduceIte]
-    exact frame.kept r member
-  prologueRuns {run} _ code _ hLoaded := by
-    have info := StackInfo.ofPlaced hLoaded
-    have hbelow : run.config.stackTop ≤ 2 ^ 47 := info.below
-    have hsized := info.sized
-    have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
-      code.initCode.fits
-    have hstack := startStack_writable hsized info.writable
-    obtain ⟨final, whole⟩ :=
-      prologue_runsIn (rootBytes := run.rootBytes) (top := run.config.stackTop) (stackLow :=
-        run.stackLow) (start := startState run.loaded)
-        { sp := by simp [startState, info.pointer]
-          aligned := info.topAligned
-          below := by omega
-          frame := by
-            simp only [HeadlineRun.stackLow]
-            omega
-          stack := hstack }
-    exact
-      ⟨final, whole.run, whole.exitStatus, whole.sp, whole.kept, whole.regions, fun _ => rfl,
-        whole.world, whole.rootZero, fun _ => whole.x0⟩
-  stepsLe rootBytes :=
-    ⟨by
-      show (prologue rootBytes).length + 1 ≤ (reactorSteps rootBytes).1
-      simp only [reactorSteps, prologue, pushRecord, zeroRoot_length, zeroedRegs,
-        List.length_append, List.length_map, List.length_cons, List.length_nil]
-      omega, Nat.le_refl 3⟩
-  labelAddrEq {run} code := by
-    have labelAt :
-      (reactorInstrs run.stub)[(prologue run.rootBytes).length + 1]? = some (.label 0) := by
-      rw [reactorInstrs_eq, List.getElem?_append_right (by simp)]
-      simp
-    have h :=
-      FixedAsm.codeAddr_succ ⟨_, _, (placedFixed (code.placed code.codeIn)).assembled⟩
-        ⟨_, _, labelAt⟩ code.placement
-    simp only [fixedAsm] at h
-    exact (by simpa using h.symm)
-  loopBack {run} code state frame atRet :=
-    codeStep (code := ⟨run.env link, code.placement, reactorInstrs run.stub, code.asm⟩) (next :=
-      ⟨(prologue run.rootBytes).length + 1, state⟩) ⟨code.placed frame.code, frame.running, atRet⟩
-      (by
-        have jumpAt :
-          (reactorInstrs run.stub)[(prologue run.rootBytes).length + 4]? = some (.b 0) := by
-          rw [reactorInstrs_eq, List.getElem?_append_right (by simp)]
-          simp
-        simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop])
+  argMoveStep := a64_argMoveStep
+  prologueRuns _ code _ hLoaded := a64_prologueRuns code hLoaded
+  initStepsLe rootBytes := by
+    show (prologue rootBytes).length + 1 ≤ (reactorSteps rootBytes).1
+    simp only [reactorSteps, prologue, pushRecord, zeroRoot_length, zeroedRegs, List.length_append,
+      List.length_map, List.length_cons, List.length_nil]
+    omega
+  stepStepsLe _ := Nat.le_refl 3
+  labelAddrEq := a64_labelAddrEq
+  loopBack := a64_loopBack
 
 /-- AArch64 runs its own reactor from the initial loader state through `init` and the `step`
 loop. -/

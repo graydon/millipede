@@ -124,16 +124,25 @@ public structure CallEntersSite (code : ReactorCode L run) (callee : Callee) (st
       L.kit.conv.args[0]? = some r ∧
         L.regs state r = some (BitVec.ofNat L.wordBits (run.rootAddr L))
 
+/-- Proof-only stack-pointer and return-slot arithmetic bounds for `call_enters`. -/
+private structure CallEntersBounds (L : LinkTarget) (run : HeadlineRun) : Prop where
+  /-- `BitVec.ofNat` of `rootAddr` does not wrap -/
+  rootNat : (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L
+  /-- `entrySp` represents `rootAddr - retBytes` without wrapping -/
+  entrySpNat : (run.entrySp L).toNat = run.rootAddr L - L.retBytes
+  /-- `retBytes` fits below `rootAddr` -/
+  room : L.retBytes ≤ run.rootAddr L
+  /-- at least 8 bytes lie below the return slot -/
+  above8 : 8 ≤ run.rootAddr L - L.retBytes
+  /-- the return slot starts at or above `stackLow` -/
+  lowLe : run.stackLow ≤ run.rootAddr L - L.retBytes
+  /-- the return slot ends within the stack region -/
+  hiLe :
+    run.rootAddr L - L.retBytes + L.retBytes ≤ run.stackLow + (run.config.stackTop - run.stackLow)
+
 /-- Stack-pointer and return-slot arithmetic facts for `call_enters`. -/
 private theorem call_enters_bounds {code : ReactorCode L run} {callee : Callee}
-    (env : CallEntersEnv L run) (reaches : code.CallReaches callee) :
-    (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L ∧
-      (run.entrySp L).toNat = run.rootAddr L - L.retBytes ∧
-      L.retBytes ≤ run.rootAddr L ∧
-      8 ≤ run.rootAddr L - L.retBytes ∧
-      run.stackLow ≤ run.rootAddr L - L.retBytes ∧
-      run.rootAddr L - L.retBytes + L.retBytes ≤
-        run.stackLow + (run.config.stackTop - run.stackLow) := by
+    (env : CallEntersEnv L run) (reaches : code.CallReaches callee) : CallEntersBounds L run := by
   have := env.fits.belowBits
   have := env.fits.root
   have := env.fits.frame
@@ -154,27 +163,22 @@ the root up, and the stack pointer stays between the callee's entry and the root
 public theorem call_enters (env : CallEntersEnv L run) (code : ReactorCode L run) {callee : Callee}
     {state : L.State} {pc : Nat} (site : CallEntersSite code callee state pc) :
     ∃ entry, CallEntersOutcome code callee state pc entry := by
-  obtain ⟨rootNat, entrySpNat, hB⟩ := call_enters_bounds env site.reaches
-  obtain ⟨hRoom, hAbove8, hWr⟩ := hB
-  obtain ⟨hLow, hHi⟩ := hWr
-  have placed :
-    L.Placed (run.env L) code.placement (L.reactorInstrs (run.stub L.width)) code.asm
-      (L.mem state) :=
-    ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, site.frame.code⟩
-  have writable :
-    (L.mem state).writable ((BitVec.ofNat L.wordBits (run.rootAddr L)).toNat - L.retBytes)
-        L.retBytes =
-      true := by
-    rw [rootNat]
-    exact Backend.SelTarget.writable_sub site.frame.stack hLow hHi
+  have b := call_enters_bounds env site.reaches
   obtain ⟨entry, stepped, hStep⟩ :=
     env.patterns.call_step (run.env L) code.placement _ code.asm state pc callee.sym callee.addr
-      (BitVec.ofNat L.wordBits (run.rootAddr L)) placed site.getAt site.atCall site.frame.running
-      site.reaches.placed site.reaches.noC site.frame.sp
+      (BitVec.ofNat L.wordBits (run.rootAddr L))
+      ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, site.frame.code⟩
+      site.getAt site.atCall site.frame.running site.reaches.placed site.reaches.noC site.frame.sp
       (by
-        rw [rootNat]
+        rw [b.rootNat]
         exact env.aligned)
-      (by rwa [rootNat]) writable site.frame.defined
+      (by
+        rw [b.rootNat]
+        exact b.room)
+      (by
+        rw [b.rootNat]
+        exact Backend.SelTarget.writable_sub site.frame.stack b.lowLe b.hiLe)
+      site.frame.defined
   obtain ⟨pcEntry, spEntry, hStep⟩ := hStep
   obtain ⟨retAt, keptAll, hStep⟩ := hStep
   obtain ⟨bytes, regions, hStep⟩ := hStep
@@ -190,28 +194,30 @@ public theorem call_enters (env : CallEntersEnv L run) (code : ReactorCode L run
   have hRetLe := env.retBytes_le
   have hCalFits := site.reaches.fits
   have hCalAbove := site.reaches.above
+  have hRoom := b.room
+  have hAbove8 := b.above8
   refine
     ⟨entry, stepped, ?_, world, ?_,
-      call_enters_spWithin stepped site.frame.sp spEntry ⟨rootNat, entrySpNat⟩⟩
+      call_enters_spWithin stepped site.frame.sp spEntry ⟨b.rootNat, b.entrySpNat⟩⟩
   · refine
       ⟨⟨pcEntry, exit, spEntry, ?_, retAt, call_enters_argsIn argAt argHeld (keptAll false),
           fun r member => by
           rw [keptAll false r (.inr member)]
           exact site.frame.kept r member, ⟨?_, ?_⟩, ?_⟩,
         defined, stackWritable, site.frame.code.of_kept (env.laws.step_kept _ _ _ stepped)⟩
-    · rw [entrySpNat]
+    · rw [b.entrySpNat]
       omega
-    · rw [entrySpNat]
+    · rw [b.entrySpNat]
       omega
-    · rw [entrySpNat, Nat.sub_add_cancel hRoom]
+    · rw [b.entrySpNat, Nat.sub_add_cancel hRoom]
       exact Backend.SelTarget.writable_sub stackWritable (by omega) (by omega)
-    · rw [entrySpNat]
+    · rw [b.entrySpNat]
       omega
   · intro a aboveRoot
     exact
       bytes a
         (by
-          simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not, rootNat]
+          simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not, b.rootNat]
           omega)
 
 end ReactorCode
@@ -274,22 +280,27 @@ public structure ReactorRunSpec (L : LinkTarget) where
   facts : LinkTarget.Facts L
   /-- evidence that `L` targets Linux ELF -/
   isElfLinux : IsElfLinux L
-  /-- frame holds root, is 16-byte aligned, and `retBytes ≤ 8` -/
-  frameBounds :
-    (∀ rootBytes, rootBytes ≤ L.stubStack rootBytes) ∧
-      (∀ rootBytes, L.stubStack rootBytes % 16 = 0) ∧ L.retBytes ≤ 8
+  /-- the reactor frame holds the root -/
+  frameHoldsRoot : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes
+  /-- the reactor frame size is a multiple of 16 bytes -/
+  stubStack_mod16 : ∀ rootBytes, L.stubStack rootBytes % 16 = 0
+  /-- return-address stack slot is at most 8 bytes -/
+  retBytes_le : L.retBytes ≤ 8
   /-- first C-ABI argument register receiving the root address -/
   argReg : L.Reg
   /-- `argReg` is argument register 0 -/
   argReg_at0 : L.kit.conv.args[0]? = some argReg
-  /-- initial state properties of `L.start loaded` -/
-  startProps :
-    ∀ loaded,
-      L.exitStatus (L.start loaded) = none ∧
-        L.world (L.start loaded) = [] ∧
-        L.regs (L.start loaded) L.sp = some (BitVec.ofNat L.wordBits loaded.stackPointer) ∧
-        L.pc (L.start loaded) = BitVec.ofNat L.wordBits loaded.entry ∧
-        L.mem (L.start loaded) = loaded.memory
+  /-- initial state is running -/
+  startRunning : ∀ loaded, L.exitStatus (L.start loaded) = none
+  /-- initial state has an empty world -/
+  startWorld : ∀ loaded, L.world (L.start loaded) = []
+  /-- initial state sets `sp` to `loaded.stackPointer` -/
+  startSp :
+    ∀ loaded, L.regs (L.start loaded) L.sp = some (BitVec.ofNat L.wordBits loaded.stackPointer)
+  /-- initial state sets `pc` to `loaded.entry` -/
+  startPc : ∀ loaded, L.pc (L.start loaded) = BitVec.ofNat L.wordBits loaded.entry
+  /-- initial state memory equals `loaded.memory` -/
+  startMem : ∀ loaded, L.mem (L.start loaded) = loaded.memory
   /-- whether the prologue prefix already loads `rootAddr` into `argReg` before calling `init` -/
   initPreloaded : Bool
   /-- prologue prefix instructions placed at index 0 of `reactorInstrs` -/
@@ -321,12 +332,12 @@ public structure ReactorRunSpec (L : LinkTarget) where
             Loader.StackPlaced 0 run.config run.loaded L.stackMaxTop →
             ∃ final,
               PrologueRunSpec run (prefixInstrs (run.rootBytes L.width)) argReg initPreloaded final
-  /-- prologue plus first call fit in `(L.stubSteps rootBytes).1`, and loop round budget ≥ 3 -/
-  stepsLe :
+  /-- prologue plus first call fit in `(L.stubSteps rootBytes).1` -/
+  initStepsLe :
     ∀ rootBytes,
-      (prefixInstrs rootBytes).length + (if initPreloaded then 1 else 2) ≤
-          (L.stubSteps rootBytes).1 ∧
-        3 ≤ (L.stubSteps rootBytes).2
+      (prefixInstrs rootBytes).length + (if initPreloaded then 1 else 2) ≤ (L.stubSteps rootBytes).1
+  /-- loop round budget is at least 3 steps -/
+  stepStepsLe : ∀ rootBytes, 3 ≤ (L.stubSteps rootBytes).2
   /-- the loop label takes zero bytes, so `loopPc` and `loopPc + 1` share one address -/
   labelAddrEq :
     ∀ {run : HeadlineRun} (code : ReactorCode L run),
@@ -415,17 +426,17 @@ private theorem inFrame_withPc (spec : ReactorRunSpec L) {run : HeadlineRun}
 private theorem stackFits (spec : ReactorRunSpec L) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run :=
   code.stackFits_of
-    (ReactorCode.StackBoundsReady.linux spec.facts spec.frameBounds.1 spec.isElfLinux) assumptions
+    (ReactorCode.StackBoundsReady.linux spec.facts spec.frameHoldsRoot spec.isElfLinux) assumptions
 
 /-- Every `ReactorRunSpec` satisfies `ReactorCode.CallEntersEnv` for any valid `HeadlineRun`. -/
 private theorem callEntersEnv (spec : ReactorRunSpec L) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) :
     ReactorCode.CallEntersEnv L run := by
   have hTop := (load_stack (L := L) assumptions.loads spec.isElfLinux).1
-  have hMod := spec.frameBounds.2.1 (run.rootBytes L.width)
+  have hMod := spec.stubStack_mod16 (run.rootBytes L.width)
   have fits := spec.stackFits assumptions code
   have hRoot := fits.root
-  refine ⟨spec.laws, spec.patterns, fits, ?_, spec.frameBounds.2.2⟩
+  refine ⟨spec.laws, spec.patterns, fits, ?_, spec.retBytes_le⟩
   simp only [HeadlineRun.rootAddr] at hRoot ⊢
   omega
 
@@ -565,10 +576,8 @@ private theorem liftPrefix {run : HeadlineRun} (assumptions : run.Assumptions L.
   have fits := spec.stackFits assumptions code
   have hLoaded := load_stack (L := L) assumptions.loads spec.isElfLinux
   obtain ⟨final, pro⟩ := spec.prologueRuns assumptions code fits hLoaded
-  obtain ⟨hRun0, _, hStartTail⟩ := spec.startProps run.loaded
-  obtain ⟨_, hPc0, hMem0⟩ := hStartTail
   have hStartCode : L.CodeIn (run.env L) (L.mem (L.start run.loaded)) code.placement.code := by
-    rw [hMem0]
+    rw [spec.startMem]
     exact code.codeIn
   let pref := spec.prefixInstrs (run.rootBytes L.width)
   obtain ⟨steps1, hFewer1, hPair1⟩ :=
@@ -577,12 +586,13 @@ private theorem liftPrefix {run : HeadlineRun} (assumptions : run.Assumptions L.
         run.config.stackTop⟩)
       (slice := ⟨pref, 0, L.start run.loaded, final⟩)
       ⟨pro.runsIn, spec.prefixAt _,
-        ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, hStartCode⟩, hRun0⟩
+        ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, hStartCode⟩,
+        spec.startRunning _⟩
   obtain ⟨hRan1, hWithin1⟩ := hPair1
   have hStart :
     L.withPc (L.start run.loaded) (codeAddr code.placement code.asm 0 L.wordBits) =
       L.start run.loaded := by
-    rw [code.start, ← hPc0, spec.laws.withPc_pc]
+    rw [code.start, ← spec.startPc, spec.laws.withPc_pc]
   rw [hStart, Nat.zero_add] at hRan1
   rw [hStart] at hWithin1
   have hKept := MemKept.of_stepN spec.laws steps1 hRan1
@@ -592,7 +602,8 @@ private theorem liftPrefix {run : HeadlineRun} (assumptions : run.Assumptions L.
       ⟨⟨steps1, hFewer1, hRan1,
           spec.inFrame_withPc
             ⟨pro.running, pro.sp, pro.kept,
-              stack_writable_of_regions hLoaded (pro.regions.trans (congrArg Memory.regions hMem0)),
+              stack_writable_of_regions hLoaded
+                (pro.regions.trans (congrArg Memory.regions (spec.startMem _))),
               pro.defined, hStartCode.of_kept hKept⟩
             _,
           pro, hWithin1⟩⟩⟩
@@ -661,7 +672,7 @@ private theorem initEnters_of {run : HeadlineRun} (assumptions : run.Assumptions
   have := lp.fewer
   have := ent.pos
   have := (spec.stackFits assumptions code).root
-  have := (spec.stepsLe (run.rootBytes L.width)).1
+  have := spec.initStepsLe (run.rootBytes L.width)
   exact
     ⟨lp.steps + steps2, entry, by omega, by omega, by
       rw [Backend.SelTarget.stepN_add, lp.ran, Option.bind_some]
@@ -681,16 +692,15 @@ public def toReactorRun : ReactorRun L where
   stepRet {run} code :=
     codeAddr code.placement code.asm (spec.stepRetPc (run.rootBytes L.width)) L.wordBits
   tailSteps _ := 1
-  frameHoldsRoot := spec.frameBounds.1
+  frameHoldsRoot := spec.frameHoldsRoot
   start {run} assumptions := by
     obtain ⟨_, _, hRest⟩ := load_stack (L := L) assumptions.loads spec.isElfLinux
     obtain ⟨_, hPtr, _⟩ := hRest
-    obtain ⟨hRun, hWorld, hSp, _⟩ := spec.startProps run.loaded
-    exact ⟨hRun, hWorld, by rw [hSp, hPtr]⟩
+    exact ⟨spec.startRunning _, spec.startWorld _, by rw [spec.startSp, hPtr]⟩
   initEnters {run} assumptions code reaches := spec.initEnters_of assumptions code reaches
   stepEnters {run} assumptions code reaches := by
     intro state frame atLoop
-    have hBound := (spec.stepsLe (run.rootBytes L.width)).2
+    have hBound := spec.stepStepsLe (run.rootBytes L.width)
     obtain ⟨steps, entry, ent⟩ :=
       spec.moveAndCall assumptions
         ⟨code, code.step, state, spec.loopPc (run.rootBytes L.width) + 1, reaches, frame,

@@ -507,9 +507,11 @@ private theorem fn_section_witness {layout : Backend.TextLayout} (q : PlacedFnQu
        segFits := lsOut.endLe, slice := lsOut.sliceEq }⟩
 
 /-- Result of slicing a patched `.text` section to a single function's window. This is a mix:
-`own` and `fixesOwn` are data, and the last three fields are proof-only evidence. -/
-private structure FnWindowResult {layout : Backend.TextLayout} {q : PlacedFnQuery l layout}
-    (w : FnSectionWitness l layout q) where
+`w`, `own`, and `fixesOwn` are data, and the last three fields are proof-only evidence. -/
+private structure FnWindowResult (l : LoadedLink) (layout : Backend.TextLayout)
+    (q : PlacedFnQuery l layout) where
+  /-- section and segment placement witness for `q.fn` -/
+  w : FnSectionWitness l layout q
   /-- the function's own relocations -/
   own : List Obj.Reloc
   /-- linker fixes computed from `own` -/
@@ -545,7 +547,7 @@ private theorem relocFix_outside {ctx : SectionPatch} {relocs : List Obj.Reloc} 
 /-- Relocations of `q.fn` shift into its own window of the patched `.text` section, and all other
 relocations of the section lie outside that window. -/
 private theorem fn_window_patchAll {layout : Backend.TextLayout} {q : PlacedFnQuery l layout}
-    (w : FnSectionWitness l layout q) : Nonempty (FnWindowResult w) := by
+    (w : FnSectionWitness l layout q) : Nonempty (FnWindowResult l layout q) := by
   obtain ⟨fixes, fixesOk, bytesIs⟩ := linkedSection_ok w.linked.linked
   have fixesFit := sectionFixes_fit w.linked.fits fixesOk
   have job : (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ w.sec).obj = q.obj := by
@@ -591,7 +593,7 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} {q : PlacedFnQu
         first
         | rfl
         | omega
-  refine ⟨⟨own, fixesOwn, hOwn.1, hBefore.backOk, ?_⟩⟩
+  refine ⟨⟨w, own, fixesOwn, hOwn.1, hBefore.backOk, ?_⟩⟩
   rw [bytesIs, hFixEq,
     window_patchAll
       (fun fix member => by
@@ -608,15 +610,13 @@ private theorem fn_window_patchAll {layout : Backend.TextLayout} {q : PlacedFnQu
 
 /-- `Backend.patchedBytes` produces the same patched bytes as the linker's shifted fixes. -/
 private theorem fn_patchedBytes {layout : Backend.TextLayout} {q : PlacedFnQuery l layout}
-    {w : FnSectionWitness l layout q} (hwin : FnWindowResult w) :
-    ∀ placement : Placement,
-      placement.codeBase = l.bias + (w.sec.addr + q.fn.offset) →
-        placement.symbolAddr = l.symbolAddr →
-        Backend.patchedBytes placement q.fn.asm =
-          some
-            (patchAll q.fn.asm.bytes
-              (hwin.fixesOwn.filterMap (Fix.shiftIn q.fn.offset q.fn.asm.bytes.length))) := by
-  intro placement codeBase symbols
+    (hwin : FnWindowResult l layout q) (placement : Placement)
+    (codeBase : placement.codeBase = l.bias + (hwin.w.sec.addr + q.fn.offset))
+    (symbols : placement.symbolAddr = l.symbolAddr) :
+    Backend.patchedBytes placement q.fn.asm =
+      some
+        (patchAll q.fn.asm.bytes
+          (hwin.fixesOwn.filterMap (Fix.shiftIn q.fn.offset q.fn.asm.bytes.length))) := by
   refine foldlM_patchAll _ ?_ hwin.ownOk hwin.ownFixesOk
   intro r rMem reloc fix sourced fixed
   split at sourced <;> try cases sourced
@@ -630,7 +630,7 @@ private theorem fn_patchedBytes {layout : Backend.TextLayout} {q : PlacedFnQuery
   have ex'Addr := hEx'.addr
   obtain ⟨offsetIs, written⟩ := relocFix_ok fixed
   obtain ⟨relative, fits⟩ := q.relocsOk r rMem
-  simp only [SectionPatch.request, fieldRequest, PatchContext.sectionPatch, w.secObj,
+  simp only [SectionPatch.request, fieldRequest, PatchContext.sectionPatch, hwin.w.secObj,
     ex'Addr] at written
   have width := relocField_length written
   refine ⟨⟨r.offset, fix.field⟩, ?_, fun bytes => ?_⟩
@@ -641,7 +641,7 @@ private theorem fn_patchedBytes {layout : Backend.TextLayout} {q : PlacedFnQuery
       rw [symbols, symbolAddr, ← named, ex'Found]
       rfl
     have place :
-      placement.codeBase + r.offset = l.bias + (w.sec.addr + (q.fn.offset + r.offset)) := by
+      placement.codeBase + r.offset = l.bias + (hwin.w.sec.addr + (q.fn.offset + r.offset)) := by
       rw [codeBase]
       omega
     have moved := relocField_shift (bias := l.bias) (piMoved := true) relative written
@@ -659,8 +659,9 @@ the field's place alike. The address is the bias, a multiple of the page size, p
 address, a multiple of its alignment by `placeRun_aligned`, plus the function's offset. -/
 public theorem fn_placed {layout : Backend.TextLayout} (query : PlacedFnQuery l layout) :
     ∃ addr bytes, FnAt l layout.fnAlign query.fn addr bytes := by
-  obtain ⟨w⟩ := fn_section_witness query
-  obtain ⟨hwin⟩ := fn_window_patchAll w
+  obtain ⟨w0⟩ := fn_section_witness query
+  obtain ⟨hwin⟩ := fn_window_patchAll w0
+  let w := hwin.w
   have bytesLength := linkedSection_length w.linked
   have length : w.bytes.length = w.text.length := by rw [bytesLength, w.secIsText]
   have hFits := w.fnFits
@@ -891,6 +892,49 @@ private theorem elf_symbolAddr_eq {L : LinkTarget} (elf : IsElfLinux L) (ll : Lo
   cases found : List.find? (fun ex => decide (ex.name = sym)) ll.resolution.exports <;>
     simp [Except.toOption, sameFind, found, Nat.add_comm]
 
+/-- Builds a `LoadedImage` for a Linux ELF target from a `LoadedLink`. -/
+private def elfLoadedImageOf {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L)
+    {run : HeadlineRun} {opts : LinkOptions} (ll : LoadedLink)
+    (hOpts : ll.opts = { opts with machine := L.textLayout.machine }) :
+    LoadedImage L {} run.oracle run.entries ll.objects opts ll.image ll.config ll.loaded
+    where
+  code := ll.textCode
+  symbolAddr := ll.symbolAddr
+  symbolAddr_eq built hObj hOpts' hImg sym :=
+    elf_symbolAddr_eq elf ll built hObj (by rw [hOpts, hOpts']) hImg sym
+  entry_symbolAddr := by
+    obtain ⟨okData, okSpec⟩ := link_spec ⟨_, _, _, ll.linked⟩
+    have hres : okData.resolution = ll.resolution :=
+      Except.ok.inj (okSpec.resolved.symm.trans ll.resolved)
+    have hEnt : ll.loaded.entry = ll.bias + okData.entryExport.addr :=
+      (congrArg Loaded.entry ll.loaded_eq).trans (congrArg (ll.bias + ·) okSpec.imageEntry)
+    rw [hEnt]
+    simp only [LoadedLink.symbolAddr, Option.map_eq_some_iff]
+    refine ⟨okData.entryExport, ?_, rfl⟩
+    rw [← hres]
+    have hEntry : ll.opts.entry = opts.entry := by rw [hOpts]
+    simpa [hEntry] using okSpec.entryFound
+  codeIn env hexec :=
+    ll.textCode_in (L := L) (env := env)
+      (fun addr count => by
+        rw [hexec addr count, elf.execAt_eq]
+        rfl)
+      (by
+        rw [hOpts]
+        exact proved.mappingBound_lt)
+  fn_placed position obj fn found placed relocsOk := by
+    have noSvc : fn.name ∉ serviceSymbols L.toolchain := fun h => by
+      simp [serviceSymbols, elf.os_eq, Os.linux] at h
+    obtain ⟨addr, bytes, here⟩ :=
+      ll.fn_placed
+        ⟨position, obj, fn, found, placed, relocsOk, proved.fnAlign_pos, proved.fnAlign_dvd_page⟩
+    exact
+      ⟨addr, bytes,
+        ⟨here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned, noSvc, here.patched,
+          here.piece⟩⟩
+  serviceAddr_lt sym h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
+  serviceRealises _ _ _ _ _ sym h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
+
 /-- Every Linux ELF target satisfies `LinkFormat` for every run. -/
 public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L)
     (run : HeadlineRun) : LinkFormat L run
@@ -903,16 +947,14 @@ public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLin
     rw [hRes]
     exact load_stack (L := L) loads elf
   policyAndImage := by
-    have noSvc : ∀ sym, sym ∉ serviceSymbols L.toolchain := fun sym h => by
-      simp [serviceSymbols, elf.os_eq, Os.linux] at h
     refine
       ⟨{},
         { headroom := fun h => by simpa using h
           boundedZero := fun _ => rfl
           enabledStack := fun _ => Nat.zero_le _
           noDisabledService := fun h => by cases h
-          shadowOk := fun _ _ h _ _ => absurd h (noSvc _) }, fun objects opts image _ hLink hLoad =>
-        ?_⟩
+          shadowOk := fun _ _ h _ _ => by simp [serviceSymbols, elf.os_eq, Os.linux] at h },
+        fun objects opts image _ hLink hLoad => ?_⟩
     have hLinkElf : (ObjectFormat.elf L.textLayout.machine).link objects opts = .ok image := by
       rwa [elf.objectFormat_eq] at hLink
     have hLoadElf :
@@ -929,39 +971,13 @@ public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLin
     have state :=
       (ObjectFormat.elf_verified L.textLayout.machine).loadLinked _ _ _ hLinkElf _ _ hLoadElf
     obtain ⟨disjoint, sized⟩ := Elf.load_mappings (machine := L.textLayout.machine) hLoadElf
-    let ll : LoadedLink :=
-      { objects, opts := { opts with machine := L.textLayout.machine }, image,
-        resolution := okData.resolution, config := run.config, loaded := run.loaded, linked,
-        resolved := okSpec.resolved, state, disjoint, sized,
-        biasAligned := Elf.load_bias_aligned hLoadElf }
-    refine
-      ⟨{  code := ll.textCode
-          symbolAddr := ll.symbolAddr
-          symbolAddr_eq := fun built hObj hOpts hImg sym =>
-            elf_symbolAddr_eq elf ll built hObj (by simp [ll, hOpts]) hImg sym
-          entry_symbolAddr := by
-            have hEnt : run.loaded.entry = ll.bias + okData.entryExport.addr :=
-              (congrArg Loaded.entry ll.loaded_eq).trans (congrArg (ll.bias + ·) okSpec.imageEntry)
-            rw [hEnt]
-            simp only [ll, LoadedLink.symbolAddr, Option.map_eq_some_iff]
-            exact ⟨okData.entryExport, okSpec.entryFound, rfl⟩
-          codeIn := fun env hexec =>
-            ll.textCode_in (L := L) (env := env)
-              (fun addr count => by
-                rw [hexec addr count, elf.execAt_eq]
-                rfl)
-              proved.mappingBound_lt
-          fn_placed := fun position obj fn found placed relocsOk => by
-            obtain ⟨addr, bytes, here⟩ :=
-              ll.fn_placed
-                ⟨position, obj, fn, found, placed, relocsOk, proved.fnAlign_pos,
-                  proved.fnAlign_dvd_page⟩
-            exact
-              ⟨addr, bytes,
-                ⟨here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned, noSvc fn.name,
-                  here.patched, here.piece⟩⟩
-          serviceAddr_lt := fun sym h => absurd h (noSvc sym)
-          serviceRealises := fun _e _o _s _x _c sym h => absurd h (noSvc sym) }⟩
+    exact
+      ⟨elfLoadedImageOf proved elf
+          { objects, opts := { opts with machine := L.textLayout.machine }, image,
+            resolution := okData.resolution, config := run.config, loaded := run.loaded, linked,
+            resolved := okSpec.resolved, state, disjoint, sized,
+            biasAligned := Elf.load_bias_aligned hLoadElf }
+          rfl⟩
 
 /-! ## Generic declaration metadata for service-call targets -/
 
@@ -1401,17 +1417,27 @@ private theorem service_noC (link : RunLink L run steps) (linked : run.CLinked L
     exact placed
   exact linked.osApart sym hSvc addr atBuild below
 
+/-- Proof-only evidence that an exported declaration shadowing an OS service symbol satisfies the
+service policy's stack, sized-cost, and step bounds. -/
+private structure ServiceDeclShadow (link : RunLink L run steps) (d : Core.Decl) : Prop where
+  /-- generic shadowing declaration has zero stack -/
+  stackZero : d.stack = 0
+  /-- generic shadowing declaration has no sized cost -/
+  noSized : d.sizeCost = none
+  /-- return-address slot fits within `d.stack` -/
+  retLe : L.retBytes ≤ d.stack
+  /-- when services are enabled, `d.stack + stackPad` meets `serviceMinStack` -/
+  enabledMin :
+    link.policy.servicesEnabled = true →
+      link.policy.serviceMinStack ≤ d.stack + link.policy.stackPad
+  /-- constant cost meets `serviceSteps` -/
+  stepsLe : link.policy.serviceSteps ≤ d.cost.const
+
 /-- Any exported declaration shadowing an OS service symbol is generic and satisfies the policy's
 stack and step bounds. -/
 private theorem service_decl_shadow (link : RunLink L run steps) (proved : L.Facts) {sym : String}
     {d : Core.Decl} (hf : Core.Decl.find? (CompiledUnit.exports run.units) sym = some d)
-    (hSvc : sym ∈ serviceSymbols L.toolchain) :
-    d.stack = 0 ∧
-      d.sizeCost = none ∧
-      L.retBytes ≤ d.stack ∧
-      (link.policy.servicesEnabled = true →
-        link.policy.serviceMinStack ≤ d.stack + link.policy.stackPad) ∧
-      link.policy.serviceSteps ≤ d.cost.const := by
+    (hSvc : sym ∈ serviceSymbols L.toolchain) : ServiceDeclShadow link d := by
   have hname : d.name = sym := by simpa using List.find?_some hf
   have hSvcD : d.name ∈ serviceSymbols L.toolchain := by
     rw [hname]
@@ -1436,17 +1462,17 @@ theorem serviceProgramSpec (proved : L.Facts) (linked : run.CLinked L) :
     | none =>
       simp only [program, hf, Option.map_none, Option.getD_none]
       exact Nat.le_trans proved.retBytes_le (by decide)
-    | some d => simpa [program, hf] using (link.service_decl_shadow proved hf hSvc).2.2.1
+    | some d => simpa [program, hf] using (link.service_decl_shadow proved hf hSvc).retLe
   stackLe sym hSvc := by
     cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
     | none =>
       simp only [program, hf, Option.map_none, Option.getD_none]
       exact Nat.le_refl _
-    | some d => simp [program, hf, (link.service_decl_shadow proved hf hSvc).1]
+    | some d => simp [program, hf, (link.service_decl_shadow proved hf hSvc).stackZero]
   noSized sym hSvc := by
     cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
     | none => simp [program, hf]
-    | some d => simp [program, hf, (link.service_decl_shadow proved hf hSvc).2.1]
+    | some d => simp [program, hf, (link.service_decl_shadow proved hf hSvc).noSized]
   realises hEn sym hSvc addr calls placed := by
     have hMin :
       link.policy.serviceMinStack ≤ link.program.symbolStack sym + link.policy.stackPad := by
@@ -1454,7 +1480,7 @@ theorem serviceProgramSpec (proved : L.Facts) (linked : run.CLinked L) :
       | none =>
         simp only [program, hf, Option.map_none, Option.getD_none]
         exact link.policyValid.enabledStack hEn
-      | some d => simpa [program, hf] using (link.service_decl_shadow proved hf hSvc).2.2.2.1 hEn
+      | some d => simpa [program, hf] using (link.service_decl_shadow proved hf hSvc).enabledMin hEn
     have hCost : ∀ c, link.program.symbolCost sym = some c → link.policy.serviceSteps ≤ c := by
       cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
       | none => simp [program, hf]
@@ -1462,7 +1488,7 @@ theorem serviceProgramSpec (proved : L.Facts) (linked : run.CLinked L) :
         intro c hc
         simp only [program, hf, Option.bind_some, Core.Decl.bound] at hc
         split at hc <;> cases hc
-        exact (link.service_decl_shadow proved hf hSvc).2.2.2.2
+        exact (link.service_decl_shadow proved hf hSvc).stepsLe
     have hReal :=
       link.img.serviceRealises hEn linked.oracle linked.syscalls linked.executable
         (fun s hs a hp => link.service_noC linked hs hp) sym hSvc addr

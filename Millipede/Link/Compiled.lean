@@ -550,8 +550,10 @@ public structure MappedStage {α β γ : Type} (m : StageMap α β γ) : Prop wh
 
 namespace MappedStage
 
+variable {α β δ γ : Type}
+
 /-- Two elements of a list whose keys are distinct are equal when their keys match. -/
-public theorem eq_of_key {α γ : Type} {key : α → γ} :
+public theorem eq_of_key {key : α → γ} :
     ∀ {items : List α},
       (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b
   | [], _, _, _, member, _, _ => nomatch member
@@ -566,7 +568,7 @@ public theorem eq_of_key {α γ : Type} {key : α → γ} :
       | exact eq_of_key distinct.2 aIn bIn same
 
 /-- A `MappedStage` preserves the mapped key list. -/
-public theorem keys {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) :
+public theorem keys {m : StageMap α β γ} (stage : MappedStage m) :
     m.dst.map m.keyB = m.src.map m.keyA :=
   List.ext_getElem? fun i => by
     simp only [List.getElem?_map]
@@ -585,15 +587,15 @@ public theorem keys {α β γ : Type} {m : StageMap α β γ} (stage : MappedSta
       rw [hd]
       exact congrArg some (stage.at_ i a _ hs hd).1
 
-/-- A `MappedStage` preserves key uniqueness (`Nodup`). -/
-public theorem nodup {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m)
+/-- A `MappedStage` preserves key uniqueness. -/
+public theorem nodup {m : StageMap α β γ} (stage : MappedStage m)
     (distinct : (m.src.map m.keyA).Nodup) : (m.dst.map m.keyB).Nodup := by
   rw [stage.keys]
   exact distinct
 
 /-- Given a source element at index `i`, a `MappedStage` yields the corresponding target element at
 index `i`. -/
-public theorem atSrc {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {a : α}
+public theorem atSrc {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {a : α}
     (ha : m.src[i]? = some a) : ∃ b, m.dst[i]? = some b ∧ m.Rel i a b := by
   have hlt : i < m.dst.length := by
     rw [stage.length]
@@ -603,7 +605,7 @@ public theorem atSrc {α β γ : Type} {m : StageMap α β γ} (stage : MappedSt
 
 /-- Given a target element at index `i`, a `MappedStage` yields the corresponding source element at
 index `i`. -/
-public theorem atDst {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {b : β}
+public theorem atDst {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {b : β}
     (hb : m.dst[i]? = some b) : ∃ a, m.src[i]? = some a ∧ m.Rel i a b := by
   have hlt : i < m.src.length := by
     rw [← stage.length]
@@ -612,8 +614,8 @@ public theorem atDst {α β γ : Type} {m : StageMap α β γ} (stage : MappedSt
   exact ⟨m.src[i]'hlt, ha, (stage.at_ i _ b ha hb).2⟩
 
 /-- Every `mapIdx` pass forms a `MappedStage`. -/
-public theorem ofMapIdx {α β γ : Type} {keyA : α → γ} {keyB : β → γ} (f : Nat → α → β)
-    (src : List α) (hKey : ∀ i a, src[i]? = some a → keyB (f i a) = keyA a) :
+public theorem ofMapIdx {keyA : α → γ} {keyB : β → γ} (f : Nat → α → β) (src : List α)
+    (hKey : ∀ i a, src[i]? = some a → keyB (f i a) = keyA a) :
     MappedStage ⟨keyA, keyB, fun i a b => b = f i a, src, src.mapIdx f⟩ :=
   ⟨List.length_mapIdx, fun i a b ha hb => by
     simp only [List.getElem?_mapIdx, ha, Option.map_some, Option.some.injEq] at hb
@@ -621,7 +623,7 @@ public theorem ofMapIdx {α β γ : Type} {keyA : α → γ} {keyB : β → γ} 
     exact ⟨hKey i a ha, rfl⟩⟩
 
 /-- Every succeeding `Except`-valued `mapM` pass forms a `MappedStage`. -/
-public theorem ofMapM {α β γ ε : Type} {keyA : α → γ} {keyB : β → γ} {f : α → Except ε β} :
+public theorem ofMapM {ε : Type} {keyA : α → γ} {keyB : β → γ} {f : α → Except ε β} :
     ∀ {src : List α} {dst : List β},
       src.mapM f = .ok dst →
         (∀ a b, f a = .ok b → keyB b = keyA a) →
@@ -645,28 +647,28 @@ public theorem ofMapM {α β γ ε : Type} {keyA : α → γ} {keyB : β → γ}
     | succ i => exact ih.at_ i x y hx hy
 
 /-- Two consecutive `MappedStage`s sharing their middle list and key projection compose into one
-`MappedStage` (`StageChain`). -/
-public theorem comp {α β δ γ : Type} {m1 : StageMap α β γ} {m2 : StageMap β δ γ}
-    (hMid : m2.src = m1.dst ∧ m2.keyA = m1.keyB) (s1 : MappedStage m1) (s2 : MappedStage m2) :
+`MappedStage`. -/
+public theorem comp {m1 : StageMap α β γ} {m2 : StageMap β δ γ} (hSrc : m2.src = m1.dst)
+    (hKey : m2.keyA = m1.keyB) (s1 : MappedStage m1) (s2 : MappedStage m2) :
     MappedStage ⟨m1.keyA, m2.keyB, fun i a c => ∃ b, m1.Rel i a b ∧ m2.Rel i b c, m1.src, m2.dst⟩ :=
   ⟨s2.length.trans
       (by
-        rw [hMid.1]
+        rw [hSrc]
         exact s1.length),
     fun i a c ha hc => by
     obtain ⟨b, hb, hr1⟩ := s1.atSrc ha
     have hk1 := (s1.at_ i a b ha hb).1
-    have hb2 : m2.src[i]? = some b := by rwa [hMid.1]
+    have hb2 : m2.src[i]? = some b := by rwa [hSrc]
     have h2 := s2.at_ i b c hb2 hc
     exact
       ⟨h2.1.trans
           (by
-            rw [hMid.2]
+            rw [hKey]
             exact hk1),
         ⟨b, hr1, h2.2⟩⟩⟩
 
 /-- Constructing a target list position-by-position yields a `MappedStage`. -/
-public theorem ofExists {α β γ : Type} {keyA : α → γ} {keyB : β → γ} {Rel : Nat → α → β → Prop} :
+public theorem ofExists {keyA : α → γ} {keyB : β → γ} {Rel : Nat → α → β → Prop} :
     ∀ {src : List α},
       (∀ i a, src[i]? = some a → ∃ b, keyB b = keyA a ∧ Rel i a b) →
         ∃ dst : List β, MappedStage ⟨keyA, keyB, Rel, src, dst⟩
