@@ -140,9 +140,8 @@ private theorem dite_throw_eq_some {α : Type} {P : Prop} [Decidable P] {v : P �
     (h : (if h : P then (pure (v h) : Option α) else throw ()) = some a) : ∃ hp : P, v hp = a := by
   split at h <;> simp_all [pure, throw, throwThe, MonadExceptOf.throw]
 
-/-- Weakest-precondition specification for a CPS computation `m`: whenever a continuation `k`
-establishes `post a` on every input satisfying `P`, any `some a` result of `m k` satisfies
-`post a`. -/
+/-- A CPS computation `m` satisfies `CpsWP m P` when any `some a` result of `m k` satisfies
+`post a` whenever `k` establishes `post a` on every input satisfying `P`. -/
 private def CpsWP {α A : Type} (m : (α → Option A) → Option A) (P : α → Prop) : Prop :=
   ∀ (post : A → Prop) (k : α → Option A) (a : A),
     (∀ x, P x → k x = some a → post a) → m k = some a → post a
@@ -800,8 +799,9 @@ private def Place.InBounds {scope : List Code} (s : Store scope) : {c : Code} �
   | _, .elem (n := n) base i => base.InBounds s ∧ i.den s < n
   | _, .span (n := n) _ sv _ _ _ i => i.den s < (sv.get s).len ∧ (sv.get s).start + i.den s < n
 
-/-- Core read specification for `Place.soundLens`: resolving and reading `p` in any Core state
-matching `s` yields `p.path s`, `c.val val`, and `p.InBounds s`. This is proof-only evidence. -/
+/-- Core read specification for `Place.soundLens` stating that resolving and reading `p` in any
+Core state matching `s` yields `p.path s`, `c.val val`, and `p.InBounds s`. This is proof-only
+evidence. -/
 private structure PlaceGetSpec (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
     (s : Store scope) (val : c.lean) : Prop where
   /-- Core resolves the erased place to `p.path s` -/
@@ -811,8 +811,9 @@ private structure PlaceGetSpec (width : Width) {scope : List Code} {c : Code} (p
   /-- every dynamic array or slice index in `p` is in bounds in `s` -/
   inBounds : p.InBounds s
 
-/-- Core write specification for `Place.soundLens`: resolving and updating `p` in any Core state
-matching `s` writes `s'.cells` and preserves every other cell. This is proof-only evidence. -/
+/-- Core write specification for `Place.soundLens` stating that resolving and updating `p` in any
+Core state matching `s` writes `s'.cells` and preserves every other cell. This is proof-only
+evidence. -/
 private structure PlaceSetSpec (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
     (s : Store scope) (y : c.lean) (s' : Store scope) : Prop where
   /-- Core resolves the erased place to `p.path s` -/
@@ -868,7 +869,7 @@ private theorem LocatedFields.soundLens {scope : List Code} {d : Code}
   ⟨fun _ => CpsWP.pure rfl, fun s y =>
     (Fields.setK_span_wp loc s y).map fun z hz => ⟨hz, fun _ hj => Var.set_frame loc.base s z hj⟩⟩
 
-/-- Builds a `CpsLens` for a root-cell place (`Place.var` or `Place.deref`) targeting `target`. -/
+/-- Builds a `CpsLens` for a `Place.var` or `Place.deref` root-cell place targeting `target`. -/
 private theorem Place.soundLens_root {width : Width} {scope : List Code} {c : Code}
     (p : Place scope c) (target : Var scope c) :
     (∀ s, p.path s = ⟨scope.length - 1 - target.idx, []⟩) →
@@ -1412,9 +1413,9 @@ private theorem passArgs {scope : List Code} {ps : List Param} (args : Args scop
     simp only [List.map_cons, State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals,
       span_val, hpres _ _ hg, ih wf.2 hpass.2 hpres, Param.cells_codes, Param.code, hval]
 
-/-- Postcondition of `Args.writeK_sound_wp` for an updated caller store `s'`: every kept variable
-retains its value and Core's `writeBack` under any cell prefix writes `s'.cells`. This is
-proof-only evidence. -/
+/-- Postcondition of `Args.writeK_sound_wp` stating that an updated caller store `s'` retains
+every kept variable and matches Core's `writeBack` under any cell prefix. This is proof-only
+evidence. -/
 private structure WriteBackSpec {scope : List Code} {ps : List Param} (args : Args scope ps)
     (s0 s : Store scope) (st : State) (fs : Store (Param.finals ps)) (s' : Store scope) : Prop where
   /-- every variable kept by `args` retains its value -/
@@ -2501,7 +2502,7 @@ private theorem SimStep.seq {env : SoundEnv} {c d : Code}
       ⟨_, hAbrupt _ st1 (by simp) ev1.evalEq, fun hf => ev1.worldEq (hFx hf),
         (ev1.reaches.abrupt (next := next) (by simp)).mono hKeeps⟩
 
-/-- Unifies call soundness across pure (`Exp.call`) and effectful (`Exp.callFx`) calls via
+/-- Unifies call soundness across pure `Exp.call` and effectful `Exp.callFx` calls via
 `Args.eval_erase_wp`. -/
 private theorem SimStep.call {env : SoundEnv} {ps : List Param} {c : Code}
     (target : Args.CallTarget ps) (args : Args env.scope ps) (run : SoundRun env c) :
@@ -3876,7 +3877,7 @@ private theorem FitsRun.ofWP {width : Width} {result c : Code} {scope : List Cod
         m (run.kont.next run.store run.world) = some run.answer → run.post run.answer :=
   fun hwp hm => hwp run.post _ run.answer (fun _ hx => run.kontFits.next run.storeFits hx) hm
 
-/-- Discharges `run.post run.answer` for a call (`Exp.call` or `Exp.callFx`) via `Args.storeK_wp`,
+/-- Discharges `run.post run.answer` for an `Exp.call` or `Exp.callFx` call via `Args.storeK_wp`,
 `CpsWP.bind_opt`, and `Args.writeK_wp`. -/
 private theorem FitsRun.call {width : Width} {result c : Code} {scope : List Code} {ps : List Param}
     (args : Args scope ps) (run : FitsRun width result scope c) :
