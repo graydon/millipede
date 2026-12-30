@@ -2014,16 +2014,6 @@ private structure EvalPrem (goal : EmbedGoal) (e : Exp) : Prop where
   /-- `e` evaluates from `goal.small` to `goal.out` -/
   eval : e.eval goal.env.ctx goal.small = some goal.out
 
-/-- `visitArm` at a valid `ExpList.armAt` index equals the visits of that arm. -/
-private theorem visitArm_of_armAt {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : State},
-      arms.armAt k = some arm → visitArm ctx arms k st = visits ctx arm st
-  | .nil, _, _, _, h => by cases h
-  | .cons _ _, 0, _, _, h => by
-    cases h
-    rfl
-  | .cons _ rest, k + 1, _, _, h => visitArm_of_armAt (arms := rest) h
-
 /-- Embedding a slice value preserves its slice form with shifted path and offset. -/
 private theorem embed_val_slice_exists {embed : Embed} {v : Val}
     (h : ∃ array start len, v = .slice array start len) :

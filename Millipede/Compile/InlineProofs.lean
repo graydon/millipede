@@ -514,7 +514,7 @@ private theorem inlineArmsStep_armAt (step : Exp → Exp) (inlinable : List Fn) 
   | .cons _ rest, k + 1, _, h => inlineArmsStep_armAt step inlinable (arms := rest) h
 
 /-- `visitArm` at a valid `ExpList.armAt` index equals the visits of that arm. -/
-private theorem visitArm_of_armAt {ctx : Ctx} :
+public theorem visitArm_of_armAt {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : State},
       arms.armAt k = some arm → visitArm ctx arms k st = visits ctx arm st
   | .nil, _, _, _, h => by cases h

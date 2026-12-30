@@ -22,7 +22,7 @@ open Millipede.Core
 open Millipede.Borrow.NoAlias (Visit visits visitArm visitIterate bind_eq_ok pure_eq_ok throw_ne_ok
   expectAtom_ok holdsRef_get_false pointsBelow)
 open Millipede.Lower (callSites)
-open Millipede.Lower.Sim (armAt armAt_some evalArm_some)
+open Millipede.Lower.Sim (armAt armAt_some)
 
 /-! ## Runs and what they give -/
 
@@ -1033,7 +1033,7 @@ private theorem assign_step_ok {ctx : Ctx} {p : Place} {rhs : Exp} :
         written,
       _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩
 
-/-- Enum-match, switch, and loop steps for `exp_ok`. -/
+/-- Loop step for `exp_ok`. -/
 private theorem loop_step_ok {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} :
     ∀ {st l h out scope ty},
       (∀ {s' o},
