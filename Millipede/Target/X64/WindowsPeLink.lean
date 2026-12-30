@@ -2,7 +2,7 @@ module
 
 public import Millipede.Target.X64.WindowsTarget
 public import Millipede.Object.LinkProofs
-public import Millipede.Object.PeLoadProofs
+import Millipede.Object.PeLoadProofs
 import Millipede.Link.Placed
 
 /-!
@@ -124,15 +124,10 @@ public theorem windowsLink_cfacts : windowsLink.CFacts where
     Link.Pending.CCall.of_table (L := windowsLink) (fun env addr => cEntryAt env.1 addr)
       (fun _env _addr _sym _sig made => made) (fun _ _ => rfl)
 
-/-- Loader stack-placement guarantee for `windowsLink` from `Pe.load_stackPlaced`. -/
-public theorem pe_loadStack : Link.ReactorCode.LoadStackProp windowsLink := fun _ _ _ hload =>
-  Pe.load_stackPlaced hload
-
 /-! ## Fast verification of the precomputed runtime object -/
 
 /-- Precomputed assembled output of `transferInstrs tf` for `"ReadFile"` or `"WriteFile"`. -/
-@[expose]
-public def transferAsm (tf : String) : AsmOut :=
+private def transferAsm (tf : String) : AsmOut :=
   { bytes :=
       [85, 72, 137, 229, 83, 65, 84, 72, 131, 236, 48, 72, 137, 243, 73, 137, 212, 72, 199, 193,
         246, 255, 255, 255, 72, 41, 249, 232, 0, 0, 0, 0, 72, 137, 193, 72, 137, 218, 77, 137, 224,
@@ -148,8 +143,7 @@ public def transferAsm (tf : String) : AsmOut :=
         93, 95, 96, 97, 98] }
 
 /-- Precomputed assembled output of `exitInstrs`. -/
-@[expose]
-public def exitAsm : AsmOut :=
+private def exitAsm : AsmOut :=
   { bytes := [85, 72, 137, 229, 72, 131, 236, 32, 72, 137, 249, 232, 0, 0, 0, 0, 235, 254]
     relocs := [{ offset := 12, symbol := "ExitProcess", kind := .pc32, addend := -4 }]
     labels := [{ label := 0, offset := 16 }]
@@ -157,8 +151,7 @@ public def exitAsm : AsmOut :=
 
 /-- Pure list-based emission of assembler items, equivalent to the `forIn` loop in
 `assembleUnchecked`. -/
-@[expose]
-public def emitList (labels : List LabelOffset) :
+private def emitList (labels : List LabelOffset) :
     List (AsmItem × Nat) → Except String (List UInt8 × List AsmReloc)
   | [] => .ok ([], [])
   | (item, offset) :: rest => do
@@ -275,16 +268,16 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
       rfl
 
 /-- Assembling `transferInstrs tf` produces `transferAsm tf` for `"ReadFile"` and `"WriteFile"`. -/
-public theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
+private theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
     assemble (transferInstrs tf) = .ok (transferAsm tf) := by
   rcases htf with rfl | rfl <;> exact assemble_eq_of_fast (by decide)
 
 /-- Assembling `exitInstrs` produces `exitAsm`. -/
-public theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
+private theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
   assemble_eq_of_fast (by decide)
 
 /-- `runtimeObject` equals `Backend.placeObject` applied to the three precomputed runtime stubs. -/
-public theorem runtimeObject_eq :
+private theorem runtimeObject_eq :
     runtimeObject =
       Backend.placeObject textLayout
         [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
@@ -308,7 +301,7 @@ public theorem runtimeObject_eq :
   rfl
 
 /-- Assembling and placing `runtimeObject` succeeds. -/
-public theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
+private theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
   have hplace :
     (Backend.placeObject textLayout
           [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
@@ -691,7 +684,7 @@ public theorem imports_bounds (m : PeLoadedLink objects opts image config loaded
     omega
 
 /-- Finding a loaded PE import by its 64-bit entry address uniquely returns `imp`. -/
-public theorem find_import (m : PeLoadedLink objects opts image config loaded)
+private theorem find_import (m : PeLoadedLink objects opts image config loaded)
     {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
       some imp := by
@@ -886,7 +879,7 @@ public structure PeFnPlaced (fn : PlacedFn) (addr : Nat) (bytes : List UInt8) : 
   piece : { base := addr, bytes := bytes } ∈ m.userCode
 
 /-- Placement of any function from the runtime prelude or a user object in `m.userCode`. -/
-public theorem fn_placed_in {idx : Nat} {obj : Obj.Object} {fn : PlacedFn}
+private theorem fn_placed_in {idx : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (hobj : (m.rtObj :: objects)[idx]? = some obj) (hfn : FnPlaced X64.link.textLayout obj fn)
     (hrelocs :
       ∀ r : AsmReloc,
@@ -938,7 +931,7 @@ public theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn
   m.fn_placed_in (idx := position + 1) (by simpa [List.getElem?_cons_succ] using hobj) hfn hrelocs
 
 /-- Each loaded PE import symbol resolves to `imp.entry` in `m.link.symbolAddr`. -/
-public theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
+private theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     m.link.symbolAddr imp.symbol = some imp.entry := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
   have hmemEq := congrArg (·[i]?) m.impList_eq

@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Target.X64.WindowsProgram
-import Millipede.Link.Reactor
+public import Millipede.Link.Reactor
+import Millipede.Target.X64.ReactorRun
+import Millipede.Object.PeLoadProofs
 
 /-!
 # Headline theorems for `x86_64-windows`
@@ -51,6 +53,10 @@ private theorem windows_frameHoldsRoot (rootBytes : Nat) :
     rootBytes ≤ windowsLink.stubStack rootBytes := by
   simp [reactorStack, rootReserve, Backend.roundUp16]
   omega
+
+/-- Loader stack-placement guarantee for `windowsLink` from `Pe.load_stackPlaced`. -/
+private theorem pe_loadStack : Link.ReactorCode.LoadStackProp windowsLink := fun _ _ _ hload =>
+  Pe.load_stackPlaced hload
 
 /-- `assumptions.loads` yields `LoadedStackInfo 8`. -/
 private theorem pe_stack_info {run : Link.HeadlineRun}
@@ -589,8 +595,8 @@ private theorem x64_windows_holds (run : HeadlineRun)
     exact assumptions
   have hSim :=
     reactorSim_of_code
-      ⟨X64.windowsLink_facts, X64.pe_loadStack, X64.windowsReactorRun, hAssump, fun _ _ h =>
-        X64.windowsStep_events rfl h, code⟩
+      ⟨X64.windowsLink_facts, fun _ _ _ hload => Pe.load_stackPlaced hload, X64.windowsReactorRun,
+        hAssump, fun _ _ h => X64.windowsStep_events rfl h, code⟩
   rw [X64.windowsLink_target_eq] at hSim
   exact
     Compose.holds

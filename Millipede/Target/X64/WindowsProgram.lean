@@ -380,7 +380,8 @@ private theorem rewrittenSig : ∀ g ∈ fn.parts.rewritten.fns, ctx.prog.sigs g
     subst hj
     obtain ⟨cfn, own, hdecl⟩ :=
       fn.stepFacts.declared j s srcFound (fn.concrete s (List.mem_of_getElem? srcFound))
-    obtain ⟨decl, hRest⟩ := hdecl
+    obtain ⟨decl, hComp, hRest⟩ := hdecl
+    obtain ⟨hExp, hDecl, hCov⟩ := hRest
     have rewAt :
       fn.parts.rewritten.fns[j]? =
         some (Link.inlinedAt fn.step.imports fn.step.module.fns j s) := by
@@ -391,11 +392,11 @@ private theorem rewrittenSig : ∀ g ∈ fn.parts.rewritten.fns, ctx.prog.sigs g
           rw [fn.rewritten, Link.inlined_names]
           exact ctx.stepsLinked.distinct fn.step (List.mem_of_getElem? fn.stepAt),
           List.mem_of_getElem? rewAt, fun _ => by simp [Link.inlinedAt]⟩
-    rw [(Driver.compiledFn_facts hRest.1).core] at hcore
-    obtain ⟨named, signed, -⟩ := Driver.declare_name hRest.2.2.1
-    have d := fn.declMeta (List.mem_append_left _ (List.mem_of_getElem? hRest.2.1))
+    rw [(Driver.compiledFn_facts hComp).core] at hcore
+    obtain ⟨named, signed, -⟩ := Driver.declare_name hDecl
+    have d := fn.declMeta (List.mem_append_left _ (List.mem_of_getElem? hExp))
     have hsigs := d.sigs
-    rw [hRest.2.2.2.name, hRest.2.2.2.sig, named, signed, Option.some.inj hcore] at hsigs
+    rw [hCov.name, hCov.sig, named, signed, Option.some.inj hcore] at hsigs
     exact hsigs
 
 /-- `fn.fn.core` passes `Driver.checkFnCalls` against prior functions and imports. -/
@@ -613,6 +614,7 @@ private theorem select_call_mem {f : Lin.Fn (Lin.Loc Reg)} {instrs : List Instr}
   simp only [Backend.callSyms, List.mem_filterMap] at hsym
   obtain ⟨instr, hinstr, hmatch⟩ := hsym
   cases instr <;> simp at hmatch
+  rename_i sym' args dsts isC
   subst hmatch
   dsimp only [windowsLink, windowsTarget, X64.target, X64.select] at hsel
   simp only [Backend.SelKit.select, bind, Except.bind, pure, Except.pure] at hsel
@@ -629,7 +631,10 @@ private theorem select_call_mem {f : Lin.Fn (Lin.Loc Reg)} {instrs : List Instr}
           dsimp only at hsel)
   cases hsel
   exact
-    List.mem_append.mpr (.inr (selectCode_call_mem (c := ⟨_, _, _, _, _⟩) (by assumption) hinstr))
+    List.mem_append.mpr
+      (.inr
+        (selectCode_call_mem (c := { ctx := X64.Sel.kit.ctxOf f, sym := sym', args, dsts, isC })
+          (by assumption) hinstr))
 
 /-- Assembling an instruction list containing `Instr.call sym` produces a relocation for `sym`. -/
 private theorem asm_call_reloc {code : List Instr} {asm : AsmOut} {sym : String}
@@ -980,7 +985,8 @@ private theorem windows_fn_at {run : Link.HeadlineRun} (ctx : WindowsProgCtx run
   obtain ⟨cfn, own, hDecl⟩ :=
     ready.stepFacts.declared s.index s.srcFn ready.srcAt
       (ready.concrete s.srcFn (List.mem_of_getElem? ready.srcAt))
-  obtain ⟨decl, hRest⟩ := hDecl
+  obtain ⟨decl, hComp, hRest⟩ := hDecl
+  obtain ⟨hExp, hDeclOk, hCov⟩ := hRest
   have rewAt :
     s.parts.rewritten.fns[s.index]? =
       some (Link.inlinedAt s.step.imports s.step.module.fns s.index s.srcFn) := by
@@ -989,7 +995,7 @@ private theorem windows_fn_at {run : Link.HeadlineRun} (ctx : WindowsProgCtx run
     have h :=
       Link.find?_key (test := (·.name == s.srcFn.name))
         ⟨Core.Fn.name, rwNodup, List.mem_of_getElem? rewAt, fun _ => by simp [Link.inlinedAt]⟩
-    rw [(Driver.compiledFn_facts hRest.1).core] at h
+    rw [(Driver.compiledFn_facts hComp).core] at h
     exact Option.some.inj h
   have coreName : cfn.core.name = s.srcFn.name := by
     rw [hcore]
@@ -999,15 +1005,14 @@ private theorem windows_fn_at {run : Link.HeadlineRun} (ctx : WindowsProgCtx run
       (by
         rw [← hcore] at rewAt
         exact rewAt)
-  obtain ⟨comp⟩ := windows_fn_compiled ready ⟨hRest.1, rwNodup, coreMem, coreName⟩
-  obtain ⟨declName, -, -⟩ := Driver.declare_name hRest.2.2.1
+  obtain ⟨comp⟩ := windows_fn_compiled ready ⟨hComp, rwNodup, coreMem, coreName⟩
+  obtain ⟨declName, -, -⟩ := Driver.declare_name hDeclOk
   let wfn : WindowsFn ctx :=
     { stepIdx := s.stepIdx, step := s.step, parts := s.parts, index := s.index, src := s.srcFn,
       fn := cfn, own, decl, flatFn := comp.flatFn, addr := comp.addr, stepAt := ready.stepAt,
       stepFacts := ready.stepFacts, concrete := ready.concrete, found := ready.srcAt,
-      compiled := hRest.1, exported := hRest.2.1, declared := hRest.2.2.1, covers := hRest.2.2.2,
-      core := hcore, lowered := comp.lowered, coreMem, rewritten := hrew,
-      flatCompiled := comp.flatCompiled,
+      compiled := hComp, exported := hExp, declared := hDeclOk, covers := hCov, core := hcore,
+      lowered := comp.lowered, coreMem, rewritten := hrew, flatCompiled := comp.flatCompiled,
       placed := by
         have hp := comp.placed
         rwa [coreName] at hp,
@@ -1015,8 +1020,8 @@ private theorem windows_fn_at {run : Link.HeadlineRun} (ctx : WindowsProgCtx run
         have h :=
           List.mem_map_of_mem (f := Core.Decl.name)
             (ctx.step_decl_mem (List.mem_of_getElem? ready.stepAt)
-              (List.mem_append_left _ (List.mem_of_getElem? hRest.2.1)))
-        rwa [hRest.2.2.2.name, declName, coreName] at h,
+              (List.mem_append_left _ (List.mem_of_getElem? hExp)))
+        rwa [hCov.name, declName, coreName] at h,
       dataAligned := comp.dataAligned, dataFits := comp.dataFits }
   exact ⟨wfn, rfl, windows_fn_sourceCalls wfn⟩
 
@@ -1037,7 +1042,8 @@ private abbrev WindowsNarrow.prog {run : Link.HeadlineRun} {ctx : WindowsProgCtx
     (n : WindowsNarrow ctx) :=
   ctx.prog.narrow n.core' n.cost'
 
-/-- Classification of a call symbol inside an allocated Windows function. -/
+/-- Classification of a call symbol inside an allocated Windows function. This is proof-only
+evidence. -/
 private inductive WindowsCallKind {run : Link.HeadlineRun} {ctx : WindowsProgCtx run}
     (n : WindowsNarrow ctx) (sym : String) : Prop where
   |
@@ -2259,11 +2265,14 @@ private theorem windows_reactorCode_of_clinked {run : Link.HeadlineRun}
         sig := wl.initSig
         gen := wl.initPlain
         bndStack := hStackPadBnd wl.init.stack (Nat.le_max_left _ _)
-        bndStep := fun bound hb =>
-          have hsb := wl.stepBound bound hb
-          ⟨wl.init.cost.const, by simp [Core.Decl.bound, hsb.1, List.isEmpty_iff.mpr hsb.2.2.1], by
-            rw [hsb.2.2.2.2]
-            exact Nat.le_trans (Nat.le_max_left _ _) (Link.le_powerOfTwoAbove _)⟩
+        bndStep := fun bound hb => by
+          obtain ⟨hInitBnd, _, hRest⟩ := wl.stepBound bound hb
+          obtain ⟨hInitTerms, _, hBoundEq⟩ := hRest
+          exact
+            ⟨wl.init.cost.const, by
+              simp [Core.Decl.bound, hInitBnd, List.isEmpty_iff.mpr hInitTerms], by
+              rw [hBoundEq]
+              exact Nat.le_trans (Nat.le_max_left _ _) (Link.le_powerOfTwoAbove _)⟩
         fitsStack := hStackPadFits wl.init.stack (Nat.le_max_left _ _) }
   obtain ⟨stepCallee, hStepCalSym, hStepCode⟩ :=
     windows_entryCode ctx
@@ -2272,12 +2281,14 @@ private theorem windows_reactorCode_of_clinked {run : Link.HeadlineRun}
         sig := wl.stepSig
         gen := wl.stepPlain
         bndStack := hStackPadBnd wl.step.stack (Nat.le_max_right _ _)
-        bndStep := fun bound hb =>
-          have hsb := wl.stepBound bound hb
-          ⟨wl.step.cost.const, by simp [Core.Decl.bound, hsb.2.1, List.isEmpty_iff.mpr hsb.2.2.2.1],
-            by
-            rw [hsb.2.2.2.2]
-            exact Nat.le_trans (Nat.le_max_right _ _) (Link.le_powerOfTwoAbove _)⟩
+        bndStep := fun bound hb => by
+          obtain ⟨_, hStepBnd, hRest⟩ := wl.stepBound bound hb
+          obtain ⟨_, hStepTerms, hBoundEq⟩ := hRest
+          exact
+            ⟨wl.step.cost.const, by
+              simp [Core.Decl.bound, hStepBnd, List.isEmpty_iff.mpr hStepTerms], by
+              rw [hBoundEq]
+              exact Nat.le_trans (Nat.le_max_right _ _) (Link.le_powerOfTwoAbove _)⟩
         fitsStack := hStackPadFits wl.step.stack (Nat.le_max_right _ _) }
   have hasm' : windowsLink.assemble (windowsLink.reactorInstrs run.stub) = .ok asm := by
     simpa [windowsLink, windowsTarget, X64.target] using hsp.assembled
