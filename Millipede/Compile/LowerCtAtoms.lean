@@ -73,29 +73,37 @@ public theorem AtomPubOut.step {cs : CtState} {req : AtomPubReq} {fst₁' fst₂
     StepSameLeak cs.pr.lctx₁ cs.pr.lctx₂ req.code cs.fst₁ cs.fst₂ fst₁' fst₂' :=
   ⟨h.reach₁, h.reach₂, h.sameLeak⟩
 
+/-- Proof-only evidence that a public scalar atom lowers, checks as public, and evaluates in the
+first state. -/
+public structure AtomPubReq.Ok (cs : CtState) (req : AtomPubReq) : Prop where
+  /-- lowering `req.atom` produces `(req.code, req.op)` and allocator `req.after` -/
+  lowered : Lower.atomOperand cs.scope req.atom cs.alloc = .ok ((req.code, req.op), req.after)
+  /-- `atomLabel` assigns `req.label` to `req.atom` -/
+  labelOk : atomLabel cs.cells req.atom = .ok req.label
+  /-- `req.label` is public -/
+  pub : req.label.isSecret = false
+  /-- `req.atom` evaluates to `.scalar req.scalar req.val` in the first Core state -/
+  eval₁ : req.atom.eval .w64 cs.st₁.cells = some (.scalar req.scalar req.val)
+
 /-- Lowering a public scalar atom produces equal operand words and identical leakage traces. -/
 public theorem atomOperand_pub_eq {cs : CtState} {req : AtomPubReq} (ct : CtInv cs)
-    (h :
-      Lower.atomOperand cs.scope req.atom cs.alloc = .ok ((req.code, req.op), req.after) ∧
-        atomLabel cs.cells req.atom = .ok req.label ∧
-        req.label.isSecret = false ∧
-        req.atom.eval .w64 cs.st₁.cells = some (.scalar req.scalar req.val)) :
-    ∃ fst₁' fst₂', AtomPubOut cs req fst₁' fst₂' := by
+    (h : req.Ok cs) : ∃ fst₁' fst₂', AtomPubOut cs req fst₁' fst₂' := by
   have hev₂ : req.atom.eval .w64 cs.st₂.cells = some (.scalar req.scalar req.val) := by
-    rw [← Rel.atom_eq (q := ⟨.w64, req.atom, req.label⟩) ct.rel ⟨h.2.1, h.2.2.1⟩, h.2.2.2]
+    rw [← Rel.atom_eq (q := ⟨.w64, req.atom, req.label⟩) ct.rel ⟨h.labelOk, h.pub⟩, h.eval₁]
   obtain ⟨f₁, fst₁', hw₁⟩ :=
     atomOperand_word
       ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁, req.code, req.op, req.after, req.scalar,
         req.val⟩
-      ct.inv₁ h.1 h.2.2.2
+      ct.inv₁ h.lowered h.eval₁
   obtain ⟨f₂, fst₂', hw₂⟩ :=
     atomOperand_word
       ⟨cs.pr.run₂, cs.scope, cs.alloc, cs.st₂, cs.fst₂, req.code, req.op, req.after, req.scalar,
         req.val⟩
-      ct.inv₂ h.1 hev₂
+      ct.inv₂ h.lowered hev₂
   have r₁ : Reaches cs.pr.lctx₁.ctx req.code cs.fst₁ fst₁' := ct.reach₁ ⟨f₁, hw₁.1⟩
   have r₂ : Reaches cs.pr.lctx₂.ctx req.code cs.fst₂ fst₂' := ct.reach₂ ⟨f₂, hw₂.1⟩
-  have hsf := safe_atomOperand (pub := fun _ => False) ct.inv₁.scopeWidth (fun _ => False.elim) h.1
+  have hsf :=
+    safe_atomOperand (pub := fun _ => False) ct.inv₁.scopeWidth (fun _ => False.elim) h.lowered
   exact
     ⟨fst₁', fst₂', hev₂, r₁, r₂, (hsf.reaches ⟨ct.dataAddrEq, fun _ => False.elim⟩ ⟨r₁, r₂⟩).1,
       hw₁.2.1, hw₂.2.1, hw₁.2.2, hw₂.2.2⟩
@@ -141,17 +149,29 @@ public structure SlicePlaceOut (cs : CtState) (bp : Path) (slot : Nat) (val₁ :
   /-- both Flat frames hold the same slice base pointer in slot `slot` -/
   slotEq : cs.fst₁.frame.slots slot = cs.fst₂.frame.slots slot
 
+/-- Proof-only premises for `slice_place_holds`, identifying a root slice cell held in a slot
+pair. -/
+public structure SlicePlaceIn (cs : CtState) (bp : Path) (cell : Lower.Sim.Cell) (ex : Bool)
+    (elem : Ty) (slot : Nat) (val₁ : Val) : Prop where
+  /-- the path has no trailing projections -/
+  selNil : bp.sel = []
+  /-- the cell table at `bp.root` holds `cell` -/
+  cellAt : cellAt (cellsOf cs.pr.run₁ cs.scope) bp.root = some cell
+  /-- `cell` is stored in slot pair `slot` -/
+  placePair : cell.place = .pair slot
+  /-- `cell` has slice type `.slice ex elem` -/
+  tySlice : cell.ty = .slice ex elem
+  /-- reading `bp` in the first Core state yields `val₁` -/
+  get₁ : cs.st₁.get bp = some val₁
+
 /-- A slice variable held in a slot pair agrees on its slice metadata and pointer slot across two
 `CtInv`-related states. -/
 public theorem slice_place_holds {cs bp cell ex elem slot val₁} (ct : CtInv cs)
-    (h :
-      bp.sel = [] ∧
-        cellAt (cellsOf cs.pr.run₁ cs.scope) bp.root = some cell ∧
-        cell.place = .pair slot ∧ cell.ty = .slice ex elem ∧ cs.st₁.get bp = some val₁) :
+    (h : SlicePlaceIn cs bp cell ex elem slot val₁) :
     ∃ array start len, SlicePlaceOut cs bp slot val₁ array start len := by
   rcases bp with ⟨root, sel⟩
-  obtain rfl : sel = [] := h.1
-  have hg₁ := h.2.2.2.2
+  obtain rfl : sel = [] := h.selNil
+  have hg₁ := h.get₁
   have hlt₁ : root < cs.st₁.cells.length := by
     simp only [State.get, State.cellAt] at hg₁
     split at hg₁ <;> simp_all
@@ -161,9 +181,9 @@ public theorem slice_place_holds {cs bp cell ex elem slot val₁} (ct : CtInv cs
     rw [hg₁]
   have hc₁' : (cellsOf cs.pr.run₁ cs.scope)[cs.st₁.cells.length - 1 - root]? = some cell := by
     rw [ct.inv₁.cells.1]
-    exact (cellAt_index h.2.1).2
+    exact (cellAt_index h.cellAt).2
   have holds₁ := ct.inv₁.cells.2 _ _ _ hc₁' hst₁
-  cases hv₁ : val₁ <;> simp only [hv₁, Lower.Sim.Holds, h.2.2.1, h.2.2.2.1] at holds₁
+  cases hv₁ : val₁ <;> simp only [hv₁, Lower.Sim.Holds, h.placePair, h.tySlice] at holds₁
   rename_i array start len
   rw [hv₁] at hst₁
   have hlen₁ : cs.st₁.cells.length = cs.cells.length := ct.rel.holds₁.length
@@ -180,15 +200,29 @@ public theorem slice_place_holds {cs bp cell ex elem slot val₁} (ct : CtInv cs
     rw [hlen₂]
     exact (ct.refAgree _ _ hc_at href).symm.trans (by rwa [← hlen₁])
   have holds₂ := ct.inv₂.cells.2 _ _ _ (by rwa [← ct.cellsOf_eq, hlen₂, ← hlen₁]) hst₂
-  simp only [Lower.Sim.Holds, h.2.2.1, h.2.2.2.1] at holds₂
-  obtain ⟨_, _, hhm₁⟩ := holds₁
-  obtain ⟨_, _, hhm₂⟩ := holds₂
-  rw [congrFun ct.homeIn_eq array, hhm₂.1] at hhm₁
-  obtain rfl := Option.some.inj hhm₁.1
+  simp only [Lower.Sim.Holds, h.placePair, h.tySlice] at holds₂
+  have extract :
+    ∀ {rn : Run .w64} {fst : Flat.State 64},
+      Lower.Sim.Holds .w64 (homeIn rn cs.scope) fst cell (.slice array start len) →
+        ∃ h0 : PathHome,
+          homeIn rn cs.scope array = some h0 ∧
+            fst.frame.slots slot =
+              BitVec.ofNat Width.w64.bits (h0.addr + start * Ty.size .w64 elem) :=
+    fun hh => by
+    simp only [Lower.Sim.Holds, h.placePair, h.tySlice] at hh
+    rcases hh with ⟨h0, _, hh0, hrest⟩
+    rcases hrest with ⟨_, _, _, _, hslot, _⟩
+    exact ⟨h0, hh0, hslot⟩
+  obtain ⟨_, hh₁, hslot₁⟩ :=
+    extract (by simpa [Lower.Sim.Holds, h.placePair, h.tySlice] using holds₁)
+  obtain ⟨_, hh₂, hslot₂⟩ :=
+    extract (by simpa [Lower.Sim.Holds, h.placePair, h.tySlice] using holds₂)
+  rw [congrFun ct.homeIn_eq array, hh₂] at hh₁
+  obtain rfl := Option.some.inj hh₁
   exact
     ⟨array, start, len, rfl, by
       simp [State.get, cellAt_eq (show root < cs.st₂.cells.length by omega), hst₂, Val.get],
-      hhm₁.2.2.2.2.2.1.trans hhm₂.2.2.2.2.2.1.symm⟩
+      hslot₁.trans hslot₂.symm⟩
 
 /-- Inputs specifying one place-resolution check. This is data. -/
 public structure PlaceQuery where
@@ -276,10 +310,12 @@ private theorem finishPlace {cs : CtState} {q : PlaceQuery} (ct : CtInv cs) (hq 
   obtain ⟨_, hh₂, ha₂⟩ := hat₂
   rw [ct.homeIn_eq, hh₂] at hh₁
   obtain rfl := Option.some.inj hh₁
+  have haddr₁ := ha₁.2
+  have haddr₂ := ha₂.2
   exact
     (by
       simpa [BitVec.add_sub_cancel] using
-        congrArg (· - BitVec.ofNat Width.w64.bits o) (ha₁.2.2.1.trans ha₂.2.2.1.symm) :
+        congrArg (· - BitVec.ofNat Width.w64.bits o) (haddr₁.2.1.trans haddr₂.2.1.symm) :
       fst₁'.frame.slots a = fst₂'.frame.slots a)
 
 /-- Paired base-place and index-atom resolution data and proofs for `.index`. This mixes data and
@@ -438,38 +474,27 @@ private theorem resolvePlace_index_sameLeak {cs : CtState} {q base idx pl} (ct :
   let ic : IndexCtx cs q :=
     ⟨⟨q.ctx, base, rb, a₁, tb, bp⟩, ⟨idx, idxRes.1, idxRes.2, a₂, info.idxLabel, .usize, iv⟩, fb₁,
       fb₂, fi₁, fi₂, h.placeEq, h.qOk, hg₁, pfb, ao, ⟨hiv₁, hiv₂⟩, hbp₁⟩
-  cases hty_rb : rb.ty with
-  | arr elem n =>
-    cases hloc : rb.loc with
-    | mem a
-      o =>
-      have hres :=
-        resolvePlace_index_base_eq ct ic (elem := elem) (baseSlot := a) (off := o)
-          (.inl ⟨n, hty_rb, hloc⟩)
-      simp only [hty_rb, hloc, ct.inv₁.scopeWidth] at rest
-      cases hidx : idx with
-      | lit _ _ =>
-        simp only [hidx] at rest
-        obtain ⟨hrEq, _⟩ := M.pure_ok.1 rest
-        exact finishPlace ct h.qOk hres.1 fun _ _ => by simpa [← hrEq] using pfb.sameLeak
-      | _ =>
-        simp only [hidx] at rest
+  cases hty_rb : rb.ty <;> cases hloc : rb.loc <;> try simp [hty_rb, hloc, M.refuse_ok] at rest
+  · rename_i elem n a o
+    have hres :=
+      resolvePlace_index_base_eq ct ic (elem := elem) (baseSlot := a) (off := o)
+        (.inl ⟨n, hty_rb, hloc⟩)
+    simp only [ct.inv₁.scopeWidth] at rest
+    cases hidx : idx <;> simp only [hidx] at rest
+    all_goals
+      try
         exact
           resolvePlace_index_finish (ic := ic) (elem := elem) (baseSlot := a) (off := o) ct hres
             rest
-    | _ => simp [hty_rb, hloc, M.refuse_ok] at rest
-  | slice ex elem =>
-    cases hloc : rb.loc with
-    | pair
-      f =>
-      have hres :=
-        resolvePlace_index_base_eq ct ic (elem := elem) (baseSlot := f) (off := 0)
-          (.inr ⟨ex, hty_rb, hloc⟩)
-      simp only [hty_rb, hloc, ct.inv₁.scopeWidth] at rest
-      exact
-        resolvePlace_index_finish (ic := ic) (elem := elem) (baseSlot := f) (off := 0) ct hres rest
-    | _ => simp [hty_rb, hloc, M.refuse_ok] at rest
-  | _ => cases rb.loc <;> simp [hty_rb, M.refuse_ok] at rest
+    obtain ⟨hrEq, _⟩ := M.pure_ok.1 rest
+    exact finishPlace ct h.qOk hres.1 fun _ _ => by simpa [← hrEq] using pfb.sameLeak
+  · rename_i ex elem f
+    have hres :=
+      resolvePlace_index_base_eq ct ic (elem := elem) (baseSlot := f) (off := 0)
+        (.inr ⟨ex, hty_rb, hloc⟩)
+    simp only [ct.inv₁.scopeWidth] at rest
+    exact
+      resolvePlace_index_finish (ic := ic) (elem := elem) (baseSlot := f) (off := 0) ct hres rest
 
 /-- Place resolution for a variable place `.var idx`. -/
 private theorem resolvePlace_var_sameLeak {cs : CtState} {q : PlaceQuery} {idx : Nat}

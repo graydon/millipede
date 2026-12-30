@@ -4,27 +4,25 @@ public import Millipede.Compile.LowerCtAtoms
 import Millipede.Meta.ProofTactics
 
 /-!
-# Relational `CtStep` Hoare calculus for constant-time expression lowering
+# Expression-level step combinators for constant-time lowering
 
-Provides the compositional relational Hoare calculus shared by `Millipede.Compile.LowerCtExpr` and
-`Millipede.Compile.LowerCt`. Every expression lowering proof composes primitive steps through this
-calculus instead of repeating operational `SameLeak`, `Reaches`, `Finish`, and `LabelSound.Lock`
-plumbing.
+Provides the compositional relational step calculus shared across the expression cases in
+`Millipede.Compile.LowerCtExpr`. Each expression proof composes primitive steps through `CtTail`,
+`StepSameLeak`, and the step combinators here instead of repeating operational `SameLeak`,
+`Reaches`, `Finish`, and `LabelSound.Lock` plumbing.
 
 ## Theorem map
 
-* Relational Hoare triples: `CtRel`, `CtStep` (`skip`, `seq`, `withTick`, `of_safeFlat`,
-  `then_sameLeak`, `then_tail`), and `CtTail.runTick`.
+* Ticked continuation runner: `CtTail.runTick`.
 * Ambient expression contexts: `PairEnv`, `CtRunCtx`, `DestNotCell`, `RunSpec`, `OneRun`,
   `ExpCtx`, `ExpCtx.Ok`, `ExpCtx.Goal`, `SameLeakHyp`, `SameLeakArmsHyp`, `FinishNormal`,
-  `CtInv.update`, `destAgree_of_keeps`, `destNotCell_push`.
+  `CtInv.update`, `destAgree_of_keeps`.
 * Leaf, atom, and place steps: `sameLeak_of_safeFlat`, `of_safeFlat`, `safe_atomSrc_copy`,
   `twoAtom_pub_reaches`, `resolve_pub_frame`.
 * Fresh-home and pushed-variable steps: `HomePrep`, `homeShape_sameLeak`, `PrepHomeOut`,
   `prepIntoHome`, `runPushedBody`.
-* Subexpression sequencing (`of_subExp`): `SubExpNormal`, `subExp_seq_sameLeak`.
-* Public branches and branch chains (`of_publicBranch`, `of_publicBranchList`): `runBranch`,
-  `publicTestEq_ite`, `cases_sameLeak`, `arms_sameLeak`.
+* Subexpression sequencing: `SubExpNormal`, `stopStates_of_match`, `subExp_seq_sameLeak`.
+* Public branches and branch chains: `runBranch`, `cases_sameLeak`, `arms_sameLeak`.
 -/
 
 namespace Millipede.LowerCt
@@ -33,66 +31,7 @@ open Millipede Millipede.Core Millipede.Core.Noninterference Millipede.LabelChec
 open Millipede.LabelSound Millipede.CtSound Millipede.Lower Millipede.Lower.Sim Millipede.Flat
 open Millipede.Borrow.NoAlias (bind_eq_ok)
 
-/-! ## Relational Hoare triples `CtStep` and `CtTail` -/
-
-/-- A relational assertion over paired 64-bit Flat states. -/
-public abbrev CtRel :=
-  Flat.State 64 → Flat.State 64 → Prop
-
-/-- Relational Hoare triple: from paired Flat states satisfying `pre`, executing `stmt` reaches
-paired post-states satisfying `post` with equal leakage traces. -/
-@[expose]
-public def CtStep (lctx₁ lctx₂ : Flat.LeakCtx 64) (pre : CtRel) (stmt : Flat.Stmt) (post : CtRel) :
-    Prop :=
-  ∀ fst₁ fst₂,
-    pre fst₁ fst₂ → ∃ mid₁ mid₂, StepSameLeak lctx₁ lctx₂ stmt fst₁ fst₂ mid₁ mid₂ ∧ post mid₁ mid₂
-
-/-- Lifting a `SafeFlat` statement with paired reaching derivations to `CtStep`. -/
-public theorem CtStep.of_safeFlat {lctx₁ lctx₂ pub post stmt} (hs : SafeFlat pub stmt post) :
-    CtStep lctx₁ lctx₂
-      (fun s₁ s₂ =>
-        FrameAgree pub s₁ s₂ ∧
-          (∃ m₁, Reaches lctx₁.ctx stmt s₁ m₁) ∧ ∃ m₂, Reaches lctx₂.ctx stmt s₂ m₂)
-      stmt (FrameAgree post) := by
-  rintro fst₁ fst₂ ⟨hag, ⟨m₁, r₁⟩, ⟨m₂, r₂⟩⟩
-  obtain ⟨sl, hag'⟩ := hs.reaches hag ⟨r₁, r₂⟩
-  exact ⟨m₁, m₂, ⟨r₁, r₂, sl⟩, hag'⟩
-
-/-- Reflexive `CtStep` rule for `.skip`. -/
-public theorem CtStep.skip {lctx₁ lctx₂ : Flat.LeakCtx 64} {pre : CtRel} :
-    CtStep lctx₁ lctx₂ pre .skip pre := fun fst₁ fst₂ hp =>
-  ⟨fst₁, fst₂, ⟨⟨1, rfl⟩, ⟨1, rfl⟩, ⟨1, 1, rfl, rfl⟩⟩, hp⟩
-
-/-- Sequential composition for `CtStep`. -/
-public theorem CtStep.seq {lctx₁ lctx₂ s₁ s₂ pre mid post} (h₁ : CtStep lctx₁ lctx₂ pre s₁ mid)
-    (h₂ : CtStep lctx₁ lctx₂ mid s₂ post) : CtStep lctx₁ lctx₂ pre (.seq s₁ s₂) post := by
-  intro fst₁ fst₂ hp
-  obtain ⟨m₁, m₂, hm⟩ := h₁ fst₁ fst₂ hp
-  obtain ⟨e₁, e₂, he⟩ := h₂ m₁ m₂ hm.2
-  exact ⟨e₁, e₂, hm.1.trans he.1, he.2⟩
-
-/-- Prepending `.tick 1` shifts both input costs by one unit in `CtStep`. -/
-public theorem CtStep.withTick {lctx₁ lctx₂ body pre post} (h : CtStep lctx₁ lctx₂ pre body post) :
-    CtStep lctx₁ lctx₂
-      (fun s₁ s₂ => pre { s₁ with cost := s₁.cost + 1 } { s₂ with cost := s₂.cost + 1 })
-      (.seq (.tick 1) body) post :=
-  CtStep.seq (fun _ _ hp => ⟨_, _, StepSameLeak.tick, hp⟩) h
-
-/-- Composing a `CtStep` prefix with a `SameLeak` continuation yields `SameLeak`. -/
-public theorem CtStep.then_sameLeak {lctx₁ lctx₂ s₁ s₂ fst₁ fst₂ pre mid}
-    (h₁ : CtStep lctx₁ lctx₂ pre s₁ mid) (hp : pre fst₁ fst₂)
-    (h₂ : ∀ m₁ m₂, mid m₁ m₂ → SameLeak lctx₁ lctx₂ s₂ m₁ m₂) :
-    SameLeak lctx₁ lctx₂ (.seq s₁ s₂) fst₁ fst₂ := by
-  obtain ⟨m₁, m₂, hm⟩ := h₁ fst₁ fst₂ hp
-  exact SameLeak.seq_normal hm.1 (h₂ m₁ m₂ hm.2)
-
-/-- Composing a `CtStep` prefix with a `CtTail` continuation yields `CtTail`. -/
-public theorem CtStep.then_tail {lctx₁ lctx₂ s₁ s₂ fst₁ fst₂ final₁ final₂ pre mid}
-    (h₁ : CtStep lctx₁ lctx₂ pre s₁ mid) (hp : pre fst₁ fst₂)
-    (h₂ : ∀ m₁ m₂, mid m₁ m₂ → CtTail lctx₁ lctx₂ s₂ m₁ m₂ final₁ final₂) :
-    CtTail lctx₁ lctx₂ (.seq s₁ s₂) fst₁ fst₂ final₁ final₂ := by
-  obtain ⟨m₁, m₂, hm⟩ := h₁ fst₁ fst₂ hp
-  exact CtTail.seq_step hm.1 (h₂ m₁ m₂ hm.2)
+/-! ## Ticked continuation runner -/
 
 /-- Running a `CtTail` over a ticked statement from two reaching derivations closes `SameLeak`. -/
 public theorem CtTail.runTick {lctx₁ lctx₂ code body fst₁ fst₂} (hcode : code = .seq (.tick 1) body)
@@ -321,7 +260,9 @@ public theorem finish_normal_inv {run scope alloc ty dest fst v st' fo}
     (fin : Finish run scope alloc ty dest fst ⟨.normal v, st'⟩ fo) :
     ∃ fst', FinishNormal run scope alloc ty dest fst fst' v st' fo := by
   cases fo with
-  | normal fst' => exact ⟨fst', rfl, fin.1, fin.2.2.1, fin.2.2.2⟩
+  | normal fst' =>
+    obtain ⟨hk, hrest⟩ := fin
+    exact ⟨fst', rfl, hk, hrest.2.1, hrest.2.2⟩
   | _ => simp [Finish] at fin
 
 /-- A `Finish` proof over `Flat.exec` drops any pre-charged cost offset `d`. -/
@@ -357,22 +298,32 @@ public theorem typed_of_coreEq {c₁ c₂ : Core.Ctx} {e : Exp} {st : Core.State
     (ht : ∀ x ∈ Borrow.NoAlias.visits c₁ e st, TypeSound.Typed c₁ x) :
     ∀ x ∈ Borrow.NoAlias.visits c₂ e st, TypeSound.Typed c₂ x := by rwa [← h]
 
+/-- Proof-only evaluation and typing premises for `CtRunCtx.lock`. -/
+public structure LockRunIn (pe : PairEnv) (e e₀ : Exp) (st₁ st₂ : Core.State)
+    (r₁ r₂ : Core.Outcome) : Prop where
+  /-- every visited subexpression in the first run is typed -/
+  typed₁ : ∀ x ∈ Borrow.NoAlias.visits pe.run₁.core e st₁, TypeSound.Typed pe.run₁.core x
+  /-- every visited subexpression in the second run is typed -/
+  typed₂ : ∀ x ∈ Borrow.NoAlias.visits pe.run₂.core e st₂, TypeSound.Typed pe.run₂.core x
+  /-- every call site of `e` appears in `e₀` -/
+  calls : ∀ sym sig, (sym, sig) ∈ Lower.callSites e → (sym, sig) ∈ Lower.callSites e₀
+  /-- first Core run evaluates `e` to `r₁` -/
+  eval₁ : e.eval pe.run₁.core st₁ = some r₁
+  /-- second Core run evaluates `e` to `r₂` -/
+  eval₂ : e.eval pe.run₂.core st₂ = some r₂
+
 /-- `LabelSound.lock` applies using the environment and callee assumptions in `CtRunCtx`. -/
 public theorem CtRunCtx.lock {pe e e₀ retTree cells out st₁ st₂ r₁ r₂} (rctx : CtRunCtx pe e₀)
     (hchk : LabelCheck.ctCheck ⟨pe.lctx₁.labels, retTree⟩ cells false e = .ok out)
     (hrel : LabelSound.Rel ⟨pe.lctx₁.labels, cells⟩ st₁ st₂)
-    (hrun :
-      (∀ x ∈ Borrow.NoAlias.visits pe.run₁.core e st₁, TypeSound.Typed pe.run₁.core x) ∧
-        (∀ x ∈ Borrow.NoAlias.visits pe.run₂.core e st₂, TypeSound.Typed pe.run₂.core x) ∧
-        (∀ sym sig, (sym, sig) ∈ Lower.callSites e → (sym, sig) ∈ Lower.callSites e₀) ∧
-        e.eval pe.run₁.core st₁ = some r₁ ∧ e.eval pe.run₂.core st₂ = some r₂) :
+    (hrun : LockRunIn pe e e₀ st₁ st₂ r₁ r₂) :
     LabelSound.Lock ⟨pe.lctx₁.labels, retTree⟩ cells out r₁ r₂ :=
   LabelSound.lock (s :=
     ⟨⟨⟨pe.lctx₁.labels, retTree⟩, pe.env, .w64, pe.o₁, pe.o₂⟩, e, cells, out, st₁, st₂, r₁, r₂⟩)
     (ctCheck_implies_check' hchk) hrel
-    ⟨rctx.envOk, rctx.ext, rctx.agree, typed_of_coreEq rctx.env₁ hrun.1,
-      typed_of_coreEq rctx.env₂ hrun.2.1, fun s sg hs => rctx.calls s sg (hrun.2.2.1 s sg hs),
-      eval_of_coreEq rctx.env₁ hrun.2.2.2.1, eval_of_coreEq rctx.env₂ hrun.2.2.2.2⟩
+    ⟨rctx.envOk, rctx.ext, rctx.agree, typed_of_coreEq rctx.env₁ hrun.typed₁,
+      typed_of_coreEq rctx.env₂ hrun.typed₂, fun s sg hs => rctx.calls s sg (hrun.calls s sg hs),
+      eval_of_coreEq rctx.env₁ hrun.eval₁, eval_of_coreEq rctx.env₂ hrun.eval₂⟩
 
 /-- A `OneRun` bundle guarantees a non-stuck, fuel-bounded Flat execution. -/
 public theorem OneRun.execOk {rs : RunSpec} {lctx : Flat.LeakCtx 64} (r : OneRun rs)
@@ -436,26 +387,34 @@ public theorem CtInv.update {cs cs' : CtState} (ct : CtInv cs) (hpr : cs'.pr = c
       by simpa [← hpr] using ct.ctx₂, hda, by simpa [← hpr] using ct.hiddenEq, by
       simpa [← hpr] using ct.targetsEq, by simpa [← hpr] using ct.freeEq⟩
 
+/-- Proof-only paired `Keeps` and allocator growth evidence for `destAgree_of_keeps`. -/
+public structure KeepsPair (pr : PairRuns) (scope : Lower.Scope) (a₀ a₁ : Alloc) (ty : Option Ty)
+    (written : Dest) (fst₁ fst₂ fst₁' fst₂' : Flat.State 64) : Prop where
+  /-- allocator grows monotonically from `a₀` to `a₁` -/
+  grows : Alloc.Grows a₀ a₁
+  /-- first run preserves untouched slots and memory -/
+  keeps₁ : Keeps pr.run₁ scope a₀ ty written fst₁ fst₁'
+  /-- second run preserves untouched slots and memory -/
+  keeps₂ : Keeps pr.run₂ scope a₀ ty written fst₂ fst₂'
+
 /-- `DestAgree` is preserved across `Keeps` when the tracked destination aliases no live cell and
 is disjoint from destination writes. -/
 public theorem destAgree_of_keeps {pr scope a₀ a₁ ty written tracked fst₁ fst₂ fst₁' fst₂'}
     (hd : DestAgree a₀ tracked fst₁ fst₂) (hnc : DestNotCell pr scope tracked)
-    (hk :
-      Alloc.Grows a₀ a₁ ∧
-        Keeps pr.run₁ scope a₀ ty written fst₁ fst₁' ∧ Keeps pr.run₂ scope a₀ ty written fst₂ fst₂')
+    (hk : KeepsPair pr scope a₀ a₁ ty written fst₁ fst₂ fst₁' fst₂')
     (hdisj : ∀ a o, tracked = .mem a o → a ∉ destWrites written) :
     DestAgree a₁ tracked fst₁' fst₂' := by
-  refine ⟨fun a o heq => ?_, fun g hg' => Nat.lt_of_lt_of_le (hd.2 g hg') hk.1.slots⟩
+  refine ⟨fun a o heq => ?_, fun g hg' => Nat.lt_of_lt_of_le (hd.2 g hg') hk.grows.slots⟩
   obtain ⟨heq_s, hlt⟩ := hd.1 a o heq
   obtain ⟨nc₁, nc₂⟩ := hnc a o heq
   exact
     ⟨by
-      rw [hk.2.1.slots a hlt (fun c hc ha => absurd ha (nc₁ c hc)) (hdisj a o heq),
-        hk.2.2.slots a hlt (fun c hc ha => absurd ha (nc₂ c hc)) (hdisj a o heq), heq_s],
-      Nat.lt_of_lt_of_le hlt hk.1.slots⟩
+      rw [hk.keeps₁.slots a hlt (fun c hc ha => absurd ha (nc₁ c hc)) (hdisj a o heq),
+        hk.keeps₂.slots a hlt (fun c hc ha => absurd ha (nc₂ c hc)) (hdisj a o heq), heq_s],
+      Nat.lt_of_lt_of_le hlt hk.grows.slots⟩
 
 /-- Pushing a fresh variable preserves `DestNotCell` for any earlier `DestAgree` destination. -/
-public theorem destNotCell_push {pr scope a₀ a₁ nv dest}
+private theorem destNotCell_push {pr scope a₀ a₁ nv dest}
     (hag : ∃ fst₁ fst₂, DestAgree a₀ dest fst₁ fst₂) (hnc : DestNotCell pr scope dest)
     (hf₁ : FreshHome pr.run₁ a₀ a₁ nv) (hf₂ : FreshHome pr.run₂ a₀ a₁ nv) :
     DestNotCell pr (scope.push nv) dest := by
@@ -475,37 +434,50 @@ public theorem destNotCell_push {pr scope a₀ a₁ nv dest}
     · exact nc c hc' ha
   exact ⟨one hf₁ nc₁, one hf₂ nc₂⟩
 
+/-- Proof-only premises to restrict a `OneRun` from `rs` to a subexpression `rs'`. -/
+public structure SubRunIn (rs rs' : RunSpec) : Prop where
+  /-- subexpression runs under the same `Run` -/
+  runEq : rs'.run = rs.run
+  /-- lowering `rs'.exp` yields `(rs'.low.code, rs'.low.after)` -/
+  lowered :
+    lowerExp rs'.low.scope rs'.exp rs'.low.dest rs'.low.before = .ok (rs'.low.code, rs'.low.after)
+  /-- lowered data usage fits in `rs'.run.dataBytes` -/
+  fits : rs'.low.after.dataMax ≤ rs'.run.dataBytes
+  /-- lowered work fits in `rs'.run.work` -/
+  workFits : rs'.low.after.work ≤ rs'.run.work
+  /-- `rs'.exp` type-checks to `rs'.chk.ty` -/
+  typed : Check.typeOf rs'.chk.ctx rs'.exp = .ok rs'.chk.ty
+  /-- `rs'.exp` passes borrow checking -/
+  borrowed : ∃ x, Borrow.borrowExp rs'.chk.ctx rs'.chk.loans rs'.chk.liveAfter rs'.exp = .ok x
+  /-- scope agrees with typing context -/
+  agrees : Agrees rs'.low.scope rs'.chk.ctx
+  /-- every call, extern, and syscall site in `rs'.exp` appears in `rs.exp` -/
+  sites : SitesWithin rs'.exp rs.exp
+  /-- Core and Flat invariant holds before `rs'.exp` -/
+  inv : Inv rs'.run rs'.low.scope rs'.low.before rs'.st rs'.fst
+  /-- destination is valid whenever `rs'.chk.ty` is `some t` -/
+  dest :
+    ∀ t, rs'.chk.ty = some t → DestOk rs'.run rs'.low.scope rs'.low.before rs'.fst t rs'.low.dest
+  /-- Core evaluation of `rs'.exp` yields `rs'.out` -/
+  eval : rs'.exp.eval rs'.run.core rs'.st = some rs'.out
+  /-- every visited Core node of `rs'.exp` is visited during `rs.exp` -/
+  visits :
+    ∀ v ∈ Borrow.NoAlias.visits rs'.run.core rs'.exp rs'.st,
+      v ∈ Borrow.NoAlias.visits rs.run.core rs.exp rs.st
+
 /-- A `OneRun` restricts to any subexpression with valid lowering, typing, borrow, and visit
 evidence. -/
-public theorem OneRun.sub {rs rs' : RunSpec} (r : OneRun rs)
-    (h :
-      rs'.run = rs.run ∧
-        lowerExp rs'.low.scope rs'.exp rs'.low.dest rs'.low.before =
-          .ok (rs'.low.code, rs'.low.after) ∧
-        rs'.low.after.dataMax ≤ rs'.run.dataBytes ∧
-        rs'.low.after.work ≤ rs'.run.work ∧
-        Check.typeOf rs'.chk.ctx rs'.exp = .ok rs'.chk.ty ∧
-        (∃ x, Borrow.borrowExp rs'.chk.ctx rs'.chk.loans rs'.chk.liveAfter rs'.exp = .ok x) ∧
-        Agrees rs'.low.scope rs'.chk.ctx ∧
-        SitesWithin rs'.exp rs.exp ∧
-        Inv rs'.run rs'.low.scope rs'.low.before rs'.st rs'.fst ∧
-        (∀ t,
-          rs'.chk.ty = some t →
-            DestOk rs'.run rs'.low.scope rs'.low.before rs'.fst t rs'.low.dest) ∧
-        rs'.exp.eval rs'.run.core rs'.st = some rs'.out ∧
-        ∀ v ∈ Borrow.NoAlias.visits rs'.run.core rs'.exp rs'.st,
-          v ∈ Borrow.NoAlias.visits rs.run.core rs.exp rs.st) :
+public theorem OneRun.sub {rs rs' : RunSpec} (r : OneRun rs) (h : SubRunIn rs rs') :
     OneRun rs' := by
   have hcal := r.before.callees
   have hsound := r.before.sound
   have htyp := r.typed
-  have hvis := h.2.2.2.2.2.2.2.2.2.2.2
-  rw [← h.1] at hcal hsound htyp hvis
+  have hvis := h.visits
+  rw [← h.runEq] at hcal hsound htyp hvis
   exact
-    ⟨⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
-        hcal.mono h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, fun v mv => hsound v (hvis v mv),
-        h.2.2.2.2.2.2.2.2.2.1⟩,
-      h.2.2.2.2.2.2.2.2.2.2.1, fun x mx => htyp x (hvis x mx)⟩
+    ⟨⟨h.lowered, h.fits, h.workFits, h.typed, h.borrowed, h.agrees, hcal.mono h.sites, h.inv,
+        fun v mv => hsound v (hvis v mv), h.dest⟩,
+      h.eval, fun x mx => htyp x (hvis x mx)⟩
 
 /-- `.none` is trivially a valid `DestOk` for any type. -/
 public theorem destOk_none {run : Run .w64} {scope : Lower.Scope} {a : Alloc} {fst : Flat.State 64}
@@ -533,16 +505,26 @@ public theorem of_safeFlat {pe e post} {g : ExpCtx pe e} (hg : g.Ok)
     SameLeak pe.lctx₁ pe.lctx₂ g.low.code g.fst₁ g.fst₂ :=
   sameLeak_of_safeFlat hg.ct hg.hd ⟨hg.r₁.execOk hg.ct.ctx₁, hg.r₂.execOk hg.ct.ctx₂⟩ hs
 
+/-- Proof-only publicity premises for `safe_atomSrc_copy`. -/
+public structure AtomSrcCopyPub (pub : SlotSet) (scope : Lower.Scope) (a₀ : Alloc) (dst : Nat) :
+    Prop where
+  /-- scope targets 64-bit lowering -/
+  width : scope.width = .w64
+  /-- public slots lie below `a₀.nextSlot` -/
+  bounded : pub.Bounded a₀.nextSlot
+  /-- destination base slot is public -/
+  dstPub : pub dst
+
 /-- Lowering an atom via `atomSrc` followed by `copy` into a public memory destination is
 `SafeFlat` and preserves `pub`. -/
 public theorem safe_atomSrc_copy {pub scope a₀ a₁ a₂ atom c₁ src ty c₂ pty dst off}
-    (hs : scope.width = .w64 ∧ pub.Bounded a₀.nextSlot ∧ pub dst)
+    (hs : AtomSrcCopyPub pub scope a₀ dst)
     (hsrc : Lower.atomSrc scope atom a₀ = .ok ((c₁, src, ty), a₁))
     (hcp : Lower.copy scope.width pty src (.mem dst off) a₁ = .ok (c₂, a₂)) :
     SafeFlat pub (.seq c₁ c₂) pub ∧ a₀.nextSlot ≤ a₂.nextSlot := by
-  have hso := safe_atomSrc_step (pub := pub) hs.2.1 hsrc
+  have hso := safe_atomSrc_step (pub := pub) hs.bounded hsrc
   have hcp64 : Lower.copy .w64 pty src (.mem dst off) a₁ = .ok (c₂, a₂) := by
-    rw [← hs.1]
+    rw [← hs.width]
     exact hcp
   refine
     ⟨(SafeFlatBr.seq hso.safe
@@ -551,7 +533,7 @@ public theorem safe_atomSrc_copy {pub scope a₀ a₁ a₂ atom c₁ src ty c₂
                 cases h'
                 simp, fun _ _ hdp => by
                 cases hdp
-                exact hso.le _ hs.2.2, by rintro _a _o _g _h ⟨⟩⟩
+                exact hso.le _ hs.dstPub, by rintro _a _o _g _h ⟨⟩⟩
               hcp64)).weaken_post
         fun k hk => ⟨hso.le k hk, by simp [destWrites]⟩,
       ((grows_atomSrc' hsrc).trans (grows_copy' hcp64)).slots⟩
@@ -559,6 +541,22 @@ public theorem safe_atomSrc_copy {pub scope a₀ a₁ a₂ atom c₁ src ty c₂
 /-- Combined public slot set for a destination and two lowered scalar operands. -/
 public abbrev twoAtomPub (dest : Dest) (a b : Flat.Operand) : SlotSet :=
   ((SlotSet.ofDest dest).or (.ofOp a)).or (.ofOp b)
+
+/-- Proof-only publicity and evaluation premises for `twoAtom_pub_reaches`. -/
+public structure TwoAtomPubIn (cs : CtState) (lhs rhs : Atom) (ty : Core.Scalar) (ll lr : LabelTree)
+    (v₁ v₂ : Nat) : Prop where
+  /-- left atom has label `ll` -/
+  labelL : atomLabel cs.cells lhs = .ok ll
+  /-- right atom has label `lr` -/
+  labelR : atomLabel cs.cells rhs = .ok lr
+  /-- left label is public -/
+  pubL : ll.isSecret = false
+  /-- right label is public -/
+  pubR : lr.isSecret = false
+  /-- left atom evaluates to scalar `v₁` in the first state -/
+  evalL : lhs.evalScalar .w64 cs.st₁.cells ty = some v₁
+  /-- right atom evaluates to scalar `v₂` in the first state -/
+  evalR : rhs.evalScalar .w64 cs.st₁.cells ty = some v₂
 
 /-- Paired result of lowering two public scalar atoms sequentially. This is proof-only evidence
 returned by `twoAtom_pub_reaches`. -/
@@ -581,40 +579,48 @@ public structure TwoAtomOut (pr : PairRuns) (before a₂ : Alloc) (dest : Dest) 
   /-- operand `b` reads only from the combined public slot set -/
   readsB : Operand.readsIn (twoAtomPub dest a b) b
 
+/-- Paired states and proof evidence returned by `twoAtom_pub_reaches`. This mixes data and proof
+evidence. -/
+public structure TwoAtomReaches (pr : PairRuns) (before a₂ : Alloc) (dest : Dest)
+    (c1 c2 : Flat.Stmt) (a b : Flat.Operand) (fst₁ fst₂ : Flat.State 64) where
+  /-- first run state after lowering the first atom -/
+  m₁₁ : Flat.State 64
+  /-- second run state after lowering the first atom -/
+  m₂₁ : Flat.State 64
+  /-- first run state after lowering both atoms -/
+  m₁₂ : Flat.State 64
+  /-- second run state after lowering both atoms -/
+  m₂₂ : Flat.State 64
+  /-- relational safety and agreement evidence -/
+  out : TwoAtomOut pr before a₂ dest c1 c2 a b fst₁ fst₂ m₁₁ m₂₁ m₁₂ m₂₂
+
 /-- Lowering two public scalar atoms sequentially yields reaching, leakage, and agreement evidence
-in `TwoAtomOut`. -/
+in `TwoAtomReaches`. -/
 public theorem twoAtom_pub_reaches {cs a₁ a₂ dest lhs rhs c1 c2 a b ty ll lr v₁ v₂} (ct : CtInv cs)
     (hd : DestAgree cs.alloc dest cs.fst₁ cs.fst₂)
     (hlow :
       Lower.atomOperand cs.scope lhs cs.alloc = .ok ((c1, a), a₁) ∧
         Lower.atomOperand cs.scope rhs a₁ = .ok ((c2, b), a₂))
-    (hpub :
-      atomLabel cs.cells lhs = .ok ll ∧
-        atomLabel cs.cells rhs = .ok lr ∧
-        ll.isSecret = false ∧
-        lr.isSecret = false ∧
-        lhs.evalScalar .w64 cs.st₁.cells ty = some v₁ ∧
-        rhs.evalScalar .w64 cs.st₁.cells ty = some v₂) :
-    ∃ m₁₁ m₂₁ m₁₂ m₂₂,
-      TwoAtomOut cs.pr cs.alloc a₂ dest c1 c2 a b cs.fst₁ cs.fst₂ m₁₁ m₂₁ m₁₂ m₂₂ := by
+    (hpub : TwoAtomPubIn cs lhs rhs ty ll lr v₁ v₂) :
+    Nonempty (TwoAtomReaches cs.pr cs.alloc a₂ dest c1 c2 a b cs.fst₁ cs.fst₂) := by
   have hg₁ := grows_atomOperand' hlow.1
   have hg₂ := grows_atomOperand' hlow.2
   obtain ⟨m₁₁, m₂₁, out₁⟩ :=
     atomOperand_pub_eq (req := ⟨lhs, c1, a, a₁, ll, ty, v₁⟩) ct
-      ⟨hlow.1, hpub.1, hpub.2.2.1, Atom.evalScalar_eval hpub.2.2.2.2.1⟩
+      ⟨hlow.1, hpub.labelL, hpub.pubL, Atom.evalScalar_eval hpub.evalL⟩
   have ct₁ := ct.ofFresh hg₁ out₁.fresh₁ out₁.fresh₂
   obtain ⟨m₁₂, m₂₂, out₂⟩ :=
     atomOperand_pub_eq (req := ⟨rhs, c2, b, a₂, lr, ty, v₂⟩) ct₁
-      ⟨hlow.2, hpub.2.1, hpub.2.2.2.1, Atom.evalScalar_eval hpub.2.2.2.2.2⟩
+      ⟨hlow.2, hpub.labelR, hpub.pubR, Atom.evalScalar_eval hpub.evalR⟩
   have ha_lt : ∀ k, a = .slot k → k < a₁.nextSlot := fun k hk =>
     atomOperand_below (c := ⟨cs.pr.run₁, cs.scope, cs.alloc, cs.st₁, cs.fst₁⟩) ct.inv₁
       ⟨lhs, c1, k, a₁⟩ (by simpa [hk] using hlow.1)
   have hd₂ := (hd.of_onlyFresh hg₁ out₁.fresh₁ out₁.fresh₂).of_onlyFresh hg₂ out₂.fresh₁ out₂.fresh₂
   have hda := out₂.fresh₁.dataAddr.trans (ct₁.dataAddrEq.trans out₂.fresh₂.dataAddr.symm)
   refine
-    ⟨m₁₁, m₂₁, m₁₂, m₂₂, out₁.step, out₂.step, out₁.fresh₁.trans (out₂.fresh₁.mono hg₁.slots),
-      out₁.fresh₂.trans (out₂.fresh₂.mono hg₁.slots), ?_, ?_, by cases a <;> simp, by
-      cases b <;> simp⟩
+    ⟨⟨m₁₁, m₂₁, m₁₂, m₂₂, out₁.step, out₂.step, out₁.fresh₁.trans (out₂.fresh₁.mono hg₁.slots),
+        out₁.fresh₂.trans (out₂.fresh₂.mono hg₁.slots), ?_, ?_, by cases a <;> simp, by
+        cases b <;> simp⟩⟩
   · intro k hk
     rcases hk with (h' | h') | h'
     · exact hd₂.bounded k h'
@@ -754,34 +760,59 @@ public structure PrepHomeOut {pe e} (g : ExpCtx pe e) (part : Exp) (a₀ aPart a
       ⟨pe.run₂, ⟨g.low.scope, hdH, aPart, aEnd, partCode⟩, ⟨g.chk.ctx, tyP, g.chk.loans, liveP⟩,
         part, g.st₂.tick, { fstH₂ with cost := fstH₂.cost + pe.run₂.work }, outP₂⟩
 
+/-- Proof-only allocator growth and `HomeShape` premises for `prepIntoHome`. -/
+public structure PrepHomeIn {pe e} (g : ExpCtx pe e) (a₀ aPart aEnd : Alloc) (nv : Var)
+    (hc : Flat.Stmt) (hdH : Dest) : Prop where
+  /-- allocator grows from `g.low.before` to `a₀` -/
+  grows₀ : Alloc.Grows g.low.before a₀
+  /-- allocator grows from `a₀` to `aPart` -/
+  growsPart : Alloc.Grows a₀ aPart
+  /-- `aPart.dataMax` fits in the first run's frame -/
+  fitsPart₁ : aPart.dataMax ≤ pe.run₁.dataBytes
+  /-- `aPart.dataMax` fits in the second run's frame -/
+  fitsPart₂ : aPart.dataMax ≤ pe.run₂.dataBytes
+  /-- `aEnd.dataMax` fits in the first run's frame -/
+  fitsEnd₁ : aEnd.dataMax ≤ pe.run₁.dataBytes
+  /-- `aEnd.dataMax` fits in the second run's frame -/
+  fitsEnd₂ : aEnd.dataMax ≤ pe.run₂.dataBytes
+  /-- `aEnd.work` fits in the first run's work budget -/
+  workEnd₁ : aEnd.work ≤ pe.run₁.work
+  /-- `aEnd.work` fits in the second run's work budget -/
+  workEnd₂ : aEnd.work ≤ pe.run₂.work
+  /-- home-allocation shape for `nv` -/
+  shape : HomeShape g.low.scope.width nv.ty a₀ nv.home hc hdH aPart
+
+/-- Proof-only initializer lowering, typing, borrow, and evaluation premises for `prepIntoHome`. -/
+public structure PrepPartIn {pe e} (g : ExpCtx pe e) (part : Exp) (aPart aEnd : Alloc) (nv : Var)
+    (partCode : Flat.Stmt) (hdH : Dest) (tyP : Option Ty) (liveP : List Nat)
+    (outP₁ outP₂ : Core.Outcome) : Prop where
+  /-- lowering `part` into `hdH` produces `(partCode, aEnd)` -/
+  lowered : lowerExp g.low.scope part hdH aPart = .ok (partCode, aEnd)
+  /-- `part` type-checks to `tyP` -/
+  typed : Check.typeOf g.chk.ctx part = .ok tyP
+  /-- any normal result type of `part` matches `nv.ty` -/
+  tyEq : ∀ t', tyP = some t' → t' = nv.ty
+  /-- `part` passes borrow checking -/
+  borrowed : ∃ x, Borrow.borrowExp g.chk.ctx g.chk.loans liveP part = .ok x
+  /-- every site in `part` appears in `e` -/
+  sites : SitesWithin part e
+  /-- first Core run evaluates `part` to `outP₁` -/
+  eval₁ : part.eval pe.run₁.core g.st₁.tick = some outP₁
+  /-- second Core run evaluates `part` to `outP₂` -/
+  eval₂ : part.eval pe.run₂.core g.st₂.tick = some outP₂
+  /-- every Core node visited by `part` is visited by `e` -/
+  visits :
+    ∀ {run : Run .w64} {st : Core.State} v,
+      v ∈ Borrow.NoAlias.visits run.core part st.tick → v ∈ Borrow.NoAlias.visits run.core e st
+
 /-- Preparing a fresh home for `nv` yields both `OneRun`s for `part`. -/
 public theorem prepIntoHome {pe e part a₀ aPart aEnd nv hc partCode hdH tyP liveP outP₁ outP₂}
-    {g : ExpCtx pe e} (hg : g.Ok)
-    (hhome :
-      Alloc.Grows g.low.before a₀ ∧
-        Alloc.Grows a₀ aPart ∧
-        aPart.dataMax ≤ pe.run₁.dataBytes ∧
-        aPart.dataMax ≤ pe.run₂.dataBytes ∧
-        aEnd.dataMax ≤ pe.run₁.dataBytes ∧
-        aEnd.dataMax ≤ pe.run₂.dataBytes ∧
-        aEnd.work ≤ pe.run₁.work ∧
-        aEnd.work ≤ pe.run₂.work ∧ HomeShape g.low.scope.width nv.ty a₀ nv.home hc hdH aPart)
-    (hpart :
-      lowerExp g.low.scope part hdH aPart = .ok (partCode, aEnd) ∧
-        Check.typeOf g.chk.ctx part = .ok tyP ∧
-        (∀ t', tyP = some t' → t' = nv.ty) ∧
-        (∃ x, Borrow.borrowExp g.chk.ctx g.chk.loans liveP part = .ok x) ∧
-        SitesWithin part e ∧
-        part.eval pe.run₁.core g.st₁.tick = some outP₁ ∧
-        part.eval pe.run₂.core g.st₂.tick = some outP₂ ∧
-        ∀ {run : Run .w64} {st : Core.State} v,
-          v ∈ Borrow.NoAlias.visits run.core part st.tick →
-            v ∈ Borrow.NoAlias.visits run.core e st) :
+    {g : ExpCtx pe e} (hg : g.Ok) (hhome : PrepHomeIn g a₀ aPart aEnd nv hc hdH)
+    (hpart : PrepPartIn g part aPart aEnd nv partCode hdH tyP liveP outP₁ outP₂) :
     ∃ fstH₁ fstH₂,
       PrepHomeOut g part a₀ aPart aEnd nv hc partCode hdH tyP liveP outP₁ outP₂ fstH₁ fstH₂ := by
-  have ct₀ := hg.ct.tick.ofFresh hhome.1 (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
-  obtain ⟨fstH₁, fstH₂, hp⟩ :=
-    homeShape_sameLeak ct₀ hhome.2.2.2.2.2.2.2.2 ⟨hhome.2.2.1, hhome.2.2.2.1⟩
+  have ct₀ := hg.ct.tick.ofFresh hhome.grows₀ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
+  obtain ⟨fstH₁, fstH₂, hp⟩ := homeShape_sameLeak ct₀ hhome.shape ⟨hhome.fitsPart₁, hhome.fitsPart₂⟩
   have mkInv :
     ∀ {rn : Run .w64} {st : Core.State} {fst fstH : Flat.State 64},
       Inv rn g.low.scope g.low.before st fst →
@@ -789,7 +820,7 @@ public theorem prepIntoHome {pe e part a₀ aPart aEnd nv hc partCode hdH tyP li
         OnlyFresh a₀ { fst with cost := fst.cost + 1 } fstH →
         Inv rn g.low.scope aPart st.tick { fstH with cost := fstH.cost + rn.work } :=
     fun hinv hi0 hof =>
-    ((hof.inv hi0).realloc (hi0.allocated.grow hhome.2.1)).withCost
+    ((hof.inv hi0).realloc (hi0.allocated.grow hhome.growsPart)).withCost
       (by
         rw [hof.cost]
         exact charge_le hinv.cost (Nat.le_refl _))
@@ -813,14 +844,80 @@ public theorem prepIntoHome {pe e part a₀ aPart aEnd nv hc partCode hdH tyP li
             part, st.tick, { fstH with cost := fstH.cost + rn.work }, outP⟩ :=
     fun hr hf hw hi hlh hev =>
     hr.sub
-      ⟨rfl, hpart.1, hf, hw, hpart.2.1, hpart.2.2.2.1, hr.before.agrees, hpart.2.2.2.2.1, hi,
+      ⟨rfl, hpart.lowered, hf, hw, hpart.typed, hpart.borrowed, hr.before.agrees, hpart.sites, hi,
         fun t' ht => by
-        rw [hpart.2.2.1 t' ht]
-        exact ⟨hlh.dest.1, hlh.dest.2, hlh.dest.3, hlh.dest.4⟩, hev, hpart.2.2.2.2.2.2.2⟩
+        rw [hpart.tyEq t' ht]
+        exact ⟨hlh.dest.1, hlh.dest.2, hlh.dest.3, hlh.dest.4⟩, hev, hpart.visits⟩
   exact
-    ⟨fstH₁, fstH₂, hp, ctP,
-      mkRun hg.r₁ hhome.2.2.2.2.1 hhome.2.2.2.2.2.2.1 ctP.inv₁ hp.lh₁ hpart.2.2.2.2.2.1,
-      mkRun hg.r₂ hhome.2.2.2.2.2.1 hhome.2.2.2.2.2.2.2.1 ctP.inv₂ hp.lh₂ hpart.2.2.2.2.2.2.1⟩
+    ⟨fstH₁, fstH₂, hp, ctP, mkRun hg.r₁ hhome.fitsEnd₁ hhome.workEnd₁ ctP.inv₁ hp.lh₁ hpart.eval₁,
+      mkRun hg.r₂ hhome.fitsEnd₂ hhome.workEnd₂ ctP.inv₂ hp.lh₂ hpart.eval₂⟩
+
+/-- Proof-only state, invariant, and frame-preservation premises for pushing a variable in
+`runPushedBody`. -/
+public structure PushedHomeIn {pe e} (g : ExpCtx pe e) (cell : LabelCheck.Cell) (nv : Var)
+    (binder : Check.Binder) (aBind aBody : Alloc) (st₁' st₂' : Core.State) (v₁ v₂ : Val)
+    (fstB₁ fstB₂ : Flat.State 64) : Prop where
+  /-- first run's fresh home for `nv` -/
+  fresh₁ : FreshHome pe.run₁ g.low.before aBind nv
+  /-- second run's fresh home for `nv` -/
+  fresh₂ : FreshHome pe.run₂ g.low.before aBind nv
+  /-- first run preserves untouched outer state -/
+  keeps₁ : Keeps pe.run₁ g.low.scope g.low.before none .none g.fst₁ fstB₁
+  /-- second run preserves untouched outer state -/
+  keeps₂ : Keeps pe.run₂ g.low.scope g.low.before none .none g.fst₂ fstB₂
+  /-- first run's invariant in the extended scope -/
+  inv₁ : Inv pe.run₁ (g.low.scope.push nv) aBind (Core.State.push st₁' v₁) fstB₁
+  /-- second run's invariant in the extended scope -/
+  inv₂ : Inv pe.run₂ (g.low.scope.push nv) aBind (Core.State.push st₂' v₂) fstB₂
+  /-- relational label invariant in the extended cell stack -/
+  rel :
+    LabelSound.Rel ⟨pe.lctx₁.labels, cell :: g.cells⟩ (Core.State.push st₁' v₁)
+      (Core.State.push st₂' v₂)
+  /-- reference cells agree in the extended cell stack -/
+  refAgree : RefAgree (cell :: g.cells) (Core.State.push st₁' v₁) (Core.State.push st₂' v₂)
+  /-- `aBody.dataMax` fits in the first run's frame -/
+  fits₁ : aBody.dataMax ≤ pe.run₁.dataBytes
+  /-- `aBody.dataMax` fits in the second run's frame -/
+  fits₂ : aBody.dataMax ≤ pe.run₂.dataBytes
+  /-- `aBody.work` fits in the first run's work budget -/
+  work₁ : aBody.work ≤ pe.run₁.work
+  /-- `aBody.work` fits in the second run's work budget -/
+  work₂ : aBody.work ≤ pe.run₂.work
+  /-- binder mutability agrees with `nv.writable` -/
+  writable : (binder == .local) = nv.writable
+
+/-- Proof-only body lowering, typing, borrow, evaluation, and CT-check premises for
+`runPushedBody`. -/
+public structure PushedBodyIn {pe e} (g : ExpCtx pe e) (body : Exp) (cell : LabelCheck.Cell)
+    (nv : Var) (binder : Check.Binder) (loans : List Borrow.Loan) (tyBody : Option Ty)
+    (oB : LabelCheck.Out) (aBind aBody : Alloc) (bodyCode : Flat.Stmt) (st₁' st₂' : Core.State)
+    (v₁ v₂ : Val) (outB₁ outB₂ : Core.Outcome) : Prop where
+  /-- lowering `body` in the pushed scope produces `(bodyCode, aBody)` -/
+  lowered : lowerExp (g.low.scope.push nv) body g.low.dest aBind = .ok (bodyCode, aBody)
+  /-- `body` type-checks to `tyBody` -/
+  typed : Check.typeOf (g.chk.ctx.push nv.ty binder) body = .ok tyBody
+  /-- any normal result type of `body` matches `g.chk.ty` -/
+  tyEq : ∀ t, tyBody = some t → g.chk.ty = some t
+  /-- `body` passes borrow checking -/
+  borrowed : ∃ x, Borrow.borrowExp (g.chk.ctx.push nv.ty binder) loans g.chk.liveAfter body = .ok x
+  /-- every site in `body` appears in `e` -/
+  sites : SitesWithin body e
+  /-- first Core run evaluates `body` to `outB₁` -/
+  eval₁ : body.eval pe.run₁.core (Core.State.push st₁' v₁) = some outB₁
+  /-- second Core run evaluates `body` to `outB₂` -/
+  eval₂ : body.eval pe.run₂.core (Core.State.push st₂' v₂) = some outB₂
+  /-- visited nodes of `body` in the first run are visited by `e` -/
+  visits₁ :
+    ∀ x ∈ Borrow.NoAlias.visits pe.run₁.core body (Core.State.push st₁' v₁),
+      x ∈ Borrow.NoAlias.visits pe.run₁.core e g.st₁
+  /-- visited nodes of `body` in the second run are visited by `e` -/
+  visits₂ :
+    ∀ x ∈ Borrow.NoAlias.visits pe.run₂.core body (Core.State.push st₂' v₂),
+      x ∈ Borrow.NoAlias.visits pe.run₂.core e g.st₂
+  /-- `body` passes `LabelCheck.ctCheck` in the extended cell stack -/
+  chk : LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ (cell :: g.cells) false body = .ok oB
+  /-- `body` passes `ctLowerOk` in the extended cell stack -/
+  low : ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ (cell :: g.cells) false body = true
 
 /-- Evaluating a body expression under one newly pushed variable yields `RefAgree` on the popped
 outer cells and `SameLeak` on `bodyCode`. Shared by `letIn` and `matchEnum`. -/
@@ -828,37 +925,12 @@ public theorem runPushedBody
     {pe e body cell nv binder loans tyBody oB aBind aBody bodyCode st₁' st₂' v₁ v₂ fstB₁ fstB₂ outB₁
       outB₂}
     {g : ExpCtx pe e} (hg : g.Ok) (ihBody : SameLeakHyp pe body)
-    (hpush :
-      FreshHome pe.run₁ g.low.before aBind nv ∧
-        FreshHome pe.run₂ g.low.before aBind nv ∧
-        Keeps pe.run₁ g.low.scope g.low.before none .none g.fst₁ fstB₁ ∧
-        Keeps pe.run₂ g.low.scope g.low.before none .none g.fst₂ fstB₂ ∧
-        Inv pe.run₁ (g.low.scope.push nv) aBind (Core.State.push st₁' v₁) fstB₁ ∧
-        Inv pe.run₂ (g.low.scope.push nv) aBind (Core.State.push st₂' v₂) fstB₂ ∧
-        LabelSound.Rel ⟨pe.lctx₁.labels, cell :: g.cells⟩ (Core.State.push st₁' v₁)
-          (Core.State.push st₂' v₂) ∧
-        RefAgree (cell :: g.cells) (Core.State.push st₁' v₁) (Core.State.push st₂' v₂) ∧
-        aBody.dataMax ≤ pe.run₁.dataBytes ∧
-        aBody.dataMax ≤ pe.run₂.dataBytes ∧
-        aBody.work ≤ pe.run₁.work ∧ aBody.work ≤ pe.run₂.work ∧ (binder == .local) = nv.writable)
+    (hpush : PushedHomeIn g cell nv binder aBind aBody st₁' st₂' v₁ v₂ fstB₁ fstB₂)
     (hbody :
-      lowerExp (g.low.scope.push nv) body g.low.dest aBind = .ok (bodyCode, aBody) ∧
-        Check.typeOf (g.chk.ctx.push nv.ty binder) body = .ok tyBody ∧
-        (∀ t, tyBody = some t → g.chk.ty = some t) ∧
-        (∃ x, Borrow.borrowExp (g.chk.ctx.push nv.ty binder) loans g.chk.liveAfter body = .ok x) ∧
-        SitesWithin body e ∧
-        body.eval pe.run₁.core (Core.State.push st₁' v₁) = some outB₁ ∧
-        body.eval pe.run₂.core (Core.State.push st₂' v₂) = some outB₂ ∧
-        (∀ x ∈ Borrow.NoAlias.visits pe.run₁.core body (Core.State.push st₁' v₁),
-          x ∈ Borrow.NoAlias.visits pe.run₁.core e g.st₁) ∧
-        (∀ x ∈ Borrow.NoAlias.visits pe.run₂.core body (Core.State.push st₂' v₂),
-          x ∈ Borrow.NoAlias.visits pe.run₂.core e g.st₂) ∧
-        LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ (cell :: g.cells) false body = .ok oB ∧
-        ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ (cell :: g.cells) false body = true) :
+      PushedBodyIn g body cell nv binder loans tyBody oB aBind aBody bodyCode st₁' st₂' v₁ v₂ outB₁
+        outB₂) :
     RefAgree g.cells outB₁.state.pop outB₂.state.pop ∧
       SameLeak pe.lctx₁ pe.lctx₂ bodyCode fstB₁ fstB₂ := by
-  have h1 := hpush.2.2.2.2
-  have h2 := hbody.2.2.2.2
   have mkRun :
     ∀ {rn : Run .w64} {st st' : Core.State} {v : Val} {fst fstB : Flat.State 64}
       {out outB : Core.Outcome},
@@ -877,9 +949,9 @@ public theorem runPushedBody
             Core.State.push st' v, fstB, outB⟩ :=
     fun hr hfh hk hi hf hw hev hvis =>
     hr.sub
-      ⟨rfl, hbody.1, hf, hw, hbody.2.1, hbody.2.2.2.1, hr.before.agrees.push nv h1.2.2.2.2.2.2.2.2,
-        h2.1, hi, fun t ht =>
-        ((((hr.before.dest t (hbody.2.2.1 t ht)).keep hk (Alloc.Grows.refl _)).1.push hfh).keep
+      ⟨rfl, hbody.lowered, hf, hw, hbody.typed, hbody.borrowed,
+        hr.before.agrees.push nv hpush.writable, hbody.sites, hi, fun t ht =>
+        ((((hr.before.dest t (hbody.tyEq t ht)).keep hk (Alloc.Grows.refl _)).1.push hfh).keep
             ((OnlyFresh.refl _ _).keeps (ty := none)) hfh.grows).1,
         hev, hvis⟩
   obtain ⟨hrefBody, slBody⟩ :=
@@ -887,15 +959,16 @@ public theorem runPushedBody
       ⟨g.retTree, cell :: g.cells, oB, ⟨g.low.scope.push nv, g.low.dest, aBind, aBody, bodyCode⟩,
         ⟨g.chk.ctx.push nv.ty binder, tyBody, loans, g.chk.liveAfter⟩, Core.State.push st₁' v₁,
         Core.State.push st₂' v₂, fstB₁, fstB₂, outB₁, outB₂⟩
-      ⟨hg.ct.update rfl ⟨h1.1, h1.2.1⟩ ⟨h1.2.2.1, h1.2.2.2.1⟩,
-        hg.rctx.sub fun s sg m => h2.1.1 (s, sg) m,
-        mkRun hg.r₁ hpush.1 hpush.2.2.1 h1.1 h1.2.2.2.2.1 h1.2.2.2.2.2.2.1 h2.2.1 h2.2.2.2.1,
-        mkRun hg.r₂ hpush.2.1 hpush.2.2.2.1 h1.2.1 h1.2.2.2.2.2.1 h1.2.2.2.2.2.2.2.1 h2.2.2.1
-          h2.2.2.2.2.1,
-        h2.2.2.2.2.2.1, h2.2.2.2.2.2.2,
-        destAgree_of_keeps hg.hd hg.hnc ⟨hpush.1.grows, hpush.2.2.1, hpush.2.2.2.1⟩
+      ⟨hg.ct.update rfl ⟨hpush.inv₁, hpush.inv₂⟩ ⟨hpush.rel, hpush.refAgree⟩,
+        hg.rctx.sub fun s sg m => hbody.sites.1 (s, sg) m,
+        mkRun hg.r₁ hpush.fresh₁ hpush.keeps₁ hpush.inv₁ hpush.fits₁ hpush.work₁ hbody.eval₁
+          hbody.visits₁,
+        mkRun hg.r₂ hpush.fresh₂ hpush.keeps₂ hpush.inv₂ hpush.fits₂ hpush.work₂ hbody.eval₂
+          hbody.visits₂,
+        hbody.chk, hbody.low,
+        destAgree_of_keeps hg.hd hg.hnc ⟨hpush.fresh₁.grows, hpush.keeps₁, hpush.keeps₂⟩
           (by simp [destWrites]),
-        destNotCell_push ⟨_, _, hg.hd⟩ hg.hnc hpush.1 hpush.2.1⟩
+        destNotCell_push ⟨_, _, hg.hd⟩ hg.hnc hpush.fresh₁ hpush.fresh₂⟩
   exact ⟨hrefBody.pop, slBody⟩
 
 /-! ## Subexpression sequencing rule (`of_subExp`) -/
@@ -964,6 +1037,30 @@ private theorem finish_nonNormal_stop {run : Run .w64} {scope alloc ty dest fst 
   | ret _ _ => exact .inr ⟨_, _, rfl⟩
   | _ => simp [Finish] at fin
 
+/-- Proof-only predicate stating that whenever two subexpression outcomes stop with non-normal
+signals, the enclosing expression's output states equal the subexpression's post-states. -/
+public abbrev StopStatesEq (out₁ out₂ gOut₁ gOut₂ : Core.Outcome) : Prop :=
+  ∀ sig₁ sig₂ st₁' st₂',
+    out₁ = ⟨sig₁, st₁'⟩ →
+      out₂ = ⟨sig₂, st₂'⟩ →
+      (∀ v, sig₁ ≠ .normal v) → (∀ v, sig₂ ≠ .normal v) → gOut₁.state = st₁' ∧ gOut₂.state = st₂'
+
+/-- Single-side early-exit state propagation out of a `match` on `some out`. -/
+private theorem stopState_of_match_one {f out gOut sig st'}
+    (ev :
+      (match some (out : Core.Outcome) with
+        | some ⟨.normal v, s⟩ => (f : Val → Core.State → Option Core.Outcome) v s
+        | some ⟨sig, s⟩ => some ⟨sig, s⟩
+        | none => none) =
+        some gOut)
+    (ho : out = ⟨sig, st'⟩) (hnn : ∀ v, sig ≠ .normal v) : gOut.state = st' := by
+  rw [ho] at ev
+  cases sig with
+  | normal v => exact (hnn v rfl).elim
+  | brk
+  | cont
+  | ret _ => exact congrArg Core.Outcome.state (Option.some.inj ev).symm
+
 /-- Early-exit Core outcome state preservation when a subexpression's non-normal signal propagates
 unchanged out of a `match` on `some out`. -/
 public theorem stopStates_of_match {f₁ f₂ : Val → Core.State → Option Core.Outcome}
@@ -980,47 +1077,43 @@ public theorem stopStates_of_match {f₁ f₂ : Val → Core.State → Option Co
         | some ⟨sig, s⟩ => some ⟨sig, s⟩
         | none => none) =
         some gOut₂) :
-    ∀ sig₁ sig₂ st₁' st₂',
-      out₁ = ⟨sig₁, st₁'⟩ →
-        out₂ = ⟨sig₂, st₂'⟩ →
-        (∀ v, sig₁ ≠ .normal v) →
-        (∀ v, sig₂ ≠ .normal v) → gOut₁.state = st₁' ∧ gOut₂.state = st₂' := by
-  intro sig₁ sig₂ st₁' st₂' ho₁ ho₂ hnn₁ hnn₂
-  rw [ho₁] at ev₁
-  rw [ho₂] at ev₂
-  cases sig₁ <;> cases sig₂ <;>
-    first
-    | exact (hnn₁ _ rfl).elim
-    | exact (hnn₂ _ rfl).elim
-    |
-      exact
-        ⟨congrArg Core.Outcome.state (Option.some.inj ev₁).symm,
-          congrArg Core.Outcome.state (Option.some.inj ev₂).symm⟩
+    StopStatesEq out₁ out₂ gOut₁ gOut₂ := fun _sig₁ _sig₂ _st₁' _st₂' ho₁ ho₂ hnn₁ hnn₂ =>
+  ⟨stopState_of_match_one ev₁ ho₁ hnn₁, stopState_of_match_one ev₂ ho₂ hnn₂⟩
 
-/-- Relational Hoare sequencing rule (`of_subExp`): runs subexpression `sub` via `ih`,
-automatically closes early exits (`brk`/`cont`/`ret`) via `LabelSound.Lock` and `SameLeak.seq_stop`,
-and hands unpacked normal outcomes in `SubExpNormal` to `hNorm`. -/
+/-- Proof-only premises for running a subexpression prefix in `subExp_seq_sameLeak`. -/
+public structure SubExpSeqIn {pe e} (g : ExpCtx pe e) (sub : Exp) (oSub : LabelCheck.Out)
+    (low : Lowered) (chk : Checked) (fst₁ fst₂ : Flat.State 64) (charge₁ charge₂ : Nat)
+    (out₁ out₂ : Core.Outcome) : Prop where
+  /-- paired invariant for `sub` with pre-charged costs -/
+  ct :
+    CtInv
+      ⟨pe.toPairRuns, g.cells, low.scope, low.before, g.st₁.tick, g.st₂.tick,
+        { fst₁ with cost := fst₁.cost + charge₁ }, { fst₂ with cost := fst₂.cost + charge₂ }⟩
+  /-- first `OneRun` for `sub` -/
+  r₁ : OneRun ⟨pe.run₁, low, chk, sub, g.st₁.tick, { fst₁ with cost := fst₁.cost + charge₁ }, out₁⟩
+  /-- second `OneRun` for `sub` -/
+  r₂ : OneRun ⟨pe.run₂, low, chk, sub, g.st₂.tick, { fst₂ with cost := fst₂.cost + charge₂ }, out₂⟩
+  /-- every call site of `sub` appears in `e` -/
+  calls : ∀ s sg, (s, sg) ∈ Lower.callSites sub → (s, sg) ∈ Lower.callSites e
+  /-- `sub` passes `LabelCheck.ctCheck` -/
+  chk : LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = .ok oSub
+  /-- `sub` passes `ctLowerOk` -/
+  lowOk : ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = true
+  /-- subexpression destination satisfies `DestAgree` -/
+  hd :
+    DestAgree low.before low.dest { fst₁ with cost := fst₁.cost + charge₁ }
+      { fst₂ with cost := fst₂.cost + charge₂ }
+  /-- subexpression destination aliases no live cell -/
+  hnc : DestNotCell pe.toPairRuns low.scope low.dest
+  /-- non-normal outcomes of `sub` propagate their post-states to `g.out₁`/`g.out₂` -/
+  stopStates : StopStatesEq out₁ out₂ g.out₁ g.out₂
+
+/-- Relational Hoare sequencing rule: runs subexpression `sub` via `ih`, automatically closes
+early exits (`brk`/`cont`/`ret`) via `LabelSound.Lock` and `SameLeak.seq_stop`, and hands unpacked
+normal outcomes in `SubExpNormal` to `hNorm`. -/
 public theorem subExp_seq_sameLeak {pe e sub oSub low chk rest fst₁ fst₂ charge₁ charge₂ out₁ out₂}
     {g : ExpCtx pe e} (hg : g.Ok) (ih : SameLeakHyp pe sub)
-    (hsub :
-      CtInv
-          ⟨pe.toPairRuns, g.cells, low.scope, low.before, g.st₁.tick, g.st₂.tick,
-            { fst₁ with cost := fst₁.cost + charge₁ }, { fst₂ with cost := fst₂.cost + charge₂ }⟩ ∧
-        OneRun
-          ⟨pe.run₁, low, chk, sub, g.st₁.tick, { fst₁ with cost := fst₁.cost + charge₁ }, out₁⟩ ∧
-        OneRun
-          ⟨pe.run₂, low, chk, sub, g.st₂.tick, { fst₂ with cost := fst₂.cost + charge₂ }, out₂⟩ ∧
-        (∀ s sg, (s, sg) ∈ Lower.callSites sub → (s, sg) ∈ Lower.callSites e) ∧
-        LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = .ok oSub ∧
-        ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = true ∧
-        DestAgree low.before low.dest { fst₁ with cost := fst₁.cost + charge₁ }
-          { fst₂ with cost := fst₂.cost + charge₂ } ∧
-        DestNotCell pe.toPairRuns low.scope low.dest ∧
-        ∀ sig₁ sig₂ st₁' st₂',
-          out₁ = ⟨sig₁, st₁'⟩ →
-            out₂ = ⟨sig₂, st₂'⟩ →
-            (∀ v, sig₁ ≠ .normal v) →
-            (∀ v, sig₂ ≠ .normal v) → g.out₁.state = st₁' ∧ g.out₂.state = st₂')
+    (hsub : SubExpSeqIn g sub oSub low chk fst₁ fst₂ charge₁ charge₂ out₁ out₂)
     (hNorm :
       ∀ n : SubExpNormal pe g.cells oSub low chk fst₁ fst₂ charge₁ charge₂ out₁ out₂,
         RefAgree g.cells g.out₁.state g.out₂.state ∧
@@ -1033,17 +1126,16 @@ public theorem subExp_seq_sameLeak {pe e sub oSub low chk rest fst₁ fst₂ cha
       out₂⟩
   obtain ⟨href, slC⟩ :=
     ih gSub
-      ⟨hsub.1, hg.rctx.sub hsub.2.2.2.1, hsub.2.1, hsub.2.2.1, hsub.2.2.2.2.1, hsub.2.2.2.2.2.1,
-        hsub.2.2.2.2.2.2.1, hsub.2.2.2.2.2.2.2.1⟩
+      ⟨hsub.ct, hg.rctx.sub hsub.calls, hsub.r₁, hsub.r₂, hsub.chk, hsub.lowOk, hsub.hd, hsub.hnc⟩
   have sl := slC.uncharge
-  obtain ⟨f₁, finC₁⟩ := hsub.2.1.finish
-  obtain ⟨f₂, finC₂⟩ := hsub.2.2.1.finish
+  obtain ⟨f₁, finC₁⟩ := hsub.r₁.finish
+  obtain ⟨f₂, finC₂⟩ := hsub.r₂.finish
   have fin₁ := finish_uncharge_exec finC₁
   have fin₂ := finish_uncharge_exec finC₂
   have hlk :=
-    hg.rctx.lock hsub.2.2.2.2.1 hg.ct.rel.tick
-      ⟨hsub.2.1.typed, hsub.2.2.1.typed, hsub.2.2.2.1, hsub.2.1.eval, hsub.2.2.1.eval⟩
-  have hag := hlk.agree (ctCheck_exit_false' hsub.2.2.2.2.1)
+    hg.rctx.lock hsub.chk hg.ct.rel.tick
+      ⟨hsub.r₁.typed, hsub.r₂.typed, hsub.calls, hsub.r₁.eval, hsub.r₂.eval⟩
+  have hag := hlk.agree (ctCheck_exit_false' hsub.chk)
   dsimp only [gSub] at hag href
   cases ho₁ : out₁ with
   | mk sig₁ st₁' =>
@@ -1073,7 +1165,7 @@ public theorem subExp_seq_sameLeak {pe e sub oSub low chk rest fst₁ fst₂ cha
         have hnn₂ : ∀ v, sig₂ ≠ Signal.normal v := fun _ heq => by
           rw [heq] at hag
           simp [LabelSound.Agree] at hag
-        obtain ⟨hs₁, hs₂⟩ := hsub.2.2.2.2.2.2.2.2 _ sig₂ st₁' st₂' ho₁ ho₂ (by simp) hnn₂
+        obtain ⟨hs₁, hs₂⟩ := hsub.stopStates _ sig₂ st₁' st₂' ho₁ ho₂ (by simp) hnn₂
         have is₁ : IsSeqStop (Flat.exec pe.lctx₁.ctx f₁ low.code fst₁) := by
           rw [← hg.ct.ctx₁]
           exact finish_nonNormal_stop fin₁ (by simp)
@@ -1082,30 +1174,56 @@ public theorem subExp_seq_sameLeak {pe e sub oSub low chk rest fst₁ fst₂ cha
           exact finish_nonNormal_stop fin₂ hnn₂
         exact ⟨by simpa [hs₁, hs₂] using href, SameLeak.seq_stop ⟨⟨f₁, is₁⟩, ⟨f₂, is₂⟩⟩ sl⟩
 
+/-! ## Public branch and branch-chain dispatch -/
+
+/-- Proof-only allocator, fresh-slot, and CT-check setup premises for `runBranch`. -/
+public structure BranchSetupIn {pe e} (g : ExpCtx pe e) (oS : LabelCheck.Out) (sub : Exp)
+    (a₀ a₁ : Alloc) (m₁ m₂ : Flat.State 64) : Prop where
+  /-- allocator grows from `g.low.before` to `a₀` -/
+  grows₀ : Alloc.Grows g.low.before a₀
+  /-- allocator grows from `a₁` to `g.low.after` -/
+  growsEnd : Alloc.Grows a₁ g.low.after
+  /-- first branch entry state modifies only fresh slots above `g.low.before` -/
+  fresh₁ : OnlyFresh g.low.before { g.fst₁ with cost := g.fst₁.cost + 1 } m₁
+  /-- second branch entry state modifies only fresh slots above `g.low.before` -/
+  fresh₂ : OnlyFresh g.low.before { g.fst₂ with cost := g.fst₂.cost + 1 } m₂
+  /-- branch passes `LabelCheck.ctCheck` -/
+  chk : LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = .ok oS
+  /-- branch passes `ctLowerOk` -/
+  low : ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = true
+
+/-- Proof-only lowering, typing, borrow, and evaluation premises for `runBranch`. -/
+public structure BranchSubIn {pe e} (g : ExpCtx pe e) (sub : Exp) (a₀ a₁ : Alloc) (sc : Flat.Stmt)
+    (tyS : Option Ty) (outS₁ outS₂ : Core.Outcome) : Prop where
+  /-- lowering `sub` into `g.low.dest` yields `(sc, a₁)` -/
+  lowered : lowerExp g.low.scope sub g.low.dest a₀ = .ok (sc, a₁)
+  /-- `sub` type-checks to `tyS` -/
+  typed : Check.typeOf g.chk.ctx sub = .ok tyS
+  /-- any normal result type of `sub` matches `g.chk.ty` -/
+  tyEq : ∀ t, tyS = some t → g.chk.ty = some t
+  /-- `sub` passes borrow checking -/
+  borrowed : ∃ x, Borrow.borrowExp g.chk.ctx g.chk.loans g.chk.liveAfter sub = .ok x
+  /-- every site in `sub` appears in `e` -/
+  sites : SitesWithin sub e
+  /-- first Core run evaluates `sub` to `outS₁` -/
+  eval₁ : sub.eval pe.run₁.core g.st₁.tick = some outS₁
+  /-- second Core run evaluates `sub` to `outS₂` -/
+  eval₂ : sub.eval pe.run₂.core g.st₂.tick = some outS₂
+  /-- visited nodes of `sub` in the first run are visited by `e` -/
+  visits₁ :
+    ∀ v ∈ Borrow.NoAlias.visits pe.run₁.core sub g.st₁.tick,
+      v ∈ Borrow.NoAlias.visits pe.run₁.core e g.st₁
+  /-- visited nodes of `sub` in the second run are visited by `e` -/
+  visits₂ :
+    ∀ v ∈ Borrow.NoAlias.visits pe.run₂.core sub g.st₂.tick,
+      v ∈ Borrow.NoAlias.visits pe.run₂.core e g.st₂
+
 /-- An induction hypothesis applies to any branch subexpression after fresh-slot setup. -/
 public theorem runBranch {pe e oS sub a₀ a₁ sc tyS m₁ m₂ outS₁ outS₂} {g : ExpCtx pe e} (hg : g.Ok)
-    (ih : SameLeakHyp pe sub)
-    (hsetup :
-      Alloc.Grows g.low.before a₀ ∧
-        Alloc.Grows a₁ g.low.after ∧
-        OnlyFresh g.low.before { g.fst₁ with cost := g.fst₁.cost + 1 } m₁ ∧
-        OnlyFresh g.low.before { g.fst₂ with cost := g.fst₂.cost + 1 } m₂ ∧
-        LabelCheck.ctCheck ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = .ok oS ∧
-        ctLowerOk ⟨pe.lctx₁.labels, g.retTree⟩ g.cells false sub = true)
-    (hsub :
-      lowerExp g.low.scope sub g.low.dest a₀ = .ok (sc, a₁) ∧
-        Check.typeOf g.chk.ctx sub = .ok tyS ∧
-        (∀ t, tyS = some t → g.chk.ty = some t) ∧
-        (∃ x, Borrow.borrowExp g.chk.ctx g.chk.loans g.chk.liveAfter sub = .ok x) ∧
-        SitesWithin sub e ∧
-        sub.eval pe.run₁.core g.st₁.tick = some outS₁ ∧
-        sub.eval pe.run₂.core g.st₂.tick = some outS₂ ∧
-        (∀ v ∈ Borrow.NoAlias.visits pe.run₁.core sub g.st₁.tick,
-          v ∈ Borrow.NoAlias.visits pe.run₁.core e g.st₁) ∧
-        ∀ v ∈ Borrow.NoAlias.visits pe.run₂.core sub g.st₂.tick,
-          v ∈ Borrow.NoAlias.visits pe.run₂.core e g.st₂) :
+    (ih : SameLeakHyp pe sub) (hsetup : BranchSetupIn g oS sub a₀ a₁ m₁ m₂)
+    (hsub : BranchSubIn g sub a₀ a₁ sc tyS outS₁ outS₂) :
     RefAgree g.cells outS₁.state outS₂.state ∧ SameLeak pe.lctx₁ pe.lctx₂ sc m₁ m₂ := by
-  have ctS := hg.ct.tick.ofFresh hsetup.1 hsetup.2.2.1 hsetup.2.2.2.1
+  have ctS := hg.ct.tick.ofFresh hsetup.grows₀ hsetup.fresh₁ hsetup.fresh₂
   have mkRun :
     ∀ {rn : Run .w64} {st : Core.State} {fst m : Flat.State 64} {out outS : Core.Outcome},
       OneRun ⟨rn, g.low, g.chk, e, st, fst, out⟩ →
@@ -1118,30 +1236,39 @@ public theorem runBranch {pe e oS sub a₀ a₁ sc tyS m₁ m₂ outS₁ outS₂
             ⟨g.chk.ctx, tyS, g.chk.loans, g.chk.liveAfter⟩, sub, st.tick, m, outS⟩ :=
     fun hr hof hi hev hvis =>
     hr.sub
-      ⟨rfl, hsub.1, Nat.le_trans hsetup.2.1.size hr.before.fits,
-        Nat.le_trans hsetup.2.1.work hr.before.workFits, hsub.2.1, hsub.2.2.2.1, hr.before.agrees,
-        hsub.2.2.2.2.1, hi, fun t ht =>
-        ((hr.before.dest t (hsub.2.2.1 t ht)).keep (Keeps.tick.then hof.keeps) hsetup.1).1, hev,
+      ⟨rfl, hsub.lowered, Nat.le_trans hsetup.growsEnd.size hr.before.fits,
+        Nat.le_trans hsetup.growsEnd.work hr.before.workFits, hsub.typed, hsub.borrowed,
+        hr.before.agrees, hsub.sites, hi, fun t ht =>
+        ((hr.before.dest t (hsub.tyEq t ht)).keep (Keeps.tick.then hof.keeps) hsetup.grows₀).1, hev,
         hvis⟩
   exact
     ih
       ⟨g.retTree, g.cells, oS, ⟨g.low.scope, g.low.dest, a₀, a₁, sc⟩,
         ⟨g.chk.ctx, tyS, g.chk.loans, g.chk.liveAfter⟩, g.st₁.tick, g.st₂.tick, m₁, m₂, outS₁,
         outS₂⟩
-      ⟨ctS, hg.rctx.sub fun s sg m => hsub.2.2.2.2.1.1 (s, sg) m,
-        mkRun hg.r₁ hsetup.2.2.1 ctS.inv₁ hsub.2.2.2.2.2.1 hsub.2.2.2.2.2.2.2.1,
-        mkRun hg.r₂ hsetup.2.2.2.1 ctS.inv₂ hsub.2.2.2.2.2.2.1 hsub.2.2.2.2.2.2.2.2,
-        hsetup.2.2.2.2.1, hsetup.2.2.2.2.2,
+      ⟨ctS, hg.rctx.sub fun s sg m => hsub.sites.1 (s, sg) m,
+        mkRun hg.r₁ hsetup.fresh₁ ctS.inv₁ hsub.eval₁ hsub.visits₁,
+        mkRun hg.r₂ hsetup.fresh₂ ctS.inv₂ hsub.eval₂ hsub.visits₂, hsetup.chk, hsetup.low,
         DestAgree.of_onlyFresh (fst₁ := { g.fst₁ with cost := g.fst₁.cost + 1 }) (fst₂ :=
-          { g.fst₂ with cost := g.fst₂.cost + 1 }) hg.hd hsetup.1 hsetup.2.2.1 hsetup.2.2.2.1,
+          { g.fst₂ with cost := g.fst₂.cost + 1 }) hg.hd hsetup.grows₀ hsetup.fresh₁ hsetup.fresh₂,
         hg.hnc⟩
+
+/-- Proof-only operand agreement and bounds for `publicTestEq_ite`. -/
+private structure TestEqReady (fst₁ fst₂ : Flat.State 64) (op : Flat.Operand) (n c : Nat) :
+    Prop where
+  /-- `op` evaluates to `n` in the first frame -/
+  word₁ : op.eval fst₁.frame = BitVec.ofNat 64 n
+  /-- `op` evaluates to `n` in the second frame -/
+  word₂ : op.eval fst₂.frame = BitVec.ofNat 64 n
+  /-- `n` fits in 64 bits -/
+  nLt : n < 2 ^ 64
+  /-- constant `c` fits in 64 bits -/
+  cLt : c < 2 ^ 64
 
 /-- Stepping across a `testEq` comparison and `.ite (.slot dst) thenBr elseBr` on equal public
 operands reduces to the matching branch. -/
-public theorem publicTestEq_ite {lctx₁ lctx₂ fst₁ fst₂ P dst n c op thenBr elseBr}
-    (hw :
-      op.eval fst₁.frame = BitVec.ofNat 64 n ∧
-        op.eval fst₂.frame = BitVec.ofNat 64 n ∧ n < 2 ^ 64 ∧ c < 2 ^ 64)
+private theorem publicTestEq_ite {lctx₁ lctx₂ fst₁ fst₂ P dst n c op thenBr elseBr}
+    (hw : TestEqReady fst₁ fst₂ op n c)
     (hT :
       n = c →
         P ∧
@@ -1169,16 +1296,16 @@ public theorem publicTestEq_ite {lctx₁ lctx₂ fst₁ fst₂ P dst n c op then
   by_cases same : n = c
   · obtain ⟨hp, slT⟩ := hT same
     refine ⟨hp, SameLeak.bin_nvl_seq rfl ?_⟩
-    rw [hw.1, hw.2.1]
+    rw [hw.word₁, hw.word₂]
     have hs : BitVec.ofNat 64 n = BitVec.ofNat 64 c := congrArg (BitVec.ofNat 64) same
     exact
       SameLeak.ite_true (by simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs])
         (by simp [Flat.Operand.eval, Frame.set_slots, Flat.BinOp.eval, hs]) slT
   · obtain ⟨hp, slF⟩ := hF same
     have hv0 : Flat.BinOp.eval .eq (BitVec.ofNat 64 n) (BitVec.ofNat 64 c) = 0#64 :=
-      ite_eq_right_iff.2 fun heq => absurd ((ofNat_eq_iff n c hw.2.2.1 hw.2.2.2).1 heq) same
+      ite_eq_right_iff.2 fun heq => absurd ((ofNat_eq_iff n c hw.nLt hw.cLt).1 heq) same
     refine ⟨hp, SameLeak.bin_nvl_seq rfl ?_⟩
-    rw [hw.1, hw.2.1]
+    rw [hw.word₁, hw.word₂]
     exact
       SameLeak.ite_false (by simpa [Flat.Operand.eval, Flat.Frame.set] using hv0)
         (by simpa [Flat.Operand.eval, Flat.Frame.set] using hv0) slF
@@ -1192,45 +1319,62 @@ private theorem chainReady_step {m m' f op cases cases' n dst val}
     Nat.lt_of_lt_of_le (hr.below j hj) hg.slots, hr.small, fun c' hc' =>
     hr.casesSmall c' (hsub c' hc')⟩
 
+/-- Proof-only lowering and `ChainReady` premises for `cases_sameLeak`. -/
+public structure CasesReady (scope : Lower.Scope) (cases : List Nat) (arms : ExpList)
+    (dflt : Flat.Stmt) (op : Flat.Operand) (dest : Dest) (n : Nat) (m m' : Alloc) (code : Flat.Stmt)
+    (fst₁ fst₂ : Flat.State 64) : Prop where
+  /-- lowering the case chain yields `(code, m')` -/
+  lowered : lowerCases scope cases arms dflt op dest m = .ok (code, m')
+  /-- first state satisfies `ChainReady` -/
+  ready₁ : ChainReady m fst₁ op cases n
+  /-- second state satisfies `ChainReady` -/
+  ready₂ : ChainReady m fst₂ op cases n
+
+/-- Proof-only default and arm branch handlers for `cases_sameLeak`. -/
+public structure CasesHandlers (lctx₁ lctx₂ : Flat.LeakCtx 64) (scope : Lower.Scope)
+    (cases : List Nat) (arms : ExpList) (dflt : Flat.Stmt) (dest : Dest) (n : Nat) (P : Prop)
+    (m m' : Alloc) (fst₁ fst₂ : Flat.State 64) : Prop where
+  /-- handler when no case matches and control falls through to `dflt` -/
+  onDflt :
+    firstCase cases n = none →
+      ∀ fst₁' fst₂',
+        OnlyFresh m fst₁ fst₁' → OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ dflt fst₁' fst₂'
+  /-- handler when case `k` matches and control enters `arm` -/
+  onArm :
+    ∀ k arm m₀ m₀' armCode fst₁' fst₂',
+      firstCase cases n = some k →
+        armAt arms k = some arm →
+        lowerExp scope arm dest m₀ = .ok (armCode, m₀') →
+        Alloc.Grows m m₀ →
+        Alloc.Grows m₀' m' →
+        OnlyFresh m fst₁ fst₁' →
+        OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ armCode fst₁' fst₂'
+
 /-- Walking a lowered `switch` case chain on equal public scrutinees preserves `SameLeak`. -/
 public theorem cases_sameLeak {lctx₁ lctx₂ scope dflt op dest n P m m' code fst₁ fst₂}
     (cases : List Nat) (arms : ExpList)
-    (hready :
-      lowerCases scope cases arms dflt op dest m = .ok (code, m') ∧
-        ChainReady m fst₁ op cases n ∧ ChainReady m fst₂ op cases n)
-    (hbr :
-      (firstCase cases n = none →
-          ∀ fst₁' fst₂',
-            OnlyFresh m fst₁ fst₁' →
-              OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ dflt fst₁' fst₂') ∧
-        ∀ k arm m₀ m₀' armCode fst₁' fst₂',
-          firstCase cases n = some k →
-            armAt arms k = some arm →
-            lowerExp scope arm dest m₀ = .ok (armCode, m₀') →
-            Alloc.Grows m m₀ →
-            Alloc.Grows m₀' m' →
-            OnlyFresh m fst₁ fst₁' →
-            OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ armCode fst₁' fst₂') :
+    (hready : CasesReady scope cases arms dflt op dest n m m' code fst₁ fst₂)
+    (hbr : CasesHandlers lctx₁ lctx₂ scope cases arms dflt dest n P m m' fst₁ fst₂) :
     P ∧ SameLeak lctx₁ lctx₂ code fst₁ fst₂ := by
   induction cases generalizing arms m m' code fst₁ fst₂ with
   | nil =>
     cases arms with
     | nil =>
-      obtain ⟨hcode, _⟩ := M.pure_ok.1 hready.1
+      obtain ⟨hcode, _⟩ := M.pure_ok.1 hready.lowered
       rw [← hcode]
-      exact hbr.1 rfl fst₁ fst₂ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
+      exact hbr.onDflt rfl fst₁ fst₂ (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
     | cons _ _ =>
-      have hl := hready.1
+      have hl := hready.lowered
       simp [lowerCases_nil_cons] at hl
   | cons c cs ih =>
     cases arms with
     | nil =>
-      have hl := hready.1
+      have hl := hready.lowered
       simp [lowerCases_cons_nil] at hl
     | cons arm
       rest =>
       obtain ⟨_, a₁, htest⟩ :=
-        mBind_ok (by simpa only [lowerCases_cons_cons, testEq] using hready.1)
+        mBind_ok (by simpa only [lowerCases_cons_cons, testEq] using hready.lowered)
       obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok htest.1
       obtain ⟨armCode, a₂, armLow⟩ := mBind_ok htest.2
       obtain ⟨others, a₃, othersLow⟩ := mBind_ok armLow.2
@@ -1241,9 +1385,10 @@ public theorem cases_sameLeak {lctx₁ lctx₂ scope dflt op dest n P m m' code 
       rw [← hcode]
       exact
         publicTestEq_ite
-          ⟨hready.2.1.word, hready.2.2.word, hready.2.1.small, hready.2.1.casesSmall c (by simp)⟩
+          ⟨hready.ready₁.word, hready.ready₂.word, hready.ready₁.small,
+            hready.ready₁.casesSmall c (by simp)⟩
           (fun same =>
-            hbr.2 0 arm _ _ armCode _ _ (by simp [firstCase, same]) rfl armLow.1
+            hbr.onArm 0 arm _ _ armCode _ _ (by simp [firstCase, same]) rfl armLow.1
               (Alloc.Grows.bump m 1)
               (by
                 rw [← hm']
@@ -1255,22 +1400,57 @@ public theorem cases_sameLeak {lctx₁ lctx₂ scope dflt op dest n P m m' code 
           exact
             ih rest
               ⟨by simpa [hm'] using othersLow.1,
-                chainReady_step hready.2.1 (Nat.le_refl _) g₁ fun _ hc => by simp [hc],
-                chainReady_step hready.2.2 (Nat.le_refl _) g₁ fun _ hc => by simp [hc]⟩
+                chainReady_step hready.ready₁ (Nat.le_refl _) g₁ fun _ hc => by simp [hc],
+                chainReady_step hready.ready₂ (Nat.le_refl _) g₁ fun _ hc => by simp [hc]⟩
               ⟨fun hnone f1 f2 of1 of2 =>
-                hbr.1 (by simp [rest', hnone]) f1 f2 ((fr₁ _).trans (of1.mono g₁.slots))
+                hbr.onDflt (by simp [rest', hnone]) f1 f2 ((fr₁ _).trans (of1.mono g₁.slots))
                   ((fr₂ _).trans (of2.mono g₁.slots)),
                 fun k' arm' m₀ m₀' ac f1 f2 hf hat hl g₀ g₁' of1 of2 =>
-                hbr.2 (k' + 1) arm' m₀ m₀' ac f1 f2 (by simp [rest', hf])
+                hbr.onArm (k' + 1) arm' m₀ m₀' ac f1 f2 (by simp [rest', hf])
                   (by simpa [armAt] using hat) hl (g₁.trans g₀) g₁'
                   ((fr₁ _).trans (of1.mono g₁.slots)) ((fr₂ _).trans (of2.mono g₁.slots))⟩
+
+/-- Proof-only lowering, `ChainReady`, and tag-index premises for `arms_sameLeak`. -/
+public structure ArmsReady (scope : Lower.Scope) (payloads : TyList) (arms : ExpList) (k : Nat)
+    (op : Flat.Operand) (payload : Src) (dest : Dest) (n : Nat) (m m' : Alloc) (code : Flat.Stmt)
+    (fst₁ fst₂ : Flat.State 64) : Prop where
+  /-- lowering the arm chain yields `(code, m')` -/
+  lowered : lowerArms scope payloads arms k op payload dest m = .ok (code, m')
+  /-- first state satisfies `ChainReady` -/
+  ready₁ : ChainReady m fst₁ op [] n
+  /-- second state satisfies `ChainReady` -/
+  ready₂ : ChainReady m fst₂ op [] n
+  /-- current arm index is at most the target tag `n` -/
+  le : k ≤ n
+  /-- target arm `n - k` exists in `arms` -/
+  inBounds : (armAt arms (n - k)).isSome
+
+/-- One-arm tail case of `arms_sameLeak` when only one arm remains. -/
+private theorem arms_sameLeak_last
+    {lctx₁ lctx₂ scope payloads op payload dest n P k m m' code fst₁ fst₂ arm}
+    (hready : ArmsReady scope payloads (.cons arm .nil) k op payload dest n m m' code fst₁ fst₂)
+    (harm :
+      ∀ arm₁ m₀ m₀' armCode fst₁' fst₂',
+        armAt (.cons arm .nil) (n - k) = some arm₁ →
+          lowerArms scope payloads (.cons arm₁ .nil) n op payload dest m₀ = .ok (armCode, m₀') →
+          Alloc.Grows m m₀ →
+          Alloc.Grows m₀' m' →
+          OnlyFresh m fst₁ fst₁' →
+          OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ armCode fst₁' fst₂') :
+    P ∧ SameLeak lctx₁ lctx₂ code fst₁ fst₂ := by
+  have hnk : n = k := by
+    have := hready.le
+    have := hready.inBounds
+    cases hd : n - k <;> simp_all [armAt]
+    omega
+  exact
+    harm arm m m' code fst₁ fst₂ (by simp [hnk, armAt]) (by simpa [hnk] using hready.lowered)
+      (Alloc.Grows.refl _) (Alloc.Grows.refl _) (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
 
 /-- Walking a lowered `matchEnum` arm chain on equal public tags preserves `SameLeak`. -/
 public theorem arms_sameLeak {lctx₁ lctx₂ scope payloads op payload dest n P k m m' code fst₁ fst₂}
     (arms : ExpList)
-    (hready :
-      lowerArms scope payloads arms k op payload dest m = .ok (code, m') ∧
-        ChainReady m fst₁ op [] n ∧ ChainReady m fst₂ op [] n ∧ k ≤ n ∧ (armAt arms (n - k)).isSome)
+    (hready : ArmsReady scope payloads arms k op payload dest n m m' code fst₁ fst₂)
     (harm :
       ∀ arm m₀ m₀' armCode fst₁' fst₂',
         armAt arms (n - k) = some arm →
@@ -1281,19 +1461,12 @@ public theorem arms_sameLeak {lctx₁ lctx₂ scope payloads op payload dest n P
           OnlyFresh m fst₂ fst₂' → P ∧ SameLeak lctx₁ lctx₂ armCode fst₁' fst₂') :
     P ∧ SameLeak lctx₁ lctx₂ code fst₁ fst₂ := by
   cases arms with
-  | nil => exact absurd hready.1 (by simp [lowerArms])
+  | nil => exact absurd hready.lowered (by simp [lowerArms])
   | cons arm rest =>
     cases rest with
-    | nil =>
-      have hnk : n = k := by
-        have := hready.2.2.2.1
-        cases hd : n - k <;> simp_all [armAt]
-        omega
-      exact
-        harm arm m m' code fst₁ fst₂ (by simp [hnk, armAt]) (by simpa [hnk] using hready.1)
-          (Alloc.Grows.refl _) (Alloc.Grows.refl _) (OnlyFresh.refl _ _) (OnlyFresh.refl _ _)
+    | nil => exact arms_sameLeak_last hready harm
     | cons arm' rest' =>
-      have whole := hready.1
+      have whole := hready.lowered
       rw [lowerArms_cons] at whole
       cases hk : payloads.get? k with
       | none => simp [hk, M.bind_ok] at whole
@@ -1304,41 +1477,40 @@ public theorem arms_sameLeak {lctx₁ lctx₂ scope payloads op payload dest n P
         obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok htest.1
         obtain ⟨others, a₃, othersLow⟩ := mBind_ok htest.2
         obtain ⟨hcode, hm'⟩ := M.pure_ok.1 othersLow.2
+        have hsingle :
+          lowerArms scope payloads (.cons arm .nil) k op payload dest m = .ok (armCode, a₁) := by
+          simpa [lowerArms_cons, hk, M.bind_ok, M.pure_ok] using armLow.1
         have gArm :=
-          lowerArms_grows (.cons arm .nil) scope payloads k op payload dest m armCode a₁
-            (by simpa [lowerArms_cons, hk, M.bind_ok, M.pure_ok] using armLow.1)
+          lowerArms_grows (.cons arm .nil) scope payloads k op payload dest m armCode a₁ hsingle
         have g₁ := gArm.trans (Alloc.Grows.bump a₁ 1)
-        have fr₁ := OnlyFresh.set (fst := fst₁) gArm.slots
-        have fr₂ := OnlyFresh.set (fst := fst₂) gArm.slots
+        have gRest : Alloc.Grows { a₁ with nextSlot := a₁.nextSlot + 1 } m' := by
+          rw [← hm']
+          exact
+            lowerArms_grows (.cons arm' rest') scope payloads (k + 1) op payload dest _ others a₃
+              othersLow.1
         rw [← hcode]
-        exact
+        refine
           publicTestEq_ite
-            ⟨hready.2.1.word, hready.2.2.1.word, hready.2.1.small,
-              Nat.lt_of_le_of_lt hready.2.2.2.1 hready.2.1.small⟩
+            ⟨hready.ready₁.word, hready.ready₂.word, hready.ready₁.small,
+              Nat.lt_of_le_of_lt hready.le hready.ready₁.small⟩
             (fun same =>
-              harm arm m a₁ armCode _ _ (by simp [same, armAt])
-                (by simpa [same, lowerArms_cons, hk, M.bind_ok, M.pure_ok] using armLow.1)
-                (Alloc.Grows.refl _)
-                ((Alloc.Grows.bump a₁ 1).trans
-                  (by
-                    rw [← hm']
-                    exact
-                      lowerArms_grows (.cons arm' rest') scope payloads (k + 1) op payload dest
-                        { a₁ with nextSlot := a₁.nextSlot + 1 } others a₃ othersLow.1))
-                (fr₁ _) (fr₂ _))
-            fun same => by
-            have hsub : n - k = n - (k + 1) + 1 := by
-              have := hready.2.2.2.1
-              omega
-            exact
-              arms_sameLeak (.cons arm' rest')
-                ⟨by simpa [hm'] using othersLow.1,
-                  chainReady_step hready.2.1 gArm.slots g₁ fun _ hc => hc,
-                  chainReady_step hready.2.2.1 gArm.slots g₁ fun _ hc => hc,
-                  Nat.lt_of_le_of_ne hready.2.2.2.1 (Ne.symm same), by
-                  simpa [hsub, armAt] using hready.2.2.2.2⟩
-                fun arm₀ m₀ m₀' ac f1 f2 hat hl g₀ g₁' of1 of2 =>
-                harm arm₀ m₀ m₀' ac f1 f2 (by simpa [hsub, armAt] using hat) hl (g₁.trans g₀) g₁'
-                  ((fr₁ _).trans (of1.mono g₁.slots)) ((fr₂ _).trans (of2.mono g₁.slots))
+              harm arm m a₁ armCode _ _ (by simp [same, armAt]) (by simpa [same] using hsingle)
+                (Alloc.Grows.refl _) ((Alloc.Grows.bump a₁ 1).trans gRest)
+                (OnlyFresh.set gArm.slots _) (OnlyFresh.set gArm.slots _))
+            fun same => ?_
+        have hsub : n - k = n - (k + 1) + 1 := by
+          have := hready.le
+          omega
+        exact
+          arms_sameLeak (.cons arm' rest')
+            ⟨by simpa [hm'] using othersLow.1,
+              chainReady_step hready.ready₁ gArm.slots g₁ fun _ hc => hc,
+              chainReady_step hready.ready₂ gArm.slots g₁ fun _ hc => hc,
+              Nat.lt_of_le_of_ne hready.le (Ne.symm same), by
+              simpa [hsub, armAt] using hready.inBounds⟩
+            fun arm₀ m₀ m₀' ac f1 f2 hat hl g₀ g₁' of1 of2 =>
+            harm arm₀ m₀ m₀' ac f1 f2 (by simpa [hsub, armAt] using hat) hl (g₁.trans g₀) g₁'
+              ((OnlyFresh.set gArm.slots _).trans (of1.mono g₁.slots))
+              ((OnlyFresh.set gArm.slots _).trans (of2.mono g₁.slots))
 
 end Millipede.LowerCt

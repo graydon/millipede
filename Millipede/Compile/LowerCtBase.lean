@@ -98,7 +98,7 @@ public theorem grows_copy' {ty : Ty} {src : Src} {dest : Dest} {a a' : Alloc} {c
   grows_copy .w64 ty src dest a code a' h
 
 /-- `Lower.wordToBytes` grows the allocator monotonically. -/
-public theorem grows_wordToBytes' {wb size dst off : Nat} {word : Flat.Operand} {a a' : Alloc}
+private theorem grows_wordToBytes' {wb size dst off : Nat} {word : Flat.Operand} {a a' : Alloc}
     {code : Flat.Stmt} (h : Lower.wordToBytes wb size word dst off a = .ok (code, a')) :
     Alloc.Grows a a' :=
   grows_wordToBytes wb size word dst off a code a' h
@@ -735,7 +735,7 @@ private theorem FrameAgree.set_eq {p : SlotSet} {fst₁ fst₂ : Flat.State 64} 
   · exact hag.2 i hi
 
 /-- Updating a fresh slot `k ≥ n` preserves every slot in a `Bounded n` set. -/
-public theorem SlotSet.le_set_of_ge {p : SlotSet} {n k : Nat} {P : Prop} (hb : p.Bounded n)
+private theorem SlotSet.le_set_of_ge {p : SlotSet} {n k : Nat} {P : Prop} (hb : p.Bounded n)
     (hge : n ≤ k) : (p.set k P).Le p := fun i hi => by
   have := hb i hi
   simp [show i ≠ k by omega, hi]
@@ -759,8 +759,8 @@ public theorem not_isWide_w64 (ty : Ty) : Lower.Ty.isWide .w64 ty = false := by
   cases s <;> decide
 
 /-- Syntactic postcondition slot set for straight-line Flat statements. -/
-@[simp, expose]
-public def flatPost (pub : SlotSet) : Flat.Stmt → SlotSet
+@[simp]
+private def flatPost (pub : SlotSet) : Flat.Stmt → SlotSet
   | .skip | .tick _ | .store .. => pub
   | .br _ | .ret _ => fun _ => True
   | .frameAddr dst _ => pub.add dst
@@ -772,8 +772,8 @@ public def flatPost (pub : SlotSet) : Flat.Stmt → SlotSet
   | .block _ | .loop _ | .call .. | .syscall .. => fun _ => False
 
 /-- Syntactic safety condition for straight-line Flat statements. -/
-@[simp, expose]
-public def flatSafe (pub : SlotSet) (brs : Nat → SlotSet) : Flat.Stmt → Prop
+@[simp]
+private def flatSafe (pub : SlotSet) (brs : Nat → SlotSet) : Flat.Stmt → Prop
   | .skip | .tick _ | .ret _ | .frameAddr .. | .mov .. => True
   | .br d => pub.Le (brs d)
   | .bin _ op lhs rhs => op.isVarLatency = true → Operand.readsIn pub lhs ∧ Operand.readsIn pub rhs
@@ -796,10 +796,11 @@ public theorem SafeFlat.reaches_world {pub post : SlotSet} {stmt : Flat.Stmt} {c
     {st st' : Flat.State 64} (hs : SafeFlat pub stmt post) (r : Reaches ctx stmt st st') :
     st'.world = st.world := by
   let lc : Flat.LeakCtx 64 := ⟨ctx, fun _ => none, fun _sym _w _ws _m => none⟩
-  have h :=
+  obtain ⟨_, oa⟩ :=
     hs.sound (lctx₁ := lc) (lctx₂ := lc) ⟨rfl, fun _ _ => rfl⟩ r.choose_spec (by simp) (by simp)
       r.choose_spec (by simp) (by simp)
-  exact h.2.2.1
+  rcases oa with ⟨_, hw, _⟩
+  exact hw
 
 /-- Splitting a `SafeFlat` prefix off a sequence provides `FrameAgree post` on the intermediate
 states for the tail. -/
@@ -1131,7 +1132,7 @@ private theorem flatSafe_sound {pub : SlotSet} {brs : Nat → SlotSet} {stmt : F
   | store _w _b _o _s => exact flatSafe_store hs
 
 /-- `flatSafe` together with a postcondition implication implies `SafeFlatBr`. -/
-public theorem SafeFlatBr.of_flat {pub post : SlotSet} {brs : Nat → SlotSet} {stmt : Flat.Stmt}
+private theorem SafeFlatBr.of_flat {pub post : SlotSet} {brs : Nat → SlotSet} {stmt : Flat.Stmt}
     (hs : flatSafe pub brs stmt) (hle : (flatPost pub stmt).Le post) :
     SafeFlatBr pub brs stmt post :=
   (flatSafe_sound hs).weaken_post hle
@@ -1168,7 +1169,7 @@ public theorem SafeFlatBr.mov {pub : SlotSet} {brs : Nat → SlotSet} {dst : Nat
   flatSafe_sound trivial
 
 /-- `SafeFlatBr` rule for `.mov` from a public operand, adding `dst` to `pub`. -/
-public theorem SafeFlatBr.mov_pub {pub : SlotSet} {brs : Nat → SlotSet} {dst : Nat}
+private theorem SafeFlatBr.mov_pub {pub : SlotSet} {brs : Nat → SlotSet} {dst : Nat}
     {src : Flat.Operand} (h : Operand.readsIn pub src) :
     SafeFlatBr pub brs (.mov dst src) (pub.add dst) :=
   SafeFlatBr.mov.weaken_post fun k hk => by by_cases heq : k = dst <;> simp_all
@@ -1346,19 +1347,28 @@ private theorem safe_wordToBytes {pub alloc after size dst offset word code}
       · exact (SafeFlatBr.bin_nvl rfl).drop_noBr hb (Nat.le_refl _)
       · exact .store hdst
 
+/-- Proof-only publicity premises for `safe_bytesToWord`. -/
+private structure BytesToWordPub (pub : SlotSet) (alloc : Alloc) (src dst : Nat) : Prop where
+  /-- public slots lie below `alloc.nextSlot` -/
+  bounded : pub.Bounded alloc.nextSlot
+  /-- source address slot is public -/
+  srcPub : pub src
+  /-- destination slot lies above all public slots -/
+  dstFresh : pub.Bounded dst
+
 /-- `Lower.bytesToWord` is `SafeFlat` when the source address slot is public and `dst` is fresh. -/
 private theorem safe_bytesToWord {pub alloc after size src offset dst code}
-    (h : pub.Bounded alloc.nextSlot ∧ pub src ∧ pub.Bounded dst)
+    (h : BytesToWordPub pub alloc src dst)
     (hlow : Lower.bytesToWord 8 size src offset dst alloc = .ok (code, after)) :
     SafeFlat pub code pub ∧ alloc.nextSlot ≤ after.nextSlot := by
   obtain ⟨rfl, rfl⟩ := freshSlot_pure_ok (by simpa only [Lower.bytesToWord] using hlow)
   refine
-    ⟨SafeFlatBr.seqs_cons (SafeFlatBr.mov.drop_noBr h.2.2 (Nat.le_refl _))
+    ⟨SafeFlatBr.seqs_cons (SafeFlatBr.mov.drop_noBr h.dstFresh (Nat.le_refl _))
         (safe_flatMap fun _ _ st hs => by
           rcases (by simpa using hs) with rfl | rfl | rfl
-          · exact (SafeFlatBr.load (by simpa using h.2.1)).drop_noBr h.1 (Nat.le_refl _)
-          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.1 (Nat.le_refl _)
-          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.2.2 (Nat.le_refl _)),
+          · exact (SafeFlatBr.load (by simpa using h.srcPub)).drop_noBr h.bounded (Nat.le_refl _)
+          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.bounded (Nat.le_refl _)
+          · exact (SafeFlatBr.bin_nvl rfl).drop_noBr h.dstFresh (Nat.le_refl _)),
       Nat.le_succ _⟩
 
 /-- Loop-tail address increments and counter bump for `safe_wordLoop` preserve `pub.add slot`. -/
@@ -1448,12 +1458,23 @@ public theorem safe_zeroBytes {pub alloc after size dst offset code} (hdst : pub
               obtain ⟨_, _, rfl⟩ := List.mem_map.1 hs
               exact .store (by simp))).drop_add)
 
+/-- Proof-only publicity premises for `safe_copyBytes`. -/
+private structure CopyBytesPub (pub : SlotSet) (alloc : Alloc) (src dst : Nat) : Prop where
+  /-- public slots lie below `alloc.nextSlot` -/
+  bounded : pub.Bounded alloc.nextSlot
+  /-- source base slot is public -/
+  srcPub : pub src
+  /-- destination base slot is public -/
+  dstPub : pub dst
+
 /-- `Lower.copyBytes` is `SafeFlat` when source and destination address slots are public. -/
 private theorem safe_copyBytes {pub alloc after size src srcOff dst dstOff code}
-    (h : pub.Bounded alloc.nextSlot ∧ pub src ∧ pub dst)
+    (h : CopyBytesPub pub alloc src dst)
     (hlow : Lower.copyBytes 8 size src srcOff dst dstOff alloc = .ok (code, after)) :
     SafeFlat pub code pub := by
-  obtain ⟨hb, hsrc, hdst⟩ := h
+  have hb := h.bounded
+  have hsrc := h.srcPub
+  have hdst := h.dstPub
   have h1 := freshSlot_bind_ok (by simpa only [Lower.copyBytes] using hlow)
   by_cases hle : size ≤ unrollLimit
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa only [hle, ↓reduceIte] using h1)
@@ -1525,11 +1546,19 @@ private theorem safe_copy_mem_slot {pub alloc after ty a o n code} (ha : pub a)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
     exact hld
 
+/-- Proof-only publicity and non-aliasing premises for `safe_copy`. -/
+public structure CopyPub (pub : SlotSet) (alloc : Alloc) (src : Src) (dest : Dest) : Prop where
+  /-- public slots lie below `alloc.nextSlot` -/
+  bounded : pub.Bounded alloc.nextSlot
+  /-- any memory source has a public base slot -/
+  srcPub : SrcPub pub src
+  /-- any memory destination has a public base slot -/
+  destPub : DestPub pub dest
+  /-- a memory source base slot does not alias the first slot of a `.pair` destination -/
+  memPairDisj : ∀ a o g, src = .mem a o → dest = .pair g → a ≠ g
+
 /-- `Lower.copy` is `SafeFlat` and clears only the slots written by `dest`. -/
-public theorem safe_copy {pub alloc after ty src dest code}
-    (h :
-      pub.Bounded alloc.nextSlot ∧
-        SrcPub pub src ∧ DestPub pub dest ∧ ∀ a o g, src = .mem a o → dest = .pair g → a ≠ g)
+public theorem safe_copy {pub alloc after ty src dest code} (h : CopyPub pub alloc src dest)
     (hlow : Lower.copy .w64 ty src dest alloc = .ok (code, after)) :
     SafeFlat pub code (pub.clear (destWrites dest)) := by
   have hcl : pub.Le (pub.clear (destWrites dest)) := fun _ hk => hk.1
@@ -1552,7 +1581,7 @@ public theorem safe_copy {pub alloc after ty src dest code}
       SafeFlatBr.of_flat (by simp) fun k ⟨hk, hne⟩ => by
         simp [destWrites] at hne
         simp [hne, hk]
-  · exact safe_copy_mem_slot (h.2.1 _ _ rfl) hlow
+  · exact safe_copy_mem_slot (h.srcPub _ _ rfl) hlow
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
     exact hpair_ok (by simp [seqs]) fun _ hk h1 h2 => by simp [seqs, h1, h2, hk]
   · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
@@ -1560,20 +1589,20 @@ public theorem safe_copy {pub alloc after ty src dest code}
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
     exact
-      hpair_ok (by simp [seqs, h.2.1 _ _ rfl, h.2.2.2 _ _ _ rfl rfl]) fun _ hk h1 h2 => by
+      hpair_ok (by simp [seqs, h.srcPub _ _ rfl, h.memPairDisj _ _ _ rfl rfl]) fun _ hk h1 h2 => by
         simp [seqs, h1, h2, hk]
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨_, _, h2⟩ := mBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h2.2
-    exact SafeFlatBr.of_flat (by simp [h.2.2.1 _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [h.destPub _ _ rfl]) hcl
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
-    exact SafeFlatBr.of_flat (by simp [seqs, h.2.2.1 _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [seqs, h.destPub _ _ rfl]) hcl
   · obtain ⟨_, _, h1⟩ := mBind_ok (by simpa only [Lower.copy] using hlow)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
-    exact SafeFlatBr.of_flat (by simp [seqs, h.2.2.1 _ _ rfl]) hcl
+    exact SafeFlatBr.of_flat (by simp [seqs, h.destPub _ _ rfl]) hcl
   · exact
-      (safe_copyBytes ⟨h.1, h.2.1 _ _ rfl, h.2.2.1 _ _ rfl⟩
+      (safe_copyBytes ⟨h.bounded, h.srcPub _ _ rfl, h.destPub _ _ rfl⟩
             (by simpa [Lower.copy, show Width.w64.bytes = 8 by rfl] using hlow)).weaken_post
         hcl
 
@@ -1791,15 +1820,23 @@ public theorem safe_tempFor {pub alloc after ty res}
     · simp [destSlots] at hn
       omega
 
+/-- Proof-only publicity premises for `safe_emitReturn`. -/
+public structure EmitReturnPub (pub : SlotSet) (scope : Lower.Scope) (alloc : Alloc) (src : Src) :
+    Prop where
+  /-- scope targets 64-bit lowering -/
+  width : scope.width = .w64
+  /-- public slots lie below `alloc.nextSlot` -/
+  bounded : pub.Bounded alloc.nextSlot
+  /-- hidden return-pointer slot is public when the result is passed hidden -/
+  hiddenPub : ∀ bytes, scope.result = .hidden bytes → pub scope.hiddenSlot
+  /-- any memory source has a public base slot -/
+  srcPub : SrcPub pub src
+
 /-- `Lower.emitReturn` is `SafeFlat` into any postcondition when source and hidden slots are
 public. -/
 public theorem safe_emitReturn {pub scope alloc after post src code}
-    (h :
-      scope.width = .w64 ∧
-        pub.Bounded alloc.nextSlot ∧
-        (∀ bytes, scope.result = .hidden bytes → pub scope.hiddenSlot) ∧ SrcPub pub src)
+    (h : EmitReturnPub pub scope alloc src)
     (hlow : Lower.emitReturn scope src alloc = .ok (code, after)) : SafeFlat pub code post := by
-  rcases h with ⟨hsw, hb, hhid, hsrc⟩
   cases hr : scope.result with
   | none =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [Lower.emitReturn, hr] using hlow)
@@ -1816,12 +1853,14 @@ public theorem safe_emitReturn {pub scope alloc after post src code}
     | wide _ _ =>
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [Lower.emitReturn, hr] using hlow)
       exact .ret
-    | mem a o =>
-      simp only [Lower.emitReturn, hr, hsw, show Width.w64.bytes = 8 by rfl] at hlow
+    | mem a
+      o =>
+      simp only [Lower.emitReturn, hr, h.width, show Width.w64.bytes = 8 by rfl] at hlow
       obtain ⟨c₁, a₁, hfirst⟩ := mBind_ok (freshSlot_bind_ok hlow)
       obtain ⟨hf, hle₁⟩ :=
-        safe_bytesToWord ⟨SlotSet.bounded_mono hb (Nat.le_succ _), hsrc a o rfl, hb⟩ hfirst.1
-      have hb₁ := SlotSet.bounded_mono hb (Nat.le_trans (Nat.le_succ _) hle₁)
+        safe_bytesToWord
+          ⟨SlotSet.bounded_mono h.bounded (Nat.le_succ _), h.srcPub a o rfl, h.bounded⟩ hfirst.1
+      have hb₁ := SlotSet.bounded_mono h.bounded (Nat.le_trans (Nat.le_succ _) hle₁)
       have hrest := hfirst.2
       split at hrest
       · split at hrest <;> (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hrest)
@@ -1829,12 +1868,9 @@ public theorem safe_emitReturn {pub scope alloc after post src code}
         · exact .seq hf .ret
       · obtain ⟨c₂, a₂, hsec⟩ := mBind_ok (freshSlot_bind_ok hrest)
         obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hsec.2
-        exact
-          .seq hf
-            (.seq
-              (safe_bytesToWord ⟨SlotSet.bounded_mono hb₁ (Nat.le_succ _), hsrc a o rfl, hb₁⟩
-                  hsec.1).1
-              .ret)
+        have hs :=
+          safe_bytesToWord ⟨SlotSet.bounded_mono hb₁ (Nat.le_succ _), h.srcPub a o rfl, hb₁⟩ hsec.1
+        exact .seq hf (.seq hs.1 .ret)
     | _ => simp [Lower.emitReturn, hr, M.refuse_ok] at hlow
   | hidden bytes =>
     cases src with
@@ -1842,20 +1878,17 @@ public theorem safe_emitReturn {pub scope alloc after post src code}
       o =>
       obtain ⟨c₁, a₁, hc⟩ := mBind_ok (by simpa only [Lower.emitReturn, hr] using hlow)
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hc.2
-      exact
-        .seq
-          (safe_copy (src := .mem a o) (dest := .mem scope.hiddenSlot 0)
-            ⟨hb, fun _ _ hm =>
-              match hm with
-              | rfl => hsrc a o rfl,
-              fun _ _ hm =>
-              match hm with
-              | rfl => hhid bytes hr,
-              by rintro _a _o _g _h ⟨⟩⟩
-            (by
-              rw [← hsw]
-              exact hc.1))
-          .ret
+      have hcopy :=
+        safe_copy (src := .mem a o) (dest := .mem scope.hiddenSlot 0)
+          ⟨h.bounded, fun _ _ hm => by
+            cases hm
+            exact h.srcPub a o rfl, fun _ _ hm => by
+            cases hm
+            exact h.hiddenPub bytes hr, by rintro _a _o _g _h ⟨⟩⟩
+          (by
+            rw [← h.width]
+            exact hc.1)
+      exact .seq hcopy .ret
     | _ => simp [Lower.emitReturn, hr, M.refuse_ok] at hlow
 
 /-- Word-spill step helper for `safe_lowerParams`. -/
@@ -2066,30 +2099,44 @@ public structure SafeHiddenOut (pub pub' : SlotSet) (after : Alloc) (dest : Dest
   /-- any memory destination in `hid.dest` has its base slot in `pub'` -/
   destPub : DestPub pub' hid.dest
 
+/-- Proof-only publicity premises for `safe_hiddenOf`. -/
+public structure HiddenPub (pub : SlotSet) (scope : Lower.Scope) (alloc : Alloc) (dest : Dest) :
+    Prop where
+  /-- scope targets 64-bit lowering -/
+  width : scope.width = .w64
+  /-- public slots lie below `alloc.nextSlot` -/
+  bounded : pub.Bounded alloc.nextSlot
+  /-- any memory destination has a public base slot -/
+  destPub : DestPub pub dest
+  /-- any `.pair` destination slot lies below `alloc.nextSlot` -/
+  pairLt : ∀ g, dest = .pair g → g < alloc.nextSlot
+
 /-- `Lower.hiddenOf` produces an extended public slot set satisfying `SafeHiddenOut`. -/
 public theorem safe_hiddenOf {pub scope alloc after sig res dest hid}
-    (h :
-      scope.width = .w64 ∧
-        pub.Bounded alloc.nextSlot ∧ DestPub pub dest ∧ ∀ g, dest = .pair g → g < alloc.nextSlot)
+    (h : HiddenPub pub scope alloc dest)
     (hlow : Lower.hiddenOf scope sig res dest alloc = .ok (hid, after)) :
     ∃ pub', SafeHiddenOut pub pub' after dest hid := by
-  rcases h with ⟨hsw, hb, hdest, hpair_lt⟩
   cases res with
   | none
   | words _ _ =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hlow
-    exact ⟨pub, .skip, fun _ hk => hk, hb, SafeFlatBr.skip.weaken_post fun _ hk => hk.1, hdest⟩
+    exact
+      ⟨pub, .skip, fun _ hk => hk, h.bounded, SafeFlatBr.skip.weaken_post fun _ hk => hk.1,
+        h.destPub⟩
   | hidden
     _ =>
-    obtain ⟨resT, a₁, ht⟩ := mBind_ok (by simpa only [Lower.hiddenOf, hsw] using hlow)
+    obtain ⟨resT, a₁, ht⟩ := mBind_ok (by simpa only [Lower.hiddenOf, h.width] using hlow)
     rcases resT with ⟨tc, d, src⟩
     obtain ⟨ao, a₂, hm⟩ := mBind_ok ht.2
     rcases ao with ⟨a, o⟩
     obtain ⟨co, a₃, hout⟩ := mBind_ok (freshSlot_bind_ok hm.2)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hout.2
-    obtain ⟨rfl, rfl⟩ : d = .mem a o ∧ a₁ = a₂ := by
-      cases d <;> simp [memDest, M.pure_ok, M.refuse_ok] at hm
-      exact ⟨by rw [hm.1.1.1, hm.1.1.2], hm.1.2⟩
+    have hmem : d = .mem a o ∧ a₁ = a₂ := by
+      cases d <;> simp [memDest, M.refuse_ok] at hm
+      obtain ⟨hpair, ha⟩ := M.pure_ok.1 hm.1
+      cases hpair
+      exact ⟨rfl, ha⟩
+    rcases hmem with ⟨rfl, rfl⟩
     have htOut := safe_tempFor (pub := pub) ht.1
     have ha_eq := htOut.memSlot a o rfl
     have hsrc_eq := htOut.memSrc a o rfl
@@ -2097,18 +2144,18 @@ public theorem safe_hiddenOf {pub scope alloc after sig res dest hid}
     subst ha_eq hsrc_eq
     let pub' := pub.add alloc.nextSlot
     have hb_a₁ : pub'.Bounded a₁.nextSlot :=
-      SlotSet.bounded_mono (SlotSet.bounded_add hb (Nat.le_refl _)) ha_lt
+      SlotSet.bounded_mono (SlotSet.bounded_add h.bounded (Nat.le_refl _)) ha_lt
     refine
       ⟨pub', .seq htOut.safe ((SafeFlatBr.bin_nvl rfl).drop_noBr hb_a₁ (Nat.le_refl _)),
         SlotSet.le_add _,
         SlotSet.bounded_mono (SlotSet.bounded_mono hb_a₁ (Nat.le_succ _))
           (grows_copy' hout.1).slots,
         safe_copy
-          ⟨SlotSet.bounded_mono hb_a₁ (Nat.le_succ _), fun _ _ hm => by
-            cases hm
-            simp [pub'], fun b p hdp => .inr (hdest b p hdp), fun _ _ g hm hdg => by
-            cases hm
-            exact Nat.ne_of_gt (hpair_lt g hdg)⟩
+          ⟨SlotSet.bounded_mono hb_a₁ (Nat.le_succ _), fun _ _ hmeq => by
+            cases hmeq
+            simp [pub'], fun b p hdp => .inr (h.destPub b p hdp), fun _ _ g hmeq hdg => by
+            cases hmeq
+            exact Nat.ne_of_gt (h.pairLt g hdg)⟩
           hout.1,
         by rintro _ _ ⟨⟩⟩
 

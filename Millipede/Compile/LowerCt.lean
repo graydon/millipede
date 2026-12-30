@@ -219,21 +219,39 @@ private theorem entry_leak_ok {e : Lower.Sim.Entry .w64} {lctx : Flat.LeakCtx 64
     simp only [reduceCtorEq] at hlk
   all_goals exact ⟨by simp_all, ⟨by simp [hex], by simp [hex]⟩⟩
 
+/-- Proof-only specialized constant-time check evidence at a finite instantiation of `inst`. -/
+private structure InstChecked (c : LowerCtFn) (inst : Nat → Bool) : Prop where
+  /-- finite instantiation agrees with `inst` on `c.own` -/
+  atCongr : c.own.at inst = c.own.at (fun v => ((List.range c.own.vars).map inst).getD v false)
+  /-- parameter label tree count matches `c.fn.sig.params.length` -/
+  ptLen : c.own.paramTreesList.length = c.fn.sig.params.length
+  /-- slice annotations fit `c.fn.sig.params` -/
+  slicesOk : slicesFit c.own.slices c.fn.sig.params = true
+  /-- specialized body passes `LabelCheck.ctCheck` -/
+  bodyChk :
+    ∃ out,
+      ctCheck
+          ⟨c.lctx₁.labels,
+            c.own.resTree.at (fun v => ((List.range c.own.vars).map inst).getD v false)⟩
+          (LabelCheck.entryCells c.fn.sig.params
+            (c.own.paramTreesList.map
+              (·.at (fun v => ((List.range c.own.vars).map inst).getD v false))))
+          false c.fn.body =
+        .ok out
+  /-- specialized body passes `ctLowerOk` -/
+  bodyLow :
+    ctLowerOk
+        ⟨c.lctx₁.labels,
+          c.own.resTree.at (fun v => ((List.range c.own.vars).map inst).getD v false)⟩
+        (LabelCheck.entryCells c.fn.sig.params
+          (c.own.paramTreesList.map
+            (·.at (fun v => ((List.range c.own.vars).map inst).getD v false))))
+        false c.fn.body =
+      true
+
 /-- Constant-time premises and `ctLowerFnOk` instantiate at any label assignment `inst`. -/
 private theorem ct_inst_congr (c : LowerCtFn) (hc : c.Ok) (inst : Nat → Bool) :
-    let inst' : Nat → Bool := fun v => ((List.range c.own.vars).map inst).getD v false
-    c.own.at inst = c.own.at inst' ∧
-      c.own.paramTreesList.length = c.fn.sig.params.length ∧
-      slicesFit c.own.slices c.fn.sig.params = true ∧
-      (∃ out,
-        ctCheck ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
-            (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
-            c.fn.body =
-          .ok out) ∧
-      ctLowerOk ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
-          (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
-          c.fn.body =
-        true := by
+    InstChecked c inst := by
   have hctOk := hc.ctPrem.ctOk
   dsimp only [CtSound.ctFnOk] at hctOk
   split at hctOk
@@ -564,15 +582,21 @@ private theorem unpack_lowerFn {f : Core.Fn} {flatFn : Flat.Fn} {conv : Conventi
     ⟨⟨params, a₁, a₂, a₃, a₄, tempCode, bodyCode, ret, dest, src⟩, h1.1, h2.1, h3.1, h4.1, rfl, rfl,
       rfl, rfl⟩
 
-/-- A successful `f.meaning ctx args w = some r` decomposes into `entryCells`, body evaluation,
-and a result signal. -/
+/-- Proof-only decomposition of `Core.Fn.meaning` into `entryCells`, body evaluation, and a result
+signal. -/
+private structure MeaningUnpacked (ctx : Core.Ctx) (f : Core.Fn) (args : List Val) (w : World)
+    (en : EntryCells) (out : Core.Outcome) : Prop where
+  /-- entry cell construction succeeds -/
+  entry : Core.entryCells f.sig.params args 0 = some en
+  /-- body evaluation produces `out` -/
+  eval : f.body.eval ctx ⟨en.params.reverse ++ en.targets.reverse, w, 0⟩ = some out
+  /-- output signal carries a return value -/
+  hasResult : out.signal.result.isSome
+
+/-- A successful `f.meaning ctx args w = some r` decomposes into `MeaningUnpacked`. -/
 private theorem unpack_meaning {ctx : Core.Ctx} {f : Core.Fn} {args : List Val} {w : World}
     {r : Core.CallResult} (hm : f.meaning ctx args w = some r) :
-    ∃ en,
-      Core.entryCells f.sig.params args 0 = some en ∧
-        ∃ out,
-          f.body.eval ctx ⟨en.params.reverse ++ en.targets.reverse, w, 0⟩ = some out ∧
-            (out.signal.result).isSome := by
+    ∃ en out, MeaningUnpacked ctx f args w en out := by
   simp only [Fn.meaning] at hm
   cases h1 : Core.entryCells f.sig.params args 0 with
   | none => simp [h1] at hm
@@ -584,7 +608,7 @@ private theorem unpack_meaning {ctx : Core.Ctx} {f : Core.Fn} {args : List Val} 
       simp only [h2] at hm
       cases h3 : out.signal.result with
       | none => simp [h3] at hm
-      | some v => exact ⟨en, rfl, out, h2, by simp [h3]⟩
+      | some v => exact ⟨en, out, h1, h2, by simp [h3]⟩
 
 /-- Paired result of executing the 3-stage prologue across both runs. This is proof-only evidence
 returned by `entry_preamble`. -/
@@ -630,21 +654,31 @@ private theorem exec_seq_ok {ctx : Flat.Ctx 64} {s t : Flat.Stmt} {f : Nat} {a b
   obtain ⟨f', he⟩ := exec_seq_not_stuck ho hr
   exact ⟨f', ⟨by simpa [he] using ho.notOutOfFuel, by simpa [he] using ho.notStuck⟩⟩
 
+/-- Proof-only entry validity and stack-size premises for `entry_preamble`. -/
+private structure PreambleIn (c : LowerCtFn) (call : LowerCtCall) (p : LowerFnPieces)
+    (en₁ en₂ : EntryCells) : Prop where
+  /-- first entry frame satisfies `Entry.Ok` -/
+  ok₁ : (c.entry₁ call).Ok
+  /-- second entry frame satisfies `Entry.Ok` -/
+  ok₂ : (c.entry₂ call).Ok
+  /-- first `entryCells` construction succeeds -/
+  entry₁ : Core.entryCells c.fn.sig.params call.args₁ 0 = some en₁
+  /-- second `entryCells` construction succeeds -/
+  entry₂ : Core.entryCells c.fn.sig.params call.args₂ 0 = some en₂
+  /-- post-parameter data usage fits in `c.flatFn.dataBytes` -/
+  fits₁ : p.a₁.dataMax ≤ c.flatFn.dataBytes
+  /-- post-temporary data usage fits in `c.flatFn.dataBytes` -/
+  fits₂ : p.a₂.dataMax ≤ c.flatFn.dataBytes
+
 /-- The 3-stage function prologue preserves `SameLeak` and establishes `PreambleOut`. -/
 private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} {p : LowerFnPieces} {en₁ en₂}
-    (pok : p.Ok c.fn c.flatFn c.conv)
-    (hok :
-      (c.entry₁ call).Ok ∧
-        (c.entry₂ call).Ok ∧
-        Core.entryCells c.fn.sig.params call.args₁ 0 = some en₁ ∧
-        Core.entryCells c.fn.sig.params call.args₂ 0 = some en₂ ∧
-        p.a₁.dataMax ≤ c.flatFn.dataBytes ∧ p.a₂.dataMax ≤ c.flatFn.dataBytes) :
+    (pok : p.Ok c.fn c.flatFn c.conv) (hok : PreambleIn c call p en₁ en₂) :
     ∃ fst₂₁ fst₂₂,
       PreambleOut (c.entry₁ call) (c.entry₂ call) c.lctx₁ c.lctx₂ p en₁ en₂ fst₂₁ fst₂₂ := by
   have hpi₁ :=
-    hok.1.paramsInv (spec := ⟨en₁, p.params, p.a₁⟩) ⟨hok.2.2.1, pok.paramsOk, hok.2.2.2.2.1⟩
+    hok.ok₁.paramsInv (spec := ⟨en₁, p.params, p.a₁⟩) ⟨hok.entry₁, pok.paramsOk, hok.fits₁⟩
   have hpi₂ :=
-    hok.2.1.paramsInv (spec := ⟨en₂, p.params, p.a₁⟩) ⟨hok.2.2.2.1, pok.paramsOk, hok.2.2.2.2.1⟩
+    hok.ok₂.paramsInv (spec := ⟨en₂, p.params, p.a₁⟩) ⟨hok.entry₂, pok.paramsOk, hok.fits₁⟩
   obtain ⟨fstP₁, reachP₁, invP₁⟩ := hpi₁.2.2
   obtain ⟨fstP₂, reachP₂, invP₂⟩ := hpi₂.2.2
   obtain ⟨sl_params, hagP⟩ :=
@@ -656,12 +690,12 @@ private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} {p : LowerFn
     letHome (c :=
       ⟨(c.entry₁ call).run, p.scope c.fn c.conv, p.a₁,
         ⟨en₁.params.reverse ++ en₁.targets.reverse, (c.entry₁ call).world, 0⟩, fstP₁⟩)
-      invP₁ ⟨⟨c.fn.sig.result, home, true⟩, p.tempCode, p.dest, p.a₂⟩ shapeT hok.2.2.2.2.2
+      invP₁ ⟨⟨c.fn.sig.result, home, true⟩, p.tempCode, p.dest, p.a₂⟩ shapeT hok.fits₂
   obtain ⟨fstQ₂, reachQ₂, hq₂⟩ :=
     letHome (c :=
       ⟨(c.entry₂ call).run, p.scope c.fn c.conv, p.a₁,
         ⟨en₂.params.reverse ++ en₂.targets.reverse, (c.entry₂ call).world, 0⟩, fstP₂⟩)
-      invP₂ ⟨⟨c.fn.sig.result, home, true⟩, p.tempCode, p.dest, p.a₂⟩ shapeT hok.2.2.2.2.2
+      invP₂ ⟨⟨c.fn.sig.result, home, true⟩, p.tempCode, p.dest, p.a₂⟩ shapeT hok.fits₂
   have sto := safe_tempFor (pub := fun _ => False) pok.tempOk
   obtain ⟨sl_temp, hagQ⟩ := sto.safe.reaches hagP ⟨reachQ₁, reachQ₂⟩
   obtain ⟨frI₁, rI₁, dOk₁⟩ := entry_init_one (ctx := c.lctx₁.ctx) p.dest sto.slotsGe hq₁.2.dest
@@ -689,9 +723,8 @@ private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} {p : LowerFn
       fun hok₁ hok₂ => by
       rw [pok.hbody] at hok₁ hok₂
       exact
-        ⟨(exec_seq_ok (exec_seq_ok (exec_seq_ok hok₁ reachP₁).choose_spec reachQ₁).choose_spec rI₁),
-          (exec_seq_ok (exec_seq_ok (exec_seq_ok hok₂ reachP₂).choose_spec reachQ₂).choose_spec
-            rI₂)⟩,
+        ⟨exec_seq_ok (exec_seq_ok (exec_seq_ok hok₁ reachP₁).choose_spec reachQ₁).choose_spec rI₁,
+          exec_seq_ok (exec_seq_ok (exec_seq_ok hok₂ reachP₂).choose_spec reachQ₂).choose_spec rI₂⟩,
       fun sl_end => by
       rw [pok.hbody]
       exact
@@ -699,64 +732,86 @@ private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} {p : LowerFn
           (SameLeak.seq_normal ⟨reachQ₁, reachQ₂, sl_temp⟩
             (SameLeak.seq_normal ⟨rI₁, rI₂, sl_init⟩ sl_end))⟩
 
+/-- Proof-only lowering-premise and entry-view inputs for `entry_before`. -/
+private structure EntryPremIn (e : Lower.Sim.Entry .w64) (p : LowerFnPieces) (en : EntryCells) :
+    Prop where
+  /-- function lowering premises -/
+  prem : Lower.Premises .w64 e.core e.flat e.fn e.flatFn e.dataAddr e.free
+  /-- calling convention for `e.fn.sig` -/
+  convOk : Convention.ofSig .w64 e.fn.sig = .ok e.conv
+  /-- Flat call view represents `e.vals` -/
+  view : (Lower.callView .w64 e.fn.sig e.conv e.vals e.words e.mem).represents = true
+  /-- Core `entryCells` yields `en` -/
+  entry : Core.entryCells e.fn.sig.params e.vals 0 = some en
+  /-- post-body data usage fits in `e.run.dataBytes` -/
+  fitsB : p.a₃.dataMax ≤ e.run.dataBytes
+
+/-- Proof-only body-check and post-prologue invariant inputs for `entry_before`. -/
+private structure EntryCheckIn (e : Lower.Sim.Entry .w64) (p : LowerFnPieces) (tyB : Option Ty)
+    (en : EntryCells) (fst₂ : Flat.State 64) : Prop where
+  /-- function body type-checks to `tyB` -/
+  typed :
+    Check.typeOf
+        ⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
+          callSites e.fn.body⟩
+        e.fn.body =
+      .ok tyB
+  /-- any normal body type equals `e.fn.sig.result` -/
+  tyIs : ∀ t, tyB = some t → t = e.fn.sig.result
+  /-- function body passes borrow checking -/
+  borrowed :
+    ∃ r,
+      Borrow.borrowExp
+          ⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
+            callSites e.fn.body⟩
+          [] [] e.fn.body =
+        .ok r
+  /-- lowered parameter types match `e.fn.sig.params` -/
+  pt : p.params.vars.map (·.ty) = e.fn.sig.params
+  /-- all lowered parameters are read-only -/
+  pw : ∀ v ∈ p.params.vars, v.writable = false
+  /-- post-prologue `Inv` at `p.a₂` -/
+  inv :
+    Inv e.run (p.scope e.fn e.conv) p.a₂ ⟨en.params.reverse ++ en.targets.reverse, e.world, 0⟩ fst₂
+  /-- post-prologue `DestOk` for `p.dest` -/
+  dest : DestOk e.run (p.scope e.fn e.conv) p.a₂ fst₂ e.fn.sig.result p.dest
+
 /-- The function body satisfies `Before` from `Lower.Premises` and the post-prologue `Inv`. -/
 private theorem entry_before {e : Lower.Sim.Entry .w64} {p : LowerFnPieces} {tyB en fst₂}
-    (pok : p.Ok e.fn e.flatFn e.conv)
-    (hpre :
-      Lower.Premises .w64 e.core e.flat e.fn e.flatFn e.dataAddr e.free ∧
-        Convention.ofSig .w64 e.fn.sig = .ok e.conv ∧
-        (Lower.callView .w64 e.fn.sig e.conv e.vals e.words e.mem).represents = true ∧
-        Core.entryCells e.fn.sig.params e.vals 0 = some en ∧ p.a₃.dataMax ≤ e.run.dataBytes)
-    (hchk :
-      Check.typeOf
-            ⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
-              callSites e.fn.body⟩
-            e.fn.body =
-          .ok tyB ∧
-        (∀ t, tyB = some t → t = e.fn.sig.result) ∧
-        (∃ r,
-          Borrow.borrowExp
-              ⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
-                callSites e.fn.body⟩
-              [] [] e.fn.body =
-            .ok r) ∧
-        p.params.vars.map (·.ty) = e.fn.sig.params ∧
-        (∀ v ∈ p.params.vars, v.writable = false) ∧
-        Inv e.run (p.scope e.fn e.conv) p.a₂ ⟨en.params.reverse ++ en.targets.reverse, e.world, 0⟩
-          fst₂ ∧
-        DestOk e.run (p.scope e.fn e.conv) p.a₂ fst₂ e.fn.sig.result p.dest) :
+    (pok : p.Ok e.fn e.flatFn e.conv) (hpre : EntryPremIn e p en)
+    (hchk : EntryCheckIn e p tyB en fst₂) :
     Before e.run ⟨p.scope e.fn e.conv, p.dest, p.a₂, p.a₃, p.bodyCode⟩
       ⟨⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
           callSites e.fn.body⟩,
         tyB, [], []⟩
       e.fn.body ⟨en.params.reverse ++ en.targets.reverse, e.world, 0⟩ fst₂ := by
-  have prem := hpre.1
+  have prem := hpre.prem
   have hag :
     Agrees (p.scope e.fn e.conv)
       ⟨.w64, e.fn.sig.params.reverse.map (⟨·, .param⟩), e.fn.sig.result, false,
         callSites e.fn.body⟩ :=
-    ⟨rfl, by simp [List.map_reverse, Function.comp_def, hchk.2.2.2.1], rfl, rfl,
-      (ofSig_parts hpre.2.1).2, by
+    ⟨rfl, by simp [List.map_reverse, Function.comp_def, hchk.pt], rfl, rfl,
+      (ofSig_parts hpre.convOk).2, by
       simp only [List.map_map, Function.comp_def]
-      rw [← hchk.2.2.2.1, List.map_reverse, List.map_reverse, List.map_map]
+      rw [← hchk.pt, List.map_reverse, List.map_reverse, List.map_map]
       congr 1
-      exact List.map_congr_left fun v h => by simp [hchk.2.2.2.2.1 v h]⟩
+      exact List.map_congr_left fun v h => by simp [hchk.pw v h]⟩
   have fnP : Borrow.NoAlias.Premises e.core (callSites e.fn.body) e.fn e.vals :=
     ⟨by simpa [prem.sameWidth] using prem.checked.1, by simpa [prem.sameWidth] using prem.checked.2,
-      callView_refFree ⟨.w64, e.fn.sig, e.conv, e.vals, e.words, e.mem⟩ hpre.2.2.1,
+      callView_refFree ⟨.w64, e.fn.sig, e.conv, e.vals, e.words, e.mem⟩ hpre.view,
       prem.calleesRefFree⟩
   refine
-    ⟨pok.bodyOk, hpre.2.2.2.2, by
+    ⟨pok.bodyOk, hpre.fitsB, by
       show p.a₃.work ≤ e.flatFn.work
       rw [pok.hwork]
-      exact (grows_emitReturn' pok.retOk).work, hchk.1, hchk.2.2.1, hag,
-      ⟨prem.callees, prem.externs, prem.syscalls, prem.sameOracle⟩, hchk.2.2.2.2.2.1,
-      fun visit mem' => ?_, fun t ht => by
-      rw [hchk.2.1 t ht]
-      exact hchk.2.2.2.2.2.2⟩
+      exact (grows_emitReturn' pok.retOk).work, hchk.typed, hchk.borrowed, hag,
+      ⟨prem.callees, prem.externs, prem.syscalls, prem.sameOracle⟩, hchk.inv, fun visit mem' => ?_,
+      fun t ht => by
+      rw [hchk.tyIs t ht]
+      exact hchk.dest⟩
   have fnMem : visit ∈ Borrow.NoAlias.fnVisits e.core e.fn e.vals e.world := by
     unfold Borrow.NoAlias.fnVisits
-    rw [hpre.2.2.2.1]
+    rw [hpre.entry]
     exact mem'
   exact
     ⟨by
@@ -764,22 +819,32 @@ private theorem entry_before {e : Lower.Sim.Entry .w64} {p : LowerFnPieces} {tyB
         Borrow.NoAlias.statement e.core _ e.fn e.vals e.world fnP visit fnMem,
       Borrow.NoAlias.valueNoEscape e.core _ e.fn e.vals e.world fnP visit fnMem⟩
 
+/-- Proof-only entry validity and slice-shape premises for `fn_hidden_targets_eq`. -/
+private structure HiddenTargetsIn (c : LowerCtFn) (call : LowerCtCall) (inst' : Nat → Bool) :
+    Prop where
+  /-- first entry frame satisfies `Entry.Ok` -/
+  ok₁ : (c.entry₁ call).Ok
+  /-- second entry frame satisfies `Entry.Ok` -/
+  ok₂ : (c.entry₂ call).Ok
+  /-- slice annotations fit `c.fn.sig.params` -/
+  slicesOk : slicesFit c.own.slices c.fn.sig.params = true
+  /-- arguments agree on slice shapes -/
+  shape : ShapeAgree (c.own.at inst').slices call.args₁ call.args₂
+
 /-- Shape-agreeing entry calls with identical `callView` spans have equal `hidden` and `targets`. -/
 private theorem fn_hidden_targets_eq {c : LowerCtFn} {call : LowerCtCall} {inst' : Nat → Bool}
-    (hcall : call.Ok c)
-    (h :
-      (c.entry₁ call).Ok ∧
-        (c.entry₂ call).Ok ∧
-        slicesFit c.own.slices c.fn.sig.params = true ∧
-        ShapeAgree (c.own.at inst').slices call.args₁ call.args₂) :
+    (hcall : call.Ok c) (h : HiddenTargetsIn c call inst') :
     (c.entry₁ call).run.hidden = (c.entry₂ call).run.hidden ∧
       (c.entry₁ call).run.targets = (c.entry₂ call).run.targets := by
+  obtain ⟨_, hrep₁, hrest₁⟩ := h.ok₁.parts
+  obtain ⟨_, _, hsp₁⟩ := hrest₁
+  obtain ⟨_, hrep₂, hrest₂⟩ := h.ok₂.parts
+  obtain ⟨_, _, hsp₂⟩ := hrest₂
   have hlen :=
     argsView_spans_length (width := .w64) (mem₁ := call.mem₁) (mem₂ := call.mem₂) (classes :=
       c.conv.params) (tys := c.fn.sig.params) (vals₁ := call.args₁) (vals₂ := call.args₂) (w₁ :=
-      Lower.paramWords c.conv call.words₁) (w₂ := Lower.paramWords c.conv call.words₂) h.1.parts.2.1
-      h.2.1.parts.2.1
-  have hsp := h.1.parts.2.2.2.2.symm.trans (hcall.sameSpans.trans h.2.1.parts.2.2.2.2)
+      Lower.paramWords c.conv call.words₁) (w₂ := Lower.paramWords c.conv call.words₂) hrep₁ hrep₂
+  have hsp := hsp₁.symm.trans (hcall.sameSpans.trans hsp₂)
   have hargs : (c.entry₁ call).args.spans = (c.entry₂ call).args.spans :=
     List.append_inj_left hsp hlen
   have hhid : (c.entry₁ call).run.hidden = (c.entry₂ call).run.hidden := by
@@ -802,7 +867,7 @@ private theorem fn_hidden_targets_eq {c : LowerCtFn} {call : LowerCtCall} {inst'
       congr 1
       exact
         targetCells_eq_of_shapeAgree ⟨hcall.fit₁, hcall.fit₂⟩
-          (ShapeAgree.congr (LabelSound.slicesFit_iff h.2.2.1) h.2.2.2)⟩
+          (ShapeAgree.congr (LabelSound.slicesFit_iff h.slicesOk) h.shape)⟩
 
 /-- Function type-checking and borrow-checking yield body checks in the function context. -/
 private theorem unpack_fn_checks (c : LowerCtFn) (hc : c.Ok) :
@@ -859,57 +924,75 @@ private structure BodyStageIn (c : LowerCtFn) (call : LowerCtCall) where
   fE₂ : Nat
   /-- `p` unpacks `c.flatFn` -/
   pok : p.Ok c.fn c.flatFn c.conv
-  /-- Core meaning decompositions for both runs -/
-  mean :
-    (Core.entryCells c.fn.sig.params call.args₁ 0 = some en₁ ∧
-        c.fn.body.eval ⟨.w64, c.env c.o₁, c.o₁⟩
-            ⟨en₁.params.reverse ++ en₁.targets.reverse, call.w₁, 0⟩ =
-          some out₁ ∧
-        out₁.signal.result.isSome) ∧
-      Core.entryCells c.fn.sig.params call.args₂ 0 = some en₂ ∧
-      c.fn.body.eval ⟨.w64, c.env c.o₂, c.o₂⟩
-          ⟨en₂.params.reverse ++ en₂.targets.reverse, call.w₂, 0⟩ =
-        some out₂ ∧
-      out₂.signal.result.isSome
+  /-- first Core meaning decomposition -/
+  hm₁ : MeaningUnpacked ⟨.w64, c.env c.o₁, c.o₁⟩ c.fn call.args₁ call.w₁ en₁ out₁
+  /-- second Core meaning decomposition -/
+  hm₂ : MeaningUnpacked ⟨.w64, c.env c.o₂, c.o₂⟩ c.fn call.args₂ call.w₂ en₂ out₂
   /-- post-prologue evidence -/
   pre : PreambleOut (c.entry₁ call) (c.entry₂ call) c.lctx₁ c.lctx₂ p en₁ en₂ fst₂₁ fst₂₂
-  /-- specialized label checks and argument agreement -/
-  ct :
-    c.own.paramTreesList.length = c.fn.sig.params.length ∧
-      slicesFit c.own.slices c.fn.sig.params = true ∧
-      PublicAgree (c.own.at inst').params call.args₁ call.args₂ ∧
-      ShapeAgree (c.own.at inst').slices call.args₁ call.args₂ ∧
-      LabelCheck.ctCheck ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
-          (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
-          c.fn.body =
-        .ok chkOut ∧
-      ctLowerOk ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
-          (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
-          c.fn.body =
-        true
-  /-- entry run agreement, body data fit, and non-failing `[bodyCode, ret]` executions -/
-  runs :
-    (c.entry₁ call).run.hidden = (c.entry₂ call).run.hidden ∧
-      (c.entry₁ call).run.targets = (c.entry₂ call).run.targets ∧
-      p.a₃.dataMax ≤ c.flatFn.dataBytes ∧
-      ExecOk c.lctx₁.ctx fE₁ (seqs [p.bodyCode, p.ret]) fst₂₁ ∧
-      ExecOk c.lctx₂.ctx fE₂ (seqs [p.bodyCode, p.ret]) fst₂₂
+  /-- parameter label tree count matches `c.fn.sig.params.length` -/
+  ptLen : c.own.paramTreesList.length = c.fn.sig.params.length
+  /-- slice annotations fit `c.fn.sig.params` -/
+  slicesOk : slicesFit c.own.slices c.fn.sig.params = true
+  /-- public arguments agree at `inst'` -/
+  hpub : PublicAgree (c.own.at inst').params call.args₁ call.args₂
+  /-- slice shapes agree at `inst'` -/
+  hshape : ShapeAgree (c.own.at inst').slices call.args₁ call.args₂
+  /-- body passes `LabelCheck.ctCheck` at `inst'` -/
+  bodyChk :
+    LabelCheck.ctCheck ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
+        (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
+        c.fn.body =
+      .ok chkOut
+  /-- body passes `ctLowerOk` at `inst'` -/
+  bodyLow :
+    ctLowerOk ⟨c.lctx₁.labels, c.own.resTree.at inst'⟩
+        (LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at inst'))) false
+        c.fn.body =
+      true
+  /-- both entry runs have equal hidden return pointers -/
+  hiddenEq : (c.entry₁ call).run.hidden = (c.entry₂ call).run.hidden
+  /-- both entry runs have equal reference targets -/
+  targetsEq : (c.entry₁ call).run.targets = (c.entry₂ call).run.targets
+  /-- post-body data usage fits in `c.flatFn.dataBytes` -/
+  fitsB : p.a₃.dataMax ≤ c.flatFn.dataBytes
+  /-- first run executes `[bodyCode, ret]` without failing -/
+  execOk₁ : ExecOk c.lctx₁.ctx fE₁ (seqs [p.bodyCode, p.ret]) fst₂₁
+  /-- second run executes `[bodyCode, ret]` without failing -/
+  execOk₂ : ExecOk c.lctx₂.ctx fE₂ (seqs [p.bodyCode, p.ret]) fst₂₂
+
+/-- If a `TempSrc` source is `.mem a o`, then its matching destination is `.mem a o`. -/
+private theorem tempSrc_mem_eq {w ty dest src a o} (h : TempSrc w ty dest src)
+    (hsrc : src = .mem a o) : dest = .mem a o := by
+  rcases h with ⟨_, h'⟩ | ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, hd, h'⟩ <;>
+    rw [h'] at hsrc <;>
+    cases hsrc
+  exact hd
+
+/-- Proof-only paired `Finish` and `SameLeak` evidence on the function body. -/
+private structure BodyFinishPair {c call} (q : BodyStageIn c call) (tyB : Option Ty) (fB₁ fB₂ : Nat)
+    (o₁ o₂ : Core.Outcome) : Prop where
+  /-- first Flat `Finish` evidence for the body -/
+  fin₁ :
+    Finish (c.entry₁ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₁ o₁
+      (Flat.exec (c.entry₁ call).run.flat fB₁ q.p.bodyCode q.fst₂₁)
+  /-- second Flat `Finish` evidence for the body -/
+  fin₂ :
+    Finish (c.entry₂ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₂ o₂
+      (Flat.exec (c.entry₂ call).run.flat fB₂ q.p.bodyCode q.fst₂₂)
+  /-- body emits equal Flat leakage traces -/
+  sameLeak : SameLeak c.lctx₁ c.lctx₂ q.p.bodyCode q.fst₂₁ q.fst₂₂
 
 /-- Normal-exit epilogue stage for `fn_body_ret_sameLeak`. -/
 private theorem fn_body_normal_epilogue {c call tyB fB₁ fB₂ v₁ v₂ st₁ st₂} (q : BodyStageIn c call)
-    (hbody :
-      Finish (c.entry₁ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₁
-          ⟨.normal v₁, st₁⟩ (Flat.exec (c.entry₁ call).run.flat fB₁ q.p.bodyCode q.fst₂₁) ∧
-        Finish (c.entry₂ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₂
-          ⟨.normal v₂, st₂⟩ (Flat.exec (c.entry₂ call).run.flat fB₂ q.p.bodyCode q.fst₂₂) ∧
-        SameLeak c.lctx₁ c.lctx₂ q.p.bodyCode q.fst₂₁ q.fst₂₂) :
+    (hbody : BodyFinishPair q tyB fB₁ fB₂ ⟨.normal v₁, st₁⟩ ⟨.normal v₂, st₂⟩) :
     SameLeak c.lctx₁ c.lctx₂ (seqs [q.p.bodyCode, q.p.ret]) q.fst₂₁ q.fst₂₂ := by
-  obtain ⟨fstB₁, fn₁⟩ := finish_normal_inv hbody.1
-  obtain ⟨fstB₂, fn₂⟩ := finish_normal_inv hbody.2.1
+  obtain ⟨fstB₁, fn₁⟩ := finish_normal_inv hbody.fin₁
+  obtain ⟨fstB₂, fn₂⟩ := finish_normal_inv hbody.fin₂
   have rB₁ : Reaches c.lctx₁.ctx q.p.bodyCode q.fst₂₁ fstB₁ := ⟨fB₁, fn₁.eq⟩
   have rB₂ : Reaches c.lctx₂.ctx q.p.bodyCode q.fst₂₂ fstB₂ := ⟨fB₂, fn₂.eq⟩
-  obtain ⟨_, hR₁⟩ := exec_seq_not_stuck q.runs.2.2.2.1 rB₁
-  obtain ⟨_, hR₂⟩ := exec_seq_not_stuck q.runs.2.2.2.2 rB₂
+  obtain ⟨_, hR₁⟩ := exec_seq_not_stuck q.execOk₁ rB₁
+  obtain ⟨_, hR₂⟩ := exec_seq_not_stuck q.execOk₂ rB₂
   have g₁ :=
     grows_lowerParams .w64 c.fn.body c.fn.sig.params c.conv.params _ c.fn.sig.params.length _ _ _
       q.pok.paramsOk
@@ -928,11 +1011,7 @@ private theorem fn_body_normal_epilogue {c call tyB fB₁ fB₂ v₁ v₂ st₁ 
           (SlotSet.bounded_mono q.pre.hdStart.bounded g₃.slots k),
         fun _ hr => by
         dsimp only [LowerFnPieces.scope] at hr
-        simp [ctPub, hr], fun _ _ hs => by
-        rcases q.pre.srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨_, _, -, h⟩ | ⟨_, hd, h⟩ <;>
-          rw [h] at hs <;>
-          cases hs
-        simp [ctPub, hd]⟩
+        simp [ctPub, hr], fun _ _ hs => by simp [ctPub, tempSrc_mem_eq q.pre.srcIs hs]⟩
       q.pok.retOk
   have hag : FrameAgree (ctPub (q.p.scope c.fn c.conv) q.p.dest) fstB₁ fstB₂ :=
     FrameAgree.or
@@ -940,7 +1019,7 @@ private theorem fn_body_normal_epilogue {c call tyB fB₁ fB₂ v₁ v₂ st₁ 
         cases hr : c.conv.result <;> simp [hr] at hk
         subst hk
         have hhs : 0 ∈ hiddenSlots (q.p.scope c.fn c.conv) := by simp [hiddenSlots, hr]
-        rw [fn₁.inv.hidden 0 hhs, fn₂.inv.hidden 0 hhs, q.runs.1]⟩
+        rw [fn₁.inv.hidden 0 hhs, fn₂.inv.hidden 0 hhs, q.hiddenEq]⟩
       ⟨fn₁.inv.dataAddr.trans fn₂.inv.dataAddr.symm, fun k hk => by
         cases hd : q.p.dest <;> simp [hd] at hk
         subst hk
@@ -952,34 +1031,37 @@ private theorem fn_body_normal_epilogue {c call tyB fB₁ fB₂ v₁ v₂ st₁ 
             (by simp [hd, destWrites]),
           ha.1]⟩
   exact
-    SameLeak.seq_normal ⟨rB₁, rB₂, hbody.2.2⟩
-      (hretSafe.sound hag hR₁ q.runs.2.2.2.1.notOutOfFuel q.runs.2.2.2.1.notStuck hR₂
-          q.runs.2.2.2.2.notOutOfFuel q.runs.2.2.2.2.notStuck).1
+    SameLeak.seq_normal ⟨rB₁, rB₂, hbody.sameLeak⟩
+      (hretSafe.sound hag hR₁ q.execOk₁.notOutOfFuel q.execOk₁.notStuck hR₂ q.execOk₂.notOutOfFuel
+          q.execOk₂.notStuck).1
+
+/-- Proof-only entry relation and visit-typing premises for `fn_body_ret_sameLeak`. -/
+private structure BodyRelIn {c call} (q : BodyStageIn c call) : Prop where
+  /-- entry states satisfy `LabelSound.Rel` -/
+  rel :
+    LabelSound.Rel
+      ⟨c.lctx₁.labels,
+        LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst'))⟩
+      ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩
+      ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩
+  /-- first body visits are well-typed -/
+  typed₁ :
+    ∀
+      x ∈
+        Borrow.NoAlias.visits ⟨.w64, c.env c.o₁, c.o₁⟩ c.fn.body
+          ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩,
+      TypeSound.Typed ⟨.w64, c.env c.o₁, c.o₁⟩ x
+  /-- second body visits are well-typed -/
+  typed₂ :
+    ∀
+      x ∈
+        Borrow.NoAlias.visits ⟨.w64, c.env c.o₂, c.o₂⟩ c.fn.body
+          ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩,
+      TypeSound.Typed ⟨.w64, c.env c.o₂, c.o₂⟩ x
 
 /-- Body `SameLeak` composes with the `emitReturn` epilogue or early `ret` exit. -/
 private theorem fn_body_ret_sameLeak {c call tyB fB₁ fB₂} (hc : c.Ok) (q : BodyStageIn c call)
-    (hrel :
-      LabelSound.Rel
-          ⟨c.lctx₁.labels,
-            LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst'))⟩
-          ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩
-          ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩ ∧
-        (∀
-          x ∈
-            Borrow.NoAlias.visits ⟨.w64, c.env c.o₁, c.o₁⟩ c.fn.body
-              ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩,
-          TypeSound.Typed ⟨.w64, c.env c.o₁, c.o₁⟩ x) ∧
-        (∀
-          x ∈
-            Borrow.NoAlias.visits ⟨.w64, c.env c.o₂, c.o₂⟩ c.fn.body
-              ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩,
-          TypeSound.Typed ⟨.w64, c.env c.o₂, c.o₂⟩ x))
-    (hbody :
-      Finish (c.entry₁ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₁ q.out₁
-          (Flat.exec (c.entry₁ call).run.flat fB₁ q.p.bodyCode q.fst₂₁) ∧
-        Finish (c.entry₂ call).run (q.p.scope c.fn c.conv) q.p.a₂ tyB q.p.dest q.fst₂₂ q.out₂
-          (Flat.exec (c.entry₂ call).run.flat fB₂ q.p.bodyCode q.fst₂₂) ∧
-        SameLeak c.lctx₁ c.lctx₂ q.p.bodyCode q.fst₂₁ q.fst₂₂) :
+    (hrel : BodyRelIn q) (hbody : BodyFinishPair q tyB fB₁ fB₂ q.out₁ q.out₂) :
     SameLeak c.lctx₁ c.lctx₂ (seqs [q.p.bodyCode, q.p.ret]) q.fst₂₁ q.fst₂₂ := by
   have hlock :=
     LabelSound.lock (s :=
@@ -987,26 +1069,26 @@ private theorem fn_body_ret_sameLeak {c call tyB fB₁ fB₂} (hc : c.Ok) (q : B
         LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst')), q.chkOut,
         ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, call.w₁, 0⟩,
         ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, call.w₂, 0⟩, q.out₁, q.out₂⟩)
-      (ctCheck_implies_check' q.ct.2.2.2.2.1) hrel.1
-      ⟨hc.ctPrem.envOk, LabelSound.externs_noninterfere .w64 c.lctx₁.labels, hc.hagree, hrel.2.1,
-        hrel.2.2, fun sym sg m own' inst'' hown => hc.ctPrem.callees sym sg m own' hown inst'',
-        q.mean.1.2.1, q.mean.2.2.1⟩
-  have hsig_same := hlock.agree (ctCheck_exit_false' q.ct.2.2.2.2.1)
-  have sigResult₁ := q.mean.1.2.2
+      (ctCheck_implies_check' q.bodyChk) hrel.rel
+      ⟨hc.ctPrem.envOk, LabelSound.externs_noninterfere .w64 c.lctx₁.labels, hc.hagree, hrel.typed₁,
+        hrel.typed₂, fun sym sg m own' inst'' hown => hc.ctPrem.callees sym sg m own' hown inst'',
+        q.hm₁.eval, q.hm₂.eval⟩
+  have hsig_same := hlock.agree (ctCheck_exit_false' q.bodyChk)
+  have sigResult₁ := q.hm₁.hasResult
   cases ho₁ : q.out₁ with
   | mk sig₁ st₁' =>
     cases ho₂ : q.out₂ with
     | mk sig₂ st₂' =>
       rw [ho₁, ho₂] at hsig_same
       rw [ho₁] at sigResult₁
-      have fin₁ := hbody.1
-      have fin₂ := hbody.2.1
+      have fin₁ := hbody.fin₁
+      have fin₂ := hbody.fin₂
       rw [ho₁] at fin₁
       rw [ho₂] at fin₂
       cases sig₁ with
       | normal v₁ =>
         cases sig₂ with
-        | normal v₂ => exact fn_body_normal_epilogue q ⟨fin₁, fin₂, hbody.2.2⟩
+        | normal v₂ => exact fn_body_normal_epilogue q ⟨fin₁, fin₂, hbody.sameLeak⟩
         | _ => simp [LabelSound.Agree] at hsig_same
       | brk
       | cont => simp [Signal.result] at sigResult₁
@@ -1027,7 +1109,7 @@ private theorem fn_body_ret_sameLeak {c call tyB fB₁ fB₂} (hc : c.Ok) (q : B
               simp [Finish] at fin
           obtain ⟨_, _, hx₁⟩ := hret fin₁
           obtain ⟨_, _, hx₂⟩ := hret fin₂
-          exact SameLeak.seq_stop ⟨⟨fB₁, .inr ⟨_, _, hx₁⟩⟩, ⟨fB₂, .inr ⟨_, _, hx₂⟩⟩⟩ hbody.2.2
+          exact SameLeak.seq_stop ⟨⟨fB₁, .inr ⟨_, _, hx₁⟩⟩, ⟨fB₂, .inr ⟨_, _, hx₂⟩⟩⟩ hbody.sameLeak
         | _ => simp [LabelSound.Agree] at hsig_same
 
 /-- Function body visits under `PassedFits` arguments are well-typed. -/
@@ -1059,10 +1141,10 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
     ⟨⟨.w64, c.fn.sig.params.reverse.map (⟨·, .param⟩), c.fn.sig.result, false, callSites c.fn.body⟩,
       tyB, [], []⟩
   have before₁ :=
-    entry_before (e := e₁) q.pok ⟨hc.prem₁, hc.convOk, hcall.view₁, q.mean.1.1, q.runs.2.2.1⟩
+    entry_before (e := e₁) q.pok ⟨hc.prem₁, hc.convOk, hcall.view₁, q.hm₁.entry, q.fitsB⟩
       ⟨typed, tyIs, borrowOk, q.pre.pt, q.pre.pw, q.pre.inv₁, q.pre.dest₁⟩
   have before₂ :=
-    entry_before (e := e₂) q.pok ⟨hc.prem₂, hc.convOk, hcall.view₂, q.mean.2.1, q.runs.2.2.1⟩
+    entry_before (e := e₂) q.pok ⟨hc.prem₂, hc.convOk, hcall.view₂, q.hm₂.entry, q.fitsB⟩
       ⟨typed, tyIs, borrowOk, q.pre.pt, q.pre.pw, q.pre.inv₂, q.pre.dest₂⟩
   let cells := LabelCheck.entryCells c.fn.sig.params (c.own.paramTreesList.map (·.at q.inst'))
   have srel :
@@ -1073,12 +1155,12 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
       LabelSound.start_rel (s :=
         ⟨c.lctx₁.labels, c.fn.sig.params, (c.own.at q.inst').params, call.args₁, call.args₂, q.en₁,
           q.en₂, call.w₁, call.w₂⟩)
-        ⟨by simp [FnLabels.at, q.ct.1], q.ct.2.2.1,
-          ShapeAgree.congr (LabelSound.slicesFit_iff q.ct.2.1) q.ct.2.2.2.1,
-          hcall.fit₁.mem fun _ _ h => h.refFree, hcall.fit₂.mem fun _ _ h => h.refFree, q.mean.1.1,
-          q.mean.2.1, hcall.trace⟩
-  have htyp₁ := fn_body_visits_typed (c := c) (o := c.o₁) (w := call.w₁) hc hcall.fit₁ q.mean.1.1
-  have htyp₂ := fn_body_visits_typed (c := c) (o := c.o₂) (w := call.w₂) hc hcall.fit₂ q.mean.2.1
+        ⟨by simp [FnLabels.at, q.ptLen], q.hpub,
+          ShapeAgree.congr (LabelSound.slicesFit_iff q.slicesOk) q.hshape,
+          hcall.fit₁.mem fun _ _ h => h.refFree, hcall.fit₂.mem fun _ _ h => h.refFree, q.hm₁.entry,
+          q.hm₂.entry, hcall.trace⟩
+  have htyp₁ := fn_body_visits_typed (c := c) (o := c.o₁) (w := call.w₁) hc hcall.fit₁ q.hm₁.entry
+  have htyp₂ := fn_body_visits_typed (c := c) (o := c.o₂) (w := call.w₂) hc hcall.fit₂ q.hm₂.entry
   let pe : PairEnv := ⟨⟨e₁.run, e₂.run, c.lctx₁, c.lctx₂⟩, c.env, c.o₁, c.o₂⟩
   have ⟨_, sl_body⟩ :=
     lowerExp_sameLeak (pe := pe) c.fn.body
@@ -1088,26 +1170,33 @@ private theorem lowerFn_body_stage {c : LowerCtFn} {call : LowerCtCall} (hc : c.
         q.out₂⟩
       ⟨⟨before₁.inv, before₂.inv, srel,
           entryCells_ref_val_eq
-            ⟨by simp [q.ct.1], ShapeAgree.congr (LabelSound.slicesFit_iff q.ct.2.1) q.ct.2.2.2.1⟩
-            ⟨q.mean.1.1, q.mean.2.1⟩,
-          hc.hsl, rfl, rfl, before₁.inv.dataAddr.trans before₂.inv.dataAddr.symm, q.runs.1,
-          q.runs.2.1, rfl⟩,
+            ⟨by simp [q.ptLen], ShapeAgree.congr (LabelSound.slicesFit_iff q.slicesOk) q.hshape⟩
+            ⟨q.hm₁.entry, q.hm₂.entry⟩,
+          hc.hsl, rfl, rfl, before₁.inv.dataAddr.trans before₂.inv.dataAddr.symm, q.hiddenEq,
+          q.targetsEq, rfl⟩,
         ⟨rfl, rfl, hc.ctPrem.envOk, LabelSound.externs_noninterfere .w64 c.lctx₁.labels, hc.hagree,
           hc.fcallees, fun sym sg m own' inst'' hown =>
           hc.ctPrem.callees sym sg m own' hown inst''⟩,
-        ⟨before₁, q.mean.1.2.1, htyp₁⟩, ⟨before₂, q.mean.2.2.1, htyp₂⟩, q.ct.2.2.2.2.1,
-        q.ct.2.2.2.2.2, q.pre.hdStart, q.pre.hnc⟩
+        ⟨before₁, q.hm₁.eval, htyp₁⟩, ⟨before₂, q.hm₂.eval, htyp₂⟩, q.bodyChk, q.bodyLow,
+        q.pre.hdStart, q.pre.hnc⟩
   obtain ⟨fB₁, fin₁⟩ :=
-    Lower.Sim.expSim .w64 c.fn.body e₁.run low chk _ q.fst₂₁ q.out₁ before₁ q.mean.1.2.1
+    Lower.Sim.expSim .w64 c.fn.body e₁.run low chk _ q.fst₂₁ q.out₁ before₁ q.hm₁.eval
   obtain ⟨fB₂, fin₂⟩ :=
-    Lower.Sim.expSim .w64 c.fn.body e₂.run low chk _ q.fst₂₂ q.out₂ before₂ q.mean.2.2.1
+    Lower.Sim.expSim .w64 c.fn.body e₂.run low chk _ q.fst₂₂ q.out₂ before₂ q.hm₂.eval
   exact fn_body_ret_sameLeak hc q ⟨srel, htyp₁, htyp₂⟩ ⟨fin₁, fin₂, sl_body⟩
+
+/-- Proof-only stack-size fit bounds for the three intermediate allocator stages in `LowerFnPieces`. -/
+private structure StageFits (c : LowerCtFn) (p : LowerFnPieces) : Prop where
+  /-- post-parameter data usage fits in `c.flatFn.dataBytes` -/
+  fits₁ : p.a₁.dataMax ≤ c.flatFn.dataBytes
+  /-- post-temporary data usage fits in `c.flatFn.dataBytes` -/
+  fits₂ : p.a₂.dataMax ≤ c.flatFn.dataBytes
+  /-- post-body data usage fits in `c.flatFn.dataBytes` -/
+  fits₃ : p.a₃.dataMax ≤ c.flatFn.dataBytes
 
 /-- Intermediate allocator states in `LowerFnPieces` fit inside `c.flatFn.dataBytes`. -/
 private theorem lowerFn_stage_fits {c : LowerCtFn} {p : LowerFnPieces}
-    (pok : p.Ok c.fn c.flatFn c.conv) :
-    p.a₁.dataMax ≤ c.flatFn.dataBytes ∧
-      p.a₂.dataMax ≤ c.flatFn.dataBytes ∧ p.a₃.dataMax ≤ c.flatFn.dataBytes := by
+    (pok : p.Ok c.fn c.flatFn c.conv) : StageFits c p := by
   have g₁ :=
     grows_lowerParams .w64 c.fn.body c.fn.sig.params c.conv.params _ c.fn.sig.params.length _ _ _
       pok.paramsOk
@@ -1128,36 +1217,43 @@ result-home prologue via `entry_preamble`, runs `lowerFn_body_stage` on `[bodyCo
 extracts `call.tr₁ = call.tr₂` from the resulting `SameLeak` trace equality. -/
 public theorem lowerFn_ct_sound (c : LowerCtFn) (call : LowerCtCall) (hc : c.Ok)
     (hcall : call.Ok c) : call.tr₁ = call.tr₂ := by
+  -- Specialize polymorphic label checks to a finite instantiation of `call.inst`.
   have hinst := ct_inst_congr c hc call.inst
   have hpub := hcall.pub
   have hshape := hcall.shape
-  rw [hinst.1] at hpub hshape
-  obtain ⟨chkOut, hbody_chk⟩ := hinst.2.2.2.1
-  have hlow_at := hinst.2.2.2.2
+  rw [hinst.atCongr] at hpub hshape
+  obtain ⟨chkOut, hbody_chk⟩ := hinst.bodyChk
+  have hlow_at := hinst.bodyLow
   generalize (fun v => ((List.range c.own.vars).map call.inst).getD v false) =
     inst' at hpub hshape hbody_chk hlow_at
+  -- Unpack lowered function pieces, Core meanings, entry validity, and stack-size bounds.
   obtain ⟨p, pok⟩ := unpack_lowerFn hc.convOk hc.lowered
-  rcases unpack_meaning hcall.m₁ with ⟨en₁, hen₁, out₁, hm₁⟩
-  rcases unpack_meaning hcall.m₂ with ⟨en₂, hen₂, out₂, hm₂⟩
+  obtain ⟨en₁, out₁, hm₁⟩ := unpack_meaning hcall.m₁
+  obtain ⟨en₂, out₂, hm₂⟩ := unpack_meaning hcall.m₂
   have ok₁ : (c.entry₁ call).Ok :=
     ⟨hc.prem₁.sameWidth, hc.convOk, hcall.small₁, hcall.view₁, hcall.freeOk₁, hc.prem₁.placed.2.1,
       hc.prem₁.placed.2.2⟩
   have ok₂ : (c.entry₂ call).Ok :=
     ⟨hc.prem₂.sameWidth, hc.convOk, hcall.small₂, hcall.view₂, hcall.freeOk₂, hc.prem₂.placed.2.1,
       hc.prem₂.placed.2.2⟩
-  obtain ⟨fits₁, fits₂, fits₃⟩ := lowerFn_stage_fits pok
-  obtain ⟨hhidden, htargets⟩ := fn_hidden_targets_eq hcall ⟨ok₁, ok₂, hinst.2.2.1, hshape⟩
+  have hfits := lowerFn_stage_fits pok
+  -- Step both calls through the prologue and extract statement-level leakage witnesses.
+  obtain ⟨hhidden, htargets⟩ := fn_hidden_targets_eq hcall ⟨ok₁, ok₂, hinst.slicesOk, hshape⟩
   obtain ⟨fst₂₁, fst₂₂, pre⟩ :=
-    entry_preamble (c := c) (call := call) pok ⟨ok₁, ok₂, hen₁, hen₂, fits₁, fits₂⟩
+    entry_preamble (c := c) (call := call) pok
+      ⟨ok₁, ok₂, hm₁.entry, hm₂.entry, hfits.fits₁, hfits.fits₂⟩
   obtain ⟨lkStmt₁, hok₁⟩ := entry_leak_ok (e := c.entry₁ call) ok₁ pok.hparams hcall.lk₁
   obtain ⟨lkStmt₂, hok₂⟩ := entry_leak_ok (e := c.entry₂ call) ok₂ pok.hparams hcall.lk₂
   have hbe := pre.step hok₁ hok₂
   obtain ⟨fE₁, hbe₁⟩ := hbe.1
   obtain ⟨fE₂, hbe₂⟩ := hbe.2
+  -- Combine body-and-epilogue `SameLeak` with the prologue wrapper to equate both traces.
   let stage : BodyStageIn c call :=
-    ⟨inst', p, en₁, en₂, out₁, out₂, fst₂₁, fst₂₂, chkOut, fE₁, fE₂, pok,
-      ⟨⟨hen₁, hm₁⟩, ⟨hen₂, hm₂⟩⟩, pre, ⟨hinst.2.1, hinst.2.2.1, hpub, hshape, hbody_chk, hlow_at⟩,
-      ⟨hhidden, htargets, fits₃, hbe₁, hbe₂⟩⟩
+    { inst' := inst', p := p, en₁ := en₁, en₂ := en₂, out₁ := out₁, out₂ := out₂, fst₂₁ := fst₂₁,
+      fst₂₂ := fst₂₂, chkOut := chkOut, fE₁ := fE₁, fE₂ := fE₂, pok := pok, hm₁ := hm₁, hm₂ := hm₂,
+      pre := pre, ptLen := hinst.ptLen, slicesOk := hinst.slicesOk, hpub := hpub, hshape := hshape,
+      bodyChk := hbody_chk, bodyLow := hlow_at, hiddenEq := hhidden, targetsEq := htargets,
+      fitsB := hfits.fits₃, execOk₁ := hbe₁, execOk₂ := hbe₂ }
   have htr :=
     (pre.wrap (lowerFn_body_stage hc hcall stage)).leak_eq (f₁ := call.fuel₁) (f₂ := call.fuel₂)
       (Option.isSome_iff_exists.2 ⟨_, lkStmt₁⟩) (Option.isSome_iff_exists.2 ⟨_, lkStmt₂⟩)
