@@ -10,10 +10,9 @@ public import Millipede.Backend.SelCount
 state, restricts `executable` by an additional guard predicate, and overrides `step` with a
 transition that agrees with the base machine on every guarded code range.
 
-The module proves the target-lifting equivalences once for every overlay: `placed_toBase`,
-`placed_step_eq`, `labelIndex_eq`, `stepCode_map`, `writes_iff`, `straight_iff`, `runsIn_iff`,
-`codeStepsIn_iff`, `inBody_eq`, `locOk_eq`, `operandOk_eq`, `dstOk_eq`, `spotValue_eq`,
-`srcValue_eq`, `patDone_eq`, `codeStep`, `oneStep`, `laws`, `patterns`, and `selectCorrectWithin`.
+The module exports `Overlay.target` and lifts instruction-selection properties across any overlay
+through `labelIndex_eq`, `runsIn_lift`, `codeStep`, `oneStep`, `laws`, `patterns`, and
+`selectCorrectWithin`.
 -/
 
 namespace Millipede.Backend
@@ -87,7 +86,7 @@ variable (ov : Overlay base)
 /-! ## Placed code and step agreement -/
 
 /-- Assembled code placement paired with an overlaid execution environment. This is data. -/
-public structure PlacedCode where
+private structure PlacedCode where
   /-- overlaid execution environment -/
   env : ov.target.Env
   /-- placement of the code in memory -/
@@ -99,7 +98,7 @@ public structure PlacedCode where
 
 /-- Evidence extracted from `ov.target.Placed` giving `base.Placed` and a guarded patched code
 slice. This is proof-only evidence. -/
-public structure PlacedBase (code : ov.PlacedCode) (mem : Memory) (bytes : List UInt8) : Prop where
+private structure PlacedBase (code : ov.PlacedCode) (mem : Memory) (bytes : List UInt8) : Prop where
   /-- the code is placed under `base` -/
   basePlaced : base.Placed code.env.1 code.placement code.instrs code.asm mem
   /-- patching `asm` for `placement` yields `bytes` -/
@@ -110,7 +109,7 @@ public structure PlacedBase (code : ov.PlacedCode) (mem : Memory) (bytes : List 
   guarded : ov.guard code.env.2 code.placement.codeBase bytes.length = true
 
 /-- Placed code on `ov.target` projects to placed code on `base` over a guarded byte range. -/
-public theorem placed_toBase {code : ov.PlacedCode} {mem : Memory}
+private theorem placed_toBase {code : ov.PlacedCode} {mem : Memory}
     (placed : ov.target.Placed code.env code.placement code.instrs code.asm mem) :
     ∃ bytes, ov.PlacedBase code mem bytes := by
   rcases placed.placed with ⟨bytes, hpatch, hmem⟩
@@ -122,7 +121,7 @@ public theorem placed_toBase {code : ov.PlacedCode} {mem : Memory}
   exact ⟨hcp.bytesAt, (Bool.and_eq_true _ _ |>.mp hcp.fetchable).1, hcp.readOnly, hcp.noWrap⟩
 
 /-- Placed-code instruction site for comparing `ov.step` with `base.step`. This is data. -/
-public structure StepSite where
+private structure StepSite where
   /-- overlaid execution environment -/
   env : ov.target.Env
   /-- placement of the code in memory -/
@@ -140,7 +139,7 @@ public structure StepSite where
 
 /-- Preconditions for `placed_step_eq` at a non-label instruction in placed code. This is
 proof-only evidence. -/
-public structure NonLabelAt (site : ov.StepSite) : Prop where
+private structure NonLabelAt (site : ov.StepSite) : Prop where
   /-- the code is placed in `site.state`'s memory under `ov.target` -/
   placed : ov.target.Placed site.env site.placement site.instrs site.asm (base.mem site.state)
   /-- `site.instr` sits at index `site.pc` -/
@@ -152,7 +151,7 @@ public structure NonLabelAt (site : ov.StepSite) : Prop where
 
 /-- Witness that `site`'s code is placed on `base` and `ov.step` equals `base.step` at
 `site.state`. This is proof-only evidence. -/
-public structure StepEq (site : ov.StepSite) : Prop where
+private structure StepEq (site : ov.StepSite) : Prop where
   /-- the code is placed in `site.state`'s memory under `base` -/
   basePlaced : base.Placed site.env.1 site.placement site.instrs site.asm (base.mem site.state)
   /-- overlaid and base single-step transitions agree at `site.state` -/
@@ -160,7 +159,8 @@ public structure StepEq (site : ov.StepSite) : Prop where
 
 /-- At any non-label instruction in placed `ov.target` code, the code is placed on `base` and
 `ov.step` agrees with `base.step`. -/
-public theorem placed_step_eq {site : ov.StepSite} (at_ : ov.NonLabelAt site) : ov.StepEq site := by
+private theorem placed_step_eq {site : ov.StepSite} (at_ : ov.NonLabelAt site) :
+    ov.StepEq site := by
   obtain ⟨bytes, baseOut⟩ :=
     ov.placed_toBase (code := ⟨site.env, site.placement, site.instrs, site.asm⟩) at_.placed
   have hnoWrap : site.placement.codeBase + bytes.length < 2 ^ base.wordBits :=
@@ -195,7 +195,7 @@ public theorem labelIndex_eq : ov.target.labelIndex = base.labelIndex := by
 
 /-- Mapping `ov.target.CodeStep` to `base.CodeStep` turns `ov.target.stepCode` into
 `base.stepCode`. -/
-public theorem stepCode_map (instrs : List base.Instr) (pc : Nat) (state : base.State) :
+private theorem stepCode_map (instrs : List base.Instr) (pc : Nat) (state : base.State) :
     Option.map (fun step => ({ pc := step.pc, state := step.state } : base.CodeStep))
         (ov.target.stepCode instrs pc state) =
       base.stepCode instrs pc state := by
@@ -227,14 +227,14 @@ public theorem stepCode_map (instrs : List base.Instr) (pc : Nat) (state : base.
     | stop => rfl
 
 /-- An `ov.target.stepCode` transition projects to a `base.stepCode` transition. -/
-public theorem stepCode_toBase {instrs : List base.Instr} {pc : Nat} {state : base.State}
+private theorem stepCode_toBase {instrs : List base.Instr} {pc : Nat} {state : base.State}
     {next : ov.target.CodeStep} (stepped : ov.target.stepCode instrs pc state = some next) :
     base.stepCode instrs pc state = some ⟨next.pc, next.state⟩ := by
   rw [← ov.stepCode_map, stepped]
   rfl
 
 /-- A `base.stepCode` transition lifts to an `ov.target.stepCode` transition. -/
-public theorem stepCode_ofBase {instrs : List base.Instr} {pc : Nat} {state : base.State}
+private theorem stepCode_ofBase {instrs : List base.Instr} {pc : Nat} {state : base.State}
     {next : base.CodeStep} (stepped : base.stepCode instrs pc state = some next) :
     ov.target.stepCode instrs pc state = some ⟨next.pc, next.state⟩ := by
   rw [← ov.stepCode_map] at stepped
@@ -249,7 +249,7 @@ public theorem stepCode_ofBase {instrs : List base.Instr} {pc : Nat} {state : ba
     rfl
 
 /-- `ov.target.RegWrites` equals `base.RegWrites`. -/
-public theorem regWrites_eq : ov.target.RegWrites = base.RegWrites := by
+private theorem regWrites_eq : ov.target.RegWrites = base.RegWrites := by
   funext regs state next
   exact
     propext
@@ -257,20 +257,15 @@ public theorem regWrites_eq : ov.target.RegWrites = base.RegWrites := by
         ⟨h.regs, h.defRegs, h.world, h.exitStatus⟩⟩
 
 /-- `ov.target.Writes` equals `base.Writes`. -/
-public theorem writes_eq : ov.target.Writes = base.Writes := by
+private theorem writes_eq : ov.target.Writes = base.Writes := by
   funext regs words state next
   exact
     propext
       ⟨fun h => ⟨⟨h.regs, h.defRegs, h.world, h.exitStatus⟩, h.bytes, h.regions, h.defined⟩,
         fun h => ⟨⟨h.regs, h.defRegs, h.world, h.exitStatus⟩, h.bytes, h.regions, h.defined⟩⟩
 
-/-- `ov.target.Writes` holds if and only if `base.Writes` holds. -/
-public theorem writes_iff {regs : List base.Reg} {words : List Nat} {state next : base.State} :
-    ov.target.Writes regs words state next ↔ base.Writes regs words state next := by
-  rw [ov.writes_eq]
-
 /-- Straight-line runs lift from `base` to `ov.target`. -/
-public theorem straight_lift :
+private theorem straight_lift :
     ∀ {code : List base.Instr} {state next : base.State},
       base.Straight code state next → ov.target.Straight code state next
   | _, _, _, .nil state => @SelTarget.Straight.nil ov.target state
@@ -279,7 +274,7 @@ public theorem straight_lift :
       (straight_lift hrest)
 
 /-- Straight-line runs lower from `ov.target` to `base`. -/
-public theorem straight_lower :
+private theorem straight_lower :
     ∀ {code : List base.Instr} {state next : base.State},
       ov.target.Straight code state next → base.Straight code state next
   | _, _, _, .nil state => @SelTarget.Straight.nil base state
@@ -287,13 +282,9 @@ public theorem straight_lower :
     @SelTarget.Straight.cons base instr rest state mid final hctl hexec hsp (straight_lower hrest)
 
 /-- `ov.target.Straight` equals `base.Straight`. -/
-public theorem straight_eq : ov.target.Straight = base.Straight := by
+private theorem straight_eq : ov.target.Straight = base.Straight := by
   funext code state next
   exact propext ⟨ov.straight_lower, ov.straight_lift⟩
-
-/-- `ov.target.Straight` holds if and only if `base.Straight` holds. -/
-public theorem straight_iff {code : List base.Instr} {state next : base.State} :
-    ov.target.Straight code state next ↔ base.Straight code state next := by rw [ov.straight_eq]
 
 /-- Bounded-stack non-jumping runs lift from `base` to `ov.target`. -/
 public theorem runsIn_lift :
@@ -305,7 +296,7 @@ public theorem runsIn_lift :
       (runsIn_lift hrest)
 
 /-- Bounded-stack non-jumping runs lower from `ov.target` to `base`. -/
-public theorem runsIn_lower :
+private theorem runsIn_lower :
     ∀ {low high : Nat} {code : List base.Instr} {state next : base.State},
       ov.target.RunsIn low high code state next → base.RunsIn low high code state next
   | _, _, _, _, _, .nil state hsp => @SelTarget.RunsIn.nil base _ _ state hsp
@@ -313,17 +304,12 @@ public theorem runsIn_lower :
     @SelTarget.RunsIn.cons base _ _ instr rest state mid final hsp hctl hexec (runsIn_lower hrest)
 
 /-- `ov.target.RunsIn` equals `base.RunsIn`. -/
-public theorem runsIn_eq : ov.target.RunsIn = base.RunsIn := by
+private theorem runsIn_eq : ov.target.RunsIn = base.RunsIn := by
   funext low high code state next
   exact propext ⟨ov.runsIn_lower, ov.runsIn_lift⟩
 
-/-- `ov.target.RunsIn` holds if and only if `base.RunsIn` holds. -/
-public theorem runsIn_iff {low high : Nat} {code : List base.Instr} {state next : base.State} :
-    ov.target.RunsIn low high code state next ↔ base.RunsIn low high code state next := by
-  rw [ov.runsIn_eq]
-
 /-- Bounded-stack `CodeStepsIn` runs lift from `base` to `ov.target`. -/
-public theorem codeStepsIn_lift :
+private theorem codeStepsIn_lift :
     ∀ {code : List base.Instr} {low high steps pc : Nat} {state : base.State} {pc' : Nat}
       {state' : base.State},
       base.CodeStepsIn code low high steps pc state pc' state' →
@@ -334,7 +320,7 @@ public theorem codeStepsIn_lift :
       (ov.stepCode_ofBase hstep) (codeStepsIn_lift hrest)
 
 /-- Bounded-stack `CodeStepsIn` runs lower from `ov.target` to `base`. -/
-public theorem codeStepsIn_lower :
+private theorem codeStepsIn_lower :
     ∀ {code : List base.Instr} {low high steps pc : Nat} {state : base.State} {pc' : Nat}
       {state' : base.State},
       ov.target.CodeStepsIn code low high steps pc state pc' state' →
@@ -345,12 +331,12 @@ public theorem codeStepsIn_lower :
       (ov.stepCode_toBase hstep) (codeStepsIn_lower hrest)
 
 /-- `ov.target.CodeStepsIn` equals `base.CodeStepsIn`. -/
-public theorem codeStepsIn_eq : ov.target.CodeStepsIn = base.CodeStepsIn := by
+private theorem codeStepsIn_eq : ov.target.CodeStepsIn = base.CodeStepsIn := by
   funext code low high steps pc state pc' state'
   exact propext ⟨ov.codeStepsIn_lower, ov.codeStepsIn_lift⟩
 
 /-- `ov.target.InBody` equals `base.InBody`. -/
-public theorem inBody_eq : ov.target.InBody = base.InBody := by
+private theorem inBody_eq : ov.target.InBody = base.InBody := by
   funext baseSp size state
   exact
     propext
@@ -358,42 +344,42 @@ public theorem inBody_eq : ov.target.InBody = base.InBody := by
         ⟨h.sp, h.aligned, h.writable, h.noWrap, h.defined⟩⟩
 
 /-- `ov.target.LocOk` equals `base.LocOk`. -/
-public theorem locOk_eq : ov.target.LocOk = base.LocOk := by
+private theorem locOk_eq : ov.target.LocOk = base.LocOk := by
   funext frame loc
   cases loc <;> rfl
 
 /-- `ov.target.OperandOk` equals `base.OperandOk`. -/
-public theorem operandOk_eq : ov.target.OperandOk = base.OperandOk := by
+private theorem operandOk_eq : ov.target.OperandOk = base.OperandOk := by
   funext frame op
   cases op <;> simp [SelTarget.OperandOk, ov.locOk_eq]
 
 /-- `ov.target.DstOk` equals `base.DstOk`. -/
-public theorem dstOk_eq : ov.target.DstOk = base.DstOk := by
+private theorem dstOk_eq : ov.target.DstOk = base.DstOk := by
   funext size dst
   cases dst <;> rfl
 
 /-- `ov.target.spotValue` equals `base.spotValue`. -/
-public theorem spotValue_eq : ov.target.spotValue = base.spotValue := by
+private theorem spotValue_eq : ov.target.spotValue = base.spotValue := by
   funext state spot
   cases spot <;> rfl
 
 /-- `ov.target.srcValue` equals `base.srcValue`. -/
-public theorem srcValue_eq : ov.target.srcValue = base.srcValue := by
+private theorem srcValue_eq : ov.target.srcValue = base.srcValue := by
   funext state src
   cases src <;> simp [SelTarget.srcValue, ov.spotValue_eq] <;> rfl
 
 /-- `ov.target.spotWords` equals `base.spotWords`. -/
-public theorem spotWords_eq : ov.target.spotWords = base.spotWords := by
+private theorem spotWords_eq : ov.target.spotWords = base.spotWords := by
   funext baseSp spot
   cases spot <;> rfl
 
 /-- `ov.target.spotRegs` equals `base.spotRegs`. -/
-public theorem spotRegs_eq : ov.target.spotRegs = base.spotRegs := by
+private theorem spotRegs_eq : ov.target.spotRegs = base.spotRegs := by
   funext spot
   cases spot <;> rfl
 
 /-- `ov.target.PatDone` equals `base.PatDone`. -/
-public theorem patDone_eq : ov.target.PatDone = base.PatDone := by
+private theorem patDone_eq : ov.target.PatDone = base.PatDone := by
   have hRegOk : ov.target.RegOk = base.RegOk := by
     funext ctx pc dst state next reg
     simp only [SelTarget.RegOk, ov.spotRegs_eq]
@@ -407,16 +393,16 @@ public theorem patDone_eq : ov.target.PatDone = base.PatDone := by
   rfl
 
 /-- `ov.target.KeptHeld` equals `base.KeptHeld`. -/
-public theorem keptHeld_eq : ov.target.KeptHeld = base.KeptHeld :=
+private theorem keptHeld_eq : ov.target.KeptHeld = base.KeptHeld :=
   rfl
 
 /-- `ov.target.ArgsAt` equals `base.ArgsAt`. -/
-public theorem argsAt_eq : ov.target.ArgsAt = base.ArgsAt := by
+private theorem argsAt_eq : ov.target.ArgsAt = base.ArgsAt := by
   funext hiddenResult state top args
   exact propext ⟨fun h => ⟨h.regArgs, h.stackArgs⟩, fun h => ⟨h.regArgs, h.stackArgs⟩⟩
 
 /-- `ov.target.ExitOk` equals `base.ExitOk`. -/
-public theorem exitOk_eq : ov.target.ExitOk = base.ExitOk := by
+private theorem exitOk_eq : ov.target.ExitOk = base.ExitOk := by
   funext entry sp retAddr need hidden outcome final
   exact
     propext
