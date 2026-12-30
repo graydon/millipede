@@ -3760,6 +3760,23 @@ private structure LoopStopHead (lr : LoopRun .w64) (idx : Nat) (st : Core.State)
   /-- counter store reaches `fstS` -/
   storeReach : Reaches lr.run.flat lr.code.store { f with frame := f.frame.set lr.code.test 1 } fstS
 
+/-- Single-side stopping outcome of one loop iteration via `brk` or `ret`. This is a mix of data
+(fuel counts and Flat outcome) and proof-only evidence. -/
+private structure LoopStopSideOut (code : LoopCode) (ctx : Flat.Ctx 64)
+    (f fstS : Flat.State 64) where
+  /-- fuel for `.block code.inner` -/
+  fb : Nat
+  /-- stopping Flat outcome -/
+  o : Flat.Outcome 64
+  /-- executing `.block code.inner` yields `o` -/
+  execBlock : Flat.exec ctx fb (.block code.inner) fstS = o
+  /-- `o` is a non-zero branch or a return -/
+  stop : (∃ d s', o = .branch (d + 1) s') ∨ ∃ vs s', o = .ret vs s'
+  /-- fuel for `code.iteration` -/
+  fi : Nat
+  /-- executing `code.iteration` from `f` yields `o` -/
+  execIter : Flat.exec ctx fi code.iteration f = o
+
 /-- One side of stopping a loop iteration via `brk` or `ret`. -/
 private theorem loop_step_stop_side {lr : LoopRun .w64} {ctx tyBody idx st stB f fstS fB sig}
     (hctx : lr.run.flat = ctx) (ok : lr.Ok) (hhead : LoopStopHead lr idx st f fstS)
@@ -3767,10 +3784,7 @@ private theorem loop_step_stop_side {lr : LoopRun .w64} {ctx tyBody idx st stB f
       (sig = .brk ∨ ∃ v, sig = .ret v) ∧
         Finish lr.run lr.bodyScope lr.code.inBody tyBody .none fstS ⟨sig, stB⟩
           (Flat.exec lr.run.flat fB lr.code.inner fstS)) :
-    ∃ fb o,
-      Flat.exec ctx fb (.block lr.code.inner) fstS = o ∧
-        (((∃ d s', o = .branch (d + 1) s') ∨ (∃ vs s', o = .ret vs s')) ∧
-          ∃ fi, Flat.exec ctx fi lr.code.iteration f = o) := by
+    Nonempty (LoopStopSideOut lr.code ctx f fstS) := by
   have wrap :
     ∀ {o : Flat.Outcome Width.w64.bits},
       Flat.exec lr.run.flat (fB + 1) (.block lr.code.inner) fstS = o →
@@ -3792,7 +3806,8 @@ private theorem loop_step_stop_side {lr : LoopRun .w64} {ctx tyBody idx st stB f
       rcases fin.2.1 with ⟨_, rfl⟩ | ⟨hbad, _⟩
       · have eb : Flat.exec lr.run.flat (fB + 1) (.block lr.code.inner) fstS = .branch 1 m := by
           simp only [Flat.exec, h']
-        exact ⟨fB + 1, .branch 1 m, by rwa [← hctx], .inl ⟨0, m, rfl⟩, wrap eb (.inl ⟨0, m, rfl⟩)⟩
+        obtain ⟨fi, hfi⟩ := wrap eb (.inl ⟨0, m, rfl⟩)
+        exact ⟨⟨fB + 1, .branch 1 m, by rwa [← hctx], .inl ⟨0, m, rfl⟩, fi, hfi⟩⟩
       · cases hbad
     · simp [h', hsig, Finish] at fin
   | ret vs m =>
@@ -3800,7 +3815,8 @@ private theorem loop_step_stop_side {lr : LoopRun .w64} {ctx tyBody idx st stB f
     · simp [h', hsig, Finish] at fin
     have eb : Flat.exec lr.run.flat (fB + 1) (.block lr.code.inner) fstS = .ret vs m := by
       simp only [Flat.exec, h']
-    exact ⟨fB + 1, .ret vs m, by rwa [← hctx], .inr ⟨vs, m, rfl⟩, wrap eb (.inr ⟨vs, m, rfl⟩)⟩
+    obtain ⟨fi, hfi⟩ := wrap eb (.inr ⟨vs, m, rfl⟩)
+    exact ⟨⟨fB + 1, .ret vs m, by rwa [← hctx], .inr ⟨vs, m, rfl⟩, fi, hfi⟩⟩
   | _ => rcases hbody.1 with hsig | ⟨_, hsig⟩ <;> simp [h', hsig, Finish] at fin
 
 /-- Wrapping one loop iteration's tail with the comparison, branch, and counter store preserves
@@ -4017,36 +4033,30 @@ private theorem loop_iter_stop
   have below : idx < lc.upper := by
     have := hok.rem
     omega
-  rcases
-    loop_step_stop_side hg.ct.ctx₁ lc.ok₁ ⟨hok.head₁, below, hstop.store₁⟩
-      ⟨hstop.stop₁, hstop.fin₁⟩ with
-    ⟨fb₁, o₁, eb₁', st₁, fi₁, ei₁'⟩
-  rcases
-    loop_step_stop_side hg.ct.ctx₂ lc.ok₂ ⟨hok.head₂, below, hstop.store₂⟩
-      ⟨hstop.stop₂, hstop.fin₂⟩ with
-    ⟨fb₂, o₂, eb₂', st₂, fi₂, ei₂'⟩
-  have ei₁ : Flat.exec pe.lctx₁.ctx fi₁ lc.c.iteration f₁ = o₁ := ei₁'
-  have ei₂ : Flat.exec pe.lctx₂.ctx fi₂ lc.c.iteration f₂ = o₂ := ei₂'
-  have eb₁ : Flat.exec pe.lctx₁.ctx fb₁ (.block lc.c.inner) fstS₁ = o₁ := eb₁'
-  have eb₂ : Flat.exec pe.lctx₂.ctx fb₂ (.block lc.c.inner) fstS₂ = o₂ := eb₂'
+  obtain ⟨sp₁⟩ :=
+    loop_step_stop_side (ctx := pe.lctx₁.ctx) hg.ct.ctx₁ lc.ok₁ ⟨hok.head₁, below, hstop.store₁⟩
+      ⟨hstop.stop₁, hstop.fin₁⟩
+  obtain ⟨sp₂⟩ :=
+    loop_step_stop_side (ctx := pe.lctx₂.ctx) hg.ct.ctx₂ lc.ok₂ ⟨hok.head₂, below, hstop.store₂⟩
+      ⟨hstop.stop₂, hstop.fin₂⟩
   exact
     ⟨by simpa [hstop.outStates.1, hstop.outStates.2] using hstop.refAgree.pop,
       SameLeak.loop_stop
-        ⟨⟨fi₁, by
-            rw [ei₁]
-            exact Or.inr st₁⟩,
-          ⟨fi₂, by
-            rw [ei₂]
-            exact Or.inr st₂⟩⟩
+        ⟨⟨sp₁.fi, by
+            rw [sp₁.execIter]
+            exact Or.inr sp₁.stop⟩,
+          ⟨sp₂.fi, by
+            rw [sp₂.execIter]
+            exact Or.inr sp₂.stop⟩⟩
         (loop_iter_prefix lc hok
           ⟨hstop.storeStep,
             SameLeak.seq_stop
-              ⟨⟨fb₁, by
-                  rw [eb₁]
-                  exact st₁.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩,
-                ⟨fb₂, by
-                  rw [eb₂]
-                  exact st₂.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩
+              ⟨⟨sp₁.fb, by
+                  rw [sp₁.execBlock]
+                  exact sp₁.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩,
+                ⟨sp₂.fb, by
+                  rw [sp₂.execBlock]
+                  exact sp₂.stop.elim (fun ⟨d, s', h⟩ => .inl ⟨d + 1, s', h⟩) .inr⟩⟩
               hstop.bodyLeak.block⟩)⟩
 
 /-- Proof-only premises for closing a continuing (`normal`/`cont`) loop iteration in
@@ -5016,20 +5026,37 @@ private structure CallExtStepIn {pe callee sig args} {g : ExpCtx pe (.call calle
   /-- second post-call world matches `q.rc₂.world` -/
   world₂ : f₂'.world = q.rc₂.world
 
+/-- Paired extern/syscall `finishCall` outcomes and public world events. This is a mix of data
+(the call outcomes and appended world events) and proof-only evidence. -/
+private structure CallExtStepOut (pe : PairEnv) (dsts : List Nat)
+    (r₁ r₂ : Option (CallOutcome 64)) where
+  /-- first call outcome -/
+  out₁ : CallOutcome 64
+  /-- second call outcome -/
+  out₂ : CallOutcome 64
+  /-- first optional outcome equals `some out₁` -/
+  eq₁ : r₁ = some out₁
+  /-- second optional outcome equals `some out₂` -/
+  eq₂ : r₂ = some out₂
+  /-- first outcome result count matches `dsts` -/
+  len₁ : out₁.results.length = dsts.length
+  /-- second outcome result count matches `dsts` -/
+  len₂ : out₂.results.length = dsts.length
+  /-- world event appended on the first run -/
+  ev₁' : Event
+  /-- world event appended on the second run -/
+  ev₂' : Event
+  /-- first reversed world starts with `ev₁'` -/
+  head₁ : out₁.world.reverse.head? = some ev₁'
+  /-- second reversed world starts with `ev₂'` -/
+  head₂ : out₂.world.reverse.head? = some ev₂'
+  /-- public projections of the appended world events coincide -/
+  pubEq : publicEvent pe.lctx₂.labels ev₂' = publicEvent pe.lctx₁.labels ev₁'
+
 /-- Unpacking paired `finishCall` results and public world events for extern C calls and syscalls. -/
 private theorem callStmt_ext_step {pe callee sig args dsts} {f₁ f₂ f₁' f₂' : Flat.State 64}
     {r₁ r₂ : Option (CallOutcome 64)} {g : ExpCtx pe (.call callee sig args)} (q : CallExecCtx g)
-    (h : CallExtStepIn q dsts f₁ f₂ f₁' f₂' r₁ r₂) :
-    ∃ out₁,
-      r₁ = some out₁ ∧
-        ∃ out₂,
-          r₂ = some out₂ ∧
-            ((out₁.results.length = dsts.length ∧ out₂.results.length = dsts.length) ∧
-              ∃ ev₁',
-                out₁.world.reverse.head? = some ev₁' ∧
-                  ∃ ev₂',
-                    out₂.world.reverse.head? = some ev₂' ∧
-                      publicEvent pe.lctx₂.labels ev₂' = publicEvent pe.lctx₁.labels ev₁') := by
+    (h : CallExtStepIn q dsts f₁ f₂ f₁' f₂' r₁ r₂) : Nonempty (CallExtStepOut pe dsts r₁ r₂) := by
   cases r₁ with
   | none =>
     have hf := h.fin₁
@@ -5058,9 +5085,9 @@ private theorem callStmt_ext_step {pe callee sig args dsts} {f₁ f₂ f₁' f�
         extern_world_eq hg.ct.rel.world
           (by simpa [q.out₁Eq, q.out₂Eq, Outcome.value] using lkk.rel.world) hev₁ hev₂
       exact
-        ⟨out₁, rfl, out₂, rfl, ⟨fc₁.len, fc₂.len⟩, ev₁', by
-          simp [fc₁.world.symm.trans h.world₁, hev₁], ev₂', by
-          simp [fc₂.world.symm.trans h.world₂, hev₂], by rw [← hg.ct.hsl, hw_eq]⟩
+        ⟨⟨out₁, out₂, rfl, rfl, fc₁.len, fc₂.len, ev₁', ev₂', by
+            simp [fc₁.world.symm.trans h.world₁, hev₁], by
+            simp [fc₂.world.symm.trans h.world₂, hev₂], by rw [← hg.ct.hsl, hw_eq]⟩⟩
 
 /-- Extern C calls and syscalls emit equal Flat leakage traces via `callStmt_ext_step`. -/
 private theorem callStmt_sameLeak_ext {pe callee sig args f₁ f₂ f₁' f₂'}
@@ -5082,27 +5109,26 @@ private theorem callStmt_sameLeak_ext {pe callee sig args f₁ f₂ f₁' f₂'}
       · obtain ⟨hstmt, _⟩ := M.pure_ok.1 q.stmtLow
         rw [← hstmt] at hf₁ hf₂ ⊢
         simp only [Flat.exec, Flat.execSimple] at hf₁ hf₂
-        rcases callStmt_ext_step q ⟨hg, .inl ⟨sym, rfl⟩, hf₁, hf₂, hpost.1, hpost.2.1⟩ with
-          ⟨out₁, he₁, out₂, he₂, ⟨hl₁, hl₂⟩, ev₁', hh₁, ev₂', hh₂, hpub⟩
+        obtain ⟨s⟩ := callStmt_ext_step q ⟨hg, .inl ⟨sym, rfl⟩, hf₁, hf₂, hpost.1, hpost.2.1⟩
         exact
           ⟨n₁ + 1, n₂ + 1, by
-            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he₁, he₂, ↓reduceIte, hh₁, hh₂, hpub]
-            simp [hl₁, hl₂], by
-            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he₁, ↓reduceIte, hh₁]
-            simp [hl₁]⟩
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, s.eq₁, s.eq₂, ↓reduceIte, s.head₁,
+              s.head₂, s.pubEq]
+            simp [s.len₁, s.len₂], by
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, s.eq₁, ↓reduceIte, s.head₁]
+            simp [s.len₁]⟩
       · obtain ⟨d, _, hsc⟩ := callStmt_syscall_dst q
         rw [hsc] at hf₁ hf₂ ⊢
         simp only [Flat.exec, Flat.execSimple] at hf₁ hf₂
-        rcases callStmt_ext_step q ⟨hg, .inr ⟨num, rfl⟩, hf₁, hf₂, hpost.1, hpost.2.1⟩ with
-          ⟨out₁, he₁, out₂, he₂, ⟨hl₁, hl₂⟩, ev₁', hh₁, ev₂', hh₂, hpub⟩
+        obtain ⟨s⟩ := callStmt_ext_step q ⟨hg, .inr ⟨num, rfl⟩, hf₁, hf₂, hpost.1, hpost.2.1⟩
         exact
           ⟨n₁ + 1, n₂ + 1, by
-            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he₁, he₂,
-              show out₁.results.length = 1 from hl₁, show out₂.results.length = 1 from hl₂,
-              ↓reduceIte, hh₁, hh₂, hpub],
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, s.eq₁, s.eq₂,
+              show s.out₁.results.length = 1 from s.len₁,
+              show s.out₂.results.length = 1 from s.len₂, ↓reduceIte, s.head₁, s.head₂, s.pubEq],
             by
-            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, he₁,
-              show out₁.results.length = 1 from hl₁, ↓reduceIte, hh₁, Option.isSome_some]⟩
+            simp only [Flat.Stmt.leak, Flat.Stmt.leakSimple, s.eq₁,
+              show s.out₁.results.length = 1 from s.len₁, ↓reduceIte, s.head₁, Option.isSome_some]⟩
 
 /-- The post-call mask, result store, and hidden copy-out sequence is `SafeFlat`. -/
 private theorem call_exec_safeTail {pe callee sig args pubH} {g : ExpCtx pe (.call callee sig args)}
