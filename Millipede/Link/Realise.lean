@@ -31,7 +31,7 @@ import it, as `realise_steps` composes them.
 `FnBuild.realises` joins the passes of one function: `Inline.statement` relates the meaning of its
 body to the meaning of its body after the inliner, `FnBuild.coreWithin` gives code that realises
 the latter within its declared cost, from `Lower.statement` and the target's `SelectCorrectWithin`
-by `core_realises_within`, and `realisesCore_canonical` turns the realisation into one of the
+by `core_realises_of_flat_guarded`, and `realisesCore_canonical` turns the realisation into one of the
 canonical meaning. `TypeSound.fn_fits` and `TypeSound.fn_refFree` show that its meaning gives back
 what fits its signature and no reference when its callees do. The callees it needs are realised
 twice: on the Core side by the canonical environment, by `canonical_realises`, and on the machine
@@ -1751,7 +1751,7 @@ private theorem realises_sized (proved : L.Facts) (ctx : SizedRealiseCtx program
         narrowed, found⟩
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
-`core_realises` gives code that realises the meaning of its body after the inliner, which gives
+`core_realises_guarded` gives code that realises the meaning of its body after the inliner, which gives
 at least the results of its source meaning by `Inline.statement`; `realisesCore_canonical` turns
 that into a realisation of its canonical meaning, and `coreWithin` bounds its instructions. Its
 meaning gives back what fits its signature and no reference when passed none by `TypeSound.fn_fits`

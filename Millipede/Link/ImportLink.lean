@@ -344,28 +344,52 @@ private theorem importSec_in_seg (m : ImportLoadedLink inp) {secIdx addr : Nat}
       rw [← haddr]
       exact secOut.vaddrLe, hhi⟩
 
+/-- Proof-only bounds and exact biased address for the `i`-th loaded dynamic import thunk. -/
+public structure ImportEntryBounds (i : Nat) (hi : i < inp.loaded.imports.length)
+    (hiO : i < inp.formatOpts.imports.length) : Prop where
+  /-- loaded import symbol matches the format import option at index `i` -/
+  symbol : inp.loaded.imports[i].symbol = inp.formatOpts.imports[i].symbol
+  /-- loaded thunk entry equals `bias + code + i * thunkLen` -/
+  entry : inp.loaded.imports[i].entry = m.link.bias + m.code + i * m.thunk.bytes.length
+  /-- loaded thunk entry lies at or above the start of the thunk area -/
+  entryGe : m.link.bias + m.code ≤ inp.loaded.imports[i].entry
+  /-- loaded thunk ends within the thunk area -/
+  entryEndLe :
+    inp.loaded.imports[i].entry + m.thunk.bytes.length ≤ m.link.bias + m.code + m.thunkAreaSize
+
+/-- Proof-only bounds for the loaded dynamic import table as a whole. -/
+public structure ImportTableBounds : Prop where
+  /-- number of loaded imports matches `inp.formatOpts.imports` -/
+  len : inp.loaded.imports.length = inp.formatOpts.imports.length
+  /-- per-entry symbol and address bounds for every index -/
+  entry :
+    ∀ (i : Nat) (hi : i < inp.loaded.imports.length) (hiO : i < inp.formatOpts.imports.length),
+      m.ImportEntryBounds i hi hiO
+  /-- the entire thunk area ends at or below `2 ^ 47` -/
+  areaBound : m.link.bias + m.code + m.thunkAreaSize ≤ 2 ^ 47
+
 /-- Bounds and exact biased addresses of every loaded dynamic import thunk. -/
-public theorem imports_bounds (m : ImportLoadedLink inp) :
-    inp.loaded.imports.length = inp.formatOpts.imports.length ∧
-      (∀ (i : Nat) (hi : i < inp.loaded.imports.length) (hiO : i < inp.formatOpts.imports.length),
-        inp.loaded.imports[i].symbol = inp.formatOpts.imports[i].symbol ∧
-          inp.loaded.imports[i].entry = m.link.bias + m.code + i * m.thunk.bytes.length ∧
-          m.link.bias + m.code ≤ inp.loaded.imports[i].entry ∧
-          inp.loaded.imports[i].entry + m.thunk.bytes.length ≤
-            m.link.bias + m.code + m.thunkAreaSize) ∧
-      m.link.bias + m.code + m.thunkAreaSize ≤ 2 ^ 47 := by
-  have himpLen := m.linkedImports.importsLength
-  refine ⟨by rw [m.impList_eq, List.length_map, himpLen], fun i hi hiO => ?_, ?_⟩
-  · have hiImg : i < inp.image.imports.length := by omega
+public theorem imports_bounds (m : ImportLoadedLink inp) : m.ImportTableBounds where
+  len := by rw [m.impList_eq, List.length_map, m.linkedImports.importsLength]
+  entry i hi hiO := by
+    have himpLen := m.linkedImports.importsLength
+    have hiImg : i < inp.image.imports.length := by omega
     have hie := m.linkedImports.importEach i hiImg hiO
     have hmul :
       (i + 1) * m.thunk.bytes.length ≤ inp.formatOpts.imports.length * m.thunk.bytes.length :=
       Nat.mul_le_mul_right _ hiO
     have hmul' : i * m.thunk.bytes.length + m.thunk.bytes.length ≤ m.thunkAreaSize := by
       simpa [thunkAreaSize, Nat.add_mul] using hmul
-    simp only [m.impList_eq, List.getElem_map, hie.2.1, hie.2.2.1, true_and]
-    exact ⟨by omega, by omega, by omega⟩
-  · obtain ⟨seg, segOut⟩ := m.importSec_in_seg m.linkedImports.codeAt (.inl rfl)
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · simp only [m.impList_eq, List.getElem_map, hie.2.1]
+    · simp only [m.impList_eq, List.getElem_map, hie.2.2.1]
+      omega
+    · simp only [m.impList_eq, List.getElem_map, hie.2.2.1]
+      omega
+    · simp only [m.impList_eq, List.getElem_map, hie.2.2.1]
+      omega
+  areaBound := by
+    obtain ⟨seg, segOut⟩ := m.importSec_in_seg m.linkedImports.codeAt (.inl rfl)
     have hmap := (m.link.segment_mapped segOut.segMem).2
     have hlo := segOut.vaddrLe
     have hhi := segOut.endLe
@@ -378,14 +402,15 @@ private theorem import_entry_le (m : ImportLoadedLink inp) {i : Nat}
     (hi : i < inp.loaded.imports.length) :
     inp.loaded.imports[i].entry + m.thunk.bytes.length ≤
       m.link.bias + m.code + m.thunkAreaSize := by
-  obtain ⟨hlen, hbounds, _⟩ := m.imports_bounds
-  exact (hbounds i hi (by omega)).2.2.2
+  have hb := m.imports_bounds
+  have hlen := hb.len
+  exact (hb.entry i hi (by omega)).entryEndLe
 
 /-- Every loaded dynamic import thunk entry fits in 64 bits. -/
 public theorem import_entry_lt_64 (m : ImportLoadedLink inp) {imp : LoadedImport}
     (hmem : imp ∈ inp.loaded.imports) : imp.entry < 2 ^ 64 := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
-  obtain ⟨_, _, hbound47⟩ := m.imports_bounds
+  have hbound47 := m.imports_bounds.areaBound
   have hle := m.import_entry_le hi
   omega
 
@@ -395,12 +420,13 @@ public theorem find_import (m : ImportLoadedLink inp) {imp : LoadedImport}
     inp.loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
       some imp := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
-  obtain ⟨hlen, hbounds, _⟩ := m.imports_bounds
+  have hb := m.imports_bounds
+  have hlen := hb.len
   have hpos := m.linkedImports.thunkPos
   rw [List.find?_eq_some_iff_getElem]
   refine ⟨by simp, i, hi, rfl, fun j hj => ?_⟩
-  have hiB := (hbounds i hi (by omega)).2.1
-  have hjB := (hbounds j (by omega) (by omega)).2.1
+  have hiB := (hb.entry i hi (by omega)).entry
+  have hjB := (hb.entry j (by omega) (by omega)).entry
   have hiLt := m.import_entry_lt_64 (List.getElem_mem hi)
   have hjLt := m.import_entry_lt_64 (List.getElem_mem (by omega : j < inp.loaded.imports.length))
   simp only [Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq]
@@ -708,7 +734,7 @@ public theorem import_symbolAddr {imp : LoadedImport} (hmem : imp ∈ inp.loaded
   have hmemEq := congrArg (·[i]?) m.impList_eq
   have hiImg : i < inp.image.imports.length := by
     have h1 := m.linkedImports.importsLength
-    have h2 := m.imports_bounds.1
+    have h2 := m.imports_bounds.len
     omega
   have hiOpts : i < inp.formatOpts.imports.length := by
     rw [← m.linkedImports.importsLength]

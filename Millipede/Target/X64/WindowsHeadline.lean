@@ -9,8 +9,8 @@ import Millipede.Object.PeLoadProofs
 # Headline theorems for `x86_64-windows`
 
 Proves `X64.windowsReactorRun`, `Millipede.Link.Compose.x64_windows_headline`, and
-`Millipede.Link.Compose.x64_windows_cheadline` under `X64.WindowsIO`, reusing `Link.reactorSim_of_code`
-and `Link.Compose.holds`.
+`Millipede.Link.Compose.x64_windows_cheadline` under `X64.WindowsIO`, reusing
+`Link.reactorSim_of_code` and `Link.Compose.link_run_of_code`.
 -/
 
 namespace Millipede.X64

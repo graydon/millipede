@@ -754,7 +754,9 @@ private theorem macos_service_import_exists {inp : MacosLoadInputs}
     (m : Link.ImportLoadedLink inp.toImport) {sym : String}
     (hSvc : sym ∈ Link.serviceSymbols macosLink.toolchain) :
     ∃ imp, MacosServiceImport inp m sym imp := by
-  obtain ⟨hLen, hBounds, _⟩ := m.imports_bounds
+  have hb := m.imports_bounds
+  have hLen := hb.len
+  have hBounds := hb.entry
   dsimp only [MacosLoadInputs.toImport, MachO.linkOptions] at hLen hBounds
   have hLen4 : inp.loaded.imports.length = 4 := hLen
   simp only [Link.serviceSymbols, Os.macos, Option.getD_some, List.map_cons, List.map_nil,
@@ -769,10 +771,10 @@ private theorem macos_service_import_exists {inp : MacosLoadInputs}
     rw [hSym] at hAddr
     exact ⟨inp.loaded.imports[i]'(by omega), ⟨hMem, hSym, hAddr, m.import_entry_lt_64 hMem⟩⟩
   rcases hSvc with rfl | rfl | rfl | rfl
-  · exact mkAt 0 (by decide) (hBounds 0 (by omega) (by decide)).1
-  · exact mkAt 1 (by decide) (hBounds 1 (by omega) (by decide)).1
-  · exact mkAt 2 (by decide) (hBounds 2 (by omega) (by decide)).1
-  · exact mkAt 3 (by decide) (hBounds 3 (by omega) (by decide)).1
+  · exact mkAt 0 (by decide) (hBounds 0 (by omega) (by decide)).symbol
+  · exact mkAt 1 (by decide) (hBounds 1 (by omega) (by decide)).symbol
+  · exact mkAt 2 (by decide) (hBounds 2 (by omega) (by decide)).symbol
+  · exact mkAt 3 (by decide) (hBounds 3 (by omega) (by decide)).symbol
 
 /-- Any symbol placed strictly above all loaded imports is not a macOS service symbol. -/
 private theorem macos_not_service_of_aboveImports {inp : MacosLoadInputs}

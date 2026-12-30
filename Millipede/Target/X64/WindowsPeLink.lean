@@ -9,7 +9,7 @@ import Millipede.Object.PeLoadProofs
 # PE linked executables, `windowsLink` facts, and runtime stub placement
 
 Defines `windowsLink : Link.LinkTarget`, proves `windowsLink_toolchain_eq`,
-`windowsLink_target_eq`, `windowsLink_facts`, `windowsLink_cfacts`, and `pe_loadStack`, verifies
+`windowsLink_target_eq`, `windowsLink_facts`, and `windowsLink_cfacts`, verifies
 the precomputed runtime object assembly (`runtimeObject_eq`, `runtimeObject_ok`), builds
 `PeLoadedLink` from `ObjectFormat.pe.link` and `Pe.load`, and proves `windows_rtStub_placed`.
 -/
@@ -460,14 +460,16 @@ private theorem rtStub_thunks {spec : PeLinkSpec} (m : PeLoadedLink spec) :
   split at hImp
   · rename_i hk32
     obtain ⟨kimp, hkmem, hkeq⟩ := List.any_eq_true.mp hk32
-    obtain ⟨hlenImp, hbounds, _⟩ := m.base.imports_bounds
+    have hb := m.base.imports_bounds
+    have hlenImp := hb.len
+    have hbounds := hb.entry
     dsimp only [PeLinkSpec.toImport, Pe.linkOptions] at hlenImp hbounds
     obtain ⟨i, hi, hik⟩ := List.mem_iff_getElem.mp hkmem
     have hiLoaded : i < spec.loaded.imports.length := by
       rw [hlenImp]
       exact hi
     have hsymI : spec.loaded.imports[i].symbol = impSym := by
-      rw [(hbounds i hiLoaded hi).1, hik, beq_iff_eq.mp hkeq]
+      rw [(hbounds i hiLoaded hi).symbol, hik, beq_iff_eq.mp hkeq]
     have hentryI := m.base.import_symbolAddr (List.getElem_mem hiLoaded)
     rw [hsymI, hImp, Option.some.injEq] at hentryI
     exact
@@ -622,18 +624,35 @@ private theorem forIn_check_ok {α : Type} {items : List α} {fails : α → Boo
       · exact forIn_check_ok ok item inRest
     · simp [firstFails, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at ok
 
+/-- An exported global symbol defined inside an object file. This is a mix of data and proof-only
+evidence. -/
+private structure ExportedSymbol where
+  /-- object defining the symbol -/
+  obj : Obj.Object
+  /-- exported symbol -/
+  sym : Obj.Symbol
+  /-- `sym` appears in `obj.symbols` -/
+  mem : sym ∈ obj.symbols
+  /-- `sym` is global -/
+  global : sym.global = true
+  /-- `sym` is defined in a section of `obj` -/
+  defined : sym.def?.isSome = true
+
 /-- No object in `rest` may export a symbol name already present in `exports` when `Linker.resolve`
 succeeds. -/
-private theorem resolve_no_dup_after {runs : List Linker.KindRun} :
-    ∀ {rest : List Obj.Object} {object : Nat} {exports : List Linker.Export}
-      {res : Linker.Resolution} {pos : Nat} {obj : Obj.Object} {sym : Obj.Symbol},
-      Linker.resolve runs object exports rest = .ok res →
-        rest[pos]? = some obj →
-        sym ∈ obj.symbols →
-        sym.global = true → sym.def?.isSome = true → (∃ ex ∈ exports, ex.name = sym.name) → False
-  | [], _, _, _, _, _, _, _, hAt, _, _, _, _ => by cases hAt
-  | first :: rest', object, exports, res, pos, obj, sym, hRes, hAt, hSym, hGlob, hDef, hEarlier =>
-    by
+private theorem resolve_no_dup_after {runs : List Linker.KindRun} (target : ExportedSymbol)
+    {rest : List Obj.Object} {object : Nat} {exports : List Linker.Export}
+    (ready :
+      (∃ res, Linker.resolve runs object exports rest = .ok res) ∧
+        (∃ pos : Nat, rest[pos]? = some target.obj) ∧ ∃ ex ∈ exports, ex.name = target.sym.name) :
+    False := by
+  obtain ⟨hResEx, hAtEx, hEarlier⟩ := ready
+  obtain ⟨res, hRes⟩ := hResEx
+  obtain ⟨pos, hAt⟩ := hAtEx
+  induction rest generalizing object exports res pos with
+  | nil => cases hAt
+  | cons first rest'
+    ih =>
     simp only [Linker.resolve, except_bind_eq_ok, pure, Except.pure, Except.ok.injEq] at hRes
     obtain ⟨addrs, hAddrs, hStep⟩ := hRes
     obtain ⟨⟨⟩, hChecked, hStep⟩ := hStep
@@ -642,10 +661,14 @@ private theorem resolve_no_dup_after {runs : List Linker.KindRun} :
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hAt
       subst hAt
-      obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem hSym
+      obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem target.mem
       obtain ⟨addr, hAddr, _⟩ := Linker.mapM_ok_getElem? hAddrs hIdx
-      have hMine : (⟨sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf first addrs := by
-        refine List.mem_map.mpr ⟨(sym, addr), List.mem_filter.mpr ⟨?_, by simp [hGlob, hDef]⟩, rfl⟩
+      have hMine :
+        (⟨target.sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf target.obj addrs := by
+        refine
+          List.mem_map.mpr
+            ⟨(target.sym, addr), List.mem_filter.mpr ⟨?_, by simp [target.global, target.defined]⟩,
+              rfl⟩
         exact
           List.mem_iff_getElem?.mpr
             ⟨idx, by
@@ -654,14 +677,13 @@ private theorem resolve_no_dup_after {runs : List Linker.KindRun} :
       have hFalse := forIn_check_ok hChecked _ hMine
       simp only [Bool.or_eq_false_iff] at hFalse
       obtain ⟨ex, hexMem, hexName⟩ := hEarlier
-      have hAny : exports.any (fun earlier => decide (earlier.name = sym.name)) = true :=
+      have hAny : exports.any (fun earlier => decide (earlier.name = target.sym.name)) = true :=
         List.any_eq_true.mpr ⟨ex, hexMem, by simp [hexName]⟩
       rw [hAny] at hFalse
       cases hFalse.1
     | succ pos' =>
       obtain ⟨ex, hexMem, hexName⟩ := hEarlier
-      exact
-        resolve_no_dup_after hLater hAt hSym hGlob hDef ⟨ex, List.mem_append_left _ hexMem, hexName⟩
+      exact ih (res := later) (pos := pos') ⟨ex, List.mem_append_left _ hexMem, hexName⟩ hLater hAt
 
 /-- Every Windows service symbol is exported by `runtimeObject`. -/
 private theorem rtObj_exports_service {rtObj : Obj.Object} (hrt : runtimeObject = .ok rtObj)
@@ -720,7 +742,8 @@ public theorem PeLoadedLink.user_not_service {spec : PeLinkSpec} (m : PeLoadedLi
           rw [List.getElem?_zip_eq_some]
           exact ⟨hrtIdx, hrtAddr⟩⟩
   exact
-    resolve_no_dup_after hRes2 ready.1 ready.2.symbol rfl rfl
-      ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hrtInfo.1⟩
+    resolve_no_dup_after ⟨obj, _, ready.2.symbol, rfl, rfl⟩
+      ⟨⟨_, hRes2⟩, ⟨position, ready.1⟩,
+        ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hrtInfo.1⟩⟩
 
 end Millipede.X64

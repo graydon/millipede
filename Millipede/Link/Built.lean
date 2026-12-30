@@ -324,7 +324,7 @@ public structure RunLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step` for a
 single run**, as `ReactorCode` says, given `format : LinkFormat L run`. -/
-public theorem reactorCode_holds_of_run {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+private theorem reactorCode_holds_of_run {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     (format : LinkFormat L run) (ready : RunLinked L run) : Nonempty (ReactorCode L run) := by
   obtain ⟨steps, compiles, mean⟩ := ready.assumptions.compiles.steps
   have declared : (declaredSymbols run.units).Nodup := by
@@ -359,7 +359,7 @@ public theorem reactorCode_holds_of_run {L : LinkTarget} (proved : L.Facts) {run
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step`**, as
 `ReactorCode` says, for any target whose object format and OS service stubs satisfy `format`. -/
-public theorem reactorCode_holds_of {L : LinkTarget} (proved : L.Facts)
+private theorem reactorCode_holds_of {L : LinkTarget} (proved : L.Facts)
     (format : ∀ run, LinkFormat L run) : ReactorCode.Holds L := fun run assumptions cLinked =>
   reactorCode_holds_of_run proved (format run) ⟨assumptions, cLinked⟩
 

@@ -1710,20 +1710,31 @@ private theorem service_noC (link : RunLink L run steps) (linked : run.CLinked L
     exact placed
   exact linked.osApart sym hSvc addr atBuild below
 
+/-- Proof-only stack-room bounds for an OS service symbol in `link.program`. -/
+private structure ServiceStackBounds (link : RunLink L run steps) (sym : String) : Prop where
+  /-- at least `L.retBytes` bytes of stack room -/
+  retLe : L.retBytes ≤ link.program.symbolStack sym
+  /-- at most `Driver.cStack` bytes of declared stack -/
+  leCStack : link.program.symbolStack sym ≤ Driver.cStack
+  /-- meets `link.policy.serviceMinStack` with `link.policy.stackPad` when services are enabled -/
+  enabledMin :
+    link.policy.servicesEnabled = true →
+      link.policy.serviceMinStack ≤ link.program.symbolStack sym + link.policy.stackPad
+
 /-- Every OS service symbol has at least `L.retBytes` and at most `Driver.cStack` stack room in
 `link.program`, and meets `link.policy.serviceMinStack` with `link.policy.stackPad` when service
 calls are enabled. -/
 private theorem service_stack_bounds (link : RunLink L run steps) (proved : L.Facts) {sym : String}
-    (hSvc : sym ∈ serviceSymbols L.toolchain) :
-    L.retBytes ≤ link.program.symbolStack sym ∧
-      link.program.symbolStack sym ≤ Driver.cStack ∧
-      (link.policy.servicesEnabled = true →
-        link.policy.serviceMinStack ≤ link.program.symbolStack sym + link.policy.stackPad) := by
+    (hSvc : sym ∈ serviceSymbols L.toolchain) : ServiceStackBounds link sym := by
   cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
   | none =>
-    simp only [program, hf, Option.map_none, Option.getD_none]
-    exact
-      ⟨Nat.le_trans proved.retBytes_le (by decide), Nat.le_refl _, link.policyValid.enabledStack⟩
+    refine ⟨?_, ?_, ?_⟩
+    · simp only [program, hf, Option.map_none, Option.getD_none]
+      exact Nat.le_trans proved.retBytes_le (by decide)
+    · simp only [program, hf, Option.map_none, Option.getD_none]
+      exact Nat.le_refl _
+    · simp only [program, hf, Option.map_none, Option.getD_none]
+      exact link.policyValid.enabledStack
   | some d =>
     have hname : d.name = sym := by simpa using List.find?_some hf
     have hSvcD : d.name ∈ serviceSymbols L.toolchain := by
@@ -1768,15 +1779,15 @@ theorem serviceProgramSpec (proved : L.Facts) (linked : run.CLinked L) :
     ⟨guard, hSpec, hCore⟩
   syscalls := linked.syscalls
   noC sym hSvc addr placed := link.service_noC linked hSvc placed
-  stackRoom sym hSvc := (link.service_stack_bounds proved hSvc).1
-  stackLe sym hSvc := (link.service_stack_bounds proved hSvc).2.1
+  stackRoom sym hSvc := (link.service_stack_bounds proved hSvc).retLe
+  stackLe sym hSvc := (link.service_stack_bounds proved hSvc).leCStack
   noSized sym hSvc := (link.service_cost_bounds proved hSvc).1
   realises hEn sym hSvc addr calls placed := by
     have hReal :=
       link.img.serviceRealises hEn linked.oracle linked.syscalls linked.executable
         (fun s hs a hp => link.service_noC linked hs hp) sym hSvc addr
         (link.program.symbolStack sym + link.policy.stackPad) (link.program.symbolCost sym) calls
-        placed ((link.service_stack_bounds proved hSvc).2.2 hEn)
+        placed ((link.service_stack_bounds proved hSvc).enabledMin hEn)
         (link.service_cost_bounds proved hSvc).2
     simpa only [program, linked.oracle] using hReal
 
