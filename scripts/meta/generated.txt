@@ -332,14 +332,14 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctSha256Split_b
 Millipede.Tests.CryptoSha2.ctSha512Secret : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Option (Prod Unit (Millipede.Arr UInt8 64)) #7695568366131132633 := fun msg out => _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctSha512Secret_body✝ msg out #4272889281557898622
 Millipede.Tests.CryptoSha2.ctSha512Secret.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <618 characters> #2687499669035834797
 Millipede.Tests.CryptoSha2.ctSha512Secret.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctSha512Secret.core width     Millipede.Tests.CryptoSha2.ctSha512Secret.specs Millipede.Tests.CryptoSha2.ctSha512Secret.coreSpec #806357987418681883
-Millipede.Tests.CryptoSha2.ctSha512Secret.CostLe : Prop #16206377925492777055 := <379 characters> #1957519997795621818
+Millipede.Tests.CryptoSha2.ctSha512Secret.CostLe : Prop #16206377925492777055 := <402 characters> #16269335354666384222
 Millipede.Tests.CryptoSha2.ctSha512Secret.DenoteEq : Prop #16206377925492777055 := <431 characters> #16195239572457096997
 Millipede.Tests.CryptoSha2.ctSha512Secret.Post : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Unit → Millipede.Arr UInt8 64 → Prop #10800399245397682533 := fun msg out result out' =>   Eq (Millipede.Lib.Crypto.Sha512.bytes8Arr 64 out')     (Millipede.Lib.Crypto.Sha512.sha512Spec (Millipede.Lib.Crypto.Sha512.bytes8 msg)) #10718136307954837000
 Millipede.Tests.CryptoSha2.ctSha512Secret.Pre : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Prop #16076307292114185538 := fun msg out => instLENat.le msg.len Millipede.Lib.Crypto.Sha512.maxLen #11565609805019512268
 Millipede.Tests.CryptoSha2.ctSha512Secret.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctSha512Secret.core width     Millipede.Tests.CryptoSha2.ctSha512Secret.specs Millipede.Tests.CryptoSha2.ctSha512Secret.coreSpec #16549380567496363122
 Millipede.Tests.CryptoSha2.ctSha512Secret.contract : Millipede.Tests.CryptoSha2.ctSha512Secret.Contract #2467945433047457731
 Millipede.Tests.CryptoSha2.ctSha512Secret.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1718 characters> #7273529231919382665
-Millipede.Tests.CryptoSha2.ctSha512Secret.cost : Nat #17138770655250818868 := 34359738368 #16291854054989726507
+Millipede.Tests.CryptoSha2.ctSha512Secret.cost : Nat #17138770655250818868 := 288230376151711744 #4968826508279505427
 Millipede.Tests.CryptoSha2.ctSha512Secret.cost_le : Millipede.Tests.CryptoSha2.ctSha512Secret.CostLe #133404946198574474
 Millipede.Tests.CryptoSha2.ctSha512Secret.denote_eq : Millipede.Tests.CryptoSha2.ctSha512Secret.DenoteEq #15234972132360629426
 Millipede.Tests.CryptoSha2.ctSha512Secret.pre_of_isSome : (msg : Millipede.Slice UInt8) →   (out : Millipede.Arr UInt8 64) →     Eq (Option.isSome (Millipede.Tests.CryptoSha2.ctSha512Secret msg out)) Bool.true →       Millipede.Tests.CryptoSha2.ctSha512Secret.Pre msg out #7338166043005281783
@@ -376,14 +376,14 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.selfTestInit_bo
 Millipede.Tests.CryptoSha2.selfTestStep : Millipede.Core.Ctx →   Millipede.World →     Millipede.Tests.CryptoSha2.SelfTestRoot →       Option (Prod Unit (Prod Millipede.Tests.CryptoSha2.SelfTestRoot Millipede.World)) #12192277508827373156 := fun __mp_ctx __mp_world r =>   _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.selfTestStep_body✝ __mp_ctx __mp_world r #14759507448512387793
 Millipede.Tests.CryptoSha2.selfTestStep.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMeaning → Prop #5639795950913945933 := <1615 characters> #2039807550813772767
 Millipede.Tests.CryptoSha2.selfTestStep.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.selfTestStep.core width     Millipede.Tests.CryptoSha2.selfTestStep.specs Millipede.Tests.CryptoSha2.selfTestStep.coreSpec #13581745846865955957
-Millipede.Tests.CryptoSha2.selfTestStep.CostLe : Prop #16206377925492777055 := <1008 characters> #5696566876512622911
+Millipede.Tests.CryptoSha2.selfTestStep.CostLe : Prop #16206377925492777055 := <1015 characters> #15712086890582698623
 Millipede.Tests.CryptoSha2.selfTestStep.DenoteEq : Prop #16206377925492777055 := <1201 characters> #16217060368832172291
 Millipede.Tests.CryptoSha2.selfTestStep.Post : Millipede.Tests.CryptoSha2.SelfTestRoot →   Unit → Millipede.Tests.CryptoSha2.SelfTestRoot → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4235153002575646850 := fun r result r' trace events width => True #11422999634216420203
 Millipede.Tests.CryptoSha2.selfTestStep.Pre : Millipede.Tests.CryptoSha2.SelfTestRoot → Prop #5562149268290436251 := fun r => True #10255580312560718822
 Millipede.Tests.CryptoSha2.selfTestStep.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.selfTestStep.core width     Millipede.Tests.CryptoSha2.selfTestStep.specs Millipede.Tests.CryptoSha2.selfTestStep.coreSpec #1869377006627121160
 Millipede.Tests.CryptoSha2.selfTestStep.contract : Millipede.Tests.CryptoSha2.selfTestStep.Contract #10836879931452968945
 Millipede.Tests.CryptoSha2.selfTestStep.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1466 characters> #14009312820925029116
-Millipede.Tests.CryptoSha2.selfTestStep.cost : Nat #17138770655250818868 := 8796093022208 #7361014971182908642
+Millipede.Tests.CryptoSha2.selfTestStep.cost : Nat #17138770655250818868 := 4611686018427387904 #8344787063226626100
 Millipede.Tests.CryptoSha2.selfTestStep.cost_le : Millipede.Tests.CryptoSha2.selfTestStep.CostLe #7524997988324499128
 Millipede.Tests.CryptoSha2.selfTestStep.denote_eq : Millipede.Tests.CryptoSha2.selfTestStep.DenoteEq #10496691458360124274
 Millipede.Tests.CryptoSha2.selfTestStep.safe : Millipede.Tests.CryptoSha2.selfTestStep.SafeGoal #17913079869987659673
@@ -463,7 +463,7 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha256Self
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self : UInt64 → Option Bool #18046706316049575736 := fun _u => _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self_body✝ _u #17099815555161420511
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <494 characters> #11925524306385189500
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.Contract : Prop #16206377925492777055 := <340 characters> #6626391848316701989
-_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.CostLe : Prop #16206377925492777055 := <517 characters> #12837092749402922881
+_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.CostLe : Prop #16206377925492777055 := <524 characters> #9955460167665969146
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.DenoteEq : Prop #16206377925492777055 := <569 characters> #17259480454593690347
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.Post : UInt64 → Bool → Prop #14838182633673009046 := fun _u result => True #3304005769112184868
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.Pre : UInt64 → Prop #3301450977233025382 := fun _u => True #10381880485415692783
@@ -472,7 +472,7 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.core_body✝ #2034228811647448094
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.coreSpec : Millipede.Core.Spec #15653003677477802974 := <846 characters> #15945886017319953095
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.core_body._@.Millipede.Tests.CryptoSha2._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <74864 characters> #6701599894952751124
-_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.cost : Nat #17138770655250818868 := 274877906944 #10221886953980920191
+_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.cost : Nat #17138770655250818868 := 2305843009213693952 #7254364821076474585
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.cost_le : _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.CostLe #1467848888539948933
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.denote_eq : _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.DenoteEq #6049105311470171086
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.pre_of_isSome : (_u : UInt64) →   Eq (Option.isSome (_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self _u)) Bool.true →     _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.checkSha512Self.Pre _u #10738745001096213825
@@ -551,7 +551,7 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha256Pu
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512 : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Option Bool #16300662540172785297 := fun msg expected => _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512_body✝ msg expected #4143031426803740614
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <639 characters> #129214050895848592
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.Contract : Prop #16206377925492777055 := <334 characters> #11584845376005399271
-_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.CostLe : Prop #16206377925492777055 := <607 characters> #2378974714177423083
+_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.CostLe : Prop #16206377925492777055 := <614 characters> #8102568188806073395
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.DenoteEq : Prop #16206377925492777055 := <672 characters> #10937947670314609777
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.Post : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Bool → Prop #400240291736532440 := fun msg expected result => True #420209691332938561
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.Pre : Millipede.Slice UInt8 → Millipede.Arr UInt8 64 → Prop #16076307292114185538 := fun msg expected => instLENat.le msg.len 1048576 #3948285913820691047
@@ -560,7 +560,7 @@ _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.c
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.core_body✝ #3591587125274220110
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1130 characters> #17985024439027286029
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.core_body._@.Millipede.Tests.CryptoSha2._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <14251 characters> #6428363368670617834
-_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.cost : Nat #17138770655250818868 := 34359738368 #16291854054989726507
+_private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.cost : Nat #17138770655250818868 := 288230376151711744 #4968826508279505427
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.cost_le : _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.CostLe #6900169057203565342
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.denote_eq : _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.DenoteEq #6736888853652254315
 _private.Millipede.Tests.CryptoSha2.0.Millipede.Tests.CryptoSha2.ctCheckSha512.pre_of_isSome : <310 characters> #10147571820646715297
