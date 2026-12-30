@@ -153,8 +153,7 @@ public theorem Compose.link_cheadline_of {L : LinkTarget} (proved : L.Facts) (fo
 
 /-- The headline theorem for programs that call C, of a Linux ELF target. -/
 public theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) (elf : IsElfLinux L) :
     Headline.CStatement L :=
   Compose.link_cheadline_of proved (elfLinkFormat proved elf) cProved reactorSim
 

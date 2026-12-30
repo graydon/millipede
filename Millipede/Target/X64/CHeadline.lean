@@ -55,6 +55,8 @@ namespace Millipede.Link
 for `X64.link` with `reactorSim` and `X64.link_cfacts`. -/
 public theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
   Compose.link_cheadline X64.link_facts X64.link_cfacts
-    (fun h => reactorSim X64.link_facts X64.reactorRun h)
+    (fun h =>
+      reactorSim X64.link_facts X64.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Millipede.Link

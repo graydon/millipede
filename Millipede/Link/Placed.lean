@@ -1075,9 +1075,8 @@ private theorem elfLoadedImage {L : LinkTarget} (elf : IsElfLinux L) (proved : L
         serviceRealises := fun oracle entries hOra hSys hExec hNoC sym h => absurd h (noSvc sym) }⟩
 
 /-- Every Linux ELF target satisfies `LinkFormat`. -/
-public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) : LinkFormat L
-    where
+public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L) :
+    LinkFormat L where
   serviceSpec := ServiceCallsSpec.linux elf
   loadStack config file loaded loads := by
     have hRes : L.objectFormat.stackResidue = 0 := by

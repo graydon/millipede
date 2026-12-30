@@ -24,7 +24,7 @@ public def reactorRun : Link.ReactorRun link :=
 /-- RISC-V 32 simulates the source reactor whenever the build and loader place the reactor and the
 code of `init` and `step`. -/
 public theorem reactor_sim (placed : Link.ReactorCode.Holds link) : Link.ReactorSim link :=
-  Link.reactorSim link_facts reactorRun placed
+  Link.reactorSim link_facts reactorRun placed ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Millipede.RV32
 
@@ -33,7 +33,10 @@ namespace Millipede.Link
 /-- The headline theorem of RISC-V 32 Linux follows from `Compose.link_headline` for `RV32.link`,
 using `reactorSim` to simulate the source reactor. -/
 public theorem Compose.rv32_headline : Headline.Statement RV32.linux :=
-  Compose.link_headline RV32.link_facts (fun h => reactorSim RV32.link_facts RV32.reactorRun h)
+  Compose.link_headline RV32.link_facts
+    (fun h =>
+      reactorSim RV32.link_facts RV32.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 /-- The machine's call of C on RISC-V 32 matches Core's extern call, because every table entry is
 built with `CEntry.ofSig` and executed by `cCallMeaning`. -/

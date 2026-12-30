@@ -29,7 +29,10 @@ namespace Millipede.Link
 /-- The headline theorem of RISC-V 64 Linux follows from `Compose.link_headline` for `RV64.link`,
 using `reactorSim` to simulate the source reactor. -/
 public theorem Compose.rv64_headline : Headline.Statement RV64.linux :=
-  Compose.link_headline RV64.link_facts (fun h => reactorSim RV64.link_facts RV64.reactorRun h)
+  Compose.link_headline RV64.link_facts
+    (fun h =>
+      reactorSim RV64.link_facts RV64.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 /-- The machine's call of C on RISC-V 64 matches Core's extern call, because every table entry is
 built with `CEntry.ofSig` and executed by `cCallMeaning`. -/

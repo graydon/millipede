@@ -356,8 +356,7 @@ public theorem reactorCode_holds_of {L : LinkTarget} (proved : L.Facts) (format 
 
 /-- The build and the loader place the reactor's code and the code of `init` and `step` for a Linux
 ELF target. -/
-public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
+public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L) :
     ReactorCode.Holds L :=
   reactorCode_holds_of proved (elfLinkFormat proved elf)
 
@@ -393,7 +392,7 @@ public theorem Compose.link_run_of {L : LinkTarget} (proved : L.Facts) (format :
 /-- The headline theorem for one run of a Linux ELF target. -/
 public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun} (ready : RunLinked L run)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
+    (elf : IsElfLinux L) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
@@ -452,8 +451,7 @@ public theorem Compose.link_headline_of {L : LinkTarget} (proved : L.Facts) (for
 /-- The headline theorem of a Linux ELF target, from the theorems of the passes and the target's
 proof that its machine simulates the reactor. -/
 public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) (elf : IsElfLinux L) :
     Headline.Statement L.target :=
   Compose.link_headline_of proved (elfLinkFormat proved elf) reactorSim
 

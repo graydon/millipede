@@ -346,10 +346,8 @@ public structure ServiceCallsSpec (L : LinkTarget) : Prop where
     ∀ oracle calls, ImplementsServices L SyscallSpec.linux oracle (L.serviceCalls oracle calls)
 
 /-- Every Linux ELF target with direct system calls satisfies `ServiceCallsSpec`. -/
-public theorem ServiceCallsSpec.linux {L : LinkTarget}
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
-    ServiceCallsSpec L
-    where
+public theorem ServiceCallsSpec.linux {L : LinkTarget} (elf : IsElfLinux L) :
+    ServiceCallsSpec L where
   nonService oracle calls sym _ := congrFun (elf.serviceCalls_eq oracle calls) sym
   appends_regions oracle calls sym world args mem out hmem := by
     simp [serviceSymbols, elf.os_eq, Os.linux] at hmem

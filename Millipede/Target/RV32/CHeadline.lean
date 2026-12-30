@@ -45,6 +45,8 @@ namespace Millipede.Link
 `RV32.reactorRun`. -/
 public theorem Compose.rv32_cheadline : Headline.CStatement RV32.link :=
   Compose.link_cheadline RV32.link_facts RV32.link_cfacts
-    (fun h => reactorSim RV32.link_facts RV32.reactorRun h)
+    (fun h =>
+      reactorSim RV32.link_facts RV32.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Millipede.Link

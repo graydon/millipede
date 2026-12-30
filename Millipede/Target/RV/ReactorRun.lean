@@ -569,7 +569,8 @@ public def reactorRun_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.ta
     tailSteps := fun _ => 1
     frameHoldsRoot := core.frameHoldsRoot
     start := fun {run} assumptions => by
-      have info := StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads)
+      have info :=
+        StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads core.isElfLinux)
       have hstart := congrFun ready.startEq run.loaded
       exact
         ⟨by
@@ -584,9 +585,11 @@ public def reactorRun_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.ta
           simp [LinkTargetSpec.linkTarget, linkTargetOf, MachState.get, startState, info.pointer]⟩
     initEnters := fun {run} assumptions code reaches => by
       have fits :=
-        code.stackFits_of (ReactorCode.StackBoundsReady.linux ready.facts core.frameHoldsRoot)
+        code.stackFits_of
+          (ReactorCode.StackBoundsReady.linux ready.facts core.frameHoldsRoot core.isElfLinux)
           assumptions
-      have info := StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads)
+      have info :=
+        StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads core.isElfLinux)
       have hbelow : run.config.stackTop < 2 ^ spec.xlen := by
         simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits
       have hinitFits :

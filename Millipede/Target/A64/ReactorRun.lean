@@ -816,7 +816,7 @@ pointer staying within the reactor's frame. -/
 public theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
     (code : ReactorCode link run) (reaches : code.CallReaches code.init) :
     InitEnters code (loopAddr code) := by
-  have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads)
+  have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
   have hbelow : run.config.stackTop ≤ 2 ^ 47 := info.below
   have hsized := info.sized
   have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
@@ -936,7 +936,7 @@ public theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions li
 stack. -/
 public theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
     StartOk link run := by
-  have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads)
+  have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
   exact ⟨rfl, rfl, by simp [startState, info.pointer]⟩
 
 /-- AArch64 runs its own reactor from the initial loader state through `init` and the `step`
@@ -958,7 +958,10 @@ namespace Millipede.Link.Compose
 /-- The headline theorem of AArch64 Linux instantiates `Compose.link_headline` with `A64.link_facts`
 and `A64.reactorRun`. -/
 public theorem a64_headline : Headline.Statement A64.linux :=
-  Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h)
+  Compose.link_headline A64.link_facts
+    (fun h =>
+      reactorSim A64.link_facts A64.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 /-- The machine's call of C on AArch64 matches Core's extern call via `Backend.MachEnv.cEntryAt`. -/
 public theorem a64_ccall : Pending.CCall.Statement A64.link :=

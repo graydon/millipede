@@ -717,14 +717,14 @@ public def X64.reactorRun : ReactorRun X64.link where
   tailSteps _ := 1
   frameHoldsRoot := X64.frameHoldsRoot
   start {run} assumptions := by
-    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads)
+    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
     exact
       ⟨rfl, rfl, by
         show (startState run.loaded).regs .rsp = _
         simp [startState, info.pointer]
         rfl⟩
   initEnters {run} assumptions code reaches := by
-    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads)
+    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
     have below : run.config.stackTop ≤ 2 ^ 47 := info.below
     have hstack := startStack_writable info.sized info.writable
     have stubFits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
@@ -815,6 +815,9 @@ public theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
 /-- The headline theorem of x86-64 Linux: `Compose.link_headline` for `X64.link`, whose machine
 `reactorSim` proves simulates the source reactor. -/
 public theorem Compose.x64_headline : Headline.Statement X64.linux :=
-  Compose.link_headline X64.link_facts (fun h => reactorSim X64.link_facts X64.reactorRun h)
+  Compose.link_headline X64.link_facts
+    (fun h =>
+      reactorSim X64.link_facts X64.reactorRun h ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩)
+    ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Millipede.Link
