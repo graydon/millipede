@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Object.MachORead
+public import Millipede.Object.WireProofs
 
 /-!
 # Proofs about Mach-O load commands
@@ -8,13 +9,14 @@ public import Millipede.Object.MachORead
 The facts both the reader's and the loader's proofs read a Mach-O file with. `commands_flatten`
 says that walking the load commands of a file the writer gives finds each command the writer
 wrote, since each command's size field holds its length, `read_command` reads a command's type
-and fields back, and `SegmentCommand.readsBack` reads back every field of a segment command and
-its section headers, each found with `drop_flatten_records`.
+back, `SegmentCommand.headerWire` expresses the segment command header as a `Wire.Record`, and
+`SegmentCommand.readsBack` reads back every field of a segment command and its section headers via
+`RecordTableView.Valid.map_eq`.
 -/
 
 namespace Millipede.MachO
 
-open Millipede.Obj Millipede.Bytes
+open Millipede.Obj Millipede.Bytes Millipede.Wire
 
 /-! ## Load commands -/
 
@@ -57,6 +59,14 @@ public theorem command_drop (cmd : Nat) (fields rest : List UInt8) :
     (command cmd fields ++ rest).drop 8 =
       fields ++ (zeros (alignUp (8 + fields.length) 8 - 8 - fields.length) ++ rest) := by
   simp [command, drop_le_append]
+
+/-- Reading a little-endian field from a load command whose payload is a `Wire.Record`. -/
+public theorem command_readLe_record {cmd index off width val : Nat} {record : Record}
+    {rest : List UInt8} (atIdx : record[index]? = some (Field.le width val))
+    (hOff : off = 8 + Record.offset record index) (fits : val < 256 ^ width) :
+    readLe (command cmd (Record.bytes record) ++ rest) off width = val := by
+  rw [hOff, ← readLe_drop, command_drop]
+  exact Record.readLe_at_eq atIdx rfl fits
 
 /-- A command's size field holds its length, which is at least 8, when it fits in 32 bits. -/
 public theorem command_sized (cmd : Nat) (fields : List UInt8)
@@ -193,20 +203,19 @@ public def SegmentCommand.fields (seg : SegmentCommand) (tail : List UInt8) : Li
                 (le 4 seg.sections.length ++
                   (le 4 0 ++ ((seg.sections.map SectionHeader.bytes).flatten ++ tail)))))))))
 
-/-- A segment command's fields follow its type and size. -/
-theorem SegmentCommand.drop_fields (seg : SegmentCommand) (rest : List UInt8) :
-    ∃ tail, (seg.bytes ++ rest).drop 8 = seg.fields tail :=
+private def SegmentCommand.headerWire (seg : SegmentCommand) : Record :=
+  [.raw (field16 seg.segname), .le 8 seg.vmaddr, .le 8 seg.vmsize, .le 8 seg.fileoff,
+    .le 8 seg.filesize, .le 4 seg.prot, .le 4 seg.prot, .le 4 seg.sections.length, .le 4 0]
+
+private theorem SegmentCommand.drop_wire (seg : SegmentCommand) (rest : List UInt8) :
+    ∃ tail,
+      (seg.bytes ++ rest).drop 8 =
+        Record.bytes seg.headerWire ++ ((seg.sections.map SectionHeader.bytes).flatten ++ tail) :=
   ⟨_, by
     rw [SegmentCommand.bytes, command_drop]
-    simp only [List.append_assoc]
+    simp only [SegmentCommand.headerWire, Record.bytes, Field.bytes, List.append_assoc,
+      List.nil_append]
     rfl⟩
-
-/-- A field at `offset` of a segment command is the field `offset - 8` of its fields. -/
-theorem SegmentCommand.read_fields {seg : SegmentCommand} {rest tail : List UInt8}
-    (body : (seg.bytes ++ rest).drop 8 = seg.fields tail) {offset : Nat} (count : Nat)
-    (above : 8 ≤ offset) :
-    readLe (seg.bytes ++ rest) offset count = readLe (seg.fields tail) (offset - 8) count := by
-  rw [← body, readLe_drop, Nat.add_sub_cancel' above]
 
 /-- The type, name and number of sections of a segment command read back, whatever its other
 numbers, when it has fewer than `2^24` sections. -/
@@ -215,51 +224,54 @@ public theorem SegmentCommand.read_shape {seg : SegmentCommand}
     readLe (seg.bytes ++ rest) 0 4 = lcSegment64 ∧
       ((seg.bytes ++ rest).drop 8).take 16 = field16 seg.segname ∧
       readLe (seg.bytes ++ rest) 64 4 = seg.sections.length := by
-  obtain ⟨tail, body⟩ := seg.drop_fields rest
+  obtain ⟨tail, body⟩ := seg.drop_wire rest
   refine ⟨?_, ?_, ?_⟩
-  · simp only [SegmentCommand.bytes, List.append_assoc]
-    rw [read_command _ _ _ (by decide)]
-  · rw [body, SegmentCommand.fields]
-    exact List.take_left' (field16_length _)
-  · rw [SegmentCommand.read_fields body _ (by decide)]
-    simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
-      Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-    exact readLe_here_le (by omega)
+  · rw [SegmentCommand.bytes]
+    exact read_command _ _ _ (by decide)
+  · rw [body]
+    exact Record.slice_at_eq (record := seg.headerWire) (index := 0) rfl rfl (field16_length _)
+  · rw [show (64 : Nat) = 8 + 56 by rfl, ← readLe_drop, body]
+    exact
+      Record.readLe_at_eq (record := seg.headerWire) (index := 7) rfl
+        (by simp [SegmentCommand.headerWire, field16_length]) (by omega)
 
 /-- Every field of a segment command the loader reads and its section headers read back,
 whatever bytes follow it, when its numbers fit. Each section header is found with
-`drop_flatten_records`. -/
+`RecordTableView.Valid.map_eq`. -/
 public theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits)
     (rest : List UInt8) : seg.ReadsBack (seg.bytes ++ rest) := by
   have wide := fits.wide
   have prot := fits.prot
   obtain ⟨isSegment, segname, nsects⟩ := SegmentCommand.read_shape fits.count rest
-  obtain ⟨tail, body⟩ := seg.drop_fields rest
-  refine ⟨isSegment, segname, ?_, ?_, ?_, ?_, nsects, ?_⟩
-  all_goals
-    try (
-        rw [SegmentCommand.read_fields body _ (by decide)]
-        simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
-          Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-        exact readLe_here_le (by omega))
-  -- the `k`-th section header follows `k` others after the command's first 72 bytes
+  obtain ⟨tail, body⟩ := seg.drop_wire rest
+  have hAt :
+    ∀ {idx off w val},
+      seg.headerWire[idx]? = some (.le w val) →
+        off = 8 + Record.offset seg.headerWire idx →
+        val < 256 ^ w → readLe (seg.bytes ++ rest) off w = val :=
+    fun h hOff hFit => by
+    rw [hOff, ← readLe_drop, body]
+    exact Record.readLe_at_eq h rfl hFit
+  refine
+    ⟨isSegment, segname,
+      hAt (idx := 1) rfl (by simp [SegmentCommand.headerWire, field16_length]) (by omega),
+      hAt (idx := 3) rfl (by simp [SegmentCommand.headerWire, field16_length]) (by omega),
+      hAt (idx := 4) rfl (by simp [SegmentCommand.headerWire, field16_length]) (by omega),
+      hAt (idx := 6) rfl (by simp [SegmentCommand.headerWire, field16_length]) (by omega), nsects,
+      ?_⟩
   rw [sectionHeaders, nsects]
-  conv =>
-    rhs
-    rw [← map_range_getD seg.sections]
-  apply List.map_congr_left
-  intro k inRange
-  rw [List.mem_range] at inRange
-  have skip :
-    (seg.bytes ++ rest).drop segmentHeaderSize =
-      (seg.sections.map SectionHeader.bytes).flatten ++ tail := by
-    rw [show segmentHeaderSize = 8 + 64 from rfl, ← List.drop_drop, body]
-    simp [SegmentCommand.fields, List.drop_append, field16_length, length_le,
-      List.drop_eq_nil_of_le]
-  rw [readSectionHeader_drop, ← List.drop_drop, skip, Nat.mul_comm,
-    drop_flatten_records SectionHeader.bytes_length inRange,
-    readSectionHeader_bytes (fits.sections _ (List.getElem_mem inRange))]
-  simp [List.getD_eq_getElem?_getD, inRange]
+  have table :
+    RecordTableView.Valid
+      { file := seg.bytes ++ rest, base := segmentHeaderSize, stride := sectionHeaderSize,
+        enc := SectionHeader.bytes, items := seg.sections } :=
+    ⟨SectionHeader.bytes_length, tail, by
+      rw [show segmentHeaderSize = 8 + seg.headerWire.size by
+          simp [SegmentCommand.headerWire, field16_length, segmentHeaderSize],
+        ← List.drop_drop, body, Record.drop_end]⟩
+  simpa using
+    table.map_eq (read := readSectionHeader) (decode := id) fun i hi t hDrop => by
+      rw [readSectionHeader_drop, hDrop]
+      exact readSectionHeader_bytes (fits.sections _ (List.getElem_mem hi)) t
 
 /-! ## Commands found by a predicate -/
 
