@@ -486,8 +486,8 @@ private structure LetBoundTyped (ctx : Check.Ctx) (ty : Ty) (bound body : Exp)
 private theorem typeOf_let_bound {ctx : Check.Ctx} {ty : Ty} {bound body : Exp}
     {wholeTy : Option Ty} (h : Check.typeOf ctx (.letIn ty bound body) = .ok wholeTy) :
     ∃ boundTy, LetBoundTyped ctx ty bound body wholeTy boundTy := by
-  obtain ⟨boundTy, hBound, hLet⟩ := Lower.Sim.typed_let h
-  exact ⟨boundTy, ⟨hBound, hLet.2⟩⟩
+  obtain ⟨boundTy, hLet⟩ := Lower.Sim.typed_let h
+  exact ⟨boundTy, ⟨hLet.bound, hLet.someImp⟩⟩
 
 /-- A checked `.assign` expression yields a checked type for its right-hand side. -/
 private theorem typeOf_assign_rhs {ctx : Check.Ctx} {p : Place} {rhs : Exp} {ty : Option Ty}

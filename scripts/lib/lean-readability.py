@@ -39,6 +39,7 @@ from pathlib import Path
 # every staged change touching them.
 ENFORCED_DIRS: list[str] = [
     "Millipede/Backend",
+    "Millipede/Compile",
     "Millipede/Core",
     "Millipede/Link",
     "Millipede/Meta",

@@ -1096,7 +1096,7 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
           · have hFit := fits pos
             omega
         readable }
-  simp only [Nat.add_zero] at hReadStep
+  simp only [BytesToWordFreshRun, Nat.add_zero] at hReadStep
   have bwOut :
     BytesToWordOut c.arg.invCtx.run.flat c.mid a₂ read c.mid.nextSlot
       (c.fstMid.mem.readBytes (c.fstMid.frame.slots c.slot).toNat c.size) c.fstMid fst₂ := by

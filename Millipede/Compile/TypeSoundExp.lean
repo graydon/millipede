@@ -694,9 +694,9 @@ private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : 
               tb = some tv → tv = ty ∧ Check.typeOf (scope.push ⟨ty, .local⟩).check body = .ok t) ∧
             Run ctx scope bound st.tick :=
     fun run typed => by
-    obtain ⟨tb, typedB, hLet⟩ := Lower.Sim.typed_let typed
+    obtain ⟨tb, hLet⟩ := Lower.Sim.typed_let typed
     exact
-      ⟨tb, typedB, hLet.2,
+      ⟨tb, hLet.bound, hLet.someImp,
         run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [callSites, m]⟩⟩
   refine ⟨fun scope st t out run typed eval => ?_, fun scope st t run typed x member => ?_⟩
   · obtain ⟨tb, typedB, hBound⟩ := setup run typed

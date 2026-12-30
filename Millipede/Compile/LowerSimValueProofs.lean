@@ -1401,6 +1401,7 @@ private theorem wideCmp_out {b : BinStart .w32} {ops : WideBinOps} {req : WideCm
       (fun m hm => Nat.lt_of_lt_of_le (opsOk.bounds.bhiBelow m hm) reqOk.ext) opsOk.words.lhsLo
       opsOk.words.lhsHi opsOk.words.rhsLo opsOk.words.rhsHi opsOk.bounds.lhsLt64
       opsOk.bounds.rhsLt64 ok.applied opsOk.words.ty64
+  simp only [BinWideCmpPost] at hCmp
   exact ⟨st', by constructor <;> grind⟩
 
 /-- Proof obligations for a wide comparison targeting `.slot t`. This is proof-only evidence. -/

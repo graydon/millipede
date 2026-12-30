@@ -2381,8 +2381,7 @@ private theorem checked_sim_narrow {c : CheckedSimCtx width} (req : CheckedSimRe
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte] at lowered
   obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
   obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
-  obtain ⟨fst₂, hReachOps, hPairOps⟩ :=
-    operands_reach start.inv step1.first step2.first req.lhsEval req.rhsEval
+  obtain ⟨fst₂, hOps⟩ := operands_reach start.inv step1.first step2.first req.lhsEval req.rhsEval
   have g₁ := grows_atomOperand c.low.scope c.lhs c.low.before r1.val r1.mid step1.first
   have g₂ := grows_atomOperand c.low.scope c.rhs r1.mid r2.val r2.mid step2.first
   have hRest := step2.next
@@ -2394,10 +2393,10 @@ private theorem checked_sim_narrow {c : CheckedSimCtx width} (req : CheckedSimRe
       rw [← hAfter]
       exact .refl _
     have hRes :=
-      req.before.stores (v := c.res) req.chkTy hPairOps.2.fresh ⟨g₁.trans g₂, hGrow2⟩ (by simp)
+      req.before.stores (v := c.res) req.chkTy hOps.operands.fresh ⟨g₁.trans g₂, hGrow2⟩ (by simp)
         fun _ => by
         rw [hd]
-        exact ⟨fst₂, hPairOps.1, OnlyFresh.refl r2.mid fst₂⟩
+        exact ⟨fst₂, hOps.reach, OnlyFresh.refl r2.mid fst₂⟩
     simpa [Outcome.value, hd, ← hCode, seqs] using hRes
   | slot _
   | pair _
@@ -2407,7 +2406,7 @@ private theorem checked_sim_narrow {c : CheckedSimCtx width} (req : CheckedSimRe
     exact
       checked_sim_narrow_mem (n :=
         ⟨c, r1.val.1, r1.val.2, r1.mid, r2.val.1, r2.val.2, r2.mid, fst₂, addr, off⟩)
-        ⟨req, hNotWide, hd, step1.first, step2.first, hPairOps.2, hReachOps⟩
+        ⟨req, hNotWide, hd, step1.first, step2.first, hOps.operands, hOps.seqCont⟩
 
 /-- A checked operation simulates, by the lemmas about its computation and `checked_tail`. -/
 public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
@@ -2422,7 +2421,7 @@ public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs r
       simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hScalar⟩ := evalScalar_both eval
-  obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 hScalar.2.2
+  obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 hScalar.applied
   have hc := CheckedOp.hasChecked_of_apply applied
   by_cases hWide : width.bytes < ty.bytes width
   · have hw32 : width = .w32 := by
@@ -2438,9 +2437,9 @@ public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs r
     subst hw32
     exact
       checked_sim_wide (c := ⟨run, low, chk, st, fst, op, ty, lhs, rhs, x, y, res⟩)
-        ⟨before, chkTy, hScalar.1, hScalar.2.1, applied⟩ hTy64
+        ⟨before, chkTy, hScalar.lhs, hScalar.rhs, applied⟩ hTy64
   · exact
       checked_sim_narrow (c := ⟨run, low, chk, st, fst, op, ty, lhs, rhs, x, y, res⟩)
-        ⟨before, chkTy, hScalar.1, hScalar.2.1, applied⟩ hWide
+        ⟨before, chkTy, hScalar.lhs, hScalar.rhs, applied⟩ hWide
 
 end Millipede.Lower.Sim
