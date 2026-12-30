@@ -21,9 +21,9 @@ linker writes. A target gives the facts of `FixedAsm.Sound` about its assembler.
 `placedFixed`, `step_sub`, `step_single`, `step_reloc`, `step_label_addr`, `label_offset`,
 `offset_zero`, and `call_symbol` once for every fixed-width target. `FixedCCall` and `FixedSteps`
 factor the shared return, direct-call, C-ABI call, and Linux syscall trap machine steps across
-fixed-width targets, and `RiscSel` factors the shared load-store RISC selection-pattern algebra
-(`toReg_lhs`, `toReg_two`, `finish_runs`, `store_done`, `locOk_dst`, `genericSyscallSetup_ok`,
-and `rol32_bitvec_64`).
+fixed-width targets. `RiscSel` factors the shared load-store RISC selection-pattern algebra
+(`toReg_lhs`, `toReg_two`, `finish_runs`, `store_done`, `locOk_dst`), alongside the standalone
+`genericSyscallSetup_ok`, `genericSyscallSetup_noLabels`, and `rol32_bitvec_64` helpers.
 
 `label_offset` finds a label's offset, and `offset_zero`, `offset_succ`, `codeAddr_succ_w`, and
 `offset_mod` lay out the offsets. `MemKept.of_storeWord` and `MemKept.of_perform` say that a store
@@ -1433,19 +1433,28 @@ public theorem step_sub (isa : FixedIsa t M) {site : SubSite t} {machs : List M}
   rw [isa.asm_encode] at henc
   exact isa.step_of_fetch site.code.env site.state word _ at_.running hfetch' henc
 
+/-- Evidence that a placed function is positioned at a zero-size label instruction. This is
+proof-only evidence. -/
+public structure LabelAt (isa : FixedIsa t M) (code : Code t) (state : t.State) (pc : Nat)
+    (instr : t.Instr) : Prop where
+  /-- the function is placed in `t.mem state` -/
+  placed : t.Placed code.env code.placement code.instrs code.asm (t.mem state)
+  /-- `pc` points to instruction `pc` of `code` -/
+  pcAt : t.pc state = code.addr pc
+  /-- `code.instrs[pc]` is `instr` -/
+  get : code.instrs[pc]? = some instr
+  /-- `instr` occupies zero bytes -/
+  sizeZero : (isa.asmOf code.instrs).size instr = 0
+
 /-- A zero-size label instruction leaves `code.addr (pc + 1)` equal to `t.pc state`. -/
 public theorem step_label_addr (isa : FixedIsa t M) {code : Code t} {state : t.State} {pc : Nat}
-    (placed : t.Placed code.env code.placement code.instrs code.asm (t.mem state)) :
-    ∀ {instr : t.Instr},
-      t.pc state = code.addr pc →
-        code.instrs[pc]? = some instr →
-        (isa.asmOf code.instrs).size instr = 0 → code.addr (pc + 1) = t.pc state := by
-  intro instr hpc hget hsize
+    {instr : t.Instr} (at_ : LabelAt isa code state pc instr) :
+    code.addr (pc + 1) = t.pc state := by
   have hsucc :=
-    FixedAsm.codeAddr_succ_w (wordBits := t.wordBits) ⟨_, _, (isa.placedFixed placed).assembled⟩
-      ⟨pc, instr, hget⟩ code.placement
-  rw [Code.addr, hsucc, hsize, BitVec.add_zero]
-  exact hpc.symm
+    FixedAsm.codeAddr_succ_w (wordBits := t.wordBits) ⟨_, _, (isa.placedFixed at_.placed).assembled⟩
+      ⟨pc, instr, at_.get⟩ code.placement
+  rw [Code.addr, hsucc, at_.sizeZero, BitVec.add_zero]
+  exact at_.pcAt.symm
 
 /-- At a single-word relocation-free instruction (`site.sub = 0`), the machine steps by executing
 `machInstr` with fallthrough address `site.code.addr (site.pc + 1)`. -/
@@ -1627,6 +1636,40 @@ public abbrev CallPost (t : SelTarget) (state : t.State) (callee : Nat)
     (t.mem next).regions = (t.mem state).regions ∧
     (∀ a, t.undef next a = false) ∧ t.world next = t.world state ∧ t.exitStatus next = none
 
+/-- Named proof-only post-step state invariant for a non-C call, unpacking to `CallPost`. -/
+public structure CallStepOut (t : SelTarget) (state : t.State) (callee : Nat)
+    (sp nextPc : BitVec t.wordBits) (next : t.State) : Prop where
+  /-- `pc` points to `callee` -/
+  pc : t.pc next = BitVec.ofNat t.wordBits callee
+  /-- `sp` decreases by `t.retBytes` -/
+  spAt : t.regs next t.sp = some (sp - BitVec.ofNat t.wordBits t.retBytes)
+  /-- the return address `nextPc` is installed -/
+  retAt : t.retAt next nextPc
+  /-- argument and kept registers are preserved -/
+  keptRegs :
+    ∀ hiddenResult r,
+      r ∈ t.kit.conv.argRegs hiddenResult ∨ r ∈ t.keptRegs → t.regs next r = t.regs state r
+  /-- memory bytes outside the return-address slot are unchanged -/
+  memBytes :
+    ∀ a,
+      inRange (sp.toNat - t.retBytes) t.retBytes a = false →
+        (t.mem next).bytes a = (t.mem state).bytes a
+  /-- memory regions are unchanged -/
+  memRegions : (t.mem next).regions = (t.mem state).regions
+  /-- no byte is undefined -/
+  defined : ∀ a, t.undef next a = false
+  /-- world events are unchanged -/
+  world : t.world next = t.world state
+  /-- the process remains running -/
+  running : t.exitStatus next = none
+
+/-- Unpacks `CallStepOut` into `CallPost`. -/
+public theorem CallStepOut.toPost {t : SelTarget} {state : t.State} {callee : Nat}
+    {sp nextPc : BitVec t.wordBits} {next : t.State}
+    (out : CallStepOut t state callee sp nextPc next) : CallPost t state callee sp nextPc next :=
+  ⟨out.pc, out.spAt, out.retAt, out.keptRegs, out.memBytes, out.memRegions, out.defined, out.world,
+    out.running⟩
+
 /-- Post-`trapPost` state invariant required by `SelTarget.Patterns.trap_step`. -/
 public abbrev TrapContPost (t : SelTarget) (state : t.State) (outcome : CallOutcome t.wordBits)
     (final : t.State) : Prop :=
@@ -1635,6 +1678,30 @@ public abbrev TrapContPost (t : SelTarget) (state : t.State) (outcome : CallOutc
     (∀ r, (t.regs state r).isSome → (t.regs final r).isSome) ∧
     t.mem final = outcome.mem ∧
     (∀ a, t.undef final a = false) ∧ t.world final = outcome.world ∧ t.exitStatus final = none
+
+/-- Named proof-only post-`trapPost` state invariant, unpacking to `TrapContPost`. -/
+public structure TrapContOut (t : SelTarget) (state : t.State) (outcome : CallOutcome t.wordBits)
+    (final : t.State) : Prop where
+  /-- `resultScratch` holds the syscall result word -/
+  result : t.regs final t.kit.resultScratch = outcome.results.head?
+  /-- registers outside `saveOrder` and `scratch` are preserved -/
+  keptRegs : ∀ r, r ∉ t.kit.saveOrder → r ∉ t.kit.conv.scratch → t.regs final r = t.regs state r
+  /-- every previously defined register stays defined -/
+  definedRegs : ∀ r, (t.regs state r).isSome → (t.regs final r).isSome
+  /-- memory equals `outcome.mem` -/
+  mem : t.mem final = outcome.mem
+  /-- no byte is undefined -/
+  defined : ∀ a, t.undef final a = false
+  /-- world equals `outcome.world` -/
+  world : t.world final = outcome.world
+  /-- the process remains running -/
+  running : t.exitStatus final = none
+
+/-- Unpacks `TrapContOut` into `TrapContPost`. -/
+public theorem TrapContOut.toPost {t : SelTarget} {state : t.State}
+    {outcome : CallOutcome t.wordBits} {final : t.State} (out : TrapContOut t state outcome final) :
+    TrapContPost t state outcome final :=
+  ⟨out.result, out.keptRegs, out.definedRegs, out.mem, out.defined, out.world, out.running⟩
 
 /-- Post-trap state invariant required by `SelTarget.Patterns.trap_step`. -/
 public abbrev TrapNextPost (t : SelTarget) (state : t.State) (vals : List (BitVec t.wordBits))
@@ -1647,6 +1714,84 @@ public abbrev TrapNextPost (t : SelTarget) (state : t.State) (vals : List (BitVe
         t.pc next = nextPc ∧
         ∃ final, t.Straight t.kit.trapPost next final ∧ TrapContPost t state outcome final)
 
+/-- Named state fields preserved or installed by `FixedSteps.afterTrap`. This is proof-only
+evidence. -/
+public structure AfterTrapFields (t : SelTarget) (state : t.State)
+    (effect : SyscallEffect t.wordBits) (nextPc : BitVec t.wordBits) (after : t.State) : Prop where
+  /-- `sp` is preserved -/
+  sp : t.regs after t.sp = t.regs state t.sp
+  /-- world becomes `effect.world` -/
+  world : t.world after = effect.world
+  /-- exit status becomes `effect.exitStatus` -/
+  exitStatus : t.exitStatus after = effect.exitStatus
+  /-- `pc` advances to `nextPc` -/
+  pc : t.pc after = nextPc
+
+/-- Data parameters shared by non-C and C-call machine execution steps. This is data. -/
+public structure CallExecSite (t : SelTarget) where
+  /-- target environment -/
+  env : t.Env
+  /-- machine state before the call -/
+  state : t.State
+  /-- fallthrough return address -/
+  nextPc : BitVec t.wordBits
+  /-- callee address -/
+  callee : Nat
+  /-- signed relative displacement from `pc` to `callee` -/
+  delta : Int
+  /-- stack pointer value -/
+  sp : BitVec t.wordBits
+
+/-- Preconditions for executing a non-C relative call at `site`. This is proof-only evidence. -/
+public structure NonCExecReady {t : SelTarget} (cc : FixedCCall t) (site : CallExecSite t) :
+    Prop where
+  /-- `pc + delta` lands on `callee` -/
+  target :
+    t.pc site.state + BitVec.ofInt t.wordBits site.delta = BitVec.ofNat t.wordBits site.callee
+  /-- `nextPc` is 4-byte aligned -/
+  nextAligned : site.nextPc.toNat % 4 = 0
+  /-- `callee` is not a C entry -/
+  noC : cc.cEntryAt site.env site.callee = none
+  /-- the process is running -/
+  running : t.exitStatus site.state = none
+  /-- `sp` holds `site.sp` -/
+  spAt : t.regs site.state t.sp = some site.sp
+
+/-- C-call descriptor and arguments paired with a `CallExecSite`. This is data. -/
+public structure CExecArgs (t : SelTarget) where
+  /-- whether the C entry returns through a hidden pointer -/
+  isHidden : Bool
+  /-- C entry descriptor at `callee` -/
+  entry : CEntry
+  /-- argument words passed to `entry` -/
+  args : List (BitVec t.wordBits)
+  /-- C-call outcome on machine memory -/
+  machOut : CallOutcome t.wordBits
+
+/-- Preconditions for executing a relative call toward a C entry at `site` with `c`. This is
+proof-only evidence. -/
+public structure CExecReady {t : SelTarget} (cc : FixedCCall t) (site : CallExecSite t)
+    (c : CExecArgs t) : Prop where
+  /-- `pc + delta` lands on `callee` -/
+  target :
+    t.pc site.state + BitVec.ofInt t.wordBits site.delta = BitVec.ofNat t.wordBits site.callee
+  /-- `callee` resolves to `c.entry` -/
+  entryAt : cc.cEntryAt site.env site.callee = some c.entry
+  /-- `c.entry.hiddenResult` matches `c.isHidden` -/
+  hiddenEq : c.entry.hiddenResult = c.isHidden
+  /-- argument count matches `c.entry.arity` -/
+  arity : c.args.length = c.entry.arity
+  /-- `sp` holds `site.sp` -/
+  spAt : t.regs site.state t.sp = some site.sp
+  /-- `sp` is 16-byte aligned -/
+  aligned : site.sp.toNat % 16 = 0
+  /-- arguments lie in ABI registers and stack slots -/
+  argsAt : t.ArgsAt c.isHidden site.state site.sp c.args
+  /-- `cCallMeaning` evaluates to `c.machOut` on machine memory -/
+  meaning :
+    cCallMeaning (t.oracle site.env) c.entry (t.world site.state) c.args (t.mem site.state) =
+      some c.machOut
+
 /-- Unified return, call, C-call, and Linux generic-syscall stepping laws for a fixed-width ISA
 with zero stack return bytes. This is a mix of data and proof-only laws. -/
 public structure FixedSteps {t : SelTarget} {M : Type} [Repr t.Instr] (isa : FixedIsa t M) where
@@ -1654,6 +1799,8 @@ public structure FixedSteps {t : SelTarget} {M : Type} [Repr t.Instr] (isa : Fix
   laws : t.Laws
   /-- shared C-call return model for `t` -/
   cc : FixedCCall t
+  /-- hidden-result C calls use a dedicated convention on `t` -/
+  hasHiddenArgs : t.kit.conv.hiddenArgs.isSome = true
   /-- machine instruction emitted for `t.kit.ret` -/
   retMach : M
   /-- `t.kit.ret` assembles to `[retMach]` with no relocation -/
@@ -1679,33 +1826,22 @@ public structure FixedSteps {t : SelTarget} {M : Type} [Repr t.Instr] (isa : Fix
       Linker.relocField { kind := relocKind, target := callee, place, addend := 0 } true =
           .ok field →
         isa.encode (callMach ((callee : Int) - place)) = some field
-  /-- executing `callMach` toward a non-C `callee` jumps to `callee` and satisfies `CallPost` -/
+  /-- executing `callMach` toward a non-C callee jumps to `callee` and satisfies `CallStepOut` -/
   exec_nonC :
-    ∀ env state nextPc callee delta sp,
-      t.pc state + BitVec.ofInt t.wordBits delta = BitVec.ofNat t.wordBits callee →
-        nextPc.toNat % 4 = 0 →
-        cc.cEntryAt env callee = none →
-        t.exitStatus state = none →
-        t.regs state t.sp = some sp →
+    ∀ (site : CallExecSite t),
+      NonCExecReady cc site →
         ∃ next,
-          isa.exec env state nextPc (callMach delta) = some next ∧
-            CallPost t state callee sp nextPc next
-  /-- executing `callMach` toward a C entry `entry` evaluates `cCallMeaning` and returns via
+          isa.exec site.env site.state site.nextPc (callMach site.delta) = some next ∧
+            CallStepOut t site.state site.callee site.sp site.nextPc next
+  /-- executing `callMach` toward a C entry evaluates `cCallMeaning` and returns via
   `cc.returned` -/
   exec_c :
-    ∀ env state nextPc callee delta sp isHidden entry args machOut,
-      t.pc state + BitVec.ofInt t.wordBits delta = BitVec.ofNat t.wordBits callee →
-        cc.cEntryAt env callee = some entry →
-        entry.hiddenResult = isHidden →
-        args.length = entry.arity →
-        t.regs state t.sp = some sp →
-        sp.toNat % 16 = 0 →
-        t.ArgsAt isHidden state sp args →
-        cCallMeaning (t.oracle env) entry (t.world state) args (t.mem state) = some machOut →
-        isa.exec env state nextPc (callMach delta) =
+    ∀ (site : CallExecSite t) (c : CExecArgs t),
+      CExecReady cc site c →
+        isa.exec site.env site.state site.nextPc (callMach site.delta) =
           some
-            (cc.returned state (if isHidden then { machOut with results := [] } else machOut)
-              nextPc)
+            (cc.returned site.state
+              (if c.isHidden then { c.machOut with results := [] } else c.machOut) site.nextPc)
   /-- Linux syscall ABI for `t` -/
   abi : SyscallAbi t.Reg
   /-- the ABI uses Linux's generic syscall table with six argument registers -/
@@ -1731,16 +1867,12 @@ public structure FixedSteps {t : SelTarget} {M : Type} [Repr t.Instr] (isa : Fix
         isa.exec env state nextPc trapMach = some (afterTrap state effect nextPc)
   /-- `afterTrap` preserves `sp` and installs `effect.world`, `effect.exitStatus`, and `nextPc` -/
   afterTrap_fields :
-    ∀ state effect nextPc,
-      t.regs (afterTrap state effect nextPc) t.sp = t.regs state t.sp ∧
-        t.world (afterTrap state effect nextPc) = effect.world ∧
-        t.exitStatus (afterTrap state effect nextPc) = effect.exitStatus ∧
-        t.pc (afterTrap state effect nextPc) = nextPc
+    ∀ state effect nextPc, AfterTrapFields t state effect nextPc (afterTrap state effect nextPc)
   /-- single plain instruction copying the syscall result into `t.kit.resultScratch` -/
   trapPostInstr : t.Instr
   /-- `t.kit.trapPost` is `[trapPostInstr]` and `trapPostInstr` is plain -/
   trapPost_ok : t.kit.trapPost = [trapPostInstr] ∧ t.ctl trapPostInstr = .plain
-  /-- executing `trapPostInstr` after a non-exiting syscall satisfies `TrapContPost` -/
+  /-- executing `trapPostInstr` after a non-exiting syscall satisfies `TrapContOut` -/
   trapPost_exec :
     ∀ state (outcome : CallOutcome t.wordBits) nextPc,
       outcome.results = [outcome.results.headD 0] →
@@ -1748,7 +1880,7 @@ public structure FixedSteps {t : SelTarget} {M : Type} [Repr t.Instr] (isa : Fix
           afterTrap state ⟨outcome.results.headD 0, outcome.mem, outcome.world, none⟩ nextPc
         ∃ final,
           t.exec after trapPostInstr = some final ∧
-            t.regs final t.sp = t.regs after t.sp ∧ TrapContPost t state outcome final
+            t.regs final t.sp = t.regs after t.sp ∧ TrapContOut t state outcome final
 
 namespace FixedSteps
 
@@ -1798,190 +1930,401 @@ private theorem nextPc_aligned (isa : FixedIsa t M) {code : FixedIsa.Code t} {me
   rw [FixedIsa.Code.addr, SelTarget.codeAddr, BitVec.toNat_ofNat, Nat.mod_mod_of_dvd _ hdvd]
   omega
 
-/-- Direct and hidden-result C-call stepping from `FixedSteps`. -/
-public theorem ccall_step_for (s : FixedSteps isa) (isHidden : Bool) :
-    ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits) meaning args linMem
-      hidden outcome,
-      t.Placed env placement instrs asm (t.mem state) →
-        instrs[idx]? = some (t.kit.call sym) →
-        t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
-        t.exitStatus state = none →
-        placement.symbolAddr sym = some callee →
-        t.cCall env callee = some meaning →
-        t.cHiddenAt env callee = isHidden →
-        t.regs state t.sp = some sp →
-        sp.toNat % 16 = 0 →
-        t.ArgsAt isHidden state sp args →
-        MemView linMem (t.mem state)
-          (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
-        meaning (t.world state) args linMem = some outcome →
-        ∃ next,
-          t.step env state = some next ∧
-            t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
-              (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) t.retBytes hidden
-              (if isHidden then { outcome with results := [] } else outcome) next := by
-  intro env placement instrs asm state idx sym callee sp meaning args linMem hidden outcome placed
-    hget hpc hrun hsym hisC hhid hsp halign hargs hview hmeaning
-  let code : FixedIsa.Code t := ⟨env, placement, instrs, asm⟩
-  obtain ⟨hstep, htarget⟩ :=
-    s.step_callMach (code := code)
-      ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ hsym
+/-- Bundled call-site data for a placed C-call step. This is data. -/
+private structure CCallSite (t : SelTarget) where
+  /-- placed code context -/
+  code : FixedIsa.Code t
+  /-- machine state at the call -/
+  state : t.State
+  /-- instruction index of the call -/
+  idx : Nat
+  /-- called symbol name -/
+  sym : String
+  /-- resolved callee address -/
+  callee : Nat
+  /-- stack pointer value -/
+  sp : BitVec t.wordBits
+  /-- whether the C entry returns through a hidden pointer -/
+  isHidden : Bool
+  /-- C entry meaning at `callee` -/
+  meaning : World → List (BitVec t.wordBits) → Memory → Option (CallOutcome t.wordBits)
+  /-- argument words passed to the C entry -/
+  args : List (BitVec t.wordBits)
+  /-- Lin's memory view at the call -/
+  linMem : Memory
+  /-- bytes hidden from Lin -/
+  hidden : Nat → Bool
+  /-- outcome produced on Lin's memory view -/
+  outcome : CallOutcome t.wordBits
+
+/-- Preconditions for stepping a placed C call at `c`. This is proof-only evidence. -/
+private structure CCallReady {t : SelTarget} (c : CCallSite t) : Prop where
+  /-- placed code positioned at `t.kit.call c.sym` -/
+  at_ : FixedIsa.At (site := ⟨c.code, c.state, c.idx, 0, t.kit.call c.sym⟩)
+  /-- `c.sym` resolves to `c.callee` -/
+  symAddr : c.code.placement.symbolAddr c.sym = some c.callee
+  /-- `c.callee` is a C entry with meaning `c.meaning` -/
+  isC : t.cCall c.code.env c.callee = some c.meaning
+  /-- hidden-result flag agrees with `c.isHidden` -/
+  hiddenEq : t.cHiddenAt c.code.env c.callee = c.isHidden
+  /-- `sp` holds `c.sp` -/
+  spAt : t.regs c.state t.sp = some c.sp
+  /-- `sp` is 16-byte aligned -/
+  aligned : c.sp.toNat % 16 = 0
+  /-- arguments lie in ABI registers and stack slots -/
+  argsAt : t.ArgsAt c.isHidden c.state c.sp c.args
+  /-- Lin's memory views machine memory modulo hidden and return bytes -/
+  view :
+    MemView c.linMem (t.mem c.state)
+      (fun a => c.hidden a || inRange (c.sp.toNat - t.retBytes) t.retBytes a)
+  /-- `c.meaning` produces `c.outcome` on `c.linMem` -/
+  meaningOk : c.meaning (t.world c.state) c.args c.linMem = some c.outcome
+
+/-- Bundled C-call stepping core theorem for `FixedSteps`. -/
+private theorem ccall_step_at (s : FixedSteps isa) (c : CCallSite t) (ready : CCallReady c) :
+    ∃ next,
+      t.step c.code.env c.state = some next ∧
+        t.ExitOk c.state (c.sp - BitVec.ofNat t.wordBits t.retBytes) (c.code.addr (c.idx + 1))
+          t.retBytes c.hidden (if c.isHidden then { c.outcome with results := [] } else c.outcome)
+          next := by
+  obtain ⟨hstep, htarget⟩ := s.step_callMach ready.at_ ready.symAddr
+  have hisC := ready.isC
   rw [s.cc.cCall_eq, Option.map_eq_some_iff] at hisC
   obtain ⟨entry, hentry, hmeaningEq⟩ := hisC
-  rw [← hmeaningEq] at hmeaning
+  have hmeaning :
+    cCallMeaning (t.oracle c.code.env) entry (t.world c.state) c.args c.linMem =
+      some c.outcome := by
+    rw [hmeaningEq]
+    exact ready.meaningOk
   obtain ⟨count, -⟩ :=
-    cCallMeaning_arity ⟨t.oracle env, entry, t.world state, args, linMem⟩ hmeaning
+    cCallMeaning_arity ⟨t.oracle c.code.env, entry, t.world c.state, c.args, c.linMem⟩ hmeaning
   obtain ⟨machOut, machine, -⟩ :=
-    SelTarget.cCallMeaning_view (c := ⟨t.oracle env, entry, t.world state, args, linMem⟩) (target :=
-      ⟨t.mem state, fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a⟩) hview
-      hmeaning
-  have hiddenEq : entry.hiddenResult = isHidden := by
+    SelTarget.cCallMeaning_view (c :=
+      ⟨t.oracle c.code.env, entry, t.world c.state, c.args, c.linMem⟩) (target :=
+      ⟨t.mem c.state, fun a => c.hidden a || inRange (c.sp.toNat - t.retBytes) t.retBytes a⟩)
+      ready.view hmeaning
+  have hiddenEq : entry.hiddenResult = c.isHidden := by
+    have hhid := ready.hiddenEq
     rw [s.cc.cHiddenAt_eq, hentry] at hhid
     exact hhid
-  let resMach := if isHidden then { machOut with results := [] } else machOut
+  let resMach := if c.isHidden then { machOut with results := [] } else machOut
   let exitCtx : SelTarget.CCallExitCtx t :=
-    ⟨t.oracle env, entry, state, s.cc.returned state resMach (code.addr (idx + 1)), sp,
-      code.addr (idx + 1), args, linMem, hidden, outcome, machOut⟩
+    ⟨t.oracle c.code.env, entry, c.state, s.cc.returned c.state resMach (c.code.addr (c.idx + 1)),
+      c.sp, c.code.addr (c.idx + 1), c.args, c.linMem, c.hidden, c.outcome, machOut⟩
   have exitBase : SelTarget.CCallExitBase t exitCtx :=
-    { view := hview, called := hmeaning, machine, pc := s.cc.returned_pc state resMach _,
-      running := (s.cc.returned_exitStatus state resMach _).trans hrun,
-      spKept := (s.cc.returned_sp state resMach _).trans hsp,
-      kept := s.cc.returned_kept state resMach _,
+    { view := ready.view, called := hmeaning, machine, pc := s.cc.returned_pc c.state resMach _,
+      running := (s.cc.returned_exitStatus c.state resMach _).trans ready.at_.running,
+      spKept := (s.cc.returned_sp c.state resMach _).trans ready.spAt,
+      kept := s.cc.returned_kept c.state resMach _,
       world := by
         rw [s.cc.returned_world]
-        cases isHidden <;> rfl
+        cases h : c.isHidden <;> simp [resMach, exitCtx, h]
       mem := by
         rw [s.cc.returned_mem]
-        cases isHidden <;> rfl
-      defined := s.cc.returned_undef state resMach _ }
+        cases h : c.isHidden <;> simp [resMach, exitCtx, h]
+      defined := s.cc.returned_undef c.state resMach _ }
   refine
-    ⟨s.cc.returned state resMach (code.addr (idx + 1)),
+    ⟨s.cc.returned c.state resMach (c.code.addr (c.idx + 1)),
       hstep.trans
-        (s.exec_c env state (code.addr (idx + 1)) callee _ sp isHidden entry args machOut htarget
-          hentry hiddenEq count hsp halign hargs machine),
+        (s.exec_c ⟨c.code.env, c.state, c.code.addr (c.idx + 1), c.callee, _, c.sp⟩
+          ⟨c.isHidden, entry, c.args, machOut⟩
+          ⟨htarget, hentry, hiddenEq, count, ready.spAt, ready.aligned, ready.argsAt, machine⟩),
       ?_⟩
-  cases hhid' : isHidden
+  cases hhid' : c.isHidden
   · simp only [Bool.false_eq_true, ite_false]
     refine SelTarget.ExitOk.of_cCall t s.cc.noRet exitBase fun j h h' => ?_
-    simpa [exitCtx, resMach, hhid'] using s.cc.returned_results state machOut _ j h h'
+    simpa [exitCtx, resMach, hhid'] using s.cc.returned_results c.state machOut _ j h h'
   · simp only [ite_true]
     exact SelTarget.ExitOk.of_cCallHidden t s.cc.noRet exitBase
 
-/-- Return-instruction stepping from `FixedSteps`. -/
-public theorem ret_step (s : FixedSteps isa) :
-    ∀ env placement instrs asm state idx retAddr (sp : BitVec t.wordBits),
-      t.Placed env placement instrs asm (t.mem state) →
-        instrs[idx]? = some t.kit.ret →
-        t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
-        t.exitStatus state = none →
-        t.retAt state retAddr →
-        t.regs state t.sp = some sp →
-        ∃ next, t.step env state = some next ∧ RetPost t state retAddr sp next := by
-  intro env placement instrs asm state idx retAddr sp placed hget hpc hrun hret hsp
+/-- Target-code site `(code, state, idx)` for a single placed instruction step in `FixedSteps`.
+This is data. -/
+private structure StepAt (t : SelTarget) where
+  /-- placed code bundle -/
+  code : FixedIsa.Code t
+  /-- machine state before the step -/
+  state : t.State
+  /-- index of the instruction being stepped -/
+  idx : Nat
+
+/-- Bundled return-instruction stepping core theorem for `FixedSteps`. -/
+private theorem ret_step_at (s : FixedSteps isa) {at_ : StepAt t} {retAddr sp : BitVec t.wordBits}
+    (atEv : FixedIsa.At (site := ⟨at_.code, at_.state, at_.idx, 0, t.kit.ret⟩))
+    (hret : t.retAt at_.state retAddr) (hsp : t.regs at_.state t.sp = some sp) :
+    ∃ next, t.step at_.code.env at_.state = some next ∧ RetPost t at_.state retAddr sp next := by
   have hstep :=
-    isa.step_single (site := ⟨⟨env, placement, instrs, asm⟩, state, idx, 0, t.kit.ret⟩)
-      ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ rfl
-      (s.ret_asm instrs asm.labels _).1 (s.ret_asm instrs asm.labels _).2
+    isa.step_single atEv rfl (s.ret_asm at_.code.instrs at_.code.asm.labels _).1
+      (s.ret_asm at_.code.instrs at_.code.asm.labels _).2
   rw [s.exec_ret _ _ _ retAddr hret] at hstep
   refine
-    ⟨t.withPc state retAddr, hstep, s.laws.pc_withPc state retAddr, ?_, fun r _ =>
-      congrFun (s.laws.regs_withPc state retAddr) r, s.laws.mem_withPc state retAddr,
-      s.laws.undef_withPc state retAddr, s.laws.world_withPc state retAddr,
-      (s.laws.exitStatus_withPc state retAddr).trans hrun⟩
+    ⟨t.withPc at_.state retAddr, hstep, s.laws.pc_withPc at_.state retAddr, ?_, fun reg _ =>
+      congrFun (s.laws.regs_withPc at_.state retAddr) reg, s.laws.mem_withPc at_.state retAddr,
+      s.laws.undef_withPc at_.state retAddr, s.laws.world_withPc at_.state retAddr,
+      (s.laws.exitStatus_withPc at_.state retAddr).trans atEv.running⟩
   rw [s.laws.regs_withPc, s.cc.noRet]
   simpa using hsp
 
-/-- Direct non-C call stepping from `FixedSteps`. -/
-public theorem call_step (s : FixedSteps isa) :
-    ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits),
-      t.Placed env placement instrs asm (t.mem state) →
-        instrs[idx]? = some (t.kit.call sym) →
-        t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
-        t.exitStatus state = none →
-        placement.symbolAddr sym = some callee →
-        t.cCall env callee = none →
-        t.regs state t.sp = some sp →
-        sp.toNat % 16 = 0 →
-        t.retBytes ≤ sp.toNat →
-        (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
-        (∀ a, t.undef state a = false) →
-        ∃ next,
-          t.step env state = some next ∧
-            CallPost t state callee sp (SelTarget.codeAddr placement asm (idx + 1) t.wordBits)
-              next := by
-  intro env placement instrs asm state idx sym callee sp placed hget hpc hrun hsym hnoC hsp _align
-    _room _wr _undef
-  let code : FixedIsa.Code t := ⟨env, placement, instrs, asm⟩
-  obtain ⟨hstep, htarget⟩ :=
-    s.step_callMach (code := code)
-      ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ hsym
-  have hce : s.cc.cEntryAt env callee = none := by
+/-- Preconditions for stepping a placed non-C call at `pos`. This is proof-only evidence. -/
+private structure CallReady {t : SelTarget} (pos : StepAt t) (sym : String) (callee : Nat)
+    (sp : BitVec t.wordBits) : Prop where
+  /-- placed code positioned at `t.kit.call sym` -/
+  at_ : FixedIsa.At (site := ⟨pos.code, pos.state, pos.idx, 0, t.kit.call sym⟩)
+  /-- `sym` resolves to `callee` -/
+  symAddr : pos.code.placement.symbolAddr sym = some callee
+  /-- `callee` is not a C entry -/
+  noC : t.cCall pos.code.env callee = none
+  /-- `sp` holds `sp` -/
+  spAt : t.regs pos.state t.sp = some sp
+
+/-- Bundled non-C call stepping core theorem for `FixedSteps`. -/
+private theorem call_step_at (s : FixedSteps isa) {at_ : StepAt t} {sym : String} {callee : Nat}
+    {sp : BitVec t.wordBits} (ready : CallReady at_ sym callee sp) :
+    ∃ next,
+      t.step at_.code.env at_.state = some next ∧
+        CallPost t at_.state callee sp (at_.code.addr (at_.idx + 1)) next := by
+  obtain ⟨hstep, htarget⟩ := s.step_callMach ready.at_ ready.symAddr
+  have hce : s.cc.cEntryAt at_.code.env callee = none := by
+    have hnoC := ready.noC
     rw [s.cc.cCall_eq, Option.map_eq_none_iff] at hnoC
     exact hnoC
   obtain ⟨next, hexec, out⟩ :=
-    s.exec_nonC env state (code.addr (idx + 1)) callee _ sp htarget (nextPc_aligned isa placed idx)
-      hce hrun hsp
-  exact ⟨next, hstep.trans hexec, out⟩
+    s.exec_nonC ⟨at_.code.env, at_.state, at_.code.addr (at_.idx + 1), callee, _, sp⟩
+      ⟨htarget, nextPc_aligned isa ready.at_.placed at_.idx, hce, ready.at_.running, ready.spAt⟩
+  exact ⟨next, hstep.trans hexec, out.toPost⟩
 
-/-- Linux generic-syscall trap stepping from `FixedSteps`. -/
-public theorem trap_step (s : FixedSteps isa) :
-    ∀ env placement instrs asm state idx vals outcome,
-      t.Placed env placement instrs asm (t.mem state) →
-        instrs[idx]? = some t.kit.trap →
-        t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
-        t.exitStatus state = none →
-        t.trapReady state vals →
-        (∀ a, t.undef state a = false) →
-        (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
-        ∃ next,
-          t.step env state = some next ∧
-            TrapNextPost t state vals outcome
-              (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) next := by
-  intro env placement instrs asm state idx vals outcome placed hget hpc hrun hready _ hperf
+/-- Target-code site and syscall arguments/outcome for a Linux trap step in `FixedSteps`. This is
+data. -/
+private structure TrapData (t : SelTarget) where
+  /-- placed code site of the trap instruction -/
+  at_ : StepAt t
+  /-- syscall number and argument words -/
+  vals : List (BitVec t.wordBits)
+  /-- syscall outcome returned by the environment -/
+  outcome : CallOutcome t.wordBits
+
+/-- Bundled Linux syscall trap stepping core theorem for `FixedSteps`. -/
+private theorem trap_step_at (s : FixedSteps isa) {tr : TrapData t}
+    (atEv : FixedIsa.At (site := ⟨tr.at_.code, tr.at_.state, tr.at_.idx, 0, t.kit.trap⟩))
+    (hready : t.trapReady tr.at_.state tr.vals)
+    (hperf :
+      (t.syscalls tr.at_.code.env).perform (t.oracle tr.at_.code.env) (t.world tr.at_.state)
+          (t.mem tr.at_.state) tr.vals =
+        some tr.outcome) :
+    ∃ next,
+      t.step tr.at_.code.env tr.at_.state = some next ∧
+        TrapNextPost t tr.at_.state tr.vals tr.outcome (tr.at_.code.addr (tr.at_.idx + 1))
+          next := by
+  rcases tr with ⟨at_, vals, outcome⟩
   obtain ⟨number, rest, hTail⟩ :=
-    SyscallAbi.ready_of ⟨s.abi, t.regs state, vals⟩ s.isGeneric (s.trapReady_eq state vals hready)
+    SyscallAbi.ready_of ⟨s.abi, t.regs at_.state, vals⟩ s.isGeneric
+      (s.trapReady_eq at_.state vals hready)
   cases hTail.1
   let effect : SyscallEffect t.wordBits :=
     { result := outcome.results.headD 0, mem := outcome.mem, world := outcome.world,
       exitStatus :=
         if linuxSyscallExits number.toNat then some ((rest.headD 0).toNat % 256) else none }
   have hsys :
-    s.abi.perform (t.syscalls env) (t.oracle env)
-        { regs := t.regs state, mem := t.mem state, world := t.world state } =
+    s.abi.perform (t.syscalls at_.code.env) (t.oracle at_.code.env)
+        { regs := t.regs at_.state, mem := t.mem at_.state, world := t.world at_.state } =
       some effect :=
     SyscallAbi.perform_ready (call :=
-      ⟨s.abi, t.syscalls env, t.oracle env,
-        { regs := t.regs state, mem := t.mem state, world := t.world state }⟩)
+      ⟨s.abi, t.syscalls at_.code.env, t.oracle at_.code.env,
+        { regs := t.regs at_.state, mem := t.mem at_.state, world := t.world at_.state }⟩)
       (inv := ⟨number, rest, outcome⟩) hTail.2 hperf
-  let code : FixedIsa.Code t := ⟨env, placement, instrs, asm⟩
   have hstep :=
-    isa.step_single (site := ⟨code, state, idx, 0, t.kit.trap⟩)
-      ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ rfl
-      (s.trap_asm instrs asm.labels _).1 (s.trap_asm instrs asm.labels _).2
-  rw [s.exec_trap env state (code.addr (idx + 1)) effect hsys] at hstep
-  have hf := s.afterTrap_fields state effect (code.addr (idx + 1))
+    isa.step_single atEv rfl (s.trap_asm at_.code.instrs at_.code.asm.labels _).1
+      (s.trap_asm at_.code.instrs at_.code.asm.labels _).2
+  rw [s.exec_trap at_.code.env at_.state (at_.code.addr (at_.idx + 1)) effect hsys] at hstep
+  have hf := s.afterTrap_fields at_.state effect (at_.code.addr (at_.idx + 1))
   refine
-    ⟨s.afterTrap state effect (code.addr (idx + 1)), hstep, hf.1, hf.2.1, fun hexit => ?_,
-      fun hnoExit => ?_⟩
+    ⟨s.afterTrap at_.state effect (at_.code.addr (at_.idx + 1)), hstep, hf.sp, hf.world,
+      fun hexit => ?_, fun hnoExit => ?_⟩
   · simp only [List.headD_cons] at hexit
-    rw [hf.2.2.1]
+    rw [hf.exitStatus]
     simp [effect, hexit]
   · simp only [List.headD_cons] at hnoExit
     have heff : effect = ⟨outcome.results.headD 0, outcome.mem, outcome.world, none⟩ := by
       simp [effect, hnoExit]
     rw [heff]
     have hf0 :=
-      s.afterTrap_fields state ⟨outcome.results.headD 0, outcome.mem, outcome.world, none⟩
-        (code.addr (idx + 1))
+      s.afterTrap_fields at_.state ⟨outcome.results.headD 0, outcome.mem, outcome.world, none⟩
+        (at_.code.addr (at_.idx + 1))
     obtain ⟨final, hexec, hrest⟩ :=
-      s.trapPost_exec state outcome (code.addr (idx + 1))
+      s.trapPost_exec at_.state outcome (at_.code.addr (at_.idx + 1))
         (perform_results (c :=
-          ⟨t.syscalls env, t.oracle env, t.world state, t.mem state, number :: rest⟩) hperf)
-    refine ⟨hf0.2.2.1, hf0.2.2.2, final, ?_, hrest.2⟩
+          ⟨t.syscalls at_.code.env, t.oracle at_.code.env, t.world at_.state, t.mem at_.state,
+            number :: rest⟩)
+          hperf)
+    refine ⟨hf0.exitStatus, hf0.pc, final, ?_, hrest.2.toPost⟩
     rw [s.trapPost_ok.1]
     exact
       SelTarget.Straight.cons s.trapPostInstr [] _ final final s.trapPost_ok.2 hexec hrest.1
         (.nil _)
+
+/-- Type of `FixedSteps.ccall_step_for` matching `RV.ccall_step_aux`. -/
+public abbrev CCallStepFor (t : SelTarget) (isHidden : Bool) : Prop :=
+  ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits) meaning args linMem
+    hidden outcome,
+    t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some (t.kit.call sym) →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      placement.symbolAddr sym = some callee →
+      t.cCall env callee = some meaning →
+      t.cHiddenAt env callee = isHidden →
+      t.regs state t.sp = some sp →
+      sp.toNat % 16 = 0 →
+      t.ArgsAt isHidden state sp args →
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
+      meaning (t.world state) args linMem = some outcome →
+      ∃ next,
+        t.step env state = some next ∧
+          t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
+            (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) t.retBytes hidden
+            (if isHidden then { outcome with results := [] } else outcome) next
+
+/-- Direct and hidden-result C-call stepping adapter from `FixedSteps`. -/
+public theorem ccall_step_for (s : FixedSteps isa) (isHidden : Bool) : CCallStepFor t isHidden :=
+  fun env placement instrs asm state idx sym callee sp meaning args linMem hidden outcome placed
+    hget hpc hrun hsym hisC hhid hsp halign hargs hview hmeaning =>
+  s.ccall_step_at
+    ⟨⟨env, placement, instrs, asm⟩, state, idx, sym, callee, sp, isHidden, meaning, args, linMem,
+      hidden, outcome⟩
+    ⟨⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩, hsym,
+      hisC, hhid, hsp, halign, hargs, hview, hmeaning⟩
+
+/-- Type of `SelTarget.Patterns.ccall_step`. -/
+public abbrev CCallStep (t : SelTarget) : Prop :=
+  ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits) meaning args linMem
+    hidden outcome,
+    t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some (t.kit.call sym) →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      placement.symbolAddr sym = some callee →
+      t.cCall env callee = some meaning →
+      (t.kit.conv.hiddenArgs.isSome → t.cHiddenAt env callee = false) →
+      t.regs state t.sp = some sp →
+      sp.toNat % 16 = 0 →
+      t.retBytes ≤ sp.toNat →
+      (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
+      (∀ a, t.undef state a = false) →
+      (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
+      t.ArgsAt false state sp args →
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
+      meaning (t.world state) args linMem = some outcome →
+      ∃ next,
+        t.step env state = some next ∧
+          t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
+            (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) t.retBytes hidden outcome next
+
+/-- Direct C-call stepping adapter for `SelTarget.Patterns.ccall_step`. -/
+public theorem ccall_step (s : FixedSteps isa) : CCallStep t :=
+  fun env placement instrs asm state idx sym callee sp meaning args linMem hidden outcome placed
+    hget hpc hrun hsym hisC hnotHid hsp halign _room _wr _undef _kept hargs hview hmeaning =>
+  s.ccall_step_for false env placement instrs asm state idx sym callee sp meaning args linMem hidden
+    outcome placed hget hpc hrun hsym hisC (hnotHid s.hasHiddenArgs) hsp halign hargs hview hmeaning
+
+/-- Type of `SelTarget.Patterns.hccall_step`. -/
+public abbrev HCCallStep (t : SelTarget) : Prop :=
+  ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits) meaning args linMem
+    hidden outcome,
+    t.kit.conv.hiddenArgs.isSome →
+      t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some (t.kit.call sym) →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      placement.symbolAddr sym = some callee →
+      t.cCall env callee = some meaning →
+      t.cHiddenAt env callee = true →
+      t.regs state t.sp = some sp →
+      sp.toNat % 16 = 0 →
+      t.retBytes ≤ sp.toNat →
+      (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
+      (∀ a, t.undef state a = false) →
+      (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
+      t.ArgsAt true state sp args →
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
+      meaning (t.world state) args linMem = some outcome →
+      ∃ next,
+        t.step env state = some next ∧
+          t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
+            (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) t.retBytes hidden
+            { outcome with results := [] } next
+
+/-- Hidden-result C-call stepping adapter for `SelTarget.Patterns.hccall_step`. -/
+public theorem hccall_step (s : FixedSteps isa) : HCCallStep t :=
+  fun env placement instrs asm state idx sym callee sp meaning args linMem hidden outcome _hasHid
+    placed hget hpc hrun hsym hisC hhid hsp halign _room _wr _undef _kept hargs hview hmeaning =>
+  s.ccall_step_for true env placement instrs asm state idx sym callee sp meaning args linMem hidden
+    outcome placed hget hpc hrun hsym hisC hhid hsp halign hargs hview hmeaning
+
+/-- Type of `SelTarget.Patterns.ret_step`. -/
+public abbrev RetStep (t : SelTarget) : Prop :=
+  ∀ env placement instrs asm state idx retAddr (sp : BitVec t.wordBits),
+    t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some t.kit.ret →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      t.retAt state retAddr →
+      t.regs state t.sp = some sp →
+      ∃ next, t.step env state = some next ∧ RetPost t state retAddr sp next
+
+/-- Return-instruction stepping adapter for `SelTarget.Patterns.ret_step`. -/
+public theorem ret_step (s : FixedSteps isa) : RetStep t :=
+  fun env placement instrs asm state idx retAddr sp placed hget hpc hrun hret hsp =>
+  s.ret_step_at (at_ := ⟨⟨env, placement, instrs, asm⟩, state, idx⟩)
+    ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ hret hsp
+
+/-- Type of `SelTarget.Patterns.call_step`. -/
+public abbrev CallStep (t : SelTarget) : Prop :=
+  ∀ env placement instrs asm state idx sym callee (sp : BitVec t.wordBits),
+    t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some (t.kit.call sym) →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      placement.symbolAddr sym = some callee →
+      t.cCall env callee = none →
+      t.regs state t.sp = some sp →
+      sp.toNat % 16 = 0 →
+      t.retBytes ≤ sp.toNat →
+      (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
+      (∀ a, t.undef state a = false) →
+      ∃ next,
+        t.step env state = some next ∧
+          CallPost t state callee sp (SelTarget.codeAddr placement asm (idx + 1) t.wordBits) next
+
+/-- Direct non-C call stepping adapter for `SelTarget.Patterns.call_step`. -/
+public theorem call_step (s : FixedSteps isa) : CallStep t :=
+  fun env placement instrs asm state idx sym callee sp placed hget hpc hrun hsym hnoC hsp _align
+    _room _wr _undef =>
+  s.call_step_at (at_ := ⟨⟨env, placement, instrs, asm⟩, state, idx⟩)
+    ⟨⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩, hsym,
+      hnoC, hsp⟩
+
+/-- Type of `SelTarget.Patterns.trap_step`. -/
+public abbrev TrapStep (t : SelTarget) : Prop :=
+  ∀ env placement instrs asm state idx vals outcome,
+    t.Placed env placement instrs asm (t.mem state) →
+      instrs[idx]? = some t.kit.trap →
+      t.pc state = SelTarget.codeAddr placement asm idx t.wordBits →
+      t.exitStatus state = none →
+      t.trapReady state vals →
+      (∀ a, t.undef state a = false) →
+      (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
+      ∃ next,
+        t.step env state = some next ∧
+          TrapNextPost t state vals outcome (SelTarget.codeAddr placement asm (idx + 1) t.wordBits)
+            next
+
+/-- Linux generic-syscall trap stepping adapter for `SelTarget.Patterns.trap_step`. -/
+public theorem trap_step (s : FixedSteps isa) : TrapStep t :=
+  fun env placement instrs asm state idx vals outcome placed hget hpc hrun hready _undef hperf =>
+  s.trap_step_at (tr := ⟨⟨⟨env, placement, instrs, asm⟩, state, idx⟩, vals, outcome⟩)
+    ⟨placed, hrun, by simpa [FixedIsa.Code.addrAt, SelTarget.codeAddr] using hpc, hget⟩ hready hperf
 
 end FixedSteps
 
@@ -2196,11 +2539,121 @@ public theorem genericSyscallSetup_noLabels {t : SelTarget} {argRegs : List t.Re
     exact hmove m.dst m.src instr hm' l hctl
   · exact hnum parts.native instr h2 l hctl
 
+/-- Shared site, binary inputs, and destination location for two-operand body patterns. This is
+data. -/
+public structure BinSite (t : SelTarget) where
+  /-- selection site holding context, pc, frame base, destination spot, and state -/
+  site : t.PatSite
+  /-- left and right source operands and their evaluated words -/
+  inputs : t.BinInputs
+  /-- Lin destination location written by the pattern -/
+  dst : Lin.Loc t.Reg
+
+/-- Shared load-store destination preconditions for body patterns writing to `loc`. This is
+proof-only evidence. -/
+public structure BodyDstReady (t : SelTarget) (site : t.PatSite) (loc : Lin.Loc t.Reg) : Prop where
+  /-- `site.dst` is the spot for `loc` -/
+  dstEq : site.dst = site.ctx.spot loc
+  /-- `site.state` lies in the function body -/
+  body : t.InBody site.base site.ctx.frame.stackBytes site.state
+  /-- `loc` is accepted by the frame -/
+  locOk : t.LocOk site.ctx.frame loc
+
+/-- Shared memory-load data inputs for `load_runs` patterns. This is data. -/
+public structure LoadTask (t : SelTarget) where
+  /-- selection site holding context, pc, frame base, destination spot, and state -/
+  site : t.PatSite
+  /-- width of the loaded value -/
+  width : Flat.Width
+  /-- byte offset added to the base address -/
+  offset : Nat
+  /-- base address operand -/
+  addr : Lin.Operand (Lin.Loc t.Reg)
+  /-- selected instruction sequence -/
+  code : List t.Instr
+  /-- evaluated base address word -/
+  addrVal : BitVec t.wordBits
+  /-- word read from memory -/
+  value : BitVec t.wordBits
+
+/-- Shared memory-load preconditions for `load_runs` patterns. This is proof-only evidence. -/
+public structure LoadReady {t : SelTarget} (task : LoadTask t) : Prop where
+  /-- the address operand is accepted by the frame -/
+  addrOk : t.OperandOk task.site.ctx.frame task.addr
+  /-- the address operand evaluates to `task.addrVal` -/
+  addrHeld : t.srcValue task.site.state (task.site.ctx.src task.addr) = some task.addrVal
+  /-- loading `task.width` bytes at `effectiveAddr task.addrVal task.offset` yields `task.value` -/
+  loaded :
+    loadWord t.wordBits (t.mem task.site.state) task.width.bytes
+        (effectiveAddr task.addrVal task.offset) =
+      some task.value
+
+/-- Shared memory-store data inputs for `store_runs` patterns. This is data. -/
+public structure StoreTask (t : SelTarget) where
+  /-- selection site holding context, frame base, and entry state -/
+  site : t.PatSite
+  /-- width of the stored value -/
+  width : Flat.Width
+  /-- byte offset added to the base address -/
+  offset : Nat
+  /-- base address operand -/
+  addr : Lin.Operand (Lin.Loc t.Reg)
+  /-- stored value operand -/
+  src : Lin.Operand (Lin.Loc t.Reg)
+  /-- selected instruction sequence -/
+  code : List t.Instr
+  /-- evaluated base address word -/
+  addrVal : BitVec t.wordBits
+  /-- evaluated stored value word -/
+  val : BitVec t.wordBits
+  /-- resulting memory after the store -/
+  mem : Memory
+
+/-- Shared memory-store preconditions for `store_runs` patterns. This is proof-only evidence. -/
+public structure StoreReady {t : SelTarget} (task : StoreTask t) : Prop where
+  /-- `task.site.state` lies in the function body -/
+  body : t.InBody task.site.base task.site.ctx.frame.stackBytes task.site.state
+  /-- the address operand is accepted by the frame -/
+  addrOk : t.OperandOk task.site.ctx.frame task.addr
+  /-- the stored value operand is accepted by the frame -/
+  srcOk : t.OperandOk task.site.ctx.frame task.src
+  /-- the address operand evaluates to `task.addrVal` -/
+  addrHeld : t.srcValue task.site.state (task.site.ctx.src task.addr) = some task.addrVal
+  /-- the stored value operand evaluates to `task.val` -/
+  srcHeld : t.srcValue task.site.state (task.site.ctx.src task.src) = some task.val
+  /-- storing `task.width` bytes of `task.val` at `effectiveAddr task.addrVal task.offset` yields
+  `task.mem` -/
+  stored :
+    storeWord (t.mem task.site.state) task.width.bytes (effectiveAddr task.addrVal task.offset)
+        task.val =
+      some task.mem
+
+/-- Shared load-store RISC scratch invariants for an extra `toReg` register `r`. This is
+proof-only evidence. -/
+public structure ExtraScratchOk (t : SelTarget) (clobbers : List t.Reg) (r : t.Reg) : Prop where
+  /-- `r` is a scratch register -/
+  inScratch : r ∈ t.kit.conv.scratch
+  /-- `r` lies in `clobbers` -/
+  inClobbers : r ∈ clobbers
+  /-- `r` is distinct from `t.kit.temp` -/
+  neTemp : r ≠ t.kit.temp
+  /-- `r` is distinct from `t.kit.moveScratch` -/
+  neMove : r ≠ t.kit.moveScratch
+
+/-- Shared load-store RISC register exclusion invariants for an allocatable or non-scratch
+register `r`. This is proof-only evidence. -/
+public structure AllocRegOk (t : SelTarget) (clobbers : List t.Reg) (r : t.Reg) : Prop where
+  /-- `r` is not `t.sp` -/
+  notSp : r ≠ t.sp
+  /-- `r` does not lie in `clobbers` -/
+  notClobber : r ∉ clobbers
+  /-- `r` is not a scratch register -/
+  notScratch : r ∉ t.kit.conv.scratch
+
 /-- Shared load-store RISC instruction-selection interface for a fixed-width `SelTarget`.
-Factoring `toReg`, scratch/clobber invariants, and `moveTo_runs` lets `operandOk_reg`,
-`srcValue_kept`, `toReg_not_mem`, `locOk_dst`, `toReg_lhs`, `toReg_two`, `finish_runs`, and
-`store_done` be proved once for AArch64, RV64, and RV32. This is a mix of data functions and
-proof-only laws. -/
+Factoring `toReg`, scratch/clobber invariants, and `moveTo_runs` lets `srcValue_kept`,
+`toReg_not_mem`, `locOk_dst`, `toReg_lhs`, `toReg_two`, `finish_runs`, and `store_done` be proved
+once for AArch64, RV64, and RV32. This is a mix of data functions and proof-only laws. -/
 public structure RiscSel (t : SelTarget) where
   /-- brings a source operand into a register using `scratch` for memory slots or immediates -/
   toReg : t.Reg → Src (Spot t.Reg) → InReg t.Reg t.Instr
@@ -2218,30 +2671,26 @@ public structure RiscSel (t : SelTarget) where
   temp_clobber : t.kit.temp ∈ clobbers
   /-- `t.kit.moveScratch` lies in `clobbers` -/
   move_clobber : t.kit.moveScratch ∈ clobbers
-  /-- every extra `toReg` scratch lies in `scratch` and `clobbers` and differs from `temp` and
-  `moveScratch` -/
-  extra_ok :
-    ∀ r ∈ toRegExtra, r ∈ t.kit.conv.scratch ∧ r ∈ clobbers ∧ r ≠ t.kit.temp ∧ r ≠ t.kit.moveScratch
+  /-- every extra `toReg` scratch satisfies `ExtraScratchOk` -/
+  extra_ok : ∀ r ∈ toRegExtra, ExtraScratchOk t clobbers r
   /-- every `clobbers` register is either scratch or reserved-and-non-`sp` -/
   clobber_ok : ∀ r ∈ clobbers, r ∈ t.kit.conv.scratch ∨ (r ∈ t.kit.conv.reserved ∧ r ≠ t.sp)
   /-- every scratch register lies in `clobbers` -/
   scratch_clobber : ∀ r ∈ t.kit.conv.scratch, r ∈ clobbers
   /-- `t.sp` is not in `clobbers` -/
   sp_not_clobber : t.sp ∉ clobbers
-  /-- no allocatable register is `sp`, in `clobbers`, or in `scratch` -/
-  alloc_ok : ∀ r ∈ t.kit.conv.allocatable, r ≠ t.sp ∧ r ∉ clobbers ∧ r ∉ t.kit.conv.scratch
+  /-- every allocatable register satisfies `AllocRegOk` -/
+  alloc_ok : ∀ r ∈ t.kit.conv.allocatable, AllocRegOk t clobbers r
   /-- no byte in the target model is ever undefined -/
   undef_false : ∀ state a, t.undef state a = false
   /-- `toReg` keeps a register operand in place with no code -/
   toReg_reg_loc : ∀ scratch r, toReg scratch (.loc (.reg r)) = ⟨[], r⟩
-  /-- `toReg` on a non-register operand chooses either `scratch` or a register outside `sp`,
-  `clobbers`, and `scratch` -/
+  /-- `toReg` on a non-register operand chooses either `scratch` or a register satisfying
+  `AllocRegOk` -/
   toReg_reg_other :
     ∀ scratch src,
       (∀ r, src ≠ .loc (.reg r)) →
-        (toReg scratch src).reg = scratch ∨
-          ((toReg scratch src).reg ≠ t.sp ∧
-            (toReg scratch src).reg ∉ clobbers ∧ (toReg scratch src).reg ∉ t.kit.conv.scratch)
+        (toReg scratch src).reg = scratch ∨ AllocRegOk t clobbers (toReg scratch src).reg
   /-- running `toReg scratch src` for `scratch ∈ {temp, moveScratch}` leaves `value` in
   `(toReg scratch src).reg`, writing only `toRegExtra ++ [scratch]` -/
   toReg_runs :
@@ -2279,7 +2728,7 @@ public def finish (rs : RiscSel t) (dst : Spot t.Reg) : List t.Instr :=
   t.kit.moveTo dst (.loc (.reg (rs.resultReg dst)))
 
 /-- Any register named by a valid Lin operand is allocatable. -/
-public theorem operandOk_reg (_rs : RiscSel t) {ctx : SelCtx t.Reg} {op : Lin.Operand (Loc t.Reg)}
+private theorem operandOk_reg (_rs : RiscSel t) {ctx : SelCtx t.Reg} {op : Lin.Operand (Loc t.Reg)}
     (ok : t.OperandOk ctx.frame op) :
     ∀ r, ctx.src op = .loc (.reg r) → r ∈ t.kit.conv.allocatable := fun r e => by
   rcases op with (r' | _) | _ <;> simp [SelCtx.src, SelCtx.spot] at e
@@ -2310,7 +2759,7 @@ public theorem srcValue_kept (rs : RiscSel t) {state next : t.State} {regs : Lis
 public theorem operand_apart (rs : RiscSel t) {ctx : SelCtx t.Reg} {op : Lin.Operand (Loc t.Reg)}
     (ok : t.OperandOk ctx.frame op) {regs : List t.Reg} (hsub : ∀ r ∈ regs, r ∈ rs.clobbers) :
     ∀ r, ctx.src op = .loc (.reg r) → r ∉ regs := fun r e mem =>
-  (rs.alloc_ok r (rs.operandOk_reg ok r e)).2.1 (hsub r mem)
+  (rs.alloc_ok r (rs.operandOk_reg ok r e)).notClobber (hsub r mem)
 
 /-- The register chosen by `rs.toReg scratch (ctx.src op)` lies outside any register list
 contained in `rs.clobbers ∪ {t.sp}` that excludes `scratch`. -/
@@ -2329,11 +2778,15 @@ public theorem toReg_not_mem (rs : RiscSel t) {ctx : SelCtx t.Reg} {op : Lin.Ope
       have hreg : (rs.toReg scratch (ctx.src op)).reg = r := by rw [hsrc, rs.toReg_reg_loc]
       rw [hreg] at mem hkind hne
       have ha := rs.alloc_ok r (rs.operandOk_reg ok r hsrc)
-      exact hkind.elim ha.2.1 ha.1
+      exact hkind.elim ha.notClobber ha.notSp
     | slot _ =>
-      exact (rs.toReg_reg_other scratch _ (by simp [hsrc])).elim hne fun h => hkind.elim h.2.1 h.1
+      exact
+        (rs.toReg_reg_other scratch _ (by simp [hsrc])).elim hne fun h =>
+          hkind.elim h.notClobber h.notSp
   | imm _ =>
-    exact (rs.toReg_reg_other scratch _ (by simp [hsrc])).elim hne fun h => hkind.elim h.2.1 h.1
+    exact
+      (rs.toReg_reg_other scratch _ (by simp [hsrc])).elim hne fun h =>
+        hkind.elim h.notClobber h.notSp
 
 /-- Properties of a valid Lin destination location's spot and result register. This is proof-only
 evidence. -/
@@ -2359,17 +2812,17 @@ public theorem locOk_dst (rs : RiscSel t) {ctx : SelCtx t.Reg} {loc : Loc t.Reg}
     have ha := rs.alloc_ok r ok
     exact
       { dstOk := .inl ok
-        resultNotSp := ha.1
+        resultNotSp := ha.notSp
         resultNotMove := by
           rintro rfl
-          exact ha.2.1 rs.move_clobber
+          exact ha.notClobber rs.move_clobber
         resultNotExtra := fun _ he => by
           rintro rfl
-          exact ha.2.1 (rs.extra_ok r he).2.1
-        spotNotSp := by simpa [SelCtx.spot, SelTarget.spotRegs] using ha.1
+          exact ha.notClobber (rs.extra_ok r he).inClobbers
+        spotNotSp := by simpa [SelCtx.spot, SelTarget.spotRegs] using ha.notSp
         notScratch := fun _ e => by
           cases e
-          exact ha.2.2 }
+          exact ha.notScratch }
   | stack n =>
     have hwb := rs.wordBytes_le
     have hdata := SelTarget.dataOffset_le ctx.frame
@@ -2385,7 +2838,7 @@ public theorem locOk_dst (rs : RiscSel t) {ctx : SelCtx t.Reg} {loc : Loc t.Reg}
           rw [h] at hcl
           exact rs.sp_not_clobber hcl
         resultNotMove := rs.temp_ne_move
-        resultNotExtra := fun e he => (rs.extra_ok e he).2.2.1.symm
+        resultNotExtra := fun e he => (rs.extra_ok e he).neTemp.symm
         spotNotSp := by simp [SelCtx.spot, SelTarget.spotRegs]
         notScratch := fun _ e => by cases e }
 
@@ -2411,7 +2864,7 @@ public theorem toReg_lhs (rs : RiscSel t) {site : t.PatSite} {inputs : t.BinInpu
   obtain ⟨next, run, lhsHeld⟩ := rs.toReg_runs body (.inl rfl) ops.lhsHeld
   have hsub : ∀ r ∈ rs.toRegExtra ++ [t.kit.temp], r ∈ rs.clobbers := fun r hr => by
     rcases List.mem_append.mp hr with he | ht
-    · exact (rs.extra_ok r he).2.1
+    · exact (rs.extra_ok r he).inClobbers
     · rw [List.mem_singleton.mp ht]
       exact rs.temp_clobber
   exact
@@ -2459,7 +2912,7 @@ public theorem toReg_two (rs : RiscSel t) (swap : Bool) {site : t.PatSite} {inpu
     · exact rs.temp_clobber
     · exact rs.move_clobber
   have h1Sub : ∀ r ∈ rs.toRegExtra ++ [first], r ∈ rs.clobbers := fun r hr =>
-    (List.mem_append.mp hr).elim (fun he => (rs.extra_ok r he).2.1) fun hf => by
+    (List.mem_append.mp hr).elim (fun he => (rs.extra_ok r he).inClobbers) fun hf => by
       rw [List.mem_singleton.mp hf]
       exact hcl first h1Or
   obtain ⟨mid, run1, lhsHeld1⟩ := rs.toReg_runs body h1Or ops.lhsHeld
@@ -2473,14 +2926,14 @@ public theorem toReg_two (rs : RiscSel t) (swap : Bool) {site : t.PatSite} {inpu
       (List.mem_append.mp hr).elim
         (fun he =>
           let hex := rs.extra_ok r he
-          ⟨.inl hex.2.1,
+          ⟨.inl hex.inClobbers,
             h1Or.elim
               (fun h => by
                 rw [h]
-                exact hex.2.2.1)
+                exact hex.neTemp)
               (fun h => by
                 rw [h]
-                exact hex.2.2.2)⟩)
+                exact hex.neMove)⟩)
         fun hs => by
         rw [List.mem_singleton.mp hs]
         exact ⟨.inl (hcl second h2Or), hne⟩

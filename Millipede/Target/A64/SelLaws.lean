@@ -165,7 +165,7 @@ public theorem codeStep {code : PlacedCode} {state : MachState} {pc : Nat} {next
     cases instr with
     | label l =>
       cases hstep
-      have hpc := fixedIsa.step_label_addr at_.placed at_.pcAt hget rfl
+      have hpc := fixedIsa.step_label_addr ⟨at_.placed, at_.pcAt, hget, rfl⟩
       exact
         ⟨0, by omega, by
           change some state = some { state with pc := code.addr (pc + 1) }
@@ -426,10 +426,104 @@ private abbrev fixedCCall : FixedCCall target where
         have e : target.kit.conv.results.length = 2 := rfl
         omega)
 
+/-- Non-C relative branch-and-link execution helper for `fixedSteps`. -/
+private theorem fixedSteps_exec_nonC (site : CallExecSite target)
+    (ready : NonCExecReady fixedCCall site) :
+    ∃ next,
+      fixedIsa.exec site.env site.state site.nextPc (.blRel site.delta) = some next ∧
+        CallStepOut target site.state site.callee site.sp site.nextPc next := by
+  have hnoC' : site.env.cEntryAt site.callee = none := ready.noC
+  have htarget' : site.state.pc + BitVec.ofInt 64 site.delta = BitVec.ofNat 64 site.callee :=
+    ready.target
+  refine
+    ⟨{ site.state.setReg .x30 site.nextPc with pc := BitVec.ofNat 64 site.callee }, ?_,
+      { pc := rfl
+        spAt := by simpa [target, MachState.setReg] using ready.spAt
+        retAt := by simp [MachState.setReg]
+        keptRegs := fun b r hr =>
+          ite_eq_right
+            (by
+              rintro rfl
+              revert hr
+              cases b <;> decide)
+        memBytes := fun _ _ => rfl
+        memRegions := rfl
+        defined := fun _ => rfl
+        world := rfl
+        running := ready.running }⟩
+  change exec site.env site.state site.nextPc (.blRel site.delta) = _
+  simp only [exec, htarget', MachEnv.cEntryAt_ofNat, hnoC']
+  rfl
+
+/-- C-call relative branch-and-link execution helper for `fixedSteps`. -/
+private theorem fixedSteps_exec_c (site : CallExecSite target) (c : CExecArgs target)
+    (ready : CExecReady fixedCCall site c) :
+    fixedIsa.exec site.env site.state site.nextPc (.blRel site.delta) =
+      some
+        (fixedCCall.returned site.state
+          (if c.isHidden then { c.machOut with results := [] } else c.machOut) site.nextPc) := by
+  let argRegs := if c.isHidden then cHiddenArgRegs else cArgRegs
+  obtain ⟨regs, stack⟩ :=
+    callC_args_at ready.argsAt (argRegs := argRegs) (readStack := fun j =>
+      site.state.load .w8 .sp (8 * j)) (by cases h : c.isHidden <;> simp [argRegs, h] <;> rfl)
+      (fun j => by
+        simp [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load, MachState.addr,
+          show site.state.regs .sp = some site.sp from ready.spAt, ready.aligned, Flat.Width.bytes,
+          target])
+  rw [ready.arity] at regs stack
+  change exec site.env site.state site.nextPc (.blRel site.delta) = _
+  simp only [exec,
+    show site.state.pc + BitVec.ofInt 64 site.delta = BitVec.ofNat 64 site.callee from ready.target,
+    MachEnv.cEntryAt_ofNat, show site.env.cEntryAt site.callee = some c.entry from ready.entryAt]
+  simp [callC, show site.state.regs .sp = some site.sp from ready.spAt, ready.aligned,
+    ready.hiddenEq, show (if c.isHidden then cHiddenArgRegs else cArgRegs) = argRegs from rfl, regs,
+    stack, List.take_append_drop,
+    show
+        cCallMeaning site.env.oracle c.entry site.state.world c.args site.state.mem = some c.machOut
+        from ready.meaning]
+
+/-- Post-`svc` result-move execution helper for `fixedSteps`. -/
+private theorem fixedSteps_trapPost_exec (state : MachState) (outcome : CallOutcome 64)
+    (nextPc : BitVec 64) (hres : outcome.results = [outcome.results.headD 0]) :
+    let after : MachState :=
+      { state.setReg .x0 (outcome.results.headD 0) with
+        pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
+    ∃ final,
+      target.exec after (.addImm scratch0 .x0 0) = some final ∧
+        target.regs final target.sp = target.regs after target.sp ∧
+        TrapContOut target state outcome final := by
+  let after : MachState :=
+    { state.setReg .x0 (outcome.results.headD 0) with
+      pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
+  refine
+    ⟨after.setReg scratch0 (outcome.results.headD 0), by
+      simp [target, execBasic, after, MachState.setReg], by
+      simp [target, after, MachState.setReg, scratch0],
+      { result := by
+          rw [hres]
+          simp [target, kit, scratch0, after, MachState.setReg]
+        keptRegs := fun r h1 h2 => by
+          have hne0 : r ≠ .x0 := by
+            rintro rfl
+            exact h1 (by decide)
+          have hne16 : r ≠ scratch0 := by
+            rintro rfl
+            exact h2 (by decide)
+          simp [after, MachState.setReg, hne16, hne0]
+        definedRegs := fun r hr => by
+          by_cases h16 : r = .x16 <;> by_cases h0 : r = .x0 <;>
+            simp [after, MachState.setReg, scratch0, h16, h0]
+          exact hr
+        mem := rfl
+        defined := fun _ => rfl
+        world := rfl
+        running := rfl }⟩
+
 /-- Unified return, call, C-call, and Linux syscall stepping instance for AArch64. -/
 public def fixedSteps : FixedSteps fixedIsa where
   laws := laws
   cc := fixedCCall
+  hasHiddenArgs := rfl
   retMach := .plain .ret
   ret_asm _ _ _ := ⟨rfl, rfl⟩
   exec_ret _ state _ retAddr hret := by
@@ -439,40 +533,8 @@ public def fixedSteps : FixedSteps fixedIsa where
   callMach := .blRel
   call_reloc _ _ _ := rfl
   reloc_field _ _ _ hok := call26_field hok
-  exec_nonC env state nextPc callee delta sp htarget _ hnoC hrun hsp := by
-    have hnoC' : env.cEntryAt callee = none := hnoC
-    have htarget' : state.pc + BitVec.ofInt 64 delta = BitVec.ofNat 64 callee := htarget
-    refine
-      ⟨{ state.setReg .x30 nextPc with pc := BitVec.ofNat 64 callee }, ?_, rfl, by
-        simpa [target, MachState.setReg] using hsp, by simp [MachState.setReg], fun b r hr =>
-        ite_eq_right
-          (by
-            rintro rfl
-            revert hr
-            cases b <;> decide),
-        fun _ _ => rfl, rfl, fun _ => rfl, rfl, hrun⟩
-    change exec env state nextPc (.blRel delta) = _
-    simp only [exec, htarget', MachEnv.cEntryAt_ofNat, hnoC']
-    rfl
-  exec_c env state nextPc callee delta sp isHidden entry args machOut htarget hentry hhidEq harity
-    hsp halign hargs
-    hmach := by
-    let argRegs := if isHidden then cHiddenArgRegs else cArgRegs
-    obtain ⟨regs, stack⟩ :=
-      callC_args_at hargs (argRegs := argRegs) (readStack := fun j => state.load .w8 .sp (8 * j))
-        (by cases isHidden <;> rfl)
-        (fun j => by
-          simp [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load,
-            MachState.addr, show state.regs .sp = some sp from hsp, halign, Flat.Width.bytes,
-            target])
-    rw [harity] at regs stack
-    change exec env state nextPc (.blRel delta) = _
-    simp only [exec, show state.pc + BitVec.ofInt 64 delta = BitVec.ofNat 64 callee from htarget,
-      MachEnv.cEntryAt_ofNat, show env.cEntryAt callee = some entry from hentry]
-    simp [callC, show state.regs .sp = some sp from hsp, halign, hhidEq,
-      show (if isHidden then cHiddenArgRegs else cArgRegs) = argRegs from rfl, regs, stack,
-      List.take_append_drop,
-      show cCallMeaning env.oracle entry state.world args state.mem = some machOut from hmach]
+  exec_nonC := fixedSteps_exec_nonC
+  exec_c := fixedSteps_exec_c
   abi := syscallAbi
   isGeneric := ⟨rfl, rfl, by decide⟩
   trapMach := .plain .svc
@@ -485,25 +547,6 @@ public def fixedSteps : FixedSteps fixedIsa where
   afterTrap_fields _ _ _ := ⟨by simp [target, MachState.setReg], rfl, rfl, rfl⟩
   trapPostInstr := .addImm scratch0 .x0 0
   trapPost_ok := ⟨rfl, rfl⟩
-  trapPost_exec state outcome nextPc hres := by
-    let after : MachState :=
-      { state.setReg .x0 (outcome.results.headD 0) with
-        pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
-    refine
-      ⟨after.setReg scratch0 (outcome.results.headD 0), by
-        simp [target, execBasic, after, MachState.setReg], by
-        simp [target, after, MachState.setReg, scratch0], by
-        rw [hres]
-        simp [target, kit, scratch0, after, MachState.setReg], fun r h1 h2 => by
-        have hne0 : r ≠ .x0 := by
-          rintro rfl
-          exact h1 (by decide)
-        have hne16 : r ≠ scratch0 := by
-          rintro rfl
-          exact h2 (by decide)
-        simp [after, MachState.setReg, hne16, hne0], fun r hr => by
-        by_cases h16 : r = .x16 <;> by_cases h0 : r = .x0 <;>
-          simp [after, MachState.setReg, scratch0, h16, h0]
-        exact hr, rfl, fun _ => rfl, rfl, rfl⟩
+  trapPost_exec := fixedSteps_trapPost_exec
 
 end Millipede.A64

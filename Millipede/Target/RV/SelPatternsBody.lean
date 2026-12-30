@@ -18,7 +18,8 @@ namespace Millipede.RV
 
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
-open Millipede.Backend (SelTarget Spot Src wordOf rol32_bitvec_64)
+open Millipede.Backend (SelTarget Spot Src wordOf rol32_bitvec_64 BinSite BodyDstReady LoadTask
+  LoadReady StoreTask StoreReady)
 open Millipede.Backend.SelTarget (PatSite BinInputs BinOperands BinOutcome BinDoneSite StraightBin
   StoreOut BranchData BranchOut)
 
@@ -27,38 +28,34 @@ open Millipede.Backend.SelTarget (PatSite BinInputs BinOperands BinOutcome BinDo
 /-- The result register of a valid Lin destination is writable (`≠ zero` and `≠ sp`). -/
 private theorem locOk_writable {spec : TargetSpec} {ctx : SelCtx} {loc : Loc Reg}
     (ok : spec.target.LocOk ctx.frame loc) : WritableReg (resultReg (ctx.spot loc)) := by
-  have props := (riscSel spec).locOk_dst ok
   cases loc with
   | reg r => exact ⟨(allocatable_ne ok).notZero, (allocatable_ne ok).notSp⟩
   | stack _ =>
-    exact ⟨by simp [Backend.SelCtx.spot, resultReg, scratch0], by simpa using props.resultNotSp⟩
+    exact
+      ⟨by simp [Backend.SelCtx.spot, resultReg, scratch0], by
+        simp [Backend.SelCtx.spot, resultReg, scratch0]⟩
 
 /-- Appends one register-register instruction to a straight run. -/
 private theorem Runs.thenReg {spec : TargetSpec} {pre : List (Instr spec.W)} {regs : List Reg}
     {state mid : MachState spec.xlen} (run : Runs spec pre regs [] state mid) :
-    ∀ (op : RegOp) (dst lhs rhs : Reg) {x y : BitVec spec.xlen},
-      mid.get lhs = some x →
-        mid.get rhs = some y →
-        dst ≠ .sp →
-        Runs spec (pre ++ [.reg op dst lhs rhs]) (regs ++ [dst]) [] state
-          (mid.setReg dst (RegOp.eval spec.xlen op x y)) :=
-  fun op dst lhs rhs _ _ hl hr hsp => run.append (Runs.reg op dst lhs rhs hl hr hsp)
+    ∀ {step : RegStep spec},
+      step.Ok mid →
+        Runs spec (pre ++ [.reg step.op step.dst step.lhs step.rhs]) (regs ++ [step.dst]) [] state
+          (mid.setReg step.dst (RegOp.eval spec.xlen step.op step.x step.y)) :=
+  fun ok => run.append (Runs.reg ok)
 
 /-- Appends one immediate instruction to a straight run. -/
 private theorem Runs.thenImm {spec : TargetSpec} {pre : List (Instr spec.W)} {regs : List Reg}
     {state mid : MachState spec.xlen} (run : Runs spec pre regs [] state mid) :
-    ∀ (op : ImmOp) (dst src : Reg) (imm : Int) {x : BitVec spec.xlen},
-      mid.get src = some x →
-        dst ≠ .sp →
-        Runs spec (pre ++ [.imm op dst src imm]) (regs ++ [dst]) [] state
-          (mid.setReg dst (ImmOp.eval spec.xlen op x imm)) :=
-  fun op dst src imm _ hs hsp => run.append (Runs.imm (step := ⟨op, dst, src, imm, _⟩) ⟨hs, hsp⟩)
+    ∀ {step : ImmStep spec},
+      step.Ok mid →
+        Runs spec (pre ++ [.imm step.op step.dst step.src step.imm]) (regs ++ [step.dst]) [] state
+          (mid.setReg step.dst (ImmOp.eval spec.xlen step.op step.srcVal step.imm)) :=
+  fun ok => run.append (Runs.imm ok)
 
 /-- Finishes any computation leaving `value` in `resultReg site.dst` into `StraightBin`. -/
 private theorem finish_site {spec : TargetSpec} {site : spec.target.PatSite} {loc : Loc Reg}
-    (dstEq : site.dst = site.ctx.spot loc)
-    (body : spec.target.InBody site.base site.ctx.frame.stackBytes site.state)
-    (locOk : spec.target.LocOk site.ctx.frame loc) :
+    (dst : BodyDstReady spec.target site loc) :
     ∀ {code : List (Instr spec.W)} {computed : MachState spec.xlen} {value : BitVec spec.xlen},
       Runs spec code [.t4, .t5, .t6, resultReg site.dst] [] site.state computed →
         computed.get (resultReg site.dst) = some value →
@@ -66,6 +63,12 @@ private theorem finish_site {spec : TargetSpec} {site : spec.target.PatSite} {lo
           StraightBin site (code ++ finishWith spec.xlen spec.nDigits spec.wordWidth site.dst) value
             next := by
   intro code computed value compute holds
+  have hres : (riscSel spec).resultReg site.dst = resultReg site.dst := by cases site.dst <;> rfl
+  have hfin :
+    (riscSel spec).finish site.dst = finishWith spec.xlen spec.nDigits spec.wordWidth site.dst := by
+    cases site.dst <;>
+      simp [Backend.RiscSel.finish, finishWith, Backend.RiscSel.resultReg, resultReg,
+        TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0]
   have regsOk :
     ∀ r ∈ [Reg.t4, .t5, .t6, resultReg site.dst],
       r ∈ spec.target.spotRegs site.dst ∨ r ∈ (riscSel spec).clobbers := by
@@ -75,11 +78,12 @@ private theorem finish_site {spec : TargetSpec} {site : spec.target.PatSite} {lo
     · exact .inr (by simp)
     · exact .inr (by simp)
     · exact .inr (by simp)
-    · simpa using (riscSel spec).resultReg_mem site.dst
-  simpa using
+    · rw [← hres]
+      exact (riscSel spec).resultReg_mem site.dst
+  simpa [hfin] using
     (riscSel spec).finish_runs (site := site) (task :=
       ⟨loc, code, [.t4, .t5, .t6, resultReg site.dst], computed, value⟩)
-      ⟨dstEq, body, locOk, compute, regsOk, by simpa using holds⟩
+      ⟨dst.dstEq, dst.body, dst.locOk, compute, regsOk, by simpa [hres] using holds⟩
 
 /-! ## Binary operations -/
 
@@ -137,14 +141,16 @@ private theorem divRem_runs {spec : TargetSpec} {op : BinOp} {drOp : RegOp}
   have toNat_zero : ∀ z : BitVec spec.xlen, z.toNat = 0 ↔ z = 0 := fun _ => by
     simp [BitVec.toNat_eq]
   have r1 :=
-    Runs.thenReg (Runs.nil (regs := []) req.state) drOp .t5 req.lhs req.rhs ready.lhsHeld
-      ready.rhsHeld (by decide)
+    Runs.thenReg (Runs.nil (regs := []) req.state) (step :=
+      ⟨drOp, .t5, req.lhs, req.rhs, req.lhsVal, req.rhsVal⟩) ⟨ready.lhsHeld, ready.rhsHeld, by simp⟩
   have r2 :=
-    Runs.thenReg r1 .sltu .t6 .zero req.rhs (y := req.rhsVal) (MachState.get_zero _)
-      (by simp [ready.rhsNotT5, ready.rhsHeld]) (by decide)
+    Runs.thenReg r1 (step := ⟨.sltu, .t6, .zero, req.rhs, 0, req.rhsVal⟩)
+      ⟨MachState.get_zero _, by simp [ready.rhsNotT5, ready.rhsHeld], by simp⟩
   have r3 :=
-    Runs.thenReg r2 .mul req.dst .t5 .t6 (x := RegOp.eval spec.xlen drOp req.lhsVal req.rhsVal)
-      (y := RegOp.eval spec.xlen .sltu 0 req.rhsVal) (by simp) (by simp) ready.dstWritable.notSp
+    Runs.thenReg r2 (step :=
+      ⟨.mul, req.dst, .t5, .t6, RegOp.eval spec.xlen drOp req.lhsVal req.rhsVal,
+        RegOp.eval spec.xlen .sltu 0 req.rhsVal⟩)
+      ⟨by simp, by simp, ready.dstWritable.notSp⟩
   refine ⟨_, r3.mono (by simp) (by simp), ?_⟩
   cases op <;> simp only [divRemOpOf, Option.some.injEq, reduceCtorEq] at hdr <;> subst hdr
   all_goals
@@ -191,48 +197,58 @@ private theorem rol32_val_32 {xlen : Nat} (hx : xlen = 32) (x y : BitVec xlen) :
     · simp [hik, show i < y.toNat % 32 by omega, show i + (32 - y.toNat % 32) < 32 by omega,
         Nat.add_comm (32 - y.toNat % 32) i]
 
+/-- Preconditions for the seven-instruction `rol32` shift core starting from `t4` and `rhs`. This
+is proof-only evidence. -/
+private structure Rol32CoreReady {spec : TargetSpec} (state : MachState spec.xlen)
+    (outReg rhs : Reg) (xVal rhsVal : BitVec spec.xlen) : Prop where
+  /-- `t4` holds `xVal` -/
+  t4Held : state.get .t4 = some xVal
+  /-- `rhs` holds `rhsVal` -/
+  rhsHeld : state.get rhs = some rhsVal
+  /-- `rhs` is distinct from `t5` -/
+  rhsNotT5 : rhs ≠ .t5
+  /-- `outReg` is writable -/
+  outW : WritableReg outReg
+
 /-- The seven shift-and-combine instructions of `rol32` start from `xVal` in `t4` and `rhsVal` in
 `rhs` and leave `(xVal <<< k) ||| (xVal >>> (32 - k))` in `outReg`. -/
 private theorem rol32_shift_core_runs {spec : TargetSpec} {state : MachState spec.xlen}
-    (outReg rhs : Reg) {xVal rhsVal : BitVec spec.xlen} :
-    state.get .t4 = some xVal →
-      state.get rhs = some rhsVal →
-        rhs ≠ .t5 →
-          WritableReg outReg →
-            let k : BitVec spec.xlen := rhsVal &&& BitVec.ofNat spec.xlen 31
-            let nk : BitVec spec.xlen := BitVec.ofNat spec.xlen 32 - k
-            ∃ next,
-              Runs spec
-                  [.imm .addi .t5 .zero 31, .reg .and .t5 rhs .t5, .imm .addi .t6 .zero 32,
-                    .reg .sub .t6 .t6 .t5, .reg .sll .t5 .t4 .t5, .reg .srl .t6 .t4 .t6,
-                    .reg .or outReg .t5 .t6]
-                  [.t5, .t6, outReg] [] state next ∧
-                next.get outReg =
-                  some
-                    ((xVal <<< (k.toNat % spec.xlen)) ||| (xVal >>> (nk.toNat % spec.xlen))) := by
-  intro t4Held rhsHeld rhsNotT5 outW
+    {xVal rhsVal : BitVec spec.xlen} (outReg rhs : Reg)
+    (ready : Rol32CoreReady state outReg rhs xVal rhsVal) :
+    let k : BitVec spec.xlen := rhsVal &&& BitVec.ofNat spec.xlen 31
+    let nk : BitVec spec.xlen := BitVec.ofNat spec.xlen 32 - k
+    ∃ next,
+      Runs spec
+          [.imm .addi .t5 .zero 31, .reg .and .t5 rhs .t5, .imm .addi .t6 .zero 32,
+            .reg .sub .t6 .t6 .t5, .reg .sll .t5 .t4 .t5, .reg .srl .t6 .t4 .t6,
+            .reg .or outReg .t5 .t6]
+          [.t5, .t6, outReg] [] state next ∧
+        next.get outReg =
+          some ((xVal <<< (k.toNat % spec.xlen)) ||| (xVal >>> (nk.toNat % spec.xlen))) := by
   let k : BitVec spec.xlen := rhsVal &&& BitVec.ofNat spec.xlen 31
   let nk : BitVec spec.xlen := BitVec.ofNat spec.xlen 32 - k
   have r1 :=
-    Runs.thenImm (Runs.nil (regs := []) state) .addi .t5 .zero 31 (MachState.get_zero _) (by decide)
+    Runs.thenImm (Runs.nil (regs := []) state) (step := ⟨.addi, .t5, .zero, 31, 0⟩)
+      ⟨MachState.get_zero _, by simp⟩
   have r2 :=
-    Runs.thenReg r1 .and .t5 rhs .t5 (x := rhsVal) (y := BitVec.ofNat spec.xlen 31)
-      (by simp [rhsNotT5, rhsHeld]) (by simp [ImmOp.eval]) (by decide)
-  have r3 := Runs.thenImm r2 .addi .t6 .zero 32 (MachState.get_zero _) (by decide)
+    Runs.thenReg r1 (step := ⟨.and, .t5, rhs, .t5, rhsVal, BitVec.ofNat spec.xlen 31⟩)
+      ⟨by simp [ready.rhsNotT5, ready.rhsHeld], by simp [ImmOp.eval], by simp⟩
+  have r3 := Runs.thenImm r2 (step := ⟨.addi, .t6, .zero, 32, 0⟩) ⟨MachState.get_zero _, by simp⟩
   have r4 :=
-    Runs.thenReg r3 .sub .t6 .t6 .t5 (x := BitVec.ofNat spec.xlen 32) (y := k)
-      (by simp [ImmOp.eval]) (by simp [k, RegOp.eval]) (by decide)
+    Runs.thenReg r3 (step := ⟨.sub, .t6, .t6, .t5, BitVec.ofNat spec.xlen 32, k⟩)
+      ⟨by simp [ImmOp.eval], by simp [k, RegOp.eval], by simp⟩
   have r5 :=
-    Runs.thenReg r4 .sll .t5 .t4 .t5 (x := xVal) (y := k) (by simp [t4Held])
-      (by simp [k, RegOp.eval]) (by decide)
+    Runs.thenReg r4 (step := ⟨.sll, .t5, .t4, .t5, xVal, k⟩)
+      ⟨by simp [ready.t4Held], by simp [k, RegOp.eval], by simp⟩
   have r6 :=
-    Runs.thenReg r5 .srl .t6 .t4 .t6 (x := xVal) (y := nk) (by simp [t4Held])
-      (by simp [nk, k, RegOp.eval]) (by decide)
+    Runs.thenReg r5 (step := ⟨.srl, .t6, .t4, .t6, xVal, nk⟩)
+      ⟨by simp [ready.t4Held], by simp [nk, k, RegOp.eval], by simp⟩
   have r7 :=
-    Runs.thenReg r6 .or outReg .t5 .t6 (x := xVal <<< (k.toNat % spec.xlen)) (y :=
-      xVal >>> (nk.toNat % spec.xlen)) (by simp [RegOp.eval]) (by simp [RegOp.eval]) outW.notSp
+    Runs.thenReg r6 (step :=
+      ⟨.or, outReg, .t5, .t6, xVal <<< (k.toNat % spec.xlen), xVal >>> (nk.toNat % spec.xlen)⟩)
+      ⟨by simp [RegOp.eval], by simp [RegOp.eval], ready.outW.notSp⟩
   refine ⟨_, r7.mono (by simp) (by simp), ?_⟩
-  simp [outW.notZero, RegOp.eval, k, nk]
+  simp [ready.outW.notZero, RegOp.eval, k, nk]
 
 /-- 32-bit `rol32` on RV32 rotates `lhs` left by `rhs % 32`. -/
 public theorem rol32_runs_32 (spec : TargetSpec) (hxlen : spec.xlen = 32)
@@ -244,12 +260,14 @@ public theorem rol32_runs_32 (spec : TargetSpec) (hxlen : spec.xlen = 32)
     Rol32Runs spec := by
   intro req ready
   have r1 :=
-    Runs.thenImm (Runs.nil (regs := []) req.state) .addi .t4 req.lhs 0 ready.lhsHeld (by decide)
+    Runs.thenImm (Runs.nil (regs := []) req.state) (step := ⟨.addi, .t4, req.lhs, 0, req.lhsVal⟩)
+      ⟨ready.lhsHeld, by simp⟩
   obtain ⟨next, rCore, hval⟩ :=
     rol32_shift_core_runs (spec := spec) (state :=
-      req.state.setReg .t4 (ImmOp.eval spec.xlen .addi req.lhsVal 0)) req.dst req.rhs (xVal :=
-      req.lhsVal) (rhsVal := req.rhsVal) (by simp [ImmOp.eval])
-      (by simp [ready.rhsNotT4, ready.rhsHeld]) ready.rhsNotT5 ready.dstWritable
+      req.state.setReg .t4 (ImmOp.eval spec.xlen .addi req.lhsVal 0)) (xVal := req.lhsVal)
+      (rhsVal := req.rhsVal) req.dst req.rhs
+      ⟨by simp [ImmOp.eval], by simp [ready.rhsNotT4, ready.rhsHeld], ready.rhsNotT5,
+        ready.dstWritable⟩
   rw [hrol]
   refine ⟨next, (r1.append rCore).mono (by simp) (by simp), ?_⟩
   rw [hval, rol32_val_32 hxlen req.lhsVal req.rhsVal]
@@ -270,13 +288,15 @@ private theorem load_mask32_runs (spec : TargetSpec) (hxlen : spec.xlen = 64)
     apply BitVec.eq_of_toNat_eq
     simp [ImmOp.eval, hxlen]
   have s1 :=
-    Runs.thenImm (Runs.nil (regs := []) state) .addi .t4 .zero 1 (MachState.get_zero _) (by decide)
+    Runs.thenImm (Runs.nil (regs := []) state) (step := ⟨.addi, .t4, .zero, 1, 0⟩)
+      ⟨MachState.get_zero _, by simp⟩
   have s2 :=
     s1.append
-      (Runs.setReg (spec := spec) (.slli .t4 .t4 32) .t4 (BitVec.ofNat spec.xlen (2 ^ 32)) rfl
-        (by simp [execBasic, MachState.setReg, MachState.get, ImmOp.eval, h1]) (by decide))
+      (Runs.setReg (spec := spec) (step := ⟨.slli .t4 .t4 32, .t4, BitVec.ofNat spec.xlen (2 ^ 32)⟩)
+        ⟨rfl, by simp [execBasic, MachState.setReg, MachState.get, ImmOp.eval, h1], by simp⟩)
   have s3 :=
-    Runs.thenImm s2 .addi .t4 .t4 (-1) (x := BitVec.ofNat spec.xlen (2 ^ 32)) (by simp) (by decide)
+    Runs.thenImm s2 (step := ⟨.addi, .t4, .t4, -1, BitVec.ofNat spec.xlen (2 ^ 32)⟩)
+      ⟨by simp, by simp⟩
   exact ⟨_, s3.mono (by simp) (by simp), by simp [hsub]⟩
 
 /-- Bit-level correctness of masked 32-bit left rotation on 64-bit words. -/
@@ -310,19 +330,23 @@ public theorem rol32_runs_64 (spec : TargetSpec) (hxlen : spec.xlen = 64)
     (r1.writes.regs req.lhs (by simp [ready.lhsNotT4])).trans ready.lhsHeld
   have h1rhs : s1.get req.rhs = some req.rhsVal :=
     (r1.writes.regs req.rhs (by simp [ready.rhsNotT4])).trans ready.rhsHeld
-  have r2 := Runs.thenReg r1 .and .t4 req.lhs .t4 h1lhs h1m (by decide)
+  have r2 :=
+    Runs.thenReg r1 (step := ⟨.and, .t4, req.lhs, .t4, req.lhsVal, m32⟩) ⟨h1lhs, h1m, by simp⟩
   obtain ⟨sCore, rCore, hCoreT5⟩ :=
     rol32_shift_core_runs (spec := spec) (state :=
-      s1.setReg .t4 (RegOp.eval spec.xlen .and req.lhsVal m32)) .t5 req.rhs (xVal := x32) (rhsVal :=
-      req.rhsVal) (by simp [RegOp.eval, x32]) (by simp [ready.rhsNotT4, h1rhs]) ready.rhsNotT5
-      ⟨by decide, by decide⟩
+      s1.setReg .t4 (RegOp.eval spec.xlen .and req.lhsVal m32)) (xVal := x32) (rhsVal := req.rhsVal)
+      .t5 req.rhs
+      ⟨by simp [RegOp.eval, x32], by simp [ready.rhsNotT4, h1rhs], ready.rhsNotT5,
+        ⟨by decide, by decide⟩⟩
   obtain ⟨s10, r10Step, h10m⟩ := load_mask32_runs spec hxlen sCore
   have h10t5 :
     s10.get .t5 = some ((x32 <<< (k.toNat % spec.xlen)) ||| (x32 >>> (nk.toNat % spec.xlen))) :=
     (r10Step.writes.regs .t5 (show Reg.t5 ∉ [Reg.t4] by decide)).trans hCoreT5
   have r11 :=
-    Runs.thenReg ((r2.append rCore).append r10Step) .and req.dst .t5 .t4 h10t5 h10m
-      ready.dstWritable.notSp
+    Runs.thenReg ((r2.append rCore).append r10Step) (step :=
+      ⟨.and, req.dst, .t5, .t4,
+        (x32 <<< (k.toNat % spec.xlen)) ||| (x32 >>> (nk.toNat % spec.xlen)), m32⟩)
+      ⟨h10t5, h10m, ready.dstWritable.notSp⟩
   rw [hrol]
   refine ⟨_, r11.mono (by simp) (by simp), ?_⟩
   simpa [ready.dstWritable.notZero, RegOp.eval, m32, x32, k, nk] using
@@ -340,8 +364,8 @@ private theorem cmpBinOp_runs {spec : TargetSpec} {op : BinOp} {req : BinRegReq 
   have toNat_zero : ∀ z : BitVec spec.xlen, z.toNat = 0 ↔ z = 0 := fun _ => by
     simp [BitVec.toNat_eq]
   have xorRun :=
-    Runs.thenReg (Runs.nil (regs := []) req.state) .xor .t5 req.lhs req.rhs ready.lhsHeld
-      ready.rhsHeld (by decide)
+    Runs.thenReg (Runs.nil (regs := []) req.state) (step :=
+      ⟨.xor, .t5, req.lhs, req.rhs, req.lhsVal, req.rhsVal⟩) ⟨ready.lhsHeld, ready.rhsHeld, by simp⟩
   unfold binOpCodeWith
   rw [hnReg, hnDr]
   cases op <;> simp only [regOpOf, divRemOpOf, reduceCtorEq] at hnReg hnDr <;> dsimp only
@@ -349,8 +373,9 @@ private theorem cmpBinOp_runs {spec : TargetSpec} {op : BinOp} {req : BinRegReq 
   case
     eq =>
     have sltRun :=
-      Runs.thenImm xorRun .sltiu req.dst .t5 1 (x :=
-        RegOp.eval spec.xlen .xor req.lhsVal req.rhsVal) (by simp) ready.dstWritable.notSp
+      Runs.thenImm xorRun (step :=
+        ⟨.sltiu, req.dst, .t5, 1, RegOp.eval spec.xlen .xor req.lhsVal req.rhsVal⟩)
+        ⟨by simp, ready.dstWritable.notSp⟩
     refine ⟨_, sltRun.mono (by simp) (by simp), ?_⟩
     have h1mod : 1 % 2 ^ spec.xlen = 1 :=
       Nat.mod_eq_of_lt (by rcases spec.xlen_eq with hx | hx <;> rw [hx] <;> decide)
@@ -360,9 +385,9 @@ private theorem cmpBinOp_runs {spec : TargetSpec} {op : BinOp} {req : BinRegReq 
   case
     ne =>
     have sltRun :=
-      Runs.thenReg xorRun .sltu req.dst .zero .t5 (y :=
-        RegOp.eval spec.xlen .xor req.lhsVal req.rhsVal) (MachState.get_zero _) (by simp)
-        ready.dstWritable.notSp
+      Runs.thenReg xorRun (step :=
+        ⟨.sltu, req.dst, .zero, .t5, 0, RegOp.eval spec.xlen .xor req.lhsVal req.rhsVal⟩)
+        ⟨MachState.get_zero _, by simp, ready.dstWritable.notSp⟩
     refine ⟨_, sltRun.mono (by simp) (by simp), ?_⟩
     by_cases same : req.lhsVal = req.rhsVal <;>
       simp [ready.dstWritable.notZero, RegOp.eval, Flat.BinOp.eval, same, Nat.pos_iff_ne_zero,
@@ -371,10 +396,11 @@ private theorem cmpBinOp_runs {spec : TargetSpec} {op : BinOp} {req : BinRegReq 
     sle =>
     have cmpStep (cmpOp : RegOp) :=
       Runs.thenImm
-        (Runs.thenReg (Runs.nil (regs := []) req.state) cmpOp req.dst req.rhs req.lhs ready.rhsHeld
-          ready.lhsHeld ready.dstWritable.notSp)
-        .xori req.dst req.dst 1 (x := RegOp.eval spec.xlen cmpOp req.rhsVal req.lhsVal)
-        (by simp [ready.dstWritable.notZero]) ready.dstWritable.notSp
+        (Runs.thenReg (Runs.nil (regs := []) req.state) (step :=
+          ⟨cmpOp, req.dst, req.rhs, req.lhs, req.rhsVal, req.lhsVal⟩)
+          ⟨ready.rhsHeld, ready.lhsHeld, ready.dstWritable.notSp⟩)
+        (step := ⟨.xori, req.dst, req.dst, 1, RegOp.eval spec.xlen cmpOp req.rhsVal req.lhsVal⟩)
+        ⟨by simp [ready.dstWritable.notZero], ready.dstWritable.notSp⟩
     refine ⟨_, (cmpStep _).mono (by simp) (by simp), ?_⟩
     simp [ready.dstWritable.notZero, RegOp.eval, ImmOp.eval, Flat.BinOp.eval, BitVec.slt,
       BitVec.sle]
@@ -393,8 +419,8 @@ private theorem binOpCode_runs {spec : TargetSpec} (hrol : Rol32Runs spec) (op :
     unfold binOpCodeWith
     rw [hop]
     have r :=
-      Runs.reg (spec := spec) regOp req.dst req.lhs req.rhs ready.lhsHeld ready.rhsHeld
-        ready.dstWritable.notSp
+      Runs.reg (spec := spec) (step := ⟨regOp, req.dst, req.lhs, req.rhs, req.lhsVal, req.rhsVal⟩)
+        ⟨ready.lhsHeld, ready.rhsHeld, ready.dstWritable.notSp⟩
     refine ⟨_, r.mono (by simp) (by simp), ?_⟩
     cases op <;> cases hop <;> simp [ready.dstWritable.notZero, RegOp.eval, Flat.BinOp.eval]
   | none =>
@@ -436,54 +462,50 @@ private theorem scratch_mem {spec : TargetSpec} {r : Reg} (h : r ∈ [Reg.t4, .t
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
   rcases h with rfl | rfl | rfl <;> simp [TargetSpec.kit, kitWith, movesWith, regConv]
 
-/-- Executing a selected binop at `site` computes `op.eval` into `site.dst` and satisfies
+/-- Executing a selected binop at `b.site` computes `op.eval` into `b.site.dst` and satisfies
 `BinDoneSite`. -/
-public theorem bin_runs_site {spec : TargetSpec} (hrol : Rol32Runs spec)
-    (site : spec.target.PatSite) (op : BinOp) {dstLoc : Loc Reg} :
-    ∀ {inputs : spec.target.BinInputs},
-      site.dst = site.ctx.spot dstLoc →
-        spec.target.InBody site.base site.ctx.frame.stackBytes site.state →
-        spec.target.LocOk site.ctx.frame dstLoc →
-        BinOperands site inputs →
-        BinDoneSite site
-          (selectBinWith spec.xlen spec.nDigits spec.wordWidth spec.rol32Code site.dst op
-            (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
-          (op.eval inputs.lhsVal inputs.rhsVal) := by
-  intro inputs dstEq body dstOk ops
-  have dstW : WritableReg (resultReg site.dst) := by
-    rw [dstEq]
-    exact locOk_writable dstOk
+public theorem bin_runs_site {spec : TargetSpec} {b : BinSite spec.target} (hrol : Rol32Runs spec)
+    (op : BinOp) (dst : BodyDstReady spec.target b.site b.dst) (ops : BinOperands b.site b.inputs) :
+    BinDoneSite b.site
+      (selectBinWith spec.xlen spec.nDigits spec.wordWidth spec.rol32Code b.site.dst op
+        (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs))
+      (op.eval b.inputs.lhsVal b.inputs.rhsVal) := by
+  have dstW : WritableReg (resultReg b.site.dst) := by
+    rw [dst.dstEq]
+    exact locOk_writable dst.locOk
   suffices
     ∃ next,
-      StraightBin site
-        (selectBinWith spec.xlen spec.nDigits spec.wordWidth spec.rol32Code site.dst op
-          (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs))
-        (op.eval inputs.lhsVal inputs.rhsVal) next
+      StraightBin b.site
+        (selectBinWith spec.xlen spec.nDigits spec.wordWidth spec.rol32Code b.site.dst op
+          (b.site.ctx.src b.inputs.lhs) (b.site.ctx.src b.inputs.rhs))
+        (op.eval b.inputs.lhsVal b.inputs.rhsVal) next
     by
     obtain ⟨next, sb⟩ := this
     exact ⟨next, BinOutcome.ofStraight sb⟩
   dsimp only [selectBinWith]
-  cases himm : addImmOfWith spec.xlen op (site.ctx.src inputs.rhs) with
+  cases himm : addImmOfWith spec.xlen op (b.site.ctx.src b.inputs.rhs) with
   | some imm =>
     obtain ⟨v, hv⟩ := addImmOf_isImm himm
-    have hy : inputs.rhsVal = BitVec.ofNat spec.xlen v := by
+    have hy : b.inputs.rhsVal = BitVec.ofNat spec.xlen v := by
       have hheld := ops.rhsHeld
       rw [hv] at hheld
       exact (Option.some.inj hheld).symm
     rw [hv] at himm
     obtain ⟨lhsIn, runLhs, holdsLhs⟩ := toReg_runs (spec := spec) (.inl rfl) ops.lhsHeld
-    have addStep := Runs.thenImm runLhs .addi (resultReg site.dst) _ imm holdsLhs dstW.notSp
+    have addStep :=
+      Runs.thenImm runLhs (step := ⟨.addi, resultReg b.site.dst, _, imm, b.inputs.lhsVal⟩)
+        ⟨holdsLhs, dstW.notSp⟩
     exact
-      finish_site dstEq body dstOk (addStep.mono (by simp) (by simp))
+      finish_site dst (addStep.mono (by simp) (by simp))
         (by simp [dstW.notZero, hy, addImmOf_eval spec himm])
   | none =>
-    obtain ⟨both, twoOut⟩ := (riscSel spec).toReg_two false body ops
+    obtain ⟨both, twoOut⟩ := (riscSel spec).toReg_two false dst.body ops
     obtain ⟨computed, compute, value⟩ :=
       binOpCode_runs hrol op (req :=
-        ⟨both, resultReg site.dst,
-          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (site.ctx.src inputs.lhs)).reg,
-          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (site.ctx.src inputs.rhs)).reg,
-          inputs.lhsVal, inputs.rhsVal⟩)
+        ⟨both, resultReg b.site.dst,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (b.site.ctx.src b.inputs.lhs)).reg,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (b.site.ctx.src b.inputs.rhs)).reg,
+          b.inputs.lhsVal, b.inputs.rhsVal⟩)
         { lhsHeld := twoOut.lhsHeld
           rhsHeld := twoOut.rhsHeld
           dstWritable := dstW
@@ -500,7 +522,7 @@ public theorem bin_runs_site {spec : TargetSpec} (hrol : Rol32Runs spec)
               ((riscSel spec).toReg_not_mem ops.rhsOk (regs := [.t4])
                 (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch1])) }
     simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1] using
-      finish_site dstEq body dstOk
+      finish_site dst
         ((twoOut.ran.append compute).mono
           (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1])
           (by simp))
@@ -510,110 +532,97 @@ public theorem bin_runs_site {spec : TargetSpec} (hrol : Rol32Runs spec)
 
 /-- Computing the address of a frame word puts `site.base + total` in `site.dst` via `t6` when
 the offset does not fit 12 bits. -/
-public theorem frameAddr_runs_site {spec : TargetSpec} (site : spec.target.PatSite) {dst : Loc Reg}
-    (total : Nat) (dstEq : site.dst = site.ctx.spot dst) :
-    spec.target.InBody site.base site.ctx.frame.stackBytes site.state →
-      spec.target.LocOk site.ctx.frame dst →
-      ∃ next,
-        StraightBin site (selectFrameAddrWith spec.xlen spec.nDigits spec.wordWidth site.dst total)
-          (BitVec.ofNat spec.xlen (site.base.toNat + total)) next := by
-  intro body locOk
+public theorem frameAddr_runs_site {spec : TargetSpec} {site : spec.target.PatSite} {dst : Loc Reg}
+    (total : Nat) (dstReady : BodyDstReady spec.target site dst) :
+    ∃ next,
+      StraightBin site (selectFrameAddrWith spec.xlen spec.nDigits spec.wordWidth site.dst total)
+        (BitVec.ofNat spec.xlen (site.base.toNat + total)) next := by
   have dstW : WritableReg (resultReg site.dst) := by
-    rw [dstEq]
-    exact locOk_writable locOk
+    rw [dstReady.dstEq]
+    exact locOk_writable dstReady.locOk
   dsimp only [selectFrameAddrWith]
   split
   · have addStep :=
       Runs.imm (spec := spec) (state := site.state) (step :=
-        ⟨.addi, resultReg site.dst, .sp, (total : Int), site.base⟩) ⟨body.sp, dstW.notSp⟩
+        ⟨.addi, resultReg site.dst, .sp, (total : Int), site.base⟩) ⟨dstReady.body.sp, dstW.notSp⟩
     exact
-      finish_site dstEq body locOk (addStep.mono (by simp) (by simp))
+      finish_site dstReady (addStep.mono (by simp) (by simp))
         (by simp [dstW.notZero, ImmOp.eval, ← BitVec.toNat_inj])
   · obtain ⟨built, run, holds⟩ :=
       movImm_runs (spec := spec) (dst := .t6) ⟨by decide, by decide⟩ total site.state
     have addStep :=
-      Runs.thenReg run .add (resultReg site.dst) .sp .t6
-        ((run.writes.regs .sp (show Reg.sp ∉ [Reg.t6] by decide)).trans body.sp) holds dstW.notSp
+      Runs.thenReg run (step :=
+        ⟨.add, resultReg site.dst, .sp, .t6, site.base, BitVec.ofNat spec.xlen total⟩)
+        ⟨(run.writes.regs .sp (show Reg.sp ∉ [Reg.t6] by decide)).trans dstReady.body.sp, holds,
+          dstW.notSp⟩
     exact
-      finish_site dstEq body locOk (addStep.mono (by simp) (by simp))
+      finish_site dstReady (addStep.mono (by simp) (by simp))
         (by simp [dstW.notZero, RegOp.eval, ← BitVec.toNat_inj])
 
-/-- Executing a selected load puts `value` in `site.dst` and satisfies `StraightBin`. -/
-public theorem load_runs_site {spec : TargetSpec} (site : spec.target.PatSite) {dstLoc : Loc Reg}
-    (width : Width) (offset : Nat) (dstEq : site.dst = site.ctx.spot dstLoc) :
-    ∀ {addr : Lin.Operand (Loc Reg)} {code : List (Instr spec.W)}
-      {addrVal value : BitVec spec.xlen},
-      spec.target.kit.load site.ctx site.dst width (site.ctx.src addr) offset = .ok code →
-        spec.target.InBody site.base site.ctx.frame.stackBytes site.state →
-        spec.target.LocOk site.ctx.frame dstLoc →
-        spec.target.OperandOk site.ctx.frame addr →
-        spec.target.srcValue site.state (site.ctx.src addr) = some addrVal →
-        loadWord spec.xlen (spec.target.mem site.state) width.bytes (effectiveAddr addrVal offset) =
-          some value →
-        ∃ next, StraightBin site code value next := by
-  intro addr code addrVal value selected body dstOk addrOk addrHeld loaded
+/-- Executing a selected load puts `task.value` in `task.site.dst` and satisfies `StraightBin`. -/
+public theorem load_runs_site {spec : TargetSpec} {dstLoc : Loc Reg} {task : LoadTask spec.target}
+    (dst : BodyDstReady spec.target task.site dstLoc)
+    (selected :
+      spec.target.kit.load task.site.ctx task.site.dst task.width (task.site.ctx.src task.addr)
+          task.offset =
+        .ok task.code)
+    (ready : LoadReady task) : ∃ next, StraightBin task.site task.code task.value next := by
   simp only [TargetSpec.target, TargetSpec.kit, kitWith, bind, Except.bind, pure,
     Except.pure] at selected
-  cases htw : spec.toWidth site.ctx width with
+  cases htw : spec.toWidth task.site.ctx task.width with
   | error e => simp [htw] at selected
   | ok mw =>
     simp only [htw, Except.ok.injEq] at selected
-    obtain ⟨addrIn, runAddr, holdsAddr⟩ := toReg_runs (spec := spec) (.inl rfl) addrHeld
-    have hmem : addrIn.mem = site.state.mem := runAddr.writes.mem_eq
+    obtain ⟨addrIn, runAddr, holdsAddr⟩ := toReg_runs (spec := spec) (.inl rfl) ready.addrHeld
+    have hmem : addrIn.mem = task.site.state.mem := runAddr.writes.mem_eq
     obtain ⟨read, load, valueHeld⟩ :=
-      loadAt_runs mw (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (site.ctx.src addr)).reg
-        (resultReg site.dst) offset
-        ((riscSel spec).toReg_not_mem addrOk
-          (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0]))
-        (by
-          rw [dstEq]
-          exact locOk_writable dstOk)
-        holdsAddr
-        (by
+      loadAt_runs
+        ⟨mw,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (task.site.ctx.src task.addr)).reg,
+          resultReg task.site.dst, task.offset, task.addrVal, task.value⟩
+        ⟨(riscSel spec).toReg_not_mem ready.addrOk
+            (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0]),
+          by
+          rw [dst.dstEq]
+          exact locOk_writable dst.locOk, holdsAddr, by
           rw [spec.toWidth_bytes htw, hmem]
-          exact loaded)
-    obtain ⟨next, sb⟩ :=
-      finish_site dstEq body dstOk ((runAddr.append load).mono (by simp) (by simp)) valueHeld
+          exact ready.loaded⟩
+    obtain ⟨next, sb⟩ := finish_site dst ((runAddr.append load).mono (by simp) (by simp)) valueHeld
     refine ⟨next, { sb with run := ?_ }⟩
     rw [← selected]
     simpa only [selectLoadWith, scratch0, List.append_assoc] using sb.run
 
-/-- Executing a selected store updates memory to `mem` and modifies only scratch registers. -/
-public theorem store_runs_site {spec : TargetSpec} (site : spec.target.PatSite) (width : Width)
-    (offset : Nat) (body : spec.target.InBody site.base site.ctx.frame.stackBytes site.state) :
-    ∀ {addr src : Lin.Operand (Loc Reg)} {code : List (Instr spec.W)}
-      {addrVal srcVal : BitVec spec.xlen} {mem : Memory},
-      spec.target.kit.store site.ctx width (site.ctx.src addr) offset (site.ctx.src src) =
-          .ok code →
-        spec.target.OperandOk site.ctx.frame addr →
-        spec.target.OperandOk site.ctx.frame src →
-        spec.target.srcValue site.state (site.ctx.src addr) = some addrVal →
-        spec.target.srcValue site.state (site.ctx.src src) = some srcVal →
-        storeWord (spec.target.mem site.state) width.bytes (effectiveAddr addrVal offset) srcVal =
-          some mem →
-        ∃ next, StoreOut spec.target code site.state mem next := by
-  intro addr src code addrVal srcVal mem selected addrOk srcOk addrHeld srcHeld stored
+/-- Executing a selected store updates memory to `task.mem` and modifies only scratch registers. -/
+public theorem store_runs_site {spec : TargetSpec} {task : StoreTask spec.target}
+    (selected :
+      spec.target.kit.store task.site.ctx task.width (task.site.ctx.src task.addr) task.offset
+          (task.site.ctx.src task.src) =
+        .ok task.code)
+    (ready : StoreReady task) :
+    ∃ next, StoreOut spec.target task.code task.site.state task.mem next := by
   simp only [TargetSpec.target, TargetSpec.kit, kitWith, bind, Except.bind, pure,
     Except.pure] at selected
-  cases htw : spec.toWidth site.ctx width with
+  cases htw : spec.toWidth task.site.ctx task.width with
   | error e => simp [htw] at selected
   | ok mw =>
     simp only [htw, Except.ok.injEq] at selected
-    obtain ⟨writable, hmemEq⟩ := SelTarget.storeWord_some.mp stored
+    obtain ⟨writable, hmemEq⟩ := SelTarget.storeWord_some.mp ready.stored
     obtain ⟨both, twoOut⟩ :=
-      (riscSel spec).toReg_two true (site := site) (inputs := ⟨src, addr, srcVal, addrVal⟩) body
-        ⟨srcOk, addrOk, srcHeld, addrHeld⟩
-    have hmem : both.mem = site.state.mem := twoOut.ran.writes.mem_eq
+      (riscSel spec).toReg_two true (site := task.site) (inputs :=
+        ⟨task.src, task.addr, task.val, task.addrVal⟩) ready.body
+        ⟨ready.srcOk, ready.addrOk, ready.srcHeld, ready.addrHeld⟩
+    have hmem : both.mem = task.site.state.mem := twoOut.ran.writes.mem_eq
     obtain ⟨next, store, memNext⟩ :=
       storeAt_runs
-        ⟨mw, (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (site.ctx.src addr)).reg,
-          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (site.ctx.src src)).reg, addrVal,
-          srcVal, offset⟩
+        ⟨mw,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t5 (task.site.ctx.src task.addr)).reg,
+          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 (task.site.ctx.src task.src)).reg,
+          task.addrVal, task.val, task.offset⟩
         { baseNotT4 :=
-            (riscSel spec).toReg_not_mem addrOk
+            (riscSel spec).toReg_not_mem ready.addrOk
               (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0])
           srcNotT4 :=
-            (riscSel spec).toReg_not_mem srcOk
+            (riscSel spec).toReg_not_mem ready.srcOk
               (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch1])
           baseHeld := twoOut.rhsHeld
           srcHeld := twoOut.lhsHeld
@@ -625,7 +634,7 @@ public theorem store_runs_site {spec : TargetSpec} (site : spec.target.PatSite) 
         (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1])
         (fun _ h => h)
     have out :=
-      (riscSel spec).store_done fullRun (fun _ hr => scratch_mem hr) (mem := mem)
+      (riscSel spec).store_done fullRun (fun _ hr => scratch_mem hr) (mem := task.mem)
         (by
           rw [TargetSpec.target_mem, memNext, hmem, spec.toWidth_bytes htw]
           exact hmemEq.symm)
@@ -657,16 +666,16 @@ public theorem jnz_runs_site {spec : TargetSpec} (site : spec.target.PatSite) {l
         scratch_mem hr⟩⟩
 
 /-- A comparison and jump branches when `cmp.eval inputs.lhsVal inputs.rhsVal` holds. -/
-public theorem jcmp_runs_site {spec : TargetSpec} (site : spec.target.PatSite) (cmp : Lin.Cmp)
-    (label : Nat) :
-    ∀ {inputs : spec.target.BinInputs},
-      spec.target.InBody site.base site.ctx.frame.stackBytes site.state →
-        BinOperands site inputs →
-        ∃ res : BranchData spec.target,
-          BranchOut spec.target
-            (spec.target.kit.jcmp cmp (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) label)
-            label (cmp.eval inputs.lhsVal inputs.rhsVal) site.state res := by
-  intro inputs body ops
+public theorem jcmp_runs_site {spec : TargetSpec} {site : spec.target.PatSite}
+    {inputs : spec.target.BinInputs}
+    (body : spec.target.InBody site.base site.ctx.frame.stackBytes site.state)
+    (ops : BinOperands site inputs) :
+    ∀ (cmp : Lin.Cmp) (label : Nat),
+      ∃ res : BranchData spec.target,
+        BranchOut spec.target
+          (spec.target.kit.jcmp cmp (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) label) label
+          (cmp.eval inputs.lhsVal inputs.rhsVal) site.state res := by
+  intro cmp label
   obtain ⟨both, twoOut⟩ := (riscSel spec).toReg_two false body ops
   have hl := twoOut.lhsHeld
   have hr := twoOut.rhsHeld

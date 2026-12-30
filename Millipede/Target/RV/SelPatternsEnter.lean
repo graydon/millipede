@@ -32,21 +32,33 @@ public theorem spIn_of {spec : TargetSpec} {state : MachState spec.xlen} {low hi
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
     exact bounds.leHigh⟩
 
+/-- Preconditions for stepping a single plain instruction that updates `sp` within `[low, high]`.
+This is proof-only evidence. -/
+private structure SetSpReady {spec : TargetSpec} (state : MachState spec.xlen)
+    (instr : Instr spec.W) (low high after : Nat) : Prop where
+  /-- the instruction is plain -/
+  plain : spec.target.ctl instr = .plain
+  /-- executing `instr` sets `sp` to `after` -/
+  exec :
+    execBasic spec.xlen spec.wBytes state state.pc instr =
+      some (state.setReg .sp (BitVec.ofNat spec.xlen after))
+  /-- `state`'s stack pointer lies in `[low, high]` -/
+  startIn : spec.target.SpIn low high state
+  /-- `after` lies in `[low, high]` -/
+  afterIn : SpBounds low high after
+  /-- `high` fits below `2^xlen` -/
+  highLt : high < 2 ^ spec.xlen
+
 /-- A single plain instruction that sets `sp` to an in-bounds value runs inside `[low, high]`. -/
 private theorem runsIn_setSp {spec : TargetSpec} {state : MachState spec.xlen}
-    (instr : Instr spec.W) (low high after : Nat) :
-    spec.target.ctl instr = .plain →
-      execBasic spec.xlen spec.wBytes state state.pc instr =
-        some (state.setReg .sp (BitVec.ofNat spec.xlen after)) →
-      spec.target.SpIn low high state →
-      SpBounds low high after →
-      high < 2 ^ spec.xlen →
-      spec.target.RunsIn low high [instr] state (state.setReg .sp (BitVec.ofNat spec.xlen after)) :=
-  fun plain exec startIn afterIn highLt =>
+    {low high after : Nat} (instr : Instr spec.W) (ready : SetSpReady state instr low high after) :
+    spec.target.RunsIn low high [instr] state (state.setReg .sp (BitVec.ofNat spec.xlen after)) :=
   SelTarget.RunsIn.cons (t := spec.target) instr [] state
     (state.setReg .sp (BitVec.ofNat spec.xlen after))
-    (state.setReg .sp (BitVec.ofNat spec.xlen after)) startIn plain exec
-    (.nil _ (spIn_of (value := after) (by simp) (Nat.lt_of_le_of_lt afterIn.leHigh highLt) afterIn))
+    (state.setReg .sp (BitVec.ofNat spec.xlen after)) ready.startIn ready.plain ready.exec
+    (.nil _
+      (spIn_of (value := after) (by simp) (Nat.lt_of_le_of_lt ready.afterIn.leHigh ready.highLt)
+        ready.afterIn))
 
 /-- Outcome of running a stack-pointer adjustment sequence `code` by `bytes` in direction `down`
 within `[low, low + bytes]`. This is proof-only evidence. -/
@@ -90,8 +102,8 @@ public theorem moveSp_runs (spec : TargetSpec) {state : MachState spec.xlen} {do
         ⟨state.setReg .sp (BitVec.ofNat spec.xlen (if down then low else low + bytes)),
           ⟨by
             simpa [moveSpWith, hzero, hle] using
-              runsIn_setSp (.imm .addi .sp .sp (if down then -(bytes : Int) else bytes)) low
-                (low + bytes) (if down then low else low + bytes) rfl hexec start afterBounds fits,
+              runsIn_setSp (.imm .addi .sp .sp (if down then -(bytes : Int) else bytes))
+                ⟨rfl, hexec, start, afterBounds, fits⟩,
             (Runs.writes_setReg spec state .sp _).mono (by simp) (by simp), by simp⟩⟩
     · obtain ⟨mid, run, built⟩ :=
         movImm_runs (spec := spec) (dst := .t4) ⟨by decide, by decide⟩ bytes state
@@ -111,9 +123,8 @@ public theorem moveSp_runs (spec : TargetSpec) {state : MachState spec.xlen} {do
           ⟨by
             simpa [moveSpWith, addrScratch, hzero, hle] using
               (run.straight.runsIn start).append
-                (runsIn_setSp (.reg (if down then .sub else .add) .sp .sp addrScratch) low
-                  (low + bytes) (if down then low else low + bytes) rfl hexec
-                  (start.of_sp run.straight.sp) afterBounds fits),
+                (runsIn_setSp (.reg (if down then .sub else .add) .sp .sp addrScratch)
+                  ⟨rfl, hexec, start.of_sp run.straight.sp, afterBounds, fits⟩),
             (run.writes.trans (Runs.writes_setReg spec mid .sp _)).mono
               (show ∀ r ∈ ([.t4, .sp] : List Reg), r ∈ ([.sp, .t4] : List Reg) by decide) (by simp),
             by simp⟩⟩

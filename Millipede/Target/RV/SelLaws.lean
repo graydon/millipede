@@ -255,139 +255,208 @@ public theorem j_step {spec : TargetSpec} (ls : LawsSpec spec) {site : AtSite sp
         simp [exec, ready.pcAt, PlacedFn.addr, SelTarget.codeAddr, ofNat_add_ofInt_sub_w,
           MachState.setReg])
 
+/-- Data inputs for a taken long conditional branch step in `RV.SelLaws`. This is data. -/
+private structure BranchLongSite (spec : TargetSpec) where
+  /-- placed function containing the branch -/
+  fn : PlacedFn spec
+  /-- machine state before the branch -/
+  state : MachState spec.xlen
+  /-- instruction index of the branch -/
+  pc : Nat
+  /-- branch comparison condition -/
+  cond : Cond
+  /-- left operand register -/
+  lhs : Reg
+  /-- right operand register -/
+  rhs : Reg
+  /-- branch target label -/
+  label : Nat
+  /-- assembled byte offset of `label` -/
+  found : Nat
+  /-- instruction index of the branch target -/
+  targetPc : Nat
+  /-- value held in `lhs` -/
+  lhsVal : BitVec spec.xlen
+  /-- value held in `rhs` -/
+  rhsVal : BitVec spec.xlen
+
+/-- Preconditions for stepping a taken long conditional branch at `b`. This is proof-only
+evidence. -/
+private structure BranchLongReady {spec : TargetSpec} (ls : LawsSpec spec)
+    (b : BranchLongSite spec) : Prop where
+  /-- the function is placed in `b.state.mem` -/
+  placed : b.fn.IsPlaced b.state.mem
+  /-- the machine is still running -/
+  running : b.state.exitStatus = none
+  /-- `b.state.pc` points to instruction `b.pc` -/
+  pcAt : b.state.pc = b.fn.addr b.pc
+  /-- instruction `b.pc` is `.branch b.cond b.lhs b.rhs b.label` -/
+  get : b.fn.instrs[b.pc]? = some (.branch b.cond b.lhs b.rhs b.label)
+  /-- the function uses long branches -/
+  isLong : asmLong ls b.fn.instrs = true
+  /-- `b.lhs` holds `b.lhsVal` -/
+  lhsHeld : b.state.get b.lhs = some b.lhsVal
+  /-- `b.rhs` holds `b.rhsVal` -/
+  rhsHeld : b.state.get b.rhs = some b.rhsVal
+  /-- `b.cond` evaluates to `true` on `b.lhsVal` and `b.rhsVal` -/
+  condTrue : Cond.eval spec.xlen b.cond b.lhsVal b.rhsVal = true
+  /-- `b.label` resolves to offset `b.found` -/
+  labelFound : findLabelOffset b.fn.asm.labels b.label = .ok b.found
+  /-- `b.found` matches `b.targetPc`'s offset -/
+  offsetEq : b.found = b.fn.asm.offsets.getD b.targetPc 0
+
 /-- A taken long branch executes in two steps, inverting the condition to fall through into
-`jal zero` to the target label `targetPc`. -/
-private theorem branch_taken_long_runs {spec : TargetSpec} (ls : LawsSpec spec) (fn : PlacedFn spec)
-    (state : MachState spec.xlen) (pc : Nat) :
-    ∀ {cond lhs rhs label found targetPc} {lhsVal rhsVal : BitVec spec.xlen},
-      fn.IsPlaced state.mem →
-        state.exitStatus = none →
-        state.pc = fn.addr pc →
-        fn.instrs[pc]? = some (.branch cond lhs rhs label) →
-        asmLong ls fn.instrs = true →
-        state.get lhs = some lhsVal →
-        state.get rhs = some rhsVal →
-        Cond.eval spec.xlen cond lhsVal rhsVal = true →
-        findLabelOffset fn.asm.labels label = .ok found →
-        found = fn.asm.offsets.getD targetPc 0 →
-        spec.target.RunsTo fn.env state (spec.target.withPc state (fn.addr targetPc)) := by
-  intro cond lhs rhs label found targetPc lhsVal rhsVal placed running pcAt get isLong lhsHeld
-    rhsHeld condTrue labelFound offsetEq
-  let instr : Instr spec.W := .branch cond lhs rhs label
+`jal zero` to the target label `b.targetPc`. -/
+private theorem branch_taken_long_runs {spec : TargetSpec} {ls : LawsSpec spec}
+    {b : BranchLongSite spec} (ready : BranchLongReady ls b) :
+    spec.target.RunsTo b.fn.env b.state (spec.target.withPc b.state (b.fn.addr b.targetPc)) := by
+  let instr : Instr spec.W := .branch b.cond b.lhs b.rhs b.label
   let machs : List (MachInstr spec.W) :=
-    [.branchRel cond.invert lhs rhs (2 * instrLength),
-      .jalRel .zero ((found : Int) - (fn.asm.offsets.getD pc 0 + instrLength))]
+    [.branchRel b.cond.invert b.lhs b.rhs (2 * instrLength),
+      .jalRel .zero ((b.found : Int) - (b.fn.asm.offsets.getD b.pc 0 + instrLength))]
   have hmach :
-    (ls.fixedAsm (asmLong ls fn.instrs)).machInstrsAt fn.asm.labels instr
-        (fn.asm.offsets.getD pc 0) =
+    (ls.fixedAsm (asmLong ls b.fn.instrs)).machInstrsAt b.fn.asm.labels instr
+        (b.fn.asm.offsets.getD b.pc 0) =
       .ok machs := by
-    simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, isLong, labelFound, machs, instr]
+    simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, ready.isLong, ready.labelFound, machs,
+      instr]
     rfl
-  let mid := { state with pc := state.pc + BitVec.ofNat spec.xlen instrLength }
+  let mid := { b.state with pc := b.state.pc + BitVec.ofNat spec.xlen instrLength }
   have hstep0 :=
-    (fixedIsa ls).step_sub (site := ⟨fn, state, pc, 0, instr⟩) (machs := machs)
-      (mkIsaAt placed running pcAt get) hmach rfl (by simp [machs])
+    (fixedIsa ls).step_sub (site := ⟨b.fn, b.state, b.pc, 0, instr⟩) (machs := machs)
+      (mkIsaAt ready.placed ready.running ready.pcAt ready.get) hmach rfl (by simp [machs])
   have hmidPc :
     mid.pc =
-      BitVec.ofNat spec.xlen (fn.placement.codeBase + (fn.asm.offsets.getD pc 0 + 4 * 1)) := by
+      BitVec.ofNat spec.xlen
+        (b.fn.placement.codeBase + (b.fn.asm.offsets.getD b.pc 0 + 4 * 1)) := by
     dsimp only [mid]
-    rw [pcAt]
+    rw [ready.pcAt]
     simp [PlacedFn.addr, SelTarget.codeAddr, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc,
       Nat.mul_one]
   have hstep1 :=
-    (fixedIsa ls).step_sub (site := ⟨fn, mid, pc, 1, instr⟩) (machs := machs)
-      ⟨placed, running, hmidPc, get⟩ hmach rfl (by simp [machs])
+    (fixedIsa ls).step_sub (site := ⟨b.fn, mid, b.pc, 1, instr⟩) (machs := machs)
+      ⟨ready.placed, ready.running, hmidPc, ready.get⟩ hmach rfl (by simp [machs])
   refine SelTarget.runs_two (middle := mid) ?_ rfl ?_
   · rw [hstep0]
-    simp [machs, exec, lhsHeld, rhsHeld, condTrue, Cond.eval_invert, mid]
+    simp [machs, exec, ready.lhsHeld, ready.rhsHeld, ready.condTrue, Cond.eval_invert, mid]
     rfl
   · rw [hstep1]
     simp only [machs, List.getElem_cons_succ, List.getElem_cons_zero, exec, mid, PlacedFn.addr,
-      SelTarget.codeAddr, instrLength, offsetEq, MachState.setReg]
+      SelTarget.codeAddr, instrLength, ready.offsetEq, MachState.setReg]
     rw [show
-        state.pc + BitVec.ofNat spec.xlen 4 =
-          BitVec.ofNat spec.xlen (fn.placement.codeBase + (fn.asm.offsets.getD pc 0 + 4))
+        b.state.pc + BitVec.ofNat spec.xlen 4 =
+          BitVec.ofNat spec.xlen (b.fn.placement.codeBase + (b.fn.asm.offsets.getD b.pc 0 + 4))
         by simpa [mid, Nat.mul_one, instrLength] using hmidPc]
     simpa [Int.natCast_add] using
-      ofNat_add_ofInt_sub_w spec.xlen fn.placement.codeBase (fn.asm.offsets.getD pc 0 + 4)
-        (fn.asm.offsets.getD targetPc 0)
+      ofNat_add_ofInt_sub_w spec.xlen b.fn.placement.codeBase (b.fn.asm.offsets.getD b.pc 0 + 4)
+        (b.fn.asm.offsets.getD b.targetPc 0)
+
+/-- Placed function, machine state, instruction index, and `stepCode` outcome for `assembledRuns`.
+This is data. -/
+private structure StepCodeSite (spec : TargetSpec) where
+  /-- placed function being executed -/
+  fn : PlacedFn spec
+  /-- machine state before the step -/
+  state : MachState spec.xlen
+  /-- instruction index being stepped -/
+  pc : Nat
+  /-- `stepCode` successor state and index -/
+  next : spec.target.CodeStep
+
+/-- Preconditions for stepping a placed RISC-V function according to `stepCode`. This is
+proof-only evidence. -/
+private structure StepCodeReady {spec : TargetSpec} (s : StepCodeSite spec) : Prop where
+  /-- the function is placed in `s.state.mem` -/
+  placed : s.fn.IsPlaced s.state.mem
+  /-- the machine is still running -/
+  running : s.state.exitStatus = none
+  /-- `s.state.pc` points to instruction `s.pc` -/
+  pcAt : s.state.pc = s.fn.addr s.pc
+  /-- `stepCode` takes `s.pc` and `s.state` to `s.next` -/
+  stepped : spec.target.stepCode s.fn.instrs s.pc s.state = some s.next
+
+/-- Operands of a RISC-V conditional branch instruction. This is data. -/
+private structure BranchSpec where
+  /-- branch comparison condition -/
+  cond : Cond
+  /-- left operand register -/
+  lhs : Reg
+  /-- right operand register -/
+  rhs : Reg
+  /-- branch target label -/
+  label : Nat
 
 /-- Conditional branches execute in one step when short, and in two steps when long and taken by
 inverting the condition and falling through into `jal zero`. -/
-private theorem branch_runs {spec : TargetSpec} (ls : LawsSpec spec) (fn : PlacedFn spec)
-    (state : MachState spec.xlen) (pc : Nat) :
-    ∀ {cond lhs rhs label} {next : spec.target.CodeStep},
-      fn.IsPlaced state.mem →
-        state.exitStatus = none →
-        state.pc = fn.addr pc →
-        spec.target.stepCode fn.instrs pc state = some next →
-        fn.instrs[pc]? = some (.branch cond lhs rhs label) →
-        spec.target.RunsTo fn.env state (spec.target.withPc next.state (fn.addr next.pc)) := by
-  intro cond lhs rhs label next placed running pcAt hstep hget
-  have fixed := placedFixed ls placed
+private theorem branch_runs {spec : TargetSpec} (ls : LawsSpec spec) {s : StepCodeSite spec}
+    {br : BranchSpec} (ready : StepCodeReady s)
+    (hget : s.fn.instrs[s.pc]? = some (.branch br.cond br.lhs br.rhs br.label)) :
+    spec.target.RunsTo s.fn.env s.state
+      (spec.target.withPc s.next.state (s.fn.addr s.next.pc)) := by
+  have fixed := placedFixed ls ready.placed
+  have hstep := ready.stepped
   unfold SelTarget.stepCode at hstep
   rw [hget] at hstep
   dsimp only [TargetSpec.target] at hstep
-  cases hf : findLabelOffset fn.asm.labels label with
+  cases hf : findLabelOffset s.fn.asm.labels br.label with
   | error =>
     obtain ⟨_, h, -⟩ :=
-      fixed.fetch_plain (ctx := ⟨fn.env, state.mem, fn.placement, fn.instrs, fn.asm⟩)
-        (fixedAsm_sound ls _) ⟨pc, _, hget, rfl⟩
+      fixed.fetch_plain (ctx := ⟨s.fn.env, s.state.mem, s.fn.placement, s.fn.instrs, s.fn.asm⟩)
+        (fixedAsm_sound ls _) ⟨s.pc, _, hget, rfl⟩
     simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf, bind, Except.bind] at h
   | ok found =>
     obtain ⟨taken, hholds, hstep⟩ := Option.bind_eq_some_iff.mp hstep
-    cases hl : state.get lhs <;> cases hr : state.get rhs <;>
+    cases hl : s.state.get br.lhs <;> cases hr : s.state.get br.rhs <;>
       simp only [hl, hr, bind, Option.bind_none, Option.bind_some, pure, Option.some.injEq,
         reduceCtorEq] at hholds
     rename_i lv rv
     subst hholds
     have hmach :
-      (ls.fixedAsm (asmLong ls fn.instrs)).machInstrsAt fn.asm.labels (.branch cond lhs rhs label)
-          (fn.asm.offsets.getD pc 0) =
+      (ls.fixedAsm (asmLong ls s.fn.instrs)).machInstrsAt s.fn.asm.labels
+          (.branch br.cond br.lhs br.rhs br.label) (s.fn.asm.offsets.getD s.pc 0) =
         .ok
-          (if asmLong ls fn.instrs then
-            [.branchRel cond.invert lhs rhs (2 * instrLength),
-              .jalRel .zero ((found : Int) - (fn.asm.offsets.getD pc 0 + instrLength))]
-          else [.branchRel cond lhs rhs ((found : Int) - fn.asm.offsets.getD pc 0)]) := by
-      cases asmLong ls fn.instrs <;> simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf]
+          (if asmLong ls s.fn.instrs then
+            [.branchRel br.cond.invert br.lhs br.rhs (2 * instrLength),
+              .jalRel .zero ((found : Int) - (s.fn.asm.offsets.getD s.pc 0 + instrLength))]
+          else
+            [.branchRel br.cond br.lhs br.rhs ((found : Int) - s.fn.asm.offsets.getD s.pc 0)]) := by
+      cases asmLong ls s.fn.instrs <;> simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf]
       all_goals rfl
     have hstep0 :=
-      (fixedIsa ls).step_sub (mkIsaAt placed running pcAt hget) hmach rfl
-        (by cases asmLong ls fn.instrs <;> simp)
-    cases hcond : Cond.eval spec.xlen cond lv rv <;> simp only [hcond] at hstep
-    · cases hstep
+      (fixedIsa ls).step_sub (mkIsaAt ready.placed ready.running ready.pcAt hget) hmach rfl
+        (by cases asmLong ls s.fn.instrs <;> simp)
+    cases hcond : Cond.eval spec.xlen br.cond lv rv <;> simp only [hcond] at hstep
+    · have hnext := Option.some.inj hstep
+      rw [← hnext]
       refine SelTarget.runs_one ?_
       have hsucc :=
         FixedAsm.codeAddr_succ_w (wordBits := spec.xlen) ⟨_, _, fixed.assembled⟩ ⟨_, _, hget⟩
-          fn.placement
-      cases hlong : asmLong ls fn.instrs <;>
+          s.fn.placement
+      cases hlong : asmLong ls s.fn.instrs <;>
         ( rw [hstep0]
           simp [hlong, exec, hl, hr, hcond, Cond.eval_invert, PlacedFn.addr, hsucc,
-            LawsSpec.fixedAsm, fixedAsmWith, instrLength, TargetSpec.target, pcAt])
-    · obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
-      have hoffset := (fixedIsa ls).label_offset placed.assembled hk
+            LawsSpec.fixedAsm, fixedAsmWith, instrLength, TargetSpec.target, ready.pcAt])
+    · obtain ⟨k, hk, hnext⟩ := Option.map_eq_some_iff.mp hstep
+      rw [← hnext]
+      have hoffset := (fixedIsa ls).label_offset ready.placed.assembled hk
       rw [hf] at hoffset
       injection hoffset with hoffset
-      cases hlong : asmLong ls fn.instrs
+      cases hlong : asmLong ls s.fn.instrs
       · refine SelTarget.runs_one ?_
         rw [hstep0]
-        simp [hlong, exec, hl, hr, hcond, pcAt, PlacedFn.addr, SelTarget.codeAddr,
+        simp [hlong, exec, hl, hr, hcond, ready.pcAt, PlacedFn.addr, SelTarget.codeAddr,
           ofNat_add_ofInt_sub_w, hoffset]
       · exact
-          branch_taken_long_runs ls fn state pc placed running pcAt hget hlong hl hr hcond hf
-            hoffset
+          branch_taken_long_runs (b :=
+            ⟨s.fn, s.state, s.pc, br.cond, br.lhs, br.rhs, br.label, found, k, lv, rv⟩)
+            ⟨ready.placed, ready.running, ready.pcAt, hget, hlong, hl, hr, hcond, hf, hoffset⟩
 
 /-- RISC-V's assembled bytes run as its instructions in at most two steps per `stepCode` step. -/
-private theorem assembledRuns_aux {spec : TargetSpec} (ls : LawsSpec spec) (fn : PlacedFn spec)
-    (state : MachState spec.xlen) (pc : Nat) :
-    ∀ {next : spec.target.CodeStep},
-      fn.IsPlaced state.mem →
-        state.exitStatus = none →
-        state.pc = fn.addr pc →
-        spec.target.stepCode fn.instrs pc state = some next →
-        spec.target.RunsTo fn.env state (spec.target.withPc next.state (fn.addr next.pc)) := by
-  intro next placed running pcAt hstep
-  have hstep' := hstep
+private theorem assembledRuns_aux {spec : TargetSpec} (ls : LawsSpec spec) {s : StepCodeSite spec}
+    (ready : StepCodeReady s) :
+    spec.target.RunsTo s.fn.env s.state
+      (spec.target.withPc s.next.state (s.fn.addr s.next.pc)) := by
+  have hstep := ready.stepped
   unfold SelTarget.stepCode at hstep
   split at hstep
   · cases hstep
@@ -396,18 +465,19 @@ private theorem assembledRuns_aux {spec : TargetSpec} (ls : LawsSpec spec) (fn :
   | label l =>
     have hnext := Option.some.inj hstep
     rw [← hnext]
-    have hpc := (fixedIsa ls).step_label_addr placed pcAt hget rfl
+    have hpc := (fixedIsa ls).step_label_addr ⟨ready.placed, ready.pcAt, hget, rfl⟩
     exact
       ⟨0, by omega, by
-        change some state = some { state with pc := FixedIsa.Code.addr fn (pc + 1) }
+        change some s.state = some { s.state with pc := FixedIsa.Code.addr s.fn (s.pc + 1) }
         rw [hpc], fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
   | j l =>
     obtain ⟨k, hk, hnext⟩ := Option.map_eq_some_iff.mp hstep
     rw [← hnext]
     exact
       SelTarget.runs_one
-        (j_step ls (site := ⟨fn, state, pc, 0, .j l⟩) ⟨placed, running, pcAt, hget, hk⟩)
-  | branch cond lhs rhs l => exact branch_runs ls fn state pc placed running pcAt hstep' hget
+        (j_step ls (site := ⟨s.fn, s.state, s.pc, 0, .j l⟩)
+          ⟨ready.placed, ready.running, ready.pcAt, hget, hk⟩)
+  | branch cond lhs rhs label => exact branch_runs ls (br := ⟨cond, lhs, rhs, label⟩) ready hget
   | call
   | ret
   | ecall => simp [TargetSpec.target] at hstep
@@ -416,7 +486,8 @@ private theorem assembledRuns_aux {spec : TargetSpec} (ls : LawsSpec spec) (fn :
     rw [← hnext]
     exact
       SelTarget.runs_one
-        (plain_step ls (site := ⟨fn, state, pc, 0, _⟩) ⟨placed, running, pcAt, hget, rfl, hafter⟩)
+        (plain_step ls (site := ⟨s.fn, s.state, s.pc, 0, _⟩)
+          ⟨ready.placed, ready.running, ready.pcAt, hget, rfl, hafter⟩)
 
 /-- Invariants preserved by a plain RISC-V instruction. This is proof-only evidence. -/
 public structure BasicKept {spec : TargetSpec} (state after : MachState spec.xlen) : Prop where
@@ -558,7 +629,8 @@ public theorem laws {spec : TargetSpec} (ls : LawsSpec spec) : spec.target.Laws 
   case step_kept => exact step_kept_law
   case assembledRuns =>
     exact fun env placement instrs asm state pc next placed running pcAt stepped =>
-      assembledRuns_aux ls ⟨env, placement, instrs, asm⟩ state pc placed running pcAt stepped
+      assembledRuns_aux ls (s := ⟨⟨env, placement, instrs, asm⟩, state, pc, next⟩)
+        ⟨placed, running, pcAt, stepped⟩
   case resultScratch_kept => exact .inl rfl
   case offset_zero => exact fun _ _ h => (fixedIsa ls).offset_zero h
   case call_symbol =>
@@ -652,10 +724,126 @@ private abbrev fixedCCall (spec : TargetSpec) : FixedCCall spec.target where
     simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv] using
       returned_results (state := state) (outcome := outcome) (next := nextPc) i (by omega)
 
+/-- Non-C relative jump-and-link execution helper for `fixedSteps`. -/
+private theorem fixedSteps_exec_nonC {spec : TargetSpec} (ls : LawsSpec spec)
+    (site : CallExecSite spec.target) (ready : NonCExecReady (fixedCCall spec) site) :
+    ∃ next,
+      (fixedIsa ls).exec site.env site.state site.nextPc (.jalRel .ra site.delta) = some next ∧
+        CallStepOut spec.target site.state site.callee site.sp site.nextPc next := by
+  have hnoC' : site.env.cEntryAt site.callee (wordBits := spec.xlen) = none := ready.noC
+  have htarget' :
+    site.state.pc + BitVec.ofInt spec.xlen site.delta = BitVec.ofNat spec.xlen site.callee :=
+    ready.target
+  have hmod4 := ready.nextAligned
+  refine
+    ⟨{ site.state.setReg .ra site.nextPc with pc := BitVec.ofNat spec.xlen site.callee }, ?_,
+      { pc := rfl
+        spAt := by simpa [TargetSpec.target, MachState.get, MachState.setReg] using ready.spAt
+        retAt := ⟨by simp [MachState.get, MachState.setReg], and_not_one spec.xlen_pos _ (by omega)⟩
+        keptRegs := fun b r hr => by
+          have hne : r ≠ .ra := by
+            rintro rfl
+            change _ ∈ regConv.argRegs b ∨ _ ∈ Reg.s0 :: regConv.calleeSaved at hr
+            cases b <;> simp [regConv, RegConv.argRegs] at hr
+          simp [TargetSpec.target, MachState.get, MachState.setReg, hne]
+        memBytes := fun _ _ => rfl
+        memRegions := rfl
+        defined := fun _ => rfl
+        world := rfl
+        running := ready.running }⟩
+  change
+    exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes site.env site.state site.nextPc
+        (.jalRel .ra site.delta) =
+      _
+  simp only [exec, htarget', MachEnv.cEntryAt_ofNat, hnoC', ite_true]
+  rfl
+
+/-- C-call relative jump-and-link execution helper for `fixedSteps`. -/
+private theorem fixedSteps_exec_c {spec : TargetSpec} (ls : LawsSpec spec)
+    (site : CallExecSite spec.target) (c : CExecArgs spec.target)
+    (ready : CExecReady (fixedCCall spec) site c) :
+    (fixedIsa ls).exec site.env site.state site.nextPc (.jalRel .ra site.delta) =
+      some
+        ((fixedCCall spec).returned site.state
+          (if c.isHidden then { c.machOut with results := [] } else c.machOut) site.nextPc) := by
+  obtain ⟨regs, stack⟩ :=
+    callC_args_at ready.argsAt (argRegs := cArgRegs) (readStack := fun j =>
+      site.state.load spec.wBytes spec.wordWidth .sp (spec.wordBytes * (j : Nat) : Int))
+      (by cases c.isHidden <;> rfl)
+      (fun j => by
+        have offset :
+          (spec.wordBytes * (j : Int) % 2 ^ spec.xlen).toNat =
+            spec.wordBytes * j % 2 ^ spec.xlen := by
+          rcases spec.xlen_eq with hx | hx <;> rw [hx] <;> omega
+        simp [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load, MachState.addr,
+          show site.state.get .sp = some site.sp from ready.spAt, spec.wBytes_word,
+          TargetSpec.target_wordBytes, offset, Nat.add_mod_mod])
+  rw [ready.arity] at regs stack
+  change
+    exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes site.env site.state site.nextPc
+        (.jalRel .ra site.delta) =
+      _
+  simp only [exec,
+    show site.state.pc + BitVec.ofInt spec.xlen site.delta = BitVec.ofNat spec.xlen site.callee from
+        ready.target,
+    MachEnv.cEntryAt_ofNat,
+    show site.env.cEntryAt site.callee (wordBits := spec.xlen) = some c.entry from ready.entryAt]
+  simp [callC, show site.state.get .sp = some site.sp from ready.spAt, ready.aligned,
+    ready.hiddenEq, regs, stack, List.take_append_drop]
+  have hm :
+    Millipede.cCallMeaning site.env.oracle c.entry site.state.world c.args site.state.mem =
+      some c.machOut := by
+    simpa [TargetSpec.target_wordBits] using ready.meaning
+  rw [hm]
+  rfl
+
+/-- Post-`ecall` result-move execution helper for `fixedSteps`. -/
+private theorem fixedSteps_trapPost_exec {spec : TargetSpec} (state : MachState spec.xlen)
+    (outcome : CallOutcome spec.xlen) (nextPc : BitVec spec.xlen)
+    (hres : outcome.results = [outcome.results.headD 0]) :
+    let after : MachState spec.xlen :=
+      { state.setReg .a0 (outcome.results.headD 0) with
+        pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
+    ∃ final,
+      spec.target.exec after (.imm .addi .t5 .a0 0) = some final ∧
+        spec.target.regs final spec.target.sp = spec.target.regs after spec.target.sp ∧
+        TrapContOut spec.target state outcome final := by
+  let after : MachState spec.xlen :=
+    { state.setReg .a0 (outcome.results.headD 0) with
+      pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
+  refine
+    ⟨after.setReg .t5 (outcome.results.headD 0), by
+      simp [TargetSpec.target, execBasic, after, MachState.get, MachState.setReg, ImmOp.eval], by
+      simp [TargetSpec.target, after, MachState.get, MachState.setReg],
+      { result := by
+          rw [hres]
+          simp [TargetSpec.target, TargetSpec.kit, kitWith, scratch0, after, MachState.get,
+            MachState.setReg]
+        keptRegs := fun r h1 h2 => by
+          have hnea : r ≠ .a0 := by
+            rintro rfl
+            exact h1 (by simp [TargetSpec.target, TargetSpec.kit, kitWith, saveOrder])
+          have hne5 : r ≠ .t5 := by
+            rintro rfl
+            exact
+              h2
+                (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, regConv])
+          simp [TargetSpec.target, after, MachState.get, MachState.setReg, hne5, hnea]
+        definedRegs := fun r hr => by
+          simp only [after, TargetSpec.target, MachState.get, MachState.setReg] at hr ⊢
+          by_cases h0 : r = .zero <;> by_cases h5 : r = .t5 <;> by_cases ha : r = .a0 <;>
+            simp [h0, h5, ha] at hr ⊢ <;>
+            exact hr
+        mem := rfl
+        defined := fun _ => rfl
+        world := rfl
+        running := rfl }⟩
+
 /-- Unified return, call, C-call, and Linux syscall stepping instance for any RISC-V `LawsSpec`. -/
 public def fixedSteps {spec : TargetSpec} (ls : LawsSpec spec) : FixedSteps (fixedIsa ls) where
   laws := laws ls
   cc := fixedCCall spec
+  hasHiddenArgs := rfl
   retMach := .plain .ret
   ret_asm _ _ _ := ⟨rfl, rfl⟩
   exec_ret env state nextPc retAddr hret := by
@@ -670,58 +858,8 @@ public def fixedSteps {spec : TargetSpec} (ls : LawsSpec spec) : FixedSteps (fix
   callMach := .jalRel .ra
   call_reloc _ _ _ := rfl
   reloc_field _ _ _ hok := ls.jal_field hok
-  exec_nonC env state nextPc callee delta sp htarget hmod4 hnoC hrun hsp := by
-    have hnoC' : env.cEntryAt callee (wordBits := spec.xlen) = none := hnoC
-    have htarget' : state.pc + BitVec.ofInt spec.xlen delta = BitVec.ofNat spec.xlen callee :=
-      htarget
-    refine
-      ⟨{ state.setReg .ra nextPc with pc := BitVec.ofNat spec.xlen callee }, ?_, rfl, by
-        simpa [TargetSpec.target, MachState.get, MachState.setReg] using hsp,
-        ⟨by simp [MachState.get, MachState.setReg], and_not_one spec.xlen_pos _ (by omega)⟩,
-        fun b r hr => by
-        have hne : r ≠ .ra := by
-          rintro rfl
-          change _ ∈ regConv.argRegs b ∨ _ ∈ Reg.s0 :: regConv.calleeSaved at hr
-          cases b <;> simp [regConv, RegConv.argRegs] at hr
-        simp [TargetSpec.target, MachState.get, MachState.setReg, hne], fun _ _ => rfl, rfl,
-        fun _ => rfl, rfl, hrun⟩
-    change
-      exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes env state nextPc
-          (.jalRel .ra delta) =
-        _
-    simp only [exec, htarget', MachEnv.cEntryAt_ofNat, hnoC', ite_true]
-    rfl
-  exec_c env state nextPc callee delta sp isHidden entry args machOut htarget hentry hhidEq harity
-    hsp halign hargs
-    hmach := by
-    obtain ⟨regs, stack⟩ :=
-      callC_args_at hargs (argRegs := cArgRegs) (readStack := fun j =>
-        state.load spec.wBytes spec.wordWidth .sp (spec.wordBytes * (j : Nat) : Int))
-        (by cases isHidden <;> rfl)
-        (fun j => by
-          have offset :
-            (spec.wordBytes * (j : Int) % 2 ^ spec.xlen).toNat =
-              spec.wordBytes * j % 2 ^ spec.xlen := by
-            rcases spec.xlen_eq with hx | hx <;> rw [hx] <;> omega
-          simp [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load,
-            MachState.addr, show state.get .sp = some sp from hsp, spec.wBytes_word,
-            TargetSpec.target_wordBytes, offset, Nat.add_mod_mod])
-    rw [harity] at regs stack
-    change
-      exec spec.xlen spec.wBytes spec.wordWidth spec.wordBytes env state nextPc
-          (.jalRel .ra delta) =
-        _
-    simp only [exec,
-      show state.pc + BitVec.ofInt spec.xlen delta = BitVec.ofNat spec.xlen callee from htarget,
-      MachEnv.cEntryAt_ofNat,
-      show env.cEntryAt callee (wordBits := spec.xlen) = some entry from hentry]
-    simp [callC, show state.get .sp = some sp from hsp, halign, hhidEq, regs, stack,
-      List.take_append_drop]
-    have hm :
-      Millipede.cCallMeaning env.oracle entry state.world args state.mem = some machOut := by
-      simpa [TargetSpec.target_wordBits] using hmach
-    rw [hm]
-    rfl
+  exec_nonC := fixedSteps_exec_nonC ls
+  exec_c := fixedSteps_exec_c ls
   abi := syscallAbi
   isGeneric :=
     ⟨rfl, rfl, by
@@ -741,31 +879,7 @@ public def fixedSteps {spec : TargetSpec} (ls : LawsSpec spec) : FixedSteps (fix
     ⟨by simp [TargetSpec.target, MachState.get, MachState.setReg], rfl, rfl, rfl⟩
   trapPostInstr := .imm .addi .t5 .a0 0
   trapPost_ok := ⟨rfl, rfl⟩
-  trapPost_exec state outcome nextPc hres := by
-    let after : MachState spec.xlen :=
-      { state.setReg .a0 (outcome.results.headD 0) with
-        pc := nextPc, mem := outcome.mem, world := outcome.world, exitStatus := none }
-    refine
-      ⟨after.setReg .t5 (outcome.results.headD 0), by
-        simp [TargetSpec.target, execBasic, after, MachState.get, MachState.setReg, ImmOp.eval], by
-        simp [TargetSpec.target, after, MachState.get, MachState.setReg], by
-        rw [hres]
-        simp [TargetSpec.target, TargetSpec.kit, kitWith, scratch0, after, MachState.get,
-          MachState.setReg],
-        fun r h1 h2 => by
-        have hnea : r ≠ .a0 := by
-          rintro rfl
-          exact h1 (by simp [TargetSpec.target, TargetSpec.kit, kitWith, saveOrder])
-        have hne5 : r ≠ .t5 := by
-          rintro rfl
-          exact
-            h2 (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, regConv])
-        simp [TargetSpec.target, after, MachState.get, MachState.setReg, hne5, hnea], fun r hr => by
-        simp only [after, TargetSpec.target, MachState.get, MachState.setReg] at hr ⊢
-        by_cases h0 : r = .zero <;> by_cases h5 : r = .t5 <;> by_cases ha : r = .a0 <;>
-          simp [h0, h5, ha] at hr ⊢ <;>
-          exact hr,
-        rfl, fun _ => rfl, rfl, rfl⟩
+  trapPost_exec := fixedSteps_trapPost_exec
 
 /-- Compatibility alias exposing direct C-call stepping for RV32 and RV64 wrapper modules. -/
 public abbrev ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) :=

@@ -393,15 +393,16 @@ public abbrev riscSel : RiscSel target where
     rcases h with rfl | rfl <;> decide
   sp_not_clobber := by decide
   alloc_ok r hr := by
-    have hall :=
-      List.all_eq_true.mp
-        (by decide :
-          regConv.allocatable.all
-              (fun r =>
-                r != .sp && ![Reg.x16, .x17, .x30].contains r && !regConv.scratch.contains r) =
-            true)
-        r hr
-    simpa [target, kit, moves, regConv, and_assoc] using hall
+    have hall : r ≠ .sp ∧ r ∉ [Reg.x16, .x17, .x30] ∧ r ∉ target.kit.conv.scratch := by
+      simpa [target, kit, moves, regConv, and_assoc] using
+        List.all_eq_true.mp
+          (by decide :
+            regConv.allocatable.all
+                (fun r =>
+                  r != .sp && ![Reg.x16, .x17, .x30].contains r && !regConv.scratch.contains r) =
+              true)
+          r hr
+    exact ⟨hall.1, hall.2.1, hall.2.2⟩
   undef_false _ _ := rfl
   toReg_reg_loc _ _ := rfl
   toReg_reg_other scratch src hnot := by
@@ -415,15 +416,5 @@ public abbrev riscSel : RiscSel target where
     · exact ⟨state, .nil (t := target) state, held⟩
     · exact ⟨_, Runs.moveToReg body notSp held, by simp [A64.toReg]⟩
     · exact ⟨_, Runs.moveToReg body notSp held, by simp [A64.toReg]⟩
-
-/-- `riscSel.resultReg` agrees with `A64.resultReg`. -/
-@[simp]
-public theorem riscSel_resultReg (dst : Spot) : riscSel.resultReg dst = resultReg dst := by
-  cases dst <;> rfl
-
-/-- `riscSel.finish` agrees with `A64.finish`. -/
-@[simp]
-public theorem riscSel_finish (dst : Spot) : riscSel.finish dst = finish dst := by
-  simp [RiscSel.finish, finish]
 
 end Millipede.A64

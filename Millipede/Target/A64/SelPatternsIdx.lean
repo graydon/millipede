@@ -112,66 +112,99 @@ private theorem addrIdxAt {site : target.PatSite} {inputs : target.BinInputs}
         baseNotSp := out.baseNotSp
         baseNotX17 := out.baseNotX17 }⟩
 
-/-- An indexed load puts the word it reads in `site.dst` as a `StraightBin` run. -/
-public theorem loadIdx_runs {site : target.PatSite} {inputs : target.BinInputs} {dst : Loc Reg}
-    (dstEq : site.dst = site.ctx.spot dst) :
-    ∀ {width : Width} {scale offset : Nat} {code : List Instr} {value : BitVec 64},
-      target.kit.loadIdx site.ctx site.dst width (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs)
-            scale offset =
-          .ok code →
-        InBody target site.base site.ctx.frame.stackBytes site.state →
-        target.LocOk site.ctx.frame dst →
-        BinOperands site inputs →
-        loadWord 64 (target.mem site.state) width.bytes
-            (Lin.indexedAddr inputs.lhsVal inputs.rhsVal scale offset) =
-          some value →
-        ∃ next, StraightBin site code value next := by
-  intro width scale offset code value selected body locOk ops loaded
-  cases selected
+/-- Data inputs for an AArch64 indexed-load selection pattern. This is data. -/
+public structure IdxLoadTask where
+  /-- width of the loaded value -/
+  width : Width
+  /-- log2 index scale factor -/
+  scale : Nat
+  /-- byte offset added after indexing -/
+  offset : Nat
+  /-- selected instruction sequence -/
+  code : List Instr
+  /-- word read from memory -/
+  value : BitVec 64
+
+/-- An indexed load puts the word it reads in `b.site.dst` as a `StraightBin` run. -/
+public theorem loadIdx_runs {b : BinSite target} {task : IdxLoadTask}
+    (dstReady : BodyDstReady target b.site b.dst)
+    (selected :
+      target.kit.loadIdx b.site.ctx b.site.dst task.width (b.site.ctx.src b.inputs.lhs)
+          (b.site.ctx.src b.inputs.rhs) task.scale task.offset =
+        .ok task.code)
+    (ops : BinOperands b.site b.inputs)
+    (loaded :
+      loadWord 64 (target.mem b.site.state) task.width.bytes
+          (Lin.indexedAddr b.inputs.lhsVal b.inputs.rhsVal task.scale task.offset) =
+        some task.value) :
+    ∃ next, StraightBin b.site task.code task.value next := by
+  have hcode := Except.ok.inj selected
+  rw [← hcode]
   unfold selectLoadIdx
   split
   · rename_i scaled shift
-    obtain ⟨s2, bi⟩ := riscSel.toReg_two false body ops
+    obtain ⟨s2, bi⟩ := riscSel.toReg_two false dstReady.body ops
     have hidx := idx_addr (toReg_ne ops.lhsOk).1 shift bi.lhsHeld bi.rhsHeld
     obtain ⟨off, hoff, haddr⟩ := Option.bind_eq_some_iff.mp hidx
     have hoff' :
-      s2.idxOffset width (toReg scratch1 (site.ctx.src inputs.rhs)).reg scaled = some off := hoff
-    have hmem2 : s2.mem = site.state.mem := bi.ran.2.mem_eq
+      s2.idxOffset task.width (toReg scratch1 (b.site.ctx.src b.inputs.rhs)).reg scaled =
+        some off :=
+      hoff
+    have hmem2 : s2.mem = b.site.state.mem := bi.ran.2.mem_eq
     have loaded2 :
-      loadWord 64 s2.mem width.bytes (Lin.indexedAddr inputs.lhsVal inputs.rhsVal scale offset) =
-        some value := by
+      loadWord 64 s2.mem task.width.bytes
+          (Lin.indexedAddr b.inputs.lhsVal b.inputs.rhsVal task.scale task.offset) =
+        some task.value := by
       rw [hmem2]
       exact loaded
     simpa [kit, moves, scratch0, scratch1, List.append_assoc] using
-      Runs.finishStep dstEq body locOk bi.ran (by simp [kit, moves, scratch0, scratch1]) rfl
-        (instr :=
-        .ldrIdx width (resultReg site.dst) (toReg scratch0 (site.ctx.src inputs.lhs)).reg
-          (toReg scratch1 (site.ctx.src inputs.rhs)).reg scaled)
-        (value := value)
-        (by
+      Runs.finishStep dstReady (instr :=
+        .ldrIdx task.width (resultReg b.site.dst) (toReg scratch0 (b.site.ctx.src b.inputs.lhs)).reg
+          (toReg scratch1 (b.site.ctx.src b.inputs.rhs)).reg scaled)
+        (value := task.value)
+        ⟨bi.ran, by simp [kit, moves, scratch0, scratch1], rfl, by
           simp [execBasic, MachState.load, hoff', haddr, loaded2]
-          rfl)
-  · obtain ⟨_, _, out⟩ := addrIdxAt body ops scale width offset
+          rfl⟩
+  · obtain ⟨_, _, out⟩ := addrIdxAt dstReady.body ops task.scale task.width task.offset
     simpa [scratch0, List.append_assoc] using
-      Runs.ldrAt dstEq body locOk out (by simpa [Lin.indexedAddr, effectiveAddr] using loaded)
+      Runs.ldrAt dstReady out (by simpa [Lin.indexedAddr, effectiveAddr] using loaded)
+
+/-- Data inputs for an AArch64 indexed-store selection pattern. This is data. -/
+public structure IdxStoreTask where
+  /-- selection site holding context, frame base, and entry state -/
+  site : target.PatSite
+  /-- base and index operands and their evaluated words -/
+  inputs : target.BinInputs
+  /-- width of the stored value -/
+  width : Width
+  /-- log2 index scale factor -/
+  scale : Nat
+  /-- byte offset added after indexing -/
+  offset : Nat
+  /-- stored value operand -/
+  src : Lin.Operand (Loc Reg)
+  /-- selected instruction sequence -/
+  code : List Instr
+  /-- evaluated stored value word -/
+  val : BitVec 64
+  /-- resulting memory after the store -/
+  mem : Memory
 
 /-- An indexed store writes memory as Lin's store does and changes only scratch registers. -/
-public theorem storeIdx_runs {site : target.PatSite} {inputs : target.BinInputs}
-    (body : InBody target site.base site.ctx.frame.stackBytes site.state)
-    (ops : BinOperands site inputs) :
-    ∀ {width : Width} {scale offset : Nat} {src : Lin.Operand (Loc Reg)} {code : List Instr}
-      {val : BitVec 64} {mem : Memory},
-      target.kit.storeIdx site.ctx width (site.ctx.src inputs.lhs) (site.ctx.src inputs.rhs) scale
-            offset (site.ctx.src src) =
-          .ok code →
-        target.OperandOk site.ctx.frame src →
-        target.srcValue site.state (site.ctx.src src) = some val →
-        storeWord (target.mem site.state) width.bytes
-            (Lin.indexedAddr inputs.lhsVal inputs.rhsVal scale offset) val =
-          some mem →
-        ∃ next, StoreOut target code site.state mem next := by
-  intro width scale offset src code val mem selected srcOk srcHeld stored
-  cases selected
+public theorem storeIdx_runs {task : IdxStoreTask}
+    (body : InBody target task.site.base task.site.ctx.frame.stackBytes task.site.state)
+    (ops : BinOperands task.site task.inputs)
+    (selected :
+      target.kit.storeIdx task.site.ctx task.width (task.site.ctx.src task.inputs.lhs)
+          (task.site.ctx.src task.inputs.rhs) task.scale task.offset (task.site.ctx.src task.src) =
+        .ok task.code)
+    (ready :
+      StrAtReady task.site.ctx task.site.state task.width
+        (Lin.indexedAddr task.inputs.lhsVal task.inputs.rhsVal task.scale task.offset) task.src
+        task.val task.mem) :
+    ∃ next, StoreOut target task.code task.site.state task.mem next := by
+  have hcode := Except.ok.inj selected
+  rw [← hcode]
   unfold selectStoreIdx
   split
   · rename_i scaled r shift srcIs
@@ -179,26 +212,31 @@ public theorem storeIdx_runs {site : target.PatSite} {inputs : target.BinInputs}
     have hidx := idx_addr (toReg_ne ops.lhsOk).1 shift bi.lhsHeld bi.rhsHeld
     obtain ⟨off, hoff, haddr⟩ := Option.bind_eq_some_iff.mp hidx
     have hoff' :
-      s2.idxOffset width (toReg scratch1 (site.ctx.src inputs.rhs)).reg scaled = some off := hoff
-    have rHeld : s2.regs r = some val :=
+      s2.idxOffset task.width (toReg scratch1 (task.site.ctx.src task.inputs.rhs)).reg scaled =
+        some off :=
+      hoff
+    have rHeld : s2.regs r = some task.val :=
       (bi.ran.2.regs r
-            (riscSel.operand_apart srcOk (by simp [kit, moves, scratch0, scratch1]) r srcIs)).trans
-        (by simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue] using srcHeld)
-    have hmem2 : s2.mem = site.state.mem := bi.ran.2.mem_eq
+            (riscSel.operand_apart ready.srcOk (by simp [kit, moves, scratch0, scratch1]) r
+              srcIs)).trans
+        (by simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue] using ready.srcHeld)
+    have hmem2 : s2.mem = task.site.state.mem := bi.ran.2.mem_eq
     have stored2 :
-      storeWord s2.mem width.bytes (Lin.indexedAddr inputs.lhsVal inputs.rhsVal scale offset) val =
-        some mem := by
+      storeWord s2.mem task.width.bytes
+          (Lin.indexedAddr task.inputs.lhsVal task.inputs.rhsVal task.scale task.offset) task.val =
+        some task.mem := by
       rw [hmem2]
-      exact stored
+      exact ready.stored
     simpa [kit, moves, scratch0, scratch1, List.append_assoc] using
-      Runs.finishStore bi.ran (by simp [kit, moves, regConv, scratch0, scratch1]) rfl stored
-        (instr :=
-        .strIdx width r (toReg scratch0 (site.ctx.src inputs.lhs)).reg
-          (toReg scratch1 (site.ctx.src inputs.rhs)).reg scaled)
-        (by simp [execBasic, MachState.store, hoff', haddr, rHeld, stored2])
-  · obtain ⟨_, _, out⟩ := addrIdxAt body ops scale width offset
+      Runs.finishStore bi.ran (instr :=
+        .strIdx task.width r (toReg scratch0 (task.site.ctx.src task.inputs.lhs)).reg
+          (toReg scratch1 (task.site.ctx.src task.inputs.rhs)).reg scaled)
+        ⟨by simp [kit, moves, regConv, scratch0, scratch1], rfl, ready.stored, by
+          simp [execBasic, MachState.store, hoff', haddr, rHeld, stored2]⟩
+  · obtain ⟨_, _, out⟩ := addrIdxAt body ops task.scale task.width task.offset
     simpa [scratch0, List.append_assoc] using
-      Runs.strAt body out srcOk srcHeld (by simpa [Lin.indexedAddr, effectiveAddr] using stored)
+      Runs.strAt body out
+        ⟨ready.srcOk, ready.srcHeld, by simpa [Lin.indexedAddr, effectiveAddr] using ready.stored⟩
 
 /-- The indexed accesses define no label. -/
 public theorem idx_noLabels (ctx : SelCtx) :
