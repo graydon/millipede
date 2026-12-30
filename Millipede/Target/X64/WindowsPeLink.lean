@@ -2,10 +2,16 @@ module
 
 public import Millipede.Target.X64.WindowsTarget
 public import Millipede.Object.LinkProofs
-public import Millipede.Object.PeLoadProofs
+import Millipede.Object.PeLoadProofs
+import Millipede.Link.Placed
 
 /-!
-# PE linked executables and runtime placement
+# PE linked executables, `windowsLink` facts, and runtime stub placement
+
+Defines `windowsLink : Link.LinkTarget`, proves `windowsLink_toolchain_eq`,
+`windowsLink_target_eq`, `windowsLink_facts`, `windowsLink_cfacts`, and `pe_loadStack`, verifies
+the precomputed runtime object assembly (`runtimeObject_eq`, `runtimeObject_ok`), builds
+`PeLoadedLink` from `ObjectFormat.pe.link` and `Pe.load`, and proves `windows_rtStub_placed`.
 -/
 
 namespace Millipede.X64
@@ -13,9 +19,9 @@ namespace Millipede.X64
 open Millipede.Backend
 open Millipede.Core
 
-/-! ## PE linked executables and runtime placement -/
+/-! ## `windowsLink`, target facts, and C-call facts -/
 
-/-- The Windows `LinkTarget`, built from `windowsTarget` with `X64.windowsToolchain.bounds`. -/
+/-- The Windows `LinkTarget`, backing `X64.windows`. -/
 @[reducible, expose]
 public def windowsLink : Link.LinkTarget :=
   { toSelTarget := windowsTarget
@@ -35,11 +41,93 @@ public def windowsLink : Link.LinkTarget :=
     withC := fun env entries => (withC env.1 entries, env.2)
     start := fun loaded => startState loaded
     cMade := fun env addr sym sig =>
-      ∃ entry, cEntryAt env.1 addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry }
+      ∃ entry, cEntryAt env.1 addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
+    objectFormat := .pe runtimePrelude
+    os := Os.windows
+    execAt := fun loaded addr count =>
+      Link.defaultExecAt loaded addr count && windowsImportFree loaded.imports addr count
+    serviceCalls := windowsServiceCalls }
+
+/-- `windowsLink.toolchain` equals `X64.windowsToolchain`. -/
+public theorem windowsLink_toolchain_eq : windowsLink.toolchain = X64.windowsToolchain := by
+  dsimp only [Link.LinkTarget.toolchain, X64.windowsToolchain]
+  congr 1
+  funext stub
+  unfold windowsReactorObject
+  dsimp only [windowsLink, windowsTarget, X64.target, Os.windows]
+  by_cases h : 2 ^ 31 ≤ rootReserve stub.rootBytes
+  · have hnot : ¬rootReserve stub.rootBytes < 2 ^ 31 := by omega
+    simp [h, hnot]
+  · have hlt : rootReserve stub.rootBytes < 2 ^ 31 := by omega
+    simp [h, hlt]
+
+/-- `windowsLink.target` equals `X64.windows`. -/
+public theorem windowsLink_target_eq : windowsLink.target = X64.windows := by
+  change
+    Target.mk windowsLink.toolchain windowsLink.machineModel =
+      Target.mk X64.windowsToolchain X64.windowsMachine
+  rw [windowsLink_toolchain_eq]
+  rfl
+
+/-- Composition facts for `windowsLink`. -/
+public theorem windowsLink_facts : windowsLink.Facts where
+  wordBits_eq := Or.inr rfl
+  selectWithin := windows_select_within
+  codeLength_ge := X64.link_facts.codeLength_ge
+  retBytes_le := by decide
+  ended _ _ halted := windowsStep_ended halted
+  stepEvents _oracle _loaded _state _next stepped := windowsStep_events rfl stepped
+  codeKept _env steps _state _next _code ran codeIn :=
+    codeIn.of_kept (SelTarget.MemKept.of_stepN windows_laws steps ran)
+  loadEnv_oracle _ _ := rfl
+  loadEnv_syscalls _ _ := rfl
+  loadEnv_executable _oracle _loaded _addr _count := rfl
+  loadEnv_noC _ _ _ := rfl
+  withC_nil _ _ := rfl
+  cCall_appends env addr meaning isC := X64.link_facts.cCall_appends env.1 addr meaning isC
+  cCall_keepsRegions env addr meaning isC :=
+    X64.link_facts.cCall_keepsRegions env.1 addr meaning isC
+  cHidden_made env addr sym sig made := X64.link_facts.cHidden_made env.1 addr sym sig made
+  offset_zero := windows_laws.offset_zero
+  relocs := X64.link_facts.relocs
+  patch_eq := X64.link_facts.patch_eq
+  fnAlign_pos := by decide
+  fnAlign_dvd_page := by decide
+  codeAlign_dvd := by decide
+  machineWidth := rfl
+
+/-- C-call composition facts for `windowsLink`. -/
+public theorem windowsLink_cfacts : windowsLink.CFacts where
+  oracle _ _ := rfl
+  syscalls _ _ := rfl
+  executable _env _entries _addr _count := rfl
+  stepEvents _oracle _loaded _entries _state _next stepped := windowsStep_events rfl stepped
+  noC _ _ entries addr below absent := by
+    show (cEntryAt (withC _ entries) addr).map _ = none
+    have hbelow : addr < 2 ^ 64 := below
+    simp only [cEntryAt, withC, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hbelow]
+    rw [List.find?_eq_none.mpr fun entry member same => absent entry member (by simpa using same)]
+    rfl
+  made oracle loaded entries entry member alone below sym sig ofSig := by
+    have hbelow : entry.addr < 2 ^ 64 := below
+    have found : cEntryAt (withC (machEnv oracle loaded) entries) entry.addr = some entry := by
+      simp only [cEntryAt, withC, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hbelow]
+      cases hf : entries.find? (·.addr == entry.addr) with
+      | none => exact absurd (List.find?_eq_none.mp hf entry member) (by simp)
+      | some other =>
+        rw [alone other (List.mem_of_find?_eq_some hf) (by simpa using List.find?_some hf)]
+    refine ⟨⟨entry, found, ofSig⟩, cCallMeaning oracle entry, ?_⟩
+    show (cEntryAt (withC (machEnv oracle loaded) entries) entry.addr).map _ = _
+    rw [found]
+    rfl
+  ccall :=
+    Link.Pending.CCall.of_table (L := windowsLink) (fun env addr => cEntryAt env.1 addr)
+      (fun _env _addr _sym _sig made => made) (fun _ _ => rfl)
+
+/-! ## Fast verification of the precomputed runtime object -/
 
 /-- Precomputed assembled output of `transferInstrs tf` for `"ReadFile"` or `"WriteFile"`. -/
-@[expose]
-public def transferAsm (tf : String) : AsmOut :=
+private def transferAsm (tf : String) : AsmOut :=
   { bytes :=
       [85, 72, 137, 229, 83, 65, 84, 72, 131, 236, 48, 72, 137, 243, 73, 137, 212, 72, 199, 193,
         246, 255, 255, 255, 72, 41, 249, 232, 0, 0, 0, 0, 72, 137, 193, 72, 137, 218, 77, 137, 224,
@@ -55,8 +143,7 @@ public def transferAsm (tf : String) : AsmOut :=
         93, 95, 96, 97, 98] }
 
 /-- Precomputed assembled output of `exitInstrs`. -/
-@[expose]
-public def exitAsm : AsmOut :=
+private def exitAsm : AsmOut :=
   { bytes := [85, 72, 137, 229, 72, 131, 236, 32, 72, 137, 249, 232, 0, 0, 0, 0, 235, 254]
     relocs := [{ offset := 12, symbol := "ExitProcess", kind := .pc32, addend := -4 }]
     labels := [{ label := 0, offset := 16 }]
@@ -64,8 +151,7 @@ public def exitAsm : AsmOut :=
 
 /-- Pure list-based emission of assembler items, equivalent to the `forIn` loop in
 `assembleUnchecked`. -/
-@[expose]
-public def emitList (labels : List LabelOffset) :
+private def emitList (labels : List LabelOffset) :
     List (AsmItem × Nat) → Except String (List UInt8 × List AsmReloc)
   | [] => .ok ([], [])
   | (item, offset) :: rest => do
@@ -182,16 +268,16 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
       rfl
 
 /-- Assembling `transferInstrs tf` produces `transferAsm tf` for `"ReadFile"` and `"WriteFile"`. -/
-public theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
+private theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
     assemble (transferInstrs tf) = .ok (transferAsm tf) := by
   rcases htf with rfl | rfl <;> exact assemble_eq_of_fast (by decide)
 
 /-- Assembling `exitInstrs` produces `exitAsm`. -/
-public theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
+private theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
   assemble_eq_of_fast (by decide)
 
 /-- `runtimeObject` equals `Backend.placeObject` applied to the three precomputed runtime stubs. -/
-public theorem runtimeObject_eq :
+private theorem runtimeObject_eq :
     runtimeObject =
       Backend.placeObject textLayout
         [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
@@ -215,7 +301,7 @@ public theorem runtimeObject_eq :
   rfl
 
 /-- Assembling and placing `runtimeObject` succeeds. -/
-public theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
+private theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
   have hplace :
     (Backend.placeObject textLayout
           [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
@@ -229,6 +315,8 @@ public theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
     rw [hp] at hplace
     cases hplace
   | ok obj => exact ⟨obj, rfl⟩
+
+/-! ## PE linked executables and runtime placement -/
 
 /-- Data and proof witness relating a PE `ObjectFormat.pe runtimePrelude` link and `Pe.load` to
 the underlying `Link.LoadedLink`. This mixes data and proofs. -/
@@ -280,6 +368,20 @@ public structure PeLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOpt
   /-- `loaded.stdHandles` holds three distinct handle values -/
   stdHandlesOk : loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup
 
+/-- Input parameters for constructing a `PeLoadedLink` from `ObjectFormat.pe` linking and loading.
+This is data. -/
+public structure PeLinkSpec where
+  /-- user object files linked into the PE image -/
+  objects : List Obj.Object
+  /-- linker options -/
+  opts : Linker.LinkOptions
+  /-- linked PE image -/
+  image : Obj.Image
+  /-- loader configuration -/
+  config : Loader.LoadConfig
+  /-- loaded process image produced by `Pe.load` -/
+  loaded : Loader.Loaded
+
 /-- Unpacked witnesses from `Linker.linkImports_ok` when PE imports are present. This mixes data
 and proofs. -/
 private structure LinkedImportsData (objects : List Obj.Object) (opts : Linker.LinkOptions)
@@ -299,70 +401,6 @@ private structure LinkedImportsData (objects : List Obj.Object) (opts : Linker.L
   /-- `Linker.LinkedImports` proof witness -/
   ok : Linker.LinkedImports objects opts image thunk baseImage resolution runs code slots
 
-/-- A successful `Linker.linkImports` under `Pe.linkOptions` yields `LinkedImportsData`. -/
-private theorem linkImports_pe_data {objects : List Obj.Object} {rtObj : Obj.Object}
-    {opts : Linker.LinkOptions} {image : Obj.Image}
-    (hlinkImp : Linker.linkImports objects (Pe.linkOptions [rtObj] opts) = .ok image) :
-    Nonempty (LinkedImportsData objects (Pe.linkOptions [rtObj] opts) image) := by
-  rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ | ⟨_, h⟩
-  · simp [Pe.linkOptions, Pe.kernel32Imports] at hnoImp
-  · obtain ⟨thunk, baseImage, h⟩ := h
-    obtain ⟨resolution, runs, h⟩ := h
-    obtain ⟨code, slots, ok⟩ := h
-    exact ⟨⟨thunk, baseImage, resolution, runs, code, slots, ok⟩⟩
-
-/-- Input parameters for constructing a `PeLoadedLink` from `ObjectFormat.pe` linking and loading.
-This is data. -/
-public structure PeLinkSpec where
-  /-- user object files linked into the PE image -/
-  objects : List Obj.Object
-  /-- linker options -/
-  opts : Linker.LinkOptions
-  /-- linked PE image -/
-  image : Obj.Image
-  /-- loader configuration -/
-  config : Loader.LoadConfig
-  /-- loaded process image produced by `Pe.load` -/
-  loaded : Loader.Loaded
-
-/-- Region and import-emptiness agreement between a loaded PE image and its import-free base image.
-This is proof-only evidence. -/
-private structure PeLoadedRegionsEq (spec : PeLinkSpec) (baseImage : Obj.Image) : Prop where
-  /-- the PE image has nonempty imports -/
-  importsNonempty : spec.image.imports.isEmpty = false
-  /-- the base image has empty imports -/
-  baseImportsEmpty : baseImage.imports.isEmpty = true
-  /-- loaded mappings agree -/
-  mappings : spec.loaded.mappings = (Loader.Loaded.ofImage spec.config baseImage).mappings
-  /-- executable regions agree -/
-  execRegions :
-    spec.loaded.executableRegions = (Loader.Loaded.ofImage spec.config baseImage).executableRegions
-  /-- memory regions agree -/
-  memRegions :
-    spec.loaded.memory.regions = (Loader.Loaded.ofImage spec.config baseImage).memory.regions
-
-/-- The loaded PE image shares mappings, executable regions, and memory regions with the loaded
-import-free base image. -/
-private theorem peLoadedLink_regions_eq {spec : PeLinkSpec} {rtObj : Obj.Object}
-    (li : LinkedImportsData spec.objects (Pe.linkOptions [rtObj] spec.opts) spec.image)
-    (hfits : Pe.imageFits spec.image = true)
-    (hloaded : spec.loaded = Loader.Loaded.ofImage spec.config spec.image) :
-    PeLoadedRegionsEq spec li.baseImage := by
-  obtain ⟨_, _, himgFits⟩ := Pe.imageFits_fits hfits
-  obtain ⟨_, baseSpec⟩ := Linker.link_spec ⟨_, _, _, li.ok.baseOk⟩
-  have himpFalse : spec.image.imports.isEmpty = false := by
-    have hsome := himgFits.some
-    cases h : spec.image.imports <;> simp_all
-  have hbaseEmpty : li.baseImage.imports.isEmpty = true := by
-    rw [baseSpec.noImports]
-    rfl
-  refine ⟨himpFalse, hbaseEmpty, ?_, ?_, ?_⟩ <;>
-    ( rw [hloaded]
-      dsimp only [Loader.Loaded.ofImage]
-      rw [li.ok.segments, li.ok.entry, li.ok.positionIndependent, hbaseEmpty, himpFalse]
-      simp only [Bool.false_eq_true, ↓reduceIte, Loader.Loaded.ofSegments,
-        Loader.Loaded.executableRegions])
-
 /-- `LinkedImportsData`, `Pe.imageFits`, and `Pe.load` facts assemble into `PeLoadedLink`. -/
 private theorem peLoadedLink_build {spec : PeLinkSpec} {rtObj : Obj.Object}
     (hrtObj : runtimeObject = .ok rtObj)
@@ -372,12 +410,20 @@ private theorem peLoadedLink_build {spec : PeLinkSpec} {rtObj : Obj.Object}
     Nonempty (PeLoadedLink spec.objects spec.opts spec.image spec.config spec.loaded) := by
   have hloaded := Pe.load_executableBytes hfits spec.loaded hload
   obtain ⟨hdisj, hsized⟩ := Pe.load_mappings hload
-  have hbiasAligned := Pe.load_bias_aligned hload
-  have hthunk :
-    li.thunk = { bytes := [255, 37, 0, 0, 0, 0, 204, 204], field := 2, addend := -4 } := by
+  have hbiasAligned := (Pe.load_bias_aligned hload).1
+  obtain ⟨_, _, himgFits⟩ := Pe.imageFits_fits hfits
+  obtain ⟨_, baseSpec⟩ := Linker.link_spec ⟨_, _, _, li.ok.baseOk⟩
+  have himpFalse : spec.image.imports.isEmpty = false := by
+    have := himgFits.some
+    cases h : spec.image.imports <;> simp_all
+  have hbaseEmpty : li.baseImage.imports.isEmpty = true := by
+    rw [baseSpec.noImports]
+    rfl
+  have hthunk : li.thunk.bytes.length = 8 := by
     have hth := li.ok.thunkIs
     simp [Pe.linkOptions, Linker.thunkOf] at hth
-    exact hth.symm
+    rw [← hth]
+    decide
   let baseObjs := Linker.importObject .x86_64 li.thunk Pe.kernel32Imports :: rtObj :: spec.objects
   have hobjs :
     Linker.importObject (Pe.linkOptions [rtObj] spec.opts).machine li.thunk
@@ -387,43 +433,37 @@ private theorem peLoadedLink_build {spec : PeLinkSpec} {rtObj : Obj.Object}
       baseObjs := by
     simp [baseObjs, Pe.linkOptions]
   let baseLoaded := Loader.Loaded.ofImage spec.config li.baseImage
-  have hreg := peLoadedLink_regions_eq li hfits hloaded
+  have hreg :
+    spec.loaded.mappings = baseLoaded.mappings ∧
+      spec.loaded.executableRegions = baseLoaded.executableRegions ∧
+      spec.loaded.memory.regions = baseLoaded.memory.regions := by
+    refine ⟨?_, ?_, ?_⟩ <;>
+      ( rw [hloaded]
+        dsimp only [baseLoaded, Loader.Loaded.ofImage]
+        rw [li.ok.segments, li.ok.entry, li.ok.positionIndependent, hbaseEmpty, himpFalse]
+        simp only [Bool.false_eq_true, ↓reduceIte, Loader.Loaded.ofSegments,
+          Loader.Loaded.executableRegions])
   let hbaseLink : Link.LoadedLink :=
     { objects := baseObjs, opts := Pe.linkOptions [rtObj] spec.opts, image := li.baseImage
       resolution := li.resolution, config := spec.config, loaded := baseLoaded
-      linked := by
-        rw [← hobjs]
-        exact li.ok.baseOk
+      linked := by simpa [hobjs] using li.ok.baseOk
       resolved := by
         have h := li.ok.resolved
         rw [li.ok.runsIs] at h
         simpa [hobjs] using h
-      state := by simp [baseLoaded, Loader.Loaded.ofImage, hreg.baseImportsEmpty]
-      disjoint := by
-        rw [← hreg.mappings]
-        exact hdisj
-      sized := fun mp hmp =>
-        hsized mp
-          (by
-            rw [hreg.mappings]
-            exact hmp)
+      state := by simp [baseLoaded, Loader.Loaded.ofImage, hbaseEmpty]
+      disjoint := by simpa [hreg.1] using hdisj
+      sized := fun mp hmp => hsized mp (by simpa [hreg.1] using hmp)
       biasAligned := fun _ => by
-        have h1 := hbiasAligned.1
         change spec.config.loadBias % 4096 = 0
         omega }
-  have hbiasEq :
-    (if spec.image.positionIndependent then spec.config.loadBias else 0) = hbaseLink.bias := by
-    unfold Link.LoadedLink.bias
-    dsimp only [hbaseLink]
-    rw [li.ok.positionIndependent]
   exact
     ⟨⟨li.thunk, rtObj, li.baseImage, li.resolution, li.runs, li.code, li.slots, hbaseLink, hrtObj,
-        rfl, rfl, rfl, rfl, rfl, li.ok, hloaded, hreg.execRegions, hreg.memRegions, by
+        rfl, rfl, rfl, rfl, rfl, li.ok, hloaded, hreg.2.1, hreg.2.2, by
         rw [hloaded]
-        simp [Loader.Loaded.ofImage, hreg.importsNonempty, li.ok.entry, hbiasEq]
-        rfl, by
-        rw [hthunk]
-        decide, Pe.load_stdHandles hload⟩⟩
+        simp [Loader.Loaded.ofImage, himpFalse, li.ok.entry, Link.LoadedLink.bias, hbaseLink,
+          li.ok.positionIndependent]
+        rfl, hthunk, Pe.load_stdHandles hload⟩⟩
 
 /-- Linking and loading with `ObjectFormat.pe` constructs `PeLoadedLink`. -/
 public theorem peLoadedLink_of {spec : PeLinkSpec}
@@ -446,8 +486,13 @@ public theorem peLoadedLink_of {spec : PeLinkSpec}
   cases hlink
   rename_i hfitsNeg
   have hfits : Pe.imageFits spec.image = true := by simpa using hfitsNeg
-  obtain ⟨li⟩ := linkImports_pe_data hlinkImp
-  exact peLoadedLink_build hrtObj li hfits hload
+  rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ | ⟨_, h⟩
+  · simp [Pe.linkOptions, Pe.kernel32Imports] at hnoImp
+  · obtain ⟨thunk, baseImage, h⟩ := h
+    obtain ⟨resolution, runs, h⟩ := h
+    obtain ⟨code, slots, ok⟩ := h
+    exact
+      peLoadedLink_build hrtObj ⟨thunk, baseImage, resolution, runs, code, slots, ok⟩ hfits hload
 
 namespace PeLoadedLink
 
@@ -467,15 +512,6 @@ private theorem imports_four (m : PeLoadedLink objects opts image config loaded)
     rw [m.linkedImports.importsLength]
     rfl
   exact ⟨hlen, by cases h : image.imports <;> simp_all⟩
-
-/-- `Loader.regionsOverlap` is symmetric in its two region arguments. -/
-private theorem regionsOverlap_symm (a b : Region) :
-    Loader.regionsOverlap a b = Loader.regionsOverlap b a := by
-  simp only [Loader.regionsOverlap]
-  by_cases ha : a.size = 0 <;> by_cases hb : b.size = 0 <;> simp [ha, hb] <;>
-    by_cases h1 : a.base < b.base + b.size <;>
-    by_cases h2 : b.base < a.base + a.size <;>
-    simp [h1, h2]
 
 /-- Distinct entries of a `Loader.disjointRegions` list do not overlap. -/
 private theorem disjointRegions_getElem :
@@ -501,7 +537,14 @@ private theorem disjointRegions_getElem :
         | succ j' =>
           exact disjointRegions_getElem h.2 (by simpa using hi) (by simpa using hj) (by omega)
     · exact absurd rfl hne
-    · rw [regionsOverlap_symm]
+    · have hsymm : ∀ a b : Region, Loader.regionsOverlap a b = Loader.regionsOverlap b a := by
+        intro a b
+        simp only [Loader.regionsOverlap]
+        by_cases ha : a.size = 0 <;> by_cases hb : b.size = 0 <;> simp [ha, hb] <;>
+          by_cases h1 : a.base < b.base + b.size <;>
+          by_cases h2 : b.base < a.base + a.size <;>
+          simp [h1, h2]
+      rw [hsymm]
       exact disjointRegions_getElem hOrig hj hi hne.symm
 
 /-- The image load bias equals `m.link.bias`. -/
@@ -522,32 +565,35 @@ private theorem mem_placeRun_ref :
     ∀ {pos : Nat} {refs : List Linker.SectionRef} {placed : Linker.Placed},
       placed ∈ Linker.placeRun pos refs → placed.ref ∈ refs
   | _, [], _, h => by cases h
-  | _, r :: rs, p, h => by
+  | _, _ :: _, _, h => by
     rcases List.mem_cons.mp h with rfl | h'
     · exact .head _
     · exact .tail _ (mem_placeRun_ref h')
-
-/-- Every index in `l.zipIdx k` is at least `k`. -/
-private theorem mem_zipIdx_ge {α : Type} :
-    ∀ {l : List α} {k : Nat} {x : α} {i : Nat}, (x, i) ∈ l.zipIdx k → k ≤ i
-  | [], _, _, _, h => by cases h
-  | _ :: _, _, _, _, h => by
-    rcases List.mem_cons.mp h with h1 | h2
-    · cases h1
-      omega
-    · have hle := mem_zipIdx_ge h2
-      omega
 
 /-- Any section reference with object index 0 in `sectionRefs (obj0 :: rest)` comes from
 `obj0.sections`. -/
 private theorem mem_sectionRefs_zero {obj0 : Obj.Object} {rest : List Obj.Object}
     {ref : Linker.SectionRef} (hmem : ref ∈ Linker.sectionRefs (obj0 :: rest))
     (h0 : ref.object = 0) : obj0.sections[ref.index]? = some ref.sec := by
+  have hge :
+    ∀ {α : Type} {l : List α} {k : Nat} {x : α} {i : Nat}, (x, i) ∈ l.zipIdx k → k ≤ i := by
+    intro α l
+    induction l with
+    | nil =>
+      intro _ _ _ h
+      cases h
+    | cons _ _ ih =>
+      intro k x i h
+      rcases List.mem_cons.mp h with h1 | h2
+      · cases h1
+        omega
+      · have := ih h2
+        omega
   simp only [Linker.sectionRefs, List.zipIdx_cons, List.flatMap_cons, List.mem_append, List.mem_map,
     List.mem_flatMap] at hmem
   rcases hmem with ⟨⟨s, i⟩, hsi, rfl⟩ | ⟨⟨o, oi⟩, ho, ⟨s, i⟩, _, rfl⟩
   · exact List.mem_zipIdx_iff_getElem?.mp hsi
-  · have hge := mem_zipIdx_ge ho
+  · have := hge ho
     dsimp only at h0
     omega
 
@@ -638,7 +684,7 @@ public theorem imports_bounds (m : PeLoadedLink objects opts image config loaded
     omega
 
 /-- Finding a loaded PE import by its 64-bit entry address uniquely returns `imp`. -/
-public theorem find_import (m : PeLoadedLink objects opts image config loaded)
+private theorem find_import (m : PeLoadedLink objects opts image config loaded)
     {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
       some imp := by
@@ -662,36 +708,18 @@ public theorem import_entry_le (m : PeLoadedLink objects opts image config loade
   have hb := hbounds i (by omega) hi
   grind
 
-/-- The `k`-th import entry from `m.linkedImports.importEach` has slot address `m.slots + 8 * k`. -/
-private theorem importEach_slot (m : PeLoadedLink objects opts image config loaded) {k : Nat}
-    (hk1 : k < image.imports.length) (hk2 : k < (Pe.linkOptions [m.rtObj] opts).imports.length) :
-    image.imports[k].slot = m.slots + 8 * k := by
-  have hie := m.linkedImports.importEach k hk1 hk2
-  grind
-
-/-- The `k`-th import entry from `m.linkedImports.importEach` has an export symbol resolving to its
-thunk address. -/
-private theorem importEach_export (m : PeLoadedLink objects opts image config loaded) {k : Nat}
-    (hk1 : k < image.imports.length) (hk2 : k < (Pe.linkOptions [m.rtObj] opts).imports.length) :
-    ∃ ex,
-      m.resolution.exports.find? (fun ex => decide (ex.name = image.imports[k].symbol)) = some ex ∧
-        ex.addr = image.imports[k].thunk := by
-  have hie := m.linkedImports.importEach k hk1 hk2
-  grind
-
 /-- No `.text` segment address lies inside any PE import IAT slot in `.data`. -/
 private theorem text_not_in_slot {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
     (hk : seg.kind = .text) {addr : Nat} (hlo : m.link.bias + seg.vaddr ≤ addr)
     (hhi : addr < m.link.bias + seg.vaddr + seg.bytes.length) :
     (image.imports.any fun imp => Loader.inSlot m.link.bias imp addr) = false := by
   obtain ⟨dataSeg, dataOut⟩ := m.importSec_in_seg m.linkedImports.slotsAt (.inr rfl)
-  have hdataKind : dataSeg.kind = .data := dataOut.kindEq
   obtain ⟨i, hi, hsegEq⟩ := List.mem_iff_getElem.mp hseg
   obtain ⟨j, hj, hdataEq⟩ := List.mem_iff_getElem.mp dataOut.segMem
   have hne : i ≠ j := fun h => by
     subst h
     have heq := hsegEq.symm.trans hdataEq
-    rw [heq, hdataKind] at hk
+    rw [heq, dataOut.kindEq] at hk
     cases hk
   have hdisj := m.link.disjoint
   rw [m.link.loaded_eq] at hdisj
@@ -722,11 +750,13 @@ private theorem text_not_in_slot {seg : Obj.Segment} (hseg : seg ∈ m.link.imag
   intro hany
   obtain ⟨_, himp, hin⟩ := List.any_eq_true.mp hany
   obtain ⟨k, hk4, rfl⟩ := List.mem_iff_getElem.mp himp
-  have hslot :=
-    m.importEach_slot (by omega)
-      (by
-        rw [← m.linkedImports.importsLength]
-        exact hk4)
+  have hslot : image.imports[k].slot = m.slots + 8 * k := by
+    have hie :=
+      m.linkedImports.importEach k (by omega)
+        (by
+          rw [← m.linkedImports.importsLength]
+          exact hk4)
+    grind
   simp only [Loader.inSlot, Bool.and_eq_true, decide_eq_true_eq, hslot] at hin
   have hslotLo := dataOut.vaddrLe
   have hslotHi := dataOut.endLe
@@ -763,37 +793,6 @@ private theorem importFree_above {base count : Nat} (habove : m.link.bias + m.co
   simp [Backend.inRange]
   omega
 
-/-- Segment slice witnessing membership of a code piece in `m.link.textCode`. This mixes data
-and proofs. -/
-private structure TextCodePiece (m : PeLoadedLink objects opts image config loaded)
-    (piece : CodePiece) where
-  /-- text segment containing the code piece -/
-  seg : Obj.Segment
-  /-- starting byte offset inside `seg.bytes` -/
-  low : Nat
-  /-- length in bytes of the slice -/
-  count : Nat
-  /-- `seg` belongs to `m.link.image.segments` -/
-  segMem : seg ∈ m.link.image.segments
-  /-- `seg` is a `.text` segment -/
-  isText : seg.kind = .text
-  /-- `low` is strictly below `seg.bytes.length + 1` -/
-  lowLt : low < seg.bytes.length + 1
-  /-- `count` fits within `seg.bytes.length - low + 1` -/
-  countLt : count < seg.bytes.length - low + 1
-  /-- `piece` equals the sliced segment bytes at `m.link.bias + seg.vaddr + low` -/
-  pieceEq : piece = ⟨m.link.bias + seg.vaddr + low, List.take count (List.drop low seg.bytes)⟩
-
-/-- Membership in `m.link.textCode` yields a `TextCodePiece`. -/
-private theorem textCodePiece_of (m : PeLoadedLink objects opts image config loaded)
-    {piece : CodePiece} (htc : piece ∈ m.link.textCode) : Nonempty (TextCodePiece m piece) := by
-  simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
-    List.mem_range, beq_iff_eq] at htc
-  obtain ⟨seg, hseg, hlow⟩ := htc
-  obtain ⟨low, lowLt, hcount⟩ := hlow
-  obtain ⟨count, countLt, pieceEq⟩ := hcount
-  exact ⟨⟨seg, low, count, hseg.1, hseg.2, lowLt, by omega, pieceEq.symm⟩⟩
-
 /-- Every piece of `m.userCode` is placed and executable under `windowsTarget` on `(env,
 loaded)`. -/
 public theorem userCode_in {env : MachEnv}
@@ -813,12 +812,13 @@ public theorem userCode_in {env : MachEnv}
   simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp
   obtain ⟨htc, habove⟩ := hp
   have hpBase := hbaseIn piece htc
-  obtain ⟨tp⟩ := m.textCodePiece_of htc
-  have hpe := tp.pieceEq
-  have hlow := tp.lowLt
-  have hcount := tp.countLt
-  rw [hpe] at hpBase habove ⊢
-  have hlen : (List.take tp.count (List.drop tp.low tp.seg.bytes)).length = tp.count := by
+  simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
+    List.mem_range, beq_iff_eq] at htc
+  obtain ⟨seg, hseg, hlow⟩ := htc
+  obtain ⟨low, lowLt, hcount⟩ := hlow
+  obtain ⟨count, countLt, pieceEq⟩ := hcount
+  subst pieceEq
+  have hlen : (List.take count (List.drop low seg.bytes)).length = count := by
     simp
     omega
   have hb := hpBase.bytesAt
@@ -828,10 +828,10 @@ public theorem userCode_in {env : MachEnv}
   dsimp only at hb hf hr hnw habove
   rw [hlen] at hb hf hr
   have hread :
-    loaded.memory.readBytes (m.link.bias + tp.seg.vaddr + tp.low) tp.count =
-      m.link.loaded.memory.readBytes (m.link.bias + tp.seg.vaddr + tp.low) tp.count :=
+    loaded.memory.readBytes (m.link.bias + seg.vaddr + low) count =
+      m.link.loaded.memory.readBytes (m.link.bias + seg.vaddr + low) count :=
     List.map_congr_left fun i hi =>
-      m.text_bytes_eq tp.segMem tp.isText (by omega)
+      m.text_bytes_eq hseg.1 hseg.2 (by omega)
         (by
           have hlt := List.mem_range.mp hi
           omega)
@@ -847,8 +847,8 @@ public theorem userCode_in {env : MachEnv}
   dsimp only
   rw [hlen]
   change
-    X64.executable env (m.link.bias + tp.seg.vaddr + tp.low) tp.count &&
-      windowsImportFree loaded.imports (m.link.bias + tp.seg.vaddr + tp.low) tp.count = true
+    X64.executable env (m.link.bias + seg.vaddr + low) count &&
+      windowsImportFree loaded.imports (m.link.bias + seg.vaddr + low) count = true
   rw [Bool.and_eq_true, m.importFree_above habove]
   exact ⟨by simpa [X64.link, X64.target] using hf, rfl⟩
 
@@ -879,7 +879,7 @@ public structure PeFnPlaced (fn : PlacedFn) (addr : Nat) (bytes : List UInt8) : 
   piece : { base := addr, bytes := bytes } ∈ m.userCode
 
 /-- Placement of any function from the runtime prelude or a user object in `m.userCode`. -/
-public theorem fn_placed_in {idx : Nat} {obj : Obj.Object} {fn : PlacedFn}
+private theorem fn_placed_in {idx : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (hobj : (m.rtObj :: objects)[idx]? = some obj) (hfn : FnPlaced X64.link.textLayout obj fn)
     (hrelocs :
       ∀ r : AsmReloc,
@@ -931,7 +931,7 @@ public theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn
   m.fn_placed_in (idx := position + 1) (by simpa [List.getElem?_cons_succ] using hobj) hfn hrelocs
 
 /-- Each loaded PE import symbol resolves to `imp.entry` in `m.link.symbolAddr`. -/
-public theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
+private theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     m.link.symbolAddr imp.symbol = some imp.entry := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
   have hmemEq := congrArg (·[i]?) m.impList_eq
@@ -939,11 +939,17 @@ public theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loa
     have h4 := m.imports_four.1
     have hb := m.imports_bounds.1
     omega
-  obtain ⟨ex, hexFind, hexAddr⟩ :=
-    m.importEach_export hiImp
+  have hie :=
+    m.linkedImports.importEach i hiImp
       (by
         rw [← m.linkedImports.importsLength]
         omega)
+  have hex :
+    ∃ ex,
+      m.resolution.exports.find? (fun ex => decide (ex.name = image.imports[i].symbol)) = some ex ∧
+        ex.addr = image.imports[i].thunk := by
+    grind
+  obtain ⟨ex, hexFind, hexAddr⟩ := hex
   simp only [List.getElem?_eq_some_iff.mpr ⟨hi, rfl⟩, List.getElem?_map,
     List.getElem?_eq_some_iff.mpr ⟨hiImp, rfl⟩, Option.map_some, Option.some.injEq] at hmemEq
   rw [hmemEq]
@@ -1020,5 +1026,183 @@ public theorem symbolAddr_eq_cAddress {built : Link.Build} (hobjs : built.object
   cases m.link.resolution.exports.find? fun ex => decide (ex.name = sym) <;> simp [Nat.add_comm]
 
 end PeLoadedLink
+
+/-! ## Runtime stub placement and service-call helpers -/
+
+/-- Extra stack headroom added to each user function on Windows when no static stack bound is
+set. -/
+@[expose]
+public def winStackPad (built : Link.Build) : Nat :=
+  if built.stackBound.isSome then 0 else 120
+
+/-- The `Link.ProgramCode` view of a PE-linked `HeadlineRun`. -/
+@[expose]
+public def windowsProgram (run : Link.HeadlineRun) {objects : List Obj.Object}
+    {opts : Linker.LinkOptions} {image : Obj.Image}
+    (m : PeLoadedLink objects opts image run.config run.loaded) : Link.ProgramCode windowsLink
+    where
+  hbits := rfl
+  env := run.env windowsLink
+  code := m.userCode
+  symbolAddr := m.link.symbolAddr
+  symbolStack sym :=
+    if sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd then 136
+    else
+      ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map
+            (fun d => d.stack + winStackPad run.built)).getD
+        Driver.cStack
+  symbolCost sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind (·.bound)
+  symbolSized sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind (·.sizeCost)
+  core := run.meaning run.oracle
+  sigs sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.sig)
+
+/-- `Backend.patchedBytes` depends only on `codeBase` and `symbolAddr` at the relocation symbols of
+`asm`. -/
+private theorem patchedBytes_congr {p1 p2 : Placement} {asm : AsmOut}
+    (hbase : p1.codeBase = p2.codeBase)
+    (hsym : ∀ r ∈ asm.relocs, p1.symbolAddr r.symbol = p2.symbolAddr r.symbol) :
+    Backend.patchedBytes p1 asm = Backend.patchedBytes p2 asm := by
+  have go :
+    ∀ {α β : Type} {f g : β → α → Option β} (xs : List α) (init : β),
+      (∀ x ∈ xs, ∀ b, f b x = g b x) → xs.foldlM f init = xs.foldlM g init := by
+    intro α β f g xs
+    induction xs with
+    | nil =>
+      intro _ _
+      rfl
+    | cons x xs ih =>
+      intro init h
+      simp only [List.foldlM_cons, h x (.head _) init]
+      cases g init x with
+      | none => rfl
+      | some next => exact ih next fun y hy => h y (.tail _ hy)
+  exact go asm.relocs asm.bytes fun r hr _ => by simp [hbase, hsym r hr]
+
+/-- Every kernel32 symbol resolved by `m.link.symbolAddr` matches its entry in
+`spec.loaded.imports`. -/
+private theorem rtStub_thunks {spec : PeLinkSpec}
+    (m : PeLoadedLink spec.objects spec.opts spec.image spec.config spec.loaded) :
+    ∀ impSym impAddr,
+      (if Pe.kernel32Imports.any (·.symbol == impSym) then m.link.symbolAddr impSym else none) =
+          some impAddr →
+        spec.loaded.imports.find?
+            (fun imp => BitVec.ofNat 64 imp.entry == BitVec.ofNat 64 impAddr) =
+          some { symbol := impSym, entry := impAddr } := by
+  intro impSym impAddr hImp
+  split at hImp
+  · rename_i hk32
+    obtain ⟨kimp, hkmem, hkeq⟩ := List.any_eq_true.mp hk32
+    obtain ⟨hlenImp, hbounds, _⟩ := m.imports_bounds
+    obtain ⟨i, hi, hik⟩ := List.mem_iff_getElem.mp hkmem
+    have hiLoaded : i < spec.loaded.imports.length := by
+      rw [hlenImp]
+      exact hi
+    have hsymI : spec.loaded.imports[i].symbol = impSym := by
+      rw [(hbounds i hi hiLoaded).1, hik, beq_iff_eq.mp hkeq]
+    have hentryI := m.import_symbolAddr (List.getElem_mem hiLoaded)
+    rw [hsymI, hImp, Option.some.injEq] at hentryI
+    exact
+      m.find_import (imp := { symbol := impSym, entry := impAddr })
+        (by
+          rw [← hsymI, hentryI]
+          exact List.getElem_mem hiLoaded)
+  · cases hImp
+
+/-- Precomputed assembly witness for one of the three Windows runtime service stubs. This is
+proof-only evidence. -/
+private structure RuntimeStubAsmOut (sym : String) (num : Nat) (instrs : List Instr)
+    (asm : AsmOut) : Prop where
+  /-- `sym` maps to `instrs` in `runtimeFns` -/
+  runtimeFn : runtimeFns.lookup sym = some instrs
+  /-- assembling `instrs` yields `asm` -/
+  assembled : assemble instrs = .ok asm
+  /-- `(sym, asm)` belongs to the three precomputed runtime stubs -/
+  inList :
+    (sym, asm) ∈
+      [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+        ("__mp_exit", exitAsm)]
+  /-- every relocation in `asm` targets a kernel32 import -/
+  relocK32 : ∀ r ∈ asm.relocs, Pe.kernel32Imports.any (·.symbol == r.symbol) = true
+  /-- `num` maps to `sym` in `Os.windows.serviceCalls` -/
+  service : (Os.windows.serviceCalls.getD []).lookup num = some sym
+
+/-- Every precomputed Windows runtime service stub is placed in `m.userCode` with its kernel32
+thunks resolved in `spec.loaded.imports`. -/
+public theorem windows_rtStub_placed {spec : PeLinkSpec}
+    (m : PeLoadedLink spec.objects spec.opts spec.image spec.config spec.loaded) {sym : String}
+    {num : Nat} (hsvc : windowsService sym = some num) :
+    ∃ addr,
+      m.link.symbolAddr sym = some addr ∧
+        Nonempty
+          (RuntimeStubPlaced spec.loaded m.userCode
+            { code := m.userCode
+              codeBase := addr
+              symbolAddr := fun s =>
+                if Pe.kernel32Imports.any (·.symbol == s) then m.link.symbolAddr s else none
+              symbolStack := fun _ => 0 } num) := by
+  have hUnfold := runtimeObject_eq.symm.trans m.rtObjOk
+  have hAllAsm :
+    ∀
+      p ∈
+        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+          ("__mp_exit", exitAsm)],
+      ∃ i, assemble i = .ok p.2 := by
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
+    · rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
+      · rcases List.mem_singleton.mp hp with rfl
+        exact ⟨_, assemble_exit_eq⟩
+  have hStub : ∃ instrs asm, RuntimeStubAsmOut sym num instrs asm := by
+    rcases windowsService_cases hsvc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact
+        ⟨_, _, rfl, assemble_transfer_eq "ReadFile" (.inl rfl), List.mem_cons_self, by decide, rfl⟩
+    · exact
+        ⟨_, _, rfl, assemble_transfer_eq "WriteFile" (.inr rfl), .tail _ List.mem_cons_self, by
+          decide, rfl⟩
+    · exact ⟨_, _, rfl, assemble_exit_eq, .tail _ (.tail _ List.mem_cons_self), by decide, rfl⟩
+  obtain ⟨instrs, asm, stub⟩ := hStub
+  obtain ⟨fn, hfn⟩ :=
+    Link.placeObject_fn_of X64.link_facts
+      ⟨[("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+          ("__mp_exit", exitAsm)],
+        _, m.rtObj, hUnfold, hAllAsm⟩
+      stub.inList
+  obtain ⟨addr, bytes, placed⟩ :=
+    m.fn_placed_in (idx := 0) rfl hfn.placed fun r hr => by
+      rw [hfn.asmEq] at hr ⊢
+      exact X64.link_facts.relocs instrs asm stub.assembled r hr
+  let rtPl : Placement :=
+    { code := m.userCode
+      codeBase := addr
+      symbolAddr := fun s =>
+        if Pe.kernel32Imports.any (·.symbol == s) then m.link.symbolAddr s else none
+      symbolStack := fun _ => 0 }
+  have hpat : Backend.patchedBytes rtPl asm = some bytes := by
+    rw [patchedBytes_congr (p1 := rtPl) (p2 :=
+        Placement.mk addr m.link.symbolAddr (fun _ => 0) m.userCode) rfl
+        (fun r hr => by simp [rtPl, stub.relocK32 r hr]),
+      ← hfn.asmEq]
+    exact placed.patched (Placement.mk addr m.link.symbolAddr (fun _ => 0) m.userCode) rfl rfl
+  exact
+    ⟨addr, by
+      rw [← hfn.nameEq]
+      exact placed.symbolAddr,
+      ⟨⟨sym, instrs, asm, bytes, stub.service, stub.runtimeFn, stub.assembled, hpat, placed.piece,
+          rtStub_thunks m⟩⟩⟩
+
+/-- On any non-service symbol, `windowsServiceCalls` delegates directly to `calls`. -/
+public theorem windowsServiceCalls_eq_self {oracle : Oracle} {calls : CallEnv 64} {sym : String}
+    (notSvc : windowsService sym = none) : windowsServiceCalls oracle calls sym = calls sym := by
+  funext _ _ _
+  simp [windowsServiceCalls, notSvc]
+
+/-- Any symbol absent from `Os.windows.serviceCalls` has `windowsService sym = none`. -/
+public theorem windowsService_none_of_not_mem {sym : String}
+    (hnot : sym ∉ (Os.windows.serviceCalls.getD []).map Prod.snd) : windowsService sym = none := by
+  cases h : windowsService sym with
+  | none => rfl
+  | some _ => exact absurd (windowsService_mem_iff.mpr ⟨_, h⟩) hnot
 
 end Millipede.X64

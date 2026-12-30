@@ -1098,6 +1098,58 @@ public theorem stackWithin_of_spIn (code : ReactorCode L run) {bound : Nat}
 
 end ReactorCode
 
+/-- Inputs for proving `BoundedSim` from a single run's placed `ReactorCode`. This is a mix of data
+and proof-only evidence. -/
+public structure ReactorSimCodeCtx (L : LinkTarget) (run : HeadlineRun) where
+  /-- target facts -/
+  proved : L.Facts
+  /-- loader stack-placement guarantee for `L`'s object format -/
+  hStack : ReactorCode.LoadStackProp L
+  /-- target reactor run proofs -/
+  runs : ReactorRun L
+  /-- headline assumptions for the run -/
+  assumptions : run.Assumptions L.target
+  /-- each machine step adds at most one event -/
+  adds : L.StepsAddEvent (run.env L)
+  /-- placed reactor code for the run -/
+  code : ReactorCode L run
+
+/-- **The machine simulates the source reactor for one run**, given its placed `ReactorCode`,
+`L`'s facts, loader stack placement `hStack`, per-step event tracking `adds`, and target reactor
+run proofs `runs`. -/
+public theorem reactorSim_of_code {L : LinkTarget} {run : HeadlineRun}
+    (ctx : ReactorSimCodeCtx L run) :
+    BoundedSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
+      run.sourceStart (L.start run.loaded)
+      (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
+      run.built.stackBound run.built.stepBound := by
+  refine ⟨ctx.code.sim ctx.proved ctx.hStack ctx.adds ctx.runs ctx.assumptions, (), ?_, ?_, ?_⟩
+  · obtain ⟨_, rootChk⟩ := linkUnits_root ctx.assumptions.links
+    have starts := ctx.assumptions.starts
+    simp only [Reactor.start, rootChk.found, Option.map_some, Option.some.injEq] at starts
+    rw [← starts]
+    exact ⟨rfl, rfl, rootChk.encoded⟩
+  · intro bound hasBound idx src next tgt evs matched stepped
+    obtain ⟨steps, state', ans⟩ :=
+      ReactorCode.answers
+        ⟨ctx.code, ctx.runs, src, tgt, evs, next, ctx.proved, ctx.hStack, ctx.adds, ctx.assumptions,
+          matched, stepped⟩
+    exact ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, ans.withinBound bound hasBound⟩
+  · intro bound hasBound
+    refine ⟨fun {idx src state} matched => ?_, fun {idx src next tgt evs} matched stepped => ?_⟩
+    · exact
+        ctx.code.stackWithin_of_spIn hasBound
+          (ReactorCode.match_spIn ⟨ctx.proved, ctx.hStack, ctx.runs, ctx.assumptions, ctx.code⟩
+            matched)
+    · obtain ⟨steps, state', ans⟩ :=
+        ReactorCode.answers
+          ⟨ctx.code, ctx.runs, src, tgt, evs, next, ctx.proved, ctx.hStack, ctx.adds,
+            ctx.assumptions, matched, stepped⟩
+      exact
+        ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, fun k _ reached le star =>
+          ctx.code.stackWithin_of_spIn hasBound
+            (ans.withinStack k reached le (stepN_of_starN star))⟩
+
 /-- **The machine simulates the source reactor**, for any target whose loader places the stack as
 `hStack` says, when the build and the loader place every program's reactor and the code of its
 `init` and `step` as `ReactorCode` says, and the target runs its own reactor as `ReactorRun` says.
@@ -1108,29 +1160,7 @@ public theorem reactorSim_of {L : LinkTarget} (proved : L.Facts)
     ReactorSim L := by
   intro run assumptions linked
   obtain ⟨code⟩ := placed run assumptions linked
-  let adds := linked.stepEvents
-  refine ⟨code.sim proved hStack adds runs assumptions, (), ?_, ?_, ?_⟩
-  · obtain ⟨_, rootChk⟩ := linkUnits_root assumptions.links
-    have starts := assumptions.starts
-    simp only [Reactor.start, rootChk.found, Option.map_some, Option.some.injEq] at starts
-    rw [← starts]
-    exact ⟨rfl, rfl, rootChk.encoded⟩
-  · intro bound hasBound idx src next tgt evs matched stepped
-    obtain ⟨steps, state', ans⟩ :=
-      ReactorCode.answers
-        ⟨code, runs, src, tgt, evs, next, proved, hStack, adds, assumptions, matched, stepped⟩
-    exact ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, ans.withinBound bound hasBound⟩
-  · intro bound hasBound
-    refine ⟨fun {idx src state} matched => ?_, fun {idx src next tgt evs} matched stepped => ?_⟩
-    · exact
-        code.stackWithin_of_spIn hasBound
-          (ReactorCode.match_spIn ⟨proved, hStack, runs, assumptions, code⟩ matched)
-    · obtain ⟨steps, state', ans⟩ :=
-        ReactorCode.answers
-          ⟨code, runs, src, tgt, evs, next, proved, hStack, adds, assumptions, matched, stepped⟩
-      exact
-        ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, fun k _ reached le star =>
-          code.stackWithin_of_spIn hasBound (ans.withinStack k reached le (stepN_of_starN star))⟩
+  exact reactorSim_of_code ⟨proved, hStack, runs, assumptions, linked.stepEvents, code⟩
 
 /-- The machine simulates the source reactor for a Linux ELF target. -/
 public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)

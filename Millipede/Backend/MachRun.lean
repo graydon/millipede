@@ -2,7 +2,7 @@ module
 
 public import Millipede.Core.Memory
 public import Millipede.Core.World
-import Millipede.Backend.SelMem
+public import Millipede.Backend.SelRuns
 
 /-!
 # Target-generic Hoare stepping and frame-effect algebra
@@ -13,6 +13,10 @@ execution under `MachModel.safe`, `MemFrame` tracks untouched memory regions, by
 undefinedness marks outside a modified address set, `PureRun` pairs `BoundedRun` with an explicit
 register, memory, and undefinedness `Footprint`, and `Hoare` lifts `PureRun` into a composable
 Hoare logic with `Hoare.seq`, `Hoare.frame`, `Hoare.widen`, and `Hoare.forRange`.
+
+For instruction-selection proofs over `SelTarget`, `StraightRun` and `StraightHoare` package
+`SelTarget.Straight` with a `SelFootprint` of written registers and frame words, and `SpRun`
+packages `SelTarget.RunsIn` with an `SpFrame` combining stack-pointer bounds and write footprints.
 -/
 
 namespace Millipede.Backend
@@ -318,5 +322,204 @@ public theorem Hoare.forRange {m : MachModel} {fp : Footprint m.Reg} {stepLen : 
     refine ⟨final, ?_, hfinal⟩
     rw [Nat.succ_mul]
     exact rPrev.seqSame rNext
+
+/-! ## Target-generic code-list Hoare runs (`StraightRun`, `StraightHoare`, `SpRun`) -/
+
+/-- Explicit list of registers and frame word addresses modified by a selected instruction
+sequence. This is data. -/
+public structure SelFootprint (R : Type) where
+  /-- registers that may be modified -/
+  regs : List R
+  /-- frame word addresses that may be modified -/
+  words : List Nat
+
+/-- Empty selection footprint writing no registers and no frame words. -/
+@[expose]
+public def SelFootprint.empty {R : Type} : SelFootprint R :=
+  ⟨[], []⟩
+
+/-- Selection footprint writing only a single register. -/
+@[expose]
+public def SelFootprint.reg {R : Type} (r : R) : SelFootprint R :=
+  ⟨[r], []⟩
+
+/-- Selection footprint writing a list of registers and no memory. -/
+@[expose]
+public def SelFootprint.ofRegs {R : Type} (rs : List R) : SelFootprint R :=
+  ⟨rs, []⟩
+
+/-- Selection footprint writing only a single frame word address. -/
+@[expose]
+public def SelFootprint.word {R : Type} (addr : Nat) : SelFootprint R :=
+  ⟨[], [addr]⟩
+
+/-- Concatenates two selection footprints. -/
+@[expose]
+public def SelFootprint.append {R : Type} (a b : SelFootprint R) : SelFootprint R :=
+  ⟨a.regs ++ b.regs, a.words ++ b.words⟩
+
+/-- Inclusion between selection footprints. This is proof-only evidence. -/
+public structure SelFootprint.Sub {R : Type} (a b : SelFootprint R) : Prop where
+  /-- every modified register of `a` appears in `b` -/
+  regs : ∀ r ∈ a.regs, r ∈ b.regs
+  /-- every modified word address of `a` appears in `b` -/
+  words : ∀ w ∈ a.words, w ∈ b.words
+
+/-- Evidence that `code` executes straight-line on `t` from `src` to `dst` while modifying only
+the registers and frame words in `fp`. This is proof-only evidence. -/
+public structure StraightRun (t : SelTarget) (code : List t.Instr) (fp : SelFootprint t.Reg)
+    (src dst : t.State) : Prop where
+  /-- every instruction in `code` is plain, runs, and preserves `t.sp` -/
+  straight : t.Straight code src dst
+  /-- only registers in `fp.regs` and words in `fp.words` are modified -/
+  writes : t.Writes fp.regs fp.words src dst
+
+/-- Empty straight-line code leaves any state unchanged. -/
+public theorem StraightRun.refl (t : SelTarget) (state : t.State) :
+    StraightRun t [] .empty state state :=
+  ⟨.nil state, SelTarget.Writes.refl state⟩
+
+/-- Sequential straight-line runs compose by concatenating code and footprints. -/
+public theorem StraightRun.append {t : SelTarget} {c1 c2 : List t.Instr}
+    {fp1 fp2 : SelFootprint t.Reg} {src mid dst : t.State} (h1 : StraightRun t c1 fp1 src mid)
+    (h2 : StraightRun t c2 fp2 mid dst) : StraightRun t (c1 ++ c2) (fp1.append fp2) src dst :=
+  ⟨h1.straight.append h2.straight, h1.writes.trans h2.writes⟩
+
+/-- Weakens the write footprint of a `StraightRun`. -/
+public theorem StraightRun.mono {t : SelTarget} {code : List t.Instr} {fp1 fp2 : SelFootprint t.Reg}
+    {src dst : t.State} (h : StraightRun t code fp1 src dst) (hsub : fp1.Sub fp2) :
+    StraightRun t code fp2 src dst :=
+  ⟨h.straight, h.writes.mono hsub.regs hsub.words⟩
+
+/-- Sequential straight-line runs sharing a footprint compose under the same footprint. -/
+public theorem StraightRun.seqSame {t : SelTarget} {c1 c2 : List t.Instr} {fp : SelFootprint t.Reg}
+    {src mid dst : t.State} (h1 : StraightRun t c1 fp src mid) (h2 : StraightRun t c2 fp mid dst) :
+    StraightRun t (c1 ++ c2) fp src dst :=
+  (h1.append h2).mono
+    ⟨fun _ hr => (List.mem_append.mp hr).elim id id, fun _ hw => (List.mem_append.mp hw).elim id id⟩
+
+/-- Any register outside `fp.regs` keeps its value across a `StraightRun`. -/
+public theorem StraightRun.kept {t : SelTarget} {code : List t.Instr} {fp : SelFootprint t.Reg}
+    {src dst : t.State} (h : StraightRun t code fp src dst) :
+    ∀ r, r ∉ fp.regs → t.regs dst r = t.regs src r := fun r hr => h.writes.regs r hr
+
+/-- Any register distinct from `d` keeps its value across a single-register `StraightRun`. -/
+public theorem StraightRun.kept_reg {t : SelTarget} {code : List t.Instr} {d : t.Reg}
+    {src dst : t.State} (h : StraightRun t code (.reg d) src dst) :
+    ∀ r, r ≠ d → t.regs dst r = t.regs src r := fun r hne =>
+  h.writes.regs r fun hm => hne (List.mem_singleton.mp hm)
+
+/-- A `StraightRun` writing no memory preserves `t.srcValue` for any source whose register is
+outside `fp.regs`. -/
+public theorem StraightRun.srcValue_kept {t : SelTarget} {code : List t.Instr} {regs : List t.Reg}
+    {src dst : t.State} (h : StraightRun t code (.ofRegs regs) src dst) :
+    ∀ op,
+      (∀ a, t.undef src a = false) →
+        (∀ r, op = .loc (.reg r) → r ∉ regs) → t.srcValue dst op = t.srcValue src op := by
+  intro op hdef hnot
+  rcases op with (r | offset) | imm
+  · exact h.writes.regs r (hnot r rfl)
+  · have spEq : t.regs dst t.sp = t.regs src t.sp := h.straight.sp
+    cases hsp : t.regs src t.sp with
+    | none =>
+      show (t.regs dst t.sp).bind _ = (t.regs src t.sp).bind _
+      rw [spEq, hsp]
+      rfl
+    | some _ =>
+      exact
+        SelTarget.Writes.slot_apart h.writes
+          ⟨_, spEq.trans hsp, hsp, hdef, by simp [SelFootprint.ofRegs]⟩
+  · rfl
+
+/-- A `StraightRun` preserves `SelTarget.InBody`. -/
+public theorem StraightRun.inBody {t : SelTarget} {code : List t.Instr} {fp : SelFootprint t.Reg}
+    {src dst : t.State} (h : StraightRun t code fp src dst) :
+    ∀ {base : BitVec t.wordBits} {size : Nat}, t.InBody base size src → t.InBody base size dst :=
+  fun body =>
+  { body with
+    sp := h.straight.sp.trans body.sp
+    writable := (SelTarget.access_of_regions h.writes.regions _ _).2.trans body.writable
+    defined := h.writes.defined body.defined }
+
+/-- Hoare triple for straight-line selected code `code` modifying only `fp`. -/
+public abbrev StraightHoare (t : SelTarget) (code : List t.Instr) (fp : SelFootprint t.Reg)
+    (pre post : t.State → Prop) : Prop :=
+  ∀ src, pre src → ∃ dst, StraightRun t code fp src dst ∧ post dst
+
+/-- Conditional straight-line code `if cond then code else []` satisfies `StraightHoare` under the
+true branch's footprint. -/
+public theorem StraightHoare.ifCode {t : SelTarget} {cond : Bool} {code : List t.Instr}
+    {fp : SelFootprint t.Reg} {pre post : t.State → Prop}
+    (h : (cond = true → StraightHoare t code fp pre post) ∧ (cond = false → ∀ s, pre s → post s)) :
+    StraightHoare t (if cond then code else []) fp pre post := by
+  cases hc : cond
+  · intro src hpre
+    exact
+      ⟨src,
+        (StraightRun.refl t src).mono ⟨by simp [SelFootprint.empty], by simp [SelFootprint.empty]⟩,
+        h.2 hc src hpre⟩
+  · exact h.1 hc
+
+/-- Stack-pointer interval and write footprint for a `RunsIn` segment. This is data. -/
+public structure SpFrame (R : Type) where
+  /-- lower bound on the stack pointer -/
+  lo : Nat
+  /-- upper bound on the stack pointer -/
+  hi : Nat
+  /-- registers that may be modified -/
+  regs : List R
+  /-- frame word addresses that may be modified -/
+  words : List Nat
+
+/-- Joins two `SpFrame` specifications by widening the stack-pointer interval and concatenating
+footprints. -/
+@[expose]
+public def SpFrame.join {R : Type} (a b : SpFrame R) : SpFrame R :=
+  ⟨min a.lo b.lo, max a.hi b.hi, a.regs ++ b.regs, a.words ++ b.words⟩
+
+/-- Containment between `SpFrame` specifications. This is proof-only evidence. -/
+public structure SpFrame.Sub {R : Type} (a b : SpFrame R) : Prop where
+  /-- target lower bound is no higher than source lower bound -/
+  lo : b.lo ≤ a.lo
+  /-- target upper bound is no lower than source upper bound -/
+  hi : a.hi ≤ b.hi
+  /-- every modified register of `a` appears in `b` -/
+  regs : ∀ r ∈ a.regs, r ∈ b.regs
+  /-- every modified word address of `a` appears in `b` -/
+  words : ∀ w ∈ a.words, w ∈ b.words
+
+/-- Evidence that `code` executes via `t.RunsIn` within `sf`'s stack bounds while modifying only
+`sf`'s registers and frame words. This is proof-only evidence. -/
+public structure SpRun (t : SelTarget) (code : List t.Instr) (sf : SpFrame t.Reg)
+    (src dst : t.State) : Prop where
+  /-- every instruction runs with `t.sp` inside `[sf.lo, sf.hi]` -/
+  runs : t.RunsIn sf.lo sf.hi code src dst
+  /-- only registers in `sf.regs` and words in `sf.words` are modified -/
+  writes : t.Writes sf.regs sf.words src dst
+
+/-- Empty code leaves any in-bounds state unchanged. -/
+public theorem SpRun.refl {t : SelTarget} {lo hi : Nat} {state : t.State}
+    (hsp : t.SpIn lo hi state) : SpRun t [] ⟨lo, hi, [], []⟩ state state :=
+  ⟨.nil state hsp, SelTarget.Writes.refl state⟩
+
+/-- Lifts a `StraightRun` to an `SpRun` when the starting state satisfies `SpIn lo hi`. -/
+public theorem SpRun.ofStraight {t : SelTarget} {code : List t.Instr} {fp : SelFootprint t.Reg}
+    {src dst : t.State} (h : StraightRun t code fp src dst) :
+    ∀ {lo hi : Nat}, t.SpIn lo hi src → SpRun t code ⟨lo, hi, fp.regs, fp.words⟩ src dst :=
+  fun hsp => ⟨h.straight.runsIn hsp, h.writes⟩
+
+/-- Weakens the stack bounds and write footprint of an `SpRun`. -/
+public theorem SpRun.weaken {t : SelTarget} {code : List t.Instr} {f1 f2 : SpFrame t.Reg}
+    {src dst : t.State} (h : SpRun t code f1 src dst) (hsub : f1.Sub f2) :
+    SpRun t code f2 src dst :=
+  ⟨h.runs.widen hsub.lo hsub.hi, h.writes.mono hsub.regs hsub.words⟩
+
+/-- Composes two sequential `SpRun` segments, automatically widening both to `[min lo, max hi]`. -/
+public theorem SpRun.append {t : SelTarget} {c1 c2 : List t.Instr} {f1 f2 : SpFrame t.Reg}
+    {src mid dst : t.State} (h1 : SpRun t c1 f1 src mid) (h2 : SpRun t c2 f2 mid dst) :
+    SpRun t (c1 ++ c2) (f1.join f2) src dst :=
+  ⟨(h1.runs.widen (Nat.min_le_left ..) (Nat.le_max_left ..)).append
+      (h2.runs.widen (Nat.min_le_right ..) (Nat.le_max_right ..)),
+    h1.writes.trans h2.writes⟩
 
 end Millipede.Backend

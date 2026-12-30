@@ -181,19 +181,50 @@ private structure ServiceCallSetting where
               some out →
             setting.calls sym world args mem = some out
 
-/-- A single `Lin.step` in `fn` matches the corresponding step in `callServiceFn hs.table fn` when
-`hs` satisfies `ServiceCallSetting`. -/
-private theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
-    (ok : Backend.callServiceFn hs.table fn = .ok fn') {state : Lin.State Nat hs.wordBits}
-    {cfg : Lin.Config Nat hs.wordBits} (hstep : Lin.step hs.setting fn.code state = some cfg) :
-    Lin.step hs.setting fn'.code state = some cfg := by
-  cases hfound : fn.code[state.pc]? with
+/-- Event log of a `Lin.Config`. -/
+private def linCfgWorld {wordBits : Nat} : Lin.Config Nat wordBits → World
+  | .running s => s.world
+  | .returned r => r.outcome.world
+
+/-- Inputs for stepping one instruction across `Backend.callServiceFn`. This is a mix of data and
+proof-only evidence. -/
+private structure ServiceStepCtx where
+  /-- word width in bits -/
+  wordBits : Nat
+  /-- table mapping Linux syscall numbers to service symbol names -/
+  table : List (Nat × String)
+  /-- Lin execution setting -/
+  setting : Lin.Setting Nat wordBits
+  /-- original Lin function before service lowering -/
+  fn : Lin.Fn Nat
+  /-- service-lowered Lin function -/
+  fn' : Lin.Fn Nat
+  /-- `fn'` is the result of lowering `fn` through `table` -/
+  ok : Backend.callServiceFn table fn = .ok fn'
+  /-- calls do not clobber virtual locations -/
+  noClobber : ∀ loc, setting.clobbered loc = false
+
+/-- A single `Lin.step` in `ctx.fn` matches the corresponding step in `ctx.fn'` when `implAt`
+implements any service syscall taken at `state`. -/
+private theorem callServiceFn_step_with (ctx : ServiceStepCtx) {state : Lin.State Nat ctx.wordBits}
+    {cfg : Lin.Config Nat ctx.wordBits} (hstep : Lin.step ctx.setting ctx.fn.code state = some cfg)
+    (implAt :
+      ∀ {num sym args out},
+        (num, sym) ∈ ctx.table →
+          (∃ arity, linuxSyscallArity num = some arity ∧ args.length = arity) →
+          ctx.setting.syscalls.perform ctx.setting.oracle state.world state.mem
+              (BitVec.ofNat ctx.wordBits num :: args) =
+            some out →
+          out.world = linCfgWorld cfg →
+          ctx.setting.calls sym state.world args state.mem = some out) :
+    Lin.step ctx.setting ctx.fn'.code state = some cfg := by
+  cases hfound : ctx.fn.code[state.pc]? with
   | none =>
-    rw [Backend.step_none hs.setting hfound] at hstep
+    rw [Backend.step_none ctx.setting hfound] at hstep
     cases hstep
   | some
     instr =>
-    obtain ⟨instr', hfound', stepOk⟩ := Backend.callServiceFn_code_getElem? ok hfound
+    obtain ⟨instr', hfound', stepOk⟩ := Backend.callServiceFn_code_getElem? ctx.ok hfound
     cases instr with
     | syscall args dst =>
       cases args with
@@ -203,7 +234,7 @@ private theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.
         | loc _ => simp [Backend.callService] at stepOk
         | imm number =>
           simp only [Backend.callService] at stepOk
-          cases hlook : hs.table.lookup number with
+          cases hlook : ctx.table.lookup number with
           | none => simp [hlook] at stepOk
           | some symbol =>
             simp only [hlook] at stepOk
@@ -211,37 +242,250 @@ private theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.
             · rename_i harity
               simp only [pure, Except.pure, Except.ok.injEq] at stepOk
               subst stepOk
-              rw [Backend.step_syscall hs.setting hfound] at hstep
+              rw [Backend.step_syscall ctx.setting hfound] at hstep
               obtain ⟨outcome, hperf, hrest⟩ := Option.bind_eq_some_iff.mp hstep
               have hmem := mem_of_lookup_eq_some hlook
-              rw [Backend.step_call hs.setting hfound',
-                hs.implements hmem ⟨rest.length, harity, by simp [Lin.Operand.evalList]⟩
-                  (by simpa [Lin.Operand.evalList, Lin.Operand.eval] using hperf)]
+              have hworld : outcome.world = linCfgWorld cfg := by
+                cases hsv : Lin.setVals state.vals [dst] outcome.results <;> simp [hsv] at hrest
+                rw [← hrest]
+                rfl
+              rw [Backend.step_call ctx.setting hfound',
+                implAt hmem ⟨rest.length, harity, by simp [Lin.Operand.evalList]⟩
+                  (by simpa [Lin.Operand.evalList, Lin.Operand.eval] using hperf) hworld]
               simpa [show
                     (fun l =>
-                        if hs.setting.clobbered l = true then hs.setting.junk (state.calls + 1) l
+                        if ctx.setting.clobbered l = true then ctx.setting.junk (state.calls + 1) l
                         else state.vals l) =
                       state.vals
-                    from funext fun l => by simp [hs.noClobber l]] using
+                    from funext fun l => by simp [ctx.noClobber l]] using
                 hrest
             · cases stepOk
     | call sym args dsts
       cCall =>
       simp only [Backend.callService, pure, Except.pure, Except.ok.injEq] at stepOk
       subst stepOk
-      rw [Backend.step_call hs.setting hfound] at hstep
-      rwa [Backend.step_call hs.setting hfound']
+      rw [Backend.step_call ctx.setting hfound] at hstep
+      rwa [Backend.step_call ctx.setting hfound']
     | frameAddr dst
       off =>
       simp only [Backend.callService, pure, Except.pure, Except.ok.injEq] at stepOk
       subst stepOk
-      rw [Backend.step_frameAddr hs.setting hfound] at hstep
-      rwa [Backend.step_frameAddr hs.setting hfound']
+      rw [Backend.step_frameAddr ctx.setting hfound] at hstep
+      rwa [Backend.step_frameAddr ctx.setting hfound']
     | _ =>
       simp only [Backend.callService, pure, Except.pure, Except.ok.injEq] at stepOk
       subst stepOk
-      simpa [Lin.step, hfound, hfound', Lin.State.jump, Backend.callServiceFn_findLabel ok] using
-        hstep
+      simpa [Lin.step, hfound, hfound', Lin.State.jump,
+        Backend.callServiceFn_findLabel ctx.ok] using hstep
+
+/-- A single `Lin.step` in `fn` matches the corresponding step in `callServiceFn hs.table fn` when
+`hs` satisfies `ServiceCallSetting`. -/
+private theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
+    (ok : Backend.callServiceFn hs.table fn = .ok fn') {state : Lin.State Nat hs.wordBits}
+    {cfg : Lin.Config Nat hs.wordBits} (hstep : Lin.step hs.setting fn.code state = some cfg) :
+    Lin.step hs.setting fn'.code state = some cfg :=
+  callServiceFn_step_with ⟨hs.wordBits, hs.table, hs.setting, fn, fn', ok, hs.noClobber⟩ hstep
+    fun hmem har hperf _ => hs.implements hmem har hperf
+
+/-- World-monotonicity assumptions on a `Lin.Setting`. This is proof-only evidence. -/
+private structure LinAppends {wordBits : Nat} (setting : Lin.Setting Nat wordBits) : Prop where
+  /-- every call in `setting.calls` appends to `world` -/
+  callsAppend : ∀ sym w args mem out, setting.calls sym w args mem = some out → w <+: out.world
+  /-- `setting.syscalls` is `SyscallSpec.linux` -/
+  syscalls : setting.syscalls = SyscallSpec.linux
+
+/-- Each `Lin.step` appends to `world` under `LinAppends`. -/
+private theorem lin_step_appends {wordBits : Nat} {setting : Lin.Setting Nat wordBits}
+    (hApp : LinAppends setting) {code : List (Lin.Instr Nat)} :
+    ∀ {s : Lin.State Nat wordBits} {cfg : Lin.Config Nat wordBits},
+      Lin.step setting code s = some cfg → s.world <+: linCfgWorld cfg := by
+  intro s cfg h
+  cases hf : code[s.pc]? with
+  | none =>
+    rw [Backend.step_none setting hf] at h
+    cases h
+  | some instr =>
+    cases instr with
+    | syscall _ _ =>
+      rw [Backend.step_syscall setting hf] at h
+      obtain ⟨_, hp, hr⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hr
+      rw [hApp.syscalls] at hp
+      exact (perform_appends_regions (c := ⟨setting.oracle, s.world, s.mem, _, _⟩) hp).1
+    | call sym args _ _ =>
+      rw [Backend.step_call setting hf] at h
+      obtain ⟨out, hc, hr⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hr
+      exact hApp.callsAppend sym s.world (Lin.Operand.evalList s.vals args) s.mem out hc
+    | frameAddr _ _ =>
+      rw [Backend.step_frameAddr setting hf] at h
+      cases h
+      exact List.prefix_refl _
+    | jmp _
+    | load dst _ _
+    | loadIdx dst base idx _ _
+    | store base _ _
+    | storeIdx base idx _ _
+      _ =>
+      simp only [Lin.step, hf, Lin.State.jump, Option.map_eq_some_iff] at h
+      obtain ⟨_, _, rfl⟩ := h
+      exact List.prefix_refl _
+    | jnz _ _
+    | jcmp op _ _ _ =>
+      simp only [Lin.step, hf, Lin.State.jump] at h
+      split at h
+      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h
+        exact List.prefix_refl _
+      · cases h
+        exact List.prefix_refl _
+    | ret _
+    | label _
+    | mov _ _
+    | bin op _ _ _
+    | tick _ =>
+      simp only [Lin.step, hf] at h
+      cases h
+      exact List.prefix_refl _
+
+/-- Multi-step `Lin.runSteps` appends to `world` under `LinAppends`. -/
+private theorem lin_runSteps_appends {wordBits : Nat} {setting : Lin.Setting Nat wordBits}
+    (hApp : LinAppends setting) {code : List (Lin.Instr Nat)} :
+    ∀ steps s cfg,
+      Lin.runSteps setting code steps (.running s) = some cfg → s.world <+: linCfgWorld cfg
+  | 0, _, _, h => by
+    simp only [Lin.runSteps, Option.some.injEq] at h
+    subst h
+    exact List.prefix_refl _
+  | n + 1, s, cfg, h => by
+    simp only [Lin.runSteps] at h
+    cases hs : Lin.step setting code s with
+    | none =>
+      rw [hs] at h
+      cases h
+    | some nxt =>
+      rw [hs] at h
+      have hp := lin_step_appends hApp hs
+      cases nxt with
+      | returned r =>
+        cases n <;> simp only [Lin.runSteps, Option.some.injEq] at h <;> cases h <;> exact hp
+      | running s' => exact List.IsPrefix.trans hp (lin_runSteps_appends hApp n s' cfg h)
+
+/-- Prefix-guarded service-call lowering setting: `setting.calls` implements every `(num, sym)` in
+`table` on any syscall whose `(world, out.world)` interval satisfies `guard`. This is a mix of data
+and proof-only evidence. -/
+public structure GuardedServiceSetting where
+  /-- word width in bits -/
+  wordBits : Nat
+  /-- table mapping Linux syscall numbers to service symbol names -/
+  table : List (Nat × String)
+  /-- Lin execution setting -/
+  setting : Lin.Setting Nat wordBits
+  /-- world-interval predicate satisfied by the whole function run and inherited by sub-intervals -/
+  guard : World → World → Prop
+  /-- calls do not clobber virtual locations -/
+  noClobber : ∀ loc, setting.clobbered loc = false
+  /-- every call in `setting.calls` appends to `world` -/
+  callsAppend : ∀ sym w args mem out, setting.calls sym w args mem = some out → w <+: out.world
+  /-- `setting.syscalls` is `SyscallSpec.linux` -/
+  syscalls : setting.syscalls = SyscallSpec.linux
+  /-- `guard` is inherited by sub-intervals -/
+  guardSub : ∀ {a b c d}, a <+: b → c <+: d → guard a d → guard b c
+  /-- every `(num, sym)` in `table` is implemented by `setting.calls sym` under `guard` -/
+  implements :
+    ∀ {num sym world args mem out},
+      (num, sym) ∈ table →
+        (∃ arity, linuxSyscallArity num = some arity ∧ args.length = arity) →
+        setting.syscalls.perform setting.oracle world mem (BitVec.ofNat wordBits num :: args) =
+          some out →
+        guard world out.world → setting.calls sym world args mem = some out
+
+/-- Multi-step simulation across `callServiceFn` under a prefix-guarded `GuardedServiceSetting`. -/
+private theorem callServiceFn_guarded_steps (gs : GuardedServiceSetting) {fn fn' : Lin.Fn Nat}
+    (ok : Backend.callServiceFn gs.table fn = .ok fn') {startWorld finalWorld : World}
+    (hguard : gs.guard startWorld finalWorld) :
+    ∀ steps s inner,
+      startWorld <+: s.world →
+        Lin.runSteps gs.setting fn.code steps (.running s) = some inner →
+        linCfgWorld inner = finalWorld →
+        Lin.runSteps gs.setting fn'.code steps (.running s) = some inner
+  | 0, _, _, _, h, _ => by simpa [Lin.runSteps] using h
+  | n + 1, s, inner, hpref, h, hretW => by
+    have hApp : LinAppends gs.setting := ⟨gs.callsAppend, gs.syscalls⟩
+    simp only [Lin.runSteps] at h ⊢
+    cases hs : Lin.step gs.setting fn.code s with
+    | none =>
+      rw [hs] at h
+      cases h
+    | some nxt =>
+      rw [hs] at h
+      have hstep' : Lin.step gs.setting fn'.code s = some nxt :=
+        callServiceFn_step_with ⟨gs.wordBits, gs.table, gs.setting, fn, fn', ok, gs.noClobber⟩ hs
+          fun {num sym args out} hmem har hperf hworld => by
+          have htail : out.world <+: finalWorld := by
+            rw [hworld]
+            cases nxt with
+            | returned
+              r =>
+              have hEq : Lin.Config.returned r = inner := by
+                cases n <;> simp only [Lin.runSteps, Option.some.injEq] at h <;> exact h
+              rw [← hretW, ← hEq]
+              exact List.prefix_refl _
+            | running ns =>
+              have hr := lin_runSteps_appends hApp n ns inner h
+              rw [hretW] at hr
+              exact hr
+          exact gs.implements hmem har hperf (gs.guardSub hpref htail hguard)
+      rw [hstep']
+      have hp := lin_step_appends hApp hs
+      cases nxt with
+      | returned r => simpa using h
+      | running ns =>
+        exact
+          callServiceFn_guarded_steps gs ok hguard n ns inner (List.IsPrefix.trans hpref hp) h hretW
+
+/-- `callServiceFn` preserves `Lin.Fn.Runs` under a prefix-guarded `GuardedServiceSetting` when the
+whole run satisfies `gs.guard`. -/
+public theorem callServiceFn_runs_guarded (gs : GuardedServiceSetting) {fn fn' : Lin.Fn Nat}
+    (ok : Backend.callServiceFn gs.table fn = .ok fn') {call : Lin.CallInputs gs.wordBits}
+    {out : Lin.Returned gs.wordBits}
+    (ready :
+      gs.guard call.world out.outcome.world ∧
+        fn.Runs gs.setting call.args call.mem call.world out) :
+    fn'.Runs gs.setting call.args call.mem call.world out := by
+  obtain ⟨hguard, hruns⟩ := ready
+  obtain ⟨⟨steps, hran⟩, hres⟩ := hruns
+  simp only [Lin.Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hran
+  obtain ⟨es, he, hinner⟩ := hran
+  obtain ⟨inner, hs, hl⟩ := hinner
+  have heW : es.world = call.world := by
+    simp only [Lin.Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
+    obtain ⟨_, _, h2⟩ := he
+    obtain ⟨_, _, rfl⟩ := h2
+    rfl
+  have hlW : linCfgWorld inner = out.outcome.world := by
+    cases inner with
+    | running _ => simp [Lin.Config.leave] at hl
+    | returned r =>
+      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hl
+      rw [← hl]
+      rfl
+  refine
+    ⟨⟨steps, by
+        simp only [Lin.Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff]
+        exact
+          ⟨es, by
+            simpa [Lin.Fn.entry, Backend.callServiceFn_dataBytes ok,
+              Backend.callServiceFn_params ok] using he,
+            inner,
+            callServiceFn_guarded_steps gs ok hguard steps es inner
+              (by
+                rw [heW]
+                exact List.prefix_refl _)
+              hs hlW,
+            by simpa [Backend.callServiceFn_dataBytes ok] using hl⟩⟩,
+      ?_⟩
+  rw [Backend.callServiceFn_results ok]
+  exact hres
 
 /-- Service-lowering preserves `Lin.Fn.Runs` whenever `hs` satisfies `ServiceCallSetting`. -/
 private theorem callServiceFn_sameSetting_runs (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}

@@ -1297,7 +1297,7 @@ private theorem linkUnits_entryDecl {units : List CompiledUnit} {entry : Program
   · cases ok
 
 /-- The link of units for any target gives what `UnitsLinked` lists. -/
-private theorem linkUnits_linked {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
+public theorem linkUnits_linked {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits L.toolchain units entry cSymbols = .ok built) :
     Nonempty (UnitsLinked L units entry built) := by
