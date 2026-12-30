@@ -228,10 +228,8 @@ private theorem step_copies {facts : List Copies} {code : List (Instr Nat)}
 /-- A step that keeps running goes to a successor of its instruction. -/
 public theorem step_successor {code : List (Instr Nat)} {state state' : State Nat width}
     (h : step setting code state = some (.running state')) :
-    ∃ instr, code[state.pc]? = some instr ∧ state'.pc ∈ successors code state.pc instr := by
-  obtain ⟨instr, hi, hSucc⟩ := step_running h
-  refine ⟨instr, hi, ?_⟩
-  cases instr <;> exact hSucc.1
+    ∃ instr, code[state.pc]? = some instr ∧ state'.pc ∈ successors code state.pc instr :=
+  Opt.step_successor setting h
 
 /-- The copies that name no slot whose word changes keep holding. -/
 private theorem Copies.hold_kill {vals vals' : Nat → Word width} {copies : Copies}
@@ -316,44 +314,26 @@ private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
   simp only [List.contains_iff_mem] at this
   exact after d s this
 
-/-- The rewritten code runs as the old code from a state where the copies before the instruction
-hold, when the check accepts. -/
-private theorem runSteps_copies {code : List (Instr Nat)} {facts : List Copies}
-    (ok : checkCopies code facts = true) (steps : Nat) :
-    ∀ state : State Nat width,
-      (copiesAt facts state.pc).Hold state.vals →
-        runSteps setting (rewriteCopies facts code) steps (.running state) =
-          runSteps setting code steps (.running state) := by
-  induction steps with
-  | zero =>
-    intro _ _
-    rfl
-  | succ steps ih =>
-    intro state hold
-    simp only [runSteps, step_copies setting hold]
-    split
-    · rfl
-    · rename_i config stepped
-      cases config with
-      | running state' => exact ih state' (hold_next setting ok hold stepped)
-      | returned out => simp
-
 end Soundness
 
 /-- What a function returns, it returns with its copies propagated. -/
 public theorem propagateCopies_keeps {width : Nat} (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (propagateCopies fn.code)) := by
-  intro setting call out runs
-  simp only [Opt.withCode, propagateCopies]
+  simp only [propagateCopies]
   split
   · rename_i ok
     exact
-      (Opt.keeps_of_runSteps_eq fun setting' state steps cfg hpc hrun => by
-          have h0 : (copiesAt (analyseCopies fn.code) state.pc).Hold state.vals := fun d s mem => by
-            simp only [checkCopies, Bool.and_eq_true, List.isEmpty_iff] at ok
-            simp [hpc, ok.1] at mem
-          exact (runSteps_copies setting' ok steps state h0).trans hrun)
-        setting call out runs
-  · exact runs
+      Opt.DataflowSim.keeps
+        (fun setting =>
+          { setting, code := fn.code, code' := rewriteCopies (analyseCopies fn.code) fn.code,
+            Inv := fun st => (copiesAt (analyseCopies fn.code) st.pc).Hold st.vals,
+            stepEq := fun _ hold => step_copies setting hold,
+            stepNext := fun _ _ hold hs => hold_next setting ok hold hs })
+        (fun _ => ⟨rfl, rfl, rfl⟩)
+        (fun _ st hpc _ _ mem => by
+          simp only [checkCopies, Bool.and_eq_true, List.isEmpty_iff] at ok
+          rw [hpc] at mem
+          simp [ok.1] at mem)
+  · exact Opt.Keeps.refl width fn
 
 end Millipede.Backend

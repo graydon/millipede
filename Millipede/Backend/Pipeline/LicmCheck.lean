@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
+import Millipede.Backend.Pipeline.CodeSlice
 public import Millipede.Compile.LinTicks
 
 /-!
@@ -542,33 +543,13 @@ public theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
     findLabel (xs ++ ys) l =
       match findLabel xs l with
       | some p => some p
-      | none => (findLabel ys l).map (xs.length + ·) := by
-  induction xs with
-  | nil => simp [findLabel]
-  | cons x xs ih =>
-    rw [List.cons_append, findLabel_cons, findLabel_cons, ih]
-    split
-    · rfl
-    · cases findLabel xs l <;>
-        simp [Option.map_map, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+      | none => (findLabel ys l).map (xs.length + ·) :=
+  Opt.CodeSlice.findLabel_append xs ys l
 
 /-- `findLabel` returns `none` on any slice containing no labels. -/
 public theorem findLabel_none_of_noLabel {L : Type} {xs : List (Instr L)}
-    (h : ∀ instr ∈ xs, labelOf instr = none) (l : Nat) : findLabel xs l = none := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => simp [findLabel_cons, h x (.head _), ih fun y hy => h y (.tail _ hy)]
-
-/-- `findLabel` succeeds if and only if `l` appears in `xs.filterMap labelOf`. -/
-private theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
-    (findLabel xs l).isSome ↔ l ∈ xs.filterMap labelOf := by
-  induction xs with
-  | nil => simp [findLabel]
-  | cons x xs ih =>
-    rw [findLabel_cons]
-    cases hx : labelOf x with
-    | none => simp [hx, ← ih]
-    | some l' => by_cases eq : l' = l <;> simp_all [Ne.symm]
+    (h : ∀ instr ∈ xs, labelOf instr = none) (l : Nat) : findLabel xs l = none :=
+  Opt.CodeSlice.findLabel_none_of_noLabel h l
 
 /-- Dropping only label-free instructions preserves `filterMap labelOf`. -/
 private theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
@@ -620,8 +601,9 @@ public theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : Li
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) {l : Nat}
     (h : findLabel xs l = none) : findLabel (filterMask true xs mask) l = none := by
   have h1 : ¬(findLabel xs l).isSome := by simp [h]
-  rw [findLabel_isSome_iff, ← filterMap_labelOf_filterMask_true hlen noLabel, ←
-    findLabel_isSome_iff] at h1
+  rw [Opt.CodeSlice.findLabel_isSome_iff, Opt.CodeSlice.labelsOf, ←
+    filterMap_labelOf_filterMask_true hlen noLabel, ← Opt.CodeSlice.labelsOf, ←
+    Opt.CodeSlice.findLabel_isSome_iff] at h1
   cases h2 : findLabel (filterMask true xs mask) l <;> simp_all
 
 /-- Validated liveness information covers every use of `instr` and propagates successor liveness
