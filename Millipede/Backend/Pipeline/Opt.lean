@@ -461,10 +461,10 @@ private theorem forwardHold_active_next {width : Nat} {σ : Type} (dom : BlockDo
     · rwa [hpc, forwardStateAt_succ dom.stepInstr dom.empty run.code run.state.pc run.atPc]
 
 /-- Multi-step lockstep simulation for a `BlockDomain`. -/
-private theorem runSteps_forwardRewrite {width : Nat} {σ : Type} (dom : BlockDomain width σ)
-    (setting : Setting Nat width) (code : List (Instr Nat))
+private theorem runSteps_forwardRewrite {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    {setting : Setting Nat width} {code : List (Instr Nat)}
     (hStep : ∀ bs : BlockStep dom, bs.Preserves) :
-    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
+    ∀ (steps : Nat) {state : State Nat width} {cfg : Config Nat width},
       dom.Hold setting state (forwardActiveState dom.empty dom.stepInstr code state.pc) →
         runSteps setting code steps (.running state) = some cfg →
         runSteps setting (dom.rewrite code) steps (.running state) = some cfg
@@ -488,7 +488,7 @@ private theorem runSteps_forwardRewrite {width : Nat} {σ : Type} (dom : BlockDo
         | returned _ => simpa [hst] using hrun
         | running next =>
           exact
-            runSteps_forwardRewrite dom setting code hStep steps next cfg
+            runSteps_forwardRewrite hStep steps
               (forwardHold_active_next dom ⟨setting, code, state, next, instr, hget, hst⟩
                 (by simpa only [hact] using hn next hst))
               (by simpa [hst] using hrun)
@@ -498,8 +498,8 @@ returns. -/
 public theorem BlockDomain.keeps {width : Nat} {σ : Type} (dom : BlockDomain width σ)
     (hStep : ∀ bs : BlockStep dom, bs.Preserves) (fn : Fn Nat) :
     Keeps width fn (withCode fn (dom.rewrite fn.code)) :=
-  keeps_of_runSteps_eq fun setting state steps cfg hpc hrun =>
-    runSteps_forwardRewrite dom setting fn.code hStep steps state cfg
+  keeps_of_runSteps_eq fun setting state steps _ hpc hrun =>
+    runSteps_forwardRewrite hStep steps
       (by
         rw [hpc]
         unfold forwardActiveState

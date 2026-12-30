@@ -420,22 +420,34 @@ private theorem RotCtx.binExpr_holds {width dst : Nat} (ctx : RotCtx width) {op 
         simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq, bne_iff_ne] at he
         split at he <;> cases he
         rename_i hc
+        obtain ⟨⟨hk, hxu32⟩, hne⟩ := hc
+        obtain ⟨hk0, hk32⟩ := hk
         have hk_mod : (BitVec.ofNat width k).toNat % width = k := by
-          rw [bv_ofNat_toNat_lt h32 hc.1.1.2, Nat.mod_eq_of_lt (by omega)]
-        simp only [RotExpr.Holds, Opt.FactMap.setVal_ne ctx.vals _ hc.2.symm, BinOp.eval,
+          rw [bv_ofNat_toNat_lt h32 hk32, Nat.mod_eq_of_lt (by omega)]
+        simp only [RotExpr.Holds, Opt.FactMap.setVal_ne ctx.vals _ hne.symm, BinOp.eval,
           Operand.eval, hk_mod]
-        exact ⟨hc.1.1.1, hc.1.1.2, ctx.hold.u32 _ hc.1.2, trivial⟩
+        exact ⟨hk0, hk32, ctx.hold.u32 _ hxu32, trivial⟩
+
+/-- Verified slot update bundle for `RotCtx.pushU32`. This is a mix: `dst`, `val`, and `isU32`
+are data, while `bound` is a proof. -/
+private structure U32Update (width : Nat) where
+  /-- destination slot being written -/
+  dst : Nat
+  /-- new word stored in `dst` -/
+  val : Word width
+  /-- whether `dst` is recorded as fitting in 32 bits -/
+  isU32 : Bool
+  /-- when `isU32` is true, `val` strictly fits in 32 bits -/
+  bound : isU32 = true → val.toNat < 2 ^ 32
 
 /-- Updating `dst` with a word conditionally recorded as `u32` preserves `RotHold`. -/
-private theorem RotCtx.pushU32 {width : Nat} (ctx : RotCtx width) (dst : Nat) (val : Word width)
-    (isU32 : Bool) :
-    (isU32 = true → val.toNat < 2 ^ 32) →
-      RotHold width (setVal ctx.vals dst val)
-        { u32 := if isU32 then dst :: (ctx.st.kill dst).u32 else (ctx.st.kill dst).u32
-          exprs := (ctx.st.kill dst).exprs } :=
-  fun hv =>
-  let hk := ctx.hold.kill dst val
-  ⟨hk.w32, Opt.FactMap.hold_pushIf (fun hc => by simpa [setVal] using hv hc) hk.u32, hk.exprs⟩
+private theorem RotCtx.pushU32 {width : Nat} (ctx : RotCtx width) (upd : U32Update width) :
+    RotHold width (setVal ctx.vals upd.dst upd.val)
+      { u32 := if upd.isU32 then upd.dst :: (ctx.st.kill upd.dst).u32 else (ctx.st.kill upd.dst).u32
+        exprs := (ctx.st.kill upd.dst).exprs } :=
+  let hk := ctx.hold.kill upd.dst upd.val
+  ⟨hk.w32, Opt.FactMap.hold_pushIf (fun hc => by simpa [setVal] using upd.bound hc) hk.u32,
+    hk.exprs⟩
 
 /-- Any load of width at most 4 bytes produces a word below `2 ^ 32`. -/
 private theorem loadWord_u32_of_bytes {width addr : Nat} {mem : Memory} {w : Flat.Width}
@@ -484,8 +496,9 @@ private theorem step_stepInstr_bin {width dst : Nat} {h32 : 32 ≤ width}
   · refine bs.ofSetVal (step_bin bs.setting hget) (step_bin bs.setting hget') ?_
     simp only [rotDom, Opt.ValBlockDomain.toBlock, hInstr, stepInstr, hrot]
     have hk :=
-      ctx.pushU32 dst (op.eval (Operand.eval bs.state.vals lhs) (Operand.eval bs.state.vals rhs))
-        (binIsU32 width bs.abs op lhs rhs) ctx.binIsU32_lt
+      ctx.pushU32
+        ⟨dst, op.eval (Operand.eval bs.state.vals lhs) (Operand.eval bs.state.vals rhs),
+          binIsU32 width bs.abs op lhs rhs, ctx.binIsU32_lt⟩
     refine ⟨hk.w32, hk.u32, ?_⟩
     cases he : binExpr bs.abs dst op lhs rhs
     · exact hk.exprs
@@ -498,11 +511,12 @@ private theorem step_stepInstr_bin {width dst : Nat} {h32 : 32 ≤ width}
     · simp only [rotDom, Opt.ValBlockDomain.toBlock, hInstr, stepInstr, hrot]
       rw [ctx.matchRot_eval hrot]
       simpa only [ctx, ↓reduceIte] using
-        ctx.pushU32 dst
-          (BinOp.rol32.eval (Operand.eval bs.state.vals (.loc p.1))
-            (Operand.eval bs.state.vals (.imm p.2)))
-          true fun _ =>
-          ctx.binIsU32_lt (by rfl : binIsU32 width bs.abs .rol32 (.loc p.1) (.imm p.2) = true)
+        ctx.pushU32
+          ⟨dst,
+            BinOp.rol32.eval (Operand.eval bs.state.vals (.loc p.1))
+              (Operand.eval bs.state.vals (.imm p.2)),
+            true, fun _ =>
+            ctx.binIsU32_lt (by rfl : binIsU32 width bs.abs .rol32 (.loc p.1) (.imm p.2) = true)⟩
 
 /-- One instruction rewritten at `bs.abs` takes the exact same `step` when `RotHold` holds, and
 either jumps to a label or leaves `RotHold` for the updated `RotState`. -/
@@ -522,7 +536,7 @@ private theorem step_stepInstr {width : Nat} {h32 : 32 ≤ width}
     src =>
     refine bs.ofSetVal (step_mov bs.setting (bs.oldAt hI)) (step_mov bs.setting (bs.newAt hI)) ?_
     simpa only [rotDom, Opt.ValBlockDomain.toBlock, hI, stepInstr] using
-      ctx.pushU32 dst _ (u32Op bs.abs src) ctx.u32Op_lt
+      ctx.pushU32 ⟨dst, _, u32Op bs.abs src, ctx.u32Op_lt⟩
   case load dst w a o | loadIdx dst w a i sc
     o =>
     have hget := bs.oldAt hI
@@ -534,8 +548,8 @@ private theorem step_stepInstr {width : Nat} {h32 : 32 ≤ width}
     obtain ⟨wval, hw, hnext'⟩ := Option.map_eq_some_iff.mp h
     cases hnext'
     simpa only [rotDom, Opt.ValBlockDomain.toBlock, hI, stepInstr, ctx, decide_eq_true_eq] using
-      ctx.pushU32 dst wval (decide (w.bytes ≤ 4)) fun hb =>
-        loadWord_u32_of_bytes hw (of_decide_eq_true hb)
+      ctx.pushU32
+        ⟨dst, wval, decide (w.bytes ≤ 4), fun hb => loadWord_u32_of_bytes hw (of_decide_eq_true hb)⟩
   case bin dst op lhs rhs => exact step_stepInstr_bin bs hI
 
 /-- Local 32-bit rotate fusion preserves function behavior. -/

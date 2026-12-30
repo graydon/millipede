@@ -112,28 +112,31 @@ private theorem after_holds_slotStep (run : Opt.StepRun width) {step : SlotStep}
     simp [vals, setVal, hx]
   split at after
   · rename_i c1
+    obtain ⟨hdst, hreads, hscale⟩ := c1
     cases Option.some.inj after
     unfold Fact.Holds
     rw [Fact.value_congr (fact := { fact with add := fact.add + step.amount / fact.scale })
-        (fun x hx => same x fun e => c1.2.1 (by simpa [Fact.reads, e] using hx)),
-      vals, c1.1]
+        (fun x hx => same x fun e => hreads (by simpa [Fact.reads, e] using hx)),
+      vals, hdst]
     simp only [setVal, ↓reduceIte]
-    rw [← c1.1, holds]
+    rw [← hdst, holds]
     exact
-      (step_slot_arith fact.add step.amount fact.scale (run.state.vals fact.idx) _ c1.2.2.2).symm
+      (step_slot_arith fact.add step.amount fact.scale (run.state.vals fact.idx) _ hscale.2).symm
   · split at after
     · rename_i c2
+      obtain ⟨hidx, hdst, hrest⟩ := c2
+      obtain ⟨hbaseNe, hle⟩ := hrest
       cases Option.some.inj after
       unfold Fact.Holds
-      rw [same _ c2.2.1, holds]
+      rw [same _ hdst, holds]
       cases hbase : fact.base with
       | none =>
-        simpa [Fact.value, hbase, vals, setVal, c2.1] using
-          (step_idx_arith fact.add step.amount fact.scale _ 0 c2.2.2.2).symm
+        simpa [Fact.value, hbase, vals, setVal, hidx] using
+          (step_idx_arith fact.add step.amount fact.scale _ 0 hle).symm
       | some b =>
-        have hb : b ≠ step.slot := fun e => c2.2.2.1 (by rw [hbase, e])
-        simpa [Fact.value, hbase, vals, setVal, hb, c2.1] using
-          (step_idx_arith fact.add step.amount fact.scale _ (run.state.vals b) c2.2.2.2).symm
+        have hb : b ≠ step.slot := fun e => hbaseNe (by rw [hbase, e])
+        simpa [Fact.value, hbase, vals, setVal, hb, hidx] using
+          (step_idx_arith fact.add step.amount fact.scale _ (run.state.vals b) hle).symm
     · split at after <;> cases after
       rename_i free
       exact Fact.holds_keep (fun x hx => same x fun e => free (by rwa [← e])) holds

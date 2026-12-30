@@ -14,7 +14,7 @@ code, index by index. This module gives the first part, for any pass.
 padded code of a new code: it lines the new code up with the old and puts a `tick 0` where a new
 instruction matches none. `padded_keeps` says that the padded function returns what the function
 returns: a run of the padded code takes the same steps with the inserted `tick 0` among them, which
-charge nothing and only move on. Its step delegates to `Opt.LiveIdCtx.step_kept`.
+charge nothing and only move on. Its step delegates to `Opt.LiveRelCtx.step_id`.
 -/
 
 namespace Millipede.Backend

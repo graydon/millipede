@@ -7,7 +7,8 @@ public import Millipede.Backend.Pipeline.UnrollCore
 
 `UnrollStep` provides loop label-lookup lemmas, the state-agreement abbreviation `Agree`, and
 bounded trace lemmas (`runInit`, `runStepToHead`, `runGuard_enter`, `runGuard_exit`) for a
-constant-bound loop. Single-step lockstep simulation is delegated directly to `Opt.LiveIdCtx`.
+constant-bound loop. Single-step lockstep simulation is delegated directly to
+`Opt.LiveRelCtx.ofId` and `Opt.LiveRelCtx.step_id`.
 -/
 
 namespace Millipede.Backend.Unroll
