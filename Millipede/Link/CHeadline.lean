@@ -98,7 +98,7 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
     ⟨by rw [HeadlineRun.env, cProved.oracle, proved.loadEnv_oracle], by
       rw [HeadlineRun.env, cProved.syscalls, proved.loadEnv_syscalls], fun addr count => by
       rw [HeadlineRun.env, cProved.executable, proved.loadEnv_executable], cProved.stepEvents _ _ _,
-      ?_, ?_, L.width_bits proved.wordBits_eq, ?_⟩
+      ?_, ?_, ?_, L.width_bits proved.wordBits_eq, ?_⟩
   · -- a declared symbol is not at an entry's address
     intro sym declared addr placed below
     refine cProved.noC _ _ _ addr below fun entry member same => ?_
@@ -106,6 +106,17 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
     obtain ⟨unit, unitMember, isImport⟩ := imported site siteMember
     exact
       Build.cAddress_apart ctable.assumptions.links run.config sym declared unit unitMember site.1
+        isImport addr placed
+        (by
+          rw [← same]
+          exact siteAddr)
+  · -- an OS service symbol is not at an entry's address
+    intro sym isSvc addr placed below
+    refine cProved.noC _ _ _ addr below fun entry member same => ?_
+    obtain ⟨site, siteMember, siteAddr⟩ := facts.placed entry member
+    obtain ⟨unit, unitMember, isImport⟩ := imported site siteMember
+    exact
+      Build.cAddress_osApart ctable.assumptions.links run.config sym isSvc unit unitMember site.1
         isImport addr placed
         (by
           rw [← same]
@@ -125,18 +136,25 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
   · intro addr sym sig meaning core free made isC
     exact cProved.ccall _ addr sym sig meaning core free (L.width_bits proved.wordBits_eq) made isC
 
-/-- **The headline theorem for programs that call C, of a Linux target**, from the theorems of the
-passes, the target's proof that its machine simulates the reactor and what it proves of the
-entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
-table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
-public theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.CStatement L := by
+/-- **The headline theorem for programs that call C, of any target**, from the theorems of the
+passes, `format`, the target's proof that its machine simulates the reactor and what it proves of
+the entries of C functions: it is `Compose.link_run_of` for the run whose machine holds the entries
+the table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
+public theorem Compose.link_cheadline_of {L : LinkTarget} (proved : L.Facts) (format : LinkFormat L)
+    (cProved : L.CFacts) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   exact
-    Compose.link_run proved reactorSim (run :=
+    Compose.link_run_of proved format reactorSim (run :=
       { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
-              entries })
-      assumptions (HeadlineRun.CLinked.of_table proved cProved ⟨sites, table, assumptions⟩)
+        entries })
+      ⟨assumptions, HeadlineRun.CLinked.of_table proved cProved ⟨sites, table, assumptions⟩⟩
+
+/-- **The headline theorem for programs that call C, of a Linux ELF target**. -/
+public theorem Compose.link_cheadline {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
+    (cProved : L.CFacts) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    Headline.CStatement L :=
+  Compose.link_cheadline_of proved (elfLinkFormat proved) cProved reactorSim
 
 end Millipede.Link

@@ -318,29 +318,60 @@ private theorem step_bound_le {placement : Backend.Placement}
   have := hBounds.1 c costIs
   omega
 
-/-- The stack the loader gives and the reactor's frame lie as `StackFits` says, when the frame
-holds the root. -/
-public theorem stackFits (proved : L.Facts) (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
-    (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run := by
-  have loaded := load_stack (L := L) assumptions.loads
+/-- Loader stack-placement property parameterized over any object format of `L`. -/
+public abbrev LoadStackProp (L : LinkTarget) : Prop :=
+  ∀ config file loaded,
+    L.objectFormat.load config file = .ok loaded →
+      Loader.StackPlaced L.objectFormat.stackResidue config loaded L.stackMaxTop
+
+/-- Proof-only bundle of target facts, loader stack placement, and reactor frame sizing needed to
+derive `StackFits L run`. -/
+public structure StackBoundsReady (L : LinkTarget) : Prop where
+  /-- target composition facts -/
+  proved : L.Facts
+  /-- loader stack placement for `L`'s object format -/
+  loadStack : LoadStackProp L
+  /-- the reactor's frame holds the root -/
+  frameHoldsRoot : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes
+
+/-- The stack the loader gives and the reactor's frame lie as `StackFits` says, when `ready`
+holds. -/
+public theorem stackFits_of (ready : StackBoundsReady L) (assumptions : run.Assumptions L.target)
+    (code : ReactorCode L run) : StackFits L run := by
+  have loaded := ready.loadStack _ _ _ assumptions.loads
   have sized := loaded.2.1
   have low := loaded.2.2.1.1
   have below := loaded.2.2.1.2
   have := code.initCode.fits
-  have := holds (run.rootBytes L.width)
-  have h47 := proved.stackMaxTop_le_47
-  have hbits := proved.stackMaxTop_lt
-  cases h : L.textLayout.machine.width <;> simp only [h] at below h47 hbits <;>
+  have := ready.frameHoldsRoot (run.rootBytes L.width)
+  have h47 := ready.proved.stackMaxTop_le_47
+  have hbits := ready.proved.stackMaxTop_lt
+  cases h : L.textLayout.machine.width <;>
+    simp only [LinkTarget.stackMaxTop, h] at below h47 hbits <;>
     refine ⟨sized, ?_, by omega, by omega, ?_, ?_⟩ <;>
     simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;>
     omega
 
+/-- The stack the loader gives and the reactor's frame lie as `StackFits` says for a Linux ELF
+target, when the frame holds the root. -/
+public theorem stackFits [elf : IsElfLinux L] (proved : L.Facts)
+    (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
+    (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run :=
+  stackFits_of
+    ⟨proved, fun config file loaded loads => by
+      have hRes : L.objectFormat.stackResidue = 0 := by
+        rw [elf.objectFormat_eq]
+        rfl
+      rw [hRes]
+      exact load_stack (L := L) loads, holds⟩
+    assumptions code
+
 /-- A callee of the reactor, as the build places it, is what the reactor needs. -/
-theorem callee_ok (assumptions : run.Assumptions L.target) (code : ReactorCode L run)
-    {stubSteps : Nat} {callee : Callee}
+theorem callee_ok (hStack : LoadStackProp L) (assumptions : run.Assumptions L.target)
+    (code : ReactorCode L run) {stubSteps : Nat} {callee : Callee}
     (entryCode : EntryCode L run code.placement stubSteps callee) : Callee.Ok code callee := by
   obtain ⟨_, rootChk⟩ := linkUnits_root assumptions.links
-  have loaded := load_stack (L := L) assumptions.loads
+  have loaded := hStack _ _ _ assumptions.loads
   have sized := loaded.2.1
   have low := loaded.2.2.1.1
   have := entryCode.fits
@@ -693,6 +724,8 @@ public structure AnswerCtx (L : LinkTarget) (run : HeadlineRun) where
   next : Reactor.State
   /-- target facts -/
   proved : L.Facts
+  /-- loader stack-placement guarantee for `L`'s object format -/
+  hStack : LoadStackProp L
   /-- each machine step adds at most one event -/
   adds : L.StepsAddEvent (run.env L)
   /-- headline assumptions for the run -/
@@ -789,9 +822,9 @@ private theorem answers_beforeInit (ctx : AnswerCtx L run) {root : Core.Val} {wo
     ∃ (steps : Nat) (state' : L.State),
       StepAnswer ctx.code ctx.runs ctx.state ctx.events ctx.next steps state' := by
   rcases ctx with
-    ⟨code, runs, source, state, events, next, proved, adds, assumptions, matched, stepped⟩
+    ⟨code, runs, source, state, events, next, proved, hStack, adds, assumptions, matched, stepped⟩
   subst hSrc
-  have fits := code.stackFits proved runs.frameHoldsRoot assumptions
+  have fits := code.stackFits_of ⟨proved, hStack, runs.frameHoldsRoot⟩ assumptions
   have rootBelow : run.rootAddr L ≤ run.config.stackTop :=
     Nat.le_trans (Nat.le_add_right _ _) fits.root
   have initLow : code.lowest ≤ run.rootAddr L - code.init.need :=
@@ -802,7 +835,7 @@ private theorem answers_beforeInit (ctx : AnswerCtx L run) {root : Core.Val} {wo
   obtain ⟨called, tr⟩ := callInfo
   cases tr
   have started := runs.start assumptions
-  have initOk := callee_ok assumptions code code.initCode
+  have initOk := callee_ok hStack assumptions code code.initCode
   obtain ⟨initOut⟩ := unpack_initEnters (runs.initEnters assumptions code initOk.reaches)
   obtain ⟨steps2, final, callAns⟩ :=
     call_answers
@@ -929,9 +962,9 @@ private theorem answers_running (ctx : AnswerCtx L run) {root : Core.Val} {world
     ∃ (steps : Nat) (state' : L.State),
       StepAnswer ctx.code ctx.runs ctx.state ctx.events ctx.next steps state' := by
   rcases ctx with
-    ⟨code, runs, source, state, events, next, proved, adds, assumptions, matched, stepped⟩
+    ⟨code, runs, source, state, events, next, proved, hStack, adds, assumptions, matched, stepped⟩
   subst hSrc
-  have fits := code.stackFits proved runs.frameHoldsRoot assumptions
+  have fits := code.stackFits_of ⟨proved, hStack, runs.frameHoldsRoot⟩ assumptions
   have rootBelow : run.rootAddr L ≤ run.config.stackTop :=
     Nat.le_trans (Nat.le_add_right _ _) fits.root
   have stepLow : code.lowest ≤ run.rootAddr L - code.step.need :=
@@ -945,7 +978,7 @@ private theorem answers_running (ctx : AnswerCtx L run) {root : Core.Val} {world
       stepped
   obtain ⟨called, tr⟩ := callInfo
   cases tr
-  have stepOk := callee_ok assumptions code code.stepCode
+  have stepOk := callee_ok hStack assumptions code code.stepCode
   obtain ⟨steps1, entry, hEnter⟩ :=
     runs.stepEnters assumptions code stepOk.reaches state frame atLoop
   let ent : StepEnterOut code (runs.stepRet code) (runs.tailSteps (run.rootBytes L.width)) state :=
@@ -1002,8 +1035,8 @@ public theorem answers (ctx : AnswerCtx L run) :
 /-- The simulation of the source reactor by the machine, with one index: a matched pair answers
 each step with at least one step of the machine. -/
 @[expose]
-public def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (code : ReactorCode L run) (assumptions : run.Assumptions L.target) :
+public def sim (proved : L.Facts) (hStack : LoadStackProp L) (adds : L.StepsAddEvent (run.env L))
+    (runs : ReactorRun L) (code : ReactorCode L run) (assumptions : run.Assumptions L.target) :
     Sim.ForwardSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
     where
   Index := Unit; order _ _ := False; wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
@@ -1011,7 +1044,8 @@ public def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : R
   step := fun {_ source next state events} matched stepped =>
     let ⟨steps, state', ans⟩ :=
       ReactorCode.answers
-        ⟨code, runs, source, state, events, next, proved, adds, assumptions, matched, stepped⟩
+        ⟨code, runs, source, state, events, next, proved, hStack, adds, assumptions, matched,
+          stepped⟩
     ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos⟩
 
 /-- Context for reading stack-pointer bounds off a matched reactor state. This is data and
@@ -1019,6 +1053,8 @@ proof-only evidence bundled together. -/
 private structure MatchSpCtx (L : LinkTarget) (run : HeadlineRun) where
   /-- target facts -/
   proved : L.Facts
+  /-- loader stack-placement guarantee for `L`'s object format -/
+  hStack : LoadStackProp L
   /-- target reactor run proofs -/
   runs : ReactorRun L
   /-- headline assumptions -/
@@ -1031,7 +1067,8 @@ top of the stack. -/
 private theorem match_spIn (ctx : MatchSpCtx L run) {source : Reactor.State} {state : L.State}
     (matched : ctx.code.Match (ctx.runs.loopAddr ctx.code) source state) :
     L.SpIn ctx.code.lowest run.config.stackTop state := by
-  have fits := ctx.code.stackFits ctx.proved ctx.runs.frameHoldsRoot ctx.assumptions
+  have fits :=
+    ctx.code.stackFits_of ⟨ctx.proved, ctx.hStack, ctx.runs.frameHoldsRoot⟩ ctx.assumptions
   have hi : run.rootAddr L ≤ run.config.stackTop := Nat.le_trans (Nat.le_add_right _ _) fits.root
   cases source with
   | beforeInit _
@@ -1060,17 +1097,18 @@ public theorem stackWithin_of_spIn (code : ReactorCode L run) {bound : Nat}
 
 end ReactorCode
 
-/-- **The machine simulates the source reactor**, for a Linux target, when the build and the loader
-place every program's reactor and the code of its `init` and `step` as `ReactorCode` says, and the
-target runs its own reactor as `ReactorRun` says. The simulation starts matched, answers each step
-of the reactor within the step bound and keeps the stack pointer within the stack bound at matched
-states and along every answer. -/
-public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)
-    (placed : ReactorCode.Holds L) : ReactorSim L := by
+/-- **The machine simulates the source reactor**, for any target whose loader places the stack as
+`hStack` says, when the build and the loader place every program's reactor and the code of its
+`init` and `step` as `ReactorCode` says, and the target runs its own reactor as `ReactorRun` says.
+The simulation starts matched, answers each step of the reactor within the step bound and keeps
+the stack pointer within the stack bound at matched states and along every answer. -/
+public theorem reactorSim_of {L : LinkTarget} (proved : L.Facts)
+    (hStack : ReactorCode.LoadStackProp L) (runs : ReactorRun L) (placed : ReactorCode.Holds L) :
+    ReactorSim L := by
   intro run assumptions linked
   obtain ⟨code⟩ := placed run assumptions linked
   let adds := linked.stepEvents
-  refine ⟨code.sim proved adds runs assumptions, (), ?_, ?_, ?_⟩
+  refine ⟨code.sim proved hStack adds runs assumptions, (), ?_, ?_, ?_⟩
   · obtain ⟨_, rootChk⟩ := linkUnits_root assumptions.links
     have starts := assumptions.starts
     simp only [Reactor.start, rootChk.found, Option.map_some, Option.some.injEq] at starts
@@ -1079,18 +1117,30 @@ public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun
   · intro bound hasBound idx src next tgt evs matched stepped
     obtain ⟨steps, state', ans⟩ :=
       ReactorCode.answers
-        ⟨code, runs, src, tgt, evs, next, proved, adds, assumptions, matched, stepped⟩
+        ⟨code, runs, src, tgt, evs, next, proved, hStack, adds, assumptions, matched, stepped⟩
     exact ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, ans.withinBound bound hasBound⟩
   · intro bound hasBound
     refine ⟨fun {idx src state} matched => ?_, fun {idx src next tgt evs} matched stepped => ?_⟩
     · exact
         code.stackWithin_of_spIn hasBound
-          (ReactorCode.match_spIn ⟨proved, runs, assumptions, code⟩ matched)
+          (ReactorCode.match_spIn ⟨proved, hStack, runs, assumptions, code⟩ matched)
     · obtain ⟨steps, state', ans⟩ :=
         ReactorCode.answers
-          ⟨code, runs, src, tgt, evs, next, proved, adds, assumptions, matched, stepped⟩
+          ⟨code, runs, src, tgt, evs, next, proved, hStack, adds, assumptions, matched, stepped⟩
       exact
         ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, fun k _ reached le star =>
           code.stackWithin_of_spIn hasBound (ans.withinStack k reached le (stepN_of_starN star))⟩
+
+/-- **The machine simulates the source reactor**, for a Linux ELF target. -/
+public theorem reactorSim {L : LinkTarget} [elf : IsElfLinux L] (proved : L.Facts)
+    (runs : ReactorRun L) (placed : ReactorCode.Holds L) : ReactorSim L :=
+  reactorSim_of proved
+    (fun config file loaded loads => by
+      have hRes : L.objectFormat.stackResidue = 0 := by
+        rw [elf.objectFormat_eq]
+        rfl
+      rw [hRes]
+      exact load_stack (L := L) loads)
+    runs placed
 
 end Millipede.Link

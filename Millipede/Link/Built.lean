@@ -241,7 +241,7 @@ public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : Headline
         externs := fun p po fn fm sym sig s =>
           ProgramBuilt.cFn ⟨L, proved, run, steps, built, linked⟩
             ⟨unit.step, member, p, po, fn, fm, sym, sig, s⟩,
-        syscalls := (built.units _ member).syscalls, means, imports }
+        syscalls := (built.units _ member).syscalls, means, imports, services := built.services }
       fn fnMem
 
 namespace ProgramBuilt
@@ -315,11 +315,13 @@ public theorem ProgramBuilt.entryCode (build : LinkedBuild) (req : EntryRequest 
       stack, req.stepsFit, noCAt⟩
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step`**, as
-`ReactorCode` says, by the theorems of the passes. The link and the loader give the run what
-`ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
-symbols mean their functions because the link refuses a symbol declared twice, and the code of
-`init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCode.Holds L := by
+`ReactorCode` says, for any target whose object format and OS service stubs satisfy `format`. The
+link and the loader give the run what `ProgramBuilt` lists, by `programBuilt`. The program's
+compiles come from `Separate.steps`, whose symbols mean their functions because the link refuses a
+symbol declared twice, and the code of `init` and `step` realises their Core meanings by
+`ProgramBuilt.entryCode`. -/
+public theorem reactorCode_holds_of {L : LinkTarget} (proved : L.Facts) (format : LinkFormat L) :
+    ReactorCode.Holds L := by
   intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
   have declared : (declaredSymbols run.units).Nodup := by
@@ -334,7 +336,7 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCo
             List.mem_append] at isDeclared ⊢
           exact Or.inr isDeclared),
       cLinked⟩
-  obtain ⟨built⟩ := programBuilt ⟨proved, assumptions, cLinked, compiles⟩
+  obtain ⟨built⟩ := programBuilt ⟨proved, format, assumptions, cLinked, compiles⟩
   let linkedBuild : LinkedBuild := ⟨L, proved, run, steps, built, linked⟩
   obtain ⟨initAddr, initCode⟩ :=
     ProgramBuilt.entryCode linkedBuild
@@ -352,15 +354,28 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) : ReactorCo
        piece := built.piece, start := built.start, codeIn := placedCodeIn, initSym := rfl,
        stepSym := rfl, initCode := initCode, stepCode := stepCode }⟩
 
-/-- **The headline theorem for one run of a Linux target**, from the theorems of the passes and the
-target's proof that its machine simulates the reactor: the build and the loader place the reactor
-and the code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`, so the run's
-machine simulates the source reactor within the bounds, and it is deterministic, so the four
-properties hold by `Compose.holds`. The run may call C functions, whose entries its machine
-holds as `HeadlineRun.CLinked` says. -/
-public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
+/-- **The build and the loader place the reactor's code and the code of `init` and `step`** for a
+Linux ELF target. -/
+public theorem reactorCode_holds {L : LinkTarget} [IsElfLinux L] (proved : L.Facts) :
+    ReactorCode.Holds L :=
+  reactorCode_holds_of proved (elfLinkFormat proved)
+
+/-- Proof-only bundle of the headline assumptions and C-linking invariants for a run on `L`. -/
+public structure RunLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
+  /-- headline assumptions of the run -/
+  assumptions : run.Assumptions L.target
+  /-- C-linking invariants of the run -/
+  linked : run.CLinked L
+
+/-- **The headline theorem for one run of any target**, from the theorems of the passes, `format`,
+and the target's proof that its machine simulates the reactor: the build and the loader place the
+reactor and the code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds_of`, so the
+run's machine simulates the source reactor within the bounds, and it is deterministic, so the four
+properties hold by `Compose.holds`. The run may call C functions, whose entries its machine holds
+as `HeadlineRun.CLinked` says. -/
+public theorem Compose.link_run_of {L : LinkTarget} (proved : L.Facts) (format : LinkFormat L)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
-    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) :
+    (ready : RunLinked L run) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
@@ -371,8 +386,18 @@ public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
       stackPointer := fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0,
       stackTop := run.config.stackTop, stackBound := run.built.stackBound,
       stepBound := run.built.stepBound }
-    (reactorSim (reactorCode_holds proved) run assumptions linked)
-    (LinkTarget.semantics_deterministic proved _) assumptions.safe
+    (reactorSim (reactorCode_holds_of proved format) run ready.assumptions ready.linked)
+    (LinkTarget.semantics_deterministic proved _) ready.assumptions.safe
+
+/-- **The headline theorem for one run of a Linux ELF target**. -/
+public theorem Compose.link_run {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
+    (ready : RunLinked L run) :
+    Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
+      run.sourceStart (L.start run.loaded)
+      (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
+      run.built.stackBound run.built.stepBound :=
+  Compose.link_run_of proved (elfLinkFormat proved) reactorSim ready
 
 /-- A run without C functions has what `CLinked` asks, by the target's facts: its machine, with
 no C entry placed in it, is the loaded program's, which has no C entry, and no function of a
@@ -386,12 +411,15 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
   rw [noUnits, List.nil_append] at links
   refine
     ⟨by rw [env, proved.loadEnv_oracle], by rw [env, proved.loadEnv_syscalls], fun addr count => by
-      rw [env, proved.loadEnv_executable], ?_, ?_,
+      rw [env, proved.loadEnv_executable], ?_, ?_, ?_,
       fun steps compiles step member parts partsOk fn fnMember _ site => ?_,
       L.width_bits proved.wordBits_eq, ?_⟩
   · rw [env]
     exact proved.stepEvents run.oracle run.loaded
   · intro sym declared addr placed below
+    rw [env]
+    exact proved.loadEnv_noC run.oracle run.loaded addr
+  · intro sym isSvc addr placed below
     rw [env]
     exact proved.loadEnv_noC run.oracle run.loaded addr
   · obtain ⟨_, stepFacts⟩ := steps_facts compiles member
@@ -406,18 +434,24 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
     rw [env, proved.loadEnv_noC] at called
     cases called
 
-/-- **The headline theorem of a Linux target**, from the theorems of the passes and the target's
-proof that its machine simulates the reactor: it is `Compose.link_run` for a run without C
-functions, whose machine is the loaded program's. -/
-public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
+/-- **The headline theorem of any target**, from the theorems of the passes, `format`, and the
+target's proof that its machine simulates the reactor: it is `Compose.link_run_of` for a run
+without C functions, whose machine is the loaded program's. -/
+public theorem Compose.link_headline_of {L : LinkTarget} (proved : L.Facts) (format : LinkFormat L)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.Statement L.target := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   have holds :=
-    Compose.link_run proved reactorSim (run :=
+    Compose.link_run_of proved format reactorSim (run :=
       { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],
         cSymbols := [], entries := [] })
-      assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
+      ⟨assumptions, HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links⟩
   dsimp only [LinkTarget.semanticsC, HeadlineRun.machine, HeadlineRun.env] at holds
   rwa [proved.withC_nil] at holds
+
+/-- **The headline theorem of a Linux ELF target**, from the theorems of the passes and the target's
+proof that its machine simulates the reactor. -/
+public theorem Compose.link_headline {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.Statement L.target :=
+  Compose.link_headline_of proved (elfLinkFormat proved) reactorSim
 
 end Millipede.Link

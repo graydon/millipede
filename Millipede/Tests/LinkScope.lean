@@ -42,10 +42,12 @@ example {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) :
             ∀ fn ∈ parts.rewritten.fns,
               ∀ sym sig, (sym, sig) ∈ Lower.externSites fn.body → program.CFn sym sig) ∧
         L.syscalls program.env = L.toolchain.syscalls ∧
+        ServiceProgramSpec program ∧
         UnitMeans program step ∧
         ∀ decl ∈ step.known, decl.generic = none → program.Realises decl.name) :=
-  ⟨fun linked => ⟨linked.externs, linked.syscalls, linked.means, linked.imports⟩,
-    fun ⟨externs, syscalls, means, imports⟩ => ⟨externs, syscalls, means, imports⟩⟩
+  ⟨fun linked => ⟨linked.externs, linked.syscalls, linked.services, linked.means, linked.imports⟩,
+    fun ⟨externs, syscalls, services, means, imports⟩ =>
+    ⟨externs, syscalls, means, imports, services⟩⟩
 
 /-! The records the claims of the build give, and the claims themselves, pinned so that no
 premise about every symbol of the program can be added to them unseen. -/
@@ -101,7 +103,10 @@ fields:
       Core.Decl.find? self.known sym = some d → program.symbolSized sym = d.sizeCost
   Millipede.Link.FnBuild.codeCalls : ∀ (sym : String),
       sym ∈ Backend.callSyms self.allocated.code →
-        sym ∈ self.core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body)
+        sym ∈ self.core.body.callees ∨
+          sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body) ∨ sym ∈ serviceSymbols L.toolchain
+  Millipede.Link.FnBuild.calleesNotService : ∀ (sym : String),
+      sym ∈ self.core.body.callees → ¬sym ∈ serviceSymbols L.toolchain
 constructor:
   Millipede.Link.FnBuild.mk {L : LinkTarget} {program : ProgramCode L} (src core : Core.Fn) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (addr : Nat) (inlinable : List Core.Fn) (callable : List (String × Core.Sig))
@@ -140,7 +145,9 @@ constructor:
     (codeCalls :
       ∀ (sym : String),
         sym ∈ Backend.callSyms allocated.code →
-          sym ∈ core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body)) :
+          sym ∈ core.body.callees ∨
+            sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body) ∨ sym ∈ serviceSymbols L.toolchain)
+    (calleesNotService : ∀ (sym : String), sym ∈ core.body.callees → ¬sym ∈ serviceSymbols L.toolchain) :
     FnBuild program
 -/
 #guard_msgs in
@@ -201,6 +208,7 @@ fields:
       Borrow.fn L.width fn.core = Except.ok ()
   Millipede.Link.FnFacts.syscalls : ∀ (number : Nat) (sig : Core.Sig),
       (number, sig) ∈ Lower.syscallSites fn.core.body → Lower.SyscallAgrees L.width (L.syscalls program.env) number sig
+  Millipede.Link.FnFacts.services : ServiceProgramSpec program
 constructor:
   Millipede.Link.FnFacts.mk {L : LinkTarget} {program : ProgramCode L} {fn : FnBuild program}
     (source : program.core fn.src.name = Core.Fn.meaning program.coreCtx fn.src)
@@ -210,8 +218,8 @@ constructor:
     (syscalls :
       ∀ (number : Nat) (sig : Core.Sig),
         (number, sig) ∈ Lower.syscallSites fn.core.body →
-          Lower.SyscallAgrees L.width (L.syscalls program.env) number sig) :
-    FnFacts program fn
+          Lower.SyscallAgrees L.width (L.syscalls program.env) number sig)
+    (services : ServiceProgramSpec program) : FnFacts program fn
 -/
 #guard_msgs in
 #print FnFacts
@@ -261,6 +269,10 @@ fields:
           program.symbolStack decl.name = decl.stack ∧
             program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
   Millipede.Link.UnitPlaced.syscalls : L.syscalls program.env = L.toolchain.syscalls
+  Millipede.Link.UnitPlaced.services : ServiceProgramSpec program
+  Millipede.Link.UnitPlaced.declsNotService : (∀ (f : Core.Fn),
+        f ∈ step.module.fns → f.params.isEmpty = true → ¬f.name ∈ serviceSymbols L.toolchain) ∧
+      ∀ (decl : Core.Decl), decl ∈ step.known → decl.generic = none → ¬decl.name ∈ serviceSymbols L.toolchain
 constructor:
   Millipede.Link.UnitPlaced.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
     (code :
@@ -283,7 +295,11 @@ constructor:
           program.sigs decl.name = some decl.sig ∧
             program.symbolStack decl.name = decl.stack ∧
               program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost)
-    (syscalls : L.syscalls program.env = L.toolchain.syscalls) : UnitPlaced program step
+    (syscalls : L.syscalls program.env = L.toolchain.syscalls) (services : ServiceProgramSpec program)
+    (declsNotService :
+      (∀ (f : Core.Fn), f ∈ step.module.fns → f.params.isEmpty = true → ¬f.name ∈ serviceSymbols L.toolchain) ∧
+        ∀ (decl : Core.Decl), decl ∈ step.known → decl.generic = none → ¬decl.name ∈ serviceSymbols L.toolchain) :
+    UnitPlaced program step
 -/
 #guard_msgs in
 #print UnitPlaced
@@ -329,13 +345,15 @@ info: structure Millipede.Link.ProgramBuiltPremises (L : LinkTarget) (run : Head
 number of parameters: 3
 fields:
   Millipede.Link.ProgramBuiltPremises.proved : L.Facts
+  Millipede.Link.ProgramBuiltPremises.format : LinkFormat L
   Millipede.Link.ProgramBuiltPremises.assumptions : HeadlineRun.Assumptions L.target run
   Millipede.Link.ProgramBuiltPremises.linked : HeadlineRun.CLinked L run
   Millipede.Link.ProgramBuiltPremises.compiles : Steps L.toolchain run.units steps
 constructor:
   Millipede.Link.ProgramBuiltPremises.mk {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
-    (proved : L.Facts) (assumptions : HeadlineRun.Assumptions L.target run) (linked : HeadlineRun.CLinked L run)
-    (compiles : Steps L.toolchain run.units steps) : ProgramBuiltPremises L run steps
+    (proved : L.Facts) (format : LinkFormat L) (assumptions : HeadlineRun.Assumptions L.target run)
+    (linked : HeadlineRun.CLinked L run) (compiles : Steps L.toolchain run.units steps) :
+    ProgramBuiltPremises L run steps
 -/
 #guard_msgs in
 #print ProgramBuiltPremises
@@ -348,6 +366,7 @@ fields:
   Millipede.Link.ProgramBuilt.env : self.program.env = run.env L
   Millipede.Link.ProgramBuilt.core : self.program.core = run.meaning run.oracle
   Millipede.Link.ProgramBuilt.units : ∀ (step : CompileStep), step ∈ steps → UnitPlaced self.program step
+  Millipede.Link.ProgramBuilt.services : ServiceProgramSpec self.program
   Millipede.Link.ProgramBuilt.placement : Backend.Placement
   Millipede.Link.ProgramBuilt.asm : Backend.AsmOut
   Millipede.Link.ProgramBuilt.bytes : List UInt8
@@ -384,8 +403,8 @@ fields:
 constructor:
   Millipede.Link.ProgramBuilt.mk {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
     (program : ProgramCode L) (env : program.env = run.env L) (core : program.core = run.meaning run.oracle)
-    (units : ∀ (step : CompileStep), step ∈ steps → UnitPlaced program step) (placement : Backend.Placement)
-    (asm : Backend.AsmOut) (bytes : List UInt8)
+    (units : ∀ (step : CompileStep), step ∈ steps → UnitPlaced program step) (services : ServiceProgramSpec program)
+    (placement : Backend.Placement) (asm : Backend.AsmOut) (bytes : List UInt8)
     (assembled : L.assemble (L.reactorInstrs (run.stub L.width)) = Except.ok asm)
     (aligned : placement.codeBase % L.codeAlign = 0) (patched : L.patch placement asm = some bytes)
     (piece : { base := placement.codeBase, bytes := bytes } ∈ placement.code)

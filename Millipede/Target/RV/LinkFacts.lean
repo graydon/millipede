@@ -212,4 +212,17 @@ public theorem link_facts_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spe
       codeAlign_dvd := by simp [LinkTargetSpec.linkTarget, valid.fnAlign]
       machineWidth := valid.machineWidth }
 
+/-- Any RISC-V `linkTargetOf` targets Linux ELF with direct system calls. -/
+public instance {W : Type}
+    {xlen wordWidth wordBytes wBytes decodeBytes assemble kit name textLayout reactorInstrs
+      stubSteps codeLength entryCode start} :
+    Link.IsElfLinux
+      (linkTargetOf (W := W) xlen wordWidth wordBytes wBytes decodeBytes assemble kit name
+        textLayout reactorInstrs stubSteps codeLength entryCode start) :=
+  ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+
+/-- Any RISC-V `LinkTargetSpec.linkTarget` targets Linux ELF with direct system calls. -/
+public instance {spec : TargetSpec} {cfg : LinkTargetSpec spec} : Link.IsElfLinux cfg.linkTarget :=
+  ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+
 end Millipede.RV

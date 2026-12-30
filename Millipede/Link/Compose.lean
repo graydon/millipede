@@ -3,6 +3,7 @@ module
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
 public import Millipede.Link.Target
+public import Millipede.Link.Service
 
 /-!
 # Composing the headline theorem
@@ -117,14 +118,18 @@ public theorem Compose.holds (spec : RunSpec)
 
 /-! ## The passes of one function from Flat to the machine -/
 
-/-- How one Flat function was compiled to machine code and placed: the backend's passes accept
-its linearized form, selection and the assembler accept the result, and the patched bytes, placed
-at an address the code's alignment divides, are a piece of the loaded code at the placement's
-address. This is proof-only evidence, the facts the build and the loader establish for one part. -/
+/-- How one Flat function was compiled to machine code and placed: any OS service-call lowering,
+the backend's passes and their checkers accept its linearized form, selection and the assembler
+accept the result, and the patched bytes, placed at an address the code's alignment divides, are a
+piece of the loaded code at the placement's address. This is proof-only evidence, the facts the
+build and the loader establish for one part. -/
 public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env) (placement : Backend.Placement) : Prop where
-  /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
+  /-- service lowering, the branch pass, register allocation, and their checkers accept the
+  linearized function -/
+  backend :
+    (serviceLowerFn L.os (Linearize.fn flatFn) >>= Backend.runFn L.kit.conv L.wordBits) =
+      .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted :
     ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
@@ -132,6 +137,73 @@ public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn)
         L.assemble instrs = .ok asm ∧
         placement.codeBase % L.codeAlign = 0 ∧
         L.patch placement asm = some bytes ∧ ⟨placement.codeBase, bytes⟩ ∈ placement.code
+
+/-- Split `FlatCompiled.backend` into its service-lowering and register-allocation steps. -/
+public theorem FlatCompiled.backend_split {L : LinkTarget} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    (compiled : FlatCompiled flatFn allocated env placement) :
+    ∃ servicedFn,
+      serviceLowerFn L.os (Linearize.fn flatFn) = .ok servicedFn ∧
+        Backend.runFn L.kit.conv L.wordBits servicedFn = .ok allocated :=
+  Bytes.bind_eq_ok.mp compiled.backend
+
+/-- Inputs for lifting a returning Flat run through `serviceLowerFn` and `Backend.runFn`. This is
+data. -/
+public structure AllocatedRunSite (L : LinkTarget) where
+  /-- target machine environment -/
+  env : L.Env
+  /-- call environment implementing `L.os.serviceCalls` -/
+  calls : CallEnv L.wordBits
+  /-- source Flat function -/
+  flatFn : Flat.Fn
+  /-- register-allocated Lin function -/
+  allocated : Lin.Fn (Lin.Loc L.Reg)
+  /-- stack pointer at entry -/
+  sp : BitVec L.wordBits
+  /-- machine memory at entry -/
+  machMem : Memory
+  /-- source Lin memory at entry -/
+  linMem : Memory
+  /-- world at entry -/
+  world : World
+  /-- argument words at entry -/
+  args : List (BitVec L.wordBits)
+  /-- Flat interpreter fuel -/
+  fuel : Nat
+  /-- returned Flat outcome and cost -/
+  out : Flat.Returned L.wordBits
+  /-- `calls` implements every OS service entry of `L` -/
+  impl : ImplementsServices L (L.syscalls env) (L.oracle env) calls
+
+/-- A returning Flat run yields a matching `Lin.Fn.Runs` of the register-allocated function across
+both `serviceLowerFn` and `Backend.runFn`. -/
+public theorem flat_allocated_runs {L : LinkTarget} (proved : L.Facts) (s : AllocatedRunSite L)
+    (backend :
+      (serviceLowerFn L.os (Linearize.fn s.flatFn) >>= Backend.runFn L.kit.conv L.wordBits) =
+        .ok s.allocated)
+    (ran :
+      s.flatFn.run { env := s.calls, oracle := L.oracle s.env, syscalls := L.syscalls s.env } s.fuel
+          (L.dataAddrAt (L.frameOf s.allocated) s.sp) s.world s.args
+          (Backend.withMachineBlock s.linMem s.machMem (L.dataAddrAt (L.frameOf s.allocated) s.sp)
+            (L.frameOf s.allocated).dataBytes) =
+        .returned s.out) :
+    s.allocated.Runs
+      { oracle := L.oracle s.env, syscalls := L.syscalls s.env, calls := s.calls,
+        dataAddr := L.dataAddrAt (L.frameOf s.allocated) s.sp, junk := fun _ _ => 0,
+        clobbered := L.kit.conv.callClobbers }
+      s.args
+      (Backend.withMachineBlock s.linMem s.machMem (L.dataAddrAt (L.frameOf s.allocated) s.sp)
+        (L.frameOf s.allocated).dataBytes)
+      s.world s.out := by
+  obtain ⟨servicedFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp backend
+  exact
+    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, hRun⟩
+      ⟨_, _,
+        { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
+          dstClobbers := fun _ clobbers => clobbers }⟩
+      ⟨s.args, _, s.world⟩ s.out
+      (serviceLowerFn_runs ⟨L, _, fun _ => rfl, s.impl⟩ hServ
+        (Linearize.correct L.wordBits ⟨_, _, ⟨s.args, _, s.world⟩⟩ s.flatFn s.fuel s.out ran))
 
 /-- The meaning a Flat function gives a call from `sp` on the machine memory `machMem`, with its
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
@@ -179,7 +251,8 @@ public theorem emittedCode_of {L : LinkTarget} {flatFn : Flat.Fn}
   obtain ⟨bytes, selected, hTail⟩ := hBytes
   exact ⟨⟨instrs, asm, bytes, selected, hTail.1, hTail.2.1, hTail.2.2.1, hTail.2.2.2⟩⟩
 
-/-- Inputs of a compiled Flat function placed in a linked target environment. This is data. -/
+/-- Inputs of a compiled Flat function placed in a linked target environment. This is a mix of
+data and proof-only evidence. -/
 public structure FlatCompileSite where
   /-- the target being compiled for -/
   target : LinkTarget
@@ -193,6 +266,8 @@ public structure FlatCompileSite where
   placement : Backend.Placement
   /-- the call environment for callee meanings -/
   calls : CallEnv target.wordBits
+  /-- `calls` implements every OS service entry of `target` -/
+  impl : ImplementsServices target (target.syscalls env) (target.oracle env) calls
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
@@ -218,14 +293,12 @@ public theorem flat_realises (site : FlatCompileSite) (proved : site.target.Fact
   apply hSel entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rcases holds with ⟨fuel, out, ran, rfl⟩
-  refine ⟨fun _ _ => 0, out, ?_, rfl⟩
   exact
-    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
-      ⟨_, _,
-        { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
-          dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, site.target.world entry⟩ out
-      (Linearize.correct site.target.wordBits ⟨_, _, ⟨args, _, site.target.world entry⟩⟩ site.flatFn
-        fuel out ran)
+    ⟨fun _ _ => 0, out,
+      flat_allocated_runs proved
+        ⟨site.env, site.calls, site.flatFn, site.allocated, sp, site.target.mem entry, linMem,
+          site.target.world entry, args, fuel, out, site.impl⟩
+        compiled.backend ran,
+      rfl⟩
 
 end Millipede.Link

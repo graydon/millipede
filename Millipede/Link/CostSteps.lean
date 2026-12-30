@@ -158,6 +158,8 @@ span, callee cost dominance, `Lin.callBound`, and the `machineBound` inequality.
 private structure FlatCostPremises {L : LinkTarget} (input : FlatCostInput L) : Prop where
   /-- the Flat function compiles and is placed -/
   compiled : FlatCompiled input.flatFn input.allocated input.env input.placement
+  /-- `input.calls` implements `L.os.serviceCalls` against `input.env`'s syscalls and oracle -/
+  impl : ImplementsServices L (L.syscalls input.env) (L.oracle input.env) input.calls
   /-- every callee realises its meaning within `input.cost` -/
   callees :
     L.CalleesWithin input.env input.placement input.calls input.cost
@@ -203,13 +205,10 @@ private theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) (input 
       (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf input.allocated) sp)
         (L.frameOf input.allocated).dataBytes)
       (L.world entry) out :=
-    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega)
-      ⟨_, _, premises.compiled.backend⟩
-      ⟨_, _,
-        { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
-          dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, L.world entry⟩ out
-      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, L.world entry⟩⟩ input.flatFn fuel out ran)
+    flat_allocated_runs proved
+      ⟨input.env, input.calls, input.flatFn, input.allocated, sp, L.mem entry, linMem,
+        L.world entry, args, fuel, out, premises.impl⟩
+      premises.compiled.backend ran
   obtain ⟨linSteps, linLe, linRun⟩ :=
     tickBounded_of_span premises.checked setting args
       (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf input.allocated) sp)
@@ -270,6 +269,8 @@ public structure CoreCostPremises {L : LinkTarget} (proved : L.Facts) (input : C
   compiled :
     CoreCompiled (L.width_bits proved.wordBits_eq) input.core input.f input.flatFn input.allocated
       input.env input.placement input.calls
+  /-- `input.calls` implements `L.os.serviceCalls` against `input.env`'s syscalls and oracle -/
+  impl : ImplementsServices L (L.syscalls input.env) (L.oracle input.env) input.calls
   /-- every callee realises its meaning within `input.cost` -/
   callees :
     L.CalleesWithin input.env input.placement input.calls input.cost
@@ -315,8 +316,8 @@ public theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower :
           placement := input.placement, calls := input.calls, cost := input.cost,
           span := input.span, ticks := Lower.tickBoundAt L.width input.f input.flatFn vals,
           callCost := input.callCost, callBound := input.callBound, bound := input.bound vals }
-        { compiled := premises.compiled.compiled, callees := premises.callees,
-          checked := premises.checked, costsLe := premises.costsLe,
+        { compiled := premises.compiled.compiled, impl := premises.impl,
+          callees := premises.callees, checked := premises.checked, costsLe := premises.costsLe,
           callsChecked := premises.callsChecked, boundHolds := premises.boundHolds vals }
         entry sp retAddr args linMem hidden out codeIn entryOk view defined
         ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩

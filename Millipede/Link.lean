@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.Simulation
 public import Millipede.Link.Target
+public import Millipede.Link.Service
 public import Millipede.Link.Program
 public import Millipede.Link.Headline
 public import Millipede.Link.Compose
