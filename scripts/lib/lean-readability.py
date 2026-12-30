@@ -120,7 +120,9 @@ OBTAIN_ANGLE_RE = re.compile(r"\bobtain\s*⟨")
 RCASES_ANGLE_RE = re.compile(r"\brcases\b[^:\n]*?\bwith\s*⟨")
 RINTRO_ANGLE_RE = re.compile(r"\brintro\s*⟨")
 BIND_ANGLE_RE = re.compile(r"\b(?:have|let|fun|λ)\s*⟨")
-PROJ_CHAIN_RE = re.compile(r"(?<![0-9])(?:\.[12]){3,}(?![0-9])")
+PROJ_CHAIN_RE = re.compile(r"(?:\.[12]){3,}(?![0-9])")
+BY_START_RE = re.compile(r"^\s*by(?![\w'])")
+ARROW_BY_RE = re.compile(r"=>\s*by(?![\w'])")
 CTOR_LINE_RE = re.compile(r"^(?:(?:private|protected)\s+)?[A-Za-z_][\w.']*\s*::\s*$")
 FIELD_HEAD_RE = re.compile(r"^(?:(?:private|protected)\s+)?([A-Za-z_][\w']*)(?:\b|\s)")
 PAREN_FIELD_RE = re.compile(r"^\(\s*([A-Za-z_][\w']*)\s*:(?![:=])")
@@ -337,13 +339,18 @@ def _indent_of(line: str) -> int:
     return len(line) - len(line.lstrip(" \t"))
 
 
+def _name_end_offset(line: str, match: re.Match[str]) -> int:
+    """Return the index in `line` immediately after capture group 1 of a match on `line.strip()`."""
+    return _indent_of(line) + match.end(1)
+
+
 def _is_kw_at(text: str, pos: int, kw: str) -> bool:
-    """Return True if `text[pos:]` starts with standalone keyword `kw`."""
+    """Return True if `text[pos:]` starts with standalone keyword `kw` (not a `.kw` field access)."""
     n = len(text)
     kl = len(kw)
     if not text.startswith(kw, pos):
         return False
-    prev_ok = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] in "_'")
+    prev_ok = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] in "_'.")
     next_ok = pos + kl == n or not (text[pos + kl].isalnum() or text[pos + kl] in "_'")
     return prev_ok and next_ok
 
@@ -667,7 +674,7 @@ def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
     slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
     slice_text = "\n".join(slice_lines)
     m_hdr = STRUCT_START_RE.match(slice_lines[0].strip())
-    hdr_offset = slice_lines[0].find(m_hdr.group(1)) + len(m_hdr.group(1)) if m_hdr else 0
+    hdr_offset = _name_end_offset(slice_lines[0], m_hdr) if m_hdr else 0
 
     where_pos = _find_keyword_top_level(slice_text, "where", hdr_offset)
     assign_pos = _find_assign_top_level(slice_text, hdr_offset)
@@ -809,7 +816,7 @@ def _classify_assign_proof(proof_text: str) -> tuple[bool, str, int]:
 
     Returns `(is_by, body_kind, by_body_offset)`.
     """
-    m_by = re.match(r"^\s*by\b", proof_text)
+    m_by = BY_START_RE.match(proof_text)
     if m_by:
         return True, "by", m_by.end()
 
@@ -826,7 +833,7 @@ def _classify_assign_proof(proof_text: str) -> tuple[bool, str, int]:
             while k < pn and proof_text[k].isspace():
                 k += 1
             if k < pn and proof_text[k] == "|" and (k + 1 >= pn or proof_text[k + 1] != "|"):
-                if re.search(r"=>\s*by\b", proof_text[k:]):
+                if ARROW_BY_RE.search(proof_text[k:]):
                     return True, "fun-match-by", k
                 return False, "term", 0
             d = 0
@@ -849,13 +856,13 @@ def _classify_assign_proof(proof_text: str) -> tuple[bool, str, int]:
         break
 
     if matched_fun:
-        m_fby = re.match(r"^\s*by\b", proof_text[pos:])
+        m_fby = BY_START_RE.match(proof_text[pos:])
         if m_fby:
             return True, "fun-by", pos + m_fby.end()
 
     # Check local-helper `where` clause containing a tactic `by` proof.
     wp = _find_keyword_top_level(proof_text, "where", 0)
-    if wp != -1 and re.search(r"(?::=|=>)\s*by\b", proof_text[wp + 5 :]):
+    if wp != -1 and _extract_where_by_blocks(proof_text[wp + 5 :], 0):
         return True, "helper-where", 0
 
     return False, "term", 0
@@ -869,8 +876,7 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> SplitTheorem:
     m = THM_START_RE.match(slice_lines[0].strip())
     if not m:
         return SplitTheorem([], [], "", decl.start_line, -1, "", decl.start_line, False, "none", 0)
-    name_pos = slice_lines[0].find(m.group(1))
-    i = name_pos + len(m.group(1))
+    i = _name_end_offset(slice_lines[0], m)
     n = len(slice_text)
 
     # Skip optional universe parameters `.{u, v}`.
@@ -1019,7 +1025,7 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> SplitTheorem:
     if split_kind == "eq-arms":
         proof_text = slice_text[body_split:]
         proof_line = _line_of_offset(slice_text, decl.start_line, body_split)
-        is_by = bool(re.search(r"=>\s*by\b", proof_text))
+        is_by = bool(ARROW_BY_RE.search(proof_text))
         return SplitTheorem(
             binder_kinds,
             explicit_binders,
@@ -1037,7 +1043,7 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> SplitTheorem:
         proof_pos = body_split + len("where")
         proof_text = slice_text[proof_pos:]
         proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
-        is_by = bool(re.search(r"(?::=|=>)\s*by\b", proof_text))
+        is_by = bool(_extract_where_by_blocks(proof_text, proof_line)) or bool(ARROW_BY_RE.search(proof_text))
         return SplitTheorem(
             binder_kinds,
             explicit_binders,
@@ -1072,13 +1078,14 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> SplitTheorem:
 def _extract_where_by_blocks(where_body: str, base_line: int) -> list[tuple[int, str, int]]:
     """Extract individual tactic `by` field/helper blocks inside a `where` body.
 
-    Returns a list of `(start_line, block_text, code_line_count)` for each `:= by` / `=> by`
-    sub-block at the field/helper indentation level.
+    Classifies each field/helper chunk's own top-level `:=` body via `_classify_assign_proof`
+    (or equation-compiler `| ... => by` arms) so `do`-block fields containing inline `:= by`
+    sub-proofs are never misclassified as tactic blocks.
+    Returns `(start_line, block_text, code_line_count)` per tactic block.
     """
     lines = where_body.splitlines()
     blocks: list[tuple[int, str, int]] = []
 
-    # Determine the indentation of the first non-blank line (the field/helper indent).
     field_indent: int | None = None
     for ln in lines:
         if ln.strip():
@@ -1087,7 +1094,6 @@ def _extract_where_by_blocks(where_body: str, base_line: int) -> list[tuple[int,
     if field_indent is None:
         return blocks
 
-    # Split lines into field/helper chunks starting at `field_indent`.
     chunks: list[tuple[int, list[str]]] = []
     cur_start = 0
     cur_lines: list[str] = []
@@ -1105,13 +1111,25 @@ def _extract_where_by_blocks(where_body: str, base_line: int) -> list[tuple[int,
 
     for start_idx, chunk_lines in chunks:
         chunk_text = "\n".join(chunk_lines)
-        m = re.search(r"(?::=|=>)\s*by\b", chunk_text)
-        if not m:
-            continue
-        after_by = chunk_text[m.end() :]
-        by_line = base_line + start_idx + chunk_text.count("\n", 0, m.end())
-        code_lines = sum(1 for l in after_by.splitlines() if l.strip())
-        blocks.append((by_line, after_by, code_lines))
+        assign_pos = _find_assign_top_level(chunk_text, 0)
+        if assign_pos != -1:
+            rhs = chunk_text[assign_pos + 2 :]
+            is_by, bkind, by_off = _classify_assign_proof(rhs)
+            if not is_by or bkind == "helper-where":
+                continue
+            body_start = assign_pos + 2 + by_off
+            after_by = chunk_text[body_start:]
+            by_line = base_line + start_idx + chunk_text.count("\n", 0, body_start)
+            code_lines = sum(1 for l in after_by.splitlines() if l.strip())
+            blocks.append((by_line, after_by, code_lines))
+        else:
+            # Equation-compiler `where` helper without top-level `:=`, e.g. `| 0 => by ...`.
+            m_arm = re.search(r"(?m)^\s*\|(?!\|)", chunk_text)
+            if m_arm and ARROW_BY_RE.search(chunk_text[m_arm.start() :]):
+                after_arm = chunk_text[m_arm.start() :]
+                arm_line = base_line + start_idx + chunk_text.count("\n", 0, m_arm.start())
+                code_lines = sum(1 for l in after_arm.splitlines() if l.strip())
+                blocks.append((arm_line, after_arm, code_lines))
 
     return blocks
 
@@ -1294,6 +1312,27 @@ def _find_angle_wildcard_runs(proof_text: str, proof_start_line: int) -> list[tu
     return hits
 
 
+_ARROW_STOP_KWS = ("fun", "let", "letI", "have", "haveI", "match", "if")
+
+
+def _find_top_level_arrow(s: str) -> int:
+    """Find the first top-level `→` in `s`, stopping before `↔`, `∃`, `∀`, `λ`, or `fun`/`let`/`match`/`if`."""
+    if not s or s[0] in ("∃", "λ") or any(_is_kw_at(s, 0, kw) for kw in _ARROW_STOP_KWS):
+        return -1
+    d = 0
+    for idx, c in enumerate(s):
+        if c in OPEN_DELIMS:
+            d += 1
+        elif c in CLOSE_DELIMS:
+            d = max(0, d - 1)
+        elif d == 0:
+            if c == "→":
+                return idx
+            if c in ("↔", "∃", "∀", "λ") or any(_is_kw_at(s, idx, kw) for kw in _ARROW_STOP_KWS):
+                return -1
+    return -1
+
+
 def _find_pure_conj_conclusion(stmt_text: str, stmt_start_line: int) -> tuple[int, int] | None:
     """If the final conclusion of `stmt_text` (after stripping leading `∀`/`→`) is a bare
     conjunction of >= 3 top-level conjuncts (not `∃`, not `↔`), return `(line, count)`.
@@ -1339,17 +1378,7 @@ def _find_pure_conj_conclusion(stmt_text: str, stmt_start_line: int) -> tuple[in
                 base_off += comma + 1
                 s = s[comma + 1 :]
                 continue
-        # Strip leading top-level `→`
-        d = 0
-        arrow = -1
-        for idx, c in enumerate(s):
-            if c in OPEN_DELIMS:
-                d += 1
-            elif c in CLOSE_DELIMS:
-                d = max(0, d - 1)
-            elif d == 0 and c == "→":
-                arrow = idx
-                break
+        arrow = _find_top_level_arrow(s)
         if arrow != -1:
             base_off += arrow + 1
             s = s[arrow + 1 :]
@@ -1377,7 +1406,8 @@ def _count_post_colon_binders(stmt_text: str) -> tuple[int, int]:
     """Count leading post-colon `∀` binder groups and top-level `→` premises.
 
     Returns `(post_total, post_explicit)`. Properly ignores parenthesized expressions after `∈`
-    or `:` inside bare binders such as `∀ x ∈ (xs.map f), ...`.
+    or `:` inside bare binders such as `∀ x ∈ (xs.map f), ...`, and stops before `↔`, `∃`,
+    `let`, `match`, `if`, or `fun`/`λ`.
     """
     s = stmt_text.strip()
     tot = 0
@@ -1420,7 +1450,6 @@ def _count_post_colon_binders(stmt_text: str) -> tuple[int, int]:
                             j += 1
                         continue
                     if c in (":", "∈", "<", "≤", ">", "≥", "="):
-                        # Rest of binder list is a bare binder's type/relation expression.
                         if not found_bracketed:
                             tot += 1
                             exp += 1
@@ -1432,16 +1461,7 @@ def _count_post_colon_binders(stmt_text: str) -> tuple[int, int]:
                     exp += 1
                 s = s[comma + 1 :].strip()
                 continue
-        d = 0
-        arrow = -1
-        for idx, c in enumerate(s):
-            if c in OPEN_DELIMS:
-                d += 1
-            elif c in CLOSE_DELIMS:
-                d = max(0, d - 1)
-            elif d == 0 and c == "→":
-                arrow = idx
-                break
+        arrow = _find_top_level_arrow(s)
         if arrow != -1:
             tot += 1
             exp += 1
@@ -1742,17 +1762,18 @@ def _check_theorem(
                     ),
                 )
             )
-    elif diff_lines is not None and sp.stmt_text:
+    elif sp.stmt_text:
         # Diff-only post-colon `∀`/`→` binder-count overflow when >= 3 post-colon binders/premises
         # push total > 6 or explicit > 4 (avoids flagging idiomatic `∀ steps, P steps` on 4-arg theorems).
-        header_touched = any(decl.start_line <= ln <= header_end_line for ln in diff_lines)
-        if header_touched:
+        # Also evaluate when `"binders"` is waived so `--enforced` / untouched runs never emit `[stale-escape]`.
+        header_touched = diff_lines is not None and any(decl.start_line <= ln <= header_end_line for ln in diff_lines)
+        if header_touched or "binders" in allowed_escapes:
             post_tot, post_exp = _count_post_colon_binders(sp.stmt_text)
             comb_tot = total_binders + post_tot
             comb_exp = explicit_binders + post_exp
             if post_tot >= 3 and (comb_tot > MAX_TOTAL_BINDERS or comb_exp > MAX_EXPLICIT_BINDERS):
                 fired_waivable.add("binders")
-                if "binders" not in allowed_escapes:
+                if header_touched and "binders" not in allowed_escapes:
                     findings.append(
                         Finding(
                             path=path,
@@ -1819,16 +1840,14 @@ def _check_theorem(
                                 ),
                             )
                         )
-            # Diff-only: check total `where` body length when declaration is touched in diff.
-            if (
-                not per_field_exceeded
-                and diff_lines is not None
-                and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
-            ):
+            # Diff-only: check total `where` body length when declaration is touched in diff
+            # (or waived, so `--enforced` / untouched runs never emit `[stale-escape]`).
+            decl_touched = diff_lines is not None and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
+            if not per_field_exceeded and (decl_touched or "length" in allowed_escapes):
                 total_where_lines = sum(1 for ln in sp.proof_text.splitlines() if ln.strip())
                 if total_where_lines > MAX_PROOF_LINES:
                     fired_waivable.add("length")
-                    if "length" not in allowed_escapes:
+                    if decl_touched and "length" not in allowed_escapes:
                         findings.append(
                             Finding(
                                 path=path,
@@ -1931,7 +1950,7 @@ def _check_def(
     m = DEF_START_RE.match(slice_lines[0].strip())
     if not m:
         return [], False
-    after_name = slice_lines[0].find(m.group(1)) + len(m.group(1))
+    after_name = _name_end_offset(slice_lines[0], m)
 
     where_pos = _find_keyword_top_level(slice_text, "where", after_name)
     assign_pos = _find_assign_top_level(slice_text, after_name)
@@ -1983,15 +2002,12 @@ def _check_def(
                         )
                     )
 
-        if (
-            not per_field_exceeded
-            and diff_lines is not None
-            and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
-        ):
+        decl_touched = diff_lines is not None and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
+        if not per_field_exceeded and (decl_touched or "length" in allowed_escapes):
             total_where_lines = sum(1 for ln in body_text.splitlines() if ln.strip())
             if total_where_lines > MAX_PROOF_LINES:
                 fired_waivable.add("length")
-                if "length" not in allowed_escapes:
+                if decl_touched and "length" not in allowed_escapes:
                     findings.append(
                         Finding(
                             path=path,
@@ -2168,7 +2184,7 @@ def _check_mp_def(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
 
     # Start scanning after `mp def [inline] [atomic] <name>`.
     m = MP_DEF_START_RE.match(slice_lines[0].strip())
-    scan_start = slice_lines[0].find(m.group(1)) + len(m.group(1)) if m else 0
+    scan_start = _name_end_offset(slice_lines[0], m) if m else 0
 
     req_pos = _find_keyword_top_level(header, "requires", scan_start)
     ens_pos = _find_keyword_top_level(header, "ensures", scan_start)

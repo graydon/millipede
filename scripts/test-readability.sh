@@ -857,12 +857,209 @@ git -C "$work/diffrepo" add Millipede/Enf/Existing.lean
 expect_fail_match "diff-only total struct-where length (>60 lines)" "Existing\.lean:39: \[length\]" \
   python3 -I "$linter" --root "$work/diffrepo" --staged --enforced-dir Millipede/Enf
 
+# 20. Adversarial regression tests (Bugs #1-#6 + diff-only negative boundaries).
+
+# Bug #1: Waived diff-only rules (total struct-where length on theorem & def, and post-colon
+# binders) must pass under BOTH `--staged` and `--enforced` (never false `[stale-escape]`).
+mkdir -p "$work/waiverepo/Millipede/Waive"
+(
+  cd "$work/waiverepo"
+  git init -q
+  git config user.email test@example.invalid
+  git config user.name test
+  git config commit.gpgsign false
+  {
+    echo "module"
+    echo ""
+    echo "-- readability-allow: binders (matches upstream multi-forall spec)"
+    echo "/-- Post-colon binder overflow waived with reason. -/"
+    echo "theorem waived_post_colon (a : Nat) (b : Nat) :"
+    echo "    ∀ (c : Nat) (d : Nat) (e : Nat), a + b + c + d + e = a + b + c + d + e := by"
+    echo "  intro c d e"
+    echo "  rfl"
+    echo ""
+    echo "-- readability-allow: length (multi-field struct-where exceeds 60 total lines)"
+    echo "/-- Waived total struct-where theorem length. -/"
+    echo "theorem waived_thm_where : And True True where"
+    echo "  left := by"
+    for i in $(seq 1 31); do
+      echo "    have a$i : True := trivial"
+    done
+    echo "    exact trivial"
+    echo "  right := by"
+    for i in $(seq 1 31); do
+      echo "    have b$i : True := trivial"
+    done
+    echo "    exact trivial"
+    echo ""
+    echo "-- readability-allow: length (multi-field def-where exceeds 60 total lines)"
+    echo "/-- Waived total struct-where def length. -/"
+    echo "def waived_def_where : And True True where"
+    echo "  left := by"
+    for i in $(seq 1 31); do
+      echo "    have a$i : True := trivial"
+    done
+    echo "    exact trivial"
+    echo "  right := by"
+    for i in $(seq 1 31); do
+      echo "    have b$i : True := trivial"
+    done
+    echo "    exact trivial"
+  } >Millipede/Waive/Waived.lean
+  git add Millipede/Waive/Waived.lean
+)
+expect_pass "Bug #1: waived diff-only rules pass --staged" \
+  python3 -I "$linter" --root "$work/waiverepo" --staged --enforced-dir Millipede/Waive
+git -C "$work/waiverepo" commit -q -m "waived diff-only decls"
+expect_pass "Bug #1: waived diff-only rules pass --enforced (no stale-escape)" \
+  python3 -I "$linter" --root "$work/waiverepo" --enforced --enforced-dir Millipede/Waive
+
+# Bug #2: digit-suffixed identifier `h1.2.2.1` caught, depth-2 `.2.2` allowed.
+cat >"$work/waiverepo/Millipede/Waive/ProjEdge.lean" <<'LEAN'
+module
+
+/-- Depth-2 projection is allowed; depth-3 on digit-suffixed identifier `h1.2.2.1` is caught. -/
+theorem proj_edge (h1 : True ∧ True ∧ True ∧ True) : True := by
+  have ok2 := h1.2.2
+  exact h1.2.2.1
+LEAN
+git -C "$work/waiverepo" add Millipede/Waive/ProjEdge.lean
+expect_fail_match "Bug #2: proj-chain catches h1.2.2.1" "ProjEdge\.lean:6: \[proj-chain\]" \
+  python3 -I "$linter" --root "$work/waiverepo" --staged --enforced-dir Millipede/Waive
+
+cat >"$work/waiverepo/Millipede/Waive/ProjOk.lean" <<'LEAN'
+module
+
+/-- Depth-2 projections on digit-suffixed identifiers must pass. -/
+theorem proj_ok (h1 : True ∧ True ∧ True) : True := by
+  exact h1.2.2
+LEAN
+git -C "$work/waiverepo" reset -q HEAD Millipede/Waive/ProjEdge.lean
+rm -f "$work/waiverepo/Millipede/Waive/ProjEdge.lean"
+git -C "$work/waiverepo" add Millipede/Waive/ProjOk.lean
+expect_pass "Bug #2: depth-2 .2.2 allowed" \
+  python3 -I "$linter" --root "$work/waiverepo" --staged --enforced-dir Millipede/Waive
+git -C "$work/waiverepo" commit -q -m "proj ok"
+
+# Bug #3: dotted `.cost`/`.ensures`/`.requires` in `mp def` contracts must not truncate clauses.
+cat >"$work/BadDotCostContract.lean" <<'LEAN'
+module
+
+public mp def dotCostBad (s : State) (a b c d : UInt64)
+    requires s.cost < 10 ∧ a < 10 ∧ b < 10 ∧ c < 10 ∧ d < 10
+    cost 50 :
+    UInt64 := do
+  return a
+LEAN
+expect_fail_match "Bug #3: s.cost in 5-conjunct requires caught" "BadDotCostContract\.lean:4: \[contract-conjuncts\]" \
+  python3 -I "$linter" --files "$work/BadDotCostContract.lean"
+
+cat >"$work/OkDotCostContract.lean" <<'LEAN'
+module
+
+public mp def dotCostOk (s : State) (a b c : UInt64)
+    requires s.cost < 10 ∧ a < 10 ∧ b < 10 ∧ c < 10
+    cost 50 :
+    UInt64 := do
+  return a
+LEAN
+expect_pass "Bug #3: s.cost in 4-conjunct requires with cost clause (no ensures)" \
+  python3 -I "$linter" --files "$work/OkDotCostContract.lean"
+
+# Bug #4 & diff-only negative boundaries:
+# - `A ∧ B ↔ P → Q ∧ R ∧ S` and `∃ x, P x → A ∧ B ∧ C` allowed by pure-conj-conclusion
+# - 2-conjunct conclusion allowed
+# - `let f : Nat → Nat → Nat → Nat` and 2 post-colon arrows on a 4-arg theorem allowed by binders
+# - 3-conjunct `(h : A ∧ B ∧ C)` allowed by anon-hyp-pack
+# - 3-wildcard `⟨_, _, _, a⟩` and 3-field `rcases`/`rintro`/`have` allowed
+cat >"$work/waiverepo/Millipede/Waive/DiffNegatives.lean" <<'LEAN'
+module
+
+/-- Equivalence containing implication into 3 conjuncts is not a bare conjunction conclusion. -/
+theorem iff_with_arrow (P Q R S A B : Prop) :
+    A ∧ B ↔ P → Q ∧ R ∧ S := by
+  sorry
+
+/-- Existential containing implication into 3 conjuncts is not a bare conjunction conclusion. -/
+theorem exists_with_arrow (P : Nat → Prop) (A B C : Prop) :
+    ∃ x : Nat, P x → A ∧ B ∧ C := by
+  sorry
+
+/-- Two-conjunct bare conclusion is within the threshold. -/
+theorem two_conj_concl : True ∧ True := by
+  exact ⟨trivial, trivial⟩
+
+/-- Statement-level `let` with arrow type must not inflate post-colon binder count. -/
+theorem let_arrow_type (a b c d : Nat) :
+    let f : Nat → Nat → Nat → Nat := fun x y z => x + y + z
+    f a b c = f a b c := by
+  rfl
+
+/-- Two post-colon arrows on a 4-arg theorem stay below the post-colon threshold (>= 3). -/
+theorem two_post_arrows (a : Nat) (b : Nat) (c : Nat) (d : Nat) :
+    a = b → c = d → a + c = b + d := by
+  intro h1 h2
+  rw [h1, h2]
+
+/-- Three-conjunct hyp pack, 3-field destructuring, and 3-wildcard angle ctor all pass. -/
+theorem three_within_bounds (h : True ∧ True ∧ True) : True ∧ True ∧ True → True := by
+  rcases h with ⟨a, b, c⟩
+  have ⟨d, e, f⟩ := (⟨a, b, c⟩ : True ∧ True ∧ True)
+  have _ : True ∧ True ∧ True ∧ True := ⟨_, _, _, a⟩
+  rintro ⟨x, y, z⟩
+  exact x
+LEAN
+git -C "$work/waiverepo" add Millipede/Waive/DiffNegatives.lean
+expect_pass "Bug #4 & diff-only negative boundaries pass --staged" \
+  python3 -I "$linter" --root "$work/waiverepo" --staged --enforced-dir Millipede/Waive
+git -C "$work/waiverepo" commit -q -m "diff negatives ok"
+
+# Bug #5: `def ... where` with `do` + inline `:= by omega` + `let a := 1; let b := 2` allowed,
+# and primed identifier `by'` must not match tactic `by`.
+cat >"$work/Bug5DefWhereDo.lean" <<'LEAN'
+module
+
+/-- Non-proof def ... where with do-block containing inline `:= by omega` and semicolons. -/
+def doOverlay : MyRec where
+  run x := do
+    have h : 0 < 1 := by omega
+    let a := x + 1;
+    let b := a + 2;
+    pure (b + if h then 1 else 0)
+
+/-- Primed identifier `by'` must not be misclassified as tactic `by`. -/
+theorem primed_by (by' : True) : True := by'
+LEAN
+{
+  echo ""
+  echo '/-- Multi-line term proof starting with primed identifier by'\'' must not trigger tactic length. -/'
+  echo "theorem primed_by_long (by' : Nat → True) : True := by'"
+  echo "  (0"
+  for i in $(seq 1 60); do
+    echo "    + 0"
+  done
+  echo "  )"
+} >>"$work/Bug5DefWhereDo.lean"
+expect_pass "Bug #5: def ... where do-block with inline := by and primed by' allowed" \
+  python3 -I "$linter" --files "$work/Bug5DefWhereDo.lean"
+
+# Bug #6: Leading attribute containing substring of theorem name (`@[simp (foo)] theorem p ...`).
+cat >"$work/Bug6AttrName.lean" <<'LEAN'
+module
+
+/-- Single-letter theorem name occurring inside leading attribute `@[simp (foo)]`. -/
+@[simp (foo)] theorem p (a b c d : Nat) : a = a := by
+  rfl
+LEAN
+expect_pass "Bug #6: @[simp (foo)] theorem p parses binders cleanly" \
+  python3 -I "$linter" --files "$work/Bug6AttrName.lean"
+
 # Confirm `--enforced` on the real repository passes across all ENFORCED_DIRS.
 expect_pass "enforced mode on repo (ENFORCED_DIRS)" \
   python3 -I "$linter" --root "$root" --enforced
 
 if [ "$failures" = 0 ]; then
-  echo "test-readability: green (all always-on & diff-only rules, escapes, mp def/prove, and git modes verified)"
+  echo "test-readability: green (all always-on & diff-only rules, escapes, mp def/prove, regressions, and git modes verified)"
   exit 0
 else
   echo "test-readability: red ($failures failure(s))"
