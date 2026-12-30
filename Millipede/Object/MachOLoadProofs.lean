@@ -8,19 +8,20 @@ import Millipede.Object.MachOReadProofs
 # Proofs about the Mach-O loader model
 
 The headline is `load_executableBytes`: when the loader model loads the file the writer gives for
-an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`, in which each segment
-of the image is mapped at its address plus the slide, execution starts at the image's entry plus
-the slide, each import is at its stub plus the slide and the word dyld writes for it comes from
-the background. `ObjectFormat.macho_verified` then proves `ObjectFormat.Verified` for Mach-O.
-`load_disjoint`, `load_bias_aligned` and `load_mappings` record the disjointness, alignment, and
-size and address bounds of the loader.
+an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`. `ObjectFormat.macho_verified`
+proves `ObjectFormat.Verified` for Mach-O, and `load_bias_aligned`, `load_stackPlaced`, and
+`load_mappings` record the slide alignment, stack placement, disjointness, and size and address
+bounds of the loader.
 
-The proof follows the loader through the file. `executable_commands` walks the load commands,
-`executable_mapped` finds the image's segment commands among them, `mappings_image` reads each
-one's mapping back, `stubs_image` and `got_image` find the stub and pointer sections,
-`executable_found` reads `LC_SYMTAB` via `symtabCommand_reads` (`command_readLe_record`) and
-`LC_MAIN` and `LC_DYSYMTAB` via `command_drop`, and `importName_image` slices `__LINKEDIT` via
-`Wire.PartList` and `RecordTableView`.
+Theorem map:
+- `executable_commands` and `executable_mapped` walk the Mach-O load commands and isolate the
+  image's segment commands.
+- `mappings_image`, `stubs_image`, `got_image`, and `importName_image` map segments via
+  `Wire.placed_segments_map_eq` and `Wire.segmentBodies_at_offset`, and decode `__LINKEDIT` via
+  `Wire.PartList` and `RecordTableView`.
+- `executable_found` and `text_found` locate `LC_MAIN`, `LC_SYMTAB`, `LC_DYSYMTAB`, and `__TEXT`.
+- `load_parts` unpacks `MachO.load` once, feeding `load_executableBytes`, `load_stackPlaced`,
+  `load_bias_aligned`, and `load_mappings` using `Wire.LoaderMappingChecks`.
 -/
 
 namespace Millipede.MachO
@@ -29,13 +30,12 @@ open Millipede.Obj Millipede.Bytes Millipede.Loader Millipede.Wire
 
 /-! ## Images that fit -/
 
-/-- The imports of an image lie where the writer puts its stubs and words: the `i`-th thunk
-`stubSize * i` bytes into the code's segment and the `i`-th word `8 * i` bytes into the one data
-segment, both inside the segments' bytes. This is proof-only evidence. -/
-public structure ImportsFit (image : Image) (code data : Segment) : Prop where
+/-- The imports of an image lie where the writer puts its stubs and words. This is proof-only
+evidence. -/
+private structure ImportsFit (image : Image) (code data : Segment) : Prop where
   /-- the one data segment -/
   unique : image.segments.filter (·.kind = .data) = [data]
-  /-- each thunk, word and name -/
+  /-- each thunk, word, and name -/
   each :
     ∀ i (inRange : i < image.imports.length),
       image.imports[i].thunk = code.vaddr + stubSize * i ∧
@@ -47,13 +47,12 @@ public structure ImportsFit (image : Image) (code data : Segment) : Prop where
 
 /-- An image fits the executable written for it, as `imageFits` checks. This is proof-only
 evidence. -/
-public structure ImageFits (image : Image) (code : Segment) (rest : List Segment) : Prop where
+private structure ImageFits (image : Image) (code : Segment) (rest : List Segment) : Prop where
   /-- the first segment holds code and no other does -/
   segments : image.segments = code :: rest ∧ code.kind = .text ∧ ∀ other ∈ rest, other.kind ≠ .text
   /-- the image is position independent -/
   pie : image.positionIndependent = true
-  /-- each segment's numbers fit, its file bytes lie in its memory, and zero-initialised data
-  has no file bytes -/
+  /-- each segment's numbers fit, its file bytes lie in its memory, and bss has no file bytes -/
   each :
     ∀ segment ∈ image.segments,
       segment.vaddr + segment.memSize < 2 ^ 64 ∧
@@ -67,56 +66,33 @@ public structure ImageFits (image : Image) (code : Segment) (rest : List Segment
   /-- the imports lie where the writer puts them -/
   imports : image.imports = [] ∨ ∃ data, ImportsFit image code data
 
-/-- An image `imageFits` accepts fits. -/
-public theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
+private theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
     ∃ code rest, ImageFits image code rest := by
-  cases segments : image.segments with
-  | nil => simp [imageFits, segments] at fits
+  cases segs : image.segments with
+  | nil => simp [imageFits, segs] at fits
   | cons code
     rest =>
-    simp only [imageFits, segments, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
-      List.all_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, List.isEmpty_iff] at fits
-    have pie := fits.1.1.1.1.1.1.1.1.1.1
-    have text := fits.1.1.1.1.1.1.1.1.2
-    have others := fits.1.1.1.1.1.1.1.2
-    have each := fits.1.1.1.1.1.2
-    have base := fits.1.1.1.1.2
-    have entry := fits.1.1.1.2
-    have commands := fits.1.1.2
-    have file := fits.1.2
-    have imports := fits.2
+    simp only [imageFits, segs, importsFit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+      List.all_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, List.isEmpty_iff, and_assoc] at fits
     refine
-      ⟨code, rest, ⟨segments, text, others⟩, pie, fun seg mem => ?_, ⟨base, entry⟩, commands, file,
-        ?_⟩
-    · rw [segments] at mem
-      have hSeg := each seg mem
-      exact ⟨hSeg.1.1, hSeg.1.2, fun k => by simpa [k] using hSeg.2⟩
-    · unfold importsFit at imports
-      rw [segments] at imports
-      split at imports
-      · rename_i first data same filtered
-        cases same
-        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
-          List.contains_eq_mem] at imports
-        have uniqueData : image.segments.filter (·.kind = .data) = [data] := by
-          rw [segments]
-          exact filtered
-        exact
-          .inr
-            ⟨data,
-              ⟨uniqueData, fun i _ =>
-                let h :=
-                  imports.1.1 (image.imports[i], i) (List.mem_zipIdx_iff_getElem?.mpr (by simp))
-                ⟨h.1.1, h.1.2, by simpa using h.2⟩,
-                imports.1.2, imports.2⟩⟩
-      · exact .inl (by simpa using imports)
+      ⟨code, rest, ⟨segs, by grind, by grind⟩, by grind, fun seg mem => by grind,
+        ⟨by grind, by grind⟩, by grind, by grind, ?_⟩
+    split at fits
+    · rename_i _ data same filtered
+      cases same
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.contains_eq_mem,
+        and_assoc] at fits
+      refine .inr ⟨data, ⟨by rwa [segs], fun i _ => ?_, by grind, by grind⟩⟩
+      have h : (image.imports[i], i) ∈ image.imports.zipIdx :=
+        List.mem_zipIdx_iff_getElem?.mpr (by simp)
+      grind
+    · exact .inl (by grind)
 
 /-! ## The segments' commands -/
 
-/-- What a segment needs for its command to fit: its numbers fit, its bytes lie in the file,
-which is shorter than `2^32` bytes, and its stubs or words lie in its bytes. This is proof-only
-evidence. -/
-structure PlacedFits (count : Nat) (placed : PlacedSegment) : Prop where
+/-- Bounds ensuring a placed segment's `LC_SEGMENT_64` command and sections fit Mach-O fields.
+This is proof-only evidence. -/
+private structure PlacedFits (count : Nat) (placed : PlacedSegment) : Prop where
   /-- its address and size in memory fit in 64 bits -/
   wide : placed.segment.vaddr + placed.segment.memSize < 2 ^ 64
   /-- its bytes lie in its memory and in the file's first `2^32` bytes -/
@@ -128,114 +104,90 @@ structure PlacedFits (count : Nat) (placed : PlacedSegment) : Prop where
   /-- its words lie in its bytes, when it holds data -/
   words : count ≠ 0 → placed.segment.kind = .data → 8 * count ≤ placed.segment.bytes.length
 
-/-- A section header fits when each of its numbers does. -/
-theorem SectionHeader.fits_iff (header : SectionHeader) :
-    header.Fits ↔
-      (header.sectname.length = 16 ∧ header.segname.length = 16) ∧
-        (header.addr < 2 ^ 64 ∧ header.size < 2 ^ 64) ∧
-        (header.offset < 2 ^ 32 ∧
-          header.align < 2 ^ 32 ∧
-          header.reloff < 2 ^ 32 ∧
-          header.nreloc < 2 ^ 32 ∧
-          header.flags < 2 ^ 32 ∧ header.reserved1 < 2 ^ 32 ∧ header.reserved2 < 2 ^ 32) :=
-  ⟨fun fits => ⟨fits.1, fits.2, fits.3⟩, fun fits => ⟨fits.1, fits.2.1, fits.2.2⟩⟩
-
-/-- Each section header of a segment that fits fits. -/
-theorem segmentSections_fits {count : Nat} {placed : PlacedSegment}
-    (fits : PlacedFits count placed) : ∀ header ∈ segmentSections count placed, header.Fits := by
-  have wide := fits.wide
-  have inside := fits.inside.1
-  have file := fits.inside.2
-  have stubs := fits.stubs
-  have words := fits.words
-  simp only [Nat.reducePow] at wide file
-  intro header mem
-  unfold segmentSections at mem
-  split at mem
-  · simp only [List.mem_singleton] at mem
-    subst mem
-    simp only [executableSection, SectionHeader.fits_iff, field16_length]
-    split <;> cases placed.segment.kind <;> simp [sectionFlags, codeAttributes, sZerofill] <;> omega
-  · rename_i nz
-    have := fun h => stubs nz h
-    have := fun h => words nz h
-    cases k : placed.segment.kind <;>
-      simp only [k, List.mem_cons, List.not_mem_nil, or_false] at mem
-    all_goals
-      (first
-          | subst mem
-          | rcases mem with rfl | rfl) <;>
-        simp [executableSection, stubsHeader, gotHeader, restSection, SectionHeader.fits_iff,
-          field16_length, codeAttributes, sSymbolStubs, sNonLazyPointers, sectionFlags, sZerofill,
-          stubSize, k] at * <;>
-        omega
-
-/-- How the sections of a segment span it: there is one, the first starts at the segment's
-address and at its bytes in the file, and they cover its memory size. This is proof-only
-evidence. -/
-public structure Spans (headers : List SectionHeader) (placed : PlacedSegment) : Prop where
-  /-- there is a section -/
-  nonempty : headers ≠ []
-  /-- the first starts at the segment's address -/
-  first : (headers.headD default).addr = placed.segment.vaddr
-  /-- the sections cover the segment's memory size -/
-  size :
-    (headers.getLastD default).addr + (headers.getLastD default).size -
-        (headers.headD default).addr =
-      placed.segment.memSize
-  /-- the first's contents start at the segment's bytes, unless it is zero-filled -/
-  offset : (headers.headD default).offset = if placed.segment.kind = .bss then 0 else placed.offset
-
-/-- The sections of a segment that fits span it. -/
-theorem segmentSections_spans {count : Nat} {placed : PlacedSegment}
-    (fits : PlacedFits count placed) : Spans (segmentSections count placed) placed := by
-  have inside := fits.inside.1
-  have stubs := fits.stubs
-  have words := fits.words
-  unfold segmentSections
-  split
-  · constructor <;> simp [executableSection]
-  · rename_i nz
-    cases k : placed.segment.kind <;> constructor <;>
-      simp [executableSection, stubsHeader, gotHeader, restSection, k, stubSize]
-    · have := stubs nz k
-      rw [stubSize] at this
-      omega
-    · have := words nz k
-      omega
-
-/-- The command of a segment that fits fits. -/
-theorem imageSegmentCommand_fits {image : Image} {index : Nat} {placed : PlacedSegment}
-    (fits : PlacedFits image.imports.length placed) :
-    (imageSegmentCommand image index placed).Fits := by
-  have := fits.wide
-  have := fits.inside
-  refine
-    ⟨by
-      simp only [imageSegmentCommand]
-      split <;> split <;> omega, by
-      simp only [imageSegmentCommand]
-      cases placed.segment.kind <;> decide, ?_, segmentSections_fits fits⟩
-  simp only [imageSegmentCommand]
+private theorem segmentSections_card (count : Nat) (placed : PlacedSegment) :
+    1 ≤ (segmentSections count placed).length ∧ (segmentSections count placed).length ≤ 2 := by
   unfold segmentSections
   split
   · simp
   · cases k : placed.segment.kind <;> simp [k]
 
-/-! ## The load commands -/
+private theorem segmentSections_fits {count : Nat} {placed : PlacedSegment}
+    (fits : PlacedFits count placed) : ∀ header ∈ segmentSections count placed, header.Fits := by
+  have wide := fits.wide
+  have inside := fits.inside.1
+  have file := fits.inside.2
+  simp only [Nat.reducePow] at wide file
+  intro header mem
+  unfold segmentSections at mem
+  split at mem
+  · cases List.mem_singleton.mp mem
+    unfold executableSection
+    split <;> cases placed.segment.kind <;>
+      (refine ⟨⟨field16_length _, field16_length _⟩, ?_, ?_⟩ <;>
+          simp [sectionFlags, codeAttributes, sZerofill] <;>
+          omega)
+  · rename_i nz
+    have := fits.stubs nz
+    have := fits.words nz
+    cases k : placed.segment.kind <;>
+      simp only [k, List.mem_cons, List.not_mem_nil, or_false] at mem <;>
+      (first
+        | subst mem
+        | rcases mem with rfl | rfl) <;>
+      (refine ⟨⟨field16_length _, field16_length _⟩, ?_, ?_⟩ <;>
+          simp [executableSection, stubsHeader, gotHeader, restSection, codeAttributes,
+            sSymbolStubs, sNonLazyPointers, sectionFlags, sZerofill, stubSize, k] at * <;>
+          omega)
 
-/-- A segment has at most two sections. -/
-theorem segmentSections_length (count : Nat) (placed : PlacedSegment) :
-    (segmentSections count placed).length ≤ 2 := by
+/-- Address and file-offset span of a placed segment's section headers. This is proof-only
+evidence. -/
+private structure Spans (headers : List SectionHeader) (placed : PlacedSegment) : Prop where
+  /-- the first section starts at the segment's virtual address -/
+  addr : (headers.headD default).addr = placed.segment.vaddr
+  /-- the last section ends at the segment's virtual end -/
+  endAddr :
+    (headers.getLastD default).addr + (headers.getLastD default).size =
+      placed.segment.vaddr + placed.segment.memSize
+  /-- the first section's file offset matches `placed.offset` unless the segment is bss -/
+  offset : (headers.headD default).offset = if placed.segment.kind = .bss then 0 else placed.offset
+
+private theorem segmentSections_spans {count : Nat} {placed : PlacedSegment}
+    (fits : PlacedFits count placed) : Spans (segmentSections count placed) placed := by
+  have inside := fits.inside.1
   unfold segmentSections
   split
-  · simp
-  · cases kind : placed.segment.kind <;> simp [kind]
+  · exact ⟨by simp [executableSection], by simp [executableSection], by simp [executableSection]⟩
+  · rename_i nz
+    have hStubs := fits.stubs nz
+    have hWords := fits.words nz
+    cases k : placed.segment.kind <;>
+      exact
+        ⟨by
+          simp [executableSection, stubsHeader, gotHeader, restSection, k,
+            stubSize] at hStubs hWords ⊢,
+          by
+          simp [executableSection, stubsHeader, gotHeader, restSection, k,
+            stubSize] at hStubs hWords ⊢
+          try omega, by
+          simp [executableSection, stubsHeader, gotHeader, restSection, k,
+            stubSize] at hStubs hWords ⊢⟩
 
-/-- What follows an executable's load commands: the rest of the first page, the segments and
-`__LINKEDIT`. -/
-@[expose]
-public def executableTail (image : Image) : List UInt8 :=
+private theorem imageSegmentCommand_fits {image : Image} {index : Nat} {placed : PlacedSegment}
+    (fits : PlacedFits image.imports.length placed) :
+    (imageSegmentCommand image index placed).Fits := by
+  have := fits.wide
+  have := fits.inside
+  have := (segmentSections_card image.imports.length placed).2
+  exact
+    ⟨by grind [imageSegmentCommand], by
+      simp only [imageSegmentCommand]
+      cases placed.segment.kind <;> decide, by
+      simp only [imageSegmentCommand]
+      omega, segmentSections_fits fits⟩
+
+/-! ## The load commands -/
+
+private def executableTail (image : Image) : List UInt8 :=
   zeros (pageSize - headerSize - (executableCommands image).flatten.length) ++
     (segmentBodies pageSize (placedImage image) ++
       (zeros
@@ -244,26 +196,24 @@ public def executableTail (image : Image) : List UInt8 :=
         ((linkEdit image).bind ++ (linkEdit image).symbols ++ (linkEdit image).strings ++
           (linkEdit image).indirect)))
 
-/-- An executable is its header, its load commands and what follows them. -/
-theorem executableBytes_split (image : Image) :
+private theorem executableBytes_split (image : Image) :
     executableBytes image =
       headerBytes mhExecute (executableCommands image).length
           (executableCommands image).flatten.length executableFlags ++
         ((executableCommands image).flatten ++ executableTail image) := by
   simp [executableBytes, executablePrefix, executableTail]
 
-/-- Each load command of an executable has its length in its size field. -/
-theorem executableCommands_sized (image : Image) :
+private theorem executableCommands_sized (image : Image) :
     ∀ cmd ∈ executableCommands image, readLe cmd 4 4 = cmd.length ∧ 8 ≤ cmd.length := by
   simp only [executableCommands, linkEditCommands, imageCommands, List.mem_cons, List.mem_append,
     List.mem_map, List.not_mem_nil, or_false]
-  rintro cmd (rfl | ⟨⟨index, placed⟩, -, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
+  rintro cmd (rfl | ⟨⟨_, placed⟩, -, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
   · exact SegmentCommand.sized (by simp [pageZeroCommand])
   · exact
       SegmentCommand.sized
         (by
-          have := segmentSections_length image.imports.length placed
-          simp only [imageSegmentCommand]
+          have := (segmentSections_card image.imports.length placed).2
+          simp [imageSegmentCommand]
           omega)
   · exact SegmentCommand.sized (by simp [linkEditCommand])
   all_goals
@@ -273,19 +223,7 @@ theorem executableCommands_sized (image : Image) :
           simp [length_le, zeros, (by decide : dyldPath.length = 14),
             (by decide : libSystemPath.length = 27), alignUp])
 
-/-- A list of nonempty lists has no more lists than its flattening has elements. -/
-theorem length_le_flatten {α : Type} {lists : List (List α)}
-    (nonempty : ∀ list ∈ lists, 0 < list.length) : lists.length ≤ lists.flatten.length := by
-  induction lists with
-  | nil => simp
-  | cons list rest ih =>
-    have := nonempty list List.mem_cons_self
-    have := ih (fun other mem => nonempty other (List.mem_cons_of_mem _ mem))
-    simp only [List.flatten_cons, List.length_append, List.length_cons]
-    omega
-
-/-- Walking the load commands of an executable finds each command the writer wrote. -/
-theorem executable_commands (image : Image) :
+private theorem executable_commands (image : Image) :
     commands (executableBytes image) (executableCommands image).length headerSize =
       suffixes (executableCommands image) (executableTail image) := by
   have walk :=
@@ -294,113 +232,118 @@ theorem executable_commands (image : Image) :
         (executableCommands image).flatten.length executableFlags)
       (executableCommands image) (executableTail image) (executableCommands_sized image)
   rw [headerBytes_length] at walk
-  rw [executableBytes_split]
-  exact walk
+  rwa [executableBytes_split]
 
-/-- A command's type reads back modulo `2^32`. -/
-theorem read_command_mod (cmd : Nat) (fields rest : List UInt8) :
+private theorem read_command_mod (cmd : Nat) (fields rest : List UInt8) :
     readLe (command cmd fields ++ rest) 0 4 = cmd % 2 ^ 32 := by
   simp [command, readLe_eq, take_le_append, leValue_le]
 
-/-- Finding a command a predicate holds of none of. -/
-theorem find?_suffixes_none {found : List UInt8 → Bool} {cmds : List (List UInt8)}
-    (none : ∀ cmd ∈ cmds, ∀ tail, found (cmd ++ tail) = false) (rest : List UInt8) :
-    (suffixes cmds rest).find? found = Option.none := by induction cmds <;> simp_all [suffixes]
-
-/-- A segment has a section. -/
-theorem segmentSections_ne_nil (count : Nat) (placed : PlacedSegment) :
-    segmentSections count placed ≠ [] := by
-  unfold segmentSections
-  split
-  · simp
-  · cases kind : placed.segment.kind <;> simp [kind]
-
-/-- Each command of an image's segments is a segment command with sections, whatever follows
-it. -/
-theorem imageCommands_shape {image : Image} {cmd : List UInt8} (mem : cmd ∈ imageCommands image)
-    (tail : List UInt8) :
+private theorem imageCommands_shape {image : Image} {cmd : List UInt8}
+    (mem : cmd ∈ imageCommands image) (tail : List UInt8) :
     readLe (cmd ++ tail) 0 4 = lcSegment64 ∧ readLe (cmd ++ tail) 64 4 ≠ 0 := by
-  simp only [imageCommands, List.mem_map] at mem
-  obtain ⟨entry, -, rfl⟩ := mem
-  have count := segmentSections_length image.imports.length entry.2
+  obtain ⟨entry, -, rfl⟩ := List.mem_map.mp mem
+  have card := segmentSections_card image.imports.length entry.2
   have shape :=
     SegmentCommand.read_shape (seg := imageSegmentCommand image entry.1 entry.2)
       (by
         simp only [imageSegmentCommand]
         omega)
       tail
-  refine ⟨shape.1, ?_⟩
-  rw [shape.2.2]
-  simpa [imageSegmentCommand] using segmentSections_ne_nil image.imports.length entry.2
+  exact
+    ⟨shape.1, by
+      rw [shape.2.2]
+      simp only [imageSegmentCommand]
+      omega⟩
 
-/-- The suffixes of the commands of an executable after the image's segment commands. -/
-abbrev editSuffixes (image : Image) : List (List UInt8) :=
+private abbrev editSuffixes (image : Image) : List (List UInt8) :=
   suffixes (linkEditCommands image) (executableTail image)
 
-/-- The suffixes of the image's segment commands. -/
-public abbrev imageSuffixes (image : Image) : List (List UInt8) :=
+private abbrev imageSuffixes (image : Image) : List (List UInt8) :=
   suffixes (imageCommands image) ((linkEditCommands image).flatten ++ executableTail image)
 
-/-- The load commands of an executable: `__PAGEZERO`, the image's segments and the rest. -/
-theorem executable_suffixes (image : Image) :
+private theorem executable_suffixes (image : Image) :
     suffixes (executableCommands image) (executableTail image) =
       ((pageZeroCommand image).bytes ++
           ((imageCommands image ++ linkEditCommands image).flatten ++ executableTail image)) ::
         (imageSuffixes image ++ editSuffixes image) := by
   simp only [executableCommands, suffixes, suffixes_append]
 
-/-- Among the commands after the image's segments, only `__LINKEDIT` is a segment, and it has no
-sections. -/
-theorem editSuffixes_segments (image : Image) :
-    ∃ edit,
-      (editSuffixes image).filter (readLe · 0 4 = lcSegment64) = [edit] ∧ readLe edit 64 4 = 0 := by
-  have shape := SegmentCommand.read_shape (seg := linkEditCommand image) (by simp [linkEditCommand])
-  refine
-    ⟨(linkEditCommand image).bytes ++
-        (((linkEditCommands image).drop 1).flatten ++ executableTail image),
-      ?_, by
-      rw [(shape _).2.2]
-      simp [linkEditCommand]⟩
-  simp only [editSuffixes, linkEditCommands, suffixes, List.filter_cons, List.filter_nil,
-    List.drop_succ_cons, List.drop_zero, fun r => (shape r).1, symtabCommand, Dysymtab.bytes,
-    buildVersionCommand, read_command_mod, lcSegment64, lcDyldInfoOnly, lcSymtab, lcDysymtab,
-    lcLoadDylinker, lcUuid, lcBuildVersion, lcMain, lcLoadDylib]
-  rfl
+private theorem list_length_le_flatten {ls : List (List UInt8)} (pos : ∀ l ∈ ls, 0 < l.length) :
+    ls.length ≤ ls.flatten.length := by
+  induction ls with
+  | nil => simp
+  | cons l _ ih =>
+    have := pos l List.mem_cons_self
+    have := ih fun x mx => pos x (List.mem_cons_of_mem _ mx)
+    simp only [List.flatten_cons, List.length_append, List.length_cons]
+    omega
 
-/-- The segment commands of an executable are `__PAGEZERO`, the image's segments and
-`__LINKEDIT`, and those with sections are the image's. -/
-theorem executable_mapped (image : Image) :
-    ((suffixes (executableCommands image) (executableTail image)).filter
-              (readLe · 0 4 = lcSegment64)).filter
-          (readLe · 64 4 ≠ 0) =
-        imageSuffixes image ∧
-      ∃ zero edit,
-        (suffixes (executableCommands image) (executableTail image)).filter
-              (readLe · 0 4 = lcSegment64) =
-            zero :: (imageSuffixes image ++ [edit]) ∧
-          (zero.drop 8).take 16 = field16 pageZeroSegment := by
-  obtain ⟨edit, editSegments, editEmpty⟩ := editSuffixes_segments image
-  have zero := SegmentCommand.read_shape (seg := pageZeroCommand image) (by simp [pageZeroCommand])
-  have segments :
+/-- Shape of the Mach-O load commands of an executable written for `image`. This is proof-only
+evidence. -/
+private structure MappedCmds (image : Image) (zero edit : List UInt8) : Prop where
+  /-- the header `ncmds` field equals the number of load commands -/
+  ncmds : readLe (executableBytes image) 16 4 = (executableCommands image).length
+  /-- filtering load commands for `LC_SEGMENT_64` yields `__PAGEZERO`, image segments, and
+  `__LINKEDIT` -/
+  segments :
     (suffixes (executableCommands image) (executableTail image)).filter
         (readLe · 0 4 = lcSegment64) =
-      ((pageZeroCommand image).bytes ++
-          ((imageCommands image ++ linkEditCommands image).flatten ++ executableTail image)) ::
-        (imageSuffixes image ++ [edit]) := by
-    rw [executable_suffixes, List.filter_cons, List.filter_append,
-      filter_suffixes_all (keep := (readLe · 0 4 = lcSegment64)) (cmds := imageCommands image)
-        (fun cmd mem tail => by simp [(imageCommands_shape mem tail).1]) _]
-    simp only [editSuffixes] at editSegments
-    simp [fun rest => (zero rest).1, editSegments]
+      zero :: (imageSuffixes image ++ [edit])
+  /-- the leading segment command is named `__PAGEZERO` -/
+  zeroName : (zero.drop 8).take 16 = field16 pageZeroSegment
+  /-- filtering segment commands for nonzero section count keeps only `imageSuffixes image` -/
+  mapped :
+    (zero :: (imageSuffixes image ++ [edit])).filter (fun x => decide ¬readLe x 64 4 = 0) =
+      imageSuffixes image
+
+private theorem executable_mapped {image : Image}
+    (cmdsFit : headerSize + (executableCommands image).flatten.length ≤ pageSize) :
+    ∃ zero edit, MappedCmds image zero edit := by
+  have hEdit := SegmentCommand.read_shape (seg := linkEditCommand image) (by simp [linkEditCommand])
+  have hZero := SegmentCommand.read_shape (seg := pageZeroCommand image) (by simp [pageZeroCommand])
+  have editSegs :
+    (editSuffixes image).filter (readLe · 0 4 = lcSegment64) =
+      [(linkEditCommand image).bytes ++
+          (((linkEditCommands image).drop 1).flatten ++ executableTail image)] := by
+    simp only [editSuffixes, linkEditCommands, suffixes, List.filter_cons, List.filter_nil,
+      List.drop_succ_cons, List.drop_zero, fun r => (hEdit r).1, symtabCommand, Dysymtab.bytes,
+      buildVersionCommand, read_command_mod, lcSegment64, lcDyldInfoOnly, lcSymtab, lcDysymtab,
+      lcLoadDylinker, lcUuid, lcBuildVersion, lcMain, lcLoadDylib]
+    rfl
   refine
-    ⟨?_, _, edit, segments, by
-      rw [(zero _).2.1]
-      simp [pageZeroCommand, field16_of_length, field16_length]⟩
-  rw [segments, List.filter_cons, List.filter_append,
-    filter_suffixes_all (keep := (readLe · 64 4 ≠ 0)) (cmds := imageCommands image)
-      (fun cmd mem tail => by simp [(imageCommands_shape mem tail).2]) _]
-  rw [(zero _).2.2]
-  simp [pageZeroCommand, editEmpty]
+    ⟨(pageZeroCommand image).bytes ++
+        ((imageCommands image ++ linkEditCommands image).flatten ++ executableTail image),
+      (linkEditCommand image).bytes ++
+        (((linkEditCommands image).drop 1).flatten ++ executableTail image),
+      { ncmds := by
+          rw [executableBytes_split image]
+          have hLe :=
+            list_length_le_flatten (ls := executableCommands image) fun cmd mem => by
+              have := (executableCommands_sized image cmd mem).2
+              omega
+          exact
+            (headerBytes_readsBack (fileType := mhExecute) (ncmds :=
+                (executableCommands image).length) (sizeofcmds :=
+                (executableCommands image).flatten.length) (flags := executableFlags)
+                ⟨by decide, by
+                  simp only [pageSize, headerSize] at cmdsFit
+                  omega, by decide⟩
+                _).ncmds
+        segments := by
+          rw [executable_suffixes, List.filter_cons, List.filter_append,
+            filter_suffixes_all (keep := (readLe · 0 4 = lcSegment64)) (cmds := imageCommands image)
+              (fun cmd mem tail => by simp [(imageCommands_shape mem tail).1]) _]
+          simp only [editSuffixes] at editSegs
+          simp [fun r => (hZero r).1, editSegs]
+        zeroName := by
+          rw [(hZero _).2.1]
+          simp [pageZeroCommand, field16_of_length, field16_length]
+        mapped := by
+          rw [List.filter_cons, List.filter_append,
+            filter_suffixes_all (keep := (readLe · 64 4 ≠ 0)) (cmds := imageCommands image)
+              (fun cmd mem tail => by simp [(imageCommands_shape mem tail).2]) _,
+            List.filter_cons, List.filter_nil, (hZero _).2.2, (hEdit _).2.2]
+          simp [pageZeroCommand, linkEditCommand] }⟩
 
 /-! ## The segments' mappings -/
 
@@ -411,55 +354,48 @@ private theorem executablePrefix_length {image : Image}
     headerSize] at commands ⊢
   omega
 
-/-- The bytes of each placed segment lie in the executable at the segment's offset, when the
-header and the commands fit in the first page. -/
-public theorem executableBytes_segment {image : Image} {placed : PlacedSegment}
+private theorem executableBytes_segment {image : Image} {placed : PlacedSegment}
     (commands : headerSize + (executableCommands image).flatten.length ≤ pageSize)
     (mem : placed ∈ placedImage image) :
     ∃ before tail : List UInt8,
       executableBytes image = before ++ placed.segment.bytes ++ tail ∧
         before.length = placed.offset := by
-  obtain ⟨before, tail, hSplit⟩ := segmentBodies_split (by decide : 0 < pageSize) mem
-  have length := hSplit.2
+  have hLen := executablePrefix_length commands
+  obtain ⟨before, tail, hSplit⟩ :=
+    segmentBodies_at_offset (page := pageSize) (pfx := executablePrefix image) (trailer :=
+      zeros
+          (linkEditOffset image -
+            (pageSize + (segmentBodies pageSize (placedImage image)).length)) ++
+        ((linkEdit image).bind ++ (linkEdit image).symbols ++ (linkEdit image).strings ++
+          (linkEdit image).indirect))
+      (by decide) (by rwa [hLen])
+  rw [hLen] at hSplit
   exact
-    ⟨executablePrefix image ++ before, _, by
-      rw [executableBytes, placedImage, hSplit.1]
-      simp only [List.append_assoc]
-      rfl, by
-      rw [List.length_append, executablePrefix_length commands]
-      omega⟩
+    ⟨before, tail, by
+      rw [← hSplit.1]
+      simp [executableBytes, placedImage, List.append_assoc], hSplit.2⟩
 
-/-- Each placed segment of an image that fits fits. -/
-theorem placedFits {image : Image} {code : Segment} {rest : List Segment}
+private theorem placedFits {image : Image} {code : Segment} {rest : List Segment}
     (fits : ImageFits image code rest) {placed : PlacedSegment} (mem : placed ∈ placedImage image) :
     PlacedFits image.imports.length placed := by
-  have inImage : placed.segment ∈ image.segments := by
-    rw [← placeSegments_segments pageSize pageSize image.segments]
-    exact List.mem_map_of_mem mem
-  obtain ⟨before, tail, hSplit⟩ := executableBytes_segment fits.commands mem
-  have length := hSplit.2
+  have inImage := placed_segment_mem mem
+  obtain ⟨_, _, hSplit⟩ := executableBytes_segment fits.commands mem
   have file := fits.file
-  rw [hSplit.1] at file
-  simp only [List.length_append] at file
+  rw [hSplit.1, List.length_append, List.length_append, hSplit.2] at file
   refine
-    ⟨(fits.each _ inImage).1, ⟨(fits.each _ inImage).2.1, by omega⟩, fun nonzero text => ?_,
-      fun nonzero data => ?_⟩
+    ⟨(fits.each _ inImage).1, ⟨(fits.each _ inImage).2.1, by omega⟩, fun nz text => ?_,
+      fun nz data => ?_⟩
   all_goals
-    rcases fits.imports with none | ⟨dataSegment, importsFit⟩ <;>
-      try
-        simp [none] at nonzero
-        done
-  · have hCons : placed.segment ∈ code :: rest := by
-      rw [← fits.segments.1]
-      exact inImage
+    rcases fits.imports with none | ⟨dataSeg, impFit⟩
+    · simp [none] at nz
+  · have hCons : placed.segment ∈ code :: rest := by rwa [← fits.segments.1]
     rcases List.mem_cons.mp hCons with rfl | other
-    · exact importsFit.room.1
+    · exact impFit.room.1
     · exact absurd text (fits.segments.2.2 _ other)
-  · have hFiltered : placed.segment ∈ image.segments.filter (·.kind = .data) := by
-      simp [inImage, data]
-    rw [importsFit.unique, List.mem_singleton] at hFiltered
-    rw [hFiltered]
-    exact importsFit.room.2
+  · have hF : placed.segment ∈ image.segments.filter (·.kind = .data) := by simp [inImage, data]
+    rw [impFit.unique, List.mem_singleton] at hF
+    rw [hF]
+    exact impFit.room.2
 
 private theorem imageSuffixes_map {β : Type} {image : Image} {read : List UInt8 → β}
     {each : PlacedSegment → β}
@@ -469,91 +405,85 @@ private theorem imageSuffixes_map {β : Type} {image : Image} {read : List UInt8
           ∀ tail, read ((imageSegmentCommand image index placed).bytes ++ tail) = each placed) :
     (imageSuffixes image).map read = (placedImage image).map each := by
   rw [map_suffixes (cmds := imageCommands image) (view := fun c => read (c ++ []))]
-  · have length : (placedImage image).length ≤ (List.range image.segments.length).length := by
+  · have hLen : (placedImage image).length ≤ (List.range image.segments.length).length := by
       simp [placedImage, placeSegments_length]
     rw [imageCommands, List.map_map]
     conv =>
       rhs
-      rw [← List.map_snd_zip length, List.map_map]
-    apply List.map_congr_left
-    rintro ⟨index, placed⟩ zipped
-    simpa using same index placed (List.of_mem_zip zipped).2 []
+      rw [← List.map_snd_zip hLen, List.map_map]
+    exact List.map_congr_left fun ⟨i, p⟩ hz => by simpa using same i p (List.of_mem_zip hz).2 []
   · intro cmd mem tail
-    obtain ⟨entry, zipped, rfl⟩ := List.mem_map.mp mem
-    have inPlaced := (List.of_mem_zip zipped).2
-    rw [same entry.1 entry.2 inPlaced tail, same entry.1 entry.2 inPlaced []]
+    obtain ⟨entry, hz, rfl⟩ := List.mem_map.mp mem
+    rw [same entry.1 entry.2 (List.of_mem_zip hz).2 tail,
+      same entry.1 entry.2 (List.of_mem_zip hz).2 []]
 
-/-- The loader maps the image's segment commands as `imageMapping` maps the image's segments. -/
-public theorem mappings_image {image : Image} {code : Segment} {rest : List Segment}
+private theorem segmentMapping_image_at {image : Image} {code : Segment} {rest : List Segment}
+    (fits : ImageFits image code rest) {placed : PlacedSegment} (mem : placed ∈ placedImage image) :
+    ∀ (index slide : Nat) (tail : List UInt8),
+      segmentMapping (executableBytes image) slide
+          ((imageSegmentCommand image index placed).bytes ++ tail) =
+        imageMapping slide placed.segment := by
+  intro index slide tail
+  have pfits := placedFits fits mem
+  have read := SegmentCommand.readsBack (imageSegmentCommand_fits (index := index) pfits) tail
+  have spans := segmentSections_spans pfits
+  obtain ⟨_, _, hSplit⟩ := executableBytes_segment fits.commands mem
+  have bss := (fits.each _ (placed_segment_mem mem)).2.2
+  have hLen := hSplit.2
+  simp only [segmentMapping, read.sections, read.prot, read.fileoff, read.filesize]
+  simp only [imageSegmentCommand, spans.addr, spans.endAddr, spans.offset, Nat.add_sub_cancel_left]
+  have bytes :
+    (((executableBytes image).drop (if placed.segment.kind = .bss then 0 else placed.offset)).take
+        ((if placed.segment.kind = .bss then 0
+            else placed.offset - if index = 0 then placed.offset else 0) +
+            (if placed.segment.kind = .bss then 0
+            else (if index = 0 then placed.offset else 0) + placed.segment.bytes.length) -
+          (if placed.segment.kind = .bss then 0 else placed.offset))) =
+      placed.segment.bytes := by
+    rw [hSplit.1]
+    by_cases zero : placed.segment.kind = .bss <;> by_cases z : index = 0 <;>
+      simp [zero, z, bss, ← hLen]
+  simp only [imageMapping, bytes, Mapping.mk.injEq, Region.mk.injEq, and_true, true_and]
+  have hPerms (k : SectionKind) :
+    decide (segmentProt k / 2 % 2 = 1) = (k == .data || k == .bss) ∧
+      decide (segmentProt k / 4 % 2 = 1) = (k == .text) := by
+    cases k <;> decide
+  exact hPerms placed.segment.kind
+
+private theorem mappings_image {image : Image} {code : Segment} {rest : List Segment}
     (fits : ImageFits image code rest) (slide : Nat) :
     (imageSuffixes image).map (segmentMapping (executableBytes image) slide) =
       image.segments.map (imageMapping slide) := by
-  rw [imageSuffixes_map (each := fun placed => imageMapping slide placed.segment)]
-  · conv =>
-      rhs
-      rw [← placeSegments_segments pageSize pageSize image.segments]
-    simp [placedImage]
-  · intro index placed mem tail
-    have inImage : placed.segment ∈ image.segments := by
-      rw [← placeSegments_segments pageSize pageSize image.segments]
-      exact List.mem_map_of_mem mem
-    have pfits := placedFits fits mem
-    have read := SegmentCommand.readsBack (imageSegmentCommand_fits (index := index) pfits) tail
-    have spans := segmentSections_spans pfits
-    obtain ⟨before, segTail, hSplit⟩ := executableBytes_segment fits.commands mem
-    have bss := (fits.each _ inImage).2.2
-    have hLen := hSplit.2
-    simp only [segmentMapping, read.sections, read.prot, read.fileoff, read.filesize]
-    simp only [imageSegmentCommand]
-    rw [spans.size, spans.first, spans.offset]
-    have bytes :
-      (((executableBytes image).drop (if placed.segment.kind = .bss then 0 else placed.offset)).take
-          ((if placed.segment.kind = .bss then 0
-              else placed.offset - if index = 0 then placed.offset else 0) +
-              (if placed.segment.kind = .bss then 0
-              else (if index = 0 then placed.offset else 0) + placed.segment.bytes.length) -
-            (if placed.segment.kind = .bss then 0 else placed.offset))) =
-        placed.segment.bytes := by
-      rw [hSplit.1]
-      by_cases zero : placed.segment.kind = .bss <;> by_cases z : index = 0 <;>
-        simp [zero, z, bss, ← hLen]
-    simp only [imageMapping, bytes, Mapping.mk.injEq, Region.mk.injEq, and_true, true_and]
-    have hPerms (k : SectionKind) :
-      decide (segmentProt k / 2 % 2 = 1) = (k == .data || k == .bss) ∧
-        decide (segmentProt k / 4 % 2 = 1) = (k == .text) := by
-      cases k <;> decide
-    exact hPerms placed.segment.kind
+  rw [imageSuffixes_map (each := fun placed => imageMapping slide placed.segment)
+      fun index _ mem tail => segmentMapping_image_at fits mem index slide tail]
+  exact placed_segments_map_eq fun _ _ => rfl
 
 /-! ## The stubs and the words of the imports -/
 
-/-- A segment has a section of a type, stubs or words, only when it holds code or data
-respectively and the image imports something. -/
-theorem segmentSections_filter (count : Nat) (placed : PlacedSegment) :
+private theorem segmentSections_filter (count : Nat) (placed : PlacedSegment) :
     (segmentSections count placed).filter (·.flags % 256 = sSymbolStubs) =
         (if count ≠ 0 ∧ placed.segment.kind = .text then [stubsHeader count placed] else []) ∧
       (segmentSections count placed).filter (·.flags % 256 = sNonLazyPointers) =
         (if count ≠ 0 ∧ placed.segment.kind = .data then [gotHeader count placed] else []) := by
-  have hStub : ∀ c p, (stubsHeader c p).flags % 256 = sSymbolStubs := fun c p => by
+  have hStub : ∀ c p, (stubsHeader c p).flags % 256 = sSymbolStubs := fun _ _ => by
     simp [stubsHeader, executableSection]
     decide
-  have hGot : ∀ c p, (gotHeader c p).flags % 256 = sNonLazyPointers := fun c p => by
+  have hGot : ∀ c p, (gotHeader c p).flags % 256 = sNonLazyPointers := fun _ _ => by
     simp [gotHeader, executableSection]
     decide
-  have hSec : ∀ k, sectionFlags k % 256 = if k = .bss then sZerofill else 0 := by
-    intro k
+  have hSec : ∀ k, sectionFlags k % 256 = if k = .bss then sZerofill else 0 := fun k => by
     cases k <;> decide
   have hCode : codeAttributes % 256 = 0 := by decide
   unfold segmentSections
   split
   all_goals
-    rename_i nonzero
+    rename_i nz
     cases kind : placed.segment.kind <;>
-      simp only [kind, nonzero, List.filter_cons, List.filter_nil, hStub, hGot, restSection,
+      simp only [kind, nz, List.filter_cons, List.filter_nil, hStub, hGot, restSection,
         executableSection, hSec, hCode]
-  all_goals simp [sSymbolStubs, sNonLazyPointers, sZerofill, nonzero]
+  all_goals simp [sSymbolStubs, sNonLazyPointers, sZerofill, nz]
 
-/-- The section headers of the image's segment commands are those of its placed segments. -/
-theorem headers_image {image : Image} {code : Segment} {rest : List Segment}
+private theorem headers_image {image : Image} {code : Segment} {rest : List Segment}
     (fits : ImageFits image code rest) :
     (imageSuffixes image).flatMap sectionHeaders =
       (placedImage image).flatMap (segmentSections image.imports.length) := by
@@ -562,67 +492,32 @@ theorem headers_image {image : Image} {code : Segment} {rest : List Segment}
   exact fun _ _ mem tail =>
     (SegmentCommand.readsBack (imageSegmentCommand_fits (placedFits fits mem)) tail).sections
 
-/-- Keeping the images of the elements a predicate holds of. -/
-theorem flatMap_singletons {α β : Type} (items : List α) (keep : α → Prop) [DecidablePred keep]
-    (image : α → β) :
-    items.flatMap (fun item => if keep item then [image item] else []) =
-      (items.filter keep).map image := by
-  induction items with
-  | nil => rfl
-  | cons item rest ih => by_cases kept : keep item <;> simp [kept, ih]
-
-/-- Decomposition of `placedImage image` into its leading code segment and remaining placed
-segments. This is proof-only evidence. -/
-private structure PlacedFirst (image : Image) (code : Segment) (rest : List Segment)
-    (first : PlacedSegment) (others : List PlacedSegment) : Prop where
-  /-- the placed segments list begins with `first :: others` -/
-  placed : placedImage image = first :: others
-  /-- the leading placed segment holds `code` -/
-  isCode : first.segment = code
-  /-- the remaining placed segments hold `rest` in order -/
-  restSegments : others.map PlacedSegment.segment = rest
-
-/-- The image's first placed segment holds its code. -/
-theorem placedImage_first {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) :
-    ∃ first others, PlacedFirst image code rest first others := by
-  have placed := placeSegments_segments pageSize pageSize image.segments
-  cases shape : placedImage image with
-  | nil => simp [placedImage, fits.segments.1, placeSegments] at shape
-  | cons first others =>
-    rw [placedImage] at shape
-    rw [shape, fits.segments.1, List.map_cons, List.cons.injEq] at placed
-    exact
-      ⟨first, others,
-        ⟨by
-          rw [placedImage]
-          exact shape, placed.1, placed.2⟩⟩
-
-/-- An image's executable has one section of stubs, at the start of its code, when the image
-imports something, and none otherwise. -/
-theorem stubs_image {image : Image} {code : Segment} {rest : List Segment}
+private theorem stubs_image {image : Image} {code : Segment} {rest : List Segment}
     (fits : ImageFits image code rest) :
     ∃ first,
       first.segment = code ∧
         ((placedImage image).flatMap (segmentSections image.imports.length)).filter
             (·.flags % 256 = sSymbolStubs) =
           if image.imports.length ≠ 0 then [stubsHeader image.imports.length first] else [] := by
-  obtain ⟨first, others, hFirst⟩ := placedImage_first fits
-  refine ⟨first, hFirst.isCode, ?_⟩
-  rw [hFirst.placed, List.filter_flatMap, List.flatMap_cons, (segmentSections_filter _ _).1,
-    List.flatMap_eq_nil_iff.2 fun other mem => by
-      rw [(segmentSections_filter _ _).1]
-      have inRest : other.segment ∈ rest := by
-        rw [← hFirst.restSegments]
-        exact List.mem_map_of_mem mem
-      simp [fits.segments.2.2 _ inRest],
-    hFirst.isCode, fits.segments.2.1]
-  by_cases zero : image.imports.length = 0 <;> simp [zero]
+  have hSegs := placeSegments_segments pageSize pageSize image.segments
+  cases h : placedImage image with
+  | nil => simp [placedImage, fits.segments.1, placeSegments] at h
+  | cons first others =>
+    rw [placedImage] at h
+    rw [h, fits.segments.1, List.map_cons, List.cons.injEq] at hSegs
+    refine ⟨first, hSegs.1, ?_⟩
+    rw [List.filter_flatMap, List.flatMap_cons, (segmentSections_filter _ _).1,
+      List.flatMap_eq_nil_iff.2 fun other mem => by
+        rw [(segmentSections_filter _ _).1]
+        have inRest : other.segment ∈ rest := by
+          rw [← hSegs.2]
+          exact List.mem_map_of_mem mem
+        simp [fits.segments.2.2 _ inRest],
+      hSegs.1, fits.segments.2.1]
+    by_cases z : image.imports.length = 0 <;> simp [z]
 
-/-- An image's executable has one section of words, at the start of its data, when the image
-imports something. -/
-theorem got_image {image : Image} {code data : Segment} (importsFit : ImportsFit image code data)
-    (nonzero : image.imports.length ≠ 0) :
+private theorem got_image {image : Image} {code data : Segment}
+    (importsFit : ImportsFit image code data) (nonzero : image.imports.length ≠ 0) :
     ∃ placed,
       placed.segment = data ∧
         ((placedImage image).flatMap (segmentSections image.imports.length)).filter
@@ -632,17 +527,24 @@ theorem got_image {image : Image} {code data : Segment} (importsFit : ImportsFit
   rw [← placeSegments_segments pageSize pageSize image.segments, List.filter_map] at unique
   obtain ⟨placed, others, hCons⟩ := List.map_eq_cons_iff.mp unique
   refine ⟨placed, hCons.2.1, ?_⟩
+  have hFlat :
+    ∀ items : List PlacedSegment,
+      items.flatMap
+          (fun p => if p.segment.kind = .data then [gotHeader image.imports.length p] else []) =
+        (items.filter (·.segment.kind = .data)).map (gotHeader image.imports.length) := by
+    intro items
+    induction items with
+    | nil => rfl
+    | cons x _ ih => by_cases h : x.segment.kind = .data <;> simp [h, ih]
+  rw [List.filter_flatMap]
+  simp only [(segmentSections_filter _ _).2, nonzero, ne_eq, not_false_eq_true, true_and, hFlat]
   have kept := hCons.1
   simp only [Function.comp_def] at kept
-  rw [List.filter_flatMap]
-  simp only [(segmentSections_filter _ _).2, nonzero, ne_eq, not_false_eq_true, true_and]
-  simp [flatMap_singletons, placedImage, kept, List.map_eq_nil_iff.mp hCons.2.2]
+  simp [placedImage, kept, List.map_eq_nil_iff.mp hCons.2.2]
 
 /-! ## The imports' names -/
 
-/-- The tables the loader names an image's imports with, where the writer puts them. -/
-@[expose]
-public def importTables (image : Image) : ImportTables :=
+private def importTables (image : Image) : ImportTables :=
   let symoff : Nat := linkEditOffset image + (linkEdit image).bind.length
   let stroff : Nat := symoff + (linkEdit image).symbols.length
   { file := executableBytes image,
@@ -659,23 +561,23 @@ private theorem executableBytes_eq_parts (image : Image) :
     executableBytes image = PartList.bytes (executableParts image) := by
   simp [executableBytes, executableParts, PartList.bytes]
 
-/-- Byte offsets and slices of the `__LINKEDIT` tables inside `executableParts image`. This is
-proof-only evidence. -/
+/-- Byte slices of the `__LINKEDIT` tables inside `executableBytes image`. This is proof-only
+evidence. -/
 private structure LinkEditSlices (image : Image) : Prop where
-  /-- `__LINKEDIT` starts at chunk 3 of `executableParts image` -/
-  linkOff : linkEditOffset image = PartList.offset (executableParts image) 3
-  /-- the symbol table starts at chunk 4 -/
-  symDrop :
+  /-- `__LINKEDIT` begins at part 3 of `executableParts image` -/
+  linkOffset : linkEditOffset image = PartList.offset (executableParts image) 3
+  /-- dropping to `symoff` exposes symbols, strings, and indirect indices -/
+  symbolsDrop :
     (executableBytes image).drop (importTables image).symoff =
       (linkEdit image).symbols ++ ((linkEdit image).strings ++ (linkEdit image).indirect)
-  /-- the string table slice recovers `(linkEdit image).strings` -/
-  strSlice :
+  /-- slicing the string table recovers `(linkEdit image).strings` -/
+  stringsSlice :
     ((executableBytes image).drop
             ((importTables image).symoff + (linkEdit image).symbols.length)).take
         (linkEdit image).strings.length =
       (linkEdit image).strings
-  /-- the indirect symbol table starts at chunk 6 -/
-  indDrop :
+  /-- dropping to `indirectOff` exposes `(linkEdit image).indirect` -/
+  indirectDrop :
     (executableBytes image).drop (importTables image).indirectOff = (linkEdit image).indirect
 
 private theorem executableParts_slices {image : Image}
@@ -687,54 +589,47 @@ private theorem executableParts_slices {image : Image}
     simp only [executableParts, PartList.offset, executablePrefix_length commands, zeros,
       List.length_replicate, linkEditOffset] at aligned ⊢
     omega
-  have hSymOff : (importTables image).symoff = PartList.offset (executableParts image) 4 := by
-    simp [executableParts, importTables] at hLink ⊢
-    omega
-  have hStrOff :
-    (importTables image).symoff + (linkEdit image).symbols.length =
-      PartList.offset (executableParts image) 5 := by
-    simp [executableParts, importTables] at hLink ⊢
-    omega
-  have hIndOff : (importTables image).indirectOff = PartList.offset (executableParts image) 6 := by
-    simp [executableParts, importTables] at hLink ⊢
-    omega
-  refine
-    { linkOff := hLink
-      symDrop := by
+  exact
+    { linkOffset := hLink
+      symbolsDrop := by
         simpa [executableParts, PartList.bytes] using
-          PartList.drop_at_eq (executableBytes_eq_parts image) hSymOff
-      strSlice := by
-        rw [executableBytes_eq_parts, hStrOff]
+          PartList.drop_at_eq (executableBytes_eq_parts image) (index := 4)
+            (by
+              simp [executableParts, importTables] at hLink ⊢
+              omega)
+      stringsSlice := by
+        rw [executableBytes_eq_parts,
+          show
+            (importTables image).symoff + (linkEdit image).symbols.length =
+              PartList.offset (executableParts image) 5
+            by
+            simp [executableParts, importTables] at hLink ⊢
+            omega]
         exact
           PartList.slice_at (parts := executableParts image) (index := 5)
             (by simp [executableParts])
-      indDrop := by
+      indirectDrop := by
         simpa [executableParts, PartList.bytes] using
-          PartList.drop_at_eq (executableBytes_eq_parts image) hIndOff }
+          PartList.drop_at_eq (executableBytes_eq_parts image) (index := 6)
+            (by
+              simp [executableParts, importTables] at hLink ⊢
+              omega) }
 
-/-- Combined fit evidence for an image and its dynamic imports. This is proof-only evidence. -/
-private structure FittedImports (image : Image) (code data : Segment) (rest : List Segment) :
-    Prop where
-  /-- the image itself fits Mach-O executable bounds -/
-  imageFits : ImageFits image code rest
-  /-- the image's imports fit its code stubs and data slots -/
-  importsFit : ImportsFit image code data
-
-/-- The loader names each import of an image that fits by its indirect symbol, its symbol and
-its name. -/
-theorem importName_image {image : Image} {code data : Segment} {rest : List Segment}
-    (fitted : FittedImports image code data rest) {i : Nat} (inRange : i < image.imports.length) :
-    (importTables image).name i = .ok image.imports[i].symbol := by
-  have slices := executableParts_slices fitted.imageFits.commands
-  have hFileLen := fitted.imageFits.file
+private theorem importName_image {image : Image} {code data : Segment} {rest : List Segment}
+    (fit : ImageFits image code rest) (impFit : ImportsFit image code data) :
+    ∀ {i : Nat} (inRange : i < image.imports.length),
+      (importTables image).name i = .ok image.imports[i].symbol := by
+  intro i inRange
+  have slices := executableParts_slices fit.commands
+  have hFileLen := fit.file
   rw [executableBytes_eq_parts, PartList.bytes_length] at hFileLen
   have indTable :
     RecordTableView.Valid
       { file := executableBytes image, base := (importTables image).indirectOff, stride := 4,
         enc := le 4, items := List.range image.imports.length } :=
     ⟨length_le 4, ((List.range image.imports.length).map (le 4)).flatten, by
-      rw [slices.indDrop, linkEdit, List.map_append, List.flatten_append]⟩
-  obtain ⟨itail, hIndAt⟩ := indTable.drop_at (index := i) (by simpa using inRange)
+      rw [slices.indirectDrop, linkEdit, List.map_append, List.flatten_append]⟩
+  obtain ⟨_, hIndAt⟩ := indTable.drop_at (index := i) (by simpa using inRange)
   have hInd : readLe (executableBytes image) ((importTables image).indirectOff + 4 * i) 4 = i := by
     rw [readLe_at_drop hIndAt, List.getElem_range]
     refine readLe_here_le ?_
@@ -747,12 +642,11 @@ theorem importName_image {image : Image} {code data : Segment} {rest : List Segm
       { file := executableBytes image, base := (importTables image).symoff, stride := nlistSize,
         enc := fun k => importSymbolBytes ((importNames image).offset k),
         items := List.range image.imports.length } :=
-    ⟨fun _ => by simp [importSymbolBytes, length_le, nlistSize],
-      (linkEdit image).strings ++ (linkEdit image).indirect, slices.symDrop⟩
-  obtain ⟨stail, hSymAt⟩ := symTable.drop_at (index := i) (by simpa using inRange)
+    ⟨fun _ => by simp [importSymbolBytes, length_le, nlistSize], _, slices.symbolsDrop⟩
+  obtain ⟨_, hSymAt⟩ := symTable.drop_at (index := i) (by simpa using inRange)
   have hName :=
     StringTable.build_read_at (names := image.imports.map ImageImport.symbol) (index := i)
-      (by simpa using inRange) (by simpa using (fitted.importsFit.each i inRange).2.2)
+      (by simpa using inRange) (by simpa using (impFit.each i inRange).2.2)
       (zeros (alignUp (importNames image).bytes.length 8 - (importNames image).bytes.length))
   simp only [List.getElem_map] at hName
   have hSym :
@@ -762,36 +656,34 @@ theorem importName_image {image : Image} {code data : Segment} {rest : List Segm
         4 =
       (importNames image).offset i := by
     rw [hInd, readLe_at_drop hSymAt, List.getElem_range]
-    dsimp only
     simp only [importSymbolBytes, List.append_assoc]
     refine readLe_here_le ?_
     simp only [executableParts, List.length_cons, List.length_nil, PartList.offset, linkEdit,
       paddedTable, zeros, List.length_append, List.length_replicate, importNames] at hFileLen ⊢
     omega
   simp only [ImportTables.name, show (importTables image).file = executableBytes image from rfl,
-    hSym, show (importTables image).strings = (linkEdit image).strings from slices.strSlice]
+    hSym, show (importTables image).strings = (linkEdit image).strings from slices.stringsSlice]
   exact hName.2
 
-/-- The loader finds each import of an image that fits at its stub plus the slide. -/
-theorem stubImports_image {image : Image} {code data : Segment} {rest : List Segment}
-    (fitted : FittedImports image code data rest) {first : PlacedSegment}
-    (isCode : first.segment = code) :
-    ∀ slide : Nat,
-      stubImports (importTables image) slide (stubsHeader image.imports.length first) =
-        .ok
-          (image.imports.map fun imp => { symbol := imp.symbol, entry := slide + imp.thunk }) := by
-  intro slide
+private theorem stubImports_image {image : Image} {code data : Segment} {rest : List Segment}
+    (fit : ImageFits image code rest) (impFit : ImportsFit image code data) :
+    ∀ {first : PlacedSegment},
+      first.segment = code →
+        ∀ slide : Nat,
+          stubImports (importTables image) slide (stubsHeader image.imports.length first) =
+            .ok
+              (image.imports.map fun imp =>
+                { symbol := imp.symbol, entry := slide + imp.thunk }) := by
+  intro first isCode slide
   rw [stubImports]
   simp only [stubsHeader, executableSection, isCode,
     Nat.mul_div_cancel_left _ (by decide : 0 < stubSize)]
   exact
     range_mapM_ok fun i inRange => by
-      rw [Nat.zero_add, importName_image fitted inRange]
-      simp [(fitted.importsFit.each i inRange).1, pure, Except.pure, bind, Except.bind,
-        Nat.add_assoc]
+      rw [Nat.zero_add, importName_image fit impFit inRange]
+      simp [(impFit.each i inRange).1, pure, Except.pure, bind, Except.bind, Nat.add_assoc]
 
-/-- The words dyld writes for an image that fits are those of its imports at the slide. -/
-theorem pointerSlots_image {image : Image} {code data : Segment}
+private theorem pointerSlots_image {image : Image} {code data : Segment}
     (importsFit : ImportsFit image code data) {placed : PlacedSegment}
     (isData : placed.segment = data) (slide : Nat) :
     pointerSlots slide (gotHeader image.imports.length placed) =
@@ -801,27 +693,6 @@ theorem pointerSlots_image {image : Image} {code data : Segment}
   exact range_map_eq fun i inRange => by simp [(importsFit.each i inRange).2.1, Nat.add_assoc]
 
 /-! ## The commands found by type -/
-
-/-- The commands of an executable `load` finds by type, with the fields it reads. This is
-proof-only evidence. -/
-public structure Found (image : Image) (cmds : List (List UInt8)) : Prop where
-  /-- the entry's command holds the entry's offset from the header -/
-  main :
-    ∃ main,
-      cmds.find? (fun x => decide (readLe x 0 4 = lcMain)) = some main ∧
-        readLe main 8 8 = image.entry - textBase image
-  /-- the symbol table's command holds where the symbols and the strings lie -/
-  symtab :
-    ∃ symtab,
-      cmds.find? (fun x => decide (readLe x 0 4 = lcSymtab)) = some symtab ∧
-        readLe symtab 8 4 = (importTables image).symoff ∧
-        readLe symtab 16 4 = (importTables image).symoff + (linkEdit image).symbols.length ∧
-        readLe symtab 20 4 = (linkEdit image).strings.length
-  /-- the index's command holds where the indirect symbol table lies -/
-  dysymtab :
-    ∃ dysymtab,
-      cmds.find? (fun x => decide (readLe x 0 4 = lcDysymtab)) = some dysymtab ∧
-        readLe dysymtab 56 4 = (importTables image).indirectOff
 
 private theorem find?_cmd_ne {c cmd : Nat} (ne : cmd % 2 ^ 32 ≠ c) {fields : List UInt8}
     {ks : List (List UInt8)} {r : List UInt8} :
@@ -835,9 +706,6 @@ private theorem find?_cmd_eq {c cmd : Nat} (eq : cmd % 2 ^ 32 = c) {fields : Lis
       some (command cmd fields ++ (ks.flatten ++ r)) := by
   simp only [suffixes, List.find?_cons, read_command_mod, eq, decide_true]
 
-/-- Searching an executable's load commands for a command type other than `LC_SEGMENT_64` and
-`LC_DYLD_INFO_ONLY` skips past `__PAGEZERO`, the image segments, `__LINKEDIT`, and the dyld info
-command. -/
 private theorem executable_find_skip2 (image : Image) {c : Nat} (h1 : c ≠ lcSegment64)
     (h2 : c ≠ lcDyldInfoOnly) :
     (suffixes (executableCommands image) (executableTail image)).find?
@@ -848,70 +716,93 @@ private theorem executable_find_skip2 (image : Image) {c : Nat} (h1 : c ≠ lcSe
     (SegmentCommand.read_shape (seg := pageZeroCommand image) (by simp [pageZeroCommand]) t).1
   have editType := fun t =>
     (SegmentCommand.read_shape (seg := linkEditCommand image) (by simp [linkEditCommand]) t).1
-  have images : (imageSuffixes image).find? (readLe · 0 4 = c) = none :=
-    find?_suffixes_none (fun cmd mem tail => by simp [(imageCommands_shape mem tail).1, h1.symm]) _
+  have images : (imageSuffixes image).find? (readLe · 0 4 = c) = none := by
+    have hNone :
+      ∀ {cmds : List (List UInt8)} {r},
+        (∀ cmd ∈ cmds, ∀ t, decide (readLe (cmd ++ t) 0 4 = c) = false) →
+          (suffixes cmds r).find? (readLe · 0 4 = c) = none := by
+      intro cmds r h
+      induction cmds <;> simp_all [suffixes]
+    exact hNone fun cmd mem tail => by simp [(imageCommands_shape mem tail).1, h1.symm]
   rw [executable_suffixes, List.find?_cons, zeroType, decide_eq_false h1.symm, List.find?_append,
     images, Option.none_or, editSuffixes, linkEditCommands, suffixes, List.find?_cons, editType,
     decide_eq_false h1.symm, find?_cmd_ne (by simpa [lcDyldInfoOnly] using Ne.symm h2)]
   rfl
 
-/-- `load` finds the entry, the symbol table and its index among the commands of an executable
-that fits. -/
-theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) :
-    Found image (suffixes (executableCommands image) (executableTail image)) := by
-  have hLink := (executableParts_slices fits.commands).linkOff
+/-- The `LC_MAIN`, `LC_SYMTAB`, and `LC_DYSYMTAB` command suffixes located in an executable. This
+is data. -/
+private structure FoundCmds where
+  /-- the `LC_MAIN` command suffix -/
+  main : List UInt8
+  /-- the `LC_SYMTAB` command suffix -/
+  symtab : List UInt8
+  /-- the `LC_DYSYMTAB` command suffix -/
+  dysymtab : List UInt8
+
+/-- Lookup and field-readback results for `LC_MAIN`, `LC_SYMTAB`, and `LC_DYSYMTAB` in
+`executableCommands image`. This is proof-only evidence. -/
+private structure Found (image : Image) (fc : FoundCmds) : Prop where
+  /-- `LC_MAIN` is found at `fc.main` -/
+  mainFind :
+    (suffixes (executableCommands image) (executableTail image)).find?
+        (fun x => decide (readLe x 0 4 = lcMain)) =
+      some fc.main
+  /-- `entryoff` in `LC_MAIN` equals `image.entry - textBase image` -/
+  mainOffset : readLe fc.main 8 8 = image.entry - textBase image
+  /-- `LC_SYMTAB` is found at `fc.symtab` -/
+  symtabFind :
+    (suffixes (executableCommands image) (executableTail image)).find?
+        (fun x => decide (readLe x 0 4 = lcSymtab)) =
+      some fc.symtab
+  /-- `symoff` in `LC_SYMTAB` equals `(importTables image).symoff` -/
+  symoff : readLe fc.symtab 8 4 = (importTables image).symoff
+  /-- `stroff` in `LC_SYMTAB` equals `(importTables image).symoff + (linkEdit image).symbols.length` -/
+  stroff : readLe fc.symtab 16 4 = (importTables image).symoff + (linkEdit image).symbols.length
+  /-- `strsize` in `LC_SYMTAB` equals `(linkEdit image).strings.length` -/
+  strsize : readLe fc.symtab 20 4 = (linkEdit image).strings.length
+  /-- `LC_DYSYMTAB` is found at `fc.dysymtab` -/
+  dysymtabFind :
+    (suffixes (executableCommands image) (executableTail image)).find?
+        (fun x => decide (readLe x 0 4 = lcDysymtab)) =
+      some fc.dysymtab
+  /-- `indirectsymoff` in `LC_DYSYMTAB` equals `(importTables image).indirectOff` -/
+  indirectOff : readLe fc.dysymtab 56 4 = (importTables image).indirectOff
+
+private theorem executable_find_main {image : Image} (entry : image.entry < 2 ^ 64) :
+    ∃ main,
+      (suffixes (executableCommands image) (executableTail image)).find?
+            (fun x => decide (readLe x 0 4 = lcMain)) =
+          some main ∧
+        readLe main 8 8 = image.entry - textBase image := by
+  constructor
+  constructor
+  · rw [executable_find_skip2 image (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+      List.drop_succ_cons, List.drop_zero]
+    dsimp only [symtabCommand, Dysymtab.bytes, buildVersionCommand]
+    iterate 5 rw [find?_cmd_ne (by decide)]
+    exact find?_cmd_eq (by decide)
+  · rw [← Nat.add_zero 8, ← readLe_drop, command_drop, List.append_assoc]
+    exact readLe_here_le (by omega)
+
+private theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
+    (fits : ImageFits image code rest) : ∃ fc, Found image fc := by
+  have hLink := (executableParts_slices fits.commands).linkOffset
   have file := fits.file
-  have entry := fits.entry.2
   rw [executableBytes_eq_parts, PartList.bytes_length] at file
   simp only [executableParts, List.length_cons, List.length_nil, PartList.offset,
     executablePrefix_length fits.commands, zeros, List.length_replicate] at file hLink
-  have hAt :
-    ∀ {c : Nat},
-      c ≠ lcSegment64 →
-        c ≠ lcDyldInfoOnly →
-        (suffixes (executableCommands image) (executableTail image)).find?
-            (fun x => decide (readLe x 0 4 = c)) =
-          (suffixes ((linkEditCommands image).drop 2) (executableTail image)).find?
-            (fun x => decide (readLe x 0 4 = c)) :=
-    fun h1 h2 => executable_find_skip2 image h1 h2
-  refine ⟨?_, ?_, ?_⟩
-  · constructor
+  have hSkip := fun c h1 h2 => executable_find_skip2 image (c := c) h1 h2
+  obtain ⟨main, hMainFind, hMainOff⟩ := executable_find_main fits.entry.2
+  have hDysym :
+    ∃ dysymtab,
+      (suffixes (executableCommands image) (executableTail image)).find?
+            (fun x => decide (readLe x 0 4 = lcDysymtab)) =
+          some dysymtab ∧
+        readLe dysymtab 56 4 = (importTables image).indirectOff := by
     constructor
-    · rw [hAt (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero]
-      dsimp only [symtabCommand, Dysymtab.bytes, buildVersionCommand]
-      iterate 5 rw [find?_cmd_ne (by decide)]
-      exact find?_cmd_eq (by decide)
-    · rw [← Nat.add_zero 8, ← readLe_drop, command_drop, List.append_assoc]
-      exact readLe_here_le (by omega)
-  · constructor
     constructor
-    · rw [hAt (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero, symtabCommand, find?_cmd_eq (by decide)]
-    · have hReads := fun rest =>
-        symtabCommand_reads (symoff := (importTables image).symoff) (nsyms := image.imports.length)
-          (stroff := (importTables image).symoff + (linkEdit image).symbols.length) (strsize :=
-          (linkEdit image).strings.length)
-          ⟨by
-            simp only [importTables]
-            omega, by
-            have :=
-              length_flatten_records (size := nlistSize)
-                (fun k => importSymbolBytes ((importNames image).offset k))
-                (fun _ => by simp [importSymbolBytes, length_le, nlistSize])
-                (List.range image.imports.length)
-            simp only [linkEdit, List.length_range, nlistSize] at this file
-            omega, by
-            simp only [importTables]
-            omega, by omega⟩
-          rest
-      simpa only [symtabCommand, importTables] using
-        ⟨(hReads _).1, (hReads _).2.2.1, (hReads _).2.2.2⟩
-  · constructor
-    constructor
-    · rw [hAt (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero]
+    · rw [hSkip _ (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+        List.drop_succ_cons, List.drop_zero]
       dsimp only [symtabCommand, Dysymtab.bytes]
       rw [find?_cmd_ne (by decide), find?_cmd_eq (by decide)]
     · rw [show (56 : Nat) = 8 + 48 by rfl, ← readLe_drop, command_drop]
@@ -919,48 +810,81 @@ theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
         readLe_skip (show (zeros 24).length = 24 by rfl), Nat.reduceLeDiff, Nat.reduceSub,
         Nat.le_refl, Nat.sub_self, importTables]
       exact readLe_here_le (by omega)
+  have hSymLen :=
+    length_flatten_records (size := nlistSize)
+      (fun k => importSymbolBytes ((importNames image).offset k))
+      (fun _ => by simp [importSymbolBytes, length_le, nlistSize]) (List.range image.imports.length)
+  have hReads := fun tail =>
+    symtabCommand_reads (symoff := (importTables image).symoff) (nsyms := image.imports.length)
+      (stroff := (importTables image).symoff + (linkEdit image).symbols.length) (strsize :=
+      (linkEdit image).strings.length)
+      ⟨by grind [importTables], by grind [linkEdit, List.length_range, nlistSize], by
+        grind [importTables], by omega⟩
+      tail
+  obtain ⟨dysymtab, hDysymFind, hDysymOff⟩ := hDysym
+  refine
+    ⟨⟨main, _, dysymtab⟩,
+      { mainFind := hMainFind
+        mainOffset := hMainOff
+        symtabFind := by
+          rw [hSkip _ (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+            List.drop_succ_cons, List.drop_zero, symtabCommand, find?_cmd_eq (by decide)]
+        symoff := by simpa only [symtabCommand, importTables] using (hReads _).1
+        stroff := by simpa only [symtabCommand, importTables] using (hReads _).2.2.1
+        strsize := by simpa only [symtabCommand, importTables] using (hReads _).2.2.2
+        dysymtabFind := hDysymFind
+        indirectOff := hDysymOff }⟩
 
-/-- The first of an executable's segment commands named `__TEXT` is the code's, whose address is
-that of the header. -/
-theorem text_found {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) (zero edit : List UInt8)
+private theorem text_found {image : Image} {code : Segment} {rest : List Segment}
+    (fits : ImageFits image code rest) {zero edit : List UInt8}
     (zeroName : (zero.drop 8).take 16 = field16 pageZeroSegment) :
     ∃ text,
       (zero :: (imageSuffixes image ++ [edit])).find?
             (fun cmd => decide ((cmd.drop 8).take 16 = field16 textSegment)) =
           some text ∧
         readLe text 24 8 = textBase image := by
-  obtain ⟨first, others, hFirst⟩ := placedImage_first fits
-  have count : image.segments.length = others.length + 1 := by
-    have := placeSegments_length pageSize pageSize image.segments
-    rw [← placedImage, hFirst.placed] at this
-    simp at this
-    omega
-  have commands :
-    imageCommands image =
-      (imageSegmentCommand image 0 first).bytes ::
-        ((List.range others.length).zip others).map
-          (fun (index, placed) => (imageSegmentCommand image (index + 1) placed).bytes) := by
-    rw [imageCommands, hFirst.placed, count, List.range_succ_eq_map]
-    simp [List.zip_map_left]
-  have read :=
-    SegmentCommand.readsBack
-      (imageSegmentCommand_fits (index := 0)
-        (placedFits fits (by simp [hFirst.placed] : first ∈ placedImage image)))
-  have zeroNot : ¬field16 pageZeroSegment = field16 textSegment := by decide
-  refine
-    ⟨(imageSegmentCommand image 0 first).bytes ++
-        ((((List.range others.length).zip others).map
-              (fun (index, placed) =>
-                (imageSegmentCommand image (index + 1) placed).bytes)).flatten ++
-          ((linkEditCommands image).flatten ++ executableTail image)),
-      ?_, (read _).vmaddr.trans (by simp [imageSegmentCommand, textBase, hFirst.placed])⟩
-  rw [imageSuffixes, commands, suffixes, List.find?_cons, zeroName, List.cons_append,
-    List.find?_cons, (read _).segname]
-  simp only [imageSegmentCommand, hFirst.isCode, fits.segments.2.1, executableSegName,
-    field16_of_length (field16_length _), zeroNot, decide_false, decide_true]
+  have hSegs := placeSegments_segments pageSize pageSize image.segments
+  cases h : placedImage image with
+  | nil => simp [placedImage, fits.segments.1, placeSegments] at h
+  | cons first
+    others =>
+    have hCount : image.segments.length = others.length + 1 := by
+      have := placeSegments_length pageSize pageSize image.segments
+      rw [← placedImage, h] at this
+      grind
+    have hCode : first.segment = code := by
+      rw [placedImage] at h
+      rw [h, fits.segments.1, List.map_cons, List.cons.injEq] at hSegs
+      exact hSegs.1
+    have hCmds :
+      imageCommands image =
+        (imageSegmentCommand image 0 first).bytes ::
+          ((List.range others.length).zip others).map
+            (fun (i, p) => (imageSegmentCommand image (i + 1) p).bytes) := by
+      rw [imageCommands, h, hCount, List.range_succ_eq_map]
+      simp [List.zip_map_left]
+    have read :=
+      SegmentCommand.readsBack
+        (imageSegmentCommand_fits (index := 0)
+          (placedFits fits (by simp [h] : first ∈ placedImage image)))
+    have zeroNot : ¬field16 pageZeroSegment = field16 textSegment := by decide
+    have hSegName : (imageSegmentCommand image 0 first).segname = field16 textSegment := by
+      simp [imageSegmentCommand, hCode, fits.segments.2.1, executableSegName]
+    constructor
+    constructor
+    · rw [imageSuffixes, hCmds, suffixes, List.find?_cons, zeroName, List.cons_append,
+        List.find?_cons, (read _).segname, hSegName, field16_of_length (field16_length _)]
+      simp only [zeroNot, decide_false, decide_true]
+      rfl
+    · exact (read _).vmaddr.trans (by simp [imageSegmentCommand, textBase, h])
 
 /-! ## A successful load -/
+
+private abbrev loadedCmds (file : List UInt8) : List (List UInt8) :=
+  commands file (readLe file 16 4) headerSize
+
+private abbrev loadedMapped (file : List UInt8) : List (List UInt8) :=
+  ((loadedCmds file).filter (readLe · 0 4 = lcSegment64)).filter (readLe · 64 4 ≠ 0)
 
 /-- The load commands and stub imports extracted by a successful `MachO.load`. This is data. -/
 private structure LoadCmds where
@@ -975,16 +899,6 @@ private structure LoadCmds where
   /-- the stub imports decoded per stub section -/
   imports : List (List LoadedImport)
 
-private abbrev loadedCmds (file : List UInt8) : List (List UInt8) :=
-  commands file (readLe file 16 4) headerSize
-
-private abbrev loadedMapped (file : List UInt8) : List (List UInt8) :=
-  ((loadedCmds file).filter (readLe · 0 4 = lcSegment64)).filter (readLe · 64 4 ≠ 0)
-
-private abbrev loadedBase (config : LoadConfig) (file : List UInt8) (lc : LoadCmds) : Loaded :=
-  Loaded.ofSegments config ((loadedMapped file).map (segmentMapping file config.loadBias))
-    (config.loadBias + readLe lc.text 24 8 + readLe lc.main 8 8)
-
 /-- The slide alignment, segment validation, found commands, stack check, disjointness, imports,
 and resulting `Loaded` state established by a successful `MachO.load`. This is proof-only
 evidence. -/
@@ -993,7 +907,7 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
   /-- the slide is page-aligned -/
   biasAligned : config.loadBias % pageSize = 0
   /-- every mapped segment command passes `segmentProblem` -/
-  noProblem : ((loadedMapped file).filterMap (segmentProblem file config.loadBias)).head? = none
+  sectionsOk : ∀ cmd ∈ loadedMapped file, segmentProblem file config.loadBias cmd = none
   /-- the `__TEXT` segment command was found -/
   textFound :
     ((loadedCmds file).filter (readLe · 0 4 = lcSegment64)).find?
@@ -1008,7 +922,12 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
   /-- the stack check succeeded -/
   stackChecked : checkStack 0 config = .ok ()
   /-- the base mappings' regions are pairwise disjoint -/
-  disjoint : disjointRegions ((loadedBase config file lc).mappings.map Mapping.region) = true
+  disjoint :
+    disjointRegions
+        ((Loaded.ofSegments config ((loadedMapped file).map (segmentMapping file config.loadBias))
+              (config.loadBias + readLe lc.text 24 8 + readLe lc.main 8 8)).mappings.map
+          Mapping.region) =
+      true
   /-- decoding the symbol-stubs sections yielded `lc.imports` -/
   importsOk :
     (((loadedMapped file).flatMap sectionHeaders).filter (·.flags % 256 = sSymbolStubs)).mapM
@@ -1019,7 +938,9 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
       .ok lc.imports
   /-- `loaded` equals the base state, extended with slot overlays and imports when nonempty -/
   loadedEq :
-    let base := loadedBase config file lc
+    let base :=
+      Loaded.ofSegments config ((loadedMapped file).map (segmentMapping file config.loadBias))
+        (config.loadBias + readLe lc.text 24 8 + readLe lc.main 8 8)
     loaded =
       if lc.imports.flatten.isEmpty then base
       else
@@ -1034,13 +955,14 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
                   base.memory.bytes },
           imports := lc.imports.flatten }
 
-/-- A successful `MachO.load` yields the extracted load commands and satisfies `LoadParts`. -/
 private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : ∃ lc : LoadCmds, LoadParts config file loaded lc := by
   unfold load at loads
   simp only [guard_eq_ok, ne_eq, Classical.not_not] at loads
-  have aligned := loads.2.2.2.2.1
-  have loads := loads.2.2.2.2.2
+  have r1 := loads.2.2
+  have r2 := r1.2.2
+  have aligned := r2.1
+  have loads := r2.2
   iterate 5
     split at loads <;>
       try
@@ -1048,111 +970,60 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
         cases loads
         done
   simp only [bind_eq_ok, guard_eq_ok, Bool.not_eq_true, pure, Except.pure] at loads
-  obtain ⟨⟨⟩, checked, afterStack⟩ := loads
-  obtain ⟨disjoint, afterDisjoint⟩ := afterStack
-  obtain ⟨imports, importsOk, hLoaded⟩ := afterDisjoint
-  refine
+  obtain ⟨⟨⟩, checked, r3⟩ := loads
+  obtain ⟨disjoint, r4⟩ := r3
+  obtain ⟨imports, importsOk, hLoaded⟩ := r4
+  exact
     ⟨⟨_, _, _, _, imports⟩,
       { biasAligned := aligned
-        noProblem := eq_none_of ‹_›
+        sectionsOk := filterMap_head?_none (eq_none_of ‹_›)
         textFound := ‹_›
         mainFound := ‹_›
         symtabFound := ‹_›
         dysymtabFound := ‹_›
         stackChecked := checked
-        disjoint := by simpa [loadedBase, loadedMapped, loadedCmds] using disjoint
+        disjoint := by simpa [loadedMapped, loadedCmds] using disjoint
         importsOk := by simpa [loadedMapped, loadedCmds] using importsOk
         loadedEq := by
-          dsimp only [loadedBase, loadedMapped, loadedCmds]
+          dsimp only [loadedMapped, loadedCmds]
           by_cases emp : imports.flatten.isEmpty <;> simp [emp] at hLoaded ⊢ <;>
             exact hLoaded.symm }⟩
 
-/-- Shape of the Mach-O load commands of an executable written for `image`. This is proof-only
-evidence. -/
-private structure ImageCmdsShape (image : Image) (zero edit : List UInt8) : Prop where
-  /-- the header `ncmds` field equals the number of load commands -/
-  ncmds : readLe (executableBytes image) 16 4 = (executableCommands image).length
-  /-- filtering load commands for `LC_SEGMENT_64` yields `__PAGEZERO`, image segments, and
-  `__LINKEDIT` -/
-  segments :
-    (suffixes (executableCommands image) (executableTail image)).filter
-        (readLe · 0 4 = lcSegment64) =
-      zero :: (imageSuffixes image ++ [edit])
-  /-- the leading segment command is named `__PAGEZERO` -/
-  zeroName : (zero.drop 8).take 16 = field16 pageZeroSegment
-  /-- filtering segment commands for nonzero section count keeps only `imageSuffixes image` -/
-  mapped :
-    (zero :: (imageSuffixes image ++ [edit])).filter (fun x => decide ¬readLe x 64 4 = 0) =
-      imageSuffixes image
-
-/-- A fitting Mach-O executable has the expected load command count and segment command layout. -/
-private theorem image_cmds_shape {image : Image} {code : Segment} {rest : List Segment}
-    (fits : ImageFits image code rest) : ∃ zero edit, ImageCmdsShape image zero edit := by
-  have commands := fits.commands
-  have header :
-    HeaderReadsBack (executableBytes image) mhExecute (executableCommands image).length
-      executableFlags := by
-    rw [executableBytes_split image]
-    exact
-      headerBytes_readsBack (fileType := mhExecute) (ncmds := (executableCommands image).length)
-        (sizeofcmds := (executableCommands image).flatten.length) (flags := executableFlags)
-        ⟨by decide, by
-          have :=
-            length_le_flatten (lists := executableCommands image)
-              (fun cmd mem => by
-                have := (executableCommands_sized image cmd mem).2
-                omega)
-          simp only [pageSize, headerSize] at commands
-          omega, by decide⟩
-        ((executableCommands image).flatten ++ executableTail image)
-  have hMap := executable_mapped image
-  obtain ⟨zero, edit, hSegs⟩ := hMap.2
-  exact
-    ⟨zero, edit,
-      { ncmds := header.ncmds
-        segments := hSegs.1
-        zeroName := hSegs.2
-        mapped := by
-          rw [← hSegs.1]
-          exact hMap.1 }⟩
-
 /-- Loading the file the writer gives for an image that `imageFits` accepts gives the state
-`Loaded.ofImage`. The proof reads every command and table `load` looks at back from the file. -/
+`Loaded.ofImage`. -/
 public theorem load_executableBytes {config : LoadConfig} {image : Image}
     (fits : imageFits image = true) :
     ∀ loaded,
       load config (executableBytes image) = .ok loaded → loaded = Loaded.ofImage config image := by
   intro loaded loads
   obtain ⟨code, rest, fit⟩ := imageFits_fits fits
-  obtain ⟨zero, edit, shape⟩ := image_cmds_shape fit
-  obtain ⟨text, textFind, textAddr⟩ := text_found fit zero edit shape.zeroName
-  have found := executable_found fit
-  obtain ⟨main, mainFind, mainOffset⟩ := found.main
-  obtain ⟨symtab, symtabFind, symFields⟩ := found.symtab
-  obtain ⟨dysymtab, dysymtabFind, indirectOff⟩ := found.dysymtab
+  obtain ⟨zero, edit, shape⟩ := executable_mapped fit.commands
+  obtain ⟨text, textFind, textAddr⟩ := text_found fit (edit := edit) shape.zeroName
+  obtain ⟨fc, hFound⟩ := executable_found fit
   obtain ⟨lc, parts⟩ := load_parts loads
   have hText := parts.textFound
   have hMain := parts.mainFound
   have hSym := parts.symtabFound
   have hDysym := parts.dysymtabFound
-  simp only [loadedCmds, shape.ncmds, executable_commands, shape.segments, textFind, mainFind,
-    symtabFind, dysymtabFind, Option.some.injEq] at hText hMain hSym hDysym
+  simp only [loadedCmds, shape.ncmds, executable_commands, shape.segments, textFind,
+    hFound.mainFind, hFound.symtabFind, hFound.dysymtabFind,
+    Option.some.injEq] at hText hMain hSym hDysym
   have entry :
     config.loadBias + readLe lc.text 24 8 + readLe lc.main 8 8 = config.loadBias + image.entry := by
     have := fit.entry.1
-    rw [← hText, ← hMain, textAddr, mainOffset]
+    rw [← hText, ← hMain, textAddr, hFound.mainOffset]
     omega
   have tables :
     ImportTables.mk (executableBytes image)
         (((executableBytes image).drop (readLe lc.symtab 16 4)).take (readLe lc.symtab 20 4))
         (readLe lc.symtab 8 4) (readLe lc.dysymtab 56 4) =
       importTables image := by
-    rw [← hSym, ← hDysym, symFields.1, symFields.2.1, symFields.2.2, indirectOff]
+    rw [← hSym, ← hDysym, hFound.symoff, hFound.stroff, hFound.strsize, hFound.indirectOff]
     rfl
   obtain ⟨first, isCode, stubsFiltered⟩ := stubs_image fit
   have importsOk := parts.importsOk
   have loadedEq := parts.loadedEq
-  simp only [loadedCmds, loadedMapped, loadedBase, shape.ncmds, executable_commands, shape.segments,
+  simp only [loadedCmds, loadedMapped, shape.ncmds, executable_commands, shape.segments,
     shape.mapped, entry, tables, mappings_image fit, headers_image fit,
     stubsFiltered] at importsOk loadedEq
   by_cases nothing : image.imports.length = 0
@@ -1165,8 +1036,8 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image}
   have nonempty : image.imports.isEmpty = false :=
     List.isEmpty_eq_false_iff.mpr fun h => nothing (by simp [h])
   simp only [nothing, ne_eq, not_false_eq_true, ite_true, List.mapM_cons, List.mapM_nil,
-    stubImports_image ⟨fit, importsFit⟩ isCode, bind, Except.bind, pure, Except.pure,
-    Except.ok.injEq, gotEq, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    stubImports_image fit importsFit isCode, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
+    gotEq, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     pointerSlots_image importsFit isData] at importsOk loadedEq
   rw [← importsOk] at loadedEq
   simp only [List.flatten_cons, List.flatten_nil, List.append_nil, List.isEmpty_map, nonempty,
@@ -1180,11 +1051,10 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image}
       simp [slotOverlay, slotBytes, inSlot, List.any_map, Function.comp_def]]
   simp [Loaded.ofImage, fit.pie, nonempty]
 
-/-- Every state the Mach-O loader gives places the stack: it checks the stack and gives the
-state of its segments, with only the bytes of the imports' words and the imports changed. -/
+/-- Every state the Mach-O loader gives places the stack. -/
 public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : StackPlaced 0 config loaded := by
-  obtain ⟨lc, parts⟩ := load_parts loads
+  obtain ⟨_, parts⟩ := load_parts loads
   rw [parts.loadedEq]
   have placed := stackPlaced_ofSegments parts.stackChecked
   split
@@ -1196,154 +1066,96 @@ public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loade
 successful load has a page-aligned load bias. -/
 public theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : config.loadBias % pageSize = 0 := by
-  obtain ⟨lc, parts⟩ := load_parts loads
+  obtain ⟨_, parts⟩ := load_parts loads
   exact parts.biasAligned
 
-/-- Every state the Mach-O loader produces has pairwise disjoint mapping regions. -/
-theorem load_disjoint {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
-    (loads : load config file = .ok loaded) :
-    disjointRegions (loaded.mappings.map Mapping.region) = true := by
-  obtain ⟨lc, parts⟩ := load_parts loads
-  rw [parts.loadedEq]
-  split <;> simpa using parts.disjoint
-
-/-- The last section of a segment that fits ends at the end of the segment's memory range. -/
-private theorem segmentSections_last_end {count : Nat} {placed : PlacedSegment}
-    (fits : PlacedFits count placed) :
-    let last := (segmentSections count placed).getLastD default
-    last.addr + last.size = placed.segment.vaddr + placed.segment.memSize := by
-  cases h : placed.segment.memSize
-  · have inside := fits.inside.1
-    have stubs := fits.stubs
-    have words := fits.words
-    unfold segmentSections
-    split <;> cases k : placed.segment.kind <;>
-      simp [executableSection, restSection, k, stubSize] at * <;>
-      omega
-  · have s := segmentSections_spans fits
-    have h1 := s.first
-    have h2 := s.size
-    omega
-
-/-- Each element of a list of commands appears with its trailing bytes in `suffixes`. -/
-private theorem mem_suffixes :
-    ∀ {cmds : List (List UInt8)} {rest cmd : List UInt8},
-      cmd ∈ cmds → ∃ tail, cmd ++ tail ∈ suffixes cmds rest
-  | [], _, _, mem => by cases mem
-  | _ :: _, _, _, mem => by
+private theorem mem_suffixes_of {cmds : List (List UInt8)} {rest cmd : List UInt8}
+    (mem : cmd ∈ suffixes cmds rest) : ∃ c ∈ cmds, ∃ tail, cmd = c ++ tail := by
+  induction cmds with
+  | nil => cases mem
+  | cons c _ ih =>
     rcases List.mem_cons.mp mem with rfl | h
-    · exact ⟨_, List.mem_cons_self⟩
-    · obtain ⟨t, ht⟩ := mem_suffixes h
-      exact ⟨t, List.mem_cons_of_mem _ ht⟩
+    · exact ⟨c, List.mem_cons_self, _, rfl⟩
+    · obtain ⟨x, hx, hTail⟩ := ih h
+      obtain ⟨t, rfl⟩ := hTail
+      exact ⟨x, List.mem_cons_of_mem _ hx, t, rfl⟩
 
-/-- Loading the executable written for an image that `imageFits` accepts succeeds only when every
-image segment command passes `segmentProblem`. -/
-private theorem imageSuffixes_segmentProblem {config : LoadConfig} {image : Image} {loaded : Loaded}
-    (fits : imageFits image = true) (loads : load config (executableBytes image) = .ok loaded) :
-    ∀ cmd ∈ imageSuffixes image,
-      segmentProblem (executableBytes image) config.loadBias cmd = none := by
-  obtain ⟨code, rest, fit⟩ := imageFits_fits fits
-  obtain ⟨zero, edit, shape⟩ := image_cmds_shape fit
-  obtain ⟨lc, parts⟩ := load_parts loads
-  have noProb := parts.noProblem
-  simp only [loadedCmds, loadedMapped, shape.ncmds, executable_commands, shape.segments,
-    shape.mapped] at noProb
-  cases filtered :
-    (imageSuffixes image).filterMap (segmentProblem (executableBytes image) config.loadBias) with
-  | nil => exact fun cmd mem => List.filterMap_eq_nil_iff.mp filtered cmd mem
-  | cons _ _ =>
-    rw [filtered] at noProb
-    cases noProb
-
-/-- **What the loader of macOS guarantees of the mappings it gives for an image that fits**: no
-two mappings overlap, and each covers its file bytes and ends at or below `2^47`. The proof uses
-`load_disjoint`, `load_executableBytes` to identify the mappings, `load_stackPlaced` for the stack,
-and `segmentProblem` on each image segment command for the `2^47` bound. -/
+/-- What the loader of macOS guarantees of the mappings it gives for an image that fits: no two
+mappings overlap, and each covers its file bytes and ends at or below `2^47`. -/
 public theorem load_mappings {config : LoadConfig} {image : Image} {loaded : Loaded}
     (fits : imageFits image = true) (loads : load config (executableBytes image) = .ok loaded) :
     disjointRegions (loaded.mappings.map Mapping.region) = true ∧
       ∀ mapping ∈ loaded.mappings,
         mapping.bytes.length ≤ mapping.region.size ∧
           mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
-  refine ⟨load_disjoint loads, ?_⟩
   obtain ⟨code, rest, fit⟩ := imageFits_fits fits
-  have stack := load_stackPlaced loads
-  have problems := imageSuffixes_segmentProblem fits loads
-  intro mapping member
-  rw [load_executableBytes fits loaded loads,
-    show
-      (Loaded.ofImage config image).mappings =
-        image.segments.map (imageMapping config.loadBias) ++ [stackMapping config]
-      by
-      unfold Loaded.ofImage
-      simp only [fit.pie, ite_true]
-      split <;> rfl,
-    List.mem_append, List.mem_map, List.mem_singleton] at member
-  rcases member with ⟨seg, segMem, rfl⟩ | rfl
-  · refine ⟨(fit.each seg segMem).2.1, ?_⟩
-    rw [← placeSegments_segments pageSize pageSize image.segments] at segMem
-    obtain ⟨placed, placedMem, rfl⟩ := List.mem_map.mp segMem
-    obtain ⟨index, indexLt, placedAt⟩ := List.mem_iff_getElem.mp placedMem
-    have := placeSegments_length pageSize pageSize image.segments
-    obtain ⟨tail, suffixMem⟩ :=
-      mem_suffixes (cmds := imageCommands image) (rest :=
-        (linkEditCommands image).flatten ++ executableTail image)
-        (List.mem_map.mpr
-          ⟨(index, placed),
-            List.mem_iff_getElem.mpr
-              ⟨index, by
-                simp [placedImage]
-                omega, by simp [placedImage, List.getElem_zip, placedAt]⟩,
-            rfl⟩)
-    have noProblem := problems _ suffixMem
-    dsimp only [segmentProblem] at noProblem
-    iterate 2 
-      split at noProblem
-      · cases noProblem
-    rename_i notOutside
-    iterate 2 
-      split at noProblem
-      · cases noProblem
-    have read :=
-      (SegmentCommand.readsBack
-          (imageSegmentCommand_fits (index := index) (placedFits fit placedMem)) tail).sections
-    have lastEnd := segmentSections_last_end (placedFits fit placedMem)
-    rw [read] at notOutside
-    simp only [not_or] at notOutside
-    have := notOutside.2
-    simp only [show
-          (imageSegmentCommand image index placed).sections =
-            segmentSections image.imports.length placed
-          from rfl,
-      imageMapping] at this ⊢
-    omega
-  · have := stack.2.1
-    have := stack.2.2.1.2
-    simp only [stackMapping, List.length_nil]
-    omega
+  obtain ⟨_, _, shape⟩ := executable_mapped fit.commands
+  obtain ⟨_, parts⟩ := load_parts loads
+  refine
+    LoaderMappingChecks.mappings_ok
+      { disjoint := by
+          rw [parts.loadedEq]
+          split <;> simpa using parts.disjoint
+        mappingsEq := by
+          rw [parts.loadedEq]
+          split <;> rfl
+        stack := load_stackPlaced loads
+        segSize := fun mapping mem => by
+          obtain ⟨cmd, cmdMem, rfl⟩ := List.mem_map.mp mem
+          rw [loadedMapped, loadedCmds, shape.ncmds, executable_commands, shape.segments,
+            shape.mapped] at cmdMem
+          obtain ⟨c, cMem, hTail⟩ := mem_suffixes_of cmdMem
+          obtain ⟨tail, rfl⟩ := hTail
+          obtain ⟨entry, hz, rfl⟩ := List.mem_map.mp cMem
+          have pMem := (List.of_mem_zip hz).2
+          rw [segmentMapping_image_at fit pMem entry.1 config.loadBias tail]
+          exact (fit.each _ (placed_segment_mem pMem)).2.1
+        segBound := fun mapping mem => by
+          obtain ⟨cmd, cmdMem, rfl⟩ := List.mem_map.mp mem
+          have noProb := parts.sectionsOk cmd cmdMem
+          rw [loadedMapped, loadedCmds, shape.ncmds, executable_commands, shape.segments,
+            shape.mapped] at cmdMem
+          obtain ⟨c, cMem, hTail⟩ := mem_suffixes_of cmdMem
+          obtain ⟨tail, rfl⟩ := hTail
+          obtain ⟨entry, hz, rfl⟩ := List.mem_map.mp cMem
+          have pMem := (List.of_mem_zip hz).2
+          rw [segmentMapping_image_at fit pMem entry.1 config.loadBias tail]
+          dsimp only [segmentProblem] at noProb
+          iterate 2 
+            split at noProb
+            · cases noProb
+          rename_i notOutside
+          iterate 2 
+            split at noProb
+            · cases noProb
+          have read :=
+            (SegmentCommand.readsBack
+                (imageSegmentCommand_fits (index := entry.1) (placedFits fit pMem)) tail).sections
+          have spans := segmentSections_spans (placedFits fit pMem)
+          rw [read] at notOutside
+          simp only [not_or,
+            show
+                (imageSegmentCommand image entry.1 entry.2).sections =
+                  segmentSections image.imports.length entry.2
+                from rfl,
+            spans.endAddr, imageMapping] at notOutside ⊢
+          omega }
 
 end Millipede.MachO
 
 namespace Millipede
 
-/-- The Mach-O format proves what an object format must: reading back an object's file gives it
-in the writer's form by `readRelocatable_relocatableBytes`, the loader starts a linked image's
-executable in its state by `load_executableBytes`, since the link checks that the image fits,
-and the loader places the stack by `load_stackPlaced`. -/
+/-- The Mach-O format proves what an object format must: reading back an object's file gives it in
+the writer's form by `readRelocatable_relocatableBytes`, the loader starts a linked image's
+executable in its state by `load_executableBytes`, and the loader places the stack by
+`load_stackPlaced`. -/
 theorem ObjectFormat.macho_verified : ObjectFormat.macho.Verified where
   readWrite _ wellFormed := by
     simp only [ObjectFormat.macho]
     exact MachO.readRelocatable_relocatableBytes wellFormed
-  loadLinked objects opts image links config loaded loads := by
-    simp only [ObjectFormat.macho, Bytes.bind_eq_ok] at links
-    obtain ⟨linked, -, links⟩ := links
-    by_cases fits : MachO.imageFits linked = true
-    · simp only [fits, Bool.not_true, Bool.false_eq_true, ite_false, pure, Except.pure, bind,
-        Except.bind, Except.ok.injEq] at links
-      subst links
-      simp only [ObjectFormat.macho] at loads
-      exact MachO.load_executableBytes fits loaded loads
-    · simp [fits, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at links
+  loadLinked _ _ _ links _ loaded loads := by
+    simp only [ObjectFormat.macho] at links loads
+    exact MachO.load_executableBytes (Wire.link_guard_ok links).2 loaded loads
   loadStack _ _ _ loads := by
     simp only [ObjectFormat.macho] at loads
     exact MachO.load_stackPlaced loads
