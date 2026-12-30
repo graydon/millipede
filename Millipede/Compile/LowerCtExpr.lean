@@ -814,22 +814,29 @@ private theorem slice_sub_vals {cs a₁ rCode sx elem f path v₁ m0} (ct : CtIn
             ⟨c, List.mem_of_getElem? (cellAt_index hrc.1).2, by
               simp [Lower.Sim.Cell.slots, ← cplace]⟩)).1⟩
 
+/-- Paired place-resolution and bound-evaluation inputs for slice helpers. This is proof-only
+evidence. -/
+private structure SliceInputs (cs : CtState) (place : Core.Place) (lo hi : Atom) (path : Path)
+    (lv hv : Nat) : Prop where
+  /-- base place resolves to `path` on both sides -/
+  resolve : ∀ s, place.resolve .w64 (cs.st s) = some path
+  /-- lower bound evaluates to `lv` on both sides -/
+  loVal : ∀ s, lo.evalScalar .w64 (cs.st s).cells .usize = some lv
+  /-- upper bound evaluates to `hv` on both sides -/
+  hiVal : ∀ s, hi.evalScalar .w64 (cs.st s).cells .usize = some hv
+
 /-- Evaluates both sides of a slice-of-slice initializer using their shared slice value. -/
 private theorem slice_sub_eval {cs req ex place lo hi path array start len lv hv} (ct : CtInv cs)
     (hb : (req : RefBoundIn cs).bound = .slice ex place lo hi)
     (hget : ∀ s, (cs.st s).get path = some (.slice array start len))
-    (hres :
-      ∀ s,
-        place.resolve .w64 (cs.st s) = some path ∧
-          lo.evalScalar .w64 (cs.st s).cells .usize = some lv ∧
-          hi.evalScalar .w64 (cs.st s).cells .usize = some hv) :
+    (si : SliceInputs cs place lo hi path lv hv) :
     ∀ s, req.out s = ⟨.normal (.slice array (start + lv) (hv - lv)), (cs.st s).tick⟩ := by
   have ev₁ := (req.run .left).eval
   have ev₂ := (req.run .right).eval
-  simp only [hb, Exp.eval, (ct.inv .left).runOk.coreWidth, (hres .left).1, (hres .left).2.1,
-    (hres .left).2.2, hget .left] at ev₁
-  simp only [hb, Exp.eval, (ct.inv .right).runOk.coreWidth, (hres .right).1, (hres .right).2.1,
-    (hres .right).2.2, hget .right] at ev₂
+  simp only [hb, Exp.eval, (ct.inv .left).runOk.coreWidth, si.resolve .left, si.loVal .left,
+    si.hiVal .left, hget .left] at ev₁
+  simp only [hb, Exp.eval, (ct.inv .right).runOk.coreWidth, si.resolve .right, si.loVal .right,
+    si.hiVal .right, hget .right] at ev₂
   split at ev₁ <;> simp only [Option.some.injEq, reduceCtorEq] at ev₁
   rename_i hcond
   simp only [hcond, true_and, ↓reduceIte, Option.some.injEq] at ev₂
@@ -842,16 +849,12 @@ private theorem slice_arr_eval {cs req ex place lo hi rCode elem n a o a₁ path
       ∀ s,
         PlaceFound (cs.pr.run s) cs.scope cs.alloc a₁ ⟨rCode, .mem a o, .arr elem n⟩
           { cs.fst s with cost := (cs.fst s).cost + 1 } ((m0 : Side → Flat.State 64) s) path)
-    (hres :
-      ∀ s,
-        place.resolve .w64 (cs.st s) = some path ∧
-          lo.evalScalar .w64 (cs.st s).cells .usize = some lv ∧
-          hi.evalScalar .w64 (cs.st s).cells .usize = some hv) :
+    (si : SliceInputs cs place lo hi path lv hv) :
     ∀ s, req.out s = ⟨.normal (.slice path lv (hv - lv)), (cs.st s).tick⟩ := fun s => by
   obtain ⟨_, hh, h1⟩ := (hpf s).at_
   obtain ⟨_, gv, hl⟩ := arr_len_eq (ct.inv s) hh h1.1
   have ev := (req.run s).eval
-  simp only [hb, Exp.eval, (ct.inv s).runOk.coreWidth, (hres s).1, (hres s).2.1, (hres s).2.2, gv,
+  simp only [hb, Exp.eval, (ct.inv s).runOk.coreWidth, si.resolve s, si.loVal s, si.hiVal s, gv,
     hl] at ev
   split at ev <;> simp only [Option.some.injEq, reduceCtorEq] at ev
   exact ev.symm
@@ -937,7 +940,7 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex
             rw [(tao.fresh .left).slots _ ha_lt, (tao.fresh .right).slots _ ha_lt]
             exact pok.memEq _ o rfl, Nat.le_succ _, mPure_bind_ok (freshSlot_bind_ok hrest),
             SafeFlatBr.bin_pub (pub := pub₃) (by simp [pub₃]) (by simp), SlotSet.le_add _, by simp,
-            slice_arr_eval ct hb pok.found fun s => ⟨hresS s, hloS s, hhiS s⟩⟩
+            slice_arr_eval ct hb pok.found ⟨hresS, hloS, hhiS⟩⟩
     · rename_i sx elem f
       cases hg₁' : (cs.st .left).get path with
       | none =>
@@ -957,8 +960,8 @@ private theorem refBound_slice_sameLeak {cs : CtState} {req : RefBoundIn cs} {ex
               rw [(pok.found .left).fresh.slots _ hf_lt, (pok.found .right).fresh.slots _ hf_lt]
               exact spo.slotEq, Nat.le_refl _, mPure_bind_ok hrest, .skip, fun _ h => h, by
               simp [twoAtomPub],
-              slice_sub_eval ct hb (Side.both (by rwa [spo.val₁] at hg₁') spo.get₂) fun s =>
-                ⟨hresS s, hloS s, hhiS s⟩⟩
+              slice_sub_eval ct hb (Side.both (by rwa [spo.val₁] at hg₁') spo.get₂)
+                ⟨hresS, hloS, hhiS⟩⟩
 
 /-- Reference-bound variable reads emit equal leakage traces and identical values. -/
 private theorem refBound_read_sameLeak {cs : CtState} {req : RefBoundIn cs} {idx} (ct : CtInv cs)
@@ -2732,22 +2735,38 @@ private theorem matchEnum_dispatch {pe scrut arms tagW chain}
       exact href,
       SameLeak.seq_normal (mc.pok.step hg.ct.tick) (SameLeak.seq_normal ⟨rL, slL⟩ slChain)⟩
 
-/-- Extracts the paired enum home, payload type, payload bytes, and `EnumAtInfo` for `matchEnum`. -/
+/-- Paired enum home, payload type, payload bytes, and `EnumAtInfo` for `matchEnum_sameLeak`. This
+mixes data and proof evidence. -/
+private structure MatchEnumInfo {pe scrut arms} (g : ExpCtx pe (.matchEnum scrut arms))
+    (me : MatchEvalOut g) (payloads : TyList) (lin : Bool) (a o : Nat)
+    (fstP : Side → Flat.State 64) where
+  /-- enum memory home on each side -/
+  eh : Side → PathHome
+  /-- active payload type -/
+  pty : Ty
+  /-- encoded payload bytes on each side -/
+  pb : Side → List UInt8
+  /-- `homeIn` maps `me.path` to `eh s` on each side -/
+  homeEq : ∀ s, homeIn (pe.run s) g.low.scope me.path = some (eh s)
+  /-- `eh s` holds the enum type on each side -/
+  tyEq : ∀ s, (eh s).ty = .enum payloads lin
+  /-- when the enum is non-empty, `fstP.frame.slots a + o = (eh s).addr` -/
+  addrEq :
+    ∀ s, 0 < (Ty.enum payloads lin).size .w64 → ((fstP s).frame.slots a).toNat + o = (eh s).addr
+  /-- `EnumAtInfo` on each side -/
+  enumInfo :
+    ∀ s,
+      EnumAtInfo (pe.run s) g.low.scope { g.fst s with cost := (g.fst s).cost + 1 } (eh s) payloads
+        me.tag me.payload pty (pb s)
+
+/-- Extracts the paired `MatchEnumInfo` for a resolved `matchEnum` scrutinee. -/
 private theorem matchEnum_enum_info {pe scrut arms rcode payloads lin a o m₁ fstP}
     {g : ExpCtx pe (.matchEnum scrut arms)} (hg : g.Ok) (me : MatchEvalOut g)
     (pok :
       PlaceOk g.ctState.tick
         ⟨g.chk.ctx, scrut, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, .enum payloads lin, me.path⟩
         fstP) :
-    ∃ (eh : Side → PathHome) (pty : Ty) (pb : Side → List UInt8),
-      (∀ s,
-          homeIn (pe.run s) g.low.scope me.path = some (eh s) ∧
-            (eh s).ty = .enum payloads lin ∧
-            (0 < (Ty.enum payloads lin).size .w64 →
-              ((fstP s).frame.slots a).toNat + o = (eh s).addr)) ∧
-        ∀ s,
-          EnumAtInfo (pe.run s) g.low.scope { g.fst s with cost := (g.fst s).cost + 1 } (eh s)
-            payloads me.tag me.payload pty (pb s) := by
+    Nonempty (MatchEnumInfo g me payloads lin a o fstP) := by
   obtain ⟨eh, hHome⟩ :=
     Side.choose (P := fun s h =>
       homeIn (pe.run s) g.low.scope me.path = some h ∧
@@ -2769,7 +2788,9 @@ private theorem matchEnum_enum_info {pe scrut arms rcode payloads lin a o m₁ f
   have hk₂ := eo₂.getTy
   rw [eo₁.getTy, Option.some.injEq] at hk₂
   subst hk₂
-  exact ⟨eh, pty, Side.pair pb₁ pb₂, hHome, Side.both eo₁ eo₂⟩
+  exact
+    ⟨⟨eh, pty, Side.pair pb₁ pb₂, fun s => (hHome s).1, fun s => (hHome s).2.1, fun s =>
+        (hHome s).2.2, Side.both eo₁ eo₂⟩⟩
 
 /-- Enum pattern matching `.matchEnum scrut arms` preserves `RefAgree` and `SameLeak`. -/
 private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : ExpList}
@@ -2801,19 +2822,18 @@ private theorem matchEnum_sameLeak {pe : PairEnv} {scrut : Core.Place} {arms : E
   obtain ⟨hcode, haC⟩ := M.pure_ok.1 chainOk.2
   obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk.1
   rw [(hg.ct.inv .left).scopeWidth] at chainOk tagBytes
-  obtain ⟨eh, pty, hEnum⟩ := matchEnum_enum_info hg me pok
-  obtain ⟨pb, hHome, eo⟩ := hEnum
+  obtain ⟨ei⟩ := matchEnum_enum_info hg me pok
   obtain ⟨oArm, hoArm⟩ := ctCheckArms_at me.hoa me.hat
   let mc : MatchCtx g :=
-    ⟨me, payloads, lin, a, o, pty, oArm, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, fstP, eh, pb,
-      ihArms, (eo .left).getTy, by
+    ⟨me, payloads, lin, a, o, ei.pty, oArm, ⟨rcode, .mem a o, .enum payloads lin⟩, m₁, fstP, ei.eh,
+      ei.pb, ihArms, (ei.enumInfo .left).getTy, by
       simpa [Borrow.NoAlias.refFree, Borrow.NoAlias.pointsBelow] using
         hg.ct.rel.holds₁.get_free (pr := ⟨me.path, me.pl.tree, .enum me.tag me.payload⟩)
           (hg.ct.rel.holds₁.resolve (q := ⟨.w64, scrut, me.pl, me.path⟩) ⟨me.hpl, me.resolve .left⟩)
           (me.get .left),
       armsTyOk, ⟨_, borrowedArms⟩, hoArm,
-      ctLowerOkArms_at (by simpa only [ctLowerOk] using hg.hlow) me.hat, rOk.1, rfl, pok, fun s =>
-      (hHome s).1, fun s => (hHome s).2.1, fun s => (hHome s).2.2, eo⟩
+      ctLowerOkArms_at (by simpa only [ctLowerOk] using hg.hlow) me.hat, rOk.1, rfl, pok, ei.homeEq,
+      ei.tyEq, ei.addrEq, ei.enumInfo⟩
   have hdisp := matchEnum_dispatch hg mc tagBytes (by simpa only [← haC] using chainOk.1)
   exact
     ⟨hdisp.1, by
