@@ -2,6 +2,7 @@ module
 
 public import Millipede.Object.CoffReadProofs
 public import Millipede.Object.PeLoad
+import Millipede.Object.WireProofs
 
 /-!
 # Proofs about the PE loader model
@@ -14,15 +15,15 @@ the background. `ObjectFormat.pe_verified` then proves `ObjectFormat.Verified` f
 `load_mappings`, `load_bias_aligned` and `load_stdHandles` record the disjointness, size and
 address bounds, base alignment and standard handles of the loader.
 
-The proof follows the loader through the file. `header_reads` reads the fields of the headers it
-uses, `readSectionHeaders` the section table, `mapping_image` each segment's mapping, and
-`imports_read` the import section, whose descriptors and lookup tables `countRecords_flatten`
-counts and whose names `name_read` reads.
+The proof follows the loader through the file. `header_reads` reads the DOS, PE, and optional
+header fields back, `readSectionHeaders` reads the section table, `mappings_image` maps each
+segment, and `imports_read` decodes the import section via `Wire.Record`, `Wire.PartList`,
+`RecordTableView`, and `countRecords_flatten`.
 -/
 
 namespace Millipede.Pe
 
-open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader
+open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader Millipede.Wire
 
 /-! ## Images that fit -/
 
@@ -159,34 +160,6 @@ theorem kindFlags_perms (kind : SectionKind) :
       decide (kindFlags kind / 2 ^ 29 % 2 = 1) = (kind == .text) := by
   cases kind <;> decide
 
-/-- The loader maps the section of a segment that fits as `imageMapping` maps the segment, when
-the file holds the segment's bytes at its offset. -/
-theorem mapping_placed {placed : PlacedSegment} {file : List UInt8}
-    (bss : placed.segment.kind = .bss → placed.segment.bytes = [])
-    (sized : placed.segment.kind ≠ .bss → placed.segment.bytes.length = placed.segment.memSize)
-    (split :
-      ∃ before tail, file = before ++ placed.segment.bytes ++ tail ∧ before.length = placed.offset)
-    (base : Nat) :
-    sectionMapping file base (segmentHeader placed) = imageMapping base placed.segment := by
-  obtain ⟨before, tail, hSplit⟩ := split
-  have hFile := hSplit.1
-  have length := hSplit.2
-  subst hFile
-  have bytes :
-    ((before ++ placed.segment.bytes ++ tail).drop
-            (if placed.segment.kind = .bss then 0 else placed.offset)).take
-        (min placed.segment.memSize
-          (if placed.segment.kind = .bss then 0
-          else alignUp placed.segment.bytes.length pageSize)) =
-      placed.segment.bytes := by
-    by_cases zero : placed.segment.kind = .bss
-    · simp [zero, bss zero]
-    · have := le_alignUp placed.segment.bytes.length pageSize
-      simp [zero, ← sized zero, Nat.min_eq_left this, ← length]
-  simp only [sectionMapping, segmentHeader, imageMapping, bytes, Mapping.mk.injEq, Region.mk.injEq,
-    true_and, and_true]
-  exact kindFlags_perms placed.segment.kind
-
 /-- The loader maps the sections of the segments of an image that fits as `imageMapping` maps the
 segments. -/
 public theorem mappings_image {image : Image} {code data : Segment}
@@ -204,16 +177,36 @@ public theorem mappings_image {image : Image} {code data : Segment}
     exact List.mem_map_of_mem mem
   obtain ⟨-, bss, sized⟩ := fits.each _ inImage
   obtain ⟨before, tail, hSplit⟩ := segmentBodies_split (by decide : 0 < pageSize) mem
-  have length := hSplit.2
-  refine
-    mapping_placed bss sized
-      ⟨headerPage image ++ before, _, by
-        rw [executableBytes, placedImage, hSplit.1]
-        simp only [List.append_assoc]
-        rfl, by
-        simp [headerPage_length fits.table]
-        omega⟩
-      base
+  have hFile :
+    executableBytes image =
+      (headerPage image ++ before) ++ placed.segment.bytes ++
+        (tail ++
+          (zeros
+              (importOffset image -
+                (pageSize + (segmentBodies pageSize (placedImage image)).length)) ++
+            (importBytes image ++
+              zeros
+                (alignUp (importBytes image).length pageSize - (importBytes image).length)))) := by
+    rw [executableBytes, placedImage, hSplit.1]
+    simp only [List.append_assoc]
+  have hBeforeLen : (headerPage image ++ before).length = placed.offset := by
+    have := hSplit.2
+    simp [headerPage_length fits.table]
+    omega
+  have bytes :
+    ((executableBytes image).drop (if placed.segment.kind = .bss then 0 else placed.offset)).take
+        (min placed.segment.memSize
+          (if placed.segment.kind = .bss then 0
+          else alignUp placed.segment.bytes.length pageSize)) =
+      placed.segment.bytes := by
+    rw [hFile]
+    by_cases zero : placed.segment.kind = .bss
+    · simp [zero, bss zero]
+    · have := le_alignUp placed.segment.bytes.length pageSize
+      simp [zero, ← sized zero, Nat.min_eq_left this, ← hBeforeLen]
+  simp only [Function.comp_apply, sectionMapping, segmentHeader, imageMapping, bytes,
+    Mapping.mk.injEq, Region.mk.injEq, true_and, and_true]
+  exact kindFlags_perms placed.segment.kind
 
 /-- The segments' sections lie before the import section, which the loader finds by its
 address. -/
@@ -279,43 +272,34 @@ theorem import_drop {image : Image}
     (executableBytes image).drop (importOffset image) = importFile image := by
   have aligned :=
     le_alignUp (pageSize + (segmentBodies pageSize (placedImage image)).length) pageSize
-  rw [show
-      executableBytes image =
-        (headerPage image ++ segmentBodies pageSize (placedImage image) ++
-            zeros
-              (importOffset image -
-                (pageSize + (segmentBodies pageSize (placedImage image)).length))) ++
-          importFile image
-      by simp [executableBytes]]
-  exact
-    List.drop_left'
+  let parts : PartList :=
+    [headerPage image, segmentBodies pageSize (placedImage image),
+      zeros (importOffset image - (pageSize + (segmentBodies pageSize (placedImage image)).length)),
+      importFile image]
+  have hDrop :=
+    PartList.drop_at_eq (file := executableBytes image) (off := importOffset image) (parts := parts)
+      (index := 3) (by simp [executableBytes, parts, PartList.bytes, importFile, importPad])
       (by
-        simp [headerPage_length table, zeros, importOffset] at aligned ⊢
+        simp [parts, headerPage_length table, zeros, importOffset] at aligned ⊢
         omega)
+  simpa [parts, PartList.bytes] using hDrop
 
-/-- The parts of an import section: the descriptors and the null one, the lookup tables and the
-names, which take 20 and 16 bytes per import. This is proof-only evidence. -/
-structure ImportParts (image : Image) (bytes : List UInt8) : Prop where
-  /-- the descriptors start the section -/
-  descriptors :
-    bytes =
-      (image.imports.zipIdx.map (descriptorBytes image)).flatten ++
-        (le 20 0 ++
-          (((List.range image.imports.length).map (lookupBytes image)).flatten ++
-            ((importNames image).bytes ++ importPad image)))
-  /-- the lookup tables start at `lookupStart` -/
-  lookups :
-    bytes.drop (lookupStart image) =
-      ((List.range image.imports.length).map (lookupBytes image)).flatten ++
-        ((importNames image).bytes ++ importPad image)
-  /-- the names start at `namesStart` -/
-  names : bytes.drop (namesStart image) = (importNames image).bytes ++ importPad image
+private def descriptorWire (image : Image) (entry : ImageImport × Nat) : Record :=
+  [.le 4 (importRva image + lookupStart image + 16 * entry.2), .le 4 0, .le 4 0,
+    .le 4 (importRva image + namesStart image + (importNames image).offset (3 * entry.2 + 1)),
+    .le 4 entry.1.slot]
+
+private theorem descriptorBytes_eq_wire (image : Image) (entry : ImageImport × Nat) :
+    descriptorBytes image entry = Record.bytes (descriptorWire image entry) := by
+  simp [descriptorBytes, descriptorWire, Record.bytes, Field.bytes]
 
 /-- A descriptor takes 20 bytes and a lookup table 16. -/
 theorem descriptor_lengths (image : Image) :
     (∀ entry, (descriptorBytes image entry).length = 20) ∧
       ∀ index, (lookupBytes image index).length = 16 :=
-  ⟨fun _ => by simp [descriptorBytes, length_le], fun _ => by simp [lookupBytes, length_le]⟩
+  ⟨fun entry => by
+    rw [descriptorBytes_eq_wire, Record.bytes_length]
+    rfl, fun _ => by simp [lookupBytes, length_le]⟩
 
 private theorem descriptors_len (image : Image) :
     (image.imports.zipIdx.map (descriptorBytes image)).flatten.length =
@@ -329,28 +313,33 @@ private theorem lookups_len (image : Image) :
   rw [length_flatten_records _ (descriptor_lengths image).2]
   simp [Nat.mul_comm]
 
-/-- An import section holds its parts where the writer puts them. -/
-theorem import_parts (image : Image) : ImportParts image (importFile image) := by
-  have base :
-    importFile image =
-      (image.imports.zipIdx.map (descriptorBytes image)).flatten ++
-        (le 20 0 ++
-          (((List.range image.imports.length).map (lookupBytes image)).flatten ++
-            ((importNames image).bytes ++ importPad image))) := by
-    simp [importFile, importBytes]
-  refine ⟨base, ?_, ?_⟩
-  · rw [base, ← List.append_assoc _ (le 20 0)]
-    exact
-      List.drop_left'
-        (by
-          simp [descriptors_len image, length_le, lookupStart]
-          omega)
-  · rw [base, ← List.append_assoc _ (le 20 0), ← List.append_assoc _ ((List.range _).map _).flatten]
-    exact
-      List.drop_left'
-        (by
-          simp [descriptors_len image, lookups_len image, length_le, namesStart, lookupStart]
-          omega)
+private def importParts (image : Image) : PartList :=
+  [(image.imports.zipIdx.map (descriptorBytes image)).flatten, le 20 0,
+    ((List.range image.imports.length).map (lookupBytes image)).flatten, (importNames image).bytes,
+    importPad image]
+
+private theorem importFile_eq_parts (image : Image) :
+    importFile image = PartList.bytes (importParts image) := by
+  simp [importFile, importBytes, importParts, PartList.bytes]
+
+private theorem importFile_drop_lookups (image : Image) :
+    (importFile image).drop (lookupStart image) =
+      ((List.range image.imports.length).map (lookupBytes image)).flatten ++
+        ((importNames image).bytes ++ importPad image) := by
+  simpa [importParts, PartList.bytes] using
+    PartList.drop_at_eq (importFile_eq_parts image) (index := 2) (off := lookupStart image)
+      (by
+        simp [importParts, descriptors_len image, length_le, lookupStart]
+        omega)
+
+private theorem importFile_drop_names (image : Image) :
+    (importFile image).drop (namesStart image) = (importNames image).bytes ++ importPad image := by
+  simpa [importParts, PartList.bytes] using
+    PartList.drop_at_eq (importFile_eq_parts image) (index := 3) (off := namesStart image)
+      (by
+        simp [importParts, descriptors_len image, lookups_len image, length_le, namesStart,
+          lookupStart]
+        omega)
 
 /-- The names of an image's import section. -/
 abbrev nameList (image : Image) : List String :=
@@ -375,7 +364,7 @@ theorem name_read (image : Image) {j : Nat} (inRange : j < (nameList image).leng
   exact
     readName_of_drop
       ⟨rest ++ importPad image, by
-        rw [← List.drop_drop, (import_parts image).names, List.drop_append_of_le_length (by omega)]
+        rw [← List.drop_drop, importFile_drop_names image, List.drop_append_of_le_length (by omega)]
         simp only [importNames] at found ⊢
         rw [found, same, List.append_assoc]⟩
       noZero
@@ -398,9 +387,6 @@ its code and of its imports' words. -/
 def importView (image : Image) (code data : Segment) : ImportView :=
   { bytes := importFile image, base := importRva image, codeBase := code.vaddr, iat := data.vaddr }
 
-private theorem readLe_at {f p : List UInt8} {off count : Nat} (h : f.drop off = p) :
-    readLe f off count = readLe p 0 count := by rw [← Nat.add_zero off, ← readLe_drop, h]
-
 /-- The fields read from the `i`-th import descriptor and its one-entry lookup table. This is
 proof-only evidence. -/
 private structure DescriptorFields (image : Image) (i : Nat) : Prop where
@@ -420,51 +406,6 @@ private structure DescriptorFields (image : Image) (i : Nat) : Prop where
   /-- the single lookup entry holds `hintName image i` -/
   lookupEntry : readLe (importFile image) (lookupStart image + 16 * i) 8 = hintName image i
 
-/-- The `i`-th lookup table holds one entry with value `hintName image i`, followed by a zero
-terminator. -/
-private theorem descriptor_lookup_fields {image : Image} {code data : Segment}
-    (fits : ImageFits image code data) {i : Nat} (inRange : i < image.imports.length) :
-    countRecords lookupShape (importFile image) (importFile image).length
-          (lookupStart image + 16 * i) =
-        1 ∧
-      readLe (importFile image) (lookupStart image + 16 * i) 8 = hintName image i := by
-  have nameRange := (nameList_getElem? (image := image) inRange).2.2
-  obtain ⟨length, offsets⟩ := importBytes_length image
-  have size := fits.size
-  have belowSymbol := offsets (3 * i) (by omega)
-  simp only [namesStart, lookupStart, Nat.reducePow] at length size
-  obtain ⟨_, lookup⟩ :
-    ∃ tail,
-      (importFile image).drop (lookupStart image + 16 * i) =
-        le 8 (hintName image i) ++ (le 8 0 ++ tail) :=
-    by
-    rw [← List.drop_drop, (import_parts image).lookups, Nat.mul_comm,
-      drop_flatten_records (descriptor_lengths image).2 (by simpa using inRange)]
-    exact
-      ⟨_, by
-        simp only [List.getElem_range, lookupBytes, List.append_assoc]
-        rfl⟩
-  have smallHint : hintName image i < 256 ^ 8 := by
-    simp only [hintName, namesStart, lookupStart]
-    omega
-  refine ⟨?_, (readLe_at lookup).trans (readLe_here_le smallHint)⟩
-  exact
-    countRecords_flatten (shape := lookupShape) (records := [le 8 (hintName image i)])
-      { each := fun r m => by
-          cases List.mem_singleton.mp m
-          refine ⟨length_le 8 _, fun _ => ?_⟩
-          simp only [lookupShape]
-          rw [readLe_here_le smallHint]
-          simp only [hintName, namesStart, lookupStart]
-          omega
-        ends := by
-          simp only [lookupShape]
-          rw [readLe_here_le (by decide)]
-        enough := by
-          simp [importFile, importBytes, length_le]
-          omega
-        table := lookup }
-
 /-- The `i`-th import descriptor and its lookup table read back their RVA fields and entry. -/
 private theorem descriptor_fields {image : Image} {code data : Segment}
     (fits : ImageFits image code data) {i : Nat} (inRange : i < image.imports.length) :
@@ -473,44 +414,63 @@ private theorem descriptor_fields {image : Image} {code data : Segment}
   have nameRange := (nameList_getElem? (image := image) inRange).2.2
   obtain ⟨length, offsets⟩ := importBytes_length image
   have size := fits.size
-  have below := offsets (3 * i + 1) nameRange
-  simp only [namesStart, lookupStart, Nat.reducePow] at length size small
-  obtain ⟨_, record⟩ :
-    ∃ tail,
-      (importFile image).drop (20 * i) = descriptorBytes image (image.imports[i], i) ++ tail :=
-    by
-    rw [(import_parts image).descriptors, Nat.mul_comm,
-      drop_flatten_records (descriptor_lengths image).1 (by simpa using inRange)]
-    exact
-      ⟨_, by
-        simp only [List.getElem_zipIdx, Nat.zero_add]
-        rfl⟩
-  have hLookup := descriptor_lookup_fields fits inRange
-  refine ⟨?_, ?_, ?_, hLookup.1, hLookup.2⟩
-  · rw [readLe_at record]
-    simp only [descriptorBytes, List.append_assoc, namesStart, lookupStart]
-    rw [readLe_here_le]
+  have belowSym := offsets (3 * i) (by omega)
+  have belowLib := offsets (3 * i + 1) nameRange
+  have descTable :
+    RecordTableView.Valid
+      { file := importFile image, base := 0, stride := 20, enc := descriptorBytes image,
+        items := image.imports.zipIdx } :=
+    ⟨(descriptor_lengths image).1,
+      le 20 0 ++
+        (((List.range image.imports.length).map (lookupBytes image)).flatten ++
+          ((importNames image).bytes ++ importPad image)),
+      by simp [importFile, importBytes]⟩
+  obtain ⟨dtail, record⟩ := descTable.drop_at_mul (index := i) (by simpa using inRange)
+  simp only [Nat.zero_add, List.getElem_zipIdx, Nat.zero_add, descriptorBytes_eq_wire] at record
+  have lookTable :
+    RecordTableView.Valid
+      { file := importFile image, base := lookupStart image, stride := 16, enc := lookupBytes image,
+        items := List.range image.imports.length } :=
+    ⟨(descriptor_lengths image).2, _, importFile_drop_lookups image⟩
+  obtain ⟨ltail, lookup⟩ := lookTable.drop_at_mul (index := i) (by simpa using inRange)
+  simp only [List.getElem_range, lookupBytes, List.append_assoc] at lookup
+  have smallHint : hintName image i < 256 ^ 8 := by
+    simp only [hintName, namesStart, lookupStart] at length size ⊢
     omega
-  · rw [← readLe_drop, record]
-    simp only [descriptorBytes, List.append_assoc, namesStart, lookupStart, readLe_skip_le,
-      Nat.reduceLeDiff, Nat.reduceSub]
-    rw [readLe_here_le]
+  have hLookupFits : importRva image + lookupStart image + 16 * i < 256 ^ 4 := by
+    simp only [namesStart, lookupStart] at length size ⊢
     omega
-  · rw [← readLe_drop, record]
-    simp only [descriptorBytes, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub,
-      List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inRange, Option.getD_some]
-    rw [readLe_here_le]
+  have hNameFits :
+    importRva image + namesStart image + (importNames image).offset (3 * i + 1) < 256 ^ 4 := by
+    simp only [namesStart, lookupStart] at length size ⊢
     omega
+  refine
+    ⟨(readLe_at_drop record).trans (Record.readLe_at_eq (index := 0) rfl rfl hLookupFits), by
+      rw [← readLe_drop, record]
+      exact Record.readLe_at_eq (index := 3) rfl rfl hNameFits, by
+      rw [← readLe_drop, record, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inRange,
+        Option.getD_some]
+      exact Record.readLe_at_eq (index := 4) rfl rfl (by omega),
+      countRecords_flatten (shape := lookupShape) (records := [le 8 (hintName image i)])
+        { each := fun r m => by
+            cases List.mem_singleton.mp m
+            refine ⟨length_le 8 _, fun _ => ?_⟩
+            rw [show lookupShape.key = 0 from rfl, show lookupShape.width = 8 from rfl,
+              readLe_here_le smallHint]
+            simp only [hintName, namesStart, lookupStart]
+            omega
+          ends := readLe_here_le (by decide)
+          enough := by
+            simp [importFile, importBytes, length_le]
+            omega
+          table := lookup },
+      (readLe_at_drop lookup).trans (readLe_here_le smallHint)⟩
 
 /-- The descriptor of the `i`-th import of an image that fits reads back as that import. -/
 theorem descriptor_read {image : Image} {code data : Segment} (fits : ImageFits image code data)
     {i : Nat} (inRange : i < image.imports.length) :
     (importView image code data).descriptor (20 * i) = .ok [image.imports[i]] := by
   have impFit := fits.imports i inRange
-  have thunk := impFit.1
-  have slot := impFit.2.1
-  have symbolZero := impFit.2.2.2.1
-  have libraryZero := impFit.2.2.2.2
   obtain ⟨symbolAt, libraryAt, nameRange⟩ := nameList_getElem? (image := image) inRange
   obtain ⟨length, offsets⟩ := importBytes_length image
   have size := fits.size
@@ -519,17 +479,19 @@ theorem descriptor_read {image : Image} {code data : Segment} (fits : ImageFits 
   have slotRva := fields.slotRva
   simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inRange,
     Option.getD_some] at slotRva
+  have hHintOff :
+    hintName image i + 2 - importRva image =
+      namesStart image + (importNames image).offset (3 * i) := by
+    simp only [hintName, namesStart, lookupStart]
+    omega
+  have hThunk : code.vaddr + (image.imports[i].slot - data.vaddr) = image.imports[i].thunk := by
+    rw [impFit.1, impFit.2.1]
+    simp only [thunkSize]
+    omega
   simp only [ImportView.descriptor, importView, fields.lookupRva, fields.nameRva, slotRva,
-    Nat.add_assoc, Nat.add_sub_cancel_left, name_read image nameRange libraryAt libraryZero,
+    Nat.add_assoc, Nat.add_sub_cancel_left, name_read image nameRange libraryAt impFit.2.2.2.2,
     fields.lookupCount, List.range_one, List.mapM_cons, List.mapM_nil, Nat.mul_zero, Nat.add_zero,
-    fields.lookupEntry,
-    show
-        hintName image i + 2 - importRva image =
-          namesStart image + (importNames image).offset (3 * i)
-        by
-        simp only [hintName, namesStart, lookupStart]
-        omega,
-    name_read image (by omega) symbolAt symbolZero]
+    fields.lookupEntry, hHintOff, name_read image (by omega) symbolAt impFit.2.2.2.1]
   simp only [hintName, namesStart, lookupStart] at length size ⊢
   simp only [show
         ¬2 ^ 63 ≤
@@ -537,13 +499,7 @@ theorem descriptor_read {image : Image} {code data : Segment} (fits : ImageFits 
                 (importNames image).offset (3 * i) -
               2
         by omega,
-    ↓reduceIte,
-    show code.vaddr + (image.imports[i].slot - data.vaddr) = image.imports[i].thunk
-        by
-        rw [thunk, slot]
-        simp only [thunkSize]
-        omega,
-    pure, Except.pure, bind, Except.bind]
+    ↓reduceIte, hThunk, pure, Except.pure, bind, Except.bind]
 
 /-- The imports the loader reads from the import section of an image that fits are the image's. -/
 theorem imports_read {image : Image} {code data : Segment} (fits : ImageFits image code data) :
@@ -567,12 +523,18 @@ theorem imports_read {image : Image} {code data : Segment} (fits : ImageFits ima
                 (nameList_getElem? (image := image) (i := entry.2)
                     (by simpa using (List.mem_zipIdx entryMem).2.1)).2.2
             refine ⟨(descriptor_lengths image).1 entry, fun tail => ?_⟩
-            simp only [namesStart, lookupStart] at below size length
-            simp only [descriptorShape, descriptorBytes, List.append_assoc, readLe_skip_le,
-              Nat.reduceLeDiff, Nat.reduceSub]
-            rw [readLe_here_le] <;>
-              · simp only [namesStart, lookupStart]
-                omega
+            rw [descriptorBytes_eq_wire]
+            simp only [descriptorShape]
+            have hRead :
+              readLe (Record.bytes (descriptorWire image entry) ++ tail) 12 4 =
+                importRva image + namesStart image + (importNames image).offset (3 * entry.2 + 1) :=
+              Record.readLe_at_eq (index := 3) rfl rfl
+                (by
+                  simp only [namesStart, lookupStart] at below size length ⊢
+                  omega)
+            rw [hRead]
+            simp only [namesStart, lookupStart]
+            omega
           ends := by
             simp only [descriptorShape]
             rw [readLe_append_left (by simp [length_le])]
@@ -580,7 +542,7 @@ theorem imports_read {image : Image} {code data : Segment} (fits : ImageFits ima
           enough := by
             simp [importFile, importBytes, length_le, descriptors_len image]
             omega
-          table := by simpa using (import_parts image).descriptors }
+          table := by simp [importFile, importBytes] }
   simp only [ImportView.imports, importView, count]
   rw [mapM_ok_of_mem (g := fun i => [image.imports.getD i default]) fun i mem => by
       simpa [importView, List.getD_eq_getElem?_getD, List.mem_range.mp mem] using
@@ -661,6 +623,12 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image}
   obtain ⟨rfl, rfl⟩ := restOk
   simp [Loaded.ofImage, fit.pie, List.isEmpty_eq_false_iff.mpr fit.some]
 
+private abbrev peMapped (file : List UInt8) : List SectionHeader :=
+  let pe : Nat := readLe file 0x3C 4
+  ((List.range (readLe file (pe + 6) 2)).map fun k =>
+        readSectionHeader file (pe + 24 + readLe file (pe + 20) 2 + sectionHeaderSize * k)).filter
+    (·.virtualAddress ≠ readLe file (pe + 24 + 120) 4)
+
 /-- The base alignment, standard handles, section checks, stack placement, disjointness, and
 mappings established by a successful `Pe.load`. This is proof-only evidence. -/
 private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : Loaded) : Prop where
@@ -669,27 +637,15 @@ private structure LoadParts (config : LoadConfig) (file : List UInt8) (loaded : 
   /-- the configuration provides three distinct standard stream handles -/
   stdHandlesOk : config.stdHandles.length = 3 ∧ config.stdHandles.Nodup
   /-- every mapped section header passes `sectionProblem` -/
-  sectionsOk :
-    let pe : Nat := readLe file 0x3C 4
-    let mapped :=
-      ((List.range (readLe file (pe + 6) 2)).map fun k =>
-            readSectionHeader file
-              (pe + 24 + readLe file (pe + 20) 2 + sectionHeaderSize * k)).filter
-        (·.virtualAddress ≠ readLe file (pe + 24 + 120) 4)
-    ∀ header ∈ mapped, sectionProblem file config.loadBias header = none
+  sectionsOk : ∀ header ∈ peMapped file, sectionProblem file config.loadBias header = none
   /-- the stack is placed with residue 8 -/
   stackPlaced : StackPlaced 8 config loaded
   /-- the mapped regions are pairwise disjoint -/
   disjoint : disjointRegions (loaded.mappings.map Mapping.region) = true
   /-- the mappings are the mapped sections followed by the stack -/
   mappingsEq :
-    let pe : Nat := readLe file 0x3C 4
-    let mapped :=
-      ((List.range (readLe file (pe + 6) 2)).map fun k =>
-            readSectionHeader file
-              (pe + 24 + readLe file (pe + 20) 2 + sectionHeaderSize * k)).filter
-        (·.virtualAddress ≠ readLe file (pe + 24 + 120) 4)
-    loaded.mappings = mapped.map (sectionMapping file config.loadBias) ++ [stackMapping config]
+    loaded.mappings =
+      (peMapped file).map (sectionMapping file config.loadBias) ++ [stackMapping config]
   /-- the loaded state carries the configuration's standard handles -/
   stdHandlesEq : loaded.stdHandles = config.stdHandles
 
@@ -732,7 +688,7 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
               (noProblem first)
       stackPlaced := stackPlaced_ofSegments checked _ 0
       disjoint := by simpa using disjoint
-      mappingsEq := by simp [Loaded.ofSegments]
+      mappingsEq := by simp [Loaded.ofSegments, peMapped]
       stdHandlesEq := by simp [Loaded.ofSegments] }
 
 /-- Every state the PE loader gives places the stack: it checks the stack and gives the state of
