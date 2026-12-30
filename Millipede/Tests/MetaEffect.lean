@@ -39,30 +39,22 @@ public structure Root where
   lines : UInt64
   deriving Data
 
-mp extern c "mp_readbyte"readByte (fd : UInt64) : UInt64
-
-mp extern c "mp_writebyte"writeByte (fd : UInt64) (b : UInt64) : UInt64
-
+mp extern c "mp_readbyte" readByte (fd : UInt64) : UInt64
+mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
-mp def step (r : &mut Root) ensures
-  events.length ≤ 2 ∧
-    Trace.Always
-      (fun e =>
-        e.call.name = .cfn "mp_readbyte" ∨
-          e.call.name = .cfn "mp_writebyte" ∨ e.call.name = .syscall 60)
-      events :
-  Unit := do
+mp def step (r : &mut Root) ensures events.length ≤ 2 ∧
+    Trace.Always (fun e => e.call.name = .cfn "mp_readbyte" ∨ e.call.name = .cfn "mp_writebyte" ∨
+      e.call.name = .syscall 60) events : Unit := do
   let c := readByte 0
   if c > 255 then
     let _ := exit (r.lines % 256)
   else
-    if c == 10 then
-      r.lines := r.lines +% 1
+    if c == 10 then r.lines := r.lines +% 1
     let _ := writeByte 1 c
 
-mp def writeNumber (n : UInt64) ensures
-  events.length = 4 ∧ Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events : Unit := do
+mp def writeNumber (n : UInt64) ensures events.length = 4 ∧
+    Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events : Unit := do
   let _ := writeByte 1 (48 +% (n / 100) % 10)
   let _ := writeByte 1 (48 +% (n / 10) % 10)
   let _ := writeByte 1 (48 +% n % 10)
@@ -95,8 +87,7 @@ mp def threeIfs (x : UInt64) ensures True : Unit := do
 
 mp def countLines (count : &mut UInt64) : Unit := do
   let c := readByte 0
-  if c == 10 then
-    count := count +% 1
+  if c == 10 then count := count +% 1
 
 mp def countTwice (count : &mut UInt64) : Unit := do
   countLines (&mut count)
@@ -108,33 +99,19 @@ mp def countLocal (n : UInt64) : UInt64 := do
   root.lines
 
 #check (step.contract : step.Contract)
-
 #check (step.safe : step.SafeGoal)
-
 #check (step.denote_eq : step.DenoteEq)
-
 #check (writeNumber.contract : writeNumber.Contract)
-
 #check (twoNumbers.contract : twoNumbers.Contract)
-
 #check (twoNumbers.safe : twoNumbers.SafeGoal)
-
 #check (loopWrite.denote_eq : loopWrite.DenoteEq)
-
 #check (loopWrite.contract : loopWrite.Contract)
-
 #check (threeIfs.denote_eq : threeIfs.DenoteEq)
-
 #check (threeIfs.safe : threeIfs.SafeGoal)
-
 #check (threeIfs.contract : threeIfs.Contract)
-
 #check (countLines.contract : countLines.Contract)
-
 #check (countTwice.contract : countTwice.Contract)
-
 #check (countLocal.contract : countLocal.Contract)
-
 #check (countLocal.safe : countLocal.SafeGoal)
 
 #guard_msgs (drop warning) in
@@ -167,13 +144,14 @@ accepted. When `Exp.eventBound` adds a loop's body once instead of multiplying i
 bound, the proof of `Core.Exp.eval_count_le` fails.
 -/
 
+
 namespace Millipede.TestEvents
 
-mp extern c "mp_writebyte"putByte (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern c "mp_writebyte" putByte (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern c "mp_readbyte" getByte (fd : UInt64) effects [stdio.in] : UInt64
 
-mp extern c "mp_readbyte"getByte (fd : UInt64) effects [stdio.in] : UInt64
-
-mp def hexDigit (d : UInt64) : UInt64 := if d < 10 then (d % 10) + 48 else (d % 16) + 87
+mp def hexDigit (d : UInt64) : UInt64 :=
+  if d < 10 then (d % 10) + 48 else (d % 16) + 87
 
 mp def hexOut (out : &Cap "stdio.out") (b : UInt64) events [stdio.out ≤ 2] : Unit := do
   let _ := putByte 1 (hexDigit (b / 16 % 16))
@@ -191,20 +169,11 @@ mp def echoLine (io : &Cap "stdio") : Unit := do
   line (&out) (c == 10)
   let ⟨_⟩ := out
 
-example : hexDigit.budgets = [] :=
-  rfl
-
-example : hexOut.budgets = [("stdio.out", 2), ("stdio", 2)] :=
-  rfl
-
-example : line.budgets = [("stdio", 17), ("stdio.out", 17)] :=
-  rfl
-
-example : echoLine.budgets = [("stdio", 18), ("stdio.in", 1), ("stdio.out", 17)] :=
-  rfl
-
-example : line.EventsLe :=
-  line.events_le
+example : hexDigit.budgets = [] := rfl
+example : hexOut.budgets = [("stdio.out", 2), ("stdio", 2)] := rfl
+example : line.budgets = [("stdio", 17), ("stdio.out", 17)] := rfl
+example : echoLine.budgets = [("stdio", 18), ("stdio.in", 1), ("stdio.out", 17)] := rfl
+example : line.EventsLe := line.events_le
 
 /-- error: the declared budget 4 of `stdio.out` events is below the inferred bound 32 -/
 #guard_msgs in
@@ -240,14 +209,14 @@ deleting the instance `Linear (Cap cls)` makes the last three fail. The last tes
 says nothing of the extern's events.
 -/
 
+
 namespace Millipede.TestCaps
 
-mp extern c "mp_writebyte"putByte (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern c "mp_writebyte" putByte (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern c "mp_readbyte" getByte (fd : UInt64) effects [stdio.in] : UInt64
 
-mp extern c "mp_readbyte"getByte (fd : UInt64) effects [stdio.in] : UInt64
-
-mp def say (out : &Cap "stdio.out") (b : UInt64) ensures
-  Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events : Unit := do
+mp def say (out : &Cap "stdio.out") (b : UInt64)
+    ensures Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events : Unit := do
   let _ := putByte 1 b
 
 mp def stdoutOf (io : &Cap "stdio") : Cap "stdio.out" := Cap.narrow io
@@ -263,12 +232,8 @@ mp def echo (io : &Cap "stdio") effects [stdio] : Unit := do
   greet (&io)
 
 -- the tokens are erased: the Core signatures take only data
-example : say.sig = { params := [.u64], result := .unit } :=
-  rfl
-
-example : stdoutOf.sig = { params := [], result := .unit } :=
-  rfl
-
+example : say.sig = { params := [.u64], result := .unit } := rfl
+example : stdoutOf.sig = { params := [], result := .unit } := rfl
 #check (say.contract : say.Contract)
 
 /--
@@ -343,9 +308,8 @@ mp def keep (h : &Holder) : Unit := ()
 /-- A Core function that calls the extern `mp_writebyte` once. -/
 def writeOnce : Core.Fn :=
   { name := "writeOnce", sig := { params := [], result := .u64 },
-    body :=
-      .call (.externC "mp_writebyte") { params := [.u64, .u64], result := .u64 }
-        [.lit .u64 1, .lit .u64 65] }
+    body := .call (.externC "mp_writebyte") { params := [.u64, .u64], result := .u64 }
+      [.lit .u64 1, .lit .u64 65] }
 
 /-- `writeOnce` appends only calls of `mp_writebyte`, so no event of any other class. -/
 example (ctx : Core.Ctx) (world : World) (r : Core.CallResult)
@@ -381,11 +345,11 @@ The suite catches a seeded bug, which was checked by hand: when `Proofs.externTr
 the conjunct of an extern's contract, `twoDigits.contract` stays unproved and its `#check` fails.
 -/
 
+
 namespace Millipede.Tests.TraceContract
 
-mp extern c "mp_tc_digit"digit (fd : UInt64) stack 32 cost 64 ensures result < 10 : UInt64
-
-mp extern c "mp_tc_put"put (b : UInt64) stack 32 cost 64 : Unit
+mp extern c "mp_tc_digit" digit (fd : UInt64) stack 32 cost 64 ensures result < 10 : UInt64
+mp extern c "mp_tc_put" put (b : UInt64) stack 32 cost 64 : Unit
 
 mp def twoDigits ensures Trace.Always digit.Assumption events → result < 20 : UInt64 := do
   let a := digit 0
@@ -396,7 +360,7 @@ mp def twoDigits ensures Trace.Always digit.Assumption events → result < 20 : 
 
 /-- error: the result of an extern with a contract is a word, a byte or `Unit` -/
 #guard_msgs in
-mp extern c "mp_tc_size"size (fd : UInt64) ensures result < 10 : usize
+mp extern c "mp_tc_size" size (fd : UInt64) ensures result < 10 : usize
 
 /-- The root of `counter`. This is data. -/
 public structure Root where
@@ -404,18 +368,18 @@ public structure Root where
   steps : UInt64
   deriving Data
 
-public mp def countInit (r : &mut Root) ensures
-  events.length = 1 ∧ Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
+public mp def countInit (r : &mut Root) ensures events.length = 1 ∧
+    Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
   r.steps := 0
   let _ := put 0
 
-public mp def countStep (r : &mut Root) ensures
-  events.length = 1 ∧ Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
+public mp def countStep (r : &mut Root) ensures events.length = 1 ∧
+    Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
   r.steps := r.steps +% 1
   let _ := put 1
 
-mp program counter(root : Root) init countInit step countStep trace
-  (fun _ t => Trace.Always (Trace.Calls (.cfn "mp_tc_put")) t) invariant fun _ => True
+mp program counter (root : Root) init countInit step countStep
+  trace (fun _ t => Trace.Always (Trace.Calls (.cfn "mp_tc_put")) t) invariant fun _ => True
 
 example : counter.TraceObligations where
   establishes _ _ _ _ _ _ post := post.2
@@ -424,20 +388,18 @@ example : counter.TraceObligations where
 
 -- the program's assumptions are the contracts of the externs its code may call, so `digit`'s,
 -- which it imports but never calls, is not among them, and `put` states none
-example (e : Event) : counter.Assumed e ↔ True :=
-  Iff.rfl
+example (e : Event) : counter.Assumed e ↔ True := Iff.rfl
 
-mp extern c "mp_tc_in"readIn (fd : UInt64) effects [tc.input] stack 32 cost 64 ensures result < 10 :
-  UInt64
+mp extern c "mp_tc_in" readIn (fd : UInt64) effects [tc.input] stack 32 cost 64
+  ensures result < 10 : UInt64
 
 public mp def readInit (r : &mut Root) (io : &Cap "tc") effects [tc] : Unit := do
   r.steps := readIn 0
 
-mp program reader(root : Root) init readInit step readInit invariant fun _ => True
+mp program reader (root : Root) init readInit step readInit invariant fun _ => True
 
 -- a step of class `tc` may call an extern of class `tc.input`, so its contract is assumed
-example (e : Event) : reader.Assumed e ↔ readIn.Assumption e :=
-  Iff.rfl
+example (e : Event) : reader.Assumed e ↔ readIn.Assumption e := Iff.rfl
 
 public mp def pureInit (r : &mut Root) : Unit := do
   r.steps := 0
@@ -446,31 +408,27 @@ public mp def pureInit (r : &mut Root) : Unit := do
 error: a trace invariant needs `Millipede.Tests.TraceContract.pureInit` to call an extern and state its trace contract
 -/
 #guard_msgs in
-mp program pureCounter(root : Root) init pureInit step countStep trace (fun _ _ => True) invariant
-  fun _ => True
+mp program pureCounter (root : Root) init pureInit step countStep
+  trace (fun _ _ => True) invariant fun _ => True
 
 /-- An event of a call of `name`. -/
-def ev (name : String) : Event :=
-  ⟨⟨.cfn name, [], []⟩, default⟩
+def ev (name : String) : Event := ⟨⟨.cfn name, [], []⟩, default⟩
 
 /-- A monitor that alternates `a` and `b`, starting with `a`. -/
 def toggle : Trace.Monitor Bool where
   start := false
   step seen e :=
     if e.call.name = .cfn "a" then (if seen then none else some true)
-    else if e.call.name = .cfn "b" then (if seen then some false else none) else none
+    else if e.call.name = .cfn "b" then (if seen then some false else none)
+    else none
 
-example : toggle.Accepts [ev "a", ev "b", ev "a"] :=
-  ⟨true, rfl⟩
-
+example : toggle.Accepts [ev "a", ev "b", ev "a"] := ⟨true, rfl⟩
 example : ¬toggle.Accepts [ev "b"] := by simp [Trace.Monitor.Accepts, toggle, ev]
-
 example : toggle.Accepts [ev "a"] :=
   toggle.accepts_prefixClosed _ _ ⟨[ev "b"], rfl⟩ ⟨false, rfl⟩
 
-mp extern c "mp_tc_a"sendA (x : UInt64) stack 32 cost 64 : Unit
-
-mp extern c "mp_tc_b"sendB (x : UInt64) stack 32 cost 64 : Unit
+mp extern c "mp_tc_a" sendA (x : UInt64) stack 32 cost 64 : Unit
+mp extern c "mp_tc_b" sendB (x : UInt64) stack 32 cost 64 : Unit
 
 /-- A monitor that pairs each call of `mp_tc_a` with a call of `mp_tc_b` after it; its state says
 whether an `a` waits for its `b`. -/
@@ -478,7 +436,8 @@ def pairs : Trace.Monitor Bool where
   start := false
   step waiting e :=
     if e.call.name = .cfn "mp_tc_a" ∧ waiting = false then some true
-    else if e.call.name = .cfn "mp_tc_b" ∧ waiting = true then some false else none
+    else if e.call.name = .cfn "mp_tc_b" ∧ waiting = true then some false
+    else none
 
 -- the automation steps the monitor over the events of each path, one pair or two
 mp def pairUp (n : UInt64) ensures pairs.run false events = some false : Unit := do
@@ -495,23 +454,17 @@ mp def pairTwice ensures pairs.run false events = some false : Unit := do
 
 #check (pairTwice.contract : pairTwice.Contract)
 
-example : Trace.Previously (Trace.Calls (.cfn "b")) [ev "a", ev "b"] :=
-  ⟨ev "b", rfl, rfl⟩
-
+example : Trace.Previously (Trace.Calls (.cfn "b")) [ev "a", ev "b"] := ⟨ev "b", rfl, rfl⟩
 example : ¬Trace.Previously (Trace.Calls (.cfn "b")) [ev "b", ev "a"] := by
   simp [Trace.Previously, Trace.Calls, ev]
-
-example :
-    Trace.Since (Trace.Calls (.cfn "b")) (Trace.Calls (.cfn "a"))
-      ([ev "a", ev "b"] ++ [ev "b"]) := by
+example : Trace.Since (Trace.Calls (.cfn "b")) (Trace.Calls (.cfn "a"))
+    ([ev "a", ev "b"] ++ [ev "b"]) := by
   rw [Trace.since_append_single]
   exact .inr ⟨⟨[], ev "a", [ev "b"], rfl, rfl, by simp [Trace.Calls, ev]⟩, rfl⟩
 
 -- the ledger lists an extern's contract with its statement
-#guard
-  ((Ledger.Ledger.mk "p" "p.run" 0 [] [] [] none "" none none []
-            [⟨"mp_tc_digit (digit)", "result < 10"⟩]).render.splitOn
-        "extern contract: mp_tc_digit (digit): result < 10").length ==
-    2
+#guard ((Ledger.Ledger.mk "p" "p.run" 0 [] [] [] none "" none none []
+    [⟨"mp_tc_digit (digit)", "result < 10"⟩]).render.splitOn
+  "extern contract: mp_tc_digit (digit): result < 10").length == 2
 
 end Millipede.Tests.TraceContract
