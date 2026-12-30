@@ -50,6 +50,7 @@ mp emit Millipede.Examples.Ssh.SshWire "$work/sshwire.o"
 mp emit Millipede.Examples.Ssh.ServerTypes "$work/servertypes.o"
 mp emit Millipede.Examples.Ssh.ServerArgs "$work/serverargs.o"
 mp emit Millipede.Examples.Ssh.ServerHandshake "$work/serverhandshake.o"
+mp emit Millipede.Examples.Ssh.ServerSftpCodec "$work/serversftpcodec.o"
 mp emit Millipede.Examples.Ssh.ServerSftp "$work/serversftp.o"
 mp emit Millipede.Examples.Ssh.ServerPty "$work/serverpty.o"
 mp emit Millipede.Examples.Ssh.SshServer "$work/sshserver.o"
@@ -236,30 +237,82 @@ if [ "$srv2_rc" -ne 0 ] || [ "$cli2_rc" -ne 0 ]; then
 fi
 echo "PASS: path-traversal ../etc/passwd rejected by sshServer"
 
-# (c) Live OpenSSH /usr/bin/sftp interop probe
-if command -v sftp >/dev/null 2>&1; then
-  port3=$(pick_port)
-  timeout 10s "$work/sshServer.run" --listen "$port3" --host-key "$work/host_key" \
-    --authorized-keys "$work/client_key.pub" --root "$work/jail" &
-  srv3=$!
-  sleep 0.2
-  set +e
-  printf 'ls\nquit\n' | timeout 8s sftp -v -P "$port3" -i "$work/client_key" \
-    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
-    -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
-    -b - test@127.0.0.1 >"$work/sftp_interop.log" 2>&1
-  sftp_rc=$?
-  wait "$srv3" 2>/dev/null
-  srv3_rc=$?
-  set -e
-  if grep -q "millipedesshd1.0" "$work/sftp_interop.log"; then
-    echo "INFO: OpenSSH sftp connected and negotiated banner millipedesshd1.0 (sftp_rc=$sftp_rc, srv_rc=$srv3_rc)"
-  else
-    echo "INFO: OpenSSH sftp probe exited sftp_rc=$sftp_rc srv_rc=$srv3_rc"
-  fi
-  tail -n 20 "$work/sftp_interop.log" | sed 's/^/  [sftp] /'
+# (c) Live OpenSSH /usr/bin/sftp full interop (hard assertion: ls, mkdir, cd, put >4KB, get+cmp,
+#     rename, rm, rmdir, cd .., plus negative ../etc/passwd jail-escape rejection)
+if ! command -v sftp >/dev/null 2>&1; then
+  echo "FAIL: /usr/bin/sftp not found"
+  exit 1
 fi
+
+python3 -c 'import sys; open(sys.argv[1], "wb").write((b"millipede-sftp-stream-test-0123456789abcdef\n" * 150)[:6144])' "$work/upload.bin"
+
+port3=$(pick_port)
+timeout 20s "$work/sshServer.run" --listen "$port3" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv3=$!
+sleep 0.2
+set +e
+cat <<SFTP_EOF | timeout 18s sftp -v -P "$port3" -i "$work/client_key" \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+  -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+  -b - test@127.0.0.1 >"$work/sftp_interop.log" 2>&1
+ls
+mkdir sub
+cd sub
+put $work/upload.bin big.bin
+ls
+get big.bin $work/download.bin
+rename big.bin renamed.bin
+ls
+rm renamed.bin
+cd ..
+rmdir sub
+ls
+quit
+SFTP_EOF
+sftp_rc=$?
+wait "$srv3"
+srv3_rc=$?
+set -e
+if [ "$sftp_rc" -ne 0 ] || [ "$srv3_rc" -ne 0 ]; then
+  echo "FAIL: Live OpenSSH sftp batch exited sftp=$sftp_rc server=$srv3_rc"
+  cat "$work/sftp_interop.log"
+  exit 1
+fi
+if ! cmp -s "$work/upload.bin" "$work/download.bin"; then
+  echo "FAIL: Live OpenSSH sftp put/get 6144-byte roundtrip mismatch"
+  exit 1
+fi
+if ! grep -q "hello.txt" "$work/sftp_interop.log" || [ -e "$work/jail/sub" ]; then
+  echo "FAIL: Live OpenSSH sftp ls/rmdir post-state check failed"
+  cat "$work/sftp_interop.log"
+  exit 1
+fi
+echo "PASS: Live OpenSSH /usr/bin/sftp batch (ls, mkdir, cd, put/get 6KB, rename, rm, rmdir)"
+
+# (c2) Live OpenSSH /usr/bin/sftp negative jail-escape rejection (get ../etc/passwd)
+port3b=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port3b" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv3b=$!
+sleep 0.2
+set +e
+printf 'get ../etc/passwd %s/escaped_passwd\n' "$work" | timeout 12s sftp -v -P "$port3b" \
+  -i "$work/client_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+  -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+  -b - test@127.0.0.1 >"$work/sftp_escape.log" 2>&1
+sftp_esc_rc=$?
+wait "$srv3b"
+srv3b_rc=$?
+set -e
+if [ "$sftp_esc_rc" -eq 0 ] || [ "$srv3b_rc" -ne 0 ] || [ -e "$work/escaped_passwd" ]; then
+  echo "FAIL: Live OpenSSH sftp traversal rejection failed (sftp=$sftp_esc_rc server=$srv3b_rc)"
+  cat "$work/sftp_escape.log"
+  exit 1
+fi
+echo "PASS: Live OpenSSH /usr/bin/sftp traversal get ../etc/passwd rejected cleanly"
 
 # (d) Interactive PTY --exec over TCP
 port4=$(pick_port)

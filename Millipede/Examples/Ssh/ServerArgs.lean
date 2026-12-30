@@ -220,6 +220,10 @@ public mp def serverInit (r : &mut ServerRoot) ensures
   r.chan := Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false
   r.sftp.handleSlot := 0
   r.sftp.rootFd := rootFd
+  r.sftp.rxLen := 0
+  r.sftp.winConsumed := 0
+  r.sftp.remoteEof := false
+  r.sftp.remoteClose := false
   r.tr.vcLen := 0
   r.tr.vsLen := 0
   r.tr.icLen := 0
