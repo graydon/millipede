@@ -634,19 +634,42 @@ private theorem readExtra_value_ge {base extra : Nat} {bits : List Bool} {r : Sp
   dsimp only
   omega
 
+/-- Bounds witnessing that a repeat step in `readLengths_none_aux` preserves `none`.
+This is proof-only evidence. -/
+private structure ReadLengthsRepeatBounds (total k base extra : Nat) (acc : List Nat)
+    (bits symRest : List Bool) : Prop where
+  /-- remaining count bounded by fuel `k + 1` -/
+  kLe : total - acc.length ≤ k + 1
+  /-- loop has not reached `total` yet -/
+  accLt : acc.length < total
+  /-- enough bits remain for any failure without extension -/
+  bitsGe : 22 * (total - acc.length) + 22 ≤ bits.length
+  /-- decoded symbol consumed at most 15 bits -/
+  symLo : bits.length - 15 ≤ symRest.length
+  /-- decoded symbol consumed at least 1 bit -/
+  symLt : symRest.length < bits.length
+  /-- repeat base is at least 3 -/
+  baseGe : 3 ≤ base
+  /-- extra bit count is at most 7 -/
+  extraLe : extra ≤ 7
+
+/-- Preconditions for `readLengths_none_aux`. This is proof-only evidence. -/
+private structure ReadLengthsNonePre (cl : List Nat) (total k : Nat) (acc : List Nat)
+    (bits : List Bool) : Prop where
+  /-- remaining count bounded by fuel `k` -/
+  kLe : total - acc.length ≤ k
+  /-- enough bits remain for any failure without extension -/
+  bitsGe : 22 * (total - acc.length) + 22 ≤ bits.length
+  /-- `readLengths` fails on `bits` -/
+  isNone : Spec.readLengths cl total (bits.length + 1) acc bits = none
+
 private theorem readLengths_none_repeat {cl acc : List Nat} {total k base extra val : Nat}
     {bits symRest more : List Bool}
     (hrec :
       ∀ acc' (bits' : List Bool),
-        total - acc'.length ≤ k →
-          22 * (total - acc'.length) + 22 ≤ bits'.length →
-          Spec.readLengths cl total (bits'.length + 1) acc' bits' = none →
+        ReadLengthsNonePre cl total k acc' bits' →
           Spec.readLengths cl total ((bits' ++ more).length + 1) acc' (bits' ++ more) = none)
-    (hbounds :
-      total - acc.length ≤ k + 1 ∧
-        acc.length < total ∧
-        22 * (total - acc.length) + 22 ≤ bits.length ∧
-        bits.length - 15 ≤ symRest.length ∧ symRest.length < bits.length ∧ 3 ≤ base ∧ extra ≤ 7)
+    (hbounds : ReadLengthsRepeatBounds total k base extra acc bits symRest)
     (h :
       (Spec.readExtra base extra symRest >>= fun rx =>
           Spec.readLengths cl total bits.length (acc ++ List.replicate rx.value val) rx.rest) =
@@ -655,6 +678,13 @@ private theorem readLengths_none_repeat {cl acc : List Nat} {total k base extra 
         Spec.readLengths cl total (bits ++ more).length (acc ++ List.replicate rx.value val)
           rx.rest) =
       none := by
+  have hkLe := hbounds.kLe
+  have haccLt := hbounds.accLt
+  have hbitsGe := hbounds.bitsGe
+  have hsymLo := hbounds.symLo
+  have hsymLt := hbounds.symLt
+  have hbaseGe := hbounds.baseGe
+  have hextraLe := hbounds.extraLe
   cases hre : Spec.readExtra base extra symRest with
   | none =>
     rw [readExtra_eq_none_iff] at hre
@@ -672,13 +702,11 @@ private theorem readLengths_none_repeat {cl acc : List Nat} {total k base extra 
     rw [← readLengths_fuel_mono cl total (Nat.le_refl _) hm2]
     exact
       hrec (acc ++ List.replicate rx.value val) rx.rest
-        (by
+        ⟨by
           simp only [List.length_append, List.length_replicate]
-          omega)
-        (by
+          omega, by
           simp only [List.length_append, List.length_replicate]
-          omega)
-        h
+          omega, h⟩
 
 private theorem readLengths_none_ge {cl total acc bits more} (hge : total ≤ acc.length)
     (h : Spec.readLengths cl total (bits.length + 1) acc bits = none) :
@@ -689,14 +717,17 @@ private theorem readLengths_none_ge {cl total acc bits more} (hge : total ≤ ac
   · cases h
   · simp [heq]
 
-private theorem readLengths_none_aux (cl : List Nat) (total : Nat) :
-    ∀ k (acc : List Nat) (bits more : List Bool),
-      total - acc.length ≤ k →
-        22 * (total - acc.length) + 22 ≤ bits.length →
-        Spec.readLengths cl total (bits.length + 1) acc bits = none →
-        Spec.readLengths cl total ((bits ++ more).length + 1) acc (bits ++ more) = none
-  | 0, _, _, _, hk, _, h => readLengths_none_ge (by omega) h
-  | k + 1, acc, bits, more, hk, hlen, h => by
+private theorem readLengths_none_aux {cl total acc bits more} (k : Nat)
+    (hpre : ReadLengthsNonePre cl total k acc bits) :
+    Spec.readLengths cl total ((bits ++ more).length + 1) acc (bits ++ more) = none := by
+  induction k generalizing acc bits with
+  | zero =>
+    have := hpre.kLe
+    exact readLengths_none_ge (by omega) hpre.isNone
+  | succ k ih =>
+    have hk := hpre.kLe
+    have hlen := hpre.bitsGe
+    have h := hpre.isNone
     by_cases hge : total ≤ acc.length
     · exact readLengths_none_ge hge h
     · rw [Spec.readLengths] at h ⊢
@@ -707,7 +738,7 @@ private theorem readLengths_none_aux (cl : List Nat) (total : Nat) :
         have hpos := decodeSymbol_len_bounds hdec
         simp only [hdec, Option.bind_some] at h
         rw [decodeSymbol_append hdec, Option.bind_some]
-        have hrec := fun acc' bits' => readLengths_none_aux cl total k acc' bits' more
+        have hrec := fun acc' bits' hp => ih (acc := acc') (bits := bits') hp
         split at h <;> rename_i h16
         · simp only [h16, ↓reduceIte] at h ⊢
           have hm2 : (sym.rest ++ more).length + 1 ≤ (bits ++ more).length := by
@@ -715,7 +746,7 @@ private theorem readLengths_none_aux (cl : List Nat) (total : Nat) :
             omega
           rw [← readLengths_fuel_mono cl total (Nat.le_refl _) (by omega)] at h
           rw [← readLengths_fuel_mono cl total (Nat.le_refl _) hm2]
-          exact hrec (acc ++ [sym.value]) sym.rest (by grind) (by grind) h
+          exact hrec (acc ++ [sym.value]) sym.rest ⟨by grind, by grind, h⟩
         · simp only [h16, ↓reduceIte]
           split at h <;> rename_i h16e
           · simp only [h16e, ↓reduceIte] at h ⊢
@@ -847,8 +878,8 @@ public theorem dynamicHeader_none_append {bits : List Bool} (more : List Bool)
             | none =>
               have hu1 := readExtra_upper h1
               have hu2 := readExtra_upper h2
-              rw [readLengths_none_aux _ _ (hlit.value + hdist.value) [] _ more (by simp) (by grind)
-                  h5,
+              rw [readLengths_none_aux (more := more) (hlit.value + hdist.value)
+                  ⟨by simp, by grind, h5⟩,
                 Option.bind_none]
             | some lens =>
               simp only [h5, Option.bind_some] at h
@@ -1825,32 +1856,45 @@ public theorem Phase.eval_codes_eob {last : Bool} {litLens distLens : List Nat} 
   simp only [Option.bind_eq_bind, hd, Option.bind_some, heq, reduceIte]
   cases last <;> rfl
 
+/-- Parsed copy token witnessing one `Spec.codes` copy step. This is proof-only evidence. -/
+public structure CodesCopySpec (litLens distLens : List Nat) (hist : List UInt8) (bits : List Bool)
+    (sym len dsym dist : Spec.Taken Nat) : Prop where
+  /-- literal/length symbol decoded from `bits` -/
+  decLit : Spec.decodeSymbol litLens bits = some sym
+  /-- symbol is a length code (`≥ 257`) -/
+  symGe : 257 ≤ sym.value
+  /-- symbol is a valid length code (`≤ 285`) -/
+  symLe : sym.value ≤ 285
+  /-- extra length bits decode to `len` -/
+  extraLen :
+    Spec.readExtra (Spec.lengthBase.getD (sym.value - 257) 0)
+        (Spec.lengthExtra.getD (sym.value - 257) 0) sym.rest =
+      some len
+  /-- distance symbol decoded from `len.rest` -/
+  decDist : Spec.decodeSymbol distLens len.rest = some dsym
+  /-- distance symbol is in range (`< 30`) -/
+  dsymLt : dsym.value < 30
+  /-- extra distance bits decode to `dist` -/
+  extraDist :
+    Spec.readExtra (Spec.distBase.getD dsym.value 0) (Spec.distExtra.getD dsym.value 0) dsym.rest =
+      some dist
+  /-- distance fits within the history written so far -/
+  distLe : dist.value ≤ hist.length
+
 public theorem Phase.eval_codes_copy {last : Bool} {litLens distLens : List Nat} {hist : List UInt8}
     {bits : List Bool} {sym len dsym dist : Spec.Taken Nat}
-    (hc :
-      Spec.decodeSymbol litLens bits = some sym ∧
-        257 ≤ sym.value ∧
-        sym.value ≤ 285 ∧
-        Spec.readExtra (Spec.lengthBase.getD (sym.value - 257) 0)
-            (Spec.lengthExtra.getD (sym.value - 257) 0) sym.rest =
-          some len ∧
-        Spec.decodeSymbol distLens len.rest = some dsym ∧
-        dsym.value < 30 ∧
-        Spec.readExtra (Spec.distBase.getD dsym.value 0) (Spec.distExtra.getD dsym.value 0)
-            dsym.rest =
-          some dist ∧
-        dist.value ≤ hist.length) :
+    (hc : CodesCopySpec litLens distLens hist bits sym len dsym dist) :
     Phase.eval (.codes last litLens distLens hist) bits =
       Phase.eval (.codes last litLens distLens (Spec.copy dist.value hist len.value))
         dist.rest := by
-  have hdec1 := hc.1
-  have hlo := hc.2.1
-  have hhi := hc.2.2.1
-  have hrl1 := hc.2.2.2.1
-  have hdec2 := hc.2.2.2.2.1
-  have hds := hc.2.2.2.2.2.1
-  have hrl2 := hc.2.2.2.2.2.2.1
-  have hdle := hc.2.2.2.2.2.2.2
+  have hdec1 := hc.decLit
+  have hlo := hc.symGe
+  have hhi := hc.symLe
+  have hrl1 := hc.extraLen
+  have hdec2 := hc.decDist
+  have hds := hc.dsymLt
+  have hrl2 := hc.extraDist
+  have hdle := hc.distLe
   have hpos := decodeFrom_pos_len litLens 15 0 0 bits sym hdec1
   have hrl := readExtra_rest_length hrl1
   have hpos2 := decodeFrom_pos_len distLens 15 0 0 len.rest dsym hdec2
@@ -2343,16 +2387,20 @@ public structure PosSpan (d : Slice UInt8) where
   c' : Window lo₂ hi₂
   /-- the two slices carry the same bytes -/
   hd : d'.toList = d.toList
-  /-- starting window bounds agree -/
-  hw : w.lo = c.lo ∧ w.hi = c.hi
-  /-- ending window bounds agree -/
-  hc : c'.lo = a.lo ∧ c'.hi = a.hi
+  /-- starting window lower bounds agree -/
+  wLo : w.lo = c.lo
+  /-- starting window upper bounds agree -/
+  wHi : w.hi = c.hi
+  /-- ending window lower bounds agree -/
+  c'Lo : c'.lo = a.lo
+  /-- ending window upper bounds agree -/
+  c'Hi : c'.hi = a.hi
 
 /-- Build a `PosSpan` from the three reindexing equalities. -/
 public abbrev PosSpan.of {d d' : Slice UInt8} {lo₁ hi₁ lo₂ hi₂ : Nat} {c : Window lo₁ hi₁}
     {w : Window 0 d'.len} {a : Window w.lo w.hi} {c' : Window lo₂ hi₂} (hd : d'.toList = d.toList)
     (hw : w.lo = c.lo ∧ w.hi = c.hi) (hc : c'.lo = a.lo ∧ c'.hi = a.hi) : PosSpan d :=
-  ⟨lo₁, hi₁, lo₂, hi₂, d', c, w, a, c', hd, hw, hc⟩
+  ⟨lo₁, hi₁, lo₂, hi₂, d', c, w, a, c', hd, hw.1, hw.2, hc.1, hc.2⟩
 
 /-- Reindexing witness for full-slice windows `c : Window 0 d.len` and `c' : Window c.lo c.hi`.
 This is data and proof evidence. -/
@@ -2369,19 +2417,23 @@ public structure PosSpan0 (d : Slice UInt8) where
   c' : Window c.lo c.hi
   /-- the two slices carry the same bytes -/
   hd : d'.toList = d.toList
-  /-- starting window bounds agree -/
-  hw : w.lo = c.lo ∧ w.hi = c.hi
-  /-- ending window bounds agree -/
-  hc : c'.lo = a.lo ∧ c'.hi = a.hi
+  /-- starting window lower bounds agree -/
+  wLo : w.lo = c.lo
+  /-- starting window upper bounds agree -/
+  wHi : w.hi = c.hi
+  /-- ending window lower bounds agree -/
+  c'Lo : c'.lo = a.lo
+  /-- ending window upper bounds agree -/
+  c'Hi : c'.hi = a.hi
 
 /-- Build a `PosSpan0` from the three reindexing equalities. -/
 public abbrev PosSpan0.of {d d' : Slice UInt8} {c : Window 0 d.len} {w : Window 0 d'.len}
     {a : Window w.lo w.hi} {c' : Window c.lo c.hi} (hd : d'.toList = d.toList)
     (hw : w.lo = c.lo ∧ w.hi = c.hi) (hc : c'.lo = a.lo ∧ c'.hi = a.hi) : PosSpan0 d :=
-  ⟨d', c, w, a, c', hd, hw, hc⟩
+  ⟨d', c, w, a, c', hd, hw.1, hw.2, hc.1, hc.2⟩
 
 /-- `DecodedAt p q lens res` says decoding a Huffman symbol under `lens` advances bit position `p`
-to `q` and produces `res` (or `65535` with `q.buf.ok = false` on failure).
+to `q`, producing `res` on success or `65535` with `q.buf.ok = false` on failure.
 This is proof-only evidence. -/
 public structure DecodedAt {d : Slice UInt8} (p q : BitPos d) (lens : List Nat) (res : Nat) :
     Prop where
@@ -2391,17 +2443,19 @@ public structure DecodedAt {d : Slice UInt8} (p q : BitPos d) (lens : List Nat) 
   wf : p.buf.Wf → q.buf.Wf
   /-- `ok = true` after decoding implies `ok = true` before -/
   okMono : q.buf.ok = true → p.buf.ok = true
-  /-- when the spec decodes `t`, `ok` is preserved, `res = t.value`, and `q.stream = t.rest` -/
-  decodeOk :
-    p.buf.Wf →
-      ∀ t,
-        Spec.decodeSymbol lens p.stream = some t →
-          q.buf.ok = p.buf.ok ∧ res = t.value ∧ q.stream = t.rest
-  /-- when the spec fails, `q.buf.ok = false` and `res = 65535` -/
-  decodeErr : p.buf.Wf → Spec.decodeSymbol lens p.stream = none → q.buf.ok = false ∧ res = 65535
+  /-- when the spec decodes `t`, `ok` is preserved -/
+  decodeOk_ok : p.buf.Wf → ∀ t, Spec.decodeSymbol lens p.stream = some t → q.buf.ok = p.buf.ok
+  /-- when the spec decodes `t`, `res = t.value` -/
+  decodeOk_val : p.buf.Wf → ∀ t, Spec.decodeSymbol lens p.stream = some t → res = t.value
+  /-- when the spec decodes `t`, `q.stream = t.rest` -/
+  decodeOk_rest : p.buf.Wf → ∀ t, Spec.decodeSymbol lens p.stream = some t → q.stream = t.rest
+  /-- when the spec fails, `q.buf.ok = false` -/
+  decodeErr_ok : p.buf.Wf → Spec.decodeSymbol lens p.stream = none → q.buf.ok = false
+  /-- when the spec fails, `res = 65535` -/
+  decodeErr_val : p.buf.Wf → Spec.decodeSymbol lens p.stream = none → res = 65535
 
 /-- Successful Huffman symbol decode from `p` to `q`. This is data and proof evidence. -/
-public structure DecodedHit {d : Slice UInt8} (p q : BitPos d) (lens : List Nat) (res : Nat) where
+private structure DecodedHit {d : Slice UInt8} (p q : BitPos d) (lens : List Nat) (res : Nat) where
   /-- decoded symbol and remaining bit stream -/
   t : Spec.Taken Nat
   /-- spec decode succeeds with `t` -/
@@ -2414,41 +2468,38 @@ public structure DecodedHit {d : Slice UInt8} (p q : BitPos d) (lens : List Nat)
   hrest : q.stream = t.rest
 
 /-- A decoded symbol witness `DecodedAt` whose result is not `65535` succeeded in the spec. -/
-public theorem DecodedAt.of_ne {d} {p q : BitPos d} {lens res} (hd : DecodedAt p q lens res)
-    (h : p.buf.Wf ∧ res ≠ 65535) : Nonempty (DecodedHit p q lens res) := by
+private theorem DecodedAt.of_ne {d lens res} {p q : BitPos d} (hd : DecodedAt p q lens res)
+    (hwf : p.buf.Wf) (hne : res ≠ 65535) : Nonempty (DecodedHit p q lens res) := by
   cases hs : Spec.decodeSymbol lens p.stream with
-  | none => exact absurd (hd.decodeErr h.1 hs).2 h.2
+  | none => exact absurd (hd.decodeErr_val hwf hs) hne
   | some t =>
-    obtain ⟨hok, hval, hrest⟩ := hd.decodeOk h.1 t hs
-    exact ⟨⟨t, hs, hok, hval, hrest⟩⟩
+    exact ⟨⟨t, hs, hd.decodeOk_ok hwf t hs, hd.decodeOk_val hwf t hs, hd.decodeOk_rest hwf t hs⟩⟩
 
 /-- A decoded symbol witness `DecodedAt` with `q.buf.ok = true` succeeded in the spec. -/
-public theorem DecodedAt.of_ok {d} {p q : BitPos d} {lens res} (hd : DecodedAt p q lens res)
-    (h : p.buf.Wf ∧ q.buf.ok = true) : Nonempty (DecodedHit p q lens res) := by
+private theorem DecodedAt.of_ok {d lens res} {p q : BitPos d} (hd : DecodedAt p q lens res)
+    (hwf : p.buf.Wf) (hok : q.buf.ok = true) : Nonempty (DecodedHit p q lens res) := by
   cases hs : Spec.decodeSymbol lens p.stream with
   | none =>
-    have hf := (hd.decodeErr h.1 hs).1
-    rw [hf] at h
-    exact absurd h.2 (by decide)
+    rw [hd.decodeErr_ok hwf hs] at hok
+    exact absurd hok (by decide)
   | some t =>
-    obtain ⟨hbo, hval, hrest⟩ := hd.decodeOk h.1 t hs
-    exact ⟨⟨t, hs, hbo, hval, hrest⟩⟩
+    exact ⟨⟨t, hs, hd.decodeOk_ok hwf t hs, hd.decodeOk_val hwf t hs, hd.decodeOk_rest hwf t hs⟩⟩
 
 /-- Reindex a `Huffman.Decoded` postcondition along a `PosSpan`. -/
 public theorem decodedAt_of {d : Slice UInt8} (s : PosSpan d) {b b' lens res}
     (h : Huffman.Decoded s.d' s.w b lens res s.a b') :
     DecodedAt (BitPos.of d s.c b) (BitPos.of d s.c' b') lens res := by
-  refine ⟨by rw [s.hc.2, h.hi, s.hw.2], h.wf, h.okMono, fun hwf t ht => ?_, fun hwf hn => ?_⟩
-  · have hok :=
-      h.decodeOk hwf t
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using ht)
-    exact
-      ⟨hok.1, hok.2.1, by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-          s.hc.2] using hok.2.2⟩
-  · exact
-      h.decodeErr hwf
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hn)
+  have hst : BitBuf.stream (Window.rest s.d' s.w) b = (BitPos.of d s.c b).stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.wLo, s.wHi]
+  have hst' : BitBuf.stream (Window.rest s.d' s.a) b' = (BitPos.of d s.c' b').stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.c'Lo, s.c'Hi]
+  refine
+    ⟨by rw [s.c'Hi, h.hi, s.wHi], h.wf, h.okMono, fun hwf t ht =>
+      (h.decodeOk hwf t (by rwa [hst])).1, fun hwf t ht => (h.decodeOk hwf t (by rwa [hst])).2.1,
+      fun hwf t ht => by
+      rw [← hst']
+      exact (h.decodeOk hwf t (by rwa [hst])).2.2, fun hwf hn => (h.decodeErr hwf (by rwa [hst])).1,
+      fun hwf hn => (h.decodeErr hwf (by rwa [hst])).2⟩
 
 /-- `TookAt p q n res` says reading `n` bits advances bit position `p` to `q`, returning `res`
 on sufficient input or setting `q.buf.ok = false` and `res = 0` on short input.
@@ -2460,143 +2511,154 @@ public structure TookAt {d : Slice UInt8} (p q : BitPos d) (n res : Nat) : Prop 
   hi : q.win.hi = p.win.hi
   /-- bit-buffer well-formedness is preserved -/
   wf : p.buf.Wf → q.buf.Wf
-  /-- when at least `n` bits remain, `ok` is preserved and `res` holds those `n` bits -/
-  takeOk :
-    p.buf.Wf →
-      n ≤ p.stream.length →
-      q.buf.ok = p.buf.ok ∧ BitBuf.toBits res n = p.stream.take n ∧ q.stream = p.stream.drop n
-  /-- when fewer than `n` bits remain, `ok` becomes false, `res = 0`, and the stream stays -/
-  takeShort :
-    p.buf.Wf →
-      p.stream.length < n → q.buf.ok = false ∧ res = 0 ∧ q.win.lo = q.win.hi ∧ q.stream = p.stream
+  /-- when at least `n` bits remain, `ok` is preserved -/
+  takeOk_ok : p.buf.Wf → n ≤ p.stream.length → q.buf.ok = p.buf.ok
+  /-- when at least `n` bits remain, `res` holds those `n` bits -/
+  takeOk_bits : p.buf.Wf → n ≤ p.stream.length → BitBuf.toBits res n = p.stream.take n
+  /-- when at least `n` bits remain, the remaining stream drops `n` bits -/
+  takeOk_stream : p.buf.Wf → n ≤ p.stream.length → q.stream = p.stream.drop n
+  /-- when fewer than `n` bits remain, `ok` becomes false -/
+  takeShort_ok : p.buf.Wf → p.stream.length < n → q.buf.ok = false
+  /-- when fewer than `n` bits remain, `res = 0` -/
+  takeShort_val : p.buf.Wf → p.stream.length < n → res = 0
+  /-- when fewer than `n` bits remain, the cursor reaches its upper bound -/
+  takeShort_lo : p.buf.Wf → p.stream.length < n → q.win.lo = q.win.hi
+  /-- when fewer than `n` bits remain, the stream is unchanged -/
+  takeShort_stream : p.buf.Wf → p.stream.length < n → q.stream = p.stream
 
 /-- Reindex a `BitBuf.Took` postcondition along a `PosSpan`. -/
 public theorem tookAt_of {d : Slice UInt8} (s : PosSpan d) {b b' n res}
     (h : BitBuf.Took s.d' s.w b n res s.a b') :
     TookAt (BitPos.of d s.c b) (BitPos.of d s.c' b') n res := by
-  refine ⟨h.okMono, by rw [s.hc.2, h.hi, s.hw.2], h.wf, fun hwf hle => ?_, fun hwf hlt => ?_⟩
-  · have hok :=
-      h.takeOk hwf
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hle)
-    exact
-      ⟨hok.1, by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hok.2.1,
-        by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-          s.hc.2] using hok.2.2⟩
-  · have hsh :=
-      h.takeShort hwf
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hlt)
-    exact
-      ⟨hsh.1, hsh.2.1, by rw [s.hc.1, s.hc.2, hsh.2.2.1], by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-          s.hc.2] using hsh.2.2.2⟩
+  have hst : BitBuf.stream (Window.rest s.d' s.w) b = (BitPos.of d s.c b).stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.wLo, s.wHi]
+  have hst' : BitBuf.stream (Window.rest s.d' s.a) b' = (BitPos.of d s.c' b').stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.c'Lo, s.c'Hi]
+  refine
+    ⟨h.okMono, by rw [s.c'Hi, h.hi, s.wHi], h.wf, fun hwf hle => (h.takeOk hwf (by rwa [hst])).1,
+      fun hwf hle => by
+      rw [← hst]
+      exact (h.takeOk hwf (by rwa [hst])).2.1, fun hwf hle => by
+      rw [← hst, ← hst']
+      exact (h.takeOk hwf (by rwa [hst])).2.2, fun hwf hlt => (h.takeShort hwf (by rwa [hst])).1,
+      fun hwf hlt => (h.takeShort hwf (by rwa [hst])).2.1, fun hwf hlt => by
+      obtain ⟨_, _, hrest⟩ := h.takeShort hwf (by rwa [hst])
+      rw [s.c'Lo, s.c'Hi]
+      exact hrest.1, fun hwf hlt => by
+      obtain ⟨_, _, hrest⟩ := h.takeShort hwf (by rwa [hst])
+      rw [← hst, ← hst']
+      exact hrest.2⟩
 
 /-- `TookAt` matches `Spec.readBits` when at least `n` bits remain. -/
-public theorem TookAt.readBits {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
-    (h : p.buf.Wf ∧ v < 2 ^ n ∧ n ≤ p.stream.length) :
+public theorem TookAt.readBits {d n v} {p q : BitPos d} (ht : TookAt p q n v) (hwf : p.buf.Wf)
+    (hv : v < 2 ^ n) (hle : n ≤ p.stream.length) :
     Spec.readBits n p.stream = some ⟨v, q.stream⟩ := by
-  obtain ⟨_, htake, hdrop⟩ := ht.takeOk h.1 h.2.2
-  rw [readBits_of_toBits n _ v h.2.2 h.2.1 htake, hdrop]
+  rw [readBits_of_toBits n _ v hle hv (ht.takeOk_bits hwf hle), ht.takeOk_stream hwf hle]
 
 /-- `TookAt` with `q.buf.ok = true` implies at least `n` bits remained and matches `Spec.readBits`. -/
-public theorem TookAt.readBits_of_ok {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
-    (h : p.buf.Wf ∧ v < 2 ^ n ∧ q.buf.ok = true) :
-    Spec.readBits n p.stream = some ⟨v, q.stream⟩ := by
+public theorem TookAt.readBits_of_ok {d n v} {p q : BitPos d} (ht : TookAt p q n v) (hwf : p.buf.Wf)
+    (hv : v < 2 ^ n) (hok : q.buf.ok = true) : Spec.readBits n p.stream = some ⟨v, q.stream⟩ := by
   rcases Nat.lt_or_ge p.stream.length n with hlt | hle
-  · have hf := (ht.takeShort h.1 hlt).1
-    rw [hf] at h
-    exact absurd h.2.2 (by decide)
-  · exact ht.readBits ⟨h.1, h.2.1, hle⟩
+  · rw [ht.takeShort_ok hwf hlt] at hok
+    exact absurd hok (by decide)
+  · exact ht.readBits hwf hv hle
 
 /-- `TookAt` with a nonzero result implies at least `n` bits remained. -/
-public theorem TookAt.le_of_ne_zero {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
-    (hwf : p.buf.Wf) (hne : v ≠ 0) : n ≤ p.stream.length := by
+private theorem TookAt.le_of_ne_zero {d n v} {p q : BitPos d} (ht : TookAt p q n v) (hwf : p.buf.Wf)
+    (hne : v ≠ 0) : n ≤ p.stream.length := by
   rcases Nat.lt_or_ge p.stream.length n with hlt | hle
-  · exact absurd (ht.takeShort hwf hlt).2.1 hne
+  · exact absurd (ht.takeShort_val hwf hlt) hne
   · exact hle
 
 /-- `TookAt` preserves `ok = false`. -/
-public theorem TookAt.ok_false {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
+public theorem TookAt.ok_false {d n v} {p q : BitPos d} (ht : TookAt p q n v)
     (hf : p.buf.ok = false) : q.buf.ok = false :=
   Bool.eq_false_iff.mpr fun h => by
     rw [ht.okMono h] at hf
     cases hf
 
 /-- `TookAt` matches `Spec.readExtra` when at least `extra` bits remain. -/
-public theorem TookAt.readExtra {d} {p q : BitPos d} {base extra v} (ht : TookAt p q extra v)
-    (h : p.buf.Wf ∧ v < 2 ^ extra ∧ extra ≤ p.stream.length) :
+public theorem TookAt.readExtra {d base extra v} {p q : BitPos d} (ht : TookAt p q extra v)
+    (hwf : p.buf.Wf) (hv : v < 2 ^ extra) (hle : extra ≤ p.stream.length) :
     Spec.readExtra base extra p.stream = some ⟨base + v, q.stream⟩ := by
-  simp only [Spec.readExtra, ht.readBits h, Option.map_some]
+  simp only [Spec.readExtra, ht.readBits hwf hv hle, Option.map_some]
 
 /-- `TookAt` with `q.buf.ok = true` matches `Spec.readExtra`. -/
-public theorem TookAt.readExtra_of_ok {d} {p q : BitPos d} {base extra v} (ht : TookAt p q extra v)
-    (h : p.buf.Wf ∧ v < 2 ^ extra ∧ q.buf.ok = true) :
+private theorem TookAt.readExtra_of_ok {d base extra v} {p q : BitPos d} (ht : TookAt p q extra v)
+    (hwf : p.buf.Wf) (hv : v < 2 ^ extra) (hok : q.buf.ok = true) :
     Spec.readExtra base extra p.stream = some ⟨base + v, q.stream⟩ := by
-  simp only [Spec.readExtra, ht.readBits_of_ok h, Option.map_some]
+  simp only [Spec.readExtra, ht.readBits_of_ok hwf hv hok, Option.map_some]
+
+/-- Valid bit-buffer precondition at a bit position `p`. This is proof-only evidence. -/
+private structure BufOk {d : Slice UInt8} (p : BitPos d) : Prop where
+  /-- bit buffer is well-formed -/
+  wf : p.buf.Wf
+  /-- bit buffer has not signaled an error -/
+  ok : p.buf.ok = true
 
 /-- When `Spec.readExtra` succeeds on a valid bit buffer, `TookAt` preserves `ok` and matches `r`. -/
-public theorem TookAt.readExtra_of_some {d} {p q : BitPos d} {base extra v r}
-    (ht : TookAt p q extra v) (h : p.buf.Wf ∧ p.buf.ok = true ∧ v < 2 ^ extra)
+private theorem TookAt.readExtra_of_some {d base extra v r} {p q : BitPos d}
+    (ht : TookAt p q extra v) (hp : BufOk p) (hv : v < 2 ^ extra)
     (hr : Spec.readExtra base extra p.stream = some r) :
     q.buf.ok = true ∧ r = ⟨base + v, q.stream⟩ := by
   rcases Nat.lt_or_ge p.stream.length extra with hlt | hle
   · rw [(readExtra_eq_none_iff (base := base) (extra := extra)).mpr hlt] at hr
     cases hr
-  · have hex := ht.readExtra (base := base) ⟨h.1, h.2.2, hle⟩
-    have hok := (ht.takeOk h.1 hle).1
+  · have hex := ht.readExtra (base := base) hp.wf hv hle
+    have hok := ht.takeOk_ok hp.wf hle
     rw [hex] at hr
     cases hr
-    exact ⟨by rw [hok, h.2.1], rfl⟩
+    exact ⟨by rw [hok, hp.ok], rfl⟩
 
 /-- `TookAt` of 8 bits matches `Spec.readBytes 1` when at least 8 bits remain. -/
-public theorem TookAt.readBytes_one {d} {p q : BitPos d} {v} (ht : TookAt p q 8 v)
-    (h : p.buf.Wf ∧ v < 2 ^ 8 ∧ 8 ≤ p.stream.length) :
+private theorem TookAt.readBytes_one {d v} {p q : BitPos d} (ht : TookAt p q 8 v) (hwf : p.buf.Wf)
+    (hv : v < 2 ^ 8) (hle : 8 ≤ p.stream.length) :
     Spec.readBytes 1 p.stream = some ⟨[UInt8.ofNat v], q.stream⟩ := by
-  simp [Spec.readBytes, ht.readBits h]
+  simp [Spec.readBytes, ht.readBits hwf hv hle]
 
 /-- Uniformly step `Spec.readBits` over `p.stream ++ more` when either `more = []` or enough bits
 already lie in `p.stream`. -/
-public theorem TookAt.readBits_cases_append {d} {p q : BitPos d} {n v} (ht : TookAt p q n v)
-    {more : List Bool} (h : p.buf.Wf ∧ v < 2 ^ n ∧ (more = [] ∨ n ≤ p.stream.length)) :
+private theorem TookAt.readBits_cases_append {d n v more} {p q : BitPos d} (ht : TookAt p q n v)
+    (hwf : p.buf.Wf) (hv : v < 2 ^ n) (hmode : more = [] ∨ n ≤ p.stream.length) :
     Spec.readBits n (p.stream ++ more) = none ∨
       (Spec.readBits n (p.stream ++ more) = some ⟨v, q.stream ++ more⟩ ∧
         q.buf.ok = p.buf.ok ∧ q.stream.length + n = p.stream.length) := by
   rcases Nat.lt_or_ge p.stream.length n with hlt | hle
-  · rcases h.2.2 with rfl | hge
+  · rcases hmode with rfl | hge
     · exact Or.inl (by simpa using (readBits_eq_none_iff n p.stream).mpr hlt)
     · omega
-  · have hr := ht.readBits ⟨h.1, h.2.1, hle⟩
+  · have hr := ht.readBits hwf hv hle
     have hl := readBits_rest_length n _ hr
-    exact Or.inr ⟨readBits_append n hr, (ht.takeOk h.1 hle).1, hl⟩
+    exact Or.inr ⟨readBits_append n hr, ht.takeOk_ok hwf hle, hl⟩
 
 /-- Uniformly step `Spec.readExtra` over `p.stream ++ more` when either `more = []` or enough bits
 already lie in `p.stream`. -/
-public theorem TookAt.readExtra_cases_append {d} {p q : BitPos d} {base extra v}
-    (ht : TookAt p q extra v) {more : List Bool}
-    (h : p.buf.Wf ∧ v < 2 ^ extra ∧ (more = [] ∨ extra ≤ p.stream.length)) :
+private theorem TookAt.readExtra_cases_append {d base extra v more} {p q : BitPos d}
+    (ht : TookAt p q extra v) (hwf : p.buf.Wf) (hv : v < 2 ^ extra)
+    (hmode : more = [] ∨ extra ≤ p.stream.length) :
     Spec.readExtra base extra (p.stream ++ more) = none ∨
       (Spec.readExtra base extra (p.stream ++ more) = some ⟨base + v, q.stream ++ more⟩ ∧
         q.buf.ok = p.buf.ok ∧ q.stream.length + extra = p.stream.length) := by
-  rcases ht.readBits_cases_append h with hnone | ⟨hr, hok, hl⟩
+  rcases ht.readBits_cases_append hwf hv hmode with hnone | ⟨hr, hok, hl⟩
   · exact Or.inl (by simp [Spec.readExtra, hnone])
   · exact Or.inr ⟨by simp [Spec.readExtra, hr], hok, hl⟩
 
 /-- Uniformly step `Spec.decodeSymbol` over `p.stream ++ more` when either `more = []` or at least
 15 bits already lie in `p.stream`. -/
-public theorem DecodedAt.decode_cases_append {d} {p q : BitPos d} {lens res}
-    (hd : DecodedAt p q lens res) {more : List Bool}
-    (h : p.buf.Wf ∧ (more = [] ∨ 15 ≤ p.stream.length)) :
+private theorem DecodedAt.decode_cases_append {d lens res more} {p q : BitPos d}
+    (hd : DecodedAt p q lens res) (hwf : p.buf.Wf) (hmode : more = [] ∨ 15 ≤ p.stream.length) :
     Spec.decodeSymbol lens (p.stream ++ more) = none ∨
       (Spec.decodeSymbol lens (p.stream ++ more) = some ⟨res, q.stream ++ more⟩ ∧
         q.buf.ok = p.buf.ok ∧ p.stream.length ≤ q.stream.length + 15) := by
   cases hs : Spec.decodeSymbol lens p.stream with
   | none =>
-    rcases h.2 with rfl | h15
+    rcases hmode with rfl | h15
     · exact Or.inl (by simpa using hs)
     · exact Or.inl (decodeSymbol_none_append more h15 hs)
   | some t =>
-    obtain ⟨hok, hval, hrest⟩ := hd.decodeOk h.1 t hs
+    have hok := hd.decodeOk_ok hwf t hs
+    have hval := hd.decodeOk_val hwf t hs
+    have hrest := hd.decodeOk_rest hwf t hs
     have hbd := decodeSymbol_len_bounds hs
     refine
       Or.inr
@@ -2649,12 +2711,18 @@ public structure RepeatedAt {d : Slice UInt8} (p q : BitPos d) (sym rep : Nat) :
   wf : p.buf.Wf → q.buf.Wf
   /-- `ok = true` after reading implies `ok = true` before -/
   okMono : q.buf.ok = true → p.buf.ok = true
-  /-- when `Spec.readExtra` succeeds, `ok` is preserved, `rep = r.value`, and `q.stream = r.rest` -/
-  repOk :
+  /-- when `Spec.readExtra` succeeds, `ok` is preserved -/
+  repOk_ok :
     p.buf.Wf →
-      ∀ r,
-        Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = some r →
-          q.buf.ok = p.buf.ok ∧ rep = r.value ∧ q.stream = r.rest
+      ∀ r, Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = some r → q.buf.ok = p.buf.ok
+  /-- when `Spec.readExtra` succeeds, `rep = r.value` -/
+  repOk_val :
+    p.buf.Wf →
+      ∀ r, Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = some r → rep = r.value
+  /-- when `Spec.readExtra` succeeds, `q.stream = r.rest` -/
+  repOk_rest :
+    p.buf.Wf →
+      ∀ r, Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = some r → q.stream = r.rest
   /-- when `Spec.readExtra` fails, `q.buf.ok = false` -/
   repErr :
     p.buf.Wf → Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = none → q.buf.ok = false
@@ -2665,21 +2733,38 @@ public theorem repeatedAt_of_took {d} {p q : BitPos d} {sym v} (hv : v < 2 ^ rep
   have hmax : 2 ^ repeatBits sym ≤ 128 :=
     Nat.pow_le_pow_right (by decide) (repeatBits_le (sym := sym))
   have hbc := repeatBase_cases (sym := sym)
-  refine ⟨by omega, by omega, htk.hi, htk.wf, htk.okMono, fun hwf r hr => ?_, fun hwf hn => ?_⟩
-  · rcases Nat.lt_or_ge p.stream.length (repeatBits sym) with hlt | hle
+  have hstep :
+    ∀ (hwf : p.buf.Wf) r,
+      Spec.readExtra (repeatBase sym) (repeatBits sym) p.stream = some r →
+        repeatBits sym ≤ p.stream.length ∧ r = ⟨repeatBase sym + v, q.stream⟩ := by
+    intro hwf r hr
+    rcases Nat.lt_or_ge p.stream.length (repeatBits sym) with hlt | hle
     · rw [(readExtra_eq_none_iff (base := repeatBase sym) (extra := repeatBits sym)).mpr hlt] at hr
       cases hr
-    · have hexr := htk.readExtra (base := repeatBase sym) ⟨hwf, hv, hle⟩
+    · have hexr := htk.readExtra (base := repeatBase sym) hwf hv hle
       rw [hexr] at hr
       cases hr
-      exact ⟨(htk.takeOk hwf hle).1, rfl, rfl⟩
-  · rw [readExtra_eq_none_iff] at hn
-    exact (htk.takeShort hwf hn).1
+      exact ⟨hle, rfl⟩
+  refine
+    ⟨by omega, by omega, htk.hi, htk.wf, htk.okMono, fun hwf r hr =>
+      htk.takeOk_ok hwf (hstep hwf r hr).1, fun hwf r hr => by rw [(hstep hwf r hr).2],
+      fun hwf r hr => by rw [(hstep hwf r hr).2], fun hwf hn =>
+      htk.takeShort_ok hwf ((readExtra_eq_none_iff).mp hn)⟩
+
+end Millipede.Examples.Deflate
+
+end
+
+public section
+
+namespace Millipede.Examples.Deflate
+
+open Millipede Millipede.Lib
 
 /-- Per-code-length-table agreement in `ReadLengthsInv` while the loop is still running.
 This is proof-only evidence. -/
-public structure ReadLengthsRun {d : Slice UInt8} (p0 p' : BitPos d) (cl : List Nat) (total i : Nat)
-    (lens' : Arr UInt8 320) : Prop where
+private structure ReadLengthsRun {d : Slice UInt8} (p0 p' : BitPos d) (cl : List Nat)
+    (total i : Nat) (lens' : Arr UInt8 320) : Prop where
   /-- window upper bound stays unchanged -/
   hi : p'.win.hi = p0.win.hi
   /-- well-formedness is preserved -/
@@ -2688,14 +2773,15 @@ public structure ReadLengthsRun {d : Slice UInt8} (p0 p' : BitPos d) (cl : List 
   okMono : p'.buf.ok = true → p0.buf.ok = true
   /-- `ok = false` before implies `ok = false` after -/
   okFalse : p0.buf.Wf → p0.buf.ok = false → p'.buf.ok = false
+  /-- when `p'.buf.ok = true`, the remaining stream does not grow -/
+  okLenLe : p0.buf.Wf → p0.buf.ok = true → p'.buf.ok = true → p'.stream.length ≤ p0.stream.length
   /-- when `p'.buf.ok = true`, the remaining spec matches from `p'` -/
-  okEq :
+  okEval :
     p0.buf.Wf →
       p0.buf.ok = true →
       p'.buf.ok = true →
-      p'.stream.length ≤ p0.stream.length ∧
-        Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream =
-          Spec.readLengths cl total (p'.stream.length + 1) (rawLens lens' i) p'.stream
+      Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream =
+        Spec.readLengths cl total (p'.stream.length + 1) (rawLens lens' i) p'.stream
   /-- when `p'.buf.ok = false`, the spec returns `none` -/
   errEq :
     p0.buf.Wf →
@@ -2704,7 +2790,7 @@ public structure ReadLengthsRun {d : Slice UInt8} (p0 p' : BitPos d) (cl : List 
 
 /-- Per-code-length-table agreement in `ReadLengthsInv` after an early `false` return.
 This is proof-only evidence. -/
-public structure ReadLengthsFail {d : Slice UInt8} (p0 p' : BitPos d) (cl : List Nat)
+private structure ReadLengthsFail {d : Slice UInt8} (p0 p' : BitPos d) (cl : List Nat)
     (total : Nat) : Prop where
   /-- window upper bound stays unchanged -/
   hi : p'.win.hi = p0.win.hi
@@ -2720,7 +2806,7 @@ public structure ReadLengthsFail {d : Slice UInt8} (p0 p' : BitPos d) (cl : List
       p0.buf.ok = false ∨ Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = none
 
 /-- Running-state payload of `ReadLengthsInvBody`. This is proof-only evidence. -/
-public structure ReadLengthsRunning (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
+private structure ReadLengthsRunning (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
     (total step i : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) : Prop where
   /-- written count does not exceed `total` -/
   iLe : i ≤ total
@@ -2733,7 +2819,7 @@ public structure ReadLengthsRunning (d : Slice UInt8) (c : Window 0 d.len) (b : 
     ∀ cl, Models k.dist cl → ReadLengthsRun (BitPos.of d c b) (BitPos.of d c' b') cl total i k'.lens
 
 /-- Structured body of `ReadLengthsInv`. This is proof-only evidence. -/
-public structure ReadLengthsInvBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
+private structure ReadLengthsInvBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
     (total step i : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) (res : Option Bool) :
     Prop where
   /-- length table unchanged -/
@@ -2744,12 +2830,13 @@ public structure ReadLengthsInvBody (d : Slice UInt8) (c : Window 0 d.len) (b : 
   dist : k'.dist = k.dist
   /-- running state when no early return has fired -/
   onNone : res = none → ReadLengthsRunning d c b k total step i c' b' k'
-  /-- failed state when an early return fired -/
-  onSome :
+  /-- any early return value is `false` -/
+  onSome_false : ∀ r, res = some r → r = false
+  /-- early return establishes `ReadLengthsFail` for every modeled code-length table -/
+  onSome_fail :
     ∀ r,
       res = some r →
-        r = false ∧
-          ∀ cl, Models k.dist cl → ReadLengthsFail (BitPos.of d c b) (BitPos.of d c' b') cl total
+        ∀ cl, Models k.dist cl → ReadLengthsFail (BitPos.of d c b) (BitPos.of d c' b') cl total
 
 @[irreducible]
 public def ReadLengthsInv (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
@@ -2766,25 +2853,25 @@ public theorem readLengths_skip {d c b k total step i c' b' k' r}
     (h : ReadLengthsInv d c b k total step i c' b' k' (some r)) :
     ReadLengthsInv d c b k total (step + 1) i c' b' k' (some r) := by
   rw [ReadLengthsInv] at h ⊢
-  exact ⟨h.lenTab, h.distTab, h.dist, (fun hr => by cases hr), h.onSome⟩
+  exact ⟨h.lenTab, h.distTab, h.dist, (fun hr => by cases hr), h.onSome_false, h.onSome_fail⟩
 
 public theorem readLengths_base {d : Slice UInt8} {c : Window 0 d.len} {b : BitBuf} {k : Codes}
     {total : Nat} : ReadLengthsInv d c b k total 0 0 c.start b k none := by
   rw [ReadLengthsInv]
-  refine ⟨rfl, rfl, rfl, fun _ => ?_, fun _ h => by cases h⟩
+  refine ⟨rfl, rfl, rfl, fun _ => ?_, (fun _ h => by cases h), fun _ h => by cases h⟩
   refine
     ⟨Nat.zero_le _, fun _ => Nat.zero_le _, fun _ _ h => absurd h (Nat.not_lt_zero _), fun cl _ =>
-      ⟨Window.start_hi c, id, id, fun _ hf => hf, fun _ _ _ => ?_, fun _ hb0 hf => by
+      ⟨Window.start_hi c, id, id, fun _ hf => hf, fun _ _ _ => Nat.le_refl _, fun _ _ _ => by
+        simp only [rawLens, List.range_zero, List.map_nil]
+        rfl, fun _ hb0 hf => by
         rw [hb0] at hf
         cases hf⟩⟩
-  simp only [rawLens, List.range_zero, List.map_nil]
-  exact ⟨Nat.le_refl _, rfl⟩
 
 public theorem readLengths_break {d c b k total step i c' b' k' res}
     (h : ReadLengthsInv d c b k total step i c' b' k' res) (hdone : total ≤ i ∨ total ≤ step) :
     ReadLengthsInv d c b k total 320 i c' b' k' res := by
   rw [ReadLengthsInv] at h ⊢
-  refine ⟨h.lenTab, h.distTab, h.dist, fun hr => ?_, h.onSome⟩
+  refine ⟨h.lenTab, h.distTab, h.dist, fun hr => ?_, h.onSome_false, h.onSome_fail⟩
   have hrun := h.onNone hr
   have hi_le := hrun.iLe
   have hieq : i = total := by
@@ -2796,37 +2883,43 @@ public theorem readLengths_break {d c b k total step i c' b' k' res}
       · omega
   exact ⟨hrun.iLe, fun hlt => absurd hieq (by omega), hrun.lt16, hrun.spec⟩
 
+/-- Per-table failure frame for `readLengths_step_fail`. This is proof-only evidence. -/
+private structure ReadLengthsFailFrame {d : Slice UInt8} (p' p'' : BitPos d) (cl : List Nat)
+    (total i : Nat) (lens' : Arr UInt8 320) : Prop where
+  /-- window upper bound stays unchanged -/
+  hi : p''.win.hi = p'.win.hi
+  /-- well-formedness is preserved -/
+  wf : p'.buf.Wf → p''.buf.Wf
+  /-- `ok = true` after implies `ok = true` before -/
+  okMono : p''.buf.ok = true → p'.buf.ok = true
+  /-- spec returns `none` from `p'` -/
+  isNone :
+    p'.buf.Wf →
+      p'.buf.ok = true →
+      Spec.readLengths cl total (p'.stream.length + 1) (rawLens lens' i) p'.stream = none
+
 /-- Shared failure-exit builder for `Inflate.readLengths`. -/
 private theorem readLengths_step_fail {d c b k total step i c' b' k' c'' b''}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
     (hframe :
       ∀ cl,
         Models k.dist cl →
-          c''.hi = c'.hi ∧
-            (b'.Wf → b''.Wf) ∧
-            (b''.ok = true → b'.ok = true) ∧
-            (b'.Wf →
-              b'.ok = true →
-              Spec.readLengths cl total ((BitPos.of d c' b').stream.length + 1) (rawLens k'.lens i)
-                  (BitPos.of d c' b').stream =
-                none)) :
+          ReadLengthsFailFrame (BitPos.of d c' b') (BitPos.of d c'' b'') cl total i k'.lens) :
     ReadLengthsInv d c b k total 320 i c'' b'' k' (some false) := by
   rw [ReadLengthsInv] at hinv ⊢
   have hrun := hinv.onNone rfl
-  refine ⟨hinv.lenTab, hinv.distTab, hinv.dist, (fun h0 => by cases h0), fun r hr => ?_⟩
+  refine
+    ⟨hinv.lenTab, hinv.distTab, hinv.dist, (fun h0 => by cases h0), fun r hr => by
+      cases hr
+      rfl, fun r hr cl hm => ?_⟩
   cases hr
-  refine ⟨rfl, fun cl hm => ?_⟩
   have hf := hframe cl hm
-  have hhi := hf.1
-  have hwf := hf.2.1
-  have hmono := hf.2.2.1
-  have hnone := hf.2.2.2
   have hs := hrun.spec cl hm
   refine
-    ⟨hhi.trans hs.hi, fun hw => hwf (hs.wf hw), fun ho => hs.okMono (hmono ho),
+    ⟨hf.hi.trans hs.hi, fun hw => hf.wf (hs.wf hw), fun ho => hs.okMono (hf.okMono ho),
       (fun _ hf0 =>
         Bool.eq_false_iff.mpr fun h2 => by
-          have := hs.okMono (hmono h2)
+          have := hs.okMono (hf.okMono h2)
           rw [hf0] at this
           cases this),
       fun hw => ?_⟩
@@ -2834,15 +2927,42 @@ private theorem readLengths_step_fail {d c b k total step i c' b' k' c'' b''}
   · right
     cases hb1 : b'.ok
     · exact hs.errEq hw hb0 hb1
-    · rw [(hs.okEq hw hb0 hb1).2]
-      exact hnone (hs.wf hw) hb1
+    · rw [hs.okEval hw hb0 hb1]
+      exact hf.isNone (hs.wf hw) hb1
   · exact Or.inl (Bool.eq_false_iff.mpr hb0)
+
+/-- Decoded symbol step in `Inflate.readLengths`. This is proof-only evidence. -/
+public structure ReadLengthsDecStep {d : Slice UInt8} {lo hi : Nat} (c' c'' : Window lo hi)
+    (b' b'' : BitBuf) (k' : Codes) (total i sym : Nat) : Prop where
+  /-- loop index is below `total` -/
+  ltTotal : i < total
+  /-- symbol decode from `c', b'` to `c'', b''` -/
+  dec : ∀ cl, Models k'.dist cl → DecodedAt (BitPos.of d c' b') (BitPos.of d c'' b'') cl sym
+
+/-- Literal code-length step payload for `readLengths_step_lit`. This is proof-only evidence. -/
+public structure ReadLengthsLit (total sym : Nat) (b'' : BitBuf) (v : UInt8) : Prop where
+  /-- `total` fits in the 320-entry length buffer -/
+  totalLe : total ≤ 320
+  /-- bit buffer stayed `ok` after decoding -/
+  ok : b''.ok = true
+  /-- decoded length symbol is a literal (`< 16`) -/
+  symLt : sym < 16
+  /-- stored byte equals `sym` -/
+  valEq : v.toNat = sym
+
+/-- Invalid repeat-previous-at-zero payload for `readLengths_step_zeroErr`.
+This is proof-only evidence. -/
+public structure ReadLengthsZeroErr (i sym : Nat) (b'' : BitBuf) : Prop where
+  /-- bit buffer stayed `ok` after decoding -/
+  ok : b''.ok = true
+  /-- decoded symbol is `16` -/
+  symEq : sym = 16
+  /-- no previous code length exists (`i = 0`) -/
+  iZero : i = 0
 
 public theorem readLengths_step_decErr {d c b k total step i c' b' k' c'' b'' sym}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
-    (hstep :
-      i < total ∧
-        ∀ cl, Models k'.dist cl → DecodedAt (BitPos.of d c' b') (BitPos.of d c'' b'') cl sym)
+    (hstep : ReadLengthsDecStep (d := d) c' c'' b' b'' k' total i sym)
     (herr : b''.ok = false ∨ sym > 18) :
     ReadLengthsInv d c b k total 320 i c'' b'' k' (some false) := by
   have hdist : k'.dist = k.dist := by
@@ -2851,130 +2971,116 @@ public theorem readLengths_step_decErr {d c b k total step i c' b' k' c'' b'' sy
     exact h.dist
   refine readLengths_step_fail hinv fun cl hm => ?_
   have hd :=
-    hstep.2 cl
+    hstep.dec cl
       (by
         rw [hdist]
         exact hm)
   refine ⟨hd.hi, hd.wf, hd.okMono, fun hw hb1 => ?_⟩
   have hnot : ¬total ≤ (rawLens k'.lens i).length := by
     simp [rawLens]
-    exact hstep.1
+    exact hstep.ltTotal
   rw [Spec.readLengths]
   simp only [hnot, reduceIte, Option.bind_eq_bind]
   cases hds : Spec.decodeSymbol cl (BitPos.of d c' b').stream with
   | none => rfl
   | some t =>
-    have hok_t := hd.decodeOk hw t hds
     rcases herr with hbf | hsgt
-    · rw [hok_t.1, hb1] at hbf
+    · rw [hd.decodeOk_ok hw t hds, hb1] at hbf
       cases hbf
-    · simp [show ¬t.value < 16 by omega, show t.value ≠ 16 by omega, show t.value ≠ 17 by omega,
+    · have hval := hd.decodeOk_val hw t hds
+      simp [show ¬t.value < 16 by omega, show t.value ≠ 16 by omega, show t.value ≠ 17 by omega,
         show t.value ≠ 18 by omega]
 
 public theorem readLengths_step_lit {d c b k total step i c' b' k' c'' b'' sym v}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
-    (hstep :
-      i < total ∧
-        ∀ cl, Models k'.dist cl → DecodedAt (BitPos.of d c' b') (BitPos.of d c'' b'') cl sym)
-    (hlit : total ≤ 320 ∧ b''.ok = true ∧ sym < 16 ∧ v.toNat = sym) :
+    (hstep : ReadLengthsDecStep (d := d) c' c'' b' b'' k' total i sym)
+    (hlit : ReadLengthsLit total sym b'' v) :
     ReadLengthsInv d c b k total (step + 1) (i + 1) c'' b''
       { k' with
         lens :=
           k'.lens.set i v
             (by
-              have := hstep.1
+              have := hstep.ltTotal
+              have := hlit.totalLe
               omega) }
       none := by
   rw [ReadLengthsInv] at hinv ⊢
-  have ht := hlit.1
-  have hb2 := hlit.2.1
-  have hgood := hlit.2.2.1
-  have hv := hlit.2.2.2
+  have ht := hlit.totalLe
+  have hb2 := hlit.ok
   have hrun := hinv.onNone rfl
-  have hi := hstep.1
-  refine ⟨hinv.lenTab, hinv.distTab, hinv.dist, fun _ => ?_, fun _ h0 => by cases h0⟩
+  have hi := hstep.ltTotal
+  refine
+    ⟨hinv.lenTab, hinv.distTab, hinv.dist, fun _ => ?_, (fun _ h0 => by cases h0), fun _ h0 => by
+      cases h0⟩
   refine
     ⟨by omega, fun _ => by
       have := hrun.stepLe hi
       omega, fun j hj hlt => ?_, fun cl hm => ?_⟩
   · by_cases heq : j = i
     · subst heq
-      simp [Vector.getElem_set_self, hv, hgood]
+      simp [Vector.getElem_set_self, hlit.valEq, hlit.symLt]
     · dsimp only
       rw [Vector.getElem_set_ne (by omega) hj (by omega)]
       exact hrun.lt16 j hj (by omega)
-  · have hd :=
-      hstep.2 cl
-        (by
-          rw [hinv.dist]
-          exact hm)
+  · have hd := hstep.dec cl (by simpa only [hinv.dist] using hm)
     have hs := hrun.spec cl hm
     refine
       ⟨hd.hi.trans hs.hi, fun hw => hd.wf (hs.wf hw), fun ho => hs.okMono (hd.okMono ho),
-        fun _ hf =>
-        absurd (hs.okMono (hd.okMono hb2))
-          (by
-            rw [hf]
-            decide),
-        fun hw hb0 _ => ?_, fun _ _ hf => by
-        rw [hb2] at hf
-        cases hf⟩
-    obtain ⟨hsle, hseq⟩ := hs.okEq hw hb0 (hd.okMono hb2)
-    obtain ⟨hit⟩ := hd.of_ok ⟨hs.wf hw, hb2⟩
-    have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
-    refine
-      ⟨by
-        rw [hit.hrest]
-        omega, ?_⟩
-    rw [hseq]
-    have hnot : ¬total ≤ (rawLens k'.lens i).length := by
-      simp [rawLens]
-      exact hi
-    conv =>
-      lhs
-      rw [Spec.readLengths]
-    have htv : hit.t.value = v.toNat := by
-      have := hit.hval
+        fun _ hf => absurd (hs.okMono (hd.okMono hb2)) (Bool.eq_false_iff.mp hf), fun hw hb0 _ =>
+        ?_, fun hw hb0 _ => ?_, fun _ _ hf => by simp [hb2] at hf⟩
+    · have hsle := hs.okLenLe hw hb0 (hd.okMono hb2)
+      obtain ⟨hit⟩ := hd.of_ok (hs.wf hw) hb2
+      have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
+      rw [hit.hrest]
       omega
-    have hrest := hit.hrest
-    simp only [hnot, reduceIte, Option.bind_eq_bind, hit.hdec, Option.bind_some,
-      show hit.t.value < 16 by omega, reduceIte]
-    rw [htv, ← rawLens_succ (by omega : i < 320), ← hrest]
-    exact
-      (readLengths_fuel_mono cl total (Nat.le_refl _)
-          (by
-            rw [hit.hrest]
-            exact hpos)).symm
+    · have hseq := hs.okEval hw hb0 (hd.okMono hb2)
+      obtain ⟨hit⟩ := hd.of_ok (hs.wf hw) hb2
+      have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
+      have hnot : ¬total ≤ (rawLens k'.lens i).length := by simpa [rawLens] using hi
+      have hgood := hlit.symLt
+      have hv := hlit.valEq
+      have htv : hit.t.value = v.toNat := by
+        have := hit.hval
+        omega
+      have hpos' : (BitPos.of d c'' b'').stream.length < (BitPos.of d c' b').stream.length := by
+        rw [hit.hrest]
+        exact hpos
+      rw [hseq]
+      conv =>
+        lhs
+        rw [Spec.readLengths]
+      simp only [hnot, reduceIte, Option.bind_eq_bind, hit.hdec, Option.bind_some,
+        show hit.t.value < 16 by omega, reduceIte]
+      rw [htv, ← rawLens_succ (by omega : i < 320), ← hit.hrest]
+      exact (readLengths_fuel_mono cl total (Nat.le_refl _) hpos').symm
 
 public theorem readLengths_step_zeroErr {d c b k total step i c' b' k' c'' b'' sym}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
-    (hstep :
-      i < total ∧
-        ∀ cl, Models k'.dist cl → DecodedAt (BitPos.of d c' b') (BitPos.of d c'' b'') cl sym)
-    (hbad : b''.ok = true ∧ sym = 16 ∧ i = 0) :
+    (hstep : ReadLengthsDecStep (d := d) c' c'' b' b'' k' total i sym)
+    (hbad : ReadLengthsZeroErr i sym b'') :
     ReadLengthsInv d c b k total 320 i c'' b'' k' (some false) := by
   have hdist : k'.dist = k.dist := by
     have h := hinv
     rw [ReadLengthsInv] at h
     exact h.dist
-  obtain ⟨hb2, h16, hi0⟩ := hbad
   refine readLengths_step_fail hinv fun cl hm => ?_
   have hd :=
-    hstep.2 cl
+    hstep.dec cl
       (by
         rw [hdist]
         exact hm)
   refine ⟨hd.hi, hd.wf, hd.okMono, fun hw _ => ?_⟩
   have hnot : ¬total ≤ (rawLens k'.lens i).length := by
     simp [rawLens]
-    exact hstep.1
+    exact hstep.ltTotal
   rw [Spec.readLengths]
   simp only [hnot, reduceIte, Option.bind_eq_bind]
-  obtain ⟨hit⟩ := hd.of_ok ⟨hw, hb2⟩
+  obtain ⟨hit⟩ := hd.of_ok hw hbad.ok
   have ht16 : hit.t.value = 16 := by
     have := hit.hval
+    have := hbad.symEq
     omega
-  simp [hit.hdec, ht16, hi0, rawLens]
+  simp [hit.hdec, ht16, hbad.iZero, rawLens]
 
 public theorem readLengths_gt_none {cl : List Nat} {total fuel : Nat} {acc : List Nat}
     {bits : List Bool} (hgt : total < acc.length) :
@@ -2982,79 +3088,170 @@ public theorem readLengths_gt_none {cl : List Nat} {total fuel : Nat} {acc : Lis
   simp only [Spec.readLengths, show total ≤ acc.length by omega, reduceIte]
   simp [show acc.length ≠ total by omega]
 
+/-- Index and symbol bounds for a repeat symbol `16..18` in `Spec.readLengths`.
+This is proof-only evidence. -/
+private structure RepeatSymBounds (total i sym : Nat) : Prop where
+  /-- loop index is below `total` -/
+  ltTotal : i < total
+  /-- `total` fits in the 320-entry length buffer -/
+  totalLe : total ≤ 320
+  /-- symbol is at least `16` -/
+  symGe : 16 ≤ sym
+  /-- symbol is at most `18` -/
+  symLe : sym ≤ 18
+  /-- symbol `16` requires a previous entry (`0 < i`) -/
+  pos16 : sym = 16 → 0 < i
+
+/-- Decoded repeat symbol and successful `Spec.readExtra` result. This is proof-only evidence. -/
+private structure RepeatEvalHit (cl : List Nat) (sym : Nat) (bits : List Bool)
+    (t r : Spec.Taken Nat) : Prop where
+  /-- code-length symbol decoded to `t` -/
+  dec : Spec.decodeSymbol cl bits = some t
+  /-- `sym = t.value` -/
+  valEq : sym = t.value
+  /-- extra repeat-count bits decoded to `r` -/
+  extra : Spec.readExtra (repeatBase sym) (repeatBits sym) t.rest = some r
+
+/-- Decoded repeat symbol whose `Spec.readExtra` failed. This is proof-only evidence. -/
+private structure RepeatEvalMiss (cl : List Nat) (sym : Nat) (bits : List Bool)
+    (t : Spec.Taken Nat) : Prop where
+  /-- code-length symbol decoded to `t` -/
+  dec : Spec.decodeSymbol cl bits = some t
+  /-- `sym = t.value` -/
+  valEq : sym = t.value
+  /-- extra repeat-count bits failed -/
+  extraNone : Spec.readExtra (repeatBase sym) (repeatBits sym) t.rest = none
+
 /-- Unfold one repeat-symbol (`16..18`) step of `Spec.readLengths` when `readExtra` returns `r`. -/
 private theorem readLengths_repeat_eval_some {cl lens total i sym val bits t r}
-    (h1 : i < total ∧ total ≤ 320 ∧ 16 ≤ sym ∧ sym ≤ 18 ∧ (sym = 16 → 0 < i))
-    (hval : val = if sym = 16 then (lens[i - 1]'(by omega)).toNat else 0)
-    (h2 :
-      Spec.decodeSymbol cl bits = some t ∧
-        sym = t.value ∧ Spec.readExtra (repeatBase sym) (repeatBits sym) t.rest = some r) :
+    (h1 : RepeatSymBounds total i sym)
+    (hval :
+      val =
+        if sym = 16 then
+          (lens[i - 1]'(by
+                have := h1.ltTotal; have := h1.totalLe; omega)).toNat
+        else 0)
+    (h2 : RepeatEvalHit cl sym bits t r) :
     Spec.readLengths cl total (bits.length + 1) (rawLens lens i) bits =
       Spec.readLengths cl total bits.length (rawLens lens i ++ List.replicate r.value val)
         r.rest := by
+  have hlt := h1.ltTotal
+  have htle := h1.totalLe
+  have h16ge := h1.symGe
+  have h18le := h1.symLe
+  have htv_eq := h2.valEq
   have hnot : ¬total ≤ (rawLens lens i).length := by
     simp [rawLens]
-    exact h1.1
+    exact hlt
   have hn16 : ¬t.value < 16 := by omega
   conv =>
     lhs
     rw [Spec.readLengths]
-  simp only [hnot, reduceIte, Option.bind_eq_bind, h2.1, Option.bind_some, hn16]
+  simp only [hnot, reduceIte, Option.bind_eq_bind, h2.dec, Option.bind_some, hn16]
   rcases show sym = 16 ∨ sym = 17 ∨ sym = 18 by omega with h16 | h17 | h18
-  · have hgl := rawLens_getLast? (lens := lens) (h1.2.2.2.2 h16) (by omega)
+  · have hgl := rawLens_getLast? (lens := lens) (h1.pos16 h16) (by omega)
     have hr' : Spec.readExtra 3 2 t.rest = some r := by
-      simpa [h16, repeatBase, repeatBits] using h2.2.2
+      simpa [h16, repeatBase, repeatBits] using h2.extra
     have hval' : val = (lens[i - 1]'(by omega)).toNat := by simp [hval, h16]
     have htv : t.value = 16 := by omega
     simp [htv, hgl, hr', hval']
   · have hr' : Spec.readExtra 3 3 t.rest = some r := by
-      simpa [h17, repeatBase, repeatBits] using h2.2.2
+      simpa [h17, repeatBase, repeatBits] using h2.extra
     have hval' : val = 0 := by simp [hval, h17]
     have htv : t.value = 17 := by omega
     simp [htv, hr', hval']
   · have hr' : Spec.readExtra 11 7 t.rest = some r := by
-      simpa [h18, repeatBase, repeatBits] using h2.2.2
+      simpa [h18, repeatBase, repeatBits] using h2.extra
     have hval' : val = 0 := by simp [hval, h18]
     have htv : t.value = 18 := by omega
     simp [htv, hr', hval']
 
 /-- Unfold one repeat-symbol (`16..18`) step of `Spec.readLengths` when `readExtra` fails. -/
 private theorem readLengths_repeat_eval_none {cl lens total i sym bits t}
-    (h1 : i < total ∧ total ≤ 320 ∧ 16 ≤ sym ∧ sym ≤ 18 ∧ (sym = 16 → 0 < i))
-    (h2 :
-      Spec.decodeSymbol cl bits = some t ∧
-        sym = t.value ∧ Spec.readExtra (repeatBase sym) (repeatBits sym) t.rest = none) :
+    (h1 : RepeatSymBounds total i sym) (h2 : RepeatEvalMiss cl sym bits t) :
     Spec.readLengths cl total (bits.length + 1) (rawLens lens i) bits = none := by
+  have hlt := h1.ltTotal
+  have htle := h1.totalLe
+  have h16ge := h1.symGe
+  have h18le := h1.symLe
+  have htv_eq := h2.valEq
   have hnot : ¬total ≤ (rawLens lens i).length := by
     simp [rawLens]
-    exact h1.1
+    exact hlt
   have hn16 : ¬t.value < 16 := by omega
   rw [Spec.readLengths]
-  simp only [hnot, reduceIte, Option.bind_eq_bind, h2.1, Option.bind_some, hn16]
+  simp only [hnot, reduceIte, Option.bind_eq_bind, h2.dec, Option.bind_some, hn16]
   rcases show sym = 16 ∨ sym = 17 ∨ sym = 18 by omega with h16 | h17 | h18
-  · have hgl := rawLens_getLast? (lens := lens) (h1.2.2.2.2 h16) (by omega)
+  · have hgl := rawLens_getLast? (lens := lens) (h1.pos16 h16) (by omega)
     have hr' : Spec.readExtra 3 2 t.rest = none := by
-      simpa [h16, repeatBase, repeatBits] using h2.2.2
+      simpa [h16, repeatBase, repeatBits] using h2.extraNone
     have htv : t.value = 16 := by omega
     simp [htv, hgl, hr']
   · have hr' : Spec.readExtra 3 3 t.rest = none := by
-      simpa [h17, repeatBase, repeatBits] using h2.2.2
+      simpa [h17, repeatBase, repeatBits] using h2.extraNone
     have htv : t.value = 17 := by omega
     simp [htv, hr']
   · have hr' : Spec.readExtra 11 7 t.rest = none := by
-      simpa [h18, repeatBase, repeatBits] using h2.2.2
+      simpa [h18, repeatBase, repeatBits] using h2.extraNone
     have htv : t.value = 18 := by omega
     simp [htv, hr']
 
+/-- Decoded repeat symbol (`16..18`) across all modeled code-length tables in `Inflate.readLengths`.
+This is proof-only evidence. -/
+public structure ReadLengthsRepStep {d : Slice UInt8} (c : Window 0 d.len)
+    (c' c'' : Window c.lo c.hi) (b' b'' : BitBuf) (k' : Codes) (total i sym : Nat) : Prop where
+  /-- `total` fits in the 320-entry length buffer -/
+  totalLe : total ≤ 320
+  /-- loop index is below `total` -/
+  ltTotal : i < total
+  /-- symbol decode from `c', b'` to `c'', b''` -/
+  dec :
+    ∀ cl,
+      Models k'.dist cl →
+        DecodedAt (BitPos.of d c' b') (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') cl sym
+  /-- bit buffer stayed `ok` after decoding -/
+  ok : b''.ok = true
+  /-- symbol is at least `16` -/
+  symGe : 16 ≤ sym
+  /-- symbol is at most `18` -/
+  symLe : sym ≤ 18
+  /-- symbol `16` requires a previous entry (`0 < i`) -/
+  pos16 : sym = 16 → 0 < i
+
+/-- Single-table repeat-symbol step for `readLengths_step_repOk_spec`.
+This is proof-only evidence. -/
+private structure ReadLengthsRepSingle {d : Slice UInt8} (c : Window 0 d.len)
+    (c' c'' : Window c.lo c.hi) (b' b'' : BitBuf) (cl : List Nat) (total i sym : Nat) : Prop where
+  /-- `total` fits in the 320-entry length buffer -/
+  totalLe : total ≤ 320
+  /-- loop index is below `total` -/
+  ltTotal : i < total
+  /-- symbol decode for `cl` -/
+  dec :
+    DecodedAt (BitPos.of d (lo := c.lo) (hi := c.hi) c' b')
+      (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') cl sym
+  /-- bit buffer stayed `ok` after decoding -/
+  ok : b''.ok = true
+  /-- symbol is at least `16` -/
+  symGe : 16 ≤ sym
+  /-- symbol is at most `18` -/
+  symLe : sym ≤ 18
+  /-- symbol `16` requires a previous entry (`0 < i`) -/
+  pos16 : sym = 16 → 0 < i
+
+/-- Repeat-fill postcondition payload for `readLengths_step_repOk`. This is proof-only evidence. -/
+public structure ReadLengthsRepFill (lens lens''' : Arr UInt8 320) (total i sym rep : Nat)
+    (val : UInt8) (hi : i < total) (ht : total ≤ 320) : Prop where
+  /-- repeat run stays within `total` -/
+  leTotal : i + rep ≤ total
+  /-- repeated byte matches previous length for `sym = 16` or zero otherwise -/
+  valEq : val.toNat = if sym = 16 then (lens[i - 1]'(by omega)).toNat else 0
+  /-- `fillRepeat` updated entries `i ..< i + rep` with `val` -/
+  fillPost : FillRepeatPost lens lens''' i rep val
+
 public theorem readLengths_step_repErr {d c b k total step i c' b' k' c'' b'' sym c''' b''' rep}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
-    (hstep :
-      total ≤ 320 ∧
-        i < total ∧
-        (∀ cl,
-          Models k'.dist cl →
-            DecodedAt (BitPos.of d c' b') (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') cl sym) ∧
-        b''.ok = true ∧ 16 ≤ sym ∧ sym ≤ 18 ∧ (sym = 16 → 0 < i))
+    (hstep : ReadLengthsRepStep (d := d) c c' c'' b' b'' k' total i sym)
     (hrep :
       RepeatedAt (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') (BitPos.of d c''' b''') sym rep)
     (herr : total < i + rep) : ReadLengthsInv d c b k total 320 i c''' b''' k' (some false) := by
@@ -3062,34 +3259,29 @@ public theorem readLengths_step_repErr {d c b k total step i c' b' k' c'' b'' sy
     have h := hinv
     rw [ReadLengthsInv] at h
     exact h.dist
-  have ht := hstep.1
-  have hi := hstep.2.1
-  have hdec := hstep.2.2.1
-  have hb2 := hstep.2.2.2.1
-  have h16 := hstep.2.2.2.2.1
-  have h18 := hstep.2.2.2.2.2.1
-  have hi16 := hstep.2.2.2.2.2.2
   refine readLengths_step_fail hinv fun cl hm => ?_
   have hd :=
-    hdec cl
+    hstep.dec cl
       (by
         rw [hdist]
         exact hm)
   refine
     ⟨hrep.hi.trans hd.hi, fun hw => hrep.wf (hd.wf hw), fun ho => hd.okMono (hrep.okMono ho),
       fun hw _ => ?_⟩
-  obtain ⟨hit⟩ := hd.of_ok ⟨hw, hb2⟩
+  obtain ⟨hit⟩ := hd.of_ok hw hstep.ok
   have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
+  have hbd : RepeatSymBounds total i sym :=
+    ⟨hstep.ltTotal, hstep.totalLe, hstep.symGe, hstep.symLe, hstep.pos16⟩
   cases hex : Spec.readExtra (repeatBase sym) (repeatBits sym) hit.t.rest with
-  | none => exact readLengths_repeat_eval_none ⟨hi, ht, h16, h18, hi16⟩ ⟨hit.hdec, hit.hval, hex⟩
+  | none => exact readLengths_repeat_eval_none hbd ⟨hit.hdec, hit.hval, hex⟩
   | some
     rx =>
-    have hre :=
-      hrep.repOk (hd.wf hw) rx
+    have hval :=
+      hrep.repOk_val (hd.wf hw) rx
         (by
           rw [hit.hrest]
           exact hex)
-    rw [readLengths_repeat_eval_some ⟨hi, ht, h16, h18, hi16⟩ rfl ⟨hit.hdec, hit.hval, hex⟩]
+    rw [readLengths_repeat_eval_some hbd rfl ⟨hit.hdec, hit.hval, hex⟩]
     rw [show (BitPos.of d c' b').stream.length = ((BitPos.of d c' b').stream.length - 1) + 1 by
         omega]
     refine readLengths_gt_none ?_
@@ -3099,43 +3291,29 @@ public theorem readLengths_step_repErr {d c b k total step i c' b' k' c'' b'' sy
 /-- Spec-invariant preservation for one valid repeat step in `Inflate.readLengths`. -/
 private theorem readLengths_step_repOk_spec
     {d c b total i c' b' k' c'' b'' sym c''' b''' rep cl val lens'''}
-    (hstep :
-      total ≤ 320 ∧
-        i < total ∧
-        DecodedAt (BitPos.of d (lo := c.lo) (hi := c.hi) c' b')
-          (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') cl sym ∧
-        b''.ok = true ∧ 16 ≤ sym ∧ sym ≤ 18 ∧ (sym = 16 → 0 < i))
+    (hstep : ReadLengthsRepSingle (d := d) c c' c'' b' b'' cl total i sym)
     (hrep :
       RepeatedAt (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'')
         (BitPos.of d (lo := c.lo) (hi := c.hi) c''' b''') sym rep)
     (hs :
       ReadLengthsRun (BitPos.of d (lo := 0) (hi := d.len) c b)
         (BitPos.of d (lo := c.lo) (hi := c.hi) c' b') cl total i (Codes.lens k'))
-    (hfill :
-      i + rep ≤ total ∧
-        UInt8.toNat val =
-          (if sym = 16 then
-            ((Codes.lens k')[i - 1]'(by
-                  have := hstep.2.1
-                  have := hstep.1
-                  omega)).toNat
-          else 0) ∧
-        FillRepeatPost (Codes.lens k') lens''' i rep val) :
+    (hfill : ReadLengthsRepFill k'.lens lens''' total i sym rep val hstep.ltTotal hstep.totalLe) :
     ReadLengthsRun (BitPos.of d (lo := 0) (hi := d.len) c b)
       (BitPos.of d (lo := c.lo) (hi := c.hi) c''' b''') cl total (i + rep) lens''' := by
-  have hd := hstep.2.2.1
-  have hb2 := hstep.2.2.2.1
-  have hsym := hstep.2.2.2.2
-  obtain ⟨hle, hval, hfp⟩ := hfill
+  have hd := hstep.dec
+  have hb2 := hstep.ok
+  have hbd : RepeatSymBounds total i sym :=
+    ⟨hstep.ltTotal, hstep.totalLe, hstep.symGe, hstep.symLe, hstep.pos16⟩
   refine
     ⟨hrep.hi.trans (hd.hi.trans hs.hi), fun hw => hrep.wf (hd.wf (hs.wf hw)), fun ho =>
       hs.okMono (hd.okMono (hrep.okMono ho)),
       (fun _ hf =>
         Bool.eq_false_iff.mpr fun h3 =>
           Bool.false_ne_true (hf.symm.trans (hs.okMono (hd.okMono (hrep.okMono h3))))),
-      fun hw hb0 hb3 => ?_, fun hw hb0 hb3f => ?_⟩
-  · obtain ⟨hsle, hseq⟩ := hs.okEq hw hb0 (hd.okMono hb2)
-    obtain ⟨hit⟩ := hd.of_ok ⟨hs.wf hw, hb2⟩
+      fun hw hb0 hb3 => ?_, fun hw hb0 hb3 => ?_, fun hw hb0 hb3f => ?_⟩
+  · have hsle := hs.okLenLe hw hb0 (hd.okMono hb2)
+    obtain ⟨hit⟩ := hd.of_ok (hs.wf hw) hb2
     have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
     cases hex : Spec.readExtra (repeatBase sym) (repeatBits sym) hit.t.rest with
     | none =>
@@ -3143,81 +3321,80 @@ private theorem readLengths_step_repOk_spec
         absurd hb3
           (Bool.eq_false_iff.mp (hrep.repErr (hd.wf (hs.wf hw)) (by simpa [hit.hrest] using hex)))
     | some rx =>
-      have hre := hrep.repOk (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex)
       have hrl := readExtra_rest_length hex
-      have hfill_lens := rawLens_fillRepeat (Nat.le_trans hle hstep.1) hfp
       have hre_len :
         (BitPos.of d (lo := c.lo) (hi := c.hi) c''' b''').stream.length = rx.rest.length :=
-        congrArg List.length hre.2.2
-      refine ⟨by omega, ?_⟩
-      rw [hseq,
-        readLengths_repeat_eval_some ⟨hstep.2.1, hstep.1, hsym.1, hsym.2.1, hsym.2.2⟩ hval
-          ⟨hit.hdec, hit.hval, hex⟩,
-        ← hre.2.1, ← hfill_lens, ← hre.2.2]
-      exact (readLengths_fuel_mono cl total (Nat.le_refl _) (by omega)).symm
-  · rw [(hs.okEq hw hb0 (hd.okMono hb2)).2]
-    obtain ⟨hit⟩ := hd.of_ok ⟨hs.wf hw, hb2⟩
+        congrArg List.length
+          (hrep.repOk_rest (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex))
+      omega
+  · have hseq := hs.okEval hw hb0 (hd.okMono hb2)
+    obtain ⟨hit⟩ := hd.of_ok (hs.wf hw) hb2
+    have hpos := decodeFrom_pos_len cl 15 0 0 _ hit.t hit.hdec
     cases hex : Spec.readExtra (repeatBase sym) (repeatBits sym) hit.t.rest with
     | none =>
       exact
-        readLengths_repeat_eval_none ⟨hstep.2.1, hstep.1, hsym.1, hsym.2.1, hsym.2.2⟩
-          ⟨hit.hdec, hit.hval, hex⟩
-    | some rx =>
-      have hre := hrep.repOk (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex)
-      exact absurd (hre.1.trans hb2) (Bool.eq_false_iff.mp hb3f)
+        absurd hb3
+          (Bool.eq_false_iff.mp (hrep.repErr (hd.wf (hs.wf hw)) (by simpa [hit.hrest] using hex)))
+    | some
+      rx =>
+      have hrv := hrep.repOk_val (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex)
+      have hrr := hrep.repOk_rest (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex)
+      have hrl := readExtra_rest_length hex
+      have hfill_lens :=
+        rawLens_fillRepeat (Nat.le_trans hfill.leTotal hstep.totalLe) hfill.fillPost
+      have hre_len :
+        (BitPos.of d (lo := c.lo) (hi := c.hi) c''' b''').stream.length = rx.rest.length :=
+        congrArg List.length hrr
+      rw [hseq, readLengths_repeat_eval_some hbd hfill.valEq ⟨hit.hdec, hit.hval, hex⟩, ← hrv, ←
+        hfill_lens, ← hrr]
+      exact (readLengths_fuel_mono cl total (Nat.le_refl _) (by omega)).symm
+  · rw [hs.okEval hw hb0 (hd.okMono hb2)]
+    obtain ⟨hit⟩ := hd.of_ok (hs.wf hw) hb2
+    cases hex : Spec.readExtra (repeatBase sym) (repeatBits sym) hit.t.rest with
+    | none => exact readLengths_repeat_eval_none hbd ⟨hit.hdec, hit.hval, hex⟩
+    | some
+      rx =>
+      have hok3 := hrep.repOk_ok (hd.wf (hs.wf hw)) rx (by simpa [hit.hrest] using hex)
+      exact absurd (hok3.trans hb2) (Bool.eq_false_iff.mp hb3f)
 
 public theorem readLengths_step_repOk
     {d c b k total step i c' b' k' c'' b'' sym c''' b''' rep val lens'''}
     (hinv : ReadLengthsInv d c b k total step i c' b' k' none)
-    (hstep :
-      total ≤ 320 ∧
-        i < total ∧
-        (∀ cl,
-          Models k'.dist cl →
-            DecodedAt (BitPos.of d c' b') (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') cl sym) ∧
-        b''.ok = true ∧ 16 ≤ sym ∧ sym ≤ 18 ∧ (sym = 16 → 0 < i))
+    (hstep : ReadLengthsRepStep (d := d) c c' c'' b' b'' k' total i sym)
     (hrep :
       RepeatedAt (BitPos.of d (lo := c.lo) (hi := c.hi) c'' b'') (BitPos.of d c''' b''') sym rep)
-    (hfill :
-      i + rep ≤ total ∧
-        UInt8.toNat val =
-          (if sym = 16 then
-            (k'.lens[i - 1]'(by
-                  have := hstep.2.1
-                  have := hstep.1
-                  omega)).toNat
-          else 0) ∧
-        FillRepeatPost k'.lens lens''' i rep val) :
+    (hfill : ReadLengthsRepFill k'.lens lens''' total i sym rep val hstep.ltTotal hstep.totalLe) :
     ReadLengthsInv d c b k total (step + 1) (i + rep) c''' b''' { k' with lens := lens''' }
       none := by
   rw [ReadLengthsInv] at hinv ⊢
-  obtain ⟨hle, hval, hfp⟩ := hfill
   have hrun := hinv.onNone rfl
-  refine ⟨hinv.lenTab, hinv.distTab, hinv.dist, fun _ => ?_, (fun _ h0 => by cases h0)⟩
   refine
-    ⟨hle, fun _ => by
-      have := hrun.stepLe hstep.2.1
+    ⟨hinv.lenTab, hinv.distTab, hinv.dist, fun _ => ?_, (fun _ h0 => by cases h0), fun _ h0 => by
+      cases h0⟩
+  refine
+    ⟨hfill.leTotal, fun _ => by
+      have := hrun.stepLe hstep.ltTotal
       have := hrep.lo_ge
       omega, fun j hj hlt => ?_, fun cl hm => ?_⟩
   · rcases Nat.lt_or_ge j i with hji | hij
-    · rw [hfp.1 j hj (Or.inl hji)]
+    · rw [hfill.fillPost.1 j hj (Or.inl hji)]
       exact hrun.lt16 j hj hji
-    · rw [hfp.2 j hj hij hlt, hval]
+    · rw [hfill.fillPost.2 j hj hij hlt, hfill.valEq]
       split
       · next he =>
-          have := hstep.1
-          have := hstep.2.2.2.2.2.2 he
+          have := hstep.totalLe
+          have := hstep.pos16 he
           exact hrun.lt16 (i - 1) (by omega) (by omega)
       · decide
   · exact
       readLengths_step_repOk_spec
-        ⟨hstep.1, hstep.2.1,
-          hstep.2.2.1 cl
+        ⟨hstep.totalLe, hstep.ltTotal,
+          hstep.dec cl
             (by
               rw [hinv.dist]
               exact hm),
-          hstep.2.2.2⟩
-        hrep (hrun.spec cl hm) ⟨hle, hval, hfp⟩
+          hstep.ok, hstep.symGe, hstep.symLe, hstep.pos16⟩
+        hrep (hrun.spec cl hm) hfill
 
 /-- Per-code-length-table agreement in `ReadLengthsPost`. This is proof-only evidence. -/
 public structure ReadLengthsSpec {d : Slice UInt8} (p0 p' : BitPos d) (cl : List Nat) (total : Nat)
@@ -3230,16 +3407,36 @@ public structure ReadLengthsSpec {d : Slice UInt8} (p0 p' : BitPos d) (cl : List
   okMono : p'.buf.ok = true → p0.buf.ok = true
   /-- `ok = false` before implies `ok = false` after -/
   okFalse : p0.buf.Wf → p0.buf.ok = false → p'.buf.ok = false
-  /-- when the spec succeeds, `result = true` and `lens'` matches `r.value` -/
-  onSome :
+  /-- when the spec succeeds, `result = true` -/
+  onSome_res :
+    p0.buf.Wf →
+      p0.buf.ok = true →
+      ∀ r, Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = some r → result = true
+  /-- when the spec succeeds, `p'.buf.ok = true` -/
+  onSome_ok :
+    p0.buf.Wf →
+      p0.buf.ok = true →
+      ∀ r, Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = some r → p'.buf.ok = true
+  /-- when the spec succeeds, `r.value = rawLens lens' total` -/
+  onSome_val :
     p0.buf.Wf →
       p0.buf.ok = true →
       ∀ r,
         Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = some r →
-          result = true ∧
-            p'.buf.ok = true ∧
-            r.value = rawLens lens' total ∧
-            p'.stream = r.rest ∧ ∀ j (hj : j < 320), j < total → (lens'[j]'hj).toNat < 16
+          r.value = rawLens lens' total
+  /-- when the spec succeeds, `p'.stream = r.rest` -/
+  onSome_rest :
+    p0.buf.Wf →
+      p0.buf.ok = true →
+      ∀ r,
+        Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = some r → p'.stream = r.rest
+  /-- when the spec succeeds, all `total` stored lengths are below 16 -/
+  onSome_lt16 :
+    p0.buf.Wf →
+      p0.buf.ok = true →
+      ∀ r,
+        Spec.readLengths cl total (p0.stream.length + 1) [] p0.stream = some r →
+          ∀ j (hj : j < 320), j < total → (lens'[j]'hj).toNat < 16
   /-- when the input was bad or the spec fails, `result = false` -/
   onNone :
     p0.buf.Wf →
@@ -3247,8 +3444,9 @@ public structure ReadLengthsSpec {d : Slice UInt8} (p0 p' : BitPos d) (cl : List
       result = false
 
 /-- Structured body of `ReadLengthsPost`. This is proof-only evidence. -/
-public structure ReadLengthsPostBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
-    (total : Nat) (result : Bool) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) : Prop where
+private structure ReadLengthsPostBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf)
+    (k : Codes) (total : Nat) (result : Bool) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) :
+    Prop where
   /-- length table unchanged -/
   lenTab : k'.lenTab = k.lenTab
   /-- distance table unchanged -/
@@ -3281,40 +3479,65 @@ public theorem readLengths_exit_none {d c b k total i c' b' k'} (ht : total ≤ 
   subst hieq
   refine ⟨h.lenTab, h.distTab, h.dist, fun cl hm => ?_⟩
   have hs := hrun.spec cl hm
-  refine ⟨hs.hi, hs.wf, hs.okMono, hs.okFalse, fun hwf hok0 r hr => ?_, fun hwf hbad => ?_⟩
-  · cases hb'ok : b'.ok
+  have hmatch :
+    ∀ (hwf : b.Wf) (hok0 : b.ok = true) r,
+      Spec.readLengths cl i ((BitPos.of d c b).stream.length + 1) [] (BitPos.of d c b).stream =
+          some r →
+        b'.ok = true ∧ r = ⟨rawLens k'.lens i, (BitPos.of d c' b').stream⟩ := by
+    intro hwf hok0 r hr
+    cases hb'ok : b'.ok
     · rw [hs.errEq hwf hok0 hb'ok] at hr
       cases hr
-    · rw [(hs.okEq hwf hok0 hb'ok).2] at hr
+    · rw [hs.okEval hwf hok0 hb'ok] at hr
       have hl : (rawLens k'.lens i).length = i := by simp [rawLens]
       simp only [Spec.readLengths, hl, Nat.le_refl, reduceIte] at hr
       cases hr
-      exact ⟨rfl, rfl, rfl, rfl, hrun.lt16⟩
-  · rcases hbad with hf | hrl
-    · exact hs.okFalse hwf hf
-    · by_cases hok0 : b.ok = true
-      · cases hb' : b'.ok
-        · rfl
-        · rw [(hs.okEq hwf hok0 hb').2] at hrl
-          have hl : (rawLens k'.lens i).length = i := by simp [rawLens]
-          simp only [Spec.readLengths, hl, Nat.le_refl, reduceIte] at hrl
-          cases hrl
-      · exact hs.okFalse hwf (Bool.eq_false_iff.mpr hok0)
+      exact ⟨rfl, rfl⟩
+  refine
+    ⟨hs.hi, hs.wf, hs.okMono, hs.okFalse, fun hwf hok0 r hr => (hmatch hwf hok0 r hr).1,
+      fun hwf hok0 r hr => (hmatch hwf hok0 r hr).1, fun hwf hok0 r hr => by
+      rw [(hmatch hwf hok0 r hr).2], fun hwf hok0 r hr => by rw [(hmatch hwf hok0 r hr).2],
+      fun _ _ _ hr => by
+      have _ := hr
+      exact hrun.lt16, fun hwf hbad => ?_⟩
+  rcases hbad with hf | hrl
+  · exact hs.okFalse hwf hf
+  · by_cases hok0 : b.ok = true
+    · cases hb' : b'.ok
+      · rfl
+      · rw [hs.okEval hwf hok0 hb'] at hrl
+        have hl : (rawLens k'.lens i).length = i := by simp [rawLens]
+        simp only [Spec.readLengths, hl, Nat.le_refl, reduceIte] at hrl
+        cases hrl
+    · exact hs.okFalse hwf (Bool.eq_false_iff.mpr hok0)
 
 public theorem readLengths_exit_some {d c b k total step i c' b' k' res}
     (h : ReadLengthsInv d c b k total step i c' b' k' (some res)) :
     ReadLengthsPost d c b k total res c' b' k' := by
   rw [ReadLengthsInv] at h
   rw [ReadLengthsPost]
-  obtain ⟨rfl, hbad⟩ := h.onSome res rfl
+  have hrf := h.onSome_false res rfl
+  subst hrf
   refine ⟨h.lenTab, h.distTab, h.dist, fun cl hm => ?_⟩
-  have hs := hbad cl hm
-  refine ⟨hs.hi, hs.wf, hs.okMono, hs.okFalse, fun hwf hok0 r hr => ?_, fun _ _ => rfl⟩
-  rcases hs.failed hwf with hf | hn
-  · rw [hf] at hok0
-    cases hok0
-  · rw [hn] at hr
-    cases hr
+  have hs := h.onSome_fail false rfl cl hm
+  have habs :
+    ∀ (hwf : b.Wf) (hok0 : b.ok = true) r,
+      Spec.readLengths cl total ((BitPos.of d c b).stream.length + 1) [] (BitPos.of d c b).stream =
+          some r →
+        False := by
+    intro hwf hok0 r hr
+    rcases hs.failed hwf with hf | hn
+    · rw [hf] at hok0
+      cases hok0
+    · rw [hn] at hr
+      cases hr
+  refine
+    ⟨hs.hi, hs.wf, hs.okMono, hs.okFalse, fun hwf hok0 r hr =>
+      absurd (habs hwf hok0 r hr) False.elim, fun hwf hok0 r hr =>
+      absurd (habs hwf hok0 r hr) False.elim, fun hwf hok0 r hr =>
+      absurd (habs hwf hok0 r hr) False.elim, fun hwf hok0 r hr =>
+      absurd (habs hwf hok0 r hr) False.elim, fun hwf hok0 r hr =>
+      absurd (habs hwf hok0 r hr) False.elim, fun _ _ => rfl⟩
 
 public theorem arr320_getD {v : Arr UInt8 320} {k : Nat} (hk : k < 320) :
     v.toList.getD k 0 = v[k]'hk := by simp [List.getD, hk]
@@ -3353,7 +3576,7 @@ public theorem window_list_bounds_ite {d d' : Slice UInt8} {lo hi : Nat} (w' : W
     0 ≤ w'.lo ∧ w'.lo ≤ w'.hi ∧ w'.hi ≤ d'.toList.length ∧ d'.toList.length ≤ sizeMax :=
   window_list_bounds w' (slice_list_of_ite hd) hhi
 
-@[irreducible]
+@[expose, irreducible]
 public def LengthCodeInv (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
     (count n : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) : Prop :=
   c'.hi = c.hi ∧
@@ -3373,7 +3596,7 @@ public def LengthCodeInv (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k 
               BitBuf.stream (Window.rest d c') b' = r.rest) ∧
         (Spec.readList 3 (min n count) (BitBuf.stream (Window.rest d c) b) = none → b'.ok = false))
 
-@[irreducible]
+@[expose, irreducible]
 public def LengthCodePost (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
     (count : Nat) (result : Bool) (c' : Window c.lo c.hi) (b' : BitBuf) (k' : Codes) : Prop :=
   c'.hi = c.hi ∧
@@ -3414,15 +3637,26 @@ public structure LengthCodeAt {d : Slice UInt8} (p q : BitPos d) (k : Codes) (co
   lit : k'.lit = k.lit
   /-- on `true`, `k'.dist` models the 19 code-length lengths -/
   models : res = true → Models k'.dist (lensOf k'.lens 0 19)
-  /-- when `readList 3 count` succeeds, `ok = true`, lengths match, and `res` matches `fits` -/
-  onSome :
+  /-- when `readList 3 count` succeeds, `q.buf.ok = true` -/
+  onSome_ok :
+    p.buf.Wf → p.buf.ok = true → ∀ r, Spec.readList 3 count p.stream = some r → q.buf.ok = true
+  /-- when `readList 3 count` succeeds, stored lengths equal `Spec.codeLengthLengths r.value` -/
+  onSome_lens :
     p.buf.Wf →
       p.buf.ok = true →
       ∀ r,
         Spec.readList 3 count p.stream = some r →
-          q.buf.ok = true ∧
-            lensOf k'.lens 0 19 = Spec.codeLengthLengths r.value ∧
-            q.stream = r.rest ∧ (res = true ↔ Spec.fits (Spec.codeLengthLengths r.value) = true)
+          lensOf k'.lens 0 19 = Spec.codeLengthLengths r.value
+  /-- when `readList 3 count` succeeds, `q.stream = r.rest` -/
+  onSome_rest :
+    p.buf.Wf → p.buf.ok = true → ∀ r, Spec.readList 3 count p.stream = some r → q.stream = r.rest
+  /-- when `readList 3 count` succeeds, `res = true` matches `Spec.fits` -/
+  onSome_fits :
+    p.buf.Wf →
+      p.buf.ok = true →
+      ∀ r,
+        Spec.readList 3 count p.stream = some r →
+          (res = true ↔ Spec.fits (Spec.codeLengthLengths r.value) = true)
   /-- when `readList 3 count` fails, `q.buf.ok = false` -/
   onNone : p.buf.Wf → p.buf.ok = true → Spec.readList 3 count p.stream = none → q.buf.ok = false
 
@@ -3431,29 +3665,23 @@ public theorem lengthCodeAt_of {d : Slice UInt8} (s : PosSpan d) {b b' k k' coun
     (h : LengthCodePost s.d' s.w b k count res s.a b' k') :
     LengthCodeAt (BitPos.of d s.c b) (BitPos.of d s.c' b') k count k' res := by
   rw [LengthCodePost] at h
-  have h1 := h.1
-  have h2 := h.2
-  have h3 := h2.2
-  have h4 := h3.2
-  have h5 := h4.2
-  have h6 := h5.2
-  have h7 := h6.2
-  have h8 := h7.2
-  have hspec := h8.2
+  have hst : BitBuf.stream (Window.rest s.d' s.w) b = (BitPos.of d s.c b).stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.wLo, s.wHi]
+  have hst' : BitBuf.stream (Window.rest s.d' s.a) b' = (BitPos.of d s.c' b').stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.c'Lo, s.c'Hi]
+  obtain ⟨h1, h2, h3⟩ := h
+  obtain ⟨h4, h5, h6⟩ := h3
+  obtain ⟨h7, h8, h9⟩ := h6
+  obtain ⟨h10, h11, hspec⟩ := h9
   refine
-    ⟨by rw [s.hc.2, h1, s.hw.2], h2.1, h3.1, h4.1, h5.1, h6.1, h7.1, h8.1, fun hwf hok r hr => ?_,
-      fun hwf hok hn => ?_⟩
-  · have hsp :=
-      (hspec hwf hok).1 r
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hr)
-    exact
-      ⟨hsp.1, hsp.2.1, by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-          s.hc.2] using hsp.2.2.1,
-        hsp.2.2.2⟩
-  · exact
-      (hspec hwf hok).2
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hn)
+    ⟨by rw [s.c'Hi, h1, s.wHi], h2, h4, h5, h7, h8, h10, h11, fun hwf hok r hr =>
+      ((hspec hwf hok).1 r (by rwa [hst])).1, fun hwf hok r hr =>
+      ((hspec hwf hok).1 r (by rwa [hst])).2.1, fun hwf hok r hr => by
+      obtain ⟨_, _, hrest⟩ := (hspec hwf hok).1 r (by rwa [hst])
+      rw [← hst']
+      exact hrest.1, fun hwf hok r hr => by
+      obtain ⟨_, _, hrest⟩ := (hspec hwf hok).1 r (by rwa [hst])
+      exact hrest.2, fun hwf hok hn => (hspec hwf hok).2 (by rwa [hst])⟩
 
 /-- `ReadLengthsAt p q k total k' res` records reading `total` code lengths from `p` to `q`
 into `k'.lens`. This is proof-only evidence. -/
@@ -3473,31 +3701,30 @@ public theorem readLengthsAt_of {d : Slice UInt8} (s : PosSpan d) {b b' k k' tot
     (h : ReadLengthsPost s.d' s.w b k total res s.a b' k') :
     ReadLengthsAt (BitPos.of d s.c b) (BitPos.of d s.c' b') k total k' res := by
   rw [ReadLengthsPost] at h
+  have hst : (BitPos.of s.d' s.w b).stream = (BitPos.of d s.c b).stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.wLo, s.wHi]
+  have hst' : (BitPos.of s.d' s.a b').stream = (BitPos.of d s.c' b').stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.c'Lo, s.c'Hi]
   refine ⟨h.lenTab, h.distTab, h.dist, fun cl hm => ?_⟩
   have hs := h.spec cl hm
   refine
-    ⟨by rw [s.hc.2, hs.hi, s.hw.2], hs.wf, hs.okMono, hs.okFalse, fun hwf hok r hr => ?_,
-      fun hwf hbad => hs.onNone hwf ?_⟩
-  · have hsp :=
-      hs.onSome hwf hok r
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hr)
-    exact
-      ⟨hsp.1, hsp.2.1, hsp.2.2.1, by
-        simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-          s.hc.2] using hsp.2.2.2.1,
-        hsp.2.2.2.2⟩
-  · rcases hbad with hf | hn
-    · exact Or.inl hf
-    · exact
-        Or.inr
-          (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hn)
+    ⟨by rw [s.c'Hi, hs.hi, s.wHi], hs.wf, hs.okMono, hs.okFalse, fun hwf hok r hr =>
+      hs.onSome_res hwf hok r (by rwa [hst]), fun hwf hok r hr =>
+      hs.onSome_ok hwf hok r (by rwa [hst]), fun hwf hok r hr =>
+      hs.onSome_val hwf hok r (by rwa [hst]), fun hwf hok r hr => by
+      rw [← hst']
+      exact hs.onSome_rest hwf hok r (by rwa [hst]), fun hwf hok r hr =>
+      hs.onSome_lt16 hwf hok r (by rwa [hst]), fun hwf hbad => hs.onNone hwf ?_⟩
+  rcases hbad with hf | hn
+  · exact Or.inl hf
+  · exact Or.inr (by rwa [hst])
 
 public theorem getD_take_256 {xs : List Nat} {n : Nat} (hn : 256 < n) :
     (xs.take n).getD 256 0 = xs.getD 256 0 := by
   simp only [List.getD_eq_getElem?_getD, List.getElem?_take, hn, ↓reduceIte]
 
 /-- Parsed parts witnessing `Spec.dynamicHeader bits = some d`. This is data and proof evidence. -/
-public structure DynHeaderParts (bits : List Bool) (d : Spec.Taken Spec.Codes) where
+private structure DynHeaderParts (bits : List Bool) (d : Spec.Taken Spec.Codes) where
   /-- parsed `hlit` count -/
   hlit : Spec.Taken Nat
   /-- parsed `hdist` count -/
@@ -3536,7 +3763,7 @@ public structure DynHeaderParts (bits : List Bool) (d : Spec.Taken Spec.Codes) w
   /-- output equals the split lengths and remaining bits -/
   hd : d = ⟨⟨lens.value.take hlit.value, lens.value.drop hlit.value⟩, lens.rest⟩
 
-public theorem dynamicHeader_some_elim {bits : List Bool} {d : Spec.Taken Spec.Codes}
+private theorem dynamicHeader_some_elim {bits : List Bool} {d : Spec.Taken Spec.Codes}
     (h : Spec.dynamicHeader bits = some d) : Nonempty (DynHeaderParts bits d) := by
   simp only [Spec.dynamicHeader, Option.bind_eq_bind] at h
   cases h1 : Spec.readExtra 257 5 bits with
@@ -3591,56 +3818,81 @@ private structure DynHeadMatch {d : Slice UInt8} (c : Window 0 d.len) (b : BitBu
   /-- `hclen` matches the third read -/
   he3 : parts.hclen = ⟨4 + v3, p3.stream⟩
 
+/-- Three bit reads giving `(hlit - 257, hdist - 1, hclen - 4)` in `Inflate.dynamicCodes`.
+This is proof-only evidence. -/
+public structure DynHeadBits {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p1 p2 p3 : BitPos d) (v1 v2 v3 : Nat) : Prop where
+  /-- 5-bit read for `hlit - 257` -/
+  t1 : TookAt (BitPos.of d c b) p1 5 v1
+  /-- `v1 < 2 ^ 5` -/
+  v1Lt : v1 < 2 ^ 5
+  /-- 5-bit read for `hdist - 1` -/
+  t2 : TookAt p1 p2 5 v2
+  /-- `v2 < 2 ^ 5` -/
+  v2Lt : v2 < 2 ^ 5
+  /-- 4-bit read for `hclen - 4` -/
+  t3 : TookAt p2 p3 4 v3
+  /-- `v3 < 2 ^ 4` -/
+  v3Lt : v3 < 2 ^ 4
+
+/-- Summary of the three initial reads of a dynamic block header. This is proof-only evidence. -/
+private structure DynHeadFacts {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p1 p2 p3 : BitPos d) (v1 v2 v3 : Nat) : Prop where
+  /-- window upper bound stays unchanged -/
+  hi : p3.win.hi = c.hi
+  /-- well-formedness is preserved -/
+  wf : b.Wf → p3.buf.Wf
+  /-- `ok = true` after implies `ok = true` before -/
+  okMono : p3.buf.ok = true → b.ok = true
+  /-- `ok = false` before implies `ok = false` after -/
+  okFalse : b.Wf → b.ok = false → p3.buf.ok = false
+  /-- any successful `Spec.dynamicHeader` matches the three reads -/
+  onSome :
+    b.Wf →
+      b.ok = true →
+      ∀ r,
+        Spec.dynamicHeader (BitPos.of d c b).stream = some r →
+          Nonempty (DynHeadMatch c b p1 p2 p3 v1 v2 v3 r)
+  /-- when `p3.buf.ok = true`, `readExtra 257 5` matches `p1` -/
+  read1 :
+    b.Wf →
+      b.ok = true →
+      p3.buf.ok = true → Spec.readExtra 257 5 (BitPos.of d c b).stream = some ⟨257 + v1, p1.stream⟩
+  /-- when `p3.buf.ok = true`, `readExtra 1 5` matches `p2` -/
+  read2 :
+    b.Wf → b.ok = true → p3.buf.ok = true → Spec.readExtra 1 5 p1.stream = some ⟨1 + v2, p2.stream⟩
+  /-- when `p3.buf.ok = true`, `readExtra 4 4` matches `p3` -/
+  read3 :
+    b.Wf → b.ok = true → p3.buf.ok = true → Spec.readExtra 4 4 p2.stream = some ⟨4 + v3, p3.stream⟩
+
 private theorem dynamicCodes_head {d : Slice UInt8} {c : Window 0 d.len} {b p1 p2 p3 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4) :
-    p3.win.hi = c.hi ∧
-      (b.Wf → p3.buf.Wf) ∧
-      (p3.buf.ok = true → b.ok = true) ∧
-      (b.Wf → b.ok = false → p3.buf.ok = false) ∧
-      (b.Wf →
-        b.ok = true →
-        ∀ r,
-          Spec.dynamicHeader (BitPos.of d c b).stream = some r →
-            Nonempty (DynHeadMatch c b p1 p2 p3 v1 v2 v3 r)) ∧
-      (b.Wf →
-        b.ok = true →
-        p3.buf.ok = true →
-        Spec.readExtra 257 5 (BitPos.of d c b).stream = some ⟨257 + v1, p1.stream⟩ ∧
-          Spec.readExtra 1 5 p1.stream = some ⟨1 + v2, p2.stream⟩ ∧
-          Spec.readExtra 4 4 p2.stream = some ⟨4 + v3, p3.stream⟩) := by
-  have ht1 := hok.1
-  have hv1 := hok.2.1
-  have ht2 := hok.2.2.1
-  have hv2 := hok.2.2.2.1
-  have ht3 := hok.2.2.2.2.1
-  have hv3 := hok.2.2.2.2.2
+    (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3) : DynHeadFacts c b p1 p2 p3 v1 v2 v3 := by
+  have ht1 := hok.t1
+  have ht2 := hok.t2
+  have ht3 := hok.t3
   have okm : p3.buf.ok = true → b.ok = true := fun ho => ht1.okMono (ht2.okMono (ht3.okMono ho))
   refine
     ⟨ht3.hi.trans (ht2.hi.trans ht1.hi), fun hw => ht3.wf (ht2.wf (ht1.wf hw)), okm, fun _ hf =>
-      ht3.ok_false (ht2.ok_false (ht1.ok_false hf)), fun hw hbok r hr => ?_, fun hw _ hb3 => ?_⟩
-  · obtain ⟨parts⟩ := dynamicHeader_some_elim hr
-    obtain ⟨hb1, he1⟩ := ht1.readExtra_of_some (base := 257) ⟨hw, hbok, hv1⟩ parts.h1
-    have hp2 := parts.h2
-    rw [he1] at hp2
-    obtain ⟨hb2, he2⟩ := ht2.readExtra_of_some (base := 1) ⟨ht1.wf hw, hb1, hv2⟩ hp2
-    have hp3 := parts.h3
-    rw [he2] at hp3
-    obtain ⟨hb3, he3⟩ := ht3.readExtra_of_some (base := 4) ⟨ht2.wf (ht1.wf hw), hb2, hv3⟩ hp3
-    have h286 := parts.h286
-    have h30 := parts.h30
-    rw [he1] at h286
-    rw [he2] at h30
-    exact ⟨⟨parts, hb3, h286, h30, he1, he2, he3⟩⟩
-  · have hb2 : p2.buf.ok = true := ht3.okMono hb3
-    have hb1 : p1.buf.ok = true := ht2.okMono hb2
-    exact
-      ⟨ht1.readExtra_of_ok ⟨hw, hv1, hb1⟩, ht2.readExtra_of_ok ⟨ht1.wf hw, hv2, hb2⟩,
-        ht3.readExtra_of_ok ⟨ht2.wf (ht1.wf hw), hv3, hb3⟩⟩
+      ht3.ok_false (ht2.ok_false (ht1.ok_false hf)), fun hw hbok r hr => ?_, fun hw _ hb3 =>
+      ht1.readExtra_of_ok hw hok.v1Lt (ht2.okMono (ht3.okMono hb3)), fun hw _ hb3 =>
+      ht2.readExtra_of_ok (ht1.wf hw) hok.v2Lt (ht3.okMono hb3), fun hw _ hb3 =>
+      ht3.readExtra_of_ok (ht2.wf (ht1.wf hw)) hok.v3Lt hb3⟩
+  obtain ⟨parts⟩ := dynamicHeader_some_elim hr
+  obtain ⟨hb1, he1⟩ := ht1.readExtra_of_some (base := 257) ⟨hw, hbok⟩ hok.v1Lt parts.h1
+  have hp2 := parts.h2
+  rw [he1] at hp2
+  obtain ⟨hb2, he2⟩ := ht2.readExtra_of_some (base := 1) ⟨ht1.wf hw, hb1⟩ hok.v2Lt hp2
+  have hp3 := parts.h3
+  rw [he2] at hp3
+  obtain ⟨hb3, he3⟩ := ht3.readExtra_of_some (base := 4) ⟨ht2.wf (ht1.wf hw), hb2⟩ hok.v3Lt hp3
+  have h286 := parts.h286
+  have h30 := parts.h30
+  rw [he1] at h286
+  rw [he2] at h30
+  exact ⟨⟨parts, hb3, h286, h30, he1, he2, he3⟩⟩
 
 /-- Structured body of `DynamicCodesPost`. This is proof-only evidence. -/
-public structure DynamicCodesBody (d : Slice UInt8) {lo₁ hi₁ lo₂ hi₂ : Nat} (c : Window lo₁ hi₁)
+private structure DynamicCodesBody (d : Slice UInt8) {lo₁ hi₁ lo₂ hi₂ : Nat} (c : Window lo₁ hi₁)
     (b : BitBuf) (k : Codes) (res : Bool) (c' : Window lo₂ hi₂) (b' : BitBuf) (k' : Codes) :
     Prop where
   /-- window upper bound stays unchanged -/
@@ -3655,16 +3907,28 @@ public structure DynamicCodesBody (d : Slice UInt8) {lo₁ hi₁ lo₂ hi₂ : N
   lenTab : k'.lenTab = k.lenTab
   /-- distance table unchanged -/
   distTab : k'.distTab = k.distTab
-  /-- when `Spec.dynamicHeader` succeeds, `res = true` and `k'` models both trees -/
-  onSome :
+  /-- when `Spec.dynamicHeader` succeeds, `res = true` -/
+  onSome_res :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → res = true
+  /-- when `Spec.dynamicHeader` succeeds, `b'.ok = true` -/
+  onSome_ok :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → b'.ok = true
+  /-- when `Spec.dynamicHeader` succeeds, `k'.lit` models `r.value.lit` -/
+  onSome_lit :
+    b.Wf →
+      b.ok = true →
+      ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → Models k'.lit r.value.lit
+  /-- when `Spec.dynamicHeader` succeeds, `k'.dist` models `r.value.dist` -/
+  onSome_dist :
+    b.Wf →
+      b.ok = true →
+      ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → Models k'.dist r.value.dist
+  /-- when `Spec.dynamicHeader` succeeds, remaining stream matches `r.rest` -/
+  onSome_rest :
     b.Wf →
       b.ok = true →
       ∀ r,
-        Spec.dynamicHeader (BitPos.of d c b).stream = some r →
-          res = true ∧
-            b'.ok = true ∧
-            Models k'.lit r.value.lit ∧
-            Models k'.dist r.value.dist ∧ (BitPos.of d c' b').stream = r.rest
+        Spec.dynamicHeader (BitPos.of d c b).stream = some r → (BitPos.of d c' b').stream = r.rest
   /-- when the input was bad or `Spec.dynamicHeader` fails, `res = false` -/
   onNone : b.Wf → (b.ok = false ∨ Spec.dynamicHeader (BitPos.of d c b).stream = none) → res = false
 
@@ -3677,134 +3941,192 @@ public theorem dynamicCodesPost_of {d : Slice UInt8} (s : PosSpan d) {b b' k k' 
     (h : DynamicCodesPost s.d' s.w b k res s.a b' k') :
     DynamicCodesPost d s.c b k res s.c' b' k' := by
   rw [DynamicCodesPost] at h ⊢
+  have hst : (BitPos.of s.d' s.w b).stream = (BitPos.of d s.c b).stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.wLo, s.wHi]
+  have hst' : (BitPos.of s.d' s.a b').stream = (BitPos.of d s.c' b').stream := by
+    simp only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.c'Lo, s.c'Hi]
   refine
-    ⟨by rw [s.hc.2, h.hi, s.hw.2], h.wf, h.okMono, h.okFalse, h.lenTab, h.distTab,
-      fun hbw hbok r hr => ?_, fun hbw hor => h.onNone hbw ?_⟩
-  · have hr' :=
-      h.onSome hbw hbok r
-        (by simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using hr)
-    refine ⟨hr'.1, hr'.2.1, hr'.2.2.1, hr'.2.2.2.1, ?_⟩
-    simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2, s.hc.1,
-      s.hc.2] using hr'.2.2.2.2
-  · rcases hor with hf | hnone
-    · exact Or.inl hf
-    · exact
-        Or.inr
-          (by
-            simpa only [BitPos.stream, BitBuf.stream, Window.rest, s.hd, s.hw.1, s.hw.2] using
-              hnone)
+    ⟨by rw [s.c'Hi, h.hi, s.wHi], h.wf, h.okMono, h.okFalse, h.lenTab, h.distTab,
+      fun hbw hbok r hr => h.onSome_res hbw hbok r (by rwa [hst]), fun hbw hbok r hr =>
+      h.onSome_ok hbw hbok r (by rwa [hst]), fun hbw hbok r hr =>
+      h.onSome_lit hbw hbok r (by rwa [hst]), fun hbw hbok r hr =>
+      h.onSome_dist hbw hbok r (by rwa [hst]), fun hbw hbok r hr => by
+      rw [← hst']
+      exact h.onSome_rest hbw hbok r (by rwa [hst]), fun hbw hor => h.onNone hbw ?_⟩
+  rcases hor with hf | hnone
+  · exact Or.inl hf
+  · exact Or.inr (by rwa [hst])
 
 public theorem dynamicCodes_fail_bounds {d : Slice UInt8} {c : Window 0 d.len}
-    {b k p1 p2 p3 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
+    {b k p1 p2 p3 v1 v2 v3} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
     (hbad : 286 < v1 + 257 ∨ 30 < v2 + 1) : DynamicCodesPost d c b k false p3.win p3.buf k := by
   have hs := dynamicCodes_head hok
+  have habs :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → False := by
+    intro hw hbok r hr
+    obtain ⟨m⟩ := hs.onSome hw hbok r hr
+    have := m.h286
+    have := m.h30
+    omega
   rw [DynamicCodesPost]
-  refine ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, rfl, rfl, fun hw hbok r hr => ?_, fun _ _ => rfl⟩
-  obtain ⟨m⟩ := hs.2.2.2.2.1 hw hbok r hr
-  have := m.h286
-  have := m.h30
-  omega
+  refine
+    ⟨hs.hi, hs.wf, hs.okMono, hs.okFalse, rfl, rfl, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun _ _ => rfl⟩
 
 public theorem dynamicCodes_fail_lc {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 p1 p2 p3 p4 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
+    {b k k4 p1 p2 p3 p4 v1 v2 v3} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
     (hlc : LengthCodeAt p3 p4 k (v3 + 4) k4 false) :
     DynamicCodesPost d c b k false p4.win p4.buf k4 := by
   have hs := dynamicCodes_head hok
+  have habs :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → False := by
+    intro hw hbok r hr
+    obtain ⟨m⟩ := hs.onSome hw hbok r hr
+    have hlist' : Spec.readList 3 (v3 + 4) p3.stream = some m.parts.listed := by
+      have h4 := m.parts.h4
+      rw [m.he3, Nat.add_comm 4 v3] at h4
+      exact h4
+    exact
+      absurd ((hlc.onSome_fits (hs.wf hw) m.hb3 m.parts.listed hlist').mpr m.parts.hfitc)
+        (by decide)
   rw [DynamicCodesPost]
   refine
-    ⟨hlc.hi.trans hs.1, fun hw => hlc.wf (hs.2.1 hw), fun ho => hs.2.2.1 (hlc.okMono ho),
-      fun hw hf => hlc.okFalse (hs.2.1 hw) (hs.2.2.2.1 hw hf), hlc.lenTab, hlc.distTab,
-      fun hw hbok r hr => ?_, fun _ _ => rfl⟩
-  obtain ⟨m⟩ := hs.2.2.2.2.1 hw hbok r hr
-  have hlist' : Spec.readList 3 (v3 + 4) p3.stream = some m.parts.listed := by
-    have h4 := m.parts.h4
-    rw [m.he3, Nat.add_comm 4 v3] at h4
-    exact h4
-  have hlcs := (hlc.onSome (hs.2.1 hw) m.hb3 m.parts.listed hlist').2.2.2
-  exact absurd (hlcs.mpr m.parts.hfitc) (by decide)
+    ⟨hlc.hi.trans hs.hi, fun hw => hlc.wf (hs.wf hw), fun ho => hs.okMono (hlc.okMono ho),
+      fun hw hf => hlc.okFalse (hs.wf hw) (hs.okFalse hw hf), hlc.lenTab, hlc.distTab,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun _ _ => rfl⟩
 
 public theorem dynamicCodes_fail_rl {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
+    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
     (hlc : LengthCodeAt p3 p4 k (v3 + 4) k4 true)
     (hrl : ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 false) :
     DynamicCodesPost d c b k false p5.win p5.buf k5 := by
   have hs := dynamicCodes_head hok
   have hrls := hrl.spec _ (hlc.models rfl)
+  have habs :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → False := by
+    intro hw hbok r hr
+    obtain ⟨m⟩ := hs.onSome hw hbok r hr
+    have hlist' : Spec.readList 3 (v3 + 4) p3.stream = some m.parts.listed := by
+      have h4 := m.parts.h4
+      rw [m.he3, Nat.add_comm 4 v3] at h4
+      exact h4
+    have hok4 := hlc.onSome_ok (hs.wf hw) m.hb3 m.parts.listed hlist'
+    have hrl_spec' :
+      Spec.readLengths (lensOf k4.lens 0 19) ((v1 + 257) + (v2 + 1)) (p4.stream.length + 1) []
+          p4.stream =
+        some m.parts.lens := by
+      have h5 := m.parts.h5
+      rw [m.he1, m.he2, Nat.add_comm 257 v1, Nat.add_comm 1 v2] at h5
+      rw [hlc.onSome_lens (hs.wf hw) m.hb3 m.parts.listed hlist',
+        hlc.onSome_rest (hs.wf hw) m.hb3 m.parts.listed hlist']
+      exact h5
+    exact absurd (hrls.onSome_res (hlc.wf (hs.wf hw)) hok4 m.parts.lens hrl_spec') (by decide)
   rw [DynamicCodesPost]
   refine
-    ⟨hrls.hi.trans (hlc.hi.trans hs.1), fun hw => hrls.wf (hlc.wf (hs.2.1 hw)), fun ho =>
-      hs.2.2.1 (hlc.okMono (hrls.okMono ho)), fun hw hf =>
-      hrls.okFalse (hlc.wf (hs.2.1 hw)) (hlc.okFalse (hs.2.1 hw) (hs.2.2.2.1 hw hf)),
-      hrl.lenTab.trans hlc.lenTab, hrl.distTab.trans hlc.distTab, fun hw hbok r hr => ?_, fun _ _ =>
-      rfl⟩
-  obtain ⟨m⟩ := hs.2.2.2.2.1 hw hbok r hr
-  have hlist' : Spec.readList 3 (v3 + 4) p3.stream = some m.parts.listed := by
-    have h4 := m.parts.h4
-    rw [m.he3, Nat.add_comm 4 v3] at h4
-    exact h4
-  have hlcs := hlc.onSome (hs.2.1 hw) m.hb3 m.parts.listed hlist'
-  have hrl_spec' :
-    Spec.readLengths (lensOf k4.lens 0 19) ((v1 + 257) + (v2 + 1)) (p4.stream.length + 1) []
-        p4.stream =
-      some m.parts.lens := by
-    have h5 := m.parts.h5
-    rw [m.he1, m.he2, Nat.add_comm 257 v1, Nat.add_comm 1 v2] at h5
-    rw [hlcs.2.1, hlcs.2.2.1]
-    exact h5
-  have ⟨hres, _⟩ := hrls.onSome (hlc.wf (hs.2.1 hw)) hlcs.1 m.parts.lens hrl_spec'
-  cases hres
+    ⟨hrls.hi.trans (hlc.hi.trans hs.hi), fun hw => hrls.wf (hlc.wf (hs.wf hw)), fun ho =>
+      hs.okMono (hlc.okMono (hrls.okMono ho)), fun hw hf =>
+      hrls.okFalse (hlc.wf (hs.wf hw)) (hlc.okFalse (hs.wf hw) (hs.okFalse hw hf)),
+      hrl.lenTab.trans hlc.lenTab, hrl.distTab.trans hlc.distTab, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun _ _ => rfl⟩
+
+/-- Bounds and code-length table steps after reading `hlit, hdist, hclen`.
+This is proof-only evidence. -/
+public structure DynTailSteps {d : Slice UInt8} (p3 p4 p5 : BitPos d) (k k4 k5 : Codes)
+    (v1 v2 v3 : Nat) : Prop where
+  /-- `hlit ≤ 286` -/
+  litLe : v1 + 257 ≤ 286
+  /-- `hdist ≤ 30` -/
+  distLe : v2 + 1 ≤ 30
+  /-- code-length table read and built successfully -/
+  lc : LengthCodeAt p3 p4 k (v3 + 4) k4 true
+  /-- literal+distance lengths read successfully -/
+  rl : ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true
+
+/-- Outcome of the dynamic-header prefix when `Spec.dynamicHeader` succeeds.
+This is proof-only evidence. -/
+private structure DynTailSome {d : Slice UInt8} (p5 : BitPos d) (k5 : Codes) (v1 v2 : Nat)
+    (r : Spec.Taken Spec.Codes) : Prop where
+  /-- bit buffer stayed `ok` -/
+  ok : p5.buf.ok = true
+  /-- literal lengths match `k5.lens` -/
+  litEq : r.value.lit = lensOf k5.lens 0 (v1 + 257)
+  /-- distance lengths match `k5.lens` -/
+  distEq : r.value.dist = lensOf k5.lens (v1 + 257) (v2 + 1)
+  /-- remaining stream matches `r.rest` -/
+  restEq : p5.stream = r.rest
+  /-- end-of-block symbol 256 has nonzero length -/
+  eobNe : (k5.lens[256]'(by decide)).toNat ≠ 0
+  /-- literal lengths fit a Huffman tree -/
+  litFits : Spec.fits (lensOf k5.lens 0 (v1 + 257)) = true
+  /-- distance lengths fit a Huffman tree -/
+  distFits : Spec.fits (lensOf k5.lens (v1 + 257) (v2 + 1)) = true
+
+/-- Frame and buffer preservation for the dynamic-header prefix. This is proof-only evidence. -/
+private structure DynTailFrame {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf) (p5 : BitPos d)
+    (k k5 : Codes) : Prop where
+  /-- window upper bound stays unchanged -/
+  hi : p5.win.hi = c.hi
+  /-- well-formedness is preserved -/
+  wf : b.Wf → p5.buf.Wf
+  /-- `ok = true` after implies `ok = true` before -/
+  okMono : p5.buf.ok = true → b.ok = true
+  /-- `ok = false` before implies `ok = false` after -/
+  okFalse : b.Wf → b.ok = false → p5.buf.ok = false
+  /-- length table unchanged -/
+  lenTab : k5.lenTab = k.lenTab
+  /-- distance table unchanged -/
+  distTab : k5.distTab = k.distTab
+  /-- a well-formed input cannot have `b.ok = false` when `readLengths` returned `true` -/
+  notFalse : b.Wf → b.ok = false → False
+
+/-- Final literal and distance Huffman tree builds in `Inflate.dynamicCodes`.
+This is proof-only evidence. -/
+public structure DynFinBuild (k5 : Codes) (v1 v2 : Nat) (lit6 dist6 : Huffman) (res : Bool) :
+    Prop where
+  /-- end-of-block symbol 256 has nonzero length -/
+  eobNe : ¬k5.lens[256]'(by decide) = 0
+  /-- literal/length tree built successfully -/
+  litPost : fromLengths.Post k5.lit k5.lens 0 (v1 + 257) true lit6
+  /-- distance tree build result -/
+  distPost : fromLengths.Post k5.dist k5.lens (v1 + 257) (v2 + 1) res dist6
 
 /-- Outcome of the dynamic-header prefix when `Spec.dynamicHeader` succeeds. -/
-private theorem dynamicCodes_tail_some {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 r}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      v1 + 257 ≤ 286 ∧
-        v2 + 1 ≤ 30 ∧
-        LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true)
-    (h : b.Wf ∧ b.ok = true ∧ Spec.dynamicHeader (BitPos.of d c b).stream = some r) :
-    p5.buf.ok = true ∧
-      r.value.lit = lensOf k5.lens 0 (v1 + 257) ∧
-      r.value.dist = lensOf k5.lens (v1 + 257) (v2 + 1) ∧
-      p5.stream = r.rest ∧
-      (k5.lens[256]'(by decide)).toNat ≠ 0 ∧
-      Spec.fits (lensOf k5.lens 0 (v1 + 257)) = true ∧
-      Spec.fits (lensOf k5.lens (v1 + 257) (v2 + 1)) = true := by
+private theorem dynamicCodes_tail_some {d c b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 r}
+    (hok : DynHeadBits (d := d) c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3) (hb : BufOk (BitPos.of d c b))
+    (hr : Spec.dynamicHeader (BitPos.of d c b).stream = some r) : DynTailSome p5 k5 v1 v2 r := by
   have hs := dynamicCodes_head hok
-  have h286 := htail.1
-  have h30 := htail.2.1
-  have hlc := htail.2.2.1
-  have hrl := htail.2.2.2
-  have hrls := hrl.spec _ (hlc.models rfl)
-  obtain ⟨m⟩ := hs.2.2.2.2.1 h.1 h.2.1 r h.2.2
+  have h286 := htail.litLe
+  have h30 := htail.distLe
+  have hlc := htail.lc
+  have hrls := htail.rl.spec _ (hlc.models rfl)
+  obtain ⟨m⟩ := hs.onSome hb.wf hb.ok r hr
   have hlist' : Spec.readList 3 (v3 + 4) p3.stream = some m.parts.listed := by
     have h4 := m.parts.h4
     rw [m.he3, Nat.add_comm 4 v3] at h4
     exact h4
-  have hlcs := hlc.onSome (hs.2.1 h.1) m.hb3 m.parts.listed hlist'
+  have hok4 := hlc.onSome_ok (hs.wf hb.wf) m.hb3 m.parts.listed hlist'
   have hrl_spec' :
     Spec.readLengths (lensOf k4.lens 0 19) ((v1 + 257) + (v2 + 1)) (p4.stream.length + 1) []
         p4.stream =
       some m.parts.lens := by
     have h5 := m.parts.h5
     rw [m.he1, m.he2, Nat.add_comm 257 v1, Nat.add_comm 1 v2] at h5
-    rw [hlcs.2.1, hlcs.2.2.1]
+    rw [hlc.onSome_lens (hs.wf hb.wf) m.hb3 m.parts.listed hlist',
+      hlc.onSome_rest (hs.wf hb.wf) m.hb3 m.parts.listed hlist']
     exact h5
-  have hrl_res := hrls.onSome (hlc.wf (hs.2.1 h.1)) hlcs.1 m.parts.lens hrl_spec'
-  have hval := hrl_res.2.2.1
-  have hlt16 := hrl_res.2.2.2.2
+  have hw4 := hlc.wf (hs.wf hb.wf)
+  have hval := hrls.onSome_val hw4 hok4 m.parts.lens hrl_spec'
+  have hlt16 := hrls.onSome_lt16 hw4 hok4 m.parts.lens hrl_spec'
   obtain ⟨htake, hdrop⟩ :=
     rawLens_take_drop (lens := k5.lens) (a := v1 + 257) (b := v2 + 1) (by omega) (by omega)
       (by omega) hlt16
@@ -3819,20 +4141,15 @@ private theorem dynamicCodes_tail_some {d : Slice UInt8} {c : Window 0 d.len}
       getD_take_256 (by omega : 256 < v1 + 257)]
     exact heob
   rw [hrd, htake, hdrop]
-  exact ⟨hrl_res.2.1, rfl, rfl, hrl_res.2.2.2.1, heob', by rwa [← htake], by rwa [← hdrop]⟩
+  exact
+    ⟨hrls.onSome_ok hw4 hok4 m.parts.lens hrl_spec', rfl, rfl,
+      hrls.onSome_rest hw4 hok4 m.parts.lens hrl_spec', heob', by rwa [← htake], by rwa [← hdrop]⟩
 
 /-- Outcome of the dynamic-header prefix when `Spec.dynamicHeader` returns `none`. -/
-private theorem dynamicCodes_tail_none {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      v1 + 257 ≤ 286 ∧
-        v2 + 1 ≤ 30 ∧
-        LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true)
-    (h : b.Wf ∧ b.ok = true ∧ Spec.dynamicHeader (BitPos.of d c b).stream = none) :
+private theorem dynamicCodes_tail_none {d c b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
+    (hok : DynHeadBits (d := d) c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3) (hb : BufOk (BitPos.of d c b))
+    (hnone : Spec.dynamicHeader (BitPos.of d c b).stream = none) :
     (k5.lens[256]'(by decide)).toNat = 0 ∨
       Spec.fits (lensOf k5.lens 0 (v1 + 257)) = false ∨
       Spec.fits (lensOf k5.lens (v1 + 257) (v2 + 1)) = false := by
@@ -3844,33 +4161,33 @@ private theorem dynamicCodes_tail_none {d : Slice UInt8} {c : Window 0 d.len}
   · exact Or.inr (Or.inr rfl)
   exfalso
   have hs := dynamicCodes_head hok
-  have h286 := htail.1
-  have h30 := htail.2.1
-  have hlc := htail.2.2.1
-  have hrl := htail.2.2.2
-  have hrls := hrl.spec _ (hlc.models rfl)
+  have h286 := htail.litLe
+  have h30 := htail.distLe
+  have hlc := htail.lc
+  have hrls := htail.rl.spec _ (hlc.models rfl)
   have hb4 : p4.buf.ok = true := by
     cases h4 : p4.buf.ok
-    · exact absurd (hrls.onNone (hlc.wf (hs.2.1 h.1)) (Or.inl h4)) (by decide)
+    · exact absurd (hrls.onNone (hlc.wf (hs.wf hb.wf)) (Or.inl h4)) (by decide)
     · rfl
   have hb3 : p3.buf.ok = true := hlc.okMono hb4
-  obtain ⟨hr1, hr2, hr3⟩ := hs.2.2.2.2.2 h.1 h.2.1 hb3
+  have hr1 := hs.read1 hb.wf hb.ok hb3
+  have hr2 := hs.read2 hb.wf hb.ok hb3
+  have hr3 := hs.read3 hb.wf hb.ok hb3
   cases hl : Spec.readList 3 (v3 + 4) p3.stream with
   | none =>
-    rw [hlc.onNone (hs.2.1 h.1) hb3 hl] at hb4
+    rw [hlc.onNone (hs.wf hb.wf) hb3 hl] at hb4
     cases hb4
   | some listed =>
-    have hlcs := hlc.onSome (hs.2.1 h.1) hb3 listed hl
     cases hrl_e :
       Spec.readLengths (lensOf k4.lens 0 19) ((v1 + 257) + (v2 + 1)) (p4.stream.length + 1) []
         p4.stream with
-    | none => exact absurd (hrls.onNone (hlc.wf (hs.2.1 h.1)) (Or.inr hrl_e)) (by decide)
+    | none => exact absurd (hrls.onNone (hlc.wf (hs.wf hb.wf)) (Or.inr hrl_e)) (by decide)
     | some lens =>
-      have hrl_res := hrls.onSome (hlc.wf (hs.2.1 h.1)) hb4 lens hrl_e
-      have hval := hrl_res.2.2.1
+      have hw4 := hlc.wf (hs.wf hb.wf)
+      have hval := hrls.onSome_val hw4 hb4 lens hrl_e
       obtain ⟨htake, hdrop⟩ :=
         rawLens_take_drop (lens := k5.lens) (a := v1 + 257) (b := v2 + 1) (by omega) (by omega)
-          (by omega) hrl_res.2.2.2.2
+          (by omega) (hrls.onSome_lt16 hw4 hb4 lens hrl_e)
       rw [← hval] at htake hdrop
       have heob_nat : (lensOf k5.lens 0 (v1 + 257)).getD 256 0 ≠ 0 := by
         rw [← htake, getD_take_256 (by omega), hval,
@@ -3882,125 +4199,102 @@ private theorem dynamicCodes_tail_none {d : Slice UInt8} {c : Window 0 d.len}
         Spec.readLengths (Spec.codeLengthLengths listed.value) ((v1 + 257) + (v2 + 1))
             (listed.rest.length + 1) [] listed.rest =
           some lens := by
-        rw [← hlcs.2.1, ← hlcs.2.2.1]
+        rw [← hlc.onSome_lens (hs.wf hb.wf) hb3 listed hl, ←
+          hlc.onSome_rest (hs.wf hb.wf) hb3 listed hl]
         exact hrl_e
       have hcond1 :
         v1 + 257 ≤ 286 ∧ v2 + 1 ≤ 30 ∧ Spec.fits (Spec.codeLengthLengths listed.value) = true :=
-        ⟨h286, h30, hlcs.2.2.2.mp rfl⟩
-      have hnone := h.2.2
+        ⟨h286, h30, (hlc.onSome_fits (hs.wf hb.wf) hb3 listed hl).mp rfl⟩
       simp only [Spec.dynamicHeader, Option.bind_eq_bind, hr1, Option.bind_some, hr2, hr3, hlisted',
         Nat.add_comm 257 v1, Nat.add_comm 1 v2, hcond1, and_self, ↓reduceIte, hlens', htake, hdrop,
         eq_true heob_nat, hflit, hfdist] at hnone
       cases hnone
 
 /-- Basic frame and buffer preservation for the dynamic-header prefix. -/
-private theorem dynamicCodes_tail_frame {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true) :
-    p5.win.hi = c.hi ∧
-      (b.Wf → p5.buf.Wf) ∧
-      (p5.buf.ok = true → b.ok = true) ∧
-      (b.Wf → b.ok = false → p5.buf.ok = false) ∧
-      k5.lenTab = k.lenTab ∧ k5.distTab = k.distTab ∧ (b.Wf → b.ok = false → False) := by
+private theorem dynamicCodes_tail_frame {d c b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
+    (hok : DynHeadBits (d := d) c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3) : DynTailFrame c b p5 k k5 := by
   have hs := dynamicCodes_head hok
-  have hlc := htail.1
-  have hrl := htail.2
+  have hlc := htail.lc
+  have hrl := htail.rl
   have hrls := hrl.spec _ (hlc.models rfl)
   refine
-    ⟨hrls.hi.trans (hlc.hi.trans hs.1), fun hw => hrls.wf (hlc.wf (hs.2.1 hw)), fun ho =>
-      hs.2.2.1 (hlc.okMono (hrls.okMono ho)), fun hw hf =>
-      hrls.okFalse (hlc.wf (hs.2.1 hw)) (hlc.okFalse (hs.2.1 hw) (hs.2.2.2.1 hw hf)),
+    ⟨hrls.hi.trans (hlc.hi.trans hs.hi), fun hw => hrls.wf (hlc.wf (hs.wf hw)), fun ho =>
+      hs.okMono (hlc.okMono (hrls.okMono ho)), fun hw hf =>
+      hrls.okFalse (hlc.wf (hs.wf hw)) (hlc.okFalse (hs.wf hw) (hs.okFalse hw hf)),
       hrl.lenTab.trans hlc.lenTab, hrl.distTab.trans hlc.distTab, fun hw hf => ?_⟩
-  have hf4 := hlc.okFalse (hs.2.1 hw) (hs.2.2.2.1 hw hf)
-  exact absurd (hrls.onNone (hlc.wf (hs.2.1 hw)) (Or.inl hf4)) (by decide)
+  have hf4 := hlc.okFalse (hs.wf hw) (hs.okFalse hw hf)
+  exact absurd (hrls.onNone (hlc.wf (hs.wf hw)) (Or.inl hf4)) (by decide)
 
 public theorem dynamicCodes_fail_eob {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      v1 + 257 ≤ 286 ∧
-        v2 + 1 ≤ 30 ∧
-        LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true)
-    (heob : k5.lens[256]'(by decide) = 0) : DynamicCodesPost d c b k false p5.win p5.buf k5 := by
-  have hf := dynamicCodes_tail_frame hok htail.2.2
+    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3) (heob : k5.lens[256]'(by decide) = 0) :
+    DynamicCodesPost d c b k false p5.win p5.buf k5 := by
+  have hf := dynamicCodes_tail_frame hok htail
+  have habs :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → False :=
+    fun hw hbok r hr =>
+    absurd (by simp [heob]) (dynamicCodes_tail_some hok htail ⟨hw, hbok⟩ hr).eobNe
   rw [DynamicCodesPost]
   refine
-    ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2.1, fun hw hbok r hr => ?_,
+    ⟨hf.hi, hf.wf, hf.okMono, hf.okFalse, hf.lenTab, hf.distTab, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
       fun _ _ => rfl⟩
-  exact absurd (by simp [heob]) (dynamicCodes_tail_some hok htail ⟨hw, hbok, hr⟩).2.2.2.2.1
 
 public theorem dynamicCodes_fail_lit {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 lit6}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      v1 + 257 ≤ 286 ∧
-        v2 + 1 ≤ 30 ∧
-        LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true)
+    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 lit6} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3)
     (hlit : fromLengths.Post k5.lit k5.lens 0 (v1 + 257) false lit6) :
     DynamicCodesPost d c b k false p5.win p5.buf { k5 with lit := lit6 } := by
-  have hf := dynamicCodes_tail_frame hok htail.2.2
+  have hf := dynamicCodes_tail_frame hok htail
   rw [fromLengths.Post] at hlit
+  have habs :
+    b.Wf → b.ok = true → ∀ r, Spec.dynamicHeader (BitPos.of d c b).stream = some r → False :=
+    fun hw hbok r hr =>
+    absurd (hlit.1.mpr (dynamicCodes_tail_some hok htail ⟨hw, hbok⟩ hr).litFits) (by decide)
   rw [DynamicCodesPost]
   refine
-    ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2.1, fun hw hbok r hr => ?_,
+    ⟨hf.hi, hf.wf, hf.okMono, hf.okFalse, hf.lenTab, hf.distTab, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
+      fun hw hb r hr => absurd (habs hw hb r hr) False.elim, fun hw hb r hr =>
+      absurd (habs hw hb r hr) False.elim, fun hw hb r hr => absurd (habs hw hb r hr) False.elim,
       fun _ _ => rfl⟩
-  exact
-    absurd (hlit.1.mpr (dynamicCodes_tail_some hok htail ⟨hw, hbok, hr⟩).2.2.2.2.2.1) (by decide)
 
 public theorem dynamicCodes_fin {d : Slice UInt8} {c : Window 0 d.len}
-    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 lit6 dist6 res}
-    (hok :
-      TookAt (BitPos.of d c b) p1 5 v1 ∧
-        v1 < 2 ^ 5 ∧ TookAt p1 p2 5 v2 ∧ v2 < 2 ^ 5 ∧ TookAt p2 p3 4 v3 ∧ v3 < 2 ^ 4)
-    (htail :
-      v1 + 257 ≤ 286 ∧
-        v2 + 1 ≤ 30 ∧
-        LengthCodeAt p3 p4 k (v3 + 4) k4 true ∧
-        ReadLengthsAt p4 p5 k4 ((v1 + 257) + (v2 + 1)) k5 true)
-    (hfin :
-      ¬k5.lens[256]'(by decide) = 0 ∧
-        fromLengths.Post k5.lit k5.lens 0 (v1 + 257) true lit6 ∧
-        fromLengths.Post k5.dist k5.lens (v1 + 257) (v2 + 1) res dist6) :
+    {b k k4 k5 p1 p2 p3 p4 p5 v1 v2 v3 lit6 dist6 res} (hok : DynHeadBits c b p1 p2 p3 v1 v2 v3)
+    (htail : DynTailSteps p3 p4 p5 k k4 k5 v1 v2 v3) (hfin : DynFinBuild k5 v1 v2 lit6 dist6 res) :
     DynamicCodesPost d c b k res p5.win p5.buf
       { k5 with
         lit := lit6, dist := dist6 } := by
-  have hf := dynamicCodes_tail_frame hok htail.2.2
-  obtain ⟨heob, hlit, hdist⟩ := hfin
+  have hf := dynamicCodes_tail_frame hok htail
+  have hlit := hfin.litPost
+  have hdist := hfin.distPost
   rw [fromLengths.Post] at hlit hdist
   rw [DynamicCodesPost]
   refine
-    ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2.1, fun hw hbok r hr => ?_,
-      fun hw hbad => ?_⟩
-  · have hs := dynamicCodes_tail_some hok htail ⟨hw, hbok, hr⟩
-    have hres : res = true := hdist.1.mpr hs.2.2.2.2.2.2
-    refine ⟨hres, hs.1, ?_, ?_, hs.2.2.2.1⟩
-    · rw [hs.2.1]
-      exact hlit.2 rfl
-    · rw [hs.2.2.1]
-      exact hdist.2 hres
-  · rcases hbad with hbf | hnone
-    · exact absurd hbf (hf.2.2.2.2.2.2 hw)
-    · by_cases hbok : b.ok = true
-      · rcases dynamicCodes_tail_none hok htail ⟨hw, hbok, hnone⟩ with h0 | hfl | hfd
-        · exact absurd (UInt8.toNat_inj.mp (by simpa using h0)) heob
-        · rw [hlit.1.mp rfl] at hfl
-          cases hfl
-        · cases hres : res
-          · rfl
-          · rw [hdist.1.mp hres] at hfd
-            cases hfd
-      · exact absurd (Bool.eq_false_iff.mpr hbok) (hf.2.2.2.2.2.2 hw)
+    ⟨hf.hi, hf.wf, hf.okMono, hf.okFalse, hf.lenTab, hf.distTab, fun hw hb r hr =>
+      hdist.1.mpr (dynamicCodes_tail_some hok htail ⟨hw, hb⟩ hr).distFits, fun hw hb r hr =>
+      (dynamicCodes_tail_some hok htail ⟨hw, hb⟩ hr).ok, fun hw hb r hr => by
+      rw [(dynamicCodes_tail_some hok htail ⟨hw, hb⟩ hr).litEq]
+      exact hlit.2 rfl, fun hw hb r hr => by
+      have hs := dynamicCodes_tail_some hok htail ⟨hw, hb⟩ hr
+      rw [hs.distEq]
+      exact hdist.2 (hdist.1.mpr hs.distFits), fun hw hb r hr =>
+      (dynamicCodes_tail_some hok htail ⟨hw, hb⟩ hr).restEq, fun hw hbad => ?_⟩
+  rcases hbad with hbf | hnone
+  · exact absurd hbf (hf.notFalse hw)
+  · by_cases hbok : b.ok = true
+    · rcases dynamicCodes_tail_none hok htail ⟨hw, hbok⟩ hnone with h0 | hfl | hfd
+      · exact absurd (UInt8.toNat_inj.mp (by simpa using h0)) hfin.eobNe
+      · rw [hlit.1.mp rfl] at hfl
+        cases hfl
+      · cases hres : res
+        · rfl
+        · rw [hdist.1.mp hres] at hfd
+          cases hfd
+    · exact absurd (Bool.eq_false_iff.mpr hbok) (hf.notFalse hw)
 
 public theorem u64_add_257 {a : Nat} (h : a < 2 ^ 5) : (a + 257) % 2 ^ 64 = a + 257 :=
   Nat.mod_eq_of_lt (by omega)
@@ -4033,18 +4327,11 @@ public theorem took_window_inside {d d' : Slice UInt8} {c : Window 0 d.len} {w b
   omega
 
 /-- Evaluating `Phase.header` on a dynamic block header steps directly to `Phase.codes`. -/
-public theorem Phase.eval_header_dynamic_of {hist : List UInt8} {bits : List Bool}
-    {bfinal btype : Spec.Taken Nat} {r : Spec.Taken Spec.Codes}
-    (h :
-      Spec.readBits 1 bits = some bfinal ∧
-        Spec.readBits 2 bfinal.rest = some btype ∧
-        btype.value = 2 ∧ Spec.dynamicHeader btype.rest = some r) :
+public theorem Phase.eval_header_dynamic_of {hist bits bfinal btype r}
+    (hbf : Spec.readBits 1 bits = some bfinal) (hbt : Spec.readBits 2 bfinal.rest = some btype)
+    (ht2 : btype.value = 2) (hdyn : Spec.dynamicHeader btype.rest = some r) :
     Phase.eval (.header hist) bits =
       Phase.eval (.codes (bfinal.value == 1) r.value.lit r.value.dist hist) r.rest := by
-  have hbf := h.1
-  have hbt := h.2.1
-  have ht2 := h.2.2.1
-  have hdyn := h.2.2.2
   have hbfl := readBits_rest_length 1 bits hbf
   have hbtl := readBits_rest_length 2 bfinal.rest hbt
   have hdl := dynamicHeader_rest_length hdyn
@@ -4099,14 +4386,15 @@ private theorem align_length_ge (bits : List Bool) :
 
 /-- Result of one `Inflate.header` step in the abstract `Phase` machine.
 This is proof-only evidence. -/
-public structure HeaderStepResult {d : Slice UInt8} (p0 p' : BitPos d) (blk' : Block) (k' : Codes)
+private structure HeaderStepResult {d : Slice UInt8} (p0 p' : BitPos d) (blk' : Block) (k' : Codes)
     (win : Arr UInt8 98304) (out : Nat) (hist : List UInt8) (p'ph : Phase) : Prop where
   /-- state invariant holds at `p'ph` -/
   inv : StateInv p'.buf blk' k' win out p'ph
-  /-- non-error phase preserves history and strictly decreases measure -/
-  progress :
-    p'ph ≠ .error →
-      p'ph.hist = hist ∧ Phase.measure p'ph p'.stream < Phase.measure (.header hist) p0.stream
+  /-- non-error phase preserves history -/
+  progress_hist : p'ph ≠ .error → p'ph.hist = hist
+  /-- non-error phase strictly decreases measure -/
+  progress_meas :
+    p'ph ≠ .error → Phase.measure p'ph p'.stream < Phase.measure (.header hist) p0.stream
   /-- phase evaluation agrees on the current stream -/
   evalEq : Phase.eval (.header hist) p0.stream = Phase.eval p'ph p'.stream
   /-- phase evaluation agrees on any byte-aligned extension when non-error or ≥ 8192 bits remain -/
@@ -4117,7 +4405,7 @@ public structure HeaderStepResult {d : Slice UInt8} (p0 p' : BitPos d) (blk' : B
           Phase.eval (.header hist) (p0.stream ++ more) = Phase.eval p'ph (p'.stream ++ more)
 
 /-- Structured body of `HeaderPost`. This is proof-only evidence. -/
-public structure HeaderBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
+private structure HeaderBody (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (k : Codes)
     (c' : Window c.lo c.hi) (b' : BitBuf) (blk' : Block) (k' : Codes) : Prop where
   /-- window upper bound stays unchanged -/
   hi : c'.hi = c.hi
@@ -4146,46 +4434,124 @@ public theorem nat_beq_iff (a b : Nat) : (a == b) = decide (a = b) := by
   rw [Bool.eq_iff_iff]
   simp
 
+/-- Common 3-bit block header (`bfinal`, `btype`) reads in `Inflate.header`.
+This is proof-only evidence. -/
+public structure HeaderKindBits {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p1 p2 : BitPos d) (vlast vkind : Nat) : Prop where
+  /-- 1-bit read for `bfinal` -/
+  tLast : TookAt (BitPos.of d c b) p1 1 vlast
+  /-- `vlast < 2` -/
+  lastLt : vlast < 2 ^ 1
+  /-- 2-bit read for `btype` -/
+  tKind : TookAt p1 p2 2 vkind
+  /-- `vkind < 4` -/
+  kindLt : vkind < 2 ^ 2
+
+/-- Stored-block 3-bit header (`btype = 0`). This is proof-only evidence. -/
+public structure HeaderStoredKind {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p1 p2 : BitPos d) (vlast vkind : Nat) : Prop where
+  /-- 1-bit read for `bfinal` -/
+  tLast : TookAt (BitPos.of d c b) p1 1 vlast
+  /-- `vlast < 2` -/
+  lastLt : vlast < 2 ^ 1
+  /-- 2-bit read for `btype` -/
+  tKind : TookAt p1 p2 2 vkind
+  /-- `vkind < 4` -/
+  kindLt : vkind < 2 ^ 2
+  /-- block type is stored (`0`) -/
+  kindZero : vkind = 0
+
+/-- Alignment and `LEN`/`NLEN` reads of a stored block header. This is proof-only evidence. -/
+public structure HeaderStoredRest {d : Slice UInt8} (p2 : BitPos d) (b3 : BitBuf) (p3 p4 : BitPos d)
+    (vlen vcheck : Nat) : Prop where
+  /-- bit buffer aligned to next byte boundary -/
+  aligned : BitBuf.Aligned p2.buf b3
+  /-- 16-bit read for `LEN` -/
+  tLen : TookAt (BitPos.of d p2.win b3) p3 16 vlen
+  /-- `vlen < 2 ^ 16` -/
+  lenLt : vlen < 2 ^ 16
+  /-- 16-bit read for `NLEN` -/
+  tCheck : TookAt p3 p4 16 vcheck
+  /-- `vcheck < 2 ^ 16` -/
+  checkLt : vcheck < 2 ^ 16
+
+/-- Output block fields written by the stored-block branch of `Inflate.header`.
+This is proof-only evidence. -/
+public structure HeaderStoredBlk {d : Slice UInt8} (c : Window 0 d.len) (c4 : Window c.lo c.hi)
+    (p4 : BitPos d) (blk' : Block) (vlast vlen vcheck : Nat) : Prop where
+  /-- final bit position uses `c4` -/
+  posEq : p4 = BitPos.of d c4 p4.buf
+  /-- `blk'.last` matches `vlast = 1` -/
+  lastEq : blk'.last = decide (vlast = 1)
+  /-- `blk'.left` stores `vlen` -/
+  leftEq : blk'.left.toNat = vlen
+  /-- `blk'.mode` is `modeStored` when `LEN ^^^ NLEN = 65535` and `modeError` otherwise -/
+  modeEq : blk'.mode = if vlen ^^^ vcheck = 65535 then modeStored else modeError
+
+/-- Valid stored-header context for `header_stored_ok`. This is proof-only evidence. -/
+private structure HeaderStoredOkCtx {d : Slice UInt8} (b : BitBuf) (p4 : BitPos d) (k : Codes)
+    (win : Arr UInt8 98304) (out : Nat) (hist : List UInt8) (vlen vcheck : Nat) : Prop where
+  /-- starting bit buffer is well-formed -/
+  wf : b.Wf
+  /-- code tables satisfy `CodesInv` -/
+  codesInv : CodesInv k
+  /-- output offset is within the 96 KiB window -/
+  outLe : out ≤ 98304
+  /-- output window matches `hist` -/
+  winMatches : WindowMatches hist out win
+  /-- bit buffer stayed `ok` through `NLEN` -/
+  ok : p4.buf.ok = true
+  /-- complement check `vlen ^^^ vcheck = 65535` holds -/
+  xorEq : vlen ^^^ vcheck = 65535
+
+/-- Block state fields for `header_stored_ok`. This is proof-only evidence. -/
+private structure HeaderStoredOkBlk (blk' : Block) (vlast vlen : Nat) : Prop where
+  /-- `blk'.last` matches `vlast = 1` -/
+  lastEq : blk'.last = decide (vlast = 1)
+  /-- `blk'.left` stores `vlen` -/
+  leftEq : blk'.left.toNat = vlen
+  /-- `blk'.mode = modeStored` -/
+  modeEq : blk'.mode = modeStored
+
+/-- Error stored-header context for `header_stored_err`. This is proof-only evidence. -/
+private structure HeaderStoredErrCtx {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p4 : BitPos d) (vlen vcheck : Nat) (more : List Bool) : Prop where
+  /-- starting bit buffer is well-formed -/
+  wf : b.Wf
+  /-- starting bit buffer is `ok` -/
+  ok : b.ok = true
+  /-- stored header check failed or input ran short -/
+  notGood : ¬(p4.buf.ok = true ∧ vlen ^^^ vcheck = 65535)
+  /-- either no extension or ≥ 8192 bits remain with byte-aligned `more` -/
+  mode : more = [] ∨ (8192 ≤ (BitPos.of d c b).stream.length ∧ more.length % 8 = 0)
+
 /-- Success branch of `header_stored`. -/
 private theorem header_stored_ok {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck k blk' win out hist}
-    (hkind :
-      TookAt (BitPos.of d (lo := 0) (hi := d.len) c b) p1 1 vlast ∧
-        vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2 ∧ vkind = 0)
-    (hrest :
-      BitBuf.Aligned p2.buf b3 ∧
-        TookAt (BitPos.of d p2.win b3) p3 16 vlen ∧
-        vlen < 2 ^ 16 ∧ TookAt p3 p4 16 vcheck ∧ vcheck < 2 ^ 16)
-    (h1 :
-      b.Wf ∧
-        CodesInv k ∧
-        out ≤ 98304 ∧ WindowMatches hist out win ∧ p4.buf.ok = true ∧ vlen ^^^ vcheck = 65535)
-    (hblk : blk'.last = decide (vlast = 1) ∧ blk'.left.toNat = vlen ∧ blk'.mode = modeStored) :
+    (hkind : HeaderStoredKind (d := d) c b p1 p2 vlast vkind)
+    (hrest : HeaderStoredRest p2 b3 p3 p4 vlen vcheck)
+    (h1 : HeaderStoredOkCtx b p4 k win out hist vlen vcheck)
+    (hblk : HeaderStoredOkBlk blk' vlast vlen) :
     HeaderStepResult (BitPos.of d (lo := 0) (hi := d.len) c b) p4 blk' k win out hist
       (.stored blk'.last vlen hist) := by
-  have ht1 := hkind.1
-  have ht2 := hkind.2.2.1
-  have hal := hrest.1
-  have ht3 := hrest.2.1
-  have ht4 := hrest.2.2.2.1
-  have hw := h1.1
-  have hb5 := h1.2.2.2.2.1
-  have hb4 : p3.buf.ok = true := ht4.okMono hb5
+  have ht1 := hkind.tLast
+  have ht2 := hkind.tKind
+  have hal := hrest.aligned
+  have ht3 := hrest.tLen
+  have ht4 := hrest.tCheck
+  have hb4 : p3.buf.ok = true := ht4.okMono h1.ok
   have hb3 : b3.ok = true := ht3.okMono hb4
   have hb2 : p2.buf.ok = true := hal.ok.symm.trans hb3
-  have hb1 : p1.buf.ok = true := ht2.okMono hb2
-  have hw1 := ht1.wf hw
-  have hw2 := ht2.wf hw1
+  have hw2 := ht2.wf (ht1.wf h1.wf)
   have hw3 := hal.wf hw2
-  have hw4 := ht3.wf hw3
-  have hr1 := ht1.readBits_of_ok ⟨hw, hkind.2.1, hb1⟩
+  have hr1 := ht1.readBits_of_ok h1.wf hkind.lastLt (ht2.okMono hb2)
   have hr2 : Spec.readBits 2 p1.stream = some ⟨0, p2.stream⟩ := by
-    simpa only [hkind.2.2.2.2] using ht2.readBits_of_ok ⟨hw1, hkind.2.2.2.1, hb2⟩
+    simpa only [hkind.kindZero] using ht2.readBits_of_ok (ht1.wf h1.wf) hkind.kindLt hb2
   have hal_eq : (BitPos.of d p2.win b3).stream = Spec.align p2.stream := stream_align hw2 hal
   have hr3' : Spec.readBits 16 (Spec.align p2.stream) = some ⟨vlen, p3.stream⟩ := by
     rw [← hal_eq]
-    exact ht3.readBits_of_ok ⟨hw3, hrest.2.2.1, hb4⟩
-  have hr4 := ht4.readBits_of_ok ⟨hw4, hrest.2.2.2.2, hb5⟩
-  have hsum : vlen + vcheck = 65535 := (xor_eq_65535_iff hrest.2.2.1 hrest.2.2.2.2).mp h1.2.2.2.2.2
+    exact ht3.readBits_of_ok hw3 hrest.lenLt hb4
+  have hr4 := ht4.readBits_of_ok (ht3.wf hw3) hrest.checkLt h1.ok
+  have hsum : vlen + vcheck = 65535 := (xor_eq_65535_iff hrest.lenLt hrest.checkLt).mp h1.xorEq
   have hl1 := readBits_rest_length 1 _ hr1
   have hl2 := readBits_rest_length 2 _ hr2
   have hl3 := readBits_rest_length 16 _ hr3'
@@ -4199,8 +4565,13 @@ private theorem header_stored_ok {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck k
     dsimp only [BitPos.stream] at hl3 hl4 hl3m
     omega
   have hst : StateInv p4.buf blk' k win out (.stored blk'.last vlen hist) := by
-    rw [← hblk.2.1]
-    exact .stored (ht4.wf hw4) hb5 h1.2.1 h1.2.2.1 hblk.2.2 hmod8 (by omega) h1.2.2.2.1
+    have hlt16 : blk'.left.toNat < 65536 := by
+      have := hblk.leftEq
+      have := hrest.lenLt
+      omega
+    rw [← hblk.leftEq]
+    exact
+      .stored (ht4.wf (ht3.wf hw3)) h1.ok h1.codesInv h1.outLe hblk.modeEq hmod8 hlt16 h1.winMatches
   have hext :
     ∀ more : List Bool,
       more.length % 8 = 0 →
@@ -4211,123 +4582,93 @@ private theorem header_stored_ok {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck k
       Spec.readBits 16 (Spec.align (p2.stream ++ more)) = some ⟨vlen, p3.stream ++ more⟩ := by
       rw [align_append hm_more]
       exact readBits_append 16 hr3'
-    rw [hblk.1, ← nat_beq_iff]
+    rw [hblk.lastEq, ← nat_beq_iff]
     exact
       Phase.eval_header_stored ⟨readBits_append 1 hr1, readBits_append 2 hr2, rfl⟩
         ⟨hr3a, readBits_append 16 hr4, hsum⟩
   refine
-    ⟨hst, fun _ =>
-      ⟨rfl, by
-        simp only [Phase.measure]
-        dsimp only at hl1 hl2 hl3 hl4
-        omega⟩,
-      by simpa using hext [] (by decide), fun _ => hext⟩
+    ⟨hst, fun _ => rfl, fun _ => by
+      simp only [Phase.measure]
+      dsimp only at hl1 hl2 hl3 hl4
+      omega, by simpa using hext [] (by decide), fun _ => hext⟩
 
 /-- Unified error branch of `header_stored` on `stream ++ more`. -/
-private theorem header_stored_err {d : Slice UInt8} {c : Window 0 d.len}
-    {b p1 p2 b3 p3 p4 vlast vkind vlen vcheck hist more}
-    (hkind :
-      TookAt (BitPos.of d c b) p1 1 vlast ∧
-        vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2 ∧ vkind = 0)
-    (hrest :
-      BitBuf.Aligned p2.buf b3 ∧
-        TookAt (BitPos.of d p2.win b3) p3 16 vlen ∧
-        vlen < 2 ^ 16 ∧ TookAt p3 p4 16 vcheck ∧ vcheck < 2 ^ 16)
-    (h :
-      b.Wf ∧
-        b.ok = true ∧
-        ¬(p4.buf.ok = true ∧ vlen ^^^ vcheck = 65535) ∧
-        (more = [] ∨ (8192 ≤ (BitPos.of d c b).stream.length ∧ more.length % 8 = 0))) :
+private theorem header_stored_err {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck hist more}
+    (hkind : HeaderStoredKind (d := d) c b p1 p2 vlast vkind)
+    (hrest : HeaderStoredRest p2 b3 p3 p4 vlen vcheck)
+    (h : HeaderStoredErrCtx c b p4 vlen vcheck more) :
     Phase.eval (.header hist) ((BitPos.of d c b).stream ++ more) = none := by
-  have ht1 := hkind.1
-  have hv1 := hkind.2.1
-  have ht2 := hkind.2.2.1
-  have hv2 := hkind.2.2.2.1
-  have hk0 := hkind.2.2.2.2
-  have hal := hrest.1
-  have ht3 := hrest.2.1
-  have hv3 := hrest.2.2.1
-  have ht4 := hrest.2.2.2.1
-  have hv4 := hrest.2.2.2.2
-  have hw := h.1
-  have hbok := h.2.1
-  have hbad := h.2.2.1
-  have hmode := h.2.2.2
-  have hw1 := ht1.wf hw
+  have ht1 := hkind.tLast
+  have ht2 := hkind.tKind
+  have hal := hrest.aligned
+  have ht3 := hrest.tLen
+  have ht4 := hrest.tCheck
+  have hw1 := ht1.wf h.wf
   have hw2 := ht2.wf hw1
   have hw3 := hal.wf hw2
   have hw4 := ht3.wf hw3
-  rcases ht1.readBits_cases_append ⟨hw, hv1, hmode.imp id (fun h => by omega)⟩ with h1 |
+  rcases ht1.readBits_cases_append h.wf hkind.lastLt (h.mode.imp id (fun h => by omega)) with h1 |
     ⟨hr1, hb1, hl1⟩
   · exact eval_header_none_1 hist _ h1
-  rcases ht2.readBits_cases_append ⟨hw1, hv2, hmode.imp id (fun h => by omega)⟩ with h2 |
+  rcases ht2.readBits_cases_append hw1 hkind.kindLt (h.mode.imp id (fun h => by omega)) with h2 |
     ⟨hr2, hb2, hl2⟩
   · exact eval_header_none_block hr1 (by simp [Spec.block, h2])
-  rw [hk0] at hr2
+  rw [hkind.kindZero] at hr2
   have hal_eq : (BitPos.of d p2.win b3).stream = Spec.align p2.stream := stream_align hw2 hal
   have hal_app : (BitPos.of d p2.win b3).stream ++ more = Spec.align (p2.stream ++ more) := by
     rw [hal_eq]
-    rcases hmode with rfl | ⟨_, hm⟩
+    rcases h.mode with rfl | ⟨_, hm⟩
     · simp
     · exact (align_append hm).symm
   have hge3 := align_length_ge p2.stream
   rcases
-    ht3.readBits_cases_append
-      ⟨hw3, hv3,
-        hmode.imp id
-          (fun h => by
-            rw [hal_eq]
-            omega)⟩ with
+    ht3.readBits_cases_append hw3 hrest.lenLt
+      (h.mode.imp id fun h => by
+        rw [hal_eq]
+        omega) with
     h3 | ⟨hr3, hb4, hl3⟩
   · rw [hal_app] at h3
     exact eval_header_none_block hr1 (by simp [Spec.block, hr2, Spec.stored, h3])
   rw [hal_app] at hr3
   rcases
-    ht4.readBits_cases_append
-      ⟨hw4, hv4,
-        hmode.imp id
-          (fun h => by
-            rw [hal_eq] at hl3
-            omega)⟩ with
+    ht4.readBits_cases_append hw4 hrest.checkLt
+      (h.mode.imp id fun h => by
+        rw [hal_eq] at hl3
+        omega) with
     h4 | ⟨hr4, hb5, _⟩
   · exact eval_header_none_block hr1 (by simp [Spec.block, hr2, Spec.stored, hr3, h4])
   have hne_sum : vlen + vcheck ≠ 65535 := fun hs =>
-    hbad ⟨by rw [hb5, hb4, hal.ok, hb2, hb1, hbok], (xor_eq_65535_iff hv3 hv4).mpr hs⟩
+    h.notGood
+      ⟨by rw [hb5, hb4, hal.ok, hb2, hb1, h.ok],
+        (xor_eq_65535_iff hrest.lenLt hrest.checkLt).mpr hs⟩
   exact eval_header_none_block hr1 (by simp [Spec.block, hr2, Spec.stored, hr3, hr4, hne_sum])
 
 public theorem header_stored {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck k blk' c4}
-    (hkind :
-      TookAt (BitPos.of d c b) p1 1 vlast ∧
-        vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2 ∧ vkind = 0)
-    (hrest :
-      BitBuf.Aligned p2.buf b3 ∧
-        TookAt (BitPos.of d p2.win b3) p3 16 vlen ∧
-        vlen < 2 ^ 16 ∧ TookAt p3 p4 16 vcheck ∧ vcheck < 2 ^ 16)
-    (hblk :
-      p4 = BitPos.of d c4 p4.buf ∧
-        blk'.last = decide (vlast = 1) ∧
-        blk'.left.toNat = vlen ∧
-        blk'.mode = if vlen ^^^ vcheck = 65535 then modeStored else modeError) :
+    (hkind : HeaderStoredKind (d := d) c b p1 p2 vlast vkind)
+    (hrest : HeaderStoredRest p2 b3 p3 p4 vlen vcheck)
+    (hblk : HeaderStoredBlk c c4 p4 blk' vlast vlen vcheck) :
     HeaderPost d c b k c4 p4.buf blk' k := by
   have hwf5 : b.Wf → p4.buf.Wf := fun hw =>
-    hrest.2.2.2.1.wf (hrest.2.1.wf (hrest.1.wf (hkind.2.2.1.wf (hkind.1.wf hw))))
+    hrest.tCheck.wf (hrest.tLen.wf (hrest.aligned.wf (hkind.tKind.wf (hkind.tLast.wf hw))))
   have hhi : c4.hi = c.hi :=
-    (congrArg (fun p => p.win.hi) hblk.1).symm.trans
-      (hrest.2.2.2.1.hi.trans (hrest.2.1.hi.trans (hkind.2.2.1.hi.trans hkind.1.hi)))
+    (congrArg (fun p => p.win.hi) hblk.posEq).symm.trans
+      (hrest.tCheck.hi.trans (hrest.tLen.hi.trans (hkind.tKind.hi.trans hkind.tLast.hi)))
   rw [HeaderPost]
   refine ⟨hhi, hwf5, rfl, rfl, fun hw hbok hk win out hist ho hm => ?_⟩
   by_cases hgood : p4.buf.ok = true ∧ vlen ^^^ vcheck = 65535
   · refine ⟨.stored blk'.last vlen hist, ?_⟩
-    rw [← hblk.1]
+    rw [← hblk.posEq]
     exact
       header_stored_ok hkind hrest ⟨hw, hk, ho, hm, hgood.1, hgood.2⟩
-        ⟨hblk.2.1, hblk.2.2.1, by simp [hblk.2.2.2, hgood.2]⟩
+        ⟨hblk.lastEq, hblk.leftEq, by simp [hblk.modeEq, hgood.2]⟩
   · refine ⟨.error, ?_⟩
-    rw [← hblk.1]
-    refine ⟨.error (hwf5 hw) hk ho ?_, fun hne => absurd rfl hne, ?_, fun hor more hm_more => ?_⟩
+    rw [← hblk.posEq]
+    refine
+      ⟨.error (hwf5 hw) hk ho ?_, fun hne => absurd rfl hne, fun hne => absurd rfl hne, ?_,
+        fun hor more hm_more => ?_⟩
     · by_cases hb5 : p4.buf.ok = true
       · exact
-          Or.inr (by simp [hblk.2.2.2, show vlen ^^^ vcheck ≠ 65535 from fun h => hgood ⟨hb5, h⟩])
+          Or.inr (by simp [hblk.modeEq, show vlen ^^^ vcheck ≠ 65535 from fun h => hgood ⟨hb5, h⟩])
       · exact Or.inl (Bool.eq_false_iff.mpr hb5)
     · rw [Phase.eval_error]
       simpa using header_stored_err (more := []) hkind hrest ⟨hw, hbok, hgood, Or.inl rfl⟩
@@ -4336,145 +4677,189 @@ public theorem header_stored {d c b p1 p2 b3 p3 p4 vlast vkind vlen vcheck k blk
         header_stored_err hkind hrest
           ⟨hw, hbok, hgood, Or.inr ⟨hor.resolve_left (fun h => h rfl), hm_more⟩⟩
 
+/-- Fixed-block branch payload for `header_fixed`. This is proof-only evidence. -/
+public structure HeaderFixedArgs {d : Slice UInt8} (c : Window 0 d.len) (c2 : Window c.lo c.hi)
+    (p2 : BitPos d) (k k' : Codes) (blk' : Block) (vlast vkind : Nat) : Prop where
+  /-- block type is fixed (`1`) -/
+  kindOne : vkind = 1
+  /-- final bit position uses `c2` -/
+  posEq : p2 = BitPos.of d c2 p2.buf
+  /-- literal tree models `Spec.fixedLit` -/
+  litModels : Models k'.lit Spec.fixedLit
+  /-- distance tree models `List.replicate 30 5` -/
+  distModels : Models k'.dist (List.replicate 30 5)
+  /-- length table unchanged -/
+  lenTab : k'.lenTab = k.lenTab
+  /-- distance table unchanged -/
+  distTab : k'.distTab = k.distTab
+  /-- `blk'.last` matches `vlast = 1` -/
+  lastEq : blk'.last = decide (vlast = 1)
+  /-- `blk'.mode = modeCodes` -/
+  modeEq : blk'.mode = modeCodes
+
 public theorem header_fixed {d c b p1 p2 vlast vkind k k' blk' c2}
-    (hkind :
-      TookAt (BitPos.of d c b) p1 1 vlast ∧ vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2)
-    (hfix :
-      vkind = 1 ∧
-        p2 = BitPos.of d c2 p2.buf ∧
-        Models k'.lit Spec.fixedLit ∧
-        Models k'.dist (List.replicate 30 5) ∧
-        k'.lenTab = k.lenTab ∧
-        k'.distTab = k.distTab ∧ blk'.last = decide (vlast = 1) ∧ blk'.mode = modeCodes) :
+    (hkind : HeaderKindBits (d := d) c b p1 p2 vlast vkind)
+    (hfix : HeaderFixedArgs c c2 p2 k k' blk' vlast vkind) :
     HeaderPost d c b k c2 p2.buf blk' k' := by
-  have ht1 := hkind.1
-  have hv1 := hkind.2.1
-  have ht2 := hkind.2.2.1
-  have hv2 := hkind.2.2.2
+  have ht1 := hkind.tLast
+  have ht2 := hkind.tKind
   have hwf2 : b.Wf → p2.buf.Wf := fun hw => ht2.wf (ht1.wf hw)
   have hhi : c2.hi = c.hi :=
-    (congrArg (fun p => p.win.hi) hfix.2.1).symm.trans (ht2.hi.trans ht1.hi)
-  have hlt := hfix.2.2.2.2.1
-  have hdt := hfix.2.2.2.2.2.1
-  have hlast := hfix.2.2.2.2.2.2.1
-  have hmode := hfix.2.2.2.2.2.2.2
+    (congrArg (fun p => p.win.hi) hfix.posEq).symm.trans (ht2.hi.trans ht1.hi)
   rw [HeaderPost]
-  refine ⟨hhi, hwf2, hlt, hdt, fun hw hbok hk win out hist ho hm => ?_⟩
-  rw [← hfix.2.1]
+  refine ⟨hhi, hwf2, hfix.lenTab, hfix.distTab, fun hw hbok hk win out hist ho hm => ?_⟩
+  rw [← hfix.posEq]
   have hk' : CodesInv k' :=
     ⟨by
-      rw [hlt]
+      rw [hfix.lenTab]
       exact hk.lenTab, by
-      rw [hdt]
+      rw [hfix.distTab]
       exact hk.distTab⟩
   rcases Nat.lt_or_ge (BitPos.of d c b).stream.length 1 with h1 | h1
-  · have hb2 := ht2.ok_false (ht1.takeShort hw h1).1
+  · have hb2 := ht2.ok_false (ht1.takeShort_ok hw h1)
     refine
-      ⟨.error, .error (hwf2 hw) hk' ho (Or.inl hb2), fun h => absurd rfl h, ?_, fun hor _ _ =>
-        absurd (hor.resolve_left (fun h => h rfl)) (by omega)⟩
+      ⟨.error, .error (hwf2 hw) hk' ho (Or.inl hb2), fun h => absurd rfl h, fun h => absurd rfl h,
+        ?_, fun hor _ _ => absurd (hor.resolve_left (fun h => h rfl)) (by omega)⟩
     rw [Phase.eval_error]
     exact eval_header_none_1 hist _ ((readBits_eq_none_iff 1 _).mpr h1)
-  · have hr1 := ht1.readBits ⟨hw, hv1, h1⟩
-    have hb1 : p1.buf.ok = true := (ht1.takeOk hw h1).1.trans hbok
+  · have hr1 := ht1.readBits hw hkind.lastLt h1
+    have hb1 : p1.buf.ok = true := (ht1.takeOk_ok hw h1).trans hbok
     have h2 :=
       ht2.le_of_ne_zero (ht1.wf hw)
         (by
-          rw [hfix.1]
+          rw [hfix.kindOne]
           omega)
     have hr2 : Spec.readBits 2 p1.stream = some ⟨1, p2.stream⟩ := by
-      simpa only [hfix.1] using ht2.readBits ⟨ht1.wf hw, hv2, h2⟩
-    have hb2 : p2.buf.ok = true := (ht2.takeOk (ht1.wf hw) h2).1.trans hb1
+      simpa only [hfix.kindOne] using ht2.readBits (ht1.wf hw) hkind.kindLt h2
+    have hb2 : p2.buf.ok = true := (ht2.takeOk_ok (ht1.wf hw) h2).trans hb1
     have hl1 := readBits_rest_length 1 _ hr1
     have hl2 := readBits_rest_length 2 _ hr2
     refine
       ⟨.codes blk'.last Spec.fixedLit (List.replicate 30 5) hist,
-        .codes (hwf2 hw) hb2 hk' ho hmode hfix.2.2.1 hfix.2.2.2.1 hm, fun _ =>
-        ⟨rfl, by
-          simp only [Phase.measure]
-          dsimp only at hl1 hl2
-          omega⟩,
-        ?_, fun _ more _ => ?_⟩
-    · rw [hlast, ← nat_beq_iff]
+        .codes (hwf2 hw) hb2 hk' ho hfix.modeEq hfix.litModels hfix.distModels hm, fun _ => rfl,
+        fun _ => by
+        simp only [Phase.measure]
+        dsimp only at hl1 hl2
+        omega, ?_, fun _ more _ => ?_⟩
+    · rw [hfix.lastEq, ← nat_beq_iff]
       exact Phase.eval_header_fixed ⟨hr1, hr2, rfl⟩
-    · rw [hlast, ← nat_beq_iff]
+    · rw [hfix.lastEq, ← nat_beq_iff]
       exact Phase.eval_header_fixed ⟨readBits_append 1 hr1, readBits_append 2 hr2, rfl⟩
 
+/-- Dynamic-header spec bit reads for `header_dynamic_some`. This is proof-only evidence. -/
+private structure HeaderDynMatch {d : Slice UInt8} (p0 : BitPos d) (s1 s2 : List Bool) (vlast : Nat)
+    (r : Spec.Taken Spec.Codes) : Prop where
+  /-- 1-bit read for `bfinal` -/
+  readLast : Spec.readBits 1 p0.stream = some ⟨vlast, s1⟩
+  /-- 2-bit read for `btype = 2` -/
+  readKind : Spec.readBits 2 s1 = some ⟨2, s2⟩
+  /-- `Spec.dynamicHeader` succeeded with `r` -/
+  dynOk : Spec.dynamicHeader s2 = some r
+
+/-- Dynamic-header build outcome for `header_dynamic_some`. This is proof-only evidence. -/
+private structure HeaderDynRes {d : Slice UInt8} (p3 : BitPos d) (k' : Codes) (res : Bool)
+    (r : Spec.Taken Spec.Codes) : Prop where
+  /-- `dynamicCodes` returned `true` -/
+  resTrue : res = true
+  /-- bit buffer stayed `ok` -/
+  ok : p3.buf.ok = true
+  /-- literal tree models `r.value.lit` -/
+  litModels : Models k'.lit r.value.lit
+  /-- distance tree models `r.value.dist` -/
+  distModels : Models k'.dist r.value.dist
+  /-- remaining bit stream equals `r.rest` -/
+  restEq : p3.stream = r.rest
+
+/-- State context for `header_dynamic_some`. This is proof-only evidence. -/
+private structure HeaderDynState {d : Slice UInt8} (p3 : BitPos d) (k' : Codes)
+    (win : Arr UInt8 98304) (out : Nat) (hist : List UInt8) : Prop where
+  /-- resulting bit buffer is well-formed -/
+  wf : p3.buf.Wf
+  /-- code tables satisfy `CodesInv` -/
+  codesInv : CodesInv k'
+  /-- output offset is within the 96 KiB window -/
+  outLe : out ≤ 98304
+  /-- output window matches `hist` -/
+  winMatches : WindowMatches hist out win
+
 private theorem header_dynamic_some {d s1 s2 vlast k' blk' res win out hist r} {p0 p3 : BitPos d}
-    (hbits :
-      Spec.readBits 1 p0.stream = some ⟨vlast, s1⟩ ∧
-        Spec.readBits 2 s1 = some ⟨2, s2⟩ ∧ Spec.dynamicHeader s2 = some r)
-    (hres :
-      res = true ∧
-        p3.buf.ok = true ∧
-        Models k'.lit r.value.lit ∧ Models k'.dist r.value.dist ∧ p3.stream = r.rest)
+    (hbits : HeaderDynMatch p0 s1 s2 vlast r) (hres : HeaderDynRes p3 k' res r)
     (hblk : blk'.last = decide (vlast = 1) ∧ blk'.mode = if res then modeCodes else modeError)
-    (hst : p3.buf.Wf ∧ CodesInv k' ∧ out ≤ 98304 ∧ WindowMatches hist out win) :
+    (hst : HeaderDynState p3 k' win out hist) :
     ∃ p', HeaderStepResult p0 p3 blk' k' win out hist p' := by
-  have hl1 := readBits_rest_length 1 _ hbits.1
-  have hl2 := readBits_rest_length 2 _ hbits.2.1
-  have hdl := dynamicHeader_rest_length hbits.2.2
+  have hl1 := readBits_rest_length 1 _ hbits.readLast
+  have hl2 := readBits_rest_length 2 _ hbits.readKind
+  have hdl := dynamicHeader_rest_length hbits.dynOk
   dsimp only at hl1 hl2
   have hext :
     ∀ more : List Bool,
       Phase.eval (.header hist) (p0.stream ++ more) =
         Phase.eval (.codes blk'.last r.value.lit r.value.dist hist) (p3.stream ++ more) :=
     fun more => by
-    rw [hblk.1, ← nat_beq_iff, hres.2.2.2.2]
+    rw [hblk.1, ← nat_beq_iff, hres.restEq]
     exact
       Phase.eval_header_dynamic_of (r := ⟨r.value, r.rest ++ more⟩)
-        ⟨readBits_append 1 hbits.1, readBits_append 2 hbits.2.1, rfl,
-          dynamicHeader_append hbits.2.2⟩
+        (readBits_append 1 hbits.readLast) (readBits_append 2 hbits.readKind) rfl
+        (dynamicHeader_append hbits.dynOk)
   refine
     ⟨.codes blk'.last r.value.lit r.value.dist hist,
-      .codes hst.1 hres.2.1 hst.2.1 hst.2.2.1 (by simp [hblk.2, hres.1]) hres.2.2.1 hres.2.2.2.1
-        hst.2.2.2,
-      fun _ =>
-      ⟨rfl, by
-        simp only [Phase.measure]
-        rw [hres.2.2.2.2]
-        omega⟩,
-      by simpa using hext [], fun _ more _ => hext more⟩
+      .codes hst.wf hres.ok hst.codesInv hst.outLe (by simp [hblk.2, hres.resTrue]) hres.litModels
+        hres.distModels hst.winMatches,
+      fun _ => rfl, fun _ => by
+      simp only [Phase.measure]
+      rw [hres.restEq]
+      omega, by simpa using hext [], fun _ more _ => hext more⟩
+
+/-- Dynamic-block branch payload for `header_dynamic`. This is proof-only evidence. -/
+public structure HeaderDynamicArgs {d : Slice UInt8} (c : Window 0 d.len) (p2 : BitPos d)
+    (k k' : Codes) (c3 : Window c.lo c.hi) (b3 : BitBuf) (blk' : Block) (res : Bool)
+    (vlast vkind : Nat) : Prop where
+  /-- block type is dynamic (`2`) -/
+  kindTwo : vkind = 2
+  /-- `dynamicCodes` postcondition -/
+  dynPost : DynamicCodesPost d p2.win p2.buf k res c3 b3 k'
+  /-- `blk'.last` matches `vlast = 1` -/
+  lastEq : blk'.last = decide (vlast = 1)
+  /-- `blk'.mode` is `modeCodes` on `true` and `modeError` on `false` -/
+  modeEq : blk'.mode = if res then modeCodes else modeError
 
 public theorem header_dynamic {d c b p1 p2 vlast vkind k k' c3 b3 blk' res}
-    (hkind :
-      TookAt (BitPos.of d c b) p1 1 vlast ∧ vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2)
-    (hdyn :
-      vkind = 2 ∧
-        DynamicCodesPost d p2.win p2.buf k res c3 b3 k' ∧
-        blk'.last = decide (vlast = 1) ∧ blk'.mode = if res then modeCodes else modeError) :
+    (hkind : HeaderKindBits (d := d) c b p1 p2 vlast vkind)
+    (hdyn : HeaderDynamicArgs c p2 k k' c3 b3 blk' res vlast vkind) :
     HeaderPost d c b k c3 b3 blk' k' := by
-  have hdc := hdyn.2.1
+  have hdc := hdyn.dynPost
   rw [DynamicCodesPost] at hdc
-  have hwf3 : b.Wf → b3.Wf := fun hw => hdc.wf (hkind.2.2.1.wf (hkind.1.wf hw))
+  have hwf3 : b.Wf → b3.Wf := fun hw => hdc.wf (hkind.tKind.wf (hkind.tLast.wf hw))
   rw [HeaderPost]
   refine
-    ⟨hdc.hi.trans (hkind.2.2.1.hi.trans hkind.1.hi), hwf3, hdc.lenTab, hdc.distTab,
+    ⟨hdc.hi.trans (hkind.tKind.hi.trans hkind.tLast.hi), hwf3, hdc.lenTab, hdc.distTab,
       fun hw hbok hk win out hist ho hm => ?_⟩
   have hk' : CodesInv k' :=
     ⟨by simpa only [hdc.lenTab] using hk.lenTab, by simpa only [hdc.distTab] using hk.distTab⟩
   rcases Nat.lt_or_ge (BitPos.of d c b).stream.length 1 with h1 | h1
   · have hb3 :=
-      hdc.okFalse (hkind.2.2.1.wf (hkind.1.wf hw))
-        (hkind.2.2.1.ok_false (hkind.1.takeShort hw h1).1)
+      hdc.okFalse (hkind.tKind.wf (hkind.tLast.wf hw))
+        (hkind.tKind.ok_false (hkind.tLast.takeShort_ok hw h1))
     refine
-      ⟨.error, .error (hwf3 hw) hk' ho (Or.inl hb3), fun h => absurd rfl h, ?_, fun hor _ _ =>
-        absurd (hor.resolve_left (fun h => h rfl)) (by omega)⟩
+      ⟨.error, .error (hwf3 hw) hk' ho (Or.inl hb3), fun h => absurd rfl h, fun h => absurd rfl h,
+        ?_, fun hor _ _ => absurd (hor.resolve_left (fun h => h rfl)) (by omega)⟩
     rw [Phase.eval_error]
     exact eval_header_none_1 hist _ ((readBits_eq_none_iff 1 _).mpr h1)
-  have hr1 := hkind.1.readBits ⟨hw, hkind.2.1, h1⟩
-  have hb1 : p1.buf.ok = true := (hkind.1.takeOk hw h1).1.trans hbok
-  have h2 := hkind.2.2.1.le_of_ne_zero (hkind.1.wf hw) (by simp [hdyn.1])
+  have hr1 := hkind.tLast.readBits hw hkind.lastLt h1
+  have hb1 : p1.buf.ok = true := (hkind.tLast.takeOk_ok hw h1).trans hbok
+  have h2 := hkind.tKind.le_of_ne_zero (hkind.tLast.wf hw) (by simp [hdyn.kindTwo])
   have hr2 : Spec.readBits 2 p1.stream = some ⟨2, p2.stream⟩ := by
-    simpa only [hdyn.1] using hkind.2.2.1.readBits ⟨hkind.1.wf hw, hkind.2.2.2, h2⟩
-  have hb2 : p2.buf.ok = true := (hkind.2.2.1.takeOk (hkind.1.wf hw) h2).1.trans hb1
+    simpa only [hdyn.kindTwo] using hkind.tKind.readBits (hkind.tLast.wf hw) hkind.kindLt h2
+  have hb2 : p2.buf.ok = true := (hkind.tKind.takeOk_ok (hkind.tLast.wf hw) h2).trans hb1
   have hl1 := readBits_rest_length 1 _ hr1
   have hl2 := readBits_rest_length 2 _ hr2
+  have hw2 := hkind.tKind.wf (hkind.tLast.wf hw)
   cases hd : Spec.dynamicHeader p2.stream with
   | none =>
-    have hres : res = false := hdc.onNone (hkind.2.2.1.wf (hkind.1.wf hw)) (Or.inr hd)
+    have hres : res = false := hdc.onNone hw2 (Or.inr hd)
     refine
-      ⟨.error, .error (hwf3 hw) hk' ho (Or.inr (by simp [hdyn.2.2.2, hres])), fun h => absurd rfl h,
-        ?_, fun hor more _ => ?_⟩
+      ⟨.error, .error (hwf3 hw) hk' ho (Or.inr (by simp [hdyn.modeEq, hres])), fun h =>
+        absurd rfl h, fun h => absurd rfl h, ?_, fun hor more _ => ?_⟩
     · rw [Phase.eval_error]
       exact eval_header_none_block hr1 (by simp [Spec.block, hr2, hd])
     · have hbig := hor.resolve_left (fun h => h rfl)
@@ -4486,24 +4871,34 @@ public theorem header_dynamic {d c b p1 p2 vlast vkind k k' c3 b3 blk' res}
           (by simp [Spec.block, readBits_append 2 hr2, hdn])
   | some r =>
     exact
-      header_dynamic_some ⟨hr1, hr2, hd⟩ (hdc.onSome (hkind.2.2.1.wf (hkind.1.wf hw)) hb2 r hd)
-        hdyn.2.2 ⟨hwf3 hw, hk', ho, hm⟩
+      header_dynamic_some ⟨hr1, hr2, hd⟩
+        ⟨hdc.onSome_res hw2 hb2 r hd, hdc.onSome_ok hw2 hb2 r hd, hdc.onSome_lit hw2 hb2 r hd,
+          hdc.onSome_dist hw2 hb2 r hd, hdc.onSome_rest hw2 hb2 r hd⟩
+        ⟨hdyn.lastEq, hdyn.modeEq⟩ ⟨hwf3 hw, hk', ho, hm⟩
+
+/-- Reserved block-type (`3`) branch payload for `header_bad_kind`.
+This is proof-only evidence. -/
+public structure HeaderBadKindArgs {d : Slice UInt8} (c : Window 0 d.len) (c2 : Window c.lo c.hi)
+    (p2 : BitPos d) (blk' : Block) (vkind : Nat) : Prop where
+  /-- final bit position uses `c2` -/
+  posEq : p2 = BitPos.of d c2 p2.buf
+  /-- block type is not `0` -/
+  ne0 : vkind ≠ 0
+  /-- block type is not `1` -/
+  ne1 : vkind ≠ 1
+  /-- block type is not `2` -/
+  ne2 : vkind ≠ 2
+  /-- `blk'.mode = modeError` -/
+  modeErr : blk'.mode = modeError
 
 public theorem header_bad_kind {d c b p1 p2 vlast vkind k blk' c2}
-    (hkind :
-      TookAt (BitPos.of d c b) p1 1 vlast ∧ vlast < 2 ^ 1 ∧ TookAt p1 p2 2 vkind ∧ vkind < 2 ^ 2)
-    (hbad :
-      p2 = BitPos.of d c2 p2.buf ∧ vkind ≠ 0 ∧ vkind ≠ 1 ∧ vkind ≠ 2 ∧ blk'.mode = modeError) :
-    HeaderPost d c b k c2 p2.buf blk' k := by
-  have ht1 := hkind.1
-  have hv1 := hkind.2.1
-  have ht2 := hkind.2.2.1
-  have hv2 := hkind.2.2.2
+    (hkind : HeaderKindBits (d := d) c b p1 p2 vlast vkind)
+    (hbad : HeaderBadKindArgs c c2 p2 blk' vkind) : HeaderPost d c b k c2 p2.buf blk' k := by
+  have ht1 := hkind.tLast
+  have ht2 := hkind.tKind
   have hwf2 : b.Wf → p2.buf.Wf := fun hw => ht2.wf (ht1.wf hw)
-  have hhi : c2.hi = c.hi := (congrArg (fun p => p.win.hi) hbad.1).symm.trans (ht2.hi.trans ht1.hi)
-  have hk0 := hbad.2.1
-  have hk1 := hbad.2.2.1
-  have hk2 := hbad.2.2.2.1
+  have hhi : c2.hi = c.hi :=
+    (congrArg (fun p => p.win.hi) hbad.posEq).symm.trans (ht2.hi.trans ht1.hi)
   rw [HeaderPost]
   refine ⟨hhi, hwf2, rfl, rfl, fun hw _ hk win out hist ho _ => ?_⟩
   have hnone :
@@ -4511,17 +4906,17 @@ public theorem header_bad_kind {d c b p1 p2 vlast vkind k blk' c2}
       more = [] ∨ 8192 ≤ (BitPos.of d c b).stream.length →
         Phase.eval (.header hist) ((BitPos.of d c b).stream ++ more) = none := by
     intro more hm
-    rcases ht1.readBits_cases_append ⟨hw, hv1, hm.imp id (fun h => by omega)⟩ with h1 |
+    rcases ht1.readBits_cases_append hw hkind.lastLt (hm.imp id (fun h => by omega)) with h1 |
       ⟨hr1, _, hl1⟩
     · exact eval_header_none_1 hist _ h1
-    rcases ht2.readBits_cases_append ⟨ht1.wf hw, hv2, hm.imp id (fun h => by omega)⟩ with h2 |
-      ⟨hr2, _, _⟩
+    rcases ht2.readBits_cases_append (ht1.wf hw) hkind.kindLt (hm.imp id (fun h => by omega)) with
+      h2 | ⟨hr2, _, _⟩
     · exact eval_header_none_block hr1 (by simp [Spec.block, h2])
-    exact eval_header_none_block hr1 (by simp [Spec.block, hr2, hk0, hk1, hk2])
-  rw [← hbad.1]
+    exact eval_header_none_block hr1 (by simp [Spec.block, hr2, hbad.ne0, hbad.ne1, hbad.ne2])
+  rw [← hbad.posEq]
   refine
-    ⟨.error, .error (hwf2 hw) hk ho (Or.inr hbad.2.2.2.2), fun h => absurd rfl h, ?_,
-      fun hor more _ => ?_⟩
+    ⟨.error, .error (hwf2 hw) hk ho (Or.inr hbad.modeErr), fun h => absurd rfl h, fun h =>
+      absurd rfl h, ?_, fun hor more _ => ?_⟩
   · rw [Phase.eval_error]
     simpa using hnone [] (Or.inl rfl)
   · rw [Phase.eval_error]
@@ -4642,7 +5037,7 @@ public structure DecodeRegs where
 
 /-- Result of one `Inflate.code` step in the abstract `Phase` machine.
 This is proof-only evidence. -/
-public structure CodeStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Codes) (st' : StoredRegs)
+private structure CodeStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Codes) (st' : StoredRegs)
     (out res : Nat) (p p'ph : Phase) : Prop where
   /-- window upper bound stays unchanged -/
   hi : p'.win.hi = p0.win.hi
@@ -4661,7 +5056,7 @@ public structure CodeStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Codes)
         more.length % 8 = 0 → Phase.eval p (p0.stream ++ more) = Phase.eval p'ph (p'.stream ++ more)
 
 /-- Structured body of `CodePost`. This is proof-only evidence. -/
-public structure CodeBody (d : Slice UInt8) (c : Window 0 d.len) (st : StoredRegs) (k : Codes)
+private structure CodeBody (d : Slice UInt8) (c : Window 0 d.len) (st : StoredRegs) (k : Codes)
     (out res : Nat) (c' : Window c.lo c.hi) (st' : StoredRegs) : Prop where
   /-- result stays within the 96 KiB window -/
   resLe : res ≤ 98304
@@ -4695,7 +5090,7 @@ public theorem code_lit {d c st k out vsym c1 b1}
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw hbok hk hm _ hist litLens distLens hml hmd hwin => ?_⟩
   have hd1 := hdec litLens hml
-  obtain ⟨hit⟩ := hd1.of_ne ⟨hw, by omega⟩
+  obtain ⟨hit⟩ := hd1.of_ne hw (by omega)
   have hpos := decodeFrom_pos_len litLens 15 0 0 _ hit.t hit.hdec
   have hlt : hit.t.value < 256 := by
     have := hit.hval
@@ -4718,20 +5113,33 @@ public theorem code_lit {d c st k out vsym c1 b1}
     rw [← hit.hval] at hev
     simpa only [hit.hrest] using hev
 
+/-- End-of-block branch payload for `code_eob`. This is proof-only evidence. -/
+public structure CodeEobArgs (st : StoredRegs) (blk' : Block) (out vsym : Nat) : Prop where
+  /-- decoded symbol is end-of-block (`256`) -/
+  symEq : vsym = 256
+  /-- room remains for up to 258 bytes -/
+  outRoom : out + 258 ≤ 98304
+  /-- `blk'.last` preserved -/
+  lastEq : blk'.last = st.blk.last
+  /-- `blk'.mode` switches to `modeEnd` if `last` else `modeHeader` -/
+  modeEq : blk'.mode = if st.blk.last then modeEnd else modeHeader
+
 public theorem code_eob {d c st k out vsym c1 b1 blk'}
     (hdec : ∀ l, Models k.lit l → DecodedAt (BitPos.of d c st.buf) (BitPos.of d c1 b1) l vsym)
-    (h :
-      vsym = 256 ∧
-        out + 258 ≤ 98304 ∧
-        blk'.last = st.blk.last ∧ blk'.mode = if st.blk.last then modeEnd else modeHeader) :
-    CodePost d c st k out out c1 ⟨b1, blk', st.win⟩ := by
+    (h : CodeEobArgs st blk' out vsym) : CodePost d c st k out out c1 ⟨b1, blk', st.win⟩ := by
+  have hout := h.outRoom
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw hbok hk _ _ hist litLens distLens hml _ hwin => ?_⟩
   have hd1 := hdec litLens hml
-  obtain ⟨hit⟩ := hd1.of_ne ⟨hw, by omega⟩
+  obtain ⟨hit⟩ :=
+    hd1.of_ne hw
+      (by
+        have := h.symEq
+        omega)
   have hpos := decodeFrom_pos_len litLens 15 0 0 _ hit.t hit.hdec
   have h256 : hit.t.value = 256 := by
     have := hit.hval
+    have := h.symEq
     omega
   have heval :=
     Phase.eval_codes_eob (last := st.blk.last) (distLens := distLens) (hist := hist)
@@ -4741,13 +5149,13 @@ public theorem code_eob {d c st k out vsym c1 b1 blk'}
     · exact
         .header (hd1.wf hw) (hit.hok.trans hbok) hk (by omega)
           (by
-            rw [h.2.2.2, hbl]
+            rw [h.modeEq, hbl]
             rfl)
           hwin
     · exact
         .done (hd1.wf hw) (hit.hok.trans hbok) hk (by omega)
           (by
-            rw [h.2.2.2, hbl]
+            rw [h.modeEq, hbl]
             rfl)
           hwin
   have hstep :
@@ -4771,10 +5179,20 @@ public theorem code_eob {d c st k out vsym c1 b1 blk'}
         ⟨hit.t.value, hit.t.rest ++ more⟩) ⟨decodeSymbol_append hit.hdec, h256⟩
     simpa only [hit.hrest] using hev
 
+/-- Out-of-range literal/length symbol payload for `code_sym_bad`. This is proof-only evidence. -/
+public structure CodeSymBadArgs (blk' : Block) (out vsym : Nat) : Prop where
+  /-- decoded symbol exceeds `285` -/
+  symGt : 285 < vsym
+  /-- room remains for up to 258 bytes -/
+  outRoom : out + 258 ≤ 98304
+  /-- `blk'.mode = modeError` -/
+  modeErr : blk'.mode = modeError
+
 public theorem code_sym_bad {d c st k out vsym c1 b1 blk'}
     (hdec : ∀ l, Models k.lit l → DecodedAt (BitPos.of d c st.buf) (BitPos.of d c1 b1) l vsym)
-    (h : 285 < vsym ∧ out + 258 ≤ 98304 ∧ blk'.mode = modeError) :
-    CodePost d c st k out out c1 ⟨b1, blk', st.win⟩ := by
+    (h : CodeSymBadArgs blk' out vsym) : CodePost d c st k out out c1 ⟨b1, blk', st.win⟩ := by
+  have hout := h.outRoom
+  have hgt := h.symGt
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw _ hk _ _ hist litLens distLens hml _ _ => ?_⟩
   have hd1 := hdec litLens hml
@@ -4791,332 +5209,477 @@ public theorem code_sym_bad {d c st k out vsym c1 b1 blk'}
           none := by
       intro fuel
       rw [Spec.codes.eq_2]
-      rcases hd1.decode_cases_append ⟨hw, hm.imp id (fun h => by omega)⟩ with h0 | ⟨hd, _, _⟩
+      rcases hd1.decode_cases_append hw (hm.imp id (fun h => by omega)) with h0 | ⟨hd, _, _⟩
       · simp [Option.bind_eq_bind, h0]
       · simp [Option.bind_eq_bind, hd, show ¬vsym < 256 by omega, show vsym ≠ 256 by omega,
           show ¬vsym - 257 < 29 by omega]
     cases st.blk.last <;> simp [Phase.eval, hstep _]
   refine
-    ⟨.error, hd1.hi, .error (hd1.wf hw) hk (by omega) (Or.inr h.2.2), rfl, ?_, fun hne =>
+    ⟨.error, hd1.hi, .error (hd1.wf hw) hk (by omega) (Or.inr h.modeErr), rfl, ?_, fun hne =>
       absurd rfl hne, fun hor more _ => ?_⟩
   · rw [Phase.eval_error]
     simpa using hnone [] (Or.inl rfl)
   · rw [Phase.eval_error]
     exact hnone more (Or.inr (hor.resolve_left (fun h => h rfl)))
 
+/-- Decoded length token followed by an invalid distance symbol (`> 29`).
+This is proof-only evidence. -/
+public structure CodeDsymBadLen {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p1 p2 p3 : BitPos d) (k : Codes) (vsym lex ev1 vdsym : Nat) : Prop where
+  /-- literal/length symbol decode -/
+  decLit : ∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym
+  /-- symbol is at least `257` -/
+  symGe : 257 ≤ vsym
+  /-- symbol is at most `285` -/
+  symLe : vsym ≤ 285
+  /-- extra length bits read -/
+  tookLex : TookAt p1 p2 lex ev1
+  /-- extra length value fits in `lex` bits -/
+  ev1Lt : ev1 < 2 ^ lex
+  /-- `lex` matches `Spec.lengthExtra` under `CodesInv k` -/
+  lexEq : CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0
+  /-- distance symbol decode -/
+  decDist : ∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym
+  /-- distance symbol exceeds `29` -/
+  dsymGt : 29 < vdsym
+
+/-- Evaluation context for `code_dsym_bad_eval`. This is proof-only evidence. -/
+private structure CodeDsymBadCtx {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf) (k : Codes)
+    (litLens distLens : List Nat) (more : List Bool) : Prop where
+  /-- starting bit buffer is well-formed -/
+  wf : b.Wf
+  /-- code tables satisfy `CodesInv` -/
+  codesInv : CodesInv k
+  /-- literal tree models `litLens` -/
+  litModels : Models k.lit litLens
+  /-- distance tree models `distLens` -/
+  distModels : Models k.dist distLens
+  /-- either no extension or ≥ 8192 bits remain -/
+  mode : more = [] ∨ 8192 ≤ (BitPos.of d c b).stream.length
+
+/-- Error output payload for `code_dsym_bad`. This is proof-only evidence. -/
+public structure CodeDsymBadArgs {d : Slice UInt8} (c : Window 0 d.len) (c3 : Window c.lo c.hi)
+    (st : StoredRegs) (b : BitBuf) (p3 : BitPos d) (blk' : Block) (out : Nat) : Prop where
+  /-- `b` equals `st.buf` -/
+  bufEq : b = st.buf
+  /-- final bit position uses `c3` -/
+  posEq : p3 = BitPos.of d c3 p3.buf
+  /-- room remains for up to 258 bytes -/
+  outRoom : out + 258 ≤ 98304
+  /-- `blk'.mode = modeError` -/
+  modeErr : blk'.mode = modeError
+
 /-- Unified plain and extended error proof for `code_dsym_bad`. -/
-private theorem code_dsym_bad_eval {d : Slice UInt8} {c : Window 0 d.len}
-    {b p1 p2 p3 vsym lex ev1 vdsym k last litLens distLens hist more}
-    (hok :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        TookAt p1 p2 lex ev1 ∧
-        ev1 < 2 ^ lex ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧ 29 < vdsym)
-    (h :
-      b.Wf ∧
-        CodesInv k ∧
-        Models k.lit litLens ∧
-        Models k.dist distLens ∧ (more = [] ∨ 8192 ≤ (BitPos.of d c b).stream.length)) :
+private theorem code_dsym_bad_eval
+    {d c b p1 p2 p3 vsym lex ev1 vdsym k last litLens distLens hist more}
+    (hok : CodeDsymBadLen (d := d) c b p1 p2 p3 k vsym lex ev1 vdsym)
+    (h : CodeDsymBadCtx c b k litLens distLens more) :
     Phase.eval (.codes last litLens distLens hist) ((BitPos.of d c b).stream ++ more) = none := by
-  have hw := h.1
-  have hk := h.2.1
-  have hd1 := hok.1 litLens h.2.2.1
-  have hlo := hok.2.1
-  have hhi := hok.2.2.1
-  have ht1 := hok.2.2.2.1
-  have hv1 := hok.2.2.2.2.1
-  have hhex := hok.2.2.2.2.2.1 hk
-  have hd2 := hok.2.2.2.2.2.2.1 distLens h.2.2.2.1
-  have hvds := hok.2.2.2.2.2.2.2
-  have hm := h.2.2.2.2
+  have hd1 := hok.decLit litLens h.litModels
+  have hlo := hok.symGe
+  have hhi := hok.symLe
+  have ht1 := hok.tookLex
+  have hhex := hok.lexEq h.codesInv
+  have hd2 := hok.decDist distLens h.distModels
+  have hvds := hok.dsymGt
   have hlex5 := lengthExtra_le_5 (vsym - 257)
   have hnone :
     ∀ fuel,
       Spec.codes litLens distLens (fuel + 1) ((BitPos.of d c b).stream ++ more) hist = none := by
     intro fuel
     rw [Spec.codes.eq_2]
-    rcases hd1.decode_cases_append ⟨hw, hm.imp id (fun h => by omega)⟩ with h0 | ⟨hd1', _, hl1⟩
+    rcases hd1.decode_cases_append h.wf (h.mode.imp id (fun h => by omega)) with h0 | ⟨hd1', _, hl1⟩
     · simp [Option.bind_eq_bind, h0]
     simp only [Option.bind_eq_bind, hd1', Option.bind_some, show ¬vsym < 256 by omega,
       show vsym ≠ 256 by omega, show vsym - 257 < 29 by omega, reduceIte]
     rw [← hhex]
     rcases
-      ht1.readExtra_cases_append (base := Spec.lengthBase.getD (vsym - 257) 0)
-        ⟨hd1.wf hw, hv1, hm.imp id (fun h => by omega)⟩ with
+      ht1.readExtra_cases_append (base := Spec.lengthBase.getD (vsym - 257) 0) (hd1.wf h.wf)
+        hok.ev1Lt (h.mode.imp id (fun h => by omega)) with
       hre0 | ⟨hre1, _, hl2⟩
     · rw [hre0, Option.bind_none]
     rw [hre1, Option.bind_some]
-    rcases hd2.decode_cases_append ⟨ht1.wf (hd1.wf hw), hm.imp id (fun h => by omega)⟩ with hds0 |
-      ⟨hds1, _, _⟩
+    rcases hd2.decode_cases_append (ht1.wf (hd1.wf h.wf)) (h.mode.imp id (fun h => by omega)) with
+      hds0 | ⟨hds1, _, _⟩
     · rw [hds0, Option.bind_none]
     simp [hds1, show ¬vdsym < 30 by omega]
   cases last <;> simp [Phase.eval, hnone _]
 
 public theorem code_dsym_bad {d c st k out c3 blk' b p1 p2 p3 vsym lex ev1 vdsym}
-    (hok :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        TookAt p1 p2 lex ev1 ∧
-        ev1 < 2 ^ lex ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧ 29 < vdsym)
-    (h : b = st.buf ∧ p3 = BitPos.of d c3 p3.buf ∧ out + 258 ≤ 98304 ∧ blk'.mode = modeError) :
+    (hok : CodeDsymBadLen (d := d) c b p1 p2 p3 k vsym lex ev1 vdsym)
+    (h : CodeDsymBadArgs c c3 st b p3 blk' out) :
     CodePost d c st k out out c3 ⟨p3.buf, blk', st.win⟩ := by
+  have hout := h.outRoom
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw _ hk _ _ hist litLens distLens hml hmd _ => ?_⟩
-  have hd1 := hok.1 litLens hml
-  have ht1 := hok.2.2.2.1
-  have hd2 := hok.2.2.2.2.2.2.1 distLens hmd
+  have hd1 := hok.decLit litLens hml
+  have ht1 := hok.tookLex
+  have hd2 := hok.decDist distLens hmd
   have hw0 : b.Wf := by
-    rw [h.1]
+    rw [h.bufEq]
     exact hw
   have hwf3 : p3.buf.Wf := hd2.wf (ht1.wf (hd1.wf hw0))
   have hhi : c3.hi = c.hi :=
-    (congrArg (fun p => p.win.hi) h.2.1).symm.trans (hd2.hi.trans (ht1.hi.trans hd1.hi))
+    (congrArg (fun p => p.win.hi) h.posEq).symm.trans (hd2.hi.trans (ht1.hi.trans hd1.hi))
   refine
-    ⟨.error, hhi, .error hwf3 hk (by omega) (Or.inr h.2.2.2), rfl, ?_, fun hne => absurd rfl hne,
+    ⟨.error, hhi, .error hwf3 hk (by omega) (Or.inr h.modeErr), rfl, ?_, fun hne => absurd rfl hne,
       fun hor more _ => ?_⟩
-  · rw [Phase.eval_error, ← h.1]
+  · rw [Phase.eval_error, ← h.bufEq]
     simpa using code_dsym_bad_eval (more := []) hok ⟨hw0, hk, hml, hmd, Or.inl rfl⟩
   · have hbig := hor.resolve_left (fun h => h rfl)
-    rw [Phase.eval_error, ← h.1]
-    exact code_dsym_bad_eval hok ⟨hw0, hk, hml, hmd, Or.inr (by rwa [h.1])⟩
+    rw [Phase.eval_error, ← h.bufEq]
+    exact code_dsym_bad_eval hok ⟨hw0, hk, hml, hmd, Or.inr (by rwa [h.bufEq])⟩
+
+/-- Length-token fields for `copy_step_bounds`. This is proof-only evidence. -/
+private structure CopyLenBoundArgs (k : Codes) (vsym lbase lex ev1 : Nat) : Prop where
+  /-- symbol is at least `257` -/
+  symGe : 257 ≤ vsym
+  /-- symbol is at most `285` -/
+  symLe : vsym ≤ 285
+  /-- `lbase` matches `Spec.lengthBase` under `CodesInv k` -/
+  lbaseEq : CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0
+  /-- `lex` matches `Spec.lengthExtra` under `CodesInv k` -/
+  lexEq : CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0
+  /-- extra length value fits in `lex` bits -/
+  ev1Lt : ev1 < 2 ^ lex
+
+/-- Distance-token fields for `copy_step_bounds`. This is proof-only evidence. -/
+private structure CopyDistBoundArgs (k : Codes) (vdsym dbase dex ev2 : Nat) : Prop where
+  /-- distance symbol is at most `29` -/
+  dsymLe : vdsym ≤ 29
+  /-- `dbase` matches `Spec.distBase` under `CodesInv k` -/
+  dbaseEq : CodesInv k → dbase = Spec.distBase.getD vdsym 0
+  /-- `dex` matches `Spec.distExtra` under `CodesInv k` -/
+  dexEq : CodesInv k → dex = Spec.distExtra.getD vdsym 0
+  /-- extra distance value fits in `dex` bits -/
+  ev2Lt : ev2 < 2 ^ dex
+
+/-- Arithmetic bounds on decoded copy length and distance. This is proof-only evidence. -/
+private structure CopyBounds (lbase ev1 dbase ev2 : Nat) : Prop where
+  /-- decoded copy length is at most `258` -/
+  lenLe : lbase + ev1 ≤ 258
+  /-- decoded copy distance is positive -/
+  distPos : 0 < dbase + ev2
+  /-- decoded copy distance is at most `32768` -/
+  distLe : dbase + ev2 ≤ 32768
+  /-- copy length does not overflow `UInt64` -/
+  lenMod : (lbase + ev1) % 2 ^ 64 = lbase + ev1
+  /-- copy distance does not overflow `UInt64` -/
+  distMod : (dbase + ev2) % 2 ^ 64 = dbase + ev2
 
 /-- Arithmetic bounds on `lbase + ev1` and `dbase + ev2` for a copy token. -/
 private theorem copy_step_bounds {k vsym lbase lex ev1 vdsym dbase dex ev2}
-    (hlen :
-      257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        (CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0) ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧ ev1 < 2 ^ lex)
-    (hdist :
-      vdsym ≤ 29 ∧
-        (CodesInv k → dbase = Spec.distBase.getD vdsym 0) ∧
-        (CodesInv k → dex = Spec.distExtra.getD vdsym 0) ∧ ev2 < 2 ^ dex)
-    (hk : CodesInv k) :
-    lbase + ev1 ≤ 258 ∧
-      0 < dbase + ev2 ∧
-      dbase + ev2 ≤ 32768 ∧
-      (lbase + ev1) % 2 ^ 64 = lbase + ev1 ∧ (dbase + ev2) % 2 ^ 64 = dbase + ev2 := by
-  have hlb := hlen.2.2.1 hk
-  have hle := hlen.2.2.2.1 hk
-  have hdb := hdist.2.1 hk
-  have hde := hdist.2.2.1 hk
-  have hvs_sub : vsym - 257 < 29 := Nat.sub_lt_left_of_lt_add hlen.1 (Nat.lt_succ_of_le hlen.2.1)
+    (hlen : CopyLenBoundArgs k vsym lbase lex ev1) (hdist : CopyDistBoundArgs k vdsym dbase dex ev2)
+    (hk : CodesInv k) : CopyBounds lbase ev1 dbase ev2 := by
+  have hlb := hlen.lbaseEq hk
+  have hle := hlen.lexEq hk
+  have hdb := hdist.dbaseEq hk
+  have hde := hdist.dexEq hk
+  have hvs_sub : vsym - 257 < 29 :=
+    Nat.sub_lt_left_of_lt_add hlen.symGe (Nat.lt_succ_of_le hlen.symLe)
   have hlen_le : lbase + ev1 ≤ 258 := by
     rw [hlb]
     exact
       length_sum_le (vsym - 257) hvs_sub ev1
         (by
           rw [← hle]
-          exact hlen.2.2.2.2)
+          exact hlen.ev1Lt)
   have hdist_pos : 0 < dbase + ev2 := by
-    have := distBase_pos vdsym (Nat.lt_succ_of_le hdist.1)
+    have := distBase_pos vdsym (Nat.lt_succ_of_le hdist.dsymLe)
     omega
   have hdist_le : dbase + ev2 ≤ 32768 := by
     rw [hdb]
     exact
-      dist_sum_le vdsym (Nat.lt_succ_of_le hdist.1) ev2
+      dist_sum_le vdsym (Nat.lt_succ_of_le hdist.dsymLe) ev2
         (by
           rw [← hde]
-          exact hdist.2.2.2)
+          exact hdist.ev2Lt)
   exact
     ⟨hlen_le, hdist_pos, hdist_le, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hlen_le (by decide)),
       Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hdist_le (by decide))⟩
+
+/-- Decoded length symbol and extra length bits for a copy token in `Inflate.code`.
+This is proof-only evidence. -/
+public structure CodeCopyLen {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf) (p1 p2 : BitPos d)
+    (k : Codes) (vsym lbase lex ev1 : Nat) : Prop where
+  /-- literal/length symbol decode -/
+  decLit : ∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym
+  /-- symbol is at least `257` -/
+  symGe : 257 ≤ vsym
+  /-- symbol is at most `285` -/
+  symLe : vsym ≤ 285
+  /-- `lbase` matches `Spec.lengthBase` under `CodesInv k` -/
+  lbaseEq : CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0
+  /-- `lex` matches `Spec.lengthExtra` under `CodesInv k` -/
+  lexEq : CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0
+  /-- extra length bits read -/
+  tookLex : TookAt p1 p2 lex ev1
+  /-- extra length value fits in `lex` bits -/
+  ev1Lt : ev1 < 2 ^ lex
+
+/-- Decoded distance symbol and extra distance bits for a copy token in `Inflate.code`.
+This is proof-only evidence. -/
+public structure CodeCopyDist {d : Slice UInt8} (p2 p3 p4 : BitPos d) (k : Codes)
+    (vdsym dbase dex ev2 : Nat) : Prop where
+  /-- distance symbol decode -/
+  decDist : ∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym
+  /-- distance symbol is at most `29` -/
+  dsymLe : vdsym ≤ 29
+  /-- `dbase` matches `Spec.distBase` under `CodesInv k` -/
+  dbaseEq : CodesInv k → dbase = Spec.distBase.getD vdsym 0
+  /-- `dex` matches `Spec.distExtra` under `CodesInv k` -/
+  dexEq : CodesInv k → dex = Spec.distExtra.getD vdsym 0
+  /-- extra distance bits read -/
+  tookDex : TookAt p3 p4 dex ev2
+  /-- extra distance value fits in `dex` bits -/
+  ev2Lt : ev2 < 2 ^ dex
+
+/-- Shared decoder state context for copy evaluation helpers. This is proof-only evidence. -/
+private structure CodeCopyEvalCtx (b : BitBuf) (k : Codes) (litLens distLens : List Nat) :
+    Prop where
+  /-- starting bit buffer is well-formed -/
+  wf : b.Wf
+  /-- starting bit buffer is `ok` -/
+  ok : b.ok = true
+  /-- code tables satisfy `CodesInv` -/
+  codesInv : CodesInv k
+  /-- literal tree models `litLens` -/
+  litModels : Models k.lit litLens
+  /-- distance tree models `distLens` -/
+  distModels : Models k.dist distLens
+
+/-- Error context for `code_copy_fail_eval`. This is proof-only evidence. -/
+private structure CodeCopyFailCtx {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p4 : BitPos d) (lbase ev1 dbase ev2 out : Nat) (hist : List UInt8) (win : Arr UInt8 98304)
+    (more : List Bool) : Prop where
+  /-- output window matches `hist` -/
+  winMatches : WindowMatches hist out win
+  /-- either no extension or ≥ 8192 bits remain -/
+  mode : more = [] ∨ 8192 ≤ (BitPos.of d c b).stream.length
+  /-- copy precondition failed -/
+  notGood :
+    ¬(p4.buf.ok = true ∧
+        0 < (dbase + ev2) % 2 ^ 64 ∧ (dbase + ev2) % 2 ^ 64 ≤ out ∧ (lbase + ev1) % 2 ^ 64 ≤ 258)
+
+/-- Error branch payload for `code_copy_fail`. This is proof-only evidence. -/
+public structure CodeCopyFailArgs {d : Slice UInt8} (c : Window 0 d.len) (c4 : Window c.lo c.hi)
+    (st : StoredRegs) (b : BitBuf) (p4 : BitPos d) (blk' : Block) (lbase ev1 dbase ev2 out : Nat) :
+    Prop where
+  /-- `b` equals `st.buf` -/
+  bufEq : b = st.buf
+  /-- final bit position uses `c4` -/
+  posEq : p4 = BitPos.of d c4 p4.buf
+  /-- room remains for up to 258 bytes -/
+  outRoom : out + 258 ≤ 98304
+  /-- `blk'.mode = modeError` -/
+  modeErr : blk'.mode = modeError
+  /-- copy precondition failed -/
+  notGood :
+    ¬(p4.buf.ok = true ∧
+        0 < (dbase + ev2) % 2 ^ 64 ∧ (dbase + ev2) % 2 ^ 64 ≤ out ∧ (lbase + ev1) % 2 ^ 64 ≤ 258)
 
 /-- Unified plain and extended error proof for `code_copy_fail`. -/
 private theorem code_copy_fail_eval
     {d c b p1 p2 p3 p4 vsym lbase lex ev1 vdsym dbase dex ev2 k last litLens distLens hist out win
       more}
-    (hlen :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d (lo := 0) (hi := d.len) c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        (CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0) ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        TookAt p1 p2 lex ev1 ∧ ev1 < 2 ^ lex)
-    (hdist :
-      (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧
-        vdsym ≤ 29 ∧
-        (CodesInv k → dbase = Spec.distBase.getD vdsym 0) ∧
-        (CodesInv k → dex = Spec.distExtra.getD vdsym 0) ∧ TookAt p3 p4 dex ev2 ∧ ev2 < 2 ^ dex)
-    (h1 : b.Wf ∧ b.ok = true ∧ CodesInv k ∧ Models k.lit litLens ∧ Models k.dist distLens)
-    (h2 :
-      WindowMatches hist out win ∧
-        (more = [] ∨ 8192 ≤ (BitPos.of d (lo := 0) (hi := d.len) c b).stream.length) ∧
-        ¬(p4.buf.ok = true ∧
-            0 < (dbase + ev2) % 2 ^ 64 ∧
-            (dbase + ev2) % 2 ^ 64 ≤ out ∧ (lbase + ev1) % 2 ^ 64 ≤ 258)) :
+    (hlen : CodeCopyLen (d := d) c b p1 p2 k vsym lbase lex ev1)
+    (hdist : CodeCopyDist p2 p3 p4 k vdsym dbase dex ev2)
+    (h1 : CodeCopyEvalCtx b k litLens distLens)
+    (h2 : CodeCopyFailCtx c b p4 lbase ev1 dbase ev2 out hist win more) :
     Phase.eval (.codes last litLens distLens hist)
         ((BitPos.of d (lo := 0) (hi := d.len) c b).stream ++ more) =
       none := by
-  have hk := h1.2.2.1
-  have hd1 := hlen.1 litLens h1.2.2.2.1
-  have ht1 := hlen.2.2.2.2.2.1
-  have hd2 := hdist.1 distLens h1.2.2.2.2
-  have ht2 := hdist.2.2.2.2.1
+  have hk := h1.codesInv
+  have hd1 := hlen.decLit litLens h1.litModels
+  have ht1 := hlen.tookLex
+  have hd2 := hdist.decDist distLens h1.distModels
+  have ht2 := hdist.tookDex
   have hbd :=
-    copy_step_bounds ⟨hlen.2.1, hlen.2.2.1, hlen.2.2.2.1, hlen.2.2.2.2.1, hlen.2.2.2.2.2.2⟩
-      ⟨hdist.2.1, hdist.2.2.1, hdist.2.2.2.1, hdist.2.2.2.2.2⟩ hk
-  have hm := h2.2.1
+    copy_step_bounds ⟨hlen.symGe, hlen.symLe, hlen.lbaseEq, hlen.lexEq, hlen.ev1Lt⟩
+      ⟨hdist.dsymLe, hdist.dbaseEq, hdist.dexEq, hdist.ev2Lt⟩ hk
   have hlex5 := lengthExtra_le_5 (vsym - 257)
   have hdex13 := distExtra_le_13 vdsym
+  have hsymGe := hlen.symGe
+  have hsymLe := hlen.symLe
+  have hdsymLe := hdist.dsymLe
   have hnone :
     ∀ fuel,
       Spec.codes litLens distLens (fuel + 1) ((BitPos.of d c b).stream ++ more) hist = none := by
     intro fuel
     rw [Spec.codes.eq_2]
-    rcases hd1.decode_cases_append ⟨h1.1, hm.imp id (fun h => by omega)⟩ with h0 | ⟨hd1', hb1, hl1⟩
+    rcases hd1.decode_cases_append h1.wf (h2.mode.imp id (fun h => by omega)) with h0 |
+      ⟨hd1', hb1, hl1⟩
     · simp [Option.bind_eq_bind, h0]
     simp only [Option.bind_eq_bind, hd1', Option.bind_some, show ¬vsym < 256 by omega,
       show vsym ≠ 256 by omega, show vsym - 257 < 29 by omega, reduceIte]
-    have hhex1 := hlen.2.2.2.2.1 hk
-    rw [← hhex1, ← hlen.2.2.2.1 hk]
+    have hhex1 := hlen.lexEq hk
+    rw [← hhex1, ← hlen.lbaseEq hk]
     rcases
-      ht1.readExtra_cases_append (base := lbase)
-        ⟨hd1.wf h1.1, hlen.2.2.2.2.2.2, hm.imp id (fun h => by omega)⟩ with
+      ht1.readExtra_cases_append (base := lbase) (hd1.wf h1.wf) hlen.ev1Lt
+        (h2.mode.imp id (fun h => by omega)) with
       hre10 | ⟨hre1, hb2, hl2⟩
     · rw [hre10, Option.bind_none]
     rw [hre1, Option.bind_some]
-    rcases hd2.decode_cases_append ⟨ht1.wf (hd1.wf h1.1), hm.imp id (fun h => by omega)⟩ with hds0 |
-      ⟨hds1, hb3, hl3⟩
+    rcases hd2.decode_cases_append (ht1.wf (hd1.wf h1.wf)) (h2.mode.imp id (fun h => by omega)) with
+      hds0 | ⟨hds1, hb3, hl3⟩
     · rw [hds0, Option.bind_none]
     simp only [hds1, Option.bind_some, show vdsym < 30 by omega, reduceIte]
-    have hhex2 := hdist.2.2.2.1 hk
-    rw [← hhex2, ← hdist.2.2.1 hk]
+    have hhex2 := hdist.dexEq hk
+    rw [← hhex2, ← hdist.dbaseEq hk]
     rcases
-      ht2.readExtra_cases_append (base := dbase)
-        ⟨hd2.wf (ht1.wf (hd1.wf h1.1)), hdist.2.2.2.2.2, hm.imp id (fun h => by omega)⟩ with
+      ht2.readExtra_cases_append (base := dbase) (hd2.wf (ht1.wf (hd1.wf h1.wf))) hdist.ev2Lt
+        (h2.mode.imp id (fun h => by omega)) with
       hre20 | ⟨hre2, hb4, _⟩
     · rw [hre20, Option.bind_none]
-    have hb4t : p4.buf.ok = true := by rw [hb4, hb3, hb2, hb1, h1.2.1]
+    have hb4t : p4.buf.ok = true := by rw [hb4, hb3, hb2, hb1, h1.ok]
     have hnot_dist : ¬dbase + ev2 ≤ hist.length := by
-      have hfail := h2.2.2
-      rw [hbd.2.2.2.2, hbd.2.2.2.1] at hfail
-      exact fun hle_hist => hfail ⟨hb4t, hbd.2.1, (h2.1.dist_le_iff hbd.2.2.1).mpr hle_hist, hbd.1⟩
+      have hfail := h2.notGood
+      rw [hbd.distMod, hbd.lenMod] at hfail
+      exact fun hle_hist =>
+        hfail ⟨hb4t, hbd.distPos, (h2.winMatches.dist_le_iff hbd.distLe).mpr hle_hist, hbd.lenLe⟩
     simp [hre2, hnot_dist]
   cases last <;> simp [Phase.eval, hnone _]
 
 public theorem code_copy_fail
     {d c st k out c4 blk' b p1 p2 p3 p4 vsym lbase lex ev1 vdsym dbase dex ev2}
-    (hlen :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        (CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0) ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        TookAt p1 p2 lex ev1 ∧ ev1 < 2 ^ lex)
-    (hdist :
-      (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧
-        vdsym ≤ 29 ∧
-        (CodesInv k → dbase = Spec.distBase.getD vdsym 0) ∧
-        (CodesInv k → dex = Spec.distExtra.getD vdsym 0) ∧ TookAt p3 p4 dex ev2 ∧ ev2 < 2 ^ dex)
-    (h :
-      b = st.buf ∧
-        p4 = BitPos.of d c4 p4.buf ∧
-        out + 258 ≤ 98304 ∧
-        blk'.mode = modeError ∧
-        ¬(p4.buf.ok = true ∧
-            0 < (dbase + ev2) % 2 ^ 64 ∧
-            (dbase + ev2) % 2 ^ 64 ≤ out ∧ (lbase + ev1) % 2 ^ 64 ≤ 258)) :
+    (hlen : CodeCopyLen (d := d) c b p1 p2 k vsym lbase lex ev1)
+    (hdist : CodeCopyDist p2 p3 p4 k vdsym dbase dex ev2)
+    (h : CodeCopyFailArgs c c4 st b p4 blk' lbase ev1 dbase ev2 out) :
     CodePost d c st k out out c4 ⟨p4.buf, blk', st.win⟩ := by
+  have hout := h.outRoom
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw hbok hk _ _ hist litLens distLens hml hmd hwin => ?_⟩
-  have hd1 := hlen.1 litLens hml
-  have ht1 := hlen.2.2.2.2.2.1
-  have hd2 := hdist.1 distLens hmd
-  have ht2 := hdist.2.2.2.2.1
+  have hd1 := hlen.decLit litLens hml
+  have ht1 := hlen.tookLex
+  have hd2 := hdist.decDist distLens hmd
+  have ht2 := hdist.tookDex
   have hw0 : b.Wf := by
-    rw [h.1]
+    rw [h.bufEq]
     exact hw
   have hbok0 : b.ok = true := by
-    rw [h.1]
+    rw [h.bufEq]
     exact hbok
   have hwf4 : p4.buf.Wf := ht2.wf (hd2.wf (ht1.wf (hd1.wf hw0)))
   have hhi : c4.hi = c.hi :=
-    (congrArg (fun p => p.win.hi) h.2.1).symm.trans
+    (congrArg (fun p => p.win.hi) h.posEq).symm.trans
       (ht2.hi.trans (hd2.hi.trans (ht1.hi.trans hd1.hi)))
   refine
-    ⟨.error, hhi, .error hwf4 hk (by omega) (Or.inr h.2.2.2.1), rfl, ?_, fun hne => absurd rfl hne,
+    ⟨.error, hhi, .error hwf4 hk (by omega) (Or.inr h.modeErr), rfl, ?_, fun hne => absurd rfl hne,
       fun hor more _ => ?_⟩
-  · rw [Phase.eval_error, ← h.1]
+  · rw [Phase.eval_error, ← h.bufEq]
     simpa using
       code_copy_fail_eval (more := []) hlen hdist ⟨hw0, hbok0, hk, hml, hmd⟩
-        ⟨hwin, Or.inl rfl, h.2.2.2.2⟩
+        ⟨hwin, Or.inl rfl, h.notGood⟩
   · have hbig := hor.resolve_left (fun h => h rfl)
-    rw [Phase.eval_error, ← h.1]
+    rw [Phase.eval_error, ← h.bufEq]
     exact
       code_copy_fail_eval hlen hdist ⟨hw0, hbok0, hk, hml, hmd⟩
-        ⟨hwin, Or.inr (by rwa [h.1]), h.2.2.2.2⟩
+        ⟨hwin, Or.inr (by rwa [h.bufEq]), h.notGood⟩
 
-/-- Evaluation, measure decrease, and extension agreement for a valid copy step. -/
-private theorem code_copy_ok_eval {d : Slice UInt8} {c : Window 0 d.len}
-    {b p1 p2 p3 p4 vsym lbase lex ev1 vdsym dbase dex ev2 k last litLens distLens hist}
-    (hlen :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        (CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0) ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        TookAt p1 p2 lex ev1 ∧ ev1 < 2 ^ lex)
-    (hdist :
-      (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧
-        vdsym ≤ 29 ∧
-        (CodesInv k → dbase = Spec.distBase.getD vdsym 0) ∧
-        (CodesInv k → dex = Spec.distExtra.getD vdsym 0) ∧ TookAt p3 p4 dex ev2 ∧ ev2 < 2 ^ dex)
-    (h :
-      b.Wf ∧
-        p4.buf.ok = true ∧
-        CodesInv k ∧ Models k.lit litLens ∧ Models k.dist distLens ∧ dbase + ev2 ≤ hist.length) :
+/-- Context for `code_copy_ok_eval`. This is proof-only evidence. -/
+private structure CodeCopyOkCtx {d : Slice UInt8} (b : BitBuf) (p4 : BitPos d) (k : Codes)
+    (litLens distLens : List Nat) (dbase ev2 : Nat) (hist : List UInt8) : Prop where
+  /-- starting bit buffer is well-formed -/
+  wf : b.Wf
+  /-- bit buffer stayed `ok` through the distance extra bits -/
+  ok : p4.buf.ok = true
+  /-- code tables satisfy `CodesInv` -/
+  codesInv : CodesInv k
+  /-- literal tree models `litLens` -/
+  litModels : Models k.lit litLens
+  /-- distance tree models `distLens` -/
+  distModels : Models k.dist distLens
+  /-- copy distance fits within `hist` -/
+  distLeHist : dbase + ev2 ≤ hist.length
+
+/-- Evaluation result for a valid copy step. This is proof-only evidence. -/
+private structure CodeCopyOkResult {d : Slice UInt8} (c : Window 0 d.len) (b : BitBuf)
+    (p4 : BitPos d) (lbase ev1 dbase ev2 : Nat) (last : Bool) (litLens distLens : List Nat)
+    (hist : List UInt8) : Prop where
+  /-- phase evaluation agrees on the current stream -/
+  evalEq :
     Phase.eval (.codes last litLens distLens hist) (BitPos.of d c b).stream =
+      Phase.eval
+        (.codes last litLens distLens
+          (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)))
+        p4.stream
+  /-- phase measure strictly decreases -/
+  meas :
+    Phase.measure
+        (.codes last litLens distLens
+          (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)))
+        p4.stream <
+      Phase.measure (.codes last litLens distLens hist) (BitPos.of d c b).stream
+  /-- phase evaluation agrees on any stream extension `more` -/
+  evalExt :
+    ∀ more : List Bool,
+      Phase.eval (.codes last litLens distLens hist) ((BitPos.of d c b).stream ++ more) =
         Phase.eval
           (.codes last litLens distLens
             (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)))
-          p4.stream ∧
-      Phase.measure
-          (.codes last litLens distLens
-            (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)))
-          p4.stream <
-        Phase.measure (.codes last litLens distLens hist) (BitPos.of d c b).stream ∧
-      ∀ more : List Bool,
-        Phase.eval (.codes last litLens distLens hist) ((BitPos.of d c b).stream ++ more) =
-          Phase.eval
-            (.codes last litLens distLens
-              (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)))
-            (p4.stream ++ more) := by
-  have hw0 := h.1
-  have hb4 := h.2.1
-  have hk := h.2.2.1
-  have hd1 := hlen.1 litLens h.2.2.2.1
-  have ht1 := hlen.2.2.2.2.2.1
-  have hd2 := hdist.1 distLens h.2.2.2.2.1
-  have ht2 := hdist.2.2.2.2.1
-  have hd_hist := h.2.2.2.2.2
-  have hb3 : p3.buf.ok = true := ht2.okMono hb4
+          (p4.stream ++ more)
+
+/-- Valid copy branch payload for `code_copy_ok`. This is proof-only evidence. -/
+public structure CodeCopyOkArgs {d : Slice UInt8} (c : Window 0 d.len) (c4 : Window c.lo c.hi)
+    (st : StoredRegs) (b : BitBuf) (p4 : BitPos d) (win' : Arr UInt8 98304)
+    (lbase ev1 dbase ev2 out : Nat) : Prop where
+  /-- `b` equals `st.buf` -/
+  bufEq : b = st.buf
+  /-- final bit position uses `c4` -/
+  posEq : p4 = BitPos.of d c4 p4.buf
+  /-- bit buffer stayed `ok` -/
+  ok : p4.buf.ok = true
+  /-- copy distance is positive -/
+  distPos : 0 < (dbase + ev2) % 2 ^ 64
+  /-- copy distance does not exceed `out` -/
+  distLeOut : (dbase + ev2) % 2 ^ 64 ≤ out
+  /-- copy length is at most `258` -/
+  lenLe258 : (lbase + ev1) % 2 ^ 64 ≤ 258
+  /-- room remains for up to 258 bytes -/
+  outRoom : out + 258 ≤ 98304
+  /-- `copyBytes` preserves `WindowMatches` -/
+  winStep :
+    ∀ hist,
+      WindowMatches hist out st.win →
+        WindowMatches (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64))
+          (out + (lbase + ev1) % 2 ^ 64) win'
+
+/-- Evaluation, measure decrease, and extension agreement for a valid copy step. -/
+private theorem code_copy_ok_eval
+    {d c b p1 p2 p3 p4 vsym lbase lex ev1 vdsym dbase dex ev2 k last litLens distLens hist}
+    (hlen : CodeCopyLen (d := d) c b p1 p2 k vsym lbase lex ev1)
+    (hdist : CodeCopyDist p2 p3 p4 k vdsym dbase dex ev2)
+    (h : CodeCopyOkCtx b p4 k litLens distLens dbase ev2 hist) :
+    CodeCopyOkResult c b p4 lbase ev1 dbase ev2 last litLens distLens hist := by
+  have hk := h.codesInv
+  have hd1 := hlen.decLit litLens h.litModels
+  have ht1 := hlen.tookLex
+  have hd2 := hdist.decDist distLens h.distModels
+  have ht2 := hdist.tookDex
+  have hb3 : p3.buf.ok = true := ht2.okMono h.ok
   have hb2 : p2.buf.ok = true := hd2.okMono hb3
   have hbd :=
-    copy_step_bounds ⟨hlen.2.1, hlen.2.2.1, hlen.2.2.2.1, hlen.2.2.2.2.1, hlen.2.2.2.2.2.2⟩
-      ⟨hdist.2.1, hdist.2.2.1, hdist.2.2.2.1, hdist.2.2.2.2.2⟩ hk
-  obtain ⟨hit1⟩ := hd1.of_ne ⟨hw0, by omega⟩
+    copy_step_bounds ⟨hlen.symGe, hlen.symLe, hlen.lbaseEq, hlen.lexEq, hlen.ev1Lt⟩
+      ⟨hdist.dsymLe, hdist.dbaseEq, hdist.dexEq, hdist.ev2Lt⟩ hk
+  have hsymGe := hlen.symGe
+  have hsymLe := hlen.symLe
+  have hdsymLe := hdist.dsymLe
+  obtain ⟨hit1⟩ := hd1.of_ne h.wf (by omega)
   have hvs_eq := hit1.hval
   have hre1 :
     Spec.readExtra (Spec.lengthBase.getD (hit1.t.value - 257) 0)
         (Spec.lengthExtra.getD (hit1.t.value - 257) 0) hit1.t.rest =
       some ⟨lbase + ev1, p2.stream⟩ := by
-    rw [← hit1.hrest, ← hvs_eq, ← hlen.2.2.2.2.1 hk, ← hlen.2.2.2.1 hk]
-    exact ht1.readExtra_of_ok ⟨hd1.wf hw0, hlen.2.2.2.2.2.2, hb2⟩
-  obtain ⟨hit2⟩ := hd2.of_ne ⟨ht1.wf (hd1.wf hw0), by omega⟩
+    rw [← hit1.hrest, ← hvs_eq, ← hlen.lexEq hk, ← hlen.lbaseEq hk]
+    exact ht1.readExtra_of_ok (hd1.wf h.wf) hlen.ev1Lt hb2
+  obtain ⟨hit2⟩ := hd2.of_ne (ht1.wf (hd1.wf h.wf)) (by omega)
   have hvds_eq := hit2.hval
   have hre2 :
     Spec.readExtra (Spec.distBase.getD hit2.t.value 0) (Spec.distExtra.getD hit2.t.value 0)
         hit2.t.rest =
       some ⟨dbase + ev2, p4.stream⟩ := by
-    rw [← hit2.hrest, ← hvds_eq, ← hdist.2.2.2.1 hk, ← hdist.2.2.1 hk]
-    exact ht2.readExtra_of_ok ⟨hd2.wf (ht1.wf (hd1.wf hw0)), hdist.2.2.2.2.2, hb4⟩
+    rw [← hit2.hrest, ← hvds_eq, ← hdist.dexEq hk, ← hdist.dbaseEq hk]
+    exact ht2.readExtra_of_ok (hd2.wf (ht1.wf (hd1.wf h.wf))) hdist.ev2Lt h.ok
   have hpos1 := decodeFrom_pos_len litLens 15 0 0 _ hit1.t hit1.hdec
   have hrl1 := readExtra_rest_length hre1
   have hpos2 := decodeFrom_pos_len distLens 15 0 0 _ hit2.t hit2.hdec
@@ -5139,8 +5702,8 @@ private theorem code_copy_ok_eval {d : Slice UInt8} {c : Window 0 d.len}
           dsimp only
           omega, readExtra_append hre1, decodeSymbol_append hit2.hdec, by
           dsimp only
-          omega, readExtra_append hre2, hd_hist⟩
-    simpa only [hbd.2.2.2.2, hbd.2.2.2.1] using hev
+          omega, readExtra_append hre2, h.distLeHist⟩
+    simpa only [hbd.distMod, hbd.lenMod] using hev
   exact
     ⟨by simpa using hext [], by
       simp only [Phase.measure]
@@ -5149,78 +5712,51 @@ private theorem code_copy_ok_eval {d : Slice UInt8} {c : Window 0 d.len}
 
 public theorem code_copy_ok
     {d c st k out c4 win' b p1 p2 p3 p4 vsym lbase lex ev1 vdsym dbase dex ev2}
-    (hlen :
-      (∀ l, Models k.lit l → DecodedAt (BitPos.of d c b) p1 l vsym) ∧
-        257 ≤ vsym ∧
-        vsym ≤ 285 ∧
-        (CodesInv k → lbase = Spec.lengthBase.getD (vsym - 257) 0) ∧
-        (CodesInv k → lex = Spec.lengthExtra.getD (vsym - 257) 0) ∧
-        TookAt p1 p2 lex ev1 ∧ ev1 < 2 ^ lex)
-    (hdist :
-      (∀ l, Models k.dist l → DecodedAt p2 p3 l vdsym) ∧
-        vdsym ≤ 29 ∧
-        (CodesInv k → dbase = Spec.distBase.getD vdsym 0) ∧
-        (CodesInv k → dex = Spec.distExtra.getD vdsym 0) ∧ TookAt p3 p4 dex ev2 ∧ ev2 < 2 ^ dex)
-    (h :
-      b = st.buf ∧
-        p4 = BitPos.of d c4 p4.buf ∧
-        p4.buf.ok = true ∧
-        0 < (dbase + ev2) % 2 ^ 64 ∧
-        (dbase + ev2) % 2 ^ 64 ≤ out ∧
-        (lbase + ev1) % 2 ^ 64 ≤ 258 ∧
-        out + 258 ≤ 98304 ∧
-        ∀ hist,
-          WindowMatches hist out st.win →
-            WindowMatches (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64))
-              (out + (lbase + ev1) % 2 ^ 64) win') :
+    (hlen : CodeCopyLen (d := d) c b p1 p2 k vsym lbase lex ev1)
+    (hdist : CodeCopyDist p2 p3 p4 k vdsym dbase dex ev2)
+    (h : CodeCopyOkArgs c c4 st b p4 win' lbase ev1 dbase ev2 out) :
     CodePost d c st k out (out + (lbase + ev1) % 2 ^ 64) c4 ⟨p4.buf, st.blk, win'⟩ := by
-  have h1 := h.1
-  have h2 := h.2
-  have hb4 := h2.2.1
-  have hrest := h2.2.2
-  have hdle := hrest.2.1
-  have hlle := hrest.2.2.1
-  have ho := hrest.2.2.2.1
-  have hcb := hrest.2.2.2.2
+  have hlle := h.lenLe258
+  have ho := h.outRoom
   rw [CodePost]
   refine ⟨by omega, by omega, fun hw _ hk hm _ hist litLens distLens hml hmd hwin => ?_⟩
-  have hd1 := hlen.1 litLens hml
-  have ht1 := hlen.2.2.2.2.2.1
-  have hd2 := hdist.1 distLens hmd
-  have ht2 := hdist.2.2.2.2.1
+  have hd1 := hlen.decLit litLens hml
+  have ht1 := hlen.tookLex
+  have hd2 := hdist.decDist distLens hmd
+  have ht2 := hdist.tookDex
   have hw0 : b.Wf := by
-    rw [h1]
+    rw [h.bufEq]
     exact hw
   have hbd :=
-    copy_step_bounds ⟨hlen.2.1, hlen.2.2.1, hlen.2.2.2.1, hlen.2.2.2.2.1, hlen.2.2.2.2.2.2⟩
-      ⟨hdist.2.1, hdist.2.2.1, hdist.2.2.2.1, hdist.2.2.2.2.2⟩ hk
+    copy_step_bounds ⟨hlen.symGe, hlen.symLe, hlen.lbaseEq, hlen.lexEq, hlen.ev1Lt⟩
+      ⟨hdist.dsymLe, hdist.dbaseEq, hdist.dexEq, hdist.ev2Lt⟩ hk
   have hd_hist : dbase + ev2 ≤ hist.length :=
-    (hwin.dist_le_iff hbd.2.2.1).mp
+    (hwin.dist_le_iff hbd.distLe).mp
       (by
-        rw [← hbd.2.2.2.2]
-        exact hdle)
-  obtain ⟨heval, hmeas, hext⟩ :=
-    code_copy_ok_eval (last := st.blk.last) hlen hdist ⟨hw0, hb4, hk, hml, hmd, hd_hist⟩
+        rw [← hbd.distMod]
+        exact h.distLeOut)
+  have hres := code_copy_ok_eval (last := st.blk.last) hlen hdist ⟨hw0, h.ok, hk, hml, hmd, hd_hist⟩
   obtain ⟨added, hcopy⟩ := copy_append_prefix ((dbase + ev2) % 2 ^ 64) ((lbase + ev1) % 2 ^ 64) hist
   have hclen : added.length = (lbase + ev1) % 2 ^ 64 := by
     have := copy_length ((dbase + ev2) % 2 ^ 64) ((lbase + ev1) % 2 ^ 64) hist
     rw [hcopy, List.length_append] at this
     omega
   have hhi : c4.hi = c.hi :=
-    (congrArg (fun p => p.win.hi) h2.1).symm.trans
+    (congrArg (fun p => p.win.hi) h.posEq).symm.trans
       (ht2.hi.trans (hd2.hi.trans (ht1.hi.trans hd1.hi)))
   refine
     ⟨.codes st.blk.last litLens distLens
         (Spec.copy ((dbase + ev2) % 2 ^ 64) hist ((lbase + ev1) % 2 ^ 64)),
       hhi,
-      .codes (ht2.wf (hd2.wf (ht1.wf (hd1.wf hw0)))) hb4 hk (by omega) hm hml hmd (hcb hist hwin),
+      .codes (ht2.wf (hd2.wf (ht1.wf (hd1.wf hw0)))) h.ok hk (by omega) hm hml hmd
+        (h.winStep hist hwin),
       ⟨added, hcopy, by omega⟩, ?_, fun _ => ?_, fun _ more _ => ?_⟩
-  · rw [← h1, ← h2.1]
-    exact heval
-  · rw [← h1, ← h2.1]
-    exact hmeas
-  · rw [← h1, ← h2.1]
-    exact hext more
+  · rw [← h.bufEq, ← h.posEq]
+    exact hres.evalEq
+  · rw [← h.bufEq, ← h.posEq]
+    exact hres.meas
+  · rw [← h.bufEq, ← h.posEq]
+    exact hres.evalExt more
 
 public theorem window_rest_length (d : Slice UInt8) {lo hi : Nat} (c : Window lo hi)
     (hci : c.hi ≤ d.toList.length) : (Window.rest d c).length = c.hi - c.lo := by
@@ -5249,6 +5785,19 @@ public theorem u64_sub_ofNat {a : UInt64} {n : Nat} (hle : n ≤ a.toNat) (hn : 
         exact hle),
     UInt64.toNat_ofNat', Nat.mod_eq_of_lt hn]
 
+/-- Reindexed `copyFromCursor` postcondition. This is proof-only evidence. -/
+public structure CopyFromCursorRes {d : Slice UInt8} {lo₁ hi₁ lo₂ hi₂ : Nat} (c : Window lo₁ hi₁)
+    (c' : Window lo₂ hi₂) (win win' : Arr UInt8 98304) (out n : Nat) : Prop where
+  /-- lower cursor bound preserved before advancing -/
+  loEq : c'.lo = c.lo
+  /-- upper cursor bound preserved -/
+  hiEq : c'.hi = c.hi
+  /-- copied `n` bytes append `(Window.rest d c).take n` to `hist` -/
+  winStep :
+    n ≤ 65536 →
+      ∀ hist,
+        WindowMatches hist out win → WindowMatches (hist ++ (Window.rest d c).take n) (out + n) win'
+
 public theorem copyFromCursorPost_of {d : Slice UInt8} (s : PosSpan d) {win win' : Arr UInt8 98304}
     {out n : Nat}
     (hc :
@@ -5258,17 +5807,12 @@ public theorem copyFromCursorPost_of {d : Slice UInt8} (s : PosSpan d) {win win'
           ∀ hist,
             WindowMatches hist out win →
               WindowMatches (hist ++ (Window.rest s.d' s.w).take n) (out + n) win')) :
-    s.c'.lo = s.c.lo ∧
-      s.c'.hi = s.c.hi ∧
-      (n ≤ 65536 →
-        ∀ hist,
-          WindowMatches hist out win →
-            WindowMatches (hist ++ (Window.rest d s.c).take n) (out + n) win') := by
+    CopyFromCursorRes (d := d) s.c s.c' win win' out n := by
   have hrest : Window.rest s.d' s.w = Window.rest d s.c := by
-    simp only [Window.rest, s.hd, s.hw.1, s.hw.2]
+    simp only [Window.rest, s.hd, s.wLo, s.wHi]
   have h22 := hc.2.2
   rw [hrest] at h22
-  exact ⟨by rw [s.hc.1, hc.1, s.hw.1], by rw [s.hc.2, hc.2.1, s.hw.2], h22⟩
+  exact ⟨by rw [s.c'Lo, hc.1, s.wLo], by rw [s.c'Hi, hc.2.1, s.wHi], h22⟩
 
 public theorem copy_advance_bounds {d : Slice UInt8} (c : Window 0 d.len) {w₂ : Window c.lo c.hi}
     {n : Nat} (h : w₂.lo = c.lo ∧ w₂.hi = c.hi ∧ n ≤ c.hi - c.lo) :
@@ -5282,7 +5826,7 @@ public theorem decide_eq_true_any {p : Prop} {inst : Decidable p} :
 
 /-- Result of one `Inflate.stored` step in the abstract `Phase` machine.
 This is proof-only evidence. -/
-public structure StoredStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Codes)
+private structure StoredStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Codes)
     (st' : StoredRegs) (out room res : Nat) (p p'ph : Phase) (left0 : Nat) : Prop where
   /-- state invariant holds at `p'ph` -/
   inv : StateInv st'.buf st'.blk k st'.win res p'ph
@@ -5301,7 +5845,7 @@ public structure StoredStepResult {d : Slice UInt8} (p0 p' : BitPos d) (k : Code
         more.length % 8 = 0 → Phase.eval p (p0.stream ++ more) = Phase.eval p'ph (p'.stream ++ more)
 
 /-- Structured body of `StoredPost`. This is proof-only evidence. -/
-public structure StoredBody (d : Slice UInt8) (c : Window 0 d.len) (st : StoredRegs)
+private structure StoredBody (d : Slice UInt8) (c : Window 0 d.len) (st : StoredRegs)
     (out room res : Nat) {lo' hi' : Nat} (c' : Window lo' hi') (st' : StoredRegs) : Prop where
   /-- window upper bound stays unchanged -/
   hi : c'.hi = c.hi
@@ -5331,29 +5875,42 @@ public def StoredPost (d : Slice UInt8) (c : Window 0 d.len) (st : StoredRegs) (
     {lo' hi' : Nat} (c' : Window lo' hi') (st' : StoredRegs) : Prop :=
   StoredBody d c st out room res c' st'
 
+/-- Stored-block completion payload for `stored_done`. This is proof-only evidence. -/
+public structure StoredDoneArgs {d : Slice UInt8} (c : Window 0 d.len) (st : StoredRegs)
+    (blk' : Block) (out room : Nat) {lo' hi' : Nat} (c' : Window lo' hi') : Prop where
+  /-- remaining stored-block byte count is `0` -/
+  leftZero : st.blk.left.toNat = 0
+  /-- room stays within the 96 KiB window -/
+  outRoom : out + room ≤ 98304
+  /-- `blk'.last` preserved -/
+  lastEq : blk'.last = st.blk.last
+  /-- `blk'.mode` switches to `modeEnd` if `last` else `modeHeader` -/
+  modeEq : blk'.mode = if st.blk.last then modeEnd else modeHeader
+  /-- cursor lower bound unchanged -/
+  loEq : c'.lo = c.lo
+  /-- cursor upper bound unchanged -/
+  hiEq : c'.hi = c.hi
+
 public theorem stored_done {d c st blk' out room lo' hi' c'}
-    (h :
-      st.blk.left.toNat = 0 ∧
-        out + room ≤ 98304 ∧
-        blk'.last = st.blk.last ∧
-        blk'.mode = (if st.blk.last then modeEnd else modeHeader) ∧ c'.lo = c.lo ∧ c'.hi = c.hi) :
+    (h : StoredDoneArgs (d := d) c st blk' out room (lo' := lo') (hi' := hi') c') :
     StoredPost d c st out room out (lo' := lo') (hi' := hi') c' ⟨st.buf, blk', st.win⟩ := by
-  have hrest : Window.rest d c' = Window.rest d c := by simp [Window.rest, h.2.2.2.2.1, h.2.2.2.2.2]
+  have hrest : Window.rest d c' = Window.rest d c := by simp [Window.rest, h.loEq, h.hiEq]
+  have hout := h.outRoom
   rw [StoredPost]
-  refine ⟨h.2.2.2.2.2, id, by omega, by omega, fun hw hbok h0 _ _ _ k hist hk hm => ?_⟩
+  refine ⟨h.hiEq, id, by omega, by omega, fun hw hbok h0 _ _ _ k hist hk hm => ?_⟩
   have hst :
     StateInv st.buf blk' k st.win out (if st.blk.last then .done hist else .header hist) := by
     cases hbl : st.blk.last
     · exact
         .header hw hbok hk (by omega)
           (by
-            rw [h.2.2.2.1, hbl]
+            rw [h.modeEq, hbl]
             rfl)
           hm
     · exact
         .done hw hbok hk (by omega)
           (by
-            rw [h.2.2.2.1, hbl]
+            rw [h.modeEq, hbl]
             rfl)
           hm
   have hstep :
@@ -5363,52 +5920,77 @@ public theorem stored_done {d c st blk' out room lo' hi' c'}
   refine
     ⟨if st.blk.last then .done hist else .header hist, hst, hstep, ?_, fun _ _ => ?_,
       fun _ more _ => ?_⟩
-  · simp only [BitPos.stream, hrest, h.1]
+  · simp only [BitPos.stream, hrest, h.leftZero]
     exact Phase.eval_stored_zero st.blk.last hist _
   · simp only [BitPos.stream, hrest]
     cases st.blk.last <;> simp [Phase.measure]
-  · simp only [BitPos.stream, hrest, h.1]
+  · simp only [BitPos.stream, hrest, h.leftZero]
     exact Phase.eval_stored_zero st.blk.last hist _
 
+/-- Zero-room stored-block payload for `stored_no_room`. This is proof-only evidence. -/
+public structure StoredNoRoomArgs {d : Slice UInt8} (c : Window 0 d.len) (st : StoredRegs)
+    (out : Nat) {lo' hi' : Nat} (c' : Window lo' hi') : Prop where
+  /-- remaining stored-block byte count is nonzero -/
+  leftNe : st.blk.left.toNat ≠ 0
+  /-- output offset is within the 96 KiB window -/
+  outLe : out + 0 ≤ 98304
+  /-- cursor lower bound unchanged -/
+  loEq : c'.lo = c.lo
+  /-- cursor upper bound unchanged -/
+  hiEq : c'.hi = c.hi
+
 public theorem stored_no_room {d c st out lo' hi' c'}
-    (h : st.blk.left.toNat ≠ 0 ∧ out + 0 ≤ 98304 ∧ c'.lo = c.lo ∧ c'.hi = c.hi) :
+    (h : StoredNoRoomArgs (d := d) c st out (lo' := lo') (hi' := hi') c') :
     StoredPost d c st out 0 out (lo' := lo') (hi' := hi') c' st := by
-  have hrest : Window.rest d c' = Window.rest d c := by simp [Window.rest, h.2.2.1, h.2.2.2]
+  have hrest : Window.rest d c' = Window.rest d c := by simp [Window.rest, h.loEq, h.hiEq]
+  have hout := h.outLe
+  have hleft := h.leftNe
   rw [StoredPost]
-  refine ⟨h.2.2.2, id, by omega, by omega, fun hw hbok hm hm8 hl _ k hist hk hwin => ?_⟩
+  refine ⟨h.hiEq, id, by omega, by omega, fun hw hbok hm hm8 hl _ k hist hk hwin => ?_⟩
   refine
     ⟨.stored st.blk.last st.blk.left.toNat hist, .stored hw hbok hk (by omega) hm hm8 hl hwin,
       ⟨[], by simp [Phase.hist], rfl⟩, by simp only [BitPos.stream, hrest], fun _ hor0 => by omega,
       fun _ more _ => by simp only [BitPos.stream, hrest]⟩
 
+/-- Single buffered stored-byte payload for `stored_buf_byte`. This is proof-only evidence. -/
+public structure StoredBufByteArgs (st : StoredRegs) (blk' : Block) (out room v : Nat) : Prop where
+  /-- byte value fits in 8 bits -/
+  vLt : v < 2 ^ 8
+  /-- bit buffer holds at least 8 bits -/
+  cntGe : 8 ≤ st.buf.count.toNat
+  /-- remaining stored-block byte count is nonzero -/
+  leftNe : st.blk.left.toNat ≠ 0
+  /-- room is nonzero -/
+  roomNe : room ≠ 0
+  /-- output plus room stays within 96 KiB -/
+  outRoom : out + room ≤ 98304
+  /-- block mode preserved -/
+  modeEq : blk'.mode = st.blk.mode
+  /-- block `last` flag preserved -/
+  lastEq : blk'.last = st.blk.last
+  /-- remaining count decremented by 1 -/
+  leftEq : blk'.left.toNat = st.blk.left.toNat - 1
+
 public theorem stored_buf_byte {d c st blk' out room v p1}
-    (ht : TookAt (BitPos.of d c st.buf) p1 8 v)
-    (h :
-      v < 2 ^ 8 ∧
-        8 ≤ st.buf.count.toNat ∧
-        st.blk.left.toNat ≠ 0 ∧
-        room ≠ 0 ∧
-        out + room ≤ 98304 ∧
-        blk'.mode = st.blk.mode ∧
-        blk'.last = st.blk.last ∧ blk'.left.toNat = st.blk.left.toNat - 1) :
+    (ht : TookAt (BitPos.of d c st.buf) p1 8 v) (h : StoredBufByteArgs st blk' out room v) :
     StoredPost d c st out room (out + 1) p1.win
-      ⟨p1.buf, blk', st.win.set out (UInt8.ofNat v) (by omega)⟩ := by
-  have hv := h.1
-  have hcnt := h.2.1
-  have hleft_ne := h.2.2.1
-  have hroom_ne := h.2.2.2.1
-  have hor := h.2.2.2.2.1
-  have hm' := h.2.2.2.2.2.1
-  have hlast := h.2.2.2.2.2.2.1
-  have hleft' := h.2.2.2.2.2.2.2
+      ⟨p1.buf, blk',
+        st.win.set out (UInt8.ofNat v)
+          (by
+            have := h.outRoom; have := h.roomNe; omega)⟩ := by
+  have hcnt := h.cntGe
+  have hleft_ne := h.leftNe
+  have hroom_ne := h.roomNe
+  have hor := h.outRoom
+  have hleft' := h.leftEq
   rw [StoredPost]
   refine ⟨ht.hi, ht.wf, by omega, by omega, fun hw hbok hm hm8 hl _ k hist hk hwin => ?_⟩
   have h8 : 8 ≤ (BitPos.of d c st.buf).stream.length := by
     rw [BitPos.stream, BitBuf.length_stream]
     dsimp only [BitPos.of]
     omega
-  obtain ⟨hb1, _, _⟩ := ht.takeOk hw h8
-  have hrb := ht.readBytes_one ⟨hw, hv, h8⟩
+  have hb1 := ht.takeOk_ok hw h8
+  have hrb := ht.readBytes_one hw h.vLt h8
   have hrl := readBytes_rest_length 1 _ hrb
   have hmod8 : p1.buf.count.toNat % 8 = 0 := by
     rw [← length_stream_mod8 (Window.rest d p1.win) p1.buf]
@@ -5424,9 +6006,9 @@ public theorem stored_buf_byte {d c st blk' out room v p1}
     StateInv p1.buf blk' k (st.win.set out (UInt8.ofNat v) (by omega)) (out + 1)
       (.stored st.blk.last blk'.left.toNat (hist ++ [UInt8.ofNat v])) := by
     have hst' :=
-      StateInv.stored (ht.wf hw) (hb1.trans hbok) hk (by omega) (by rw [hm', hm]) hmod8 (by omega)
-        (hwin.push (by omega) (UInt8.ofNat v))
-    rw [hlast] at hst'
+      StateInv.stored (ht.wf hw) (hb1.trans hbok) hk (by omega) (by rw [h.modeEq, hm]) hmod8
+        (by omega) (hwin.push (by omega) (UInt8.ofNat v))
+    rw [h.lastEq] at hst'
     exact hst'
   refine
     ⟨.stored st.blk.last blk'.left.toNat (hist ++ [UInt8.ofNat v]), hst,
@@ -5440,48 +6022,101 @@ public theorem stored_buf_byte {d c st blk' out room v p1}
         (readBytes_append 1 hrb (more := more))
     simpa only [← hl_eq] using hev
 
+/-- Cursor advance witness for `stored_copy`. This is proof-only evidence. -/
+public structure StoredCursorAdv {lo₁ hi₁ lo₂ hi₂ : Nat} (c1 : Window lo₁ hi₁) (c2 : Window lo₂ hi₂)
+    (n : Nat) : Prop where
+  /-- lower bound advanced by `n` -/
+  loEq : c2.lo = c1.lo + n
+  /-- upper bound unchanged -/
+  hiEq : c2.hi = c1.hi
+
+/-- Block decrement witness for `stored_copy`. This is proof-only evidence. -/
+public structure StoredBlkStep (blk blk' : Block) (n : Nat) : Prop where
+  /-- block mode preserved -/
+  modeEq : blk'.mode = blk.mode
+  /-- block `last` flag preserved -/
+  lastEq : blk'.last = blk.last
+  /-- remaining byte count decremented by `n` -/
+  leftEq : blk'.left.toNat = blk.left.toNat - n
+
+/-- Combined cursor, window, block, and bit-buffer effects of `stored_copy`.
+This is proof-only evidence. -/
+public structure StoredCopyEffect {d : Slice UInt8} (c : Window 0 d.len) (st st' : StoredRegs)
+    (out n : Nat) {lo₁ hi₁ lo₂ hi₂ : Nat} (c1 : Window lo₁ hi₁) (c2 : Window lo₂ hi₂) : Prop where
+  /-- `copyFromCursor` postcondition -/
+  copy : CopyFromCursorRes (d := d) c c1 st.win st'.win out n
+  /-- cursor advanced by `n` -/
+  adv : StoredCursorAdv c1 c2 n
+  /-- block state updated -/
+  blk : StoredBlkStep st.blk st'.blk n
+  /-- `ok` cleared when `n = 0`, unchanged otherwise -/
+  bufEq : st'.buf = if n = 0 then { st.buf with ok := false } else st.buf
+
+/-- Preconditions for the positive-count branch of `stored_copy`. This is proof-only evidence. -/
+private structure StoredCopyPosPre {d : Slice UInt8} (c : Window 0 d.len) (st : StoredRegs)
+    (out room n : Nat) : Prop where
+  /-- `n = min (min (c.hi - c.lo) st.blk.left) room` -/
+  nEq : n = min (min (c.hi - c.lo) st.blk.left.toNat) room
+  /-- output plus room stays within 96 KiB -/
+  outRoom : out + room ≤ 98304
+  /-- bit buffer is well-formed -/
+  wf : st.buf.Wf
+  /-- bit buffer is `ok` -/
+  ok : st.buf.ok = true
+  /-- block mode is `modeStored` -/
+  modeEq : st.blk.mode = modeStored
+  /-- bit buffer is empty -/
+  cntZero : st.buf.count.toNat = 0
+  /-- remaining stored-block byte count is below `65536` -/
+  leftLt : st.blk.left.toNat < 65536
+  /-- copied byte count is nonzero -/
+  nNe : n ≠ 0
+
+/-- Preconditions for `stored_copy`. This is proof-only evidence. -/
+public structure StoredCopyPre {d : Slice UInt8} (c : Window 0 d.len) (st : StoredRegs)
+    (out room n : Nat) : Prop where
+  /-- `n = min (min (c.hi - c.lo) st.blk.left) room` -/
+  nEq : n = min (min (c.hi - c.lo) st.blk.left.toNat) room
+  /-- output plus room stays within 96 KiB -/
+  outRoom : out + room ≤ 98304
+  /-- room is nonzero -/
+  roomNe : room ≠ 0
+  /-- remaining stored-block byte count is nonzero -/
+  leftNe : st.blk.left.toNat ≠ 0
+  /-- bit buffer holds fewer than 8 bits -/
+  cntLt : st.buf.count.toNat < 8
+
 /-- Positive-count branch of `stored_copy`. -/
 private theorem stored_copy_pos {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c1 c2 k hist}
-    (h1 :
-      n = min (min (c.hi - c.lo) (StoredRegs.blk st).left.toNat) room ∧
-        out + room ≤ 98304 ∧
-        (StoredRegs.buf st).Wf ∧
-        (StoredRegs.buf st).ok = true ∧
-        (StoredRegs.blk st).mode = modeStored ∧
-        (StoredRegs.buf st).count.toNat = 0 ∧ (StoredRegs.blk st).left.toNat < 65536)
+    (h1 : StoredCopyPosPre (d := d) c st out room n)
     (hcc :
-      (Window.lo (lo₀ := lo₁) (hi₀ := hi₁) c1 = c.lo ∧
-          c1.hi = c.hi ∧
-          (n ≤ 65536 →
-            ∀ hist,
-              WindowMatches hist out st.win →
-                WindowMatches (hist ++ (Window.rest d c).take n) (out + n) (StoredRegs.win st'))) ∧
-        (Window.lo (lo₀ := lo₂) (hi₀ := hi₂) c2 = c1.lo + n ∧ c2.hi = c1.hi) ∧
-        (st'.blk.mode = st.blk.mode ∧
-          st'.blk.last = st.blk.last ∧ st'.blk.left.toNat = st.blk.left.toNat - n) ∧
-        st'.buf = if n = 0 then { st.buf with ok := false } else st.buf)
-    (h2 : CodesInv k ∧ WindowMatches hist out st.win ∧ n ≠ 0) :
+      StoredCopyEffect c st st' out n (lo₁ := lo₁) (hi₁ := hi₁) (lo₂ := lo₂) (hi₂ := hi₂) c1 c2)
+    (hk : CodesInv k) (hwin : WindowMatches hist out st.win) :
     StoredStepResult (BitPos.of d (lo := 0) (hi := d.len) c st.buf)
       (BitPos.of d (lo := lo₂) (hi := hi₂) c2 st'.buf) k st' out room (out + n)
       (.stored st.blk.last st.blk.left.toNat hist)
       (.stored st.blk.last st'.blk.left.toNat (hist ++ (Window.rest d c).take n))
       st.blk.left.toNat := by
-  have hn := h1.1
-  have hor := h1.2.1
-  have hblk := hcc.2.2.1
+  have hn := h1.nEq
+  have hor := h1.outRoom
+  have hleftLt := h1.leftLt
+  have hn0 := h1.nNe
+  have hblk := hcc.blk
   have hwlen := window_rest_length d c c.inside.2.2.1
-  have hb_eq : st'.buf = st.buf := by simp [hcc.2.2.2, h2.2.2]
+  have hb_eq : st'.buf = st.buf := by simp [hcc.bufEq, hn0]
   have hn_le_len : n ≤ (Window.rest d c).length := by omega
-  have hwin' := hcc.1.2.2 (by omega) hist h2.2.1
-  have hrb := readBytes_of_empty_count_zero (d := d) (c := c) (b := st.buf) h1.2.2.2.2.2.1 hn_le_len
+  have hwin' := hcc.copy.winStep (by omega) hist hwin
+  have hrb := readBytes_of_empty_count_zero (d := d) (c := c) (b := st.buf) h1.cntZero hn_le_len
   have hdrop : Window.rest d c2 = (Window.rest d c).drop n :=
     window_rest_advance d c c2
       ⟨by
-        have := hcc.2.1.1
-        have := hcc.1.1
-        omega, hcc.2.1.2.trans hcc.1.2.1, by omega⟩
+        have := hcc.adv.loEq
+        have := hcc.copy.loEq
+        omega, hcc.adv.hiEq.trans hcc.copy.hiEq, by omega⟩
   have hrl := readBytes_rest_length n _ hrb
-  have hl_eq : st.blk.left.toNat = n + st'.blk.left.toNat := by omega
+  have hl_eq : st.blk.left.toNat = n + st'.blk.left.toNat := by
+    have := hblk.leftEq
+    omega
   have hst :
     StateInv st'.buf st'.blk k st'.win (out + n)
       (.stored st.blk.last st'.blk.left.toNat (hist ++ (Window.rest d c).take n)) := by
@@ -5489,13 +6124,12 @@ private theorem stored_copy_pos {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c
       StateInv.stored (b := st'.buf)
         (by
           rw [hb_eq]
-          exact h1.2.2.1)
+          exact h1.wf)
         (by
           rw [hb_eq]
-          exact h1.2.2.2.1)
-        h2.1 (by omega) (by rw [hblk.1, h1.2.2.2.2.1]) (by rw [hb_eq, h1.2.2.2.2.2.1]) (by omega)
-        hwin'
-    rw [hblk.2.1] at hst'
+          exact h1.ok)
+        hk (by omega) (by rw [hblk.modeEq, h1.modeEq]) (by rw [hb_eq, h1.cntZero]) (by omega) hwin'
+    rw [hblk.lastEq] at hst'
     exact hst'
   have hext :
     ∀ more : List Bool,
@@ -5518,33 +6152,21 @@ private theorem stored_copy_pos {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c
   omega
 
 public theorem stored_copy {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c1 c2}
-    (h1 :
-      n = min (min (c.hi - c.lo) (StoredRegs.blk st).left.toNat) room ∧
-        out + room ≤ 98304 ∧
-        room ≠ 0 ∧ (StoredRegs.blk st).left.toNat ≠ 0 ∧ (StoredRegs.buf st).count.toNat < 8)
+    (h1 : StoredCopyPre (d := d) c st out room n)
     (hcc :
-      (Window.lo (lo₀ := lo₁) (hi₀ := hi₁) c1 = c.lo ∧
-          c1.hi = c.hi ∧
-          (n ≤ 65536 →
-            ∀ hist,
-              WindowMatches hist out st.win →
-                WindowMatches (hist ++ (Window.rest d c).take n) (out + n) (StoredRegs.win st'))) ∧
-        (Window.lo (lo₀ := lo₂) (hi₀ := hi₂) c2 = c1.lo + n ∧ c2.hi = c1.hi) ∧
-        (st'.blk.mode = st.blk.mode ∧
-          st'.blk.last = st.blk.last ∧ st'.blk.left.toNat = st.blk.left.toNat - n) ∧
-        st'.buf = if n = 0 then { st.buf with ok := false } else st.buf) :
+      StoredCopyEffect c st st' out n (lo₁ := lo₁) (hi₁ := hi₁) (lo₂ := lo₂) (hi₂ := hi₂) c1 c2) :
     StoredPost d c st out room (out + n) (lo' := lo₂) (hi' := hi₂) c2 st' := by
   have hwf' : st.buf.Wf → st'.buf.Wf := fun hw => by
-    by_cases hn0 : n = 0 <;> simp only [hcc.2.2.2, hn0, reduceIte] <;> exact hw
-  have hn := h1.1
-  have hor := h1.2.1
-  have hroom := h1.2.2.1
-  have hleft := h1.2.2.2.1
-  have hcnt := h1.2.2.2.2
+    by_cases hn0 : n = 0 <;> simp only [hcc.bufEq, hn0, reduceIte] <;> exact hw
+  have hn := h1.nEq
+  have hor := h1.outRoom
+  have hroom := h1.roomNe
+  have hleft := h1.leftNe
+  have hcnt := h1.cntLt
   rw [StoredPost]
   refine
-    ⟨hcc.2.1.2.trans hcc.1.2.1, hwf', by omega, by omega, fun hw hbok hm hm8 hl _ k hist hk hwin =>
-      ?_⟩
+    ⟨hcc.adv.hiEq.trans hcc.copy.hiEq, hwf', by omega, by omega,
+      fun hw hbok hm hm8 hl _ k hist hk hwin => ?_⟩
   have hb0 : st.buf.count.toNat = 0 := by omega
   have hwlen := window_rest_length d c c.inside.2.2.1
   by_cases hn0 : n = 0
@@ -5552,7 +6174,7 @@ public theorem stored_copy {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c1 c2}
     have hnone :=
       readBytes_short_count_zero (d := d) (c := c) (b := st.buf) (n := st.blk.left.toNat) hb0
         (by omega)
-    have hb_false : st'.buf.ok = false := by simp [hcc.2.2.2, hn0]
+    have hb_false : st'.buf.ok = false := by simp [hcc.bufEq, hn0]
     refine
       ⟨.error, .error (hwf' hw) hk (by omega) (Or.inl hb_false), by
         rw [hn0]
@@ -5562,22 +6184,22 @@ public theorem stored_copy {d c st st' out room n lo₁ hi₁ lo₂ hi₂ c1 c2}
     · have hbig := hor.resolve_left (fun h => h rfl)
       simp only [BitPos.stream, BitBuf.length_stream, hb0, hclen0] at hbig
       omega
-  · exact ⟨_, stored_copy_pos (c1 := c1) ⟨hn, hor, hw, hbok, hm, hb0, hl⟩ hcc ⟨hk, hwin, hn0⟩⟩
+  · exact ⟨_, stored_copy_pos (c1 := c1) ⟨hn, hor, hw, hbok, hm, hb0, hl, hn0⟩ hcc hk hwin⟩
 
 public theorem headerPost_of {d : Slice UInt8} (s : PosSpan0 d) {b b' : BitBuf} {k k' : Codes}
     {blk' : Block} (hh : HeaderPost s.d' s.w b k s.a b' blk' k') :
     HeaderPost d s.c b k s.c' b' blk' k' := by
   rw [HeaderPost] at hh ⊢
   have hrest₀ : Window.rest s.d' s.w = Window.rest d s.c := by
-    simp only [Window.rest, s.hd, s.hw.1, s.hw.2]
+    simp only [Window.rest, s.hd, s.wLo, s.wHi]
   have hrest₁ : Window.rest s.d' s.a = Window.rest d s.c' := by
-    simp only [Window.rest, s.hd, s.hc.1, s.hc.2]
+    simp only [Window.rest, s.hd, s.c'Lo, s.c'Hi]
   refine
-    ⟨by rw [s.hc.2, hh.hi, s.hw.2], hh.wf, hh.lenTab, hh.distTab,
+    ⟨by rw [s.c'Hi, hh.hi, s.wHi], hh.wf, hh.lenTab, hh.distTab,
       fun hw0 hbok hk win out hist ho hwin => ?_⟩
   obtain ⟨p', hr⟩ := hh.step hw0 hbok hk win out hist ho hwin
-  refine ⟨p', hr.inv, ?_, ?_, ?_⟩
-  · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.progress
+  refine ⟨p', hr.inv, hr.progress_hist, ?_, ?_, ?_⟩
+  · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.progress_meas
   · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.evalEq
   · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.evalExt
 
@@ -5586,11 +6208,11 @@ public theorem storedPost_of {d : Slice UInt8} (s : PosSpan0 d) {st st' : Stored
     StoredPost d s.c st out room res s.c' st' := by
   rw [StoredPost] at hs ⊢
   have hrest₀ : Window.rest s.d' s.w = Window.rest d s.c := by
-    simp only [Window.rest, s.hd, s.hw.1, s.hw.2]
+    simp only [Window.rest, s.hd, s.wLo, s.wHi]
   have hrest₁ : Window.rest s.d' s.a = Window.rest d s.c' := by
-    simp only [Window.rest, s.hd, s.hc.1, s.hc.2]
+    simp only [Window.rest, s.hd, s.c'Lo, s.c'Hi]
   refine
-    ⟨by rw [s.hc.2, hs.hi, s.hw.2], hs.wf, hs.resLe, hs.resRoom,
+    ⟨by rw [s.c'Hi, hs.hi, s.wHi], hs.wf, hs.resLe, hs.resRoom,
       fun hw0 hbok hm hm8 hl hor k hist hk hwin => ?_⟩
   obtain ⟨p', hr⟩ := hs.step hw0 hbok hm hm8 hl hor k hist hk hwin
   refine ⟨p', hr.inv, hr.stepOut, ?_, ?_, ?_⟩
@@ -5603,17 +6225,17 @@ public theorem codePost_of {d : Slice UInt8} (s : PosSpan0 d) {st st' : StoredRe
     CodePost d s.c st k out res s.c' st' := by
   rw [CodePost] at hco ⊢
   have hrest₀ : Window.rest s.d' s.w = Window.rest d s.c := by
-    simp only [Window.rest, s.hd, s.hw.1, s.hw.2]
+    simp only [Window.rest, s.hd, s.wLo, s.wHi]
   have hrest₁ : Window.rest s.d' s.a = Window.rest d s.c' := by
-    simp only [Window.rest, s.hd, s.hc.1, s.hc.2]
+    simp only [Window.rest, s.hd, s.c'Lo, s.c'Hi]
   refine ⟨hco.resLe, hco.res258, fun hw0 hbok hk hm ho hist litLens distLens hml hmd hwin => ?_⟩
   obtain ⟨p', hr⟩ := hco.step hw0 hbok hk hm ho hist litLens distLens hml hmd hwin
-  refine ⟨p', by rw [s.hc.2, hr.hi, s.hw.2], hr.inv, hr.stepOut, ?_, ?_, ?_⟩
+  refine ⟨p', by rw [s.c'Hi, hr.hi, s.wHi], hr.inv, hr.stepOut, ?_, ?_, ?_⟩
   · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.evalEq
   · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.meas
   · simpa only [BitPos.stream, hrest₀, hrest₁] using hr.evalExt
 
-@[irreducible]
+@[expose, irreducible]
 public def InflateStepPost (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (blk : Block)
     (k : Codes) (win : Arr UInt8 98304) (out res : Nat) {lo' hi' : Nat} (c' : Window lo' hi')
     (b' : BitBuf) (blk' : Block) (k' : Codes) (win' : Arr UInt8 98304) : Prop :=
@@ -5636,17 +6258,69 @@ public def InflateStepPost (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (
                 Phase.eval p (BitBuf.stream (Window.rest d c) b ++ more) =
                   Phase.eval p' (BitBuf.stream (Window.rest d c') b' ++ more))
 
+/-- Header-branch preconditions for `inflate_header`. This is proof-only evidence. -/
+public structure InflateHeaderArgs {d : Slice UInt8} (c : Window 0 d.len) (c' : Window c.lo c.hi)
+    (r r' : DecodeRegs) (out limit : Nat) : Prop where
+  /-- at least 258 bytes of output room remain -/
+  outRoom : out + 258 ≤ limit
+  /-- limit fits in the 96 KiB window -/
+  limitLe : limit ≤ 98304
+  /-- current block mode is `modeHeader` -/
+  modeEq : r.blk.mode = modeHeader
+  /-- `header` call postcondition -/
+  post : HeaderPost d c r.buf r.codes c' r'.buf r'.blk r'.codes
+
+/-- Stored-branch preconditions for `inflate_stored`. This is proof-only evidence. -/
+public structure InflateStoredArgs {d : Slice UInt8} (c : Window 0 d.len) (c' : Window c.lo c.hi)
+    (r : DecodeRegs) (st' : StoredRegs) (out limit res : Nat) : Prop where
+  /-- at least 258 bytes of output room remain -/
+  outRoom : out + 258 ≤ limit
+  /-- limit fits in the 96 KiB window -/
+  limitLe : limit ≤ 98304
+  /-- current block mode is `modeStored` -/
+  modeEq : r.blk.mode = modeStored
+  /-- `stored` call postcondition -/
+  post : StoredPost d c ⟨r.buf, r.blk, r.win⟩ out (limit - out) res c' st'
+
+/-- Code-branch preconditions for `inflate_code`. This is proof-only evidence. -/
+public structure InflateCodeArgs {d : Slice UInt8} (c : Window 0 d.len) (c' : Window c.lo c.hi)
+    (r : DecodeRegs) (st' : StoredRegs) (out limit res : Nat) : Prop where
+  /-- at least 258 bytes of output room remain -/
+  outRoom : out + 258 ≤ limit
+  /-- limit fits in the 96 KiB window -/
+  limitLe : limit ≤ 98304
+  /-- current block mode is `modeCodes` -/
+  modeEq : r.blk.mode = modeCodes
+  /-- `code` call postcondition -/
+  post : CodePost d c ⟨r.buf, r.blk, r.win⟩ r.codes out res c' st'
+
+/-- Terminal-branch preconditions for `inflate_done`. This is proof-only evidence. -/
+public structure InflateDoneArgs {d : Slice UInt8} (c : Window 0 d.len) {lo' hi' : Nat}
+    (c' : Window lo' hi') (r : DecodeRegs) (out limit : Nat) : Prop where
+  /-- at least 258 bytes of output room remain -/
+  outRoom : out + 258 ≤ limit
+  /-- limit fits in the 96 KiB window -/
+  limitLe : limit ≤ 98304
+  /-- block mode is not `modeHeader` -/
+  neHeader : r.blk.mode ≠ modeHeader
+  /-- block mode is not `modeStored` -/
+  neStored : r.blk.mode ≠ modeStored
+  /-- block mode is not `modeCodes` -/
+  neCodes : r.blk.mode ≠ modeCodes
+  /-- cursor lower bound unchanged -/
+  loEq : c'.lo = c.lo
+  /-- cursor upper bound unchanged -/
+  hiEq : c'.hi = c.hi
+
 public theorem inflate_header {d : Slice UInt8} {c : Window 0 d.len} {c' : Window c.lo c.hi}
-    (r r' : DecodeRegs) {out limit : Nat}
-    (h :
-      out + 258 ≤ limit ∧
-        limit ≤ 98304 ∧
-        r.blk.mode = modeHeader ∧ HeaderPost d c r.buf r.codes c' r'.buf r'.blk r'.codes) :
+    (r r' : DecodeRegs) {out limit : Nat} (h : InflateHeaderArgs c c' r r' out limit) :
     out ≤ limit ∧
       out ≤ 98304 ∧
       InflateStepPost d c r.buf r.blk r.codes r.win out out c' r'.buf r'.blk r'.codes r.win := by
-  have hh := h.2.2.2
-  have hm := h.2.2.1
+  have hh := h.post
+  have hm := h.modeEq
+  have hout := h.outRoom
+  have hlim := h.limitLe
   rw [HeaderPost] at hh
   rw [InflateStepPost]
   refine ⟨by omega, by omega, fun p hp hs => ?_⟩
@@ -5654,11 +6328,11 @@ public theorem inflate_header {d : Slice UInt8} {c : Window 0 d.len} {c' : Windo
   | header hw hbok hk _ _
     hwin =>
     obtain ⟨p', hr⟩ := hh.step hw hbok hk r.win out _ (by omega) hwin
-    refine ⟨p', hr.inv, hh.hi, ?_, hr.evalEq, fun _ hpne => (hr.progress hpne).2, hr.evalExt⟩
+    refine ⟨p', hr.inv, hh.hi, ?_, hr.evalEq, fun _ hpne => hr.progress_meas hpne, hr.evalExt⟩
     cases p' with
     | error => simp only [Phase.StepOut]
     | _ =>
-      have := (hr.progress (by simp)).1
+      have := hr.progress_hist (by simp)
       exact ⟨[], by simpa only [Phase.StepOut, Phase.hist, List.append_nil] using this, rfl⟩
   | stored hw _ _ _ hm' => simp [hm, modeHeader, modeStored] at hm'
   | codes hw _ _ _ hm' => simp [hm, modeHeader, modeCodes] at hm'
@@ -5666,17 +6340,14 @@ public theorem inflate_header {d : Slice UInt8} {c : Window 0 d.len} {c' : Windo
   | error => exact absurd rfl hp
 
 public theorem inflate_stored {d : Slice UInt8} {c : Window 0 d.len} {c' : Window c.lo c.hi}
-    (r : DecodeRegs) {st' out limit res}
-    (h :
-      out + 258 ≤ limit ∧
-        limit ≤ 98304 ∧
-        r.blk.mode = modeStored ∧
-        StoredPost d c ⟨r.buf, r.blk, r.win⟩ out (limit - out) res c' st') :
+    (r : DecodeRegs) {st' out limit res} (h : InflateStoredArgs c c' r st' out limit res) :
     res ≤ limit ∧
       res ≤ 98304 ∧
       InflateStepPost d c r.buf r.blk r.codes r.win out res c' st'.buf st'.blk r.codes st'.win := by
-  have hs_post := h.2.2.2
-  have hm := h.2.2.1
+  have hs_post := h.post
+  have hm := h.modeEq
+  have hout := h.outRoom
+  have hlim := h.limitLe
   rw [StoredPost] at hs_post
   rw [InflateStepPost]
   have hres := hs_post.resLe
@@ -5695,16 +6366,14 @@ public theorem inflate_stored {d : Slice UInt8} {c : Window 0 d.len} {c' : Windo
   | error => exact absurd rfl hp
 
 public theorem inflate_code {d : Slice UInt8} {c : Window 0 d.len} {c' : Window c.lo c.hi}
-    (r : DecodeRegs) {st' out limit res}
-    (h :
-      out + 258 ≤ limit ∧
-        limit ≤ 98304 ∧
-        r.blk.mode = modeCodes ∧ CodePost d c ⟨r.buf, r.blk, r.win⟩ r.codes out res c' st') :
+    (r : DecodeRegs) {st' out limit res} (h : InflateCodeArgs c c' r st' out limit res) :
     res ≤ limit ∧
       res ≤ 98304 ∧
       InflateStepPost d c r.buf r.blk r.codes r.win out res c' st'.buf st'.blk r.codes st'.win := by
-  have hc_post := h.2.2.2
-  have hm := h.2.2.1
+  have hc_post := h.post
+  have hm := h.modeEq
+  have hout := h.outRoom
+  have hlim := h.limitLe
   rw [CodePost] at hc_post
   rw [InflateStepPost]
   have hres := hc_post.resLe
@@ -5721,28 +6390,24 @@ public theorem inflate_code {d : Slice UInt8} {c : Window 0 d.len} {c' : Window 
   | error => exact absurd rfl hp
 
 public theorem inflate_done {d c lo' hi' c' out limit} (r : DecodeRegs)
-    (h :
-      out + 258 ≤ limit ∧
-        limit ≤ 98304 ∧
-        r.blk.mode ≠ modeHeader ∧
-        r.blk.mode ≠ modeStored ∧ r.blk.mode ≠ modeCodes ∧ c'.lo = c.lo ∧ c'.hi = c.hi) :
+    (h : InflateDoneArgs (d := d) c (lo' := lo') (hi' := hi') c' r out limit) :
     out ≤ limit ∧
       out ≤ 98304 ∧
       InflateStepPost d c r.buf r.blk r.codes r.win out out (lo' := lo') (hi' := hi') c' r.buf r.blk
         r.codes r.win := by
-  have hrest : Window.rest d c' = Window.rest d c := by
-    simp [Window.rest, h.2.2.2.2.2.1, h.2.2.2.2.2.2]
+  have hrest : Window.rest d c' = Window.rest d c := by simp [Window.rest, h.loEq, h.hiEq]
+  have hout := h.outRoom
+  have hlim := h.limitLe
   rw [InflateStepPost]
   refine ⟨by omega, by omega, fun p hp hs => ?_⟩
   cases hs with
   | done hw hbok hk _ hme hwin =>
     exact
-      ⟨.done _, .done hw hbok hk (by omega) hme hwin, h.2.2.2.2.2.2,
-        ⟨[], by simp [Phase.hist], rfl⟩, by rw [hrest], fun hnd _ => absurd rfl (hnd _),
-        fun _ _ _ => by rw [hrest]⟩
-  | header hw _ _ _ hm' => exact absurd hm' h.2.2.1
-  | stored hw _ _ _ hm' => exact absurd hm' h.2.2.2.1
-  | codes hw _ _ _ hm' => exact absurd hm' h.2.2.2.2.1
+      ⟨.done _, .done hw hbok hk (by omega) hme hwin, h.hiEq, ⟨[], by simp [Phase.hist], rfl⟩, by
+        rw [hrest], fun hnd _ => absurd rfl (hnd _), fun _ _ _ => by rw [hrest]⟩
+  | header hw _ _ _ hm' => exact absurd hm' h.neHeader
+  | stored hw _ _ _ hm' => exact absurd hm' h.neStored
+  | codes hw _ _ _ hm' => exact absurd hm' h.neCodes
   | error => exact absurd rfl hp
 
 end Millipede.Examples.Deflate

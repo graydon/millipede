@@ -51,23 +51,31 @@ is how `decodeFrom` accumulates a code. -/
 def msb (acc : Nat) (bits : List Bool) : Nat :=
   bits.foldl (fun a b => 2 * a + b.toNat) acc
 
+/-- Hypotheses showing `code` is the shortest matching Huffman code of `sym` under `lens`
+starting from accumulator `acc` at depth `len` with `fuel` bits remaining.
+This is proof-only evidence. -/
+structure DecodeCodeOk (lens : List Nat) (code : List Bool) (fuel len acc sym : Nat) : Prop where
+  /-- the code bit string is non-empty -/
+  neNil : code ≠ []
+  /-- fuel is sufficient to consume all bits of `code` -/
+  leFuel : code.length ≤ fuel
+  /-- no proper non-empty prefix of `code` resolves to a symbol -/
+  noPrefix : ∀ i, 1 ≤ i → i < code.length → symbolOf lens (len + i) (msb acc (code.take i)) = none
+  /-- the full `code` resolves to `sym` -/
+  matchesSym : symbolOf lens (len + code.length) (msb acc code) = some sym
+
 /-- A code that no shorter prefix of it matches is read whole: when the bits `code` are the code
 of `sym` of their length, and none of their shorter prefixes is a code, the decoder reads `sym`
 and leaves the bits after them. -/
-theorem decodeFrom_append (lens : List Nat) (rest : List Bool) (sym : Nat) :
-    ∀ (code : List Bool) (fuel len acc : Nat),
-      code ≠ [] →
-        code.length ≤ fuel →
-        (∀ i, 1 ≤ i → i < code.length → symbolOf lens (len + i) (msb acc (code.take i)) = none) →
-        symbolOf lens (len + code.length) (msb acc code) = some sym →
-        decodeFrom lens fuel len acc (code ++ rest) = some ⟨sym, rest⟩ := by
-  intro code
-  induction code with
-  | nil =>
-    intro _ _ _ h
-    exact absurd rfl h
+theorem decodeFrom_append {lens : List Nat} {rest : List Bool} {sym : Nat} (code : List Bool)
+    {fuel len acc : Nat} (hc : DecodeCodeOk lens code fuel len acc sym) :
+    decodeFrom lens fuel len acc (code ++ rest) = some ⟨sym, rest⟩ := by
+  induction code generalizing fuel len acc with
+  | nil => exact absurd rfl hc.neNil
   | cons b bits ih =>
-    intro fuel len acc _ hfuel hnone hsome
+    have hfuel := hc.leFuel
+    have hnone := hc.noPrefix
+    have hsome := hc.matchesSym
     obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 :=
       ⟨fuel - 1, by
         simp at hfuel
@@ -81,13 +89,12 @@ theorem decodeFrom_append (lens : List Nat) (rest : List Bool) (sym : Nat) :
       have h1 := hnone 1 (by omega) (by simp)
       simp only [List.take_succ_cons, List.take_zero, msb, List.foldl_cons, List.foldl_nil] at h1
       simp only [h1]
-      apply
-        ih fuel (len + 1) (2 * acc + b.toNat) (by simp)
-          (by
-            simp at hfuel ⊢
-            omega)
-      · intro i hi1 hi2
-        have :=
+      apply ih (fuel := fuel) (len := len + 1) (acc := 2 * acc + b.toNat)
+      refine
+        ⟨by simp, by
+          simp at hfuel ⊢
+          omega, fun i hi1 hi2 => ?_, ?_⟩
+      · have :=
           hnone (i + 1) (by omega)
             (by
               simp at hi2 ⊢
@@ -257,15 +264,15 @@ theorem decodeSymbol_symbolBits {lens : List Nat} {sym : Nat} (rest : List Bool)
     decodeSymbol lens (symbolBits lens sym ++ rest) = some ⟨sym, rest⟩ := by
   have hlen := hsym.lenRange
   unfold decodeSymbol symbolBits
-  apply
-    decodeFrom_append lens rest sym _ 15 0 0
-      (List.ne_nil_of_length_pos
-        (by
-          rw [length_codeBits]
-          omega))
-      (by
+  refine
+    decodeFrom_append _
+      ⟨List.ne_nil_of_length_pos
+          (by
+            rw [length_codeBits]
+            omega),
+        by
         rw [length_codeBits]
-        omega)
+        omega, ?_, ?_⟩
   · intro i hi1 hi2
     simp only [length_codeBits] at hi2
     have hpow : 2 ^ (lens.getD sym 0 - i) * 2 ^ i = 2 ^ lens.getD sym 0 := by
@@ -556,8 +563,11 @@ structure CopyBounds (outLen length dist : Nat) : Prop where
 /-- Extract `CopyBounds` and the tail validity from `Valid` on a `.copy` token. -/
 private theorem valid_copy_parts {out : List UInt8} {length dist : Nat} {ts : List Token}
     (hv : Valid out (.copy length dist :: ts)) :
-    CopyBounds out.length length dist ∧ Valid (copy dist out length) ts :=
-  ⟨⟨hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2.1⟩, hv.2.2.2.2.2⟩
+    CopyBounds out.length length dist ∧ Valid (copy dist out length) ts := by
+  obtain ⟨h1, h2, h3⟩ := hv
+  obtain ⟨h3a, h3b, hrest⟩ := h3
+  obtain ⟨h3c, htail⟩ := hrest
+  exact ⟨⟨h1, h2, h3a, h3b, h3c⟩, htail⟩
 
 /-- One token's codes read back as the token, after which the rest of the block is read. -/
 theorem codes_token {out : List UInt8} {t : Token} {rest : List Bool} {fuel : Nat}
@@ -735,11 +745,10 @@ theorem length_bitsOf (data : List UInt8) : (bitsOf data).length = 8 * data.leng
 
 /-- A stored block is read as its bytes, and ends the stream when it is the last, when its padding
 reaches a byte boundary, which it does when the bits after it are whole bytes. -/
-theorem blocks_stored {final : Bool} {pad fuel : Nat} {data out : List UInt8} {rest : List Bool}
-    (hok : pad < 8 ∧ data.length < 65536 ∧ rest.length % 8 = 0) :
+theorem blocks_stored {final pad fuel data out rest} (hpad : pad < 8)
+    (hlen : List.length data < 65536) (hrest : List.length rest % 8 = 0) :
     blocks (fuel + 1) (storedBlockBits final pad data ++ rest) out =
       if final then some ⟨out ++ data, rest⟩ else blocks fuel rest (out ++ data) := by
-  obtain ⟨hpad, hlen, hrest⟩ := hok
   have halign :
     align
         (List.replicate pad false ++ numBits data.length 16 ++ numBits (65535 - data.length) 16 ++
@@ -818,7 +827,7 @@ theorem blocks_written {final : Bool} {b : Written} {out : List UInt8} {rest : L
       if final then some ⟨b.expand out, rest⟩ else blocks fuel rest (b.expand out) := by
   cases b with
   | fixed tokens => exact blocks_fixed hok
-  | stored pad data => exact blocks_stored hok
+  | stored pad data => exact blocks_stored hok.1 hok.2.1 hok.2.2
 
 /-- A stream of blocks a compressor writes is read, after `out`, as the output of its blocks, when
 the reader has a step for each block. -/
@@ -1059,7 +1068,10 @@ theorem BodyOk.append {count : Nat} {body : List Written} {out chunk : List UInt
     refine ⟨chunk, [], by simp, ?_⟩
     cases b with
     | fixed tokens => exact ⟨hvalid.1, hvalid.2, rfl⟩
-    | stored pad data => exact ⟨⟨hvalid.1, hvalid.2.1, hvalid.2.2.1, hvalid.2.2.2⟩, rfl⟩
+    | stored pad data =>
+      obtain ⟨h1, h2, hrest⟩ := hvalid
+      obtain ⟨h3, h4⟩ := hrest
+      exact ⟨⟨h1, h2, h3, h4⟩, rfl⟩
   | cons b₀ rest ih =>
     obtain ⟨chunk₀, tail₀, hcons⟩ := hb
     obtain ⟨rfl, h₀⟩ := hcons

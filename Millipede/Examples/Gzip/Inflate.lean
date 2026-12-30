@@ -208,7 +208,7 @@ mp prove readLengths by
         fail_if_success
           (first
             | unfold readLengths.Post
-            | unfold ReadLengthsInv)
+            | (change ReadLengthsInv _ _ _ _ _ _ _ _ _ _ _))
         try clear h_decode h_repPrev h_fillRepeat
         try
           simp only [BitBuf.take.Post] at h_take
@@ -525,12 +525,12 @@ mp prove lengthCode by
             Option.bind_none] at hr
           cases hr
         · have hrb :=
-            htk.readBits
-              ⟨hbwf hwf, hlt, by
+            htk.readBits (hbwf hwf) hlt
+              (by
                 simp only [BitPos.stream, BitPos.of, Window.rest]
-                exact hle3⟩
+                exact hle3)
           have hok2 :=
-            htk.takeOk (hbwf hwf)
+            htk.takeOk_ok (hbwf hwf)
               (by
                 simp only [BitPos.stream, BitPos.of, Window.rest]
                 exact hle3)
@@ -538,7 +538,7 @@ mp prove lengthCode by
           rw [← hrest, readList_one, hrb] at hr
           simp only [Option.map_some, Option.bind_some, Option.some.injEq] at hr
           cases hr
-          refine ⟨by rw [hok2.1, hb'ok], ?_, rfl⟩
+          refine ⟨by rw [hok2, hb'ok], ?_, rfl⟩
           have h19 : min 19 288 = 19 := Nat.min_eq_left (by omega)
           simp only [hidx_eq]
           rw [show
@@ -574,23 +574,25 @@ mp prove lengthCode by
         | none =>
           rw [readBits_eq_none_iff, ← hrest] at hrb
           exact
-            (htk.takeShort (hbwf hwf)
-                (by
-                  simp only [BitPos.stream, BitPos.of, Window.rest]
-                  exact hrb)).1
+            htk.takeShort_ok (hbwf hwf)
+              (by
+                simp only [BitPos.stream, BitPos.of, Window.rest]
+                exact hrb)
         | some t => simp [hrb] at hnone
   case
     loop_exit.i =>
     have hpre0 : _ ∧ _ ∧ _ ∧ _ ∧ ZeroPrefix _ _ :=
       ‹_ = k.lenTab ∧ _ = k.distTab ∧ _ = k.dist ∧ _ = k.lit ∧ ZeroPrefix _ _›
+    obtain ⟨hp_lt, hp_dt, hp_rest⟩ := hpre0
+    obtain ⟨_, hp_lit, _⟩ := hp_rest
     rw [LengthCodeInv] at hinv
     rw [LengthCodePost]
     simp only [show min 19 count = count by omega, Window.rest] at hinv ⊢
     obtain ⟨hci, hbwf, hbokm, hbokf, hltab, hdtab, hlit, -, hspec⟩ := hinv
     obtain ⟨hfit, hmod⟩ := h_fromLengths
     refine
-      ⟨hci, hbwf, hbokm, hbokf, hltab.trans hpre0.1, hdtab.trans hpre0.2.1,
-        hlit.trans hpre0.2.2.2.1, fun hres => hmod hres, fun hwf hok => ?_⟩
+      ⟨hci, hbwf, hbokm, hbokf, hltab.trans hp_lt, hdtab.trans hp_dt, hlit.trans hp_lit, fun hres =>
+        hmod hres, fun hwf hok => ?_⟩
     refine ⟨fun r hr => ?_, fun hnone => (hspec hwf hok).2 hnone⟩
     obtain ⟨hb'ok, hlens, hrest⟩ := (hspec hwf hok).1 r hr
     refine ⟨hb'ok, hlens, hrest, ?_⟩
@@ -1103,7 +1105,8 @@ mp prove code by
        fun hk => (distTab_parts hk (by omega)).2, ht2, h_take_2.1⟩
       ⟨rfl, rfl, h_pre.1, rfl, by simpa [h_then] using h_copyOk⟩
   case post.else.else.else.else.else =>
-    have hokc := h_copyOk.mp h_else_5
+    obtain ⟨hok1, hok2, hok_rest⟩ := h_copyOk.mp h_else_5
+    obtain ⟨hok3, hok4⟩ := hok_rest
     have hd1 : ∀ l, Models k.lit l →
         DecodedAt (BitPos.of c_data c b) (BitPos.of c_data _ _) l _ :=
       fun l hm => decodedAt_of (.of ‹_› ‹_› ‹_›) (h_decode l hm)
@@ -1117,7 +1120,7 @@ mp prove code by
        fun hk => (lenTab_u64_parts hk (by omega) ‹_›).2, ht1, h_take.1⟩
       ⟨hd2, by omega, fun hk => (distTab_parts hk (by omega)).1,
        fun hk => (distTab_parts hk (by omega)).2, ht2, h_take_2.1⟩
-      ⟨rfl, rfl, hokc.1, hokc.2.1, hokc.2.2.1, hokc.2.2.2, h_pre.1, h_copyBytes⟩
+      ⟨rfl, rfl, hok1, hok2, hok3, hok4, h_pre.1, h_copyBytes⟩
   all_goals try first
     | exact True.intro
     | exact absurd True.intro ‹¬True›

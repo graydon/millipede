@@ -472,13 +472,24 @@ private structure SearchInv (v : UInt64) (maxLen d : Nat) (regs : SearchRegs) (l
       Spec.decodeFrom lens (min maxLen 16 - 1 - d) d (bitPrefix v.toNat d)
         (BitBuf.toBits (v.toNat / 2 ^ d) (min maxLen 16 - 1 - d))
 
+/-- Per-depth arithmetic facts derived from `ModelsCore` and `SearchInv`. This is proof-only
+evidence. -/
+private structure SearchStepFacts (huff : Huffman) (val : UInt64) (depth : Nat) (regs : SearchRegs)
+    (lens : List Nat) (hlt : depth + 1 < 16) : Prop where
+  /-- shifting in the next input bit yields `bitPrefix val (depth + 1)` -/
+  codeEq : (regs.code ||| (regs.rest &&& 1)).toNat = bitPrefix val.toNat (depth + 1)
+  /-- adding the count at `depth + 1` matches `nextCode + blCount` without overflow -/
+  addEq :
+    (regs.first + huff.counts[depth + 1]'hlt).toNat =
+      Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1)
+  /-- canonical code count at `depth + 1` fits in `depth + 1` bits -/
+  nextLe : Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) ≤ 2 ^ (depth + 1)
+  /-- cumulative symbol offset after `depth + 1` stays within 288 -/
+  offLe : offsetOf lens (depth + 1 + 1) ≤ 288
+
 private theorem search_step_facts {huff val maxLen depth regs lens} (hm : ModelsCore huff lens)
     (hinv : SearchInv val maxLen depth regs lens) (hlt : depth + 1 < 16) :
-    (regs.code ||| (regs.rest &&& 1)).toNat = bitPrefix val.toNat (depth + 1) ∧
-      (regs.first + huff.counts[depth + 1]'hlt).toNat =
-        Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) ∧
-      Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) ≤ 2 ^ (depth + 1) ∧
-      offsetOf lens (depth + 1 + 1) ≤ 288 := by
+    SearchStepFacts huff val depth regs lens hlt := by
   have hc := hm.counts (depth + 1) hlt
   have hnext := nextCode_add_blCount_le hm.fits (by omega : depth + 1 ≤ 15)
   have hcode1 : (regs.code ||| (regs.rest &&& 1)).toNat = bitPrefix val.toNat (depth + 1) := by
@@ -495,55 +506,46 @@ private theorem search_step_facts {huff val maxLen depth regs lens} (hm : Models
     rw [UInt64.toNat_add, hinv.firstEq, hc, Nat.mod_eq_of_lt hbound]
   exact ⟨hcode1, hadd, hnext, Nat.le_trans (offsetOf_le_length lens _) hm.lenLe⟩
 
-private theorem search_step_hit {huff val maxLen depth regs lens} (hm : ModelsCore huff lens)
-    (hinv : SearchInv val maxLen depth regs lens)
-    (hstep :
-      ∃ _hdepth : depth < min maxLen 16 - 1,
-        decide (regs.code ||| (regs.rest &&& 1) < regs.first + huff.counts[depth + 1]'(by omega)) =
-          true) :
-    let k := regs.index + ((regs.code ||| (regs.rest &&& 1)) - regs.first)
-    k.toNat < 288 ∧
-      ∀ (hk : k.toNat < 288),
-        ((huff.symbols[k.toNat]'hk <<< 4) ||| UInt64.ofNat (depth + 1)).toNat =
-          searchSpec lens val.toNat maxLen := by
-  intro k
-  obtain ⟨hdepth, hcond⟩ := hstep
+/-- Symbol table index reached when a canonical code matches at the current search depth. -/
+private def SearchRegs.hitIndex (regs : SearchRegs) : UInt64 :=
+  regs.index + ((regs.code ||| (regs.rest &&& 1)) - regs.first)
+
+/-- Range and index facts when `search` finds a matching code at `depth + 1`.
+This is proof-only evidence. -/
+private structure SearchHitAt (val : UInt64) (maxLen depth : Nat) (lens : List Nat) (k : Nat) :
+    Prop where
+  /-- `depth` is strictly below `min maxLen 16 - 1` -/
+  depthLt : depth < min maxLen 16 - 1
+  /-- prefix code is at least `nextCode` at `depth + 1` -/
+  geFirst : Spec.nextCode lens (depth + 1) ≤ bitPrefix val.toNat (depth + 1)
+  /-- prefix code is strictly below `nextCode + blCount` at `depth + 1` -/
+  ltNext :
+    bitPrefix val.toNat (depth + 1) < Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1)
+  /-- table index `k` equals `offsetOf + (bitPrefix - nextCode)` -/
+  kEq :
+    k =
+      offsetOf lens (depth + 1) + (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1))
+
+private theorem search_step_hit_eq {huff val maxLen depth regs lens k} (hm : ModelsCore huff lens)
+    (hinv : SearchInv val maxLen depth regs lens) (hhit : SearchHitAt val maxLen depth lens k) :
+    ∀ (hk : k < 288),
+      ((huff.symbols[k]'hk <<< 4) ||| UInt64.ofNat (depth + 1)).toNat =
+        searchSpec lens val.toNat maxLen := by
+  intro hk
+  have hdepth := hhit.depthLt
+  have hk_eq := hhit.kEq
   have hlt : depth + 1 < 16 := by omega
-  have sf := search_step_facts hm hinv hlt
-  have hlt_fc :
-    bitPrefix val.toNat (depth + 1) <
-      Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) := by
-    simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, sf.1, sf.2.1] using hcond
-  have hge1 : Spec.nextCode lens (depth + 1) ≤ bitPrefix val.toNat (depth + 1) := by
-    have := hinv.firstLe
-    simp only [bitPrefix]
-    omega
-  have hoff := sf.2.2.2
-  rw [offsetOf] at hoff
-  have hk_eq :
-    k.toNat =
-      offsetOf lens (depth + 1) +
-        (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1)) := by
-    have hsub :
-      ((regs.code ||| (regs.rest &&& 1)) - regs.first).toNat =
-        bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1) := by
-      have hle : regs.first ≤ regs.code ||| (regs.rest &&& 1) :=
-        UInt64.le_iff_toNat_le.mpr
-          (by
-            rw [sf.1, hinv.firstEq]
-            omega)
-      rw [UInt64.toNat_sub_of_le _ _ hle, sf.1, hinv.firstEq]
-    rw [UInt64.toNat_add, hinv.indexEq, hsub, Nat.mod_eq_of_lt (by omega)]
-  refine ⟨by omega, fun hk => ?_⟩
   have hlen_sym :
     bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1) <
       (Spec.symbolsOf lens (depth + 1)).length := by
     rw [symbolsOf_length lens (by omega)]
+    have := hhit.geFirst
+    have := hhit.ltNext
     omega
   have hmem := List.getElem_mem hlen_sym
   simp only [Spec.symbolsOf, List.mem_filter, List.mem_range] at hmem
   have hsym_eq :
-    (huff.symbols[k.toNat]'hk).toNat =
+    (huff.symbols[k]'hk).toNat =
       (Spec.symbolsOf lens (depth + 1)).getD
         (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1)) 0 := by
     have hk' :
@@ -552,11 +554,13 @@ private theorem search_step_hit {huff val maxLen depth regs lens} (hm : ModelsCo
         288 := by
       rw [← hk_eq]
       exact hk
+    have := hhit.geFirst
+    have := hhit.ltNext
     simpa [← hk_eq] using
       hm.symbols (depth + 1) (by omega) hlt
         (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1)) (by omega) hk'
   have hres :
-    ((huff.symbols[k.toNat]'hk <<< 4) ||| UInt64.ofNat (depth + 1)).toNat =
+    ((huff.symbols[k]'hk <<< 4) ||| UInt64.ofNat (depth + 1)).toNat =
       (Spec.symbolsOf lens (depth + 1)).getD
             (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1)) 0 *
           16 +
@@ -583,10 +587,49 @@ private theorem search_step_hit {huff val maxLen depth regs lens} (hm : ModelsCo
         (depth + 1) := by
     simp only [searchSpec]
     rw [hinv.decEq, searchSpec_step lens val.toNat depth hdepth,
-      symbolOf_eq_getD hge1 hlt_fc (by omega)]
+      symbolOf_eq_getD hhit.geFirst hhit.ltNext (by omega)]
     simp only [BitBuf.length_toBits]
     rw [show min maxLen 16 - 1 - (min maxLen 16 - 1 - (depth + 1)) = depth + 1 by omega]
   exact hres.trans hspec.symm
+
+private theorem search_step_hit {huff val maxLen depth regs lens} (hm : ModelsCore huff lens)
+    (hinv : SearchInv val maxLen depth regs lens)
+    (hstep :
+      ∃ _hdepth : depth < min maxLen 16 - 1,
+        decide (regs.code ||| (regs.rest &&& 1) < regs.first + huff.counts[depth + 1]'(by omega)) =
+          true) :
+    regs.hitIndex.toNat < 288 ∧
+      ∀ (hk : regs.hitIndex.toNat < 288),
+        ((huff.symbols[regs.hitIndex.toNat]'hk <<< 4) ||| UInt64.ofNat (depth + 1)).toNat =
+          searchSpec lens val.toNat maxLen := by
+  obtain ⟨hdepth, hcond⟩ := hstep
+  have hlt : depth + 1 < 16 := by omega
+  have sf := search_step_facts hm hinv hlt
+  have hlt_fc :
+    bitPrefix val.toNat (depth + 1) <
+      Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) := by
+    simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, sf.codeEq, sf.addEq] using hcond
+  have hge1 : Spec.nextCode lens (depth + 1) ≤ bitPrefix val.toNat (depth + 1) := by
+    have := hinv.firstLe
+    simp only [bitPrefix]
+    omega
+  have hoff := sf.offLe
+  rw [offsetOf] at hoff
+  have hk_eq :
+    regs.hitIndex.toNat =
+      offsetOf lens (depth + 1) +
+        (bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1)) := by
+    have hsub :
+      ((regs.code ||| (regs.rest &&& 1)) - regs.first).toNat =
+        bitPrefix val.toNat (depth + 1) - Spec.nextCode lens (depth + 1) := by
+      have hle : regs.first ≤ regs.code ||| (regs.rest &&& 1) :=
+        UInt64.le_iff_toNat_le.mpr
+          (by
+            rw [sf.codeEq, hinv.firstEq]
+            omega)
+      rw [UInt64.toNat_sub_of_le _ _ hle, sf.codeEq, hinv.firstEq]
+    rw [SearchRegs.hitIndex, UInt64.toNat_add, hinv.indexEq, hsub, Nat.mod_eq_of_lt (by omega)]
+  exact ⟨by omega, search_step_hit_eq hm hinv ⟨hdepth, hge1, hlt_fc, hk_eq⟩⟩
 
 private theorem search_step_miss {huff val maxLen depth regs lens} (hm : ModelsCore huff lens)
     (hinv : SearchInv val maxLen depth regs lens)
@@ -598,11 +641,13 @@ private theorem search_step_miss {huff val maxLen depth regs lens} (hm : ModelsC
       ⟨regs.rest >>> 1, (regs.code ||| (regs.rest &&& 1)) <<< 1,
         (regs.first +
             huff.counts[depth + 1]'(by
-                have := hstep.1; omega)) <<<
+                have := hstep.1
+                omega)) <<<
           1,
         regs.index +
           huff.counts[depth + 1]'(by
-              have := hstep.1; omega)⟩
+              have := hstep.1
+              omega)⟩
       lens := by
   obtain ⟨hdepth, hcond⟩ := hstep
   have hlt : depth + 1 < 16 := by omega
@@ -610,24 +655,25 @@ private theorem search_step_miss {huff val maxLen depth regs lens} (hm : ModelsC
   have hge_fc :
     Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1) ≤
       bitPrefix val.toNat (depth + 1) := by
-    simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, sf.1, sf.2.1, Nat.not_lt] using hcond
+    simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, sf.codeEq, sf.addEq, Nat.not_lt] using
+      hcond
   have hbp1 := bitPrefix_lt val.toNat (depth + 1)
   have hpow : 2 ^ (depth + 1) ≤ 2 ^ 15 := Nat.pow_le_pow_right (by decide) (by omega)
   have hf2 :
     Spec.nextCode lens (depth + 2) =
       (Spec.nextCode lens (depth + 1) + Spec.blCount lens (depth + 1)) * 2 :=
     rfl
-  have hoff := sf.2.2.2
+  have hoff := sf.offLe
   rw [offsetOf] at hoff
-  have hnext := sf.2.2.1
+  have hnext := sf.nextLe
   refine ⟨by omega, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [UInt64.toNat_shiftRight, show (1 : UInt64).toNat % 64 = 1 from rfl,
       Nat.shiftRight_eq_div_pow, Nat.pow_one, hinv.restEq, Nat.div_div_eq_div_mul, ← Nat.pow_succ]
-  · rw [UInt64.toNat_shiftLeft, sf.1, show (1 : UInt64).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq,
-      Nat.pow_one, Nat.mod_eq_of_lt (by omega)]
+  · rw [UInt64.toNat_shiftLeft, sf.codeEq, show (1 : UInt64).toNat % 64 = 1 from rfl,
+      Nat.shiftLeft_eq, Nat.pow_one, Nat.mod_eq_of_lt (by omega)]
     omega
-  · rw [UInt64.toNat_shiftLeft, sf.2.1, show (1 : UInt64).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq,
-      Nat.pow_one, Nat.mod_eq_of_lt (by omega), hf2]
+  · rw [UInt64.toNat_shiftLeft, sf.addEq, show (1 : UInt64).toNat % 64 = 1 from rfl,
+      Nat.shiftLeft_eq, Nat.pow_one, Nat.mod_eq_of_lt (by omega), hf2]
   · rw [UInt64.toNat_add, hinv.indexEq, hm.counts (depth + 1) hlt, Nat.mod_eq_of_lt (by omega)]
     rfl
   · rw [hf2]
@@ -822,7 +868,8 @@ mp def clearCounts (h : &mut Huffman) ensures
 mp prove clearCounts by
   mp_vcgen
   mp_case obligation =>
-    have := Range.split_usize hsplit; omega
+    have := Range.split_usize hsplit
+    omega
   mp_case loop_entry.i => refine ⟨rfl, rfl, fun _ _ => by simp⟩
   mp_case loop_step.i =>
     have := Range.split_usize hsplit
@@ -875,45 +922,40 @@ mp prove countLengths by
     have hsp := Range.split_usize hsplit
     rcases hsp with ⟨rfl, hlen⟩
     simp only [decide_eq_true_eq] at h_else
+    simp only [countLengths.Pre] at h_pre
     obtain ⟨hs, hf, hc⟩ := hinv
     refine ⟨hs, hf, fun h0 j hj hpos => ?_⟩
     have hprev := hc h0 j hj hpos
     rw [show min pref.length n = pref.length by omega] at hprev
-    have hlt16 :
-      (lens[start + pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat <
-        16 := by
+    have hlt16 : (lens[start + pref.length]'(by omega)).toNat < 16 := by
       simpa [decide_eq_true_eq, UInt8.lt_iff_toNat_lt] using h_then
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      try simp only [countLengths.Pre] at h_pre; rw [length_lensOf]; omega
+      rw [length_lensOf]
+      omega
     have hget :
       (lensOf lens start n)[pref.length]'hlt_lens =
-        (lens[start +
-              pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat := by
+        (lens[start + pref.length]'(by omega)).toNat := by
       have hg :=
-        lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length)
-          (by try simp only [countLengths.Pre] at h_pre; omega)
-          (by try simp only [countLengths.Pre] at h_pre; omega)
+        lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length) (by omega)
+          (by omega)
       simp only [hlt16, ↓reduceIte] at hg
       simpa [List.getD, List.getElem?_eq_getElem hlt_lens] using hg
     simp only [List.length_append, List.length_singleton,
       show min (pref.length + 1) n = pref.length + 1 by omega, count_take_succ hlt_lens, hget,
       Vector.getElem_set]
-    by_cases heq :
-      (lens[start + pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat = j
+    by_cases heq : (lens[start + pref.length]'(by omega)).toNat = j
     · subst heq
       have hcnt_le :
         ((lensOf lens start n).take pref.length).count
-            (lens[start +
-                  pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat ≤
+            (lens[start + pref.length]'(by omega)).toNat ≤
           pref.length :=
         count_take_le _ _ _
       have hbound :
         ((lensOf lens start n).take pref.length).count
-              (lens[start +
-                    pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat +
+              (lens[start + pref.length]'(by omega)).toNat +
             1 <
           2 ^ 64 := by
-        try simp only [countLengths.Pre] at h_pre; omega
+        omega
       rw [if_pos rfl, UInt64.toNat_add, hprev, show (1 : UInt64).toNat = 1 from rfl,
         Nat.mod_eq_of_lt hbound, if_pos rfl]
     · rw [if_neg heq, if_neg heq, Nat.add_zero]
@@ -922,28 +964,21 @@ mp prove countLengths by
     have hsp := Range.split_usize hsplit
     rcases hsp with ⟨rfl, hlen⟩
     simp only [decide_eq_true_eq] at h_else
+    simp only [countLengths.Pre] at h_pre
     obtain ⟨hs, hf, hc⟩ := hinv
     refine ⟨hs, hf, fun h0 j hj hpos => ?_⟩
     have hprev := hc h0 j hj hpos
     rw [show min pref.length n = pref.length by omega] at hprev
-    have hge16 :
-      16 ≤
-        (lens[start +
-              pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat := by
+    have hge16 : 16 ≤ (lens[start + pref.length]'(by omega)).toNat := by
       simpa [decide_eq_true_eq, UInt8.lt_iff_toNat_lt] using h_else_2
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      try simp only [countLengths.Pre] at h_pre; rw [length_lensOf]; omega
+      rw [length_lensOf]
+      omega
     have hget : (lensOf lens start n)[pref.length]'hlt_lens = 0 := by
       have hg :=
-        lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length)
-          (by try simp only [countLengths.Pre] at h_pre; omega)
-          (by try simp only [countLengths.Pre] at h_pre; omega)
-      simp only [show
-            ¬(lens[start +
-                      pref.length]'(by try simp only [countLengths.Pre] at h_pre; omega)).toNat <
-                16
-            by omega,
-        ↓reduceIte] at hg
+        lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length) (by omega)
+          (by omega)
+      simp only [show ¬(lens[start + pref.length]'(by omega)).toNat < 16 by omega, ↓reduceIte] at hg
       simpa [List.getD, List.getElem?_eq_getElem hlt_lens] using hg
     simp only [List.length_append, List.length_singleton,
       show min (pref.length + 1) n = pref.length + 1 by omega, count_take_succ hlt_lens, hget,
@@ -955,7 +990,8 @@ mp prove countLengths by
     refine ⟨hs, hf, fun h0 j hj => ?_⟩
     simp only [Vector.getElem_set]
     by_cases hj0 : 0 = j
-    · subst hj0; simp [Spec.blCount]
+    · subst hj0
+      simp [Spec.blCount]
     · have htake : (lensOf lens start n).take (min 288 n) = lensOf lens start n := by
         apply List.take_of_length_le
         rw [length_lensOf]
@@ -992,8 +1028,11 @@ mp def checkFits (h : &Huffman) ensures
 
 mp prove checkFits by
   mp_vcgen
-  mp_case obligation =>
-    try (have hsp := range_one_split hsplit; rcases hsp with ⟨rfl, hlen⟩)
+  mp_case
+    obligation =>
+    try
+      have hsp := range_one_split hsplit
+      rcases hsp with ⟨rfl, hlen⟩
     try (have hle_prev := hinv.2.1 (hinv.1 (by simp)))
     try (have hpow_le : 2 ^ pref.length ≤ 2 ^ 14 := Nat.pow_le_pow_right (by decide) (by omega))
     simp_all [Scalar.toNat_u64, UInt64.lt_iff_toNat_lt] <;> omega
@@ -1009,7 +1048,7 @@ mp prove checkFits by
     have hpow_le : 2 ^ pref.length ≤ 2 ^ 14 := Nat.pow_le_pow_right (by decide) (by omega)
     have hshl : (left' <<< 1).toNat = 2 * left'.toNat := by
       rw [UInt64.toNat_shiftLeft, show (1 : UInt64).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq,
-        Nat.pow_one, Nat.mod_eq_of_lt (by omega)];
+        Nat.pow_one, Nat.mod_eq_of_lt (by omega)]
       omega
     refine
       ⟨fun h => absurd rfl h, fun h => by contradiction, fun lens hall hcnt =>
@@ -1021,7 +1060,8 @@ mp prove checkFits by
       have hc := hcnt (pref.length + 1) (by omega)
       simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, hshl, hc] using h_then
     have hsum_gt : 2 ^ (pref.length + 1) < shareSum lens (pref.length + 1) := by
-      rw [shareSum, Nat.pow_succ]; omega
+      rw [shareSum, Nat.pow_succ]
+      omega
     have h15_gt : 2 ^ 15 < shareSum lens 15 := by
       have hmul := Nat.mul_lt_mul_of_pos_right hsum_gt (Nat.two_pow_pos (15 - (pref.length + 1)))
       rw [← Nat.pow_add, Nat.add_sub_cancel' (by omega : pref.length + 1 ≤ 15)] at hmul
@@ -1029,7 +1069,8 @@ mp prove checkFits by
       rw [Nat.add_sub_cancel' (by omega)] at hsc
       omega
     rw [fits_iff_shareSum hall]
-    simp; omega
+    simp
+    omega
   mp_case loop_step.len.else =>
     have hsp := range_one_split hsplit
     rcases hsp with ⟨rfl, hlen⟩
@@ -1038,7 +1079,7 @@ mp prove checkFits by
     have hpow_le : 2 ^ pref.length ≤ 2 ^ 14 := Nat.pow_le_pow_right (by decide) (by omega)
     have hshl : (left' <<< 1).toNat = 2 * left'.toNat := by
       rw [UInt64.toNat_shiftLeft, show (1 : UInt64).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq,
-        Nat.pow_one, Nat.mod_eq_of_lt (by omega)];
+        Nat.pow_one, Nat.mod_eq_of_lt (by omega)]
       omega
     have hle_cnt : (h.counts[pref.length + 1]'(by omega)).toNat ≤ 2 * left'.toNat := by
       simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, hshl] at h_else
@@ -1049,11 +1090,14 @@ mp prove checkFits by
       rw [UInt64.toNat_sub_of_le _ _
           (UInt64.le_iff_toNat_le.mpr
             (by
-              rw [hshl]; exact hle_cnt)),
+              rw [hshl]
+              exact hle_cnt)),
         hshl]
     refine
       ⟨fun _ => rfl, fun _ => ?_, fun lens hall hcnt => ⟨fun _ => ?_, fun _ h => by contradiction⟩⟩
-    · simp only [List.length_append, List.length_singleton, Nat.pow_succ]; rw [hsub]; omega
+    · simp only [List.length_append, List.length_singleton, Nat.pow_succ]
+      rw [hsub]
+      omega
     · obtain ⟨hnone, _⟩ := hinv.2.2 lens hall hcnt
       obtain ⟨hsh_le, hleft_eq⟩ := hnone hnone_res
       have hc := hcnt (pref.length + 1) (by omega)
@@ -1102,8 +1146,10 @@ mp prove computeOffsets by
     simp at hle
     rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ (by omega : l < 2)) with h0 | h1
     · have : l = 0 := by omega
-      subst this; simp [offsetOf]
-    · subst h1; simp [offsetOf, Spec.blCount]
+      subst this
+      simp [offsetOf]
+    · subst h1
+      simp [offsetOf, Spec.blCount]
   mp_case loop_step.len =>
     have hsp := range_one_split hsplit
     rcases hsp with ⟨rfl, hlen⟩
@@ -1170,25 +1216,44 @@ private theorem fillSymbols_step_zero {ls idx offs syms} (hinv : FillInv ls idx 
     simp only [Bool.false_eq_true, ↓reduceIte, ite_eq_left hj]
     exact hinv.symsEq len h1 h16 j hj hk2
 
+/-- Bounds and value of a non-zero code length entry in `fillSymbols`. This is proof-only
+evidence. -/
+private structure FillPosEntry (ls : List Nat) (idx l : Nat) : Prop where
+  /-- total symbol count is at most 288 -/
+  lenLe : ls.length ≤ 288
+  /-- current symbol index is within `ls` -/
+  idxLt : idx < ls.length
+  /-- code length is at least 1 -/
+  ge1 : 1 ≤ l
+  /-- code length is below 16 -/
+  lt16 : l < 16
+  /-- `ls[idx]` equals `l` -/
+  eqAt : ls[idx]'idxLt = l
+
 private theorem fillSymbols_offset_lt {ls idx offs syms l} (hinv : FillInv ls idx offs syms)
-    (hbounds : ls.length ≤ 288 ∧ idx < ls.length) (hl : 1 ≤ l ∧ l < 16 ∧ ls[idx]'hbounds.2 = l) :
-    (offs[l]'hl.2.1).toNat < 288 := by
-  have ho_eq := hinv.offsEq l hl.2.1 hl.1
-  have hcnt_lt := count_take_lt_blCount hbounds.2 hl.2.2 (by omega)
+    (he : FillPosEntry ls idx l) : (offs[l]'he.lt16).toNat < 288 := by
+  have hge1 := he.ge1
+  have hlt16 := he.lt16
+  have ho_eq := hinv.offsEq l hlt16 hge1
+  have hcnt_lt := count_take_lt_blCount he.idxLt he.eqAt (by omega)
   have hmono := offsetOf_mono ls (by omega : l + 1 ≤ 16)
   rw [offsetOf] at hmono
   have hoff_le := offsetOf_le_length ls 16
+  have := he.lenLe
   omega
 
 private theorem fillSymbols_step_pos {ls idx offs syms l} (hinv : FillInv ls idx offs syms)
-    (hbounds : ls.length ≤ 288 ∧ idx < ls.length) (hl : 1 ≤ l ∧ l < 16 ∧ ls[idx]'hbounds.2 = l) :
-    ∀ (ho : (offs[l]'hl.2.1).toNat < 288),
-      FillInv ls (idx + 1) (offs.set l (offs[l]'hl.2.1 + 1) hl.2.1)
-        (syms.set (offs[l]'hl.2.1).toNat (UInt64.ofNat idx) ho) := by
+    (he : FillPosEntry ls idx l) :
+    ∀ (ho : (offs[l]'he.lt16).toNat < 288),
+      FillInv ls (idx + 1) (offs.set l (offs[l]'he.lt16 + 1) he.lt16)
+        (syms.set (offs[l]'he.lt16).toNat (UInt64.ofNat idx) ho) := by
   intro ho
-  have ho_eq := hinv.offsEq l hl.2.1 hl.1
-  have hk := hbounds.2
-  have hget := hl.2.2
+  have ho_eq := hinv.offsEq l he.lt16 he.ge1
+  have hk := he.idxLt
+  have hget := he.eqAt
+  have hle := he.lenLe
+  have hlt16 := he.lt16
+  have hge1 := he.ge1
   refine ⟨fun len hlen hlen1 => ?_, fun len h1 h16 j hj hk2 => ?_⟩
   · simp only [Vector.getElem_set]
     rw [count_take_succ hk]
@@ -1221,7 +1286,7 @@ private theorem fillSymbols_step_pos {ls idx offs syms l} (hinv : FillInv ls idx
     · have hpk : (ls.getD idx 0 == len) = false := by
         simp [List.getD, List.getElem?_eq_getElem hk, hget, heq]
       simp only [hpk, heq, ↓reduceIte, Nat.add_zero, Bool.false_and, Bool.false_eq_true] at hj ⊢
-      have hdisj : (offs[l]'hl.2.1).toNat ≠ offsetOf ls len + j := by
+      have hdisj : (offs[l]'hlt16).toNat ≠ offsetOf ls len + j := by
         rw [ho_eq]
         apply offsetOf_disjoint heq (count_take_lt_blCount hk hget (by omega))
         exact Nat.lt_of_lt_of_le hj (count_take_le_blCount ls idx len (by omega))
@@ -1259,8 +1324,11 @@ mp def fillSymbols (h : &mut Huffman) (lens : &(Arr UInt8 320)) (start : usize) 
 
 mp prove fillSymbols by
   mp_vcgen
-  mp_case obligation =>
-    try (have hsp := Range.split_usize hsplit; rcases hsp with ⟨rfl, hlen⟩)
+  mp_case
+    obligation =>
+    try
+      have hsp := Range.split_usize hsplit
+      rcases hsp with ⟨rfl, hlen⟩
     simp_all [fillSymbols.Pre, Scalar.toNat_usize, Scalar.bound_usize, UInt8.lt_iff_toNat_lt,
         UInt64.lt_iff_toNat_lt, sizeMax] <;>
       omega
@@ -1292,7 +1360,8 @@ mp prove fillSymbols by
     have hlt16 : (lens[start + pref.length]'(by omega)).toNat < 16 := by
       simpa [decide_eq_true_eq, UInt8.lt_iff_toNat_lt] using h_then_2
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      simp; omega
+      simp
+      omega
     have hget :
       (lensOf lens start n)[pref.length]'hlt_lens =
         (lens[start + pref.length]'(by omega)).toNat := by
@@ -1306,8 +1375,9 @@ mp prove fillSymbols by
     exact
       fillSymbols_step_pos hfi
         ⟨by
-          simp; omega, hlt_lens⟩
-        ⟨by omega, hlt16, hget⟩ _
+          simp
+          omega, hlt_lens, by omega, hlt16, hget⟩
+        _
   mp_case loop_step.i.else.then.then.else =>
     have hsp := Range.split_usize hsplit
     rcases hsp with ⟨rfl, hlen⟩
@@ -1325,7 +1395,8 @@ mp prove fillSymbols by
     have hlt16 : (lens[start + pref.length]'(by omega)).toNat < 16 := by
       simpa [decide_eq_true_eq, UInt8.lt_iff_toNat_lt] using h_then_2
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      simp; omega
+      simp
+      omega
     have hget :
       (lensOf lens start n)[pref.length]'hlt_lens =
         (lens[start + pref.length]'(by omega)).toNat := by
@@ -1337,8 +1408,8 @@ mp prove fillSymbols by
     have ho_lt :=
       fillSymbols_offset_lt hfi
         ⟨by
-          simp; omega, hlt_lens⟩
-        ⟨by omega, hlt16, hget⟩
+          simp
+          omega, hlt_lens, by omega, hlt16, hget⟩
     simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt,
       show (288 : UInt64).toNat = 288 from rfl] at h_else_2
     exact False.elim (h_else_2 ho_lt)
@@ -1354,7 +1425,8 @@ mp prove fillSymbols by
     have hge16 : 16 ≤ (lens[start + pref.length]'(by omega)).toNat := by
       simpa [decide_eq_true_eq, UInt8.lt_iff_toNat_lt] using h_else_2
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      simp; omega
+      simp
+      omega
     have hget : (lensOf lens start n)[pref.length]'hlt_lens = 0 := by
       have hg :=
         lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length) (by omega)
@@ -1378,7 +1450,8 @@ mp prove fillSymbols by
       have hx : lens[start + pref.length]'(by omega) = 0 := by simpa [bne_iff_ne] using h_else_2
       simp [hx]
     have hlt_lens : pref.length < (lensOf lens start n).length := by
-      simp; omega
+      simp
+      omega
     have hget : (lensOf lens start n)[pref.length]'hlt_lens = 0 := by
       have hg :=
         lensOf_getD (lens := lens) (start := start) (n := n) (i := pref.length) (by omega)
@@ -1394,10 +1467,12 @@ mp prove fillSymbols by
     refine ⟨hs, hf, fun hinit len h1 h16 j hj hk => ?_⟩
     have hsym := (hfn hinit).symsEq
     have hmin288 : min 288 n = n := by
-      simp [fillSymbols.Pre] at h_pre; omega
+      simp [fillSymbols.Pre] at h_pre
+      omega
     have htake : (lensOf lens start n).take (min 288 n) = lensOf lens start n := by
       apply List.take_of_length_le
-      simp [hmin288]; omega
+      simp [hmin288]
+      omega
     rw [htake, hmin288] at hsym
     have hres := hsym len h1 h16 j (by simpa [Spec.blCount, show len ≠ 0 by omega] using hj) hk
     have hmin' : min n 288 = n := by omega
@@ -1433,8 +1508,10 @@ mp prove fillFast by
     refine ⟨hc, hs, fun lens hm k hk hlt => ?_⟩
     have hm' : ModelsCore h' lens :=
       ⟨hm.lenLe, hm.fits, fun len hl => by
-        rw [hc]; exact hm.counts len hl, fun len h1 h16 j hj hjk => by
-        rw [hs]; exact hm.symbols len h1 h16 j hj hjk⟩
+        rw [hc]
+        exact hm.counts len hl, fun len h1 h16 j hj hjk => by
+        rw [hs]
+        exact hm.symbols len h1 h16 j hj hjk⟩
     have hsearch := h_search lens hm'
     simp only [Vector.getElem_set]
     simp only [List.length_append, List.length_singleton] at hlt
@@ -1442,15 +1519,18 @@ mp prove fillFast by
     · subst heq
       rw [if_pos rfl]
       simpa [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega : pref.length < 2 ^ 64)] using hsearch
-    · rw [if_neg heq]; exact hfast lens hm k hk (by omega)
+    · rw [if_neg heq]
+      exact hfast lens hm k hk (by omega)
   mp_case loop_exit.j =>
     obtain ⟨hc, hs, hfast⟩ := hinv
     simp only [length_range_usize] at hfast
     refine ⟨hc, hs, fun lens hm => ?_⟩
     refine
       ⟨⟨hm.lenLe, hm.fits, fun len hl => by
-          rw [hc]; exact hm.counts len hl, fun len h1 h16 j hj hjk => by
-          rw [hs]; exact hm.symbols len h1 h16 j hj hjk⟩,
+          rw [hc]
+          exact hm.counts len hl, fun len h1 h16 j hj hjk => by
+          rw [hs]
+          exact hm.symbols len h1 h16 j hj hjk⟩,
         fun j hj => hfast lens hm j hj hj⟩
 
 set_option mp.autoProve false in
@@ -1488,15 +1568,18 @@ mp prove fromLengths by
     have hoff_lt : offsetOf (lensOf lens start n) 16 < 2 ^ 64 := by
       have h1 := offsetOf_le_length (lensOf lens start n) 16
       have h2 : (lensOf lens start n).length ≤ 288 := by
-        simp; omega
+        simp
+        omega
       omega
     have hoffs := h_computeOffsets (lensOf lens start n) hc hoff_lt
     obtain ⟨hfc, _, hsym⟩ := h_fillSymbols
     have hsym' := hsym hoffs
     have hcore : ModelsCore _ (lensOf lens start n) :=
       ⟨by
-        simp; omega, hfit', fun len hl => by
-        rw [hfc]; exact hc len hl, hsym'⟩
+        simp
+        omega, hfit', fun len hl => by
+        rw [hfc]
+        exact hc len hl, hsym'⟩
     have hmod := h_fillFast.2.2 (lensOf lens start n) hcore
     exact ⟨by simp [hfit'], fun _ => hmod⟩
   first
@@ -1541,17 +1624,30 @@ public structure BitPeek where
   /-- the 15-bit value peeked -/
   val : UInt64
 
+/-- Slice and window equalities transferring `BitBuf.Peeked` across repacked windows.
+This is proof-only evidence. -/
+public structure PeekRepack (p : BitPeek) (d' : Slice UInt8) (w : Window 0 d'.len)
+    (a : Window w.lo w.hi) : Prop where
+  /-- underlying slice contents match -/
+  sliceEq : d'.toList = p.slice.toList
+  /-- initial window low bound matches -/
+  wLo : w.lo = p.win.lo
+  /-- initial window high bound matches -/
+  wHi : w.hi = p.win.hi
+  /-- advanced window low bound matches -/
+  aLo : p.win'.lo = a.lo
+  /-- advanced window high bound matches -/
+  aHi : p.win'.hi = a.hi
+
 public theorem Peeked.repack {p : BitPeek} {d' : Slice UInt8} {w : Window 0 d'.len}
     {a : Window w.lo w.hi} (h : BitBuf.Peeked d' w p.buf 15 p.val.toNat a p.buf')
-    (heq :
-      d'.toList = p.slice.toList ∧
-        w.lo = p.win.lo ∧ w.hi = p.win.hi ∧ p.win'.lo = a.lo ∧ p.win'.hi = a.hi) :
+    (heq : PeekRepack p d' w a) :
     BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf' := by
-  have hd := heq.1
-  have hw1 := heq.2.1
-  have hw2 := heq.2.2.1
-  have hc1 := heq.2.2.2.1
-  have hc2 := heq.2.2.2.2
+  have hd := heq.sliceEq
+  have hw1 := heq.wLo
+  have hw2 := heq.wHi
+  have hc1 := heq.aLo
+  have hc2 := heq.aHi
   refine ⟨h.ok, by rw [hc2, h.hi, hw2], h.wf, fun hwf => ?_, fun hwf => ?_, fun hwf => ?_⟩
   · have hst := h.streamEq hwf
     simpa only [BitBuf.stream, Window.rest, hd, hw1, hw2, hc1, hc2] using hst
@@ -1579,20 +1675,33 @@ public theorem decodeFrom_pos_len (lens : List Nat) :
       simp
       omega
 
-public theorem searchSpec_decodeSymbol_some (p : BitPeek) {lens : List Nat} {t : Spec.Taken Nat}
-    (hp :
-      lens.length ≤ 288 ∧ p.buf.Wf ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+/-- Number of bits consumed from `p`'s bit stream to reach remainder `rest`. -/
+public def BitPeek.consumed (p : BitPeek) (rest : List Bool) : Nat :=
+  (BitBuf.stream (Window.rest p.slice p.win) p.buf).length - rest.length
+
+/-- Properties of a successful `Spec.decodeSymbol` match relative to a 15-bit `BitPeek`.
+This is proof-only evidence. -/
+public structure SearchDecodeHit (p : BitPeek) (lens : List Nat) (t : Spec.Taken Nat) : Prop where
+  /-- at least 1 bit was consumed -/
+  pos : 1 ≤ p.consumed t.rest
+  /-- at most 15 bits were consumed -/
+  le15 : p.consumed t.rest ≤ 15
+  /-- the post-peek bit buffer holds all consumed bits -/
+  leCount : p.consumed t.rest ≤ p.buf'.count.toNat
+  /-- the decoded symbol index is below 288 -/
+  valLt : t.value < 288
+  /-- `t.rest` equals the input stream with the consumed prefix dropped -/
+  restEq : t.rest = (BitBuf.stream (Window.rest p.slice p.win) p.buf).drop (p.consumed t.rest)
+  /-- `searchSpec` packs the decoded symbol and bit length -/
+  searchEq : searchSpec lens p.val.toNat 16 = t.value * 16 + p.consumed t.rest
+
+public theorem searchSpec_decodeSymbol_some {p : BitPeek} {lens t} (hlen : List.length lens ≤ 288)
+    (hwf : p.buf.Wf) (hpeek : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
     (hdec : Spec.decodeSymbol lens (BitBuf.stream (Window.rest p.slice p.win) p.buf) = some t) :
-    let k := (BitBuf.stream (Window.rest p.slice p.win) p.buf).length - t.rest.length
-    1 ≤ k ∧
-      k ≤ 15 ∧
-      k ≤ p.buf'.count.toNat ∧
-      t.value < 288 ∧
-      t.rest = (BitBuf.stream (Window.rest p.slice p.win) p.buf).drop k ∧
-      searchSpec lens p.val.toNat 16 = t.value * 16 + k := by
-  obtain ⟨hlen, hwf, hpeek⟩ := hp
+    SearchDecodeHit p lens t := by
   let stream := BitBuf.stream (Window.rest p.slice p.win) p.buf
-  let k := stream.length - t.rest.length
+  let k := p.consumed t.rest
+  have hk_def : k = stream.length - t.rest.length := rfl
   have h15 : Spec.decodeFrom lens 15 0 0 stream = some t := hdec
   obtain ⟨hk_pos, hk_le15, hrest_pref⟩ := decodeFrom_prefix lens 15 0 0 stream t h15
   obtain ⟨hrest, hpref⟩ := hrest_pref
@@ -1633,14 +1742,13 @@ public theorem searchSpec_decodeSymbol_some (p : BitPeek) {lens : List Nat} {t :
   simp only [searchSpec, show min 16 16 - 1 = 15 from rfl, hvbits, hv_dec, hdrop_len]
   rfl
 
-public theorem searchSpec_decodeSymbol_none (p : BitPeek) {lens : List Nat}
-    (hp :
-      lens.length ≤ 288 ∧ p.buf.Wf ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+public theorem searchSpec_decodeSymbol_none {p : BitPeek} {lens : List Nat}
+    (hlen : lens.length ≤ 288) (hwf : p.buf.Wf)
+    (hpeek : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
     (hdec : Spec.decodeSymbol lens (BitBuf.stream (Window.rest p.slice p.win) p.buf) = none) :
     searchSpec lens p.val.toNat 16 < 2 ^ 64 ∧
       (searchSpec lens p.val.toNat 16 = 0 ∨
         p.buf'.count.toNat < searchSpec lens p.val.toNat 16 % 16) := by
-  obtain ⟨hlen, hwf, hpeek⟩ := hp
   let stream := BitBuf.stream (Window.rest p.slice p.win) p.buf
   let vbits := (stream ++ List.replicate 15 false).take 15
   have hvbits : BitBuf.toBits p.val.toNat 15 = vbits := hpeek.bits hwf
@@ -1690,45 +1798,52 @@ public theorem stream_skip {rest : List UInt8} {b b' : BitBuf} {n : Nat} (hwf : 
   simp only [BitBuf.stream, hbits]
   rw [List.drop_append_of_le_length (by simp [hle])]
 
-private theorem Decoded.ofErr (p : BitPeek) {lens : List Nat} {found : Nat}
-    (hp : lens.length ≤ 288 ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+private theorem Decoded.ofErr {p : BitPeek} {lens found} (hlen : List.length lens ≤ 288)
+    (hpeek : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
     (hfound : found = searchSpec lens p.val.toNat 16)
     (herr : found = 0 ∨ p.buf'.count.toNat < found % 16) :
     Huffman.Decoded p.slice p.win p.buf lens 65535 p.win'
       { bits := p.buf'.bits, count := p.buf'.count, ok := false } := by
-  obtain ⟨hlen, hpeek⟩ := hp
   refine
     ⟨hpeek.hi, fun hwf => ⟨(hpeek.wf hwf).1, (hpeek.wf hwf).2⟩, fun h => by contradiction,
       fun hwf t ht => ?_, fun _ _ => ⟨rfl, rfl⟩⟩
   exfalso
-  have hso := searchSpec_decodeSymbol_some p ⟨hlen, hwf, hpeek⟩ ht
-  have hk_pos := hso.1
-  have hk_le15 := hso.2.1
-  have hk_cnt := hso.2.2.1
-  have hsearch := hso.2.2.2.2.2
-  rw [hfound, hsearch] at herr
+  have hso := searchSpec_decodeSymbol_some hlen hwf hpeek ht
+  have hk_pos := hso.pos
+  have hk_le15 := hso.le15
+  have hk_cnt := hso.leCount
+  rw [hfound, hso.searchEq] at herr
   omega
 
-private theorem Decoded.ofSkip (p : BitPeek) {b' : BitBuf} {lens : List Nat} {found : Nat}
-    (hp :
-      lens.length ≤ 288 ∧
-        BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf' ∧
-        found = searchSpec lens p.val.toNat 16)
-    (hskip : found ≠ 0 ∧ found % 16 ≤ p.buf'.count.toNat ∧ BitBuf.Skipped p.buf' (found % 16) b') :
+/-- Matched lookup entry ready to be skipped in `Decoded.ofSkip`. This is proof-only evidence. -/
+private structure SkipFound (p : BitPeek) (b' : BitBuf) (lens : List Nat) (found : Nat) : Prop where
+  /-- lookup result matches `searchSpec` -/
+  foundEq : found = searchSpec lens p.val.toNat 16
+  /-- lookup found a valid non-zero entry -/
+  neZero : found ≠ 0
+  /-- the entry's bit length fits in the peeked buffer -/
+  lenLe : found % 16 ≤ p.buf'.count.toNat
+  /-- `BitBuf.skip` advanced `p.buf'` to `b'` -/
+  skipped : BitBuf.Skipped p.buf' (found % 16) b'
+
+private theorem Decoded.ofSkip {p : BitPeek} {b' lens found} (hlen : List.length lens ≤ 288)
+    (hpeek : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+    (hsf : SkipFound p b' lens found) :
     Huffman.Decoded p.slice p.win p.buf lens (found / 16) p.win' b' := by
-  obtain ⟨hlen, hpeek, hfound⟩ := hp
-  obtain ⟨hne, hle, hsk⟩ := hskip
+  have hfound := hsf.foundEq
+  have hne := hsf.neZero
+  have hle := hsf.lenLe
+  have hsk := hsf.skipped
   refine
     ⟨hpeek.hi, fun hwf => hsk.wf (hpeek.wf hwf) hle, fun hok => by
       have hb1 : p.buf'.ok = true := by simpa [hsk.ok, hle] using hok
       exact hpeek.ok.symm.trans hb1, fun hwf t ht => ?_, fun hwf hnone => ?_⟩
-  · have hso := searchSpec_decodeSymbol_some p ⟨hlen, hwf, hpeek⟩ ht
-    have hk_pos := hso.1
-    have hk_le15 := hso.2.1
-    have hk_cnt := hso.2.2.1
-    rw [hso.2.2.2.2.2] at hfound
-    have hmod :
-      found % 16 = (BitBuf.stream (Window.rest p.slice p.win) p.buf).length - t.rest.length := by
+  · have hso := searchSpec_decodeSymbol_some hlen hwf hpeek ht
+    have hk_pos := hso.pos
+    have hk_le15 := hso.le15
+    have hk_cnt := hso.leCount
+    rw [hso.searchEq] at hfound
+    have hmod : found % 16 = p.consumed t.rest := by
       rw [hfound]
       omega
     have hdiv : found / 16 = t.value := by
@@ -1744,10 +1859,10 @@ private theorem Decoded.ofSkip (p : BitPeek) {b' : BitBuf} {lens : List Nat} {fo
     have hst' : BitBuf.stream (Window.rest p.slice p.win') b' = t.rest := by
       have hs := stream_skip (rest := Window.rest p.slice p.win') (hpeek.wf hwf) hsk hle
       rw [hpeek.streamEq hwf, hmod] at hs
-      rw [hs, ← hso.2.2.2.2.1]
+      rw [hs, ← hso.restEq]
     exact ⟨hok', hdiv, hst'⟩
   · exfalso
-    obtain ⟨_, hbad⟩ := searchSpec_decodeSymbol_none p ⟨hlen, hwf, hpeek⟩ hnone
+    obtain ⟨_, hbad⟩ := searchSpec_decodeSymbol_none hlen hwf hpeek hnone
     rw [← hfound] at hbad
     omega
 
@@ -1764,7 +1879,7 @@ private theorem fast_eq_searchSpec {h : Huffman} {lens : List Nat} {v : UInt64} 
   rw [← searchSpec_fast_of_ne_zero hf_ne, ← hf]
   simp [UInt64.toNat_mod]
 
-private theorem Decoded.ofFastErr (p : BitPeek) {h : Huffman} {lens : List Nat} (hm : Models h lens)
+private theorem Decoded.ofFastErr {p : BitPeek} {h : Huffman} {lens : List Nat} (hm : Models h lens)
     (hpk : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
     (hcond :
       ∀ (hvlt : (p.val % 512).toNat < 512),
@@ -1780,76 +1895,85 @@ private theorem Decoded.ofFastErr (p : BitPeek) {h : Huffman} {lens : List Nat} 
   have hgt : p.buf'.count.toNat < (h.fast[(p.val % 512).toNat]'hvlt).toNat % 16 := by
     simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_mod,
       show (16 : UInt64).toNat = 16 from rfl] using hlt
-  exact Decoded.ofErr p ⟨hm.core.lenLe, hpk⟩ he (Or.inr hgt)
+  exact Decoded.ofErr hm.core.lenLe hpk he (Or.inr hgt)
 
-private theorem Decoded.ofFastSkip (p : BitPeek) {b' : BitBuf} {h : Huffman} {lens : List Nat}
-    (hp : Models h lens ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
-    (hcond :
-      ∀ (hvlt : (p.val % 512).toNat < 512),
-        (h.fast[(p.val % 512).toNat]'hvlt != 0) = true ∧
-          ¬decide (p.buf'.count < h.fast[(p.val % 512).toNat]'hvlt % 16) = true ∧
-          BitBuf.Skipped p.buf' (h.fast[(p.val % 512).toNat]'hvlt % 16).toNat b') :
+/-- Fast-table hit and skip evidence for `Decoded.ofFastSkip`. This is proof-only evidence. -/
+private structure FastSkipHit (p : BitPeek) (b' : BitBuf) (h : Huffman)
+    (hvlt : (p.val % 512).toNat < 512) : Prop where
+  /-- fast-table entry is non-zero -/
+  neZero : (h.fast[(p.val % 512).toNat]'hvlt != 0) = true
+  /-- peeked buffer holds enough bits for the fast-table entry -/
+  notShort : ¬decide (p.buf'.count < h.fast[(p.val % 512).toNat]'hvlt % 16) = true
+  /-- `BitBuf.skip` consumed the fast-table entry's bit length -/
+  skipped : BitBuf.Skipped p.buf' (h.fast[(p.val % 512).toNat]'hvlt % 16).toNat b'
+
+private theorem Decoded.ofFastSkip {p : BitPeek} {b' h lens} (hm : Models h lens)
+    (hpk : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+    (hcond : ∀ (hvlt : (p.val % 512).toNat < 512), FastSkipHit p b' h hvlt) :
     ∀ (hvlt : (p.val % 512).toNat < 512),
       Huffman.Decoded p.slice p.win p.buf lens (h.fast[(p.val % 512).toNat]'hvlt >>> 4).toNat p.win'
         b' := by
   intro hvlt
-  obtain ⟨hm, hpk⟩ := hp
-  obtain ⟨hne, hle, hskip⟩ := hcond hvlt
-  have he := fast_eq_searchSpec hm hne
+  have hit := hcond hvlt
+  have he := fast_eq_searchSpec hm hit.neZero
   have hne0 : (h.fast[(p.val % 512).toNat]'hvlt).toNat ≠ 0 := by
     intro h0
     have hz : h.fast[(p.val % 512).toNat]'hvlt = 0 :=
       UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h0)
-    exact absurd hz (by simpa [bne_iff_ne] using hne)
+    exact absurd hz (by simpa [bne_iff_ne] using hit.neZero)
   have hle' : (h.fast[(p.val % 512).toNat]'hvlt).toNat % 16 ≤ p.buf'.count.toNat := by
     simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_mod,
-      show (16 : UInt64).toNat = 16 from rfl, Nat.not_lt] using hle
+      show (16 : UInt64).toNat = 16 from rfl, Nat.not_lt] using hit.notShort
   have hsk : BitBuf.Skipped p.buf' ((h.fast[(p.val % 512).toNat]'hvlt).toNat % 16) b' := by
-    simpa [UInt64.toNat_mod] using hskip
+    simpa [UInt64.toNat_mod] using hit.skipped
   simpa [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow] using
-    Decoded.ofSkip p ⟨hm.core.lenLe, hpk, he⟩ ⟨hne0, hle', hsk⟩
+    Decoded.ofSkip hm.core.lenLe hpk ⟨he, hne0, hle', hsk⟩
 
-private theorem Decoded.ofSearchZero (p : BitPeek) {lens : List Nat} {found : UInt64}
-    (hp : lens.length ≤ 288 ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
-    (hs : found.toNat = searchSpec lens p.val.toNat 16) (hbeq : (found == 0) = true) :
+private theorem Decoded.ofSearchZero {p : BitPeek} {lens found} (hlen : List.length lens ≤ 288)
+    (hpk : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+    (hs : UInt64.toNat found = searchSpec lens p.val.toNat 16) (hbeq : (found == 0) = true) :
     Huffman.Decoded p.slice p.win p.buf lens 65535 p.win'
       { bits := p.buf'.bits, count := p.buf'.count, ok := false } := by
   have h0 : found.toNat = 0 := by
     have : found = 0 := by simpa [beq_iff_eq] using hbeq
     simp [this]
-  exact Decoded.ofErr p hp hs (Or.inl h0)
+  exact Decoded.ofErr hlen hpk hs (Or.inl h0)
 
-private theorem Decoded.ofSearchErr (p : BitPeek) {lens : List Nat} {found : UInt64}
-    (hp : lens.length ≤ 288 ∧ BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
-    (hs : found.toNat = searchSpec lens p.val.toNat 16)
+private theorem Decoded.ofSearchErr {p : BitPeek} {lens found} (hlen : List.length lens ≤ 288)
+    (hpk : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+    (hs : UInt64.toNat found = searchSpec lens p.val.toNat 16)
     (hlt : decide (p.buf'.count < found % 16) = true) :
     Huffman.Decoded p.slice p.win p.buf lens 65535 p.win'
       { bits := p.buf'.bits, count := p.buf'.count, ok := false } := by
   have hgt : p.buf'.count.toNat < found.toNat % 16 := by
     simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_mod,
       show (16 : UInt64).toNat = 16 from rfl] using hlt
-  exact Decoded.ofErr p hp hs (Or.inr hgt)
+  exact Decoded.ofErr hlen hpk hs (Or.inr hgt)
 
-private theorem Decoded.ofSearchSkip (p : BitPeek) {b' : BitBuf} {lens : List Nat} {found : UInt64}
-    (hp :
-      lens.length ≤ 288 ∧
-        BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf' ∧
-        found.toNat = searchSpec lens p.val.toNat 16)
-    (hcond :
-      ¬(found == 0) = true ∧
-        ¬decide (p.buf'.count < found % 16) = true ∧ BitBuf.Skipped p.buf' (found % 16).toNat b') :
+/-- Slow-search hit and skip evidence for `Decoded.ofSearchSkip`. This is proof-only evidence. -/
+private structure SearchSkipHit (p : BitPeek) (b' : BitBuf) (found : UInt64) : Prop where
+  /-- search result is non-zero -/
+  neZero : ¬(found == 0) = true
+  /-- peeked buffer holds enough bits for the search result -/
+  notShort : ¬decide (p.buf'.count < found % 16) = true
+  /-- `BitBuf.skip` consumed the search result's bit length -/
+  skipped : BitBuf.Skipped p.buf' (found % 16).toNat b'
+
+private theorem Decoded.ofSearchSkip {p : BitPeek} {b' lens found} (hlen : List.length lens ≤ 288)
+    (hpk : BitBuf.Peeked p.slice p.win p.buf 15 p.val.toNat p.win' p.buf')
+    (hs : UInt64.toNat found = searchSpec lens p.val.toNat 16) (hcond : SearchSkipHit p b' found) :
     Huffman.Decoded p.slice p.win p.buf lens (found >>> 4).toNat p.win' b' := by
-  obtain ⟨hnb, hle, hskip⟩ := hcond
   have hne : found.toNat ≠ 0 := by
     intro h0
     have hz : found = 0 := UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h0)
-    exact absurd hz (by simpa [beq_iff_eq] using hnb)
+    exact absurd hz (by simpa [beq_iff_eq] using hcond.neZero)
   have hle' : found.toNat % 16 ≤ p.buf'.count.toNat := by
     simpa only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_mod,
-      show (16 : UInt64).toNat = 16 from rfl, Nat.not_lt] using hle
-  have hsk : BitBuf.Skipped p.buf' (found.toNat % 16) b' := by simpa [UInt64.toNat_mod] using hskip
+      show (16 : UInt64).toNat = 16 from rfl, Nat.not_lt] using hcond.notShort
+  have hsk : BitBuf.Skipped p.buf' (found.toNat % 16) b' := by
+    simpa [UInt64.toNat_mod] using hcond.skipped
   simpa [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow] using
-    Decoded.ofSkip p hp ⟨hne, hle', hsk⟩
+    Decoded.ofSkip hlen hpk ⟨hs, hne, hle', hsk⟩
 
 set_option mp.autoProve false in
 -- Reads one symbol, or clears the flag and gives 65535 when the bits start no code.
@@ -1875,13 +1999,18 @@ mp prove decode by
   all_goals mp_split_hyps
   mp_case obligation => simp_all [Scalar.toNat_u64, UInt64.lt_iff_toNat_lt, sizeMax] <;> omega
   case post =>
-    have := c.inside; omega
+    have := c.inside
+    omega
   case post =>
-    have := c.inside; have := c.start.inside
+    have := c.inside
+    have := c.start.inside
     have hxl : x.toList = c_data.toList := ‹_›
-    simp only [hxl]; omega
+    simp only [hxl]
+    omega
   case post =>
-    have := c.inside; have := ‹Window _ _›.inside; omega
+    have := c.inside
+    have := ‹Window _ _›.inside
+    omega
   mp_case pre =>
     first
     | trivial
@@ -1894,34 +2023,33 @@ mp prove decode by
   case post.then.else.then =>
     intro lens hm
     exact
-      Decoded.ofFastErr ⟨c_data, c, b, _, _, _⟩ hm
+      Decoded.ofFastErr (p := ⟨c_data, c, b, _, _, _⟩) hm
         (Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
         (fun _ => ⟨‹_›, ‹_›⟩)
   case post.then.else.else =>
     intro lens hm
     exact
-      Decoded.ofFastSkip ⟨c_data, c, b, _, _, _⟩
-        ⟨hm, Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩⟩
+      Decoded.ofFastSkip (p := ⟨c_data, c, b, _, _, _⟩) hm
+        (Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
         (fun _ => ⟨‹_›, ‹_›, ‹BitBuf.Skipped _ _ _›⟩) _
   case post.else.then.then =>
     intro lens hm
     exact
-      Decoded.ofSearchZero ⟨c_data, c, b, _, _, _⟩
-        ⟨hm.core.lenLe, Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩⟩
+      Decoded.ofSearchZero (p := ⟨c_data, c, b, _, _, _⟩) hm.core.lenLe
+        (Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
         (h_search lens hm.core) ‹_›
   case post.else.else.then =>
     intro lens hm
     exact
-      Decoded.ofSearchErr ⟨c_data, c, b, _, _, _⟩
-        ⟨hm.core.lenLe, Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩⟩
+      Decoded.ofSearchErr (p := ⟨c_data, c, b, _, _, _⟩) hm.core.lenLe
+        (Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
         (h_search lens hm.core) ‹_›
   case post.else.else.else =>
     intro lens hm
     exact
-      Decoded.ofSearchSkip ⟨c_data, c, b, _, _, _⟩
-        ⟨hm.core.lenLe, Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩,
-          h_search lens hm.core⟩
-        ⟨‹_›, ‹_›, ‹BitBuf.Skipped _ _ _›⟩
+      Decoded.ofSearchSkip (p := ⟨c_data, c, b, _, _, _⟩) hm.core.lenLe
+        (Peeked.repack ‹BitBuf.Peeked _ _ b 15 _ _ _› ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
+        (h_search lens hm.core) ⟨‹_›, ‹_›, ‹BitBuf.Skipped _ _ _›⟩
 
 /-- `searchSpec lens v 16` matches RFC 1951 canonical decoding (`Spec.decodeSymbol`) on the
 15-bit prefix `BitBuf.toBits v 15`. -/

@@ -53,8 +53,7 @@ public structure GunzipRoot where
   size : UInt64
   deriving Data
 
-/-- Pure semantic model of `GunzipRoot`, hiding the 64–96 KiB scratch buffers (`inbuf`,
-`win`, `outbuf`). -/
+/-- Pure semantic model of `GunzipRoot`, hiding the 64–96 KiB scratch arrays. This is data. -/
 public structure GunzipModel where
   /-- the reader -/
   g : Gunzip
@@ -64,7 +63,7 @@ public structure GunzipModel where
   size : UInt64
 
 /-- Project `GunzipRoot` onto its pure semantic model `GunzipModel`, hiding the 64–96 KiB
-scratch arrays (`inbuf`, `win`, `outbuf`). -/
+scratch arrays. -/
 @[expose]
 public def GunzipRoot.model (r : GunzipRoot) : GunzipModel :=
   ⟨r.g, r.crc, r.size⟩
@@ -189,6 +188,11 @@ mp prove stage by
         omega)
   all_goals
     try (
+        have hlo : lo.toNat ≤ _ := Nat.le_of_not_lt ‹¬_ < lo.toNat›
+        rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlo)] at *
+        omega)
+  all_goals
+    try (
         exfalso
         omega)
   all_goals
@@ -252,40 +256,79 @@ private mp def emitBytes (buf : &[UInt8]) requires buf.len ≤ 81920 ensures
       invariant pref _ => PureEvents events (buf.toList.take (min pref.length buf.len)) [] do
     let _ := putByte 1 buf[i].toUInt64
 
+private theorem emitBytes_step_vc {buf ev_w e i pref w w'} (hi : pref.length = i)
+    (hlt : i < Slice.len buf) (hw' : w' = ev_w ++ [e])
+    (hinv :
+      (∃ ev, ev_w = w ++ ev ∧ PureEvents ev (buf.toList.take (min pref.length buf.len)) []) ∧
+        PureEvents [e] [buf.toVector[i].toUInt64.toUInt8] []) :
+    ∃ ev, w' = w ++ ev ∧ PureEvents ev (buf.toList.take (min (pref ++ [i]).length buf.len)) [] := by
+  subst hi
+  obtain ⟨hinv_ex, hpe⟩ := hinv
+  obtain ⟨ev, hw, hpe_inv⟩ := hinv_ex
+  have htake :
+    buf.toList.take (min (pref.length + 1) buf.len) =
+      buf.toList.take (min pref.length buf.len) ++
+        [buf.toList[pref.length]'(by simpa [Slice.len] using hlt)] := by
+    dsimp only [Slice.len] at hlt ⊢
+    rw [show min (pref.length + 1) buf.toList.length = pref.length + 1 by omega,
+      show min pref.length buf.toList.length = pref.length by omega, List.take_add_one,
+      List.getElem?_eq_getElem hlt]
+    rfl
+  have hbu8 : ∀ b : UInt8, b.toUInt64.toUInt8 = b := fun b => UInt8.toNat_inj.mp (by simp)
+  refine ⟨ev ++ [e], by simp [hw', hw], ?_⟩
+  rw [List.length_append, List.length_singleton, htake]
+  simpa [Slice.toVector, hbu8] using pureEvents_append hpe_inv hpe
+
+private theorem emitBytes_idx_lt_range {buf : Slice UInt8} {pref suff : List Nat} {i : Nat}
+    (hsplit : ({ lo := 0, hi := 81920 } : Range usize).toList = pref ++ i :: suff)
+    (hge : ¬decide (buf.toList.length ≤ i) = true) : i < buf.len := by
+  have := Range.split_usize hsplit
+  have hlen := congrArg List.length hsplit
+  unfold Slice.len
+  simp only [decide_eq_true_eq] at hge
+  simp only [Millipede.length_range_usize, List.length_append, List.length_cons] at hlen
+  omega
+
+private theorem emitBytes_break_events {buf : Slice UInt8} {ev : List Event} {pref : List Nat}
+    (hle : buf.len ≤ 81920) (hdone : buf.toList.length ≤ pref.length)
+    (hinv : PureEvents ev (buf.toList.take (min pref.length buf.len)) []) :
+    PureEvents ev
+      (buf.toList.take (min ({ lo := 0, hi := 81920 } : Range usize).toList.length buf.len))
+      [] := by
+  dsimp only [Slice.len] at hle hinv ⊢
+  rw [show min pref.length buf.toList.length = buf.toList.length by omega] at hinv
+  rw [Millipede.length_range_usize, show min 81920 buf.toList.length = buf.toList.length by omega]
+  exact hinv
+
+private theorem emitBytes_exit_vc {buf : Slice UInt8} {w w' : World} (hpre : buf.len ≤ 81920)
+    (hex :
+      ∃ ev,
+        w' = w ++ ev ∧
+          PureEvents ev
+            (buf.toList.take (min ({ lo := 0, hi := 81920 } : Range usize).toList.length buf.len))
+            []) :
+    ∃ ev, w' = w ++ ev ∧ PureEvents ev buf.toList [] := by
+  obtain ⟨ev, hew, hpe⟩ := hex
+  dsimp only [Slice.len] at hpre hpe
+  rw [Millipede.length_range_usize, show min 81920 buf.toList.length = buf.toList.length by omega,
+    List.take_length] at hpe
+  exact ⟨ev, hew, hpe⟩
+
 mp prove emitBytes by
   intro ctx _ w buf
   have hp := Io.putByte_triple (sig := putByte.sig) ctx rfl rfl
-  have hp_post :
-    ∀ (fd b : UInt64) (w : World) (v : UInt64 × World),
-      Effect.call ctx (.externC "mp_putbyte") putByte.sig [Data.toVal fd, Data.toVal b] w
-            (fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))) =
-          some v →
-        fd = 1 ∧ b.toNat < 256 → ∃ e, v.2 = w ++ [e] ∧ PureEvents [e] [b.toUInt8] [] :=
-    fun fd b w v hx hpre => Triple.post_of_eq_some v (hp fd b w) (fun _ => hpre) hx
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
   have hloop := @Millipede.Guard.runWith_tracks _ ctx.width
   vcgen [emitBytes, emitBytes.Pre, emitBytes.Post, Millipede.Branch.arm_spec, -Millipede.Branch.arm,
     hp, Spec.bind_ite, hjoin, hloop, -Loop.runWith_spec] invariants
   · fun _ _ s => (∃ ev, s.2.1 = w ++ ev) ∧ Millipede.Guard.Tracks.holds ctx.width s.2
   mp_name_vcs
-  case loop_limit.i =>
-    try simp only [Scalar.toNat_usize]
-    omega
+  case loop_limit.i => simp [Scalar.toNat_usize]
   case loop_entry.i => exact ⟨trivial, [], by simp, by simpa using pureEvents_nil⟩
-  case loop_step.i.else =>
-    try simp only [UInt8.toNat_toUInt64]
-    exact UInt8.toNat_lt _
-  case obligation.loop_step.i.else =>
-    have := Range.split_usize hsplit
-    have hlen := congrArg List.length hsplit
-    unfold Slice.len at *
-    try dsimp only [emitBytes.Pre] at *
-    try simp only [Millipede.length_range_usize, List.length_append, List.length_cons] at hlen
-    exfalso
-    omega
+  case loop_step.i.else => simpa only [UInt8.toNat_toUInt64] using UInt8.toNat_lt _
+  case obligation.loop_step.i.else => exact absurd (emitBytes_idx_lt_range hsplit h_else) (by omega)
   case obligation.loop_step.i.else =>
     simp only [decide_eq_true_eq] at h_else
-    exfalso
     omega
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
@@ -302,53 +345,30 @@ mp prove emitBytes by
       simp [Op.spanIdx, Op.idx, Slice.len, dif_pos (by omega : i < buf.toList.length)] at hidx
       obtain ⟨-, hidx⟩ := hidx
       subst hidx
-      try simp only [pure, Option.some.injEq, Loop.Step.next.injEq, Prod.mk.injEq] at hstep
-      obtain ⟨e, hew, hpe⟩ := hp_post 1 _ _ _ hcall ⟨rfl, UInt8.toNat_lt _⟩
-      obtain ⟨-, -, ev, hw, hinv⟩ := hinv
-      have hlt' : pref.length < buf.toList.length := by omega
-      have htake :
-        buf.toList.take (min (pref.length + 1) buf.len) =
-          buf.toList.take (min pref.length buf.len) ++ [buf.toList[pref.length]] := by
-        dsimp only [Slice.len]
-        rw [show min (pref.length + 1) buf.toList.length = pref.length + 1 by omega,
-          show min pref.length buf.toList.length = pref.length by omega, List.take_add_one,
-          List.getElem?_eq_getElem hlt']
-        rfl
-      refine ⟨trivial, ev ++ [e], by simp [← hstep.1, hew, hw], ?_⟩
-      have hbu8 : ∀ b : UInt8, b.toUInt64.toUInt8 = b := fun b => UInt8.toNat_inj.mp (by simp)
-      rw [List.length_append, List.length_singleton, htake]
-      simpa [Slice.toVector, hsp.1, hbu8] using pureEvents_append hinv hpe
+      simp only [pure, Option.some.injEq, Loop.Step.next.injEq, Prod.mk.injEq] at hstep
+      have hlt_len : i < buf.len := by simpa [Slice.len] using Nat.lt_of_not_le hc
+      obtain ⟨e, hew, hpe⟩ :=
+        Triple.post_of_eq_some r_call (hp 1 (buf.toVector[i]'hlt_len).toUInt64 _)
+          (fun _ => ⟨rfl, by simpa using UInt8.toNat_lt _⟩) hcall
+      exact ⟨trivial, emitBytes_step_vc hsp.1.symm hlt_len (hstep.1.symm.trans hew) ⟨hinv.2.2, hpe⟩⟩
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step hite a b hstep
     rw [hstep] at hite
     by_cases hc : buf.toList.length ≤ i
     · rw [if_pos (by simp [hc])] at hite
-      try
-        simp only [Millipede.Branch.arm, pure, Option.some.injEq, Loop.Step.brk.injEq,
-          Prod.mk.injEq] at hite
-      obtain ⟨-, -, ev, hw, hinv⟩ := hinv
-      refine ⟨trivial, ev, hite.1 ▸ hw, ?_⟩
-      try dsimp only [emitBytes.Pre, Slice.len] at h_pre ⊢
-      try dsimp only [Slice.len] at hinv
-      rw [show min pref.length buf.toList.length = buf.toList.length by omega] at hinv
-      rw [Millipede.length_range_usize,
-        show min 81920 buf.toList.length = buf.toList.length by omega]
-      exact hinv
+      simp only [Millipede.Branch.arm, pure, Option.some.injEq, Loop.Step.brk.injEq,
+        Prod.mk.injEq] at hite
+      obtain ⟨ev, hw, hpe_inv⟩ := hinv.2.2
+      exact ⟨trivial, ev, hite.1.symm.trans hw, emitBytes_break_events h_pre (by omega) hpe_inv⟩
     · rw [if_neg (by simp [hc])] at hite
       dsimp only [Millipede.Branch.arm] at hite
       rcases Option.bind_eq_some_iff.mp hite with ⟨_, -, hrest⟩
       rcases Option.bind_eq_some_iff.mp hrest with ⟨_, -, hstep⟩
-      try simp only [pure, Option.some.injEq] at hstep
+      simp only [pure, Option.some.injEq] at hstep
       cases hstep
   case loop_step.i => exact Empty.elim ‹Empty›
-  case loop_exit.i =>
-    obtain ⟨-, -, ev, hew, hpe⟩ := hinv
-    refine ⟨ev, hew, ?_⟩
-    try dsimp only [emitBytes.Pre, emitBytes.Post, Slice.len] at h_pre hpe ⊢
-    rw [Millipede.length_range_usize, show min 81920 buf.toList.length = buf.toList.length by omega,
-      List.take_length] at hpe
-    exact hpe
+  case loop_exit.i => exact emitBytes_exit_vc h_pre hinv.2.2
 
 set_option mp.autoProve false in
 -- Moves unread input to the front of `inbuf` and fills the rest from standard input.
@@ -540,26 +560,113 @@ private theorem slice_toList_of_ite {n : Nat} {v : Vector UInt8 n} {s : Slice UI
     s.toList = v.toList.take k := by
   by_cases hk : k = n <;> simp_all [List.take_of_length_le, Vector.length_toList]
 
+/-- Window-slide postcondition payload of `stepOut`. This is proof-only evidence. -/
+private structure StepOutSlide (r r' : GunzipRoot) (hist : List UInt8) : Prop where
+  /-- window still matches `hist` at the new output cursor -/
+  win : WindowMatches hist r'.g.pos.outPos.toNat r'.win
+  /-- output cursor fits in the 32 KiB sliding history -/
+  outPosLe : r'.g.pos.outPos.toNat ≤ 32768
+  /-- step limit leaves 64 KiB of headroom -/
+  limit : r'.g.pos.limit.toNat = r'.g.pos.outPos.toNat + 65536
+  /-- input cursor unchanged -/
+  inPos : r'.g.pos.inPos = r.g.pos.inPos
+  /-- buffered input length unchanged -/
+  inLen : r'.g.pos.inLen = r.g.pos.inLen
+  /-- EOF flag unchanged -/
+  eof : r'.g.pos.eof = r.g.pos.eof
+
+/-- Postcondition of `stepOut` recording emitted bytes, CRC/size updates, and window slide.
+This is proof-only evidence. -/
+private structure StepOutPost (r r' : GunzipRoot) (lo : Nat) (events : List Event) : Prop where
+  /-- reader phase unchanged -/
+  phase : r'.g.phase = r.g.phase
+  /-- header parser state unchanged -/
+  head : r'.g.head = r.g.head
+  /-- inflate state unchanged -/
+  z : r'.g.z = r.g.z
+  /-- trailer state unchanged -/
+  want : r'.g.want = r.g.want
+  /-- input buffer unchanged -/
+  inbuf : r'.inbuf = r.inbuf
+  /-- sliding the output window preserves `WindowMatches` and positions -/
+  slide :
+    ∀ hist : List UInt8, WindowMatches hist r.g.pos.outPos.toNat r.win → StepOutSlide r r' hist
+  /-- emitted stdout events carry the newly decoded slice -/
+  pure : PureEvents events (WindowSlice r.win lo r.g.pos.outPos.toNat) []
+  /-- running CRC updated over the newly decoded slice -/
+  crc : r'.crc.toNat = (crcFold r.crc (WindowSlice r.win lo r.g.pos.outPos.toNat)).toNat
+  /-- running byte counter updated by the newly decoded length -/
+  size :
+    r'.size.toNat = (r.size.toNat + (WindowSlice r.win lo r.g.pos.outPos.toNat).length) % 2 ^ 64
+
+private theorem stepOut_stage_eq {win lo hi k outbuf outbuf'} (hlo : lo.toNat ≤ hi.toNat)
+    (hhi : hi.toNat ≤ 98304) (hdiff : (hi - lo).toNat ≤ 65536)
+    (hstage : stage.Post win lo (hi - lo) outbuf k outbuf') :
+    k ≤ 65536 ∧ outbuf'.toList.take k = WindowSlice win lo.toNat hi.toNat := by
+  have hn := UInt64.toNat_sub_of_le hi lo (UInt64.le_iff_toNat_le.mpr hlo)
+  obtain ⟨hk, htake⟩ :=
+    hstage
+      ⟨by omega, by
+        rw [hn]
+        omega, hdiff⟩
+  refine ⟨by omega, ?_⟩
+  rw [← Nat.add_sub_of_le hlo, ← hn]
+  exact htake
+
+/-- Sub-call postconditions combined to build `StepOutPost`. This is proof-only evidence. -/
+private structure StepOutCalls (r : GunzipRoot) (lo crc1 : UInt64) (outbuf' : Arr UInt8 65536)
+    (win' : Arr UInt8 98304) (pos' : Positions) (k : Nat) (s : Slice UInt8) (ev : List Event) :
+    Prop where
+  /-- `crcRange` postcondition -/
+  crc : crcRange.Post r.win lo r.g.pos.outPos r.crc crc1
+  /-- `stage` postcondition -/
+  stage : stage.Post r.win lo (r.g.pos.outPos - lo) r.outbuf k outbuf'
+  /-- `slide` postcondition -/
+  slide : slide.Post r.win r.g.pos () win' pos'
+  /-- `emitBytes` postcondition -/
+  pure : PureEvents ev s.toList []
+  /-- slice view matches `outbuf'.toList.take k` -/
+  sliceEq : s.toList = outbuf'.toList.take k
+
+private theorem stepOut_build_post {r lo crc1 outbuf' win' pos' k s ev}
+    (hb :
+      lo.toNat ≤ r.g.pos.outPos.toNat ∧
+        r.g.pos.outPos.toNat ≤ 98304 ∧ r.g.pos.outPos.toNat - lo.toNat ≤ 65536)
+    (hc : StepOutCalls r lo crc1 outbuf' win' pos' k s ev) :
+    StepOutPost r
+      { r with
+        win := win', outbuf := outbuf', g := { r.g with pos := pos' }, crc := crc1,
+        size := r.size + (r.g.pos.outPos - lo) }
+      lo.toNat ev := by
+  obtain ⟨hlo, hhi, hdiff⟩ := hb
+  have hn := UInt64.toNat_sub_of_le r.g.pos.outPos lo (UInt64.le_iff_toNat_le.mpr hlo)
+  obtain ⟨-, hst_take⟩ :=
+    stepOut_stage_eq hlo hhi
+      (by
+        rw [hn]
+        exact hdiff)
+      hc.stage
+  have hcr := hc.crc ⟨hlo, hhi, hdiff⟩
+  have hsl := hc.slide hhi
+  refine ⟨rfl, rfl, rfl, rfl, rfl, fun hist hw => ?_, ?_, ?_, ?_⟩
+  · obtain ⟨hw', ho', hrest1⟩ := hsl hist hw
+    obtain ⟨hlim', hip', hrest2⟩ := hrest1
+    obtain ⟨hil', heof'⟩ := hrest2
+    exact ⟨hw', ho', hlim', hip', hil', heof'⟩
+  · have hpe := hc.pure
+    rw [hc.sliceEq, hst_take] at hpe
+    exact hpe
+  · simpa [u64_ofNat_toNat_nat_lt (UInt64.toNat_lt _)] using hcr
+  · rw [UInt64.toNat_add, hn]
+    refine congrArg (· % 2 ^ 64) (congrArg (_ + ·) ?_)
+    simp only [WindowSlice, List.length_take, List.length_drop, Vector.length_toList]
+    omega
+
 set_option mp.autoProve false in
 -- Emits newly decoded bytes, updates CRC and size, and slides the window.
 private mp def stepOut (r : &mut GunzipRoot) (lo : UInt64) ensures
   (lo ≤ r.g.pos.outPos.toNat ∧ r.g.pos.outPos.toNat ≤ 98304 ∧ r.g.pos.outPos.toNat - lo ≤ 65536) →
-    r'.g.phase = r.g.phase ∧
-      r'.g.head = r.g.head ∧
-        r'.g.z = r.g.z ∧
-          r'.g.want = r.g.want ∧
-            r'.inbuf = r.inbuf ∧
-              (∀ hist : List UInt8,
-                  WindowMatches hist r.g.pos.outPos.toNat r.win →
-                    WindowMatches hist r'.g.pos.outPos.toNat r'.win ∧
-                      r'.g.pos.outPos.toNat ≤ 32768 ∧
-                      r'.g.pos.limit.toNat = r'.g.pos.outPos.toNat + 65536 ∧
-                      r'.g.pos.inPos = r.g.pos.inPos ∧
-                      r'.g.pos.inLen = r.g.pos.inLen ∧ r'.g.pos.eof = r.g.pos.eof) ∧
-                (let added := WindowSlice r.win lo r.g.pos.outPos.toNat
-       PureEvents events added [] ∧
-                  r'.crc.toNat = (crcFold r.crc added).toNat ∧
-                  r'.size.toNat = (r.size.toNat + added.length) % 2 ^ 64) :
+    StepOutPost r r' lo events :
   Unit := do
   let hi := r.g.pos.outPos
   if lo > hi then
@@ -600,65 +707,24 @@ mp prove stepOut by
         omega)
   · have hlo : lo.toNat ≤ _ := Nat.le_of_not_lt ‹¬_ < lo.toNat›
     have hhi : _ ≤ 98304 := Nat.le_of_not_lt ‹¬98304 < _›
-    have hn := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlo)
-    rw [hn] at h_else_3
-    obtain ⟨hk, -⟩ :=
-      h_stage
-        ⟨by omega, by
-          rw [hn]
-          omega, by
-          rw [hn]
-          omega⟩
+    have hdiff : (_ - lo).toNat ≤ 65536 := Nat.le_of_not_lt ‹¬65536 < _›
+    have hk := (stepOut_stage_eq hlo hhi hdiff h_stage).1
     omega
   · have hlo : lo.toNat ≤ _ := Nat.le_of_not_lt ‹¬_ < lo.toNat›
     have hhi : _ ≤ 98304 := Nat.le_of_not_lt ‹¬98304 < _›
-    have hn := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlo)
-    rw [hn] at h_else_3
-    obtain ⟨hk, -⟩ :=
-      h_stage
-        ⟨by omega, by
-          rw [hn]
-          omega, by
-          rw [hn]
-          omega⟩
+    have hdiff : (_ - lo).toNat ≤ 65536 := Nat.le_of_not_lt ‹¬65536 < _›
+    have hk := (stepOut_stage_eq hlo hhi hdiff h_stage).1
     have hx := slice_toList_of_ite ‹if True ∧ _ = 65536 then _ else _›
     simp only [Slice.len, hx, List.length_take, Vector.length_toList]
     omega
   · obtain ⟨ev, hev, hpe⟩ := ‹∃ ev, _ ∧ PureEvents ev _ []›
-    refine ⟨ev, hev, fun ⟨hlo, hhi, hdiff⟩ => ?_⟩
-    have hn : (_ - lo).toNat = _ - lo.toNat :=
-      UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlo)
-    have hcrc := h_crcRange ⟨hlo, hhi, hdiff⟩
-    obtain ⟨hk, hst_take⟩ :=
-      h_stage
-        ⟨by omega, by
-          rw [hn]
-          omega, by
-          rw [hn]
-          omega⟩
-    have hslide := h_slide hhi
     have hx := slice_toList_of_ite ‹if True ∧ _ = 65536 then _ else _›
-    refine ⟨trivial, trivial, trivial, trivial, trivial, hslide, ?_, ?_, ?_⟩
-    · rw [hx] at hpe
-      rw [← Nat.add_sub_of_le hlo, ← hn, ← hst_take]
-      exact hpe
-    · simpa [u64_ofNat_toNat_nat_lt (UInt64.toNat_lt _)] using hcrc
-    · rw [UInt64.toNat_add, hn]
-      refine congrArg (· % 2 ^ 64) (congrArg (_ + ·) ?_)
-      simp only [WindowSlice, List.length_take, List.length_drop, Vector.length_toList]
-      omega
+    exact ⟨ev, hev, fun hb => stepOut_build_post hb ⟨h_crcRange, h_stage, h_slide, hpe, hx⟩⟩
   · exfalso
     have hlo : lo.toNat ≤ _ := Nat.le_of_not_lt ‹¬_ < lo.toNat›
     have hhi : _ ≤ 98304 := Nat.le_of_not_lt ‹¬98304 < _›
-    have hn := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlo)
-    rw [hn] at h_else_3
-    obtain ⟨hk, -⟩ :=
-      h_stage
-        ⟨by omega, by
-          rw [hn]
-          omega, by
-          rw [hn]
-          omega⟩
+    have hdiff : (_ - lo).toNat ≤ 65536 := Nat.le_of_not_lt ‹¬65536 < _›
+    have hk := (stepOut_stage_eq hlo hhi hdiff h_stage).1
     omega
 
 set_option mp.autoProve false in
@@ -707,17 +773,26 @@ private theorem phase_le_two_of_ne {st : GzSnap} {win : Arr UInt8 98304} {p : Ph
   simp [h0, h1, h2, hne4] at h
   exact absurd h.1 hne3
 
+/-- Preconditions showing `readMember` cannot stall at EOF with zero output and phase `≤ 2`.
+This is proof-only evidence. -/
+private structure EofStoppedPre (st_in st1 : GzSnap) : Prop where
+  /-- step limit leaves 64 KiB of headroom -/
+  limit : st_in.limit.toNat = st_in.outPos.toNat + 65536
+  /-- EOF has been reached -/
+  eof : st1.eof = true
+  /-- no output bytes were produced -/
+  outPos : st1.outPos = st_in.outPos
+  /-- active phase is still header, data, or trailer -/
+  phaseLe : st1.phase.toNat ≤ 2
+
 private theorem gunzipStep_eof_stopped_absurd {st_in st1 inbuf1 win1 p0 p1}
-    (hrm : ReadMemberPostOf st_in st1 inbuf1 win1 p0 p1)
-    (h :
-      st_in.limit.toNat = st_in.outPos.toNat + 65536 ∧
-        st1.eof = true ∧ st1.outPos = st_in.outPos ∧ st1.phase.toNat ≤ 2) :
-    False := by
+    (hrm : ReadMemberPostOf st_in st1 inbuf1 win1 p0 p1) (h : EofStoppedPre st_in st1) : False := by
+  have hle := h.phaseLe
   rcases hrm.stopped with hgt | ⟨hb, _⟩ | hlt
   · omega
-  · rw [← hrm.eof, h.2.1] at hb
+  · rw [← hrm.eof, h.eof] at hb
     simp at hb
-  · rw [hrm.limit, h.2.2.1, h.1] at hlt
+  · rw [hrm.limit, h.outPos, h.limit] at hlt
     omega
 
 private theorem unseenBits_ne_nil_of_slice_or_bits {inbuf : Arr UInt8 65536} {st : GzSnap}
@@ -908,20 +983,36 @@ private structure CheckTrailerNext (r r' : GunzipRoot) (events : List Event)
       unseenBits r'.inbuf r'.g.snap ++ Spec.bitsOf tail =
         unseenBits r.inbuf r.g.snap ++ Spec.bitsOf newlyRead2 ++ Spec.bitsOf tail
 
+/-- Status code returned by `checkTrailer` when another gzip member follows. -/
+private def trailerContinue : UInt64 :=
+  256
+
+/-- Outcome of checking a completed member's trailer in `checkTrailer`.
+This is proof-only evidence. -/
+private inductive CheckTrailerOutcome (r r' : GunzipRoot) (status : UInt64) (events : List Event) :
+    Prop where
+  /-- CRC or ISIZE mismatch; exits with status `2` -/
+  |
+  bad (hst : status = 2) (hpure : PureEvents events [] []) (hbad : ¬TrailerMatches r)
+    (hph : r'.g.phase = r.g.phase)
+  /-- trailer matched and input is drained; exits with status `0` -/
+  |
+  done (hst : status = 0) (hpure : PureEvents events [] []) (hok : TrailerMatches r)
+    (hin : r.g.pos.inPos = r.g.pos.inLen) (hcnt : r.g.z.bits.count.toNat < 8)
+    (hph : r'.g.phase = r.g.phase)
+  /-- trailer matched and more input remains; reader reset for the next member -/
+  |
+  next (hst : status = trailerContinue) (hok : TrailerMatches r) (nr2 : List UInt8)
+    (hnext : CheckTrailerNext r r' events nr2)
+
 /-- Postcondition of `checkTrailer`. -/
 private def CheckTrailerPost (r r' : GunzipRoot) (status : UInt64) (events : List Event) : Prop :=
   r.g.pos.inPos.toNat ≤ r.g.pos.inLen.toNat ∧ r.g.pos.inLen.toNat ≤ 65536 →
-    (status = 2 ∧ PureEvents events [] [] ∧ ¬TrailerMatches r ∧ r'.g.phase = r.g.phase) ∨
-      (status = 0 ∧
-        PureEvents events [] [] ∧
-        TrailerMatches r ∧
-        r.g.pos.inPos = r.g.pos.inLen ∧ r.g.z.bits.count.toNat < 8 ∧ r'.g.phase = r.g.phase) ∨
-      (status = 256 ∧
-        TrailerMatches r ∧ ∃ newlyRead2 : List UInt8, CheckTrailerNext r r' events newlyRead2)
+    CheckTrailerOutcome r r' status events
 
 set_option mp.autoProve false in
 -- Checks a completed member's trailer, peeks for a following member, and resets if more input
--- remains; returns 0 (done), 2 (bad trailer), or 256 (continue with next member).
+-- remains; returns 0 when done, 2 on trailer mismatch, or `trailerContinue` to keep decoding.
 private mp def checkTrailer (r : &mut GunzipRoot) ensures
   CheckTrailerPost r r' (UInt64.ofNat result) events : UInt64 := do
   let status := verdict (&r.g.want) r.crc r.size
@@ -934,13 +1025,13 @@ private mp def checkTrailer (r : &mut GunzipRoot) ensures
     startMember (&mut r.g)
     r.crc := 4294967295
     r.size := 0
-    return 256
+    return trailerContinue
   if drained (&r.g) then
     return 0
   startMember (&mut r.g)
   r.crc := 4294967295
   r.size := 0
-  return 256
+  return trailerContinue
 
 private theorem verdict_match_iff {r : GunzipRoot} {v : UInt64}
     (hv : verdict.Post r.g.want r.crc r.size v) :
@@ -965,17 +1056,27 @@ private theorem verdict_match_iff {r : GunzipRoot} {v : UInt64}
         (Bool.and_eq_true_iff.mpr
           ⟨beq_iff_eq.mpr (by simpa using hmatch.1), beq_iff_eq.mpr (by simpa using hmatch.2)⟩)
 
+/-- Preconditions for `checkTrailer_next_of_start`. This is proof-only evidence. -/
+private structure CheckTrailerStartPre (r r1 : GunzipRoot) (events : List Event)
+    (nr2 : List UInt8) : Prop where
+  /-- peek events produced only `nr2` reads -/
+  pure : PureEvents events [] nr2
+  /-- unseen bits after peek are non-empty -/
+  unseenNe : unseenBits r1.inbuf r1.g.snap ≠ []
+  /-- buffered length fits in 64 KiB -/
+  inLen : r1.g.pos.inLen.toNat ≤ 65536
+  /-- input cursor does not exceed `inLen` -/
+  inPos : r1.g.pos.inPos.toNat ≤ r1.g.pos.inLen.toNat
+  /-- bit buffer unchanged by peek -/
+  bitsEq : r1.g.z.bits = r.g.z.bits
+  /-- unseen bits after peek extend `r` by `nr2` -/
+  unseenEq :
+    ∀ tail : List UInt8,
+      unseenBits r1.inbuf r1.g.snap ++ Spec.bitsOf tail =
+        unseenBits r.inbuf r.g.snap ++ Spec.bitsOf nr2 ++ Spec.bitsOf tail
+
 private theorem checkTrailer_next_of_start {r r1 : GunzipRoot} {g2 : Gunzip} {events : List Event}
-    {nr2 : List UInt8}
-    (h1 :
-      PureEvents events [] nr2 ∧
-        unseenBits r1.inbuf r1.g.snap ≠ [] ∧
-        r1.g.pos.inLen.toNat ≤ 65536 ∧
-        r1.g.pos.inPos.toNat ≤ r1.g.pos.inLen.toNat ∧
-        r1.g.z.bits = r.g.z.bits ∧
-        ∀ tail : List UInt8,
-          unseenBits r1.inbuf r1.g.snap ++ Spec.bitsOf tail =
-            unseenBits r.inbuf r.g.snap ++ Spec.bitsOf nr2 ++ Spec.bitsOf tail)
+    {nr2 : List UInt8} (h1 : CheckTrailerStartPre r r1 events nr2)
     (hsm : startMember.Post r1.g PUnit.unit g2) :
     CheckTrailerNext r
       { r1 with
@@ -989,40 +1090,155 @@ private theorem checkTrailer_next_of_start {r r1 : GunzipRoot} {g2 : Gunzip} {ev
   have hus_eq : unseenBits r1.inbuf g2.snap = unseenBits r1.inbuf r1.g.snap := by
     simp [unseenBits, Gunzip.snap, hinp, hinl, hbits]
   exact
-    ⟨h1.1, by simpa [hus_eq] using h1.2.1, by simpa [hinl] using h1.2.2.1, by
-      simpa [hinp, hinl] using h1.2.2.2.1, hph, hhd, hblk, hcod, hbits.trans h1.2.2.2.2.1, hop,
-      hlim, rfl, rfl, by simpa [hus_eq] using h1.2.2.2.2.2⟩
+    ⟨h1.pure, by simpa [hus_eq] using h1.unseenNe, by simpa [hinl] using h1.inLen, by
+      simpa [hinp, hinl] using h1.inPos, hph, hhd, hblk, hcod, hbits.trans h1.bitsEq, hop, hlim,
+      rfl, rfl, by simpa [hus_eq] using h1.unseenEq⟩
 
-private theorem checkTrailer_noPeek_next {r : GunzipRoot} {g2 : Gunzip}
-    (h1 :
-      TrailerMatches r ∧ r.g.pos.inPos.toNat ≤ r.g.pos.inLen.toNat ∧ r.g.pos.inLen.toNat ≤ 65536)
-    (h2 :
-      ¬(r.g.pos.eof = true ∧ r.g.pos.inPos = r.g.pos.inLen ∧ r.g.z.bits.count.toNat < 8) ∧
-        ¬((!r.g.pos.eof) = true ∧
-            (r.g.pos.inPos == r.g.pos.inLen) = true ∧ r.g.z.bits.count.toNat < 8))
+/-- Bounds and negated branch guards for `checkTrailer_noPeek_next`.
+This is proof-only evidence. -/
+private structure NoPeekBounds (r : GunzipRoot) : Prop where
+  /-- input cursor does not exceed `inLen` -/
+  inPos : r.g.pos.inPos.toNat ≤ r.g.pos.inLen.toNat
+  /-- buffered length fits in 64 KiB -/
+  inLen : r.g.pos.inLen.toNat ≤ 65536
+  /-- reader is not drained -/
+  notDrained : ¬(r.g.pos.eof = true ∧ r.g.pos.inPos = r.g.pos.inLen ∧ r.g.z.bits.count.toNat < 8)
+  /-- peek branch condition did not hold -/
+  notPeek :
+    ¬((!r.g.pos.eof) = true ∧ (r.g.pos.inPos == r.g.pos.inLen) = true ∧ r.g.z.bits.count.toNat < 8)
+
+private theorem checkTrailer_noPeek_next {r : GunzipRoot} {g2 : Gunzip} (hb : NoPeekBounds r)
     (hsm : startMember.Post r.g PUnit.unit g2) :
-    ∃ newlyRead2 : List UInt8,
-      CheckTrailerNext r
-        { r with
-          g := g2, crc := 4294967295, size := 0 }
-        [] newlyRead2 := by
+    CheckTrailerNext r
+      { r with
+        g := g2, crc := 4294967295, size := 0 }
+      [] [] := by
   have hus_ne : unseenBits r.inbuf r.g.snap ≠ [] := by
-    apply unseenBits_ne_nil_of_slice_or_bits h1.2.2
+    apply unseenBits_ne_nil_of_slice_or_bits hb.inLen
     by_cases hlt : r.g.pos.inPos.toNat < r.g.pos.inLen.toNat
     · exact Or.inl hlt
     · right
+      have hinPos := hb.inPos
       have heq : r.g.pos.inPos = r.g.pos.inLen := UInt64.toNat_inj.mp (by omega)
       by_cases h8 : r.g.z.bits.count.toNat < 8
       · exfalso
         cases he : r.g.pos.eof
-        · exact h2.2 ⟨by simp [he], beq_iff_eq.mpr heq, h8⟩
-        · exact h2.1 ⟨he, heq, h8⟩
+        · exact hb.notPeek ⟨by simp [he], beq_iff_eq.mpr heq, h8⟩
+        · exact hb.notDrained ⟨he, heq, h8⟩
       · dsimp only [Gunzip.snap]
         omega
   exact
-    ⟨[],
-      checkTrailer_next_of_start
-        ⟨pureEvents_nil, hus_ne, h1.2.2, h1.2.1, rfl, fun tail => by simp [Spec.bitsOf]⟩ hsm⟩
+    checkTrailer_next_of_start
+      ⟨pureEvents_nil, hus_ne, hb.inLen, hb.inPos, rfl, fun tail => by simp [Spec.bitsOf]⟩ hsm
+
+/-- Shared trailer-match and empty-buffer preconditions for peek branches of `checkTrailer`.
+This is proof-only evidence. -/
+private structure CheckTrailerPeekPre (root : GunzipRoot) (inbuf' : Arr UInt8 65536)
+    (pos' : Positions) (ev : List Event) (w : World) (width : Core.Width) : Prop where
+  /-- trailer matched -/
+  matched : TrailerMatches root
+  /-- input buffer was empty before peeking -/
+  inEq : root.g.pos.inPos = root.g.pos.inLen
+  /-- fewer than 8 residual bits remained -/
+  cnt8 : root.g.z.bits.count.toNat < 8
+  /-- `peekMore` postcondition -/
+  peek : peekMore.Post root.inbuf root.g.pos () inbuf' pos' w ev width
+
+private theorem checkTrailer_peek_drained_vc {root inbuf' pos' ev w width}
+    (hp : CheckTrailerPeekPre root inbuf' pos' ev w width)
+    (hdr :
+      (pos'.eof && (pos'.inPos == pos'.inLen) && decide (root.g.z.bits.count.toNat < 8)) = true) :
+    CheckTrailerPost root
+      { root with
+        inbuf := inbuf', g := { root.g with pos := pos' } }
+      0 ev := by
+  intro ⟨_, hlen⟩
+  obtain ⟨_, _, hpk_res⟩ := hp.peek ⟨congrArg UInt64.toNat hp.inEq, hlen⟩
+  rcases hpk_res with ⟨_, _, hpe'⟩ | ⟨b, hrest1⟩
+  · exact .done rfl hpe' hp.matched hp.inEq hp.cnt8 rfl
+  · exfalso
+    obtain ⟨_, _, hrest2⟩ := hrest1
+    obtain ⟨_, _, hsl'⟩ := hrest2
+    have hlen1 := congrArg List.length hsl'
+    simp [inBufSlice, List.length_take, List.length_drop, Vector.length_toList] at hlen1
+    have hp1 := Bool.and_eq_true_iff.mp hdr
+    have hp2 := Bool.and_eq_true_iff.mp hp1.1
+    rw [beq_iff_eq.mp hp2.2] at hlen1
+    omega
+
+private theorem checkTrailer_peek_next_vc {root inbuf' pos' g2 ev w width}
+    (hp : CheckTrailerPeekPre root inbuf' pos' ev w width)
+    (hnd :
+      ¬(pos'.eof && (pos'.inPos == pos'.inLen) && decide (root.g.z.bits.count.toNat < 8)) = true)
+    (hsm : startMember.Post { root.g with pos := pos' } () g2) :
+    CheckTrailerPost root
+      { root with
+        inbuf := inbuf', g := g2, crc := 4294967295, size := 0 }
+      trailerContinue ev := by
+  intro ⟨_, hlen⟩
+  obtain ⟨_, _, hpk_res⟩ := hp.peek ⟨congrArg UInt64.toNat hp.inEq, hlen⟩
+  rcases hpk_res with ⟨heof', hinEq', _⟩ | ⟨b, hpe', hrest1⟩
+  · exfalso
+    exact hnd (by simp [heof', beq_iff_eq.mpr hinEq', decide_eq_true hp.cnt8])
+  · obtain ⟨hlen', hpos', hrest2⟩ := hrest1
+    obtain ⟨_, hsl'⟩ := hrest2
+    let r1 : GunzipRoot :=
+      { root with
+        inbuf := inbuf', g := { root.g with pos := pos' } }
+    refine
+      .next rfl hp.matched [b]
+        (checkTrailer_next_of_start (r1 := r1) ⟨hpe', ?_, hlen', hpos', rfl, fun tail => ?_⟩ hsm)
+    · apply unseenBits_ne_nil_of_slice_or_bits hlen'
+      left
+      have hlen1 := congrArg List.length hsl'
+      dsimp only [r1, Gunzip.snap]
+      simp [inBufSlice, List.length_take, List.length_drop, Vector.length_toList] at hlen1
+      omega
+    · have hnil0 : inBufSlice root.inbuf root.g.pos.inPos.toNat root.g.pos.inLen.toNat = [] := by
+        simp [inBufSlice, hp.inEq]
+      dsimp only [r1, Gunzip.snap]
+      simp only [unseenBits, hsl', hnil0]
+      rw [show [b] = [] ++ [b] from rfl, stream_append_bitsOf]
+      simp only [List.nil_append, List.append_assoc]
+
+private theorem checkTrailer_direct_drained_vc {root : GunzipRoot} (hmatch : TrailerMatches root)
+    (hdr :
+      (root.g.pos.eof && (root.g.pos.inPos == root.g.pos.inLen) &&
+          decide (root.g.z.bits.count.toNat < 8)) =
+        true) :
+    CheckTrailerPost root root 0 [] := by
+  intro _
+  have hp1 := Bool.and_eq_true_iff.mp hdr
+  have hp2 := Bool.and_eq_true_iff.mp hp1.1
+  exact .done rfl pureEvents_nil hmatch (u64_beq_true hp2.2) (decide_eq_true_eq.mp hp1.2) rfl
+
+private theorem checkTrailer_direct_next_vc {root : GunzipRoot} {g2 : Gunzip}
+    (hmatch : TrailerMatches root)
+    (hnd :
+      ¬(root.g.pos.eof && (root.g.pos.inPos == root.g.pos.inLen) &&
+            decide (root.g.z.bits.count.toNat < 8)) =
+          true)
+    (hnp :
+      ¬((!root.g.pos.eof) = true ∧
+          (root.g.pos.inPos == root.g.pos.inLen) = true ∧ root.g.z.bits.count.toNat < 8))
+    (hsm : startMember.Post root.g () g2) :
+    CheckTrailerPost root
+      { root with
+        g := g2, crc := 4294967295, size := 0 }
+      trailerContinue [] := by
+  intro ⟨hpos, hlen⟩
+  refine .next rfl hmatch [] (checkTrailer_noPeek_next ⟨hpos, hlen, ?_, hnp⟩ hsm)
+  rintro ⟨he, hin, hc⟩
+  exact hnd (by simp [he, beq_iff_eq.mpr hin, decide_eq_true hc])
+
+private theorem verdict_match_of_not_bne {root : GunzipRoot} {res : UInt64}
+    (hv : verdict.Post root.g.want root.crc root.size res) (hnb : ¬(res != 0) = true) :
+    TrailerMatches root :=
+  (verdict_match_iff hv).1.mp
+    (Classical.byContradiction fun hne => hnb (bne_iff_ne.mpr fun he => hne (by simp [he])))
+
+private theorem u64_lt_eight_of_decide {x : UInt64} (h : decide (x < 8) = true) : x.toNat < 8 := by
+  simpa [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] using h
 
 mp prove checkTrailer by
   intro ctx hm w root
@@ -1033,116 +1249,29 @@ mp prove checkTrailer by
   mp_vcgen [hpeek, Spec.bind_ite]
   all_goals try exact trivial
   all_goals try exact absurd ‹false = true› (by decide)
-  all_goals try simp only [checkTrailer.Post, CheckTrailerPost, UInt64.ofNat_toNat] at *
-  · -- status != 0 (bad trailer)
-    have hvm := verdict_match_iff ‹verdict.Post _ _ _ _›
+  all_goals try simp only [checkTrailer.Post, UInt64.ofNat_toNat] at *
+  · have hvm := verdict_match_iff ‹verdict.Post _ _ _ _›
     have hne0 : (‹UInt64›).toNat ≠ 0 := bne_iff_ne.mp ‹(_ != 0) = true›
-    refine
-      ⟨[], by simp, fun _ =>
-        Or.inl ⟨hvm.2 hne0, pureEvents_nil, fun hm => hne0 (hvm.1.mpr hm), trivial⟩⟩
-  · -- status == 0, peeked, drained -> done (status = 0)
-    obtain ⟨ev, hev, hpk⟩ := ‹∃ ev, _ ∧ peekMore.Post _ _ _ _ _ _ ev _›
-    have hvm := verdict_match_iff ‹verdict.Post _ _ _ _›
-    have h0 : (‹UInt64›).toNat = 0 :=
-      Classical.byContradiction fun hne => ‹¬(_ != 0) = true› (bne_iff_ne.mpr hne)
-    have hmatch : TrailerMatches root := hvm.1.mp h0
-    refine ⟨ev, hev, fun ⟨_, hlen⟩ => ?_⟩
-    have hinEq : root.g.pos.inPos = root.g.pos.inLen :=
-      u64_beq_true ‹(root.g.pos.inPos == root.g.pos.inLen) = true›
-    have hcnt8 : root.g.z.bits.count.toNat < 8 := by
-      simpa [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] using
-        ‹decide (root.g.z.bits.count < 8) = true›
-    obtain ⟨_, _, hpk_res⟩ := hpk ⟨congrArg UInt64.toNat hinEq, hlen⟩
-    rcases hpk_res with ⟨_, _, hpe'⟩ | ⟨b, _, hlen', _, _, hsl'⟩
-    · exact Or.inr (Or.inl ⟨trivial, hpe', hmatch, hinEq, hcnt8, trivial⟩)
-    · exfalso
-      have hdr := ‹drained.Post _ _›
-      simp only [drained.Post] at hdr
-      have hne : (‹Positions›).inPos ≠ (‹Positions›).inLen := by
-        have hlen1 := congrArg List.length hsl'
-        simp [inBufSlice, List.length_take, List.length_drop, Vector.length_toList] at hlen1
-        intro heq
-        rw [heq] at hlen1
-        omega
-      simp_all [Bool.and_eq_true_iff, beq_iff_eq]
-  · -- status == 0, peeked, not drained -> nextMember
-    obtain ⟨ev, hev, hpk⟩ := ‹∃ ev, _ ∧ peekMore.Post _ _ _ _ _ _ ev _›
-    have hvm := verdict_match_iff ‹verdict.Post _ _ _ _›
-    have h0 : (‹UInt64›).toNat = 0 :=
-      Classical.byContradiction fun hne => ‹¬(_ != 0) = true› (bne_iff_ne.mpr hne)
-    have hmatch : TrailerMatches root := hvm.1.mp h0
-    refine ⟨ev, hev, fun ⟨_, hlen⟩ => ?_⟩
-    have hinEq : root.g.pos.inPos = root.g.pos.inLen :=
-      u64_beq_true ‹(root.g.pos.inPos == root.g.pos.inLen) = true›
-    have hcnt8 : root.g.z.bits.count.toNat < 8 := by
-      simpa [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] using
-        ‹decide (root.g.z.bits.count < 8) = true›
-    obtain ⟨_, _, hpk_res⟩ := hpk ⟨congrArg UInt64.toNat hinEq, hlen⟩
-    rcases hpk_res with ⟨heof', hinEq', hpe'⟩ | ⟨b, hpe', hlen', hpos', _, hsl'⟩
-    · exfalso
-      have hdr := ‹drained.Post _ _›
-      simp only [drained.Post, heof', beq_iff_eq.mpr hinEq', decide_eq_true hcnt8,
-        Bool.and_self] at hdr
-      simp_all
-    · let inbuf' : Arr UInt8 65536 := ‹Arr UInt8 65536›
-      let pos' : Positions := ‹Positions›
-      let r1 : GunzipRoot :=
-        { root with
-          inbuf := inbuf', g := { root.g with pos := pos' } }
-      refine
-        Or.inr
-          (Or.inr
-            ⟨trivial, hmatch, [b],
-              checkTrailer_next_of_start (r1 := r1) ⟨hpe', ?_, hlen', hpos', rfl, fun tail => ?_⟩
-                h_startMember⟩)
-      · exact
-          unseenBits_ne_nil_of_slice_or_bits hlen'
-            (Or.inl
-              (by
-                have hlen1 := congrArg List.length hsl'
-                dsimp only [r1, inbuf', pos', Gunzip.snap]
-                simp [inBufSlice, List.length_take, List.length_drop, Vector.length_toList] at hlen1
-                omega))
-      · have hnil0 : inBufSlice root.inbuf root.g.pos.inPos.toNat root.g.pos.inLen.toNat = [] := by
-          simp [inBufSlice, hinEq]
-        dsimp only [r1, inbuf', pos', Gunzip.snap]
-        simp only [unseenBits, Gunzip.snap, hsl', hnil0]
-        rw [show [b] = [] ++ [b] from rfl, stream_append_bitsOf]
-        simp only [List.nil_append, List.append_assoc]
+    exact
+      ⟨[], by simp, fun _ => .bad (hvm.2 hne0) pureEvents_nil (fun hm => hne0 (hvm.1.mpr hm)) rfl⟩
   all_goals
-    have hvm := verdict_match_iff ‹verdict.Post _ _ _ _›
-    have h0 : (‹UInt64›).toNat = 0 :=
-      Classical.byContradiction fun hne => ‹¬(_ != 0) = true› (bne_iff_ne.mpr hne)
-    have hmatch : TrailerMatches root := hvm.1.mp h0
-    first
-    | ( have hdr := ‹drained.Post _ _›
-        simp only [drained.Post] at hdr
-        have htrue :
-          (root.g.pos.eof && (root.g.pos.inPos == root.g.pos.inLen) &&
-              decide (root.g.z.bits.count.toNat < 8)) =
-            true := by
-          simp_all
-        have hp1 := Bool.and_eq_true_iff.mp htrue
-        have hp2 := Bool.and_eq_true_iff.mp hp1.1
-        exact
-          ⟨[], by simp, fun _ =>
-            Or.inr
-              (Or.inl
-                ⟨trivial, pureEvents_nil, hmatch, u64_beq_true hp2.2, decide_eq_true_eq.mp hp1.2,
-                  trivial⟩)⟩)
-    | ( refine
-          ⟨[], by simp, fun ⟨hpos, hlen⟩ =>
-            Or.inr
-              (Or.inr
-                ⟨trivial, hmatch,
-                  checkTrailer_noPeek_next ⟨hmatch, hpos, hlen⟩ ⟨?_, ?_⟩ h_startMember⟩)⟩
-        · have hdr := ‹drained.Post _ _›
-          simp only [drained.Post] at hdr
-          rintro ⟨h1', h2', h3'⟩
-          simp_all [Bool.and_eq_true_iff, beq_iff_eq]
-        · rintro ⟨h1', h2', h3'⟩
-          simp_all [Bool.and_eq_true_iff, decide_eq_true_eq, UInt64.lt_iff_toNat_lt,
-            UInt64.reduceToNat])
+    have hmatch := verdict_match_of_not_bne ‹verdict.Post _ _ _ _› ‹¬(_ != 0) = true›
+    have hdr := ‹drained.Post _ _›
+    simp only [drained.Post] at hdr
+  · obtain ⟨ev, hev, hpk⟩ := ‹∃ ev, _ ∧ peekMore.Post _ _ _ _ _ _ ev _›
+    have hinEq := u64_beq_true ‹(root.g.pos.inPos == root.g.pos.inLen) = true›
+    have hcnt8 := u64_lt_eight_of_decide ‹decide (root.g.z.bits.count < 8) = true›
+    exact ⟨ev, hev, checkTrailer_peek_drained_vc ⟨hmatch, hinEq, hcnt8, hpk⟩ (by simp_all)⟩
+  · obtain ⟨ev, hev, hpk⟩ := ‹∃ ev, _ ∧ peekMore.Post _ _ _ _ _ _ ev _›
+    have hinEq := u64_beq_true ‹(root.g.pos.inPos == root.g.pos.inLen) = true›
+    have hcnt8 := u64_lt_eight_of_decide ‹decide (root.g.z.bits.count < 8) = true›
+    exact
+      ⟨ev, hev, checkTrailer_peek_next_vc ⟨hmatch, hinEq, hcnt8, hpk⟩ (by simp_all) h_startMember⟩
+  all_goals try exact ⟨[], by simp, checkTrailer_direct_drained_vc hmatch (by simp_all)⟩
+  all_goals
+    refine ⟨[], by simp, checkTrailer_direct_next_vc hmatch (by simp_all) ?_ h_startMember⟩
+    rintro ⟨h1', h2', h3'⟩
+    simp_all [Bool.and_eq_true_iff, decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat]
 
 open Std.WP in
 private theorem checkTrailer_core_triple {ctx : Core.Ctx}
@@ -1170,45 +1299,92 @@ private theorem checkTrailer_core_triple {ctx : Core.Ctx}
           Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true]⟩)
     (fun _ h => h)
 
-/-- Postcondition of `finishStep`: classifies the post-`stepOut` phase/EOF dispatch. -/
+/-- Outcome of the post-`stepOut` dispatch in `finishStep`. This is proof-only evidence. -/
+private inductive FinishStepOutcome (r : GunzipRoot) (lo hi before : Nat) (r' : GunzipRoot)
+    (events : List Event) : Prop where
+  /-- decode error; exits with status `1` -/
+  |
+  err (hph : r.g.phase = gPhaseError) (hph' : r'.g.phase = gPhaseError) (e3 e4 : List Event)
+    (hev : events = e3 ++ e4) (hpe3 : PureEvents e3 [] []) (hex4 : ExitEventsStatus 1 e4 [] [])
+  /-- trailer check failed; exits with status `2` -/
+  |
+  badTrailer (hph : r.g.phase = gPhaseCheck) (hph' : r'.g.phase = gPhaseCheck) (e3 e4 : List Event)
+    (hev : events = e3 ++ e4) (hpe3 : PureEvents e3 [] []) (hex4 : ExitEventsStatus 2 e4 [] [])
+    (hbad : ¬TrailerMatches r)
+  /-- trailer matched at EOF; exits with status `0` -/
+  |
+  done (hph : r.g.phase = gPhaseCheck) (hph' : r'.g.phase = gPhaseCheck) (e3 e4 : List Event)
+    (hev : events = e3 ++ e4) (hpe3 : PureEvents e3 [] []) (hex4 : ExitEventsStatus 0 e4 [] [])
+    (hok : TrailerMatches r) (hin : r.g.pos.inPos = r.g.pos.inLen)
+    (hcnt : r.g.z.bits.count.toNat < 8)
+  /-- trailer matched with more input remaining; reader reset for the next member -/
+  |
+  nextMember (hph : r.g.phase = gPhaseCheck) (hok : TrailerMatches r) (nr2 : List UInt8)
+    (hnext : CheckTrailerNext r r' events nr2)
+  /-- input ended mid-member with no progress; impossible while running -/
+  |
+  eofStuck (hneE : r.g.phase ≠ gPhaseError) (hneC : r.g.phase ≠ gPhaseCheck)
+    (heof : r.g.pos.eof = true) (hhi : hi = lo) (hpos : r.g.pos.inPos.toNat = before)
+  /-- member still in progress with no exit events -/
+  |
+  stay (hneE : r.g.phase ≠ gPhaseError) (hneC : r.g.phase ≠ gPhaseCheck) (hr : r' = r)
+    (hev : events = [])
+
+/-- Postcondition of `finishStep` classifying the post-`stepOut` phase and EOF dispatch. -/
 private def FinishStepPost (r : GunzipRoot) (lo hi before : Nat) (r' : GunzipRoot)
     (events : List Event) : Prop :=
   r.g.pos.inPos.toNat ≤ r.g.pos.inLen.toNat ∧ r.g.pos.inLen.toNat ≤ 65536 →
-    (r.g.phase = gPhaseError ∧
-        r'.g.phase = gPhaseError ∧
-        ∃ e3 e4, events = e3 ++ e4 ∧ PureEvents e3 [] [] ∧ ExitEventsStatus 1 e4 [] []) ∨
-      (r.g.phase = gPhaseCheck ∧
-        ((r'.g.phase = gPhaseCheck ∧
-            ∃ e3 e4,
-              events = e3 ++ e4 ∧
-                PureEvents e3 [] [] ∧ ExitEventsStatus 2 e4 [] [] ∧ ¬TrailerMatches r) ∨
-          (r'.g.phase = gPhaseCheck ∧
-            ∃ e3 e4,
-              events = e3 ++ e4 ∧
-                PureEvents e3 [] [] ∧
-                ExitEventsStatus 0 e4 [] [] ∧
-                TrailerMatches r ∧ r.g.pos.inPos = r.g.pos.inLen ∧ r.g.z.bits.count.toNat < 8) ∨
-          (TrailerMatches r ∧
-            ∃ newlyRead2 : List UInt8, CheckTrailerNext r r' events newlyRead2))) ∨
-      (r.g.phase ≠ gPhaseError ∧
-        r.g.phase ≠ gPhaseCheck ∧
-        ((r.g.pos.eof = true ∧ hi = lo ∧ r.g.pos.inPos.toNat = before) ∨ (r' = r ∧ events = [])))
+    FinishStepOutcome r lo hi before r' events
 
 set_option mp.autoProve false in
 -- Dispatches after `stepOut`: exits on decode error, checks trailer on `phaseCheck`, detects
--- truncated EOF mid-member, and calls `finish` whenever `status < 256`.
+-- truncated EOF mid-member, and calls `finish` whenever `status < trailerContinue`.
 private mp def finishStep (r : &mut GunzipRoot) (lo hi before : UInt64) ensures
   FinishStepPost r lo hi before r' events : Unit := do
   if r.g.phase == phaseError then
     finish 1
   else if r.g.phase == phaseCheck then
     let status := checkTrailer (&mut r)
-    if status < 256 then
+    if status < trailerContinue then
       finish status
   else if r.g.pos.eof && hi == lo && r.g.pos.inPos == before then
     -- nothing more can be decoded, so the input ended inside a member
     r.g.phase := phaseError
     finish 1
+
+private theorem finishStep_check_lt_vc {r r' lo hi before status ev3 ev4}
+    (hph : r.g.phase = gPhaseCheck) (hlt : status.toNat < 256)
+    (hct : CheckTrailerPost r r' status ev3) (hex4 : ExitEventsStatus status ev4 [] []) :
+    FinishStepPost r (UInt64.toNat lo) (UInt64.toNat hi) (UInt64.toNat before) r' (ev3 ++ ev4) := by
+  intro hb
+  cases hct hb with
+  | bad hst hpe3 hbad hph' =>
+    subst hst
+    exact .badTrailer hph (hph'.trans hph) ev3 ev4 rfl hpe3 hex4 hbad
+  | done hst hpe3 hok hin hcnt hph' =>
+    subst hst
+    exact .done hph (hph'.trans hph) ev3 ev4 rfl hpe3 hex4 hok hin hcnt
+  | next hst _ _ _ =>
+    exfalso
+    have hst' := congrArg UInt64.toNat hst
+    simp only [trailerContinue, UInt64.reduceToNat] at hst'
+    omega
+
+private theorem finishStep_check_ge_vc {r r' lo hi before status ev3}
+    (hph : r.g.phase = gPhaseCheck) (hge : ¬status.toNat < 256)
+    (hct : CheckTrailerPost r r' status ev3) :
+    FinishStepPost r (UInt64.toNat lo) (UInt64.toNat hi) (UInt64.toNat before) r' ev3 := by
+  intro hb
+  cases hct hb with
+  | bad hst _ _ _ =>
+    have hst' := congrArg UInt64.toNat hst
+    simp only [UInt64.reduceToNat] at hst'
+    omega
+  | done hst _ hok _ hcnt _ =>
+    have hst' := congrArg UInt64.toNat hst
+    simp only [UInt64.reduceToNat] at hst'
+    omega
+  | next _ hok nr2 hnext => exact .nextMember hph hok nr2 hnext
 
 mp prove finishStep by
   intro ctx hm w
@@ -1224,67 +1400,42 @@ mp prove finishStep by
   all_goals try exact trivial
   all_goals try exact absurd ‹false = true› (by decide)
   all_goals
-    try simp only [finish.Pre, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat, decide_eq_true_eq] at *
+    try
+      simp only [finish.Pre, trailerContinue, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat,
+        decide_eq_true_eq] at *
   all_goals try omega
-  · -- phaseError, status = 1 < 256 -> finish 1
-    obtain ⟨ev4, hev4, hex4⟩ := ‹∃ ev, _ ∧ finish.Post 1 _ _ ev _›
+  · obtain ⟨ev4, hev4, hex4⟩ := ‹∃ ev, _ ∧ finish.Post 1 _ _ ev _›
     have hph : r.g.phase = gPhaseError := u64_beq_true ‹_›
-    refine ⟨ev4, hev4, fun _ => Or.inl ⟨hph, hph, [], ev4, rfl, pureEvents_nil, ?_⟩⟩
-    simpa [finish.Post] using hex4
-  · -- phaseCheck, status < 256 -> finish status
-    obtain ⟨ev3, hev3, hct⟩ := ‹∃ ev, _ ∧ checkTrailer.Post _ _ _ _ ev _›
+    exact
+      ⟨ev4, hev4, fun _ =>
+        .err hph hph [] ev4 rfl pureEvents_nil (by simpa [finish.Post] using hex4)⟩
+  · obtain ⟨ev3, hev3, hct⟩ := ‹∃ ev, _ ∧ checkTrailer.Post _ _ _ _ ev _›
     obtain ⟨ev4, hev4, hex4⟩ := ‹∃ ev, _ ∧ finish.Post _ _ _ ev _›
-    have hph : r.g.phase = gPhaseCheck := u64_beq_true ‹_›
-    refine ⟨ev3 ++ ev4, by simp [hev4, hev3], fun hb => ?_⟩
-    simp only [checkTrailer.Post, CheckTrailerPost, UInt64.ofNat_toNat] at hct
-    rcases hct hb with ⟨hst, hpe3, hbad, hph'⟩ | ⟨hst, hpe3, hok, hin, hcnt, hph'⟩ | ⟨hst, _, _⟩
-    · subst hst
-      exact
-        Or.inr
-          (Or.inl
-            ⟨hph,
-              Or.inl
-                ⟨hph'.trans hph, ev3, ev4, rfl, hpe3, by simpa [finish.Post] using hex4, hbad⟩⟩)
-    · subst hst
-      exact
-        Or.inr
-          (Or.inl
-            ⟨hph,
-              Or.inr
-                (Or.inl
-                  ⟨hph'.trans hph, ev3, ev4, rfl, hpe3, by simpa [finish.Post] using hex4, hok, hin,
-                    hcnt⟩)⟩)
-    · exfalso
-      have hst' := congrArg UInt64.toNat hst
-      simp only [UInt64.reduceToNat] at hst'
-      omega
-  · -- phaseCheck, status >= 256 -> continue nextMember
-    obtain ⟨ev3, hev3, hct⟩ := ‹∃ ev, _ ∧ checkTrailer.Post _ _ _ _ ev _›
-    have hph : r.g.phase = gPhaseCheck := u64_beq_true ‹_›
-    refine ⟨ev3, hev3, fun hb => ?_⟩
-    simp only [checkTrailer.Post, CheckTrailerPost, UInt64.ofNat_toNat] at hct
-    rcases hct hb with ⟨hst, _⟩ | ⟨hst, _⟩ | ⟨_, hok, nr2, hnext⟩
-    · exfalso
-      have hst' := congrArg UInt64.toNat hst
-      simp only [UInt64.reduceToNat] at hst'
-      omega
-    · exfalso
-      have hst' := congrArg UInt64.toNat hst
-      simp only [UInt64.reduceToNat] at hst'
-      omega
-    · exact Or.inr (Or.inl ⟨hph, Or.inr (Or.inr ⟨hok, nr2, hnext⟩)⟩)
-  · -- phase <= 2, eof && hi == lo && inPos == before -> finish 1
-    obtain ⟨ev4, hev4, _⟩ := ‹∃ ev, _ ∧ finish.Post 1 _ _ ev _›
-    have hneE : r.g.phase ≠ gPhaseError := u64_beq_false ‹_›
-    have hneC : r.g.phase ≠ gPhaseCheck := u64_beq_false ‹_›
-    have hall : r.g.pos.eof = true ∧ hi.toNat = lo.toNat ∧ r.g.pos.inPos.toNat = before.toNat :=
-      ⟨‹r.g.pos.eof = true›, congrArg UInt64.toNat (u64_beq_true ‹(hi == lo) = true›),
-        congrArg UInt64.toNat (u64_beq_true ‹(r.g.pos.inPos == before) = true›)⟩
-    exact ⟨ev4, hev4, fun _ => Or.inr (Or.inr ⟨hneE, hneC, Or.inl hall⟩)⟩
-  all_goals
-    have hneE : r.g.phase ≠ gPhaseError := u64_beq_false ‹_›
-    have hneC : r.g.phase ≠ gPhaseCheck := u64_beq_false ‹_›
-    exact ⟨[], by simp, fun _ => Or.inr (Or.inr ⟨hneE, hneC, Or.inr ⟨rfl, rfl⟩⟩)⟩
+    simp only [checkTrailer.Post, UInt64.ofNat_toNat] at hct
+    exact
+      ⟨ev3 ++ ev4, by simp [hev4, hev3],
+        finishStep_check_lt_vc (u64_beq_true ‹_›) ‹_› hct (by simpa [finish.Post] using hex4)⟩
+  · obtain ⟨ev3, hev3, hct⟩ := ‹∃ ev, _ ∧ checkTrailer.Post _ _ _ _ ev _›
+    simp only [checkTrailer.Post, UInt64.ofNat_toNat] at hct
+    exact ⟨ev3, hev3, finishStep_check_ge_vc (u64_beq_true ‹_›) ‹_› hct⟩
+  · obtain ⟨ev4, hev4, _⟩ := ‹∃ ev, _ ∧ finish.Post 1 _ _ ev _›
+    exact
+      ⟨ev4, hev4, fun _ =>
+        .eofStuck (u64_beq_false ‹_›) (u64_beq_false ‹_›) ‹r.g.pos.eof = true›
+          (congrArg UInt64.toNat (u64_beq_true ‹(hi == lo) = true›))
+          (congrArg UInt64.toNat (u64_beq_true ‹(r.g.pos.inPos == before) = true›))⟩
+  all_goals exact ⟨[], by simp, fun _ => .stay (u64_beq_false ‹_›) (u64_beq_false ‹_›) rfl rfl⟩
+
+/-- Arguments passed to `finishStep` for `finishStep_core_triple`. This is data. -/
+private structure FinishStepCall where
+  /-- root state -/
+  root : GunzipRoot
+  /-- output start offset -/
+  lo : UInt64
+  /-- output end offset -/
+  hi : UInt64
+  /-- input offset before `readMember` -/
+  before : UInt64
 
 open Std.WP in
 private theorem finishStep_core_triple {ctx : Core.Ctx}
@@ -1292,28 +1443,288 @@ private theorem finishStep_core_triple {ctx : Core.Ctx}
       finishStep.coreSpec.Holds ctx.width
         (ctx.env
           "_private.Millipede.Examples.Gzip.GzipTool.0.Millipede.Examples.Deflate.finishStep"))
-    (r : GunzipRoot) (args : UInt64 × UInt64 × UInt64) (w : World) :
+    (arg : FinishStepCall) (w : World) :
     Std.WP.Triple
       (Effect.call ctx
         (.fn "_private.Millipede.Examples.Gzip.GzipTool.0.Millipede.Examples.Deflate.finishStep")
-        finishStep.sig [Data.toVal r, Data.toVal args.1, Data.toVal args.2.1, Data.toVal args.2.2] w
+        finishStep.sig
+        [Data.toVal arg.root, Data.toVal arg.lo, Data.toVal arg.hi, Data.toVal arg.before] w
         fun b : PUnit × GunzipRoot => (Data.toVal b.1, [Data.toVal b.2]))
       True
       (fun v =>
-        ∃ ev, v.2 = w ++ ev ∧ finishStep.Post r args.1 args.2.1 args.2.2 v.1.1 v.1.2 w ev ctx.width)
+        ∃ ev,
+          v.2 = w ++ ev ∧
+            finishStep.Post arg.root arg.lo arg.hi arg.before v.1.1 v.1.2 w ev ctx.width)
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : GunzipRoot × UInt64 × UInt64 × UInt64 =>
-      [Data.toVal x.1, Data.toVal x.2.1, Data.toVal x.2.2.1, Data.toVal x.2.2.2]) hspec
+      match x with
+      | (r, (lo, (hi, before))) => [Data.toVal r, Data.toVal lo, Data.toVal hi, Data.toVal before])
+      hspec
       (fun _ _ h => by
         simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
         exact Prod.ext (Subsingleton.elim _ _) h.2)
-      (r, args) w)
+      (arg.root, arg.lo, arg.hi, arg.before) w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, finishStep.sig,
           Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true]⟩)
     (fun _ h => h)
+
+private theorem gunzipStep_pos_bounds {st_in inbuf1 p0 p1 r1 r2 lo ev2}
+    (h1len : st_in.inLen.toNat ≤ 65536) (hhi_le : r1.g.pos.outPos.toNat ≤ 98304)
+    (hrm : ReadMemberPostOf st_in r1.g.snap inbuf1 r1.win p0 p1) (hso : StepOutPost r1 r2 lo ev2) :
+    r2.g.pos.inPos.toNat ≤ r2.g.pos.inLen.toNat ∧ r2.g.pos.inLen.toNat ≤ 65536 := by
+  have hwm_self :
+    WindowMatches (r1.win.toList.take r1.g.pos.outPos.toNat) r1.g.pos.outPos.toNat r1.win :=
+    ⟨by simp [List.length_take, Vector.length_toList, hhi_le],
+      Or.inl (by simp [List.length_take, Vector.length_toList, hhi_le]), by
+      simp [List.length_take, Vector.length_toList, hhi_le]⟩
+  have hslide_p := hso.slide (r1.win.toList.take r1.g.pos.outPos.toNat) hwm_self
+  have hlen1 := hrm.inLen
+  have hpos1 := hrm.inPosLe
+  dsimp only [Gunzip.snap] at hlen1 hpos1
+  exact
+    ⟨by
+      rw [hslide_p.inPos, hslide_p.inLen]
+      exact hpos1, by
+      rw [hslide_p.inLen, hlen1]
+      exact h1len⟩
+
+private theorem gunzipStep_nextMember_vc
+    {r r2 r3 inbuf1 pos1 g1 win1 ev1 ev2 ev3 nr1 nr2 p0 p1 pastMember prefixOut curOut w}
+    (hctx :
+      (⟨(GunzipRoot.g r).snap, ({ GunzipRoot.g r with pos := pos1 }).snap, (Gunzip.snap g1),
+            GunzipRoot.inbuf r, inbuf1, GunzipRoot.win r, win1, GunzipRoot.crc r, GunzipRoot.crc r2,
+            GunzipRoot.size r, GunzipRoot.size r2, w, ev1, ev2, nr1,
+            WindowSlice win1 (Positions.outPos pos1).toNat (Gunzip.pos g1).outPos.toNat, p0, p1,
+            pastMember, prefixOut, curOut⟩ :
+          GunzipStepCtx).Ok)
+    (hso :
+      StepOutPost
+        { (r : GunzipRoot) with
+          inbuf := inbuf1, win := win1, g := g1 }
+        r2 pos1.outPos.toNat ev2)
+    (hchk2 : r2.g.phase = gPhaseCheck) (hn : TrailerMatches r2 ∧ CheckTrailerNext r2 r3 ev3 nr2) :
+    GunzipStateOk r3 (w ++ (ev1 ++ ev2 ++ ev3)) := by
+  let c : GunzipStepCtx :=
+    ⟨r.g.snap, ({ r.g with pos := pos1 }).snap, g1.snap, r.inbuf, inbuf1, r.win, win1, r.crc,
+      r2.crc, r.size, r2.size, w, ev1, ev2, nr1,
+      WindowSlice win1 pos1.outPos.toNat g1.pos.outPos.toNat, p0, p1, pastMember, prefixOut, curOut⟩
+  obtain ⟨hok, hnext⟩ := hn
+  have hchk1 : g1.phase = gPhaseCheck := hso.phase.symm.trans hchk2
+  have hne1 : g1.phase ≠ gPhaseError := by
+    rw [hchk1]
+    decide
+  have hsl := hso.slide p1.hist (memberStateInv_window hctx.hrm.minv hne1)
+  have hus_r2 : unseenBits r2.inbuf r2.g.snap = unseenBits inbuf1 g1.snap := by
+    simp [unseenBits, Gunzip.snap, hso.inbuf, hsl.inPos, hsl.inLen, hso.z]
+  have hle2' : r3.g.phase.toNat ≤ 2 := by
+    rw [hnext.phase]
+    decide
+  simp only [GunzipStateOk, hle2', ↓reduceIte]
+  simpa [List.append_assoc] using
+    gunzipRunning_step_continue c hctx
+      (.nextMember
+        ⟨hnext.pure, hchk1, by simpa [c, Gunzip.snap, TrailerMatches, hso.want] using hok.1, by
+          simpa [c, Gunzip.snap, TrailerMatches, hso.want] using hok.2, hnext.unseenNe, hnext.inLen,
+          hnext.inPos, hnext.phase, congrArg GzHeader.state hnext.head,
+          congrArg GzHeader.flg hnext.head, congrArg GzHeader.skip hnext.head, hnext.block,
+          hnext.codes, hnext.bits.trans (by simp [hso.z, c, Gunzip.snap]), hnext.outPos,
+          hnext.limit, fun tail => by simpa [c, hus_r2] using hnext.unseenEq tail⟩
+        hnext.crc hnext.size)
+
+private theorem gunzipStep_stay_vc
+    {r r2 inbuf1 pos1 g1 win1 ev1 ev2 nr1 p0 p1 pastMember prefixOut curOut w}
+    (hctx :
+      (⟨(GunzipRoot.g r).snap, ({ GunzipRoot.g r with pos := pos1 }).snap, (Gunzip.snap g1),
+            GunzipRoot.inbuf r, inbuf1, GunzipRoot.win r, win1, GunzipRoot.crc r, GunzipRoot.crc r2,
+            GunzipRoot.size r, GunzipRoot.size r2, w, ev1, ev2, nr1,
+            WindowSlice win1 (Positions.outPos pos1).toNat (Gunzip.pos g1).outPos.toNat, p0, p1,
+            pastMember, prefixOut, curOut⟩ :
+          GunzipStepCtx).Ok)
+    (hso :
+      StepOutPost
+        { (r : GunzipRoot) with
+          inbuf := inbuf1, win := win1, g := g1 }
+        r2 pos1.outPos.toNat ev2)
+    (hneE2 : r2.g.phase ≠ gPhaseError) (hneC2 : r2.g.phase ≠ gPhaseCheck) :
+    GunzipStateOk r2 (w ++ (ev1 ++ ev2 ++ [])) := by
+  let c : GunzipStepCtx :=
+    ⟨r.g.snap, ({ r.g with pos := pos1 }).snap, g1.snap, r.inbuf, inbuf1, r.win, win1, r.crc,
+      r2.crc, r.size, r2.size, w, ev1, ev2, nr1,
+      WindowSlice win1 pos1.outPos.toNat g1.pos.outPos.toNat, p0, p1, pastMember, prefixOut, curOut⟩
+  have hneE1 : g1.phase ≠ gPhaseError := fun e => hneE2 (hso.phase.trans e)
+  have hneC1 : g1.phase ≠ gPhaseCheck := fun e => hneC2 (hso.phase.trans e)
+  have hle2_1 : g1.phase.toNat ≤ 2 := phase_le_two_of_ne hctx.hrm.minv hneE1 hneC1
+  have hsl := hso.slide p1.hist (memberStateInv_window hctx.hrm.minv hneE1)
+  have hle2' : r2.g.phase.toNat ≤ 2 := by
+    rw [hso.phase]
+    exact hle2_1
+  simp only [GunzipStateOk, hle2', ↓reduceIte]
+  simpa [List.append_assoc] using
+    gunzipRunning_step_continue (st2 := r2.g.snap) (win2 := r2.win) c hctx
+      (.stayMember
+        ⟨hle2_1, hso.phase, congrArg GzHeader.state hso.head, congrArg GzHeader.flg hso.head,
+          congrArg GzHeader.skip hso.head, hso.z, hsl.inPos, hsl.inLen, hsl.eof,
+          congrArg Trailer.crc hso.want, congrArg Trailer.size hso.want, hsl.outPosLe, hsl.limit,
+          hso.inbuf, rfl, hsl.win⟩
+        rfl rfl)
+
+private theorem gunzipStateOk_exit {r : GunzipRoot} {w e1 e2 e3 e4 : List Event}
+    (hgt : ¬r.g.phase.toNat ≤ 2) (hx : GunzipTraceOk (w ++ e1 ++ e2 ++ e3 ++ e4)) :
+    GunzipStateOk r (w ++ (e1 ++ e2 ++ (e3 ++ e4))) := by
+  simp only [GunzipStateOk, hgt, ↓reduceIte]
+  simpa [List.append_assoc] using hx
+
+private theorem gunzipStep_dispatch_vc
+    {r r2 r3 inbuf1 pos1 g1 win1 ev1 ev2 ev3 nr1 p0 p1 pastMember prefixOut curOut w}
+    (hctx :
+      (⟨(GunzipRoot.g r).snap, ({ GunzipRoot.g r with pos := pos1 }).snap, (Gunzip.snap g1),
+            GunzipRoot.inbuf r, inbuf1, GunzipRoot.win r, win1, GunzipRoot.crc r, GunzipRoot.crc r2,
+            GunzipRoot.size r, GunzipRoot.size r2, w, ev1, ev2, nr1,
+            WindowSlice win1 (Positions.outPos pos1).toNat (Gunzip.pos g1).outPos.toNat, p0, p1,
+            pastMember, prefixOut, curOut⟩ :
+          GunzipStepCtx).Ok)
+    (hlim1 : pos1.limit = r.g.pos.limit ∧ pos1.outPos = r.g.pos.outPos)
+    (hso :
+      StepOutPost
+        { (r : GunzipRoot) with
+          inbuf := inbuf1, win := win1, g := g1 }
+        r2 pos1.outPos.toNat ev2)
+    (hfs : FinishStepOutcome r2 pos1.outPos.toNat g1.pos.outPos.toNat pos1.inPos.toNat r3 ev3) :
+    GunzipStateOk r3 (w ++ (ev1 ++ ev2 ++ ev3)) := by
+  let c : GunzipStepCtx :=
+    ⟨r.g.snap, ({ r.g with pos := pos1 }).snap, g1.snap, r.inbuf, inbuf1, r.win, win1, r.crc,
+      r2.crc, r.size, r2.size, w, ev1, ev2, nr1,
+      WindowSlice win1 pos1.outPos.toNat g1.pos.outPos.toNat, p0, p1, pastMember, prefixOut, curOut⟩
+  cases hfs with
+  | err herr2 herr' e3 e4 hev hpe3 hex4 =>
+    subst hev
+    exact
+      gunzipStateOk_exit (by simp [herr', gPhaseError])
+        (gunzipRunning_step_exit c hctx (.error hpe3 hex4 (hso.phase.symm.trans herr2)))
+  | badTrailer hchk2 hchk' e3 e4 hev hpe3 hex4
+    hbad =>
+    subst hev
+    exact
+      gunzipStateOk_exit (by simp [hchk', gPhaseCheck])
+        (gunzipRunning_step_exit c hctx
+          (.badTrailer hpe3 hex4 (hso.phase.symm.trans hchk2)
+            (by simpa [c, Gunzip.snap, TrailerMatches, hso.want] using hbad)))
+  | done hchk2 hchk' e3 e4 hev hpe3 hex4 hok hin2
+    hcnt2 =>
+    subst hev
+    have hchk1 : g1.phase = gPhaseCheck := hso.phase.symm.trans hchk2
+    have hne1 : g1.phase ≠ gPhaseError := by
+      rw [hchk1]
+      decide
+    have hsl := hso.slide p1.hist (memberStateInv_window hctx.hrm.minv hne1)
+    exact
+      gunzipStateOk_exit (by simp [hchk', gPhaseCheck])
+        (gunzipRunning_step_exit c hctx
+          (.done hpe3 hex4 hchk1 (by simpa [c, Gunzip.snap, TrailerMatches, hso.want] using hok.1)
+            (by simpa [c, Gunzip.snap, TrailerMatches, hso.want] using hok.2)
+            (by simpa [c, Gunzip.snap, hsl.inPos, hsl.inLen] using hin2)
+            (by simpa [c, Gunzip.snap, hso.z] using hcnt2)))
+  | nextMember hchk2 hok nr2 hnext => exact gunzipStep_nextMember_vc hctx hso hchk2 ⟨hok, hnext⟩
+  | eofStuck hneE2 hneC2 heof2 hhi_lo
+    _ =>
+    have hneE1 : g1.phase ≠ gPhaseError := fun e => hneE2 (hso.phase.trans e)
+    have hle2_1 : g1.phase.toNat ≤ 2 :=
+      phase_le_two_of_ne hctx.hrm.minv hneE1 (fun e => hneC2 (hso.phase.trans e))
+    have hsl := hso.slide p1.hist (memberStateInv_window hctx.hrm.minv hneE1)
+    exfalso
+    exact
+      gunzipStep_eof_stopped_absurd hctx.hrm
+        ⟨by
+          dsimp only [Gunzip.snap]
+          rw [hlim1.1, hlim1.2]
+          exact hctx.hr.limit, by simpa [Gunzip.snap, hsl.eof] using heof2,
+          UInt64.toNat_inj.mp hhi_lo, hle2_1⟩
+  | stay hneE2 hneC2 hr3 hev =>
+    subst hr3
+    subst hev
+    exact gunzipStep_stay_vc hctx hso hneE2 hneC2
+
+/-- Combined postconditions of the four sub-calls inside `gunzipStep`.
+This is proof-only evidence. -/
+private structure GunzipStepCalls (r r2 r3 : GunzipRoot) (inbuf1 : Arr UInt8 65536)
+    (pos1 : Positions) (g1 : Gunzip) (win1 : Arr UInt8 98304) (w : World) (ev1 ev2 ev3 : List Event)
+    (width : Core.Width) : Prop where
+  /-- `fillInput` postcondition -/
+  fi : fillInput.Post r.inbuf r.g.pos () inbuf1 pos1 w ev1 width
+  /-- `readMember` postcondition -/
+  rm : readMember.Post { r.g with pos := pos1 } inbuf1 r.win () g1 win1
+  /-- `stepOut` postcondition -/
+  so :
+    stepOut.Post
+      { r with
+        inbuf := inbuf1, win := win1, g := g1 }
+      pos1.outPos () r2 (w ++ ev1) ev2 width
+  /-- `finishStep` postcondition -/
+  fs : finishStep.Post r2 pos1.outPos g1.pos.outPos pos1.inPos () r3 (w ++ ev1 ++ ev2) ev3 width
+
+private theorem gunzipStep_active_vc {r r2 r3 inbuf1 pos1 g1 win1 w ev1 ev2 ev3 width}
+    (hple2 : r.g.phase.toNat ≤ 2)
+    (hc : GunzipStepCalls r r2 r3 inbuf1 pos1 g1 win1 w ev1 ev2 ev3 width)
+    (hst : GunzipStateOk r w) : GunzipStateOk r3 (w ++ (ev1 ++ ev2 ++ ev3)) := by
+  have hr : GunzipRunning r.g.snap r.inbuf r.win r.crc r.size w := by
+    simpa [GunzipStateOk, hple2] using hst
+  obtain ⟨pastMember, prefixOut, hrest0⟩ := hr.atState
+  obtain ⟨curOut, p0, hpast⟩ := hrest0
+  obtain ⟨nr1, hpe1, hfi_r1⟩ := hc.fi ⟨hr.inPos, hr.inLen⟩
+  obtain ⟨h1len, h1pos, hfi_r2⟩ := hfi_r1
+  obtain ⟨_, h1out, hfi_r3⟩ := hfi_r2
+  obtain ⟨h1lim, h1sl⟩ := hfi_r3
+  have hsame : SameNonInput r.g.snap ({ r.g with pos := pos1 }).snap :=
+    ⟨rfl, rfl, rfl, rfl, rfl, h1out, h1lim, rfl, rfl⟩
+  have hus1 :
+    unseenBits inbuf1 ({ r.g with pos := pos1 }).snap =
+      unseenBits r.inbuf r.g.snap ++ Spec.bitsOf nr1 := by
+    simp only [unseenBits, Gunzip.snap, h1sl]
+    exact stream_append_bitsOf _ _ _
+  have hlim_le : pos1.limit.toNat ≤ 98304 := by
+    have := hr.outPos
+    have := hr.limit
+    dsimp only [Gunzip.snap] at *
+    rw [h1lim]
+    omega
+  have hout_le_lim : pos1.outPos.toNat ≤ pos1.limit.toNat := by
+    have := hr.limit
+    dsimp only [Gunzip.snap] at *
+    rw [h1out, h1lim]
+    omega
+  obtain ⟨p1, hrm⟩ :=
+    hc.rm h1len h1pos hlim_le hout_le_lim hr.phaseLe p0
+      (memberStateInv_sameNonInput hsame hpast.minv)
+  have hso_pre :
+    pos1.outPos.toNat ≤ g1.pos.outPos.toNat ∧
+      g1.pos.outPos.toNat ≤ 98304 ∧ g1.pos.outPos.toNat - pos1.outPos.toNat ≤ 65536 :=
+    ⟨hrm.outPosGe, by
+      have h1 := hrm.outPosLe
+      have h2 := hrm.limit
+      dsimp only [Gunzip.snap] at h1 h2
+      rw [h2] at h1
+      omega, by
+      have h1 := hrm.outPosLe
+      have h2 := hrm.limit
+      have h3 := hr.limit
+      dsimp only [Gunzip.snap] at h1 h2 h3
+      rw [h2, h1lim] at h1
+      rw [h1out]
+      omega⟩
+  have hso := hc.so hso_pre
+  have hpos_r2 :=
+    gunzipStep_pos_bounds (r1 :=
+      { r with
+        inbuf := inbuf1, win := win1, g := g1 })
+      h1len hso_pre.2.1 hrm hso
+  exact
+    gunzipStep_dispatch_vc
+      ⟨hr, hpast, hsame, h1len, hus1, hpe1, hrm, hso.pure, fun _ => rfl, fun _ => hso.crc, fun _ =>
+        hso.size⟩
+      ⟨h1lim, h1out⟩ hso (hc.fs hpos_r2)
 
 set_option mp.autoProve false in
 public mp def gunzipStep (r : &mut GunzipRoot) ensures
@@ -1352,14 +1763,11 @@ mp prove gunzipStep by
         True
         (fun v => ∃ ev, v.2 = w ++ ev ∧ finishStep.Post r lo hi before v.1.1 v.1.2 w ev ctx.width)
         Lean.Order.bot :=
-    fun r lo hi before w => hfin r (lo, hi, before) w
+    fun r lo hi before w => hfin ⟨r, lo, hi, before⟩ w
   mp_vcgen [hfill, hstep, hfin', Spec.bind_ite]
   all_goals try exact trivial
-  · -- phase > phaseTrailer -> no-op
-    refine ⟨[], by simp, fun hst => ?_⟩
-    simpa [List.append_nil] using hst
-  · -- phase ≤ phaseTrailer -> fillInput, readMember, stepOut, finishStep
-    rename_i _u1 inbuf1 pos1 _w1 _hfi_ex _u2 g1 win1 _u3 r2 _w2 _hso_ex _u4 r3 _w3 _hfs_ex
+  · refine ⟨[], by simp, fun hst => by simpa [List.append_nil] using hst⟩
+  · rename_i _u1 inbuf1 pos1 _w1 _hfi_ex _u2 g1 win1 _u3 r2 _w2 _hso_ex _u4 r3 _w3 _hfs_ex
     obtain ⟨ev1, hev1, hfi⟩ := _hfi_ex
     obtain ⟨ev2, hev2, hso⟩ := _hso_ex
     obtain ⟨ev3, hev3, hfs⟩ := _hfs_ex
@@ -1368,157 +1776,9 @@ mp prove gunzipStep by
       have hnot : ¬(2 < r.g.phase.toNat) := by
         simpa [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] using h_else
       omega
-    have hr : GunzipRunning r.g.snap r.inbuf r.win r.crc r.size w := by
-      simpa [GunzipStateOk, hple2] using hst
-    obtain ⟨pastMember, prefixOut, curOut, p0, hpast⟩ := hr.atState
-    obtain ⟨nr1, hpe1, h1len, h1pos, h1pos0, h1out, h1lim, h1sl⟩ := hfi ⟨hr.inPos, hr.inLen⟩
-    have hsame : SameNonInput r.g.snap ({ r.g with pos := pos1 }).snap :=
-      ⟨rfl, rfl, rfl, rfl, rfl, h1out, h1lim, rfl, rfl⟩
-    have hus1 :
-      unseenBits inbuf1 ({ r.g with pos := pos1 }).snap =
-        unseenBits r.inbuf r.g.snap ++ Spec.bitsOf nr1 := by
-      simp only [unseenBits, Gunzip.snap, h1sl]
-      exact stream_append_bitsOf _ _ _
-    have hminv_in := memberStateInv_sameNonInput hsame hpast.minv
-    have hlim_le : pos1.limit.toNat ≤ 98304 := by
-      have h1 := hr.outPos
-      have h2 := hr.limit
-      dsimp only [Gunzip.snap] at h1 h2
-      rw [h1lim]
-      omega
-    have hout_le_lim : pos1.outPos.toNat ≤ pos1.limit.toNat := by
-      have h2 := hr.limit
-      dsimp only [Gunzip.snap] at h2
-      rw [h1out, h1lim]
-      omega
-    obtain ⟨p1, hrm⟩ := h_readMember h1len h1pos hlim_le hout_le_lim hr.phaseLe p0 hminv_in
-    have hso_pre :
-      pos1.outPos.toNat ≤ g1.pos.outPos.toNat ∧
-        g1.pos.outPos.toNat ≤ 98304 ∧ g1.pos.outPos.toNat - pos1.outPos.toNat ≤ 65536 :=
-      ⟨hrm.outPosGe, by
-        have h1 := hrm.outPosLe
-        have h2 := hrm.limit
-        dsimp only [Gunzip.snap] at h1 h2
-        rw [h2] at h1
-        omega, by
-        have h1 := hrm.outPosLe
-        have h2 := hrm.limit
-        have h3 := hr.limit
-        dsimp only [Gunzip.snap] at h1 h2 h3
-        rw [h2, h1lim] at h1
-        rw [h1out]
-        omega⟩
-    obtain ⟨hph2, hhd2, hz2, hw2, hib2, hslide2, hpe2, hcrc2, hsz2⟩ := hso hso_pre
-    let hstepCtx : GunzipStepCtx :=
-      ⟨r.g.snap, ({ r.g with pos := pos1 }).snap, g1.snap, r.inbuf, inbuf1, r.win, win1, r.crc,
-        r2.crc, r.size, r2.size, w, ev1, ev2, nr1,
-        WindowSlice win1 pos1.outPos.toNat g1.pos.outPos.toNat, p0, p1, pastMember, prefixOut,
-        curOut⟩
-    have hctxOk : hstepCtx.Ok :=
-      ⟨hr, hpast, hsame, h1len, hus1, hpe1, hrm, hpe2, fun _ => rfl, fun _ => hcrc2, fun _ => hsz2⟩
-    have hpos_r2 : r2.g.pos.inPos.toNat ≤ r2.g.pos.inLen.toNat ∧ r2.g.pos.inLen.toNat ≤ 65536 := by
-      have hhi_le := hso_pre.2.1
-      have hwm_self :
-        WindowMatches (win1.toList.take g1.pos.outPos.toNat) g1.pos.outPos.toNat win1 :=
-        ⟨by simp [List.length_take, Vector.length_toList, hhi_le],
-          Or.inl (by simp [List.length_take, Vector.length_toList, hhi_le]), by
-          simp [List.length_take, Vector.length_toList, hhi_le]⟩
-      have hslide_p := hslide2 (win1.toList.take g1.pos.outPos.toNat) hwm_self
-      have hlen1 := hrm.inLen
-      have hpos1 := hrm.inPosLe
-      dsimp only [Gunzip.snap] at hlen1 hpos1
-      exact
-        ⟨by
-          rw [hslide_p.2.2.2.1, hslide_p.2.2.2.2.1]
-          exact hpos1, by
-          rw [hslide_p.2.2.2.2.1]
-          dsimp only
-          rw [hlen1]
-          exact h1len⟩
-    rcases hfs hpos_r2 with ⟨herr2, herr', e3, e4, rfl, hpe3, hex4⟩ | ⟨hchk2, hchk_arm⟩ |
-      ⟨hneE2, hneC2, hstay_arm⟩
-    · -- phaseError -> exit 1
-      have herr1 : g1.phase = gPhaseError := hph2.symm.trans herr2
-      have hgt : ¬(r3.g.phase.toNat ≤ 2) := by
-        rw [herr']
-        decide
-      simp only [GunzipStateOk, hgt, ↓reduceIte]
-      simpa [List.append_assoc] using
-        gunzipRunning_step_exit hstepCtx hctxOk (.error hpe3 hex4 herr1)
-    · have hchk1 : g1.phase = gPhaseCheck := hph2.symm.trans hchk2
-      rcases hchk_arm with ⟨hchk', e3, e4, rfl, hpe3, hex4, hbad⟩ |
-        ⟨hchk', e3, e4, rfl, hpe3, hex4, hok, hin2, hcnt2⟩ | ⟨hok, nr2, hnext⟩
-      · -- bad trailer -> exit 2
-        have hgt : ¬(r3.g.phase.toNat ≤ 2) := by
-          rw [hchk']
-          decide
-        simp only [GunzipStateOk, hgt, ↓reduceIte]
-        simpa [List.append_assoc] using
-          gunzipRunning_step_exit hstepCtx hctxOk
-            (.badTrailer hpe3 hex4 hchk1
-              (by simpa [hstepCtx, Gunzip.snap, TrailerMatches, hw2] using hbad))
-      · -- valid trailer at EOF -> exit 0
-        have hgt : ¬(r3.g.phase.toNat ≤ 2) := by
-          rw [hchk']
-          decide
-        have hne1 : g1.phase ≠ gPhaseError := by
-          rw [hchk1]
-          decide
-        have hsl := hslide2 p1.hist (memberStateInv_window hrm.minv hne1)
-        simp only [GunzipStateOk, hgt, ↓reduceIte]
-        simpa [List.append_assoc] using
-          gunzipRunning_step_exit hstepCtx hctxOk
-            (.done hpe3 hex4 hchk1
-              (by simpa [hstepCtx, Gunzip.snap, TrailerMatches, hw2] using hok.1)
-              (by simpa [hstepCtx, Gunzip.snap, TrailerMatches, hw2] using hok.2)
-              (by simpa [hstepCtx, Gunzip.snap, hsl.2.2.2.1, hsl.2.2.2.2.1] using hin2)
-              (by simpa [hstepCtx, Gunzip.snap, hz2] using hcnt2))
-      · -- valid trailer with more input -> continue nextMember
-        have hne1 : g1.phase ≠ gPhaseError := by
-          rw [hchk1]
-          decide
-        have hsl := hslide2 p1.hist (memberStateInv_window hrm.minv hne1)
-        have hus_r2 : unseenBits r2.inbuf r2.g.snap = unseenBits inbuf1 g1.snap := by
-          simp [unseenBits, Gunzip.snap, hib2, hsl.2.2.2.1, hsl.2.2.2.2.1, hz2]
-        have hle2' : r3.g.phase.toNat ≤ 2 := by
-          rw [hnext.phase]
-          decide
-        simp only [GunzipStateOk, hle2', ↓reduceIte]
-        simpa [List.append_assoc] using
-          gunzipRunning_step_continue hstepCtx hctxOk
-            (.nextMember
-              ⟨hnext.pure, hchk1, by simpa [hstepCtx, Gunzip.snap, TrailerMatches, hw2] using hok.1,
-                by simpa [hstepCtx, Gunzip.snap, TrailerMatches, hw2] using hok.2, hnext.unseenNe,
-                hnext.inLen, hnext.inPos, hnext.phase, congrArg GzHeader.state hnext.head,
-                congrArg GzHeader.flg hnext.head, congrArg GzHeader.skip hnext.head, hnext.block,
-                hnext.codes, hnext.bits.trans (by simp [hz2, hstepCtx, Gunzip.snap]), hnext.outPos,
-                hnext.limit, fun tail => by simpa [hstepCtx, hus_r2] using hnext.unseenEq tail⟩
-              hnext.crc hnext.size)
-    · have hneE1 : g1.phase ≠ gPhaseError := fun e => hneE2 (hph2.trans e)
-      have hneC1 : g1.phase ≠ gPhaseCheck := fun e => hneC2 (hph2.trans e)
-      have hle2_1 : g1.phase.toNat ≤ 2 := phase_le_two_of_ne hrm.minv hneE1 hneC1
-      have hsl := hslide2 p1.hist (memberStateInv_window hrm.minv hneE1)
-      rcases hstay_arm with ⟨heof2, hhi_lo, _⟩ | ⟨rfl, rfl⟩
-      · exfalso
-        exact
-          gunzipStep_eof_stopped_absurd hrm
-            ⟨by
-              dsimp only [Gunzip.snap]
-              rw [h1lim, h1out]
-              exact hr.limit, by simpa [Gunzip.snap, hsl.2.2.2.2.2] using heof2,
-              UInt64.toNat_inj.mp hhi_lo, hle2_1⟩
-      · have hle2' : r3.g.phase.toNat ≤ 2 := by
-          rw [hph2]
-          exact hle2_1
-        simp only [GunzipStateOk, hle2', ↓reduceIte]
-        simpa [List.append_assoc] using
-          gunzipRunning_step_continue (st2 := r3.g.snap) (win2 := r3.win) hstepCtx hctxOk
-            (.stayMember
-              ⟨hle2_1, hph2, congrArg GzHeader.state hhd2, congrArg GzHeader.flg hhd2,
-                congrArg GzHeader.skip hhd2, hz2, hsl.2.2.2.1, hsl.2.2.2.2.1, hsl.2.2.2.2.2,
-                congrArg Trailer.crc hw2, congrArg Trailer.size hw2, hsl.2.1, hsl.2.2.1, hib2, rfl,
-                hsl.1⟩
-              rfl rfl)
+    rw [hev1] at hso
+    rw [hev2, hev1] at hfs
+    exact gunzipStep_active_vc hple2 ⟨hfi, h_readMember, hso, hfs⟩ hst
 
 mp program gunzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Lib.BitReader, Millipede.Lib.Crc32, Millipede.Examples.Lz4.Lz4Encode,
@@ -1566,9 +1826,10 @@ public structure ReactorRun (entry : ProgramEntry) (initSpec stepSpec : Core.Spe
       start stackPointer stackTop stackBound stepBound
   /-- program sources meet their obligations -/
   obligations : SourceObligations toolchain meaning entry specs
-  /-- reactor init and step contracts match `initSpec` and `stepSpec` -/
-  contracts :
-    specs.contracts entry.init = initSpec.contract ∧ specs.contracts entry.step = stepSpec.contract
+  /-- reactor init contract matches `initSpec` -/
+  initContract : specs.contracts entry.init = initSpec.contract
+  /-- reactor step contract matches `stepSpec` -/
+  stepContract : specs.contracts entry.step = stepSpec.contract
   /-- oracle meets assumed environment properties -/
   meets : OracleMeets oracle assumed
   /-- reactor starts cleanly at `sourceStart` -/
@@ -1584,8 +1845,8 @@ public theorem gunzip_decodes
     (run : ReactorRun gunzip gunzipInit.coreSpec gunzipStep.coreSpec gunzip.Assumed) :
     ∀ trace, run.machine.PrefixTraces run.start trace → GunzipTraceOk trace :=
   Io.Reactor.prefixInvariant (init := ⟨gunzipInit.Pre, gunzipInit.Post⟩) (step :=
-    ⟨gunzipStep.Pre, gunzipStep.Post⟩) run.holds run.obligations run.contracts run.meets run.starts
-    gunzip_traceObligations
+    ⟨gunzipStep.Pre, gunzipStep.Post⟩) run.holds run.obligations
+    ⟨run.initContract, run.stepContract⟩ run.meets run.starts gunzip_traceObligations
     ⟨gunzipTraceOk_prefixClosed, gunzipTraceOk_nil, fun r t (h : gunzip.TraceInvariant r t) => by
       dsimp only [gunzip.TraceInvariant] at h
       unfold GunzipStateOk at h
@@ -1615,8 +1876,7 @@ public structure GzipRoot where
   done : Bool
   deriving Data
 
-/-- Pure semantic model of `GzipRoot`, hiding the 64–80 KiB scratch arrays (`raw`, `packed`,
-`hashes`). This is data. -/
+/-- Pure semantic model of `GzipRoot`, hiding the 64–80 KiB scratch arrays. This is data. -/
 public structure GzipModel where
   /-- the compressor's tables -/
   tabs : Tables
@@ -1630,7 +1890,7 @@ public structure GzipModel where
   done : Bool
 
 /-- Project `GzipRoot` onto its pure semantic model `GzipModel`, hiding the 64–80 KiB scratch
-arrays (`raw`, `packed`, `hashes`). -/
+arrays. -/
 @[expose]
 public def GzipRoot.model (r : GzipRoot) : GzipModel :=
   ⟨r.tabs, r.bits, r.crc, r.size, r.done⟩
@@ -2028,8 +2288,8 @@ public theorem gzip_encodes
     (run : ReactorRun gzip gzipInit.coreSpec gzipStep.coreSpec gzip.Assumed) :
     ∀ trace, run.machine.PrefixTraces run.start trace → GzipTraceOk trace :=
   Io.Reactor.prefixInvariant (init := ⟨gzipInit.Pre, gzipInit.Post⟩) (step :=
-    ⟨gzipStep.Pre, gzipStep.Post⟩) run.holds run.obligations run.contracts run.meets run.starts
-    gzip_traceObligations
+    ⟨gzipStep.Pre, gzipStep.Post⟩) run.holds run.obligations ⟨run.initContract, run.stepContract⟩
+    run.meets run.starts gzip_traceObligations
     ⟨gzipTraceOk_prefixClosed, gzipTraceOk_nil, fun r t (h : gzip.TraceInvariant r t) => by
       dsimp only [gzip.TraceInvariant, GzipModel.StateOk, GzipRoot.model] at h
       cases hd : r.done <;> unfold GzipStateOk at h <;> rw [hd] at h

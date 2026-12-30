@@ -117,10 +117,11 @@ def BitAppends (s : BitState) (wend : Nat) (bits : List Bool) (s' : BitState) : 
       s'.ok ∧ s'.pos = s.pos + (s.count + bits.length) / 8)
 
 /-- The states and end of an append may be restated as equal ones. -/
-theorem BitAppends.congr {s t s' t' : BitState} {wend wend' : Nat} {bits : List Bool}
-    (h : BitAppends s wend bits s') (heq : s = t ∧ wend = wend' ∧ s' = t') :
-    BitAppends t wend' bits t' := by
-  rcases heq with ⟨rfl, rfl, rfl⟩
+theorem BitAppends.congr {s t s' t' wend wend' bits} (h : BitAppends s wend bits s') (hs : s = t)
+    (hwend : wend = wend') (hs' : s' = t') : BitAppends t wend' bits t' := by
+  subst hs
+  subst hwend
+  subst hs'
   exact h
 
 /-- Extract `ok` and `pos` from a `BitAppends` whose bit length fits below `wend`. -/
@@ -183,9 +184,18 @@ theorem BitAppends.put {s s' : BitState} {wend v n : Nat} (hcount : s'.count = (
     show 8 * bytes.length + s'.count = s.count + n by omega, hv, numBits_add_mul _ hs, numBits_mod,
     List.append_assoc]
 
+/-- Flush reset properties: the input bit count is under a byte and the flushed state holds
+no pending bits. This is proof-only evidence. -/
+structure FlushReset (s s' : BitState) : Prop where
+  /-- the input bit buffer holds fewer than 8 bits -/
+  countLt : s.count < 8
+  /-- the flushed bit buffer value is 0 -/
+  bitsZero : s'.bits = 0
+  /-- the flushed bit buffer count is 0 -/
+  countZero : s'.count = 0
+
 /-- The contract of `BitOut.flush` is an append of the zeros that pad the bits held to a byte. -/
-theorem BitAppends.flush {s s' : BitState} {wend : Nat}
-    (hc : s.count < 8 ∧ s'.bits = 0 ∧ s'.count = 0)
+theorem BitAppends.flush {s s' : BitState} {wend : Nat} (hc : FlushReset s s')
     (hval :
       s.bits < 2 ^ s.count →
         (s'.ok →
@@ -195,7 +205,9 @@ theorem BitAppends.flush {s s' : BitState} {wend : Nat}
                 bytes.length = (s.count + 7) / 8 ∧ leValue bytes = s.bits))
     (hroom : s.ok → s.pos + (s.count + 7) / 8 ≤ wend → s'.ok ∧ s'.pos = s.pos + (s.count + 7) / 8) :
     BitAppends s wend (List.replicate ((8 - s.count) % 8) false) s' := by
-  obtain ⟨hcSmall, hbits, hcount⟩ := hc
+  have hcSmall := hc.countLt
+  have hbits := hc.bitsZero
+  have hcount := hc.countZero
   have hpad : s.count + (8 - s.count) % 8 = 8 * ((s.count + 7) / 8) := by omega
   refine
     ⟨fun hs => ⟨by simp [hbits, hcount], fun hok => ?_⟩, by
@@ -321,17 +333,43 @@ theorem BitAppends.ofFlush (bw : BitWriteWin) {ok ok' : Bool} {o o' : BitOut} {u
         o.count.toNat⟩
       bw.win.hi (List.replicate ((8 - o.count.toNat) % 8) false)
       ⟨ok', Millipede.written (bw.dst.toList.map UInt8.toNat) bw.win'.lo, bw.win'.lo, o'.bits.toNat,
-        o'.count.toNat⟩ :=
-  BitAppends.flush ⟨o.small, h.2.1, h.2.2.1⟩ h.1 h.2.2.2.1
+        o'.count.toNat⟩ := by
+  obtain ⟨hval, hb', hrest⟩ := h
+  obtain ⟨hc', hroom, -⟩ := hrest
+  exact BitAppends.flush ⟨o.small, hb', hc'⟩ hval hroom
+
+/-- Extract the preserved window upper bound from `BitOut.put.Post`. -/
+theorem BitOut.put_win_hi {src dst w w' ok ok' o o' v n u}
+    (h : BitOut.put.Post src w ok o v n u dst w' ok' o') : w'.hi = w.hi := by
+  obtain ⟨-, -, hrest⟩ := h
+  exact hrest.2
+
+/-- Extract the preserved window upper bound from `BitOut.flush.Post`. -/
+theorem BitOut.flush_win_hi {src dst w w' ok ok' o o' u}
+    (h : BitOut.flush.Post src w ok o u dst w' ok' o') : w'.hi = w.hi := by
+  obtain ⟨-, -, hrest⟩ := h
+  exact hrest.2.2
+
+/-- Both bit states hold zero pending bits. This is proof-only evidence. -/
+structure EmptyBits (s s' : BitState) : Prop where
+  /-- source bit accumulator is 0 -/
+  bits : s.bits = 0
+  /-- source bit count is 0 -/
+  count : s.count = 0
+  /-- destination bit accumulator is 0 -/
+  bits' : s'.bits = 0
+  /-- destination bit count is 0 -/
+  count' : s'.count = 0
 
 /-- Writing whole bytes when no partial byte is held appends their bits. -/
 theorem BitAppends.ofBytes {s s' : BitState} {wend : Nat} {bytes : List UInt8}
-    (hempty : s.bits = 0 ∧ s.count = 0 ∧ s'.bits = 0 ∧ s'.count = 0)
-    (hout : s'.ok → s.ok ∧ s'.out = s.out ++ bytes.map UInt8.toNat)
+    (hempty : EmptyBits s s') (hout : s'.ok → s.ok ∧ s'.out = s.out ++ bytes.map UInt8.toNat)
     (hroom : s.ok → s.pos + bytes.length ≤ wend → s'.ok ∧ s'.pos = s.pos + bytes.length) :
     BitAppends s wend (bitsOf bytes) s' := by
-  obtain ⟨hb, hc, hrest⟩ := hempty
-  obtain ⟨hb', hc'⟩ := hrest
+  have hb := hempty.bits
+  have hc := hempty.count
+  have hb' := hempty.bits'
+  have hc' := hempty.count'
   refine ⟨fun _ => ⟨by simp [hb', hc'], fun hok => ?_⟩, ?_, ?_⟩
   · obtain ⟨hok0, hw⟩ := hout hok
     refine ⟨hok0, bytes.map UInt8.toNat, hw, ?_⟩
@@ -426,8 +464,10 @@ theorem fixedLitLen_le9 (sym : Nat) : Spec.fixedLitLength sym ≤ 9 := by
   repeat' split
   all_goals omega
 
-theorem win_inside_all {lo hi : Nat} {w : Window lo hi} : w.lo ≤ w.hi ∧ w.hi ≤ hi ∧ hi ≤ sizeMax :=
-  ⟨w.inside.2.1, w.inside.2.2.1, w.inside.2.2.2⟩
+theorem win_inside_all {lo hi : Nat} {w : Window lo hi} :
+    w.lo ≤ w.hi ∧ w.hi ≤ hi ∧ hi ≤ sizeMax := by
+  obtain ⟨-, h1, hrest⟩ := w.inside
+  exact ⟨h1, hrest⟩
 
 theorem win_repack {lo₁ hi₁ lo₂ hi₂ : Nat} (w₁ : Window lo₁ hi₁) (w₂ : Window lo₂ hi₂)
     (hlo : w₂.lo ≤ lo₁) (hhi : hi₁ ≤ w₂.hi) :
@@ -546,9 +586,11 @@ theorem win_inside_of_len {lo m n : Nat} (w : Window lo m) (hm : m = n) :
 
 theorem win_inside_step_of {lo hi lo₀ n : Nat} (w : Window lo hi)
     (h : lo₀ ≤ lo ∧ lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax) :
-    lo₀ ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ n ∧ n ≤ sizeMax :=
+    lo₀ ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ n ∧ n ≤ sizeMax := by
+  obtain ⟨hlo, hmid, hrest⟩ := h
+  obtain ⟨hhi, hmax⟩ := hrest
   have hw := w.inside
-  ⟨by omega, hw.2.1, by omega, h.2.2.2⟩
+  exact ⟨by omega, hw.2.1, by omega, hmax⟩
 
 theorem win_repack_sub {lo₀ hi₀ lo₁ hi₁ : Nat} {w₂ : Window lo₀ hi₀} (w₁ : Window lo₁ hi₁)
     (h : lo₁ = w₂.lo ∧ hi₁ = w₂.hi) :
@@ -617,19 +659,24 @@ theorem packPair_toNat {a b n64 : UInt64} {n m : Nat} (hn : n64.toNat = n) (ha :
       rw [hadd]
       exact hsum⟩
 
-theorem bitAppends_ofSticky {ok₁ ok₂ : Bool} {d₁ d₂ bytes : List UInt8} {pos₁ pos₂ hi₁ hi₂ : Nat}
-    {o : BitOut} (hzero : o.bits.toNat = 0 ∧ o.count.toNat = 0)
-    (h :
-      hi₂ = hi₁ ∧
-        (ok₂ = true →
-          ok₁ = true ∧
-            written (d₂.map UInt8.toNat) pos₂ =
-              written (d₁.map UInt8.toNat) pos₁ ++ bytes.map UInt8.toNat) ∧
-        (ok₁ = true → pos₁ + bytes.length ≤ hi₁ → ok₂ = true ∧ pos₂ = pos₁ + bytes.length)) :
+/-- Sticky byte-write postcondition inputs for `bitAppends_ofSticky`. This is proof-only evidence. -/
+structure StickyByteWrite (ok₁ ok₂ : Bool) (d₁ d₂ bytes : List UInt8) (pos₁ pos₂ hi₁ : Nat) :
+    Prop where
+  /-- when the write succeeds, the prior state succeeded and `bytes` were appended -/
+  onOk :
+    ok₂ = true →
+      ok₁ = true ∧
+        written (d₂.map UInt8.toNat) pos₂ =
+          written (d₁.map UInt8.toNat) pos₁ ++ bytes.map UInt8.toNat
+  /-- when the prior state succeeded and room remained, the write succeeds and advances `pos` -/
+  onRoom : ok₁ = true → pos₁ + bytes.length ≤ hi₁ → ok₂ = true ∧ pos₂ = pos₁ + bytes.length
+
+theorem bitAppends_ofSticky {ok₁ ok₂ d₁ d₂ bytes pos₁ pos₂ hi₁} {o : BitOut} (hb : o.bits.toNat = 0)
+    (hc : o.count.toNat = 0) (h : StickyByteWrite ok₁ ok₂ d₁ d₂ bytes pos₁ pos₂ hi₁) :
     BitAppends ⟨ok₁, written (d₁.map UInt8.toNat) pos₁, pos₁, o.bits.toNat, o.count.toNat⟩ hi₁
       (Spec.bitsOf bytes)
       ⟨ok₂, written (d₂.map UInt8.toNat) pos₂, pos₂, o.bits.toNat, o.count.toNat⟩ :=
-  BitAppends.ofBytes ⟨hzero.1, hzero.2, hzero.1, hzero.2⟩ h.2.1 h.2.2
+  BitAppends.ofBytes ⟨hb, hc, hb, hc⟩ h.onOk h.onRoom
 
 theorem bitAppends_bits_zero {s₁ s₂ : BitState} {hi : Nat} {bits : List Bool}
     (ha : BitAppends s₁ hi bits s₂) (hs1 : s₁.bits < 2 ^ s₁.count) (hcnt : s₂.count = 0) :
@@ -679,17 +726,25 @@ private theorem getD_mono {l : List Nat} (hp : l.Pairwise (· < ·)) :
   · exact Nat.le_refl _
   · exact Nat.le_of_lt ((List.pairwise_iff_getElem.mp hp) a b (by omega) hb hlt)
 
-private theorem slotOf_of_bounds {x i : Nat} {l : List Nat}
-    (hp : l.Pairwise (· < ·) ∧ l ≠ [] ∧ l.getD 0 0 ≤ x) (hi : i < l.length ∧ l.getD i 0 ≤ x)
-    (hnext : i + 1 < l.length → x < l.getD (i + 1) 0) : Spec.slotOf l x = i := by
-  obtain ⟨hpw, hne, h0⟩ := hp
-  obtain ⟨hiLt, hle⟩ := hi
-  obtain ⟨hj_lt, hj_le, hj_next⟩ := slotOf_spec x l hpw hne h0
+/-- Conditions characterizing a strictly increasing non-empty base table starting at or below `x`.
+This is proof-only evidence. -/
+private structure BaseTableOk (l : List Nat) (x : Nat) : Prop where
+  /-- entries are strictly increasing -/
+  pairwise : l.Pairwise (· < ·)
+  /-- table is non-empty -/
+  neNil : l ≠ []
+  /-- first entry does not exceed `x` -/
+  headLe : l.getD 0 0 ≤ x
+
+private theorem slotOf_of_bounds {x i : Nat} {l : List Nat} (hp : BaseTableOk l x)
+    (hiLt : i < l.length) (hle : l.getD i 0 ≤ x) (hnext : i + 1 < l.length → x < l.getD (i + 1) 0) :
+    Spec.slotOf l x = i := by
+  obtain ⟨hj_lt, hj_le, hj_next⟩ := slotOf_spec x l hp.pairwise hp.neNil hp.headLe
   rcases Nat.lt_trichotomy (Spec.slotOf l x) i with hlt | heq | hgt
-  · have := Nat.le_trans (hj_next (by omega)) (getD_mono hpw (by omega) hiLt)
+  · have := Nat.le_trans (hj_next (by omega)) (getD_mono hp.pairwise (by omega) hiLt)
     omega
   · exact heq
-  · have := Nat.le_trans (hnext (by omega)) (getD_mono hpw (by omega) hj_lt)
+  · have := Nat.le_trans (hnext (by omega)) (getD_mono hp.pairwise (by omega) hj_lt)
     omega
 
 /-- Fast lookup of the length code, less 257, for length `x`. -/
@@ -755,7 +810,7 @@ theorem lenSlotFast_eq {x : Nat} (h1 : 3 ≤ x) (h2 : x ≤ 258) :
     lenSlotFast x + 1 < Spec.lengthBase.length →
       x < Spec.lengthBase.getD (lenSlotFast x + 1) 0 := by
     simpa [lengthBase] using h3'
-  exact (slotOf_of_bounds ⟨by decide, by decide, h0⟩ ⟨hi, hlt⟩ hnext).symm
+  exact (slotOf_of_bounds ⟨by decide, by decide, h0⟩ hi hlt hnext).symm
 
 theorem distSlotFast_idx {i : Nat} (hi : i < 512) :
     distSlotFast (distIdx i) = Spec.slotOf Spec.distBase (distIdx i) := by
@@ -776,6 +831,6 @@ theorem distSlotFast_idx {i : Nat} (hi : i < 512) :
     distSlotFast (distIdx i) + 1 < Spec.distBase.length →
       distIdx i < Spec.distBase.getD (distSlotFast (distIdx i) + 1) 0 := by
     simpa [distBase] using h3'
-  exact (slotOf_of_bounds ⟨by decide, by decide, h0⟩ ⟨hhi, h2'⟩ hnext).symm
+  exact (slotOf_of_bounds ⟨by decide, by decide, h0⟩ hhi h2' hnext).symm
 
 end Millipede.Examples.Deflate

@@ -290,29 +290,38 @@ theorem crc32_lt (bytes : List UInt8) : Spec.crc32 bytes < 2 ^ 32 := by
               omega))
   exact Nat.xor_lt_two_pow (go bytes 0xFFFFFFFF (by decide)) (by decide)
 
-/-- **A complete gzip stream decodes under RFC 1952.** When a `BodyOk` run of DEFLATE blocks
+/-- Evidence that a stream of deflate body blocks and a trailer forms a valid gzip member.
+This is proof-only evidence. -/
+structure GzipMemberParts (o : BitOut) (body : List Written)
+    (input deflateBytes finishBytes : List UInt8) (pad : Nat) : Prop where
+  /-- final padding is fewer than 8 bits -/
+  padLt : pad < 8
+  /-- body blocks expand to `input` -/
+  bodyOk : BodyOk 0 body input
+  /-- emitted deflate bytes plus pending bits match the encoded body -/
+  deflateEq :
+    bitsOf deflateBytes ++ numBits o.bits.toNat o.count.toNat = body.flatMap (Written.bits false)
+  /-- finish bytes hold the pending bits, empty final block, padding, and trailer -/
+  finishEq :
+    bitsOf finishBytes =
+      numBits o.bits.toNat o.count.toNat ++ fixedBlockBits true [] ++ List.replicate pad false ++
+        numBits (Spec.crc32 input) 32 ++
+        numBits (input.length % 2 ^ 32) 32
+
+/-- A complete gzip stream decodes under RFC 1952. When a `BodyOk` run of DEFLATE blocks
 expanding to `input` is followed by the held bits `o`, an empty final fixed block, byte-aligned
 padding, and the CRC-32 and length trailer of `input`, preceded by the ten-byte gzip header,
 `Spec.member`, `Spec.MemberWellFormed`, and `Spec.gunzip` all hold of the emitted bytes. -/
 theorem member_of_gzipStream {o : BitOut} {body input deflateBytes finishBytes pad}
-    (hp :
-      pad < 8 ∧
-        BodyOk 0 body input ∧
-        bitsOf deflateBytes ++ numBits o.bits.toNat o.count.toNat =
-          body.flatMap (Written.bits false) ∧
-        bitsOf finishBytes =
-          numBits o.bits.toNat o.count.toNat ++ fixedBlockBits true [] ++
-            List.replicate pad false ++
-            numBits (Spec.crc32 input) 32 ++
-            numBits (input.length % 2 ^ 32) 32) :
+    (hp : GzipMemberParts o body input deflateBytes finishBytes pad) :
     let stream := gzipHeaderBytes ++ deflateBytes ++ finishBytes
     Spec.member (bitsOf stream) = some ⟨input, []⟩ ∧
       Spec.MemberWellFormed (bitsOf stream) ∧ Spec.gunzip stream = some input := by
   intro stream
-  have hpad := hp.1
-  have hbody := hp.2.1
-  have hdef := hp.2.2.1
-  have hfin := hp.2.2.2
+  have hpad := hp.padLt
+  have hbody := hp.bodyOk
+  have hdef := hp.deflateEq
+  have hfin := hp.finishEq
   have htr :
     bitsOf (trailerBytes (Spec.crc32 input) input.length) =
       numBits (Spec.crc32 input) 32 ++ numBits (input.length % 2 ^ 32) 32 := by
@@ -406,11 +415,10 @@ theorem reads_nil : reads [] = [] :=
 theorem reads_append (a b : List Event) : reads (a ++ b) = reads a ++ reads b :=
   Io.StdioEvent.inputBytes_append a b
 
-/-- **The prefix-closed property of the gzip reactor's traces.** No event follows `exit`; once
+/-- The prefix-closed property of the gzip reactor's traces. No event follows `exit`; once
 `exit` has occurred, the bytes written to standard output form a well-formed RFC 1952 member that
 decodes to the bytes read from standard input; and at every prefix before or at `exit`, the bytes
-written extend to a gzip file decoding to an extension of the bytes read. This is proof-only
-evidence. -/
+written extend to a gzip file decoding to an extension of the bytes read. -/
 def GzipTraceOk (trace : List Event) : Prop :=
   (∀ before e after, trace = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
     (Trace.Eventually (Trace.Calls (.syscall 60)) trace →
@@ -507,7 +515,7 @@ structure GzipStreamWitness (bits : BitOut) (crc size : UInt64) (trace : List Ev
   /-- `size` matches the input byte count modulo `2 ^ 64` -/
   sizeEq : size.toNat = (reads trace).length % 2 ^ 64
 
-/-- **The compressor's running invariant between blocks.** `tabsOk` holds of the Huffman tables, no
+/-- The compressor's running invariant between blocks. `tabsOk` holds of the Huffman tables, no
 exit has occurred, and there exist blocks and emitted deflate bytes witnessing the running state.
 This is proof-only evidence. -/
 structure GzipRunning (tabsOk : Prop) (bits : BitOut) (crc size : UInt64) (trace : List Event) :
@@ -519,7 +527,7 @@ structure GzipRunning (tabsOk : Prop) (bits : BitOut) (crc size : UInt64) (trace
   /-- there exist blocks and emitted deflate bytes witnessing the running state -/
   witness : ∃ body deflateBytes, GzipStreamWitness bits crc size trace body deflateBytes
 
-/-- **The trace invariant of `gzip`.** When `done` is `false`, `GzipRunning` holds; when `done` is
+/-- The trace invariant of `gzip`. When `done` is `false`, `GzipRunning` holds; when `done` is
 `true`, the trace has ended and meets `GzipTraceOk`. -/
 def GzipStateOk (done : Bool) (tabsOk : Prop) (bits : BitOut) (crc size : UInt64)
     (trace : List Event) : Prop :=
@@ -572,34 +580,43 @@ private theorem running_add_block {bits bits' : BitOut} {block : Written}
   rw [hbo, List.append_assoc, hstr, ← List.append_assoc, hdef, List.flatMap_append,
     List.flatMap_singleton]
 
+/-- Evidence for advancing `GzipRunning` by one compressed block. This is proof-only evidence. -/
+structure GzipBlockStep (bits bits' : BitOut) (crc crc' size size' : UInt64) (events : List Event)
+    (chunk deflateChunk : List UInt8) (block : Written) : Prop where
+  /-- step events read `chunk` and write `deflateChunk` without exiting -/
+  eventsOk : PureEvents events deflateChunk chunk
+  /-- updated CRC equals `crcFold crc chunk` -/
+  crcEq : crc'.toNat = (crcFold crc chunk).toNat
+  /-- updated byte counter advances by `chunk.length` mod `2 ^ 64` -/
+  sizeEq : size'.toNat = (size.toNat + chunk.length) % 2 ^ 64
+  /-- encoded block is valid for `chunk` at the resulting bit alignment -/
+  blockValid : BlockValid chunk bits'.count.toNat block
+  /-- bit writer appended the encoded block bits into `deflateChunk` -/
+  appends :
+    BitAppends ⟨true, [], 0, bits.bits.toNat, bits.count.toNat⟩ 81920 (block.bits false)
+      ⟨true, deflateChunk.map UInt8.toNat, deflateChunk.length, bits'.bits.toNat, bits'.count.toNat⟩
+
 theorem gzipRunning_step {bits bits' : BitOut} {crc crc' size size' : UInt64}
     {tabsOk trace events chunk deflateChunk block} (hr : GzipRunning tabsOk bits crc size trace)
-    (hstep :
-      PureEvents events deflateChunk chunk ∧
-        crc'.toNat = (crcFold crc chunk).toNat ∧
-        size'.toNat = (size.toNat + chunk.length) % 2 ^ 64 ∧
-        BlockValid chunk bits'.count.toNat block ∧
-        BitAppends ⟨true, [], 0, bits.bits.toNat, bits.count.toNat⟩ 81920 (block.bits false)
-          ⟨true, deflateChunk.map UInt8.toNat, deflateChunk.length, bits'.bits.toNat,
-            bits'.count.toNat⟩) :
+    (hstep : GzipBlockStep bits bits' crc crc' size size' events chunk deflateChunk block) :
     GzipRunning tabsOk bits' crc' size' (trace ++ events) := by
   obtain ⟨body, deflateBytes, hw⟩ := hr.witness
   obtain ⟨hbody', hdef', hb'⟩ :=
-    running_add_block ⟨hw.bodyOk, hw.bitsEq, hw.bitsLt⟩ hstep.2.2.2.1 hstep.2.2.2.2
+    running_add_block ⟨hw.bodyOk, hw.bitsEq, hw.bitsLt⟩ hstep.blockValid hstep.appends
   have hcrcEq : crc = crcFold 0xFFFFFFFF (reads trace) := UInt64.toNat_inj.mp hw.crcEq
   refine
-    ⟨hr.tabs, noExit_append.mpr ⟨hr.noExit, hstep.1.1⟩, body ++ [block],
+    ⟨hr.tabs, noExit_append.mpr ⟨hr.noExit, hstep.eventsOk.1⟩, body ++ [block],
       deflateBytes ++ deflateChunk, ?_⟩
   exact
-    { writesEq := by simp [hw.writesEq, hstep.1.2.1, List.append_assoc]
-      bodyOk := by simpa [reads_append, hstep.1.2.2] using hbody'
+    { writesEq := by simp [hw.writesEq, hstep.eventsOk.2.1, List.append_assoc]
+      bodyOk := by simpa [reads_append, hstep.eventsOk.2.2] using hbody'
       bitsEq := hdef'
       bitsLt := hb'
       crcEq := by
-        simp only [reads_append, hstep.1.2.2, crcFold_append, ← hcrcEq]
-        exact hstep.2.1
+        simp only [reads_append, hstep.eventsOk.2.2, crcFold_append, ← hcrcEq]
+        exact hstep.crcEq
       sizeEq := by
-        simp only [reads_append, hstep.1.2.2, List.length_append, hstep.2.2.1, hw.sizeEq,
+        simp only [reads_append, hstep.eventsOk.2.2, List.length_append, hstep.sizeEq, hw.sizeEq,
           Nat.mod_add_mod] }
 
 theorem gzipRunning_step_empty {tabsOk : Prop} {bits : BitOut} {crc size : UInt64}
@@ -643,19 +660,21 @@ theorem gzipRunning_finish {bits : BitOut} {crc size : UInt64} {tabsOk trace eve
   have hm :=
     member_of_gzipStream (pad := (8 - (bits.count.toNat + 10) % 8) % 8)
       ⟨by omega, hw.bodyOk, hw.bitsEq, hfinBits⟩
+  obtain ⟨hexNoAfter, hexHas, hexIO⟩ := hex
+  obtain ⟨hexWrites, hexReads⟩ := hexIO
   have hw' : writes (trace ++ events) = gzipHeaderBytes ++ deflateBytes ++ finBytes := by
-    simp [hw.writesEq, hex.2.2.1, List.append_assoc]
-  have hr' : reads (trace ++ events) = reads trace := by simp [hex.2.2.2]
+    simp [hw.writesEq, hexWrites, List.append_assoc]
+  have hr' : reads (trace ++ events) = reads trace := by simp [hexReads]
   have hnoAfter :
     ∀ before e after,
       trace ++ events = before ++ e :: after → e.call.name = .syscall 60 → after = [] := by
     intro before e after heq hcall
     rcases List.append_eq_append_iff.mp heq with ⟨s, -, heveq⟩ | ⟨s, hteq, heveq⟩
-    · exact hex.1 s e after heveq hcall
+    · exact hexNoAfter s e after heveq hcall
     · cases s with
       | nil =>
         simp only [List.nil_append] at heveq
-        exact hex.1 [] e after heveq.symm hcall
+        exact hexNoAfter [] e after heveq.symm hcall
       | cons y s' =>
         simp only [List.cons_append, List.cons.injEq] at heveq
         have hmem : e ∈ trace := by
@@ -663,7 +682,7 @@ theorem gzipRunning_finish {bits : BitOut} {crc size : UInt64} {tabsOk trace eve
           simp
         exact absurd hcall (hr.noExit e hmem)
   have hev : Trace.Eventually (Trace.Calls (.syscall 60)) (trace ++ events) := by
-    obtain ⟨e, he, hcall⟩ := hex.2.1
+    obtain ⟨e, he, hcall⟩ := hexHas
     exact ⟨e, List.mem_append_right trace he, hcall⟩
   refine ⟨hnoAfter, fun _ => ?_, [], [], ?_⟩
   · simpa [hw', hr'] using hm

@@ -381,9 +381,9 @@ mp prove readTrailer by
             first
             | ( refine window_list_bounds c.start (slice_list_of_ite ?_) ?_
                 · assumption
-                · have := c.inside
+                · obtain ⟨_, _, hhi, hlen⟩ := c.inside
                   rw [Window.start_hi]
-                  exact Nat.le_trans this.2.2.1 (by simpa [Slice.len] using this.2.2.2.1))
+                  exact Nat.le_trans hhi (by simpa [Slice.len] using hlen))
             | ( refine window_pack_bounds _ (slice_list_of_ite ?_)
                 assumption)
             | ( refine window_slice_inside _ (slice_list_of_ite ?_)
@@ -629,20 +629,41 @@ private theorem inflateStepPost_of {d d' b b' blk blk' k k' win win' out res} {c
   rw [hrest₀, hrest₁] at hev hmeas hext
   exact ⟨p', hs', by rw [hc.2, hci, hw.2], hst, hev, hmeas, hext⟩
 
-private theorem trailerPost_of_slice {d d' b b' crc size} {c : Window 0 d.len} {w : Window 0 d'.len}
-    {c' : Window c.lo c.hi} {a : Window w.lo w.hi}
-    (h :
-      d'.toList = d.toList ∧
-        (w.lo = c.lo ∧ w.hi = c.hi) ∧
-        (c'.lo = a.lo ∧ c'.hi = a.hi) ∧ TrailerPost d' w b crc size a b') :
+/-- Slice-transfer hypotheses for `trailerPost_of_slice`. This is proof-only evidence. -/
+private structure TrailerSliceTransfer {d d' : Slice UInt8} {b b' : BitBuf} {crc size : Nat}
+    (c : Window 0 d.len) (w : Window 0 d'.len) (c' : Window c.lo c.hi) (a : Window w.lo w.hi) :
+    Prop where
+  /-- underlying slice contents agree -/
+  hd : d'.toList = d.toList
+  /-- initial window lower bounds agree -/
+  wLo : w.lo = c.lo
+  /-- initial window upper bounds agree -/
+  wHi : w.hi = c.hi
+  /-- result window lower bounds agree -/
+  cLo : c'.lo = a.lo
+  /-- result window upper bounds agree -/
+  cHi : c'.hi = a.hi
+  /-- trailer postcondition on the source slice -/
+  post : TrailerPost d' w b crc size a b'
+
+private theorem trailerPost_of_slice {d d' b b' crc size} {c : Window 0 d.len}
+    {w : Window 0 (Slice.len d')} {c' : Window c.lo c.hi} {a : Window w.lo w.hi}
+    (h : TrailerSliceTransfer (b := b) (b' := b') (crc := crc) (size := size) c w c' a) :
     TrailerPost d c b crc size c' b' := by
-  obtain ⟨hd, hw, hrest⟩ := h
-  obtain ⟨hc, ht⟩ := hrest
-  have hrest₀ : Window.rest d' w = Window.rest d c := by simp only [Window.rest, hd, hw.1, hw.2]
-  have hrest₁ : Window.rest d' a = Window.rest d c' := by simp only [Window.rest, hd, hc.1, hc.2]
-  refine ⟨by rw [hc.2, ht.hi, hw.2], ht.wf, ht.okMono, ?_, ?_⟩
-  · simpa only [hrest₀, hrest₁] using ht.onOk
-  · simpa only [hrest₀] using ht.onBad
+  have hrest₀ : Window.rest d' w = Window.rest d c := by simp only [Window.rest, h.hd, h.wLo, h.wHi]
+  have hrest₁ : Window.rest d' a = Window.rest d c' := by
+    simp only [Window.rest, h.hd, h.cLo, h.cHi]
+  refine
+    ⟨by rw [h.cHi, h.post.hi, h.wHi], h.post.wf, h.post.okMono, fun hwf hok hok' => ?_,
+      fun hwf hok hbad => ?_⟩
+  · have hi := h.post.onOk hwf hok hok'
+    exact
+      ⟨hi.mod8, hi.crcLt, hi.sizeLt, fun more hm => by
+        simpa only [hrest₀, hrest₁] using hi.bytes more hm⟩
+  · have hi := h.post.onBad hwf hok hbad
+    exact
+      ⟨by simpa only [hrest₀] using hi.alignLt, by simpa only [hrest₀] using hi.rawLt, by
+        simpa only [hrest₀] using hi.readNone⟩
 
 private theorem readMember_budget_stop_any {d src st0 p0 pref suff pref' cur out c st win}
     (hinv : ReadMemberLoopInv d src st0 p0 pref (cur :: suff) out c st win)
@@ -837,12 +858,22 @@ private theorem readMember_step_not_stopped {g src pref suff cur out' budget c' 
       omega
     · exact absurd hlt hg.hlimSub
 
+/-- Combined postconditions for one header-phase step of `readMember`.
+This is proof-only evidence. -/
+private structure HeaderStepPost (src : Arr UInt8 65536) (g' : Gunzip) (c' : Window 0 65536)
+    (d' : Slice UInt8) (w0 : Window 0 d'.len) (xv : UInt64) (a2 : Window w0.lo w0.hi) (b1 : BitBuf)
+    (w : Window 0 65536) (ok : Bool) (bh : GzHeader) : Prop where
+  /-- 8-bit read postcondition -/
+  take : BitBuf.take.Post d' w0 g'.z.bits 8 xv a2 b1
+  /-- `headerByte` postcondition -/
+  hdr : headerByte.Post g'.head xv ok bh
+  /-- slice-span reindexing witness -/
+  span : StepSpan src c' d' w0 a2 w
+
 private theorem readMember_header_vc
     {g src win pref suff cur out' budget c' g' win' d' w0 xv a2 b1 w ok bh ph}
     (hinv : readMemberInv g src win pref (cur :: suff) out' c' g' win')
-    (hstep :
-      BitBuf.take.Post d' w0 g'.z.bits 8 xv a2 b1 ∧
-        headerByte.Post g'.head xv ok bh ∧ StepSpan src c' d' w0 a2 w)
+    (hstep : HeaderStepPost src g' c' d' w0 xv a2 b1 w ok bh)
     (hg : StepGuards g g' pref suff cur out' budget c')
     (hph :
       g'.phase.toNat = 0 ∧
@@ -856,9 +887,9 @@ private theorem readMember_header_vc
   intro h65 hin0 hlim houtl hple2 p0 hminv
   have hinv' := hinv h65 hin0 hlim houtl hple2 p0 hminv
   obtain ⟨hsuff, hnot⟩ := readMember_step_not_stopped hinv' hg
-  have htake := hstep.1
-  have hhb := hstep.2.1
-  have hsp := hstep.2.2
+  have htake := hstep.take
+  have hhb := hstep.hdr
+  have hsp := hstep.span
   dsimp only [BitBuf.take.Post] at htake
   simp only [headerByte.Post, UInt64.ofNat_toNat] at hhb
   let c0 : Window 0 (arr65536Slice src).len :=
@@ -940,14 +971,22 @@ private theorem readMember_data_vc
   rw [hph.2]
   exact hst
 
+/-- Phase guards and transition for the trailer branch of `readMember`.
+This is proof-only evidence. -/
+private structure TrailerPhaseEq (g' : Gunzip) (b1 : BitBuf) (ph : UInt64) : Prop where
+  /-- phase is not header (`0`) -/
+  ne0 : g'.phase.toNat ≠ 0
+  /-- phase is not data (`1`) -/
+  ne1 : g'.phase.toNat ≠ 1
+  /-- next phase is error if `!b1.ok` else check -/
+  phEq : ph = if !b1.ok then gPhaseError else gPhaseCheck
+
 private theorem readMember_trailer_vc
     {g src win pref suff cur out' budget c' g' win' d' w0 a2 b1 wnt1 w ph}
     (hinv : readMemberInv g src win pref (cur :: suff) out' c' g' win')
     (hstep :
       readTrailer.Post d' w0 g'.z.bits g'.want PUnit.unit a2 b1 wnt1 ∧ StepSpan src c' d' w0 a2 w)
-    (hg : StepGuards g g' pref suff cur out' budget c')
-    (hph :
-      g'.phase.toNat ≠ 0 ∧ g'.phase.toNat ≠ 1 ∧ ph = if !b1.ok then gPhaseError else gPhaseCheck) :
+    (hg : StepGuards g g' pref suff cur out' budget c') (hph : TrailerPhaseEq g' b1 ph) :
     readMemberInv g src win (pref ++ [cur]) suff out' w
       { phase := ph, head := g'.head, z := { block := g'.z.block, bits := b1, codes := g'.z.codes },
         pos := g'.pos, want := wnt1 }
@@ -973,20 +1012,21 @@ private theorem readMember_trailer_vc
       dsimp only [c0]
       exact ⟨by omega, by omega, by omega, by omega⟩⟩
   have hd' : d'.toList = (arr65536Slice src).toList := by simpa [arr65536Slice] using hsp.hd
-  have htp := trailerPost_of_slice (c := c0) (c' := c1) ⟨hd', hsp.hw0, hsp.hw, hrt⟩
+  have htp :=
+    trailerPost_of_slice (c := c0) (c' := c1) ⟨hd', hsp.hw0.1, hsp.hw0.2, hsp.hw.1, hsp.hw.2, hrt⟩
   have hgph : g'.phase = gPhaseTrailer :=
     UInt64.toNat_inj.mp
       (by
         have := hg.hle2
-        have := hph.1
-        have := hph.2.1
+        have := hph.ne0
+        have := hph.ne1
         change g'.phase.toNat = 2
         omega)
   let ctx : ReadMemberCtx :=
     ⟨arr65536Slice src, src, g.snap, p0, pref, suff, cur, out', c0,
       { g'.snap with outPos := UInt64.ofNat out' }, win'⟩
   have hst := readMemberStep_trailer ctx ⟨c1, b1, wnt1.crc, wnt1.size⟩ ⟨hinv', hnot, hgph, htp⟩
-  rw [hph.2.2]
+  rw [hph.phEq]
   exact hst
 
 private theorem readMember_entry_vc {g : Gunzip} {src : Arr UInt8 65536} {win : Arr UInt8 98304}
