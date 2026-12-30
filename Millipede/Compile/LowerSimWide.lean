@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimCopy
+public import Millipede.Compile.LowerSimLimb64
 
 /-!
 # Simulation of wide 64-bit operations on 32-bit targets
@@ -8,7 +9,8 @@ public import Millipede.Compile.LowerSimCopy
 When `width.bits = 32`, 64-bit unsigned and signed scalars are lowered into pairs of 32-bit words
 by `neg64Code`, `udiv64Code`, `binWideCode`, and `binWideCmpCode`. This module proves that the
 helper sequences for negation, comparison, and restoring unsigned division compute the exact
-64-bit Core results.
+64-bit Core results using the `BitVec 32 × BitVec 32 ≃ BitVec 64` limb homomorphism in
+`LowerSimLimb64`.
 
 `WidePairPost.of_execPure` lifts straight-line register-only executions into `WidePairPost`.
 `neg64Code_reaches` proves 64-bit two's-complement negation on two 32-bit limbs.
@@ -27,11 +29,7 @@ public theorem two_pow_32 : (2 : Nat) ^ 32 = 4294967296 := by decide
 public theorem two_pow_64 : (2 : Nat) ^ 64 = 4294967296 * 4294967296 := by decide
 
 /-- Any 64-bit natural number has an upper 32-bit limb below `2 ^ 32`. -/
-public theorem div_pow32_lt {x : Nat} (hx : x < 2 ^ 64) : x / 2 ^ 32 < 2 ^ 32 := by
-  have hBound : x < 2 ^ 32 * 2 ^ 32 := by
-    rw [show (2 : Nat) ^ 32 * 2 ^ 32 = 2 ^ 64 by decide]
-    exact hx
-  exact Nat.div_lt_of_lt_mul hBound
+public theorem div_pow32_lt {x : Nat} (hx : x < 2 ^ 64) : x / 2 ^ 32 < 2 ^ 32 := by omega
 
 /-- Any natural number reduced modulo `2 ^ 32` is below `2 ^ 32`. -/
 public theorem mod_pow32_lt (x : Nat) : x % 2 ^ 32 < 2 ^ 32 :=
@@ -61,6 +59,33 @@ public def execPure {w : Nat} (fr : Flat.Frame w) : Flat.Stmt → Option (Flat.F
   | .bin dst op lhs rhs => some (fr.set dst (op.eval (lhs.eval fr) (rhs.eval fr)))
   | .seq first second => (execPure fr first).bind (execPure · second)
   | _ => none
+
+/-- Reading back the slot just written to a frame returns the written value. -/
+public theorem set_slots_self {f : Flat.Frame 32} {s : Nat} {v : Word 32} :
+    (f.set s v).slots s = v := by simp [Frame.set_slots]
+
+/-- Reading any distinct slot from a frame after a write preserves the previous value. -/
+public theorem set_slots_ne {f : Flat.Frame 32} {s k : Nat} {v : Word 32} (h : k ≠ s) :
+    (f.set s v).slots k = f.slots k := by simp [Frame.set_slots, h]
+
+/-- Evaluating a slot operand reads the corresponding slot without unfolding unknown operands. -/
+public theorem eval_slot {f : Flat.Frame 32} {s : Nat} : (Flat.Operand.slot s).eval f = f.slots s :=
+  rfl
+
+/-- Evaluating an immediate operand produces its 32-bit word without unfolding unknown operands. -/
+public theorem eval_imm {f : Flat.Frame 32} {v : Nat} :
+    (Flat.Operand.imm v).eval f = BitVec.ofNat 32 v :=
+  rfl
+
+/-- Composes two pure executions across `.seq`. -/
+public theorem execPure_seq {f f1 f2 : Flat.Frame 32} {s t : Flat.Stmt}
+    (h1 : execPure f s = some f1) (h2 : execPure f1 t = some f2) :
+    execPure f (.seq s t) = some f2 := by simp only [execPure, h1, Option.bind_some, h2]
+
+/-- Evaluates a single `.bin` statement in `execPure` from an operand-evaluation equality. -/
+public theorem execPure_bin {f : Flat.Frame 32} {d : Nat} {op : Flat.BinOp} {a b : Flat.Operand}
+    {v : BitVec 32} (hv : op.eval (a.eval f) (b.eval f) = v) :
+    execPure f (.bin d op a b) = some (f.set d v) := by simp only [execPure, hv]
 
 /-- Lists the slot indices written by a straight-line register-only `Flat.Stmt`. -/
 @[expose]
@@ -369,6 +394,8 @@ public structure WideAllocOpOut (ctx : Flat.Ctx 32) (alloc after : Alloc) (slotB
   /-- execution and limb-value postcondition -/
   op : WideOpOut ctx slotBound code dstLo dstHi startState endState outVal
 
+/-! ## Wide 64-bit negation -/
+
 /-- Parameters for `neg64Code_reaches`. This is data. -/
 public structure Neg64Spec where
   /-- Flat execution context -/
@@ -416,71 +443,6 @@ public structure Neg64Req (spec : Neg64Spec) : Prop where
   /-- input value fits in 64 bits -/
   inputLt : spec.inputVal < 2 ^ 64
 
-/-- Subtracting the low limb from zero yields the low limb of the 64-bit two's complement. -/
-private theorem neg64_lo_eq {x : Nat} (hx : x < 2 ^ 64) :
-    0#32 - BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (((2 ^ 64 - x) % 2 ^ 64) % 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have hlt : x % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt x
-  have h32 := two_pow_32
-  have h64 := two_pow_64
-  have hdivmod := Nat.div_add_mod x (2 ^ 32)
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.zero_mod, Nat.mod_eq_of_lt hlt]
-  by_cases hx0 : x = 0
-  · subst hx0
-    simp
-  · by_cases hmod0 : x % 2 ^ 32 = 0
-    · simp [hmod0]
-      omega
-    · have h1 : (2 ^ 64 - x) % 2 ^ 64 % 2 ^ 32 = 2 ^ 32 - x % 2 ^ 32 := by omega
-      rw [h1, Nat.mod_eq_of_lt (by omega)]
-      omega
-
-/-- Subtracting the high limb and low-limb borrow from zero yields the negated high limb. -/
-private theorem neg64_hi_eq {x : Nat} (hx : x < 2 ^ 64) :
-    (0#32 - BitVec.ofNat 32 (x / 2 ^ 32)) - BitVec.ofNat 32 (if x % 2 ^ 32 = 0 then 0 else 1) =
-      BitVec.ofNat 32 (((2 ^ 64 - x) % 2 ^ 64) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have hlt1 : x % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt x
-  have hlt2 : x / 2 ^ 32 < 2 ^ 32 := div_pow32_lt hx
-  have h32 := two_pow_32
-  have h64 := two_pow_64
-  have hdivmod := Nat.div_add_mod x (2 ^ 32)
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.zero_mod, Nat.mod_eq_of_lt hlt2]
-  by_cases hx0 : x = 0
-  · subst hx0
-    simp
-  · by_cases hmod0 : x % 2 ^ 32 = 0
-    · simp [hmod0]
-      by_cases hdiv0 : x / 2 ^ 32 = 0
-      · omega
-      · have h1 : (2 ^ 64 - x) % 2 ^ 64 / 2 ^ 32 = 2 ^ 32 - x / 2 ^ 32 := by omega
-        rw [h1, Nat.mod_eq_of_lt (by omega)]
-    · simp [hmod0]
-      have h1 : (2 ^ 64 - x) % 2 ^ 64 / 2 ^ 32 = 2 ^ 32 - 1 - x / 2 ^ 32 := by omega
-      rw [h1]
-      by_cases hdiv0 : x / 2 ^ 32 = 0
-      · simp [hdiv0]
-      · have h2 : (2 ^ 32 - 1 - x / 2 ^ 32) % 2 ^ 32 = 2 ^ 32 - 1 - x / 2 ^ 32 :=
-          Nat.mod_eq_of_lt (by omega)
-        rw [h2]
-        simp
-        omega
-
-/-- Comparing the low limb against zero yields the 0/1 borrow flag for 64-bit negation. -/
-private theorem neg64_brw_val {x : Nat} :
-    Flat.BinOp.ne.eval (BitVec.ofNat 32 (x % 2 ^ 32)) 0#32 =
-      BitVec.ofNat 32 (if x % 2 ^ 32 = 0 then 0 else 1) := by
-  simp only [Flat.BinOp.eval]
-  have hlt : x % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt x
-  by_cases hz : x % 2 ^ 32 = 0
-  · simp [hz]
-  · have hne0 : BitVec.ofNat 32 (x % 2 ^ 32) ≠ 0#32 := by
-      intro eq
-      have hToNat := congrArg BitVec.toNat eq
-      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt] at hToNat
-      exact hz hToNat
-    simp [hz, hne0]
-
 /-- An operand not equal to `.slot s` contains no slot index equal to `s`. -/
 private theorem operand_ne_of_ne_slot {op : Flat.Operand} {s : Nat} (hne : op ≠ .slot s) :
     ∀ m ∈ operandSlots op, m ≠ s := by
@@ -503,10 +465,10 @@ public theorem neg64Code_reaches {spec : Neg64Spec} (req : Neg64Req spec) :
   have hPure := freshSlot_bind_ok hLowered
   obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 hPure
   let n0 := spec.alloc.nextSlot
-  have hloNe : ∀ m ∈ operandSlots spec.srcLo, m ≠ n0 := fun m hm =>
-    Nat.ne_of_lt (req.srcLoBelow m hm)
-  have hhiNe : ∀ m ∈ operandSlots spec.srcHi, m ≠ n0 := fun m hm =>
-    Nat.ne_of_lt (req.srcHiBelow m hm)
+  let x := BitVec.ofNat 64 spec.inputVal
+  have hloX : spec.srcLo.eval spec.startState.frame = lo32 x := by rw [req.srcLoVal, lo32_ofNat]
+  have hhiX : spec.srcHi.eval spec.startState.frame = hi32 x := by
+    rw [req.srcHiVal, hi32_ofNat req.inputLt]
   let s1 :=
     spec.startState.frame.set n0 (Flat.BinOp.ne.eval (spec.srcLo.eval spec.startState.frame) 0#32)
   let s2 := s1.set spec.dstLo (Flat.BinOp.sub.eval 0#32 (spec.srcLo.eval s1))
@@ -520,462 +482,32 @@ public theorem neg64Code_reaches {spec : Neg64Spec} (req : Neg64Req spec) :
         (by
           simp only [execPure, seqs, Option.bind_some]
           rfl)
-  have hlo1 : spec.srcLo.eval s1 = BitVec.ofNat 32 (spec.inputVal % 2 ^ 32) := by
-    rw [eval_set_ne _ _ _ hloNe, req.srcLoVal]
-  have hhi2 : spec.srcHi.eval s2 = BitVec.ofNat 32 (spec.inputVal / 2 ^ 32) := by
+  have hlo1 : spec.srcLo.eval s1 = lo32 x := by
+    rw [eval_set_ne _ _ _ (fun m hm => Nat.ne_of_lt (req.srcLoBelow m hm)), hloX]
+  have hhi2 : spec.srcHi.eval s2 = hi32 x := by
     dsimp only [s2, s1]
-    rw [eval_set_ne _ _ _ (operand_ne_of_ne_slot req.srcHiNeDstLo), eval_set_ne _ _ _ hhiNe,
-      req.srcHiVal]
+    rw [eval_set_ne _ _ _ (operand_ne_of_ne_slot req.srcHiNeDstLo),
+      eval_set_ne _ _ _ (fun m hm => Nat.ne_of_lt (req.srcHiBelow m hm)), hhiX]
   have hDstLoLt := req.dstLoLt
   have hDstHiLt := req.dstHiLt
-  have hBrwVal : s3.slots n0 = BitVec.ofNat 32 (if spec.inputVal % 2 ^ 32 = 0 then 0 else 1) := by
-    simp only [s3, s2, s1, Frame.set_slots, ite_eq_right (show n0 ≠ spec.dstHi by omega),
-      ite_eq_right (show n0 ≠ spec.dstLo by omega), req.srcLoVal]
-    exact neg64_brw_val
+  have hLimbs :=
+    limbs_of_pair64 (pair64_neg x) (neg_ofNat64 req.inputLt).symm (Nat.mod_lt _ (by decide))
   refine
-    ⟨{ spec.startState with frame := fr' }, ?_, by rw [← hAfter],
-      ⟨hReach, fun k hk h1 h2 => ?_, rfl, rfl, rfl, rfl, ?_, ?_⟩⟩
-  · rw [← hAfter]
-    simp
-  · simp [fr', s3, s2, s1, Frame.set_slots, h1, h2, show k ≠ n0 by omega]
-  · simp only [fr', s3, s2, Frame.set_slots, req.dstNe, ↓reduceIte, Flat.BinOp.eval, hlo1]
-    exact neg64_lo_eq req.inputLt
-  · simp only [fr', Frame.set_slots, ↓reduceIte]
-    rw [hBrwVal]
-    simp only [s3, Frame.set_slots, ↓reduceIte, hhi2, Flat.BinOp.eval]
-    exact neg64_hi_eq req.inputLt
+    ⟨{ spec.startState with frame := fr' }, by
+      rw [← hAfter]
+      simp, by rw [← hAfter],
+      ⟨hReach, fun k hk h1 h2 => by
+        simp [fr', s3, s2, s1, Frame.set_slots, h1, h2, show k ≠ n0 by omega], rfl, rfl, rfl, rfl,
+        ?_, ?_⟩⟩
+  · simp only [fr', s3, s2, Frame.set_slots, req.dstNe, ↓reduceIte, hlo1]
+    exact hLimbs.1
+  · simp only [fr', s3, Frame.set_slots, ↓reduceIte, ite_eq_right (show n0 ≠ spec.dstHi by omega),
+      hhi2]
+    simp only [s2, s1, Frame.set_slots, ↓reduceIte, ite_eq_right (show n0 ≠ spec.dstLo by omega),
+      hloX]
+    exact hLimbs.2
 
-/-- Signed 32-bit comparison matches signed integer order on the two's-complement interpretations. -/
-private theorem slt32_iff {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
-    (BitVec.ofNat 32 a).slt (BitVec.ofNat 32 b) =
-      decide
-        ((if a < 2 ^ 31 then (a : Int) else (a : Int) - 2 ^ 32) <
-          if b < 2 ^ 31 then (b : Int) else (b : Int) - 2 ^ 32) := by
-  simp only [BitVec.slt, BitVec.toInt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
-  by_cases ha' : a < 2 ^ 31 <;> by_cases hb' : b < 2 ^ 31 <;> simp [ha', hb'] <;> omega
-
-/-- Signed 64-bit interpretation of a 64-bit natural splits at `2 ^ 63`. -/
-private theorem toInt_i64_piecewise (z : Nat) (hz : z < 2 ^ 64) :
-    Scalar.i64.toInt ⟨32, Or.inl rfl⟩ z = if z < 2 ^ 63 then (z : Int) else (z : Int) - 2 ^ 64 := by
-  have hsz : Scalar.size ⟨32, Or.inl rfl⟩ .i64 = 2 ^ 64 := rfl
-  simp only [Scalar.toInt, Scalar.signed, hsz]
-  by_cases h63 : z < 2 ^ 63
-  · have hnot : ¬(2 ^ 64 ≤ 2 * z) := by omega
-    simp [h63, hnot]
-  · have hle : 2 ^ 64 ≤ 2 * z := by omega
-    simp [h63, hle]
-
-/-- Parameters for wide 64-bit comparison branch proofs. This is data. -/
-private structure CmpSpec where
-  /-- Flat execution context -/
-  flatCtx : Flat.Ctx 32
-  /-- destination slot for the boolean result -/
-  dstSlot : Nat
-  /-- first temporary slot -/
-  tmp0 : Nat
-  /-- second temporary slot -/
-  tmp1 : Nat
-  /-- third temporary slot -/
-  tmp2 : Nat
-  /-- Core comparison operator -/
-  op : BinOp
-  /-- wide scalar type -/
-  scalarTy : Scalar
-  /-- low left-hand operand -/
-  lhsLo : Flat.Operand
-  /-- high left-hand operand -/
-  lhsHi : Flat.Operand
-  /-- low right-hand operand -/
-  rhsLo : Flat.Operand
-  /-- high right-hand operand -/
-  rhsHi : Flat.Operand
-  /-- initial Flat state -/
-  startState : Flat.State 32
-  /-- unsigned 64-bit left-hand value -/
-  lhsVal : Nat
-  /-- unsigned 64-bit right-hand value -/
-  rhsVal : Nat
-  /-- expected Core result value -/
-  resultVal : Val
-
-/-- Shared hypotheses for wide 64-bit comparison branch proofs. This is proof-only evidence. -/
-private structure CmpReq (spec : CmpSpec) : Prop where
-  /-- low left-hand operand avoids `tmp0` -/
-  lhsLoNe0 : ∀ m ∈ operandSlots spec.lhsLo, m ≠ spec.tmp0
-  /-- low left-hand operand avoids `tmp1` -/
-  lhsLoNe1 : ∀ m ∈ operandSlots spec.lhsLo, m ≠ spec.tmp1
-  /-- high left-hand operand avoids `tmp0` -/
-  lhsHiNe0 : ∀ m ∈ operandSlots spec.lhsHi, m ≠ spec.tmp0
-  /-- low right-hand operand avoids `tmp0` -/
-  rhsLoNe0 : ∀ m ∈ operandSlots spec.rhsLo, m ≠ spec.tmp0
-  /-- low right-hand operand avoids `tmp1` -/
-  rhsLoNe1 : ∀ m ∈ operandSlots spec.rhsLo, m ≠ spec.tmp1
-  /-- high right-hand operand avoids `tmp0` -/
-  rhsHiNe0 : ∀ m ∈ operandSlots spec.rhsHi, m ≠ spec.tmp0
-  /-- `tmp0` and `tmp1` are distinct -/
-  ne01 : spec.tmp0 ≠ spec.tmp1
-  /-- `tmp0` and `tmp2` are distinct -/
-  ne02 : spec.tmp0 ≠ spec.tmp2
-  /-- `tmp1` and `tmp2` are distinct -/
-  ne12 : spec.tmp1 ≠ spec.tmp2
-  /-- slots below `tmp0` avoid all temporaries -/
-  belowAvoids : ∀ k < spec.tmp0, k ≠ spec.dstSlot → k ≠ spec.tmp0 ∧ k ≠ spec.tmp1 ∧ k ≠ spec.tmp2
-  /-- low left-hand operand value -/
-  lhsLoVal : spec.lhsLo.eval spec.startState.frame = BitVec.ofNat 32 (spec.lhsVal % 2 ^ 32)
-  /-- high left-hand operand value -/
-  lhsHiVal : spec.lhsHi.eval spec.startState.frame = BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32)
-  /-- low right-hand operand value -/
-  rhsLoVal : spec.rhsLo.eval spec.startState.frame = BitVec.ofNat 32 (spec.rhsVal % 2 ^ 32)
-  /-- high right-hand operand value -/
-  rhsHiVal : spec.rhsHi.eval spec.startState.frame = BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32)
-  /-- left-hand value fits in 64 bits -/
-  lhsLt : spec.lhsVal < 2 ^ 64
-  /-- right-hand value fits in 64 bits -/
-  rhsLt : spec.rhsVal < 2 ^ 64
-  /-- Core evaluation returns `resultVal` -/
-  applied :
-    spec.op.apply ⟨32, Or.inl rfl⟩ spec.scalarTy spec.lhsVal spec.rhsVal = some spec.resultVal
-  /-- scalar type is 64-bit -/
-  tyWide : spec.scalarTy = .u64 ∨ spec.scalarTy = .i64
-
-/-- Outcome bundle for a wide comparison branch. This is proof-only evidence. -/
-private structure CmpOut (spec : CmpSpec) (code : Flat.Stmt) (endState : Flat.State 32) : Prop where
-  /-- comparison code reaches `endState` -/
-  reach : Reaches spec.flatCtx code spec.startState endState
-  /-- slots below `tmp0` other than `dstSlot` are preserved -/
-  preserved :
-    ∀ k < spec.tmp0, k ≠ spec.dstSlot → endState.frame.slots k = spec.startState.frame.slots k
-  /-- `dataAddr` is preserved -/
-  dataAddr : endState.frame.dataAddr = spec.startState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : endState.mem = spec.startState.mem
-  /-- external world is preserved -/
-  world : endState.world = spec.startState.world
-  /-- cost is preserved -/
-  cost : endState.cost = spec.startState.cost
-  /-- Core value is a boolean scalar -/
-  isBool : spec.resultVal = .scalar .bool (valNumber spec.resultVal)
-  /-- boolean value is 0 or 1 -/
-  valLt2 : valNumber spec.resultVal < 2
-  /-- destination slot holds the boolean value -/
-  dstVal : endState.frame.slots spec.dstSlot = BitVec.ofNat 32 (valNumber spec.resultVal)
-
-/-- Combining low and high limb equality or inequality matches 64-bit equality or inequality. -/
-private theorem cmp_eq_ne_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) {op : BinOp}
-    (hop : op = .eq ∨ op = .ne) :
-    (if op = .eq then Flat.BinOp.band else Flat.BinOp.bor).eval
-        ((if op = .eq then Flat.BinOp.eq else Flat.BinOp.ne).eval (BitVec.ofNat 32 (x % 2 ^ 32))
-          (BitVec.ofNat 32 (y % 2 ^ 32)))
-        ((if op = .eq then Flat.BinOp.eq else Flat.BinOp.ne).eval (BitVec.ofNat 32 (x / 2 ^ 32))
-          (BitVec.ofNat 32 (y / 2 ^ 32))) =
-      BitVec.ofNat 32 (if (if op = .eq then x = y else x ≠ y) then 1 else 0) := by
-  have hloNe :
-    x % 2 ^ 32 ≠ y % 2 ^ 32 → BitVec.ofNat 32 (x % 2 ^ 32) ≠ BitVec.ofNat 32 (y % 2 ^ 32) := by
-    intro hne eq
-    have hNat := congrArg BitVec.toNat eq
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (mod_pow32_lt x),
-      Nat.mod_eq_of_lt (mod_pow32_lt y)] at hNat
-    exact hne hNat
-  have hhiNe :
-    x / 2 ^ 32 ≠ y / 2 ^ 32 → BitVec.ofNat 32 (x / 2 ^ 32) ≠ BitVec.ofNat 32 (y / 2 ^ 32) := by
-    intro hne eq
-    have hNat := congrArg BitVec.toNat eq
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (div_pow32_lt hx),
-      Nat.mod_eq_of_lt (div_pow32_lt hy)] at hNat
-    exact hne hNat
-  rcases hop with rfl | rfl
-  all_goals
-    simp only [↓reduceIte, reduceCtorEq, Flat.BinOp.eval]
-    apply BitVec.eq_of_toNat_eq
-    by_cases hxy : x = y
-    · rw [hxy]
-      simp [BitVec.toNat_ofNat]
-    · have hSplit : x % 2 ^ 32 ≠ y % 2 ^ 32 ∨ x / 2 ^ 32 ≠ y / 2 ^ 32 := by omega
-      rcases hSplit with hne | hne
-      · have hneq := hloNe hne
-        by_cases hhi : BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32) <;>
-          simp [hxy, hneq, hhi] <;>
-          decide
-      · have hneq := hhiNe hne
-        by_cases hlo : BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (y % 2 ^ 32) <;>
-          simp [hxy, hneq, hlo] <;>
-          decide
-
-/-- Simulates the equality and inequality branches of `binWideCmpCode`. -/
-private theorem binWideCmp_eq_ne {spec : CmpSpec} (req : CmpReq spec)
-    (hop : spec.op = .eq ∨ spec.op = .ne) :
-    ∃ endState,
-      CmpOut spec
-        (seqs
-          [.bin spec.tmp0 (if spec.op = .eq then .eq else .ne) spec.lhsLo spec.rhsLo,
-            .bin spec.tmp1 (if spec.op = .eq then .eq else .ne) spec.lhsHi spec.rhsHi,
-            .bin spec.dstSlot (if spec.op = .eq then .band else .bor) (.slot spec.tmp0)
-              (.slot spec.tmp1)])
-        endState := by
-  let elemOp : Flat.BinOp := if spec.op = .eq then .eq else .ne
-  let combOp : Flat.BinOp := if spec.op = .eq then .band else .bor
-  let st1 :=
-    spec.startState.frame.set spec.tmp0
-      (elemOp.eval (spec.lhsLo.eval spec.startState.frame) (spec.rhsLo.eval spec.startState.frame))
-  let st2 := st1.set spec.tmp1 (elemOp.eval (spec.lhsHi.eval st1) (spec.rhsHi.eval st1))
-  let st3 := st2.set spec.dstSlot (combOp.eval (st2.slots spec.tmp0) (st2.slots spec.tmp1))
-  have hReach :
-    Reaches spec.flatCtx
-      (seqs
-        [.bin spec.tmp0 elemOp spec.lhsLo spec.rhsLo, .bin spec.tmp1 elemOp spec.lhsHi spec.rhsHi,
-          .bin spec.dstSlot combOp (.slot spec.tmp0) (.slot spec.tmp1)])
-      spec.startState { spec.startState with frame := st3 } :=
-    Reaches.of_execPure
-      (by
-        simp only [execPure, seqs, Option.bind_some]
-        rfl)
-  have hApplied := req.applied
-  rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
-  all_goals
-    simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and, Bool.true_and,
-      BinOp.isSigned, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApplied
-    refine
-      ⟨{ spec.startState with frame := st3 }, hReach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, by
-        rw [← hApplied]
-        rfl, by
-        rw [← hApplied]
-        dsimp only [valNumber]
-        split <;> omega, ?_⟩
-    · have hAv := req.belowAvoids k hk ht
-      simp [st3, st2, st1, Frame.set_slots, ht, hAv.1, hAv.2.1]
-    · rw [← hApplied]
-      simp only [st3, st2, st1, Frame.set_slots, ↓reduceIte, req.ne01,
-        eval_set_ne _ _ _ req.lhsHiNe0, eval_set_ne _ _ _ req.rhsHiNe0, elemOp, combOp,
-        req.lhsLoVal, req.rhsLoVal, req.lhsHiVal, req.rhsHiVal, valNumber]
-      have hLimbs :=
-        cmp_eq_ne_limbs req.lhsLt req.rhsLt
-          (by
-            first
-            | exact .inl hOp
-            | exact .inr hOp)
-      simp only [hOp, ↓reduceIte, reduceCtorEq] at hLimbs
-      simpa only [hOp, ↓reduceIte, reduceCtorEq, beq_iff_eq, bne_iff_ne] using hLimbs
-
-/-- Combining unsigned high and low 32-bit comparisons matches 64-bit unsigned `<` and `≤`. -/
-private theorem cmp_unsigned_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) :
-    let hiLt := Flat.BinOp.ult.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
-    let hiEq := Flat.BinOp.eq.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
-    let loLt := Flat.BinOp.ult.eval (BitVec.ofNat 32 (x % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32))
-    let loLe := Flat.BinOp.ule.eval (BitVec.ofNat 32 (x % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32))
-    Flat.BinOp.bor.eval hiLt (Flat.BinOp.band.eval hiEq loLt) =
-        BitVec.ofNat 32 (if x < y then 1 else 0) ∧
-      Flat.BinOp.bor.eval hiLt (Flat.BinOp.band.eval hiEq loLe) =
-        BitVec.ofNat 32 (if x ≤ y then 1 else 0) := by
-  have hx1 := mod_pow32_lt x
-  have hx2 := div_pow32_lt hx
-  have hy1 := mod_pow32_lt y
-  have hy2 := div_pow32_lt hy
-  have hdx := Nat.div_add_mod x (2 ^ 32)
-  have hdy := Nat.div_add_mod y (2 ^ 32)
-  have heqHi :
-    (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔ x / 2 ^ 32 = y / 2 ^ 32 := by
-    constructor
-    · intro eq
-      have hNat := congrArg BitVec.toNat eq
-      simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx2, Nat.mod_eq_of_lt hy2] using hNat
-    · intro eq
-      simp [eq]
-  have hltHi :
-    ((BitVec.ofNat 32 (x / 2 ^ 32)).toNat < (BitVec.ofNat 32 (y / 2 ^ 32)).toNat) ↔
-      x / 2 ^ 32 < y / 2 ^ 32 := by
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx2, Nat.mod_eq_of_lt hy2]
-  have hltLo :
-    ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat < (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-      x % 2 ^ 32 < y % 2 ^ 32 := by
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx1, Nat.mod_eq_of_lt hy1]
-  have hleLo :
-    ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat ≤ (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-      x % 2 ^ 32 ≤ y % 2 ^ 32 := by
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx1, Nat.mod_eq_of_lt hy1]
-  refine ⟨?_, ?_⟩
-  · apply BitVec.eq_of_toNat_eq
-    simp only [Flat.BinOp.eval, heqHi, hltHi, hltLo]
-    by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-      by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;>
-      by_cases h4 : x < y
-    all_goals
-      first
-      | omega
-      | (simp [h1, h2, h3, h4] <;> decide)
-  · apply BitVec.eq_of_toNat_eq
-    simp only [Flat.BinOp.eval, heqHi, hltHi, hleLo]
-    by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-      by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;>
-      by_cases h4 : x ≤ y
-    all_goals
-      first
-      | omega
-      | (simp [h1, h2, h3, h4] <;> decide)
-
-/-- Combining signed high and unsigned low 32-bit comparisons matches 64-bit signed `<` and `≤`. -/
-private theorem cmp_signed_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) :
-    let sx := Scalar.i64.toInt ⟨32, Or.inl rfl⟩ x
-    let sy := Scalar.i64.toInt ⟨32, Or.inl rfl⟩ y
-    let hiLt := Flat.BinOp.slt.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
-    let hiEq := Flat.BinOp.eq.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
-    let loLt := Flat.BinOp.ult.eval (BitVec.ofNat 32 (x % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32))
-    let loLe := Flat.BinOp.ule.eval (BitVec.ofNat 32 (x % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32))
-    Flat.BinOp.bor.eval hiLt (Flat.BinOp.band.eval hiEq loLt) =
-        BitVec.ofNat 32 (if sx < sy then 1 else 0) ∧
-      Flat.BinOp.bor.eval hiLt (Flat.BinOp.band.eval hiEq loLe) =
-        BitVec.ofNat 32 (if sx ≤ sy then 1 else 0) := by
-  have hx1 := mod_pow32_lt x
-  have hx2 := div_pow32_lt hx
-  have hy1 := mod_pow32_lt y
-  have hy2 := div_pow32_lt hy
-  have hdx := Nat.div_add_mod x (2 ^ 32)
-  have hdy := Nat.div_add_mod y (2 ^ 32)
-  have heqHi :
-    (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔ x / 2 ^ 32 = y / 2 ^ 32 := by
-    constructor
-    · intro eq
-      have hNat := congrArg BitVec.toNat eq
-      simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx2, Nat.mod_eq_of_lt hy2] using hNat
-    · intro eq
-      simp [eq]
-  have hltLo :
-    ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat < (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-      x % 2 ^ 32 < y % 2 ^ 32 := by
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx1, Nat.mod_eq_of_lt hy1]
-  have hleLo :
-    ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat ≤ (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-      x % 2 ^ 32 ≤ y % 2 ^ 32 := by
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx1, Nat.mod_eq_of_lt hy1]
-  refine ⟨?_, ?_⟩
-  · apply BitVec.eq_of_toNat_eq
-    rw [toInt_i64_piecewise x hx, toInt_i64_piecewise y hy]
-    simp only [Flat.BinOp.eval, slt32_iff hx2 hy2, heqHi, hltLo]
-    by_cases h1 :
-        (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int)
-          else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
-          if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int)
-          else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
-      by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-      by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;>
-      by_cases hs :
-        (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) <
-          if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
-    all_goals
-      first
-      | omega
-      | ( simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]
-          decide)
-  · apply BitVec.eq_of_toNat_eq
-    rw [toInt_i64_piecewise x hx, toInt_i64_piecewise y hy]
-    simp only [Flat.BinOp.eval, slt32_iff hx2 hy2, heqHi, hleLo]
-    by_cases h1 :
-        (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int)
-          else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
-          if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int)
-          else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
-      by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-      by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;>
-      by_cases hs :
-        (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) ≤
-          if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
-    all_goals
-      first
-      | omega
-      | ( simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]
-          decide)
-
-/-- Matches the combined 32-bit ordering comparison against the Core `<` or `≤` result value. -/
-private theorem cmp_lt_le_val {spec : CmpSpec} (req : CmpReq spec)
-    (hop : spec.op = .lt ∨ spec.op = .le) :
-    Flat.BinOp.bor.eval
-        ((if spec.scalarTy.signed then Flat.BinOp.slt else Flat.BinOp.ult).eval
-          (BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32)) (BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32)))
-        (Flat.BinOp.band.eval
-          (Flat.BinOp.eq.eval (BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32))
-            (BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32)))
-          ((if spec.op = .lt then Flat.BinOp.ult else Flat.BinOp.ule).eval
-            (BitVec.ofNat 32 (spec.lhsVal % 2 ^ 32)) (BitVec.ofNat 32 (spec.rhsVal % 2 ^ 32)))) =
-      BitVec.ofNat 32 (valNumber spec.resultVal) := by
-  have hApp := req.applied
-  rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
-  · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned, Bool.false_and,
-      Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
-    rw [← hApp]
-    simpa only [hOp, hTy, Scalar.signed, Bool.false_eq_true, ↓reduceIte, valNumber,
-      decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).1
-  · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
-      Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
-    rw [← hApp]
-    simpa only [hOp, hTy, Scalar.signed, ↓reduceIte, valNumber, decide_eq_true_eq] using
-      (cmp_signed_limbs req.lhsLt req.rhsLt).1
-  · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned, Bool.false_and,
-      Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
-    rw [← hApp]
-    simpa only [hOp, hTy, Scalar.signed, Bool.false_eq_true, reduceCtorEq, ↓reduceIte, valNumber,
-      decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).2
-  · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
-      Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
-    rw [← hApp]
-    simpa only [hOp, hTy, Scalar.signed, reduceCtorEq, ↓reduceIte, valNumber,
-      decide_eq_true_eq] using (cmp_signed_limbs req.lhsLt req.rhsLt).2
-
-/-- Simulates the `<` and `≤` branches of `binWideCmpCode`. -/
-private theorem binWideCmp_lt_le {spec : CmpSpec} (req : CmpReq spec)
-    (hop : spec.op = .lt ∨ spec.op = .le) :
-    ∃ endState,
-      CmpOut spec
-        (seqs
-          [.bin spec.tmp0 (if spec.scalarTy.signed then .slt else .ult) spec.lhsHi spec.rhsHi,
-            .bin spec.tmp1 .eq spec.lhsHi spec.rhsHi,
-            .bin spec.tmp2 (if spec.op = .lt then .ult else .ule) spec.lhsLo spec.rhsLo,
-            .bin spec.tmp1 .band (.slot spec.tmp1) (.slot spec.tmp2),
-            .bin spec.dstSlot .bor (.slot spec.tmp0) (.slot spec.tmp1)])
-        endState := by
-  let hiOp : Flat.BinOp := if spec.scalarTy.signed then .slt else .ult
-  let loOp : Flat.BinOp := if spec.op = .lt then .ult else .ule
-  let st1 :=
-    spec.startState.frame.set spec.tmp0
-      (hiOp.eval (spec.lhsHi.eval spec.startState.frame) (spec.rhsHi.eval spec.startState.frame))
-  let st2 := st1.set spec.tmp1 (Flat.BinOp.eq.eval (spec.lhsHi.eval st1) (spec.rhsHi.eval st1))
-  let st3 := st2.set spec.tmp2 (loOp.eval (spec.lhsLo.eval st2) (spec.rhsLo.eval st2))
-  let st4 := st3.set spec.tmp1 (Flat.BinOp.band.eval (st3.slots spec.tmp1) (st3.slots spec.tmp2))
-  let st5 := st4.set spec.dstSlot (Flat.BinOp.bor.eval (st4.slots spec.tmp0) (st4.slots spec.tmp1))
-  have hReach :
-    Reaches spec.flatCtx
-      (seqs
-        [.bin spec.tmp0 hiOp spec.lhsHi spec.rhsHi, .bin spec.tmp1 .eq spec.lhsHi spec.rhsHi,
-          .bin spec.tmp2 loOp spec.lhsLo spec.rhsLo,
-          .bin spec.tmp1 .band (.slot spec.tmp1) (.slot spec.tmp2),
-          .bin spec.dstSlot .bor (.slot spec.tmp0) (.slot spec.tmp1)])
-      spec.startState { spec.startState with frame := st5 } :=
-    Reaches.of_execPure
-      (by
-        simp only [execPure, seqs, Option.bind_some]
-        rfl)
-  have hBool :
-    spec.resultVal = .scalar .bool (valNumber spec.resultVal) ∧ valNumber spec.resultVal < 2 := by
-    have hApp := req.applied
-    rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
-    all_goals
-      simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, BinOp.applySigned, Scalar.signed,
-        BinOp.isSigned, Bool.false_and, Bool.and_self, Bool.false_eq_true, ↓reduceIte,
-        Option.some.injEq] at hApp
-      rw [← hApp]
-      exact
-        ⟨rfl, by
-          simp only [valNumber]
-          split <;> omega⟩
-  refine
-    ⟨{ spec.startState with frame := st5 }, hReach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, hBool.1,
-      hBool.2, ?_⟩
-  · have hAv := req.belowAvoids k hk ht
-    simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, hAv.1, hAv.2.1, hAv.2.2]
-  · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte, req.ne01, req.ne02, req.ne12,
-      eval_set_ne _ _ _ req.lhsHiNe0, eval_set_ne _ _ _ req.rhsHiNe0,
-      eval_set_ne _ _ _ req.lhsLoNe1, eval_set_ne _ _ _ req.lhsLoNe0,
-      eval_set_ne _ _ _ req.rhsLoNe1, eval_set_ne _ _ _ req.rhsLoNe0, req.lhsLoVal, req.rhsLoVal,
-      req.lhsHiVal, req.rhsHiVal]
-    exact cmp_lt_le_val req hop
+/-! ## Wide 64-bit comparisons -/
 
 /-- Post-state predicate for `binWideCmpCode_reaches`, kept as a definitional conjunction chain for
 downstream callers in `LowerSimValueProofs`. -/
@@ -1060,6 +592,161 @@ public structure BinWideCmpReq (s : BinWideCmpSite) : Prop where
   /-- scalar type is 64-bit -/
   tyWide : s.ty = .u64 ∨ s.ty = .i64
 
+/-- Every 64-bit comparison returns a `.bool` scalar with numeric payload `< 2`. -/
+private theorem cmp_result_bool {s : BinWideCmpSite} (req : BinWideCmpReq s)
+    (hop : s.op = .eq ∨ s.op = .ne ∨ s.op = .lt ∨ s.op = .le) :
+    s.val = .scalar .bool (valNumber s.val) ∧ valNumber s.val < 2 := by
+  have hApp := req.applied
+  rcases hop with hOp | hOp | hOp | hOp <;> rcases req.tyWide with hTy | hTy <;>
+    ( simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, BinOp.applySigned, Scalar.signed,
+        BinOp.isSigned, Bool.false_and, Bool.and_false, Bool.and_self, Bool.false_eq_true,
+        ↓reduceIte, Option.some.injEq] at hApp
+      rw [← hApp]
+      exact
+        ⟨rfl, by
+          simp only [valNumber]
+          split <;> omega⟩)
+
+/-- Bridges a 64-bit comparison result to `lo32` of the corresponding 64-bit Flat operator. -/
+private theorem cmp_val_eq_lo32 {s : BinWideCmpSite} (req : BinWideCmpReq s)
+    (hLt2 : valNumber s.val < 2) :
+    lo32 ((binOpOf .w64 s.op s.ty).1.eval (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)) =
+      BitVec.ofNat 32 (valNumber s.val) := by
+  have hBridge :=
+    binApply_w32_wide (bin := ⟨s.op, s.ty, s.lhs, s.rhs, s.val⟩) req.tyWide ⟨req.lhsLt, req.rhsLt⟩
+      req.applied
+  rw [← hBridge.1, lo32_ofNat, Nat.mod_eq_of_lt (by omega : valNumber s.val < 2 ^ 32)]
+
+/-- Simulates the equality and inequality branches of `binWideCmpCode`. -/
+private theorem binWideCmp_eq_ne {s : BinWideCmpSite} (req : BinWideCmpReq s)
+    (hop : s.op = .eq ∨ s.op = .ne)
+    (hCode :
+      seqs
+          [.bin s.alloc.nextSlot (if s.op = .eq then .eq else .ne) s.alo s.blo,
+            .bin (s.alloc.nextSlot + 1) (if s.op = .eq then .eq else .ne) s.ahi s.bhi,
+            .bin s.dst (if s.op = .eq then .band else .bor) (.slot s.alloc.nextSlot)
+              (.slot (s.alloc.nextSlot + 1))] =
+        s.code)
+    (hAfter : { s.alloc with nextSlot := s.alloc.nextSlot + 3 } = s.after) :
+    ∃ st', BinWideCmpPost s.ctx s.alloc s.after s.code s.dst s.st s.val st' := by
+  let t0 := s.alloc.nextSlot
+  let t1 := s.alloc.nextSlot + 1
+  let elemOp : Flat.BinOp := if s.op = .eq then .eq else .ne
+  let combOp : Flat.BinOp := if s.op = .eq then .band else .bor
+  let st1 := s.st.frame.set t0 (elemOp.eval (s.alo.eval s.st.frame) (s.blo.eval s.st.frame))
+  let st2 := st1.set t1 (elemOp.eval (s.ahi.eval st1) (s.bhi.eval st1))
+  let st3 := st2.set s.dst (combOp.eval (st2.slots t0) (st2.slots t1))
+  have hBool :=
+    cmp_result_bool req
+      (by
+        rcases hop with h | h
+        · exact .inl h
+        · exact .inr (.inl h))
+  have hReach : Reaches s.ctx s.code s.st { s.st with frame := st3 } := by
+    rw [← hCode]
+    exact
+      Reaches.of_execPure
+        (by
+          simp only [execPure, seqs, Option.bind_some]
+          rfl)
+  refine
+    ⟨{ s.st with frame := st3 }, by
+      rw [← hAfter]
+      dsimp only
+      omega, by rw [← hAfter], hReach, fun k hk ht => by
+      simp [st3, st2, st1, Frame.set_slots, ht, show k ≠ t0 by omega, show k ≠ t1 by omega], rfl,
+      rfl, rfl, rfl, hBool.1, hBool.2, ?_⟩
+  have hVal := cmp_val_eq_lo32 req hBool.2
+  have hAhi1 : s.ahi.eval st1 = hi32 (BitVec.ofNat 64 s.lhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.ahiBelow (Nat.le_refl _)), req.hahi,
+      hi32_ofNat req.lhsLt]
+  have hBhi1 : s.bhi.eval st1 = hi32 (BitVec.ofNat 64 s.rhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.bhiBelow (Nat.le_refl _)), req.hbhi,
+      hi32_ofNat req.rhsLt]
+  have hAlo0 : s.alo.eval s.st.frame = lo32 (BitVec.ofNat 64 s.lhs) := by rw [req.halo, lo32_ofNat]
+  have hBlo0 : s.blo.eval s.st.frame = lo32 (BitVec.ofNat 64 s.rhs) := by rw [req.hblo, lo32_ofNat]
+  simp only [st3, st2, Frame.set_slots, ↓reduceIte, show t0 ≠ t1 by omega, hAhi1, hBhi1]
+  simp only [st1, Frame.set_slots, ↓reduceIte, hAlo0, hBlo0, elemOp, combOp]
+  rw [← hVal]
+  rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy <;>
+    simp only [hOp, ↓reduceIte, reduceCtorEq, binOpOf]
+  · exact pair64_cmp_eq (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_eq (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_ne (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_ne (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+
+/-- Simulates the `<` and `≤` branches of `binWideCmpCode`. -/
+private theorem binWideCmp_lt_le {s : BinWideCmpSite} (req : BinWideCmpReq s)
+    (hop : s.op = .lt ∨ s.op = .le)
+    (hCode :
+      seqs
+          [.bin s.alloc.nextSlot (if s.ty.signed then .slt else .ult) s.ahi s.bhi,
+            .bin (s.alloc.nextSlot + 1) .eq s.ahi s.bhi,
+            .bin (s.alloc.nextSlot + 2) (if s.op = .lt then .ult else .ule) s.alo s.blo,
+            .bin (s.alloc.nextSlot + 1) .band (.slot (s.alloc.nextSlot + 1))
+              (.slot (s.alloc.nextSlot + 2)),
+            .bin s.dst .bor (.slot s.alloc.nextSlot) (.slot (s.alloc.nextSlot + 1))] =
+        s.code)
+    (hAfter : { s.alloc with nextSlot := s.alloc.nextSlot + 3 } = s.after) :
+    ∃ st', BinWideCmpPost s.ctx s.alloc s.after s.code s.dst s.st s.val st' := by
+  let t0 := s.alloc.nextSlot
+  let t1 := s.alloc.nextSlot + 1
+  let t2 := s.alloc.nextSlot + 2
+  let hiOp : Flat.BinOp := if s.ty.signed then .slt else .ult
+  let loOp : Flat.BinOp := if s.op = .lt then .ult else .ule
+  let st1 := s.st.frame.set t0 (hiOp.eval (s.ahi.eval s.st.frame) (s.bhi.eval s.st.frame))
+  let st2 := st1.set t1 (Flat.BinOp.eq.eval (s.ahi.eval st1) (s.bhi.eval st1))
+  let st3 := st2.set t2 (loOp.eval (s.alo.eval st2) (s.blo.eval st2))
+  let st4 := st3.set t1 (Flat.BinOp.band.eval (st3.slots t1) (st3.slots t2))
+  let st5 := st4.set s.dst (Flat.BinOp.bor.eval (st4.slots t0) (st4.slots t1))
+  have hBool :=
+    cmp_result_bool req
+      (by
+        rcases hop with h | h
+        · exact .inr (.inr (.inl h))
+        · exact .inr (.inr (.inr h)))
+  have hReach : Reaches s.ctx s.code s.st { s.st with frame := st5 } := by
+    rw [← hCode]
+    exact
+      Reaches.of_execPure
+        (by
+          simp only [execPure, seqs, Option.bind_some]
+          rfl)
+  refine
+    ⟨{ s.st with frame := st5 }, by
+      rw [← hAfter]
+      dsimp only
+      omega, by rw [← hAfter], hReach, fun k hk ht => by
+      simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, show k ≠ t0 by omega,
+        show k ≠ t1 by omega, show k ≠ t2 by omega],
+      rfl, rfl, rfl, rfl, hBool.1, hBool.2, ?_⟩
+  have hVal := cmp_val_eq_lo32 req hBool.2
+  have hAhi0 : s.ahi.eval s.st.frame = hi32 (BitVec.ofNat 64 s.lhs) := by
+    rw [req.hahi, hi32_ofNat req.lhsLt]
+  have hBhi0 : s.bhi.eval s.st.frame = hi32 (BitVec.ofNat 64 s.rhs) := by
+    rw [req.hbhi, hi32_ofNat req.rhsLt]
+  have hAhi1 : s.ahi.eval st1 = hi32 (BitVec.ofNat 64 s.lhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.ahiBelow (Nat.le_refl _)), hAhi0]
+  have hBhi1 : s.bhi.eval st1 = hi32 (BitVec.ofNat 64 s.rhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.bhiBelow (Nat.le_refl _)), hBhi0]
+  have hAlo2 : s.alo.eval st2 = lo32 (BitVec.ofNat 64 s.lhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.aloBelow (Nat.le_succ _)),
+      eval_set_ne _ _ _ (operand_ne_of_below_ge req.aloBelow (Nat.le_refl _)), req.halo, lo32_ofNat]
+  have hBlo2 : s.blo.eval st2 = lo32 (BitVec.ofNat 64 s.rhs) := by
+    rw [eval_set_ne _ _ _ (operand_ne_of_below_ge req.bloBelow (Nat.le_succ _)),
+      eval_set_ne _ _ _ (operand_ne_of_below_ge req.bloBelow (Nat.le_refl _)), req.hblo, lo32_ofNat]
+  simp only [st5, st4, st3, Frame.set_slots, ↓reduceIte, show t0 ≠ t1 by omega,
+    show t0 ≠ t2 by omega, show t1 ≠ t2 by omega, hAlo2, hBlo2]
+  simp only [st2, Frame.set_slots, ↓reduceIte, show t0 ≠ t1 by omega, hAhi1, hBhi1]
+  simp only [st1, Frame.set_slots, ↓reduceIte, hAhi0, hBhi0, hiOp, loOp]
+  rw [← hVal]
+  rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy <;>
+    simp only [hOp, hTy, Scalar.signed, Bool.false_eq_true, reduceCtorEq, ↓reduceIte, binOpOf]
+  · exact pair64_cmp_ult (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_slt (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_ule (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+  · exact pair64_cmp_sle (BitVec.ofNat 64 s.lhs) (BitVec.ofNat 64 s.rhs)
+
 /-- `binWideCmpCode` computes a 64-bit comparison into slot `s.dst`, writing only `s.dst` and
 slots at or above `s.alloc.nextSlot`. -/
 public theorem binWideCmpCode_reaches (s : BinWideCmpSite) (req : BinWideCmpReq s) :
@@ -1069,172 +756,98 @@ public theorem binWideCmpCode_reaches (s : BinWideCmpSite) (req : BinWideCmpReq 
   have h1 := freshSlot_bind_ok lowered
   have h2 := freshSlot_bind_ok h1
   have rest := freshSlot_bind_ok h2
-  have cmpReq :
-    CmpReq
-      ⟨s.ctx, s.dst, s.alloc.nextSlot, s.alloc.nextSlot + 1, s.alloc.nextSlot + 1 + 1, s.op, s.ty,
-        s.alo, s.ahi, s.blo, s.bhi, s.st, s.lhs, s.rhs, s.val⟩ :=
-    ⟨operand_ne_of_below_ge req.aloBelow (Nat.le_refl _),
-      operand_ne_of_below_ge req.aloBelow (Nat.le_succ _),
-      operand_ne_of_below_ge req.ahiBelow (Nat.le_refl _),
-      operand_ne_of_below_ge req.bloBelow (Nat.le_refl _),
-      operand_ne_of_below_ge req.bloBelow (Nat.le_succ _),
-      operand_ne_of_below_ge req.bhiBelow (Nat.le_refl _), Nat.ne_of_lt (Nat.lt_succ_self _),
-      Nat.ne_of_lt (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)),
-      Nat.ne_of_lt (Nat.lt_succ_self _), fun k hk _ =>
-      ⟨Nat.ne_of_lt hk, Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_succ_self _)),
-        Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)))⟩,
-      req.halo, req.hahi, req.hblo, req.hbhi, req.lhsLt, req.rhsLt, req.applied, req.tyWide⟩
   cases hop : s.op
-  case eq | ne =>
+  case eq =>
     rw [hop] at rest
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
-    rw [← hCode, ← hAfter]
-    obtain ⟨st', out⟩ :=
-      binWideCmp_eq_ne cmpReq
-        (by
-          first
-          | exact .inl hop
-          | exact .inr hop)
     exact
-      ⟨st', by
-        dsimp only
-        omega, rfl, by simpa [hop] using out.reach, out.preserved, out.dataAddr, out.mem, out.world,
-        out.cost, out.isBool, out.valLt2, out.dstVal⟩
-  case lt | le =>
+      binWideCmp_eq_ne req (.inl hop) (by simpa [hop, Nat.add_assoc] using hCode)
+        (by simpa [Nat.add_assoc] using hAfter)
+  case ne =>
     rw [hop] at rest
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
-    rw [← hCode, ← hAfter]
-    obtain ⟨st', out⟩ :=
-      binWideCmp_lt_le cmpReq
-        (by
-          first
-          | exact .inl hop
-          | exact .inr hop)
     exact
-      ⟨st', by
-        dsimp only
-        omega, rfl, by simpa [hop] using out.reach, out.preserved, out.dataAddr, out.mem, out.world,
-        out.cost, out.isBool, out.valLt2, out.dstVal⟩
+      binWideCmp_eq_ne req (.inr hop) (by simpa [hop, Nat.add_assoc] using hCode)
+        (by simpa [Nat.add_assoc] using hAfter)
+  case lt =>
+    rw [hop] at rest
+    obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
+    exact
+      binWideCmp_lt_le req (.inl hop) (by simpa [hop, Nat.add_assoc] using hCode)
+        (by simpa [Nat.add_assoc] using hAfter)
+  case le =>
+    rw [hop] at rest
+    obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 rest
+    exact
+      binWideCmp_lt_le req (.inr hop) (by simpa [hop, Nat.add_assoc] using hCode)
+        (by simpa [Nat.add_assoc] using hAfter)
   all_goals
     rw [hop] at rest
     simp only [M.refuse_ok] at rest
 
-/-- Setting bit 0 of an even natural number adds 1. -/
-private theorem two_mul_or_one (k : Nat) : (2 * k) ||| 1 = 2 * k + 1 := by
-  apply Nat.eq_of_testBit_eq
-  intro i
-  cases i with
-  | zero => simp [Nat.testBit_zero]
-  | succ j =>
-    rw [Nat.testBit_or]
-    simp only [Nat.testBit_succ, show (1 : Nat) / 2 = 0 by decide, Nat.zero_testBit, Bool.or_false,
-      Nat.mul_div_right k (by omega : 0 < 2), Nat.mul_add_div (by omega : 0 < 2), Nat.add_zero]
+/-! ## Wide 64-bit unsigned restoring division -/
 
-/-- Shifting a low 32-bit limb left by 1 computes `(2 * a) % 2 ^ 32`. -/
-private theorem shl1_only (a : Nat) :
-    Flat.BinOp.shl.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 1#32 =
-      BitVec.ofNat 32 ((2 * a) % 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have ham : a % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt a
-  simp only [Flat.BinOp.eval, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ham,
-    show (1 : Nat) % 2 ^ 32 = 1 by decide, Nat.shiftLeft_eq, Nat.pow_one]
-  omega
-
-/-- Setting bit 0 of `(2 * a) % 2 ^ 32` equals `(2 * a + 1) % 2 ^ 32`. -/
-private theorem two_mul_mod_or_one (a : Nat) : (2 * a % 2 ^ 32) ||| 1 = (2 * a + 1) % 2 ^ 32 := by
-  rw [show 2 * a % 2 ^ 32 = 2 * (a % 2 ^ 31) by omega, two_mul_or_one]
-  omega
-
-/-- Shifting a low 32-bit limb left by 1 and ORing bit `b` gives `(2 * a + b) % 2 ^ 32`. -/
-private theorem shl1_lo {a b : Nat} (hb : b < 2) :
-    Flat.BinOp.bor.eval (Flat.BinOp.shl.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 1#32)
-        (BitVec.ofNat 32 b) =
-      BitVec.ofNat 32 ((2 * a + b) % 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have ham : a % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt a
-  simp only [Flat.BinOp.eval, BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt ham, Nat.mod_eq_of_lt (by omega : b < 2 ^ 32),
-    show (1 : Nat) % 2 ^ 32 = 1 by decide, Nat.shiftLeft_eq, Nat.pow_one]
-  have hlo : (a % 2 ^ 32) * 2 % 2 ^ 32 = 2 * (a % 2 ^ 31) := by omega
-  rw [hlo]
-  by_cases hb0 : b = 0
-  · subst hb0
-    simp
-    omega
-  · have hb1 : b = 1 := by omega
-    subst hb1
-    rw [two_mul_or_one]
-    omega
-
-/-- Shifting a high 32-bit limb left by 1 with the carry from the low limb gives `(2 * a + b) / 2 ^ 32`. -/
-private theorem shl1_hi {a b : Nat} (ha : a < 2 ^ 63) (hb : b < 2) :
-    Flat.BinOp.bor.eval (Flat.BinOp.shl.eval (BitVec.ofNat 32 (a / 2 ^ 32)) 1#32)
-        (Flat.BinOp.shr.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 31#32) =
-      BitVec.ofNat 32 ((2 * a + b) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have ha1 : a % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt a
-  have ha2 : a / 2 ^ 32 < 2 ^ 32 := by omega
-  simp only [Flat.BinOp.eval, BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight,
-    BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha1, Nat.mod_eq_of_lt ha2,
-    show (1 : Nat) % 2 ^ 32 = 1 by decide, show (31 : Nat) % 2 ^ 32 = 31 by decide,
-    Nat.shiftLeft_eq, Nat.pow_one, Nat.shiftRight_eq_div_pow]
-  have h1 : (a / 2 ^ 32) * 2 % 2 ^ 32 = 2 * (a / 2 ^ 32) := by omega
-  have h2 : (a % 2 ^ 32) / 2 ^ 31 < 2 := by omega
-  rw [h1]
-  by_cases hb0 : (a % 2 ^ 32) / 2 ^ 31 = 0
-  · rw [hb0]
-    simp
-    omega
-  · have hb1 : (a % 2 ^ 32) / 2 ^ 31 = 1 := by omega
-    rw [hb1, two_mul_or_one]
-    omega
-
-/-- Bit 63 of `(x * 2 ^ k) % 2 ^ 64` equals bit `63 - k` of `x`. -/
+/-- Bit 63 of `BitVec.ofNat 64 x <<< k` equals bit `63 - k` of `x`. -/
 private theorem udiv64_top_bit {x k : Nat} (hk : k < 64) :
-    ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63 = (x / 2 ^ (63 - k)) % 2 := by
-  have h1 : 2 ^ (64 - k) = 2 * 2 ^ (63 - k) := by
-    rw [show 64 - k = (63 - k) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
-  have h64 : 2 ^ 64 = 2 ^ k * 2 ^ (64 - k) := by rw [← Nat.pow_add, show k + (64 - k) = 64 by omega]
-  have h63 : 2 ^ 63 = 2 ^ k * 2 ^ (63 - k) := by rw [← Nat.pow_add, show k + (63 - k) = 63 by omega]
-  have hmul : x * 2 ^ k = (x / 2 ^ (64 - k)) * 2 ^ 64 + (x % 2 ^ (64 - k)) * 2 ^ k := by
-    have hmul0 := congrArg (· * 2 ^ k) (Nat.div_add_mod x (2 ^ (64 - k))).symm
-    rw [Nat.add_mul, Nat.mul_comm (2 ^ (64 - k)) (x / 2 ^ (64 - k)), Nat.mul_assoc,
-      Nat.mul_comm (2 ^ (64 - k)) (2 ^ k), ← h64] at hmul0
-    exact hmul0
-  have hmodLt : (x % 2 ^ (64 - k)) * 2 ^ k < 2 ^ 64 := by
-    rw [h64, Nat.mul_comm (2 ^ k)]
-    exact
-      Nat.mul_lt_mul_of_pos_right (Nat.mod_lt _ (Nat.pow_pos (by omega))) (Nat.pow_pos (by omega))
-  rw [hmul, Nat.add_mod, Nat.mul_mod_left, Nat.zero_add, Nat.mod_mod, Nat.mod_eq_of_lt hmodLt, h63,
-    Nat.mul_comm (2 ^ k) (2 ^ (63 - k)), Nat.mul_div_mul_right _ _ (Nat.pow_pos (by omega : 0 < 2)),
-    h1]
-  have hd := Nat.div_add_mod x (2 ^ (63 - k))
-  have h2 := Nat.div_add_mod (x / 2 ^ (63 - k)) 2
-  have hltRem : ((x / 2 ^ (63 - k)) % 2) * 2 ^ (63 - k) + x % 2 ^ (63 - k) < 2 * 2 ^ (63 - k) := by
-    have hltM1 := Nat.mod_lt (x / 2 ^ (63 - k)) (by omega : 0 < 2)
-    have hltM2 := Nat.mod_lt x (Nat.pow_pos (by omega) : 0 < 2 ^ (63 - k))
-    have : ((x / 2 ^ (63 - k)) % 2) * 2 ^ (63 - k) ≤ 2 ^ (63 - k) := by
-      simpa using Nat.mul_le_mul_right (2 ^ (63 - k)) (show (x / 2 ^ (63 - k)) % 2 ≤ 1 by omega)
+    (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 = (x / 2 ^ (63 - k)) % 2 := by
+  have hMod : (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 < 2 := by
+    have := (BitVec.ofNat 64 x <<< k).isLt
     omega
-  have hdecomp :
-    x =
-      (2 * 2 ^ (63 - k)) * (x / 2 ^ (63 - k) / 2) +
-        ((x / 2 ^ (63 - k) % 2) * 2 ^ (63 - k) + x % 2 ^ (63 - k)) := by
-    have h0 :
-      x =
-        2 ^ (63 - k) * (2 * (x / 2 ^ (63 - k) / 2) + x / 2 ^ (63 - k) % 2) + x % 2 ^ (63 - k) := by
-      rw [h2, hd]
-    rw [Nat.mul_add, Nat.mul_left_comm (2 ^ (63 - k)) 2,
-      Nat.mul_comm (2 ^ (63 - k)) (x / 2 ^ (63 - k) % 2), Nat.add_assoc, ← Nat.mul_assoc] at h0
-    exact h0
-  have hmod :
-    x % (2 * 2 ^ (63 - k)) = (x / 2 ^ (63 - k) % 2) * 2 ^ (63 - k) + x % 2 ^ (63 - k) := by
-    have h1' := congrArg (· % (2 * 2 ^ (63 - k))) hdecomp
-    rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hltRem] at h1'
-    exact h1'
-  rw [hmod, Nat.mul_comm (x / 2 ^ (63 - k) % 2) (2 ^ (63 - k)),
-    Nat.mul_add_div (Nat.pow_pos (by omega)),
-    Nat.div_eq_of_lt (Nat.mod_lt _ (Nat.pow_pos (by omega))), Nat.add_zero]
+  have hBit :
+    ((BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63).testBit 0 = ((x / 2 ^ (63 - k)) % 2).testBit 0 := by
+    rw [Nat.testBit_div_two_pow, show (2 : Nat) = 2 ^ 1 by decide, Nat.testBit_mod_two_pow,
+      Nat.testBit_div_two_pow]
+    change (BitVec.ofNat 64 x <<< k).getLsbD 63 = _
+    rw [BitVec.getLsbD_shiftLeft]
+    simp only [show ¬(63 < k) by omega, decide_false, Bool.not_false, Bool.true_and,
+      show 63 - k < 64 by omega, decide_true, BitVec.getLsbD_ofNat, show (63 : Nat) < 64 by decide,
+      show (0 : Nat) < 1 by decide, Nat.zero_add]
+  have h1 :
+    (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 = 0 ∨
+      (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 = 1 := by
+    omega
+  have h2 : (x / 2 ^ (63 - k)) % 2 = 0 ∨ (x / 2 ^ (63 - k)) % 2 = 1 := by omega
+  rcases h1 with h1 | h1 <;> rcases h2 with h2 | h2
+  · rw [h1, h2]
+  · rw [h1, h2] at hBit
+    cases hBit
+  · rw [h1, h2] at hBit
+    cases hBit
+  · rw [h1, h2]
+
+/-- Shifting a 64-bit word below `2 ^ 63` left by 1 and ORing a single bit `b < 2` equals
+`BitVec.ofNat 64 (2 * a + b)`. -/
+private theorem shl1_or_ofNat64 {a b : Nat} (ha : a < 2 ^ 63) (hb : b < 2) :
+    (BitVec.ofNat 64 a <<< 1) ||| BitVec.ofNat 64 b = BitVec.ofNat 64 (2 * a + b) := by
+  apply BitVec.eq_of_toNat_eq
+  have hEq : (a <<< 1) ||| b = 2 * a + b := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_or, Nat.testBit_shiftLeft]
+    cases i with
+    | zero =>
+      simp only [Nat.testBit_zero, show ¬(1 ≤ 0) by omega, decide_false, Bool.false_and,
+        Bool.false_or]
+      rw [show (2 * a + b) % 2 = b % 2 by omega]
+    | succ
+      j =>
+      simp only [Nat.testBit_succ, show b / 2 = 0 by omega, Nat.zero_testBit, Bool.or_false,
+        show 1 ≤ j + 1 by omega, decide_true, Bool.true_and, Nat.add_sub_cancel]
+      rw [show (2 * a + b) / 2 = a by omega]
+  have hShlLt : a <<< 1 < 2 ^ 64 := by
+    rw [Nat.shiftLeft_eq]
+    omega
+  simp only [BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (show a < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show b < 2 ^ 64 by omega),
+    Nat.mod_eq_of_lt hShlLt, Nat.mod_eq_of_lt (show 2 * a + b < 2 ^ 64 by omega), hEq]
+
+/-- Subtracting two 64-bit words when `y ≤ r'` produces `BitVec.ofNat 64 (r' - y)`. -/
+private theorem sub_ofNat64_of_le {r' y : Nat} (hr : r' < 2 ^ 64) (hle : y ≤ r') :
+    BitVec.ofNat 64 r' - BitVec.ofNat 64 y = BitVec.ofNat 64 (r' - y) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr,
+    Nat.mod_eq_of_lt (show y < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show r' - y < 2 ^ 64 by omega)]
+  omega
 
 /-- Arithmetic step properties for one iteration of restoring 64-bit unsigned division. This is
 proof-only evidence. -/
@@ -1244,20 +857,18 @@ private structure Udiv64StepMath (x y k : Nat) : Prop where
   /-- current quotient fits in 63 bits -/
   quotLt63 : (x / 2 ^ (64 - k)) / y < 2 ^ 63
   /-- shifted remainder fits in 64 bits -/
-  remShiftLt64 : 2 * ((x / 2 ^ (64 - k)) % y) + ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63 < 2 ^ 64
+  remShiftLt64 : 2 * ((x / 2 ^ (64 - k)) % y) + (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 < 2 ^ 64
   /-- updated remainder matches iteration `k + 1` -/
   remNext :
-    (let r' := 2 * ((x / 2 ^ (64 - k)) % y) + ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63
+    (let r' := 2 * ((x / 2 ^ (64 - k)) % y) + (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63
       if y ≤ r' then r' - y else r') =
       (x / 2 ^ (64 - (k + 1))) % y
   /-- updated quotient matches iteration `k + 1` -/
   quotNext :
-    (let r' := 2 * ((x / 2 ^ (64 - k)) % y) + ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63
+    (let r' := 2 * ((x / 2 ^ (64 - k)) % y) + (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63
       let q := (x / 2 ^ (64 - k)) / y
       if y ≤ r' then 2 * q + 1 else 2 * q) =
       (x / 2 ^ (64 - (k + 1))) / y
-  /-- shifted dividend matches iteration `k + 1` -/
-  numNext : ((x * 2 ^ k) % 2 ^ 64 * 2) % 2 ^ 64 = (x * 2 ^ (k + 1)) % 2 ^ 64
 
 /-- Derives the arithmetic invariant step for restoring 64-bit division at iteration `k`. -/
 private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (hy : 0 < y)
@@ -1271,7 +882,7 @@ private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (
   have hpowk : 2 ^ k ≤ 2 ^ 63 := Nat.pow_le_pow_right (by omega) (by omega)
   have hrlt : (x / 2 ^ (64 - k)) % y ≤ x / 2 ^ (64 - k) := Nat.mod_le _ _
   have hqlt : (x / 2 ^ (64 - k)) / y ≤ x / 2 ^ (64 - k) := Nat.div_le_self _ _
-  have htop : ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63 = (x / 2 ^ (63 - k)) % 2 := udiv64_top_bit hk
+  have htop : (BitVec.ofNat 64 x <<< k).toNat / 2 ^ 63 = (x / 2 ^ (63 - k)) % 2 := udiv64_top_bit hk
   have hrNext : 2 * ((x / 2 ^ (64 - k)) % y) + (x / 2 ^ (63 - k)) % 2 < 2 * y := by
     have := Nat.mod_lt (x / 2 ^ (64 - k)) hy
     have := Nat.mod_lt (x / 2 ^ (63 - k)) (by omega : 0 < 2)
@@ -1289,7 +900,7 @@ private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (
   refine
     ⟨by omega, by omega, by
       rw [htop]
-      omega, ?_, ?_, ?_⟩
+      omega, ?_, ?_⟩
   · dsimp only
     rw [htop, hstepEq, h2r, Nat.mul_add_mod_self_right]
     by_cases hle : y ≤ 2 * (x / 2 ^ (64 - k) % y) + x / 2 ^ (63 - k) % 2
@@ -1317,113 +928,6 @@ private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (
       have hdiv0 : (2 * (x / 2 ^ (64 - k) % y) + x / 2 ^ (63 - k) % 2) / y = 0 :=
         Nat.div_eq_of_lt (by omega)
       omega
-  · rw [Nat.mod_mul_mod, Nat.mul_assoc, ← Nat.pow_succ]
-
-/-- Unsigned 64-bit limb comparison evaluates `y ≤ r'` to 0 or 1. -/
-private theorem udiv64_ge_eval {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) :
-    Flat.BinOp.bor.eval
-        (Flat.BinOp.ult.eval (BitVec.ofNat 32 (y / 2 ^ 32)) (BitVec.ofNat 32 (r' / 2 ^ 32)))
-        (Flat.BinOp.band.eval
-          (Flat.BinOp.eq.eval (BitVec.ofNat 32 (y / 2 ^ 32)) (BitVec.ofNat 32 (r' / 2 ^ 32)))
-          (Flat.BinOp.ule.eval (BitVec.ofNat 32 (y % 2 ^ 32)) (BitVec.ofNat 32 (r' % 2 ^ 32)))) =
-      BitVec.ofNat 32 (if y ≤ r' then 1 else 0) :=
-  (cmp_unsigned_limbs hy hr'lt).2
-
-/-- Subtracting low limbs yields the low limb of `r' - y` when `y ≤ r'`. -/
-private theorem udiv64_sub_lo {y r' : Nat} (hle : y ≤ r') :
-    BitVec.ofNat 32 (r' % 2 ^ 32) - BitVec.ofNat 32 (y % 2 ^ 32) =
-      BitVec.ofNat 32 ((r' - y) % 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have hr1 : r' % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt r'
-  have hy1 : y % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt y
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1]
-  have hdr := Nat.div_add_mod r' (2 ^ 32)
-  have hdy := Nat.div_add_mod y (2 ^ 32)
-  have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
-  have hmodLt : (r' - y) % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt (r' - y)
-  by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
-  · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 < 2 ^ 32 := by omega
-    have hleHi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
-    have hmul :
-      2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
-        2 ^ 32 * (r' / 2 ^ 32) := by
-      rw [← Nat.mul_succ, ← Nat.mul_add]
-      congr 1
-      omega
-    have hsubEq :
-      r' - y = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
-      calc
-        r' - y
-        _ = (2 ^ 32 * (r' / 2 ^ 32) + r' % 2 ^ 32) - (2 ^ 32 * (y / 2 ^ 32) + y % 2 ^ 32) := by
-          rw [hdr, hdy]
-        _ = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
-          rw [← hmul]
-          omega
-    have hlt : 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
-    have h2 : (r' - y) % 2 ^ 32 = 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 := by
-      rw [hsubEq, Nat.mul_add_mod, Nat.mod_eq_of_lt hlt]
-    rw [Nat.mod_eq_of_lt h1, h2, Nat.mod_eq_of_lt hlt]
-    omega
-  · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 = 2 ^ 32 + (r' % 2 ^ 32 - y % 2 ^ 32) := by omega
-    have h2 : r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
-    have h3 : (r' - y) % 2 ^ 32 = r' % 2 ^ 32 - y % 2 ^ 32 := by omega
-    rw [h1, Nat.add_mod_left, Nat.mod_eq_of_lt h2, h3, Nat.mod_eq_of_lt h2]
-
-/-- Subtracting high limbs with the low-limb borrow yields the high limb of `r' - y`. -/
-private theorem udiv64_sub_hi {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) (hle : y ≤ r') :
-    (BitVec.ofNat 32 (r' / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32)) -
-        Flat.BinOp.ult.eval (BitVec.ofNat 32 (r' % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32)) =
-      BitVec.ofNat 32 ((r' - y) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have hr1 : r' % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt r'
-  have hr2 : r' / 2 ^ 32 < 2 ^ 32 := div_pow32_lt hr'lt
-  have hy1 : y % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt y
-  have hy2 : y / 2 ^ 32 < 2 ^ 32 := div_pow32_lt hy
-  have hdr := Nat.div_add_mod r' (2 ^ 32)
-  have hdy := Nat.div_add_mod y (2 ^ 32)
-  have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
-  have hmodLt : (r' - y) % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt (r' - y)
-  simp only [Flat.BinOp.eval]
-  by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
-  · simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
-      BitVec.toNat_sub, Nat.mod_eq_of_lt hr2, Nat.mod_eq_of_lt hy2,
-      show BitVec.toNat (1 : BitVec 32) = 1 by decide]
-    have hleHi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
-    have hmodSub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-      rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-    have hmodSub2 :
-      (2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 - 1 := by
-      rw [show 2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32 - 1) by
-          omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-    rw [hmodSub, hmodSub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
-    have hmul :
-      2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
-        2 ^ 32 * (r' / 2 ^ 32) := by
-      rw [← Nat.mul_succ, ← Nat.mul_add]
-      congr 1
-      omega
-    omega
-  · simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
-      BitVec.toNat_sub, Nat.mod_eq_of_lt hr2, Nat.mod_eq_of_lt hy2,
-      show BitVec.toNat (0 : BitVec 32) = 0 by decide]
-    have hleHi : y / 2 ^ 32 ≤ r' / 2 ^ 32 := by omega
-    have hmodSub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-      rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-    have hmodSub2 :
-      (2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-      rw [show 2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by
-          omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-    rw [hmodSub, hmodSub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
-    have hmul :
-      2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32) + 2 ^ 32 * (y / 2 ^ 32) = 2 ^ 32 * (r' / 2 ^ 32) := by
-      rw [← Nat.mul_add]
-      congr 1
-      omega
-    omega
 
 /-- Parameters for `udiv64Code_reaches`. This is data. -/
 public structure Udiv64Spec where
@@ -1551,8 +1055,8 @@ public structure Udiv64Out (spec : Udiv64Spec) (endState : Flat.State 32) : Prop
   remHiVal :
     endState.frame.slots spec.remHi = BitVec.ofNat 32 ((spec.dividend % spec.divisor) / 2 ^ 32)
 
-/-- Parameterized loop-register state for the 64-step restoring division loop. This is proof-only
-evidence. -/
+/-- Parameterized loop-register state for the 64-step restoring division loop, tracking each 64-bit
+register via `lo32`/`hi32`. This is proof-only evidence. -/
 private structure Udiv64LoopState (spec : Udiv64Spec)
     (iter costDelta shiftIter quotVal remVal : Nat) (cur : Flat.State 32) : Prop where
   /-- `dataAddr` is preserved -/
@@ -1572,21 +1076,18 @@ private structure Udiv64LoopState (spec : Udiv64Spec)
   /-- iteration counter slot equals `iter` -/
   cntVal : cur.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter
   /-- shifted dividend low word -/
-  xloVal :
-    cur.frame.slots spec.alloc.nextSlot =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ shiftIter) % 2 ^ 64) % 2 ^ 32)
+  xloVal : cur.frame.slots spec.alloc.nextSlot = lo32 (BitVec.ofNat 64 spec.dividend <<< shiftIter)
   /-- shifted dividend high word -/
   xhiVal :
-    cur.frame.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ shiftIter) % 2 ^ 64) / 2 ^ 32)
+    cur.frame.slots (spec.alloc.nextSlot + 1) = hi32 (BitVec.ofNat 64 spec.dividend <<< shiftIter)
   /-- quotient low word -/
-  qloVal : cur.frame.slots spec.quotLo = BitVec.ofNat 32 (quotVal % 2 ^ 32)
+  qloVal : cur.frame.slots spec.quotLo = lo32 (BitVec.ofNat 64 quotVal)
   /-- quotient high word -/
-  qhiVal : cur.frame.slots spec.quotHi = BitVec.ofNat 32 (quotVal / 2 ^ 32)
+  qhiVal : cur.frame.slots spec.quotHi = hi32 (BitVec.ofNat 64 quotVal)
   /-- remainder low word -/
-  rloVal : cur.frame.slots spec.remLo = BitVec.ofNat 32 (remVal % 2 ^ 32)
+  rloVal : cur.frame.slots spec.remLo = lo32 (BitVec.ofNat 64 remVal)
   /-- remainder high word -/
-  rhiVal : cur.frame.slots spec.remHi = BitVec.ofNat 32 (remVal / 2 ^ 32)
+  rhiVal : cur.frame.slots spec.remHi = hi32 (BitVec.ofNat 64 remVal)
 
 /-- Loop invariant at iteration `iter` for the 64-step restoring division loop. -/
 private abbrev Udiv64Inv (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop :=
@@ -1598,7 +1099,7 @@ private abbrev Udiv64Shifted (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 
   Udiv64LoopState spec iter (iter + 1) (iter + 1)
     (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))
     (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-      ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63)
+      (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)
     cur
 
 /-- State after shifting `(r, x, q)` and evaluating the `divisor ≤ r'` comparison flag. This is
@@ -1613,7 +1114,7 @@ private structure Udiv64PreSub (spec : Udiv64Spec) (iter : Nat) (cur : Flat.Stat
         (if
             spec.divisor ≤
               2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63 then
+                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63 then
           1
         else 0)
 
@@ -1633,7 +1134,7 @@ private def udiv64SubCode (spec : Udiv64Spec) : Flat.Stmt :=
       .bin spec.remHi .sub (.slot spec.remHi) (.slot (spec.alloc.nextSlot + 10)),
       .bin spec.quotLo .bor (.slot spec.quotLo) (.imm 1)]
 
-/-- Statement sequence for shifting remainder, dividend, and quotient before comparing. -/
+/-- Statement sequence for shifting the remainder register left by 1 with incoming bit `topX`. -/
 private def udiv64ShiftRCode (spec : Udiv64Spec) : Flat.Stmt :=
   seqs
     [.bin spec.remHi .shl (.slot spec.remHi) (.imm 1),
@@ -1642,7 +1143,7 @@ private def udiv64ShiftRCode (spec : Udiv64Spec) : Flat.Stmt :=
       .bin spec.remLo .shl (.slot spec.remLo) (.imm 1),
       .bin spec.remLo .bor (.slot spec.remLo) (.slot (spec.alloc.nextSlot + 4))]
 
-/-- Statement sequence for shifting the remaining dividend and quotient registers. -/
+/-- Statement sequence for shifting the remaining dividend and quotient registers left by 1. -/
 private def udiv64ShiftXQCode (spec : Udiv64Spec) : Flat.Stmt :=
   seqs
     [.bin (spec.alloc.nextSlot + 5) .shr (.slot spec.alloc.nextSlot) (.imm 31),
@@ -1703,19 +1204,19 @@ private theorem udiv64_eval_den {spec : Udiv64Spec} (req : Udiv64Req spec) {cur 
         k ≠ spec.quotLo →
           k ≠ spec.quotHi →
           k ≠ spec.remLo → k ≠ spec.remHi → cur.frame.slots k = spec.startState.frame.slots k) :
-    spec.denLo.eval cur.frame = BitVec.ofNat 32 (spec.divisor % 2 ^ 32) ∧
-      spec.denHi.eval cur.frame = BitVec.ofNat 32 (spec.divisor / 2 ^ 32) := by
+    spec.denLo.eval cur.frame = lo32 (BitVec.ofNat 64 spec.divisor) ∧
+      spec.denHi.eval cur.frame = hi32 (BitVec.ofNat 64 spec.divisor) := by
   refine ⟨?_, ?_⟩
   · rw [operand_eval_congr spec.denLo (f₂ := spec.startState.frame) fun m hm =>
         hPres m (req.denLoBelow m hm) (ne_of_not_mem req.quotLoNot.blo hm)
           (ne_of_not_mem req.quotHiNot.blo hm) (ne_of_not_mem req.remLoNot.blo hm)
           (ne_of_not_mem req.remHiNot.blo hm),
-      req.denLoVal]
+      req.denLoVal, lo32_ofNat]
   · rw [operand_eval_congr spec.denHi (f₂ := spec.startState.frame) fun m hm =>
         hPres m (req.denHiBelow m hm) (ne_of_not_mem req.quotLoNot.bhi hm)
           (ne_of_not_mem req.quotHiNot.bhi hm) (ne_of_not_mem req.remLoNot.bhi hm)
           (ne_of_not_mem req.remHiNot.bhi hm),
-      req.denHiVal]
+      req.denHiVal, hi32_ofNat req.divisorLt]
 
 /-- Executing `udiv64InitCode` establishes the restoring division loop invariant at iteration 0. -/
 private theorem udiv64_init {spec : Udiv64Spec} (req : Udiv64Req spec) :
@@ -1727,11 +1228,10 @@ private theorem udiv64_init {spec : Udiv64Spec} (req : Udiv64Req spec) :
   let cnt := spec.alloc.nextSlot + 2
   let st1 := spec.startState.frame.set xlo (spec.numLo.eval spec.startState.frame)
   let st2 := st1.set xhi (spec.numHi.eval st1)
-  let st3 := st2.set spec.quotLo 0#32
-  let st4 := st3.set spec.quotHi 0#32
-  let st5 := st4.set spec.remLo 0#32
-  let st6 := st5.set spec.remHi 0#32
-  let st7 := st6.set cnt 0#32
+  let st7 :=
+    ((((st2.set spec.quotLo 0#32).set spec.quotHi 0#32).set spec.remLo 0#32).set spec.remHi
+          0#32).set
+      cnt 0#32
   have hInit :
     Reaches spec.flatCtx (udiv64InitCode spec) spec.startState
       { spec.startState with frame := st7 } :=
@@ -1739,251 +1239,154 @@ private theorem udiv64_init {spec : Udiv64Spec} (req : Udiv64Req spec) :
       (by
         simp only [udiv64InitCode, execPure, seqs, Option.bind_some]
         rfl)
-  have hNumHiNe : ∀ m ∈ operandSlots spec.numHi, m ≠ xlo := by
-    intro m hm
-    have := req.numHiBelow m hm
-    omega
   have hqLo := req.quotLoLt
   have hqHi := req.quotHiLt
   have hrLo := req.remLoLt
   have hrHi := req.remHiLt
+  have hZero : spec.dividend / 2 ^ 64 = 0 := Nat.div_eq_of_lt req.dividendLt
   refine
-    ⟨{ spec.startState with frame := st7 }, hInit, rfl, rfl, rfl, rfl, fun k hk h1 h2 h3 h4 => ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [st7, st6, st5, st4, st3, st2, st1, Frame.set_slots, h1, h2, h3, h4, show k ≠ xlo by omega,
-      show k ≠ xhi by omega, show k ≠ cnt by omega]
-  · simp [st7, cnt, Frame.set_slots]
-  · simp [st7, st6, st5, st4, st3, st2, st1, xlo, xhi, cnt, Frame.set_slots, req.numLoVal,
-      Nat.mod_eq_of_lt req.dividendLt, show spec.alloc.nextSlot ≠ spec.remHi by omega,
-      show spec.alloc.nextSlot ≠ spec.remLo by omega,
-      show spec.alloc.nextSlot ≠ spec.quotHi by omega,
-      show spec.alloc.nextSlot ≠ spec.quotLo by omega]
-  · simp [st7, st6, st5, st4, st3, st2, st1, xlo, xhi, cnt, Frame.set_slots,
-      eval_set_ne _ _ _ hNumHiNe, req.numHiVal, Nat.mod_eq_of_lt req.dividendLt,
-      show spec.alloc.nextSlot + 1 ≠ spec.remHi by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.remLo by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.quotHi by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.quotLo by omega]
-  · simp [st7, st6, st5, st4, st3, Frame.set_slots, req.qrLoLo, req.qrLoHi, req.quotNe,
-      show spec.quotLo ≠ cnt by omega, Nat.div_eq_of_lt req.dividendLt]
-  · simp [st7, st6, st5, st4, st3, Frame.set_slots, req.qrHiLo, req.qrHiHi,
-      show spec.quotHi ≠ cnt by omega, Nat.div_eq_of_lt req.dividendLt]
-  · simp [st7, st6, st5, st4, st3, Frame.set_slots, req.remNe, show spec.remLo ≠ cnt by omega,
-      Nat.div_eq_of_lt req.dividendLt]
-  · simp [st7, st6, st5, st4, st3, Frame.set_slots, show spec.remHi ≠ cnt by omega,
-      Nat.div_eq_of_lt req.dividendLt]
+    ⟨{ spec.startState with frame := st7 }, hInit, rfl, rfl, rfl, rfl, fun k hk h1 h2 h3 h4 => by
+      simp (disch := omega) [st7, st2, st1, xlo, xhi, cnt, Frame.set_slots, ite_eq_right, h1, h2,
+        h3, h4],
+      by simp [st7, cnt, Frame.set_slots], ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp (disch := omega) only [st7, st2, st1, xlo, xhi, cnt, Frame.set_slots, ite_eq_right,
+      ↓reduceIte, req.numLoVal, BitVec.shiftLeft_zero, lo32_ofNat]
+  · simp (disch := omega) only [st7, st2, st1, xlo, xhi, cnt, Frame.set_slots, ite_eq_right,
+      ↓reduceIte, eval_set_ne _ _ _ (fun m hm => Nat.ne_of_lt (req.numHiBelow m hm)), req.numHiVal,
+      BitVec.shiftLeft_zero, hi32_ofNat req.dividendLt]
+  · simp (disch := omega) only [st7, cnt, Frame.set_slots, ite_eq_right, ↓reduceIte, req.qrLoLo,
+      req.qrLoHi, req.quotNe, hZero, Nat.zero_div]
+    rfl
+  · simp (disch := omega) only [st7, cnt, Frame.set_slots, ite_eq_right, ↓reduceIte, req.qrHiLo,
+      req.qrHiHi, hZero, Nat.zero_div]
+    rfl
+  · simp (disch := omega) only [st7, cnt, Frame.set_slots, ite_eq_right, ↓reduceIte, req.remNe,
+      hZero, Nat.zero_mod]
+    rfl
+  · simp (disch := omega) only [st7, cnt, Frame.set_slots, ite_eq_right, ↓reduceIte, hZero,
+      Nat.zero_mod]
+    rfl
 
-/-- Shifting the high dividend limb left by 1 with the carry bit from the low limb advances the
-shifted dividend to iteration `iter + 1`. -/
-private theorem udiv64_shift_xhi_eq {x iter : Nat}
-    (hxNext : ((x * 2 ^ iter) % 2 ^ 64 * 2) % 2 ^ 64 = (x * 2 ^ (iter + 1)) % 2 ^ 64) :
-    Flat.BinOp.bor.eval
-        (Flat.BinOp.shl.eval (BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) / 2 ^ 32)) 1#32)
-        (Flat.BinOp.shr.eval (BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) % 2 ^ 32)) 31#32) =
-      BitVec.ofNat 32 (((x * 2 ^ (iter + 1)) % 2 ^ 64) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have hm1 : (x * 2 ^ iter) % 2 ^ 64 % 2 ^ 32 < 2 ^ 32 := mod_pow32_lt _
-  have hm2 : (x * 2 ^ iter) % 2 ^ 64 / 2 ^ 32 < 2 ^ 32 := div_pow32_lt (Nat.mod_lt _ (by decide))
-  simp only [Flat.BinOp.eval, BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight,
-    BitVec.toNat_ofNat, Nat.mod_eq_of_lt hm1, Nat.mod_eq_of_lt hm2,
-    show (1 : Nat) % 2 ^ 32 = 1 by decide, show (31 : Nat) % 2 ^ 32 = 31 by decide,
-    Nat.shiftLeft_eq, Nat.pow_one, Nat.shiftRight_eq_div_pow]
-  rw [← hxNext]
-  have hlo1 :
-    ((x * 2 ^ iter) % 2 ^ 64 / 2 ^ 32) * 2 % 2 ^ 32 =
-      2 * (((x * 2 ^ iter) % 2 ^ 64 / 2 ^ 32) % 2 ^ 31) := by
-    omega
-  rw [hlo1]
-  by_cases hb0 : (x * 2 ^ iter) % 2 ^ 64 % 2 ^ 32 / 2 ^ 31 = 0
-  · rw [hb0]
-    simp
-    omega
-  · have hb1 : (x * 2 ^ iter) % 2 ^ 64 % 2 ^ 32 / 2 ^ 31 = 1 := by omega
-    rw [hb1, two_mul_or_one]
-    omega
-
-/-- Inputs for the remainder-shift substep of `udiv64_shift_phase`. This is proof-only evidence. -/
-private structure Udiv64ShiftRIn (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.State 32) :
-    Prop where
-  /-- step arithmetic facts -/
-  math : Udiv64StepMath spec.dividend spec.divisor iter
-  /-- extracted top bit of shifted dividend -/
-  topXVal :
-    sTop.frame.slots (spec.alloc.nextSlot + 4) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63)
-  /-- current low remainder limb -/
-  remLoVal :
-    sTop.frame.slots spec.remLo =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) % 2 ^ 32)
-  /-- current high remainder limb -/
-  remHiVal :
-    sTop.frame.slots spec.remHi =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) / 2 ^ 32)
-
-/-- Outcome of the remainder-shift substep of `udiv64_shift_phase`. This is proof-only evidence. -/
-private structure Udiv64ShiftROut (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.State 32)
-    (fR : Flat.Frame 32) : Prop where
-  /-- pure execution of `udiv64ShiftRCode` produces `fR` -/
-  exec : execPure sTop.frame (udiv64ShiftRCode spec) = some fR
-  /-- updated low remainder limb -/
-  remLoVal :
-    fR.slots spec.remLo =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) %
-          2 ^ 32)
-  /-- updated high remainder limb -/
-  remHiVal :
-    fR.slots spec.remHi =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) /
-          2 ^ 32)
-
-/-- Executing `udiv64ShiftRCode` shifts the remainder left by 1 and shifts in `topX`. -/
-private theorem udiv64_shift_r_step {spec : Udiv64Spec} {iter : Nat} {sTop : Flat.State 32}
-    (req : Udiv64Req spec) (hIn : Udiv64ShiftRIn spec iter sTop) :
-    ∃ fR, Udiv64ShiftROut spec iter sTop fR := by
+/-- Pure frame produced by executing `udiv64ShiftRCode` on `fr`. -/
+private def udiv64ShiftRFrame (spec : Udiv64Spec) (fr : Flat.Frame 32) : Flat.Frame 32 :=
   let topX := spec.alloc.nextSlot + 4
   let t1 := spec.alloc.nextSlot + 5
-  let f1 := sTop.frame.set spec.remHi (Flat.BinOp.shl.eval (sTop.frame.slots spec.remHi) 1#32)
+  let f1 := fr.set spec.remHi (Flat.BinOp.shl.eval (fr.slots spec.remHi) 1#32)
   let f2 := f1.set t1 (Flat.BinOp.shr.eval (f1.slots spec.remLo) 31#32)
   let f3 := f2.set spec.remHi (Flat.BinOp.bor.eval (f2.slots spec.remHi) (f2.slots t1))
   let f4 := f3.set spec.remLo (Flat.BinOp.shl.eval (f3.slots spec.remLo) 1#32)
-  let f5 := f4.set spec.remLo (Flat.BinOp.bor.eval (f4.slots spec.remLo) (f4.slots topX))
-  have hTopLt : ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63 < 2 := by
-    have hMod : (spec.dividend * 2 ^ iter) % 2 ^ 64 < 2 ^ 63 * 2 := by
-      rw [show (2 : Nat) ^ 63 * 2 = 2 ^ 64 by decide]
-      exact Nat.mod_lt _ (by decide)
-    exact Nat.div_lt_of_lt_mul hMod
-  have hrLo := req.remLoLt
-  have hrHi := req.remHiLt
-  have hex : execPure sTop.frame (udiv64ShiftRCode spec) = some f5 := by
-    simp only [udiv64ShiftRCode, execPure, seqs, Option.bind_some]
-    rfl
-  refine ⟨f5, hex, ?_, ?_⟩
-  · simp only [f5, f4, f3, f2, f1, Frame.set_slots, ↓reduceIte, req.remNe,
-      show spec.remLo ≠ t1 by omega, show topX ≠ spec.remHi by omega, show topX ≠ t1 by omega,
-      show topX ≠ spec.remLo by omega, hIn.remLoVal]
-    dsimp only [topX]
-    rw [hIn.topXVal]
-    exact shl1_lo hTopLt
-  · simp only [f5, f4, f3, f2, f1, Frame.set_slots, ↓reduceIte, req.remNe, req.remNe.symm,
-      show spec.remHi ≠ t1 by omega, show spec.remLo ≠ t1 by omega, hIn.remLoVal, hIn.remHiVal]
-    exact shl1_hi hIn.math.remLt63 hTopLt
+  f4.set spec.remLo (Flat.BinOp.bor.eval (f4.slots spec.remLo) (f4.slots topX))
 
-/-- Inputs for the dividend-and-quotient shift substep of `udiv64_shift_phase`. This is proof-only
-evidence. -/
-private structure Udiv64ShiftXQIn (spec : Udiv64Spec) (iter : Nat) (fR : Flat.Frame 32) : Prop where
-  /-- step arithmetic facts -/
-  math : Udiv64StepMath spec.dividend spec.divisor iter
-  /-- current low dividend limb -/
-  xloVal :
-    fR.slots spec.alloc.nextSlot = BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) % 2 ^ 32)
-  /-- current high dividend limb -/
-  xhiVal :
-    fR.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 32)
-  /-- current low quotient limb -/
-  qloVal :
-    fR.slots spec.quotLo =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) % 2 ^ 32)
-  /-- current high quotient limb -/
-  qhiVal :
-    fR.slots spec.quotHi =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) / 2 ^ 32)
-
-/-- Outcome of the dividend-and-quotient shift substep of `udiv64_shift_phase`. This is proof-only
-evidence. -/
-private structure Udiv64ShiftXQOut (spec : Udiv64Spec) (iter : Nat) (fR fQ : Flat.Frame 32) :
-    Prop where
-  /-- pure execution of `udiv64ShiftXQCode` produces `fQ` -/
-  exec : execPure fR (udiv64ShiftXQCode spec) = some fQ
-  /-- shifted low dividend limb -/
-  xloVal :
-    fQ.slots spec.alloc.nextSlot =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) % 2 ^ 32)
-  /-- shifted high dividend limb -/
-  xhiVal :
-    fQ.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) / 2 ^ 32)
-  /-- shifted low quotient limb -/
-  qloVal :
-    fQ.slots spec.quotLo =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) % 2 ^ 32)
-  /-- shifted high quotient limb -/
-  qhiVal :
-    fQ.slots spec.quotHi =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) / 2 ^ 32)
-
-/-- Executing `udiv64ShiftXQCode` shifts the remaining dividend and quotient left by 1. -/
-private theorem udiv64_shift_xq_step {spec : Udiv64Spec} {iter : Nat} {fR : Flat.Frame 32}
-    (req : Udiv64Req spec) (hIn : Udiv64ShiftXQIn spec iter fR) :
-    ∃ fQ, Udiv64ShiftXQOut spec iter fR fQ := by
+/-- Pure frame produced by executing `udiv64ShiftXQCode` on `fr`. -/
+private def udiv64ShiftXQFrame (spec : Udiv64Spec) (fr : Flat.Frame 32) : Flat.Frame 32 :=
   let xlo := spec.alloc.nextSlot
   let xhi := spec.alloc.nextSlot + 1
   let t1 := spec.alloc.nextSlot + 5
-  let f1 := fR.set t1 (Flat.BinOp.shr.eval (fR.slots xlo) 31#32)
+  let f1 := fr.set t1 (Flat.BinOp.shr.eval (fr.slots xlo) 31#32)
   let f2 := f1.set xhi (Flat.BinOp.shl.eval (f1.slots xhi) 1#32)
   let f3 := f2.set xhi (Flat.BinOp.bor.eval (f2.slots xhi) (f2.slots t1))
   let f4 := f3.set xlo (Flat.BinOp.shl.eval (f3.slots xlo) 1#32)
   let f5 := f4.set t1 (Flat.BinOp.shr.eval (f4.slots spec.quotLo) 31#32)
   let f6 := f5.set spec.quotHi (Flat.BinOp.shl.eval (f5.slots spec.quotHi) 1#32)
   let f7 := f6.set spec.quotHi (Flat.BinOp.bor.eval (f6.slots spec.quotHi) (f6.slots t1))
-  let f8 := f7.set spec.quotLo (Flat.BinOp.shl.eval (f7.slots spec.quotLo) 1#32)
+  f7.set spec.quotLo (Flat.BinOp.shl.eval (f7.slots spec.quotLo) 1#32)
+
+/-- Executing `udiv64ShiftRCode` shifts the 64-bit remainder left by 1 and shifts in `topX`. -/
+private theorem udiv64_shift_r_limbs {spec : Udiv64Spec} {iter : Nat} {sTop : Flat.State 32}
+    (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
+    (hSlots :
+      sTop.frame.slots (spec.alloc.nextSlot + 4) =
+          BitVec.ofNat 32 ((BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63) ∧
+        sTop.frame.slots spec.remLo =
+          lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor)) ∧
+        sTop.frame.slots spec.remHi =
+          hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor))) :
+    let fR := udiv64ShiftRFrame spec sTop.frame
+    let rNext :=
+      2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+        (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63
+    fR.slots spec.remLo = lo32 (BitVec.ofNat 64 rNext) ∧
+      fR.slots spec.remHi = hi32 (BitVec.ofNat 64 rNext) := by
+  have hrLo := req.remLoLt
+  have hrHi := req.remHiLt
+  have hTopLt : (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63 < 2 := by
+    have := (BitVec.ofNat 64 spec.dividend <<< iter).isLt
+    omega
+  have hPair :=
+    (pair64_shl1_or (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor))
+          hTopLt).trans
+      (shl1_or_ofNat64 hMath.remLt63 hTopLt)
+  refine ⟨?_, ?_⟩
+  · simp (disch := omega) only [udiv64ShiftRFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.remNe, hSlots.2.1, hSlots.1, Flat.BinOp.eval]
+    rw [← hPair, lo32_pair64]
+    rfl
+  · simp (disch := omega) only [udiv64ShiftRFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.remNe, req.remNe.symm, hSlots.2.1, hSlots.2.2, Flat.BinOp.eval]
+    rw [← hPair, hi32_pair64]
+    rfl
+
+/-- Executing `udiv64ShiftXQCode` shifts the remaining 64-bit dividend and quotient left by 1. -/
+private theorem udiv64_shift_xq_limbs {spec : Udiv64Spec} {iter : Nat} {fR : Flat.Frame 32}
+    (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
+    (hSlots :
+      (fR.slots spec.alloc.nextSlot = lo32 (BitVec.ofNat 64 spec.dividend <<< iter) ∧
+          fR.slots (spec.alloc.nextSlot + 1) = hi32 (BitVec.ofNat 64 spec.dividend <<< iter)) ∧
+        fR.slots spec.quotLo =
+          lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) ∧
+        fR.slots spec.quotHi =
+          hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) :
+    let fQ := udiv64ShiftXQFrame spec fR
+    fQ.slots spec.alloc.nextSlot = lo32 (BitVec.ofNat 64 spec.dividend <<< (iter + 1)) ∧
+      fQ.slots (spec.alloc.nextSlot + 1) = hi32 (BitVec.ofNat 64 spec.dividend <<< (iter + 1)) ∧
+      fQ.slots spec.quotLo =
+        lo32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) ∧
+      fQ.slots spec.quotHi =
+        hi32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) := by
   have hqLo := req.quotLoLt
   have hqHi := req.quotHiLt
-  have hex : execPure fR (udiv64ShiftXQCode spec) = some f8 := by
-    simp only [udiv64ShiftXQCode, execPure, seqs, Option.bind_some]
+  have hXPair :
+    pair64 (lo32 (BitVec.ofNat 64 spec.dividend <<< iter) <<< 1)
+        ((hi32 (BitVec.ofNat 64 spec.dividend <<< iter) <<< 1) |||
+          (lo32 (BitVec.ofNat 64 spec.dividend <<< iter) >>> 31)) =
+      BitVec.ofNat 64 spec.dividend <<< (iter + 1) := by
+    rw [pair64_shl_lt32 _ (k := 1) (by omega) (by omega), BitVec.shiftLeft_add]
+  have hQPair :
+    pair64 (lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) <<< 1)
+        ((hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) <<< 1) |||
+          (lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) >>> 31)) =
+      BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) := by
+    have h := shl1_or_ofNat64 (b := 0) hMath.quotLt63 (by omega)
+    rw [BitVec.or_zero, Nat.add_zero] at h
+    exact (pair64_shl_lt32 _ (k := 1) (by omega) (by omega)).trans h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp (disch := omega) only [udiv64ShiftXQFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      hSlots.1.1, Flat.BinOp.eval]
+    rw [← hXPair, lo32_pair64]
     rfl
-  refine ⟨f8, hex, ?_, ?_, ?_, ?_⟩
-  · simp only [f8, f7, f6, f5, f4, f3, f2, f1, xlo, xhi, t1, Frame.set_slots, ↓reduceIte,
-      show spec.alloc.nextSlot ≠ spec.quotLo by omega,
-      show spec.alloc.nextSlot ≠ spec.quotHi by omega,
-      show spec.alloc.nextSlot ≠ spec.alloc.nextSlot + 5 by omega,
-      show spec.alloc.nextSlot ≠ spec.alloc.nextSlot + 1 by omega, hIn.xloVal]
-    rw [← hIn.math.numNext,
-      show
-        (((spec.dividend * 2 ^ iter) % 2 ^ 64 * 2) % 2 ^ 64) % 2 ^ 32 =
-          (2 * ((spec.dividend * 2 ^ iter) % 2 ^ 64)) % 2 ^ 32
-        by omega]
-    exact shl1_only ((spec.dividend * 2 ^ iter) % 2 ^ 64)
-  · simp only [f8, f7, f6, f5, f4, f3, f2, f1, xlo, xhi, t1, Frame.set_slots, ↓reduceIte,
-      show spec.alloc.nextSlot + 1 ≠ spec.quotLo by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.quotHi by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.alloc.nextSlot + 5 by omega,
-      show spec.alloc.nextSlot + 1 ≠ spec.alloc.nextSlot by omega,
-      show spec.alloc.nextSlot + 5 ≠ spec.alloc.nextSlot + 1 by omega,
-      show spec.alloc.nextSlot ≠ spec.alloc.nextSlot + 5 by omega, hIn.xloVal, hIn.xhiVal]
-    exact udiv64_shift_xhi_eq hIn.math.numNext
-  · simp only [f8, f7, f6, f5, f4, f3, f2, f1, Frame.set_slots, ↓reduceIte, req.quotNe,
-      show spec.quotLo ≠ t1 by omega, show spec.quotLo ≠ xlo by omega,
-      show spec.quotLo ≠ xhi by omega, hIn.qloVal]
-    exact shl1_only ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)
-  · simp only [f8, f7, f6, f5, f4, f3, f2, f1, Frame.set_slots, ↓reduceIte, req.quotNe,
-      req.quotNe.symm, show spec.quotHi ≠ t1 by omega, show spec.quotHi ≠ xlo by omega,
-      show spec.quotHi ≠ xhi by omega, show t1 ≠ spec.quotHi by omega,
-      show spec.quotLo ≠ xlo by omega, show spec.quotLo ≠ xhi by omega,
-      show spec.quotLo ≠ t1 by omega, hIn.qloVal, hIn.qhiVal]
-    simpa using
-      shl1_hi (a := (spec.dividend / 2 ^ (64 - iter)) / spec.divisor) (b := 0) hIn.math.quotLt63
-        (by omega)
+  · simp (disch := omega) only [udiv64ShiftXQFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      hSlots.1.1, hSlots.1.2, Flat.BinOp.eval]
+    rw [← hXPair, hi32_pair64]
+    rfl
+  · simp (disch := omega) only [udiv64ShiftXQFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.quotNe, hSlots.2.1, Flat.BinOp.eval]
+    rw [← hQPair, lo32_pair64]
+    rfl
+  · simp (disch := omega) only [udiv64ShiftXQFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.quotNe, req.quotNe.symm, hSlots.2.1, hSlots.2.2, Flat.BinOp.eval]
+    rw [← hQPair, hi32_pair64]
+    rfl
 
-/-- Shifting the high dividend limb right by 31 extracts bit 63 of the shifted dividend. -/
-private theorem udiv64_top_bit_eval {x iter : Nat} :
-    Flat.BinOp.shr.eval (BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) / 2 ^ 32)) 31#32 =
-      BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) := by
-  simp only [Flat.BinOp.eval]
-  apply BitVec.eq_of_toNat_eq
-  have hxm : (x * 2 ^ iter) % 2 ^ 64 / 2 ^ 32 < 2 ^ 32 := div_pow32_lt (Nat.mod_lt _ (by decide))
-  simp only [BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxm,
-    show (31 : Nat) % 2 ^ 32 = 31 by decide, Nat.shiftRight_eq_div_pow]
-  rw [Nat.div_div_eq_div_mul, show 2 ^ 32 * 2 ^ 31 = 2 ^ 63 by decide,
-    Nat.mod_eq_of_lt
-      (Nat.div_lt_of_lt_mul
-        (by
-          rw [show 2 ^ 63 * 2 ^ 32 = 2 ^ 95 by decide]
-          exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)))]
+/-- Pure-execution witness for `udiv64ShiftRCode` and `udiv64ShiftXQCode`. -/
+private theorem udiv64_shift_exec (spec : Udiv64Spec) (fr : Flat.Frame 32) :
+    execPure fr (udiv64ShiftRCode spec) = some (udiv64ShiftRFrame spec fr) ∧
+      execPure (udiv64ShiftRFrame spec fr) (udiv64ShiftXQCode spec) =
+        some (udiv64ShiftXQFrame spec (udiv64ShiftRFrame spec fr)) := by
+  refine ⟨?_, ?_⟩
+  · simp only [udiv64ShiftRCode, udiv64ShiftRFrame, execPure, seqs, Option.bind_some]
+    rfl
+  · simp only [udiv64ShiftXQCode, udiv64ShiftXQFrame, execPure, seqs, Option.bind_some]
+    rfl
 
 /-- The shift prefix of one restoring division iteration reaches `Udiv64Shifted`. -/
 private theorem udiv64_shift_phase {spec : Udiv64Spec} {iter : Nat} {sTk : Flat.State 32}
@@ -2011,143 +1414,148 @@ private theorem udiv64_shift_phase {spec : Udiv64Spec} {iter : Nat} {sTk : Flat.
               .bin spec.quotLo .shl (.slot spec.quotLo) (.imm 1)])
           sTk sShift ∧
         Udiv64Shifted spec iter sShift := by
-  let xlo := spec.alloc.nextSlot
-  let xhi := spec.alloc.nextSlot + 1
-  let cnt := spec.alloc.nextSlot + 2
-  let topX := spec.alloc.nextSlot + 4
-  let t1 := spec.alloc.nextSlot + 5
+  let n := spec.alloc.nextSlot
   have hInv0 := hInv.1
-  have hqLo := req.quotLoLt
-  have hqHi := req.quotHiLt
+  let sTop : Flat.State 32 :=
+    { sTk with
+      frame := sTk.frame.set (n + 4) (Flat.BinOp.shr.eval (sTk.frame.slots (n + 1)) 31#32) }
+  have hTopXVal :
+    sTop.frame.slots (n + 4) =
+      BitVec.ofNat 32 ((BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63) := by
+    simp only [sTop, set_slots_self, Flat.BinOp.eval,
+      show sTk.frame.slots (n + 1) = hi32 (BitVec.ofNat 64 spec.dividend <<< iter) from
+          hInv0.xhiVal]
+    exact hi32_shr31 (BitVec.ofNat 64 spec.dividend <<< iter)
+  let fR := udiv64ShiftRFrame spec sTop.frame
+  let fQ := udiv64ShiftXQFrame spec fR
+  have hex := udiv64_shift_exec spec sTop.frame
+  have hKeepR :
+    ∀ k, k ≠ spec.remLo → k ≠ spec.remHi → k ≠ n + 4 → k ≠ n + 5 → fR.slots k = sTk.frame.slots k :=
+    fun k h1 h2 h4 h5 =>
+    (execPure_slots hex.1 (by simp [udiv64ShiftRCode, pureWrites, seqs, h1, h2, h5, n])).trans
+      (set_slots_ne h4)
+  have hKeepQ :
+    ∀ k,
+      k ≠ spec.quotLo → k ≠ spec.quotHi → k ≠ n → k ≠ n + 1 → k ≠ n + 5 → fQ.slots k = fR.slots k :=
+    fun k h1 h2 h3 h4 h5 =>
+    execPure_slots hex.2 (by simp [udiv64ShiftXQCode, pureWrites, seqs, h1, h2, h3, h4, h5, n])
   have hrLo := req.remLoLt
   have hrHi := req.remHiLt
-  have bTopX := Reaches.bin (ctx := spec.flatCtx) sTk topX .shr (.slot xhi) (.imm 31)
-  let sTop : Flat.State 32 :=
-    { sTk with frame := sTk.frame.set topX (Flat.BinOp.shr.eval (sTk.frame.slots xhi) 31#32) }
-  have hTopXVal :
-    sTop.frame.slots topX = BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) := by
-    have hXhiTk :
-      sTk.frame.slots xhi = BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 32) :=
-      hInv0.xhiVal
-    simp only [sTop, Frame.set_slots, ↓reduceIte, hXhiTk]
-    exact udiv64_top_bit_eval
-  obtain ⟨fR, hROut⟩ :=
-    udiv64_shift_r_step req
-      ⟨hMath, hTopXVal, by
-        simpa [sTop, Frame.set_slots, show spec.remLo ≠ topX by omega] using hInv0.rloVal, by
-        simpa [sTop, Frame.set_slots, show spec.remHi ≠ topX by omega] using hInv0.rhiVal⟩
-  have hKeepR : ∀ k, k ≠ spec.remLo → k ≠ spec.remHi → k ≠ t1 → fR.slots k = sTop.frame.slots k :=
-    fun k h1 h2 h3 =>
-    execPure_slots hROut.exec (by simp [udiv64ShiftRCode, pureWrites, seqs, h1, h2, h3, t1])
-  obtain ⟨fQ, hQOut⟩ :=
-    udiv64_shift_xq_step req
-      ⟨hMath, by
-        rw [hKeepR xlo (by omega) (by omega) (by omega)]
-        simpa [sTop, Frame.set_slots, show xlo ≠ topX by omega] using hInv0.xloVal, by
-        rw [hKeepR xhi (by omega) (by omega) (by omega)]
-        simpa [sTop, Frame.set_slots, show xhi ≠ topX by omega] using hInv0.xhiVal, by
-        rw [hKeepR spec.quotLo req.qrLoLo req.qrLoHi (by omega)]
-        simpa [sTop, Frame.set_slots, show spec.quotLo ≠ topX by omega] using hInv0.qloVal, by
-        rw [hKeepR spec.quotHi req.qrHiLo req.qrHiHi (by omega)]
-        simpa [sTop, Frame.set_slots, show spec.quotHi ≠ topX by omega] using hInv0.qhiVal⟩
-  have hKeepQ :
-    ∀ k, k ≠ spec.quotLo → k ≠ spec.quotHi → k ≠ xlo → k ≠ xhi → k ≠ t1 → fQ.slots k = fR.slots k :=
-    fun k h1 h2 h3 h4 h5 =>
-    execPure_slots hQOut.exec
-      (by simp [udiv64ShiftXQCode, pureWrites, seqs, h1, h2, h3, h4, h5, xlo, xhi, t1])
+  have hqLo := req.quotLoLt
+  have hqHi := req.quotHiLt
+  have hKeepRBase : ∀ k, k < n → k ≠ spec.remLo → k ≠ spec.remHi → fR.slots k = sTk.frame.slots k :=
+    fun k hk h1 h2 => hKeepR k h1 h2 (by omega) (by omega)
+  have hKeepQBase : ∀ k, k < n → k ≠ spec.quotLo → k ≠ spec.quotHi → fQ.slots k = fR.slots k :=
+    fun k hk h1 h2 => hKeepQ k h1 h2 (by omega) (by omega) (by omega)
+  have hRLimbs :=
+    udiv64_shift_r_limbs req hMath
+      ⟨hTopXVal, (set_slots_ne (by omega)).trans hInv0.rloVal,
+        (set_slots_ne (by omega)).trans hInv0.rhiVal⟩
+  have hQLimbs :=
+    udiv64_shift_xq_limbs req hMath
+      ⟨⟨(hKeepR n (by omega) (by omega) (by omega) (by omega)).trans hInv0.xloVal,
+          (hKeepR (n + 1) (by omega) (by omega) (by omega) (by omega)).trans hInv0.xhiVal⟩,
+        (hKeepRBase spec.quotLo hqLo req.qrLoLo req.qrLoHi).trans hInv0.qloVal,
+        (hKeepRBase spec.quotHi hqHi req.qrHiLo req.qrHiHi).trans hInv0.qhiVal⟩
   refine
     ⟨{ sTop with frame := fQ },
-      Reaches.seqs_cons bTopX
-        (Reaches.seqs_append (Reaches.of_execPure hROut.exec) (Reaches.of_execPure hQOut.exec)),
-      (execPure_dataAddr hQOut.exec).trans ((execPure_dataAddr hROut.exec).trans hInv0.dataAddr),
-      hInv0.mem, hInv0.world, hInv.2, fun k hk h1 h2 h3 h4 => ?_, ?_, hQOut.xloVal, hQOut.xhiVal,
-      hQOut.qloVal, hQOut.qhiVal,
-      (hKeepQ spec.remLo req.qrLoLo.symm req.qrHiLo.symm (by omega) (by omega) (by omega)).trans
-        hROut.remLoVal,
-      (hKeepQ spec.remHi req.qrLoHi.symm req.qrHiHi.symm (by omega) (by omega) (by omega)).trans
-        hROut.remHiVal⟩
-  · rw [hKeepQ k h1 h2 (by omega) (by omega) (by omega), hKeepR k h3 h4 (by omega)]
-    simpa [sTop, Frame.set_slots, show k ≠ topX by omega] using hInv0.preserved k hk h1 h2 h3 h4
-  · rw [hKeepQ cnt (by omega) (by omega) (by omega) (by omega) (by omega),
-      hKeepR cnt (by omega) (by omega) (by omega)]
-    simpa [sTop, Frame.set_slots, show cnt ≠ topX by omega] using hInv0.cntVal
+      Reaches.seqs_cons (Reaches.bin sTk (n + 4) .shr (.slot (n + 1)) (.imm 31))
+        (Reaches.seqs_append (Reaches.of_execPure hex.1) (Reaches.of_execPure hex.2)),
+      (execPure_dataAddr hex.2).trans ((execPure_dataAddr hex.1).trans hInv0.dataAddr), hInv0.mem,
+      hInv0.world, hInv.2, fun k hk h1 h2 h3 h4 =>
+      (hKeepQBase k hk h1 h2).trans
+        ((hKeepRBase k hk h3 h4).trans (hInv0.preserved k hk h1 h2 h3 h4)),
+      (hKeepQ (n + 2) (by omega) (by omega) (by omega) (by omega) (by omega)).trans
+        ((hKeepR (n + 2) (by omega) (by omega) (by omega) (by omega)).trans hInv0.cntVal),
+      hQLimbs.1, hQLimbs.2.1, hQLimbs.2.2.1, hQLimbs.2.2.2,
+      (hKeepQBase spec.remLo hrLo req.qrLoLo.symm req.qrHiLo.symm).trans hRLimbs.1,
+      (hKeepQBase spec.remHi hrHi req.qrLoHi.symm req.qrHiHi.symm).trans hRLimbs.2⟩
+
+/-- Pure-execution frame produced by `udiv64GeCode` for 64-bit operands `d` and `r'`. -/
+private def udiv64GeFrame (spec : Udiv64Spec) (fr : Flat.Frame 32) (d r' : BitVec 64) :
+    Flat.Frame 32 :=
+  let vGe := Flat.BinOp.ult.eval (hi32 d) (hi32 r')
+  let vEq := Flat.BinOp.eq.eval (hi32 d) (hi32 r')
+  let vLe := Flat.BinOp.ule.eval (lo32 d) (lo32 r')
+  let vAnd := vEq &&& vLe
+  let n := spec.alloc.nextSlot
+  ((((fr.set (n + 7) vGe).set (n + 8) vEq).set (n + 9) vLe).set (n + 6) vAnd).set (n + 7)
+    (vGe ||| vAnd)
+
+/-- Pure-execution witness for `udiv64GeCode` on a frame holding the shifted remainder and divisor. -/
+private theorem udiv64_ge_exec {spec : Udiv64Spec} {iter : Nat} {sShift : Flat.State 32}
+    (req : Udiv64Req spec) (hShift : Udiv64Shifted spec iter sShift) :
+    let d := BitVec.ofNat 64 spec.divisor
+    let r' :=
+      BitVec.ofNat 64
+        (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+          (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)
+    execPure sShift.frame (udiv64GeCode spec) = some (udiv64GeFrame spec sShift.frame d r') := by
+  have hDen0 := udiv64_eval_den req hShift.preserved
+  have hrLo := req.remLoLt
+  have hrHi := req.remHiLt
+  have hEvalGe :
+    ∀ {f : Flat.Frame 32} {op : Flat.Operand} {k : Nat} {v : Word 32},
+      (∀ m ∈ operandSlots op, m < spec.alloc.nextSlot) →
+        spec.alloc.nextSlot ≤ k → op.eval (f.set k v) = op.eval f :=
+    fun hBel hk => eval_set_ne _ _ _ (operand_ne_of_below_ge hBel hk)
+  unfold udiv64GeCode udiv64GeFrame
+  refine
+    execPure_seq (execPure_bin ?_)
+      (execPure_seq (execPure_bin ?_)
+        (execPure_seq (execPure_bin ?_) (execPure_seq (execPure_bin ?_) (execPure_bin ?_))))
+  all_goals
+    simp (disch := omega) only [eval_slot, set_slots_self, set_slots_ne, hEvalGe req.denHiBelow,
+      hEvalGe req.denLoBelow, hDen0.1, hDen0.2, hShift.rloVal, hShift.rhiVal]
+  all_goals rfl
 
 /-- Evaluating `udiv64GeCode` computes the `divisor ≤ r'` flag and reaches `Udiv64PreSub`. -/
 private theorem udiv64_ge_phase {spec : Udiv64Spec} {iter : Nat} {sShift : Flat.State 32}
     (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
     (hShift : Udiv64Shifted spec iter sShift) :
     ∃ sGe, Reaches spec.flatCtx (udiv64GeCode spec) sShift sGe ∧ Udiv64PreSub spec iter sGe := by
-  let t2 := spec.alloc.nextSlot + 6
-  let ge := spec.alloc.nextSlot + 7
-  let eqHi := spec.alloc.nextSlot + 8
-  let leLo := spec.alloc.nextSlot + 9
-  let f1 :=
-    sShift.frame.set ge
-      (Flat.BinOp.ult.eval (spec.denHi.eval sShift.frame) (sShift.frame.slots spec.remHi))
-  let f2 := f1.set eqHi (Flat.BinOp.eq.eval (spec.denHi.eval f1) (f1.slots spec.remHi))
-  let f3 := f2.set leLo (Flat.BinOp.ule.eval (spec.denLo.eval f2) (f2.slots spec.remLo))
-  let f4 := f3.set t2 (Flat.BinOp.band.eval (f3.slots eqHi) (f3.slots leLo))
-  let f5 := f4.set ge (Flat.BinOp.bor.eval (f4.slots ge) (f4.slots t2))
-  have hexGe : execPure sShift.frame (udiv64GeCode spec) = some f5 := by
-    simp only [udiv64GeCode, execPure, seqs, Option.bind_some]
-    rfl
-  have hKeep : ∀ k, k ≠ ge → k ≠ eqHi → k ≠ leLo → k ≠ t2 → f5.slots k = sShift.frame.slots k :=
-    fun k h1 h2 h3 h4 =>
+  let d := BitVec.ofNat 64 spec.divisor
+  let r' :=
+    BitVec.ofNat 64
+      (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+        (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)
+  let n := spec.alloc.nextSlot
+  let f5 := udiv64GeFrame spec sShift.frame d r'
+  have hexGe : execPure sShift.frame (udiv64GeCode spec) = some f5 := udiv64_ge_exec req hShift
+  have hKeep : ∀ k, k < n + 6 → f5.slots k = sShift.frame.slots k := fun k hk =>
     execPure_slots hexGe
-      (by simp [udiv64GeCode, pureWrites, seqs, h1, h2, h3, h4, ge, eqHi, leLo, t2])
-  have hDen0 := udiv64_eval_den req hShift.preserved
-  have hDenHi1 : spec.denHi.eval f1 = BitVec.ofNat 32 (spec.divisor / 2 ^ 32) :=
-    (udiv64_eval_den req (cur := { sShift with frame := f1 }) fun k hk h1 h2 h3 h4 => by
-        simpa [f1, Frame.set_slots, show k ≠ ge by omega] using hShift.preserved k hk h1 h2 h3 h4).2
-  have hDenLo2 : spec.denLo.eval f2 = BitVec.ofNat 32 (spec.divisor % 2 ^ 32) :=
-    (udiv64_eval_den req (cur := { sShift with frame := f2 }) fun k hk h1 h2 h3 h4 => by
-        simpa [f2, f1, Frame.set_slots, show k ≠ eqHi by omega, show k ≠ ge by omega] using
-          hShift.preserved k hk h1 h2 h3 h4).1
-  have hrLo := req.remLoLt
-  have hrHi := req.remHiLt
+      (by
+        simp [udiv64GeCode, pureWrites, seqs]
+        omega)
   have hGeVal :
-    f5.slots ge =
+    f5.slots (n + 7) =
       BitVec.ofNat 32
         (if
             spec.divisor ≤
               2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63 then
+                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63 then
           1
         else 0) := by
-    simp only [f5, f4, f3, Frame.set_slots, ↓reduceIte, show ge ≠ t2 by omega,
-      show ge ≠ leLo by omega, show eqHi ≠ leLo by omega]
-    rw [hDenLo2]
-    simp only [f2, Frame.set_slots, ↓reduceIte, show ge ≠ eqHi by omega,
-      show spec.remLo ≠ eqHi by omega]
-    rw [hDenHi1]
-    simp only [f1, Frame.set_slots, ↓reduceIte, show spec.remHi ≠ ge by omega,
-      show spec.remLo ≠ ge by omega, hDen0.2, hShift.rloVal, hShift.rhiVal]
-    exact udiv64_ge_eval req.divisorLt hMath.remShiftLt64
-  have hqLo := req.quotLoLt
-  have hqHi := req.quotHiLt
-  have hKeepPres : ∀ k, k < spec.alloc.nextSlot + 6 → f5.slots k = sShift.frame.slots k :=
-    fun k hk => hKeep k (by omega) (by omega) (by omega) (by omega)
-  refine
+    rw [show
+        f5.slots (n + 7) =
+          (Flat.BinOp.ult.eval (hi32 d) (hi32 r') |||
+            (Flat.BinOp.eq.eval (hi32 d) (hi32 r') &&& Flat.BinOp.ule.eval (lo32 d) (lo32 r')))
+        from set_slots_self,
+      pair64_cmp_ule]
+    simp only [d, r', Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt req.divisorLt,
+      Nat.mod_eq_of_lt hMath.remShiftLt64]
+    split <;> rfl
+  exact
     ⟨{ sShift with frame := f5 }, Reaches.of_execPure hexGe,
       ⟨(execPure_dataAddr hexGe).trans hShift.dataAddr, hShift.mem, hShift.world, hShift.cost,
-        fun k hk h1 h2 h3 h4 => (hKeepPres k (by omega)).trans (hShift.preserved k hk h1 h2 h3 h4),
-        (hKeepPres _ (by omega)).trans hShift.cntVal, (hKeepPres _ (by omega)).trans hShift.xloVal,
-        (hKeepPres _ (by omega)).trans hShift.xhiVal, (hKeepPres _ (by omega)).trans hShift.qloVal,
-        (hKeepPres _ (by omega)).trans hShift.qhiVal, (hKeepPres _ (by omega)).trans hShift.rloVal,
-        (hKeepPres _ (by omega)).trans hShift.rhiVal⟩,
+        fun k hk h1 h2 h3 h4 => (hKeep k (by omega)).trans (hShift.preserved k hk h1 h2 h3 h4),
+        (hKeep _ (by omega)).trans hShift.cntVal, (hKeep _ (by omega)).trans hShift.xloVal,
+        (hKeep _ (by omega)).trans hShift.xhiVal,
+        (hKeep _ (Nat.lt_trans req.quotLoLt (by omega))).trans hShift.qloVal,
+        (hKeep _ (Nat.lt_trans req.quotHiLt (by omega))).trans hShift.qhiVal,
+        (hKeep _ (Nat.lt_trans req.remLoLt (by omega))).trans hShift.rloVal,
+        (hKeep _ (Nat.lt_trans req.remHiLt (by omega))).trans hShift.rhiVal⟩,
       hGeVal⟩
-
-/-- Inputs for the conditional subtract step of `udiv64_sub_branch`. This is proof-only evidence. -/
-private structure Udiv64SubIn (spec : Udiv64Spec) (iter : Nat) (sGe : Flat.State 32) : Prop where
-  /-- step arithmetic facts -/
-  math : Udiv64StepMath spec.dividend spec.divisor iter
-  /-- pre-subtract state invariant -/
-  pre : Udiv64PreSub spec iter sGe
-  /-- divisor fits in the shifted remainder -/
-  fits :
-    spec.divisor ≤
-      2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-        ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63
 
 /-- Outcome of the conditional subtract step in `udiv64_sub_branch`. This is proof-only evidence. -/
 private structure Udiv64SubOut (spec : Udiv64Spec) (iter : Nat) (code : Flat.Stmt)
@@ -2162,23 +1570,6 @@ private structure Udiv64SubOut (spec : Udiv64Spec) (iter : Nat) (code : Flat.Stm
   /-- loop counter slot still holds `iter` before the increment -/
   cntVal : sAfter.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter
 
-/-- Setting bit 0 of the low limb of `2 * q` produces the low limb of `2 * q + 1`. -/
-private theorem udiv64_sub_quot_lo {q : Nat} :
-    Flat.BinOp.bor.eval (BitVec.ofNat 32 ((2 * q) % 2 ^ 32)) 1#32 =
-      BitVec.ofNat 32 ((2 * q + 1) % 2 ^ 32) := by
-  simp only [Flat.BinOp.eval]
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_or, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (mod_pow32_lt _),
-    show (1 : Nat) % 2 ^ 32 = 1 by decide]
-  rw [two_mul_mod_or_one]
-
-/-- The high quotient word is unchanged when setting bit 0 of `2 * q`. -/
-private theorem udiv64_sub_quot_hi (q : Nat) :
-    BitVec.ofNat 32 (2 * q / 2 ^ 32) = BitVec.ofNat 32 ((2 * q + 1) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_ofNat]
-  rw [show (2 * q + 1) / 2 ^ 32 = 2 * q / 2 ^ 32 by omega]
-
 /-- Pure frame produced by executing `udiv64SubCode` from `sGe`. -/
 private def udiv64SubFrame (spec : Udiv64Spec) (sGe : Flat.State 32) : Flat.Frame 32 :=
   let brw := spec.alloc.nextSlot + 10
@@ -2189,87 +1580,112 @@ private def udiv64SubFrame (spec : Udiv64Spec) (sGe : Flat.State 32) : Flat.Fram
   let f4 := f3.set spec.remHi (Flat.BinOp.sub.eval (f3.slots spec.remHi) (f3.slots brw))
   f4.set spec.quotLo (Flat.BinOp.bor.eval (f4.slots spec.quotLo) 1#32)
 
-/-- Quotient and remainder limb equations after taking the subtract branch. Proof-only evidence. -/
-private structure Udiv64SubLimbs (spec : Udiv64Spec) (iter : Nat) (fNext : Flat.Frame 32) :
-    Prop where
-  /-- low quotient limb matches iteration `iter + 1` -/
-  quotLo :
-    fNext.slots spec.quotLo =
-      BitVec.ofNat 32 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor % 2 ^ 32)
-  /-- high quotient limb matches iteration `iter + 1` -/
-  quotHi :
-    fNext.slots spec.quotHi =
-      BitVec.ofNat 32 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor / 2 ^ 32)
-  /-- low remainder limb matches iteration `iter + 1` -/
-  remLo :
-    fNext.slots spec.remLo =
-      BitVec.ofNat 32 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor % 2 ^ 32)
-  /-- high remainder limb matches iteration `iter + 1` -/
-  remHi :
-    fNext.slots spec.remHi =
-      BitVec.ofNat 32 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor / 2 ^ 32)
-
 /-- Quotient and remainder limb values in `udiv64SubFrame` when the subtract branch is taken. -/
 private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
-    (req : Udiv64Req spec) (hIn : Udiv64SubIn spec iter sGe) :
-    Udiv64SubLimbs spec iter
-      ((udiv64SubFrame spec sGe).set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))) := by
-  have hPre := hIn.pre.shifted
-  have hMath := hIn.math
-  have hle := hIn.fits
+    (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
+    (hState :
+      Udiv64PreSub spec iter sGe ∧
+        spec.divisor ≤
+          2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+            (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63) :
+    let fNext :=
+      (udiv64SubFrame spec sGe).set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))
+    fNext.slots spec.quotLo =
+        lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor)) ∧
+      fNext.slots spec.quotHi =
+        hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor)) ∧
+      fNext.slots spec.remLo =
+        lo32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor)) ∧
+      fNext.slots spec.remHi =
+        hi32 (BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor)) := by
+  have hSh := hState.1.shifted
+  have hle := hState.2
   let brw := spec.alloc.nextSlot + 10
   let f1 :=
     sGe.frame.set brw (Flat.BinOp.ult.eval (sGe.frame.slots spec.remLo) (spec.denLo.eval sGe.frame))
   let f2 := f1.set spec.remLo (Flat.BinOp.sub.eval (f1.slots spec.remLo) (spec.denLo.eval f1))
-  let f3 := f2.set spec.remHi (Flat.BinOp.sub.eval (f2.slots spec.remHi) (spec.denHi.eval f2))
-  let f4 := f3.set spec.remHi (Flat.BinOp.sub.eval (f3.slots spec.remHi) (f3.slots brw))
-  let f5 := f4.set spec.quotLo (Flat.BinOp.bor.eval (f4.slots spec.quotLo) 1#32)
-  have hDen0 := udiv64_eval_den req hPre.preserved
-  have hDenLo1 : spec.denLo.eval f1 = BitVec.ofNat 32 (spec.divisor % 2 ^ 32) :=
+  have hDen0 := udiv64_eval_den req hSh.preserved
+  have hDenLo1 : spec.denLo.eval f1 = lo32 (BitVec.ofNat 64 spec.divisor) :=
     (udiv64_eval_den req (cur := { sGe with frame := f1 }) fun k hk h1 h2 h3 h4 => by
-        simpa [f1, Frame.set_slots, show k ≠ brw by omega] using hPre.preserved k hk h1 h2 h3 h4).1
-  have hDenHi2 : spec.denHi.eval f2 = BitVec.ofNat 32 (spec.divisor / 2 ^ 32) :=
+        simpa [f1, Frame.set_slots, show k ≠ brw by omega] using hSh.preserved k hk h1 h2 h3 h4).1
+  have hDenHi2 : spec.denHi.eval f2 = hi32 (BitVec.ofNat 64 spec.divisor) :=
     (udiv64_eval_den req (cur := { sGe with frame := f2 }) fun k hk h1 h2 h3 h4 => by
         simpa [f2, f1, Frame.set_slots, h3, show k ≠ brw by omega] using
-          hPre.preserved k hk h1 h2 h3 h4).2
+          hSh.preserved k hk h1 h2 h3 h4).2
   have hqLo := req.quotLoLt
   have hqHi := req.quotHiLt
   have hrLo := req.remLoLt
   have hrHi := req.remHiLt
+  have hSubPair :
+    pair64
+        (lo32
+            (BitVec.ofNat 64
+              (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)) -
+          lo32 (BitVec.ofNat 64 spec.divisor))
+        (hi32
+            (BitVec.ofNat 64
+              (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+                (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)) -
+          hi32 (BitVec.ofNat 64 spec.divisor) -
+          borrow32
+            (lo32
+              (BitVec.ofNat 64
+                (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+                  (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63)))
+            (lo32 (BitVec.ofNat 64 spec.divisor))) =
+      BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) % spec.divisor) := by
+    rw [pair64_sub_borrow, sub_ofNat64_of_le hMath.remShiftLt64 hle, ← hMath.remNext,
+      ite_eq_left hle]
+  have hQuotPair :
+    pair64
+        (lo32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) ||| 1#32)
+        (hi32 (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)))) =
+      BitVec.ofNat 64 ((spec.dividend / 2 ^ (64 - (iter + 1))) / spec.divisor) := by
+    have h0 := shl1_or_ofNat64 (b := 0) hMath.quotLt63 (by omega)
+    rw [BitVec.or_zero, Nat.add_zero] at h0
+    have h1 := shl1_or_ofNat64 (b := 1) hMath.quotLt63 (by omega)
+    have hOr :=
+      pair64_or (BitVec.ofNat 64 (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))) 1#64
+    rw [← hMath.quotNext, ite_eq_left hle, ← h1, h0]
+    simpa [lo32, hi32] using hOr
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp only [udiv64SubFrame, Frame.set_slots, ↓reduceIte,
-      show spec.quotLo ≠ spec.alloc.nextSlot + 2 by omega, req.qrLoHi, req.qrLoLo,
-      show spec.quotLo ≠ spec.alloc.nextSlot + 10 by omega, hPre.qloVal]
-    rw [← hMath.quotNext, ite_eq_left hle]
-    exact udiv64_sub_quot_lo
-  · simp only [udiv64SubFrame, Frame.set_slots, ↓reduceIte,
-      show spec.quotHi ≠ spec.alloc.nextSlot + 2 by omega, req.quotNe.symm, req.qrHiHi, req.qrHiLo,
-      show spec.quotHi ≠ spec.alloc.nextSlot + 10 by omega, hPre.qhiVal]
-    rw [← hMath.quotNext, ite_eq_left hle]
-    exact udiv64_sub_quot_hi _
-  · change (f5.set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))).slots spec.remLo = _
-    simp only [Frame.set_slots, ↓reduceIte, show spec.remLo ≠ spec.alloc.nextSlot + 2 by omega, f5,
-      f4, f3, f2, req.qrLoLo.symm, req.remNe]
-    rw [hDenLo1]
-    simp only [f1, Frame.set_slots, ↓reduceIte, show spec.remLo ≠ brw by omega, hPre.rloVal,
-      Flat.BinOp.eval]
-    rw [← hMath.remNext, ite_eq_left hle]
-    exact udiv64_sub_lo hle
-  · change (f5.set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))).slots spec.remHi = _
-    simp only [Frame.set_slots, ↓reduceIte, show spec.remHi ≠ spec.alloc.nextSlot + 2 by omega, f5,
-      f4, f3, req.qrLoHi.symm]
-    rw [hDenHi2]
-    simp only [f2, f1, Frame.set_slots, ↓reduceIte, req.remNe.symm, show spec.remHi ≠ brw by omega,
-      show brw ≠ spec.remHi by omega, show brw ≠ spec.remLo by omega, hPre.rhiVal, hPre.rloVal,
-      hDen0.1, Flat.BinOp.eval]
-    rw [← hMath.remNext, ite_eq_left hle]
-    exact udiv64_sub_hi req.divisorLt hMath.remShiftLt64 hle
+  · simp (disch := omega) only [udiv64SubFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.qrLoHi, req.qrLoLo, hSh.qloVal, Flat.BinOp.eval]
+    rw [← hQuotPair, lo32_pair64]
+  · simp (disch := omega) only [udiv64SubFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.quotNe.symm, req.qrHiHi, req.qrHiLo, hSh.qhiVal]
+    rw [← hQuotPair, hi32_pair64]
+  · dsimp only [udiv64SubFrame]
+    simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, req.qrLoLo.symm,
+      req.remNe]
+    rw [show spec.denLo.eval f1 = _ from hDenLo1, hSh.rloVal]
+    change lo32 _ - lo32 _ = _
+    rw [← hSubPair, lo32_pair64]
+  · let f3 := f2.set spec.remHi (Flat.BinOp.sub.eval (f2.slots spec.remHi) (spec.denHi.eval f2))
+    let f4 := f3.set spec.remHi (Flat.BinOp.sub.eval (f3.slots spec.remHi) (f3.slots brw))
+    let f5 := f4.set spec.quotLo (Flat.BinOp.bor.eval (f4.slots spec.quotLo) 1#32)
+    change (f5.set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))).slots spec.remHi = _
+    simp (disch := omega) only [f5, f4, f3, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.qrLoHi.symm, hDenHi2]
+    simp (disch := omega) only [f2, f1, brw, Frame.set_slots, ite_eq_right, ↓reduceIte,
+      req.remNe.symm, hDen0.1, hSh.rhiVal, hSh.rloVal]
+    change hi32 _ - hi32 _ - borrow32 (lo32 _) (lo32 _) = _
+    rw [← hSubPair, hi32_pair64]
 
 /-- Executes the taken subtraction branch of one restoring division iteration. -/
 private theorem udiv64_sub_taken {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
-    (req : Udiv64Req spec) (hIn : Udiv64SubIn spec iter sGe) :
+    (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
+    (hState :
+      Udiv64PreSub spec iter sGe ∧
+        spec.divisor ≤
+          2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+            (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63) :
     ∃ sAfter, Udiv64SubOut spec iter (udiv64SubCode spec) sGe sAfter := by
-  have hPre := hIn.pre.shifted
+  have hSh := hState.1.shifted
+  have hqLo := req.quotLoLt
+  have hrLo := req.remLoLt
+  have hrHi := req.remHiLt
   let brw := spec.alloc.nextSlot + 10
   let cnt := spec.alloc.nextSlot + 2
   let f5 := udiv64SubFrame spec sGe
@@ -2282,29 +1698,20 @@ private theorem udiv64_sub_taken {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.St
         k ≠ spec.remLo → k ≠ spec.remHi → k ≠ brw → f5.slots k = sGe.frame.slots k :=
     fun k h1 h2 h3 h4 =>
     execPure_slots hexSub (by simp [udiv64SubCode, pureWrites, seqs, h1, h2, h3, h4, brw])
-  have hqLo := req.quotLoLt
-  have hrLo := req.remLoLt
-  have hrHi := req.remHiLt
-  have hKeepCnt :
-    ∀ k,
-      k ≠ cnt →
-        k ≠ spec.quotLo →
-        k ≠ spec.remLo →
-        k ≠ spec.remHi →
-        k ≠ brw → (f5.set cnt (BitVec.ofNat 32 (iter + 1))).slots k = sGe.frame.slots k := by
-    intro k h0 h1 h2 h3 h4
-    rw [Frame.set_slots, ite_eq_right h0, hKeep k h1 h2 h3 h4]
-  have hLimbs := udiv64_sub_taken_limbs req hIn
-  exact
+  have hLimbs := udiv64_sub_taken_limbs req hMath hState
+  refine
     ⟨{ sGe with frame := f5 }, Reaches.of_execPure hexSub,
-      ⟨(execPure_dataAddr hexSub).trans hPre.dataAddr, hPre.mem, hPre.world, hPre.cost,
-        fun k hk h1 h2 h3 h4 =>
-        (hKeepCnt k (by omega) h1 h3 h4 (by omega)).trans (hPre.preserved k hk h1 h2 h3 h4), by
-        simp [Frame.set_slots],
-        (hKeepCnt _ (by omega) (by omega) (by omega) (by omega) (by omega)).trans hPre.xloVal,
-        (hKeepCnt _ (by omega) (by omega) (by omega) (by omega) (by omega)).trans hPre.xhiVal,
-        hLimbs.quotLo, hLimbs.quotHi, hLimbs.remLo, hLimbs.remHi⟩,
-      (hKeep cnt (by omega) (by omega) (by omega) (by omega)).trans hPre.cntVal⟩
+      ⟨(execPure_dataAddr hexSub).trans hSh.dataAddr, hSh.mem, hSh.world, hSh.cost,
+        fun k hk h1 h2 h3 h4 => by
+        rw [Frame.set_slots, ite_eq_right (by omega), hKeep k h1 h3 h4 (by omega)]
+        exact hSh.preserved k hk h1 h2 h3 h4, by simp [Frame.set_slots], by
+        rw [Frame.set_slots, ite_eq_right (by omega),
+          hKeep _ (by omega) (by omega) (by omega) (by omega)]
+        exact hSh.xloVal, by
+        rw [Frame.set_slots, ite_eq_right (by omega),
+          hKeep _ (by omega) (by omega) (by omega) (by omega)]
+        exact hSh.xhiVal, hLimbs.1, hLimbs.2.1, hLimbs.2.2.1, hLimbs.2.2.2⟩,
+      (hKeep cnt (by omega) (by omega) (by omega) (by omega)).trans hSh.cntVal⟩
 
 /-- Executes the conditional subtraction branch of one restoring division iteration. -/
 private theorem udiv64_sub_branch {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
@@ -2313,21 +1720,23 @@ private theorem udiv64_sub_branch {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.S
     ∃ sAfter,
       Udiv64SubOut spec iter (.ite (.slot (spec.alloc.nextSlot + 7)) (udiv64SubCode spec) .skip) sGe
         sAfter := by
+  have hSh := hPre.shifted
+  have hqLo := req.quotLoLt
+  have hqHi := req.quotHiLt
+  have hrLo := req.remLoLt
+  have hrHi := req.remHiLt
   by_cases hle :
     spec.divisor ≤
       2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-        ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63
-  · obtain ⟨sAfter, hOut⟩ := udiv64_sub_taken req ⟨hMath, hPre, hle⟩
-    have hGe1 : sGe.frame.slots (spec.alloc.nextSlot + 7) = 1#32 := by simp [hPre.geVal, hle]
+        (BitVec.ofNat 64 spec.dividend <<< iter).toNat / 2 ^ 63
+  · obtain ⟨sAfter, hOut⟩ := udiv64_sub_taken req hMath ⟨hPre, hle⟩
+    have hGe1 : sGe.frame.slots (spec.alloc.nextSlot + 7) = 1#32 := by
+      rw [hPre.geVal, ite_eq_left hle]
     exact
       ⟨sAfter, Reaches.ite_true (by simp [Flat.Operand.eval, hGe1]) hOut.reach, hOut.nextInv,
         hOut.cntVal⟩
-  · have hGe0 : sGe.frame.slots (spec.alloc.nextSlot + 7) = 0#32 := by simp [hPre.geVal, hle]
-    have hSh := hPre.shifted
-    have hqLo := req.quotLoLt
-    have hqHi := req.quotHiLt
-    have hrLo := req.remLoLt
-    have hrHi := req.remHiLt
+  · have hGe0 : sGe.frame.slots (spec.alloc.nextSlot + 7) = 0#32 := by
+      rw [hPre.geVal, ite_eq_right hle]
     refine
       ⟨sGe, Reaches.ite_false (by simp [Flat.Operand.eval, hGe0]) (Reaches.skip sGe),
         ⟨hSh.dataAddr, hSh.mem, hSh.world, hSh.cost, fun k hk h1 h2 h3 h4 => by
@@ -2496,34 +1905,22 @@ public theorem udiv64Code_reaches {spec : Udiv64Spec} (req : Udiv64Req spec) :
   have hReachLoop :
     Reaches spec.flatCtx (.block (.loop (udiv64LoopBody spec))) initState endState :=
     (Ends.block hLoopEnds).2
-  have hReachFull :
-    Reaches spec.flatCtx
-      (seqs
-        [.mov spec.alloc.nextSlot spec.numLo, .mov (spec.alloc.nextSlot + 1) spec.numHi,
-          .mov spec.quotLo (.imm 0), .mov spec.quotHi (.imm 0), .mov spec.remLo (.imm 0),
-          .mov spec.remHi (.imm 0), .mov (spec.alloc.nextSlot + 2) (.imm 0),
-          .block (.loop (udiv64LoopBody spec))])
-      spec.startState endState :=
-    Reaches.seqs_append hInit
-      (hReachLoop :
-        Reaches spec.flatCtx (seqs [.block (.loop (udiv64LoopBody spec))]) initState endState)
-  have hCodeEq :
-    seqs
-        [.mov spec.alloc.nextSlot spec.numLo, .mov (spec.alloc.nextSlot + 1) spec.numHi,
-          .mov spec.quotLo (.imm 0), .mov spec.quotHi (.imm 0), .mov spec.remLo (.imm 0),
-          .mov spec.remHi (.imm 0), .mov (spec.alloc.nextSlot + 2) (.imm 0),
-          .block (.loop (udiv64LoopBody spec))] =
-      spec.code := by
-    rw [← hCode]
-    rfl
   have hReach : Reaches spec.flatCtx spec.code spec.startState endState := by
-    rw [← hCodeEq]
-    exact hReachFull
+    rw [← hCode]
+    exact
+      Reaches.seqs_append hInit
+        (hReachLoop :
+          Reaches spec.flatCtx (seqs [.block (.loop (udiv64LoopBody spec))]) initState endState)
+  have hqLt : spec.dividend / spec.divisor < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.div_le_self _ _) req.dividendLt
+  have hrLt : spec.dividend % spec.divisor < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.mod_le _ _) req.dividendLt
   have hqLo := hInv64.qloVal
   have hqHi := hInv64.qhiVal
   have hrLo := hInv64.rloVal
   have hrHi := hInv64.rhiVal
-  simp only [Nat.sub_self, Nat.pow_zero, Nat.div_one] at hqLo hqHi hrLo hrHi
+  simp only [Nat.sub_self, Nat.pow_zero, Nat.div_one, lo32_ofNat, hi32_ofNat hqLt,
+    hi32_ofNat hrLt] at hqLo hqHi hrLo hrHi
   exact
     ⟨endState, hAfterNext, hAfterWork, hReach, hInv64.preserved, hInv64.dataAddr, hInv64.mem,
       hInv64.world, hInv64.cost, hqLo, hqHi, hrLo, hrHi⟩
