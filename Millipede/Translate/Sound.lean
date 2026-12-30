@@ -321,16 +321,14 @@ private theorem CpsLens.compDep {S M T : Type} {oGet : {A : Type} → S → (M �
       {iSet : {A : Type} → S → M → T → (M → Option A) → Option A} {IGet : S → M → T → Prop}
       {ISet : S → M → T → M → Prop} {GetP : S → T → Prop} {SetP : S → T → S → Prop},
       (∀ s, CpsLens (iGet s) (iSet s) (IGet s) (ISet s)) →
-        (∀ s m t, OGet s m → IGet s m t → GetP s t) →
-        (∀ s m m' y s', OGet s m → ISet s m y m' → OSet s m' s' → SetP s y s') →
+        (∀ {s m t}, OGet s m → IGet s m t → GetP s t) →
+        (∀ {s m m' y s'}, OGet s m → ISet s m y m' → OSet s m' s' → SetP s y s') →
         CpsLens (fun s k => oGet s fun m => iGet s m k)
           (fun s y k => oGet s fun m => iSet s m y fun m' => oSet s m' k) GetP SetP :=
   fun hi hGet hSet =>
-  ⟨fun s => (ho.getWP s).comp fun m hm => ((hi s).getWP m).weaken fun t ht => hGet s m t hm ht,
-    fun s y =>
+  ⟨fun s => (ho.getWP s).comp fun m hm => ((hi s).getWP m).weaken fun _ ht => hGet hm ht, fun s y =>
     (ho.getWP s).comp fun m hm =>
-      ((hi s).setWP m y).comp fun m' hm' =>
-        (ho.setWP s m').weaken fun s' hs' => hSet s m m' y s' hm hm' hs'⟩
+      ((hi s).setWP m y).comp fun m' hm' => (ho.setWP s m').weaken fun _ hs' => hSet hm hm' hs'⟩
 
 /-! ## Scalar operations -/
 
@@ -990,7 +988,7 @@ private theorem Fields.fitsLens (width : Width) {c d : Code} (fs : Fields c d)
     exact
       (ih hty.1.1).compDep
         (fun _ => f.fitsLens width (Bool.and_eq_true _ _ |>.mpr ⟨hty.1.2, hty.2⟩))
-        (fun _ _ _ h1 h2 hx => h2 (h1 hx)) (fun _ m _ _ _ h1 h2 h3 hx hy => h3 hx (h2 (h1 hx) hy))
+        (fun h1 h2 hx => h2 (h1 hx)) (fun h1 h2 h3 hx hy => h3 hx (h2 (h1 hx) hy))
 
 /-- Reading a well-typed field chain from a fitting root value yields a fitting value. -/
 private theorem Fields.get_fits {width : Width} {c d : Code} (fs : Fields c d)
@@ -1046,9 +1044,8 @@ private theorem resolve_elem_at {width : Width} {scope : List Code} {c : Code} {
         (hin : idx < n) →
           (Core.Place.index base i.erase).resolve width s.cellsState =
               some { path with sel := path.sel ++ [idx] } ∧
-            s.cellsState.get { path with sel := path.sel ++ [idx] } =
-              some (c.val (arr[idx]'hin)) := by
-  intro base i path arr idx hres hgot hidx hin
+            s.cellsState.get { path with sel := path.sel ++ [idx] } = some (c.val (arr[idx]'hin)) :=
+  fun {_ i path arr idx} hres hgot hidx hin => by
   have hie : i.erase.evalScalar width s.cells .usize = some idx := by
     simpa [hidx, Core.Scalar.nat] using i.evalScalar_erase width s
   have hlen : arr.toList.length = n := Vector.length_toList
@@ -1227,22 +1224,22 @@ private def Place.soundAlg (width : Width) (scope : List Code) : PlaceAlg scope 
   onField _ f _ :=
     ⟨trivial, fun ih =>
       ih.compDep (fun _ => f.soundLens)
-        (fun _ _ _ hm ht => by
+        (fun hm ht => by
           subst ht
           exact
             ⟨by simp [Place.erase, Place.path, Core.Place.resolve, hm.resolved], by
               simp [Place.path, State.get_snoc, hm.got, f.get_val], hm.inBounds⟩)
-        (fun _ _ _ _ _ hm hm' hs' =>
+        (fun hm hm' hs' =>
           ⟨by simp [Place.erase, Place.path, Core.Place.resolve, hm.resolved], by
             simp [Place.path, State.set_snoc, hm.got, hm', hs'.updated], hs'.frame⟩)⟩
   onElem _ i _ :=
     ⟨trivial, fun ih =>
       ih.compDep (fun s => Elem.soundLens (i.den s))
-        (fun s _ _ hm ⟨hlt, hv⟩ => by
+        (fun {s _ _} hm ⟨hlt, hv⟩ => by
           subst hv
           obtain ⟨hr, hg⟩ := resolve_elem_at s hm.resolved hm.got rfl hlt
           exact ⟨hr, hg, ⟨hm.inBounds, hlt⟩⟩)
-        (fun s arr _ y _ hm ⟨hlt, ha'⟩ hs' => by
+        (fun {s arr _ y _} hm ⟨hlt, ha'⟩ hs' => by
           subst ha'
           exact
             ⟨(resolve_elem_at s hm.resolved hm.got rfl hlt).1, by
@@ -1284,15 +1281,14 @@ private def Place.fitsAlg (width : Width) (scope : List Code) : PlaceAlg scope w
     exact
       ⟨hty.1.1, fun ih =>
         ih.compDep (fun _ => f.fitsLens width (Bool.and_eq_true _ _ |>.mpr ⟨hty.1.2, hty.2⟩))
-          (fun _ _ _ h1 h2 hs => h2 (h1 hs))
-          (fun _ m _ _ _ h1 h2 h3 hs hy => h3 hs (h2 (h1 hs) hy))⟩
+          (fun h1 h2 hs => h2 (h1 hs)) (fun h1 h2 h3 hs hy => h3 hs (h2 (h1 hs) hy))⟩
   onElem _ i hty := by
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
     exact
       ⟨hty.1, fun ih =>
         ih.compDep (fun s => Elem.soundLens (i.den s))
-          (fun _ _ _ h1 ⟨hlt, hv⟩ hs => arr_get_fits hty.2 hlt hv (h1 hs))
-          (fun _ _ _ _ _ h1 ⟨hlt, ha'⟩ h3 hs hy => h3 hs (arr_set_fits hty.2 hlt ha' (h1 hs) hy))⟩
+          (fun h1 ⟨hlt, hv⟩ hs => arr_get_fits hty.2 hlt hv (h1 hs))
+          (fun h1 ⟨hlt, ha'⟩ h3 hs hy => h3 hs (arr_set_fits hty.2 hlt ha' (h1 hs) hy))⟩
   onSpan _ sv base fs _ i hty := by
     simp only [Place.tyOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hty
     exact
@@ -1478,7 +1474,7 @@ namespace Args
 private def refPaths {scope : List Code} :
     {ps : List Param} → Args scope ps → Store scope → List Core.Path
   | _, .nil, _ => []
-  | _, .val _ rest, s | _, .span _ _ _ _ _ rest, s => rest.refPaths s
+  | _, .val _ rest, s | _, .span _excl _sv _base _fs _loc rest, s => rest.refPaths s
   | _, .ref _ p rest, s => p.path s :: rest.refPaths s
 
 /-- The number of reference paths equals `args.refs`. -/
@@ -1501,7 +1497,7 @@ indices. -/
 private def Resolves {scope : List Code} (width : Width) (s s0 : Store scope) :
     {ps : List Param} → Args scope ps → Prop
   | _, .nil => True
-  | _, .val _ rest | _, .span _ _ _ _ _ rest => rest.Resolves width s s0
+  | _, .val _ rest | _, .span _excl _sv _base _fs _loc rest => rest.Resolves width s s0
   | _, .ref _ p rest =>
     (p.erase.resolve width s.cellsState = some (p.path s0) ∧ p.InBounds s0) ∧
       rest.Resolves width s s0
@@ -1673,6 +1669,19 @@ private inductive Skip {scope : List Code} :
   | ref (p) (rest) : Skip (.ref false p rest) rest id
   | span (sv base fs loc) (rest) : Skip (.span false sv base fs loc rest) rest id
 
+/-- Closure obligations for one `Args.ref` step in `ArgsWalkAlg.readRef`. This is proof-only
+evidence. -/
+private structure ReadRefStep {scope : List Code} {e : Bool} {c : Code} {ps : List Param}
+    (placeAlg : PlaceAlg scope) (ReadPre : {qs : List Param} → Args scope qs → Store scope → Prop)
+    (ReadPost : {qs : List Param} → Args scope qs → Store scope → Store (Param.codes qs) → Prop)
+    (p : Place scope c) (rest : Args scope ps) (s : Store scope) : Prop where
+  /-- static side condition for reading `p` via `placeAlg` -/
+  placeOk : placeAlg.PlaceOk p
+  /-- precondition for the tail arguments -/
+  restPre : ReadPre rest s
+  /-- combines the place read postcondition with the tail read postcondition -/
+  combine : ∀ x xs, placeAlg.GetP p s x → ReadPost rest s xs → ReadPost (.ref e p rest) s (x, xs)
+
 /-- Orthogonal algebraic parameters for `Args.walk_wp`, factoring both `Args.storeK` and
 `Args.writeK` across Core soundness and width fitting via `placeAlg`. This is a mix: `placeAlg`,
 `ReadPre`, `ReadPost`, `WritePre`, and `WritePost` are parameters and the remaining fields are
@@ -1694,9 +1703,7 @@ private structure ArgsWalkAlg (scope : List Code) where
   /-- `storeK` reference step -/
   readRef :
     ∀ {e c ps s} (p : Place scope c) (rest : Args scope ps),
-      ReadPre (.ref e p rest) s →
-        (placeAlg.PlaceOk p ∧ ReadPre rest s) ∧
-          ∀ x xs, placeAlg.GetP p s x → ReadPost rest s xs → ReadPost (.ref e p rest) s (x, xs)
+      ReadPre (.ref e p rest) s → ReadRefStep (e := e) placeAlg ReadPre ReadPost p rest s
   /-- `storeK` slice step -/
   readSpan :
     ∀ {e c root path n ps s} (excl : Bool) (sv : Var scope (Code.span e path c))
@@ -1743,8 +1750,7 @@ private structure ArgsWalkAlg (scope : List Code) where
               WritePost rest s0 (base.set s z) ys.2 s' →
                 WritePost (.span true sv base fs loc rest) s0 s ys s'
 
-/-- Proves `Args.storeK` and `Args.writeK` parametrically once for every `ArgsWalkAlg`, and
-eliminates the `withDisjoint` / `storeK` / `bind` / `writeK` CPS call skeleton. -/
+/-- Proves `Args.storeK` and `Args.writeK` parametrically once for every `ArgsWalkAlg`. -/
 private theorem walk_wp {scope : List Code} (alg : ArgsWalkAlg scope) {ps : List Param}
     (args : Args scope ps) :
     (∀ {A : Type} (s : Store scope),
@@ -1759,10 +1765,10 @@ private theorem walk_wp {scope : List Code} (alg : ArgsWalkAlg scope) {ps : List
       obtain ⟨h1, h2⟩ := alg.readVal a rest hp
       exact (ih h1).map fun _ => h2 _
     | ref _ p rest ih =>
-      obtain ⟨⟨hok, h1⟩, h2⟩ := alg.readRef p rest hp
+      have hstep := alg.readRef p rest hp
       exact
-        ((Place.optic_wp alg.placeAlg p hok).getWP s).comp fun x hx =>
-          (ih h1).map fun xs hxs => h2 x xs hx hxs
+        ((Place.optic_wp alg.placeAlg p hstep.placeOk).getWP s).comp fun x hx =>
+          (ih hstep.restPre).map fun xs hxs => hstep.combine x xs hx hxs
     | span excl sv base fs loc rest
       ih =>
       obtain ⟨h1, h2⟩ := alg.readSpan excl sv base fs loc rest hp
@@ -1795,36 +1801,58 @@ private theorem walk_wp {scope : List Code} (alg : ArgsWalkAlg scope) {ps : List
             (alg.writeSpan sv base fs loc rest hp ha').comp fun z ⟨h1, h2⟩ =>
               (ih (base.set s z) ys.2 h1).weaken fun _ => h2 _
 
+/-- Inputs and result extractors for one CPS call skeleton eliminated by `Args.runCall`. This is
+data. -/
+private structure CallRun (scope : List Code) (ps : List Param) (result c : Code) where
+  /-- return record type produced by the underlying callee -/
+  callTy : Type
+  /-- continuation answer type -/
+  ansTy : Type
+  /-- caller store before the call -/
+  store : Store scope
+  /-- caller continuation -/
+  kont : Kont result scope c ansTy
+  /-- final answer produced by the continuation -/
+  ans : ansTy
+  /-- callee invocation taking the marshaled argument store -/
+  callOpt : Store (Param.codes ps) → Option callTy
+  /-- extracts the return value from `callTy` -/
+  toResult : callTy → c.lean
+  /-- extracts the final exclusive argument values from `callTy` -/
+  toFinals : callTy → Store (Param.finals ps)
+  /-- extracts the post-call world from `callTy` -/
+  toWorld : callTy → World
+
 /-- Eliminates the `withDisjoint` / `storeK` / `bind` / `writeK` CPS call skeleton using
 `Args.walk_wp`. -/
-private theorem runCall {scope : List Code} {ps : List Param} (alg : ArgsWalkAlg scope)
-    (args : Args scope ps) :
-    ∀ {result c : Code} {callTy A : Type} {P : Prop} {s : Store scope} {k : Kont result scope c A}
-      {a : A} {callOpt : Store (Param.codes ps) → Option callTy} {toResult : callTy → c.lean}
-      {toFinals : callTy → Store (Param.finals ps)} {toWorld : callTy → World},
-      alg.ReadPre args s →
-        args.withDisjoint s
-            (args.storeK s fun xs =>
-              bind (callOpt xs) fun r =>
-                args.writeK s s (toFinals r) fun s' => k.next s' (toWorld r) (toResult r)) =
-          some a →
-        ((args.isBorrow2 = true → args.disjointOk s = true) →
+private theorem runCall {scope : List Code} {ps : List Param} {result c : Code}
+    (alg : ArgsWalkAlg scope) (args : Args scope ps) (run : CallRun scope ps result c) :
+    ∀ {P : Prop},
+      alg.ReadPre args run.store →
+        args.withDisjoint run.store
+            (args.storeK run.store fun xs =>
+              bind (run.callOpt xs) fun r =>
+                args.writeK run.store run.store (run.toFinals r) fun s' =>
+                  run.kont.next s' (run.toWorld r) (run.toResult r)) =
+          some run.ans →
+        ((args.isBorrow2 = true → args.disjointOk run.store = true) →
           ∀ xs r,
-            alg.ReadPost args s xs →
-              callOpt xs = some r →
-              alg.WritePre args s s (toFinals r) ∧
+            alg.ReadPost args run.store xs →
+              run.callOpt xs = some r →
+              alg.WritePre args run.store run.store (run.toFinals r) ∧
                 ∀ s',
-                  alg.WritePost args s s (toFinals r) s' →
-                    k.next s' (toWorld r) (toResult r) = some a → P) →
+                  alg.WritePost args run.store run.store (run.toFinals r) s' →
+                    run.kont.next s' (run.toWorld r) (run.toResult r) = some run.ans → P) →
         P := by
-  intro result c callTy A P s k a callOpt toResult toFinals toWorld hpre h hcont
+  intro P hpre h hcont
   obtain ⟨hstore, hwrite⟩ := walk_wp alg args
   have hguard :
-    (args.isBorrow2 = true → args.disjointOk s = true) ∧
-      (args.storeK s fun xs =>
-          bind (callOpt xs) fun r =>
-            args.writeK s s (toFinals r) fun s' => k.next s' (toWorld r) (toResult r)) =
-        some a := by
+    (args.isBorrow2 = true → args.disjointOk run.store = true) ∧
+      (args.storeK run.store fun xs =>
+          bind (run.callOpt xs) fun r =>
+            args.writeK run.store run.store (run.toFinals r) fun s' =>
+              run.kont.next s' (run.toWorld r) (run.toResult r)) =
+        some run.ans := by
     cases hb : args.isBorrow2 <;> simp only [withDisjoint, hb] at h
     · exact ⟨nofun, h⟩
     · split at h
@@ -1904,8 +1932,8 @@ private theorem writeBack_span_cons {scope : List Code} {c : Code} {ps : List Pa
         s.cellsState.set locF.path ((Code.arr c n).val a') =
           some { s.cellsState with cells := (locF.base.set s z).cells } →
         WriteBackSpec rest s0 (locF.base.set s z) ys.2 s' →
-        WriteBackSpec (Args.span true sv locF.base locF.fields locF.located rest) s0 s ys s' := by
-  intro sv rest s0 s s' ys a' z ha' hz' wb
+        WriteBackSpec (Args.span true sv locF.base locF.fields locF.located rest) s0 s ys s' :=
+  fun {sv _ s0 s _ ys a' z} ha' hz' wb => by
   have harr := Fields.span_at locF s
   obtain ⟨hbounds, ha''⟩ := Op.splice_eq_some.mp ha'
   refine
@@ -1935,15 +1963,82 @@ private theorem writeBack_span_cons {scope : List Code} {c : Code} {ps : List Pa
     hlen, State.set_pre (st := s.cellsState) hst' hroot_lt, hagg, hz', Option.map_some]
   exact wb.writeBack { st' with cells := pre ++ (locF.base.set s z).cells } pre rfl
 
+/-- Non-exclusive head skip step for `soundArgsAlg.writeSkip`. -/
+private theorem soundArgs_writeSkip {scope : List Code} {width : Width} {p : Param}
+    {ps : List Param} {toRest : Store (Param.finals (p :: ps)) → Store (Param.finals ps)} :
+    ∀ {s0 s : Store scope} {ys : Store (Param.finals (p :: ps))} {args : Args scope (p :: ps)}
+      {rest : Args scope ps},
+      Skip args rest toRest →
+        SoundWritePre width args s0 s →
+        SoundWritePre width rest s0 s ∧
+          ∀ s', WriteBackSpec rest s0 s (toRest ys) s' → WriteBackSpec args s0 s ys s' :=
+  fun {s0 s ys args rest} hskip hp => by
+  have hwf : Param.byValueOk p = true ∧ Param.wf ps = true := by
+    simpa [Param.wf, List.all_cons, Bool.and_eq_true] using hp.wf
+  cases hskip with
+  | @val c a
+    _ =>
+    have hne : c.ty.isExclusive = false := by
+      cases hty : c.ty <;> simp_all [Param.byValueOk, Core.Ty.isByRef, Core.Ty.isExclusive]
+    exact
+      ⟨⟨hwf.2, hp.ok, hp.resolves, hp.initEq⟩, fun _ wb =>
+        ⟨wb.frame, fun st' pre hst' => by
+          simp only [coreVals, List.map_cons, State.writeBack, Param.ty, hne]
+          exact wb.writeBack st' pre hst'⟩⟩
+  | ref q
+    _ =>
+    have hnb : (Args.ref false q rest).isBorrow2 = false := by simp [isBorrow2_eq, countExcl2]
+    obtain ⟨hr, hs⟩ := ok_ref (by simpa [Args.ok, hnb] using hp.ok)
+    exact
+      ⟨⟨hwf.2, by simp [Args.ok, hr], hp.resolves.2, fun hb => by simp [isBorrow2_eq, hs] at hb⟩,
+        fun _ wb =>
+        ⟨wb.frame, fun st' pre hst' => by
+          simp only [coreVals, List.map_cons, State.writeBack, Param.ty, Core.Ty.isExclusive]
+          exact wb.writeBack st' pre hst'⟩⟩
+  | span sv base fs loc _ =>
+    exact
+      ⟨⟨hwf.2, hp.ok, hp.resolves, hp.initEq⟩, fun _ wb =>
+        ⟨wb.frame, fun st' pre hst' => by
+          simp only [coreVals, List.map_cons, State.writeBack, Param.ty, Core.Ty.isExclusive]
+          exact wb.writeBack st' pre hst'⟩⟩
+
+/-- Exclusive reference write-back step for `soundArgsAlg.writeRef`. -/
+private theorem soundArgs_writeRef {scope : List Code} {width : Width} {c : Code} {ps : List Param}
+    (p : Place scope c) (rest : Args scope ps) :
+    ∀ {s0 s : Store scope} {ys : Store (Param.finals (Param.byRef true c :: ps))},
+      SoundWritePre width (.ref true p rest) s0 s →
+        ∀ s1,
+          PlaceSetSpec width p s ys.1 s1 →
+            SoundWritePre width rest s0 s1 ∧
+              ∀ s',
+                WriteBackSpec rest s0 s1 ys.2 s' → WriteBackSpec (.ref true p rest) s0 s ys s' :=
+  fun {s0 s ys} hp s1 sOut => by
+  have hwf : Param.wf ps = true := (and_true_pair (by simpa [Param.wf] using hp.wf)).2
+  obtain ⟨hok', hnb2, hres''⟩ :=
+    writeK_ref_next width p rest hp.ok hp.resolves.2 hp.initEq sOut.frame
+  have hset := sOut.updated
+  rw [Option.some.inj (sOut.resolved.symm.trans hp.resolves.1.1)] at hset
+  refine
+    ⟨⟨hwf, hok', hres'', fun hb => by simp [hnb2] at hb⟩, fun s' wb =>
+      ⟨fun i hi => by
+        simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
+        rw [wb.frame i hi.2, sOut.frame i (Ne.symm hi.1)], fun st' pre hst' => by
+        rw [show ys.cells = c.val ys.1 :: Store.cells (codes := Param.finals ps) ys.2 from rfl]
+        simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive,
+          ite_true, State.writeArg,
+          State.set_pre (st := s.cellsState) hst' (State.root_lt_of_set hset), hset,
+          Option.map_some]
+        exact wb.writeBack { st' with cells := pre ++ s1.cells } pre rfl⟩⟩
+
 /-- Soundness instantiation of `ArgsWalkAlg`, completely orthogonal to width fitting. -/
 private def soundArgsAlg (width : Width) (scope : List Code) : ArgsWalkAlg scope where
   placeAlg := Place.soundAlg width scope
-  ReadPre _ _ := True
+  ReadPre _args _s := True
   ReadPost args s xs := args.Pass s xs ∧ args.Resolves width s s
   readNil _ _ := ⟨trivial, trivial⟩
   readVal _ _ _ := ⟨trivial, fun _ h => ⟨⟨rfl, h.1⟩, h.2⟩⟩
   readRef _ _ _ :=
-    ⟨⟨trivial, trivial⟩, fun _ _ g h => ⟨⟨g.got, h.1⟩, ⟨⟨g.resolved, g.inBounds⟩, h.2⟩⟩⟩
+    ⟨trivial, trivial, fun _ _ g h => ⟨⟨g.got, h.1⟩, ⟨⟨g.resolved, g.inBounds⟩, h.2⟩⟩⟩
   readSpan {e c root path n ps s} _ sv base fs loc _ _ :=
     ⟨trivial, fun _ _ hx h => by
       obtain ⟨_, rfl⟩ := Op.sliceArr_eq_some.mp hx
@@ -1952,59 +2047,14 @@ private def soundArgsAlg (width : Width) (scope : List Code) : ArgsWalkAlg scope
         ⟨⟨⟨_, by rwa [arr_val] at harr, congrArg Val.agg (by simp [List.map_take, List.map_drop])⟩,
             h.1⟩,
           h.2⟩⟩
-  WritePre args s0 s _ := SoundWritePre width args s0 s
+  WritePre args s0 s _ys := SoundWritePre width args s0 s
   WritePost args s0 s ys s' := WriteBackSpec args s0 s ys s'
   writeNil _ _ _ :=
     ⟨fun _ _ => rfl, fun st' _ hst' => by
       rw [← hst']
       rfl⟩
-  writeSkip {p ps s0 s ys toRest args rest} hskip hp := by
-    have hwf : Param.byValueOk p = true ∧ Param.wf ps = true := by
-      simpa [Param.wf, List.all_cons, Bool.and_eq_true] using hp.wf
-    cases hskip with
-    | @val c a
-      rest =>
-      have hne : c.ty.isExclusive = false := by
-        cases hty : c.ty <;> simp_all [Param.byValueOk, Core.Ty.isByRef, Core.Ty.isExclusive]
-      exact
-        ⟨⟨hwf.2, hp.ok, hp.resolves, hp.initEq⟩, fun _ wb =>
-          ⟨wb.frame, fun st' pre hst' => by
-            simp only [coreVals, List.map_cons, State.writeBack, Param.ty, hne]
-            exact wb.writeBack st' pre hst'⟩⟩
-    | ref q
-      rest =>
-      have hnb : (Args.ref false q rest).isBorrow2 = false := by simp [isBorrow2_eq, countExcl2]
-      obtain ⟨hr, hs⟩ := ok_ref (by simpa [Args.ok, hnb] using hp.ok)
-      exact
-        ⟨⟨hwf.2, by simp [Args.ok, hr], hp.resolves.2, fun hb => by simp [isBorrow2_eq, hs] at hb⟩,
-          fun _ wb =>
-          ⟨wb.frame, fun st' pre hst' => by
-            simp only [coreVals, List.map_cons, State.writeBack, Param.ty, Core.Ty.isExclusive]
-            exact wb.writeBack st' pre hst'⟩⟩
-    | span sv base fs loc rest =>
-      exact
-        ⟨⟨hwf.2, hp.ok, hp.resolves, hp.initEq⟩, fun _ wb =>
-          ⟨wb.frame, fun st' pre hst' => by
-            simp only [coreVals, List.map_cons, State.writeBack, Param.ty, Core.Ty.isExclusive]
-            exact wb.writeBack st' pre hst'⟩⟩
-  writeRef {c ps s0 s ys} p rest hp :=
-    ⟨trivial, fun s1 sOut => by
-      have hwf : Param.wf ps = true := (and_true_pair (by simpa [Param.wf] using hp.wf)).2
-      obtain ⟨hok', hnb2, hres''⟩ :=
-        writeK_ref_next width p rest hp.ok hp.resolves.2 hp.initEq sOut.frame
-      have hset := sOut.updated
-      rw [Option.some.inj (sOut.resolved.symm.trans hp.resolves.1.1)] at hset
-      refine
-        ⟨⟨hwf, hok', hres'', fun hb => by simp [hnb2] at hb⟩, fun s' wb =>
-          ⟨fun i hi => by
-            simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
-            rw [wb.frame i hi.2, sOut.frame i (Ne.symm hi.1)], fun st' pre hst' => by
-            rw [show ys.cells = c.val ys.1 :: Store.cells (codes := Param.finals ps) ys.2 from rfl]
-            simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive,
-              ite_true, State.writeArg,
-              State.set_pre (st := s.cellsState) hst' (State.root_lt_of_set hset), hset,
-              Option.map_some]
-            exact wb.writeBack { st' with cells := pre ++ s1.cells } pre rfl⟩⟩⟩
+  writeSkip hskip hp := soundArgs_writeSkip hskip hp
+  writeRef p rest hp := ⟨trivial, soundArgs_writeRef p rest hp⟩
   writeSpan sv base fs loc rest hp ha' :=
     (Fields.setK_span_wp ⟨_, base, fs, _, loc⟩ _ _).weaken fun _ hz => by
       have hwf : Param.wf _ = true := (and_true_pair (by simpa [Param.wf] using hp.wf)).2
@@ -2016,40 +2066,52 @@ private def soundArgsAlg (width : Width) (scope : List Code) : ArgsWalkAlg scope
             simp [isBorrow2_eq, hs rfl] at hb⟩,
           fun _ wb => writeBack_span_cons ⟨_, base, fs, _, loc⟩ ha' hz wb⟩
 
+/-- Preconditions for `Args.writeK` width-fitting in `fitsArgsAlg`. This is proof-only evidence. -/
+private structure FitsWritePre {scope : List Code} (width : Width) {ps : List Param}
+    (args : Args scope ps) (s : Store scope) (ys : Store (Param.finals ps)) : Prop where
+  /-- argument places and spans satisfy `Args.tyOk` -/
+  tyOk : args.tyOk = true
+  /-- caller store fits at `width` -/
+  storeFits : StoreFits width s
+  /-- exclusive final values fit at `width` -/
+  finalsFits : StoreFits width ys
+
 /-- Width-fitting instantiation of `ArgsWalkAlg`, completely orthogonal to Core soundness. -/
 private def fitsArgsAlg (width : Width) (scope : List Code) : ArgsWalkAlg scope where
   placeAlg := Place.fitsAlg width scope
   ReadPre args s := args.tyOk = true ∧ StoreFits width s
-  ReadPost _ _ xs := StoreFits width xs
+  ReadPost _args _s xs := StoreFits width xs
   readNil _ _ := trivial
   readVal a _ hp := ⟨hp, fun _ hxs => ⟨a.den_fits width hp.2, hxs⟩⟩
   readRef _ _ hp :=
     let ⟨hp1, hrest⟩ := and_true_pair hp.1
-    ⟨⟨(and_true_pair hp1).1, ⟨hrest, hp.2⟩⟩, fun _ _ hx hxs => ⟨hx hp.2, hxs⟩⟩
+    ⟨(and_true_pair hp1).1, ⟨hrest, hp.2⟩, fun _ _ hx hxs => ⟨hx hp.2, hxs⟩⟩
   readSpan _ _ base fs _ _ hp :=
     let ⟨hp1, hrest⟩ := and_true_pair hp.1
     ⟨⟨hrest, hp.2⟩, fun _ _ hx hxs =>
       ⟨spanElems_fits (fs.get_fits (and_true_pair hp1).1 (base.get_fits hp.2)) hx, hxs⟩⟩
-  WritePre args _ s ys := args.tyOk = true ∧ StoreFits width s ∧ StoreFits width ys
-  WritePost _ _ _ _ s' := StoreFits width s'
-  writeNil _ _ hp := hp.2.1
+  WritePre args _s0 s ys := FitsWritePre width args s ys
+  WritePost _args _s0 _s _ys s' := StoreFits width s'
+  writeNil _ _ hp := hp.storeFits
   writeSkip hskip hp := by
     cases hskip with
-    | val _ _ => exact ⟨hp, fun _ h => h⟩
-    | ref _ _ => exact ⟨⟨(and_true_pair hp.1).2, hp.2⟩, fun _ h => h⟩
-    | span sv base fs loc rest => exact ⟨⟨(and_true_pair hp.1).2, hp.2⟩, fun _ h => h⟩
+    | val _ _ => exact ⟨⟨hp.tyOk, hp.storeFits, hp.finalsFits⟩, fun _ h => h⟩
+    | ref _ _ => exact ⟨⟨(and_true_pair hp.tyOk).2, hp.storeFits, hp.finalsFits⟩, fun _ h => h⟩
+    | span sv base fs loc rest =>
+      exact ⟨⟨(and_true_pair hp.tyOk).2, hp.storeFits, hp.finalsFits⟩, fun _ h => h⟩
   writeRef _ _ hp :=
-    let ⟨hp1, hrest⟩ := and_true_pair hp.1
-    ⟨(and_true_pair hp1).1, fun _ hs1 => ⟨⟨hrest, hs1 hp.2.1 hp.2.2.1, hp.2.2.2⟩, fun _ h => h⟩⟩
+    let ⟨hp1, hrest⟩ := and_true_pair hp.tyOk
+    ⟨(and_true_pair hp1).1, fun _ hs1 =>
+      ⟨⟨hrest, hs1 hp.storeFits hp.finalsFits.1, hp.finalsFits.2⟩, fun _ h => h⟩⟩
   writeSpan _ base fs _ _ hp ha' :=
-    let ⟨hp1, hrest⟩ := and_true_pair hp.1
+    let ⟨hp1, hrest⟩ := and_true_pair hp.tyOk
     let hfs := (and_true_pair hp1).1
     ((fs.fitsLens width hfs).setWP (base.get _) _).weaken fun _ hz =>
       ⟨⟨hrest,
-          base.set_fits hp.2.1
-            (hz (base.get_fits hp.2.1)
-              (spanWrite_fits (fs.get_fits hfs (base.get_fits hp.2.1)) hp.2.2.1 ha')),
-          hp.2.2.2⟩,
+          base.set_fits hp.storeFits
+            (hz (base.get_fits hp.storeFits)
+              (spanWrite_fits (fs.get_fits hfs (base.get_fits hp.storeFits)) hp.finalsFits.1 ha')),
+          hp.finalsFits.2⟩,
         fun _ h => h⟩
 
 /-- Evaluating shifted call argument atoms under borrowed reference cells yields `args.coreVals`. -/
@@ -2194,6 +2256,18 @@ private structure CallTarget (ps : List Param) where
   /-- by-value parameters have non-by-ref Core types -/
   paramsWf : Param.wf ps = true
 
+/-- Evaluation specification for the inner shifted Core call under any temporary cell prefix
+`pre`. -/
+private def InnerCallEval {scope : List Code} {ps : List Param} (target : CallTarget ps)
+    (args : Args scope ps) (s s' : Store scope) (w : World) (r : Core.CallResult) : Prop :=
+  ∀ (pre : List Val) (shift : Nat) (st' : State),
+    (args.atoms shift).mapM (Core.Atom.eval target.ctx.width (pre ++ s.cells)) =
+        some (args.coreVals s) →
+      st'.cells = pre ++ s.cells →
+      st'.world = w →
+      (Core.Exp.call target.callee target.sig (args.atoms shift)).eval target.ctx st' =
+        some ⟨.normal r.result, ⟨pre ++ s'.cells, r.world, st'.steps + 1⟩⟩
+
 /-- `borrow2` branch of `eval_erase`: evaluates the paired exclusive borrow, unpacks both
 references, executes the shifted Core call, and pops temporary cells. -/
 private theorem eval_erase_borrow2 {scope : List Code} {ps : List Param} (target : CallTarget ps)
@@ -2202,17 +2276,11 @@ private theorem eval_erase_borrow2 {scope : List Code} {ps : List Param} (target
       args.isBorrow2 = true →
         args.disjointOk s = true →
         args.Resolves target.ctx.width s s →
-        (∀ (pre : List Val) (shift : Nat) (st' : State),
-          (args.atoms shift).mapM (Core.Atom.eval target.ctx.width (pre ++ s.cells)) =
-              some (args.coreVals s) →
-            st'.cells = pre ++ s.cells →
-            st'.world = w →
-            (Core.Exp.call target.callee target.sig (args.atoms shift)).eval target.ctx st' =
-              some ⟨.normal r.result, ⟨pre ++ s'.cells, r.world, st'.steps + 1⟩⟩) →
+        InnerCallEval target args s s' w r →
         ∃ steps',
           (args.erase (.call target.callee target.sig)).eval target.ctx ⟨s.cells, w, steps⟩ =
-            some ⟨.normal r.result, ⟨s'.cells, r.world, steps'⟩⟩ := by
-  intro steps r hb hdisj hres hstep
+            some ⟨.normal r.result, ⟨s'.cells, r.world, steps'⟩⟩ :=
+  fun {steps r} hb hdisj hres hstep => by
   have cOut :=
     countExcl2_props (width := target.ctx.width) (s := s) args
       (and_true_pair ((isBorrow2_eq args).symm.trans hb)).2
@@ -2268,39 +2336,45 @@ private theorem eval_erase_borrow2 {scope : List Code} {ps : List Param} (target
   rw [show st2.tick.tick.push (.ref path2) = st3 from rfl, hcall]
   rfl
 
+/-- Preconditions for `Args.eval_erase` bundling argument passing, call evaluation, and
+write-back. This is proof-only evidence. -/
+private structure EvalErasePre {scope : List Code} {ps : List Param} (target : CallTarget ps)
+    (args : Args scope ps) (s s' : Store scope) (w : World) (xs : Store (Param.codes ps))
+    (r : Core.CallResult) (fs : Store (Param.finals ps)) : Prop where
+  /-- call arguments satisfy `Args.ok` -/
+  ok : args.ok = true
+  /-- `borrow2` arguments are pairwise disjoint in `s` -/
+  disjoint : args.isBorrow2 = true → args.disjointOk s = true
+  /-- `args` passes `xs` from `s` -/
+  pass : args.Pass s xs
+  /-- every reference argument resolves in `s` -/
+  resolves : args.Resolves target.ctx.width s s
+  /-- the Core callee produces `r` on `xs.cells` and `w` -/
+  callEq : target.ctx.call target.callee target.sig xs.cells w = some r
+  /-- `r.finals` equals `fs.cells` -/
+  finalsEq : r.finals = fs.cells
+  /-- writing `fs` back to `s` yields `s'` -/
+  writeBack : WriteBackSpec args s s fs s'
+
 /-- Combines argument passing, Core call evaluation, and write-back into evaluating the erased call
 expression (handling both `borrow2` and general borrow-let calls). -/
 private theorem eval_erase {scope : List Code} {ps : List Param} (target : CallTarget ps)
     (args : Args scope ps) {s s' : Store scope} {w : World} :
     ∀ {steps : Nat} {xs : Store (Param.codes ps)} {r : Core.CallResult}
       {fs : Store (Param.finals ps)},
-      args.ok = true →
-        (args.isBorrow2 = true → args.disjointOk s = true) →
-        args.Pass s xs →
-        args.Resolves target.ctx.width s s →
-        target.ctx.call target.callee target.sig xs.cells w = some r →
-        r.finals = fs.cells →
-        WriteBackSpec args s s fs s' →
+      EvalErasePre target args s s' w xs r fs →
         ∃ steps',
           (args.erase (.call target.callee target.sig)).eval target.ctx ⟨s.cells, w, steps⟩ =
-            some ⟨.normal r.result, ⟨s'.cells, r.world, steps'⟩⟩ := by
-  intro steps xs r fs hok hdisj hpass hres hr hfs wb
-  have hstep :
-    ∀ (pre : List Val) (shift : Nat) (st' : State),
-      (args.atoms shift).mapM (Core.Atom.eval target.ctx.width (pre ++ s.cells)) =
-          some (args.coreVals s) →
-        st'.cells = pre ++ s.cells →
-        st'.world = w →
-        (Core.Exp.call target.callee target.sig (args.atoms shift)).eval target.ctx st' =
-          some ⟨.normal r.result, ⟨pre ++ s'.cells, r.world, st'.steps + 1⟩⟩ :=
-    fun pre _ st' hat hc hw' => by
+            some ⟨.normal r.result, ⟨s'.cells, r.world, steps'⟩⟩ :=
+  fun {steps _ r _} pre => by
+  have hstep : InnerCallEval target args s s' w r := fun preCells _ st' hat hc hw' => by
     have hp :=
-      passArgs args target.paramsWf hpass fun _ _ hv =>
+      passArgs args target.paramsWf pre.pass fun _ _ hv =>
         (State.get_pre (st := s.cellsState) hc (State.root_lt_of_get hv)).trans hv
-    simp only [Core.Exp.eval, hc, hat, target.sigParams, hp, hw', hr, hfs, wb.writeBack st' _ hc,
-      Option.map_some, Core.Outcome.value]
+    simp only [Core.Exp.eval, hc, hat, target.sigParams, hp, hw', pre.callEq, pre.finalsEq,
+      pre.writeBack.writeBack st' _ hc, Option.map_some, Core.Outcome.value]
   by_cases hb : args.isBorrow2 = true
-  · exact eval_erase_borrow2 target args hb (hdisj hb) hres hstep
+  · exact eval_erase_borrow2 target args hb (pre.disjoint hb) pre.resolves hstep
   · have hnb := Bool.eq_false_iff.mpr hb
     have hat :=
       atoms_eval target.ctx.width s ((args.refPaths s).map Val.ref).reverse args fun i h => by
@@ -2315,8 +2389,8 @@ private theorem eval_erase {scope : List Code} {ps : List Param} (target : CallT
     simp only [List.length_reverse, List.length_map, refPaths_length] at hat
     obtain ⟨steps', he⟩ :=
       eval_borrowLets target.ctx args.borrows (args.refPaths s) [] ⟨s.cells, w, steps⟩
-        (Resolves.borrows s 0 (.inl ⟨rfl, by simpa [Args.ok, hnb] using hok⟩) hres) (by simp)
-        fun st' hc hw' => by
+        (Resolves.borrows s 0 (.inl ⟨rfl, by simpa [Args.ok, hnb] using pre.ok⟩) pre.resolves)
+        (by simp) fun st' hc hw' => by
         simp only [List.append_nil] at hc ⊢
         exact hstep ((args.refPaths s).map Val.ref).reverse args.refs st' hat hc hw'
     exact ⟨steps', by simpa [erase, hnb] using he⟩
@@ -2774,8 +2848,8 @@ private theorem Kont.join_afterJoin {result c : Code} {scope cs : List Code} {A 
             (k.cont (vars.restore (Tuple.toStore p.val.2) s) (p.world w))
             (k.next (vars.restore (Tuple.toStore p.val.2) s) (p.world w)) =
           some a →
-        k.accepts (vars.restore (vars.pick s1) s) (if world then w1 else w) exit a := by
-  intro s s1 w w1 exit p k a hacc hrest
+        k.accepts (vars.restore (vars.pick s1) s) (if world then w1 else w) exit a :=
+  fun {_s _s1 _w _w1 exit _p _k _a} hacc hrest => by
   rcases exit with x | (x | _ | _)
   · simp only [Kont.accepts, Kont.join, pure, Option.some.injEq] at hacc
     subst hacc
@@ -2865,12 +2939,12 @@ private theorem CpsStep.bind_next {callees : List Callee} {result c d : Code} {s
       CpsStep ctx e1 s w P →
         e1.den ctx s w (k.withNext f) = some a →
         (∀ s1 w1 x, f s1 w1 x = some a → P s1 w1 (.normal x) → Q) →
-        (∀ s1 w1 ab, k.accepts s1 w1 (.abrupt ab) a → P s1 w1 (.abrupt ab) → Q) → Q := by
-  intro e1 s w P A k f a Q hstep h hnorm hab
-  refine hstep _ _ h fun s1 w1 ex hacc hp => ?_
-  rcases ex with x | ab
-  · exact hnorm s1 w1 x hacc hp
-  · exact hab s1 w1 ab (by cases ab <;> exact hacc) hp
+        (∀ s1 w1 ab, k.accepts s1 w1 (.abrupt ab) a → P s1 w1 (.abrupt ab) → Q) → Q :=
+  fun hstep h hnorm hab =>
+  hstep _ _ h fun s1 w1 ex hacc hp =>
+    match ex with
+    | .normal x => hnorm s1 w1 x hacc hp
+    | .abrupt ab => hab s1 w1 ab (by cases ab <;> exact hacc) hp
 
 /-- Loop-body step function passed to `Loop.run` by `Exp.den (.loop head vars body)`. -/
 private noncomputable abbrev loopStepFn {callees : List Callee} {result : Code} {sc cs : List Code}
@@ -2908,71 +2982,87 @@ private structure DenAlg (callees : List Callee) (result : Code) where
   onLeaf :
     ∀ {sc c} (t : Exp callees result sc c),
       t.isLeaf = true → TermOk t → ∀ s w ps, StoreInv s → CpsStep ctx t s w (Rel t s w ps)
-  /-- `letIn` side-condition projection and abrupt/normal transition laws -/
-  onLetIn :
+  /-- `letIn` side-condition projection -/
+  letInOk :
     ∀ {sc c d n} {e1 : Exp callees result sc c} {e2 : Exp callees result (c :: sc) d},
+      TermOk (.letIn n e1 e2) → TermOk e1 ∧ TermOk e2
+  /-- `letIn` abrupt-exit propagation -/
+  letInAbrupt :
+    ∀ {sc c d n} {e1 : Exp callees result sc c} {e2 : Exp callees result (c :: sc) d}
+      {s s1 w w1 ps ab},
       TermOk (.letIn n e1 e2) →
-        (TermOk e1 ∧ TermOk e2) ∧
-          ((∀ {s s1 w w1 ps ab},
-              Rel e1 s w (tick ps) s1 w1 (.abrupt ab) →
-                Rel (.letIn n e1 e2) s w ps s1 w1 (.abrupt ab)) ∧
-            ∀ {s s1 w w1 ps x},
-              Rel e1 s w (tick ps) s1 w1 (.normal x) →
-                ∃ ps1,
-                  StoreInv (scope := c :: sc) (x, s1) ∧
-                    ∀ s2 w2 ex2,
-                      Rel e2 (x, s1) w1 ps1 s2 w2 ex2 → Rel (.letIn n e1 e2) s w ps s2.2 w2 ex2)
-  /-- `assign` side-condition projection, abrupt propagation, and place-write CPS step -/
-  onAssign :
-    ∀ {sc c} (p : Place sc c) (rhs : Exp callees result sc c),
+        Rel e1 s w (tick ps) s1 w1 (.abrupt ab) → Rel (.letIn n e1 e2) s w ps s1 w1 (.abrupt ab)
+  /-- `letIn` normal continuation step -/
+  letInNormal :
+    ∀ {sc c d n} {e1 : Exp callees result sc c} {e2 : Exp callees result (c :: sc) d}
+      {s s1 w w1 ps x},
+      TermOk (.letIn n e1 e2) →
+        Rel e1 s w (tick ps) s1 w1 (.normal x) →
+        ∃ ps1,
+          StoreInv (scope := c :: sc) (x, s1) ∧
+            ∀ s2 w2 ex2, Rel e2 (x, s1) w1 ps1 s2 w2 ex2 → Rel (.letIn n e1 e2) s w ps s2.2 w2 ex2
+  /-- `assign` side-condition projection -/
+  assignOk :
+    ∀ {sc c} {p : Place sc c} {rhs : Exp callees result sc c}, TermOk (.assign p rhs) → TermOk rhs
+  /-- `assign` abrupt-exit propagation -/
+  assignAbrupt :
+    ∀ {sc c} {p : Place sc c} {rhs : Exp callees result sc c} {s s1 w w1 ps ab},
       TermOk (.assign p rhs) →
-        TermOk rhs ∧
-          ((∀ {s s1 w w1 ps ab},
-              Rel rhs s w (tick ps) s1 w1 (.abrupt ab) →
-                Rel (.assign p rhs) s w ps s1 w1 (.abrupt ab)) ∧
-            ∀ {A s s1 w w1 ps x},
-              Rel rhs s w (tick ps) s1 w1 (.normal x) →
-                CpsWP (A := A) (p.setK s1 x) fun s2 =>
-                  Rel (.assign p rhs) s w ps s2 w1 (.normal ()))
-  /-- `seq` side-condition projection and abrupt/normal transition laws -/
-  onSeq :
+        Rel rhs s w (tick ps) s1 w1 (.abrupt ab) → Rel (.assign p rhs) s w ps s1 w1 (.abrupt ab)
+  /-- `assign` place-write CPS step -/
+  assignNormal :
+    ∀ {sc c A} {p : Place sc c} {rhs : Exp callees result sc c} {s s1 w w1 ps x},
+      TermOk (.assign p rhs) →
+        Rel rhs s w (tick ps) s1 w1 (.normal x) →
+        CpsWP (A := A) (p.setK s1 x) fun s2 => Rel (.assign p rhs) s w ps s2 w1 (.normal ())
+  /-- `seq` side-condition projection -/
+  seqOk :
     ∀ {sc c d} {e1 : Exp callees result sc c} {e2 : Exp callees result sc d},
+      TermOk (.seq e1 e2) → TermOk e1 ∧ TermOk e2
+  /-- `seq` abrupt-exit propagation -/
+  seqAbrupt :
+    ∀ {sc c d} {e1 : Exp callees result sc c} {e2 : Exp callees result sc d} {s s1 w w1 ps ab},
       TermOk (.seq e1 e2) →
-        (TermOk e1 ∧ TermOk e2) ∧
-          ((∀ {s s1 w w1 ps ab},
-              Rel e1 s w (tick ps) s1 w1 (.abrupt ab) →
-                Rel (.seq e1 e2) s w ps s1 w1 (.abrupt ab)) ∧
-            ∀ {s s1 w w1 ps x},
-              Rel e1 s w (tick ps) s1 w1 (.normal x) →
-                ∃ ps1,
-                  StoreInv s1 ∧
-                    ∀ s2 w2 ex2, Rel e2 s1 w1 ps1 s2 w2 ex2 → Rel (.seq e1 e2) s w ps s2 w2 ex2)
-  /-- `ite` side-condition projection and branch lift -/
-  onIte :
+        Rel e1 s w (tick ps) s1 w1 (.abrupt ab) → Rel (.seq e1 e2) s w ps s1 w1 (.abrupt ab)
+  /-- `seq` normal continuation step -/
+  seqNormal :
+    ∀ {sc c d} {e1 : Exp callees result sc c} {e2 : Exp callees result sc d} {s s1 w w1 ps x},
+      TermOk (.seq e1 e2) →
+        Rel e1 s w (tick ps) s1 w1 (.normal x) →
+        ∃ ps1,
+          StoreInv s1 ∧ ∀ s2 w2 ex2, Rel e2 s1 w1 ps1 s2 w2 ex2 → Rel (.seq e1 e2) s w ps s2 w2 ex2
+  /-- `ite` side-condition projection -/
+  iteOk :
     ∀ {sc c cond} {t1 t2 : Exp callees result sc c},
+      TermOk (.ite cond t1 t2) → TermOk t1 ∧ TermOk t2
+  /-- `ite` branch outcome lift -/
+  iteLift :
+    ∀ {sc c cond} {t1 t2 : Exp callees result sc c} {s s' w w' ps ex} (b : Bool),
       TermOk (.ite cond t1 t2) →
-        (TermOk t1 ∧ TermOk t2) ∧
-          ∀ {s s' w w' ps ex} (b : Bool),
-            cond.den s = b →
-              Rel (if b then t1 else t2) s w (tick ps) s' w' ex →
-              Rel (.ite cond t1 t2) s w ps s' w' ex
-  /-- `armsCons` side-condition projection and matching/non-matching arm lifts -/
-  onArms :
-    ∀ {sc e c d} (v : Var sc e) (con : Ctor e d) (f : Exp callees result (d :: sc) c)
-      (r : Exp callees result sc c),
+        cond.den s = b →
+        Rel (if b then t1 else t2) s w (tick ps) s' w' ex → Rel (.ite cond t1 t2) s w ps s' w' ex
+  /-- `armsCons` side-condition projection -/
+  armsOk :
+    ∀ {sc e c d} {v : Var sc e} {con : Ctor e d} {f : Exp callees result (d :: sc) c}
+      {r : Exp callees result sc c}, TermOk (.armsCons v con f r) → TermOk f ∧ TermOk r
+  /-- `armsCons` matching-arm lift -/
+  armsMatch :
+    ∀ {sc e c d} {v : Var sc e} {con : Ctor e d} {f : Exp callees result (d :: sc) c}
+      {r : Exp callees result sc c} {s w ps p},
       TermOk (.armsCons v con f r) →
-        (TermOk f ∧ TermOk r) ∧
-          ((∀ {s w ps p},
-              StoreInv s →
-                e.val (v.get s) = .enum con.tag (d.val p) →
-                StoreInv (scope := d :: sc) (p, s) ∧
-                  ∀ s' w' ex,
-                    Rel f (p, s) w (tick ps) s' w' ex →
-                      Rel (.armsCons v con f r) s w ps s'.2 w' ex) ∧
-            ∀ {s s' w w' ps t val ex},
-              t ≠ con.tag →
-                e.val (v.get s) = .enum t val →
-                Rel r s w ps s' w' ex → Rel (.armsCons v con f r) s w ps s' w' ex)
+        StoreInv s →
+        e.val (v.get s) = .enum con.tag (d.val p) →
+        StoreInv (scope := d :: sc) (p, s) ∧
+          ∀ s' w' ex,
+            Rel f (p, s) w (tick ps) s' w' ex → Rel (.armsCons v con f r) s w ps s'.2 w' ex
+  /-- `armsCons` non-matching-arm lift -/
+  armsMiss :
+    ∀ {sc e c d} {v : Var sc e} {con : Ctor e d} {f : Exp callees result (d :: sc) c}
+      {r : Exp callees result sc c} {s s' w w' ps t val ex},
+      TermOk (.armsCons v con f r) →
+        t ≠ con.tag →
+        e.val (v.get s) = .enum t val →
+        Rel r s w ps s' w' ex → Rel (.armsCons v con f r) s w ps s' w' ex
   /-- `join` side-condition projection and outcome lift -/
   onJoin :
     ∀ {sc cs c} (vars : Vars sc cs) (r l wd : Bool) (body : Exp callees result sc c),
@@ -3009,46 +3099,36 @@ private structure DenAlg (callees : List Callee) (result : Code) where
             Rel (.loop head vars body) s w ps (vars.restore (Tuple.toStore p.val) s) (p.world w)
               (.abrupt (.ret (cast (by simp [retCode, hret]) v)))
 
+/-- Hoare judgment produced by `Exp.den_hoare` for one expression `t` under `alg`. -/
+private abbrev DenAlg.Hoare {callees : List Callee} {result : Code} (alg : DenAlg callees result)
+    {scope : List Code} {c : Code} (t : Exp callees result scope c) : Prop :=
+  alg.TermOk t → ∀ s w ps, alg.StoreInv s → CpsStep alg.ctx t s w (alg.Rel t s w ps)
+
 /-- `armsCons` case of `Exp.den_hoare`. -/
 private theorem Exp.den_hoare_arms {callees : List Callee} {result : Code}
-    (alg : DenAlg callees result) :
-    ∀ {sc : List Code} {e c d : Code} {v : Var sc e} {con : Ctor e d}
-      {first : Exp callees result (d :: sc) c} {rest : Exp callees result sc c} {s : Store sc}
-      {w : World} {ps : alg.PreState},
-      alg.TermOk (.armsCons v con first rest) →
-        alg.StoreInv s →
-        (alg.TermOk first →
-          ∀ s1 w1 ps1, alg.StoreInv s1 → CpsStep alg.ctx first s1 w1 (alg.Rel first s1 w1 ps1)) →
-        (alg.TermOk rest →
-          ∀ s1 w1 ps1, alg.StoreInv s1 → CpsStep alg.ctx rest s1 w1 (alg.Rel rest s1 w1 ps1)) →
-        CpsStep alg.ctx (.armsCons v con first rest) s w
-          (alg.Rel (.armsCons v con first rest) s w ps) := by
-  intro sc e c d v con first rest s w ps hok hinv ih1 ih2 _ _ k a h hk
-  obtain ⟨hok', hstep⟩ := alg.onArms v con first rest hok
+    (alg : DenAlg callees result) {sc : List Code} {e c d : Code} :
+    ∀ {v : Var sc e} {con : Ctor e d} {first : Exp callees result (d :: sc) c}
+      {rest : Exp callees result sc c},
+      alg.Hoare first → alg.Hoare rest → alg.Hoare (.armsCons v con first rest) :=
+  fun {v con first rest} ih1 ih2 hok s w ps hinv {_ _} k a h hk => by
   rcases
     con.split (v.get s) (fun p => first.den alg.ctx (p, s) w k.under)
       (fun x => rest.den alg.ctx (v.set s x) w k) with
     ⟨p, hx, hc⟩ | ⟨t, val, hne, hx, hc⟩
-  · obtain ⟨hinv1, hcomb⟩ := hstep.1 hinv hx
+  · obtain ⟨hinv1, hcomb⟩ := alg.armsMatch hok hinv hx
     exact
-      ih1 hok'.1 (p, s) w (alg.tick ps) hinv1 k.under a (by simpa [Exp.den, hc] using h)
+      ih1 (alg.armsOk hok).1 (p, s) w (alg.tick ps) hinv1 k.under a (by simpa [Exp.den, hc] using h)
         fun s' w' ex ha hr => hk s'.2 w' ex ha (hcomb s' w' ex hr)
   · exact
-      CpsStep.weaken (ih2 hok'.2 s w ps hinv) (fun _ _ _ => hstep.2 hne hx) k a
+      CpsStep.weaken (ih2 (alg.armsOk hok).2 s w ps hinv) (fun _ _ _ => alg.armsMiss hok hne hx) k a
         (by simpa [Exp.den, hc, Var.set_get] using h) hk
 
 /-- `loop` case of `Exp.den_hoare`. -/
 private theorem Exp.den_hoare_loop {callees : List Callee} {result : Code}
-    (alg : DenAlg callees result) :
-    ∀ {sc cs : List Code} {d : Code} {head : LoopHead sc} {vars : Vars sc cs}
-      {body : Exp callees result (head.ty.code :: sc) d} {s : Store sc} {w : World}
-      {ps : alg.PreState},
-      alg.TermOk (.loop head vars body) →
-        alg.StoreInv s →
-        (alg.TermOk body →
-          ∀ sb wb psb, alg.StoreInv sb → CpsStep alg.ctx body sb wb (alg.Rel body sb wb psb)) →
-        CpsStep alg.ctx (.loop head vars body) s w (alg.Rel (.loop head vars body) s w ps) := by
-  intro sc cs d head vars body s w ps hok hinv ih _ _ k a h hk
+    (alg : DenAlg callees result) {sc cs : List Code} {d : Code} :
+    ∀ {head : LoopHead sc} {vars : Vars sc cs} {body : Exp callees result (head.ty.code :: sc) d},
+      alg.Hoare body → alg.Hoare (.loop head vars body) :=
+  fun {head vars body} ih hok s w ps hinv {_ _} k a h hk => by
   obtain ⟨pair, hrun, hafter⟩ := Option.bind_eq_some_iff.mp h
   cases pair with
   | mk ret? p =>
@@ -3063,65 +3143,65 @@ private theorem Exp.den_hoare_loop {callees : List Callee} {result : Code}
 `DenAlg`. -/
 private theorem Exp.den_hoare {callees : List Callee} {result : Code}
     (alg : DenAlg callees result) :
-    ∀ {scope : List Code} {c : Code} (t : Exp callees result scope c),
-      alg.TermOk t → ∀ s w ps, alg.StoreInv s → CpsStep alg.ctx t s w (alg.Rel t s w ps) := by
+    ∀ {scope : List Code} {c : Code} (t : Exp callees result scope c), alg.Hoare t := by
   intro _ _ t
   induction t
-  case armsNil =>
-    intro hok s w ps hinv _ _ k a h hk
-    cases h
+  case armsNil => exact fun _hok _s _w _ps _hinv {_A _Q} _k _a h _hk => by cases h
   case guard _ _ body ih =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok', hlift⟩ := alg.onGuard hok
-    simp only [Exp.den] at h
-    split at h <;> try cases h
-    exact CpsStep.weaken (ih hok' s w ps hinv) (fun _ _ _ => hlift) k a h hk
+    intro hok s w ps hinv
+    exact fun k a h hk => by
+      obtain ⟨hok', hlift⟩ := alg.onGuard hok
+      simp only [Exp.den] at h
+      split at h <;> try cases h
+      exact CpsStep.weaken (ih hok' s w ps hinv) (fun _ _ _ => hlift) k a h hk
   case letIn _ e1 e2 ih1 ih2 =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok', hstep⟩ := alg.onLetIn hok
-    exact
-      CpsStep.bind_next (ih1 hok'.1 s w (alg.tick ps) hinv) h
+    intro hok s w ps hinv
+    exact fun k a h hk =>
+      CpsStep.bind_next (ih1 (alg.letInOk hok).1 s w (alg.tick ps) hinv) h
         (fun s1 w1 x ha1 hr1 =>
-          let ⟨ps1, hinv1, hcomb⟩ := hstep.2 hr1
-          ih2 hok'.2 (x, s1) w1 ps1 hinv1 k.under a (by simpa [bindName_eq] using ha1)
+          let ⟨ps1, hinv1, hcomb⟩ := alg.letInNormal hok hr1
+          ih2 (alg.letInOk hok).2 (x, s1) w1 ps1 hinv1 k.under a (by simpa [bindName_eq] using ha1)
             fun s2 w2 ex2 ha2 hr2 => hk s2.2 w2 ex2 ha2 (hcomb s2 w2 ex2 hr2))
-        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (hstep.1 hr1))
+        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (alg.letInAbrupt hok hr1))
   case assign p rhs ih =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok1, hab, hset⟩ := alg.onAssign p rhs hok
-    exact
-      CpsStep.bind_next (ih hok1 s w (alg.tick ps) hinv) h
+    intro hok s w ps hinv
+    exact fun k a h hk =>
+      CpsStep.bind_next (ih (alg.assignOk hok) s w (alg.tick ps) hinv) h
         (fun _ w1 _ ha1 hr1 =>
-          hset hr1 (fun _ => _) _ a (fun s2 hr2 hk2 => hk s2 w1 (.normal ()) hk2 hr2) ha1)
-        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (hab hr1))
+          alg.assignNormal hok hr1 (fun _ => _) _ a
+            (fun s2 hr2 hk2 => hk s2 w1 (.normal ()) hk2 hr2) ha1)
+        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (alg.assignAbrupt hok hr1))
   case seq e1 e2 ih1 ih2 =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok', hstep⟩ := alg.onSeq hok
-    exact
-      CpsStep.bind_next (ih1 hok'.1 s w (alg.tick ps) hinv) h
+    intro hok s w ps hinv
+    exact fun k a h hk =>
+      CpsStep.bind_next (ih1 (alg.seqOk hok).1 s w (alg.tick ps) hinv) h
         (fun s1 w1 _ ha1 hr1 =>
-          let ⟨ps1, hinv1, hcomb⟩ := hstep.2 hr1
-          CpsStep.weaken (ih2 hok'.2 s1 w1 ps1 hinv1) hcomb k a ha1 hk)
-        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (hstep.1 hr1))
+          let ⟨ps1, hinv1, hcomb⟩ := alg.seqNormal hok hr1
+          CpsStep.weaken (ih2 (alg.seqOk hok).2 s1 w1 ps1 hinv1) hcomb k a ha1 hk)
+        (fun s1 w1 ab ha1 hr1 => hk s1 w1 (.abrupt ab) ha1 (alg.seqAbrupt hok hr1))
   case ite cond t1 t2 ih1 ih2 =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok', hlift⟩ := alg.onIte hok
-    cases hb : cond.den s <;> simp only [Exp.den, hb, Bool.false_eq_true, ite_false, ite_true] at h
-    · exact
-        CpsStep.weaken (ih2 hok'.2 s w (alg.tick ps) hinv) (fun _ _ _ => hlift false hb) k a h hk
-    · exact CpsStep.weaken (ih1 hok'.1 s w (alg.tick ps) hinv) (fun _ _ _ => hlift true hb) k a h hk
-  case armsCons v con first rest ih1 ih2 =>
-    exact fun hok s w ps hinv => Exp.den_hoare_arms alg hok hinv ih1 ih2
+    intro hok s w ps hinv
+    exact fun k a h hk => by
+      cases hb : cond.den s <;>
+        simp only [Exp.den, hb, Bool.false_eq_true, ite_false, ite_true] at h
+      · exact
+          CpsStep.weaken (ih2 (alg.iteOk hok).2 s w (alg.tick ps) hinv)
+            (fun _ _ _ => alg.iteLift false hok hb) k a h hk
+      · exact
+          CpsStep.weaken (ih1 (alg.iteOk hok).1 s w (alg.tick ps) hinv)
+            (fun _ _ _ => alg.iteLift true hok hb) k a h hk
+  case armsCons _v _con _first _rest ih1 ih2 => exact Exp.den_hoare_arms alg ih1 ih2
   case join vars returns leaves world body
     ih =>
-    intro hok s w ps hinv _ _ k a h hk
-    obtain ⟨hok1, hlift⟩ := alg.onJoin vars returns leaves world body hok
-    obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp (by rwa [Exp.den, joinThen_eq] at h)
-    simp only [Vars.unpick_eq] at hrest
-    exact
-      ih hok1 s w ps hinv (Kont.join vars returns leaves world) p hp fun s1 w1 ex ha hr =>
-        hk _ _ ex (Kont.join_afterJoin vars returns leaves world ha hrest) (hlift hinv hr)
-  case loop head vars body ih => exact fun hok s w ps hinv => Exp.den_hoare_loop alg hok hinv ih
+    intro hok s w ps hinv
+    exact fun k a h hk => by
+      obtain ⟨hok1, hlift⟩ := alg.onJoin vars returns leaves world body hok
+      obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp (by rwa [Exp.den, joinThen_eq] at h)
+      simp only [Vars.unpick_eq] at hrest
+      exact
+        ih hok1 s w ps hinv (Kont.join vars returns leaves world) p hp fun s1 w1 ex ha hr =>
+          hk _ _ ex (Kont.join_afterJoin vars returns leaves world ha hrest) (hlift hinv hr)
+  case loop _ _ _ ih => exact Exp.den_hoare_loop alg ih
   all_goals exact fun hok s w ps hinv => alg.onLeaf _ rfl hok s w ps hinv
 
 /-! ## Soundness instantiation `soundDenAlg` and `Exp.sound` -/
@@ -3192,15 +3272,14 @@ private theorem span_var_at {scope : List Code} {spec : SpanSpec} (sv : Var scop
 
 /-- Soundness discharge for `Exp.sliceOf`. -/
 private theorem sound_sliceOf {callees : List Callee} {result : Code} {scope : List Code}
-    (ctx : Ctx) :
-    ∀ {elem : Code} {len : Nat} {path : Core.Path} (excl : Bool)
-      (base : Place scope (Code.arr elem len))
-      (loc : (base.static && base.staticPath == path) = true)
-      (lo hi : Atom scope (Core.Scalar.code .usize)) (s : Store scope) (w : World) (steps : Nat),
+    (ctx : Ctx) {elem : Code} {len : Nat} :
+    ∀ {path : Core.Path} {excl : Bool} {base : Place scope (Code.arr elem len)}
+      {loc : (base.static && base.staticPath == path) = true}
+      {lo hi : Atom scope (Core.Scalar.code .usize)} (s : Store scope) (w : World) (steps : Nat),
       CpsStep ctx (.sliceOf (callees := callees) (result := result) excl base loc lo hi) s w
         (SoundExit ctx (.sliceOf (callees := callees) (result := result) excl base loc lo hi) s w
-          steps) := by
-  intro _ len _ excl base loc lo hi s w steps _ _ k a h hk
+          steps) :=
+  fun {_ excl base loc lo hi} s w steps {_ _} k a h hk => by
   obtain ⟨x, gOut, hspan⟩ := ((base.soundLens ctx.width).getWP s).elim h
   obtain ⟨hs1, hs2⟩ := and_true_pair loc
   have hs := base.resolve_static ctx.width hs1 (pre := []) (s := s) (st := s.cellsState) rfl
@@ -3221,54 +3300,76 @@ private theorem sound_sliceOf {callees : List Callee} {result : Code} {scope : L
         rfl)
       hspan
 
+/-- Bridge connecting a typed call expression (`Exp.call` or `Exp.callFx`) to its Core target and
+CPS call skeleton. This is a mix: `callTy`, `callOpt`, `toRes`, `toFin`, and `toW` are data and the
+remaining fields are evidence. -/
+private structure CallBridge {callees : List Callee} {result c : Code} {scope : List Code}
+    {ps : List Param} (target : Args.CallTarget ps) (t : Exp callees result scope c)
+    (args : Args scope ps) (s : Store scope) (w : World) where
+  /-- return record type of the callee -/
+  callTy : Type
+  /-- callee invocation taking marshaled arguments -/
+  callOpt : Store (Param.codes ps) → Option callTy
+  /-- extracts the result value from `callTy` -/
+  toRes : callTy → c.lean
+  /-- extracts exclusive final values from `callTy` -/
+  toFin : callTy → Store (Param.finals ps)
+  /-- extracts the post-call world from `callTy` -/
+  toW : callTy → World
+  /-- `t.den` unfolds to the standard `withDisjoint` / `storeK` / `writeK` call skeleton -/
+  denEq :
+    ∀ {A : Type} (k : Kont result scope c A),
+      t.den target.ctx s w k =
+        args.withDisjoint s
+          (args.storeK s fun xs =>
+            bind (callOpt xs) fun r =>
+              args.writeK s s (toFin r) fun s' => k.next s' (toW r) (toRes r))
+  /-- `t.erase` equals the erased call over `args` -/
+  eraseEq : t.erase = args.erase (.call target.callee target.sig)
+  /-- `t.keeps` matches `args.keeps` -/
+  keepsEq : ∀ i, t.keeps i = args.keeps i
+  /-- callee evaluation agrees with `target.ctx.call` and preserves `w` when pure -/
+  callAgrees :
+    ∀ {xs r},
+      callOpt xs = some r →
+        target.ctx.call target.callee target.sig xs.cells w =
+            some ⟨c.val (toRes r), (toFin r).cells, toW r⟩ ∧
+          (t.fx = false → toW r = w)
+
 /-- Soundness discharge for pure and effectful calls (`Exp.call` and `Exp.callFx`). -/
-private theorem sound_leaf_call {callees : List Callee} {result : Code} {scope : List Code}
-    {c : Code} (ctx : Ctx) (t : Exp callees result scope c) :
-    ∀ {ps : List Param} (args : Args scope ps) (target : Args.CallTarget ps) {callTy : Type}
-      (callOpt : Store (Param.codes ps) → Option callTy) (toRes : callTy → c.lean)
-      (toFin : callTy → Store (Param.finals ps)) (toW : callTy → World) (s : Store scope)
-      (w : World) (steps : Nat),
-      target.ctx = ctx →
-        args.ok = true →
-        t.erase = args.erase (.call target.callee target.sig) →
-        (∀ i, t.keeps i = args.keeps i) →
-        (∀ {xs r},
-          callOpt xs = some r →
-            ctx.call target.callee target.sig xs.cells w =
-                some ⟨c.val (toRes r), (toFin r).cells, toW r⟩ ∧
-              (t.fx = false → toW r = w)) →
-        ∀ {A : Type} {Q : Prop} (k : Kont result scope c A) (a : A),
-          args.withDisjoint s
-                (args.storeK s fun xs =>
-                  bind (callOpt xs) fun r =>
-                    args.writeK s s (toFin r) fun s' => k.next s' (toW r) (toRes r)) =
-              some a →
-            (∀ s' w' exit, k.accepts s' w' exit a → SoundExit ctx t s w steps s' w' exit → Q) →
-            Q := by
-  intro ps args target callTy callOpt toRes toFin toW s w steps hctx hok herase hkeeps hcall A Q k a
-    h hk
-  subst hctx
+private theorem sound_leaf_call {callees : List Callee} {result c : Code} {scope : List Code}
+    {ps : List Param} {target : Args.CallTarget ps} :
+    ∀ {t : Exp callees result scope c} {args : Args scope ps} {s : Store scope} {w : World}
+      {steps : Nat},
+      CallBridge target t args s w →
+        args.ok = true → CpsStep target.ctx t s w (SoundExit target.ctx t s w steps) :=
+  fun {t args s w steps} br hok {_ _} k a h hk => by
+  have hden :
+    args.withDisjoint s
+        (args.storeK s fun xs =>
+          bind (br.callOpt xs) fun r =>
+            args.writeK s s (br.toFin r) fun s' => k.next s' (br.toW r) (br.toRes r)) =
+      some a := by
+    rwa [← br.denEq k]
   refine
-    Args.runCall (Args.soundArgsAlg target.ctx.width scope) args trivial h
+    Args.runCall (Args.soundArgsAlg target.ctx.width scope) args
+      ⟨br.callTy, _, s, k, a, br.callOpt, br.toRes, br.toFin, br.toW⟩ trivial hden
       fun hdisj xs r ⟨hpass, hres⟩ hr =>
       ⟨⟨target.paramsWf, hok, hres, fun _ => rfl⟩, fun s' wb hka => ?_⟩
-  obtain ⟨hm, hwf⟩ := hcall hr
-  refine hk s' _ (.normal _) hka ⟨?_, hwf, fun i hi => wb.frame i (by rwa [← hkeeps])⟩
-  rw [herase]
-  exact Args.eval_erase target args hok hdisj hpass hres hm rfl wb
+  obtain ⟨hm, hwf⟩ := br.callAgrees hr
+  refine hk s' _ (.normal _) hka ⟨?_, hwf, fun i hi => wb.frame i (by rwa [← br.keepsEq])⟩
+  rw [br.eraseEq]
+  exact Args.eval_erase target args ⟨hok, hdisj, hpass, hres, hm, rfl, wb⟩
 
 /-- Soundness discharge for pure value-producing scalar, aggregate, and place-read leaves. -/
-private theorem sound_leaf_val {callees : List Callee} {result : Code} {scope : List Code}
-    {c : Code} (ctx : Ctx) (t : Exp callees result scope c) :
-    ∀ (s : Store scope) (w : World) (steps : Nat) {A : Type} {Q : Prop} (k : Kont result scope c A)
-      (a : A),
-      (∀ s' w' exit, k.accepts s' w' exit a → SoundExit ctx t s w steps s' w' exit → Q) →
-        t.den ctx s w k = some a →
-        (match t with
+private theorem sound_leaf_val {callees : List Callee} {result c : Code} {scope : List Code}
+    (ctx : Ctx) {t : Exp callees result scope c} :
+    ∀ (s : Store scope) (w : World) (steps : Nat),
+      (match t with
         | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .mk .. | .ctor .. => True
         | _ => False) →
-        Q := by
-  intro s w steps A Q k a hk h hval
+        CpsStep ctx t s w (SoundExit ctx t s w steps) :=
+  fun s w steps hval {_ _} k a h hk => by
   cases t with
   | atom _ =>
     exact
@@ -3325,63 +3426,64 @@ private theorem sound_leaf {callees : List Callee} {result : Code} (setting : Se
       t.isLeaf = true →
         t.ok = true →
         ∀ s w steps, CpsStep setting.ctx t s w (SoundExit setting.ctx t s w steps) := by
-  intro _ _ t hl hok s w steps _ _ k a h hk
+  intro _ _ t hl hok s w steps
   cases t with
-  | sliceOf excl base loc lo hi =>
-    exact sound_sliceOf setting.ctx excl base loc lo hi s w steps k a h hk
-  | subspan _ sv _
-    _ =>
-    obtain ⟨hlt, hg⟩ := span_var_at (spec := ⟨_, _, _⟩) sv s w steps
-    simp only [Exp.den, Op.subspan] at h
-    exact
-      sound_leaf_wp setting.ctx _ hk
-        (CpsWP.guard fun hle => by
-          simp only [Exp.erase, Core.Exp.eval, State.tick, resolve_var _ ⟨s.cells, w, steps⟩ hlt,
-            Atom.evalScalar_erase, hg, Core.Scalar.nat, hle, and_self, ite_true]
-          rfl)
-        h
-  | lenOf sv =>
-    obtain ⟨hlt, hg⟩ := span_var_at (spec := ⟨_, _, _⟩) sv s w steps
-    exact
-      sound_leaf_wp setting.ctx _ hk
-        (CpsWP.pure
-          (by
+  | sliceOf excl base loc lo hi => exact sound_sliceOf setting.ctx s w steps
+  | subspan _ sv _ _ =>
+    exact fun k a h hk => by
+      obtain ⟨hlt, hg⟩ := span_var_at (spec := ⟨_, _, _⟩) sv s w steps
+      simp only [Exp.den, Op.subspan] at h
+      exact
+        sound_leaf_wp setting.ctx _ hk
+          (CpsWP.guard fun hle => by
             simp only [Exp.erase, Core.Exp.eval, State.tick, resolve_var _ ⟨s.cells, w, steps⟩ hlt,
-              hg, Outcome.value]
-            rfl))
-        h
+              Atom.evalScalar_erase, hg, Core.Scalar.nat, hle, and_self, ite_true]
+            rfl)
+          h
+  | lenOf sv =>
+    exact fun k a h hk => by
+      obtain ⟨hlt, hg⟩ := span_var_at (spec := ⟨_, _, _⟩) sv s w steps
+      exact
+        sound_leaf_wp setting.ctx _ hk
+          (CpsWP.pure
+            (by
+              simp only [Exp.erase, Core.Exp.eval, State.tick,
+                resolve_var _ ⟨s.cells, w, steps⟩ hlt, hg, Outcome.value]
+              rfl))
+          h
   | call g mem args =>
     exact
-      sound_leaf_call setting.ctx (.call g mem args) args
-        ⟨setting.ctx, .fn g.sym, g.sig, rfl, g.paramsWf⟩ (Fun.apply g.fn) Out.result Out.finals
-        (fun _ => w) s w steps rfl hok rfl (fun _ => rfl)
-        (fun hr =>
+      sound_leaf_call (target := ⟨setting.ctx, .fn g.sym, g.sig, rfl, g.paramsWf⟩)
+        ⟨_, Fun.apply g.fn, Out.result, Out.finals, fun _ => w, fun _ => rfl, rfl, fun _ => rfl,
+          fun hr =>
           ⟨by
             simpa [Core.Ctx.call, outRead, List.nil_append] using
               Fun.apply_agree _ (setting.agree.of_mem mem) hr w,
-            fun _ => rfl⟩)
-        k a h hk
+            fun _ => rfl⟩⟩
+        hok
   | callFx g args =>
     exact
-      sound_leaf_call setting.ctx (.callFx g args) args
-        ⟨setting.ctx, g.callee, g.sig, g.sigParams, g.paramsWf⟩
-        (fun xs =>
+      sound_leaf_call (target := ⟨setting.ctx, g.callee, g.sig, g.sigParams, g.paramsWf⟩)
+        ⟨_, fun xs =>
           Effect.call setting.ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
-            (g.result.val b.result, b.finals.cells))
-        (fun r => r.1.result) (fun r => r.1.finals) Prod.snd s w steps rfl hok rfl (fun _ => rfl)
-        (fun hr => ⟨Effect.call_some hr, fun hf => by cases hf⟩) k a h hk
+            (g.result.val b.result, b.finals.cells),
+          fun r => r.1.result, fun r => r.1.finals, Prod.snd, fun _ => rfl, rfl, fun _ => rfl,
+          fun hr => ⟨Effect.call_some hr, fun hf => by cases hf⟩⟩
+        hok
   | ret a1 =>
-    exact
+    exact fun k a h hk =>
       hk s w (.abrupt (.ret (a1.den s))) h
         ⟨⟨steps + 1, by
             simp [Exp.erase, Core.Exp.eval, State.tick, Atom.eval_erase, TypedExit.toSignal,
               AbruptExit.toSignal]⟩,
           fun _ => rfl, fun _ _ => rfl⟩
-  | brk => exact hk s w (.abrupt .brk) h ⟨⟨steps + 1, rfl⟩, fun _ => rfl, fun _ _ => rfl⟩
-  | cont => exact hk s w (.abrupt .cont) h ⟨⟨steps + 1, rfl⟩, fun _ => rfl, fun _ _ => rfl⟩
+  | brk =>
+    exact fun k a h hk => hk s w (.abrupt .brk) h ⟨⟨steps + 1, rfl⟩, fun _ => rfl, fun _ _ => rfl⟩
+  | cont =>
+    exact fun k a h hk => hk s w (.abrupt .cont) h ⟨⟨steps + 1, rfl⟩, fun _ => rfl, fun _ _ => rfl⟩
   | _ =>
     first
-    | exact sound_leaf_val setting.ctx _ s w steps k a hk h trivial
+    | exact sound_leaf_val setting.ctx s w steps trivial
     | cases hl
 
 /-- Fixed loop context for `sound_loop_step` and `sound_loop`. This is a mix: `ctx`, `head`,
@@ -3537,12 +3639,184 @@ private theorem SoundExit.of_abrupt {callees : List Callee} {result : Code} {sc 
             e.erase.eval ctx ⟨s.cells, w, steps⟩ = some ⟨ab.toSignal, ⟨s1.cells, w1, steps1⟩⟩) →
         (e.fx = false → e1.fx = false) →
         (∀ i, e.keeps i = true → e1.keeps i = true) →
-        SoundExit ctx e s w steps s1 w1 (.abrupt ab) := by
-  intro e1 e s s1 w w1 steps ab hrel heval hfx hkeeps
+        SoundExit ctx e s w steps s1 w1 (.abrupt ab) :=
+  fun hrel heval hfx hkeeps =>
+  let ⟨steps1, hev⟩ := hrel.evalEq
+  ⟨⟨steps1, heval steps1 hev⟩, fun hf => hrel.worldEq (hfx hf), fun i hi =>
+    hrel.frame i (hkeeps i hi)⟩
+
+/-- Normal-completion transition for `soundDenAlg.letInNormal`. -/
+private theorem sound_letInNormal {callees : List Callee} {result c d : Code} {sc : List Code}
+    (ctx : Ctx) :
+    ∀ {n : Option String} {e1 : Exp callees result sc c} {e2 : Exp callees result (c :: sc) d}
+      {s s1 : Store sc} {w w1 : World} {steps : Nat} {x : c.lean},
+      SoundExit ctx e1 s w (steps + 1) s1 w1 (.normal x) →
+        ∃ steps1,
+          True ∧
+            ∀ s2 w2 ex2,
+              SoundExit ctx e2 (x, s1) w1 steps1 s2 w2 ex2 →
+                SoundExit ctx (.letIn n e1 e2) s w steps s2.2 w2 ex2 :=
+  fun hrel => by
+  obtain ⟨steps1, hev⟩ := hrel.evalEq
+  refine ⟨steps1, trivial, fun _ _ _ hrel2 => ?_⟩
+  obtain ⟨steps2, hev2⟩ := hrel2.evalEq
+  simp only [Store.cells] at hev2
+  exact
+    ⟨⟨steps2, by
+        simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, State.push, hev2,
+          Option.map_some, Outcome.pop, State.pop, List.tail_cons]⟩,
+      fun hf => (hrel2.worldEq (or_false_pair hf).2).trans (hrel.worldEq (or_false_pair hf).1),
+      fun i hi => by
+      have h' := hrel2.frame (i + 1) (and_true_pair hi).2
+      simp only [Store.cells, List.getElem?_cons_succ] at h'
+      exact h'.trans (hrel.frame i (and_true_pair hi).1)⟩
+
+/-- Place-write CPS step for `soundDenAlg.assignNormal`. -/
+private theorem sound_assignNormal {callees : List Callee} {result c : Code} {sc : List Code}
+    (ctx : Ctx) (p : Place sc c) {rhs : Exp callees result sc c} :
+    ∀ {A : Type} {s s1 : Store sc} {w w1 : World} {steps : Nat} {x : c.lean},
+      SoundExit ctx rhs s w (steps + 1) s1 w1 (.normal x) →
+        CpsWP (A := A) (p.setK s1 x) fun s2 =>
+          SoundExit ctx (.assign p rhs) s w steps s2 w1 (.normal ()) :=
+  fun {_ _ s1 _ w1 _ _} hrel => by
   obtain ⟨steps1, hev⟩ := hrel.evalEq
   exact
-    ⟨⟨steps1, heval steps1 hev⟩, fun hf => hrel.worldEq (hfx hf), fun i hi =>
-      hrel.frame i (hkeeps i hi)⟩
+    ((p.soundLens ctx.width).setWP _ _).weaken fun _ sOut =>
+      ⟨⟨steps1, by
+          have hr :=
+            (resolve_cells ctx.width (st := ⟨s1.cells, w1, steps1⟩) (st' := s1.cellsState) rfl
+                  p.erase).trans
+              sOut.resolved
+          have hu :=
+            set_cells (st := s1.cellsState) (st' := ⟨s1.cells, w1, steps1⟩) rfl sOut.updated
+          simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, hr, hu,
+            Option.map_some, Outcome.value]
+          rfl⟩,
+        hrel.worldEq, fun i hi => by
+        rw [sOut.frame i (Ne.symm (bne_iff_ne.mp (and_true_pair hi).1)),
+          hrel.frame i (and_true_pair hi).2]⟩
+
+/-- Normal-completion transition for `soundDenAlg.seqNormal`. -/
+private theorem sound_seqNormal {callees : List Callee} {result c d : Code} {sc : List Code}
+    (ctx : Ctx) {e1 : Exp callees result sc c} {e2 : Exp callees result sc d} :
+    ∀ {s s1 : Store sc} {w w1 : World} {steps : Nat} {x : c.lean},
+      SoundExit ctx e1 s w (steps + 1) s1 w1 (.normal x) →
+        ∃ steps1,
+          True ∧
+            ∀ s2 w2 ex2,
+              SoundExit ctx e2 s1 w1 steps1 s2 w2 ex2 →
+                SoundExit ctx (.seq e1 e2) s w steps s2 w2 ex2 :=
+  fun hrel => by
+  obtain ⟨steps1, hev⟩ := hrel.evalEq
+  refine ⟨steps1, trivial, fun _ _ _ hrel2 => ?_⟩
+  obtain ⟨steps2, hev2⟩ := hrel2.evalEq
+  exact
+    ⟨⟨steps2, by simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, hev2]⟩,
+      fun hf => (hrel2.worldEq (or_false_pair hf).2).trans (hrel.worldEq (or_false_pair hf).1),
+      fun i hi => (hrel2.frame i (and_true_pair hi).2).trans (hrel.frame i (and_true_pair hi).1)⟩
+
+/-- Branch outcome lift for `soundDenAlg.iteLift`. -/
+private theorem sound_iteLift {callees : List Callee} {result c : Code} {sc : List Code} (ctx : Ctx)
+    {cond : Atom sc (Core.Scalar.code .bool)} {t1 t2 : Exp callees result sc c} :
+    ∀ {s s' : Store sc} {w w' : World} {steps : Nat} {ex : TypedExit result c} (b : Bool),
+      cond.den s = b →
+        SoundExit ctx (if b then t1 else t2) s w (steps + 1) s' w' ex →
+        SoundExit ctx (.ite cond t1 t2) s w steps s' w' ex :=
+  fun {s _s' _w _w' _steps _ex} b hb hrel => by
+  have hcond := cond.evalScalar_erase ctx.width s
+  rw [hb] at hcond
+  obtain ⟨steps', hev⟩ := hrel.evalEq
+  cases b <;> simp only [Bool.false_eq_true, ite_false, ite_true] at hev
+  all_goals
+    exact
+      ⟨⟨steps', by
+          simp only [Exp.erase, Core.Exp.eval, State.tick, hcond, Core.Scalar.nat,
+            Bool.false_eq_true, ite_false, ite_true, hev]⟩,
+        fun hf =>
+        hrel.worldEq
+          (by
+            first
+            | exact (or_false_pair hf).1
+            | exact (or_false_pair hf).2),
+        fun i hi =>
+        hrel.frame i
+          (by
+            first
+            | exact (and_true_pair hi).1
+            | exact (and_true_pair hi).2)⟩
+
+/-- Matching-arm lift for `soundDenAlg.armsMatch`. -/
+private theorem sound_armsMatch {callees : List Callee} {result e c d : Code} {sc : List Code}
+    (ctx : Ctx) :
+    ∀ {v : Var sc e} {con : Ctor e d} {first : Exp callees result (d :: sc) c}
+      {rest : Exp callees result sc c} {s : Store sc} {w : World} {steps : Nat} {p : d.lean},
+      e.val (v.get s) = .enum con.tag (d.val p) →
+        True ∧
+          ∀ s' w' ex,
+            SoundExit ctx first (p, s) w (steps + 1) s' w' ex →
+              SoundExit ctx (.armsCons v con first rest) s w steps s'.2 w' ex :=
+  fun {v _con _first _rest _s _w _steps _p} hx =>
+  ⟨trivial, fun _ _ _ hrel => by
+    obtain ⟨steps', hev⟩ := hrel.evalEq
+    simp only [Store.cells] at hev
+    refine
+      ⟨⟨steps', ?_⟩, fun hf => hrel.worldEq (or_false_pair hf).1, fun i hi => by
+        simpa [Store.cells] using hrel.frame (i + 1) (and_true_pair hi).1⟩
+    rw [Exp.erase, eval_matchEnum_var ctx v _ _ hx, evalArm_pad]
+    simp only [State.push, State.tick, hev, Option.map_some, Outcome.pop, State.pop,
+      List.tail_cons]⟩
+
+/-- Non-matching-arm lift for `soundDenAlg.armsMiss`. -/
+private theorem sound_armsMiss {callees : List Callee} {result e c d : Code} {sc : List Code}
+    (ctx : Ctx) :
+    ∀ {v : Var sc e} {con : Ctor e d} {first : Exp callees result (d :: sc) c}
+      {rest : Exp callees result sc c} {s s' : Store sc} {w w' : World} {steps t : Nat} {val : Val}
+      {ex : TypedExit result c},
+      (Exp.armsCons v con first rest).ok = true →
+        t ≠ con.tag →
+        e.val (v.get s) = .enum t val →
+        SoundExit ctx rest s w steps s' w' ex →
+        SoundExit ctx (.armsCons v con first rest) s w steps s' w' ex :=
+  fun {v con first rest _s _s' _w _w' _steps _t _val _ex} hok hne hx hrel => by
+  have hat := (and_true_pair hok).2
+  obtain ⟨steps', hev⟩ := hrel.evalEq
+  refine
+    ⟨⟨steps', ?_⟩, fun hf => hrel.worldEq (or_false_pair hf).2, fun i hi =>
+      hrel.frame i (and_true_pair hi).2⟩
+  cases rest with
+  | armsCons v' con' first' rest' =>
+    obtain ⟨h1, h2⟩ := and_true_pair hat
+    simp only [Exp.erase, beq_iff_eq.mp h1, beq_iff_eq.mp h2] at hev ⊢
+    rw [armsAfter, dropArms_pad, eval_matchEnum_var ctx v _ _ hx]
+    rw [eval_matchEnum_var ctx v _ _ hx] at hev
+    rwa [evalArm_pad_ne ctx first.erase _ _ con.tag hne]
+  | armsNil v' =>
+    rw [Exp.erase, beq_iff_eq.mp hat, eval_matchEnum_var ctx v _ _ hx] at hev
+    cases hev
+  | _ => cases hat
+
+/-- Join outcome lift for `soundDenAlg.onJoin`. -/
+private theorem sound_join {callees : List Callee} {result c : Code} {sc cs : List Code} (ctx : Ctx)
+    (vars : Vars sc cs) :
+    ∀ {r l wd : Bool} {body : Exp callees result sc c} {s s1 : Store sc} {w w1 : World}
+      {steps : Nat} {ex : TypedExit result c},
+      (Exp.join vars r l wd body).ok = true →
+        SoundExit ctx body s w steps s1 w1 ex →
+        SoundExit ctx (.join vars r l wd body) s w steps (vars.restore (vars.pick s1) s)
+          (if wd then w1 else w) ex :=
+  fun {_r _l wd _body _s _s1 w w1 _steps _ex} hok hrel => by
+  obtain ⟨hkbc, hworld⟩ := and_true_pair hok
+  have hcells := vars.restore_covered (and_true_pair hkbc).2 fun i _ hi => hrel.frame i hi
+  have hweq : (if wd then w1 else w) = w1 := by
+    cases wd
+    · exact (hrel.worldEq (beq_iff_eq.mp hworld).symm).symm
+    · rfl
+  rw [hweq]
+  obtain ⟨steps', hev⟩ := hrel.evalEq
+  exact
+    ⟨⟨steps', by rwa [hcells]⟩, hrel.worldEq, fun i hi => by
+      rw [hcells]
+      exact hrel.frame i hi⟩
 
 /-- Soundness instantiation of `DenAlg`, completely orthogonal to width-fitting. -/
 private def soundDenAlg {callees : List Callee} {result : Code} (setting : Setting callees) :
@@ -3552,139 +3826,42 @@ private def soundDenAlg {callees : List Callee} {result : Code} (setting : Setti
   PreState := Nat
   tick := (· + 1)
   TermOk t := t.ok = true
-  StoreInv _ := True
+  StoreInv _s := True
   Rel t s w steps s' w' exit := SoundExit setting.ctx t s w steps s' w' exit
   onLeaf t hl hok s w steps _ := sound_leaf setting t hl hok s w steps
-  onLetIn hok :=
-    ⟨and_true_pair hok, fun hrel =>
-      hrel.of_abrupt
-        (fun _ hev => by
-          cases ‹AbruptExit _› <;>
-            simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
-        (fun hf => (or_false_pair hf).1) (fun _ hi => (and_true_pair hi).1),
-      fun hrel => by
-      obtain ⟨steps1, hev⟩ := hrel.evalEq
-      refine ⟨steps1, trivial, fun _ _ _ hrel2 => ?_⟩
-      obtain ⟨steps2, hev2⟩ := hrel2.evalEq
-      simp only [Store.cells] at hev2
-      exact
-        ⟨⟨steps2, by
-            simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, State.push,
-              hev2, Option.map_some, Outcome.pop, State.pop, List.tail_cons]⟩,
-          fun hf => (hrel2.worldEq (or_false_pair hf).2).trans (hrel.worldEq (or_false_pair hf).1),
-          fun i hi => by
-          have h' := hrel2.frame (i + 1) (and_true_pair hi).2
-          simp only [Store.cells, List.getElem?_cons_succ] at h'
-          exact h'.trans (hrel.frame i (and_true_pair hi).1)⟩⟩
-  onAssign p _ hok :=
-    ⟨hok, fun hrel =>
-      hrel.of_abrupt
-        (fun _ hev => by
-          cases ‹AbruptExit _› <;>
-            simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
-        id (fun _ hi => (and_true_pair hi).2),
-      fun {_ _ s1 _ w1 _ _} hrel => by
-      obtain ⟨steps1, hev⟩ := hrel.evalEq
-      exact
-        ((p.soundLens setting.ctx.width).setWP _ _).weaken fun _ sOut =>
-          ⟨⟨steps1, by
-              have hr :=
-                (resolve_cells setting.ctx.width (st := ⟨s1.cells, w1, steps1⟩) (st' :=
-                      s1.cellsState) rfl p.erase).trans
-                  sOut.resolved
-              have hu :=
-                set_cells (st := s1.cellsState) (st' := ⟨s1.cells, w1, steps1⟩) rfl sOut.updated
-              simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, hr, hu,
-                Option.map_some, Outcome.value]
-              rfl⟩,
-            hrel.worldEq, fun i hi => by
-            rw [sOut.frame i (Ne.symm (bne_iff_ne.mp (and_true_pair hi).1)),
-              hrel.frame i (and_true_pair hi).2]⟩⟩
-  onSeq hok :=
-    ⟨and_true_pair hok, fun hrel =>
-      hrel.of_abrupt
-        (fun _ hev => by
-          cases ‹AbruptExit _› <;>
-            simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
-        (fun hf => (or_false_pair hf).1) (fun _ hi => (and_true_pair hi).1),
-      fun hrel => by
-      obtain ⟨steps1, hev⟩ := hrel.evalEq
-      refine ⟨steps1, trivial, fun _ _ _ hrel2 => ?_⟩
-      obtain ⟨steps2, hev2⟩ := hrel2.evalEq
-      exact
-        ⟨⟨steps2, by
-            simp only [Exp.erase, Core.Exp.eval, State.tick, hev, TypedExit.toSignal, hev2]⟩,
-          fun hf => (hrel2.worldEq (or_false_pair hf).2).trans (hrel.worldEq (or_false_pair hf).1),
-          fun i hi =>
-          (hrel2.frame i (and_true_pair hi).2).trans (hrel.frame i (and_true_pair hi).1)⟩⟩
-  onIte {sc c cond t1 t2} hok :=
-    ⟨and_true_pair hok, fun {s s' w w' ps ex} b hb hrel => by
-      have hcond := cond.evalScalar_erase setting.ctx.width s
-      rw [hb] at hcond
-      obtain ⟨steps', hev⟩ := hrel.evalEq
-      cases b <;> simp only [Bool.false_eq_true, ite_false, ite_true] at hev
-      all_goals
-        exact
-          ⟨⟨steps', by
-              simp only [Exp.erase, Core.Exp.eval, State.tick, hcond, Core.Scalar.nat,
-                Bool.false_eq_true, ite_false, ite_true, hev]⟩,
-            fun hf =>
-            hrel.worldEq
-              (by
-                first
-                | exact (or_false_pair hf).1
-                | exact (or_false_pair hf).2),
-            fun i hi =>
-            hrel.frame i
-              (by
-                first
-                | exact (and_true_pair hi).1
-                | exact (and_true_pair hi).2)⟩⟩
-  onArms v con first rest hok :=
-    ⟨and_true_pair (and_true_pair hok).1, fun _ hx =>
-      ⟨trivial, fun _ _ _ hrel => by
-        obtain ⟨steps', hev⟩ := hrel.evalEq
-        simp only [Store.cells] at hev
-        refine
-          ⟨⟨steps', ?_⟩, fun hf => hrel.worldEq (or_false_pair hf).1, fun i hi => by
-            simpa [Store.cells] using hrel.frame (i + 1) (and_true_pair hi).1⟩
-        rw [Exp.erase, eval_matchEnum_var setting.ctx v _ _ hx, evalArm_pad]
-        simp only [State.push, State.tick, hev, Option.map_some, Outcome.pop, State.pop,
-          List.tail_cons]⟩,
-      fun hne hx hrel => by
-      have hat := (and_true_pair hok).2
-      obtain ⟨steps', hev⟩ := hrel.evalEq
-      refine
-        ⟨⟨steps', ?_⟩, fun hf => hrel.worldEq (or_false_pair hf).2, fun i hi =>
-          hrel.frame i (and_true_pair hi).2⟩
-      cases rest with
-      | armsCons v' con' first' rest' =>
-        obtain ⟨h1, h2⟩ := and_true_pair hat
-        simp only [Exp.erase, beq_iff_eq.mp h1, beq_iff_eq.mp h2] at hev ⊢
-        rw [armsAfter, dropArms_pad, eval_matchEnum_var setting.ctx v _ _ hx]
-        rw [eval_matchEnum_var setting.ctx v _ _ hx] at hev
-        rwa [evalArm_pad_ne setting.ctx first.erase _ _ con.tag hne]
-      | armsNil
-        v' =>
-        rw [Exp.erase, beq_iff_eq.mp hat, eval_matchEnum_var setting.ctx v _ _ hx] at hev
-        cases hev
-      | _ => cases hat⟩
-  onJoin vars _ _ world _ hok :=
-    ⟨(and_true_pair (and_true_pair hok).1).1, fun {_ _ w w1 _ _} _ hrel => by
-      obtain ⟨hkbc, hworld⟩ := and_true_pair hok
-      have hcells := vars.restore_covered (and_true_pair hkbc).2 fun i _ hi => hrel.frame i hi
-      have hweq : (if world then w1 else w) = w1 := by
-        cases world
-        · exact (hrel.worldEq (beq_iff_eq.mp hworld).symm).symm
-        · rfl
-      rw [hweq]
-      obtain ⟨steps', hev⟩ := hrel.evalEq
-      exact
-        ⟨⟨steps', by rwa [hcells]⟩, hrel.worldEq, fun i hi => by
-          rw [hcells]
-          exact hrel.frame i hi⟩⟩
+  letInOk := and_true_pair
+  letInAbrupt _ hrel :=
+    hrel.of_abrupt
+      (fun _ hev => by
+        cases ‹AbruptExit _› <;>
+          simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
+      (fun hf => (or_false_pair hf).1) (fun _ hi => (and_true_pair hi).1)
+  letInNormal _ hrel := sound_letInNormal setting.ctx hrel
+  assignOk := id
+  assignAbrupt _ hrel :=
+    hrel.of_abrupt
+      (fun _ hev => by
+        cases ‹AbruptExit _› <;>
+          simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
+      id (fun _ hi => (and_true_pair hi).2)
+  assignNormal _ hrel := sound_assignNormal setting.ctx _ hrel
+  seqOk := and_true_pair
+  seqAbrupt _ hrel :=
+    hrel.of_abrupt
+      (fun _ hev => by
+        cases ‹AbruptExit _› <;>
+          simp [Exp.erase, Core.Exp.eval, State.tick, hev, AbruptExit.toSignal])
+      (fun hf => (or_false_pair hf).1) (fun _ hi => (and_true_pair hi).1)
+  seqNormal _ hrel := sound_seqNormal setting.ctx hrel
+  iteOk := and_true_pair
+  iteLift b _ hb hrel := sound_iteLift setting.ctx b hb hrel
+  armsOk hok := and_true_pair (and_true_pair hok).1
+  armsMatch _ _ hx := sound_armsMatch setting.ctx hx
+  armsMiss hok hne hx hrel := sound_armsMiss setting.ctx hok hne hx hrel
+  onJoin vars _returns _leaves _world _body hok :=
+    ⟨(and_true_pair (and_true_pair hok).1).1, fun _ hrel => sound_join setting.ctx vars hok hrel⟩
   onGuard hok := ⟨hok, fun h => ⟨h.evalEq, h.worldEq, h.frame⟩⟩
-  onLoop := fun head vars body s w steps ret? p ih hok _ hrun => by
+  onLoop head vars body s w steps ret? p ih hok _ hrun := by
     obtain ⟨hkbv, hworld⟩ := and_true_pair hok
     have h :=
       sound_loop (steps := steps)
@@ -3788,6 +3965,36 @@ private theorem fits_leaf_wp {width : Width} {result c : Code} {scope : List Cod
         CpsWP m (ValFits width c) → m (k.next s w) = some a → Q :=
   fun hs hk hwp hm => hwp (fun _ => _) _ _ (fun x hx hkx => hk _ _ (.normal x) hkx ⟨hs, hx⟩) hm
 
+/-- Width-fitting discharge for an effectful call `Exp.callFx` in `fits_leaf`. -/
+private theorem fits_leaf_callFx {callees : List Callee} {result : Code}
+    (setting : FitsSetting callees) {scope : List Code} :
+    ∀ (g : FxCallee) (args : Args scope g.params) (s : Store scope) (w : World),
+      (Exp.callFx (callees := callees) (result := result) g args).fitsOk = true →
+        StoreFits setting.ctx.width s →
+        CpsStep setting.ctx (.callFx (callees := callees) (result := result) g args) s w
+          (fun s' _ exit => StoreFits setting.ctx.width s' ∧ exit.Fits setting.ctx.width) :=
+  fun g args s w hf hs {_A _Q} k a h hk => by
+  simp only [Exp.fitsOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at hf
+  have hnr := args.params_okForCall g.paramsWf hf.2
+  refine
+    Args.runCall (Args.fitsArgsAlg setting.ctx.width _) args
+      ⟨_, _, s, k, a, fun xs =>
+        Effect.call setting.ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
+          (g.result.val b.result, b.finals.cells),
+        fun r => r.1.result, fun r => r.1.finals, Prod.snd⟩
+      ⟨hf.2, hs⟩ h fun _ xs r hxs hr => ?_
+  have hadm :=
+    setting.ctxFits g.callee g.sig xs.cells _ _
+      (by
+        simpa [Core.Sig.admitsArgs, g.sigParams] using
+          Args.admitsArgList_of_storeFits setting.ctx.width xs hnr hxs)
+      (Effect.call_some hr)
+  simp only [Core.Sig.admitsResult, Bool.and_eq_true, g.sigParams, hf.1.1] at hadm
+  exact
+    ⟨⟨hf.2, hs, Args.finals_fits_of_admitsFinalList setting.ctx.width xs r.1.finals hnr hadm.2⟩,
+      fun s' hs' hka =>
+      hk s' r.2 (.normal r.1.result) hka ⟨hs', (valFits_of_not_byRef hf.1.2).mpr hadm.1⟩⟩
+
 /-- Width-fitting discharge for all non-recursive leaves of `Exp`. -/
 private theorem fits_leaf {callees : List Callee} {result : Code} (setting : FitsSetting callees) :
     ∀ {scope : List Code} {c : Code} (t : Exp callees result scope c),
@@ -3797,64 +4004,144 @@ private theorem fits_leaf {callees : List Callee} {result : Code} (setting : Fit
           StoreFits setting.ctx.width s →
             CpsStep setting.ctx t s w
               (fun s' _ exit => StoreFits setting.ctx.width s' ∧ exit.Fits setting.ctx.width) := by
-  intro _ _ t hl hf s w hs _ _ k a h hk
+  intro _ _ t hl hf s w hs
   cases t with
-  | atom a1 => exact hk s w (.normal (a1.den s)) h ⟨hs, a1.den_fits _ hs⟩
+  | atom a1 => exact fun k a h hk => hk s w (.normal (a1.den s)) h ⟨hs, a1.den_fits _ hs⟩
   | bin op sc a1 b1 =>
-    exact fits_leaf_wp hs hk (binK_fits_wp op sc (a1.den_fits _ hs) (b1.den_fits _ hs)) h
-  | checked op sc a1 _ => exact fits_leaf_wp hs hk (checkedK_fits_wp op sc (a1.den_fits _ hs)) h
-  | un op sc a1 => exact fits_leaf_wp hs hk (unK_fits_wp op sc (a1.den _)) h
+    exact fun k a h hk =>
+      fits_leaf_wp hs hk (binK_fits_wp op sc (a1.den_fits _ hs) (b1.den_fits _ hs)) h
+  | checked op sc a1 _ =>
+    exact fun k a h hk => fits_leaf_wp hs hk (checkedK_fits_wp op sc (a1.den_fits _ hs)) h
+  | un op sc a1 => exact fun k a h hk => fits_leaf_wp hs hk (unK_fits_wp op sc (a1.den _)) h
   | read p =>
-    exact
+    exact fun k a h hk =>
       fits_leaf_wp hs hk (((p.fitsLens setting.ctx.width hf).getWP s).weaken fun _ hx => hx hs) h
-  | sliceOf _ base _ lo
-    hi =>
-    obtain ⟨_, _, hka⟩ := ((base.fitsLens setting.ctx.width hf).getWP s).elim h
-    simp only [Op.span] at hka
-    exact
-      fits_leaf_wp hs hk
-        (CpsWP.guard fun _ => valFits_span_sub (spec := ⟨_, _, _⟩) hs (lo.den s) (lo.den s) hi) hka
+  | sliceOf _ base _ lo hi =>
+    exact fun k a h hk => by
+      obtain ⟨_, _, hka⟩ := ((base.fitsLens setting.ctx.width hf).getWP s).elim h
+      simp only [Op.span] at hka
+      exact
+        fits_leaf_wp hs hk
+          (CpsWP.guard fun _ => valFits_span_sub (spec := ⟨_, _, _⟩) hs (lo.den s) (lo.den s) hi)
+          hka
   | subspan _ sv lo hi =>
-    simp only [Exp.den, Op.subspan] at h
-    exact
-      fits_leaf_wp hs hk
-        (CpsWP.guard fun _ =>
-          valFits_span_sub (spec := ⟨_, _, _⟩) hs ((sv.get s).start + lo.den s) (lo.den s) hi)
-        h
+    exact fun k a h hk => by
+      simp only [Exp.den, Op.subspan] at h
+      exact
+        fits_leaf_wp hs hk
+          (CpsWP.guard fun _ =>
+            valFits_span_sub (spec := ⟨_, _, _⟩) hs ((sv.get s).start + lo.den s) (lo.den s) hi)
+          h
   | lenOf sv =>
-    exact
+    exact fun k a h hk =>
       hk s w (.normal (sv.get s).len) h ⟨hs, valFits_scalar (s := .usize) |>.mpr (sv.get_fits hs)⟩
-  | mk shape args => exact fits_leaf_wp hs hk (shape.buildK_wp hf (Atoms.store_fits _ args hs)) h
+  | mk shape args =>
+    exact fun k a h hk => fits_leaf_wp hs hk (shape.buildK_wp hf (Atoms.store_fits _ args hs)) h
   | ctor con a1 =>
-    exact
+    exact fun k a h hk =>
       hk s w (.normal (con.build (a1.den s))) h
         ⟨hs, (con.fits_iff hf (con.build_val _)).mpr (a1.den_fits _ hs)⟩
   | call g mem args =>
-    exact
-      Args.runCall (Args.fitsArgsAlg setting.ctx.width _) args ⟨hf, hs⟩ h fun _ xs r hxs hr =>
+    exact fun k a h hk =>
+      Args.runCall (Args.fitsArgsAlg setting.ctx.width _) args
+        ⟨_, _, s, k, a, Fun.apply g.fn, Out.result, Out.finals, fun _ => w⟩ ⟨hf, hs⟩ h
+        fun _ xs r hxs hr =>
         let hout := (Fun.apply_agreeFits xs hxs (setting.agreeFits.of_mem mem) hr w).2
         ⟨⟨hf, hs, hout.2⟩, fun s' hs' hka => hk s' w (.normal r.result) hka ⟨hs', hout.1⟩⟩
-  | callFx g
-    args =>
-    simp only [Exp.fitsOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at hf
-    have hnr := args.params_okForCall g.paramsWf hf.2
-    refine
-      Args.runCall (Args.fitsArgsAlg setting.ctx.width _) args ⟨hf.2, hs⟩ h fun _ xs r hxs hr => ?_
-    have hadm :=
-      setting.ctxFits g.callee g.sig xs.cells _ _
-        (by
-          simpa [Core.Sig.admitsArgs, g.sigParams] using
-            Args.admitsArgList_of_storeFits setting.ctx.width xs hnr hxs)
-        (Effect.call_some hr)
-    simp only [Core.Sig.admitsResult, Bool.and_eq_true, g.sigParams, hf.1.1] at hadm
-    exact
-      ⟨⟨hf.2, hs, Args.finals_fits_of_admitsFinalList setting.ctx.width xs r.1.finals hnr hadm.2⟩,
-        fun s' hs' hka =>
-        hk s' r.2 (.normal r.1.result) hka ⟨hs', (valFits_of_not_byRef hf.1.2).mpr hadm.1⟩⟩
-  | ret a1 => exact hk s w (.abrupt (.ret (a1.den s))) h ⟨hs, a1.den_fits _ hs⟩
-  | brk => exact hk s w (.abrupt .brk) h ⟨hs, trivial⟩
-  | cont => exact hk s w (.abrupt .cont) h ⟨hs, trivial⟩
+  | callFx g args => exact fits_leaf_callFx setting g args s w hf hs
+  | ret a1 => exact fun k a h hk => hk s w (.abrupt (.ret (a1.den s))) h ⟨hs, a1.den_fits _ hs⟩
+  | brk => exact fun k a h hk => hk s w (.abrupt .brk) h ⟨hs, trivial⟩
+  | cont => exact fun k a h hk => hk s w (.abrupt .cont) h ⟨hs, trivial⟩
   | _ => cases hl
+
+/-- Fixed loop context for `fits_loop`, mirroring `LoopSoundCtx`. This is a mix: `ctx`, `head`,
+`vars`, `body`, `store`, and `startWorld` are data and the remaining fields are evidence. -/
+private structure LoopFitsCtx {callees : List Callee} {result : Code} (sc cs : List Code)
+    (d : Code) where
+  /-- the Core evaluation context -/
+  ctx : Ctx
+  /-- the loop header -/
+  head : LoopHead sc
+  /-- the variables carried across iterations -/
+  vars : Vars sc cs
+  /-- the loop body expression -/
+  body : Exp callees result (head.ty.code :: sc) d
+  /-- width-fitting inductive hypothesis for the loop body -/
+  bodyHoare :
+    body.fitsOk = true →
+      ∀ sb wb (_psb : Unit),
+        StoreFits ctx.width sb →
+          CpsStep ctx body sb wb (fun s' _ exit => StoreFits ctx.width s' ∧ exit.Fits ctx.width)
+  /-- the store before the loop -/
+  store : Store sc
+  /-- the world before the loop -/
+  startWorld : World
+  /-- the loop expression satisfies `Exp.fitsOk` -/
+  loopFits : (Exp.loop head vars body).fitsOk = true
+  /-- the store before the loop fits at `ctx.width` -/
+  storeFits : StoreFits ctx.width store
+
+/-- Width-fitting discharge for `Exp.loop` in `fitsDenAlg`. -/
+private theorem fits_loop {callees : List Callee} {result : Code} {sc cs : List Code} {d : Code}
+    (lc : LoopFitsCtx (callees := callees) (result := result) sc cs d) :
+    ∀ {ret? : Option (retCode lc.head.returns result).lean} {p : Carried lc.head.world (Tuple cs)},
+      @Loop.run _ _ _ lc.head.ty.counter ⟨lc.head.lo.den lc.store, lc.head.hi.den lc.store⟩
+            lc.head.limit (Carried.mk lc.startWorld (Tuple.ofStore (lc.vars.pick lc.store)))
+            (loopStepFn lc.ctx lc.head lc.vars lc.body lc.store lc.startWorld) =
+          some (ret?, p) →
+        match ret? with
+        | none =>
+          StoreFits lc.ctx.width (lc.vars.restore (Tuple.toStore p.val) lc.store) ∧
+            (TypedExit.normal (result := result) (c := Code.unit) ()).Fits lc.ctx.width
+        | some v =>
+          ∀ hret : lc.head.returns = true,
+            StoreFits lc.ctx.width (lc.vars.restore (Tuple.toStore p.val) lc.store) ∧
+              (TypedExit.abrupt (c := Code.unit)
+                    (.ret
+                      (cast
+                        (by simp [retCode, hret] :
+                          (retCode lc.head.returns result).lean = result.lean)
+                        v))).Fits
+                lc.ctx.width :=
+  fun {ret? p} hrun => by
+  dsimp only [Loop.run] at hrun
+  split at hrun <;> try cases hrun
+  letI := lc.head.ty.counter
+  let Inv := fun q : Carried lc.head.world (Tuple cs) =>
+    StoreFits lc.ctx.width (Tuple.toStore q.val)
+  let RetFits := fun v : (retCode lc.head.returns result).lean =>
+    ∀ hret : lc.head.returns = true, ValFits lc.ctx.width result (cast (by simp [retCode, hret]) v)
+  have ⟨hpfit, hretfit⟩ :=
+    iterate_fits (Inv := Inv) (RetFits := RetFits)
+      (loopStepFn lc.ctx lc.head lc.vars lc.body lc.store lc.startWorld) _ _ _
+      (fun i q _ hhi_lt hq step hstep => by
+        simp only [loopStepFn, named, Vars.unpick_eq] at hstep
+        have hcnt :=
+          counter_ofNat_fits lc.ctx.width lc.head.ty (lc.head.hi.den_fits _ lc.storeFits) i
+            (lt_of_lt_of_eq (Nat.lt_of_lt_of_le hhi_lt (by omega)) (counter_toNat _ _))
+        refine
+          lc.bodyHoare lc.loopFits (Counter.ofNat i, lc.vars.restore (Tuple.toStore q.val) lc.store)
+            (q.world lc.startWorld) () ⟨hcnt, lc.vars.restore_fits hq lc.storeFits⟩
+            (Kont.loop lc.vars lc.head.returns lc.head.world) step hstep fun s2 w2 exit hacc hrel =>
+            ?_
+        have hpick : Inv (Carried.mk w2 (Tuple.ofStore (lc.vars.pick s2.2))) := by
+          simpa [Inv, Tuple.toStore_ofStore] using lc.vars.pick_fits hrel.1.2
+        have hls := Kont.loop_step lc.vars lc.head.returns lc.head.world hacc
+        rcases exit with _ | (_ | _ | _)
+        case ret =>
+          obtain ⟨_, _, rOut⟩ := hls
+          rw [rOut.stepEq]
+          exact
+            ⟨fun _ => by
+              rw [rOut.castEq]
+              exact hrel.2, hpick⟩
+        all_goals
+          rw [hls]
+          exact hpick)
+      (by simpa [Inv, Tuple.toStore_ofStore] using lc.vars.pick_fits lc.storeFits) hrun
+  cases ret? with
+  | none => exact ⟨lc.vars.restore_fits hpfit lc.storeFits, rfl⟩
+  | some v => exact fun hret => ⟨lc.vars.restore_fits hpfit lc.storeFits, hretfit v rfl hret⟩
 
 /-- Width-fitting instantiation of `DenAlg`, completely orthogonal to Core soundness. -/
 private def fitsDenAlg {callees : List Callee} {result : Code} (setting : FitsSetting callees) :
@@ -3865,63 +4152,32 @@ private def fitsDenAlg {callees : List Callee} {result : Code} (setting : FitsSe
   tick := id
   TermOk t := t.fitsOk = true
   StoreInv s := StoreFits setting.ctx.width s
-  Rel _ _ _ _ s' _ exit := StoreFits setting.ctx.width s' ∧ exit.Fits setting.ctx.width
+  Rel _t _s _w _ps s' _w' exit := StoreFits setting.ctx.width s' ∧ exit.Fits setting.ctx.width
   onLeaf t hl hf s w _ hs := fits_leaf setting t hl hf s w hs
-  onLetIn h :=
-    ⟨and_true_pair h, id, fun hrel => ⟨(), ⟨hrel.2, hrel.1⟩, fun _ _ _ h2 => ⟨h2.1.2, h2.2⟩⟩⟩
-  onAssign p _ hok :=
-    ⟨(and_true_pair hok).2, id, fun hrel =>
-      ((p.fitsLens setting.ctx.width (and_true_pair hok).1).setWP _ _).weaken fun _ hs2 =>
-        ⟨hs2 hrel.1 hrel.2, rfl⟩⟩
-  onSeq h := ⟨and_true_pair h, id, fun hrel => ⟨(), hrel.1, fun _ _ _ h2 => h2⟩⟩
-  onIte h := ⟨and_true_pair h, fun _ _ hrel => hrel⟩
-  onArms v con _ _ hok :=
-    ⟨⟨(and_true_pair (and_true_pair hok).1).2, (and_true_pair hok).2⟩, fun hs hx =>
-      ⟨⟨(con.fits_iff (and_true_pair (and_true_pair hok).1).1 hx).mp (v.get_fits hs), hs⟩,
-        fun _ _ _ hrel => ⟨hrel.1.2, hrel.2⟩⟩,
-      fun _ _ hrel => hrel⟩
-  onJoin vars _ _ _ _ h :=
+  letInOk := and_true_pair
+  letInAbrupt _ := id
+  letInNormal _ hrel := ⟨(), ⟨hrel.2, hrel.1⟩, fun _ _ _ h2 => ⟨h2.1.2, h2.2⟩⟩
+  assignOk hok := (and_true_pair hok).2
+  assignAbrupt _ := id
+  assignNormal hok hrel :=
+    ((Place.fitsLens setting.ctx.width _ (and_true_pair hok).1).setWP _ _).weaken fun _ hs2 =>
+      ⟨hs2 hrel.1 hrel.2, rfl⟩
+  seqOk := and_true_pair
+  seqAbrupt _ := id
+  seqNormal _ hrel := ⟨(), hrel.1, fun _ _ _ h2 => h2⟩
+  iteOk := and_true_pair
+  iteLift _ _ _ hrel := hrel
+  armsOk hok := ⟨(and_true_pair (and_true_pair hok).1).2, (and_true_pair hok).2⟩
+  armsMatch hok hs hx :=
+    ⟨⟨(Ctor.fits_iff _ (and_true_pair (and_true_pair hok).1).1 hx).mp (Var.get_fits _ hs), hs⟩,
+      fun _ _ _ hrel => ⟨hrel.1.2, hrel.2⟩⟩
+  armsMiss _ _ _ hrel := hrel
+  onJoin vars _returns _leaves _world _body h :=
     ⟨h, fun hs hrel => ⟨vars.restore_fits (vars.pick_fits hrel.1) hs, hrel.2⟩⟩
   onGuard h := ⟨h, id⟩
-  onLoop := fun {sc cs d} head vars body s w _ ret? p ih hf hs hrun => by
-    dsimp only [Loop.run] at hrun
-    split at hrun <;> try cases hrun
-    letI := head.ty.counter
-    let Inv := fun q : Carried head.world (Tuple cs) =>
-      StoreFits setting.ctx.width (Tuple.toStore q.val)
-    let RetFits := fun v : (retCode head.returns result).lean =>
-      ∀ hret : head.returns = true,
-        ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v)
-    have ⟨hpfit, hretfit⟩ :=
-      iterate_fits (Inv := Inv) (RetFits := RetFits) (loopStepFn setting.ctx head vars body s w) _ _
-        _
-        (fun i q _ hhi_lt hq step hstep => by
-          simp only [loopStepFn, named, Vars.unpick_eq] at hstep
-          have hcnt :=
-            counter_ofNat_fits setting.ctx.width head.ty (head.hi.den_fits _ hs) i
-              (lt_of_lt_of_eq (Nat.lt_of_lt_of_le hhi_lt (by omega)) (counter_toNat _ _))
-          refine
-            ih hf (Counter.ofNat i, vars.restore (Tuple.toStore q.val) s) (q.world w) ()
-              ⟨hcnt, vars.restore_fits hq hs⟩ (Kont.loop vars head.returns head.world) step hstep
-              fun s2 w2 exit hacc hrel => ?_
-          have hpick : Inv (Carried.mk w2 (Tuple.ofStore (vars.pick s2.2))) := by
-            simpa [Inv, Tuple.toStore_ofStore] using vars.pick_fits hrel.1.2
-          have hls := Kont.loop_step vars head.returns head.world hacc
-          rcases exit with _ | (_ | _ | _)
-          case ret =>
-            obtain ⟨_, _, rOut⟩ := hls
-            rw [rOut.stepEq]
-            exact
-              ⟨fun _ => by
-                rw [rOut.castEq]
-                exact hrel.2, hpick⟩
-          all_goals
-            rw [hls]
-            exact hpick)
-        (by simpa [Inv, Tuple.toStore_ofStore] using vars.pick_fits hs) hrun
-    cases ret? with
-    | none => exact ⟨vars.restore_fits hpfit hs, rfl⟩
-    | some v => exact fun hret => ⟨vars.restore_fits hpfit hs, hretfit v rfl hret⟩
+  onLoop head vars body s w _ ret? _ ih hf hs hrun := by
+    have h := fits_loop ⟨setting.ctx, head, vars, body, ih, s, w, hf, hs⟩ hrun
+    cases ret? <;> exact h
 
 /-- Width-fitting preservation for `Exp.den`, instantiated from `Exp.den_hoare`. -/
 private theorem Exp.den_fits {callees : List Callee} {result : Code} (setting : FitsSetting callees)

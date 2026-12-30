@@ -257,18 +257,20 @@ private theorem binK_signed_shift (width : Width) {op : BinOp} {s : Core.Scalar}
     rw [← BitVec.ofInt_toInt (x := BitVec.sshiftRight _ _), BitVec.toInt_sshiftRight]
     simp only [Int64.toInt_toBitVec, Int32.toInt_toBitVec]
 
+/-- Whether a binary operation on signed integers is total (wrapping, bitwise, or comparison). -/
+private def _root_.Millipede.Core.BinOp.isSignedTotal : BinOp → Bool
+  | .add | .sub | .mul | .div | .mod | .shl | .shr => false
+  | _ => true
+
 /-- Wrapping, bitwise, and comparison operations on `Int64` and `Int32` agree with Core. -/
 private theorem binK_signed_total (width : Width) {op : BinOp} {s : Core.Scalar}
-    (hs : s = .i64 ∨ s = .i32)
-    (hop : op ≠ .add ∧ op ≠ .sub ∧ op ≠ .mul ∧ op ≠ .div ∧ op ≠ .mod ∧ op ≠ .shl ∧ op ≠ .shr) :
+    (hs : s = .i64 ∨ s = .i32) (hop : op.isSignedTotal = true) :
     ∀ {args : BinArgs s} {cont : ScalarKont (binResult op s).code.lean},
       BinKCall.Ran ⟨⟨op, s⟩, args, cont⟩ → BinKCall.Matches ⟨⟨op, s⟩, args, cont⟩ width := by
   intro args cont ran
   dsimp only [BinKCall.Ran, BinKCall.Matches] at ran ⊢
   rcases hs with rfl | rfl <;> cases op <;> simp only [binK, reduceCtorEq] at ran
-  all_goals
-    simp only [ne_eq, reduceCtorEq, not_false_eq_true, not_true_eq_false, and_true,
-      and_false] at hop
+  all_goals try simp only [BinOp.isSignedTotal, Bool.false_eq_true] at hop
   all_goals
     first
     | contradiction
@@ -307,20 +309,32 @@ public theorem binK_some_signed (width : Width) (call : BinKCall)
 
 /-! ## Scalar conversions -/
 
+/-- Preconditions for a value-preserving conversion into an unsigned scalar target. This is
+proof-only evidence. -/
+private structure ConvUnsignedPre (width : Width) (src dst : Core.Scalar) (raw : Nat)
+    (intVal : Int) : Prop where
+  /-- Core interprets `raw` at `src` as `intVal` -/
+  toIntEq : src.toInt width raw = intVal
+  /-- the destination scalar is unsigned -/
+  dstUnsigned : dst.signed = false
+  /-- the source scalar is not `bool` -/
+  srcNonBool : src ≠ .bool
+  /-- the destination scalar is not `bool` -/
+  dstNonBool : dst ≠ .bool
+  /-- `intVal` is non-negative -/
+  nonneg : 0 ≤ intVal
+  /-- `intVal` fits below `dst.size width` -/
+  ltSize : intVal < dst.size width
+
 /-- A value-preserving conversion into an unsigned target yields `intVal.toNat` when in range. -/
-private theorem conv_unsigned {width : Width} {src dst : Core.Scalar} {raw : Nat} {intVal : Int} :
-    src.toInt width raw = intVal →
-      dst.signed = false →
-      src ≠ .bool →
-      dst ≠ .bool →
-      0 ≤ intVal →
-      intVal < dst.size width →
-      (UnOp.conv dst).apply width src raw = some (.scalar dst intVal.toNat) := by
-  intro htoInt hdst hsb hdb hnn hlt
-  have hmod : intVal % (dst.size width : Int) = intVal := Int.emod_eq_of_lt hnn hlt
-  simp only [UnOp.apply, htoInt, Scalar.fits, Scalar.minInt, Scalar.maxInt, hdst, Scalar.ofInt,
-    hmod]
-  simp [hsb, hdb, hnn]
+private theorem conv_unsigned {width : Width} {src dst : Core.Scalar} {raw : Nat} {intVal : Int}
+    (pre : ConvUnsignedPre width src dst raw intVal) :
+    (UnOp.conv dst).apply width src raw = some (.scalar dst intVal.toNat) := by
+  have hlt := pre.ltSize
+  have hmod : intVal % (dst.size width : Int) = intVal := Int.emod_eq_of_lt pre.nonneg hlt
+  simp only [UnOp.apply, pre.toIntEq, Scalar.fits, Scalar.minInt, Scalar.maxInt, pre.dstUnsigned,
+    Scalar.ofInt, hmod]
+  simp [pre.srcNonBool, pre.dstNonBool, pre.nonneg]
   omega
 
 /-- A value-preserving conversion into a signed target yields `Scalar.ofInt` when in range. -/
@@ -370,11 +384,11 @@ private theorem unK_conv_unsigned (width : Width) {scalar target : Core.Scalar}
       | exact hc
       | exact hc.1
     rw [conv_unsigned
-        (by
+        ⟨by
           first
           | exact toInt_i64 width arg
-          | exact toInt_i32 width arg)
-        rfl (by simp) (by simp) hnn (by simp only [Scalar.size] <;> omega)]
+          | exact toInt_i32 width arg,
+          rfl, by simp, by simp, hnn, by simp only [Scalar.size] <;> omega⟩]
     all_goals
       try simp only [Val.u64, Val.u8]
       congr 2
@@ -391,8 +405,9 @@ private theorem unK_conv_unsigned (width : Width) {scalar target : Core.Scalar}
       try omega
   all_goals
     try have hlt := arg.toNat_lt
-    rw [conv_unsigned (toInt_unsigned rfl _) rfl (by decide) (by decide) (Int.natCast_nonneg _)
-        (Int.ofNat_lt.mpr (by simp only [Scalar.size] <;> omega))]
+    rw [conv_unsigned
+        ⟨toInt_unsigned rfl _, rfl, by decide, by decide, Int.natCast_nonneg _,
+          Int.ofNat_lt.mpr (by simp only [Scalar.size] <;> omega)⟩]
     simp
     try omega
 
