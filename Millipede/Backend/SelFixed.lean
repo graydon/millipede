@@ -48,21 +48,16 @@ private theorem mapM_getElem {α β : Type} {f : α → Option β} :
   | [], _, h => by
     cases h
     exact ⟨rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
-  | x :: xs, ys, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
-    cases hx : f x with
-    | none => simp [hx] at h
-    | some y =>
-      cases hxs : xs.mapM f with
-      | none => simp [hx, hxs] at h
-      | some ys' =>
-        simp only [hx, hxs, Option.bind_some, Option.some.injEq] at h
-        subst h
-        have ih := mapM_getElem hxs
-        refine ⟨by simp [ih.1], fun i hi hi' => ?_⟩
-        cases i with
-        | zero => simpa using hx
-        | succ i => simpa using ih.2 i (by simpa using hi) (by simpa using hi')
+  | x :: xs, _, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨y, hx, h'⟩ := h
+    obtain ⟨ys', hxs, rfl⟩ := h'
+    have ih := mapM_getElem hxs
+    refine ⟨by simp [ih.1], fun i hi hi' => ?_⟩
+    cases i with
+    | zero => simpa using hx
+    | succ i => simpa using ih.2 i (by simpa using hi) (by simpa using hi')
 
 namespace SelTarget
 
@@ -173,54 +168,14 @@ public def FixedTrapReady (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg
       linuxSyscallArity number.toNat = some rest.length ∧
       ∀ i (h : i < rest.length) (h' : i < argRegs.length), t.regs state argRegs[i] = some rest[i]
 
-/-- Unpacked result of `SetupFacts.accepts` split into the syscall number and remaining argument
-operands. This holds both data and proof-only evidence. -/
-private structure SetupAccepted {t : SelTarget} (argRegs : List t.Reg)
-    (numCode : Nat → List t.Instr) (ctx : SelCtx t.Reg) (args : List (Lin.Operand (Loc t.Reg)))
-    (code : List t.Instr) where
-  /-- generic syscall number -/
-  number : Nat
-  /-- first Lin operand carrying the syscall number -/
-  first : Lin.Operand (Loc t.Reg)
-  /-- remaining Lin argument operands -/
-  rest : List (Lin.Operand (Loc t.Reg))
-  /-- target-native syscall number -/
-  native : Nat
-  /-- emitted parallel-move instructions for `rest` -/
-  argCode : List t.Instr
-  /-- `args` begins with `first` followed by `rest` -/
-  argsEq : args = first :: rest
-  /-- `first` lowers to the immediate `number` -/
-  firstSrc : ctx.src first = .imm number
-  /-- `native` maps canonically to `number` -/
-  canonical : genericCanonical native = some number
-  /-- `number` fits in 32 bits -/
-  small : number < 2 ^ 32
-  /-- `rest` has the expected syscall arity -/
-  arity : linuxSyscallArity number = some rest.length
-  /-- `parallelMove` emits `argCode` for `rest` -/
-  moved : t.kit.parallelMove t.kit.temp (regMoves argRegs (rest.map ctx.src)) = .ok argCode
-  /-- `code` concatenates `argCode` and `numCode native` -/
-  codeEq : code = argCode ++ numCode native
-
-/-- The selection context, Lin argument operands, emitted setup code, and acceptance proof passed to
-`SetupFacts.accepts_split`. This holds both data and proof-only evidence. -/
-private structure SetupAcceptReq (t : SelTarget) where
-  /-- selection context for the enclosing function -/
-  ctx : SelCtx t.Reg
-  /-- Lin argument operands of the syscall -/
-  args : List (Lin.Operand (Loc t.Reg))
-  /-- emitted syscall setup instructions -/
-  code : List t.Instr
-  /-- `syscallSetup` accepted the lowered operands with `code` -/
-  selected : t.kit.syscallSetup ctx (args.map ctx.src) = .ok code
-
-/-- An accepted syscall setup unpacks into a named `SetupAccepted` witness. -/
-private theorem SetupFacts.accepts_split {t : SelTarget} {argRegs : List t.Reg} {numReg : t.Reg}
-    {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode)
-    (req : SetupAcceptReq t) :
-    Nonempty (SetupAccepted argRegs numCode req.ctx req.args req.code) := by
-  match facts.accepts req.ctx _ req.code req.selected with
+/-- The setup of a system call puts its number and arguments in their registers, changing only
+registers of the save order and scratch registers, via `SpotTransfer.run` between the argument
+registers and the operands' spots followed by the number. -/
+public theorem SetupFacts.runs {t : SelTarget} {argRegs : List t.Reg} {numReg : t.Reg}
+    {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode) :
+    t.SetupRunsFor (t.FixedTrapReady argRegs numReg) := by
+  intro ctx base state args code vals hwb selected body argsOk held
+  match facts.accepts ctx _ code selected with
   |
   ⟨number, _, native, argCode, hargs, hnative, arity, moved,
       codeEq⟩ =>
@@ -229,62 +184,54 @@ private theorem SetupFacts.accepts_split {t : SelTarget} {argRegs : List t.Reg} 
     |
     ⟨first, rest, argsEq, firstSrc, restEq⟩ =>
       subst restEq
-      exact
-        ⟨{ number, first, rest, native, argCode, argsEq, firstSrc, canonical, small,
-           arity := by simpa [List.length_map] using arity, moved, codeEq }⟩
-
-/-- The setup of a system call puts its number and arguments in their registers, changing only
-registers of the save order and scratch registers, via the parallel move of `parallelMove_runs`
-between the argument registers and the operands' spots followed by the number. -/
-public theorem SetupFacts.runs {t : SelTarget} {argRegs : List t.Reg} {numReg : t.Reg}
-    {numCode : Nat → List t.Instr} (facts : t.SetupFacts argRegs numReg numCode) :
-    t.SetupRunsFor (t.FixedTrapReady argRegs numReg) := by
-  intro ctx base state args code vals hwb selected body argsOk held
-  obtain ⟨acc⟩ := facts.accepts_split ⟨ctx, args, code, selected⟩
-  dsimp only at acc
-  rw [acc.codeEq]
-  rw [acc.argsEq] at argsOk held
-  simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at held
-  rw [acc.firstSrc] at held
-  simp only [srcValue, Option.bind_some] at held
-  cases hrestVals : (acc.rest.map ctx.src).mapM (t.srcValue state) with
-  | none => simp [hrestVals] at held
-  | some restVals =>
-    simp only [hrestVals, Option.bind_some, Option.some.injEq] at held
-    subst held
-    obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
-    simp only [List.length_map] at lengths
-    let rc : t.RegMovesCtx := ⟨ctx, base, state, argRegs, acc.rest, restVals, acc.argCode⟩
-    obtain ⟨moved', regOut⟩ :=
-      regMoves_run facts.moveLaws (c := rc)
-        { alloc := facts.alloc
-          hwb
-          body
-          nodup := facts.nodup
-          dstAlloc := fun r h => (facts.regsOk r h).1
-          argsOk := fun arg h => argsOk arg (List.mem_cons_of_mem _ h)
-          len := lengths
-          held := fun i hi hi' => by
-            have hitem := each i (by simpa using hi) hi'
-            simpa [rc, List.getElem_map] using hitem
-          hcode := acc.moved }
-    obtain ⟨regs, writes, which⟩ := regOut.writes
-    obtain ⟨next, runNum, numHeld⟩ := facts.number acc.native moved'
-    have hltNum : acc.number < 2 ^ t.wordBits := by
-      have h32 : acc.number < 2 ^ 32 := acc.small
-      rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
-    refine
-      ⟨next, regOut.straight.append runNum.straight,
-        ⟨_, restVals, acc.native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using acc.canonical,
-          numHeld, by simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using acc.arity, fun i h h' => ?_⟩,
-        regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp), fun r hr =>
-        ?_⟩
-    · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
-      exact regOut.regsHeld i h' h
-    · rcases List.mem_append.mp hr with hr | hr
-      · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
-      · cases List.mem_singleton.mp hr
-        exact .inl facts.numSaved
+      rw [codeEq]
+      rw [argsEq] at argsOk held
+      simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.pure_def, firstSrc,
+        srcValue, Option.bind_some] at held
+      obtain ⟨restVals, hrestVals, rfl⟩ :
+        ∃ restVals,
+          (rest.map ctx.src).mapM (t.srcValue state) = some restVals ∧
+            BitVec.ofNat t.wordBits number :: restVals = vals :=
+        by simpa [Option.bind_eq_some_iff] using held
+      obtain ⟨lengths, each⟩ := mapM_getElem hrestVals
+      simp only [List.length_map] at lengths
+      let tr : t.SpotTransfer :=
+        ⟨base, ctx.frame.stackBytes, state, argRegs.map Spot.reg, rest.map ctx.src, fun i =>
+          restVals.getD i 0, argCode⟩
+      obtain ⟨moved', regOut⟩ :=
+        SpotTransfer.run facts.moveLaws (tr := tr)
+          { body
+            nodup := nodup_regSpots facts.nodup
+            dstOk := DstSpotOk.of_allocs facts.alloc fun r hr => (facts.regsOk r hr).1
+            srcOk := fun i _ hs =>
+              SrcSpotOk.of_operands hwb facts.alloc
+                (fun a ha => argsOk a (List.mem_cons_of_mem _ ha)) i hs
+            held := fun i _ hs => by
+              simp only [tr, List.length_map, List.getElem_map] at hs ⊢
+              have hitem := each i (by simpa using hs) (by omega)
+              simpa only [List.getElem_map, List.getD_eq_getElem?_getD,
+                List.getElem?_eq_getElem (show i < restVals.length by omega),
+                Option.getD_some] using hitem
+            hcode := by
+              rw [← regMoves_eq_zipMoves]
+              exact moved }
+      obtain ⟨regs, writes, which⟩ := regOut.writes.of_regs
+      obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
+      have hltNum : number < 2 ^ t.wordBits := by
+        rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
+      refine
+        ⟨next, regOut.straight.append runNum.straight,
+          ⟨_, restVals, native, rfl, by simpa [Nat.mod_eq_of_lt hltNum] using canonical, numHeld, by
+            simpa [Nat.mod_eq_of_lt hltNum, ← lengths, List.length_map] using arity, fun i h h' =>
+            ?_⟩,
+          regs ++ [numReg], (writes.trans runNum.writes).mono (fun _ h => h) (by simp), fun r hr =>
+          (List.mem_append.mp hr).elim
+            (fun h => (which r h).imp_left fun h' => (facts.regsOk r h').2.1) fun h =>
+            .inl (by simpa [List.mem_singleton.mp h] using facts.numSaved)⟩
+      rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
+      have hheld := regOut.held i (by simpa [tr] using h') (by simpa [tr, lengths] using h)
+      simpa [tr, List.getElem_map, spotValue, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem h] using hheld
 
 /-! ## The prologue and the epilogue -/
 
@@ -329,6 +276,8 @@ the frame below it writable, every byte defined, and the frame pointer, the retu
 the registers to save, which are callee-saved, holding values. This is proof-only evidence. -/
 private structure EnterFrom {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat)
     (state : t.State) : Prop where
+  /-- frame word size matches target word size -/
+  hwb : frame.wordBytes = t.wordBytes
   /-- the stack pointer starts at `top` -/
   sp : t.regs state t.sp = some (BitVec.ofNat t.wordBits top)
   /-- the frame fits below `top` and `top` does not wrap -/
@@ -345,6 +294,49 @@ private structure EnterFrom {t : SelTarget} (code : t.FrameCode) (frame : Frame 
       r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved ∧ (t.regs state r).isSome
   /-- every saved register is callee-saved -/
   saved : ∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved
+
+/-- `frame.stackBytes` equals the body, saved registers, and 16-byte record. -/
+private theorem EnterFrom.stackSize {t : SelTarget} {code : t.FrameCode} {frame : Frame t.Reg}
+    {top : Nat} {state : t.State} (s : EnterFrom code frame top state) :
+    frame.stackBytes = frame.bodyBytes + t.wordBytes * frame.savedRegs.length + 16 := by
+  simp [Frame.stackBytes, Frame.rbpOffset, s.hwb]
+
+/-- A state at `top - size` (`size = 16` or `frame.stackBytes`) with entry regions and all bytes
+defined satisfies `InBody`. -/
+private theorem EnterFrom.inBodyAt {t : SelTarget} {code : t.FrameCode} {frame : Frame t.Reg}
+    {top : Nat} {entry s : t.State} (start : EnterFrom code frame top entry) :
+    ∀ {size : Nat},
+      (size = 16 ∨ size = frame.stackBytes) →
+        t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - size)) →
+        ((t.mem s).regions = (t.mem entry).regions ∧ ∀ a, t.undef s a = false) →
+        t.InBody (BitVec.ofNat t.wordBits (top - size)) size s := by
+  intro size hsize sp ⟨regions, defined⟩
+  have sizeEq := start.stackSize
+  have := frame.stackBytes_aligned
+  have := start.aligned
+  obtain ⟨fits, noWrap⟩ := start.fits
+  have hle : size ≤ frame.stackBytes := by rcases hsize with rfl | rfl <;> omega
+  have hmod : size % 16 = 0 := by rcases hsize with rfl | rfl <;> omega
+  have hnat := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - size) (by omega)
+  exact
+    ⟨sp, by omega, by
+      rw [hnat, (access_of_regions regions _ _).2]
+      exact writable_sub start.writable (by omega) (by omega), by omega, defined⟩
+
+/-- A straight run starting at `top - k` (`k = 16` or `frame.stackBytes`) stays within the frame. -/
+private theorem EnterFrom.straightIn {t : SelTarget} {code : t.FrameCode} {frame : Frame t.Reg}
+    {top : Nat} {entry : t.State} (start : EnterFrom code frame top entry) :
+    ∀ {instrs : List t.Instr} {s next : t.State} {k : Nat},
+      (k = 16 ∨ k = frame.stackBytes) →
+        t.Straight instrs s next →
+        t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - k)) →
+        t.RunsIn (top - frame.stackBytes) top instrs s next := by
+  intro instrs s next k hk run sp
+  have sizeEq := start.stackSize
+  obtain ⟨fits, noWrap⟩ := start.fits
+  have hle : k ≤ frame.stackBytes := by rcases hk with rfl | rfl <;> omega
+  have hnat := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - k) (by omega)
+  exact run.runsIn ⟨_, sp, by omega, by omega⟩
 
 /-- What a target's frame code does, as the proofs of `enter_runs` and `leave_runs` need it. This
 is proof-only evidence. -/
@@ -576,279 +568,172 @@ private structure Headed {t : SelTarget} (code : t.FrameCode) (frame : Frame t.R
             (frame.bodyBytes + t.wordBytes * (0 + j))) =
         t.regs entry frame.savedRegs[j]
 
-/-- Preconditions for `inBody_sub`. This is proof-only evidence. -/
-private structure SubBodyReq (t : SelTarget) (s entry : t.State) (top k size : Nat) : Prop where
-  /-- stack pointer sits at `top - k` -/
-  sp : t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - k))
-  /-- `top` fits in `t.wordBits` bits -/
-  lt : top < 2 ^ t.wordBits
-  /-- `top - k` is 16-byte aligned -/
-  aligned : (top - k) % 16 = 0
-  /-- memory regions match `entry` -/
-  regions : (t.mem s).regions = (t.mem entry).regions
-  /-- the `size` bytes starting at `top - k` are writable at entry -/
-  writable : (t.mem entry).writable (top - k) size = true
-  /-- the body fits below `top` -/
-  fit : top - k + size ≤ top
-  /-- no byte is undefined -/
-  defined : ∀ a, t.undef s a = false
-
-/-- A state whose stack pointer is at `top - k` satisfies `InBody`. -/
-private theorem inBody_sub {t : SelTarget} {s entry : t.State} {top k size : Nat}
-    (req : SubBodyReq t s entry top k size) : t.InBody (BitVec.ofNat t.wordBits (top - k)) size s :=
-  have h :=
-    ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - k)
-      (by
-        have := req.lt
-        omega)
-  ⟨req.sp, by
-    rw [h]
-    exact req.aligned, by
-    rw [h, (access_of_regions req.regions _ _).2]
-    exact req.writable, by
-    have := req.lt
-    have := req.fit
-    rw [h]
-    omega, req.defined⟩
-
-/-- Preconditions for lifting a `Straight` run at `top - k` into `RunsIn low top`. This is
+/-- Preconditions for one prologue push-and-save stage (`[fp, ra]` or `savedRegs`). This is
 proof-only evidence. -/
-private structure StraightRunsReq (t : SelTarget) (code : List t.Instr) (s next : t.State)
-    (low top k : Nat) : Prop where
-  /-- `code` runs straight from `s` to `next` -/
-  run : t.Straight code s next
-  /-- stack pointer at `s` sits at `top - k` -/
-  sp : t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - k))
-  /-- `top` fits in `t.wordBits` bits -/
-  lt : top < 2 ^ t.wordBits
-  /-- `top - k` is at least `low` -/
-  lo : low ≤ top - k
-  /-- `top - k` is at most `top` -/
-  hi : top - k ≤ top
+private structure EnterStepReq {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
+    (top : Nat) (entry state : t.State) (regs : List t.Reg) (offset size bytes : Nat) : Prop where
+  /-- stage ends at `top - 16` or `top - frame.stackBytes` -/
+  hsize : size = 16 ∨ size = frame.stackBytes
+  /-- starting `sp` lies at or below `top` -/
+  hbytes : top - size + bytes ≤ top
+  /-- saved slots fit within the pushed slice -/
+  hfit : offset + t.wordBytes * regs.length ≤ size
+  /-- `state` starts with `sp = top - size + bytes` -/
+  sp : t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - size + bytes))
+  /-- `state` preserves entry regions and has all bytes defined -/
+  stateOk : (t.mem state).regions = (t.mem entry).regions ∧ ∀ a, t.undef state a = false
+  /-- every register to save belongs to `fp :: ra :: frame.savedRegs` and holds its entry value -/
+  regsIn : ∀ r ∈ regs, r ∈ t.fp :: code.ra :: frame.savedRegs ∧ t.regs state r = t.regs entry r
 
-/-- A `Straight` run at `top - k` lifts into `RunsIn low top`. -/
-private theorem straight_runsIn {t : SelTarget} {code : List t.Instr} {s next : t.State}
-    {low top k : Nat} (req : StraightRunsReq t code s next low top k) :
-    t.RunsIn low top code s next :=
-  have h :=
-    ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - k)
-      (by
-        have := req.lt
-        omega)
-  req.run.runsIn
-    ⟨_, req.sp, by
-      rw [h]
-      exact req.lo, by
-      rw [h]
-      exact req.hi⟩
-
-/-- Outcome of the first half of the prologue, which pushes the 16-byte record, saves `fp` and
-`ra`, sets `fp`, and moves `sp` down to the body. This is proof-only evidence. -/
-private structure EnterRecordOut {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
-    (top : Nat) (entry moved : t.State) : Prop where
-  /-- the first four pieces of `enter` run within `[top - frame.stackBytes, top]` -/
+/-- Outcome of one prologue push-and-save stage. This is proof-only evidence. -/
+private structure EnterStepOut {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
+    (top : Nat) (entry state : t.State) (regs : List t.Reg) (offset size bytes : Nat)
+    (next : t.State) : Prop where
+  /-- pushing `bytes` and saving `regs` runs within `[top - frame.stackBytes, top]` -/
   runs :
     t.RunsIn (top - frame.stackBytes) top
-      (code.moveSp true 16 ++
-        ([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.store r (0 + t.wordBytes * i)) ++
-        code.setFp ++
-        code.moveSp true (frame.bodyBytes + t.wordBytes * frame.savedRegs.length))
-      entry moved
-  /-- the stack pointer now sits at the bottom of the frame -/
-  sp : t.regs moved t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes))
-  /-- the frame pointer holds a defined value -/
-  fp : (t.regs moved t.fp).isSome
-  /-- only `sp`, `fp`, frame scratch, and words inside the 16-byte record were written -/
+      (code.moveSp true bytes ++
+        (regs.zipIdx.flatMap fun (r, i) => code.store r (offset + t.wordBytes * i)))
+      state next
+  /-- the stack pointer now sits at `top - size` -/
+  sp : t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - size))
+  /-- only `sp`, frame scratch, and words in the saved slice were written -/
   writes :
-    ∃ recordWords,
-      t.Writes (t.sp :: t.fp :: code.scratch) recordWords entry moved ∧
-        ∀ w ∈ recordWords, top - 16 ≤ w ∧ w + t.wordBytes ≤ top
-  /-- the 16-byte record holds `fp` and `ra` from `entry` -/
-  record :
-    ∀ j (h : j < [t.fp, code.ra].length),
-      loadWord t.wordBits (t.mem moved) t.wordBytes
-          ((BitVec.ofNat t.wordBits (top - 16)).toNat + (0 + t.wordBytes * (0 + j))) =
-        t.regs entry [t.fp, code.ra][j]
+    ∃ words,
+      t.Writes (t.sp :: code.scratch) words state next ∧
+        ∀ w ∈ words,
+          top - size + offset ≤ w ∧
+            w + t.wordBytes ≤ top - size + offset + t.wordBytes * regs.length
+  /-- each saved slot holds its register's entry value -/
+  values :
+    ∀ j (h : j < regs.length),
+      loadWord t.wordBits (t.mem next) t.wordBytes
+          ((BitVec.ofNat t.wordBits (top - size)).toNat + (offset + t.wordBytes * (0 + j))) =
+        t.regs entry regs[j]
 
-/-- Combined register-and-word writes of the first four prologue steps normalize to
-`t.sp :: t.fp :: code.scratch` and `recordWords`. -/
-private theorem enter_record_writes {t : SelTarget} {code : t.FrameCode} {entry moved : t.State}
-    {recordWords : List Nat}
-    (w :
-      t.Writes (((t.sp :: code.scratch) ++ code.scratch) ++ [t.fp] ++ (t.sp :: code.scratch))
-        ((([] ++ recordWords) ++ []) ++ []) entry moved) :
-    t.Writes (t.sp :: t.fp :: code.scratch) recordWords entry moved :=
-  w.mono
-    (fun r hr => by
-      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
-      by_cases hsp : r = t.sp
-      · exact .inl hsp
-      by_cases hfp : r = t.fp
-      · exact .inr (.inl hfp)
-      exact .inr (.inr (by simpa [hsp, hfp] using hr)))
-    (by simp)
-
-/-- Parameters of a frame-entry run. This is data. -/
-private structure FrameEnterCtx (t : SelTarget) where
-  /-- frame layout of the function -/
-  frame : Frame t.Reg
-  /-- caller stack top address -/
-  top : Nat
-  /-- entry machine state -/
-  entry : t.State
-
-/-- The first half of the prologue pushes the record, saves `fp` and `ra`, sets `fp`, and
-allocates the body. -/
-private theorem enter_record {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
-    {c : FrameEnterCtx t} (hwb : c.frame.wordBytes = t.wordBytes)
-    (start : EnterFrom code c.frame c.top c.entry) :
-    ∃ moved, EnterRecordOut code c.frame c.top c.entry moved := by
-  have size :
-    c.frame.stackBytes = c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length + 16 := by
-    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
-  have := c.frame.stackBytes_aligned
-  have := start.aligned
-  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
-  have h2w : 0 + t.wordBytes * (0 + 2) ≤ 16 := by omega
+/-- One prologue stage moves `sp` down by `bytes` and stores `regs` to consecutive slots at
+`offset`. -/
+private theorem enter_step {t : SelTarget} {code : t.FrameCode} (facts : code.Facts) :
+    ∀ {frame top entry state regs offset size bytes},
+      EnterFrom code frame top entry →
+        EnterStepReq code frame top entry state regs offset size bytes →
+        ∃ next, EnterStepOut code frame top entry state regs offset size bytes next := by
+  intro frame top entry state regs offset size bytes start req
   obtain ⟨fits, noWrap⟩ := start.fits
-  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := c.top - 16) (by omega)
-  have keep := fun r h => facts.kept r (start.held r h).1
+  have := start.stackSize
+  have := req.hbytes
+  have hle : size ≤ frame.stackBytes := by rcases req.hsize with rfl | rfl <;> omega
+  have baseNat := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - size) (by omega)
   obtain ⟨pushed, hp⟩ :=
-    facts.moveSp true (c.top - 16) 16 c.entry (by omega)
-      (by simpa [show c.top - 16 + 16 = c.top by omega] using start.sp)
+    facts.moveSp true (top - size) bytes state (by omega) (by simpa using req.sp)
   have spPushed := hp.2.2
   simp only [↓reduceIte] at spPushed
-  obtain ⟨recorded, recOut⟩ :=
-    facts.saves (size := 16) (offset := 0) c.entry [t.fp, code.ra] 0 pushed
-      (inBody_sub
-        ⟨spPushed, noWrap, by omega, hp.2.1.regions,
-          writable_sub start.writable (by omega) (by omega), by omega,
-          hp.2.1.defined start.defined⟩)
-      (by simpa using h2w) (fun r h => start.held r (List.subset_append_left _ _ h)) fun r h =>
-      hp.2.1.regs r (by simp [keep r (List.subset_append_left _ _ h)])
-  obtain ⟨recordWords, recordWrites, recordWithin⟩ := recOut.writes
-  have spRecorded := recOut.straight.sp.trans spPushed
-  obtain ⟨set, setFp, fpSet⟩ := facts.setFp recorded _ spRecorded
-  obtain ⟨moved, hm⟩ :=
-    facts.moveSp true (c.top - c.frame.stackBytes)
-      (c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length) set (by omega)
-      (by
-        simp only [↓reduceIte,
-          show
-              c.top - c.frame.stackBytes +
-                  (c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length) =
-                c.top - 16
-              by omega]
-        exact setFp.straight.sp.trans spRecorded)
-  have spMoved := hm.2.2
-  simp only [↓reduceIte] at spMoved
-  have toMoved := ((hp.2.1.trans recordWrites).trans setFp.writes).trans hm.2.1
-  have h16 : c.top - c.frame.stackBytes ≤ c.top - 16 := by omega
+  obtain ⟨next, saveOut⟩ :=
+    facts.saves (size := size) (offset := offset) entry regs 0 pushed
+      (start.inBodyAt req.hsize spPushed
+        ⟨hp.2.1.regions.trans req.stateOk.1, hp.2.1.defined req.stateOk.2⟩)
+      (by simpa using req.hfit) (fun r h => start.held r (req.regsIn r h).1) fun r h =>
+      (hp.2.1.regs r (by simp [facts.kept r (start.held r (req.regsIn r h).1).1])).trans
+        (req.regsIn r h).2
+  obtain ⟨words, saveWrites, within⟩ := saveOut.writes
   refine
-    ⟨moved, ?_, spMoved, hm.2.1.defRegs _ fpSet,
-      ⟨recordWords, enter_record_writes toMoved, fun w hw => by
-        have := recordWithin w hw
-        simp only [record, List.length_cons, List.length_nil] at this
-        omega⟩,
-      fun j h => by
-      rw [← recOut.values j h]
-      exact loadWord_kept (c := ⟨_, _, recorded, moved⟩) (setFp.writes.trans hm.2.1) (by simp)⟩
-  exact
-    (((hp.1.widen h16 (by omega)).append
-              (straight_runsIn ⟨recOut.straight, spPushed, noWrap, h16, Nat.sub_le _ _⟩)).append
-          (straight_runsIn ⟨setFp.straight, spRecorded, noWrap, h16, Nat.sub_le _ _⟩)).append
-      (hm.1.widen (Nat.le_refl _) (by omega))
-
-/-- The head of the prologue runs within the frame and establishes `Headed`. It moves `sp` down
-to the record, saves the frame pointer and `ra` there, sets the frame pointer, moves `sp` down to
-the body, and saves the callee-saved registers. -/
-private theorem enter_core {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
-    {c : FrameEnterCtx t} (hwb : c.frame.wordBytes = t.wordBytes)
-    (start : EnterFrom code c.frame c.top c.entry) :
-    ∃ headed,
-      t.RunsIn (c.top - c.frame.stackBytes) c.top (t.kit.enter c.frame) c.entry headed ∧
-        Headed code c.frame c.top c.entry headed := by
-  have size :
-    c.frame.stackBytes = c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length + 16 := by
-    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
-  have := c.frame.stackBytes_aligned
-  have := start.aligned
-  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
-  obtain ⟨fits, noWrap⟩ := start.fits
-  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := c.top - 16) (by omega)
-  have low :=
-    ofNat_toNat_of_lt (wordBits := t.wordBits) (n := c.top - c.frame.stackBytes) (by omega)
-  have keep := fun r h => facts.kept r (start.held r h).1
-  obtain ⟨moved, rec⟩ := facts.enter_record hwb start
-  obtain ⟨recordWords, toMoved, recordWithin⟩ := rec.writes
-  obtain ⟨headed, saveOut⟩ :=
-    facts.saves (size := c.frame.stackBytes) (offset := c.frame.bodyBytes) c.entry c.frame.savedRegs
-      0 moved
-      (inBody_sub
-        ⟨rec.sp, noWrap, by omega, toMoved.regions, start.writable, by omega,
-          toMoved.defined start.defined⟩)
-      (by
-        simp only [Nat.zero_add]
-        omega)
-      (fun r h => start.held r (by simp [h])) fun r h =>
-      toMoved.regs r (by simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
-  obtain ⟨words, savesWrites, within⟩ := saveOut.writes
-  refine
-    ⟨headed, ?_,
-      ⟨recordWords ++ words,
-        (toMoved.trans savesWrites).mono
+    ⟨next,
+      (hp.1.widen (by omega) req.hbytes).append
+        (start.straightIn req.hsize saveOut.straight spPushed),
+      saveOut.straight.sp.trans spPushed,
+      ⟨words,
+        (hp.2.1.trans saveWrites).mono
           (fun r hr => by
             simp only [List.mem_append, List.mem_cons] at hr ⊢
-            rcases hr with h | h
-            · exact h
-            · exact .inr (.inr h))
-          (fun _ h => h),
-        fun w hw => ?_⟩,
-      saveOut.straight.sp.trans rec.sp, savesWrites.defRegs _ rec.fp, fun j h => ?_, saveOut.values⟩
-  · rw [facts.enter c.frame hwb]
-    exact
-      rec.runs.append
-        (straight_runsIn ⟨saveOut.straight, rec.sp, noWrap, Nat.le_refl _, Nat.sub_le _ _⟩)
-  · rcases List.mem_append.mp hw with hw | hw
-    · have := recordWithin w hw
-      omega
-    · have := within w hw
-      rw [low] at this
-      simp only [Nat.zero_add] at this
-      omega
-  · rw [← rec.record j h]
-    exact
-      loadWord_kept (c := ⟨code.scratch, words, moved, headed⟩) savesWrites fun w hw => by
+            rcases hr with (rfl | h) | h <;> simp [*])
+          (by simp),
+        fun w hw => by
         have := within w hw
-        rw [low] at this
-        rw [record]
-        simp only [Nat.zero_add, List.length_cons, List.length_nil] at h this ⊢
-        have hle : t.wordBytes * j + t.wordBytes ≤ t.wordBytes * 2 := by
-          rw [← Nat.mul_add_one]
-          exact Nat.mul_le_mul_left t.wordBytes (by omega)
-        omega
+        simp only [baseNat, Nat.zero_add, Nat.mul_zero, Nat.add_zero] at this
+        omega⟩,
+      saveOut.values⟩
 
-/-- Preconditions for `held_of`. This is proof-only evidence. -/
-private structure HeldOfReq {t : SelTarget} (frame : Frame t.Reg) (state : t.State) : Prop where
-  /-- a return address is stored at `state` -/
-  retAt : ∃ retAddr, t.retAt state retAddr
-  /-- every kept register holds a defined value -/
-  kept : ∀ r ∈ t.keptRegs, (t.regs state r).isSome
-  /-- every saved register is callee-saved -/
-  saved : ∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved
+/-- The head of the prologue runs within the frame and establishes `Headed`. It pushes the 16-byte
+record and saves `fp` and `ra`, sets `fp`, and pushes the body and saves the callee-saved
+registers. -/
+private theorem enter_core {t : SelTarget} {code : t.FrameCode} (facts : code.Facts) :
+    ∀ {frame : Frame t.Reg} {top : Nat} {entry : t.State},
+      EnterFrom code frame top entry →
+        ∃ headed,
+          t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed ∧
+            Headed code frame top entry headed := by
+  intro frame top entry start
+  have size := start.stackSize
+  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
+  obtain ⟨fits, noWrap⟩ := start.fits
+  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - 16) (by omega)
+  have h16 : top - 16 + 16 = top := by omega
+  have hsp :
+    top - frame.stackBytes + (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) =
+      top - 16 := by
+    omega
+  obtain ⟨recorded, recOut⟩ :=
+    facts.enter_step (regs := [t.fp, code.ra]) (offset := 0) (size := 16) (bytes := 16) start
+      ⟨.inl rfl, by omega, by simpa using Nat.mul_le_mul_right 2 hwb8, by
+        simpa [h16] using start.sp, ⟨rfl, start.defined⟩, fun r h =>
+        ⟨List.subset_append_left _ _ h, rfl⟩⟩
+  obtain ⟨recWords, recWrites, recWithin⟩ := recOut.writes
+  obtain ⟨set, setFp, fpSet⟩ := facts.setFp recorded _ recOut.sp
+  have toSet := recWrites.trans setFp.writes
+  obtain ⟨headed, saveOut⟩ :=
+    facts.enter_step (regs := frame.savedRegs) (offset := frame.bodyBytes) (size :=
+      frame.stackBytes) (bytes := frame.bodyBytes + t.wordBytes * frame.savedRegs.length) start
+      ⟨.inr rfl, by omega, by omega, by simpa [hsp] using setFp.straight.sp.trans recOut.sp,
+        ⟨toSet.regions, toSet.defined start.defined⟩, fun r h =>
+        ⟨by simp [h],
+          toSet.regs r
+            (by
+              simp [facts.kept r (start.held r (by simp [h])).1,
+                (facts.callee r (start.saved r h)).1])⟩⟩
+  obtain ⟨saveWords, saveWrites, saveWithin⟩ := saveOut.writes
+  refine
+    ⟨headed, by
+      rw [facts.enter frame start.hwb, List.append_assoc]
+      exact
+        (recOut.runs.append (start.straightIn (.inl rfl) setFp.straight recOut.sp)).append
+          saveOut.runs,
+      ⟨recWords ++ saveWords,
+        (toSet.trans saveWrites).mono
+          (fun r hr => by
+            simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
+            rcases hr with ((rfl | h) | rfl) | (rfl | h) <;> simp [*])
+          (by simp),
+        fun w hw => by
+        rcases List.mem_append.mp hw with hw | hw
+        · have := recWithin w hw
+          simp only [List.length_cons, List.length_nil] at this
+          omega
+        · have := saveWithin w hw
+          omega⟩,
+      saveOut.sp, saveWrites.defRegs _ fpSet, fun j h => ?_, saveOut.values⟩
+  rw [← recOut.values j h]
+  exact
+    loadWord_kept (c := ⟨_, _, recorded, headed⟩) (setFp.writes.trans saveWrites) fun w hw => by
+      have := saveWithin w (by simpa using hw)
+      simp only [record, Nat.zero_add, List.length_cons, List.length_nil] at h ⊢
+      have hle := Nat.mul_le_mul_left t.wordBytes (show j + 1 ≤ 2 by omega)
+      rw [Nat.mul_add_one] at hle
+      omega
 
-/-- The frame pointer, `ra` and the registers to save, from the hypotheses of `enter_runs`, are
-registers the frame code saves, and they hold values. -/
-private theorem held_of {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
-    {frame : Frame t.Reg} {state : t.State} (req : HeldOfReq frame state) :
-    ∀ r ∈ t.fp :: code.ra :: frame.savedRegs,
-      r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved ∧ (t.regs state r).isSome := by
-  obtain ⟨retAddr, retAt⟩ := req.retAt
+/-- Entry hypotheses for `fp`, `ra`, and `savedRegs` yield the `EnterFrom.held` invariant. -/
+private theorem held_of {t : SelTarget} {code : t.FrameCode} (facts : code.Facts) :
+    ∀ {frame : Frame t.Reg} {state : t.State} {retAddr : BitVec t.wordBits},
+      t.retAt state retAddr →
+        (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
+        (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) →
+        ∀ r ∈ t.fp :: code.ra :: frame.savedRegs,
+          r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved ∧ (t.regs state r).isSome := by
+  intro frame state retAddr retAt kept saved
   simp only [List.mem_cons]
   rintro r (rfl | rfl | h)
-  · exact ⟨.inl rfl, req.kept _ (List.mem_cons_self ..)⟩
+  · exact ⟨.inl rfl, kept _ (List.mem_cons_self ..)⟩
   · simp [facts.retAt _ _ retAt]
-  · exact ⟨.inr (.inr (req.saved r h)), req.kept r (List.mem_cons_of_mem _ (req.saved r h))⟩
+  · exact ⟨.inr (.inr (saved r h)), kept r (List.mem_cons_of_mem _ (saved r h))⟩
 
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top of
 the frame, and changes no register but `sp`, the frame pointer and scratch registers: `enter_core`
@@ -858,9 +743,8 @@ public theorem enter_runs {t : SelTarget} {code : t.FrameCode} (facts : code.Fac
   intro frame state top retAddr hwb sp retAt noWrap fits aligned writable defined kept saved
   rw [facts.retBytes, Nat.sub_zero] at sp
   obtain ⟨next, run, head⟩ :=
-    facts.enter_core (c := ⟨frame, top, state⟩) hwb
-      ⟨sp, ⟨fits, noWrap⟩, aligned, writable, defined,
-        facts.held_of ⟨⟨retAddr, retAt⟩, kept, saved⟩, saved⟩
+    facts.enter_core
+      ⟨hwb, sp, ⟨fits, noWrap⟩, aligned, writable, defined, facts.held_of retAt kept saved, saved⟩
   obtain ⟨words, writes, within⟩ := head.writes
   refine
     ⟨next, run, head.sp, head.fp, fun r notSp notFp notScratch => writes.regs r ?_, writes.defRegs,
@@ -869,230 +753,109 @@ public theorem enter_runs {t : SelTarget} {code : t.FrameCode} (facts : code.Fac
   · simp only [List.mem_cons, not_or]
     exact ⟨notSp, notFp, fun h => notScratch (facts.scratch r h)⟩
   · have := within w hw
-    dsimp only at this
     have := (dataOffset_le frame).2
     simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at outside
     omega
 
-/-- Parameters for running the epilogue from `state` after `enter_core` produced `headed`. This
-is data. -/
-private structure LeaveCtx (t : SelTarget) where
-  /-- frame layout of the function -/
-  frame : Frame t.Reg
-  /-- caller stack top address -/
-  top : Nat
-  /-- entry machine state -/
-  entry : t.State
-  /-- machine state after `enter_core` -/
-  headed : t.State
-  /-- machine state before the epilogue -/
-  state : t.State
-
-/-- Preconditions shared by `leave_word_eq`, `leave_body`, and `leave_record`. This is proof-only
-evidence. -/
-private structure LeaveReq {t : SelTarget} (code : t.FrameCode) (c : LeaveCtx t) : Prop where
-  /-- frame word size matches target word size -/
-  hwb : c.frame.wordBytes = t.wordBytes
-  /-- entry preconditions hold -/
-  start : EnterFrom code c.frame c.top c.entry
-  /-- `c.headed` satisfies `Headed` -/
-  head : Headed code c.frame c.top c.entry c.headed
-  /-- stack pointer at `c.state` sits at the bottom of the frame -/
-  spState : t.regs c.state t.sp = some (BitVec.ofNat t.wordBits (c.top - c.frame.stackBytes))
-  /-- saved-area bytes in `c.state` match `c.headed` -/
-  area :
-    ∀ a,
-      inRange (c.top - c.frame.stackBytes + c.frame.bodyBytes)
-            (c.frame.stackBytes - c.frame.bodyBytes) a =
-          true →
-        (t.mem c.state).bytes a = (t.mem c.headed).bytes a
-  /-- memory regions in `c.state` match `c.entry` -/
-  regions : (t.mem c.state).regions = (t.mem c.entry).regions
-  /-- no byte is undefined in `c.state` -/
-  stateDefined : ∀ a, t.undef c.state a = false
-
-/-- Evidence that a `t.wordBytes`-byte word at address `a` lies inside the saved area of `frame`
-below `top`. This is proof-only evidence. -/
-private structure SavedWordIn {t : SelTarget} (frame : Frame t.Reg) (top a : Nat) : Prop where
-  /-- `a` starts at or above the saved area -/
-  lo : top - frame.stackBytes + frame.bodyBytes ≤ a
-  /-- the word at `a` stays below `top` -/
-  hi : a + t.wordBytes ≤ top
-
-/-- Each word of the saved area in `c.state` reads as it did at the end of `enter_core`. -/
-private theorem leave_word_eq {t : SelTarget} {code : t.FrameCode} {c : LeaveCtx t}
-    (req : LeaveReq code c) {a : Nat} (inSaved : SavedWordIn c.frame c.top a) :
-    loadWord t.wordBits (t.mem c.state) t.wordBytes a =
-      loadWord t.wordBits (t.mem c.headed) t.wordBytes a := by
-  obtain ⟨_, headWrites, -⟩ := req.head.writes
-  have hlo := inSaved.lo
-  have hhi := inSaved.hi
+/-- Each word of the saved area in `state` reads as it did at the end of `enter_core`. -/
+private theorem leave_word_eq {t : SelTarget} {code : t.FrameCode} {frame : Frame t.Reg} {top : Nat}
+    {entry headed state : t.State} (head : Headed code frame top entry headed) :
+    ∀ {a : Nat},
+      (t.mem state).regions = (t.mem entry).regions →
+        (∀ b,
+          inRange (top - frame.stackBytes + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes)
+                b =
+              true →
+            (t.mem state).bytes b = (t.mem headed).bytes b) →
+        (top - frame.stackBytes + frame.bodyBytes ≤ a ∧ a + t.wordBytes ≤ top) →
+        loadWord t.wordBits (t.mem state) t.wordBytes a =
+          loadWord t.wordBits (t.mem headed) t.wordBytes a := by
+  intro a regions area inSaved
+  obtain ⟨_, headWrites, -⟩ := head.writes
   exact
-    loadWord_congr_w (req.regions.trans headWrites.regions.symm) fun _ _ =>
-      req.area _
+    loadWord_congr_w (regions.trans headWrites.regions.symm) fun _ _ =>
+      area _
         (by
           simp only [inRange, Bool.and_eq_true, decide_eq_true_eq]
           omega)
 
-/-- Outcome of the first half of the epilogue, which restores the saved registers and moves `sp`
-up to the 16-byte frame record. This is proof-only evidence. -/
-private structure LeaveBodyOut {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
-    (top : Nat) (entry state moved : t.State) : Prop where
-  /-- restoring saved registers and deallocating the body runs within the frame -/
+/-- Preconditions for one epilogue restore-and-pop stage (`savedRegs` or `[fp, ra]`). This is
+proof-only evidence. -/
+private structure LeaveStepReq {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
+    (top : Nat) (entry state : t.State) (regs : List t.Reg) (offset size bytes : Nat) : Prop where
+  /-- stage starts at `top - 16` or `top - frame.stackBytes` -/
+  hsize : size = 16 ∨ size = frame.stackBytes
+  /-- popping `bytes` stays at or below `top` -/
+  hbytes : top - size + bytes ≤ top
+  /-- `state` is in the body of the active frame slice -/
+  body : t.InBody (BitVec.ofNat t.wordBits (top - size)) size state
+  /-- every register to restore belongs to `fp :: ra :: frame.savedRegs` -/
+  regsIn : ∀ r ∈ regs, r ∈ t.fp :: code.ra :: frame.savedRegs
+  /-- each slot holds its register's entry value -/
+  slots :
+    ∀ j (h : j < regs.length),
+      t.spotValue state (.slot (offset + t.wordBytes * (0 + j))) = t.regs entry regs[j]
+
+/-- Outcome of one epilogue restore-and-pop stage. This is proof-only evidence. -/
+private structure LeaveStepOut {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
+    (top : Nat) (entry state : t.State) (regs : List t.Reg) (offset size bytes : Nat)
+    (next : t.State) : Prop where
+  /-- restoring `regs` and popping `bytes` runs within `[top - frame.stackBytes, top]` -/
   runs :
     t.RunsIn (top - frame.stackBytes) top
-      ((frame.savedRegs.zipIdx.flatMap fun (r, i) =>
-          code.load r (frame.bodyBytes + t.wordBytes * i)) ++
-        code.moveSp false (frame.bodyBytes + t.wordBytes * frame.savedRegs.length))
-      state moved
-  /-- the stack pointer now sits at the 16-byte frame record -/
-  sp : t.regs moved t.sp = some (BitVec.ofNat t.wordBits (top - 16))
-  /-- only saved registers, `sp`, and frame scratch were written, and no memory -/
-  writes : t.Writes ((frame.savedRegs ++ code.scratch) ++ (t.sp :: code.scratch)) [] state moved
-  /-- every saved register holds its entry value -/
-  restored : ∀ r ∈ frame.savedRegs, t.regs moved r = t.regs entry r
+      ((regs.zipIdx.flatMap fun (r, i) => code.load r (offset + t.wordBytes * i)) ++
+        code.moveSp false bytes)
+      state next
+  /-- the stack pointer moved up by `bytes` -/
+  sp : t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - size + bytes))
+  /-- only `regs`, `sp`, and frame scratch were written, and no memory -/
+  writes : t.Writes ((regs ++ code.scratch) ++ (t.sp :: code.scratch)) [] state next
+  /-- every restored register holds its entry value -/
+  restored : ∀ r ∈ regs, t.regs next r = t.regs entry r
 
-/-- The first half of the epilogue restores the saved registers and moves `sp` up to the 16-byte
-frame record. -/
-private theorem leave_body {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
-    {c : LeaveCtx t} (req : LeaveReq code c) :
-    ∃ moved, LeaveBodyOut code c.frame c.top c.entry c.state moved := by
-  obtain ⟨fits, noWrap⟩ := req.start.fits
-  have size :
-    c.frame.stackBytes = c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length + 16 := by
-    simp [Frame.stackBytes, Frame.rbpOffset, req.hwb]
-  have := c.frame.stackBytes_aligned
-  have := req.start.aligned
-  have low :=
-    ofNat_toNat_of_lt (wordBits := t.wordBits) (n := c.top - c.frame.stackBytes) (by omega)
-  have body :=
-    inBody_sub
-      ⟨req.spState, noWrap, by omega, req.regions, req.start.writable, by omega, req.stateDefined⟩
+/-- One epilogue stage restores `regs` from consecutive slots at `offset` and moves `sp` up by
+`bytes`. -/
+private theorem leave_step {t : SelTarget} {code : t.FrameCode} (facts : code.Facts) :
+    ∀ {frame top entry state regs offset size bytes},
+      EnterFrom code frame top entry →
+        LeaveStepReq code frame top entry state regs offset size bytes →
+        ∃ next, LeaveStepOut code frame top entry state regs offset size bytes next := by
+  intro frame top entry state regs offset size bytes start req
+  obtain ⟨fits, noWrap⟩ := start.fits
+  have := start.stackSize
+  have := req.hbytes
+  have hle : size ≤ frame.stackBytes := by rcases req.hsize with rfl | rfl <;> omega
   obtain ⟨restored, restores, restoredHeld⟩ :=
-    facts.restores (offset := c.frame.bodyBytes) c.entry c.frame.savedRegs 0 c.state body
-      (fun r h => req.start.held r (by simp [h])) fun j h => by
-      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * c.frame.savedRegs.length := by
-        rw [← Nat.mul_add_one]
-        exact Nat.mul_le_mul_left t.wordBytes (by omega)
-      rw [spotValue_slot_at
-          ⟨req.spState, req.stateDefined, by
-            rw [low]
-            omega⟩,
-        leave_word_eq req
-          ⟨by
-            rw [low]
-            omega, by
-            rw [low]
-            omega⟩]
-      exact req.head.saved j h
-  obtain ⟨moved, hm⟩ :=
-    facts.moveSp false (c.top - c.frame.stackBytes)
-      (c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length) restored (by omega)
-      (by simpa using restores.straight.sp.trans req.spState)
-  have move := hm.1
-  have moveWrites := hm.2.1
-  have spMoved := hm.2.2
-  simp only [Bool.false_eq_true, ↓reduceIte,
-    show
-        c.top - c.frame.stackBytes + (c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length) =
-          c.top - 16
-        by omega] at spMoved move
+    facts.restores (offset := offset) entry regs 0 state req.body
+      (fun r h => start.held r (req.regsIn r h)) req.slots
+  obtain ⟨next, hm⟩ :=
+    facts.moveSp false (top - size) bytes restored (by omega)
+      (by simpa using restores.straight.sp.trans req.body.sp)
+  have spNext := hm.2.2
+  simp only [Bool.false_eq_true, ↓reduceIte] at spNext
   refine
-    ⟨moved,
-      (straight_runsIn
-            ⟨restores.straight, req.spState, noWrap, Nat.le_refl _, Nat.sub_le _ _⟩).append
-        (move.widen (Nat.le_refl _) (by omega)),
-      spMoved, restores.writes.trans moveWrites, fun r hs => ?_⟩
-  rw [moveWrites.regs r (by simp [facts.kept r (req.start.held r (by simp [hs])).1]),
-    restoredHeld r hs]
+    ⟨next,
+      (start.straightIn req.hsize restores.straight req.body.sp).append
+        (hm.1.widen (by omega) req.hbytes),
+      spNext, restores.writes.trans hm.2.1, fun r hr => ?_⟩
+  rw [hm.2.1.regs r (by simp [facts.kept r (start.held r (req.regsIn r hr)).1]), restoredHeld r hr]
 
-/-- Outcome of the second half of the epilogue, which restores `fp` and `ra` from the 16-byte
-frame record and moves `sp` past it back to `top`. This is proof-only evidence. -/
-private structure LeaveRecordOut {t : SelTarget} (code : t.FrameCode) (frame : Frame t.Reg)
-    (top : Nat) (entry moved final : t.State) : Prop where
-  /-- popping the record and moving `sp` to `top` runs within the frame -/
-  runs :
-    t.RunsIn (top - frame.stackBytes) top
-      (([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.load r (0 + t.wordBytes * i)) ++
-        code.moveSp false 16)
-      moved final
-  /-- the stack pointer is back at `top` -/
-  sp : t.regs final t.sp = some (BitVec.ofNat t.wordBits top)
-  /-- only `fp`, `ra`, `sp`, and frame scratch were written, and no memory -/
-  writes : t.Writes (([t.fp, code.ra] ++ code.scratch) ++ (t.sp :: code.scratch)) [] moved final
-  /-- `fp` and `ra` hold their entry values -/
-  popped : ∀ r ∈ [t.fp, code.ra], t.regs final r = t.regs entry r
-
-/-- Parameters for the second half of the epilogue after `leave_body` reaches `moved`. This is
-data. -/
-private structure LeaveRecCtx (t : SelTarget) where
-  /-- base epilogue context -/
-  base : LeaveCtx t
-  /-- machine state after `leave_body` -/
-  moved : t.State
-
-/-- Preconditions for `leave_record`. This is proof-only evidence. -/
-private structure LeaveRecReq {t : SelTarget} (code : t.FrameCode) (r : LeaveRecCtx t) : Prop where
-  /-- base epilogue preconditions hold -/
-  req : LeaveReq code r.base
-  /-- `leave_body` completed to `r.moved` -/
-  bodyOut : LeaveBodyOut code r.base.frame r.base.top r.base.entry r.base.state r.moved
-
-/-- The second half of the epilogue restores `fp` and `ra` from the 16-byte frame record and pops
-16 bytes. -/
-private theorem leave_record {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
-    {r : LeaveRecCtx t} (rr : LeaveRecReq code r) :
-    ∃ final, LeaveRecordOut code r.base.frame r.base.top r.base.entry r.moved final := by
-  rcases r with ⟨c, moved⟩
-  rcases rr with ⟨req, bodyOut⟩
-  dsimp only at req bodyOut ⊢
-  obtain ⟨fits, noWrap⟩ := req.start.fits
-  have size :
-    c.frame.stackBytes = c.frame.bodyBytes + t.wordBytes * c.frame.savedRegs.length + 16 := by
-    simp [Frame.stackBytes, Frame.rbpOffset, req.hwb]
-  have := c.frame.stackBytes_aligned
-  have := req.start.aligned
-  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := c.top - 16) (by omega)
-  have bodyMoved :=
-    inBody_sub (size := 16)
-      ⟨bodyOut.sp, noWrap, by omega, bodyOut.writes.regions.trans req.regions,
-        writable_sub req.start.writable (by omega) (by omega), by omega,
-        bodyOut.writes.defined req.stateDefined⟩
-  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
-  obtain ⟨popped, pop, poppedHeld⟩ :=
-    facts.restores (offset := 0) c.entry [t.fp, code.ra] 0 moved bodyMoved
-      (fun r h => req.start.held r (List.subset_append_left _ _ h)) fun j h => by
-      simp only [List.length_cons, List.length_nil] at h
-      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * 2 := by
-        rw [← Nat.mul_add_one]
-        exact Nat.mul_le_mul_left t.wordBytes (by omega)
-      rw [spotValue_slot_at
-          ⟨bodyOut.sp, bodyMoved.defined, by
-            rw [record]
-            omega⟩,
-        bodyOut.writes.mem_eq,
-        leave_word_eq req
-          ⟨by
-            rw [record]
-            omega, by
-            rw [record]
-            omega⟩]
-      exact req.head.record j (by simpa using h)
-  obtain ⟨final, hu⟩ :=
-    facts.moveSp false (c.top - 16) 16 popped (by omega)
-      (by simpa using pop.straight.sp.trans bodyOut.sp)
-  have up := hu.1
-  have upWrites := hu.2.1
-  have spFinal := hu.2.2
-  simp only [Bool.false_eq_true, ↓reduceIte, show c.top - 16 + 16 = c.top by omega] at spFinal up
-  have h16 : c.top - c.frame.stackBytes ≤ c.top - 16 := by omega
-  refine
-    ⟨final,
-      (straight_runsIn ⟨pop.straight, bodyOut.sp, noWrap, h16, Nat.sub_le _ _⟩).append
-        (up.widen h16 (by omega)),
-      spFinal, pop.writes.trans upWrites, fun r hr => ?_⟩
-  have keep := facts.kept r (req.start.held r (List.subset_append_left _ _ hr)).1
-  rw [upWrites.regs r (by simp [keep]), poppedHeld r hr]
+/-- A register that is not `sp`, not restored by the epilogue, not scratch, and not reserved is not
+in the epilogue's combined written-register list. -/
+private theorem leave_not_written {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
+    {frame : Frame t.Reg} {r : t.Reg} :
+    r ≠ t.sp →
+      r ∉ t.fp :: frame.savedRegs →
+      (r ∉ t.kit.conv.scratch ∧ r ∉ t.kit.conv.reserved) →
+      r ∉
+        frame.savedRegs ++ code.scratch ++ (t.sp :: code.scratch) ++
+          ([t.fp, code.ra] ++ code.scratch ++ (t.sp :: code.scratch)) := by
+  intro notSp notSaved notOther
+  have ns : r ∉ code.scratch := fun h => notOther.1 (facts.scratch r h)
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or] at notSaved ⊢
+  exact
+    ⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
+      ⟨⟨⟨notSaved.1, fun e => notOther.2 (by simpa [e] using facts.raReserved)⟩, ns⟩, ⟨notSp, ns⟩⟩⟩
 
 /-- **The epilogue but its return gives the frame pointer and the saved registers their values at
 entry back**, moves `sp` to the caller's and writes no memory, from a state whose saved area holds
@@ -1105,49 +868,61 @@ public theorem leave_runs {t : SelTarget} {code : t.FrameCode} (facts : code.Fac
     saved retAt ran spState area regions stateDefined
   rw [facts.retBytes, Nat.sub_zero] at spEntry ⊢
   have start : EnterFrom code frame top entry :=
-    ⟨spEntry, ⟨fits, noWrap⟩, aligned, writable, defined,
-      facts.held_of ⟨⟨retAddr, retAt⟩, kept, saved⟩, saved⟩
-  obtain ⟨headed', run, head⟩ :=
-    facts.enter_core (code := code) (c := ⟨frame, top, entry⟩) hwb start
+    ⟨hwb, spEntry, ⟨fits, noWrap⟩, aligned, writable, defined, facts.held_of retAt kept saved,
+      saved⟩
+  have size := start.stackSize
+  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
+  have low := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - frame.stackBytes) (by omega)
+  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - 16) (by omega)
+  have hmul : ∀ {j k}, j < k → t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * k := fun h => by
+    rw [Nat.zero_add, ← Nat.mul_add_one]
+    exact Nat.mul_le_mul_left t.wordBytes h
+  obtain ⟨headed', run, head⟩ := facts.enter_core start
   obtain rfl := RunsIn.det ran run
-  let lc : LeaveCtx t := ⟨frame, top, entry, headed, state⟩
-  have lreq : LeaveReq code lc := ⟨hwb, start, head, spState, area, regions, stateDefined⟩
-  obtain ⟨moved, bodyOut⟩ := facts.leave_body lreq
-  obtain ⟨final, recOut⟩ := facts.leave_record (r := ⟨lc, moved⟩) ⟨lreq, bodyOut⟩
+  obtain ⟨moved, bodyOut⟩ :=
+    facts.leave_step (regs := frame.savedRegs) (offset := frame.bodyBytes) (bytes :=
+      frame.bodyBytes + t.wordBytes * frame.savedRegs.length) start
+      { hsize := .inr rfl, hbytes := by omega
+        body := start.inBodyAt (.inr rfl) spState ⟨regions, stateDefined⟩
+        regsIn := fun _ h => by simp [h]
+        slots := fun j h => by
+          have := hmul h
+          rw [spotValue_slot_at ⟨spState, stateDefined, by omega⟩,
+            leave_word_eq head regions area ⟨by omega, by omega⟩]
+          exact head.saved j h }
+  have spMoved : t.regs moved t.sp = some (BitVec.ofNat t.wordBits (top - 16)) := by
+    simpa [show
+          top - frame.stackBytes + (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) =
+            top - 16
+          by omega] using
+      bodyOut.sp
+  obtain ⟨final, recOut⟩ :=
+    facts.leave_step (regs := [t.fp, code.ra]) (offset := 0) (bytes := 16) start
+      { hsize := .inl rfl, hbytes := by omega
+        body :=
+          start.inBodyAt (.inl rfl) spMoved
+            ⟨bodyOut.writes.regions.trans regions, bodyOut.writes.defined stateDefined⟩
+        regsIn := fun _ h => List.subset_append_left _ _ h
+        slots := fun j h => by
+          have := hmul (show j < 2 by simpa using h)
+          rw [spotValue_slot_at ⟨spMoved, bodyOut.writes.defined stateDefined, by omega⟩,
+            bodyOut.writes.mem_eq, leave_word_eq head regions area ⟨by omega, by omega⟩]
+          exact head.record j (by simpa using h) }
   have writes := bodyOut.writes.trans recOut.writes
   have back : ∀ r ∈ t.fp :: code.ra :: frame.savedRegs, t.regs final r = t.regs entry r :=
     fun r h => by
     have keep := facts.kept r (start.held r h).1
     by_cases hs : r ∈ frame.savedRegs
     · rw [recOut.writes.regs r (by simp [keep, facts.callee r (saved r hs)]), bodyOut.restored r hs]
-    · exact recOut.popped r (by simpa [hs] using h)
+    · exact recOut.restored r (by simpa [hs] using h)
   refine
-    ⟨final, ?_, recOut.sp,
+    ⟨final, by simpa [facts.leave frame hwb] using bodyOut.runs.append recOut.runs, by
+      simpa [show top - 16 + 16 = top by omega] using recOut.sp,
       facts.retAt_of _ _ _ retAt ((back _ (by simp)).trans (facts.retAt _ _ retAt)), fun r hr =>
-      back r
-        (by
-          simp only [List.mem_cons] at hr ⊢
-          rcases hr with rfl | hr
-          · exact .inl rfl
-          · exact .inr (.inr hr)),
+      back r (by rcases List.mem_cons.mp hr with rfl | hr <;> simp [hr]),
       fun r notSp notSaved notScratch notReserved =>
-      writes.regs r
-        (by
-          have ns : r ∉ code.scratch := fun h => notScratch (facts.scratch r h)
-          simp only [List.mem_cons, not_or] at notSaved
-          simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
-          exact
-            ⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
-              ⟨⟨⟨notSaved.1, fun e =>
-                    notReserved
-                      (by
-                        rw [e]
-                        exact facts.raReserved)⟩,
-                  ns⟩,
-                ⟨notSp, ns⟩⟩⟩),
+      writes.regs r (facts.leave_not_written notSp notSaved ⟨notScratch, notReserved⟩),
       writes.mem_eq, writes.defined stateDefined, writes.world, writes.exitStatus⟩
-  rw [facts.leave frame hwb]
-  exact bodyOut.runs.append recOut.runs
 
 end FrameCode.Facts
 

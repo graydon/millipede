@@ -36,21 +36,6 @@ public structure PerformCall {width : Nat} (world : World) (args : List (Word wi
   /-- the appended event records the syscall number -/
   nameEq : call.call.name = .syscall number.toNat
 
-/-- A system call keeps the regions, gives one result word and appends one event, the call of the
-number its first argument word holds. -/
-public theorem perform_shape {width : Nat} {c : PerformCtx width} {out : CallOutcome width}
-    (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
-    out.mem.regions = c.mem.regions ∧
-      ∃ number rest result call, PerformCall c.world c.args out number rest result call := by
-  cases hargs : c.args with
-  | nil => simp [SyscallSpec.perform, hargs] at perform
-  | cons number rest =>
-    simp only [SyscallSpec.perform, hargs] at perform
-    split at perform
-    · cases perform
-      exact ⟨by split <;> rfl, number, rest, _, _, rfl, rfl, rfl, rfl⟩
-    · cases perform
-
 /-- Data unpacked from a successful `SyscallSpec.perform` call. This is data. -/
 public structure PerformData (width : Nat) where
   /-- syscall number from the first argument word -/
@@ -70,13 +55,19 @@ public structure PerformUnpacked {width : Nat} (c : PerformCtx width) (out : Cal
   /-- shape of the call arguments, result, and world event -/
   callShape : PerformCall c.world c.args out d.number d.rest d.result d.call
 
-/-- A successful `SyscallSpec.perform` call unpacks into named data and proof fields. -/
+/-- A successful `SyscallSpec.perform` call keeps memory regions and unpacks into named data and
+proof fields. -/
 public theorem perform_unpacked {width : Nat} {c : PerformCtx width} {out : CallOutcome width}
     (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
     ∃ d : PerformData width, PerformUnpacked c out d := by
-  have h := perform_shape (c := c) perform
-  match h.2 with
-  | ⟨number, rest, result, call, pc⟩ => exact ⟨⟨number, rest, result, call⟩, h.1, pc⟩
+  cases hargs : c.args with
+  | nil => simp [SyscallSpec.perform, hargs] at perform
+  | cons number rest =>
+    simp only [SyscallSpec.perform, hargs] at perform
+    split at perform
+    · cases perform
+      exact ⟨⟨number, rest, _, _⟩, by split <;> rfl, ⟨hargs, rfl, rfl, rfl⟩⟩
+    · cases perform
 
 /-- The buffers of a call that Lin's memory lets through are accessible on the machine, and its
 input buffers hold the machine's bytes. -/
@@ -215,6 +206,11 @@ private abbrev envelope {t : SelTarget} (c : t.SyscallSite) (setup : List t.Inst
   ⟨c.image, c.frameAt, c.lin, c.lin', c.mach, mid, c.saves ++ setup, t.kit.trap, t.kit.trapPost,
     c.restores ++ c.resultMove, [c.dst]⟩
 
+/-- `PerformCtx` describing the Lin-level syscall performed at `c`. -/
+private abbrev performCtx {t : SelTarget} (c : t.SyscallSite) : PerformCtx t.wordBits :=
+  ⟨t.syscalls c.image.env, t.oracle c.image.env, c.lin.world, c.lin.mem,
+    Lin.Operand.evalList c.lin.vals c.args⟩
+
 end SyscallSite
 
 /-- Evidence describing a Lin `syscall` step at a `SyscallSite`. This is proof-only evidence. -/
@@ -248,11 +244,7 @@ private theorem lin_step_syscall {t : SelTarget} {c : t.SyscallSite}
   split at h
   · cases h
   rename_i outcome hperform
-  obtain ⟨u, hu⟩ :=
-    perform_unpacked (c :=
-      ⟨t.syscalls c.image.env, t.oracle c.image.env, c.lin.world, c.lin.mem,
-        Lin.Operand.evalList c.lin.vals c.args⟩)
-      hperform
+  obtain ⟨u, hu⟩ := perform_unpacked (c := c.performCtx) hperform
   have hresult := hu.callShape.resultsEq
   rw [hresult] at h
   simp only [Lin.setVals, Option.map_some, Option.some.injEq, Lin.Config.running.injEq] at h
@@ -300,19 +292,18 @@ private structure RestoresOut (t : SelTarget) (offset : t.Reg → Nat) (regs : L
 
 /-- Loads of registers from frame words run straight, restoring each register while keeping
 `resultScratch` untouched. -/
-private theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
-    {base : BitVec t.wordBits} {size : Nat} (offset : t.Reg → Nat) :
+private theorem restores_run {t : SelTarget} (sp : t.TargetProof) {base : BitVec t.wordBits}
+    {size : Nat} (offset : t.Reg → Nat) :
     ∀ (regs : List t.Reg) (state : t.State),
       t.InBody base size state →
-        (∀ r ∈ regs, r ∈ t.kit.conv.allocatable) →
-        (∀ r ∈ regs, (t.spotValue state (.slot (offset r))).isSome) →
+        (∀ r ∈ regs, r ∈ t.kit.conv.allocatable ∧ (t.spotValue state (.slot (offset r))).isSome) →
         ∃ next, RestoresOut t offset regs state next
-  | [], state, _, _, _ => ⟨state, .nil _, by simp, [], Writes.refl _, by simp⟩
-  | r :: rest, state, body, alloc, held => by
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (held r (by simp))
+  | [], state, _, _ => ⟨state, .nil _, by simp, [], Writes.refl _, by simp⟩
+  | r :: rest, state, body, ok => by
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (ok r (by simp)).2
     obtain ⟨mid, hm⟩ :=
-      patterns.moveTo_runs base size state (.reg r) (.loc (.slot (offset r))) v body
-        (.inl (alloc r (by simp))) (fun _ e => by cases e) hv
+      sp.patterns.moveTo_runs base size state (.reg r) (.loc (.slot (offset r))) v body
+        (.inl (ok r (by simp)).1) (fun _ e => by cases e) hv
     have run := hm.1
     have value := hm.2.1
     obtain ⟨written, writes, which⟩ := hm.2.2
@@ -320,11 +311,10 @@ private theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
     have same : ∀ o, t.spotValue mid (.slot o) = t.spotValue state (.slot o) := fun o =>
       writes.slot_apart ⟨_, run.sp.trans body.sp, body.sp, body.defined, by simp⟩
     obtain ⟨next, restOut⟩ :=
-      restores_run laws patterns offset rest mid (body.of_writes ⟨_, _, writes, run.sp⟩)
-        (fun r' h => alloc r' (by simp [h]))
-        (fun r' h => by
+      restores_run sp offset rest mid (body.of_writes ⟨_, _, writes, run.sp⟩) fun r' h =>
+        ⟨(ok r' (by simp [h])).1, by
           rw [same]
-          exact held r' (by simp [h]))
+          exact (ok r' (by simp [h])).2⟩
     obtain ⟨writtenRest, writesRest, whichRest⟩ := restOut.writes
     refine
       ⟨next, by simpa using run.append restOut.straight, fun r' hr' => ?_, written ++ writtenRest,
@@ -334,7 +324,7 @@ private theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
       obtain rfl : r' = r := by simpa [inRest] using hr'
       rw [writesRest.regs r' fun h =>
           (whichRest r' h).elim inRest fun h' =>
-            (laws.allocatable_ok r' (alloc r' (by simp))).2 h'.1,
+            (sp.laws.allocatable_ok r' (ok r' (by simp)).1).2 h'.1,
         hv]
       simpa [spotValue] using value
     · rcases List.mem_append.mp hr' with h | h
@@ -500,54 +490,65 @@ private theorem syscall_pre_run {t : SelTarget} (sp : t.TargetProof) {c : t.Sysc
 
 /-- Non-exiting continuation of a syscall trap instruction through `trapPost`. This is proof-only
 evidence. -/
-private structure SyscallTrapCont (t : SelTarget) (e : t.EffectEnvelope) (next final : t.State)
-    (result : Word t.wordBits) : Prop where
+private structure SyscallTrapCont (t : SelTarget) (c : t.SyscallSite) (setup : List t.Instr)
+    (mid next final : t.State) (result : Word t.wordBits) : Prop where
   /-- `trapPost` bridges `next` to `final` meeting `EffectKept` -/
-  kept : t.EffectKept e next final
+  kept : t.EffectKept (c.envelope setup mid) next final
   /-- the syscall result sits in `resultScratch` -/
   resultHeld : t.regs final t.kit.resultScratch = some result
   /-- every register outside `saveOrder` and scratch is unchanged -/
   regsKept :
-    ∀ r, r ∉ t.kit.saveOrder → r ∉ t.kit.conv.scratch → t.regs final r = t.regs e.midAtCall r
+    ∀ r,
+      r ∉ t.kit.saveOrder →
+        r ∉ t.kit.conv.scratch → t.regs final r = t.regs (c.envelope setup mid).midAtCall r
+  /-- `c.lin'` updates PC and sets `c.dst` to `result` -/
+  linEq : c.lin'.pc = c.lin.pc + 1 ∧ c.lin'.vals = Lin.setVal c.lin.vals c.dst result
 
 /-- Outcome of executing a syscall trap instruction. This is proof-only evidence. -/
-private structure SyscallTrapOut (t : SelTarget) (e : t.EffectEnvelope) (next : t.State)
-    (number result : BitVec t.wordBits) (out' : CallOutcome t.wordBits) : Prop where
+private structure SyscallTrapOut (t : SelTarget) (c : t.SyscallSite) (setup : List t.Instr)
+    (mid next : t.State) (number result : BitVec t.wordBits) (out' : CallOutcome t.wordBits) :
+    Prop where
   /-- one step executes the trap instruction -/
-  hstep : t.step e.image.env e.midAtCall = some next
+  hstep : t.step c.image.env (c.envelope setup mid).midAtCall = some next
   /-- stack pointer is unchanged by the trap -/
-  spNext : t.regs next t.sp = t.regs e.midAtCall t.sp
+  spNext : t.regs next t.sp = t.regs (c.envelope setup mid).midAtCall t.sp
   /-- world equals `out'.world` immediately after the trap -/
   worldNext : t.world next = out'.world
   /-- if the syscall exits, the machine enters an exited status -/
   exits : linuxSyscallExits number.toNat = true → (t.exitStatus next).isSome
   /-- otherwise `trapPost` runs to a state meeting `SyscallTrapCont` -/
-  notExits : linuxSyscallExits number.toNat = false → ∃ final, SyscallTrapCont t e next final result
+  notExits :
+    linuxSyscallExits number.toNat = false →
+      ∃ final, SyscallTrapCont t c setup mid next final result
 
 /-- A syscall trap instruction steps via `patterns.trap_step` to a `SyscallTrapOut` state whose
 non-exiting branch already satisfies `EffectKept`. -/
 private theorem syscall_trap_step {t : SelTarget} (sp : t.TargetProof) {c : t.SyscallSite}
-    {setup : List t.Instr} {mid : t.State} (midReady : t.EffectMidReady (c.envelope setup mid)) :
+    {setup : List t.Instr} {mid : t.State} :
     ∀ {u : PerformData t.wordBits} {outcome out' : CallOutcome t.wordBits}
       {result : Word t.wordBits},
-      t.SelPlaced c.image →
-        t.trapReady mid (u.number :: u.rest) →
-        LinSyscallStep c outcome result →
-        PerformView (t.syscalls c.image.env) (t.oracle c.image.env) c.lin.world c.lin.mem
-          (t.mem (c.envelope setup mid).midAtCall) (c.frameAt.hidden (t.frameOf c.image.fn))
-          (Lin.Operand.evalList c.lin.vals c.args) outcome out' →
-        outcome.mem.regions = c.lin.mem.regions →
-        (t.syscalls c.image.env).perform (t.oracle c.image.env) c.lin.world
-            (t.mem (c.envelope setup mid).midAtCall) (u.number :: u.rest) =
-          some out' →
-        ∃ next, SyscallTrapOut t (c.envelope setup mid) next u.number result out' := by
-  intro u outcome out' result placed ready linSys pv keepsRegions machPerform
+      (t.EffectMidReady (c.envelope setup mid) ∧ t.SelPlaced c.image) →
+        (LinSyscallStep c outcome result ∧
+          t.trapReady mid (Lin.Operand.evalList c.lin.vals c.args)) →
+        (PerformView (t.syscalls c.image.env) (t.oracle c.image.env) c.lin.world c.lin.mem
+            (t.mem (c.envelope setup mid).midAtCall) (c.frameAt.hidden (t.frameOf c.image.fn))
+            (Lin.Operand.evalList c.lin.vals c.args) outcome out' ∧
+          PerformUnpacked c.performCtx outcome u) →
+        ∃ next, SyscallTrapOut t c setup mid next u.number result out' := by
+  intro u outcome out' result ⟨midReady, placed⟩ ⟨linSys, ready⟩ ⟨pv, unpacked⟩
   let e := c.envelope setup mid
+  have hargsEq : Lin.Operand.evalList c.lin.vals c.args = u.number :: u.rest :=
+    unpacked.callShape.argsEq
+  have machPerform := pv.perform
+  rw [hargsEq] at machPerform
+  have ready' : t.trapReady mid (u.number :: u.rest) := by
+    rw [← hargsEq]
+    exact ready
   match
     sp.patterns.trap_step c.image.env c.image.placement c.image.instrs c.image.asm e.midAtCall
       e.callIndex (u.number :: u.rest) out' (placed.placedIn midReady.codeIn) midReady.instr
       (sp.laws.pc_withPc _ _) midReady.agreesMid.running
-      ((sp.laws.trapReady_withPc _ _ _).mpr ready) midReady.agreesMid.defined
+      ((sp.laws.trapReady_withPc _ _ _).mpr ready') midReady.agreesMid.defined
       (by
         rw [midReady.agreesMid.world]
         exact machPerform) with
@@ -574,10 +575,10 @@ private theorem syscall_trap_step {t : SelTarget} (sp : t.TargetProof) {c : t.Sy
               rw [memFinal]
               exact pv.regions, defined, exitFinal⟩,
             by simpa [e, linSys.linEq] using worldFinal.trans pv.world, by
-            simpa [e, linSys.linEq] using keepsRegions⟩,
+            simpa [e, linSys.linEq] using unpacked.keepsRegions⟩,
           by
           rw [resScratch, pv.results, linSys.resultEq]
-          rfl, regsKept⟩
+          rfl, regsKept, by simp [linSys.linEq]⟩
 
 /-- Outcome of running post-trap register restores and the result store. This is proof-only
 evidence. -/
@@ -600,50 +601,36 @@ private structure SyscallPostMoves (t : SelTarget) (c : t.SyscallSite) (final af
         r ∉ t.kit.conv.scratch →
         (r ∉ c.kept → r ∉ t.kit.saveOrder) → t.regs after r = t.regs c.mach r
 
-/-- Each saved register's save slot holds its original pre-syscall value after `trapPost`. -/
-private theorem syscall_trap_slot {t : SelTarget} (laws : t.Laws) {c : t.SyscallSite}
-    {pat setup : List t.Instr} {mid : t.State} (h : StepAt (c.stepCtx pat)) :
-    ∀ {next final : t.State},
-      SyscallPreOut t c setup mid →
-        t.EffectMidReady (c.envelope setup mid) →
-        t.EffectKept (c.envelope setup mid) next final →
-        ∀ r ∈ c.kept,
-          t.spotValue final (.slot (t.kit.saveOffset (t.kit.ctxOf c.image.fn) r)) =
-            t.regs c.mach r := by
-  intro next final preOut midReady ek r hr
-  have spillData : (t.frameOf c.image.fn).spillOffset 0 ≤ (t.frameOf c.image.fn).dataOffset := by
-    simp only [Frame.spillOffset, Frame.dataOffset, roundUp16]
-    omega
-  have hsave := (syscall_saveAt laws h hr).2
-  rw [ek.slot midReady _
-      (by
-        dsimp only [SyscallSite.envelope]
-        omega),
-    ← preOut.savedSlots r hr]
-  simp [EffectEnvelope.midAtCall, spotValue, wordAt, load8, anyUndef, laws.regs_withPc,
-    laws.mem_withPc, laws.undef_withPc]
-
 /-- Post-trap register restores and result move run straight and preserve non-destination
 registers. -/
 private theorem syscall_post_moves {t : SelTarget} (sp : t.TargetProof) {c : t.SyscallSite}
     {pat setup : List t.Instr} {mid : t.State} (h : StepAt (c.stepCtx pat)) :
     ∀ {next final : t.State} {result : Word t.wordBits},
-      SyscallPreOut t c setup mid →
-        t.EffectMidReady (c.envelope setup mid) →
-        SyscallTrapCont t (c.envelope setup mid) next final result →
-        t.InBody c.frameAt.sp (t.frameOf c.image.fn).stackBytes final →
+      (SyscallPreOut t c setup mid ∧ t.EffectMidReady (c.envelope setup mid)) →
+        (SyscallTrapCont t c setup mid next final result ∧
+          t.InBody c.frameAt.sp (t.frameOf c.image.fn).stackBytes final) →
         ∃ after, SyscallPostMoves t c final after result := by
-  intro next final result preOut midReady cont bodyFinal
+  intro next final result ⟨preOut, midReady⟩ ⟨cont, bodyFinal⟩
   let ctx := t.kit.ctxOf c.image.fn
   have inOrder : ∀ r ∈ c.kept, r ∈ t.kit.saveOrder := fun r hr => (List.mem_filter.mp hr).1
   have keptAlloc := fun r (hr : r ∈ c.kept) => (sp.laws.saveOrder_ok r (inOrder r hr)).1
   have dstOk := h.locOk (loc := c.dst) (.inr (by simp [defsOf]))
-  have trapSlot := syscall_trap_slot sp.laws h preOut midReady cont.kept
+  have trapSlot :
+    ∀ r ∈ c.kept, t.spotValue final (.slot (t.kit.saveOffset ctx r)) = t.regs c.mach r :=
+    fun r hr => by
+    have hsave := (syscall_saveAt sp.laws h hr).2
+    rw [cont.kept.slot midReady _
+        (by
+          simp only [ctx, Frame.spillOffset, Frame.dataOffset, roundUp16] at hsave ⊢
+          omega),
+      ← preOut.savedSlots r hr]
+    simp [EffectEnvelope.midAtCall, ctx, spotValue, wordAt, load8, anyUndef, sp.laws.regs_withPc,
+      sp.laws.mem_withPc, sp.laws.undef_withPc]
   obtain ⟨restored, restOut⟩ :=
-    restores_run sp.laws sp.patterns (t.kit.saveOffset ctx) c.kept final bodyFinal keptAlloc
-      fun r hr => by
-      rw [trapSlot r hr]
-      exact h.keptHeld sp.laws rfl r (List.mem_filter.mp hr).2
+    restores_run sp (t.kit.saveOffset ctx) c.kept final bodyFinal fun r hr =>
+      ⟨keptAlloc r hr, by
+        rw [trapSlot r hr]
+        exact h.keptHeld sp.laws rfl r (List.mem_filter.mp hr).2⟩
   obtain ⟨writtenR, writesR, whichR⟩ := restOut.writes
   have resultKept : t.regs restored t.kit.resultScratch = some result := by
     rw [writesR.regs _ fun hr =>
@@ -662,13 +649,8 @@ private theorem syscall_post_moves {t : SelTarget} (sp : t.TargetProof) {c : t.S
   obtain ⟨writtenF, writesF, whichF⟩ := hm.2.2
   have postF : ∀ r ∈ writtenF, Loc.reg r = c.dst ∨ r ∈ t.kit.conv.scratch := fun r hr =>
     (whichF r hr).elim (fun h' => .inl (mem_spotRegs_spot h')) fun h' =>
-      h'.elim
-        (fun ⟨e, _⟩ =>
-          .inr
-            (by
-              rw [e]
-              exact sp.laws.moveScratch_scratch))
-        fun h' => .inr h'.1
+      h'.elim (fun ⟨e, _⟩ => .inr (by simpa [e] using sp.laws.moveScratch_scratch)) fun h' =>
+        .inr h'.1
   refine
     ⟨after, restOut.straight.append hm.1,
       ⟨writtenR ++ writtenF, by simpa [spotWords] using writesR.trans writesF, fun r hr callee =>
@@ -683,32 +665,28 @@ private theorem syscall_post_moves {t : SelTarget} (sp : t.TargetProof) {c : t.S
   rw [writesF.regs r fun hr => (postF r hr).elim (fun e => isDst e) notScratch]
   by_cases inK : r ∈ c.kept
   · rw [restOut.regsHeld r inK, trapSlot r inK]
-  have notSave := notIn inK
   rw [writesR.regs r fun hr => (whichR r hr).elim inK fun hk => notScratch hk.1,
-    cont.regsKept r notSave notScratch, sp.laws.regs_withPc,
-    preOut.nonSavedReg r notSave notScratch]
+    cont.regsKept r (notIn inK) notScratch, sp.laws.regs_withPc,
+    preOut.nonSavedReg r (notIn inK) notScratch]
 
 /-- Phase 3 post-trap register restores and result store, producing `EffectPostDone` for
 `EffectEnvelope.run`. -/
 private theorem syscall_post_done {t : SelTarget} (sp : t.TargetProof) {c : t.SyscallSite}
     {pat setup : List t.Instr} {mid : t.State} (h : StepAt (c.stepCtx pat)) :
-    ∀ {next final : t.State} {outcome : CallOutcome t.wordBits} {result : Word t.wordBits},
-      c.image.fn.code[c.lin.pc]? = some (.syscall c.args c.dst) →
-        SyscallPreOut t c setup mid →
-        t.EffectMidReady (c.envelope setup mid) →
-        LinSyscallStep c outcome result →
-        SyscallTrapCont t (c.envelope setup mid) next final result →
-        t.Agrees (t.kit.ctxOf c.image.fn) c.frameAt
-          { c.lin with
-            pc := t.pastCode c.image.fn, mem := c.lin'.mem, world := c.lin'.world }
-          final →
+    ∀ {next final : t.State} {result : Word t.wordBits},
+      (SyscallPreOut t c setup mid ∧ t.EffectMidReady (c.envelope setup mid)) →
+        (SyscallTrapCont t c setup mid next final result ∧
+          t.Agrees (t.kit.ctxOf c.image.fn) c.frameAt
+            { c.lin with
+              pc := t.pastCode c.image.fn, mem := c.lin'.mem, world := c.lin'.world }
+            final) →
         ∃ after, t.EffectPostDone (c.envelope setup mid) final after := by
-  intro next final outcome result hget preOut midReady linSys cont past
-  obtain ⟨after, pm⟩ := syscall_post_moves sp h preOut midReady cont past.inBody
+  intro next final result ⟨preOut, midReady⟩ ⟨cont, past⟩
+  obtain ⟨after, pm⟩ := syscall_post_moves sp h ⟨preOut, midReady⟩ ⟨cont, past.inBody⟩
   refine ⟨after, pm.straight, pm.post, fun around loc live => ?_⟩
   dsimp only [SyscallSite.envelope] at live ⊢
-  rw [linSys.linEq] at live ⊢
-  dsimp only at live ⊢
+  rw [cont.linEq.1] at live
+  rw [cont.linEq.2]
   by_cases isDst : loc = c.dst
   · subst isDst
     simpa [Lin.setVal] using pm.holds
@@ -718,7 +696,7 @@ private theorem syscall_post_done {t : SelTarget} (sp : t.TargetProof) {c : t.Sy
         (instrIndex t.kit.locIndex (.syscall c.args c.dst)) := by
     simp [StepAt.successors_next]
   have before :=
-    ((liveAt sp.laws (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) (select_ok h.sel) hget).after _
+    ((liveAt sp.laws (ps := ⟨c.image.fn, c.image.instrs, c.lin.pc⟩) (select_ok h.sel) h.get).after _
           succ loc live).resolve_left
       (by simp [defsOf, isDst])
   have locOk :=
@@ -735,7 +713,7 @@ private theorem syscall_post_done {t : SelTarget} (sp : t.TargetProof) {c : t.Sy
             ⟨hs, by
               simp only [SelCtx.keeps, Bool.and_eq_true, Bool.not_eq_true']
               exact
-                ⟨liveAfterAt_of_succ ⟨hget, succ, live⟩,
+                ⟨liveAfterAt_of_succ ⟨h.get, succ, live⟩,
                   match hdst : c.dst with
                   | .reg _ => by
                     simp only [SelCtx.spot, Spot.isReg, beq_eq_false_iff_ne]
@@ -771,24 +749,11 @@ public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
         ?_⟩
   -- Phase 2: execute the trap instruction and either exit early or bridge via `trapPost`.
   obtain ⟨out', pv⟩ :=
-    perform_view (c :=
-      ⟨t.syscalls c.image.env, t.oracle c.image.env, c.lin.world, c.lin.mem,
-        Lin.Operand.evalList c.lin.vals c.args⟩)
-      (target := ⟨t.mem _, c.frameAt.hidden (t.frameOf c.image.fn)⟩) midReady.agreesMid.mem
-      linSys.perform
-  obtain ⟨u, unpacked⟩ :=
-    perform_unpacked (c :=
-      ⟨t.syscalls c.image.env, t.oracle c.image.env, c.lin.world, c.lin.mem,
-        Lin.Operand.evalList c.lin.vals c.args⟩)
-      linSys.perform
-  have machPerf := pv.perform
-  rw [unpacked.callShape.argsEq] at machPerf
-  have ready' : t.trapReady mid (u.number :: u.rest) := by
-    rw [← unpacked.callShape.argsEq]
-    exact preOut.ready
+    perform_view (c := c.performCtx) (target := ⟨t.mem _, c.frameAt.hidden (t.frameOf c.image.fn)⟩)
+      midReady.agreesMid.mem linSys.perform
+  obtain ⟨u, unpacked⟩ := perform_unpacked (c := c.performCtx) linSys.perform
   obtain ⟨next, trapOut⟩ :=
-    syscall_trap_step ⟨laws, patterns⟩ midReady at_.placed ready' linSys pv unpacked.keepsRegions
-      machPerf
+    syscall_trap_step ⟨laws, patterns⟩ ⟨midReady, at_.placed⟩ ⟨linSys, preOut.ready⟩ ⟨pv, unpacked⟩
   refine
     ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN c.image.env 0)) trapOut.hstep,
       SpWithin.one
@@ -808,7 +773,7 @@ public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
   exact
     .inl
       ⟨final, cont.kept, fun past =>
-        syscall_post_done ⟨laws, patterns⟩ h hget preOut midReady linSys cont past⟩
+        syscall_post_done ⟨laws, patterns⟩ h ⟨preOut, midReady⟩ ⟨cont, past⟩⟩
 
 end SelTarget
 
