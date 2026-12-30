@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `f1c1e35f` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+At `da480444` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
 `test-meta-audit` across 612 modules, and bidirectional live `OpenSSH_10.0p2` interop in
 `test-examples` / `scripts/examples/ssh/run.sh`: all 16/16 checks passing, covering `/usr/bin/ssh`
 exec & `-tt` PTY, `/usr/bin/sftp` jail-confined batch/traversal/symlink-escape, AND
@@ -20,7 +20,7 @@ build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec` are green.
 lines — down **`-35,166` net LOC** from the 8/8 enforcement peak `210,139`, with `Compile` down
 below 70k to `69,720` `-20.2%`, `Target` down `-36.9%` to `23,934`, `Struct/Ifc` down `-32.1%`,
 and `Proofs` broken below 80k, down `-22,857` lines) against the temporary 220,000 rollout
-ceiling, 46,295 stdlib LOC, 64,817 examples LOC, and 18,777 test LOC. All six verified targets
+ceiling, 46,533 stdlib LOC, 65,091 examples LOC, and 18,777 test LOC. All six verified targets
 (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
 `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec`
 parametric link stack and have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
@@ -30,9 +30,10 @@ parametric link stack and have all 12/12 three-axiom headline and `CHeadline` th
 `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability
 findings, `102` total `-- readability-allow` escapes (`0` `length`), and 100% `lean-fmt`
 compliance. All 4 original abstraction waves, all 10/10 Round 2 tracks, **9 of 10 Round 3
-tracks** (`R3-1`..`R3-4`, `R3-6`..`R3-10`), Wave L-A tracks `L1` (`Sha3.ShakeState` + `MlDsa`
-dedup) and `L2` (verified constant-time streaming `Sha512.hash3` + `Ed25519` dedup, `478 -> 0`
-findings), and **SSH Stages 1–5** (submodule split, bidirectional live `OpenSSH_10.0p2` `ssh` /
+tracks** (`R3-1`..`R3-4`, `R3-6`..`R3-10`), Wave L tracks `L1` (`Sha3.ShakeState` + `MlDsa`
+dedup), `L2` (verified constant-time streaming `Sha512.hash3` + `Ed25519` dedup), and `L4`
+(`Io.StdioLoop` + `ReactorHeadline` + `Lz4.emitSlice`, `215 -> 1` findings, `live-lz4` 60/60
+mutations), and **SSH Stages 1–5** (submodule split, bidirectional live `OpenSSH_10.0p2` `ssh` /
 `sftp` / `sshd` interop, `WireCodec.lean` codec compression, and non-vacuous whole-trace
 `Headline.Holds` server confinement theorems) have landed.
 
@@ -40,20 +41,17 @@ findings), and **SSH Stages 1–5** (submodule split, bidirectional live `OpenSS
 
 The following tracks are in flight across disjoint CPU slices:
 
-- `Track L5-GzipBitStreamAndGunzipSplit` (cold-reader polish) runs on `--mem 24G --cpus 0-11`,
-  refactoring `Millipede/Examples/Gzip/` (`605` findings -> 0, 16 >60L proofs).
-- `Track L6-WgNoiseStepAndPeerMon` runs on `--mem 24G --cpus 12-23`, abstracting
-  `Millipede/Examples/Wg/` via `NoiseStep`, `SliceFrame`, and `PeerMonStep` (`235` findings -> 0).
+- `merge-b40` (`Track L5-GzipBitStreamAndGunzipSplit`, `CLEAN`) gating on `--mem 32G --cpus 0-11`.
+- `Track L6-WgNoiseStepAndPeerMon` (cold-reader polish) + `Track L9-LibContainersAndSys` run on
+  `--mem 24G --cpus 12-23`.
 - `Track R3-5-LowerCtPairedFunctor` (Wave 3C capstone — final Round 3 track!) runs on
   `--mem 24G --cpus 24-35`, unifying `LowerCt{Expr,Base,Step,Atoms}.lean` + `LowerCt.lean`.
-- `Track L3-CodecStickyAndTextCodecs` runs on `--mem 24G --cpus 36-47`, building `StickyAppend`/
-  `ReaderWord`/`WriterAppend`/`SliceSub` across `Lib/{Proof,Codec,Fmt,Utf8,Path}.lean`.
+- `Track L3-CodecStickyAndTextCodecs` (cold-reader polish) + `Track L8-CryptoBlockLoopAndHygiene`
+  run on `--mem 24G --cpus 36-47`.
 - `Track L7-MlKemLoopSplitAndNttCrt` runs on `--mem 24G --cpus 48-59`, eliminating 1.2M-heartbeat
   spikes and refactoring `Lib/Crypto/{MlKemNtt,MlKemSpec,MlKem}.lean` (`162` findings -> 0).
-- `Track L4-IoStdioLoopAndLz4` (cold-reader polish) runs on `--mem 24G --cpus 60-71`, abstracting
-  `Lib/{Io,BufIo}.lean` + `Examples/Lz4/*.lean` (`215` findings -> 0).
-- `Track Ssh-Stage6` launching now on `--mem 24G --cpus 60-71`: SSH contract & proof readability
-  pass (`requires`/`ensures` <= 4 conjuncts via named domain invariants across
+- `Track Ssh-Stage6` runs on `--mem 24G --cpus 60-71`: SSH contract & proof readability pass
+  (`requires`/`ensures` <= 4 conjuncts via named domain invariants across
   `Millipede/Examples/Ssh/*.lean`, 0 readability findings) + non-vacuous client-side whole-trace
   `Headline.Holds` security theorems in `Millipede/Examples/Ssh/Theorems.lean`.
 
@@ -84,16 +82,17 @@ Three recurring checks monitor the workspace.
 - Hourly watchdog on `0 * * * *` checks for spinning `lean` processes over 45 minutes, duplicate
   `lake` trees, and RAM headroom below 110 GiB, keeping 3 to 4 disjoint tracks active below
   90 GiB.
-- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `70d640ad`
-  (`acb1003e..70d640ad`, iter 6, 44 commits covering `Abs-4b`, `Abs-4c`, all 10/10 Round 2 tracks,
-  and `Ssh-Stage3`): `lean-readability.py --diff` 0 findings, `--enforced` (8/8 dirs) 0 findings,
-  `lean-code.pl` 0 findings, `test-readability.sh` green, 0 raw `▸` casts added; total
-  `-- readability-allow` across 8 compiler dirs stayed at `104` (`Backend 6`, `Compile 23`,
-  `Core 2`, `Link 20`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0` `length` allows,
-  `0` stale/orphan allows); all 8 merges (`merge-b21`..`merge-b28`) passed independent cold-reader
-  review before landing, and linter hardening gaps (`stale-escape`/`orphan-escape`,
-  `:= fun ... => by`, `_split_theorem` `let`/`match`, `theorem ... where`, `rcases`/`have`,
-  `.2.2.2`, post-colon `→`) are audited and queued for post-Wave-3A enforcement.
+- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `0f3222bd`
+  (`70d640ad..0f3222bd`, iter 7, 47 commits across 10 merges `merge-b29`..`merge-b38` covering
+  `R3-1`..`R3-4`, `R3-6`..`R3-10`, `L1`, `L2`, `Ssh-Stage4`, and `Ssh-Stage5`):
+  `lean-readability.py --diff` 0 findings, `--enforced` (8/8 dirs) 0 findings, `lean-code.pl` 0
+  findings, `test-readability.sh` green, zero ad-hoc proof `▸` casts added (the 11 `▸` lines in
+  `Link/{CoreChain,Realise}.lean` are dependent `hbits` width-transport definitions consolidated by
+  `R3-10`); total `-- readability-allow` across 8 compiler dirs dropped `104 -> 102` (`Backend 6`,
+  `Compile 23`, `Core 2`, `Link 18`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0` `length`
+  allows, `0` stale/orphan allows); all 10 merges passed independent cold-reader/security review
+  before landing, and linter hardening (including Rule 13 `requires`/`ensures` <= 4 conjuncts) is
+  queued right after `R3-5`.
 - Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `4d8f81ff`
   (`6d3805a6..4d8f81ff`, iter 4): all scripts passed (`modularity: ok`, `ref-guard: ok`,
   `scan-seeds: ok` 10/10, `test-meta-audit: ok` 605 modules / 0 findings, `elab-lib: ok`,
