@@ -473,9 +473,13 @@ public def SshEvent.ofEvent (e : Event) : SshEvent :=
   | .cfn "mp_getdents64" => .fsRead (decodeFirstU64 e.call.args) e.answer.bytesOut
   | .cfn "mp_pwrite" => .fsWrite (decodeFirstU64 e.call.args) e.call.bytesIn
   | .cfn "mp_lstat_path" => .fsStat ⟨e.call.bytesIn⟩
+  | .cfn "mp_lstat_beneath" => .fsStat ⟨e.call.bytesIn⟩
   | .cfn "mp_mkdirat" => .fsMutate "mkdirat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_mkdir_beneath" => .fsMutate "mkdir_beneath" ⟨e.call.bytesIn⟩
   | .cfn "mp_unlinkat" => .fsMutate "unlinkat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_unlink_beneath" => .fsMutate "unlink_beneath" ⟨e.call.bytesIn⟩
   | .cfn "mp_renameat" => .fsMutate "renameat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_rename_beneath" => .fsMutate "rename_beneath" ⟨e.call.bytesIn⟩
   | .cfn "mp_exec_pty" => .ptySpawn e.call.bytesIn
   | _ => .other e
 

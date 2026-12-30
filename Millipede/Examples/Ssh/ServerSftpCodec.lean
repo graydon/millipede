@@ -484,6 +484,59 @@ private theorem slice_getElem?_eq_toVector {raw : Slice UInt8} {k : Nat}
       Vector.getElem_toList]
   rwa [Slice.toList_toVector] at hq
 
+/-- Vector-indexed wrapper for `normLoInv_step_slash`. -/
+private theorem normLoInv_step_slash_vec {raw : Slice UInt8} {k lo : Nat} {foundLo : Bool}
+    (hinv : NormLoInv raw.toList k lo foundLo) (hk : k < raw.toList.length)
+    (h : foundLo = false ∧
+      raw.toVector[k]'(by
+        have hl := congrArg List.length raw.toList_toVector
+        simp only [Vector.length_toList] at hl
+        omega) = 47) :
+    NormLoInv raw.toList (k + 1) (k + 1) foundLo :=
+  normLoInv_step_slash hinv ⟨hk, h.1, by
+    rw [slice_getElem?_eq_toVector hk]
+    exact congrArg some h.2⟩
+
+/-- Vector-indexed wrapper for `normLoInv_step_other`. -/
+private theorem normLoInv_step_other_vec {raw : Slice UInt8} {k lo : Nat} {foundLo : Bool}
+    (hinv : NormLoInv raw.toList k lo foundLo) (hk : k < raw.toList.length)
+    (h : foundLo = false ∧
+      raw.toVector[k]'(by
+        have hl := congrArg List.length raw.toList_toVector
+        simp only [Vector.length_toList] at hl
+        omega) ≠ 47) :
+    NormLoInv raw.toList (k + 1) k true :=
+  normLoInv_step_other hinv ⟨hk, h.1, by
+    rw [slice_getElem?_eq_toVector hk]
+    intro heq
+    exact h.2 (Option.some.inj heq)⟩
+
+/-- Vector-indexed wrapper for `normHiInv_step_other`. -/
+private theorem normHiInv_step_other_vec {raw : Slice UInt8} {k : Nat}
+    (hk : k < raw.toList.length)
+    (h : raw.toVector[k]'(by
+        have hl := congrArg List.length raw.toList_toVector
+        simp only [Vector.length_toList] at hl
+        omega) ≠ 47) :
+    NormHiInv raw.toList (k + 1) (k + 1) :=
+  normHiInv_step_other ⟨hk, by
+    rw [slice_getElem?_eq_toVector hk]
+    intro heq
+    exact h (Option.some.inj heq)⟩
+
+/-- Vector-indexed wrapper for `normHiInv_step_skip`. -/
+private theorem normHiInv_step_skip_vec {raw : Slice UInt8} {k hi : Nat}
+    (hinv : NormHiInv raw.toList k hi)
+    (h : ∀ hlt : k < raw.toList.length,
+      raw.toVector[k]'(by
+        have hl := congrArg List.length raw.toList_toVector
+        simp only [Vector.length_toList] at hl
+        omega) = 47) :
+    NormHiInv raw.toList (k + 1) hi :=
+  normHiInv_step_skip hinv fun hlt => by
+    rw [slice_getElem?_eq_toVector hlt]
+    exact congrArg some (h hlt)
+
 mp prove normalizeJailRelPath by
   mp_vcgen
   all_goals try have := raw.bounded
@@ -495,41 +548,27 @@ mp prove normalizeJailRelPath by
       Bool.not_eq_true', Bool.false_eq_true, Nat.zero_add] at *
   all_goals try contradiction
   mp_case loop_entry.i =>
-    exact ⟨by omega, (fun j hj => by omega), (fun hf => by cases hf), (fun _ => by simp)⟩
+    exact ⟨by omega, (fun _ _ => by omega), (fun hf => by cases hf), (fun _ => by simp)⟩
   mp_case loop_step.i =>
     obtain ⟨rfl, _hplt⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
     first
-    | exact normLoInv_step_slash hinv ⟨by omega, ‹foundLo' = false›, by
-        rw [slice_getElem?_eq_toVector (by omega)]
-        exact congrArg some ‹raw.toVector[pref.length] = 47›⟩
-    | exact normLoInv_step_other hinv ⟨by omega, ‹foundLo' = false›, by
-        rw [slice_getElem?_eq_toVector (by omega)]
-        intro heq
-        exact ‹¬raw.toVector[pref.length] = 47› (Option.some.inj heq)⟩
+    | exact normLoInv_step_slash_vec hinv (by omega) ⟨‹foundLo' = false›, ‹raw.toVector[pref.length] = 47›⟩
+    | exact normLoInv_step_other_vec hinv (by omega) ⟨‹foundLo' = false›, ‹¬raw.toVector[pref.length] = 47›⟩
     | exact normLoInv_step_skip hinv fun hf => by
         by_cases hlt : pref.length < raw.toList.length
         · exfalso
-          first
-          | exact ‹¬foundLo' = false› hf
-          | exact ‹¬pref.length < raw.toList.length› hlt
+          first | exact ‹¬foundLo' = false› hf | exact ‹¬pref.length < raw.toList.length› hlt
         · omega
   mp_case loop_entry.m =>
-    exact ⟨by omega, (fun _ _ hj => by simp at hj), (fun h0 => by omega)⟩
+    exact ⟨by omega, (fun _ _ hj => by simp at hj), (fun _ => by omega)⟩
   mp_case loop_step.m =>
     obtain ⟨rfl, _hplt⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
     first
-    | exact normHiInv_step_other ⟨by omega, by
-        rw [slice_getElem?_eq_toVector (by omega)]
-        intro heq
-        exact ‹¬raw.toVector[pref.length] = 47› (Option.some.inj heq)⟩
-    | exact normHiInv_step_skip ‹NormHiInv raw.toList pref.length hi'› fun hlt => by
-        rw [slice_getElem?_eq_toVector hlt]
-        apply congrArg some
-        first
-        | exact ‹raw.toVector[pref.length] = 47›
-        | exact absurd hlt ‹¬pref.length < raw.toList.length›
+    | exact normHiInv_step_other_vec (by omega) ‹¬raw.toVector[pref.length] = 47›
+    | exact normHiInv_step_skip_vec ‹NormHiInv raw.toList pref.length hi'› fun hlt => by
+        first | exact ‹raw.toVector[pref.length] = 47› | exact absurd hlt ‹¬pref.length < raw.toList.length›
   mp_case loop_step.k =>
     obtain ⟨rfl, _hplt⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
@@ -836,6 +875,40 @@ public mp def canonicalizeRealpath (raw : &[UInt8]) (out : &mut Arr UInt8 256)
     return err ()
   return ok outLen
 
+/-- Bound the length of a slice extracted from `out[0..<outLen]` when `outLen ≤ 255`. -/
+private theorem realpath_slice_len_le {out : Vector UInt8 256} {s : Slice UInt8} {outLen : Nat}
+    (hlen : outLen ≤ 255)
+    (hs : if True ∧ outLen = 256 then s.toList = out.toList
+      else s.toList = (out.toList.drop 0).take outLen) :
+    s.toList.length ≤ 255 := by
+  split at hs <;> {
+    have hxl := congrArg List.length hs
+    simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
+    omega }
+
+/-- Conclude `canonicalizeRealpath` after both `checkNoNul` and `checkNoDotDot` succeed. -/
+private theorem realpath_exit_checks {rawLen outLen idx : Nat} {out : Vector UInt8 256}
+    {s1 s2 : Slice UInt8} {b1 b2 : Bool}
+    (hri : RealpathInv rawLen outLen idx out)
+    (h : ((if True ∧ outLen = 256 then s1.toList = out.toList
+        else s1.toList = (out.toList.drop 0).take outLen) ∧
+      (if True ∧ outLen = 256 then s2.toList = out.toList
+        else s2.toList = (out.toList.drop 0).take outLen)) ∧
+      (b1 = true ↔ (0 : UInt8) ∉ s1.toList) ∧
+      (b2 = true ↔ ∀ i < s2.toList.length, Sftp.isDotDotAt s2.toList i = false) ∧
+      b1 = true ∧ b2 = true) :
+    1 ≤ outLen ∧ outLen ≤ 255 ∧ (out.toList.take outLen).head? = some 47 ∧
+      (0 : UInt8) ∉ out.toList.take outLen ∧
+      ∀ i < outLen, Sftp.isDotDotAt (out.toList.take outLen) i = false := by
+  rcases h with ⟨hs, hnul, hrest⟩
+  rcases hrest with ⟨hdot, hb1, hb2⟩
+  have hle := hri.hlen_le
+  have h1 : s1.toList = out.toList.take outLen := by
+    simpa [show ¬(True ∧ outLen = 256) by omega] using hs.1
+  have h2 : s2.toList = out.toList.take outLen := by
+    simpa [show ¬(True ∧ outLen = 256) by omega] using hs.2
+  exact realpath_post_of_checks (Or.inr ⟨idx, hri⟩) ⟨⟨h1, hnul.mp hb1⟩, ⟨h2, hdot.mp hb2⟩⟩
+
 mp prove canonicalizeRealpath by
   mp_vcgen
   all_goals try have := raw.bounded
@@ -860,18 +933,9 @@ mp prove canonicalizeRealpath by
     have := hri.hhead
     have := hri.hidx_le)
   mp_case loop_entry =>
-    first
-    | exact ⟨by omega, by omega, by simp, by omega⟩
-    | exact ⟨by omega, by omega⟩
+    first | exact ⟨by omega, by omega, by simp, by omega⟩ | exact ⟨by omega, by omega⟩
   mp_case obligation =>
-    first
-    | trivial
-    | omega
-    | (have hx := ‹if True ∧ outLen' = 256 then _ else _›
-       split at hx <;> {
-         have hxl := congrArg List.length hx
-         simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
-         omega })
+    first | trivial | omega | exact realpath_slice_len_le (by omega) ‹_›
   mp_case loop_step =>
     first
     | exact ⟨by omega, by omega⟩
@@ -890,24 +954,14 @@ mp prove canonicalizeRealpath by
     | (have happ := h_appendRealpathSeg.2 _ h_appendRealpathSeg_ok
        exact ⟨by omega, by omega, h_appendRealpathSeg.1, by omega⟩)
     | exact ⟨by omega, by omega, h_appendRealpathSeg.1, by omega⟩
-    | (apply realpath_post_of_checks (Or.inr ⟨idx', hri⟩)
-       have hcn := h_checkNoNul_2.mp (by cases ‹Bool› <;> simp_all)
-       have hr2 : r = true := by
-         cases r
-         · exact absurd rfl h_else_4
-         · rfl
-       have hcd := h_checkNoDotDot.mp hr2
-       simp only [show ¬(True ∧ outLen' = 256) by omega, ↓reduceIte, List.drop_zero] at *
-       exact ⟨⟨by assumption, hcn⟩, ⟨by assumption, hcd⟩⟩)
+    | exact realpath_exit_checks hri ⟨⟨by assumption, by assumption⟩,
+        h_checkNoNul_2, h_checkNoDotDot,
+        (by cases ‹Bool› <;> simp_all),
+        (by cases r <;> first | rfl | exact absurd rfl h_else_4)⟩
   all_goals try exact ⟨by omega, by omega, by omega, by omega, by omega, ‹out'[0] = 47›,
     by omega, by omega, by omega⟩
   all_goals try exact ⟨by omega, by omega, ‹out'[0] = 47›, by omega⟩
-  all_goals try (
-    have hx := ‹if True ∧ outLen' = 256 then _ else _›
-    split at hx <;> {
-      have hxl := congrArg List.length hx
-      simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero] at hxl
-      omega })
+  all_goals try exact realpath_slice_len_le (by omega) ‹_›
   all_goals first | trivial | omega
 
 /- Encode an SFTP `FXP_NAME` reply for `FXP_REALPATH` containing canonical path `path`. -/
@@ -2200,111 +2254,171 @@ private theorem readdir_loop_step_ok {dentBuf : Vector UInt8 512}
   exact readdir_sync_advance (hinv.hsync ds hds)
     ⟨hnb, hpos20, hbounds.hrc, ⟨hnl1, hnl2, hbounds.hnz, hbounds.hnul⟩, hwr_step⟩
 
+/-- Establish `ReaddirLoopInv` at loop entry immediately after `writeReaddirHdr`. -/
+private theorem readdir_loop_entry_inv {dentBuf : Vector UInt8 512} {outBuf : Vector UInt8 1024}
+    {nb reqId wLo wHi : Nat} {a2List : List UInt8}
+    (h : (wLo = 13 ∧ wHi = 1024) ∧ outBuf.toList = a2List ∧
+      a2List.take 13 =
+        Parser.fmtBE 4 0 ++ [104] ++ Parser.fmtBE 4 reqId ++ Parser.fmtBE 4 0) :
+    ReaddirLoopInv dentBuf nb reqId 0 wLo wHi 0 0 false outBuf := by
+  rcases h with ⟨hwh, hout, htake⟩
+  refine ⟨by omega, by omega, hwh.2, by omega, by omega, by omega, by omega, fun ds hds => ?_⟩
+  refine ⟨rfl, fun _ => rfl, [], ds, ⟨rfl, rfl, (by simpa using hds), ?_⟩⟩
+  rw [hout, hwh.1]
+  simpa [direntsToSftpEntries, Sftp.encodeEntries, List.append_assoc] using htake
+
+/-- Close `ReaddirLoopInv` when a record-length or NUL-name check fails at `pos < nb`. -/
+private theorem readdir_invalid_stop_cases {dentBuf : Vector UInt8 512}
+    {nb reqId prefLen wLo wHi pos count : Nat} {stopped : Bool} {outBuf : Vector UInt8 1024}
+    (hinv : ReaddirLoopInv dentBuf nb reqId prefLen wLo wHi pos count stopped outBuf)
+    (h : nb ≤ 512 ∧ pos < nb ∧
+      (nb < pos + 20 ∨
+        (pos + 20 ≤ nb ∧ ∀ h20 : pos + 20 ≤ 512,
+          let rc := (dentBuf[pos + 16]'(by omega)).toNat +
+            (dentBuf[pos + 17]'(by omega)).toNat * 256
+          rc < 20 ∨ nb < pos + rc ∨
+            ∀ name pad,
+              Parser.splitByte 0 ((dentBuf.toList.drop (pos + 19)).take
+                (pos + rc - (pos + 19))) = some (name, pad) → name = []))) :
+    ReaddirLoopInv dentBuf nb reqId (prefLen + 1) wLo wHi pos count true outBuf := by
+  apply readdir_invalid_stop_false hinv ⟨h.1, h.2.1, fun _ _ d rest hat => ?_⟩
+  have hmin := hat.hmin
+  have hrc_ge := hat.hrc_ge
+  have hrc_le := hat.hrc_le
+  simp only [dirent64MinRecLen] at hmin hrc_ge
+  rcases h.2.2 with h20 | ⟨h20, hbad⟩
+  · omega
+  · have hrc_eq := direntReclenAt_eq_bytes (dentBuf := dentBuf) (pos := pos) (by omega)
+    rcases hbad (by omega) with hlt | hgt | herr
+    · omega
+    · omega
+    · exact dirent_name_err_false hat (by
+        rw [hrc_eq]
+        exact herr)
+
+/-- Project the arithmetic bounds out of `ReaddirLoopInv` for linear-arithmetic goals. -/
+private theorem readdir_loop_bounds {dentBuf : Vector UInt8 512}
+    {nb reqId prefLen wLo wHi pos count : Nat} {stopped : Bool} {outBuf : Vector UInt8 1024}
+    (hinv : ReaddirLoopInv dentBuf nb reqId prefLen wLo wHi pos count stopped outBuf) :
+    (13 ≤ wLo ∧ wLo ≤ 1024 ∧ wHi = 1024) ∧
+      (pos ≤ nb ∧ count ≤ prefLen ∧ 20 * count ≤ pos ∧ wLo + 28 * count ≤ 13 + 2 * pos) :=
+  ⟨⟨hinv.hw_ge, hinv.hw_le, hinv.hw_end⟩,
+    ⟨hinv.hpos_le, hinv.hcnt_le, hinv.hpos_cnt, hinv.hw_bound⟩⟩
+
+/-- Wrap `readdir_loop_step_ok` with `UInt64` counter increment and `direntReclenAt` decoding. -/
+private theorem readdir_write_entry_step {dentBuf : Vector UInt8 512}
+    {nb reqId prefLen wLo wHi w3Lo w3Hi b1Lo b1Hi w1Lo w1Hi pos nameLen : Nat}
+    {count : UInt64} {out0 out1 : Vector UInt8 1024}
+    (hinv : ReaddirLoopInv dentBuf nb reqId prefLen wLo wHi pos count.toNat false out0)
+    (hstep : (nb ≤ 512 ∧ pos + 20 ≤ nb ∧ wLo + 12 + 2 * nameLen ≤ 1024 ∧ count.toNat < 26) ∧
+      (∃ a5List x3List nameList,
+        ReaddirWriteStep dentBuf wLo wHi w3Lo w3Hi b1Lo b1Hi w1Lo w1Hi pos nameLen
+          out0 out1 a5List x3List nameList) ∧
+      (∀ h20 : pos + 20 ≤ 512,
+        let rc := (dentBuf[pos + 16]'(by omega)).toNat +
+          (dentBuf[pos + 17]'(by omega)).toNat * 256
+        pos + rc ≤ nb ∧ 1 ≤ nameLen ∧ pos + 19 + nameLen < pos + rc ∧
+        (∀ k, k < nameLen → dentBuf.toList[pos + 19 + k]? ≠ some 0) ∧
+        dentBuf.toList[pos + 19 + nameLen]? = some 0)) :
+    ReaddirLoopInv dentBuf nb reqId (prefLen + 1) w1Lo w1Hi
+      (pos + ((dentBuf[pos + 16]'(by
+          have := hstep.1
+          omega)).toNat +
+        (dentBuf[pos + 17]'(by
+          have := hstep.1
+          omega)).toNat * 256))
+      (count + 1).toNat false out1 := by
+  rcases hstep with ⟨hb, hex, hfnAll⟩
+  rcases hb with ⟨hnb, hpos20, hwfit, hcnt26⟩
+  rcases hex with ⟨_, _, _, hwr⟩
+  rcases hfnAll (by omega) with ⟨hrcnb, hnl1, hfn⟩
+  have hcnt : (count + 1).toNat = count.toNat + 1 := by
+    simp only [UInt64.toNat_add, UInt64.reduceToNat]
+    omega
+  have hrc_eq := direntReclenAt_eq_bytes (dentBuf := dentBuf) (pos := pos) (by omega)
+  rw [hcnt]
+  exact readdir_loop_step_ok hinv
+    ⟨hwr, ⟨hnb, hpos20, hwfit, hrc_eq.symm, hrcnb, hnl1, hfn.1, hfn.2.1, hfn.2.2⟩⟩
+
+/-- Finalize `encodeSftpReaddirName` at loop exit, normalizing `UInt64.ofNat (wLo - 4)`. -/
+private theorem readdir_exit_patch {dentBuf : Vector UInt8 512}
+    {nb wLo wHi pos count : Nat} {reqId : UInt32}
+    {out0 out1 out2 : Vector UInt8 1024}
+    (hinv : ∃ stopped, ReaddirLoopInv dentBuf nb reqId.toNat 26 wLo wHi pos count stopped out0)
+    (hpatch : (nb ≤ 512 ∧ wLo ≤ 1024) ∧
+      out1.toList = out0.toList.take 0 ++ Parser.fmtBE 4 (UInt64.ofNat (wLo - 4)).toNat ++
+        out0.toList.drop 4 ∧
+      out2.toList = out1.toList.take 9 ++ Parser.fmtBE 4 count ++ out1.toList.drop 13) :
+    wLo ≤ 1024 ∧
+      ∀ ds, Sftp.parseDirents64 (dentBuf.toList.take nb) = some ds →
+        out2.toList.take wLo =
+          Sftp.encodeSftp (.name (UInt32.ofNat reqId.toNat) (direntsToSftpEntries ds)) := by
+  rcases hpatch with ⟨hbn, hp1, hp2⟩
+  have hmod : (UInt64.ofNat (wLo - 4)).toNat = wLo - 4 := by
+    simp only [UInt64.ofNat, UInt64.toNat, BitVec.toNat_ofNat]
+    omega
+  refine ⟨hbn.2, readdir_exit_finalize hinv ⟨hbn.1, ?_, hp2⟩⟩
+  simpa [hmod] using hp1
+
 mp prove encodeSftpReaddirName by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    simp only [encodeSftpReaddirName.Pre, encodeSftpReaddirName.Post,
-      writeReaddirHdr.Pre, writeReaddirHdr.Post, writeReaddirEntry.Pre, writeReaddirEntry.Post,
-      findDirentNameLen.Pre, findDirentNameLen.Post, patchBE4At1024.Pre, patchBE4At1024.Post,
-      Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Slice.toList_toVector,
-      Vector.length_toList, Scalar.toNat_usize, Scalar.bound_usize, Scalar.toNat_u64,
-      Scalar.bound_u64, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat,
-      sizeMax, length_range_usize, dirent64HeaderLen, dirent64MinRecLen,
-      decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-      Bool.false_eq_true, Bool.true_eq_false,
-      Nat.sub_zero, Nat.zero_add, Nat.add_sub_cancel_left, Nat.add_eq_zero_iff, eq_19_0,
-      and_false, false_and, and_self, ↓reduceIte] at *
+    simp only [encodeSftpReaddirName.Pre, encodeSftpReaddirName.Post, writeReaddirHdr.Pre,
+      writeReaddirHdr.Post, writeReaddirEntry.Pre, writeReaddirEntry.Post, findDirentNameLen.Pre,
+      findDirentNameLen.Post, patchBE4At1024.Pre, patchBE4At1024.Post, Window.pos, Window.end,
+      Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Vector.length_toList,
+      Scalar.toNat_usize, Scalar.bound_usize, Scalar.toNat_u64, Scalar.bound_u64,
+      UInt64.lt_iff_toNat_lt, UInt64.reduceToNat, sizeMax, length_range_usize, dirent64HeaderLen,
+      dirent64MinRecLen, decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+      Bool.false_eq_true, Bool.true_eq_false, Nat.sub_zero, Nat.zero_add, Nat.add_sub_cancel_left,
+      Nat.add_eq_zero_iff, eq_19_0, and_false, false_and, and_self, ↓reduceIte] at *
   all_goals try contradiction
-  all_goals try (
-    have hw_ge := hinv.hw_ge
-    have hw_le := hinv.hw_le
-    have hw_end := hinv.hw_end
-    have hpos_le := hinv.hpos_le
-    have hcnt_le := hinv.hcnt_le
-    have hpos_cnt := hinv.hpos_cnt
-    have hw_bound := hinv.hw_bound)
+  all_goals try have := readdir_loop_bounds hinv
   mp_case loop_entry =>
-    rcases h_writeReaddirHdr with ⟨⟨hw1, _, _⟩, _⟩
-    simp only [written] at hw1
-    refine ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, fun ds hds => ?_⟩
-    refine ⟨rfl, fun _ => rfl, [], ds, ⟨rfl, rfl, (by
-        try simp only [List.drop_zero]
-        exact hds),
-      ?_⟩⟩
-    simp_all [direntsToSftpEntries, Sftp.encodeEntries, List.append_assoc]
+    rcases h_writeReaddirHdr with ⟨⟨hw1, hlo1, _⟩, _⟩
+    simp only [written, hlo1] at hw1
+    exact readdir_loop_entry_inv ⟨⟨by omega, by omega⟩, by assumption, hw1⟩
   mp_case obligation =>
-    first
-    | trivial
-    | omega
-    | (have := Window.inside ‹Window 0 1024›
-       omega)
-    | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+    try have := Window.inside ‹Window 0 1024›
+    first | trivial | omega | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   mp_case loop_step =>
-    obtain ⟨rfl, hplt⟩ := Range.split_usize hsplit
+    obtain ⟨rfl, _hplt⟩ := Range.split_usize hsplit
     have hwin := Window.inside ‹Window 0 1024›
     try simp only [List.length_append, List.length_singleton]
     first
-    | trivial
-    | omega
-    | exact ⟨by omega, by omega⟩
+    | trivial | omega | exact ⟨by omega, by omega⟩
     | (have hfn := h_findDirentNameLen.1 _ h_findDirentNameLen_ok
        omega)
-    | (apply readdir_invalid_stop_false hinv ⟨by omega, ‹pos' < nb›, fun _ _ d rest hat => ?_⟩
-       have hmin := hat.hmin
-       have hrc_ge := hat.hrc_ge
-       have hrc_le := hat.hrc_le
-       simp only [dirent64MinRecLen] at hmin hrc_ge
-       first
-       | omega
-       | (have hrc_eq := direntReclenAt_eq_bytes (dentBuf := dentBuf) (pos := pos') (by omega)
-          first
-          | omega
-          | exact dirent_name_err_false hat (by
-              rw [hrc_eq]
-              exact h_findDirentNameLen.2
-                (h_findDirentNameLen_err.trans (congrArg err (Subsingleton.elim _ ()))))))
-    | exact readdir_step_preserve hinv fun hst => by
+    | exact readdir_invalid_stop_cases hinv ⟨by omega, ‹pos' < nb›, by
         first
-        | assumption
-        | (exfalso
-           exact ‹¬stopped' = false› hst)
-        | (rw [hst] at *
-           simp_all)
+        | exact Or.inl (by omega)
+        | exact Or.inr ⟨by omega, fun _ => Or.inl (by omega)⟩
+        | exact Or.inr ⟨by omega, fun _ => Or.inr (Or.inl (by omega))⟩
+        | exact Or.inr ⟨by omega, fun _ => Or.inr (Or.inr (h_findDirentNameLen.2
+            (h_findDirentNameLen_err.trans (congrArg err (Subsingleton.elim _ ())))))⟩⟩
+    | exact readdir_step_preserve hinv fun hst => by
+        first | assumption | exact absurd hst ‹¬stopped' = false›
     | (rcases h_writeReaddirEntry with ⟨⟨hw1, hlo1, hhi1⟩, _⟩
-       rcases h_findDirentNameLen.1 _ h_findDirentNameLen_ok with ⟨hnl1, hnl2, hfn⟩
-       have hlo1' := readdir_entry_len (a := pos' + 19) (v := dentBuf) hlo1
-         (by assumption) (by omega)
-       have hcnt : (count' + 1).toNat = count'.toNat + 1 := by
-         simp only [UInt64.toNat_add, UInt64.reduceToNat]
-         omega
        simp only [written] at hw1
-       have hrc_eq := direntReclenAt_eq_bytes (dentBuf := dentBuf) (pos := pos') (by omega)
+       have hlo1' := readdir_entry_len (a := pos' + 19) (v := dentBuf) hlo1 (by assumption) (by omega)
        have hstop : stopped' = false := by assumption
-       rw [hstop, hcnt]
-       rw [hstop] at hinv
-       exact readdir_loop_step_ok hinv
-         ⟨⟨hw1, hlo1', hhi1, by assumption, by assumption, by omega, by omega, by omega, by omega,
-            by assumption⟩,
-          ⟨by omega, by omega, by omega, hrc_eq.symm, by omega, hnl1, hnl2, hfn.1, hfn.2⟩⟩)
+       rw [hstop] at hinv ⊢
+       exact readdir_write_entry_step hinv ⟨⟨by omega, by omega, by omega, by omega⟩,
+         ⟨_, _, _, hw1, hlo1', hhi1, by assumption, by assumption, by omega, by omega, by omega,
+           by omega, by assumption⟩,
+         fun _ => ⟨by omega, h_findDirentNameLen.1 _ h_findDirentNameLen_ok⟩⟩)
     | grind only [Slice.bounded, Window.inside, Vector.length_toList, List.length_take,
         List.length_drop, sizeMax]
   mp_case loop_exit =>
     first
-    | trivial
-    | omega
-    | (refine ⟨by omega, ?_⟩
-       have hmod_tot : (UInt64.ofNat (w'.lo - 4)).toNat = w'.lo - 4 := by
-         simp only [UInt64.ofNat, UInt64.toNat, BitVec.toNat_ofNat]
-         omega
-       rw [hmod_tot] at h_patchBE4At1024
-       exact readdir_exit_finalize ⟨stopped', hinv⟩
-         ⟨by omega, h_patchBE4At1024, h_patchBE4At1024_2⟩)
+    | trivial | omega
+    | exact readdir_exit_patch ⟨stopped', hinv⟩
+        ⟨⟨by omega, by omega⟩, h_patchBE4At1024, h_patchBE4At1024_2⟩
   all_goals
+    try simp only [UInt64.ofNat, UInt64.toNat, BitVec.toNat_ofNat]
     first
     | omega
-    | (simp only [UInt64.ofNat, UInt64.toNat, BitVec.toNat_ofNat]
-       omega)
     | grind only [Slice.bounded, Window.inside, Vector.length_toList, List.length_take_le, sizeMax]
 
 /-! ## SFTP Byte-Stream Reassembly and Request Decoders -/
@@ -2335,6 +2449,92 @@ mp prove readBE4Rx by
     omega
   all_goals omega
 
+/-- Loop invariant for shifting `rxBuf` left by `n` bytes in `sftpRxConsume`. -/
+private structure RxConsumeInv (rxBuf cur : Vector UInt8 sftpRxBufCap)
+    (rxLen n prefLen : Nat) : Prop where
+  /-- Shifted prefix `j < min prefLen (rxLen - n)` equals original byte `n + j`. -/
+  hshifted : ∀ j, j < min prefLen (rxLen - n) → cur.toList[j]? = rxBuf.toList[n + j]?
+  /-- Unwritten tail `min prefLen (rxLen - n) ≤ j < rxLen` still holds original byte `j`. -/
+  htail : ∀ j, min prefLen (rxLen - n) ≤ j → j < rxLen → cur.toList[j]? = rxBuf.toList[j]?
+
+/-- Advance `RxConsumeInv` across one copy iteration `k < rxLen - n`. -/
+private theorem rxConsume_step_copy {rxBuf cur : Vector UInt8 sftpRxBufCap}
+    {rxLen n k : Nat} (hinv : RxConsumeInv rxBuf cur rxLen n k)
+    (hb : n ≤ rxLen ∧ rxLen ≤ sftpRxBufCap ∧ k < rxLen - n) :
+    RxConsumeInv rxBuf (cur.set k (cur[n + k]'(by omega)) (by omega)) rxLen n (k + 1) := by
+  refine ⟨?_, ?_⟩
+  · intro j hj
+    rw [Nat.min_eq_left (by omega)] at hj
+    by_cases hjk : j = k
+    · subst hjk
+      rw [List.getElem?_eq_getElem (by
+          simp only [Vector.length_toList]
+          omega),
+        Vector.getElem_toList, Vector.getElem_set_self]
+      have hsrc := hinv.htail (n + j) (Nat.le_trans (Nat.min_le_left _ _) (by omega)) (by omega)
+      rwa [List.getElem?_eq_getElem (by
+          simp only [Vector.length_toList]
+          omega),
+        Vector.getElem_toList] at hsrc
+    · rw [List.getElem?_eq_getElem (by
+          simp only [Vector.length_toList]
+          omega),
+        Vector.getElem_toList, Vector.getElem_set, ite_eq_right (by omega)]
+      have hp := hinv.hshifted j (by
+        rw [Nat.min_eq_left (by omega)]
+        omega)
+      rwa [List.getElem?_eq_getElem (by
+          simp only [Vector.length_toList]
+          omega),
+        Vector.getElem_toList] at hp
+  · intro j hj1 hj2
+    rw [Nat.min_eq_left (by omega)] at hj1
+    rw [List.getElem?_eq_getElem (by
+        simp only [Vector.length_toList]
+        omega),
+      Vector.getElem_toList, Vector.getElem_set, ite_eq_right (by omega)]
+    have hp := hinv.htail j (Nat.le_trans (Nat.min_le_left _ _) (by omega)) hj2
+    rwa [List.getElem?_eq_getElem (by
+        simp only [Vector.length_toList]
+        omega),
+      Vector.getElem_toList] at hp
+
+/-- Preserve `RxConsumeInv` across a no-op iteration when `rxLen - n ≤ k`. -/
+private theorem rxConsume_step_skip {rxBuf cur : Vector UInt8 sftpRxBufCap}
+    {rxLen n k : Nat} (hinv : RxConsumeInv rxBuf cur rxLen n k) (hge : rxLen - n ≤ k) :
+    RxConsumeInv rxBuf cur rxLen n (k + 1) :=
+  ⟨fun j hj => hinv.hshifted j (by
+      rw [Nat.min_eq_right hge]
+      rw [Nat.min_eq_right (by omega)] at hj
+      exact hj),
+    fun j hj1 hj2 => hinv.htail j (by
+      rw [Nat.min_eq_right hge]
+      rw [Nat.min_eq_right (by omega)] at hj1
+      exact hj1) hj2⟩
+
+/-- Finalize `sftpRxConsume` at loop exit from `RxConsumeInv`. -/
+private theorem rxConsume_exit {rxBuf cur : Vector UInt8 sftpRxBufCap}
+    {rxLen n : Nat} (hinv : RxConsumeInv rxBuf cur rxLen n sftpRxBufCap)
+    (hb : n ≤ rxLen ∧ rxLen ≤ sftpRxBufCap) :
+    cur.toList.take (rxLen - n) = (rxBuf.toList.take rxLen).drop n := by
+  rcases hb with ⟨h1, h2⟩
+  have hcap : sftpRxBufCap = 8192 := rfl
+  apply List.ext_getElem (by
+    simp only [List.length_take, List.length_drop, Vector.length_toList]
+    omega)
+  intro j hj1 _
+  have hjr : j < rxLen - n := by
+    simp only [List.length_take, Vector.length_toList] at hj1
+    omega
+  have heq := hinv.hshifted j (by omega)
+  rw [List.getElem?_eq_getElem (by
+      simp only [Vector.length_toList]
+      omega),
+    List.getElem?_eq_getElem (by
+      simp only [Vector.length_toList]
+      omega)] at heq
+  simpa [List.getElem_take, List.getElem_drop] using Option.some.inj heq
+
 /- Shift out the leading `n` consumed bytes from `rxBuf[0..<rxLen]`. -/
 set_option mp.autoProve false in
 public mp def sftpRxConsume (rxBuf : &mut Arr UInt8 sftpRxBufCap) (rxLen : &mut usize) (n : usize)
@@ -2342,9 +2542,7 @@ public mp def sftpRxConsume (rxBuf : &mut Arr UInt8 sftpRxBufCap) (rxLen : &mut 
     ensures rxLen' = rxLen - n ∧ rxLen' ≤ sftpRxBufCap ∧
       rxBuf'.toList.take rxLen' = (rxBuf.toList.take rxLen).drop n : Unit := do
   let rem := rxLen - n
-  for i in 0...<sftpRxBufCap invariant pref _ =>
-      (∀ j, j < min pref.length rem → rxBuf'.toList[j]? = rxBuf.toList[n + j]?) ∧
-      (∀ j, min pref.length rem ≤ j → j < rxLen → rxBuf'.toList[j]? = rxBuf.toList[j]?) do
+  for i in 0...<sftpRxBufCap invariant pref _ => RxConsumeInv rxBuf rxBuf' rxLen n pref.length do
     if i < rem then
       rxBuf[i] := rxBuf[n + i]
   rxLen := rem
@@ -2355,80 +2553,17 @@ mp prove sftpRxConsume by
   all_goals
     simp only [sftpRxConsume.Pre, sftpRxConsume.Post, sftpRxBufCap, Scalar.toNat_usize,
       Scalar.bound_usize, sizeMax, length_range_usize, decide_eq_true_eq] at *
+  all_goals have hcap : sftpRxBufCap = 8192 := rfl
   mp_case loop_entry =>
-    first
-    | trivial
-    | rfl
-    | simp at *
+    exact ⟨(fun _ hj => by simp at hj), (fun _ _ _ => rfl)⟩
   mp_case loop_step =>
-    obtain ⟨rfl, hplt⟩ := Range.split_usize hsplit
+    obtain ⟨rfl, _hplt⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
     first
-    | (have hlt_rem : pref.length < rxLen - n := ‹pref.length < rxLen - n›
-       refine ⟨?_, ?_⟩
-       · intro j hj
-         rw [Nat.min_eq_left (by omega)] at hj
-         by_cases hjp : j = pref.length
-         · subst hjp
-           rw [List.getElem?_eq_getElem (by
-               simp only [Vector.length_toList]
-               omega),
-             Vector.getElem_toList, Vector.getElem_set_self]
-           have hsrc := hinv.2 (n + pref.length)
-             (Nat.le_trans (Nat.min_le_left _ _) (by omega)) (by omega)
-           rwa [List.getElem?_eq_getElem (by
-               simp only [Vector.length_toList]
-               omega),
-             Vector.getElem_toList] at hsrc
-         · rw [List.getElem?_eq_getElem (by
-               simp only [Vector.length_toList]
-               omega),
-             Vector.getElem_toList, Vector.getElem_set, ite_eq_right (by omega)]
-           have hp := hinv.1 j (by
-             rw [Nat.min_eq_left (by omega)]
-             omega)
-           rwa [List.getElem?_eq_getElem (by
-               simp only [Vector.length_toList]
-               omega),
-             Vector.getElem_toList] at hp
-       · intro j hj1 hj2
-         rw [Nat.min_eq_left (by omega)] at hj1
-         rw [List.getElem?_eq_getElem (by
-             simp only [Vector.length_toList]
-             omega),
-           Vector.getElem_toList, Vector.getElem_set, ite_eq_right (by omega)]
-         have hp := hinv.2 j (Nat.le_trans (Nat.min_le_left _ _) (by omega)) hj2
-         rwa [List.getElem?_eq_getElem (by
-             simp only [Vector.length_toList]
-             omega),
-           Vector.getElem_toList] at hp)
-    | exact ⟨fun j hj => hinv.1 j (by
-          have hge : rxLen - n ≤ pref.length := by omega
-          rw [Nat.min_eq_right hge]
-          rw [Nat.min_eq_right (by omega)] at hj
-          exact hj),
-        fun j hj1 hj2 => hinv.2 j (by
-          have hge : rxLen - n ≤ pref.length := by omega
-          rw [Nat.min_eq_right hge]
-          rw [Nat.min_eq_right (by omega)] at hj1
-          exact hj1) hj2⟩
+    | exact rxConsume_step_copy hinv ⟨by omega, by omega, by omega⟩
+    | exact rxConsume_step_skip hinv (by omega)
   mp_case loop_exit =>
-    refine ⟨trivial, by omega, ?_⟩
-    apply List.ext_getElem (by
-      simp only [List.length_take, List.length_drop, Vector.length_toList]
-      omega)
-    intro j hj1 _
-    have hjr : j < rxLen - n := by
-      simp only [List.length_take, Vector.length_toList] at hj1
-      omega
-    have heq := hinv.1 j (by omega)
-    rw [List.getElem?_eq_getElem (by
-        simp only [Vector.length_toList]
-        omega),
-      List.getElem?_eq_getElem (by
-        simp only [Vector.length_toList]
-        omega)] at heq
-    simpa [List.getElem_take, List.getElem_drop] using Option.some.inj heq
+    exact ⟨trivial, by omega, rxConsume_exit hinv ⟨by omega, by omega⟩⟩
   all_goals first | trivial | omega
 
 /- Copy `n` leading bytes from `rxBuf[0..<rxLen]` into `dst[0..<n]`. -/

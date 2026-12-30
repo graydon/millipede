@@ -76,8 +76,9 @@ public theorem sshServer_headline_invariant {toolchain : Toolchain}
     (step := ⟨serverStep.Pre, serverStep.Post⟩) holds obligations contracts meets starts
     sshServer_reactor_traces gives
 
-/-- `A1`: Pre-auth `serverStep` trace confinement (`PreAuthFsSafe` excludes all 9 FS externs
-`mp_open`, `mp_open_beneath`, `mp_lstat_path`, `mp_mkdirat`, `mp_unlinkat`, `mp_renameat`,
+/-- `A1`: Pre-auth `serverStep` trace confinement (`PreAuthFsSafe` excludes all 13 FS externs:
+`mp_open`, `mp_open_beneath`, `mp_lstat_path`, `mp_lstat_beneath`, `mp_mkdirat`,
+`mp_mkdir_beneath`, `mp_unlinkat`, `mp_unlink_beneath`, `mp_renameat`, `mp_rename_beneath`,
 `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
 public theorem sshServer_preAuth_step_no_fs {r : ServerRoot} {w : World}
     (hrank : r.phase.rank < SessionPhase.authenticated.rank)
