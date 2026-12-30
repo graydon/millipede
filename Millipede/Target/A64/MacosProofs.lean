@@ -207,19 +207,46 @@ private abbrev MacosStubSite.next (s : MacosStubSite) : MachState :=
 private abbrev MacosStubSite.mask (s : MacosStubSite) : Nat → Bool := fun a =>
   s.hidden a || inRange (s.sp.toNat + macosTarget.retBytes - s.need) s.need a
 
+/-- Service-table readiness for calling a loaded macOS libSystem stub. This is proof-only
+evidence. -/
+private structure MacosSvcReady (env : MachEnv) (imports : List Loader.LoadedImport)
+    (imp : Loader.LoadedImport) (number : Nat) : Prop where
+  /-- environment uses Linux syscall semantics -/
+  syscalls : env.syscalls = SyscallSpec.linux
+  /-- `imp` is found by its entry address in `imports` -/
+  findImport :
+    imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 imp.entry) = some imp
+  /-- `imp.symbol` maps to `number` in `macosService` -/
+  service : macosService imp.symbol = some number
+
+/-- Call-site readiness for stepping a macOS libSystem service stub. This is proof-only
+evidence. -/
+private structure MacosStubReady (s : MacosStubSite) : Prop where
+  /-- service-table readiness -/
+  svc : MacosSvcReady s.env s.imports s.imp s.number
+  /-- Linux syscall arity for `s.number` -/
+  arityOk : linuxSyscallArity s.number = some s.arity
+  /-- argument count matches `s.arity` -/
+  argsLen : s.args.length = s.arity
+  /-- entry state satisfies `macosTarget.EntryOk` -/
+  entryOk : macosTarget.EntryOk s.imp.entry false s.args s.retAddr s.need s.entry s.sp
+  /-- `SyscallSpec.linux.perform` produces `s.out` -/
+  perform :
+    SyscallSpec.linux.perform s.env.oracle s.entry.world s.entry.mem
+        (BitVec.ofNat 64 s.number :: s.args) =
+      some s.out
+  /-- `s.out.results` is the singleton `[s.res]` -/
+  resultsEq : s.out.results = [s.res]
+
 /-- The first `s.arity` AArch64 syscall argument registers hold `s.args` at service stub entry. -/
-private theorem callServiceStub_argRegs (s : MacosStubSite)
-    (hcall :
-      linuxSyscallArity s.number = some s.arity ∧
-        s.args.length = s.arity ∧
-        macosTarget.EntryOk s.imp.entry false s.args s.retAddr s.need s.entry s.sp) :
+private theorem callServiceStub_argRegs {s : MacosStubSite} (r : MacosStubReady s) :
     (A64.syscallArgRegs.take s.arity).mapM s.entry.regs = some s.args := by
-  have har6 : s.arity ≤ 6 := (linuxSyscallArity_bounds hcall.1).2
+  have har6 : s.arity ≤ 6 := (linuxSyscallArity_bounds r.arityOk).2
   refine
     Backend.mapM_regs s.entry.regs (A64.syscallArgRegs.take s.arity) s.args
       (by
         simp [A64.syscallArgRegs, har6]
-        exact hcall.2.1.symm)
+        exact r.argsLen.symm)
       fun i hi1 hi2 => ?_
   have hi6 : i < 6 := by
     rw [List.length_take] at hi1
@@ -237,28 +264,14 @@ private theorem callServiceStub_argRegs (s : MacosStubSite)
       | omega
   rw [hreg]
   exact
-    hcall.2.2.args.regArgs i
+    r.entryOk.args.regArgs i
       (by
         have : (macosTarget.kit.conv.argRegs false).length = 8 := rfl
         omega)
       hi2
 
 /-- Executing a libSystem service stub advances `macosStep` to `s.next` and preserves `sp`. -/
-private theorem callServiceStub_step (s : MacosStubSite)
-    (hsvc :
-      s.env.syscalls = SyscallSpec.linux ∧
-        s.imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 s.imp.entry) =
-          some s.imp ∧
-        macosService s.imp.symbol = some s.number)
-    (hcall :
-      linuxSyscallArity s.number = some s.arity ∧
-        s.args.length = s.arity ∧
-        macosTarget.EntryOk s.imp.entry false s.args s.retAddr s.need s.entry s.sp)
-    (hperf :
-      SyscallSpec.linux.perform s.env.oracle s.entry.world s.entry.mem
-            (BitVec.ofNat 64 s.number :: s.args) =
-          some s.out ∧
-        s.out.results = [s.res]) :
+private theorem callServiceStub_step {s : MacosStubSite} (r : MacosStubReady s) :
     macosStep s.env s.imports s.entry = some s.next ∧ s.next.regs Reg.sp = some s.sp := by
   have hperfSvc :
     Backend.performService s.env.syscalls s.env.oracle
@@ -272,13 +285,13 @@ private theorem callServiceStub_step (s : MacosStubSite)
       s.env.syscalls.perform s.env.oracle s.entry.world s.entry.mem
           (BitVec.ofNat 64 s.number :: s.args) =
         some s.out := by
-      rw [hsvc.1]
-      exact hperf.1
+      rw [r.svc.syscalls]
+      exact r.perform
     have hres0' : s.out.results.head? = some s.res := by
-      rw [hperf.2]
+      rw [r.resultsEq]
       rfl
-    simp only [Backend.performService, bind, pure, hcall.1, Option.bind_some]
-    erw [callServiceStub_argRegs s hcall]
+    simp only [Backend.performService, bind, pure, r.arityOk, Option.bind_some]
+    erw [callServiceStub_argRegs r]
     dsimp only [Option.bind]
     erw [hperf'']
     dsimp only [Option.bind]
@@ -286,35 +299,35 @@ private theorem callServiceStub_step (s : MacosStubSite)
   refine ⟨?_, ?_⟩
   · unfold macosStep MacosStubSite.next serviceStubNext
     have hrun : s.entry.exitStatus.isSome = false := by
-      simp [show s.entry.exitStatus = none from hcall.2.2.running]
+      simp [show s.entry.exitStatus = none from r.entryOk.running]
     have hfind' :
       s.imports.find? (fun i => BitVec.ofNat 64 i.entry == s.entry.pc) = some s.imp := by
-      rw [show s.entry.pc = BitVec.ofNat 64 s.imp.entry from hcall.2.2.pc]
-      exact hsvc.2.1
-    have hretAt : s.entry.regs Reg.x30 = some s.retAddr := hcall.2.2.retAt
-    simp only [hrun, Bool.false_eq_true, ↓reduceIte, hfind', bind, pure, hsvc.2.2, hperfSvc, hretAt,
-      Option.bind_some]
+      rw [show s.entry.pc = BitVec.ofNat 64 s.imp.entry from r.entryOk.pc]
+      exact r.svc.findImport
+    have hretAt : s.entry.regs Reg.x30 = some s.retAddr := r.entryOk.retAt
+    simp only [hrun, Bool.false_eq_true, ↓reduceIte, hfind', bind, pure, r.svc.service, hperfSvc,
+      hretAt, Option.bind_some]
   · simp only [MacosStubSite.next, serviceStubNext, show ¬(Reg.sp = Reg.x0) by decide, ↓reduceIte,
       show A64.callClobbered.contains Reg.sp = false by decide, Bool.false_eq_true]
-    exact hcall.2.2.spAt
+    exact r.entryOk.spAt
 
 /-- A non-exiting libSystem stub step satisfies `macosTarget.ExitOk`. -/
-private theorem callServiceStub_exitOk (s : MacosStubSite)
+private theorem callServiceStub_exitOk {s : MacosStubSite}
     (pv :
       SelTarget.PerformView SyscallSpec.linux s.env.oracle s.entry.world s.linMem s.entry.mem s.mask
         (BitVec.ofNat 64 s.number :: s.args) s.outcome s.out)
-    (hres : s.out.results = [s.res] ∧ s.next.regs Reg.sp = some s.sp)
+    (hres : s.out.results = [s.res]) (hsp : s.next.regs Reg.sp = some s.sp)
     (hex : linuxSyscallExits s.number = false) :
     macosTarget.ExitOk s.entry s.sp s.retAddr s.need s.hidden s.outcome s.next := by
   have hkeptNC : ∀ r ∈ A64.target.keptRegs, r ≠ Reg.x0 ∧ A64.callClobbered.contains r = false := by
     decide
-  have hres0 : s.outcome.results = [s.res] := pv.results.symm.trans hres.1
+  have hres0 : s.outcome.results = [s.res] := pv.results.symm.trans hres
   exact
     { pc := rfl
       running := by simp [MacosStubSite.next, serviceStubNext, macosTarget, hex]
       spKept := by
         change s.next.regs Reg.sp = some (s.sp + BitVec.ofNat 64 0)
-        simpa [BitVec.add_zero] using hres.2
+        simpa [BitVec.add_zero] using hsp
       kept := fun r hr => by
         obtain ⟨h1, h2⟩ := hkeptNC r hr
         change s.next.regs r = s.entry.regs r
@@ -349,7 +362,7 @@ private theorem callServiceStub_exitOk (s : MacosStubSite)
 /-- A single `macosStep` preserving `sp` satisfies `SpWithin` on `[sp - need, sp]`. -/
 private theorem macos_spWithin_one (s : MacosStubSite)
     (hstep : macosStep s.env s.imports s.entry = some s.next)
-    (hsp : s.entry.regs Reg.sp = some s.sp ∧ s.next.regs Reg.sp = some s.sp) :
+    (hspIn : s.entry.regs Reg.sp = some s.sp) (hspOut : s.next.regs Reg.sp = some s.sp) :
     macosTarget.SpWithin (s.env, s.imports) s.entry 1 (s.sp.toNat + macosTarget.retBytes - s.need)
       (s.sp.toNat + macosTarget.retBytes) := by
   intro k nxt hk hstepN
@@ -360,26 +373,23 @@ private theorem macos_spWithin_one (s : MacosStubSite)
     omega
   rcases (show k = 0 ∨ k = 1 by omega) with rfl | rfl
   · cases hstepN
-    exact ⟨s.sp, hsp.1, hbounds.1, hbounds.2⟩
+    exact ⟨s.sp, hspIn, hbounds.1, hbounds.2⟩
   · obtain ⟨_, hsub, hsubEq⟩ := Option.bind_eq_some_iff.mp hstepN
     cases hsubEq
     rw [← Option.some.inj (hstep.symm.trans hsub)]
-    exact ⟨s.sp, hsp.2, hbounds.1, hbounds.2⟩
+    exact ⟨s.sp, hspOut, hbounds.1, hbounds.2⟩
 
 /-- Calling a loaded Mach-O libSystem stub realises the corresponding Linux syscall in at most 1
 step. -/
 private theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.LoadedImport}
     {imp : Loader.LoadedImport} {number need : Nat} {code : List CodePiece}
-    (hsvc :
-      env.syscalls = SyscallSpec.linux ∧
-        imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 imp.entry) = some imp ∧
-        macosService imp.symbol = some number) :
+    (hsvc : MacosSvcReady env imports imp number) :
     ∀ calls : CallEnv macosTarget.wordBits,
       macosTarget.RealisesWithin (env, imports) code imp.entry need false (some 1)
         (fun _ _ world args mem outcome =>
           macosServiceCalls env.oracle calls imp.symbol world args mem = some outcome) := by
   intro calls entry sp retAddr args linMem hidden outcome _ hentry hview _ hcall
-  simp only [macosServiceCalls, hsvc.2.2] at hcall
+  simp only [macosServiceCalls, hsvc.service] at hcall
   split at hcall
   case isFalse => cases hcall
   case isTrue harity =>
@@ -393,21 +403,21 @@ private theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.
       SelTarget.perform_unpacked (c :=
         ⟨env.syscalls, env.oracle, entry.world, entry.mem, BitVec.ofNat 64 number :: args⟩)
         (by
-          rw [hsvc.1]
+          rw [hsvc.syscalls]
           exact pv.perform)
     let s : MacosStubSite :=
       ⟨env, imports, imp, number, arity, entry, sp, retAddr, args, need, linMem, hidden, outcome,
         out', pd.result⟩
     obtain ⟨hstep, hspKept⟩ :=
-      callServiceStub_step s hsvc ⟨har, hlen, hentry⟩ ⟨pv.perform, pu.callShape.resultsEq⟩
+      callServiceStub_step (s := s) ⟨hsvc, har, hlen, hentry, pv.perform, pu.callShape.resultsEq⟩
     have hst : macosStep env imports entry = some s.next := hstep
     refine
       ⟨1, s.next, by simp [SelTarget.stepN, macosTarget, hst], ?_,
-        macos_spWithin_one s hst ⟨hentry.spAt, hspKept⟩, fun _ hb => by
+        macos_spWithin_one s hst hentry.spAt hspKept, fun _ hb => by
         cases hb
         exact Nat.le_refl 1⟩
     cases hex : linuxSyscallExits number
-    · exact Or.inl (callServiceStub_exitOk s pv ⟨pu.callShape.resultsEq, hspKept⟩ hex)
+    · exact Or.inl (callServiceStub_exitOk pv pu.callShape.resultsEq hspKept hex)
     · have hnum : (BitVec.ofNat 64 number).toNat = number :=
         Nat.mod_eq_of_lt (Nat.lt_trans (linuxSyscallArity_bounds har).1 (by decide))
       have hnameEq := pu.callShape.nameEq
@@ -496,13 +506,13 @@ private abbrev macosImportInput (objects : List Obj.Object) (opts : Linker.LinkO
   ⟨objects, opts, MachO.linkOptions opts, image, config, loaded⟩
 
 /-- Constructing a `Link.ImportLoadedLink` from `ObjectFormat.macho.link` and `MachO.load`. -/
-private theorem macosImportLink_of {objects : List Obj.Object} {opts : Linker.LinkOptions}
-    {image : Obj.Image} {config : Loader.LoadConfig} {loaded : Loader.Loaded}
-    (hlink :
-      ObjectFormat.macho.link objects opts = .ok image ∧
-        ObjectFormat.macho.load config (ObjectFormat.macho.writeExecutable image) = .ok loaded) :
-    Nonempty (Link.ImportLoadedLink (macosImportInput objects opts image config loaded)) := by
-  obtain ⟨hlink, hload⟩ := hlink
+private theorem macosImportLink_of {inp : Link.ImportLinkInput}
+    (hfmt : inp.formatOpts = MachO.linkOptions inp.opts)
+    (hlink : ObjectFormat.macho.link inp.objects inp.opts = .ok inp.image)
+    (hload :
+      ObjectFormat.macho.load inp.config (ObjectFormat.macho.writeExecutable inp.image) =
+        .ok inp.loaded) :
+    Nonempty (Link.ImportLoadedLink inp) := by
   simp only [ObjectFormat.macho, bind, Except.bind, Pure.pure, Except.pure] at hlink hload
   split at hlink
   · cases hlink
@@ -511,20 +521,26 @@ private theorem macosImportLink_of {objects : List Obj.Object} {opts : Linker.Li
   · cases hlink
   cases hlink
   rename_i hfitsNeg
-  have hfits : MachO.imageFits image = true := by simpa using hfitsNeg
+  have hfits : MachO.imageFits inp.image = true := by simpa using hfitsNeg
   obtain ⟨hdisj, hsized⟩ := MachO.load_mappings hfits hload
   have hbias := MachO.load_bias_aligned hload
   exact
     Link.ImportLoadedLink.ofLinkImports
-      { linked := hlinkImp
-        importsNonEmpty := rfl
-        entryEq := rfl
-        width64 := rfl
-        loadedIs := MachO.load_executableBytes hfits loaded hload
+      { linked := by rwa [hfmt]
+        importsNonEmpty := by
+          rw [hfmt]
+          rfl
+        entryEq := by
+          rw [hfmt]
+          rfl
+        width64 := by
+          rw [hfmt]
+          rfl
+        loadedIs := MachO.load_executableBytes hfits inp.loaded hload
         disjoint := hdisj
         sized := hsized
         biasAligned := fun _ => by
-          change config.loadBias % 4096 = 0
+          change inp.config.loadBias % 4096 = 0
           dsimp only [MachO.pageSize] at hbias
           omega }
 
@@ -643,17 +659,16 @@ private theorem macosLink_cfacts : macosLink.CFacts where
       (fun env addr sym sig made => made) (fun _ _ => rfl)
 
 /-- `macosToolchain.objectFormat.resolveInputs` matches the objects and options of `m`. -/
-private theorem macos_resolveInputs_eq {inp : Link.ImportLinkInput} (m : Link.ImportLoadedLink inp)
-    (hfmt : inp.formatOpts = MachO.linkOptions inp.opts) {built : Link.Build}
-    (hmatch :
-      built.objects = inp.objects ∧
-        inp.opts = { entry := macosLink.toolchain.entrySymbol, cSymbols := built.cSymbols }) :
+private theorem macos_resolveInputs_eq {inp : Link.ImportLinkInput} {built : Link.Build}
+    (m : Link.ImportLoadedLink inp) (hfmt : inp.formatOpts = MachO.linkOptions inp.opts)
+    (hobj : built.objects = inp.objects)
+    (hopts : inp.opts = { entry := macosLink.toolchain.entrySymbol, cSymbols := built.cSymbols }) :
     macosToolchain.objectFormat.resolveInputs built.objects
         { entry := macosToolchain.entrySymbol, cSymbols := built.cSymbols } =
       (m.link.objects, m.link.opts) := by
   have hopts' : { entry := macosToolchain.entrySymbol, cSymbols := built.cSymbols } = inp.opts :=
-    hmatch.2.symm
-  rw [hmatch.1, hopts']
+    hopts.symm
+  rw [hobj, hopts']
   simp only [macosToolchain, ObjectFormat.macho, Linker.linkImportInputs]
   have hth := m.linkedImports.thunkIs
   rw [hfmt] at hth
@@ -671,14 +686,14 @@ private theorem macosLoadedImage_mk {oracle : Oracle} {entries : List CEntry}
         Nonempty
           (Link.LoadedImage macosLink {} oracle entries objects opts image config loaded) := by
   intro config loaded hLoad
-  obtain ⟨m⟩ := macosImportLink_of ⟨hLink, hLoad⟩
+  obtain ⟨m⟩ :=
+    macosImportLink_of (inp := macosImportInput objects opts image config loaded) rfl hLink hLoad
   refine
     ⟨{  code := m.userCode
         symbolAddr := m.link.symbolAddr
         symbolAddr_eq := fun built hObj hOpts hImg sym => by
           rw [macosLink_toolchain_eq]
-          exact
-            (m.symbolAddr_eq_cAddress (macos_resolveInputs_eq m rfl ⟨hObj, hOpts⟩) hImg sym).symm
+          exact (m.symbolAddr_eq_cAddress (macos_resolveInputs_eq m rfl hObj hOpts) hImg sym).symm
         entry_symbolAddr := m.entry_symbolAddr
         codeIn := fun _ hExec => m.userCode_in rfl hExec
         fn_placed := fun _position _obj _fn hFound hPlaced hRelocs => by
@@ -715,9 +730,10 @@ private theorem macosLoadedImage_mk {oracle : Oracle} {entries : List CEntry}
               (by
                 change macosServiceCalls oracle calls imp.symbol _ _ _ = some outcome
                 rwa [hSym])
+          obtain ⟨hStep, hOut, hSpB⟩ := hRan
           exact
-            ⟨steps, final, hRan.1, hRan.2.1, hRan.2.2.1, fun c hc =>
-              Nat.le_trans (hRan.2.2.2 1 rfl) (hCost c hc)⟩ }⟩
+            ⟨steps, final, hStep, hOut, hSpB.1, fun c hc =>
+              Nat.le_trans (hSpB.2 1 rfl) (hCost c hc)⟩ }⟩
 
 /-- `Link.LinkFormat` instantiation for `arm64-macos` with Mach-O images and libSystem service
 stubs. -/
@@ -737,15 +753,15 @@ private theorem macosLinkFormat (run : Link.HeadlineRun) : Link.LinkFormat macos
 
 /-- A stack pointer equal to `BitVec.ofNat 64 n` within `[low, high]` satisfies `macosLink.SpIn`. -/
 private theorem macos_spIn_ofNat {low high n : Nat} {state : MachState}
-    (hsp : state.regs .sp = some (BitVec.ofNat 64 n)) (hb : n < 2 ^ 64 ∧ low ≤ n ∧ n ≤ high) :
-    macosLink.SpIn low high state := by
+    (hsp : state.regs .sp = some (BitVec.ofNat 64 n)) (hlt : n < 2 ^ 64) (hlo : low ≤ n)
+    (hhi : n ≤ high) : macosLink.SpIn low high state := by
   have hnat : (BitVec.ofNat macosLink.wordBits n).toNat = n :=
-    (BitVec.toNat_ofNat ..).trans (Nat.mod_eq_of_lt hb.1)
+    (BitVec.toNat_ofNat ..).trans (Nat.mod_eq_of_lt hlt)
   refine ⟨BitVec.ofNat macosLink.wordBits n, hsp, ?_, ?_⟩
   · rw [hnat]
-    exact hb.2.1
+    exact hlo
   · rw [hnat]
-    exact hb.2.2
+    exact hhi
 
 /-- A `ReactorCode` with `CodeIn` at `mem` satisfies `macosTarget.Placed` for `reactorInstrs`. -/
 private theorem macos_placed {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
@@ -910,26 +926,36 @@ private theorem macos_initEnters {run : Link.HeadlineRun}
     List.length_append, List.length_map, List.length_cons, List.length_nil] at hLe1 ⊢
   omega
 
+/-- Machine state after running `add x0, sp, #0` at the top of the macOS reactor step loop. -/
+private abbrev macosStepAddMid (run : Link.HeadlineRun) (code : Link.ReactorCode macosLink run)
+    (state : MachState) : MachState :=
+  { state.setReg .x0 (BitVec.ofNat 64 (run.rootAddr macosLink)) with
+    pc := SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 3) }
+
+/-- Outcome of running the `add x0, sp, #0` preamble at `macosLoopAddr`. This is proof-only
+evidence. -/
+private structure MacosStepAddOut {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
+    (state : MachState) (steps : Nat) : Prop where
+  /-- step count is at most one -/
+  fewer : steps ≤ 1
+  /-- execution reaches `macosStepAddMid run code state` -/
+  ran : macosTarget.stepN (run.env macosLink) steps state = some (macosStepAddMid run code state)
+  /-- resulting state stays in the reactor frame -/
+  inFrame : code.InFrame (macosStepAddMid run code state)
+  /-- stack pointer remains within the reactor frame throughout -/
+  within :
+    macosTarget.SpWithin (run.env macosLink) state steps
+      (run.rootAddr macosLink - macosLink.retBytes) (run.rootAddr macosLink)
+
 /-- Running the `add x0, sp, #0` preamble at `macosLoopAddr` steps to `bl step` in `≤ 1` step. -/
-private theorem macos_stepAdd_runs {run : Link.HeadlineRun}
+private theorem macos_stepAdd_runs {run : Link.HeadlineRun} {state : MachState}
     (assumptions : run.Assumptions macosLink.target) (code : Link.ReactorCode macosLink run)
-    {state : MachState} (hready : code.InFrame state ∧ macosLink.pc state = macosLoopAddr code) :
-    let mid : MachState :=
-      { state.setReg .x0 (BitVec.ofNat 64 (run.rootAddr macosLink)) with
-        pc := SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 3) }
-    ∃ steps1,
-      (steps1 ≤ 1 ∧ macosTarget.stepN (run.env macosLink) steps1 state = some mid) ∧
-        (code.InFrame mid ∧
-          macosTarget.SpWithin (run.env macosLink) state steps1
-            (run.rootAddr macosLink - macosLink.retBytes) (run.rootAddr macosLink)) := by
-  obtain ⟨inFrame, atLoop⟩ := hready
+    (inFrame : code.InFrame state) (atLoop : macosLink.pc state = macosLoopAddr code) :
+    ∃ steps1, MacosStepAddOut code state steps1 := by
   have hFits := macos_stackFits code assumptions
   have hSpState : (state : MachState).regs .sp = some (BitVec.ofNat 64 (run.rootAddr macosLink)) :=
     inFrame.sp
   let midRaw : MachState := state.setReg .x0 (BitVec.ofNat 64 (run.rootAddr macosLink))
-  let mid : MachState :=
-    { midRaw with
-      pc := SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 3) }
   have hAddrLbl :
     SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 2) =
       macosLoopAddr code := by
@@ -954,16 +980,18 @@ private theorem macos_stepAdd_runs {run : Link.HeadlineRun}
     have := hFits.below
     simp only [Link.HeadlineRun.rootAddr]
     omega
-  have hMidSp : mid.regs .sp = some (BitVec.ofNat 64 (run.rootAddr macosLink)) := by
-    simpa [mid, midRaw, MachState.setReg] using hSpState
+  have hMidSp :
+    (macosStepAddMid run code state).regs .sp =
+      some (BitVec.ofNat 64 (run.rootAddr macosLink)) := by
+    simpa [macosStepAddMid, MachState.setReg] using hSpState
   obtain ⟨steps1, hRun⟩ :=
     (macos_oneStep (run.env macosLink) code.placement _ code.asm state
           ((A64.prologue run.rootBytes).length + 2) (.addImm .x0 .sp 0) midRaw
           (macos_placed code inFrame.code) inFrame.running (atLoop.trans hAddrLbl.symm)
           (reactorInstrs_after_prologue run.stub 2 _ rfl) rfl hExecAdd).within
-      (macos_spIn_ofNat hSpState ⟨hLtRoot, Nat.sub_le _ _, Nat.le_refl _⟩)
-      (macos_spIn_ofNat hMidSp ⟨hLtRoot, Nat.sub_le _ _, Nat.le_refl _⟩)
-  refine ⟨steps1, ⟨hRun.1, hRun.2.1⟩, ?_, hRun.2.2⟩
+      (macos_spIn_ofNat hSpState hLtRoot (Nat.sub_le _ _) (Nat.le_refl _))
+      (macos_spIn_ofNat hMidSp hLtRoot (Nat.sub_le _ _) (Nat.le_refl _))
+  refine ⟨steps1, hRun.1, hRun.2.1, ?_, hRun.2.2⟩
   exact
     ⟨inFrame.running, hMidSp, fun r hr => by
       let r' : Reg := r
@@ -981,11 +1009,11 @@ private theorem macos_stepEnters {run : Link.HeadlineRun}
     Link.StepEnters code (macosLoopAddr code) (macosStepRet code) 1 := by
   intro state inFrame atLoop
   have hFits := macos_stackFits code assumptions
-  obtain ⟨steps1, hStep, hMid⟩ := macos_stepAdd_runs assumptions code ⟨inFrame, atLoop⟩
+  obtain ⟨steps1, hAdd⟩ := macos_stepAdd_runs assumptions code inFrame atLoop
   obtain ⟨entry, callOut⟩ :=
     Link.ReactorCode.call_enters
       ⟨macos_laws, macos_patterns, hFits, macos_rootAligned assumptions, by decide⟩ code
-      ⟨hReaches, hMid.1, rfl, by
+      ⟨hReaches, hAdd.inFrame, rfl, by
         change
           (A64.reactorInstrs run.stub)[(A64.prologue run.rootBytes).length + 3]? =
             some (.bl code.step.sym)
@@ -996,14 +1024,14 @@ private theorem macos_stepEnters {run : Link.HeadlineRun}
             (MachState.setReg state Reg.x0 (BitVec.ofNat 64 (run.rootAddr macosLink))).regs .x0 =
               some (BitVec.ofNat 64 (run.rootAddr macosLink))
           simp [MachState.setReg]⟩⟩
-  have hLe1 := hStep.1
+  have hLe1 := hAdd.fewer
   exact
     ⟨steps1 + 1, entry, Nat.succ_pos _, by
       change steps1 + 1 + 1 ≤ (A64.reactorSteps run.rootBytes).2
       simp [A64.reactorSteps]
-      omega, macos_stepN_succ hStep.2 callOut.stepped, by
+      omega, macos_stepN_succ hAdd.ran callOut.stepped, by
       simpa [macosStepRet, Nat.add_assoc] using callOut.entered, callOut.world, fun a ha =>
-      callOut.memKept a ha, SelTarget.SpWithin.append hMid.2 ⟨_, hStep.2, callOut.spWithin⟩⟩
+      callOut.memKept a ha, SelTarget.SpWithin.append hAdd.within ⟨_, hAdd.ran, callOut.spWithin⟩⟩
 
 /-- The return branch `b 0` jumps back to `macosLoopAddr code` in at most 1 step. -/
 private theorem macos_stepReturns {run : Link.HeadlineRun}
@@ -1029,7 +1057,7 @@ private theorem macos_stepReturns {run : Link.HeadlineRun}
     have := hFits.below
     simp only [Link.HeadlineRun.rootAddr]
     omega
-  have hSpIn := macos_spIn_ofNat inFrame.sp ⟨hLt, Nat.le_refl _, Nat.le_refl _⟩
+  have hSpIn := macos_spIn_ofNat inFrame.sp hLt (Nat.le_refl _) (Nat.le_refl _)
   obtain ⟨steps, hRun⟩ :=
     (macosOverlay.codeStep A64.laws (site :=
           ⟨run.env macosLink, code.placement, A64.reactorInstrs run.stub, code.asm, state,

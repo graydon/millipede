@@ -32,13 +32,13 @@ private abbrev winStepRet {run : Link.HeadlineRun} (code : Link.ReactorCode wind
 
 /-- An explicit `BitVec.ofNat 64 n` stack pointer within bounds establishes `windowsLink.SpIn`. -/
 private theorem windows_spIn_ofNat {state : MachState} {low high n : Nat}
-    (sp : state.regs .rsp = some (BitVec.ofNat 64 n)) (hb : n < 2 ^ 64 ∧ low ≤ n ∧ n ≤ high) :
-    windowsLink.SpIn low high state :=
+    (sp : state.regs .rsp = some (BitVec.ofNat 64 n)) (hlt : n < 2 ^ 64) (hlo : low ≤ n)
+    (hhi : n ≤ high) : windowsLink.SpIn low high state :=
   ⟨_, sp, by
-    erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb.1]
-    exact hb.2.1, by
-    erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb.1]
-    exact hb.2.2⟩
+    erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+    exact hlo, by
+    erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+    exact hhi⟩
 
 /-- `codeIn` for the reactor stub lifts to `windowsTarget.Placed`. -/
 private theorem windows_reactor_placed {run : Link.HeadlineRun}
@@ -119,7 +119,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     ∀ st : MachState,
       st.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr windowsLink)) →
         windowsLink.SpIn (run.rootAddr windowsLink - 8) (run.rootAddr windowsLink) st :=
-    fun _ held => windows_spIn_ofNat held ⟨by omega, Nat.sub_le _ _, Nat.le_refl _⟩
+    fun _ held => windows_spIn_ofNat held (by omega) (Nat.sub_le _ _) (Nat.le_refl _)
   obtain ⟨first, movOut⟩ :=
     stepWithin_of
       ((windows_oneStep (run.env windowsLink) code.placement _ code.asm s.state (s.pc + 1)
@@ -219,14 +219,14 @@ private theorem windows_sub_step {run : Link.HeadlineRun}
             (.aluRI .sub .rsp 8) _ (windows_reactor_placed code code.codeIn) rfl code.start.symm rfl
             rfl subExec).within
         (low := run.config.stackTop - 8 - reactorStack run.rootBytes) (high := run.config.stackTop)
-        (windows_spIn_ofNat hsp
-          ⟨by omega, Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _), Nat.le_refl _⟩)
+        (windows_spIn_ofNat hsp (by omega) (Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _))
+          (Nat.le_refl _))
         (windows_spIn_ofNat
           (by
             change
               (initAfterSub run code).regs .rsp = some (BitVec.ofNat 64 (run.config.stackTop - 8))
             simp [initAfterSub, MachState.setReg])
-          ⟨by omega, Nat.sub_le _ _, by omega⟩))
+          (by omega) (Nat.sub_le _ _) (by omega)))
 
 /-- Outcome of running the Windows `_start` alignment subtract and reactor prologue up to
 `initIndex + 1`. This is proof-only evidence. -/
@@ -461,7 +461,7 @@ private theorem windows_stepReturns {run : Link.HeadlineRun}
       rfl
     rw [hstep, hlab]
     rfl
-  have spAt := windows_spIn_ofNat frame.sp ⟨by omega, Nat.le_refl _, Nat.le_refl _⟩
+  have spAt := windows_spIn_ofNat frame.sp (by omega) (Nat.le_refl _) (Nat.le_refl _)
   obtain ⟨steps, csOut⟩ :=
     stepWithin_of
       ((windows_codeStep (s :=

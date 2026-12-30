@@ -10,10 +10,10 @@ import Millipede.Object.PeLoadProofs
 Connects `PeLoadedLink`, `windows_rtStub_placed`, `callServiceStub_realises`, and
 `windowsServiceSpec` to the shared `Link.LinkFormat` interface via `windowsLinkFormat`. Under
 `WindowsIO` and disjointness of C entries from kernel32 import thunks, `windowsLinkFormat`
-supplies the per-run `Link.ServiceStackPolicy` (`winStackPad`, `servicesEnabled`, minimum stack
-`136`, and stub step cost `30`) and `Link.LoadedImage` witness so `x64_windows_headline` and
-`x64_windows_cheadline` instantiate the shared `Link.Compose.link_run_of_code` composition
-directly.
+supplies the per-run `Link.ServiceStackPolicy` with `winStackPad`, `servicesEnabled`, minimum
+stack 136, and stub step cost 30, together with a `Link.LoadedImage` witness so
+`x64_windows_headline` and `x64_windows_cheadline` instantiate the shared
+`Link.Compose.link_run_of_code` composition directly.
 -/
 
 namespace Millipede.X64
@@ -100,23 +100,16 @@ private theorem select_call_mem {f : Lin.Fn (Lin.Loc Reg)} {instrs : List Instr}
     List.mem_append.mpr (.inr (selectCode_call_mem (X64.Sel.kit.ctxOf f) sym (by assumption) hsym))
 
 /-- Every symbol called by an allocated function of an emitted unit produces a relocation in
-`step.unit.object`. -/
-private theorem allocated_callSym_in_object {step : Link.CompileStep}
-    {parts : Driver.UnitParts windowsLink.toolchain}
-    (ready :
-      Driver.compileUnitParts windowsLink.toolchain step.imports step.module = .ok parts ∧
-        step.unit.object = parts.object)
-    {allocated : Lin.Fn (Lin.Loc Reg)} {sym : String}
-    (call : allocated ∈ parts.allocated.fns ∧ sym ∈ Backend.callSyms allocated.code) :
-    ∃ r ∈ step.unit.object.relocs, step.unit.object.symbols[r.symbol]?.map (·.name) = some sym := by
-  have hemit := (Driver.compileUnitParts_facts ready.1).emitted
-  rw [← ready.2] at hemit
-  obtain ⟨instrs0, asm, hem⟩ :=
-    Link.emitModule_fn windowsLink_facts ⟨parts.allocated, step.unit.object, hemit⟩ call.1
+`em.obj`. -/
+private theorem allocated_callSym_in_object {em : Link.EmittedModule windowsLink}
+    {allocated : Lin.Fn (Lin.Loc Reg)} {sym : String} (halloc : allocated ∈ em.mod.fns)
+    (hcall : sym ∈ Backend.callSyms allocated.code) :
+    ∃ r ∈ em.obj.relocs, em.obj.symbols[r.symbol]?.map (·.name) = some sym := by
+  obtain ⟨instrs0, asm, hem⟩ := Link.emitModule_fn windowsLink_facts em halloc
   let instrs : List Instr := instrs0
   obtain ⟨pfn, hpfn⟩ := hem.placed
   obtain ⟨k, hk, hkeq⟩ :=
-    List.mem_iff_getElem.mp (select_call_mem (instrs := instrs) hem.selected call.2)
+    List.mem_iff_getElem.mp (select_call_mem (instrs := instrs) hem.selected hcall)
   have hrelMem :
     {   offset := asm.offsets.getD k 0 + 1
         symbol := sym, kind := .pc32, addend := -4 } ∈ asm.relocs := by
@@ -134,7 +127,7 @@ private theorem allocated_callSym_in_object {step : Link.CompileStep}
   obtain ⟨after, hrelBody⟩ := hafter
   obtain ⟨posR, hposR⟩ := List.getElem?_of_mem hrelMem
   obtain ⟨objRel, hownAt, hstepOk⟩ := Linker.mapM_ok_getElem? hrelBody.2.1 hposR
-  cases hidx : step.unit.object.symbols.findIdx? (·.name == sym) with
+  cases hidx : em.obj.symbols.findIdx? (·.name == sym) with
   | none =>
     rw [hidx] at hstepOk
     cases hstepOk
@@ -169,21 +162,16 @@ private theorem loaded_stdHandles_eq {spec : PeLinkSpec} (m : PeLoadedLink spec)
   split <;> rfl
 
 /-- Builds a `Link.LoadedImage` for a linked and loaded `x86_64-windows` PE executable. -/
-private theorem windowsLoadedImage_of {run : Link.HeadlineRun}
-    (wio :
-      WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config ∧
-        ∀ imp ∈ run.loaded.imports, ∀ entry ∈ run.entries, entry.addr ≠ imp.entry)
-    {objects : List Obj.Object} {opts : Linker.LinkOptions} {image : Obj.Image}
-    (ready :
-      windowsLink.objectFormat.link objects opts = .ok image ∧
-        windowsLink.objectFormat.load run.config (windowsLink.objectFormat.writeExecutable image) =
-          .ok run.loaded) :
+private theorem windowsLoadedImage_of {run : Link.HeadlineRun} {spec : PeLinkSpec}
+    (wio : WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config)
+    (impNoC : ∀ imp ∈ spec.loaded.imports, ∀ entry ∈ run.entries, entry.addr ≠ imp.entry)
+    (hcfg : spec.config = run.config) (m : PeLoadedLink spec) :
     Nonempty
-      (Link.LoadedImage windowsLink (windowsPolicy run.built) run.oracle run.entries objects opts
-        image run.config run.loaded) := by
-  let spec : PeLinkSpec := ⟨objects, opts, image, run.config, run.loaded⟩
-  obtain ⟨m⟩ := peLoadedLink_of (spec := spec) ready.1 ready.2
-  have hstdEq : run.loaded.stdHandles = run.config.stdHandles := loaded_stdHandles_eq m
+      (Link.LoadedImage windowsLink (windowsPolicy run.built) run.oracle run.entries spec.objects
+        spec.opts spec.image spec.config spec.loaded) := by
+  have hstdEq : spec.loaded.stdHandles = run.config.stdHandles := by
+    rw [← hcfg]
+    exact loaded_stdHandles_eq m
   refine
     ⟨{  code := m.base.userCode
         symbolAddr := m.base.link.symbolAddr
@@ -214,7 +202,7 @@ private theorem windowsLoadedImage_of {run : Link.HeadlineRun}
               exact (Option.some.inj hs).symm.trans hsym.symm
           have hstub :=
             callServiceStub_realises (s :=
-              ⟨withC (machEnv run.oracle run.loaded) run.entries, run.loaded, m.base.userCode,
+              ⟨withC (machEnv run.oracle spec.loaded) run.entries, spec.loaded, m.base.userCode,
                 { code := m.base.userCode, codeBase := addr
                   symbolAddr := fun s =>
                     if Pe.kernel32Imports.any (·.symbol == s) then m.base.link.symbolAddr s
@@ -222,21 +210,21 @@ private theorem windowsLoadedImage_of {run : Link.HeadlineRun}
                   symbolStack := fun _ => 0 }, svcNum, calls, need, hplaced⟩)
               ⟨rfl,
                 ⟨m.stdHandlesOk.1, m.stdHandlesOk.2, fun h hh =>
-                  wio.1.handles64 h (by rwa [← hstdEq])⟩,
-                fun imp himp => m.base.import_entry_lt_64 himp, wio.1.oracleResult, fun s a hsa =>
-                by
+                  wio.handles64 h (by rwa [← hstdEq])⟩,
+                fun imp himp => m.base.import_entry_lt_64 himp, wio.oracleResult, fun s a hsa => by
                 have himpMem := List.mem_of_find?_eq_some (hplaced.thunks s a hsa)
                 have hlt := m.base.import_entry_lt_64 himpMem
-                have hno := wio.2 _ himpMem
+                have hno := impNoC _ himpMem
                 simp only [withC, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
                 exact List.find?_eq_none.mpr fun e he hq => hno e he (by simpa using hq), hRoom⟩
           intro entry sp retAddr args linMem hidden outcome hCodeIn hEntry hView hUndef hCall
           obtain ⟨steps, final, hres⟩ :=
             hstub entry sp retAddr args linMem hidden outcome hCodeIn hEntry hView hUndef
               (by rwa [hsymPlaced])
+          obtain ⟨hStep, hOut, hSpB⟩ := hres
           exact
-            ⟨steps, final, hres.1, hres.2.1, hres.2.2.1, fun c hc =>
-              Nat.le_trans (hres.2.2.2 30 rfl) (hCost c hc)⟩ }⟩
+            ⟨steps, final, hStep, hOut, hSpB.1, fun c hc =>
+              Nat.le_trans (hSpB.2 30 rfl) (hCost c hc)⟩ }⟩
 
 /-- `Link.LinkFormat` instantiation for `x86_64-windows` under `WindowsIO` and disjointness of C
 entries from kernel32 import thunks. -/
@@ -260,7 +248,11 @@ public theorem windowsLinkFormat {run : Link.HeadlineRun}
         noDisabledService :=
           fun hDis step hUnit parts hParts hObj allocated hAlloc sym hCall hSvc => by
           have hsb : run.built.stackBound.isSome = true := by simpa [windowsPolicy] using hDis
-          obtain ⟨r, hrMem, hrName⟩ := allocated_callSym_in_object ⟨hParts, hObj⟩ ⟨hAlloc, hCall⟩
+          have hemit := (Driver.compileUnitParts_facts hParts).emitted
+          rw [← hObj] at hemit
+          obtain ⟨r, hrMem, hrName⟩ :=
+            allocated_callSym_in_object (em := ⟨parts.allocated, step.unit.object, hemit⟩) hAlloc
+              hCall
           obtain ⟨p, hpMem, hpEq⟩ := List.mem_map.mp hSvc
           have hmemSvc :
             step.unit.object.symbols[r.symbol]?.map (·.name) ∈
@@ -269,6 +261,9 @@ public theorem windowsLinkFormat {run : Link.HeadlineRun}
             exact List.mem_map.mpr ⟨sym, List.mem_map.mpr ⟨p, hpMem, hpEq⟩, rfl⟩
           exact wio.noBoundedService hsb step.unit hUnit r hrMem hmemSvc
         shadowOk := fun d hd hSvc _ _ => absurd hSvc (wio.noServiceDecls d hd) },
-      fun objects opts image _ hLink hLoad => windowsLoadedImage_of ⟨wio, impNoC⟩ ⟨hLink, hLoad⟩⟩
+      fun objects opts image _ hLink hLoad => by
+      obtain ⟨m⟩ :=
+        peLoadedLink_of (spec := ⟨objects, opts, image, run.config, run.loaded⟩) hLink hLoad
+      exact windowsLoadedImage_of wio impNoC rfl m⟩
 
 end Millipede.X64

@@ -15,8 +15,8 @@ import Millipede.Link.Realise
 
 Lifts `X64.target` laws, instruction-selection patterns, and single-step lemmas to `windowsTarget`
 via `SelTarget.Overlay`, establishes per-step event tracking for `windowsStep`, and proves
-`callServiceStub_realises` showing that placed Windows runtime stubs (`__mp_read`, `__mp_write`,
-`__mp_exit`) realise `windowsServiceCalls` within 30 steps.
+`callServiceStub_realises` showing that placed Windows runtime stubs `__mp_read`, `__mp_write`,
+and `__mp_exit` realise `windowsServiceCalls` within 30 steps.
 -/
 
 namespace Millipede.X64
@@ -232,12 +232,10 @@ public theorem windows_select_within : windowsTarget.SelectCorrectWithin :=
 /-- A Linux `systemCall` appends a single valid `StepEvents` event matching `called.exitStatus`. -/
 private theorem systemCall_events {env : MachEnv} {state called : MachState} {num : Nat}
     {args : List (BitVec 64)}
-    (ready :
-      env.syscalls = SyscallSpec.linux ∧
-        num < 2 ^ 64 ∧ systemCall env state num args = some called) :
+    (hsys : systemCall { env with syscalls := SyscallSpec.linux } state num args = some called)
+    (hn64 : num < 2 ^ 64) :
     ∃ event,
       called.world = state.world ++ [event] ∧ Link.StepEvents [event] called.exitStatus.isSome := by
-  obtain ⟨hs, hn64, hsys⟩ := ready
   simp only [systemCall, bind, Option.bind_eq_some_iff, pure] at hsys
   obtain ⟨effect, heff, hsys'⟩ := hsys
   have hmem : called.world = effect.world ∧ called.exitStatus = effect.exitStatus := by
@@ -253,7 +251,6 @@ private theorem systemCall_events {env : MachEnv} {state called : MachState} {nu
   obtain ⟨outcome, hperf, h4⟩ := h3
   obtain ⟨_, _, hEffEq⟩ := h4
   have hnumEq : numBv = BitVec.ofNat 64 num := by simpa using hnum.symm
-  rw [hs] at hperf
   obtain ⟨d, hu⟩ :=
     SelTarget.perform_unpacked (c := ⟨SyscallSpec.linux, env.oracle, state.world, state.mem, _⟩)
       hperf
@@ -296,11 +293,12 @@ public theorem windowsStep_events {env : MachEnv} (hs : env.syscalls = SyscallSp
       | transfer num _args _called _counted _addr _val h01 hsys hst _ hw
         hex =>
         obtain ⟨ev, hwev, hstepEv⟩ :=
-          systemCall_events ⟨hs, by rcases h01 with h | h <;> rw [h] <;> decide, hsys⟩
+          systemCall_events (by rwa [← hs]) (by rcases h01 with h | h <;> rw [h] <;> decide)
         have hmk := MemKept.of_storeAt hst
         exact ⟨[ev], by rw [hw, hmk.2.2, hwev], by rwa [hex, hmk.2.1]⟩
-      | exit _ hsys =>
-        obtain ⟨ev, hwev, hstepEv⟩ := systemCall_events ⟨hs, by decide, hsys⟩
+      | exit _
+        hsys =>
+        obtain ⟨ev, hwev, hstepEv⟩ := systemCall_events (by rwa [← hs]) (by decide)
         exact ⟨[ev], hwev, hstepEv⟩
 
 /-- An ended Windows process takes no step. -/
@@ -419,30 +417,30 @@ private theorem memView_access_range {linMem machMem : Memory} {mask : Nat → B
     simp only [Memory.readable, List.all_eq_true, List.mem_range] at hr1
     simpa [Nat.add_zero] using hr1 0 (by omega)
 
-/-- A nonempty readable buffer in `linMem` is disjoint from every sub-interval `[subLo, subHi)`
-of the hidden stack range `[lo, lo + n)`. -/
+/-- A nonempty readable buffer in `linMem` is disjoint from every nonempty hidden stack range
+`[lo, lo + n)`. -/
 private theorem memView_disjoint_inRange {linMem machMem : Memory} {hidden : Nat → Bool}
-    {lo n addr len subLo subHi : Nat}
-    (hview : MemView linMem machMem (fun a => hidden a || inRange lo n a))
-    (hr : linMem.readable addr len = true)
-    (hbounds : 0 < len ∧ lo ≤ subLo ∧ subHi ≤ lo + n ∧ subLo < subHi) :
-    addr + len ≤ subLo ∨ subHi ≤ addr :=
-  Classical.byContradiction fun hnot => by
-    let a := if addr ≤ subLo then subLo else addr
-    have ha1 : addr ≤ a ∧ a < addr + len := by
-      dsimp [a]
-      split <;> exact ⟨by omega, by omega⟩
-    have ha2 : lo ≤ a ∧ a < lo + n := by
-      dsimp [a]
-      split <;> omega
-    have hlinRead : linMem.readable a 1 = true := by
-      simp only [Memory.readable, List.all_eq_true, List.mem_range] at hr ⊢
-      intro j hj
-      simpa [show a + j = addr + (a - addr) by omega] using hr (a - addr) (by omega)
-    have hnotHid := (hview.readable a hlinRead).2
-    simp only [Bool.or_eq_false_iff, Backend.inRange, Bool.and_eq_false_iff,
-      decide_eq_false_iff_not] at hnotHid
-    rcases hnotHid.2 with hlt | hge <;> omega
+    {lo n addr len : Nat} (hview : MemView linMem machMem (fun a => hidden a || inRange lo n a))
+    (hr : linMem.readable addr len = true) (hpos : 0 < len) :
+    n = 0 ∨ addr + len ≤ lo ∨ lo + n ≤ addr := by
+  by_cases hn : n = 0
+  · exact Or.inl hn
+  refine Or.inr (Classical.byContradiction fun hnot => ?_)
+  let a := if addr ≤ lo then lo else addr
+  have ha1 : addr ≤ a ∧ a < addr + len := by
+    dsimp [a]
+    split <;> exact ⟨by omega, by omega⟩
+  have ha2 : lo ≤ a ∧ a < lo + n := by
+    dsimp [a]
+    split <;> omega
+  have hlinRead : linMem.readable a 1 = true := by
+    simp only [Memory.readable, List.all_eq_true, List.mem_range] at hr ⊢
+    intro j hj
+    simpa [show a + j = addr + (a - addr) by omega] using hr (a - addr) (by omega)
+  have hnotHid := (hview.readable a hlinRead).2
+  simp only [Bool.or_eq_false_iff, Backend.inRange, Bool.and_eq_false_iff,
+    decide_eq_false_iff_not] at hnotHid
+  rcases hnotHid.2 with hlt | hge <;> omega
 
 /-- Inputs identifying a placed Windows runtime stub and the calling context for
 `callServiceStub_realises`. This mixes data and proofs. -/
@@ -619,10 +617,11 @@ private theorem callServiceStub_args {s : ServiceStubSite} {c : ServiceCallData}
         rw [← Option.some.inj (hentry.spAt.symm.trans hrsp)]
         have hneed := sReady.needGe
         have hneedLe : s.need ≤ c.sp.toNat := hentry.stackRoom.1
-        exact
+        have hdisj :=
           memView_disjoint_inRange hview
-            (hnum01.elim (fun h => Memory.readable_of_writable (hacc0 h)) hacc1)
-            ⟨hpos, by omega, by omega, by omega⟩⟩⟩
+            (hnum01.elim (fun h => Memory.readable_of_writable (hacc0 h)) hacc1) hpos
+        dsimp only
+        omega⟩⟩
 
 /-- The stub argument registers match `c.args`. -/
 private theorem callServiceStub_argsMatch {s : ServiceStubSite} {c : ServiceCallData}
@@ -700,29 +699,64 @@ private theorem callServiceStub_entered {s : ServiceStubSite} {c : ServiceCallDa
       simp [Backend.inRange, Nat.mod_eq_of_lt h2] at h1
       omega
 
+/-- Unpacked post-call finish fields for a non-exiting Windows runtime stub call. This is
+proof-only evidence. -/
+private structure NonExitFinish (entry final : MachState) (ev : Event) : Prop where
+  /-- machine remains running on return -/
+  running : final.exitStatus = none
+  /-- `rip` holds the return address popped from the entry stack -/
+  rip : entry.loadAt 8 ((entry.regs .rsp).getD 0).toNat = some (some final.rip)
+  /-- `rsp` advances by the 8-byte return-address slot -/
+  rsp : final.regs .rsp = (entry.regs .rsp).map (· + 8)
+  /-- `rax` holds the 32-bit byte count returned by `ev` -/
+  rax : ev.answer.result < 2 ^ 32 → final.regs .rax = some (BitVec.ofNat 64 ev.answer.result)
+  /-- callee-saved registers are preserved -/
+  kept : ∀ r ∈ X64.target.keptRegs, final.regs r = entry.regs r
+
+/-- Unpacks `RuntimeCall.Realised.finish` for a non-exiting stub call when `call.number ≠ 60`. -/
+private theorem NonExitFinish.of_realised {call : RuntimeCall} {res : RuntimeCall.RealisedOut}
+    (hr : RuntimeCall.Realised call res.steps res.final res.outcome res.event)
+    (h60 : call.number ≠ 60) : NonExitFinish call.state res.final res.event := by
+  have hfin := hr.finish
+  simp only [h60, ↓reduceIte] at hfin
+  obtain ⟨hrun, hrip, hrest⟩ := hfin
+  obtain ⟨hrsp, hrax, hkept⟩ := hrest
+  exact ⟨hrun, hrip, hrsp, hrax, hkept⟩
+
+/-- Inputs ready to translate a realised non-exiting Windows service stub call into
+`windowsTarget.ExitOk`. This is proof-only evidence. -/
+private structure ServiceRetReady (s : ServiceStubSite) (c : ServiceCallData)
+    (out' : CallOutcome 64) (res : RuntimeCall.RealisedOut) : Prop where
+  /-- stub-level preconditions -/
+  stubReady : ServiceStubReady s
+  /-- call-site preconditions -/
+  callReady : ServiceCallReady s c
+  /-- service is `read` or `write` -/
+  num01 : s.number = 0 ∨ s.number = 1
+  /-- syscall view relating `linMem` and `entry.mem` -/
+  pv :
+    SelTarget.PerformView SyscallSpec.linux s.env.oracle c.entry.world c.linMem c.entry.mem
+      (fun a => c.hidden a || inRange (c.sp.toNat + windowsTarget.retBytes - s.need) s.need a)
+      (BitVec.ofNat 64 s.number :: c.args) c.outcome out'
+  /-- realised outcome matches `out'` -/
+  outEq : res.outcome = out'
+  /-- stub execution realised `res` -/
+  realised :
+    RuntimeCall.Realised ⟨s.number, s.env, s.loaded, s.rtPlacement, c.entry⟩ res.steps res.final
+      res.outcome res.event
+
 /-- Extracts the single 32-bit return value word from a non-exiting Windows service call event. -/
 private theorem callServiceStub_retEvent {s : ServiceStubSite} {c : ServiceCallData}
-    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut}
-    (hready : (ServiceStubReady s ∧ ServiceCallReady s c) ∧ (s.number = 0 ∨ s.number = 1))
-    (hpost :
-      SelTarget.PerformView SyscallSpec.linux s.env.oracle c.entry.world c.linMem c.entry.mem
-          (fun a => c.hidden a || inRange (c.sp.toNat + windowsTarget.retBytes - s.need) s.need a)
-          (BitVec.ofNat 64 s.number :: c.args) c.outcome out' ∧
-        res.outcome = out' ∧
-        RuntimeCall.Realised ⟨s.number, s.env, s.loaded, s.rtPlacement, c.entry⟩ res.steps res.final
-          res.outcome res.event) :
+    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut} (r : ServiceRetReady s c out' res) :
     c.outcome.results = [BitVec.ofNat 64 res.event.answer.result] ∧
       res.event.answer.result < 2 ^ 32 := by
-  have pv := hpost.1
-  have outEq := hpost.2.1
-  have hr := hpost.2.2
-  have hperf' := pv.perform
+  have hperf' := r.pv.perform
   unfold SyscallSpec.perform at hperf'
   simp only at hperf'
   split at hperf'
   · simp only [Option.some.injEq] at hperf'
-    have hwOut := hr.outcomeWorld
-    rw [outEq] at hwOut
+    have hwOut := r.realised.outcomeWorld
+    rw [r.outEq] at hwOut
     have hwEq :
       c.entry.world ++ [res.event] =
         c.entry.world ++ [{ call := _, answer := s.env.oracle c.entry.world _ }] :=
@@ -730,61 +764,52 @@ private theorem callServiceStub_retEvent {s : ServiceStubSite} {c : ServiceCallD
     have hevEq := (List.cons.inj (List.append_cancel_left hwEq)).1
     refine
       ⟨by
-        rw [← pv.results, ← hperf']
+        rw [← r.pv.results, ← hperf']
         simp [World.callExtern, hevEq], ?_⟩
     have hname : res.event.call.name = .syscall 0 ∨ res.event.call.name = .syscall 1 := by
-      rw [hr.eventName]
-      rcases hready.2 with h | h <;> rw [h] <;> simp
+      rw [r.realised.eventName]
+      rcases r.num01 with h | h <;> rw [h] <;> simp
     have hans : res.event.answer = s.env.oracle c.entry.world res.event.call := by rw [hevEq]
     rw [hans]
-    exact hready.1.1.oracle32 c.entry.world res.event.call hname
+    exact r.stubReady.oracle32 c.entry.world res.event.call hname
   · cases hperf'
 
 /-- Translating a realised non-exit Windows service stub call yields `windowsTarget.ExitOk`. -/
 private theorem callServiceStub_retView {s : ServiceStubSite} {c : ServiceCallData}
-    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut}
-    (hready : (ServiceStubReady s ∧ ServiceCallReady s c) ∧ (s.number = 0 ∨ s.number = 1))
-    (hpost :
-      SelTarget.PerformView SyscallSpec.linux s.env.oracle c.entry.world c.linMem c.entry.mem
-          (fun a => c.hidden a || inRange (c.sp.toNat + windowsTarget.retBytes - s.need) s.need a)
-          (BitVec.ofNat 64 s.number :: c.args) c.outcome out' ∧
-        res.outcome = out' ∧
-        RuntimeCall.Realised ⟨s.number, s.env, s.loaded, s.rtPlacement, c.entry⟩ res.steps res.final
-          res.outcome res.event) :
+    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut} (r : ServiceRetReady s c out' res) :
     windowsTarget.ExitOk c.entry c.sp c.retAddr s.need c.hidden c.outcome res.final := by
-  have hresEv := callServiceStub_retEvent hready hpost
-  have h60 : s.number ≠ 60 := by rcases hready.2 with h | h <;> rw [h] <;> decide
-  have hfin := hpost.2.2.finish
-  simp only [h60, ↓reduceIte] at hfin
-  have hspAt : c.entry.regs .rsp = some c.sp := hready.1.2.entryOk.spAt
+  have hresEv := callServiceStub_retEvent r
+  have h60 : s.number ≠ 60 := by rcases r.num01 with h | h <;> rw [h] <;> decide
+  have hfin := NonExitFinish.of_realised r.realised h60
+  have hspAt : c.entry.regs .rsp = some c.sp := r.callReady.entryOk.spAt
   have hrsp0 : (c.entry.regs .rsp).getD 0 = c.sp := by simp [hspAt]
   exact
     { pc := by
-        have hrip := hfin.2.1
-        rw [hrsp0, entryOk_retAt hready.1.2.entryOk] at hrip
+        have hrip := hfin.rip
+        rw [hrsp0, entryOk_retAt r.callReady.entryOk] at hrip
         exact (Option.some.inj (Option.some.inj hrip)).symm
-      running := hfin.1
+      running := hfin.running
       spKept := by
         change res.final.regs .rsp = some (c.sp + 8)
-        rw [hfin.2.2.1, hspAt]
+        rw [hfin.rsp, hspAt]
         rfl
-      kept := fun r hrm => hfin.2.2.2.2 r hrm
+      kept := fun reg hrm => hfin.kept reg hrm
       results := fun i hi _ => by
         obtain rfl : i = 0 := Nat.lt_one_iff.mp (by rwa [hresEv.1] at hi)
         change res.final.regs .rax = some (c.outcome.results[0]'hi)
-        simp only [hfin.2.2.2.1 hresEv.2, hresEv.1]
+        simp only [hfin.rax hresEv.2, hresEv.1]
         rfl
       world :=
-        hpost.2.2.finalWorld.trans
+        r.realised.finalWorld.trans
           (by
-            rw [hpost.2.1]
-            exact hpost.1.world)
+            rw [r.outEq]
+            exact r.pv.world)
       mem := fun a ha => by
-        have hneedGe := hready.1.1.needGe
-        have hneedLe : s.need ≤ c.sp.toNat := hready.1.2.entryOk.stackRoom.1
-        have hmemOut := hpost.2.2.memOutside
+        have hneedGe := r.stubReady.needGe
+        have hneedLe : s.need ≤ c.sp.toNat := r.callReady.entryOk.stackRoom.1
+        have hmemOut := r.realised.memOutside
         dsimp only at hmemOut
-        rw [hrsp0, hpost.2.1] at hmemOut
+        rw [hrsp0, r.outEq] at hmemOut
         change inRange (c.sp.toNat + 8 - s.need) s.need a = false at ha
         simp only [Backend.inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
         have ha1 : a < c.sp.toNat + 8 - s.need ∨ c.sp.toNat + 8 ≤ a :=
@@ -792,25 +817,26 @@ private theorem callServiceStub_retView {s : ServiceStubSite} {c : ServiceCallDa
         have hm1 := hmemOut a (ha1.elim (fun _ => Or.inl (by omega)) (fun _ => Or.inr (by omega)))
         cases hhid : c.hidden a
         · rw [ite_eq_right Bool.false_ne_true]
-          refine hm1.trans (hpost.1.view.agree a ?_)
+          refine hm1.trans (r.pv.view.agree a ?_)
           simp only [hhid, Backend.inRange, Bool.false_or, Bool.and_eq_false_iff,
             decide_eq_false_iff_not, show windowsTarget.retBytes = 8 from rfl]
           exact ha1.elim (fun _ => Or.inl (by omega)) (fun _ => Or.inr (by omega))
         · rw [ite_eq_left rfl]
-          exact hm1.trans (hpost.1.hiddenEq a (by simp [hhid]))
-      regions := hpost.2.2.regions
-      defined := fun a => hpost.2.2.undefAll h60 hready.1.2.undef a
+          exact hm1.trans (r.pv.hiddenEq a (by simp [hhid]))
+      regions := r.realised.regions
+      defined := fun a => r.realised.undefAll h60 r.callReady.undef a
       readable := fun a ha => by
-        have hr1 := hpost.1.view.readable a ha
+        have hr1 := r.pv.view.readable a ha
         refine ⟨?_, by cases hh : c.hidden a <;> simp_all⟩
         change
-          ((List.range 1).all fun i => res.final.mem.regions.any fun r => r.contains (a + i)) = true
-        rw [hpost.2.2.regions, ← hpost.1.regions]
+          ((List.range 1).all fun i => res.final.mem.regions.any fun rg => rg.contains (a + i)) =
+            true
+        rw [r.realised.regions, ← r.pv.regions]
         exact hr1.1
       writable := fun a ha => by
         change res.final.mem.writable a 1 = true
-        simp only [Memory.writable, hpost.2.2.regions, ← hpost.1.regions]
-        exact hpost.1.view.writable a ha }
+        simp only [Memory.writable, r.realised.regions, ← r.pv.regions]
+        exact r.pv.view.writable a ha }
 
 /-- Classifies a placed Windows service stub into `(0, "__mp_read")`, `(1, "__mp_write")`, or
 `(60, "__mp_exit")`. -/
@@ -886,8 +912,8 @@ public theorem callServiceStub_realises {s : ServiceStubSite} (ready : ServiceSt
     · exact
         .inl
           (callServiceStub_retView
-            ⟨⟨ready, cReady⟩, hnumSet.elim Or.inl fun h => h.elim Or.inr fun h' => absurd h' h60⟩
-            ⟨pv, houtEq, hr⟩)
+            ⟨ready, cReady, hnumSet.elim Or.inl fun h => h.elim Or.inr fun h' => absurd h' h60, pv,
+              houtEq, hr⟩)
   · obtain ⟨spMid, hspMid, hspBounds⟩ :=
       hr.spWithin k mid hk ((windowsRun_eq_stepN s.env s.loaded k entry).trans hstepMid)
     rw [show (entry.regs .rsp).getD 0 = sp

@@ -10,7 +10,7 @@ import Millipede.Object.PeLoadProofs
 
 Defines `windowsLink : Link.LinkTarget`, proves `windowsLink_toolchain_eq`,
 `windowsLink_target_eq`, `windowsLink_facts`, and `windowsLink_cfacts`, verifies the precomputed
-runtime object assembly (`runtimeObject_eq`, `runtimeObject_ok`), builds `PeLoadedLink` from
+runtime object assembly via `runtimeObject_eq` and `runtimeObject_ok`, builds `PeLoadedLink` from
 `ObjectFormat.pe.link` and `Pe.load`, and proves `windows_rtStub_placed`.
 -/
 
@@ -556,44 +556,81 @@ private theorem forIn_check_ok {α : Type} {items : List α} {fails : α → Boo
       · exact forIn_check_ok ok item inRest
     · simp [firstFails, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at ok
 
-/-- Helper proving `Linker.resolve` rejects any object in `rest` re-exporting an already-exported
-symbol name. -/
-private theorem resolve_no_dup {runs : List Linker.KindRun} {obj : Obj.Object} {sym : Obj.Symbol}
-    (hsym : sym ∈ obj.symbols ∧ sym.global = true ∧ sym.def?.isSome = true) :
-    ∀ {rest : List Obj.Object} {object : Nat} {exports : List Linker.Export}
-      {res : Linker.Resolution},
-      Linker.resolve runs object exports rest = .ok res →
-        (∃ pos : Nat, rest[pos]? = some obj) → (∃ ex ∈ exports, ex.name = sym.name) → False
-  | [], _, _, _, _, ⟨_, hAt⟩, _ => by cases hAt
-  | first :: rest', object, exports, res, hRes, ⟨pos, hAt⟩, ⟨ex, hexMem, hexName⟩ => by
-    simp only [Linker.resolve, except_bind_eq_ok, pure, Except.pure, Except.ok.injEq] at hRes
-    obtain ⟨addrs, hAddrs, hStep⟩ := hRes
-    obtain ⟨⟨⟩, hChecked, hStep⟩ := hStep
-    obtain ⟨later, hLater, _⟩ := hStep
-    cases pos with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hAt
-      rw [← hAt] at hsym
-      obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem hsym.1
-      obtain ⟨addr, hAddr, _⟩ := Linker.mapM_ok_getElem? hAddrs hIdx
-      have hMine : (⟨sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf first addrs :=
-        List.mem_map.mpr
-          ⟨(sym, addr),
-            List.mem_filter.mpr
-              ⟨List.mem_iff_getElem?.mpr
-                  ⟨idx, by
-                    rw [List.getElem?_zip_eq_some]
-                    exact ⟨hIdx, hAddr⟩⟩,
-                by simp [hsym.2.1, hsym.2.2]⟩,
-            rfl⟩
-      have hFalse := forIn_check_ok hChecked _ hMine
-      simp only [Bool.or_eq_false_iff] at hFalse
-      have hAny : exports.any (fun earlier => decide (earlier.name = sym.name)) = true :=
-        List.any_eq_true.mpr ⟨ex, hexMem, by simp [hexName]⟩
-      rw [hAny] at hFalse
-      cases hFalse.1
-    | succ pos' =>
-      exact resolve_no_dup hsym hLater ⟨pos', hAt⟩ ⟨ex, List.mem_append_left _ hexMem, hexName⟩
+/-- A symbol exported with a definition by `obj`. This is a mix: `obj` and `sym` are data, and the
+remaining fields are proofs. -/
+private structure ExportedSymbol where
+  /-- object exporting `sym` -/
+  obj : Obj.Object
+  /-- exported symbol entry -/
+  sym : Obj.Symbol
+  /-- `sym` appears in `obj.symbols` -/
+  mem : sym ∈ obj.symbols
+  /-- `sym` has global linkage -/
+  isGlobal : sym.global = true
+  /-- `sym` carries a definition -/
+  defined : sym.def?.isSome = true
+
+/-- An in-progress `Linker.resolve` step over `rest` with prior `exports`. This is data. -/
+private structure ResolveStep where
+  /-- kind runs fixed across the link -/
+  runs : List Linker.KindRun
+  /-- index of the next object in `rest` -/
+  object : Nat
+  /-- exports already collected from earlier objects -/
+  exports : List Linker.Export
+  /-- remaining objects to resolve -/
+  rest : List Obj.Object
+  /-- resulting resolution -/
+  res : Linker.Resolution
+
+/-- Helper proving `Linker.resolve` rejects any object in `st.rest` re-exporting an
+already-exported symbol name. -/
+private theorem resolve_no_dup {st : ResolveStep} (hsym : ExportedSymbol)
+    (hRes : Linker.resolve st.runs st.object st.exports st.rest = .ok st.res)
+    (hAt : ∃ pos : Nat, st.rest[pos]? = some hsym.obj)
+    (hDup : ∃ ex ∈ st.exports, ex.name = hsym.sym.name) : False := by
+  cases st with
+  | mk runs object exports rest res =>
+    dsimp only at hRes hAt hDup
+    induction rest generalizing object exports res with
+    | nil =>
+      obtain ⟨_, hpos⟩ := hAt
+      cases hpos
+    | cons first rest' ih =>
+      obtain ⟨pos, hpos⟩ := hAt
+      obtain ⟨ex, hexMem, hexName⟩ := hDup
+      simp only [Linker.resolve, except_bind_eq_ok, pure, Except.pure, Except.ok.injEq] at hRes
+      obtain ⟨addrs, hAddrs, hStep⟩ := hRes
+      obtain ⟨⟨⟩, hChecked, hStep⟩ := hStep
+      obtain ⟨later, hLater, _⟩ := hStep
+      cases pos with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hpos
+        have hmem : hsym.sym ∈ first.symbols := by
+          rw [hpos]
+          exact hsym.mem
+        obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem hmem
+        obtain ⟨addr, hAddr, _⟩ := Linker.mapM_ok_getElem? hAddrs hIdx
+        have hMine : (⟨hsym.sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf first addrs :=
+          List.mem_map.mpr
+            ⟨(hsym.sym, addr),
+              List.mem_filter.mpr
+                ⟨List.mem_iff_getElem?.mpr
+                    ⟨idx, by
+                      rw [List.getElem?_zip_eq_some]
+                      exact ⟨hIdx, hAddr⟩⟩,
+                  by simp [hsym.isGlobal, hsym.defined]⟩,
+              rfl⟩
+        have hFalse := forIn_check_ok hChecked _ hMine
+        simp only [Bool.or_eq_false_iff] at hFalse
+        have hAny : exports.any (fun earlier => decide (earlier.name = hsym.sym.name)) = true :=
+          List.any_eq_true.mpr ⟨ex, hexMem, by simp [hexName]⟩
+        rw [hAny] at hFalse
+        cases hFalse.1
+      | succ pos' =>
+        exact
+          ih (object + 1) (exports ++ Linker.exportsOf first addrs) later hLater ⟨pos', hpos⟩
+            ⟨ex, List.mem_append_left _ hexMem, hexName⟩
 
 /-- No function placed in a user object of a `PeLoadedLink` names a Windows runtime service symbol,
 because `m.rtObj` exports all three service symbols ahead of `spec.objects` and `Linker.resolve`
@@ -642,7 +679,7 @@ public theorem PeLoadedLink.user_not_service {spec : PeLinkSpec} (m : PeLoadedLi
             by simp [hsPred.1.2, hsPred.2]⟩,
         rfl⟩
   exact
-    resolve_no_dup ⟨ready.2.symbol, rfl, rfl⟩ hRes2 ⟨position, ready.1⟩
-      ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hsPred.1.1⟩
+    resolve_no_dup (st := ⟨_, _, _, _, _⟩) ⟨obj, _, ready.2.symbol, rfl, rfl⟩ hRes2
+      ⟨position, ready.1⟩ ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hsPred.1.1⟩
 
 end Millipede.X64

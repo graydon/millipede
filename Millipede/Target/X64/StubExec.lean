@@ -9,9 +9,9 @@ public import Millipede.Backend.MachRun
 /-!
 # Symbolic straight-line execution for x86-64 Windows runtime stubs
 
-Defines `StubCtx`, `AtPc`, and a total straight-line evaluator (`simStep`, `simExec`) over
-`MachState` modulo `rip` and `flags` (`MachEquiv`), with static footprint checking
-(`stubBlockFits`) and soundness theorem `simExec_sound` producing `PureRun` and `AtPc`. Also
+Defines `StubCtx`, `AtPc`, and the total straight-line evaluator `simStep` and `simExec` over
+`MachState` modulo `rip` and `flags` via `MachEquiv`, with static footprint checking via
+`stubBlockFits` and soundness theorem `simExec_sound` producing `PureRun` and `AtPc`. Also
 provides `step_callThunk`, `step_ret`, and shared arithmetic and memory helpers.
 -/
 
@@ -203,7 +203,7 @@ public abbrev StubCtx.pcAddr (c : StubCtx) (pc : Nat) : BitVec 64 :=
   BitVec.ofNat 64 (c.call.placement.codeBase + c.asm.offsets.getD pc 0)
 
 /-- The `PatchedCode` view of `c`. -/
-public abbrev StubCtx.code (c : StubCtx) : PatchedCode :=
+private abbrev StubCtx.code (c : StubCtx) : PatchedCode :=
   ⟨c.call.placement, c.instrs, c.asm, c.bytes⟩
 
 /-- Stack window predicate keeping `rsp` inside `[c.rsp0 - 128, c.rsp0 + 8]`. -/
@@ -277,63 +277,86 @@ public structure AtPc (c : StubCtx) (pc : Nat) (state : MachState) : Prop where
   /-- accessible memory regions match entry -/
   regions : state.mem.regions = c.call.state.mem.regions
 
+/-- Non-label step preconditions at instruction `pc` of `c`. This is proof-only evidence. -/
+private structure AtPcStepOk (c : StubCtx) (pc : Nat) (s t : MachState) (i : Instr) : Prop where
+  /-- instruction `i` sits at index `pc` -/
+  instrAt : c.instrs[pc]? = some i
+  /-- `i` is not a label pseudo-instruction -/
+  notLabel : ∀ l, i ≠ .label l
+  /-- base x86-64 step advances `s` to `t` -/
+  stepped : step c.env s = some t
+
 /-- On a non-label stub instruction at `pc`, `c.step` agrees with `step c.env`. -/
 private theorem winStep_of_atPc {c : StubCtx} {pc : Nat} {s t : MachState} {i : Instr}
-    (atS : AtPc c pc s)
-    (hstep : c.instrs[pc]? = some i ∧ (∀ l, i ≠ .label l) ∧ step c.env s = some t) :
-    c.step s = some t := by
+    (atS : AtPc c pc s) (hstep : AtPcStepOk c pc s t i) : c.step s = some t := by
   have hoff : c.asm.offsets.getD pc 0 < c.bytes.length := by
-    have hok := c.layout.instrOk pc i hstep.1
+    have hok := c.layout.instrOk pc i hstep.instrAt
     unfold AsmOut.instrOk at hok
     split at hok
-    · exact absurd rfl (hstep.2.1 _)
+    · exact absurd rfl (hstep.notLabel _)
     (split at hok <;> try cases hok)
     (split at hok <;> try cases hok)
     rename_i enc henc
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
     have hpos := enc_pos henc
-    have hlt := (List.getElem?_eq_some_iff.mp hstep.1).1
+    have hlt := (List.getElem?_eq_some_iff.mp hstep.instrAt).1
     have hle := c.layout.le_length (pc + 1) (by omega)
     have hlen : c.bytes.length = c.asm.bytes.length :=
       (patched_keeps (code := c.code) ⟨c.layout, c.patched⟩ c.asm.bytes.length fun _ hr =>
           .inr (c.layout.reloc_fit _ hr)).1
     omega
-  simp [StubCtx.step, windowsStep, atS.running, atS.rip, c.noImport _ hoff, hstep.2.2]
+  simp [StubCtx.step, windowsStep, atS.running, atS.rip, c.noImport _ hoff, hstep.stepped]
+
+/-- Preconditions for stepping a single plain instruction from `AtPc c pc s`. This is proof-only
+evidence. -/
+private structure PlainStepOk (c : StubCtx) (pc : Nat) (s next : MachState) (i : Instr) : Prop where
+  /-- instruction `i` sits at index `pc` -/
+  instrAt : c.instrs[pc]? = some i
+  /-- `i` is a plain instruction -/
+  isPlain : ctlOf i = .plain
+  /-- `execPlain` advances `s` to `next` -/
+  execEq : execPlain s (c.pcAddr (pc + 1)) i = some next
+  /-- `next.rip` advances to instruction `pc + 1` -/
+  ripEq : next.rip = c.pcAddr (pc + 1)
+  /-- `next` keeps `rsp` inside `c.spWin` -/
+  spOk : c.spWin next
 
 /-- Executes one plain instruction from `AtPc c pc s`, producing a 1-step `BoundedRun` and
 `AtPc c (pc + 1) next`. -/
 private theorem step_plain {c : StubCtx} {pc : Nat} {s next : MachState} {i : Instr}
-    (atS : AtPc c pc s)
-    (hplain :
-      (c.instrs[pc]? = some i ∧ ctlOf i = .plain) ∧
-        (execPlain s (c.pcAddr (pc + 1)) i = some next ∧
-          next.rip = c.pcAddr (pc + 1) ∧ c.spWin next)) :
+    (atS : AtPc c pc s) (hplain : PlainStepOk c pc s next i) :
     BoundedRun c.model 1 s next ∧ AtPc c (pc + 1) next := by
-  have hnl : ∀ l, i ≠ .label l := by cases i <;> simp_all [ctlOf]
+  have hnl : ∀ l, i ≠ .label l := by
+    have hp := hplain.isPlain
+    cases i <;> simp_all [ctlOf]
   have hstep :=
     step_at { env := c.env, state := s, code := c.code, pc, instr := i, expected := .plain i }
       { valid := ⟨c.layout, c.patched⟩, placed := atS.placed, running := atS.running, rip := atS.rip
-        instrAt := hplain.1.1, notLabel := hnl
-        noReloc := by cases i <;> simp_all [ctlOf, relocAt]
-        expectedAt := by cases i <;> simp_all [ctlOf, expectedAt] }
+        instrAt := hplain.instrAt, notLabel := hnl
+        noReloc := by
+          have hp := hplain.isPlain
+          cases i <;> simp_all [ctlOf, relocAt]
+        expectedAt := by
+          have hp := hplain.isPlain
+          cases i <;> simp_all [ctlOf, expectedAt] }
   dsimp only at hstep
   have hex1 : exec c.env s (c.pcAddr (pc + 1)) (.plain i) = execPlain s (c.pcAddr (pc + 1)) i := by
     cases i <;>
       first
       | rfl
       | ( exfalso
-          cases hplain.1.2)
-  rw [hex1, hplain.2.1] at hstep
-  have hk := MemKept.of_execPlain hplain.2.1
+          cases hplain.isPlain)
+  rw [hex1, hplain.execEq] at hstep
+  have hk := MemKept.of_execPlain hplain.execEq
   exact
-    ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hplain.1.1, hnl, hstep⟩) hplain.2.2.2,
-      ⟨hk.2.1.trans atS.running, codePlaced_of_kept atS.placed hk.1, hplain.2.2.1, hplain.2.2.2,
+    ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hplain.instrAt, hnl, hstep⟩) hplain.spOk,
+      ⟨hk.2.1.trans atS.running, codePlaced_of_kept atS.placed hk.1, hplain.ripEq, hplain.spOk,
         hk.1.regions.trans atS.regions⟩⟩
 
 /-! ## Direct `MachState` straight-line stub evaluator -/
 
-/-- Agreement between two `MachState`s on registers, memory, and undefinedness marks (ignoring
-`rip` and `flags`). -/
+/-- Agreement between two `MachState`s on registers, memory, and undefinedness marks, ignoring
+`rip` and `flags`. -/
 @[expose]
 public def MachEquiv (a b : MachState) : Prop :=
   a.regs = b.regs ∧ a.mem = b.mem ∧ a.undef = b.undef
@@ -489,101 +512,140 @@ public structure StubBlockSite where
   /-- entry symbolic state -/
   sym : MachState
 
+/-- Preconditions for `step_out` on a single plain instruction. This is proof-only evidence. -/
+private structure StepOutReady (b : StubBlockSite) (i : Instr) (next sym' : MachState) : Prop where
+  /-- `i` is a plain instruction -/
+  isPlain : ctlOf i = .plain
+  /-- `execPlain` produces `next` -/
+  execEq : execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i = some next
+  /-- `next.rip` advances to `b.pc + 1` -/
+  ripEq : next.rip = b.ctx.pcAddr (b.pc + 1)
+  /-- `world` is unchanged -/
+  worldEq : next.world = b.state.world
+  /-- `exitStatus` is unchanged -/
+  exitEq : next.exitStatus = b.state.exitStatus
+  /-- unmodified registers are preserved -/
+  regsKept : ∀ r, ¬b.fp.modRegs r → next.regs r = b.state.regs r
+  /-- memory changes stay within `b.fp.modMem` -/
+  memFrame : MemFrame b.ctx.model b.state next b.fp.modMem
+  /-- definedness outside `b.fp.clobberUndef` is preserved -/
+  undefKept : ∀ a, ¬b.fp.clobberUndef a → b.state.undef a = false → next.undef a = false
+  /-- next stack offset stays within 128 bytes -/
+  spLe : stubNextSpOff b.spOff i ≤ 128
+  /-- `next.regs .rsp` equals `b.ctx.rsp0 - stubNextSpOff b.spOff i` -/
+  rspEq : next.regs .rsp = some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i))
+  /-- `next` matches `sym'` modulo `rip` and `flags` -/
+  equiv : MachEquiv next sym'
+
 /-- Builds `StubBlockOut` for any 1-step plain instruction given its `execPlain`, frame, and
 post-state invariants. -/
 private theorem step_out {b : StubBlockSite} {i : Instr} {next sym' : MachState}
     (ready : StubBlockReady b.ctx b.fp b.pc b.spOff [i] b.state b.sym)
-    (hstep :
-      (ctlOf i = .plain ∧
-          execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i = some next ∧
-          next.rip = b.ctx.pcAddr (b.pc + 1) ∧
-          next.world = b.state.world ∧ next.exitStatus = b.state.exitStatus) ∧
-        ((∀ r, ¬b.fp.modRegs r → next.regs r = b.state.regs r) ∧
-          MemFrame b.ctx.model b.state next b.fp.modMem ∧
-          (∀ a, ¬b.fp.clobberUndef a → b.state.undef a = false → next.undef a = false)))
-    (hpost :
-      stubNextSpOff b.spOff i ≤ 128 ∧
-        next.regs .rsp = some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i)) ∧
-        MachEquiv next sym') :
+    (h : StepOutReady b i next sym') :
     ∃ s', StubBlockOut b.ctx b.fp b.pc (stubNextSpOff b.spOff i) 1 b.state s' sym' := by
   have hi : b.ctx.instrs[b.pc]? = some i := by simpa using ready.slice 0 Nat.zero_lt_one
-  obtain ⟨hex, hframe⟩ := hstep
   obtain ⟨hrun, atN⟩ :=
-    step_plain ready.atPc ⟨⟨hi, hex.1⟩, ⟨hex.2.1, hex.2.2.1, b.ctx.spIn_sub hpost.1 hpost.2.1⟩⟩
+    step_plain ready.atPc ⟨hi, h.isPlain, h.execEq, h.ripEq, b.ctx.spIn_sub h.spLe h.rspEq⟩
   exact
-    ⟨next, ⟨hrun, hframe.1, hframe.2.1, hframe.2.2, hex.2.2.2.1, hex.2.2.2.2⟩, atN, hpost.1,
-      hpost.2.1, hpost.2.2⟩
+    ⟨next, ⟨hrun, h.regsKept, h.memFrame, h.undefKept, h.worldEq, h.exitEq⟩, atN, h.spLe, h.rspEq,
+      h.equiv⟩
 
-/-- Builds `StubBlockOut` for any 1-step register-only update (`setReg dst val`), covering both
-non-`rsp` register instructions and `add`/`sub` on `rsp`. -/
+/-- Preconditions for a 1-step register-only update setting `dst` to `val`. This is proof-only
+evidence. -/
+private structure RegStepReady (b : StubBlockSite) (i : Instr) (dst : Reg) (val : BitVec 64) :
+    Prop where
+  /-- `dst` belongs to the modified-register footprint -/
+  modDst : b.fp.modRegs dst
+  /-- next stack offset stays within 128 bytes -/
+  spLe : stubNextSpOff b.spOff i ≤ 128
+  /-- updated `rsp` matches `stubNextSpOff b.spOff i` -/
+  rspEq :
+    (b.state.setReg dst val).regs .rsp =
+      some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i))
+  /-- `i` is a plain instruction -/
+  isPlain : ctlOf i = .plain
+  /-- `execPlain` updates only `dst`, `rip`, and `flags` -/
+  execEq :
+    ∃ fl,
+      execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i =
+        some
+          { b.state.setReg dst val with
+            rip := b.ctx.pcAddr (b.pc + 1), flags := fl }
+
+/-- Builds `StubBlockOut` for any 1-step register-only update setting `dst` to `val`, covering
+both non-`rsp` register instructions and `add`/`sub` on `rsp`. -/
 private theorem reg_step {b : StubBlockSite} {i : Instr} {dst : Reg} {val : BitVec 64}
     (ready : StubBlockReady b.ctx b.fp b.pc b.spOff [i] b.state b.sym)
-    (hstep :
-      (b.fp.modRegs dst ∧ stubNextSpOff b.spOff i ≤ 128) ∧
-        (b.state.setReg dst val).regs .rsp =
-          some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i)) ∧
-        ctlOf i = .plain ∧
-        ∃ fl,
-          execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i =
-            some
-              { b.state.setReg dst val with
-                rip := b.ctx.pcAddr (b.pc + 1), flags := fl }) :
+    (hstep : RegStepReady b i dst val) :
     ∃ s',
       StubBlockOut b.ctx b.fp b.pc (stubNextSpOff b.spOff i) 1 b.state s'
         (b.sym.setReg dst val) := by
-  obtain ⟨fl, hex⟩ := hstep.2.2.2
+  obtain ⟨fl, hex⟩ := hstep.execEq
   exact
     step_out (next :=
       { b.state.setReg dst val with
         rip := b.ctx.pcAddr (b.pc + 1), flags := fl })
       ready
-      ⟨⟨hstep.2.2.1, hex, rfl, rfl, rfl⟩,
-        ⟨fun r hr => by
-          have hne : r ≠ dst := fun h => by
-            rw [h] at hr
-            exact hr hstep.1.1
-          simp [setReg, hne], ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ h => h⟩⟩
-      ⟨hstep.1.2, hstep.2.1, by
-        simp [MachEquiv, setReg, ready.equiv.1, ready.equiv.2.1, ready.equiv.2.2]⟩
+      ⟨hstep.isPlain, hex, rfl, rfl, rfl, fun r hr => by
+        have hne : r ≠ dst := fun h => by
+          rw [h] at hr
+          exact hr hstep.modDst
+        simp [setReg, hne], ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ h => h, hstep.spLe,
+        hstep.rspEq, by simp [MachEquiv, setReg, ready.equiv.1, ready.equiv.2.1, ready.equiv.2.2]⟩
 
-/-- Builds `StubBlockOut` for a 1-step 8-byte memory store (`store64` or `push`). -/
+/-- Preconditions for a 1-step 8-byte memory store from `base` at `av`. This is proof-only
+evidence. -/
+private structure MemStepReady (b : StubBlockSite) (i : Instr) (base baseSym : MachState)
+    (av : Nat × BitVec 64) : Prop where
+  /-- `i` is a plain instruction -/
+  isPlain : ctlOf i = .plain
+  /-- `execPlain` stores `av.2` at `av.1` on top of `base` -/
+  execEq :
+    execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i =
+      some { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) }
+  /-- `base` shares memory with `b.state` -/
+  memEq : base.mem = b.state.mem
+  /-- `base` shares undefinedness with `b.state` -/
+  undefEq : base.undef = b.state.undef
+  /-- `base` shares `world` with `b.state` -/
+  worldEq : base.world = b.state.world
+  /-- `base` shares `exitStatus` with `b.state` -/
+  exitEq : base.exitStatus = b.state.exitStatus
+  /-- registers outside `b.fp.modRegs` are unchanged in `base` -/
+  regsKept : ∀ r, ¬b.fp.modRegs r → base.regs r = b.state.regs r
+  /-- written 8-byte span lies in `b.fp.modMem` -/
+  modSpan : ∀ a, InSpan av.1 (av.1 + 8) a → b.fp.modMem a
+  /-- next stack offset stays within 128 bytes -/
+  spLe : stubNextSpOff b.spOff i ≤ 128
+  /-- `base.regs .rsp` matches `stubNextSpOff b.spOff i` -/
+  rspEq : base.regs .rsp = some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i))
+  /-- `base` matches `baseSym` modulo `rip` and `flags` -/
+  equiv : MachEquiv base baseSym
+
+/-- Builds `StubBlockOut` for a 1-step 8-byte memory store from `store64` or `push`. -/
 private theorem mem_step {b : StubBlockSite} {i : Instr} {base baseSym : MachState}
     {av : Nat × BitVec 64} (ready : StubBlockReady b.ctx b.fp b.pc b.spOff [i] b.state b.sym)
-    (hstep :
-      (ctlOf i = .plain ∧
-          execPlain b.state (b.ctx.pcAddr (b.pc + 1)) i =
-            some { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) } ∧
-          base.mem = b.state.mem ∧
-          base.undef = b.state.undef ∧
-          base.world = b.state.world ∧ base.exitStatus = b.state.exitStatus) ∧
-        ((∀ r, ¬b.fp.modRegs r → base.regs r = b.state.regs r) ∧
-          (∀ a, InSpan av.1 (av.1 + 8) a → b.fp.modMem a)) ∧
-        (stubNextSpOff b.spOff i ≤ 128 ∧
-          base.regs .rsp = some (b.ctx.rsp0 - BitVec.ofNat 64 (stubNextSpOff b.spOff i)) ∧
-          MachEquiv base baseSym)) :
+    (h : MemStepReady b i base baseSym av) :
     ∃ s',
       StubBlockOut b.ctx b.fp b.pc (stubNextSpOff b.spOff i) 1 b.state s'
-        (baseSym.stored 8 av.1 av.2) := by
-  obtain ⟨hex, hframe, hpost⟩ := hstep
-  exact
-    step_out (next := { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) }) ready
-      ⟨⟨hex.1, hex.2.1, rfl, hex.2.2.2.2.1, hex.2.2.2.2.2⟩,
-        ⟨hframe.1,
-          (MemFrame.of_writeNat (m := b.ctx.model) (src := b.state) (dst :=
-                { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) }) (val := av.2.toNat)
-                (by simp [MachState.stored, hex.2.2.1])
-                (fun a => by simp [MachState.stored_undef, hex.2.2.2.1])).weaken
-            hframe.2,
-          fun a _ ha => by
-          simp only [MachState.stored_undef, hex.2.2.2.1]
-          split <;>
-            first
-            | rfl
-            | exact ha⟩⟩
-      ⟨hpost.1, hpost.2.1,
-        ⟨hpost.2.2.1, by simp [MachState.stored, hpost.2.2.2.1], by
-          funext a
-          simp only [MachState.stored_undef, hpost.2.2.2.2]⟩⟩
+        (baseSym.stored 8 av.1 av.2) :=
+  step_out (next := { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) }) ready
+    ⟨h.isPlain, h.execEq, rfl, h.worldEq, h.exitEq, h.regsKept,
+      (MemFrame.of_writeNat (m := b.ctx.model) (src := b.state) (dst :=
+            { base.stored 8 av.1 av.2 with rip := b.ctx.pcAddr (b.pc + 1) }) (val := av.2.toNat)
+            (by simp [MachState.stored, h.memEq])
+            (fun a => by simp [MachState.stored_undef, h.undefEq])).weaken
+        h.modSpan,
+      fun a _ ha => by
+      simp only [MachState.stored_undef, h.undefEq]
+      split <;>
+        first
+        | rfl
+        | exact ha,
+      h.spLe, h.rspEq,
+      ⟨h.equiv.1, by simp [MachState.stored, h.equiv.2.1], by
+        funext a
+        simp only [MachState.stored_undef, h.equiv.2.2]⟩⟩
 
 /-- Soundness of one symbolic step for pure non-`rsp` register instructions. -/
 private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachState}
@@ -603,14 +665,14 @@ private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
     obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact
       reg_step ready
-        ⟨⟨hfits, ready.spLe⟩, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl,
+        ⟨hfits, ready.spLe, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl,
           b.state.flags, by simp [execPlain, ready.equiv.1, hv, setReg]⟩
   · simp only [simStep] at hstep
     split at hstep <;> try cases hstep
     rename_i hne
     exact
       reg_step ready
-        ⟨⟨hfits, ready.spLe⟩, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl,
+        ⟨hfits, ready.spLe, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl,
           b.state.flags, rfl⟩
   · cases op <;> simp only [simStep] at hstep
     all_goals try cases hstep
@@ -620,7 +682,7 @@ private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
     obtain ⟨r', hr', rfl⟩ := Option.map_eq_some_iff.mp hr
     exact
       reg_step ready
-        ⟨⟨hfits, ready.spLe⟩, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl, _,
+        ⟨hfits, ready.spLe, by simpa [stubNextSpOff, setReg, Ne.symm hne] using ready.rsp, rfl, _,
           by
           simp only [execPlain, bind, ready.equiv.1, hl, hr', Option.bind_some,
             show (AluOp.sub.eval l r').value = some (l - r') from rfl]
@@ -631,7 +693,7 @@ private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
     rename_i hc
     exact
       reg_step ready
-        ⟨⟨hfits, ready.spLe⟩, by simpa [stubNextSpOff, setReg, hc.1.symm] using ready.rsp, rfl,
+        ⟨hfits, ready.spLe, by simpa [stubNextSpOff, setReg, hc.1.symm] using ready.rsp, rfl,
           b.state.flags, by
           have ha := b.ctx.addr_rsp_sub ready.rsp ready.spLe hc.2.2
           simp only [execPlain, bind]
@@ -645,7 +707,7 @@ private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
     obtain ⟨v, rfl, rfl⟩ := Option.map_eq_some_iff.mp ho
     exact
       reg_step ready
-        ⟨⟨hfits, ready.spLe⟩, by simpa [stubNextSpOff, setReg, hc.1.symm] using ready.rsp, rfl,
+        ⟨hfits, ready.spLe, by simpa [stubNextSpOff, setReg, hc.1.symm] using ready.rsp, rfl,
           b.state.flags, by
           have ha := b.ctx.addr_rsp_sub ready.rsp ready.spLe hc.2.2
           simp only [execPlain, MachState.load, bind]
@@ -657,41 +719,46 @@ private theorem simStep_reg_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
 private theorem simStep_adjRsp_sound {b : StubBlockSite} {i : Instr} {sym' : MachState}
     (ready : StubBlockReady b.ctx b.fp b.pc b.spOff [i] b.state b.sym)
     (hstep : simStep b.ctx.rsp0 b.spOff b.sym i = some sym')
-    (hi : ∃ op dst imm, i = .aluRI op dst imm) :
+    (hkind :
+      match i with
+      | .aluRI _ _ _ => True
+      | _ => False) :
     ∃ s', StubBlockOut b.ctx b.fp b.pc (stubNextSpOff b.spOff i) 1 b.state s' sym' := by
-  rcases hi with ⟨op, dst, imm, rfl⟩
-  have hfits := ready.fits.1
-  have hmin := b.ctx.minAddr
-  have hspLe := ready.spLe
-  cases op <;> cases dst <;> simp only [simStep] at hstep
-  all_goals try cases hstep
-  · split at hstep <;> try cases hstep
-    rename_i hc
-    have hle : stubNextSpOff b.spOff (.aluRI .add .rsp imm) ≤ 128 := by
-      dsimp [stubNextSpOff]
-      omega
-    have hev :
-      (AluOp.add.eval (b.ctx.rsp0 - BitVec.ofNat 64 b.spOff) (BitVec.ofInt 64 imm)).value =
-        some (b.ctx.rsp0 - BitVec.ofNat 64 (b.spOff - imm.toNat)) := by
-      rw [ofInt_eq_ofNat_nonneg hc.1]
-      exact congrArg some (bv_sub_add b.ctx.rsp0 b.spOff imm.toNat hc.2 (by omega))
-    exact
-      reg_step ready
-        ⟨⟨hfits, hle⟩, by simp [stubNextSpOff, setReg], rfl, _, by
-          simp only [execPlain, bind, ready.rsp, Option.bind_some, hev]
-          rfl⟩
-  · split at hstep <;> try cases hstep
-    rename_i hc
-    have hev :
-      (AluOp.sub.eval (b.ctx.rsp0 - BitVec.ofNat 64 b.spOff) (BitVec.ofInt 64 imm)).value =
-        some (b.ctx.rsp0 - BitVec.ofNat 64 (b.spOff + imm.toNat)) := by
-      rw [ofInt_eq_ofNat_nonneg hc.1]
-      exact congrArg some (bv_sub_sub b.ctx.rsp0 b.spOff imm.toNat (by omega) (by omega))
-    exact
-      reg_step ready
-        ⟨⟨hfits, hc.2⟩, by simp [stubNextSpOff, setReg], rfl, _, by
-          simp only [execPlain, bind, ready.rsp, Option.bind_some, hev]
-          rfl⟩
+  cases i with
+  | aluRI op dst imm =>
+    have hfits := ready.fits.1
+    have hmin := b.ctx.minAddr
+    have hspLe := ready.spLe
+    cases op <;> cases dst <;> simp only [simStep] at hstep
+    all_goals try cases hstep
+    · split at hstep <;> try cases hstep
+      rename_i hc
+      have hle : stubNextSpOff b.spOff (.aluRI .add .rsp imm) ≤ 128 := by
+        dsimp [stubNextSpOff]
+        omega
+      have hev :
+        (AluOp.add.eval (b.ctx.rsp0 - BitVec.ofNat 64 b.spOff) (BitVec.ofInt 64 imm)).value =
+          some (b.ctx.rsp0 - BitVec.ofNat 64 (b.spOff - imm.toNat)) := by
+        rw [ofInt_eq_ofNat_nonneg hc.1]
+        exact congrArg some (bv_sub_add b.ctx.rsp0 b.spOff imm.toNat hc.2 (by omega))
+      exact
+        reg_step ready
+          ⟨hfits, hle, by simp [stubNextSpOff, setReg], rfl, _, by
+            simp only [execPlain, bind, ready.rsp, Option.bind_some, hev]
+            rfl⟩
+    · split at hstep <;> try cases hstep
+      rename_i hc
+      have hev :
+        (AluOp.sub.eval (b.ctx.rsp0 - BitVec.ofNat 64 b.spOff) (BitVec.ofInt 64 imm)).value =
+          some (b.ctx.rsp0 - BitVec.ofNat 64 (b.spOff + imm.toNat)) := by
+        rw [ofInt_eq_ofNat_nonneg hc.1]
+        exact congrArg some (bv_sub_sub b.ctx.rsp0 b.spOff imm.toNat (by omega) (by omega))
+      exact
+        reg_step ready
+          ⟨hfits, hc.2, by simp [stubNextSpOff, setReg], rfl, _, by
+            simp only [execPlain, bind, ready.rsp, Option.bind_some, hev]
+            rfl⟩
+  | _ => cases hkind
 
 /-- Soundness of one symbolic step for `pop dst`. -/
 private theorem simStep_pop_sound {b : StubBlockSite} {dst : Reg} {sym' : MachState}
@@ -714,20 +781,18 @@ private theorem simStep_pop_sound {b : StubBlockSite} {dst : Reg} {sym' : MachSt
       { (b.state.setReg .rsp (b.ctx.rsp0 - BitVec.ofNat 64 (b.spOff - 8))).setReg dst v with
         rip := b.ctx.pcAddr (b.pc + 1) })
       ready
-      ⟨⟨rfl, by
-          simp only [execPlain, MachState.pop, bind, ready.rsp, Option.bind_some,
-            sub_toNat b.ctx.rsp0 b.spOff (by omega), ready.equiv.loadAt, hld, ha, Option.pure_def,
-            setRegOpt]
-          rfl, rfl, rfl, rfl⟩,
-        ⟨fun r hr => by
-          have h1 : r ≠ .rsp := fun h => by
-            rw [h] at hr
-            exact hr hfits.1
-          have h2 : r ≠ dst := fun h => by
-            rw [h] at hr
-            exact hr hfits.2
-          simp [setReg, h1, h2], ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ h => h⟩⟩
-      ⟨by
+      ⟨rfl, by
+        simp only [execPlain, MachState.pop, bind, ready.rsp, Option.bind_some,
+          sub_toNat b.ctx.rsp0 b.spOff (by omega), ready.equiv.loadAt, hld, ha, Option.pure_def,
+          setRegOpt]
+        rfl, rfl, rfl, rfl, fun r hr => by
+        have h1 : r ≠ .rsp := fun h => by
+          rw [h] at hr
+          exact hr hfits.1
+        have h2 : r ≠ dst := fun h => by
+          rw [h] at hr
+          exact hr hfits.2
+        simp [setReg, h1, h2], ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ h => h, by
         dsimp [stubNextSpOff]
         omega, by simp [stubNextSpOff, setReg, hc.1.symm], by
         simp [MachEquiv, setReg, ready.equiv.1, ready.equiv.2.1, ready.equiv.2.2]⟩
@@ -755,11 +820,10 @@ private theorem simStep_mem_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
       exact b.ctx.addr_rsp_sub ready.rsp hspLe hc.2
     exact
       mem_step (base := b.state) (baseSym := b.sym) (av := (addr, v)) ready
-        ⟨⟨rfl, by
-            simp [execPlain, MachState.store, ha, ready.equiv.1, hv, MachState.storeAt_some _ hw,
-              addr],
-            rfl, rfl, rfl, rfl⟩,
-          ⟨fun _ _ => rfl, hfits⟩, ⟨hspLe, ready.rsp, ready.equiv⟩⟩
+        ⟨rfl, by
+          simp [execPlain, MachState.store, ha, ready.equiv.1, hv, MachState.storeAt_some _ hw,
+            addr],
+          rfl, rfl, rfl, rfl, fun _ _ => rfl, hfits, hspLe, ready.rsp, ready.equiv⟩
   · simp only [simStep] at hstep
     split at hstep <;> try cases hstep
     rename_i hoff
@@ -778,18 +842,17 @@ private theorem simStep_mem_sound {b : StubBlockSite} {i : Instr} {sym' : MachSt
     exact
       mem_step (base := b.state.setReg .rsp (b.ctx.rsp0 - BitVec.ofNat 64 nextOff)) (baseSym :=
         b.sym.setReg .rsp (b.ctx.rsp0 - BitVec.ofNat 64 nextOff)) (av := (addr, v)) ready
-        ⟨⟨rfl, by
-            dsimp only [execPlain]
-            rw [ready.equiv.1, hv, show b.state.pushOpt (some v) = b.state.push v from rfl,
-              push_eq v ready.rsp hw, hnat, hsub]
-            rfl, rfl, rfl, rfl, rfl⟩,
-          ⟨fun r hr => by
-            have hne : r ≠ .rsp := fun h => by
-              rw [h] at hr
-              exact hr hfits.1
-            simp [setReg, hne], fun a ha => hfits.2 a ⟨ha.1, by omega⟩⟩,
-          ⟨hoff, by simp [stubNextSpOff, setReg, nextOff], by
-            simp [MachEquiv, setReg, ready.equiv.1, ready.equiv.2.1, ready.equiv.2.2, nextOff]⟩⟩
+        ⟨rfl, by
+          dsimp only [execPlain]
+          rw [ready.equiv.1, hv, show b.state.pushOpt (some v) = b.state.push v from rfl,
+            push_eq v ready.rsp hw, hnat, hsub]
+          rfl, rfl, rfl, rfl, rfl, fun r hr => by
+          have hne : r ≠ .rsp := fun h => by
+            rw [h] at hr
+            exact hr hfits.1
+          simp [setReg, hne], fun a ha => hfits.2 a ⟨ha.1, by omega⟩, hoff, by
+          simp [stubNextSpOff, setReg, nextOff], by
+          simp [MachEquiv, setReg, ready.equiv.1, ready.equiv.2.1, ready.equiv.2.2, nextOff]⟩
 
 /-- Soundness of `simExec`: if `b.seg` sits at `b.pc` in `b.ctx.instrs`, `simExec b.ctx.rsp0
 b.spOff b.seg b.sym = some sym'`, and `stubBlockFits` holds, then `b.ctx` runs `b.seg.length` steps
@@ -832,7 +895,7 @@ public theorem simExec_sound (b : StubBlockSite) {sym' : MachState}
           exact simStep_reg_sound (b := b1) r1 hstep (.inr (.inr (.inr (.inl ⟨d, m, rfl⟩))))
         | load32 d m =>
           exact simStep_reg_sound (b := b1) r1 hstep (.inr (.inr (.inr (.inr ⟨d, m, rfl⟩))))
-        | aluRI op d imm => exact simStep_adjRsp_sound (b := b1) r1 hstep ⟨op, d, imm, rfl⟩
+        | aluRI _ _ _ => exact simStep_adjRsp_sound (b := b1) r1 hstep trivial
         | pop d => exact simStep_pop_sound (b := b1) r1 hstep
         | store64 m r => exact simStep_mem_sound (b := b1) r1 hstep (.inl ⟨m, r, rfl⟩)
         | push r => exact simStep_mem_sound (b := b1) r1 hstep (.inr ⟨r, rfl⟩)
@@ -849,21 +912,30 @@ public theorem simExec_sound (b : StubBlockSite) {sym' : MachState}
 
 /-! ## Kernel32 thunk call and return steps -/
 
+/-- Preconditions for stepping a final `ret` instruction from `AtPc c pc s`. This is proof-only
+evidence. -/
+public structure RetReady (c : StubCtx) (pc : Nat) (s : MachState) (retAddr : BitVec 64) :
+    Prop where
+  /-- `ret` sits at index `pc` -/
+  instrAt : c.instrs[pc]? = some .ret
+  /-- `rsp` has been restored to `c.rsp0` -/
+  rspEq : s.regs .rsp = some c.rsp0
+  /-- `[c.rsp0]` holds `retAddr` -/
+  retAt : s.loadAt 8 c.rsp0.toNat = some (some retAddr)
+  /-- `c.rsp0 + 8` does not wrap 64-bit addresses -/
+  noWrap : c.rsp0.toNat + 8 < 2 ^ 64
+
 /-- Steps a final `ret` instruction when `rsp = c.rsp0` and `[c.rsp0]` holds `retAddr`. -/
 public theorem step_ret {c : StubCtx} {pc : Nat} {s : MachState} {retAddr : BitVec 64}
-    (atS : AtPc c pc s)
-    (hret :
-      c.instrs[pc]? = some .ret ∧
-        s.regs .rsp = some c.rsp0 ∧
-        s.loadAt 8 c.rsp0.toNat = some (some retAddr) ∧ c.rsp0.toNat + 8 < 2 ^ 64) :
+    (atS : AtPc c pc s) (hret : RetReady c pc s retAddr) :
     BoundedRun c.model 1 s { s.setReg .rsp (c.rsp0 + 8) with rip := retAddr } := by
   have hstep :=
     step_at { env := c.env, state := s, code := c.code, pc, instr := .ret, expected := .plain .ret }
-      ⟨⟨c.layout, c.patched⟩, atS.placed, atS.running, atS.rip, hret.1, by simp, rfl, rfl⟩
-  simp only [exec, execPlain, MachState.pop, bind, hret.2.1, Option.bind_some, hret.2.2.1,
+      ⟨⟨c.layout, c.patched⟩, atS.placed, atS.running, atS.rip, hret.instrAt, by simp, rfl, rfl⟩
+  simp only [exec, execPlain, MachState.pop, bind, hret.rspEq, Option.bind_some, hret.retAt,
     Option.pure_def] at hstep
   have hadd : (c.rsp0 + 8).toNat = c.rsp0.toNat + 8 := by
-    rw [BitVec.toNat_add, show (8 : BitVec 64).toNat = 8 from rfl, Nat.mod_eq_of_lt hret.2.2.2]
+    rw [BitVec.toNat_add, show (8 : BitVec 64).toNat = 8 from rfl, Nat.mod_eq_of_lt hret.noWrap]
   have hlo : c.rsp0.toNat - 128 ≤ (c.rsp0 + 8).toNat := by
     rw [hadd]
     omega
@@ -874,7 +946,18 @@ public theorem step_ret {c : StubCtx} {pc : Nat} {s : MachState} {retAddr : BitV
     ⟨(c.rsp0 + 8 : BitVec 64), by
       change (s.setReg .rsp (c.rsp0 + 8)).regs .rsp = some (c.rsp0 + 8)
       simp [setReg], hlo, hhi⟩
-  exact BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hret.1, by simp, hstep⟩) hsp
+  exact BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hret.instrAt, by simp, hstep⟩) hsp
+
+/-- Preconditions for stepping `call sym` at `pc` into its kernel32 thunk entry state. This is
+proof-only evidence. -/
+public structure CallThunkReady (c : StubCtx) (pc off : Nat) (sym : String) (s : MachState) :
+    Prop where
+  /-- `call sym` sits at index `pc` -/
+  instrAt : c.instrs[pc]? = some (.call sym)
+  /-- `rsp` sits `off` bytes below `c.rsp0` -/
+  rspEq : s.regs .rsp = some (c.rsp0 - BitVec.ofNat 64 off)
+  /-- pushing the 8-byte return address stays within the 128-byte stub frame -/
+  room : off + 8 ≤ 128
 
 /-- Outcome of stepping `call sym` to its kernel32 thunk entry state. This is proof-only
 evidence. -/
@@ -897,13 +980,10 @@ public structure CallThunkOut (c : StubCtx) (pc : Nat) (sym : String) (off : Nat
 
 /-- Steps `call sym` at `pc` into the kernel32 thunk entry state. -/
 public theorem step_callThunk {c : StubCtx} {pc off : Nat} {sym : String} {s : MachState}
-    (atS : AtPc c pc s)
-    (hcall :
-      c.instrs[pc]? = some (.call sym) ∧
-        s.regs .rsp = some (c.rsp0 - BitVec.ofNat 64 off) ∧ off + 8 ≤ 128) :
+    (atS : AtPc c pc s) (hcall : CallThunkReady c pc off sym s) :
     ∃ entry, CallThunkOut c pc sym off s entry := by
   have hmin := c.minAddr
-  have hoff := hcall.2.2
+  have hoff := hcall.room
   let r := c.rsp0 - BitVec.ofNat 64 off - 8
   have hsub : r = c.rsp0 - BitVec.ofNat 64 (off + 8) :=
     bv_sub_sub c.rsp0 off 8 (by omega) (by omega)
@@ -913,12 +993,12 @@ public theorem step_callThunk {c : StubCtx} {pc off : Nat} {sym : String} {s : M
   have hw : s.mem.writable r.toNat 8 = true := by
     rw [hnat]
     exact c.writable_of atS.regions (by omega) (by omega)
-  obtain ⟨addr, haddr⟩ := Sel.call_symbol c.code ⟨c.assembled, c.patched⟩ hcall.1
+  obtain ⟨addr, haddr⟩ := Sel.call_symbol c.code ⟨c.assembled, c.patched⟩ hcall.instrAt
   have hstep :=
     call_step { env := c.env, code := c.code, state := s, index := pc, sym, addr }
-      ⟨c.assembled, c.patched, atS.placed, hcall.1, haddr, atS.running, atS.rip⟩
+      ⟨c.assembled, c.patched, atS.placed, hcall.instrAt, haddr, atS.running, atS.rip⟩
   simp only [exec, atS.rip, callRel_target, c.noC sym addr haddr,
-    push_eq (c.pcAddr (pc + 1)) hcall.2.1 hw, Option.pure_def, bind, Option.bind_some] at hstep
+    push_eq (c.pcAddr (pc + 1)) hcall.rspEq hw, Option.pure_def, bind, Option.bind_some] at hstep
   let entry := calleeEntry s (c.rsp0 - BitVec.ofNat 64 off) (c.pcAddr (pc + 1)) addr
   have hrspE : entry.regs .rsp = some r := by simp [entry, calleeEntry, setReg, r]
   have hrspEq : entry.regs .rsp = some (c.rsp0 - BitVec.ofNat 64 (off + 8)) :=
@@ -932,7 +1012,7 @@ public theorem step_callThunk {c : StubCtx} {pc off : Nat} {sym : String} {s : M
     MachState.loadAt_stored_same8 _ (c.pcAddr (pc + 1)) hw
   refine
     ⟨entry,
-      ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hcall.1, by simp, hstep⟩)
+      ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hcall.instrAt, by simp, hstep⟩)
           (c.spIn_sub (k := off + 8) hoff hrspEq),
         fun _ hr => by
         dsimp only at hr
