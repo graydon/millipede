@@ -8,59 +8,65 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `0e9f371b` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+At `d5b8cfbb` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
 `test-meta-audit` across 609 modules, and live `OpenSSH_10.0p2` `ssh` exec, `-tt` PTY, and
 `/usr/bin/sftp` jail-confined interop in `test-examples`), `MillipedeLib` + `MillipedeMulti`
 build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec` are green.
-`scripts/loc.sh --breakdown` reports **186,431** compiler breakdown LOC (**186,566** total:
-26,108 `Struct/Ifc`, 43,649 `Defs/Code`, 29,808 `ThmStmts`, **86,866** `Proofs`, 46.6% proof
-lines — down **`-23,573` net LOC** from the 8/8 enforcement peak `210,139`, with `Target` down
-`-34.9%` to `24,680` and `Proofs` down `-15,747` lines) against the temporary 220,000 rollout
-ceiling, 43,496 stdlib LOC, 66,524 examples LOC, and 18,777 test LOC. All six verified targets
-(`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
-`x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec`
-parametric link stack and have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
-`Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
-`1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories** (`Millipede/Backend`,
-`Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`,
-`Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability
-findings, 0 `-- readability-allow: length` escapes, and 100% `lean-fmt` compliance. All 4
-original abstraction waves, 8 of 10 Round 2 tracks (`R2-1`, `R2-2`, `R2-3`, `R2-4`, `R2-5a`,
-`R2-5b`, `R2-7`, `R2-10`), and SSH Stages 1–3 (submodule split, verified OpenSSH
-`chacha20-poly1305@openssh.com` AEAD, live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY, and live
-`/usr/bin/sftp` with kernel-enforced `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` jail
-confinement) have landed.
+`scripts/loc.sh --breakdown` reports **183,541** compiler breakdown LOC (**183,676** total:
+25,435 `Struct/Ifc`, 43,736 `Defs/Code`, 29,321 `ThmStmts`, **85,049** `Proofs`, 46.3% proof
+lines — down **`-26,463` net LOC** from the 8/8 enforcement peak `210,139`, with `Target` down
+`-34.9%` to `24,680`, `Struct/Ifc` down `-21.9%`, and `Proofs` down `-17,564` lines) against the
+temporary 220,000 rollout ceiling, 43,496 stdlib LOC, 66,524 examples LOC, and 18,777 test LOC.
+All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
+`arm64-macos`, `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` /
+`ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom headline and `CHeadline`
+theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels
+run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories**
+(`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`,
+`Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS`
+at 0 readability findings, 0 `-- readability-allow: length` escapes, and 100% `lean-fmt`
+compliance. All 4 original abstraction waves, **all 10 of 10 Round 2 tracks** (`R2-1` through
+`R2-10`), and SSH Stages 1–3 (submodule split, verified OpenSSH `chacha20-poly1305@openssh.com`
+AEAD, live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY, and live `/usr/bin/sftp` with kernel-enforced
+`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` jail confinement) have landed.
 
 ## Active tracks
 
-The following tracks are currently in flight or queued for merge.
+The following six strictly file-disjoint tracks are in flight across all 72 cores (5 Wave 3A
+proof-only compiler abstraction tracks + `Ssh-Stage4`).
 
 - `Track Ssh-Stage4` runs on `--mem 24G --cpus 0-11`, compressing SSH codec proofs across
   `Keys`/`Channel`/`Sftp`/`Transport`/`KexAuth` and proving whole-trace `Headline.Holds`
   SSH/SFTP confinement and protocol theorems in `Millipede/Examples/Ssh/Theorems.lean`.
-- `Track R2-6-BorrowGhostMorph` runs on `--mem 24G --cpus 12-23`, abstracting
-  `Compile/BorrowSound*.lean` via ghost-heap morphism and ownership framing laws.
-- `Track R2-8-SelStepAndSpotTransfer` runs polish on `--mem 24G --cpus 24-35`, unifying
-  `Backend/Sel{Step,Moves,Entry,Return,Call,Syscall,Fixed}.lean` via `SpotTransfer` and `StepAt`
-  (`-1,140` net LOC).
-- `Track R2-9-CoreJointCostHoare` is `CLEAN` at commit `64765cce` (`-692` net LOC across
-  `Core/{CostSizedProofs,Interval,CostCalls}.lean`), queued for `merge-b28` with `R2-8` and `R2-6`.
-- Read-only `research` tracks are auditing `scripts/lib/lean-readability.py` for anti-gaming
-  hardening and designing the Round 3 (`R3-1`..`R3-10`) deep architectural abstraction wave on
-  the `186.4k` LOC tree.
+- `Track R3-7-X64SelOkStraightExec` runs on `--mem 24G --cpus 12-23`, introducing
+  `X64.StraightExec` + `CiscAluSpec` + `RegStackLoop` + `CallArgSetup` across
+  `Target/X64/{SelOk*,CallEntry}.lean` (proof-only).
+- `Track R3-3-LowerSimValueCalculus` runs on `--mem 24G --cpus 24-35`, introducing
+  `ValueSpec`/`DestCommit` + unified narrow/wide `CheckedArithSpec` across
+  `Compile/LowerSim{ValueProofs,Copy,Checked,WideBin,Build,Wide}.lean` (proof-only).
+- `Track R3-2-LowerSimAbiAlgebra` runs on `--mem 24G --cpus 36-47`, introducing
+  `ParamZip`/`AbiListStep` + `ResultCodec` across
+  `Compile/LowerSim{CallArgs,FnEntry,Fn,Call,Syscall,CallResult}.lean` (proof-only).
+- `Track R3-6-X64StubExecAndOverlay` runs on `--mem 24G --cpus 48-59`, introducing
+  `X64.StubExec` symbolic straight-line stub runner + `Overlay.reactorLift` across
+  `Target/X64/Windows{Proofs,Target,PeLink,Headline,Program}.lean` and `Target/A64/MacosProofs.lean`
+  (proof-only).
+- `Track R3-9-ObjectLoaderKitAndDwarf` runs on `--mem 24G --cpus 60-71`, introducing
+  `Elf.nonAllocAppend_load_eq` / `readRelocatable_eq` + `Dwarf.DieWire` + `Wire.LoaderProofKit`
+  across `Object/{Dwarf,ElfReadProofs,MachOLoadProofs,PeLoadProofs,WireProofs,ElfLoadProofs}.lean`
+  (proof-only).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Finish and merge `merge-b28` (`R2-9` + `R2-8` + `R2-6`, completing all 10/10 Round 2 tracks
-   toward `~183k` compiler LOC) and `Ssh-Stage4` (codec compression + whole-trace `Headline.Holds`
-   SSH/SFTP theorems).
-2. Harden `scripts/lib/lean-readability.py` against cold-reader-caught bypass patterns at zero
-   regressions on `main`.
-3. Execute Round 3 deep architectural abstractions (`R3-1`..`R3-10`) across the remaining high-LOC
-   compiler subsystems (`Compile/Lower*`, `Compile/LabelSoundLock`, `Backend/RegAlloc*` &
-   `Linear*`, `Target/X64/SelOk*`, `Link/`, `Object/`, `Meta/`).
+1. Land `Ssh-Stage4` and Wave 3A (`R3-2`, `R3-3`, `R3-6`, `R3-7`, `R3-9` — all proof-only).
+2. Execute Wave 3B (`R3-1`, `R3-4`, `R3-10` proof-only + `R3-8` `MillipedeElab`) and Wave 3C
+   (`R3-5` `LowerCt` `PairedBefore` + `Compile` `readability-allow` sweep).
+3. Harden `scripts/lib/lean-readability.py` against cold-reader-caught bypass patterns
+   (`stale-escape`/`orphan-escape`, `:= fun ... => by`, `_split_theorem` `let`/`match`,
+   `theorem ... where`, pure-conjunction `multi-exists`, `have`/`let`/`fun` destructure,
+   `⟨_, _, _, _⟩` wildcards, and phased `--diff` checks) at zero regressions on `main`.
 4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
