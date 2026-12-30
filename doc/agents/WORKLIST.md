@@ -8,45 +8,48 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `e18f7850` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
-`test-meta-audit` across 611 modules, and live `OpenSSH_10.0p2` `ssh` exec, `-tt` PTY, and
+At `5a3f04e9` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+`test-meta-audit` across 612 modules, and live `OpenSSH_10.0p2` `ssh` exec, `-tt` PTY, and
 `/usr/bin/sftp` jail-confined interop in `test-examples`), `MillipedeLib` + `MillipedeMulti`
 build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec` are green.
-`scripts/loc.sh --breakdown` reports **175,282** compiler breakdown LOC (**175,417** total:
-22,132 `Struct/Ifc`, 43,980 `Defs/Code`, 29,019 `ThmStmts`, **80,151** `Proofs`, 45.7% proof
-lines — down **`-34,722` net LOC** from the 8/8 enforcement peak `210,139`, with `Compile` down
-below 70k to `69,720` `-20.2%`, `Target` down `-36.9%` to `23,934`, `Struct/Ifc` down `-32.0%`,
-and `Proofs` down `-22,462` lines) against the temporary 220,000 rollout ceiling, 43,496 stdlib
-LOC, 66,524 examples LOC, and 18,777 test LOC. All six verified targets (`x86_64-linux`,
-`aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, `x86_64-windows`) share the
-unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec` parametric link stack and have all
-12/12 three-axiom headline and `CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with
-zero open claims. All 6 benchmark kernels run within `1.04x–2.61x` of `gcc -O1`. **All eight of
-eight compiler directories** (`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`,
-`Millipede/Link`, `Millipede/Meta`, `Millipede/Object`, `Millipede/Target`, `Millipede/Translate`)
-are ratcheted into `ENFORCED_DIRS` at 0 readability findings, `102` total `-- readability-allow`
-escapes (`0` `length`), and 100% `lean-fmt` compliance. All 4 original abstraction waves, all
-10/10 Round 2 tracks, **8 of 10 Round 3 tracks** (`R3-1`, `R3-2`, `R3-3`, `R3-4`, `R3-6`, `R3-7`,
-`R3-9`, `R3-10` — including all 5/5 Wave 3A and all 4 `LowerSim*` tracks), and SSH Stages 1–3
-have landed.
+`scripts/loc.sh --breakdown` reports **174,838** compiler breakdown LOC (**174,973** total:
+22,118 `Struct/Ifc`, 43,944 `Defs/Code`, 29,020 `ThmStmts`, **79,756** `Proofs`, 45.6% proof
+lines — down **`-35,166` net LOC** from the 8/8 enforcement peak `210,139`, with `Compile` down
+below 70k to `69,720` `-20.2%`, `Target` down `-36.9%` to `23,934`, `Struct/Ifc` down `-32.1%`,
+and `Proofs` broken below 80k, down `-22,857` lines) against the temporary 220,000 rollout
+ceiling, 45,173 stdlib LOC, 64,594 examples LOC (`-1,930` net from `Ssh-Stage4` codec
+compression), and 18,777 test LOC. All six verified targets (`x86_64-linux`, `aarch64-linux`,
+`riscv64-linux`, `riscv32-linux`, `arm64-macos`, `x86_64-windows`) share the unified `LinkFormat`
+/ `ImportLoadedLink` / `ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom
+headline and `CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims.
+All 6 benchmark kernels run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler
+directories** (`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`,
+`Millipede/Meta`, `Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted
+into `ENFORCED_DIRS` at 0 readability findings, `102` total `-- readability-allow` escapes (`0`
+`length`), and 100% `lean-fmt` compliance. All 4 original abstraction waves, all 10/10 Round 2
+tracks, **9 of 10 Round 3 tracks** (`R3-1`..`R3-4`, `R3-6`..`R3-10`), Wave L-A track `L1`
+(verified streaming `Sha3.ShakeState` + ~1,150L duplicate Keccak/SHAKE deletion in `MlDsa`), and
+**SSH Stages 1–4** (submodule split, live `OpenSSH_10.0p2` `ssh` & `sftp`, `WireCodec.lean` codec
+compression, and non-vacuous whole-trace `Headline.Holds` pre-auth & all-14-phase jailed-FS
+confinement theorems) have landed.
 
 ## Active tracks
 
 The following tracks are in flight across disjoint CPU slices:
 
-- `Track Ssh-Stage4` runs security-theorem and readability fixes on `--mem 24G --cpus 0-11`
-  (non-vacuous whole-trace `Headline.Holds` confinement tied to frozen `expectedUserPk` + all-phase
-  jailed SFTP confinement + `serverStep` ≤ 4-conjunct `ensures`).
+- `Track Ssh-Stage5` runs on `--mem 24G --cpus 0-11`, implementing live `sshClient.run` interop
+  against stock `OpenSSH_10.0p2` `/usr/sbin/sshd` (`--exec`, `--shell` PTY, SFTP `internal-sftp`,
+  and host-key mismatch rejection in `scripts/examples/ssh/run.sh`).
 - `Track L6-WgNoiseStepAndPeerMon` runs on `--mem 24G --cpus 12-23`, abstracting
   `Millipede/Examples/Wg/` via `NoiseStep`, `SliceFrame`, and `PeerMonStep` (`235` findings -> 0).
-- `Track L1-Sha3StreamingAndMlDsa` runs cold-reader polish on `--mem 20G --cpus 24-35` (verified
-  streaming `Sha3.ShakeState` + ~1,150L duplicate Keccak/SHAKE deletion in `MlDsa`).
-- `Track L3-CodecStickyAndTextCodecs` + `Track R3-8-PipelineDataflowAndLoopSim` (cold-reader
-  polish) run on `--cpus 36-47`.
+- `Track R3-5-LowerCtPairedFunctor` (Wave 3C capstone — final Round 3 track!) runs on
+  `--mem 24G --cpus 24-35`, unifying `LowerCt{Expr,Base,Step,Atoms}.lean` + `LowerCt.lean`.
+- `Track L3-CodecStickyAndTextCodecs` runs on `--mem 24G --cpus 36-47`, building `StickyAppend`/
+  `ReaderWord`/`WriterAppend`/`SliceSub` across `Lib/{Proof,Codec,Fmt,Utf8,Path}.lean`.
 - `Track L5-GzipBitStreamAndGunzipSplit` runs on `--mem 24G --cpus 48-59`, refactoring
   `Millipede/Examples/Gzip/` (`605` findings -> 0, 16 >60L proofs).
-- `Track L2-Sha512StreamingAndEd25519` + `Track R3-5-LowerCtPairedFunctor` (Wave 3C capstone,
-  final Round 3 track!) run on `--cpus 60-71` / `--cpus 24-35`.
+- `Track L4-IoStdioLoopAndLz4` + `Track L2-Sha512StreamingAndEd25519` (cold-reader polish) run on
+  `--cpus 60-71`.
 
 ## Live queue
 
