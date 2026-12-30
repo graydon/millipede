@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimScope
+public import Millipede.Compile.LowerSimCopy
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -193,194 +193,69 @@ public theorem cont_sim (width : Width) : ExpSim width .cont := by
 
 /-! ## Sequences -/
 
-/-- Lowered and checked context of one compound expression. This is data. -/
-private structure ExprContext where
-  /-- the lowered expression record -/
-  low : Lowered
-  /-- the type- and borrow-checked expression record -/
-  chk : Checked
+/-- Extracts the second expression's typing from `Check.typeOf` of a sequence when the first
+finishes with some type. -/
+private theorem seq_typed_second {ctx : Check.Ctx} {first second : Exp} {ty₁ ty : Option Ty}
+    (h : Check.typeOf ctx (.seq first second) = .ok ty) (h₁ : Check.typeOf ctx first = .ok ty₁) :
+    ∀ t, ty₁ = some t → Check.typeOf ctx second = .ok ty := by
+  intro t hSome
+  obtain ⟨ty', h', hRest⟩ := simExBind_ok (by simpa only [Check.typeOf] using h)
+  rw [h₁, Except.ok.injEq] at h'
+  subst h'
+  subst hSome
+  dsimp only at hRest
+  split at hRest
+  · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hRest
+  · exact hRest
 
-/-- Lowered pieces and intermediate type unpacked from a sequence term. This is data. -/
-private structure SeqParts where
-  /-- lowered Flat code of the first expression -/
-  codeFirst : Flat.Stmt
-  /-- lowered Flat code of the second expression -/
-  codeSecond : Flat.Stmt
-  /-- allocator state between the two expressions -/
-  mid : Alloc
-  /-- checked type of the first expression -/
-  tyFirst : Option Ty
-
-/-- Lowering, typing, borrowing, and allocator-growth evidence for both parts of a sequence. This
-is proof-only evidence. -/
-private structure SeqPartsOk (ctx : ExprContext) (first second : Exp) (parts : SeqParts) :
-    Prop where
-  /-- first expression lowers into `.none` -/
-  lowFirst : lowerExp ctx.low.scope first .none ctx.low.before = .ok (parts.codeFirst, parts.mid)
-  /-- second expression lowers into the sequence's destination -/
-  lowSecond :
-    lowerExp ctx.low.scope second ctx.low.dest parts.mid = .ok (parts.codeSecond, ctx.low.after)
-  /-- the sequence's lowered code ticks then runs both parts -/
-  codeEq : ctx.low.code = (Flat.Stmt.tick 1).seq (parts.codeFirst.seq parts.codeSecond)
-  /-- first expression type-checks to `parts.tyFirst` -/
-  typedFirst : Check.typeOf ctx.chk.ctx first = .ok parts.tyFirst
-  /-- second expression type-checks when the first finishes normally -/
-  typedSecond : ∀ t, parts.tyFirst = some t → Check.typeOf ctx.chk.ctx second = .ok ctx.chk.ty
-  /-- first expression passes the borrow checker -/
-  borrowFirst :
-    ∃ targets,
-      Borrow.borrowExp ctx.chk.ctx ctx.chk.loans
-          (ctx.chk.liveAfter ++ Borrow.usedLevels ctx.chk.ctx second) first =
-        .ok targets
-  /-- second expression passes the borrow checker -/
-  borrowSecond :
-    ∃ targets, Borrow.borrowExp ctx.chk.ctx ctx.chk.loans ctx.chk.liveAfter second = .ok targets
-  /-- lowering the first expression grows the allocator -/
-  growsFirst : Alloc.Grows ctx.low.before parts.mid
-  /-- lowering the second expression grows the allocator -/
-  growsSecond : Alloc.Grows parts.mid ctx.low.after
-
-/-- Lowering, typing, and borrowing of a sequence decompose into `SeqParts` and `SeqPartsOk`. -/
-private theorem seq_parts {ctx : ExprContext} {first second : Exp}
-    (lowered :
-      lowerExp ctx.low.scope (.seq first second) ctx.low.dest ctx.low.before =
-        .ok (ctx.low.code, ctx.low.after))
-    (typed : Check.typeOf ctx.chk.ctx (.seq first second) = .ok ctx.chk.ty)
-    (borrowed :
-      ∃ targets,
-        Borrow.borrowExp ctx.chk.ctx ctx.chk.loans ctx.chk.liveAfter (.seq first second) =
-          .ok targets) :
-    ∃ parts : SeqParts, SeqPartsOk ctx first second parts := by
-  simp only [lowerExp_seq] at lowered
-  obtain ⟨codeFirst, mid, hFirst⟩ := simBind_ok lowered
-  obtain ⟨codeSecond, afterSecond, hSecond⟩ := simBind_ok hFirst.2
-  obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hSecond.2
-  subst afterEq
-  simp only [seqs] at codeEq
-  simp only [Check.typeOf] at typed
-  obtain ⟨tyFirst, hTypedFirst, hTypedSecond⟩ := simExBind_ok typed
-  have typedSecond : ∀ t, tyFirst = some t → Check.typeOf ctx.chk.ctx second = .ok ctx.chk.ty := by
-    intro t ht
-    subst ht
-    dsimp only at hTypedSecond
-    split at hTypedSecond
-    · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hTypedSecond
-    · exact hTypedSecond
-  obtain ⟨_, hBorrow⟩ := borrowed
-  simp only [Borrow.borrowExp] at hBorrow
-  obtain ⟨targetsFirst, hBorrowFirst, hBorrowSecond⟩ := simExBind_ok hBorrow
-  exact
-    ⟨⟨codeFirst, codeSecond, mid, tyFirst⟩,
-      { lowFirst := hFirst.1
-        lowSecond := hSecond.1
-        codeEq := codeEq.symm
-        typedFirst := hTypedFirst
-        typedSecond
-        borrowFirst := ⟨targetsFirst, hBorrowFirst⟩
-        borrowSecond := ⟨_, hBorrowSecond⟩
-        growsFirst := simGrows_lowerExp hFirst.1
-        growsSecond := simGrows_lowerExp hSecond.1 }⟩
-
-/-- Inputs for running the second expression of a sequence after the first finishes normally. This
-is data. -/
-private structure SeqSecondState (width : Width) where
-  /-- the enclosing function run -/
-  run : Run width
-  /-- the lowered and checked sequence context -/
-  ctx : ExprContext
-  /-- the unpacked parts of the sequence -/
-  parts : SeqParts
-  /-- the first expression of the sequence -/
-  first : Exp
-  /-- the second expression of the sequence -/
-  second : Exp
-  /-- the Core state before the sequence -/
-  st : State
-  /-- the Core value produced by the first expression -/
-  valFirst : Val
-  /-- the Core state after the first expression -/
-  stFirst : State
-  /-- the Flat state before the sequence -/
-  fst : Flat.State width.bits
-  /-- the Flat state after the first expression -/
-  fstFirst : Flat.State width.bits
-  /-- fuel used by the first expression -/
-  fuelFirst : Nat
-  /-- final Core outcome of the sequence -/
-  out : Core.Outcome
-
-/-- Proof obligations connecting the first expression's normal finish to the second expression of a
-sequence. This is proof-only evidence. -/
-private structure SeqSecondReady {width : Width} (s : SeqSecondState width) : Prop where
-  /-- unpacked lowering, typing, and borrowing of the sequence -/
-  partsOk : SeqPartsOk s.ctx s.first s.second s.parts
-  /-- pre-state invariant for the sequence -/
-  before : Before s.run s.ctx.low s.ctx.chk (.seq s.first s.second) s.st s.fst
-  /-- the first expression evaluates normally to `s.stFirst` -/
-  evalFirst : s.first.eval s.run.core s.st.tick = some ⟨.normal s.valFirst, s.stFirst⟩
-  /-- the first expression's Flat code executes to `s.fstFirst` -/
-  execFirst :
-    Flat.exec s.run.flat s.fuelFirst s.parts.codeFirst { s.fst with cost := s.fst.cost + 1 } =
-      .normal s.fstFirst
-  /-- the first expression's normal finish satisfies `Finish` -/
-  finishFirst :
-    Finish s.run s.ctx.low.scope s.ctx.low.before s.parts.tyFirst .none
-      { s.fst with cost := s.fst.cost + 1 } ⟨.normal s.valFirst, s.stFirst⟩ (.normal s.fstFirst)
-  /-- the second expression evaluates to `s.out` -/
-  evalSecond : s.second.eval s.run.core s.stFirst = some s.out
-
-/-- The first expression's normal finish decomposes into a `NormalFinish` bundle. -/
-private theorem SeqSecondReady.normalFirst {width : Width} {s : SeqSecondState width}
-    (ready : SeqSecondReady s) :
-    NormalFinish s.run s.ctx.low.scope s.ctx.low.before s.parts.tyFirst .none
-      { s.fst with cost := s.fst.cost + 1 } s.fstFirst s.valFirst s.stFirst :=
-  NormalFinish.of_finish (q :=
-    ⟨s.run, s.ctx.low.scope, s.ctx.low.before, s.parts.tyFirst, .none,
-      { s.fst with cost := s.fst.cost + 1 }⟩)
-    ready.finishFirst
-
-/-- When the first expression of a sequence finishes normally, running the second expression
-completes the sequence simulation. -/
-private theorem seq_second_step {width : Width} (s : SeqSecondState width)
-    (simSecond : ExpSim width s.second) (ready : SeqSecondReady s) :
-    ∃ fuel,
-      Finish s.run s.ctx.low.scope s.ctx.low.before s.ctx.chk.ty s.ctx.low.dest s.fst s.out
-        (Flat.exec s.run.flat fuel s.ctx.low.code s.fst) := by
-  have normalFirst := ready.normalFirst
-  have keepsFirst := normalFirst.keeps.restart (fst₀ := s.fst) rfl rfl
-  obtain ⟨_, isSome, _⟩ := normalFirst.hasTy
-  have destSecond := fun t ht => (ready.before.dest t ht).keep keepsFirst ready.partsOk.growsFirst
-  have typedSecond : Check.typeOf s.ctx.chk.ctx s.second = .ok s.ctx.chk.ty :=
-    ready.partsOk.typedSecond _ isSome
-  have visitsSeq := Borrow.NoAlias.visits.eq_def s.run.core (.seq s.first s.second) s.st
-  obtain ⟨fuelSecond, finishSecond⟩ :=
-    simSecond s.run
-      ⟨s.ctx.low.scope, s.ctx.low.dest, s.parts.mid, s.ctx.low.after, s.parts.codeSecond⟩
-      ⟨s.ctx.chk.ctx, s.ctx.chk.ty, s.ctx.chk.loans, s.ctx.chk.liveAfter⟩ s.stFirst s.fstFirst s.out
-      { lowered := ready.partsOk.lowSecond, fits := ready.before.fits
-        workFits := ready.before.workFits, typed := typedSecond
-        borrowed := ready.partsOk.borrowSecond, agrees := ready.before.agrees
-        callees := ready.before.callees.mono (by sites_within)
-        inv := normalFirst.inv.realloc (ready.before.inv.allocated.grow ready.partsOk.growsFirst)
-        sound := fun visit mem =>
-          ready.before.sound visit
-            (by
-              rw [visitsSeq]
-              refine List.mem_cons_of_mem _ (List.mem_append_right _ ?_)
-              simp only [ready.evalFirst]
-              exact mem)
-        dest := fun t ht => (destSecond t ht).1 } ready.evalSecond
-  refine ⟨max s.fuelFirst fuelSecond + 2, ?_⟩
-  rw [ready.partsOk.codeEq, exec_tick,
-    exec_seq_normal
-      ⟨⟨s.run.flat, s.parts.codeFirst, { s.fst with cost := s.fst.cost + 1 }⟩, s.parts.codeSecond,
-        s.fuelFirst, fuelSecond, s.fstFirst,
-        Flat.exec s.run.flat fuelSecond s.parts.codeSecond s.fstFirst⟩
-      ready.execFirst rfl finishSecond.fueled]
-  exact
-    finishSecond.after
-      ⟨keepsFirst.weaken, ready.partsOk.growsFirst, ready.before.inv.allocated, fun t ht =>
-        (destSecond t ht).2⟩
+/-- Continuation of `seq_sim` when the first term finishes normally. -/
+private theorem seq_sim_normal {width : Width} {first second : Exp}
+    (simSecond : ExpSim width second) :
+    ∀ {run : Run width} {low : Lowered} {chk : Checked} {st st₁ : State}
+      {fst : Flat.State width.bits} {out : Outcome} {mid : Alloc} {c₁ c₂ : Flat.Stmt}
+      {ty₁ : Option Ty} {v₁ : Val} {f₁ : Nat},
+      Before run low chk (.seq first second) st fst →
+        Flat.Stmt.seq (.tick 1) (c₁.seq c₂) = low.code →
+        low.before.Grows mid →
+        Check.typeOf chk.ctx first = .ok ty₁ →
+        lowerExp low.scope second low.dest mid = .ok (c₂, low.after) →
+        (∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter second = .ok r) →
+        first.eval run.core st.tick = some ⟨.normal v₁, st₁⟩ →
+        second.eval run.core st₁ = some out →
+        Finish run low.scope low.before ty₁ .none { fst with cost := fst.cost + 1 }
+          ⟨.normal v₁, st₁⟩ (Flat.exec run.flat f₁ c₁ { fst with cost := fst.cost + 1 }) →
+        ∃ fuel,
+          Finish run low.scope low.before chk.ty low.dest fst out
+            (Flat.exec run.flat fuel low.code fst) := by
+  intro run low chk st st₁ fst out mid c₁ c₂ ty₁ v₁ f₁ before codeEq g₁ hTy₁ h₂ hBor₂ eval₁ eval
+    fin₁
+  have soundSeq := before.sound
+  rw [Borrow.NoAlias.visits.eq_def] at soundSeq
+  generalize ex₁ : Flat.exec run.flat f₁ c₁ _ = flat₁ at fin₁
+  cases flat₁ with
+  | branch _ _
+  | ret _ _
+  | stuck
+  | outOfFuel => simp [Finish] at fin₁
+  | normal
+    fst₁ =>
+    have norm₁ := NormalFinish.of_finish (q := ⟨run, low.scope, low.before, ty₁, .none, _⟩) fin₁
+    have keeps₁ := norm₁.keeps.restart (fst₀ := fst) rfl rfl
+    obtain ⟨t₁, hSome, _⟩ := norm₁.hasTy
+    have dest₂ := fun t ht => (before.dest t ht).keep keeps₁ g₁
+    obtain ⟨f₂, fin₂⟩ :=
+      simSecond run ⟨low.scope, low.dest, mid, low.after, c₂⟩ chk st₁ fst₁ out
+        ⟨h₂, before.fits, before.workFits, seq_typed_second before.typed hTy₁ t₁ hSome, hBor₂,
+          before.agrees, before.callees.mono (by sites_within),
+          norm₁.inv.realloc (before.inv.allocated.grow g₁), fun v m =>
+          soundSeq v (List.mem_cons_of_mem _ (List.mem_append_right _ (by simpa [eval₁] using m))),
+          fun t ht => (dest₂ t ht).1⟩
+        eval
+    refine ⟨max f₁ f₂ + 2, ?_⟩
+    rw [← codeEq, exec_tick,
+      exec_seq_normal ⟨⟨run.flat, c₁, { fst with cost := fst.cost + 1 }⟩, c₂, f₁, f₂, fst₁, _⟩ ex₁
+        rfl fin₂.fueled]
+    exact fin₂.after ⟨keeps₁.weaken, g₁, before.inv.allocated, fun t ht => (dest₂ t ht).2⟩
 
 /-- A sequence simulates when its two terms do. The first term runs with no destination, and
 when it finishes normally the second runs from the state it leaves and its finish is the
@@ -388,61 +263,46 @@ sequence's. -/
 public theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width first)
     (simSecond : ExpSim width second) : ExpSim width (.seq first second) := by
   intro run low chk st fst out before eval
-  let ctx : ExprContext := ⟨low, chk⟩
-  obtain ⟨parts, partsOk⟩ := seq_parts (ctx := ctx) before.lowered before.typed before.borrowed
-  have visitsSeq := Borrow.NoAlias.visits.eq_def run.core (.seq first second) st
+  obtain ⟨c₁, mid, h₁⟩ := simBind_ok (by simpa only [lowerExp_seq] using before.lowered)
+  obtain ⟨c₂, _, h₂⟩ := simBind_ok h₁.2
+  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 h₂.2
+  simp only [seqs] at codeEq
+  obtain ⟨ty₁, hTy₁, _⟩ := simExBind_ok (by simpa only [Check.typeOf] using before.typed)
+  obtain ⟨_, hBor⟩ := before.borrowed
+  obtain ⟨_, hBor₁, hBor₂⟩ := simExBind_ok (by simpa only [Borrow.borrowExp] using hBor)
+  have g₁ := simGrows_lowerExp h₁.1
+  have g₂ := simGrows_lowerExp h₂.1
+  have soundSeq := before.sound
+  rw [Borrow.NoAlias.visits.eq_def] at soundSeq
   simp only [Exp.eval] at eval
-  cases evalFirst : first.eval run.core st.tick with
-  | none => simp [evalFirst] at eval
-  | some outFirst =>
-    -- run the first expression with no destination after the sequence's tick
-    obtain ⟨fuelFirst, finishFirst⟩ :=
-      simFirst run ⟨low.scope, .none, low.before, parts.mid, parts.codeFirst⟩
-        ⟨chk.ctx, parts.tyFirst, chk.loans, chk.liveAfter ++ Borrow.usedLevels chk.ctx second⟩
-        st.tick { fst with cost := fst.cost + 1 } outFirst
-        { lowered := partsOk.lowFirst, fits := Nat.le_trans partsOk.growsSecond.size before.fits
-          typed := partsOk.typedFirst
-          workFits := Nat.le_trans partsOk.growsSecond.work before.workFits
-          borrowed := partsOk.borrowFirst, agrees := before.agrees
-          callees := before.callees.mono (by sites_within), inv := before.inv.tick
-          sound := fun visit mem =>
-            before.sound visit
-              (by
-                rw [visitsSeq]
-                exact List.mem_cons_of_mem _ (List.mem_append_left _ mem))
-          dest := fun _ _ => DestOk.none } evalFirst
-    rw [evalFirst] at eval
-    obtain ⟨signal, stFirst⟩ := outFirst
-    cases signal with
-    | normal valFirst =>
-      -- the first term finished normally, so its Flat code fell through
-      generalize execFirst : Flat.exec run.flat fuelFirst parts.codeFirst _ =
-        flatFirst at finishFirst
-      cases flatFirst with
-      | branch _ _
-      | ret _ _
-      | stuck
-      | outOfFuel => simp [Finish] at finishFirst
-      | normal fstFirst =>
-        exact
-          seq_second_step
-            ⟨run, ctx, parts, first, second, st, valFirst, stFirst, fst, fstFirst, fuelFirst, out⟩
-            simSecond ⟨partsOk, before, evalFirst, execFirst, finishFirst, eval⟩
+  cases eval₁ : first.eval run.core st.tick with
+  | none => simp [eval₁] at eval
+  | some
+    out₁ =>
+    obtain ⟨f₁, fin₁⟩ :=
+      simFirst run ⟨low.scope, .none, low.before, mid, c₁⟩
+        ⟨chk.ctx, ty₁, chk.loans, chk.liveAfter ++ Borrow.usedLevels chk.ctx second⟩ st.tick
+        { fst with cost := fst.cost + 1 } out₁
+        ⟨h₁.1, Nat.le_trans g₂.size before.fits, Nat.le_trans g₂.work before.workFits, hTy₁,
+          ⟨_, hBor₁⟩, before.agrees, before.callees.mono (by sites_within), before.inv.tick,
+          fun v m => soundSeq v (List.mem_cons_of_mem _ (List.mem_append_left _ m)), fun _ _ =>
+          DestOk.none⟩
+        eval₁
+    rw [eval₁] at eval
+    obtain ⟨sig, st₁⟩ := out₁
+    cases sig with
     | brk
     | cont
     | ret v =>
-      -- early exit from the first expression becomes the sequence's exit
       simp only [Option.some.injEq] at eval
       subst eval
-      obtain ⟨finish, stops⟩ := finishFirst.stop (by simp)
-      refine ⟨fuelFirst + 2, ?_⟩
-      rw [partsOk.codeEq, exec_tick,
-        exec_seq_stop
-          ⟨⟨run.flat, parts.codeFirst, { fst with cost := fst.cost + 1 }⟩, parts.codeSecond,
-            fuelFirst,
-            Flat.exec run.flat fuelFirst parts.codeFirst { fst with cost := fst.cost + 1 }⟩
-          rfl stops]
-      exact finish.restart rfl rfl
+      obtain ⟨fin, stops⟩ := fin₁.stop (by simp)
+      refine ⟨f₁ + 2, ?_⟩
+      rw [← codeEq, exec_tick,
+        exec_seq_stop ⟨⟨run.flat, c₁, { fst with cost := fst.cost + 1 }⟩, c₂, f₁, _⟩ rfl stops]
+      exact fin.restart rfl rfl
+    | normal v₁ =>
+      exact seq_sim_normal simSecond before codeEq g₁ hTy₁ h₂.1 ⟨_, hBor₂⟩ eval₁ eval fin₁
 
 /-! ## Branches -/
 
@@ -596,111 +456,6 @@ public theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b
       · cases ht
         rw [← h, beq_iff_eq.1 eq]
 
-/-- Lowered pieces and branch types unpacked from a conditional term. This is data. -/
-private structure IteParts where
-  /-- lowered Flat code evaluating the condition operand -/
-  condCode : Flat.Stmt
-  /-- operand holding the evaluated condition -/
-  condOp : Flat.Operand
-  /-- allocator state after lowering the condition -/
-  afterCond : Alloc
-  /-- lowered Flat code of the then-branch -/
-  thenCode : Flat.Stmt
-  /-- allocator state after lowering the then-branch -/
-  afterThen : Alloc
-  /-- lowered Flat code of the else-branch -/
-  elseCode : Flat.Stmt
-  /-- checked type of the then-branch -/
-  tyThen : Option Ty
-  /-- checked type of the else-branch -/
-  tyElse : Option Ty
-
-/-- Lowering, typing, borrowing, and allocator-growth evidence for a conditional term. This is
-proof-only evidence. -/
-private structure ItePartsOk (ctx : ExprContext) (cond : Atom) (thenBranch elseBranch : Exp)
-    (parts : IteParts) : Prop where
-  /-- condition operand lowers cleanly -/
-  condOk :
-    atomOperand ctx.low.scope cond ctx.low.before =
-      .ok ((parts.condCode, parts.condOp), parts.afterCond)
-  /-- then-branch lowers cleanly -/
-  thenOk :
-    lowerExp ctx.low.scope thenBranch ctx.low.dest parts.afterCond =
-      .ok (parts.thenCode, parts.afterThen)
-  /-- else-branch lowers cleanly -/
-  elseOk :
-    lowerExp ctx.low.scope elseBranch ctx.low.dest parts.afterThen =
-      .ok (parts.elseCode, ctx.low.after)
-  /-- overall conditional code ticks, computes the condition, and branches -/
-  codeEq :
-    ctx.low.code =
-      (Flat.Stmt.tick 1).seq (parts.condCode.seq (.ite parts.condOp parts.thenCode parts.elseCode))
-  /-- then-branch type-checks to `parts.tyThen` -/
-  typedThen : Check.typeOf ctx.chk.ctx thenBranch = .ok parts.tyThen
-  /-- else-branch type-checks to `parts.tyElse` -/
-  typedElse : Check.typeOf ctx.chk.ctx elseBranch = .ok parts.tyElse
-  /-- then-branch type agrees with the conditional's type when normal -/
-  sameThen : ∀ t, parts.tyThen = some t → ctx.chk.ty = some t
-  /-- else-branch type agrees with the conditional's type when normal -/
-  sameElse : ∀ t, parts.tyElse = some t → ctx.chk.ty = some t
-  /-- then-branch passes the borrow checker -/
-  borrowThen :
-    ∃ targets, Borrow.borrowExp ctx.chk.ctx ctx.chk.loans ctx.chk.liveAfter thenBranch = .ok targets
-  /-- else-branch passes the borrow checker -/
-  borrowElse :
-    ∃ targets, Borrow.borrowExp ctx.chk.ctx ctx.chk.loans ctx.chk.liveAfter elseBranch = .ok targets
-  /-- lowering the condition grows the allocator -/
-  growsCond : Alloc.Grows ctx.low.before parts.afterCond
-  /-- lowering the then-branch grows the allocator -/
-  growsThen : Alloc.Grows parts.afterCond parts.afterThen
-  /-- lowering the else-branch grows the allocator -/
-  growsElse : Alloc.Grows parts.afterThen ctx.low.after
-
-/-- Lowering, typing, and borrowing of a conditional decompose into `IteParts` and
-`ItePartsOk`. -/
-private theorem ite_parts {ctx : ExprContext} {cond : Atom} {thenBranch elseBranch : Exp}
-    (lowered :
-      lowerExp ctx.low.scope (.ite cond thenBranch elseBranch) ctx.low.dest ctx.low.before =
-        .ok (ctx.low.code, ctx.low.after))
-    (typed : Check.typeOf ctx.chk.ctx (.ite cond thenBranch elseBranch) = .ok ctx.chk.ty)
-    (borrowed :
-      ∃ targets,
-        Borrow.borrowExp ctx.chk.ctx ctx.chk.loans ctx.chk.liveAfter
-            (.ite cond thenBranch elseBranch) =
-          .ok targets) :
-    ∃ parts : IteParts, ItePartsOk ctx cond thenBranch elseBranch parts := by
-  simp only [lowerExp_ite] at lowered
-  obtain ⟨condRes, afterCond, hCond⟩ := simBind_ok lowered
-  obtain ⟨thenCode, afterThen, hThen⟩ := simBind_ok hCond.2
-  obtain ⟨elseCode, afterElse, hElse⟩ := simBind_ok hThen.2
-  obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hElse.2
-  subst afterEq
-  simp only [seqs] at codeEq
-  simp only [Check.typeOf] at typed
-  obtain ⟨_, _, hAfterCond⟩ := simExBind_ok typed
-  obtain ⟨tyThen, hTypedThen, hAfterThen⟩ := simExBind_ok hAfterCond
-  obtain ⟨tyElse, hTypedElse, hJoin⟩ := simExBind_ok hAfterThen
-  obtain ⟨sameThen, sameElse⟩ := join_some hJoin
-  obtain ⟨_, hBorrow⟩ := borrowed
-  simp only [Borrow.borrowExp] at hBorrow
-  obtain ⟨_, _, hBorrowAfterCond⟩ := simExBind_ok hBorrow
-  obtain ⟨targetsThen, hBorrowThen, hBorrowAfterThen⟩ := simExBind_ok hBorrowAfterCond
-  obtain ⟨targetsElse, hBorrowElse, _⟩ := simExBind_ok hBorrowAfterThen
-  exact
-    ⟨⟨condRes.1, condRes.2, afterCond, thenCode, afterThen, elseCode, tyThen, tyElse⟩,
-      { condOk := hCond.1
-        thenOk := hThen.1
-        elseOk := hElse.1
-        codeEq := codeEq.symm
-        typedThen := hTypedThen
-        typedElse := hTypedElse
-        sameThen, sameElse
-        borrowThen := ⟨targetsThen, hBorrowThen⟩
-        borrowElse := ⟨targetsElse, hBorrowElse⟩
-        growsCond := grows_atomOperand ctx.low.scope cond ctx.low.before _ _ hCond.1
-        growsThen := simGrows_lowerExp hThen.1
-        growsElse := simGrows_lowerExp hElse.1 }⟩
-
 /-- A successful boolean `Atom.evalScalar` implies `Atom.eval` returns `.scalar .bool`. -/
 private theorem evalScalar_bool_eval {width : Width} {cells : List Val} {cond : Atom} {n : Nat}
     (h : cond.evalScalar width cells .bool = some n) :
@@ -757,43 +512,6 @@ public theorem atomOperand_word_view {width : Width} (query : AtomWordQuery widt
   obtain ⟨exec, fresh, word⟩ := hStep
   exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
 
-/-- Sequencing the tick, condition evaluation, and conditional branch outcome gives the final
-`Finish` for a conditional expression. -/
-private theorem ite_compose {width : Width} {s : BranchState width} {parts : IteParts}
-    (codeEq :
-      s.low.code =
-        (Flat.Stmt.tick 1).seq
-          (parts.condCode.seq (.ite parts.condOp parts.thenCode parts.elseCode)))
-    (reachCond : Reaches s.run.flat parts.condCode { s.fst with cost := s.fst.cost + 1 } s.fstAfter)
-    (iteEnds :
-      ∃ o,
-        Ends s.run.flat (.ite parts.condOp parts.thenCode parts.elseCode) s.fstAfter o ∧
-          Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out o) :
-    ∃ fuel,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out
-        (Flat.exec s.run.flat fuel s.low.code s.fst) := by
-  obtain ⟨o, ends, finish⟩ := iteEnds
-  obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick s.fst 1) (Ends.seq_normal reachCond ends)
-  refine ⟨fuel, ?_⟩
-  rw [codeEq, ran]
-  exact finish
-
-/-- The then-branch of a lowered conditional satisfies `IteBranch`. -/
-private theorem ItePartsOk.thenPart {ctx : ExprContext} {cond : Atom} {thenBranch elseBranch : Exp}
-    {parts : IteParts} (ok : ItePartsOk ctx cond thenBranch elseBranch parts) :
-    IteBranch ctx.low ctx.chk (.ite cond thenBranch elseBranch) thenBranch
-      ⟨ctx.low.scope, ctx.low.dest, parts.afterCond, parts.afterThen, parts.thenCode⟩
-      parts.tyThen :=
-  ⟨ok.thenOk, ok.growsCond, ok.growsElse, ok.typedThen, ok.sameThen, ok.borrowThen, by sites_within⟩
-
-/-- The else-branch of a lowered conditional satisfies `IteBranch`. -/
-private theorem ItePartsOk.elsePart {ctx : ExprContext} {cond : Atom} {thenBranch elseBranch : Exp}
-    {parts : IteParts} (ok : ItePartsOk ctx cond thenBranch elseBranch parts) :
-    IteBranch ctx.low ctx.chk (.ite cond thenBranch elseBranch) elseBranch
-      ⟨ctx.low.scope, ctx.low.dest, parts.afterThen, ctx.low.after, parts.elseCode⟩ parts.tyElse :=
-  ⟨ok.elseOk, ok.growsCond.trans ok.growsThen, Alloc.Grows.refl _, ok.typedElse, ok.sameElse,
-    ok.borrowElse, by sites_within⟩
-
 /-- A conditional simulates when its branches do. The condition's code changes only temporaries
 and leaves the condition's word in its operand, so the Flat `ite` runs the branch Core runs, and
 `branch_ends` gives that branch's finish as the conditional's. -/
@@ -801,58 +519,59 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
     (simThen : ExpSim width thenBranch) (simElse : ExpSim width elseBranch) :
     ExpSim width (.ite cond thenBranch elseBranch) := by
   intro run low chk st fst out before eval
-  let ctx : ExprContext := ⟨low, chk⟩
-  obtain ⟨parts, partsOk⟩ := ite_parts (ctx := ctx) before.lowered before.typed before.borrowed
-  have coreWidth := before.inv.runOk.coreWidth
+  obtain ⟨cRes, a₁, hCond⟩ := simBind_ok (by simpa only [lowerExp_ite] using before.lowered)
+  obtain ⟨tCode, a₂, hThen⟩ := simBind_ok hCond.2
+  obtain ⟨eCode, a₃, hElse⟩ := simBind_ok hThen.2
+  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hElse.2
+  simp only [seqs] at codeEq
+  obtain ⟨_, _, hAfterC⟩ := simExBind_ok (by simpa only [Check.typeOf] using before.typed)
+  obtain ⟨tyT, hTyT, hAfterT⟩ := simExBind_ok hAfterC
+  obtain ⟨tyE, hTyE, hJoin⟩ := simExBind_ok hAfterT
+  obtain ⟨sameT, sameE⟩ := join_some hJoin
+  obtain ⟨_, hBor⟩ := before.borrowed
+  obtain ⟨_, _, hBorC⟩ := simExBind_ok (by simpa only [Borrow.borrowExp] using hBor)
+  obtain ⟨_, hBorT, hBorT'⟩ := simExBind_ok hBorC
+  obtain ⟨_, hBorE, _⟩ := simExBind_ok hBorT'
   have soundIte := before.sound
   rw [Borrow.NoAlias.visits.eq_def] at soundIte
-  simp only [Exp.eval, coreWidth] at eval soundIte
-  cases condValue : cond.evalScalar width st.cells .bool with
-  | none => simp [condValue] at eval
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval soundIte
+  cases condVal : cond.evalScalar width st.cells .bool with
+  | none => simp [condVal] at eval
   | some
     n =>
-    obtain ⟨fstCond, condRun⟩ :=
-      atomOperand_word_view
-        ⟨⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩, parts.afterCond,
-          cond, parts.condCode, parts.condOp, .bool, n⟩
-        before.inv.tick partsOk.condOk (evalScalar_bool_eval condValue)
-    have opWord :
-      parts.condOp.eval fstCond.frame = BitVec.ofNat width.bits (Core.Scalar.bool.word width n) :=
-      condRun.word
-    rw [condValue] at eval
-    match n, eval with
-    | 1, eval =>
-      -- condition is true, so run the then-branch
-      obtain ⟨o, ends, finish⟩ :=
-        branch_ends
-          ⟨run, low, chk, .ite cond thenBranch elseBranch, thenBranch,
-            ⟨low.scope, low.dest, parts.afterCond, parts.afterThen, parts.thenCode⟩, parts.tyThen,
-            st, fst, fstCond, out⟩
-          simThen
-          ⟨partsOk.thenPart, before, condRun.fresh, fun visit mem =>
-            soundIte visit (by simp [condValue, mem]), eval⟩
-      have nonzero : parts.condOp.eval fstCond.frame ≠ 0 := by
-        simp only [opWord]
-        rcases width.valid with h | h <;> simp [h]
-      exact
-        ite_compose partsOk.codeEq condRun.reach
-          ⟨o,
-            Ends.ite_true ⟨run.flat, parts.condOp, parts.thenCode, parts.elseCode, fstCond, o⟩
-              nonzero ends,
-            finish⟩
-    | 0, eval =>
-      -- condition is false, so run the else-branch
-      obtain ⟨o, ends, finish⟩ :=
-        branch_ends
-          ⟨run, low, chk, .ite cond thenBranch elseBranch, elseBranch,
-            ⟨low.scope, low.dest, parts.afterThen, low.after, parts.elseCode⟩, parts.tyElse, st,
-            fst, fstCond, out⟩
-          simElse
-          ⟨partsOk.elsePart, before, condRun.fresh, fun visit mem =>
-            soundIte visit (by simp [condValue, mem]), eval⟩
-      have iteEnds :=
-        Ends.ite_false (a := parts.thenCode) (cond := parts.condOp) (by simp [opWord]) ends
-      exact ite_compose partsOk.codeEq condRun.reach ⟨o, iteEnds, finish⟩
-    | _ + 2, eval => simp at eval
+    have hPhase := FreshPhase.of_atomOperand before.inv.tick hCond.1 (evalScalar_bool_eval condVal)
+    rw [condVal] at eval
+    obtain ⟨o, ends, fin⟩ :=
+      hPhase.then_ends (goal := Finish run low.scope low.before chk.ty low.dest fst out)
+        (tailCode := .ite cRes.2 tCode eCode) fun fstC freshC opWord => by
+        match n, eval with
+        | 1,
+          eval =>
+          obtain ⟨o, ends, fin⟩ :=
+            branch_ends
+              ⟨run, low, chk, _, thenBranch, ⟨low.scope, low.dest, a₁, a₂, tCode⟩, tyT, st, fst,
+                fstC, out⟩
+              simThen
+              ⟨⟨hThen.1, simGrows_atomOperand hCond.1, simGrows_lowerExp hElse.1, hTyT, sameT,
+                  ⟨_, hBorT⟩, by sites_within⟩,
+                before, freshC, fun v m => soundIte v (by simp [condVal, m]), eval⟩
+          have nz : cRes.2.eval fstC.frame ≠ 0 := by
+            rw [opWord]
+            rcases width.valid with h | h <;> simp [h]
+          exact ⟨o, Ends.ite_true ⟨run.flat, cRes.2, tCode, eCode, fstC, o⟩ nz ends, fin⟩
+        | 0,
+          eval =>
+          obtain ⟨o, ends, fin⟩ :=
+            branch_ends
+              ⟨run, low, chk, _, elseBranch, ⟨low.scope, low.dest, a₂, low.after, eCode⟩, tyE, st,
+                fst, fstC, out⟩
+              simElse
+              ⟨⟨hElse.1, (simGrows_atomOperand hCond.1).trans (simGrows_lowerExp hThen.1),
+                  Alloc.Grows.refl _, hTyE, sameE, ⟨_, hBorE⟩, by sites_within⟩,
+                before, freshC, fun v m => soundIte v (by simp [condVal, m]), eval⟩
+          exact ⟨o, Ends.ite_false (by simp [opWord]) ends, fin⟩
+        | _ + 2, eval => simp at eval
+    obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) ends
+    exact ⟨fuel, by simpa only [← codeEq, ran] using fin⟩
 
 end Millipede.Lower.Sim

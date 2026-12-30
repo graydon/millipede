@@ -104,6 +104,51 @@ public theorem freshSlot_bind_ok {β : Type} {f : Nat → M β} {alloc after : A
   rw [← hMid, ← hVal]
   exact step.next
 
+/-- Unpacks an `accessOf count >>= f` step into a matching width `w` with `w.bytes = count`. -/
+public theorem accessOf_bind_ok {β : Type} {count : Nat} {f : Flat.Width → M β}
+    {alloc after : Alloc} {out : β} (h : (accessOf count >>= f) alloc = .ok (out, after)) :
+    ∃ w : Flat.Width, w.bytes = count ∧ f w alloc = .ok (out, after) := by
+  obtain ⟨res, step⟩ := BindStep.of_bind h
+  obtain ⟨hBytes, hMid⟩ := accessOf_ok step.first
+  have hNext := step.next
+  rw [hMid] at hNext
+  exact ⟨res.val, hBytes, hNext⟩
+
+/-- Unpacks an `addWork n >>= f` step directly into the continuation with updated work count. -/
+public theorem addWork_bind_ok {β : Type} {n : Nat} {f : Unit → M β} {alloc after : Alloc} {out : β}
+    (h : (addWork n >>= f) alloc = .ok (out, after)) :
+    f () { alloc with work := alloc.work + n } = .ok (out, after) := by
+  obtain ⟨res, step⟩ := BindStep.of_bind h
+  have hMid := addWork_ok.1 step.first
+  have hNext := step.next
+  cases res.val
+  rw [← hMid]
+  exact hNext
+
+/-- Unpacks a `withinScope m >>= f` step into `m`'s result and `f` with restored `dataTop`. -/
+public theorem withinScope_bind_ok {α β : Type} {m : M α} {f : α → M β} {alloc after : Alloc}
+    {out : β} (h : (withinScope m >>= f) alloc = .ok (out, after)) :
+    ∃ x a₁,
+      m alloc = .ok (x, a₁) ∧ f x { a₁ with dataTop := alloc.dataTop } = .ok (out, after) := by
+  obtain ⟨res, step⟩ := BindStep.of_bind h
+  obtain ⟨a₁, hM, hMid⟩ := withinScope_ok step.first
+  have hNext := step.next
+  rw [hMid] at hNext
+  exact ⟨res.val, a₁, hM, hNext⟩
+
+/-- Unpacks a bind whose continuation is `pure`. -/
+public theorem M.bind_pure_ok {α β : Type} {m : M α} {g : α → β} {a a' : Alloc} {r : β} :
+    (m >>= fun x => pure (g x)) a = .ok (r, a') ↔ ∃ x, m a = .ok (x, a') ∧ g x = r := by
+  constructor
+  · intro h
+    obtain ⟨res, step⟩ := BindStep.of_bind h
+    obtain ⟨hG, hA⟩ := M.pure_ok.1 step.next
+    have hFirst := step.first
+    rw [hA] at hFirst
+    exact ⟨res.val, hFirst, hG⟩
+  · rintro ⟨x, hM, rfl⟩
+    exact M.bind_ok.2 ⟨x, a', hM, M.pure_ok.2 ⟨rfl, rfl⟩⟩
+
 /-! ## Running Flat sequences -/
 
 /-- The context, statement, and starting state of one Flat execution. This is data. -/
@@ -654,27 +699,18 @@ public structure AtomWordCase (width : Width) where
   /-- the numeric value of the evaluated atom -/
   val : Nat
 
-/-- Hypotheses shared by the literal case of `atomOperand_word`. This is proof-only evidence. -/
-private structure AtomLitReq {width : Width} (caseData : AtomWordCase width) (ty' : Scalar)
-    (litVal : Nat) : Prop where
-  /-- the Core and Flat states satisfy `Inv` -/
-  inv : Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst
-  /-- lowering the literal atom succeeded -/
-  lowered :
-    atomOperand caseData.scope (.lit ty' litVal) caseData.alloc =
-      .ok ((caseData.code, caseData.op), caseData.after)
-  /-- evaluating the literal atom produced `(.scalar caseData.scalar caseData.val)` -/
-  value :
-    (Atom.lit ty' litVal).eval width caseData.st.cells = some (.scalar caseData.scalar caseData.val)
-
 /-- A scalar literal atom lowers directly to an immediate operand with its word value. -/
-private theorem atomOperand_word_lit {width : Width} {caseData : AtomWordCase width} {ty' : Scalar}
-    {litVal : Nat} (req : AtomLitReq caseData ty' litVal) :
-    ∃ fuel fst',
-      AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
-        caseData.scalar caseData.val fuel fst' := by
-  have lowered := req.lowered
-  have value := req.value
+private theorem atomOperand_word_lit {width : Width} {caseData : AtomWordCase width} :
+    ∀ {ty' : Scalar} {litVal : Nat},
+      Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst →
+        atomOperand caseData.scope (.lit ty' litVal) caseData.alloc =
+          .ok ((caseData.code, caseData.op), caseData.after) →
+        (Atom.lit ty' litVal).eval width caseData.st.cells =
+          some (.scalar caseData.scalar caseData.val) →
+        ∃ fuel fst',
+          AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
+            caseData.scalar caseData.val fuel fst' := by
+  intro ty' litVal inv lowered value
   simp only [atomOperand, M.bind_ok] at lowered
   obtain ⟨srcRes, mid, pair⟩ := lowered
   have srcOk := pair.1
@@ -700,39 +736,27 @@ private theorem atomOperand_word_lit {width : Width} {caseData : AtomWordCase wi
     · rw [← hCode]
       rfl
     · rw [← hOp]
-      simp [Flat.Operand.eval, req.inv.scopeWidth]
-
-/-- Hypotheses for the variable cases of `atomOperand_word`. This is proof-only evidence. -/
-private structure AtomVarReq {width : Width} (caseData : AtomWordCase width) (idx : Nat) (v : Var) :
-    Prop where
-  /-- the Core and Flat states satisfy `Inv` -/
-  inv : Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst
-  /-- variable `idx` resolves to `v` in scope -/
-  inScope : caseData.scope.vars[idx]? = some v
-  /-- the variable's cell is in `cellsOf` -/
-  memCell : varCell width caseData.run.dataAddr v ∈ cellsOf caseData.run caseData.scope
-  /-- the variable's cell holds the scalar value -/
-  holds :
-    Holds width (homeIn caseData.run caseData.scope) caseData.fst
-      (varCell width caseData.run.dataAddr v) (.scalar caseData.scalar caseData.val)
-  /-- lowering the variable atom succeeded -/
-  lowered :
-    atomOperand caseData.scope (.var idx) caseData.alloc =
-      .ok ((caseData.code, caseData.op), caseData.after)
+      simp [Flat.Operand.eval, inv.scopeWidth]
 
 /-- A slot-resident variable atom lowers to its slot operand with the variable's scalar word. -/
-private theorem atomOperand_word_var_slot {width : Width} {caseData : AtomWordCase width}
-    {idx slot : Nat} {v : Var} (req : AtomVarReq caseData idx v) (home : v.home = .slot slot) :
-    ∃ fuel fst',
-      AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
-        caseData.scalar caseData.val fuel fst' := by
-  have lowered := req.lowered
-  have holds := req.holds
+private theorem atomOperand_word_var_slot {width : Width} {caseData : AtomWordCase width} :
+    ∀ {idx slot : Nat} {v : Var},
+      Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst →
+        caseData.scope.vars[idx]? = some v →
+        Holds width (homeIn caseData.run caseData.scope) caseData.fst
+          (varCell width caseData.run.dataAddr v) (.scalar caseData.scalar caseData.val) →
+        atomOperand caseData.scope (.var idx) caseData.alloc =
+          .ok ((caseData.code, caseData.op), caseData.after) →
+        v.home = .slot slot →
+        ∃ fuel fst',
+          AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
+            caseData.scalar caseData.val fuel fst' := by
+  intro idx slot v inv inScope holds lowered home
   simp only [atomOperand, M.bind_ok] at lowered
   obtain ⟨srcRes, mid, pair⟩ := lowered
   have srcOk := pair.1
   have rest := pair.2
-  simp only [atomSrc, varSrc, req.inScope, home] at srcOk
+  simp only [atomSrc, varSrc, inScope, home] at srcOk
   by_cases hwide : Ty.isWide caseData.scope.width v.ty
   · rw [hwide] at srcOk
     cases hty : v.ty <;> simp only [hty, ↓reduceIte, M.pure_ok] at srcOk
@@ -743,7 +767,7 @@ private theorem atomOperand_word_var_slot {width : Width} {caseData : AtomWordCa
   · have hw' : Ty.isWide caseData.scope.width v.ty = false := Bool.eq_false_iff.mpr hwide
     rw [hw'] at srcOk
     have hnw : Ty.isWide width v.ty = false := by
-      rw [← req.inv.scopeWidth]
+      rw [← inv.scopeWidth]
       exact hw'
     cases hty : v.ty <;> simp only [hty, Bool.false_eq_true, ↓reduceIte, M.pure_ok] at srcOk hnw
     all_goals
@@ -768,50 +792,44 @@ private theorem atomOperand_word_var_slot {width : Width} {caseData : AtomWordCa
       · rw [← hOp]
         simp [Flat.Operand.eval, slotEq]
 
-/-- Hypotheses for executing a frame-resident scalar load in `atomOperand_word`. This is proof-only
-evidence. -/
-private structure FrameLoadReq {width : Width} (caseData : AtomWordCase width) (off : Nat)
-    (accessWidth : Flat.Width) : Prop where
-  /-- the Core and Flat states satisfy `Inv` -/
-  inv : Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst
-  /-- the load width matches the scalar's byte size -/
-  wBytes : accessWidth.bytes = caseData.scalar.bytes width
-  /-- the frame slot ends below `2 ^ bits` -/
-  inRange : caseData.run.dataAddr + off + caseData.scalar.bytes width ≤ 2 ^ width.bits
-  /-- the frame slot bytes are readable -/
-  readable :
-    caseData.fst.mem.readable (caseData.run.dataAddr + off) (caseData.scalar.bytes width) = true
-  /-- the scalar value fits in its type -/
-  small : caseData.val < caseData.scalar.size width
-  /-- memory holds the little-endian bytes of `caseData.val` -/
-  readOk :
-    caseData.fst.mem.readBytes (caseData.run.dataAddr + off) (caseData.scalar.bytes width) =
-      Memory.natBytes caseData.val (caseData.scalar.bytes width)
-
 /-- A scalar stored in the frame at `dataAddr + off` is loaded into a fresh slot by `copy` and
 canonicalized when narrower than a machine word. -/
-private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase width} {off : Nat}
-    {accessWidth : Flat.Width} (req : FrameLoadReq caseData off accessWidth) :
-    let loadStmt : Flat.Stmt :=
-      seqs
-        [.frameAddr caseData.alloc.nextSlot off,
-          if caseData.scalar.signed && decide (caseData.scalar.bytes width < width.bytes) then
-            (Flat.Stmt.load (caseData.alloc.nextSlot + 1) accessWidth
-                  (.slot caseData.alloc.nextSlot) 0).seq
-              (canonOf width caseData.scalar (caseData.alloc.nextSlot + 1))
-          else .load (caseData.alloc.nextSlot + 1) accessWidth (.slot caseData.alloc.nextSlot) 0]
-    ∃ fuel fst',
-      AtomOperandRun caseData.run caseData.alloc loadStmt (.slot (caseData.alloc.nextSlot + 1))
-        caseData.fst caseData.scalar caseData.val fuel fst' := by
+private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase width} :
+    ∀ {off : Nat} {accessWidth : Flat.Width},
+      Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst →
+        accessWidth.bytes = caseData.scalar.bytes width →
+          caseData.run.dataAddr + off + caseData.scalar.bytes width ≤ 2 ^ width.bits →
+            caseData.fst.mem.readable (caseData.run.dataAddr + off) (caseData.scalar.bytes width) =
+                true →
+              caseData.val < caseData.scalar.size width →
+                caseData.fst.mem.readBytes (caseData.run.dataAddr + off)
+                      (caseData.scalar.bytes width) =
+                    Memory.natBytes caseData.val (caseData.scalar.bytes width) →
+                  let loadStmt : Flat.Stmt :=
+                    seqs
+                      [.frameAddr caseData.alloc.nextSlot off,
+                        if
+                            caseData.scalar.signed &&
+                              decide (caseData.scalar.bytes width < width.bytes) then
+                          (Flat.Stmt.load (caseData.alloc.nextSlot + 1) accessWidth
+                                (.slot caseData.alloc.nextSlot) 0).seq
+                            (canonOf width caseData.scalar (caseData.alloc.nextSlot + 1))
+                        else
+                          .load (caseData.alloc.nextSlot + 1) accessWidth
+                            (.slot caseData.alloc.nextSlot) 0]
+                  ∃ fuel fst',
+                    AtomOperandRun caseData.run caseData.alloc loadStmt
+                      (.slot (caseData.alloc.nextSlot + 1)) caseData.fst caseData.scalar
+                      caseData.val fuel fst' := by
+  intro off accessWidth inv wBytes inRange readable small readOk
   have pos : 0 < caseData.scalar.bytes width := by
     cases caseData.scalar <;> simp [Scalar.bytes, Width.bytes_pos]
-  have inRange := req.inRange
   have addrLt : caseData.run.dataAddr + off < 2 ^ width.bits := by omega
   have readNat :
     caseData.fst.mem.readNat (caseData.run.dataAddr + off) (caseData.scalar.bytes width) =
       caseData.val := by
-    rw [readNat_eq_bytesToNat, req.readOk, Layout.bytesToNat_natBytes,
-      Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le req.small (Layout.scalar_size_le width caseData.scalar))]
+    rw [readNat_eq_bytesToNat, readOk, Layout.bytesToNat_natBytes,
+      Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Layout.scalar_size_le width caseData.scalar))]
   have fresh :=
     (OnlyFresh.set (fst := caseData.fst) (n := caseData.alloc.nextSlot) (Nat.le_refl _)
           (BitVec.ofNat width.bits (caseData.fst.frame.dataAddr + off))).trans
@@ -822,7 +840,6 @@ private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase 
   · rename_i narrow
     have nLt : caseData.val < 2 ^ (8 * caseData.scalar.bytes width) := by
       have hSz := Layout.scalar_size_le width caseData.scalar
-      have hSmall := req.small
       rw [show (2 : Nat) ^ (8 * caseData.scalar.bytes width) = 256 ^ caseData.scalar.bytes width by
           rw [Nat.pow_mul]]
       omega
@@ -831,8 +848,8 @@ private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase 
       rcases width.valid with h | h <;> simp only [Width.bytes, h] at narrow ⊢ <;> omega
     refine ⟨4, _, ?_, fresh, by simp [Flat.Operand.eval, Flat.Frame.set]⟩
     simp only [seqs, Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
-      req.inv.dataAddr, req.wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, req.readable, readNat]
+      inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt addrLt, loadWord, readable, readNat]
     rw [exec_canonOf_word (run := ⟨_, 0, _⟩) (n := caseData.val)]
     · simp only [Flat.Frame.set, Flat.Outcome.normal.injEq, Flat.State.mk.injEq,
         Flat.Frame.mk.injEq, and_true]
@@ -843,25 +860,32 @@ private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase 
         Nat.mod_eq_of_lt nLt]
   · rename_i wide
     refine ⟨2, _, ?_, fresh, by simp [Flat.Operand.eval, Flat.Frame.set]⟩
-    rw [ofNat_word_of_wide req.small (by simpa using wide)]
+    rw [ofNat_word_of_wide small (by simpa using wide)]
     simp only [seqs, Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
-      req.inv.dataAddr, req.wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, req.readable, readNat]
+      inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt addrLt, loadWord, readable, readNat]
 
 /-- A frame-resident scalar variable atom lowers to a frame-address calculation and load into a
 fresh temporary slot. -/
-private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordCase width}
-    {idx off : Nat} {v : Var} (req : AtomVarReq caseData idx v) (home : v.home = .frame off) :
-    ∃ fuel fst',
-      AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
-        caseData.scalar caseData.val fuel fst' := by
-  have lowered := req.lowered
-  have holds := req.holds
+private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordCase width} :
+    ∀ {idx off : Nat} {v : Var},
+      Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst →
+        caseData.scope.vars[idx]? = some v →
+        varCell width caseData.run.dataAddr v ∈ cellsOf caseData.run caseData.scope →
+        Holds width (homeIn caseData.run caseData.scope) caseData.fst
+          (varCell width caseData.run.dataAddr v) (.scalar caseData.scalar caseData.val) →
+        atomOperand caseData.scope (.var idx) caseData.alloc =
+          .ok ((caseData.code, caseData.op), caseData.after) →
+        v.home = .frame off →
+        ∃ fuel fst',
+          AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
+            caseData.scalar caseData.val fuel fst' := by
+  intro idx off v inv inScope memCell holds lowered home
   simp only [atomOperand, M.bind_ok] at lowered
   obtain ⟨srcRes, mid, pair⟩ := lowered
   have srcOk := pair.1
   have rest := pair.2
-  simp only [atomSrc, varSrc, req.inScope, home, M.bind_ok, freshSlot_ok, M.pure_ok] at srcOk
+  simp only [atomSrc, varSrc, inScope, home, M.bind_ok, freshSlot_ok, M.pure_ok] at srcOk
   obtain ⟨t, a₁, hStep1⟩ := srcOk
   have ht : t = caseData.alloc.nextSlot := hStep1.1.1
   have ha₁ : a₁ = { caseData.alloc with nextSlot := caseData.alloc.nextSlot + 1 } := hStep1.1.2
@@ -873,7 +897,7 @@ private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordC
       ⟨v.ty, .mem (caseData.run.dataAddr + off), v.writable⟩ := by
     simp [varCell, home]
   have spans :=
-    req.inv.spans _ req.memCell ⟨caseData.run.dataAddr + off, v.ty.size width, v.writable⟩
+    inv.spans _ memCell ⟨caseData.run.dataAddr + off, v.ty.size width, v.writable⟩
       (by
         rw [vc]
         rfl)
@@ -901,15 +925,14 @@ private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordC
     congrArg Prod.snd hOutPair
   have wBytes : rAcc.val.bytes = caseData.scalar.bytes width := by
     have hwb := (accessOf_ok sAcc.first).1
-    rw [← hBytesEq, req.inv.scopeWidth] at hwb
+    rw [← hBytesEq, inv.scopeWidth] at hwb
     exact hwb
   simp only [hty,
     show Ty.size width (.scalar caseData.scalar) = caseData.scalar.bytes width from rfl] at spans
   have hExec :=
-    atomOperand_frame_exec (req :=
-      ⟨req.inv, wBytes, spans.1, spans.2.1, small, by
-        simpa only [Memory.natBytes_length] using readOk⟩)
-  rw [← hCode, ← hOp, ← hLoadEq, req.inv.scopeWidth]
+    atomOperand_frame_exec (caseData := caseData) inv wBytes spans.1 spans.2.1 small
+      (by simpa only [Memory.natBytes_length] using readOk)
+  rw [← hCode, ← hOp, ← hLoadEq, inv.scopeWidth]
   exact hExec
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code
@@ -925,7 +948,7 @@ public theorem atomOperand_word (caseData : AtomWordCase width)
         caseData.scalar caseData.val fuel fst' := by
   cases a with
   | unit => simp [Atom.eval] at value
-  | lit ty' litVal => exact atomOperand_word_lit (caseData := caseData) ⟨inv, lowered, value⟩
+  | lit ty' litVal => exact atomOperand_word_lit (caseData := caseData) inv lowered value
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : caseData.scope.vars[idx]? with
@@ -943,13 +966,11 @@ public theorem atomOperand_word (caseData : AtomWordCase width)
       cases home : v.home with
       | none => simp [atomOperand, atomSrc, varSrc, hv, home] at lowered
       | slot slot =>
-        exact
-          atomOperand_word_var_slot (caseData := caseData)
-            ⟨inv, hv, List.mem_of_getElem? cell, holds, lowered⟩ home
+        exact atomOperand_word_var_slot (caseData := caseData) inv hv holds lowered home
       | frame off =>
         exact
-          atomOperand_word_var_frame (caseData := caseData)
-            ⟨inv, hv, List.mem_of_getElem? cell, holds, lowered⟩ home
+          atomOperand_word_var_frame (caseData := caseData) inv hv (List.mem_of_getElem? cell) holds
+            lowered home
 
 /-! ## Callees -/
 
@@ -970,5 +991,282 @@ public theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWith
   externs sym sig mem := h.externs sym sig (within.externs _ mem)
   syscalls number sig mem := h.syscalls number sig (within.syscalls _ mem)
   oracle := h.oracle
+
+/-! ## Composable fresh-temporary lowering phases -/
+
+/-- Monotonicity of `OnlyFresh` when moving to an earlier allocation watermark. -/
+public theorem OnlyFresh.weaken {w : Nat} {a b : Alloc} {fst fst' : Flat.State w}
+    (h : OnlyFresh b fst fst') (le : a.nextSlot ≤ b.nextSlot) : OnlyFresh a fst fst' :=
+  ⟨fun n lt => h.slots n (Nat.lt_of_lt_of_le lt le), h.dataAddr, h.mem, h.world, h.cost⟩
+
+/-- Witness that executing `code` from `fst` falls through to `fst'` while modifying only fresh
+temporary slots at or above `alloc.nextSlot`, growing the allocator monotonically to `after`, and
+establishing `post fst'`. This is proof-only evidence. -/
+public structure FreshPhaseRun {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc) (code : Flat.Stmt)
+    (post : Flat.State w → Prop) (fst fst' : Flat.State w) : Prop where
+  /-- execution of `code` from `fst` falls through to `fst'` -/
+  reaches : ∃ fuel, Flat.exec ctx fuel code fst = .normal fst'
+  /-- only fresh temporary slots at or above `alloc.nextSlot` change -/
+  fresh : OnlyFresh alloc fst fst'
+  /-- the allocator grows monotonically from `alloc` to `after` -/
+  grows : Alloc.Grows alloc after
+  /-- the postcondition holds at `fst'` -/
+  post : post fst'
+
+/-- Composable monadic lowering-phase simulation judgment: from `fst`, `code` falls through to
+some `fst'` modifying only fresh temporaries above `alloc`, growing the allocator to `after`,
+and satisfying `post fst'`. -/
+@[expose]
+public def FreshPhase {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc) (code : Flat.Stmt)
+    (fst : Flat.State w) (post : Flat.State w → Prop) : Prop :=
+  ∃ fst', FreshPhaseRun ctx alloc after code post fst fst'
+
+section FreshPhaseRules
+
+-- Shared word width, Flat context, allocators, and starting state for `FreshPhase` combinators.
+variable {w : Nat} {ctx : Flat.Ctx w} {a b c : Alloc} {fst : Flat.State w}
+  {post P Q R : Flat.State w → Prop}
+
+/-- Executes `.skip` as an identity lowering phase with unchanged allocator. -/
+public theorem FreshPhase.skip (hPost : post fst) : FreshPhase ctx a a .skip fst post :=
+  ⟨fst, ⟨1, rfl⟩, OnlyFresh.refl a fst, Alloc.Grows.refl a, hPost⟩
+
+/-- Lifts a known normal execution modifying only fresh slots into a `FreshPhase`. -/
+public theorem FreshPhase.of_pure {code : Flat.Stmt} {fst' : Flat.State w}
+    (hRun : ∃ fuel, Flat.exec ctx fuel code fst = .normal fst') (hFresh : OnlyFresh a fst fst')
+    (hGrows : Alloc.Grows a b) (hPost : post fst') : FreshPhase ctx a b code fst post :=
+  ⟨fst', hRun, hFresh, hGrows, hPost⟩
+
+/-- Executes a single `.mov dst src` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_mov {dst : Nat} {src : Flat.Operand} (hAbove : a.nextSlot ≤ dst)
+    (hGrows : Alloc.Grows a b)
+    (hPost : post { fst with frame := fst.frame.set dst (src.eval fst.frame) }) :
+    FreshPhase ctx a b (.mov dst src) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Executes a single `.bin dst op lhs rhs` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_bin {dst : Nat} {op : Flat.BinOp} {lhs rhs : Flat.Operand}
+    (hAbove : a.nextSlot ≤ dst) (hGrows : Alloc.Grows a b)
+    (hPost :
+      post
+        { fst with
+          frame := fst.frame.set dst (op.eval (lhs.eval fst.frame) (rhs.eval fst.frame)) }) :
+    FreshPhase ctx a b (.bin dst op lhs rhs) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Executes a single `.frameAddr dst off` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_frameAddr {dst off : Nat} (hAbove : a.nextSlot ≤ dst)
+    (hGrows : Alloc.Grows a b)
+    (hPost :
+      post { fst with frame := fst.frame.set dst (BitVec.ofNat w (fst.frame.dataAddr + off)) }) :
+    FreshPhase ctx a b (.frameAddr dst off) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Sequences two fresh-temporary lowering phases over `.seq code₁ code₂`, composing execution,
+fresh-slot preservation, and monotonic allocator growth. -/
+public theorem FreshPhase.seq {code₁ code₂ : Flat.Stmt} (first : FreshPhase ctx a b code₁ fst P)
+    (second : ∀ fst₁, OnlyFresh a fst fst₁ → P fst₁ → FreshPhase ctx b c code₂ fst₁ Q) :
+    FreshPhase ctx a c (.seq code₁ code₂) fst Q := by
+  obtain ⟨fst₁, r₁⟩ := first
+  obtain ⟨fst₂, r₂⟩ := second fst₁ r₁.fresh r₁.post
+  obtain ⟨f₁, e₁⟩ := r₁.reaches
+  obtain ⟨f₂, e₂⟩ := r₂.reaches
+  exact
+    ⟨fst₂,
+      ⟨_, exec_seq_normal ⟨⟨ctx, code₁, fst⟩, code₂, f₁, f₂, fst₁, .normal fst₂⟩ e₁ e₂ (by simp)⟩,
+      r₁.fresh.trans (r₂.fresh.weaken r₁.grows.slots), r₁.grows.trans r₂.grows, r₂.post⟩
+
+/-- Sequences a single statement and a list of statements over `seqs (s :: ss)`. -/
+public theorem FreshPhase.seqs_cons {s : Flat.Stmt} {ss : List Flat.Stmt}
+    (first : FreshPhase ctx a b s fst P)
+    (rest : ∀ fst₁, OnlyFresh a fst fst₁ → P fst₁ → FreshPhase ctx b c (seqs ss) fst₁ Q) :
+    FreshPhase ctx a c (seqs (s :: ss)) fst Q := by
+  cases ss with
+  | nil =>
+    obtain ⟨fst₁, r₁⟩ := first
+    obtain ⟨fst₂, r₂⟩ := rest fst₁ r₁.fresh r₁.post
+    obtain ⟨f₂, e₂⟩ := r₂.reaches
+    cases f₂ with
+    | zero => cases e₂
+    | succ _ =>
+      simp only [seqs, Flat.exec, Flat.execSimple, Flat.Outcome.normal.injEq] at e₂
+      subst e₂
+      exact ⟨fst₁, r₁.reaches, r₁.fresh, r₁.grows.trans r₂.grows, r₂.post⟩
+  | cons y ys => exact first.seq rest
+
+/-- Composes two normal executions over concatenated `seqs` lists. -/
+private theorem exec_seqs_append_normal {xs ys : List Flat.Stmt} {mid st' : Flat.State w}
+    (h₁ : ∃ f₁, Flat.exec ctx f₁ (seqs xs) fst = .normal mid)
+    (h₂ : ∃ f₂, Flat.exec ctx f₂ (seqs ys) mid = .normal st') :
+    ∃ f, Flat.exec ctx f (seqs (xs ++ ys)) fst = .normal st' := by
+  induction xs generalizing fst with
+  | nil =>
+    obtain ⟨f₁, e₁⟩ := h₁
+    cases f₁ with
+    | zero => cases e₁
+    | succ _ =>
+      simp only [seqs, Flat.exec, Flat.execSimple, Flat.Outcome.normal.injEq] at e₁
+      subst e₁
+      exact h₂
+  | cons x xs ih =>
+    cases xs with
+    | nil =>
+      cases ys with
+      | nil =>
+        obtain ⟨f₂, e₂⟩ := h₂
+        cases f₂ with
+        | zero => cases e₂
+        | succ _ =>
+          simp only [seqs, Flat.exec, Flat.execSimple, Flat.Outcome.normal.injEq] at e₂
+          subst e₂
+          simpa using h₁
+      | cons y ys =>
+        obtain ⟨f₁, e₁⟩ := h₁
+        obtain ⟨f₂, e₂⟩ := h₂
+        exact
+          ⟨_,
+            exec_seq_normal ⟨⟨ctx, x, fst⟩, seqs (y :: ys), f₁, f₂, mid, .normal st'⟩ e₁ e₂
+              (by simp)⟩
+    | cons x' xs' =>
+      obtain ⟨f₁, e₁⟩ := h₁
+      cases f₁ with
+      | zero => cases e₁
+      | succ f₁' =>
+        simp only [seqs, Flat.exec] at e₁
+        cases hx : Flat.exec ctx f₁' x fst with
+        | normal mid₁ =>
+          simp only [hx] at e₁
+          obtain ⟨fRest, eRest⟩ := ih ⟨f₁', e₁⟩
+          exact
+            ⟨_,
+              exec_seq_normal
+                ⟨⟨ctx, x, fst⟩, seqs ((x' :: xs') ++ ys), f₁', fRest, mid₁, .normal st'⟩ hx eRest
+                (by simp)⟩
+        | _ => simp only [hx, reduceCtorEq] at e₁
+
+/-- Sequences two statement lists over `seqs (xs ++ ys)`. -/
+public theorem FreshPhase.seqs_append {xs ys : List Flat.Stmt}
+    (first : FreshPhase ctx a b (seqs xs) fst P)
+    (second : ∀ fst₁, OnlyFresh a fst fst₁ → P fst₁ → FreshPhase ctx b c (seqs ys) fst₁ Q) :
+    FreshPhase ctx a c (seqs (xs ++ ys)) fst Q := by
+  obtain ⟨fst₁, r₁⟩ := first
+  obtain ⟨fst₂, r₂⟩ := second fst₁ r₁.fresh r₁.post
+  exact
+    ⟨fst₂, exec_seqs_append_normal r₁.reaches r₂.reaches,
+      r₁.fresh.trans (r₂.fresh.weaken r₁.grows.slots), r₁.grows.trans r₂.grows, r₂.post⟩
+
+/-- Strengthens or maps the postcondition of a `FreshPhase`, exposing `OnlyFresh a fst fst'`. -/
+public theorem FreshPhase.conseq {code : Flat.Stmt} (h : FreshPhase ctx a b code fst P)
+    (imp : ∀ fst', OnlyFresh a fst fst' → P fst' → Q fst') : FreshPhase ctx a b code fst Q := by
+  obtain ⟨fst', r⟩ := h
+  exact ⟨fst', r.reaches, r.fresh, r.grows, imp fst' r.fresh r.post⟩
+
+/-- Rewrites the statement and ending allocator of a `FreshPhase`. -/
+public theorem FreshPhase.castCode {code code' : Flat.Stmt} (h : FreshPhase ctx a b code fst P)
+    (hCode : code = code') (hAfter : b = c) : FreshPhase ctx a c code' fst P := by
+  subst hCode
+  subst hAfter
+  exact h
+
+/-- Conjoins any invariant `R` preserved by `OnlyFresh a` onto a `FreshPhase`. -/
+public theorem FreshPhase.frame {code : Flat.Stmt} (h : FreshPhase ctx a b code fst P) (hR : R fst)
+    (hPres : ∀ fst', OnlyFresh a fst fst' → R fst → R fst') :
+    FreshPhase ctx a b code fst (fun fst' => P fst' ∧ R fst') :=
+  h.conseq fun fst' fresh p => ⟨p, hPres fst' fresh hR⟩
+
+/-- Lifts a `FreshPhase` from a later allocator `b` back to an earlier allocator `a`. -/
+public theorem FreshPhase.weaken {code : Flat.Stmt} (h : FreshPhase ctx b c code fst P)
+    (hGrows : Alloc.Grows a b) : FreshPhase ctx a c code fst P := by
+  obtain ⟨fst', r⟩ := h
+  exact ⟨fst', r.reaches, r.fresh.weaken hGrows.slots, hGrows.trans r.grows, r.post⟩
+
+/-- Branches a `FreshPhase` over `.ite cond thenCode elseCode`. -/
+public theorem FreshPhase.of_branch {cond : Flat.Operand} {thenCode elseCode : Flat.Stmt}
+    (hTrue : cond.eval fst.frame ≠ 0 → FreshPhase ctx a b thenCode fst Q)
+    (hFalse : cond.eval fst.frame = 0 → FreshPhase ctx a b elseCode fst Q) :
+    FreshPhase ctx a b (.ite cond thenCode elseCode) fst Q := by
+  by_cases hZero : cond.eval fst.frame = 0
+  · obtain ⟨fst', r⟩ := hFalse hZero
+    obtain ⟨fuel, e⟩ := r.reaches
+    exact
+      ⟨fst', ⟨fuel + 1, by simpa only [Flat.exec, hZero, ↓reduceIte] using e⟩, r.fresh, r.grows,
+        r.post⟩
+  · obtain ⟨fst', r⟩ := hTrue hZero
+    obtain ⟨fuel, e⟩ := r.reaches
+    exact
+      ⟨fst', ⟨fuel + 1, by simpa only [Flat.exec, hZero, ↓reduceIte] using e⟩, r.fresh, r.grows,
+        r.post⟩
+
+end FreshPhaseRules
+
+/-- Wraps `atomOperand_word` directly as a `FreshPhase`. -/
+public theorem FreshPhase.of_atomOperand {res : Flat.Stmt × Flat.Operand} {atom : Atom}
+    (inv : Inv run scope a st fst) (lowered : atomOperand scope atom a = .ok (res, b)) :
+    ∀ {s : Scalar} {n : Nat},
+      atom.eval width st.cells = some (.scalar s n) →
+        FreshPhase run.flat a b res.1 fst fun fst' =>
+          res.2.eval fst'.frame = BitVec.ofNat width.bits (s.word width n) := by
+  intro s n value
+  obtain ⟨fuel, fst', hStep⟩ :=
+    atomOperand_word ⟨run, scope, a, st, fst, res.1, res.2, b, s, n⟩ inv lowered value
+  exact ⟨fst', ⟨fuel, hStep.1⟩, hStep.2.1, grows_atomOperand scope atom a res b lowered, hStep.2.2⟩
+
+/-- Prepends a fresh-temporary `FreshPhase` prefix before a `Finish`-producing continuation,
+automatically threading `Prefix`, `DestOk.keep`, `Finish.after`, and `exec_seq_normal`. -/
+public theorem FreshPhase.then_finish {preCode bodyCode : Flat.Stmt}
+    {P : Flat.State width.bits → Prop} (inv : Inv run scope a st fst)
+    (hDest : ∀ t, ty = some t → DestOk run scope a fst t dest)
+    (hPre : FreshPhase run.flat a b preCode fst P)
+    (hBody :
+      ∀ fst₁,
+        OnlyFresh a fst fst₁ →
+          P fst₁ →
+          Inv run scope b st fst₁ →
+          (∀ t, ty = some t → DestOk run scope b fst₁ t dest) →
+          ∃ fuel, Finish run scope b ty dest fst₁ out (Flat.exec run.flat fuel bodyCode fst₁)) :
+    ∃ fuel,
+      Finish run scope a ty dest fst out (Flat.exec run.flat fuel (.seq preCode bodyCode) fst) := by
+  obtain ⟨fst₁, r₁⟩ := hPre
+  have hKeep := fun t ht => (hDest t ht).keep (r₁.fresh.keeps (ty := none)) r₁.grows
+  obtain ⟨fuel₂, hFin⟩ :=
+    hBody fst₁ r₁.fresh r₁.post ((r₁.fresh.inv inv).realloc (inv.allocated.grow r₁.grows))
+      (fun t ht => (hKeep t ht).1)
+  obtain ⟨fuel₁, e₁⟩ := r₁.reaches
+  refine ⟨max fuel₁ fuel₂ + 1, ?_⟩
+  rw [exec_seq_normal
+      ⟨⟨run.flat, preCode, fst⟩, bodyCode, fuel₁, fuel₂, fst₁,
+        Flat.exec run.flat fuel₂ bodyCode fst₁⟩
+      e₁ rfl hFin.fueled]
+  exact hFin.after ⟨r₁.fresh.keeps, r₁.grows, inv.allocated, fun t ht => (hKeep t ht).2⟩
+
+/-- Runs a sub-expression via `ExpSim` after a leading `.tick 1` and a fresh-temporary `FreshPhase`
+prefix, discharging `Prefix`, `Inv`, `DestOk`, and `Finish.after` in one step. -/
+public theorem FreshPhase.of_subExp {e : Exp} {low : Lowered} {chk : Checked} (sim : ExpSim width e)
+    (hInv : Inv run low.scope a st fst)
+    (hDest : ∀ t, chk.ty = some t → DestOk run low.scope a fst t low.dest) :
+    ∀ {preCode : Flat.Stmt} {P : Flat.State width.bits → Prop},
+      FreshPhase run.flat a low.before preCode { fst with cost := fst.cost + 1 } P →
+        (∀ fst₁,
+          OnlyFresh a { fst with cost := fst.cost + 1 } fst₁ →
+            P fst₁ →
+            Inv run low.scope low.before st.tick fst₁ →
+            (∀ t, chk.ty = some t → DestOk run low.scope low.before fst₁ t low.dest) →
+            Before run low chk e st.tick fst₁ ∧ e.eval run.core st.tick = some out) →
+        ∃ fuel,
+          Finish run low.scope a chk.ty low.dest fst out
+            (Flat.exec run.flat fuel (.seq (.tick 1) (.seq preCode low.code)) fst) := by
+  intro preCode P hPre hBody
+  have hDestTick :
+    ∀ t, chk.ty = some t → DestOk run low.scope a { fst with cost := fst.cost + 1 } t low.dest :=
+    fun t ht => ((hDest t ht).keep (Keeps.tick (ty := none)) (Alloc.Grows.refl a)).1
+  obtain ⟨fuel, hFin⟩ :=
+    hPre.then_finish hInv.tick hDestTick fun fst₁ hFresh hP hInv₁ hDest₁ =>
+      let ⟨hBef, hEval⟩ := hBody fst₁ hFresh hP hInv₁ hDest₁
+      sim run low chk st.tick fst₁ out hBef hEval
+  refine ⟨fuel + 2, ?_⟩
+  rw [exec_tick,
+    exec_more (input := ⟨run.flat, .seq preCode low.code, { fst with cost := fst.cost + 1 }⟩) rfl
+      hFin.fueled (Nat.le_succ fuel)]
+  exact hFin.restart rfl rfl
 
 end Millipede.Lower.Sim

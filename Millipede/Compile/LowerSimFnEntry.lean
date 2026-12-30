@@ -56,27 +56,11 @@ public def TargetsOk (width : Width) (mem : Memory) : List Cell → List Span �
   | c :: cs, s :: ss, v :: vs => TargetOk width mem c s v ∧ TargetsOk width mem cs ss vs
   | _, _, _ => False
 
-/-- Inputs for inspecting one parameter's `paramView`. This is data. -/
-private structure ParamViewIn (width : Width) where
-  /-- memory inspected by `paramView` -/
-  mem : Memory
-  /-- ABI class of the parameter -/
-  cls : ParamClass
-  /-- Core type of the parameter -/
-  ty : Ty
-  /-- Core value of the parameter -/
-  val : Val
-  /-- machine words passed for the parameter -/
-  words : List Nat
-
 /-- A parameter not passed by reference passes no span. -/
-private theorem paramView_span {width : Width} (inp : ParamViewIn width)
-    (byRef : inp.ty.isByRef = false) :
-    (paramView width inp.mem inp.cls inp.ty inp.val inp.words).span = none := by
-  generalize inp.ty = ty at byRef ⊢
-  generalize inp.cls = cls
-  generalize inp.val = val
-  generalize inp.words = words
+private theorem paramView_span {width : Width} {mem : Memory} :
+    ∀ {cls : ParamClass} {ty : Ty} {val : Val} {words : List Nat},
+      ty.isByRef = false → (paramView width mem cls ty val words).span = none := by
+  intro cls ty val words byRef
   unfold paramView
   split <;> (try split) <;> (try split) <;>
     first
@@ -84,157 +68,107 @@ private theorem paramView_span {width : Width} (inp : ParamViewIn width)
     | cases byRef
 
 /-- A parameter not passed by reference adds no cell to the targets. -/
-private theorem targetCells_plain {width : Width} (inp : ParamViewIn width)
-    (byRef : inp.ty.isByRef = false) {tys : List Ty} {vals : List Val} {spans : List Span} :
-    targetCells (inp.ty :: tys) (inp.val :: vals)
-        ((paramView width inp.mem inp.cls inp.ty inp.val inp.words).span.toList ++ spans) =
-      [] ++ targetCells tys vals spans := by
-  rw [paramView_span inp byRef]
-  cases hty : inp.ty with
+private theorem targetCells_plain {width : Width} {mem : Memory} :
+    ∀ {cls : ParamClass} {ty : Ty} {val : Val} {words : List Nat} {tys : List Ty} {vals : List Val}
+      {spans : List Span},
+      ty.isByRef = false →
+        targetCells (ty :: tys) (val :: vals)
+            ((paramView width mem cls ty val words).span.toList ++ spans) =
+          [] ++ targetCells tys vals spans := by
+  intro cls ty val words tys vals spans byRef
+  rw [paramView_span byRef]
+  cases ty with
   | ref
-  | slice =>
-    rw [hty] at byRef
-    cases byRef
+  | slice => cases byRef
   | _ => rfl
 
-/-- Inputs for stepping `entryCells` past one parameter. This is data. -/
-private structure EntryCellsStep where
-  /-- head parameter type -/
-  headTy : Ty
-  /-- remaining parameter types -/
-  tailTys : List Ty
-  /-- head argument value -/
-  headVal : Val
-  /-- remaining argument values -/
-  tailVals : List Val
-  /-- next target cell level -/
-  nextLevel : Nat
-
 /-- A parameter not passed by reference adds its value to the parameters' values and no target. -/
-private theorem entryCells_plain (step : EntryCellsStep) {en : EntryCells}
-    (byRef : step.headTy.isByRef = false)
-    (h :
-      entryCells (step.headTy :: step.tailTys) (step.headVal :: step.tailVals) step.nextLevel =
-        some en) :
-    ∃ later,
-      entryCells step.tailTys step.tailVals step.nextLevel = some later ∧
-        en = ⟨step.headVal :: later.params, later.targets⟩ := by
-  cases hty : step.headTy <;> simp only [hty, Ty.isByRef] at byRef h
+private theorem entryCells_plain {headTy : Ty} {tailTys : List Ty} {headVal : Val}
+    {tailVals : List Val} :
+    ∀ {nextLevel : Nat} {en : EntryCells},
+      headTy.isByRef = false →
+        entryCells (headTy :: tailTys) (headVal :: tailVals) nextLevel = some en →
+        ∃ later,
+          entryCells tailTys tailVals nextLevel = some later ∧
+            en = ⟨headVal :: later.params, later.targets⟩ := by
+  intro nextLevel en byRef h
+  cases headTy <;> simp only [Ty.isByRef] at byRef h
   case ref | slice => cases byRef
   all_goals
     obtain ⟨later, hl, hEq⟩ := by simpa only [entryCells, Option.map_eq_some_iff] using h
     exact ⟨later, hl, hEq.symm⟩
 
 /-- A reference parameter adds its value as a target and a reference to its level. -/
-private theorem entryCells_ref_step (step : EntryCellsStep) {ex : Bool} {target : Ty}
-    {en : EntryCells} (hTy : step.headTy = .ref ex target)
-    (h :
-      entryCells (step.headTy :: step.tailTys) (step.headVal :: step.tailVals) step.nextLevel =
-        some en) :
-    ∃ later,
-      entryCells step.tailTys step.tailVals (step.nextLevel + 1) = some later ∧
-        en = ⟨.ref ⟨step.nextLevel, []⟩ :: later.params, step.headVal :: later.targets⟩ := by
-  rw [hTy] at h
+private theorem entryCells_ref_step {ex : Bool} {target : Ty} {tailTys : List Ty} {headVal : Val} :
+    ∀ {tailVals : List Val} {nextLevel : Nat} {en : EntryCells},
+      entryCells (.ref ex target :: tailTys) (headVal :: tailVals) nextLevel = some en →
+        ∃ later,
+          entryCells tailTys tailVals (nextLevel + 1) = some later ∧
+            en = ⟨.ref ⟨nextLevel, []⟩ :: later.params, headVal :: later.targets⟩ := by
+  intro tailVals nextLevel en h
   obtain ⟨later, hl, hEq⟩ := by simpa only [entryCells, Option.map_eq_some_iff] using h
   exact ⟨later, hl, hEq.symm⟩
 
-/-- Unpacked result of `entryCells` on a slice parameter. This is proof-only evidence. -/
-private structure EntrySliceOut (step : EntryCellsStep) (en : EntryCells) (elems : List Val)
-    (later : EntryCells) : Prop where
-  /-- head value is the slice aggregate -/
-  valEq : step.headVal = .agg elems
-  /-- remaining parameters produce `later` -/
-  laterOk : entryCells step.tailTys step.tailVals (step.nextLevel + 1) = some later
-  /-- entry cells prepend the slice value and aggregate target -/
-  cellsEq :
-    en = ⟨.slice ⟨step.nextLevel, []⟩ 0 elems.length :: later.params, .agg elems :: later.targets⟩
-
 /-- A slice parameter adds its aggregate as a target and a slice to its level. -/
-private theorem entryCells_slice_step (step : EntryCellsStep) {ex : Bool} {target : Ty}
-    {en : EntryCells} (hTy : step.headTy = .slice ex target)
-    (h :
-      entryCells (step.headTy :: step.tailTys) (step.headVal :: step.tailVals) step.nextLevel =
-        some en) :
-    ∃ elems later, EntrySliceOut step en elems later := by
-  rw [hTy] at h
-  cases hval : step.headVal with
-  | agg elems =>
-    rw [hval] at h
+private theorem entryCells_slice_step {ex : Bool} {target : Ty} {tailTys : List Ty}
+    {headVal : Val} :
+    ∀ {tailVals : List Val} {nextLevel : Nat} {en : EntryCells},
+      entryCells (.slice ex target :: tailTys) (headVal :: tailVals) nextLevel = some en →
+        ∃ elems later,
+          (headVal = .agg elems ∧ entryCells tailTys tailVals (nextLevel + 1) = some later) ∧
+            en =
+              ⟨.slice ⟨nextLevel, []⟩ 0 elems.length :: later.params,
+                .agg elems :: later.targets⟩ := by
+  intro tailVals nextLevel en h
+  cases headVal with
+  | agg
+    elems =>
     obtain ⟨later, hl, hEq⟩ := by simpa only [entryCells, Option.map_eq_some_iff] using h
-    exact ⟨elems, later, hval, hl, hEq.symm⟩
-  | _ =>
-    rw [hval] at h
-    simp only [entryCells, reduceCtorEq] at h
+    exact ⟨elems, later, ⟨rfl, hl⟩, hEq.symm⟩
+  | _ => simp only [entryCells, reduceCtorEq] at h
 
 /-- Words that represent a parameter are as many as its class takes. -/
-private theorem paramView_length {width : Width} (inp : ParamViewIn width)
-    (h : (paramView width inp.mem inp.cls inp.ty inp.val inp.words).represents = true) :
-    inp.words.length = inp.cls.wordCount := by
-  generalize hCls : inp.cls = cls at h ⊢
-  generalize hTy : inp.ty = ty at h ⊢
-  generalize hVal : inp.val = val at h ⊢
-  generalize hWords : inp.words = words at h ⊢
+private theorem paramView_length {width : Width} {mem : Memory} :
+    ∀ {cls : ParamClass} {ty : Ty} {val : Val} {words : List Nat},
+      (paramView width mem cls ty val words).represents = true → words.length = cls.wordCount := by
+  intro cls ty val words h
   unfold paramView at h
   split at h <;>
     first
     | rfl
     | cases h
 
-/-- Result of unpacking `paramClasses` on a non-empty parameter type list. This is proof-only
-evidence. -/
-private structure ParamConsOut (width : Width) (index : Nat) (ty : Ty) (tys : List Ty)
-    (classes : List ParamClass) (head : ParamClass) (tail : List ParamClass) : Prop where
-  /-- class list decomposes as `head :: tail` -/
-  eq : classes = head :: tail
-  /-- head parameter has class `head` -/
-  headOk : ParamClass.ofTy width index ty = .ok head
-  /-- remaining parameters have classes `tail` -/
-  tailOk : paramClasses width (index + 1) tys = .ok tail
-
 /-- The classes of a list of parameters are the first one's and then the others'. -/
 private theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty}
     {classes : List ParamClass} (h : paramClasses width index (ty :: tys) = .ok classes) :
-    ∃ head tail, ParamConsOut width index ty tys classes head tail := by
+    ∃ head tail,
+      classes = head :: tail ∧
+        (ParamClass.ofTy width index ty = .ok head ∧
+          paramClasses width (index + 1) tys = .ok tail) := by
   simp only [paramClasses] at h
   obtain ⟨head, hHead, hAfter⟩ := simExBind_ok h
   obtain ⟨tail, hRest, hPure⟩ := simExBind_ok hAfter
   simp only [pure, Except.pure, Except.ok.injEq] at hPure
   exact ⟨head, tail, hPure.symm, hHead, hRest⟩
 
-/-- Inputs for proving `TargetOk` for a reference parameter. This is data. -/
-private structure RefTargetIn where
-  /-- target machine width -/
-  width : Width
-  /-- entry memory -/
-  mem : Memory
-  /-- whether the reference is exclusive -/
-  exclusive : Bool
-  /-- referenced target type -/
-  target : Ty
-  /-- target value -/
-  val : Val
-  /-- remaining argument words -/
-  words : List Nat
-  /-- parameter index -/
-  index : Nat
-
 /-- Target cell validity for a reference parameter in `targets_ok`. -/
-private theorem targetOk_of_ref {inp : RefTargetIn}
-    (hc : ParamClass.ofTy inp.width inp.index (.ref inp.exclusive inp.target) = .ok .ref)
-    (here :
-      (paramView inp.width inp.mem .ref (.ref inp.exclusive inp.target) inp.val
-            (inp.words.take ParamClass.ref.wordCount)).represents =
-        true) :
-    ∃ span,
-      (paramView inp.width inp.mem .ref (.ref inp.exclusive inp.target) inp.val
-              (inp.words.take ParamClass.ref.wordCount)).span =
-          some span ∧
-        TargetOk inp.width inp.mem ⟨inp.target, .mem span.addr, span.exclusive⟩ span inp.val := by
+private theorem targetOk_of_ref {width : Width} {mem : Memory} {ex : Bool} {target : Ty} :
+    ∀ {val : Val} {words : List Nat} {index : Nat},
+      ParamClass.ofTy width index (.ref ex target) = .ok .ref →
+        (paramView width mem .ref (.ref ex target) val
+              (words.take ParamClass.ref.wordCount)).represents =
+          true →
+        ∃ span,
+          (paramView width mem .ref (.ref ex target) val
+                  (words.take ParamClass.ref.wordCount)).span =
+              some span ∧
+            TargetOk width mem ⟨target, .mem span.addr, span.exclusive⟩ span val := by
+  intro val words index hc here
   simp only [ParamClass.ofTy] at hc
   split at hc
   · cases hc
   · rename_i hnr
-    cases hw : inp.words with
+    cases hw : words with
     | nil => simp [hw, paramView, ParamClass.wordCount] at here
     | cons addr ws =>
       rw [hw] at here
@@ -242,47 +176,31 @@ private theorem targetOk_of_ref {inp : RefTargetIn}
       split at here
       · rename_i bytes henc
         simp only [Bool.and_eq_true, decide_eq_true_eq] at here
-        refine ⟨⟨addr, bytes.length, inp.exclusive⟩, rfl, ?_⟩
         exact
-          ⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
-            (Layout.roundTrip inp.width _ _ _ henc).1, ⟨bytes, henc, here.1⟩, here.2⟩
+          ⟨⟨addr, bytes.length, ex⟩, rfl,
+            ⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
+              (Layout.roundTrip width _ _ _ henc).1, ⟨bytes, henc, here.1⟩, here.2⟩⟩
       · cases here
 
-/-- Inputs for proving `TargetOk` for a slice parameter. This is data. -/
-private structure SliceTargetIn where
-  /-- target machine width -/
-  width : Width
-  /-- entry memory -/
-  mem : Memory
-  /-- whether the slice is exclusive -/
-  exclusive : Bool
-  /-- slice element type -/
-  elem : Ty
-  /-- slice elements -/
-  elems : List Val
-  /-- remaining argument words -/
-  words : List Nat
-  /-- parameter index -/
-  index : Nat
-
 /-- Target cell validity for a slice parameter in `targets_ok`. -/
-private theorem targetOk_of_slice {inp : SliceTargetIn}
-    (hc : ParamClass.ofTy inp.width inp.index (.slice inp.exclusive inp.elem) = .ok .slice)
-    (here :
-      (paramView inp.width inp.mem .slice (.slice inp.exclusive inp.elem) (.agg inp.elems)
-            (inp.words.take ParamClass.slice.wordCount)).represents =
-        true) :
-    ∃ span,
-      (paramView inp.width inp.mem .slice (.slice inp.exclusive inp.elem) (.agg inp.elems)
-              (inp.words.take ParamClass.slice.wordCount)).span =
-          some span ∧
-        TargetOk inp.width inp.mem ⟨.arr inp.elem inp.elems.length, .mem span.addr, span.exclusive⟩
-          span (.agg inp.elems) := by
+private theorem targetOk_of_slice {width : Width} {mem : Memory} {ex : Bool} {elem : Ty} :
+    ∀ {elems : List Val} {words : List Nat} {index : Nat},
+      ParamClass.ofTy width index (.slice ex elem) = .ok .slice →
+        (paramView width mem .slice (.slice ex elem) (.agg elems)
+              (words.take ParamClass.slice.wordCount)).represents =
+          true →
+        ∃ span,
+          (paramView width mem .slice (.slice ex elem) (.agg elems)
+                  (words.take ParamClass.slice.wordCount)).span =
+              some span ∧
+            TargetOk width mem ⟨.arr elem elems.length, .mem span.addr, span.exclusive⟩ span
+              (.agg elems) := by
+  intro elems words index hc here
   simp only [ParamClass.ofTy] at hc
   split at hc
   · cases hc
   · rename_i hnr
-    cases hw : inp.words with
+    cases hw : words with
     | nil => simp [hw, paramView, ParamClass.wordCount] at here
     | cons addr restW =>
       cases restW with
@@ -294,10 +212,10 @@ private theorem targetOk_of_slice {inp : SliceTargetIn}
         · rename_i bytes henc
           simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at here
           obtain ⟨⟨_, hRead⟩, hFit⟩ := here
-          refine ⟨⟨addr, bytes.length, inp.exclusive⟩, rfl, ?_⟩
           exact
-            ⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
-              (Layout.roundTrip inp.width _ _ _ henc).1, ⟨bytes, henc, hRead⟩, hFit⟩
+            ⟨⟨addr, bytes.length, ex⟩, rfl,
+              ⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
+                (Layout.roundTrip width _ _ _ henc).1, ⟨bytes, henc, hRead⟩, hFit⟩⟩
         · cases here
 
 /-- The parameters of a call whose words represent its arguments pass spans at which their targets'
@@ -318,86 +236,61 @@ private theorem targets_ok {width : Width} {mem : Memory} :
     simp [entryCells] at entry
   | ty :: tys, v :: vals, classes, words, index, next, en, cls, rep, entry => by
     obtain ⟨headCls, tailCls, hCons⟩ := paramClasses_cons cls
-    have hClsEq := hCons.eq
+    have hClsEq := hCons.1
     subst hClsEq
+    obtain ⟨hHeadOk, hTailOk⟩ := hCons.2
     simp only [argsView, Bool.and_eq_true] at rep ⊢
     obtain ⟨here, rest⟩ := rep
     cases byRef : ty.isByRef with
     | false =>
-      obtain ⟨later, laterOk, rfl⟩ := entryCells_plain ⟨ty, tys, v, vals, next⟩ byRef entry
-      rw [targetCells_plain ⟨mem, headCls, ty, v, words.take headCls.wordCount⟩ byRef,
-        paramView_span ⟨mem, headCls, ty, v, words.take headCls.wordCount⟩ byRef]
-      exact targets_ok (en := later) hCons.tailOk rest laterOk
+      obtain ⟨later, laterOk, rfl⟩ := entryCells_plain byRef entry
+      rw [targetCells_plain byRef, paramView_span byRef]
+      exact targets_ok (en := later) hTailOk rest laterOk
     | true =>
       cases ty <;> simp only [Ty.isByRef, Bool.false_eq_true] at byRef
       · rename_i ex target
         have hRef : headCls = .ref := by
-          have hc := hCons.headOk
-          simp only [ParamClass.ofTy] at hc
-          split at hc <;> cases hc
+          simp only [ParamClass.ofTy] at hHeadOk
+          split at hHeadOk <;> cases hHeadOk
           rfl
         subst hRef
-        obtain ⟨later, laterOk, rfl⟩ :=
-          entryCells_ref_step ⟨.ref ex target, tys, v, vals, next⟩ rfl entry
-        obtain ⟨span, hSpan, tok⟩ :=
-          targetOk_of_ref (inp := ⟨width, mem, ex, target, v, words, index⟩) hCons.headOk here
+        obtain ⟨later, laterOk, rfl⟩ := entryCells_ref_step entry
+        obtain ⟨span, hSpan, tok⟩ := targetOk_of_ref hHeadOk here
         rw [hSpan]
-        exact ⟨tok, targets_ok hCons.tailOk rest laterOk⟩
+        exact ⟨tok, targets_ok hTailOk rest laterOk⟩
       · rename_i ex elem
         have hSl : headCls = .slice := by
-          have hc := hCons.headOk
-          simp only [ParamClass.ofTy] at hc
-          split at hc <;> cases hc
+          simp only [ParamClass.ofTy] at hHeadOk
+          split at hHeadOk <;> cases hHeadOk
           rfl
         subst hSl
-        obtain ⟨elems, later, hOut⟩ :=
-          entryCells_slice_step ⟨.slice ex elem, tys, v, vals, next⟩ rfl entry
-        have hValEq := hOut.valEq
-        have hCellsEq := hOut.cellsEq
-        dsimp only at hValEq
-        subst hValEq hCellsEq
-        obtain ⟨span, hSpan, tok⟩ :=
-          targetOk_of_slice (inp := ⟨width, mem, ex, elem, elems, words, index⟩) hCons.headOk here
+        obtain ⟨elems, later, hSlOut⟩ := entryCells_slice_step entry
+        obtain ⟨hValEq, hLaterOk⟩ := hSlOut.1
+        subst hValEq
+        rw [hSlOut.2]
+        obtain ⟨span, hSpan, tok⟩ := targetOk_of_slice hHeadOk here
         rw [hSpan]
-        exact ⟨tok, targets_ok hCons.tailOk rest hOut.laterOk⟩
+        exact ⟨tok, targets_ok hTailOk rest hLaterOk⟩
 
-/-- Witness for one indexed entry of `TargetsOk`. This is proof-only evidence. -/
-private structure TargetAtIdx (width : Width) (mem : Memory) (spans : List Span) (vals : List Val)
-    (idx : Nat) (cell : Cell) (span : Span) (val : Val) : Prop where
-  /-- span at index `idx` -/
-  spanAt : spans[idx]? = some span
-  /-- value at index `idx` -/
-  valAt : vals[idx]? = some val
-  /-- target validity for the entry -/
-  ok : TargetOk width mem cell span val
-
-/-- Indexed view of `TargetsOk`. This is proof-only evidence. -/
-private structure TargetsOkView (width : Width) (mem : Memory) (cells : List Cell)
-    (spans : List Span) (vals : List Val) : Prop where
-  /-- cells and values have the same length -/
-  cellsLen : cells.length = vals.length
-  /-- spans and values have the same length -/
-  spansLen : spans.length = vals.length
-  /-- every cell index has a matching valid span and value -/
-  atIdx :
-    ∀ idx cell,
-      cells[idx]? = some cell → ∃ span val, TargetAtIdx width mem spans vals idx cell span val
-
-/-- `TargetsOk` at each position of its lists, which have one length. -/
-private theorem TargetsOk.view {width : Width} {mem : Memory} :
+/-- `TargetsOk` relates list lengths and provides a matching span and value for every cell. -/
+private theorem targetsOk_view {width : Width} {mem : Memory} :
     ∀ {cs : List Cell} {ss : List Span} {vs : List Val},
-      TargetsOk width mem cs ss vs → TargetsOkView width mem cs ss vs
+      TargetsOk width mem cs ss vs →
+        cs.length = vs.length ∧
+          ss.length = vs.length ∧
+          ∀ (idx : Nat) (cell : Cell),
+            cs[idx]? = some cell →
+              ∃ span val,
+                (ss[idx]? = some span ∧ vs[idx]? = some val) ∧ TargetOk width mem cell span val
   | [], [], [], _ => ⟨rfl, rfl, fun _ _ h => by simp at h⟩
   | c :: cs, s :: ss, v :: vs, ⟨here, rest⟩ => by
-    have sub := TargetsOk.view rest
-    refine ⟨congrArg (· + 1) sub.cellsLen, congrArg (· + 1) sub.spansLen, fun idx cell h => ?_⟩
+    obtain ⟨hCLen, hSLen, hAt⟩ := targetsOk_view rest
+    refine ⟨congrArg (· + 1) hCLen, congrArg (· + 1) hSLen, fun idx cell h => ?_⟩
     cases idx with
     | zero =>
       cases h
-      exact ⟨s, v, ⟨rfl, rfl, here⟩⟩
-    | succ idx =>
-      obtain ⟨span, val, hAt⟩ := sub.atIdx idx cell h
-      exact ⟨span, val, hAt.spanAt, hAt.valAt, hAt.ok⟩
+      exact ⟨s, v, ⟨rfl, rfl⟩, here⟩
+    | succ idx => exact hAt idx cell h
   | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => h.elim
 
 /-- A target's cell spans exactly the span its parameter passes. -/
@@ -405,49 +298,25 @@ private theorem TargetOk.span {width : Width} {mem : Memory} {cell : Cell} {span
     (h : TargetOk width mem cell span val) : cell.span width = some span := by
   simp only [Cell.span, h.place, h.writable, ← h.len]
 
-/-- Query for pairwise disjointness of two spans in an `exclusiveApart` list. This is data. -/
-private structure ApartQuery where
-  /-- span list -/
-  spans : List Span
-  /-- first index -/
-  idx1 : Nat
-  /-- second index -/
-  idx2 : Nat
-  /-- first span -/
-  span1 : Span
-  /-- second span -/
-  span2 : Span
-
-/-- Proof obligations for `exclusiveApart_get`. This is proof-only evidence. -/
-private structure ApartQueryOk (query : ApartQuery) : Prop where
-  /-- list satisfies `exclusiveApart` -/
-  apart : exclusiveApart query.spans = true
-  /-- indices are distinct -/
-  ne : query.idx1 ≠ query.idx2
-  /-- first span is at `idx1` -/
-  at1 : query.spans[query.idx1]? = some query.span1
-  /-- second span is at `idx2` -/
-  at2 : query.spans[query.idx2]? = some query.span2
-  /-- at least one span is exclusive -/
-  either : (query.span1.exclusive || query.span2.exclusive) = true
-
 /-- Two spans of a list whose exclusive spans are apart are apart when either is exclusive. -/
-private theorem exclusiveApart_get (query : ApartQuery) (ok : ApartQueryOk query) :
-    query.span1.disjoint query.span2 = true := by
-  have apart := ok.apart
+private theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = true) :
+    ∀ {idx1 idx2 : Nat} {span1 span2 : Span},
+      idx1 ≠ idx2 →
+        spans[idx1]? = some span1 →
+        spans[idx2]? = some span2 →
+        (span1.exclusive || span2.exclusive) = true → span1.disjoint span2 = true := by
+  intro idx1 idx2 span1 span2 ne at1 at2 either
   simp only [exclusiveApart, List.all_eq_true, List.mem_range] at apart
   have hPair :=
-    apart query.idx1 (List.getElem?_eq_some_iff.1 ok.at1).1 query.idx2
-      (List.getElem?_eq_some_iff.1 ok.at2).1
-  simp only [List.getD_eq_getElem?_getD, ok.at1, ok.at2, Bool.or_eq_true] at hPair
+    apart idx1 (List.getElem?_eq_some_iff.1 at1).1 idx2 (List.getElem?_eq_some_iff.1 at2).1
+  simp only [List.getD_eq_getElem?_getD, at1, at2, Bool.or_eq_true] at hPair
   rcases hPair with h | h
-  · cases hx : query.span1.exclusive <;> cases hy : query.span2.exclusive
-    · have either := ok.either
-      simp only [hx, hy, Bool.false_or, Bool.false_eq_true] at either
+  · cases hx : span1.exclusive <;> cases hy : span2.exclusive
+    · simp only [hx, hy, Bool.false_or, Bool.false_eq_true] at either
     all_goals
       simp only [Option.getD_some, hx, hy, Bool.not_true, Bool.false_and, Bool.and_false,
         Bool.false_eq_true, or_false, beq_iff_eq] at h
-      exact absurd h ok.ne
+      exact absurd h ne
   · exact h
 
 /-- The bytes of a target's span may be read, and written when the span is exclusive. -/
@@ -456,8 +325,7 @@ private theorem TargetOk.access {width : Width} {mem : Memory} {cell : Cell} {sp
     mem.readable span.addr span.len = true ∧
       (span.exclusive = true → mem.writable span.addr span.len = true) := by
   obtain ⟨bytes, enc, held⟩ := h.holds
-  have hLen := h.len
-  rw [hLen, ← (Layout.roundTrip width _ _ _ enc).1]
+  rw [h.len, ← (Layout.roundTrip width _ _ _ enc).1]
   simp only [holdsBytes, Bool.and_eq_true] at held
   cases hx : span.exclusive <;> simp only [hx, ↓reduceIte] at held
   · exact ⟨held.2, fun he => by cases he⟩
@@ -603,49 +471,17 @@ public theorem Ok.parts (ok : e.Ok) :
     grind
   simpa [hs] using hHid
 
-/-- Entry argument words represent the passed values. -/
-private theorem Ok.argsRep (ok : e.Ok) : e.args.represents = true := by
-  have h := ok.represents
-  simp only [view, callView, Bool.and_eq_true] at h
-  dsimp only [args]
-  grind
-
 /-- Entry view spans equal the argument spans followed by the optional hidden span. -/
 public theorem Ok.spansEq (ok : e.Ok) :
-    e.view.spans = e.args.spans ++ (hiddenSpan e.conv e.words).toList := by
-  have h := ok.represents
-  simp only [view, callView] at h ⊢
-  rfl
-
-/-- Any hidden return span at entry is writable and ends within the address space. -/
-private theorem Ok.hiddenOk (ok : e.Ok) :
-    ∀ span,
-      hiddenSpan e.conv e.words = some span →
-        e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits := by
-  have h := ok.represents
-  simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h
-  intro span hs
-  have hHid :
-    match hiddenSpan e.conv e.words with
-    | none => True
-    | some span =>
-      e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits := by
-    grind
-  simpa [hs] using hHid
-
-/-- All exclusive spans at entry lie apart. -/
-private theorem Ok.apart (ok : e.Ok) :
-    exclusiveApart (e.args.spans ++ (hiddenSpan e.conv e.words).toList) = true := by
-  have h := ok.represents
-  simp only [view, callView, Bool.and_eq_true] at h
-  exact h.2
+    e.view.spans = e.args.spans ++ (hiddenSpan e.conv e.words).toList :=
+  ok.parts.2.2.2.2
 
 /-- The targets of the call's references and slices hold their values, as `TargetsOk` says. -/
 public theorem Ok.targets (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     TargetsOk width e.mem (targetCells e.fn.sig.params e.vals e.args.spans) e.args.spans
       en.targets :=
-  targets_ok (ofSig_parts ok.conv).1 ok.argsRep hen
+  targets_ok (ofSig_parts ok.conv).1 ok.parts.2.1 hen
 
 /-- The hidden result buffer of a call that has one is the span of the run's hidden address,
 the first argument word. -/
@@ -687,16 +523,15 @@ private theorem Ok.baseTargetAt (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) {idx : Nat} {cell : Cell}
     (hc : (cellsOf e.run e.scope)[idx]? = some cell) :
     ∃ span val, EntryTargetAt e en idx cell span val := by
-  have tv := (ok.targets hen).view
+  obtain ⟨hCLen, _, hAt⟩ := targetsOk_view (ok.targets hen)
   rw [cellsOf_scope] at hc
   have hi : idx < (targetCells e.fn.sig.params e.vals e.args.spans).length := by
     simpa using (List.getElem?_eq_some_iff.1 hc).1
   rw [List.getElem?_reverse hi] at hc
-  obtain ⟨span, val, hAt⟩ := tv.atIdx _ cell hc
-  refine ⟨span, val, ⟨hi, hAt.spanAt, ?_, hAt.ok⟩⟩
-  have hLen := tv.cellsLen
-  rw [List.getElem?_reverse (by omega), ← hLen]
-  exact hAt.valAt
+  obtain ⟨span, val, hAt⟩ := hAt _ cell hc
+  refine ⟨span, val, ⟨hi, hAt.1.1, ?_, hAt.2⟩⟩
+  rw [List.getElem?_reverse (by omega), ← hCLen]
+  exact hAt.1.2
 
 /-- Any byte in a readable caller range is not in the free stack. -/
 private theorem Ok.baseNotFree (ok : e.Ok) {addr len byteAddr : Nat}
@@ -722,24 +557,21 @@ private theorem Ok.baseSpansOk (ok : e.Ok) {en : EntryCells}
     rw [← ta.tok.writable]
     exact hw
   refine ⟨access_cons.2 (ta.tok.access.2 hWr), fun a ha => .inr ⟨sp, ?_, hWr, ha⟩⟩
-  have spansEq := ok.spansEq
-  simp only [run, spansEq, List.mem_append, List.mem_of_getElem? ta.spanAt, true_or]
+  simp only [run, ok.spansEq, List.mem_append, List.mem_of_getElem? ta.spanAt, true_or]
 
 /-- The hidden result buffer at entry satisfies `HiddenOk`. -/
 private theorem Ok.baseHiddenOk (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) : HiddenOk e.run e.scope e.start.mem := by
-  have hiddenOk := ok.hiddenOk
-  have apart := ok.apart
-  have spansEq := ok.spansEq
+  have parts := ok.parts
   intro bytes h
   obtain ⟨_, _, hs⟩ := ok.hiddenSpan h
-  obtain ⟨writable, fits⟩ := hiddenOk _ hs
+  obtain ⟨writable, fits⟩ := parts.2.2.1 _ hs
   refine ⟨fits, access_cons.2 writable, fun a lo hi => ?_, fun cell hc span' hs' => ?_⟩
   · refine
       ⟨ok.baseNotFree (Memory.readable_of_writable writable) lo hi, ⟨e.run.hidden, bytes, true⟩, ?_,
         rfl, by simp [Span.contains, lo, hi]⟩
     show _ ∈ e.view.spans
-    rw [spansEq, hs]
+    rw [ok.spansEq, hs]
     simp
   · obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.1 hc
     obtain ⟨sp, val, ta⟩ := ok.baseTargetAt hen hidx
@@ -750,15 +582,11 @@ private theorem Ok.baseHiddenOk (ok : e.Ok) {en : EntryCells}
       (List.getElem?_append_left (l₂ := (Lower.hiddenSpan e.conv e.words).toList) hSpanLt).trans
         ta.spanAt
     exact
-      exclusiveApart_get
-        ⟨e.args.spans ++ (Lower.hiddenSpan e.conv e.words).toList,
-          (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - idx, e.args.spans.length,
-          span', ⟨e.run.hidden, bytes, true⟩⟩
-        ⟨apart,
-          show
-            (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - idx ≠ e.args.spans.length
-            by omega,
-          app, by simp [hs], by simp⟩
+      exclusiveApart_get parts.2.2.2.1
+        (show
+          (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - idx ≠ e.args.spans.length
+          by omega)
+        app (by simp [hs]) (by simp)
 
 /-- Two distinct target cells at entry are apart whenever either is exclusive. -/
 private theorem Ok.baseApart (ok : e.Ok) {en : EntryCells}
@@ -769,7 +597,6 @@ private theorem Ok.baseApart (ok : e.Ok) {en : EntryCells}
           ((cellsOf e.run e.scope)[i]?.bind (Cell.span width)) = some s →
             ((cellsOf e.run e.scope)[j]?.bind (Cell.span width)) = some t →
             (s.exclusive || t.exclusive) = true → s.disjoint t = true := by
-  have apart := ok.apart
   intro i j ne s t hs ht either
   obtain ⟨c, hc, cs'⟩ := Option.bind_eq_some_iff.1 hs
   obtain ⟨d, hd, ds⟩ := Option.bind_eq_some_iff.1 ht
@@ -790,23 +617,19 @@ private theorem Ok.baseApart (ok : e.Ok) {en : EntryCells}
   have hA := ta.ltLen
   have hB := tb.ltLen
   exact
-    exclusiveApart_get
-      ⟨e.args.spans ++ (Lower.hiddenSpan e.conv e.words).toList,
-        (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - i,
-        (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - j, s, t⟩
-      ⟨apart,
-        show
-          (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - i ≠
-            (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - j
-          by omega,
-        appA, appB, either⟩
+    exclusiveApart_get ok.parts.2.2.2.1
+      (show
+        (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - i ≠
+          (targetCells e.fn.sig.params e.vals e.args.spans).length - 1 - j
+        by omega)
+      appA appB either
 
 /-- At entry, with only the targets' cells in scope, `Inv` holds. -/
 private theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     Inv e.run e.scope { nextSlot := e.hiddenCount }
       { cells := en.targets.reverse, world := e.world, steps := 0 } e.start := by
-  have tv := (ok.targets hen).view
+  have hCLen := (targetsOk_view (ok.targets hen)).1
   have noSlots : (cellsOf e.run e.scope).flatMap Cell.slots = [] :=
     List.flatMap_eq_nil_iff.2 fun cell hc => by
       obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.1 hc
@@ -823,7 +646,7 @@ private theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
             simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
             exact ok.baseNotFree ta.tok.access.1 ha.1 ha.2 },
       cells :=
-        ⟨by simp [cellsOf_scope, tv.cellsLen], fun idx cell v hc hv => by
+        ⟨by simp [cellsOf_scope, hCLen], fun idx cell v hc hv => by
           obtain ⟨_, _, ta⟩ := ok.baseTargetAt hen hc
           rw [ta.valAt] at hv
           cases hv
@@ -855,7 +678,7 @@ private theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
       refsDown :=
         pointsDown_iff.2 fun idx v hv => by
           have hIdx : idx < (cellsOf e.run e.scope).length := by
-            simpa [cellsOf_scope, tv.cellsLen] using (List.getElem?_eq_some_iff.1 hv).1
+            simpa [cellsOf_scope, hCLen] using (List.getElem?_eq_some_iff.1 hv).1
           obtain ⟨_, val, ta⟩ := ok.baseTargetAt hen (List.getElem?_eq_getElem hIdx)
           have hEq : v = val := Option.some.inj (hv.symm.trans ta.valAt)
           rw [hEq]
@@ -939,102 +762,66 @@ private structure Bound {width : Width} (e : Entry width) (cur : ParamsCursor wi
       cur.slot + wordCount ≤ n →
         n < cur.alloc.nextSlot → fstNext.frame.slots n = cur.fst.frame.slots n
 
-/-- Transition step advancing a `ParamsCursor` by one bound parameter. This is data. -/
-private structure ParamAdvance (width : Width) where
-  /-- head parameter type -/
-  ty : Ty
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- head ABI class -/
-  cls : ParamClass
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- head Core argument value -/
-  argVal : Val
-  /-- bound Core parameter value -/
-  paramVal : Val
-  /-- remaining Core argument values -/
-  vals : List Val
-  /-- post-parameter allocator -/
-  nextAlloc : Alloc
-  /-- post-parameter Flat state -/
-  fstNext : Flat.State width.bits
-  /-- bound variable -/
-  var : Var
-  /-- target cells consumed by this parameter -/
-  preTargets : List Cell
-
-/-- Proof obligations for `ParamsAt.next`. This is proof-only evidence. -/
-private structure ParamAdvanceOk {width : Width} (e : Entry width) (cur : ParamsCursor width)
-    (adv : ParamAdvance width) : Prop where
-  /-- cursor types start with `adv.ty` -/
-  tysEq : cur.tys = adv.ty :: adv.tys
-  /-- cursor classes start with `adv.cls` -/
-  classesEq : cur.classes = adv.cls :: adv.classes
-  /-- cursor values start with `adv.argVal` -/
-  valsEq : cur.vals = adv.argVal :: adv.vals
-  /-- parameter binding evidence -/
-  bound : Bound e cur adv.cls.wordCount adv.nextAlloc adv.fstNext adv.var adv.paramVal
-  /-- word list is long enough for `adv.cls` -/
-  wcLe : adv.cls.wordCount ≤ cur.words.length
-  /-- allocator nextSlot did not shrink -/
-  grows : cur.alloc.nextSlot ≤ adv.nextAlloc.nextSlot
-  /-- target cells shift by `adv.preTargets` -/
-  shift :
-    ∀ spans,
-      targetCells (adv.ty :: adv.tys) (adv.argVal :: adv.vals)
-          ((paramView width e.mem adv.cls adv.ty adv.argVal
-                (cur.words.take adv.cls.wordCount)).span.toList ++
-            spans) =
-        adv.preTargets ++ targetCells adv.tys adv.vals spans
-
 /-- Binding a parameter moves `ParamsAt` to the parameters after it. -/
 private theorem ParamsAt.next {width : Width} {e : Entry width} {cur : ParamsCursor width}
-    {adv : ParamAdvance width} (at_ : ParamsAt e cur) (ok : ParamAdvanceOk e cur adv) :
-    ParamsAt e
-      { tys := adv.tys, classes := adv.classes, vals := adv.vals,
-        words := cur.words.drop adv.cls.wordCount, slot := cur.slot + adv.cls.wordCount,
-        nextLevel := cur.nextLevel + adv.preTargets.length, alloc := adv.nextAlloc,
-        scope := cur.scope.push adv.var, st := cur.st.push adv.paramVal, fst := adv.fstNext } := by
+    (at_ : ParamsAt e cur) :
+    ∀ {ty : Ty} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass}
+      {argVal paramVal : Val} {vals : List Val} {nextAlloc : Alloc}
+      {fstNext : Flat.State width.bits} {var : Var} {preTargets : List Cell},
+      cur.tys = ty :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = argVal :: vals →
+        Bound e cur cls.wordCount nextAlloc fstNext var paramVal →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.nextSlot ≤ nextAlloc.nextSlot →
+        (∀ spans,
+          targetCells (ty :: tys) (argVal :: vals)
+              ((paramView width e.mem cls ty argVal (cur.words.take cls.wordCount)).span.toList ++
+                spans) =
+            preTargets ++ targetCells tys vals spans) →
+        ParamsAt e
+          { tys, classes, vals, words := cur.words.drop cls.wordCount,
+            slot := cur.slot + cls.wordCount, nextLevel := cur.nextLevel + preTargets.length,
+            alloc := nextAlloc, scope := cur.scope.push var, st := cur.st.push paramVal,
+            fst := fstNext } := by
+  intro ty tys cls classes argVal paramVal vals nextAlloc fstNext var preTargets tysEq classesEq
+    valsEq bound wcLe grows shift
   have inv := at_.inv
   obtain ⟨index, cls'⟩ := at_.classOk
-  rw [ok.tysEq, ok.classesEq] at cls'
+  rw [tysEq, classesEq] at cls'
   obtain ⟨_, _, hCons⟩ := paramClasses_cons cls'
-  obtain ⟨rfl, rfl⟩ := List.cons.inj hCons.eq
+  obtain ⟨rfl, rfl⟩ := List.cons.inj hCons.1
   have rep := at_.represents
   have targets := at_.targets
-  rw [ok.tysEq, ok.classesEq, ok.valsEq] at rep targets
+  rw [tysEq, classesEq, valsEq] at rep targets
   simp only [argsView, Bool.and_eq_true] at rep targets
-  have down : Borrow.NoAlias.pointsDown (cur.st.push adv.paramVal) = true :=
+  have down : Borrow.NoAlias.pointsDown (cur.st.push paramVal) = true :=
     pointsDown_iff.2 fun i w h => by
       have hdown := pointsDown_iff.1 inv.refsDown
       cases i with
       | zero =>
         simp only [State.push, List.getElem?_cons_zero, Option.some.injEq] at h
         rw [← h]
-        exact ok.bound.below
+        exact bound.below
       | succ
         i =>
         simp only [State.push, List.length_cons, List.getElem?_cons_succ, Nat.add_sub_cancel] at h ⊢
         rw [Nat.add_comm i 1, ← Nat.sub_sub]
         exact hdown i w h
   refine
-    ⟨ok.bound.inv.push ok.bound.home ok.bound.holds down, ⟨_, hCons.tailOk⟩, rep.2, fun j h => ?_,
-      fun w h => at_.small w (List.mem_of_mem_drop h), by
+    ⟨bound.inv.push bound.home bound.holds down, ⟨_, hCons.2.2⟩, rep.2, fun j h => ?_, fun w h =>
+      at_.small w (List.mem_of_mem_drop h), by
       have := at_.below
-      have := ok.grows
-      have := ok.wcLe
       simp only [List.length_drop]
       omega, fun k c h => ?_⟩
   · simp only [List.length_drop] at h
     have := at_.below
-    have := ok.wcLe
-    rw [Nat.add_assoc, ok.bound.slots _ (by omega) (by omega), at_.held _ (by omega),
+    rw [Nat.add_assoc, bound.slots _ (by omega) (by omega), at_.held _ (by omega),
       List.getElem_drop]
   · have whole :=
-      targets (adv.preTargets.length + k) c
+      targets (preTargets.length + k) c
         (by
-          rw [ok.shift, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+          rw [shift, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
           exact h)
     rw [cellsOf_push, Nat.add_assoc,
       cellAt_cons _
@@ -1047,83 +834,18 @@ private theorem ParamsAt.next {width : Width} {e : Entry width} {cur : ParamsCur
             | cases whole)]
     exact whole
 
-/-- Context for `FreshHome.ofSlots`. This is data. -/
-private structure SlotHomeCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- current allocator state -/
-  alloc : Alloc
-  /-- starting slot index -/
-  slot : Nat
-  /-- number of slots occupied by the parameter -/
-  wordCount : Nat
-  /-- variable being bound -/
-  var : Var
-
 /-- A parameter kept in its own slots, which are the slots from its first word's, has a new
 home and allocates nothing. -/
-private theorem FreshHome.ofSlots {width : Width} {ctx : SlotHomeCtx width}
-    (fits : ctx.alloc.dataMax ≤ ctx.run.dataBytes)
-    (slots :
-      ∀ n ∈ (varCell width ctx.run.dataAddr ctx.var).slots,
-        ctx.slot ≤ n ∧ n < ctx.slot + ctx.wordCount)
-    (notFrame : ∀ off, ctx.var.home ≠ .frame off) :
-    FreshHome ctx.run { ctx.alloc with nextSlot := ctx.slot }
-      { ctx.alloc with nextSlot := ctx.slot + ctx.wordCount } ctx.var :=
+private theorem FreshHome.ofSlots {width : Width} {run : Run width} {alloc : Alloc}
+    {slot wordCount : Nat} {var : Var} :
+    alloc.dataMax ≤ run.dataBytes →
+      (∀ n ∈ (varCell width run.dataAddr var).slots, slot ≤ n ∧ n < slot + wordCount) →
+      (∀ off, var.home ≠ .frame off) →
+      FreshHome run { alloc with nextSlot := slot } { alloc with nextSlot := slot + wordCount }
+        var :=
+  fun fits slots notFrame =>
   ⟨⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩, fits, slots,
     fun off h => absurd h (notFrame off)⟩
-
-/-- Lowered pieces of a single-word parameter stored into the data block. This is data. -/
-private structure FrameParamSpec where
-  /-- parameter type -/
-  ty : Ty
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- byte count passed in the word -/
-  byteCount : Nat
-  /-- remaining parameter classes -/
-  classes : List ParamClass
-  /-- argument value -/
-  val : Val
-  /-- remaining argument values -/
-  vals : List Val
-  /-- frame offset allocated for the parameter -/
-  off : Nat
-  /-- allocator after `allocData` -/
-  allocDataOut : Alloc
-  /-- allocator after `wordToBytes` -/
-  allocStoreOut : Alloc
-  /-- statement storing the word's bytes -/
-  storeStmt : Flat.Stmt
-
-/-- Proof obligations for `ParamsAt.frame`. This is proof-only evidence. -/
-private structure FrameParamReady {width : Width} (e : Entry width) (cur : ParamsCursor width)
-    (spec : FrameParamSpec) : Prop where
-  /-- cursor types match -/
-  tysEq : cur.tys = spec.ty :: spec.tys
-  /-- cursor classes match -/
-  classesEq : cur.classes = .word spec.byteCount :: spec.classes
-  /-- cursor values match -/
-  valsEq : cur.vals = spec.val :: spec.vals
-  /-- byte count equals type size -/
-  sized : spec.byteCount = spec.ty.size width
-  /-- type fits in a machine word -/
-  small : spec.ty.size width ≤ width.bytes
-  /-- type holds no reference -/
-  noRef : Ty.holdsRef spec.ty = false
-  /-- type is passed by value -/
-  byRef : spec.ty.isByRef = false
-  /-- type is not `Unit` -/
-  notUnit : spec.ty ≠ .unit
-  /-- frame allocation succeeds -/
-  allocOk : allocData width spec.ty cur.alloc = .ok (spec.off, spec.allocDataOut)
-  /-- byte store lowers -/
-  writeOk :
-    wordToBytes width.bytes spec.byteCount (.slot cur.slot) spec.allocDataOut.nextSlot 0
-        { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 } =
-      .ok (spec.storeStmt, spec.allocStoreOut)
-  /-- data block fits post-store allocation -/
-  fits : spec.allocStoreOut.dataMax ≤ e.flatFn.dataBytes
 
 /-- Outcome of allocating and storing a parameter into the data block. This is proof-only
 evidence. -/
@@ -1147,55 +869,6 @@ private structure FrameStoreOut {width : Width} (e : Entry width) (cur : ParamsC
   /-- slot counter grew to `nextAlloc.nextSlot` -/
   slotsLe : cur.alloc.nextSlot ≤ nextAlloc.nextSlot
 
-/-- Inputs for storing a decoded word parameter into its frame home. This is data. -/
-private structure FrameStoreWord (width : Width) where
-  /-- function entry context -/
-  entry : Entry width
-  /-- current parameter cursor -/
-  cur : ParamsCursor width
-  /-- lowered frame parameter specification -/
-  spec : FrameParamSpec
-  /-- argument word value -/
-  wordVal : Nat
-  /-- encoded bytes of the value -/
-  bytes : List UInt8
-
-/-- Proof obligations for `ParamsAt.frame_store`. This is proof-only evidence. -/
-private structure FrameStoreIn {width : Width} (w : FrameStoreWord width) : Prop where
-  /-- `ParamsAt` holds at `w.cur` -/
-  at_ : ParamsAt w.entry w.cur
-  /-- frame parameter lowering obligations -/
-  ready : FrameParamReady w.entry w.cur w.spec
-  /-- `w.bytes` encodes `w.spec.val` -/
-  enc : w.spec.ty.encode width w.spec.val = some w.bytes
-  /-- low bits of `w.wordVal` match `bytesToNat w.bytes` -/
-  rep : w.wordVal % 2 ^ (8 * w.bytes.length) = Layout.bytesToNat w.bytes
-  /-- parameter slot holds `w.wordVal` -/
-  word : w.cur.fst.frame.slots w.cur.slot = BitVec.ofNat width.bits w.wordVal
-  /-- `w.wordVal` fits in a machine word -/
-  wSmall : w.wordVal < 2 ^ width.bits
-  /-- parameter slot is below `w.cur.alloc.nextSlot` -/
-  slotBelow : w.cur.slot < w.cur.alloc.nextSlot
-
-/-- Preconditions for writing a single-word parameter into its allocated frame home. This is
-proof-only evidence. -/
-private structure FrameStoreWriteIn {width : Width} (w : FrameStoreWord width)
-    (fstQ : Flat.State width.bits) : Prop where
-  /-- parameter store inputs -/
-  storeIn : FrameStoreIn w
-  /-- `wordToBytes` lowering equation -/
-  writeSized :
-    wordToBytes width.bytes (w.spec.ty.size width) (.slot w.cur.slot) w.spec.allocDataOut.nextSlot 0
-        { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 } =
-      .ok (w.spec.storeStmt, w.spec.allocStoreOut)
-  /-- `fstQ` only touched fresh slots -/
-  freshQ : OnlyFresh w.cur.alloc w.cur.fst fstQ
-  /-- destination is ready to store `w.spec.ty` -/
-  storeReady :
-    StoreReady w.entry.run w.cur.scope
-      { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 } w.cur.st fstQ
-      w.spec.ty (.mem w.spec.allocDataOut.nextSlot 0)
-
 /-- Post-write outcome of storing a parameter into its frame home. This is proof-only evidence. -/
 private structure FrameStoreWriteOut {width : Width} (entry : Entry width)
     (cur : ParamsCursor width) (allocDataOut : Alloc) (ty : Ty) (val : Val) (code : Flat.Stmt)
@@ -1213,140 +886,174 @@ private structure FrameStoreWriteOut {width : Width} (entry : Entry width)
       destCell fst' ty (.mem allocDataOut.nextSlot 0) = some cell →
         Holds width (homeIn entry.run cur.scope) fst' cell val
 
-/-- Running `wordToBytes` into an allocated frame home establishes `FrameStoreWriteOut`. -/
-private theorem ParamsAt.frame_store_write {width : Width} {w : FrameStoreWord width}
-    {fstQ : Flat.State width.bits} (wr : FrameStoreWriteIn w fstQ) :
-    ∃ fst',
-      FrameStoreWriteOut w.entry w.cur w.spec.allocDataOut w.spec.ty w.spec.val w.spec.storeStmt
-        fstQ fst' := by
-  have inp := wr.storeIn
-  have len := (Layout.roundTrip width _ _ _ inp.enc).1
-  have g0 :=
-    grows_allocData width w.spec.ty w.cur.alloc w.spec.off w.spec.allocDataOut inp.ready.allocOk
+/-- Running `wordToBytes` into an allocated frame home stores a single-word parameter's bytes. -/
+private theorem ParamsAt.frame_store_write {width : Width} {e : Entry width}
+    {cur : ParamsCursor width} {ty : Ty} {val : Val} :
+    ∀ {off wordVal : Nat} {allocDataOut allocStoreOut : Alloc} {storeStmt : Flat.Stmt}
+      {bytes : List UInt8} {fstQ : Flat.State width.bits},
+      ty.size width ≤ width.bytes →
+        Ty.holdsRef ty = false →
+        allocData width ty cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes width.bytes (ty.size width) (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (storeStmt, allocStoreOut) →
+        ty.encode width val = some bytes →
+        wordVal % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes →
+        cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits wordVal →
+        wordVal < 2 ^ width.bits →
+        cur.slot < cur.alloc.nextSlot →
+        OnlyFresh cur.alloc cur.fst fstQ →
+        StoreReady e.run cur.scope { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }
+          cur.st fstQ ty (.mem allocDataOut.nextSlot 0) →
+        ∃ fst', FrameStoreWriteOut e cur allocDataOut ty val storeStmt fstQ fst' := by
+  intro off wordVal allocDataOut allocStoreOut storeStmt bytes fstQ small noRef allocOk writeSized
+    enc rep word wSmall slotBelow freshQ storeReady
+  have len := (Layout.roundTrip width _ _ _ enc).1
+  have g0 := grows_allocData width ty cur.alloc off allocDataOut allocOk
   have wb : width.bits / 8 = width.bytes := by
     rcases width.valid with h | h <;> simp [Width.bytes, h]
   obtain ⟨fst', reach, fresh⟩ :=
     wordToBytes_reaches
-      ⟨w.entry.flat, { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 },
-        w.spec.allocStoreOut, w.spec.ty.size width, w.spec.allocDataOut.nextSlot, 0,
-        .slot w.cur.slot, w.spec.storeStmt, fstQ⟩
-      (by simpa [wb] using wr.writeSized)
-      { bits := width.valid, small := inp.ready.small, dstBelow := by simp,
+      ⟨e.flat, { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }, allocStoreOut,
+        ty.size width, allocDataOut.nextSlot, 0, .slot cur.slot, storeStmt, fstQ⟩
+      (by simpa [wb] using writeSized)
+      { bits := width.valid, small, dstBelow := by simp,
         wordBelow := fun n h => by
           cases h
-          have hSlots : w.cur.alloc.nextSlot ≤ w.spec.allocDataOut.nextSlot := g0.slots
-          have hBelow : w.cur.slot < w.cur.alloc.nextSlot := inp.slotBelow
-          show w.cur.slot < w.spec.allocDataOut.nextSlot + 1
+          have hSlots : cur.alloc.nextSlot ≤ allocDataOut.nextSlot := g0.slots
+          show cur.slot < allocDataOut.nextSlot + 1
           omega
         fits := by
-          rcases Nat.eq_zero_or_pos (w.spec.ty.size width) with zero | pos
-          · have := (fstQ.frame.slots w.spec.allocDataOut.nextSlot).isLt
+          rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+          · have := (fstQ.frame.slots allocDataOut.nextSlot).isLt
             simp [zero]
             omega
-          · exact (DestOk.room wr.storeReady pos).1
+          · exact (DestOk.room storeReady pos).1
         writable := by
-          rcases Nat.eq_zero_or_pos (w.spec.ty.size width) with zero | pos
+          rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
           · simp [zero, Memory.writable]
-          · exact (DestOk.room wr.storeReady pos).2 }
-  rw [show (Flat.Operand.slot w.cur.slot).eval fstQ.frame = BitVec.ofNat width.bits w.wordVal by
-      simp [wr.freshQ.slots w.cur.slot inp.slotBelow, inp.word],
-    BitVec.toNat_ofNat, Nat.mod_eq_of_lt inp.wSmall, ← len, ←
-    natBytes_bytesToNat (Memory.natBytes w.wordVal w.bytes.length), Layout.bytesToNat_natBytes,
+          · exact (DestOk.room storeReady pos).2 }
+  rw [show (Flat.Operand.slot cur.slot).eval fstQ.frame = BitVec.ofNat width.bits wordVal by
+      simp [freshQ.slots cur.slot slotBelow, word],
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, ← len, ←
+    natBytes_bytesToNat (Memory.natBytes wordVal bytes.length), Layout.bytesToNat_natBytes,
     Memory.natBytes_length,
-    show (256 : Nat) ^ w.bytes.length = 2 ^ (8 * w.bytes.length) by rw [Nat.pow_mul], inp.rep,
+    show (256 : Nat) ^ bytes.length = 2 ^ (8 * bytes.length) by rw [Nat.pow_mul], rep,
     natBytes_bytesToNat] at fresh
   obtain ⟨-, invS, holdsS⟩ :=
-    stored_fresh wr.storeReady
-      ⟨w.bytes, by simpa [Ty.encodeIn_eq width _ _ inp.ready.noRef] using inp.enc, by
+    stored_fresh storeReady
+      ⟨bytes, by simpa [Ty.encodeIn_eq width _ _ noRef] using enc, by
         simpa [effectiveAddr] using fresh⟩
   exact ⟨fst', reach, fun n hi => fresh.slots n hi, invS, holdsS⟩
 
 /-- Allocating the frame home and storing a single-word parameter's bytes produces
 `FrameStoreOut`. -/
-private theorem ParamsAt.frame_store {width : Width} {w : FrameStoreWord width}
-    (inp : FrameStoreIn w) :
-    ∃ fstNext,
-      FrameStoreOut w.entry w.cur 1 w.spec.ty w.spec.val w.spec.off w.spec.allocStoreOut
-        (seqs [.frameAddr w.spec.allocDataOut.nextSlot w.spec.off, w.spec.storeStmt]) fstNext := by
-  have writeSized :
-    wordToBytes width.bytes (w.spec.ty.size width) (.slot w.cur.slot) w.spec.allocDataOut.nextSlot 0
-        { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 } =
-      .ok (w.spec.storeStmt, w.spec.allocStoreOut) := by
-    rw [← inp.ready.sized]
-    exact inp.ready.writeOk
+private theorem ParamsAt.frame_store {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {ty : Ty} {val : Val} {off wordVal : Nat} {allocDataOut allocStoreOut : Alloc}
+      {storeStmt : Flat.Stmt} {bytes : List UInt8},
+      ty.size width ≤ width.bytes →
+        Ty.holdsRef ty = false →
+        ty.isByRef = false →
+        ty ≠ .unit →
+        allocData width ty cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes width.bytes (ty.size width) (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (storeStmt, allocStoreOut) →
+        allocStoreOut.dataMax ≤ e.flatFn.dataBytes →
+        ty.encode width val = some bytes →
+        wordVal % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes →
+        cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits wordVal →
+        wordVal < 2 ^ width.bits →
+        cur.slot < cur.alloc.nextSlot →
+        ∃ fstNext,
+          FrameStoreOut e cur 1 ty val off allocStoreOut
+            (seqs [.frameAddr allocDataOut.nextSlot off, storeStmt]) fstNext := by
+  intro ty val off wordVal allocDataOut allocStoreOut storeStmt bytes small noRef byRef notUnit
+    allocOk writeSized fits enc rep word wSmall slotBelow
   have g2 :=
-    grows_wordToBytes width.bytes (w.spec.ty.size width) (.slot w.cur.slot)
-      w.spec.allocDataOut.nextSlot 0 _ w.spec.storeStmt w.spec.allocStoreOut writeSized
-  have invA : Inv w.entry.run w.cur.scope w.cur.alloc w.cur.st w.cur.fst :=
-    inp.at_.inv.realloc
-      (inp.at_.inv.allocated.grow
-        ⟨Nat.le_of_lt inp.slotBelow, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _,
-          Nat.le_refl _⟩)
-  have fitsQ := Nat.le_trans g2.size inp.ready.fits
+    grows_wordToBytes width.bytes (ty.size width) (.slot cur.slot) allocDataOut.nextSlot 0 _
+      storeStmt allocStoreOut writeSized
+  have invA : Inv e.run cur.scope cur.alloc cur.st cur.fst :=
+    at_.inv.realloc
+      (at_.inv.allocated.grow
+        ⟨Nat.le_of_lt slotBelow, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩)
+  have fitsQ := Nat.le_trans g2.size fits
   obtain ⟨fstQ, reachQ, hHome⟩ :=
-    letHome (c := ⟨w.entry.run, w.cur.scope, w.cur.alloc, w.cur.st, w.cur.fst⟩) invA
-      ⟨⟨w.spec.ty, .frame w.spec.off, false⟩, .frameAddr w.spec.allocDataOut.nextSlot w.spec.off,
-        .mem w.spec.allocDataOut.nextSlot 0,
-        { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 }⟩
-      (.frame w.spec.off w.spec.allocDataOut
+    letHome (c := ⟨e.run, cur.scope, cur.alloc, cur.st, cur.fst⟩) invA
+      ⟨⟨ty, .frame off, false⟩, .frameAddr allocDataOut.nextSlot off, .mem allocDataOut.nextSlot 0,
+        { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }⟩
+      (.frame off allocDataOut
         (fun _ _ h => by
           dsimp only at h
-          have := inp.ready.byRef
-          rw [h] at this
-          simp [Ty.isByRef] at this)
-        inp.ready.notUnit (by simpa [inp.at_.inv.scopeWidth] using inp.ready.allocOk))
+          rw [h] at byRef
+          simp [Ty.isByRef] at byRef)
+        notUnit (by simpa [at_.inv.scopeWidth] using allocOk))
       fitsQ
   have freshQ := hHome.fresh
   have home := hHome.home
   have gH := (home.fresh _ (Alloc.Grows.refl _) fitsQ).grows
   have storeReady :
-    StoreReady w.entry.run w.cur.scope
-      { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 } w.cur.st fstQ
-      w.spec.ty (.mem w.spec.allocDataOut.nextSlot 0) :=
+    StoreReady e.run cur.scope { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } cur.st
+      fstQ ty (.mem allocDataOut.nextSlot 0) :=
     ⟨(freshQ.inv invA).realloc (invA.allocated.grow gH), home.dest, fitsQ⟩
-  obtain ⟨fst', wrOut⟩ := ParamsAt.frame_store_write ⟨inp, writeSized, freshQ, storeReady⟩
-  have fh := home.fresh w.spec.allocStoreOut g2 inp.ready.fits
+  obtain ⟨fst', hWrite⟩ :=
+    ParamsAt.frame_store_write small noRef allocOk writeSized enc rep word wSmall slotBelow freshQ
+      storeReady
+  have fh := home.fresh allocStoreOut g2 fits
   exact
-    ⟨fst', reachQ.seqs_cons wrOut.reach, wrOut.inv.realloc inp.at_.inv.allocated,
+    ⟨fst', reachQ.seqs_cons hWrite.reach, hWrite.inv.realloc at_.inv.allocated,
       ⟨⟨by simp, fh.grows.top, fh.grows.size, fh.grows.fit, fh.grows.align, fh.grows.work⟩, fh.fits,
         by simp [varCell, Cell.slots], fh.bytes⟩,
-      home.holds _ fst' w.spec.val
-        (by simp [destReads, wrOut.slots w.spec.allocDataOut.nextSlot (by simp)])
-        (fun h => absurd h inp.ready.notUnit) wrOut.holds,
-      fun n hi => by rw [wrOut.slots n (Nat.lt_of_lt_of_le hi gH.slots), freshQ.slots n hi],
+      home.holds _ fst' val (by simp [destReads, hWrite.slots allocDataOut.nextSlot (by simp)])
+        (fun h => absurd h notUnit) hWrite.holds,
+      fun n hi => by rw [hWrite.slots n (Nat.lt_of_lt_of_le hi gH.slots), freshQ.slots n hi],
       Nat.le_trans gH.slots g2.slots⟩
 
 /-- A parameter passed in one word and kept in the data block is bound by its code, leaving
 `ParamsAt` for the parameters after it. -/
 private theorem ParamsAt.frame {width : Width} {e : Entry width} {cur : ParamsCursor width}
-    {spec : FrameParamSpec} (at_ : ParamsAt e cur) (ready : FrameParamReady e cur spec) :
-    ∃ fstNext,
-      Reaches e.flat (seqs [.frameAddr spec.allocDataOut.nextSlot spec.off, spec.storeStmt]) cur.fst
-          fstNext ∧
-        ParamsAt e
-          { tys := spec.tys, classes := spec.classes, vals := spec.vals, words := cur.words.drop 1,
-            slot := cur.slot + 1, nextLevel := cur.nextLevel + ([] : List Cell).length,
-            alloc := spec.allocStoreOut, scope := cur.scope.push ⟨spec.ty, .frame spec.off, false⟩,
-            st := cur.st.push spec.val, fst := fstNext } := by
+    (at_ : ParamsAt e cur) :
+    ∀ {ty : Ty} {tys : List Ty} {byteCount : Nat} {classes : List ParamClass} {val : Val}
+      {vals : List Val} {off : Nat} {allocDataOut allocStoreOut : Alloc} {storeStmt : Flat.Stmt},
+      cur.tys = ty :: tys →
+        cur.classes = .word byteCount :: classes →
+        cur.vals = val :: vals →
+        byteCount = ty.size width →
+        ty.size width ≤ width.bytes →
+        Ty.holdsRef ty = false →
+        ty.isByRef = false →
+        ty ≠ .unit →
+        allocData width ty cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes width.bytes byteCount (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (storeStmt, allocStoreOut) →
+        allocStoreOut.dataMax ≤ e.flatFn.dataBytes →
+        ∃ fstNext,
+          Reaches e.flat (seqs [.frameAddr allocDataOut.nextSlot off, storeStmt]) cur.fst fstNext ∧
+            ParamsAt e
+              { tys, classes, vals, words := cur.words.drop 1, slot := cur.slot + 1,
+                nextLevel := cur.nextLevel + ([] : List Cell).length, alloc := allocStoreOut,
+                scope := cur.scope.push ⟨ty, .frame off, false⟩, st := cur.st.push val,
+                fst := fstNext } := by
+  intro ty tys byteCount classes val vals off allocDataOut allocStoreOut storeStmt tysEq classesEq
+    valsEq sized small noRef byRef notUnit allocOk writeOk fits
   have here :
-    (paramView width e.mem (.word (spec.ty.size width)) spec.ty spec.val
-          (cur.words.take 1)).represents =
+    (paramView width e.mem (.word (ty.size width)) ty val (cur.words.take 1)).represents =
       true := by
     have hRep := at_.represents
-    rw [ready.tysEq, ready.classesEq, ready.valsEq, ready.sized] at hRep
+    rw [tysEq, classesEq, valsEq, sized] at hRep
     simp only [argsView, Bool.and_eq_true] at hRep
     exact hRep.1
   cases hw : cur.words with
   | nil =>
-    have hLen :=
-      paramView_length ⟨e.mem, .word (spec.ty.size width), spec.ty, spec.val, []⟩
-        (by simpa [hw] using here)
+    have hLen := paramView_length (by simpa [hw] using here)
     simp [ParamClass.wordCount] at hLen
   | cons wordVal
     ws =>
     obtain ⟨bytes, enc, rep⟩ :
       ∃ bytes,
-        spec.ty.encode width spec.val = some bytes ∧
+        ty.encode width val = some bytes ∧
           wordVal % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes :=
       by
       simp only [hw, paramView, List.take_succ_cons, List.take_zero] at here
@@ -1354,146 +1061,37 @@ private theorem ParamsAt.frame {width : Width} {e : Entry width} {cur : ParamsCu
       exact ⟨_, ‹_›, by simpa [← (Layout.roundTrip width _ _ _ ‹_›).1] using here⟩
     have word : cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits wordVal := by
       simpa [hw] using at_.held 0 (by simp [hw])
-    have wSmall : wordVal < 2 ^ width.bits := at_.small wordVal (by simp [hw])
     have slotBelow : cur.slot < cur.alloc.nextSlot := by
       have := at_.below
       simp [hw] at this
       omega
     obtain ⟨fst', stOut⟩ :=
-      ParamsAt.frame_store (w := ⟨e, cur, spec, wordVal, bytes⟩)
-        ⟨at_, ready, enc, rep, word, wSmall, slotBelow⟩
+      at_.frame_store small noRef byRef notUnit allocOk (by rwa [← sized]) fits enc rep word
+        (at_.small wordVal (by simp [hw])) slotBelow
     refine ⟨fst', stOut.reach, ?_⟩
     simpa [ParamClass.wordCount, hw] using
-      at_.next (adv :=
-        ⟨spec.ty, spec.tys, .word spec.byteCount, spec.classes, spec.val, spec.val, spec.vals,
-          spec.allocStoreOut, fst', ⟨spec.ty, .frame spec.off, false⟩, []⟩)
-        ⟨ready.tysEq, ready.classesEq, ready.valsEq,
-          ⟨stOut.inv, stOut.freshHome, stOut.holds,
-            Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _
-              (Borrow.NoAlias.encode_refFree width _ _ _ enc),
-            fun n _ hi => stOut.keptSlots n hi⟩,
-          by simp [hw, ParamClass.wordCount], stOut.slotsLe, fun spans =>
-          targetCells_plain ⟨e.mem, .word spec.byteCount, spec.ty, spec.val, cur.words.take 1⟩
-            ready.byRef⟩
+      at_.next tysEq classesEq valsEq
+        ⟨stOut.inv, stOut.freshHome, stOut.holds,
+          Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _
+            (Borrow.NoAlias.encode_refFree width _ _ _ enc),
+          fun n _ hi => stOut.keptSlots n hi⟩
+        (by simp [hw, ParamClass.wordCount]) stOut.slotsLe (fun spans => targetCells_plain byRef)
 
-/-- Inputs for unpacking `lowerParams` on a frame-stored word parameter. This is data. -/
-private structure FrameLowerIn where
-  /-- target machine width -/
-  width : Width
-  /-- function body -/
-  body : Exp
-  /-- head parameter type -/
-  ty : Ty
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- byte count passed in the word -/
-  byteCount : Nat
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- parameter slot index -/
-  slot : Nat
-  /-- total parameter count -/
-  count : Nat
-  /-- allocator before lowering -/
-  before : Alloc
-  /-- allocator after lowering -/
-  after : Alloc
-  /-- lowered parameters result -/
-  params : Params
-
-/-- Unpacked pieces of `lowerParams` storing a single-word parameter into the frame. This is data. -/
-private structure FrameLowered where
-  /-- frame byte offset -/
-  off : Nat
-  /-- allocator after `allocData` -/
-  allocDataOut : Alloc
-  /-- byte store statement -/
-  storeStmt : Flat.Stmt
-  /-- allocator after `wordToBytes` -/
-  allocStoreOut : Alloc
-  /-- lowered remaining parameters -/
-  rest : Params
-
-/-- Proof obligations linking `FrameLowered` to `lowerParams`. This is proof-only evidence. -/
-private structure FrameLoweredOk (inp : FrameLowerIn) (fl : FrameLowered) : Prop where
-  /-- `allocData` succeeds -/
-  allocOk : allocData inp.width inp.ty inp.before = .ok (fl.off, fl.allocDataOut)
-  /-- `wordToBytes` succeeds -/
-  writeOk :
-    wordToBytes inp.width.bytes inp.byteCount (.slot inp.slot) fl.allocDataOut.nextSlot 0
-        { fl.allocDataOut with nextSlot := fl.allocDataOut.nextSlot + 1 } =
-      .ok (fl.storeStmt, fl.allocStoreOut)
-  /-- remaining parameters lower -/
-  restOk :
-    lowerParams inp.width inp.body inp.tys inp.classes (inp.slot + 1) inp.count fl.allocStoreOut =
-      .ok (fl.rest, inp.after)
-  /-- `inp.params` matches the unpacked components -/
-  paramsEq :
-    inp.params =
-      ⟨⟨inp.ty, .frame fl.off, false⟩ :: fl.rest.vars,
-        .seq (seqs [.frameAddr fl.allocDataOut.nextSlot fl.off, fl.storeStmt]) fl.rest.entry⟩
-
-/-- A frame-stored word parameter in `lowerParams` decomposes into `FrameLowered` and
-`FrameLoweredOk`. -/
-private theorem lowerParams_frame_ok {inp : FrameLowerIn}
-    (h :
-      (do
-            let off ← allocData inp.width inp.ty
-            let t ← freshSlot
-            let store ← wordToBytes inp.width.bytes inp.byteCount (.slot inp.slot) t 0
-            let nv : Var := ⟨inp.ty, .frame off, false⟩
-            let rest ← lowerParams inp.width inp.body inp.tys inp.classes (inp.slot + 1) inp.count
-            pure ⟨nv :: rest.vars, .seq (seqs [.frameAddr t off, store]) rest.entry⟩ : M Params)
-          inp.before =
-        .ok (inp.params, inp.after)) :
-    ∃ fl : FrameLowered, FrameLoweredOk inp fl := by
-  obtain ⟨off, a1, h1⟩ := M.bind_ok.1 h
-  obtain ⟨t, a2, h2⟩ := M.bind_ok.1 h1.2
-  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
-  obtain ⟨store, a3, h3⟩ := M.bind_ok.1 h2.2
-  obtain ⟨rest, a4, h4⟩ := M.bind_ok.1 h3.2
-  obtain ⟨hEq, rfl⟩ := M.pure_ok.1 h4.2
-  exact ⟨⟨off, a1, store, a3, rest⟩, h1.1, h3.1, h4.1, hEq.symm⟩
-
-/-- Inputs for decoding a 64-bit scalar value from a `.wide` `paramView`. This is data. -/
-private structure ParamViewWideIn where
-  /-- entry memory -/
-  mem : Memory
-  /-- 64-bit scalar type -/
-  scalar : Scalar
-  /-- Core argument value -/
-  val : Val
-  /-- low 32-bit word -/
-  wordLo : Nat
-  /-- high 32-bit word -/
-  wordHi : Nat
-  /-- remaining argument words -/
-  restWords : List Nat
-
-/-- Decoded 64-bit scalar value from two 32-bit argument words. This is proof-only evidence. -/
-private structure WideParamVal (s : Scalar) (v : Val) (wLo wHi n : Nat) : Prop where
-  /-- value is `.scalar s n` -/
-  valEq : v = .scalar s n
-  /-- value fits in scalar `s` -/
-  inRange : n < s.size .w32
-  /-- low 32-bit word matches `n % 2 ^ 32` -/
-  loEq : wLo % 2 ^ 32 = n % 2 ^ 32
-  /-- high 32-bit word matches `n / 2 ^ 32` -/
-  hiEq : wHi % 2 ^ 32 = n / 2 ^ 32
-
-/-- A valid `.wide` `paramView` decodes a 64-bit scalar into `WideParamVal`. -/
-private theorem paramView_wide {inp : ParamViewWideIn}
-    (hs64 : inp.scalar = .u64 ∨ inp.scalar = .i64)
-    (h :
-      (paramView .w32 inp.mem .wide (.scalar inp.scalar) inp.val
-            ((inp.wordLo :: inp.wordHi :: inp.restWords).take
-              ParamClass.wide.wordCount)).represents =
-        true) :
-    ∃ n, WideParamVal inp.scalar inp.val inp.wordLo inp.wordHi n := by
+/-- A valid `.wide` `paramView` decodes a 64-bit scalar from two 32-bit argument words. -/
+private theorem paramView_wide {mem : Memory} {scalar : Scalar} {val : Val} :
+    ∀ {wordLo wordHi : Nat} {restWords : List Nat},
+      (scalar = .u64 ∨ scalar = .i64) →
+        (paramView .w32 mem .wide (.scalar scalar) val
+              ((wordLo :: wordHi :: restWords).take ParamClass.wide.wordCount)).represents =
+          true →
+        ∃ n,
+          (val = .scalar scalar n ∧ n < scalar.size .w32) ∧
+            (wordLo % 2 ^ 32 = n % 2 ^ 32 ∧ wordHi % 2 ^ 32 = n / 2 ^ 32) := by
+  intro wordLo wordHi restWords hs64 h
   simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at h
-  cases hVal : inp.val <;> rw [hVal] at h <;> simp [Ty.encode] at h
+  cases hVal : val <;> rw [hVal] at h <;> simp [Ty.encode] at h
   rename_i s' n
-  by_cases ok : inp.scalar = s' ∧ n < inp.scalar.size .w32
+  by_cases ok : scalar = s' ∧ n < scalar.size .w32
   · obtain ⟨hEq, lt⟩ := ok
     have hcut :
       Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 = Memory.natBytes n 8 := by
@@ -1508,234 +1106,134 @@ private theorem paramView_wide {inp : ParamViewWideIn}
       simp [List.take_left', List.drop_left', Memory.natBytes_length,
         Layout.bytesToNat_natBytes] at h
       exact
-        ⟨n, by rw [hEq], by simpa [hS, Scalar.size] using lt, h.1, by
+        ⟨n, ⟨by rw [hEq], by simpa [hS, Scalar.size] using lt⟩, h.1, by
           simpa [Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using h.2⟩
   · simp [ok] at h
 
-/-- Lowered pieces of a wide scalar parameter stored into the data block. This is data. -/
-private structure FrameWideSpec where
-  /-- wide scalar type -/
-  scalar : Scalar
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- argument value -/
-  val : Val
-  /-- remaining argument values -/
-  vals : List Val
-  /-- frame byte offset -/
-  off : Nat
-  /-- allocator after `allocData` -/
-  allocDataOut : Alloc
-  /-- allocator after first `wordToBytes` -/
-  allocLoOut : Alloc
-  /-- allocator after second `wordToBytes` -/
-  allocHiOut : Alloc
-  /-- statement storing the low 32-bit word -/
-  loStmt : Flat.Stmt
-  /-- statement storing the high 32-bit word -/
-  hiStmt : Flat.Stmt
-
-/-- Proof obligations for `ParamsAt.frameWide`. This is proof-only evidence. -/
-private structure FrameWideReady {width : Width} (e : Entry width) (cur : ParamsCursor width)
-    (spec : FrameWideSpec) : Prop where
-  /-- cursor types match -/
-  tysEq : cur.tys = .scalar spec.scalar :: spec.tys
-  /-- cursor classes match -/
-  classesEq : cur.classes = .wide :: spec.classes
-  /-- cursor values match -/
-  valsEq : cur.vals = spec.val :: spec.vals
-  /-- scalar is wider than a machine word -/
-  wide : width.bytes < spec.scalar.bytes width
-  /-- frame allocation succeeds -/
-  allocOk : allocData width (.scalar spec.scalar) cur.alloc = .ok (spec.off, spec.allocDataOut)
-  /-- low-word store lowers -/
-  loOk :
-    wordToBytes width.bytes width.bytes (.slot cur.slot) spec.allocDataOut.nextSlot 0
-        { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 } =
-      .ok (spec.loStmt, spec.allocLoOut)
-  /-- high-word store lowers -/
-  hiOk :
-    wordToBytes width.bytes width.bytes (.slot (cur.slot + 1)) spec.allocDataOut.nextSlot
-        width.bytes spec.allocLoOut =
-      .ok (spec.hiStmt, spec.allocHiOut)
-  /-- data block fits post-store allocation -/
-  fits : spec.allocHiOut.dataMax ≤ e.flatFn.dataBytes
-
-/-- Input bundle for writing the two 32-bit halves of a wide parameter into memory. This is
-proof-only evidence. -/
-private structure WidePairWriteOk (e : Entry .w32) (cur : ParamsCursor .w32) (spec : FrameWideSpec)
-    (fstQ : Flat.State Width.w32.bits) (n wLo wHi : Nat) : Prop where
-  /-- low word matches `n % 2 ^ 32` -/
-  repLo : wLo % 2 ^ 32 = n % 2 ^ 32
-  /-- high word matches `n / 2 ^ 32` -/
-  repHi : wHi % 2 ^ 32 = n / 2 ^ 32
-  /-- low word fits in 32 bits -/
-  wLoSmall : wLo < 2 ^ 32
-  /-- high word fits in 32 bits -/
-  wHiSmall : wHi < 2 ^ 32
-  /-- low slot holds `wLo` in `fstQ` -/
-  slotLo : fstQ.frame.slots cur.slot = BitVec.ofNat Width.w32.bits wLo
-  /-- high slot holds `wHi` in `fstQ` -/
-  slotHi : fstQ.frame.slots (cur.slot + 1) = BitVec.ofNat Width.w32.bits wHi
-  /-- both parameter slots lie below `cur.alloc.nextSlot` -/
-  slotBelow : cur.slot + 1 < cur.alloc.nextSlot
-  /-- allocator grew from `cur.alloc` to `spec.allocDataOut` -/
-  growsData : Alloc.Grows cur.alloc spec.allocDataOut
-  /-- destination has 8 writable bytes without wraparound -/
-  roomFits : (fstQ.frame.slots spec.allocDataOut.nextSlot).toNat + 8 ≤ 2 ^ 32
-  /-- destination bytes are writable -/
-  roomWr : fstQ.mem.writable (fstQ.frame.slots spec.allocDataOut.nextSlot).toNat 8 = true
-  /-- low-word store lowers -/
-  loStoreOk :
-    wordToBytes 4 4 (.slot cur.slot) spec.allocDataOut.nextSlot 0
-        { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 } =
-      .ok (spec.loStmt, spec.allocLoOut)
-  /-- high-word store lowers -/
-  hiStoreOk :
-    wordToBytes 4 4 (.slot (cur.slot + 1)) spec.allocDataOut.nextSlot 4 spec.allocLoOut =
-      .ok (spec.hiStmt, spec.allocHiOut)
-
-/-- Inputs for combining two 4-byte writes of a 64-bit parameter into one 8-byte write. This is
-data. -/
-private structure FrameWideMemCtx where
-  /-- function entry context -/
-  entry : Entry .w32
-  /-- current parameter cursor -/
-  cur : ParamsCursor .w32
-  /-- frame-wide parameter spec -/
-  spec : FrameWideSpec
-  /-- state before both writes -/
-  fstQ : Flat.State Width.w32.bits
-  /-- state after low-word write -/
-  fst1 : Flat.State Width.w32.bits
-  /-- state after high-word write -/
-  fst2 : Flat.State Width.w32.bits
-  /-- decoded natural value -/
-  valNat : Nat
-  /-- low 32-bit word -/
-  wordLo : Nat
-  /-- high 32-bit word -/
-  wordHi : Nat
-
-/-- Proof obligations for `frameWide_write_mem`. This is proof-only evidence. -/
-private structure FrameWideMemIn (m : FrameWideMemCtx) : Prop where
-  /-- wide pair write preconditions -/
-  ok : WidePairWriteOk m.entry m.cur m.spec m.fstQ m.valNat m.wordLo m.wordHi
-  /-- first write updated memory with low word -/
-  mem1 :
-    m.fst1.mem =
-      m.fstQ.mem.writeBytes ((m.fstQ.frame.slots m.spec.allocDataOut.nextSlot).toNat + 0)
-        (Memory.natBytes ((Flat.Operand.slot m.cur.slot).eval m.fstQ.frame).toNat 4)
-  /-- second write updated memory with high word -/
-  mem2 :
-    m.fst2.mem =
-      m.fst1.mem.writeBytes ((m.fst1.frame.slots m.spec.allocDataOut.nextSlot).toNat + 4)
-        (Memory.natBytes ((Flat.Operand.slot (m.cur.slot + 1)).eval m.fst1.frame).toNat 4)
-  /-- base address slot is unchanged by first write -/
-  addrSlot :
-    m.fst1.frame.slots m.spec.allocDataOut.nextSlot =
-      m.fstQ.frame.slots m.spec.allocDataOut.nextSlot
-  /-- high word slot is unchanged by first write -/
-  hiSlot : m.fst1.frame.slots (m.cur.slot + 1) = m.fstQ.frame.slots (m.cur.slot + 1)
-
 /-- Writing the low 4 bytes and then high 4 bytes of a wide parameter equals writing
-`Memory.natBytes m.valNat 8`. -/
-private theorem frameWide_write_mem {m : FrameWideMemCtx} (inp : FrameWideMemIn m) :
-    m.fst2.mem =
-      m.fstQ.mem.writeBytes (effectiveAddr (m.fstQ.frame.slots m.spec.allocDataOut.nextSlot) 0)
-        (Memory.natBytes m.valNat 8) := by
-  have wLoSmall : m.wordLo < 2 ^ Width.w32.bits := inp.ok.wLoSmall
-  have wHiSmall : m.wordHi < 2 ^ Width.w32.bits := inp.ok.wHiSmall
+`Memory.natBytes valNat 8`. -/
+private theorem frameWide_write_mem {fstQ fst1 fst2 : Flat.State Width.w32.bits}
+    {slot addrSlot : Nat} :
+    ∀ {valNat wordLo wordHi : Nat},
+      wordLo % 2 ^ 32 = valNat % 2 ^ 32 →
+        wordHi % 2 ^ 32 = valNat / 2 ^ 32 →
+        wordLo < 2 ^ 32 →
+        wordHi < 2 ^ 32 →
+        fstQ.frame.slots slot = BitVec.ofNat Width.w32.bits wordLo →
+        fstQ.frame.slots (slot + 1) = BitVec.ofNat Width.w32.bits wordHi →
+        fst1.mem =
+          fstQ.mem.writeBytes ((fstQ.frame.slots addrSlot).toNat + 0)
+            (Memory.natBytes ((Flat.Operand.slot slot).eval fstQ.frame).toNat 4) →
+        fst2.mem =
+          fst1.mem.writeBytes ((fst1.frame.slots addrSlot).toNat + 4)
+            (Memory.natBytes ((Flat.Operand.slot (slot + 1)).eval fst1.frame).toNat 4) →
+        fst1.frame.slots addrSlot = fstQ.frame.slots addrSlot →
+        fst1.frame.slots (slot + 1) = fstQ.frame.slots (slot + 1) →
+        fst2.mem =
+          fstQ.mem.writeBytes (effectiveAddr (fstQ.frame.slots addrSlot) 0)
+            (Memory.natBytes valNat 8) := by
+  intro valNat wordLo wordHi repLo repHi wLoSmall wHiSmall slotLo slotHi mem1 mem2 addrEq hiEq
+  have wLoB : wordLo < 2 ^ Width.w32.bits := wLoSmall
+  have wHiB : wordHi < 2 ^ Width.w32.bits := wHiSmall
   have h1 :
-    m.fst1.mem =
-      m.fstQ.mem.writeBytes (effectiveAddr (m.fstQ.frame.slots m.spec.allocDataOut.nextSlot) 0)
-        (Memory.natBytes (m.valNat % 2 ^ 32) 4) := by
-    rw [inp.mem1,
-      show (Flat.Operand.slot m.cur.slot).eval m.fstQ.frame = BitVec.ofNat Width.w32.bits m.wordLo
-        from inp.ok.slotLo,
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt wLoSmall, ←
-      natBytes_bytesToNat (Memory.natBytes m.wordLo 4), Layout.bytesToNat_natBytes,
-      Memory.natBytes_length, show (256 : Nat) ^ 4 = 2 ^ 32 by decide, inp.ok.repLo]
+    fst1.mem =
+      fstQ.mem.writeBytes (effectiveAddr (fstQ.frame.slots addrSlot) 0)
+        (Memory.natBytes (valNat % 2 ^ 32) 4) := by
+    rw [mem1,
+      show (Flat.Operand.slot slot).eval fstQ.frame = BitVec.ofNat Width.w32.bits wordLo from
+        slotLo,
+      BitVec.toNat_ofNat, Nat.mod_eq_of_lt wLoB, ← natBytes_bytesToNat (Memory.natBytes wordLo 4),
+      Layout.bytesToNat_natBytes, Memory.natBytes_length, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
+      repLo]
     simp only [effectiveAddr, BitVec.add_zero, Nat.add_zero]
   have h2 :
-    m.fst2.mem =
-      m.fst1.mem.writeBytes (effectiveAddr (m.fstQ.frame.slots m.spec.allocDataOut.nextSlot) 0 + 4)
-        (Memory.natBytes (m.valNat / 2 ^ 32) 4) := by
-    rw [inp.mem2, inp.addrSlot,
-      show
-        (Flat.Operand.slot (m.cur.slot + 1)).eval m.fst1.frame =
-          BitVec.ofNat Width.w32.bits m.wordHi
-        by simp [Flat.Operand.eval, inp.hiSlot, inp.ok.slotHi],
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt wHiSmall, ←
-      natBytes_bytesToNat (Memory.natBytes m.wordHi 4), Layout.bytesToNat_natBytes,
-      Memory.natBytes_length, show (256 : Nat) ^ 4 = 2 ^ 32 by decide, inp.ok.repHi]
+    fst2.mem =
+      fst1.mem.writeBytes (effectiveAddr (fstQ.frame.slots addrSlot) 0 + 4)
+        (Memory.natBytes (valNat / 2 ^ 32) 4) := by
+    rw [mem2, addrEq,
+      show (Flat.Operand.slot (slot + 1)).eval fst1.frame = BitVec.ofNat Width.w32.bits wordHi by
+        simp [Flat.Operand.eval, hiEq, slotHi],
+      BitVec.toNat_ofNat, Nat.mod_eq_of_lt wHiB, ← natBytes_bytesToNat (Memory.natBytes wordHi 4),
+      Layout.bytesToNat_natBytes, Memory.natBytes_length, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
+      repHi]
     simp only [effectiveAddr, BitVec.add_zero]
   have hcut :
-    Memory.natBytes (m.valNat % 2 ^ 32) 4 ++ Memory.natBytes (m.valNat / 2 ^ 32) 4 =
-      Memory.natBytes m.valNat 8 := by
-    rw [natBytes_mod 32 (.inl rfl) m.valNat 4 (Nat.le_refl 4),
-      show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add m.valNat 4 4]
+    Memory.natBytes (valNat % 2 ^ 32) 4 ++ Memory.natBytes (valNat / 2 ^ 32) 4 =
+      Memory.natBytes valNat 8 := by
+    rw [natBytes_mod 32 (.inl rfl) valNat 4 (Nat.le_refl 4),
+      show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add valNat 4 4]
   rw [h2, h1,
     show
-      effectiveAddr (m.fstQ.frame.slots m.spec.allocDataOut.nextSlot) 0 + 4 =
-        effectiveAddr (m.fstQ.frame.slots m.spec.allocDataOut.nextSlot) 0 +
-          (Memory.natBytes (m.valNat % 2 ^ 32) 4).length
+      effectiveAddr (fstQ.frame.slots addrSlot) 0 + 4 =
+        effectiveAddr (fstQ.frame.slots addrSlot) 0 + (Memory.natBytes (valNat % 2 ^ 32) 4).length
       from by simp [Memory.natBytes_length],
     writeBytes_append, hcut]
 
 /-- Running the two 4-byte stores for a 64-bit parameter writes `Memory.natBytes n 8` and keeps
-every allocated slot below `spec.allocDataOut.nextSlot + 1`. -/
+every allocated slot below `allocDataOut.nextSlot + 1`. -/
 private theorem frameWide_write_bytes {e : Entry .w32} {cur : ParamsCursor .w32}
-    {spec : FrameWideSpec} {fstQ : Flat.State Width.w32.bits} {n wLo wHi : Nat}
-    (ok : WidePairWriteOk e cur spec fstQ n wLo wHi) :
-    ∃ fst2,
-      Reaches e.flat (seqs [spec.loStmt, spec.hiStmt]) fstQ fst2 ∧
-        OnlyFresh { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 }
-          { fstQ with
-            mem :=
-              fstQ.mem.writeBytes (effectiveAddr (fstQ.frame.slots spec.allocDataOut.nextSlot) 0)
-                (Memory.natBytes n 8) }
-          fst2 := by
+    {allocDataOut allocLoOut allocHiOut : Alloc} {fstQ : Flat.State Width.w32.bits} :
+    ∀ {loStmt hiStmt : Flat.Stmt} {n wLo wHi : Nat},
+      wLo % 2 ^ 32 = n % 2 ^ 32 →
+        wHi % 2 ^ 32 = n / 2 ^ 32 →
+        wLo < 2 ^ 32 →
+        wHi < 2 ^ 32 →
+        fstQ.frame.slots cur.slot = BitVec.ofNat Width.w32.bits wLo →
+        fstQ.frame.slots (cur.slot + 1) = BitVec.ofNat Width.w32.bits wHi →
+        cur.slot + 1 < cur.alloc.nextSlot →
+        Alloc.Grows cur.alloc allocDataOut →
+        (fstQ.frame.slots allocDataOut.nextSlot).toNat + 8 ≤ 2 ^ 32 →
+        fstQ.mem.writable (fstQ.frame.slots allocDataOut.nextSlot).toNat 8 = true →
+        wordToBytes 4 4 (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (loStmt, allocLoOut) →
+        wordToBytes 4 4 (.slot (cur.slot + 1)) allocDataOut.nextSlot 4 allocLoOut =
+          .ok (hiStmt, allocHiOut) →
+        ∃ fst2,
+          Reaches e.flat (seqs [loStmt, hiStmt]) fstQ fst2 ∧
+            OnlyFresh { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }
+              { fstQ with
+                mem :=
+                  fstQ.mem.writeBytes (effectiveAddr (fstQ.frame.slots allocDataOut.nextSlot) 0)
+                    (Memory.natBytes n 8) }
+              fst2 := by
+  intro loStmt hiStmt n wLo wHi repLo repHi wLoSmall wHiSmall slotLo slotHi slotLt growsData hFits
+    roomWr loStoreOk hiStoreOk
   have g1s :=
-    (grows_wordToBytes 4 4 (.slot cur.slot) spec.allocDataOut.nextSlot 0 _ spec.loStmt
-        spec.allocLoOut ok.loStoreOk).slots
+    (grows_wordToBytes 4 4 (.slot cur.slot) allocDataOut.nextSlot 0 _ loStmt allocLoOut
+        loStoreOk).slots
   dsimp only at g1s
-  have g0s := ok.growsData.slots
-  have slotLt := ok.slotBelow
-  have hFits := ok.roomFits
+  have g0s := growsData.slots
   obtain ⟨fst1, reach1, fresh1⟩ :=
     wordToBytes_reaches
-      ⟨e.flat, { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 },
-        spec.allocLoOut, 4, spec.allocDataOut.nextSlot, 0, .slot cur.slot, spec.loStmt, fstQ⟩
-      ok.loStoreOk
+      ⟨e.flat, { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }, allocLoOut, 4,
+        allocDataOut.nextSlot, 0, .slot cur.slot, loStmt, fstQ⟩
+      loStoreOk
       { bits := Or.inl rfl, small := Nat.le_refl 4,
-        dstBelow := Nat.lt_succ_self spec.allocDataOut.nextSlot,
+        dstBelow := Nat.lt_succ_self allocDataOut.nextSlot,
         wordBelow := fun _ h => by
           cases h
-          exact show cur.slot < spec.allocDataOut.nextSlot + 1 by omega
-        fits := show (fstQ.frame.slots spec.allocDataOut.nextSlot).toNat + 0 + 4 ≤ 2 ^ 32 by omega,
+          exact show cur.slot < allocDataOut.nextSlot + 1 by omega
+        fits := show (fstQ.frame.slots allocDataOut.nextSlot).toNat + 0 + 4 ≤ 2 ^ 32 by omega,
         writable :=
           show fstQ.mem.writable _ 4 by
-            simpa [effectiveAddr] using
-              writable_within ok.roomWr (start := 0) (len := 4) (by omega) }
+            simpa [effectiveAddr] using writable_within roomWr (start := 0) (len := 4) (by omega) }
   dsimp only at reach1 fresh1
-  have addr1 := fresh1.slots spec.allocDataOut.nextSlot (Nat.lt_succ_self _)
+  have addr1 := fresh1.slots allocDataOut.nextSlot (Nat.lt_succ_self _)
   have slotHi1 :=
-    fresh1.slots (cur.slot + 1) (show cur.slot + 1 < spec.allocDataOut.nextSlot + 1 by omega)
+    fresh1.slots (cur.slot + 1) (show cur.slot + 1 < allocDataOut.nextSlot + 1 by omega)
   obtain ⟨fst2, reach2, fresh2⟩ :=
     wordToBytes_reaches
-      ⟨e.flat, spec.allocLoOut, spec.allocHiOut, 4, spec.allocDataOut.nextSlot, 4,
-        .slot (cur.slot + 1), spec.hiStmt, fst1⟩
-      ok.hiStoreOk
+      ⟨e.flat, allocLoOut, allocHiOut, 4, allocDataOut.nextSlot, 4, .slot (cur.slot + 1), hiStmt,
+        fst1⟩
+      hiStoreOk
       { bits := Or.inl rfl, small := Nat.le_refl 4,
-        dstBelow := show spec.allocDataOut.nextSlot < spec.allocLoOut.nextSlot by omega,
+        dstBelow := show allocDataOut.nextSlot < allocLoOut.nextSlot by omega,
         wordBelow := fun _ h => by
           cases h
-          exact show cur.slot + 1 < spec.allocLoOut.nextSlot by omega
+          exact show cur.slot + 1 < allocLoOut.nextSlot by omega
         fits :=
-          show (fst1.frame.slots spec.allocDataOut.nextSlot).toNat + 4 + 4 ≤ 2 ^ 32
+          show (fst1.frame.slots allocDataOut.nextSlot).toNat + 4 + 4 ≤ 2 ^ 32
             by
             rw [addr1]
             omega
@@ -1743,19 +1241,18 @@ private theorem frameWide_write_bytes {e : Entry .w32} {cur : ParamsCursor .w32}
           show fst1.mem.writable _ 4
             by
             rw [addr1, fresh1.mem, writable_writeBytes]
-            simpa [effectiveAddr] using
-              writable_within ok.roomWr (start := 4) (len := 4) (by omega) }
+            simpa [effectiveAddr] using writable_within roomWr (start := 4) (len := 4) (by omega) }
   dsimp only at reach2 fresh2
   exact
     ⟨fst2, reach1.seqs_cons reach2,
       { slots := fun m hm => by
           dsimp at hm
           rw [fresh2.slots m (by omega),
-            fresh1.slots m (show m < spec.allocDataOut.nextSlot + 1 by omega)]
+            fresh1.slots m (show m < allocDataOut.nextSlot + 1 by omega)]
         dataAddr := fresh2.dataAddr.trans fresh1.dataAddr
         mem :=
-          frameWide_write_mem (m := ⟨e, cur, spec, fstQ, fst1, fst2, n, wLo, wHi⟩)
-            ⟨ok, fresh1.mem, fresh2.mem, addr1, slotHi1⟩
+          frameWide_write_mem repLo repHi wLoSmall wHiSmall slotLo slotHi fresh1.mem fresh2.mem
+            addr1 slotHi1
         world := fresh2.world.trans fresh1.world, cost := fresh2.cost.trans fresh1.cost }⟩
 
 /-- Any wide scalar implies the target width is 32-bit and the scalar is 64-bit. -/
@@ -1775,168 +1272,170 @@ private theorem width_w32_of_wide {width : Width} {s : Scalar}
   refine ⟨rfl, ?_⟩
   cases s <;> simp [Scalar.bytes, Width.bytes, Width.w32] at wide ⊢
 
-/-- Inputs for storing a decoded 64-bit wide parameter into its frame home. This is data. -/
-private structure FrameWideStoreCtx where
-  /-- function entry context -/
-  entry : Entry .w32
-  /-- current parameter cursor -/
-  cur : ParamsCursor .w32
-  /-- lowered frame-wide specification -/
-  spec : FrameWideSpec
-  /-- decoded natural value -/
-  valNat : Nat
-  /-- low 32-bit word -/
-  wordLo : Nat
-  /-- high 32-bit word -/
-  wordHi : Nat
-
-/-- Proof obligations for `ParamsAt.frameWide_store`. This is proof-only evidence. -/
-private structure FrameWideStoreIn (c : FrameWideStoreCtx) : Prop where
-  /-- `ParamsAt` holds at `c.cur` -/
-  at_ : ParamsAt c.entry c.cur
-  /-- frame-wide lowering obligations -/
-  ready : FrameWideReady c.entry c.cur c.spec
-  /-- scalar is 64-bit -/
-  hs64 : c.spec.scalar = .u64 ∨ c.spec.scalar = .i64
-  /-- decoded wide parameter value facts -/
-  wideVal : WideParamVal c.spec.scalar c.spec.val c.wordLo c.wordHi c.valNat
-  /-- low word fits in 32 bits -/
-  wLoSmall : c.wordLo < 2 ^ 32
-  /-- high word fits in 32 bits -/
-  wHiSmall : c.wordHi < 2 ^ 32
-  /-- low parameter slot holds `c.wordLo` -/
-  slotLo : c.cur.fst.frame.slots c.cur.slot = BitVec.ofNat Width.w32.bits c.wordLo
-  /-- high parameter slot holds `c.wordHi` -/
-  slotHi : c.cur.fst.frame.slots (c.cur.slot + 1) = BitVec.ofNat Width.w32.bits c.wordHi
-  /-- both parameter slots lie below `c.cur.alloc.nextSlot` -/
-  slotBelow : c.cur.slot + 1 < c.cur.alloc.nextSlot
-
-/-- Running the two 32-bit `wordToBytes` stores for a wide parameter establishes
-`FrameStoreWriteOut`. -/
-private theorem ParamsAt.frameWide_store_write {c : FrameWideStoreCtx}
-    {fstQ : Flat.State Width.w32.bits} (inp : FrameWideStoreIn c)
-    (freshQ : OnlyFresh c.cur.alloc c.cur.fst fstQ)
-    (storeReady :
-      StoreReady c.entry.run c.cur.scope
-        { c.spec.allocDataOut with nextSlot := c.spec.allocDataOut.nextSlot + 1 } c.cur.st fstQ
-        (.scalar c.spec.scalar) (.mem c.spec.allocDataOut.nextSlot 0)) :
-    ∃ fst2,
-      FrameStoreWriteOut c.entry c.cur c.spec.allocDataOut (.scalar c.spec.scalar)
-        (.scalar c.spec.scalar c.valNat) (seqs [c.spec.loStmt, c.spec.hiStmt]) fstQ fst2 := by
-  have sBytes : c.spec.scalar.bytes .w32 = 8 := by
-    rcases inp.hs64 with h | h <;> simp [h, Scalar.bytes]
-  have slotBelow := inp.slotBelow
-  have g0 :=
-    grows_allocData .w32 (.scalar c.spec.scalar) c.cur.alloc c.spec.off c.spec.allocDataOut
-      inp.ready.allocOk
+/-- Running the two 32-bit `wordToBytes` stores for a wide parameter stores its value into its
+allocated frame home. -/
+private theorem ParamsAt.frameWide_store_write {e : Entry .w32} {cur : ParamsCursor .w32}
+    {scalar : Scalar} {fstQ : Flat.State Width.w32.bits} :
+    ∀ {off valNat wordLo wordHi : Nat} {allocDataOut allocLoOut allocHiOut : Alloc}
+      {loStmt hiStmt : Flat.Stmt},
+      (scalar = .u64 ∨ scalar = .i64) →
+        valNat < scalar.size .w32 →
+        wordLo % 2 ^ 32 = valNat % 2 ^ 32 →
+        wordHi % 2 ^ 32 = valNat / 2 ^ 32 →
+        wordLo < 2 ^ 32 →
+        wordHi < 2 ^ 32 →
+        cur.fst.frame.slots cur.slot = BitVec.ofNat Width.w32.bits wordLo →
+        cur.fst.frame.slots (cur.slot + 1) = BitVec.ofNat Width.w32.bits wordHi →
+        cur.slot + 1 < cur.alloc.nextSlot →
+        allocData .w32 (.scalar scalar) cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes 4 4 (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (loStmt, allocLoOut) →
+        wordToBytes 4 4 (.slot (cur.slot + 1)) allocDataOut.nextSlot 4 allocLoOut =
+          .ok (hiStmt, allocHiOut) →
+        OnlyFresh cur.alloc cur.fst fstQ →
+        StoreReady e.run cur.scope { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }
+          cur.st fstQ (.scalar scalar) (.mem allocDataOut.nextSlot 0) →
+        ∃ fst2,
+          FrameStoreWriteOut e cur allocDataOut (.scalar scalar) (.scalar scalar valNat)
+            (seqs [loStmt, hiStmt]) fstQ fst2 := by
+  intro off valNat wordLo wordHi allocDataOut allocLoOut allocHiOut loStmt hiStmt hs64 inRange repLo
+    repHi wLoSmall wHiSmall slotLo slotHi slotBelow allocOk loOk hiOk freshQ storeReady
+  have sBytes : scalar.bytes .w32 = 8 := by rcases hs64 with h | h <;> simp [h, Scalar.bytes]
+  have g0 := grows_allocData .w32 (.scalar scalar) cur.alloc off allocDataOut allocOk
   have room := DestOk.room storeReady (by simp [Ty.size, Ty.shape, sBytes])
   obtain ⟨fst2, reach12, fresh12⟩ :=
-    frameWide_write_bytes (ok :=
-      { repLo := inp.wideVal.loEq, repHi := inp.wideVal.hiEq, wLoSmall := inp.wLoSmall,
-        wHiSmall := inp.wHiSmall,
-        slotLo := by
-          rw [freshQ.slots c.cur.slot (by omega)]
-          exact inp.slotLo
-        slotHi := by
-          rw [freshQ.slots (c.cur.slot + 1) (by omega)]
-          exact inp.slotHi
-        slotBelow, growsData := g0,
-        roomFits := by
-          have h1 := room.1
-          simp only [Ty.size, Ty.shape, sBytes, Nat.add_zero] at h1
-          exact h1
-        roomWr := by
-          have h2 := room.2
-          simp only [Ty.size, Ty.shape, sBytes, Nat.add_zero] at h2
-          exact h2
-        loStoreOk := inp.ready.loOk, hiStoreOk := inp.ready.hiOk })
+    frameWide_write_bytes (e := e) (cur := cur) repLo repHi wLoSmall wHiSmall
+      (by
+        rw [freshQ.slots cur.slot (by omega)]
+        exact slotLo)
+      (by
+        rw [freshQ.slots (cur.slot + 1) (by omega)]
+        exact slotHi)
+      slotBelow g0
+      (by
+        have h1 := room.1
+        simp only [Ty.size, Ty.shape, sBytes, Nat.add_zero] at h1
+        exact h1)
+      (by
+        have h2 := room.2
+        simp only [Ty.size, Ty.shape, sBytes, Nat.add_zero] at h2
+        exact h2)
+      loOk hiOk
   obtain ⟨-, invS, holdsS⟩ :=
-    stored_fresh storeReady (v := .scalar c.spec.scalar c.valNat)
-      ⟨Memory.natBytes c.valNat 8, by
-        rcases inp.hs64 with h | h <;>
-          simpa [h, Ty.encodeIn, Ty.encode, Scalar.size, Scalar.bytes] using inp.wideVal.inRange,
+    stored_fresh storeReady (v := .scalar scalar valNat)
+      ⟨Memory.natBytes valNat 8, by
+        rcases hs64 with h | h <;>
+          simpa [h, Ty.encodeIn, Ty.encode, Scalar.size, Scalar.bytes] using inRange,
         fresh12⟩
   exact ⟨fst2, reach12, fun n hi => fresh12.slots n hi, invS, holdsS⟩
 
 /-- Allocating the frame home and storing both 32-bit halves of a wide parameter produces
 `FrameStoreOut`. -/
-private theorem ParamsAt.frameWide_store {c : FrameWideStoreCtx} (inp : FrameWideStoreIn c) :
-    ∃ fstNext,
-      FrameStoreOut c.entry c.cur 2 (.scalar c.spec.scalar) c.spec.val c.spec.off c.spec.allocHiOut
-        (seqs [.frameAddr c.spec.allocDataOut.nextSlot c.spec.off, c.spec.loStmt, c.spec.hiStmt])
-        fstNext := by
-  have slotBelow := inp.slotBelow
-  have g0 :=
-    grows_allocData .w32 (.scalar c.spec.scalar) c.cur.alloc c.spec.off c.spec.allocDataOut
-      inp.ready.allocOk
-  have g1 :=
-    grows_wordToBytes 4 4 (.slot c.cur.slot) c.spec.allocDataOut.nextSlot 0 _ c.spec.loStmt
-      c.spec.allocLoOut inp.ready.loOk
+private theorem ParamsAt.frameWide_store {e : Entry .w32} {cur : ParamsCursor .w32}
+    (at_ : ParamsAt e cur) :
+    ∀ {scalar : Scalar} {val : Val} {off valNat wordLo wordHi : Nat}
+      {allocDataOut allocLoOut allocHiOut : Alloc} {loStmt hiStmt : Flat.Stmt},
+      (scalar = .u64 ∨ scalar = .i64) →
+        val = .scalar scalar valNat →
+        valNat < scalar.size .w32 →
+        wordLo % 2 ^ 32 = valNat % 2 ^ 32 →
+        wordHi % 2 ^ 32 = valNat / 2 ^ 32 →
+        wordLo < 2 ^ 32 →
+        wordHi < 2 ^ 32 →
+        cur.fst.frame.slots cur.slot = BitVec.ofNat Width.w32.bits wordLo →
+        cur.fst.frame.slots (cur.slot + 1) = BitVec.ofNat Width.w32.bits wordHi →
+        cur.slot + 1 < cur.alloc.nextSlot →
+        allocData .w32 (.scalar scalar) cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes 4 4 (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (loStmt, allocLoOut) →
+        wordToBytes 4 4 (.slot (cur.slot + 1)) allocDataOut.nextSlot 4 allocLoOut =
+          .ok (hiStmt, allocHiOut) →
+        allocHiOut.dataMax ≤ e.flatFn.dataBytes →
+        ∃ fstNext,
+          FrameStoreOut e cur 2 (.scalar scalar) val off allocHiOut
+            (seqs [.frameAddr allocDataOut.nextSlot off, loStmt, hiStmt]) fstNext := by
+  intro scalar val off valNat wordLo wordHi allocDataOut allocLoOut allocHiOut loStmt hiStmt hs64
+    hValEq inRange repLo repHi wLoSmall wHiSmall slotLo slotHi slotBelow allocOk loOk hiOk fits
+  have g0 := grows_allocData .w32 (.scalar scalar) cur.alloc off allocDataOut allocOk
+  have g1 := grows_wordToBytes 4 4 (.slot cur.slot) allocDataOut.nextSlot 0 _ loStmt allocLoOut loOk
   have g2 :=
-    grows_wordToBytes 4 4 (.slot (c.cur.slot + 1)) c.spec.allocDataOut.nextSlot 4 c.spec.allocLoOut
-      c.spec.hiStmt c.spec.allocHiOut inp.ready.hiOk
+    grows_wordToBytes 4 4 (.slot (cur.slot + 1)) allocDataOut.nextSlot 4 allocLoOut hiStmt
+      allocHiOut hiOk
   have g12 := g1.trans g2
-  have invA : Inv c.entry.run c.cur.scope c.cur.alloc c.cur.st c.cur.fst :=
-    inp.at_.inv.realloc
-      (inp.at_.inv.allocated.grow
-        ⟨show c.cur.slot ≤ c.cur.alloc.nextSlot by omega, Nat.le_refl _, Nat.le_refl _, id,
+  have invA : Inv e.run cur.scope cur.alloc cur.st cur.fst :=
+    at_.inv.realloc
+      (at_.inv.allocated.grow
+        ⟨show cur.slot ≤ cur.alloc.nextSlot by omega, Nat.le_refl _, Nat.le_refl _, id,
           Nat.le_refl _, Nat.le_refl _⟩)
-  have fitsQ := Nat.le_trans g12.size inp.ready.fits
+  have fitsQ := Nat.le_trans g12.size fits
   obtain ⟨fstQ, reachQ, hHome⟩ :=
-    letHome (c := ⟨c.entry.run, c.cur.scope, c.cur.alloc, c.cur.st, c.cur.fst⟩) invA
-      ⟨⟨.scalar c.spec.scalar, .frame c.spec.off, false⟩,
-        .frameAddr c.spec.allocDataOut.nextSlot c.spec.off, .mem c.spec.allocDataOut.nextSlot 0,
-        { c.spec.allocDataOut with nextSlot := c.spec.allocDataOut.nextSlot + 1 }⟩
-      (.frame c.spec.off c.spec.allocDataOut (by simp) (by simp)
-        (by simpa [inp.at_.inv.scopeWidth] using inp.ready.allocOk))
+    letHome (c := ⟨e.run, cur.scope, cur.alloc, cur.st, cur.fst⟩) invA
+      ⟨⟨.scalar scalar, .frame off, false⟩, .frameAddr allocDataOut.nextSlot off,
+        .mem allocDataOut.nextSlot 0, { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 }⟩
+      (.frame off allocDataOut (by simp) (by simp) (by simpa [at_.inv.scopeWidth] using allocOk))
       fitsQ
   have freshQ := hHome.fresh
   have home := hHome.home
   have gH := (home.fresh _ (Alloc.Grows.refl _) fitsQ).grows
   have storeReady :
-    StoreReady c.entry.run c.cur.scope
-      { c.spec.allocDataOut with nextSlot := c.spec.allocDataOut.nextSlot + 1 } c.cur.st fstQ
-      (.scalar c.spec.scalar) (.mem c.spec.allocDataOut.nextSlot 0) :=
+    StoreReady e.run cur.scope { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } cur.st
+      fstQ (.scalar scalar) (.mem allocDataOut.nextSlot 0) :=
     ⟨(freshQ.inv invA).realloc (invA.allocated.grow gH), home.dest, fitsQ⟩
-  obtain ⟨fst2, wrOut⟩ := ParamsAt.frameWide_store_write inp freshQ storeReady
-  have fh := home.fresh c.spec.allocHiOut g12 inp.ready.fits
+  obtain ⟨fst2, hWrite⟩ :=
+    ParamsAt.frameWide_store_write hs64 inRange repLo repHi wLoSmall wHiSmall slotLo slotHi
+      slotBelow allocOk loOk hiOk freshQ storeReady
+  have fh := home.fresh allocHiOut g12 fits
   have g0s := g0.slots
-  have hValEq := inp.wideVal.valEq
   exact
-    ⟨fst2, reachQ.seqs_cons wrOut.reach, wrOut.inv.realloc inp.at_.inv.allocated,
+    ⟨fst2, reachQ.seqs_cons hWrite.reach, hWrite.inv.realloc at_.inv.allocated,
       ⟨⟨by simp, fh.grows.top, fh.grows.size, fh.grows.fit, fh.grows.align, fh.grows.work⟩, fh.fits,
         by simp [varCell, Cell.slots], fh.bytes⟩,
-      home.holds _ fst2 c.spec.val
+      home.holds _ fst2 val
         (by
           simp [destReads,
-            wrOut.slots c.spec.allocDataOut.nextSlot
-                (show c.spec.allocDataOut.nextSlot < c.spec.allocDataOut.nextSlot + 1 by omega)])
-        nofun (by simpa [hValEq] using wrOut.holds),
+            hWrite.slots allocDataOut.nextSlot
+                (show allocDataOut.nextSlot < allocDataOut.nextSlot + 1 by omega)])
+        nofun (by simpa [hValEq] using hWrite.holds),
       fun m hi => by
-      rw [wrOut.slots m (show m < c.spec.allocDataOut.nextSlot + 1 by omega), freshQ.slots m hi],
+      rw [hWrite.slots m (show m < allocDataOut.nextSlot + 1 by omega), freshQ.slots m hi],
       Nat.le_trans gH.slots g12.slots⟩
 
 /-- A wide scalar parameter passed in two 32-bit words and kept in the data block is bound by
 its code, which stores the low and high words there. -/
 private theorem ParamsAt.frameWide {width : Width} {e : Entry width} {cur : ParamsCursor width}
-    {spec : FrameWideSpec} (at_ : ParamsAt e cur) (ready : FrameWideReady e cur spec) :
-    ∃ fstNext,
-      Reaches e.flat
-          (seqs [.frameAddr spec.allocDataOut.nextSlot spec.off, spec.loStmt, spec.hiStmt]) cur.fst
-          fstNext ∧
-        ParamsAt e
-          { tys := spec.tys, classes := spec.classes, vals := spec.vals, words := cur.words.drop 2,
-            slot := cur.slot + 2, nextLevel := cur.nextLevel + ([] : List Cell).length,
-            alloc := spec.allocHiOut,
-            scope := cur.scope.push ⟨.scalar spec.scalar, .frame spec.off, false⟩,
-            st := cur.st.push spec.val, fst := fstNext } := by
-  obtain ⟨hw32, hs64⟩ := width_w32_of_wide ready.wide
+    (at_ : ParamsAt e cur) :
+    ∀ {scalar : Scalar} {tys : List Ty} {classes : List ParamClass} {val : Val} {vals : List Val}
+      {off : Nat} {allocDataOut allocLoOut allocHiOut : Alloc} {loStmt hiStmt : Flat.Stmt},
+      cur.tys = .scalar scalar :: tys →
+        cur.classes = .wide :: classes →
+        cur.vals = val :: vals →
+        width.bytes < scalar.bytes width →
+        allocData width (.scalar scalar) cur.alloc = .ok (off, allocDataOut) →
+        wordToBytes width.bytes width.bytes (.slot cur.slot) allocDataOut.nextSlot 0
+            { allocDataOut with nextSlot := allocDataOut.nextSlot + 1 } =
+          .ok (loStmt, allocLoOut) →
+        wordToBytes width.bytes width.bytes (.slot (cur.slot + 1)) allocDataOut.nextSlot width.bytes
+            allocLoOut =
+          .ok (hiStmt, allocHiOut) →
+        allocHiOut.dataMax ≤ e.flatFn.dataBytes →
+        ∃ fstNext,
+          Reaches e.flat (seqs [.frameAddr allocDataOut.nextSlot off, loStmt, hiStmt]) cur.fst
+              fstNext ∧
+            ParamsAt e
+              { tys, classes, vals, words := cur.words.drop 2, slot := cur.slot + 2,
+                nextLevel := cur.nextLevel + ([] : List Cell).length, alloc := allocHiOut,
+                scope := cur.scope.push ⟨.scalar scalar, .frame off, false⟩, st := cur.st.push val,
+                fst := fstNext } := by
+  intro scalar tys classes val vals off allocDataOut allocLoOut allocHiOut loStmt hiStmt tysEq
+    classesEq valsEq wide allocOk loOk hiOk fits
+  obtain ⟨hw32, hs64⟩ := width_w32_of_wide wide
   subst hw32
   have here :
-    (paramView .w32 e.mem .wide (.scalar spec.scalar) spec.val (cur.words.take 2)).represents =
-      true := by
+    (paramView .w32 e.mem .wide (.scalar scalar) val (cur.words.take 2)).represents = true := by
     have hRep := at_.represents
-    rw [ready.tysEq, ready.classesEq, ready.valsEq] at hRep
+    rw [tysEq, classesEq, valsEq] at hRep
     simp only [argsView, Bool.and_eq_true] at hRep
     exact hRep.1
   cases hw : cur.words with
@@ -1946,54 +1445,71 @@ private theorem ParamsAt.frameWide {width : Width} {e : Entry width} {cur : Para
     | nil => simp [hw, paramView] at here
     | cons wHi
       ws =>
-      obtain ⟨n, hWide⟩ :=
-        paramView_wide (inp := ⟨e.mem, spec.scalar, spec.val, wLo, wHi, ws⟩) hs64
-          (by simpa [hw, ParamClass.wordCount] using here)
+      obtain ⟨n, hValInfo, hWordsInfo⟩ :=
+        paramView_wide (restWords := ws) hs64 (by simpa [hw, ParamClass.wordCount] using here)
       have slotBelow : cur.slot + 1 < cur.alloc.nextSlot := by
         have := at_.below
         simp [hw] at this
         omega
       obtain ⟨fst2, stOut⟩ :=
-        ParamsAt.frameWide_store (c := ⟨e, cur, spec, n, wLo, wHi⟩)
-          ⟨at_, ready, hs64, hWide, at_.small wLo (by simp [hw]), at_.small wHi (by simp [hw]), by
-            simpa [hw] using at_.held 0 (by simp [hw]), by
-            simpa [hw] using at_.held 1 (by simp [hw]), slotBelow⟩
-      have hValEq : spec.val = .scalar spec.scalar n := hWide.valEq
+        at_.frameWide_store hs64 hValInfo.1 hValInfo.2 hWordsInfo.1 hWordsInfo.2
+          (at_.small wLo (by simp [hw])) (at_.small wHi (by simp [hw]))
+          (by simpa [hw] using at_.held 0 (by simp [hw]))
+          (by simpa [hw] using at_.held 1 (by simp [hw])) slotBelow allocOk loOk hiOk fits
       refine ⟨fst2, stOut.reach, ?_⟩
       simpa [ParamClass.wordCount, hw] using
-        at_.next (adv :=
-          ⟨.scalar spec.scalar, spec.tys, .wide, spec.classes, spec.val, spec.val, spec.vals,
-            spec.allocHiOut, fst2, ⟨.scalar spec.scalar, .frame spec.off, false⟩, []⟩)
-          ⟨ready.tysEq, ready.classesEq, ready.valsEq,
-            ⟨stOut.inv, stOut.freshHome, stOut.holds, by simp [hValEq, Borrow.NoAlias.pointsBelow],
-              fun m _ hi => stOut.keptSlots m hi⟩,
-            by simp [hw, ParamClass.wordCount], stOut.slotsLe, fun spans =>
-            targetCells_plain ⟨e.mem, .wide, .scalar spec.scalar, spec.val, cur.words.take 2⟩ rfl⟩
+        at_.next tysEq classesEq valsEq
+          ⟨stOut.inv, stOut.freshHome, stOut.holds, by
+            simp [hValInfo.1, Borrow.NoAlias.pointsBelow], fun m _ hi => stOut.keptSlots m hi⟩
+          (by simp [hw, ParamClass.wordCount]) stOut.slotsLe (fun spans => targetCells_plain rfl)
 
-/-- Inputs for unpacking `lowerParams` on a frame-stored wide scalar parameter. This is data. -/
-private structure FrameWideLowerIn where
-  /-- target machine width -/
-  width : Width
-  /-- function body -/
-  body : Exp
-  /-- wide scalar type -/
-  scalar : Scalar
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- parameter slot index -/
-  slot : Nat
-  /-- total parameter count -/
-  count : Nat
-  /-- allocator before lowering -/
-  before : Alloc
-  /-- allocator after lowering -/
-  after : Alloc
-  /-- lowered parameters result -/
-  params : Params
+/-- Unpacked pieces of `lowerParams` storing a single-word parameter into the frame. This is
+data. -/
+private structure FrameLowered where
+  /-- frame byte offset -/
+  off : Nat
+  /-- allocator after `allocData` -/
+  allocDataOut : Alloc
+  /-- byte store statement -/
+  storeStmt : Flat.Stmt
+  /-- allocator after `wordToBytes` -/
+  allocStoreOut : Alloc
+  /-- lowered remaining parameters -/
+  rest : Params
 
-/-- Unpacked pieces of `lowerParams` storing a wide scalar parameter into the frame. This is data. -/
+/-- A frame-stored word parameter in `lowerParams` decomposes into `FrameLowered`. -/
+private theorem lowerParams_frame_ok {width : Width} {body : Exp} {ty : Ty} {tys : List Ty} :
+    ∀ {byteCount slot count : Nat} {classes : List ParamClass} {before after : Alloc}
+      {params : Params},
+      (do
+              let off ← allocData width ty
+              let t ← freshSlot
+              let store ← wordToBytes width.bytes byteCount (.slot slot) t 0
+              let nv : Var := ⟨ty, .frame off, false⟩
+              let rest ← lowerParams width body tys classes (slot + 1) count
+              pure ⟨nv :: rest.vars, .seq (seqs [.frameAddr t off, store]) rest.entry⟩ : M Params)
+            before =
+          .ok (params, after) →
+        ∃ fl : FrameLowered,
+          (allocData width ty before = .ok (fl.off, fl.allocDataOut) ∧
+              wordToBytes width.bytes byteCount (.slot slot) fl.allocDataOut.nextSlot 0
+                  { fl.allocDataOut with nextSlot := fl.allocDataOut.nextSlot + 1 } =
+                .ok (fl.storeStmt, fl.allocStoreOut)) ∧
+            (lowerParams width body tys classes (slot + 1) count fl.allocStoreOut =
+                .ok (fl.rest, after) ∧
+              params =
+                ⟨⟨ty, .frame fl.off, false⟩ :: fl.rest.vars,
+                  .seq (seqs [.frameAddr fl.allocDataOut.nextSlot fl.off, fl.storeStmt])
+                    fl.rest.entry⟩) := by
+  intro byteCount slot count classes before after params h
+  obtain ⟨off, a1, h1⟩ := M.bind_ok.1 h
+  obtain ⟨store, a3, h3⟩ := M.bind_ok.1 (freshSlot_bind_ok h1.2)
+  obtain ⟨rest, a4, h4⟩ := M.bind_ok.1 h3.2
+  obtain ⟨hEq, rfl⟩ := M.pure_ok.1 h4.2
+  exact ⟨⟨off, a1, store, a3, rest⟩, ⟨h1.1, h3.1⟩, h4.1, hEq.symm⟩
+
+/-- Unpacked pieces of `lowerParams` storing a wide scalar parameter into the frame. This is
+data. -/
 private structure FrameWideLowered where
   /-- frame byte offset -/
   off : Nat
@@ -2010,55 +1526,83 @@ private structure FrameWideLowered where
   /-- lowered remaining parameters -/
   rest : Params
 
-/-- Proof obligations linking `FrameWideLowered` to `lowerParams`. This is proof-only evidence. -/
-private structure FrameWideLoweredOk (inp : FrameWideLowerIn) (fw : FrameWideLowered) : Prop where
-  /-- `allocData` succeeds -/
-  allocOk : allocData inp.width (.scalar inp.scalar) inp.before = .ok (fw.off, fw.allocDataOut)
-  /-- low-word `wordToBytes` succeeds -/
-  loOk :
-    wordToBytes inp.width.bytes inp.width.bytes (.slot inp.slot) fw.allocDataOut.nextSlot 0
-        { fw.allocDataOut with nextSlot := fw.allocDataOut.nextSlot + 1 } =
-      .ok (fw.loStmt, fw.allocLoOut)
-  /-- high-word `wordToBytes` succeeds -/
-  hiOk :
-    wordToBytes inp.width.bytes inp.width.bytes (.slot (inp.slot + 1)) fw.allocDataOut.nextSlot
-        inp.width.bytes fw.allocLoOut =
-      .ok (fw.hiStmt, fw.allocHiOut)
-  /-- remaining parameters lower -/
-  restOk :
-    lowerParams inp.width inp.body inp.tys inp.classes (inp.slot + 2) inp.count fw.allocHiOut =
-      .ok (fw.rest, inp.after)
-  /-- `inp.params` matches the unpacked components -/
-  paramsEq :
-    inp.params =
-      ⟨⟨.scalar inp.scalar, .frame fw.off, false⟩ :: fw.rest.vars,
-        .seq (seqs [.frameAddr fw.allocDataOut.nextSlot fw.off, fw.loStmt, fw.hiStmt])
-          fw.rest.entry⟩
-
-/-- A frame-stored wide scalar parameter in `lowerParams` decomposes into `FrameWideLowered` and
-`FrameWideLoweredOk`. -/
-private theorem lowerParams_frameWide_ok {inp : FrameWideLowerIn}
-    (h :
+/-- A frame-stored wide scalar parameter in `lowerParams` decomposes into `FrameWideLowered`. -/
+private theorem lowerParams_frameWide_ok {width : Width} {body : Exp} {scalar : Scalar}
+    {tys : List Ty} :
+    ∀ {slot count : Nat} {classes : List ParamClass} {before after : Alloc} {params : Params},
       (do
-            let off ← allocData inp.width (.scalar inp.scalar)
-            let t ← freshSlot
-            let s1 ← wordToBytes inp.width.bytes inp.width.bytes (.slot inp.slot) t 0
-            let s2 ←
-              wordToBytes inp.width.bytes inp.width.bytes (.slot (inp.slot + 1)) t inp.width.bytes
-            let nv : Var := ⟨.scalar inp.scalar, .frame off, false⟩
-            let rest ← lowerParams inp.width inp.body inp.tys inp.classes (inp.slot + 2) inp.count
-            pure ⟨nv :: rest.vars, .seq (seqs [.frameAddr t off, s1, s2]) rest.entry⟩ : M Params)
-          inp.before =
-        .ok (inp.params, inp.after)) :
-    ∃ fw : FrameWideLowered, FrameWideLoweredOk inp fw := by
+              let off ← allocData width (.scalar scalar)
+              let t ← freshSlot
+              let s1 ← wordToBytes width.bytes width.bytes (.slot slot) t 0
+              let s2 ← wordToBytes width.bytes width.bytes (.slot (slot + 1)) t width.bytes
+              let nv : Var := ⟨.scalar scalar, .frame off, false⟩
+              let rest ← lowerParams width body tys classes (slot + 2) count
+              pure ⟨nv :: rest.vars, .seq (seqs [.frameAddr t off, s1, s2]) rest.entry⟩ : M Params)
+            before =
+          .ok (params, after) →
+        ∃ fw : FrameWideLowered,
+          (allocData width (.scalar scalar) before = .ok (fw.off, fw.allocDataOut) ∧
+              wordToBytes width.bytes width.bytes (.slot slot) fw.allocDataOut.nextSlot 0
+                  { fw.allocDataOut with nextSlot := fw.allocDataOut.nextSlot + 1 } =
+                .ok (fw.loStmt, fw.allocLoOut) ∧
+              wordToBytes width.bytes width.bytes (.slot (slot + 1)) fw.allocDataOut.nextSlot
+                  width.bytes fw.allocLoOut =
+                .ok (fw.hiStmt, fw.allocHiOut)) ∧
+            (lowerParams width body tys classes (slot + 2) count fw.allocHiOut =
+                .ok (fw.rest, after) ∧
+              params =
+                ⟨⟨.scalar scalar, .frame fw.off, false⟩ :: fw.rest.vars,
+                  .seq (seqs [.frameAddr fw.allocDataOut.nextSlot fw.off, fw.loStmt, fw.hiStmt])
+                    fw.rest.entry⟩) := by
+  intro slot count classes before after params h
   obtain ⟨off, a1, h1⟩ := M.bind_ok.1 h
-  obtain ⟨t, a2, h2⟩ := M.bind_ok.1 h1.2
-  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
-  obtain ⟨s1, a3, h3⟩ := M.bind_ok.1 h2.2
+  obtain ⟨s1, a3, h3⟩ := M.bind_ok.1 (freshSlot_bind_ok h1.2)
   obtain ⟨s2, a4, h4⟩ := M.bind_ok.1 h3.2
   obtain ⟨rest, a5, h5⟩ := M.bind_ok.1 h4.2
   obtain ⟨hEq, rfl⟩ := M.pure_ok.1 h5.2
-  exact ⟨⟨off, a1, s1, a3, s2, a4, rest⟩, h1.1, h3.1, h4.1, h5.1, hEq.symm⟩
+  exact ⟨⟨off, a1, s1, a3, s2, a4, rest⟩, ⟨h1.1, h3.1, h4.1⟩, h5.1, hEq.symm⟩
+
+/-- A non-frame `lowerParams` step with a fixed head statement decomposes into the lowered tail
+parameters and the combined result. -/
+private theorem lowerParams_skip_ok {width : Width} {body : Exp} {tys : List Ty}
+    {classes : List ParamClass} :
+    ∀ {slot count : Nat} {before after : Alloc} {params : Params} {var : Var}
+      {headCode : Flat.Stmt},
+      (do
+              let rest ← lowerParams width body tys classes slot count
+              pure ⟨var :: rest.vars, .seq headCode rest.entry⟩ : M Params)
+            before =
+          .ok (params, after) →
+        ∃ rest,
+          lowerParams width body tys classes slot count before = .ok (rest, after) ∧
+            params = ⟨var :: rest.vars, .seq headCode rest.entry⟩ := by
+  intro slot count before after params var headCode h
+  obtain ⟨rest, a1, h1⟩ := M.bind_ok.1 h
+  obtain ⟨hEq, rfl⟩ := M.pure_ok.1 h1.2
+  exact ⟨rest, h1.1, hEq.symm⟩
+
+/-- A valid single-word `paramView` decodes a narrow scalar value. -/
+private theorem paramView_narrow {width : Width} {mem : Memory} {scalar : Scalar} {val : Val} :
+    ∀ {wordVal : Nat} {restWords : List Nat},
+      (paramView width mem (.word (scalar.bytes width)) (.scalar scalar) val
+              ((wordVal :: restWords).take
+                (ParamClass.word (scalar.bytes width)).wordCount)).represents =
+          true →
+        ∃ n,
+          (val = .scalar scalar n ∧ n < scalar.size width) ∧
+            wordVal % 2 ^ (8 * scalar.bytes width) = n := by
+  intro wordVal restWords here
+  simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
+  cases hVal : val <;> rw [hVal] at here <;> simp [Ty.encode] at here
+  rename_i s' n
+  by_cases ok : scalar = s' ∧ n < scalar.size width
+  · obtain ⟨hEq, lt⟩ := ok
+    rw [← hEq] at here
+    simp only [lt, and_self, ↓reduceIte, beq_iff_eq, Layout.bytesToNat_natBytes] at here
+    exact
+      ⟨n, ⟨by rw [hEq], lt⟩,
+        here.trans (Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width scalar)))⟩
+  · simp [ok] at here
 
 /-- Result of stepping `ParamsAt` past one parameter. This is data. -/
 private structure ParamStepData (width : Width) where
@@ -2079,947 +1623,549 @@ private structure ParamStepData (width : Width) where
   /-- entry cells of remaining parameters -/
   later : EntryCells
 
-/-- Bundled data for stepping `ParamsAt` past one head parameter. This is data. -/
-private structure StepHeadData where
-  /-- target machine width -/
-  width : Width
-  /-- function entry context -/
-  entry : Entry width
-  /-- current parameter cursor -/
-  cur : ParamsCursor width
-  /-- head parameter type -/
-  ty : Ty
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- head parameter ABI class -/
-  cls : ParamClass
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- head argument value -/
-  val : Val
-  /-- remaining argument values -/
-  vals : List Val
-  /-- total parameter count -/
-  count : Nat
-  /-- allocator after all remaining parameters -/
-  after : Alloc
-  /-- entry cells for `ty :: tys` -/
-  cells : EntryCells
-  /-- lowered parameters for `ty :: tys` -/
-  params : Params
-
 /-- Proof obligations for one parameter step in `ParamsAt.step`. This is proof-only evidence. -/
-private structure ParamStepOut (d : StepHeadData) (step : ParamStepData d.width) : Prop where
-  /-- lowered `d.params` splits into this parameter and `step.rest` -/
-  paramsEq : d.params = ⟨step.var :: step.rest.vars, .seq step.code step.rest.entry⟩
+private structure ParamStepOut {width : Width} (e : Entry width) (cur : ParamsCursor width)
+    (ty : Ty) (tys : List Ty) (cls : ParamClass) (classes : List ParamClass) (val : Val)
+    (vals : List Val) (count : Nat) (after : Alloc) (cells : EntryCells) (params : Params)
+    (step : ParamStepData width) : Prop where
+  /-- lowered `params` splits into this parameter and `step.rest` -/
+  paramsEq : params = ⟨step.var :: step.rest.vars, .seq step.code step.rest.entry⟩
   /-- remaining parameters lower from `step.nextAlloc` -/
   restOk :
-    lowerParams d.width d.entry.fn.body d.tys d.classes (d.cur.slot + d.cls.wordCount) d.count
-        step.nextAlloc =
-      .ok (step.rest, d.after)
-  /-- enough words remain for `d.cls` -/
-  wcLe : d.cls.wordCount ≤ d.cur.words.length
-  /-- bound variable has type `d.ty` -/
-  varTy : step.var.ty = d.ty
+    lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count step.nextAlloc =
+      .ok (step.rest, after)
+  /-- enough words remain for `cls` -/
+  wcLe : cls.wordCount ≤ cur.words.length
+  /-- bound variable has type `ty` -/
+  varTy : step.var.ty = ty
   /-- bound variable is read-only -/
   varWritable : step.var.writable = false
   /-- entry code reaches `step.fstNext` -/
-  reach : Reaches d.entry.flat step.code d.cur.fst step.fstNext
+  reach : Reaches e.flat step.code cur.fst step.fstNext
   /-- remaining entry cells match `step.later` -/
-  laterOk : entryCells d.tys d.vals (d.cur.nextLevel + step.preTargets.length) = some step.later
+  laterOk : entryCells tys vals (cur.nextLevel + step.preTargets.length) = some step.later
   /-- parameter values prepend `step.paramVal` -/
-  paramsList : d.cells.params = step.paramVal :: step.later.params
+  paramsList : cells.params = step.paramVal :: step.later.params
   /-- `ParamsAt` advances to the remaining parameters -/
   nextAt :
-    ParamsAt d.entry
-      { tys := d.tys, classes := d.classes, vals := d.vals,
-        words := d.cur.words.drop d.cls.wordCount, slot := d.cur.slot + d.cls.wordCount,
-        nextLevel := d.cur.nextLevel + step.preTargets.length, alloc := step.nextAlloc,
-        scope := d.cur.scope.push step.var, st := d.cur.st.push step.paramVal, fst := step.fstNext }
+    ParamsAt e
+      { tys, classes, vals, words := cur.words.drop cls.wordCount, slot := cur.slot + cls.wordCount,
+        nextLevel := cur.nextLevel + step.preTargets.length, alloc := step.nextAlloc,
+        scope := cur.scope.push step.var, st := cur.st.push step.paramVal, fst := step.fstNext }
 
-/-- Common context for stepping one head parameter in `ParamsAt.step`. This is proof-only evidence. -/
-private structure StepHeadCtx (d : StepHeadData) : Prop where
-  /-- cursor types match -/
-  tysEq : d.cur.tys = d.ty :: d.tys
-  /-- cursor classes match -/
-  classesEq : d.cur.classes = d.cls :: d.classes
-  /-- cursor values match -/
-  valsEq : d.cur.vals = d.val :: d.vals
-  /-- `ParamsAt` holds at `d.cur` -/
-  at_ : ParamsAt d.entry d.cur
-  /-- head class comes from `ParamClass.ofTy` -/
-  classEq : ∃ index, ParamClass.ofTy d.width index d.ty = .ok d.cls
-  /-- head parameter's `paramView` represents `d.val` -/
-  here :
-    (paramView d.width d.entry.mem d.cls d.ty d.val (d.cur.words.take d.cls.wordCount)).represents =
-      true
-  /-- word list is long enough -/
-  wcLe : d.cls.wordCount ≤ d.cur.words.length
-  /-- current allocator fits in `dataBytes` -/
-  fitsA : d.cur.alloc.dataMax ≤ d.entry.flatFn.dataBytes
-  /-- any post-parameter allocator fits in `dataBytes` -/
-  fitsRest :
-    ∀ {a1 : Alloc} {rest : Params},
-      lowerParams d.width d.entry.fn.body d.tys d.classes (d.cur.slot + d.cls.wordCount) d.count
-            a1 =
-          .ok (rest, d.after) →
-        a1.dataMax ≤ d.entry.flatFn.dataBytes
-  /-- lowering of `d.ty :: d.tys` succeeds -/
-  lowered :
-    lowerParams d.width d.entry.fn.body (d.ty :: d.tys) (d.cls :: d.classes) d.cur.slot d.count
-        d.cur.alloc =
-      .ok (d.params, d.after)
-  /-- `entryCells` succeeds -/
-  entry : entryCells (d.ty :: d.tys) (d.val :: d.vals) d.cur.nextLevel = some d.cells
-
-/-- Inputs for unpacking a non-frame `lowerParams` bind step. This is data. -/
-private structure SkipLowerIn where
-  /-- target machine width -/
-  width : Width
-  /-- function body -/
-  body : Exp
-  /-- remaining parameter types -/
-  tys : List Ty
-  /-- remaining ABI classes -/
-  classes : List ParamClass
-  /-- next parameter slot -/
-  slot : Nat
-  /-- total parameter count -/
-  count : Nat
-  /-- allocator before lowering -/
-  before : Alloc
-  /-- allocator after lowering -/
-  after : Alloc
-  /-- lowered parameters result -/
-  params : Params
-  /-- head variable -/
-  var : Var
-  /-- head parameter statement -/
-  headCode : Flat.Stmt
-
-/-- A non-frame `lowerParams` step with a fixed head statement decomposes into the lowered tail
-parameters and the combined result. -/
-private theorem lowerParams_skip_ok {inp : SkipLowerIn}
-    (h :
-      (do
-            let rest ← lowerParams inp.width inp.body inp.tys inp.classes inp.slot inp.count
-            pure ⟨inp.var :: rest.vars, .seq inp.headCode rest.entry⟩ : M Params)
-          inp.before =
-        .ok (inp.params, inp.after)) :
-    ∃ rest,
-      lowerParams inp.width inp.body inp.tys inp.classes inp.slot inp.count inp.before =
-          .ok (rest, inp.after) ∧
-        inp.params = ⟨inp.var :: rest.vars, .seq inp.headCode rest.entry⟩ := by
-  obtain ⟨rest, a1, h1⟩ := M.bind_ok.1 h
-  obtain ⟨hEq, rfl⟩ := M.pure_ok.1 h1.2
-  exact ⟨rest, h1.1, hEq.symm⟩
-
-/-- Inputs for decoding a narrow scalar parameter from one argument word. This is data. -/
-private structure ParamViewNarrowIn where
-  /-- target machine width -/
-  width : Width
-  /-- entry memory -/
-  mem : Memory
-  /-- scalar type -/
-  scalar : Scalar
-  /-- Core argument value -/
-  val : Val
-  /-- argument word -/
-  wordVal : Nat
-  /-- remaining argument words -/
-  restWords : List Nat
-
-/-- Decoded narrow scalar value from one argument word. This is proof-only evidence. -/
-private structure NarrowParamVal (width : Width) (s : Scalar) (val : Val) (wordVal valNat : Nat) :
-    Prop where
-  /-- argument value is `.scalar s valNat` -/
-  valEq : val = .scalar s valNat
-  /-- `valNat` fits in scalar `s` -/
-  inRange : valNat < s.size width
-  /-- low bits of `wordVal` equal `valNat` -/
-  rep : wordVal % 2 ^ (8 * s.bytes width) = valNat
-
-/-- A valid single-word `paramView` decodes a narrow scalar into `NarrowParamVal`. -/
-private theorem paramView_narrow {inp : ParamViewNarrowIn}
-    (here :
-      (paramView inp.width inp.mem (.word (inp.scalar.bytes inp.width)) (.scalar inp.scalar) inp.val
-            ((inp.wordVal :: inp.restWords).take
-              (ParamClass.word (inp.scalar.bytes inp.width)).wordCount)).represents =
-        true) :
-    ∃ n, NarrowParamVal inp.width inp.scalar inp.val inp.wordVal n := by
-  simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
-  cases hVal : inp.val <;> rw [hVal] at here <;> simp [Ty.encode] at here
-  rename_i s' n
-  by_cases ok : inp.scalar = s' ∧ n < inp.scalar.size inp.width
-  · obtain ⟨hEq, lt⟩ := ok
-    rw [← hEq] at here
-    simp only [lt, and_self, ↓reduceIte, beq_iff_eq, Layout.bytesToNat_natBytes] at here
-    exact
-      ⟨n, by rw [hEq], lt,
-        here.trans
-          (Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le lt (Layout.scalar_size_le inp.width inp.scalar)))⟩
-  · simp [ok] at here
-
-/-- Context for stepping past a slot-kept narrow scalar parameter. This is data. -/
-private structure NarrowSlotData where
-  /-- head step data -/
-  head : StepHeadData
-  /-- scalar type -/
-  scalar : Scalar
-  /-- raw argument word -/
-  word : Nat
-  /-- remaining argument words -/
-  restWords : List Nat
-  /-- canonical scalar value -/
-  valNat : Nat
-  /-- lowered remaining parameters -/
-  rest : Params
-  /-- remaining entry cells -/
-  later : EntryCells
-
-/-- Preconditions for `ParamsAt.step_scalar_narrow_slot`. This is proof-only evidence. -/
-private structure NarrowSlotExtra (d : NarrowSlotData) : Prop where
-  /-- head type is `.scalar d.scalar` -/
-  tyEq : d.head.ty = .scalar d.scalar
-  /-- head class is `.word (d.scalar.bytes d.head.width)` -/
-  clsEq : d.head.cls = .word (d.scalar.bytes d.head.width)
-  /-- scalar fits in one machine word -/
-  small : d.scalar.bytes d.head.width ≤ d.head.width.bytes
-  /-- words start with `d.word :: d.restWords` -/
-  wordsEq : d.head.cur.words = d.word :: d.restWords
-  /-- narrow view holds for `d.valNat` -/
-  view : NarrowParamVal d.head.width d.scalar d.head.val d.word d.valNat
-  /-- remaining parameters lower -/
-  restOk :
-    lowerParams d.head.width d.head.entry.fn.body d.head.tys d.head.classes (d.head.cur.slot + 1)
-        d.head.count d.head.cur.alloc =
-      .ok (d.rest, d.head.after)
-  /-- lowered params prepend the slot variable with `canonOf` -/
-  paramsEq :
-    d.head.params =
-      ⟨⟨.scalar d.scalar, .slot d.head.cur.slot, false⟩ :: d.rest.vars,
-        .seq (canonOf d.head.width d.scalar d.head.cur.slot) d.rest.entry⟩
-  /-- remaining entry cells match `d.later` -/
-  laterOk : entryCells d.head.tys d.head.vals d.head.cur.nextLevel = some d.later
-  /-- entry cells prepend `d.head.val` -/
-  enEq : d.head.cells = ⟨d.head.val :: d.later.params, d.later.targets⟩
-
-/-- A slot-kept narrow scalar parameter advances `ParamsAt` with `canonOf`. -/
-private theorem ParamsAt.step_scalar_narrow_slot {d : NarrowSlotData} (ctx : StepHeadCtx d.head)
-    (extra : NarrowSlotExtra d) : ∃ step, ParamStepOut d.head step := by
-  have hTy := extra.tyEq
-  have hCls := extra.clsEq
-  have hle := extra.small
-  have hw := extra.wordsEq
-  have hnot : Ty.isWide d.head.width (.scalar d.scalar) = false := by simpa [Ty.isWide] using hle
-  have slotWord :
-    d.head.cur.fst.frame.slots d.head.cur.slot = BitVec.ofNat d.head.width.bits d.word := by
-    simpa [hw] using ctx.at_.held 0 (by simp [hw])
-  have wSmall := ctx.at_.small d.word (by simp [hw])
-  let fstC : Flat.State d.head.width.bits :=
-    { d.head.cur.fst with
-      frame :=
-        d.head.cur.fst.frame.set d.head.cur.slot
-          (BitVec.ofNat d.head.width.bits (d.scalar.word d.head.width d.valNat)) }
-  have hNext :=
-    ctx.at_.next (adv :=
-      ⟨.scalar d.scalar, d.head.tys, .word (d.scalar.bytes d.head.width), d.head.classes,
-        d.head.val, .scalar d.scalar d.valNat, d.head.vals, d.head.cur.alloc, fstC,
-        ⟨.scalar d.scalar, .slot d.head.cur.slot, false⟩, []⟩)
-      ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, ctx.valsEq,
-        ⟨(OnlyFresh.set (by simp) _).inv ctx.at_.inv,
-          .ofSlots (ctx :=
-            ⟨d.head.entry.run, d.head.cur.alloc, d.head.cur.slot, 1,
-              ⟨.scalar d.scalar, .slot d.head.cur.slot, false⟩⟩)
-            ctx.fitsA (by simp [varCell, hnot, Cell.slots]) (by simp),
-          by simp [fstC, varCell, hnot, Holds, Ty.admits, wordOf, hle, extra.view.inRange], rfl,
-          fun m lo _ => by
-          simp [fstC, ParamClass.wordCount] at lo ⊢
-          omega⟩,
-        by simpa [hCls] using ctx.wcLe, Nat.le_refl _, fun spans =>
-        targetCells_plain
-          ⟨d.head.entry.mem, .word (d.scalar.bytes d.head.width), .scalar d.scalar, d.head.val,
-            d.head.cur.words.take 1⟩
-          rfl⟩
-  exact
-    ⟨⟨⟨.scalar d.scalar, .slot d.head.cur.slot, false⟩,
-        canonOf d.head.width d.scalar d.head.cur.slot, d.rest, d.head.cur.alloc, fstC,
-        .scalar d.scalar d.valNat, [], d.later⟩,
-      extra.paramsEq, by simpa [hCls, ParamClass.wordCount] using extra.restOk, ctx.wcLe, hTy.symm,
-      rfl,
-      ⟨2,
-        exec_canonOf_word ⟨_, 0, d.head.cur.fst⟩ d.scalar d.head.cur.slot (n := d.valNat)
-          (by rw [slotWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, extra.view.rep])⟩,
-      extra.laterOk, by simp [extra.enEq, extra.view.valEq], by simpa [hCls] using hNext⟩
-
-/-- A narrow scalar parameter advances `ParamsAt` via either a frame store or a slot canonicalization. -/
-private theorem ParamsAt.step_scalar_narrow {d : StepHeadData} {s : Scalar} (ctx : StepHeadCtx d)
-    (hTy : d.ty = .scalar s) (hle : s.bytes d.width ≤ d.width.bytes) :
-    ∃ step, ParamStepOut d step := by
-  obtain ⟨_, hc⟩ := ctx.classEq
-  rw [hTy] at hc
+/-- A narrow scalar parameter advances `ParamsAt` via either a frame store or slot
+canonicalization. -/
+private theorem ParamsAt.step_scalar_narrow {width : Width} {e : Entry width}
+    {cur : ParamsCursor width} (at_ : ParamsAt e cur) :
+    ∀ {s : Scalar} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass} {val : Val}
+      {vals : List Val} {count index : Nat} {after : Alloc} {cells : EntryCells} {params : Params},
+      cur.tys = .scalar s :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        s.bytes width ≤ width.bytes →
+        ParamClass.ofTy width index (.scalar s) = .ok cls →
+        (paramView width e.mem cls (.scalar s) val (cur.words.take cls.wordCount)).represents =
+          true →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        (∀ {a1 : Alloc} {rest : Params},
+          lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count a1 =
+              .ok (rest, after) →
+            a1.dataMax ≤ e.flatFn.dataBytes) →
+        lowerParams width e.fn.body (.scalar s :: tys) (cls :: classes) cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells (.scalar s :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step,
+          ParamStepOut e cur (.scalar s) tys cls classes val vals count after cells params
+            step := by
+  intro s tys cls classes val vals count index after cells params tysEq classesEq valsEq hle hc here
+    wcLe fitsA fitsRest lowered entry
   simp only [ParamClass.ofTy, hle, ↓reduceIte, Except.ok.injEq] at hc
-  have hCls : d.cls = .word (s.bytes d.width) := hc.symm
-  obtain ⟨later, laterOk, hEnEq⟩ :=
-    entryCells_plain ⟨.scalar s, d.tys, d.val, d.vals, d.cur.nextLevel⟩ rfl
-      (by simpa [hTy] using ctx.entry)
-  cases hw : d.cur.words with
-  | nil =>
-    have := ctx.wcLe
-    simp [hw, hCls, ParamClass.wordCount] at this
-  | cons w
-    ws =>
-    obtain ⟨n, nv⟩ :=
-      paramView_narrow (inp := ⟨d.width, d.entry.mem, s, d.val, w, ws⟩)
-        (by simpa [hw, hTy, hCls] using ctx.here)
-    have lowered := ctx.lowered
-    rw [hTy, hCls] at lowered
+  subst hc
+  obtain ⟨later, laterOk, hEnEq⟩ := entryCells_plain rfl entry
+  cases hw : cur.words with
+  | nil => simp [hw, ParamClass.wordCount] at wcLe
+  | cons w ws =>
+    obtain ⟨n, hValInfo, hRep⟩ := paramView_narrow (by simpa [hw] using here)
     simp only [lowerParams] at lowered
     split at lowered
-    · obtain ⟨fl, flOk⟩ :=
-        lowerParams_frame_ok (inp :=
-          ⟨d.width, d.entry.fn.body, .scalar s, d.tys, s.bytes d.width, d.classes, d.cur.slot,
-            d.count, d.cur.alloc, d.after, d.params⟩)
-          lowered
+    · obtain ⟨fl, hSt, hRest⟩ := lowerParams_frame_ok lowered
       obtain ⟨fstNext, reach, nextAt⟩ :=
-        ctx.at_.frame (spec :=
-          ⟨.scalar s, d.tys, s.bytes d.width, d.classes, d.val, d.vals, fl.off, fl.allocDataOut,
-            fl.allocStoreOut, fl.storeStmt⟩)
-          ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, ctx.valsEq, by
-            simp [Ty.size, Ty.shape], by simpa [Ty.size, Ty.shape] using hle, rfl, rfl, nofun,
-            flOk.allocOk, flOk.writeOk,
-            ctx.fitsRest (by simpa [hCls, ParamClass.wordCount] using flOk.restOk)⟩
+        at_.frame tysEq classesEq valsEq (by simp [Ty.size, Ty.shape])
+          (by simpa [Ty.size, Ty.shape] using hle) rfl rfl nofun hSt.1 hSt.2 (fitsRest hRest.1)
       exact
         ⟨⟨⟨.scalar s, .frame fl.off, false⟩,
             seqs [.frameAddr fl.allocDataOut.nextSlot fl.off, fl.storeStmt], fl.rest,
-            fl.allocStoreOut, fstNext, d.val, [], later⟩,
-          flOk.paramsEq, by simpa [hCls, ParamClass.wordCount] using flOk.restOk, ctx.wcLe,
-          hTy.symm, rfl, reach, laterOk, by simp [hEnEq], by
-          simpa [hCls, ParamClass.wordCount] using nextAt⟩
-    · obtain ⟨rest, restOk, paramsEq⟩ :=
-        lowerParams_skip_ok (inp :=
-          ⟨d.width, d.entry.fn.body, d.tys, d.classes, d.cur.slot + 1, d.count, d.cur.alloc,
-            d.after, d.params, ⟨.scalar s, .slot d.cur.slot, false⟩, canonOf d.width s d.cur.slot⟩)
-          lowered
+            fl.allocStoreOut, fstNext, val, [], later⟩,
+          hRest.2, hRest.1, wcLe, rfl, rfl, reach, laterOk, by simp [hEnEq], nextAt⟩
+    · obtain ⟨rest, restOk, paramsEq⟩ := lowerParams_skip_ok lowered
+      have hnot : Ty.isWide width (.scalar s) = false := by simpa [Ty.isWide] using hle
+      have slotWord : cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits w := by
+        simpa [hw] using at_.held 0 (by simp [hw])
+      have wSmall := at_.small w (by simp [hw])
+      let fstC : Flat.State width.bits :=
+        { cur.fst with
+          frame := cur.fst.frame.set cur.slot (BitVec.ofNat width.bits (s.word width n)) }
+      have hNext :=
+        at_.next (var := ⟨.scalar s, .slot cur.slot, false⟩) (paramVal := .scalar s n) (nextAlloc :=
+          cur.alloc) (fstNext := fstC) (preTargets := []) tysEq classesEq valsEq
+          ⟨(OnlyFresh.set (by simp) _).inv at_.inv,
+            .ofSlots fitsA (by simp [varCell, hnot, Cell.slots, ParamClass.wordCount]) (by simp), by
+            simp [fstC, varCell, hnot, Holds, Ty.admits, wordOf, hle, hValInfo.2], rfl,
+            fun m lo _ => by
+            simp [fstC, ParamClass.wordCount] at lo ⊢
+            omega⟩
+          wcLe (Nat.le_refl _) (fun spans => targetCells_plain rfl)
       exact
-        ParamsAt.step_scalar_narrow_slot (d := ⟨d, s, w, ws, n, rest, later⟩) ctx
-          ⟨hTy, hCls, hle, hw, nv, restOk, paramsEq, laterOk, hEnEq⟩
-
-/-- Extra preconditions for stepping past a slot-kept wide scalar parameter. This is proof-only
-evidence. -/
-private structure WideSlotExtra (d : StepHeadData) (s : Scalar) (rest : Params)
-    (later : EntryCells) : Prop where
-  /-- head type is `.scalar s` -/
-  tyEq : d.ty = .scalar s
-  /-- head class is `.wide` -/
-  clsEq : d.cls = .wide
-  /-- scalar is wider than a machine word -/
-  wide : d.width.bytes < s.bytes d.width
-  /-- remaining parameters lower -/
-  restOk :
-    lowerParams d.width d.entry.fn.body d.tys d.classes (d.cur.slot + 2) d.count d.cur.alloc =
-      .ok (rest, d.after)
-  /-- lowered params prepend the slot variable with `.skip` -/
-  paramsEq : d.params = ⟨⟨.scalar s, .slot d.cur.slot, false⟩ :: rest.vars, .seq .skip rest.entry⟩
-  /-- remaining entry cells match `later` -/
-  laterOk : entryCells d.tys d.vals d.cur.nextLevel = some later
-  /-- entry cells prepend `d.val` -/
-  enEq : d.cells = ⟨d.val :: later.params, later.targets⟩
+        ⟨⟨⟨.scalar s, .slot cur.slot, false⟩, canonOf width s cur.slot, rest, cur.alloc, fstC,
+            .scalar s n, [], later⟩,
+          paramsEq, restOk, wcLe, rfl, rfl,
+          ⟨2,
+            exec_canonOf_word ⟨_, 0, cur.fst⟩ s cur.slot (n := n)
+              (by rw [slotWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, hRep])⟩,
+          laterOk, by simp [hEnEq, hValInfo.1], hNext⟩
 
 /-- A slot-kept wide scalar parameter on a 32-bit target advances `ParamsAt` without code. -/
-private theorem ParamsAt.step_scalar_wide_slot {d : StepHeadData} {s : Scalar} {rest : Params}
-    {later : EntryCells} (ctx : StepHeadCtx d) (extra : WideSlotExtra d s rest later) :
-    ∃ step, ParamStepOut d step := by
-  have hTy := extra.tyEq
-  have hCls := extra.clsEq
-  obtain ⟨hw32, hs64⟩ := width_w32_of_wide extra.wide
-  cases hw : d.cur.words with
-  | nil =>
-    have := ctx.wcLe
-    simp [hw, hCls, ParamClass.wordCount] at this
+private theorem ParamsAt.step_scalar_wide_slot {width : Width} {e : Entry width}
+    {cur : ParamsCursor width} (at_ : ParamsAt e cur) :
+    ∀ {s : Scalar} {tys : List Ty} {classes : List ParamClass} {val : Val} {vals : List Val}
+      {count : Nat} {after : Alloc} {cells : EntryCells} {params rest : Params}
+      {later : EntryCells},
+      cur.tys = .scalar s :: tys →
+        cur.classes = .wide :: classes →
+        cur.vals = val :: vals →
+        width.bytes < s.bytes width →
+        (paramView width e.mem .wide (.scalar s) val (cur.words.take 2)).represents = true →
+        2 ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        lowerParams width e.fn.body tys classes (cur.slot + 2) count cur.alloc = .ok (rest, after) →
+        params = ⟨⟨.scalar s, .slot cur.slot, false⟩ :: rest.vars, .seq .skip rest.entry⟩ →
+        entryCells tys vals cur.nextLevel = some later →
+        cells = ⟨val :: later.params, later.targets⟩ →
+        ∃ step,
+          ParamStepOut e cur (.scalar s) tys .wide classes val vals count after cells params
+            step := by
+  intro s tys classes val vals count after cells params rest later tysEq classesEq valsEq wide here
+    wcLe fitsA restOk paramsEq laterOk enEq
+  obtain ⟨hw32, hs64⟩ := width_w32_of_wide wide
+  cases hw : cur.words with
+  | nil => simp [hw] at wcLe
   | cons wLo restW =>
     cases restW with
-    | nil =>
-      have := ctx.wcLe
-      simp [hw, hCls, ParamClass.wordCount] at this
+    | nil => simp [hw] at wcLe
     | cons wHi
       ws =>
-      have slotLo : d.cur.fst.frame.slots d.cur.slot = BitVec.ofNat d.width.bits wLo := by
-        simpa [hw] using ctx.at_.held 0 (by simp [hw])
-      have slotHi : d.cur.fst.frame.slots (d.cur.slot + 1) = BitVec.ofNat d.width.bits wHi := by
-        simpa [hw] using ctx.at_.held 1 (by simp [hw])
-      have hereW := ctx.here
-      rw [hTy, hCls, hw] at hereW
-      obtain ⟨n, hWide⟩ :=
-        paramView_wide (inp := ⟨d.entry.mem, s, d.val, wLo, wHi, ws⟩) hs64
-          (by simpa [hw32, ParamClass.wordCount] using hereW)
-      have wLo32 : wLo < 2 ^ 32 := by simpa [hw32, Width.w32] using ctx.at_.small wLo (by simp [hw])
-      have wHi32 : wHi < 2 ^ 32 := by simpa [hw32, Width.w32] using ctx.at_.small wHi (by simp [hw])
-      have hwLoEq : wLo = n % 2 ^ 32 := by simpa [Nat.mod_eq_of_lt wLo32] using hWide.loEq
-      have hwHiEq : wHi = n / 2 ^ 32 := by simpa [Nat.mod_eq_of_lt wHi32] using hWide.hiEq
+      have slotLo : cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits wLo := by
+        simpa [hw] using at_.held 0 (by simp [hw])
+      have slotHi : cur.fst.frame.slots (cur.slot + 1) = BitVec.ofNat width.bits wHi := by
+        simpa [hw] using at_.held 1 (by simp [hw])
+      rw [hw] at here
+      obtain ⟨n, hValInfo, hWordsInfo⟩ :=
+        paramView_wide (restWords := ws) hs64 (by simpa [hw32, ParamClass.wordCount] using here)
+      have wLo32 : wLo < 2 ^ 32 := by simpa [hw32, Width.w32] using at_.small wLo (by simp [hw])
+      have wHi32 : wHi < 2 ^ 32 := by simpa [hw32, Width.w32] using at_.small wHi (by simp [hw])
+      have hwLoEq : wLo = n % 2 ^ 32 := by simpa [Nat.mod_eq_of_lt wLo32] using hWordsInfo.1
+      have hwHiEq : wHi = n / 2 ^ 32 := by simpa [Nat.mod_eq_of_lt wHi32] using hWordsInfo.2
       have nLt : n < 2 ^ 64 := by
-        have hR := hWide.inRange
+        have hR := hValInfo.2
         rcases hs64 with rfl | rfl <;> simpa [Scalar.size] using hR
       rw [hwLoEq] at slotLo
       rw [hwHiEq] at slotHi
       have hNext :=
-        ctx.at_.next (adv :=
-          ⟨.scalar s, d.tys, .wide, d.classes, d.val, .scalar s n, d.vals, d.cur.alloc, d.cur.fst,
-            ⟨.scalar s, .slot d.cur.slot, false⟩, []⟩)
-          ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, ctx.valsEq,
-            ⟨ctx.at_.inv,
-              .ofSlots (ctx :=
-                ⟨d.entry.run, d.cur.alloc, d.cur.slot, 2, ⟨.scalar s, .slot d.cur.slot, false⟩⟩)
-                ctx.fitsA
-                (by
-                  rcases hs64 with rfl | rfl <;>
-                    simp [hw32, varCell, Ty.isWide, Scalar.bytes, Width.bytes, Width.w32,
-                      Cell.slots])
-                (by simp),
-              by
-              rcases hs64 with rfl | rfl <;>
-                simpa [hw32, varCell, Ty.isWide, Scalar.bytes, Width.bytes, Width.w32, Holds,
-                  Ty.admits, Scalar.size, nLt] using ⟨slotLo, slotHi⟩,
-              rfl, fun _ _ _ => rfl⟩,
-            by simpa [hCls] using ctx.wcLe, Nat.le_refl _, fun spans =>
-            targetCells_plain ⟨d.entry.mem, .wide, .scalar s, d.val, d.cur.words.take 2⟩ rfl⟩
+        at_.next (var := ⟨.scalar s, .slot cur.slot, false⟩) (paramVal := .scalar s n) (nextAlloc :=
+          cur.alloc) (fstNext := cur.fst) (preTargets := []) tysEq classesEq valsEq
+          ⟨at_.inv,
+            .ofSlots fitsA
+              (by
+                rcases hs64 with rfl | rfl <;>
+                  simp [hw32, varCell, Ty.isWide, Scalar.bytes, Width.bytes, Width.w32, Cell.slots,
+                    ParamClass.wordCount])
+              (by simp),
+            by
+            rcases hs64 with rfl | rfl <;>
+              simpa [hw32, varCell, Ty.isWide, Scalar.bytes, Width.bytes, Width.w32, Holds,
+                Ty.admits, Scalar.size, nLt] using ⟨slotLo, slotHi⟩,
+            rfl, fun _ _ _ => rfl⟩
+          wcLe (Nat.le_refl _) (fun spans => targetCells_plain rfl)
       exact
-        ⟨⟨⟨.scalar s, .slot d.cur.slot, false⟩, .skip, rest, d.cur.alloc, d.cur.fst, .scalar s n,
-            [], later⟩,
-          extra.paramsEq, by simpa [hCls, ParamClass.wordCount] using extra.restOk, ctx.wcLe,
-          hTy.symm, rfl, Reaches.skip d.cur.fst, extra.laterOk, by
-          simp only [extra.enEq, show d.val = .scalar s n from hWide.valEq], by
-          simpa [hCls] using hNext⟩
+        ⟨⟨⟨.scalar s, .slot cur.slot, false⟩, .skip, rest, cur.alloc, cur.fst, .scalar s n, [],
+            later⟩,
+          paramsEq, restOk, wcLe, rfl, rfl, Reaches.skip cur.fst, laterOk, by
+          simp only [enEq, hValInfo.1], hNext⟩
 
 /-- A wide scalar parameter advances `ParamsAt` via either a frame store or a slot pair. -/
-private theorem ParamsAt.step_scalar_wide {d : StepHeadData} {s : Scalar} (ctx : StepHeadCtx d)
-    (hTy : d.ty = .scalar s) (hgt : d.width.bytes < s.bytes d.width) :
-    ∃ step, ParamStepOut d step := by
-  have hnotle : ¬s.bytes d.width ≤ d.width.bytes := Nat.not_le_of_gt hgt
-  obtain ⟨_, hc⟩ := ctx.classEq
-  rw [hTy] at hc
+private theorem ParamsAt.step_scalar_wide {width : Width} {e : Entry width}
+    {cur : ParamsCursor width} (at_ : ParamsAt e cur) :
+    ∀ {s : Scalar} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass} {val : Val}
+      {vals : List Val} {count index : Nat} {after : Alloc} {cells : EntryCells} {params : Params},
+      cur.tys = .scalar s :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        width.bytes < s.bytes width →
+        ParamClass.ofTy width index (.scalar s) = .ok cls →
+        (paramView width e.mem cls (.scalar s) val (cur.words.take cls.wordCount)).represents =
+          true →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        (∀ {a1 : Alloc} {rest : Params},
+          lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count a1 =
+              .ok (rest, after) →
+            a1.dataMax ≤ e.flatFn.dataBytes) →
+        lowerParams width e.fn.body (.scalar s :: tys) (cls :: classes) cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells (.scalar s :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step,
+          ParamStepOut e cur (.scalar s) tys cls classes val vals count after cells params
+            step := by
+  intro s tys cls classes val vals count index after cells params tysEq classesEq valsEq hgt hc here
+    wcLe fitsA fitsRest lowered entry
+  have hnotle : ¬s.bytes width ≤ width.bytes := Nat.not_le_of_gt hgt
   simp only [ParamClass.ofTy, hnotle, ↓reduceIte, Except.ok.injEq] at hc
-  have hCls : d.cls = .wide := hc.symm
-  obtain ⟨later, laterOk, hEnEq⟩ :=
-    entryCells_plain ⟨.scalar s, d.tys, d.val, d.vals, d.cur.nextLevel⟩ rfl
-      (by simpa [hTy] using ctx.entry)
-  have lowered := ctx.lowered
-  rw [hTy, hCls] at lowered
+  subst hc
+  obtain ⟨later, laterOk, hEnEq⟩ := entryCells_plain rfl entry
   simp only [lowerParams] at lowered
   split at lowered
-  · obtain ⟨fw, fwOk⟩ :=
-      lowerParams_frameWide_ok (inp :=
-        ⟨d.width, d.entry.fn.body, s, d.tys, d.classes, d.cur.slot, d.count, d.cur.alloc, d.after,
-          d.params⟩)
-        lowered
+  · obtain ⟨fw, hSt, hRest⟩ := lowerParams_frameWide_ok lowered
     obtain ⟨fstNext, reach, nextAt⟩ :=
-      ctx.at_.frameWide (spec :=
-        ⟨s, d.tys, d.classes, d.val, d.vals, fw.off, fw.allocDataOut, fw.allocLoOut, fw.allocHiOut,
-          fw.loStmt, fw.hiStmt⟩)
-        ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, ctx.valsEq, hgt,
-          fwOk.allocOk, fwOk.loOk, fwOk.hiOk,
-          ctx.fitsRest (by simpa [hCls, ParamClass.wordCount] using fwOk.restOk)⟩
+      at_.frameWide tysEq classesEq valsEq hgt hSt.1 hSt.2.1 hSt.2.2 (fitsRest hRest.1)
     exact
       ⟨⟨⟨.scalar s, .frame fw.off, false⟩,
           seqs [.frameAddr fw.allocDataOut.nextSlot fw.off, fw.loStmt, fw.hiStmt], fw.rest,
-          fw.allocHiOut, fstNext, d.val, [], later⟩,
-        fwOk.paramsEq, by simpa [hCls, ParamClass.wordCount] using fwOk.restOk, ctx.wcLe, hTy.symm,
-        rfl, reach, laterOk, by simp [hEnEq], by simpa [hCls, ParamClass.wordCount] using nextAt⟩
-  · obtain ⟨rest, restOk, paramsEq⟩ :=
-      lowerParams_skip_ok (inp :=
-        ⟨d.width, d.entry.fn.body, d.tys, d.classes, d.cur.slot + 2, d.count, d.cur.alloc, d.after,
-          d.params, ⟨.scalar s, .slot d.cur.slot, false⟩, .skip⟩)
-        lowered
-    exact ParamsAt.step_scalar_wide_slot ctx ⟨hTy, hCls, hgt, restOk, paramsEq, laterOk, hEnEq⟩
-
-/-- Decoded target cell and encoding for a by-reference parameter (reference or slice). This is
-proof-only evidence. -/
-private structure TargetStepView {width : Width} (e : Entry width) (cur : ParamsCursor width)
-    (ex : Bool) (targetTy : Ty) (targetVal : Val) (addr : Nat) (bytes : List UInt8) : Prop where
-  /-- target value encodes to `bytes` -/
-  enc : targetTy.encode width targetVal = some bytes
-  /-- target cell exists at `cur.nextLevel` -/
-  cellLookup : cellAt (cellsOf e.run cur.scope) cur.nextLevel = some ⟨targetTy, .mem addr, ex⟩
-  /-- `homeIn` resolves to the target cell -/
-  home : homeIn e.run cur.scope ⟨cur.nextLevel, []⟩ = some ⟨addr, targetTy, ex⟩
-  /-- target cell level is in bounds of `cur.st.cells` -/
-  lt : cur.nextLevel < cur.st.cells.length
-
-/-- Inputs for decoding a reference parameter's target cell and encoding. This is data. -/
-private structure RefStepQuery where
-  /-- head step data -/
-  head : StepHeadData
-  /-- whether the reference is exclusive -/
-  exclusive : Bool
-  /-- target type -/
-  target : Ty
-  /-- address word -/
-  addr : Nat
-  /-- remaining argument words -/
-  restWords : List Nat
-
-/-- Preconditions for `ref_step_view`. This is proof-only evidence. -/
-private structure RefStepExtra (q : RefStepQuery) : Prop where
-  /-- head type is `.ref q.exclusive q.target` -/
-  tyEq : q.head.ty = .ref q.exclusive q.target
-  /-- head class is `.ref` -/
-  clsEq : q.head.cls = .ref
-  /-- remaining words start with `q.addr :: q.restWords` -/
-  wordsEq : q.head.cur.words = q.addr :: q.restWords
-
-/-- A reference parameter whose words are `q.addr :: q.restWords` yields `TargetStepView`. -/
-private theorem ref_step_view {q : RefStepQuery} (ctx : StepHeadCtx q.head)
-    (extra : RefStepExtra q) :
-    ∃ bytes,
-      TargetStepView q.head.entry q.head.cur q.exclusive q.target q.head.val q.addr bytes := by
-  have here := ctx.here
-  rw [extra.tyEq, extra.clsEq, extra.wordsEq] at here
-  obtain ⟨bytes, henc⟩ : ∃ bytes, q.target.encode q.head.width q.head.val = some bytes := by
-    simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
-    split at here
-    · exact ⟨_, ‹_›⟩
-    · simp only [Bool.false_eq_true] at here
-  have cellLookup :
-    cellAt (cellsOf q.head.entry.run q.head.cur.scope) q.head.cur.nextLevel =
-      some ⟨q.target, .mem q.addr, q.exclusive⟩ := by
-    have hT := ctx.at_.targets 0 ⟨q.target, .mem q.addr, q.exclusive⟩
-    rw [ctx.tysEq, ctx.classesEq, ctx.valsEq, extra.tyEq, extra.clsEq, extra.wordsEq] at hT
-    simpa [argsView, paramView, henc, targetCells, ParamClass.wordCount] using hT
-  exact
-    ⟨bytes, henc, cellLookup, by simp [homeIn, pathHome, cellLookup, selAddr], by
-      rw [ctx.at_.inv.cells.1]
-      exact (cellAt_index cellLookup).1⟩
+          fw.allocHiOut, fstNext, val, [], later⟩,
+        hRest.2, hRest.1, wcLe, rfl, rfl, reach, laterOk, by simp [hEnEq], nextAt⟩
+  · obtain ⟨rest, restOk, paramsEq⟩ := lowerParams_skip_ok lowered
+    exact
+      at_.step_scalar_wide_slot tysEq classesEq valsEq hgt here wcLe fitsA restOk paramsEq laterOk
+        hEnEq
 
 /-- A reference parameter advances `ParamsAt` without runtime code. -/
-private theorem ParamsAt.step_ref {d : StepHeadData} {ex : Bool} {target : Ty} (ctx : StepHeadCtx d)
-    (hTy : d.ty = .ref ex target) : ∃ step, ParamStepOut d step := by
-  obtain ⟨_, hc⟩ := ctx.classEq
-  rw [hTy] at hc
+private theorem ParamsAt.step_ref {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {ex : Bool} {target : Ty} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass}
+      {val : Val} {vals : List Val} {count index : Nat} {after : Alloc} {cells : EntryCells}
+      {params : Params},
+      cur.tys = .ref ex target :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        ParamClass.ofTy width index (.ref ex target) = .ok cls →
+        (paramView width e.mem cls (.ref ex target) val (cur.words.take cls.wordCount)).represents =
+          true →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        lowerParams width e.fn.body (.ref ex target :: tys) (cls :: classes) cur.slot count
+            cur.alloc =
+          .ok (params, after) →
+        entryCells (.ref ex target :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step,
+          ParamStepOut e cur (.ref ex target) tys cls classes val vals count after cells params
+            step := by
+  intro ex target tys cls classes val vals count index after cells params tysEq classesEq valsEq hc
+    here wcLe fitsA lowered entry
   simp only [ParamClass.ofTy] at hc
   split at hc
   · cases hc
-  · have hCls : d.cls = .ref := (Except.ok.inj hc).symm
-    have lowered := ctx.lowered
-    rw [hTy, hCls] at lowered
+  · obtain rfl : cls = .ref := (Except.ok.inj hc).symm
     simp only [lowerParams] at lowered
-    obtain ⟨rest, restOk, paramsEq⟩ :=
-      lowerParams_skip_ok (inp :=
-        ⟨d.width, d.entry.fn.body, d.tys, d.classes, d.cur.slot + 1, d.count, d.cur.alloc, d.after,
-          d.params, ⟨.ref ex target, .slot d.cur.slot, false⟩, .skip⟩)
-        lowered
-    obtain ⟨later, laterOk, hEnEq⟩ :=
-      entryCells_ref_step ⟨.ref ex target, d.tys, d.val, d.vals, d.cur.nextLevel⟩ rfl
-        (by simpa [hTy] using ctx.entry)
-    cases hw : d.cur.words with
-    | nil =>
-      have := ctx.wcLe
-      simp [hw, hCls, ParamClass.wordCount] at this
+    obtain ⟨rest, restOk, paramsEq⟩ := lowerParams_skip_ok lowered
+    obtain ⟨later, laterOk, hEnEq⟩ := entryCells_ref_step entry
+    cases hw : cur.words with
+    | nil => simp [hw, ParamClass.wordCount] at wcLe
     | cons addr
       ws =>
-      have slotWord : d.cur.fst.frame.slots d.cur.slot = BitVec.ofNat d.width.bits addr := by
-        simpa [hw] using ctx.at_.held 0 (by simp [hw])
-      obtain ⟨bytes, rv⟩ := ref_step_view (q := ⟨d, ex, target, addr, ws⟩) ctx ⟨hTy, hCls, hw⟩
+      have slotWord : cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits addr := by
+        simpa [hw] using at_.held 0 (by simp [hw])
+      rw [hw] at here
+      obtain ⟨bytes, henc⟩ : ∃ bytes, target.encode width val = some bytes := by
+        simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
+        split at here
+        · exact ⟨_, ‹_›⟩
+        · simp only [Bool.false_eq_true] at here
+      have cellLookup :
+        cellAt (cellsOf e.run cur.scope) cur.nextLevel = some ⟨target, .mem addr, ex⟩ := by
+        have hT := at_.targets 0 ⟨target, .mem addr, ex⟩
+        rw [tysEq, classesEq, valsEq, hw] at hT
+        simpa [argsView, paramView, henc, targetCells, ParamClass.wordCount] using hT
+      have hHome : homeIn e.run cur.scope ⟨cur.nextLevel, []⟩ = some ⟨addr, target, ex⟩ := by
+        simp [homeIn, pathHome, cellLookup, selAddr]
+      have hLt : cur.nextLevel < cur.st.cells.length := by
+        rw [at_.inv.cells.1]
+        exact (cellAt_index cellLookup).1
       have hNext :=
-        ctx.at_.next (adv :=
-          ⟨.ref ex target, d.tys, .ref, d.classes, d.val, .ref ⟨d.cur.nextLevel, []⟩, d.vals,
-            d.cur.alloc, d.cur.fst, ⟨.ref ex target, .slot d.cur.slot, false⟩,
-            [⟨target, .mem addr, ex⟩]⟩)
-          ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, ctx.valsEq,
-            ⟨ctx.at_.inv,
-              .ofSlots (ctx :=
-                ⟨d.entry.run, d.cur.alloc, d.cur.slot, 1,
-                  ⟨.ref ex target, .slot d.cur.slot, false⟩⟩)
-                ctx.fitsA (by simp [varCell, Ty.isWide, Cell.slots]) (by simp),
-              by
-              simpa [varCell, Ty.isWide, Holds, Ty.admits, wordOf, refAddr, rv.home] using slotWord,
-              by simpa [Borrow.NoAlias.pointsBelow] using rv.lt, fun _ _ _ => rfl⟩,
-            by simpa [hCls] using ctx.wcLe, Nat.le_refl _, fun spans => by
-            simp [hw, paramView, rv.enc, targetCells, ParamClass.wordCount]⟩
+        at_.next (var := ⟨.ref ex target, .slot cur.slot, false⟩) (paramVal :=
+          .ref ⟨cur.nextLevel, []⟩) (nextAlloc := cur.alloc) (fstNext := cur.fst) (preTargets :=
+          [⟨target, .mem addr, ex⟩]) tysEq classesEq valsEq
+          ⟨at_.inv,
+            .ofSlots fitsA (by simp [varCell, Ty.isWide, Cell.slots, ParamClass.wordCount])
+              (by simp),
+            by simpa [varCell, Ty.isWide, Holds, Ty.admits, wordOf, refAddr, hHome] using slotWord,
+            by simpa [Borrow.NoAlias.pointsBelow] using hLt, fun _ _ _ => rfl⟩
+          wcLe (Nat.le_refl _)
+          (fun spans => by simp [hw, paramView, henc, targetCells, ParamClass.wordCount])
       exact
-        ⟨⟨⟨.ref ex target, .slot d.cur.slot, false⟩, .skip, rest, d.cur.alloc, d.cur.fst,
-            .ref ⟨d.cur.nextLevel, []⟩, [⟨target, .mem addr, ex⟩], later⟩,
-          paramsEq, by simpa [hCls, ParamClass.wordCount] using restOk, ctx.wcLe, hTy.symm, rfl,
-          Reaches.skip d.cur.fst, laterOk, by simp [hEnEq], by simpa [hCls] using hNext⟩
-
-/-- Inputs for decoding a slice parameter's target cell and encoding. This is data. -/
-private structure SliceStepQuery where
-  /-- head step data -/
-  head : StepHeadData
-  /-- whether the slice is exclusive -/
-  exclusive : Bool
-  /-- slice element type -/
-  target : Ty
-  /-- slice elements -/
-  elems : List Val
-  /-- slice data pointer word -/
-  addr : Nat
-  /-- slice length word -/
-  len : Nat
-  /-- remaining argument words -/
-  restWords : List Nat
-
-/-- Preconditions for `slice_step_view`. This is proof-only evidence. -/
-private structure SliceStepExtra (q : SliceStepQuery) : Prop where
-  /-- head type is `.slice q.exclusive q.target` -/
-  tyEq : q.head.ty = .slice q.exclusive q.target
-  /-- head class is `.slice` -/
-  clsEq : q.head.cls = .slice
-  /-- head argument value is `.agg q.elems` -/
-  valEq : q.head.val = .agg q.elems
-  /-- remaining words start with `q.addr :: q.len :: q.restWords` -/
-  wordsEq : q.head.cur.words = q.addr :: q.len :: q.restWords
-
-/-- A slice parameter whose words are `q.addr :: q.len :: q.restWords` yields `TargetStepView`. -/
-private theorem slice_step_view {q : SliceStepQuery} (ctx : StepHeadCtx q.head)
-    (extra : SliceStepExtra q) :
-    q.len = q.elems.length ∧
-      ∃ bytes,
-        TargetStepView q.head.entry q.head.cur q.exclusive (.arr q.target q.elems.length)
-          (.agg q.elems) q.addr bytes := by
-  have here := ctx.here
-  rw [extra.tyEq, extra.clsEq, extra.valEq, extra.wordsEq] at here
-  obtain ⟨bytes, henc⟩ :
-    ∃ bytes, (Ty.arr q.target q.elems.length).encode q.head.width (.agg q.elems) = some bytes := by
-    simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
-    split at here
-    · exact ⟨_, ‹_›⟩
-    · simp only [Bool.false_eq_true] at here
-  have hLen : q.len = q.elems.length := by
-    simp [paramView, henc, ParamClass.wordCount] at here
-    obtain ⟨⟨hLenEq, _⟩, _⟩ := here
-    exact hLenEq
-  have cellLookup :
-    cellAt (cellsOf q.head.entry.run q.head.cur.scope) q.head.cur.nextLevel =
-      some ⟨.arr q.target q.elems.length, .mem q.addr, q.exclusive⟩ := by
-    have hT := ctx.at_.targets 0 ⟨.arr q.target q.elems.length, .mem q.addr, q.exclusive⟩
-    rw [ctx.tysEq, ctx.classesEq, ctx.valsEq, extra.tyEq, extra.clsEq, extra.valEq,
-      extra.wordsEq] at hT
-    simpa [argsView, paramView, henc, targetCells, ParamClass.wordCount] using hT
-  exact
-    ⟨hLen, bytes, henc, cellLookup, by simp [homeIn, pathHome, cellLookup, selAddr], by
-      rw [ctx.at_.inv.cells.1]
-      exact (cellAt_index cellLookup).1⟩
-
-/-- Decoding a slice parameter's target cell and encoding advances `ParamsAt` past it. -/
-private theorem slice_step_next {q : SliceStepQuery} {bytes : List UInt8} (ctx : StepHeadCtx q.head)
-    (extra : SliceStepExtra q) (hLen : q.len = q.elems.length)
-    (sv :
-      TargetStepView q.head.entry q.head.cur q.exclusive (.arr q.target q.elems.length)
-        (.agg q.elems) q.addr bytes) :
-    ParamsAt q.head.entry
-      { q.head.cur with
-        tys := q.head.tys
-        classes := q.head.classes
-        vals := q.head.vals
-        slot := q.head.cur.slot + (ParamClass.slice).wordCount
-        words := q.head.cur.words.drop (ParamClass.slice).wordCount
-        scope := q.head.cur.scope.push ⟨.slice q.exclusive q.target, .slot q.head.cur.slot, false⟩
-        st := q.head.cur.st.push (.slice ⟨q.head.cur.nextLevel, []⟩ 0 q.elems.length)
-        nextLevel := q.head.cur.nextLevel + 1 } := by
-  have hw := extra.wordsEq
-  have h0 : q.head.cur.fst.frame.slots q.head.cur.slot = BitVec.ofNat q.head.width.bits q.addr := by
-    simpa [hw] using ctx.at_.held 0 (by simp [hw])
-  have h1 :
-    q.head.cur.fst.frame.slots (q.head.cur.slot + 1) =
-      BitVec.ofNat q.head.width.bits q.elems.length := by
-    rw [← hLen]
-    simpa [hw] using ctx.at_.held 1 (by simp [hw])
-  have hSmall : q.elems.length < 2 ^ q.head.width.bits := by
-    rw [← hLen]
-    exact ctx.at_.small q.len (by simp [hw])
-  exact
-    ctx.at_.next (adv :=
-      ⟨.slice q.exclusive q.target, q.head.tys, .slice, q.head.classes, q.head.val,
-        .slice ⟨q.head.cur.nextLevel, []⟩ 0 q.elems.length, q.head.vals, q.head.cur.alloc,
-        q.head.cur.fst, ⟨.slice q.exclusive q.target, .slot q.head.cur.slot, false⟩,
-        [⟨.arr q.target q.elems.length, .mem q.addr, q.exclusive⟩]⟩)
-      ⟨by simpa [extra.tyEq] using ctx.tysEq, by simpa [extra.clsEq] using ctx.classesEq,
-        ctx.valsEq,
-        ⟨ctx.at_.inv,
-          .ofSlots (ctx :=
-            ⟨q.head.entry.run, q.head.cur.alloc, q.head.cur.slot, 2,
-              ⟨.slice q.exclusive q.target, .slot q.head.cur.slot, false⟩⟩)
-            ctx.fitsA (by simp [varCell, Ty.isWide, Cell.slots]) (by simp),
-          by simpa [varCell, Ty.isWide, Holds, SliceHolds, sv.home] using ⟨hSmall, h0, h1⟩, by
-          simpa [Borrow.NoAlias.pointsBelow] using sv.lt, fun _ _ _ => rfl⟩,
-        by simpa [extra.clsEq] using ctx.wcLe, Nat.le_refl _, fun spans => by
-        simp [extra.valEq, hw, hLen, paramView, sv.enc, targetCells, ParamClass.wordCount]⟩
+        ⟨⟨⟨.ref ex target, .slot cur.slot, false⟩, .skip, rest, cur.alloc, cur.fst,
+            .ref ⟨cur.nextLevel, []⟩, [⟨target, .mem addr, ex⟩], later⟩,
+          paramsEq, restOk, wcLe, rfl, rfl, Reaches.skip cur.fst, laterOk, by simp [hEnEq], hNext⟩
 
 /-- A slice parameter advances `ParamsAt` without runtime code. -/
-private theorem ParamsAt.step_slice {d : StepHeadData} {ex : Bool} {target : Ty}
-    (ctx : StepHeadCtx d) (hTy : d.ty = .slice ex target) : ∃ step, ParamStepOut d step := by
-  obtain ⟨_, hc⟩ := ctx.classEq
-  rw [hTy] at hc
+private theorem ParamsAt.step_slice {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {ex : Bool} {target : Ty} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass}
+      {val : Val} {vals : List Val} {count index : Nat} {after : Alloc} {cells : EntryCells}
+      {params : Params},
+      cur.tys = .slice ex target :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        ParamClass.ofTy width index (.slice ex target) = .ok cls →
+        (paramView width e.mem cls (.slice ex target) val
+              (cur.words.take cls.wordCount)).represents =
+          true →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        lowerParams width e.fn.body (.slice ex target :: tys) (cls :: classes) cur.slot count
+            cur.alloc =
+          .ok (params, after) →
+        entryCells (.slice ex target :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step,
+          ParamStepOut e cur (.slice ex target) tys cls classes val vals count after cells params
+            step := by
+  intro ex target tys cls classes val vals count index after cells params tysEq classesEq valsEq hc
+    here wcLe fitsA lowered entry
   simp only [ParamClass.ofTy] at hc
   split at hc
   · cases hc
-  · have hCls : d.cls = .slice := (Except.ok.inj hc).symm
-    have lowered := ctx.lowered
-    rw [hTy, hCls] at lowered
+  · obtain rfl : cls = .slice := (Except.ok.inj hc).symm
     simp only [lowerParams] at lowered
-    obtain ⟨rest, restOk, paramsEq⟩ :=
-      lowerParams_skip_ok (inp :=
-        ⟨d.width, d.entry.fn.body, d.tys, d.classes, d.cur.slot + 2, d.count, d.cur.alloc, d.after,
-          d.params, ⟨.slice ex target, .slot d.cur.slot, false⟩, .skip⟩)
-        lowered
-    obtain ⟨elems, later, hOut⟩ :=
-      entryCells_slice_step ⟨.slice ex target, d.tys, d.val, d.vals, d.cur.nextLevel⟩ rfl
-        (by simpa [hTy] using ctx.entry)
-    cases hw : d.cur.words with
-    | nil =>
-      have := ctx.wcLe
-      simp [hw, hCls, ParamClass.wordCount] at this
+    obtain ⟨rest, restOk, paramsEq⟩ := lowerParams_skip_ok lowered
+    obtain ⟨elems, later, hSl⟩ := entryCells_slice_step entry
+    obtain ⟨rfl, hLaterOk⟩ := hSl.1
+    cases hw : cur.words with
+    | nil => simp [hw, ParamClass.wordCount] at wcLe
     | cons addr restW =>
       cases restW with
-      | nil =>
-        have := ctx.wcLe
-        simp [hw, hCls, ParamClass.wordCount] at this
+      | nil => simp [hw, ParamClass.wordCount] at wcLe
       | cons len ws =>
-        let q : SliceStepQuery := ⟨d, ex, target, elems, addr, len, ws⟩
-        have extra : SliceStepExtra q := ⟨hTy, hCls, hOut.valEq, hw⟩
-        obtain ⟨hLen, bytes, sv⟩ := slice_step_view (q := q) ctx extra
+        rw [hw] at here
+        obtain ⟨bytes, henc⟩ :
+          ∃ bytes, (Ty.arr target elems.length).encode width (.agg elems) = some bytes := by
+          simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
+          split at here
+          · exact ⟨_, ‹_›⟩
+          · simp only [Bool.false_eq_true] at here
+        have hLen : len = elems.length := by
+          simp [paramView, henc, ParamClass.wordCount] at here
+          exact here.1.1
+        have cellLookup :
+          cellAt (cellsOf e.run cur.scope) cur.nextLevel =
+            some ⟨.arr target elems.length, .mem addr, ex⟩ := by
+          have hT := at_.targets 0 ⟨.arr target elems.length, .mem addr, ex⟩
+          rw [tysEq, classesEq, valsEq, hw] at hT
+          simpa [argsView, paramView, henc, targetCells, ParamClass.wordCount] using hT
+        have hHome :
+          homeIn e.run cur.scope ⟨cur.nextLevel, []⟩ =
+            some ⟨addr, .arr target elems.length, ex⟩ := by
+          simp [homeIn, pathHome, cellLookup, selAddr]
+        have h0 : cur.fst.frame.slots cur.slot = BitVec.ofNat width.bits addr := by
+          simpa [hw] using at_.held 0 (by simp [hw])
+        have h1 : cur.fst.frame.slots (cur.slot + 1) = BitVec.ofNat width.bits elems.length := by
+          simpa [hw, hLen] using at_.held 1 (by simp [hw])
+        have hSmall : elems.length < 2 ^ width.bits := by
+          simpa [hLen] using at_.small len (by simp [hw])
+        have hNext :=
+          at_.next (var := ⟨.slice ex target, .slot cur.slot, false⟩) (paramVal :=
+            .slice ⟨cur.nextLevel, []⟩ 0 elems.length) (nextAlloc := cur.alloc) (fstNext := cur.fst)
+            (preTargets := [⟨.arr target elems.length, .mem addr, ex⟩]) tysEq classesEq valsEq
+            ⟨at_.inv,
+              .ofSlots fitsA (by simp [varCell, Ty.isWide, Cell.slots, ParamClass.wordCount])
+                (by simp),
+              by simpa [varCell, Ty.isWide, Holds, SliceHolds, hHome] using ⟨hSmall, h0, h1⟩, by
+              simpa [Borrow.NoAlias.pointsBelow, at_.inv.cells.1] using (cellAt_index cellLookup).1,
+              fun _ _ _ => rfl⟩
+            wcLe (Nat.le_refl _)
+            (fun spans => by simp [hw, hLen, paramView, henc, targetCells, ParamClass.wordCount])
         exact
-          ⟨⟨⟨.slice ex target, .slot d.cur.slot, false⟩, .skip, rest, d.cur.alloc, d.cur.fst,
-              .slice ⟨d.cur.nextLevel, []⟩ 0 elems.length,
+          ⟨⟨⟨.slice ex target, .slot cur.slot, false⟩, .skip, rest, cur.alloc, cur.fst,
+              .slice ⟨cur.nextLevel, []⟩ 0 elems.length,
               [⟨.arr target elems.length, .mem addr, ex⟩], later⟩,
-            paramsEq, by simpa [hCls, ParamClass.wordCount] using restOk, ctx.wcLe, hTy.symm, rfl,
-            Reaches.skip d.cur.fst, hOut.laterOk, by simp [hOut.cellsEq], by
-            simpa [hCls] using slice_step_next (q := q) ctx extra hLen sv⟩
+            paramsEq, restOk, wcLe, rfl, rfl, Reaches.skip cur.fst, hLaterOk, by simp [hSl.2],
+            hNext⟩
 
-/-- Unpacked class and frame-lowering facts for a small aggregate parameter. This is proof-only
-evidence. -/
-private structure AggStepView (d : StepHeadData) (fl : FrameLowered) : Prop where
-  /-- class is a single word of `d.ty.size d.width` bytes -/
-  clsEq : d.cls = .word (d.ty.size d.width)
-  /-- aggregate type holds no reference -/
-  noRef : Ty.holdsRef d.ty = false
-  /-- aggregate fits in one machine word -/
-  small : d.ty.size d.width ≤ d.width.bytes
-  /-- `lowerParams` unpacked into `fl` -/
-  flOk :
-    FrameLoweredOk
-      ⟨d.width, d.entry.fn.body, d.ty, d.tys, d.ty.size d.width, d.classes, d.cur.slot, d.count,
-        d.cur.alloc, d.after, d.params⟩
-      fl
-
-/-- A small aggregate parameter's class and lowering obligations yield `AggStepView`. -/
-private theorem agg_step_view {d : StepHeadData} (ctx : StepHeadCtx d)
-    (hByRef : d.ty.isByRef = false) (hNotUnit : d.ty ≠ .unit) (hNotScalar : ∀ s, d.ty ≠ .scalar s) :
-    ∃ fl : FrameLowered, AggStepView d fl := by
-  obtain ⟨_, hc⟩ := ctx.classEq
-  have lowered := ctx.lowered
-  cases hTy : d.ty with
-  | unit => exact (hNotUnit hTy).elim
-  | scalar s => exact (hNotScalar s hTy).elim
+/-- A small aggregate parameter passed in one word and stored in the frame advances `ParamsAt`. -/
+private theorem ParamsAt.step_agg {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {ty : Ty} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass} {val : Val}
+      {vals : List Val} {count index : Nat} {after : Alloc} {cells : EntryCells} {params : Params},
+      cur.tys = ty :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        ty.isByRef = false →
+        ty ≠ .unit →
+        (∀ s, ty ≠ .scalar s) →
+        ParamClass.ofTy width index ty = .ok cls →
+        cls.wordCount ≤ cur.words.length →
+        (∀ {a1 : Alloc} {rest : Params},
+          lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count a1 =
+              .ok (rest, after) →
+            a1.dataMax ≤ e.flatFn.dataBytes) →
+        lowerParams width e.fn.body (ty :: tys) (cls :: classes) cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells (ty :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step, ParamStepOut e cur ty tys cls classes val vals count after cells params step := by
+  intro ty tys cls classes val vals count index after cells params tysEq classesEq valsEq hByRef
+    hNotUnit hNotScalar hc wcLe fitsRest lowered entry
+  obtain ⟨later, laterOk, hEnEq⟩ := entryCells_plain hByRef entry
+  cases ty with
+  | unit => exact (hNotUnit rfl).elim
+  | scalar s => exact (hNotScalar s rfl).elim
   | ref _ _
-  | slice _ _ =>
-    rw [hTy] at hByRef
-    cases hByRef
+  | slice _ _ => cases hByRef
   | arr _ _
   | struct _ _
   | enum _ _
   | slots _ _ =>
-    rw [hTy] at hc lowered
     simp only [ParamClass.ofTy] at hc
     split at hc
     · cases hc
     · rename_i hNoRef
       split at hc
-      · have hCls : d.cls = .word (d.ty.size d.width) := by
-          rw [hTy]
-          exact (Except.ok.inj hc).symm
-        rw [hCls, hTy] at lowered
+      · obtain rfl : cls = .word _ := (Except.ok.inj hc).symm
         simp only [lowerParams] at lowered
-        obtain ⟨fl, flOk⟩ :=
-          lowerParams_frame_ok (inp :=
-            ⟨d.width, d.entry.fn.body, d.ty, d.tys, d.ty.size d.width, d.classes, d.cur.slot,
-              d.count, d.cur.alloc, d.after, d.params⟩)
-            (by simpa [hTy, ParamClass.wordCount] using lowered)
+        obtain ⟨fl, hSt, hRest⟩ :=
+          lowerParams_frame_ok (by simpa [ParamClass.wordCount] using lowered)
+        obtain ⟨fstNext, reach, nextAt⟩ :=
+          at_.frame tysEq classesEq valsEq rfl (by omega)
+            (by simpa [Lower.Ty.holdsRef, Bool.not_eq_true] using hNoRef) hByRef hNotUnit hSt.1
+            hSt.2 (fitsRest hRest.1)
         exact
-          ⟨fl, hCls, by simpa [hTy, Lower.Ty.holdsRef, Bool.not_eq_true] using hNoRef, by
-            rw [hTy]
-            omega, flOk⟩
+          ⟨⟨⟨_, .frame fl.off, false⟩,
+              seqs [.frameAddr fl.allocDataOut.nextSlot fl.off, fl.storeStmt], fl.rest,
+              fl.allocStoreOut, fstNext, val, [], later⟩,
+            hRest.2, hRest.1, wcLe, rfl, rfl, reach, laterOk, by simp [hEnEq], nextAt⟩
       · cases hc
 
-/-- A small aggregate parameter passed in one word and stored in the frame advances `ParamsAt`. -/
-private theorem ParamsAt.step_agg {d : StepHeadData} (ctx : StepHeadCtx d)
-    (hByRef : d.ty.isByRef = false) (hNotUnit : d.ty ≠ .unit) (hNotScalar : ∀ s, d.ty ≠ .scalar s) :
-    ∃ step, ParamStepOut d step := by
-  obtain ⟨fl, av⟩ := agg_step_view ctx hByRef hNotUnit hNotScalar
-  have hClsEq := av.clsEq
-  obtain ⟨later, laterOk, hEnEq⟩ :=
-    entryCells_plain ⟨d.ty, d.tys, d.val, d.vals, d.cur.nextLevel⟩ hByRef ctx.entry
-  obtain ⟨fstNext, reach, nextAt⟩ :=
-    ctx.at_.frame (spec :=
-      ⟨d.ty, d.tys, d.ty.size d.width, d.classes, d.val, d.vals, fl.off, fl.allocDataOut,
-        fl.allocStoreOut, fl.storeStmt⟩)
-      ⟨ctx.tysEq, by simpa [hClsEq] using ctx.classesEq, ctx.valsEq, rfl, av.small, av.noRef,
-        hByRef, hNotUnit, av.flOk.allocOk, av.flOk.writeOk,
-        ctx.fitsRest (by simpa [hClsEq, ParamClass.wordCount] using av.flOk.restOk)⟩
-  exact
-    ⟨⟨⟨d.ty, .frame fl.off, false⟩, seqs [.frameAddr fl.allocDataOut.nextSlot fl.off, fl.storeStmt],
-        fl.rest, fl.allocStoreOut, fstNext, d.val, [], later⟩,
-      av.flOk.paramsEq, by simpa [hClsEq, ParamClass.wordCount] using av.flOk.restOk, ctx.wcLe, rfl,
-      rfl, reach, laterOk, by simp [hEnEq], by simpa [hClsEq, ParamClass.wordCount] using nextAt⟩
-
-/-- Proof obligations for calling `ParamsAt.step`. This is proof-only evidence. -/
-private structure StepCallIn (d : StepHeadData) : Prop where
-  /-- `ParamsAt` holds at `d.cur` -/
-  at_ : ParamsAt d.entry d.cur
-  /-- cursor types match -/
-  tysEq : d.cur.tys = d.ty :: d.tys
-  /-- cursor classes match -/
-  classesEq : d.cur.classes = d.cls :: d.classes
-  /-- cursor values match -/
-  valsEq : d.cur.vals = d.val :: d.vals
-  /-- lowering of `d.ty :: d.tys` succeeds -/
-  lowered :
-    lowerParams d.width d.entry.fn.body (d.ty :: d.tys) (d.cls :: d.classes) d.cur.slot d.count
-        d.cur.alloc =
-      .ok (d.params, d.after)
-  /-- `entryCells` succeeds -/
-  entry : entryCells (d.ty :: d.tys) (d.val :: d.vals) d.cur.nextLevel = some d.cells
-  /-- final allocator fits in `dataBytes` -/
-  fits : d.after.dataMax ≤ d.entry.flatFn.dataBytes
-
 /-- A unit parameter advances `ParamsAt` without runtime code. -/
-private theorem ParamsAt.step_unit {d : StepHeadData} (ctx : StepHeadCtx d) (hTy : d.ty = .unit) :
-    ∃ step, ParamStepOut d step := by
-  obtain ⟨_, hc⟩ := ctx.classEq
-  rw [hTy] at hc
-  have hCls : d.cls = .none := (Except.ok.inj hc).symm
-  have hLowUnit := ctx.lowered
-  rw [hTy, hCls] at hLowUnit
-  simp only [lowerParams] at hLowUnit
-  obtain ⟨rest, restOk, paramsEq⟩ :=
-    lowerParams_skip_ok (inp :=
-      ⟨d.width, d.entry.fn.body, d.tys, d.classes, d.cur.slot, d.count, d.cur.alloc, d.after,
-        d.params, ⟨.unit, .none, false⟩, .skip⟩)
-      hLowUnit
-  obtain ⟨later, laterOk, hEnEq⟩ :=
-    entryCells_plain ⟨.unit, d.tys, d.val, d.vals, d.cur.nextLevel⟩ rfl
-      (by simpa [hTy] using ctx.entry)
-  have hValUnit : d.val = .unit := by
-    have here := ctx.here
-    rw [hTy, hCls] at here
-    simpa [ParamClass.wordCount, paramView] using here
+private theorem ParamsAt.step_unit {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {tys : List Ty} {cls : ParamClass} {classes : List ParamClass} {val : Val} {vals : List Val}
+      {count index : Nat} {after : Alloc} {cells : EntryCells} {params : Params},
+      cur.tys = .unit :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        ParamClass.ofTy width index .unit = .ok cls →
+        (paramView width e.mem cls .unit val (cur.words.take cls.wordCount)).represents = true →
+        cls.wordCount ≤ cur.words.length →
+        cur.alloc.dataMax ≤ e.flatFn.dataBytes →
+        lowerParams width e.fn.body (.unit :: tys) (cls :: classes) cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells (.unit :: tys) (val :: vals) cur.nextLevel = some cells →
+        ∃ step,
+          ParamStepOut e cur .unit tys cls classes val vals count after cells params step := by
+  intro tys cls classes val vals count index after cells params tysEq classesEq valsEq hc here wcLe
+    fitsA lowered entry
+  obtain rfl : cls = .none := (Except.ok.inj hc).symm
+  simp only [lowerParams] at lowered
+  obtain ⟨rest, restOk, paramsEq⟩ := lowerParams_skip_ok lowered
+  obtain ⟨later, laterOk, hEnEq⟩ := entryCells_plain rfl entry
+  obtain rfl : val = .unit := by simpa [ParamClass.wordCount, paramView] using here
   have hNext :=
-    ctx.at_.next (adv :=
-      ⟨.unit, d.tys, .none, d.classes, .unit, .unit, d.vals, d.cur.alloc, d.cur.fst,
-        ⟨.unit, .none, false⟩, []⟩)
-      ⟨by simpa [hTy] using ctx.tysEq, by simpa [hCls] using ctx.classesEq, by
-        simpa [hValUnit] using ctx.valsEq,
-        ⟨ctx.at_.inv,
-          .ofSlots (ctx := ⟨d.entry.run, d.cur.alloc, d.cur.slot, 0, ⟨.unit, .none, false⟩⟩)
-            ctx.fitsA (by simp [varCell, Cell.slots]) (by simp),
-          by simp [varCell, Holds], rfl, fun _ _ _ => rfl⟩,
-        Nat.zero_le _, Nat.le_refl _, fun spans =>
-        targetCells_plain ⟨d.entry.mem, .none, .unit, .unit, []⟩ rfl⟩
+    at_.next (var := ⟨.unit, .none, false⟩) (paramVal := .unit) (nextAlloc := cur.alloc) (fstNext :=
+      cur.fst) (preTargets := []) tysEq classesEq valsEq
+      ⟨at_.inv, .ofSlots fitsA (by simp [varCell, Cell.slots]) (by simp), by simp [varCell, Holds],
+        rfl, fun _ _ _ => rfl⟩
+      (Nat.zero_le _) (Nat.le_refl _) (fun spans => targetCells_plain rfl)
   exact
-    ⟨⟨⟨.unit, .none, false⟩, .skip, rest, d.cur.alloc, d.cur.fst, .unit, [], later⟩, paramsEq, by
-      simpa [hCls, ParamClass.wordCount] using restOk, ctx.wcLe, hTy.symm, rfl,
-      Reaches.skip d.cur.fst, laterOk, by simp [hEnEq, hValUnit], by simpa [hCls] using hNext⟩
+    ⟨⟨⟨.unit, .none, false⟩, .skip, rest, cur.alloc, cur.fst, .unit, [], later⟩, paramsEq, restOk,
+      wcLe, rfl, rfl, Reaches.skip cur.fst, laterOk, by simp [hEnEq], hNext⟩
 
 /-- The code of one parameter binds it, leaving `ParamsAt` for the parameters after it, whose
 code is lowered from there. -/
-private theorem ParamsAt.step {d : StepHeadData} (inp : StepCallIn d) :
-    ∃ step, ParamStepOut d step := by
-  obtain ⟨index, clsOk⟩ := inp.at_.classOk
-  rw [inp.tysEq, inp.classesEq] at clsOk
+private theorem ParamsAt.step {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {ty : Ty} {tys : List Ty} {cls : ParamClass} {classes : List ParamClass} {val : Val}
+      {vals : List Val} {count : Nat} {after : Alloc} {cells : EntryCells} {params : Params},
+      cur.tys = ty :: tys →
+        cur.classes = cls :: classes →
+        cur.vals = val :: vals →
+        lowerParams width e.fn.body (ty :: tys) (cls :: classes) cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells (ty :: tys) (val :: vals) cur.nextLevel = some cells →
+        after.dataMax ≤ e.flatFn.dataBytes →
+        ∃ step, ParamStepOut e cur ty tys cls classes val vals count after cells params step := by
+  intro ty tys cls classes val vals count after cells params tysEq classesEq valsEq lowered entry
+    fits
+  obtain ⟨index, clsOk⟩ := at_.classOk
+  rw [tysEq, classesEq] at clsOk
   obtain ⟨_, _, hCons⟩ := paramClasses_cons clsOk
-  obtain ⟨rfl, rfl⟩ := List.cons.inj hCons.eq
+  obtain ⟨rfl, rfl⟩ := List.cons.inj hCons.1
   have here :
-    (paramView d.width d.entry.mem d.cls d.ty d.val (d.cur.words.take d.cls.wordCount)).represents =
-      true := by
-    have hRep := inp.at_.represents
-    rw [inp.tysEq, inp.classesEq, inp.valsEq] at hRep
+    (paramView width e.mem cls ty val (cur.words.take cls.wordCount)).represents = true := by
+    have hRep := at_.represents
+    rw [tysEq, classesEq, valsEq] at hRep
     simp only [argsView, Bool.and_eq_true] at hRep
     exact hRep.1
-  have wcLe : d.cls.wordCount ≤ d.cur.words.length := by
-    have :=
-      paramView_length ⟨d.entry.mem, d.cls, d.ty, d.val, d.cur.words.take d.cls.wordCount⟩ here
+  have wcLe : cls.wordCount ≤ cur.words.length := by
+    have := paramView_length here
     simp at this
     omega
-  have fitsA : d.cur.alloc.dataMax ≤ d.entry.flatFn.dataBytes :=
+  have fitsA : cur.alloc.dataMax ≤ e.flatFn.dataBytes :=
     Nat.le_trans
-      (grows_lowerParams d.width d.entry.fn.body (d.ty :: d.tys) (d.cls :: d.classes) d.cur.slot
-          d.count d.cur.alloc d.params d.after inp.lowered).size
-      inp.fits
+      (grows_lowerParams width e.fn.body (ty :: tys) (cls :: classes) cur.slot count cur.alloc
+          params after lowered).size
+      fits
   have fitsRest :
     ∀ {a1 : Alloc} {rest : Params},
-      lowerParams d.width d.entry.fn.body d.tys d.classes (d.cur.slot + d.cls.wordCount) d.count
-            a1 =
-          .ok (rest, d.after) →
-        a1.dataMax ≤ d.entry.flatFn.dataBytes :=
+      lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count a1 =
+          .ok (rest, after) →
+        a1.dataMax ≤ e.flatFn.dataBytes :=
     fun {a1 rest} h =>
     Nat.le_trans
-      (grows_lowerParams d.width d.entry.fn.body d.tys d.classes (d.cur.slot + d.cls.wordCount)
-          d.count a1 rest d.after h).size
-      inp.fits
-  have ctx : StepHeadCtx d :=
-    ⟨inp.tysEq, inp.classesEq, inp.valsEq, inp.at_, ⟨index, hCons.headOk⟩, here, wcLe, fitsA,
-      fitsRest, inp.lowered, inp.entry⟩
-  cases hTy : d.ty with
-  | unit => exact ParamsAt.step_unit ctx hTy
+      (grows_lowerParams width e.fn.body tys classes (cur.slot + cls.wordCount) count a1 rest after
+          h).size
+      fits
+  cases ty with
+  | unit => exact at_.step_unit tysEq classesEq valsEq hCons.2.1 here wcLe fitsA lowered entry
   | scalar s =>
-    by_cases hle : s.bytes d.width ≤ d.width.bytes
-    · exact ParamsAt.step_scalar_narrow ctx hTy hle
-    · exact ParamsAt.step_scalar_wide ctx hTy (Nat.lt_of_not_ge hle)
-  | ref ex target => exact ParamsAt.step_ref ctx hTy
-  | slice ex target => exact ParamsAt.step_slice ctx hTy
+    by_cases hle : s.bytes width ≤ width.bytes
+    · exact
+        at_.step_scalar_narrow tysEq classesEq valsEq hle hCons.2.1 here wcLe fitsA fitsRest lowered
+          entry
+    · exact
+        at_.step_scalar_wide tysEq classesEq valsEq (Nat.lt_of_not_ge hle) hCons.2.1 here wcLe fitsA
+          fitsRest lowered entry
+  | ref ex target =>
+    exact at_.step_ref tysEq classesEq valsEq hCons.2.1 here wcLe fitsA lowered entry
+  | slice ex target =>
+    exact at_.step_slice tysEq classesEq valsEq hCons.2.1 here wcLe fitsA lowered entry
   | arr _ _
   | struct _ _
   | enum _ _
   | slots _ _ =>
-    exact ParamsAt.step_agg ctx (by simp [hTy, Ty.isByRef]) (by simp [hTy]) (by simp [hTy])
-
-/-- Output of running all parameter entry code via `ParamsAt.entry`. This is proof-only evidence. -/
-private structure ParamsEntryOut {width : Width} (e : Entry width) (cur : ParamsCursor width)
-    (after : Alloc) (params : Params) (en : EntryCells) : Prop where
-  /-- parameter variable types match `cur.tys` -/
-  varTys : params.vars.map (·.ty) = cur.tys
-  /-- all parameter variables are read-only -/
-  readOnly : ∀ v ∈ params.vars, v.writable = false
-  /-- entry code reaches a post-entry state with `Inv` -/
-  reachesInv :
-    ∃ fst',
-      Reaches e.flat params.entry cur.fst fst' ∧
-        Inv e.run { cur.scope with vars := params.vars.reverse ++ cur.scope.vars }
-          { after with nextSlot := cur.slot + cur.words.length }
-          { cur.st with cells := en.params.reverse ++ cur.st.cells } fst'
-
-/-- Inputs for the base case `ParamsAt.entry_nil`. This is data. -/
-private structure EntryNilCtx where
-  /-- target machine width -/
-  width : Width
-  /-- function entry context -/
-  entry : Entry width
-  /-- current parameter cursor -/
-  cur : ParamsCursor width
-  /-- total parameter count -/
-  count : Nat
-  /-- allocator after lowering -/
-  after : Alloc
-  /-- lowered parameters result -/
-  params : Params
-  /-- entry cells -/
-  cells : EntryCells
+    exact
+      at_.step_agg tysEq classesEq valsEq rfl nofun (fun _ => nofun) hCons.2.1 wcLe fitsRest lowered
+        entry
 
 /-- Base case of `ParamsAt.entry` when no parameters remain. -/
-private theorem ParamsAt.entry_nil {c : EntryNilCtx} (hTys : c.cur.tys = [])
-    (at_ : ParamsAt c.entry c.cur)
-    (lowered :
-      lowerParams c.width c.entry.fn.body c.cur.tys c.cur.classes c.cur.slot c.count c.cur.alloc =
-        .ok (c.params, c.after))
-    (entry : entryCells c.cur.tys c.cur.vals c.cur.nextLevel = some c.cells) :
-    ParamsEntryOut c.entry c.cur c.after c.params c.cells := by
+private theorem ParamsAt.entry_nil {width : Width} {e : Entry width} {cur : ParamsCursor width}
+    (at_ : ParamsAt e cur) :
+    ∀ {count : Nat} {after : Alloc} {params : Params} {en : EntryCells},
+      cur.tys = [] →
+        lowerParams width e.fn.body cur.tys cur.classes cur.slot count cur.alloc =
+          .ok (params, after) →
+        entryCells cur.tys cur.vals cur.nextLevel = some en →
+        params.vars.map (·.ty) = cur.tys ∧
+          (∀ v ∈ params.vars, v.writable = false) ∧
+          ∃ fst',
+            Reaches e.flat params.entry cur.fst fst' ∧
+              Inv e.run { cur.scope with vars := params.vars.reverse ++ cur.scope.vars }
+                { after with nextSlot := cur.slot + cur.words.length }
+                { cur.st with cells := en.params.reverse ++ cur.st.cells } fst' := by
+  intro count after params en hTys lowered entry
   rw [hTys] at lowered entry
-  cases hCls : c.cur.classes with
+  cases hCls : cur.classes with
   | cons _ _ =>
     rw [hCls] at lowered
     simp [lowerParams] at lowered
   | nil =>
-    cases hVals : c.cur.vals with
+    cases hVals : cur.vals with
     | cons _ _ =>
       rw [hVals] at entry
       simp [entryCells] at entry
@@ -3027,19 +2173,18 @@ private theorem ParamsAt.entry_nil {c : EntryNilCtx} (hTys : c.cur.tys = [])
       rw [hCls] at lowered
       rw [hVals] at entry
       obtain ⟨hPar, hAft⟩ := M.pure_ok.1 lowered
-      have hEn : c.cells = ⟨[], []⟩ := by
-        simpa only [entryCells, Option.some.injEq] using entry.symm
-      have hWords : c.cur.words = [] := by
+      have hEn : en = ⟨[], []⟩ := by simpa only [entryCells, Option.some.injEq] using entry.symm
+      have hWords : cur.words = [] := by
         have rep := at_.represents
         rw [hTys, hCls, hVals] at rep
-        cases hw : c.cur.words with
+        cases hw : cur.words with
         | nil => rfl
         | cons _ _ =>
           rw [hw] at rep
           simp only [argsView, Bool.false_eq_true] at rep
       exact
         ⟨by simp [← hPar, hTys], fun _ h => by simp [← hPar] at h,
-          ⟨c.cur.fst, by simpa [← hPar] using Reaches.skip c.cur.fst, by
+          ⟨cur.fst, by simpa [← hPar] using Reaches.skip cur.fst, by
             simpa only [← hPar, ← hAft, hEn, hWords, List.reverse_nil, List.nil_append,
               List.length_nil, Nat.add_zero] using at_.inv⟩⟩
 
@@ -3052,9 +2197,15 @@ private theorem ParamsAt.entry {width : Width} {e : Entry width} :
         lowerParams width e.fn.body cur.tys cur.classes cur.slot count cur.alloc =
           .ok (params, after) →
         entryCells cur.tys cur.vals cur.nextLevel = some en →
-        after.dataMax ≤ e.flatFn.dataBytes → ParamsEntryOut e cur after params en
-  | [], cur, count, after, params, en, hTys, at_, lowered, entry, _ =>
-    ParamsAt.entry_nil (c := ⟨width, e, cur, count, after, params, en⟩) hTys at_ lowered entry
+        after.dataMax ≤ e.flatFn.dataBytes →
+        params.vars.map (·.ty) = cur.tys ∧
+          (∀ v ∈ params.vars, v.writable = false) ∧
+          ∃ fst',
+            Reaches e.flat params.entry cur.fst fst' ∧
+              Inv e.run { cur.scope with vars := params.vars.reverse ++ cur.scope.vars }
+                { after with nextSlot := cur.slot + cur.words.length }
+                { cur.st with cells := en.params.reverse ++ cur.st.cells } fst'
+  | [], cur, _, _, _, _, hTys, at_, lowered, entry, _ => at_.entry_nil hTys lowered entry
   | ty :: tys, cur, count, after, params, en, hTys, at_, lowered, entry, fits => by
     rw [hTys] at lowered entry
     cases hCls : cur.classes with
@@ -3069,35 +2220,29 @@ private theorem ParamsAt.entry {width : Width} {e : Entry width} :
       | cons val vals =>
         rw [hCls] at lowered
         rw [hVals] at entry
-        obtain ⟨step, stepOut⟩ :=
-          ParamsAt.step (d :=
-            ⟨width, e, cur, ty, tys, cls, classes, val, vals, count, after, en, params⟩)
-            ⟨at_, hTys, hCls, hVals, lowered, entry, fits⟩
-        have sub :=
+        obtain ⟨step, stepOut⟩ := at_.step hTys hCls hVals lowered entry fits
+        obtain ⟨varTys, readOnly, hReach⟩ :=
           ParamsAt.entry
             { tys, classes, vals, words := cur.words.drop cls.wordCount,
               slot := cur.slot + cls.wordCount, nextLevel := cur.nextLevel + step.preTargets.length,
               alloc := step.nextAlloc, scope := cur.scope.push step.var,
               st := cur.st.push step.paramVal, fst := step.fstNext }
             rfl stepOut.nextAt stepOut.restOk stepOut.laterOk fits
-        obtain ⟨fst', reachRest, inv⟩ := sub.reachesInv
-        have hParamsEq : params = ⟨step.var :: step.rest.vars, step.code.seq step.rest.entry⟩ :=
-          stepOut.paramsEq
-        rw [hParamsEq]
+        obtain ⟨fst', reachRest, inv⟩ := hReach
+        rw [stepOut.paramsEq]
         refine
-          ⟨by simp only [hTys, List.map_cons, stepOut.varTy, sub.varTys], fun u hu =>
+          ⟨by simp only [hTys, List.map_cons, stepOut.varTy, varTys], fun u hu =>
             (List.mem_cons.1 hu).elim (fun h => by simpa [h] using stepOut.varWritable)
-              (sub.readOnly u),
+              (readOnly u),
             fst', stepOut.reach.seq reachRest, ?_⟩
         have hWcLe : cls.wordCount ≤ cur.words.length := stepOut.wcLe
-        have hParamsList : en.params = step.paramVal :: step.later.params := stepOut.paramsList
         rw [show
             cur.slot + cls.wordCount + (cur.words.drop cls.wordCount).length =
               cur.slot + cur.words.length
             by
             simp only [List.length_drop]
             omega] at inv
-        simpa [Scope.push, State.push, hParamsList] using inv
+        simpa [Scope.push, State.push, stepOut.paramsList] using inv
 
 /-- Entry cells, lowered parameter descriptors, and post-entry allocator for `Entry.Ok.paramsInv`.
 This is data. -/
@@ -3137,7 +2282,6 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok)
   have lowered := req.lowered
   have fits := req.fits
   have len := ok.parts.1
-  have rep := ok.argsRep
   have hw : paramWords e.conv e.words = e.words.drop e.hiddenCount := by
     cases h : e.conv.result <;> simp [paramWords, Entry.hiddenCount, h]
   have argWords : e.conv.argWords = e.hiddenCount + (paramWords e.conv e.words).length := by
@@ -3153,7 +2297,7 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok)
       alloc := { nextSlot := e.conv.argWords }, scope := e.scope,
       st := { cells := spec.cells.targets.reverse, world := e.world, steps := 0 }, fst := e.start }
   have at_ : ParamsAt e cur :=
-    { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_parts ok.conv).1⟩, represents := rep
+    { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_parts ok.conv).1⟩, represents := ok.parts.2.1
       held := fun j h => by
         simp only [cur, hw, List.length_drop] at h ⊢
         simp [Entry.start, Flat.Frame.entry, List.getD_eq_getElem?_getD,
@@ -3171,15 +2315,15 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok)
         rw [cellsOf_scope, Nat.zero_add, ← List.nil_append (List.reverse _),
           cellAt_targets (List.getElem?_eq_some_iff.1 h).1]
         exact h }
-  have out := ParamsAt.entry cur rfl at_ lowered hen fits
-  obtain ⟨fst', reach, inv⟩ := out.reachesInv
+  obtain ⟨varTys, readOnly, hReach⟩ := ParamsAt.entry cur rfl at_ lowered hen fits
+  obtain ⟨fst', reach, inv⟩ := hReach
   have g :=
     (grows_lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount
         e.fn.sig.params.length { nextSlot := e.conv.argWords } spec.params spec.after lowered).slots
   rw [show e.scope.vars = [] from rfl, List.append_nil] at inv
   have gSlots : e.conv.argWords ≤ spec.after.nextSlot := g
   exact
-    ⟨out.varTys, out.readOnly, fst', reach,
+    ⟨varTys, readOnly, fst', reach,
       inv.realloc
         (inv.allocated.grow
           ⟨show e.hiddenCount + (paramWords e.conv e.words).length ≤ spec.after.nextSlot by omega,

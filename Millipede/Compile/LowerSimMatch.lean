@@ -372,39 +372,16 @@ private structure ArmLoweredOk (scope : Scope) (pty : Ty) (payload : Src) (dest 
   /-- post-arm allocator restores `dataTop` -/
   afterEq : allocOut = { a.aBody with dataTop := allocIn.dataTop }
 
-/-- Inputs for unpacking a single lowered `matchEnum` arm. This is data. -/
-private structure MatchArmQuery where
-  /-- lowering scope -/
-  scope : Scope
-  /-- enum variant payload types -/
-  payloads : TyList
-  /-- arm expression -/
-  arm : Exp
-  /-- variant index -/
-  idx : Nat
-  /-- tag operand -/
-  op : Flat.Operand
-  /-- payload source -/
-  payload : Src
-  /-- match destination -/
-  dest : Dest
-  /-- allocator before the arm -/
-  allocIn : Alloc
-  /-- allocator after the arm -/
-  allocOut : Alloc
-  /-- lowered arm statement -/
-  armCode : Flat.Stmt
-
 /-- A single-arm `lowerArms` lowering decomposes into `ArmLowered` and `ArmLoweredOk`. -/
-private theorem lowered_matchArm (query : MatchArmQuery) {pty : Ty}
-    (hk : query.payloads.get? query.idx = some pty)
-    (lowA :
-      lowerArms query.scope query.payloads (.cons query.arm .nil) query.idx query.op query.payload
-          query.dest query.allocIn =
-        .ok (query.armCode, query.allocOut)) :
-    ∃ a : ArmLowered,
-      ArmLoweredOk query.scope pty query.payload query.dest query.arm query.allocIn query.allocOut
-        query.armCode a := by
+private theorem lowered_matchArm {scope : Scope} {payloads : TyList} {arm : Exp} {idx : Nat}
+    {pty : Ty} :
+    ∀ {op : Flat.Operand} {payload : Src} {dest : Dest} {allocIn allocOut : Alloc}
+      {armCode : Flat.Stmt},
+      payloads.get? idx = some pty →
+        lowerArms scope payloads (.cons arm .nil) idx op payload dest allocIn =
+          .ok (armCode, allocOut) →
+        ∃ a : ArmLowered, ArmLoweredOk scope pty payload dest arm allocIn allocOut armCode a := by
+  intro op payload dest allocIn allocOut armCode hk lowA
   simp only [lowerArms_cons, hk] at lowA
   obtain ⟨_, _, h0⟩ := simBind_ok lowA
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h0.1
@@ -420,232 +397,115 @@ private theorem lowered_matchArm (query : MatchArmQuery) {pty : Ty}
     ⟨⟨vhome, aHome0, hPair.1, hPair.2, aHome, bindCode, aBind, bodyCode, aBody⟩, hHome.1, hDest.1,
       hBind.1, hBody.1, codeEq, afterEq⟩
 
-/-- Fixed context of a `matchEnum` expression after resolving the scrutinee and loading its tag.
-This is data. -/
-private structure MatchArmCtx (width : Width) where
-  /-- shared expression simulation context for the match -/
-  base : ExpSimCtx width
-  /-- Flat state after resolving the scrutinee place -/
-  fstPlace : Flat.State width.bits
-  /-- Flat state after loading the tag -/
-  fstTag : Flat.State width.bits
-  /-- scrutinee place -/
-  scrut : Core.Place
-  /-- resolved Core path -/
-  path : Path
-  /-- memory home of the scrutinee enum -/
-  enumHome : PathHome
-  /-- variant payload types -/
-  payloads : TyList
-  /-- linearity flag -/
-  lin : Bool
-  /-- active variant tag -/
-  tag : Nat
-  /-- active variant payload value -/
-  payload : Val
-  /-- active variant payload type -/
-  pty : Ty
-  /-- encoded payload bytes -/
-  payBytes : List UInt8
-  /-- match arms -/
-  arms : ExpList
-  /-- selected arm expression -/
-  arm : Exp
-  /-- Core outcome of the selected arm -/
-  outArm : Core.Outcome
-  /-- base slot of the scrutinee address -/
-  addrSlot : Nat
-  /-- byte offset of the scrutinee -/
-  addrOff : Nat
-  /-- allocator state after resolving the scrutinee -/
-  afterPlace : Alloc
-
-/-- Proof obligations for executing the selected arm of a `matchEnum`. This is proof-only
-evidence. -/
-private structure MatchArmReady {width : Width} (c : MatchArmCtx width) : Prop where
-  /-- pre-state invariant for the match -/
-  before :
-    Before c.base.run c.base.low c.base.chk (.matchEnum c.scrut c.arms) c.base.state
-      c.base.flatState
-  /-- simulation hypothesis for all arms -/
-  simArms : ArmsSim width c.arms
-  /-- arms typecheck to `c.base.chk.ty` -/
-  armsTyOk : Check.armsTy c.base.chk.ctx c.payloads c.arms = .ok c.base.chk.ty
-  /-- arms pass borrow checking -/
-  borrowedArms :
-    ∃ r,
-      Borrow.borrowArms c.base.chk.ctx c.base.chk.loans c.base.chk.liveAfter c.payloads c.arms =
-        .ok r
-  /-- match evaluates to `c.outArm.pop` -/
-  evalMatch : (Exp.matchEnum c.scrut c.arms).eval c.base.run.core c.base.state = some c.outArm.pop
-  /-- selected arm is at index `c.tag` -/
-  hat : armAt c.arms c.tag = some c.arm
-  /-- selected arm evaluates to `c.outArm` -/
-  evalA : c.arm.eval c.base.run.core (c.base.state.tick.push c.payload) = some c.outArm
-  /-- every arm visit is sound -/
-  soundArm :
-    ∀ visit ∈ Borrow.NoAlias.visits c.base.run.core c.arm (c.base.state.tick.push c.payload),
-      VisitOk width c.base.run.core visit
-  /-- allocator growth from `c.base.low.before` through the tag slot -/
-  growsTag :
-    Alloc.Grows c.base.low.before { c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 }
-  /-- base slot lies below `c.afterPlace.nextSlot` -/
-  aBelow : c.addrSlot < c.afterPlace.nextSlot
-  /-- scrutinee memory home lookup -/
-  homeLookup : homeIn c.base.run c.base.low.scope c.path = some c.enumHome
-  /-- scrutinee home type is `.enum c.payloads c.lin` -/
-  homeTy : c.enumHome.ty = .enum c.payloads c.lin
-  /-- resolved base slot plus offset equals `c.enumHome.addr` -/
-  addrEq : (c.fstPlace.frame.slots c.addrSlot).toNat + c.addrOff = c.enumHome.addr
-  /-- tag load kept the scrutinee base slot -/
-  loadKept : c.fstTag.frame.slots c.addrSlot = c.fstPlace.frame.slots c.addrSlot
-  /-- only temporaries changed from ticked `c.base.flatState` to `c.fstTag` -/
-  freshL :
-    OnlyFresh c.base.low.before { c.base.flatState with cost := c.base.flatState.cost + 1 } c.fstTag
-  /-- decoded enum byte layout at `c.enumHome` -/
-  enumInfo :
-    EnumAtInfo c.base.run c.base.low.scope c.base.flatState c.enumHome c.payloads c.tag c.payload
-      c.pty c.payBytes
-
-/-- Inputs for simulating one selected lowered arm starting from post-test state `fstTests`. This
-is data. -/
-private structure SelectedArmIn {width : Width} (c : MatchArmCtx width) where
-  /-- allocator state at entry to the arm -/
-  allocIn : Alloc
-  /-- allocator state after the arm -/
-  allocOut : Alloc
-  /-- lowered arm statement -/
-  armCode : Flat.Stmt
-  /-- Flat state after the tag comparison tests -/
-  fstTests : Flat.State width.bits
-
-/-- Data for copying the enum payload into a selected arm's fresh home. This is data. -/
-private structure CopyPayloadIn {width : Width} (c : MatchArmCtx width) where
-  /-- unpacked arm lowering -/
-  armLow : ArmLowered
-  /-- allocator state at arm entry -/
-  allocIn : Alloc
-  /-- Flat state after tag tests -/
-  fstTests : Flat.State width.bits
-  /-- Flat state after computing the home address -/
-  fstHome : Flat.State width.bits
-
-/-- Proof obligations for `matchEnum_copy_payload`. This is proof-only evidence. -/
-private structure CopyPayloadReady {width : Width} {c : MatchArmCtx width} (inp : CopyPayloadIn c) :
-    Prop where
-  /-- outer match arm readiness -/
-  ready : MatchArmReady c
-  /-- allocator grew from tag load to arm entry -/
-  growsIn : Alloc.Grows { c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 } inp.allocIn
-  /-- tag tests changed only temporaries -/
-  freshT :
-    OnlyFresh { c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 } c.fstTag inp.fstTests
-  /-- home address setup changed only temporaries -/
-  freshH : OnlyFresh inp.allocIn inp.fstTests inp.fstHome
-  /-- allocated variable home -/
-  home :
-    LetHome c.base.run c.base.low.scope inp.allocIn inp.armLow.aHome
-      ⟨c.pty, inp.armLow.vhome, false⟩ inp.armLow.homeDest inp.fstHome
-  /-- payload copy lowered -/
-  bindOk :
-    copy width c.pty
-        (.mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)))
-        inp.armLow.homeDest inp.armLow.aHome =
-      .ok (inp.armLow.bindCode, inp.armLow.aBind)
-  /-- home allocation grew the allocator -/
-  growsHome : Alloc.Grows inp.allocIn inp.armLow.aHome
-  /-- home destination is store-ready -/
-  readyH :
-    StoreReady c.base.run c.base.low.scope inp.armLow.aHome c.base.state.tick inp.fstHome c.pty
-      inp.armLow.homeDest
-
 /-- The enum payload bytes and a memory destination for the arm's fresh home are disjoint. -/
-private theorem matchEnum_copy_memApart {width : Width} {c : MatchArmCtx width}
-    {inp : CopyPayloadIn c} (ok : CopyPayloadReady inp)
-    (srcAt :
-      (inp.fstHome.frame.slots c.addrSlot).toNat +
-          (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)) =
-        c.enumHome.addr + Layout.payloadOffset width (c.payloads.shapes width)) :
-    ∀ t o'' b p,
-      Src.mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)) =
-          .mem t o'' →
-        inp.armLow.homeDest = .mem b p →
-        (inp.fstHome.frame.slots t).toNat + o'' + c.pty.size width ≤
-            (inp.fstHome.frame.slots b).toNat + p ∨
-          (inp.fstHome.frame.slots b).toNat + p + c.pty.size width ≤
-            (inp.fstHome.frame.slots t).toNat + o'' ∨
-          (inp.fstHome.frame.slots t).toNat + o'' = (inp.fstHome.frame.slots b).toNat + p := by
-  intro t o'' b p hs hd'
+private theorem matchEnum_copy_memApart {width : Width} {run : Run width} {scope : Scope}
+    {allocIn aHome : Alloc} {fst fstHome : Flat.State width.bits} :
+    ∀ {path : Path} {enumHome : PathHome} {payloads : TyList} {lin : Bool}
+      {tag addrSlot addrOff : Nat} {payload : Val} {pty : Ty} {payBytes : List UInt8} {vhome : Home}
+      {homeDest : Dest},
+      homeIn run scope path = some enumHome →
+        enumHome.ty = .enum payloads lin →
+        EnumAtInfo run scope fst enumHome payloads tag payload pty payBytes →
+        LetHome run scope allocIn aHome ⟨pty, vhome, false⟩ homeDest fstHome →
+        (fstHome.frame.slots addrSlot).toNat +
+            (addrOff + Layout.payloadOffset width (payloads.shapes width)) =
+          enumHome.addr + Layout.payloadOffset width (payloads.shapes width) →
+        ∀ t o'' b p,
+          Src.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)) =
+              .mem t o'' →
+            homeDest = .mem b p →
+            (fstHome.frame.slots t).toNat + o'' + pty.size width ≤
+                (fstHome.frame.slots b).toNat + p ∨
+              (fstHome.frame.slots b).toNat + p + pty.size width ≤
+                (fstHome.frame.slots t).toNat + o'' ∨
+              (fstHome.frame.slots t).toNat + o'' = (fstHome.frame.slots b).toNat + p := by
+  intro path enumHome payloads lin tag addrSlot addrOff payload pty payBytes vhome homeDest
+    homeLookup homeTy enumInfo home srcAt t o'' b p hs hd'
   cases hs
   rw [srcAt]
-  have payIn := ok.ready.enumInfo.payIn
-  have plen :=
-    Ty.encodeIn_length width (homeIn c.base.run c.base.low.scope) c.pty c.payload c.payBytes
-      ok.ready.enumInfo.penc
-  have hSize : c.enumHome.ty.size width = (Ty.enum c.payloads c.lin).size width := by
-    rw [ok.ready.homeTy]
-  have hDestMem :
-    DestOk c.base.run c.base.low.scope inp.armLow.aHome inp.fstHome c.pty (.mem b p) := by
-    have hD := ok.home.dest
+  have payIn := enumInfo.payIn
+  have plen := Ty.encodeIn_length width (homeIn run scope) pty payload payBytes enumInfo.penc
+  have hDestMem : DestOk run scope aHome fstHome pty (.mem b p) := by
+    have hD := home.dest
     rw [hd'] at hD
     exact hD
   have hAp :=
-    hDestMem.freshApart ok.ready.homeLookup (y :=
-      c.enumHome.addr + Layout.payloadOffset width (c.payloads.shapes width))
-      ⟨by omega, by
-        rw [hSize]
-        omega⟩
+    hDestMem.freshApart homeLookup (y :=
+      enumHome.addr + Layout.payloadOffset width (payloads.shapes width)) ⟨by omega, by omega⟩
   omega
 
 /-- Copying the enum payload into the selected arm's fresh home produces `CopyStoredOut`. -/
-private theorem matchEnum_copy_payload {width : Width} {c : MatchArmCtx width}
-    {inp : CopyPayloadIn c} (ok : CopyPayloadReady inp) :
-    ∃ fstB charged,
-      CopyStoredOut c.base.run.flat (homeIn c.base.run c.base.low.scope) inp.armLow.aHome
-        inp.armLow.aHome inp.armLow.aBind c.pty c.payload inp.armLow.homeDest inp.armLow.bindCode
-        inp.fstHome fstB charged := by
-  have freshA := ok.ready.freshL.trans (ok.freshT.mono ok.ready.growsTag.slots)
+private theorem matchEnum_copy_payload {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {a : ArmLowered} {afterPlace allocIn : Alloc}
+      {fstPlace fstTag fstTests fstHome : Flat.State width.bits} {path : Path} {enumHome : PathHome}
+      {payloads : TyList} {lin : Bool} {tag addrSlot addrOff : Nat} {payload : Val} {pty : Ty}
+      {payBytes : List UInt8},
+      Alloc.Grows base.low.before { afterPlace with nextSlot := afterPlace.nextSlot + 1 } →
+        Alloc.Grows { afterPlace with nextSlot := afterPlace.nextSlot + 1 } allocIn →
+        Alloc.Grows allocIn a.aHome →
+        addrSlot < afterPlace.nextSlot →
+        homeIn base.run base.low.scope path = some enumHome →
+        enumHome.ty = .enum payloads lin →
+        (fstPlace.frame.slots addrSlot).toNat + addrOff = enumHome.addr →
+        fstTag.frame.slots addrSlot = fstPlace.frame.slots addrSlot →
+        OnlyFresh base.low.before { base.flatState with cost := base.flatState.cost + 1 } fstTag →
+        OnlyFresh { afterPlace with nextSlot := afterPlace.nextSlot + 1 } fstTag fstTests →
+        OnlyFresh allocIn fstTests fstHome →
+        EnumAtInfo base.run base.low.scope base.flatState enumHome payloads tag payload pty
+          payBytes →
+        LetHome base.run base.low.scope allocIn a.aHome ⟨pty, a.vhome, false⟩ a.homeDest fstHome →
+        StoreReady base.run base.low.scope a.aHome base.state.tick fstHome pty a.homeDest →
+        copy width pty
+            (.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)))
+            a.homeDest a.aHome =
+          .ok (a.bindCode, a.aBind) →
+        ∃ fstB charged,
+          CopyStoredOut base.run.flat (homeIn base.run base.low.scope) a.aHome a.aHome a.aBind pty
+            payload a.homeDest a.bindCode fstHome fstB charged := by
+  intro a afterPlace allocIn fstPlace fstTag fstTests fstHome path enumHome payloads lin tag
+    addrSlot addrOff payload pty payBytes growsTag growsIn growsHome aBelow homeLookup homeTy addrEq
+    loadKept freshL freshT freshH enumInfo home readyH bindOk
+  have freshA := freshL.trans (freshT.mono growsTag.slots)
   have hAddrLt :
-    c.addrSlot <
-      ({ c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 } : Alloc).nextSlot := by
+    addrSlot < ({ afterPlace with nextSlot := afterPlace.nextSlot + 1 } : Alloc).nextSlot := by
     dsimp only
-    have := ok.ready.aBelow
     omega
-  have aSame : inp.fstHome.frame.slots c.addrSlot = c.fstPlace.frame.slots c.addrSlot := by
-    rw [ok.freshH.slots c.addrSlot (Nat.lt_of_lt_of_le hAddrLt ok.growsIn.slots),
-      ok.freshT.slots c.addrSlot hAddrLt, ok.ready.loadKept]
-  have memH : inp.fstHome.mem = c.base.flatState.mem := by rw [ok.freshH.mem, freshA.mem]
-  have fits := (ok.ready.before.inv.tick.pathValue ok.ready.homeLookup).1
-  have payIn := ok.ready.enumInfo.payIn
+  have aSame : fstHome.frame.slots addrSlot = fstPlace.frame.slots addrSlot := by
+    rw [freshH.slots addrSlot (Nat.lt_of_lt_of_le hAddrLt growsIn.slots),
+      freshT.slots addrSlot hAddrLt, loadKept]
+  have memH : fstHome.mem = base.flatState.mem := by rw [freshH.mem, freshA.mem]
+  have fits := (before.inv.tick.pathValue homeLookup).1
+  have payIn := enumInfo.payIn
   have srcAt :
-    (inp.fstHome.frame.slots c.addrSlot).toNat +
-        (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)) =
-      c.enumHome.addr + Layout.payloadOffset width (c.payloads.shapes width) := by
-    rw [aSame, ← ok.ready.addrEq]
+    (fstHome.frame.slots addrSlot).toNat +
+        (addrOff + Layout.payloadOffset width (payloads.shapes width)) =
+      enumHome.addr + Layout.payloadOffset width (payloads.shapes width) := by
+    rw [aSame, ← addrEq]
     omega
   exact
     copy_stored_view
-      ⟨c.base.run.flat, homeIn c.base.run c.base.low.scope, inp.armLow.aHome, inp.armLow.aBind,
-        c.pty, c.payload,
-        .mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)),
-        inp.armLow.homeDest, inp.armLow.bindCode, inp.fstHome⟩
-      { grows := Nat.le_refl _, fits := ok.home.dest.fits
+      ⟨base.run.flat, homeIn base.run base.low.scope, a.aHome, a.aBind, pty, payload,
+        .mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)), a.homeDest,
+        a.bindCode, fstHome⟩
+      { grows := Nat.le_refl _, fits := home.dest.fits
         holds :=
-          ⟨c.payBytes, ok.ready.enumInfo.penc, fun _ => by
+          ⟨payBytes, enumInfo.penc, fun _ => by
             rw [srcAt]
             omega, by
             rw [srcAt, memH]
-            exact ok.ready.enumInfo.payRd, by
+            exact enumInfo.payRd, by
             rw [srcAt, memH]
-            exact ok.ready.enumInfo.payRead⟩
+            exact enumInfo.payRead⟩
         srcBelow := fun n hn => by
           simp only [srcSlots, List.mem_singleton] at hn
           subst hn
-          exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hAddrLt ok.growsIn.slots) ok.growsHome.slots
-        destBelow := ok.home.dest.reads
+          exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hAddrLt growsIn.slots) growsHome.slots
+        destBelow := home.dest.reads
         room := fun b p h pos => by
           dsimp only at h
-          have rH := ok.readyH
+          have rH := readyH
           rw [h] at rH
           exact DestOk.room rH pos
         pairApart :=
@@ -653,288 +513,253 @@ private theorem matchEnum_copy_payload {width : Width} {c : MatchArmCtx width}
             dsimp only at ha hhd
             cases ha
             subst heq
-            have h1 := ok.home.slotsAbove c.addrSlot (by simp [destSlots, hhd])
-            have h2 := ok.growsIn.slots
+            have h1 := home.slotsAbove addrSlot (by simp [destSlots, hhd])
+            have h2 := growsIn.slots
             dsimp only at h2
-            have := ok.ready.aBelow
             omega⟩
-        memApart := matchEnum_copy_memApart ok srcAt } ok.bindOk
-
-/-- Context for unpacking `stored_finish` into a named view. This is data. -/
-private structure StoredFinishCtx (width : Width) where
-  /-- invariant state context before storing -/
-  invCtx : InvStateCtx width
-  /-- Flat state after storing -/
-  fstAfter : Flat.State width.bits
-  /-- stored value type -/
-  ty : Ty
-  /-- stored value -/
-  val : Val
-  /-- destination written by the store -/
-  dest : Dest
-
-/-- Named wrapper around `stored_finish` avoiding multi-field destructuring. This is proof-only
-evidence. -/
-private structure StoredFinishView {width : Width} (s : StoredFinishCtx width) : Prop where
-  /-- storage outside the destination is kept -/
-  keeps :
-    Keeps s.invCtx.run s.invCtx.scope s.invCtx.alloc (some s.ty) s.dest s.invCtx.flatState
-      s.fstAfter
-  /-- state invariant holds after storing -/
-  inv : Inv s.invCtx.run s.invCtx.scope s.invCtx.alloc s.invCtx.state s.fstAfter
-  /-- destination cell holds `s.val` -/
-  holds :
-    ∀ cell,
-      destCell s.fstAfter s.ty s.dest = some cell →
-        Holds width (homeIn s.invCtx.run s.invCtx.scope) s.fstAfter cell s.val
-
-/-- `stored_finish` yields a named `StoredFinishView` bundle. -/
-private theorem stored_finish_view {width : Width} {s : StoredFinishCtx width}
-    (ready :
-      StoreReady s.invCtx.run s.invCtx.scope s.invCtx.alloc s.invCtx.state s.invCtx.flatState s.ty
-        s.dest)
-    (stored :
-      Stored (homeIn s.invCtx.run s.invCtx.scope) s.invCtx.alloc s.ty s.val s.invCtx.flatState
-        s.fstAfter s.dest)
-    (unitImp : s.ty = .unit → s.val = .unit) : StoredFinishView s := by
-  have nf :=
-    NormalFinish.of_finish (q :=
-      ⟨s.invCtx.run, s.invCtx.scope, s.invCtx.alloc, some s.ty, s.dest, s.invCtx.flatState⟩)
-      (stored_finish ready stored unitImp)
-  exact ⟨nf.keeps, nf.inv, fun cell hc => nf.holds s.ty cell rfl hc⟩
-
-/-- Proof obligations for executing the selected lowered arm. This is proof-only evidence. -/
-private structure SelectedArmReady {width : Width} {c : MatchArmCtx width} (sel : SelectedArmIn c) :
-    Prop where
-  /-- outer match arm readiness -/
-  ready : MatchArmReady c
-  /-- single-arm lowering succeeds -/
-  lowA :
-    lowerArms c.base.low.scope c.payloads (.cons c.arm .nil) c.tag (.slot c.afterPlace.nextSlot)
-        (.mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)))
-        c.base.low.dest sel.allocIn =
-      .ok (sel.armCode, sel.allocOut)
-  /-- allocator grew from tag load to arm entry -/
-  growsIn : Alloc.Grows { c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 } sel.allocIn
-  /-- allocator grew from arm exit to match exit -/
-  growsOut : Alloc.Grows sel.allocOut c.base.low.after
-  /-- tag tests changed only temporaries -/
-  freshT :
-    OnlyFresh { c.afterPlace with nextSlot := c.afterPlace.nextSlot + 1 } c.fstTag sel.fstTests
-
-/-- Data for running the selected arm's body after copying the payload into its fresh home. This
-is data. -/
-private structure ArmBodyIn {width : Width} (c : MatchArmCtx width) where
-  /-- selected arm metadata -/
-  sel : SelectedArmIn c
-  /-- unpacked arm lowering -/
-  armLow : ArmLowered
-  /-- Flat state after home address setup -/
-  fstHome : Flat.State width.bits
-  /-- Flat state after copying the payload -/
-  fstBound : Flat.State width.bits
-  /-- work charged by the payload copy -/
-  charged : Nat
-
-/-- Proof obligations for `matchEnum_arm_body`. This is proof-only evidence. -/
-private structure ArmBodyReady {width : Width} {c : MatchArmCtx width} (inp : ArmBodyIn c) :
-    Prop where
-  /-- selected arm readiness -/
-  selReady : SelectedArmReady inp.sel
-  /-- unpacked lowering evidence -/
-  aOk :
-    ArmLoweredOk c.base.low.scope c.pty
-      (.mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)))
-      c.base.low.dest c.arm inp.sel.allocIn inp.sel.allocOut inp.sel.armCode inp.armLow
-  /-- home allocation grew the allocator -/
-  growsHome : Alloc.Grows inp.sel.allocIn inp.armLow.aHome
-  /-- payload copy grew the allocator -/
-  growsBind : Alloc.Grows inp.armLow.aHome inp.armLow.aBind
-  /-- home address setup reached `inp.fstHome` -/
-  reachH : Reaches c.base.run.flat inp.armLow.homeCode inp.sel.fstTests inp.fstHome
-  /-- home address setup changed only temporaries -/
-  freshH : OnlyFresh inp.sel.allocIn inp.sel.fstTests inp.fstHome
-  /-- allocated variable home -/
-  home :
-    LetHome c.base.run c.base.low.scope inp.sel.allocIn inp.armLow.aHome
-      ⟨c.pty, inp.armLow.vhome, false⟩ inp.armLow.homeDest inp.fstHome
-  /-- payload copy outcome -/
-  copyOut :
-    CopyStoredOut c.base.run.flat (homeIn c.base.run c.base.low.scope) inp.armLow.aHome
-      inp.armLow.aHome inp.armLow.aBind c.pty c.payload inp.armLow.homeDest inp.armLow.bindCode
-      inp.fstHome inp.fstBound inp.charged
-  /-- `stored_finish` view of the post-copy state -/
-  finishView :
-    StoredFinishView
-      ⟨⟨c.base.run, c.base.low.scope, inp.armLow.aHome, c.base.state.tick, inp.fstHome⟩,
-        inp.fstBound, c.pty, c.payload, inp.armLow.homeDest⟩
-  /-- `Unit` payload type implies `.unit` payload value -/
-  unitImp : c.pty = .unit → c.payload = .unit
+        memApart := matchEnum_copy_memApart homeLookup homeTy enumInfo home srcAt } bindOk
 
 /-- The selected enum arm's copied payload satisfies `LetBound`. -/
-private theorem matchEnum_arm_bound {width : Width} {c : MatchArmCtx width} {inp : ArmBodyIn c}
-    (ok : ArmBodyReady inp) :
-    LetBound c.base.run c.base.low.scope c.base.low.before inp.armLow.aBind
-      ⟨c.pty, inp.armLow.vhome, false⟩ c.base.state.tick c.payload c.base.flatState
-      { inp.fstBound with cost := inp.fstBound.cost + inp.charged } := by
-  have ready := ok.selReady.ready
-  let nv : Var := ⟨c.pty, inp.armLow.vhome, false⟩
-  have gM₀ := ready.growsTag.trans ok.selReady.growsIn
-  have growsBody := simGrows_lowerExp ok.aOk.bodyOk
-  have fitsAll : inp.armLow.aBody.dataMax ≤ c.base.run.dataBytes := by
-    have hf := ok.selReady.growsOut.size
-    rw [ok.aOk.afterEq] at hf
-    exact Nat.le_trans hf ready.before.fits
-  have workAll : inp.armLow.aBody.work ≤ c.base.run.work := by
-    have hw := ok.selReady.growsOut.work
-    rw [ok.aOk.afterEq] at hw
-    exact Nat.le_trans hw ready.before.workFits
-  have freshA := ready.freshL.trans (ok.selReady.freshT.mono ready.growsTag.slots)
-  let fstR : Flat.State width.bits := { inp.fstBound with cost := inp.fstBound.cost + inp.charged }
-  have invR : Inv c.base.run c.base.low.scope c.base.low.before c.base.state.tick fstR :=
-    (ok.finishView.inv.realloc ready.before.inv.allocated).withCost
+private theorem matchEnum_arm_bound {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {a : ArmLowered} {afterPlace allocIn allocOut : Alloc}
+      {fstTag fstTests fstHome fstBound : Flat.State width.bits} {payloads : TyList}
+      {addrSlot addrOff charged : Nat} {payload : Val} {pty : Ty} {arm : Exp} {armCode : Flat.Stmt},
+      ArmLoweredOk base.low.scope pty
+          (.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)))
+          base.low.dest arm allocIn allocOut armCode a →
+        Alloc.Grows base.low.before { afterPlace with nextSlot := afterPlace.nextSlot + 1 } →
+        Alloc.Grows { afterPlace with nextSlot := afterPlace.nextSlot + 1 } allocIn →
+        Alloc.Grows allocIn a.aHome →
+        Alloc.Grows a.aHome a.aBind →
+        Alloc.Grows allocOut base.low.after →
+        OnlyFresh base.low.before { base.flatState with cost := base.flatState.cost + 1 } fstTag →
+        OnlyFresh { afterPlace with nextSlot := afterPlace.nextSlot + 1 } fstTag fstTests →
+        OnlyFresh allocIn fstTests fstHome →
+        LetHome base.run base.low.scope allocIn a.aHome ⟨pty, a.vhome, false⟩ a.homeDest fstHome →
+        CopyStoredOut base.run.flat (homeIn base.run base.low.scope) a.aHome a.aHome a.aBind pty
+          payload a.homeDest a.bindCode fstHome fstBound charged →
+        NormalFinish base.run base.low.scope a.aHome (some pty) a.homeDest fstHome fstBound payload
+          base.state.tick →
+        (pty = .unit → payload = .unit) →
+        LetBound base.run base.low.scope base.low.before a.aBind ⟨pty, a.vhome, false⟩
+          base.state.tick payload base.flatState
+          { fstBound with cost := fstBound.cost + charged } := by
+  intro a afterPlace allocIn allocOut fstTag fstTests fstHome fstBound payloads addrSlot addrOff
+    charged payload pty arm armCode aOk growsTag growsIn growsHome growsBind growsOut freshL freshT
+    freshH home copyOut nf unitImp
+  have gM₀ := growsTag.trans growsIn
+  have growsBody := simGrows_lowerExp aOk.bodyOk
+  have fitsAll : a.aBody.dataMax ≤ base.run.dataBytes := by
+    have hf := growsOut.size
+    rw [aOk.afterEq] at hf
+    exact Nat.le_trans hf before.fits
+  have workAll : a.aBody.work ≤ base.run.work := by
+    have hw := growsOut.work
+    rw [aOk.afterEq] at hw
+    exact Nat.le_trans hw before.workFits
+  have freshA := freshL.trans (freshT.mono growsTag.slots)
+  let fstR : Flat.State width.bits := { fstBound with cost := fstBound.cost + charged }
+  have invR : Inv base.run base.low.scope base.low.before base.state.tick fstR :=
+    (nf.inv.realloc before.inv.allocated).withCost
       (by
-        simpa [ok.copyOut.stored.cost, ok.freshH.cost, freshA.cost, ok.selReady.freshT.cost,
-          State.tick] using
-          charge_le ready.before.inv.cost
-            (show inp.charged ≤ c.base.run.work
-              by
-              have hWork := ok.copyOut.workLe
+        simpa [copyOut.stored.cost, freshH.cost, freshA.cost, freshT.cost, State.tick] using
+          charge_le before.inv.cost
+            (show charged ≤ base.run.work by
+              have := copyOut.workLe
               have := growsBody.work
               omega))
   have keepsR :=
-    (Keeps.tick.then (freshA.trans (ok.freshH.mono gM₀.slots)).keeps).then
-      (Keeps.fromFresh ok.finishView.keeps (gM₀.trans ok.growsHome)
-        (fun n hn => Nat.le_trans gM₀.slots (ok.home.slotsAbove n hn))
+    (Keeps.tick.then (freshA.trans (freshH.mono gM₀.slots)).keeps).then
+      (Keeps.fromFresh nf.keeps (gM₀.trans growsHome)
+        (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
         (fun t cell ht hc s hs pos => by
           cases ht
-          have := ok.home.bytesAbove cell hc s hs pos
+          have := home.bytesAbove cell hc s hs pos
           have := gM₀.top
-          dsimp only
           omega))
   exact
-    ⟨⟨keepsR.slots, keepsR.bytes⟩, ready.before.inv.allocated,
-      (ok.home.fresh inp.armLow.aBind ok.growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
-      invR,
-      ok.home.holds _ fstR c.payload (ok.finishView.keeps.reads ok.home.dest) ok.unitImp
-        ok.finishView.holds⟩
+    ⟨⟨keepsR.slots, keepsR.bytes⟩, before.inv.allocated,
+      (home.fresh a.aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀, invR,
+      home.holds _ fstR payload (nf.keeps.reads home.dest) unitImp fun cell hc =>
+        nf.holds pty cell rfl hc⟩
 
 /-- Binding the copied enum payload and running the arm body finishes via `LetBound.body`. -/
-private theorem matchEnum_arm_body {width : Width} {c : MatchArmCtx width} {inp : ArmBodyIn c}
-    (ok : ArmBodyReady inp) :
-    ∃ o,
-      Ends c.base.run.flat inp.sel.armCode inp.sel.fstTests o ∧
-        Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-          c.base.flatState c.outArm.pop o := by
-  have ready := ok.selReady.ready
-  let nv : Var := ⟨c.pty, inp.armLow.vhome, false⟩
-  have fitsAll : inp.armLow.aBody.dataMax ≤ c.base.run.dataBytes := by
-    have hf := ok.selReady.growsOut.size
-    rw [ok.aOk.afterEq] at hf
-    exact Nat.le_trans hf ready.before.fits
-  have workAll : inp.armLow.aBody.work ≤ c.base.run.work := by
-    have hw := ok.selReady.growsOut.work
-    rw [ok.aOk.afterEq] at hw
-    exact Nat.le_trans hw ready.before.workFits
-  obtain ⟨tk, typedArm, same⟩ := armsTy_at ready.armsTyOk ready.hat ready.enumInfo.getTy
-  obtain ⟨_, bArms⟩ := ready.borrowedArms
-  obtain ⟨_, borrowArm⟩ := borrowArms_at bArms ready.hat ready.enumInfo.getTy
-  have at_ := armAt_some ready.hat
+private theorem matchEnum_arm_body {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {a : ArmLowered} {afterPlace allocIn allocOut : Alloc}
+      {fstTag fstTests fstHome fstBound : Flat.State width.bits} {payloads : TyList}
+      {tag addrSlot addrOff charged : Nat} {payload : Val} {pty : Ty} {arm : Exp}
+      {armCode : Flat.Stmt} {outArm : Core.Outcome},
+      ArmsSim width arms →
+        Check.armsTy base.chk.ctx payloads arms = .ok base.chk.ty →
+        (∃ r,
+          Borrow.borrowArms base.chk.ctx base.chk.loans base.chk.liveAfter payloads arms = .ok r) →
+        (Exp.matchEnum scrut arms).eval base.run.core base.state = some outArm.pop →
+        armAt arms tag = some arm →
+        payloads.get? tag = some pty →
+        arm.eval base.run.core (base.state.tick.push payload) = some outArm →
+        (∀ visit ∈ Borrow.NoAlias.visits base.run.core arm (base.state.tick.push payload),
+          VisitOk width base.run.core visit) →
+        ArmLoweredOk base.low.scope pty
+          (.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)))
+          base.low.dest arm allocIn allocOut armCode a →
+        Alloc.Grows base.low.before { afterPlace with nextSlot := afterPlace.nextSlot + 1 } →
+        Alloc.Grows { afterPlace with nextSlot := afterPlace.nextSlot + 1 } allocIn →
+        Alloc.Grows allocIn a.aHome →
+        Alloc.Grows a.aHome a.aBind →
+        Alloc.Grows allocOut base.low.after →
+        OnlyFresh base.low.before { base.flatState with cost := base.flatState.cost + 1 } fstTag →
+        OnlyFresh { afterPlace with nextSlot := afterPlace.nextSlot + 1 } fstTag fstTests →
+        Reaches base.run.flat a.homeCode fstTests fstHome →
+        OnlyFresh allocIn fstTests fstHome →
+        LetHome base.run base.low.scope allocIn a.aHome ⟨pty, a.vhome, false⟩ a.homeDest fstHome →
+        CopyStoredOut base.run.flat (homeIn base.run base.low.scope) a.aHome a.aHome a.aBind pty
+          payload a.homeDest a.bindCode fstHome fstBound charged →
+        NormalFinish base.run base.low.scope a.aHome (some pty) a.homeDest fstHome fstBound payload
+          base.state.tick →
+        (pty = .unit → payload = .unit) →
+        ∃ o,
+          Ends base.run.flat armCode fstTests o ∧
+            Finish base.run base.low.scope base.low.before base.chk.ty base.low.dest base.flatState
+              outArm.pop o := by
+  intro a afterPlace allocIn allocOut fstTag fstTests fstHome fstBound payloads tag addrSlot addrOff
+    charged payload pty arm armCode outArm simArms armsTyOk borrowedArms evalMatch hat getTy evalA
+    soundArm aOk growsTag growsIn growsHome growsBind growsOut freshL freshT reachH freshH home
+    copyOut nf unitImp
+  let nv : Var := ⟨pty, a.vhome, false⟩
+  have fitsAll : a.aBody.dataMax ≤ base.run.dataBytes := by
+    have hf := growsOut.size
+    rw [aOk.afterEq] at hf
+    exact Nat.le_trans hf before.fits
+  have workAll : a.aBody.work ≤ base.run.work := by
+    have hw := growsOut.work
+    rw [aOk.afterEq] at hw
+    exact Nat.le_trans hw before.workFits
+  have bound :=
+    matchEnum_arm_bound before aOk growsTag growsIn growsHome growsBind growsOut freshL freshT
+      freshH home copyOut nf unitImp
+  obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat getTy
+  obtain ⟨_, bArms⟩ := borrowedArms
+  obtain ⟨_, borrowArm⟩ := borrowArms_at bArms hat getTy
+  have at_ := armAt_some hat
   obtain ⟨fuelBody, fin⟩ :=
     LetBound.body (c :=
-      ⟨⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick, c.base.flatState⟩,
-        inp.armLow.aBind, inp.armLow.aBody, nv, c.base.low.dest, c.payload,
-        { inp.fstBound with cost := inp.fstBound.cost + inp.charged }, c.arm, inp.armLow.bodyCode,
-        c.base.chk,
-        ⟨c.base.chk.ctx.push c.pty .payload, tk, c.base.chk.loans, c.base.chk.liveAfter⟩, c.outArm⟩)
-      ⟨matchEnum_arm_bound ok, at_.sim width ready.simArms, ready.soundArm, fun inv dest =>
-        { lowered := ok.aOk.bodyOk, fits := fitsAll, workFits := workAll, typed := typedArm,
-          borrowed := ⟨_, borrowArm⟩,
-          agrees := ready.before.agrees.push ⟨c.pty, inp.armLow.vhome, false⟩ rfl,
+      ⟨⟨base.run, base.low.scope, base.low.before, base.state.tick, base.flatState⟩, a.aBind,
+        a.aBody, nv, base.low.dest, payload, { fstBound with cost := fstBound.cost + charged }, arm,
+        a.bodyCode, base.chk,
+        ⟨base.chk.ctx.push pty .payload, tk, base.chk.loans, base.chk.liveAfter⟩, outArm⟩)
+      ⟨bound, at_.sim width simArms, soundArm, fun inv dest =>
+        { lowered := aOk.bodyOk, fits := fitsAll, workFits := workAll, typed := typedArm,
+          borrowed := ⟨_, borrowArm⟩, agrees := before.agrees.push nv rfl,
           callees :=
-            ready.before.callees.mono
+            before.callees.mono
               ⟨fun x m => by simpa [callSites] using at_.calls x m, fun x m => by
                 simpa [externSites] using at_.externs x m, fun x m => by
                 simpa [syscallSites] using at_.syscalls x m⟩,
-          inv, sound := ready.soundArm, dest },
-        ready.before.dest, same, fun v' sig => by
-        rw [← ready.before.inv.cells.1]
+          inv, sound := soundArm, dest },
+        before.dest, same, fun v' sig => by
+        rw [← before.inv.cells.1]
         exact
-          (ready.before.sound _ (visits_self _ _ _)).2 v' c.outArm.state.pop
+          (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop
             (by
               dsimp only at sig
-              rw [ready.evalMatch]
+              rw [evalMatch]
               simp [Outcome.pop, sig]),
-        ready.evalA⟩
+        evalA⟩
   refine ⟨_, ?_, fin⟩
-  rw [← ok.aOk.codeEq]
-  exact Ends.seqs_cons ok.reachH (Ends.seqs_cons ok.copyOut.reach ⟨fin.fueled, fuelBody, rfl⟩)
+  rw [← aOk.codeEq]
+  exact Ends.seqs_cons reachH (Ends.seqs_cons copyOut.reach ⟨fin.fueled, fuelBody, rfl⟩)
 
 /-- The selected arm of a `matchEnum` binds its copied payload into a fresh home and finishes via
 `LetBound.body`. -/
-private theorem matchEnum_arm_sim {width : Width} {c : MatchArmCtx width} {sel : SelectedArmIn c}
-    (selReady : SelectedArmReady sel) :
-    ∃ o,
-      Ends c.base.run.flat sel.armCode sel.fstTests o ∧
-        Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-          c.base.flatState c.outArm.pop o := by
-  have ready := selReady.ready
-  obtain ⟨a, aOk⟩ :=
-    lowered_matchArm
-      ⟨c.base.low.scope, c.payloads, c.arm, c.tag, .slot c.afterPlace.nextSlot,
-        .mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)),
-        c.base.low.dest, sel.allocIn, sel.allocOut, sel.armCode⟩
-      ready.enumInfo.getTy selReady.lowA
-  dsimp only at aOk
-  let nv : Var := ⟨c.pty, a.vhome, false⟩
-  have gM₀ := ready.growsTag.trans selReady.growsIn
+private theorem matchEnum_arm_sim {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {afterPlace allocIn allocOut : Alloc} {fstPlace fstTag fstTests : Flat.State width.bits}
+      {path : Path} {enumHome : PathHome} {payloads : TyList} {lin : Bool}
+      {tag addrSlot addrOff : Nat} {payload : Val} {pty : Ty} {payBytes : List UInt8} {arm : Exp}
+      {armCode : Flat.Stmt} {outArm : Core.Outcome},
+      ArmsSim width arms →
+        Check.armsTy base.chk.ctx payloads arms = .ok base.chk.ty →
+        (∃ r,
+          Borrow.borrowArms base.chk.ctx base.chk.loans base.chk.liveAfter payloads arms = .ok r) →
+        (Exp.matchEnum scrut arms).eval base.run.core base.state = some outArm.pop →
+        armAt arms tag = some arm →
+        arm.eval base.run.core (base.state.tick.push payload) = some outArm →
+        (∀ visit ∈ Borrow.NoAlias.visits base.run.core arm (base.state.tick.push payload),
+          VisitOk width base.run.core visit) →
+        Alloc.Grows base.low.before { afterPlace with nextSlot := afterPlace.nextSlot + 1 } →
+        Alloc.Grows { afterPlace with nextSlot := afterPlace.nextSlot + 1 } allocIn →
+        Alloc.Grows allocOut base.low.after →
+        addrSlot < afterPlace.nextSlot →
+        homeIn base.run base.low.scope path = some enumHome →
+        enumHome.ty = .enum payloads lin →
+        (fstPlace.frame.slots addrSlot).toNat + addrOff = enumHome.addr →
+        fstTag.frame.slots addrSlot = fstPlace.frame.slots addrSlot →
+        OnlyFresh base.low.before { base.flatState with cost := base.flatState.cost + 1 } fstTag →
+        OnlyFresh { afterPlace with nextSlot := afterPlace.nextSlot + 1 } fstTag fstTests →
+        EnumAtInfo base.run base.low.scope base.flatState enumHome payloads tag payload pty
+          payBytes →
+        lowerArms base.low.scope payloads (.cons arm .nil) tag (.slot afterPlace.nextSlot)
+            (.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width)))
+            base.low.dest allocIn =
+          .ok (armCode, allocOut) →
+        ∃ o,
+          Ends base.run.flat armCode fstTests o ∧
+            Finish base.run base.low.scope base.low.before base.chk.ty base.low.dest base.flatState
+              outArm.pop o := by
+  intro afterPlace allocIn allocOut fstPlace fstTag fstTests path enumHome payloads lin tag addrSlot
+    addrOff payload pty payBytes arm armCode outArm simArms armsTyOk borrowedArms evalMatch hat
+    evalA soundArm growsTag growsIn growsOut aBelow homeLookup homeTy addrEq loadKept freshL freshT
+    enumInfo lowA
+  obtain ⟨a, aOk⟩ := lowered_matchArm enumInfo.getTy lowA
+  have gM₀ := growsTag.trans growsIn
   have growsHome :=
-    (grows_homeFor c.base.low.scope.width c.pty (borrowsAt 0 c.arm) sel.allocIn a.vhome a.aHome0
+    (grows_homeFor base.low.scope.width pty (borrowsAt 0 arm) allocIn a.vhome a.aHome0
           aOk.homeOk).trans
-      (grows_homeDest c.base.low.scope.width c.pty a.vhome a.aHome0 (a.homeCode, a.homeDest) a.aHome
+      (grows_homeDest base.low.scope.width pty a.vhome a.aHome0 (a.homeCode, a.homeDest) a.aHome
         aOk.destOk)
   have growsBind :=
-    grows_copy c.base.low.scope.width c.pty
-      (.mem c.addrSlot (c.addrOff + Layout.payloadOffset width (c.payloads.shapes width)))
-      a.homeDest a.aHome a.bindCode a.aBind aOk.bindOk
+    grows_copy base.low.scope.width pty
+      (.mem addrSlot (addrOff + Layout.payloadOffset width (payloads.shapes width))) a.homeDest
+      a.aHome a.bindCode a.aBind aOk.bindOk
   have growsBody := simGrows_lowerExp aOk.bodyOk
-  have fitsAll : a.aBody.dataMax ≤ c.base.run.dataBytes := by
-    have hf := selReady.growsOut.size
+  have fitsAll : a.aBody.dataMax ≤ base.run.dataBytes := by
+    have hf := growsOut.size
     rw [aOk.afterEq] at hf
-    exact Nat.le_trans hf ready.before.fits
-  have freshA := ready.freshL.trans (selReady.freshT.mono ready.growsTag.slots)
-  have invT := ready.before.inv.tick
+    exact Nat.le_trans hf before.fits
+  have freshA := freshL.trans (freshT.mono growsTag.slots)
+  have invT := before.inv.tick
   have invA := (freshA.inv invT).realloc (invT.allocated.grow gM₀)
   obtain ⟨fstH, reachH, hHome⟩ :=
-    letHome (c := ⟨c.base.run, c.base.low.scope, sel.allocIn, c.base.state.tick, sel.fstTests⟩) invA
-      ⟨nv, a.homeCode, a.homeDest, a.aHome⟩
+    letHome (c := ⟨base.run, base.low.scope, allocIn, base.state.tick, fstTests⟩) invA
+      ⟨⟨pty, a.vhome, false⟩, a.homeCode, a.homeDest, a.aHome⟩
       (homeShape
-        ⟨c.base.low.scope.width, c.pty, sel.allocIn, a.aHome0, a.aHome, a.vhome, a.homeCode,
-          a.homeDest⟩
+        ⟨base.low.scope.width, pty, allocIn, a.aHome0, a.aHome, a.vhome, a.homeCode, a.homeDest⟩
         aOk.homeOk aOk.destOk)
       (Nat.le_trans (growsBind.trans growsBody).size fitsAll)
-  have readyH :
-    StoreReady c.base.run c.base.low.scope a.aHome c.base.state.tick fstH c.pty a.homeDest :=
+  have readyH : StoreReady base.run base.low.scope a.aHome base.state.tick fstH pty a.homeDest :=
     ⟨(hHome.fresh.inv invA).realloc (invA.allocated.grow growsHome), hHome.home.dest,
       Nat.le_trans (growsBind.trans growsBody).size fitsAll⟩
   have bindOkW := aOk.bindOk
-  rw [ready.before.inv.scopeWidth] at bindOkW
+  rw [before.inv.scopeWidth] at bindOkW
   obtain ⟨fstB, charged, copyOut⟩ :=
-    matchEnum_copy_payload (inp := ⟨a, sel.allocIn, sel.fstTests, fstH⟩)
-      ⟨ready, selReady.growsIn, selReady.freshT, hHome.fresh, hHome.home, bindOkW, growsHome,
-        readyH⟩
-  have unitImp : c.pty = .unit → c.payload = .unit := fun h => by
-    have penc := ready.enumInfo.penc
+    matchEnum_copy_payload before growsTag growsIn growsHome aBelow homeLookup homeTy addrEq
+      loadKept freshL freshT hHome.fresh enumInfo hHome.home readyH bindOkW
+  have unitImp : pty = .unit → payload = .unit := fun h => by
+    have penc := enumInfo.penc
     rw [h] at penc
-    cases hv : c.payload <;> simp_all [Ty.encodeIn]
+    cases hv : payload <;> simp_all [Ty.encodeIn]
+  have nf :=
+    NormalFinish.of_finish (q := ⟨base.run, base.low.scope, a.aHome, some pty, a.homeDest, fstH⟩)
+      (stored_finish readyH copyOut.stored unitImp)
   exact
-    matchEnum_arm_body (inp := ⟨sel, a, fstH, fstB, charged⟩)
-      ⟨selReady, aOk, growsHome, growsBind, reachH, hHome.fresh, hHome.home, copyOut,
-        stored_finish_view (s :=
-          ⟨⟨c.base.run, c.base.low.scope, a.aHome, c.base.state.tick, fstH⟩, fstB, c.pty, c.payload,
-            a.homeDest⟩)
-          readyH copyOut.stored unitImp,
-        unitImp⟩
+    matchEnum_arm_body before simArms armsTyOk borrowedArms evalMatch hat enumInfo.getTy evalA
+      soundArm aOk growsTag growsIn growsHome growsBind growsOut freshL freshT reachH hHome.fresh
+      hHome.home copyOut nf unitImp
 
 /-- Unpacked lowering components of a `matchEnum` expression. This is data. -/
 private structure MatchLowered where
@@ -1009,253 +834,134 @@ private theorem lowered_matchEnum {low : Lowered} {scrut : Core.Place} {arms : E
       ( rw [hTy, hLoc] at rest
         exact (M.refuse_ok.1 rest).elim)
 
-/-- Context for loading the scrutinee tag and running the arm chain after resolving the
-scrutinee place. This is data. -/
-private structure MatchTagCtx (width : Width) where
-  /-- shared expression simulation context for the match -/
-  base : ExpSimCtx width
-  /-- Flat state after resolving the scrutinee place -/
-  fstPlace : Flat.State width.bits
-  /-- scrutinee place -/
-  scrut : Core.Place
-  /-- resolved Core path -/
-  path : Path
-  /-- scrutinee memory home -/
-  home : PathHome
-  /-- enum tag value -/
-  tag : Nat
-  /-- enum payload value -/
-  payload : Val
-  /-- match arms -/
-  arms : ExpList
-  /-- selected arm expression -/
-  arm : Exp
-  /-- Core outcome of the selected arm -/
-  outArm : Core.Outcome
-  /-- unpacked lowering of the match -/
-  matchLow : MatchLowered
-
-/-- Proof obligations for `matchEnum_load_and_run`. This is proof-only evidence. -/
-private structure MatchTagReady {width : Width} (c : MatchTagCtx width) : Prop where
-  /-- pre-state invariant for the match -/
-  before :
-    Before c.base.run c.base.low c.base.chk (.matchEnum c.scrut c.arms) c.base.state
-      c.base.flatState
-  /-- simulation hypothesis for all arms -/
-  simArms : ArmsSim width c.arms
-  /-- unpacked lowering evidence -/
-  mOk : MatchLoweredOk c.base.low c.scrut c.arms c.matchLow
-  /-- arms typecheck -/
-  armsTyOk : Check.armsTy c.base.chk.ctx c.matchLow.payloads c.arms = .ok c.base.chk.ty
-  /-- arms borrow-check -/
-  borrowedArms :
-    ∃ r,
-      Borrow.borrowArms c.base.chk.ctx c.base.chk.loans c.base.chk.liveAfter c.matchLow.payloads
-          c.arms =
-        .ok r
-  /-- match evaluates to `c.outArm.pop` -/
-  evalMatch : (Exp.matchEnum c.scrut c.arms).eval c.base.run.core c.base.state = some c.outArm.pop
-  /-- scrutinee evaluates to `Val.enum c.tag c.payload` -/
-  hget : c.base.state.get c.path = some (.enum c.tag c.payload)
-  /-- selected arm is at `c.tag` -/
-  hat : armAt c.arms c.tag = some c.arm
-  /-- selected arm evaluates to `c.outArm` -/
-  evalA : c.arm.eval c.base.run.core (c.base.state.tick.push c.payload) = some c.outArm
-  /-- every arm visit is sound -/
-  soundArm :
-    ∀ visit ∈ Borrow.NoAlias.visits c.base.run.core c.arm (c.base.state.tick.push c.payload),
-      VisitOk width c.base.run.core visit
-  /-- scrutinee place was found at `c.fstPlace` -/
-  found :
-    PlaceFound c.base.run c.base.low.scope c.base.low.before c.matchLow.afterPlace c.matchLow.res
-      { c.base.flatState with cost := c.base.flatState.cost + 1 } c.fstPlace c.path
-  /-- scrutinee memory home lookup -/
-  homeLookup : homeIn c.base.run c.base.low.scope c.path = some c.home
-  /-- scrutinee home has the enum type -/
-  homeTy : c.home.ty = .enum c.matchLow.payloads c.matchLow.lin
-  /-- resolved base slot plus offset equals `c.home.addr` when non-empty -/
-  addr :
-    0 < (Ty.enum c.matchLow.payloads c.matchLow.lin).size width →
-      (c.fstPlace.frame.slots c.matchLow.addrSlot).toNat + c.matchLow.addrOff = c.home.addr
-
-/-- Width in bytes is positive for every valid target width. -/
-private theorem width_bytes_pos (width : Width) : 0 < width.bytes := by
-  cases width.valid with
-  | inl h => simp [Width.bytes, h]
-  | inr h => simp [Width.bytes, h]
-
-/-- Data witnesses produced by loading the enum tag word. This is data. -/
-private structure MatchTagData (width : Width) where
-  /-- payload type for the matched variant -/
-  pty : Ty
-  /-- encoded payload bytes -/
-  payBytes : List UInt8
-  /-- Flat state after loading the tag word -/
-  fstTag : Flat.State width.bits
-
-/-- Outcome of loading the enum tag word from the scrutinee home. This is proof-only evidence. -/
-private structure MatchTagLoaded {width : Width} (c : MatchTagCtx width) (d : MatchTagData width) :
-    Prop where
-  /-- decoded enum invariant info -/
-  enumInfo :
-    EnumAtInfo c.base.run c.base.low.scope c.base.flatState c.home c.matchLow.payloads c.tag
-      c.payload d.pty d.payBytes
-  /-- tag load statement reaches `d.fstTag` -/
-  load :
-    Reaches c.base.run.flat
-      (.load c.matchLow.afterPlace.nextSlot c.matchLow.tagW (.slot c.matchLow.addrSlot)
-        c.matchLow.addrOff)
-      c.fstPlace d.fstTag
-  /-- loaded tag slot holds `c.tag` -/
-  tagWord :
-    (Flat.Operand.slot c.matchLow.afterPlace.nextSlot).eval d.fstTag.frame =
-      BitVec.ofNat width.bits c.tag
-  /-- arm execution readiness at `d.fstTag` -/
-  armReady :
-    MatchArmReady
-      ⟨c.base, c.fstPlace, d.fstTag, c.scrut, c.path, c.home, c.matchLow.payloads, c.matchLow.lin,
-        c.tag, c.payload, d.pty, d.payBytes, c.arms, c.arm, c.outArm, c.matchLow.addrSlot,
-        c.matchLow.addrOff, c.matchLow.afterPlace⟩
-
-/-- Loading the enum tag word from the resolved scrutinee home establishes `MatchTagLoaded`. -/
-private theorem matchEnum_tag_load {width : Width} (c : MatchTagCtx width)
-    (ready : MatchTagReady c) : ∃ d : MatchTagData width, MatchTagLoaded c d := by
-  have g₁ :=
-    grows_resolvePlace c.base.low.scope c.scrut c.base.low.before c.matchLow.res
-      c.matchLow.afterPlace ready.mOk.rOk
-  obtain ⟨pty, payBytes, enumInfo⟩ :=
-    Inv.enumAtInfo
-      ⟨c.base.low.before, c.base.state, c.base.flatState, c.path, c.home, c.matchLow.payloads,
-        c.matchLow.lin, c.tag, c.payload⟩
-      ⟨ready.before.inv, ready.homeLookup, ready.homeTy, ready.hget⟩
-  have fits := (ready.before.inv.tick.pathValue ready.homeLookup).1
+/-- Loads the enum tag word from the resolved scrutinee home as a `FreshPhase`. -/
+private theorem matchEnum_tag_phase {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {m : MatchLowered} {fstPlace : Flat.State width.bits} {path : Path} {home : PathHome}
+      {tag : Nat} {payload : Val} {pty : Ty} {payBytes : List UInt8},
+      MatchLoweredOk base.low scrut arms m →
+        PlaceFound base.run base.low.scope base.low.before m.afterPlace m.res
+          { base.flatState with cost := base.flatState.cost + 1 } fstPlace path →
+        MemLocInfo base.run base.low.scope fstPlace (.enum m.payloads m.lin) path m.addrSlot
+          m.addrOff home →
+        EnumAtInfo base.run base.low.scope base.flatState home m.payloads tag payload pty payBytes →
+        FreshPhase base.run.flat m.afterPlace
+          { m.afterPlace with nextSlot := m.afterPlace.nextSlot + 1 }
+          (.load m.afterPlace.nextSlot m.tagW (.slot m.addrSlot) m.addrOff) fstPlace fun fstTag =>
+          (Flat.Operand.slot m.afterPlace.nextSlot).eval fstTag.frame =
+              BitVec.ofNat width.bits tag ∧
+            fstTag.frame.slots m.addrSlot = fstPlace.frame.slots m.addrSlot := by
+  intro m fstPlace path home tag payload pty payBytes mOk found hView enumInfo
+  have fits := (before.inv.tick.pathValue hView.homeEq).1
   have sizeGe := enumInfo.sizeGe
-  dsimp only at sizeGe
-  have wPos := width_bytes_pos width
-  have addrEq :
-    (c.fstPlace.frame.slots c.matchLow.addrSlot).toNat + c.matchLow.addrOff = c.home.addr :=
-    ready.addr
+  have wPos := _root_.Millipede.Core.Width.bytes_pos width
+  have addrEq : (fstPlace.frame.slots m.addrSlot).toNat + m.addrOff = home.addr :=
+    hView.addrEq
       (by
-        rw [← ready.homeTy]
+        rw [← hView.tyEq]
         omega)
-  have aBelow : c.matchLow.addrSlot < c.matchLow.afterPlace.nextSlot := by
-    have hb := ready.found.below c.matchLow.addrSlot
-    rw [ready.mOk.locEq] at hb
+  have aBelow : m.addrSlot < m.afterPlace.nextSlot := by
+    have hb := found.below m.addrSlot
+    rw [mOk.locEq] at hb
     exact (hb (by simp [locSlots])).1
-  have tagBytes : c.matchLow.tagW.bytes = width.bytes := by
-    simpa [ready.before.inv.scopeWidth] using ready.mOk.tagBytes
+  have tagBytes : m.tagW.bytes = width.bytes := by simpa [before.inv.scopeWidth] using mOk.tagBytes
   have tagAt :
-    effectiveAddr ((Flat.Operand.slot c.matchLow.addrSlot).eval c.fstPlace.frame)
-        c.matchLow.addrOff =
-      c.home.addr := by
+    effectiveAddr ((Flat.Operand.slot m.addrSlot).eval fstPlace.frame) m.addrOff = home.addr := by
     rw [Operand.eval_slot, effectiveAddr_of_fits wPos (by omega), addrEq]
-  let fstTag : Flat.State width.bits :=
-    { c.fstPlace with
-      frame :=
-        c.fstPlace.frame.set c.matchLow.afterPlace.nextSlot
-          (BitVec.ofNat width.bits (c.fstPlace.mem.readNat c.home.addr c.matchLow.tagW.bytes)) }
   refine
-    ⟨⟨pty, payBytes, fstTag⟩, enumInfo,
-      Reaches.load (ctx := c.base.run.flat) (dst := c.matchLow.afterPlace.nextSlot) (width :=
-        c.matchLow.tagW) tagAt
+    ⟨_,
+      Reaches.load (ctx := base.run.flat) (dst := m.afterPlace.nextSlot) (width := m.tagW) tagAt
         (by
-          rw [tagBytes, ready.found.fresh.mem]
+          rw [tagBytes, found.fresh.mem]
           simpa using
-            readable_within (ready.before.inv.tick.homeReadable ready.homeLookup) (start := 0)
-              (len := width.bytes) (by omega)),
-      by
-      simp only [fstTag, Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat,
-        tagBytes, ready.found.fresh.mem]
-      rw [enumInfo.tagRead, Layout.bytesToNat_natBytes, Width.pow_bytes,
-        Nat.mod_eq_of_lt enumInfo.small],
-      ⟨ready.before, ready.simArms, ready.armsTyOk, ready.borrowedArms, ready.evalMatch, ready.hat,
-        ready.evalA, ready.soundArm, g₁.trans (Alloc.Grows.bump _ 1), aBelow, ready.homeLookup,
-        ready.homeTy, addrEq, by
-        change (c.fstPlace.frame.set c.matchLow.afterPlace.nextSlot _).slots c.matchLow.addrSlot = _
-        rw [Frame.set_slots]
-        split
-        · omega
-        · rfl,
-        ready.found.fresh.trans
-          (OnlyFresh.set (alloc := c.base.low.before) g₁.slots
-            (BitVec.ofNat width.bits (c.fstPlace.mem.readNat c.home.addr c.matchLow.tagW.bytes))),
-        enumInfo⟩⟩
+            readable_within (before.inv.tick.homeReadable hView.homeEq) (start := 0) (len :=
+              width.bytes) (by omega)),
+      OnlyFresh.set (Nat.le_refl _) _, Alloc.Grows.bump _ 1, ?_, ?_⟩
+  · simp only [Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat, tagBytes,
+      found.fresh.mem]
+    rw [enumInfo.tagRead, Layout.bytesToNat_natBytes, Width.pow_bytes,
+      Nat.mod_eq_of_lt enumInfo.small]
+  · simp [Frame.set_slots, show m.addrSlot ≠ m.afterPlace.nextSlot by omega]
 
 /-- Loading the enum tag from the resolved scrutinee home and running the arm chain finishes the
 `matchEnum`. -/
-private theorem matchEnum_load_and_run {width : Width} (c : MatchTagCtx width)
-    (ready : MatchTagReady c) :
-    ∃ fuel,
-      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-        c.base.flatState c.outArm.pop
-        (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState) := by
-  obtain ⟨d, loaded⟩ := matchEnum_tag_load c ready
-  have chainOk := ready.mOk.chainOk
-  rw [ready.before.inv.scopeWidth] at chainOk
+private theorem matchEnum_load_and_run {width : Width} {base : ExpSimCtx width} {scrut : Core.Place}
+    {arms : ExpList}
+    (before : Before base.run base.low base.chk (.matchEnum scrut arms) base.state base.flatState) :
+    ∀ {m : MatchLowered} {fstPlace : Flat.State width.bits} {path : Path} {home : PathHome}
+      {tag : Nat} {payload : Val} {arm : Exp} {outArm : Core.Outcome},
+      ArmsSim width arms →
+        MatchLoweredOk base.low scrut arms m →
+        Check.armsTy base.chk.ctx m.payloads arms = .ok base.chk.ty →
+        (∃ r,
+          Borrow.borrowArms base.chk.ctx base.chk.loans base.chk.liveAfter m.payloads arms =
+            .ok r) →
+        (Exp.matchEnum scrut arms).eval base.run.core base.state = some outArm.pop →
+        base.state.get path = some (.enum tag payload) →
+        armAt arms tag = some arm →
+        arm.eval base.run.core (base.state.tick.push payload) = some outArm →
+        (∀ visit ∈ Borrow.NoAlias.visits base.run.core arm (base.state.tick.push payload),
+          VisitOk width base.run.core visit) →
+        PlaceFound base.run base.low.scope base.low.before m.afterPlace m.res
+          { base.flatState with cost := base.flatState.cost + 1 } fstPlace path →
+        MemLocInfo base.run base.low.scope fstPlace (.enum m.payloads m.lin) path m.addrSlot
+          m.addrOff home →
+        ∃ fuel,
+          Finish base.run base.low.scope base.low.before base.chk.ty base.low.dest base.flatState
+            outArm.pop (Flat.exec base.run.flat fuel base.low.code base.flatState) := by
+  intro m fstPlace path home tag payload arm outArm simArms mOk armsTyOk borrowedArms evalMatch hget
+    hat evalA soundArm found hView
+  have g₁ := grows_resolvePlace base.low.scope scrut base.low.before m.res m.afterPlace mOk.rOk
+  obtain ⟨pty, payBytes, enumInfo⟩ :=
+    Inv.enumAtInfo
+      ⟨base.low.before, base.state, base.flatState, path, home, m.payloads, m.lin, tag, payload⟩
+      ⟨before.inv, hView.homeEq, hView.tyEq, hget⟩
+  have wPos := _root_.Millipede.Core.Width.bytes_pos width
+  have sizeGe := enumInfo.sizeGe
+  dsimp only at sizeGe
+  have addrEq : (fstPlace.frame.slots m.addrSlot).toNat + m.addrOff = home.addr :=
+    hView.addrEq
+      (by
+        rw [← hView.tyEq]
+        omega)
+  have aBelow : m.addrSlot < m.afterPlace.nextSlot := by
+    have hb := found.below m.addrSlot
+    rw [mOk.locEq] at hb
+    exact (hb (by simp [locSlots])).1
+  obtain ⟨fstTag, rTag⟩ := matchEnum_tag_phase before mOk found hView enumInfo
+  have chainOk := mOk.chainOk
+  rw [before.inv.scopeWidth] at chainOk
   obtain ⟨o', ends, goal⟩ :=
     arms_ends
-      ⟨c.base.run.flat, c.base.low.scope, c.matchLow.payloads, .slot c.matchLow.afterPlace.nextSlot,
-        .mem c.matchLow.addrSlot
-          (c.matchLow.addrOff + Layout.payloadOffset width (c.matchLow.payloads.shapes width)),
-        c.base.low.dest, c.tag⟩
+      ⟨base.run.flat, base.low.scope, m.payloads, .slot m.afterPlace.nextSlot,
+        .mem m.addrSlot (m.addrOff + Layout.payloadOffset width (m.payloads.shapes width)),
+        base.low.dest, tag⟩
       (fun o =>
-        Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-          c.base.flatState c.outArm.pop o)
-      c.arms 0 _ _ c.matchLow.chain d.fstTag chainOk
+        Finish base.run base.low.scope base.low.before base.chk.ty base.low.dest base.flatState
+          outArm.pop o)
+      arms 0 _ _ m.chain fstTag chainOk
       { w_pos := by
           cases width.valid with
           | inl h => omega
           | inr h => omega
-        word := loaded.tagWord, below := by simp, small := loaded.enumInfo.small,
-        casesSmall := by simp } (Nat.zero_le _) (by simp [ready.hat])
+        word := rTag.post.1, below := by simp, small := enumInfo.small, casesSmall := by simp }
+      (Nat.zero_le _) (by simp [hat])
       (fun arm₀ allocIn allocOut armCode hat₀ lowA growsIn growsOut fstTests freshT => by
-        simp only [Nat.sub_zero, ready.hat, Option.some.injEq] at hat₀
+        simp only [Nat.sub_zero, hat, Option.some.injEq] at hat₀
         subst hat₀
         exact
-          matchEnum_arm_sim (sel := ⟨allocIn, allocOut, armCode, fstTests⟩)
-            ⟨loaded.armReady, lowA, growsIn, growsOut, freshT⟩)
-  obtain ⟨-, fuel, exec⟩ : Ends c.base.run.flat c.base.low.code c.base.flatState o' := by
-    rw [← ready.mOk.codeEq]
+          matchEnum_arm_sim before simArms armsTyOk borrowedArms evalMatch hat evalA soundArm
+            (g₁.trans rTag.grows) growsIn growsOut aBelow hView.homeEq hView.tyEq addrEq rTag.post.2
+            (found.fresh.trans (rTag.fresh.mono g₁.slots)) freshT enumInfo lowA)
+  obtain ⟨-, fuel, exec⟩ : Ends base.run.flat base.low.code base.flatState o' := by
+    rw [← mOk.codeEq]
     exact
-      Ends.seqs_cons (Reaches.tick c.base.flatState 1)
-        (Ends.seqs_cons ready.found.reach (Ends.seqs_cons loaded.load ends))
+      Ends.seqs_cons (Reaches.tick base.flatState 1)
+        (Ends.seqs_cons found.reach (Ends.seqs_cons rTag.reaches ends))
   refine ⟨fuel, ?_⟩
   rw [exec]
   exact goal
-
-/-- Query bundling inputs for extracting a `MemHomeView` from `LocAt`. This is data. -/
-private structure MemHomeQuery (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- current lowering scope -/
-  scope : Scope
-  /-- Flat state holding the address slot -/
-  fst : Flat.State width.bits
-  /-- expected type of the memory home -/
-  ty : Ty
-  /-- resolved Core path -/
-  path : Path
-  /-- base address slot -/
-  addrSlot : Nat
-  /-- byte offset from base address slot -/
-  addrOff : Nat
-
-/-- Named view of the memory-home components of `LocAt` on `.mem`. This is proof-only evidence. -/
-private structure MemHomeView {width : Width} (q : MemHomeQuery width) (home : PathHome) :
-    Prop where
-  /-- path resolves to `home` -/
-  lookup : homeIn q.run q.scope q.path = some home
-  /-- home has type `q.ty` -/
-  tyEq : home.ty = q.ty
-  /-- resolved base slot plus offset equals `home.addr` when non-empty -/
-  addrEq : 0 < q.ty.size width → (q.fst.frame.slots q.addrSlot).toNat + q.addrOff = home.addr
-
-/-- `LocAt` on `.mem` yields a named `MemHomeView`. -/
-private theorem locAt_mem_view {width : Width} {q : MemHomeQuery width}
-    (h : LocAt q.run q.scope q.fst q.ty q.path (.mem q.addrSlot q.addrOff)) :
-    ∃ home, MemHomeView q home := by
-  obtain ⟨home, hLoc⟩ := h
-  exact ⟨home, by constructor <;> grind⟩
 
 /-- A `match` on an enum simulates when its arms do. The scrutinee's code leaves the address of
 its home, from which the tag is loaded; `arms_ends` follows the chain of tests to the arm of the
@@ -1296,16 +1002,12 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
       rw [← hPlace.ty, mOk.tyEq] at borrowedArms
       have hAt := found.at_
       rw [mOk.locEq, mOk.tyEq] at hAt
-      obtain ⟨enumHome, hView⟩ :=
-        locAt_mem_view (q :=
-          ⟨run, low.scope, fst₁, .enum m.payloads m.lin, path, m.addrSlot, m.addrOff⟩) hAt
+      obtain ⟨enumHome, hView⟩ := MemLocInfo.of_locAt hAt
       exact
-        matchEnum_load_and_run
-          ⟨⟨run, low, chk, st, fst⟩, fst₁, scrut, path, enumHome, tag, payload, arms, arm, outArm,
-            m⟩
-          ⟨before, simArms, mOk, armsTyOk, ⟨_, borrowedArms⟩, evalMatch, hget, hat, evalA,
-            fun visit mem =>
-            soundAll visit (List.mem_cons_of_mem _ (by simpa [(armAt_some hat).visit] using mem)),
-            found, hView.lookup, hView.tyEq, hView.addrEq⟩
+        matchEnum_load_and_run (base := ⟨run, low, chk, st, fst⟩) before simArms mOk armsTyOk
+          ⟨_, borrowedArms⟩ evalMatch hget hat evalA
+          (fun visit mem =>
+            soundAll visit (List.mem_cons_of_mem _ (by simpa [(armAt_some hat).visit] using mem)))
+          found hView
 
 end Millipede.Lower.Sim
