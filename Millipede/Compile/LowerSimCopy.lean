@@ -17,47 +17,17 @@ variable {width : Width} {homeOf : Path → Option PathHome} {run : Run width} {
   {alloc : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
   {dest : Dest} {path : Path} {code : Flat.Stmt} {home : PathHome}
 
+/-- Evaluating a slot operand reads that slot from the frame. -/
 @[simp]
 public theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
     (Flat.Operand.slot k).eval frame = frame.slots k :=
   rfl
 
+/-- Evaluating an immediate operand yields its machine-word bit-vector. -/
 @[simp]
 public theorem Operand.eval_imm {w : Nat} (frame : Flat.Frame w) (v : Nat) :
     (Flat.Operand.imm v).eval frame = BitVec.ofNat w v :=
   rfl
-
-/-- Intermediate value and allocator state returned by the first step of an `M.bind`. -/
-private structure BindRes (α : Type) where
-  /-- value returned by the first computation -/
-  val : α
-  /-- allocator state after the first computation -/
-  mid : Alloc
-
-/-- Proof that `m >>= f` succeeded via `res`. Proof-only evidence. -/
-private structure BindStep {α β : Type} (m : M α) (f : α → M β) (result : β) (before after : Alloc)
-    (res : BindRes α) : Prop where
-  /-- first computation succeeded with `res` -/
-  first : m before = .ok (res.val, res.mid)
-  /-- continuation succeeded from `res.mid` -/
-  next : f res.val res.mid = .ok (result, after)
-
-/-- Decomposes a succeeding `M.bind` into its intermediate result and step proofs. -/
-private theorem BindStep.of_bind {α β : Type} {m : M α} {f : α → M β} {result : β}
-    {before after : Alloc} (h : (m >>= f) before = .ok (result, after)) :
-    ∃ res, BindStep m f result before after res := by
-  obtain ⟨val, mid, hStep⟩ := M.bind_ok.1 h
-  exact ⟨⟨val, mid⟩, hStep.1, hStep.2⟩
-
-/-- Advances past a leading `freshSlot` bind in a lowering computation. -/
-private theorem freshSlot_bind_ok {α : Type} {f : Nat → M α} {result : α} {before after : Alloc}
-    (h : (freshSlot >>= f) before = .ok (result, after)) :
-    f before.nextSlot { before with nextSlot := before.nextSlot + 1 } = .ok (result, after) := by
-  obtain ⟨res, step⟩ := BindStep.of_bind h
-  obtain ⟨hVal, hMid⟩ := freshSlot_ok.1 step.first
-  have hNext := step.next
-  rw [hVal, hMid] at hNext
-  exact hNext
 
 /-! ## Words and their bytes -/
 
@@ -200,7 +170,7 @@ public def SrcAt {width : Width} (homeOf : Path → Option PathHome) (fst : Flat
         fst.mem.readable ((fst.frame.slots a).toNat + o) bytes.length = true ∧
         fst.mem.readBytes ((fst.frame.slots a).toNat + o) bytes.length = bytes
 
-/-- Scalar kind and numeric value carried by a wide scalar source. -/
+/-- Scalar kind and numeric value carried by a wide scalar source. This is data. -/
 private structure WideScalarVal where
   /-- wide scalar kind -/
   scalar : Scalar
@@ -231,8 +201,8 @@ private theorem WideSrcInfo.of_srcAt {lo hi : Flat.Operand}
   revert hWide
   simpa only [and_imp] using @WideSrcInfo.mk width fst.frame ty v lo hi ⟨scalar, val⟩
 
-/-- Unpacked facts for a memory source. Proof-only evidence. -/
-private structure MemSrcInfo (width : Width) (homeOf : Path → Option PathHome)
+/-- Unpacked facts for a memory source. This is proof-only evidence. -/
+public structure MemSrcInfo (width : Width) (homeOf : Path → Option PathHome)
     (fst : Flat.State width.bits) (ty : Ty) (v : Val) (addrSlot offset : Nat) (bytes : List UInt8) :
     Prop where
   /-- value encodes to `bytes` -/
@@ -246,7 +216,7 @@ private structure MemSrcInfo (width : Width) (homeOf : Path → Option PathHome)
   read : fst.mem.readBytes ((fst.frame.slots addrSlot).toNat + offset) bytes.length = bytes
 
 /-- Projects a memory `SrcAt` proof into named fields. -/
-private theorem MemSrcInfo.of_srcAt {a o : Nat} (h : SrcAt homeOf fst ty v (.mem a o)) :
+public theorem MemSrcInfo.of_srcAt {a o : Nat} (h : SrcAt homeOf fst ty v (.mem a o)) :
     ∃ bytes, MemSrcInfo width homeOf fst ty v a o bytes := by
   obtain ⟨bytes, hMem⟩ := h
   refine ⟨bytes, ?_⟩
@@ -374,7 +344,7 @@ public abbrev CopyStoredOutcome {width : Width} (ctx : Flat.Ctx width.bits)
     Reaches ctx code fst { fst' with cost := fst'.cost + charged } ∧
     Stored homeOf alloc ty v fst fst' dest
 
-/-- Parameters for the narrow signed scalar load followed by sign extension. -/
+/-- Parameters for the narrow signed scalar load followed by sign extension. This is data. -/
 private structure NarrowLoadCtx (width : Width) where
   /-- allocator state before the copy -/
   alloc : Alloc
@@ -685,7 +655,7 @@ private theorem copy_pair_pair {ctx : Flat.Ctx width.bits} {alloc mid after : Al
     simp only [Holds, Frame.set_slots, ↓reduceIte, show g ≠ g + 1 by omega]
     exact ⟨trivial, info.wide, info.admits, info.loEq, info.hiEq⟩
 
-/-- Parameters for storing a wide scalar from two operands into memory. -/
+/-- Parameters for storing a wide scalar from two operands into memory. This is data. -/
 private structure MemWideCtx (width : Width) where
   /-- allocator state before the term -/
   alloc : Alloc
@@ -1121,7 +1091,7 @@ private theorem atomSrc_found_lit {alloc mid : Alloc} (inv : Inv run scope alloc
       atomFound_inPlace ⟨by simp [Ty.admits, nLt], _, by simp [wordOf, inv.scopeWidth, hLe], rfl⟩
         (by simp [srcSlots]) (by simp) (by simp)
 
-/-- Context for proving `atomSrc_found` on a variable in scope. -/
+/-- Context for proving `atomSrc_found` on a variable in scope. This is data. -/
 private structure AtomVarCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -1555,37 +1525,18 @@ private theorem onlyFresh_set_both {f f₁ : Flat.State width.bits} (fresh : Onl
       { f₁ with frame := f₁.frame.set slot word } :=
   ⟨fun m lt => by simp [fresh.slots m lt], fresh.dataAddr, fresh.mem, fresh.world, fresh.cost⟩
 
-/-- Proof fields of a wide-destination `Stored` relation. Proof-only evidence. -/
-private structure WideStoredInfo (width : Width) (alloc : Alloc) (ty : Ty) (v : Val)
-    (fst₁ fst₂ : Flat.State width.bits) (nlo nhi : Nat) (w₁ w₂ : Word width.bits) (s : Scalar)
-    (val : Nat) : Prop where
-  /-- type is that scalar -/
-  tyEq : ty = .scalar s
-  /-- value is that scalar -/
-  valEq : v = .scalar s val
-  /-- type admits the value -/
-  admits : ty.admits width v = true
-  /-- post-state agrees with setting `nlo` and `nhi` up to temporaries -/
-  after : OnlyFresh alloc { fst₁ with frame := (fst₁.frame.set nlo w₁).set nhi w₂ } fst₂
-  /-- low slot holds `val % 2 ^ width.bits` -/
-  loEq : fst₂.frame.slots nlo = BitVec.ofNat width.bits (val % 2 ^ width.bits)
-  /-- high slot holds `val / 2 ^ width.bits` -/
-  hiEq : fst₂.frame.slots nhi = BitVec.ofNat width.bits (val / 2 ^ width.bits)
-
 /-- Prepends a fresh prefix to a wide-destination `Stored` relation. -/
 private theorem stored_prefix_wide {fst fst₁ fst₂ : Flat.State width.bits} {nlo nhi : Nat}
     (fresh : OnlyFresh alloc fst fst₁)
     (h : Stored homeOf alloc ty v fst₁ fst₂ (.wide (.slot nlo) (.slot nhi))) :
     Stored homeOf alloc ty v fst fst₂ (.wide (.slot nlo) (.slot nhi)) := by
-  obtain ⟨w₁, w₂, hWide⟩ := h
-  obtain ⟨s, val, hRaw⟩ := hWide
-  have info : WideStoredInfo width alloc ty v fst₁ fst₂ nlo nhi w₁ w₂ s val := by
-    revert hRaw
-    simpa only [and_imp] using @WideStoredInfo.mk width alloc ty v fst₁ fst₂ nlo nhi w₁ w₂ s val
+  obtain ⟨d, info⟩ := h
   exact
-    ⟨w₁, w₂, s, val, info.tyEq, info.valEq, info.admits,
-      (onlyFresh_set_both (onlyFresh_set_both fresh nlo w₁) nhi w₂).trans info.after, info.loEq,
-      info.hiEq⟩
+    ⟨d,
+      { info with
+        fresh :=
+          (onlyFresh_set_both (onlyFresh_set_both fresh nlo d.wordLo) nhi d.wordHi).trans
+            info.fresh }⟩
 
 /-- Code that changes only temporaries, then storing code, leave together what `Stored` says. -/
 public theorem Stored.prefix {fst fst₁ fst₂ : Flat.State width.bits}
@@ -1706,7 +1657,7 @@ public abbrev AtomWideRun {width : Width} (run : Run width) (alloc : Alloc) (cod
     lo.eval fst'.frame = BitVec.ofNat width.bits (n % 2 ^ width.bits) ∧
     hi.eval fst'.frame = BitVec.ofNat width.bits (n / 2 ^ width.bits)
 
-/-- Parameters for the memory-load branch of `atomWide_word`. -/
+/-- Parameters for the memory-load branch of `atomWide_word`. This is data. -/
 private structure AtomWideMemCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -1939,7 +1890,7 @@ public abbrev ToDestWideOutcome {width : Width} (run : Run width) (scope : Scope
     Reaches run.flat code fst { fst' with cost := fst'.cost + charged } ∧
     Stored (homeIn run scope) mid (.scalar s) (.scalar s n) fst fst' dest
 
-/-- Result state and loop charge produced by a wide `make` callback. -/
+/-- Result state and loop charge produced by a wide `make` callback. This is data. -/
 private structure WideMakeRes (width : Width) where
   /-- state before charging the loop cost -/
   fst₁ : Flat.State width.bits
@@ -1971,7 +1922,7 @@ private structure WideMakeOutcome (width : Width) (run : Run width) (a₀ a₁ :
   /-- high result slot holds the high word of `n` -/
   hiEq : res.fst₁.frame.slots rhi = BitVec.ofNat width.bits (n / 2 ^ width.bits)
 
-/-- Parameters for finishing `toDestWide_stored` after `make` succeeds. -/
+/-- Parameters for finishing `toDestWide_stored` after `make` succeeds. This is data. -/
 private structure ToDestWideStepCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -2082,7 +2033,7 @@ private theorem toDestWide_copy_step {c : ToDestWideStepCtx width} (req : ToDest
       Stored.prefix fresh req.ready.dest.reads stored⟩
 
 /-- Intermediate statements and allocator state unpacked from `toDestWide` on a non-`.none`
-destination. -/
+destination. This is data. -/
 private structure ToDestWideUnpack where
   /-- allocator state after `make` -/
   afterMake : Alloc

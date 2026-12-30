@@ -216,6 +216,34 @@ private theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
 
 /-! ## What code that stores a value leaves -/
 
+/-- Witness words and scalar identity for `Stored` at a wide slot-pair destination. This is data. -/
+public structure StoredWideData (width : Width) where
+  /-- word written to the low destination slot -/
+  wordLo : Word width.bits
+  /-- word written to the high destination slot -/
+  wordHi : Word width.bits
+  /-- scalar type stored in the wide slot pair -/
+  scalar : Scalar
+  /-- numeric value stored in the wide slot pair -/
+  val : Nat
+
+/-- Evidence that a wide scalar value was stored into slots `(lo, hi)`. This is proof-only
+evidence. -/
+public structure StoredWide (width : Width) (alloc : Alloc) (ty : Ty) (v : Val)
+    (fst₀ fst : Flat.State width.bits) (lo hi : Nat) (d : StoredWideData width) : Prop where
+  /-- target type matches the scalar type -/
+  tyEq : ty = .scalar d.scalar
+  /-- Core value matches the scalar value -/
+  valEq : v = .scalar d.scalar d.val
+  /-- target type admits the value -/
+  admits : ty.admits width v = true
+  /-- post-state agrees with updating `(lo, hi)` up to fresh slots -/
+  fresh : OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set lo d.wordLo).set hi d.wordHi } fst
+  /-- low slot holds the low word of `d.val` -/
+  loVal : fst.frame.slots lo = BitVec.ofNat width.bits (d.val % 2 ^ width.bits)
+  /-- high slot holds the high word of `d.val` -/
+  hiVal : fst.frame.slots hi = BitVec.ofNat width.bits (d.val / 2 ^ width.bits)
+
 /-- What code that puts `v` at a destination leaves, run from `fst₀`. Proof-only evidence. -/
 @[expose]
 public def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty)
@@ -235,13 +263,7 @@ public def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : A
         OnlyFresh alloc
           { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
   | .wide (.slot lo) (.slot hi) =>
-    ∃ w₁ w₂ s val,
-      ty = .scalar s ∧
-        v = .scalar s val ∧
-        ty.admits width v = true ∧
-        OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set lo w₁).set hi w₂ } fst ∧
-        fst.frame.slots lo = BitVec.ofNat width.bits (val % 2 ^ width.bits) ∧
-        fst.frame.slots hi = BitVec.ofNat width.bits (val / 2 ^ width.bits)
+    ∃ d : StoredWideData width, StoredWide width alloc ty v fst₀ fst lo hi d
   | .wide _ _ => False
 
 /-- Extracts the `OnlyFresh` frame update from `Stored` at a `.pair` destination. -/
@@ -257,8 +279,8 @@ destination. -/
 private theorem Stored.wide_fresh {homeOf : Path → Option PathHome} {lo hi : Nat}
     (stored : Stored homeOf alloc ty v fst₀ fst (.wide (.slot lo) (.slot hi))) :
     ∃ w₁ w₂, OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set lo w₁).set hi w₂ } fst := by
-  rcases stored with ⟨w₁, w₂, _, _, _, _, _, fresh, -⟩
-  exact ⟨w₁, w₂, fresh⟩
+  obtain ⟨d, hWide⟩ := stored
+  exact ⟨d.wordLo, d.wordHi, hWide.fresh⟩
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 public structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)

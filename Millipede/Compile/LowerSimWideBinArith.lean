@@ -6,7 +6,12 @@ import Millipede.Core.Sem
 /-!
 # Simulation of wide 64-bit binary operations on 32-bit targets
 
-Simulation proofs for arithmetic and bitwise cases of `binWideCode`.
+Simulation proofs for arithmetic and bitwise cases of `binWideCode`:
+- `binWide_add_reaches`: 64-bit `add` and `addW`
+- `binWide_sub_reaches`: 64-bit `sub` and `subW`
+- `binWide_mul_reaches`: 64-bit `mul` and `mulW`
+- `binWide_mulHi_reaches`: upper 64 bits of unsigned 64×64 multiplication
+- `binWide_bits_reaches`: 64-bit `band`, `bor`, and `bxor`
 -/
 
 namespace Millipede.Lower.Sim
@@ -18,7 +23,7 @@ public theorem shiftRight_lt_of_lt {x n : Nat} (hx : x < n) (b : Nat) : x >>> b 
   rw [Nat.shiftRight_eq_div_pow]
   exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
 
-/-- Frame-preservation bundle for `binWide_hop_eval`. -/
+/-- Frame-preservation bundle for `binWide_hop_eval`. This is data. -/
 public structure WideFrameHop where
   /-- allocator whose `nextSlot` bounds operand slots -/
   alloc : Alloc
@@ -65,7 +70,8 @@ public theorem toInt_i64_eq (a : Nat) :
     rw [ite_eq_left hGe, ite_eq_right h63]
     rfl
 
-/-- Shared proof obligations for all 2-slot wide 64-bit binary operations. -/
+/-- Shared proof obligations for all 2-slot wide 64-bit binary operations. This is proof-only
+evidence. -/
 public structure WideBinReq (c : WideBinCtx) : Prop where
   /-- scalar type is 64-bit -/
   tyWide : c.scalarTy = .u64 ∨ c.scalarTy = .i64
@@ -80,6 +86,7 @@ public structure WideBinReq (c : WideBinCtx) : Prop where
   /-- Core binary operator evaluated to `c.resultVal` -/
   applied : Core.BinOp.apply .w32 c.op c.scalarTy c.lhsVal c.rhsVal = some c.resultVal
 
+/-- Low-limb addition without carry matches 64-bit modular addition limbs. -/
 private theorem add_carry_no_ov {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (hov : a % 2 ^ 32 + b % 2 ^ 32 < 2 ^ 32) :
     let lo := (a % 2 ^ 32 + b % 2 ^ 32) % 2 ^ 32
@@ -119,6 +126,7 @@ private theorem add_carry_no_ov {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
   · rw [Nat.mul_add_div (by decide), Nat.div_eq_of_lt hov, Nat.add_zero]
     omega
 
+/-- Low-limb addition with carry matches 64-bit modular addition limbs. -/
 private theorem add_carry_ov {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (hov : ¬(a % 2 ^ 32 + b % 2 ^ 32 < 2 ^ 32)) :
     let lo := (a % 2 ^ 32 + b % 2 ^ 32) % 2 ^ 32
@@ -166,6 +174,7 @@ private theorem add_carry_ov {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
   · rw [Nat.mul_add_div (by decide), Nat.div_eq_of_lt hrem, Nat.add_zero]
     omega
 
+/-- Carry-chain 32-bit addition computes the low and high limbs of `(a + b) % 2 ^ 64`. -/
 private theorem add_carry_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     let lo := (a % 2 ^ 32 + b % 2 ^ 32) % 2 ^ 32
     let c := if lo < a % 2 ^ 32 then 1 else 0
@@ -175,16 +184,68 @@ private theorem add_carry_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   · exact add_carry_no_ov ha hb hov
   · exact add_carry_ov ha hb hov
 
-private theorem sub_borrow_yes {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
+/-- Decomposes `(a + 2 ^ 64 - b) % 2 ^ 64` into 32-bit limbs when the low limb borrows. -/
+private theorem sub_borrow_yes_mod64 {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (hbrw : a % 2 ^ 32 < b % 2 ^ 32) :
-    let brw := if a % 2 ^ 32 < b % 2 ^ 32 then 1 else 0
-    (2 ^ 32 - b % 2 ^ 32 + a % 2 ^ 32) % 2 ^ 32 = (a + 2 ^ 64 - b) % 2 ^ 64 % 2 ^ 32 ∧
-      (2 ^ 32 - brw + (2 ^ 32 - b / 2 ^ 32 + a / 2 ^ 32) % 2 ^ 32) % 2 ^ 32 =
-        (a + 2 ^ 64 - b) % 2 ^ 64 / 2 ^ 32 := by
+    (a + 2 ^ 64 - b) % 2 ^ 64 =
+      2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
+        (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32) := by
   have h64 := two_pow_64
   have h32 := two_pow_32
   have ha0 := Nat.div_add_mod a (2 ^ 32)
   have hb0 := Nat.div_add_mod b (2 ^ 32)
+  have ha1 := mod_pow32_lt a
+  have hb1 := mod_pow32_lt b
+  have ha2 := div_pow32_lt ha
+  have hb2 := div_pow32_lt hb
+  have h1 :
+    a + 2 ^ 64 - b =
+      2 ^ 64 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32) +
+        (2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
+          (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32)) := by
+    have hdm := Nat.div_add_mod (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) (2 ^ 32)
+    have hmul :
+      2 ^ 32 * (2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32)) =
+        2 ^ 64 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32) := by
+      rw [← Nat.mul_assoc]
+    omega
+  have hlt :
+    2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
+        (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32) <
+      2 ^ 64 := by
+    have := mod_pow32_lt (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1)
+    omega
+  rw [h1, Nat.mul_add_mod, Nat.mod_eq_of_lt hlt]
+
+/-- Decrementing a modular 32-bit high-limb difference by 1 matches subtracting the borrow. -/
+private theorem sub_borrow_yes_hi {ah bh : Nat} (hah : ah < 2 ^ 32) (hbh : bh < 2 ^ 32) :
+    (2 ^ 32 - 1 + (2 ^ 32 + ah - bh) % 2 ^ 32) % 2 ^ 32 = (2 ^ 32 + ah - bh - 1) % 2 ^ 32 := by
+  by_cases hge : bh ≤ ah
+  · have hmodGe : (2 ^ 32 + ah - bh) % 2 ^ 32 = ah - bh := by
+      rw [show 2 ^ 32 + ah - bh = 2 ^ 32 + (ah - bh) by omega, Nat.add_mod_left,
+        Nat.mod_eq_of_lt (by omega)]
+    rw [hmodGe]
+    by_cases heq : ah = bh
+    · simp only [heq, Nat.sub_self, Nat.add_zero]
+      rw [Nat.mod_eq_of_lt (by omega : 2 ^ 32 - 1 < 2 ^ 32),
+        Nat.mod_eq_of_lt (by omega : 2 ^ 32 + bh - bh - 1 < 2 ^ 32)]
+      omega
+    · rw [show 2 ^ 32 - 1 + (ah - bh) = 2 ^ 32 + (ah - bh - 1) by omega, Nat.add_mod_left,
+        Nat.mod_eq_of_lt (by omega), show 2 ^ 32 + ah - bh - 1 = 2 ^ 32 + (ah - bh - 1) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+  · have hlt2 : 2 ^ 32 + ah - bh < 2 ^ 32 := by omega
+    rw [Nat.mod_eq_of_lt hlt2,
+      show 2 ^ 32 - 1 + (2 ^ 32 + ah - bh) = 2 ^ 32 + (2 ^ 32 + ah - bh - 1) by omega,
+      Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+
+/-- Low-limb subtraction with borrow matches 64-bit modular subtraction limbs. -/
+private theorem sub_borrow_yes {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
+    (hbrw : a % 2 ^ 32 < b % 2 ^ 32) :
+    (2 ^ 32 - b % 2 ^ 32 + a % 2 ^ 32) % 2 ^ 32 = (a + 2 ^ 64 - b) % 2 ^ 64 % 2 ^ 32 ∧
+      (2 ^ 32 - (if a % 2 ^ 32 < b % 2 ^ 32 then 1 else 0) +
+            (2 ^ 32 - b / 2 ^ 32 + a / 2 ^ 32) % 2 ^ 32) %
+          2 ^ 32 =
+        (a + 2 ^ 64 - b) % 2 ^ 64 / 2 ^ 32 := by
   have ha1 := mod_pow32_lt a
   have hb1 := mod_pow32_lt b
   have ha2 := div_pow32_lt ha
@@ -196,59 +257,16 @@ private theorem sub_borrow_yes {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
   have hlo : (2 ^ 32 - b % 2 ^ 32 + a % 2 ^ 32) % 2 ^ 32 = 2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32 := by
     rw [Nat.mod_eq_of_lt (by omega : 2 ^ 32 - b % 2 ^ 32 + a % 2 ^ 32 < 2 ^ 32)]
     omega
-  have hmod64 :
-    (a + 2 ^ 64 - b) % 2 ^ 64 =
-      2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
-        (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32) := by
-    have h1 :
-      a + 2 ^ 64 - b =
-        2 ^ 64 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32) +
-          (2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
-            (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32)) := by
-      have hdm := Nat.div_add_mod (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) (2 ^ 32)
-      have hmul :
-        2 ^ 32 * (2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32)) =
-          2 ^ 64 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) / 2 ^ 32) := by
-        rw [← Nat.mul_assoc]
-      omega
-    have hlt :
-      2 ^ 32 * ((2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1) % 2 ^ 32) +
-          (2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32) <
-        2 ^ 64 := by
-      have := mod_pow32_lt (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1)
-      omega
-    rw [h1, Nat.mul_add_mod, Nat.mod_eq_of_lt hlt]
-  rw [hmod64]
+  rw [sub_borrow_yes_mod64 ha hb hbrw]
   refine ⟨?_, ?_⟩
   · rw [hlo, Nat.mul_add_mod,
       Nat.mod_eq_of_lt (by omega : 2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32 < 2 ^ 32)]
   · simp only [hbrw, ↓reduceIte, hhiSub]
     rw [Nat.mul_add_div (by decide),
       Nat.div_eq_of_lt (by omega : 2 ^ 32 + a % 2 ^ 32 - b % 2 ^ 32 < 2 ^ 32), Nat.add_zero]
-    by_cases hge : b / 2 ^ 32 ≤ a / 2 ^ 32
-    · have hmodGe : (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32) % 2 ^ 32 = a / 2 ^ 32 - b / 2 ^ 32 := by
-        rw [show 2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 = 2 ^ 32 + (a / 2 ^ 32 - b / 2 ^ 32) by omega,
-          Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-      rw [hmodGe]
-      by_cases heq : a / 2 ^ 32 = b / 2 ^ 32
-      · simp only [heq, Nat.sub_self, Nat.add_zero]
-        rw [Nat.mod_eq_of_lt (by omega : 2 ^ 32 - 1 < 2 ^ 32),
-          Nat.mod_eq_of_lt (by omega : 2 ^ 32 + b / 2 ^ 32 - b / 2 ^ 32 - 1 < 2 ^ 32)]
-        omega
-      · rw [show 2 ^ 32 - 1 + (a / 2 ^ 32 - b / 2 ^ 32) = 2 ^ 32 + (a / 2 ^ 32 - b / 2 ^ 32 - 1) by
-            omega,
-          Nat.add_mod_left, Nat.mod_eq_of_lt (by omega),
-          show 2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1 = 2 ^ 32 + (a / 2 ^ 32 - b / 2 ^ 32 - 1) by
-            omega,
-          Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-    · have hlt2 : 2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 < 2 ^ 32 := by omega
-      rw [Nat.mod_eq_of_lt hlt2,
-        show
-          2 ^ 32 - 1 + (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32) =
-            2 ^ 32 + (2 ^ 32 + a / 2 ^ 32 - b / 2 ^ 32 - 1)
-          by omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    exact sub_borrow_yes_hi ha2 hb2
 
+/-- Low-limb subtraction without borrow matches 64-bit modular subtraction limbs. -/
 private theorem sub_borrow_no {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (hbrw : ¬(a % 2 ^ 32 < b % 2 ^ 32)) :
     let brw := if a % 2 ^ 32 < b % 2 ^ 32 then 1 else 0
@@ -296,6 +314,7 @@ private theorem sub_borrow_no {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     rw [Nat.mul_add_div (by decide), Nat.div_eq_of_lt (by omega : a % 2 ^ 32 - b % 2 ^ 32 < 2 ^ 32),
       Nat.add_zero, Nat.sub_zero, Nat.add_mod_left, Nat.mod_mod]
 
+/-- Borrow-chain 32-bit subtraction computes the low and high limbs of `(a + 2 ^ 64 - b) % 2 ^ 64`. -/
 private theorem sub_borrow_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     let brw := if a % 2 ^ 32 < b % 2 ^ 32 then 1 else 0
     (2 ^ 32 - b % 2 ^ 32 + a % 2 ^ 32) % 2 ^ 32 = (a + 2 ^ 64 - b) % 2 ^ 64 % 2 ^ 32 ∧
@@ -305,6 +324,7 @@ private theorem sub_borrow_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   · exact sub_borrow_yes ha hb hbrw
   · exact sub_borrow_no ha hb hbrw
 
+/-- Schoolbook 32-bit multiplication computes the low and high limbs of `(a * b) % 2 ^ 64`. -/
 private theorem mul_wide_eq (a b : Nat) :
     (a % 2 ^ 32 * (b % 2 ^ 32)) % 2 ^ 32 = (a * b) % 2 ^ 64 % 2 ^ 32 ∧
       (((a % 2 ^ 32 * (b % 2 ^ 32)) / 2 ^ 32 + (a % 2 ^ 32 * (b / 2 ^ 32)) % 2 ^ 32) % 2 ^ 32 +
@@ -363,6 +383,7 @@ private theorem mul_wide_eq (a b : Nat) :
     dsimp only [a0, a1, b0, b1]
     simp only [Nat.add_mod_mod, Nat.mod_add_mod]
 
+/-- Wrapping-comparison carry flag extracts the quotient of a 32-bit addition by `2 ^ 32`. -/
 private theorem add3_carry_eq (u v : Nat) (hu : u < 2 ^ 32) (hv : v < 2 ^ 32) :
     (if (u + v) % 2 ^ 32 < u then 1 else 0) = (u + v) / 2 ^ 32 := by
   have h32 := two_pow_32
@@ -375,7 +396,8 @@ private theorem add3_carry_eq (u v : Nat) (hu : u < 2 ^ 32) (hv : v < 2 ^ 32) :
     have hd : (u + v) / 2 ^ 32 = 1 := by omega
     rw [hm, hd, ite_eq_left (by omega)]
 
-/-- Intermediate limbs and carry values in the 32-bit decomposition of 64×64 multiplication. -/
+/-- Intermediate limbs and carry values in the 32-bit decomposition of 64×64 multiplication. This is
+data. -/
 private structure MulHiLimbs where
   /-- left 64-bit factor -/
   lhs : Nat
@@ -424,7 +446,7 @@ private structure MulHiLimbs where
   /-- combined high carry -/
   carryHi : Nat
 
-/-- Algebraic identities relating the limbs in `MulHiLimbs`. -/
+/-- Algebraic identities relating the limbs in `MulHiLimbs`. This is proof-only evidence. -/
 private structure MulHiEqs (m : MulHiLimbs) : Prop where
   /-- `lhs = a0 + 2 ^ 32 * a1` -/
   lhsEq : m.lhs = m.a0 + 2 ^ 32 * m.a1
@@ -449,6 +471,7 @@ private structure MulHiEqs (m : MulHiLimbs) : Prop where
   /-- combined high carry -/
   chiEq : m.carryHi = m.carryHi1 + m.carryHi2 + m.carryHi3
 
+/-- Reassembles the full 128-bit product from the partial limbs in `MulHiLimbs`. -/
 private theorem mulHi_prod_eq {m : MulHiLimbs} (eqs : MulHiEqs m) :
     m.lhs * m.rhs =
       (m.p00l + 2 ^ 32 * m.sumMid) + 2 ^ 64 * (m.resLo + 2 ^ 32 * (m.p11h + m.carryHi)) := by
@@ -515,6 +538,7 @@ private def mulHiLimbsOf (a b : Nat) : MulHiLimbs :=
   ⟨a, b, a0, a1, b0, b1, p00l, p00h, p01l, p01h, p10l, p10h, p11l, p11h, s2, c1, c2, cmid, rlo, d1,
     d2, d3, chi⟩
 
+/-- Two chained 32-bit carry comparisons extract `(x + y + z) / 2 ^ 32`. -/
 private theorem carry_add2_eq {x y z : Nat} (hx : x < 2 ^ 32) (hy : y < 2 ^ 32) (hz : z < 2 ^ 32) :
     let s1 := (x + y) % 2 ^ 32
     let c1 := if s1 < x then 1 else 0
@@ -545,6 +569,7 @@ private theorem nat_mod_add_div_pow32 (n : Nat) : n = n % 2 ^ 32 + 2 ^ 32 * (n /
   have := Nat.div_add_mod n (2 ^ 32)
   omega
 
+/-- Constructs `MulHiEqs` for the concrete 32-bit partial products of `a` and `b`. -/
 private theorem mulHi_limbs_eqs {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     MulHiEqs (mulHiLimbsOf a b) := by
   have h32 := two_pow_32
@@ -602,6 +627,7 @@ private theorem mulHi_limbs_eqs {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) 
     have h2 := hHi12.2
     rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
 
+/-- Carry-propagated 32-bit partial products yield the low and high limbs of `(a * b) / 2 ^ 64`. -/
 private theorem mulHi_wide_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     let m := mulHiLimbsOf a b
     m.resLo = (a * b / 2 ^ 64) % 2 ^ 32 ∧
@@ -630,6 +656,7 @@ private theorem mulHi_wide_eq (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   · rw [Nat.add_comm m.resLo, Nat.mul_add_div (by decide), Nat.div_eq_of_lt hrloLt, Nat.add_zero,
       Nat.mod_eq_of_lt hhiLt]
 
+/-- Successful checked 64-bit addition equals `(a + b) % 2 ^ 64`. -/
 private theorem binWide_res_add {ty : Scalar} {a b : Nat} {v : Val} (hty : ty = .u64 ∨ ty = .i64)
     (h : Core.BinOp.apply .w32 .add ty a b = some v) : valNumber v = (a + b) % 2 ^ 64 := by
   rcases hty with rfl | rfl
@@ -657,6 +684,7 @@ private theorem binWide_res_add {ty : Scalar} {a b : Nat} {v : Val} (hty : ty = 
       simp only [ha63, hb63, ↓reduceIte] at hfits ⊢ <;>
       omega
 
+/-- Successful checked 64-bit subtraction equals `(a + 2 ^ 64 - b) % 2 ^ 64`. -/
 private theorem binWide_res_sub {c : WideBinCtx} (req : WideBinReq c) (hOp : c.op = .sub) :
     valNumber c.resultVal = (c.lhsVal + 2 ^ 64 - c.rhsVal) % 2 ^ 64 := by
   have ha := req.args.ha
@@ -693,9 +721,11 @@ private theorem binWide_res_sub {c : WideBinCtx} (req : WideBinReq c) (hOp : c.o
       simp only [ha63, hb63, ↓reduceIte] at hfits ⊢ <;>
       omega
 
+/-- Extracts the raw payload from a scalar value. -/
 private theorem valNumber_scalar (ty : Scalar) (x : Nat) : valNumber (.scalar ty x) = x :=
   rfl
 
+/-- Wrapping 64-bit subtraction equals `(a + 2 ^ 64 - b) % 2 ^ 64`. -/
 private theorem binWide_res_subW {ty : Scalar} {a b : Nat} {v : Val} (hty : ty = .u64 ∨ ty = .i64)
     (h : Core.BinOp.apply .w32 .subW ty a b = some v) :
     valNumber v = (a + 2 ^ 64 - b) % 2 ^ 64 := by
@@ -706,6 +736,7 @@ private theorem binWide_res_subW {ty : Scalar} {a b : Nat} {v : Val} (hty : ty =
       subst h
       rw [valNumber_scalar])
 
+/-- Successful checked 64-bit multiplication equals `(a * b) % 2 ^ 64`. -/
 private theorem binWide_res_mul {ty : Scalar} {a b : Nat} {v : Val} (hty : ty = .u64 ∨ ty = .i64)
     (h : Core.BinOp.apply .w32 .mul ty a b = some v) : valNumber v = (a * b) % 2 ^ 64 := by
   rcases hty with rfl | rfl
@@ -759,6 +790,7 @@ private structure WidePureReq (c : WideBinCtx) (slotsAdded : Nat) (finalFrame : 
   /-- high destination slot holds the high result limb -/
   hiVal : finalFrame.slots c.dstHi = BitVec.ofNat 32 (valNumber c.resultVal / 2 ^ 32)
 
+/-- Lifts a pure frame execution with matching result limbs into `WidePairPost`. -/
 private theorem binWide_pure_ok {c : WideBinCtx} {slotsAdded : Nat} {finalFrame : Flat.Frame 32}
     (req : WidePureReq c slotsAdded finalFrame) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal :=
@@ -773,6 +805,7 @@ private theorem binWide_pure_ok {c : WideBinCtx} {slotsAdded : Nat} {finalFrame 
     rw [← req.afterEq]
     simp, req.loVal, req.hiVal⟩
 
+/-- Bit-vector high limb of 64-bit addition with carry matches `(a + b) % 2 ^ 64 / 2 ^ 32`. -/
 private theorem binWide_add_hi_bv {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     Flat.BinOp.add.eval (BitVec.ofNat 32 ((a / 2 ^ 32 + b / 2 ^ 32) % 2 ^ 32))
         (if (a % 2 ^ 32 + b % 2 ^ 32) % 2 ^ 32 < a % 2 ^ 32 then 1#32 else 0#32) =
@@ -793,10 +826,12 @@ private theorem binWide_add_hi_bv {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64
     rw [ite_eq_right hlt, Nat.add_zero] at h2
     rw [h2, Nat.mod_eq_of_lt hmodHi]
 
+/-- Writing a slot absent from an operand leaves its evaluation unchanged. -/
 private theorem operand_eval_set_not_mem {f : Flat.Frame 32} {op : Flat.Operand} {s : Nat}
     {v : Word 32} (hnot : s ∉ operandSlots op) : op.eval (f.set s v) = op.eval f :=
   operand_eval_congr op (fun k hk => by simp [Frame.set_slots, ne_of_not_mem hnot hk])
 
+/-- Writing a slot at or above an operand's slot bound leaves its evaluation unchanged. -/
 private theorem operand_eval_set_ge {f : Flat.Frame 32} {op : Flat.Operand} {n s : Nat}
     {v : Word 32} (hbel : ∀ k ∈ operandSlots op, k < n) (hge : n ≤ s) :
     op.eval (f.set s v) = op.eval f :=
@@ -805,6 +840,7 @@ private theorem operand_eval_set_ge {f : Flat.Frame 32} {op : Flat.Operand} {n s
       have := hbel k hk
       simp [Frame.set_slots, show k ≠ s by omega])
 
+/-- Both checked and wrapping 64-bit addition produce `(lhsVal + rhsVal) % 2 ^ 64`. -/
 private theorem binWide_add_val {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .add ∨ c.op = .addW) :
     valNumber c.resultVal = (c.lhsVal + c.rhsVal) % 2 ^ 64 := by
@@ -850,13 +886,13 @@ public theorem binWide_add_reaches {c : WideBinCtx} (req : WideBinReq c)
     simp only [execPure, seqs, Option.bind_some]
     rfl
   have halo1 : c.lhsLo.eval s1 = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) := by
-    rw [operand_eval_set_not_mem args.rloNot.1, args.halo]
+    rw [operand_eval_set_not_mem args.rloNot.alo, args.halo]
   have hahi2 : c.lhsHi.eval s2 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    rw [operand_eval_set_ge args.ahiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.2.1,
+    rw [operand_eval_set_ge args.ahiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.ahi,
       args.hahi]
   have hbhi2 : c.rhsHi.eval s2 = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
-    rw [operand_eval_set_ge args.bhiBelow (Nat.le_refl _),
-      operand_eval_set_not_mem args.rloNot.2.2.2, args.hbhi]
+    rw [operand_eval_set_ge args.bhiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.bhi,
+      args.hbhi]
   have hrloSum :
     s1.slots c.dstLo = BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32 + c.rhsVal % 2 ^ 32) % 2 ^ 32) := by
     simp only [s1, Frame.set_slots, ↓reduceIte, args.halo, args.hblo, Flat.BinOp.eval]
@@ -891,6 +927,7 @@ public theorem binWide_add_reaches {c : WideBinCtx} (req : WideBinReq c)
       hcVal, hval]
     exact binWide_add_hi_bv args.ha args.hb
 
+/-- Bit-vector high limb of 64-bit subtraction with borrow matches `(a + 2 ^ 64 - b) % 2 ^ 64 / 2 ^ 32`. -/
 private theorem binWide_sub_hi_bv {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     Flat.BinOp.sub.eval
         (Flat.BinOp.sub.eval (BitVec.ofNat 32 (a / 2 ^ 32)) (BitVec.ofNat 32 (b / 2 ^ 32)))
@@ -951,11 +988,11 @@ public theorem binWide_sub_reaches {c : WideBinCtx} (req : WideBinReq c)
   have hblo1 : c.rhsLo.eval s1 = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32) := by
     rw [operand_eval_set_ge args.bloBelow (Nat.le_refl _), args.hblo]
   have hahi2 : c.lhsHi.eval s2 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    rw [operand_eval_set_not_mem args.rloNot.2.1, operand_eval_set_ge args.ahiBelow (Nat.le_refl _),
+    rw [operand_eval_set_not_mem args.rloNot.ahi, operand_eval_set_ge args.ahiBelow (Nat.le_refl _),
       args.hahi]
   have hbhi2 : c.rhsHi.eval s2 = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
-    rw [operand_eval_set_not_mem args.rloNot.2.2.2,
-      operand_eval_set_ge args.bhiBelow (Nat.le_refl _), args.hbhi]
+    rw [operand_eval_set_not_mem args.rloNot.bhi, operand_eval_set_ge args.bhiBelow (Nat.le_refl _),
+      args.hbhi]
   have hbrwVal : s1.slots brw = if c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32 then 1#32 else 0#32 := by
     simp only [s1, Frame.set_slots, ↓reduceIte, args.halo, args.hblo, Flat.BinOp.eval,
       BitVec.toNat_ofNat, Nat.mod_eq_of_lt (mod_pow32_lt _)]
@@ -978,6 +1015,7 @@ public theorem binWide_sub_reaches {c : WideBinCtx} (req : WideBinReq c)
       hbrwVal, hval]
     exact binWide_sub_hi_bv args.ha args.hb
 
+/-- Bit-vector high limb of 64-bit multiplication matches `(a * b) % 2 ^ 64 / 2 ^ 32`. -/
 private theorem binWide_mul_hi_bv {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     Flat.BinOp.add.eval
         (Flat.BinOp.add.eval
@@ -995,6 +1033,7 @@ private theorem binWide_mul_hi_bv {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64
     Nat.mod_eq_of_lt (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' ha1 hb1))]
   rw [← (mul_wide_eq a b).2, Nat.mod_eq_of_lt (mod_pow32_lt _)]
 
+/-- Both checked and wrapping 64-bit multiplication produce `(lhsVal * rhsVal) % 2 ^ 64`. -/
 private theorem binWide_mul_val {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .mul ∨ c.op = .mulW) :
     valNumber c.resultVal = (c.lhsVal * c.rhsVal) % 2 ^ 64 := by
@@ -1055,17 +1094,17 @@ public theorem binWide_mul_reaches {c : WideBinCtx} (req : WideBinReq c)
     simp only [execPure, seqs, Option.bind_some]
     rfl
   have halo1 : c.lhsLo.eval s1 = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) := by
-    rw [operand_eval_set_not_mem args.rloNot.1, args.halo]
+    rw [operand_eval_set_not_mem args.rloNot.alo, args.halo]
   have hblo1 : c.rhsLo.eval s1 = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32) := by
-    rw [operand_eval_set_not_mem args.rloNot.2.2.1, args.hblo]
+    rw [operand_eval_set_not_mem args.rloNot.blo, args.hblo]
   have halo2 : c.lhsLo.eval s2 = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) := by
     rw [operand_eval_set_ge args.aloBelow (Nat.le_refl _), halo1]
   have hbhi2 : c.rhsHi.eval s2 = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
-    rw [operand_eval_set_ge args.bhiBelow (Nat.le_refl _),
-      operand_eval_set_not_mem args.rloNot.2.2.2, args.hbhi]
+    rw [operand_eval_set_ge args.bhiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.bhi,
+      args.hbhi]
   have hahi3 : c.lhsHi.eval s3 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
     rw [operand_eval_set_ge args.ahiBelow (by omega),
-      operand_eval_set_ge args.ahiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.2.1,
+      operand_eval_set_ge args.ahiBelow (Nat.le_refl _), operand_eval_set_not_mem args.rloNot.ahi,
       args.hahi]
   have hblo3 : c.rhsLo.eval s3 = BitVec.ofNat 32 (c.rhsVal % 2 ^ 32) := by
     rw [operand_eval_set_ge args.bloBelow (by omega),
@@ -1095,6 +1134,7 @@ public theorem binWide_mul_reaches {c : WideBinCtx} (req : WideBinReq c)
       hval]
     exact binWide_mul_hi_bv args.ha args.hb
 
+/-- Evaluates one 32-bit `add` instruction inside `mulHi` carry propagation. -/
 private theorem mulHi_step_add {f : Flat.Frame 32} {t a b av bv : Nat}
     (ha : f.slots a = BitVec.ofNat 32 av) (hb : f.slots b = BitVec.ofNat 32 bv) (hav : av < 2 ^ 32)
     (hbv : bv < 2 ^ 32) :
@@ -1105,6 +1145,7 @@ private theorem mulHi_step_add {f : Flat.Frame 32} {t a b av bv : Nat}
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hav, Nat.mod_eq_of_lt hbv,
     Nat.mod_eq_of_lt (mod_pow32_lt _)]
 
+/-- Evaluates one 32-bit `ult` carry-detection instruction inside `mulHi`. -/
 private theorem mulHi_step_ult {f : Flat.Frame 32} {t a b av bv : Nat}
     (ha : f.slots a = BitVec.ofNat 32 av) (hb : f.slots b = BitVec.ofNat 32 bv) (hav : av < 2 ^ 32)
     (hbv : bv < 2 ^ 32) :
@@ -1155,7 +1196,7 @@ private def mulHiCode3 (c : WideBinCtx) : Flat.Stmt :=
         (.slot (c.alloc.nextSlot + 16)),
       .bin c.dstHi .add (.slot (c.alloc.nextSlot + 6)) (.slot (c.alloc.nextSlot + 17))]
 
-/-- Postcondition after Stage 1 of `binWide_mulHi_reaches`. -/
+/-- Postcondition after Stage 1 of `binWide_mulHi_reaches`. This is proof-only evidence. -/
 private structure MulHiStage1Out (c : WideBinCtx) (f7 : Flat.Frame 32) : Prop where
   /-- stage 1 pure execution yields `f7` -/
   exec : execPure c.startState.frame (mulHiCode1 c) = some f7
@@ -1181,6 +1222,7 @@ private structure LimbEval (f : Flat.Frame 32) (op : Flat.Operand) (v : Nat) : P
   /-- limb value fits in 32 bits -/
   lt32 : v < 2 ^ 32
 
+/-- Evaluates one low 32-bit partial product instruction inside `mulHi`. -/
 private theorem mulHi_step_mul {f : Flat.Frame 32} {t av bv : Nat} {opA opB : Flat.Operand}
     (ha : LimbEval f opA av) (hb : LimbEval f opB bv) :
     (f.set t (Flat.BinOp.mul.eval (opA.eval f) (opB.eval f))).slots t =
@@ -1189,6 +1231,7 @@ private theorem mulHi_step_mul {f : Flat.Frame 32} {t av bv : Nat} {opA opB : Fl
   apply BitVec.eq_of_toNat_eq
   simp [BitVec.toNat_mul, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha.lt32, Nat.mod_eq_of_lt hb.lt32]
 
+/-- Evaluates one high 32-bit partial product instruction inside `mulHi`. -/
 private theorem mulHi_step_mulhu {f : Flat.Frame 32} {t av bv : Nat} {opA opB : Flat.Operand}
     (ha : LimbEval f opA av) (hb : LimbEval f opB bv) :
     (f.set t (Flat.BinOp.mulhu.eval (opA.eval f) (opB.eval f))).slots t =
@@ -1207,6 +1250,7 @@ private theorem LimbEval.set_lt {f : Flat.Frame 32} {op : Flat.Operand} {v dst :
     (h : LimbEval f op v) (hLt : ∀ m ∈ operandSlots op, m < dst) : LimbEval (f.set dst w) op v :=
   ⟨by rw [operand_eval_set_ge hLt (Nat.le_refl _), h.evalEq], h.lt32⟩
 
+/-- Computes all seven 32-bit partial products in Stage 1 of `binWide_mulHi_reaches`. -/
 private theorem mulHi_stage1 {c : WideBinCtx} (req : WideBinReq c) : ∃ f7, MulHiStage1Out c f7 := by
   have args := req.args
   let n := c.alloc.nextSlot
@@ -1266,7 +1310,7 @@ private theorem mulHi_stage1 {c : WideBinCtx} (req : WideBinReq c) : ∃ f7, Mul
       (by simp [f7, n, Frame.set_slots] : f7.slots (n + 5) = f6.slots (n + 5)).trans
         (mulHi_step_mul hahi5 hbhi5)
 
-/-- Postcondition after Stage 2 of `binWide_mulHi_reaches`. -/
+/-- Postcondition after Stage 2 of `binWide_mulHi_reaches`. This is proof-only evidence. -/
 private structure MulHiStage2Out (c : WideBinCtx) (f7 f14 : Flat.Frame 32) : Prop where
   /-- stage 2 pure execution yields `f14` -/
   exec : execPure f7 (mulHiCode2 c) = some f14
@@ -1285,12 +1329,15 @@ private structure MulHiStage2Out (c : WideBinCtx) (f7 f14 : Flat.Frame 32) : Pro
   /-- `p11h` preserved -/
   p11h : f14.slots (c.alloc.nextSlot + 6) = BitVec.ofNat 32 (mulHiLimbsOf c.lhsVal c.rhsVal).p11h
 
+/-- A 0-or-1 indicator always fits in 32 bits. -/
 private theorem ite_one_zero_lt {p : Prop} [Decidable p] : (if p then 1 else 0) < 2 ^ 32 := by
   split <;> decide
 
+/-- Updating a distinct slot preserves another slot's value. -/
 private theorem set_slots_pres {f : Flat.Frame 32} {s t : Nat} {v w : Word 32} (hne : t ≠ s)
     (h : f.slots t = w) : (f.set s v).slots t = w := by simp [Frame.set_slots, hne, h]
 
+/-- Accumulates the middle-column partial products and carries in Stage 2 of `mulHi`. -/
 private theorem mulHi_stage2 {c : WideBinCtx} {f7 : Flat.Frame 32} (req : WideBinReq c)
     (st1 : MulHiStage1Out c f7) : ∃ f14, MulHiStage2Out c f7 f14 := by
   have args := req.args
@@ -1349,7 +1396,7 @@ private theorem mulHi_stage2 {c : WideBinCtx} {f7 : Flat.Frame 32} (req : WideBi
       (execPure_slots hex2 (by simp [mulHiCode2, pureWrites, seqs])).trans st1.p11l,
       (execPure_slots hex2 (by simp [mulHiCode2, pureWrites, seqs])).trans st1.p11h⟩
 
-/-- Postcondition after Stage 3 of `binWide_mulHi_reaches`. -/
+/-- Postcondition after Stage 3 of `binWide_mulHi_reaches`. This is proof-only evidence. -/
 private structure MulHiStage3Out (c : WideBinCtx) (f14 f21 : Flat.Frame 32) : Prop where
   /-- stage 3 pure execution yields `f21` -/
   exec : execPure f14 (mulHiCode3 c) = some f21
@@ -1358,6 +1405,7 @@ private structure MulHiStage3Out (c : WideBinCtx) (f14 f21 : Flat.Frame 32) : Pr
   /-- high destination slot holds `(a * b / 2 ^ 64) / 2 ^ 32` -/
   hiVal : f21.slots c.dstHi = BitVec.ofNat 32 ((c.lhsVal * c.rhsVal / 2 ^ 64) / 2 ^ 32)
 
+/-- Accumulates the upper 64-bit limbs and final carries in Stage 3 of `mulHi`. -/
 private theorem mulHi_stage3 {c : WideBinCtx} {f7 f14 : Flat.Frame 32} (req : WideBinReq c)
     (st2 : MulHiStage2Out c f7 f14) : ∃ f21, MulHiStage3Out c f14 f21 := by
   have args := req.args
@@ -1480,7 +1528,7 @@ public theorem binWide_mulHi_reaches {c : WideBinCtx} (req : WideBinReq c) (hop 
       rw [hval]
       exact st3.hiVal⟩
 
-/-- Specification of a 2-limb bitwise operation lowered word-by-word. -/
+/-- Specification of a 2-limb bitwise operation lowered word-by-word. This mixes data and proofs. -/
 private structure BitwiseOpSpec (c : WideBinCtx) where
   /-- Flat 32-bit bitwise operator -/
   flatOp : Flat.BinOp
@@ -1507,6 +1555,7 @@ private structure BitwiseOpSpec (c : WideBinCtx) where
       (natOp (c.lhsVal / 2 ^ 32) (c.rhsVal / 2 ^ 32)).testBit k =
         (natOp c.lhsVal c.rhsVal / 2 ^ 32).testBit k
 
+/-- Shared simulation proof for 64-bit bitwise operations lowered word-by-word. -/
 private theorem binWide_bitwise_reaches {c : WideBinCtx} (req : WideBinReq c)
     (spec : BitwiseOpSpec c) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -1524,12 +1573,12 @@ private theorem binWide_bitwise_reaches {c : WideBinCtx} (req : WideBinReq c)
     rfl
   have hahi1 : c.lhsHi.eval s1 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
     rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.lhsHi, c.startState.frame, s1⟩)
-        args.ahiBelow ⟨args.rloNot.2.1, args.rhiNot.2.1⟩
+        args.ahiBelow ⟨args.rloNot.ahi, args.rhiNot.ahi⟩
         (fun k _ h1 _ => by simp [s1, Frame.set_slots, h1]),
       args.hahi]
   have hbhi1 : c.rhsHi.eval s1 = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
     rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.rhsHi, c.startState.frame, s1⟩)
-        args.bhiBelow ⟨args.rloNot.2.2.2, args.rhiNot.2.2.2⟩
+        args.bhiBelow ⟨args.rloNot.bhi, args.rhiNot.bhi⟩
         (fun k _ h1 _ => by simp [s1, Frame.set_slots, h1]),
       args.hbhi]
   refine

@@ -18,28 +18,6 @@ open Millipede.Core
 variable {width : Width} {run : Run width} {scope : Scope} {st : State}
   {fst : Flat.State width.bits} {v : Val} {ty : Ty}
 
-/-- Intermediate value and allocator state returned by the first step of an `M.bind`. -/
-private structure BuildBindRes (α : Type) where
-  /-- value returned by the first computation -/
-  val : α
-  /-- allocator state after the first computation -/
-  mid : Alloc
-
-/-- Proof that `m >>= f` succeeded via `res`. Proof-only evidence. -/
-private structure BuildBindStep {α β : Type} (m : M α) (f : α → M β) (result : β)
-    (before after : Alloc) (res : BuildBindRes α) : Prop where
-  /-- first computation succeeded with `res` -/
-  first : m before = .ok (res.val, res.mid)
-  /-- continuation succeeded from `res.mid` -/
-  next : f res.val res.mid = .ok (result, after)
-
-/-- Decomposes a succeeding `M.bind` into its intermediate result and step proofs. -/
-private theorem BuildBindStep.of_bind {α β : Type} {m : M α} {f : α → M β} {result : β}
-    {before after : Alloc} (h : (m >>= f) before = .ok (result, after)) :
-    ∃ res, BuildBindStep m f result before after res := by
-  obtain ⟨val, mid, hStep⟩ := M.bind_ok.1 h
-  exact ⟨⟨val, mid⟩, hStep.1, hStep.2⟩
-
 /-! ## Bytes written over parts -/
 
 /-- The bytes `L` with `b` written over them from offset `off`. -/
@@ -67,6 +45,7 @@ private def writeParts (width : Width) (homeOf : Path → Option PathHome) :
   | ((t, off), v) :: rest, L =>
     (Ty.encodeIn width homeOf t v).bind fun b => writeParts width homeOf rest (overlay L off b)
 
+/-- A slice of bytes that are all zero over `[a, a + k)` equals `Layout.zeros k`. -/
 private theorem take_drop_zeros {L : List UInt8} {a k : Nat} (fit : a + k ≤ L.length)
     (zero : ∀ i (h : i < L.length), a ≤ i → i < a + k → L[i] = 0) :
     (L.drop a).take k = Layout.zeros k :=
@@ -259,7 +238,7 @@ end
 
 /-! ## Code that keeps memory -/
 
-/-- Context for `atomSrc_memFree`. -/
+/-- Context for `atomSrc_memFree`. This is data. -/
 private structure AtomSrcRun (w : Nat) where
   /-- Flat execution context -/
   ctx : Flat.Ctx w
@@ -312,7 +291,7 @@ private theorem atomSrc_memFree {w : Nat} {r : AtomSrcRun w}
         exact skip h.1.1.symm
       · cases hty : var.ty <;> simp only [hty, M.pure_ok, Prod.mk.injEq] at h <;>
           exact skip h.1.1.symm
-      · obtain ⟨rF, stepF⟩ := BuildBindStep.of_bind h
+      · obtain ⟨rF, stepF⟩ := BindStep.of_bind h
         obtain ⟨hTriple, -⟩ := M.pure_ok.1 stepF.next
         simp only [Prod.mk.injEq] at hTriple
         obtain ⟨hCode, -, -⟩ := hTriple
@@ -410,7 +389,7 @@ public theorem StoreReady.apart {alloc : Alloc} {a o x : Nat} {c : Cell}
   simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hDisj
   omega
 
-/-- State, charge, and encoded bytes produced by writing one part of a `Building`. -/
+/-- State, charge, and encoded bytes produced by writing one part of a `Building`. This is data. -/
 private structure PartWriteRes (width : Width) where
   /-- Flat state after writing the part -/
   fst' : Flat.State width.bits
@@ -433,7 +412,7 @@ private structure PartWriteOut {width : Width} (b : Building width) (part : (Ty 
   /-- `Building.At` holds with `res.bytes` overlaid at `part.1.2` -/
   atAfter : b.At (overlay L part.1.2 res.bytes) res.fst'
 
-/-- Parameters for `part_written`. -/
+/-- Parameters for `part_written`. This is data. -/
 private structure PartWriteCtx (width : Width) where
   /-- value being built -/
   building : Building width
@@ -469,19 +448,7 @@ private structure PartWriteReq {width : Width} (c : PartWriteCtx width) : Prop w
     partWrite c.building.scope c.building.addr c.building.offset c.part c.mid =
       .ok (c.code, c.after)
 
-/-- Unpacked memory-source encoding witness. Proof-only evidence. -/
-private structure MemSrcBytes {width : Width} (homeOf : Path → Option PathHome)
-    (fst : Flat.State width.bits) (ty : Ty) (v : Val) (t o : Nat) (bytes : List UInt8) : Prop where
-  /-- value encodes to `bytes` -/
-  enc : Ty.encodeIn width homeOf ty v = some bytes
-  /-- address range does not wrap -/
-  fits : 0 < bytes.length → (fst.frame.slots t).toNat + o + bytes.length ≤ 2 ^ width.bits
-  /-- memory range is readable -/
-  readable : fst.mem.readable ((fst.frame.slots t).toNat + o) bytes.length = true
-  /-- memory holds `bytes` -/
-  read : fst.mem.readBytes ((fst.frame.slots t).toNat + o) bytes.length = bytes
-
-/-- Unpacked memory-cell provenance for a memory-backed atom source. Proof-only evidence. -/
+/-- Unpacked memory-cell provenance for a memory-backed atom source. This is proof-only evidence. -/
 private structure MemSrcCell {width : Width} (run : Run width) (scope : Scope)
     (fst : Flat.State width.bits) (ty : Ty) (t o : Nat) (j : Nat) (c : Cell) (base : Nat) :
     Prop where
@@ -494,7 +461,8 @@ private structure MemSrcCell {width : Width} (run : Run width) (scope : Scope)
   /-- address matches `base` when non-empty -/
   atBase : 0 < ty.size width → (fst.frame.slots t).toNat + o = base
 
-/-- Context for transferring a found atom source onto the partially written destination memory. -/
+/-- Context for transferring a found atom source onto the partially written destination memory.
+This is data. -/
 private structure PartMemCtx (width : Width) where
   /-- enclosing `part_written` context -/
   write : PartWriteCtx width
@@ -528,14 +496,7 @@ private theorem part_holds_over_mem {p : PartMemCtx width} (req : PartWriteReq p
   | mem t o' =>
     have hHolds := found.holds
     rw [hSrc] at hHolds
-    obtain ⟨bytes, hMemRaw⟩ := hHolds
-    have hMem :
-      MemSrcBytes (homeIn p.write.building.run p.write.building.scope) p.afterAtom p.write.part.1.1
-        p.write.val t o' bytes := by
-      revert hMemRaw
-      simpa only [and_imp] using
-        @MemSrcBytes.mk width (homeIn p.write.building.run p.write.building.scope) p.afterAtom
-          p.write.part.1.1 p.write.val t o' bytes
+    obtain ⟨bytes, hMem⟩ := MemSrcInfo.of_srcAt hHolds
     refine ⟨bytes, hMem.enc, hMem.fits, ?_, ?_⟩
     · rw [req.now.2.mem, readable_writeBytes, ← found.fresh.mem]
       exact hMem.readable
@@ -698,8 +659,8 @@ private theorem part_written {c : PartWriteCtx width} (req : PartWriteReq c) :
     ∃ res, PartWriteOut c.building c.part c.val c.bytes c.fst c.mid c.after c.code res := by
   have lowered := req.lowered
   simp only [partWrite] at lowered
-  obtain ⟨rSrc, stepSrc⟩ := BuildBindStep.of_bind lowered
-  obtain ⟨rCp, stepCp⟩ := BuildBindStep.of_bind stepSrc.next
+  obtain ⟨rSrc, stepSrc⟩ := BindStep.of_bind lowered
+  obtain ⟨rCp, stepCp⟩ := BindStep.of_bind stepSrc.next
   obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 stepCp.next
   have tyEq := atomSrc_typed req.ok.agrees req.pok.typed stepSrc.first
   have copyOk := stepCp.first
@@ -754,7 +715,7 @@ private theorem part_written {c : PartWriteCtx width} (req : PartWriteReq c) :
       fresh.world.trans (foundTy.fresh.world.trans req.now.2.world),
       fresh.cost.trans (foundTy.fresh.cost.trans req.now.2.cost)⟩
 
-/-- State, byte buffer, and charge produced by writing all parts of a `Building`. -/
+/-- State, byte buffer, and charge produced by writing all parts of a `Building`. This is data. -/
 private structure PartsWriteRes (width : Width) where
   /-- Flat state after writing all parts -/
   fst' : Flat.State width.bits
@@ -796,47 +757,57 @@ private theorem parts_written {b : Building width} (ok : b.Ok) :
     exact ⟨⟨fst, L, 0⟩, Nat.le_refl _, Reaches.skip fst, by simp [writeParts], now⟩
   | p :: items, vs, L, fst, mid, after, codes, oks, values, now, grows, lowered => by
     simp only [List.mapM_cons] at lowered
-    obtain ⟨rHead, stepHead⟩ := BuildBindStep.of_bind lowered
-    obtain ⟨rTail, stepTail⟩ := BuildBindStep.of_bind stepHead.next
+    obtain ⟨rHead, stepHead⟩ := BindStep.of_bind lowered
+    obtain ⟨rTail, stepTail⟩ := BindStep.of_bind stepHead.next
     obtain ⟨hCodes, hAfter⟩ := M.pure_ok.1 stepTail.next
-    simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.pure_def, Option.some.injEq] at values
-    obtain ⟨v, hv, hTail⟩ := values
-    obtain ⟨vs', hvs, rfl⟩ := hTail
-    obtain ⟨res₁, hOut₁⟩ :=
-      part_written (c := ⟨b, p, v, L, fst, mid, rHead.mid, rHead.val⟩)
-        ⟨ok, oks p (by simp), hv, now, grows, stepHead.first⟩
-    have hGrowsPart : Grows (partWrite b.scope b.addr b.offset p) := by
-      unfold partWrite
-      grows
-    have hPartGrows : Alloc.Grows mid rHead.mid := hGrowsPart _ _ _ stepHead.first
-    obtain ⟨res₂, hOut₂⟩ :=
-      parts_written ok items vs' (fun q hq => oks q (by simp [hq])) hvs hOut₁.atAfter
-        (grows.trans hPartGrows) stepTail.first
-    have hWork : mid.work + (res₂.charged + res₁.charged) ≤ after.work := by
-      have h1 := hOut₁.workLe
-      have h2 := hOut₂.workLe
-      dsimp only at h1
-      rw [← hAfter]
-      omega
-    refine ⟨⟨res₂.fst', res₂.bytes, res₂.charged + res₁.charged⟩, hWork, ?_, ?_, hOut₂.atAfter⟩
-    · rw [← hCodes]
-      simpa [Nat.add_assoc] using Reaches.seqs_cons hOut₁.reach (hOut₂.reach.addCost res₁.charged)
-    · simp [writeParts, hOut₁.enc, hOut₂.written]
+    cases hv : p.2.eval width b.st.cells with
+    | none => simp [hv] at values
+    | some v =>
+      cases hvs : (items.map (·.2)).mapM (Atom.eval width b.st.cells) with
+      | none => simp [hv, hvs] at values
+      | some vs' =>
+        simp [hv, hvs] at values
+        subst values
+        obtain ⟨res₁, hOut₁⟩ :=
+          part_written (c := ⟨b, p, v, L, fst, mid, rHead.mid, rHead.val⟩)
+            ⟨ok, oks p (by simp), hv, now, grows, stepHead.first⟩
+        have hGrowsPart : Grows (partWrite b.scope b.addr b.offset p) := by
+          unfold partWrite
+          grows
+        have hPartGrows : Alloc.Grows mid rHead.mid := hGrowsPart _ _ _ stepHead.first
+        obtain ⟨res₂, hOut₂⟩ :=
+          parts_written ok items vs' (fun q hq => oks q (by simp [hq])) hvs hOut₁.atAfter
+            (grows.trans hPartGrows) stepTail.first
+        have hWork : mid.work + (res₂.charged + res₁.charged) ≤ after.work := by
+          have h1 := hOut₁.workLe
+          have h2 := hOut₂.workLe
+          dsimp only at h1
+          rw [← hAfter]
+          omega
+        refine ⟨⟨res₂.fst', res₂.bytes, res₂.charged + res₁.charged⟩, hWork, ?_, ?_, hOut₂.atAfter⟩
+        · rw [← hCodes]
+          simpa [Nat.add_assoc] using
+            Reaches.seqs_cons hOut₁.reach (hOut₂.reach.addCost res₁.charged)
+        · simp [writeParts, hOut₁.enc, hOut₂.written]
 
 /-! ## Structures and arrays -/
 
+/-- Mapping a partial function over a list preserves its length when it succeeds. -/
 private theorem mapM_length {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
   | [], ys, h => by
     simp at h
     simp [← h]
   | x :: xs, ys, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨_, -, hTail⟩ := h
-    obtain ⟨_, hs, rfl⟩ := hTail
-    simp [mapM_length hs]
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      cases hxs : xs.mapM f with
+      | none => simp [hx, hxs] at h
+      | some ys' =>
+        simp [hx, hxs] at h
+        subst h
+        simp [mapM_length hxs]
 
 /-- A construction the types accept builds a structure or an array without references from atoms
 of its parts' types. -/
@@ -879,7 +850,7 @@ private theorem notMem_tick {low : Lowered} {msg : String} {k : Nat × Nat → M
   | pair _
   | wide _ _ => simp [hd, memDest, M.bind_ok] at h
 
-/-- Result produced by the memory-building branch of `Before.built`. -/
+/-- Result produced by the memory-building branch of `Before.built`. This is data. -/
 public structure BuiltMemRes (width : Width) where
   /-- code executed after the initial `.tick 1` -/
   rest : Flat.Stmt
@@ -1017,7 +988,7 @@ private theorem zero_built {width : Width} {b : Building width} (ok : b.Ok) {zer
     ⟨fst₂, c₂, hWork, hZero.reaches, by
       simpa [Layout.zeros, Building.At, Building.base] using hZero.fresh⟩
 
-/-- Lowered pieces extracted from `lowerMk` for a structure or array. -/
+/-- Lowered pieces extracted from `lowerMk` for a structure or array. This is data. -/
 private structure MkPartsData where
   /-- `(type, offset)` list for each part -/
   parts : List (Ty × Nat)
@@ -1049,7 +1020,15 @@ private structure MkPartsPlan {width : Width} (run : Run width) (low : Lowered) 
           some L' →
         Ty.encodeIn width (homeIn run low.scope) ty (.agg vs) = some L'
 
-/-- Unpacked `typed_mk` result with named fields. Proof-only evidence. -/
+/-- Shape of a constructed aggregate type and its expected part types. This is proof-only
+evidence. -/
+private inductive MkShape (ty : Ty) (tys : List Ty) : Prop
+  |
+  struct {fields : TyList} {linear : Bool} (tyEq : ty = .struct fields linear)
+    (tysEq : tys = fields.toList)
+  | arr {elem : Ty} {n : Nat} (tyEq : ty = .arr elem n) (tysEq : tys = List.replicate n elem)
+
+/-- Unpacked `typed_mk` result with named fields. This is proof-only evidence. -/
 private structure MkTypedInfo (ctx : Check.Ctx) (ty : Ty) (args : List Atom) (t : Option Ty)
     (tys : List Ty) : Prop where
   /-- checked type is `some ty` -/
@@ -1059,18 +1038,22 @@ private structure MkTypedInfo (ctx : Check.Ctx) (ty : Ty) (args : List Atom) (t 
   /-- arguments match `tys` -/
   checked : Check.checkArgs ctx tys args = .ok ()
   /-- `ty` is either a struct with `fields.toList` or an array with `replicate n elem` -/
-  shape :
-    (∃ fields name, ty = .struct fields name ∧ tys = fields.toList) ∨
-      ∃ elem n, ty = .arr elem n ∧ tys = List.replicate n elem
+  shape : MkShape ty tys
 
 /-- Unpacks `typed_mk` into a `MkTypedInfo` structure. -/
 private theorem MkTypedInfo.of_typed {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.mk ty args) = .ok t) : ∃ tys, MkTypedInfo ctx ty args t tys := by
   have raw := typed_mk h
   obtain ⟨tys, hBody⟩ := raw.2.2
-  exact ⟨tys, raw.1, raw.2.1, hBody.1, hBody.2⟩
+  have hShape : MkShape ty tys := by
+    rcases hBody.2 with ⟨fields, hStruct⟩ | ⟨elem, hArr⟩
+    · obtain ⟨linear, hPair⟩ := hStruct
+      exact MkShape.struct hPair.1 hPair.2
+    · obtain ⟨n, hPair⟩ := hArr
+      exact MkShape.arr hPair.1 hPair.2
+  exact ⟨tys, raw.1, raw.2.1, hBody.1, hShape⟩
 
-/-- Context for `mk_parts_plan`. -/
+/-- Context for `mk_parts_plan`. This is data. -/
 private structure MkPartsCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -1101,19 +1084,19 @@ private structure MkPartsReq {width : Width} (m : MkPartsCtx width) : Prop where
   lowered :
     lowerMk m.low.scope m.ty m.args (.mem m.addr m.off) m.low.before = .ok (m.low.code, m.low.after)
 
-/-- Bundled hypotheses for `mk_parts_struct`. Proof-only evidence. -/
-private structure MkStructReq {width : Width} (m : MkPartsCtx width) (d : MkPartsData)
-    (fields : TyList) (linear : Bool) : Prop where
+/-- Bundled hypotheses for `mk_parts_struct` and `mk_parts_arr`. This is proof-only evidence. -/
+private structure MkShapeReq {width : Width} (m : MkPartsCtx width) (d : MkPartsData) (ty : Ty)
+    (tys : List Ty) (parts : List (Ty × Nat)) : Prop where
   /-- shared `mk_parts_plan` requirements -/
   req : MkPartsReq m
-  /-- aggregate type is `.struct fields linear` -/
-  tyEq : m.ty = .struct fields linear
-  /-- struct holds no references -/
-  noRef : Lower.Ty.holdsRef (.struct fields linear) = false
-  /-- arguments type-check against `fields.toList` -/
-  checked : Check.checkArgs m.chk.ctx fields.toList m.args = .ok ()
-  /-- parts list matches field offsets -/
-  partsEq : d.parts = fields.toList.zip (fields.fieldOffsets m.low.scope.width)
+  /-- aggregate type matches `ty` -/
+  tyEq : m.ty = ty
+  /-- aggregate holds no references -/
+  noRef : Lower.Ty.holdsRef ty = false
+  /-- arguments type-check against `tys` -/
+  checked : Check.checkArgs m.chk.ctx tys m.args = .ok ()
+  /-- parts list matches `parts` -/
+  partsEq : d.parts = parts
   /-- zero-fill lowered to `d.zero` -/
   zeroOk : zeroBytes width.bytes (m.ty.size width) m.addr m.off m.low.before = .ok (d.zero, d.a₃)
   /-- per-part writes lowered to `d.writes` -/
@@ -1125,7 +1108,10 @@ private structure MkStructReq {width : Width} (m : MkPartsCtx width) (d : MkPart
 
 /-- Verifies the `MkPartsPlan` obligations for a structure construction. -/
 private theorem mk_parts_struct {m : MkPartsCtx width} {d : MkPartsData} {fields : TyList}
-    {linear : Bool} (s : MkStructReq m d fields linear) :
+    {linear : Bool}
+    (s :
+      MkShapeReq m d (.struct fields linear) fields.toList
+        (fields.toList.zip (fields.fieldOffsets m.low.scope.width))) :
     MkPartsPlan m.run m.low m.chk m.ty m.args m.vs m.addr m.off d := by
   obtain ⟨tysLen, tysOk⟩ := Borrow.NoAlias.checkArgs_ok s.checked
   have hPartsEq := s.partsEq
@@ -1157,31 +1143,12 @@ private theorem mk_parts_struct {m : MkPartsCtx width} {d : MkPartsData} {fields
         (fun i h _ _ => by simp [Layout.zeros]) write
     simp [Ty.encodeIn, enc, overlay, Layout.zeros, List.drop_replicate, Ty.size, Ty.shape]
 
-/-- Bundled hypotheses for `mk_parts_arr`. Proof-only evidence. -/
-private structure MkArrReq {width : Width} (m : MkPartsCtx width) (d : MkPartsData) (elem : Ty)
-    (n : Nat) : Prop where
-  /-- shared `mk_parts_plan` requirements -/
-  req : MkPartsReq m
-  /-- aggregate type is `.arr elem n` -/
-  tyEq : m.ty = .arr elem n
-  /-- array holds no references -/
-  noRef : Lower.Ty.holdsRef (.arr elem n) = false
-  /-- arguments type-check against `List.replicate n elem` -/
-  checked : Check.checkArgs m.chk.ctx (List.replicate n elem) m.args = .ok ()
-  /-- parts list matches element offsets -/
-  partsEq : d.parts = (List.range n).map (fun i => (elem, i * elem.size m.low.scope.width))
-  /-- zero-fill lowered to `d.zero` -/
-  zeroOk : zeroBytes width.bytes (m.ty.size width) m.addr m.off m.low.before = .ok (d.zero, d.a₃)
-  /-- per-part writes lowered to `d.writes` -/
-  writesOk :
-    (d.parts.zip m.args).mapM (partWrite m.low.scope m.addr m.off) d.a₃ =
-      .ok (d.writes, m.low.after)
-  /-- lowered code is tick, zero, and writes -/
-  codeEq : m.low.code = seqs ([.tick 1, d.zero] ++ d.writes)
-
 /-- Verifies the `MkPartsPlan` obligations for an array construction. -/
 private theorem mk_parts_arr {m : MkPartsCtx width} {d : MkPartsData} {elem : Ty} {n : Nat}
-    (s : MkArrReq m d elem n) : MkPartsPlan m.run m.low m.chk m.ty m.args m.vs m.addr m.off d := by
+    (s :
+      MkShapeReq m d (.arr elem n) (List.replicate n elem)
+        ((List.range n).map (fun i => (elem, i * elem.size m.low.scope.width)))) :
+    MkPartsPlan m.run m.low m.chk m.ty m.args m.vs m.addr m.off d := by
   obtain ⟨tysLen, tysOk⟩ := Borrow.NoAlias.checkArgs_ok s.checked
   have hPartsEq := s.partsEq
   have scopeWidth := s.req.scopeWidth
@@ -1228,23 +1195,23 @@ private theorem mk_parts_plan {m : MkPartsCtx width} (req : MkPartsReq m) :
   obtain ⟨tys, hInfo⟩ := MkTypedInfo.of_typed req.typed
   have lowered := req.lowered
   have scopeWidth := req.scopeWidth
-  rcases hInfo.shape with ⟨fields, name, hTy, hTys⟩ | ⟨elem, n, hTy, hTys⟩
+  cases hInfo.shape <;> rename_i hTy hTys
   all_goals
     have hNoRef := hInfo.noRef
     have hChecked := hInfo.checked
     rw [hTy] at lowered hNoRef
     rw [hTys] at hChecked
     simp only [lowerMk, memDest] at lowered
-    obtain ⟨r1, s1⟩ := BuildBindStep.of_bind lowered
+    obtain ⟨_, s1⟩ := BindStep.of_bind lowered
     obtain ⟨hV1, hM1⟩ := M.pure_ok.1 s1.first
     have hN1 := s1.next
     rw [← hV1, ← hM1] at hN1
-    obtain ⟨rParts, s2⟩ := BuildBindStep.of_bind hN1
+    obtain ⟨rParts, s2⟩ := BindStep.of_bind hN1
     have hRest := s2.next
     split at hRest
     · simp [M.bind_ok] at hRest
-    obtain ⟨rZero, sZero⟩ := BuildBindStep.of_bind hRest
-    obtain ⟨rWr, sWr⟩ := BuildBindStep.of_bind sZero.next
+    obtain ⟨rZero, sZero⟩ := BindStep.of_bind hRest
+    obtain ⟨rWr, sWr⟩ := BindStep.of_bind sZero.next
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 sWr.next
     have hPartsEq : rParts.val = _ := (M.pure_ok.1 s2.first).1.symm
     have hA1 : rParts.mid = m.low.before := (M.pure_ok.1 s2.first).2.symm
@@ -1267,7 +1234,9 @@ public theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) :
   have lowered := before.lowered
   simp only [lowerExp_mk, lowerMk] at lowered
   have hUnit : ty = .unit → Val.agg vs = .unit := by
-    rcases hInfo.shape with ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp
+    cases hInfo.shape with
+    | struct hTy _ => simp [hTy]
+    | arr hTy _ => simp [hTy]
   refine
     before.built ⟨hInfo.tyEq, hUnit, fun notMem => notMem_tick notMem lowered, fun a o hd ok => ?_⟩
   have hLoweredMem := before.lowered
@@ -1361,7 +1330,7 @@ public theorem encodeAtIn_eq {homeOf : Path → Option PathHome} :
   | .cons _ _, 0, _ => rfl
   | .cons _ ts, k + 1, v => encodeAtIn_eq ts k v
 
-/-- Lowered pieces unpacked from `lowerCtor` for a memory destination. -/
+/-- Lowered pieces unpacked from `lowerCtor` for a memory destination. This is data. -/
 private structure CtorLowerData where
   /-- zero-fill statement -/
   zero : Flat.Stmt
@@ -1380,7 +1349,7 @@ private structure CtorLowerData where
   /-- payload copy statement -/
   write : Flat.Stmt
 
-/-- Context shared by `ctor_lower_split`, `ctor_write_tag`, and `ctor_write_mem`. -/
+/-- Context shared by `ctor_lower_split`, `ctor_write_tag`, and `ctor_write_mem`. This is data. -/
 private structure CtorMemCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -1448,25 +1417,25 @@ private theorem ctor_lower_split {c : CtorMemCtx width} (scopeWidth : c.low.scop
         .ok (c.low.code, c.low.after)) :
     ∃ d, CtorLowerSplit c d := by
   simp only [lowerCtor, memDest] at lowered
-  obtain ⟨_, s1⟩ := BuildBindStep.of_bind lowered
+  obtain ⟨_, s1⟩ := BindStep.of_bind lowered
   obtain ⟨hV1, hM1⟩ := M.pure_ok.1 s1.first
   have hN1 := s1.next
   rw [← hV1, ← hM1] at hN1
-  obtain ⟨_, s2⟩ := BuildBindStep.of_bind hN1
+  obtain ⟨_, s2⟩ := BindStep.of_bind hN1
   obtain ⟨hV2, hM2⟩ := M.pure_ok.1 s2.first
   have hN2 := s2.next
   rw [← hV2, ← hM2, hpty] at hN2
-  obtain ⟨_, s3⟩ := BuildBindStep.of_bind hN2
+  obtain ⟨_, s3⟩ := BindStep.of_bind hN2
   obtain ⟨hV3, hM3⟩ := M.pure_ok.1 s3.first
   have hRest := s3.next
   rw [← hV3, ← hM3] at hRest
   split at hRest
   · simp [M.bind_ok] at hRest
   next tagFits =>
-    obtain ⟨rZero, sZero⟩ := BuildBindStep.of_bind hRest
-    obtain ⟨rTag, sTag⟩ := BuildBindStep.of_bind sZero.next
-    obtain ⟨rSrc, sSrc⟩ := BuildBindStep.of_bind sTag.next
-    obtain ⟨rWr, sWr⟩ := BuildBindStep.of_bind sSrc.next
+    obtain ⟨rZero, sZero⟩ := BindStep.of_bind hRest
+    obtain ⟨rTag, sTag⟩ := BindStep.of_bind sZero.next
+    obtain ⟨rSrc, sSrc⟩ := BindStep.of_bind sTag.next
+    obtain ⟨rWr, sWr⟩ := BindStep.of_bind sSrc.next
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 sWr.next
     have zeroOk := sZero.first
     have tagOk := sTag.first
@@ -1502,7 +1471,7 @@ private structure CtorTagOut {width : Width} (c : CtorMemCtx width) (d : CtorLow
         (Memory.natBytes c.tag width.bytes))
       fst₃
 
-/-- Zero-fills the enum destination and stores its tag word. -/
+/-- Zero-filling the enum destination and storing its tag word reaches `CtorTagOut`. -/
 private theorem ctor_write_tag {c : CtorMemCtx width} {d : CtorLowerData} (ok : c.building.Ok)
     (hpty : c.payloads.get? c.tag = some c.pty) (split : CtorLowerSplit c d) :
     ∃ fst₃ c₂, CtorTagOut c d fst₃ c₂ := by

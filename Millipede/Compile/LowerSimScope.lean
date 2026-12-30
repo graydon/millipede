@@ -203,6 +203,43 @@ private theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {n
 
 /-! ## Leaving a scope -/
 
+/-- Target parameters for `HiddenBufInfo`. This is data. -/
+private structure HiddenBufAt (width : Width) where
+  /-- runtime context -/
+  run : Run width
+  /-- lexical scope -/
+  scope : Scope
+  /-- Flat memory -/
+  mem : Memory
+  /-- hidden buffer size in bytes -/
+  bytes : Nat
+
+/-- Unpacked hidden-buffer invariants from `HiddenOk` for projection by name. This is proof-only
+evidence. -/
+private structure HiddenBufInfo {width : Width} (c : HiddenBufAt width) : Prop where
+  /-- hidden buffer ends below `2 ^ bits` -/
+  endBound : c.run.hidden + c.bytes ≤ 2 ^ width.bits
+  /-- hidden buffer is writable -/
+  writable : c.mem.writable c.run.hidden c.bytes = true
+  /-- hidden buffer bytes lie outside the free stack and inside an exclusive run span -/
+  bytesOk :
+    ∀ a,
+      c.run.hidden ≤ a →
+        a < c.run.hidden + c.bytes →
+        c.run.free a = false ∧ ∃ span ∈ c.run.spans, span.exclusive = true ∧ span.contains a = true
+  /-- hidden buffer is disjoint from every cell span in `c.scope` -/
+  apartCells :
+    ∀ cell ∈ cellsOf c.run c.scope,
+      ∀ s, cell.span width = some s → s.disjoint ⟨c.run.hidden, c.bytes, true⟩ = true
+
+/-- Repackages `HiddenOk` at `c.bytes` into `HiddenBufInfo` for named field projection. -/
+private theorem HiddenBufInfo.of_hiddenOk {width : Width} {c : HiddenBufAt width}
+    (hOk : HiddenOk c.run c.scope c.mem) (hRes : c.scope.result = .hidden c.bytes) :
+    HiddenBufInfo c := by
+  have h := hOk c.bytes hRes
+  revert h
+  simpa only [and_imp] using @HiddenBufInfo.mk width c
+
 /-- Dropping the innermost variable's cell keeps `Inv`, because the cells below it hold no
 reference to it. -/
 -- readability-allow: binders (public LowerSimScope API called by LowerSimLet, LowerSimLoop, and LowerSimMatch)
@@ -228,8 +265,9 @@ public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc 
           (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)
       hiddenBuf := fun bytes h =>
-        let ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
-        ⟨a, b, c, fun cell hc => d cell (mem cell hc)⟩
+        let hb :=
+          HiddenBufInfo.of_hiddenOk (c := ⟨run, scope.push nv, fst.mem, bytes⟩) inv.hiddenBuf h
+        ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc => hb.apartCells cell (mem cell hc)⟩
       refsDown :=
         pointsDown_iff.2 fun i v hv => by
           cases hcs : st.cells with
@@ -472,12 +510,12 @@ public theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc
               ⟨info.writable, fun a h => .inl (info.inFree a h)⟩⟩
         · exact inv.spans c hOld s hs
       hiddenBuf := fun bytes h =>
-        let ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
-        ⟨a, b, c, fun cell hc s hs => by
+        let hb := HiddenBufInfo.of_hiddenOk (c := ⟨run, scope, fst.mem, bytes⟩) inv.hiddenBuf h
+        ⟨hb.endBound, hb.writable, hb.bytesOk, fun cell hc s hs => by
           rw [cellsOf_push] at hc
           rcases List.mem_cons.1 hc with rfl | hcOld
           · exact (FreshHome.spanInfo (ctx := ctx) inv home hs).apartHidden bytes h
-          · exact d cell hcOld s hs⟩
+          · exact hb.apartCells cell hcOld s hs⟩
       refsDown := down }
   -- each cell holds its value, whose references name cells below it
   rw [cellsOf_push] at hc
@@ -554,11 +592,11 @@ public theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} 
       | rfl
   · simp only [Memory.writeBytes]
     split
-    · rcases may a (by omega) (by omega) with free | ⟨span, mem, exclusive, contains⟩
+    · rcases may a (by omega) (by omega) with free | ⟨span, hSpan⟩
       · rw [free] at notFree
         cases notFree
-      · rw [notSpans span mem exclusive] at contains
-        cases contains
+      · rw [notSpans span hSpan.1 hSpan.2.1] at hSpan
+        cases hSpan.2.2
     · exact inv.untouched a notFree notSpans
 
 /-! ## Result classes and words -/
@@ -631,6 +669,12 @@ public theorem resultWords_read (width : Width) (mem : Memory) (addr size : Nat)
     apply List.ext_getElem <;> simp [Layout.window, Memory.readBytes, Nat.min_comm, Nat.add_assoc]
   refine ⟨?_, ?_⟩ <;> simp [resultWords, List.range_succ, window]
 
+/-- Extracts the third component equality from an equality of nested triples. -/
+private theorem triple_third_eq {α β γ : Type} {a a' : α} {b b' : β} {c c' : γ}
+    (h : (a, b, c) = (a', b', c')) : c = c' := by
+  cases h
+  rfl
+
 /-- The type `atomSrc` gives an atom is the type the checker gives it. -/
 -- readability-allow: binders (public LowerSimScope API called by LowerSim, LowerSimCallArgs, LowerSimSwitch, and LowerSimValueProofs)
 public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx)
@@ -639,15 +683,15 @@ public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees 
     ty = t := by
   cases a with
   | unit =>
-    simp only [atomSrc, Check.atomTy, M.pure_ok, Prod.mk.injEq, Except.ok.injEq] at lowered typed
-    exact lowered.1.2.2.symm.trans typed
+    simp only [atomSrc, Check.atomTy, M.pure_ok, Except.ok.injEq] at lowered typed
+    exact (triple_third_eq lowered.1).symm.trans typed
   | lit =>
     simp only [atomSrc, Check.atomTy] at lowered typed
-    split at lowered <;> simp only [M.pure_ok, Prod.mk.injEq] at lowered
+    split at lowered <;> simp only [M.pure_ok] at lowered
     · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
-      exact lowered.1.2.2.symm.trans typed
+      exact (triple_third_eq lowered.1).symm.trans typed
     · split at typed <;> simp only [Except.ok.injEq, reduceCtorEq] at typed
-      exact lowered.1.2.2.symm.trans typed
+      exact (triple_third_eq lowered.1).symm.trans typed
   | var idx =>
     have same := congrArg (·[idx]?) agrees.vars
     simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
@@ -657,24 +701,27 @@ public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees 
         Option.some.injEq, Except.ok.injEq] at typed same lowered
     rename_i v
     rw [← typed, same]
-    cases hh : v.home <;>
-      simp only [hh, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered
-    · exact lowered.1.2.2.symm
+    cases hh : v.home <;> simp only [hh] at lowered
+    · exact (triple_third_eq (M.pure_ok.1 lowered).1).symm
     · cases hty : v.ty <;> simp only [hty] at lowered
-      all_goals (try split at lowered) <;> exact lowered.1.2.2.symm
-    · obtain ⟨_, _, hPair⟩ := lowered
-      exact hPair.2.1.2.2.symm
+      all_goals (try split at lowered)
+      all_goals exact (triple_third_eq (M.pure_ok.1 lowered).1).symm
+    · have hStep := freshSlot_bind_ok lowered
+      exact (triple_third_eq (M.pure_ok.1 hStep).1).symm
 
 /-! ## Returning -/
 
+/-- Executing `ret ops` ends immediately with the evaluated return words. -/
 public theorem Ends.ret {w : Nat} {ctx : Flat.Ctx w} (st : Flat.State w) (ops : List Flat.Operand) :
     Ends ctx (.ret ops) st (.ret (ops.map (·.eval st.frame)) st) :=
   ⟨by simp, 1, rfl⟩
 
+/-- `OnlyFresh` at a larger allocation watermark also holds at any smaller watermark. -/
 public theorem OnlyFresh.mono {w : Nat} {a b : Alloc} {fst fst' : Flat.State w}
     (h : OnlyFresh b fst fst') (le : a.nextSlot ≤ b.nextSlot) : OnlyFresh a fst fst' :=
   ⟨fun n lt => h.slots n (Nat.lt_of_lt_of_le lt le), h.dataAddr, h.mem, h.world, h.cost⟩
 
+/-- Reading back the exact byte slice just written to memory returns `data`. -/
 public theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).readBytes addr data.length = data := by
   apply List.ext_getElem
@@ -688,8 +735,9 @@ public theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : Lis
       | rfl
       | omega
 
-/-- The postcondition of `bytesToWord_fresh`: `code` reaches `fst'` using only fresh slots,
-allocates two slots, and places the little-endian byte value in `mid.nextSlot`. -/
+/-- Postcondition of `bytesToWord_fresh` stating that `code` reaches `fst'` using only fresh slots,
+allocates two slots, and places the little-endian byte value in `mid.nextSlot`. This is proof-only
+evidence. -/
 public abbrev BytesToWordFreshRun {w : Nat} (ctx : Flat.Ctx w) (mid after : Alloc)
     (size src off : Nat) (code : Flat.Stmt) (fst fst' : Flat.State w) : Prop :=
   Reaches ctx code fst fst' ∧
@@ -746,8 +794,8 @@ public theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty :
   · rw [h.1]
     rfl
 
-/-- The postcondition of `sext32_reaches`: `sext32 t op` reaches `fst'` using only fresh slots
-and stores the sign-extended low 32 bits of `op` in slot `t`. -/
+/-- Postcondition of `sext32_reaches` stating that `sext32 t op` reaches `fst'` using only fresh
+slots and stores the sign-extended low 32 bits of `op` in slot `t`. This is proof-only evidence. -/
 public abbrev Sext32Run {width : Width} (ctx : Flat.Ctx width.bits) (alloc : Alloc) (t : Nat)
     (op : Flat.Operand) (fst fst' : Flat.State width.bits) : Prop :=
   Reaches ctx (sext32 t op) fst fst' ∧

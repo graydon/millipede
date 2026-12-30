@@ -5,9 +5,16 @@ public import Millipede.Compile.LowerSimCopy
 /-!
 # Simulation of wide 64-bit operations on 32-bit targets
 
-When `width.bits = 32`, 64-bit scalars (`UInt64` and `Int64`) are lowered into pairs of 32-bit
-words by `neg64Code`, `udiv64Code`, `binWideCode`, and `binWideCmpCode`. This module proves that
-those lowered sequences compute the exact 64-bit Core results.
+When `width.bits = 32`, 64-bit unsigned and signed scalars are lowered into pairs of 32-bit words
+by `neg64Code`, `udiv64Code`, `binWideCode`, and `binWideCmpCode`. This module proves that the
+helper sequences for negation, comparison, and restoring unsigned division compute the exact
+64-bit Core results.
+
+Key theorems in this module:
+- `WidePairPost.of_execPure`: lifts straight-line register-only executions into `WidePairPost`.
+- `neg64Code_reaches`: proves 64-bit two's-complement negation on two 32-bit limbs.
+- `binWideCmpCode_reaches`: proves 64-bit equality and signed or unsigned ordering comparisons.
+- `udiv64Code_reaches`: proves 64-iteration restoring unsigned 64-bit division and remainder.
 -/
 
 namespace Millipede.Lower.Sim
@@ -38,6 +45,7 @@ public theorem ne_of_not_mem {a b : Nat} {xs : List Nat} (hNot : a ∉ xs) (hMem
   subst hEq
   exact hNot hMem
 
+/-- Updating a slot absent from an operand leaves that operand's evaluation unchanged. -/
 private theorem eval_set_ne {w : Nat} (fr : Flat.Frame w) (op : Flat.Operand) {k : Nat}
     (val : Word w) (hne : ∀ m ∈ operandSlots op, m ≠ k) : op.eval (fr.set k val) = op.eval fr := by
   cases op with
@@ -187,7 +195,7 @@ public def WidePairPost (ctx : Flat.Ctx 32) (alloc after : Alloc) (code : Flat.S
       st'.frame.slots rlo = BitVec.ofNat 32 (valNumber v % 2 ^ 32) ∧
       st'.frame.slots rhi = BitVec.ofNat 32 (valNumber v / 2 ^ 32)
 
-/-- Parameters for lifting a pure branch execution into `WidePairPost`. -/
+/-- Parameters for lifting a pure branch execution into `WidePairPost`. This is data. -/
 public structure PureLiftSpec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -212,7 +220,7 @@ public structure PureLiftSpec where
   /-- expected Core result value -/
   resultVal : Val
 
-/-- Proof obligations for `WidePairPost.of_execPure`. -/
+/-- Proof obligations for `WidePairPost.of_execPure`. This is proof-only evidence. -/
 public structure PureLiftReq (spec : PureLiftSpec) : Prop where
   /-- slot counter does not decrease -/
   nextLe : spec.alloc.nextSlot ≤ spec.after.nextSlot
@@ -254,7 +262,7 @@ public theorem WidePairPost.of_execPure {spec : PureLiftSpec} (req : PureLiftReq
     (execPure_dataAddr req.exec).trans req.midDataAddr, req.midMem, req.midWorld, by
     simp [req.workEq, req.midCost], req.dstLoVal, req.dstHiVal⟩
 
-/-- Shared context bundle for 2-slot wide 64-bit binary operation proofs. -/
+/-- Shared context bundle for 2-slot wide 64-bit binary operation proofs. This is data. -/
 public structure WideBinCtx where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -289,7 +297,20 @@ public structure WideBinCtx where
   /-- expected Core result value -/
   resultVal : Val
 
-/-- Bundled operand, slot-disjointness, and input-value hypotheses for 2-slot wide 64-bit binops. -/
+/-- Slot `slot` is absent from all four 32-bit operand halves of a binary operation. This is
+proof-only evidence. -/
+public structure NotInWideOps (slot : Nat) (alo ahi blo bhi : Flat.Operand) : Prop where
+  /-- `slot` is not in the low left-hand operand -/
+  alo : slot ∉ operandSlots alo
+  /-- `slot` is not in the high left-hand operand -/
+  ahi : slot ∉ operandSlots ahi
+  /-- `slot` is not in the low right-hand operand -/
+  blo : slot ∉ operandSlots blo
+  /-- `slot` is not in the high right-hand operand -/
+  bhi : slot ∉ operandSlots bhi
+
+/-- Bundled operand, slot-disjointness, and input-value hypotheses for 2-slot wide 64-bit binops.
+This is proof-only evidence. -/
 public structure WideBinArgs (alloc : Alloc) (rlo rhi : Nat) (alo ahi blo bhi : Flat.Operand)
     (fr : Flat.Frame 32) (a b : Nat) : Prop where
   /-- low destination slot is allocated -/
@@ -307,13 +328,9 @@ public structure WideBinArgs (alloc : Alloc) (rlo rhi : Nat) (alo ahi blo bhi : 
   /-- high right-hand operand slots are allocated -/
   bhiBelow : ∀ m ∈ operandSlots bhi, m < alloc.nextSlot
   /-- low destination slot is disjoint from all input operands -/
-  rloNot :
-    rlo ∉ operandSlots alo ∧
-      rlo ∉ operandSlots ahi ∧ rlo ∉ operandSlots blo ∧ rlo ∉ operandSlots bhi
+  rloNot : NotInWideOps rlo alo ahi blo bhi
   /-- high destination slot is disjoint from all input operands -/
-  rhiNot :
-    rhi ∉ operandSlots alo ∧
-      rhi ∉ operandSlots ahi ∧ rhi ∉ operandSlots blo ∧ rhi ∉ operandSlots bhi
+  rhiNot : NotInWideOps rhi alo ahi blo bhi
   /-- left-hand value fits in 64 bits -/
   ha : a < 2 ^ 64
   /-- right-hand value fits in 64 bits -/
@@ -327,7 +344,41 @@ public structure WideBinArgs (alloc : Alloc) (rlo rhi : Nat) (alo ahi blo bhi : 
   /-- high right-hand operand evaluates to `b / 2 ^ 32` -/
   hbhi : bhi.eval fr = BitVec.ofNat 32 (b / 2 ^ 32)
 
-/-- Parameters for `neg64Code_reaches`. -/
+/-- Common zero-cost 2-slot wide operation postcondition on 32-bit targets. This is proof-only
+evidence. -/
+public structure WideOpOut (ctx : Flat.Ctx 32) (slotBound : Nat) (code : Flat.Stmt)
+    (dstLo dstHi : Nat) (startState endState : Flat.State 32) (outVal : Nat) : Prop where
+  /-- lowered statement reaches `endState` -/
+  reach : Reaches ctx code startState endState
+  /-- pre-existing non-destination slots below `slotBound` are preserved -/
+  preserved :
+    ∀ k < slotBound, k ≠ dstLo → k ≠ dstHi → endState.frame.slots k = startState.frame.slots k
+  /-- `dataAddr` is preserved -/
+  dataAddr : endState.frame.dataAddr = startState.frame.dataAddr
+  /-- memory is preserved -/
+  mem : endState.mem = startState.mem
+  /-- external world is preserved -/
+  world : endState.world = startState.world
+  /-- cost is preserved -/
+  cost : endState.cost = startState.cost
+  /-- low destination slot holds `outVal % 2 ^ 32` -/
+  dstLoVal : endState.frame.slots dstLo = BitVec.ofNat 32 (outVal % 2 ^ 32)
+  /-- high destination slot holds `outVal / 2 ^ 32` -/
+  dstHiVal : endState.frame.slots dstHi = BitVec.ofNat 32 (outVal / 2 ^ 32)
+
+/-- Allocator-tracked zero-cost 2-slot wide operation postcondition on 32-bit targets. This is
+proof-only evidence. -/
+public structure WideAllocOpOut (ctx : Flat.Ctx 32) (alloc after : Alloc) (slotBound : Nat)
+    (code : Flat.Stmt) (dstLo dstHi : Nat) (startState endState : Flat.State 32) (outVal : Nat) :
+    Prop where
+  /-- slot counter does not decrease -/
+  nextLe : alloc.nextSlot ≤ after.nextSlot
+  /-- work bound is unchanged -/
+  workEq : after.work = alloc.work
+  /-- execution and limb-value postcondition -/
+  op : WideOpOut ctx slotBound code dstLo dstHi startState endState outVal
+
+/-- Parameters for `neg64Code_reaches`. This is data. -/
 public structure Neg64Spec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -350,7 +401,7 @@ public structure Neg64Spec where
   /-- unsigned 64-bit input value -/
   inputVal : Nat
 
-/-- Input hypotheses for `neg64Code_reaches`. -/
+/-- Input hypotheses for `neg64Code_reaches`. This is proof-only evidence. -/
 public structure Neg64Req (spec : Neg64Spec) : Prop where
   /-- `neg64Code` lowered to `spec.code` and `spec.after` -/
   lowered :
@@ -374,33 +425,7 @@ public structure Neg64Req (spec : Neg64Spec) : Prop where
   /-- input value fits in 64 bits -/
   inputLt : spec.inputVal < 2 ^ 64
 
-/-- Postcondition for `neg64Code_reaches`. -/
-public structure Neg64Out (spec : Neg64Spec) (endState : Flat.State 32) : Prop where
-  /-- slot counter does not decrease -/
-  nextLe : spec.alloc.nextSlot ≤ spec.after.nextSlot
-  /-- work bound is unchanged -/
-  workEq : spec.after.work = spec.alloc.work
-  /-- lowered negation statement reaches `endState` -/
-  reach : Reaches spec.flatCtx spec.code spec.startState endState
-  /-- pre-existing non-destination slots are preserved -/
-  preserved :
-    ∀ k < spec.alloc.nextSlot,
-      k ≠ spec.dstLo → k ≠ spec.dstHi → endState.frame.slots k = spec.startState.frame.slots k
-  /-- `dataAddr` is preserved -/
-  dataAddr : endState.frame.dataAddr = spec.startState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : endState.mem = spec.startState.mem
-  /-- external world is preserved -/
-  world : endState.world = spec.startState.world
-  /-- cost is preserved -/
-  cost : endState.cost = spec.startState.cost
-  /-- low destination slot holds the negated low 32-bit limb -/
-  dstLoVal :
-    endState.frame.slots spec.dstLo = BitVec.ofNat 32 (((2 ^ 64 - spec.inputVal) % 2 ^ 64) % 2 ^ 32)
-  /-- high destination slot holds the negated high 32-bit limb -/
-  dstHiVal :
-    endState.frame.slots spec.dstHi = BitVec.ofNat 32 (((2 ^ 64 - spec.inputVal) % 2 ^ 64) / 2 ^ 32)
-
+/-- Subtracting the low limb from zero yields the low limb of the 64-bit two's complement. -/
 private theorem neg64_lo_eq {x : Nat} (hx : x < 2 ^ 64) :
     0#32 - BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (((2 ^ 64 - x) % 2 ^ 64) % 2 ^ 32) := by
   apply BitVec.eq_of_toNat_eq
@@ -419,6 +444,7 @@ private theorem neg64_lo_eq {x : Nat} (hx : x < 2 ^ 64) :
       rw [h1, Nat.mod_eq_of_lt (by omega)]
       omega
 
+/-- Subtracting the high limb and low-limb borrow from zero yields the negated high limb. -/
 private theorem neg64_hi_eq {x : Nat} (hx : x < 2 ^ 64) :
     (0#32 - BitVec.ofNat 32 (x / 2 ^ 32)) - BitVec.ofNat 32 (if x % 2 ^ 32 = 0 then 0 else 1) =
       BitVec.ofNat 32 (((2 ^ 64 - x) % 2 ^ 64) / 2 ^ 32) := by
@@ -449,6 +475,7 @@ private theorem neg64_hi_eq {x : Nat} (hx : x < 2 ^ 64) :
         simp
         omega
 
+/-- Comparing the low limb against zero yields the 0/1 borrow flag for 64-bit negation. -/
 private theorem neg64_brw_val {x : Nat} :
     Flat.BinOp.ne.eval (BitVec.ofNat 32 (x % 2 ^ 32)) 0#32 =
       BitVec.ofNat 32 (if x % 2 ^ 32 = 0 then 0 else 1) := by
@@ -463,6 +490,7 @@ private theorem neg64_brw_val {x : Nat} :
       exact hz hToNat
     simp [hz, hne0]
 
+/-- An operand not equal to `.slot s` contains no slot index equal to `s`. -/
 private theorem operand_ne_of_ne_slot {op : Flat.Operand} {s : Nat} (hne : op ≠ .slot s) :
     ∀ m ∈ operandSlots op, m ≠ s := by
   intro m hm eq
@@ -476,13 +504,13 @@ private theorem operand_ne_of_ne_slot {op : Flat.Operand} {s : Nat} (hne : op �
 /-- `neg64Code` computes the 64-bit two's complement `(2 ^ 64 - x) % 2 ^ 64` into `(dstLo, dstHi)`,
 writing only `dstLo`, `dstHi`, and slots at or above `alloc.nextSlot`. -/
 public theorem neg64Code_reaches {spec : Neg64Spec} (req : Neg64Req spec) :
-    ∃ endState, Neg64Out spec endState := by
+    ∃ endState,
+      WideAllocOpOut spec.flatCtx spec.alloc spec.after spec.alloc.nextSlot spec.code spec.dstLo
+        spec.dstHi spec.startState endState ((2 ^ 64 - spec.inputVal) % 2 ^ 64) := by
   have hLowered := req.lowered
-  simp only [neg64Code, M.bind_ok, freshSlot_ok, M.pure_ok] at hLowered
-  obtain ⟨brw, midAlloc, hStep⟩ := hLowered
-  obtain ⟨hBrw, hMidAlloc⟩ := hStep.1
-  obtain ⟨hCode, hAfter⟩ := hStep.2
-  subst hBrw hMidAlloc
+  simp only [neg64Code] at hLowered
+  have hPure := freshSlot_bind_ok hLowered
+  obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 hPure
   let n0 := spec.alloc.nextSlot
   have hloNe : ∀ m ∈ operandSlots spec.srcLo, m ≠ n0 := fun m hm =>
     Nat.ne_of_lt (req.srcLoBelow m hm)
@@ -510,12 +538,12 @@ public theorem neg64Code_reaches {spec : Neg64Spec} (req : Neg64Req spec) :
   have hDstLoLt := req.dstLoLt
   have hDstHiLt := req.dstHiLt
   have hBrwVal : s3.slots n0 = BitVec.ofNat 32 (if spec.inputVal % 2 ^ 32 = 0 then 0 else 1) := by
-    simp only [s3, s2, s1, Frame.set_slots, show n0 ≠ spec.dstHi by omega,
-      show n0 ≠ spec.dstLo by omega, req.srcLoVal, ↓reduceIte]
+    simp only [s3, s2, s1, Frame.set_slots, ite_eq_right (show n0 ≠ spec.dstHi by omega),
+      ite_eq_right (show n0 ≠ spec.dstLo by omega), req.srcLoVal]
     exact neg64_brw_val
   refine
-    ⟨{ spec.startState with frame := fr' }, ?_, by rw [← hAfter], hReach, fun k hk h1 h2 => ?_, rfl,
-      rfl, rfl, rfl, ?_, ?_⟩
+    ⟨{ spec.startState with frame := fr' }, ?_, by rw [← hAfter],
+      ⟨hReach, fun k hk h1 h2 => ?_, rfl, rfl, rfl, rfl, ?_, ?_⟩⟩
   · rw [← hAfter]
     simp
   · simp [fr', s3, s2, s1, Frame.set_slots, h1, h2, show k ≠ n0 by omega]
@@ -526,6 +554,7 @@ public theorem neg64Code_reaches {spec : Neg64Spec} (req : Neg64Req spec) :
     simp only [s3, Frame.set_slots, ↓reduceIte, hhi2, Flat.BinOp.eval]
     exact neg64_hi_eq req.inputLt
 
+/-- Signed 32-bit comparison matches signed integer order on the two's-complement interpretations. -/
 private theorem slt32_iff {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
     (BitVec.ofNat 32 a).slt (BitVec.ofNat 32 b) =
       decide
@@ -534,6 +563,7 @@ private theorem slt32_iff {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
   simp only [BitVec.slt, BitVec.toInt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
   by_cases ha' : a < 2 ^ 31 <;> by_cases hb' : b < 2 ^ 31 <;> simp [ha', hb'] <;> omega
 
+/-- Signed 64-bit interpretation of a 64-bit natural splits at `2 ^ 63`. -/
 private theorem toInt_i64_piecewise (z : Nat) (hz : z < 2 ^ 64) :
     Scalar.i64.toInt ⟨32, Or.inl rfl⟩ z = if z < 2 ^ 63 then (z : Int) else (z : Int) - 2 ^ 64 := by
   have hsz : Scalar.size ⟨32, Or.inl rfl⟩ .i64 = 2 ^ 64 := rfl
@@ -544,7 +574,7 @@ private theorem toInt_i64_piecewise (z : Nat) (hz : z < 2 ^ 64) :
   · have hle : 2 ^ 64 ≤ 2 * z := by omega
     simp [h63, hle]
 
-/-- Parameters for wide 64-bit comparison branch proofs. -/
+/-- Parameters for wide 64-bit comparison branch proofs. This is data. -/
 private structure CmpSpec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -577,7 +607,7 @@ private structure CmpSpec where
   /-- expected Core result value -/
   resultVal : Val
 
-/-- Shared hypotheses for wide 64-bit comparison branch proofs. -/
+/-- Shared hypotheses for wide 64-bit comparison branch proofs. This is proof-only evidence. -/
 private structure CmpReq (spec : CmpSpec) : Prop where
   /-- low left-hand operand avoids `tmp0` -/
   lhsLoNe0 : ∀ m ∈ operandSlots spec.lhsLo, m ≠ spec.tmp0
@@ -617,7 +647,7 @@ private structure CmpReq (spec : CmpSpec) : Prop where
   /-- scalar type is 64-bit -/
   tyWide : spec.scalarTy = .u64 ∨ spec.scalarTy = .i64
 
-/-- Outcome bundle for a wide comparison branch. -/
+/-- Outcome bundle for a wide comparison branch. This is proof-only evidence. -/
 private structure CmpOut (spec : CmpSpec) (code : Flat.Stmt) (endState : Flat.State 32) : Prop where
   /-- comparison code reaches `endState` -/
   reach : Reaches spec.flatCtx code spec.startState endState
@@ -639,17 +669,60 @@ private structure CmpOut (spec : CmpSpec) (code : Flat.Stmt) (endState : Flat.St
   /-- destination slot holds the boolean value -/
   dstVal : endState.frame.slots spec.dstSlot = BitVec.ofNat 32 (valNumber spec.resultVal)
 
+/-- Combining low and high limb equality or inequality matches 64-bit equality or inequality. -/
+private theorem cmp_eq_ne_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) {op : BinOp}
+    (hop : op = .eq ∨ op = .ne) :
+    (if op = .eq then Flat.BinOp.band else Flat.BinOp.bor).eval
+        ((if op = .eq then Flat.BinOp.eq else Flat.BinOp.ne).eval (BitVec.ofNat 32 (x % 2 ^ 32))
+          (BitVec.ofNat 32 (y % 2 ^ 32)))
+        ((if op = .eq then Flat.BinOp.eq else Flat.BinOp.ne).eval (BitVec.ofNat 32 (x / 2 ^ 32))
+          (BitVec.ofNat 32 (y / 2 ^ 32))) =
+      BitVec.ofNat 32 (if (if op = .eq then x = y else x ≠ y) then 1 else 0) := by
+  have hloNe :
+    x % 2 ^ 32 ≠ y % 2 ^ 32 → BitVec.ofNat 32 (x % 2 ^ 32) ≠ BitVec.ofNat 32 (y % 2 ^ 32) := by
+    intro hne eq
+    have hNat := congrArg BitVec.toNat eq
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (mod_pow32_lt x),
+      Nat.mod_eq_of_lt (mod_pow32_lt y)] at hNat
+    exact hne hNat
+  have hhiNe :
+    x / 2 ^ 32 ≠ y / 2 ^ 32 → BitVec.ofNat 32 (x / 2 ^ 32) ≠ BitVec.ofNat 32 (y / 2 ^ 32) := by
+    intro hne eq
+    have hNat := congrArg BitVec.toNat eq
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (div_pow32_lt hx),
+      Nat.mod_eq_of_lt (div_pow32_lt hy)] at hNat
+    exact hne hNat
+  rcases hop with rfl | rfl
+  all_goals
+    simp only [↓reduceIte, reduceCtorEq, Flat.BinOp.eval]
+    apply BitVec.eq_of_toNat_eq
+    by_cases hxy : x = y
+    · rw [hxy]
+      simp [BitVec.toNat_ofNat]
+    · have hSplit : x % 2 ^ 32 ≠ y % 2 ^ 32 ∨ x / 2 ^ 32 ≠ y / 2 ^ 32 := by omega
+      rcases hSplit with hne | hne
+      · have hneq := hloNe hne
+        by_cases hhi : BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32) <;>
+          simp [hxy, hneq, hhi] <;>
+          decide
+      · have hneq := hhiNe hne
+        by_cases hlo : BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (y % 2 ^ 32) <;>
+          simp [hxy, hneq, hlo] <;>
+          decide
+
+/-- Simulates the equality and inequality branches of `binWideCmpCode`. -/
 private theorem binWideCmp_eq_ne {spec : CmpSpec} (req : CmpReq spec)
     (hop : spec.op = .eq ∨ spec.op = .ne) :
-    let elemOp : Flat.BinOp := if spec.op = .eq then .eq else .ne
-    let combOp : Flat.BinOp := if spec.op = .eq then .band else .bor
     ∃ endState,
       CmpOut spec
         (seqs
-          [.bin spec.tmp0 elemOp spec.lhsLo spec.rhsLo, .bin spec.tmp1 elemOp spec.lhsHi spec.rhsHi,
-            .bin spec.dstSlot combOp (.slot spec.tmp0) (.slot spec.tmp1)])
+          [.bin spec.tmp0 (if spec.op = .eq then .eq else .ne) spec.lhsLo spec.rhsLo,
+            .bin spec.tmp1 (if spec.op = .eq then .eq else .ne) spec.lhsHi spec.rhsHi,
+            .bin spec.dstSlot (if spec.op = .eq then .band else .bor) (.slot spec.tmp0)
+              (.slot spec.tmp1)])
         endState := by
-  intro elemOp combOp
+  let elemOp : Flat.BinOp := if spec.op = .eq then .eq else .ne
+  let combOp : Flat.BinOp := if spec.op = .eq then .band else .bor
   let st1 :=
     spec.startState.frame.set spec.tmp0
       (elemOp.eval (spec.lhsLo.eval spec.startState.frame) (spec.rhsLo.eval spec.startState.frame))
@@ -665,22 +738,6 @@ private theorem binWideCmp_eq_ne {spec : CmpSpec} (req : CmpReq spec)
       (by
         simp only [execPure, seqs, Option.bind_some]
         rfl)
-  have hloNe :
-    spec.lhsVal % 2 ^ 32 ≠ spec.rhsVal % 2 ^ 32 →
-      BitVec.ofNat 32 (spec.lhsVal % 2 ^ 32) ≠ BitVec.ofNat 32 (spec.rhsVal % 2 ^ 32) := by
-    intro hne eq
-    have hNat := congrArg BitVec.toNat eq
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (mod_pow32_lt spec.lhsVal),
-      Nat.mod_eq_of_lt (mod_pow32_lt spec.rhsVal)] at hNat
-    exact hne hNat
-  have hhiNe :
-    spec.lhsVal / 2 ^ 32 ≠ spec.rhsVal / 2 ^ 32 →
-      BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32) ≠ BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32) := by
-    intro hne eq
-    have hNat := congrArg BitVec.toNat eq
-    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (div_pow32_lt req.lhsLt),
-      Nat.mod_eq_of_lt (div_pow32_lt req.rhsLt)] at hNat
-    exact hne hNat
   have hApplied := req.applied
   rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
   all_goals
@@ -697,29 +754,18 @@ private theorem binWideCmp_eq_ne {spec : CmpSpec} (req : CmpReq spec)
       simp [st3, st2, st1, Frame.set_slots, ht, hAv.1, hAv.2.1]
     · rw [← hApplied]
       simp only [st3, st2, st1, Frame.set_slots, ↓reduceIte, req.ne01,
-        eval_set_ne _ _ _ req.lhsHiNe0, eval_set_ne _ _ _ req.rhsHiNe0, elemOp, combOp, hOp,
-        ↓reduceIte, reduceCtorEq, Flat.BinOp.eval, req.lhsLoVal, req.rhsLoVal, req.lhsHiVal,
-        req.rhsHiVal, valNumber]
-      apply BitVec.eq_of_toNat_eq
-      by_cases hxy : spec.lhsVal = spec.rhsVal
-      · rw [hxy]
-        simp [BitVec.toNat_ofNat]
-      · have hSplit :
-          spec.lhsVal % 2 ^ 32 ≠ spec.rhsVal % 2 ^ 32 ∨
-            spec.lhsVal / 2 ^ 32 ≠ spec.rhsVal / 2 ^ 32 := by
-          omega
-        rcases hSplit with hne | hne
-        · have hneq := hloNe hne
-          by_cases hhi :
-              BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32) = BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32) <;>
-            simp [hxy, hneq, hhi] <;>
-            decide
-        · have hneq := hhiNe hne
-          by_cases hlo :
-              BitVec.ofNat 32 (spec.lhsVal % 2 ^ 32) = BitVec.ofNat 32 (spec.rhsVal % 2 ^ 32) <;>
-            simp [hxy, hneq, hlo] <;>
-            decide
+        eval_set_ne _ _ _ req.lhsHiNe0, eval_set_ne _ _ _ req.rhsHiNe0, elemOp, combOp,
+        req.lhsLoVal, req.rhsLoVal, req.lhsHiVal, req.rhsHiVal, valNumber]
+      have hLimbs :=
+        cmp_eq_ne_limbs req.lhsLt req.rhsLt
+          (by
+            first
+            | exact .inl hOp
+            | exact .inr hOp)
+      simp only [hOp, ↓reduceIte, reduceCtorEq] at hLimbs
+      simpa only [hOp, ↓reduceIte, reduceCtorEq, beq_iff_eq, bne_iff_ne] using hLimbs
 
+/-- Combining unsigned high and low 32-bit comparisons matches 64-bit unsigned `<` and `≤`. -/
 private theorem cmp_unsigned_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) :
     let hiLt := Flat.BinOp.ult.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
     let hiEq := Flat.BinOp.eq.eval (BitVec.ofNat 32 (x / 2 ^ 32)) (BitVec.ofNat 32 (y / 2 ^ 32))
@@ -775,6 +821,7 @@ private theorem cmp_unsigned_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 6
       | omega
       | (simp [h1, h2, h3, h4] <;> decide)
 
+/-- Combining signed high and unsigned low 32-bit comparisons matches 64-bit signed `<` and `≤`. -/
 private theorem cmp_signed_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) :
     let sx := Scalar.i64.toInt ⟨32, Or.inl rfl⟩ x
     let sy := Scalar.i64.toInt ⟨32, Or.inl rfl⟩ y
@@ -846,19 +893,55 @@ private theorem cmp_signed_limbs {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64)
       | ( simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]
           decide)
 
+/-- Matches the combined 32-bit ordering comparison against the Core `<` or `≤` result value. -/
+private theorem cmp_lt_le_val {spec : CmpSpec} (req : CmpReq spec)
+    (hop : spec.op = .lt ∨ spec.op = .le) :
+    Flat.BinOp.bor.eval
+        ((if spec.scalarTy.signed then Flat.BinOp.slt else Flat.BinOp.ult).eval
+          (BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32)) (BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32)))
+        (Flat.BinOp.band.eval
+          (Flat.BinOp.eq.eval (BitVec.ofNat 32 (spec.lhsVal / 2 ^ 32))
+            (BitVec.ofNat 32 (spec.rhsVal / 2 ^ 32)))
+          ((if spec.op = .lt then Flat.BinOp.ult else Flat.BinOp.ule).eval
+            (BitVec.ofNat 32 (spec.lhsVal % 2 ^ 32)) (BitVec.ofNat 32 (spec.rhsVal % 2 ^ 32)))) =
+      BitVec.ofNat 32 (valNumber spec.resultVal) := by
+  have hApp := req.applied
+  rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
+  · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
+    rw [← hApp]
+    simpa only [hOp, hTy, Scalar.signed, Bool.false_eq_true, ↓reduceIte, valNumber,
+      decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).1
+  · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
+      Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
+    rw [← hApp]
+    simpa only [hOp, hTy, Scalar.signed, ↓reduceIte, valNumber, decide_eq_true_eq] using
+      (cmp_signed_limbs req.lhsLt req.rhsLt).1
+  · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
+    rw [← hApp]
+    simpa only [hOp, hTy, Scalar.signed, Bool.false_eq_true, reduceCtorEq, ↓reduceIte, valNumber,
+      decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).2
+  · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
+      Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
+    rw [← hApp]
+    simpa only [hOp, hTy, Scalar.signed, reduceCtorEq, ↓reduceIte, valNumber,
+      decide_eq_true_eq] using (cmp_signed_limbs req.lhsLt req.rhsLt).2
+
+/-- Simulates the `<` and `≤` branches of `binWideCmpCode`. -/
 private theorem binWideCmp_lt_le {spec : CmpSpec} (req : CmpReq spec)
     (hop : spec.op = .lt ∨ spec.op = .le) :
-    let hiOp : Flat.BinOp := if spec.scalarTy.signed then .slt else .ult
-    let loOp : Flat.BinOp := if spec.op = .lt then .ult else .ule
     ∃ endState,
       CmpOut spec
         (seqs
-          [.bin spec.tmp0 hiOp spec.lhsHi spec.rhsHi, .bin spec.tmp1 .eq spec.lhsHi spec.rhsHi,
-            .bin spec.tmp2 loOp spec.lhsLo spec.rhsLo,
+          [.bin spec.tmp0 (if spec.scalarTy.signed then .slt else .ult) spec.lhsHi spec.rhsHi,
+            .bin spec.tmp1 .eq spec.lhsHi spec.rhsHi,
+            .bin spec.tmp2 (if spec.op = .lt then .ult else .ule) spec.lhsLo spec.rhsLo,
             .bin spec.tmp1 .band (.slot spec.tmp1) (.slot spec.tmp2),
             .bin spec.dstSlot .bor (.slot spec.tmp0) (.slot spec.tmp1)])
         endState := by
-  intro hiOp loOp
+  let hiOp : Flat.BinOp := if spec.scalarTy.signed then .slt else .ult
+  let loOp : Flat.BinOp := if spec.op = .lt then .ult else .ule
   let st1 :=
     spec.startState.frame.set spec.tmp0
       (hiOp.eval (spec.lhsHi.eval spec.startState.frame) (spec.rhsHi.eval spec.startState.frame))
@@ -901,45 +984,25 @@ private theorem binWideCmp_lt_le {spec : CmpSpec} (req : CmpReq spec)
       eval_set_ne _ _ _ req.lhsLoNe1, eval_set_ne _ _ _ req.lhsLoNe0,
       eval_set_ne _ _ _ req.rhsLoNe1, eval_set_ne _ _ _ req.rhsLoNe0, req.lhsLoVal, req.rhsLoVal,
       req.lhsHiVal, req.rhsHiVal]
-    have hApp := req.applied
-    rcases hop with hOp | hOp <;> rcases req.tyWide with hTy | hTy
-    · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned,
-        Bool.false_and, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
-      rw [← hApp]
-      simpa only [hiOp, loOp, hOp, hTy, Scalar.signed, Bool.false_eq_true, ↓reduceIte, valNumber,
-        decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).1
-    · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
-        Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
-      rw [← hApp]
-      simpa only [hiOp, loOp, hOp, hTy, Scalar.signed, ↓reduceIte, valNumber,
-        decide_eq_true_eq] using (cmp_signed_limbs req.lhsLt req.rhsLt).1
-    · simp only [hOp, hTy, BinOp.apply, BinOp.applyNat, Scalar.signed, BinOp.isSigned,
-        Bool.false_and, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hApp
-      rw [← hApp]
-      simpa only [hiOp, loOp, hOp, hTy, Scalar.signed, Bool.false_eq_true, reduceCtorEq, ↓reduceIte,
-        valNumber, decide_eq_true_eq] using (cmp_unsigned_limbs req.lhsLt req.rhsLt).2
-    · simp only [hOp, hTy, BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned,
-        Bool.and_self, ↓reduceIte, Option.some.injEq] at hApp
-      rw [← hApp]
-      simpa only [hiOp, loOp, hOp, hTy, Scalar.signed, reduceCtorEq, ↓reduceIte, valNumber,
-        decide_eq_true_eq] using (cmp_signed_limbs req.lhsLt req.rhsLt).2
+    exact cmp_lt_le_val req hop
 
-/-- Outcome postcondition of `binWideCmpCode_reaches`. -/
+/-- Post-state predicate for `binWideCmpCode_reaches`, kept as a definitional conjunction chain for
+downstream callers in `LowerSimValueProofs`. -/
 @[expose]
-public def BinWideCmpOutcome (ctx : Flat.Ctx 32) (alloc after : Alloc) (code : Flat.Stmt) (t : Nat)
-    (st : Flat.State 32) (v : Val) : Prop :=
-  ∃ st',
-    alloc.nextSlot ≤ after.nextSlot ∧
-      after.work = alloc.work ∧
-      Reaches ctx code st st' ∧
-      (∀ k < alloc.nextSlot, k ≠ t → st'.frame.slots k = st.frame.slots k) ∧
-      st'.frame.dataAddr = st.frame.dataAddr ∧
-      st'.mem = st.mem ∧
-      st'.world = st.world ∧
-      st'.cost = st.cost ∧
-      v = .scalar .bool (valNumber v) ∧
-      valNumber v < 2 ∧ st'.frame.slots t = BitVec.ofNat 32 (valNumber v)
+public def BinWideCmpPost (ctx : Flat.Ctx 32) (alloc after : Alloc) (code : Flat.Stmt) (t : Nat)
+    (st : Flat.State 32) (v : Val) (st' : Flat.State 32) : Prop :=
+  alloc.nextSlot ≤ after.nextSlot ∧
+    after.work = alloc.work ∧
+    Reaches ctx code st st' ∧
+    (∀ k < alloc.nextSlot, k ≠ t → st'.frame.slots k = st.frame.slots k) ∧
+    st'.frame.dataAddr = st.frame.dataAddr ∧
+    st'.mem = st.mem ∧
+    st'.world = st.world ∧
+    st'.cost = st.cost ∧
+    v = .scalar .bool (valNumber v) ∧
+    valNumber v < 2 ∧ st'.frame.slots t = BitVec.ofNat 32 (valNumber v)
 
+/-- Any slot strictly below `n` is distinct from every `k ≥ n`. -/
 private theorem operand_ne_of_below_ge {op : Flat.Operand} {n k : Nat}
     (hbel : ∀ m ∈ operandSlots op, m < n) (hge : n ≤ k) : ∀ m ∈ operandSlots op, m ≠ k :=
   fun m hm => Nat.ne_of_lt (Nat.lt_of_lt_of_le (hbel m hm) hge)
@@ -960,15 +1023,11 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
     (hblo : blo.eval st.frame = BitVec.ofNat 32 (y % 2 ^ 32))
     (hbhi : bhi.eval st.frame = BitVec.ofNat 32 (y / 2 ^ 32)) (hx : x < 2 ^ 64) (hy : y < 2 ^ 64)
     (h : op.apply ⟨32, Or.inl rfl⟩ ty x y = some v) (hty : ty = .u64 ∨ ty = .i64) :
-    BinWideCmpOutcome ctx alloc after code t st v := by
-  simp only [binWideCmpCode, M.bind_ok, freshSlot_ok] at lowered
-  obtain ⟨u, a₁, hStep1⟩ := lowered
-  obtain ⟨rfl, rfl⟩ := hStep1.1
-  obtain ⟨v', a₂, hStep2⟩ := hStep1.2
-  obtain ⟨rfl, rfl⟩ := hStep2.1
-  obtain ⟨w', a₃, hStep3⟩ := hStep2.2
-  obtain ⟨rfl, rfl⟩ := hStep3.1
-  have rest := hStep3.2
+    ∃ st', BinWideCmpPost ctx alloc after code t st v st' := by
+  simp only [binWideCmpCode] at lowered
+  have h1 := freshSlot_bind_ok lowered
+  have h2 := freshSlot_bind_ok h1
+  have rest := freshSlot_bind_ok h2
   have cmpReq :
     CmpReq
       ⟨ctx, t, alloc.nextSlot, alloc.nextSlot + 1, alloc.nextSlot + 1 + 1, op, ty, alo, ahi, blo,
@@ -984,9 +1043,9 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
       ⟨Nat.ne_of_lt hk, Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_succ_self _)),
         Nat.ne_of_lt (Nat.lt_trans hk (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)))⟩,
       halo, hahi, hblo, hbhi, hx, hy, h, hty⟩
-  cases op <;> simp only [M.pure_ok, M.refuse_ok] at rest
+  cases op
   case eq | ne =>
-    obtain ⟨rfl, rfl⟩ := rest
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 rest
     obtain ⟨st', out⟩ :=
       binWideCmp_eq_ne cmpReq
         (by
@@ -999,7 +1058,7 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
         omega, rfl, out.reach, out.preserved, out.dataAddr, out.mem, out.world, out.cost,
         out.isBool, out.valLt2, out.dstVal⟩
   case lt | le =>
-    obtain ⟨rfl, rfl⟩ := rest
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 rest
     obtain ⟨st', out⟩ :=
       binWideCmp_lt_le cmpReq
         (by
@@ -1011,7 +1070,9 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
         dsimp only
         omega, rfl, out.reach, out.preserved, out.dataAddr, out.mem, out.world, out.cost,
         out.isBool, out.valLt2, out.dstVal⟩
+  all_goals simp only [M.refuse_ok] at rest
 
+/-- Setting bit 0 of an even natural number adds 1. -/
 private theorem two_mul_or_one (k : Nat) : (2 * k) ||| 1 = 2 * k + 1 := by
   apply Nat.eq_of_testBit_eq
   intro i
@@ -1022,6 +1083,7 @@ private theorem two_mul_or_one (k : Nat) : (2 * k) ||| 1 = 2 * k + 1 := by
     simp only [Nat.testBit_succ, show (1 : Nat) / 2 = 0 by decide, Nat.zero_testBit, Bool.or_false,
       Nat.mul_div_right k (by omega : 0 < 2), Nat.mul_add_div (by omega : 0 < 2), Nat.add_zero]
 
+/-- Shifting a low 32-bit limb left by 1 computes `(2 * a) % 2 ^ 32`. -/
 private theorem shl1_only (a : Nat) :
     Flat.BinOp.shl.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 1#32 =
       BitVec.ofNat 32 ((2 * a) % 2 ^ 32) := by
@@ -1031,10 +1093,12 @@ private theorem shl1_only (a : Nat) :
     show (1 : Nat) % 2 ^ 32 = 1 by decide, Nat.shiftLeft_eq, Nat.pow_one]
   omega
 
+/-- Setting bit 0 of `(2 * a) % 2 ^ 32` equals `(2 * a + 1) % 2 ^ 32`. -/
 private theorem two_mul_mod_or_one (a : Nat) : (2 * a % 2 ^ 32) ||| 1 = (2 * a + 1) % 2 ^ 32 := by
   rw [show 2 * a % 2 ^ 32 = 2 * (a % 2 ^ 31) by omega, two_mul_or_one]
   omega
 
+/-- Shifting a low 32-bit limb left by 1 and ORing bit `b` gives `(2 * a + b) % 2 ^ 32`. -/
 private theorem shl1_lo {a b : Nat} (hb : b < 2) :
     Flat.BinOp.bor.eval (Flat.BinOp.shl.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 1#32)
         (BitVec.ofNat 32 b) =
@@ -1055,6 +1119,7 @@ private theorem shl1_lo {a b : Nat} (hb : b < 2) :
     rw [two_mul_or_one]
     omega
 
+/-- Shifting a high 32-bit limb left by 1 with the carry from the low limb gives `(2 * a + b) / 2 ^ 32`. -/
 private theorem shl1_hi {a b : Nat} (ha : a < 2 ^ 63) (hb : b < 2) :
     Flat.BinOp.bor.eval (Flat.BinOp.shl.eval (BitVec.ofNat 32 (a / 2 ^ 32)) 1#32)
         (Flat.BinOp.shr.eval (BitVec.ofNat 32 (a % 2 ^ 32)) 31#32) =
@@ -1077,6 +1142,7 @@ private theorem shl1_hi {a b : Nat} (ha : a < 2 ^ 63) (hb : b < 2) :
     rw [hb1, two_mul_or_one]
     omega
 
+/-- Bit 63 of `(x * 2 ^ k) % 2 ^ 64` equals bit `63 - k` of `x`. -/
 private theorem udiv64_top_bit {x k : Nat} (hk : k < 64) :
     ((x * 2 ^ k) % 2 ^ 64) / 2 ^ 63 = (x / 2 ^ (63 - k)) % 2 := by
   have h1 : 2 ^ (64 - k) = 2 * 2 ^ (63 - k) := by
@@ -1123,7 +1189,8 @@ private theorem udiv64_top_bit {x k : Nat} (hk : k < 64) :
     Nat.mul_add_div (Nat.pow_pos (by omega)),
     Nat.div_eq_of_lt (Nat.mod_lt _ (Nat.pow_pos (by omega))), Nat.add_zero]
 
-/-- Arithmetic step properties for one iteration of restoring 64-bit unsigned division. -/
+/-- Arithmetic step properties for one iteration of restoring 64-bit unsigned division. This is
+proof-only evidence. -/
 private structure Udiv64StepMath (x y k : Nat) : Prop where
   /-- current remainder fits in 63 bits -/
   remLt63 : (x / 2 ^ (64 - k)) % y < 2 ^ 63
@@ -1145,6 +1212,7 @@ private structure Udiv64StepMath (x y k : Nat) : Prop where
   /-- shifted dividend matches iteration `k + 1` -/
   numNext : ((x * 2 ^ k) % 2 ^ 64 * 2) % 2 ^ 64 = (x * 2 ^ (k + 1)) % 2 ^ 64
 
+/-- Derives the arithmetic invariant step for restoring 64-bit division at iteration `k`. -/
 private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (hy : 0 < y)
     (hy64 : y < 2 ^ 64) : Udiv64StepMath x y k := by
   have h1 : 2 ^ (64 - k) = 2 * 2 ^ (63 - k) := by
@@ -1204,6 +1272,7 @@ private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (
       omega
   · rw [Nat.mod_mul_mod, Nat.mul_assoc, ← Nat.pow_succ]
 
+/-- Unsigned 64-bit limb comparison evaluates `y ≤ r'` to 0 or 1. -/
 private theorem udiv64_ge_eval {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) :
     Flat.BinOp.bor.eval
         (Flat.BinOp.ult.eval (BitVec.ofNat 32 (y / 2 ^ 32)) (BitVec.ofNat 32 (r' / 2 ^ 32)))
@@ -1213,6 +1282,7 @@ private theorem udiv64_ge_eval {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 
       BitVec.ofNat 32 (if y ≤ r' then 1 else 0) :=
   (cmp_unsigned_limbs hy hr'lt).2
 
+/-- Subtracting low limbs yields the low limb of `r' - y` when `y ≤ r'`. -/
 private theorem udiv64_sub_lo {y r' : Nat} (hle : y ≤ r') :
     BitVec.ofNat 32 (r' % 2 ^ 32) - BitVec.ofNat 32 (y % 2 ^ 32) =
       BitVec.ofNat 32 ((r' - y) % 2 ^ 32) := by
@@ -1252,6 +1322,7 @@ private theorem udiv64_sub_lo {y r' : Nat} (hle : y ≤ r') :
     have h3 : (r' - y) % 2 ^ 32 = r' % 2 ^ 32 - y % 2 ^ 32 := by omega
     rw [h1, Nat.add_mod_left, Nat.mod_eq_of_lt h2, h3, Nat.mod_eq_of_lt h2]
 
+/-- Subtracting high limbs with the low-limb borrow yields the high limb of `r' - y`. -/
 private theorem udiv64_sub_hi {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) (hle : y ≤ r') :
     (BitVec.ofNat 32 (r' / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32)) -
         Flat.BinOp.ult.eval (BitVec.ofNat 32 (r' % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32)) =
@@ -1307,7 +1378,7 @@ private theorem udiv64_sub_hi {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 6
       omega
     omega
 
-/-- Parameters for `udiv64Code_reaches`. -/
+/-- Parameters for `udiv64Code_reaches`. This is data. -/
 public structure Udiv64Spec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -1340,7 +1411,7 @@ public structure Udiv64Spec where
   /-- unsigned 64-bit divisor -/
   divisor : Nat
 
-/-- Input hypotheses for `udiv64Code_reaches`. -/
+/-- Input hypotheses for `udiv64Code_reaches`. This is proof-only evidence. -/
 public structure Udiv64Req (spec : Udiv64Spec) : Prop where
   /-- `udiv64Code` lowered to `spec.code` and `spec.after` -/
   lowered :
@@ -1368,25 +1439,13 @@ public structure Udiv64Req (spec : Udiv64Spec) : Prop where
   /-- high quotient and high remainder slots are distinct -/
   qrHiHi : spec.quotHi ≠ spec.remHi
   /-- low quotient slot is disjoint from all input operands -/
-  quotLoNot :
-    spec.quotLo ∉ operandSlots spec.numLo ∧
-      spec.quotLo ∉ operandSlots spec.numHi ∧
-      spec.quotLo ∉ operandSlots spec.denLo ∧ spec.quotLo ∉ operandSlots spec.denHi
+  quotLoNot : NotInWideOps spec.quotLo spec.numLo spec.numHi spec.denLo spec.denHi
   /-- high quotient slot is disjoint from all input operands -/
-  quotHiNot :
-    spec.quotHi ∉ operandSlots spec.numLo ∧
-      spec.quotHi ∉ operandSlots spec.numHi ∧
-      spec.quotHi ∉ operandSlots spec.denLo ∧ spec.quotHi ∉ operandSlots spec.denHi
+  quotHiNot : NotInWideOps spec.quotHi spec.numLo spec.numHi spec.denLo spec.denHi
   /-- low remainder slot is disjoint from all input operands -/
-  remLoNot :
-    spec.remLo ∉ operandSlots spec.numLo ∧
-      spec.remLo ∉ operandSlots spec.numHi ∧
-      spec.remLo ∉ operandSlots spec.denLo ∧ spec.remLo ∉ operandSlots spec.denHi
+  remLoNot : NotInWideOps spec.remLo spec.numLo spec.numHi spec.denLo spec.denHi
   /-- high remainder slot is disjoint from all input operands -/
-  remHiNot :
-    spec.remHi ∉ operandSlots spec.numLo ∧
-      spec.remHi ∉ operandSlots spec.numHi ∧
-      spec.remHi ∉ operandSlots spec.denLo ∧ spec.remHi ∉ operandSlots spec.denHi
+  remHiNot : NotInWideOps spec.remHi spec.numLo spec.numHi spec.denLo spec.denHi
   /-- low dividend operand slots are allocated -/
   numLoBelow : ∀ m ∈ operandSlots spec.numLo, m < spec.alloc.nextSlot
   /-- high dividend operand slots are allocated -/
@@ -1410,7 +1469,7 @@ public structure Udiv64Req (spec : Udiv64Spec) : Prop where
   /-- divisor is positive -/
   divisorPos : 0 < spec.divisor
 
-/-- Postcondition for `udiv64Code_reaches`. -/
+/-- Postcondition for `udiv64Code_reaches`. This is proof-only evidence. -/
 public structure Udiv64Out (spec : Udiv64Spec) (endState : Flat.State 32) : Prop where
   /-- slot counter does not decrease -/
   nextLe : spec.alloc.nextSlot ≤ spec.after.nextSlot
@@ -1445,16 +1504,18 @@ public structure Udiv64Out (spec : Udiv64Spec) (endState : Flat.State 32) : Prop
   remHiVal :
     endState.frame.slots spec.remHi = BitVec.ofNat 32 ((spec.dividend % spec.divisor) / 2 ^ 32)
 
-/-- Loop invariant at iteration `iter` for the 64-step restoring division loop. -/
-private structure Udiv64Inv (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop where
+/-- Parameterized loop-register state for the 64-step restoring division loop. This is proof-only
+evidence. -/
+private structure Udiv64LoopState (spec : Udiv64Spec)
+    (iter costDelta shiftIter quotVal remVal : Nat) (cur : Flat.State 32) : Prop where
   /-- `dataAddr` is preserved -/
   dataAddr : cur.frame.dataAddr = spec.startState.frame.dataAddr
   /-- memory is preserved -/
   mem : cur.mem = spec.startState.mem
   /-- external world is preserved -/
   world : cur.world = spec.startState.world
-  /-- cost has increased by `iter` -/
-  cost : cur.cost = spec.startState.cost + iter
+  /-- cost has increased by `costDelta` -/
+  cost : cur.cost = spec.startState.cost + costDelta
   /-- pre-existing non-destination slots are preserved -/
   preserved :
     ∀ k < spec.alloc.nextSlot,
@@ -1466,27 +1527,48 @@ private structure Udiv64Inv (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 3
   /-- shifted dividend low word -/
   xloVal :
     cur.frame.slots spec.alloc.nextSlot =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) % 2 ^ 32)
+      BitVec.ofNat 32 (((spec.dividend * 2 ^ shiftIter) % 2 ^ 64) % 2 ^ 32)
   /-- shifted dividend high word -/
   xhiVal :
     cur.frame.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 32)
-  /-- partial quotient low word -/
-  qloVal :
-    cur.frame.slots spec.quotLo =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) % 2 ^ 32)
-  /-- partial quotient high word -/
-  qhiVal :
-    cur.frame.slots spec.quotHi =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) / 2 ^ 32)
-  /-- partial remainder low word -/
-  rloVal :
-    cur.frame.slots spec.remLo =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) % 2 ^ 32)
-  /-- partial remainder high word -/
-  rhiVal :
-    cur.frame.slots spec.remHi =
-      BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) / 2 ^ 32)
+      BitVec.ofNat 32 (((spec.dividend * 2 ^ shiftIter) % 2 ^ 64) / 2 ^ 32)
+  /-- quotient low word -/
+  qloVal : cur.frame.slots spec.quotLo = BitVec.ofNat 32 (quotVal % 2 ^ 32)
+  /-- quotient high word -/
+  qhiVal : cur.frame.slots spec.quotHi = BitVec.ofNat 32 (quotVal / 2 ^ 32)
+  /-- remainder low word -/
+  rloVal : cur.frame.slots spec.remLo = BitVec.ofNat 32 (remVal % 2 ^ 32)
+  /-- remainder high word -/
+  rhiVal : cur.frame.slots spec.remHi = BitVec.ofNat 32 (remVal / 2 ^ 32)
+
+/-- Loop invariant at iteration `iter` for the 64-step restoring division loop. -/
+private abbrev Udiv64Inv (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop :=
+  Udiv64LoopState spec iter iter iter ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)
+    ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) cur
+
+/-- Intermediate state after shifting `(r, x, q)` in a division loop iteration. -/
+private abbrev Udiv64Shifted (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop :=
+  Udiv64LoopState spec iter (iter + 1) (iter + 1)
+    (2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor))
+    (2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+      ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63)
+    cur
+
+/-- State after shifting `(r, x, q)` and evaluating the `divisor ≤ r'` comparison flag. This is
+proof-only evidence. -/
+private structure Udiv64PreSub (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop where
+  /-- shifted loop-register state -/
+  shifted : Udiv64Shifted spec iter cur
+  /-- comparison flag equals 1 iff `divisor ≤ r'` -/
+  geVal :
+    cur.frame.slots (spec.alloc.nextSlot + 7) =
+      BitVec.ofNat 32
+        (if
+            spec.divisor ≤
+              2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
+                ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63 then
+          1
+        else 0)
 
 /-- Statement sequence that initializes the 7 slots before the division loop. -/
 private def udiv64InitCode (spec : Udiv64Spec) : Flat.Stmt :=
@@ -1567,6 +1649,7 @@ private def udiv64LoopBody (spec : Udiv64Spec) : Flat.Stmt :=
       .ite (.slot (spec.alloc.nextSlot + 7)) (udiv64SubCode spec) .skip,
       .bin (spec.alloc.nextSlot + 2) .add (.slot (spec.alloc.nextSlot + 2)) (.imm 1), .br 0]
 
+/-- Divisor operands retain their original limb values whenever non-destination slots are preserved. -/
 private theorem udiv64_eval_den {spec : Udiv64Spec} (req : Udiv64Req spec) {cur : Flat.State 32}
     (hPres :
       ∀ k < spec.alloc.nextSlot,
@@ -1577,16 +1660,17 @@ private theorem udiv64_eval_den {spec : Udiv64Spec} (req : Udiv64Req spec) {cur 
       spec.denHi.eval cur.frame = BitVec.ofNat 32 (spec.divisor / 2 ^ 32) := by
   refine ⟨?_, ?_⟩
   · rw [operand_eval_congr spec.denLo (f₂ := spec.startState.frame) fun m hm =>
-        hPres m (req.denLoBelow m hm) (ne_of_not_mem req.quotLoNot.2.2.1 hm)
-          (ne_of_not_mem req.quotHiNot.2.2.1 hm) (ne_of_not_mem req.remLoNot.2.2.1 hm)
-          (ne_of_not_mem req.remHiNot.2.2.1 hm),
+        hPres m (req.denLoBelow m hm) (ne_of_not_mem req.quotLoNot.blo hm)
+          (ne_of_not_mem req.quotHiNot.blo hm) (ne_of_not_mem req.remLoNot.blo hm)
+          (ne_of_not_mem req.remHiNot.blo hm),
       req.denLoVal]
   · rw [operand_eval_congr spec.denHi (f₂ := spec.startState.frame) fun m hm =>
-        hPres m (req.denHiBelow m hm) (ne_of_not_mem req.quotLoNot.2.2.2 hm)
-          (ne_of_not_mem req.quotHiNot.2.2.2 hm) (ne_of_not_mem req.remLoNot.2.2.2 hm)
-          (ne_of_not_mem req.remHiNot.2.2.2 hm),
+        hPres m (req.denHiBelow m hm) (ne_of_not_mem req.quotLoNot.bhi hm)
+          (ne_of_not_mem req.quotHiNot.bhi hm) (ne_of_not_mem req.remLoNot.bhi hm)
+          (ne_of_not_mem req.remHiNot.bhi hm),
       req.denHiVal]
 
+/-- Executing `udiv64InitCode` establishes the restoring division loop invariant at iteration 0. -/
 private theorem udiv64_init {spec : Udiv64Spec} (req : Udiv64Req spec) :
     ∃ initState,
       Reaches spec.flatCtx (udiv64InitCode spec) spec.startState initState ∧
@@ -1642,65 +1726,8 @@ private theorem udiv64_init {spec : Udiv64Spec} (req : Udiv64Req spec) :
   · simp [st7, st6, st5, st4, st3, Frame.set_slots, show spec.remHi ≠ cnt by omega,
       Nat.div_eq_of_lt req.dividendLt]
 
-/-- State after shifting `(r, x, q)` and evaluating the `y ≤ r'` comparison flag. -/
-private structure Udiv64PreSub (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop where
-  /-- `dataAddr` is preserved -/
-  dataAddr : cur.frame.dataAddr = spec.startState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : cur.mem = spec.startState.mem
-  /-- external world is preserved -/
-  world : cur.world = spec.startState.world
-  /-- cost has increased by `iter + 1` -/
-  cost : cur.cost = spec.startState.cost + (iter + 1)
-  /-- pre-existing non-destination slots are preserved -/
-  preserved :
-    ∀ k < spec.alloc.nextSlot,
-      k ≠ spec.quotLo →
-        k ≠ spec.quotHi →
-        k ≠ spec.remLo → k ≠ spec.remHi → cur.frame.slots k = spec.startState.frame.slots k
-  /-- iteration counter slot still equals `iter` -/
-  cntVal : cur.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter
-  /-- dividend low word shifted for iteration `iter + 1` -/
-  xloVal :
-    cur.frame.slots spec.alloc.nextSlot =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) % 2 ^ 32)
-  /-- dividend high word shifted for iteration `iter + 1` -/
-  xhiVal :
-    cur.frame.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) / 2 ^ 32)
-  /-- doubled quotient low word -/
-  qloVal :
-    cur.frame.slots spec.quotLo =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) % 2 ^ 32)
-  /-- doubled quotient high word -/
-  qhiVal :
-    cur.frame.slots spec.quotHi =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) / 2 ^ 32)
-  /-- shifted remainder low word -/
-  rloVal :
-    cur.frame.slots spec.remLo =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) %
-          2 ^ 32)
-  /-- shifted remainder high word -/
-  rhiVal :
-    cur.frame.slots spec.remHi =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) /
-          2 ^ 32)
-  /-- comparison flag equals 1 iff `divisor ≤ r'` -/
-  geVal :
-    cur.frame.slots (spec.alloc.nextSlot + 7) =
-      BitVec.ofNat 32
-        (if
-            spec.divisor ≤
-              2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-                ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63 then
-          1
-        else 0)
-
+/-- Shifting the high dividend limb left by 1 with the carry bit from the low limb advances the
+shifted dividend to iteration `iter + 1`. -/
 private theorem udiv64_shift_xhi_eq {x iter : Nat}
     (hxNext : ((x * 2 ^ iter) % 2 ^ 64 * 2) % 2 ^ 64 = (x * 2 ^ (iter + 1)) % 2 ^ 64) :
     Flat.BinOp.bor.eval
@@ -1728,56 +1755,7 @@ private theorem udiv64_shift_xhi_eq {x iter : Nat}
     rw [hb1, two_mul_or_one]
     omega
 
-/-- Intermediate state after computing `topX` and shifting `(r, x, q)` in a loop iteration. -/
-private structure Udiv64Shifted (spec : Udiv64Spec) (iter : Nat) (cur : Flat.State 32) : Prop where
-  /-- `dataAddr` is preserved -/
-  dataAddr : cur.frame.dataAddr = spec.startState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : cur.mem = spec.startState.mem
-  /-- external world is preserved -/
-  world : cur.world = spec.startState.world
-  /-- cost has increased by `iter + 1` -/
-  cost : cur.cost = spec.startState.cost + (iter + 1)
-  /-- pre-existing non-destination slots are preserved -/
-  preserved :
-    ∀ k < spec.alloc.nextSlot,
-      k ≠ spec.quotLo →
-        k ≠ spec.quotHi →
-        k ≠ spec.remLo → k ≠ spec.remHi → cur.frame.slots k = spec.startState.frame.slots k
-  /-- iteration counter slot still equals `iter` -/
-  cntVal : cur.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter
-  /-- shifted dividend low word -/
-  xloVal :
-    cur.frame.slots spec.alloc.nextSlot =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) % 2 ^ 32)
-  /-- shifted dividend high word -/
-  xhiVal :
-    cur.frame.slots (spec.alloc.nextSlot + 1) =
-      BitVec.ofNat 32 (((spec.dividend * 2 ^ (iter + 1)) % 2 ^ 64) / 2 ^ 32)
-  /-- doubled quotient low word -/
-  qloVal :
-    cur.frame.slots spec.quotLo =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) % 2 ^ 32)
-  /-- doubled quotient high word -/
-  qhiVal :
-    cur.frame.slots spec.quotHi =
-      BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) / 2 ^ 32)
-  /-- shifted remainder low word -/
-  rloVal :
-    cur.frame.slots spec.remLo =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) %
-          2 ^ 32)
-  /-- shifted remainder high word -/
-  rhiVal :
-    cur.frame.slots spec.remHi =
-      BitVec.ofNat 32
-        ((2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
-            ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) /
-          2 ^ 32)
-
-/-- Inputs for the remainder-shift substep of `udiv64_shift_phase`. -/
+/-- Inputs for the remainder-shift substep of `udiv64_shift_phase`. This is proof-only evidence. -/
 private structure Udiv64ShiftRIn (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.State 32) :
     Prop where
   /-- step arithmetic facts -/
@@ -1795,7 +1773,7 @@ private structure Udiv64ShiftRIn (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.S
     sTop.frame.slots spec.remHi =
       BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) / 2 ^ 32)
 
-/-- Outcome of the remainder-shift substep of `udiv64_shift_phase`. -/
+/-- Outcome of the remainder-shift substep of `udiv64_shift_phase`. This is proof-only evidence. -/
 private structure Udiv64ShiftROut (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.State 32)
     (fR : Flat.Frame 32) : Prop where
   /-- pure execution of `udiv64ShiftRCode` produces `fR` -/
@@ -1815,6 +1793,7 @@ private structure Udiv64ShiftROut (spec : Udiv64Spec) (iter : Nat) (sTop : Flat.
             ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) /
           2 ^ 32)
 
+/-- Executing `udiv64ShiftRCode` shifts the remainder left by 1 and shifts in `topX`. -/
 private theorem udiv64_shift_r_step {spec : Udiv64Spec} {iter : Nat} {sTop : Flat.State 32}
     (req : Udiv64Req spec) (hIn : Udiv64ShiftRIn spec iter sTop) :
     ∃ fR, Udiv64ShiftROut spec iter sTop fR := by
@@ -1846,7 +1825,8 @@ private theorem udiv64_shift_r_step {spec : Udiv64Spec} {iter : Nat} {sTop : Fla
       show spec.remHi ≠ t1 by omega, show spec.remLo ≠ t1 by omega, hIn.remLoVal, hIn.remHiVal]
     exact shl1_hi hIn.math.remLt63 hTopLt
 
-/-- Inputs for the dividend-and-quotient shift substep of `udiv64_shift_phase`. -/
+/-- Inputs for the dividend-and-quotient shift substep of `udiv64_shift_phase`. This is proof-only
+evidence. -/
 private structure Udiv64ShiftXQIn (spec : Udiv64Spec) (iter : Nat) (fR : Flat.Frame 32) : Prop where
   /-- step arithmetic facts -/
   math : Udiv64StepMath spec.dividend spec.divisor iter
@@ -1866,7 +1846,8 @@ private structure Udiv64ShiftXQIn (spec : Udiv64Spec) (iter : Nat) (fR : Flat.Fr
     fR.slots spec.quotHi =
       BitVec.ofNat 32 (((spec.dividend / 2 ^ (64 - iter)) / spec.divisor) / 2 ^ 32)
 
-/-- Outcome of the dividend-and-quotient shift substep of `udiv64_shift_phase`. -/
+/-- Outcome of the dividend-and-quotient shift substep of `udiv64_shift_phase`. This is proof-only
+evidence. -/
 private structure Udiv64ShiftXQOut (spec : Udiv64Spec) (iter : Nat) (fR fQ : Flat.Frame 32) :
     Prop where
   /-- pure execution of `udiv64ShiftXQCode` produces `fQ` -/
@@ -1888,6 +1869,7 @@ private structure Udiv64ShiftXQOut (spec : Udiv64Spec) (iter : Nat) (fR fQ : Fla
     fQ.slots spec.quotHi =
       BitVec.ofNat 32 ((2 * ((spec.dividend / 2 ^ (64 - iter)) / spec.divisor)) / 2 ^ 32)
 
+/-- Executing `udiv64ShiftXQCode` shifts the remaining dividend and quotient left by 1. -/
 private theorem udiv64_shift_xq_step {spec : Udiv64Spec} {iter : Nat} {fR : Flat.Frame 32}
     (req : Udiv64Req spec) (hIn : Udiv64ShiftXQIn spec iter fR) :
     ∃ fQ, Udiv64ShiftXQOut spec iter fR fQ := by
@@ -1940,6 +1922,7 @@ private theorem udiv64_shift_xq_step {spec : Udiv64Spec} {iter : Nat} {fR : Flat
       shl1_hi (a := (spec.dividend / 2 ^ (64 - iter)) / spec.divisor) (b := 0) hIn.math.quotLt63
         (by omega)
 
+/-- Shifting the high dividend limb right by 31 extracts bit 63 of the shifted dividend. -/
 private theorem udiv64_top_bit_eval {x iter : Nat} :
     Flat.BinOp.shr.eval (BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) / 2 ^ 32)) 31#32 =
       BitVec.ofNat 32 (((x * 2 ^ iter) % 2 ^ 64) / 2 ^ 63) := by
@@ -1955,6 +1938,7 @@ private theorem udiv64_top_bit_eval {x iter : Nat} :
           rw [show 2 ^ 63 * 2 ^ 32 = 2 ^ 95 by decide]
           exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)))]
 
+/-- The shift prefix of one restoring division iteration reaches `Udiv64Shifted`. -/
 private theorem udiv64_shift_phase {spec : Udiv64Spec} {iter : Nat} {sTk : Flat.State 32}
     (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
     (hInv :
@@ -2041,6 +2025,7 @@ private theorem udiv64_shift_phase {spec : Udiv64Spec} {iter : Nat} {sTk : Flat.
       hKeepR cnt (by omega) (by omega) (by omega)]
     simpa [sTop, Frame.set_slots, show cnt ≠ topX by omega] using hInv0.cntVal
 
+/-- Evaluating `udiv64GeCode` computes the `divisor ≤ r'` flag and reaches `Udiv64PreSub`. -/
 private theorem udiv64_ge_phase {spec : Udiv64Spec} {iter : Nat} {sShift : Flat.State 32}
     (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
     (hShift : Udiv64Shifted spec iter sShift) :
@@ -2097,14 +2082,15 @@ private theorem udiv64_ge_phase {spec : Udiv64Spec} {iter : Nat} {sShift : Flat.
     fun k hk => hKeep k (by omega) (by omega) (by omega) (by omega)
   refine
     ⟨{ sShift with frame := f5 }, Reaches.of_execPure hexGe,
-      (execPure_dataAddr hexGe).trans hShift.dataAddr, hShift.mem, hShift.world, hShift.cost,
-      fun k hk h1 h2 h3 h4 => (hKeepPres k (by omega)).trans (hShift.preserved k hk h1 h2 h3 h4),
-      (hKeepPres _ (by omega)).trans hShift.cntVal, (hKeepPres _ (by omega)).trans hShift.xloVal,
-      (hKeepPres _ (by omega)).trans hShift.xhiVal, (hKeepPres _ (by omega)).trans hShift.qloVal,
-      (hKeepPres _ (by omega)).trans hShift.qhiVal, (hKeepPres _ (by omega)).trans hShift.rloVal,
-      (hKeepPres _ (by omega)).trans hShift.rhiVal, hGeVal⟩
+      ⟨(execPure_dataAddr hexGe).trans hShift.dataAddr, hShift.mem, hShift.world, hShift.cost,
+        fun k hk h1 h2 h3 h4 => (hKeepPres k (by omega)).trans (hShift.preserved k hk h1 h2 h3 h4),
+        (hKeepPres _ (by omega)).trans hShift.cntVal, (hKeepPres _ (by omega)).trans hShift.xloVal,
+        (hKeepPres _ (by omega)).trans hShift.xhiVal, (hKeepPres _ (by omega)).trans hShift.qloVal,
+        (hKeepPres _ (by omega)).trans hShift.qhiVal, (hKeepPres _ (by omega)).trans hShift.rloVal,
+        (hKeepPres _ (by omega)).trans hShift.rhiVal⟩,
+      hGeVal⟩
 
-/-- Inputs for the conditional subtract step of `udiv64_sub_branch`. -/
+/-- Inputs for the conditional subtract step of `udiv64_sub_branch`. This is proof-only evidence. -/
 private structure Udiv64SubIn (spec : Udiv64Spec) (iter : Nat) (sGe : Flat.State 32) : Prop where
   /-- step arithmetic facts -/
   math : Udiv64StepMath spec.dividend spec.divisor iter
@@ -2116,7 +2102,7 @@ private structure Udiv64SubIn (spec : Udiv64Spec) (iter : Nat) (sGe : Flat.State
       2 * ((spec.dividend / 2 ^ (64 - iter)) % spec.divisor) +
         ((spec.dividend * 2 ^ iter) % 2 ^ 64) / 2 ^ 63
 
-/-- Outcome of the conditional subtract step in `udiv64_sub_branch`. -/
+/-- Outcome of the conditional subtract step in `udiv64_sub_branch`. This is proof-only evidence. -/
 private structure Udiv64SubOut (spec : Udiv64Spec) (iter : Nat) (code : Flat.Stmt)
     (sGe sAfter : Flat.State 32) : Prop where
   /-- subtraction code reaches `sAfter` -/
@@ -2129,6 +2115,7 @@ private structure Udiv64SubOut (spec : Udiv64Spec) (iter : Nat) (code : Flat.Stm
   /-- loop counter slot still holds `iter` before the increment -/
   cntVal : sAfter.frame.slots (spec.alloc.nextSlot + 2) = BitVec.ofNat 32 iter
 
+/-- Setting bit 0 of the low limb of `2 * q` produces the low limb of `2 * q + 1`. -/
 private theorem udiv64_sub_quot_lo {q : Nat} :
     Flat.BinOp.bor.eval (BitVec.ofNat 32 ((2 * q) % 2 ^ 32)) 1#32 =
       BitVec.ofNat 32 ((2 * q + 1) % 2 ^ 32) := by
@@ -2180,7 +2167,7 @@ private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : F
     (req : Udiv64Req spec) (hIn : Udiv64SubIn spec iter sGe) :
     Udiv64SubLimbs spec iter
       ((udiv64SubFrame spec sGe).set (spec.alloc.nextSlot + 2) (BitVec.ofNat 32 (iter + 1))) := by
-  have hPre := hIn.pre
+  have hPre := hIn.pre.shifted
   have hMath := hIn.math
   have hle := hIn.fits
   let brw := spec.alloc.nextSlot + 10
@@ -2231,10 +2218,11 @@ private theorem udiv64_sub_taken_limbs {spec : Udiv64Spec} {iter : Nat} {sGe : F
     rw [← hMath.remNext, ite_eq_left hle]
     exact udiv64_sub_hi req.divisorLt hMath.remShiftLt64 hle
 
+/-- Executes the taken subtraction branch of one restoring division iteration. -/
 private theorem udiv64_sub_taken {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
     (req : Udiv64Req spec) (hIn : Udiv64SubIn spec iter sGe) :
     ∃ sAfter, Udiv64SubOut spec iter (udiv64SubCode spec) sGe sAfter := by
-  have hPre := hIn.pre
+  have hPre := hIn.pre.shifted
   let brw := spec.alloc.nextSlot + 10
   let cnt := spec.alloc.nextSlot + 2
   let f5 := udiv64SubFrame spec sGe
@@ -2271,6 +2259,7 @@ private theorem udiv64_sub_taken {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.St
         hLimbs.quotLo, hLimbs.quotHi, hLimbs.remLo, hLimbs.remHi⟩,
       (hKeep cnt (by omega) (by omega) (by omega) (by omega)).trans hPre.cntVal⟩
 
+/-- Executes the conditional subtraction branch of one restoring division iteration. -/
 private theorem udiv64_sub_branch {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.State 32}
     (req : Udiv64Req spec) (hMath : Udiv64StepMath spec.dividend spec.divisor iter)
     (hPre : Udiv64PreSub spec iter sGe) :
@@ -2287,34 +2276,36 @@ private theorem udiv64_sub_branch {spec : Udiv64Spec} {iter : Nat} {sGe : Flat.S
       ⟨sAfter, Reaches.ite_true (by simp [Flat.Operand.eval, hGe1]) hOut.reach, hOut.nextInv,
         hOut.cntVal⟩
   · have hGe0 : sGe.frame.slots (spec.alloc.nextSlot + 7) = 0#32 := by simp [hPre.geVal, hle]
+    have hSh := hPre.shifted
     have hqLo := req.quotLoLt
     have hqHi := req.quotHiLt
     have hrLo := req.remLoLt
     have hrHi := req.remHiLt
     refine
       ⟨sGe, Reaches.ite_false (by simp [Flat.Operand.eval, hGe0]) (Reaches.skip sGe),
-        ⟨hPre.dataAddr, hPre.mem, hPre.world, hPre.cost, fun k hk h1 h2 h3 h4 => by
+        ⟨hSh.dataAddr, hSh.mem, hSh.world, hSh.cost, fun k hk h1 h2 h3 h4 => by
           simpa [Frame.set_slots, show k ≠ spec.alloc.nextSlot + 2 by omega] using
-            hPre.preserved k hk h1 h2 h3 h4,
-          by simp [Frame.set_slots], by simpa [Frame.set_slots] using hPre.xloVal, by
-          simpa [Frame.set_slots] using hPre.xhiVal, by
+            hSh.preserved k hk h1 h2 h3 h4,
+          by simp [Frame.set_slots], by simpa [Frame.set_slots] using hSh.xloVal, by
+          simpa [Frame.set_slots] using hSh.xhiVal, by
           rw [← hMath.quotNext, ite_eq_right hle]
           simpa [Frame.set_slots, show spec.quotLo ≠ spec.alloc.nextSlot + 2 by omega] using
-            hPre.qloVal,
+            hSh.qloVal,
           by
           rw [← hMath.quotNext, ite_eq_right hle]
           simpa [Frame.set_slots, show spec.quotHi ≠ spec.alloc.nextSlot + 2 by omega] using
-            hPre.qhiVal,
+            hSh.qhiVal,
           by
           rw [← hMath.remNext, ite_eq_right hle]
           simpa [Frame.set_slots, show spec.remLo ≠ spec.alloc.nextSlot + 2 by omega] using
-            hPre.rloVal,
+            hSh.rloVal,
           by
           rw [← hMath.remNext, ite_eq_right hle]
           simpa [Frame.set_slots, show spec.remHi ≠ spec.alloc.nextSlot + 2 by omega] using
-            hPre.rhiVal⟩,
-        hPre.cntVal⟩
+            hSh.rhiVal⟩,
+        hSh.cntVal⟩
 
+/-- Updating the loop-test temporary slot preserves `Udiv64Inv`. -/
 private theorem udiv64_inv_set_test {spec : Udiv64Spec} {iter : Nat} {cur : Flat.State 32}
     (req : Udiv64Req spec) (hInv : Udiv64Inv spec iter cur) (v : Word 32) :
     Udiv64Inv spec iter { cur with frame := cur.frame.set (spec.alloc.nextSlot + 3) v } := by
@@ -2398,6 +2389,7 @@ private theorem udiv64_loop_step_iter {spec : Udiv64Spec} (req : Udiv64Req spec)
   refine ⟨sNext, hBody, ?_⟩
   simpa only [sNext, hAddEq] using hSubOut.nextInv
 
+/-- Advances `udiv64LoopBody` by one iteration when `iter < 64` or exits at `iter = 64`. -/
 private theorem udiv64_loop_step {spec : Udiv64Spec} (req : Udiv64Req spec) {iter : Nat}
     {cur : Flat.State 32} (hi : iter ≤ 64) (hInv : Udiv64Inv spec iter cur) :
     (iter < 64 ∧

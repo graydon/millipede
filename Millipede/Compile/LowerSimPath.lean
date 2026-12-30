@@ -53,10 +53,10 @@ private theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {si
         ∀ i x, xs[i]? = some x → ∃ win : ChunkWindow, ChunkSplit f size xs chunks i x win
   | [], _, _, i, x, hx => by simp at hx
   | y :: ys, chunks, h, i, x, hx => by
-    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨c, hc, hRest⟩ := h
-    obtain ⟨rest, hrest, hEq⟩ := hRest
-    subst hEq
+    rw [List.mapM_cons] at h
+    obtain ⟨c, hc, hMapTail⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨rest, hrest, hEq⟩ := Option.bind_eq_some_iff.1 hMapTail
+    cases hEq
     rcases i with _ | i
     · cases hx
       exact

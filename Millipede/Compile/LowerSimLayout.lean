@@ -406,9 +406,10 @@ private theorem selAddr_split {width : Width} {ty₀ : Ty} {base head addr : Nat
     {shared tail : List Nat}
     (h : selAddr width ty₀ base (shared ++ head :: tail) = some (addr, ty)) :
     ∃ common step, SplitSel width ty₀ base shared head tail addr ty common step := by
-  simp only [selAddr_append, selAddr_cons, Option.bind_eq_some_iff] at h
-  obtain ⟨common, hCommon, hRest⟩ := h
-  obtain ⟨step, hStep, hTail⟩ := hRest
+  rw [selAddr_append] at h
+  obtain ⟨common, hCommon, hCons⟩ := Option.bind_eq_some_iff.1 h
+  rw [selAddr_cons] at hCons
+  obtain ⟨step, hStep, hTail⟩ := Option.bind_eq_some_iff.1 hCons
   exact ⟨common, step, ⟨hCommon, hStep, hTail⟩⟩
 
 /-- Two spans in one cell that do not overlap share no byte. -/

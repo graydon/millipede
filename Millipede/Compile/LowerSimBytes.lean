@@ -28,12 +28,14 @@ public def Reaches {w : Nat} (ctx : Flat.Ctx w) (code : Flat.Stmt) (st st' : Fla
 variable {w : Nat} {ctx : Flat.Ctx w} {st st' mid : Flat.State w} {out : Flat.Outcome w}
   {a b s : Flat.Stmt}
 
+/-- Composes two sequential `Reaches` steps into one `Reaches` over `.seq`. -/
 public theorem Reaches.seq (first : Reaches ctx a st mid) (second : Reaches ctx b mid st') :
     Reaches ctx (.seq a b) st st' :=
   let ⟨_, e₁⟩ := first;
   let ⟨_, e₂⟩ := second;
   ⟨_, exec_seq_normal e₁ e₂ (by simp)⟩
 
+/-- Executing `skip` reaches the same Flat state in one step. -/
 public theorem Reaches.skip (st : Flat.State w) : Reaches ctx .skip st st :=
   ⟨1, rfl⟩
 
@@ -54,12 +56,14 @@ private theorem Reaches.reset {c d : Nat} (h : Reaches ctx a st st') (cost : st'
   subst cost
   exact h
 
+/-- Reaching `st'` via `skip` implies `st' = st`. -/
 public theorem Reaches.skip_inv : Reaches ctx .skip st st' → st' = st
   | ⟨_ + 1, h⟩ => by
     simp only [Flat.exec, Flat.execSimple] at h
     cases h
     rfl
 
+/-- Prepends a statement `s` to a `Reaches` derivation over `seqs ss`. -/
 public theorem Reaches.seqs_cons {ss : List Flat.Stmt} (first : Reaches ctx s st mid)
     (rest : Reaches ctx (seqs ss) mid st') : Reaches ctx (seqs (s :: ss)) st st' := by
   cases ss <;>
@@ -75,20 +79,24 @@ public def Ends {w : Nat} (ctx : Flat.Ctx w) (code : Flat.Stmt) (st : Flat.State
     (out : Flat.Outcome w) : Prop :=
   out ≠ .outOfFuel ∧ ∃ fuel, Flat.exec ctx fuel code st = out
 
+/-- Reaching `st'` normally is a special case of `Ends` with `.normal st'`. -/
 public theorem Reaches.ends {code : Flat.Stmt} {st st' : Flat.State w}
     (h : Reaches ctx code st st') : Ends ctx code st (.normal st') :=
   ⟨by simp, h⟩
 
+/-- Composes a normal `Reaches` prefix with an `Ends` suffix in a `.seq`. -/
 public theorem Ends.seq_normal (first : Reaches ctx a st mid) (second : Ends ctx b mid out) :
     Ends ctx (.seq a b) st out :=
   let ⟨_, e₁⟩ := first
   let ⟨fueled, _, e₂⟩ := second
   ⟨fueled, _, exec_seq_normal e₁ e₂ fueled⟩
 
+/-- Prepends a normal `Reaches` step to an `Ends` derivation over a nonempty `seqs`. -/
 public theorem Ends.seqs_cons {s y : Flat.Stmt} {ys : List Flat.Stmt} (first : Reaches ctx s st mid)
     (rest : Ends ctx (seqs (y :: ys)) mid out) : Ends ctx (seqs (s :: y :: ys)) st out :=
   Ends.seq_normal first rest
 
+/-- When the first statement of `seqs` exits abnormally, the sequence ends with that outcome. -/
 public theorem Ends.seqs_stop {ys : List Flat.Stmt} (first : Ends ctx s st out)
     (stops : ∀ mid, out ≠ .normal mid) : Ends ctx (seqs (s :: ys)) st out := by
   cases ys
@@ -96,15 +104,18 @@ public theorem Ends.seqs_stop {ys : List Flat.Stmt} (first : Ends ctx s st out)
   let ⟨fueled, _, e⟩ := first
   exact ⟨fueled, _, exec_seq_stop e stops⟩
 
+/-- Executing `br depth` ends immediately with `.branch depth st`. -/
 public theorem Ends.br (st : Flat.State w) (depth : Nat) :
     Ends ctx (.br depth) st (.branch depth st) :=
   ⟨by simp, 1, rfl⟩
 
+/-- When the condition of `ite` evaluates to zero, the `ite` ends as its else branch does. -/
 public theorem Ends.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0)
     (h : Ends ctx b st out) : Ends ctx (.ite cond a b) st out :=
   let ⟨fueled, fuel, e⟩ := h
   ⟨fueled, fuel + 1, by simpa only [Flat.exec, zero, ↓reduceIte]⟩
 
+/-- When the condition of `ite` is nonzero, the `ite` reaches what its then branch reaches. -/
 public theorem Reaches.ite_true {cond : Flat.Operand} (nonzero : cond.eval st.frame ≠ 0)
     (h : Reaches ctx a st st') : Reaches ctx (.ite cond a b) st st' :=
   let ⟨fuel, e⟩ := h
@@ -112,6 +123,7 @@ public theorem Reaches.ite_true {cond : Flat.Operand} (nonzero : cond.eval st.fr
     simp only [Flat.exec, nonzero, ↓reduceIte]
     exact e⟩
 
+/-- When the condition of `ite` is zero, the `ite` reaches what its else branch reaches. -/
 public theorem Reaches.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0)
     (h : Reaches ctx b st st') : Reaches ctx (.ite cond a b) st st' :=
   let ⟨fuel, e⟩ := h
@@ -119,6 +131,7 @@ public theorem Reaches.ite_false {cond : Flat.Operand} (zero : cond.eval st.fram
     simp only [Flat.exec, zero, ↓reduceIte]
     exact e⟩
 
+/-- Composes a normal `Reaches` prefix over `seqs xs` with an `Ends` suffix over nonempty `seqs ys`. -/
 public theorem Ends.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs) st mid)
     (second : Ends ctx (seqs ys) mid out) (nonempty : ys ≠ []) :
     Ends ctx (seqs (xs ++ ys)) st out := by
@@ -135,6 +148,7 @@ public theorem Ends.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (s
       · exact Ends.seqs_cons ⟨fuel, ‹_›⟩ (ih ⟨fuel, h⟩)
       · next _ hne => exact False.elim (hne mid h)
 
+/-- Composes two normal `Reaches` derivations over concatenated `seqs` lists. -/
 public theorem Reaches.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs) st mid)
     (second : Reaches ctx (seqs ys) mid st') : Reaches ctx (seqs (xs ++ ys)) st st' := by
   cases ys with
@@ -143,25 +157,30 @@ public theorem Reaches.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx
     exact first
   | cons => exact (Ends.seqs_append first second.ends (by simp)).2
 
+/-- Executing `tick n` increments the Flat state cost by `n`. -/
 public theorem Reaches.tick (st : Flat.State w) (n : Nat) :
     Reaches ctx (.tick n) st { st with cost := st.cost + n } :=
   ⟨1, rfl⟩
 
+/-- Executing `mov` updates the destination slot with the evaluated source operand. -/
 public theorem Reaches.mov (st : Flat.State w) (dst : Nat) (src : Flat.Operand) :
     Reaches ctx (.mov dst src) st { st with frame := st.frame.set dst (src.eval st.frame) } :=
   ⟨1, rfl⟩
 
+/-- Executing `bin` stores the evaluated binary operation result in the destination slot. -/
 public theorem Reaches.bin (st : Flat.State w) (dst : Nat) (op : Flat.BinOp)
     (lhs rhs : Flat.Operand) :
     Reaches ctx (.bin dst op lhs rhs) st
       { st with frame := st.frame.set dst (op.eval (lhs.eval st.frame) (rhs.eval st.frame)) } :=
   ⟨1, rfl⟩
 
+/-- Executing `frameAddr` writes `dataAddr + offset` into the destination slot. -/
 public theorem Reaches.frameAddr (st : Flat.State w) (dst offset : Nat) :
     Reaches ctx (.frameAddr dst offset) st
       { st with frame := st.frame.set dst (BitVec.ofNat w (st.frame.dataAddr + offset)) } :=
   ⟨1, rfl⟩
 
+/-- Executing `load` from a readable address writes the loaded little-endian word to `dst`. -/
 public theorem Reaches.load {dst : Nat} {width : Flat.Width} {base : Flat.Operand}
     {offset addr : Nat} (at_ : effectiveAddr (base.eval st.frame) offset = addr)
     (readable : st.mem.readable addr width.bytes = true) :
@@ -169,6 +188,7 @@ public theorem Reaches.load {dst : Nat} {width : Flat.Width} {base : Flat.Operan
       { st with frame := st.frame.set dst (BitVec.ofNat w (st.mem.readNat addr width.bytes)) } :=
   ⟨1, by simp [Flat.exec, Flat.execSimple, loadWord, at_, readable]⟩
 
+/-- Executing `store` to a writable address writes the source operand bytes into memory. -/
 public theorem Reaches.store {width : Flat.Width} {base : Flat.Operand} {offset addr : Nat}
     {src : Flat.Operand} (at_ : effectiveAddr (base.eval st.frame) offset = addr)
     (writable : st.mem.writable addr width.bytes = true) :
@@ -184,6 +204,7 @@ public def Tiles : List (Nat × Flat.Width) → Nat → Nat → Prop
   | [], start, stop => start = stop
   | (o, width) :: ps, start, stop => o = start ∧ Tiles ps (start + width.bytes) stop
 
+/-- Appending two contiguous tilings produces a tiling of the combined span. -/
 public theorem Tiles.append :
     ∀ {xs ys : List (Nat × Flat.Width)} {a b c : Nat},
       Tiles xs a b → Tiles ys b c → Tiles (xs ++ ys) a c
@@ -193,6 +214,7 @@ public theorem Tiles.append :
     exact h₂
   | (o, width) :: xs, _, _, _, _, ⟨ho, h₁⟩, h₂ => ⟨ho, Tiles.append h₁ h₂⟩
 
+/-- A sequence of `n` consecutive word-width pieces tiles `[0, wordBytes * n)`. -/
 public theorem Tiles.words (wordBytes : Nat) (hw : wordBytes = 4 ∨ wordBytes = 8) :
     ∀ n : Nat,
       Tiles
@@ -301,15 +323,18 @@ public theorem Reaches.pieces (loop : PieceLoop w) {wordBytes size : Nat}
 
 /-! ## Bytes and numbers -/
 
+/-- Reading `count` bytes yields a list of length `count`. -/
 public theorem readBytes_length (mem : Memory) (addr count : Nat) :
     (mem.readBytes addr count).length = count := by
   simp only [Memory.readBytes, List.length_map, List.length_range]
 
+/-- Reading `m + n` bytes splits into the first `m` bytes followed by `n` bytes at `addr + m`. -/
 public theorem readBytes_add (mem : Memory) (addr m n : Nat) :
     mem.readBytes addr (m + n) = mem.readBytes addr m ++ mem.readBytes (addr + m) n := by
   simp only [Memory.readBytes, List.range_add, List.map_append, List.map_map, Function.comp_def,
     Nat.add_assoc]
 
+/-- Little-endian decoding of appended byte lists shifts the second list by `256 ^ xs.length`. -/
 private theorem bytesToNat_append (xs ys : List UInt8) :
     Layout.bytesToNat (xs ++ ys) =
       Layout.bytesToNat xs + 256 ^ xs.length * Layout.bytesToNat ys := by
@@ -319,6 +344,7 @@ private theorem bytesToNat_append (xs ys : List UInt8) :
     simp only [List.cons_append, List.length_cons, Layout.bytesToNat, ih, Nat.pow_succ, Nat.mul_add,
       Nat.mul_left_comm 256, Nat.mul_assoc, Nat.add_assoc]
 
+/-- Little-endian decoding of `xs` is strictly below `256 ^ xs.length`. -/
 public theorem bytesToNat_lt (xs : List UInt8) : Layout.bytesToNat xs < 256 ^ xs.length := by
   induction xs with
   | nil => decide
@@ -341,14 +367,17 @@ private theorem ofNat_or_shiftLeft {w low high shift : Nat} (lowLt : low < 2 ^ s
   rw [Nat.or_comm, ← Nat.shiftLeft_eq, ← Nat.shiftLeft_add_eq_or_of_lt lowLt, Nat.shiftLeft_eq]
   omega
 
+/-- Every Flat memory access width covers at least one byte. -/
 public theorem Width.bytes_pos (width : Flat.Width) : 0 < width.bytes := by cases width <;> decide
 
+/-- Any sub-range inside a readable memory range is also readable. -/
 public theorem readable_within {mem : Memory} {addr count : Nat}
     (h : mem.readable addr count = true) {start len : Nat} (inside : start + len ≤ count) :
     mem.readable (addr + start) len = true := by
   simp only [Memory.readable, List.all_eq_true, List.mem_range] at h ⊢
   exact fun i hi => by simpa [Nat.add_assoc] using h (start + i) (by omega)
 
+/-- Any sub-range inside a writable memory range is also writable. -/
 public theorem writable_within {mem : Memory} {addr count : Nat}
     (h : mem.writable addr count = true) {start len : Nat} (inside : start + len ≤ count) :
     mem.writable (addr + start) len = true := by
@@ -362,11 +391,13 @@ public theorem effectiveAddr_ofNat {w base offset : Nat} (fits : base + offset <
   simp only [effectiveAddr, BitVec.toNat_add, BitVec.toNat_ofNat, h]
   rw [Nat.add_mod_mod, Nat.mod_eq_of_lt fits]
 
+/-- Reading slot `m` after updating slot `n` returns `v` when `m = n` and the prior value otherwise. -/
 @[simp]
 public theorem Frame.set_slots {w : Nat} (frame : Flat.Frame w) (n m : Nat) (v : Word w) :
     (frame.set n v).slots m = if m = n then v else frame.slots m :=
   rfl
 
+/-- Updating a frame slot leaves `dataAddr` unchanged. -/
 @[simp]
 public theorem Frame.set_dataAddr {w : Nat} (frame : Flat.Frame w) (n : Nat) (v : Word w) :
     (frame.set n v).dataAddr = frame.dataAddr :=
@@ -575,10 +606,10 @@ public theorem mapM_flatten_length {α : Type} {f : α → Option (List UInt8)} 
     subst h
     simp
   | x :: xs, chunks, h => by
-    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨chunk, hx, hRest⟩ := h
-    obtain ⟨rest, hrest, hEq⟩ := hRest
-    subst hEq
+    rw [List.mapM_cons] at h
+    obtain ⟨chunk, hx, hMapTail⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨rest, hrest, hEq⟩ := Option.bind_eq_some_iff.1 hMapTail
+    cases hEq
     simp [each x chunk hx, mapM_flatten_length each xs rest hrest, Nat.add_mul, Nat.add_comm]
 
 mutual
@@ -711,6 +742,7 @@ public def loopExit : Flat.Outcome w → Flat.Outcome w
   | .branch (d + 1) st => .branch d st
   | out => out
 
+/-- Wrapping a statement that ends with `out` in a `block` ends with `blockExit out`. -/
 public theorem Ends.block {body : Flat.Stmt} (h : Ends ctx body st out) :
     Ends ctx (.block body) st (blockExit out) := by
   obtain ⟨fueled, fuel, e⟩ := h
@@ -726,6 +758,7 @@ public theorem Ends.block {body : Flat.Stmt} (h : Ends ctx body st out) :
       ⟨by simp only [blockExit, ne_eq, reduceCtorEq, not_false_eq_true], fuel + 1, by
         simp only [blockExit, Flat.exec, e]⟩
 
+/-- When a loop body exits without `br 0`, the loop ends with `loopExit out`. -/
 private theorem loopExit_step {body : Flat.Stmt} {ctx : Flat.Ctx w} {st : Flat.State w}
     {out : Flat.Outcome w} (h : Ends ctx body st out) (ne : ∀ st', out ≠ .branch 0 st') :
     Ends ctx (.loop body) st (loopExit out) := by
@@ -744,6 +777,7 @@ private theorem loopExit_step {body : Flat.Stmt} {ctx : Flat.Ctx w} {st : Flat.S
       ⟨by simp only [loopExit, ne_eq, reduceCtorEq, not_false_eq_true], fuel + 1, by
         simp only [loopExit, Flat.exec, e]⟩
 
+/-- Bounded-iteration induction helper proving `Ends.loop`. -/
 private theorem Ends.loop_aux {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
     (done : Flat.Outcome w → Prop) (count : Nat)
     (step :
@@ -756,12 +790,15 @@ private theorem Ends.loop_aux {body : Flat.Stmt} (inv : Nat → Flat.State w →
       count - i = k →
         i ≤ count → inv i st → ∃ out, Ends ctx (.loop body) st (loopExit out) ∧ done out
   | 0, i, st, h, le, holds => by
-    rcases step i st le holds with ⟨lt, -⟩ | ⟨out, ends, notNext, ok⟩
-    · omega
-    exact ⟨out, loopExit_step ends notNext, ok⟩
+    rcases step i st le holds with hCont | ⟨out, hExit⟩
+    · have := hCont.1
+      omega
+    exact ⟨out, loopExit_step hExit.1 hExit.2.1, hExit.2.2⟩
   | k + 1, i, st, h, le, holds => by
-    rcases step i st le holds with ⟨lt, st', ⟨-, fuel, e⟩, next⟩ | ⟨out, ends, notNext, ok⟩
-    · obtain ⟨out, hEnds, ok⟩ :=
+    rcases step i st le holds with hCont | ⟨out, hExit⟩
+    · obtain ⟨st', hBodyEnds, next⟩ := hCont.2
+      obtain ⟨_, fuel, e⟩ := hBodyEnds
+      obtain ⟨out, hEnds, ok⟩ :=
         Ends.loop_aux inv done count step k (i + 1) st' (by omega) (by omega) next
       obtain ⟨fueled, fuel', e'⟩ := hEnds
       have hBody := exec_more (input := ⟨ctx, body, st⟩) e (by simp) (Nat.le_max_left fuel fuel')
@@ -773,7 +810,7 @@ private theorem Ends.loop_aux {body : Flat.Stmt} (inv : Nat → Flat.State w →
             simp only [Flat.exec, hBody]
             exact hLoop⟩,
           ok⟩
-    · exact ⟨out, loopExit_step ends notNext, ok⟩
+    · exact ⟨out, loopExit_step hExit.1 hExit.2.1, hExit.2.2⟩
 
 /-- A `loop` whose body either runs an iteration by `br 0` from `inv i` to `inv (i + 1)` while
 `i < count`, or ends some other way that `done` accepts, ends that way. -/
@@ -798,6 +835,7 @@ public theorem writeBytes_nil (mem : Memory) (addr : Nat) : mem.writeBytes addr 
   simp
   omega
 
+/-- Writing `xs` at `addr` followed by `ys` at `addr + xs.length` writes `xs ++ ys` at `addr`. -/
 public theorem writeBytes_append (mem : Memory) (addr : Nat) (xs ys : List UInt8) :
     (mem.writeBytes addr xs).writeBytes (addr + xs.length) ys = mem.writeBytes addr (xs ++ ys) := by
   cases mem
@@ -812,6 +850,7 @@ public theorem writeBytes_append (mem : Memory) (addr : Nat) (xs ys : List UInt8
         List.getElem?_append_left (by omega : a - addr < xs.length)]
     · simp [hys, hxs, show ¬(addr ≤ a ∧ a < addr + (xs.length + ys.length)) by omega]
 
+/-- Reading a range disjoint from a byte write returns the original bytes. -/
 public theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : List UInt8)
     (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) :
     (mem.writeBytes at_ data).readBytes addr count = mem.readBytes addr count := by
@@ -821,16 +860,19 @@ public theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} 
       simp at mem
       simp only [show ¬(at_ ≤ addr + i ∧ addr + i < at_ + data.length) from by omega, ↓reduceIte]
 
+/-- Writing bytes preserves memory readability. -/
 @[simp]
 public theorem readable_writeBytes (mem : Memory) (at_ : Nat) (data : List UInt8)
     (addr count : Nat) : (mem.writeBytes at_ data).readable addr count = mem.readable addr count :=
   rfl
 
+/-- Writing bytes preserves memory writability. -/
 @[simp]
 public theorem writable_writeBytes (mem : Memory) (at_ : Nat) (data : List UInt8)
     (addr count : Nat) : (mem.writeBytes at_ data).writable addr count = mem.writable addr count :=
   rfl
 
+/-- Encoding the little-endian integer decoded from `bytes` recovers `bytes`. -/
 public theorem natBytes_bytesToNat :
     ∀ bytes : List UInt8, Memory.natBytes (Layout.bytesToNat bytes) bytes.length = bytes
   | [] => rfl
@@ -869,6 +911,7 @@ public structure ByteCopy.Ok (w : Nat) (copy : ByteCopy) : Prop where
 public def ByteCopy.after (copy : ByteCopy) (count : Nat) : Memory :=
   copy.mem.writeBytes copy.dst (copy.mem.readBytes copy.src count)
 
+/-- Copying zero bytes leaves memory unchanged. -/
 private theorem ByteCopy.after_zero (copy : ByteCopy) : copy.after 0 = copy.mem := by
   simp [ByteCopy.after, Memory.readBytes, writeBytes_nil]
 
@@ -876,9 +919,11 @@ private theorem ByteCopy.after_zero (copy : ByteCopy) : copy.after 0 = copy.mem 
 public def SameBut (temps : List Nat) (frame frame' : Flat.Frame w) : Prop :=
   frame'.dataAddr = frame.dataAddr ∧ ∀ n, n ∉ temps → frame'.slots n = frame.slots n
 
+/-- Every frame satisfies `SameBut` with itself. -/
 public theorem SameBut.refl (temps : List Nat) (frame : Flat.Frame w) : SameBut temps frame frame :=
   ⟨rfl, fun _ _ => rfl⟩
 
+/-- Updating a slot listed in `temps` preserves `SameBut temps`. -/
 public theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w}
     (h : SameBut temps frame frame') {n : Nat} (mem : n ∈ temps) (v : Word w) :
     SameBut temps frame (frame'.set n v) :=
@@ -1254,13 +1299,14 @@ private structure LoopSlotsApart (spec : WordLoopSpec) : Prop where
 private theorem LoopSlotsApart.of_nodup {spec : WordLoopSpec}
     (distinct : (spec.loop.counter :: spec.loop.test :: spec.loop.addrs ++ spec.temps).Nodup) :
     LoopSlotsApart spec := by
-  have addrsNodup :=
-    ((List.nodup_cons.1 (List.nodup_cons.1 distinct).2).2).sublist
-      (List.sublist_append_left spec.loop.addrs spec.temps)
-  simp only [List.cons_append, List.nodup_cons, List.mem_cons, List.mem_append, not_or] at distinct
-  refine
-    ⟨distinct.1.1, distinct.1.2.1, distinct.1.2.2, distinct.2.1.1, addrsNodup, fun a ha ht =>
-      (List.nodup_append.1 distinct.2.2).2.2 a ha a ht rfl⟩
+  rw [List.cons_append, List.cons_append] at distinct
+  obtain ⟨hCtrNot, hTestNodup⟩ := List.nodup_cons.1 distinct
+  obtain ⟨hTestNot, hAppendNodup⟩ := List.nodup_cons.1 hTestNodup
+  obtain ⟨addrsNodup, _, hDisj⟩ := List.nodup_append.1 hAppendNodup
+  simp only [List.mem_cons, List.mem_append, not_or] at hCtrNot hTestNot
+  exact
+    ⟨hCtrNot.1, hCtrNot.2.1, hCtrNot.2.2, hTestNot.1, addrsNodup, fun a ha ht =>
+      hDisj a ha a ht rfl⟩
 
 /-- Inputs for one iteration step of `WordLoop.reaches`. This is data. -/
 private structure WordLoopStepCtx (w : Nat) where
@@ -1308,7 +1354,7 @@ private structure WordLoopStepReq {w : Nat} (d : WordLoopStepCtx w) : Prop where
   /-- the current cost matches `d.iter` iterations -/
   cost : d.st.cost = d.st₀.cost + d.iter
 
-/-- Frame progression across one active iteration of `WordLoop.step_continue`. -/
+/-- Frame progression across one active iteration of `WordLoop.step_continue`. This is data. -/
 private structure LoopStepFrames (w : Nat) where
   /-- frame after setting the test slot to 1 -/
   afterTest : Flat.Frame w
@@ -1436,36 +1482,38 @@ private theorem WordLoop.step {w : Nat} {d : WordLoopStepCtx w} (req : WordLoopS
   · exact .inl ⟨left, WordLoop.step_continue req left⟩
   · have apart := LoopSlotsApart.of_nodup req.ready.distinct
     have wordsFit := req.ready.wordsFit
-    have at_ := req.atIter
-    have cost := req.cost
-    cases d with
-    | mk ctx spec st₀ st i =>
-      cases spec with
-      | mk c temps memAt =>
-        dsimp only at apart wordsFit hEq at_ cost ⊢
-        subst hEq
-        let st₁ : Flat.State w := { st with frame := st.frame.set c.test 0 }
-        have at₁ : c.At temps memAt st₀ st₁ c.words :=
-          { at_ with
-            addrs := fun a mem => by
-              have hNe : a ≠ c.test := by
-                intro eq
-                subst eq
-                exact apart.testAddrs mem
-              simp only [st₁, Frame.set_slots, hNe, ite_false, at_.addrs a mem]
-            counter := by simp [st₁, apart.counterTest, at_.counter]
-            same := at_.same.set (by simp) _ }
-        have tested : Reaches ctx (.bin c.test .ult (.slot c.counter) (.imm c.words)) st st₁ := by
-          simpa only [Flat.BinOp.eval, Flat.Operand.eval, at_.counter, BitVec.toNat_ofNat,
-            Nat.mod_eq_of_lt wordsFit, Nat.lt_irrefl, ↓reduceIte] using
-            Reaches.bin (ctx := ctx) st c.test .ult (.slot c.counter) (.imm c.words)
-        exact
-          .inr
-            ⟨.branch 1 st₁,
-              ⟨Ends.seqs_cons tested
-                  (Ends.seqs_stop
-                    (Ends.ite_false (by simp [st₁, Flat.Operand.eval]) (Ends.br st₁ 1)) (by simp)),
-                by simp, st₁, rfl, at₁, cost⟩⟩
+    have at_ : d.spec.loop.At d.spec.temps d.spec.memAt d.st₀ d.st d.spec.loop.words := by
+      rw [← hEq]
+      exact req.atIter
+    have cost : d.st.cost = d.st₀.cost + d.spec.loop.words := by
+      rw [← hEq]
+      exact req.cost
+    let st₁ : Flat.State w := { d.st with frame := d.st.frame.set d.spec.loop.test 0 }
+    have at₁ : d.spec.loop.At d.spec.temps d.spec.memAt d.st₀ st₁ d.spec.loop.words :=
+      { at_ with
+        addrs := fun a mem => by
+          have hNe : a ≠ d.spec.loop.test := by
+            intro eq
+            subst eq
+            exact apart.testAddrs mem
+          simp only [st₁, Frame.set_slots, hNe, ite_false, at_.addrs a mem]
+        counter := by simp [st₁, apart.counterTest, at_.counter]
+        same := at_.same.set (by simp) _ }
+    have tested :
+      Reaches d.ctx
+        (.bin d.spec.loop.test .ult (.slot d.spec.loop.counter) (.imm d.spec.loop.words)) d.st
+        st₁ := by
+      simpa only [Flat.BinOp.eval, Flat.Operand.eval, at_.counter, BitVec.toNat_ofNat,
+        Nat.mod_eq_of_lt wordsFit, Nat.lt_irrefl, ↓reduceIte] using
+        Reaches.bin (ctx := d.ctx) d.st d.spec.loop.test .ult (.slot d.spec.loop.counter)
+          (.imm d.spec.loop.words)
+    exact
+      .inr
+        ⟨.branch 1 st₁,
+          ⟨Ends.seqs_cons tested
+              (Ends.seqs_stop (Ends.ite_false (by simp [st₁, Flat.Operand.eval]) (Ends.br st₁ 1))
+                (by simp)),
+            by simp, st₁, rfl, at₁, cost⟩⟩
 
 /-- A word loop from a state whose memory is `spec.memAt 0` runs its pieces: its counter starts
 at zero, and while words are left the body charges one unit, runs one and branches back, and then
@@ -1525,8 +1573,9 @@ public structure CopySlots.Ready {w : Nat} (alloc : Alloc) (st : Flat.State w) (
   /-- the destination address -/
   dstAt : (st.frame.slots slots.dst).toNat + slots.dstOffset = copy.dst
 
-/-- The postcondition of `copyBytes_reaches`: the work budget covers `charged`, the copy code
-reaches `st'` with `charged` extra cost, and only fresh slots and the destination bytes changed. -/
+/-- Postcondition of `copyBytes_reaches` stating that the work budget covers `charged`, the copy
+code reaches `st'` with `charged` extra cost, and only fresh slots and the destination bytes
+changed. This is proof-only evidence. -/
 public abbrev CopyBytesOutcome {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc) (copy : ByteCopy)
     (code : Flat.Stmt) (st st' : Flat.State w) (charged : Nat) : Prop :=
   alloc.work + charged ≤ after.work ∧
@@ -1837,9 +1886,9 @@ public structure ZeroReady {w : Nat} (alloc : Alloc) (st : Flat.State w) (size d
   /-- the run may be written -/
   writable : st.mem.writable ((st.frame.slots dst).toNat + offset) size = true
 
-/-- Outcome of `zeroBytes_reaches`: the work budget covers `charged`, the code reaches `st'`
-with `charged` extra cost, and only fresh slots and the zeroed bytes changed. This is proof-only
-evidence. -/
+/-- Postcondition of `zeroBytes_reaches` stating that the work budget covers `charged`, the code
+reaches `st'` with `charged` extra cost, and only fresh slots and the zeroed bytes changed. This
+is proof-only evidence. -/
 public structure ZeroBytesOutcome {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc)
     (size dst offset : Nat) (code : Flat.Stmt) (st st' : Flat.State w) (charged : Nat) : Prop where
   /-- the allocation state's work counter covers `charged` -/

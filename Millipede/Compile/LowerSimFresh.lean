@@ -72,9 +72,41 @@ variable {width : Width} {run : Run width} {scope : Scope} {alloc a b : Alloc} {
 public theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {r : β} :
     (x >>= f) = .ok r ↔ ∃ a, x = .ok a ∧ f a = .ok r := by cases x <;> simp [bind, Except.bind]
 
+/-- Value and intermediate allocator produced by the first step of a monadic bind. This is data. -/
+public structure BindRes (α : Type) where
+  /-- value produced by the first monadic step -/
+  val : α
+  /-- allocator state after the first monadic step -/
+  mid : Alloc
+
+/-- Evidence that a monadic bind succeeded via `res`. This is proof-only evidence. -/
+public structure BindStep {α β : Type} (m : M α) (f : α → M β) (alloc after : Alloc) (out : β)
+    (res : BindRes α) : Prop where
+  /-- first step produced `res.val` and `res.mid` -/
+  first : m alloc = .ok (res.val, res.mid)
+  /-- continuation produced `out` and `after` from `res` -/
+  next : f res.val res.mid = .ok (out, after)
+
+/-- Unpacks a successful monadic bind into `BindRes` and `BindStep`. -/
+public theorem BindStep.of_bind {α β : Type} {m : M α} {f : α → M β} {alloc after : Alloc} {out : β}
+    (h : (m >>= f) alloc = .ok (out, after)) :
+    ∃ res : BindRes α, BindStep m f alloc after out res := by
+  obtain ⟨v, hVal⟩ := M.bind_ok.1 h
+  obtain ⟨a₁, hStep⟩ := hVal
+  exact ⟨⟨v, a₁⟩, hStep.1, hStep.2⟩
+
+/-- Unpacks a `freshSlot >>= f` step directly into the continuation from the bumped allocator. -/
+public theorem freshSlot_bind_ok {β : Type} {f : Nat → M β} {alloc after : Alloc} {out : β}
+    (h : (freshSlot >>= f) alloc = .ok (out, after)) :
+    f alloc.nextSlot { alloc with nextSlot := alloc.nextSlot + 1 } = .ok (out, after) := by
+  obtain ⟨res, step⟩ := BindStep.of_bind h
+  obtain ⟨hVal, hMid⟩ := freshSlot_ok.1 step.first
+  rw [← hMid, ← hVal]
+  exact step.next
+
 /-! ## Running Flat sequences -/
 
-/-- The inputs of one Flat execution: context, statement, and starting state. This is data. -/
+/-- The context, statement, and starting state of one Flat execution. This is data. -/
 public structure ExecInput (width : Nat) where
   /-- the Flat context -/
   ctx : Flat.Ctx width
@@ -206,8 +238,8 @@ public theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v 
   unfold Cell.slots at slots
   cases hp : cell.place <;> simp only [hp] at h ⊢
   · exact h
-  · rcases h with ⟨ad, w, hw, eq⟩
-    exact ⟨ad, w, hw, (slots _ (by simp [hp])).trans eq⟩
+  · obtain ⟨ad, w, hPair⟩ := h
+    exact ⟨ad, w, hPair.1, (slots _ (by simp [hp])).trans hPair.2⟩
   · simp only [SliceHolds] at h ⊢
     rw [slots _ (by simp [hp]), slots _ (by simp [hp])]
     exact h
@@ -224,22 +256,32 @@ public theorem Inv.frame (inv : Inv run scope alloc st fst)
           fst'.frame.slots n = fst.frame.slots n)
     (mem : fst'.mem = fst.mem) (world : fst'.world = fst.world)
     (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) (cost : fst'.cost = fst.cost) :
-    Inv run scope alloc st fst' := by
-  cases fst' with
-  | mk frame mem' world' cost' =>
-    cases frame with
-    | mk slots' dataAddr' =>
-      simp only at mem world dataAddr cost
-      subst mem world dataAddr cost
-      exact
-        { inv with
-          cells :=
-            ⟨inv.cells.1, fun i cell v hc hv =>
-              (inv.cells.2 i cell v hc hv).congr
-                (fun n mem =>
-                  slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, mem⟩)))
-                rfl⟩
-          hidden := fun n h => (slots n (.inr h)).trans (inv.hidden n h) }
+    Inv run scope alloc st fst' :=
+  { inv with
+    cells :=
+      ⟨inv.cells.1, fun i cell v hc hv =>
+        (inv.cells.2 i cell v hc hv).congr
+          (fun n memCell =>
+            slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, memCell⟩)))
+          mem⟩
+    hidden := fun n h => (slots n (.inr h)).trans (inv.hidden n h)
+    dataAddr := dataAddr.trans inv.dataAddr
+    spans := by
+      rw [mem]
+      exact inv.spans
+    hiddenBuf := by
+      rw [mem]
+      exact inv.hiddenBuf
+    regions := by
+      rw [mem]
+      exact inv.regions
+    world := world.trans inv.world
+    cost := by
+      rw [cost]
+      exact inv.cost
+    untouched := by
+      rw [mem]
+      exact inv.untouched }
 
 /-! ## What a part leaves alone -/
 
@@ -484,6 +526,7 @@ public structure OnlyFresh {width : Nat} (alloc : Alloc) (fst fst' : Flat.State 
   /-- the cost is kept -/
   cost : fst'.cost = fst.cost
 
+/-- An unchanged Flat state trivially satisfies `OnlyFresh`. -/
 public theorem OnlyFresh.refl {width : Nat} (alloc : Alloc) (fst : Flat.State width) :
     OnlyFresh alloc fst fst :=
   ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
@@ -497,6 +540,7 @@ public theorem OnlyFresh.set {width : Nat} {fst : Flat.State width} {n : Nat}
     rw [ite_eq_right_iff]
     omega, rfl, rfl, rfl, rfl⟩
 
+/-- Composing two `OnlyFresh` steps yields an `OnlyFresh` step from start to finish. -/
 public theorem OnlyFresh.trans {width : Nat} {fst₀ fst₁ fst₂ : Flat.State width}
     (first : OnlyFresh alloc fst₀ fst₁) (second : OnlyFresh alloc fst₁ fst₂) :
     OnlyFresh alloc fst₀ fst₂ :=
@@ -538,8 +582,8 @@ public theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
     rw [ih]
     omega
 
-/-- The postcondition of `atomOperand_word`: `code` reaches `fst'` using only fresh slots, and
-`op` evaluates to the scalar word of `n`. -/
+/-- Postcondition of `atomOperand_word` stating that `code` reaches `fst'` using only fresh slots
+while evaluating `op` to the scalar word of `n`. This is proof-only evidence. -/
 public abbrev AtomOperandRun {width : Width} (run : Run width) (alloc : Alloc) (code : Flat.Stmt)
     (op : Flat.Operand) (fst : Flat.State width.bits) (s : Scalar) (n fuel : Nat)
     (fst' : Flat.State width.bits) : Prop :=
@@ -800,22 +844,22 @@ private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordC
   have small : caseData.val < s'.size width := encOk.1.2
   have hEnc : Memory.natBytes caseData.val (s'.bytes width) = enc := encOk.2
   subst hsEq hEnc
-  simp only [copy, hty, M.bind_ok, freshSlot_ok, wordBytes, M.pure_ok] at rest
-  obtain ⟨t', a₂, hSlot2⟩ := rest
-  have ht' : t' = caseData.alloc.nextSlot + 1 := hSlot2.1.1
-  have ha₂ : a₂ = { caseData.alloc with nextSlot := caseData.alloc.nextSlot + 1 + 1 } := hSlot2.1.2
-  obtain ⟨load, a₃, hCopy⟩ := hSlot2.2
-  obtain ⟨bytes, a₅, hWb⟩ := hCopy.1
-  have hBytesEq : caseData.scalar.bytes caseData.scope.width = bytes := hWb.1.1
-  obtain ⟨accessWidth, a₆, hAcc⟩ := hWb.2
-  have hAccessOk := hAcc.1
-  have hLoadEq := hAcc.2.1
-  have hOutPair := hCopy.2.1
-  have hCode : seqs [.frameAddr caseData.alloc.nextSlot off, load] = caseData.code :=
+  have hRest1 := freshSlot_bind_ok rest
+  obtain ⟨rCopy, sCopy⟩ := BindStep.of_bind hRest1
+  have hCopy := sCopy.first
+  simp only [copy, hty] at hCopy
+  obtain ⟨rBytes, sBytes⟩ := BindStep.of_bind hCopy
+  obtain ⟨rAcc, sAcc⟩ := BindStep.of_bind sBytes.next
+  have hBytesEq : caseData.scalar.bytes caseData.scope.width = rBytes.val :=
+    (M.pure_ok.1 (by simpa only [wordBytes] using sBytes.first)).1
+  have hLoadEq := (M.pure_ok.1 sAcc.next).1
+  have hOutPair := (M.pure_ok.1 sCopy.next).1
+  have hCode : seqs [.frameAddr caseData.alloc.nextSlot off, rCopy.val] = caseData.code :=
     congrArg Prod.fst hOutPair
-  have hOp : Flat.Operand.slot t' = caseData.op := congrArg Prod.snd hOutPair
-  have wBytes : accessWidth.bytes = caseData.scalar.bytes width := by
-    have hwb := (accessOf_ok hAccessOk).1
+  have hOp : Flat.Operand.slot (caseData.alloc.nextSlot + 1) = caseData.op :=
+    congrArg Prod.snd hOutPair
+  have wBytes : rAcc.val.bytes = caseData.scalar.bytes width := by
+    have hwb := (accessOf_ok sAcc.first).1
     rw [← hBytesEq, req.inv.scopeWidth] at hwb
     exact hwb
   simp only [hty,
@@ -824,7 +868,7 @@ private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordC
     atomOperand_frame_exec (req :=
       ⟨req.inv, wBytes, spans.1, spans.2.1, small, by
         simpa only [Memory.natBytes_length] using readOk⟩)
-  rw [← hCode, ← hOp, ← hLoadEq, ht', req.inv.scopeWidth]
+  rw [← hCode, ← hOp, ← hLoadEq, req.inv.scopeWidth]
   exact hExec
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code

@@ -7,19 +7,26 @@ import Millipede.Core.Sem
 /-!
 # Simulation of wide 64-bit binary operations on 32-bit targets
 
-Simulation proofs for shifts, division, modulo, and top-level dispatch of `binWideCode`.
+Simulation proofs for shifts, division, modulo, and top-level dispatch of `binWideCode`:
+- `binWide_shl_reaches`: 64-bit left shift (`shl`)
+- `binWide_shr_reaches`: 64-bit logical and arithmetic right shift (`shr`)
+- `binWide_udiv_reaches`: unsigned 64-bit division and modulo
+- `binWide_sdiv_reaches`: signed 64-bit division and modulo
+- `binWideCode_reaches`: top-level dispatch for all non-comparison 64-bit binary operators
 -/
 
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+/-- The MSB of the high 32-bit limb equals the MSB of the full 64-bit value. -/
 private theorem msb_div_pow32 (a : Nat) :
     (BitVec.ofNat 32 (a / 2 ^ 32)).msb = (BitVec.ofNat 64 a).msb := by
   simp only [BitVec.msb, BitVec.getMsbD, BitVec.getLsbD_ofNat, Nat.testBit_div_two_pow]
   rw [show 32 - 1 - 0 = 31 by decide, show 64 - 1 - 0 = 63 by decide, show 32 + 31 = 63 by decide]
   rfl
 
+/-- Two 32-bit words whose low 32 bits agree are equal. -/
 private theorem bv32_eq_of_testBit {x y : Nat} (hx : x < 2 ^ 32) (hy : y < 2 ^ 32)
     (h : ∀ k < 32, x.testBit k = y.testBit k) : BitVec.ofNat 32 x = BitVec.ofNat 32 y := by
   apply BitVec.eq_of_toNat_eq
@@ -32,25 +39,30 @@ private theorem bv32_eq_of_testBit {x y : Nat} (hx : x < 2 ^ 32) (hy : y < 2 ^ 3
     rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hx hpow),
       Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hy hpow)]
 
+/-- Writing a slot at or above an operand's slot bound preserves its evaluation. -/
 private theorem eval_set_ge {f : Flat.Frame 32} {op : Flat.Operand} {n s : Nat} {v : Word 32}
     (hbel : ∀ k ∈ operandSlots op, k < n) (hge : n ≤ s) : op.eval (f.set s v) = op.eval f :=
   operand_eval_congr op fun k hk => by
     have := hbel k hk
     simp [Frame.set_slots, show k ≠ s by omega]
 
+/-- Writing a slot not mentioned by an operand preserves its evaluation. -/
 private theorem eval_set_not_mem {f : Flat.Frame 32} {op : Flat.Operand} {s : Nat} {v : Word 32}
     (hnot : s ∉ operandSlots op) : op.eval (f.set s v) = op.eval f :=
   operand_eval_congr op fun k hk => by simp [Frame.set_slots, ne_of_not_mem hnot hk]
 
+/-- Distinct slot indices do not collide in `operandSlots`. -/
 private theorem slot_not_mem_ne {a b : Nat} (h : a ≠ b) : a ∉ operandSlots (.slot b) := by
   simp [operandSlots, h]
 
+/-- The unsigned magnitude of a signed 64-bit value fits in 64 bits. -/
 private theorem sdiv_abs_lt {x : Nat} (hx : x < 2 ^ 64) :
     (if x < 2 ^ 63 then x else (2 ^ 64 - x) % 2 ^ 64) < 2 ^ 64 := by
   split
   · omega
   · exact Nat.mod_lt _ (by decide)
 
+/-- The unsigned magnitude of a nonzero signed 64-bit value is positive. -/
 private theorem sdiv_abs_pos {x : Nat} (hx : x < 2 ^ 64) (hne : x ≠ 0) :
     0 < (if x < 2 ^ 63 then x else (2 ^ 64 - x) % 2 ^ 64) := by
   split
@@ -58,7 +70,7 @@ private theorem sdiv_abs_pos {x : Nat} (hx : x < 2 ^ 64) (hne : x ≠ 0) :
   · rw [Nat.mod_eq_of_lt (by omega : 2 ^ 64 - x < 2 ^ 64)]
     omega
 
-/-- Preconditions for the zero-shift branch of `binWideCode`. -/
+/-- Preconditions for the zero-shift branch of `binWideCode`. This is proof-only evidence. -/
 private structure ShiftZeroReq (c : WideBinCtx) (elseBranch : Flat.Stmt) : Prop where
   /-- lowered shift code has the zero-check `ite` shape -/
   codeEq :
@@ -82,6 +94,7 @@ private structure ShiftZeroReq (c : WideBinCtx) (elseBranch : Flat.Stmt) : Prop 
   /-- expected result equals `lhsVal` -/
   valEq : valNumber c.resultVal = c.lhsVal
 
+/-- Simulates the zero-shift branch where `binWideCode` copies the input limbs unchanged. -/
 private theorem binWide_shift_zero {c : WideBinCtx} {elseBranch : Flat.Stmt}
     (req : ShiftZeroReq c elseBranch) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -115,7 +128,7 @@ private theorem binWide_shift_zero {c : WideBinCtx} {elseBranch : Flat.Stmt}
   have hahi2 :
     c.lhsHi.eval (s1.frame.set c.dstLo (c.lhsLo.eval s1.frame)) =
       BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    rw [eval_set_not_mem args.rloNot.2.1, eval_set_ge args.ahiBelow (Nat.le_refl _), args.hahi]
+    rw [eval_set_not_mem args.rloNot.ahi, eval_set_ge args.ahiBelow (Nat.le_refl _), args.hahi]
   exact
     WidePairPost.of_execPure (spec :=
       ⟨c.flatCtx, c.alloc, c.after, c.code, branch, c.dstLo, c.dstHi, c.startState, s1, fr,
@@ -127,7 +140,8 @@ private theorem binWide_shift_zero {c : WideBinCtx} {elseBranch : Flat.Stmt}
         simp [fr, Frame.set_slots, args.hrNe, halo1, req.valEq], by
         simp [fr, Frame.set_slots, hahi2, req.valEq]⟩
 
-/-- Output of the nonzero shift guard prefix computing `isZero` and `lt32`. -/
+/-- Output of the nonzero shift guard prefix computing `isZero` and `lt32`. This is proof-only
+evidence. -/
 private structure ShiftGuardOut (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop where
   /-- first comparison reaches `s1` -/
   reachIsZero : Reaches c.flatCtx (.bin c.alloc.nextSlot .eq c.rhsLo (.imm 0)) c.startState s1
@@ -154,6 +168,7 @@ private structure ShiftGuardOut (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop 
   /-- cost is preserved in `s2` -/
   cost2 : s2.cost = c.startState.cost
 
+/-- Simulates the two-comparison guard prefix for nonzero 64-bit shifts. -/
 private theorem binWide_shift_nonzero {c : WideBinCtx}
     (args :
       WideBinArgs c.alloc c.dstLo c.dstHi c.lhsLo c.lhsHi c.rhsLo c.rhsHi c.startState.frame
@@ -183,7 +198,7 @@ private theorem binWide_shift_nonzero {c : WideBinCtx}
     fun k hk => by simp [s2, s1, Frame.set_slots, show k ≠ lt32 by omega, show k ≠ isZero by omega]
   have hblo1 : c.rhsLo.eval s1.frame = BitVec.ofNat 32 c.rhsVal := by
     rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.rhsLo, c.startState.frame, s1.frame⟩)
-        args.bloBelow ⟨args.rloNot.2.2.1, args.rhiNot.2.2.1⟩ (fun k hk _ _ => hs1Pres k hk),
+        args.bloBelow ⟨args.rloNot.blo, args.rhiNot.blo⟩ (fun k hk _ _ => hs1Pres k hk),
       hbloB]
   have hlt32 : s2.frame.slots lt32 = if c.rhsVal < 32 then 1#32 else 0#32 := by
     simp only [s2, Frame.set_slots, ↓reduceIte, hblo1, Flat.BinOp.eval, BitVec.toNat_ofNat,
@@ -193,16 +208,16 @@ private theorem binWide_shift_nonzero {c : WideBinCtx}
     ⟨s1, s2, Reaches.bin c.startState isZero .eq c.rhsLo (.imm 0), his0,
       Reaches.bin s1 lt32 .ult c.rhsLo (.imm 32), hlt32, ?_, ?_, ?_, hs2Pres, rfl, rfl, rfl, rfl⟩
   · rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.lhsLo, c.startState.frame, s2.frame⟩)
-        args.aloBelow ⟨args.rloNot.1, args.rhiNot.1⟩ (fun k hk _ _ => hs2Pres k hk),
+        args.aloBelow ⟨args.rloNot.alo, args.rhiNot.alo⟩ (fun k hk _ _ => hs2Pres k hk),
       args.halo]
   · rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.lhsHi, c.startState.frame, s2.frame⟩)
-        args.ahiBelow ⟨args.rloNot.2.1, args.rhiNot.2.1⟩ (fun k hk _ _ => hs2Pres k hk),
+        args.ahiBelow ⟨args.rloNot.ahi, args.rhiNot.ahi⟩ (fun k hk _ _ => hs2Pres k hk),
       args.hahi]
   · rw [binWide_hop_eval (hop := ⟨c.alloc, c.dstLo, c.dstHi, c.rhsLo, c.startState.frame, s2.frame⟩)
-        args.bloBelow ⟨args.rloNot.2.2.1, args.rhiNot.2.2.1⟩ (fun k hk _ _ => hs2Pres k hk),
+        args.bloBelow ⟨args.rloNot.blo, args.rhiNot.blo⟩ (fun k hk _ _ => hs2Pres k hk),
       hbloB]
 
-/-- Context for assembling the nested `ite` reachability of a nonzero shift branch. -/
+/-- Context for assembling the nested `ite` reachability of a nonzero shift branch. This is data. -/
 private structure ShiftIteCtx where
   /-- wide binary context -/
   base : WideBinCtx
@@ -219,6 +234,7 @@ private structure ShiftIteCtx where
   /-- final state -/
   endState : Flat.State 32
 
+/-- Composes the shift guard prefix with the `rhsVal < 32` branch. -/
 private theorem binWide_shift_ite_true {ctx : ShiftIteCtx}
     (guard : ShiftGuardOut ctx.base ctx.s1 ctx.s2) (hlt : ctx.base.rhsVal < 32)
     (hb : Reaches ctx.base.flatCtx ctx.ltBranch ctx.s2 ctx.endState) :
@@ -247,6 +263,7 @@ private theorem binWide_shift_ite_true {ctx : ShiftIteCtx}
               decide)
             hb)))
 
+/-- Composes the shift guard prefix with the `32 ≤ rhsVal` branch. -/
 private theorem binWide_shift_ite_false {ctx : ShiftIteCtx}
     (guard : ShiftGuardOut ctx.base ctx.s1 ctx.s2) (hge : ¬(ctx.base.rhsVal < 32))
     (hb : Reaches ctx.base.flatCtx ctx.geBranch ctx.s2 ctx.endState) :
@@ -315,6 +332,7 @@ private def shrCodeOf (c : WideBinCtx) : Flat.Stmt :=
                   if c.scalarTy.signed then .bin c.dstHi .sar c.lhsHi (.imm 31)
                   else .mov c.dstHi (.imm 0)])])]
 
+/-- Bit-level identity for the high 32-bit limb of a 64-bit left shift by `1..31`. -/
 private theorem shl_lt32_hi_bits {a b : Nat} (hbPos : 0 < b) (hb32 : b < 32) :
     BitVec.ofNat 32 ((((a / 2 ^ 32) <<< b) % 2 ^ 32) ||| ((a % 2 ^ 32) >>> (32 - b))) =
       BitVec.ofNat 32 (((a <<< b) % 2 ^ 64) / 2 ^ 32) := by
@@ -340,7 +358,7 @@ private theorem shl_lt32_hi_bits {a b : Nat} (hbPos : 0 < b) (hb32 : b < 32) :
       hle, hlt64]
     rw [show 32 - b + k = k + 32 - b by omega]
 
-/-- Shared preconditions for the nonzero shift-left branches. -/
+/-- Shared preconditions for the nonzero shift-left branches. This is proof-only evidence. -/
 private structure ShlBranchReq (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop where
   /-- lowered statement matches `shlCodeOf c` -/
   codeEq : shlCodeOf c = c.code
@@ -359,6 +377,7 @@ private structure ShlBranchReq (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop w
   /-- expected result value -/
   valEq : valNumber c.resultVal = (c.lhsVal <<< c.rhsVal) % 2 ^ 64
 
+/-- Bit-level identity for the low 32-bit limb of a 64-bit left shift by `0..31`. -/
 private theorem shl_lt32_lo_bits {a b : Nat} (hb32 : b < 32) :
     Flat.BinOp.shl.eval (BitVec.ofNat 32 (a % 2 ^ 32)) (BitVec.ofNat 32 b) =
       BitVec.ofNat 32 ((a <<< b) % 2 ^ 64 % 2 ^ 32) := by
@@ -376,6 +395,7 @@ private theorem shl_lt32_lo_bits {a b : Nat} (hb32 : b < 32) :
     · simp only [hkb, decide_false, Bool.false_and]
   · simp only [Nat.testBit_mod_two_pow, hk, decide_false, Bool.false_and]
 
+/-- The low 32-bit limb of a 64-bit left shift by `32` or more is zero. -/
 private theorem shl_ge32_lo_bits {a b : Nat} (hbGe32 : 32 ≤ b) :
     (0#32 : BitVec 32) = BitVec.ofNat 32 ((a <<< b) % 2 ^ 64 % 2 ^ 32) := by
   apply BitVec.eq_of_toNat_eq
@@ -387,6 +407,7 @@ private theorem shl_ge32_lo_bits {a b : Nat} (hbGe32 : 32 ≤ b) :
       show ¬(b ≤ k) by omega, decide_false, Bool.false_and, Bool.and_false]
   · simp only [Nat.testBit_mod_two_pow, hk, decide_false, Bool.false_and, Nat.zero_testBit]
 
+/-- Bit-level identity for the high 32-bit limb of a 64-bit left shift by `32..63`. -/
 private theorem shl_ge32_hi_bits {a b : Nat} (hbGe32 : 32 ≤ b) (hbLt64 : b < 64) :
     BitVec.ofNat 32 (((a % 2 ^ 32) <<< (b - 32)) % 2 ^ 32) =
       BitVec.ofNat 32 ((a <<< b) % 2 ^ 64 / 2 ^ 32) := by
@@ -403,6 +424,7 @@ private theorem shl_ge32_hi_bits {a b : Nat} (hbGe32 : 32 ≤ b) (hbLt64 : b < 6
   · simp only [hkb, decide_false, Bool.false_and, show ¬(b ≤ k + 32) by omega, hlt64,
       Bool.and_false]
 
+/-- Evaluates `32#32 - b#32` to `(32 - b)#32` when `b < 32`. -/
 private theorem bv32_sub_32_eq {b : Nat} (hb : b < 32) :
     Flat.BinOp.sub.eval 32#32 (BitVec.ofNat 32 b) = BitVec.ofNat 32 (32 - b) := by
   apply BitVec.eq_of_toNat_eq
@@ -411,6 +433,7 @@ private theorem bv32_sub_32_eq {b : Nat} (hb : b < 32) :
   rw [Nat.mod_eq_of_lt (by omega : 32 - b < 2 ^ 32)]
   omega
 
+/-- Evaluates `b#32 - 32#32` to `(b - 32)#32` when `32 ≤ b < 64`. -/
 private theorem bv32_sub_of_ge32 {b : Nat} (hbGe32 : 32 ≤ b) (hbLt64 : b < 64) :
     Flat.BinOp.sub.eval (BitVec.ofNat 32 b) 32#32 = BitVec.ofNat 32 (b - 32) := by
   apply BitVec.eq_of_toNat_eq
@@ -419,6 +442,7 @@ private theorem bv32_sub_of_ge32 {b : Nat} (hbGe32 : 32 ≤ b) (hbLt64 : b < 64)
   rw [Nat.mod_eq_of_lt (by omega : b - 32 < 2 ^ 32)]
   omega
 
+/-- Combining shifted high and carry-in low limbs matches the high limb of `a << b` for `0 < b < 32`. -/
 private theorem shl_lt32_combine {a b : Nat} (ha : a < 2 ^ 64) (hbPos : 0 < b) (hb32 : b < 32) :
     Flat.BinOp.bor.eval (Flat.BinOp.shl.eval (BitVec.ofNat 32 (a / 2 ^ 32)) (BitVec.ofNat 32 b))
         (Flat.BinOp.shr.eval (BitVec.ofNat 32 (a % 2 ^ 32)) (BitVec.ofNat 32 (32 - b))) =
@@ -444,6 +468,7 @@ private theorem shl_lt32_combine {a b : Nat} (ha : a < 2 ^ 64) (hbPos : 0 < b) (
     Nat.mod_eq_of_lt (mod_pow32_lt _), Nat.mod_eq_of_lt hsrLt,
     Nat.mod_eq_of_lt (Nat.or_lt_two_pow (mod_pow32_lt _) hsrLt)]
 
+/-- Simulates the `0 < b < 32` branch of 64-bit left shift. -/
 private theorem binWide_shl_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShlBranchReq c s1 s2) (hbPos : 0 < c.rhsVal) (hb32 : c.rhsVal < 32) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -473,10 +498,10 @@ private theorem binWide_shl_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
   have hblo4 : c.rhsLo.eval f4 = BitVec.ofNat 32 c.rhsVal := by
     rw [eval_set_ge args.bloBelow (by omega), eval_set_ge args.bloBelow (by omega), guard.rhsLo2]
   have halo6 : c.lhsLo.eval f6 = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) := by
-    rw [eval_set_not_mem args.rhiNot.1, eval_set_not_mem args.rhiNot.1,
+    rw [eval_set_not_mem args.rhiNot.alo, eval_set_not_mem args.rhiNot.alo,
       eval_set_ge args.aloBelow (by omega), halo3]
   have hblo6 : c.rhsLo.eval f6 = BitVec.ofNat 32 c.rhsVal := by
-    rw [eval_set_not_mem args.rhiNot.2.2.1, eval_set_not_mem args.rhiNot.2.2.1, hblo4]
+    rw [eval_set_not_mem args.rhiNot.blo, eval_set_not_mem args.rhiNot.blo, hblo4]
   have hReach : Reaches c.flatCtx c.code c.startState { s2 with frame := f7 } := by
     rw [← req.codeEq]
     exact
@@ -500,6 +525,7 @@ private theorem binWide_shl_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
     simp only [f4, Frame.set_slots, ↓reduceIte, halo3, hinvVal, req.valEq]
     exact shl_lt32_combine args.ha hbPos hb32
 
+/-- Simulates the `32 ≤ b < 64` branch of 64-bit left shift. -/
 private theorem binWide_shl_ge32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShlBranchReq c s1 s2) (hbGe32 : 32 ≤ c.rhsVal) (hbLt64 : c.rhsVal < 64) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -553,6 +579,7 @@ private theorem binWide_shl_ge32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
     simp only [f5, Frame.set_slots, ite_eq_right args.hrNe.symm, hf4Rhi, req.valEq]
     exact shl_ge32_hi_bits hbGe32 hbLt64
 
+/-- Simulation proof for 64-bit `shl` lowered by `binWideCode`. -/
 private theorem binWide_shl_reaches {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shl) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have args := req.args
@@ -594,7 +621,7 @@ private theorem binWide_shl_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
     · exact binWide_shl_lt32_reaches hShlReq (by omega) hb32
     · exact binWide_shl_ge32_reaches hShlReq (by omega) hbLt64
 
-/-- Shared preconditions for the nonzero shift-right branches. -/
+/-- Shared preconditions for the nonzero shift-right branches. This is proof-only evidence. -/
 private structure ShrBranchReq (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop where
   /-- scalar type is 64-bit -/
   tyWide : c.scalarTy = .u64 ∨ c.scalarTy = .i64
@@ -619,6 +646,7 @@ private structure ShrBranchReq (c : WideBinCtx) (s1 s2 : Flat.State 32) : Prop w
     c.scalarTy = .i64 →
       valNumber c.resultVal = (BitVec.sshiftRight (BitVec.ofNat 64 c.lhsVal) c.rhsVal).toNat
 
+/-- Bit-level identity for the low 32-bit limb of a 64-bit right shift by `1..31`. -/
 private theorem shr_lt32_lo_bits {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hb32 : c.rhsVal < 32) :
     BitVec.ofNat 32
@@ -651,6 +679,7 @@ private theorem shr_lt32_lo_bits {c : WideBinCtx} {s1 s2 : Flat.State 32}
       decide_eq_true (show 32 - c.rhsVal ≤ k by omega), Bool.true_and]
     rw [show k - (32 - c.rhsVal) + 32 = k + c.rhsVal by omega]
 
+/-- Bit-level identity for the high 32-bit limb of a 64-bit right shift by `1..31`. -/
 private theorem shr_lt32_hi_bits {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hb32 : c.rhsVal < 32) :
     (if c.scalarTy.signed then Flat.BinOp.sar else Flat.BinOp.shr).eval
@@ -693,6 +722,7 @@ private theorem shr_lt32_hi_bits {c : WideBinCtx} {s1 s2 : Flat.State 32}
       rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (BitVec.isLt _) hpow),
         Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (div_pow32_lt (BitVec.isLt _)) hpow)]
 
+/-- Combining shifted low and carry-in high limbs matches the low limb of `a >> b` for `0 < b < 32`. -/
 private theorem shr_lt32_combine {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hbPos : 0 < c.rhsVal) (hb32 : c.rhsVal < 32) :
     Flat.BinOp.bor.eval
@@ -722,6 +752,7 @@ private theorem shr_lt32_combine {c : WideBinCtx} {s1 s2 : Flat.State 32}
   simp only [Flat.BinOp.eval, BitVec.toNat_or, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hsrLt,
     Nat.mod_eq_of_lt (mod_pow32_lt _), Nat.mod_eq_of_lt hltOr]
 
+/-- Simulates the `0 < b < 32` branch of 64-bit right shift. -/
 private theorem binWide_shr_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hbPos : 0 < c.rhsVal) (hb32 : c.rhsVal < 32) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -752,10 +783,10 @@ private theorem binWide_shr_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
   have hblo4 : c.rhsLo.eval f4 = BitVec.ofNat 32 c.rhsVal := by
     rw [eval_set_ge args.bloBelow (by omega), eval_set_ge args.bloBelow (by omega), guard.rhsLo2]
   have hahi6 : c.lhsHi.eval f6 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    rw [eval_set_not_mem args.rloNot.2.1, eval_set_not_mem args.rloNot.2.1,
+    rw [eval_set_not_mem args.rloNot.ahi, eval_set_not_mem args.rloNot.ahi,
       eval_set_ge args.ahiBelow (by omega), hahi3]
   have hblo6 : c.rhsLo.eval f6 = BitVec.ofNat 32 c.rhsVal := by
-    rw [eval_set_not_mem args.rloNot.2.2.1, eval_set_not_mem args.rloNot.2.2.1, hblo4]
+    rw [eval_set_not_mem args.rloNot.blo, eval_set_not_mem args.rloNot.blo, hblo4]
   have hReach : Reaches c.flatCtx c.code c.startState { s2 with frame := f7 } := by
     rw [← req.codeEq]
     exact
@@ -779,6 +810,7 @@ private theorem binWide_shr_lt32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
   · simp only [f7, Frame.set_slots, ↓reduceIte, hahi6, hblo6]
     exact shr_lt32_hi_bits req hb32
 
+/-- Bit-level identity for the low and high limbs of arithmetic 64-bit right shift by `32..63`. -/
 private theorem shr_ge32_i64_bits {a b : Nat} (hbGe32 : 32 ≤ b) :
     BitVec.ofNat 32 (BitVec.sshiftRight (BitVec.ofNat 32 (a / 2 ^ 32)) (b - 32)).toNat =
         BitVec.ofNat 32 ((BitVec.sshiftRight (BitVec.ofNat 64 a) b).toNat % 2 ^ 32) ∧
@@ -831,6 +863,7 @@ private theorem shr_ge32_i64_bits {a b : Nat} (hbGe32 : 32 ≤ b) :
       rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (BitVec.isLt _) hpow),
         Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hltV hpow)]
 
+/-- Expands `shrCodeOf` for unsigned `u64` right shifts. -/
 private theorem shrCodeOf_u64 {c : WideBinCtx} (hTy : c.scalarTy = .u64) :
     shrCodeOf c =
       seqs
@@ -851,6 +884,7 @@ private theorem shrCodeOf_u64 {c : WideBinCtx} (hTy : c.scalarTy = .u64) :
                       .mov c.dstHi (.imm 0)])])] := by
   simp [shrCodeOf, hTy, Scalar.signed]
 
+/-- Expands `shrCodeOf` for signed `i64` right shifts. -/
 private theorem shrCodeOf_i64 {c : WideBinCtx} (hTy : c.scalarTy = .i64) :
     shrCodeOf c =
       seqs
@@ -871,6 +905,7 @@ private theorem shrCodeOf_i64 {c : WideBinCtx} (hTy : c.scalarTy = .i64) :
                       .bin c.dstHi .sar c.lhsHi (.imm 31)])])] := by
   simp [shrCodeOf, hTy, Scalar.signed]
 
+/-- Evaluates the low 32-bit limb of logical 64-bit right shift by `32..63`. -/
 private theorem shr_ge32_u64_lo {a b : Nat} (ha : a < 2 ^ 64) (hbGe32 : 32 ≤ b) (hbLt64 : b < 64) :
     Flat.BinOp.shr.eval (BitVec.ofNat 32 (a / 2 ^ 32)) (BitVec.ofNat 32 (b - 32)) =
       BitVec.ofNat 32 ((a >>> b) % 2 ^ 32) := by
@@ -889,6 +924,7 @@ private theorem shr_ge32_u64_lo {a b : Nat} (ha : a < 2 ^ 64) (hbGe32 : 32 ≤ b
     Nat.testBit_div_two_pow]
   rw [show b - 32 + k + 32 = k + b by omega, Nat.add_comm b k]
 
+/-- Simulates the `32 ≤ b < 64` branch of unsigned 64-bit right shift. -/
 private theorem binWide_shr_ge32_u64 {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hTy : c.scalarTy = .u64) (hbGe32 : 32 ≤ c.rhsVal)
     (hbLt64 : c.rhsVal < 64) :
@@ -947,6 +983,7 @@ private theorem binWide_shr_ge32_u64 {c : WideBinCtx} {s1 s2 : Flat.State 32}
                   exact Nat.pow_le_pow_right (by decide) (by omega))))
     simp only [show (0#32 : BitVec 32).toNat = 0 by decide, hdivLt]
 
+/-- Simulates the `32 ≤ b < 64` branch of signed 64-bit right shift. -/
 private theorem binWide_shr_ge32_i64 {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hTy : c.scalarTy = .i64) (hbGe32 : 32 ≤ c.rhsVal)
     (hbLt64 : c.rhsVal < 64) :
@@ -969,7 +1006,7 @@ private theorem binWide_shr_ge32_i64 {c : WideBinCtx} {s1 s2 : Flat.State 32}
   have hahi3 : c.lhsHi.eval f3 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
     rw [eval_set_ge args.ahiBelow (by omega), guard.lhsHi2]
   have hahi4 : c.lhsHi.eval f4 = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    rw [eval_set_not_mem args.rloNot.2.1, hahi3]
+    rw [eval_set_not_mem args.rloNot.ahi, hahi3]
   have hsubVal : f3.slots sub32 = BitVec.ofNat 32 (c.rhsVal - 32) := by
     simp only [f3, Frame.set_slots, ↓reduceIte, guard.rhsLo2]
     exact bv32_sub_of_ge32 hbGe32 hbLt64
@@ -1004,6 +1041,7 @@ private theorem binWide_shr_ge32_i64 {c : WideBinCtx} {s1 s2 : Flat.State 32}
   · simp only [f5, Frame.set_slots, ↓reduceIte, hahi4, req.valI64 hTy]
     exact (shr_ge32_i64_bits hbGe32).2
 
+/-- Dispatches the `32 ≤ b < 64` branch of 64-bit right shift by signedness. -/
 private theorem binWide_shr_ge32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32}
     (req : ShrBranchReq c s1 s2) (hbGe32 : 32 ≤ c.rhsVal) (hbLt64 : c.rhsVal < 64) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -1011,6 +1049,7 @@ private theorem binWide_shr_ge32_reaches {c : WideBinCtx} {s1 s2 : Flat.State 32
   · exact binWide_shr_ge32_u64 req hTy hbGe32 hbLt64
   · exact binWide_shr_ge32_i64 req hTy hbGe32 hbLt64
 
+/-- Simulation proof for 64-bit `shr` lowered by `binWideCode`. -/
 private theorem binWide_shr_reaches {c : WideBinCtx} (req : WideBinReq c) (hop : c.op = .shr) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
   have args := req.args
@@ -1074,6 +1113,7 @@ private theorem binWide_shr_reaches {c : WideBinCtx} (req : WideBinReq c) (hop :
     · exact binWide_shr_lt32_reaches hShrReq (by omega) hb32
     · exact binWide_shr_ge32_reaches hShrReq (by omega) hbLt64
 
+/-- Expands `binWideCode` for signed 64-bit division and modulo. -/
 private theorem binWideCode_divMod_i64 {op : Core.BinOp} (hop : op = .div ∨ op = .mod)
     (c : WideBinCtx) :
     binWideCode op .i64 c.dstLo c.dstHi c.lhsLo c.lhsHi c.rhsLo c.rhsHi c.alloc =
@@ -1118,9 +1158,11 @@ private theorem binWideCode_divMod_i64 {op : Core.BinOp} (hop : op = .div ∨ op
                 alloc4)) := by
   rcases hop with rfl | rfl <;> rfl
 
+/-- A slot at or above an operand's slot bound is absent from `operandSlots`. -/
 private theorem udiv_not_mem {a b : Nat} {op : Flat.Operand} (hBelow : ∀ m ∈ operandSlots op, m < a)
     (hGe : a ≤ b) : b ∉ operandSlots op := fun hm => absurd (hBelow b hm) (Nat.not_lt.mpr hGe)
 
+/-- Builds `Udiv64Req` for unsigned 64-bit division or modulo. -/
 private theorem udiv_mk_req {c : WideBinCtx} {alloc1 : Alloc} {divCode : Flat.Stmt}
     (args :
       WideBinArgs c.alloc c.dstLo c.dstHi c.lhsLo c.lhsHi c.rhsLo c.rhsHi c.startState.frame
@@ -1160,6 +1202,7 @@ private theorem udiv_mk_req {c : WideBinCtx} {alloc1 : Alloc} {divCode : Flat.St
     dsimp only
     omega
 
+/-- Unpacks the lowered monadic computation of unsigned 64-bit division or modulo. -/
 private theorem udiv_lower_ok {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .u64) :
     (do
@@ -1201,6 +1244,7 @@ private structure UdivOutReq (c : WideBinCtx) (alloc1 : Alloc) (divCode : Flat.S
         c.alloc.nextSlot + 3, c.startState, c.lhsVal, c.rhsVal⟩
       stDiv
 
+/-- Extracts the quotient or remainder limbs from `Udiv64Out` for unsigned `div` or `mod`. -/
 private theorem udiv_out_vals {c : WideBinCtx} {alloc1 : Alloc} {divCode : Flat.Stmt}
     {stDiv : Flat.State 32} (u : UdivOutReq c alloc1 divCode stDiv) :
     let outLo := if c.op == Core.BinOp.div then c.alloc.nextSlot else c.alloc.nextSlot + 2
@@ -1235,6 +1279,7 @@ private theorem udiv_out_vals {c : WideBinCtx} {alloc1 : Alloc} {divCode : Flat.
       Bool.false_eq_true, ↓reduceIte]
     omega
 
+/-- Simulation proof for unsigned 64-bit `div` and `mod` lowered by `binWideCode`. -/
 private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .u64) (hbNe0 : c.rhsVal ≠ 0) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -1258,7 +1303,7 @@ private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
     obtain ⟨stDiv, hDiv⟩ := udiv64Code_reaches (udiv_mk_req args hbNe0 hdiv)
     let outLo := if c.op == Core.BinOp.div then qlo else remLo
     let outHi := if c.op == Core.BinOp.div then qhi else remHi
-    have hout := udiv_out_vals ⟨req, hop, hty, hbNe0, hDiv⟩
+    obtain ⟨hOutLo, hOutHi, hOutHiNe⟩ := udiv_out_vals ⟨req, hop, hty, hbNe0, hDiv⟩
     let s1 := { stDiv with frame := stDiv.frame.set c.dstLo (stDiv.frame.slots outLo) }
     let s2 := { s1 with frame := s1.frame.set c.dstHi (s1.frame.slots outHi) }
     have hreach : Reaches c.flatCtx c.code c.startState s2 := by
@@ -1289,11 +1334,11 @@ private theorem binWide_udiv_reaches {c : WideBinCtx} (req : WideBinReq c)
       dsimp only
       omega
     · dsimp only [s2, s1]
-      rw [Frame.set_slots, ite_eq_right args.hrNe, Frame.set_slots, ite_eq_left rfl, hout.1]
+      rw [Frame.set_slots, ite_eq_right args.hrNe, Frame.set_slots, ite_eq_left rfl, hOutLo]
     · dsimp only [s2, s1]
-      rw [Frame.set_slots, ite_eq_left rfl, Frame.set_slots, ite_eq_right hout.2.2, hout.2.1]
+      rw [Frame.set_slots, ite_eq_left rfl, Frame.set_slots, ite_eq_right hOutHiNe, hOutHi]
 
-/-- Parameters for conditional two's-complement negation of a signed 64-bit operand. -/
+/-- Parameters for conditional two's-complement negation of a signed 64-bit operand. This is data. -/
 private structure SdivAbsSpec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -1318,7 +1363,7 @@ private structure SdivAbsSpec where
   /-- unsigned 64-bit input value -/
   inputVal : Nat
 
-/-- Input hypotheses for `binWide_sdiv_abs_reaches`. -/
+/-- Input hypotheses for `binWide_sdiv_abs_reaches`. This is proof-only evidence. -/
 private structure SdivAbsReq (spec : SdivAbsSpec) : Prop where
   /-- `neg64Code` lowered to `negCode` -/
   lowered :
@@ -1348,45 +1393,14 @@ private structure SdivAbsReq (spec : SdivAbsSpec) : Prop where
   signVal :
     spec.startState.frame.slots spec.signSlot = if spec.inputVal < 2 ^ 63 then 0#32 else 1#32
 
-/-- Postcondition for `binWide_sdiv_abs_reaches`. -/
-private structure SdivAbsOut (spec : SdivAbsSpec) (endState : Flat.State 32) : Prop where
-  /-- conditional negation reaches `endState` -/
-  reach :
-    Reaches spec.flatCtx
-      (.ite (.slot spec.signSlot) spec.negCode
-        (seqs [.mov spec.absLo spec.srcLo, .mov spec.absHi spec.srcHi]))
-      spec.startState endState
-  /-- pre-existing non-destination slots are preserved -/
-  preserved :
-    ∀ k < spec.alloc0.nextSlot,
-      k ≠ spec.absLo → k ≠ spec.absHi → endState.frame.slots k = spec.startState.frame.slots k
-  /-- `dataAddr` is preserved -/
-  dataAddr : endState.frame.dataAddr = spec.startState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : endState.mem = spec.startState.mem
-  /-- external world is preserved -/
-  world : endState.world = spec.startState.world
-  /-- cost is preserved -/
-  cost : endState.cost = spec.startState.cost
-  /-- low magnitude slot holds `|inputVal| % 2 ^ 32` -/
-  absLoVal :
-    endState.frame.slots spec.absLo =
-      BitVec.ofNat 32
-        ((if spec.inputVal < 2 ^ 63 then spec.inputVal else (2 ^ 64 - spec.inputVal) % 2 ^ 64) %
-          2 ^ 32)
-  /-- high magnitude slot holds `|inputVal| / 2 ^ 32` -/
-  absHiVal :
-    endState.frame.slots spec.absHi =
-      BitVec.ofNat 32
-        ((if spec.inputVal < 2 ^ 63 then spec.inputVal else (2 ^ 64 - spec.inputVal) % 2 ^ 64) /
-          2 ^ 32)
-  /-- slot counter does not decrease -/
-  nextLe : spec.alloc0.nextSlot ≤ spec.alloc1.nextSlot
-  /-- work bound is unchanged -/
-  workEq : spec.alloc1.work = spec.alloc0.work
-
+/-- Simulates conditional two's-complement negation of a signed 64-bit operand. -/
 private theorem binWide_sdiv_abs_reaches {spec : SdivAbsSpec} (req : SdivAbsReq spec) :
-    ∃ endState, SdivAbsOut spec endState := by
+    ∃ endState,
+      WideAllocOpOut spec.flatCtx spec.alloc0 spec.alloc1 spec.alloc0.nextSlot
+        (.ite (.slot spec.signSlot) spec.negCode
+          (seqs [.mov spec.absLo spec.srcLo, .mov spec.absHi spec.srcHi]))
+        spec.absLo spec.absHi spec.startState endState
+        (if spec.inputVal < 2 ^ 63 then spec.inputVal else (2 ^ 64 - spec.inputVal) % 2 ^ 64) := by
   obtain ⟨sNeg, hNeg⟩ :=
     neg64Code_reaches (spec :=
       ⟨spec.flatCtx, spec.alloc0, spec.alloc1, spec.negCode, spec.srcLo, spec.srcHi, spec.absLo,
@@ -1406,29 +1420,30 @@ private theorem binWide_sdiv_abs_reaches {spec : SdivAbsSpec} (req : SdivAbsReq 
         req.srcHiVal]
     let s' := { saSt with frame := saSt.frame.set spec.absHi (spec.srcHi.eval saSt.frame) }
     refine
-      ⟨s',
-        Reaches.ite_false
-          (by
-            change spec.startState.frame.slots spec.signSlot = 0
-            rw [hsa0]
-            rfl)
-          (Reaches.seqs_cons (ss := [_]) (Reaches.mov spec.startState spec.absLo spec.srcLo)
-            (Reaches.mov saSt spec.absHi spec.srcHi)),
-        fun k _ h1 h2 => by simp [s', saSt, Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl, by
-        simp [s', saSt, Frame.set_slots, req.absNe, req.srcLoVal, ha63], by
-        simp [s', Frame.set_slots, hahiSa, ha63], hNeg.nextLe, hNeg.workEq⟩
+      ⟨s', hNeg.nextLe, hNeg.workEq,
+        ⟨Reaches.ite_false
+            (by
+              change spec.startState.frame.slots spec.signSlot = 0
+              rw [hsa0]
+              rfl)
+            (Reaches.seqs_cons (ss := [_]) (Reaches.mov spec.startState spec.absLo spec.srcLo)
+              (Reaches.mov saSt spec.absHi spec.srcHi)),
+          fun k _ h1 h2 => by simp [s', saSt, Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl, by
+          simp [s', saSt, Frame.set_slots, req.absNe, req.srcLoVal, ha63], by
+          simp [s', Frame.set_slots, hahiSa, ha63]⟩⟩
   · have hsa1 : spec.startState.frame.slots spec.signSlot = 1#32 := by simp [req.signVal, ha63]
     refine
-      ⟨sNeg,
-        Reaches.ite_true
-          (by
-            change spec.startState.frame.slots spec.signSlot ≠ 0
-            rw [hsa1]
-            decide)
-          hNeg.reach,
-        hNeg.preserved, hNeg.dataAddr, hNeg.mem, hNeg.world, hNeg.cost, by
-        simp [ha63, hNeg.dstLoVal], by simp [ha63, hNeg.dstHiVal], hNeg.nextLe, hNeg.workEq⟩
+      ⟨sNeg, hNeg.nextLe, hNeg.workEq,
+        ⟨Reaches.ite_true
+            (by
+              change spec.startState.frame.slots spec.signSlot ≠ 0
+              rw [hsa1]
+              decide)
+            hNeg.op.reach,
+          hNeg.op.preserved, hNeg.op.dataAddr, hNeg.op.mem, hNeg.op.world, hNeg.op.cost, by
+          simp [ha63, hNeg.op.dstLoVal], by simp [ha63, hNeg.op.dstHiVal]⟩⟩
 
+/-- Two's-complement negation of a 64-bit magnitude modulo `2 ^ 64`. -/
 private theorem neg_nat_emod_pow64 {mag : Nat} (hmag : mag < 2 ^ 64) :
     ((-((mag : Nat) : Int)) % (2 ^ 64 : Nat)).toNat = (2 ^ 64 - mag) % 2 ^ 64 := by
   by_cases hm0 : mag = 0
@@ -1441,7 +1456,7 @@ private theorem neg_nat_emod_pow64 {mag : Nat} (hmag : mag < 2 ^ 64) :
       Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hsubLt), Int.toNat_natCast,
       Nat.mod_eq_of_lt hsubLt]
 
-/-- Parameters for the conditional sign-restoration tail of signed division/modulo. -/
+/-- Parameters for the conditional sign-restoration tail of signed division/modulo. This is data. -/
 private structure SdivTailSpec where
   /-- Flat execution context -/
   flatCtx : Flat.Ctx 32
@@ -1472,7 +1487,7 @@ private structure SdivTailSpec where
   /-- expected Core result value -/
   resultVal : Val
 
-/-- Input hypotheses for `binWide_sdiv_neg_tail`. -/
+/-- Input hypotheses for `binWide_sdiv_neg_tail`. This is proof-only evidence. -/
 private structure SdivTailReq (spec : SdivTailSpec) : Prop where
   /-- `neg64Code` lowered to `spec.negOut` -/
   lowered :
@@ -1503,37 +1518,13 @@ private structure SdivTailReq (spec : SdivTailSpec) : Prop where
   /-- expected result value matches signed magnitude -/
   valEq : valNumber spec.resultVal = if spec.isNeg then (2 ^ 64 - spec.mag) % 2 ^ 64 else spec.mag
 
-/-- Postcondition for `binWide_sdiv_neg_tail`. -/
-private structure SdivTailOut (spec : SdivTailSpec) (endState : Flat.State 32) : Prop where
-  /-- slot counter does not decrease -/
-  nextLe : spec.allocBase.nextSlot ≤ spec.allocNext.nextSlot
-  /-- work bound is unchanged -/
-  workEq : spec.allocNext.work = spec.allocBase.work
-  /-- tail statement reaches `endState` -/
-  reach :
-    Reaches spec.flatCtx
-      (.ite (.slot spec.signSlot) spec.negOut
-        (seqs [.mov spec.dstLo (.slot spec.outLo), .mov spec.dstHi (.slot spec.outHi)]))
-      spec.midState endState
-  /-- pre-existing non-destination slots are preserved -/
-  preserved :
-    ∀ k < spec.alloc.nextSlot,
-      k ≠ spec.dstLo → k ≠ spec.dstHi → endState.frame.slots k = spec.midState.frame.slots k
-  /-- `dataAddr` is preserved -/
-  dataAddr : endState.frame.dataAddr = spec.midState.frame.dataAddr
-  /-- memory is preserved -/
-  mem : endState.mem = spec.midState.mem
-  /-- external world is preserved -/
-  world : endState.world = spec.midState.world
-  /-- cost is preserved -/
-  cost : endState.cost = spec.midState.cost
-  /-- low destination slot holds the low result limb -/
-  dstLoVal : endState.frame.slots spec.dstLo = BitVec.ofNat 32 (valNumber spec.resultVal % 2 ^ 32)
-  /-- high destination slot holds the high result limb -/
-  dstHiVal : endState.frame.slots spec.dstHi = BitVec.ofNat 32 (valNumber spec.resultVal / 2 ^ 32)
-
+/-- Simulates the conditional sign-restoration tail of signed 64-bit division and modulo. -/
 private theorem binWide_sdiv_neg_tail {spec : SdivTailSpec} (req : SdivTailReq spec) :
-    ∃ endState, SdivTailOut spec endState := by
+    ∃ endState,
+      WideAllocOpOut spec.flatCtx spec.allocBase spec.allocNext spec.alloc.nextSlot
+        (.ite (.slot spec.signSlot) spec.negOut
+          (seqs [.mov spec.dstLo (.slot spec.outLo), .mov spec.dstHi (.slot spec.outHi)]))
+        spec.dstLo spec.dstHi spec.midState endState (valNumber spec.resultVal) := by
   obtain ⟨sNeg, hNeg⟩ :=
     neg64Code_reaches (spec :=
       ⟨spec.flatCtx, spec.allocBase, spec.allocNext, spec.negOut, .slot spec.outLo,
@@ -1562,28 +1553,30 @@ private theorem binWide_sdiv_neg_tail {spec : SdivTailSpec} (req : SdivTailReq s
           rfl)
     refine
       ⟨{ spec.midState with frame := f2 }, hNeg.nextLe, hNeg.workEq,
-        Reaches.ite_false
-          (by
-            change spec.midState.frame.slots spec.signSlot = 0
-            rw [hs0]
-            rfl)
-          hreachPos,
-        fun k _ h1 h2 => by simp [f2, f1, Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl, by
-        simp [f2, f1, Frame.set_slots, req.dstNe, req.outLoVal, req.valEq, hNegFlag], by
-        simp [f2, f1, Frame.set_slots, req.outHiNeDstLo, req.outHiVal, req.valEq, hNegFlag]⟩
+        ⟨Reaches.ite_false
+            (by
+              change spec.midState.frame.slots spec.signSlot = 0
+              rw [hs0]
+              rfl)
+            hreachPos,
+          fun k _ h1 h2 => by simp [f2, f1, Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl, by
+          simp [f2, f1, Frame.set_slots, req.dstNe, req.outLoVal, req.valEq, hNegFlag], by
+          simp [f2, f1, Frame.set_slots, req.outHiNeDstLo, req.outHiVal, req.valEq, hNegFlag]⟩⟩
   · have hs1 : spec.midState.frame.slots spec.signSlot = 1#32 := by simp [req.signVal, hNegFlag]
     refine
       ⟨sNeg, hNeg.nextLe, hNeg.workEq,
-        Reaches.ite_true
-          (by
-            change spec.midState.frame.slots spec.signSlot ≠ 0
-            rw [hs1]
-            decide)
-          hNeg.reach,
-        fun k hk h1 h2 => hNeg.preserved k (Nat.lt_of_lt_of_le hk req.allocLe) h1 h2, hNeg.dataAddr,
-        hNeg.mem, hNeg.world, hNeg.cost, by simp [hNeg.dstLoVal, req.valEq, hNegFlag], by
-        simp [hNeg.dstHiVal, req.valEq, hNegFlag]⟩
+        ⟨Reaches.ite_true
+            (by
+              change spec.midState.frame.slots spec.signSlot ≠ 0
+              rw [hs1]
+              decide)
+            hNeg.op.reach,
+          fun k hk h1 h2 => hNeg.op.preserved k (Nat.lt_of_lt_of_le hk req.allocLe) h1 h2,
+          hNeg.op.dataAddr, hNeg.op.mem, hNeg.op.world, hNeg.op.cost, by
+          simp [hNeg.op.dstLoVal, req.valEq, hNegFlag], by
+          simp [hNeg.op.dstHiVal, req.valEq, hNegFlag]⟩⟩
 
+/-- Relates the signed `i64` interpretation to its sign and unsigned 64-bit magnitude. -/
 private theorem toInt_i64_abs_eq (a : Nat) (ha : a < 2 ^ 64) :
     Scalar.toInt .w32 .i64 a =
       if a < 2 ^ 63 then ((a : Nat) : Int) else -(((2 ^ 64 - a) % 2 ^ 64 : Nat) : Int) := by
@@ -1593,7 +1586,7 @@ private theorem toInt_i64_abs_eq (a : Nat) (ha : a < 2 ^ 64) :
   · rw [Nat.mod_eq_of_lt (by omega : 2 ^ 64 - a < 2 ^ 64)]
     omega
 
-/-- Intermediate state after computing signs, magnitudes, and unsigned 64-bit division. -/
+/-- Intermediate state after computing signs, magnitudes, and unsigned 64-bit division. This is data. -/
 private structure SdivMidCtx where
   /-- wide binary context -/
   base : WideBinCtx
@@ -1688,6 +1681,7 @@ private structure SdivMidOut (m : SdivMidCtx) : Prop where
             (if m.base.rhsVal < 2 ^ 63 then m.base.rhsVal else (2 ^ 64 - m.base.rhsVal) % 2 ^ 64)) /
           2 ^ 32)
 
+/-- Signed 64-bit division result equals the sign-restored quotient of the operand magnitudes. -/
 private theorem sdiv_div_val_eq {a b : Nat} {v : Val} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (happly : Core.BinOp.apply .w32 .div .i64 a b = some v) :
     let ax := if a < 2 ^ 63 then a else (2 ^ 64 - a) % 2 ^ 64
@@ -1726,6 +1720,7 @@ private theorem sdiv_div_val_eq {a b : Nat} {v : Val} (ha : a < 2 ^ 64) (hb : b 
   · simp only [hsign', Bool.false_eq_true, ↓reduceIte]
     rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hqLt), Int.toNat_natCast]
 
+/-- Signed 64-bit modulo result equals the sign-restored remainder of the operand magnitudes. -/
 private theorem sdiv_mod_val_eq {a b : Nat} {v : Val} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
     (happly : Core.BinOp.apply .w32 .mod .i64 a b = some v) :
     let ax := if a < 2 ^ 63 then a else (2 ^ 64 - a) % 2 ^ 64
@@ -1820,6 +1815,7 @@ private theorem sdiv_div_tail_req {m : SdivMidCtx} {negQ : SdivNegResult} (req :
   all_goals dsimp only
   all_goals omega
 
+/-- Finishes signed 64-bit division after computing operand signs and unsigned division. -/
 private theorem binWide_sdiv_div_reaches {m : SdivMidCtx} (req : WideBinReq m.base)
     (mid : SdivMidOut m)
     (happly : Core.BinOp.apply .w32 .div .i64 m.base.lhsVal m.base.rhsVal = some m.base.resultVal)
@@ -1881,10 +1877,10 @@ private theorem binWide_sdiv_div_reaches {m : SdivMidCtx} (req : WideBinReq m.ba
           (Reaches.seqs_cons (ss := [_])
             (Reaches.bin m.state5 m.alloc3.nextSlot .bxor (.slot (m.base.alloc.nextSlot + 4))
               (.slot (m.base.alloc.nextSlot + 5)))
-            (by simpa [seqs] using hTail.reach))
+            (by simpa [seqs] using hTail.op.reach))
     refine
-      ⟨st', ?_, ?_, hreach, ?_, hTail.dataAddr.trans mid.dataAddr5, hTail.mem.trans mid.mem5,
-        hTail.world.trans mid.world5, ?_, hTail.dstLoVal, hTail.dstHiVal⟩
+      ⟨st', ?_, ?_, hreach, ?_, hTail.op.dataAddr.trans mid.dataAddr5, hTail.op.mem.trans mid.mem5,
+        hTail.op.world.trans mid.world5, ?_, hTail.op.dstLoVal, hTail.op.dstHiVal⟩
     · have hNext := hTail.nextLe
       rw [← hafter]
       dsimp only at hNext ⊢
@@ -1894,10 +1890,10 @@ private theorem binWide_sdiv_div_reaches {m : SdivMidCtx} (req : WideBinReq m.ba
       dsimp only
       omega
     · intro k hk h1 h2
-      rw [hTail.preserved k hk h1 h2]
+      rw [hTail.op.preserved k hk h1 h2]
       simp [Frame.set_slots, show k ≠ m.alloc3.nextSlot by omega, mid.pres5 k hk]
     · have hw := hTail.workEq
-      have hc := hTail.cost
+      have hc := hTail.op.cost
       have hc5 := mid.cost5
       rw [← hafter, hw, hc, hc5]
       dsimp only
@@ -1939,6 +1935,7 @@ private theorem sdiv_mod_tail_req {m : SdivMidCtx} {negR : SdivNegResult} (req :
   all_goals dsimp only
   all_goals omega
 
+/-- Finishes signed 64-bit modulo after computing operand signs and unsigned division. -/
 private theorem binWide_sdiv_mod_reaches {m : SdivMidCtx} (req : WideBinReq m.base)
     (mid : SdivMidOut m)
     (happly : Core.BinOp.apply .w32 .mod .i64 m.base.lhsVal m.base.rhsVal = some m.base.resultVal)
@@ -1989,9 +1986,9 @@ private theorem binWide_sdiv_mod_reaches {m : SdivMidCtx} (req : WideBinReq m.ba
     obtain ⟨st', hTail⟩ :=
       binWide_sdiv_neg_tail (sdiv_mod_tail_req (negR := ⟨negR, alloc4⟩) req mid happly hnegR)
     refine
-      ⟨st', ?_, ?_, ?_, fun k hk h1 h2 => (hTail.preserved k hk h1 h2).trans (mid.pres5 k hk),
-        hTail.dataAddr.trans mid.dataAddr5, hTail.mem.trans mid.mem5, hTail.world.trans mid.world5,
-        ?_, hTail.dstLoVal, hTail.dstHiVal⟩
+      ⟨st', ?_, ?_, ?_, fun k hk h1 h2 => (hTail.op.preserved k hk h1 h2).trans (mid.pres5 k hk),
+        hTail.op.dataAddr.trans mid.dataAddr5, hTail.op.mem.trans mid.mem5,
+        hTail.op.world.trans mid.world5, ?_, hTail.op.dstLoVal, hTail.op.dstHiVal⟩
     · have hNext := hTail.nextLe
       dsimp only at hNext
       rw [← hafter]
@@ -2003,14 +2000,15 @@ private theorem binWide_sdiv_mod_reaches {m : SdivMidCtx} (req : WideBinReq m.ba
     · rw [← hcode]
       exact
         Reaches.seqs_append mid.reachPre
-          (hTail.reach : Reaches m.base.flatCtx (seqs [_]) m.state5 st')
+          (hTail.op.reach : Reaches m.base.flatCtx (seqs [_]) m.state5 st')
     · have hw := hTail.workEq
-      have hc := hTail.cost
+      have hc := hTail.op.cost
       have hc5 := mid.cost5
       dsimp only at hw hc
       rw [← hafter, hw, hc, hc5]
       omega
 
+/-- Shifting the high 32-bit limb right by 31 extracts the 64-bit sign bit. -/
 private theorem sdiv_sign_bit31 {x : Nat} (hx : x < 2 ^ 64) :
     Flat.BinOp.shr.eval (BitVec.ofNat 32 (x / 2 ^ 32)) 31#32 =
       if x < 2 ^ 63 then 0#32 else 1#32 := by
@@ -2029,7 +2027,7 @@ private theorem sdiv_sign_bit31 {x : Nat} (hx : x < 2 ^ 64) :
       Nat.div_eq_of_lt (by omega)]
     rfl
 
-/-- Lowering hypotheses for the signed division/modulo prefix. -/
+/-- Lowering hypotheses for the signed division/modulo prefix. This is proof-only evidence. -/
 private structure SdivPrepLower (c : WideBinCtx) (alloc1 alloc2 alloc3 : Alloc)
     (negA negB divCode : Flat.Stmt) : Prop where
   /-- `neg64Code` for `a` -/
@@ -2048,7 +2046,8 @@ private structure SdivPrepLower (c : WideBinCtx) (alloc1 alloc2 alloc3 : Alloc)
         (c.alloc.nextSlot + 1) (c.alloc.nextSlot + 2) (c.alloc.nextSlot + 3) alloc2 =
       .ok (divCode, alloc3)
 
-/-- Intermediate state after extracting signs and computing both absolute magnitudes. -/
+/-- Intermediate state after extracting signs and computing both absolute magnitudes. This is
+proof-only evidence. -/
 private structure SdivAbsPairOut (c : WideBinCtx) (alloc1 alloc2 : Alloc) (negA negB : Flat.Stmt)
     (s4 : Flat.State 32) : Prop where
   /-- slot counter bound after `negA` -/
@@ -2105,7 +2104,8 @@ private structure SdivAbsPairOut (c : WideBinCtx) (alloc1 alloc2 : Alloc) (negA 
       BitVec.ofNat 32
         ((if c.rhsVal < 2 ^ 63 then c.rhsVal else (2 ^ 64 - c.rhsVal) % 2 ^ 64) / 2 ^ 32)
 
-/-- Intermediate state after extracting both operand signs and computing `|lhs|`. -/
+/-- Intermediate state after extracting both operand signs and computing `|lhs|`. This is
+proof-only evidence. -/
 private structure SdivSignAOut (c : WideBinCtx) (alloc1 : Alloc) (negA : Flat.Stmt)
     (s3 : Flat.State 32) : Prop where
   /-- slot counter bound after `negA` -/
@@ -2146,6 +2146,7 @@ private structure SdivSignAOut (c : WideBinCtx) (alloc1 : Alloc) (negA : Flat.St
       BitVec.ofNat 32
         ((if c.lhsVal < 2 ^ 63 then c.lhsVal else (2 ^ 64 - c.lhsVal) % 2 ^ 64) / 2 ^ 32)
 
+/-- Extracts both operand signs and computes the absolute magnitude of `lhs`. -/
 private theorem sdiv_prep_sign_a {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     {negA negB divCode : Flat.Stmt} (req : WideBinReq c)
     (hLow : SdivPrepLower c alloc1 alloc2 alloc3 negA negB divCode) :
@@ -2195,22 +2196,23 @@ private theorem sdiv_prep_sign_a {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     all_goals dsimp only
     all_goals omega
   obtain ⟨s3, hA⟩ := binWide_sdiv_abs_reaches hReqA
-  have hPresA := hA.preserved
+  have hPresA := hA.op.preserved
   dsimp only at hPresA
   refine
     ⟨s3, hA.nextLe, hA.workEq,
       Reaches.seqs_cons (Reaches.bin c.startState (c.alloc.nextSlot + 4) .shr c.lhsHi (.imm 31))
         (Reaches.seqs_cons (ss := [_])
-          (Reaches.bin s1 (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31)) hA.reach),
+          (Reaches.bin s1 (c.alloc.nextSlot + 5) .shr c.rhsHi (.imm 31)) hA.op.reach),
       fun k hk => by
       rw [hPresA k (Nat.lt_of_lt_of_le hk (Nat.le_add_right _ 10)) (by omega) (by omega)]
       simp [s2, s1, Frame.set_slots, show k ≠ c.alloc.nextSlot + 4 by omega,
         show k ≠ c.alloc.nextSlot + 5 by omega],
-      hA.dataAddr, hA.mem, hA.world, hA.cost,
+      hA.op.dataAddr, hA.op.mem, hA.op.world, hA.op.cost,
       (hPresA (c.alloc.nextSlot + 4) (by omega) (by omega) (by omega)).trans hsaVal,
-      (hPresA (c.alloc.nextSlot + 5) (by omega) (by omega) (by omega)).trans hsbVal, hA.absLoVal,
-      hA.absHiVal⟩
+      (hPresA (c.alloc.nextSlot + 5) (by omega) (by omega) (by omega)).trans hsbVal, hA.op.dstLoVal,
+      hA.op.dstHiVal⟩
 
+/-- Computes the absolute magnitudes of both signed 64-bit operands after sign extraction. -/
 private theorem sdiv_prep_abs {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     {negA negB divCode : Flat.Stmt} (req : WideBinReq c)
     (hLow : SdivPrepLower c alloc1 alloc2 alloc3 negA negB divCode) :
@@ -2247,19 +2249,19 @@ private theorem sdiv_prep_abs {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
         ⟨Nat.ne_of_lt (Nat.lt_of_lt_of_le (args.bhiBelow m hm) (Nat.le_add_right _ 8)),
           Nat.ne_of_lt (Nat.lt_of_lt_of_le (args.bhiBelow m hm) (Nat.le_add_right _ 9))⟩
   obtain ⟨s4, hB⟩ := binWide_sdiv_abs_reaches hReqB
-  have hPresB := hB.preserved
+  have hPresB := hB.op.preserved
   dsimp only at hPresB
   refine
     ⟨s4, h1n, hA.w1Eq, hB.nextLe, hB.workEq,
-      Reaches.seqs_append hA.reach3 (hB.reach : Reaches c.flatCtx (seqs [_]) s3 s4), fun k hk =>
+      Reaches.seqs_append hA.reach3 (hB.op.reach : Reaches c.flatCtx (seqs [_]) s3 s4), fun k hk =>
       (hPresB k (by omega) (by omega) (by omega)).trans (hA.pres3 k hk),
-      hB.dataAddr.trans hA.dataAddr3, hB.mem.trans hA.mem3, hB.world.trans hA.world3,
-      hB.cost.trans hA.cost3,
+      hB.op.dataAddr.trans hA.dataAddr3, hB.op.mem.trans hA.mem3, hB.op.world.trans hA.world3,
+      hB.op.cost.trans hA.cost3,
       (hPresB (c.alloc.nextSlot + 4) (by omega) (by omega) (by omega)).trans hA.saVal3,
       (hPresB (c.alloc.nextSlot + 5) (by omega) (by omega) (by omega)).trans hA.sbVal3,
       (hPresB (c.alloc.nextSlot + 6) (by omega) (by omega) (by omega)).trans hA.axLo3,
-      (hPresB (c.alloc.nextSlot + 7) (by omega) (by omega) (by omega)).trans hA.axHi3, hB.absLoVal,
-      hB.absHiVal⟩
+      (hPresB (c.alloc.nextSlot + 7) (by omega) (by omega) (by omega)).trans hA.axHi3,
+      hB.op.dstLoVal, hB.op.dstHiVal⟩
 
 /-- Bundled lowering and pre-division state for `sdiv_udiv_req`. This is data. -/
 private structure SdivPrepSpec where
@@ -2280,6 +2282,7 @@ private structure SdivPrepSpec where
   /-- state right before unsigned division -/
   state4 : Flat.State 32
 
+/-- Builds `Udiv64Req` for the magnitude-division step of signed 64-bit `div` and `mod`. -/
 private theorem sdiv_udiv_req {p : SdivPrepSpec} (req : WideBinReq p.base)
     (hbNe0 : p.base.rhsVal ≠ 0)
     (hLow : SdivPrepLower p.base p.alloc1 p.alloc2 p.alloc3 p.negA p.negB p.divCode)
@@ -2338,6 +2341,7 @@ private theorem sdiv_udiv_req {p : SdivPrepSpec} (req : WideBinReq p.base)
   · exact sdiv_abs_lt req.args.hb
   · exact sdiv_abs_pos req.args.hb hbNe0
 
+/-- Simulates the sign-extraction, absolute-value, and unsigned-division prefix of signed `div`/`mod`. -/
 private theorem binWide_sdiv_prep {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc}
     {negA negB divCode : Flat.Stmt} (req : WideBinReq c) (hbNe0 : c.rhsVal ≠ 0)
     (hLow : SdivPrepLower c alloc1 alloc2 alloc3 negA negB divCode) :
@@ -2373,6 +2377,7 @@ private theorem binWide_sdiv_prep {c : WideBinCtx} {alloc1 alloc2 alloc3 : Alloc
     change c.startState.cost + 64 = c.startState.cost + (alloc2.work + 64 - alloc2.work)
     omega
 
+/-- Simulation proof for signed 64-bit `div` and `mod` lowered by `binWideCode`. -/
 private theorem binWide_sdiv_reaches {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .div ∨ c.op = .mod) (hty : c.scalarTy = .i64) (hbNe0 : c.rhsVal ≠ 0) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -2420,6 +2425,7 @@ private theorem binWide_sdiv_reaches {c : WideBinCtx} (req : WideBinReq c)
             ↓reduceIte] at hlow
           exact binWide_sdiv_mod_reaches req mid hApp hlow
 
+/-- Simulation proof for 64-bit `div` and `mod`, dispatching by signedness. -/
 private theorem binWide_div_reaches {c : WideBinCtx} (req : WideBinReq c)
     (hop : c.op = .div ∨ c.op = .mod) :
     WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
@@ -2476,17 +2482,21 @@ public theorem binWideCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {co
     (happly : Core.BinOp.apply .w32 op ty a b = some v)
     (hne : op ≠ .eq ∧ op ≠ .ne ∧ op ≠ .lt ∧ op ≠ .le) :
     WidePairPost ctx alloc after code rlo rhi st v := by
+  let rloNot' : NotInWideOps rlo alo ahi blo bhi :=
+    ⟨by simp_all, by simp_all, by simp_all, by simp_all⟩
+  let rhiNot' : NotInWideOps rhi alo ahi blo bhi :=
+    ⟨by simp_all, by simp_all, by simp_all, by simp_all⟩
   let args : WideBinArgs alloc rlo rhi alo ahi blo bhi st.frame a b :=
-    ⟨hrlo_lt, hrhi_lt, hrNe, aloBelow, ahiBelow, bloBelow, bhiBelow, rloNot, rhiNot, ha, hb, halo,
+    ⟨hrlo_lt, hrhi_lt, hrNe, aloBelow, ahiBelow, bloBelow, bhiBelow, rloNot', rhiNot', ha, hb, halo,
       hahi, hblo, hbhi⟩
   let req :
     WideBinReq ⟨ctx, alloc, after, code, op, ty, rlo, rhi, alo, ahi, blo, bhi, st, a, b, v⟩ :=
     ⟨hty, lowered, args, happly⟩
   cases op with
-  | eq => exact absurd rfl hne.1
-  | ne => exact absurd rfl hne.2.1
-  | lt => exact absurd rfl hne.2.2.1
-  | le => exact absurd rfl hne.2.2.2
+  | eq
+  | ne
+  | lt
+  | le => simp at hne
   | add => exact binWide_add_reaches req (.inl rfl)
   | addW => exact binWide_add_reaches req (.inr rfl)
   | sub => exact binWide_sub_reaches req (.inl rfl)

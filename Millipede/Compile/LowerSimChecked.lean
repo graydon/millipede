@@ -5,9 +5,18 @@ public import Millipede.Compile.LowerSimValueProofs
 /-!
 # The simulation of checked arithmetic
 
-`checked_sim` proves that a checked operation simulates. Its code computes the word (or pair of
-words for 64-bit values on a 32-bit target) and whether it does not fit, and then writes the
-`Result`'s encoding at the destination, by `checked_tail` / `checked_tail_wide`.
+Checked arithmetic computes a result value together with an overflow flag and stores the resulting
+`Result` enum into memory. On 32-bit targets, 64-bit checked operations compute two 32-bit limbs
+plus an overflow flag.
+
+Key theorems in this module:
+- `checked_tail` and `checked_tail_wide`: zero-fill and populate a narrow or 64-bit `Result` in
+  destination memory.
+- `compute_add`, `compute_sub`, and `compute_mul`: simulate narrow checked arithmetic and overflow
+  detection.
+- `compute_add_wide`, `compute_sub_wide`, and `compute_mul_wide`: simulate 64-bit checked
+  arithmetic on 32-bit targets.
+- `checked_sim`: composes operand evaluation, arithmetic, and tail storage into `ExpSim`.
 -/
 
 namespace Millipede.Lower.Sim
@@ -16,37 +25,15 @@ open Millipede.Core
 variable {width : Width} {ctx : Flat.Ctx width.bits} {fst : Flat.State width.bits}
   {a b : Flat.Operand} {x y r bad : Nat} {ty : Scalar} {res : Val}
 
-/-- Intermediate value and allocator state returned by the first step of an `M.bind`. -/
-private structure CheckedBindRes (α : Type) where
-  /-- value returned by the first computation -/
-  val : α
-  /-- allocator state after the first computation -/
-  mid : Alloc
+/-- Evaluates a `freshSlot` bind directly into the continuation from the bumped allocator. -/
+private theorem freshSlot_bind_eq {α : Type} {f : Nat → M α} {alloc : Alloc} :
+    (freshSlot >>= f) alloc = f alloc.nextSlot { alloc with nextSlot := alloc.nextSlot + 1 } :=
+  rfl
 
-/-- Proof that `m >>= f` succeeded via `res`. Proof-only evidence. -/
-private structure CheckedBindStep {α β : Type} (m : M α) (f : α → M β) (result : β)
-    (before after : Alloc) (res : CheckedBindRes α) : Prop where
-  /-- first computation succeeded with `res` -/
-  first : m before = .ok (res.val, res.mid)
-  /-- continuation succeeded from `res.mid` -/
-  next : f res.val res.mid = .ok (result, after)
-
-/-- Decomposes a succeeding `M.bind` into its intermediate result and step proofs. -/
-private theorem CheckedBindStep.of_bind {α β : Type} {m : M α} {f : α → M β} {result : β}
-    {before after : Alloc} (h : (m >>= f) before = .ok (result, after)) :
-    ∃ res, CheckedBindStep m f result before after res := by
-  obtain ⟨val, mid, hStep⟩ := M.bind_ok.1 h
-  exact ⟨⟨val, mid⟩, hStep.1, hStep.2⟩
-
-/-- Advances past a leading `freshSlot` bind in a lowering computation. -/
-private theorem checked_freshSlot_bind {α : Type} {f : Nat → M α} {result : α}
-    {before after : Alloc} (h : (freshSlot >>= f) before = .ok (result, after)) :
-    f before.nextSlot { before with nextSlot := before.nextSlot + 1 } = .ok (result, after) := by
-  obtain ⟨_, step⟩ := CheckedBindStep.of_bind h
-  obtain ⟨hVal, hMid⟩ := freshSlot_ok.1 step.first
-  have hNext := step.next
-  rw [hVal, hMid] at hNext
-  exact hNext
+/-- Evaluates a `pure` bind directly into its continuation. -/
+private theorem pure_bind_eq {α β : Type} {x : α} {f : α → M β} {alloc : Alloc} :
+    (pure x >>= f) alloc = f x alloc :=
+  rfl
 
 /-- A write inside bytes just written replaces part of them. -/
 public theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt8)
@@ -168,6 +155,7 @@ private structure ComputeReady (width : Width) (fst : Flat.State width.bits) (a 
   /-- the type is a whole word or at most a byte -/
   size : ty.size width = 2 ^ width.bits ∨ ty.size width ≤ 256
 
+/-- Every supported machine word width strictly exceeds 256. -/
 private theorem two_pow_bits_gt_256 (w : Width) : 256 < 2 ^ w.bits := by
   rcases w.valid with h | h <;> rw [h] <;> decide
 
@@ -367,7 +355,7 @@ private theorem result_payload (width : Width) (ty : Scalar)
     simp_all [Layout.payloadOffset, TyList.shapes, Ty.shape, Layout.maxAlign, Scalar.bytes,
       Width.bytes, Layout.roundUp]
 
-/-- Parameters for writing a narrow checked arithmetic `Result` to memory. -/
+/-- Parameters for writing a narrow checked arithmetic `Result` to memory. This is data. -/
 private structure NarrowTailCtx (width : Width) where
   /-- Flat execution context -/
   ctx : Flat.Ctx width.bits
@@ -415,7 +403,7 @@ private structure NarrowTailReq {width : Width} (c : NarrowTailCtx width) : Prop
   /-- destination range is writable -/
   writable : c.fst.mem.writable ((c.fst.frame.slots c.addr).toNat + c.off) (2 * width.bytes) = true
 
-/-- Parameters for one aligned store inside `checked_tail`. -/
+/-- Parameters for one aligned store inside `checked_tail`. This is data. -/
 private structure NarrowStoreSpec (width : Width) where
   /-- Flat state before the store -/
   st : Flat.State width.bits
@@ -456,7 +444,7 @@ private theorem checked_tail_store {c : NarrowTailCtx width} (req : NarrowTailRe
         simpa [Memory.writable, hSpec.regionsEq, Nat.add_assoc] using
           writable_within req.writable (start := spec.offset) (len := spec.wAcc.bytes) hLe)
 
-/-- Zero-initializes the two tag-sized words of a narrow `Result`. -/
+/-- Zero-initializing the two tag-sized words of a narrow `Result` writes two zero words. -/
 private theorem checked_tail_zero {c : NarrowTailCtx width} (req : NarrowTailReq c) :
     Reaches c.ctx
       (seqs
@@ -700,7 +688,7 @@ private structure ComputeReadyWide (fst : Flat.State 32) (alo ahi blo bhi : Flat
   /-- `y` fits in `u64` -/
   hy : y < 2 ^ 64
 
-/-- Parameters for a 64-bit checked binary operation emitted on a 32-bit target. -/
+/-- Parameters for a 64-bit checked binary operation emitted on a 32-bit target. This is data. -/
 private structure WideOpCtx where
   /-- 32-bit Flat execution context -/
   ctx : Flat.Ctx 32
@@ -715,59 +703,66 @@ private structure WideOpCtx where
   /-- high word operand of the right input -/
   bhi : Flat.Operand
   /-- left 64-bit input value -/
-  x : Nat
+  lhsVal : Nat
   /-- right 64-bit input value -/
-  y : Nat
+  rhsVal : Nat
   /-- base temporary slot -/
-  r : Nat
+  baseSlot : Nat
 
-/-- Evaluates checked 64-bit addition on a 32-bit target into slots `r`, `r + 1`, and `r + 2`. -/
+/-- Evaluates checked 64-bit addition on a 32-bit target into slots `baseSlot`, `baseSlot + 1`,
+and `baseSlot + 2`. -/
 private theorem compute_add_wide {c : WideOpCtx} {res : Val}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r)
-    (h : CheckedOp.apply .w32 .add .u64 c.x c.y = some res) :
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
+    (h : CheckedOp.apply .w32 .add .u64 c.lhsVal c.rhsVal = some res) :
     ∃ fst',
       Reaches c.ctx
           (seqs
-            [.bin c.r .add c.alo c.blo, .bin (c.r + 3) .ult (.slot c.r) c.alo,
-              .bin (c.r + 4) .add c.ahi c.bhi, .bin (c.r + 5) .ult (.slot (c.r + 4)) c.ahi,
-              .bin (c.r + 1) .add (.slot (c.r + 4)) (.slot (c.r + 3)),
-              .bin (c.r + 6) .ult (.slot (c.r + 1)) (.slot (c.r + 4)),
-              .bin (c.r + 2) .bor (.slot (c.r + 5)) (.slot (c.r + 6))])
+            [.bin c.baseSlot .add c.alo c.blo, .bin (c.baseSlot + 3) .ult (.slot c.baseSlot) c.alo,
+              .bin (c.baseSlot + 4) .add c.ahi c.bhi,
+              .bin (c.baseSlot + 5) .ult (.slot (c.baseSlot + 4)) c.ahi,
+              .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 4)) (.slot (c.baseSlot + 3)),
+              .bin (c.baseSlot + 6) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 4)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 5)) (.slot (c.baseSlot + 6))])
           c.fst fst' ∧
-        ComputedWide c.r (c.r + 1) (c.r + 2) c.fst fst' res := by
+        ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
   have hx := ready.hx
   have hy := ready.hy
   obtain ⟨exact, hApp⟩ := checked_apply h (by simpa [Scalar.size] using hx)
   obtain rfl := hApp.onAdd rfl
   refine
     ⟨_,
-      Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst c.r .add c.alo c.blo)
-        (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 3) .ult (.slot c.r) c.alo)
-          (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 4) .add c.ahi c.bhi)
-            (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 5) .ult (.slot (c.r + 4)) c.ahi)
+      Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst c.baseSlot .add c.alo c.blo)
+        (Reaches.seqs_cons
+          (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 3) .ult (.slot c.baseSlot) c.alo)
+          (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 4) .add c.ahi c.bhi)
+            (Reaches.seqs_cons
+              (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 5) .ult (.slot (c.baseSlot + 4)) c.ahi)
               (Reaches.seqs_cons
-                (Reaches.bin (ctx := c.ctx) _ (c.r + 1) .add (.slot (c.r + 4)) (.slot (c.r + 3)))
+                (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 1) .add (.slot (c.baseSlot + 4))
+                  (.slot (c.baseSlot + 3)))
                 (Reaches.seqs_cons
-                  (Reaches.bin (ctx := c.ctx) _ (c.r + 6) .ult (.slot (c.r + 1)) (.slot (c.r + 4)))
-                  (Reaches.bin (ctx := c.ctx) _ (c.r + 2) .bor (.slot (c.r + 5))
-                    (.slot (c.r + 6)))))))),
+                  (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 6) .ult (.slot (c.baseSlot + 1))
+                    (.slot (c.baseSlot + 4)))
+                  (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 2) .bor (.slot (c.baseSlot + 5))
+                    (.slot (c.baseSlot + 6)))))))),
       ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
   simp (disch := omega) [Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
     Operand.eval_set_above ready.bhiB, ready.halo, ready.hahi, ready.hblo, ready.hbhi,
     Flat.BinOp.eval, BitVec.ofNat_add_ofNat]
   have hlo :
-    BitVec.ofNat 32 (c.x % 2 ^ 32 + c.y % 2 ^ 32) = BitVec.ofNat 32 ((c.x + c.y) % 2 ^ 32) := by
+    BitVec.ofNat 32 (c.lhsVal % 2 ^ 32 + c.rhsVal % 2 ^ 32) =
+      BitVec.ofNat 32 ((c.lhsVal + c.rhsVal) % 2 ^ 32) := by
     apply BitVec.eq_of_toNat_eq
     simp [BitVec.toNat_ofNat]
   have hhiEq :
-    BitVec.ofNat 32 (c.x / 2 ^ 32 + c.y / 2 ^ 32) +
-        (if (c.x + c.y) % 2 ^ 32 < c.x % 2 ^ 32 then (1#32 : BitVec 32) else 0#32) =
-      BitVec.ofNat 32 ((c.x + c.y) / 2 ^ 32) := by
+    BitVec.ofNat 32 (c.lhsVal / 2 ^ 32 + c.rhsVal / 2 ^ 32) +
+        (if (c.lhsVal + c.rhsVal) % 2 ^ 32 < c.lhsVal % 2 ^ 32 then (1#32 : BitVec 32) else 0#32) =
+      BitVec.ofNat 32 ((c.lhsVal + c.rhsVal) / 2 ^ 32) := by
     apply BitVec.eq_of_toNat_eq
     split <;> simp [BitVec.toNat_add, BitVec.toNat_ofNat] <;> omega
   rcases hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
   · simp only [Scalar.size] at lt
-    refine .inl ⟨c.x + c.y, rfl, lt, ?_, hlo, hhiEq⟩
+    refine .inl ⟨c.lhsVal + c.rhsVal, rfl, lt, ?_, hlo, hhiEq⟩
     refine ⟨by omega, ?_⟩
     split <;>
       simp only [show (1#32 : BitVec 32).toNat = 1 by decide,
@@ -776,103 +771,112 @@ private theorem compute_add_wide {c : WideOpCtx} {res : Val}
   · simp only [Scalar.size] at ge
     refine .inr ⟨rfl, ?_⟩
     intro hc1_0
-    by_cases h1 : (c.x / 2 ^ 32 + c.y / 2 ^ 32) % 2 ^ 32 < c.x / 2 ^ 32
+    by_cases h1 : (c.lhsVal / 2 ^ 32 + c.rhsVal / 2 ^ 32) % 2 ^ 32 < c.lhsVal / 2 ^ 32
     · omega
-    · have hltSum : (c.x + c.y) % 2 ^ 32 < c.x % 2 ^ 32 := by omega
+    · have hltSum : (c.lhsVal + c.rhsVal) % 2 ^ 32 < c.lhsVal % 2 ^ 32 := by omega
       simp only [hltSum, ↓reduceIte, show (1#32 : BitVec 32).toNat = 1 by decide]
       omega
 
-/-- Evaluates checked 64-bit subtraction on a 32-bit target into slots `r`, `r + 1`, and `r + 2`. -/
+/-- High 32-bit limb of non-underflowing 64-bit subtraction matches `(x - y) / 2 ^ 32`. -/
+private theorem sub_wide_hi_bv {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) (hle : y ≤ x) :
+    BitVec.ofNat 32 (x / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32) -
+        (if x % 2 ^ 32 < y % 2 ^ 32 then (1 : BitVec 32) else 0) =
+      BitVec.ofNat 32 ((x - y) / 2 ^ 32) := by
+  apply BitVec.eq_of_toNat_eq
+  have h1 :
+    (BitVec.ofNat 32 (x / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32)).toNat =
+      (2 ^ 32 + x / 2 ^ 32 - y / 2 ^ 32) % 2 ^ 32 := by
+    simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show x / 2 ^ 32 < 2 ^ 32 by omega),
+      Nat.mod_eq_of_lt (show y / 2 ^ 32 < 2 ^ 32 by omega)]
+    omega
+  rw [BitVec.toNat_sub, h1]
+  by_cases hxb : x % 2 ^ 32 < y % 2 ^ 32 <;> simp [hxb, BitVec.toNat_ofNat] <;> omega
+
+/-- Evaluates checked 64-bit subtraction on a 32-bit target into slots `baseSlot`, `baseSlot + 1`,
+and `baseSlot + 2`. -/
 private theorem compute_sub_wide {c : WideOpCtx} {res : Val}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r)
-    (h : CheckedOp.apply .w32 .sub .u64 c.x c.y = some res) :
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
+    (h : CheckedOp.apply .w32 .sub .u64 c.lhsVal c.rhsVal = some res) :
     ∃ fst',
       Reaches c.ctx
           (seqs
-            [.bin (c.r + 3) .ult c.alo c.blo, .bin c.r .sub c.alo c.blo,
-              .bin (c.r + 1) .sub c.ahi c.bhi,
-              .bin (c.r + 1) .sub (.slot (c.r + 1)) (.slot (c.r + 3)),
-              .bin (c.r + 4) .ult c.ahi c.bhi, .bin (c.r + 5) .eq c.ahi c.bhi,
-              .bin (c.r + 6) .band (.slot (c.r + 5)) (.slot (c.r + 3)),
-              .bin (c.r + 2) .bor (.slot (c.r + 4)) (.slot (c.r + 6))])
+            [.bin (c.baseSlot + 3) .ult c.alo c.blo, .bin c.baseSlot .sub c.alo c.blo,
+              .bin (c.baseSlot + 1) .sub c.ahi c.bhi,
+              .bin (c.baseSlot + 1) .sub (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 3)),
+              .bin (c.baseSlot + 4) .ult c.ahi c.bhi, .bin (c.baseSlot + 5) .eq c.ahi c.bhi,
+              .bin (c.baseSlot + 6) .band (.slot (c.baseSlot + 5)) (.slot (c.baseSlot + 3)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 4)) (.slot (c.baseSlot + 6))])
           c.fst fst' ∧
-        ComputedWide c.r (c.r + 1) (c.r + 2) c.fst fst' res := by
+        ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
   have hx := ready.hx
   have hy := ready.hy
   obtain ⟨exact, hApp⟩ := checked_apply h (by simpa [Scalar.size] using hx)
   refine
     ⟨_,
-      Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst (c.r + 3) .ult c.alo c.blo)
-        (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ c.r .sub c.alo c.blo)
-          (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 1) .sub c.ahi c.bhi)
+      Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst (c.baseSlot + 3) .ult c.alo c.blo)
+        (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ c.baseSlot .sub c.alo c.blo)
+          (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 1) .sub c.ahi c.bhi)
             (Reaches.seqs_cons
-              (Reaches.bin (ctx := c.ctx) _ (c.r + 1) .sub (.slot (c.r + 1)) (.slot (c.r + 3)))
-              (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 4) .ult c.ahi c.bhi)
-                (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.r + 5) .eq c.ahi c.bhi)
+              (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 1) .sub (.slot (c.baseSlot + 1))
+                (.slot (c.baseSlot + 3)))
+              (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 4) .ult c.ahi c.bhi)
+                (Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 5) .eq c.ahi c.bhi)
                   (Reaches.seqs_cons
-                    (Reaches.bin (ctx := c.ctx) _ (c.r + 6) .band (.slot (c.r + 5))
-                      (.slot (c.r + 3)))
-                    (Reaches.bin (ctx := c.ctx) _ (c.r + 2) .bor (.slot (c.r + 4))
-                      (.slot (c.r + 6))))))))),
+                    (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 6) .band (.slot (c.baseSlot + 5))
+                      (.slot (c.baseSlot + 3)))
+                    (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 2) .bor (.slot (c.baseSlot + 4))
+                      (.slot (c.baseSlot + 6))))))))),
       ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
   simp (disch := omega) [Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
     Operand.eval_set_above ready.bloB, Operand.eval_set_above ready.bhiB, ready.halo, ready.hahi,
     ready.hblo, ready.hbhi, Flat.BinOp.eval,
-    Nat.mod_eq_of_lt (show c.x % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
-    Nat.mod_eq_of_lt (show c.y % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
-    Nat.mod_eq_of_lt (show c.x / 2 ^ 32 < 2 ^ 32 by omega),
-    Nat.mod_eq_of_lt (show c.y / 2 ^ 32 < 2 ^ 32 by omega),
-    ofNat_eq_iff _ _ (show c.x / 2 ^ 32 < 2 ^ 32 by omega) (show c.y / 2 ^ 32 < 2 ^ 32 by omega)]
+    Nat.mod_eq_of_lt (show c.lhsVal % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
+    Nat.mod_eq_of_lt (show c.rhsVal % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
+    Nat.mod_eq_of_lt (show c.lhsVal / 2 ^ 32 < 2 ^ 32 by omega),
+    Nat.mod_eq_of_lt (show c.rhsVal / 2 ^ 32 < 2 ^ 32 by omega),
+    ofNat_eq_iff _ _ (show c.lhsVal / 2 ^ 32 < 2 ^ 32 by omega)
+        (show c.rhsVal / 2 ^ 32 < 2 ^ 32 by omega)]
   rcases hApp.onSub rfl with ⟨le, rfl⟩ | ⟨lt, rfl⟩
   · rcases hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
     · have hbad :
-        ((if c.x / 2 ^ 32 = c.y / 2 ^ 32 then (1 : BitVec 32) else 0) &&&
-            (if c.x % 2 ^ 32 < c.y % 2 ^ 32 then (1 : BitVec 32) else 0)) =
+        ((if c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32 then (1 : BitVec 32) else 0) &&&
+            (if c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32 then (1 : BitVec 32) else 0)) =
           0 := by
-        by_cases heq : c.x / 2 ^ 32 = c.y / 2 ^ 32
-        · simp [heq, show ¬(c.x % 2 ^ 32 < c.y % 2 ^ 32) by omega]
+        by_cases heq : c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32
+        · simp [heq, show ¬(c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32) by omega]
         · simp [heq]
-      refine .inl ⟨c.x - c.y, rfl, lt, ⟨by omega, hbad⟩, ?_, ?_⟩
-      · apply BitVec.eq_of_toNat_eq
-        simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show c.x % 2 ^ 32 < 2 ^ 32 by omega),
-          Nat.mod_eq_of_lt (show c.y % 2 ^ 32 < 2 ^ 32 by omega)]
-        omega
-      · apply BitVec.eq_of_toNat_eq
-        have h1 :
-          (BitVec.ofNat 32 (c.x / 2 ^ 32) - BitVec.ofNat 32 (c.y / 2 ^ 32)).toNat =
-            (2 ^ 32 + c.x / 2 ^ 32 - c.y / 2 ^ 32) % 2 ^ 32 := by
-          simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show c.x / 2 ^ 32 < 2 ^ 32 by omega),
-            Nat.mod_eq_of_lt (show c.y / 2 ^ 32 < 2 ^ 32 by omega)]
-          omega
-        rw [BitVec.toNat_sub, h1]
-        by_cases hxb : c.x % 2 ^ 32 < c.y % 2 ^ 32 <;> simp [hxb, BitVec.toNat_ofNat] <;> omega
+      refine .inl ⟨c.lhsVal - c.rhsVal, rfl, lt, ⟨by omega, hbad⟩, ?_, sub_wide_hi_bv hx hy le⟩
+      apply BitVec.eq_of_toNat_eq
+      simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show c.lhsVal % 2 ^ 32 < 2 ^ 32 by omega),
+        Nat.mod_eq_of_lt (show c.rhsVal % 2 ^ 32 < 2 ^ 32 by omega)]
+      omega
     · simp only [Scalar.size] at ge
       omega
   · refine .inr ⟨rfl, ?_⟩
-    by_cases hlt : c.x / 2 ^ 32 < c.y / 2 ^ 32
+    by_cases hlt : c.lhsVal / 2 ^ 32 < c.rhsVal / 2 ^ 32
     · intro h0
       omega
-    · have hEq : c.x / 2 ^ 32 = c.y / 2 ^ 32 := by omega
-      have hBrw : c.x % 2 ^ 32 < c.y % 2 ^ 32 := by omega
+    · have hEq : c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32 := by omega
+      have hBrw : c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32 := by omega
       simp [hEq, hBrw]
 
-/-- Post-state of the arithmetic prefix of 64-bit checked multiplication on a 32-bit target.
-Proof-only evidence. -/
+/-- Post-state of the arithmetic prefix of 64-bit checked multiplication on a 32-bit target. This is
+proof-only evidence. -/
 private structure MulWideArithOut (c : WideOpCtx) (st9 : Flat.State 32) : Prop where
   /-- prefix statements reach `st9` -/
   reach :
     Reaches c.ctx
       (seqs
-        [.bin c.r .mul c.alo c.blo, .bin (c.r + 3) .mulhu c.alo c.blo,
-          .bin (c.r + 4) .mul c.alo c.bhi, .bin (c.r + 5) .mulhu c.alo c.bhi,
-          .bin (c.r + 6) .mul c.ahi c.blo, .bin (c.r + 7) .mulhu c.ahi c.blo,
-          .bin (c.r + 8) .add (.slot (c.r + 3)) (.slot (c.r + 4)),
-          .bin (c.r + 9) .ult (.slot (c.r + 8)) (.slot (c.r + 3)),
-          .bin (c.r + 1) .add (.slot (c.r + 8)) (.slot (c.r + 6)),
-          .bin (c.r + 10) .ult (.slot (c.r + 1)) (.slot (c.r + 8))])
+        [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
+          .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
+          .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo,
+          .bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
+          .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
+          .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
+          .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))])
       c.fst st9
-  /-- slots below `c.r` are preserved -/
-  pre : ∀ j < c.r, st9.frame.slots j = c.fst.frame.slots j
+  /-- slots below `c.baseSlot` are preserved -/
+  pre : ∀ j < c.baseSlot, st9.frame.slots j = c.fst.frame.slots j
   /-- frame data address is preserved -/
   dataAddr : st9.frame.dataAddr = c.fst.frame.dataAddr
   /-- memory is preserved -/
@@ -882,35 +886,42 @@ private structure MulWideArithOut (c : WideOpCtx) (st9 : Flat.State 32) : Prop w
   /-- cost is preserved -/
   cost : st9.cost = c.fst.cost
   /-- low result slot holds `x0 * y0` -/
-  slotLo : st9.frame.slots c.r = BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y % 2 ^ 32))
+  slotLo : st9.frame.slots c.baseSlot = BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32))
   /-- high result slot holds `(p0h + p1l) % 2 ^ 32 + p2l` -/
   slotHi :
-    st9.frame.slots (c.r + 1) =
+    st9.frame.slots (c.baseSlot + 1) =
       BitVec.ofNat 32
-        (((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32) %
+        (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+              (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
             2 ^ 32 +
-          (c.x / 2 ^ 32) * (c.y % 2 ^ 32) % 2 ^ 32)
-  /-- slot `r + 5` holds `x0 * y1 / 2 ^ 32` -/
-  slot5 : st9.frame.slots (c.r + 5) = BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y / 2 ^ 32) / 2 ^ 32)
-  /-- slot `r + 7` holds `x1 * y0 / 2 ^ 32` -/
-  slot7 : st9.frame.slots (c.r + 7) = BitVec.ofNat 32 ((c.x / 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32)
-  /-- slot `r + 9` holds carry flag 1 -/
+          (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32)
+  /-- slot `baseSlot + 5` holds `x0 * y1 / 2 ^ 32` -/
+  slot5 :
+    st9.frame.slots (c.baseSlot + 5) =
+      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32)
+  /-- slot `baseSlot + 7` holds `x1 * y0 / 2 ^ 32` -/
+  slot7 :
+    st9.frame.slots (c.baseSlot + 7) =
+      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
+  /-- slot `baseSlot + 9` holds carry flag 1 -/
   slot9 :
-    st9.frame.slots (c.r + 9) =
+    st9.frame.slots (c.baseSlot + 9) =
       BitVec.ofNat 32
         (if
-            (c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32 ≥
+            (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+                (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32 ≥
               2 ^ 32 then
           1
         else 0)
-  /-- slot `r + 10` holds carry flag 2 -/
+  /-- slot `baseSlot + 10` holds carry flag 2 -/
   slot10 :
-    st9.frame.slots (c.r + 10) =
+    st9.frame.slots (c.baseSlot + 10) =
       BitVec.ofNat 32
         (if
-            ((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32) %
+            ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+                    (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
                   2 ^ 32 +
-                (c.x / 2 ^ 32) * (c.y % 2 ^ 32) % 2 ^ 32 ≥
+                (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32 ≥
               2 ^ 32 then
           1
         else 0)
@@ -918,45 +929,53 @@ private structure MulWideArithOut (c : WideOpCtx) (st9 : Flat.State 32) : Prop w
 /-- Frame after the first six multiply instructions of 64-bit checked multiplication. -/
 private def mulWidePartialFrame (c : WideOpCtx) : Flat.Frame 32 :=
   let f0 :=
-    c.fst.frame.set c.r (Flat.BinOp.mul.eval (c.alo.eval c.fst.frame) (c.blo.eval c.fst.frame))
-  let f1 := f0.set (c.r + 3) (Flat.BinOp.mulhu.eval (c.alo.eval f0) (c.blo.eval f0))
-  let f2 := f1.set (c.r + 4) (Flat.BinOp.mul.eval (c.alo.eval f1) (c.bhi.eval f1))
-  let f3 := f2.set (c.r + 5) (Flat.BinOp.mulhu.eval (c.alo.eval f2) (c.bhi.eval f2))
-  let f4 := f3.set (c.r + 6) (Flat.BinOp.mul.eval (c.ahi.eval f3) (c.blo.eval f3))
-  f4.set (c.r + 7) (Flat.BinOp.mulhu.eval (c.ahi.eval f4) (c.blo.eval f4))
+    c.fst.frame.set c.baseSlot
+      (Flat.BinOp.mul.eval (c.alo.eval c.fst.frame) (c.blo.eval c.fst.frame))
+  let f1 := f0.set (c.baseSlot + 3) (Flat.BinOp.mulhu.eval (c.alo.eval f0) (c.blo.eval f0))
+  let f2 := f1.set (c.baseSlot + 4) (Flat.BinOp.mul.eval (c.alo.eval f1) (c.bhi.eval f1))
+  let f3 := f2.set (c.baseSlot + 5) (Flat.BinOp.mulhu.eval (c.alo.eval f2) (c.bhi.eval f2))
+  let f4 := f3.set (c.baseSlot + 6) (Flat.BinOp.mul.eval (c.ahi.eval f3) (c.blo.eval f3))
+  f4.set (c.baseSlot + 7) (Flat.BinOp.mulhu.eval (c.ahi.eval f4) (c.blo.eval f4))
 
-/-- Slot values produced by `mulWidePartialFrame`. Proof-only evidence. -/
+/-- Slot values produced by `mulWidePartialFrame`. This is proof-only evidence. -/
 private structure MulWidePartials (c : WideOpCtx) : Prop where
-  /-- slots below `c.r` are unchanged -/
-  pre : ∀ j < c.r, (mulWidePartialFrame c).slots j = c.fst.frame.slots j
-  /-- slot `r` holds `x0 * y0` -/
-  s0 : (mulWidePartialFrame c).slots c.r = BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y % 2 ^ 32))
-  /-- slot `r + 3` holds `x0 * y0 / 2 ^ 32` -/
-  s3 :
-    (mulWidePartialFrame c).slots (c.r + 3) =
-      BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32)
-  /-- slot `r + 4` holds `x0 * y1` -/
-  s4 : (mulWidePartialFrame c).slots (c.r + 4) = BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y / 2 ^ 32))
-  /-- slot `r + 5` holds `x0 * y1 / 2 ^ 32` -/
-  s5 :
-    (mulWidePartialFrame c).slots (c.r + 5) =
-      BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y / 2 ^ 32) / 2 ^ 32)
-  /-- slot `r + 6` holds `x1 * y0` -/
-  s6 : (mulWidePartialFrame c).slots (c.r + 6) = BitVec.ofNat 32 ((c.x / 2 ^ 32) * (c.y % 2 ^ 32))
-  /-- slot `r + 7` holds `x1 * y0 / 2 ^ 32` -/
-  s7 :
-    (mulWidePartialFrame c).slots (c.r + 7) =
-      BitVec.ofNat 32 ((c.x / 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32)
+  /-- slots below `c.baseSlot` are unchanged -/
+  pre : ∀ j < c.baseSlot, (mulWidePartialFrame c).slots j = c.fst.frame.slots j
+  /-- slot `baseSlot` holds `x0 * y0` -/
+  prodLo :
+    (mulWidePartialFrame c).slots c.baseSlot =
+      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32))
+  /-- slot `baseSlot + 3` holds `x0 * y0 / 2 ^ 32` -/
+  prodLoHi :
+    (mulWidePartialFrame c).slots (c.baseSlot + 3) =
+      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
+  /-- slot `baseSlot + 4` holds `x0 * y1` -/
+  cross1Lo :
+    (mulWidePartialFrame c).slots (c.baseSlot + 4) =
+      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32))
+  /-- slot `baseSlot + 5` holds `x0 * y1 / 2 ^ 32` -/
+  cross1Hi :
+    (mulWidePartialFrame c).slots (c.baseSlot + 5) =
+      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32)
+  /-- slot `baseSlot + 6` holds `x1 * y0` -/
+  cross2Lo :
+    (mulWidePartialFrame c).slots (c.baseSlot + 6) =
+      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32))
+  /-- slot `baseSlot + 7` holds `x1 * y0 / 2 ^ 32` -/
+  cross2Hi :
+    (mulWidePartialFrame c).slots (c.baseSlot + 7) =
+      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
 
 /-- Verifies the partial-product slots written by `mulWidePartialFrame`. -/
 private theorem mulWidePartials_ok {c : WideOpCtx}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r) : MulWidePartials c := by
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
+    MulWidePartials c := by
   have hx := ready.hx
   have hy := ready.hy
-  have hx0 : c.x % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-  have hy0 : c.y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-  have hx1 : c.x / 2 ^ 32 < 2 ^ 32 := by omega
-  have hy1 : c.y / 2 ^ 32 < 2 ^ 32 := by omega
+  have hx0 : c.lhsVal % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hy0 : c.rhsVal % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hx1 : c.lhsVal / 2 ^ 32 < 2 ^ 32 := by omega
+  have hy1 : c.rhsVal / 2 ^ 32 < 2 ^ 32 := by omega
   refine ⟨fun j lt => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals
     simp (disch := omega) [mulWidePartialFrame, Frame.set_slots, ite_eq_right,
@@ -968,54 +987,64 @@ private theorem mulWidePartials_ok {c : WideOpCtx}
 /-- Frame after the ten-instruction arithmetic prefix of 64-bit checked multiplication. -/
 private def mulWideArithFrame (c : WideOpCtx) : Flat.Frame 32 :=
   let f5 := mulWidePartialFrame c
-  let f6 := f5.set (c.r + 8) (Flat.BinOp.add.eval (f5.slots (c.r + 3)) (f5.slots (c.r + 4)))
-  let f7 := f6.set (c.r + 9) (Flat.BinOp.ult.eval (f6.slots (c.r + 8)) (f6.slots (c.r + 3)))
-  let f8 := f7.set (c.r + 1) (Flat.BinOp.add.eval (f7.slots (c.r + 8)) (f7.slots (c.r + 6)))
-  f8.set (c.r + 10) (Flat.BinOp.ult.eval (f8.slots (c.r + 1)) (f8.slots (c.r + 8)))
+  let f6 :=
+    f5.set (c.baseSlot + 8)
+      (Flat.BinOp.add.eval (f5.slots (c.baseSlot + 3)) (f5.slots (c.baseSlot + 4)))
+  let f7 :=
+    f6.set (c.baseSlot + 9)
+      (Flat.BinOp.ult.eval (f6.slots (c.baseSlot + 8)) (f6.slots (c.baseSlot + 3)))
+  let f8 :=
+    f7.set (c.baseSlot + 1)
+      (Flat.BinOp.add.eval (f7.slots (c.baseSlot + 8)) (f7.slots (c.baseSlot + 6)))
+  f8.set (c.baseSlot + 10)
+    (Flat.BinOp.ult.eval (f8.slots (c.baseSlot + 1)) (f8.slots (c.baseSlot + 8)))
 
 /-- High limb and carry slot values produced by `mulWideArithFrame`. -/
 private theorem mulWideArith_slots {c : WideOpCtx} (part : MulWidePartials c) :
-    (mulWideArithFrame c).slots (c.r + 1) =
+    (mulWideArithFrame c).slots (c.baseSlot + 1) =
         BitVec.ofNat 32
-          (((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32) %
+          (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+                (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
               2 ^ 32 +
-            (c.x / 2 ^ 32) * (c.y % 2 ^ 32) % 2 ^ 32) ∧
-      (mulWideArithFrame c).slots (c.r + 9) =
+            (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32) ∧
+      (mulWideArithFrame c).slots (c.baseSlot + 9) =
         BitVec.ofNat 32
           (if
-              (c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32 ≥
+              (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+                  (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32 ≥
                 2 ^ 32 then
             1
           else 0) ∧
-      (mulWideArithFrame c).slots (c.r + 10) =
+      (mulWideArithFrame c).slots (c.baseSlot + 10) =
         BitVec.ofNat 32
           (if
-              ((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 +
-                      (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32) %
+              ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+                      (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
                     2 ^ 32 +
-                  (c.x / 2 ^ 32) * (c.y % 2 ^ 32) % 2 ^ 32 ≥
+                  (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32 ≥
                 2 ^ 32 then
             1
           else 0) := by
-  have hp0h : (c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
+  have hp0h : (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
     have :=
-      Nat.mul_le_mul (show c.x % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-        (show c.y % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
+      Nat.mul_le_mul (show c.lhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
+        (show c.rhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
     omega
   refine ⟨?_, ?_, ?_⟩
   · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.s3, part.s4, part.s6, Flat.BinOp.eval, BitVec.ofNat_add_ofNat]
+      part.prodLoHi, part.cross1Lo, part.cross2Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat]
     apply BitVec.eq_of_toNat_eq
     simp only [BitVec.toNat_ofNat, Nat.add_mod_mod, Nat.mod_add_mod]
   · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.s3, part.s4, Flat.BinOp.eval, BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat,
+      part.prodLoHi, part.cross1Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt hp0h]
     split <;> split <;>
       first
       | rfl
       | omega
   · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.s3, part.s4, part.s6, Flat.BinOp.eval, BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat]
+      part.prodLoHi, part.cross1Lo, part.cross2Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat,
+      BitVec.toNat_ofNat]
     split <;> split <;>
       first
       | rfl
@@ -1023,25 +1052,25 @@ private theorem mulWideArith_slots {c : WideOpCtx} (part : MulWidePartials c) :
 
 /-- Evaluates the arithmetic prefix of 64-bit checked multiplication on a 32-bit target. -/
 private theorem compute_mul_wide_arith {c : WideOpCtx}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r) :
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
     ∃ st9, MulWideArithOut c st9 := by
   have part := mulWidePartials_ok ready
   obtain ⟨hSlotHi, hSlot9, hSlot10⟩ := mulWideArith_slots part
   have hEx1 :
     execPure c.fst.frame
         (seqs
-          [.bin c.r .mul c.alo c.blo, .bin (c.r + 3) .mulhu c.alo c.blo,
-            .bin (c.r + 4) .mul c.alo c.bhi, .bin (c.r + 5) .mulhu c.alo c.bhi,
-            .bin (c.r + 6) .mul c.ahi c.blo, .bin (c.r + 7) .mulhu c.ahi c.blo]) =
+          [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
+            .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
+            .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo]) =
       some (mulWidePartialFrame c) := by
     simp only [mulWidePartialFrame, execPure, seqs, Option.bind_some]
   have hEx2 :
     execPure (mulWidePartialFrame c)
         (seqs
-          [.bin (c.r + 8) .add (.slot (c.r + 3)) (.slot (c.r + 4)),
-            .bin (c.r + 9) .ult (.slot (c.r + 8)) (.slot (c.r + 3)),
-            .bin (c.r + 1) .add (.slot (c.r + 8)) (.slot (c.r + 6)),
-            .bin (c.r + 10) .ult (.slot (c.r + 1)) (.slot (c.r + 8))]) =
+          [.bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
+            .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
+            .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
+            .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))]) =
       some (mulWideArithFrame c) := by
     simp only [mulWideArithFrame, execPure, seqs, Option.bind_some]
     rfl
@@ -1050,13 +1079,14 @@ private theorem compute_mul_wide_arith {c : WideOpCtx}
       Reaches.seqs_append (Reaches.of_execPure hEx1) (Reaches.of_execPure hEx2), fun j lt => by
       simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.pre j lt],
       rfl, rfl, rfl, rfl, by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.s0],
+      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.prodLo],
       hSlotHi, by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.s5], by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.s7],
+      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.cross1Hi],
+      by
+      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.cross2Hi],
       hSlot9, hSlot10⟩
 
-/-- Five 0/1 overflow flags produced by 64-bit checked multiplication. -/
+/-- Five 0/1 overflow flags produced by 64-bit checked multiplication. This is data. -/
 private structure MulFlag5 where
   /-- both high limbs nonzero -/
   bothHi : Nat
@@ -1069,7 +1099,28 @@ private structure MulFlag5 where
   /-- second middle-limb carry -/
   carry2 : Nat
 
-/-- Each flag in a `MulFlag5` is either `0` or `1`. Proof-only evidence. -/
+/-- Computes the five 0/1 overflow flags for 64-bit multiplication of `x` and `y`. -/
+private def mulWideFlags (x y : Nat) : MulFlag5 :=
+  let x0 := x % 2 ^ 32
+  let x1 := x / 2 ^ 32
+  let y0 := y % 2 ^ 32
+  let y1 := y / 2 ^ 32
+  let p0h := x0 * y0 / 2 ^ 32
+  let p1l := x0 * y1 % 2 ^ 32
+  let p1h := x0 * y1 / 2 ^ 32
+  let p2l := x1 * y0 % 2 ^ 32
+  let p2h := x1 * y0 / 2 ^ 32
+  { bothHi := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
+    hi1 := if p1h ≠ 0 then 1 else 0
+    hi2 := if p2h ≠ 0 then 1 else 0
+    carry1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
+    carry2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0 }
+
+/-- Bitwise OR of all five overflow flags in a `MulFlag5`. -/
+private def MulFlag5.orMask (f : MulFlag5) : Nat :=
+  f.bothHi ||| f.hi1 ||| f.hi2 ||| f.carry1 ||| f.carry2
+
+/-- Each flag in a `MulFlag5` is either `0` or `1`. This is proof-only evidence. -/
 private structure MulFlag5Bits (f : MulFlag5) : Prop where
   /-- `bothHi` is 0 or 1 -/
   hBoth : f.bothHi = 0 ∨ f.bothHi = 1
@@ -1082,17 +1133,30 @@ private structure MulFlag5Bits (f : MulFlag5) : Prop where
   /-- `carry2` is 0 or 1 -/
   hCarry2 : f.carry2 = 0 ∨ f.carry2 = 1
 
+/-- All five overflow flags in a `MulFlag5` are zero. This is proof-only evidence. -/
+private structure MulFlag5Zero (f : MulFlag5) : Prop where
+  /-- `bothHi` is zero -/
+  hBoth : f.bothHi = 0
+  /-- `hi1` is zero -/
+  hHi1 : f.hi1 = 0
+  /-- `hi2` is zero -/
+  hHi2 : f.hi2 = 0
+  /-- `carry1` is zero -/
+  hCarry1 : f.carry1 = 0
+  /-- `carry2` is zero -/
+  hCarry2 : f.carry2 = 0
+
 /-- Five 0/1 flags whose bitwise OR is zero in `BitVec 32` are all zero. -/
 private theorem bit_or5_eq_zero {f : MulFlag5} (bits : MulFlag5Bits f)
-    (h : BitVec.ofNat 32 (f.bothHi ||| f.hi1 ||| f.hi2 ||| f.carry1 ||| f.carry2) = 0) :
-    f.bothHi = 0 ∧ f.hi1 = 0 ∧ f.hi2 = 0 ∧ f.carry1 = 0 ∧ f.carry2 = 0 := by
+    (h : BitVec.ofNat 32 f.orMask = 0) : MulFlag5Zero f := by
   have hNat := congrArg BitVec.toNat h
-  simp only [BitVec.toNat_ofNat] at hNat
+  simp only [MulFlag5.orMask, BitVec.toNat_ofNat] at hNat
   rcases bits.hBoth with h1 | h1 <;> rcases bits.hHi1 with h2 | h2 <;>
     rcases bits.hHi2 with h3 | h3 <;>
     rcases bits.hCarry1 with h4 | h4 <;>
     rcases bits.hCarry2 with h5 | h5 <;>
-    simp [h1, h2, h3, h4, h5] at hNat ⊢
+    simp [h1, h2, h3, h4, h5] at hNat
+  exact ⟨h1, h2, h3, h4, h5⟩
 
 /-- Product decomposition of two 64-bit numbers into their 32-bit limbs. -/
 private theorem mul_limb_decomp (x y : Nat) :
@@ -1123,265 +1187,226 @@ private theorem mul_limb_decomp (x y : Nat) :
       simp only [Nat.mul_add, Nat.add_mul, ha, hb, hc]
       omega
 
-/-- Connects the five 64-bit multiplication overflow flags to the exact overflow condition. -/
-private theorem compute_mul_wide_check {x y : Nat} {res : Val}
-    (cases :
-      (x * y < 2 ^ 64 ∧ res = .ok (.scalar .u64 (x * y))) ∨ (2 ^ 64 ≤ x * y ∧ res = .err .unit)) :
-    let x0 := x % 2 ^ 32
-    let x1 := x / 2 ^ 32
-    let y0 := y % 2 ^ 32
-    let y1 := y / 2 ^ 32
-    let p0h := x0 * y0 / 2 ^ 32
-    let p1l := x0 * y1 % 2 ^ 32
-    let p1h := x0 * y1 / 2 ^ 32
-    let p2l := x1 * y0 % 2 ^ 32
-    let p2h := x1 * y0 / 2 ^ 32
-    let bBoth := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
-    let b1h := if p1h ≠ 0 then 1 else 0
-    let b2h := if p2h ≠ 0 then 1 else 0
-    let bC1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
-    let bC2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0
-    (∃ n,
-        res = .ok (.scalar .u64 n) ∧
-          n < Scalar.size .w32 .u64 ∧
-          BitVec.ofNat 32 (bBoth ||| b1h ||| b2h ||| bC1 ||| bC2) = 0 ∧
-          BitVec.ofNat 32 (x0 * y0) = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-          BitVec.ofNat 32 ((p0h + p1l) % 2 ^ 32 + p2l) = BitVec.ofNat 32 (n / 2 ^ 32)) ∨
-      (res = .err .unit ∧ BitVec.ofNat 32 (bBoth ||| b1h ||| b2h ||| bC1 ||| bC2) ≠ 0) := by
-  intro x0 x1 y0 y1 p0h p1l p1h p2l p2h bBoth b1h b2h bC1 bC2
+/-- Postcondition for non-overflowing 64-bit checked multiplication limbs and flags. This is
+proof-only evidence. -/
+private structure MulWideFitOut (x y : Nat) : Prop where
+  /-- combined overflow flag mask is zero -/
+  flagZero : BitVec.ofNat 32 (mulWideFlags x y).orMask = 0
+  /-- low 32-bit limb matches `(x * y) % 2 ^ 32` -/
+  loEq : BitVec.ofNat 32 ((x % 2 ^ 32) * (y % 2 ^ 32)) = BitVec.ofNat 32 ((x * y) % 2 ^ 32)
+  /-- high 32-bit limb matches `(x * y) / 2 ^ 32` -/
+  hiEq :
+    BitVec.ofNat 32
+        (((x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 + (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32) % 2 ^ 32 +
+          (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32) =
+      BitVec.ofNat 32 ((x * y) / 2 ^ 32)
+
+/-- When `x * y < 2 ^ 64`, all five overflow flags vanish and the computed limbs equal `x * y`. -/
+private theorem compute_mul_wide_fit {x y : Nat} (lt : x * y < 2 ^ 64) : MulWideFitOut x y := by
   have hDecomp := mul_limb_decomp x y
-  have hMulLo : x0 * y0 % 2 ^ 32 = (x * y) % 2 ^ 32 := by
-    dsimp only [x0, y0]
+  have hMulLo : (x % 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 = (x * y) % 2 ^ 32 := by
     rw [hDecomp, show (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 by decide]
     omega
-  have hMulHi : p0h + p1l + p2l + 2 ^ 32 * (p1h + p2h + x1 * y1) = (x * y) / 2 ^ 32 := by
-    dsimp only [x0, x1, y0, y1, p0h, p1l, p1h, p2l, p2h]
+  have hMulHi :
+    (x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 + (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32 +
+        (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 +
+        2 ^ 32 *
+          ((x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32 + (x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 +
+            (x / 2 ^ 32) * (y / 2 ^ 32)) =
+      (x * y) / 2 ^ 32 := by
     rw [hDecomp]
     omega
-  rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-  · have hDivLt : x * y / 2 ^ 32 < 2 ^ 32 := by omega
-    have hSumZero : p1h + p2h + x1 * y1 = 0 := by omega
-    have hx1y1 : x1 * y1 = 0 := by omega
-    have h1h : p1h = 0 := by omega
-    have h2h : p2h = 0 := by omega
-    have h0Both : bBoth = 0 := by rcases Nat.mul_eq_zero.1 hx1y1 with h0 | h0 <;> simp [bBoth, h0]
-    have h0C1 : bC1 = 0 := by
-      simp [bC1]
-      omega
-    have h0C2 : bC2 = 0 := by
-      simp [bC2]
-      omega
-    refine
-      .inl
-        ⟨x * y, rfl, by simpa [Scalar.size, Width.bits, Width.w32] using lt, by
-          simp [h0Both, b1h, b2h, h1h, h2h, h0C1, h0C2], ?_, ?_⟩
-    · apply BitVec.eq_of_toNat_eq
-      simp [BitVec.toNat_ofNat, hMulLo]
-    · apply BitVec.eq_of_toNat_eq
-      simp [BitVec.toNat_ofNat]
-      rw [← hMulHi, h1h, h2h, hx1y1]
-      omega
-  · refine .inr ⟨rfl, fun h0 => ?_⟩
-    have hBits : MulFlag5Bits ⟨bBoth, b1h, b2h, bC1, bC2⟩ :=
-      ⟨by
-        dsimp only [bBoth]
-        split <;> omega, by
-        dsimp only [b1h]
-        split <;> omega, by
-        dsimp only [b2h]
-        split <;> omega, by
-        dsimp only [bC1]
-        split <;> omega, by
-        dsimp only [bC2]
-        split <;> omega⟩
-    have hZ := bit_or5_eq_zero hBits h0
-    dsimp only at hZ
-    have hX1Y1 : x1 * y1 = 0 := by
-      by_cases hX : x1 = 0
-      · simp [hX]
-      · by_cases hY : y1 = 0
-        · simp [hY]
-        · have : bBoth = 1 := by simp [bBoth, hX, hY]
-          omega
-    have h1h : p1h = 0 := by
-      by_cases hEq : p1h = 0
-      · exact hEq
-      · have : b1h = 1 := by simp [b1h, hEq]
-        omega
-    have h2h : p2h = 0 := by
-      by_cases hEq : p2h = 0
-      · exact hEq
-      · have : b2h = 1 := by simp [b2h, hEq]
-        omega
-    have hC1Lt : p0h + p1l < 2 ^ 32 := by
-      by_cases hLt : p0h + p1l < 2 ^ 32
-      · exact hLt
-      · have hOne : bC1 = 1 := by simp only [bC1, show p0h + p1l ≥ 2 ^ 32 by omega, ↓reduceIte]
-        omega
-    have hC2Lt : (p0h + p1l) % 2 ^ 32 + p2l < 2 ^ 32 := by
-      by_cases hLt : (p0h + p1l) % 2 ^ 32 + p2l < 2 ^ 32
-      · exact hLt
-      · have hOne : bC2 = 1 := by
-          simp only [bC2, show (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 by omega, ↓reduceIte]
-        omega
-    have hAll : x * y < 2 ^ 64 := by
-      have hx0y1 : x0 * y1 = p1l + 2 ^ 32 * p1h := by omega
-      have hx1y0 : x1 * y0 = p2l + 2 ^ 32 * p2h := by omega
-      have hx0y0 : x0 * y0 = x0 * y0 % 2 ^ 32 + 2 ^ 32 * p0h := by omega
-      rw [hDecomp, hx0y1, hx1y0, hx0y0, h1h, h2h, hX1Y1]
-      omega
+  have hx1y1 : (x / 2 ^ 32) * (y / 2 ^ 32) = 0 := by omega
+  have h1h : (x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32 = 0 := by omega
+  have h2h : (x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 = 0 := by omega
+  have hBoth0 : (mulWideFlags x y).bothHi = 0 := by
+    rcases Nat.mul_eq_zero.1 hx1y1 with h0 | h0 <;> simp [mulWideFlags, h0]
+  have hC1 : (mulWideFlags x y).carry1 = 0 := by
+    dsimp only [mulWideFlags]
+    split <;> omega
+  have hC2 : (mulWideFlags x y).carry2 = 0 := by
+    dsimp only [mulWideFlags]
+    split <;> omega
+  refine ⟨?_, ?_, ?_⟩
+  · rw [MulFlag5.orMask, hBoth0, hC1, hC2]
+    simp [mulWideFlags, h1h, h2h]
+  · apply BitVec.eq_of_toNat_eq
+    simp [BitVec.toNat_ofNat, hMulLo]
+  · apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_ofNat]
+    rw [← hMulHi, h1h, h2h, hx1y1]
     omega
+
+/-- When `2 ^ 64 ≤ x * y`, at least one of the five multiplication overflow flags is nonzero. -/
+private theorem compute_mul_wide_overflow {x y : Nat} (ge : 2 ^ 64 ≤ x * y) :
+    BitVec.ofNat 32 (mulWideFlags x y).orMask ≠ 0 := by
+  intro h0
+  have hBits : MulFlag5Bits (mulWideFlags x y) :=
+    ⟨by
+      dsimp only [mulWideFlags]
+      split <;> omega, by
+      dsimp only [mulWideFlags]
+      split <;> omega, by
+      dsimp only [mulWideFlags]
+      split <;> omega, by
+      dsimp only [mulWideFlags]
+      split <;> omega, by
+      dsimp only [mulWideFlags]
+      split <;> omega⟩
+  have hZ := bit_or5_eq_zero hBits h0
+  have hBoth := hZ.hBoth
+  have hHi1 := hZ.hHi1
+  have hHi2 := hZ.hHi2
+  have hC1 := hZ.hCarry1
+  have hC2 := hZ.hCarry2
+  simp only [mulWideFlags, ite_eq_right_iff, Nat.one_ne_zero, imp_false, Decidable.not_not, not_and,
+    ge_iff_le, Nat.not_le] at hBoth hHi1 hHi2 hC1 hC2
+  have hX1Y1 : (x / 2 ^ 32) * (y / 2 ^ 32) = 0 := by
+    by_cases hX : x / 2 ^ 32 = 0
+    · simp [hX]
+    · simp [hBoth hX]
+  have hDecomp := mul_limb_decomp x y
+  have hx0y1 :
+    (x % 2 ^ 32) * (y / 2 ^ 32) =
+      (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32) := by
+    omega
+  have hx1y0 :
+    (x / 2 ^ 32) * (y % 2 ^ 32) =
+      (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32) := by
+    omega
+  have hx0y0 :
+    (x % 2 ^ 32) * (y % 2 ^ 32) =
+      (x % 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32) := by
+    omega
+  rw [hDecomp, hx0y1, hx1y0, hx0y0, hHi1, hHi2, hX1Y1] at ge
+  omega
+
+/-- Evaluating `Flat.BinOp.ne` against `0#32` produces `1` for any nonzero 32-bit natural. -/
+private theorem bv32_ne_zero_eval {u : Nat} (hu : u < 2 ^ 32) :
+    Flat.BinOp.eval .ne (BitVec.ofNat 32 u) 0#32 = BitVec.ofNat 32 (if u ≠ 0 then 1 else 0) := by
+  simp only [Flat.BinOp.eval]
+  by_cases h : u = 0
+  · simp [h]
+  · simp only [h, ne_eq, not_false_eq_true, ↓reduceIte]
+    have hNeBv : BitVec.ofNat 32 u ≠ 0#32 := fun heq => by
+      have hN := congrArg BitVec.toNat heq
+      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu] at hN
+      exact h hN
+    simp [hNeBv]
+
+/-- Frame produced by the nine-instruction overflow-flag suffix of 64-bit checked multiplication. -/
+private def mulWideFlagFrame (c : WideOpCtx) (f9 : Flat.Frame 32) : Flat.Frame 32 :=
+  let f10 := f9.set (c.baseSlot + 11) (Flat.BinOp.ne.eval (c.ahi.eval f9) 0#32)
+  let f11 := f10.set (c.baseSlot + 12) (Flat.BinOp.ne.eval (c.bhi.eval f10) 0#32)
+  let f12 :=
+    f11.set (c.baseSlot + 13)
+      (Flat.BinOp.band.eval (f11.slots (c.baseSlot + 11)) (f11.slots (c.baseSlot + 12)))
+  let f13 := f12.set (c.baseSlot + 14) (Flat.BinOp.ne.eval (f12.slots (c.baseSlot + 5)) 0#32)
+  let f14 := f13.set (c.baseSlot + 15) (Flat.BinOp.ne.eval (f13.slots (c.baseSlot + 7)) 0#32)
+  let f15 :=
+    f14.set (c.baseSlot + 2)
+      (Flat.BinOp.bor.eval (f14.slots (c.baseSlot + 13)) (f14.slots (c.baseSlot + 14)))
+  let f16 :=
+    f15.set (c.baseSlot + 2)
+      (Flat.BinOp.bor.eval (f15.slots (c.baseSlot + 2)) (f15.slots (c.baseSlot + 15)))
+  let f17 :=
+    f16.set (c.baseSlot + 2)
+      (Flat.BinOp.bor.eval (f16.slots (c.baseSlot + 2)) (f16.slots (c.baseSlot + 9)))
+  f17.set (c.baseSlot + 2)
+    (Flat.BinOp.bor.eval (f17.slots (c.baseSlot + 2)) (f17.slots (c.baseSlot + 10)))
 
 /-- Evaluates the overflow-flag suffix of 64-bit checked multiplication on `st9`. -/
 private theorem compute_mul_wide_flags {c : WideOpCtx} {st9 : Flat.State 32}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r)
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
     (arith : MulWideArithOut c st9) :
-    let x0 := c.x % 2 ^ 32
-    let x1 := c.x / 2 ^ 32
-    let y0 := c.y % 2 ^ 32
-    let y1 := c.y / 2 ^ 32
-    let p0h := x0 * y0 / 2 ^ 32
-    let p1l := x0 * y1 % 2 ^ 32
-    let p1h := x0 * y1 / 2 ^ 32
-    let p2l := x1 * y0 % 2 ^ 32
-    let p2h := x1 * y0 / 2 ^ 32
-    let bBoth := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
-    let b1h := if p1h ≠ 0 then 1 else 0
-    let b2h := if p2h ≠ 0 then 1 else 0
-    let bC1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
-    let bC2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0
-    ∃ f18,
-      execPure st9.frame
-            (seqs
-              [.bin (c.r + 11) .ne c.ahi (.imm 0), .bin (c.r + 12) .ne c.bhi (.imm 0),
-                .bin (c.r + 13) .band (.slot (c.r + 11)) (.slot (c.r + 12)),
-                .bin (c.r + 14) .ne (.slot (c.r + 5)) (.imm 0),
-                .bin (c.r + 15) .ne (.slot (c.r + 7)) (.imm 0),
-                .bin (c.r + 2) .bor (.slot (c.r + 13)) (.slot (c.r + 14)),
-                .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 15)),
-                .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 9)),
-                .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 10))]) =
-          some f18 ∧
-        f18.slots (c.r + 2) = BitVec.ofNat 32 (bBoth ||| b1h ||| b2h ||| bC1 ||| bC2) := by
-  intro x0 x1 y0 y1 p0h p1l p1h p2l p2h bBoth b1h b2h bC1 bC2
+    execPure st9.frame
+          (seqs
+            [.bin (c.baseSlot + 11) .ne c.ahi (.imm 0), .bin (c.baseSlot + 12) .ne c.bhi (.imm 0),
+              .bin (c.baseSlot + 13) .band (.slot (c.baseSlot + 11)) (.slot (c.baseSlot + 12)),
+              .bin (c.baseSlot + 14) .ne (.slot (c.baseSlot + 5)) (.imm 0),
+              .bin (c.baseSlot + 15) .ne (.slot (c.baseSlot + 7)) (.imm 0),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 13)) (.slot (c.baseSlot + 14)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 15)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 9)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))]) =
+        some (mulWideFlagFrame c st9.frame) ∧
+      (mulWideFlagFrame c st9.frame).slots (c.baseSlot + 2) =
+        BitVec.ofNat 32 (mulWideFlags c.lhsVal c.rhsVal).orMask := by
   have hx := ready.hx
   have hy := ready.hy
-  have hx1 : x1 < 2 ^ 32 := by omega
-  have hy1 : y1 < 2 ^ 32 := by omega
-  have hp1h : p1h < 2 ^ 32 := by
-    have := Nat.mul_le_mul (show x0 ≤ 2 ^ 32 - 1 by omega) (show y1 ≤ 2 ^ 32 - 1 by omega)
+  have hx1 : c.lhsVal / 2 ^ 32 < 2 ^ 32 := by omega
+  have hy1 : c.rhsVal / 2 ^ 32 < 2 ^ 32 := by omega
+  have hp1h : (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
+    have :=
+      Nat.mul_le_mul (show c.lhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
+        (show c.rhsVal / 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
     omega
-  have hp2h : p2h < 2 ^ 32 := by
-    have := Nat.mul_le_mul (show x1 ≤ 2 ^ 32 - 1 by omega) (show y0 ≤ 2 ^ 32 - 1 by omega)
+  have hp2h : (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
+    have :=
+      Nat.mul_le_mul (show c.lhsVal / 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
+        (show c.rhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
     omega
-  have hahi9 : c.ahi.eval st9.frame = BitVec.ofNat 32 x1 := by
+  have hahi9 : c.ahi.eval st9.frame = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
     cases hA : c.ahi with
     | imm _ => simpa [hA] using ready.hahi
     | slot s =>
       have hEval := ready.hahi
       simp only [hA, Flat.Operand.eval] at hEval ⊢
       rw [arith.pre s (ready.ahiB s hA), hEval]
-  have hbhi9 : c.bhi.eval st9.frame = BitVec.ofNat 32 y1 := by
+  have hbhi9 : c.bhi.eval st9.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
     cases hB : c.bhi with
     | imm _ => simpa [hB] using ready.hbhi
     | slot s =>
       have hEval := ready.hbhi
       simp only [hB, Flat.Operand.eval] at hEval ⊢
       rw [arith.pre s (ready.bhiB s hB), hEval]
-  have hne0 :
-    ∀ u : Nat,
-      u < 2 ^ 32 →
-        Flat.BinOp.eval .ne (BitVec.ofNat 32 u) 0#32 =
-          BitVec.ofNat 32 (if u ≠ 0 then 1 else 0) := by
-    intro u hu
-    simp only [Flat.BinOp.eval]
-    by_cases h : u = 0
-    · simp [h]
-    · simp only [h, ne_eq, not_false_eq_true, ↓reduceIte]
-      have hNeBv : BitVec.ofNat 32 u ≠ 0#32 := fun heq => by
-        have hN := congrArg BitVec.toNat heq
-        simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu] at hN
-        exact h hN
-      simp [hNeBv]
-  let f10 := st9.frame.set (c.r + 11) (Flat.BinOp.ne.eval (c.ahi.eval st9.frame) 0#32)
-  let f11 := f10.set (c.r + 12) (Flat.BinOp.ne.eval (c.bhi.eval f10) 0#32)
-  let f12 := f11.set (c.r + 13) (Flat.BinOp.band.eval (f11.slots (c.r + 11)) (f11.slots (c.r + 12)))
-  let f13 := f12.set (c.r + 14) (Flat.BinOp.ne.eval (f12.slots (c.r + 5)) 0#32)
-  let f14 := f13.set (c.r + 15) (Flat.BinOp.ne.eval (f13.slots (c.r + 7)) 0#32)
-  let f15 := f14.set (c.r + 2) (Flat.BinOp.bor.eval (f14.slots (c.r + 13)) (f14.slots (c.r + 14)))
-  let f16 := f15.set (c.r + 2) (Flat.BinOp.bor.eval (f15.slots (c.r + 2)) (f15.slots (c.r + 15)))
-  let f17 := f16.set (c.r + 2) (Flat.BinOp.bor.eval (f16.slots (c.r + 2)) (f16.slots (c.r + 9)))
-  let f18 := f17.set (c.r + 2) (Flat.BinOp.bor.eval (f17.slots (c.r + 2)) (f17.slots (c.r + 10)))
-  have hEx :
-    execPure st9.frame
-        (seqs
-          [.bin (c.r + 11) .ne c.ahi (.imm 0), .bin (c.r + 12) .ne c.bhi (.imm 0),
-            .bin (c.r + 13) .band (.slot (c.r + 11)) (.slot (c.r + 12)),
-            .bin (c.r + 14) .ne (.slot (c.r + 5)) (.imm 0),
-            .bin (c.r + 15) .ne (.slot (c.r + 7)) (.imm 0),
-            .bin (c.r + 2) .bor (.slot (c.r + 13)) (.slot (c.r + 14)),
-            .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 15)),
-            .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 9)),
-            .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 10))]) =
-      some f18 := by
-    simp only [f18, f17, f16, f15, f14, f13, f12, f11, f10, execPure, seqs, Option.bind_some]
-    rfl
   have hBand :
-    Flat.BinOp.eval .band (BitVec.ofNat 32 (if x1 ≠ 0 then 1 else 0))
-        (BitVec.ofNat 32 (if y1 ≠ 0 then 1 else 0)) =
-      BitVec.ofNat 32 bBoth := by
-    by_cases hx1z : x1 = 0 <;> by_cases hy1z : y1 = 0 <;> simp [bBoth, Flat.BinOp.eval, hx1z, hy1z]
-  have hs13 : f14.slots (c.r + 13) = BitVec.ofNat 32 bBoth := by
-    simp (disch := omega) only [f14, f13, f12, f11, f10, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      Operand.eval_set_above ready.bhiB, hahi9, hbhi9, hne0 x1 hx1, hne0 y1 hy1, hBand]
-  have hs14 : f14.slots (c.r + 14) = BitVec.ofNat 32 b1h := by
-    simp (disch := omega) only [f14, f13, f12, f11, f10, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      arith.slot5, hne0 p1h hp1h, b1h, p1h, x0, y1]
-  have hs15 : f14.slots (c.r + 15) = BitVec.ofNat 32 b2h := by
-    simp (disch := omega) only [f14, f13, f12, f11, f10, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      arith.slot7, hne0 p2h hp2h, b2h, p2h, x1, y0]
-  have hs9 : f14.slots (c.r + 9) = BitVec.ofNat 32 bC1 := by
-    simp (disch := omega) only [f14, f13, f12, f11, f10, Frame.set_slots, ite_eq_right, arith.slot9,
-      bC1, p0h, p1l, x0, y0, y1]
-  have hs10 : f14.slots (c.r + 10) = BitVec.ofNat 32 bC2 := by
-    simp (disch := omega) only [f14, f13, f12, f11, f10, Frame.set_slots, ite_eq_right,
-      arith.slot10, bC2, p0h, p1l, p2l, x0, x1, y0, y1]
-  refine ⟨f18, hEx, ?_⟩
-  simp (disch := omega) only [f18, f17, f16, f15, Frame.set_slots, ite_eq_right, ↓reduceIte, hs13,
-    hs14, hs15, hs9, hs10, Flat.BinOp.eval, BitVec.ofNat_or]
+    Flat.BinOp.eval .band (BitVec.ofNat 32 (if c.lhsVal / 2 ^ 32 ≠ 0 then 1 else 0))
+        (BitVec.ofNat 32 (if c.rhsVal / 2 ^ 32 ≠ 0 then 1 else 0)) =
+      BitVec.ofNat 32 (mulWideFlags c.lhsVal c.rhsVal).bothHi := by
+    by_cases hx1z : c.lhsVal / 2 ^ 32 = 0 <;> by_cases hy1z : c.rhsVal / 2 ^ 32 = 0 <;>
+      simp [mulWideFlags, Flat.BinOp.eval, hx1z, hy1z]
+  refine ⟨?_, ?_⟩
+  · simp only [mulWideFlagFrame, execPure, seqs, Option.bind_some]
+    rfl
+  simp (disch := omega) only [mulWideFlagFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
+    Operand.eval_set_above ready.bhiB, hahi9, hbhi9, bv32_ne_zero_eval hx1, bv32_ne_zero_eval hy1,
+    hBand, arith.slot5, arith.slot7, arith.slot9, arith.slot10, bv32_ne_zero_eval hp1h,
+    bv32_ne_zero_eval hp2h]
+  simp only [Flat.BinOp.eval, BitVec.ofNat_or, MulFlag5.orMask, mulWideFlags]
 
-/-- Evaluates checked 64-bit multiplication on a 32-bit target into slots `r`, `r + 1`, and
-`r + 2`. -/
+/-- Evaluates checked 64-bit multiplication on a 32-bit target into slots `baseSlot`,
+`baseSlot + 1`, and `baseSlot + 2`. -/
 private theorem compute_mul_wide {c : WideOpCtx} {res : Val}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.x c.y c.r)
-    (h : CheckedOp.apply .w32 .mul .u64 c.x c.y = some res) :
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
+    (h : CheckedOp.apply .w32 .mul .u64 c.lhsVal c.rhsVal = some res) :
     ∃ fst',
       Reaches c.ctx
           (seqs
-            [.bin c.r .mul c.alo c.blo, .bin (c.r + 3) .mulhu c.alo c.blo,
-              .bin (c.r + 4) .mul c.alo c.bhi, .bin (c.r + 5) .mulhu c.alo c.bhi,
-              .bin (c.r + 6) .mul c.ahi c.blo, .bin (c.r + 7) .mulhu c.ahi c.blo,
-              .bin (c.r + 8) .add (.slot (c.r + 3)) (.slot (c.r + 4)),
-              .bin (c.r + 9) .ult (.slot (c.r + 8)) (.slot (c.r + 3)),
-              .bin (c.r + 1) .add (.slot (c.r + 8)) (.slot (c.r + 6)),
-              .bin (c.r + 10) .ult (.slot (c.r + 1)) (.slot (c.r + 8)),
-              .bin (c.r + 11) .ne c.ahi (.imm 0), .bin (c.r + 12) .ne c.bhi (.imm 0),
-              .bin (c.r + 13) .band (.slot (c.r + 11)) (.slot (c.r + 12)),
-              .bin (c.r + 14) .ne (.slot (c.r + 5)) (.imm 0),
-              .bin (c.r + 15) .ne (.slot (c.r + 7)) (.imm 0),
-              .bin (c.r + 2) .bor (.slot (c.r + 13)) (.slot (c.r + 14)),
-              .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 15)),
-              .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 9)),
-              .bin (c.r + 2) .bor (.slot (c.r + 2)) (.slot (c.r + 10))])
+            [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
+              .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
+              .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo,
+              .bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
+              .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
+              .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
+              .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8)),
+              .bin (c.baseSlot + 11) .ne c.ahi (.imm 0), .bin (c.baseSlot + 12) .ne c.bhi (.imm 0),
+              .bin (c.baseSlot + 13) .band (.slot (c.baseSlot + 11)) (.slot (c.baseSlot + 12)),
+              .bin (c.baseSlot + 14) .ne (.slot (c.baseSlot + 5)) (.imm 0),
+              .bin (c.baseSlot + 15) .ne (.slot (c.baseSlot + 7)) (.imm 0),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 13)) (.slot (c.baseSlot + 14)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 15)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 9)),
+              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))])
           c.fst fst' ∧
-        ComputedWide c.r (c.r + 1) (c.r + 2) c.fst fst' res := by
+        ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
   obtain ⟨exact, hApp⟩ :=
     checked_apply h (by simpa [Scalar.size, Width.bits, Width.w32] using ready.hx)
   obtain rfl := hApp.onMul rfl
   obtain ⟨st9, arith⟩ := compute_mul_wide_arith ready
-  obtain ⟨f18, hexTail, hf18⟩ := compute_mul_wide_flags ready arith
-  let st18 : Flat.State 32 := { st9 with frame := f18 }
-  have hpre : ∀ j < c.r, st18.frame.slots j = c.fst.frame.slots j := fun j lt => by
+  obtain ⟨hexTail, hf18⟩ := compute_mul_wide_flags ready arith
+  let st18 : Flat.State 32 := { st9 with frame := mulWideFlagFrame c st9.frame }
+  have hpre : ∀ j < c.baseSlot, st18.frame.slots j = c.fst.frame.slots j := fun j lt => by
     refine (execPure_slots hexTail ?_).trans (arith.pre j lt)
     simp [pureWrites, seqs]
     omega
@@ -1390,24 +1415,34 @@ private theorem compute_mul_wide {c : WideOpCtx} {res : Val}
     ⟨st18, by simpa [seqs] using hReach,
       ⟨hpre, (execPure_dataAddr hexTail).trans arith.dataAddr, ⟨arith.mem, arith.world, arith.cost⟩,
         ?_⟩⟩
-  have hLo18 : st18.frame.slots c.r = BitVec.ofNat 32 ((c.x % 2 ^ 32) * (c.y % 2 ^ 32)) :=
+  have hLo18 :
+    st18.frame.slots c.baseSlot = BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32)) :=
     (execPure_slots hexTail (by simp [pureWrites, seqs])).trans arith.slotLo
   have hHi18 :
-    st18.frame.slots (c.r + 1) =
+    st18.frame.slots (c.baseSlot + 1) =
       BitVec.ofNat 32
-        (((c.x % 2 ^ 32) * (c.y % 2 ^ 32) / 2 ^ 32 + (c.x % 2 ^ 32) * (c.y / 2 ^ 32) % 2 ^ 32) %
+        (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
+              (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
             2 ^ 32 +
-          (c.x / 2 ^ 32) * (c.y % 2 ^ 32) % 2 ^ 32) :=
+          (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32) :=
     (execPure_slots hexTail (by simp [pureWrites, seqs])).trans arith.slotHi
-  rw [hLo18, hHi18, show st18.frame.slots (c.r + 2) = _ from hf18]
-  exact compute_mul_wide_check (by simpa [Scalar.size] using hApp.outcome)
+  rw [hLo18, hHi18, show st18.frame.slots (c.baseSlot + 2) = _ from hf18]
+  rcases by simpa [Scalar.size] using hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
+  · have hFit := compute_mul_wide_fit lt
+    exact
+      .inl
+        ⟨c.lhsVal * c.rhsVal, rfl, by simpa [Scalar.size] using lt, hFit.flagZero, hFit.loEq,
+          hFit.hiEq⟩
+  · exact .inr ⟨rfl, compute_mul_wide_overflow ge⟩
 
+/-- On a 32-bit target, `Result () u64` occupies 16 bytes. -/
 private theorem result_size_wide : Ty.size .w32 (.result .unit .u64) = 16 := by decide
 
+/-- On a 32-bit target, the `u64` payload of `Result () u64` begins at byte offset 8. -/
 private theorem result_payload_wide :
     Layout.payloadOffset .w32 (TyList.shapes .w32 (.cons .u64 (.cons .unit .nil))) = 8 := by decide
 
-/-- Parameters for writing a 64-bit checked arithmetic `Result` on a 32-bit target. -/
+/-- Parameters for writing a 64-bit checked arithmetic `Result` on a 32-bit target. This is data. -/
 private structure WideTailCtx where
   /-- 32-bit Flat execution context -/
   ctx : Flat.Ctx 32
@@ -1472,7 +1507,7 @@ private theorem checked_tail_wide_store {c : WideTailCtx} (req : WideTailReq c) 
         simpa [Memory.writable, step.regionsEq, Nat.add_assoc, Flat.Width.bytes] using
           writable_within req.writable (start := k) (len := 4) hIn)
 
-/-- Zero-initializes the four 4-byte words of a wide `Result`. -/
+/-- Zero-initializing the four 4-byte words of a wide `Result` writes sixteen zero bytes. -/
 private theorem checked_tail_wide_zero {c : WideTailCtx} (req : WideTailReq c) :
     Reaches c.ctx
       (seqs
@@ -1665,7 +1700,8 @@ private theorem checked_tail_wide {c : WideTailCtx} (req : WideTailReq c) :
         by decide] at t
     simpa [seqs, Layout.zeros, List.drop_append] using t
 
-/-- Parameters shared across the wide and narrow simulation proofs of `checked_sim`. -/
+/-- Parameters shared across the wide and narrow simulation proofs of `checked_sim`. This is
+data. -/
 private structure CheckedSimCtx (width : Width) where
   /-- run parameters -/
   run : Run width
@@ -1686,27 +1722,27 @@ private structure CheckedSimCtx (width : Width) where
   /-- right operand atom -/
   rhs : Atom
   /-- left evaluated scalar value -/
-  x : Nat
+  lhsVal : Nat
   /-- right evaluated scalar value -/
-  y : Nat
+  rhsVal : Nat
   /-- evaluated `Result` value -/
   res : Val
 
-/-- Evidence shared across the wide and narrow simulation proofs of `checked_sim`. Proof-only
-evidence. -/
+/-- Evidence shared across the wide and narrow simulation proofs of `checked_sim`. This is
+proof-only evidence. -/
 private structure CheckedSimReq {width : Width} (c : CheckedSimCtx width) : Prop where
   /-- simulation invariant and lowering hypotheses before the expression -/
   before : Before c.run c.low c.chk (.checked c.op c.ty c.lhs c.rhs) c.st c.fst
   /-- checked type is `Result () ty` -/
   chkTy : c.chk.ty = some (.result .unit (.scalar c.ty))
-  /-- left atom evaluates to `c.x` -/
-  hx : Atom.evalScalar width c.st.cells c.ty c.lhs = some c.x
-  /-- right atom evaluates to `c.y` -/
-  hy : Atom.evalScalar width c.st.cells c.ty c.rhs = some c.y
+  /-- left atom evaluates to `c.lhsVal` -/
+  hx : Atom.evalScalar width c.st.cells c.ty c.lhs = some c.lhsVal
+  /-- right atom evaluates to `c.rhsVal` -/
+  hy : Atom.evalScalar width c.st.cells c.ty c.rhs = some c.rhsVal
   /-- checked operation yields `c.res` -/
-  applied : c.op.apply width c.ty c.x c.y = some c.res
+  applied : c.op.apply width c.ty c.lhsVal c.rhsVal = some c.res
 
-/-- Unpacked `AtomWideRun` fields with named projections. Proof-only evidence. -/
+/-- Unpacked `AtomWideRun` fields with named projections. This is proof-only evidence. -/
 private structure WideAtomEval (run : Run .w32) (alloc : Alloc) (code : Flat.Stmt)
     (lo hi : Flat.Operand) (fst fst' : Flat.State 32) (n : Nat) : Prop where
   /-- atom code reaches `fst'` -/
@@ -1718,7 +1754,7 @@ private structure WideAtomEval (run : Run .w32) (alloc : Alloc) (code : Flat.Stm
   /-- high operand holds `n / 2 ^ 32` -/
   hiVal : hi.eval fst'.frame = BitVec.ofNat 32 (n / 2 ^ 32)
 
-/-- Parameters for unpacking an `AtomWideRun` conjunction. -/
+/-- Parameters for unpacking an `AtomWideRun` conjunction. This is data. -/
 private structure WideAtomRunCtx where
   /-- run parameters -/
   run : Run .w32
@@ -1750,26 +1786,26 @@ private theorem WideAtomEval.of_run {a : WideAtomRunCtx}
   revert h'
   simpa only [and_imp] using @WideAtomEval.mk a.run a.alloc a.code a.lo a.hi a.fst a.fst' a.val
 
-/-- Data for the memory-destination branch of `checked_sim_wide`. -/
+/-- Data for the memory-destination branch of `checked_sim_wide`. This is data. -/
 private structure WideMemCtx where
   /-- shared checked-operation context -/
   base : CheckedSimCtx .w32
   /-- left atom lowered code -/
-  c₁ : Flat.Stmt
+  lhsCode : Flat.Stmt
   /-- left atom low operand -/
   alo : Flat.Operand
   /-- left atom high operand -/
   ahi : Flat.Operand
   /-- allocator after left atom -/
-  m₁ : Alloc
+  afterLhs : Alloc
   /-- right atom lowered code -/
-  c₂ : Flat.Stmt
+  rhsCode : Flat.Stmt
   /-- right atom low operand -/
   blo : Flat.Operand
   /-- right atom high operand -/
   bhi : Flat.Operand
   /-- allocator after right atom -/
-  m₂ : Alloc
+  afterRhs : Alloc
   /-- Flat state after both atoms -/
   fst₂ : Flat.State 32
   /-- destination address slot -/
@@ -1777,7 +1813,7 @@ private structure WideMemCtx where
   /-- destination byte offset -/
   off : Nat
 
-/-- Evidence for `checked_sim_wide_mem`. Proof-only evidence. -/
+/-- Evidence for `checked_sim_wide_mem`. This is proof-only evidence. -/
 private structure WideMemReq (w : WideMemCtx) : Prop where
   /-- shared checked-operation requirements -/
   req : CheckedSimReq w.base
@@ -1786,52 +1822,57 @@ private structure WideMemReq (w : WideMemCtx) : Prop where
   /-- scalar type is `u64` -/
   tyEq : w.base.ty = .u64
   /-- left atom lowered -/
-  low₁ : atomWide w.base.low.scope w.base.lhs w.base.low.before = .ok ((w.c₁, w.alo, w.ahi), w.m₁)
+  low₁ :
+    atomWide w.base.low.scope w.base.lhs w.base.low.before =
+      .ok ((w.lhsCode, w.alo, w.ahi), w.afterLhs)
   /-- right atom lowered -/
-  low₂ : atomWide w.base.low.scope w.base.rhs w.m₁ = .ok ((w.c₂, w.blo, w.bhi), w.m₂)
+  low₂ :
+    atomWide w.base.low.scope w.base.rhs w.afterLhs = .ok ((w.rhsCode, w.blo, w.bhi), w.afterRhs)
   /-- evaluating both atoms touches only temporaries -/
   fresh : OnlyFresh w.base.low.before { w.base.fst with cost := w.base.fst.cost + 1 } w.fst₂
   /-- prepends both atoms' code to any continuation from `w.fst₂` -/
   reach :
     ∀ s₁ s₂,
       Reaches w.base.run.flat s₁ w.fst₂ s₂ →
-        Reaches w.base.run.flat (seqs [w.c₁, w.c₂, s₁])
+        Reaches w.base.run.flat (seqs [w.lhsCode, w.rhsCode, s₁])
           { w.base.fst with cost := w.base.fst.cost + 1 } s₂
   /-- wide operands are ready in `w.fst₂` -/
-  computeReady : ComputeReadyWide w.fst₂ w.alo w.ahi w.blo w.bhi w.base.x w.base.y w.m₂.nextSlot
+  computeReady :
+    ComputeReadyWide w.fst₂ w.alo w.ahi w.blo w.bhi w.base.lhsVal w.base.rhsVal w.afterRhs.nextSlot
 
-/-- Computation code and post-state passed to `checked_sim_wide_finish`. -/
+/-- Computation code and post-state passed to `checked_sim_wide_finish`. This is data. -/
 private structure WideFinishData where
   /-- wide checked computation statement -/
   compCode : Flat.Stmt
   /-- Flat state after the computation -/
   fst₃ : Flat.State 32
 
-/-- Obligations for `checked_sim_wide_finish`. Proof-only evidence. -/
+/-- Obligations for `checked_sim_wide_finish`. This is proof-only evidence. -/
 private structure WideFinishReq (w : WideMemCtx) (d : WideFinishData) : Prop where
-  /-- allocator grew from `w.m₂` to `w.base.low.after` -/
-  grow : Alloc.Grows w.m₂ w.base.low.after
+  /-- allocator grew from `w.afterRhs` to `w.base.low.after` -/
+  grow : Alloc.Grows w.afterRhs w.base.low.after
   /-- computation statement reaches `d.fst₃` -/
   compReach : Reaches w.base.run.flat d.compCode w.fst₂ d.fst₃
   /-- computation satisfies `ComputedWide` -/
   computed :
-    ComputedWide w.m₂.nextSlot (w.m₂.nextSlot + 1) (w.m₂.nextSlot + 2) w.fst₂ d.fst₃ w.base.res
+    ComputedWide w.afterRhs.nextSlot (w.afterRhs.nextSlot + 1) (w.afterRhs.nextSlot + 2) w.fst₂
+      d.fst₃ w.base.res
   /-- overall lowered statement matches tick, atoms, computation, and wide tail -/
   codeEq :
     w.base.low.code =
       seqs
-        [.tick 1, w.c₁, w.c₂, d.compCode,
+        [.tick 1, w.lhsCode, w.rhsCode, d.compCode,
           seqs
             [.store .w4 (.slot w.addr) (w.off + 0) (.imm 0),
               .store .w4 (.slot w.addr) (w.off + 4) (.imm 0),
               .store .w4 (.slot w.addr) (w.off + 8) (.imm 0),
               .store .w4 (.slot w.addr) (w.off + 12) (.imm 0)],
-          .ite (.slot (w.m₂.nextSlot + 2)) (.store .w4 (.slot w.addr) w.off (.imm 1))
+          .ite (.slot (w.afterRhs.nextSlot + 2)) (.store .w4 (.slot w.addr) w.off (.imm 1))
             (seqs
               [.store .w4 (.slot w.addr) w.off (.imm 0),
                 seqs
-                  [.store .w4 (.slot w.addr) (w.off + 8 + 0) (.slot w.m₂.nextSlot),
-                    .store .w4 (.slot w.addr) (w.off + 8 + 4) (.slot (w.m₂.nextSlot + 1))]])]
+                  [.store .w4 (.slot w.addr) (w.off + 8 + 0) (.slot w.afterRhs.nextSlot),
+                    .store .w4 (.slot w.addr) (w.off + 8 + 4) (.slot (w.afterRhs.nextSlot + 1))]])]
 
 /-- Finishes storing the computed wide result into memory in `checked_sim_wide_mem`. -/
 private theorem checked_sim_wide_finish {w : WideMemCtx} {d : WideFinishData} (h : WideMemReq w)
@@ -1842,11 +1883,14 @@ private theorem checked_sim_wide_finish {w : WideMemCtx} {d : WideFinishData} (h
         (Flat.exec w.base.run.flat fuel w.base.low.code w.base.fst) := by
   have start := h.req.before.start h.req.chkTy
   have g₁ :=
-    grows_atomWide w.base.low.scope w.base.lhs w.base.low.before (w.c₁, w.alo, w.ahi) w.m₁ h.low₁
-  have g₂ := grows_atomWide w.base.low.scope w.base.rhs w.m₁ (w.c₂, w.blo, w.bhi) w.m₂ h.low₂
+    grows_atomWide w.base.low.scope w.base.lhs w.base.low.before (w.lhsCode, w.alo, w.ahi)
+      w.afterLhs h.low₁
+  have g₂ :=
+    grows_atomWide w.base.low.scope w.base.rhs w.afterLhs (w.rhsCode, w.blo, w.bhi) w.afterRhs
+      h.low₂
   have hDest := start.dest
   rw [h.destEq] at hDest
-  have addrBelow : w.addr < w.m₂.nextSlot :=
+  have addrBelow : w.addr < w.afterRhs.nextSlot :=
     Nat.lt_of_lt_of_le (hDest.reads w.addr (by simp [destReads])) (g₁.trans g₂).slots
   have hChkTy : w.base.chk.ty = some (.result .unit .u64) := by simpa [h.tyEq] using h.req.chkTy
   rw [fin.codeEq]
@@ -1869,8 +1913,8 @@ private theorem checked_sim_wide_finish {w : WideMemCtx} {d : WideFinishData} (h
     exact writable
   obtain ⟨enc, encOk, tail⟩ :=
     checked_tail_wide (c :=
-      ⟨w.base.run.flat, d.fst₃, homeIn w.base.run w.base.low.scope, w.base.res, w.m₂.nextSlot,
-        w.m₂.nextSlot + 1, w.m₂.nextSlot + 2, w.addr, w.off⟩)
+      ⟨w.base.run.flat, d.fst₃, homeIn w.base.run w.base.low.scope, w.base.res, w.afterRhs.nextSlot,
+        w.afterRhs.nextSlot + 1, w.afterRhs.nextSlot + 2, w.addr, w.off⟩)
       ⟨fin.computed.result, hFits32, hWr32⟩
   have eff :
     effectiveAddr (w.fst₂.frame.slots w.addr) w.off = (w.fst₂.frame.slots w.addr).toNat + w.off :=
@@ -1888,6 +1932,12 @@ private theorem checked_sim_wide_finish {w : WideMemCtx} {d : WideFinishData} (h
     ⟨{ d.fst₃ with mem := d.fst₃.mem.writeBytes ((d.fst₃.frame.slots w.addr).toNat + w.off) enc },
       hExec, enc, encOk, fin.computed.slots, fin.computed.dataAddr, hMemEq, worldSame, costSame⟩
 
+/-- A successful 4-byte `accessOf` returns `.w4` without modifying the allocator. -/
+private theorem accessOf_four_ok {alloc after : Alloc} {w : Flat.Width}
+    (h : accessOf 4 alloc = .ok (w, after)) : w = .w4 ∧ after = alloc := by
+  obtain ⟨bytes, hA⟩ := accessOf_ok h
+  exact ⟨by cases hW : w <;> simp [Flat.Width.bytes, hW] at bytes <;> rfl, hA⟩
+
 /-- Unpacks the wide `lowerChecked` continuation after `memDest` for `checked_sim_wide`. -/
 private theorem checked_sim_wide_mem {w : WideMemCtx} (h : WideMemReq w) :
     ∃ fuel,
@@ -1902,61 +1952,60 @@ private theorem checked_sim_wide_mem {w : WideMemCtx} (h : WideMemReq w) :
     decide
   rw [h.tyEq] at rest
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte, h.destEq] at rest
-  obtain ⟨r1, step1⟩ := CheckedBindStep.of_bind rest
-  have hEq1 : (r1.val, r1.mid) = ((w.c₁, w.alo, w.ahi), w.m₁) :=
+  obtain ⟨r1, step1⟩ := BindStep.of_bind rest
+  have hEq1 : (r1.val, r1.mid) = ((w.lhsCode, w.alo, w.ahi), w.afterLhs) :=
     Except.ok.inj (step1.first.symm.trans h.low₁)
   have hN1 := step1.next
-  rw [show r1.val = (w.c₁, w.alo, w.ahi) from (Prod.mk.inj hEq1).1,
-    show r1.mid = w.m₁ from (Prod.mk.inj hEq1).2] at hN1
-  obtain ⟨r2, step2⟩ := CheckedBindStep.of_bind hN1
-  have hEq2 : (r2.val, r2.mid) = ((w.c₂, w.blo, w.bhi), w.m₂) :=
+  rw [show r1.val = (w.lhsCode, w.alo, w.ahi) from (Prod.mk.inj hEq1).1,
+    show r1.mid = w.afterLhs from (Prod.mk.inj hEq1).2] at hN1
+  obtain ⟨r2, step2⟩ := BindStep.of_bind hN1
+  have hEq2 : (r2.val, r2.mid) = ((w.rhsCode, w.blo, w.bhi), w.afterRhs) :=
     Except.ok.inj (step2.first.symm.trans h.low₂)
   have hN2 := step2.next
-  rw [show r2.val = (w.c₂, w.blo, w.bhi) from (Prod.mk.inj hEq2).1,
-    show r2.mid = w.m₂ from (Prod.mk.inj hEq2).2, h.req.before.inv.scopeWidth] at hN2
-  simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, result_size_wide, result_payload_wide,
+  rw [show r2.val = (w.rhsCode, w.blo, w.bhi) from (Prod.mk.inj hEq2).1,
+    show r2.mid = w.afterRhs from (Prod.mk.inj hEq2).2, h.req.before.inv.scopeWidth] at hN2
+  simp only [memDest, freshSlot_bind_eq, pure_bind_eq, result_size_wide, result_payload_wide,
     zeroBytes, show Width.w32.bytes = 4 by decide, show 16 ≤ unrollLimit by decide, ↓reduceIte,
     show pieces 4 16 = [(0, .w4), (4, .w4), (8, .w4), (12, .w4)] by decide, copy] at hN2
-  cases hOp : w.base.op <;>
-    simp only [hOp, M.bind_ok, freshSlot_ok, M.pure_ok, and_assoc, exists_and_left, exists_eq_left,
-      exists_eq_left'] at hN2 hApplied
+  cases hOp : w.base.op <;> simp only [hOp, freshSlot_bind_eq, pure_bind_eq] at hN2 hApplied
   all_goals
-    obtain ⟨tagW, a₇, hTagPair⟩ := hN2
-    obtain ⟨tagBytes, hTagA⟩ := accessOf_ok hTagPair.1
-    obtain rfl : tagW = .w4 := by cases tagW <;> simp [Flat.Width.bytes] at tagBytes <;> rfl
-    obtain ⟨cp, a₈, hCpPair⟩ := hTagPair.2
-    obtain ⟨accW, a₉, hAccPair⟩ := hCpPair.1
-    obtain ⟨accBytes, hAccA⟩ := accessOf_ok hAccPair.1
-    obtain rfl : accW = .w4 := by cases accW <;> simp [Flat.Width.bytes] at accBytes <;> rfl
+    obtain ⟨rTag, sTag⟩ := BindStep.of_bind hN2
+    obtain ⟨hTagEq, hTagA⟩ := accessOf_four_ok sTag.first
+    obtain ⟨rCp, sCp⟩ := BindStep.of_bind sTag.next
+    obtain ⟨rAcc, sAcc⟩ := BindStep.of_bind sCp.first
+    obtain ⟨hAccEq, hAccA⟩ := accessOf_four_ok sAcc.first
+    obtain ⟨hCpCode, hCpAfter⟩ := M.pure_ok.1 sAcc.next
+    obtain ⟨hFullCode, hFullAfter⟩ := M.pure_ok.1 sCp.next
     let opCtx : WideOpCtx :=
-      ⟨w.base.run.flat, w.fst₂, w.alo, w.ahi, w.blo, w.bhi, w.base.x, w.base.y, w.m₂.nextSlot⟩
+      ⟨w.base.run.flat, w.fst₂, w.alo, w.ahi, w.blo, w.bhi, w.base.lhsVal, w.base.rhsVal,
+        w.afterRhs.nextSlot⟩
     obtain ⟨fst₃, compReach, computed⟩ :
       ∃ fst₃,
         Reaches w.base.run.flat _ w.fst₂ fst₃ ∧
-          ComputedWide w.m₂.nextSlot (w.m₂.nextSlot + 1) (w.m₂.nextSlot + 2) w.fst₂ fst₃
-            w.base.res :=
+          ComputedWide w.afterRhs.nextSlot (w.afterRhs.nextSlot + 1) (w.afterRhs.nextSlot + 2)
+            w.fst₂ fst₃ w.base.res :=
       by
       first
       | exact compute_add_wide (c := opCtx) h.computeReady hApplied
       | exact compute_sub_wide (c := opCtx) h.computeReady hApplied
       | exact compute_mul_wide (c := opCtx) h.computeReady hApplied
-    have hGrow2 : Alloc.Grows w.m₂ w.base.low.after := by
-      rw [← hCpPair.2.2, ← hAccPair.2.2, hAccA, hTagA]
-      refine ⟨?_, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
-      simp
-      omega
+    have hGrow2 : Alloc.Grows w.afterRhs w.base.low.after := by
+      rw [← hFullAfter, ← hCpAfter, hAccA, hTagA]
+      exact
+        ⟨by
+          dsimp only
+          omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
     exact
       checked_sim_wide_finish (d := ⟨_, fst₃⟩) h
         ⟨hGrow2, compReach, computed, by
           dsimp only
-          rw [← hCpPair.2.1, ← hAccPair.2.1]
+          rw [← hFullCode, ← hCpCode, hTagEq, hAccEq]
           simp [opCtx, Nat.add_assoc]
           rfl⟩
 
-/-- Result of evaluating both 64-bit operands on a 32-bit target. Proof-only evidence. -/
+/-- Result of evaluating both 64-bit operands on a 32-bit target. This is proof-only evidence. -/
 private structure WideAtomsOut (c : CheckedSimCtx .w32)
-    (r1 r2 : CheckedBindRes (Flat.Stmt × Flat.Operand × Flat.Operand)) (fst₂ : Flat.State 32) :
-    Prop where
+    (r1 r2 : BindRes (Flat.Stmt × Flat.Operand × Flat.Operand)) (fst₂ : Flat.State 32) : Prop where
   /-- left atom allocator growth -/
   grow₁ : Alloc.Grows c.low.before r1.mid
   /-- right atom allocator growth -/
@@ -1972,11 +2021,12 @@ private structure WideAtomsOut (c : CheckedSimCtx .w32)
         Reaches c.run.flat (seqs [r1.val.1, r2.val.1, s₁]) { c.fst with cost := c.fst.cost + 1 } s₂
   /-- both wide operands are ready in `fst₂` -/
   computeReady :
-    ComputeReadyWide fst₂ r1.val.2.1 r1.val.2.2 r2.val.2.1 r2.val.2.2 c.x c.y r2.mid.nextSlot
+    ComputeReadyWide fst₂ r1.val.2.1 r1.val.2.2 r2.val.2.1 r2.val.2.2 c.lhsVal c.rhsVal
+      r2.mid.nextSlot
 
 /-- Evaluates the two `u64` operand atoms on a 32-bit target and packs `WideAtomsOut`. -/
 private theorem checked_sim_wide_atoms {c : CheckedSimCtx .w32}
-    {r1 r2 : CheckedBindRes (Flat.Stmt × Flat.Operand × Flat.Operand)} (req : CheckedSimReq c)
+    {r1 r2 : BindRes (Flat.Stmt × Flat.Operand × Flat.Operand)} (req : CheckedSimReq c)
     (hTy : c.ty = .u64) (low₁ : atomWide c.low.scope c.lhs c.low.before = .ok (r1.val, r1.mid))
     (low₂ : atomWide c.low.scope c.rhs r1.mid = .ok (r2.val, r2.mid)) :
     ∃ fst₂, WideAtomsOut c r1 r2 fst₂ := by
@@ -1990,29 +2040,30 @@ private theorem checked_sim_wide_atoms {c : CheckedSimCtx .w32}
   obtain ⟨fst₁, hW1Raw⟩ := atomWide_word start.inv low₁ (Atom.evalScalar_eval hHx) h4lt8
   have w1 :=
     WideAtomEval.of_run (a :=
-      ⟨c.run, c.low.before, r1.val.1, r1.val.2.1, r1.val.2.2, c.x,
+      ⟨c.run, c.low.before, r1.val.1, r1.val.2.1, r1.val.2.2, c.lhsVal,
         { c.fst with cost := c.fst.cost + 1 }, fst₁⟩)
       hW1Raw
   have g₁ := grows_atomWide c.low.scope c.lhs c.low.before r1.val r1.mid low₁
   have inv₁ := (w1.fresh.inv start.inv).realloc (start.inv.allocated.grow g₁)
   obtain ⟨fst₂, hW2Raw⟩ := atomWide_word inv₁ low₂ (Atom.evalScalar_eval hHy) h4lt8
   have w2 :=
-    WideAtomEval.of_run (a := ⟨c.run, r1.mid, r2.val.1, r2.val.2.1, r2.val.2.2, c.y, fst₁, fst₂⟩)
-      hW2Raw
+    WideAtomEval.of_run (a :=
+      ⟨c.run, r1.mid, r2.val.1, r2.val.2.1, r2.val.2.2, c.rhsVal, fst₁, fst₂⟩) hW2Raw
   have g₂ := grows_atomWide c.low.scope c.rhs r1.mid r2.val r2.mid low₂
   have hBelow1 :
     ∀ j, j ∈ operandSlots r1.val.2.1 ∨ j ∈ operandSlots r1.val.2.2 → j < r1.mid.nextSlot :=
     fun j hj => atomWide_below start.inv (Atom.evalScalar_eval hHx) low₁ j (List.mem_append.2 hj)
-  have halo' : r1.val.2.1.eval fst₂.frame = BitVec.ofNat 32 (c.x % 2 ^ 32) :=
+  have halo' : r1.val.2.1.eval fst₂.frame = BitVec.ofNat 32 (c.lhsVal % 2 ^ 32) :=
     (Lower.Sim.operand_eval_congr r1.val.2.1 fun j hj =>
           w2.fresh.slots j (hBelow1 j (.inl hj))).trans
       w1.loVal
-  have hahi' : r1.val.2.2.eval fst₂.frame = BitVec.ofNat 32 (c.x / 2 ^ 32) :=
+  have hahi' : r1.val.2.2.eval fst₂.frame = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) :=
     (Lower.Sim.operand_eval_congr r1.val.2.2 fun j hj =>
           w2.fresh.slots j (hBelow1 j (.inr hj))).trans
       w1.hiVal
   have computeReady :
-    ComputeReadyWide fst₂ r1.val.2.1 r1.val.2.2 r2.val.2.1 r2.val.2.2 c.x c.y r2.mid.nextSlot :=
+    ComputeReadyWide fst₂ r1.val.2.1 r1.val.2.2 r2.val.2.1 r2.val.2.2 c.lhsVal c.rhsVal
+      r2.mid.nextSlot :=
     ⟨halo', hahi', w2.loVal, w2.hiVal, fun j h =>
       Nat.lt_of_lt_of_le (hBelow1 j (.inl (by simp [h, operandSlots]))) g₂.slots, fun j h =>
       Nat.lt_of_lt_of_le (hBelow1 j (.inr (by simp [h, operandSlots]))) g₂.slots, fun j h =>
@@ -2035,8 +2086,8 @@ private theorem checked_sim_wide {c : CheckedSimCtx .w32} (req : CheckedSimReq c
     decide
   rw [hTy] at lowered
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte] at lowered
-  obtain ⟨r1, step1⟩ := CheckedBindStep.of_bind lowered
-  obtain ⟨r2, step2⟩ := CheckedBindStep.of_bind step1.next
+  obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
+  obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
   obtain ⟨fst₂, atoms⟩ := checked_sim_wide_atoms req hTy step1.first step2.first
   have hRest := step2.next
   cases hd : c.low.dest with
@@ -2064,22 +2115,22 @@ private theorem checked_sim_wide {c : CheckedSimCtx .w32} (req : CheckedSimReq c
           fst₂, addr, off⟩)
         ⟨req, hd, hTy, step1.first, step2.first, atoms.fresh, atoms.reachSeq, atoms.computeReady⟩
 
-/-- Data for the memory-destination branch of `checked_sim_narrow`. -/
+/-- Data for the memory-destination branch of `checked_sim_narrow`. This is data. -/
 private structure NarrowMemCtx (width : Width) where
   /-- shared checked-operation context -/
   base : CheckedSimCtx width
   /-- left atom lowered code -/
-  c₁ : Flat.Stmt
+  lhsCode : Flat.Stmt
   /-- left atom operand -/
   op₁ : Flat.Operand
   /-- allocator after left atom -/
-  m₁ : Alloc
+  afterLhs : Alloc
   /-- right atom lowered code -/
-  c₂ : Flat.Stmt
+  rhsCode : Flat.Stmt
   /-- right atom operand -/
   op₂ : Flat.Operand
   /-- allocator after right atom -/
-  m₂ : Alloc
+  afterRhs : Alloc
   /-- Flat state after both atoms -/
   fst₂ : Flat.State width.bits
   /-- destination address slot -/
@@ -2087,7 +2138,7 @@ private structure NarrowMemCtx (width : Width) where
   /-- destination byte offset -/
   off : Nat
 
-/-- Evidence for `checked_sim_narrow_mem`. Proof-only evidence. -/
+/-- Evidence for `checked_sim_narrow_mem`. This is proof-only evidence. -/
 private structure NarrowMemReq {width : Width} (n : NarrowMemCtx width) : Prop where
   /-- shared checked-operation requirements -/
   req : CheckedSimReq n.base
@@ -2096,21 +2147,22 @@ private structure NarrowMemReq {width : Width} (n : NarrowMemCtx width) : Prop w
   /-- destination is `.mem n.addr n.off` -/
   destEq : n.base.low.dest = .mem n.addr n.off
   /-- left atom lowered -/
-  low₁ : atomOperand n.base.low.scope n.base.lhs n.base.low.before = .ok ((n.c₁, n.op₁), n.m₁)
+  low₁ :
+    atomOperand n.base.low.scope n.base.lhs n.base.low.before = .ok ((n.lhsCode, n.op₁), n.afterLhs)
   /-- right atom lowered -/
-  low₂ : atomOperand n.base.low.scope n.base.rhs n.m₁ = .ok ((n.c₂, n.op₂), n.m₂)
+  low₂ : atomOperand n.base.low.scope n.base.rhs n.afterLhs = .ok ((n.rhsCode, n.op₂), n.afterRhs)
   /-- both atoms evaluated with `Operands` -/
   ops :
     Operands n.base.low.before { n.base.fst with cost := n.base.fst.cost + 1 } n.fst₂ n.op₁ n.op₂
-      n.base.ty n.base.x n.base.y
+      n.base.ty n.base.lhsVal n.base.rhsVal
   /-- prepends both atoms' code to any continuation from `n.fst₂` -/
   reach :
     ∀ s₁ s₂,
       Reaches n.base.run.flat s₁ n.fst₂ s₂ →
-        Reaches n.base.run.flat (n.c₁.seq (n.c₂.seq s₁))
+        Reaches n.base.run.flat (n.lhsCode.seq (n.rhsCode.seq s₁))
           { n.base.fst with cost := n.base.fst.cost + 1 } s₂
 
-/-- Computation code, widths, and post-state passed to `checked_sim_narrow_finish`. -/
+/-- Computation code, widths, and post-state passed to `checked_sim_narrow_finish`. This is data. -/
 private structure NarrowFinishData (width : Width) where
   /-- narrow checked computation statement -/
   compCode : Flat.Stmt
@@ -2121,11 +2173,11 @@ private structure NarrowFinishData (width : Width) where
   /-- Flat state after the computation -/
   fst₃ : Flat.State width.bits
 
-/-- Obligations for `checked_sim_narrow_finish`. Proof-only evidence. -/
+/-- Obligations for `checked_sim_narrow_finish`. This is proof-only evidence. -/
 private structure NarrowFinishReq {width : Width} (n : NarrowMemCtx width)
     (d : NarrowFinishData width) : Prop where
-  /-- allocator grew from `n.m₂` to `n.base.low.after` -/
-  grow : Alloc.Grows n.m₂ n.base.low.after
+  /-- allocator grew from `n.afterRhs` to `n.base.low.after` -/
+  grow : Alloc.Grows n.afterRhs n.base.low.after
   /-- tag access width equals one machine word -/
   tagBytes : d.tagW.bytes = width.bytes
   /-- payload access width equals `n.base.ty.bytes width` -/
@@ -2133,19 +2185,20 @@ private structure NarrowFinishReq {width : Width} (n : NarrowMemCtx width)
   /-- computation statement reaches `d.fst₃` -/
   compReach : Reaches n.base.run.flat d.compCode n.fst₂ d.fst₃
   /-- computation satisfies `Computed` -/
-  computed : Computed width n.m₂.nextSlot (n.m₂.nextSlot + 1) n.fst₂ d.fst₃ n.base.res n.base.ty
+  computed :
+    Computed width n.afterRhs.nextSlot (n.afterRhs.nextSlot + 1) n.fst₂ d.fst₃ n.base.res n.base.ty
   /-- overall lowered statement matches tick, atoms, computation, and narrow tail -/
   codeEq :
     n.base.low.code =
       seqs
-        [.tick 1, n.c₁, n.c₂, d.compCode,
+        [.tick 1, n.lhsCode, n.rhsCode, d.compCode,
           seqs
             ((pieces width.bytes (2 * width.bytes)).map fun p =>
               .store p.2 (.slot n.addr) (n.off + p.1) (.imm 0)),
-          .ite (.slot (n.m₂.nextSlot + 1)) (.store d.tagW (.slot n.addr) n.off (.imm 1))
+          .ite (.slot (n.afterRhs.nextSlot + 1)) (.store d.tagW (.slot n.addr) n.off (.imm 1))
             (seqs
               [.store d.tagW (.slot n.addr) n.off (.imm 0),
-                .store d.acc (.slot n.addr) (n.off + width.bytes) (.slot n.m₂.nextSlot)])]
+                .store d.acc (.slot n.addr) (n.off + width.bytes) (.slot n.afterRhs.nextSlot)])]
 
 /-- Two-word `pieces` decomposition equals two word-sized stores. -/
 private theorem pieces_two_words {width : Width} {tagW : Flat.Width}
@@ -2164,12 +2217,14 @@ private theorem checked_sim_narrow_finish {n : NarrowMemCtx width} {d : NarrowFi
         (Flat.exec n.base.run.flat fuel n.base.low.code n.base.fst) := by
   have start := h.req.before.start h.req.chkTy
   have g₁ :=
-    grows_atomOperand n.base.low.scope n.base.lhs n.base.low.before (n.c₁, n.op₁) n.m₁ h.low₁
-  have g₂ := grows_atomOperand n.base.low.scope n.base.rhs n.m₁ (n.c₂, n.op₂) n.m₂ h.low₂
+    grows_atomOperand n.base.low.scope n.base.lhs n.base.low.before (n.lhsCode, n.op₁) n.afterLhs
+      h.low₁
+  have g₂ :=
+    grows_atomOperand n.base.low.scope n.base.rhs n.afterLhs (n.rhsCode, n.op₂) n.afterRhs h.low₂
   have hc := CheckedOp.hasChecked_of_apply h.req.applied
   have hDest := start.dest
   rw [h.destEq] at hDest
-  have addrBelow : n.addr < n.m₂.nextSlot :=
+  have addrBelow : n.addr < n.afterRhs.nextSlot :=
     Nat.lt_of_lt_of_le (hDest.reads n.addr (by simp [destReads])) (g₁.trans g₂).slots
   rw [fin.codeEq]
   refine
@@ -2183,53 +2238,40 @@ private theorem checked_sim_narrow_finish {n : NarrowMemCtx width} {d : NarrowFi
   rw [result_size width n.base.ty h.notWide] at fits writable
   have addrSame := fin.computed.slots n.addr addrBelow
   obtain ⟨memSame, worldSame, costSame⟩ := fin.computed.rest
-  have hFits3 : (d.fst₃.frame.slots n.addr).toNat + n.off + 2 * width.bytes ≤ 2 ^ width.bits := by
+  let addrNat := (d.fst₃.frame.slots n.addr).toNat + n.off
+  have hFits3 : addrNat + 2 * width.bytes ≤ 2 ^ width.bits := by
+    dsimp only [addrNat]
     rw [addrSame]
     rcases width.valid with hw | hw <;> simp [Width.bytes, hw] at fits ⊢ <;> omega
-  have hWr3 :
-    d.fst₃.mem.writable ((d.fst₃.frame.slots n.addr).toNat + n.off) (2 * width.bytes) = true := by
+  have hWr3 : d.fst₃.mem.writable addrNat (2 * width.bytes) = true := by
+    dsimp only [addrNat]
     rw [addrSame, memSame]
     exact writable
   obtain ⟨enc, encOk, tail⟩ :=
     checked_tail (c :=
       ⟨n.base.run.flat, d.fst₃, homeIn n.base.run n.base.low.scope, n.base.ty, n.base.res,
-        n.m₂.nextSlot, n.m₂.nextSlot + 1, n.addr, n.off, d.acc, d.tagW⟩)
+        n.afterRhs.nextSlot, n.afterRhs.nextSlot + 1, n.addr, n.off, d.acc, d.tagW⟩)
       ⟨hc, h.notWide, fin.tagBytes, fin.accBytes, fin.computed.result, hFits3, hWr3⟩
   have eff :
     effectiveAddr (n.fst₂.frame.slots n.addr) n.off = (n.fst₂.frame.slots n.addr).toNat + n.off :=
     effectiveAddr_ofNat
       (by rcases width.valid with hw | hw <;> simp [Width.bytes, hw] at fits ⊢ <;> omega) rfl
-  have tail' :
-    Reaches n.base.run.flat
-      (seqs
-        [seqs
-            ((pieces width.bytes (2 * width.bytes)).map fun p =>
-              .store p.2 (.slot n.addr) (n.off + p.1) (.imm 0)),
-          .ite (.slot (n.m₂.nextSlot + 1)) (.store d.tagW (.slot n.addr) n.off (.imm 1))
-            (seqs
-              [.store d.tagW (.slot n.addr) n.off (.imm 0),
-                .store d.acc (.slot n.addr) (n.off + width.bytes) (.slot n.m₂.nextSlot)])])
-      d.fst₃
-      { d.fst₃ with
-        mem := d.fst₃.mem.writeBytes ((d.fst₃.frame.slots n.addr).toNat + n.off) enc } := by
-    rw [pieces_two_words fin.tagBytes]
-    exact tail
-  have hMemEq :
-    d.fst₃.mem.writeBytes ((d.fst₃.frame.slots n.addr).toNat + n.off) enc =
-      n.fst₂.mem.writeBytes (effectiveAddr (n.fst₂.frame.slots n.addr) n.off) enc := by
-    simp only [eff, addrSame, memSame]
+  rw [pieces_two_words fin.tagBytes]
   exact
-    ⟨{ d.fst₃ with mem := d.fst₃.mem.writeBytes ((d.fst₃.frame.slots n.addr).toNat + n.off) enc },
-      by simpa [seqs] using h.reach _ _ (fin.compReach.seq tail'), enc, encOk, fin.computed.slots,
-      fin.computed.dataAddr, hMemEq, worldSame, costSame⟩
+    ⟨{ d.fst₃ with mem := d.fst₃.mem.writeBytes addrNat enc }, by
+      simpa [seqs] using h.reach _ _ (fin.compReach.seq tail), enc, encOk, fin.computed.slots,
+      fin.computed.dataAddr, by simp only [addrNat, eff, addrSame, memSame], worldSame, costSame⟩
 
 /-- Builds `ComputeReady` for the narrow memory-destination branch of `checked_sim`. -/
 private theorem narrow_mem_computeReady {n : NarrowMemCtx width} (h : NarrowMemReq n) :
-    ComputeReady width n.fst₂ n.op₁ n.op₂ n.base.x n.base.y n.m₂.nextSlot n.base.ty := by
+    ComputeReady width n.fst₂ n.op₁ n.op₂ n.base.lhsVal n.base.rhsVal n.afterRhs.nextSlot
+      n.base.ty := by
   have start := h.req.before.start h.req.chkTy
   have g₁ :=
-    grows_atomOperand n.base.low.scope n.base.lhs n.base.low.before (n.c₁, n.op₁) n.m₁ h.low₁
-  have g₂ := grows_atomOperand n.base.low.scope n.base.rhs n.m₁ (n.c₂, n.op₂) n.m₂ h.low₂
+    grows_atomOperand n.base.low.scope n.base.lhs n.base.low.before (n.lhsCode, n.op₁) n.afterLhs
+      h.low₁
+  have g₂ :=
+    grows_atomOperand n.base.low.scope n.base.rhs n.afterLhs (n.rhsCode, n.op₂) n.afterRhs h.low₂
   have hc := CheckedOp.hasChecked_of_apply h.req.applied
   have notI32 : n.base.ty ≠ .i32 := by
     intro hEq
@@ -2274,17 +2316,17 @@ private theorem checked_sim_narrow_mem {n : NarrowMemCtx width} (h : NarrowMemRe
     exact h.notWide
   have lowered := h.req.before.lowered
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte, h.destEq] at lowered
-  obtain ⟨r1, step1⟩ := CheckedBindStep.of_bind lowered
+  obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
   have hEq1 := Except.ok.inj (step1.first.symm.trans h.low₁)
   have hN1 := step1.next
-  rw [show r1.val = (n.c₁, n.op₁) from (Prod.mk.inj hEq1).1,
-    show r1.mid = n.m₁ from (Prod.mk.inj hEq1).2] at hN1
-  obtain ⟨r2, step2⟩ := CheckedBindStep.of_bind hN1
+  rw [show r1.val = (n.lhsCode, n.op₁) from (Prod.mk.inj hEq1).1,
+    show r1.mid = n.afterLhs from (Prod.mk.inj hEq1).2] at hN1
+  obtain ⟨r2, step2⟩ := BindStep.of_bind hN1
   have hEq2 := Except.ok.inj (step2.first.symm.trans h.low₂)
   have hRest := step2.next
-  rw [show r2.val = (n.c₂, n.op₂) from (Prod.mk.inj hEq2).1,
-    show r2.mid = n.m₂ from (Prod.mk.inj hEq2).2] at hRest
-  simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, h.req.before.inv.scopeWidth,
+  rw [show r2.val = (n.rhsCode, n.op₂) from (Prod.mk.inj hEq2).1,
+    show r2.mid = n.afterRhs from (Prod.mk.inj hEq2).2] at hRest
+  simp only [memDest, freshSlot_bind_eq, pure_bind_eq, h.req.before.inv.scopeWidth,
     result_size width n.base.ty h.notWide, result_payload width n.base.ty h.notWide, zeroBytes,
     show 2 * width.bytes ≤ unrollLimit by
         rcases width.valid with hw | hw <;> simp [Width.bytes, hw, unrollLimit],
@@ -2293,37 +2335,39 @@ private theorem checked_sim_narrow_mem {n : NarrowMemCtx width} (h : NarrowMemRe
   cases hOp : n.base.op <;> simp only [hOp] at hRest hApplied
   case' mul => split at hRest
   all_goals
-    simp only [M.pure_ok, M.bind_ok, freshSlot_ok, and_assoc, exists_and_left, exists_eq_left,
-      exists_eq_left'] at hRest
-    obtain ⟨tagW, a₇, hTagPair⟩ := hRest
-    obtain ⟨tagBytes, hTagA⟩ := accessOf_ok hTagPair.1
-    obtain ⟨cp, a₈, hCpPair⟩ := hTagPair.2
-    obtain ⟨k, a₉, hKPair⟩ := hCpPair.1
-    obtain ⟨hK, hKA⟩ := wordBytes_ok hKPair.1
-    obtain ⟨acc, a₁₀, hAccPair⟩ := hKPair.2
-    obtain ⟨accBytes, hAccA⟩ := accessOf_ok hAccPair.1
+    simp only [freshSlot_bind_eq, pure_bind_eq] at hRest
+    obtain ⟨rTag, sTag⟩ := BindStep.of_bind hRest
+    obtain ⟨tagBytes, hTagA⟩ := accessOf_ok sTag.first
+    obtain ⟨rCp, sCp⟩ := BindStep.of_bind sTag.next
+    obtain ⟨rK, sK⟩ := BindStep.of_bind sCp.first
+    obtain ⟨hK, hKA⟩ := wordBytes_ok sK.first
+    obtain ⟨rAcc, sAcc⟩ := BindStep.of_bind sK.next
+    obtain ⟨accBytes, hAccA⟩ := accessOf_ok sAcc.first
+    obtain ⟨hCpCode, hCpAfter⟩ := M.pure_ok.1 sAcc.next
+    obtain ⟨hFullCode, hFullAfter⟩ := M.pure_ok.1 sCp.next
     rw [hK] at accBytes
     obtain ⟨fst₃, compReach, computed⟩ :
       ∃ fst₃,
         Reaches n.base.run.flat _ n.fst₂ fst₃ ∧
-          Computed width n.m₂.nextSlot (n.m₂.nextSlot + 1) n.fst₂ fst₃ n.base.res n.base.ty :=
+          Computed width n.afterRhs.nextSlot (n.afterRhs.nextSlot + 1) n.fst₂ fst₃ n.base.res
+            n.base.ty :=
       by
       first
       | exact compute_add computeReady hApplied
       | exact compute_sub computeReady hApplied
       | ( rename_i hfull
           simpa only [hfull, ↓reduceIte] using compute_mul computeReady hApplied)
-    have hGrow2 : Alloc.Grows n.m₂ n.base.low.after := by
-      rw [← hCpPair.2.2, ← hAccPair.2.2, hAccA, hKA, hTagA]
-      simpa [Nat.add_assoc] using narrow_mem_grow (m₂ := n.m₂)
-    have hTagB : tagW.bytes = width.bytes := by
-      rcases width.valid with hw | hw <;> cases tagW <;>
-        simp [Width.bytes, hw, Flat.Width.bytes] at tagBytes ⊢
+    have hGrow2 : Alloc.Grows n.afterRhs n.base.low.after := by
+      rw [← hFullAfter, ← hCpAfter, hAccA, hKA, hTagA]
+      simpa [Nat.add_assoc] using narrow_mem_grow (m₂ := n.afterRhs)
+    have hTagB : rTag.val.bytes = width.bytes := by
+      rcases width.valid with hw | hw <;> cases hT : rTag.val <;>
+        simp [Width.bytes, hw, Flat.Width.bytes, hT] at tagBytes ⊢
     exact
-      checked_sim_narrow_finish (d := ⟨_, tagW, acc, fst₃⟩) h
+      checked_sim_narrow_finish (d := ⟨_, rTag.val, rAcc.val, fst₃⟩) h
         ⟨hGrow2, hTagB, accBytes, compReach, computed, by
           dsimp only
-          rw [← hCpPair.2.1, ← hAccPair.2.1]
+          rw [← hFullCode, ← hCpCode]
           rfl⟩
 
 /-- Handles the word-or-smaller branch of `checked_sim`. -/
@@ -2338,8 +2382,8 @@ private theorem checked_sim_narrow {c : CheckedSimCtx width} (req : CheckedSimRe
     exact hNotWide
   have lowered := req.before.lowered
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte] at lowered
-  obtain ⟨r1, step1⟩ := CheckedBindStep.of_bind lowered
-  obtain ⟨r2, step2⟩ := CheckedBindStep.of_bind step1.next
+  obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
+  obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
   obtain ⟨fst₂, hReachOps, hPairOps⟩ :=
     operands_reach start.inv step1.first step2.first req.hx req.hy
   have g₁ := grows_atomOperand c.low.scope c.lhs c.low.before r1.val r1.mid step1.first

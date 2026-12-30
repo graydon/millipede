@@ -620,7 +620,7 @@ public structure Checked where
   liveAfter : List Nat
 
 /-- The checker's context describes a scope: the same width, variable types, loop and result
-type. -/
+type. This is proof-only evidence. -/
 public structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   /-- the width is the scope's -/
   width : ctx.width = scope.width
