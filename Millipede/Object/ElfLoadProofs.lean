@@ -147,24 +147,46 @@ structure HeaderFits (w : WordWidth) (placed : PlacedSegment) : Prop where
   /-- the segment's size in memory -/
   memSize : placed.segment.memSize < 256 ^ wordBytes w
 
+private def loadHeaderWire (w : WordWidth) (placed : PlacedSegment) : Record :=
+  let seg := placed.segment
+  match w with
+  | .w32 =>
+    [.le 4 ptLoad, .le 4 placed.offset, .le 4 seg.vaddr, .le 4 seg.vaddr, .le 4 seg.bytes.length,
+      .le 4 seg.memSize, .le 4 (segmentFlags seg.kind), .le 4 pageSize]
+  | .w64 =>
+    [.le 4 ptLoad, .le 4 (segmentFlags seg.kind), .le 8 placed.offset, .le 8 seg.vaddr,
+      .le 8 seg.vaddr, .le 8 seg.bytes.length, .le 8 seg.memSize, .le 8 pageSize]
+
+private theorem loadHeaderBytes_eq_wire (w : WordWidth) (placed : PlacedSegment) :
+    loadHeaderBytes w placed = Record.bytes (loadHeaderWire w placed) := by
+  cases w <;> simp [loadHeaderBytes, loadHeaderWire, Record.bytes, Field.bytes]
+
 /-- The program header of a segment reads back, whatever bytes follow it, when its numbers fit in
 `wordBytes w` bytes. -/
 theorem readProgramHeader_load (w : WordWidth) (placed : PlacedSegment) (fits : HeaderFits w placed)
     (rest : List UInt8) :
     readProgramHeader w (loadHeaderBytes w placed ++ rest) 0 = placed.header := by
-  have offset := fits.offset
-  have vaddr := fits.vaddr
-  have fileSize := fits.fileSize
-  have memSize := fits.memSize
-  have flags : segmentFlags placed.segment.kind < 2 ^ 32 := by cases placed.segment.kind <;> decide
-  have pt : ptLoad < 2 ^ 32 := by decide
+  rcases fits with ⟨hOff, hVaddr, hFile, hMem⟩
+  have hFlags : segmentFlags placed.segment.kind < 256 ^ 4 := by
+    cases placed.segment.kind <;> decide
+  rw [loadHeaderBytes_eq_wire]
   cases w <;>
-    ( simp only [wordBytes, Nat.reducePow] at offset vaddr fileSize memSize
-      simp only [readProgramHeader, loadHeaderBytes, List.append_assoc, PlacedSegment.header,
-        Nat.zero_add, readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl,
-        Nat.sub_self]
-      rw [readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
-        readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega)])
+    ( simp only [wordBytes, Nat.reducePow] at hOff hVaddr hFile hMem
+      simp only [readProgramHeader, PlacedSegment.header, Nat.zero_add, ProgramHeader.mk.injEq])
+  · exact
+      ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
+        Record.readLe_at_eq (index := 6) rfl rfl hFlags,
+        Record.readLe_at_eq (index := 1) rfl rfl hOff,
+        Record.readLe_at_eq (index := 2) rfl rfl hVaddr,
+        Record.readLe_at_eq (index := 4) rfl rfl hFile,
+        Record.readLe_at_eq (index := 5) rfl rfl hMem⟩
+  · exact
+      ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
+        Record.readLe_at_eq (index := 1) rfl rfl hFlags,
+        Record.readLe_at_eq (index := 2) rfl rfl hOff,
+        Record.readLe_at_eq (index := 3) rfl rfl hVaddr,
+        Record.readLe_at_eq (index := 5) rfl rfl hFile,
+        Record.readLe_at_eq (index := 6) rfl rfl hMem⟩
 
 /-- The program header of the stack reads back. -/
 theorem readProgramHeader_stack (w : WordWidth) (rest : List UInt8) :
@@ -190,8 +212,7 @@ theorem executableBytes_eq (image : Image) :
           (placedSegments image.machine.width image) :=
   (rfl)
 
-/-- An executable starts with its file header. -/
-public theorem executableBytes_header (image : Image) :
+private theorem executableBytes_header (image : Image) :
     let w := image.machine.width
     executableBytes image =
       (executableHeader w image).bytes w ++
@@ -199,10 +220,10 @@ public theorem executableBytes_header (image : Image) :
           segmentBodies (segmentsStart w image) (placedSegments w image)) := by
   simp [executableBytes_eq, executablePrefix]
 
-/-- A program header for `w` takes `programHeaderSize w` bytes. -/
-public theorem loadHeaderBytes_length (w : WordWidth) (placed : PlacedSegment) :
+private theorem loadHeaderBytes_length (w : WordWidth) (placed : PlacedSegment) :
     (loadHeaderBytes w placed).length = programHeaderSize w := by
-  cases w <;> simp [loadHeaderBytes, length_le, programHeaderSize]
+  rw [loadHeaderBytes_eq_wire, Record.bytes_length]
+  cases w <;> rfl
 
 /-- The headers of an executable end where its segments start. -/
 public theorem executablePrefix_length (w : WordWidth) (image : Image) :
@@ -286,8 +307,7 @@ public theorem ImageFits.file {image : Image} (fits : ImageFits image) :
       pageSize] at bodies ⊢
     omega
 
-/-- A program header reads the same from the bytes after its offset. -/
-public theorem readProgramHeader_drop (w : WordWidth) (file : List UInt8) (offset : Nat) :
+private theorem readProgramHeader_drop (w : WordWidth) (file : List UInt8) (offset : Nat) :
     readProgramHeader w file offset = readProgramHeader w (file.drop offset) 0 := by
   cases w <;> simp [readProgramHeader, readLe_eq, List.drop_drop]
 
