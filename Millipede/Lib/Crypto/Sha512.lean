@@ -6,17 +6,15 @@ public import Millipede.Meta
 /-!
 # Constant-time FIPS 180-4 SHA-512
 
-This module implements constant-time FIPS 180-4 SHA-512 (`mp.constantTime true`) with both a
-streaming interface (`feedByte`, `feedSlice`, `feedZeros`, `feedBe64`, `hash3`) and the single-shot
-entry point `sha512`, generic over a secrecy label `ℓ : Secrecy`.
+This module implements constant-time FIPS 180-4 SHA-512 with both a streaming interface
+(`feedByte`, `feedSlice`, `feedZeros`, `feedBe64`, `hash3`) and the single-shot entry point
+`sha512`, generic over a secrecy label `ℓ : Secrecy`.
 
 ## Theorem map
 
-- Pure FIPS 180-4 specifications (`sha512Schedule`, `sha512Rounds`, `sha512Compress`, `sha512Pad`,
-  `sha512Blocks`, `sha512Spec`, `sha512BytesSpec`) define the reference digest over `List Nat` and
-  `List UInt8`.
+- Pure FIPS 180-4 specifications define the reference digest over `List Nat` and `List UInt8`.
 - Streaming invariant lemmas (`sha512BufInv_step`, `sha512BufInv_foldl`, `sha512BufInv_pad`)
-  connect byte-at-a-time absorption (`sha512Step`) to block-level `sha512Blocks`.
+  connect byte-at-a-time absorption to block-level `sha512Blocks`.
 - Verified constant-time `mp def`s (`compress`, `compressBlock`, `putDigest`, `feedByte`,
   `feedSlice`, `feedZeros`, `feedBe64`, `hash3`, `sha512`) are proved equal to `sha512Spec`.
 -/
@@ -25,24 +23,23 @@ namespace Millipede.Lib.Crypto.Sha512
 
 open Millipede Millipede.Lib
 set_option mp.constantTime true
-variable {ℓ : Secrecy}
 
-/-- Maximum supported message length in bytes for single-shot `sha512` (1 MiB). -/
+/-- Maximum supported message length in bytes for single-shot `sha512`, equal to 1 MiB. -/
 @[expose]
 public def maxLen : Nat :=
   1048576
 
-/-- Maximum combined length in bytes for three-part `hash3` (1 GiB). -/
+/-- Maximum combined length in bytes for three-part `hash3`, equal to 1 GiB. -/
 @[expose]
 public def maxLen3 : Nat :=
   2 ^ 30
 
-/-- SHA-512 block size in bytes (128 bytes = 1024 bits). -/
+/-- SHA-512 block size in bytes, equal to 128 bytes or 1024 bits. -/
 @[expose]
 public def blockLen : Nat :=
   128
 
-/-- SHA-512 digest size in bytes (64 bytes = 512 bits). -/
+/-- SHA-512 digest size in bytes, equal to 64 bytes or 512 bits. -/
 @[expose]
 public def hashLen : Nat :=
   64
@@ -249,7 +246,7 @@ public structure StreamState where
   state : List Nat
   /-- Pending 128-byte input block as byte-valued naturals. -/
   block : List Nat
-  /-- Number of buffered bytes currently in `block` (`0 ≤ pos < 128`). -/
+  /-- Number of buffered bytes currently in `block`, strictly below 128. -/
   pos : Nat
 
 /-- Pure streaming byte-step of SHA-512 over `StreamState`. -/
@@ -259,14 +256,18 @@ public def sha512Step (st : StreamState) (b : Nat) : StreamState :=
   if st.pos + 1 == 128 then ⟨sha512Compress st.state (beWords8 blk'), blk', 0⟩
   else ⟨st.state, blk', st.pos + 1⟩
 
-/-- Invariant relating a streaming SHA-512 state to the absorbed byte prefix `acc`. -/
-@[expose]
-public def sha512BufInv (acc : List Nat) (st : StreamState) : Prop :=
-  st.pos < 128 ∧
-    st.block.length = 128 ∧
-    st.pos = acc.length % 128 ∧
-    st.state = sha512Blocks (acc.length / 128) acc iv512 ∧
-    st.block.take st.pos = acc.drop (acc.length - st.pos)
+/-- Proof-only evidence that streaming SHA-512 state `st` matches absorbed prefix `acc`. -/
+public structure sha512BufInv (acc : List Nat) (st : StreamState) : Prop where
+  /-- Current buffer write position is strictly below one block. -/
+  posLt : st.pos < 128
+  /-- Pending block buffer has length 128. -/
+  blockLen : st.block.length = 128
+  /-- Buffer position matches `acc.length % 128`. -/
+  posMod : st.pos = acc.length % 128
+  /-- Running hash state equals `sha512Blocks` over all full blocks of `acc`. -/
+  stateEq : st.state = sha512Blocks (acc.length / 128) acc iv512
+  /-- Filled prefix of `st.block` equals the trailing bytes of `acc`. -/
+  tailEq : st.block.take st.pos = acc.drop (acc.length - st.pos)
 
 /-- Byte list view of a byte slice. -/
 @[expose]
@@ -343,38 +344,52 @@ private theorem getD_list_set (l : List Nat) (i v q : Nat) :
       simp [hlen]
   · simp [hq, List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm hq)]
 
-/-- Agreement of two 80-word schedule buffers on indices below `t`. -/
-private def SchedPrefixEq (u v : List Nat) (t : Nat) : Prop :=
-  16 ≤ t ∧ u.length = 80 ∧ v.length = 80 ∧ ∀ j, j < t → word64 u j = word64 v j
+/-- Proof-only evidence that two 80-word schedule buffers agree on indices below `t`. -/
+private structure SchedPrefixEq (u v : List Nat) (t : Nat) : Prop where
+  /-- Prefix length covers at least the initial 16 block words. -/
+  ge16 : 16 ≤ t
+  /-- Left schedule buffer has length 80. -/
+  lenU : u.length = 80
+  /-- Right schedule buffer has length 80. -/
+  lenV : v.length = 80
+  /-- Both buffers agree at every index below `t`. -/
+  agree : ∀ j, j < t → word64 u j = word64 v j
 
 private theorem scheduleStep_congr {u v : List Nat} {t : Nat} (ht80 : t < 80)
     (heq : SchedPrefixEq u v t) : SchedPrefixEq (scheduleStep u t) (scheduleStep v t) (t + 1) := by
-  rcases heq with ⟨ht, hu, hv, hagree⟩
-  refine ⟨by omega, by simpa [scheduleStep], by simpa [scheduleStep], ?_⟩
+  have ht := heq.ge16
+  refine
+    ⟨by omega, by simpa [scheduleStep] using heq.lenU, by simpa [scheduleStep] using heq.lenV, ?_⟩
   intro j hj
-  simp only [scheduleStep, word64, getD_list_set, hu, hv, ht80, and_true]
+  simp only [scheduleStep, word64, getD_list_set, heq.lenU, heq.lenV, ht80, and_true]
   by_cases hjt : j = t
   · subst hjt
     simp only [↓reduceIte]
-    have h16 := hagree _ (by omega : j - 16 < j)
-    have h15 := hagree _ (by omega : j - 15 < j)
-    have h7 := hagree _ (by omega : j - 7 < j)
-    have h2 := hagree _ (by omega : j - 2 < j)
+    have h16 := heq.agree _ (by omega : j - 16 < j)
+    have h15 := heq.agree _ (by omega : j - 15 < j)
+    have h7 := heq.agree _ (by omega : j - 7 < j)
+    have h2 := heq.agree _ (by omega : j - 2 < j)
     simp only [word64] at h16 h15 h7 h2
     rw [h16, h15, h7, h2]
   · simp only [hjt, ↓reduceIte]
-    exact hagree j (by omega)
+    exact heq.agree j (by omega)
 
 private theorem scheduleGo_congr (n t : Nat) (htn : t + n = 80) {u v : List Nat}
     (heq : SchedPrefixEq u v t) : scheduleGo t n u = scheduleGo t n v := by
   induction n generalizing t u v with
   | zero =>
-    rcases heq with ⟨_, hu, hv, hagree⟩
-    apply List.ext_getElem (by simp [scheduleGo, hu, hv])
+    apply List.ext_getElem (by simp [scheduleGo, heq.lenU, heq.lenV])
     intro j hj _
     have hlen : j < u.length := by simpa [scheduleGo] using hj
-    have hlenv : j < v.length := by omega
-    have h := hagree j (by omega)
+    have hlenv : j < v.length := by
+      have hu := heq.lenU
+      have hv := heq.lenV
+      omega
+    have h :=
+      heq.agree j
+        (by
+          have hu := heq.lenU
+          omega)
     simp only [word64, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen,
       List.getElem?_eq_getElem hlenv, Option.getD_some] at h
     simp only [scheduleGo]
@@ -719,84 +734,88 @@ private theorem sha512PadZeros_eq (n : Nat) : (240 - (n + 1) % 128) % 128 = sha5
     congr 1
     omega
 
-private theorem sha512BufInv_take (acc blk : List Nat) (pos b : Nat)
-    (h :
-      pos < 128 ∧
-        blk.length = 128 ∧ pos ≤ acc.length ∧ blk.take pos = acc.drop (acc.length - pos)) :
-    (blk.set pos b).take (pos + 1) = (acc ++ [b]).drop (acc.length - pos) := by
-  rcases h with ⟨hpos, hlen, hple, hblk⟩
+private theorem sha512BufInv_take (acc : List Nat) (st : StreamState) (b : Nat)
+    (h : sha512BufInv acc st) :
+    (st.block.set st.pos b).take (st.pos + 1) = (acc ++ [b]).drop (acc.length - st.pos) := by
+  have hpos := h.posLt
+  have hlen := h.blockLen
+  have hple : st.pos ≤ acc.length := by
+    rw [h.posMod]
+    exact Nat.mod_le _ _
   have htake_len :
-    ((blk.set pos b).take (pos + 1)).length = ((acc ++ [b]).drop (acc.length - pos)).length := by
+    ((st.block.set st.pos b).take (st.pos + 1)).length =
+      ((acc ++ [b]).drop (acc.length - st.pos)).length := by
     simp [hlen]
     omega
   refine List.ext_getElem htake_len fun i hi _ => ?_
-  have hip1 : i < pos + 1 := by
+  have hip1 : i < st.pos + 1 := by
     simp [hlen] at hi
     omega
   rw [List.getElem_take]
   simp only [List.getElem_set]
-  by_cases hip : i = pos
-  · have hidx : acc.length - pos + pos = acc.length := Nat.sub_add_cancel hple
+  by_cases hip : i = st.pos
+  · have hidx : acc.length - st.pos + st.pos = acc.length := Nat.sub_add_cancel hple
     simp only [hip, ↓reduceIte, List.getElem_drop, hidx, List.getElem_append_right (Nat.le_refl _),
       Nat.sub_self, List.getElem_cons_zero]
-  · rw [ite_eq_right (fun h => hip h.symm), List.getElem_drop, List.getElem_append_left (by omega)]
-    have hi_blk : (blk.take pos)[i]? = (acc.drop (acc.length - pos))[i]? := congrArg (·[i]?) hblk
-    have hi_take : i < (blk.take pos).length := by
+  · rw [ite_eq_right (fun heq => hip heq.symm), List.getElem_drop,
+      List.getElem_append_left (by omega)]
+    have hi_blk : (st.block.take st.pos)[i]? = (acc.drop (acc.length - st.pos))[i]? :=
+      congrArg (·[i]?) h.tailEq
+    have hi_take : i < (st.block.take st.pos).length := by
       simp [hlen]
       omega
-    have hi_drop : i < (acc.drop (acc.length - pos)).length := by
+    have hi_drop : i < (acc.drop (acc.length - st.pos)).length := by
       simp
       omega
-    have hb1 : (blk.take pos)[i]? = some blk[i] := by
+    have hb1 : (st.block.take st.pos)[i]? = some st.block[i] := by
       rw [List.getElem?_eq_getElem hi_take, List.getElem_take]
-    have hb2 : (acc.drop (acc.length - pos))[i]? = some acc[acc.length - pos + i] := by
+    have hb2 : (acc.drop (acc.length - st.pos))[i]? = some acc[acc.length - st.pos + i] := by
       rw [List.getElem?_eq_getElem hi_drop, List.getElem_drop]
     rw [hb1, hb2, Option.some.injEq] at hi_blk
     exact hi_blk
 
 private theorem sha512BufInv_step (acc : List Nat) (st : StreamState) (b : Nat)
     (h : sha512BufInv acc st) : sha512BufInv (acc ++ [b]) (sha512Step st b) := by
-  rcases st with ⟨hv, blk, pos⟩
-  rcases h with ⟨hpos, hlen, hmod, hhv, hblk⟩
-  dsimp only [sha512Step, sha512BufInv] at hpos hlen hmod hhv hblk ⊢
-  have hple : pos ≤ acc.length := by
-    rw [hmod]
-    exact Nat.mod_le _ _
-  have htake := sha512BufInv_take acc blk pos b ⟨hpos, hlen, hple, hblk⟩
-  by_cases h128 : pos + 1 = 128
+  have htake := sha512BufInv_take acc st b h
+  have hpos := h.posLt
+  have hlen := h.blockLen
+  have hmod := h.posMod
+  have hhv := h.stateEq
+  dsimp only [sha512Step]
+  by_cases h128 : st.pos + 1 = 128
   · rw [ite_eq_left (by simp [h128])]
-    dsimp only
     have hmod' : (0 : Nat) = (acc ++ [b]).length % 128 := by
       simp
       omega
-    refine ⟨by decide, by simp [hlen], hmod', ?_, by simp⟩
+    refine ⟨show (0 : Nat) < 128 by decide, by simp [hlen], hmod', ?_, by simp⟩
     have hdiv : (acc ++ [b]).length / 128 = acc.length / 128 + 1 := by
       simp
       omega
-    have hfull : ((acc ++ [b]).drop (128 * (acc.length / 128))).take 128 = blk.set pos b := by
-      have hq : acc.length - pos = 128 * (acc.length / 128) := by omega
-      have hlen' : (blk.set pos b).length = 128 := by simp [hlen]
-      have htake128 : (blk.set pos b).take 128 = blk.set pos b := List.take_of_length_le (by omega)
+    have hfull :
+      ((acc ++ [b]).drop (128 * (acc.length / 128))).take 128 = st.block.set st.pos b := by
+      have hq : acc.length - st.pos = 128 * (acc.length / 128) := by omega
+      have hlen' : (st.block.set st.pos b).length = 128 := by simp [hlen]
+      have htake128 : (st.block.set st.pos b).take 128 = st.block.set st.pos b :=
+        List.take_of_length_le (by omega)
       rw [← hq, ← htake, h128, htake128, htake128]
     have h128le : 128 * (acc.length / 128 + 1) ≤ (acc ++ [b]).length := by
       simp
       omega
     rw [hdiv, sha512Blocks_succ _ _ _ h128le, sha512Blocks_append acc [b] iv512 (by omega), ← hhv,
       hfull]
-  · have hne : ¬(pos + 1 == 128) = true := by
+  · have hne : ¬(st.pos + 1 == 128) = true := by
       simp only [beq_iff_eq]
       omega
     rw [ite_eq_right hne]
-    dsimp only
-    have hmod' : pos + 1 = (acc ++ [b]).length % 128 := by
+    have hmod' : st.pos + 1 = (acc ++ [b]).length % 128 := by
       simp
       omega
-    refine ⟨by omega, by simp [hlen], hmod', ?_, ?_⟩
+    refine ⟨show st.pos + 1 < 128 by omega, by simp [hlen], hmod', ?_, ?_⟩
     · have hdiv : (acc ++ [b]).length / 128 = acc.length / 128 := by
         simp
         omega
       rw [hdiv, sha512Blocks_append acc [b] iv512 (by omega), ← hhv]
-    · have hsublen : (acc ++ [b]).length - (pos + 1) = acc.length - pos := by simp
+    · have hsublen : (acc ++ [b]).length - (st.pos + 1) = acc.length - st.pos := by simp
       rw [hsublen]
       exact htake
 
@@ -812,12 +831,11 @@ public theorem sha512BufInv_foldl (xs acc : List Nat) (st : StreamState) (h : sh
 public theorem sha512BufInv_pad (msg blk0 : List Nat) (hblk0 : blk0.length = 128) :
     ((sha512Pad msg).foldl sha512Step ⟨iv512, blk0, 0⟩).state =
       sha512Blocks ((sha512Pad msg).length / 128) (sha512Pad msg) iv512 := by
-  have h0 : sha512BufInv [] ⟨iv512, blk0, 0⟩ := by
-    dsimp only [sha512BufInv]
-    exact ⟨by decide, hblk0, rfl, rfl, by simp⟩
+  have h0 : sha512BufInv [] ⟨iv512, blk0, 0⟩ :=
+    ⟨show (0 : Nat) < 128 by decide, hblk0, rfl, rfl, by simp⟩
   have h := sha512BufInv_foldl (sha512Pad msg) [] ⟨iv512, blk0, 0⟩ h0
   rw [List.nil_append] at h
-  exact h.2.2.2.1
+  exact h.stateEq
 
 private theorem bytes8Arr_set_getD {n : Nat} (a : Vector UInt8 n) (k q : Nat) (x : UInt8)
     (hk : k < n) :
@@ -857,6 +875,11 @@ private theorem min_range_of_le {n : Nat} {pref suff : List Nat} {i len : Nat}
 
 /-! ## Constant-Time Compression & Serialization -/
 
+section
+
+-- Secrecy label shared by the compiled constant-time SHA-512 operations.
+variable {ℓ : Secrecy}
+
 set_option mp.autoProve false in
 -- Rotate 64-bit word `x` right by `r` bits (`1 ≤ r < 64`).
 mp def inline mpRotr64 (x : Labeled ℓ UInt64) (r : UInt64) requires 0 < r ∧ r < 64 ensures
@@ -873,7 +896,9 @@ mp prove mpRotr64 by
     have hsub : (64 - r).toNat = 64 - r.toNat :=
       UInt64.toNat_sub_of_le 64 r
         (by
-          rw [UInt64.le_iff_toNat_le]; simp [show (64 : UInt64).toNat = 64 from rfl]; omega)
+          rw [UInt64.le_iff_toNat_le]
+          simp [show (64 : UInt64).toNat = 64 from rfl]
+          omega)
     simp only [hsub] at *
     omega
 
@@ -921,7 +946,8 @@ mp prove expandSchedule by
         rw [List.getElem_take,
           list_getElem_eq_getD _ j
             (by
-              simp [nats64]; omega),
+              simp [nats64]
+              omega),
           ← word64, hagree j (by omega), ← list_getElem_eq_getD _ j (by omega)]]
   all_goals
     first
@@ -997,7 +1023,8 @@ mp prove compress by
           sha512Rounds, toNat64_getElem, ‹k = kTab›]
         erw [kTab_toNat _
             (by
-              dsimp [roundCount]; omega)]
+              dsimp [roundCount]
+              omega)]
         rw [ht])
   mp_case loop_entry.i => simp
   mp_case loop_step.i =>
@@ -1067,7 +1094,8 @@ mp prove compressBlock by
       rw [word64, nats64_set, List.getD_eq_getElem?_getD,
         List.getElem?_set_self
           (by
-            simp [nats64]; omega),
+            simp [nats64]
+            omega),
         Option.getD_some, toNat_be64]
       simp [getD_bytes8Arr]
     · have h1 := hinv q (by omega)
@@ -1114,6 +1142,18 @@ public mp def putDigest (h : &Arr (Labeled ℓ UInt64) 8)
             (bytes8Arr out').getD q 0 = (nats64 h).getD (q / 8) 0 / 256 ^ (7 - q % 8) % 256 do
       out[8 * i + j] := ((w >>> (56 - 8 * j.toUInt64)) &&& 255).toUInt8
 
+private theorem putDigest_byte_eq (h : Vector UInt64 8) {i j : Nat} (hi : i < 8) (hj : j < 8) :
+    ((h[i] >>> (56 - 8 * UInt64.ofNat j)) &&& 255).toUInt8.toNat =
+      (nats64 h).getD ((8 * i + j) / 8) 0 / 256 ^ (7 - (8 * i + j) % 8) % 256 := by
+  have hsub := u64_sh56 j hj
+  have hdiv : (8 * i + j) / 8 = i := by
+    rw [Nat.mul_add_div (by decide), Nat.div_eq_of_lt hj, Nat.add_zero]
+  have hmod : (8 * i + j) % 8 = j := by rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hj]
+  have hshLt : (56 - 8 * UInt64.ofNat j).toNat < 64 := by
+    rw [hsub]
+    omega
+  rw [toNat_u64Byte _ _ hshLt, hsub, pow_eight_eq, hdiv, hmod, toNat64_getElem, word64]
+
 mp prove putDigest by
   mp_vcgen
   mp_case obligation =>
@@ -1142,19 +1182,11 @@ mp prove putDigest by
     intro q hq
     obtain ⟨rfl, _⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton, Scalar.toNat_usize] at *
-    have hsub := u64_sh56 prefJ.length (by omega)
     rw [bytes8Arr_set_getD]
     by_cases hqc : q = 8 * i + prefJ.length
     · subst hqc
       simp only [↓reduceIte]
-      have hdiv : (8 * i + prefJ.length) / 8 = i := by
-        rw [Nat.mul_add_div (by decide), Nat.div_eq_of_lt (by omega), Nat.add_zero]
-      have hmod : (8 * i + prefJ.length) % 8 = prefJ.length := by
-        rw [Nat.mul_add_mod, Nat.mod_eq_of_lt (by omega)]
-      rw [toNat_u64Byte _ _
-          (by
-            rw [hsub]; omega),
-        hsub, pow_eight_eq, hdiv, hmod, toNat64_getElem, word64]
+      exact putDigest_byte_eq h (by omega) (by omega)
     · rw [ite_eq_right hqc]
       exact hinv q (by omega)
   mp_case loop_exit.j =>
@@ -1167,14 +1199,14 @@ mp prove putDigest by
     apply List.ext_getElem (by simp [nats64])
     intro q h1 _
     simp only [length_bytes8Arr] at h1
-    rw [list_getElem_eq_getD _ q (by simp [h1]), hinv q h1,
-      list_getElem_eq_getD _ q
-        (by
-          simp [nats64]; omega),
-      getD_serializeBE8,
-      ite_eq_left
-        (by
-          simp [nats64]; omega)]
+    have hlt64 : q < 8 * (nats64 h).length := by
+      simp [nats64]
+      omega
+    have hltSer : q < (serializeBE8 (nats64 h)).length := by
+      simp [nats64]
+      omega
+    rw [list_getElem_eq_getD _ q (by simp [h1]), hinv q h1, list_getElem_eq_getD _ q hltSer,
+      getD_serializeBE8, ite_eq_left hlt64]
 
 /-! ## Constant-Time Streaming SHA-512 -/
 
@@ -1209,7 +1241,8 @@ mp prove feedByte by
     simp only [beq_iff_eq] at h_else
     rw [ite_eq_right
         (by
-          simp only [beq_iff_eq]; omega),
+          simp only [beq_iff_eq]
+          omega),
       bytes8Arr_set]
     refine ⟨by omega, ?_⟩
     rfl
@@ -1306,7 +1339,8 @@ mp prove feedZeros by
       List.foldl_cons, List.foldl_nil, ← hmin1, ← hinv.2, h_feedByte.2]
     rfl
   mp_case loop_exit =>
-    rw [length_range_usize 136, Nat.min_eq_right h_pre.2.2.1] at hinv
+    obtain ⟨_, _, hn⟩ := h_pre
+    rw [length_range_usize 136, Nat.min_eq_right hn.1] at hinv
     exact hinv
 
 set_option mp.autoProve false in
@@ -1355,7 +1389,8 @@ mp prove feedBe64 by
       rw [list_getElem_eq_getD _ pref.length hlen, getD_beBytes, ite_eq_left (by omega),
         toNat_u64Byte _ _
           (by
-            rw [hsh]; omega),
+            rw [hsh]
+            omega),
         hsh, pow_eight_eq]
     rw [List.length_append, List.length_singleton, List.take_succ_eq_append_getElem hlen,
       List.foldl_append, List.foldl_cons, List.foldl_nil, ← hinv.2, h_feedByte.2, hbyte]
@@ -1366,17 +1401,20 @@ mp prove feedBe64 by
     rw [htake] at hinv
     exact hinv
 
+/-- Padded byte sequence fed by `hash3` for three message segments. -/
+private def hash3PadBytes (p0 p1 msg : List Nat) : List Nat :=
+  let total := p0.length + p1.length + msg.length
+  p0 ++
+    (p1 ++
+      (msg ++
+        ([0x80] ++
+          (List.replicate ((240 - (total + 1) % 128) % 128 + 8) 0 ++
+            beBytes 8 (UInt64.ofNat total * 8).toNat))))
+
 private theorem hash3_pad_eq (p0 p1 msg : List Nat)
     (htot : p0.length + p1.length + msg.length ≤ maxLen3) :
-    let total := p0.length + p1.length + msg.length
-    p0 ++
-        (p1 ++
-          (msg ++
-            ([0x80] ++
-              (List.replicate ((240 - (total + 1) % 128) % 128 + 8) 0 ++
-                beBytes 8 (UInt64.ofNat total * 8).toNat)))) =
-      sha512Pad (p0 ++ p1 ++ msg) := by
-  dsimp only [sha512Pad]
+    hash3PadBytes p0 p1 msg = sha512Pad (p0 ++ p1 ++ msg) := by
+  dsimp only [hash3PadBytes, sha512Pad]
   have hlen : (p0 ++ p1 ++ msg).length = p0.length + p1.length + msg.length := by
     simp [Nat.add_assoc]
   have hmul :
@@ -1453,7 +1491,7 @@ mp prove
         simp only [and_self, ↓reduceIte, Slice.toList_toVector] at *
         simp_all only [show (128 : UInt8).toNat = 0x80 from rfl]
         have hpad := hash3_pad_eq (bytes8 p0) (bytes8 p1) (bytes8 msg) htot
-        simp only [bytes8, List.length_map] at hpad
+        simp only [hash3PadBytes, bytes8, List.length_map] at hpad
         have hiv :
           nats64
               #v[0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
@@ -1504,6 +1542,8 @@ mp prove sha512 by
     have _ : (1 : Nat) ≤ sizeMax := by decide
     simp only [sizeMax] at *
     omega
+
+end
 
 end Millipede.Lib.Crypto.Sha512
 

@@ -5,10 +5,10 @@ public import Millipede.Meta
 /-!
 # Constant-time `GF(2^255 - 19)` Field Arithmetic
 
-This module provides constant-time `GF(2^255 - 19)` arithmetic (`mp.constantTime true`) using five
-51-bit limbs in `UInt64` words with `mulHi` for 128-bit schoolbook products, alongside pure Lean
-specifications (`val`, `fadd`, `fsub`, `fmul`, `fneg`, `powBits`, `finv`, `fpow2523`) and `mp prove`
-functional correctness contracts. Every operation is generic over a secrecy label `ℓ : Secrecy`.
+This module provides constant-time `GF(2^255 - 19)` arithmetic using five 51-bit limbs in `UInt64`
+words with `mulHi` for 128-bit schoolbook products, alongside pure Lean specifications (`val`,
+`fadd`, `fsub`, `fmul`, `fneg`, `powBits`, `finv`, `fpow2523`) and `mp prove` functional
+correctness contracts. Every operation is generic over a secrecy label `ℓ : Secrecy`.
 
 ## Theorem map
 
@@ -111,7 +111,7 @@ public def powBits (b e : Nat) : Nat → Nat → Nat
     let sq := fmul acc acc
     powBits b e n (if (e / 2 ^ n) % 2 = 1 then fmul sq b else sq)
 
-/-- Field inverse `z^(p - 2) mod p` (giving `0` for `0`). -/
+/-- Field inverse `z^(p - 2) mod p`, giving `0` for `0`. -/
 @[expose]
 public def finv (z : Nat) : Nat :=
   powBits (z % prime) (prime - 2) 255 1
@@ -432,12 +432,23 @@ private theorem u64_shl11 {x : UInt64} (h : x.toNat < 2 ^ 53) :
   rw [UInt64.toNat_shiftLeft, show splitShift.toNat % 64 = 11 by decide, Nat.shiftLeft_eq]
   exact Nat.mod_eq_of_lt (by omega)
 
-/-- Combine high bits of `lo` (above bit `r`) with low bits of `hi` (shifted left by `l = 64 - r`)
+/-- Proof-only bit-split parameters for combining two adjacent 64-bit words into a 51-bit limb. -/
+private structure Pack51Spec (r l : Nat) : Prop where
+  /-- Right shift width on the low word is below 64. -/
+  rLt : r < 64
+  /-- Left shift width on the high word is below 51. -/
+  lLt : l < 51
+  /-- Shift widths partition a 64-bit word. -/
+  sumEq : r + l = 64
+
+/-- Combine high bits of `lo` above bit `r` with low bits of `hi` shifted left by `l = 64 - r`
 into a masked 51-bit limb. -/
-private theorem u64_pack51 (lo hi : UInt64) {r l : Nat} (hspec : r < 64 ∧ l < 51 ∧ r + l = 64) :
+private theorem u64_pack51 (lo hi : UInt64) {r l : Nat} (hspec : Pack51Spec r l) :
     (((lo >>> UInt64.ofNat r) + (hi <<< UInt64.ofNat l)) &&& limbMask).toNat =
       (lo.toNat / 2 ^ r + 2 ^ l * (hi.toNat % 2 ^ (51 - l))) % 2 ^ 51 := by
-  rcases hspec with ⟨hr, hl, hrl⟩
+  have hr := hspec.rLt
+  have hl := hspec.lLt
+  have hrl := hspec.sumEq
   have ha : (lo >>> UInt64.ofNat r).toNat = lo.toNat / 2 ^ r := u64_shr_const lo hr
   have hb : (hi <<< UInt64.ofNat l).toNat = 2 ^ l * (hi.toNat % 2 ^ r) := by
     have h := u64_shl_mod hi (k := l) (by omega)
@@ -614,7 +625,8 @@ public theorem leBytes_length (n v : Nat) : (leBytes n v).length = n := by
 /-- Byte `i` of `leBytes n v` is `(v / 256^i) % 256`. -/
 public theorem leBytes_getElem (n v i : Nat) (hi : i < n) :
     (leBytes n v)[i]'(by
-          rw [leBytes_length]; exact hi) =
+          rw [leBytes_length]
+          exact hi) =
       UInt8.ofNat ((v / 256 ^ i) % 256) := by
   induction n generalizing v i with
   | zero => omega
@@ -625,10 +637,17 @@ public theorem leBytes_getElem (n v i : Nat) (hi : i < n) :
       simp only [leBytes, List.getElem_cons_succ, ih (v / 256) i (by omega), Nat.div_div_eq_div_mul,
         ← Nat.pow_succ']
 
+/-- Proof-only postcondition for adding a non-overflowing carry into a 51-bit limb. -/
+private structure LimbCarryStep (x c : UInt64) : Prop where
+  /-- Exact 64-bit addition without wrap. -/
+  addEq : (x + c).toNat = x.toNat + c.toNat
+  /-- Low 51-bit remainder after masking. -/
+  maskEq : ((x + c) &&& limbMask).toNat = (x.toNat + c.toNat) % 2 ^ 51
+  /-- Carry quotient after shifting right by 51 bits. -/
+  shrEq : ((x + c) >>> limbBits).toNat = (x.toNat + c.toNat) / 2 ^ 51
+
 private theorem limb_carry_step {x c : UInt64} (h : x.toNat + c.toNat < 2 ^ 64) :
-    (x + c).toNat = x.toNat + c.toNat ∧
-      ((x + c) &&& limbMask).toNat = (x.toNat + c.toNat) % 2 ^ 51 ∧
-      ((x + c) >>> limbBits).toNat = (x.toNat + c.toNat) / 2 ^ 51 := by
+    LimbCarryStep x c := by
   have ha := u64_add_lt h
   exact ⟨ha, by rw [u64_and_mask51, ha], by rw [u64_shr51, ha]⟩
 
@@ -650,12 +669,19 @@ private theorem u64_mul_wrap_lt {w : UInt64} (hw : w.toNat < 2 ^ 53) :
   rw [u64_mul_wrap_eq hw]
   omega
 
+/-- Proof-only split of a 53-by-58-bit product into low 53 bits and high quotient via `mulHi`. -/
+private structure Mul53Split (x y : UInt64) : Prop where
+  /-- Low 53-bit masked product fits in 53 bits. -/
+  loLt : ((x * y) &&& (0x1fffffffffffff : UInt64)).toNat < 2 ^ 53
+  /-- High shifted `mulHi` quotient fits in 58 bits. -/
+  hiLt : (mulHi (x <<< splitShift) y).toNat < 2 ^ 58
+  /-- Exact 111-bit product reconstruction from low and high parts. -/
+  splitEq :
+    ((x * y) &&& (0x1fffffffffffff : UInt64)).toNat + 2 ^ 53 * (mulHi (x <<< splitShift) y).toNat =
+      x.toNat * y.toNat
+
 private theorem mul53_split (x y : UInt64) (hx : x.toNat < 2 ^ 53) (hy : y.toNat < 2 ^ 58) :
-    ((x * y) &&& (0x1fffffffffffff : UInt64)).toNat < 2 ^ 53 ∧
-      (mulHi (x <<< splitShift) y).toNat < 2 ^ 58 ∧
-      ((x * y) &&& (0x1fffffffffffff : UInt64)).toNat +
-          2 ^ 53 * (mulHi (x <<< splitShift) y).toNat =
-        x.toNat * y.toNat := by
+    Mul53Split x y := by
   have hlo : ((x * y) &&& (0x1fffffffffffff : UInt64)).toNat = (x.toNat * y.toNat) % 2 ^ 53 := by
     rw [u64_and_mask53, UInt64.toNat_mul]
     exact Nat.mod_mod_of_dvd _ (by decide : 2 ^ 53 ∣ 2 ^ 64)
@@ -664,10 +690,13 @@ private theorem mul53_split (x y : UInt64) (hx : x.toNat < 2 ^ 53) (hy : y.toNat
       show x.toNat * 2 ^ 11 * y.toNat = (x.toNat * y.toNat) * 2 ^ 11 by rw [Nat.mul_right_comm],
       show (2 ^ 64 : Nat) = 2 ^ 53 * 2 ^ 11 by decide, Nat.mul_div_mul_right _ _ (by decide)]
   have hmul : x.toNat * y.toNat < 2 ^ 53 * 2 ^ 58 := Nat.mul_lt_mul_of_lt_of_lt hx hy
-  rw [hlo, hhi]
-  refine ⟨Nat.mod_lt _ (by decide), Nat.div_lt_of_lt_mul hmul, ?_⟩
-  rw [Nat.add_comm]
-  exact Nat.div_add_mod _ _
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hlo]
+    exact Nat.mod_lt _ (by decide)
+  · rw [hhi]
+    exact Nat.div_lt_of_lt_mul hmul
+  · rw [hlo, hhi, Nat.add_comm]
+    exact Nat.div_add_mod _ _
 
 /-! ## Field-Operation Proof Helpers -/
 
@@ -801,15 +830,20 @@ private theorem feMulCols_math (a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 : Nat) :
     Nat.mul_left_comm a4]
   exact hex
 
+/-- Natural-number carry bit produced when adding `19` across the five 51-bit limbs of `c`. -/
+private def feCanonCarryNat (c : Fe) : Nat :=
+  let q0 := (c.l0.toNat + 19) / 2 ^ 51
+  let q1 := (c.l1.toNat + q0) / 2 ^ 51
+  let q2 := (c.l2.toNat + q1) / 2 ^ 51
+  let q3 := (c.l3.toNat + q2) / 2 ^ 51
+  (c.l4.toNat + q3) / 2 ^ 51
+
 private theorem feCanon_q_math (c : Fe) (hc : FeReduced c) :
-    let q0 := (c.l0.toNat + 19) / 2 ^ 51
-    let q1 := (c.l1.toNat + q0) / 2 ^ 51
-    let q2 := (c.l2.toNat + q1) / 2 ^ 51
-    let q3 := (c.l3.toNat + q2) / 2 ^ 51
-    let q := (c.l4.toNat + q3) / 2 ^ 51
-    (q = 0 ↔ feVal c < prime) ∧ (q = 0 ∨ q = 1) := by
-  rcases hc with ⟨h0, h1, h2, h3, h4⟩
-  dsimp only [feVal, val, prime]
+    (feCanonCarryNat c = 0 ↔ feVal c < prime) ∧
+      (feCanonCarryNat c = 0 ∨ feCanonCarryNat c = 1) := by
+  have ⟨h0, h1, hrest⟩ := hc
+  have ⟨h2, h3, h4⟩ := hrest
+  dsimp only [feCanonCarryNat, feVal, val, prime]
   let c0 := c.l0.toNat
   let c1 := c.l1.toNat
   let c2 := c.l2.toNat
@@ -849,87 +883,79 @@ private theorem feCanon_q_math (c : Fe) (hc : FeReduced c) :
     · right
       omega
 
-private theorem feCanon_math (c : Fe) (hc : FeReduced c) :
-    let q0 := (c.l0.toNat + 19) / 2 ^ 51
-    let q1 := (c.l1.toNat + q0) / 2 ^ 51
-    let q2 := (c.l2.toNat + q1) / 2 ^ 51
-    let q3 := (c.l3.toNat + q2) / 2 ^ 51
-    let q := (c.l4.toNat + q3) / 2 ^ 51
-    let t0 := c.l0.toNat + 19 * q
-    let r0 := t0 % 2 ^ 51
-    let k0 := t0 / 2 ^ 51
-    let t1 := c.l1.toNat + k0
-    let r1 := t1 % 2 ^ 51
-    let k1 := t1 / 2 ^ 51
-    let t2 := c.l2.toNat + k1
-    let r2 := t2 % 2 ^ 51
-    let k2 := t2 / 2 ^ 51
-    let t3 := c.l3.toNat + k2
-    let r3 := t3 % 2 ^ 51
-    let k3 := t3 / 2 ^ 51
-    let r4 := (c.l4.toNat + k3) % 2 ^ 51
-    val r0 r1 r2 r3 r4 < prime ∧ val r0 r1 r2 r3 r4 = feVal c % prime := by
-  have hq := feCanon_q_math c hc
-  rcases hc with ⟨h0, h1, h2, h3, h4⟩
-  dsimp only [feVal, val, prime] at hq ⊢
-  let c0 := c.l0.toNat
-  let c1 := c.l1.toNat
-  let c2 := c.l2.toNat
-  let c3 := c.l3.toNat
-  let c4 := c.l4.toNat
-  let q := (c4 + (c3 + (c2 + (c1 + (c0 + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51
-  let t0 := c0 + 19 * q
-  let k0 := t0 / 2 ^ 51
-  let t1 := c1 + k0
-  let k1 := t1 / 2 ^ 51
-  let t2 := c2 + k1
-  let k2 := t2 / 2 ^ 51
-  let t3 := c3 + k2
-  let k3 := t3 / 2 ^ 51
-  let t4 := c4 + k3
-  let k4 := t4 / 2 ^ 51
+/-- Natural-number value obtained by propagating `19 * q` across the five 51-bit limbs of `c`. -/
+private def feCanonValNat (c : Fe) (q : Nat) : Nat :=
+  let t0 := c.l0.toNat + 19 * q
+  let t1 := c.l1.toNat + t0 / 2 ^ 51
+  let t2 := c.l2.toNat + t1 / 2 ^ 51
+  let t3 := c.l3.toNat + t2 / 2 ^ 51
+  val (t0 % 2 ^ 51) (t1 % 2 ^ 51) (t2 % 2 ^ 51) (t3 % 2 ^ 51) ((c.l4.toNat + t3 / 2 ^ 51) % 2 ^ 51)
+
+private theorem feCanon_val_add (c : Fe) (hc : FeReduced c) (q : Nat) :
+    feCanonValNat c q = (feVal c + 19 * q) % 2 ^ 255 := by
+  have ⟨h0, h1, hrest⟩ := hc
+  have ⟨h2, h3, h4⟩ := hrest
+  dsimp only [feCanonValNat, feVal, val]
+  let t0 := c.l0.toNat + 19 * q
+  let t1 := c.l1.toNat + t0 / 2 ^ 51
+  let t2 := c.l2.toNat + t1 / 2 ^ 51
+  let t3 := c.l3.toNat + t2 / 2 ^ 51
+  let t4 := c.l4.toNat + t3 / 2 ^ 51
   have f0 := Nat.div_add_mod t0 (2 ^ 51)
   have f1 := Nat.div_add_mod t1 (2 ^ 51)
   have f2 := Nat.div_add_mod t2 (2 ^ 51)
   have f3 := Nat.div_add_mod t3 (2 ^ 51)
   have f4 := Nat.div_add_mod t4 (2 ^ 51)
-  have hlt255 : c0 + 2 ^ 51 * c1 + 2 ^ 102 * c2 + 2 ^ 153 * c3 + 2 ^ 204 * c4 < 2 ^ 255 := by omega
-  by_cases hp : c0 + 2 ^ 51 * c1 + 2 ^ 102 * c2 + 2 ^ 153 * c3 + 2 ^ 204 * c4 < 2 ^ 255 - 19
-  · have hq0 : q = 0 := hq.1.mpr hp
-    have ht0 : t0 = c0 := by
-      dsimp only [t0]
-      rw [hq0, Nat.mul_zero, Nat.add_zero]
-    rw [Nat.mod_eq_of_lt hp]
-    change
-      t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
-            2 ^ 204 * (t4 % 2 ^ 51) <
-          2 ^ 255 - 19 ∧
-        t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
-            2 ^ 204 * (t4 % 2 ^ 51) =
-          _
+  have hsum :
+    c.l0.toNat + 2 ^ 51 * c.l1.toNat + 2 ^ 102 * c.l2.toNat + 2 ^ 153 * c.l3.toNat +
+        2 ^ 204 * c.l4.toNat +
+        19 * q =
+      (t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
+          2 ^ 204 * (t4 % 2 ^ 51)) +
+        2 ^ 255 * (t4 / 2 ^ 51) := by
     omega
-  · have hq1 : q = 1 := by
+  have hlt :
+    t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
+        2 ^ 204 * (t4 % 2 ^ 51) <
+      2 ^ 255 := by
+    omega
+  rw [hsum, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlt]
+
+private theorem feCanon_math (c : Fe) (hc : FeReduced c) :
+    feCanonValNat c (feCanonCarryNat c) < prime ∧
+      feCanonValNat c (feCanonCarryNat c) = feVal c % prime := by
+  have hq := feCanon_q_math c hc
+  have hlt255 : feVal c < 2 ^ 255 := by
+    have ⟨h0, h1, hrest⟩ := hc
+    have ⟨h2, h3, h4⟩ := hrest
+    dsimp only [feVal, val]
+    omega
+  by_cases hp : feVal c < prime
+  · have hq0 : feCanonCarryNat c = 0 := hq.1.mpr hp
+    rw [hq0, feCanon_val_add c hc 0, Nat.mul_zero, Nat.add_zero, Nat.mod_eq_of_lt hlt255,
+      Nat.mod_eq_of_lt hp]
+    exact ⟨hp, rfl⟩
+  · have hq1 : feCanonCarryNat c = 1 := by
       rcases hq.2 with hz | ho
       · exact absurd (hq.1.mp hz) hp
       · exact ho
-    have hge : 2 ^ 255 - 19 ≤ c0 + 2 ^ 51 * c1 + 2 ^ 102 * c2 + 2 ^ 153 * c3 + 2 ^ 204 * c4 := by
+    have hsubLtP : feVal c - prime < prime := by
+      dsimp only [prime] at *
       omega
-    have hmod :
-      (c0 + 2 ^ 51 * c1 + 2 ^ 102 * c2 + 2 ^ 153 * c3 + 2 ^ 204 * c4) % (2 ^ 255 - 19) =
-        c0 + 2 ^ 51 * c1 + 2 ^ 102 * c2 + 2 ^ 153 * c3 + 2 ^ 204 * c4 - (2 ^ 255 - 19) := by
-      rw [Nat.mod_eq_sub_mod hge, Nat.mod_eq_of_lt (by omega)]
-    have ht0 : t0 = c0 + 19 := by
-      dsimp only [t0]
-      rw [hq1, Nat.mul_one]
-    rw [hmod]
-    change
-      t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
-            2 ^ 204 * (t4 % 2 ^ 51) <
-          2 ^ 255 - 19 ∧
-        t0 % 2 ^ 51 + 2 ^ 51 * (t1 % 2 ^ 51) + 2 ^ 102 * (t2 % 2 ^ 51) + 2 ^ 153 * (t3 % 2 ^ 51) +
-            2 ^ 204 * (t4 % 2 ^ 51) =
-          _
-    omega
+    have hsubLt255 : feVal c - prime < 2 ^ 255 := by
+      dsimp only [prime] at *
+      omega
+    have hmod : feVal c % prime = feVal c - prime := by
+      have hge : prime ≤ feVal c := by omega
+      rw [Nat.mod_eq_sub_mod hge, Nat.mod_eq_of_lt hsubLtP]
+    rw [hq1, feCanon_val_add c hc 1, hmod]
+    have hsub : (feVal c + 19 * 1) % 2 ^ 255 = feVal c - prime := by
+      have hsplit : feVal c + 19 * 1 = (feVal c - prime) + 2 ^ 255 * 1 := by
+        dsimp only [prime] at *
+        omega
+      rw [hsplit, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hsubLt255]
+    rw [hsub]
+    exact ⟨hsubLtP, rfl⟩
 
 private theorem feCarry_post_eq (a : Fe) (hcin : FeCarryIn a) :
     let r : Fe :=
@@ -1150,13 +1176,25 @@ private structure MulColsValid (a b : Fe) (cols : MulCols) : Prop where
     MulColPost a.l0.toNat a.l1.toNat a.l2.toNat a.l3.toNat a.l4.toNat b.l4.toNat b.l3.toNat
       b.l2.toNat b.l1.toNat b.l0.toNat cols.lo4.toNat cols.hi4.toNat
 
+/-- Proof-only upper bounds on the five high-word accumulators of `MulCols`. -/
+private structure MulColHiBounds (cols : MulCols) : Prop where
+  /-- Column 0 high accumulator bound. -/
+  hi0Lt : cols.hi0.toNat < 77 * 2 ^ 53
+  /-- Column 1 high accumulator bound. -/
+  hi1Lt : cols.hi1.toNat < 77 * 2 ^ 53
+  /-- Column 2 high accumulator bound. -/
+  hi2Lt : cols.hi2.toNat < 77 * 2 ^ 53
+  /-- Column 3 high accumulator bound. -/
+  hi3Lt : cols.hi3.toNat < 77 * 2 ^ 53
+  /-- Column 4 high accumulator bound. -/
+  hi4Lt : cols.hi4.toNat < 5 * 2 ^ 53
+
 private theorem mulCol_hi_bound (a b : Fe) (cols : MulCols) (hv : MulColsValid a b cols) :
-    cols.hi0.toNat < 77 * 2 ^ 53 ∧
-      cols.hi1.toNat < 77 * 2 ^ 53 ∧
-      cols.hi2.toNat < 77 * 2 ^ 53 ∧
-      cols.hi3.toNat < 77 * 2 ^ 53 ∧ cols.hi4.toNat < 5 * 2 ^ 53 := by
-  rcases hv.looseA with ⟨ha0, ha1, ha2, ha3, ha4⟩
-  rcases hv.looseB with ⟨hb0, hb1, hb2, hb3, hb4⟩
+    MulColHiBounds cols := by
+  have ⟨ha0, ha1, haRest⟩ := hv.looseA
+  have ⟨ha2, ha3, ha4⟩ := haRest
+  have ⟨hb0, hb1, hbRest⟩ := hv.looseB
+  have ⟨hb2, hb3, hb4⟩ := hbRest
   have hs0 := hv.col0.2.2
   have hs1 := hv.col1.2.2
   have hs2 := hv.col2.2.2
@@ -1196,13 +1234,31 @@ private theorem mulCol_hi_bound (a b : Fe) (cols : MulCols) (hv : MulColsValid a
       hcol hs4 (hprod ha0 hb4) (hprod ha1 hb3) (hprod ha2 hb2) (hprod ha3 hb1) (hprod ha4 hb0)
         (by decide)⟩
 
-private theorem mul_carry_step (lo hi cprev : UInt64)
-    (hb : lo.toNat < 5 * 2 ^ 53 ∧ hi.toNat < 77 * 2 ^ 53 ∧ cprev.toNat < 2 ^ 62) :
-    let t := lo + cprev
-    (t &&& limbMask).toNat = (lo.toNat + cprev.toNat) % 2 ^ 51 ∧
-      (hi * upFactor + (t >>> limbBits)).toNat = 4 * hi.toNat + (lo.toNat + cprev.toNat) / 2 ^ 51 ∧
-      (hi * upFactor + (t >>> limbBits)).toNat < 309 * 2 ^ 53 := by
-  rcases hb with ⟨hlo, hhi, hc⟩
+/-- Proof-only input bounds for one multiplication column carry step. -/
+private structure MulCarryPre (lo hi cprev : UInt64) : Prop where
+  /-- Low 53-bit column accumulator bound. -/
+  loLt : lo.toNat < 5 * 2 ^ 53
+  /-- High column accumulator bound. -/
+  hiLt : hi.toNat < 77 * 2 ^ 53
+  /-- Incoming carry bound from the previous column. -/
+  carryLt : cprev.toNat < 2 ^ 62
+
+/-- Proof-only postcondition for one multiplication column carry step. -/
+private structure MulCarryPost (lo hi cprev : UInt64) : Prop where
+  /-- Masked 51-bit remainder equals `(lo + cprev) % 2^51`. -/
+  remEq : ((lo + cprev) &&& limbMask).toNat = (lo.toNat + cprev.toNat) % 2 ^ 51
+  /-- Outgoing carry equals `4 * hi + (lo + cprev) / 2^51`. -/
+  carryEq :
+    (hi * upFactor + ((lo + cprev) >>> limbBits)).toNat =
+      4 * hi.toNat + (lo.toNat + cprev.toNat) / 2 ^ 51
+  /-- Outgoing carry bound feeding the next column. -/
+  carryLt : (hi * upFactor + ((lo + cprev) >>> limbBits)).toNat < 309 * 2 ^ 53
+
+private theorem mul_carry_step (lo hi cprev : UInt64) (hb : MulCarryPre lo hi cprev) :
+    MulCarryPost lo hi cprev := by
+  have hlo := hb.loLt
+  have hhi := hb.hiLt
+  have hc := hb.carryLt
   have h4n : (upFactor : UInt64).toNat = 4 := rfl
   have ⟨ht, hmask, hsh⟩ := limb_carry_step (x := lo) (c := cprev) (by omega)
   have h4m : (hi * upFactor).toNat = 4 * hi.toNat := by
@@ -1217,34 +1273,56 @@ private theorem mul_carry_step (lo hi cprev : UInt64)
     rw [u64_add_lt hca_lt, h4m, hsh]
   exact ⟨hmask, hca, by omega⟩
 
-private theorem feMul_post_eq (a b : Fe) (cols : MulCols) (hv : MulColsValid a b cols) :
-    let r0 := cols.lo0 &&& limbMask
-    let c0 := cols.hi0 * upFactor + (cols.lo0 >>> limbBits)
-    let t1 := cols.lo1 + c0
-    let r1 := t1 &&& limbMask
-    let c1 := cols.hi1 * upFactor + (t1 >>> limbBits)
-    let t2 := cols.lo2 + c1
-    let r2 := t2 &&& limbMask
-    let c2 := cols.hi2 * upFactor + (t2 >>> limbBits)
-    let t3 := cols.lo3 + c2
-    let r3 := t3 &&& limbMask
-    let c3 := cols.hi3 * upFactor + (t3 >>> limbBits)
-    let t4 := cols.lo4 + c3
-    let r4 := t4 &&& limbMask
-    let c4 := cols.hi4 * upFactor + (t4 >>> limbBits)
-    let t0' := r0 + wrapFactor * c4
-    let res : Fe := ⟨t0' &&& limbMask, r1 + (t0' >>> limbBits), r2, r3, r4⟩
-    FeWeak res ∧ feVal res % prime = fmul (feVal a) (feVal b) := by
-  have ⟨hp0b, hp1b, hp2b, hp3b, hp4b⟩ := mulCol_hi_bound a b cols hv
-  have ⟨hlo0, _, hs0⟩ := hv.col0
-  have ⟨hlo1, _, hs1⟩ := hv.col1
-  have ⟨hlo2, _, hs2⟩ := hv.col2
-  have ⟨hlo3, _, hs3⟩ := hv.col3
-  have ⟨hlo4, _, hs4⟩ := hv.col4
-  rcases hv.looseB with ⟨_, hb1, hb2, hb3, hb4⟩
-  simp only [u64_mul_wrap_eq hb1, u64_mul_wrap_eq hb2, u64_mul_wrap_eq hb3,
-    u64_mul_wrap_eq hb4] at hs0 hs1 hs2 hs3
+/-- Five-limb result obtained by carry-reducing the five `mulCol` accumulators in `cols`. -/
+private def feMulCarryFe (cols : MulCols) : Fe :=
+  let r0 := cols.lo0 &&& limbMask
+  let c0 := cols.hi0 * upFactor + (cols.lo0 >>> limbBits)
+  let t1 := cols.lo1 + c0
+  let r1 := t1 &&& limbMask
+  let c1 := cols.hi1 * upFactor + (t1 >>> limbBits)
+  let t2 := cols.lo2 + c1
+  let r2 := t2 &&& limbMask
+  let c2 := cols.hi2 * upFactor + (t2 >>> limbBits)
+  let t3 := cols.lo3 + c2
+  let r3 := t3 &&& limbMask
+  let c3 := cols.hi3 * upFactor + (t3 >>> limbBits)
+  let t4 := cols.lo4 + c3
+  let r4 := t4 &&& limbMask
+  let c4 := cols.hi4 * upFactor + (t4 >>> limbBits)
+  let t0' := r0 + wrapFactor * c4
+  ⟨t0' &&& limbMask, r1 + (t0' >>> limbBits), r2, r3, r4⟩
+
+/-- Pure natural-number top carry `c4` produced by the multiplication carry chain on `cols`. -/
+private def feMulCarryTopNat (cols : MulCols) : Nat :=
+  let c0 := 4 * cols.hi0.toNat + cols.lo0.toNat / 2 ^ 51
+  let c1 := 4 * cols.hi1.toNat + (cols.lo1.toNat + c0) / 2 ^ 51
+  let c2 := 4 * cols.hi2.toNat + (cols.lo2.toNat + c1) / 2 ^ 51
+  let c3 := 4 * cols.hi3.toNat + (cols.lo3.toNat + c2) / 2 ^ 51
+  4 * cols.hi4.toNat + (cols.lo4.toNat + c3) / 2 ^ 51
+
+private theorem feMul_c0_eq (lo0 hi0 : UInt64) (hlo0 : lo0.toNat < 5 * 2 ^ 53)
+    (hhi0 : hi0.toNat < 77 * 2 ^ 53) :
+    (hi0 * upFactor + (lo0 >>> limbBits)).toNat = 4 * hi0.toNat + lo0.toNat / 2 ^ 51 := by
   have h4n : (upFactor : UInt64).toNat = 4 := rfl
+  have h4m : (hi0 * upFactor).toNat = 4 * hi0.toNat := by
+    have hlt : hi0.toNat * (upFactor : UInt64).toNat < 2 ^ 64 := by
+      rw [h4n]
+      omega
+    rw [u64_mul_lt hlt, h4n, Nat.mul_comm]
+  have hsh := u64_shr51 lo0
+  have hadd_lt : (hi0 * upFactor).toNat + (lo0 >>> limbBits).toNat < 2 ^ 64 := by omega
+  rw [u64_add_lt hadd_lt, h4m, hsh]
+
+private theorem feMul_carry_chain {a b : Fe} {cols : MulCols} (hv : MulColsValid a b cols) :
+    FeWeak (feMulCarryFe cols) ∧
+      feVal (feMulCarryFe cols) + prime * feMulCarryTopNat cols =
+        (cols.lo0.toNat + 2 ^ 53 * cols.hi0.toNat) +
+          2 ^ 51 * (cols.lo1.toNat + 2 ^ 53 * cols.hi1.toNat) +
+          2 ^ 102 * (cols.lo2.toNat + 2 ^ 53 * cols.hi2.toNat) +
+          2 ^ 153 * (cols.lo3.toNat + 2 ^ 53 * cols.hi3.toNat) +
+          2 ^ 204 * (cols.lo4.toNat + 2 ^ 53 * cols.hi4.toNat) := by
+  have hhi := mulCol_hi_bound a b cols hv
+  have hlo0 := hv.col0.1
   have h19n : (wrapFactor : UInt64).toNat = 19 := rfl
   have hr0 := u64_and_mask51 cols.lo0
   let c0 := cols.hi0 * upFactor + (cols.lo0 >>> limbBits)
@@ -1252,39 +1330,25 @@ private theorem feMul_post_eq (a b : Fe) (cols : MulCols) (hv : MulColsValid a b
   let c2 := cols.hi2 * upFactor + ((cols.lo2 + c1) >>> limbBits)
   let c3 := cols.hi3 * upFactor + ((cols.lo3 + c2) >>> limbBits)
   let c4 := cols.hi4 * upFactor + ((cols.lo4 + c3) >>> limbBits)
-  have hc0m :
-    (cols.hi0 * upFactor + (cols.lo0 >>> limbBits)).toNat =
-      4 * cols.hi0.toNat + cols.lo0.toNat / 2 ^ 51 := by
-    have h4m : (cols.hi0 * upFactor).toNat = 4 * cols.hi0.toNat := by
-      have hlt : cols.hi0.toNat * (upFactor : UInt64).toNat < 2 ^ 64 := by
-        rw [h4n]
-        omega
-      rw [u64_mul_lt hlt, h4n, Nat.mul_comm]
-    have hsh := u64_shr51 cols.lo0
-    have hadd_lt : (cols.hi0 * upFactor).toNat + (cols.lo0 >>> limbBits).toNat < 2 ^ 64 := by omega
-    rw [u64_add_lt hadd_lt, h4m, hsh]
-  have ⟨hr1, hc1m, hc1b⟩ :=
-    mul_carry_step cols.lo1 cols.hi1 c0
-      ⟨hlo1, hp1b, by
-        dsimp only [c0]
-        omega⟩
+  have hc0m : c0.toNat = 4 * cols.hi0.toNat + cols.lo0.toNat / 2 ^ 51 :=
+    feMul_c0_eq cols.lo0 cols.hi0 hlo0 hhi.hi0Lt
+  have hc0Lt : c0.toNat < 2 ^ 62 := by
+    have := hhi.hi0Lt
+    omega
+  have hhi4Lt : cols.hi4.toNat < 77 * 2 ^ 53 := by
+    have := hhi.hi4Lt
+    omega
+  have ⟨hr1, hc1m, hc1b⟩ := mul_carry_step cols.lo1 cols.hi1 c0 ⟨hv.col1.1, hhi.hi1Lt, hc0Lt⟩
   have ⟨hr2, hc2m, hc2b⟩ :=
-    mul_carry_step cols.lo2 cols.hi2 c1
-      ⟨hlo2, hp2b, by
-        dsimp only [c1]
-        omega⟩
+    mul_carry_step cols.lo2 cols.hi2 c1 ⟨hv.col2.1, hhi.hi2Lt, Nat.lt_trans hc1b (by decide)⟩
   have ⟨hr3, hc3m, hc3b⟩ :=
-    mul_carry_step cols.lo3 cols.hi3 c2
-      ⟨hlo3, hp3b, by
-        dsimp only [c2]
-        omega⟩
+    mul_carry_step cols.lo3 cols.hi3 c2 ⟨hv.col3.1, hhi.hi3Lt, Nat.lt_trans hc2b (by decide)⟩
   have ⟨hr4, hc4m, _⟩ :=
-    mul_carry_step cols.lo4 cols.hi4 c3
-      ⟨hlo4, by omega, by
-        dsimp only [c3]
-        omega⟩
-  have hc3b' : c3.toNat < 309 * 2 ^ 53 := hc3b
+    mul_carry_step cols.lo4 cols.hi4 c3 ⟨hv.col4.1, hhi4Lt, Nat.lt_trans hc3b (by decide)⟩
   have hc4b : c4.toNat < 21 * 2 ^ 53 := by
+    have := hhi.hi4Lt
+    have := hv.col4.1
+    have hc3b' : c3.toNat < 309 * 2 ^ 53 := hc3b
     dsimp only [c4]
     omega
   have hw4m : (wrapFactor * c4).toNat = 19 * c4.toNat := by
@@ -1292,38 +1356,45 @@ private theorem feMul_post_eq (a b : Fe) (cols : MulCols) (hv : MulColsValid a b
       rw [h19n]
       omega
     rw [u64_mul_lt hlt, h19n]
-  have ⟨ht0'm, hr0'm, hc0'm⟩ :=
+  have ⟨_, hr0'm, hc0'm⟩ :=
     limb_carry_step (x := cols.lo0 &&& limbMask) (c := wrapFactor * c4) (by omega)
   have hr1'm :=
     u64_add_lt (a := cols.lo1 + c0 &&& limbMask) (b :=
       ((cols.lo0 &&& limbMask) + wrapFactor * c4) >>> limbBits) (by omega)
   dsimp only [c0, c1, c2, c3,
-    c4] at hr1 hc1m hr2 hc2m hr3 hc3m hr4 hc4m hw4m ht0'm hr0'm hc0'm hr1'm
-  dsimp only [FeWeak, FeBound]
+    c4] at hc0m hr1 hc1m hr2 hc2m hr3 hc3m hr4 hc4m hc4b hw4m hr0'm hc0'm hr1'm
+  dsimp only [feMulCarryFe, FeWeak, FeBound]
   refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
-  have hm1 :=
+  dsimp only [feVal, feMulCarryTopNat]
+  simp only [hr0'm, hr1'm, hr2, hr3, hr4, hc0'm, hr0, hw4m, hr1, hc4m, hc3m, hc2m, hc1m, hc0m]
+  exact
     feMulCarry_math cols.lo0.toNat cols.hi0.toNat cols.lo1.toNat cols.hi1.toNat cols.lo2.toNat
       cols.hi2.toNat cols.lo3.toNat cols.hi3.toNat cols.lo4.toNat cols.hi4.toNat
+
+private theorem feMul_post_eq {a b : Fe} {lo0 hi0 lo1 hi1 lo2 hi2 lo3 hi3 lo4 hi4 : UInt64}
+    (hv : MulColsValid a b ⟨lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3, lo4, hi4⟩) :
+    FeWeak (feMulCarryFe ⟨lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3, lo4, hi4⟩) ∧
+      feVal (feMulCarryFe ⟨lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3, lo4, hi4⟩) % prime =
+        fmul (feVal a) (feVal b) := by
+  let cols : MulCols := ⟨lo0, hi0, lo1, hi1, lo2, hi2, lo3, hi3, lo4, hi4⟩
+  have ⟨hw, hchain⟩ := feMul_carry_chain hv
+  have hs0 := hv.col0.2.2
+  have hs1 := hv.col1.2.2
+  have hs2 := hv.col2.2.2
+  have hs3 := hv.col3.2.2
+  have hs4 := hv.col4.2.2
+  have ⟨_, hb1, hbRest⟩ := hv.looseB
+  have ⟨hb2, hb3, hb4⟩ := hbRest
+  simp only [u64_mul_wrap_eq hb1, u64_mul_wrap_eq hb2, u64_mul_wrap_eq hb3,
+    u64_mul_wrap_eq hb4] at hs0 hs1 hs2 hs3
+  refine ⟨hw, ?_⟩
   have hm2 :=
     feMulCols_math a.l0.toNat a.l1.toNat a.l2.toNat a.l3.toNat a.l4.toNat b.l0.toNat b.l1.toNat
       b.l2.toNat b.l3.toNat b.l4.toNat
-  dsimp only [feVal, fmul]
-  simp only [hr0'm, hr1'm, hr2, hr3, hr4, hc0'm, hr0, hw4m, hr1, hc4m, hc3m, hc2m, hc1m, hc0m]
-  rw [←
-    Nat.add_mul_mod_self_left _ prime
-      (4 * cols.hi4.toNat +
-        (cols.lo4.toNat +
-            (4 * cols.hi3.toNat +
-              (cols.lo3.toNat +
-                  (4 * cols.hi2.toNat +
-                    (cols.lo2.toNat +
-                        (4 * cols.hi1.toNat +
-                          (cols.lo1.toNat + (4 * cols.hi0.toNat + cols.lo0.toNat / 2 ^ 51)) /
-                            2 ^ 51)) /
-                      2 ^ 51)) /
-                2 ^ 51)) /
-          2 ^ 51),
-    hm1, hs0, hs1, hs2, hs3, hs4]
+  dsimp only [fmul]
+  rw [← Nat.add_mul_mod_self_left (feVal (feMulCarryFe cols)) prime (feMulCarryTopNat cols), hchain,
+    hs0, hs1, hs2, hs3, hs4]
+  dsimp only [feVal, val] at hm2 ⊢
   rw [←
     Nat.add_mul_mod_self_left _ prime
       ((a.l1.toNat * b.l4.toNat + a.l2.toNat * b.l3.toNat + a.l3.toNat * b.l2.toNat +
@@ -1333,51 +1404,51 @@ private theorem feMul_post_eq (a b : Fe) (cols : MulCols) (hv : MulColsValid a b
         2 ^ 153 * (a.l4.toNat * b.l4.toNat)),
     hm2]
 
-private theorem feCanon_q_carry (c : Fe) (hc : FeReduced c) :
-    let q0 := (c.l0 + wrapFactor) >>> limbBits
-    let q1 := (c.l1 + q0) >>> limbBits
-    let q2 := (c.l2 + q1) >>> limbBits
-    let q3 := (c.l3 + q2) >>> limbBits
-    let q := (c.l4 + q3) >>> limbBits
-    q.toNat =
-        (c.l4.toNat +
-            (c.l3.toNat +
-                (c.l2.toNat + (c.l1.toNat + (c.l0.toNat + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) /
-              2 ^ 51) /
-          2 ^ 51 ∧
-      (q.toNat = 0 ↔ feVal c < prime) ∧ (q.toNat = 0 ∨ q.toNat = 1) := by
+/-- Carry bit `q` computed in `UInt64` by adding `19` across the five 51-bit limbs of `c`. -/
+private def feCanonCarryU64 (c : Fe) : UInt64 :=
+  let q0 := (c.l0 + wrapFactor) >>> limbBits
+  let q1 := (c.l1 + q0) >>> limbBits
+  let q2 := (c.l2 + q1) >>> limbBits
+  let q3 := (c.l3 + q2) >>> limbBits
+  (c.l4 + q3) >>> limbBits
+
+/-- Proof-only properties of `feCanonCarryU64 c` for a strictly reduced field element `c`. -/
+private structure FeCanonQCarry (c : Fe) : Prop where
+  /-- Exact match between `UInt64` carry `feCanonCarryU64 c` and `feCanonCarryNat c`. -/
+  valEq : (feCanonCarryU64 c).toNat = feCanonCarryNat c
+  /-- Zero carry iff `feVal c < prime`. -/
+  ltPrimeIff : (feCanonCarryU64 c).toNat = 0 ↔ feVal c < prime
+  /-- Carry is a single bit (`0` or `1`). -/
+  isBit : (feCanonCarryU64 c).toNat = 0 ∨ (feCanonCarryU64 c).toNat = 1
+
+private theorem feCanon_q_carry (c : Fe) (hc : FeReduced c) : FeCanonQCarry c := by
   have hqm := feCanon_q_math c hc
-  rcases hc with ⟨h0, h1, h2, h3, h4⟩
+  have ⟨h0, h1, hrest⟩ := hc
+  have ⟨h2, h3, h4⟩ := hrest
   have h19n : (wrapFactor : UInt64).toNat = 19 := rfl
-  have ⟨_, _, hq0⟩ := limb_carry_step (x := c.l0) (c := wrapFactor) (by omega)
+  have hq0 := (limb_carry_step (x := c.l0) (c := wrapFactor) (by omega)).shrEq
   rw [h19n] at hq0
-  have ⟨_, _, hq1⟩ := limb_carry_step (x := c.l1) (c := (c.l0 + wrapFactor) >>> limbBits) (by omega)
-  have ⟨_, _, hq2⟩ :=
-    limb_carry_step (x := c.l2) (c := (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits)
-      (by omega)
-  have ⟨_, _, hq3⟩ :=
-    limb_carry_step (x := c.l3) (c :=
-      (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) (by omega)
-  have ⟨_, _, hq4⟩ :=
-    limb_carry_step (x := c.l4) (c :=
-      (c.l3 + (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) >>>
-        limbBits)
-      (by omega)
-  have hqe :
-    ((c.l4 +
-            (c.l3 +
-                (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) >>>
-              limbBits) >>>
-          limbBits).toNat =
-      (c.l4.toNat +
-          (c.l3.toNat +
-              (c.l2.toNat + (c.l1.toNat + (c.l0.toNat + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) /
-            2 ^ 51) /
-        2 ^ 51 := by
+  have hq1 := (limb_carry_step (x := c.l1) (c := (c.l0 + wrapFactor) >>> limbBits) (by omega)).shrEq
+  have hq2 :=
+    (limb_carry_step (x := c.l2) (c := (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits)
+        (by omega)).shrEq
+  have hq3 :=
+    (limb_carry_step (x := c.l3) (c :=
+        (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits)
+        (by omega)).shrEq
+  have hq4 :=
+    (limb_carry_step (x := c.l4) (c :=
+        (c.l3 + (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) >>>
+          limbBits)
+        (by omega)).shrEq
+  have hqe : (feCanonCarryU64 c).toNat = feCanonCarryNat c := by
+    dsimp only [feCanonCarryU64, feCanonCarryNat]
     rw [hq4, hq3, hq2, hq1, hq0]
-  dsimp only at hqm ⊢
-  rw [hqe]
-  exact ⟨rfl, hqm.1, hqm.2⟩
+  refine ⟨hqe, ?_, ?_⟩
+  · rw [hqe]
+    exact hqm.1
+  · rw [hqe]
+    exact hqm.2
 
 private theorem feCanon_post_eq (c : Fe) (hcR : FeReduced c) :
     let q0 := (c.l0 + wrapFactor) >>> limbBits
@@ -1401,15 +1472,13 @@ private theorem feCanon_post_eq (c : Fe) (hcR : FeReduced c) :
     let res : Fe := ⟨r0, r1, r2, r3, r4⟩
     FeReduced res ∧ feVal res < prime ∧ feVal res = feVal c % prime := by
   have hcm := feCanon_math c hcR
-  have ⟨hqe, _, hq01⟩ := feCanon_q_carry c hcR
-  rcases hcR with ⟨h0, h1, h2, h3, h4⟩
+  have hqc := feCanon_q_carry c hcR
+  have ⟨h0, h1, hrest⟩ := hcR
+  have ⟨h2, h3, h4⟩ := hrest
   have h19n : (wrapFactor : UInt64).toNat = 19 := rfl
-  let q :=
-    (c.l4 +
-        (c.l3 + (c.l2 + (c.l1 + (c.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) >>>
-          limbBits) >>>
-      limbBits
+  let q := feCanonCarryU64 c
   have hqb : q.toNat < 2 := by
+    have := hqc.isBit
     dsimp only [q]
     omega
   have h19q : (wrapFactor * q).toNat = 19 * q.toNat := by
@@ -1417,7 +1486,7 @@ private theorem feCanon_post_eq (c : Fe) (hcR : FeReduced c) :
       rw [h19n]
       omega
     rw [u64_mul_lt hlt, h19n]
-  have ⟨ht0, hr0, hk0⟩ := limb_carry_step (x := c.l0) (c := wrapFactor * q) (by omega)
+  have ⟨_, hr0, hk0⟩ := limb_carry_step (x := c.l0) (c := wrapFactor * q) (by omega)
   have ⟨_, hr1, hk1⟩ :=
     limb_carry_step (x := c.l1) (c := (c.l0 + wrapFactor * q) >>> limbBits) (by omega)
   have ⟨_, hr2, hk2⟩ :=
@@ -1431,7 +1500,8 @@ private theorem feCanon_post_eq (c : Fe) (hcR : FeReduced c) :
       (c.l3 + (c.l2 + (c.l1 + (c.l0 + wrapFactor * q) >>> limbBits) >>> limbBits) >>> limbBits) >>>
         limbBits)
       (by omega)
-  dsimp only [q] at h19q ht0 hr0 hk0 hr1 hk1 hr2 hk2 hr3 hk3 hr4
+  have hqe := hqc.valEq
+  dsimp only [q, feCanonCarryU64] at h19q hr0 hk0 hr1 hk1 hr2 hk2 hr3 hk3 hr4 hqe
   dsimp only [FeReduced, FeBound]
   refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_, ?_⟩
   · dsimp only [feVal]
@@ -1526,14 +1596,37 @@ private theorem feEncode_byte_eq (ws : Vector UInt64 4) (v : Nat) (hval : val4 w
 private def DecodeStepInv (ws : Vector UInt64 4) (s : Vector UInt8 32) (i : Nat) : Prop :=
   (∀ j (hj : j < 4), ws[j].toNat < 2 ^ (8 * min 8 (i - 8 * j))) ∧ val4 ws = leNum (s.toList.take i)
 
+/-- One byte-accumulation step of `feDecode255` on the 4-word buffer `ws`. -/
+private def feDecodeStepWords (ws : Vector UInt64 4) (s : Vector UInt8 32) (i : Nat) (hi : i < 32) :
+    Vector UInt64 4 :=
+  ws.set (i / 8) (ws[i / 8] + (s[i].toUInt64 <<< (UInt64.ofNat (i % 8) * 8)))
+
+private theorem feDecode_byte_shift (b : UInt8) {k : Nat} (hk : k < 8) :
+    (b.toUInt64 <<< (UInt64.ofNat k * 8)).toNat = b.toNat * 2 ^ (8 * k) := by
+  have h8n : (8 : UInt64).toNat = 8 := rfl
+  have hmod8 := u64_ofNat_toNat (n := k) (by omega)
+  have hsh_nat : (UInt64.ofNat k * 8).toNat = k * 8 := by
+    have hlt : (UInt64.ofNat k).toNat * (8 : UInt64).toNat < 2 ^ 64 := by
+      rw [hmod8, h8n]
+      omega
+    rw [u64_mul_lt hlt, hmod8, h8n]
+  have hpow64 : 2 ^ (8 * (k + 1)) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
+  have h256 : 256 * 2 ^ (8 * k) = 2 ^ (8 * (k + 1)) := by
+    rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_add]
+    congr 1
+    omega
+  have hmul_lt : b.toNat * 2 ^ (8 * k) < 2 ^ (8 * (k + 1)) := by
+    rw [← h256]
+    exact Nat.mul_lt_mul_of_pos_right b.toNat_lt (Nat.two_pow_pos _)
+  rw [UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64, hsh_nat,
+    Nat.mod_eq_of_lt (by omega : k * 8 < 64), Nat.shiftLeft_eq, Nat.mul_comm k 8]
+  exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hmul_lt hpow64)
+
 private theorem feDecode_step_math (ws : Vector UInt64 4) (s : Vector UInt8 32) {i : Nat}
     (hi : i < 32) (hinv : DecodeStepInv ws s i) :
-    let sh := UInt64.ofNat (i % 8) * 8
-    let ws' := ws.set (i / 8) (ws[i / 8] + (s[i].toUInt64 <<< sh))
-    DecodeStepInv ws' s (i + 1) := by
+    DecodeStepInv (feDecodeStepWords ws s i hi) s (i + 1) := by
   rcases hinv with ⟨hb, hv⟩
   have hqi : i / 8 < 4 := by omega
-  have hbi := s[i].toNat_lt
   have hcur : ws[i / 8].toNat < 2 ^ (8 * (i % 8)) := by
     have h := hb (i / 8) hqi
     rwa [show min 8 (i - 8 * (i / 8)) = i % 8 by omega] at h
@@ -1542,37 +1635,21 @@ private theorem feDecode_step_math (ws : Vector UInt64 4) (s : Vector UInt8 32) 
     rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_add]
     congr 1
     omega
-  have h8n : (8 : UInt64).toNat = 8 := rfl
-  have hmod8 := u64_ofNat_toNat (n := i % 8) (by omega)
-  have hsh_nat : (UInt64.ofNat (i % 8) * 8).toNat = (i % 8) * 8 := by
-    have hlt : (UInt64.ofNat (i % 8)).toNat * (8 : UInt64).toNat < 2 ^ 64 := by
-      rw [hmod8, h8n]
-      omega
-    rw [u64_mul_lt hlt, hmod8, h8n]
-  have hmul_lt : s[i].toNat * 2 ^ (8 * (i % 8)) < 2 ^ (8 * (i % 8 + 1)) := by
-    rw [← h256]
-    exact Nat.mul_lt_mul_of_pos_right hbi (Nat.two_pow_pos _)
-  have hsh :
-    (s[i].toUInt64 <<< (UInt64.ofNat (i % 8) * 8)).toNat = s[i].toNat * 2 ^ (8 * (i % 8)) := by
-    rw [UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64, hsh_nat,
-      Nat.mod_eq_of_lt (by omega : i % 8 * 8 < 64), Nat.shiftLeft_eq, Nat.mul_comm (i % 8) 8]
-    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hmul_lt hpow64)
+  have hsh := feDecode_byte_shift s[i] (k := i % 8) (Nat.mod_lt _ (by decide))
   have hsum_lt : ws[i / 8].toNat + s[i].toNat * 2 ^ (8 * (i % 8)) < 2 ^ (8 * (i % 8 + 1)) := by
     calc
       ws[i / 8].toNat + s[i].toNat * 2 ^ (8 * (i % 8)) <
           2 ^ (8 * (i % 8)) + s[i].toNat * 2 ^ (8 * (i % 8)) :=
         Nat.add_lt_add_right hcur _
       _ = (s[i].toNat + 1) * 2 ^ (8 * (i % 8)) := by rw [Nat.add_mul, Nat.one_mul, Nat.add_comm]
-      _ ≤ 256 * 2 ^ (8 * (i % 8)) := Nat.mul_le_mul_right _ hbi
+      _ ≤ 256 * 2 ^ (8 * (i % 8)) := Nat.mul_le_mul_right _ s[i].toNat_lt
       _ = 2 ^ (8 * (i % 8 + 1)) := h256
-  have hadd_lt :
+  have haddLt :
     ws[i / 8].toNat + (s[i].toUInt64 <<< (UInt64.ofNat (i % 8) * 8)).toNat < 2 ^ 64 := by
     rw [hsh]
     exact Nat.lt_of_lt_of_le hsum_lt hpow64
-  have hadd :
-    (ws[i / 8] + (s[i].toUInt64 <<< (UInt64.ofNat (i % 8) * 8))).toNat =
-      ws[i / 8].toNat + (s[i].toUInt64 <<< (UInt64.ofNat (i % 8) * 8)).toNat :=
-    u64_add_lt hadd_lt
+  have hadd := u64_add_lt haddLt
+  dsimp only [feDecodeStepWords, DecodeStepInv]
   constructor
   · intro j hj
     rw [Vector.getElem_set]
@@ -1622,16 +1699,17 @@ private theorem val4_split255 (ws : Vector UInt64 4) :
   · rw [hsplit, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlt255]
   · rw [hsplit, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hlt255, Nat.zero_add]
 
+/-- Five 51-bit limbs unpacked from four 64-bit little-endian words after masking bit 255. -/
+private def feDecodeLimbs (ws : Vector UInt64 4) : Fe :=
+  let w0 := ws[0]
+  let w1 := ws[1]
+  let w2 := ws[2]
+  let w3 := ws[3] &&& 0x7fffffffffffffff
+  ⟨w0 &&& limbMask, ((w0 >>> 51) + (w1 <<< 13)) &&& limbMask,
+    ((w1 >>> 38) + (w2 <<< 26)) &&& limbMask, ((w2 >>> 25) + (w3 <<< 39)) &&& limbMask, w3 >>> 12⟩
+
 private theorem feDecode_limbs (ws : Vector UInt64 4) :
-    let w0 := ws[0]
-    let w1 := ws[1]
-    let w2 := ws[2]
-    let w3 := ws[3] &&& 0x7fffffffffffffff
-    let y : Fe :=
-      ⟨w0 &&& limbMask, ((w0 >>> 51) + (w1 <<< 13)) &&& limbMask,
-        ((w1 >>> 38) + (w2 <<< 26)) &&& limbMask, ((w2 >>> 25) + (w3 <<< 39)) &&& limbMask,
-        w3 >>> 12⟩
-    FeReduced y ∧ feVal y = val4 ws % 2 ^ 255 := by
+    FeReduced (feDecodeLimbs ws) ∧ feVal (feDecodeLimbs ws) = val4 ws % 2 ^ 255 := by
   have hw3 : (ws[3] &&& (0x7fffffffffffffff : UInt64)).toNat = ws[3].toNat % 2 ^ 63 := by
     rw [UInt64.toNat_and, show (0x7fffffffffffffff : UInt64).toNat = 2 ^ 63 - 1 by decide,
       Nat.and_two_pow_sub_one_eq_mod]
@@ -1639,20 +1717,21 @@ private theorem feDecode_limbs (ws : Vector UInt64 4) :
   have hl1 :
     (((ws[0] >>> 51) + (ws[1] <<< 13)) &&& limbMask).toNat =
       (ws[0].toNat / 2 ^ 51 + 2 ^ 13 * (ws[1].toNat % 2 ^ 38)) % 2 ^ 51 :=
-    u64_pack51 ws[0] ws[1] (r := 51) (l := 13) (by decide)
+    u64_pack51 ws[0] ws[1] (r := 51) (l := 13) ⟨by decide, by decide, by decide⟩
   have hl2 :
     (((ws[1] >>> 38) + (ws[2] <<< 26)) &&& limbMask).toNat =
       (ws[1].toNat / 2 ^ 38 + 2 ^ 26 * (ws[2].toNat % 2 ^ 25)) % 2 ^ 51 :=
-    u64_pack51 ws[1] ws[2] (r := 38) (l := 26) (by decide)
+    u64_pack51 ws[1] ws[2] (r := 38) (l := 26) ⟨by decide, by decide, by decide⟩
   have hl3 :
     (((ws[2] >>> 25) + ((ws[3] &&& 0x7fffffffffffffff) <<< 39)) &&& limbMask).toNat =
       (ws[2].toNat / 2 ^ 25 + 2 ^ 39 * ((ws[3] &&& 0x7fffffffffffffff).toNat % 2 ^ 12)) % 2 ^ 51 :=
-    u64_pack51 ws[2] (ws[3] &&& 0x7fffffffffffffff) (r := 25) (l := 39) (by decide)
+    u64_pack51 ws[2] (ws[3] &&& 0x7fffffffffffffff) (r := 25) (l := 39)
+      ⟨by decide, by decide, by decide⟩
   have hl4 :
     ((ws[3] &&& 0x7fffffffffffffff) >>> 12).toNat = (ws[3] &&& 0x7fffffffffffffff).toNat / 2 ^ 12 :=
     u64_shr_const (ws[3] &&& 0x7fffffffffffffff) (k := 12) (by decide)
   have hm3 := Nat.mod_lt ws[3].toNat (by decide : 0 < 2 ^ 63)
-  dsimp only [FeReduced, FeBound]
+  dsimp only [feDecodeLimbs, FeReduced, FeBound]
   refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
   rw [(val4_split255 ws).1]
   dsimp only [feVal, val]
@@ -1667,32 +1746,22 @@ private theorem feDecode_limbs (ws : Vector UInt64 4) :
   omega
 
 private theorem feDecode_canon_ok (y : Fe) (hred : FeReduced y) :
-    let q0 := (y.l0 + wrapFactor) >>> limbBits
-    let q1 := (y.l1 + q0) >>> limbBits
-    let q2 := (y.l2 + q1) >>> limbBits
-    let q3 := (y.l3 + q2) >>> limbBits
-    let q := (y.l4 + q3) >>> limbBits
-    ((q ^^^ 1).toNat = 0 ∨ (q ^^^ 1).toNat = 1) ∧ ((q ^^^ 1).toNat = 1 ↔ feVal y < prime) := by
-  have ⟨_, hiff, h01⟩ := feCanon_q_carry y hred
-  dsimp only at hiff h01 ⊢
-  generalize
-    ((y.l4 +
-        (y.l3 + (y.l2 + (y.l1 + (y.l0 + wrapFactor) >>> limbBits) >>> limbBits) >>> limbBits) >>>
-          limbBits) >>>
-      limbBits) =
-    q at hiff h01 ⊢
-  rcases h01 with hq0 | hq1
-  · have hqe : q = 0 := UInt64.toNat_inj.mp hq0
+    ((feCanonCarryU64 y ^^^ 1).toNat = 0 ∨ (feCanonCarryU64 y ^^^ 1).toNat = 1) ∧
+      ((feCanonCarryU64 y ^^^ 1).toNat = 1 ↔ feVal y < prime) := by
+  have hqc := feCanon_q_carry y hred
+  have hiff := hqc.ltPrimeIff
+  rcases hqc.isBit with hq0 | hq1
+  · have hqe : feCanonCarryU64 y = 0 := UInt64.toNat_inj.mp hq0
     have hltp : feVal y < prime := hiff.mp hq0
-    have hxor : (q ^^^ 1).toNat = 1 := by
+    have hxor : (feCanonCarryU64 y ^^^ 1).toNat = 1 := by
       rw [hqe]
       decide
     exact ⟨Or.inr hxor, by simp [hxor, hltp]⟩
-  · have hqe : q = 1 := UInt64.toNat_inj.mp hq1
+  · have hqe : feCanonCarryU64 y = 1 := UInt64.toNat_inj.mp hq1
     have hge : ¬feVal y < prime := fun hc => by
       have hz := hiff.mpr hc
       omega
-    have hxor : (q ^^^ 1).toNat = 0 := by
+    have hxor : (feCanonCarryU64 y ^^^ 1).toNat = 0 := by
       rw [hqe]
       decide
     exact ⟨Or.inl hxor, by simp [hxor, hge]⟩
@@ -1769,8 +1838,81 @@ private theorem feIsZero_post_eq (r : Fe) (v : Nat) (hceq : feVal r = v % prime)
 
 /-! ## Constant-Time Field Operations -/
 
+private theorem fePowBits_bit01 (e : Vector UInt64 4) {k : Nat} (hk : k < 256) :
+    ((e[k / 64] >>> UInt64.ofNat (k % 64)) &&& 1).toNat = 0 ∨
+      ((e[k / 64] >>> UInt64.ofNat (k % 64)) &&& 1).toNat = 1 := by
+  rw [val4_bit e hk]
+  have := Nat.mod_lt (val4 e / 2 ^ k) (by decide : 0 < 2)
+  omega
+
+/-- Loop-step evidence for one constant-time square-and-multiply iteration in `fePowBits`. -/
+private structure PowBitsStepHyp (base out sq mul : Fe) (e : Vector UInt64 4) (k : Nat) : Prop where
+  /-- Squaring step produces a weakly reduced square of `out`. -/
+  sqOk : FeWeak sq ∧ feVal sq % prime = fmul (feVal out) (feVal out)
+  /-- Multiplication step produces a weakly reduced product `sq * base`. -/
+  mulOk : FeWeak mul ∧ feVal mul % prime = fmul (feVal sq) (feVal base)
+  /-- Bit index `k` is within the 256-bit exponent. -/
+  kLt : k < 256
+
+/-- Selected accumulator after one square-and-multiply step at exponent bit `k`. -/
+private def powBitsStepFe (sq mul : Fe) (e : Vector UInt64 4) (k : Nat) (hk : k < 256) : Fe :=
+  if ((e[k / 64]'(by omega) >>> UInt64.ofNat (k % 64)) &&& 1).toNat = 0 then sq else mul
+
+private theorem fePowBits_step_inv {base out sq mul : Fe} {e : Vector UInt64 4} {k : Nat}
+    (h : PowBitsStepHyp base out sq mul e k) :
+    FeWeak (powBitsStepFe sq mul e k h.kLt) ∧
+      powBits (feVal base) (val4 e) k (feVal (powBitsStepFe sq mul e k h.kLt)) % prime =
+        powBits (feVal base) (val4 e) (k + 1) (feVal out) % prime := by
+  have hk := h.kLt
+  have hvb := val4_bit e hk
+  dsimp only [powBitsStepFe, powBits]
+  constructor
+  · split
+    · exact h.sqOk.1
+    · exact h.mulOk.1
+  · by_cases hb0 : ((e[k / 64]'(by omega) >>> UInt64.ofNat (k % 64)) &&& 1).toNat = 0
+    · have hbne : (val4 e / 2 ^ k) % 2 ≠ 1 := by omega
+      rw [ite_eq_left hb0, ite_eq_right hbne, ← h.sqOk.2, powBits_mod]
+    · have hb1' : (val4 e / 2 ^ k) % 2 = 1 := by
+        have := Nat.mod_lt (val4 e / 2 ^ k) (by decide : 0 < 2)
+        omega
+      have hmod_mul : ∀ x y : Nat, fmul x y = fmul (x % prime) y := fun x y => by
+        simp only [fmul, mod_mul_left]
+      rw [ite_eq_right hb0, ite_eq_left hb1']
+      conv =>
+        lhs
+        rw [← powBits_mod, h.mulOk.2, hmod_mul, h.sqOk.2]
+
+private theorem feByte_shift_lt {i : Nat} (_hi : i < 32) :
+    Scalar.toNat ((i % 8).toUInt64 * 8) < 64 := by
+  have h8n : (8 : UInt64).toNat = 8 := rfl
+  have hlt : (UInt64.ofNat (i % 8)).toNat * (8 : UInt64).toNat < 2 ^ 64 := by
+    rw [u64_ofNat_toNat (by omega), h8n]
+    omega
+  rw [Scalar.toNat_u64, u64_mul_lt hlt, u64_ofNat_toNat (by omega), h8n]
+  omega
+
+private theorem feEncode_step_inv (out init : Vector UInt8 32) (ws : Vector UInt64 4) {v i : Nat}
+    (hspec : val4 ws = v ∧ i < 32)
+    (hinv :
+      ∀ j (hj : j < 32), out[j] = if j < i then UInt8.ofNat ((v / 256 ^ j) % 256) else init[j]) :
+    ∀ j (hj : j < 32),
+      (out.set i ((ws[i / 8] >>> (UInt64.ofNat (i % 8) * 8)) &&& 0xff).toUInt8)[j] =
+        if j < i + 1 then UInt8.ofNat ((v / 256 ^ j) % 256) else init[j] := by
+  intro j hj
+  rw [Vector.getElem_set]
+  by_cases hji : j = i
+  · subst hji
+    simp only [↓reduceIte, show j < j + 1 by omega]
+    exact feEncode_byte_eq ws v hspec.1 hspec.2
+  · rw [ite_eq_right (fun h => hji h.symm), hinv j hj]
+    by_cases hlt : j < i
+    · simp [hlt, show j < i + 1 by omega]
+    · simp [hlt, show ¬(j < i + 1) by omega]
+
 section
 
+-- Secrecy label shared by the compiled constant-time field operations.
 variable {ℓ : Secrecy}
 set_option mp.autoProve false
 
@@ -1819,11 +1961,16 @@ mp prove feAdd by
     rcases h_pre with ⟨⟨_ha0, _ha1, _ha2, _ha3, _ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
     exact
       ⟨by
-        rw [u64_add_lt (by omega)]; omega, by
-        rw [u64_add_lt (by omega)]; omega, by
-        rw [u64_add_lt (by omega)]; omega, by
-        rw [u64_add_lt (by omega)]; omega, by
-        rw [u64_add_lt (by omega)]; omega⟩
+        rw [u64_add_lt (by omega)]
+        omega, by
+        rw [u64_add_lt (by omega)]
+        omega, by
+        rw [u64_add_lt (by omega)]
+        omega, by
+        rw [u64_add_lt (by omega)]
+        omega, by
+        rw [u64_add_lt (by omega)]
+        omega⟩
   mp_case post =>
     dsimp only [feAdd.Pre, feAdd.Post, feCarry.Post, FeWeak, FeBound] at *
     rcases h_pre with ⟨⟨_ha0, _ha1, _ha2, _ha3, _ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
@@ -1870,7 +2017,8 @@ mp prove feNeg by
     rcases h_feSub with ⟨hw, hm⟩
     exact
       ⟨hw, by
-        rw [hm]; rfl⟩
+        rw [hm]
+        rfl⟩
 
 -- Constant-time conditional overwrite (`if c = 0 then dst else src`).
 public mp def feCmov (dst : &mut Labeled ℓ Fe) (src : &Labeled ℓ Fe) (c : Labeled ℓ UInt64) requires
@@ -2001,9 +2149,7 @@ mp prove feMul by
     exact ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, by omega, by omega, u64_mul_wrap_lt hb4⟩
   · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
     exact ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, by omega, by omega, by omega⟩
-  · exact
-      feMul_post_eq f g ⟨_, _, _, _, _, _, _, _, _, _⟩
-        ⟨h_pre.1, h_pre.2, h_mulCol, h_mulCol_2, h_mulCol_3, h_mulCol_4, h_mulCol_5⟩
+  · exact feMul_post_eq ⟨h_pre.1, h_pre.2, h_mulCol, h_mulCol_2, h_mulCol_3, h_mulCol_4, h_mulCol_5⟩
 
 -- Square a loose field element `f * f` into `h`.
 public mp def feSq (h : &mut Labeled ℓ Fe) (f : &Labeled ℓ Fe) requires FeLoose f ensures
@@ -2158,8 +2304,6 @@ mp prove fePowBits by
     have _h64 : Scalar.toNat (64 : usize) = 64 := rfl
     have _hsm : 64 ≤ sizeMax := by decide
     have h_ibits : i < bits := Nat.lt_of_not_le fun h => h_else (decide_eq_true h)
-    have _hk_lt : bits - 1 - i < 256 := by omega
-    have _hmod : (bits - 1 - i) % 64 ≤ sizeMax := by omega
     have _hsh : Scalar.toNat (UInt64.ofNat ((bits - 1 - i) % 64)) < 64 := by
       rw [Scalar.toNat_u64, u64_ofNat_toNat (by omega)]
       exact Nat.mod_lt _ (by decide)
@@ -2171,67 +2315,35 @@ mp prove fePowBits by
     | exact feLoose_of_weak hinv.1
     | exact ⟨feLoose_of_weak h_feSq.1, feLoose_of_weak h_pre.1⟩
     | ( have _h_ibits : i < bits := Nat.lt_of_not_le fun h => h_else (decide_eq_true h)
-        have hlt256 : bits - 1 - i < 256 := by omega
-        have hvb := val4_bit e hlt256
-        rcases Nat.lt_or_ge ((val4 e / 2 ^ (bits - 1 - i)) % 2) 1 with h0 | h1
-        · left
-          rw [hvb]
-          exact Nat.eq_zero_of_le_zero (by omega)
-        · right
-          rw [hvb]
-          have := Nat.mod_lt (val4 e / 2 ^ (bits - 1 - i)) (by decide : 0 < 2)
-          omega)
+        exact fePowBits_bit01 e (by omega))
   mp_case loop_step.i.then =>
     have hsp := (Range.split_eq hsplit).1
     simp only [Scalar.toNat_usize, Nat.zero_add] at hsp
-    have hlen256 := length_range_usize 256
     have hbi : bits ≤ i := of_decide_eq_true h_then
-    have _ := h_pre.2.2.1
-    rw [hlen256, show min bits 256 - 256 = 0 by omega]
+    obtain ⟨_, _, hbits⟩ := h_pre
+    rw [length_range_usize 256, show min bits 256 - 256 = 0 by omega]
     rw [show min bits 256 - pref.length = 0 by omega] at hinv
     exact hinv
   mp_case loop_step.i.else =>
     have hsp := (Range.split_eq hsplit).1
     simp only [Scalar.toNat_usize, Nat.zero_add] at hsp
     have h_ibits : i < bits := Nat.lt_of_not_le fun h => h_else (decide_eq_true h)
-    have hlt256 : bits - 1 - i < 256 := by omega
-    have hvb := val4_bit e hlt256
-    have hm1 : min bits 256 - pref.length = (bits - 1 - i) + 1 := by
-      have := h_pre.2.2.1
-      omega
+    obtain ⟨_, _, hbits⟩ := h_pre
+    have hm1 : min bits 256 - pref.length = (bits - 1 - i) + 1 := by omega
     have hm2 : min bits 256 - (pref ++ [i]).length = bits - 1 - i := by
-      have := h_pre.2.2.1
       rw [List.length_append, List.length_singleton]
       omega
-    have hinv2 := hinv.2
-    rw [hm1, powBits] at hinv2
-    constructor
-    · rw [h_feCmov]
-      split
-      · exact h_feSq.1
-      · exact h_feMul.1
-    · rw [h_feCmov, hm2, ← hinv2]
-      by_cases hb0 :
-        ((e[(bits - 1 - i) / 64] >>> UInt64.ofNat ((bits - 1 - i) % 64)) &&& 1).toNat = 0
-      · have _hb0' : (val4 e / 2 ^ (bits - 1 - i)) % 2 = 0 := by rw [← hvb, hb0]
-        have hbne : (val4 e / 2 ^ (bits - 1 - i)) % 2 ≠ 1 := by omega
-        rw [if_pos hb0, if_neg hbne, ← h_feSq.2, powBits_mod]
-      · have hb1' : (val4 e / 2 ^ (bits - 1 - i)) % 2 = 1 := by
-          have := Nat.mod_lt (val4 e / 2 ^ (bits - 1 - i)) (by decide : 0 < 2)
-          omega
-        have hmod_mul : ∀ x y : Nat, fmul x y = fmul (x % prime) y := fun x y => by
-          simp only [fmul, mod_mul_left]
-        rw [if_neg hb0, if_pos hb1']
-        conv =>
-          lhs; rw [← powBits_mod, h_feMul.2, hmod_mul, h_feSq.2]
+    have hstep := fePowBits_step_inv (e := e) (k := bits - 1 - i) ⟨h_feSq, h_feMul, by omega⟩
+    dsimp only [powBitsStepFe] at hstep
+    rw [h_feCmov, hm2]
+    refine ⟨hstep.1, hstep.2.trans ?_⟩
+    rw [← hm1]
+    exact hinv.2
   mp_case loop_exit =>
-    have hlen256 := length_range_usize 256
-    rw [hlen256] at hinv
-    have hmin_le : min bits 256 ≤ 256 := Nat.min_le_right _ _
-    have hm0 : min bits 256 - 256 = 0 := by omega
-    have hm1 : min bits 256 = bits := Nat.min_eq_left h_pre.2.2.1
-    rw [hm0, powBits, hm1] at hinv
-    exact ⟨hinv.1, hinv.2⟩
+    obtain ⟨_, _, hbits⟩ := h_pre
+    rw [length_range_usize 256, show min bits 256 - 256 = 0 by omega, powBits,
+      Nat.min_eq_left hbits.1] at hinv
+    exact hinv
 
 -- Field inverse `z^(p - 2) mod p` into `out` (yields `0` when `z ≡ 0`).
 public mp def feInvert (out : &mut Labeled ℓ Fe) (z : &Labeled ℓ Fe) requires FeWeak z ensures
@@ -2320,21 +2432,8 @@ mp prove feEncode by
     exfalso
     have hsp := Range.split_eq hsplit
     simp only [Scalar.toNat_usize] at hsp
-    have _h0 : Scalar.toNat (0 : usize) = 0 := rfl
-    have _h32 : Scalar.toNat (32 : usize) = 32 := rfl
-    have _h8 : Scalar.toNat (8 : usize) = 8 := rfl
-    have h8n : (8 : UInt64).toNat = 8 := rfl
-    have _hlt32 : i < 32 := by omega
-    have _himod : i % 8 ≤ sizeMax := by
-      have _hsm : 8 ≤ sizeMax := by decide
-      omega
-    have _hsh : Scalar.toNat ((i % 8).toUInt64 * 8) < 64 := by
-      rw [Scalar.toNat_u64,
-        u64_mul_lt
-          (by
-            rw [u64_ofNat_toNat (by omega), h8n]; omega),
-        u64_ofNat_toNat (by omega), h8n]
-      omega
+    have _hsm : 8 ≤ sizeMax := by decide
+    have _hsh := feByte_shift_lt (i := i) (by omega)
     try
       simp only [UInt64.toNat_and, show (255 : UInt64).toNat = 2 ^ 8 - 1 by decide,
         Nat.and_two_pow_sub_one_eq_mod] at *
@@ -2347,35 +2446,19 @@ mp prove feEncode by
     | omega
   mp_case obligation =>
     exfalso
-    have _ : (51 : UInt64).toNat = 51 := rfl
-    have _ : (13 : UInt64).toNat = 13 := rfl
-    have _ : (38 : UInt64).toNat = 38 := rfl
-    have _ : (26 : UInt64).toNat = 26 := rfl
-    have _ : (25 : UInt64).toNat = 25 := rfl
-    have _ : (39 : UInt64).toNat = 39 := rfl
-    have _ : (12 : UInt64).toNat = 12 := rfl
-    simp only [Scalar.toNat_u64] at *
+    simp only [Scalar.toNat_u64, show (51 : UInt64).toNat = 51 from rfl,
+      show (13 : UInt64).toNat = 13 from rfl, show (38 : UInt64).toNat = 38 from rfl,
+      show (26 : UInt64).toNat = 26 from rfl, show (25 : UInt64).toNat = 25 from rfl,
+      show (39 : UInt64).toNat = 39 from rfl, show (12 : UInt64).toNat = 12 from rfl] at *
     omega
   mp_case loop_step =>
     have hsp := (Range.split_eq hsplit).1
     simp only [Scalar.toNat_usize, Nat.zero_add] at hsp
-    intro j hj
-    rw [Vector.getElem_set]
-    by_cases hji : j = pref.length
-    · subst hji
-      rw [List.length_append, List.length_singleton]
-      have hws := feEncode_words _ h_feCanon.1
-      rw [h_feCanon.2.2] at hws
-      have hbe := feEncode_byte_eq _ _ hws (by omega)
-      simp only [hsp, ↓reduceIte, show pref.length < pref.length + 1 by omega]
-      exact hbe
-    · rw [List.length_append, List.length_singleton, hinv.2 j hj]
-      simp only [hsp, show ¬(pref.length = j) from fun h => hji h.symm, ↓reduceIte]
-      by_cases hlt : j < pref.length
-      · have hlt1 : j < pref.length + 1 := by omega
-        simp [hlt, hlt1]
-      · have hlt1 : ¬(j < pref.length + 1) := by omega
-        simp [hlt, hlt1]
+    have hws := feEncode_words _ h_feCanon.1
+    rw [h_feCanon.2.2] at hws
+    rw [List.length_append, List.length_singleton, ← hsp]
+    rw [← hsp] at hinv
+    exact feEncode_step_inv out' out _ ⟨hws, by omega⟩ hinv.2
   mp_case
     loop_exit =>
     have hlen32 : ({ lo := 0, hi := 32 } : Range usize).toList.length = 32 := by decide
@@ -2435,21 +2518,8 @@ mp prove feDecode255 by
     exfalso
     have hsp := Range.split_eq hsplit
     simp only [Scalar.toNat_usize] at hsp
-    have _h0 : Scalar.toNat (0 : usize) = 0 := rfl
-    have _h32 : Scalar.toNat (32 : usize) = 32 := rfl
-    have _h8 : Scalar.toNat (8 : usize) = 8 := rfl
-    have h8n : (8 : UInt64).toNat = 8 := rfl
-    have _hlt32 : i < 32 := by omega
-    have _himod : i % 8 ≤ sizeMax := by
-      have _hsm : 8 ≤ sizeMax := by decide
-      omega
-    have _hsh : Scalar.toNat ((i % 8).toUInt64 * 8) < 64 := by
-      rw [Scalar.toNat_u64,
-        u64_mul_lt
-          (by
-            rw [u64_ofNat_toNat (by omega), h8n]; omega),
-        u64_ofNat_toNat (by omega), h8n]
-      omega
+    have _hsm : 8 ≤ sizeMax := by decide
+    have _hsh := feByte_shift_lt (i := i) (by omega)
     first
     | contradiction
     | omega
@@ -2471,7 +2541,7 @@ mp prove feDecode255 by
     simp only [Scalar.toNat_usize, Nat.zero_add] at hsp hsp2
     rw [List.length_append, List.length_singleton]
     have hs := feDecode_step_math ws' s (by omega) hinv
-    simpa only [DecodeStepInv, ← hsp] using hs
+    simpa only [feDecodeStepWords, DecodeStepInv, ← hsp] using hs
   mp_case
     loop_exit =>
     have hlen32 : ({ lo := 0, hi := 32 } : Range usize).toList.length = 32 := by decide
