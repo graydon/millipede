@@ -1041,8 +1041,8 @@ private theorem State.writeBack_safe {ok : SizeLin → Val → Prop} (okSet : Pa
           ⟨pres.facts, pres.refs, hwa, .inl ⟨false, ha, fun _ => ⟨_, rfl⟩⟩⟩
   exact ⟨pres.trans p1, fun _ _ h hEx => by simpa [p1.len] using h hEx⟩
 
-/-- Helper for popping a temporary cell after evaluating a sub-term that preserves the extended
-tracking environment. -/
+/-- Popping a temporary cell after a sub-term that preserves the extended tracking environment
+preserves the outer tracking environment. -/
 private theorem StatePreserved.popWith {ok : SizeLin → Val → Prop} {info : RefInfos}
     {ff : FieldFacts} :
     ∀ {r₀ : RefInfo} {st : State} {o : Outcome} {v : Val},
@@ -1075,7 +1075,8 @@ private theorem eval_keepsField_loop {ctx : Ctx} {ok : SizeLin → Val → Prop}
   obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranIter
   exact inv.trans ((ih ranBody keeps (inv.facts.push_none _) inv.refs.push_none).popWith inv.refs)
 
-/-- Helper for `assign` in `Exp.eval_keepsField_facts`. -/
+/-- Assigning to a `placeKeepsField` place after preserving the tracking environment leaves
+`StatePreserved` intact. -/
 private theorem eval_keepsField_assign {ctx : Ctx} {ok : SizeLin → Val → Prop}
     (okSet : PartsKeep ok) {info : RefInfos} {ff : FieldFacts} :
     ∀ {place : Place} {st st1 st2 : State} {v : Val} {path : Path},
@@ -2171,8 +2172,8 @@ public theorem atomFact_sound (sc : SizedCells) {a : Atom} {v : Val} {b : SizeLi
   rw [atomFieldFact_map_leaf, known] at hok
   simpa [FieldOk, SizeOk] using hok
 
-/-- Leaf-level cases of `factOf_sound` delegated directly to `fieldFactOf_sound` via the leaf
-embedding `facts.map FieldFact.leaf`. -/
+/-- Leaf terms with a `factOf` bound evaluate to values within that bound, via the leaf embedding
+into `fieldFactOf_sound`. -/
 private theorem factOf_sound_leaf (run : SizedRun) :
     ∀ {bound : Exp} {res : NormalResult} {k : SizeLin},
       (match bound with
@@ -2732,20 +2733,20 @@ private theorem ExpList.sizedField_le_of_armAt {info : RefInfos} {ff : FieldFact
     Nat.le_trans (ExpList.sizedField_le_of_armAt (arms := rest) hat)
       (SizeLin.le_eval_join (arm.sizedField info ff) (rest.sizedField info ff) sizes).2
 
-/-- Combine two sequential step bounds under `SizeLin.plus 1 (.add a b)`. -/
+/-- Two sequential step bounds compose under `SizeLin.plus 1 (.add a b)`. -/
 private theorem steps_add_le {sizes : List Nat} {a b : SizeLin} {s0 s1 s2 : Nat}
     (h1 : s1 ≤ s0 + 1 + a.eval sizes) (h2 : s2 ≤ s1 + b.eval sizes) :
     s2 ≤ s0 + (SizeLin.plus 1 (.add a b)).eval sizes := by
   simp only [SizeLin.eval_plus, SizeLin.eval_add]
   omega
 
-/-- Lift a single ticked step bound to `SizeLin.plus 1 (.add a b)` on early exit. -/
+/-- A single ticked step bound stays within `SizeLin.plus 1 (.add a b)` on early exit. -/
 private theorem steps_add_early {sizes : List Nat} {a b : SizeLin} {s0 s1 : Nat}
     (h1 : s1 ≤ s0 + 1 + a.eval sizes) : s1 ≤ s0 + (SizeLin.plus 1 (.add a b)).eval sizes := by
   simp only [SizeLin.eval_plus, SizeLin.eval_add]
   omega
 
-/-- Lift a ticked branch step bound to `SizeLin.plus 1 (.join a b)` for the left or right branch. -/
+/-- A ticked branch step bound stays within `SizeLin.plus 1 (.join a b)` for either branch. -/
 private theorem steps_join_le {sizes : List Nat} {a b : SizeLin} {s0 s1 : Nat} (left : Bool)
     (h : s1 ≤ s0 + 1 + (if left then a else b).eval sizes) :
     s1 ≤ s0 + (SizeLin.plus 1 (.join a b)).eval sizes := by
@@ -2753,7 +2754,7 @@ private theorem steps_join_le {sizes : List Nat} {a b : SizeLin} {s0 s1 : Nat} (
   simp only [SizeLin.eval_plus]
   cases left <;> simp only [Bool.false_eq_true, ↓reduceIte] at h <;> omega
 
-/-- Lift a ticked sub-expression bound to `SizeLin.plus 1 a`. -/
+/-- A ticked sub-expression step bound stays within `SizeLin.plus 1 a`. -/
 private theorem steps_plus_le {sizes : List Nat} {a : SizeLin} {s0 s1 : Nat}
     (h : s1 ≤ s0 + 1 + a.eval sizes) : s1 ≤ s0 + (SizeLin.plus 1 a).eval sizes := by
   simp only [SizeLin.eval_plus]

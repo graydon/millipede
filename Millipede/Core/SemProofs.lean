@@ -8,22 +8,23 @@ public import Millipede.Core.LayoutProofs
 # Facts about Core evaluation
 
 This module holds the shared proof foundations for Core evaluation and the function-level
-extensionality, world-relation, and extern-call theorems built on them.
+extensionality, world-relation, and extern-call theorems built on them. The exported foundations
+cover the following areas.
 
-- Monadic and list-mapping inversion lemmas: `mapM_option_cons_inv`, `mapM_option_length`,
-  `mapM_option_getElem?`, `except_bind_eq_ok_iff`, and `except_map_eq_ok_iff`.
-- Arm lookup and universal quantification over `ExpList`: `ExpList.armAt`, `ExpList.Forall`,
-  `ExpList.evalArm_eq`, `ExpList.evalArm_of_armAt`, `ExpList.evalArm_eq_some_iff`,
-  `ExpList.mem_of_armAt`, and `ExpList.all_of_armAt`.
-- Loop iteration combinators: `IterateSpec`, `Exp.iterate_inv`, `Exp.iterate_congr`, and
-  `Exp.iterate_map`.
-- Structural Hoare induction on `Exp.eval`: `EvalRules` and `Exp.eval_hoare`.
-- Call-boundary specifications: `State.passArgs_iff_forall₂`, `State.passArgs_length`,
-  `State.writeBack_fold_inv`, `State.writeBack_rel`, `State.writeBack_map`, `EntryCellsSpec`, and
-  `entryCells_spec`.
-- Function extensionality and world preservation: `Fn.meaning_congr`, `Fn.meaning_keeps`,
-  `Fn.meaning_world`, and `Fn.meaning_appendsOnly`, plus scalar extern-call lemmas
-  `externParam_scalar` and `externResult_scalar`.
+- `mapM_option_cons_inv`, `mapM_option_length`, `mapM_option_getElem?`, `except_bind_eq_ok_iff`,
+  and `except_map_eq_ok_iff` invert monadic and list-mapping steps.
+- `ExpList.armAt`, `ExpList.Forall`, `ExpList.evalArm_eq`, `ExpList.evalArm_of_armAt`,
+  `ExpList.evalArm_eq_some_iff`, `ExpList.mem_of_armAt`, and `ExpList.all_of_armAt` reason about
+  arms of an `ExpList`.
+- `IterateSpec`, `Exp.iterate_inv`, `Exp.iterate_congr`, and `Exp.iterate_map` package loop
+  iteration invariants and congruences.
+- `EvalRules` and `Exp.eval_hoare` provide structural Hoare induction on `Exp.eval`.
+- `State.passArgs_iff_forall₂`, `State.passArgs_length`, `State.writeBack_fold_inv`,
+  `State.writeBack_rel`, `State.writeBack_map`, `EntryCellsSpec`, and `entryCells_spec` specify the
+  call boundary.
+- `Fn.meaning_congr`, `Fn.meaning_keeps`, `Fn.meaning_world`, and `Fn.meaning_appendsOnly`,
+  together with `externParam_scalar` and `externResult_scalar`, give function-level extensionality
+  and world preservation.
 -/
 
 namespace Millipede.Core
@@ -102,7 +103,7 @@ public theorem except_map_eq_ok_iff {ε α β : Type} {f : α → β} {m : Excep
 
 /-! ## Arms of an `ExpList` -/
 
-/-- Look up arm `k` of an `ExpList`, or `none` when `k` is out of range. -/
+/-- Arm `k` of an `ExpList`, or `none` when `k` is out of range. -/
 @[expose]
 public def ExpList.armAt : ExpList → Nat → Option Exp
   | .nil, _ => none
@@ -136,7 +137,7 @@ public def ExpList.Forall (P : Exp → Prop) : ExpList → Prop
   | .nil => True
   | .cons arm rest => P arm ∧ rest.Forall P
 
-/-- Extract `P arm` from `arms.Forall P` when `arms.armAt k = some arm`. -/
+/-- An arm present at index `k` satisfies `P` whenever `arms.Forall P` holds. -/
 public theorem ExpList.Forall.at {P : Exp → Prop} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp}, arms.Forall P → arms.armAt k = some arm → P arm
   | .nil, _, _, _, hat => by cases hat
@@ -176,9 +177,9 @@ public theorem ExpList.all_of_armAt {f : Exp → Bool} {fs : ExpList → Bool}
 
 /-! ## Loop iteration combinators -/
 
-/-- Specification for `Exp.iterate_inv`: `inv rem counter st` is maintained across continuing
-iterations and implies `post` on exit by exhaustion, `break`, or `return`. This is proof-only
-evidence. -/
+/-- Invariant and exit specification for `Exp.iterate_inv`, maintaining `inv rem counter st`
+across continuing iterations and establishing `post` on exhaustion, `break`, or `return`. This is
+proof-only evidence. -/
 public structure IterateSpec (body : Nat → State → Option Outcome) (inv : Nat → Nat → State → Prop)
     (post : Outcome → Prop) : Prop where
   /-- exhausting the remaining count establishes `post` with unit outcome -/
@@ -198,8 +199,8 @@ public structure IterateSpec (body : Nat → State → Option Outcome) (inv : Na
     ∀ {rem counter st v st'},
       inv (rem + 1) counter st → body counter st = some ⟨.ret v, st'⟩ → post ⟨.ret v, st'⟩
 
-/-- Build an `IterateSpec` from a counter-independent state invariant `P` preserved by every body
-iteration. -/
+/-- Any counter-independent state invariant `P` preserved by every body iteration yields an
+`IterateSpec`. -/
 public theorem IterateSpec.ofState {body : Nat → State → Option Outcome} {P : State → Prop}
     (step : ∀ i st out, P st → body i st = some out → P out.state) :
     IterateSpec body (fun _ _ st => P st) (fun out => P out.state)
@@ -209,8 +210,8 @@ public theorem IterateSpec.ofState {body : Nat → State → Option Outcome} {P 
   brk h ran := step _ _ ⟨.brk, _⟩ h ran
   ret h ran := step _ _ ⟨.ret _, _⟩ h ran
 
-/-- Parametric invariant theorem for `Exp.iterate`: if `spec` holds and `inv count counter st`
-holds initially, then any outcome of `Exp.iterate body count counter st` satisfies `post`. -/
+/-- Every outcome of `Exp.iterate body count counter st` satisfies `post` whenever `spec` holds
+and `inv count counter st` holds initially. -/
 public theorem Exp.iterate_inv {body : Nat → State → Option Outcome}
     {inv : Nat → Nat → State → Prop} {post : Outcome → Prop} (spec : IterateSpec body inv post) :
     ∀ {count counter : Nat} {st : State} {out : Outcome},
@@ -388,8 +389,8 @@ public structure EvalRules (ctx : Ctx) (P : Exp → State → Outcome → Prop) 
         P (.loop ty lo hi limit body) st out
 
 mutual
-/-- Structural induction on Core evaluation `Exp.eval`: if every constructor satisfies `rules`,
-then `P e st out` holds for every run `e.eval ctx st = some out`. -/
+/-- Every run `e.eval ctx st = some out` satisfies `P e st out` whenever every constructor
+satisfies `rules`. -/
 public theorem Exp.eval_hoare {ctx : Ctx} {P : Exp → State → Outcome → Prop}
     (rules : EvalRules ctx P) :
     ∀ (e : Exp) (st : State) (out : Outcome), e.eval ctx st = some out → P e st out
@@ -452,7 +453,7 @@ public theorem Exp.eval_hoare {ctx : Ctx} {P : Exp → State → Outcome → Pro
     h | .borrow .., _, _, h | .borrow2 .., _, _, h | .slice .., _, _, h | .len _, _, _, h | .mk ..,
     _, _, h | .ctor .., _, _, h | .brk, _, _, h | .cont, _, _, h | .ret _, _, _, h =>
     rules.leaf trivial h
-/-- Lift `Exp.eval_hoare` to `ExpList.Forall` over every arm of an `ExpList`. -/
+/-- Every arm of an `ExpList` satisfies the `Exp.eval_hoare` induction hypothesis under `rules`. -/
 private theorem ExpList.evalArm_hoare {ctx : Ctx} {P : Exp → State → Outcome → Prop}
     (rules : EvalRules ctx P) :
     ∀ arms : ExpList, arms.Forall fun arm => ∀ {s o}, arm.eval ctx s = some o → P arm s o
@@ -553,8 +554,8 @@ public theorem State.writeBack_fold_inv {P : State → Prop} {ArgOk : Ty → Val
         State.writeBack_fold_inv step hP
           (fun ty' v' hmem => hArgs ty' v' (List.mem_cons_of_mem _ hmem)) h
 
-/-- Relating two `State.writeBack` runs when a state relation `R` is preserved by matching
-`State.writeArg` steps on related argument and final values. -/
+/-- Two `State.writeBack` runs stay related by `R` when matching `State.writeArg` steps preserve
+`R` on related argument and final values. -/
 public theorem State.writeBack_rel {R : State → State → Prop} {V : Val → Val → Prop}
     (step :
       ∀ st₁ st₂ st₁' v₁ v₂ f₁ f₂,

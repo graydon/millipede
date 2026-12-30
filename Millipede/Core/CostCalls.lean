@@ -257,8 +257,7 @@ private theorem PassRun.push_letFact (run : PassRun) {bound body : Exp} {res : N
           | exact hb
           | cases hb)
 
-/-- Non-compound cases of `factOf_passOk`: a non-compound term with a `factOf` bound never
-produces a reference. -/
+/-- A non-compound term with a `factOf` bound never evaluates to a reference. -/
 private theorem factOf_passOk_leaf (run : PassRun) :
     ∀ {bound : Exp} {res : NormalResult} {k : SizeLin},
       (match bound with
@@ -487,7 +486,7 @@ private theorem eval_early_step {out : Outcome} (notNorm : ∀ v, out.signal ≠
   | cont
   | ret _ => rfl
 
-/-- Lift `SitesAgree` from an `ExpList` to any indexed arm. -/
+/-- `SitesAgree` over an `ExpList` restricts to any indexed arm. -/
 private theorem SitesAgree.atArm {ctx : Ctx} {env' : Env} {facts : Facts} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       SitesAgree ctx env' (arms.sites facts) →

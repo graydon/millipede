@@ -203,7 +203,7 @@ private theorem ExpList.eventBound_le_of_armAt (weight : Callee → Nat) :
   | .cons arm rest, k + 1, _, hat =>
     Nat.le_trans (ExpList.eventBound_le_of_armAt weight (arms := rest) hat) (Nat.le_max_right _ _)
 
-/-- Lift `Weighs` from an `ExpList` to any indexed arm. -/
+/-- `Weighs` over an `ExpList` restricts to any indexed arm. -/
 private theorem Weighs.atArm {counted : ExternName → Bool} {weight : Callee → Nat} {env : Env} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       Weighs counted weight env arms.callees arms.externs →
