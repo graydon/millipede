@@ -39,23 +39,33 @@ theorem Memory.readable_of_readable {mem : Memory} {addr count i : Nat}
   simp only [Memory.readable, List.all_eq_true, List.mem_range] at readable
   simpa [Memory.readable] using readable i lt
 
-/-- Two memories agree where the first is accessible: they have the same regions, and the same
-byte at every address a region covers. This is proof-only evidence. -/
-public structure AgreeAccessible (mem mem' : Memory) : Prop where
+/-- Two memories share their regions and agree on every byte at addresses satisfying `P`. This is
+proof-only evidence. -/
+public structure MemAgree (P : Nat → Prop) (mem mem' : Memory) : Prop where
   /-- the same regions -/
   regions : mem'.regions = mem.regions
-  /-- the same byte at every readable address -/
-  bytes : ∀ addr, mem.readable addr 1 = true → mem'.bytes addr = mem.bytes addr
+  /-- the same byte at every address satisfying `P` -/
+  bytes : ∀ addr, P addr → mem'.bytes addr = mem.bytes addr
 
-/-- Two memories that agree where the first is accessible have identical readability. -/
-public theorem AgreeAccessible.readable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+/-- Two memories that share their regions have identical readability. -/
+public theorem MemAgree.readable {P : Nat → Prop} {mem mem' : Memory} (agree : MemAgree P mem mem')
     (addr count : Nat) : mem'.readable addr count = mem.readable addr count := by
   simp [Memory.readable, agree.regions]
 
-/-- Two memories that agree where the first is accessible have identical writability. -/
-public theorem AgreeAccessible.writable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+/-- Two memories that share their regions have identical writability. -/
+public theorem MemAgree.writable {P : Nat → Prop} {mem mem' : Memory} (agree : MemAgree P mem mem')
     (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
   simp [Memory.writable, agree.regions]
+
+/-- Memory agreement transfers to any stronger address predicate. -/
+public theorem MemAgree.mono {P Q : Nat → Prop} {mem mem' : Memory} (agree : MemAgree P mem mem')
+    (imp : ∀ addr, Q addr → P addr) : MemAgree Q mem mem' :=
+  ⟨agree.regions, fun addr hq => agree.bytes addr (imp addr hq)⟩
+
+/-- Two memories agree where the first is accessible: they have the same regions, and the same
+byte at every address a region covers. -/
+public abbrev AgreeAccessible (mem mem' : Memory) : Prop :=
+  MemAgree (fun addr => mem.readable addr 1 = true) mem mem'
 
 /-- Reading accessible bytes gives the same bytes from either memory. -/
 public theorem AgreeAccessible.readBytes {mem mem' : Memory} (agree : AgreeAccessible mem mem')
@@ -141,13 +151,9 @@ public theorem AgreeAccessible.callView {mem mem' : Memory} (agree : AgreeAccess
       Lower.callView input.width input.sig input.conv input.vals input.words mem := by
   simp only [Lower.callView, agree.argsView, agree.writable]
 
-/-- Two memories share their regions and every byte outside `free`. This is proof-only
-evidence. -/
-public structure AgreeOutside (free : Nat → Bool) (mem mem' : Memory) : Prop where
-  /-- the two memories have the same regions -/
-  regions : mem'.regions = mem.regions
-  /-- the two memories hold the same byte at every address outside `free` -/
-  outside : ∀ addr, free addr = false → mem'.bytes addr = mem.bytes addr
+/-- Two memories share their regions and every byte outside `free`. -/
+public abbrev AgreeOutside (free : Nat → Bool) (mem mem' : Memory) : Prop :=
+  MemAgree (fun addr => free addr = false) mem mem'
 
 /-- The width, signature, convention, argument words, argument spans, Core result, and machine
 outcome of one call compared by `Lower.Represents`. This is data. -/
@@ -181,7 +187,7 @@ public theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
   obtain ⟨sameRegions, keeps⟩ := represents.untouched
   exact
     ⟨sameRegions.trans agree.regions, fun addr notFree apart => by
-      rw [keeps addr notFree apart, agree.outside addr notFree]⟩
+      rw [keeps addr notFree apart, agree.bytes addr notFree]⟩
 
 /-! ## The convention a compiled function keeps -/
 
@@ -456,6 +462,36 @@ public theorem cast_map_toNat {a b : Nat} (h : a = b) (xs : List (BitVec b)) :
   cases h
   rfl
 
+/-- `widthWords h xs` transports a word list across `h.symm` from machine width to Core width. -/
+public abbrev widthWords {a b : Nat} (h : a = b) (xs : List (BitVec b)) : List (BitVec a) :=
+  h.symm ▸ xs
+
+/-- Transporting an `Option` value across an equality `h : a = b` moves the cast onto the payload. -/
+public theorem cast_option_eq_iff {α : Nat → Type} {a b : Nat} (h : a = b) :
+    ∀ {x : Option (α a)} {y : α b}, (h ▸ x = some y) ↔ x = some (h.symm ▸ y) := by
+  cases h
+  intro _ _
+  exact Iff.rfl
+
+/-- Applying a width-transported `CallEnv` to `words.map (BitVec.ofNat a)` is equivalent to
+applying the original environment to `words.map (BitVec.ofNat b)`. -/
+public theorem cast_callEnv_app {a b : Nat} (h : a = b) :
+    ∀ {calls : CallEnv b} {sym world} {words : List Nat} {mem out},
+      (h.symm ▸ calls) sym world (words.map (BitVec.ofNat a)) mem = some out ↔
+        calls sym world (words.map (BitVec.ofNat b)) mem = some (h ▸ out) := by
+  cases h
+  intro calls sym world words mem out
+  exact Iff.rfl
+
+/-- A width-indexed call function's result transports across `h : a = b`. -/
+public theorem cast_callFn_app {a b : Nat} (h : a = b) :
+    ∀ {f : List (BitVec a) → Option (CallOutcome a)} {words : List Nat} {out},
+      f (words.map (BitVec.ofNat a)) = some out →
+        (h ▸ f (h.symm ▸ words.map (BitVec.ofNat b))) = some (h ▸ out) := by
+  cases h
+  intro _ _ _ hf
+  exact hf
+
 /-- Equal transported `CallOutcome.results` give equal `results`. -/
 public theorem cast_outcome_results_inj {a b : Nat} (h : a = b) {o₁ o₂ : CallOutcome b}
     (eq : (h.symm ▸ o₁).results = (h.symm ▸ o₂).results) : o₁.results = o₂.results := by
@@ -469,41 +505,18 @@ public theorem map_toNat_lt {wordBits : Nat} (args : List (BitVec wordBits)) :
   obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
   exact arg.isLt
 
-/-- Inputs for transporting a Flat run across a word-width equality. This is data. -/
-private structure FlatCastRun (L : LinkTarget) (w : Nat) where
-  /-- the target machine environment -/
-  env : L.Env
-  /-- the call environment at `L.wordBits` -/
-  calls : CallEnv L.wordBits
-  /-- the Flat function being run -/
-  flatFn : Flat.Fn
-  /-- the Flat interpreter fuel -/
-  fuel : Nat
-  /-- the data-block base address -/
-  dataAddr : Nat
-  /-- the Flat cost charged by the run -/
-  flatCost : Nat
-  /-- the world at function entry -/
-  world : World
-  /-- the argument words at `L.wordBits` -/
-  args : List (BitVec L.wordBits)
-  /-- the Flat memory at function entry -/
-  flatMem : Memory
-  /-- the returned outcome at width `w` -/
-  out : CallOutcome w
-
 /-- A Flat run at width `w` transports across `w = L.wordBits` to a run in `flatCtx`. -/
-private theorem flatRun_cast_width {L : LinkTarget} {w : Nat} (h : w = L.wordBits)
-    (r : FlatCastRun L w)
-    (hrun :
-      r.flatFn.run
-          { env := castCallEnv h r.calls, oracle := L.oracle r.env, syscalls := L.syscalls r.env }
-          r.fuel r.dataAddr r.world ((r.args.map BitVec.toNat).map (BitVec.ofNat w)) r.flatMem =
-        .returned ⟨r.out, r.flatCost⟩) :
-    r.flatFn.run (flatCtx L r.env r.calls) r.fuel r.dataAddr r.world r.args r.flatMem =
-      .returned ⟨castOutcome h r.out, r.flatCost⟩ := by
+private theorem flatRun_cast_width {L : LinkTarget} {w : Nat} (h : w = L.wordBits) :
+    ∀ {env calls} {flatFn : Flat.Fn} {fuel dataAddr flatCost world}
+      {args : List (BitVec L.wordBits)} {flatMem out},
+      flatFn.run { env := castCallEnv h calls, oracle := L.oracle env, syscalls := L.syscalls env }
+            fuel dataAddr world ((args.map BitVec.toNat).map (BitVec.ofNat w)) flatMem =
+          .returned ⟨out, flatCost⟩ →
+        flatFn.run (flatCtx L env calls) fuel dataAddr world args flatMem =
+          .returned ⟨castOutcome h out, flatCost⟩ := by
   subst h
-  simpa [flatCtx, castCallEnv, castOutcome, map_ofNat_toNat r.args] using hrun
+  intro env calls flatFn fuel dataAddr flatCost world args flatMem out hrun
+  simpa [flatCtx, castCallEnv, castOutcome, map_ofNat_toNat args] using hrun
 
 /-- A machine run matching a Flat call outcome within an optional cost bound. This is proof-only
 evidence. -/
@@ -519,81 +532,49 @@ public structure FlatMachineRun (L : LinkTarget) (env : L.Env) (entry : L.State)
   /-- when a bound is present, `steps` stays within it -/
   stepsLe : ∀ b, bound = some b → steps ≤ b
 
-/-- The caller's memory `linMem` and the Flat memory with the machine's data block attached agree
-outside the call stack and on all readable addresses, and no region covers the call stack. This is
-proof-only evidence. -/
-private structure FlatMemFacts (L : LinkTarget) (sp : BitVec L.wordBits) (need : Nat)
-    (linMem flatMem : Memory) : Prop where
-  /-- bytes outside the call stack agree -/
-  outside : ∀ addr, callStack L sp need addr = false → flatMem.bytes addr = linMem.bytes addr
-  /-- accessible regions and bytes agree -/
-  agree : AgreeAccessible linMem flatMem
-  /-- no region covers an address inside the call stack -/
-  noRegion :
-    ∀ addr,
-      callStack L sp need addr = true →
-        (flatMem.regions.any fun region => region.contains addr) = false
-
-/-- Inputs for comparing the caller's memory with the Flat memory holding the machine's data block.
-This is data. -/
-private structure FlatMemInput (L : LinkTarget) where
-  /-- the register-allocated function -/
-  allocated : Lin.Fn (Lin.Loc L.Reg)
-  /-- the code placement -/
-  placement : Backend.Placement
-  /-- the entry machine state -/
-  entry : L.State
-  /-- the entry stack pointer -/
-  sp : BitVec L.wordBits
-  /-- the caller's memory view -/
-  linMem : Memory
-  /-- the hidden address predicate -/
-  hidden : Nat → Bool
-
-/-- A `MemView` hiding the call stack yields `FlatMemFacts` for the Flat memory with the frame's
-data block attached. -/
-private theorem flatMemFacts_of_view {L : LinkTarget} (i : FlatMemInput L)
-    (room : L.stackNeed i.placement i.allocated ≤ i.sp.toNat)
+/-- A `MemView` hiding the call stack shows that the caller's memory and the Flat memory with the
+frame's data block attached agree outside the call stack and on accessible addresses, and no region
+covers the call stack. -/
+private theorem flatMem_agree {L : LinkTarget} {entry : L.State} {linMem : Memory}
+    {hidden : Nat → Bool} (inStack : FrameInStack L)
     (view :
-      Backend.MemView i.linMem (L.mem i.entry)
-        (fun a => i.hidden a || callStack L i.sp (L.stackNeed i.placement i.allocated) a)) :
-    FlatMemFacts L i.sp (L.stackNeed i.placement i.allocated) i.linMem
-      (Backend.withMachineBlock i.linMem (L.mem i.entry) (L.dataAddrAt (L.frameOf i.allocated) i.sp)
-        (L.frameOf i.allocated).dataBytes) := by
-  let need : Nat := L.stackNeed i.placement i.allocated
-  let frame : Backend.Frame L.Reg := L.frameOf i.allocated
-  let dataAddr : Nat := L.dataAddrAt frame i.sp
-  have inBlock :
-    ∀ addr,
-      dataAddr ≤ addr → addr < dataAddr + frame.dataBytes → callStack L i.sp need addr = true :=
-    fun _ =>
-    dataBlock_in_callStack
-      ⟨frame, i.sp, need, stackBytes_le_stackNeed L i.placement i.allocated, room⟩
-  have outside :
-    ∀ addr,
-      callStack L i.sp need addr = false →
-        (Backend.withMachineBlock i.linMem (L.mem i.entry) dataAddr frame.dataBytes).bytes addr =
-          i.linMem.bytes addr := by
-    intro addr notFree
-    have notBlock : ¬(dataAddr ≤ addr ∧ addr < dataAddr + frame.dataBytes) := fun ⟨above, below⟩ =>
-      by simp [inBlock addr above below] at notFree
-    simp only [Backend.withMachineBlock, ite_eq_right notBlock]
-  have notStack : ∀ addr, i.linMem.readable addr 1 = true → callStack L i.sp need addr = false := by
+      Backend.MemView linMem (L.mem entry)
+        (fun a => hidden a || callStack L inStack.sp inStack.need a)) :
+    AgreeOutside (callStack L inStack.sp inStack.need) linMem
+        (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt inStack.frame inStack.sp)
+          inStack.frame.dataBytes) ∧
+      AgreeAccessible linMem
+        (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt inStack.frame inStack.sp)
+          inStack.frame.dataBytes) ∧
+      ∀ addr,
+        callStack L inStack.sp inStack.need addr = true →
+          ((Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt inStack.frame inStack.sp)
+                  inStack.frame.dataBytes).regions.any
+              fun region => region.contains addr) =
+            false := by
+  let dataAddr : Nat := L.dataAddrAt inStack.frame inStack.sp
+  have hOut :
+    AgreeOutside (callStack L inStack.sp inStack.need) linMem
+      (Backend.withMachineBlock linMem (L.mem entry) dataAddr inStack.frame.dataBytes) :=
+    ⟨rfl, fun addr notFree => by
+      have notBlock : ¬(dataAddr ≤ addr ∧ addr < dataAddr + inStack.frame.dataBytes) :=
+        fun ⟨a, b⟩ => by simp [dataBlock_in_callStack inStack a b] at notFree
+      simp only [Backend.withMachineBlock, ite_eq_right notBlock]⟩
+  have notStack :
+    ∀ addr, linMem.readable addr 1 = true → callStack L inStack.sp inStack.need addr = false := by
     intro addr readable
     have hiddenNot := (view.readable addr readable).2
     simp only [Bool.or_eq_false_iff] at hiddenNot
     exact hiddenNot.2
-  refine
-    ⟨outside, ⟨rfl, fun addr readable => outside addr (notStack addr readable)⟩, fun addr free =>
-      ?_⟩
+  refine ⟨hOut, hOut.mono notStack, fun addr free => ?_⟩
   cases covered :
-    (Backend.withMachineBlock i.linMem (L.mem i.entry) dataAddr frame.dataBytes).regions.any
+    (Backend.withMachineBlock linMem (L.mem entry) dataAddr inStack.frame.dataBytes).regions.any
       fun region => region.contains addr
   · rfl
-  · have readable : i.linMem.readable addr 1 = true := by
+  · have hRead : linMem.readable addr 1 = true := by
       rw [Memory.readable_one]
       exact covered
-    have hnot := notStack addr readable
+    have hnot := notStack addr hRead
     rw [hnot] at free
     cases free
 
@@ -673,10 +654,11 @@ public theorem core_realises_of_flat_guarded {L : LinkTarget} {hbits : L.width.b
   let frame : Backend.Frame L.Reg := L.frameOf ctx.allocated
   let dataAddr : Nat := L.dataAddrAt frame sp
   let flatMem : Memory := Backend.withMachineBlock linMem (L.mem entry) dataAddr frame.dataBytes
-  have memFacts :=
-    flatMemFacts_of_view ⟨ctx.allocated, ctx.placement, entry, sp, linMem, hidden⟩
-      entryOk.stackRoom.1 view
-  have sameView := memFacts.agree.callView ⟨L.width, ctx.f.sig, conv, vals, args.map BitVec.toNat⟩
+  obtain ⟨hOut, hAgree, hNoReg⟩ :=
+    flatMem_agree
+      ⟨frame, sp, need, stackBytes_le_stackNeed L ctx.placement ctx.allocated, entryOk.stackRoom.1⟩
+      view
+  have sameView := hAgree.callView ⟨L.width, ctx.f.sig, conv, vals, args.map BitVec.toNat⟩
   have lowerPrem := premises.compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
   have fullReturns :=
     premises.sub vals (L.world entry) result
@@ -695,13 +677,10 @@ public theorem core_realises_of_flat_guarded {L : LinkTarget} {hbits : L.width.b
       (by
         rw [sameView]
         exact represents)
-      memFacts.noRegion fullReturns
+      hNoReg fullReturns
   obtain ⟨out, runInfo, outRepresents⟩ := lowerOut
   obtain ⟨fuel, flatCost, runFacts⟩ := runInfo
-  have ran' :=
-    flatRun_cast_width hbits
-      ⟨ctx.env, ctx.calls, ctx.flatFn, fuel, dataAddr, flatCost, L.world entry, args, flatMem, out⟩
-      runFacts.1
+  have ran' := flatRun_cast_width hbits runFacts.1
   have guardOut : ctx.guard (L.world entry) (castOutcome hbits out).world := by
     rw [castOutcome, cast_outcome_world, outRepresents.world]
     exact premises.guardHolds vals (L.world entry) result coreReturns
@@ -723,8 +702,7 @@ public theorem core_realises_of_flat_guarded {L : LinkTarget} {hbits : L.width.b
   let call : RepresentsCall :=
     ⟨L.width, ctx.f.sig, conv, args.map BitVec.toNat,
       (callView L.width ctx.f.sig conv vals (args.map BitVec.toNat) linMem).spans, result, out⟩
-  have hrep :=
-    Represents.of_agree (mem := linMem) (mem' := flatMem) ⟨rfl, memFacts.outside⟩ call outRepresents
+  have hrep := Represents.of_agree hOut call outRepresents
   simpa only [castOutcome, cast_cast_symm hbits out] using hrep
 
 /-- Context for lifting a Flat machine simulation to `RealisesCoreAt`. This is data. -/

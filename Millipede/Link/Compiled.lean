@@ -309,15 +309,12 @@ theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Mod
     (compiled : compileFlatParts toolchain flatModule = .ok (allocated, object)) :
     toolchain.allocate (linearize flatModule) = .ok allocated ∧
       toolchain.emit allocated = .ok object := by
-  unfold compileFlatParts at compiled
-  simp only [bind, Except.bind, pure, Except.pure] at compiled
-  split at compiled
-  · cases compiled
-  rename_i alloc hAlloc
-  split at compiled
-  · cases compiled
-  rename_i obj hEmit
-  cases compiled
+  simp only [compileFlatParts, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
+  obtain ⟨_, hAlloc, hRest⟩ := compiled
+  obtain ⟨_, hEmit, hEq⟩ := hRest
+  injection hEq with h1 h2
+  subst h1
+  subst h2
   exact ⟨stage_ok hAlloc, stage_ok hEmit⟩
 
 /-- `checkModule` succeeds only when both the type checker and borrow checker accept the module
@@ -326,89 +323,48 @@ private theorem checkModule_ok {width : Width} {module checked : Module}
     (h : checkModule width module = .ok checked) :
     checked = module ∧
       Check.module width module = .ok () ∧ Borrow.module width module = .ok () := by
-  unfold checkModule at h
-  simp only [bind, Except.bind, pure, Except.pure] at h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  cases h
-  exact ⟨rfl, ‹_›, ‹_›⟩
-
-/-- `corePasses` succeeds only when its output equals the inlined module. -/
-private theorem corePasses_ok {imports : List Decl} {module rewritten : Module}
-    (passed : corePasses imports module = .ok rewritten) :
-    rewritten = Inline.module imports module := by
-  unfold corePasses at passed
-  cases passed
-  rfl
-
-/-- `lowerModule` succeeds only when `Lower.lower` succeeds. -/
-private theorem lowerModule_ok {width : Width} {rewritten : Module} {flatModule : Flat.Module}
-    (lowered : lowerModule width rewritten = .ok flatModule) :
-    Lower.lower width rewritten = .ok flatModule :=
-  lowered
+  simp only [checkModule, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at h
+  obtain ⟨_, hChk, hRest⟩ := h
+  obtain ⟨_, hBor, rfl⟩ := hRest
+  exact ⟨rfl, hChk, hBor⟩
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
 public theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl}
     {module : Module} {parts : UnitParts toolchain}
     (compiled : compileUnitParts toolchain imports module = .ok parts) :
     PartsFacts toolchain imports module parts := by
-  unfold compileUnitParts at compiled
-  simp only [bind, Except.bind, pure, Except.pure] at compiled
-  split at compiled
-  · cases compiled
-  rename_i instances instancesOk
-  split at compiled
-  · cases compiled
-  rename_i importsOk
-  split at compiled
-  · cases compiled
-  rename_i publishedOk
-  split at compiled
-  · cases compiled
-  rename_i publishedCallsOk
-  split at compiled
-  · cases compiled
-  rename_i checked checkedOk
-  split at compiled
-  · cases compiled
-  split at compiled
-  · cases compiled
-  rename_i rewritten passedOk
-  split at compiled
-  · cases compiled
-  rename_i recheck
-  split at compiled
-  · cases compiled
-  rename_i flatModule loweredOk
-  split at compiled
-  · cases compiled
-  rename_i alignedOk
-  split at compiled
-  · cases compiled
-  rename_i flatRes flatOk
-  cases compiled
+  simp only [compileUnitParts, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
+  obtain ⟨instances, hInst, compiled⟩ := compiled
+  obtain ⟨_, hImp, compiled⟩ := compiled
+  obtain ⟨_, hPub, compiled⟩ := compiled
+  obtain ⟨_, hPubCalls, compiled⟩ := compiled
+  obtain ⟨checked, hChk, compiled⟩ := compiled
+  obtain ⟨_, -, compiled⟩ := compiled
+  obtain ⟨rewritten, hPass, compiled⟩ := compiled
+  obtain ⟨_, hRecheck, compiled⟩ := compiled
+  obtain ⟨flatModule, hLow, compiled⟩ := compiled
+  obtain ⟨_, hAlign, compiled⟩ := compiled
+  obtain ⟨flatRes, hFlat, rfl⟩ := compiled
   rcases flatRes with ⟨allocated, object⟩
-  have instancesOk' := stage_ok instancesOk
-  have checkedAll := checkModule_ok (stage_ok checkedOk)
+  have instancesOk := stage_ok hInst
+  have checkedAll := checkModule_ok (stage_ok hChk)
   have rewrittenIs : rewritten = Inline.module imports (concreteModule imports module) := by
-    rw [corePasses_ok (stage_ok passedOk), checkedAll.1]
-  have recheck' := stage_ok recheck
-  unfold recheckModule at recheck'
-  split at recheck' <;> try cases recheck'
+    have hCore := stage_ok hPass
+    simp only [corePasses, Except.ok.injEq] at hCore
+    rw [← hCore, checkedAll.1]
+  have recheck := stage_ok hRecheck
+  unfold recheckModule at recheck
+  split at recheck <;> try cases recheck
   rename_i callsOk
-  have alloc := compileFlatParts_allocate flatOk
+  have alloc := compileFlatParts_allocate hFlat
   exact
-    { importsOk := ⟨instances, instancesOk', stage_ok importsOk⟩, published := stage_ok publishedOk,
-      publishedCalls := stage_ok publishedCallsOk, checked := checkedAll.2,
-      rewritten := rewrittenIs,
+    { importsOk := ⟨instances, instancesOk, stage_ok hImp⟩, published := stage_ok hPub,
+      publishedCalls := stage_ok hPubCalls, checked := checkedAll.2, rewritten := rewrittenIs,
       recheckedCalls := fun _ h => by
-        rw [instancesOk'] at h
+        rw [instancesOk] at h
         cases h
         exact callsOk,
-      rechecked := recheck',
-      lowered := ⟨flatModule, lowerModule_ok (stage_ok loweredOk), stage_ok alignedOk, alloc.1⟩,
+      rechecked := recheck, lowered := ⟨flatModule, stage_ok hLow, stage_ok hAlign, alloc.1⟩,
       emitted := alloc.2 }
 
 /-- Named witness unpacking `UnitFacts.parts`. This is data and proof-only evidence bundled
@@ -457,32 +413,20 @@ public structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module
 public theorem UnitFacts.partsWitness {toolchain : Toolchain} {imports : List Decl}
     {module : Module} {unit : CompiledUnit} (facts : UnitFacts toolchain imports module unit) :
     Nonempty (UnitPartsWitness toolchain imports module unit) := by
-  obtain ⟨parts, hParts⟩ := facts.parts
-  obtain ⟨instances, hInst⟩ := hParts.2.2.2.2
-  exact
-    ⟨{ parts := parts, partsOk := hParts.1, facts := hParts.2.1, object := hParts.2.2.1,
-       cImports := hParts.2.2.2.1, instances := instances, instancesOk := hInst.1,
-       declared := hInst.2 }⟩
+  obtain ⟨parts, partsOk, hRest⟩ := facts.parts
+  obtain ⟨pFacts, objEq, hRest⟩ := hRest
+  obtain ⟨cImpEq, instances, hInst⟩ := hRest
+  exact ⟨⟨parts, partsOk, pFacts, objEq, cImpEq, instances, hInst.1, hInst.2⟩⟩
 
 /-- What a compile of a module that gives a unit checked, as `UnitFacts` lists it. -/
 public theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
     {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
     UnitFacts toolchain imports module unit := by
-  unfold compileUnit at compiled
-  simp only [bind, Except.bind, pure, Except.pure] at compiled
-  split at compiled
-  · cases compiled
-  rename_i parts partsOk
-  split at compiled
-  · cases compiled
-  rename_i instances instancesOk
-  split at compiled
-  · cases compiled
-  rename_i exports exportsOk
-  split at compiled
-  · cases compiled
-  rename_i definesOk
-  cases compiled
+  simp only [compileUnit, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
+  obtain ⟨parts, partsOk, compiled⟩ := compiled
+  obtain ⟨instances, instancesOk, compiled⟩ := compiled
+  obtain ⟨exports, exportsOk, compiled⟩ := compiled
+  obtain ⟨_, definesOk, rfl⟩ := compiled
   exact
     ⟨⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances, instancesOk, exportsOk⟩,
       definesOk⟩
@@ -524,14 +468,9 @@ public theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolc
   unfold compiledFn at compiled
   split at compiled <;> try cases compiled
   split at compiled <;> try cases compiled
-  simp only [bind, Except.bind, pure, Except.pure] at compiled
-  split at compiled
-  · cases compiled
-  rename_i hCalls
-  split at compiled
-  · cases compiled
-  rename_i hLen
-  cases compiled
+  simp only [Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
+  obtain ⟨_, hCalls, hRest⟩ := compiled
+  obtain ⟨_, hLen, rfl⟩ := hRest
   exact ⟨rfl, ‹_›, ‹_›, rfl, stage_ok hCalls, stage_ok hLen⟩
 
 /-- The compiled form of a function is of that function, and its Core term is one of the module
@@ -582,3 +521,168 @@ public theorem checkDefines_mem {object : Obj.Object} {exports : List Decl}
   · cases defines
 
 end Millipede.Driver
+
+namespace Millipede.Link
+
+/-! ## Algebraic list-morphism across compiler stages -/
+
+/-- Specification of an order-preserving compiler stage mapping `src` to `dst` under key
+projections `keyA` and `keyB` and per-index relation `Rel`. This is data. -/
+public structure StageMap (α β γ : Type) where
+  /-- source key projection -/
+  keyA : α → γ
+  /-- target key projection -/
+  keyB : β → γ
+  /-- per-index relation between aligned elements -/
+  Rel : Nat → α → β → Prop
+  /-- source element list -/
+  src : List α
+  /-- target element list -/
+  dst : List β
+
+/-- Proof-only evidence that `m.src` and `m.dst` align position-by-position under `m.keyA`,
+`m.keyB`, and `m.Rel`. -/
+public structure MappedStage {α β γ : Type} (m : StageMap α β γ) : Prop where
+  /-- the stage preserves list length -/
+  length : m.dst.length = m.src.length
+  /-- at every valid position, keys agree and `m.Rel` holds -/
+  at_ : ∀ i a b, m.src[i]? = some a → m.dst[i]? = some b → m.keyB b = m.keyA a ∧ m.Rel i a b
+
+namespace MappedStage
+
+/-- Two elements of a list whose keys are distinct are equal when their keys match. -/
+public theorem eq_of_key {α γ : Type} {key : α → γ} :
+    ∀ {items : List α},
+      (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b
+  | [], _, _, _, member, _, _ => nomatch member
+  | _ :: _, distinct, a, b, aIn, bIn, same => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and,
+      List.mem_cons] at distinct aIn bIn
+    rcases aIn with rfl | aIn <;> rcases bIn with rfl | bIn <;>
+      first
+      | rfl
+      | exact absurd same.symm (distinct.1 _ bIn)
+      | exact absurd same (distinct.1 _ aIn)
+      | exact eq_of_key distinct.2 aIn bIn same
+
+/-- A `MappedStage` preserves the mapped key list. -/
+public theorem keys {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) :
+    m.dst.map m.keyB = m.src.map m.keyA :=
+  List.ext_getElem? fun i => by
+    simp only [List.getElem?_map]
+    cases hs : m.src[i]? with
+    | none =>
+      have hge : m.dst.length ≤ i := by
+        rw [stage.length]
+        exact List.getElem?_eq_none_iff.mp hs
+      simp [List.getElem?_eq_none hge]
+    | some
+      a =>
+      have hlt : i < m.dst.length := by
+        rw [stage.length]
+        exact (List.getElem?_eq_some_iff.mp hs).1
+      have hd : m.dst[i]? = some (m.dst[i]'hlt) := List.getElem?_eq_getElem hlt
+      rw [hd]
+      exact congrArg some (stage.at_ i a _ hs hd).1
+
+/-- A `MappedStage` preserves key uniqueness (`Nodup`). -/
+public theorem nodup {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m)
+    (distinct : (m.src.map m.keyA).Nodup) : (m.dst.map m.keyB).Nodup := by
+  rw [stage.keys]
+  exact distinct
+
+/-- Given a source element at index `i`, a `MappedStage` yields the corresponding target element at
+index `i`. -/
+public theorem atSrc {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {a : α}
+    (ha : m.src[i]? = some a) : ∃ b, m.dst[i]? = some b ∧ m.Rel i a b := by
+  have hlt : i < m.dst.length := by
+    rw [stage.length]
+    exact (List.getElem?_eq_some_iff.mp ha).1
+  have hb : m.dst[i]? = some (m.dst[i]'hlt) := List.getElem?_eq_getElem hlt
+  exact ⟨m.dst[i]'hlt, hb, (stage.at_ i a _ ha hb).2⟩
+
+/-- Given a target element at index `i`, a `MappedStage` yields the corresponding source element at
+index `i`. -/
+public theorem atDst {α β γ : Type} {m : StageMap α β γ} (stage : MappedStage m) {i : Nat} {b : β}
+    (hb : m.dst[i]? = some b) : ∃ a, m.src[i]? = some a ∧ m.Rel i a b := by
+  have hlt : i < m.src.length := by
+    rw [← stage.length]
+    exact (List.getElem?_eq_some_iff.mp hb).1
+  have ha : m.src[i]? = some (m.src[i]'hlt) := List.getElem?_eq_getElem hlt
+  exact ⟨m.src[i]'hlt, ha, (stage.at_ i _ b ha hb).2⟩
+
+/-- Every `mapIdx` pass forms a `MappedStage`. -/
+public theorem ofMapIdx {α β γ : Type} {keyA : α → γ} {keyB : β → γ} (f : Nat → α → β)
+    (src : List α) (hKey : ∀ i a, src[i]? = some a → keyB (f i a) = keyA a) :
+    MappedStage ⟨keyA, keyB, fun i a b => b = f i a, src, src.mapIdx f⟩ :=
+  ⟨List.length_mapIdx, fun i a b ha hb => by
+    simp only [List.getElem?_mapIdx, ha, Option.map_some, Option.some.injEq] at hb
+    subst hb
+    exact ⟨hKey i a ha, rfl⟩⟩
+
+/-- Every succeeding `Except`-valued `mapM` pass forms a `MappedStage`. -/
+public theorem ofMapM {α β γ ε : Type} {keyA : α → γ} {keyB : β → γ} {f : α → Except ε β} :
+    ∀ {src : List α} {dst : List β},
+      src.mapM f = .ok dst →
+        (∀ a b, f a = .ok b → keyB b = keyA a) →
+        MappedStage ⟨keyA, keyB, fun _ a b => f a = .ok b, src, dst⟩
+  | [], dst, ok, _ => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at ok
+    subst ok
+    exact ⟨rfl, fun _ _ _ ha => nomatch ha⟩
+  | a :: rest, dst, ok, hKey => by
+    simp only [List.mapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
+    obtain ⟨b, hb, hRest⟩ := ok
+    obtain ⟨tail, hTail, rfl⟩ := hRest
+    have ih := ofMapM hTail hKey
+    refine ⟨by simp [ih.length], fun i x y hx hy => ?_⟩
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx hy
+      subst hx
+      subst hy
+      exact ⟨hKey a b hb, hb⟩
+    | succ i => exact ih.at_ i x y hx hy
+
+/-- Two consecutive `MappedStage`s sharing their middle list and key projection compose into one
+`MappedStage` (`StageChain`). -/
+public theorem comp {α β δ γ : Type} {m1 : StageMap α β γ} {m2 : StageMap β δ γ}
+    (hMid : m2.src = m1.dst ∧ m2.keyA = m1.keyB) (s1 : MappedStage m1) (s2 : MappedStage m2) :
+    MappedStage ⟨m1.keyA, m2.keyB, fun i a c => ∃ b, m1.Rel i a b ∧ m2.Rel i b c, m1.src, m2.dst⟩ :=
+  ⟨s2.length.trans
+      (by
+        rw [hMid.1]
+        exact s1.length),
+    fun i a c ha hc => by
+    obtain ⟨b, hb, hr1⟩ := s1.atSrc ha
+    have hk1 := (s1.at_ i a b ha hb).1
+    have hb2 : m2.src[i]? = some b := by rwa [hMid.1]
+    have h2 := s2.at_ i b c hb2 hc
+    exact
+      ⟨h2.1.trans
+          (by
+            rw [hMid.2]
+            exact hk1),
+        ⟨b, hr1, h2.2⟩⟩⟩
+
+/-- Constructing a target list position-by-position yields a `MappedStage`. -/
+public theorem ofExists {α β γ : Type} {keyA : α → γ} {keyB : β → γ} {Rel : Nat → α → β → Prop} :
+    ∀ {src : List α},
+      (∀ i a, src[i]? = some a → ∃ b, keyB b = keyA a ∧ Rel i a b) →
+        ∃ dst : List β, MappedStage ⟨keyA, keyB, Rel, src, dst⟩
+  | [], _ => ⟨[], rfl, fun _ _ _ ha => nomatch ha⟩
+  | a :: rest, each => by
+    obtain ⟨b, hk, hr⟩ := each 0 a rfl
+    obtain ⟨tail, ih⟩ := ofExists (Rel := fun i => Rel (i + 1)) fun i x hx => each (i + 1) x hx
+    refine ⟨b :: tail, by simp [ih.length], fun i x y hx hy => ?_⟩
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx hy
+      subst hx
+      subst hy
+      exact ⟨hk, hr⟩
+    | succ i => exact ih.at_ i x y hx hy
+
+end MappedStage
+
+end Millipede.Link

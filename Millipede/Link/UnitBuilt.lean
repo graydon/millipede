@@ -98,17 +98,8 @@ public structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : 
 /-- Two elements of a list whose keys are distinct are the same when their keys are. -/
 public theorem eq_of_key {α β : Type} {key : α → β} :
     ∀ {items : List α},
-      (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b
-  | [], _, _, _, member, _, _ => nomatch member
-  | _ :: _, distinct, a, b, aIn, bIn, same => by
-    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and,
-      List.mem_cons] at distinct aIn bIn
-    rcases aIn with rfl | aIn <;> rcases bIn with rfl | bIn <;>
-      first
-      | rfl
-      | exact absurd same.symm (distinct.1 _ bIn)
-      | exact absurd same (distinct.1 _ aIn)
-      | exact eq_of_key distinct.2 aIn bIn same
+      (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b :=
+  MappedStage.eq_of_key
 
 /-- Evidence that `item` is uniquely picked out from `items` by `test` via a distinct key
 projection `key : α → β`. This is a mix: `key` is data, while `distinct`, `member`, and `holds` are
@@ -135,27 +126,6 @@ public theorem find?_key {α β : Type} {test : α → Bool} {items : List α} {
   | some other =>
     rw [eq_of_key matched.distinct (List.mem_of_find?_eq_some found) matched.member
         ((matched.holds other).1 (List.find?_some found))]
-
-/-- A list with, at each position of `items`, an element that `rel` relates to the element there,
-when `rel` relates some element to each. -/
-theorem exists_list {α β : Type} :
-    ∀ {items : List α} {rel : Nat → α → β → Prop},
-      (∀ index item, items[index]? = some item → ∃ result, rel index item result) →
-        ∃ results : List β,
-          results.length = items.length ∧
-            ∀ index item,
-              items[index]? = some item →
-                ∃ result, results[index]? = some result ∧ rel index item result
-  | [], _, _ => ⟨[], rfl, fun _ _ found => nomatch found⟩
-  | first :: _, rel, each => by
-    obtain ⟨head, headRel⟩ := each 0 first rfl
-    obtain ⟨tail, tailLen, tailRel⟩ :=
-      exists_list (rel := fun i => rel (i + 1)) fun i x h => each (i + 1) x (by simpa using h)
-    refine
-      ⟨head :: tail, by simp [tailLen], fun
-        | 0, _, rfl => ⟨head, rfl, headRel⟩
-        | i + 1, x, h => ?_⟩
-    simpa using tailRel i x (by simpa using h)
 
 /-! ## The checks of the module -/
 
@@ -377,12 +347,17 @@ public def inlinedAt (imports : List Decl) (fns : List Fn) (index : Nat) (f : Fn
 public def inlined (imports : List Decl) (fns : List Fn) : List Fn :=
   fns.mapIdx (inlinedAt imports fns)
 
+/-- The inliner's `MappedStage` over a module's functions. -/
+private theorem inlined_stage (imports : List Decl) (fns : List Fn) :
+    MappedStage
+      ⟨Core.Fn.name, Core.Fn.name, fun i f g => g = inlinedAt imports fns i f, fns,
+        inlined imports fns⟩ :=
+  MappedStage.ofMapIdx (inlinedAt imports fns) fns fun _ _ _ => rfl
+
 /-- The inliner keeps the names of a module's functions. -/
 public theorem inlined_names (imports : List Decl) (fns : List Fn) :
     (inlined imports fns).map (·.name) = fns.map (·.name) :=
-  List.ext_getElem? fun i => by
-    simp only [inlined, List.getElem?_map, List.getElem?_mapIdx]
-    cases fns[i]? <;> rfl
+  (inlined_stage imports fns).keys
 
 /-- What the compile of a concrete module gives as a whole: the compile up to its object, what it
 checked, the declarations of its functions in order, and its functions after the Core passes.
@@ -411,8 +386,8 @@ variable {parts : UnitParts L.toolchain}
 /-- The functions of a module after the Core passes have distinct names. -/
 public theorem distinct (setting : UnitSetting program step) (compiled : Compiled step parts) :
     (parts.rewritten.fns.map (·.name)).Nodup := by
-  rw [compiled.rewritten, inlined_names]
-  exact setting.distinct
+  rw [compiled.rewritten]
+  exact (inlined_stage step.imports step.module.fns).nodup setting.distinct
 
 /-- The function at one position of a module as its compile gives it: its definition, its
 compiled form, whose term after the Core passes is the inliner's output from it, the declaration
@@ -447,9 +422,7 @@ its index. -/
 private theorem inlined_mem {imports : List Decl} {fns : List Fn} {g : Fn}
     (mem : g ∈ inlined imports fns) : ∃ i f, fns[i]? = some f ∧ g = inlinedAt imports fns i f := by
   obtain ⟨i, h⟩ := List.getElem?_of_mem mem
-  simp only [inlined, List.getElem?_mapIdx, Option.map_eq_some_iff] at h
-  obtain ⟨f, hf, rfl⟩ := h
-  exact ⟨i, f, hf, rfl⟩
+  exact ⟨i, (inlined_stage imports fns).atDst h⟩
 
 /-- The compile gives the function at each position of a concrete module as `At` says. -/
 public theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts)
@@ -634,51 +607,39 @@ private structure FnCodeStage (program : ProgramCode L) (step : CompileStep)
   /-- the data block fits the frame -/
   dataFits : flatFn.dataBytes ≤ (L.frameOf fnAt.fn.allocated).dataBytes
 
-/-- Named witness unpacking `UnitPlaced.code` for one allocated function. This is data and
-proof-only evidence bundled together. -/
-private structure PlacedCodeOut (program : ProgramCode L) (allocated : Lin.Fn (Lin.Loc L.Reg)) where
-  /-- the symbol's placed address -/
-  addr : Nat
-  /-- the selected machine instructions -/
-  instrs : List L.Instr
-  /-- the assembled code -/
-  asm : Backend.AsmOut
-  /-- the patched code bytes -/
-  bytes : List UInt8
-  /-- `program.symbolAddr` resolves `allocated.name` to `addr` -/
-  addrOk : program.symbolAddr allocated.name = some addr
-  /-- no C entry sits at `addr` -/
-  noCEntry : L.cCall program.env addr = none
-  /-- `select` produces `instrs` -/
-  selected : L.kit.select allocated = .ok instrs
-  /-- `assemble` produces `asm` -/
-  assembled : L.assemble instrs = .ok asm
-  /-- `addr` is code-aligned -/
-  aligned : addr % L.codeAlign = 0
-  /-- `patch` produces `bytes` -/
-  patched : L.patch (program.placementAt addr) asm = some bytes
-  /-- the code piece sits in `program.code` -/
-  piece : ⟨addr, bytes⟩ ∈ program.code
-
-/-- `UnitPlaced.code` unpacks into a named `PlacedCodeOut` record. -/
-private theorem unpack_placedCode {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    (h :
-      ∃ addr,
-        program.symbolAddr allocated.name = some addr ∧
-          L.cCall program.env addr = none ∧
-          ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
-            L.kit.select allocated = .ok instrs ∧
-              L.assemble instrs = .ok asm ∧
-              addr % L.codeAlign = 0 ∧
-              L.patch (program.placementAt addr) asm = some bytes ∧ ⟨addr, bytes⟩ ∈ program.code) :
-    Nonempty (PlacedCodeOut program allocated) := by
-  obtain ⟨addr, hAddr⟩ := h
-  obtain ⟨instrs, asm, hAsm⟩ := hAddr.2.2
-  obtain ⟨bytes, hBytes⟩ := hAsm
-  exact
-    ⟨{ addr := addr, instrs := instrs, asm := asm, bytes := bytes, addrOk := hAddr.1,
-       noCEntry := hAddr.2.1, selected := hBytes.1, assembled := hBytes.2.1,
-       aligned := hBytes.2.2.1, patched := hBytes.2.2.2.1, piece := hBytes.2.2.2.2 }⟩
+/-- The pipeline from rewritten Core functions through lowering, linearization, and allocation
+forms one composed `MappedStage`. -/
+private theorem allocated_stage {parts : UnitParts L.toolchain} {flatModule : Flat.Module}
+    (lowered : Lower.lower L.width parts.rewritten = .ok flatModule)
+    (allocatedOk : L.toolchain.allocate (linearize flatModule) = .ok parts.allocated) :
+    MappedStage
+      ⟨Core.Fn.name, fun fn : Lin.Fn (Lin.Loc L.Reg) => fn.name, fun _ g alloc =>
+        ∃ flatFn : Flat.Fn,
+          Lower.lowerFn L.width g = .ok flatFn ∧
+            (flatFn ∈ flatModule.fns ∧
+              (serviceLowerFn L.os (Linearize.fn flatFn) >>= Backend.runFn L.kit.conv L.wordBits) =
+                .ok alloc),
+        parts.rewritten.fns, parts.allocated.fns⟩ := by
+  have sLow :=
+    MappedStage.ofMapM (keyA := Core.Fn.name) (keyB := Flat.Fn.name) (lower_fns lowered)
+      fun _ _ h => lowerFn_name h
+  obtain ⟨hRunLen, hRunAt⟩ := serviceLower_allocate_ok allocatedOk
+  have sAlloc :
+    MappedStage
+      ⟨Flat.Fn.name, fun fn : Lin.Fn (Lin.Loc L.Reg) => fn.name, fun _ flatFn alloc =>
+        flatFn ∈ flatModule.fns ∧
+          (serviceLowerFn L.os (Linearize.fn flatFn) >>= Backend.runFn L.kit.conv L.wordBits) =
+            .ok alloc,
+        flatModule.fns, parts.allocated.fns⟩ := by
+    refine ⟨by simpa [linearize] using hRunLen, fun i flatFn alloc hFlat hAlloc => ?_⟩
+    obtain ⟨alloc', hAlloc', hBack⟩ := hRunAt i (Linearize.fn flatFn) (by simp [linearize, hFlat])
+    obtain rfl : alloc = alloc' := Option.some.inj (hAlloc.symm.trans hAlloc')
+    obtain ⟨servFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp hBack
+    exact
+      ⟨(runFn_keeps ⟨L.kit.conv, servFn, alloc, L.wordBits⟩ hRun).1.trans
+          (serviceLowerFn_name hServ),
+        List.mem_of_getElem? hFlat, hBack⟩
+  exact sLow.comp ⟨rfl, rfl⟩ sAlloc
 
 /-- A concrete function of a compiled module has a lowered, backend-compiled, and placed
 `FnCodeStage`. -/
@@ -687,50 +648,38 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
     (coreMem : fnAt.fn.core ∈ parts.rewritten.fns) :
     Nonempty (FnCodeStage program step parts index fnAt) := by
   have facts := Driver.compiledFn_facts fnAt.compiled
+  obtain ⟨flatModule, lowered, hLow⟩ := compiled.stepFacts.facts.lowered
+  have stage := allocated_stage lowered hLow.2
+  have allocatedMem := List.mem_of_find?_eq_some facts.allocated
+  obtain ⟨pos, allocatedAt⟩ := List.getElem?_of_mem allocatedMem
+  obtain ⟨g, gAt, hRel⟩ := stage.atDst allocatedAt
+  obtain ⟨flatFn, gLowered, hFlat⟩ := hRel
+  have gKey : fnAt.fn.allocated.name = g.name := (stage.at_ pos g _ gAt allocatedAt).1
+  have allocatedName : fnAt.fn.allocated.name = fnAt.src.name := by
+    simpa using List.find?_some facts.allocated
   have coreName : fnAt.fn.core.name = fnAt.src.name := by
     rw [fnAt.core]
     rfl
-  obtain ⟨flatModule, lowered, hLow⟩ := compiled.stepFacts.facts.lowered
-  obtain ⟨hRunLen, hRunAt⟩ := serviceLower_allocate_ok hLow.2
-  have allocatedMem := List.mem_of_find?_eq_some facts.allocated
-  have allocatedName : fnAt.fn.allocated.name = fnAt.src.name := by
-    simpa using List.find?_some facts.allocated
-  obtain ⟨pos, allocatedAt⟩ := List.getElem?_of_mem allocatedMem
-  have lt : pos < flatModule.fns.length := by
-    have h := (List.getElem?_eq_some_iff.mp allocatedAt).1
-    simpa [hRunLen, linearize] using h
-  obtain ⟨allocated, allocatedAt', backendOk⟩ :=
-    hRunAt pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
-  obtain rfl : fnAt.fn.allocated = allocated :=
-    Option.some.inj (allocatedAt.symm.trans allocatedAt')
-  obtain ⟨servicedFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp backendOk
-  obtain ⟨g, gMem, gLowered⟩ := Linker.mapM_ok_result (lower_fns lowered) _ (List.getElem_mem lt)
-  let runInput : RunFnInput L.Reg := ⟨L.kit.conv, servicedFn, fnAt.fn.allocated, L.wordBits⟩
   obtain rfl : g = fnAt.fn.core :=
-    eq_of_key (compiled.distinct setting) gMem coreMem
-      (by
-        have hName := (runFn_keeps runInput hRun).1.trans (serviceLowerFn_name hServ)
-        rw [← lowerFn_name gLowered, coreName, ← allocatedName, hName]
-        rfl)
-  obtain ⟨pc⟩ :=
-    unpack_placedCode (setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem)
-  have placed : program.symbolAddr fnAt.src.name = some pc.addr := by
-    rw [← allocatedName]
-    exact pc.addrOk
+    eq_of_key (compiled.distinct setting) (List.mem_of_getElem? gAt) coreMem
+      (gKey.symm.trans (allocatedName.trans coreName.symm))
+  obtain ⟨servFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp hFlat.2
+  obtain ⟨addr, addrOk, hRest⟩ :=
+    setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem
+  obtain ⟨noCEntry, instrs, hRest⟩ := hRest
+  obtain ⟨asm, bytes, hRest⟩ := hRest
+  obtain ⟨selected, assembled, hRest⟩ := hRest
+  obtain ⟨aligned, patched, piece⟩ := hRest
   exact
-    ⟨{  flatFn := flatModule.fns[pos]
-        addr := pc.addr
-        placed := placed
-        noCEntry := pc.noCEntry
-        lowered := gLowered
-        compiled :=
-          ⟨backendOk, pc.instrs, pc.asm, pc.bytes, pc.selected, pc.assembled, pc.aligned,
-            pc.patched, pc.piece⟩
-        dataAligned := fun sp spAligned =>
-          dataAddrAt_aligned _ spAligned (checkDataAlign_mem hLow.1 _ (List.getElem_mem lt))
-        dataFits :=
-          Nat.le_of_eq
-            (((runFn_keeps runInput hRun).2.trans (serviceLowerFn_dataBytes hServ)).symm) }⟩
+    ⟨{ flatFn := flatFn, addr := addr, placed := by rwa [← allocatedName], noCEntry := noCEntry,
+       lowered := gLowered,
+       compiled := ⟨hFlat.2, instrs, asm, bytes, selected, assembled, aligned, patched, piece⟩,
+       dataAligned := fun sp spAligned =>
+         dataAddrAt_aligned _ spAligned (checkDataAlign_mem hLow.1 _ hFlat.1),
+       dataFits :=
+         Nat.le_of_eq
+           (((runFn_keeps ⟨L.kit.conv, servFn, fnAt.fn.allocated, L.wordBits⟩ hRun).2.trans
+               (serviceLowerFn_dataBytes hServ)).symm) }⟩
 
 /-- Every call site in `fnAt.fn.core.body` agrees with the program's signature table. -/
 private theorem fnBuild_callSigs (setting : UnitSetting program step)
@@ -754,21 +703,6 @@ private theorem fnBuild_callSigs (setting : UnitSetting program step)
     rw [hname, imported.sigEq] at hsig
     exact hsig
 
-/-- Context for checking that one compiled function's stack need fits its declared stack. This is
-data and proof-only evidence bundled together. -/
-private structure FnStackCtx (program : ProgramCode L) (step : CompileStep)
-    (parts : UnitParts L.toolchain) (index : Nat) (fnAt : Compiled.At step parts index) where
-  /-- the unit setting -/
-  setting : UnitSetting program step
-  /-- the compiled module facts -/
-  compiled : Compiled step parts
-  /-- `fnAt.fn.core` belongs to `parts.rewritten.fns` -/
-  coreMem : fnAt.fn.core ∈ parts.rewritten.fns
-  /-- the function's placed address -/
-  addr : Nat
-  /-- the program assigns the function its declared stack -/
-  stackEq : program.symbolStack fnAt.src.name = fnAt.decl.stack
-
 /-- Pointwise inequality lifts across `List.foldr max 0`. -/
 private theorem foldr_max_le {α : Type} {f g : α → Nat} :
     ∀ {xs : List α}, (∀ x ∈ xs, f x ≤ g x) → (xs.map f).foldr max 0 ≤ (xs.map g).foldr max 0
@@ -780,32 +714,33 @@ private theorem foldr_max_le {α : Type} {f g : α → Nat} :
           (Nat.le_max_right _ _)⟩
 
 /-- The stack needed by `fnAt.fn.allocated` fits inside the symbol's declared stack. -/
-private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index : Nat}
-    {fnAt : Compiled.At step parts index} (ctx : FnStackCtx program step parts index fnAt) :
-    L.stackNeed (program.placementAt ctx.addr) fnAt.fn.allocated ≤
+private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index addr : Nat}
+    (setting : UnitSetting program step) (compiled : Compiled step parts)
+    (fnAt : Compiled.At step parts index)
+    (hReady :
+      fnAt.fn.core ∈ parts.rewritten.fns ∧ program.symbolStack fnAt.src.name = fnAt.decl.stack) :
+    L.stackNeed (program.placementAt addr) fnAt.fn.allocated ≤
       program.symbolStack fnAt.src.name := by
   have facts := Driver.compiledFn_facts fnAt.compiled
   refine
-    Nat.le_trans
-      (Nat.le_of_eq (stackNeed_callSyms L (program.placementAt ctx.addr) fnAt.fn.allocated))
+    Nat.le_trans (Nat.le_of_eq (stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated))
       (Nat.le_trans (Nat.add_le_add_left (foldr_max_le fun sym member => ?_) _)
         (Nat.le_trans (Nat.le_of_eq (declare_stack fnAt.declared).symm)
-          (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq ctx.stackEq.symm))))
+          (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq hReady.2.symm))))
   cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
-  | some d => simpa [found] using Nat.le_of_eq (ctx.setting.known_decl found).2.1
+  | some d => simpa [found] using Nat.le_of_eq (setting.known_decl found).2.1
   | none =>
     simp only [Option.map_none, Option.getD_none]
     rcases checkCodeCalls_os facts.calls sym member with called | extern | hSvc
     · obtain ⟨d, dfound⟩ :=
-        ctx.setting.known_of
-          ((ctx.compiled.core_callees ctx.setting fnAt sym called).imp_right fun ⟨d, m, n, _⟩ =>
-            ⟨d, m, n⟩)
+        setting.known_of
+          ((compiled.core_callees setting fnAt sym called).imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
       rw [dfound] at found
       cases found
     · have imp :=
-        Driver.cImports_externs ctx.compiled.stepFacts.cImports ⟨fnAt.fn.core, ctx.coreMem, extern⟩
-      exact Nat.le_of_eq (ctx.setting.cStack sym imp)
-    · exact ctx.setting.placed.services.stackLe sym hSvc
+        Driver.cImports_externs compiled.stepFacts.cImports ⟨fnAt.fn.core, hReady.1, extern⟩
+      exact Nat.le_of_eq (setting.cStack sym imp)
+    · exact setting.placed.services.stackLe sym hSvc
 
 /-- Every call in `sourceCalls` of a function in the module targets an earlier function or a
 non-generic known declaration. -/
@@ -942,7 +877,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
         dataAligned := stage.dataAligned
         dataFits := stage.dataFits
         callSigs := fnBuild_callSigs setting compiled fnAt
-        stack := fnBuild_stack ⟨setting, compiled, coreMem, stage.addr, declFacts.2.1⟩
+        stack := fnBuild_stack setting compiled fnAt ⟨coreMem, declFacts.2.1⟩
         declared := hDeclared
         codeLength := hCodeLen
         cost := fun n h =>
@@ -963,35 +898,21 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
 distinct names and that compiles to a unit, in a setting that places it, gives the C functions it
 calls the stack the compile charges them, and gives its symbols and the bodies its imports publish
 their meanings, has a `UnitBuild` of that compile. The build of each function is `fnBuild_at`, and
-`exists_list` gathers them in order. -/
+`MappedStage.ofExists` gathers them in order. -/
 public theorem unitBuilt (setting : UnitSetting program step) :
     ∃ unit : UnitBuild program, unit.step = step := by
   obtain ⟨parts, compiled⟩ := setting.compiledParts
-  obtain ⟨fns, length, each⟩ :=
-    exists_list (items := step.module.fns) (rel := fun index _ (fn : FnBuild program) =>
-      fn.At step parts index) fun _ _ h =>
-      have ⟨fnAt, _⟩ := compiled.at_ setting h
-      have ⟨fn, _, built⟩ := fnBuild_at setting compiled fnAt
-      ⟨fn, built⟩
-  have atOf : ∀ i (fn : FnBuild program), fns[i]? = some fn → fn.At step parts i := by
-    intro i fn h
-    have lt : i < step.module.fns.length := by
-      rw [← length]
-      exact (List.getElem?_eq_some_iff.mp h).1
-    obtain ⟨fn', h', b⟩ := each i _ (List.getElem?_eq_getElem lt)
-    have eq : fn = fn' := Option.some.inj (h.symm.trans h')
-    rw [eq]
-    exact b
-  have srcs : fns.map (·.src) = step.module.fns :=
-    List.ext_getElem? fun i => by
-      rw [List.getElem?_map]
-      cases h : fns[i]? with
-      | none =>
-        have ge : step.module.fns.length ≤ i := by
-          rw [← length]
-          exact List.getElem?_eq_none_iff.mp h
-        simp [List.getElem?_eq_none ge]
-      | some fn => exact (atOf i fn h).src.symm
+  obtain ⟨fns, stage⟩ :=
+    MappedStage.ofExists (keyA := id) (keyB := FnBuild.src) (Rel :=
+      fun index _ (fn : FnBuild program) => fn.At step parts index) (src := step.module.fns)
+      fun _ _ h =>
+      have ⟨fnAt, hAt⟩ := compiled.at_ setting h
+      have ⟨fn, hSrc, built⟩ := fnBuild_at setting compiled fnAt
+      ⟨fn, hSrc.trans hAt, built⟩
+  have srcs : fns.map (·.src) = step.module.fns := by simpa using stage.keys
+  have atOf : ∀ i (fn : FnBuild program), fns[i]? = some fn → fn.At step parts i := fun i fn h =>
+    let ⟨_, _, built⟩ := stage.atDst h
+    built
   refine
     ⟨{ step, parts, partsOk := compiled.stepFacts.partsOk, fns,
        srcs := by rw [srcs, List.filter_eq_self.mpr setting.fnsConcrete],

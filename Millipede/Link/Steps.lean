@@ -196,126 +196,29 @@ private theorem steps_append_one {toolchain : Toolchain} {units : List CompiledU
     rw [atEnd, List.take_append_length, ← prev.units]
     exact after
 
-/-- Context for checking that a newly appended step's concrete functions call only earlier
-functions or earlier steps' symbols. This is data and proof-only evidence bundled together. -/
-private structure StepEarlierCtx (toolchain : Toolchain) where
-  /-- previously compiled units -/
-  units : List CompiledUnit
-  /-- previous compile steps -/
-  steps : List CompileStep
-  /-- the newly appended step -/
-  step : CompileStep
-  /-- compiled parts of `step` -/
-  parts : Driver.UnitParts toolchain
-  /-- compilation facts for `step` -/
-  facts : StepFacts toolchain step parts
-  /-- `step` compiles after `units` -/
-  after : step.After toolchain units
-  /-- declared symbols of `units` match `stepNames steps` -/
-  earlierNames : declaredSymbols units = stepNames steps
-
-/-- A concrete function of an appended step calls only earlier functions in the same module or
-earlier steps' symbols. -/
-private theorem step_calls_earlier {toolchain : Toolchain} (ctx : StepEarlierCtx toolchain) :
-    ∀ fn ∈ ctx.step.module.fns,
+/-- Every callee of a concrete function in a compile step compiled after `units'` is either an
+earlier function in the same module or declared in `units'`. -/
+private theorem step_calls_earlier {toolchain : Toolchain} {units' : List CompiledUnit}
+    {step : CompileStep} {names : List String} (after : step.After toolchain units')
+    (earlierNames : declaredSymbols units' = names) :
+    ∀ fn ∈ step.module.fns,
       fn.params.isEmpty = true →
         ∀ index,
-          ctx.step.module.fns[index]? = some fn →
+          step.module.fns[index]? = some fn →
             ∀ sym ∈ fn.body.callees,
-              sym ∈ (ctx.step.module.fns.take index).map (·.name) ∨ sym ∈ stepNames ctx.steps := by
+              sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ names := by
+  obtain ⟨_, facts⟩ := after.compiles.facts
   intro fn fnMember plain index found sym called
-  rcases ctx.facts.callees (ctx.facts.concrete ⟨fn, fnMember, plain⟩) index fn found sym called with
+  rcases facts.callees (facts.concrete ⟨fn, fnMember, plain⟩) index fn found sym called with
     before | ⟨decl, member, named, -⟩
   · exact Or.inl before
   · refine Or.inr ?_
-    rw [← ctx.earlierNames, declaredSymbols, ← named]
-    exact List.mem_map_of_mem (ctx.after.imports decl member)
+    rw [← earlierNames, declaredSymbols, ← named]
+    exact List.mem_map_of_mem (after.imports decl member)
 
-/-- Context for extending `StepsMean` by one module with distinct symbols. This is data and
-proof-only evidence bundled together. -/
-private structure StepAppendCtx (toolchain : Toolchain) where
-  /-- source meaning function before appending `step` -/
-  meaning : Oracle → Core.Env
-  /-- previously compiled units -/
-  units : List CompiledUnit
-  /-- previous compile steps -/
-  steps : List CompileStep
-  /-- the newly appended step -/
-  step : CompileStep
-  /-- `steps` compiles `units` -/
-  prev : Steps toolchain units steps
-  /-- `step` compiles after `units` -/
-  after : step.After toolchain units
-  /-- `StepsMean` holds for `steps` when `units` has distinct symbols -/
-  mean : (declaredSymbols units).Nodup → StepsMean toolchain.width meaning steps
-  /-- the extended unit list has distinct declared symbols -/
-  distinct : (declaredSymbols (units ++ [step.unit])).Nodup
-
-/-- Appending one module with distinct symbols extends `StepsMean`. -/
-private theorem stepsMean_append_one {toolchain : Toolchain} (ctx : StepAppendCtx toolchain) :
-    StepsMean toolchain.width
-      (fun oracle => moduleEnv toolchain.width oracle (ctx.meaning oracle) ctx.step.module)
-      (ctx.steps ++ [ctx.step]) := by
-  have compiledAll : ∀ s ∈ ctx.steps, ∃ units, s.After toolchain units := fun s member =>
-    let ⟨index, found⟩ := List.getElem?_of_mem member
-    ⟨_, ctx.prev.compile index s found⟩
-  obtain ⟨parts, facts⟩ := ctx.after.compiles.facts
-  have earlierNames : declaredSymbols ctx.units = stepNames ctx.steps := by
-    rw [ctx.prev.units]
-    exact declaredSymbols_steps compiledAll
-  have split :
-    declaredSymbols (ctx.units ++ [ctx.step.unit]) =
-      stepNames ctx.steps ++ ctx.step.module.fns.map (·.name) := by
-    simp only [declaredSymbols, CompiledUnit.exports, List.map_append, List.flatMap_append,
-      List.flatMap_cons, List.flatMap_nil, List.append_nil, ← facts.names, ← earlierNames]
-  have distinct := ctx.distinct
-  rw [split, List.nodup_append] at distinct
-  obtain ⟨distinctEarlier, distinctModule, disjoint⟩ := distinct
-  have known :=
-    ctx.mean
-      (by
-        rw [earlierNames]
-        exact distinctEarlier)
-  have fresh : ∀ sym ∈ stepNames ctx.steps, sym ∉ ctx.step.module.fns.map (·.name) :=
-    fun sym earlier mine => disjoint sym earlier sym mine rfl
-  have callsEarlier :=
-    step_calls_earlier ⟨ctx.units, ctx.steps, ctx.step, parts, facts, ctx.after, earlierNames⟩
-  refine
-    ⟨fun oracle s member fn fnMember plain => ?_, fun s member fn fnMember plain sym called => ?_⟩
-  · simp only [List.mem_append, List.mem_singleton] at member
-    rcases member with earlier | rfl
-    · have notMine : fn.name ∉ ctx.step.module.fns.map (·.name) :=
-        fresh _ (List.mem_flatMap.mpr ⟨s, earlier, List.mem_map_of_mem fnMember⟩)
-      show extendEnv _ _ _ ctx.step.module.fns fn.name = _
-      rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember plain]
-      refine (Core.Fn.meaning_congr fun sym called => ?_).symm
-      exact
-        (extendEnv_not_mem (fresh sym (known.callees s earlier fn fnMember plain sym called))).symm
-    · have inOrder : CallsInOrder ctx.step.module.fns := by
-        intro index g found sym called
-        rcases
-          callsEarlier g (List.mem_of_getElem? found)
-            (facts.concrete ⟨fn, fnMember, plain⟩ g (List.mem_of_getElem? found)) index found sym
-            called with
-          before | earlier
-        · exact Or.inl before
-        · exact Or.inr (fresh sym earlier)
-      exact
-        extendEnv_self (width := toolchain.width) (oracle := oracle) (before := ctx.meaning oracle)
-          distinctModule inOrder fn fnMember
-  · simp only [stepNames, List.flatMap_append, List.mem_append]
-    simp only [List.mem_append, List.mem_singleton] at member
-    rcases member with earlier | rfl
-    · exact Or.inl (known.callees s earlier fn fnMember plain sym called)
-    · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
-      rcases callsEarlier fn fnMember plain index found sym called with before | earlier
-      · rw [List.map_take] at before
-        exact
-          Or.inr (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _, List.mem_of_mem_take before⟩)
-      · exact Or.inl earlier
-
-/-- **The compiles of a program**, in link order. A program compiled one module at a time has a
-list of compiles, and when its units declare distinct symbols, each function's symbol means the
+/-- **Each separate compilation produces a list of compiles with the program's meanings**: every
+`Separate` derivation gives the list of compiles in link order, each compiled against the units
+before it, and when the units declare distinct symbols, each function's symbol means the
 function in the program's meanings. The proof follows `Separate`: a new module's functions call
 functions before them or imports, which are earlier modules' functions, and no name of the new
 module is an earlier one's, so the earlier functions' meanings stay and `extendEnv_self` gives
@@ -330,11 +233,59 @@ public theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core
     exact
       ⟨[], ⟨fun _ _ found => (by cases found), rfl⟩, fun _ =>
         ⟨fun _ _ member => (by cases member), fun _ member => (by cases member)⟩⟩
-  | add step separate after ih =>
+  | @add meaning' units' step separate after
+    ih =>
     obtain ⟨steps, prev, mean⟩ := ih
-    exact
-      ⟨steps ++ [step], steps_append_one prev after, fun distinct =>
-        stepsMean_append_one ⟨_, _, _, step, prev, after, mean, distinct⟩⟩
+    refine ⟨steps ++ [step], steps_append_one prev after, fun distinct => ?_⟩
+    have compiledAll : ∀ s ∈ steps, ∃ u, s.After toolchain u := fun s member =>
+      let ⟨index, found⟩ := List.getElem?_of_mem member
+      ⟨_, prev.compile index s found⟩
+    obtain ⟨_, facts⟩ := after.compiles.facts
+    have earlierNames : declaredSymbols units' = stepNames steps := by
+      rw [prev.units]
+      exact declaredSymbols_steps compiledAll
+    have split :
+      declaredSymbols (units' ++ [step.unit]) =
+        stepNames steps ++ step.module.fns.map (·.name) := by
+      simp only [declaredSymbols, CompiledUnit.exports, List.map_append, List.flatMap_append,
+        List.flatMap_cons, List.flatMap_nil, List.append_nil, ← facts.names, ← earlierNames]
+    rw [split, List.nodup_append] at distinct
+    obtain ⟨distinctEarlier, distinctModule, disjoint⟩ := distinct
+    have known := mean (by rwa [earlierNames])
+    have fresh : ∀ sym ∈ stepNames steps, sym ∉ step.module.fns.map (·.name) :=
+      fun sym earlier mine => disjoint sym earlier sym mine rfl
+    have callsEarlier := step_calls_earlier after earlierNames
+    refine
+      ⟨fun oracle s member fn fnMember plain => ?_, fun s member fn fnMember plain sym called => ?_⟩
+    · simp only [List.mem_append, List.mem_singleton] at member
+      rcases member with earlier | rfl
+      · have notMine : fn.name ∉ step.module.fns.map (·.name) :=
+          fresh _ (List.mem_flatMap.mpr ⟨s, earlier, List.mem_map_of_mem fnMember⟩)
+        show extendEnv _ _ _ step.module.fns fn.name = _
+        rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember plain]
+        exact
+          (Core.Fn.meaning_congr fun sym called =>
+              (extendEnv_not_mem
+                  (fresh sym (known.callees s earlier fn fnMember plain sym called))).symm).symm
+      · refine
+          extendEnv_self (width := toolchain.width) (oracle := oracle) (before := _) distinctModule
+            (fun index g found sym called => ?_) fn fnMember
+        exact
+          (callsEarlier g (List.mem_of_getElem? found)
+                (facts.concrete ⟨fn, fnMember, plain⟩ g (List.mem_of_getElem? found)) index found
+                sym called).imp_right
+            (fresh sym)
+    · simp only [stepNames, List.flatMap_append, List.mem_append]
+      simp only [List.mem_append, List.mem_singleton] at member
+      rcases member with earlier | rfl
+      · exact Or.inl (known.callees s earlier fn fnMember plain sym called)
+      · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
+        rcases callsEarlier fn fnMember plain index found sym called with before | earlier
+        · rw [List.map_take] at before
+          exact
+            Or.inr
+              (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _, List.mem_of_mem_take before⟩)
+        · exact Or.inl earlier
 
 /-! ## What the link checks -/
 
