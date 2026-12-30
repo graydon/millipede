@@ -96,6 +96,72 @@ public theorem jailedFsEvent_of_beneath (e : Event)
     JailedFsEvent e := by
   rcases h with h | h | h | h | h | h <;> simp [JailedFsEvent, h]
 
+/-- Predicate recognizing `mp_open` exclusively on the PTY master (`/dev/ptmx`) or slave
+(`/dev/pts/<N>`) device paths during interactive shell/exec spawn. -/
+@[expose]
+public def OpensPtyDevice (e : Event) : Prop :=
+  e.call.name = .cfn "mp_open" ∧
+    (e.call.bytesIn = Sys.devPtmxPath ∨ e.call.bytesIn.take 9 = Sys.devPtsPrefix)
+
+/-- Trace predicate permitting jailed `*_beneath` filesystem operations, handle-fd syscalls,
+non-FS syscalls, and PTY device opens (`/dev/ptmx`, `/dev/pts/<N>`), while strictly forbidding
+`mp_lstat_path`, `mp_mkdirat`, `mp_unlinkat`, `mp_renameat`, and every non-PTY `mp_open`. -/
+@[expose]
+public def JailedFsOrPtyEvent (e : Event) : Prop :=
+  JailedFsEvent e ∨ OpensPtyDevice e
+
+/-- Every `JailedFsEvent` is also `JailedFsOrPtyEvent`. -/
+@[grind ->]
+public theorem jailedFsOrPtyEvent_of_jailedFsEvent (e : Event) (h : JailedFsEvent e) :
+    JailedFsOrPtyEvent e :=
+  Or.inl h
+
+/-- Every `Trace.Always JailedFsEvent` trace is also `Trace.Always JailedFsOrPtyEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsOrPtyEvent_of_jailedFsEvent (w : List Event)
+    (h : Trace.Always JailedFsEvent w) :
+    Trace.Always JailedFsOrPtyEvent w :=
+  Trace.Always.mono h jailedFsOrPtyEvent_of_jailedFsEvent
+
+/-- Every `Trace.Always PreAuthFsSafe` trace is also `Trace.Always JailedFsOrPtyEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsOrPtyEvent_of_preAuthFsSafe (w : List Event)
+    (h : Trace.Always PreAuthFsSafe w) :
+    Trace.Always JailedFsOrPtyEvent w :=
+  trace_always_jailedFsOrPtyEvent_of_jailedFsEvent w
+    (trace_always_jailedFsEvent_of_preAuthFsSafe w h)
+
+/-- Every `Sys.PtySpawnEvent` satisfies `JailedFsOrPtyEvent`. -/
+@[grind ->]
+public theorem jailedFsOrPtyEvent_of_ptySpawnEvent (e : Event) (h : Sys.PtySpawnEvent e) :
+    JailedFsOrPtyEvent e := by
+  rcases h with hopen | h | h | h | h | h | h | h | h
+  · exact Or.inr hopen
+  all_goals exact Or.inl (by simp [JailedFsEvent, h])
+
+/-- Every `Trace.Always Sys.PtySpawnEvent` trace satisfies `Trace.Always JailedFsOrPtyEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsOrPtyEvent_of_ptySpawnEvent (w : List Event)
+    (h : Trace.Always Sys.PtySpawnEvent w) :
+    Trace.Always JailedFsOrPtyEvent w :=
+  Trace.Always.mono h jailedFsOrPtyEvent_of_ptySpawnEvent
+
+/-- Non-FS process/TTY control externs (`mp_ioctl`, `mp_poll`, `mp_wait4`, `mp_nonblock`) satisfy
+`PreAuthFsSafe`. -/
+@[grind →]
+public theorem preAuthFsSafe_of_ctrl_cfn (e : Event)
+    (h : e.call.name = .cfn "mp_ioctl" ∨ e.call.name = .cfn "mp_poll" ∨
+      e.call.name = .cfn "mp_wait4" ∨ e.call.name = .cfn "mp_nonblock") :
+    PreAuthFsSafe e := by
+  rcases h with h | h | h | h <;> simp [PreAuthFsSafe, h]
+
+/-- Every `mp_ioctl` trace satisfies `Trace.Always PreAuthFsSafe`. -/
+@[grind →]
+public theorem trace_always_preAuthFsSafe_of_ioctl (w : List Event)
+    (h : Trace.Always (fun e => e.call.name = .cfn "mp_ioctl") w) :
+    Trace.Always PreAuthFsSafe w :=
+  Trace.Always.mono h fun e he => preAuthFsSafe_of_ctrl_cfn e (Or.inl he)
+
 /-- Immutable server configuration loaded at `serverInit` and frozen thereafter. This is data. -/
 public structure ServerConfig where
   /-- Whether to listen on TCP (`127.0.0.1:<listenPort>`) instead of stdio. -/
@@ -480,6 +546,16 @@ public theorem ServerRoot.BufWf.iff (r : ServerRoot) :
   · intro h
     constructor <;> grind
 
+/-- Active post-auth phase predicate (`≥ .authenticated`, neither `.rejected` nor `.closed`). -/
+@[expose, grind =]
+public def IsActivePostAuth (p : SessionPhase) : Prop :=
+  p.rank ≥ SessionPhase.authenticated.rank ∧ p ≠ .rejected ∧ p ≠ .closed
+
+/-- Active SFTP phase predicate (`≥ .sftpReady`, neither `.rejected` nor `.closed`). -/
+@[expose, grind =]
+public def IsActiveSftpPhase (p : SessionPhase) : Prop :=
+  p.rank ≥ SessionPhase.sftpReady.rank ∧ p ≠ .rejected ∧ p ≠ .closed
+
 /-- Protocol-level invariant on the abstract `SshServerModel` (independent of concrete buffer
 layouts), including `A2` session-bound Ed25519 user-authentication binding. This is proof-only
 evidence. -/
@@ -492,26 +568,32 @@ public structure SshServerModel.Inv (m : SshServerModel) : Prop where
   chanWf : Sftp.Channel.Wf m.chan
   /-- A PTY master descriptor can only be open in `.shellActive`. -/
   ptyOnlyInShell : m.ptyOpen = true → m.phase = .shellActive
-  /-- `.init` starts with `.init` transport and inactive AEAD cipher. -/
-  initState : m.phase = .init → m.transportState = .init ∧ m.cipherActive = false
-  /-- `.bannerExchanged` has `.bannerSent` transport and inactive AEAD cipher. -/
-  bannerState : m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false
-  /-- `.userAuth` has `.userAuth` transport and active AEAD cipher. -/
-  userAuthState : m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true
+  /-- `.init` starts with `.init` transport state. -/
+  initTransport : m.phase = .init → m.transportState = .init
+  /-- `.init` starts with inactive AEAD cipher. -/
+  initCipher : m.phase = .init → m.cipherActive = false
+  /-- `.bannerExchanged` has `.bannerSent` transport state. -/
+  bannerTransport : m.phase = .bannerExchanged → m.transportState = .bannerSent
+  /-- `.bannerExchanged` has inactive AEAD cipher. -/
+  bannerCipher : m.phase = .bannerExchanged → m.cipherActive = false
+  /-- `.userAuth` has `.userAuth` transport state. -/
+  userAuthTransport : m.phase = .userAuth → m.transportState = .userAuth
+  /-- `.userAuth` has active AEAD cipher. -/
+  userAuthCipher : m.phase = .userAuth → m.cipherActive = true
   /-- Pre-auth phases never mark user authentication as succeeded. -/
   preAuthNotSucceeded : m.phase.rank < SessionPhase.authenticated.rank → m.auth.phase ≠ .succeeded
-  /-- Post-auth active phases carry `.succeeded` auth, `.connected` transport, active AEAD, and a
-  verified session-bound Ed25519 user-authentication signature (`AuthBinding`). -/
-  postAuthBound :
-    m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-      m.auth.phase = .succeeded ∧ m.transportState = .connected ∧ m.cipherActive = true ∧
-      AuthBinding m.expectedUserPk m.sessionId
+  /-- Active post-auth phases have `.succeeded` user authentication. -/
+  postAuthSucceeded : IsActivePostAuth m.phase → m.auth.phase = .succeeded
+  /-- Active post-auth phases have `.connected` transport state. -/
+  postAuthTransport : IsActivePostAuth m.phase → m.transportState = .connected
+  /-- Active post-auth phases have active AEAD cipher. -/
+  postAuthCipher : IsActivePostAuth m.phase → m.cipherActive = true
+  /-- Active post-auth phases carry a verified session-bound Ed25519 signature (`AuthBinding`). -/
+  postAuthBinding : IsActivePostAuth m.phase → AuthBinding m.expectedUserPk m.sessionId
   /-- `.channelOpen` requires channel phase 1 (confirmed open). -/
   channelOpenPhase : m.phase = .channelOpen → m.chan.phase.toNat = 1
-  /-- `.sftpReady` and subsequent active SFTP phases require channel phase ≥ 2. -/
-  sftpReadyPhase :
-    m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-      m.chan.phase.toNat ≥ 2
+  /-- Active SFTP phases require channel phase ≥ 2. -/
+  sftpReadyPhase : IsActiveSftpPhase m.phase → m.chan.phase.toNat ≥ 2
 
 /-- Unfolding equivalence for `SshServerModel.Inv` used by `mp.autoProve`. -/
 @[grind =]
@@ -529,6 +611,97 @@ public theorem SshServerModel.Inv.iff (m : SshServerModel) :
       (m.phase = .channelOpen → m.chan.phase.toNat = 1) ∧
       (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
         m.chan.phase.toNat ≥ 2) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
+
+/-- Permitted single-step phase transitions for `serverStep`. -/
+@[expose, grind =]
+public def ServerPhaseStep (p p' : SessionPhase) : Prop :=
+  match p with
+  | .init => p' = .init ∨ p' = .bannerExchanged ∨ p' = .rejected
+  | .bannerExchanged => p' = .bannerExchanged ∨ p' = .userAuth ∨ p' = .rejected
+  | .kexInit => p' = .kexInit ∨ p' = .rejected
+  | .kexDone => p' = .kexDone ∨ p' = .rejected
+  | .newKeys => p' = .newKeys ∨ p' = .rejected
+  | .userAuth => p' = .userAuth ∨ p' = .authenticated ∨ p' = .rejected
+  | .authenticated => p' = .authenticated ∨ p' = .channelOpen ∨ p' = .rejected
+  | .channelOpen => p' = .channelOpen ∨ p' = .sftpReady ∨ p' = .shellActive ∨ p' = .rejected
+  | .shellActive => p' = .shellActive ∨ p' = .closed ∨ p' = .rejected
+  | .sftpReady => p' = .sftpReady ∨ p' = .sftpOpen ∨ p' = .rejected
+  | .sftpOpen => p' = .sftpOpen ∨ p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .sftpHandleOpen => p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .closed => p' = .closed
+  | .rejected => p' = .rejected
+
+/-- Permitted single-step phase transitions for `serverStepSftp`. -/
+@[expose, grind =]
+public def ServerSftpPhaseStep (p p' : SessionPhase) : Prop :=
+  match p with
+  | .channelOpen => p' = .channelOpen ∨ p' = .sftpReady ∨ p' = .shellActive ∨ p' = .rejected
+  | .shellActive => p' = .shellActive ∨ p' = .closed ∨ p' = .rejected
+  | .sftpReady => p' = .sftpOpen ∨ p' = .rejected
+  | .sftpOpen => p' = .sftpOpen ∨ p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .sftpHandleOpen => p' = .closed ∨ p' = .rejected
+  | .closed => p' = .closed
+  | .rejected => p' = .rejected
+  | _ => p' = .rejected
+
+/-- Frame preservation and closed-state stability across one `serverStep`. This is proof-only
+evidence. -/
+public structure ServerStepFrame (r r' : ServerRoot) (events : List Event) : Prop where
+  /-- Server configuration loaded at `serverInit` is frozen across every step. -/
+  cfgEq : r'.cfg = r.cfg
+  /-- Once closed, the reactor stays closed. -/
+  closedStaysClosed : r.closed = true → r'.closed = true
+  /-- Once closed, the reactor stays in its terminal phase. -/
+  closedStaysPhase : r.closed = true → r'.phase = r.phase
+  /-- A closed reactor emits only `PreAuthFsSafe` cleanup/exit events. -/
+  closedFsSafe : r.closed = true → Trace.Always PreAuthFsSafe events
+
+/-- Unfolding equivalence for `ServerStepFrame` used by `mp.autoProve`. -/
+@[grind =]
+public theorem ServerStepFrame.iff (r r' : ServerRoot) (events : List Event) :
+    ServerStepFrame r r' events ↔
+      r'.cfg = r.cfg ∧
+      (r.closed = true → r'.closed = true ∧ r'.phase = r.phase ∧ Trace.Always PreAuthFsSafe events) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
+
+/-- Per-step filesystem confinement obligations for `serverStep` / `serverStepSftp`. This is
+proof-only evidence. -/
+public structure ServerStepFsSafe (r : ServerRoot) (events : List Event) : Prop where
+  /-- Pre-auth, `.authenticated`, `.shellActive`, `.rejected`, and `.closed` steps emit only
+  `PreAuthFsSafe` events (excluding all 13 FS externs). -/
+  preAuthAndShell :
+    r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .authenticated ∨
+      r.phase = .shellActive ∨ r.phase = .rejected ∨ r.phase = .closed →
+      Trace.Always PreAuthFsSafe events
+  /-- Whenever `--root` is active and not spawning a PTY in `.channelOpen`, every event satisfies
+  `JailedFsEvent` (excluding all 5 unjailed path-based FS externs). -/
+  jailedNonChannel :
+    r.cfg.hasRoot = true → r.phase ≠ .channelOpen → Trace.Always JailedFsEvent events
+  /-- Whenever `--root` is active, EVERY step across ALL 14 phases emits only
+  `JailedFsOrPtyEvent` events. -/
+  jailedOrPtyAll :
+    r.cfg.hasRoot = true → Trace.Always JailedFsOrPtyEvent events
+
+/-- Unfolding equivalence for `ServerStepFsSafe` used by `mp.autoProve`. -/
+@[grind =]
+public theorem ServerStepFsSafe.iff (r : ServerRoot) (events : List Event) :
+    ServerStepFsSafe r events ↔
+      (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .authenticated ∨
+        r.phase = .shellActive ∨ r.phase = .rejected ∨ r.phase = .closed →
+        Trace.Always PreAuthFsSafe events) ∧
+      (r.cfg.hasRoot = true → r.phase ≠ .channelOpen → Trace.Always JailedFsEvent events) ∧
+      (r.cfg.hasRoot = true → Trace.Always JailedFsOrPtyEvent events) := by
   constructor
   · intro h
     cases h

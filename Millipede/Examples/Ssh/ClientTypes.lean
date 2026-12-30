@@ -334,29 +334,47 @@ public theorem ClientRoot.BufWf.iff (r : ClientRoot) :
   · intro h
     constructor <;> grind
 
+/-- Active client post-auth phase predicate (`≥ .authenticated`, neither `.rejected` nor
+`.closed`). -/
+@[expose, grind =]
+public def IsClientActivePostAuth (p : SessionPhase) : Prop :=
+  p.rank ≥ SessionPhase.authenticated.rank ∧ p ≠ .rejected ∧ p ≠ .closed
+
+/-- Active client post-KEX phase predicate (`≥ .userAuth`, neither `.rejected` nor `.closed`). -/
+@[expose, grind =]
+public def IsClientActivePostKex (p : SessionPhase) : Prop :=
+  p.rank ≥ SessionPhase.userAuth.rank ∧ p ≠ .rejected ∧ p ≠ .closed
+
+/-- Active client SFTP phase predicate (`≥ .sftpReady`, neither `.rejected` nor `.closed`). -/
+@[expose, grind =]
+public def IsClientActiveSftp (p : SessionPhase) : Prop :=
+  p.rank ≥ SessionPhase.sftpReady.rank ∧ p ≠ .rejected ∧ p ≠ .closed
+
 /-- Protocol-level invariant on the abstract `SshClientModel`, including `A2` Ed25519
 host-key pinning over `sessionId`. This is proof-only evidence. -/
 public structure SshClientModel.Inv (m : SshClientModel) : Prop where
   /-- Active session channel state is well-formed. -/
   chanWf : Sftp.Channel.Wf m.chan
-  /-- `.init` starts with `.init` transport and inactive AEAD cipher. -/
-  initState : m.phase = .init → m.transportState = .init ∧ m.cipherActive = false
-  /-- `.bannerExchanged` has `.bannerSent` transport and inactive AEAD cipher. -/
-  bannerState : m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false
-  /-- `.userAuth` has `.userAuth` transport and active AEAD cipher. -/
-  userAuthState : m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true
-  /-- Post-auth active phases have `.connected` transport and active AEAD cipher. -/
-  postAuthState :
-    m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-      m.transportState = .connected ∧ m.cipherActive = true
-  /-- `.sftpReady` and subsequent active SFTP phases require channel phase ≥ 2. -/
-  sftpReadyPhase :
-    m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-      m.chan.phase.toNat ≥ 2
+  /-- `.init` starts with `.init` transport state. -/
+  initTransport : m.phase = .init → m.transportState = .init
+  /-- `.init` starts with inactive AEAD cipher. -/
+  initCipher : m.phase = .init → m.cipherActive = false
+  /-- `.bannerExchanged` has `.bannerSent` transport state. -/
+  bannerTransport : m.phase = .bannerExchanged → m.transportState = .bannerSent
+  /-- `.bannerExchanged` has inactive AEAD cipher. -/
+  bannerCipher : m.phase = .bannerExchanged → m.cipherActive = false
+  /-- `.userAuth` has `.userAuth` transport state. -/
+  userAuthTransport : m.phase = .userAuth → m.transportState = .userAuth
+  /-- `.userAuth` has active AEAD cipher. -/
+  userAuthCipher : m.phase = .userAuth → m.cipherActive = true
+  /-- Active post-auth phases have `.connected` transport state. -/
+  postAuthTransport : IsClientActivePostAuth m.phase → m.transportState = .connected
+  /-- Active post-auth phases have active AEAD cipher. -/
+  postAuthCipher : IsClientActivePostAuth m.phase → m.cipherActive = true
+  /-- Active SFTP phases require channel phase ≥ 2. -/
+  sftpReadyPhase : IsClientActiveSftp m.phase → m.chan.phase.toNat ≥ 2
   /-- Post-KEX active phases carry a verified Ed25519 host-key signature over `sessionId`. -/
-  hostKeyPinned :
-    m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-      HostKeyPin m.expectedHostPk m.sessionId
+  hostKeyPinned : IsClientActivePostKex m.phase → HostKeyPin m.expectedHostPk m.sessionId
 
 /-- Unfolding equivalence for `SshClientModel.Inv` used by `mp.autoProve`. -/
 @[grind =]

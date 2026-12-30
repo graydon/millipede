@@ -1355,7 +1355,11 @@ mp prove readAndDecodeFinalQuad by
     obtain ⟨hv1, hl1⟩ := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
     have hdec := decodeFinalQuad_eq2 h_then_2 h_then hv0 hv1
       ((u64_and_mask_zero _).1.mp (Classical.not_not.mp h_else))
-    refine ⟨⟨_, by rwa [hlist], ?_, by simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩,
+    refine ⟨⟨_, by rwa [hlist], ?_,
+      by
+        simp
+        omega,
+      by omega, Window.rest_empty rd_data _ (by omega)⟩,
       by omega⟩
     rw [← b64_byte0 _ _ hl0 hl1]
     grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
@@ -1366,7 +1370,11 @@ mp prove readAndDecodeFinalQuad by
     obtain ⟨hv2, hl2⟩ := h_b64ValExec_3.1 _ h_b64ValExec_ok_3
     have hdec := decodeFinalQuad_eq3 h_else h_then hv0 hv1 hv2
       ((u64_and_mask_zero _).2.mp (Classical.not_not.mp h_else_2))
-    refine ⟨⟨_, by rwa [hlist], ?_, by simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩,
+    refine ⟨⟨_, by rwa [hlist], ?_,
+      by
+        simp
+        omega,
+      by omega, Window.rest_empty rd_data _ (by omega)⟩,
       by omega⟩
     rw [← b64_byte0 _ _ hl0 hl1, ← b64_byte1 _ _ hl1 hl2]
     grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,

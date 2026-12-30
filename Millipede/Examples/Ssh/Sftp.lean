@@ -1361,8 +1361,10 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
       (fun _ _ => rfl) h
   · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpVersion] using ‹pktType.toNat = 2›)
       (fun _ _ => rfl) h
-  · exact within_tag_eq (tag := fxpOpen) ⟨by simpa [fxpOpen] using ‹pktType.toNat = 3›, h,
-      fun bs t hb => by
+  · have htp : pktType = fxpOpen :=
+      UInt8.toNat_inj.mp (by simpa [fxpOpen] using ‹pktType.toNat = 3›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpOpen]) h fun bs t hb => by
         simp only [parser_bind] at hb
         rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
         rcases bindP_eq_some.mp hb with ⟨fn, r2, h2, hb⟩
@@ -1370,11 +1372,13 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
         rcases mapP_eq_some.mp hb with ⟨a, h4, rfl⟩
         rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
           canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
-        simp [encodeSftpBody, List.append_assoc]⟩
+        simp [encodeSftpBody, List.append_assoc]
   · exact decodeSftpBody_idBytes_canonical (by simpa [fxpClose] using ‹pktType.toNat = 4›)
       (fun _ _ => rfl) h
-  · exact within_tag_eq (tag := fxpRead) ⟨by simpa [fxpRead] using ‹pktType.toNat = 5›, h,
-      fun bs t hb => by
+  · have htp : pktType = fxpRead :=
+      UInt8.toNat_inj.mp (by simpa [fxpRead] using ‹pktType.toNat = 5›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpRead]) h fun bs t hb => by
         simp only [parser_bind, parser_pure] at hb
         rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
         rcases bindP_eq_some.mp hb1 with ⟨hd, r2, h2, hb2⟩
@@ -1385,9 +1389,11 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
         rcases pureP_eq_some.mp hb5 with ⟨rfl, rfl⟩
         rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
           canonical_u64BE r2 off r3 h3, canonical_u32BE r3 len r4' h4]
-        simp [encodeSftpBody, List.append_assoc]⟩
-  · exact within_tag_eq (tag := fxpWrite) ⟨by simpa [fxpWrite] using ‹pktType.toNat = 6›, h,
-      fun bs t hb => by
+        simp [encodeSftpBody, List.append_assoc]
+  · have htp : pktType = fxpWrite :=
+      UInt8.toNat_inj.mp (by simpa [fxpWrite] using ‹pktType.toNat = 6›)
+    rw [htp]
+    exact within_tag_eq (pfx := [fxpWrite]) h fun bs t hb => by
         simp only [parser_bind] at hb
         rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
         rcases bindP_eq_some.mp hb with ⟨hd, r2, h2, hb⟩
@@ -1395,7 +1401,7 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
         rcases mapP_eq_some.mp hb with ⟨data, h4, rfl⟩
         rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
           canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
-        simp [encodeSftpBody, encodeSshBytes, List.append_assoc]⟩
+        simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
   · exact decodeSftpBody_idBytes_canonical (by simpa [fxpFstat] using ‹pktType.toNat = 8›)
       (fun _ _ => rfl) h
   · exact decodeSftpBody_idBytes_canonical (by simpa [fxpOpendir] using ‹pktType.toNat = 11›)
@@ -1417,8 +1423,10 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
     · simp only [decodeSftpBody] at h
       split at h
       all_goals try omega
-      · exact within_tag_eq (tag := fxpStatus) ⟨by simpa [fxpStatus] using ‹pktType.toNat = 101›, h,
-          fun bs t hb => by
+      · have htp : pktType = fxpStatus :=
+          UInt8.toNat_inj.mp (by simpa [fxpStatus] using ‹pktType.toNat = 101›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpStatus]) h fun bs t hb => by
             simp only [parser_bind] at hb
             rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
             rcases bindP_eq_some.mp hb with ⟨code, r2, h2, hb⟩
@@ -1427,13 +1435,15 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
             rw [canonical_u32BE bs id r1 h1, canonical_u32BE r1 code r2 h2,
               canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
               canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
-            simp [encodeSftpBody, encodeSshBytes, List.append_assoc]⟩
+            simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
       · exact decodeSftpBody_idBytes_canonical (by simpa [fxpHandle] using ‹pktType.toNat = 102›)
           (fun _ _ => rfl) h
       · exact decodeSftpBody_idBytes_canonical (by simpa [fxpData] using ‹pktType.toNat = 103›)
           (fun _ _ => rfl) h
-      · exact within_tag_eq (tag := fxpName) ⟨by simpa [fxpName] using ‹pktType.toNat = 104›, h,
-          fun bs t hb => by
+      · have htp : pktType = fxpName :=
+          UInt8.toNat_inj.mp (by simpa [fxpName] using ‹pktType.toNat = 104›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpName]) h fun bs t hb => by
             simp only [parser_bind] at hb
             rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
             rcases bindP_eq_some.mp hb1 with ⟨cnt, r2, h2, hb2⟩
@@ -1442,14 +1452,16 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
             rcases mapP_eq_some.mp hb3 with ⟨es, h3, rfl⟩
             rw [canonical_u32BE bs id r1 h1, canonical_be4 r1 cnt r2' h2, ← (takeEntries_wf h3).1,
               canonical_takeEntries cnt r2' es t h3]
-            simp [encodeSftpBody, List.append_assoc]⟩
-      · exact within_tag_eq (tag := fxpAttrs) ⟨by simpa [fxpAttrs] using ‹pktType.toNat = 105›, h,
-          fun bs t hb => by
+            simp [encodeSftpBody, List.append_assoc]
+      · have htp : pktType = fxpAttrs :=
+          UInt8.toNat_inj.mp (by simpa [fxpAttrs] using ‹pktType.toNat = 105›)
+        rw [htp]
+        exact within_tag_eq (pfx := [fxpAttrs]) h fun bs t hb => by
             simp only [parser_bind] at hb
             rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
             rcases mapP_eq_some.mp hb with ⟨a, h2, rfl⟩
             rw [canonical_u32BE bs id r1 h1, canonical_takeAttrs r1 a t h2]
-            simp [encodeSftpBody]⟩
+            simp [encodeSftpBody]
       · simp at h
 
 /-- Every framed SFTP v3 packet accepted by `decodeSftp` equals `encodeSftp pkt`. -/

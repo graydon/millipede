@@ -28,6 +28,9 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
+attribute [local grind =] Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Close a file descriptor when `cond` is true, ignoring errors. -/
 public mp def serverCloseFdIf (cond : Bool) (fd : UInt64) requires True ensures
   Trace.Always PreAuthFsSafe events : Unit := do
@@ -66,26 +69,8 @@ public mp def serverStepBanner (r : &mut ServerRoot) requires
 
 /- Run one post-channel step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
-  (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .rejected ∨ r.phase = .closed →
-    Trace.Always PreAuthFsSafe events) ∧
-  (r.cfg.hasRoot = true ∧
-    (r.phase = .sftpReady ∨ r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen) →
-    Trace.Always JailedFsEvent events) ∧
-  (r.phase = .channelOpen →
-    r'.phase = .channelOpen ∨ r'.phase = .sftpReady ∨
-    r'.phase = .shellActive ∨ r'.phase = .rejected) ∧
-  (r.phase = .shellActive →
-    r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpReady → r'.phase = .sftpOpen ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpOpen →
-    r'.phase = .sftpOpen ∨ r'.phase = .sftpHandleOpen ∨
-    r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpHandleOpen → r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .closed → r'.phase = .closed) ∧
-  (r.phase = .rejected → r'.phase = .rejected) ∧
-  (r.phase = .kexInit ∨ r.phase = .kexDone ∨ r.phase = .newKeys → r'.phase = .rejected) :
-  Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ ServerStepFsSafe r events ∧
+  ServerSftpPhaseStep r.phase r'.phase : Unit := do
   match r.phase with
   | .channelOpen =>
     serverStepChannelOpen (&mut r)
@@ -107,39 +92,8 @@ public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ens
 
 /- Run one step of the SSH/SFTP server reactor. -/
 public mp def serverStep (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) ∧
-  r'.cfg = r.cfg ∧
-  (r.closed = true → r'.closed = true ∧ r'.phase = r.phase ∧ Trace.Always PreAuthFsSafe events) ∧
-  (r.phase = .authenticated ∨ r.phase = .rejected ∨ r.phase = .closed →
-    Trace.Always PreAuthFsSafe events) ∧
-  (r.cfg.hasRoot = true ∧
-    (r.phase = .sftpReady ∨ r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen) →
-    Trace.Always JailedFsEvent events) ∧
-  (r.phase = .init → r'.phase = .init ∨ r'.phase = .bannerExchanged ∨ r'.phase = .rejected) ∧
-  (r.phase = .bannerExchanged →
-    r'.phase = .bannerExchanged ∨ r'.phase = .userAuth ∨ r'.phase = .rejected) ∧
-  (r.phase = .userAuth →
-    r'.phase = .userAuth ∨ r'.phase = .authenticated ∨ r'.phase = .rejected) ∧
-  (r.phase = .authenticated →
-    r'.phase = .authenticated ∨ r'.phase = .channelOpen ∨ r'.phase = .rejected) ∧
-  (r.phase = .channelOpen →
-    r'.phase = .channelOpen ∨ r'.phase = .sftpReady ∨
-    r'.phase = .shellActive ∨ r'.phase = .rejected) ∧
-  (r.phase = .shellActive →
-    r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpReady →
-    r'.phase = .sftpReady ∨ r'.phase = .sftpOpen ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpOpen →
-    r'.phase = .sftpOpen ∨ r'.phase = .sftpHandleOpen ∨
-    r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .sftpHandleOpen →
-    r'.phase = .sftpHandleOpen ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
-  (r.phase = .closed → r'.phase = .closed) ∧
-  (r.phase = .rejected → r'.phase = .rejected) ∧
-  (r.phase = .kexInit ∨ r.phase = .kexDone ∨ r.phase = .newKeys →
-    r'.phase = r.phase ∨ r'.phase = .rejected) :
-  Unit := do
+  ServerRoot.Inv r' ∧ ServerStepFrame r r' events ∧ ServerStepFsSafe r events ∧
+  ServerPhaseStep r.phase r'.phase : Unit := do
   if r.closed then
     serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
     r.pty.proc.ptyOpen := false

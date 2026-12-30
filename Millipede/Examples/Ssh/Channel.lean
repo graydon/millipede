@@ -514,7 +514,10 @@ private theorem sshU32_fmt (v : UInt32) (tail : List UInt8) :
 
 private theorem typeBytes_len_le (r : ChannelReq) :
     r.typeBytes.length ≤ maxChanReqTypeLen ∧ r.typeBytes.length < 2 ^ 32 := by
-  cases r <;> (simp only [ChannelReq.typeBytes]; decide)
+  cases r
+  all_goals
+    simp only [ChannelReq.typeBytes]
+    decide
 
 /-- `parseChannelReqBody` inverts `ChannelReq.bodyBytes` for `pty-req` and `window-change`. -/
 private theorem parseChannelReqBody_encode_pty {req : ChannelReq}
@@ -1013,8 +1016,11 @@ mp prove validateTermModes by
   all_goals try have h512 : r.hi - r.lo ≤ 512 := le_of_not_dec_lt h_else
   all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
   all_goals try first
-    | exact trivial | exact slice_le_max _ | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption)
+    | exact trivial | exact slice_le_max _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
     | (intro _ hn
        cases hn)
     | (exfalso
@@ -1103,8 +1109,10 @@ mp prove validateTermModes by
       ⟨by omega, by omega, hact.2, by omega⟩) id
   all_goals
     first
-    | exact window_sub_bounds_chain r _ ⟨r', by assumption⟩
-    | exact window_sub_bounds_chain r _ ⟨_, by assumption⟩
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain r _ r' ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain r _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
     | (try have := r'.inside
        try have := w.inside
        try have := (‹Window _ _›).inside
@@ -1255,8 +1263,10 @@ mp prove classifyReqType by
       | exact trivial
       | exact Nat.le_refl _
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_sub_bounds_eq _ _ (by assumption)
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_bounds_eq _ (by assumption))
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_sub_bounds_eq _ _ (by assumption))
       |
         exact
           ⟨r.inside.2.1, Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
@@ -1297,10 +1307,16 @@ mp prove decodePtyBody by
   all_goals try first
     | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
     | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
-    | exact slice_ofVector_bounds _ (by assumption) | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption) | exact window_sub_bounds _ _
-    | exact window_sub_bounds_via _ _ _ (by assumption)
-    | exact window_sub_bounds_chain _ _ ⟨_, by assumption⟩
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
     | (have := slice_len_eq (by assumption : _ = str1Out.toList)
        have := slice_len_eq (by assumption : _ = str2Out.toList)
        exact ⟨by omega, by omega⟩)
@@ -1373,10 +1389,16 @@ mp prove decodeWindowChangeBody by
       Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
       sizeMax_eq] at *
   all_goals try first
-    | exact trivial | exact slice_le_max _ | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption) | exact window_sub_bounds _ _
-    | exact window_sub_bounds_via _ _ _ (by assumption)
-    | exact window_sub_bounds_chain _ _ ⟨_, by assumption⟩
+    | exact trivial | exact slice_le_max _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
     | (intro _ hd
        cases hd)
   case post.then => exact ⟨(fun _ h => nomatch h), fun _ => by simp [h_then]⟩
@@ -1525,10 +1547,16 @@ mp prove decodeChannelReqBodyExec by
   all_goals try first
     | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
     | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
-    | exact slice_ofVector_bounds _ (by assumption) | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption) | exact window_sub_bounds _ _
-    | exact window_sub_bounds_via _ _ _ (by assumption)
-    | exact window_sub_bounds_chain _ _ ⟨_, by assumption⟩
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
     | (have := slice_len_eq (by assumption : _ = str1Out.toList)
        have := slice_len_eq (by assumption : _ = str2Out.toList)
        exact ⟨by omega, by omega⟩)
@@ -1573,7 +1601,8 @@ mp prove decodeChannelReqBodyExec by
          (by
            have := congrArg List.length (by assumption : _ = str1Out.toList)
            omega)
-         (h_readLengthPrefixed.1.2 h_err) ⟨by assumption, by assumption⟩
+         (h_readLengthPrefixed.1.2 h_err)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩
        refine ⟨(fun _ h => nomatch h), fun _ => parseBody_lp1_none ⟨?_, hn⟩⟩
        first
        | exact Or.inl ⟨hrt, rfl⟩
@@ -1581,7 +1610,8 @@ mp prove decodeChannelReqBodyExec by
        | exact Or.inr (Or.inr ⟨hrt, rfl⟩))
     | (have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
        simp only [Window.rest, ‹_ = 0›, List.take_zero] at hl1
-       have hl1r := parser_rest_transport ⟨hl1, by assumption, by assumption⟩
+       have hl1r := (parser_rest_transport (p := lengthPrefixed _)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans hl1
        refine ⟨(fun _ h => nomatch h), fun _ => parseBody_lp1_empty ⟨?_, hl1r⟩⟩
        first
        | exact Or.inl ⟨hrt, rfl⟩
@@ -1594,7 +1624,8 @@ mp prove decodeChannelReqBodyExec by
            omega : 256 ≤ _)
          (h_readLengthPrefixed_2.1.2 h_err)
        simp only [Window.rest] at hl1 hn2
-       have hl1r := parser_rest_transport ⟨hl1, by assumption, by assumption⟩
+       have hl1r := (parser_rest_transport (p := lengthPrefixed _)
+         ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans hl1
        refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
        simp only [Window.rest, hl1r, hrt, parseChannelReqBody, maxEnvNameLen, maxEnvValLen,
          parser_bind, parser_seqRight, parser_pure, bindP, seqRightP, guardP, vec_take_len hle1,
@@ -1786,6 +1817,18 @@ private theorem chanReq_within_fail {bs : List UInt8}
     decodeChannelRequest bs = none := by
   rw [decodeChannelRequest, ite_eq_left hlen, hp]
 
+/-- Window-indexed wrapper for `take_reader_rest_raw` fixing `w`, `sub`, and `rem` endpoints. -/
+private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Nat}
+    {w rem : Window alo ahi} {sub : Window blo bhi}
+    (ht : if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hoff : TakeReaderOffsets n w.lo w.hi sub.lo sub.hi rem.lo rem.hi) :
+    (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).take n ∧
+    (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
+  take_reader_rest_raw ht hoff
+
 mp prove decodeChannelRequestExec by
   mp_vcgen
   all_goals try have := r.inside
@@ -1801,10 +1844,16 @@ mp prove decodeChannelRequestExec by
   all_goals try first
     | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
     | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
-    | exact slice_ofVector_bounds _ (by assumption) | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption) | exact window_sub_bounds _ _
-    | exact window_sub_bounds_via _ _ _ (by assumption)
-    | exact window_sub_bounds_chain _ _ ⟨_, by assumption⟩
+    | exact slice_ofVector_bounds _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
+    | exact window_sub_bounds _ _
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
     | (intro _ hd
        cases hd)
     | omega
@@ -1844,7 +1893,9 @@ mp prove decodeChannelRequestExec by
     rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
     have hbe' := rhs_eq_target hbe (by assumption) (by assumption)
     rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest_raw (by assumption) ⟨by assumption, by assumption, by omega⟩
+    have htr := take_reader_rest_win (by assumption)
+      ⟨And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption), by omega⟩
     have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
       (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
         ⟨_, _, hbe',
@@ -1894,7 +1945,9 @@ mp prove decodeChannelRequestExec by
       have hbe := rhs_eq_target hbe (by assumption) (by assumption)
       rw [rest_eq_target (by assumption) (by assumption)] at hbe)
     try (
-      have htr := take_reader_rest_raw (by assumption) ⟨by assumption, by assumption, by omega⟩
+      have htr := take_reader_rest_win (by assumption)
+        ⟨And.left (by assumption), And.right (by assumption),
+          And.left (by assumption), And.right (by assumption), by omega⟩
       have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
         (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
           ⟨_, _, hbe,
@@ -1998,7 +2051,8 @@ mp prove writeChanPrefix by
       sizeMax_eq, UInt32.toNat_toUInt64] at *
   all_goals try first
     | exact trivial | exact Nat.le_refl _ | omega
-    | (have := UInt32.toNat_lt ch; omega)
+    | (have := UInt32.toNat_lt ch
+       omega)
     | (fail_if_success show (_ ∧ _ ∧ _) ∧ _
        grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals

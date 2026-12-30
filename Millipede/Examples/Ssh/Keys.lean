@@ -625,6 +625,29 @@ private theorem auth_comment_no_eol {e : AuthKeyEntry} (hwf : e.WellFormed) :
   have h10 : c ≠ 10 := by simpa [show UInt8.ofNat '\n'.toNat = 10 by decide] using hne.2
   simp [beq_false_of_ne h13, beq_false_of_ne h10] at hbad
 
+/-- `skipSpaces` drops the single leading space before the base64 key field in `encodeAuthLine`. -/
+private theorem skipSpaces_auth_b64 (pubKey tail : List UInt8) (hlen : pubKey.length = ed25519PubKeyLen) :
+    skipSpaces ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob pubKey) ++ tail)) =
+      Base64.encode (encodeEd25519PubBlob pubKey) ++ tail := by
+  have hb64Len : (Base64.encode (encodeEd25519PubBlob pubKey)).length = ed25519PubB64Len := by
+    rw [Base64.length_encode, length_encodeEd25519PubBlob hlen]
+    decide
+  simp only [skipSpaces, show isHorizSpace (' ' : UInt8) = true by decide, ↓reduceIte]
+  apply skipSpaces_of_not_space
+  intro b hb
+  cases hb64 : Base64.encode (encodeEd25519PubBlob pubKey) with
+  | nil =>
+    rw [hb64] at hb64Len
+    simp [ed25519PubB64Len] at hb64Len
+  | cons x xs =>
+    rw [hb64] at hb
+    simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
+    subst hb
+    have hmem : x ∈ Base64.encode (encodeEd25519PubBlob pubKey) := by
+      rw [hb64]
+      exact List.mem_cons_self
+    exact (auth_b64_safe x hmem).2.2.2
+
 /-- `decodeAuthKeyAndComment` inverts the `' ' :: base64 ++ comment` suffix of `encodeAuthLine`. -/
 private theorem decodeAuthKeyAndComment_encode {e : AuthKeyEntry} (hwf : e.WellFormed)
     (opts? : Option (List UInt8)) :
@@ -642,26 +665,6 @@ private theorem decodeAuthKeyAndComment_encode {e : AuthKeyEntry} (hwf : e.WellF
       rw [h] at hb64Len
       simp [ed25519PubB64Len] at hb64Len
     | cons _ _ => rfl
-  have hskip :
-      skipSpaces ((' ' : UInt8) :: (Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-          if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment)) =
-        Base64.encode (encodeEd25519PubBlob e.pubKey) ++
-          if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment := by
-    simp only [skipSpaces, hsp, ↓reduceIte]
-    apply skipSpaces_of_not_space
-    intro b hb
-    cases hb64 : Base64.encode (encodeEd25519PubBlob e.pubKey) with
-    | nil =>
-      rw [hb64] at hb64Ne
-      simp at hb64Ne
-    | cons x xs =>
-      rw [hb64] at hb
-      simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
-      subst hb
-      have hmem : x ∈ Base64.encode (encodeEd25519PubBlob e.pubKey) := by
-        rw [hb64]
-        exact List.mem_cons_self
-      exact (auth_b64_safe x hmem).2.2.2
   have hrest :
       (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = [] ∨
         ∃ b tl, (if e.comment.isEmpty then [] else [(' ' : UInt8)] ++ e.comment) = b :: tl ∧
@@ -688,7 +691,7 @@ private theorem decodeAuthKeyAndComment_encode {e : AuthKeyEntry} (hwf : e.WellF
     have := hwf.commentLen
     omega
   simp only [decodeAuthKeyAndComment, hsp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  rw [hskip, hb64Scan]
+  rw [skipSpaces_auth_b64 e.pubKey _ hwf.pubLen, hb64Scan]
   simp only [Option.bind_eq_bind, Option.bind_some, hb64Len, ne_eq, not_true_eq_false,
     Bool.false_eq_true, ↓reduceIte, Base64.decode_encode,
     decodeEd25519PubBlob_encode e.pubKey hwf.pubLen, hcmtEq, auth_comment_no_eol hwf, hclen]
@@ -1432,9 +1435,11 @@ mp prove encodeEd25519PubBlobExec by
       | decide
       | exact Nat.le_refl _
       | exact (slice_le_max _).2
-      | exact (window_vec_bounds _ _ (by assumption)).2.2.1
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
+      | exact (window_vec_bounds _ _ (by assumption)).hiLe
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_vec_bounds _ _ (by assumption))
+      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+          (window_sub_vec_bounds _ _ _ (by assumption))
       | exact (by
           have hhi : ∀ {α : Type} {s : Slice α} {k : Nat} (u : Window 0 s.toList.length),
               0 ≤ k ∧ u.hi ≤ s.toList.length ∧ True :=
@@ -1491,8 +1496,8 @@ private theorem ed25519_alg_lp {rData s1 s2 : Slice UInt8} {r : Window 0 rData.t
       some ((s2.toList.drop slo).take (shi - slo), (rData.toList.drop rlo).take (rhi - rlo)) := by
   rcases h with ⟨⟨hbe, hk, hs1, hu, hv⟩, ⟨ht, hsub, hrem, hle⟩⟩
   have h11 : k.toNat = 11 := (congrArg UInt64.toNat (Classical.not_not.mp hk)).trans (by decide)
-  have hbe11 := be4_rest_transport hbe ⟨⟨h11, hs1⟩, hu, hv⟩
-  have htr := take_reader_rest_raw ht ⟨hsub, hrem, by omega⟩
+  have hbe11 := be4_rest_transport hbe ⟨h11, hs1, hu.1, hu.2, hv.1, hv.2⟩
+  have htr := take_reader_rest_raw ht ⟨hsub.1, hsub.2, hrem.1, hrem.2, by omega⟩
   have hw := w1.inside
   have hr := r.inside
   exact (lengthPrefixed_eq_some maxCipherNameLen _ _ _).mpr
@@ -1633,7 +1638,8 @@ private theorem ed25519_ok_close {rData s1 s2 : Slice UInt8}
     decodeEd25519PubBlob (Window.rest rData r) = some (ov.take 32) ∧
       Window.rest rData w = [] := by
   obtain ⟨hh, hc⟩ := h
-  have hbe2' := be4_rest_transport hh.hbe2 ⟨⟨hh.hk32, hh.hs1⟩, hh.hu1, hh.hw1⟩
+  have hbe2' := be4_rest_transport hh.hbe2
+    ⟨hh.hk32, hh.hs1, hh.hu1.1, hh.hu1.2, hh.hw1.1, hh.hw1.2⟩
   have := hc.hw32
   have hlen32 : ((rData.toList.drop w1.lo).take (w1.hi - w1.lo)).length = 32 := by
     have := w1.inside
@@ -1678,27 +1684,36 @@ mp prove decodeEd25519PubBlobExec by
   case post.err =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr
-      (Or.inl ((be4_eq_none _).mp (parser_rest_transport
-        ⟨h_readBE4.1.2 h_err, by assumption, by assumption⟩)))
+      (Or.inl ((be4_eq_none _).mp ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4.1.2 h_err))))
     simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, bindP, Window.rest, hnone]
   case post.ok.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     exact ed25519_none_of_alg_len_ne
-      (parser_rest_transport ⟨(h_readBE4.1.1 _ h_ok).1, by assumption, by assumption⟩) h_then
+      ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4.1.1 _ h_ok).1)
+      h_then
   case post.ok.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     have h11 : _ = 11 := (congrArg UInt64.toNat (Classical.not_not.mp h_else)).trans (by decide)
     have hbe := be4_rest_transport (h_readBE4.1.1 _ h_ok).1
-      ⟨⟨h11, by assumption⟩, by assumption, by assumption⟩
+      ⟨h11, by assumption, And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption)⟩
     have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr
-      (Or.inr ⟨11, _, hbe, Or.inr (by simp only [List.length_take, List.length_drop]; omega)⟩)
+      (Or.inr ⟨11, _, hbe, Or.inr (by
+        simp only [List.length_take, List.length_drop]
+        omega)⟩)
     simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, bindP, Window.rest, hnone]
   case post.ok.else.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     have hlp := ed25519_alg_lp (r := r)
       ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
         ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
-    have hne := readerEq_rest_ne ⟨h_readerEq.1, h_then, by assumption, lit_eq_ed25519 (by assumption)⟩
+    have hne := readerEq_rest_ne
+      ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+        lit_eq_ed25519 (by assumption)⟩ h_then
     simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_pure, bindP,
       guardP, hlp, hne]
   case post.ok.else.else.else.err =>
@@ -1706,9 +1721,13 @@ mp prove decodeEd25519PubBlobExec by
     have hlp := ed25519_alg_lp (r := r)
       ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
         ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
-    have heq := readerEq_rest_eq ⟨h_readerEq.1, h_else_3, by assumption, lit_eq_ed25519 (by assumption)⟩
+    have heq := readerEq_rest_eq
+      ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+        lit_eq_ed25519 (by assumption)⟩ h_else_3
     have hnone := (lengthPrefixed_eq_none 32 _).mpr
-      (Or.inl ((be4_eq_none _).mp (parser_rest_transport ⟨h_readBE4_2.1.2 h_err, by assumption, by assumption⟩)))
+      (Or.inl ((be4_eq_none _).mp ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4_2.1.2 h_err))))
     simp [decodeEd25519PubBlob, within, ed25519PubBlobP, ed25519PubKeyLen, parser_bind,
       parser_pure, bindP, guardP, hlp, heq, hnone]
   case post.ok.else.else.else.ok.then =>
@@ -1716,17 +1735,23 @@ mp prove decodeEd25519PubBlobExec by
     have hlp := ed25519_alg_lp (r := r)
       ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
         ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
-    rw [readerEq_rest_eq ⟨h_readerEq.1, h_else_3, by assumption, lit_eq_ed25519 (by assumption)⟩] at hlp
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
     exact ed25519_none_of_pk_bad hlp
-      (parser_rest_transport ⟨(h_readBE4_2.1.1 _ h_ok_2).1, by assumption, by assumption⟩) (Or.inl h_then)
+      ((parser_rest_transport (p := be4)
+        ⟨by assumption, And.left (by assumption), And.right (by assumption)⟩).symm.trans
+        (h_readBE4_2.1.1 _ h_ok_2).1)
+      (Or.inl h_then)
   case post.ok.else.else.else.ok.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     have hlp := ed25519_alg_lp (r := r)
       ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
         ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
-    rw [readerEq_rest_eq ⟨h_readerEq.1, h_else_3, by assumption, lit_eq_ed25519 (by assumption)⟩] at hlp
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
     have hbe2 := be4_rest_transport (h_readBE4_2.1.1 _ h_ok_2).1
-      ⟨⟨rfl, by assumption⟩, by assumption, by assumption⟩
+      ⟨rfl, by assumption, And.left (by assumption), And.right (by assumption),
+        And.left (by assumption), And.right (by assumption)⟩
     exact ed25519_none_of_pk_bad hlp hbe2 (Or.inr ⟨Classical.not_not.mp h_else_4, by
       have := w.inside
       have := r.inside
@@ -1736,7 +1761,8 @@ mp prove decodeEd25519PubBlobExec by
     have hlp := ed25519_alg_lp (r := r)
       ⟨⟨(h_readBE4.1.1 _ h_ok).1, h_else, by assumption, by assumption, by assumption⟩,
         ⟨by assumption, by assumption, by assumption, h_else_2⟩⟩
-    rw [readerEq_rest_eq ⟨h_readerEq.1, h_else_3, by assumption, lit_eq_ed25519 (by assumption)⟩] at hlp
+    rw [readerEq_rest_eq ⟨h_readerEq.1, And.left (by assumption), And.right (by assumption),
+      lit_eq_ed25519 (by assumption)⟩ h_else_3] at hlp
     rcases h_copyToSlice.1.1 _ h_ok_3 with ⟨hn_cp, _, htake_cp, hrem_cp⟩
     have h32 : _ = 32 := (congrArg UInt64.toNat (Classical.not_not.mp h_else_4)).trans (by decide)
     exact ⟨fun _ => ed25519_ok_close (r := r) (w := w)
@@ -2455,6 +2481,32 @@ public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [U
   try? validateAuthComment (&mut r)
   return ok ()
 
+/-- Offset equations for `take_reader_rest_win`, ordering `shiEq` before `sloEq` so the
+sub-reader window is pinned by its unique upper bound first. This is proof-only evidence. -/
+private structure TakeWinOffsets (n wlo whi slo shi rlo rhi : Nat) : Prop where
+  /-- Sub-reader upper bound matches `wlo + n - wlo`. -/
+  shiEq : shi = wlo + n - wlo
+  /-- Sub-reader starts at `0`. -/
+  sloEq : slo = 0
+  /-- Remainder starts at `wlo + n`. -/
+  rloEq : rlo = wlo + n
+  /-- Remainder preserves `whi`. -/
+  rhiEq : rhi = whi
+  /-- Requested prefix fits in the window. -/
+  nLe : n ≤ whi - wlo
+
+/-- Window-indexed wrapper for `take_reader_rest_raw` fixing `w`, `sub`, and `rem` endpoints. -/
+private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Nat}
+    {w rem : Window alo ahi} {sub : Window blo bhi}
+    (ht : if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hoff : TakeWinOffsets n w.lo w.hi sub.lo sub.hi rem.lo rem.hi) :
+    (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).take n ∧
+    (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
+      ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
+  take_reader_rest_raw ht ⟨hoff.sloEq, hoff.shiEq, hoff.rloEq, hoff.rhiEq, hoff.nLe⟩
+
 mp prove decodeAuthEd25519LineExec by
   mp_vcgen
   all_goals try have := r_data.bounded
@@ -2503,8 +2555,9 @@ mp prove decodeAuthEd25519LineExec by
     have halg_pre := (rw_readerEq_rest (s3 := r_data) hdec_alg (by assumption) (by assumption)
       (by assumption) (by grind only [Window.inside]) (by grind only [Window.inside])).trans
       (lit_eq_ed25519 (by assumption))
-    have htr68 := take_reader_rest_raw (s := r_data) (n := 68) (by assumption)
-      ⟨by assumption, by assumption, by grind only [Window.inside]⟩
+    have htr68 := take_reader_rest_win (s := r_data) (n := 68) (by assumption)
+      ⟨And.right (by assumption), And.left (by assumption),
+        And.left (by assumption), And.right (by assumption), by grind only [Window.inside]⟩
     have hdec_b64 := rw_b64_rest (s2 := r_data) hb64Raw (by assumption) (by assumption)
       (by assumption) (by grind only [Window.inside]) (by grind only [Window.inside])
     have hdec_blob := (rw_blob_out
@@ -3552,8 +3605,10 @@ mp prove decodeOpenSshEnvelopeExec by
     | exact slice_bounds_zero_self _
     | exact slice_len_eq (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
-    | exact window_bounds_eq _ (by assumption)
-    | exact window_sub_bounds_eq _ _ (by assumption)
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_bounds_eq _ (by assumption))
+    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+        (window_sub_bounds_eq _ _ (by assumption))
     | exact window_sub_bounds _ _
     | exact Nat.le_refl _
     | decide
