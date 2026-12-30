@@ -1092,13 +1092,13 @@ public mp def parseChannelDataPayload (pkt : &[UInt8])
 public structure IoStream where
   /-- buffered standard input reader state -/
   inp : Io.Input
-  /-- 4096-byte buffer backing `inp` -/
+  /-- `sessionIoBufMax`-byte buffer backing `inp` -/
   ibuf : Arr UInt8 sessionIoBufMax
-  /-- 2048-byte wire framing buffer -/
+  /-- `sessionWireMax`-byte wire framing buffer -/
   wire : Arr UInt8 sessionWireMax
-  /-- 1920-byte decoded payload buffer -/
+  /-- `sessionPayloadMax`-byte decoded payload buffer -/
   pkt : Arr UInt8 sessionPayloadMax
-  /-- 2048-byte AEAD wire staging buffer -/
+  /-- `sessionWireMax`-byte AEAD wire staging buffer -/
   aeadBuf : Arr UInt8 sessionWireMax
   deriving Data
 
