@@ -8,44 +8,43 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `4d4cb652` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+At `5d99fb7c` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (617 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh --breakdown` reports 190,988 compiler LOC (24,940 `Struct/Ifc`, 41,940
-`Defs/Code`, 30,034 `ThmStmts`, 93,940 `Proofs`, 49.2% proof lines) against the temporary 220,000
-rollout ceiling, 43,440 stdlib LOC, 61,344 examples LOC, and 18,573 test LOC. All six verified
+are green. `scripts/loc.sh --breakdown` reports 199,321 compiler LOC (28,152 `Struct/Ifc`, 42,309
+`Defs/Code`, 30,957 `ThmStmts`, 97,769 `Proofs`, 49.1% proof lines) against the temporary 220,000
+rollout ceiling, 43,440 stdlib LOC, 61,344 examples LOC, and 18,772 test LOC. All six verified
 targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
 `x86_64-windows`) have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
 `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
 `1.04x–2.61x` of `gcc -O1`. Seven of eight compiler directories (`Millipede/Backend`,
 `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`, `Millipede/Target`,
 `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability findings and 100%
-`lean-fmt` compliance (including all 125 `Target/` files with 0 `-- readability-allow` escapes),
-plus 62 of 92 files in `Millipede/Compile/`. `Cleanup-Pass1` and `Cleanup-Pass1b` landed `-293`
-dead declarations (`37` compiler-internal + `256` `Target` dead wrappers), `-18`
-`-- readability-allow: binders` annotations, and `-776` net compiler LOC.
+`lean-fmt` compliance, plus 77 of 92 files in `Millipede/Compile/` (including `W3d-LowerSimBase`).
+Boundary-bundling Passes 1–3 landed `-293` dead declarations and eliminated `80`
+`-- readability-allow: binders` annotations (`Backend/` `36 -> 6`, `Link/` `65 -> 20`).
 
 ## Active tracks
 
 The following tracks are in flight.
 
-- `Track Readability-W3d-LowerSimBase` runs on `--mem 24G --cpus 0-11`, refactoring the 15
-  lower-level `Millipede/Compile/LowerSim*.lean` files (`0` findings + `lean-fmt`).
-- `Track Readability-W3e-LowerSimExpr` runs on `--mem 24G --cpus 48-59`, refactoring the 15
-  upper-level `Millipede/Compile/LowerSim*.lean` files (`0` findings + `lean-fmt`).
-- `Track Cleanup-Pass2-LinkTargetBoundary` runs on `--mem 24G --cpus 12-23`, bundling all 32
-  cross-directory `Link -> Target` `-- readability-allow: binders` APIs and updating callers in
-  `Target/{A64/MacosProofs,X64/Windows*,X64/ReactorRun,RV/ReactorRun}` and `Tests/`.
+- `Track Readability-W3e-LowerSimExpr` runs on `--mem 24G --cpus 48-59`, finishing final
+  cold-reader fixes across the last 15 `Millipede/Compile/LowerSim*.lean` files (`0` findings +
+  `lean-fmt`).
+- `Track Cleanup-Pass4-CoreTranslate` runs on `--mem 24G --cpus 12-23`, eliminating 5 `Core` and
+  2 `Translate` cross-directory `-- readability-allow: binders` annotations (`Translate/` `5 -> 3`
+  ABI-only, `Core/` `9 -> 3`).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Merge `W3d-LowerSimBase` and `W3e-LowerSimExpr` and ratchet `Millipede/Compile` into
-   `ENFORCED_DIRS` (8/8 compiler directories enforced).
-2. Remaining boundary bundling & dead-code passes: `Backend -> Target` (29 allows),
-   `Core/Meta/Translate` remaining boundary clusters, dead-code sweep in `Compile/`, and
-   revisiting the compiler LOC ceiling and `<= 3` explicit-premise tightening.
-3. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+1. Merge `W3e-LowerSimExpr` and ratchet `Millipede/Compile` into `ENFORCED_DIRS` (**8/8 compiler
+   directories enforced**).
+2. Post-8/8 `Compile/` dead-code + internal/boundary allow sweep (bundling `LowerSim*` ↔ `LowerCt*`
+   and remaining 2 `Core` boundary allows `LayoutProofs.roundTrip` / `CostSizedProofs.steps_le_sized`).
+3. Revisit compiler LOC ceiling, `<= 3` explicit-premise tightening, and next priorities from
+   `doc/agents/NEXT.md`.
+4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons
