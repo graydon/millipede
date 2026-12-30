@@ -3259,8 +3259,8 @@ private structure LockBranchOk (lc : LockCtx) (le : LockEnv) (s : LockBranchSite
       le.out.exit = false →
       ∀ v₁ v₂, s.r₁.signal = .normal v₁ → s.r₂.signal = .normal v₂ → ValAgree le.out.tree v₁ v₂
 
-/-- Lock a branching expression by splitting on `s.secret`: run the public branch when `s.secret`
-is false, and confine both runs via `lock_raised` when `s.secret` is true. -/
+/-- A branching expression satisfies `LockMode` when its public case locks directly and its secret
+case confines both runs via `lock_raised`. -/
 private theorem lock_branch {lc : LockCtx} {le : LockEnv} {s : LockBranchSite}
     (envOk : EnvLabelled lc.scope.labels lc.env) (rel : RelMode le.modeEnv s.st₁ s.st₂)
     (ok : LockBranchOk lc le s) : LockMode le s.r₁ s.r₂ := by
@@ -3492,8 +3492,8 @@ public def _root_.Millipede.Core.Signal.leave : Signal → Signal
   | s => s
 
 /-- An iteration of a loop either goes on to the rest of the iterations or stops the loop. -/
-public theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat} {st : State}
-    {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
+private theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat}
+    {st : State} {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
     ∃ y,
       body counter st = some y ∧
         (y.signal.goesOn = true ∧ Exp.iterate body count (counter + 1) y.state = some r ∨

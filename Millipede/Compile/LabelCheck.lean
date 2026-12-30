@@ -536,14 +536,13 @@ public abbrev checkArmsCons (headRes tailRes : Result Out) : Result Out := do
   let os ← tailRes
   return ⟨o.tree.join os.tree, o.exit || os.exit⟩
 
-/-- Push one fixed-length flag onto the checking mode when fixed-length tracking is active. -/
+/-- Pushes one fixed-length flag onto the checking mode when fixed-length tracking is active. -/
 @[expose]
 public def pushMode : Option (List Bool) → Bool → Option (List Bool)
   | none, _ => none
   | some lens, b => some (b :: lens)
 
-/-- Compute the fixed-length flag for a reference-binding expression in the active checking
-mode. -/
+/-- The fixed-length flag for a reference-binding expression in the active checking mode. -/
 @[expose]
 public def refBoundMode (cells : List Cell) : Option (List Bool) → Exp → Bool
   | none, _ => false

@@ -1701,7 +1701,7 @@ private theorem letIn_ref_leak_eq {c : CtCtx} {r : LeakRun} {s : CtLetRefStep}
                 prem.calls sym sig (List.mem_append_right _ m), fun sym sig m =>
                 prem.callsLeak sym sig (List.mem_append_right _ m), hz₁, hz₂, hy₁, hy₂⟩
 
-/-- Compose a first-stage evaluation and leak trace with a normal-exit continuation. -/
+/-- Composes a first-stage evaluation and leak trace with a normal-exit continuation. -/
 private def thenLeak (ev : Option Outcome) (lk : Option LeakTrace)
     (cont : Val → State → LeakTrace → Option LeakTrace) : Option LeakTrace :=
   match ev, lk with
@@ -1709,7 +1709,7 @@ private def thenLeak (ev : Option Outcome) (lk : Option LeakTrace)
   | some _, some l => some l
   | _, _ => none
 
-/-- Unfold `Exp.leak` on `.letIn` into `thenLeak`. -/
+/-- `Exp.leak` on `.letIn` unfolds into `thenLeak`. -/
 private theorem leak_letIn_unfold (ctx : LeakCtx) (ty : Ty) (bound body : Exp) (st : State) :
     (Exp.letIn ty bound body).leak ctx st =
       thenLeak (bound.eval ctx.ctx st.tick) (bound.leak ctx st.tick)
@@ -1721,7 +1721,7 @@ private theorem leak_letIn_unfold (ctx : LeakCtx) (ty : Ty) (bound body : Exp) (
     rcases x with ⟨sig, st'⟩
     cases sig <;> cases bound.leak ctx st.tick <;> rfl
 
-/-- Unfold `Exp.leak` on `.assign` into `thenLeak`. -/
+/-- `Exp.leak` on `.assign` unfolds into `thenLeak`. -/
 private theorem leak_assign_unfold (ctx : LeakCtx) (p : Place) (rhs : Exp) (st : State) :
     (Exp.assign p rhs).leak ctx st =
       thenLeak (rhs.eval ctx.ctx st.tick) (rhs.leak ctx st.tick)
@@ -1736,7 +1736,7 @@ private theorem leak_assign_unfold (ctx : LeakCtx) (p : Place) (rhs : Exp) (st :
     rcases x with ⟨sig, st'⟩
     cases sig <;> cases rhs.leak ctx st.tick <;> rfl
 
-/-- Unfold `Exp.leak` on `.seq` into `thenLeak`. -/
+/-- `Exp.leak` on `.seq` unfolds into `thenLeak`. -/
 private theorem leak_seq_unfold (ctx : LeakCtx) (first second : Exp) (st : State) :
     (Exp.seq first second).leak ctx st =
       thenLeak (first.eval ctx.ctx st.tick) (first.leak ctx st.tick)
@@ -1748,7 +1748,8 @@ private theorem leak_seq_unfold (ctx : LeakCtx) (first second : Exp) (st : State
     rcases x with ⟨sig, st'⟩
     cases sig <;> cases first.leak ctx st.tick <;> rfl
 
-/-- Data for two-stage sequential leakage proofs (`letIn`, `assign`, `seq`). This is data. -/
+/-- Data for two-stage sequential leakage proofs for `letIn`, `assign`, and `seq`. This is
+data. -/
 private structure LeakThenSite where
   /-- the first subexpression -/
   first : Exp
@@ -1807,8 +1808,8 @@ private structure LeakThenOk (c : CtCtx) (s : LeakThenSite) : Prop where
         s.cont₁ v₁ st₁' l = some s.run.tr₁ →
         s.cont₂ v₂ st₂' l = some s.run.tr₂ → s.run.tr₁ = s.run.tr₂
 
-/-- Two-stage sequential leakage composition: evaluate `s.first` in lockstep, handle early exits
-uniformly, and delegate both-normal continuations to `ok.onNormal`. -/
+/-- Two-stage sequential leakage composition evaluates `s.first` in lockstep, handles early exits
+uniformly, and delegates both-normal continuations to `ok.onNormal`. -/
 private theorem leak_then {c : CtCtx} (assm : LockEnvAssumptions c.toLockCtx) {s : LeakThenSite}
     (ihFirst : LeakLock c s.first) (ok : LeakThenOk c s) : s.run.tr₁ = s.run.tr₂ := by
   have lk₁ := ok.lk₁
