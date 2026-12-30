@@ -1037,6 +1037,7 @@ private theorem typeDieOffsetsAux_eq_place (r : Nat → Nat) (pos : Nat) (types 
     simp [typeDieOffsetsAux, Placement.place, typePlacement,
       encodeTypeDie_length_indep (fun _ => 0) r ty, ih]
 
+/-- `typeDieOffsetsAux` preserves the list length. -/
 private theorem typeDieOffsetsAux_length (pos : Nat) (types : List DebugType) :
     (typeDieOffsetsAux pos types).length = types.length := by
   rw [typeDieOffsetsAux_eq_place (fun _ => 0), List.length_map, Placement.place_length]
@@ -1613,8 +1614,6 @@ private structure DwarfExecSplit (image : Image) (debug : DebugUnit) (hdr : Elf.
   bytesEq : executableBytes image debug = hdr.bytes .w64 ++ dwarfExecBody image ++ trailer
   /-- the file type matches the base ELF64 executable header -/
   fileTypeEq : hdr.fileType = (Elf.executableHeader .w64 image).fileType
-  /-- the machine matches the base ELF64 executable header -/
-  machineEq : hdr.machine = (Elf.executableHeader .w64 image).machine
   /-- the entry point matches the base ELF64 executable header -/
   entryEq : hdr.entry = (Elf.executableHeader .w64 image).entry
   /-- the program header offset matches the base ELF64 executable header -/
@@ -1624,7 +1623,7 @@ private structure DwarfExecSplit (image : Image) (debug : DebugUnit) (hdr : Elf.
 
 private theorem dwarfExec_split {image : Image} (h64 : image.machine.width = .w64)
     (debug : DebugUnit) : ∃ hdr trailer, DwarfExecSplit image debug hdr trailer :=
-  ⟨_, _, h64, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨_, _, h64, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem executableBytes_progHeaders {image : Image} {debug : DebugUnit}
     {hdr : Elf.FileHeader} {trailer : List UInt8} (fits : Elf.ImageFits image)

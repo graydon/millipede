@@ -10,11 +10,11 @@ import Millipede.Object.WireProofs
 The headline is `readRelocatable_relocatableBytes`: reading the COFF relocatable file the writer
 gives for a well-formed object gives the object in the form the writer stores it, `normalize`.
 
-The proof follows the reader through the file. `fileHeaderWire` expresses the COFF file header
-as a `Wire.Record`, `readSectionHeaders` reads a table of section headers back via
-`RecordTableView.Valid.map_eq_mul`, `relocatable_parts` cuts the file via `Wire.PartList`,
-`section_read` reads each section, and `symbols_read` and `relocs_read` read the symbol and
-relocation tables via `RecordTableView.Valid.mapM_ok_mul`.
+The proof follows the reader through the file. `readSectionHeaders` reads a table of section
+headers back via `RecordTableView.Valid.map_eq`, `relocatable_parts` cuts the file via
+`Wire.PartList`, `section_read` reads each section, and `symbols_read` and `relocs_read` read the
+symbol and relocation tables via `RecordTableView.Valid.mapM_snd_ok` and
+`RecordTableView.Valid.mapM_ok`.
 -/
 
 namespace Millipede.Coff
@@ -66,7 +66,7 @@ public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.F
     readLe_here_le (by omega)]
 
 /-- A table of section headers that fit reads back from any offset of a file. Each header is found
-with `RecordTableView.Valid.map_eq_mul`. -/
+with `RecordTableView.Valid.map_eq`. -/
 public theorem readSectionHeaders {headers : List SectionHeader}
     (fits : ∀ header ∈ headers, header.Fits) (front rest : List UInt8) :
     (List.range headers.length).map
@@ -80,7 +80,7 @@ public theorem readSectionHeaders {headers : List SectionHeader}
         stride := sectionHeaderSize, enc := SectionHeader.bytes, items := headers } :=
     ⟨SectionHeader.bytes_length, rest, List.drop_left⟩
   simpa using
-    table.map_eq_mul (read := readSectionHeader) (decode := id) fun k hk tail hDrop => by
+    table.map_eq (read := readSectionHeader) (decode := id) fun k hk tail hDrop => by
       rw [show ∀ f o, readSectionHeader f o = readSectionHeader (f.drop o) 0 from fun _ _ => by
           simp [readSectionHeader, readLe_drop],
         hDrop]
@@ -159,18 +159,9 @@ public structure FileParts (obj : Object) : Prop where
   /-- the string table starts at `strStart` and ends the file -/
   strings : (relocatableBytes obj).drop (layout obj).strStart = (symbolNames obj).bytes
 
-private def fileHeaderWire (obj : Object) : Record :=
-  [.le 2 machineAmd64, .le 2 obj.sections.length, .le 4 0, .le 4 (layout obj).symStart,
-    .le 4 obj.symbols.length, .le 2 0, .le 2 0]
-
-private theorem fileHeader_eq_wire (obj : Object) :
-    fileHeader obj = Record.bytes (fileHeaderWire obj) := by
-  simp [fileHeader, fileHeaderWire, Record.bytes, Field.bytes]
-
 /-- An object's file header takes 20 bytes. -/
 theorem fileHeader_length (obj : Object) : (fileHeader obj).length = fileHeaderSize := by
-  rw [fileHeader_eq_wire, Record.bytes_length]
-  rfl
+  simp [fileHeader, length_le, fileHeaderSize]
 
 private def relocatableParts (obj : Object) : PartList :=
   [fileHeader obj, ((headerTable obj).map SectionHeader.bytes).flatten, bodies obj, relocTable obj,
@@ -364,7 +355,7 @@ public theorem readSymbol_bytes {strings : List UInt8} {nsections nameOffset : N
         omega
 
 /-- The symbol table of a well-formed object reads back as its symbols, undefined ones external
-and none with a size. Each record is found with `RecordTableView.Valid.mapM_snd_ok_mul`. -/
+and none with a size. Each record is found with `RecordTableView.Valid.mapM_snd_ok`. -/
 public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.symbols.length).mapM
         (fun i =>
@@ -387,7 +378,7 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
         items := (List.range obj.symbols.length).zip obj.symbols } :=
     ⟨fun _ => symbolBytes_length _ _, (symbolNames obj).bytes, (relocatable_parts obj).symbols⟩
   have hMap :=
-    table.mapM_snd_ok_mul (read := fun f o =>
+    table.mapM_snd_ok (read := fun f o =>
       readSymbol f (symbolNames obj).bytes obj.sections.length o) (decode := fun sym =>
       { sym with
         global := sym.global || sym.def?.isNone, size := 0 })
@@ -469,7 +460,7 @@ public theorem readReloc_bytes {sections : List Section} {nsyms k : Nat} {reloc 
       simp [relocType, field, back, Nat.not_le.mpr symbol, pure, Except.pure]
 
 /-- Each section's relocations read back from the table of relocations grouped by section. Each
-record is found with `RecordTableView.Valid.mapM_ok_mul`. -/
+record is found with `RecordTableView.Valid.mapM_ok`. -/
 public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.sections.length).mapM
         (fun k =>
@@ -497,7 +488,7 @@ public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
       simp only [List.map_append, List.flatten_append, List.append_assoc]
       exact List.drop_left' (by rw [length_flatten_records _ relocBytes_length, Nat.mul_comm])⟩
   simpa using
-    table.mapM_ok_mul (read := fun f o =>
+    table.mapM_ok (read := fun f o =>
       readReloc f (obj.sections.map normalSection) obj.symbols.length k o) (decode := id)
       fun j inside tail hDrop => by
       rw [show
@@ -524,12 +515,10 @@ public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
       rw [← bytes]
       exact relocOk.2.2.2
 
-private theorem fileHeader_reads {obj : Object} (wellFormed : WellFormed obj) :
-    readLe (relocatableBytes obj) 0 2 = machineAmd64 ∧
-      readLe (relocatableBytes obj) 2 2 = obj.sections.length ∧
-      readLe (relocatableBytes obj) 8 4 = (layout obj).symStart ∧
-      readLe (relocatableBytes obj) 12 4 = obj.symbols.length ∧
-      readLe (relocatableBytes obj) 16 2 = 0 := by
+/-- Reading the COFF relocatable file the writer gives for a well-formed object gives the object
+in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
+public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
+    readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have bound := bounded wellFormed
   have count := wellFormed.count.1
   have symbols : obj.symbols.length < 2 ^ 32 := by
@@ -537,22 +526,19 @@ private theorem fileHeader_reads {obj : Object} (wellFormed : WellFormed obj) :
     have := bound.relocs
     simp only [layout, symbolSize] at *
     omega
-  have symStart : (layout obj).symStart < 2 ^ 32 := by
+  have hdr :
+    readLe (relocatableBytes obj) 0 2 = machineAmd64 ∧
+      readLe (relocatableBytes obj) 2 2 = obj.sections.length ∧
+      readLe (relocatableBytes obj) 8 4 = (layout obj).symStart ∧
+      readLe (relocatableBytes obj) 12 4 = obj.symbols.length ∧
+      readLe (relocatableBytes obj) 16 2 = 0 := by
     have := bound.file
-    omega
-  rw [(relocatable_parts obj).headers, fileHeader_eq_wire]
-  exact
-    ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
-      Record.readLe_at_eq (index := 1) rfl rfl (by omega),
-      Record.readLe_at_eq (index := 3) rfl rfl (by omega),
-      Record.readLe_at_eq (index := 4) rfl rfl (by omega),
-      Record.readLe_at_eq (index := 5) rfl rfl (by decide)⟩
-
-/-- Reading the COFF relocatable file the writer gives for a well-formed object gives the object
-in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
-public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
-    readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
-  have hdr := fileHeader_reads wellFormed
+    have hMach : machineAmd64 < 256 ^ 2 := by decide
+    rw [(relocatable_parts obj).headers]
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp only [fileHeader, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub,
+        Nat.le_refl, Nat.sub_self] <;>
+      exact readLe_here_le (by omega)
   have headers :
     (List.range obj.sections.length).map
         (fun k =>

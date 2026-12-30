@@ -9,10 +9,9 @@ public import Millipede.Object.WireProofs
 The facts both the reader's and the loader's proofs read a Mach-O file with. `commands_flatten`
 says that walking the load commands of a file the writer gives finds each command the writer
 wrote, since each command's size field holds its length, `read_command` reads a command's type
-back, `SegmentCommand.headerWire` and `headerWire` express the Mach-O header layouts as
-`Wire.Record`s so every field readback is a `Record.readLe_at_eq` call, and
+back, `SegmentCommand.headerWire` expresses the segment command header as a `Wire.Record`, and
 `SegmentCommand.readsBack` reads back every field of a segment command and its section headers via
-`RecordTableView.Valid.map_eq_mul`.
+`RecordTableView.Valid.map_eq`.
 -/
 
 namespace Millipede.MachO
@@ -238,7 +237,7 @@ public theorem SegmentCommand.read_shape {seg : SegmentCommand}
 
 /-- Every field of a segment command the loader reads and its section headers read back,
 whatever bytes follow it, when its numbers fit. Each section header is found with
-`RecordTableView.Valid.map_eq_mul`. -/
+`RecordTableView.Valid.map_eq`. -/
 public theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits)
     (rest : List UInt8) : seg.ReadsBack (seg.bytes ++ rest) := by
   have wide := fits.wide
@@ -270,7 +269,7 @@ public theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits)
           simp [SegmentCommand.headerWire, field16_length, segmentHeaderSize],
         ← List.drop_drop, body, Record.drop_end]⟩
   simpa using
-    table.map_eq_mul (read := readSectionHeader) (decode := id) fun i hi t hDrop => by
+    table.map_eq (read := readSectionHeader) (decode := id) fun i hi t hDrop => by
       rw [readSectionHeader_drop, hDrop]
       exact readSectionHeader_bytes (fits.sections _ (List.getElem_mem hi)) t
 
@@ -309,32 +308,21 @@ public structure HeaderReadsBack (file : List UInt8) (fileType ncmds flags : Nat
   /-- the flags -/
   flags : readLe file 24 4 = flags
 
-private def headerWire (fileType ncmds sizeofcmds flags : Nat) : Record :=
-  [.le 4 magic64, .le 4 cpuArm64, .le 4 0, .le 4 fileType, .le 4 ncmds, .le 4 sizeofcmds,
-    .le 4 flags, .le 4 0]
-
-private theorem headerBytes_eq_wire (fileType ncmds sizeofcmds flags : Nat) :
-    headerBytes fileType ncmds sizeofcmds flags =
-      Record.bytes (headerWire fileType ncmds sizeofcmds flags) := by
-  simp [headerBytes, headerWire, Record.bytes, Field.bytes]
-
 /-- A file header takes 32 bytes. -/
 public theorem headerBytes_length (fileType ncmds sizeofcmds flags : Nat) :
     (headerBytes fileType ncmds sizeofcmds flags).length = headerSize := by
-  rw [headerBytes_eq_wire, Record.bytes_length]
-  rfl
+  simp [headerBytes, length_le, headerSize]
 
 /-- The fields of a file header read back, whatever bytes follow it, when they fit in 32 bits. -/
 public theorem headerBytes_readsBack {fileType ncmds sizeofcmds flags : Nat}
     (fits : fileType < 2 ^ 32 ∧ ncmds < 2 ^ 32 ∧ flags < 2 ^ 32) (rest : List UInt8) :
     HeaderReadsBack (headerBytes fileType ncmds sizeofcmds flags ++ rest) fileType ncmds flags := by
   obtain ⟨fileType, ncmds, flags⟩ := fits
-  rw [headerBytes_eq_wire]
-  exact
-    ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
-      Record.readLe_at_eq (index := 1) rfl rfl (by decide),
-      Record.readLe_at_eq (index := 3) rfl rfl (by omega),
-      Record.readLe_at_eq (index := 4) rfl rfl (by omega),
-      Record.readLe_at_eq (index := 6) rfl rfl (by omega)⟩
+  have magic : magic64 < 2 ^ 32 := by decide
+  have cpu : cpuArm64 < 2 ^ 32 := by decide
+  constructor <;>
+    simp only [headerBytes, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub,
+      Nat.le_refl, Nat.sub_self] <;>
+    exact readLe_here_le (by omega)
 
 end Millipede.MachO

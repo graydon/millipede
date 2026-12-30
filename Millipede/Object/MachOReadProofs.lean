@@ -9,11 +9,11 @@ The headline is `readRelocatable_relocatableBytes`: reading the Mach-O relocatab
 writer gives for a well-formed object gives the object in the form the writer stores it,
 `normalize`.
 
-The proof follows the reader through the file. `machoPlacement` lifts section layout to
-`Wire.Placement`, `relocatable_parts` cuts the file via `Wire.PartList`, `commands_flatten` walks
-the four load commands and `SegmentCommand.readsBack` reads the section headers back,
-`section_read` reads each section, `symbols_read` reads each symbol via `RecordTableView` and
-`Wire.Record`, and `relocs_read` reads each section's relocations.
+The proof follows the reader through the file. `relocatable_parts` cuts the file via
+`Wire.PartList`, `commands_flatten` walks the four load commands and `SegmentCommand.readsBack`
+reads the section headers back, `section_read` reads each section, `symbols_read` reads each symbol
+via `RecordTableView.Valid.mapM_snd_ok`, and `relocs_read` reads each section's relocations via
+`RecordTableView.Valid.mapM_ok`.
 -/
 
 namespace Millipede.MachO
@@ -22,28 +22,10 @@ open Millipede.Obj Millipede.Bytes Millipede.Wire
 
 /-! ## The layout -/
 
-private def machoPlacement : Placement Section :=
-  { nextOffset := fun pos sec => alignUp pos sec.align, bodyOf := Section.bytes }
-
-private theorem machoPlacement_mono : machoPlacement.Monotone := fun pos sec =>
-  le_alignUp pos sec.align
-
-private theorem placeSections_eq (pos : Nat) (sections : List Section) :
-    placeSections pos sections =
-      (machoPlacement.place pos sections).map fun p => ⟨p.item, p.offset⟩ := by
-  induction sections generalizing pos <;> simp_all [placeSections, Placement.place, machoPlacement]
-
-private theorem sectionBodies_eq (pos : Nat) (sections : List Section) :
-    sectionBodies pos (placeSections pos sections) =
-      machoPlacement.bodies pos (machoPlacement.place pos sections) := by
-  induction sections generalizing pos <;>
-    simp_all [placeSections, sectionBodies, Placement.place, Placement.bodies, machoPlacement]
-
 /-- Placing sections keeps them in order. -/
 theorem placeSections_sec (pos : Nat) (sections : List Section) :
     (placeSections pos sections).map PlacedSection.sec = sections := by
-  rw [placeSections_eq, List.map_map]
-  exact machoPlacement.place_items pos sections
+  induction sections generalizing pos <;> simp_all [placeSections]
 
 /-- The contents of each placed section lie in the sections' bytes at its address. -/
 theorem sectionBodies_split {pos : Nat} {sections : List Section} {placed : PlacedSection}
@@ -51,10 +33,26 @@ theorem sectionBodies_split {pos : Nat} {sections : List Section} {placed : Plac
     ∃ before tail : List UInt8,
       sectionBodies pos (placeSections pos sections) = before ++ placed.sec.bytes ++ tail ∧
         pos + before.length = placed.addr := by
-  rw [placeSections_eq, List.mem_map] at mem
-  obtain ⟨p, hp, rfl⟩ := mem
-  rw [sectionBodies_eq]
-  exact machoPlacement.bodies_split machoPlacement_mono hp
+  induction sections generalizing pos with
+  | nil => simp [placeSections] at mem
+  | cons sec rest ih =>
+    have above := le_alignUp pos sec.align
+    simp only [placeSections, List.mem_cons] at mem
+    rcases mem with rfl | mem
+    · exact
+        ⟨zeros (alignUp pos sec.align - pos),
+          sectionBodies (alignUp pos sec.align + sec.bytes.length)
+            (placeSections (alignUp pos sec.align + sec.bytes.length) rest),
+          by simp only [placeSections, sectionBodies], by
+          simp [zeros]
+          omega⟩
+    · obtain ⟨before, tail, hSplit⟩ := ih mem
+      have length := hSplit.2
+      refine
+        ⟨zeros (alignUp pos sec.align - pos) ++ sec.bytes ++ before, tail, by
+          simp only [placeSections, sectionBodies, hSplit.1, List.append_assoc], ?_⟩
+      simp [zeros]
+      omega
 
 /-- The `k`-th placed section of an object is one of them and holds its `k`-th section. -/
 theorem placed_getD {obj : Object} {k : Nat} (own : k < obj.sections.length) :
@@ -499,7 +497,7 @@ private theorem orderedSymbol_fits {obj : Object} (wellFormed : WellFormed obj) 
           simp [List.getD_eq_getElem?_getD, own, objectSectionHeader], by omega⟩⟩
 
 /-- The symbol table reads back as the symbols in its order, undefined ones external and none
-with a size. Each record is found with `RecordTableView.Valid.mapM_snd_ok_mul`. -/
+with a size. Each record is found with `RecordTableView.Valid.mapM_snd_ok`. -/
 public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.symbols.length).mapM
         (fun i =>
@@ -519,7 +517,7 @@ public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     ⟨fun _ => symbolBytes_length _ _ _, paddedTable (symbolNames obj),
       (relocatable_parts obj).symbols⟩
   have hMap :=
-    table.mapM_snd_ok_mul (read := fun f o =>
+    table.mapM_snd_ok (read := fun f o =>
       readSymbol f (paddedTable (symbolNames obj))
         ((List.range obj.sections.length).map (objectSectionHeader obj)) o)
       (decode := fun sym =>
@@ -634,7 +632,7 @@ theorem sections_read {obj : Object} (wellFormed : WellFormed obj) :
   simp [normalSection, List.getD_eq_getElem?_getD, own]
 
 /-- Each section's relocations read back from the table of relocations grouped by section, each
-renumbered in the symbol table's order. Each record is found with `RecordTableView.Valid.mapM_ok_mul`. -/
+renumbered in the symbol table's order. Each record is found with `RecordTableView.Valid.mapM_ok`. -/
 public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.sections.length).mapM
         (fun k =>
@@ -668,7 +666,7 @@ public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
       exact
         List.drop_left' (by rw [length_flatten_records _ (relocBytes_length obj), Nat.mul_comm])⟩
   exact
-    table.mapM_ok_mul (read := fun f o =>
+    table.mapM_ok (read := fun f o =>
       readReloc f (obj.sections.map normalSection) obj.symbols.length k o) (decode := renumber obj)
       fun j inside tail hDrop => by
       rw [readReloc_drop, hDrop]

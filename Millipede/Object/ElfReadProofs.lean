@@ -253,6 +253,7 @@ public def relocSymBound : WordWidth → Nat
   | .w32 => 2 ^ 24
   | .w64 => 2 ^ 32
 
+/-- Every machine's `wordBound` equals `256 ^ wordBytes m.width`. -/
 private theorem wordBound_eq (m : Machine) : wordBound m = 256 ^ wordBytes m.width := by
   cases m <;> decide
 
@@ -266,6 +267,7 @@ private abbrev strtabEntry (obj : Object) : SectionEntry :=
   { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := (symbolNames obj).bytes,
     size := (symbolNames obj).bytes.length }
 
+/-- A well-formed object has fewer than `relocSymBound obj.machine.width` symbols. -/
 private theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     obj.symbols.length < relocSymBound obj.machine.width := by
   cases h : obj.machine.width
@@ -284,6 +286,7 @@ private theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     simp only [relocSymBound]
     omega
 
+/-- An object's section keeps its name in the file. -/
 private theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
   unfold objectSection
   split <;> rfl
@@ -424,6 +427,7 @@ theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
     (try split) <;>
     decide
 
+/-- Two's-complement decoding recovers any signed integer within the signed `wordBytes w` range. -/
 private theorem decodeSigned_mod (w : WordWidth) {x : Int}
     (lo : -(2 ^ (8 * wordBytes w - 1) : Int) ≤ x) (hi : x < 2 ^ (8 * wordBytes w - 1)) :
     let u := (x % (256 ^ wordBytes w : Int)).toNat
@@ -571,7 +575,7 @@ public theorem readRelocs_eq {obj : Object} (wellFormed : WellFormed obj) {file 
         stride := relaEntrySize obj.machine.width, enc := relocBytes obj.machine.width obj,
         items := secRelocs } :=
     ⟨relocBytes_length obj.machine.width obj, hTable⟩
-  exact
+  simpa only [Nat.mul_comm, secIdx, secRelocs, relocsOf] using
     table.mapM_ok (read := fun f o =>
       readReloc obj.machine.width obj.machine f ((List.range obj.symbols.length).map (· + 1)) secIdx
         o)
@@ -798,6 +802,7 @@ private theorem RelocatableLayout.header_eq_at {w : WordWidth} {obj : Object}
   rw [← layout.placed_entry inRange]
   simp [RelocatableLayout.headers, List.getD_eq_getElem?_getD, inRange, PlacedSection.header]
 
+/-- Indexing into an appended list splits by the left list's length. -/
 private theorem getD_append {α : Type} [Inhabited α] (xs ys : List α) (k : Nat) :
     (xs ++ ys).getD k default =
       if k < xs.length then xs.getD k default else ys.getD (k - xs.length) default := by
@@ -938,6 +943,7 @@ private theorem RelocatableLayout.nameOffset_lt {w : WordWidth} {obj : Object}
   dsimp only at shstrLe
   omega
 
+/-- Every placed section header in a fitting `RelocatableLayout` fits the wire widths of `w`. -/
 private theorem RelocatableLayout.headers_fit {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) {k : Nat}
     (inRange : k < layout.placed.length) :
@@ -1275,6 +1281,8 @@ private theorem RelocatableLayout.relocs_read {w : WordWidth} {obj : Object}
       simp only [relaEntry, fits.width] at hHdr tableRela ⊢
       exact ⟨by rw [hHdr], by rw [hHdr], restRela, by simpa [hHdr] using tableRela⟩
 
+/-- Filtering the section-header indices of `layout` for loaded sections selects exactly the
+indices `1 .. obj.sections.length`. -/
 private theorem RelocatableLayout.loaded_eq {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
     (List.range (layout.headers.length + 1)).filter
@@ -1292,6 +1300,8 @@ private theorem RelocatableLayout.loaded_eq {w : WordWidth} {obj : Object}
         simp)]
   simp [Nat.add_comm]
 
+/-- Reading the section header table of a fitting `RelocatableLayout` recovers `default ::
+layout.headers`. -/
 private theorem RelocatableLayout.headers_read {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
     (List.range (layout.headers.length + 1)).map
@@ -1329,9 +1339,9 @@ private theorem RelocatableLayout.headers_read {w : WordWidth} {obj : Object}
           Nat.succ =
         fun i =>
         readSectionHeader w layout.bytes
-          (layout.headersOffset + sectionHeaderSize w + i * sectionHeaderSize w) := by
+          (layout.headersOffset + sectionHeaderSize w + sectionHeaderSize w * i) := by
       funext i
-      simp only [Function.comp_apply, Nat.succ_mul]
+      simp only [Function.comp_apply, Nat.succ_mul, Nat.mul_comm (sectionHeaderSize w)]
       congr 1
       omega
     rw [hShift, hMap]
@@ -1340,6 +1350,7 @@ private theorem RelocatableLayout.headers_read {w : WordWidth} {obj : Object}
     have hk' : k < layout.placed.length := by simpa using hk
     simp [RelocatableLayout.headers, List.getD_eq_getElem?_getD, hk']
 
+/-- Reading the `.shstrtab` section of a fitting `RelocatableLayout` recovers `layout.names.bytes`. -/
 private theorem RelocatableLayout.names_read {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) :
     contents layout.bytes ((default :: layout.headers).getD layout.headers.length default) =
@@ -1390,6 +1401,7 @@ private theorem RelocatableLayout.header_reads {w : WordWidth} {obj : Object}
       rw [layout.bytes_eq, hHeadersLen, layout.header_eq]
       exact FileHeader.read_shstrndx _ w _ hShstrFits⟩
 
+/-- Reading `layout.bytes` with `readRelocatableOf w` returns `normalize obj` when `layout` fits. -/
 private theorem RelocatableLayout.readRelocatableOf_eq {w : WordWidth} {obj : Object}
     (layout : RelocatableLayout w obj) (fits : layout.Fits) :
     readRelocatableOf w layout.bytes = .ok (normalize obj) := by

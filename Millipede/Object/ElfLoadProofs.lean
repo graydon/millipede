@@ -11,12 +11,12 @@ an image whose numbers fit the file's fields, the state it gives is `Loaded.ofIm
 segment of the image is mapped at its address plus the load bias with its bytes, its memory size
 and the permissions of its kind, and execution starts at the image's entry plus the bias.
 
-Three groups of lemmas feed it. `FileHeader.wire` and `loadHeaderWire` express the ELF file and
-program headers as declarative `Wire.Record` layouts so every header readback lemma is a single
-`Record.readLe_at_eq` call. `programHeaders_executableBytes` reads the program headers back using
-`drop_flatten_records`, and `executableBytes_segment` finds each segment's bytes at the file offset
-its header names. Last, `load_ok` says what state a successful load gives in terms of the fields it
-reads, so the headline follows by rewriting those fields.
+Three groups of lemmas feed it. `FileHeader.wire` expresses the ELF file header as a declarative
+`Wire.Record` layout so every file header readback lemma is a single `Record.readLe_at_eq` call.
+`programHeaders_executableBytes` reads the program headers back using `drop_flatten_records`, and
+`executableBytes_segment` finds each segment's bytes at the file offset its header names. Last,
+`load_ok` says what state a successful load gives in terms of the fields it reads, so the headline
+follows by rewriting those fields.
 -/
 
 namespace Millipede.Elf
@@ -147,42 +147,24 @@ structure HeaderFits (w : WordWidth) (placed : PlacedSegment) : Prop where
   /-- the segment's size in memory -/
   memSize : placed.segment.memSize < 256 ^ wordBytes w
 
-private def loadHeaderWire : WordWidth → PlacedSegment → Record
-  | .w32, p =>
-    [.le 4 ptLoad, .le 4 p.offset, .le 4 p.segment.vaddr, .le 4 p.segment.vaddr,
-      .le 4 p.segment.bytes.length, .le 4 p.segment.memSize, .le 4 (segmentFlags p.segment.kind),
-      .le 4 pageSize]
-  | .w64, p =>
-    [.le 4 ptLoad, .le 4 (segmentFlags p.segment.kind), .le 8 p.offset, .le 8 p.segment.vaddr,
-      .le 8 p.segment.vaddr, .le 8 p.segment.bytes.length, .le 8 p.segment.memSize, .le 8 pageSize]
-
-private theorem loadHeaderBytes_eq_wire (w : WordWidth) (placed : PlacedSegment) :
-    loadHeaderBytes w placed = Record.bytes (loadHeaderWire w placed) := by
-  cases w <;> simp [loadHeaderBytes, loadHeaderWire, Record.bytes, Field.bytes]
-
 /-- The program header of a segment reads back, whatever bytes follow it, when its numbers fit in
 `wordBytes w` bytes. -/
 theorem readProgramHeader_load (w : WordWidth) (placed : PlacedSegment) (fits : HeaderFits w placed)
     (rest : List UInt8) :
     readProgramHeader w (loadHeaderBytes w placed ++ rest) 0 = placed.header := by
-  have flags : segmentFlags placed.segment.kind < 256 ^ 4 := by cases placed.segment.kind <;> decide
-  rw [loadHeaderBytes_eq_wire w placed]
+  have offset := fits.offset
+  have vaddr := fits.vaddr
+  have fileSize := fits.fileSize
+  have memSize := fits.memSize
+  have flags : segmentFlags placed.segment.kind < 2 ^ 32 := by cases placed.segment.kind <;> decide
+  have pt : ptLoad < 2 ^ 32 := by decide
   cases w <;>
-    simp only [readProgramHeader, PlacedSegment.header, Nat.zero_add, ProgramHeader.mk.injEq]
-  · exact
-      ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
-        Record.readLe_at_eq (index := 6) rfl rfl flags,
-        Record.readLe_at_eq (index := 1) rfl rfl fits.offset,
-        Record.readLe_at_eq (index := 2) rfl rfl fits.vaddr,
-        Record.readLe_at_eq (index := 4) rfl rfl fits.fileSize,
-        Record.readLe_at_eq (index := 5) rfl rfl fits.memSize⟩
-  · exact
-      ⟨Record.readLe_at_eq (index := 0) rfl rfl (by decide),
-        Record.readLe_at_eq (index := 1) rfl rfl flags,
-        Record.readLe_at_eq (index := 2) rfl rfl fits.offset,
-        Record.readLe_at_eq (index := 3) rfl rfl fits.vaddr,
-        Record.readLe_at_eq (index := 5) rfl rfl fits.fileSize,
-        Record.readLe_at_eq (index := 6) rfl rfl fits.memSize⟩
+    ( simp only [wordBytes, Nat.reducePow] at offset vaddr fileSize memSize
+      simp only [readProgramHeader, loadHeaderBytes, List.append_assoc, PlacedSegment.header,
+        Nat.zero_add, readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl,
+        Nat.sub_self]
+      rw [readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
+        readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega)])
 
 /-- The program header of the stack reads back. -/
 theorem readProgramHeader_stack (w : WordWidth) (rest : List UInt8) :
@@ -220,8 +202,7 @@ public theorem executableBytes_header (image : Image) :
 /-- A program header for `w` takes `programHeaderSize w` bytes. -/
 public theorem loadHeaderBytes_length (w : WordWidth) (placed : PlacedSegment) :
     (loadHeaderBytes w placed).length = programHeaderSize w := by
-  rw [loadHeaderBytes_eq_wire w placed, Record.bytes_length]
-  cases w <;> rfl
+  cases w <;> simp [loadHeaderBytes, length_le, programHeaderSize]
 
 /-- The headers of an executable end where its segments start. -/
 public theorem executablePrefix_length (w : WordWidth) (image : Image) :

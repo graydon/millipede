@@ -8,16 +8,17 @@ public import Millipede.Object.Bytes
 Shared proof abstractions for binary object and executable formats (`Millipede/Object/`).
 
 Theorem map:
-- `Record.bytes_length`, `Record.readLe_at_mod`, `Record.readLe_at_eq`, `Record.readLe_of_fits`,
-  `Record.slice_at_eq`, `Record.take_head_prefix`, and `Record.drop_end` prove byte lengths and
-  field readback for declarative fixed-width `Wire.Record` specifications.
-- `RecordTableView.Valid.drop_at`, `RecordTableView.Valid.map_eq`, and
-  `RecordTableView.Valid.mapM_ok` read back tables of fixed-size records.
+- `Record.bytes_length`, `Record.readLe_at_eq`, `Record.slice_at_eq`, `Record.take_head_prefix`,
+  and `Record.drop_end` prove byte lengths and field readback for declarative fixed-width
+  `Wire.Record` specifications.
+- `RecordTableView.Valid.drop_at`, `RecordTableView.Valid.map_eq`,
+  `RecordTableView.Valid.mapM_ok`, and `RecordTableView.Valid.mapM_snd_ok` read back tables of
+  fixed-size records at `base + stride * index`.
 - `Placement.place_items`, `Placement.place_length`, `Placement.bodies_length`,
   `Placement.bodies_split`, `Placement.bodies_split_at`, and `Placement.bodies_unpadded` cover
   aligned and sequential section and segment placement.
-- `PartList.bytes_length`, `PartList.drop_at`, `PartList.drop_at_eq`, `PartList.slice_at`,
-  `slice_eq_after_prefix`, and `readLe_eq_after_prefix` handle multi-part file slicing.
+- `PartList.bytes_length`, `PartList.drop_at_eq`, `PartList.slice_at`, `slice_eq_after_prefix`,
+  and `readLe_eq_after_prefix` handle multi-part file slicing.
 -/
 
 namespace Millipede.Wire
@@ -50,12 +51,6 @@ public def Field.size : Field → Nat
   | .le width _ => width
   | .raw bytes => bytes.length
 
-/-- Whether a wire field's value fits in its little-endian width. -/
-@[expose]
-public def Field.Fits : Field → Prop
-  | .le width value => value < 256 ^ width
-  | .raw _ => True
-
 /-- The encoded bytes of a wire record, concatenating its fields in order. -/
 @[expose]
 public def Record.bytes : Record → List UInt8
@@ -75,13 +70,8 @@ public def Record.offset : Record → Nat → Nat
   | _, 0 => 0
   | field :: rest, index + 1 => field.size + Record.offset rest index
 
-/-- Whether every integer field in a wire record fits in its little-endian width. -/
-@[expose]
-public def Record.Fits (record : Record) : Prop :=
-  ∀ field ∈ record, field.Fits
-
 /-- One wire field encodes to `field.size` bytes. -/
-public theorem Field.bytes_length (field : Field) : field.bytes.length = field.size := by
+private theorem Field.bytes_length (field : Field) : field.bytes.length = field.size := by
   cases field with
   | le width value => exact length_le width value
   | raw bytes => rfl
@@ -99,7 +89,7 @@ public theorem Record.drop_end (record : Record) (rest : List UInt8) :
 
 /-- Dropping to the offset of field `index` exposes `record[index].bytes` followed by the rest of
 the record and `rest`. -/
-public theorem Record.drop_offset {record : Record} {index : Nat} (inRange : index < record.length)
+private theorem Record.drop_offset {record : Record} {index : Nat} (inRange : index < record.length)
     (rest : List UInt8) :
     (Record.bytes record ++ rest).drop (Record.offset record index) =
       record[index].bytes ++ (Record.bytes (record.drop (index + 1)) ++ rest) := by
@@ -124,7 +114,7 @@ private theorem getElem?_some_getElem {α : Type} {xs : List α} {i : Nat} {x : 
   exact ⟨hi, Option.some.inj h⟩
 
 /-- Reading a little-endian integer field at its offset yields its value modulo `256 ^ width`. -/
-public theorem Record.readLe_at_mod {record : Record} {index off width value : Nat}
+private theorem Record.readLe_at_mod {record : Record} {index off width value : Nat}
     {rest : List UInt8} (atIdx : record[index]? = some (.le width value))
     (hOff : off = Record.offset record index) :
     readLe (Record.bytes record ++ rest) off width = value % 256 ^ width := by
@@ -140,13 +130,6 @@ public theorem Record.readLe_at_eq {record : Record} {index off width value : Na
     (hOff : off = Record.offset record index) (fits : value < 256 ^ width) :
     readLe (Record.bytes record ++ rest) off width = value :=
   (Record.readLe_at_mod atIdx hOff).trans (Nat.mod_eq_of_lt fits)
-
-/-- Reading a little-endian integer field from a fitting record recovers its exact value. -/
-public theorem Record.readLe_of_fits {record : Record} {index off width value : Nat}
-    {rest : List UInt8} (hFits : Record.Fits record)
-    (atIdx : record[index]? = some (.le width value)) (hOff : off = Record.offset record index) :
-    readLe (Record.bytes record ++ rest) off width = value :=
-  Record.readLe_at_eq atIdx hOff (hFits (.le width value) (List.mem_of_getElem? atIdx))
 
 /-- Taking `len` bytes at the offset of a raw field of length `len` recovers the raw bytes. -/
 public theorem Record.slice_at_eq {record : Record} {index off len : Nat} {bs rest : List UInt8}
@@ -196,42 +179,18 @@ public structure RecordTableView.Valid {α : Type} (view : RecordTableView α) :
   /-- dropping `view.base` bytes from `view.file` begins with the flattened encoded records -/
   dropped : ∃ rest, view.file.drop view.base = (view.items.map view.enc).flatten ++ rest
 
-/-- Dropping to record `index` in a valid table exposes `view.enc view.items[index]` followed by a
-trailing byte list. -/
+/-- Dropping to record `index` at `view.base + view.stride * index` exposes its encoded bytes
+followed by a trailing byte list. -/
 public theorem RecordTableView.Valid.drop_at {α : Type} {view : RecordTableView α}
     (valid : view.Valid) {index : Nat} (inRange : index < view.items.length) :
     ∃ tail,
-      view.file.drop (view.base + index * view.stride) = view.enc view.items[index] ++ tail := by
-  obtain ⟨rest, hDrop⟩ := valid.dropped
-  exact ⟨_, by rw [← List.drop_drop, hDrop, drop_flatten_records valid.sized inRange]⟩
-
-/-- Dropping to record `index` at `view.base + view.stride * index` exposes its encoded bytes. -/
-public theorem RecordTableView.Valid.drop_at_mul {α : Type} {view : RecordTableView α}
-    (valid : view.Valid) {index : Nat} (inRange : index < view.items.length) :
-    ∃ tail,
       view.file.drop (view.base + view.stride * index) = view.enc view.items[index] ++ tail := by
-  rw [Nat.mul_comm]
-  exact valid.drop_at inRange
+  obtain ⟨rest, hDrop⟩ := valid.dropped
+  exact ⟨_, by rw [Nat.mul_comm, ← List.drop_drop, hDrop, drop_flatten_records valid.sized inRange]⟩
 
 /-- Mapping a pure record reader over every index of a valid table produces `view.items.map decode`
-when the reader decodes each encoded record at its dropped offset. -/
+when the reader decodes each encoded record at `view.base + view.stride * i`. -/
 public theorem RecordTableView.Valid.map_eq {α β : Type} {view : RecordTableView α}
-    {read : List UInt8 → Nat → β} {decode : α → β} (valid : view.Valid)
-    (readAt :
-      ∀ i (inRange : i < view.items.length) tail,
-        view.file.drop (view.base + i * view.stride) = view.enc view.items[i] ++ tail →
-          read view.file (view.base + i * view.stride) = decode view.items[i]) :
-    (List.range view.items.length).map (fun i => read view.file (view.base + i * view.stride)) =
-      view.items.map decode := by
-  apply List.ext_getElem (by simp)
-  intro i hi _
-  simp only [List.length_map, List.length_range] at hi
-  obtain ⟨tail, hDrop⟩ := valid.drop_at hi
-  simp only [List.getElem_map, List.getElem_range]
-  exact readAt i hi tail hDrop
-
-/-- Commuted-stride variant of `RecordTableView.Valid.map_eq` for `view.base + view.stride * i`. -/
-public theorem RecordTableView.Valid.map_eq_mul {α β : Type} {view : RecordTableView α}
     {read : List UInt8 → Nat → β} {decode : α → β} (valid : view.Valid)
     (readAt :
       ∀ i (inRange : i < view.items.length) tail,
@@ -239,10 +198,12 @@ public theorem RecordTableView.Valid.map_eq_mul {α β : Type} {view : RecordTab
           read view.file (view.base + view.stride * i) = decode view.items[i]) :
     (List.range view.items.length).map (fun i => read view.file (view.base + view.stride * i)) =
       view.items.map decode := by
-  simpa only [Nat.mul_comm] using
-    valid.map_eq (read := read) (decode := decode) fun i hi tail hDrop => by
-      rw [Nat.mul_comm] at hDrop ⊢
-      exact readAt i hi tail hDrop
+  apply List.ext_getElem (by simp)
+  intro i hi _
+  simp only [List.length_map, List.length_range] at hi
+  obtain ⟨tail, hDrop⟩ := valid.drop_at hi
+  simp only [List.getElem_map, List.getElem_range]
+  exact readAt i hi tail hDrop
 
 private theorem range_mapM_ok {α β ε : Type} {f : Nat → Except ε β} {g : α → β} {items : List α}
     (each : ∀ i (hi : i < items.length), f i = .ok (g items[i])) :
@@ -256,38 +217,22 @@ private theorem range_mapM_ok {α β ε : Type} {f : Nat → Except ε β} {g : 
     rfl
 
 /-- Mapping a fallible record reader over every index of a valid table returns
-`.ok (view.items.map decode)` when each record decodes successfully. -/
+`.ok (view.items.map decode)` when each record decodes at `view.base + view.stride * i`. -/
 public theorem RecordTableView.Valid.mapM_ok {α β ε : Type} {view : RecordTableView α}
-    {read : List UInt8 → Nat → Except ε β} {decode : α → β} (valid : view.Valid)
-    (readAt :
-      ∀ i (inRange : i < view.items.length) tail,
-        view.file.drop (view.base + i * view.stride) = view.enc view.items[i] ++ tail →
-          read view.file (view.base + i * view.stride) = .ok (decode view.items[i])) :
-    (List.range view.items.length).mapM (fun i => read view.file (view.base + i * view.stride)) =
-      .ok (view.items.map decode) :=
-  range_mapM_ok fun i hi =>
-    let ⟨tail, hDrop⟩ := valid.drop_at hi
-    readAt i hi tail hDrop
-
-/-- Commuted-stride variant of `RecordTableView.Valid.mapM_ok` for `view.base + view.stride * i`. -/
-public theorem RecordTableView.Valid.mapM_ok_mul {α β ε : Type} {view : RecordTableView α}
     {read : List UInt8 → Nat → Except ε β} {decode : α → β} (valid : view.Valid)
     (readAt :
       ∀ i (inRange : i < view.items.length) tail,
         view.file.drop (view.base + view.stride * i) = view.enc view.items[i] ++ tail →
           read view.file (view.base + view.stride * i) = .ok (decode view.items[i])) :
     (List.range view.items.length).mapM (fun i => read view.file (view.base + view.stride * i)) =
-      .ok (view.items.map decode) := by
-  simpa only [Nat.mul_comm] using
-    valid.mapM_ok (read := read) (decode := decode) fun i hi tail hDrop => by
-      rw [Nat.mul_comm] at hDrop ⊢
-      exact readAt i hi tail hDrop
+      .ok (view.items.map decode) :=
+  range_mapM_ok fun i hi =>
+    let ⟨tail, hDrop⟩ := valid.drop_at hi
+    readAt i hi tail hDrop
 
-/-- Commuted-stride fallible readback of a paired table returning `(view.items.map Prod.snd).map
-decode`. -/
-public theorem RecordTableView.Valid.mapM_snd_ok_mul {α β γ ε : Type}
-    {view : RecordTableView (α × β)} {read : List UInt8 → Nat → Except ε γ} {decode : β → γ}
-    (valid : view.Valid)
+/-- Fallible readback of a paired table returning `(view.items.map Prod.snd).map decode`. -/
+public theorem RecordTableView.Valid.mapM_snd_ok {α β γ ε : Type} {view : RecordTableView (α × β)}
+    {read : List UInt8 → Nat → Except ε γ} {decode : β → γ} (valid : view.Valid)
     (readAt :
       ∀ i (inRange : i < view.items.length) tail,
         view.file.drop (view.base + view.stride * i) = view.enc view.items[i] ++ tail →
@@ -295,7 +240,7 @@ public theorem RecordTableView.Valid.mapM_snd_ok_mul {α β γ ε : Type}
     (List.range view.items.length).mapM (fun i => read view.file (view.base + view.stride * i)) =
       .ok ((view.items.map Prod.snd).map decode) := by
   rw [List.map_map]
-  exact valid.mapM_ok_mul readAt
+  exact valid.mapM_ok readAt
 
 /-! ## Generic aligned placement -/
 
@@ -453,7 +398,7 @@ public theorem PartList.bytes_length (parts : PartList) :
 
 /-- Dropping `PartList.offset parts index` bytes from `PartList.bytes parts` leaves the
 concatenated tail from chunk `index` onward. -/
-public theorem PartList.drop_at (parts : PartList) (index : Nat) :
+private theorem PartList.drop_at (parts : PartList) (index : Nat) :
     (PartList.bytes parts).drop (PartList.offset parts index) =
       PartList.bytes (parts.drop index) := by
   induction parts generalizing index with

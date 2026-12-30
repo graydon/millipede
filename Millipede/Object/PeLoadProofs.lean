@@ -425,14 +425,14 @@ private theorem descriptor_fields {image : Image} {code data : Segment}
         (((List.range image.imports.length).map (lookupBytes image)).flatten ++
           ((importNames image).bytes ++ importPad image)),
       by simp [importFile, importBytes]⟩
-  obtain ⟨dtail, record⟩ := descTable.drop_at_mul (index := i) (by simpa using inRange)
+  obtain ⟨dtail, record⟩ := descTable.drop_at (index := i) (by simpa using inRange)
   simp only [Nat.zero_add, List.getElem_zipIdx, Nat.zero_add, descriptorBytes_eq_wire] at record
   have lookTable :
     RecordTableView.Valid
       { file := importFile image, base := lookupStart image, stride := 16, enc := lookupBytes image,
         items := List.range image.imports.length } :=
     ⟨(descriptor_lengths image).2, _, importFile_drop_lookups image⟩
-  obtain ⟨ltail, lookup⟩ := lookTable.drop_at_mul (index := i) (by simpa using inRange)
+  obtain ⟨ltail, lookup⟩ := lookTable.drop_at (index := i) (by simpa using inRange)
   simp only [List.getElem_range, lookupBytes, List.append_assoc] at lookup
   have smallHint : hintName image i < 256 ^ 8 := by
     simp only [hintName, namesStart, lookupStart] at length size ⊢
