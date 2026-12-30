@@ -634,26 +634,27 @@ private theorem step_sim_outside (hs : HoistStep width) (hOut : ¬hs.hc.inLoop h
 public theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (Instr Nat))
     (ok : checkStep fn.code plan = .ok code') : Opt.Keeps width fn (Opt.withCode fn code') :=
   let hc : HoistCtx := ⟨fn.code, plan, code', checkStep_ok ok⟩
-  Opt.keeps_of_cfgFact (liveAt hc.plan.live)
-    (fun setting _ state state' => SimState hc setting state state')
-    (fun setting state hpc0 => by
-      by_cases hZero : hc.pre.length = 0
-      · obtain ⟨state1, hran, hsim⟩ :=
-          hc.enterLoop (setting := setting) (hpc0.trans hZero.symm) rfl fun _ _ => rfl
-        exact ⟨hc.hoisted.length, state1, hran, hsim⟩
-      · exact ⟨0, state, rfl, rfl, fun _ _ => rfl, by simp [show ¬hc.inLoop state.pc by omega]⟩)
-    (fun setting state state' instr cfg sim hi hstep => by
-      let hs : HoistStep width := ⟨hc, setting, state, state', instr, cfg, sim, hi, hstep⟩
-      by_cases hIn : hc.inLoop state.pc
-      · have hiMask : state.pc - hc.pre.length < hc.plan.mask.length := by
-          have := hc.chk.maskLen
-          dsimp only [HoistCtx.inLoop, HoistCtx.loop] at hIn
-          omega
-        obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (isSome_getElem?_iff.mpr hiMask)
-        cases b with
-        | false => exact step_sim_hoisted hs hIn hb
-        | true => exact step_sim_kept hs hIn hb
-      · exact step_sim_outside hs hIn)
+  Opt.keeps_of_cfgFact
+    { factAt := liveAt hc.plan.live
+      Rel := fun setting _ state state' => SimState hc setting state state'
+      entry := fun setting state hpc0 => by
+        by_cases hZero : hc.pre.length = 0
+        · obtain ⟨state1, hran, hsim⟩ :=
+            hc.enterLoop (setting := setting) (hpc0.trans hZero.symm) rfl fun _ _ => rfl
+          exact ⟨hc.hoisted.length, state1, hran, hsim⟩
+        · exact ⟨0, state, rfl, rfl, fun _ _ => rfl, by simp [show ¬hc.inLoop state.pc by omega]⟩
+      stepAt := fun setting state state' instr cfg sim hi hstep => by
+        let hs : HoistStep width := ⟨hc, setting, state, state', instr, cfg, sim, hi, hstep⟩
+        by_cases hIn : hc.inLoop state.pc
+        · have hiMask : state.pc - hc.pre.length < hc.plan.mask.length := by
+            have := hc.chk.maskLen
+            dsimp only [HoistCtx.inLoop, HoistCtx.loop] at hIn
+            omega
+          obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (isSome_getElem?_iff.mpr hiMask)
+          cases b with
+          | false => exact step_sim_hoisted hs hIn hb
+          | true => exact step_sim_kept hs hIn hb
+        · exact step_sim_outside hs hIn }
 
 end Soundness
 
@@ -839,7 +840,8 @@ private theorem ranked_jump (rc : RankedCtx) (e : Opt.ZeroChargeEdge rc.hc.code'
     exact fallsLabel h1
   | absent _ h2 => exact nomatch hfl''.symm.trans h2
 
-/-- Any zero-charge edge starting inside the hoisted prefix strictly decreases `rc.hc.sr rc.rank`. -/
+/-- Any zero-charge edge starting inside the hoisted prefix strictly decreases
+`rc.hc.sr rc.rank`. -/
 private theorem ranked_hoisted (rc : RankedCtx) (e : Opt.ZeroChargeEdge rc.hc.code')
     (hlo : rc.hc.pre.length ≤ e.pc) (hhi : e.pc < rc.hc.pre.length + rc.hc.hoisted.length) :
     rc.hc.sr rc.rank e.q < rc.hc.sr rc.rank e.pc := by
@@ -863,7 +865,8 @@ private theorem ranked_hoisted (rc : RankedCtx) (e : Opt.ZeroChargeEdge rc.hc.co
   repeat (split <;> try omega)
 
 /-- For any index `pc'` outside the hoisted prefix whose successor `pc' + 1` is valid, the
-successor in `rc.hc.code` at `origPc pc' + 1` is valid and has rank at least `rank (origPc (pc' + 1))`. -/
+successor in `rc.hc.code` at `origPc pc' + 1` is valid and has rank at least
+`rank (origPc (pc' + 1))`. -/
 private theorem origPc_succ_rank_le (rc : RankedCtx) {pc' : Nat}
     (hNotHoist : pc' < rc.hc.pre.length ∨ rc.hc.pre.length + rc.hc.hoisted.length ≤ pc')
     (hval : (rc.hc.code'[pc' + 1]?).isSome) :

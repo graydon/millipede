@@ -14,8 +14,9 @@ source, that a slot live across a call sits where calls keep it, and that the pa
 distinct locations.
 
 `AllocCheck.sound` says that when the checker accepts, the new function returns whatever the old
-one returns. The proof is a forward simulation, `runSteps_sim_out`, in which each location holds the
-word of every live slot assigned to it, and `AllocCheck.run_sim` states it for whole functions.
+one returns. The proof is a forward simulation via `allocCfgDom` and `Opt.CfgFactDomain.toCfgSim`,
+in which each location holds the word of every live slot assigned to it, and `AllocCheck.run_sim`
+states it for whole functions.
 -/
 
 namespace Millipede.Backend
@@ -728,7 +729,9 @@ public theorem AllocCheck.run_sim (accepted : AllocAccepted M)
   | some state =>
     simp only [hentry, Option.bind_some, Option.map_eq_some_iff] at h
     obtain ⟨inner, hrun, rfl⟩ := h
-    let sim : CheckedSim M width := ⟨_, _, _, _, _, checked, settings.agree⟩
+    let sim : CheckedSim M width :=
+      { clobbers := accepted.clobbers, fn := accepted.fn, alloc := accepted.alloc,
+        src := settings.src, dst := settings.dst, checked, agree := settings.agree }
     obtain ⟨tstate, htentry, m⟩ := entry_matches sim call hentry
     obtain ⟨steps', config', hSim⟩ := (allocCfgDom sim).toCfgSim.runSteps_out m hrun
     have hResRun :

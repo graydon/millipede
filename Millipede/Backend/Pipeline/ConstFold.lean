@@ -654,17 +654,18 @@ public theorem foldFn_keeps (fn : Fn Nat) :
       hintsOk width hints fn.code = true →
         Opt.Keeps width fn (Opt.withCode fn (foldFrom width hints [] fn.code)) :=
     fun {hints} ok =>
-    Opt.keeps_of_cfgFact (factsAt width hints [] fn.code)
-      (fun _ f old new => new = old ∧ Holds f old.vals)
-      (fun _ st hpc => ⟨0, st, rfl, rfl, by simpa [hpc] using holds_zero ok st.vals⟩)
-      (fun setting old new instr cfg ⟨hEq, hHolds⟩ hi hstep => by
-        subst hEq
-        refine ⟨1, cfg, by rw [Opt.runSteps_one, step_fold setting fn.code hHolds, hstep], ?_⟩
-        cases cfg with
-        | returned _ => rfl
-        | running next =>
-          simp only [hintsOk, Bool.and_eq_true] at ok
-          exact ⟨rfl, holds_step ⟨setting, fn.code, new, next, instr, hi, hstep⟩ ok.2 hHolds⟩)
+    Opt.keeps_of_cfgFact
+      { factAt := factsAt width hints [] fn.code
+        Rel := fun _ f old new => new = old ∧ Holds f old.vals
+        entry := fun _ st hpc => ⟨0, st, rfl, rfl, by simpa [hpc] using holds_zero ok st.vals⟩
+        stepAt := fun setting old new instr cfg ⟨hEq, hHolds⟩ hi hstep => by
+          subst hEq
+          refine ⟨1, cfg, by rw [Opt.runSteps_one, step_fold setting fn.code hHolds, hstep], ?_⟩
+          cases cfg with
+          | returned _ => rfl
+          | running next =>
+            simp only [hintsOk, Bool.and_eq_true] at ok
+            exact ⟨rfl, holds_step ⟨setting, fn.code, new, next, instr, hi, hstep⟩ ok.2 hHolds⟩ }
   simp only [foldFn, foldCode]
   split
   · exact keepsHints ‹_›

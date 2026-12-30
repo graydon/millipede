@@ -732,45 +732,47 @@ private theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
     have hlabels : ∀ l, findLabel code' l = findLabel fn.code l :=
       findLabel_congr (checkDeadDefs_labels ok)
     exact
-      Opt.keeps_of_cfgFact (liveAt live) (fun _ _ old new => Opt.LiveAgree live old new)
-        (fun _ st _ => ⟨0, st, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩)
-        (fun setting old new instr cfg agree hi hstep => by
-          obtain ⟨instr', hj0, verdict⟩ := checkDeadDefs_at ok hi
-          cases verdict with
-          | kept heq huses hsuccs =>
-            subst heq
-            let c :=
-              Opt.LiveRelCtx.ofId id setting fn.code code' old new instr'
-                (fun x => x ∈ Opt.liveAfter fn.code live old.pc instr')
-            have hOut :=
-              c.step_id ⟨rfl, rfl⟩
-                { mem := agree.mem, world := agree.world, cost := agree.cost, calls := agree.calls
-                  atOld := hi, atNew := by simpa [c, agree.pc] using hj0
-                  reads := fun x hx => agree.vals x (huses x hx)
-                  labels := fun l p _ hp => ⟨p, by simpa only [c, code', id_eq, hlabels] using hp⟩
-                  closed := fun x hx => by
-                    obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.mp hx
-                    exact (hsuccs q hq x hxq).imp_right (agree.vals x) }
-                hstep
-            exact
-              hOut.toStepOne fun _ _ _ out =>
-                ⟨out.samePc rfl agree.pc hlabels, out.mem, out.world, out.cost, out.calls,
-                  out.vals_liveAt rfl⟩
-          | dropped dst hrew hpd hdead
-            hsub =>
-            rw [Opt.step_pureDef setting hi hpd] at hstep
-            rw [← Option.some.inj hstep]
-            refine
-              ⟨1, new.next (setVal new.vals dst (BitVec.ofNat width 0)),
-                (Opt.runSteps_one ..).trans
-                  (step_mov setting
-                    (by
-                      rw [agree.pc, ← hrew]
-                      exact hj0)),
-                ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls, fun x hx =>
-                  ?_⟩⟩
-            have hne : x ≠ dst := fun h => hdead (by rwa [← h])
-            simp [setVal, hne, agree.vals x (hsub x hx)])
+      Opt.keeps_of_cfgFact
+        { factAt := liveAt live
+          Rel := fun _ _ old new => Opt.LiveAgree live old new
+          entry := fun _ st _ => ⟨0, st, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+          stepAt := fun setting old new instr cfg agree hi hstep => by
+            obtain ⟨instr', hj0, verdict⟩ := checkDeadDefs_at ok hi
+            cases verdict with
+            | kept heq huses hsuccs =>
+              subst heq
+              let c :=
+                Opt.LiveRelCtx.ofId id setting fn.code code' old new instr'
+                  (fun x => x ∈ Opt.liveAfter fn.code live old.pc instr')
+              have hOut :=
+                c.step_id ⟨rfl, rfl⟩
+                  { mem := agree.mem, world := agree.world, cost := agree.cost, calls := agree.calls
+                    atOld := hi, atNew := by simpa [c, agree.pc] using hj0
+                    reads := fun x hx => agree.vals x (huses x hx)
+                    labels := fun l p _ hp => ⟨p, by simpa only [c, code', id_eq, hlabels] using hp⟩
+                    closed := fun x hx => by
+                      obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.mp hx
+                      exact (hsuccs q hq x hxq).imp_right (agree.vals x) }
+                  hstep
+              exact
+                hOut.toStepOne fun _ _ _ out =>
+                  ⟨out.samePc rfl agree.pc hlabels, out.mem, out.world, out.cost, out.calls,
+                    out.vals_liveAt rfl⟩
+            | dropped dst hrew hpd hdead
+              hsub =>
+              rw [Opt.step_pureDef setting hi hpd] at hstep
+              rw [← Option.some.inj hstep]
+              refine
+                ⟨1, new.next (setVal new.vals dst (BitVec.ofNat width 0)),
+                  (Opt.runSteps_one ..).trans
+                    (step_mov setting
+                      (by
+                        rw [agree.pc, ← hrew]
+                        exact hj0)),
+                  ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls, fun x hx =>
+                    ?_⟩⟩
+              have hne : x ≠ dst := fun h => hdead (by rwa [← h])
+              simp [setVal, hne, agree.vals x (hsub x hx)] }
   · exact Opt.Keeps.refl width fn
 
 /-! ## Soundness of `cleanCfg` -/
@@ -905,48 +907,51 @@ private theorem notSecond_of_findLabel {code code' : List (Instr Nat)} {l q : Na
       | simp_all
       | rfl
 
-section CleanCfgSim
-
--- word width in bits
-variable {width : Nat}
--- execution setting shared by original and cleaned code
-variable {setting : Setting Nat width}
--- original and cleaned instruction sequences
-variable {code code' : List (Instr Nat)}
--- expected return value and cost
-variable {out : Returned width}
+/-- Context for `checkCfg` simulation pairing a setting, original and cleaned codes, label
+agreement, and expected return outcome. This is a mix: `setting`, `code`, `code'`, and `out` are
+data, while `labels` is proof-only evidence. -/
+private structure CleanCfgCtx (width : Nat) where
+  /-- execution setting shared by original and cleaned code -/
+  setting : Setting Nat width
+  /-- original instruction sequence -/
+  code : List (Instr Nat)
+  /-- cleaned instruction sequence -/
+  code' : List (Instr Nat)
+  /-- expected return value and cost -/
+  out : Returned width
+  /-- both codes resolve every label to the same index -/
+  labels : ∀ l, findLabel code' l = findLabel code l
 
 /-- `Opt.LoopSimCtx` for `checkCfg` carrying `NotSecond`. -/
-private abbrev cfgSimCtx (setting : Setting Nat width) (code code' : List (Instr Nat))
-    (out : Returned width) : Opt.LoopSimCtx width :=
-  ⟨setting, code, code', fun a b => b = a ∧ NotSecond code code' a.pc, out⟩
+private abbrev CleanCfgCtx.simCtx {width : Nat} (c : CleanCfgCtx width) : Opt.LoopSimCtx width :=
+  ⟨c.setting, c.code, c.code', fun a b => b = a ∧ NotSecond c.code c.code' a.pc, c.out⟩
 
-/-- Advance from a taken jump to `l` in `code` that falls through from `start` in `code'`. -/
-private theorem fallThrough_jump_sim {start l : Nat} {old : State Nat width}
-    (at_ : Opt.StrongAt (cfgSimCtx setting code code' out) old)
-    (hLabels : ∀ lbl, findLabel code' lbl = findLabel code lbl)
-    (hFt : fallThroughTo code' start l = true)
+/-- Advance from a taken jump to `l` in `c.code` that falls through from `start` in `c.code'`. -/
+private theorem fallThrough_jump_sim {width start l : Nat} {c : CleanCfgCtx width}
+    {old : State Nat width} (at_ : Opt.StrongAt c.simCtx old)
+    (hFt : fallThroughTo c.code' start l = true)
     (hNext :
       ∀ q,
-        findLabel code l = some q →
+        findLabel c.code l = some q →
           ∃ s,
             s < at_.fuel ∧
-              runSteps setting code s (.running { old with pc := q }) = some (.returned out)) :
+              runSteps c.setting c.code s (.running { old with pc := q }) =
+                some (.returned c.out)) :
     ∃ steps',
-      runSteps setting code' steps' (.running { old with pc := start }) = some (.returned out) := by
-  obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs setting code' hFt old
-  have hfq0 : findLabel code l = some q := (hLabels l).symm.trans hfq
+      runSteps c.setting c.code' steps' (.running { old with pc := start }) =
+        some (.returned c.out) := by
+  obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs c.setting c.code' hFt old
+  have hfq0 : findLabel c.code l = some q := (c.labels l).symm.trans hfq
   obtain ⟨s, hlt, hrun⟩ := hNext q hfq0
   obtain ⟨ns, hns⟩ :=
     at_.ih s hlt { old with pc := q } { old with pc := q } ⟨rfl, notSecond_of_findLabel hfq0⟩ hrun
   exact ⟨(q - start) + ns, by rw [runSteps_add, hrft, Option.bind_some, hns]⟩
 
-/-- Simulating an inverted `jcmp`/`jmp` pair preserves returning `out`. -/
-private theorem runSteps_invertJcmp {old : State Nat width}
-    (at_ : Opt.StrongAt (cfgSimCtx setting code code' out) old)
-    (hLabels : ∀ l, findLabel code' l = findLabel code l)
-    (hp : (invertedPairTargets code.toArray code'.toArray code' old.pc).isSome = true) :
-    ∃ steps', runSteps setting code' steps' (.running old) = some (.returned out) := by
+/-- Simulating an inverted `jcmp`/`jmp` pair preserves returning `c.out`. -/
+private theorem runSteps_invertJcmp {width : Nat} {c : CleanCfgCtx width} {old : State Nat width}
+    (at_ : Opt.StrongAt c.simCtx old)
+    (hp : (invertedPairTargets c.code.toArray c.code'.toArray c.code' old.pc).isSome = true) :
+    ∃ steps', runSteps c.setting c.code' steps' (.running old) = some (.returned c.out) := by
   unfold invertedPairTargets at hp
   simp only [List.getElem?_toArray] at hp
   repeat (split at hp <;> try cases hp)
@@ -957,16 +962,15 @@ private theorem runSteps_invertJcmp {old : State Nat width}
   cases hf : at_.fuel with
   | zero => simp [hf, runSteps] at hrun
   | succ s =>
-    simp only [hf, runSteps, step_jcmp setting h1] at hrun
+    simp only [hf, runSteps, step_jcmp c.setting h1] at hrun
     by_cases hc' : cmp.eval (Operand.eval old.vals a') (Operand.eval old.vals b') = true
     · rw [ite_eq_left hc'] at hrun
       obtain ⟨ns, hns⟩ :=
-        fallThrough_jump_sim at_ hLabels hft fun q hq =>
-          ⟨s, by omega, by simpa [State.jump, hq] using hrun⟩
+        fallThrough_jump_sim at_ hft fun q hq => ⟨s, by omega, by simpa [State.jump, hq] using hrun⟩
       refine ⟨ns + 2, ?_⟩
-      rw [runSteps, step_jcmp setting hj, invertCmp_eval, ite_eq_right (by simp [hc'])]
+      rw [runSteps, step_jcmp c.setting hj, invertCmp_eval, ite_eq_right (by simp [hc'])]
       simpa only [State.next, runSteps,
-        step_mov setting (state := { old with pc := old.pc + 1 }) hc1', Operand.eval,
+        step_mov c.setting (state := { old with pc := old.pc + 1 }) hc1', Operand.eval,
         Opt.FactMap.setVal_self] using hns
     · rw [ite_eq_right hc'] at hrun
       cases s with
@@ -974,8 +978,8 @@ private theorem runSteps_invertJcmp {old : State Nat width}
       | succ
         s' =>
         simp only [State.next, runSteps,
-          step_jmp setting (state := { old with pc := old.pc + 1 }) hc1, State.jump] at hrun
-        cases hf2 : findLabel code l2' with
+          step_jmp c.setting (state := { old with pc := old.pc + 1 }) hc1, State.jump] at hrun
+        cases hf2 : findLabel c.code l2' with
         | none => simp [hf2] at hrun
         | some q =>
           simp only [hf2, Option.map_some] at hrun
@@ -983,26 +987,23 @@ private theorem runSteps_invertJcmp {old : State Nat width}
             at_.ih s' (by omega) { old with pc := q } { old with pc := q }
               ⟨rfl, notSecond_of_findLabel hf2⟩ hrun
           refine ⟨ns + 1, ?_⟩
-          rw [runSteps, step_jcmp setting hj, invertCmp_eval, ite_eq_left (by simp [hc'])]
-          simp [State.jump, hLabels, hf2, hns]
+          rw [runSteps, step_jcmp c.setting hj, invertCmp_eval, ite_eq_left (by simp [hc'])]
+          simp [State.jump, c.labels, hf2, hns]
 
-/-- Simulating an unchanged instruction at `old.pc` preserves returning `out`. -/
-private theorem runSteps_sameStep {old : State Nat width}
-    (at_ : Opt.StrongAt (cfgSimCtx setting code code' out) old)
-    (hLabels : ∀ l, findLabel code' l = findLabel code l) (hsame : code'[old.pc]? = code[old.pc]?) :
-    ∃ steps', runSteps setting code' steps' (.running old) = some (.returned out) :=
+/-- Simulating an unchanged instruction at `old.pc` preserves returning `c.out`. -/
+private theorem runSteps_sameStep {width : Nat} {c : CleanCfgCtx width} {old : State Nat width}
+    (at_ : Opt.StrongAt c.simCtx old) (hsame : c.code'[old.pc]? = c.code[old.pc]?) :
+    ∃ steps', runSteps c.setting c.code' steps' (.running old) = some (.returned c.out) :=
   at_.step_cfg fun cfg hstep =>
-    ⟨1, cfg, (Opt.runSteps_one ..).trans ((step_congr setting hsame hLabels).trans hstep), by
+    ⟨1, cfg, (Opt.runSteps_one ..).trans ((step_congr c.setting hsame c.labels).trans hstep), by
       cases cfg with
       | returned _ => rfl
       | running nxt =>
         exact
           ⟨rfl,
-            (step_pc setting hstep).elim
+            (step_pc c.setting hstep).elim
               (fun hpc => .inr (by simpa [hpc] using invertedPair_none_of_same hsame))
               fun ⟨_, hf⟩ => notSecond_of_findLabel hf⟩⟩
-
-end CleanCfgSim
 
 /-- Any code accepted by `checkCfg` reproduces every returning execution of `code`, via
 `Opt.LoopSimCtx.run_strong`. -/
@@ -1013,37 +1014,37 @@ private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
         runSteps setting code steps (.running st) = some (.returned out) →
         ∃ steps', runSteps setting code' steps' (.running st) = some (.returned out) := by
   simp only [checkCfg, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ok
-  have hfl : ∀ l, findLabel code' l = findLabel code l := findLabel_congr ok.1.2
-  refine fun _ _ hns hrun =>
-    (cfgSimCtx setting code code' out).run_strong (fun old new at_ hRel => ?_) ⟨rfl, hns⟩ hrun
+  let c : CleanCfgCtx width := ⟨setting, code, code', out, findLabel_congr ok.1.2⟩
+  refine fun _ _ hns hrun => c.simCtx.run_strong (fun old new at_ hRel => ?_) ⟨rfl, hns⟩ hrun
   rcases hRel with ⟨rfl, hns0⟩
   cases hi : code[new.pc]? with
   | none =>
     have hrun' := at_.ran
     cases hf : at_.fuel with
     | zero => simp [hf, runSteps] at hrun'
-    | succ _ => simp [cfgSimCtx, hf, runSteps, step_none setting hi] at hrun'
+    | succ _ => simp [c, CleanCfgCtx.simCtx, hf, runSteps, step_none setting hi] at hrun'
   | some
     instr =>
     have hcheck :=
       ok.2 (instr, new.pc) (List.mem_iff_getElem?.mpr ⟨new.pc, by simp [List.getElem?_zipIdx, hi]⟩)
     simp only [Bool.or_eq_true, beq_iff_eq, List.getElem?_toArray] at hcheck
     rcases hcheck with ((hsame | hpair) | hprev) | hjmp
-    · exact runSteps_sameStep at_ hfl (hsame.trans hi.symm)
-    · exact runSteps_invertJcmp at_ hfl hpair
-    · rcases hns0 with h | h <;> simp [h] at hprev
+    · exact runSteps_sameStep at_ (hsame.trans hi.symm)
+    · exact runSteps_invertJcmp at_ hpair
+    · rcases hns0 with h | h <;> simp [c, h] at hprev
     · split at hjmp <;> try cases hjmp
       rename_i l hj
       have hrun' := at_.ran
       cases hf : at_.fuel with
       | zero => simp [hf, runSteps] at hrun'
       | succ s =>
-        simp only [cfgSimCtx, hf, runSteps, step_jmp setting hi] at hrun'
+        simp only [c, CleanCfgCtx.simCtx, hf, runSteps, step_jmp setting hi] at hrun'
         obtain ⟨ns, hns⟩ :=
-          fallThrough_jump_sim at_ hfl hjmp fun q hq =>
-            ⟨s, by omega, by simpa [State.jump, hq] using hrun'⟩
+          fallThrough_jump_sim (c := c) at_ hjmp fun q hq =>
+            ⟨s, by omega, by simpa [c, State.jump, hq] using hrun'⟩
         refine ⟨ns + 1, ?_⟩
-        simp only [runSteps, step_mov setting hj, State.next, Operand.eval, Opt.FactMap.setVal_self]
+        simp only [c, runSteps, step_mov setting hj, State.next, Operand.eval,
+          Opt.FactMap.setVal_self]
         exact hns
 
 /-- Control-flow cleanup preserves function behavior. -/

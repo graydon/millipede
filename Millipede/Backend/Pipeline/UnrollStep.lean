@@ -6,7 +6,7 @@ public import Millipede.Backend.Pipeline.UnrollCore
 # Loop unrolling: bounded guard and loop-step traces
 
 `UnrollStep` provides loop label-lookup lemmas, the state-agreement abbreviation `Agree`, and
-bounded trace lemmas (`runInit`, `runStepToHead`, `runGuard_enter`, `runGuard_exit`) for a
+the bounded trace lemmas `runInit`, `runStepToHead`, `runGuard_enter`, and `runGuard_exit` for a
 constant-bound loop.
 -/
 
@@ -158,14 +158,17 @@ private theorem findLabel_old_exit (s : LoopSlice) (hNodup : (labelsOf s.code).N
   rw [LoopSlice.code, ht, findLabel_append_notin h1]
   simp [findLabel, List.length_append]
 
-/-- A returning execution trace of `s.code` under `setting` returning `out` within `fuel` steps.
-This is a mix: `fuel` and `st` are data, while `ran` is a proof. -/
-public structure TraceAt {width : Nat} (setting : Setting Nat width) (s : LoopSlice)
-    (out : Returned width) where
+/-- A returning execution trace of `s.code` starting from state `st` within `fuel` steps. This is a
+mix: `setting`, `fuel`, `st`, and `out` are data, while `ran` is a proof. -/
+public structure TraceAt (s : LoopSlice) (width : Nat) where
+  /-- execution setting -/
+  setting : Setting Nat width
   /-- remaining step budget -/
   fuel : Nat
   /-- current state in `s.code` -/
   st : State Nat width
+  /-- expected return value and cost -/
+  out : Returned width
   /-- `s.code` terminates with `out` within `fuel` steps -/
   ran : runSteps setting s.code fuel (.running st) = some (.returned out)
 
@@ -179,13 +182,12 @@ public structure LoopRegs (s : LoopSlice) (width n : Nat) (st : State Nat width)
 
 /-- Outcome of advancing a `TraceAt` trace to `targetPc` while preserving all slots outside `mask`.
 This is proof-only evidence. -/
-public structure TraceOut {width : Nat} {setting : Setting Nat width} {s : LoopSlice}
-    {out : Returned width} (tr : TraceAt setting s out) (mask : List Nat) (targetPc fuel₁ : Nat)
-    (st₁ : State Nat width) : Prop where
+public structure TraceOut {s : LoopSlice} {width : Nat} (tr : TraceAt s width) (mask : List Nat)
+    (targetPc fuel₁ : Nat) (st₁ : State Nat width) : Prop where
   /-- remaining fuel strictly decreases -/
   fuelLt : fuel₁ < tr.fuel
-  /-- `s.code` still returns `out` from `st₁` -/
-  ran : runSteps setting s.code fuel₁ (.running st₁) = some (.returned out)
+  /-- `s.code` still returns `tr.out` from `st₁` -/
+  ran : runSteps tr.setting s.code fuel₁ (.running st₁) = some (.returned tr.out)
   /-- `st₁` sits at `targetPc` -/
   pc : st₁.pc = targetPc
   /-- `st₁` agrees with `tr.st` outside `mask` -/
@@ -214,59 +216,50 @@ private theorem agree_setVal {width : Nat} {mask : List Nat} {st : State Nat wid
         pc := p, vals := setVal st.vals d v } :=
   ⟨fun x hx => by simp [setVal, show x ≠ d from fun e => hx (by rwa [e])], rfl, rfl, rfl, rfl⟩
 
-section TraceOutOps
+/-- Bundled intermediate trace position for stepping through a bounded loop guard or step sequence.
+This is a mix: `s`, `tr`, `mask`, `pc`, `fuel`, and `st` are data, while `out` is proof-only
+evidence. -/
+private structure TraceState (width : Nat) where
+  /-- loop slice being executed -/
+  s : LoopSlice
+  /-- initial returning trace -/
+  tr : TraceAt s width
+  /-- masked scratch slots -/
+  mask : List Nat
+  /-- current program counter -/
+  pc : Nat
+  /-- remaining step budget -/
+  fuel : Nat
+  /-- current machine state -/
+  st : State Nat width
+  /-- trace reachability witness to `st` at `pc` -/
+  out : TraceOut tr mask pc fuel st
 
--- word width in bits
-variable {width : Nat}
--- execution setting
-variable {setting : Setting Nat width}
--- loop slice being executed
-variable {s : LoopSlice}
--- expected return outcome
-variable {out : Returned width}
--- initial returning trace
-variable {tr : TraceAt setting s out}
--- masked scratch slots
-variable {mask : List Nat}
+/-- Advance a `TraceState` by one running step that preserves `Agree`. -/
+private theorem TraceState.thenStep {width : Nat} (ts : TraceState width) {st' : State Nat width}
+    (hstep : step ts.tr.setting ts.s.code ts.st = some (.running st'))
+    (hag : Agree width ts.mask ts.st st') : ∃ f', TraceOut ts.tr ts.mask st'.pc f' st' := by
+  obtain ⟨f', hlt, hr⟩ := runSteps_step hstep ts.out.ran
+  exact ⟨f', Nat.lt_trans hlt ts.out.fuelLt, hr, rfl, ts.out.agree.trans hag⟩
 
-/-- Advance a `TraceOut` by one running step that preserves `Agree`. -/
-private theorem TraceOut.thenStep {p f : Nat} {st st' : State Nat width}
-    (tOut : TraceOut tr mask p f st) (hstep : step setting s.code st = some (.running st'))
-    (hag : Agree width mask st st') : ∃ f', TraceOut tr mask st'.pc f' st' := by
-  obtain ⟨f', hlt, hr⟩ := runSteps_step hstep tOut.ran
-  exact ⟨f', Nat.lt_trans hlt tOut.fuelLt, hr, rfl, tOut.agree.trans hag⟩
-
-/-- Advance a `TraceOut` by one label instruction at `p`. -/
-private theorem TraceOut.thenLabel {p f l : Nat} {st : State Nat width}
-    (tOut : TraceOut tr mask p f st) (hat : s.code[p]? = some (.label l)) :
-    ∃ f', TraceOut tr mask (p + 1) f' { st with pc := p + 1 } := by
-  have hs := Backend.step_label setting (state := st) (by rwa [tOut.pc])
+/-- Advance a `TraceState` by one label instruction at `ts.pc`. -/
+private theorem TraceState.thenLabel {width l : Nat} (ts : TraceState width)
+    (hat : ts.s.code[ts.pc]? = some (.label l)) :
+    ∃ f', TraceOut ts.tr ts.mask (ts.pc + 1) f' { ts.st with pc := ts.pc + 1 } := by
+  have hs := Backend.step_label ts.tr.setting (state := ts.st) (by rwa [ts.out.pc])
   dsimp only [State.next] at hs
-  rw [tOut.pc] at hs
-  exact tOut.thenStep hs agree_pc
-
-end TraceOutOps
-
-section TraceRuns
-
--- word width in bits
-variable {width : Nat}
--- execution setting
-variable {setting : Setting Nat width}
--- loop slice being executed
-variable {s : LoopSlice}
--- expected return outcome
-variable {out : Returned width}
+  rw [ts.out.pc] at hs
+  exact ts.thenStep hs agree_pc
 
 /-- Running `s.lp.initInstrs` advances `pc` to the loop header and initializes counter and bound. -/
-public theorem runInit (hSafe : LoopSafe width s.pre s.lp s.post) (tr : TraceAt setting s out)
-    (hpc : tr.st.pc = s.pre.length) :
+public theorem runInit {width : Nat} {s : LoopSlice} (hSafe : LoopSafe width s.pre s.lp s.post)
+    (tr : TraceAt s width) (hpc : tr.st.pc = s.pre.length) :
     ∃ fuel₁ st₁, TraceOut tr (scratch s.lp) s.headPc fuel₁ st₁ ∧ LoopRegs s width s.lp.lo st₁ := by
   cases hb : s.lp.bound with
   | none =>
     have hat : s.code[tr.st.pc]? = some (.mov s.lp.counter (.imm s.lp.lo)) := by
       simp [hpc, LoopSlice.code, Loop.toInstrs, Loop.initInstrs, hb, List.append_assoc]
-    obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_mov setting hat) tr.ran
+    obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_mov tr.setting hat) tr.ran
     exact
       ⟨f1, _,
         ⟨hlt1, hr1, by simp [hpc, LoopSlice.headPc, Loop.initInstrs, hb],
@@ -276,13 +269,14 @@ public theorem runInit (hSafe : LoopSafe width s.pre s.lp s.post) (tr : TraceAt 
     b =>
     have hat0 : s.code[tr.st.pc]? = some (.mov b (.imm s.lp.hi)) := by
       simp [hpc, LoopSlice.code, Loop.toInstrs, Loop.initInstrs, hb, List.append_assoc]
-    obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_mov setting hat0) tr.ran
-    have out1 : TraceOut tr (scratch s.lp) (tr.st.pc + 1) f1 _ :=
-      ⟨hlt1, hr1, rfl, agree_setVal (by simp [scratch, guardRegs, hb])⟩
+    obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_mov tr.setting hat0) tr.ran
     have hat1 : s.code[tr.st.pc + 1]? = some (.mov s.lp.counter (.imm s.lp.lo)) := by
       simp [hpc, LoopSlice.code, Loop.toInstrs, Loop.initInstrs, hb, List.append_assoc]
     obtain ⟨f2, out2⟩ :=
-      out1.thenStep (Backend.step_mov setting hat1) (agree_setVal (by simp [scratch]))
+      TraceState.thenStep
+        ⟨s, tr, scratch s.lp, tr.st.pc + 1, f1, _,
+          ⟨hlt1, hr1, rfl, agree_setVal (by simp [scratch, guardRegs, hb])⟩⟩
+        (Backend.step_mov tr.setting hat1) (agree_setVal (by simp [scratch]))
     exact
       ⟨f2, _,
         ⟨out2.fuelLt, out2.ran, by simp [hpc, LoopSlice.headPc, Loop.initInstrs, hb], out2.agree⟩,
@@ -291,8 +285,9 @@ public theorem runInit (hSafe : LoopSafe width s.pre s.lp s.post) (tr : TraceAt 
           simp [setVal, (hSafe.boundNe b hb).1, Operand.eval]⟩⟩
 
 /-- Running `s.lp.stepInstrs` increments the counter and jumps back to `s.lp.lHead`. -/
-public theorem runStepToHead {k : Nat} (valid : LoopValid width s) (tr : TraceAt setting s out)
-    (hpc : tr.st.pc = s.bodyPc + s.lp.body.length) (regs : LoopRegs s width (s.lp.lo + k) tr.st) :
+public theorem runStepToHead {width k : Nat} {s : LoopSlice} (valid : LoopValid width s)
+    (tr : TraceAt s width) (hpc : tr.st.pc = s.bodyPc + s.lp.body.length)
+    (regs : LoopRegs s width (s.lp.lo + k) tr.st) :
     ∃ fuel₁ st₁,
       TraceOut tr (scratch s.lp) s.headPc fuel₁ st₁ ∧ LoopRegs s width (s.lp.lo + (k + 1)) st₁ := by
   let pfx := s.pre ++ s.lp.initInstrs ++ s.lp.guardInstrs ++ s.lp.body
@@ -302,7 +297,7 @@ public theorem runStepToHead {k : Nat} (valid : LoopValid width s) (tr : TraceAt
   have hat0 : s.code[tr.st.pc]? = some (.bin s.lp.counter .add (.loc s.lp.counter) (.imm 1)) := by
     rw [hcode, hpfx]
     exact getElem?_mid pfx s.lp.stepInstrs s.post (i := 0) (by simp [Loop.stepInstrs])
-  obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_bin setting hat0) tr.ran
+  obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_bin tr.setting hat0) tr.ran
   let stMid : State Nat width :=
     { tr.st with
       pc := tr.st.pc + 1
@@ -310,14 +305,15 @@ public theorem runStepToHead {k : Nat} (valid : LoopValid width s) (tr : TraceAt
         setVal tr.st.vals s.lp.counter
           (Flat.BinOp.add.eval (Operand.eval tr.st.vals (.loc s.lp.counter))
             (Operand.eval tr.st.vals (.imm 1))) }
-  have out1 : TraceOut tr (scratch s.lp) (tr.st.pc + 1) f1 stMid :=
-    ⟨hlt1, by simpa [stMid, State.next] using hr1, rfl, agree_setVal (by simp [scratch])⟩
+  let ts1 : TraceState width :=
+    ⟨s, tr, scratch s.lp, tr.st.pc + 1, f1, stMid,
+      ⟨hlt1, by simpa [stMid, State.next] using hr1, rfl, agree_setVal (by simp [scratch])⟩⟩
   have hat1 : s.code[tr.st.pc + 1]? = some (.jmp s.lp.lHead) := by
     rw [hcode, hpfx]
     exact getElem?_mid pfx s.lp.stepInstrs s.post (i := 1) (by simp [Loop.stepInstrs])
-  have hst1 := Backend.step_jmp setting (state := stMid) hat1
+  have hst1 := Backend.step_jmp tr.setting (state := stMid) hat1
   rw [State.jump, findLabel_old_head s valid.nodupOld] at hst1
-  obtain ⟨f2, out2⟩ := out1.thenStep hst1 agree_pc
+  obtain ⟨f2, out2⟩ := ts1.thenStep hst1 agree_pc
   exact
     ⟨f2, _, out2,
       ⟨by
@@ -335,7 +331,7 @@ private theorem code_get_guard (s : LoopSlice) {k : Nat} {instr : Instr Nat}
 
 /-- Intermediate outcome after stepping the header label and guard comparison. This is proof-only
 evidence. -/
-private structure GuardTestOut {n : Nat} (tr : TraceAt setting s out) (fuel₂ : Nat)
+private structure GuardTestOut {width n : Nat} {s : LoopSlice} (tr : TraceAt s width) (fuel₂ : Nat)
     (st₂ : State Nat width) : Prop where
   /-- trace advance to the conditional jump instruction -/
   trace : TraceOut tr (guardRegs s.lp) (s.headPc + 2) fuel₂ st₂
@@ -346,19 +342,19 @@ private structure GuardTestOut {n : Nat} (tr : TraceAt setting s out) (fuel₂ :
     Cmp.eval .ult (Operand.eval st₂.vals (.loc s.lp.counter)) (Operand.eval st₂.vals s.lp.boundOp) =
       decide (n < s.lp.hi)
 
-private theorem runGuard_test {n : Nat} (hSafe : LoopSafe width s.pre s.lp s.post)
-    (tr : TraceAt setting s out) (atHead : GuardAt s width n tr.st) :
-    ∃ f2 st2, GuardTestOut (n := n) tr f2 st2 := by
+private theorem runGuard_test {width n : Nat} {s : LoopSlice}
+    (hSafe : LoopSafe width s.pre s.lp s.post) (tr : TraceAt s width)
+    (atHead : GuardAt s width n tr.st) : ∃ f2 st2, GuardTestOut (n := n) tr f2 st2 := by
   have hat0 : s.code[tr.st.pc]? = some (.label s.lp.lHead) := by
     rw [atHead.pc]
     simpa using code_get_guard s (k := 0) (by simp [Loop.guardInstrs])
-  obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_label setting hat0) tr.ran
-  have out1 : TraceOut tr (guardRegs s.lp) (s.headPc + 1) f1 _ :=
-    ⟨hlt1, hr1, by simp [atHead.pc], agree_pc⟩
+  obtain ⟨f1, hlt1, hr1⟩ := runSteps_step (Backend.step_label tr.setting hat0) tr.ran
   have hat1 : s.code[s.headPc + 1]? = some (.bin s.lp.test .ult (.loc s.lp.counter) s.lp.boundOp) :=
     code_get_guard s (k := 1) (by simp [Loop.guardInstrs])
   obtain ⟨f2, out2⟩ :=
-    out1.thenStep (Backend.step_bin setting (by simpa only [atHead.pc] using hat1))
+    TraceState.thenStep
+      ⟨s, tr, guardRegs s.lp, s.headPc + 1, f1, _, ⟨hlt1, hr1, by simp [atHead.pc], agree_pc⟩⟩
+      (Backend.step_bin tr.setting (by simpa only [atHead.pc] using hat1))
       (agree_setVal (by simp [guardRegs]))
   have hc2 : ∀ v, setVal tr.st.vals s.lp.test v s.lp.counter = BitVec.ofNat width n := fun _ => by
     simp [setVal, hSafe.counterNeTest, atHead.regs.counter]
@@ -375,13 +371,13 @@ private theorem runGuard_test {n : Nat} (hSafe : LoopSafe width s.pre s.lp s.pos
     Nat.mod_eq_of_lt hSafe.hiLt]
 
 /-- Step the guard `jcmp` after `GuardTestOut`, returning the branch outcome for `n < s.lp.hi`. -/
-private theorem GuardTestOut.stepJcmp {n f2 : Nat} {tr : TraceAt setting s out}
+private theorem GuardTestOut.stepJcmp {width n f2 : Nat} {s : LoopSlice} {tr : TraceAt s width}
     {st2 : State Nat width} (t : GuardTestOut (n := n) tr f2 st2) :
-    step setting s.code st2 =
+    step tr.setting s.code st2 =
       if decide (n < s.lp.hi) = true then st2.jump s.code s.lp.lThen
       else some (st2.next st2.vals) := by
   have hjcmp :=
-    Backend.step_jcmp setting (state := st2)
+    Backend.step_jcmp tr.setting (state := st2)
       (by
         rw [t.trace.pc]
         exact
@@ -390,21 +386,23 @@ private theorem GuardTestOut.stepJcmp {n f2 : Nat} {tr : TraceAt setting s out}
   rwa [t.cmpEval] at hjcmp
 
 /-- When `n < s.lp.hi`, running the guard enters the start of `s.lp.body`. -/
-public theorem runGuard_enter {n : Nat} (valid : LoopValid width s) (tr : TraceAt setting s out)
-    (atHead : GuardAt s width n tr.st) (hlt : n < s.lp.hi) :
+public theorem runGuard_enter {width n : Nat} {s : LoopSlice} (valid : LoopValid width s)
+    (tr : TraceAt s width) (atHead : GuardAt s width n tr.st) (hlt : n < s.lp.hi) :
     ∃ fuel₁ st₁, TraceOut tr (guardRegs s.lp) s.bodyPc fuel₁ st₁ ∧ LoopRegs s width n st₁ := by
   obtain ⟨f2, st2, testOut⟩ := runGuard_test valid.safe tr atHead
   have hjcmp := testOut.stepJcmp
   simp only [decide_eq_true hlt, ↓reduceIte, State.jump,
     findLabel_old_then s valid.nodupOld] at hjcmp
-  obtain ⟨f3, out3⟩ := testOut.trace.thenStep hjcmp agree_pc
+  obtain ⟨f3, out3⟩ :=
+    TraceState.thenStep ⟨s, tr, guardRegs s.lp, s.headPc + 2, f2, st2, testOut.trace⟩ hjcmp agree_pc
   let off :=
     match s.lp.lAfter with
     | none => 4
     | some _ => 5
   obtain ⟨f4, out4⟩ :=
-    out3.thenLabel
+    TraceState.thenLabel ⟨s, tr, guardRegs s.lp, _, f3, _, out3⟩
       (by
+        dsimp only
         have :=
           code_get_guard s (k := off) (instr := .label s.lp.lThen)
             (by cases hla : s.lp.lAfter <;> simp [off, Loop.guardInstrs, hla])
@@ -419,7 +417,7 @@ public theorem runGuard_enter {n : Nat} (valid : LoopValid width s) (tr : TraceA
   | some
     la =>
     obtain ⟨f5, out5⟩ :=
-      out4.thenLabel
+      TraceState.thenLabel ⟨s, tr, guardRegs s.lp, _, f4, _, out4⟩
         (by
           simpa [off, hla] using
             code_get_guard s (k := 6) (instr := .label la) (by simp [Loop.guardInstrs, hla]))
@@ -430,24 +428,23 @@ public theorem runGuard_enter {n : Nat} (valid : LoopValid width s) (tr : TraceA
         ⟨testOut.regs.counter, testOut.regs.bound⟩⟩
 
 /-- When `¬ n < s.lp.hi`, running the guard jumps directly to `s.lp.lExit`. -/
-public theorem runGuard_exit {n : Nat} (valid : LoopValid width s) (tr : TraceAt setting s out)
-    (atHead : GuardAt s width n tr.st) (hnlt : ¬n < s.lp.hi) :
+public theorem runGuard_exit {width n : Nat} {s : LoopSlice} (valid : LoopValid width s)
+    (tr : TraceAt s width) (atHead : GuardAt s width n tr.st) (hnlt : ¬n < s.lp.hi) :
     ∃ fuel₁ st₁, TraceOut tr (scratch s.lp) (s.pre.length + s.lp.toInstrs.length) fuel₁ st₁ := by
   obtain ⟨f2, st2, testOut⟩ := runGuard_test valid.safe tr atHead
   have hjcmp := testOut.stepJcmp
   simp only [decide_eq_false hnlt, Bool.false_eq_true, ↓reduceIte] at hjcmp
-  obtain ⟨f3, out3⟩ := testOut.trace.thenStep hjcmp agree_pc
+  obtain ⟨f3, out3⟩ :=
+    TraceState.thenStep ⟨s, tr, guardRegs s.lp, s.headPc + 2, f2, st2, testOut.trace⟩ hjcmp agree_pc
   have hjmp :=
-    Backend.step_jmp setting (state := { st2 with pc := st2.pc + 1 })
+    Backend.step_jmp tr.setting (state := { st2 with pc := st2.pc + 1 })
       (by
         rw [testOut.trace.pc]
         exact code_get_guard s (k := 3) (instr := .jmp s.lp.lExit) (by simp [Loop.guardInstrs]))
   rw [State.jump, findLabel_old_exit s valid.nodupOld valid.hasExit] at hjmp
-  obtain ⟨f4, out4⟩ := out3.thenStep hjmp agree_pc
+  obtain ⟨f4, out4⟩ := TraceState.thenStep ⟨s, tr, guardRegs s.lp, _, f3, _, out3⟩ hjmp agree_pc
   exact
     ⟨f4, _, out4.fuelLt, out4.ran, out4.pc,
       MaskAgree.mono (fun _ hx => List.mem_cons_of_mem _ hx) out4.agree⟩
-
-end TraceRuns
 
 end Millipede.Backend.Unroll

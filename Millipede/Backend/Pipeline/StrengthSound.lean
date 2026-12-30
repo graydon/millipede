@@ -149,7 +149,8 @@ private theorem after_holds (run : Opt.StepRun width) {fact fact' : Fact}
 /-- The facts an instruction establishes hold after it. -/
 private theorem gen_holds (run : Opt.StepRun width) {facts : List Fact}
     (holds : ∀ fact ∈ facts, fact.Holds run.state.vals) (track : Nat → Bool) :
-    ∀ fact ∈ gen track facts run.instr, fact.Holds run.next.vals := fun fact mem => by
+    ∀ fact ∈ gen track facts run.instr, fact.Holds run.next.vals := by
+  intro fact mem
   unfold gen at mem
   split at mem <;> try simp at mem
   rename_i dst op lhs rhs hBin
@@ -455,39 +456,40 @@ private theorem verify_ok {track : Nat → Bool} {code code' : List (Instr Nat)}
 private theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr Nat)}
     {states : Array (Option Abs)} (verified : Verified track fn.code code' states) :
     Opt.Keeps width fn (Opt.withCode fn code') :=
-  Opt.keeps_of_cfgFact (fun pc => states[pc]?)
-    (fun _ opt old new =>
-      new = { old with vals := new.vals } ∧
-        ∀ instr,
-          fn.code[old.pc]? = some instr →
-            ∃ abs, opt = some (some abs) ∧ abs.Relates old.vals new.vals)
-    (fun _ st hpc =>
-      ⟨0, st, rfl, rfl, fun instr hi => by
-        rw [hpc] at hi
-        obtain ⟨abs, hs, hEmpty⟩ := verified.entry instr hi
-        exact ⟨abs, hs, fun _ _ => rfl, by simp [hEmpty.1], by simp [hEmpty.2]⟩⟩)
-    (fun setting old new instr cfg ⟨hRest, hRel⟩ hc hstep =>
-      Opt.CfgSim.stepOne <| by
-        have hlt : old.pc < code'.length := by
-          rw [← verified.length]
-          exact (List.getElem?_eq_some_iff.mp hc).1
-        have hc' : code'[old.pc]? = some code'[old.pc] := List.getElem?_eq_getElem hlt
-        obtain ⟨abs, hs, rel⟩ := hRel instr hc
-        obtain ⟨after, hpost, succs⟩ := verified.at_ old.pc instr _ abs hc hc' hs
-        obtain ⟨config', hstep', matched⟩ :=
-          post_sound
-            ⟨setting, track, fn.code, code', old, new, abs, after, instr, _, hc, hc', hpost, hRest,
-              rel, verified.labels⟩
-            hstep
-        refine ⟨config', hstep', ?_⟩
-        cases cfg <;> cases config' <;> try exact False.elim matched
-        · refine ⟨matched.1, fun instr₁ h₁ => ?_⟩
-          obtain ⟨instr₀, h₀, hSucc⟩ := step_running hstep
-          rw [hc] at h₀
-          cases h₀
-          obtain ⟨known, hk, le⟩ := succs _ hSucc.1 (List.getElem?_eq_some_iff.mp h₁).1
-          exact ⟨known, hk, matched.2.mono le⟩
-        · exact matched)
+  Opt.keeps_of_cfgFact
+    { factAt := fun pc => states[pc]?
+      Rel := fun _ opt old new =>
+        new = { old with vals := new.vals } ∧
+          ∀ instr,
+            fn.code[old.pc]? = some instr →
+              ∃ abs, opt = some (some abs) ∧ abs.Relates old.vals new.vals
+      entry := fun _ st hpc =>
+        ⟨0, st, rfl, rfl, fun instr hi => by
+          rw [hpc] at hi
+          obtain ⟨abs, hs, hEmpty⟩ := verified.entry instr hi
+          exact ⟨abs, hs, fun _ _ => rfl, by simp [hEmpty.1], by simp [hEmpty.2]⟩⟩
+      stepAt := fun setting old new instr cfg ⟨hRest, hRel⟩ hc hstep =>
+        Opt.CfgSim.stepOne <| by
+          have hlt : old.pc < code'.length := by
+            rw [← verified.length]
+            exact (List.getElem?_eq_some_iff.mp hc).1
+          have hc' : code'[old.pc]? = some code'[old.pc] := List.getElem?_eq_getElem hlt
+          obtain ⟨abs, hs, rel⟩ := hRel instr hc
+          obtain ⟨after, hpost, succs⟩ := verified.at_ old.pc instr _ abs hc hc' hs
+          obtain ⟨config', hstep', matched⟩ :=
+            post_sound
+              ⟨setting, track, fn.code, code', old, new, abs, after, instr, _, hc, hc', hpost,
+                hRest, rel, verified.labels⟩
+              hstep
+          refine ⟨config', hstep', ?_⟩
+          cases cfg <;> cases config' <;> try exact False.elim matched
+          · refine ⟨matched.1, fun instr₁ h₁ => ?_⟩
+            obtain ⟨instr₀, h₀, hSucc⟩ := step_running hstep
+            rw [hc] at h₀
+            cases h₀
+            obtain ⟨known, hk, le⟩ := succs _ hSucc.1 (List.getElem?_eq_some_iff.mp h₁).1
+            exact ⟨known, hk, matched.2.mono le⟩
+          · exact matched }
 
 /-- Whatever `check` accepts keeps what the function returns: the padded code keeps it by
 `padded_keeps`, and the new code keeps what the padded code returns by `lockstep_keeps`. -/

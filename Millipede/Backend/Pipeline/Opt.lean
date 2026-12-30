@@ -23,9 +23,10 @@ lists what each pass did to a function.
 Shared simulation frameworks live in the second half of this module. `FactMap` packages shared
 association-list lookup, slot-update, and fact-insertion lemmas. `BlockDomain` and
 `ValBlockDomain` lift straight-line basic-block passes that reset at labels across `runSteps`,
-discharging unchanged, resetting, and kill-only instructions via `BlockStep`. `CfgSim` lifts zero-or-more-step relational simulations across `runSteps`, `DataflowSim`
-specializes lockstep same-state equality to a per-state invariant, `CfgFactDomain` and
-`keeps_of_cfgFact` factor validated per-PC CFG dataflow and liveness simulations, and
+discharging unchanged, resetting, and kill-only instructions via `BlockStep`. `CfgSim` lifts
+zero-or-more-step relational simulations across `runSteps`, `DataflowSim` specializes lockstep
+same-state equality to a per-state invariant, `CfgFactDomain` with `CfgFactPass` and
+`keeps_of_cfgFact` factors validated per-PC CFG dataflow and liveness simulations, and
 `LoopSimCtx` with `StrongAt` factors strong-induction loop-transform simulations. `LiveRelCtx`
 with `LiveKeptOut.toStepOne`, `LiveKeptOut.toStep`, and `LiveRelCtx.step_id` discharges
 single-step relational simulation over all Lin instructions under slot and label renamings, and
@@ -249,7 +250,8 @@ public def lookup {α β : Type} [BEq α] (entries : List (α × β)) (key : α)
 
 /-- A key-value pair returned by `lookup` belongs to the association list. -/
 public theorem lookup_mem {α β : Type} [BEq α] [LawfulBEq α] {entries : List (α × β)} {key : α} :
-    ∀ {val : β}, lookup entries key = some val → (key, val) ∈ entries := fun h => by
+    ∀ {val : β}, lookup entries key = some val → (key, val) ∈ entries := by
+  intro val h
   obtain ⟨entry, hfind, hv⟩ := Option.map_eq_some_iff.mp h
   cases entry
   subst hv
@@ -287,7 +289,8 @@ public theorem hold_cons_take {α : Type} {P : α → Prop} {head : α} {tail : 
 /-- Conditionally prepending a valid fact preserves a per-element invariant. -/
 public theorem hold_pushIf {α : Type} {P : α → Prop} {cond : Bool} {head : α} {tail : List α}
     (hHead : cond = true → P head) :
-    (∀ x ∈ tail, P x) → ∀ x ∈ (if cond then head :: tail else tail), P x := fun hTail x hx => by
+    (∀ x ∈ tail, P x) → ∀ x ∈ (if cond then head :: tail else tail), P x := by
+  intro hTail x hx
   cases hc : cond <;> simp only [hc, Bool.false_eq_true, ↓reduceIte] at hx
   · exact hTail x hx
   · exact hold_cons (hHead hc) hTail x hx
@@ -1723,37 +1726,41 @@ public def CfgFactDomain.toCfgSim {M : Type} [DecidableEq M] {width : Nat} {Fact
     | none => simp [step_none dom.srcSetting hi] at hstep
     | some instr => exact dom.stepAt old new instr cfg hrel hi hstep
 
-section CfgFactOps
-
--- word width in bits
-variable {width : Nat}
--- per-PC static fact type
-variable {Fact : Type}
+/-- Whole-function per-PC CFG fact simulation bundle for `keeps_of_cfgFact`. This is a mix:
+`factAt` and `Rel` are data, while `entry` and `stepAt` are proof-only evidence. -/
+public structure CfgFactPass (width : Nat) (Fact : Type) (fn : Fn Nat)
+    (code' : List (Instr Nat)) where
+  /-- static dataflow or liveness fact attached to each source program counter -/
+  factAt : Nat → Fact
+  /-- relational invariant between source and target states under a setting and fact -/
+  Rel : Setting Nat width → Fact → State Nat width → State Nat width → Prop
+  /-- entry reaches a `Rel`-related target state at `factAt 0` -/
+  entry :
+    ∀ (setting : Setting Nat width) (st : State Nat width),
+      st.pc = 0 →
+        ∃ steps0 st',
+          runSteps setting code' steps0 (.running st) = some (.running st') ∧
+            Rel setting (factAt 0) st st'
+  /-- every valid source instruction step simulates into zero or more target steps preserving
+  `Rel` at the successor's fact -/
+  stepAt :
+    ∀ (setting : Setting Nat width) (old new : State Nat width) (instr : Instr Nat)
+      (cfg : Config Nat width),
+      Rel setting (factAt old.pc) old new →
+        fn.code[old.pc]? = some instr →
+        step setting fn.code old = some cfg →
+        ∃ steps' cfg',
+          runSteps setting code' steps' (.running new) = some cfg' ∧
+            ConfigRel (fun s s' => Rel setting (factAt s.pc) s s') cfg cfg'
 
 /-- Any per-PC validated CFG fact simulation over `Nat` slots whose entry reaches `factAt 0`
 preserves what a function returns, via `CfgFactDomain.toCfgSim`. -/
-public theorem keeps_of_cfgFact {fn : Fn Nat} {code' : List (Instr Nat)} (factAt : Nat → Fact)
-    (Rel : Setting Nat width → Fact → State Nat width → State Nat width → Prop)
-    (entry :
-      ∀ (setting : Setting Nat width) (st : State Nat width),
-        st.pc = 0 →
-          ∃ steps0 st',
-            runSteps setting code' steps0 (.running st) = some (.running st') ∧
-              Rel setting (factAt 0) st st')
-    (stepAt :
-      ∀ (setting : Setting Nat width) (old new : State Nat width) (instr : Instr Nat)
-        (cfg : Config Nat width),
-        Rel setting (factAt old.pc) old new →
-          fn.code[old.pc]? = some instr →
-          step setting fn.code old = some cfg →
-          ∃ steps' cfg',
-            runSteps setting code' steps' (.running new) = some cfg' ∧
-              ConfigRel (fun s s' => Rel setting (factAt s.pc) s s') cfg cfg') :
-    Keeps width fn (withCode fn code') :=
+public theorem keeps_of_cfgFact {width : Nat} {Fact : Type} {fn : Fn Nat} {code' : List (Instr Nat)}
+    (pass : CfgFactPass width Fact fn code') : Keeps width fn (withCode fn code') :=
   keeps_of_runSteps fun setting st steps out hpc hrun => by
-    obtain ⟨steps0, st', hEntry⟩ := entry setting st hpc
+    obtain ⟨steps0, st', hEntry⟩ := pass.entry setting st hpc
     let dom : CfgFactDomain Nat width Fact :=
-      ⟨setting, setting, fn.code, code', factAt, Rel setting, stepAt setting⟩
+      ⟨setting, setting, fn.code, code', pass.factAt, pass.Rel setting, pass.stepAt setting⟩
     obtain ⟨steps1, hrun1⟩ :=
       dom.toCfgSim.runSteps_returned (state := st) (state' := st')
         (by simpa [dom, CfgFactDomain.toCfgSim, hpc] using hEntry.2)
@@ -1761,8 +1768,6 @@ public theorem keeps_of_cfgFact {fn : Fn Nat} {code' : List (Instr Nat)} (factAt
     refine ⟨steps0 + steps1, ?_⟩
     rw [runSteps_add, hEntry.1, Option.bind_some]
     exact hrun1
-
-end CfgFactOps
 
 /-! ## Strong-induction loop-transform simulation -/
 
