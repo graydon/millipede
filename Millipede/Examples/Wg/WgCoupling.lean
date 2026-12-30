@@ -27,128 +27,91 @@ open Millipede.Link Millipede.Sim
 whose received datagram `d` is delivered from peer `A` matches some `sendName` event in `A`'s
 trace (with no ordering constraint on type-4 transport datagrams). -/
 public def UdpDeliveredFrom (tSender tReceiver : List Event) : Prop :=
-  ∀ er ∈ tReceiver, er.call.name = recvName →
-    ∃ es ∈ tSender, es.call.name = sendName ∧ es.call.bytesIn = er.answer.bytesOut
+  ∀ er ∈ tReceiver,
+    er.call.name = recvName →
+      ∃ es ∈ tSender, es.call.name = sendName ∧ es.call.bytesIn = er.answer.bytesOut
+
+/-- Two independently compiled `wg` instances together with prefix traces coupled over a
+reordering/dropping UDP medium. This is mixed data and proof evidence. -/
+public structure CoupledWgPair where
+  /-- compiled initiator instance -/
+  initPeer : CompiledWg
+  /-- compiled responder instance -/
+  respPeer : CompiledWg
+  /-- prefix trace of the initiator machine -/
+  traceI : List Event
+  /-- prefix trace of the responder machine -/
+  traceR : List Event
+  /-- `traceI` is a prefix trace of `initPeer` -/
+  prefixI : initPeer.machine.PrefixTraces initPeer.start traceI
+  /-- `traceR` is a prefix trace of `respPeer` -/
+  prefixR : respPeer.machine.PrefixTraces respPeer.start traceR
+  /-- UDP datagrams received by `respPeer` were sent by `initPeer` -/
+  udpIR : UdpDeliveredFrom traceI traceR
+  /-- UDP datagrams received by `initPeer` were sent by `respPeer` -/
+  udpRI : UdpDeliveredFrom traceR traceI
+
+/-- Coupled `Noise_IKpsk2` + RFC 8439 transport outcome for a two-peer WireGuard session:
+complementary 32-byte keys with AEAD roundtrip and tag-authentication guarantees. This is
+proof-only evidence. -/
+public structure CoupledSessionKeys (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
+    (kSend kRecv : List Nat) : Prop where
+  /-- end-to-end `Noise_IKpsk2` key agreement -/
+  roundtrip : NoiseRoundtrip dhSpec inp kSend kRecv
+  /-- any plaintext sealed under `kSend` opens back to itself under any counter -/
+  sealOpen :
+    ∀ c pt : List Nat,
+      ∀ cnt : Nat,
+        c = kSend →
+          aeadOpen c (wgNonceSpec cnt) [] ((aeadSeal c (wgNonceSpec cnt) [] pt).take pt.length)
+              ((aeadSeal c (wgNonceSpec cnt) [] pt).drop pt.length) =
+            some pt
+  /-- any ciphertext authenticated under `kRecv` carries the exact Poly1305 tag and plaintext -/
+  openAuth :
+    ∀ c ct recvTag pt : List Nat,
+      ∀ cnt : Nat,
+        c = kRecv →
+          aeadOpen c (wgNonceSpec cnt) [] ct recvTag = some pt →
+          tag c (wgNonceSpec cnt) [] ct = recvTag ∧ pt = encrypt c 1 (wgNonceSpec cnt) ct
+
+/-- Full two-peer coupling outcome combining monitor acceptance, counter bounds, `AllowedIPs`
+routing, and `Noise_IKpsk2` + AEAD transport integrity. This is proof-only evidence. -/
+public structure CoupledOutcome (pair : CoupledWgPair) (dhSpec : NoiseDhSpec)
+    (inp : NoiseHandshakeInputs) : Prop where
+  /-- initiator trace is accepted by `protocol` -/
+  acceptsI : protocol.Accepts pair.traceI
+  /-- responder trace is accepted by `protocol` -/
+  acceptsR : protocol.Accepts pair.traceR
+  /-- initiator type-4 send counters stay below `rejectAfterMessages` -/
+  send4BoundI : Send4Bounded pair.traceI
+  /-- responder type-4 send counters stay below `rejectAfterMessages` -/
+  send4BoundR : Send4Bounded pair.traceR
+  /-- initiator TUN writes obey longest-prefix `AllowedIPs` routing -/
+  routesI : TunWritesRouted pair.traceI
+  /-- responder TUN writes obey longest-prefix `AllowedIPs` routing -/
+  routesR : TunWritesRouted pair.traceR
+  /-- complementary transport keys with AEAD roundtrip and authentication -/
+  sessionKeys : ∃ kSend kRecv, CoupledSessionKeys dhSpec inp kSend kRecv
 
 /-- **C5 (Two-Peer WireGuard UDP Coupling):** Two independently compiled `wg` instances
-(`wg_initiator` and `wg_responder`) coupled over a reordering/dropping UDP medium preserve:
-1. `protocol.Accepts` and `counterOf < rejectAfterMessages` for all type-4 sends on both peers;
-2. `AllowedIPs` longest-prefix routing for every TUN write (`syscall 1`, byte0 `< 112`) on both
-   peers;
-3. `Noise_IKpsk2` key agreement (`C1`) and RFC 8439 AEAD transport integrity/round-trip on any
-   coupled type-4 payload sealed by one peer and opened by the other. -/
-public theorem wg_session_coupled
-    {toolchainI toolchainR : Toolchain}
-    {meaningI : Oracle → Core.Env} {meaningR : Oracle → Core.Env}
-    {specsI specsR : ProgramSpecs}
-    {oracleI oracleR : Oracle}
-    {sourceStartI sourceStartR : Reactor.State}
-    {machineI machineR : Semantics}
-    {startI : machineI.State} {startR : machineR.State}
-    {spI : machineI.State → Nat} {spR : machineR.State → Nat}
-    {stackTopI stackTopR : Nat} {stackBoundI stackBoundR stepBoundI stepBoundR : Option Nat}
-    (holdsI : Headline.Holds
-      (Reactor.semantics toolchainI.exits (meaningI oracleI) wg)
-      machineI sourceStartI startI spI stackTopI stackBoundI stepBoundI)
-    (holdsR : Headline.Holds
-      (Reactor.semantics toolchainR.exits (meaningR oracleR) wg)
-      machineR sourceStartR startR spR stackTopR stackBoundR stepBoundR)
-    (obligationsI : SourceObligations toolchainI meaningI wg specsI)
-    (obligationsR : SourceObligations toolchainR meaningR wg specsR)
-    (contractsI : specsI.contracts wg.init = wgInit.coreSpec.contract ∧
-      specsI.contracts wg.step = wgStep.coreSpec.contract)
-    (contractsR : specsR.contracts wg.init = wgInit.coreSpec.contract ∧
-      specsR.contracts wg.step = wgStep.coreSpec.contract)
-    (meetsI : OracleMeets oracleI wg.Assumed)
-    (meetsR : OracleMeets oracleR wg.Assumed)
-    (startsI : Reactor.start toolchainI.width wg = some sourceStartI)
-    (startsR : Reactor.start toolchainR.width wg = some sourceStartR)
-    {tI tR : List Event}
-    (htI : machineI.PrefixTraces startI tI)
-    (htR : machineR.PrefixTraces startR tR)
-    (_hudpIR : UdpDeliveredFrom tI tR)
-    (_hudpRI : UdpDeliveredFrom tR tI)
-    -- C1 handshake parameters
-    (dh : List Nat → List Nat → List Nat)
-    (s_i s_r e_i e_r psk ts : List Nat) (sender index : Nat)
-    (hs_i : s_i.length = 32) (hs_r : s_r.length = 32)
-    (he_i : e_i.length = 32) (he_r : e_r.length = 32)
-    (hts : ts.length = 12)
-    (h_pk_len : ∀ k, k.length = 32 → (pkOf dh k).length = 32)
-    (h_comm : ∀ a b, a.length = 32 → b.length = 32 → dh a (pkOf dh b) = dh b (pkOf dh a))
-    (h_nz1 : isZeroBytes (dh e_i (pkOf dh s_r)) = false)
-    (h_nz2 : isZeroBytes (dh s_i (pkOf dh s_r)) = false)
-    (h_nz3 : isZeroBytes (dh e_r (pkOf dh e_i)) = false)
-    (h_nz4 : isZeroBytes (dh e_r (pkOf dh s_i)) = false) :
-    -- 1. Monitor acceptance & counter bounds on both compiled instances
-    protocol.Accepts tI ∧ protocol.Accepts tR ∧
-    (∀ slot receiver counter,
-      WgEvent.netSend slot (.transportData receiver counter) ∈ tI.filterMap WgEvent.ofEvent →
-        counter < rejectAfterMessages) ∧
-    (∀ slot receiver counter,
-      WgEvent.netSend slot (.transportData receiver counter) ∈ tR.filterMap WgEvent.ofEvent →
-        counter < rejectAfterMessages) ∧
-    -- 2. AllowedIPs longest-prefix routing on both compiled instances
-    (∀ src dst payload,
-      WgEvent.tunWrite src dst payload ∈ tI.filterMap WgEvent.ofEvent →
-        ∃ routes : Routes, ∃ i : Fin routes.toList.length,
-          Longest routes.toList src.toKey i ∧ (routes.toList.get i).peer < 16) ∧
-    (∀ src dst payload,
-      WgEvent.tunWrite src dst payload ∈ tR.filterMap WgEvent.ofEvent →
-        ∃ routes : Routes, ∃ i : Fin routes.toList.length,
-          Longest routes.toList src.toKey i ∧ (routes.toList.get i).peer < 16) ∧
-    -- 3. C1 shared transport keys & AEAD round-trip / tag-authentication under reordering
-    (∃ k_send k_recv : List Nat,
-      k_send.length = 32 ∧ k_recv.length = 32 ∧
-      (∃ msg1 ck_i h_i init msg2,
-        initMsgSpec dh (pkOf dh) (pkOf dh s_r) (pkOf dh s_i) s_i e_i sender ts =
-          some (msg1, ck_i, h_i) ∧
-        consumeInitSpec dh s_r (pkOf dh s_r) msg1 = some init ∧
-        respMsgSpec dh (pkOf dh) psk e_r init index = some (msg2, k_recv, k_send) ∧
-        consumeRespSpec dh (pkOf dh s_i) s_i psk e_i ck_i h_i msg2 = some (k_send, k_recv)) ∧
-      (∀ c pt : List Nat, ∀ cnt : Nat, c = k_send →
-        aeadOpen c (wgNonceSpec cnt) []
-          ((aeadSeal c (wgNonceSpec cnt) [] pt).take pt.length)
-          ((aeadSeal c (wgNonceSpec cnt) [] pt).drop pt.length) = some pt) ∧
-      (∀ c ct recvTag pt : List Nat, ∀ cnt : Nat, c = k_recv →
-        aeadOpen c (wgNonceSpec cnt) [] ct recvTag = some pt →
-          tag c (wgNonceSpec cnt) [] ct = recvTag ∧
-          pt = encrypt c 1 (wgNonceSpec cnt) ct)) := by
-  refine ⟨wg_conforms holdsI obligationsI contractsI meetsI startsI tI htI,
-    wg_conforms holdsR obligationsR contractsR meetsR startsR tR htR,
-    wg_conforms_send4_bound holdsI obligationsI contractsI meetsI startsI tI htI,
-    wg_conforms_send4_bound holdsR obligationsR contractsR meetsR startsR tR htR,
-    wg_routes_conforms holdsI obligationsI contractsI meetsI startsI tI htI,
-    wg_routes_conforms holdsR obligationsR contractsR meetsR startsR tR htR, ?_⟩
-  obtain ⟨msg1, ck_i, h_i, init, msg2, k_sendR, k_recvR, k_sendI, k_recvI,
-    h_init, h_cinit, h_resp, h_cresp, hk_sr, hk_rs⟩ :=
-    noise_ikpsk2_roundtrip dh s_i s_r e_i e_r psk ts sender index
-      hs_i hs_r he_i he_r hts h_pk_len h_comm h_nz1 h_nz2 h_nz3 h_nz4
-  have hk_len : k_sendI.length = 32 ∧ k_recvI.length = 32 := by
-    have h_cr := h_cresp
-    simp only [consumeRespSpec] at h_cr
-    split at h_cr
-    · cases h_cr
-    · split at h_cr
-      · cases h_cr
-      · split at h_cr
-        · cases h_cr
-        · split at h_cr
-          · cases h_cr
-          · cases h_open : Rfc8439.aeadOpen _ _ _ _ _ with
-            | none => rw [h_open] at h_cr; cases h_cr
-            | some _ =>
-              rw [h_open] at h_cr
-              simp only [Option.some.injEq, Prod.mk.injEq] at h_cr
-              rcases h_cr with ⟨rfl, rfl⟩
-              exact ⟨length_kdf_get _ _ 2 0 (by omega),
-                length_kdf_get _ _ 2 1 (by omega)⟩
-  refine ⟨k_sendI, k_recvI, hk_len.1, hk_len.2,
-    ⟨msg1, ck_i, h_i, init, msg2, h_init, h_cinit, ?_, h_cresp⟩,
-    fun c pt cnt hc => ?_, fun c ct recvTag pt cnt hc hopen => ?_⟩
-  · rw [hk_sr, hk_rs]; exact h_resp
-  · exact Rfc8439.aeadOpen_aeadSeal c (wgNonceSpec cnt) [] pt (hc ▸ hk_len.1)
-      (length_wgNonceSpec cnt)
+(`wg_initiator` and `wg_responder`) coupled over a reordering/dropping UDP medium preserve
+monitor acceptance, counter bounds, `AllowedIPs` longest-prefix routing, and `Noise_IKpsk2` +
+RFC 8439 AEAD transport integrity. -/
+public theorem wg_session_coupled (pair : CoupledWgPair) (dhSpec : NoiseDhSpec)
+    (inp : NoiseHandshakeInputs) (valid : NoiseHandshakeValid dhSpec inp) :
+    CoupledOutcome pair dhSpec inp := by
+  refine
+    ⟨wg_conforms pair.initPeer pair.prefixI, wg_conforms pair.respPeer pair.prefixR,
+      wg_conforms_send4_bound pair.initPeer pair.prefixI,
+      wg_conforms_send4_bound pair.respPeer pair.prefixR,
+      wg_routes_conforms pair.initPeer pair.prefixI, wg_routes_conforms pair.respPeer pair.prefixR,
+      ?_⟩
+  obtain ⟨kSend, kRecv, hrt⟩ := noise_ikpsk2_roundtrip dhSpec inp valid
+  refine ⟨kSend, kRecv, hrt, fun c pt cnt hc => ?_, fun c ct recvTag pt cnt hc hopen => ?_⟩
+  · have hlen : c.length = 32 := by
+      rw [hc]
+      exact hrt.kSendLen
+    exact Rfc8439.aeadOpen_aeadSeal c (wgNonceSpec cnt) [] pt hlen (length_wgNonceSpec cnt)
   · exact (Rfc8439.aeadOpen_some_iff c (wgNonceSpec cnt) [] ct recvTag pt).mp hopen
 
 end Millipede.Examples.Wg

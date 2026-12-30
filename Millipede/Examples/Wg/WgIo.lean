@@ -34,10 +34,12 @@ namespace Millipede.Examples.Wg
 open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args
 
 /-- The age in milliseconds after which a session's keys are used no more, 180 seconds. -/
-public abbrev rejectAfterTime : Nat := 180000
+public abbrev rejectAfterTime : Nat :=
+  180000
 
 /-- The most packets read from each descriptor in one step. -/
-public abbrev batch : Nat := 32
+public abbrev batch : Nat :=
+  32
 
 /-- The two keys of a session. This is data. -/
 public structure KeyPair where
@@ -258,22 +260,103 @@ public structure WgRoot where
   deriving Data
 
 /-- The peer's state in the monitor that `m` holds. -/
-@[expose] public def Mon.phase (m : Mon) : PeerPhase :=
+@[expose]
+public def Mon.phase (m : Mon) : PeerPhase :=
   ⟨m.pending, m.sentAt.toNat, m.responded, m.live, m.next.toNat⟩
 
 /-- What the monitor knows of the datagrams received, from the interface's count and the first
 byte of the latest datagram. -/
-@[expose] public def ctxOf (iface : Iface) (rx : Rx) : Ctx :=
+@[expose]
+public def ctxOf (iface : Iface) (rx : Rx) : Ctx :=
   ⟨iface.recvs.toNat, rx.datagram[0].toNat⟩
 
 /-- The session `s` is used only after the monitor `m` has seen it start, with a counter the
 monitor allows. -/
-@[expose] public def Session.Covers (s : Session) (m : Mon) : Prop :=
+@[expose]
+public def Session.Covers (s : Session) (m : Mon) : Prop :=
   s.valid = true → m.live = true ∧ m.next.toNat ≤ s.sendNext.toNat
 
 /-- The peer's progress is consistent with the monitor: the current session is used only after
 the monitor has seen it start, with a counter the monitor allows. -/
-@[expose] public def Peer.Inv (p : Peer) : Prop := p.cur.Covers p.mon
+@[expose]
+public def Peer.Inv (p : Peer) : Prop :=
+  p.cur.Covers p.mon
+
+/-- The interface's datagram count, routing table, and peer count are unchanged. -/
+@[expose]
+public def IfaceFrame (iface iface' : Iface) : Prop :=
+  iface'.recvs = iface.recvs ∧ iface'.routes = iface.routes ∧ iface'.peers = iface.peers
+
+/-- One-peer monitor step: `peer'` preserves `Peer.Inv`, the peer monitor `peerMon slot`
+transitions from `peer.mon.phase` to `peer'.mon.phase` over `events`, and `marks.stamp` is
+preserved. -/
+@[expose]
+public def PeerMonStep (iface : Iface) (rx : Rx) (slot : Nat) (peer peer' : Peer)
+    (events : List Event) : Prop :=
+  peer'.Inv ∧
+    (peerMon slot (ctxOf iface rx)).run peer.mon.phase events = some peer'.mon.phase ∧
+    peer'.marks.stamp = peer.marks.stamp
+
+/-- One-peer monitor step independent of `rx`: preserves `Peer.Inv`, advances `peerMon slot c`
+for every context `c` with `c.recvs = iface.recvs`, emits no TUN writes, and preserves
+`marks.stamp`. -/
+@[expose]
+public def PeerMonNoRxStep (iface : Iface) (slot : Nat) (peer peer' : Peer) (events : List Event) :
+    Prop :=
+  peer'.Inv ∧
+    (∀ c,
+      c.recvs = iface.recvs.toNat →
+        (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+    (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp
+
+/-- `Exact` for a subsingleton return type (such as `Unit`) with no mutable outputs. -/
+public theorem exact_unit {f : Unit → Core.Val × List Core.Val} : Effect.Exact f := fun a b _ =>
+  Subsingleton.elim a b
+
+/-- `Exact` for a single `Data`-encoded return value with no mutable outputs. -/
+public theorem exact_nil {α : Type} [Data α] [Data.Inj α] :
+    Effect.Exact (fun b : α => (Data.toVal b, ([] : List Core.Val))) := by
+  intro a b h
+  simp only [Prod.mk.injEq, and_true, Data.toVal_inj] at h
+  exact h
+
+/-- `Exact` for one return value and one mutable output. -/
+public theorem exact_1 {α β : Type} [Data α] [Data.Inj α] [Data β] [Data.Inj β] :
+    Effect.Exact (fun b : α × β => (Data.toVal b.1, [Data.toVal b.2])) := by
+  intro a b h
+  simp only [Prod.mk.injEq, List.cons.injEq, and_true, Data.toVal_inj] at h
+  exact Prod.ext h.1 h.2
+
+/-- Inductive step for `Exact`: prepending one `Data`-encoded mutable output preserves `Exact`. -/
+public theorem exact_pair {α β γ : Type} [Data β] [Data.Inj β]
+    {f : α × γ → Core.Val × List Core.Val} (hf : Effect.Exact f) :
+    Effect.Exact
+      (fun b : α × β × γ => ((f (b.1, b.2.2)).1, Data.toVal b.2.1 :: (f (b.1, b.2.2)).2)) := by
+  intro a b h
+  simp only [Prod.mk.injEq, List.cons.injEq, Data.toVal_inj] at h
+  have hfg : (a.1, a.2.2) = (b.1, b.2.2) := hf (a.1, a.2.2) (b.1, b.2.2) (Prod.ext h.1 h.2.2)
+  exact Prod.ext (Prod.mk.inj hfg).1 (Prod.ext h.2.1 (Prod.mk.inj hfg).2)
+
+/-- A peer's session slots (`cur`, `prev`, `next`) and monitor state are unchanged. -/
+@[expose]
+public def PeerSessionsUnchanged (peer' peer : Peer) : Prop :=
+  peer'.cur = peer.cur ∧ peer'.prev = peer.prev ∧ peer'.next = peer.next ∧ peer'.mon = peer.mon
+
+/-- A session's validity, send counter, and creation time are preserved. -/
+@[expose]
+public def SessionFrame (s s' : Session) : Prop :=
+  s'.valid = s.valid ∧ s'.sendNext = s.sendNext ∧ s'.born = s.born
+
+/-- All nine secret key arrays in `pkeys` are zeroed. -/
+@[expose]
+public def PeerKeysZeroed (pkeys : PeerKeys) : Prop :=
+  ∀ j (h : j < 32),
+    pkeys.psk[j] = 0 ∧
+      pkeys.eph[j] = 0 ∧
+      pkeys.ck[j] = 0 ∧
+      pkeys.curSend[j] = 0 ∧
+      pkeys.curRecv[j] = 0 ∧
+      pkeys.prevSend[j] = 0 ∧ pkeys.prevRecv[j] = 0 ∧ pkeys.nextSend[j] = 0 ∧ pkeys.nextRecv[j] = 0
 
 /-! ## Reading bytes -/
 
@@ -286,9 +369,13 @@ public mp def le32At (d : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 20
 mp prove le32At by
   mp_vcgen
   all_goals
-    (try simp only [le32At.Pre, le32At.Post, UInt64.reduceToNat, Scalar.toNat_u64,
-      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first | done | exact True.intro | omega
+    (try
+        simp only [le32At.Pre, le32At.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
 set_option mp.autoProve false in
@@ -298,23 +385,34 @@ public mp def le64At (d : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 20
 mp prove le64At by
   mp_vcgen
   all_goals
-    (try simp only [le64At.Pre, le64At.Post, le32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
-      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first | done | exact True.intro | omega
+    (try
+        simp only [le64At.Pre, le64At.Post, le32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
 set_option mp.autoProve false in
 mp def le64At16 (d : &Arr UInt8 16) (pos : usize) requires pos + 8 ≤ 16 : UInt64 :=
   d[pos].toUInt64 ||| (d[pos + 1].toUInt64 <<< 8) ||| (d[pos + 2].toUInt64 <<< 16) |||
-    (d[pos + 3].toUInt64 <<< 24) ||| (d[pos + 4].toUInt64 <<< 32) |||
-    (d[pos + 5].toUInt64 <<< 40) ||| (d[pos + 6].toUInt64 <<< 48) ||| (d[pos + 7].toUInt64 <<< 56)
+    (d[pos + 3].toUInt64 <<< 24) |||
+    (d[pos + 4].toUInt64 <<< 32) |||
+    (d[pos + 5].toUInt64 <<< 40) |||
+    (d[pos + 6].toUInt64 <<< 48) |||
+    (d[pos + 7].toUInt64 <<< 56)
 
 mp prove le64At16 by
   mp_vcgen
   all_goals
-    (try simp only [le64At16.Pre, le64At16.Post, UInt64.reduceToNat, Scalar.toNat_u64,
-      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first | done | exact True.intro | omega
+    (try
+        simp only [le64At16.Pre, le64At16.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
 
 -- The TAI64N timestamp of the `timespec` `tsp`, its seconds and nanoseconds as little-endian
 -- words: the seconds plus `2^62 + 10` in eight big-endian bytes, then the nanoseconds in four.
@@ -323,16 +421,21 @@ public mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
   let secs := le64At16 (&tsp) 0
   let nsec := le64At16 (&tsp) 8
   let t := secs +% 0x400000000000000a
-  ts := #v[lowByte (t >>> 56), lowByte (t >>> 48), lowByte (t >>> 40), lowByte (t >>> 32),
-    lowByte (t >>> 24), lowByte (t >>> 16), lowByte (t >>> 8), lowByte t, lowByte (nsec >>> 24),
-    lowByte (nsec >>> 16), lowByte (nsec >>> 8), lowByte nsec]
+  ts :=
+    #v[lowByte (t >>> 56), lowByte (t >>> 48), lowByte (t >>> 40), lowByte (t >>> 32),
+      lowByte (t >>> 24), lowByte (t >>> 16), lowByte (t >>> 8), lowByte t, lowByte (nsec >>> 24),
+      lowByte (nsec >>> 16), lowByte (nsec >>> 8), lowByte nsec]
 
 mp prove tai64n by
   mp_vcgen
   all_goals
-    (try simp only [tai64n.Pre, tai64n.Post, le64At16.Pre, lowByte.Pre,
-      UInt64.reduceToNat, Scalar.toNat_u64] at *)
-    first | done | exact True.intro | omega
+    (try
+        simp only [tai64n.Pre, tai64n.Post, le64At16.Pre, lowByte.Pre, UInt64.reduceToNat,
+          Scalar.toNat_u64] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
 
 /-! ## The clock and randomness -/
 
@@ -347,15 +450,15 @@ attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind =] NoTunWrite Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-public mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16)
-    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
+public mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16) ensures
+  Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   tsp := .replicate 16 0
   return clockGet clock (&mut tsp[0...<16]) == 0
 
 -- The time of the monotonic clock in milliseconds: false, with the time as it was, when it cannot
 -- be read.
-public mp def readClock (now : &mut UInt64)
-    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
+public mp def readClock (now : &mut UInt64) ensures
+  Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   let mut tsp : Arr UInt8 16 := .replicate _ 0
   if !readTimespec 1 (&mut tsp) then
     return false
@@ -365,8 +468,8 @@ public mp def readClock (now : &mut UInt64)
 -- Read `len` random bytes, at most 64, into the front of `out`: false when they cannot be read.
 attribute [local grind =] Quiet NoTunWrite Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-public mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires len ≤ 64
-    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
+public mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires
+  len ≤ 64 ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   return fdRead rand (&mut out[0...<len]) == len.toInt64
 
 /-! ## Messages -/
@@ -376,7 +479,8 @@ set_option mp.autoProve false in
 public mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20 : usize := do
   let mut rest := v
   let mut first : usize := 19
-  for k in 0...<20 invariant _ _ => first' < 20 do
+  for k in 0...<20
+      invariant _ _ => first' < 20 do
     out[19 - k] := lowByte (48 +% rest % 10)
     if rest != 0 || k == 0 then
       first := 19 - k
@@ -387,21 +491,26 @@ mp prove decimal by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    (try simp only [decimal.Pre, decimal.Post, lowByte.Pre, UInt64.reduceToNat,
-      Scalar.toNat_u64, Scalar.toNat_usize, Nat.not_le] at *)
-    first | done | exact True.intro | omega
+    (try
+        simp only [decimal.Pre, decimal.Post, lowByte.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+          Scalar.toNat_usize, Nat.not_le] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
 
 -- Write `lead`, the number `v` and a newline to the descriptor `fd`.
 set_option mp.autoProve false in
-public mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤ 40 :
-    Unit := do
+public mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤ 40 : Unit :=
+  do
   let mut buf : Arr UInt8 64 := .replicate _ 0
   for i in 0...<min lead.len 40 do
     buf[i] := lead[i]
   let mut digits : Arr UInt8 20 := .replicate _ 0
   let first := decimal v (&mut digits)
   let mut pos := lead.len
-  for k in 0...<20 invariant pref _ => pos' ≤ lead.len + pref.length do
+  for k in 0...<20
+      invariant pref _ => pos' ≤ lead.len + pref.length do
     if first ≤ k then
       buf[pos] := digits[k]
       pos := pos + 1
@@ -417,15 +526,20 @@ mp prove report by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
     mp_split_hyps
-    (try simp only [report.Pre, report.Post, decimal.Post, Slice.len, length_range_usize,
-      Scalar.toNat_usize, Scalar.bound_usize, sizeMax,
-      List.length_append, List.length_cons, List.length_nil] at *)
-    first | done | exact True.intro | omega | grind
+    (try
+        simp only [report.Pre, report.Post, decimal.Post, Slice.len, length_range_usize,
+          Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_append, List.length_cons,
+          List.length_nil] at *)
+    first
+    | done
+    | exact True.intro
+    | omega
+    | grind
 
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
 set_option mp.autoProve false in
-public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
-    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
+public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59 ensures
+  Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   let mut buf : Arr UInt8 64 := "wg: " ++ .replicate _ 0
   for i in 0...<min what.len 59 do
     buf[4 + i] := what[i]
@@ -445,7 +559,11 @@ mp prove fail by
   all_goals
     mp_split_hyps
     (try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *)
-    first | done | exact True.intro | omega |
+    first
+    | done
+    | exact True.intro
+    | omega
+    |
       grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
         Trace.always_nil]
 
@@ -453,35 +571,36 @@ mp prove fail by
 
 -- Zeroize a session key pair.
 set_option mp.autoProve false in
-public mp def zeroizeKeyPair (kp : &mut KeyPair)
-    ensures ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 : Unit := do
+public mp def zeroizeKeyPair (kp : &mut KeyPair) ensures
+  ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 : Unit := do
   zeroizeKey (&mut kp.send)
   zeroizeKey (&mut kp.recv)
 
 mp prove zeroizeKeyPair by
   mp_vcgen
-  all_goals first
+  all_goals
+    first
     | exact True.intro
     | (simp only [zeroizeKeyPair.Post, zeroizeKey.Post] at *; simp_all)
 
 -- Zeroize a session and mark it invalid.
 set_option mp.autoProve false in
-public mp def zeroizeSession (s : &mut Session) (kp : &mut KeyPair)
-    ensures s'.valid = false ∧ ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 :
-    Unit := do
+public mp def zeroizeSession (s : &mut Session) (kp : &mut KeyPair) ensures
+  s'.valid = false ∧ ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 : Unit := do
   s.valid := false
   zeroizeKeyPair (&mut kp)
 
 mp prove zeroizeSession by
   mp_vcgen
-  all_goals first
+  all_goals
+    first
     | exact True.intro
     | (simp only [zeroizeSession.Post, zeroizeKeyPair.Post] at *; simp_all)
 
 -- Zeroize a handshake in progress and mark it inactive.
 set_option mp.autoProve false in
-public mp def zeroizeHandshake (hs : &mut Handshake) (eph ck : &mut Arr (Secret UInt8) 32)
-    ensures hs'.active = false ∧ ∀ j (h : j < 32), eph'[j] = 0 ∧ ck'[j] = 0 : Unit := do
+public mp def zeroizeHandshake (hs : &mut Handshake) (eph ck : &mut Arr (Secret UInt8) 32) ensures
+  hs'.active = false ∧ ∀ j (h : j < 32), eph'[j] = 0 ∧ ck'[j] = 0 : Unit := do
   hs.active := false
   hs.retry := false
   zeroizeKey (&mut eph)
@@ -489,18 +608,15 @@ public mp def zeroizeHandshake (hs : &mut Handshake) (eph ck : &mut Arr (Secret 
 
 mp prove zeroizeHandshake by
   mp_vcgen
-  all_goals first
+  all_goals
+    first
     | exact True.intro
     | (simp only [zeroizeHandshake.Post, zeroizeKey.Post] at *; simp_all)
 
 -- Zeroize all secret keys of one peer.
 set_option mp.autoProve false in
-public mp def zeroizePeerKeys (pkeys : &mut (Secret PeerKeys))
-    ensures ∀ j (h : j < 32),
-      pkeys'.psk[j] = 0 ∧ pkeys'.eph[j] = 0 ∧ pkeys'.ck[j] = 0 ∧
-      pkeys'.curSend[j] = 0 ∧ pkeys'.curRecv[j] = 0 ∧
-      pkeys'.prevSend[j] = 0 ∧ pkeys'.prevRecv[j] = 0 ∧
-      pkeys'.nextSend[j] = 0 ∧ pkeys'.nextRecv[j] = 0 : Unit := do
+public mp def zeroizePeerKeys (pkeys : &mut (Secret PeerKeys)) ensures PeerKeysZeroed pkeys' :
+  Unit := do
   zeroizeKey (&mut pkeys.psk)
   zeroizeKey (&mut pkeys.eph)
   zeroizeKey (&mut pkeys.ck)
@@ -513,9 +629,10 @@ public mp def zeroizePeerKeys (pkeys : &mut (Secret PeerKeys))
 
 mp prove zeroizePeerKeys by
   mp_vcgen
-  all_goals first
+  all_goals
+    first
     | exact True.intro
-    | (simp only [zeroizePeerKeys.Post, zeroizeKey.Post] at *; simp_all)
+    | (simp only [zeroizePeerKeys.Post, PeerKeysZeroed, zeroizeKey.Post] at *; simp_all)
 
 end Millipede.Examples.Wg
 
