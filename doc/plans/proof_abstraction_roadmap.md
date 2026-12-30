@@ -115,4 +115,48 @@ and clearing 92% of `Lib`/`Examples` readability findings:
 | `L7-MlKemLoopSplitAndNttCrt` | Split multi-loop `kpke*`/`mlKem*` (removing 1.2M-heartbeat overrides) + CRT factoring in `MlKemNtt` | `Lib/Crypto/{MlKemNtt,MlKemSpec,MlKem}.lean` | 550–900 |
 | `L8-CryptoBlockLoopAndHygiene` | Split 5-loop `Hkdf.hmacInto` + block-XOR/counter loop lemmas for `Aes`/`Sha256`/`Blake2s`/`Poly1305`/`Aead*` | `Lib/Crypto/{Aes,Sha256,Blake2s,Hkdf,Poly1305,Aead*,CtA}.lean` | 450–750 |
 
-Waves: **Wave L-A** (`L1`, `L2`, `L3`, `L5`) → **Wave L-B** (`L4`, `L6`, `L7`, `L8`).
+Waves: **Wave L-A** (`L1`, `L2`, `L3`, `L5`) → **Wave L-B** (`L4`, `L6`, `L7`, `L8`), followed by `L9-LibContainersAndSys` (the remaining 11 `Millipede/Lib/` files toward ratcheting `Millipede/Lib/` into `ENFORCED_DIRS`).
+
+## Round 4: Deep Compiler Abstractions & Legacy Escape Reduction (est. -14,500 to -22,600 LOC, -65 to -78 escapes)
+
+A post-Round-3 survey across all eight compiler directories (`ed4442b8`, `174,838` breakdown LOC,
+`102` `-- readability-allow` escapes, excluding `LowerCt*.lean`) identified ten strictly pairwise
+file-disjoint tracks covering 90 files (`91,772` code LOC, `577` private structures, `99` of `102`
+escapes):
+
+| Track | Wave | `MillipedeElab`? | Abstraction | Primary Files | Est. LOC Saved | Est. Escapes Cleared |
+|---|---|---:|---|---|---:|---:|
+| `R4-1-IFlowRelHoareProduct` | 4A | Proof-only | Parametric `IFlowRelHoare` + `LeakageEq` product functor over `Core.Exp.eval_hoare` & `CallBoundary` | `Compile/{LabelSound*,CtSound}.lean` (5) | 2,400–3,600 | 0 |
+| `R4-2-LowerSimFlatBytesAndCopy` | 4A | Proof-only | Layer `FlatSpec` directly on `Flat.Stmt` + parametric `TiledByteTransfer` + unified `CopySrc` | `Compile/LowerSim{Bytes,Hoare,Copy,Store,Layout}.lean` (5) | 1,500–2,300 | 0 |
+| `R4-5-InlineCCallTypeSoundUnify` | 4A | Proof-only | Lift `InlineProofs`/`TypeSoundExp` to `Core.Exp.eval_hoare` + `CArgCursor` in `CCallProof` + `FlatToLinSim` | `Compile/{Inline*,CCallProof,TypeSound*,LinearizeCorrect}.lean` (11) | 1,500–2,300 | 0 |
+| `R4-6-X64StubFrameExecAndSelOk` | 4A | Proof-only | Symbolic register/stack evaluator `StubFrameExec` + Win64 `evalKernel32Call` + shared `X64.SpFrameStep` | `Target/X64/{WindowsProofs,StubExec,WindowsTarget,SelOk*}.lean` (9) | 1,100–1,800 | 0 |
+| `R4-3-LowerSimScopeValueAndEscapes` | 4B | Proof-only | Canonical `SimCtx`/`StateInv`/`EvalCommit` + `CheckedTail`, clearing 18–20 `Compile` escapes | `Compile/LowerSim{Scope,Place,ValueProofs,Checked,WideBin,Build,Loop,Let,ControlProofs,Path}.lean` (10) | 1,800–2,800 | 18–20 |
+| `R4-4-LowerSimAbiCursorAndCallBoundary` | 4B | Proof-only | Unified `AbiFrameCursor` + `CallBoundaryStep` dissolving 94 single-use private structs | `Compile/LowerSim{CallArgs,FnEntry,Call,Fn,Syscall,CallResult}.lean` (6) | 1,400–2,200 | 1 |
+| `R4-7-TranslateWriteBackAndLoopDenAlg` | 4C | Yes | Unify `WriteBackAlg`, `LoopDenSpec`, `ScalarOpAlg`, and `Place.*Alg` across `sound` vs `fits` | `Translate/{Sound,SoundScalar}.lean` (2) | 1,100–1,700 | 0–3 |
+| `R4-8-BackendFootprintSpRangeAndFixedAsm` | 4C | Yes | `Footprint t` + `SpRange` + `RealisesWithin` (`Backend` escapes `6 -> 0`) + `CallAbiFrame` + `FixedAsmRuns` | `Backend/{Sel*,FixedAsmRuns,Pipeline/Opt}.lean` (12) | 1,600–2,500 | 6 |
+| `R4-9-MetaIrFoldAndBridgeBuilder` | 4C | Yes | Generic `Ir.Fold`/`Ir.Traverse` replacing 7 AST walkers + declarative `Meta.ProofBuilder` / bundled `ProgramBridge` (`14 -> 0`) | `Meta/{Ir,Capability,Linear,Atomic,Label,Relation,Translate,Proofs,Unit,ProgramObligations,VcNames,Keeps}.lean`, `Link/ProgramBridge.lean`, `Core/Contract.lean` (14) | 1,500–2,300 | 14 |
+| `R4-10-MetaLogicAndLinkSurfaceEscapes` | 4C | Yes | Unify `Frame.frame_triple_gen`, bundle `ReactorChain`/`CallTripleCtx`/`MatchedPair` (preserving 12 `vcgen` rules) | `Meta/{Effect,Frame,Guard,Carry,Ops,Data,SliceOps,Loop*,TwoParty,Trace}.lean`, `Link/{Simulation,Headline,Traces,Events,Reactor}.lean` (16) | 600–1,100 | 26–34 |
+
+Execution waves: **Wave 4A** (`R4-1`, `R4-2`, `R4-5`, `R4-6`, proof-only, zero cross-track seams) →
+**Wave 4B** (`R4-3`, `R4-4`, proof-only after `R3-5` & `R4-2`) → **Wave 4C** (`R4-7`, `R4-8`,
+`R4-9`, `R4-10`, `MillipedeElab`).
+
+## Examples-to-Lib Promotion Roadmap (`P1`–`P3`)
+
+A cross-tree survey of `Millipede/Examples/{Ssh,Wg,Gzip,Lz4}/` against `Millipede/Lib/` identified
+eleven genuinely multi-program runtime and proof building blocks ready for promotion into
+`Millipede/Lib/` once active Wave L and `Ssh-Stage6` tracks land:
+
+| Wave | Candidate | Target `Millipede/Lib/` Home | Current Source(s) | Kind |
+|---|---|---|---|---|
+| `P1` | Composable `WireCodec` & `Parser`/`Window` transport kit | `Lib/WireCodec.lean` | `Examples/Ssh/WireCodec.lean` | Proof-only |
+| `P1` | `Effect.Exact` arity combinators & `slice_copy_step` lemmas | `Lib/Proof.lean` | `Wg/*`, `Lz4`, `GzipTool`, `Ssh/Crypto`, `Lib/Crypto/MlKemSpec` | Proof-only |
+| `P1` | Whole-trace `Headline.Holds` `PhaseSplit2`/`GatedPhaseSplit3` & `HeadlineCtx` | `Lib/Reactor.lean` | `Ssh/Theorems`, `GzipTool`, `Wg/Wg` | Proof-only |
+| `P1` | Composable `BitOut` `BitAppends` monoid | `Lib/BitReader.lean` | `Examples/Gzip/DeflateWriteProof.lean` | Proof-only |
+| `P2` | Constant-time `zeroize32`/`zeroizeSlice` & AEAD byte-key/nonce helpers | `Lib/Crypto/{CtA,Aead}.lean` | `Wg/WgNoise`, `Ssh/{AeadCipher,Crypto,SshWire}` | Runtime CT + proofs |
+| `P2` | RFC 6479 2048-slot sliding replay window | `Lib/Crypto/ReplayWindow.lean` | `Examples/Wg/WgReplay.lean` | Runtime CT + proofs |
+| `P2` | RFC 4648 strict Base64 codec | `Lib/Base64.lean` | `Examples/Ssh/Base64.lean` (+ `WgText` dedup) | Runtime + proofs |
+| `P3` | CLI flags (`hasFlag`/`findFlagValue`/`readFileToBuf`), `tcpListen`/`tcpConnect`, `Io.readExact`, `JailedPathOk` | `Lib/{Args,Sys,Io,Path}.lean` | `Ssh/{Session,SshWire,Sftp,ServerSftpCodec}` | Runtime + proofs |
+| `P3` | Verified Linux `getdents64` record parser | `Lib/Dirent.lean` | `Ssh/{Sftp,ServerSftpCodec}` | Runtime + proofs |
+| `P3` | IPv4/IPv6 parsing & CT longest-prefix CIDR table | `Lib/Net/{Ip,Route}.lean` | `Wg/{WgText,WgRoute}` | Runtime CT + proofs |
+| `P3` | Label-polymorphic CT `copySliceRange` | `Lib/BufIo.lean` | `Ssh/{Crypto,Session}` | Runtime CT + proofs |
