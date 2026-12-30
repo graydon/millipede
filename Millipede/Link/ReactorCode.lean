@@ -109,9 +109,10 @@ public structure Callee where
 and above the stack's size, the stack lies above the first page and below `2^32` (for 32-bit) or
 `2^47` (for 64-bit), the stack pointer starts at its top, and the stack region may be written, as
 every verified object format's loader guarantees. -/
-public theorem load_stack {L : LinkTarget} [elf : IsElfLinux L] {config : Loader.LoadConfig}
+public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig}
     {file : List UInt8} {loaded : Loader.Loaded}
-    (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
+    (loads : L.toolchain.objectFormat.load config file = .ok loaded)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
     Loader.StackPlaced 0 config loaded L.stackMaxTop := by
   have loads' : (ObjectFormat.elf L.textLayout.machine).load config file = .ok loaded := by
     simpa [LinkTarget.toolchain, elf.objectFormat_eq] using loads

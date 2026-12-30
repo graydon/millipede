@@ -992,7 +992,7 @@ private structure ElfLoadInputs where
   loaded : Loaded
 
 /-- In an ELF `LoadedLink`, `ll.symbolAddr` agrees with `Build.cAddress`. -/
-private theorem elf_symbolAddr_eq {L : LinkTarget} [elf : IsElfLinux L] (ll : LoadedLink) :
+private theorem elf_symbolAddr_eq {L : LinkTarget} (elf : IsElfLinux L) (ll : LoadedLink) :
     ∀ (built : Build),
       built.objects = ll.objects →
         ll.opts =
@@ -1021,7 +1021,7 @@ private theorem elf_symbolAddr_eq {L : LinkTarget} [elf : IsElfLinux L] (ll : Lo
 
 /-- Builds a `LoadedImage` for a Linux ELF target from `ObjectFormat.elf_verified` and
 `LoadedLink`. -/
-private theorem elfLoadedImage {L : LinkTarget} [elf : IsElfLinux L] (proved : L.Facts)
+private theorem elfLoadedImage {L : LinkTarget} (elf : IsElfLinux L) (proved : L.Facts)
     {inp : ElfLoadInputs} (hLink : L.objectFormat.link inp.objects inp.opts = .ok inp.image)
     (hLoad :
       L.objectFormat.load inp.config (L.objectFormat.writeExecutable inp.image) = .ok inp.loaded) :
@@ -1049,7 +1049,7 @@ private theorem elfLoadedImage {L : LinkTarget} [elf : IsElfLinux L] (proved : L
     ⟨{  code := ll.textCode
         symbolAddr := ll.symbolAddr
         symbolAddr_eq := fun built hObj hOpts hImg sym =>
-          elf_symbolAddr_eq ll built hObj (by simp [ll, hOpts]) hImg sym
+          elf_symbolAddr_eq elf ll built hObj (by simp [ll, hOpts]) hImg sym
         entry_symbolAddr := by
           have hEnt : inp.loaded.entry = ll.bias + ok.start.addr :=
             (congrArg Loaded.entry ll.loaded_eq).trans (congrArg (ll.bias + ·) ok.entryIs)
@@ -1075,17 +1075,18 @@ private theorem elfLoadedImage {L : LinkTarget} [elf : IsElfLinux L] (proved : L
         serviceRealises := fun oracle entries hOra hSys hExec hNoC sym h => absurd h (noSvc sym) }⟩
 
 /-- Every Linux ELF target satisfies `LinkFormat`. -/
-public theorem elfLinkFormat {L : LinkTarget} [elf : IsElfLinux L] (proved : L.Facts) :
+public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
     LinkFormat L where
-  serviceSpec := ServiceCallsSpec.linux
+  serviceSpec := ServiceCallsSpec.linux elf
   loadStack config file loaded loads := by
     have hRes : L.objectFormat.stackResidue = 0 := by
       rw [elf.objectFormat_eq]
       rfl
     rw [hRes]
-    exact load_stack (L := L) loads
+    exact load_stack (L := L) loads elf
   loadedImage objects opts image config loaded _ hLink hLoad :=
-    elfLoadedImage proved (inp := ⟨objects, opts, image, config, loaded⟩) hLink hLoad
+    elfLoadedImage elf proved (inp := ⟨objects, opts, image, config, loaded⟩) hLink hLoad
   serviceShadowOk d h _ := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
 
 /-! ## Generic declaration metadata for service-call targets -/

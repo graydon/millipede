@@ -356,9 +356,10 @@ public theorem reactorCode_holds_of {L : LinkTarget} (proved : L.Facts) (format 
 
 /-- The build and the loader place the reactor's code and the code of `init` and `step` for a Linux
 ELF target. -/
-public theorem reactorCode_holds {L : LinkTarget} [IsElfLinux L] (proved : L.Facts) :
+public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
     ReactorCode.Holds L :=
-  reactorCode_holds_of proved (elfLinkFormat proved)
+  reactorCode_holds_of proved (elfLinkFormat proved elf)
 
 /-- Proof-only bundle of the headline assumptions and C-linking invariants for a run on `L`. -/
 public structure RunLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
@@ -390,14 +391,15 @@ public theorem Compose.link_run_of {L : LinkTarget} (proved : L.Facts) (format :
     (LinkTarget.semantics_deterministic proved _) ready.assumptions.safe
 
 /-- The headline theorem for one run of a Linux ELF target. -/
-public theorem Compose.link_run {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
+public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
-    (ready : RunLinked L run) :
+    (ready : RunLinked L run)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
       run.built.stackBound run.built.stepBound :=
-  Compose.link_run_of proved (elfLinkFormat proved) reactorSim ready
+  Compose.link_run_of proved (elfLinkFormat proved elf) reactorSim ready
 
 /-- A run without C functions has what `CLinked` asks, by the target's facts: its machine, with
 no C entry placed in it, is the loaded program's, which has no C entry, and no function of a
@@ -450,8 +452,10 @@ public theorem Compose.link_headline_of {L : LinkTarget} (proved : L.Facts) (for
 
 /-- The headline theorem of a Linux ELF target, from the theorems of the passes and the target's
 proof that its machine simulates the reactor. -/
-public theorem Compose.link_headline {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.Statement L.target :=
-  Compose.link_headline_of proved (elfLinkFormat proved) reactorSim
+public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
+    Headline.Statement L.target :=
+  Compose.link_headline_of proved (elfLinkFormat proved elf) reactorSim
 
 end Millipede.Link

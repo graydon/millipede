@@ -292,7 +292,7 @@ end LinkTarget
 
 /-- Proof-only evidence that a `LinkTarget` targets Linux ELF with direct system calls and standard
 executable-region checks. -/
-public class IsElfLinux (L : LinkTarget) : Prop where
+public structure IsElfLinux (L : LinkTarget) : Prop where
   /-- the object format is ELF for `L.textLayout.machine` -/
   objectFormat_eq : L.objectFormat = .elf L.textLayout.machine
   /-- the operating system is Linux -/

@@ -270,8 +270,4 @@ public theorem link_facts : link.Facts where
   codeAlign_dvd := Nat.one_dvd _
   machineWidth := rfl
 
-/-- `X64.link` targets Linux ELF with direct system calls. -/
-public instance : Link.IsElfLinux link :=
-  ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
-
 end Millipede.X64
