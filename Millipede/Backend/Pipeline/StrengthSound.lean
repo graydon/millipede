@@ -54,12 +54,6 @@ private theorem Fact.holds_keep {fact : Fact} {vals vals' : Nat → Word width}
   rw [same fact.dst (by simp [Fact.mentions]), holds]
   exact (Fact.value_congr fun x hx => same x (by simp [Fact.mentions, hx])).symm
 
-/-- A step of an instruction that is not a call changes only the slots it writes. -/
-private theorem step_other (run : Opt.StepRun width)
-    (notCall : ∀ sym args dsts cCall, run.instr ≠ .call sym args dsts cCall) {x : Nat}
-    (hx : x ∉ defsOf run.instr) : run.next.vals x = run.state.vals x :=
-  Opt.step_noncall_vals run notCall hx
-
 /-- A step of `bin` sets its destination. -/
 private theorem step_bin_vals (run : Opt.StepRun width) {dst : Nat} {op : BinOp}
     {lhs rhs : Operand Nat} (hI : run.instr = .bin dst op lhs rhs) :
@@ -189,7 +183,7 @@ private theorem after_holds (run : Opt.StepRun width) {fact fact' : Fact}
   · simp at after
   rename_i notCall
   have other : ∀ x, x ∉ defsOf run.instr → run.next.vals x = run.state.vals x := fun x hx =>
-    step_other run (fun sym args dsts cCall eq => notCall sym args dsts cCall eq) hx
+    Opt.step_noncall_vals run (fun sym args dsts cCall eq => notCall sym args dsts cCall eq) hx
   split at after
   · rename_i step hstep
     exact after_holds_slotStep run hstep holds after
@@ -282,18 +276,15 @@ public theorem Abs.Relates.mono {a b : Abs} {vals vals' : Nat → Word width} (l
 /-- A `mov`, `bin` or `frameAddr` sets its destination and goes on. -/
 private theorem step_pure (setting : Setting Nat width) (pos : Opt.CodeAt) {state : State Nat width}
     {dst : Nat} (hpc : pos.pc = state.pc) (pure : pureDst pos.instr = some dst) :
-    ∃ value, step setting pos.code state = some (state.next (setVal state.vals dst value)) := by
-  have hc : pos.code[state.pc]? = some pos.instr := by
-    rw [← hpc]
-    exact pos.atPc
-  cases hI : pos.instr <;> simp only [hI, pureDst, Option.some.injEq, reduceCtorEq] at pure <;>
-    subst pure
-  · rw [hI] at hc
-    exact ⟨_, step_mov setting hc⟩
-  · rw [hI] at hc
-    exact ⟨_, step_bin setting hc⟩
-  · rw [hI] at hc
-    exact ⟨_, step_frameAddr setting hc⟩
+    ∃ value, step setting pos.code state = some (state.next (setVal state.vals dst value)) :=
+  ⟨Opt.pureDefVal setting state.vals pos.instr,
+    Opt.step_pureDef setting
+      (by
+        rw [← hpc]
+        exact pos.atPc)
+      (by
+        cases hI : pos.instr <;> rw [hI] at pure <;> simp only [pureDst] at pure <;> cases pure
+        all_goals rfl)⟩
 
 /-- What a step of the old code and a step of the new code leave, under the state `after`: the
 same return, or running states at the same index that the state relates. This is a `Prop`. -/
@@ -363,39 +354,53 @@ private theorem post_sound_same (ctx : PostCtx width)
   · simp at hpost
   rename_i free
   simp only [Option.some.injEq] at hpost
-  have sameInstr : SameInstr ctx.code ctx.code' ctx.state ctx.state' ctx.instr :=
-    ⟨pair.old, new, by rw [pair.rest], fun x mem =>
-      pair.rel.agree x fun d => free (List.any_eq_true.mpr ⟨x, mem, by simpa using d⟩),
-      fun l p hp => ⟨p, by rw [pair.labels, hp]⟩⟩
-  obtain ⟨config', h', alike⟩ :=
-    step_same ⟨ctx.setting, ctx.code, ctx.code', ctx.state, ctx.state', ctx.instr⟩ sameInstr h
-  refine ⟨config', h', ?_⟩
+  let c : Opt.LiveIdCtx width :=
+    { flab := id, setting := ctx.setting, code := ctx.code, code' := ctx.code', old := ctx.state,
+      new := ctx.state', instr := ctx.instr,
+      outVals := fun x => x ∉ ctx.abs.diverged.filter (· ∉ defsOf ctx.instr) }
+  have pre : Opt.LiveIdPre c :=
+    { mem := (congrArg State.mem pair.rest : ctx.state'.mem = _)
+      world := (congrArg State.world pair.rest : ctx.state'.world = _)
+      cost := (congrArg State.cost pair.rest : ctx.state'.cost = _)
+      calls := (congrArg State.calls pair.rest : ctx.state'.calls = _)
+      atOld := pair.old
+      atNew := by simpa [c] using new
+      reads := fun x mem =>
+        pair.rel.agree x fun d => free (List.any_eq_true.mpr ⟨x, mem, by simpa using d⟩)
+      labels := fun l p _ hp => ⟨p, by simpa [c, pair.labels] using hp⟩
+      closed := fun x hx => by
+        dsimp only [c] at hx
+        simp only [List.mem_filter, not_and, decide_eq_true_eq] at hx
+        by_cases d : x ∈ ctx.abs.diverged
+        · exact .inl (by simpa using hx d)
+        · exact .inr (pair.rel.agree x d) }
+  have hOut := c.step_kept pre h
   cases config with
-  | returned out =>
-    cases config' with
-    | running _ => cases alike
-    | returned out' => exact alike
+  | returned out => exact ⟨.returned out, hOut, rfl⟩
   | running next =>
-    cases config' with
-    | returned _ => cases alike
-    | running next' =>
-      obtain ⟨hrest, agree, moved⟩ := alike
-      have samePc : next'.pc = next.pc := by
-        rcases moved with ⟨fall, fall'⟩ | ⟨l, found, found'⟩
-        · rw [fall, fall', pc]
-        · rw [pair.labels, found] at found'
-          exact (Option.some.inj found').symm
-      rw [← hpost]
-      refine
-        ⟨by rw [hrest, samePc], fun x hx => agree x ?_,
-          transfer_holds ⟨ctx.setting, ctx.code, ctx.state, next, ctx.instr, pair.old, h⟩
-            pair.rel.old ctx.track,
-          transfer_holds ⟨ctx.setting, ctx.code', ctx.state', next', ctx.instr, new, h'⟩
-            pair.rel.new ctx.track⟩
-      simp only [List.mem_filter, not_and, decide_eq_true_eq] at hx
-      by_cases d : x ∈ ctx.abs.diverged
-      · exact Or.inr (by simpa using hx d)
-      · exact Or.inl (pair.rel.agree x d)
+    obtain ⟨next', out⟩ := hOut
+    have samePc : next'.pc = next.pc := by
+      cases out.pcMode with
+      | fallthrough fall fall'
+        _ =>
+        dsimp only [c, Opt.LiveIdCtx.toRel] at fall fall'
+        rw [fall', fall, pc]
+      | jumped l _ found
+        found' =>
+        dsimp only [c, Opt.LiveIdCtx.toRel, id_eq] at found found'
+        rw [pair.labels, found] at found'
+        exact (Option.some.inj found').symm
+    have hRest : next' = { next with vals := next'.vals } := by
+      have heq := out.eq_with_pc_vals
+      rw [samePc] at heq
+      exact heq
+    rw [← hpost]
+    exact
+      ⟨.running next', out.stepped, hRest, out.vals,
+        transfer_holds ⟨ctx.setting, ctx.code, ctx.state, next, ctx.instr, pair.old, h⟩ pair.rel.old
+          ctx.track,
+        transfer_holds ⟨ctx.setting, ctx.code', ctx.state', next', ctx.instr, new, out.stepped⟩
+          pair.rel.new ctx.track⟩
 
 /-- Helper for `post_sound` when a pure instruction in `code'` pairs with `tick 0` in `code`. -/
 private theorem post_sound_insert (ctx : PostCtx width)
@@ -633,55 +638,45 @@ public structure Sim (code : List (Instr Nat)) (states : Array (Option Abs))
       code[state.pc]? = some instr →
         ∃ abs, states[state.pc]? = some (some abs) ∧ abs.Relates state.vals state'.vals
 
-/-- A run of the old code that returns is a run of the new code that returns the same, step for
-step, under a verified analysis. -/
-private theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
+/-- CFG simulation bundle for code verified by `Strength.verify`. -/
+private def lockstepSim (setting : Setting Nat width) {track : Nat → Bool}
     {code code' : List (Instr Nat)} {states : Array (Option Abs)}
-    (verified : Verified track code code' states) {out : Returned width} :
-    ∀ (steps : Nat) (state state' : State Nat width),
-      Sim code states state state' →
-        runSteps setting code steps (.running state) = some (.returned out) →
-        runSteps setting code' steps (.running state') = some (.returned out)
-  | 0, _, _, _, h => by simp [runSteps] at h
-  | steps + 1, state, state', sim, h => by
-    simp only [runSteps] at h ⊢
-    cases hstep : step setting code state with
-    | none => simp [hstep] at h
-    | some config =>
-      rw [hstep] at h
+    (verified : Verified track code code' states) : Opt.CfgSim Nat Nat width
+    where
+  srcSetting := setting
+  dstSetting := setting
+  srcCode := code
+  dstCode := code'
+  Inv := Sim code states
+  stepSim := fun state state' config sim hstep =>
+    Opt.CfgSim.stepOne <| by
       obtain ⟨instr, hc⟩ : ∃ instr, code[state.pc]? = some instr := by
         cases hc : code[state.pc]? with
         | none => simp [step_none setting hc] at hstep
         | some instr => exact ⟨instr, rfl⟩
-      obtain ⟨instr', hc'⟩ : ∃ instr', code'[state.pc]? = some instr' := by
-        have := (List.getElem?_eq_some_iff.mp hc).1
-        exact
-          ⟨_,
-            List.getElem?_eq_getElem
-              (by
-                rw [← verified.length]
-                exact this)⟩
+      obtain ⟨instr', hc'⟩ : ∃ instr', code'[state.pc]? = some instr' :=
+        ⟨_,
+          List.getElem?_eq_getElem
+            (by
+              rw [← verified.length]
+              exact (List.getElem?_eq_some_iff.mp hc).1)⟩
       obtain ⟨abs, hs, rel⟩ := sim.rel instr hc
       obtain ⟨after, hpost, succs⟩ := verified.at_ state.pc instr instr' abs hc hc' hs
       obtain ⟨config', hstep', matched⟩ :=
         post_sound ⟨setting, track, code, code', state, state', abs, after, instr, instr'⟩
           ⟨hc, hc', hpost, sim.rest, rel, verified.labels⟩ hstep
-      rw [hstep']
+      refine ⟨config', hstep', ?_⟩
       cases config with
-      | returned out₀ =>
+      | returned _ =>
         cases config' with
         | running _ => cases matched
-        | returned out₁ =>
-          cases matched
-          dsimp only at h ⊢
-          rw [runSteps_returned] at h ⊢
-          exact h
+        | returned _ => exact matched
       | running next =>
         cases config' with
         | returned _ => cases matched
         | running next' =>
           obtain ⟨rest, related⟩ := matched
-          refine runSteps_lockstep setting verified steps next next' ⟨rest, fun instr₁ h₁ => ?_⟩ h
+          refine ⟨rest, fun instr₁ h₁ => ?_⟩
           obtain ⟨instr₀, h₀, hSucc⟩ := step_running hstep
           rw [hc] at h₀
           cases h₀
@@ -692,20 +687,21 @@ private theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat →
 public theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr Nat)}
     {states : Array (Option Abs)} (verified : Verified track fn.code code' states) :
     Opt.Keeps width fn (Opt.withCode fn code') :=
-  keeps_of_runSteps fun setting state steps _ pc h => by
-    refine ⟨steps, runSteps_lockstep setting verified steps state state ⟨rfl, ?_⟩ h⟩
-    intro instr hi
-    rw [pc] at hi ⊢
-    obtain ⟨abs, hs, hEmpty⟩ := verified.entry instr hi
-    exact
-      ⟨abs, hs,
-        ⟨fun _ _ => rfl,
-          (by
-            rw [hEmpty.1]
-            exact fun _ h => nomatch h),
-          (by
-            rw [hEmpty.2]
-            exact fun _ h => nomatch h)⟩⟩
+  Opt.keeps_of_runSteps fun setting state steps _ pc h =>
+    (lockstepSim setting verified).runSteps_returned
+      ⟨rfl, fun instr hi => by
+        rw [pc] at hi ⊢
+        obtain ⟨abs, hs, hEmpty⟩ := verified.entry instr hi
+        exact
+          ⟨abs, hs,
+            ⟨fun _ _ => rfl,
+              (by
+                rw [hEmpty.1]
+                exact fun _ h => nomatch h),
+              (by
+                rw [hEmpty.2]
+                exact fun _ h => nomatch h)⟩⟩⟩
+      h
 
 /-- Whatever `check` accepts keeps what the function returns: the padded code keeps it by
 `padded_keeps`, and the new code keeps what the padded code returns by `lockstep_keeps`. -/

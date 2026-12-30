@@ -359,28 +359,16 @@ private theorem inv_step (setting : Setting L width) {code : List (Instr L)}
     simp only [eval_setVal indexT, setVal, Ne.symm tu, ↓reduceIte]
     exact product
 
-/-- From a state where `Inv` holds, the fused code runs every number of steps as the old code. -/
-private theorem runSteps_fuse (setting : Setting L width) (code : List (Instr L)) :
-    ∀ (steps : Nat) (state : State L width),
-      Inv code state →
-        runSteps setting (fuseIndex code) steps (.running state) =
-          runSteps setting code steps (.running state)
-  | 0, _, _ => rfl
-  | steps + 1, state, inv => by
-    simp only [runSteps, step_fuse setting inv]
-    cases h : Lin.step setting code state with
-    | none => rfl
-    | some config =>
-      cases config with
-      | returned outcome => simp
-      | running state' => exact runSteps_fuse setting code steps state' (inv_step setting inv h)
-
 /-- Indexing the element accesses keeps every run, so the function returns exactly what the
 original function returns. -/
 public theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInputs width)
     (out : Returned width) :
     (fuseIndexFn fn).Runs setting call.args call.mem call.world out ↔
       fn.Runs setting call.args call.mem call.world out := by
+  let sim : Opt.DataflowSim L width :=
+    { setting, code := fn.code, code' := fuseIndex fn.code, Inv := Inv fn.code,
+      stepEq := fun _ inv => step_fuse setting inv,
+      stepNext := fun _ _ inv hs => inv_step setting inv hs }
   have run :
     ∀ steps,
       (fuseIndexFn fn).run setting call.args call.mem call.world steps =
@@ -401,7 +389,7 @@ public theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : 
         obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h
         rfl
       simp only [Option.bind_some, fuseIndexFn]
-      rw [runSteps_fuse setting fn.code steps state (inv_entry _ _ pc)]
+      rw [sim.runSteps_eq steps state (inv_entry _ _ pc)]
   rw [Fn.Runs, Fn.Runs, show (fuseIndexFn fn).results = fn.results from rfl]
   simp only [run]
 

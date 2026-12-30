@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Backend.Pipeline.LicmCheck
-public import Millipede.Backend.Pipeline.Pad
+public import Millipede.Backend.Pipeline.Opt
 
 /-!
 # Soundness of loop-invariant code motion
@@ -21,6 +21,8 @@ results already hold in the target state.
 namespace Millipede.Backend.LicmSound
 
 open Millipede.Lin Millipede.Backend Millipede.Backend.LicmCheck
+open Millipede.Backend.Opt.CodeSlice (getElem?_mid isSome_getElem?_iff ticksOf_cons ticksOf_append
+  ticksOf_cons_nonTick ticksOf_eq_nil_of_nonTick)
 
 /-- A checked single-loop hoisting step bundling original code, plan, transformed code, and its
 checker certificate. This is a mix: `code`, `plan`, and `code'` are data, and `chk` is a proof. -/
@@ -33,20 +35,6 @@ private structure HoistCtx where
   code' : List (Instr Nat)
   /-- checker evidence linking `code`, `plan`, and `code'` -/
   chk : Checked code plan code'
-
-/-- Indexing a list returns `some` exactly when the index is in bounds. -/
-private theorem isSome_getElem?_iff {α : Type} {xs : List α} {i : Nat} :
-    (xs[i]?).isSome = true ↔ i < xs.length :=
-  ⟨fun h => by
-    obtain ⟨_, hx⟩ := Option.isSome_iff_exists.mp h
-    exact (List.getElem?_eq_some_iff.mp hx).1, fun h => by
-    simp [List.getElem?_eq_some_iff.mpr ⟨h, rfl⟩]⟩
-
-/-- Indexing into the middle segment of a three-way append retrieves the middle element. -/
-private theorem getElem?_mid {α : Type} (xs ys zs : List α) {i : Nat} (h : i < ys.length) :
-    (xs ++ ys ++ zs)[xs.length + i]? = ys[i]? := by
-  rw [List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
-    List.getElem?_append_left h]
 
 /-! ## Length and ticks -/
 
@@ -69,17 +57,8 @@ public theorem checkStep_length {code : List (Instr Nat)} {plan : LoopPlan}
 
 /-- Prepending a pure hoistable instruction leaves `Opt.ticksOf` unchanged. -/
 private theorem ticksOf_cons_pure {x : Instr Nat} (h : (dstOf x).isSome) (xs : List (Instr Nat)) :
-    Opt.ticksOf (x :: xs) = Opt.ticksOf xs := by
-  cases x <;>
-    first
-    | rfl
-    | exact absurd h (by simp [dstOf])
-
-/-- `Opt.ticksOf` distributes over list `cons`. -/
-private theorem ticksOf_cons (x : Instr Nat) (xs : List (Instr Nat)) :
-    Opt.ticksOf (x :: xs) = Opt.ticksOf [x] ++ Opt.ticksOf xs := by
-  rw [← List.singleton_append, Opt.ticksOf, List.filterMap_append]
-  rfl
+    Opt.ticksOf (x :: xs) = Opt.ticksOf xs :=
+  ticksOf_cons_nonTick (fun _ eq => by simp [eq, dstOf] at h) xs
 
 /-- Dropping only pure hoistable instructions preserves `Opt.ticksOf`. -/
 private theorem ticksOf_filterMask_true :
@@ -106,16 +85,13 @@ public theorem checkStep_ticks {code : List (Instr Nat)} {plan : LoopPlan}
   have hpure := checkHoistedSeq_dsts chk.hoistedOk
   have h1 := congrArg Opt.ticksOf chk.codeEq
   have h2 := congrArg Opt.ticksOf chk.code'Eq
-  have hnil : ∀ xs, (∀ i ∈ xs, (dstOf i).isSome) → Opt.ticksOf xs = [] := fun xs h => by
-    induction xs with
-    | nil => rfl
-    | cons x _ ih => rw [ticksOf_cons_pure (h x (.head _)), ih fun y hy => h y (.tail _ hy)]
-  simp only [Opt.ticksOf, List.filterMap_append] at h1 h2
-  change Opt.ticksOf code' = _ at h2
-  change Opt.ticksOf code = _ at h1
-  rw [h2, h1, show (hoistedOf code plan).filterMap _ = [] from hnil _ hpure]
-  simpa [Opt.ticksOf, loop'Of] using
-    ticksOf_filterMask_true (loopOf code plan) plan.mask chk.maskLen hpure
+  have hnil : Opt.ticksOf (hoistedOf code plan) = [] :=
+    ticksOf_eq_nil_of_nonTick fun i hi _ eq => by
+      have h := hpure i hi
+      simp [eq, dstOf] at h
+  simp only [ticksOf_append] at h1 h2
+  rw [h2, h1, hnil, List.append_nil]
+  simpa [loop'Of] using ticksOf_filterMask_true (loopOf code plan) plan.mask chk.maskLen hpure
 
 /-! ## Indexing and labels -/
 
@@ -408,50 +384,18 @@ section Soundness
 
 variable {width : Nat}
 
-/-- Pure value computed by a hoistable instruction. -/
-private def pureVal (setting : Setting Nat width) (vals : Nat → Word width) : Instr Nat → Word width
-  | .mov _ src => Operand.eval vals src
-  | .bin _ op lhs rhs => op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)
-  | .frameAddr _ offset => BitVec.ofNat width (setting.dataAddr + offset)
-  | _ => 0
-
 /-- The destination of pure hoisted instruction `h` currently holds its computed value. -/
 private def HoistedHolds (setting : Setting Nat width) (vals : Nat → Word width) (h : Instr Nat) :
     Prop :=
-  ∃ dst, dstOf h = some dst ∧ vals dst = pureVal setting vals h
+  ∃ dst, dstOf h = some dst ∧ vals dst = Opt.pureDefVal setting vals h
 
 /-- Any instruction with `dstOf h = some d` has `defsOf h = [d]`. -/
 private theorem dstOf_defs {h : Instr Nat} {d : Nat} (hd : dstOf h = some d) : defsOf h = [d] := by
   cases h <;> cases hd <;> rfl
 
-/-- `pureVal` depends only on the slots read by `h`. -/
-private theorem pureVal_congr {setting : Setting Nat width} {vals vals' : Nat → Word width}
-    {h : Instr Nat} (agree : ∀ x ∈ usesOf h, vals' x = vals x) :
-    pureVal setting vals' h = pureVal setting vals h := by
-  cases h with
-  | mov _ src => exact Operand.eval_agree agree
-  | bin _ op lhs rhs =>
-    simp only [pureVal]
-    rw [Operand.eval_agree fun x hx => agree x (List.mem_append_left _ hx),
-      Operand.eval_agree fun x hx => agree x (List.mem_append_right _ hx)]
-  | _ => rfl
-
-/-- Stepping a pure hoistable instruction writes `pureVal` to its destination and advances `pc`. -/
-private theorem step_pureVal (setting : Setting Nat width) (pos : Opt.CodeAt)
-    {state : State Nat width} {dst : Nat} (hpc : pos.pc = state.pc)
-    (hd : dstOf pos.instr = some dst) :
-    step setting pos.code state =
-      some (state.next (setVal state.vals dst (pureVal setting state.vals pos.instr))) := by
-  have hi : pos.code[state.pc]? = some pos.instr := by
-    rw [← hpc]
-    exact pos.atPc
-  cases hI : pos.instr <;> simp only [hI, dstOf, Option.some.injEq, reduceCtorEq] at hd <;> subst hd
-  · rw [hI] at hi
-    exact step_mov setting hi
-  · rw [hI] at hi
-    exact step_bin setting hi
-  · rw [hI] at hi
-    exact step_frameAddr setting hi
+/-- Any instruction with `dstOf h = some d` also satisfies `Opt.pureDefOf h = some d`. -/
+private theorem dstOf_pureDef {h : Instr Nat} {d : Nat} (hd : dstOf h = some d) :
+    Opt.pureDefOf h = some d := by cases h <;> cases hd <;> rfl
 
 /-- `HoistedHolds` is preserved by any valuation agreeing on `defsOf h ++ usesOf h`. -/
 private theorem hoistedHolds_congr {setting : Setting Nat width} {vals vals' : Nat → Word width}
@@ -461,7 +405,7 @@ private theorem hoistedHolds_congr {setting : Setting Nat width} {vals vals' : N
   exact
     ⟨dst, hd, by
       rw [agree dst (by simp [dstOf_defs hd]), heq,
-        pureVal_congr fun x hx => agree x (List.mem_append_right _ hx)]⟩
+        Opt.pureDefVal_congr fun x hx => agree x (List.mem_append_right _ hx)]⟩
 
 /-- `checkHoistedSeq` depends only on the union of `defined` and `liveHeader`. -/
 private theorem checkHoistedSeq_congr {rem : List Nat} :
@@ -526,11 +470,11 @@ private structure HoistedRunOut (setting : Setting Nat width) (code' : List (Ins
 among its inputs. -/
 private theorem hoisted_step_holds {setting : Setting Nat width} (vals : Nat → Word width)
     {h : Instr Nat} {dst : Nat} (hdst : dstOf h = some dst) (hnotSelf : dst ∉ usesOf h) :
-    HoistedHolds setting (setVal vals dst (pureVal setting vals h)) h :=
+    HoistedHolds setting (setVal vals dst (Opt.pureDefVal setting vals h)) h :=
   ⟨dst, hdst, by
     have hc :=
-      pureVal_congr (setting := setting) (vals := vals) (vals' :=
-        setVal vals dst (pureVal setting vals h)) fun x hx => by
+      Opt.pureDefVal_congr (setting := setting) (vals := vals) (vals' :=
+        setVal vals dst (Opt.pureDefVal setting vals h)) fun x hx => by
         have hne : x ≠ dst := fun e =>
           hnotSelf <| by
             rw [← e]
@@ -568,10 +512,10 @@ private theorem runHoisted_aux {setting : Setting Nat width} {code' : List (Inst
       have hnotLive : dst ∉ liveHeader := fun hm =>
         Bool.false_ne_true (hnLive.symm.trans (List.contains_iff_mem.mpr hm))
       have hi : code'[state.pc]? = some h := by simpa using hcode 0 (by simp)
-      have hstep := step_pureVal setting ⟨code', state.pc, h, hi⟩ rfl hdst
+      have hstep := Opt.step_pureDef setting hi (dstOf_pureDef hdst)
       let state' : State Nat width :=
         { state with
-          pc := state.pc + 1, vals := setVal state.vals dst (pureVal setting state.vals h) }
+          pc := state.pc + 1, vals := setVal state.vals dst (Opt.pureDefVal setting state.vals h) }
       have hHolds : HoistedHolds setting state'.vals h :=
         hoisted_step_holds state.vals hdst fun hmem => hnotLive (huses dst hmem).2
       rw [checkHoistedSeq_congr (l₁ := liveHeader) (d₁ := [dst]) (l₂ := dst :: liveHeader) (d₂ :=
@@ -647,15 +591,6 @@ private structure SimState (hc : HoistCtx) (setting : Setting Nat width)
             keptBefore hc.plan.mask (state.pc - (preOf hc.code hc.plan).length) ∧
         (∀ h ∈ hoistedOf hc.code hc.plan, HoistedHolds setting state'.vals h)
     else state'.pc = state.pc
-
-/-- A non-halting step transitions to a successor of its executed instruction. -/
-private theorem step_successor {L : Type} {setting : Setting L width} [DecidableEq L]
-    {code : List (Instr L)} {state state' : State L width}
-    (h : step setting code state = some (.running state')) :
-    ∃ instr, code[state.pc]? = some instr ∧ state'.pc ∈ successors code state.pc instr := by
-  obtain ⟨instr, hi, hSucc⟩ := step_running h
-  refine ⟨instr, hi, ?_⟩
-  cases instr <;> exact hSucc.1
 
 /-- Unpacked invariants for one accepted step of `checkHoistedSeq`. This is proof-only evidence. -/
 private structure HoistedConsSpec (remDefs liveHeader defined : List Nat) (y : Instr Nat)
@@ -750,211 +685,11 @@ private theorem step_preserves_nondef (run : Opt.StepRun width) (hnc : noCall ru
       cases hnc)
     hx
 
-/-- An instruction with no jump target advances `pc` by 1. -/
-private theorem step_nonJump_pc (run : Opt.StepRun width) (hnj : jumpTarget run.instr = none) :
-    run.next.pc = run.state.pc + 1 := by
-  obtain ⟨i0, hi0, hSucc⟩ := step_running run.stepped
-  rw [run.atPc] at hi0
-  cases hi0
-  have hmem := hSucc.1
-  cases hI : run.instr <;>
-    simp only [hI, jumpTarget, reduceCtorEq, Instr.succs, List.mem_singleton,
-      List.not_mem_nil] at hnj hmem
-  all_goals exact hmem
-
-/-- Context for matching one step of `instr` across `code` and `code'` under liveness `live`.
-This is data. -/
-private structure MatchStepCtx (width : Nat) where
-  /-- execution setting -/
-  setting : Setting Nat width
-  /-- original code -/
-  code : List (Instr Nat)
-  /-- transformed code -/
-  code' : List (Instr Nat)
-  /-- liveness table for `code` -/
-  live : List (List Nat)
-  /-- state of the original code -/
-  state : State Nat width
-  /-- state of the transformed code -/
-  state' : State Nat width
-  /-- instruction executed at both states -/
-  instr : Instr Nat
-  /-- step result of `code` -/
-  config : Config Nat width
-
-/-- Preconditions for `step_match`. This is proof-only evidence. -/
-private structure MatchStepPre (mc : MatchStepCtx width) : Prop where
-  /-- `mc.live` is valid on `mc.code` -/
-  liveValid : checkLiveValid mc.code mc.live = true
-  /-- both states have identical memory -/
-  mem : mc.state'.mem = mc.state.mem
-  /-- both states have identical world state -/
-  world : mc.state'.world = mc.state.world
-  /-- both states have identical cost -/
-  cost : mc.state'.cost = mc.state.cost
-  /-- both states have identical call counts -/
-  calls : mc.state'.calls = mc.state.calls
-  /-- both states agree on every slot live at `mc.state.pc` -/
-  agree : ∀ x ∈ liveAt mc.live mc.state.pc, mc.state'.vals x = mc.state.vals x
-  /-- `mc.instr` sits at `mc.state.pc` in `mc.code` -/
-  atOld : mc.code[mc.state.pc]? = some mc.instr
-  /-- `mc.instr` sits at `mc.state'.pc` in `mc.code'` -/
-  atNew : mc.code'[mc.state'.pc]? = some mc.instr
-  /-- `mc.code` steps to `mc.config` -/
-  stepped : step mc.setting mc.code mc.state = some mc.config
-  /-- every label found in `mc.code` exists in `mc.code'` -/
-  labels : ∀ l q, findLabel mc.code l = some q → ∃ q', findLabel mc.code' l = some q'
-
-/-- How both program counters advanced after a matched step: either both fell through by 1 or both
-jumped to the same label. This is proof-only evidence. -/
-private inductive PcStepMode (mc : MatchStepCtx width) (state1 state1' : State Nat width) :
-    Prop where
-  /-- both steps advanced by 1 -/
-  | fallthrough (pc1 : state1.pc = mc.state.pc + 1) (pc1' : state1'.pc = mc.state'.pc + 1)
-  /-- both steps jumped to label `l` -/
-  |
-  jumped (l : Nat) (target : jumpTarget mc.instr = some l)
-    (old : findLabel mc.code l = some state1.pc) (new : findLabel mc.code' l = some state1'.pc)
-
-/-- Post-step agreement produced by `step_match` when both codes continue running. This is
-proof-only evidence. -/
-private structure MatchRunOut (mc : MatchStepCtx width) (state1 state1' : State Nat width) :
-    Prop where
-  /-- `mc.code'` steps to `state1'` -/
-  stepped : step mc.setting mc.code' mc.state' = some (.running state1')
-  /-- memories remain equal -/
-  mem : state1'.mem = state1.mem
-  /-- world states remain equal -/
-  world : state1'.world = state1.world
-  /-- costs remain equal -/
-  cost : state1'.cost = state1.cost
-  /-- call counts remain equal -/
-  calls : state1'.calls = state1.calls
-  /-- live slots at `state1.pc` agree -/
-  live : ∀ x ∈ liveAt mc.live state1.pc, state1'.vals x = state1.vals x
-  /-- both steps either fell through by 1 or jumped to the same label -/
-  pcMode : PcStepMode mc state1 state1'
-
-/-- Branch conditions for `match_branch_pc`. This is proof-only evidence. -/
-private structure BranchMatchOk (mc : MatchStepCtx width) (state1 state1' : State Nat width)
-    (P : Prop) [Decidable P] (l : Nat) : Prop where
-  /-- `mc.instr` targets label `l` -/
-  target : jumpTarget mc.instr = some l
-  /-- `mc.code` branches on `P` to `state1` -/
-  oldBranch :
-    (if P then mc.state.jump mc.code l else some (mc.state.next mc.state.vals)) =
-      some (.running state1)
-  /-- `mc.code'` branches on `P` to `state1'` -/
-  newBranch :
-    (if P then mc.state'.jump mc.code' l else some (mc.state'.next mc.state'.vals)) =
-      some (.running state1')
-
-/-- Helper for `step_match` classifying fallthrough versus taken jump on a branch condition `P`. -/
-private theorem match_branch_pc (mc : MatchStepCtx width) {state1 state1' : State Nat width}
-    {P : Prop} [Decidable P] {l : Nat} (ok : BranchMatchOk mc state1 state1' P l) :
-    PcStepMode mc state1 state1' := by
-  have h1 := ok.oldBranch
-  have h2 := ok.newBranch
-  by_cases hP : P
-  · simp only [hP, ↓reduceIte] at h1 h2
-    obtain ⟨_, hq1, e1⟩ := Option.map_eq_some_iff.mp h1
-    obtain ⟨_, hq2, e2⟩ := Option.map_eq_some_iff.mp h2
-    simp only [Config.running.injEq] at e1 e2
-    refine .jumped l ok.target ?_ ?_
-    · rw [← e1]
-      exact hq1
-    · rw [← e2]
-      exact hq2
-  · simp only [hP, ↓reduceIte] at h1 h2
-    cases h1
-    cases h2
-    exact .fallthrough rfl rfl
-
-/-- Matching program-counter transition after a running step of `mc.instr` in both `mc.code` and
-`mc.code'`. -/
-private theorem step_match_pc (mc : MatchStepCtx width) (pre : MatchStepPre mc)
-    {state1 state1' : State Nat width}
-    (hStepRun : step mc.setting mc.code mc.state = some (.running state1))
-    (hstep' : step mc.setting mc.code' mc.state' = some (.running state1')) :
-    PcStepMode mc state1 state1' := by
-  have huses := (checkLiveValid_at pre.liveValid pre.atOld).1
-  cases hjt : jumpTarget mc.instr with
-  | none =>
-    exact
-      .fallthrough
-        (step_nonJump_pc ⟨mc.setting, mc.code, mc.state, state1, mc.instr, pre.atOld, hStepRun⟩ hjt)
-        (step_nonJump_pc ⟨mc.setting, mc.code', mc.state', state1', mc.instr, pre.atNew, hstep'⟩
-          hjt)
-  | some l =>
-    have hi := pre.atOld
-    have hj := pre.atNew
-    cases hI : mc.instr <;> rw [hI] at hjt <;> cases hjt
-    · rw [hI] at hi hj
-      rw [step_jmp mc.setting hi] at hStepRun
-      rw [step_jmp mc.setting hj] at hstep'
-      exact
-        match_branch_pc mc (P := True) (l := l)
-          ⟨by simp [hI, jumpTarget], by simpa using hStepRun, by simpa using hstep'⟩
-    · rw [hI] at hi hj
-      rw [step_jnz mc.setting hi] at hStepRun
-      rw [step_jnz mc.setting hj] at hstep'
-      rw [Operand.eval_agree fun x hx =>
-          pre.agree x (huses x (by simpa [hI, usesOf] using hx))] at hstep'
-      exact match_branch_pc mc ⟨by simp [hI, jumpTarget], hStepRun, hstep'⟩
-    · rw [hI] at hi hj
-      rw [step_jcmp mc.setting hi] at hStepRun
-      rw [step_jcmp mc.setting hj] at hstep'
-      rw [Operand.eval_agree fun x hx =>
-          pre.agree x (huses x (by simpa [hI, usesOf] using List.mem_append_left _ hx)),
-        Operand.eval_agree fun x hx =>
-          pre.agree x (huses x (by simpa [hI, usesOf] using List.mem_append_right _ hx))] at hstep'
-      exact match_branch_pc mc ⟨by simp [hI, jumpTarget], hStepRun, hstep'⟩
-
-/-- Executing the same instruction in `mc.code` and `mc.code'` from live-agreeing states yields
-matching returns or running states described by `MatchRunOut`. -/
-private theorem step_match (mc : MatchStepCtx width) (pre : MatchStepPre mc) :
-    match mc.config with
-    | .returned out => step mc.setting mc.code' mc.state' = some (.returned out)
-    | .running state1 => ∃ state1', MatchRunOut mc state1 state1' := by
-  obtain ⟨huses, hsucc⟩ := checkLiveValid_at pre.liveValid pre.atOld
-  have hRest :
-    mc.state' =
-      { mc.state with
-        pc := mc.state'.pc, vals := mc.state'.vals } := by
-    calc
-      mc.state' =
-          ⟨mc.state'.pc, mc.state'.vals, mc.state'.mem, mc.state'.world, mc.state'.cost,
-            mc.state'.calls⟩ :=
-        rfl
-      _ =
-          ⟨mc.state'.pc, mc.state'.vals, mc.state.mem, mc.state.world, mc.state.cost,
-            mc.state.calls⟩ :=
-        by rw [pre.mem, pre.world, pre.cost, pre.calls]
-  have same : SameInstr mc.code mc.code' mc.state mc.state' mc.instr :=
-    ⟨pre.atOld, pre.atNew, hRest, fun x hx => pre.agree x (huses x hx), pre.labels⟩
-  obtain ⟨config', hstep', alike⟩ :=
-    step_same ⟨mc.setting, mc.code, mc.code', mc.state, mc.state', mc.instr⟩ same pre.stepped
-  cases hC : mc.config with
-  | returned out =>
-    rw [hC] at alike
-    cases config' <;> cases alike <;> exact hstep'
-  | running state1 =>
-    rw [hC] at alike
-    cases config' with
-    | returned _ => cases alike
-    | running state1' =>
-      obtain ⟨hrest, hvals, _⟩ := alike
-      have hStepRun : step mc.setting mc.code mc.state = some (.running state1) := by
-        rw [← hC]
-        exact pre.stepped
-      obtain ⟨i0, hi0, hmemSucc⟩ := step_successor hStepRun
-      rw [pre.atOld] at hi0
-      cases hi0
-      exact
-        ⟨state1', hstep', by rw [hrest], by rw [hrest], by rw [hrest], by rw [hrest], fun x hx =>
-          hvals x
-            (Or.elim (hsucc state1.pc hmemSucc x hx) Or.inr (fun h => Or.inl (pre.agree x h))),
-          step_match_pc mc pre hStepRun hstep'⟩
+/-- Build the `Opt.LiveIdCtx` for matching one identical instruction in `hc.code` and `hc.code'`. -/
+private abbrev matchLiveCtx (hc : HoistCtx) (setting : Setting Nat width)
+    (state state' : State Nat width) (instr : Instr Nat) : Opt.LiveIdCtx width :=
+  { flab := id, setting, code := hc.code, code' := hc.code', old := state, new := state', instr,
+    outVals := fun x => x ∈ Opt.liveAfter hc.code hc.plan.live state.pc instr }
 
 /-- Context for one step of the LICM forward simulation. This is a mix: `hc`, `setting`, `state`,
 `state'`, and `config` are data, while `sim` and `stepped` are proofs. -/
@@ -973,6 +708,27 @@ private structure SimStepCtx (width : Nat) where
   sim : SimState hc setting state state'
   /-- the original code steps to `config` -/
   stepped : step setting hc.code state = some config
+
+/-- Executing the same instruction in `sc.hc.code` and `sc.hc.code'` from `SimState`-related
+states yields `Opt.LiveKeptOut`. -/
+private theorem step_match (sc : SimStepCtx width) {instr : Instr Nat}
+    (atOld : sc.hc.code[sc.state.pc]? = some instr)
+    (atNew : sc.hc.code'[sc.state'.pc]? = some instr) :
+    Opt.LiveKeptOut (matchLiveCtx sc.hc sc.setting sc.state sc.state' instr).toRel sc.config := by
+  obtain ⟨huses, hsucc⟩ := checkLiveValid_at sc.hc.chk.liveValid atOld
+  refine (matchLiveCtx sc.hc sc.setting sc.state sc.state' instr).step_kept ?_ sc.stepped
+  exact
+    { mem := sc.sim.mem
+      world := sc.sim.world
+      cost := sc.sim.cost
+      calls := sc.sim.calls
+      atOld := atOld
+      atNew := by simpa [matchLiveCtx] using atNew
+      reads := fun x hx => sc.sim.live x (huses x hx)
+      labels := fun _ _ _ hp => findLabel_exists sc.hc hp
+      closed := fun x hx => by
+        obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.mp hx
+        exact (hsucc q hq x hxq).imp_right (sc.sim.live x) }
 
 /-- Outcome of one simulation step from `sc.state` and `sc.state'`. This is proof-only
 evidence. -/
@@ -1033,10 +789,10 @@ private theorem step_sim_hoisted (sc : SimStepCtx width) {instr : Instr Nat}
       cases hlast
     omega
   have hstep := sc.stepped
-  rw [step_pureVal sc.setting ⟨sc.hc.code, sc.state.pc, instr, ok.atOld⟩ rfl hdst] at hstep
+  rw [Opt.step_pureDef sc.setting ok.atOld (dstOf_pureDef hdst)] at hstep
   have hCfgEq := Option.some.inj hstep
-  have hvalEq : sc.state'.vals dst = pureVal sc.setting sc.state.vals instr :=
-    hHoldVal.trans (pureVal_congr fun x hx => sc.sim.live x (huses x hx))
+  have hvalEq : sc.state'.vals dst = Opt.pureDefVal sc.setting sc.state.vals instr :=
+    hHoldVal.trans (Opt.pureDefVal_congr fun x hx => sc.sim.live x (huses x hx))
   have hsuccMem : sc.state.pc + 1 ∈ successors sc.hc.code sc.state.pc instr := by
     cases instr <;> cases hdst <;> simp [successors]
   refine ⟨0, .running sc.state', rfl, ?_⟩
@@ -1066,10 +822,8 @@ private theorem step_sim_kept_pc (sc : SimStepCtx width) {instr : Instr Nat}
         sc.state.pc < (preOf sc.hc.code sc.hc.plan).length + (loopOf sc.hc.code sc.hc.plan).length)
     (hb : sc.hc.plan.mask[sc.state.pc - (preOf sc.hc.code sc.hc.plan).length]? = some true)
     (pcMode :
-      PcStepMode
-        ⟨sc.setting, sc.hc.code, sc.hc.code', sc.hc.plan.live, sc.state, sc.state', instr,
-          .running state1⟩
-        state1 state1') :
+      Opt.PcStepMode id sc.hc.code sc.hc.code' sc.state.pc sc.state'.pc instr state1.pc
+        state1'.pc) :
     if
         (preOf sc.hc.code sc.hc.plan).length ≤ state1.pc ∧
           state1.pc <
@@ -1085,22 +839,22 @@ private theorem step_sim_kept_pc (sc : SimStepCtx width) {instr : Instr Nat}
   split
   · rename_i hIn1
     cases pcMode with
-    | fallthrough hpc1 hpc1' =>
-      dsimp only at hpc1 hpc1'
+    | fallthrough hpc1 hpc1'
+      _ =>
       rw [hpc1', hpc', hpc1,
         show sc.state.pc + 1 - (preOf sc.hc.code sc.hc.plan).length = i + 1 by omega,
         keptBefore_succ_true hb]
       omega
     | jumped l _ hq hq' =>
-      dsimp only at hq hq'
+      dsimp only [id_eq] at hq'
       obtain ⟨j, lAt⟩ := findLabel_in_loop sc.hc hq hIn1
       have hcode'L := lAt.inCode'
       rw [hq'] at hcode'L
       rw [Option.some.inj hcode'L, lAt.qEq, Nat.add_sub_cancel_left]
   · rename_i hOut1
     cases pcMode with
-    | fallthrough hpc1 hpc1' =>
-      dsimp only at hpc1 hpc1'
+    | fallthrough hpc1 hpc1'
+      _ =>
       have hiEnd : i + 1 = (loopOf sc.hc.code sc.hc.plan).length := by omega
       have hkb := keptBefore_succ_true hb
       rw [hiEnd, keptBefore_len sc.hc.chk.maskLen] at hkb
@@ -1109,7 +863,7 @@ private theorem step_sim_kept_pc (sc : SimStepCtx width) {instr : Instr Nat}
       rw [hpc1', hpc', hpc1]
       omega
     | jumped l _ hq hq' =>
-      dsimp only at hq hq'
+      dsimp only [id_eq] at hq'
       rw [findLabel_out_loop sc.hc hq hOut1] at hq'
       exact (Option.some.inj hq').symm
 
@@ -1134,23 +888,23 @@ private theorem step_sim_kept (sc : SimStepCtx width) {instr : Instr Nat}
   have hj : sc.hc.code'[sc.state'.pc]? = some instr := by
     rw [hpc', code'_get_loop' sc.hc (List.getElem?_eq_some_iff.mp hjLoop').1]
     exact hjLoop'
-  let mc : MatchStepCtx width :=
-    ⟨sc.setting, sc.hc.code, sc.hc.code', sc.hc.plan.live, sc.state, sc.state', instr, sc.config⟩
-  have hm :=
-    step_match mc
-      ⟨sc.hc.chk.liveValid, sc.sim.mem, sc.sim.world, sc.sim.cost, sc.sim.calls, sc.sim.live, hi,
-        hj, sc.stepped, fun _ _ => findLabel_exists sc.hc⟩
-  dsimp only [mc] at hm
+  have hm := step_match sc hi hj
   cases hC : sc.config with
   | returned out =>
     rw [hC] at hm
-    exact ⟨1, .returned out, by simp [runSteps, hm], by rw [hC]⟩
+    exact
+      ⟨1, .returned out, by
+        rw [Opt.runSteps_one]
+        exact hm, by rw [hC]⟩
   | running state1 =>
     rw [hC] at hm
     obtain ⟨state1', out⟩ := hm
-    refine ⟨1, .running state1', by simp [runSteps, out.stepped], ?_⟩
+    refine
+      ⟨1, .running state1', by
+        rw [Opt.runSteps_one]
+        exact out.stepped, ?_⟩
     rw [hC]
-    refine ⟨out.mem, out.world, out.cost, out.calls, out.live, ?_⟩
+    refine ⟨out.mem, out.world, out.cost, out.calls, out.vals_liveAt rfl, ?_⟩
     have hpcStep := step_sim_kept_pc sc hIn hb out.pcMode
     split
     · rename_i hIn1
@@ -1180,10 +934,9 @@ private structure OutsideEnterOk (sc : SimStepCtx width) (instr : Instr Nat)
   cfgEq : sc.config = .running state1
   /-- the matching step in `code'` yields `state1'` -/
   matched :
-    MatchRunOut
-      ⟨sc.setting, sc.hc.code, sc.hc.code', sc.hc.plan.live, sc.state, sc.state', instr,
-        .running state1⟩
-      state1 state1'
+    Opt.LiveRunOut (matchLiveCtx sc.hc sc.setting sc.state sc.state' instr).toRel state1 state1'
+  /-- live slots at `state1.pc` agree -/
+  liveAgree : ∀ x ∈ liveAt sc.hc.plan.live state1.pc, state1'.vals x = state1.vals x
   /-- `state1'.pc` equals `state1.pc` -/
   pcEq : state1'.pc = state1.pc
 
@@ -1195,8 +948,11 @@ private theorem step_sim_outside_enter (sc : SimStepCtx width) {instr : Instr Na
   obtain ⟨state1'', hout⟩ := runHoisted sc.hc sc.setting state1' (by rw [ok.pcEq, ok.atHeader])
   refine
     ⟨1 + (hoistedOf sc.hc.code sc.hc.plan).length, .running state1'', by
-      rw [runSteps_add]
-      simp [runSteps, ok.matched.stepped, hout.ran], ?_⟩
+      rw [runSteps_add, Opt.runSteps_one]
+      have h1 : step sc.setting sc.hc.code' sc.state' = some (.running state1') :=
+        ok.matched.stepped
+      rw [h1]
+      exact hout.ran, ?_⟩
   rw [ok.cfgEq]
   refine
     ⟨hout.mem.trans ok.matched.mem, hout.world.trans ok.matched.world,
@@ -1204,7 +960,7 @@ private theorem step_sim_outside_enter (sc : SimStepCtx width) {instr : Instr Na
   · have hxPre : x ∈ liveAt sc.hc.plan.live (preOf sc.hc.code sc.hc.plan).length := by
       rw [← ok.atHeader]
       exact hx
-    exact (hout.live x hxPre).trans (ok.matched.live x hx)
+    exact (hout.live x hxPre).trans (ok.liveAgree x hx)
   · simp only [ok.inLoop, and_self, ↓reduceIte]
     rw [ok.atHeader, Nat.sub_self, keptBefore_zero, Nat.add_zero]
     exact ⟨by simpa [ok.pcEq, ok.atHeader] using hout.pc, hout.hoisted⟩
@@ -1224,43 +980,42 @@ private theorem step_sim_outside (sc : SimStepCtx width) {instr : Instr Nat}
     rcases Nat.lt_or_ge sc.state.pc (preOf sc.hc.code sc.hc.plan).length with hlt | hge
     · rw [code_get_pre sc.hc hlt, hi]
     · rw [code_get_post sc.hc (by omega), hi]
-  let mc : MatchStepCtx width :=
-    ⟨sc.setting, sc.hc.code, sc.hc.code', sc.hc.plan.live, sc.state, sc.state', instr, sc.config⟩
-  have hm :=
-    step_match mc
-      ⟨sc.hc.chk.liveValid, sc.sim.mem, sc.sim.world, sc.sim.cost, sc.sim.calls, sc.sim.live, hi,
-        hj, sc.stepped, fun _ _ => findLabel_exists sc.hc⟩
-  dsimp only [mc] at hm
+  have hm := step_match sc hi hj
   cases hC : sc.config with
   | returned out =>
     rw [hC] at hm
-    exact ⟨1, .returned out, by simp [runSteps, hm], by rw [hC]⟩
+    exact
+      ⟨1, .returned out, by
+        rw [Opt.runSteps_one]
+        exact hm, by rw [hC]⟩
   | running state1 =>
     rw [hC] at hm
     obtain ⟨state1', out⟩ := hm
+    have hsucc1 : state1.pc ∈ successors sc.hc.code sc.state.pc instr := out.succ
+    have hLive := out.vals_liveAt rfl
     have hpcEq : state1'.pc = state1.pc := by
       cases out.pcMode with
-      | fallthrough h1 h2 => rw [h2, hpos, h1]
-      | jumped l hl hq
-        hq' =>
-        rw [(outside_noEntryJump_target sc.hc ⟨⟨sc.hc.code, sc.state.pc, instr, hi⟩, rfl, hOut⟩ hl
+      | fallthrough h1 h2 _ =>
+        dsimp only [Opt.LiveIdCtx.toRel] at h1 h2
+        rw [h2, hpos, h1]
+      | jumped l hl hq hq' =>
+        dsimp only [Opt.LiveIdCtx.toRel, id_eq] at hl hq hq'
+        have hl' : jumpTarget instr = some l := by cases instr <;> exact hl
+        rw [(outside_noEntryJump_target sc.hc ⟨⟨sc.hc.code, sc.state.pc, instr, hi⟩, rfl, hOut⟩ hl'
               hq).2] at hq'
         exact (Option.some.inj hq').symm
     by_cases hIn1 :
       (preOf sc.hc.code sc.hc.plan).length ≤ state1.pc ∧
         state1.pc < (preOf sc.hc.code sc.hc.plan).length + (loopOf sc.hc.code sc.hc.plan).length
-    · have hStepRun : step sc.setting sc.hc.code sc.state = some (.running state1) := by
-        rw [← hC]
-        exact sc.stepped
-      obtain ⟨instr0, hi0, hsucc1⟩ := step_successor hStepRun
-      rw [hi] at hi0
-      cases hi0
-      have hpre :=
+    · have hpre :=
         noEntryJump_succ sc.hc ⟨⟨sc.hc.code, sc.state.pc, instr, hi⟩, rfl, hOut⟩ hsucc1 hIn1
-      exact step_sim_outside_enter sc ⟨hpre, hIn1, hC, out, hpcEq⟩
-    · refine ⟨1, .running state1', by simp [runSteps, out.stepped], ?_⟩
+      exact step_sim_outside_enter sc ⟨hpre, hIn1, hC, out, hLive, hpcEq⟩
+    · refine
+        ⟨1, .running state1', by
+          rw [Opt.runSteps_one]
+          exact out.stepped, ?_⟩
       rw [hC]
-      refine ⟨out.mem, out.world, out.cost, out.calls, out.live, ?_⟩
+      refine ⟨out.mem, out.world, out.cost, out.calls, hLive, ?_⟩
       simp only [hIn1, ↓reduceIte]
       exact hpcEq
 
@@ -1294,51 +1049,25 @@ private theorem step_sim (sc : SimStepCtx width) :
     | true => exact step_sim_kept sc hi hIn hb
   · exact step_sim_outside sc hi hIn
 
-/-- Multi-step forward simulation for a checked hoisting step. -/
-private theorem runSteps_sim {setting : Setting Nat width} (hc : HoistCtx) (out : Returned width) :
-    ∀ (steps : Nat) (state state' : State Nat width),
-      SimState hc setting state state' →
-        runSteps setting hc.code steps (.running state) = some (.returned out) →
-        ∃ steps', runSteps setting hc.code' steps' (.running state') = some (.returned out) := by
-  intro steps
-  induction steps with
-  | zero =>
-    intro _ _ _ h
-    cases h
-  | succ steps ih =>
-    intro state state' sim hrun
-    simp only [runSteps] at hrun
-    cases hstep : step setting hc.code state with
-    | none =>
-      rw [hstep] at hrun
-      cases hrun
-    | some config =>
-      rw [hstep] at hrun
-      obtain ⟨steps0, config', out'⟩ := step_sim ⟨hc, setting, state, state', config, sim, hstep⟩
-      have hmatch := out'.matched
-      cases config with
-      | returned
-        out' =>
-        simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun
-        subst hrun
-        cases config' with
-        | running _ => cases hmatch
-        | returned _ =>
-          simp only at hmatch
-          subst hmatch
-          exact ⟨steps0, out'.ran⟩
-      | running state1 =>
-        cases config' with
-        | returned _ => cases hmatch
-        | running state1' =>
-          obtain ⟨steps1, hrun1⟩ := ih state1 state1' hmatch hrun
-          exact ⟨steps0 + steps1, by rw [runSteps_add, out'.ran, Option.bind_some, hrun1]⟩
+/-- CFG simulation bundle for a checked hoisting step `hc`. -/
+private def hoistCfgSim (hc : HoistCtx) (setting : Setting Nat width) :
+    Opt.CfgSim Nat Nat width where
+  srcSetting := setting
+  dstSetting := setting
+  srcCode := hc.code
+  dstCode := hc.code'
+  Inv := SimState hc setting
+  stepSim := fun state state' config sim hstep => by
+    obtain ⟨steps0, config', out⟩ := step_sim ⟨hc, setting, state, state', config, sim, hstep⟩
+    refine ⟨steps0, config', out.ran, ?_⟩
+    have hm := out.matched
+    cases config <;> cases config' <;> exact hm
 
 /-- A step accepted by `LicmCheck.checkStep` preserves what a function returns. -/
 public theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (Instr Nat))
     (ok : checkStep fn.code plan = .ok code') : Opt.Keeps width fn (Opt.withCode fn code') := by
   let hc : HoistCtx := ⟨fn.code, plan, code', checkStep_ok ok⟩
-  refine keeps_of_runSteps fun setting state steps out hpc0 hconfig => ?_
+  refine Opt.keeps_of_runSteps fun setting state steps out hpc0 hconfig => ?_
   by_cases hZero : (preOf fn.code plan).length = 0
   · obtain ⟨state1, hout⟩ := runHoisted hc setting state (hpc0.trans hZero.symm)
     have hneZero : 0 < (loopOf fn.code plan).length := by
@@ -1349,10 +1078,11 @@ public theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (In
         simp only [hc, hpc0, hZero, Nat.le_refl, Nat.zero_add, hneZero, and_self, ↓reduceIte,
           Nat.sub_self, keptBefore_zero, Nat.add_zero]
         exact ⟨by simpa [hpc0, hZero] using hout.pc, hout.hoisted⟩⟩
-    obtain ⟨steps1, hrun1⟩ := runSteps_sim hc out steps state state1 hsim hconfig
+    obtain ⟨steps1, hrun1⟩ := (hoistCfgSim hc setting).runSteps_returned hsim hconfig
     exact
       ⟨(hoistedOf fn.code plan).length + steps1, by
-        rw [runSteps_add, hout.ran, Option.bind_some, hrun1]⟩
+        rw [runSteps_add, hout.ran, Option.bind_some]
+        exact hrun1⟩
   · have hsim : SimState hc setting state state :=
       ⟨rfl, rfl, rfl, rfl, fun _ _ => rfl, by
         simp only [hc,
@@ -1361,7 +1091,7 @@ public theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (In
                   state.pc < (preOf fn.code plan).length + (loopOf fn.code plan).length)
               by omega,
           ↓reduceIte]⟩
-    exact runSteps_sim hc out steps state state hsim hconfig
+    exact (hoistCfgSim hc setting).runSteps_returned hsim hconfig
 
 end Soundness
 
@@ -1454,50 +1184,6 @@ private structure RankedHoist where
 private abbrev RankedHoist.sr (rh : RankedHoist) : Nat → Nat :=
   scaledRank (preOf rh.hc.code rh.hc.plan).length (hoistedOf rh.hc.code rh.hc.plan).length
     (loop'Of rh.hc.code rh.hc.plan).length rh.hc.plan.mask rh.rank
-
-/-- Scaled rank on the prefix before the loop. -/
-private theorem RankedHoist.sr_pre (rh : RankedHoist) {pc : Nat}
-    (h : pc < (preOf rh.hc.code rh.hc.plan).length) :
-    rh.sr pc =
-      rh.rank pc * ((hoistedOf rh.hc.code rh.hc.plan).length + 2) +
-        ((hoistedOf rh.hc.code rh.hc.plan).length + 1) :=
-  scaledRank_pre h
-
-/-- Scaled rank on the hoisted instructions right before the kept loop body. -/
-private theorem RankedHoist.sr_hoist (rh : RankedHoist) {pc : Nat}
-    (h1 : (preOf rh.hc.code rh.hc.plan).length ≤ pc)
-    (h2 : pc < (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length) :
-    rh.sr pc =
-      rh.rank (preOf rh.hc.code rh.hc.plan).length *
-          ((hoistedOf rh.hc.code rh.hc.plan).length + 2) +
-        ((hoistedOf rh.hc.code rh.hc.plan).length - (pc - (preOf rh.hc.code rh.hc.plan).length)) :=
-  scaledRank_hoist h1 h2
-
-/-- Scaled rank on the kept loop body. -/
-private theorem RankedHoist.sr_loop' (rh : RankedHoist) {pc : Nat}
-    (h1 : (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length ≤ pc)
-    (h2 :
-      pc <
-        (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length +
-          (loop'Of rh.hc.code rh.hc.plan).length) :
-    rh.sr pc =
-      rh.rank
-          ((preOf rh.hc.code rh.hc.plan).length +
-            origIndex rh.hc.plan.mask
-              (pc -
-                ((preOf rh.hc.code rh.hc.plan).length +
-                  (hoistedOf rh.hc.code rh.hc.plan).length))) *
-        ((hoistedOf rh.hc.code rh.hc.plan).length + 2) :=
-  scaledRank_loop' h1 h2
-
-/-- Scaled rank on the suffix after the loop. -/
-private theorem RankedHoist.sr_post (rh : RankedHoist) {pc : Nat}
-    (h :
-      (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length +
-          (loop'Of rh.hc.code rh.hc.plan).length ≤
-        pc) :
-    rh.sr pc = rh.rank pc * ((hoistedOf rh.hc.code rh.hc.plan).length + 2) :=
-  scaledRank_post h
 
 /-- A zero-charge control-flow edge in `rh.hc.code'` from `pc'` to `q'`. This is a mix: `pc'`,
 `instr'`, and `q'` are data, while the remaining fields are proofs. -/
@@ -1637,18 +1323,18 @@ private theorem scaledRank_lt_outside (rh : RankedHoist) {q p origP : Nat}
   have hqB : rh.sr q ≤ rh.rank q * (H + 2) + (H + 1) := by
     rcases hq with hq | hq
     · by_cases hlt' : q < P
-      · rw [rh.sr_pre hlt']
+      · rw [RankedHoist.sr, scaledRank_pre hlt']
         exact Nat.le_refl _
       · obtain rfl : q = P := by omega
         by_cases hH : 0 < H
-        · rw [rh.sr_hoist (Nat.le_refl _) (by omega)]
+        · rw [RankedHoist.sr, scaledRank_hoist (Nat.le_refl _) (by omega)]
           dsimp only [P, H]
           omega
-        · rw [rh.sr_loop' (by omega) (by omega), show P - (P + H) = 0 by omega, rh.zeroOrig,
-            Nat.add_zero]
+        · rw [RankedHoist.sr, scaledRank_loop' (by omega) (by omega), show P - (P + H) = 0 by omega,
+            rh.zeroOrig, Nat.add_zero]
           dsimp only [P, H]
           omega
-    · rw [rh.sr_post hq]
+    · rw [RankedHoist.sr, scaledRank_post hq]
       dsimp only [H]
       omega
   have hmul : (rh.rank q + 1) * (H + 2) ≤ rh.rank origP * (H + 2) := Nat.mul_le_mul_right _ hlt
@@ -1699,8 +1385,8 @@ private theorem ranked_jump (rh : RankedHoist) (e : RankEdge rh) (jok : JumpEdge
         (List.getElem?_eq_some_iff.mp
             (filterMask_get_keptBefore
               ⟨loopOf rh.hc.code rh.hc.plan, rh.hc.plan.mask, rh.hc.chk.maskLen⟩ hlabT hmT)).1
-      rw [hqEq, rh.sr_loop' (by omega) (by omega), Nat.add_sub_cancel_left,
-        origIndex_keptBefore hmT, hSr]
+      rw [hqEq, hSr, RankedHoist.sr, scaledRank_loop' (by omega) (by omega),
+        Nat.add_sub_cancel_left, origIndex_keptBefore hmT]
       exact Nat.mul_lt_mul_of_pos_right hltR (by omega)
   | outside hqDom
     hfl =>
@@ -1726,9 +1412,9 @@ private theorem ranked_outside (rh : RankedHoist) (e : RankEdge rh)
     · rw [← code_get_post rh.hc (by omega), e.atPc']
   have hlb : rh.rank e.pc' * ((hoistedOf rh.hc.code rh.hc.plan).length + 2) ≤ rh.sr e.pc' := by
     rcases hOut with h | h
-    · rw [rh.sr_pre h]
+    · rw [RankedHoist.sr, scaledRank_pre h]
       omega
-    · rw [rh.sr_post h]
+    · rw [RankedHoist.sr, scaledRank_post h]
       exact Nat.le_refl _
   by_cases hfall : e.q' = e.pc' + 1 ∧ ∀ l, e.instr' ≠ .jmp l
   · obtain ⟨hqEq, hnj⟩ := hfall
@@ -1777,7 +1463,7 @@ private theorem ranked_loop' (rh : RankedHoist) (e : RankEdge rh)
   let j := e.pc' - (P + H)
   let i := origIndex rh.hc.plan.mask j
   obtain ⟨hj, _, hpc⟩ := code_orig_of_loop' rh.hc hlo hhi e.atPc'
-  have hsr : rh.sr e.pc' = rh.rank (P + i) * (H + 2) := rh.sr_loop' hlo hhi
+  have hsr : rh.sr e.pc' = rh.rank (P + i) * (H + 2) := scaledRank_loop' hlo hhi
   by_cases hfall : e.q' = e.pc' + 1 ∧ ∀ l, e.instr' ≠ .jmp l
   · obtain ⟨hqEq, hnj⟩ := hfall
     have hSucc' : e.pc' + 1 ∈ e.instr'.succs rh.hc.code' e.pc' := by
@@ -1798,7 +1484,8 @@ private theorem ranked_loop' (rh : RankedHoist) (e : RankEdge rh)
             have := origIndex_lt_succ (mask := rh.hc.plan.mask) j
             omega, hlt1, fun k hk1 hk2 => origIndex_gap_false (by omega) hk2⟩
       rw [show P + (i + 1) = P + i + 1 by omega] at hchain
-      rw [rh.sr_loop' (by omega) (by omega), show e.pc' + 1 - (P + H) = j + 1 by omega]
+      rw [RankedHoist.sr, scaledRank_loop' (by omega) (by omega),
+        show e.pc' + 1 - (P + H) = j + 1 by omega]
       exact Nat.mul_lt_mul_of_pos_right (Nat.lt_of_le_of_lt hchain hltR1) (by omega)
     · have hiEnd : i + 1 = L := by
         rw [show i = origIndex rh.hc.plan.mask j from rfl, show j = L' - 1 by omega]
@@ -1808,7 +1495,7 @@ private theorem ranked_loop' (rh : RankedHoist) (e : RankEdge rh)
         rw [← code_get_post rh.hc (by omega), ← hqPost, ← hqEq]
         exact e.val'
       rw [show P + i + 1 = P + L by omega] at hsucc
-      rw [hqPost, rh.sr_post (by omega)]
+      rw [hqPost, RankedHoist.sr, scaledRank_post (by omega)]
       exact
         Nat.mul_lt_mul_of_pos_right
           (rh.ranked.falls (P + i) e.instr' hpc e.ch0 (P + L) hsucc hvalPost) (by omega)
@@ -1834,11 +1521,11 @@ private theorem checkStep_ranked_below (rh : RankedHoist) (pc' : Nat) (instr' : 
     rw [Nat.succ_mul] at hm
     omega
   by_cases hp1 : pc' < (preOf rh.hc.code rh.hc.plan).length
-  · rw [rh.sr_pre hp1]
+  · rw [RankedHoist.sr, scaledRank_pre hp1]
     exact mulLt _ (rh.ranked.below pc' instr' (by rw [← code_get_pre rh.hc hp1, hpc']))
   · by_cases hp2 :
       pc' < (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length
-    · rw [rh.sr_hoist (by omega) hp2]
+    · rw [RankedHoist.sr, scaledRank_hoist (by omega) hp2]
       obtain ⟨iP, hiP⟩ := Option.isSome_iff_exists.mp rh.codeP
       have := mulLt _ (rh.ranked.below _ iP hiP)
       omega
@@ -1846,10 +1533,10 @@ private theorem checkStep_ranked_below (rh : RankedHoist) (pc' : Nat) (instr' : 
         pc' <
           (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length +
             (loop'Of rh.hc.code rh.hc.plan).length
-      · rw [rh.sr_loop' (by omega) hp3]
+      · rw [RankedHoist.sr, scaledRank_loop' (by omega) hp3]
         obtain ⟨_, _, hcOrig⟩ := code_orig_of_loop' rh.hc (by omega) hp3 hpc'
         exact Nat.mul_lt_mul_of_pos_right (rh.ranked.below _ _ hcOrig) (by omega)
-      · rw [rh.sr_post (by omega)]
+      · rw [RankedHoist.sr, scaledRank_post (by omega)]
         have hsum := code_len_parts rh.hc
         exact
           Nat.mul_lt_mul_of_pos_right
@@ -1876,13 +1563,13 @@ private theorem ranked_hoisted (rh : RankedHoist) (e : RankEdge rh)
   have hq' := e.succ
   rw [dstOf_isSome_succs (checkHoistedSeq_dsts rh.hc.chk.hoistedOk e.instr' hmem) rh.hc.code' e.pc',
     List.mem_singleton] at hq'
-  rw [hq', rh.sr_hoist hlo hhi]
+  rw [hq', RankedHoist.sr, scaledRank_hoist hlo hhi]
   by_cases hnext :
     e.pc' + 1 < (preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length
-  · rw [rh.sr_hoist (by omega) hnext]
+  · rw [scaledRank_hoist (by omega) hnext]
     omega
   · have hneL' := rh.neL'
-    rw [rh.sr_loop' (by omega) (by omega),
+    rw [scaledRank_loop' (by omega) (by omega),
       show
         e.pc' + 1 -
             ((preOf rh.hc.code rh.hc.plan).length + (hoistedOf rh.hc.code rh.hc.plan).length) =

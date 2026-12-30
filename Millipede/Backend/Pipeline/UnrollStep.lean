@@ -1,6 +1,6 @@
 module
 
-import Millipede.Backend.Pipeline.Pad
+public import Millipede.Backend.Pipeline.CodeSlice
 public import Millipede.Backend.Pipeline.UnrollCore
 
 /-!
@@ -19,33 +19,25 @@ open Millipede.Lin
 
 /-- The empty instruction list defines no labels. -/
 public theorem labelsOf_nil : labelsOf [] = [] :=
-  rfl
+  Opt.CodeSlice.labelsOf_nil
 
 /-- Prepending an instruction adds its label, if any, to `labelsOf`. -/
 public theorem labelsOf_cons (i : Instr Nat) (xs : List (Instr Nat)) :
     labelsOf (i :: xs) =
       match Backend.labelOf i with
       | some l => l :: labelsOf xs
-      | none => labelsOf xs := by
-  cases h : Backend.labelOf i <;> simp [labelsOf, h]
+      | none => labelsOf xs :=
+  Opt.CodeSlice.labelsOf_cons i xs
 
 /-- `labelsOf` distributes over list concatenation. -/
 public theorem labelsOf_append (xs ys : List (Instr Nat)) :
     labelsOf (xs ++ ys) = labelsOf xs ++ labelsOf ys :=
-  List.filterMap_append
-
-/-- Label renaming commutes with `Backend.labelOf`. -/
-private theorem labelOf_rename (f : Nat → Nat) (i : Instr Nat) :
-    Backend.labelOf (renameInstrLabels f i) = (Backend.labelOf i).map f := by cases i <;> rfl
+  Opt.CodeSlice.labelsOf_append xs ys
 
 /-- Renaming every instruction maps `f` across `labelsOf`. -/
 public theorem labelsOf_map_rename (f : Nat → Nat) (xs : List (Instr Nat)) :
-    labelsOf (xs.map (renameInstrLabels f)) = (labelsOf xs).map f := by
-  induction xs with
-  | nil => rfl
-  | cons i rest ih =>
-    rw [List.map_cons, labelsOf_cons, labelsOf_cons, labelOf_rename]
-    cases Backend.labelOf i <;> simp [ih]
+    labelsOf (xs.map (renameInstrLabels f)) = (labelsOf xs).map f :=
+  Opt.CodeSlice.labelsOf_map_rename f xs
 
 /-- Loop initialization instructions define no labels. -/
 private theorem labelsOf_init (lp : Loop) : labelsOf lp.initInstrs = [] := by
@@ -67,116 +59,51 @@ public theorem labelsOf_toInstrs (lp : Loop) :
 
 /-- Indexing into the middle segment of a three-part concatenation reads directly from `ys`. -/
 public theorem getElem?_mid {α : Type} (xs ys zs : List α) {i : Nat} (h : i < ys.length) :
-    (xs ++ ys ++ zs)[xs.length + i]? = ys[i]? := by
-  rw [List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
-    List.getElem?_append_left h]
-
-/-- Every label appearing in `labelsOf xs` is found by `findLabel xs`. -/
-private theorem findLabel_isSome_of_mem {xs : List (Instr Nat)} {l : Nat} (h : l ∈ labelsOf xs) :
-    (findLabel xs l).isSome := by
-  induction xs with
-  | nil => simp [labelsOf] at h
-  | cons i rest ih =>
-    rw [labelsOf_cons] at h
-    rw [Backend.findLabel_cons]
-    cases hi : Backend.labelOf i <;> rw [hi] at h
-    · simp [ih h]
-    · rcases List.mem_cons.mp h with rfl | hr
-      · simp
-      · split <;> simp [ih hr]
-
-/-- Label lookup across an appended instruction list checks the prefix first and offsets the
-suffix. -/
-private theorem findLabel_append (xs ys : List (Instr Nat)) (l : Nat) :
-    findLabel (xs ++ ys) l = (findLabel xs l).or ((findLabel ys l).map (xs.length + ·)) := by
-  induction xs with
-  | nil => simp [findLabel]
-  | cons i rest
-    ih =>
-    rw [List.cons_append, Backend.findLabel_cons, Backend.findLabel_cons]
-    split
-    · rfl
-    · rw [ih]
-      cases findLabel rest l <;> cases findLabel ys l <;> simp [Nat.add_assoc, Nat.add_comm 1]
+    (xs ++ ys ++ zs)[xs.length + i]? = ys[i]? :=
+  Opt.CodeSlice.getElem?_mid xs ys zs h
 
 /-- Any label found by `findLabel xs` appears in `labelsOf xs` at a valid index. -/
 public theorem findLabel_mem_labelsOf {xs : List (Instr Nat)} {l pc : Nat}
     (h : findLabel xs l = some pc) : l ∈ labelsOf xs ∧ pc < xs.length :=
-  let hg := Backend.findLabel_get h
-  ⟨List.mem_filterMap.mpr ⟨.label l, List.mem_of_getElem? hg, rfl⟩,
-    (List.getElem?_eq_some_iff.mp hg).1⟩
+  Opt.CodeSlice.findLabel_mem_labelsOf h
 
 /-- Looking up a label present in `xs` within `xs ++ ys` returns the result from `xs`. -/
 public theorem findLabel_append_mem {xs ys : List (Instr Nat)} {l : Nat} (h : l ∈ labelsOf xs) :
-    findLabel (xs ++ ys) l = findLabel xs l := by
-  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp (findLabel_isSome_of_mem h)
-  rw [findLabel_append, hp]
-  rfl
+    findLabel (xs ++ ys) l = findLabel xs l :=
+  Opt.CodeSlice.findLabel_append_mem h
 
 /-- Looking up a label absent from `xs` within `xs ++ ys` offsets the result from `ys`. -/
 public theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : l ∉ labelsOf xs) :
-    findLabel (xs ++ ys) l = (findLabel ys l).map (xs.length + ·) := by
-  have hn : findLabel xs l = none := by
-    cases hf : findLabel xs l with
-    | none => rfl
-    | some _ => exact False.elim (h (findLabel_mem_labelsOf hf).1)
-  rw [findLabel_append, hn]
-  rfl
+    findLabel (xs ++ ys) l = (findLabel ys l).map (xs.length + ·) :=
+  Opt.CodeSlice.findLabel_append_notin h
 
 /-- An injective label renaming preserves the position of every label in `body`. -/
 public theorem findLabel_rename_mem {f : Nat → Nat} {body : List (Instr Nat)}
     (hInj : ((labelsOf body).map f).Nodup) {l : Nat} (hl : l ∈ labelsOf body) :
-    findLabel (body.map (renameInstrLabels f)) (f l) = findLabel body l := by
-  induction body with
-  | nil => simp [labelsOf] at hl
-  | cons i rest
-    ih =>
-    rw [List.map_cons, Backend.findLabel_cons, Backend.findLabel_cons, labelOf_rename]
-    cases hi : Backend.labelOf i with
-    | none =>
-      simp only [Option.map_none, reduceCtorEq, ↓reduceIte]
-      rw [ih (by simpa [labelsOf_cons, hi] using hInj) (by simpa [labelsOf_cons, hi] using hl)]
-    | some
-      a =>
-      simp only [labelsOf_cons, hi, List.map_cons, List.nodup_cons, List.mem_map, List.mem_cons,
-        Option.map_some, Option.some.injEq] at hInj hl ⊢
-      rcases hl with rfl | hl
-      · simp
-      · have hne1 : f a ≠ f l := fun eq => hInj.1 ⟨l, hl, eq.symm⟩
-        have hne2 : a ≠ l := fun eq => hne1 (congrArg f eq)
-        simp [hne1, hne2, ih hInj.2 hl]
+    findLabel (body.map (renameInstrLabels f)) (f l) = findLabel body l :=
+  Opt.CodeSlice.findLabel_rename_mem hInj hl
 
 /-! ## State agreement and lockstep execution -/
 
 /-- Two states agree on memory, world, cost, call count, and all locations outside `mask`. All
 fields are proofs. -/
-public structure Agree (width : Nat) (mask : List Nat) (s₁ s₂ : State Nat width) : Prop where
-  /-- valuations match on every slot outside `mask` -/
-  vals : ∀ x, x ∉ mask → s₁.vals x = s₂.vals x
-  /-- memory contents match -/
-  mem : s₁.mem = s₂.mem
-  /-- external world state matches -/
-  world : s₁.world = s₂.world
-  /-- accumulated tick cost matches -/
-  cost : s₁.cost = s₂.cost
-  /-- recorded call count matches -/
-  calls : s₁.calls = s₂.calls
+public abbrev Agree (width : Nat) (mask : List Nat) (s₁ s₂ : State Nat width) : Prop :=
+  Opt.CodeSlice.MaskAgree width mask s₁ s₂
 
 /-- Enlarging the ignored slot mask preserves `Agree`. -/
 public theorem agree_mono {width : Nat} {m₁ m₂ : List Nat} {s₁ s₂ : State Nat width}
     (sub : ∀ x, x ∈ m₁ → x ∈ m₂) (h : Agree width m₁ s₁ s₂) : Agree width m₂ s₁ s₂ :=
-  ⟨fun x hx => h.vals x fun hx1 => hx (sub x hx1), h.mem, h.world, h.cost, h.calls⟩
+  h.mono sub
 
 /-- `Agree` is transitive for a fixed mask. -/
 public theorem agree_trans {width : Nat} {mask : List Nat} {a b c : State Nat width}
     (h1 : Agree width mask a b) (h2 : Agree width mask b c) : Agree width mask a c :=
-  ⟨fun x hx => (h1.vals x hx).trans (h2.vals x hx), h1.mem.trans h2.mem, h1.world.trans h2.world,
-    h1.cost.trans h2.cost, h1.calls.trans h2.calls⟩
+  h1.trans h2
 
 /-- `Agree` is symmetric for a fixed mask. -/
 public theorem agree_symm {width : Nat} {mask : List Nat} {a b : State Nat width}
     (h : Agree width mask a b) : Agree width mask b a :=
-  ⟨fun x hx => (h.vals x hx).symm, h.mem.symm, h.world.symm, h.cost.symm, h.calls.symm⟩
+  h.symm
 
 /-- Stepping a non-call instruction preserves every slot not defined by that instruction. -/
 public theorem step_preserves_vals {width : Nat} (run : Opt.StepRun width) {x : Nat}
@@ -307,73 +234,45 @@ private theorem step_lockstep_branch {width : Nat} {c : LockstepCtx width} (pre 
         ⟨rfl, hn, rfl,
           ⟨pre.agree.vals, pre.agree.mem, pre.agree.world, pre.agree.cost, pre.agree.calls⟩⟩
 
-/-- Stepping any non-jump instruction advances `pc` by one. -/
-private theorem step_nonJump_of {width : Nat} (run : Opt.StepRun width)
-    (hnotJmp :
-      match run.instr with
-      | .jmp _ | .jnz _ _ | .jcmp .. => False
-      | _ => True) :
-    run.next.pc = run.state.pc + 1 := by
-  have hi := run.atPc
-  cases hI : run.instr <;> rw [hI] at hi hnotJmp <;>
-    first
-    | exact False.elim hnotJmp
-    | exact Backend.step_nonJump_pc run.setting hi trivial run.stepped
-
-/-- Non-branch step helper for `step_lockstep`, delegating to `Backend.step_renamed`. -/
+/-- Non-branch step helper for `step_lockstep`, delegating to `Opt.LiveIdCtx.step_kept`. -/
 private theorem step_lockstep_nonBranch {width : Nat} (c : LockstepCtx width) (pre : LockstepPre c)
     (hnotJmp :
       match c.oi with
       | .jmp _ | .jnz _ _ | .jcmp .. => False
       | _ => True) :
     LockstepOut c c.cfg := by
-  let newSt' : State Nat width :=
-    ⟨c.newSt.pc, c.newSt.vals, c.oldSt.mem, c.oldSt.world, c.oldSt.cost, c.oldSt.calls⟩
-  have hnewSt' : newSt' = c.newSt := by
-    cases hS : c.newSt
-    have hm := pre.agree.mem
-    have hw := pre.agree.world
-    have hc := pre.agree.cost
-    have hca := pre.agree.calls
-    rw [hS] at hm hw hc hca
-    simp only [newSt', hS, State.mk.injEq, true_and]
-    exact ⟨hm, hw, hc, hca⟩
-  have hrenamed : Backend.RenamedInstr c.f c.oldCode c.newCode c.oldSt newSt' c.oi :=
-    ⟨pre.atOld, by simpa [hnewSt', renameInstrLabels] using pre.atNew, rfl, fun x hx =>
-      (pre.agree.vals x (pre.uses x hx)).symm, fun _ _ h => by
-      cases hI : c.oi <;> rw [hI] at hnotJmp h <;> cases hnotJmp <;> cases h⟩
-  obtain ⟨cfg', hstep', alike⟩ :=
-    Backend.step_renamed c.f ⟨c.setting, c.oldCode, c.newCode, c.oldSt, newSt', c.oi⟩ hrenamed
-      pre.stepped
-  rw [hnewSt'] at hstep'
+  let lc : Opt.LiveIdCtx width :=
+    { flab := c.f, setting := c.setting, code := c.oldCode, code' := c.newCode, old := c.oldSt,
+      new := c.newSt, instr := c.oi, outVals := fun x => x ∉ c.mask }
+  have lpre : Opt.LiveIdPre lc :=
+    { mem := pre.agree.mem.symm
+      world := pre.agree.world.symm
+      cost := pre.agree.cost.symm
+      calls := pre.agree.calls.symm
+      atOld := pre.atOld
+      atNew := by simpa [lc, renameInstrLabels] using pre.atNew
+      reads := fun x hx => (pre.agree.vals x (pre.uses x hx)).symm
+      labels := fun _ _ ht _ => by
+        dsimp only [lc] at ht
+        cases hI : c.oi <;> rw [hI] at hnotJmp ht <;> cases hnotJmp <;> cases ht
+      closed := fun x hx => .inr (pre.agree.vals x hx).symm }
+  have hOut := lc.step_kept lpre pre.stepped
   cases hC : c.cfg with
   | returned out =>
-    rw [hC] at alike
-    cases cfg' <;> cases alike <;> exact .returned hstep'
+    rw [hC] at hOut
+    exact .returned hOut
   | running s' =>
-    rw [hC] at alike
-    cases cfg' with
-    | returned _ => cases alike
-    | running n' =>
-      obtain ⟨hrest, hagree', _⟩ := alike
-      have hStepRun : step c.setting c.oldCode c.oldSt = some (.running s') := by
-        rw [← hC]
-        exact pre.stepped
-      have hs : s'.pc = c.oldSt.pc + 1 :=
-        step_nonJump_of ⟨c.setting, c.oldCode, c.oldSt, s', c.oi, pre.atOld, hStepRun⟩ hnotJmp
-      have hn : n'.pc = c.newSt.pc + 1 :=
-        step_nonJump_of
-          ⟨c.setting, c.newCode, c.newSt, n', renameInstrLabels c.f c.oi, pre.atNew, hstep'⟩
-          (by
-            dsimp only
-            cases hI : c.oi <;> rw [hI] at hnotJmp <;>
-              first
-              | exact False.elim hnotJmp
-              | exact trivial)
+    rw [hC] at hOut
+    obtain ⟨n', out⟩ := hOut
+    cases out.pcMode with
+    | fallthrough h1 h2 _ =>
       exact
         .fall
-          ⟨hs, hstep', hn, fun x hx => (hagree' x (.inl (pre.agree.vals x hx).symm)).symm, by
-            rw [hrest], by rw [hrest], by rw [hrest], by rw [hrest]⟩
+          ⟨h1, out.stepped, h2, fun x hx => (out.vals x hx).symm, out.mem.symm, out.world.symm,
+            out.cost.symm, out.calls.symm⟩
+    | jumped _ ht _ _ =>
+      dsimp only [lc] at ht
+      cases hI : c.oi <;> rw [hI] at hnotJmp ht <;> cases hnotJmp <;> cases ht
 
 /-- Lockstep execution of one instruction `c.oi` in `c.oldCode` and `renameInstrLabels c.f c.oi` in
 `c.newCode` under `Agree width c.mask`. -/
@@ -383,7 +282,12 @@ public theorem step_lockstep {width : Nat} (c : LockstepCtx width) (pre : Lockst
     ∀ op,
       (∀ r ∈ Backend.operandLocs op, r ∉ c.mask) →
         Operand.eval c.oldSt.vals op = Operand.eval c.newSt.vals op :=
-    fun _ hsub => Backend.Operand.eval_agree fun x hx => pre.agree.vals x (hsub x hx)
+    fun _ hsub => by
+    have heq :=
+      Opt.eval_rename (loc := id) (vals := c.oldSt.vals) (vals' := c.newSt.vals) fun x hx =>
+        (pre.agree.vals x (hsub x hx)).symm
+    simp only [Opt.renameOperand_id] at heq
+    exact heq.symm
   cases hI : c.oi with
   | jmp l =>
     have hstep := pre.stepped
@@ -459,12 +363,6 @@ public theorem runSteps_cons {width : Nat} {goal : RunGoal width} {st : State Na
   obtain ⟨fuel, h⟩ := hrest
   exact ⟨fuel + 1, by simp [runSteps, hstep, h]⟩
 
-/-- In a duplicate-free concatenation `a ++ b ++ c`, no element of `b` occurs in `a`. -/
-private theorem not_mem_prefix_of_nodup {α : Type} {a b c : List α} {x : α}
-    (hnd : (a ++ b ++ c).Nodup) (hx : x ∈ b) : x ∉ a := by
-  simp only [List.nodup_append] at hnd
-  exact fun ha => hnd.1.2.2 _ ha _ hx rfl
-
 /-- A loop `lp` embedded between surrounding slices `pre` and `post`. All fields are data. -/
 public structure LoopSlice where
   /-- instructions preceding the loop -/
@@ -498,7 +396,7 @@ private theorem guard_label_notin_init (s : LoopSlice) (hNodup : (labelsOf s.cod
     simp [LoopSlice.code, Loop.toInstrs, labelsOf_append, List.append_assoc]
   rw [hsub] at hNodup
   exact
-    not_mem_prefix_of_nodup hNodup
+    Opt.CodeSlice.not_mem_prefix_of_nodup hNodup
       (by
         rw [labelsOf_guard]
         exact hl)

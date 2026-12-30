@@ -2,7 +2,6 @@ module
 
 public import Millipede.Backend.LinStep
 public import Millipede.Backend.Pipeline.Opt
-import Millipede.Backend.Pipeline.Pad
 
 /-!
 # Local peephole, branch fusion, and dead-definition elimination
@@ -184,9 +183,8 @@ public def pureDefOf : Instr Nat → Option Nat
   | _ => none
 
 /-- Slots live before `pc`, empty past the end of the list. -/
-@[expose]
-public def liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
-  live.getD pc []
+public abbrev liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
+  Opt.liveAt live pc
 
 /-- One backward sweep eliminating dead pure definitions while updating live sets on the fly. -/
 @[expose]
@@ -901,36 +899,6 @@ private structure LiveAgree {width : Nat} (live : List (List Nat)) (old new : St
   /-- both states agree on every slot live at `old.pc` -/
   vals : ∀ x ∈ liveAt live old.pc, new.vals x = old.vals x
 
-private def CfgAgree {width : Nat} (live : List (List Nat)) :
-    Config Nat width → Config Nat width → Prop
-  | .running o', .running n' => LiveAgree live o' n'
-  | .returned out, .returned out' => out' = out
-  | _, _ => False
-
-/-- Two valuations agreeing on `here` evaluate any operand whose slots lie in `here` identically. -/
-private theorem eval_of_live {width : Nat} {v1 v2 : Nat → Word width} {here : List Nat}
-    (h : ∀ x ∈ here, v2 x = v1 x) {op : Operand Nat} (hu : ∀ x ∈ operandLocs op, x ∈ here) :
-    Operand.eval v2 op = Operand.eval v1 op := by
-  cases op with
-  | imm _ => rfl
-  | loc s => exact h s (hu s (List.mem_singleton.mpr rfl))
-
-/-- Two valuations agreeing on `here` evaluate any operand list whose slots lie in `here`
-identically. -/
-private theorem evalList_of_live {width : Nat} {v1 v2 : Nat → Word width} {here : List Nat}
-    (h : ∀ x ∈ here, v2 x = v1 x) {ops : List (Operand Nat)}
-    (hu : ∀ x ∈ ops.flatMap operandLocs, x ∈ here) :
-    Operand.evalList v2 ops = Operand.evalList v1 ops := by
-  induction ops with
-  | nil => rfl
-  | cons op rest ih =>
-    simp only [Operand.evalList, List.map_cons, List.cons.injEq]
-    refine
-      ⟨eval_of_live h fun x hx => hu x (List.mem_flatMap.mpr ⟨op, .head _, hx⟩),
-        ih fun x hx => hu x ?_⟩
-    obtain ⟨o, ho, hxo⟩ := List.mem_flatMap.mp hx
-    exact List.mem_flatMap.mpr ⟨o, .tail _ ho, hxo⟩
-
 /-- Liveness properties verified by `checkDeadDefs` for a kept instruction at `pc`. This is
 proof-only evidence. -/
 private structure KeptDefCheck (code : List (Instr Nat)) (live : List (List Nat)) (pc : Nat)
@@ -1023,70 +991,6 @@ private theorem checkDeadDefs_labels {code code' : List (Instr Nat)} {live : Lis
         | rfl
         | simp [pureDefOf] at hpd
 
-/-- Parameters for one `call` or `syscall` result update in `step_deadDefs_kept`. This is data. -/
-private structure EffectStep (width : Nat) where
-  /-- valuation before writing call results in the old code -/
-  base1 : Nat → Word width
-  /-- valuation before writing call results in the new code -/
-  base2 : Nat → Word width
-  /-- valuation after writing call results in the old code -/
-  v1' : Nat → Word width
-  /-- destination slots written by the call or syscall -/
-  dsts : List Nat
-  /-- result words returned by the call or syscall -/
-  rs : List (Word width)
-  /-- memory after the call or syscall -/
-  mem' : Memory
-  /-- world state after the call or syscall -/
-  world' : World
-  /-- step result of the new code -/
-  step' : Option (Config Nat width)
-
-/-- Proof obligations for `step_deadDefs_effect`. This is proof-only evidence. -/
-private structure EffectStepOk {width : Nat} (live : List (List Nat)) (old new : State Nat width)
-    (eff : EffectStep width) : Prop where
-  /-- writing `eff.rs` into `eff.base1` yields `eff.v1'` -/
-  setOld : setVals eff.base1 eff.dsts eff.rs = some eff.v1'
-  /-- writing `eff.rs` into `eff.base2` determines `eff.step'` -/
-  setNew :
-    ∀ v2',
-      setVals eff.base2 eff.dsts eff.rs = some v2' →
-        eff.step' =
-          some
-            (.running
-              { pc := new.pc + 1
-                vals := v2'
-                mem := eff.mem'
-                world := eff.world'
-                cost := new.cost
-                calls := new.calls + 1 })
-  /-- `eff.base1` and `eff.base2` agree on live slots not overwritten by `eff.dsts` -/
-  baseAgree : ∀ x ∈ liveAt live (old.pc + 1), x ∉ eff.dsts → eff.base2 x = eff.base1 x
-
-/-- Shared helper for `call` and `syscall` in `step_deadDefs_kept`. -/
-private theorem step_deadDefs_effect {width : Nat} {live : List (List Nat)}
-    {old new : State Nat width} (agree : LiveAgree live old new) (eff : EffectStep width)
-    (ok : EffectStepOk live old new eff) :
-    ∃ cfg',
-      eff.step' = some cfg' ∧
-        CfgAgree live
-          (.running
-            { old with
-              pc := old.pc + 1
-              vals := eff.v1'
-              mem := eff.mem'
-              world := eff.world'
-              calls := old.calls + 1 })
-          cfg' := by
-  obtain ⟨v2', hv2'⟩ := setVals_isSome eff.base2 eff.dsts eff.rs (Backend.setVals_lengths ok.setOld)
-  refine
-    ⟨_, ok.setNew v2' hv2',
-      ⟨by simp [agree.pc], rfl, rfl, agree.cost, by simp [agree.calls], fun x hx => ?_⟩⟩
-  refine Backend.setVals_agree ok.setOld hv2' x ?_
-  by_cases hd : x ∈ eff.dsts
-  · exact .inr hd
-  · exact .inl (ok.baseAgree x hx hd)
-
 /-- Context for simulating one step of `dropDeadDefs`. This is data. -/
 private structure DeadDefsCtx (width : Nat) where
   /-- execution setting -/
@@ -1104,435 +1008,69 @@ private structure DeadDefsCtx (width : Nat) where
   /-- resulting configuration of the original code -/
   cfg : Config Nat width
 
-/-- Shared step hypotheses for a kept instruction in `dropDeadDefs`. This is a mix: `ctx` and
-`instr` are data, while the remaining fields are proofs. -/
-private structure KeptStepCtx (width : Nat) where
-  /-- step states and codes -/
-  ctx : DeadDefsCtx width
-  /-- instruction executed at `ctx.old.pc` -/
-  instr : Instr Nat
-  /-- both codes agree on all label indices -/
-  hlabels : ∀ l, findLabel ctx.code' l = findLabel ctx.code l
-  /-- `ctx.old` and `ctx.new` agree on live slots -/
-  agree : LiveAgree ctx.live ctx.old ctx.new
-  /-- `instr` sits at `ctx.old.pc` in `ctx.code` -/
-  hi : ctx.code[ctx.old.pc]? = some instr
-  /-- `instr` sits at `ctx.new.pc` in `ctx.code'` -/
-  hj : ctx.code'[ctx.new.pc]? = some instr
-  /-- liveness check at `ctx.old.pc` -/
-  chk : KeptDefCheck ctx.code ctx.live ctx.old.pc instr
-  /-- original code steps to `ctx.cfg` -/
-  hstep : step ctx.setting ctx.code ctx.old = some ctx.cfg
-
-/-- Any operand whose slots are in `usesOf ks.instr` evaluates alike in `ks.ctx.old` and
-`ks.ctx.new`. -/
-private theorem KeptStepCtx.eval_eq {width : Nat} (ks : KeptStepCtx width) (op : Operand Nat)
-    (hm : ∀ x ∈ operandLocs op, x ∈ usesOf ks.instr) :
-    Operand.eval ks.ctx.new.vals op = Operand.eval ks.ctx.old.vals op :=
-  eval_of_live ks.agree.vals fun x hx => List.contains_iff_mem.mp (ks.chk.uses x (hm x hx))
-
-/-- Any operand list whose slots are in `usesOf ks.instr` evaluates alike in `ks.ctx.old` and
-`ks.ctx.new`. -/
-private theorem KeptStepCtx.evalList_eq {width : Nat} (ks : KeptStepCtx width)
-    (ops : List (Operand Nat)) (hm : ∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf ks.instr) :
-    Operand.evalList ks.ctx.new.vals ops = Operand.evalList ks.ctx.old.vals ops :=
-  evalList_of_live ks.agree.vals fun x hx => List.contains_iff_mem.mp (ks.chk.uses x (hm x hx))
-
-/-- Post-step valuation agreement conditions for `KeptStepCtx.live_eq`. This is proof-only
-evidence. -/
-private structure PostValsOk {width : Nat} (ks : KeptStepCtx width) (q : Nat)
-    (v1 v2 : Nat → Word width) : Prop where
-  /-- both post-step valuations agree on slots defined by `ks.instr` -/
-  onDef : ∀ x ∈ liveAt ks.ctx.live q, x ∈ defsOf ks.instr → v2 x = v1 x
-  /-- slots not defined by `ks.instr` retain their pre-step values -/
-  onOther :
-    ∀ x ∈ liveAt ks.ctx.live q,
-      x ∉ defsOf ks.instr → v2 x = ks.ctx.new.vals x ∧ v1 x = ks.ctx.old.vals x
-
-/-- Two post-step valuations agree on every slot live at successor `q` when they agree on defined
-slots and preserve undefined slots. -/
-private theorem KeptStepCtx.live_eq {width : Nat} (ks : KeptStepCtx width) {q : Nat}
-    (hq : q ∈ successors ks.ctx.code ks.ctx.old.pc ks.instr) {v1 v2 : Nat → Word width}
-    (ok : PostValsOk ks q v1 v2) : ∀ x ∈ liveAt ks.ctx.live q, v2 x = v1 x := by
-  intro x hx
-  by_cases hd : x ∈ defsOf ks.instr
-  · exact ok.onDef x hx hd
-  · obtain ⟨h2, h1⟩ := ok.onOther x hx hd
-    have hm :=
-      (Bool.or_eq_true_iff.mp (ks.chk.succs q hq x hx)).resolve_left
-        (by simpa [List.contains_iff_mem] using hd)
-    rw [h2, h1, ks.agree.vals x (List.contains_iff_mem.mp hm)]
-
-/-- Proof obligations for a single-slot defining step in `step_deadDefs_kept`. This is proof-only
-evidence. -/
-private structure Set1Ok {width : Nat} (ks : KeptStepCtx width) (dst : Nat) (val : Word width) :
-    Prop where
-  /-- `ks.instr` defines only slot `dst` -/
-  defs : defsOf ks.instr = [dst]
-  /-- the rewritten code writes `val` to `dst` and advances `pc` -/
-  newStep :
-    step ks.ctx.setting ks.ctx.code' ks.ctx.new =
-      some (ks.ctx.new.next (setVal ks.ctx.new.vals dst val))
-  /-- the original step produced the matching single-slot update -/
-  oldCfg : ks.ctx.old.next (setVal ks.ctx.old.vals dst val) = ks.ctx.cfg
-
-/-- Shared step conclusion for single-slot definitions in `step_deadDefs_kept`. -/
-private theorem KeptStepCtx.finish_set1 {width : Nat} (ks : KeptStepCtx width) {dst : Nat}
-    {val : Word width} (ok : Set1Ok ks dst val) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  rw [← ok.oldCfg]
-  refine
-    ⟨ks.ctx.new.next (setVal ks.ctx.new.vals dst val), ok.newStep,
-      ⟨by simp [ks.agree.pc], ks.agree.mem, ks.agree.world, ks.agree.cost, ks.agree.calls,
-        ks.live_eq
-          (by
-            have hdefs := ok.defs
-            cases hI : ks.instr <;> simp_all [successors, defsOf])
-          ⟨fun _ _ hd => by
-            rw [ok.defs, List.mem_singleton] at hd
-            simp [setVal, hd], fun _ _ hd => by
-            rw [ok.defs, List.mem_singleton] at hd
-            simp [setVal, hd]⟩⟩⟩
-
-/-- Proof obligations for a no-def fallthrough step in `step_deadDefs_kept`. This is proof-only
-evidence. -/
-private structure KeepOk {width : Nat} (ks : KeptStepCtx width) (m' : Memory) (c' : Nat) :
-    Prop where
-  /-- `ks.instr` defines no slots -/
-  nodefs : defsOf ks.instr = []
-  /-- the fallthrough index is a successor of `ks.instr` -/
-  fallSucc : ks.ctx.old.pc + 1 ∈ successors ks.ctx.code ks.ctx.old.pc ks.instr
-  /-- the rewritten code updates memory and cost and advances `pc` -/
-  newStep :
-    step ks.ctx.setting ks.ctx.code' ks.ctx.new =
-      some
-        (.running
-          { ks.ctx.new with
-            pc := ks.ctx.new.pc + 1, mem := m', cost := c' })
-  /-- the original step produced the matching memory and cost update -/
-  oldCfg :
-    Config.running
-        { ks.ctx.old with
-          pc := ks.ctx.old.pc + 1, mem := m', cost := c' } =
-      ks.ctx.cfg
-
-/-- Shared step conclusion for no-def fallthrough steps in `step_deadDefs_kept`. -/
-private theorem KeptStepCtx.finish_keep {width : Nat} (ks : KeptStepCtx width) {m' : Memory}
-    {c' : Nat} (ok : KeepOk ks m' c') :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  rw [← ok.oldCfg]
-  exact
-    ⟨_, ok.newStep,
-      ⟨by simp [ks.agree.pc], rfl, ks.agree.world, rfl, ks.agree.calls,
-        ks.live_eq ok.fallSucc
-          ⟨(fun _ _ h => by
-              rw [ok.nodefs] at h
-              cases h),
-            (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩⟩
-
-/-- Helper for `step_deadDefs_kept` covering value-defining straight-line instructions. -/
-private theorem step_deadDefs_defs {width : Nat} (ks : KeptStepCtx width)
-    (hkind :
-      match ks.instr with
-      | .mov .. | .bin .. | .frameAddr .. | .load .. | .loadIdx .. => True
-      | _ => False) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  have hstep := ks.hstep
-  have hi := ks.hi
-  have hj := ks.hj
-  cases hI : ks.instr with
-  | mov dst src =>
-    rw [hI] at hi hj
-    rw [step_mov ks.ctx.setting hi] at hstep
+/-- Helper for `step_deadDefs` when `instr` is kept unchanged, delegating to
+`Opt.LiveIdCtx.step_kept`. -/
+private theorem step_deadDefs_kept {width : Nat} (ctx : DeadDefsCtx width) {instr : Instr Nat}
+    (agree : LiveAgree ctx.live ctx.old ctx.new)
+    (chk : KeptDefCheck ctx.code ctx.live ctx.old.pc instr) :
+    (∀ l, findLabel ctx.code' l = findLabel ctx.code l) →
+      ctx.code[ctx.old.pc]? = some instr →
+      ctx.code'[ctx.old.pc]? = some instr →
+      step ctx.setting ctx.code ctx.old = some ctx.cfg →
+      ∃ cfg',
+        step ctx.setting ctx.code' ctx.new = some cfg' ∧
+          Opt.ConfigRel (LiveAgree ctx.live) ctx.cfg cfg' := by
+  intro hlabels hi hj0 hstep
+  let c : Opt.LiveIdCtx width :=
+    { flab := id, setting := ctx.setting, code := ctx.code, code' := ctx.code', old := ctx.old,
+      new := ctx.new, instr,
+      outVals := fun x => x ∈ Opt.liveAfter ctx.code ctx.live ctx.old.pc instr }
+  have pre : Opt.LiveIdPre c :=
+    { mem := agree.mem
+      world := agree.world
+      cost := agree.cost
+      calls := agree.calls
+      atOld := hi
+      atNew := by simpa [c, agree.pc] using hj0
+      reads := fun x hx => agree.vals x (List.contains_iff_mem.mp (chk.uses x hx))
+      labels := fun l p _ hp =>
+        ⟨p, by
+          dsimp only [c, id_eq] at hp ⊢
+          rw [hlabels, hp]⟩
+      closed := fun x hx => by
+        obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.mp hx
+        rcases Bool.or_eq_true_iff.mp (chk.succs q hq x hxq) with hd | hin
+        · exact .inl (List.contains_iff_mem.mp hd)
+        · exact .inr (agree.vals x (List.contains_iff_mem.mp hin)) }
+  have hOut := c.step_kept pre hstep
+  cases hC : ctx.cfg with
+  | returned out =>
+    rw [hC] at hOut
+    exact ⟨.returned out, hOut, rfl⟩
+  | running next =>
+    rw [hC] at hOut
+    obtain ⟨next', out⟩ := hOut
+    have hpc : next'.pc = next.pc := by
+      cases out.pcMode with
+      | fallthrough h1 h2 _ =>
+        dsimp only [c, Opt.LiveIdCtx.toRel] at h1 h2
+        rw [h2, agree.pc, h1]
+      | jumped l _ hq hq' =>
+        dsimp only [c, Opt.LiveIdCtx.toRel, id_eq] at hq hq'
+        rw [hlabels, hq] at hq'
+        exact (Option.some.inj hq').symm
     exact
-      ks.finish_set1
-        ⟨by simp [hI, defsOf], by
-          rw [step_mov ks.ctx.setting hj, ks.eval_eq src fun _ h => by simpa [hI, usesOf] using h],
-          Option.some.inj hstep⟩
-  | bin dst op lhs rhs =>
-    rw [hI] at hi hj
-    rw [step_bin ks.ctx.setting hi] at hstep
-    exact
-      ks.finish_set1
-        ⟨by simp [hI, defsOf], by
-          rw [step_bin ks.ctx.setting hj,
-            ks.eval_eq lhs fun _ h => by simpa [hI, usesOf] using List.mem_append_left _ h,
-            ks.eval_eq rhs fun _ h => by simpa [hI, usesOf] using List.mem_append_right _ h],
-          Option.some.inj hstep⟩
-  | frameAddr dst off =>
-    rw [hI] at hi hj
-    rw [step_frameAddr ks.ctx.setting hi] at hstep
-    exact
-      ks.finish_set1 ⟨by simp [hI, defsOf], step_frameAddr ks.ctx.setting hj, Option.some.inj hstep⟩
-  | load dst w addr off =>
-    rw [hI] at hi hj
-    rw [step_load ks.ctx.setting hi] at hstep
-    obtain ⟨v, hld, hcfg⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      ks.finish_set1
-        ⟨by simp [hI, defsOf], by
-          rw [step_load ks.ctx.setting hj, ks.agree.mem,
-            ks.eval_eq addr fun _ h => by simpa [hI, usesOf] using h, hld]
-          rfl, hcfg⟩
-  | loadIdx dst w b idx sc off =>
-    rw [hI] at hi hj
-    rw [step_loadIdx ks.ctx.setting hi] at hstep
-    obtain ⟨v, hld, hcfg⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      ks.finish_set1
-        ⟨by simp [hI, defsOf], by
-          rw [step_loadIdx ks.ctx.setting hj, ks.agree.mem,
-            ks.eval_eq b fun _ h => by simpa [hI, usesOf] using List.mem_append_left _ h,
-            ks.eval_eq idx fun _ h => by simpa [hI, usesOf] using List.mem_append_right _ h, hld]
-          rfl, hcfg⟩
-  | _ => simp [hI] at hkind
-
-/-- Helper for `step_deadDefs_kept` covering `store`, `storeIdx`, `label`, and `tick`. -/
-private theorem step_deadDefs_mem {width : Nat} (ks : KeptStepCtx width)
-    (hkind :
-      match ks.instr with
-      | .store .. | .storeIdx .. | .label _ | .tick _ => True
-      | _ => False) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  have hstep := ks.hstep
-  have hi := ks.hi
-  have hj := ks.hj
-  cases hI : ks.instr with
-  | store w addr off src =>
-    rw [hI] at hi hj
-    rw [step_store ks.ctx.setting hi] at hstep
-    obtain ⟨m', hst, hcfg⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      ks.finish_keep
-        ⟨by simp [hI, defsOf], by simp [hI, successors], by
-          rw [step_store ks.ctx.setting hj, ks.agree.mem,
-            ks.eval_eq addr fun _ h => by simp [hI, usesOf, h],
-            ks.eval_eq src fun _ h => by simp [hI, usesOf, h], hst, Option.map_some, ks.agree.cost],
-          hcfg⟩
-  | storeIdx w b idx sc off src =>
-    rw [hI] at hi hj
-    rw [step_storeIdx ks.ctx.setting hi] at hstep
-    obtain ⟨m', hst, hcfg⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      ks.finish_keep
-        ⟨by simp [hI, defsOf], by simp [hI, successors], by
-          rw [step_storeIdx ks.ctx.setting hj, ks.agree.mem,
-            ks.eval_eq b fun _ h => by simp [hI, usesOf, h],
-            ks.eval_eq idx fun _ h => by simp [hI, usesOf, h],
-            ks.eval_eq src fun _ h => by simp [hI, usesOf, h], hst, Option.map_some, ks.agree.cost],
-          hcfg⟩
-  | label _ =>
-    rw [hI] at hi hj
-    rw [step_label ks.ctx.setting hi] at hstep
-    exact
-      ks.finish_keep
-        ⟨by simp [hI, defsOf], by simp [hI, successors], by
-          rw [step_label ks.ctx.setting hj]
-          simp [State.next, ks.agree.mem, ks.agree.cost], Option.some.inj hstep⟩
-  | tick n =>
-    rw [hI] at hi hj
-    rw [step_tick ks.ctx.setting hi] at hstep
-    exact
-      ks.finish_keep
-        ⟨by simp [hI, defsOf], by simp [hI, successors], by
-          rw [step_tick ks.ctx.setting hj, ks.agree.mem, ks.agree.cost], Option.some.inj hstep⟩
-  | _ => simp [hI] at hkind
-
-/-- Helper for `step_deadDefs_kept` at a jump target. -/
-private theorem step_deadDefs_jump {width : Nat} (ks : KeptStepCtx width) {l : Nat}
-    (hd : defsOf ks.instr = []) (hjp : ks.ctx.old.jump ks.ctx.code l = some ks.ctx.cfg)
-    (hqs :
-      ∀ q, findLabel ks.ctx.code l = some q → q ∈ successors ks.ctx.code ks.ctx.old.pc ks.instr) :
-    ∃ cfg', ks.ctx.new.jump ks.ctx.code' l = some cfg' ∧ CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  obtain ⟨q, hf, hcfg⟩ := Option.map_eq_some_iff.mp hjp
-  rw [← hcfg]
-  exact
-    ⟨.running { ks.ctx.new with pc := q }, by simp [State.jump, ks.hlabels, hf],
-      ⟨rfl, ks.agree.mem, ks.agree.world, ks.agree.cost, ks.agree.calls,
-        ks.live_eq (hqs q hf)
-          ⟨(fun _ _ h => by
-              rw [hd] at h
-              cases h),
-            (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩⟩
-
-/-- Proof obligations for a conditional branch step in `step_deadDefs_kept`. This is proof-only
-evidence. -/
-private structure KeptBranchOk {width : Nat} (ks : KeptStepCtx width) (cond : Prop) [Decidable cond]
-    (l : Nat) : Prop where
-  /-- `ks.instr` defines no slots -/
-  nodefs : defsOf ks.instr = []
-  /-- stepping the old code branches on `cond` -/
-  oldBranch :
-    (if cond then ks.ctx.old.jump ks.ctx.code l else some (ks.ctx.old.next ks.ctx.old.vals)) =
-      some ks.ctx.cfg
-  /-- stepping the new code branches on the same `cond` -/
-  newBranch :
-    step ks.ctx.setting ks.ctx.code' ks.ctx.new =
-      (if cond then ks.ctx.new.jump ks.ctx.code' l else some (ks.ctx.new.next ks.ctx.new.vals))
-  /-- the fallthrough index is a successor of `ks.instr` -/
-  fallSucc : ks.ctx.old.pc + 1 ∈ successors ks.ctx.code ks.ctx.old.pc ks.instr
-  /-- any resolved jump target of `l` is a successor of `ks.instr` -/
-  jumpSucc :
-    ∀ q, findLabel ks.ctx.code l = some q → q ∈ successors ks.ctx.code ks.ctx.old.pc ks.instr
-
-/-- Helper for `step_deadDefs_kept` at a conditional branch instruction. -/
-private theorem step_deadDefs_branch {width : Nat} (ks : KeptStepCtx width) {cond : Prop}
-    [Decidable cond] {l : Nat} (ok : KeptBranchOk ks cond l) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  have hs := ok.oldBranch
-  by_cases hc : cond
-  · rw [ite_eq_left hc] at hs
-    rw [ok.newBranch, ite_eq_left hc]
-    exact step_deadDefs_jump ks ok.nodefs hs ok.jumpSucc
-  · rw [ite_eq_right hc] at hs
-    rw [← Option.some.inj hs]
-    exact
-      ⟨ks.ctx.new.next ks.ctx.new.vals, by rw [ok.newBranch, ite_eq_right hc],
-        ⟨by simp [ks.agree.pc], ks.agree.mem, ks.agree.world, ks.agree.cost, ks.agree.calls,
-          ks.live_eq ok.fallSucc
-            ⟨(fun _ _ h => by
-                rw [ok.nodefs] at h
-                cases h),
-              (fun _ _ _ => ⟨rfl, rfl⟩)⟩⟩⟩
-
-/-- Helper for `step_deadDefs_kept` covering `call` and `syscall`. -/
-private theorem step_deadDefs_calls {width : Nat} (ks : KeptStepCtx width)
-    (hkind :
-      match ks.instr with
-      | .call .. | .syscall .. => True
-      | _ => False) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  have hstep := ks.hstep
-  have hi := ks.hi
-  have hj := ks.hj
-  cases hI : ks.instr with
-  | call sym args dsts cCall =>
-    rw [hI] at hi hj
-    rw [step_call ks.ctx.setting hi] at hstep
-    obtain ⟨out, hout, hset⟩ := Option.bind_eq_some_iff.mp hstep
-    obtain ⟨v1', hv1', hcfg⟩ := Option.map_eq_some_iff.mp hset
-    rw [← hcfg]
-    exact
-      step_deadDefs_effect ks.agree
-        ⟨fun l =>
-          if ks.ctx.setting.clobbered l then ks.ctx.setting.junk (ks.ctx.old.calls + 1) l
-          else ks.ctx.old.vals l,
-          fun l =>
-          if ks.ctx.setting.clobbered l then ks.ctx.setting.junk (ks.ctx.new.calls + 1) l
-          else ks.ctx.new.vals l,
-          v1', dsts, out.results, out.mem, out.world, step ks.ctx.setting ks.ctx.code' ks.ctx.new⟩
-        ⟨hv1', fun v2' hv2' => by
-          rw [step_call ks.ctx.setting hj, ks.agree.world, ks.agree.mem,
-            ks.evalList_eq args fun _ h => by simpa [hI, usesOf] using h, hout, Option.bind_some,
-            hv2', Option.map_some],
-          fun x hx hd => by
-          have hm :=
-            (Bool.or_eq_true_iff.mp
-                  (ks.chk.succs (ks.ctx.old.pc + 1) (by simp [hI, successors]) x hx)).resolve_left
-              (by simpa [hI, defsOf, List.contains_iff_mem] using hd)
-          simp only [ks.agree.calls, ks.agree.vals x (List.contains_iff_mem.mp hm)]⟩
-  | syscall args dst =>
-    rw [hI] at hi hj
-    rw [step_syscall ks.ctx.setting hi] at hstep
-    obtain ⟨out, hout, hset⟩ := Option.bind_eq_some_iff.mp hstep
-    obtain ⟨v1', hv1', hcfg⟩ := Option.map_eq_some_iff.mp hset
-    rw [← hcfg]
-    exact
-      step_deadDefs_effect ks.agree
-        ⟨_, _, v1', [dst], out.results, out.mem, out.world,
-          step ks.ctx.setting ks.ctx.code' ks.ctx.new⟩
-        ⟨hv1', fun v2' hv2' => by
-          rw [step_syscall ks.ctx.setting hj, ks.agree.world, ks.agree.mem,
-            ks.evalList_eq args fun _ h => by simpa [hI, usesOf] using h, hout, Option.bind_some,
-            hv2', Option.map_some],
-          fun x hx hd => by
-          have hm :=
-            (Bool.or_eq_true_iff.mp
-                  (ks.chk.succs (ks.ctx.old.pc + 1) (by simp [hI, successors]) x hx)).resolve_left
-              (by simpa [hI, defsOf, List.contains_iff_mem] using hd)
-          exact ks.agree.vals x (List.contains_iff_mem.mp hm)⟩
-  | _ => simp [hI] at hkind
-
-/-- Helper for `step_deadDefs` when the instruction at `old.pc` is kept unchanged. -/
-private theorem step_deadDefs_kept {width : Nat} (ks : KeptStepCtx width) :
-    ∃ cfg',
-      step ks.ctx.setting ks.ctx.code' ks.ctx.new = some cfg' ∧
-        CfgAgree ks.ctx.live ks.ctx.cfg cfg' := by
-  have hstep := ks.hstep
-  have hi := ks.hi
-  have hj := ks.hj
-  cases hI : ks.instr
-  case jmp l =>
-    rw [hI] at hi hj
-    rw [step_jmp ks.ctx.setting hi] at hstep
-    rw [step_jmp ks.ctx.setting hj]
-    exact
-      step_deadDefs_jump ks (by simp [hI, defsOf]) hstep fun q hq => by simp [hI, successors, hq]
-  case jnz cond l =>
-    rw [hI] at hi hj
-    rw [step_jnz ks.ctx.setting hi] at hstep
-    exact
-      step_deadDefs_branch ks
-        ⟨by simp [hI, defsOf], hstep, by
-          rw [step_jnz ks.ctx.setting hj, ks.eval_eq cond fun _ h => by simpa [hI, usesOf] using h],
-          by simp [hI, successors], fun q hq => by simp [hI, successors, hq]⟩
-  case jcmp cmp lhs rhs l =>
-    rw [hI] at hi hj
-    rw [step_jcmp ks.ctx.setting hi] at hstep
-    exact
-      step_deadDefs_branch ks
-        ⟨by simp [hI, defsOf], hstep, by
-          rw [step_jcmp ks.ctx.setting hj,
-            ks.eval_eq lhs fun _ h => by simpa [hI, usesOf] using List.mem_append_left _ h,
-            ks.eval_eq rhs fun _ h => by simpa [hI, usesOf] using List.mem_append_right _ h],
-          by simp [hI, successors], fun q hq => by simp [hI, successors, hq]⟩
-  case ret vals =>
-    rw [hI] at hi hj
-    rw [step_ret ks.ctx.setting hi] at hstep
-    rw [← Option.some.inj hstep]
-    exact
-      ⟨_, step_ret ks.ctx.setting hj, by
-        simp [CfgAgree, ks.agree.mem, ks.agree.world, ks.agree.cost,
-          ks.evalList_eq vals fun _ h => by simpa [hI, usesOf] using h]⟩
-  all_goals
-    first
-    |
-      exact
-        step_deadDefs_calls ks
-          (by
-            rw [hI]
-            exact trivial)
-    |
-      exact
-        step_deadDefs_defs ks
-          (by
-            rw [hI]
-            exact trivial)
-    |
-      exact
-        step_deadDefs_mem ks
-          (by
-            rw [hI]
-            exact trivial)
+      ⟨.running next', out.stepped, hpc, out.mem, out.world, out.cost, out.calls,
+        out.vals_liveAt rfl⟩
 
 /-- One step of the rewritten code follows one step of the old code under `checkDeadDefs`. -/
 private theorem step_deadDefs {width : Nat} (ctx : DeadDefsCtx width)
     (ok : checkDeadDefs ctx.code ctx.code' ctx.live = true)
     (agree : LiveAgree ctx.live ctx.old ctx.new)
     (hstep : step ctx.setting ctx.code ctx.old = some ctx.cfg) :
-    ∃ cfg', step ctx.setting ctx.code' ctx.new = some cfg' ∧ CfgAgree ctx.live ctx.cfg cfg' := by
+    ∃ cfg',
+      step ctx.setting ctx.code' ctx.new = some cfg' ∧
+        Opt.ConfigRel (LiveAgree ctx.live) ctx.cfg cfg' := by
   have hlabels : ∀ l, findLabel ctx.code' l = findLabel ctx.code l :=
     findLabel_congr (checkDeadDefs_labels ok)
   cases hi : ctx.code[ctx.old.pc]? with
@@ -1544,78 +1082,28 @@ private theorem step_deadDefs {width : Nat} (ctx : DeadDefsCtx width)
     cases verdict with
     | kept hEq chk =>
       subst instr'
-      have hj : ctx.code'[ctx.new.pc]? = some instr := by
-        rw [agree.pc]
-        exact hj0
-      exact step_deadDefs_kept ⟨ctx, instr, hlabels, agree, hi, hj, chk, hstep⟩
+      exact step_deadDefs_kept ctx agree chk hlabels hi hj0 hstep
     | dropped dst
       chk =>
       have hj : ctx.code'[ctx.new.pc]? = some (.mov dst (.imm 0)) := by
         rw [agree.pc, ← chk.rewritten]
         exact hj0
-      have hstep' :
-        step ctx.setting ctx.code' ctx.new =
-          some (ctx.new.next (setVal ctx.new.vals dst (BitVec.ofNat width 0))) := by
-        rw [step_mov ctx.setting hj]
-        rfl
-      have finish :
-        ∀ {val : Word width},
-          ctx.old.next (setVal ctx.old.vals dst val) = ctx.cfg →
-            ∃ cfg',
-              step ctx.setting ctx.code' ctx.new = some cfg' ∧ CfgAgree ctx.live ctx.cfg cfg' :=
-        fun hcfg => by
-        rw [← hcfg]
-        refine
-          ⟨ctx.new.next (setVal ctx.new.vals dst (BitVec.ofNat width 0)), hstep',
-            ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls, fun x hx => ?_⟩⟩
-        have hne : x ≠ dst := fun h => by
-          subst h
-          have hnd := chk.dead
-          rw [List.contains_iff_mem.mpr hx] at hnd
-          cases hnd
-        simp only [setVal, hne, ↓reduceIte]
-        exact agree.vals x (List.contains_iff_mem.mp (chk.liveSub x hx))
-      have hpd := chk.pureDef
-      cases instr <;> simp only [pureDefOf, Option.some.injEq, reduceCtorEq] at hpd
-      · subst hpd
-        rw [step_mov ctx.setting hi] at hstep
-        exact finish (Option.some.inj hstep)
-      · subst hpd
-        rw [step_bin ctx.setting hi] at hstep
-        exact finish (Option.some.inj hstep)
-      · subst hpd
-        rw [step_frameAddr ctx.setting hi] at hstep
-        exact finish (Option.some.inj hstep)
-
-/-- Multi-step lockstep simulation for validated dead-definition elimination. -/
-private theorem runSteps_deadDefs {width : Nat} (setting : Setting Nat width)
-    {code code' : List (Instr Nat)} {live : List (List Nat)}
-    (ok : checkDeadDefs code code' live = true) (out : Returned width) :
-    ∀ (steps : Nat) (old new : State Nat width),
-      LiveAgree live old new →
-        runSteps setting code steps (.running old) = some (.returned out) →
-        runSteps setting code' steps (.running new) = some (.returned out)
-  | 0, _, _, _, h => by cases h
-  | steps + 1, old, new, agree, h => by
-    simp only [runSteps] at h ⊢
-    cases hs : step setting code old with
-    | none => simp [hs] at h
-    | some
-      cfg =>
-      obtain ⟨cfg', hs', hagr⟩ :=
-        step_deadDefs ⟨setting, code, code', live, old, new, cfg⟩ ok agree hs
-      rw [hs']
-      cases cfg with
-      | running _ =>
-        cases cfg' with
-        | running _ => exact runSteps_deadDefs setting ok out steps _ _ hagr (by simpa [hs] using h)
-        | returned _ => cases hagr
-      | returned _ =>
-        cases cfg' with
-        | running _ => cases hagr
-        | returned _ =>
-          cases hagr
-          simpa [hs] using h
+      have hPure : Opt.pureDefOf instr = some dst := by
+        have hpd := chk.pureDef
+        cases hI : instr <;> rw [hI] at hpd <;> simp only [pureDefOf] at hpd <;> cases hpd
+        all_goals rfl
+      rw [Opt.step_pureDef ctx.setting hi hPure] at hstep
+      rw [← Option.some.inj hstep]
+      refine
+        ⟨ctx.new.next (setVal ctx.new.vals dst (BitVec.ofNat width 0)), step_mov ctx.setting hj,
+          ⟨by simp [agree.pc], agree.mem, agree.world, agree.cost, agree.calls, fun x hx => ?_⟩⟩
+      have hne : x ≠ dst := fun h => by
+        subst h
+        have hnd := chk.dead
+        rw [List.contains_iff_mem.mpr hx] at hnd
+        cases hnd
+      simp only [setVal, hne, ↓reduceIte]
+      exact agree.vals x (List.contains_iff_mem.mp (chk.liveSub x hx))
 
 /-- Validated dead-definition elimination preserves function behavior. -/
 private theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
@@ -1624,10 +1112,15 @@ private theorem dropDeadDefs_keeps {width : Nat} (fn : Fn Nat) :
   split
   · rename_i ok
     exact
-      Opt.keeps_of_runSteps fun setting state steps out _ hrun =>
-        ⟨steps,
-          runSteps_deadDefs setting ok out steps state state
-            ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩ hrun⟩
+      Opt.keeps_of_runSteps fun setting state steps _ _ hrun =>
+        let sim : Opt.CfgSim Nat Nat width :=
+          { srcSetting := setting, dstSetting := setting, srcCode := fn.code,
+            dstCode := elimDeadIter 4 fn.code, Inv := LiveAgree (liveness (elimDeadIter 4 fn.code)),
+            stepSim := fun old new cfg agree hs =>
+              Opt.CfgSim.stepOne
+                (step_deadDefs ⟨setting, fn.code, elimDeadIter 4 fn.code, _, old, new, cfg⟩ ok agree
+                  hs) }
+        sim.runSteps_returned ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩ hrun
   · exact Opt.Keeps.refl width fn
 
 /-! ## Soundness of `cleanCfg` -/
@@ -1874,38 +1367,31 @@ private theorem runSteps_checkCfg {width : Nat} (setting : Setting Nat width)
   have hok := ok
   simp only [checkCfg, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hok
   have hfl : ∀ l, findLabel code' l = findLabel code l := findLabel_congr hok.1.2
-  intro steps
-  induction steps using Nat.strongRecOn with
-  | ind steps ih =>
-    intro st hns0 hrun0
-    cases steps with
-    | zero => cases hrun0
-    | succ s =>
-      cases hi : code[st.pc]? with
-      | none => simp [runSteps, step_none setting hi] at hrun0
-      | some
-        instr =>
-        have hcheck :=
-          hok.2 (instr, st.pc)
-            (List.mem_iff_getElem?.mpr ⟨st.pc, by simp [List.getElem?_zipIdx, hi]⟩)
-        simp only [Bool.or_eq_true, beq_iff_eq, List.getElem?_toArray] at hcheck
-        let simCtx : CfgSimCtx width s := ⟨setting, code, code', out, hfl, ih⟩
-        rcases hcheck with ((hsame | hpair) | hprev) | hjmp
-        · exact runSteps_sameStep simCtx (hsame.trans hi.symm) hrun0
-        · exact runSteps_invertJcmp simCtx hpair hrun0
-        · rcases hns0 with h | h <;> simp [h] at hprev
-        · split at hjmp <;> try cases hjmp
-          rename_i l hj
-          simp only [runSteps, step_jmp setting hi] at hrun0
-          obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs setting code' hjmp st
-          have hfq0 : findLabel code l = some q := (hfl l).symm.trans hfq
-          simp only [State.jump, hfq0, Option.map_some] at hrun0
-          obtain ⟨ns, hns⟩ :=
-            ih s (Nat.lt_succ_self s) { st with pc := q } (notSecond_of_findLabel hfq0) hrun0
-          refine ⟨((q - (st.pc + 1)) + ns) + 1, ?_⟩
-          simp only [runSteps, step_mov setting hj, State.next, Operand.eval, setVal_self]
-          rw [runSteps_add, hrft]
-          exact hns
+  refine Opt.runSteps_strong fun s st hns0 hrun0 ih => ?_
+  cases hi : code[st.pc]? with
+  | none => simp [runSteps, step_none setting hi] at hrun0
+  | some
+    instr =>
+    have hcheck :=
+      hok.2 (instr, st.pc) (List.mem_iff_getElem?.mpr ⟨st.pc, by simp [List.getElem?_zipIdx, hi]⟩)
+    simp only [Bool.or_eq_true, beq_iff_eq, List.getElem?_toArray] at hcheck
+    let simCtx : CfgSimCtx width s := ⟨setting, code, code', out, hfl, ih⟩
+    rcases hcheck with ((hsame | hpair) | hprev) | hjmp
+    · exact runSteps_sameStep simCtx (hsame.trans hi.symm) hrun0
+    · exact runSteps_invertJcmp simCtx hpair hrun0
+    · rcases hns0 with h | h <;> simp [h] at hprev
+    · split at hjmp <;> try cases hjmp
+      rename_i l hj
+      simp only [runSteps, step_jmp setting hi] at hrun0
+      obtain ⟨q, hfq, hrft⟩ := fallThroughTo_runs setting code' hjmp st
+      have hfq0 : findLabel code l = some q := (hfl l).symm.trans hfq
+      simp only [State.jump, hfq0, Option.map_some] at hrun0
+      obtain ⟨ns, hns⟩ :=
+        ih s (Nat.lt_succ_self s) { st with pc := q } (notSecond_of_findLabel hfq0) hrun0
+      refine ⟨((q - (st.pc + 1)) + ns) + 1, ?_⟩
+      simp only [runSteps, step_mov setting hj, State.next, Operand.eval, setVal_self]
+      rw [runSteps_add, hrft]
+      exact hns
 
 /-- Control-flow cleanup preserves function behavior. -/
 private theorem cleanCfg_keeps {width : Nat} (fn : Fn Nat) :

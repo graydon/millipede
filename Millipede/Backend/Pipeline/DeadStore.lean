@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LinSem
 public import Millipede.Backend.LinStep
+import Millipede.Backend.Pipeline.Opt
 
 /-!
 # Dropping dead stores
@@ -159,10 +160,8 @@ public theorem Agree.eq {code : List (Instr L)} {old new : State L width}
     _ = old := rfl
 
 /-- What a step of the new code reaches agrees with what the old code reaches. -/
-private def ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop
-  | .running old, .running new => Agree code old new
-  | .returned out, .returned out' => out' = out
-  | _, _ => False
+private abbrev ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop :=
+  Opt.ConfigRel (Agree code)
 
 /-- Code position, valuation, and byte address for a pending-store query. This is data. -/
 private structure PendingQuery (L : Type) (width : Nat) where
@@ -448,40 +447,6 @@ private theorem step_agree (ctx : DeadStepCtx L width) :
             (ctx.agree.bytes a ne)⟩
     all_goals exact step_agree_quiet ctx hi (fun w a o r => rfl) (fun _ => rfl)
 
-/-- Every run of the old code that returns is followed by the new code from agreeing states to the
-same return. -/
-private theorem runSteps_agree (setting : Setting L width) (code : List (Instr L))
-    (out : Returned width) (steps : Nat) :
-    ∀ old new : State L width,
-      Agree code old new →
-        runSteps setting code steps (.running old) = some (.returned out) →
-        runSteps setting (dropDeadStores code) steps (.running new) = some (.returned out) := by
-  induction steps with
-  | zero =>
-    intro _ _ _ h
-    cases h
-  | succ steps ih =>
-    intro old new agree h
-    simp only [runSteps] at h ⊢
-    split at h
-    · cases h
-    · rename_i config stepped
-      obtain ⟨config', stepped', agrees⟩ :=
-        step_agree ⟨setting, code, old, new, config, agree, stepped⟩
-      rw [stepped']
-      cases config with
-      | running _ =>
-        cases config' with
-        | running _ => exact ih _ _ agrees h
-        | returned _ => cases agrees
-      | returned _ =>
-        cases config' with
-        | running _ => cases agrees
-        | returned _ =>
-          cases agrees
-          simp only [runSteps_returned] at h ⊢
-          exact h
-
 /-- The function `fn'` returns, on words of `width` bits, whatever `fn` returns on the same call
 and setting. -/
 @[expose]
@@ -494,19 +459,27 @@ public def Keeps (width : Nat) (fn fn' : Fn L) : Prop :=
 public theorem dropDeadStoresFn_runs (fn : Fn L) : Keeps width fn (dropDeadStoresFn fn) := by
   intro setting call out runs
   obtain ⟨⟨steps, ran⟩, results⟩ := runs
-  refine ⟨⟨steps, ?_⟩, results⟩
-  simp only [Fn.run, Fn.entry, dropDeadStoresFn] at ran ⊢
+  simp only [Fn.run, Fn.entry] at ran
   cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes <;>
-    simp only [hentry, Option.bind_none, Option.bind_some, reduceCtorEq] at ran ⊢
+    simp only [hentry, Option.bind_none, Option.bind_some, reduceCtorEq] at ran
   cases hvals : setVals (setting.junk 0) fn.params call.args <;>
     simp only [hvals, Option.map_none, Option.map_some, Option.bind_none, Option.bind_some,
-      reduceCtorEq] at ran ⊢
+      reduceCtorEq] at ran
   obtain ⟨config, ran, left⟩ := Option.map_eq_some_iff.mp ran
   cases config with
   | running _ => cases left
-  | returned out' =>
-    rw [runSteps_agree setting fn.code out' steps _ _ (Agree.refl _ _) ran]
-    simpa using left
+  | returned
+    out' =>
+    let sim : Opt.CfgSim L L width :=
+      { srcSetting := setting, dstSetting := setting, srcCode := fn.code,
+        dstCode := dropDeadStores fn.code, Inv := Agree fn.code,
+        stepSim := fun old new cfg agree hs =>
+          Opt.CfgSim.stepOne (step_agree ⟨setting, fn.code, old, new, cfg, agree, hs⟩) }
+    obtain ⟨steps', ran'⟩ := sim.runSteps_returned (Agree.refl _ _) ran
+    refine ⟨⟨steps', ?_⟩, results⟩
+    simp only [Fn.run, Fn.entry, dropDeadStoresFn, hentry, hvals, Option.bind_some, Option.map_some]
+    rw [Option.map_eq_some_iff]
+    exact ⟨.returned out', ran', by simpa using left⟩
 
 end Simulation
 

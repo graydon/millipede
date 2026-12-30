@@ -1,6 +1,5 @@
 module
 
-import Millipede.Backend.Pipeline.Pad
 public import Millipede.Backend.Pipeline.UnrollStep
 
 /-!
@@ -783,7 +782,7 @@ private theorem rel_sim {width : Nat} (env : SimEnv width)
 private theorem replaceLoop_keeps {width : Nat} (plan : UnrollPlan width) (fn : Fn Nat)
     (hTail : UnrollTail plan.slice.lp 0 (plan.slice.lp.hi - plan.slice.lp.lo) plan.unrolled) :
     Opt.Keeps width (Opt.withCode fn plan.slice.code) (Opt.withCode fn plan.newCode) := by
-  refine Backend.keeps_of_runSteps fun setting st0 steps out hpc0 hrun => ?_
+  refine Opt.keeps_of_runSteps fun setting st0 steps out hpc0 hrun => ?_
   have hrefl : Agree width (scratch plan.slice.lp) st0 st0 := ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
   have hrel0 : Rel plan st0 st0 := by
     cases hpre : plan.slice.pre with
