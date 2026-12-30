@@ -1131,7 +1131,7 @@ public theorem reactorSim_of {L : LinkTarget} (proved : L.Facts)
         ⟨(), steps, state', ans.star, ans.matched, .inl ans.pos, fun k _ reached le star =>
           code.stackWithin_of_spIn hasBound (ans.withinStack k reached le (stepN_of_starN star))⟩
 
-/-- **The machine simulates the source reactor**, for a Linux ELF target. -/
+/-- The machine simulates the source reactor for a Linux ELF target. -/
 public theorem reactorSim {L : LinkTarget} [elf : IsElfLinux L] (proved : L.Facts)
     (runs : ReactorRun L) (placed : ReactorCode.Holds L) : ReactorSim L :=
   reactorSim_of proved

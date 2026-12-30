@@ -4,6 +4,7 @@ public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
 public import Millipede.Link.Target
 public import Millipede.Link.Service
+import Millipede.Object.LinkProofs
 
 /-!
 # Composing the headline theorem
@@ -138,7 +139,7 @@ public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn)
         placement.codeBase % L.codeAlign = 0 ∧
         L.patch placement asm = some bytes ∧ ⟨placement.codeBase, bytes⟩ ∈ placement.code
 
-/-- Split `FlatCompiled.backend` into its service-lowering and register-allocation steps. -/
+/-- Splits `FlatCompiled.backend` into its service-lowering and register-allocation steps. -/
 public theorem FlatCompiled.backend_split {L : LinkTarget} {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     (compiled : FlatCompiled flatFn allocated env placement) :
@@ -147,8 +148,8 @@ public theorem FlatCompiled.backend_split {L : LinkTarget} {flatFn : Flat.Fn}
         Backend.runFn L.kit.conv L.wordBits servicedFn = .ok allocated :=
   Bytes.bind_eq_ok.mp compiled.backend
 
-/-- Inputs for lifting a returning Flat run through `serviceLowerFn` and `Backend.runFn`. This is
-data. -/
+/-- Inputs for lifting a returning Flat run through `serviceLowerFn` and `Backend.runFn`. This is a
+mix of data and proof-only evidence. -/
 public structure AllocatedRunSite (L : LinkTarget) where
   /-- target machine environment -/
   env : L.Env

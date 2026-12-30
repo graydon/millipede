@@ -681,23 +681,9 @@ public structure ServiceProgramSpec {L : LinkTarget} (program : ProgramCode L) :
             (program.symbolCost sym) fun _ _ world args mem outcome =>
             L.serviceCalls (L.oracle program.env) calls sym world args mem = some outcome
 
-/-- Every Linux ELF program with `L.syscalls program.env = SyscallSpec.linux` satisfies
-`ServiceProgramSpec`. -/
-public theorem ServiceProgramSpec.linux {L : LinkTarget} [elf : IsElfLinux L]
-    {program : ProgramCode L} (hsys : L.syscalls program.env = SyscallSpec.linux) :
-    ServiceProgramSpec program
-    where
-  callsSpec := ServiceCallsSpec.linux
-  syscalls := hsys
-  noC _ h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
-  stackRoom _ h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
-  stackLe _ h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
-  noSized _ h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
-  realises _ h := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
-
 /-- Narrowing `program` preserves `ServiceProgramSpec` when the narrowed cost agrees with
 `program.symbolCost` on every OS service symbol. -/
-public theorem ServiceProgramSpec.narrow {L : LinkTarget} {program : ProgramCode L}
+private theorem ServiceProgramSpec.narrow {L : LinkTarget} {program : ProgramCode L}
     (svc : ServiceProgramSpec program) (core : Core.Env) (cost : String → Option Nat)
     (hCost : ∀ sym ∈ serviceSymbols L.toolchain, cost sym = program.symbolCost sym) :
     ServiceProgramSpec (program.narrow core cost)
@@ -716,8 +702,7 @@ public theorem ServiceProgramSpec.narrow {L : LinkTarget} {program : ProgramCode
 
 /-- The machine-level call environment of `program`, overlaying `L.serviceCalls` onto
 `program.calls`. -/
-@[expose]
-public def ProgramCode.serviceCalls {L : LinkTarget} (program : ProgramCode L) :
+private def ProgramCode.serviceCalls {L : LinkTarget} (program : ProgramCode L) :
     CallEnv L.wordBits :=
   L.serviceCalls (L.oracle program.env) program.calls
 
@@ -1023,7 +1008,7 @@ private theorem callee_of_nonService (ctx : NarrowFnCtx program) {sym : String}
     exact .inr ⟨sig, (ctx.facts.externs sym' sig site).narrow ctx.core ctx.cost⟩
   · exact absurd hSvc notSvc
 
-/-- Non-C callees (Millipede functions and OS service stubs) of `ctx.fn` realise
+/-- Non-C callees of `ctx.fn`, both Millipede functions and OS service stubs, realise
 `(program.narrow ctx.core ctx.cost).serviceCalls` within `ctx.cost`. -/
 private theorem calleesWithin_realise (ctx : NarrowFnCtx program) {sym : String}
     (member : sym ∈ Backend.callSyms ctx.fn.allocated.code) {addr : Nat}

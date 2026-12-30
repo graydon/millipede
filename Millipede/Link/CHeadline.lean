@@ -151,7 +151,7 @@ public theorem Compose.link_cheadline_of {L : LinkTarget} (proved : L.Facts) (fo
         entries })
       ⟨assumptions, HeadlineRun.CLinked.of_table proved cProved ⟨sites, table, assumptions⟩⟩
 
-/-- **The headline theorem for programs that call C, of a Linux ELF target**. -/
+/-- The headline theorem for programs that call C, of a Linux ELF target. -/
 public theorem Compose.link_cheadline {L : LinkTarget} [IsElfLinux L] (proved : L.Facts)
     (cProved : L.CFacts) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
     Headline.CStatement L :=

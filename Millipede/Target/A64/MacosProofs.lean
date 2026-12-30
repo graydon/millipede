@@ -1375,7 +1375,7 @@ private structure MacosServiceImport (inp : MacosLoadInputs) (m : MacosLoadedLin
   /-- `sym` resolves to `imp.entry` in `m.link.symbolAddr` -/
   addr : m.link.symbolAddr sym = some imp.entry
   /-- `imp.entry` fits in 64 bits -/
-  lt : imp.entry < 2 ^ 64
+  addrLt : imp.entry < 2 ^ 64
 
 /-- Every macOS service symbol appears as a loaded import in `m` below `2 ^ 64` and resolves to its
 import stub entry in `m.link.symbolAddr`. -/
@@ -1550,7 +1550,7 @@ private theorem MacosLoadedLink.service_realises {inp : MacosLoadInputs} (m : Ma
     ⟨steps, final, hRan.1, hRan.2.1, hRan.2.2.1, fun c hc =>
       Nat.le_trans (hRan.2.2.2 1 rfl) (req.costPos c hc)⟩
 
-/-- Construct a `Link.LoadedImage` for a linked and loaded arm64 macOS Mach-O executable. -/
+/-- Builds a `Link.LoadedImage` for a linked and loaded arm64 macOS Mach-O executable. -/
 private theorem macosLoadedImage_of {inp : MacosLoadInputs} (hPre : inp.opts.prelude = [])
     (hLink : macosLink.objectFormat.link inp.objects inp.opts = .ok inp.image)
     (hLoad :
@@ -1577,14 +1577,15 @@ private theorem macosLoadedImage_of {inp : MacosLoadInputs} (hPre : inp.opts.pre
         serviceAddr_lt := fun sym hSvc addr hPlaced => by
           obtain ⟨imp, hImp⟩ := m.service_import_exists hSvc
           obtain rfl : addr = imp.entry := Option.some.inj (hPlaced.symm.trans hImp.addr)
-          exact hImp.lt
+          exact hImp.addrLt
         serviceRealises :=
           fun oracle entries hOra hSys hExec hNoC sym hSvc addr need cost calls hPlaced hRoom
             hCost =>
           m.service_realises
             ⟨oracle, entries, sym, addr, need, cost, calls, hSvc, hPlaced, hCost⟩ }⟩
 
-/-- `Link.LinkFormat` instantiation for `arm64-macos` (Mach-O + libSystem service stubs). -/
+/-- `Link.LinkFormat` instantiation for `arm64-macos` with Mach-O images and libSystem service
+stubs. -/
 private theorem macosLinkFormat : Link.LinkFormat macosLink where
   serviceSpec := macosServiceSpec
   loadStack _ _ _ hLoad := MachO.load_stackPlaced hLoad

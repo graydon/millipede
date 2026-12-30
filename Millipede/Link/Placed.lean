@@ -955,15 +955,15 @@ public structure LinkFormat (L : LinkTarget) : Prop where
   serviceShadowOk :
     ∀ d : Core.Decl, d.name ∈ serviceSymbols L.toolchain → d.generic ≠ none → L.retBytes ≤ d.stack
 
-/-- Unpacked ELF link witness for `elfLoadedImage`. This is a mix of data and proofs. -/
+/-- Proof-only evidence unpacking a successful ELF link for `elfLoadedImage`. -/
 private structure ElfLinkUnpacked (L : LinkTarget) (objects : List Obj.Object) (opts : LinkOptions)
-    (image : Image) where
+    (image : Image) : Prop where
   /-- `Linker.link` succeeds with `L.textLayout.machine` -/
   linked : Linker.link objects { opts with machine := L.textLayout.machine } = .ok image
   /-- `Elf.imageFits` holds for `image` -/
   fits : Elf.imageFits image = true
 
-/-- Unpack `(ObjectFormat.elf L.textLayout.machine).link` into `ElfLinkUnpacked`. -/
+/-- Unpacks `(ObjectFormat.elf L.textLayout.machine).link` into `ElfLinkUnpacked`. -/
 private theorem unpack_elf_link {L : LinkTarget} {objects : List Obj.Object} {opts : LinkOptions}
     {image : Image}
     (hLink : (ObjectFormat.elf L.textLayout.machine).link objects opts = .ok image) :
@@ -1019,7 +1019,7 @@ private theorem elf_symbolAddr_eq {L : LinkTarget} [elf : IsElfLinux L] (ll : Lo
   cases found : List.find? (fun ex => decide (ex.name = sym)) ll.resolution.exports <;>
     simp [Except.toOption, sameFind, found, Nat.add_comm]
 
-/-- Construct a `LoadedImage` for a Linux ELF target from `ObjectFormat.elf_verified` and
+/-- Builds a `LoadedImage` for a Linux ELF target from `ObjectFormat.elf_verified` and
 `LoadedLink`. -/
 private theorem elfLoadedImage {L : LinkTarget} [elf : IsElfLinux L] (proved : L.Facts)
     {inp : ElfLoadInputs} (hLink : L.objectFormat.link inp.objects inp.opts = .ok inp.image)

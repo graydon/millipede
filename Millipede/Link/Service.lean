@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.Target
 public import Millipede.Backend.OsProofs
-public import Millipede.Object.LinkProofs
+import Millipede.Object.LinkProofs
 
 /-!
 # Shared OS service-call lowering and realisation
@@ -14,9 +14,9 @@ across the parametric link stack.
 
 `serviceLowerFn` lifts `Backend.callServiceFn` uniformly across Linux and service-call operating
 systems, and `serviceLower_allocate_ok` unpacks `L.toolchain.allocate` per function.
-`callServiceFn_step_same` and `callServiceFn_sameSetting_runs` prove that service-lowered functions
-preserve `Lin.Fn.Runs` whenever `setting.calls` implements every entry of the service table, and
-`ServiceCallsSpec` packages the target-level contract for `L.serviceCalls`.
+`serviceLowerFn_runs` proves that service-lowered functions preserve `Lin.Fn.Runs` whenever
+`setting.calls` implements every entry of the service table, and `ServiceCallsSpec` packages the
+target-level contract for `L.serviceCalls`.
 -/
 
 namespace Millipede.Link
@@ -41,18 +41,20 @@ preserves memory regions. -/
 public theorem perform_appends_regions {wordBits : Nat} {c : SyscallPerformCall wordBits}
     (performed : SyscallSpec.linux.perform c.oracle c.world c.mem c.args = some c.out) :
     c.world <+: c.out.world ∧ c.out.mem.regions = c.mem.regions := by
-  rcases c with ⟨oracle, world, mem, args, out⟩
-  cases args with
-  | nil => simp [SyscallSpec.perform] at performed
+  cases hArgs : c.args with
+  | nil => simp [SyscallSpec.perform, hArgs] at performed
   | cons _ _ =>
-    simp only [SyscallSpec.perform] at performed
-    split at performed <;> cases performed
-    exact ⟨⟨[_], rfl⟩, by cases (SyscallSpec.linux.buffers _ _).output <;> rfl⟩
+    simp only [SyscallSpec.perform, hArgs] at performed
+    split at performed
+    · have hOut := Option.some.inj performed
+      rw [← hOut]
+      exact ⟨⟨[_], rfl⟩, by cases (SyscallSpec.linux.buffers _ _).output <;> rfl⟩
+    · cases performed
 
 /-! ## Per-function service lowering -/
 
-/-- Lower every system call in `fn` through `os.serviceCalls`, or leave `fn` unchanged when the OS
-traps system calls directly. -/
+/-- Lowers every system call in `fn` through `os.serviceCalls`, or leaves `fn` unchanged when the
+OS traps system calls directly. -/
 @[expose]
 public def serviceLowerFn (os : Os) (fn : Lin.Fn Nat) : Except String (Lin.Fn Nat) :=
   match os.serviceCalls with
@@ -160,7 +162,7 @@ private theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] {k 
 
 /-- A service-call translation table and `Lin.Setting` under which service-lowered calls execute
 identically to the original `syscall` instructions. This is a mix of data and proof-only evidence. -/
-public structure ServiceCallSetting where
+private structure ServiceCallSetting where
   /-- word width in bits -/
   wordBits : Nat
   /-- table mapping Linux syscall numbers to service symbol names -/
@@ -181,7 +183,7 @@ public structure ServiceCallSetting where
 
 /-- A single `Lin.step` in `fn` matches the corresponding step in `callServiceFn hs.table fn` when
 `hs` satisfies `ServiceCallSetting`. -/
-public theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
     (ok : Backend.callServiceFn hs.table fn = .ok fn') {state : Lin.State Nat hs.wordBits}
     {cfg : Lin.Config Nat hs.wordBits} (hstep : Lin.step hs.setting fn.code state = some cfg) :
     Lin.step hs.setting fn'.code state = some cfg := by
@@ -242,7 +244,7 @@ public theorem callServiceFn_step_same (hs : ServiceCallSetting) {fn fn' : Lin.F
         hstep
 
 /-- Service-lowering preserves `Lin.Fn.Runs` whenever `hs` satisfies `ServiceCallSetting`. -/
-public theorem callServiceFn_sameSetting_runs (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_sameSetting_runs (hs : ServiceCallSetting) {fn fn' : Lin.Fn Nat}
     (ok : Backend.callServiceFn hs.table fn = .ok fn') {call : Lin.CallInputs hs.wordBits}
     {out : Lin.Returned hs.wordBits} (runs : fn.Runs hs.setting call.args call.mem call.world out) :
     fn'.Runs hs.setting call.args call.mem call.world out := by
