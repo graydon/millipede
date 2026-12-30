@@ -1704,31 +1704,38 @@ private theorem isSyscallEvent_of_accept (e : Event)
     IsSyscallEvent e :=
   Or.inr (Or.inr h)
 
+/- Close a file descriptor, ignoring any close error. -/
+private mp def sessionCloseFd (fd : UInt64)
+  ensures Trace.Always IsSyscallEvent events : Unit := do
+  match Sys.tryClose fd with
+  | ok _ => return ()
+  | err _ => return ()
+
+/- Configure `SO_REUSEADDR`, bind `127.0.0.1:port`, and listen on socket `fd`. -/
+private mp def tcpBindAndListen (fd port : UInt64) requires 1 ≤ port ∧ port < 65536
+  ensures Trace.Always IsSyscallEvent events : Result Unit Unit := do
+  match Sys.trySetsockoptReuseaddr fd with
+  | err _ => return err ()
+  | ok _ => let _ := 0
+  let mut addr : Arr UInt8 16 := .replicate _ 0
+  Sys.sockaddrIn 127 0 0 1 port (&mut addr)
+  match Sys.tryBind fd (&addr[0...<16]) with
+  | err _ => return err ()
+  | ok _ => let _ := 0
+  match Sys.tryListen fd 4 with
+  | err _ => return err ()
+  | ok _ => return ok ()
+
 public mp def tcpListen (port : UInt64) requires 1 ≤ port ∧ port < 65536
   ensures Trace.Always IsSyscallEvent events : Result Unit UInt64 := do
   match Sys.trySocket Sys.afInet Sys.sockStream 0 with
   | err _ => return err ()
   | ok fd =>
-    match Sys.trySetsockoptReuseaddr fd with
+    match tcpBindAndListen fd port with
+    | ok _ => return ok fd
     | err _ =>
-      match Sys.tryClose fd with
-      | ok _ => return err ()
-      | err _ => return err ()
-    | ok _ =>
-      let mut addr : Arr UInt8 16 := .replicate _ 0
-      Sys.sockaddrIn 127 0 0 1 port (&mut addr)
-      match Sys.tryBind fd (&addr[0...<16]) with
-      | err _ =>
-        match Sys.tryClose fd with
-        | ok _ => return err ()
-        | err _ => return err ()
-      | ok _ =>
-        match Sys.tryListen fd 4 with
-        | err _ =>
-          match Sys.tryClose fd with
-          | ok _ => return err ()
-          | err _ => return err ()
-        | ok _ => return ok fd
+      sessionCloseFd fd
+      return err ()
 
 /- Accept one TCP connection on listening socket `lfd`. -/
 public mp def tcpAccept (lfd : UInt64) ensures Trace.Always IsSyscallEvent events :
@@ -1747,11 +1754,10 @@ public mp def tcpConnect (ip0 ip1 ip2 ip3 : UInt8) (port : UInt64)
     let mut addr : Arr UInt8 16 := .replicate _ 0
     Sys.sockaddrIn ip0 ip1 ip2 ip3 port (&mut addr)
     match Sys.tryConnect fd (&addr[0...<16]) with
-    | err _ =>
-      match Sys.tryClose fd with
-      | ok _ => return err ()
-      | err _ => return err ()
     | ok _ => return ok fd
+    | err _ =>
+      sessionCloseFd fd
+      return err ()
 
 end Millipede.Examples.Ssh.Session
 
