@@ -5614,62 +5614,96 @@ public theorem Exp.agreesFx {callees : List Callee} {result : Code} (setting : S
     OutFx.store_mk (cs := result :: Param.finals params) (res.val, res.finals) res.world,
     OutFx.world_mk (cs := result :: Param.finals params) (res.val, res.finals) res.world]
 
+/-- Inputs for one typed function-body call evaluated against a Core function and setting. This
+is a mix where `setting.agree` is proof-only evidence and all other fields are data. -/
+public structure FnBodyCall where
+  /-- the functions the body may call -/
+  callees : List Callee
+  /-- the function's return code -/
+  result : Code
+  /-- the function's parameter specifications -/
+  params : List Param
+  /-- the erased Core function -/
+  fn : Core.Fn
+  /-- the typed function body -/
+  body : Exp callees result (entryScope params) result
+  /-- the evaluation context and callee agreement -/
+  setting : Setting callees
+  /-- the call's argument values -/
+  args : Store (Param.codes params)
+  /-- the world before the call -/
+  world : World
+
+/-- Preconditions under which a typed function-body call agrees with its Core erasure and
+preserves width fitting. This is proof-only evidence. -/
+public structure BodyFitsPre (call : FnBodyCall) : Prop where
+  /-- the Core function is the erasure of the typed body -/
+  erases : Erases call.fn call.params call.body
+  /-- parameter entry encodings match the argument values -/
+  enters : Param.Enters call.params call.args
+  /-- every callee agrees with its normal form and preserves width fitting -/
+  agreeFits : CalleesAgreeFits call.setting.ctx.width call.setting.ctx.env call.callees
+  /-- every context call preserves type admission -/
+  ctxFits : CtxFits call.setting.ctx
+  /-- the body passes the static fits check -/
+  bodyFits : call.body.fitsOk = true
+  /-- every argument value fits at the context width -/
+  argsFits : StoreFits call.setting.ctx.width call.args
+  /-- every parameter target cell fits at the context width -/
+  targetsFit : Param.TargetsFit call.setting.ctx.width call.params call.args
+
+/-- Builds the private `BodyFitsCall` bundle for `Exp.call_body_fits` from a `FnBodyCall` and its
+preconditions. -/
+private abbrev BodyFitsPre.toFitsCall {call : FnBodyCall} (pre : BodyFitsPre call) : BodyFitsCall :=
+  ⟨call.callees, call.result, call.params, call.body, call.setting.ctx, pre.agreeFits, pre.ctxFits,
+    pre.bodyFits, call.args, pre.argsFits, pre.targetsFit, call.world⟩
+
 /-- The Core meaning of a function without effects agrees with its normal form and preserves
 `ValFits` and `StoreFits` on every result and final value, when the arguments, callees, and context
 fit. -/
--- readability-allow: binders (public signature consumed by Millipede/Tests/TranslateFits.lean)
-public theorem Exp.agrees_fits {callees : List Callee} {result : Code} (setting : Setting callees)
-    {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
-    (erases : Erases fn params body) (pure : body.fx = false)
-    (hagree : CalleesAgreeFits setting.ctx.width setting.ctx.env callees)
-    (hctx : CtxFits setting.ctx) (hfits : body.fitsOk = true) (xs : Store (Param.codes params))
-    (enters : Param.Enters params xs) (hxs : StoreFits setting.ctx.width xs)
-    (htargets : Param.TargetsFit setting.ctx.width params xs) (world : World)
-    (hsome : (normalForm setting.ctx world params body xs).isSome = true) :
-    Core.Fn.meaning setting.ctx fn xs.cells world =
-        (normalForm setting.ctx world params body xs).map (fun o => outRead result params o world) ∧
+public theorem Exp.agrees_fits (call : FnBodyCall) (pre : BodyFitsPre call)
+    (pure : call.body.fx = false)
+    (hsome :
+      (normalForm call.setting.ctx call.world call.params call.body call.args).isSome = true) :
+    Core.Fn.meaning call.setting.ctx call.fn call.args.cells call.world =
+        (normalForm call.setting.ctx call.world call.params call.body call.args).map
+          (fun o => outRead call.result call.params o call.world) ∧
       ∀ o,
-        normalForm setting.ctx world params body xs = some o →
-          ValFits setting.ctx.width result o.result ∧ StoreFits setting.ctx.width o.finals :=
-  ⟨Exp.agrees setting erases pure xs enters world hsome, fun _ ho =>
-    Exp.call_body_fits
-      ⟨callees, result, params, body, setting.ctx, hagree, hctx, hfits, xs, hxs, htargets, world⟩
-      ⟨Out result params, fun o =>
-        ValFits setting.ctx.width result o.result ∧ StoreFits setting.ctx.width o.finals,
-        fun x fs _ => Tuple.ofStore (cs := result :: Param.finals params) (x, fs),
+        normalForm call.setting.ctx call.world call.params call.body call.args = some o →
+          ValFits call.setting.ctx.width call.result o.result ∧
+            StoreFits call.setting.ctx.width o.finals :=
+  ⟨Exp.agrees call.setting pre.erases pure call.args pre.enters call.world hsome, fun _ ho =>
+    Exp.call_body_fits pre.toFitsCall
+      ⟨Out call.result call.params, fun o =>
+        ValFits call.setting.ctx.width call.result o.result ∧
+          StoreFits call.setting.ctx.width o.finals,
+        fun x fs _ => Tuple.ofStore (cs := call.result :: Param.finals call.params) (x, fs),
         fun x fs _ hx hfs => by
         simpa [Out.result, Out.finals,
-          Tuple.toStore_ofStore (cs := result :: Param.finals params) (x, fs)] using
+          Tuple.toStore_ofStore (cs := call.result :: Param.finals call.params) (x, fs)] using
           And.intro hx hfs⟩
       ho⟩
 
 /-- The Core meaning of an effectful function agrees with its normal form and preserves `ValFits`
 and `StoreFits` on every result and final value, when the arguments, callees, and context fit. -/
--- readability-allow: binders (public signature symmetric with Exp.agrees_fits in TranslateFits.lean)
-public theorem Exp.agreesFx_fits {callees : List Callee} {result : Code} (setting : Setting callees)
-    {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
-    (erases : Erases fn params body)
-    (hagree : CalleesAgreeFits setting.ctx.width setting.ctx.env callees)
-    (hctx : CtxFits setting.ctx) (hfits : body.fitsOk = true) (xs : Store (Param.codes params))
-    (enters : Param.Enters params xs) (hxs : StoreFits setting.ctx.width xs)
-    (htargets : Param.TargetsFit setting.ctx.width params xs) (world : World)
-    (hsome : (normalFormFx params body setting.ctx world xs).isSome = true) :
-    Core.Fn.meaning setting.ctx fn xs.cells world =
-        (normalFormFx params body setting.ctx world xs).map
-          (fun o => fxRead result params o world) ∧
+public theorem Exp.agreesFx_fits (call : FnBodyCall) (pre : BodyFitsPre call)
+    (hsome :
+      (normalFormFx call.params call.body call.setting.ctx call.world call.args).isSome = true) :
+    Core.Fn.meaning call.setting.ctx call.fn call.args.cells call.world =
+        (normalFormFx call.params call.body call.setting.ctx call.world call.args).map
+          (fun o => fxRead call.result call.params o call.world) ∧
       ∀ o,
-        normalFormFx params body setting.ctx world xs = some o →
-          ValFits setting.ctx.width result (OutFx.store o).1 ∧
-            StoreFits setting.ctx.width (OutFx.store o).2 :=
-  ⟨Exp.agreesFx setting erases xs enters world hsome, fun _ ho =>
-    Exp.call_body_fits
-      ⟨callees, result, params, body, setting.ctx, hagree, hctx, hfits, xs, hxs, htargets, world⟩
-      ⟨OutFx (result :: Param.finals params), fun o =>
-        ValFits setting.ctx.width result (OutFx.store o).1 ∧
-          StoreFits setting.ctx.width (OutFx.store o).2,
-        fun x fs w => OutFx.mk (cs := result :: Param.finals params) (x, fs) w, fun x fs w hx hfs =>
-        by
-        simpa [OutFx.store_mk (cs := result :: Param.finals params) (x, fs) w] using
+        normalFormFx call.params call.body call.setting.ctx call.world call.args = some o →
+          ValFits call.setting.ctx.width call.result (OutFx.store o).1 ∧
+            StoreFits call.setting.ctx.width (OutFx.store o).2 :=
+  ⟨Exp.agreesFx call.setting pre.erases call.args pre.enters call.world hsome, fun _ ho =>
+    Exp.call_body_fits pre.toFitsCall
+      ⟨OutFx (call.result :: Param.finals call.params), fun o =>
+        ValFits call.setting.ctx.width call.result (OutFx.store o).1 ∧
+          StoreFits call.setting.ctx.width (OutFx.store o).2,
+        fun x fs w => OutFx.mk (cs := call.result :: Param.finals call.params) (x, fs) w,
+        fun x fs w hx hfs => by
+        simpa [OutFx.store_mk (cs := call.result :: Param.finals call.params) (x, fs) w] using
           And.intro hx hfs⟩
       ho⟩
 

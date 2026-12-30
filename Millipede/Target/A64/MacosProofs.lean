@@ -4222,7 +4222,7 @@ private theorem coreWithinBy {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (
   exact
     Link.RealisesCoreAt.narrow
       (fun vals world r free called =>
-        ⟨Core.Fn.meaning_restrict fn.program.coreCtx fn.fn.core _
+        ⟨Core.Fn.meaning_restrict ⟨fn.program.coreCtx, fn.fn.core, vals, world⟩
             (Core.Fn.sitesAgree fn.program.coreCtx fn.fn.core narrowing fun _ _ isSome => by
               obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp isSome
               rfl)
@@ -4442,8 +4442,8 @@ private theorem realises {run : Link.HeadlineRun} {ctx : MacosProgCtx run} (fn :
   refine
     ⟨fun addr found => ?_, noC, fun addr _ => ?_, fun sig found => by
       rw [Option.some.inj (found.symm.trans fn.declFacts.1)]
-      exact typed, fun _ _ _ called =>
-      Core.Fn.meaning_world (f := fn.src)
+      exact typed, fun args world _ called =>
+      Core.Fn.meaning_world ⟨fn.program.coreCtx, fn.src, args, world⟩
         (fun sym member =>
           (hCallees sym (List.mem_append_right _ (List.mem_append_left _ member))).appends)
         (by

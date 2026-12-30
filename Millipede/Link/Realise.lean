@@ -1249,10 +1249,11 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (env : FnE
             (proved.codeLength_ge fn.allocated within.length instrs within.lengthOk selected))
           (hLe vals) }
   refine
-    RealisesCoreAt.narrow (fun vals _ _ free called => ⟨?_, fun b' h => ⟨b', h, Nat.le_refl b'⟩⟩)
+    RealisesCoreAt.narrow
+      (fun vals world _ free called => ⟨?_, fun b' h => ⟨b', h, Nat.le_refl b'⟩⟩)
       (core_realises_within proved Lower.statement costInput costPremises)
   exact
-    Core.Fn.meaning_restrict program.coreCtx fn.core _
+    Core.Fn.meaning_restrict ⟨program.coreCtx, fn.core, vals, world⟩
       (Core.Fn.sitesAgree program.coreCtx fn.core fn.narrowing fun sym allowed h => by
         obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp h
         rw [← eq])
@@ -1480,7 +1481,7 @@ public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFac
     intro args world r called
     rw [facts.source] at called
     exact
-      Core.Fn.meaning_world (f := fn.src)
+      Core.Fn.meaning_world ⟨program.coreCtx, fn.src, args, world⟩
         (fun sym member =>
           (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).appends)
         called

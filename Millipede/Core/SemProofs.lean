@@ -252,9 +252,11 @@ private theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
     ExpList.evalArm_extends ctx larger rest k _ _ ext.right h
 end
 
-/-- Inputs to one `Fn.meaning` call. This is data. -/
-private structure FnCall where
-  /-- the function being called -/
+/-- Inputs to one call of a Core function evaluated in a context. This is data. -/
+public structure FnCallSite where
+  /-- the evaluation context -/
+  ctx : Ctx
+  /-- the Core function being called -/
   fn : Fn
   /-- the argument values passed to the function -/
   args : List Val
@@ -264,16 +266,16 @@ private structure FnCall where
 /-- A function's meaning needs only its callees' meanings. A call of a function that gives a
 result in one environment gives the same result in an environment that gives every call of the
 function's callees at least the results the first gives. -/
-private theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {call : FnCall} {r : CallResult}
-    (ext : Env.Extends call.fn.body.callees ctx.env larger)
-    (called : call.fn.meaning ctx call.args call.world = some r) :
-    call.fn.meaning { ctx with env := larger } call.args call.world = some r := by
+private theorem Fn.meaning_extends {larger : Env} (site : FnCallSite) {result : CallResult}
+    (ext : Env.Extends site.fn.body.callees site.ctx.env larger)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
+    site.fn.meaning { site.ctx with env := larger } site.args site.world = some result := by
   unfold Fn.meaning at called ⊢
   split at called <;> try contradiction
   simp only at called ⊢
   split at called <;> try contradiction
   rename_i ran
-  rw [Exp.eval_extends ctx larger call.fn.body _ _ ext ran]
+  rw [Exp.eval_extends site.ctx larger site.fn.body _ _ ext ran]
   exact called
 
 /-- A function has the same meaning in two environments that agree on its callees. -/
@@ -284,7 +286,7 @@ public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
   cases mine : f.meaning ctx args world with
   | some r =>
     exact
-      Fn.meaning_extends (call := ⟨f, args, world⟩)
+      Fn.meaning_extends ⟨ctx, f, args, world⟩
         (fun sym member _ _ _ found => by
           rw [← agree sym member]
           exact found)
@@ -295,8 +297,7 @@ public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
     | some
       r =>
       have back :=
-        Fn.meaning_extends (ctx := { ctx with env := other }) (larger := ctx.env) (call :=
-          ⟨f, args, world⟩)
+        Fn.meaning_extends (larger := ctx.env) ⟨{ ctx with env := other }, f, args, world⟩
           (fun sym member args world r found => by
             rw [agree sym member]
             exact found)
@@ -561,30 +562,39 @@ private theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order :
     | succ k => exact ExpList.evalArm_keeps order ctx rest k _ _ fns.2 externs.2 h
 end
 
+/-- Evidence that a world relation is a preorder preserved by every callee and extern of a
+function in a context. This is proof-only evidence. -/
+public structure FnKeeps (keep : World → World → Prop) (ctx : Ctx) (fn : Fn) : Prop where
+  /-- the world relation is reflexive and transitive -/
+  order : WorldOrder keep
+  /-- every Millipede callee in the function body preserves the relation -/
+  fns : Env.Keeps keep fn.body.callees ctx.env
+  /-- every extern called in the function body preserves the relation -/
+  externs : ctx.ExternsKeep keep fn.body.externs
+
 /-- A function's meaning keeps a relation of worlds that its callees and externs keep. -/
--- readability-allow: binders (public API called from Millipede/Link/Traces.lean)
-public theorem Fn.meaning_keeps {keep : World → World → Prop} (order : WorldOrder keep) {ctx : Ctx}
-    {f : Fn} {args : List Val} {world : World} {r : CallResult}
-    (fns : Env.Keeps keep f.body.callees ctx.env) (externs : ctx.ExternsKeep keep f.body.externs)
-    (called : f.meaning ctx args world = some r) : keep world r.world := by
+public theorem Fn.meaning_keeps {keep : World → World → Prop} (site : FnCallSite)
+    {result : CallResult} (keeps : FnKeeps keep site.ctx site.fn)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
+    keep site.world result.world := by
   unfold Fn.meaning at called
   split at called <;> try contradiction
   simp only at called
   split at called <;> try contradiction
   rename_i ran
   split at called <;> cases called
-  exact (Exp.eval_keeps order ctx f.body _ _ fns externs ran :)
+  exact (Exp.eval_keeps keeps.order site.ctx site.fn.body _ _ keeps.fns keeps.externs ran :)
 
 /-- A function's meaning only appends events when its callees' meanings do. -/
--- readability-allow: binders (public API called from Millipede/Link/Realise.lean and target proofs)
-public theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World}
-    {r : CallResult} (appends : Env.Appends f.body.callees ctx.env)
-    (called : f.meaning ctx args world = some r) : world <+: r.world :=
-  Fn.meaning_keeps ⟨List.prefix_refl, List.IsPrefix.trans⟩ appends
-    (fun name _ sig passed w res h => by
-      obtain ⟨_, _, eq⟩ := Ctx.callExtern_event ⟨ctx, name, sig, passed, w⟩ h
+public theorem Fn.meaning_world (site : FnCallSite) {result : CallResult}
+    (appends : Env.Appends site.fn.body.callees site.ctx.env)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
+    site.world <+: result.world :=
+  Fn.meaning_keeps site
+    ⟨⟨List.prefix_refl, List.IsPrefix.trans⟩, appends, fun name _ sig passed w res h => by
+      obtain ⟨_, _, eq⟩ := Ctx.callExtern_event ⟨site.ctx, name, sig, passed, w⟩ h
       rw [eq]
-      exact List.prefix_append _ _)
+      exact List.prefix_append _ _⟩
     called
 
 /-- The world `after` is the world `before` followed by events, each of which calls an extern
@@ -604,16 +614,16 @@ private theorem World.appendsOnly_order (allowed : ExternName → Prop) :
 
 /-- A function adds no event outside its effects. A function whose term calls only externs that
 `allowed` admits, and whose callees append only events that it admits, appends only such events. -/
--- readability-allow: binders (public API called from Millipede/Tests/MetaEffect.lean)
-public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn}
-    {args : List Val} {world : World} {r : CallResult}
-    (fns : Env.Keeps (World.AppendsOnly allowed) f.body.callees ctx.env)
-    (externs : ∀ name ∈ f.body.externs, allowed name) (called : f.meaning ctx args world = some r) :
-    World.AppendsOnly allowed world r.world :=
-  Fn.meaning_keeps (World.appendsOnly_order allowed) fns
-    (fun name member sig passed w res h => by
-      obtain ⟨event, named, eq⟩ := Ctx.callExtern_event ⟨ctx, name, sig, passed, w⟩ h
-      exact ⟨[event], eq, by simp [named, externs name member]⟩)
+public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} (site : FnCallSite)
+    {result : CallResult}
+    (fns : Env.Keeps (World.AppendsOnly allowed) site.fn.body.callees site.ctx.env)
+    (externs : ∀ name ∈ site.fn.body.externs, allowed name)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
+    World.AppendsOnly allowed site.world result.world :=
+  Fn.meaning_keeps site
+    ⟨World.appendsOnly_order allowed, fns, fun name member sig passed w res h => by
+      obtain ⟨event, named, eq⟩ := Ctx.callExtern_event ⟨site.ctx, name, sig, passed, w⟩ h
+      exact ⟨[event], eq, by simp [named, externs name member]⟩⟩
     called
 
 /-! ## Extern calls of scalars -/

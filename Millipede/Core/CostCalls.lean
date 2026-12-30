@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.CostSizedProofs
+public import Millipede.Core.SemProofs
 
 /-!
 # The sizes a function passes its callees
@@ -872,22 +873,21 @@ private theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCell
     tysLen, atV, Option.map_some, Option.getD_some]
   exact this.2
 
--- readability-allow: binders (public API called from Millipede/Link/Realise.lean and target proofs)
 /-- A function's meaning is the same in an environment narrowed to its calls' bounds for arguments
 none of which is a reference, because every call its body makes passes values within its site's
 bounds where the narrowed environment agrees with the context's. -/
-public theorem Fn.meaning_restrict (ctx : Ctx) (f : Fn) (env' : Env)
-    (agree : SitesAgree ctx env' f.sites) {vals : List Val} {world : World} {r : CallResult}
-    (free : ∀ v ∈ vals, v.isRef = false) (h : f.meaning ctx vals world = some r) :
-    f.meaning { ctx with env := env' } vals world = some r := by
-  simp only [Fn.meaning] at h ⊢
-  split at h <;> try cases h
+public theorem Fn.meaning_restrict (site : FnCallSite) {env' : Env} {result : CallResult}
+    (agree : SitesAgree site.ctx env' site.fn.sites) (free : ∀ v ∈ site.args, v.isRef = false)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
+    site.fn.meaning { site.ctx with env := env' } site.args site.world = some result := by
+  simp only [Fn.meaning] at called ⊢
+  split at called <;> try cases called
   rename_i en entry
-  split at h <;> try cases h
+  split at called <;> try cases called
   rename_i out ran
-  rw [Exp.eval_restrict ctx env' (vals.map Val.size) f.body _ _ out (passFacts_hold entry free)
-      agree ran]
-  exact h
+  rw [Exp.eval_restrict site.ctx env' (site.args.map Val.size) site.fn.body _ _ out
+      (passFacts_hold entry free) agree ran]
+  exact called
 
 /-- The environment narrowed to a function's calls' bounds, for some of its callees, agrees with
 the context's on those calls. -/

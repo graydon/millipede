@@ -186,7 +186,7 @@ public theorem fn_within {classes : ExternName → List String} {scope : Scope} 
     ⟨fun sym member => agrees.callees sym member cls, fun callee name named member listed => by
       have := agrees.externs name member cls (by simpa [counts] using listed)
       cases callee <;> cases named <;> simp_all [Scope.weight]⟩
-  obtain ⟨events, appended, le⟩ := Fn.meaning_budget weighs called
+  obtain ⟨events, appended, le⟩ := Fn.meaning_budget ⟨ctx, f, args, world⟩ weighs called
   refine ⟨events, appended, Nat.le_trans le ?_⟩
   -- which the check bounds, or which is zero for a class the scope does not name
   by_cases named : cls ∈ scope.classes

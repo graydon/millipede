@@ -398,18 +398,18 @@ public theorem Exp.eval_count_le (counted : ExternName → Bool) (weight : Calle
 
 /-- A function keeps the budget of its event bound. A call of a function whose callees keep their
 weights as budgets, and whose counted externs weigh at least one, appends events to the world, at
-most `f.body.eventBound weight` of which `counted` admits. The count follows from
+most `site.fn.body.eventBound weight` of which `counted` admits. The count follows from
 `Exp.eval_count_le`, and that the call only appends follows from `Fn.meaning_world`. -/
--- readability-allow: binders (public API called from Millipede/Compile/Events.lean)
-public theorem Fn.meaning_budget {counted : ExternName → Bool} {weight : Callee → Nat} {ctx : Ctx}
-    {f : Fn} (weighs : Weighs counted weight ctx.env f.body.callees f.body.externs)
-    {args : List Val} {world : World} {r : CallResult}
-    (called : f.meaning ctx args world = some r) :
+public theorem Fn.meaning_budget {counted : ExternName → Bool} {weight : Callee → Nat}
+    (site : FnCallSite) {result : CallResult}
+    (weighs : Weighs counted weight site.ctx.env site.fn.body.callees site.fn.body.externs)
+    (called : site.fn.meaning site.ctx site.args site.world = some result) :
     ∃ events : World,
-      r.world = world ++ events ∧ World.count counted events ≤ f.body.eventBound weight := by
+      result.world = site.world ++ events ∧
+        World.count counted events ≤ site.fn.body.eventBound weight := by
   -- the call only appends, because every callee does
   obtain ⟨events, appended⟩ :=
-    Fn.meaning_world
+    Fn.meaning_world site
       (fun sym member args world r found => by
         obtain ⟨events, eq, _⟩ := weighs.fns sym member args world r found
         rw [eq]
@@ -423,7 +423,7 @@ public theorem Fn.meaning_budget {counted : ExternName → Bool} {weight : Calle
   split at called <;> try contradiction
   rename_i ran
   split at called <;> cases called
-  have le := Exp.eval_count_le counted weight f.body weighs _ ran
+  have le := Exp.eval_count_le counted weight site.fn.body weighs _ ran
   simp only at le appended
   rw [← appended] at le
   simpa using le

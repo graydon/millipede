@@ -78,7 +78,9 @@ theorem extendEnv_appendsMeeting {assumed : Event → Prop} {width : Core.Width}
     intro sym args world r called
     simp only at called
     split at called
-    · refine Core.Fn.meaning_keeps (appendsMeeting_order assumed) (fun s _ => h s) ?_ called
+    · refine
+        Core.Fn.meaning_keeps ⟨{ width, env := before, oracle }, f, args, world⟩
+          ⟨appendsMeeting_order assumed, fun s _ => h s, ?_⟩ called
       intro name sig args world res mem extern
       obtain ⟨_, _, hAns⟩ := Effect.callExtern_answered extern
       obtain ⟨_, _, hWorld⟩ := hAns
