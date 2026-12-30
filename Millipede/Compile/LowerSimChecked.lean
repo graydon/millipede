@@ -832,21 +832,72 @@ private def mulWidePart3 (c : WideOpCtx) : List Flat.Stmt :=
     .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 9)),
     .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))]
 
+/-- Postcondition after the 6-instruction partial-product stage of 64-bit checked multiplication.
+This is proof-only evidence. -/
+private structure MulWidePart1Out (c : WideOpCtx) (st : Flat.State 32) : Prop where
+  /-- left high operand still evaluates to `hi32 a` -/
+  ahi : c.ahi.eval st.frame = hi32 (BitVec.ofNat 64 c.lhsVal)
+  /-- right high operand still evaluates to `hi32 b` -/
+  bhi : c.bhi.eval st.frame = hi32 (BitVec.ofNat 64 c.rhsVal)
+  /-- low partial product `lo32 a * lo32 b` -/
+  p00l :
+    st.frame.slots c.baseSlot = lo32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- high half of `lo32 a * lo32 b` -/
+  p00h :
+    st.frame.slots (c.baseSlot + 3) =
+      Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal))
+  /-- low cross-product `lo32 a * hi32 b` -/
+  p01l :
+    st.frame.slots (c.baseSlot + 4) =
+      lo32 (BitVec.ofNat 64 c.lhsVal) * hi32 (BitVec.ofNat 64 c.rhsVal)
+  /-- high half of `lo32 a * hi32 b` -/
+  p01h :
+    st.frame.slots (c.baseSlot + 5) =
+      Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (hi32 (BitVec.ofNat 64 c.rhsVal))
+  /-- low cross-product `hi32 a * lo32 b` -/
+  p10l :
+    st.frame.slots (c.baseSlot + 6) =
+      hi32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- high half of `hi32 a * lo32 b` -/
+  p10h :
+    st.frame.slots (c.baseSlot + 7) =
+      Flat.BinOp.mulhu.eval (hi32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal))
+
 /-- Intermediate postcondition after the 10-instruction arithmetic prefix of 64-bit checked
-multiplication. -/
-private def mulWideMid (c : WideOpCtx) (st : Flat.State 32) : Prop :=
-  let a := BitVec.ofNat 64 c.lhsVal
-  let b := BitVec.ofNat 64 c.rhsVal
-  let r := c.baseSlot
-  c.ahi.eval st.frame = hi32 a ∧
-    c.bhi.eval st.frame = hi32 b ∧
-    st.frame.slots r = lo32 a * lo32 b ∧
-    st.frame.slots (r + 1) =
-      Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b + hi32 a * lo32 b ∧
-    st.frame.slots (r + 5) = Flat.BinOp.mulhu.eval (lo32 a) (hi32 b) ∧
-    st.frame.slots (r + 7) = Flat.BinOp.mulhu.eval (hi32 a) (lo32 b) ∧
-    st.frame.slots (r + 9) = carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)) (lo32 a * hi32 b) ∧
-    st.frame.slots (r + 10) =
+multiplication. This is proof-only evidence. -/
+private structure MulWideMid (c : WideOpCtx) (st : Flat.State 32) : Prop where
+  /-- left high operand still evaluates to `hi32 a` -/
+  ahi : c.ahi.eval st.frame = hi32 (BitVec.ofNat 64 c.lhsVal)
+  /-- right high operand still evaluates to `hi32 b` -/
+  bhi : c.bhi.eval st.frame = hi32 (BitVec.ofNat 64 c.rhsVal)
+  /-- low product word `lo32 a * lo32 b` -/
+  p00l :
+    st.frame.slots c.baseSlot = lo32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- accumulated high product word -/
+  midLo :
+    let a := BitVec.ofNat 64 c.lhsVal
+    let b := BitVec.ofNat 64 c.rhsVal
+    st.frame.slots (c.baseSlot + 1) =
+      Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b + hi32 a * lo32 b
+  /-- high half of `lo32 a * hi32 b` -/
+  p01h :
+    st.frame.slots (c.baseSlot + 5) =
+      Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (hi32 (BitVec.ofNat 64 c.rhsVal))
+  /-- high half of `hi32 a * lo32 b` -/
+  p10h :
+    st.frame.slots (c.baseSlot + 7) =
+      Flat.BinOp.mulhu.eval (hi32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal))
+  /-- first middle-limb carry -/
+  carry1 :
+    let a := BitVec.ofNat 64 c.lhsVal
+    let b := BitVec.ofNat 64 c.rhsVal
+    st.frame.slots (c.baseSlot + 9) =
+      carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)) (lo32 a * hi32 b)
+  /-- second middle-limb carry -/
+  carry2 :
+    let a := BitVec.ofNat 64 c.lhsVal
+    let b := BitVec.ofNat 64 c.rhsVal
+    st.frame.slots (c.baseSlot + 10) =
       carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b) (hi32 a * lo32 b)
 
 /-- Hoare spec for the 10-instruction partial-product and middle-limb prefix of 64-bit checked
@@ -854,31 +905,20 @@ multiplication. -/
 private theorem mulWide_arith_spec {c : WideOpCtx}
     (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
     FlatSpec c.ctx (Footprint.fresh c.baseSlot) 0 (fun st => st = c.fst)
-      (seqs (mulWidePart1 c ++ mulWidePart2 c)) (mulWideMid c) := by
+      (seqs (mulWidePart1 c ++ mulWidePart2 c)) (MulWideMid c) := by
   have hIn := ready.limbs
-  let a := BitVec.ofNat 64 c.lhsVal
-  let b := BitVec.ofNat 64 c.rhsVal
-  let r := c.baseSlot
   have hS1 :
-    FlatSpec c.ctx (Footprint.fresh r) 0 (fun st => st = c.fst) (seqs (mulWidePart1 c))
-      (fun st =>
-        c.ahi.eval st.frame = hi32 a ∧
-          c.bhi.eval st.frame = hi32 b ∧
-          st.frame.slots r = lo32 a * lo32 b ∧
-          st.frame.slots (r + 3) = Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) ∧
-          st.frame.slots (r + 4) = lo32 a * hi32 b ∧
-          st.frame.slots (r + 5) = Flat.BinOp.mulhu.eval (lo32 a) (hi32 b) ∧
-          st.frame.slots (r + 6) = hi32 a * lo32 b ∧
-          st.frame.slots (r + 7) = Flat.BinOp.mulhu.eval (hi32 a) (lo32 b)) := by
+    FlatSpec c.ctx (Footprint.fresh c.baseSlot) 0 (fun st => st = c.fst) (seqs (mulWidePart1 c))
+      (MulWidePart1Out c) := by
     refine
       FlatSpec.of_isPure rfl
         (fun d hd => by
           simp only [mulWidePart1, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-          simp only [Footprint.fresh, r]
+          simp only [Footprint.fresh]
           omega)
         fun st hEq => ?_
     subst hEq
-    dsimp only [mulWidePart1, runPure, seqs, r]
+    dsimp only [mulWidePart1, runPure, seqs]
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte,
@@ -887,31 +927,21 @@ private theorem mulWide_arith_spec {c : WideOpCtx}
         hIn.2.2.2]
       try rfl
   have hS2 :
-    FlatSpec c.ctx (Footprint.fresh r) 0
-      (fun st =>
-        c.ahi.eval st.frame = hi32 a ∧
-          c.bhi.eval st.frame = hi32 b ∧
-          st.frame.slots r = lo32 a * lo32 b ∧
-          st.frame.slots (r + 3) = Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) ∧
-          st.frame.slots (r + 4) = lo32 a * hi32 b ∧
-          st.frame.slots (r + 5) = Flat.BinOp.mulhu.eval (lo32 a) (hi32 b) ∧
-          st.frame.slots (r + 6) = hi32 a * lo32 b ∧
-          st.frame.slots (r + 7) = Flat.BinOp.mulhu.eval (hi32 a) (lo32 b))
-      (seqs (mulWidePart2 c)) (mulWideMid c) := by
+    FlatSpec c.ctx (Footprint.fresh c.baseSlot) 0 (MulWidePart1Out c) (seqs (mulWidePart2 c))
+      (MulWideMid c) := by
     refine
       FlatSpec.of_isPure rfl
         (fun d hd => by
           simp only [mulWidePart2, pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-          simp only [Footprint.fresh, r]
+          simp only [Footprint.fresh]
           omega)
         fun st hP => ?_
-    dsimp only [mulWideMid, mulWidePart2, runPure, seqs, r]
-    dsimp only [r] at hP
+    dsimp only [mulWidePart2, runPure, seqs]
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.ahiB, operand_eval_set_ge ready.bhiB, hP.1, hP.2.1, hP.2.2.1,
-        hP.2.2.2.1, hP.2.2.2.2.1, hP.2.2.2.2.2.1, hP.2.2.2.2.2.2.1, hP.2.2.2.2.2.2.2]
+        operand_eval_set_ge ready.ahiB, operand_eval_set_ge ready.bhiB, hP.ahi, hP.bhi, hP.p00l,
+        hP.p00h, hP.p01l, hP.p01h, hP.p10l, hP.p10h]
       try rfl
   exact (hS1.seqs_append hS2).castCost rfl
 
@@ -921,7 +951,7 @@ private theorem mulWide_flag_spec {c : WideOpCtx}
     let a := BitVec.ofNat 64 c.lhsVal
     let b := BitVec.ofNat 64 c.rhsVal
     let r := c.baseSlot
-    FlatSpec c.ctx (Footprint.fresh r) 0 (mulWideMid c) (seqs (mulWidePart3 c))
+    FlatSpec c.ctx (Footprint.fresh r) 0 (MulWideMid c) (seqs (mulWidePart3 c))
       (fun st =>
         st.frame.slots r = lo32 a * lo32 b ∧
           st.frame.slots (r + 1) =
@@ -941,13 +971,12 @@ private theorem mulWide_flag_spec {c : WideOpCtx}
         simp only [Footprint.fresh]
         omega)
       fun st hP => ?_
-  dsimp only [mulWideMid] at hP
   dsimp only [mulWidePart3, runPure, seqs, r]
   refine ⟨?_, ?_, ?_⟩
   all_goals
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-      Operand.eval_imm, operand_eval_set_ge ready.bhiB, hP.1, hP.2.1, hP.2.2.1, hP.2.2.2.1,
-      hP.2.2.2.2.1, hP.2.2.2.2.2.1, hP.2.2.2.2.2.2.1, hP.2.2.2.2.2.2.2]
+      Operand.eval_imm, operand_eval_set_ge ready.bhiB, hP.ahi, hP.bhi, hP.p00l, hP.midLo, hP.p01h,
+      hP.p10h, hP.carry1, hP.carry2]
     try rfl
 
 /-- Evaluates checked 64-bit multiplication on a 32-bit target into slots `baseSlot`,
@@ -981,7 +1010,6 @@ private theorem compute_mul_wide {c : WideOpCtx} {res : Val}
   obtain rfl := hApp.onMul rfl
   obtain ⟨fst', hRun⟩ :=
     ((mulWide_arith_spec ready).seqs_append (mulWide_flag_spec ready)).castCost rfl c.fst rfl
-  have hCode : seqs ((mulWidePart1 c ++ mulWidePart2 c) ++ mulWidePart3 c) = _ := rfl
   refine
     ⟨fst', by simpa [mulWidePart1, mulWidePart2, mulWidePart3] using hRun.reach, hRun.frame, ?_⟩
   let a := BitVec.ofNat 64 c.lhsVal

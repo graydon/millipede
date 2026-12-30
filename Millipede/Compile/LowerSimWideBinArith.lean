@@ -48,12 +48,20 @@ private theorem WideBinReq.limbs {c : WideBinCtx} (req : WideBinReq c) {lo hi : 
       ⟨req.args.ha, req.args.hb⟩ req.applied
   exact limbs_of_pair64 hPair hB.1 hB.2
 
-/-- Input operand evaluations expressed via `lo32` and `hi32` of the 64-bit operands. -/
-private theorem wideBin_eval_limbs {c : WideBinCtx} (req : WideBinReq c) :
-    c.lhsLo.eval c.startState.frame = lo32 (BitVec.ofNat 64 c.lhsVal) ∧
-      c.lhsHi.eval c.startState.frame = hi32 (BitVec.ofNat 64 c.lhsVal) ∧
-      c.rhsLo.eval c.startState.frame = lo32 (BitVec.ofNat 64 c.rhsVal) ∧
-      c.rhsHi.eval c.startState.frame = hi32 (BitVec.ofNat 64 c.rhsVal) :=
+/-- Input operand evaluations expressed via `lo32` and `hi32` of the 64-bit operands. This is
+proof-only evidence. -/
+private structure WideBinLimbs (c : WideBinCtx) : Prop where
+  /-- low 32-bit limb of the left operand -/
+  alo : c.lhsLo.eval c.startState.frame = lo32 (BitVec.ofNat 64 c.lhsVal)
+  /-- high 32-bit limb of the left operand -/
+  ahi : c.lhsHi.eval c.startState.frame = hi32 (BitVec.ofNat 64 c.lhsVal)
+  /-- low 32-bit limb of the right operand -/
+  blo : c.rhsLo.eval c.startState.frame = lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- high 32-bit limb of the right operand -/
+  bhi : c.rhsHi.eval c.startState.frame = hi32 (BitVec.ofNat 64 c.rhsVal)
+
+/-- Evaluates the four 32-bit input operands as `lo32`/`hi32` limbs. -/
+private theorem wideBin_eval_limbs {c : WideBinCtx} (req : WideBinReq c) : WideBinLimbs c :=
   ⟨req.args.halo.trans (lo32_ofNat _).symm, req.args.hahi.trans (hi32_ofNat req.args.ha).symm,
     req.args.hblo.trans (lo32_ofNat _).symm, req.args.hbhi.trans (hi32_ofNat req.args.hb).symm⟩
 
@@ -98,15 +106,15 @@ public theorem binWide_add_reaches {c : WideBinCtx} (req : WideBinReq c)
       ⟨?_, ?_⟩
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
-    simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe, hIn.1,
-      hIn.2.2.1]
+    simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe, hIn.alo,
+      hIn.blo]
     exact hLimbs.1
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
       operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bhiBelow,
       operand_eval_set_not_mem args.rloNot.alo, operand_eval_set_not_mem args.rloNot.ahi,
-      operand_eval_set_not_mem args.rloNot.bhi, hIn.1, hIn.2.1, hIn.2.2.1, hIn.2.2.2]
+      operand_eval_set_not_mem args.rloNot.bhi, hIn.alo, hIn.ahi, hIn.blo, hIn.bhi]
     exact hLimbs.2
 
 /-- Simulation proof for 64-bit `sub` and `subW` lowered by `binWideCode`. -/
@@ -151,14 +159,14 @@ public theorem binWide_sub_reaches {c : WideBinCtx} (req : WideBinReq c)
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ↓reduceIte, args.hrNe,
-      operand_eval_set_ge args.aloBelow, operand_eval_set_ge args.bloBelow, hIn.1, hIn.2.2.1]
+      operand_eval_set_ge args.aloBelow, operand_eval_set_ge args.bloBelow, hIn.alo, hIn.blo]
     exact hLimbs.1
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
       operand_eval_set_ge args.ahiBelow, operand_eval_set_ge args.bhiBelow,
-      operand_eval_set_not_mem args.rloNot.ahi, operand_eval_set_not_mem args.rloNot.bhi, hIn.1,
-      hIn.2.1, hIn.2.2.1, hIn.2.2.2]
+      operand_eval_set_not_mem args.rloNot.ahi, operand_eval_set_not_mem args.rloNot.bhi, hIn.alo,
+      hIn.ahi, hIn.blo, hIn.bhi]
     exact hLimbs.2
 
 /-- Simulation proof for 64-bit `mul` and `mulW` lowered by `binWideCode`. -/
@@ -204,8 +212,8 @@ public theorem binWide_mul_reaches {c : WideBinCtx} (req : WideBinReq c)
       ⟨?_, ?_⟩
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
-    simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe, hIn.1,
-      hIn.2.2.1]
+    simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, args.hrNe, hIn.alo,
+      hIn.blo]
     exact hLimbs.1
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
@@ -213,8 +221,8 @@ public theorem binWide_mul_reaches {c : WideBinCtx} (req : WideBinReq c)
       operand_eval_set_ge args.aloBelow, operand_eval_set_ge args.ahiBelow,
       operand_eval_set_ge args.bloBelow, operand_eval_set_ge args.bhiBelow,
       operand_eval_set_not_mem args.rloNot.alo, operand_eval_set_not_mem args.rloNot.ahi,
-      operand_eval_set_not_mem args.rloNot.blo, operand_eval_set_not_mem args.rloNot.bhi, hIn.1,
-      hIn.2.1, hIn.2.2.1, hIn.2.2.2]
+      operand_eval_set_not_mem args.rloNot.blo, operand_eval_set_not_mem args.rloNot.bhi, hIn.alo,
+      hIn.ahi, hIn.blo, hIn.bhi]
     exact hLimbs.2
 
 /-- Stage 1 statement list of `binWide_mulHi_reaches`: the seven 32-bit partial products. -/
@@ -330,8 +338,8 @@ private theorem mulHi_stage1_spec {c : WideBinCtx} (req : WideBinReq c) :
     dsimp only [mulHiStmts1, runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte,
       operand_eval_set_ge args.aloBelow, operand_eval_set_ge args.ahiBelow,
-      operand_eval_set_ge args.bloBelow, operand_eval_set_ge args.bhiBelow, hIn.1, hIn.2.1,
-      hIn.2.2.1, hIn.2.2.2]
+      operand_eval_set_ge args.bloBelow, operand_eval_set_ge args.bhiBelow, hIn.alo, hIn.ahi,
+      hIn.blo, hIn.bhi]
     try rfl
 
 /-- Stage 2a Hoare spec for `binWide_mulHi_reaches`. -/
@@ -482,12 +490,12 @@ public theorem binWide_bits_reaches {c : WideBinCtx} (req : WideBinReq c)
       ⟨?_, ?_⟩
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
-    simp only [Frame.set_slots, ↓reduceIte, args.hrNe, hIn.1, hIn.2.2.1]
+    simp only [Frame.set_slots, ↓reduceIte, args.hrNe, hIn.alo, hIn.blo]
     exact hLimbs.1
   · rw [← hLow.1]
     dsimp only [runPure, seqs]
     simp only [Frame.set_slots, ↓reduceIte, operand_eval_set_not_mem args.rloNot.ahi,
-      operand_eval_set_not_mem args.rloNot.bhi, hIn.2.1, hIn.2.2.2]
+      operand_eval_set_not_mem args.rloNot.bhi, hIn.ahi, hIn.bhi]
     exact hLimbs.2
 
 end Millipede.Lower.Sim

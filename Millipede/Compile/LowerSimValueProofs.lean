@@ -2586,18 +2586,30 @@ private def unWwBuilder (op : Core.UnOp) (alo ahi : Flat.Operand) (rlo rhi : Nat
   | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
   | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])
 
+/-- Preconditions for a wide-to-wide two-instruction move or bitwise complement into `(rlo, rhi)`.
+This is proof-only evidence. -/
+private structure WidePairStepReq (mid : Alloc) (alo ahi : Flat.Operand) (fst₁ : Flat.State 32)
+    (x rlo rhi : Nat) : Prop where
+  /-- low operand holds `x % 2 ^ 32` -/
+  halo : alo.eval fst₁.frame = BitVec.ofNat 32 (x % 2 ^ 32)
+  /-- high operand holds `x / 2 ^ 32` -/
+  hahi : ahi.eval fst₁.frame = BitVec.ofNat 32 (x / 2 ^ 32)
+  /-- high operand slots lie below `mid.nextSlot` -/
+  ahiBelow : ∀ m ∈ operandSlots ahi, m < mid.nextSlot
+  /-- low destination slot is fresh at or above `mid.nextSlot` -/
+  rloGe : mid.nextSlot ≤ rlo
+  /-- destination slots are distinct -/
+  rloNeRhi : rlo ≠ rhi
+
 /-- Moving a 64-bit operand pair `(alo, ahi)` into `(rlo, rhi)` satisfies `WideOpStep`. -/
 private theorem un_ww_mov {ctx : Flat.Ctx 32} {mid : Alloc} {alo ahi : Flat.Operand}
     {fst₁ : Flat.State 32} {x : Nat} :
     ∀ {a₀ a₁ : Alloc} {rlo rhi : Nat} {code : Flat.Stmt},
-      alo.eval fst₁.frame = BitVec.ofNat 32 (x % 2 ^ 32) ∧
-          ahi.eval fst₁.frame = BitVec.ofNat 32 (x / 2 ^ 32) ∧
-          (∀ m ∈ operandSlots ahi, m < mid.nextSlot) ∧
-          mid.nextSlot ≤ rlo ∧
-          rlo ≠ rhi ∧ (pure (seqs [.mov rlo alo, .mov rhi ahi]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
+      WidePairStepReq mid alo ahi fst₁ x rlo rhi →
+        (pure (seqs [.mov rlo alo, .mov rhi ahi]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
         ∃ fst' charged, WideOpStep ctx a₀ a₁ code rlo rhi x fst₁ fst' charged := by
-  intro a₀ a₁ rlo rhi code hReady
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hReady.2.2.2.2.2
+  intro a₀ a₁ rlo rhi code hReady hLow
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hLow
   let branch := seqs [.mov rlo alo, .mov rhi ahi]
   refine
     ⟨{ fst₁ with frame := runPure fst₁.frame branch }, 0, Nat.le_refl _, Nat.le_refl _,
@@ -2608,30 +2620,25 @@ private theorem un_ww_mov {ctx : Flat.Ctx 32} {mid : Alloc} {alo ahi : Flat.Oper
         omega,
       ?_, ?_⟩
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, hReady.2.2.2.2.1, ↓reduceIte, hReady.1]
+    simp only [Frame.set_slots, hReady.rloNeRhi, ↓reduceIte, hReady.halo]
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge hReady.2.2.1 hReady.2.2.2.1,
-      hReady.2.1]
+    simp only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge hReady.ahiBelow hReady.rloGe,
+      hReady.hahi]
 
 /-- Bitwise complement of a 64-bit operand pair `(alo, ahi)` into `(rlo, rhi)` satisfies
 `WideOpStep`. -/
 private theorem un_ww_not {ctx : Flat.Ctx 32} {mid : Alloc} {alo ahi : Flat.Operand}
     {fst₁ : Flat.State 32} {x : Nat} :
     ∀ {a₀ a₁ : Alloc} {rlo rhi : Nat} {code : Flat.Stmt},
-      x < 2 ^ 64 ∧
-          alo.eval fst₁.frame = BitVec.ofNat 32 (x % 2 ^ 32) ∧
-          ahi.eval fst₁.frame = BitVec.ofNat 32 (x / 2 ^ 32) ∧
-          (∀ m ∈ operandSlots ahi, m < mid.nextSlot) ∧
-          mid.nextSlot ≤ rlo ∧
-          rlo ≠ rhi ∧
-          (pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)]) :
-                M Flat.Stmt)
-              a₀ =
-            .ok (code, a₁) →
+      x < 2 ^ 64 →
+        WidePairStepReq mid alo ahi fst₁ x rlo rhi →
+        (pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)]) :
+              M Flat.Stmt)
+            a₀ =
+          .ok (code, a₁) →
         ∃ fst' charged, WideOpStep ctx a₀ a₁ code rlo rhi (2 ^ 64 - 1 - x) fst₁ fst' charged := by
-  intro a₀ a₁ rlo rhi code hReady
-  have lx64 := hReady.1
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hReady.2.2.2.2.2.2
+  intro a₀ a₁ rlo rhi code lx64 hReady hLow
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hLow
   let branch := seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)]
   refine
     ⟨{ fst₁ with frame := runPure fst₁.frame branch }, 0, Nat.le_refl _, Nat.le_refl _,
@@ -2642,15 +2649,15 @@ private theorem un_ww_not {ctx : Flat.Ctx 32} {mid : Alloc} {alo ahi : Flat.Oper
         omega,
       ?_, ?_⟩
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, hReady.2.2.2.2.2.1, ↓reduceIte, Flat.BinOp.eval, Operand.eval_imm,
-      hReady.2.1]
+    simp only [Frame.set_slots, hReady.rloNeRhi, ↓reduceIte, Flat.BinOp.eval, Operand.eval_imm,
+      hReady.halo]
     rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
       xor_mask (w := 32) (k := 32) (by omega) (Nat.mod_lt _ (by decide))]
     congr 1
     omega
   · dsimp only [branch, runPure, seqs]
     simp only [Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, Operand.eval_imm,
-      operand_eval_set_ge hReady.2.2.2.1 hReady.2.2.2.2.1, hReady.2.2.1]
+      operand_eval_set_ge hReady.ahiBelow hReady.rloGe, hReady.hahi]
     rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
       xor_mask (w := 32) (k := 32) (by omega) (by omega)]
     congr 1
@@ -2753,8 +2760,8 @@ private theorem un_ww_opCase {u : UnSimCtx .w32} {mid : Alloc} {alo ahi : Flat.O
     have hv := un_ww_not_val ready ops.ty64 hOp
     exact
       ⟨2 ^ 64 - 1 - u.inputVal, hv.1, hv.2, fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc =>
-        un_ww_not (mid := mid)
-          ⟨lx64, ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe, by simpa [unWwBuilder] using hmc⟩⟩
+        un_ww_not (mid := mid) lx64 ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe⟩
+          (by simpa [unWwBuilder] using hmc)⟩
   | toU64 =>
     rw [hOp] at applied
     rcases ops.ty64 with h | h <;>
@@ -2767,8 +2774,8 @@ private theorem un_ww_opCase {u : UnSimCtx .w32} {mid : Alloc} {alo ahi : Flat.O
           exact applied.symm, by
           simp [hOp, unResult, Scalar.size]
           omega, fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc =>
-          un_ww_mov (mid := mid)
-            ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe, by simpa [unWwBuilder] using hmc⟩⟩
+          un_ww_mov (mid := mid) ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe⟩
+            (by simpa [unWwBuilder] using hmc)⟩
   | conv target =>
     rw [hOp] at hout64
     simp only [unResult] at hout64
@@ -2779,8 +2786,8 @@ private theorem un_ww_opCase {u : UnSimCtx .w32} {mid : Alloc} {alo ahi : Flat.O
         exact h_eq.1, by
         rw [hOp, unResult]
         exact h_eq.2, fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc =>
-        un_ww_mov (mid := mid)
-          ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe, by simpa [unWwBuilder] using hmc⟩⟩
+        un_ww_mov (mid := mid) ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe⟩
+          (by simpa [unWwBuilder] using hmc)⟩
   | convW target =>
     rw [hOp] at hout64
     simp only [unResult] at hout64
@@ -2791,8 +2798,8 @@ private theorem un_ww_opCase {u : UnSimCtx .w32} {mid : Alloc} {alo ahi : Flat.O
         exact h_eq.1, by
         rw [hOp, unResult]
         exact h_eq.2, fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc =>
-        un_ww_mov (mid := mid)
-          ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe, by simpa [unWwBuilder] using hmc⟩⟩
+        un_ww_mov (mid := mid) ⟨ops.halo, ops.hahi, ops.ahiB, hrlo_ge, hrNe⟩
+          (by simpa [unWwBuilder] using hmc)⟩
   | toU8
   | toU8W
   | toUsize =>
@@ -3189,16 +3196,25 @@ private def unNwBuilder (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (rlo r
     if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
     else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
 
+/-- Preconditions for zero-extending a 32-bit operand into `(rlo, rhi)`. This is proof-only
+evidence. -/
+private structure ZeroExtReq (a : Flat.Operand) (fst₁ : Flat.State 32) (n rlo rhi : Nat) :
+    Prop where
+  /-- value fits in 32 bits -/
+  nLt : n < 2 ^ 32
+  /-- operand holds `n` as a 32-bit word -/
+  word : a.eval fst₁.frame = BitVec.ofNat 32 n
+  /-- destination slots are distinct -/
+  rloNeRhi : rlo ≠ rhi
+
 /-- Zero-extending a 32-bit operand `a` into `(rlo, rhi)` satisfies `WideOpStep`. -/
 private theorem un_nw_zero {ctx : Flat.Ctx 32} {a : Flat.Operand} {fst₁ : Flat.State 32} {n : Nat} :
     ∀ {a₀ a₁ : Alloc} {rlo rhi : Nat} {code : Flat.Stmt},
-      n < 2 ^ 32 ∧
-          a.eval fst₁.frame = BitVec.ofNat 32 n ∧
-          rlo ≠ rhi ∧
-          (pure (seqs [.mov rlo a, .mov rhi (.imm 0)]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
+      ZeroExtReq a fst₁ n rlo rhi →
+        (pure (seqs [.mov rlo a, .mov rhi (.imm 0)]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
         ∃ fst' charged, WideOpStep ctx a₀ a₁ code rlo rhi n fst₁ fst' charged := by
-  intro a₀ a₁ rlo rhi code hReady
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hReady.2.2.2
+  intro a₀ a₁ rlo rhi code hReady hLow
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hLow
   let branch := seqs [.mov rlo a, .mov rhi (.imm 0)]
   refine
     ⟨{ fst₁ with frame := runPure fst₁.frame branch }, 0, Nat.le_refl _, Nat.le_refl _,
@@ -3209,26 +3225,39 @@ private theorem un_nw_zero {ctx : Flat.Ctx 32} {a : Flat.Operand} {fst₁ : Flat
         omega,
       ?_, ?_⟩
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, hReady.2.2.1, ↓reduceIte, Nat.mod_eq_of_lt hReady.1, hReady.2.1]
+    simp only [Frame.set_slots, hReady.rloNeRhi, ↓reduceIte, Nat.mod_eq_of_lt hReady.nLt,
+      hReady.word]
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, ↓reduceIte, Operand.eval_imm, Nat.div_eq_of_lt hReady.1]
+    simp only [Frame.set_slots, ↓reduceIte, Operand.eval_imm, Nat.div_eq_of_lt hReady.nLt]
+
+/-- Preconditions for sign-extending a 32-bit operand into `(rlo, rhi)`. This is proof-only
+evidence. -/
+private structure SignExtReq (mid : Alloc) (a : Flat.Operand) (fst₁ : Flat.State 32)
+    (x n rlo rhi : Nat) : Prop where
+  /-- input word fits in 32 bits -/
+  xLt : x < 2 ^ 32
+  /-- 64-bit sign-extended value matches `x` -/
+  signedEq : x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x
+  /-- operand holds `x` as a 32-bit word -/
+  word : a.eval fst₁.frame = BitVec.ofNat 32 x
+  /-- operand slots lie below `mid.nextSlot` -/
+  below : ∀ m ∈ operandSlots a, m < mid.nextSlot
+  /-- low destination slot is fresh at or above `mid.nextSlot` -/
+  rloGe : mid.nextSlot ≤ rlo
+  /-- destination slots are distinct -/
+  rloNeRhi : rlo ≠ rhi
 
 /-- Sign-extending a 32-bit operand `a` into `(rlo, rhi)` via `sar 31` satisfies `WideOpStep`. -/
 private theorem un_nw_sign {ctx : Flat.Ctx 32} {mid : Alloc} {a : Flat.Operand}
     {fst₁ : Flat.State 32} {x n : Nat} :
     ∀ {a₀ a₁ : Alloc} {rlo rhi : Nat} {code : Flat.Stmt},
-      x < 2 ^ 32 ∧
-          (x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x) ∧
-          a.eval fst₁.frame = BitVec.ofNat 32 x ∧
-          (∀ m ∈ operandSlots a, m < mid.nextSlot) ∧
-          mid.nextSlot ≤ rlo ∧
-          rlo ≠ rhi ∧
-          (pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
+      SignExtReq mid a fst₁ x n rlo rhi →
+        (pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]) : M Flat.Stmt) a₀ = .ok (code, a₁) →
         ∃ fst' charged, WideOpStep ctx a₀ a₁ code rlo rhi n fst₁ fst' charged := by
-  intro a₀ a₁ rlo rhi code hReady
-  have hxLt := hReady.1
-  have hSigned := hReady.2.1
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hReady.2.2.2.2.2.2
+  intro a₀ a₁ rlo rhi code hReady hLow
+  have hxLt := hReady.xLt
+  have hSigned := hReady.signedEq
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hLow
   have hsar : BitVec.sshiftRight (BitVec.ofNat 32 x) 31 = BitVec.ofNat 32 (n / 2 ^ 32) := by
     apply BitVec.eq_of_toNat_eq
     rcases hSigned with ⟨hlt, hn⟩ | ⟨hge, hn⟩ <;> rw [hn]
@@ -3256,10 +3285,10 @@ private theorem un_nw_sign {ctx : Flat.Ctx 32} {mid : Alloc} {a : Flat.Operand}
         omega,
       ?_, ?_⟩
   · dsimp only [branch, runPure, seqs]
-    simp only [Frame.set_slots, hReady.2.2.2.2.2.1, ↓reduceIte, hnmod, hReady.2.2.1]
+    simp only [Frame.set_slots, hReady.rloNeRhi, ↓reduceIte, hnmod, hReady.word]
   · dsimp only [branch, runPure, seqs]
     simp only [Frame.set_slots, ↓reduceIte, Operand.eval_imm,
-      operand_eval_set_ge hReady.2.2.2.1 hReady.2.2.2.2.1, hReady.2.2.1, Flat.BinOp.eval]
+      operand_eval_set_ge hReady.below hReady.rloGe, hReady.word, Flat.BinOp.eval]
     exact hsar
 
 /-- Evaluated 32-bit operand for narrow-to-wide unary operations. This is proof-only evidence. -/
@@ -3313,10 +3342,9 @@ private theorem un_nw_conv {u : UnSimCtx .w32} {mid : Alloc} {a : Flat.Operand}
         exact hOut.nLt, fun rlo rhi a₀ a₁ mc hrlo_ge h1 h2 h3 hrNe hmc => ?_⟩
     rcases hOut.cases with ⟨hI32, hnx⟩ | ⟨hne, rfl, hx32⟩
     · exact
-        un_nw_sign (mid := mid)
-          ⟨lx32, hnx, ops.word, ops.below, hrlo_ge, hrNe, by
-            simpa [hOp, unNwBuilder, hI32] using hmc⟩
-    · exact un_nw_zero ⟨hx32, ops.word, hrNe, by simpa [hOp, unNwBuilder, hne] using hmc⟩
+        un_nw_sign (mid := mid) ⟨lx32, hnx, ops.word, ops.below, hrlo_ge, hrNe⟩
+          (by simpa [hOp, unNwBuilder, hI32] using hmc)
+    · exact un_nw_zero ⟨hx32, ops.word, hrNe⟩ (by simpa [hOp, unNwBuilder, hne] using hmc)
 
 /-- Case analysis for narrow-to-wide unary operations on 32-bit targets. -/
 private theorem un_nw_opCase {u : UnSimCtx .w32} {mid : Alloc} {a : Flat.Operand}
@@ -3358,7 +3386,7 @@ private theorem un_nw_opCase {u : UnSimCtx .w32} {mid : Alloc} {a : Flat.Operand
           exact applied.symm, by
           simp [hOp, unResult, Scalar.size]
           omega, fun rlo rhi a₀ a₁ mc h1 h2 h3 h4 hrNe hmc =>
-          un_nw_zero ⟨lx32, ops.word, hrNe, by simpa [unNwBuilder] using hmc⟩⟩
+          un_nw_zero ⟨lx32, ops.word, hrNe⟩ (by simpa [unNwBuilder] using hmc)⟩
   | not
   | toU8
   | toU8W

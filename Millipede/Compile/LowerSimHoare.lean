@@ -540,27 +540,24 @@ private theorem loopCount_step_iter {spec : LoopCountSpec w} (req : LoopCountReq
               [.bin spec.cnt .add (.slot spec.cnt) (.imm 1), .br 0]))
           cur (.branch 0 next) ∧
         LoopStepInv spec st₀ (i + 1) next := by
+  have hiLt : i < 2 ^ w := Nat.lt_trans hi req.countLt
   have hCountLt := req.countLt
-  have hiLt : i < 2 ^ w := Nat.lt_trans hi hCountLt
   have hOneLt : 1 < 2 ^ w := by omega
   let s0 : Flat.State w :=
     { cur with
       frame :=
         cur.frame.set spec.test
           (Flat.BinOp.ult.eval (cur.frame.slots spec.cnt) (BitVec.ofNat w spec.count)) }
-  have hTest1 : s0.frame.slots spec.test = 1 := by
-    simp only [s0, set_slots_self, hInv.cnt, Flat.BinOp.eval, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt hiLt, Nat.mod_eq_of_lt hCountLt, hi, ↓reduceIte]
-  have hTestNe0 : (Flat.Operand.slot spec.test).eval s0.frame ≠ 0 := by
-    intro h0
+  have hTestNe0 : (Flat.Operand.slot spec.test).eval s0.frame ≠ 0 := fun h0 => by
     have hNat := congrArg BitVec.toNat h0
-    simp [Flat.Operand.eval, hTest1, Nat.mod_eq_of_lt hOneLt] at hNat
-  have hCnt0 : s0.frame.slots spec.cnt = BitVec.ofNat w i :=
-    (set_slots_ne req.cntNeTest).trans hInv.cnt
+    simp [s0, Flat.Operand.eval, hInv.cnt, Flat.BinOp.eval, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt hiLt, Nat.mod_eq_of_lt req.countLt, hi, Nat.mod_eq_of_lt hOneLt] at hNat
   have hFp0 : FramePreserved spec.fp (i * spec.bodyCost) st₀ s0 := by
     simpa only [Nat.add_zero] using hInv.frame.trans (FramePreserved.set req.testMod)
   obtain ⟨sBody, rBody⟩ :=
-    req.step i hi s0 ⟨req.invIndep i cur spec.test _ (Nat.le_of_lt hi) (.inl rfl) hInv.inv, hCnt0⟩
+    req.step i hi s0
+      ⟨req.invIndep i cur spec.test _ (Nat.le_of_lt hi) (.inl rfl) hInv.inv,
+        (set_slots_ne req.cntNeTest).trans hInv.cnt⟩
   let next : Flat.State w :=
     { sBody with
       frame :=
@@ -570,8 +567,11 @@ private theorem loopCount_step_iter {spec : LoopCountSpec w} (req : LoopCountReq
     Flat.BinOp.add.eval (sBody.frame.slots spec.cnt) (BitVec.ofNat w 1) =
       BitVec.ofNat w (i + 1) := by
     rw [rBody.post.2]
-    apply BitVec.eq_of_toNat_eq
-    simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hiLt, Nat.mod_eq_of_lt hOneLt]
+    exact
+      BitVec.eq_of_toNat_eq
+        (by
+          simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hiLt,
+            Nat.mod_eq_of_lt hOneLt])
   have hGuard :
     Reaches spec.ctx
       (seqs
@@ -596,6 +596,35 @@ private theorem loopCount_step_iter {spec : LoopCountSpec w} (req : LoopCountReq
       hFpNext, req.invIndep (i + 1) sBody spec.cnt _ hi (.inr rfl) rBody.post.1,
       set_slots_self.trans hAdd⟩
 
+/-- Exiting iteration of a `LoopCountSpec` loop when `i = spec.count`. -/
+private theorem loopCount_exit_iter {spec : LoopCountSpec w} (req : LoopCountReq spec)
+    {st₀ cur : Flat.State w} (hInv : LoopStepInv spec st₀ spec.count cur) :
+    ∃ st',
+      Ends spec.ctx
+          (seqs
+            ([.bin spec.test .ult (.slot spec.cnt) (.imm spec.count),
+                .ite (.slot spec.test) .skip (.br 1)] ++
+              spec.body ++
+              [.bin spec.cnt .add (.slot spec.cnt) (.imm 1), .br 0]))
+          cur (.branch 1 st') ∧
+        LoopStepInv spec st₀ spec.count st' := by
+  let s0 : Flat.State w :=
+    { cur with
+      frame :=
+        cur.frame.set spec.test
+          (Flat.BinOp.ult.eval (cur.frame.slots spec.cnt) (BitVec.ofNat w spec.count)) }
+  have hTest0 : (Flat.Operand.slot spec.test).eval s0.frame = 0 := by
+    simp only [s0, Flat.Operand.eval, set_slots_self, hInv.cnt, Flat.BinOp.eval, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt req.countLt, Nat.lt_irrefl, ↓reduceIte]
+  have hFp0 : FramePreserved spec.fp (spec.count * spec.bodyCost) st₀ s0 := by
+    simpa only [Nat.add_zero] using hInv.frame.trans (FramePreserved.set req.testMod)
+  exact
+    ⟨s0,
+      Ends.seqs_cons (Reaches.bin cur spec.test .ult (.slot spec.cnt) (.imm spec.count))
+        (Ends.seqs_stop (Ends.ite_false hTest0 (Ends.br s0 1)) (fun _ => nofun)),
+      hFp0, req.invIndep spec.count cur spec.test _ (Nat.le_refl _) (.inl rfl) hInv.inv,
+      (set_slots_ne req.cntNeTest).trans hInv.cnt⟩
+
 /-- Hoare rule for a canonical counted loop executing `spec.body` for `spec.count` iterations. -/
 public theorem FlatSpec.loopCount {spec : LoopCountSpec w} (req : LoopCountReq spec) :
     FlatSpec spec.ctx spec.fp (spec.count * spec.bodyCost)
@@ -614,35 +643,12 @@ public theorem FlatSpec.loopCount {spec : LoopCountSpec w} (req : LoopCountReq s
       (fun i cur hi hInv => by
         by_cases hlt : i < spec.count
         · exact Or.inl ⟨hlt, loopCount_step_iter req hlt hInv⟩
-        · right
-          have heq : i = spec.count := by omega
+        · have heq : i = spec.count := by omega
           subst heq
-          let s0 : Flat.State w :=
-            { cur with
-              frame :=
-                cur.frame.set spec.test
-                  (Flat.BinOp.ult.eval (cur.frame.slots spec.cnt) (BitVec.ofNat w spec.count)) }
-          have hTest0 : (Flat.Operand.slot spec.test).eval s0.frame = 0 := by
-            simp only [s0, Flat.Operand.eval, set_slots_self, hInv.cnt, Flat.BinOp.eval,
-              BitVec.toNat_ofNat, Nat.mod_eq_of_lt req.countLt, Nat.lt_irrefl, ↓reduceIte]
-          have hFp0 : FramePreserved spec.fp (spec.count * spec.bodyCost) st₀ s0 := by
-            simpa only [Nat.add_zero] using hInv.frame.trans (FramePreserved.set req.testMod)
-          have hNoCont : ∀ st', Flat.Outcome.branch 1 s0 ≠ .branch 0 st' := by
-            intro _ hEq
-            cases hEq
-          have hNoNorm : ∀ mid, Flat.Outcome.branch 1 s0 ≠ .normal mid := by
-            intro _ hEq
-            cases hEq
-          exact
-            ⟨.branch 1 s0,
-              Ends.seqs_cons (Reaches.bin cur spec.test .ult (.slot spec.cnt) (.imm spec.count))
-                (Ends.seqs_stop (Ends.ite_false hTest0 (Ends.br s0 1)) hNoNorm),
-              hNoCont, s0, rfl, hFp0,
-              req.invIndep spec.count cur spec.test _ (Nat.le_refl _) (.inl rfl) hInv.inv,
-              (set_slots_ne req.cntNeTest).trans hInv.cnt⟩)
+          obtain ⟨st', hEnd, hInv'⟩ := loopCount_exit_iter req hInv
+          exact Or.inr ⟨.branch 1 st', hEnd, fun _ => nofun, st', rfl, hInv'⟩)
       0 st₀ (Nat.zero_le _) ⟨by simpa using FramePreserved.refl spec.fp st₀, hInit.1, hInit.2⟩
-  obtain ⟨st', hEnd⟩ := hDone
-  obtain ⟨rfl, hInvEnd⟩ := hEnd
+  obtain ⟨st', rfl, hInvEnd⟩ := hDone
   exact ⟨st', (Ends.block hLoopEnds).2, hInvEnd.frame, hInvEnd.inv, hInvEnd.cnt⟩
 
 end Millipede.Lower.Sim
