@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.InlineProofs
+import Millipede.Core.PathLens
 
 /-!
 # A run in a caller's store
@@ -267,10 +268,12 @@ private theorem val_nonAgg (embed : Embed) :
   match v, hEq with
   | .agg _, _ => hNon _ rfl
 
+/-- Selecting a part of a moved value selects the moved part. -/
 private theorem get_val (embed : Embed) (sel : List Nat) (v : Val) :
     (embed.val v).get sel = (v.get sel).map embed.val :=
   Val.get_hom (fun _ => by simp only [val, vals_eq]) (val_nonAgg embed) sel v
 
+/-- Replacing a part of a moved value by a moved value moves the replaced value. -/
 private theorem set_val (embed : Embed) (sel : List Nat) (v new : Val) :
     (embed.val v).set sel (embed.val new) = (v.set sel new).map embed.val :=
   Val.set_hom (fun _ => by simp only [val, vals_eq]) (val_nonAgg embed) sel v new
@@ -297,6 +300,7 @@ public theorem frame_getElem (embed : Embed) :
     simp only [frame, List.getElem?_cons_succ, frame_getElem embed vs idx v h, List.length_cons,
       show vs.length + 1 - 1 - (idx + 1) = vs.length - 1 - idx by omega]
 
+/-- Writing a cell of the frame writes its moved value, or nothing for the window's cell. -/
 private theorem frame_set (embed : Embed) :
     ∀ (cells : List Val) (idx : Nat) (v : Val),
       idx < cells.length →
@@ -310,6 +314,7 @@ private theorem frame_set (embed : Embed) :
     simp only [List.set_cons_succ, frame, List.length_set, frame_set embed vs idx v h,
       List.length_cons, show vs.length + 1 - 1 - (idx + 1) = vs.length - 1 - idx by omega]
 
+/-- Updating the window cell leaves the moved frame unchanged because its slot holds `()`. -/
 private theorem frame_set_window {embed : Embed} {cells : List Val} {idx : Nat} {v : Val}
     (lt : idx < cells.length) (atw : (embed.at? (cells.length - 1 - idx)).isSome = true) :
     embed.frame (cells.set idx v) = embed.frame cells := by
@@ -494,37 +499,59 @@ private theorem LowWindow.start_le {embed : Embed} {small : State} {w : Window}
   have := win.len
   rcases win.fits with _ | _ <;> omega
 
+/-- Inputs for updating the active window cell in `small` via `State.set`. This is a mix of data
+and proof. -/
+private structure WindowUpdate (embed : Embed) (small small' : State) (w : Window)
+    (elems' : List Val) where
+  /-- the low portion of the caller's store before the write -/
+  low : List Val
+  /-- the window's elements before the write -/
+  elems : List Val
+  /-- the caller's backing array elements in `embed.below` -/
+  arr : List Val
+  /-- selector updated within the window cell -/
+  sel : List Nat
+  /-- replacement value written to the window cell -/
+  x : Val
+  /-- `embed.window` is `some w` -/
+  hw : embed.window = some w
+  /-- `low` satisfies `LowWindow` for `w`, `elems`, and `arr` -/
+  win : embed.LowWindow small low w elems arr
+  /-- writing `x` at `⟨w.level, sel⟩` in `small` yields `small'` -/
+  hSet : small.set ⟨w.level, sel⟩ x = some small'
+  /-- `small'` holds `.agg elems'` at `w.level` -/
+  got' : small'.cellAt w.level = some (.agg elems')
+  /-- the updated window cell preserves the window length `w.len` -/
+  len' : elems'.length = w.len
+
 /-- Updating the window cell in `small` via `State.set` updates the caller's backing array in
 `embed.below` and preserves `Embed.Holds`. -/
-private theorem Holds.updateWindow {embed : Embed} {small big small' : State}
-    (holds : embed.Holds small big) {w : Window} (hw : embed.window = some w) :
-    ∀ {low elems arr elems' : List Val} {sel : List Nat} {x : Val},
-      embed.LowWindow small low w elems arr →
-        small.set ⟨w.level, sel⟩ x = some small' →
-        small'.cellAt w.level = some (.agg elems') →
-        elems'.length = w.len →
-        ∃ low'',
-          (⟨embed.below, [], 0⟩ : State).set w.array
-                (.agg (arr.take w.start ++ elems'.map embed.val ++ arr.drop (w.start + w.len))) =
-              some ⟨low'', [], 0⟩ ∧
-            embed.Holds small' { big with cells := embed.frame small.cells ++ low'' } := by
-  intro low elems arr elems' sel x win hSet got' len'
-  obtain ⟨_, _, res⟩ := State.set_inv hSet
+private theorem Holds.updateWindow {embed : Embed} {small big small' : State} {w : Window}
+    {elems' : List Val} (holds : embed.Holds small big)
+    (upd : WindowUpdate embed small small' w elems') :
+    ∃ low'',
+      (⟨embed.below, [], 0⟩ : State).set w.array
+            (.agg
+              (upd.arr.take w.start ++ elems'.map embed.val ++ upd.arr.drop (w.start + w.len))) =
+          some ⟨low'', [], 0⟩ ∧
+        embed.Holds small' { big with cells := embed.frame small.cells ++ low'' } := by
+  obtain ⟨_, _, res⟩ := State.set_inv upd.hSet
   obtain ⟨low'', hLow⟩ :=
-    State.set_of_get win.got
-      (.agg (arr.take w.start ++ elems'.map embed.val ++ arr.drop (w.start + w.len)))
-  have lt := State.cellAt_lt win.cell
+    State.set_of_get upd.win.got
+      (.agg (upd.arr.take w.start ++ elems'.map embed.val ++ upd.arr.drop (w.start + w.len)))
+  have lt := State.cellAt_lt upd.win.cell
   refine
     ⟨low'', hLow,
       ⟨⟨low'', ?_, by
-          simp only [Low, hw]
-          exact ⟨elems', arr, ⟨got', len', win.got, win.fits, hLow⟩⟩⟩,
-        by simp [State.set_world hSet, holds.world], by simp [State.set_steps hSet, holds.steps]⟩⟩
+          simp only [Low, upd.hw]
+          exact ⟨elems', upd.arr, ⟨upd.got', upd.len', upd.win.got, upd.win.fits, hLow⟩⟩⟩,
+        by simp [State.set_world upd.hSet, holds.world], by
+        simp [State.set_steps upd.hSet, holds.steps]⟩⟩
   rw [res.cells,
     frame_set_window (by omega)
       (by
         rw [show small.cells.length - 1 - (small.cells.length - 1 - w.level) = w.level by omega,
-          at?_eq_some.mpr ⟨hw, rfl⟩]
+          at?_eq_some.mpr ⟨upd.hw, rfl⟩]
         rfl)]
 
 /-- Reading any path that does not name the window cell as a whole yields the moved value in the
@@ -610,7 +637,9 @@ private theorem Holds.set {embed : Embed} {small big : State} (holds : embed.Hol
       have klt := (List.getElem?_eq_some_iff.mp vres.found).1
       have klt' : k < (elems.map embed.val).length := by simpa using klt
       obtain ⟨low'', set'', holds'⟩ :=
-        holds.updateWindow hw win h res.got (by simp only [List.length_set, win.len])
+        holds.updateWindow
+          ⟨low, elems, arr, k :: rest, v, hw, win, h, res.got, by
+            simp only [List.length_set, win.len]⟩
       refine ⟨_, ?_, holds'⟩
       simp only [path, atp, shiftSel]
       refine State.set_above (st := ⟨low, [], 0⟩) (st' := ⟨low'', [], 0⟩) cells ?_
@@ -730,6 +759,7 @@ private theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed
         List.map_take, List.map_drop]
   | _ => simp [State.passArg, byRef] at h
 
+/-- Passing all arguments of a call in the caller's store yields the list of moved passed values. -/
 private theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds small big) :
     ∀ (tys : List Ty) (vs passed : List Val),
       embed.okVals vs = true →
@@ -766,21 +796,21 @@ private structure WriteResult (embed : Embed) (small' big' : State) : Prop where
   /-- no cell in `small'` names the window as a whole -/
   fine : embed.Fine small'
 
-private theorem Holds.writeArg {embed : Embed} {small big : State} (holds : embed.Holds small big) :
-    ∀ {small' : State} {v final : Val},
-      embed.Fine small →
-        embed.okVal v = true →
-        embed.okVal final = true →
-        small.writeArg v final = some small' →
-        ∃ big',
-          big.writeArg (embed.val v) (embed.val final) = some big' ∧
-            WriteResult embed small' big' := by
-  intro small' v final fine okV okF h
+/-- Writing back one exclusive argument in the caller's store preserves `WriteResult`. -/
+private theorem Holds.writeArg {embed : Embed} {small big small' : State} {v final : Val}
+    (res : WriteResult embed small big) :
+    embed.okVal v = true →
+      embed.okVal final = true →
+      small.writeArg v final = some small' →
+      ∃ big',
+        big.writeArg (embed.val v) (embed.val final) = some big' ∧
+          WriteResult embed small' big' := by
+  intro okV okF h
   cases v with
   | ref _ =>
     simp only [State.writeArg] at h
-    obtain ⟨big', set, holds'⟩ := holds.set h (by simpa [okVal] using okV)
-    exact ⟨big', set, ⟨holds', fine.set okF h⟩⟩
+    obtain ⟨big', set, holds'⟩ := res.holds.set h (by simpa [okVal] using okV)
+    exact ⟨big', set, ⟨holds', res.fine.set okF h⟩⟩
   | slice array start len =>
     cases final with
     | agg new =>
@@ -789,24 +819,25 @@ private theorem Holds.writeArg {embed : Embed} {small big : State} (holds : embe
       rename_i elems got
       split at h <;> try cases h
       rename_i newLen
-      have fine' := fine.set (okVal_splice (fine.get got) okF) h
+      have fine' := res.fine.set (okVal_splice (res.fine.get got) okF) h
       cases wh : embed.whole array
-      · obtain ⟨big', set, holds'⟩ := holds.set h wh
+      · obtain ⟨big', set, holds'⟩ := res.holds.set h wh
         refine ⟨big', ?_, ⟨holds', fine'⟩⟩
-        simp only [State.writeArg, val, vals_eq, holds.get got wh, offset_of_whole wh, Nat.zero_add,
-          List.length_map, newLen, ↓reduceIte]
+        simp only [State.writeArg, val, vals_eq, res.holds.get got wh, offset_of_whole wh,
+          Nat.zero_add, List.length_map, newLen, ↓reduceIte]
         simpa only [val, vals_eq, List.map_append, List.map_take, List.map_drop] using set
-      · obtain ⟨ws⟩ := holds.wholeSlice okV wh got
+      · obtain ⟨ws⟩ := res.holds.wholeSlice okV wh got
         rw [ws.arrEq] at h
-        obtain ⟨_, _, res⟩ := State.set_inv h
-        have hSetCell : _ = _ := Option.some.inj (by simpa only [Val.set] using res.set)
+        obtain ⟨_, _, sres⟩ := State.set_inv h
+        have hSetCell : _ = _ := Option.some.inj (by simpa only [Val.set] using sres.set)
         have := ws.inWindow
         have := ws.win.len
         obtain ⟨low'', set'', holds'⟩ :=
-          holds.updateWindow ws.hw ws.win h (by simpa only [← hSetCell] using res.got)
-            (by
+          res.holds.updateWindow
+            ⟨ws.low, elems, ws.arr, [], _, ws.hw, ws.win, h, by
+              simpa only [← hSetCell] using sres.got, by
               simp only [List.length_append, List.length_take, List.length_drop, newLen]
-              omega)
+              omega⟩
         refine ⟨_, ?_, ⟨holds', fine'⟩⟩
         rw [ws.arrEq]
         simp only [State.writeArg, val, vals_eq, path, offset, at?_eq_some.mpr ⟨ws.hw, rfl⟩,
@@ -826,6 +857,7 @@ private theorem Holds.writeArg {embed : Embed} {small big : State} (holds : embe
     | _ => simp only [State.writeArg, reduceCtorEq] at h
   | _ => simp only [State.writeArg, reduceCtorEq] at h
 
+/-- An `okVals`-checked list maps pointwise to `embed.val` under `Forall₂`. -/
 private theorem okVals_forall₂ (embed : Embed) :
     ∀ {vs : List Val},
       embed.okVals vs = true →
@@ -835,23 +867,23 @@ private theorem okVals_forall₂ (embed : Embed) :
     simp only [okVals, Bool.and_eq_true] at h
     exact .cons ⟨h.1, rfl⟩ (okVals_forall₂ embed h.2)
 
-private theorem Holds.writeBack {embed : Embed} :
-    ∀ (tys : List Ty) (vs finals : List Val) (small big small' : State),
-      embed.Holds small big →
-        embed.Fine small →
-        embed.okVals vs = true →
-        embed.okVals finals = true →
-        small.writeBack tys vs finals = some small' →
-        ∃ big',
-          big.writeBack tys (vs.map embed.val) (finals.map embed.val) = some big' ∧
-            WriteResult embed small' big' :=
-  fun tys vs finals small big small' holds fine okVs okFs h =>
+/-- Writing back all exclusive arguments of a call in the caller's store preserves
+`WriteResult`. -/
+private theorem Holds.writeBack {embed : Embed} {tys : List Ty} {vs finals : List Val}
+    {small big small' : State} (res : WriteResult embed small big) :
+    embed.okVals vs = true →
+      embed.okVals finals = true →
+      small.writeBack tys vs finals = some small' →
+      ∃ big',
+        big.writeBack tys (vs.map embed.val) (finals.map embed.val) = some big' ∧
+          WriteResult embed small' big' :=
+  fun okVs okFs h =>
   State.writeBack_rel (R := WriteResult embed) (V := fun a b =>
     embed.okVal a = true ∧ b = embed.val a)
-    (fun s1 s2 ty v1 v2 f1 f2 res hv hf wrote => by
+    (fun s1 s2 ty v1 v2 f1 f2 cur hv hf wrote => by
       rw [hv.2, hf.2]
-      exact res.holds.writeArg res.fine hv.1 hf.1 wrote)
-    ⟨holds, fine⟩ (okVals_forall₂ embed okVs) (okVals_forall₂ embed okFs) h
+      exact Holds.writeArg cur hv.1 hf.1 wrote)
+    res (okVals_forall₂ embed okVs) (okVals_forall₂ embed okFs) h
 
 /-! ### `Fits`, `Ran`, and atom/place evaluation -/
 
@@ -1005,6 +1037,7 @@ private theorem Fits.resolve {embed : Embed} {k : Nat} {small big : State}
       | rw [Nat.add_assoc]
       exact ⟨rfl, by simp [whole]⟩
 
+/-- Producing a single well-formed value after one tick satisfies `Embed.Ran`. -/
 private theorem ran_value {embed : Embed} {k : Nat} {small big : State}
     (fits : embed.Fits k small big) {v : Val} (ok : embed.okVal v = true) :
     embed.Ran (Outcome.value v small.tick) (Outcome.value (embed.val v) big.tick) :=
@@ -1215,7 +1248,7 @@ private theorem embed_call {ctx : Ctx} {embed : Embed} {k : Nat} {small big : St
   obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
   have okArgs := fits.fine.mapM found
   obtain ⟨big', written', hWb⟩ :=
-    Holds.writeBack sig.params vals r.finals small big st' fits.holds fits.fine okArgs
+    Holds.writeBack ⟨fits.holds, fits.fine⟩ okArgs
       ((okVals_iff embed _).mpr fun v m => okVal_free embed v (back.2 v m)) written
   have mapB := fits.mapM scope found
   have passB := fits.holds.passArgs sig.params vals passed okArgs passedFound

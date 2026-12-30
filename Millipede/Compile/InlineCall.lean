@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.InlineFrame
+import Millipede.Core.PathLens
 
 /-!
 # A substitute runs as its call
@@ -29,9 +30,11 @@ cells and world of `out`, whatever steps each counts. This is a `Prop`. -/
 public def Runs (ctx : Ctx) (e : Exp) (st : State) (out : Core.Outcome) : Prop :=
   ∀ st', st.Same st' → ∃ out', e.eval ctx st' = some out' ∧ out.Same out'
 
+/-- An outcome with `k` cells dropped from its state, as the ends of `k` scopes drop them. -/
 private def dropOut (k : Nat) (out : Core.Outcome) : Core.Outcome :=
   { out with state := { out.state with cells := out.state.cells.drop k } }
 
+/-- Popping one cell after dropping `k` cells drops `k + 1` cells. -/
 private theorem dropOut_succ (k : Nat) (out : Core.Outcome) :
     (dropOut k out).pop = dropOut (k + 1) out := by
   simp only [dropOut, Outcome.pop, State.pop, List.tail_drop]
@@ -47,11 +50,13 @@ public theorem Runs.same {ctx : Ctx} {e : Exp} {st : State} {a b : Core.Outcome}
   let ⟨o, ran, sameO⟩ := runs st' sameSt
   ⟨o, ran, same.trans sameO⟩
 
+/-- Lift a concrete `Exp.eval` witness into `Runs` up to `Outcome.Same`. -/
 private theorem Runs.of_eval {ctx : Ctx} {e : Exp} {st : State} {out out' : Core.Outcome}
     (ran : e.eval ctx st = some out) (same : out'.Same out) : Runs ctx e st out' := fun _ sameSt =>
   let ⟨o, ran', sameO⟩ := Exp.eval_same sameSt ran
   ⟨o, ran', same.trans sameO⟩
 
+/-- Compose `Runs` witnesses across a `letIn`, pushing the bound value and popping at exit. -/
 private theorem Runs.letIn {ctx : Ctx} {ty : Ty} {bound body : Exp} :
     ∀ {st mid : State} {v : Val} {out : Core.Outcome},
       Runs ctx bound st (.value v mid) →
@@ -64,12 +69,14 @@ private theorem Runs.letIn {ctx : Ctx} {ty : Ty} {bound body : Exp} :
   obtain ⟨o', ran', sameO⟩ := second (s.push v) (samePush sameS v)
   exact ⟨o'.pop, by simp only [Exp.eval, ran, ran', Option.map_some], samePop sameO⟩
 
+/-- Compose a single state-preserving `Exp.eval` binding step with a continuation `Runs`. -/
 private theorem Runs.bindStep {ctx : Ctx} {ty : Ty} {bound body : Exp} :
     ∀ {st : State} {v : Val} {out : Core.Outcome},
       bound.eval ctx st = some (.value v st.tick) →
         Runs ctx body (st.push v) out → Runs ctx (.letIn ty bound body) st out.pop :=
   fun hEval hNext => Runs.letIn (Runs.of_eval hEval ⟨rfl, rfl, rfl⟩) hNext
 
+/-- Compose `Runs` witnesses across sequential execution `Exp.seq`. -/
 private theorem Runs.seq {ctx : Ctx} {first second : Exp} :
     ∀ {st mid : State} {v : Val} {out : Core.Outcome},
       Runs ctx first st (.value v mid) →
@@ -82,6 +89,7 @@ private theorem Runs.seq {ctx : Ctx} {first second : Exp} :
   obtain ⟨o', ran', sameO⟩ := two s sameS
   exact ⟨o', by simpa only [Exp.eval, ran] using ran', sameO⟩
 
+/-- Strip a trivial `let _ = bound in var 0` wrapper from a `Runs` witness. -/
 private theorem Runs.of_letIn_var {ctx : Ctx} {ty : Ty} {bound : Exp} {st : State}
     {out : Core.Outcome} (runs : Runs ctx (.letIn ty bound (.atom (.var 0))) st out) :
     Runs ctx bound st out := by
@@ -121,6 +129,7 @@ private def Passes (st : State) (ty : Ty) (r t : Val) : Prop :=
     ∃ arr, st.get array = some (.agg arr) ∧ t = .agg ((arr.drop start).take len)
   | _, _ => False
 
+/-- The arguments passed by reference evaluate to the values of those parameters. -/
 private theorem refArgs_eval {f : Atom → Option Val} :
     ∀ (tys : List Ty) (as : List Atom) (vs : List Val),
       as.mapM f = some vs →
@@ -148,6 +157,7 @@ private theorem refArgs_byRef {α : Type} :
       exact ⟨byRef, refArgs_byRef tys vs⟩
     · exact refArgs_byRef tys vs
 
+/-- An argument passed by reference is the argument of a parameter. -/
 private theorem refArgs_getElem {α : Type} :
     ∀ (tys : List Ty) (vs : List α) (k : Nat) (ty : Ty) (v : α),
       (refArgs tys vs)[k]? = some (ty, v) → ∃ i : Nat, tys[i]? = some ty ∧ vs[i]? = some v
@@ -165,6 +175,7 @@ private theorem refArgs_getElem {α : Type} :
     · obtain ⟨i, a, b⟩ := refArgs_getElem tys vs k ty v h
       exact ⟨i + 1, a, b⟩
 
+/-- The values passed by reference are those a call passes for the arguments. -/
 private theorem refArgs_passed {st : State} :
     ∀ (tys : List Ty) (vals passed : List Val),
       st.passArgs tys vals = some passed →
@@ -193,6 +204,7 @@ private theorem refArgs_passed {st : State} :
     · simpa only [refArgs, byRef, Bool.false_eq_true, ↓reduceIte] using ih
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
 
+/-- The entry cells' targets are the values passed by reference. -/
 private theorem entryCells_targets :
     ∀ (tys : List Ty) (passed : List Val) (next : Nat) (entry : EntryCells),
       entryCells tys passed next = some entry →
@@ -218,6 +230,8 @@ private theorem entryCells_targets :
       simp [refArgs, byVal, ih.1, ih.2]
   | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by cases h
 
+/-- The types of the parameters passed by reference, when the inliner passes them: references,
+after one exclusive slice when no earlier parameter is passed by reference. -/
 private theorem refusal_shape {α : Type} :
     ∀ (refSeen : Bool) (tys : List Ty) (xs : List α),
       paramsRefusal refSeen tys = none →
@@ -257,11 +271,14 @@ private theorem refusal_shape {α : Type} :
       simpa only [refArgs, isRef, Bool.false_eq_true, ↓reduceIte] using
         refusal_shape refSeen tys xs h'
 
+/-- A function the inliner can substitute has parameters it can pass and a body in scope of
+them. -/
 private theorem refusal_none {g : Fn} (h : (refusal g).isNone = true) :
     paramsRefusal false g.sig.params = none ∧ inScope g.sig.params.length g.body = true := by
   simp only [refusal] at h
   (repeat' split at h) <;> simp_all
 
+/-- A call writes back only through its arguments passed by reference. -/
 private theorem writeBack_refArgs :
     ∀ (st : State) (tys : List Ty) (vals finals : List Val),
       tys.length = vals.length →
@@ -287,6 +304,7 @@ private theorem writeBack_refArgs :
       exact writeBack_refArgs st tys vs finals lengths
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by cases h
 
+/-- The final values of a function come only from its parameters passed by reference. -/
 private theorem finalValues_refArgs (st : State) :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat),
       tys.length = vals.length →
@@ -302,6 +320,8 @@ private theorem finalValues_refArgs (st : State) :
 
 /-! ## Binding chains before the body -/
 
+/-- The `let`s of the arguments passed by reference, the first under `k` bindings, push the
+arguments' values in order. -/
 private theorem bindRefs_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} :
     ∀ (refs : List (Ty × Atom)) (k : Nat) (vs : List Val) (st : State),
       (refs.map (·.2)).mapM (Atom.eval ctx.width (st.cells.drop k)) = some vs →
@@ -320,9 +340,14 @@ private theorem bindRefs_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} :
       Runs.bindStep (by simp only [Exp.eval, shiftAtom_eval, hv, Option.map_some])
         (bindRefs_runs more (k + 1) vs' (st.push v) hvs' (runs.congr ⟨by simp [State.push], rfl⟩))
 
+/-- The copy a substitute binds for a target: `()` for a slice's, whose elements stay in the
+caller's array, and the target itself for a reference's. -/
 private def copy (ty : Ty) (t : Val) : Val :=
   if isSlice ty then .unit else t
 
+/-- The `let`s of the copies push the values the references point at in order, and `()` for a
+slice. Each copy reads through the reference `count` bindings down, the next reference after the
+copies made. -/
 private theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {count : Nat}
     {base : State} :
     ∀ (tys : List Ty) (refs targets done mid : List Val) (st : State),
@@ -378,6 +403,7 @@ private theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {c
     _ :: _, _, _, _, _, h, _, _, _, _ | _ :: _, _ :: _, [], _, _, _, _, h, _, _, _, _ => by
     simp at h
 
+/-- Pointwise property on the by-reference entries of `(tys, vs)` indexed from `j`. -/
 private abbrev OnRefArgs (tys : List Ty) (vs : List Val) (j : Nat) (P : Nat → Ty → Val → Prop) :
     Prop :=
   ∀ (k : Nat) (ty : Ty) (v : Val), (refArgs tys vs)[k]? = some (ty, v) → P (j + k) ty v
@@ -396,6 +422,7 @@ private theorem OnRefArgs.cons_val {P : Nat → Ty → Val → Prop} :
       ty.isByRef = false → OnRefArgs (ty :: tys) (v :: vs) j P → OnRefArgs tys vs j P :=
   fun byVal h k ty' v' m => h k ty' v' (by simpa [refArgs, byVal] using m)
 
+/-- How `embed` and the caller's `refs` list match the `j`th by-reference parameter value. -/
 private abbrev RefBindAt (embed : Embed) (refs : List Val) (j : Nat) (ty : Ty) (v : Val) : Prop :=
   match ty with
   | .ref .. => embed.at? j = none
@@ -403,6 +430,7 @@ private abbrev RefBindAt (embed : Embed) (refs : List Val) (j : Nat) (ty : Ty) (
     ∀ elems, v = .agg elems → refs[j]? = some (embed.val (.slice ⟨j, []⟩ 0 elems.length))
   | _ => True
 
+/-- The parameters of the callee's frame name the window only through its elements. -/
 private theorem params_fine {embed : Embed} :
     ∀ (tys : List Ty) (passed : List Val) (j : Nat) (entry : EntryCells),
       (∀ v ∈ passed, refFree v = true) →
@@ -445,125 +473,267 @@ private theorem params_fine {embed : Embed} :
             params_fine tys vs j entry' free.2 (OnRefArgs.cons_val byVal byRefOk) found'⟩
   | [], _ :: _, _, _, _, _, h | _ :: _, [], _, _, _, _, h => by cases h
 
-private theorem bindParams_step_ref {ctx : Ctx} {embed : Embed} {count i j : Nat}
-    {refs base : List Val} :
-    ∀ {st : State} {ty : Ty} {tys : List Ty} {here : Val} {later : List Val} {entry : EntryCells},
-      ty.isByRef = true →
-        RefBindAt embed refs j ty here →
-        entryCells (ty :: tys) (here :: later) j = some entry →
-        j + entry.targets.length = count →
-        st.cells.drop (count + i) = refs.reverse ++ base →
-        refs.length = count →
-        st.cells.length = i + count + embed.below.length →
-        ∃ ent' pVal,
-          (entryCells tys later (j + 1) = some ent' ∧
-              entry = ⟨pVal :: ent'.params, here :: ent'.targets⟩) ∧
-            (if isSlice ty then Exp.atom (.var (2 * count + i - j - 1))
-                  else Exp.borrow ty.isExclusive (.var (count + i - j - 1))).eval
-                ctx st =
-              some (.value (embed.val pVal) st.tick) := by
-  intro st ty tys here later entry isRef hHead found counted low refsLen len
-  simp only [entryCells] at found
-  split at found <;> try cases found
-  · obtain ⟨ent', f', rfl⟩ := Option.map_eq_some_iff.mp found
-    simp only [List.length_cons] at counted
-    refine ⟨ent', _, ⟨f', rfl⟩, ?_⟩
-    simp only [isSlice, Bool.false_eq_true, ↓reduceIte, Exp.eval, Place.resolve,
-      ite_eq_left (by omega : count + i - j - 1 < st.cells.length), Option.map_some, Embed.val,
-      Embed.path, hHead]
-    congr 4
-    omega
-  · obtain ⟨ent', f', rfl⟩ := Option.map_eq_some_iff.mp found
-    simp only [List.length_cons] at counted
-    refine ⟨ent', _, ⟨f', rfl⟩, ?_⟩
-    simp only [isSlice, ↓reduceIte, Exp.eval, Atom.eval]
-    rw [show 2 * count + i - j - 1 = (count + i) + (count - 1 - j) by omega, ← List.getElem?_drop,
-      low,
-      List.getElem?_append_left
-        (by simpa only [List.length_reverse, refsLen] using (show count - 1 - j < count by omega)),
-      List.getElem?_reverse (by omega), refsLen, show count - 1 - (count - 1 - j) = j by omega,
-      hHead _ rfl]
-    rfl
-  · rename_i notRef notSlice _
-    cases ty <;>
-      first
-      | exact False.elim (Bool.noConfusion isRef)
-      | exact False.elim (notRef _ _ rfl)
-      | exact False.elim (notSlice _ _ rfl)
+/-- Static environment shared across every recursive step of `bindParams_runs`. This is a mix of
+data and proof. -/
+private structure BindParamsEnv where
+  /-- execution context -/
+  ctx : Ctx
+  /-- store embedding for the callee frame -/
+  embed : Embed
+  /-- transformed callee body to run once all parameters are bound -/
+  body : Exp
+  /-- target outcome of running `body` -/
+  out : Core.Outcome
+  /-- total number of by-reference parameters -/
+  count : Nat
+  /-- caller cells beneath the by-reference arguments -/
+  base : List Val
+  /-- caller by-reference argument values -/
+  refs : List Val
+  /-- caller state witnessing `State.passArgs` -/
+  any : State
+  /-- `refs` holds one value per by-reference parameter -/
+  refsLen : refs.length = count
 
-private theorem bindParams_runs {ctx : Ctx} {embed : Embed} {body : Exp} {out : Core.Outcome} :
-    ∀ {count : Nat} {base refs : List Val} {any : State} (tys : List Ty) (as : List Atom)
-      (vals passed : List Val) (i j : Nat) (entry : EntryCells) (st : State),
-      as.mapM (Atom.eval ctx.width base) = some vals →
-        any.passArgs tys vals = some passed →
-        (∀ v ∈ passed, refFree v = true) →
-        OnRefArgs tys passed j (RefBindAt embed refs) →
-        entryCells tys passed j = some entry →
-        j + entry.targets.length = count →
-        st.cells.drop (count + i) = refs.reverse ++ base →
-        refs.length = count →
-        st.cells.length = i + count + embed.below.length →
-        Runs ctx body { st with cells := (entry.params.map embed.val).reverse ++ st.cells } out →
-        Runs ctx (bindParams body count tys as i j) st (dropOut tys.length out)
-  | _, _, _, _, [], [], _, [], _, _, _, _, hEval, _, _, _, found, _, _, _, _, runs => by
-    cases hEval
-    cases found
-    exact runs.congr ⟨rfl, rfl⟩
-  | _, _, _, _, [], [], _, _ :: _, _, _, _, _, hEval, hPass, _, _, _, _, _, _, _, _ => by
-    cases hEval
-    cases hPass
-  | _, _, _, _, _ :: _, _ :: _, [], _, _, _, _, _, hEval, _, _, _, _, _, _, _, _, _ => by
-    have := mapM_option_length hEval
-    simp at this
-  | count, base, refs, any, ty :: tys, a :: as, val :: vs, passed, i, j, entry, st, hEval, hPass,
-    free, refOk, found, counted, low, refsLen, len, runs => by
+/-- Induction state at step `(i, j)` of `bindParams_runs` for remaining parameters `(tys, as)`.
+This is a mix of data and proof. -/
+private structure BindStep (env : BindParamsEnv) (tys : List Ty) (as : List Atom) (i j : Nat)
+    (st : State) where
+  /-- evaluated argument values for `as` in `env.base` -/
+  vals : List Val
+  /-- passed values for `tys` -/
+  passed : List Val
+  /-- callee entry cells for `(tys, passed)` starting at target level `j` -/
+  entry : EntryCells
+  /-- `as` evaluate to `vals` in `env.base` -/
+  hEval : as.mapM (Atom.eval env.ctx.width env.base) = some vals
+  /-- passing `vals` at `tys` yields `passed` -/
+  hPass : env.any.passArgs tys vals = some passed
+  /-- passed values contain no references -/
+  free : ∀ v ∈ passed, refFree v = true
+  /-- remaining by-reference arguments match `env.embed` and `env.refs` -/
+  refOk : OnRefArgs tys passed j (RefBindAt env.embed env.refs)
+  /-- `entryCells` succeeds on `(tys, passed)` from level `j` -/
+  found : entryCells tys passed j = some entry
+  /-- `j` plus remaining target cells equals `env.count` -/
+  counted : j + entry.targets.length = env.count
+  /-- cells below `env.count + i` are `env.refs.reverse ++ env.base` -/
+  low : st.cells.drop (env.count + i) = env.refs.reverse ++ env.base
+  /-- stack depth matches `i + env.count + env.embed.below.length` -/
+  len : st.cells.length = i + env.count + env.embed.below.length
+  /-- running `env.body` once `entry.params` are pushed produces `env.out` -/
+  runs :
+    Runs env.ctx env.body { st with cells := (entry.params.map env.embed.val).reverse ++ st.cells }
+      env.out
+
+/-- Result of one parameter-binding step `e` in `bindParams_runs`, yielding the pushed value,
+evaluation proof, and the advanced `BindStep` invariant at target index `j'`. This is a mix of
+data and proof. -/
+private structure BindStepOut (env : BindParamsEnv) (e : Exp) (tys : List Ty) (as : List Atom)
+    (i j' : Nat) (st : State) where
+  /-- moved parameter value pushed onto `st` -/
+  bound : Val
+  /-- the binding expression `e` evaluates to `bound` without mutating cells -/
+  eval : e.eval env.ctx st = some (.value bound st.tick)
+  /-- `BindStep` invariant for the remaining parameters after pushing `bound` -/
+  next : BindStep env tys as (i + 1) j' (st.push bound)
+
+/-- Unpacked head-argument evaluation and passing facts from a cons `BindStep`. This is a mix of
+data and proof. -/
+private structure BindStepHead (env : BindParamsEnv) (ty : Ty) (tys : List Ty) (a : Atom)
+    (as : List Atom) (i j : Nat) (st : State) (s : BindStep env (ty :: tys) (a :: as) i j st) where
+  /-- evaluated head argument value -/
+  val : Val
+  /-- evaluated tail argument values -/
+  vs : List Val
+  /-- passed head value -/
+  here : Val
+  /-- passed tail values -/
+  later : List Val
+  /-- `a` evaluates to `val` in `env.base` -/
+  hA : a.eval env.ctx.width env.base = some val
+  /-- `as` evaluate to `vs` in `env.base` -/
+  hAs : as.mapM (Atom.eval env.ctx.width env.base) = some vs
+  /-- passing `val` at `ty` yields `here` -/
+  hOne : env.any.passArg ty val = some here
+  /-- passing `vs` at `tys` yields `later` -/
+  hRest : env.any.passArgs tys vs = some later
+  /-- `here` holds no references -/
+  freeHead : refFree here = true
+  /-- every value in `later` holds no references -/
+  freeTail : ∀ v ∈ later, refFree v = true
+  /-- by-reference binding relation on `(ty :: tys, here :: later)` -/
+  refOk : OnRefArgs (ty :: tys) (here :: later) j (RefBindAt env.embed env.refs)
+  /-- `entryCells` on `(ty :: tys, here :: later)` yields `s.entry` -/
+  found : entryCells (ty :: tys) (here :: later) j = some s.entry
+
+/-- Unpack the head argument evaluation and passing witnesses from a cons `BindStep`. -/
+private theorem BindStep.uncons {env : BindParamsEnv} {i j : Nat} {st : State} :
+    ∀ {ty : Ty} {tys : List Ty} {a : Atom} {as : List Atom}
+      (s : BindStep env (ty :: tys) (a :: as) i j st),
+      Nonempty (BindStepHead env ty tys a as i j st s) := by
+  intro ty tys a as s
+  cases hVals : s.vals with
+  | nil =>
+    have := mapM_option_length s.hEval
+    simp [hVals] at this
+  | cons val vs =>
+    have hEval := s.hEval
+    have hPass := s.hPass
+    rw [hVals] at hEval hPass
     have ⟨hA, hAs⟩ := mapM_option_cons_inv.mp hEval
     simp only [State.passArgs] at hPass
     split at hPass <;> try cases hPass
     rename_i here later hOne hRest
-    simp only [List.mem_cons, forall_eq_or_imp] at free
-    have low' : ∀ x, (st.push x).cells.drop (count + (i + 1)) = refs.reverse ++ base := fun _ => by
-      rwa [show count + (i + 1) = (count + i) + 1 by omega]
-    have len' : ∀ x, (st.push x).cells.length = i + 1 + count + embed.below.length := fun _ => by
-      simp only [State.push, List.length_cons, len]
-      omega
+    have hPassed : s.passed = here :: later := (Option.some.inj hPass).symm
+    have hFree := s.free
+    have hRefOk := s.refOk
+    have hFound := s.found
+    rw [hPassed] at hFree hRefOk hFound
+    have hFree := List.forall_mem_cons.mp hFree
+    exact ⟨⟨val, vs, here, later, hA, hAs, hOne, hRest, hFree.1, hFree.2, hRefOk, hFound⟩⟩
+
+/-- Pushing one value onto `st` preserves the `low` drop invariant at `i + 1`. -/
+private theorem BindStep.push_low {env : BindParamsEnv} {tys : List Ty} {as : List Atom} {i j : Nat}
+    {st : State} (s : BindStep env tys as i j st) :
+    ∀ x : Val, (st.push x).cells.drop (env.count + (i + 1)) = env.refs.reverse ++ env.base :=
+  fun _ => by
+  simpa [State.push, show env.count + (i + 1) = (env.count + i) + 1 by omega] using s.low
+
+/-- Pushing one value onto `st` increments the `len` stack-depth invariant to `i + 1`. -/
+private theorem BindStep.push_len {env : BindParamsEnv} {tys : List Ty} {as : List Atom} {i j : Nat}
+    {st : State} (s : BindStep env tys as i j st) :
+    ∀ x : Val, (st.push x).cells.length = i + 1 + env.count + env.embed.below.length := fun _ => by
+  simp only [State.push, List.length_cons, s.len]
+  omega
+
+/-- One by-reference step of `bindParams_runs` evaluates either a borrow of the copy cell or a
+lookup of the slice argument and advances `BindStep`. -/
+private theorem bindParams_step_ref {env : BindParamsEnv} {i j : Nat} {st : State} :
+    ∀ {ty : Ty} {tys : List Ty} {a : Atom} {as : List Atom},
+      ty.isByRef = true →
+        BindStep env (ty :: tys) (a :: as) i j st →
+        Nonempty
+          (BindStepOut env
+            (if isSlice ty then Exp.atom (.var (2 * env.count + i - j - 1))
+            else Exp.borrow ty.isExclusive (.var (env.count + i - j - 1)))
+            tys as i (j + 1) st) := by
+  intro ty tys a as isRef s
+  obtain ⟨u⟩ := s.uncons
+  obtain ⟨hHead, hShift⟩ := OnRefArgs.cons_ref isRef u.refOk
+  have hFound := u.found
+  have hCounted := s.counted
+  have hLen := s.len
+  simp only [entryCells] at hFound
+  split at hFound <;> try cases hFound
+  · obtain ⟨ent', f', hEq⟩ := Option.map_eq_some_iff.mp hFound
+    simp only [← hEq, List.length_cons] at hCounted
+    refine
+      ⟨⟨env.embed.val (.ref ⟨j, []⟩), ?_,
+          ⟨u.vs, u.later, ent', u.hAs, u.hRest, u.freeTail, hShift, f', by omega, s.push_low _,
+            s.push_len _, s.runs.congr ⟨by simp [← hEq, State.push], rfl⟩⟩⟩⟩
+    simp only [isSlice, Bool.false_eq_true, ↓reduceIte, Exp.eval, Place.resolve,
+      ite_eq_left (by omega : env.count + i - j - 1 < st.cells.length), Option.map_some, Embed.val,
+      Embed.path, hHead]
+    congr 4
+    omega
+  · obtain ⟨ent', f', hEq⟩ := Option.map_eq_some_iff.mp hFound
+    simp only [← hEq, List.length_cons] at hCounted
+    have hRefsLen := env.refsLen
+    refine
+      ⟨⟨env.embed.val (.slice ⟨j, []⟩ 0 _), ?_,
+          ⟨u.vs, u.later, ent', u.hAs, u.hRest, u.freeTail, hShift, f', by omega, s.push_low _,
+            s.push_len _,
+            s.runs.congr
+              ⟨by
+                simp only [← hEq, State.push, List.map_cons, List.reverse_cons, List.append_assoc,
+                  List.singleton_append]
+                rfl, rfl⟩⟩⟩⟩
+    simp only [isSlice, ↓reduceIte, Exp.eval, Atom.eval]
+    rw [show 2 * env.count + i - j - 1 = (env.count + i) + (env.count - 1 - j) by omega, ←
+      List.getElem?_drop, s.low,
+      List.getElem?_append_left
+        (by
+          simpa only [List.length_reverse, env.refsLen] using
+            (show env.count - 1 - j < env.count by omega)),
+      List.getElem?_reverse (by omega), env.refsLen,
+      show env.count - 1 - (env.count - 1 - j) = j by omega, hHead _ ‹_›]
+    rfl
+  · rename_i notRef notSlice _
+    rcases byRef_cases isRef with ⟨_, _, h⟩ | ⟨_, _, h⟩
+    · exact False.elim (notRef _ _ h)
+    · exact False.elim (notSlice _ _ h)
+
+/-- One by-value step of `bindParams_runs` evaluates the shifted argument atom in `env.base` and
+advances `BindStep`. -/
+private theorem bindParams_step_val {env : BindParamsEnv} {i j : Nat} {st : State} :
+    ∀ {ty : Ty} {tys : List Ty} {a : Atom} {as : List Atom},
+      ty.isByRef = false →
+        BindStep env (ty :: tys) (a :: as) i j st →
+        Nonempty (BindStepOut env (.atom (shiftAtom (2 * env.count + i) a)) tys as i j st) := by
+  intro ty tys a as isRef s
+  obtain ⟨u⟩ := s.uncons
+  have hOne := u.hOne
+  simp only [State.passArg, isRef, Option.some.injEq] at hOne
+  have hFound := u.found
+  rw [← hOne] at hFound
+  have hEnt :
+    (entryCells tys u.later j).map (fun l => ⟨u.val :: l.params, l.targets⟩) = some s.entry := by
+    cases ty <;>
+      first
+      | exact False.elim (Bool.noConfusion isRef)
+      | simpa only [entryCells] using hFound
+  obtain ⟨ent', f', hEq⟩ := Option.map_eq_some_iff.mp hEnt
+  have below : st.cells.drop (2 * env.count + i) = env.base := by
+    rw [show 2 * env.count + i = (env.count + i) + env.count by omega, ← List.drop_drop, s.low,
+      List.drop_left' (by simp [env.refsLen])]
+  exact
+    ⟨⟨u.val, by simp [Exp.eval, shiftAtom_eval, below, u.hA],
+        ⟨u.vs, u.later, ent', u.hAs, u.hRest, u.freeTail, OnRefArgs.cons_val isRef u.refOk, f', by
+          simpa [← hEq] using s.counted, s.push_low _, s.push_len _,
+          s.runs.congr
+            ⟨by
+              simp [← hEq, State.push,
+                Embed.val_free env.embed u.val (by simpa only [hOne] using u.freeHead)],
+              rfl⟩⟩⟩⟩
+
+/-- The `let`s of the parameters push the callee's entry cells, moved by `embed`. A reference
+parameter, the `j`th passed by reference, borrows its copy, which sits at level `j` above the
+cells below the frame; a slice parameter is its argument, `count` bindings below its copy; and
+any other parameter is bound to its argument, read in the caller's cells below the arguments
+passed by reference and their copies. -/
+private theorem bindParams_runs {env : BindParamsEnv} :
+    ∀ (tys : List Ty) (as : List Atom) (i j : Nat) (st : State),
+      BindStep env tys as i j st →
+        Runs env.ctx (bindParams env.body env.count tys as i j) st (dropOut tys.length env.out)
+  | [], [], _i, _j, _st, s => by
+    have hVals : s.vals = [] := (Option.some.inj s.hEval).symm
+    have hPass := s.hPass
+    rw [hVals] at hPass
+    have hPassed : s.passed = [] := (Option.some.inj hPass).symm
+    have hFound := s.found
+    rw [hPassed] at hFound
+    have hEntry : s.entry = ⟨[], []⟩ := (Option.some.inj hFound).symm
+    exact s.runs.congr ⟨by simp [hEntry], rfl⟩
+  | ty :: tys, a :: as, i, j, st, s => by
     rw [List.length_cons, ← dropOut_succ]
     simp only [bindParams]
     by_cases isRef : ty.isByRef
-    · obtain ⟨hHead, hShift⟩ := OnRefArgs.cons_ref isRef refOk
-      obtain ⟨ent', _, hStep⟩ := bindParams_step_ref isRef hHead found counted low refsLen len
-      obtain ⟨⟨f', rfl⟩, hEv⟩ := hStep
-      simp only [List.length_cons] at counted
+    · obtain ⟨step⟩ := bindParams_step_ref isRef s
       simp only [isRef, ↓reduceIte]
-      exact
-        Runs.bindStep hEv
-          (bindParams_runs tys as vs later (i + 1) (j + 1) ent' _ hAs hRest free.2 hShift f'
-            (by omega) (low' _) refsLen (len' _) (runs.congr ⟨by simp [State.push], rfl⟩))
+      exact Runs.bindStep step.eval (bindParams_runs tys as (i + 1) (j + 1) _ step.next)
     · simp only [Bool.not_eq_true] at isRef
-      simp only [State.passArg, isRef, Option.some.injEq] at hOne
-      subst hOne
-      have hEnt :
-        (entryCells tys later j).map (fun l => ⟨val :: l.params, l.targets⟩) = some entry := by
-        cases ty <;>
-          first
-          | exact False.elim (Bool.noConfusion isRef)
-          | simpa only [entryCells] using found
-      obtain ⟨ent', f', rfl⟩ := Option.map_eq_some_iff.mp hEnt
-      have below : st.cells.drop (2 * count + i) = base := by
-        rw [show 2 * count + i = (count + i) + count by omega, ← List.drop_drop, low,
-          List.drop_left' (by simp [refsLen])]
+      obtain ⟨step⟩ := bindParams_step_val isRef s
       simp only [isRef, Bool.false_eq_true, ↓reduceIte]
-      exact
-        Runs.bindStep (by simp [Exp.eval, shiftAtom_eval, below, hA])
-          (bindParams_runs tys as vs later (i + 1) j ent' _ hAs hRest free.2
-            (OnRefArgs.cons_val isRef refOk) f' counted (low' val) refsLen (len' val)
-            (runs.congr ⟨by simp [State.push, Embed.val_free embed val free.1], rfl⟩))
-  | _, _, _, _, [], _ :: _, _, _, _, _, _, _, hEval, hPass, _, _, _, _, _, _, _, _ => by
-    have h1 := (State.passArgs_length hPass).1
-    have h2 := mapM_option_length hEval
+      exact Runs.bindStep step.eval (bindParams_runs tys as (i + 1) j _ step.next)
+  | [], _ :: _, _i, _j, _st, s => by
+    have h1 := (State.passArgs_length s.hPass).1
+    have h2 := mapM_option_length s.hEval
     simp [h1] at h2
-  | _, _, _, _, _ :: _, [], _, _, _, _, _, _, hEval, hPass, _, _, _, _, _, _, _, _ => by
-    cases hEval
+  | _ :: _, [], _i, _j, _st, s => by
+    have hVals : s.vals = [] := (Option.some.inj s.hEval).symm
+    have hPass := s.hPass
+    rw [hVals] at hPass
     cases hPass
 
 /-! ## Write-back chain after the body -/
@@ -593,6 +763,8 @@ public theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} 
     omega, fun ty m => at'.isRef ty (.tail _ m), fun k r found => by
     simpa [Nat.add_assoc, Nat.add_comm 1] using at'.refs (k + 1) r found⟩
 
+/-- The write-back assigns each copy back through its reference, as `State.writeBack` writes the
+final values, which the copies hold, back to the places the references name. -/
 private theorem writeBacks_runs {ctx : Ctx} {count : Nat} {top : List Val} {val : Val}
     {target : State} (value : top[0]? = some val) :
     ∀ (tys : List Ty) (refs finals : List Val) (j : Nat) (cur st : State),
@@ -654,6 +826,7 @@ private theorem writeBacks_runs {ctx : Ctx} {count : Nat} {top : List Val} {val 
             ⟨rfl, rfl, rfl⟩)
           (writeBacks_runs value tys refs finals' (j + 1) cur1 _ at'.next more written rfl)
 
+/-- Final values read from cells that hold the images of others are the images. -/
 private theorem finalValues_map {a b : State} {f : Val → Val} :
     ∀ (tys : List Ty) (next : Nat) (finals : List Val),
       (∀ ty ∈ tys, ty.isByRef = true) →
@@ -692,6 +865,8 @@ private theorem writeBacks_shared {count : Nat} :
     simp only [writeBacks, shared.1, Bool.false_eq_true, ↓reduceIte]
     exact writeBacks_shared tys (j + 1) shared.2
 
+/-- The cells above the body's value, the targets' cells of a frame moved by `embed`, hold the
+moved values of the frame's cells, counted from level 0 of the frame, outside the window. -/
 private theorem cellAt_top {embed : Embed} {frame : State} :
     ∀ {value : Val} {rest : List Val} {params count level : Nat},
       frame.cells.length = params + count →
@@ -722,6 +897,7 @@ private theorem cellAt_top {embed : Embed} {frame : State} :
     show frame.cells.length - 1 - (params + count - 1 - level) = level by omega, free]
   rfl
 
+/-- The arguments passed by reference are found `2 * count` cells down from the body's value. -/
 private theorem getElem_top :
     ∀ {value : Val} {copies refs : List Val} {count k : Nat},
       copies.length = count →
@@ -991,6 +1167,8 @@ private abbrev Laid.mid {setup : CallSetup} (laid : Laid setup) : State :=
         laid.st1.cells
     world := setup.outB.state.world }
 
+/-- A call whose by-reference parameters are all references yields a `Laid` witness with no
+window. -/
 private theorem laid_of_allRef (setup : CallSetup)
     (allRef : ∀ ty ∈ setup.tys, ∃ ex t, ty = .ref ex t) : Nonempty (Laid setup) := by
   let embed : Embed := ⟨setup.refs.reverse ++ setup.st.cells, none⟩
@@ -1051,6 +1229,7 @@ private structure SliceSetup (setup : CallSetup) where
 private abbrev SliceSetup.win {setup : CallSetup} (slice : SliceSetup setup) : Window :=
   ⟨0, slice.array, slice.start, ((slice.arr.drop slice.start).take slice.len).length⟩
 
+/-- The window embedding constructed for a leading exclusive slice parameter. -/
 private abbrev SliceSetup.embed {setup : CallSetup} (slice : SliceSetup setup) : Embed :=
   ⟨setup.refs.reverse ++ setup.st.cells, some slice.win⟩
 
@@ -1084,6 +1263,8 @@ private theorem SliceSetup.onRefArgs {setup : CallSetup} (slice : SliceSetup set
     obtain ⟨ex, t, rfl⟩ := slice.restRef ty (List.mem_of_getElem? tyAt)
     exact (by simpa only [Nat.zero_add] using hRef (k + 1) ex t val (by omega))
 
+/-- The callee's initial entry cells satisfy `Embed.Fits` under a leading exclusive slice
+embedding. -/
 private theorem laid_of_slice_fits (setup : CallSetup) (slice : SliceSetup setup) :
     slice.embed.Fits setup.g.sig.params.length
       ⟨setup.entry.params.reverse ++ setup.entry.targets.reverse, setup.st.world, 0⟩
@@ -1131,6 +1312,7 @@ private theorem laid_of_slice_fits (setup : CallSetup) (slice : SliceSetup setup
       setup.targetsLen]
     omega
 
+/-- Entry frame layout and parameter binding obligations for `laid_of_slice`. -/
 private theorem laid_of_slice_frame (setup : CallSetup) (slice : SliceSetup setup)
     (lenEq : ((slice.arr.drop slice.start).take slice.len).length = slice.len) :
     slice.embed.frame (setup.entry.params.reverse ++ setup.entry.targets.reverse) =
@@ -1157,14 +1339,24 @@ private theorem laid_of_slice_frame (setup : CallSetup) (slice : SliceSetup setu
       Embed.shiftSel, List.append_nil, Nat.add_zero, Option.some.injEq, Val.slice.injEq, true_and]
     exact lenEq.symm
 
+/-- Outcome of splitting off the leading exclusive slice write-back from the post-body
+`LowWindow` witness. This is a mix of data and proof. -/
+private structure SliceSplit (setup : CallSetup) (slice : SliceSetup setup) (low : List Val) where
+  /-- caller state after writing back the leading exclusive slice -/
+  st1 : State
+  /-- the initial slice run has length `slice.len` -/
+  lenRun : ((slice.arr.drop slice.start).take slice.len).length = slice.len
+  /-- remaining final values extracted after the leading slice -/
+  finalsAt : finalValues setup.outB.state (setup.tys.drop 1) 1 = some (setup.finals.drop 1)
+  /-- remaining write-back from `st1` produces `setup.st2` -/
+  written :
+    st1.writeBack (setup.tys.drop 1) (setup.refs.drop 1) (setup.finals.drop 1) = some setup.st2
+  /-- the post-body low cells equal `setup.refs.reverse ++ st1.cells` -/
+  lowEq : low = setup.refs.reverse ++ st1.cells
+
+/-- A post-body `LowWindow` witness splits off the leading slice write-back. -/
 private theorem laid_of_slice_split (setup : CallSetup) (slice : SliceSetup setup) {low : List Val}
-    (lowIs : slice.embed.Low setup.outB.state low) :
-    ∃ st1 : State,
-      ((slice.arr.drop slice.start).take slice.len).length = slice.len ∧
-        (finalValues setup.outB.state (setup.tys.drop 1) 1 = some (setup.finals.drop 1) ∧
-          st1.writeBack (setup.tys.drop 1) (setup.refs.drop 1) (setup.finals.drop 1) =
-            some setup.st2 ∧
-          low = setup.refs.reverse ++ st1.cells) := by
+    (lowIs : slice.embed.Low setup.outB.state low) : Nonempty (SliceSplit setup slice low) := by
   obtain ⟨E', arr', win⟩ := lowIs
   obtain rfl : arr' = slice.arr := by
     simpa only [slice.getBelow, Option.some.injEq, Val.agg.injEq] using win.got.symm
@@ -1196,12 +1388,14 @@ private theorem laid_of_slice_split (setup : CallSetup) (slice : SliceSetup setu
   rw [valE', lenRun] at setLow
   rw [setLow, Option.some.injEq] at above
   exact
-    ⟨st1, lenRun, by
-      simpa only [slice.tysEq, hfin, List.drop_succ_cons, List.drop_zero] using restFinals, by
-      simpa only [slice.tysEq, slice.refsEq, hfin, List.drop_succ_cons, List.drop_zero] using
-        writtenR,
-      congrArg State.cells above⟩
+    ⟨⟨st1, lenRun, by
+        simpa only [slice.tysEq, hfin, List.drop_succ_cons, List.drop_zero] using restFinals, by
+        simpa only [slice.tysEq, slice.refsEq, hfin, List.drop_succ_cons, List.drop_zero] using
+          writtenR,
+        congrArg State.cells above⟩⟩
 
+/-- A call whose by-reference parameters begin with an exclusive slice followed by references
+yields a `Laid` witness. -/
 private theorem laid_of_slice (setup : CallSetup) {t0 : Ty} {restTys : List Ty}
     (tysEq : setup.tys = .slice true t0 :: restTys)
     (restRef : ∀ ty ∈ restTys, ∃ ex t, ty = .ref ex t) : Nonempty (Laid setup) := by
@@ -1230,17 +1424,18 @@ private theorem laid_of_slice (setup : CallSetup) {t0 : Ty} {restTys : List Ty}
             ⟨setup.entry.params.reverse ++ setup.entry.targets.reverse, setup.st.world, 0⟩ _
             setup.outB setup.movable setup.scope (laid_of_slice_fits setup slice) setup.ranB
         obtain ⟨low, cells, lowIs⟩ := evalOut.ran.holds.cells
-        obtain ⟨st1, lenRun, hSplit⟩ := laid_of_slice_split setup slice lowIs
-        obtain ⟨hFrame, hBind⟩ := laid_of_slice_frame setup slice lenRun
+        obtain ⟨sp⟩ := laid_of_slice_split setup slice lowIs
+        obtain ⟨hFrame, hBind⟩ := laid_of_slice_frame setup slice sp.lenRun
         exact
-          ⟨⟨slice.embed, 1, st1, outB', rfl, hFrame, runs, evalOut, hBind, by simp [slice.tysEq],
+          ⟨⟨slice.embed, 1, sp.st1, outB', rfl, hFrame, runs, evalOut, hBind, by simp [slice.tysEq],
               slice.free, by simpa [slice.tysEq] using restRef, fun _ => by
-              simp [slice.tysEq, writeBacks, writesBack], hSplit.1, hSplit.2.1, by
-              simpa only [hSplit.2.2, List.append_assoc] using cells⟩⟩
+              simp [slice.tysEq, writeBacks, writesBack], sp.finalsAt, sp.written, by
+              simpa only [sp.lowEq, List.append_assoc] using cells⟩⟩
       | _ => simp [Passes] at hPass
 
 /-! ## Running the substitute from a `Laid` layout -/
 
+/-- The post-body write-back runs from the mid state with `setup.result` pushed. -/
 private theorem runs_of_laid_writeBack (setup : CallSetup) (laid : Laid setup) :
     Runs setup.ctx (writeBacks setup.count (setup.tys.drop laid.j0) laid.j0)
       (laid.mid.push setup.result)
@@ -1288,6 +1483,8 @@ private theorem runs_of_laid_writeBack (setup : CallSetup) (laid : Laid setup) :
         laid.finalsAt
     rwa [Embed.vals_free' fun v m => setup.back.2 v (List.mem_of_mem_drop m)] at mapped
 
+/-- The parameter-binding block followed by the transformed body runs to `dropOut` of
+`unretOutcome laid.outB'`. -/
 private theorem runs_of_laid_params (setup : CallSetup)
     (hTransform : TransformSound setup.ctx setup.transform setup.g) (laid : Laid setup) :
     Runs setup.ctx (bindParams setup.body' setup.count setup.g.sig.params setup.args 0 0)
@@ -1308,18 +1505,18 @@ private theorem runs_of_laid_params (setup : CallSetup)
           rfl)
         ⟨by simp only [unretOutcome, same'.1], same'.2⟩
   refine
-    (bindParams_runs (count := setup.count) (base := setup.st.cells) (refs := setup.refs) (embed :=
-          laid.embed) (any := setup.st) setup.g.sig.params setup.args setup.vals setup.passed 0 0
-          setup.entry
+    (bindParams_runs (env :=
+          ⟨setup.ctx, laid.embed, setup.body', unretOutcome laid.outB', setup.count, setup.st.cells,
+            setup.refs, setup.st, setup.refsLen⟩)
+          setup.g.sig.params setup.args 0 0
           { setup.st with
             cells := (List.zipWith copy setup.tys setup.entry.targets).reverse ++ laid.embed.below }
-          setup.found setup.passedFound setup.passedFree laid.refBind setup.entryFound
-          (by rw [setup.targetsLen, Nat.zero_add])
-          (by
+          ⟨setup.vals, setup.passed, setup.entry, setup.found, setup.passedFound, setup.passedFree,
+            laid.refBind, setup.entryFound, by rw [setup.targetsLen, Nat.zero_add], by
             rw [laid.below, Nat.add_zero,
-              List.drop_left' (by simp [setup.tysLen, setup.targetsLen])])
-          setup.refsLen (by simp [laid.below, setup.tysLen, setup.targetsLen, setup.refsLen])
-          (bodyRun.congr ⟨by simp only [bodySt, laid.frame, List.append_assoc], rfl⟩)).same
+              List.drop_left' (by simp [setup.tysLen, setup.targetsLen])],
+            by simp [laid.below, setup.tysLen, setup.targetsLen, setup.refsLen],
+            bodyRun.congr ⟨by simp only [bodySt, laid.frame, List.append_assoc], rfl⟩⟩).same
       ⟨?_, ?_, ?_⟩
   · have hasResult := setup.hasResult
     simp only [dropOut, unretOutcome, laid.evalOut.ran.signal]
@@ -1332,6 +1529,8 @@ private theorem runs_of_laid_params (setup : CallSetup)
     simp only [Laid.mid, Outcome.value, List.append_assoc]
   · simpa [Laid.mid, dropOut, unretOutcome, Outcome.value] using laid.evalOut.ran.holds.world.symm
 
+/-- A call with a `Laid` witness runs its entire substitute expression to the caller's
+post-write-back state. -/
 private theorem runs_of_laid (setup : CallSetup)
     (hTransform : TransformSound setup.ctx setup.transform setup.g) (laid : Laid setup) :
     Runs setup.ctx

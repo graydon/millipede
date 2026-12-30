@@ -2,8 +2,8 @@ module
 
 public import Millipede.Compile.Inline
 public import Millipede.Core.SemSteps
-public import Millipede.Core.PathLens
 public import Millipede.Compile.BorrowSoundParts
+import Millipede.Core.PathLens
 
 /-!
 # The inliner keeps the meaning of a function
@@ -198,6 +198,7 @@ public theorem tailValue_eval (ctx : Ctx) :
     e', st, h => by
     obtain rfl := Option.some.inj (by simpa only [tailValue] using h)
     exact (noRet_eval ctx _ st rfl).symm
+/-- Arms with their tail `return`s made values run as the arms, as `tailValue_eval` says. -/
 private theorem tailArms_eval (ctx : Ctx) :
     ∀ (arms arms' : ExpList) (k : Nat) (st : State),
       tailArms arms = some arms' → arms'.evalArm ctx k st = (arms.evalArm ctx k st).map unretOutcome
@@ -239,9 +240,11 @@ public def passesArgs (width : Width) (visit : Visit) : Prop :=
   | .call _ sig args => ArgsPassed width visit.state sig args
   | _ => True
 
+/-- Pushing the same value preserves `State.Same`. -/
 public theorem samePush {a b : State} (same : a.Same b) (v : Val) : (a.push v).Same (b.push v) :=
   ⟨by simp [State.push, same.1], same.2⟩
 
+/-- Popping the top cell preserves `Core.Outcome.Same`. -/
 public theorem samePop {a b : Core.Outcome} (same : a.Same b) : a.pop.Same b.pop :=
   ⟨same.1, by simp [Outcome.pop, State.pop, same.2.1], same.2.2⟩
 
@@ -479,46 +482,62 @@ private abbrev MorphIH (morph : FrameMorph) (e : Exp) (s : State) (o : Core.Outc
     RunPrem morph.ctx morph.onCallee e.callees (visits morph.ctx e s) →
       (morph.useScope = true → inScope k e = true) → morph.Rel k s b → ∃ o', morph.SimOut e b o o'
 
+/-- Packaging of a subexpression's early non-normal exit and how its enclosing term `e` wraps the
+exit on both evaluation and visits. This is proof-only evidence. -/
+private structure EarlyStep (morph : FrameMorph) (e sub : Exp) (st : State) (out : Core.Outcome) :
+    Prop where
+  /-- evaluating `sub` in `st.tick` produces `out` -/
+  evalSub : sub.eval morph.ctx st.tick = some out
+  /-- `out` does not end normally -/
+  nonNormal : ∀ v, out.signal ≠ .normal v
+  /-- scope of `e` entails scope of `sub` -/
+  scope :
+    ∀ {k},
+      (morph.useScope = true → inScope k e = true) → morph.useScope = true → inScope k sub = true
+  /-- callees of `sub` are callees of `e` -/
+  callees : ∀ sym ∈ sub.callees, sym ∈ e.callees
+  /-- visits of `sub` are visits of `e` -/
+  subVisits : ∀ v ∈ visits morph.ctx sub st.tick, v ∈ visits morph.ctx e st
+  /-- any non-normal target outcome of `sub` propagates out of `e` -/
+  wrap :
+    ∀ {b sig' b'},
+      (morph.mapExp sub).eval morph.ctx b.tick = some ⟨sig', b'⟩ →
+        (sig' = .brk ∨ sig' = .cont ∨ ∃ v, sig' = .ret v) →
+        (morph.mapExp e).eval morph.ctx b = some ⟨sig', b'⟩ ∧
+          visits morph.ctx (morph.mapExp e) b =
+            ⟨morph.mapExp e, b⟩ :: visits morph.ctx (morph.mapExp sub) b.tick ∧
+          passesArgs morph.ctx.width ⟨morph.mapExp e, b⟩
+
 /-- Simulate an early non-normal exit from a subexpression evaluated in `st.tick`. -/
-private theorem FrameMorph.sim_early {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {e sub : Exp} {st : State} {out : Core.Outcome},
-      (∀ {s o}, sub.eval morph.ctx s = some o → MorphIH morph sub s o) →
-        sub.eval morph.ctx st.tick = some out →
-        (∀ v, out.signal ≠ .normal v) →
-        (∀ {k},
-          (morph.useScope = true → inScope k e = true) →
-            morph.useScope = true → inScope k sub = true) →
-        (∀ sym ∈ sub.callees, sym ∈ e.callees) →
-        (∀ v ∈ visits morph.ctx sub st.tick, v ∈ visits morph.ctx e st) →
-        (∀ {b sig' b'},
-          (morph.mapExp sub).eval morph.ctx b.tick = some ⟨sig', b'⟩ →
-            (sig' = .brk ∨ sig' = .cont ∨ ∃ v, sig' = .ret v) →
-            (morph.mapExp e).eval morph.ctx b = some ⟨sig', b'⟩ ∧
-              visits morph.ctx (morph.mapExp e) b =
-                ⟨morph.mapExp e, b⟩ :: visits morph.ctx (morph.mapExp sub) b.tick ∧
-              passesArgs morph.ctx.width ⟨morph.mapExp e, b⟩) →
-        MorphIH morph e st out := by
-  intro e sub st out ih evalSub hsig hSc hCal hVis hWrap k big prem scope rel
-  obtain ⟨⟨sig', b'⟩, sim⟩ := ih evalSub k big.tick (prem.sub hCal hVis) (hSc scope) (laws.tick rel)
+private theorem FrameMorph.sim_early {morph : FrameMorph} (laws : morph.Laws) {e sub : Exp}
+    {st : State} {out : Core.Outcome} :
+    (∀ {s o}, sub.eval morph.ctx s = some o → MorphIH morph sub s o) →
+      EarlyStep morph e sub st out → MorphIH morph e st out := by
+  intro ih step k big prem scope rel
+  obtain ⟨⟨sig', b'⟩, sim⟩ :=
+    ih step.evalSub k big.tick (prem.sub step.callees step.subVisits) (step.scope scope)
+      (laws.tick rel)
   have hNon : sig' = .brk ∨ sig' = .cont ∨ ∃ v, sig' = .ret v := by
     have hSig := laws.sig sim.rel
     rcases out with ⟨sig, _⟩
     cases sig with
-    | normal v => exact absurd rfl (hsig v)
+    | normal v => exact absurd rfl (step.nonNormal v)
     | brk => exact .inl hSig
     | cont => exact .inr (.inl hSig)
     | ret v => exact .inr (.inr ⟨morph.mapVal v, hSig⟩)
-  have ⟨hEv, hV, hOk⟩ := hWrap sim.eval hNon
+  have ⟨hEv, hV, hOk⟩ := step.wrap sim.eval hNon
   exact ⟨⟨sig', b'⟩, hEv, sim.rel, by simpa only [hV] using visitsReq_cons hOk sim.visits⟩
 
-private theorem FrameMorph.sim_letIn {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {ty : Ty} {bound body : Exp} {st st1 : State} {v : Val} {o : Core.Outcome},
+/-- Simulate a `letIn` expression when the bound subexpression ends normally. -/
+private theorem FrameMorph.sim_letIn {morph : FrameMorph} (laws : morph.Laws) {ty : Ty}
+    {bound body : Exp} {st st1 : State} {v : Val} :
+    ∀ {o : Core.Outcome},
       (∀ {s out}, bound.eval morph.ctx s = some out → MorphIH morph bound s out) →
         (∀ {s out}, body.eval morph.ctx s = some out → MorphIH morph body s out) →
         bound.eval morph.ctx st.tick = some ⟨.normal v, st1⟩ →
         body.eval morph.ctx (st1.push v) = some o →
         MorphIH morph (.letIn ty bound body) st o.pop := by
-  intro ty bound body st st1 v o ihB ihBody evalB evalBody k big prem scope rel
+  intro o ihB ihBody evalB evalBody k big prem scope rel
   obtain ⟨⟨sigB, b1⟩, simB⟩ :=
     ihB evalB k big.tick
       (prem.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])) (scL scope)
@@ -538,13 +557,15 @@ private theorem FrameMorph.sim_letIn {morph : FrameMorph} (laws : morph.Laws) :
         visitsReq_cons (e := .letIn ty (morph.mapExp bound) (morph.mapExp body)) trivial
           (visitsReq_append simB.visits sim2.visits)⟩
 
-private theorem FrameMorph.sim_assign {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {p : Place} {rhs : Exp} {st st1 st2 : State} {v : Val} {path : Path},
+/-- Simulate an `assign` expression when the right-hand side ends normally. -/
+private theorem FrameMorph.sim_assign {morph : FrameMorph} (laws : morph.Laws) {p : Place}
+    {rhs : Exp} {st st1 st2 : State} {v : Val} :
+    ∀ {path : Path},
       (∀ {s out}, rhs.eval morph.ctx s = some out → MorphIH morph rhs s out) →
         rhs.eval morph.ctx st.tick = some ⟨.normal v, st1⟩ →
         p.resolve morph.ctx.width st1 = some path →
         st1.set path v = some st2 → MorphIH morph (.assign p rhs) st (.value .unit st2) := by
-  intro p rhs st st1 st2 v path ihR evalR resolved written k big prem scope rel
+  intro path ihR evalR resolved written k big prem scope rel
   obtain ⟨⟨sigR, b1⟩, simR⟩ :=
     ihR evalR k big.tick (prem.sub (fun _ m => m) (fun _ m => by simp [visits, m])) (scR scope)
       (laws.tick rel)
@@ -559,13 +580,14 @@ private theorem FrameMorph.sim_assign {morph : FrameMorph} (laws : morph.Laws) :
       simpa only [visits] using
         visitsReq_cons (e := .assign p (morph.mapExp rhs)) trivial simR.visits⟩
 
-private theorem FrameMorph.sim_seq {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {first second : Exp} {st st1 : State} {v : Val} {out : Core.Outcome},
-      (∀ {s o}, first.eval morph.ctx s = some o → MorphIH morph first s o) →
-        (∀ {s o}, second.eval morph.ctx s = some o → MorphIH morph second s o) →
-        first.eval morph.ctx st.tick = some ⟨.normal v, st1⟩ →
-        second.eval morph.ctx st1 = some out → MorphIH morph (.seq first second) st out := by
-  intro first second st st1 v out ihF ihS evalF evalS k big prem scope rel
+/-- Simulate a `seq` expression when the first subexpression ends normally. -/
+private theorem FrameMorph.sim_seq {morph : FrameMorph} (laws : morph.Laws) {first second : Exp}
+    {st st1 : State} {v : Val} {out : Core.Outcome} :
+    (∀ {s o}, first.eval morph.ctx s = some o → MorphIH morph first s o) →
+      (∀ {s o}, second.eval morph.ctx s = some o → MorphIH morph second s o) →
+      first.eval morph.ctx st.tick = some ⟨.normal v, st1⟩ →
+      second.eval morph.ctx st1 = some out → MorphIH morph (.seq first second) st out := by
+  intro ihF ihS evalF evalS k big prem scope rel
   obtain ⟨⟨sigF, b1⟩, simF⟩ :=
     ihF evalF k big.tick
       (prem.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])) (scL scope)
@@ -584,61 +606,85 @@ private theorem FrameMorph.sim_seq {morph : FrameMorph} (laws : morph.Laws) :
         visitsReq_cons (e := .seq (morph.mapExp first) (morph.mapExp second)) trivial
           (visitsReq_append simF.visits simS.visits)⟩
 
-private theorem FrameMorph.sim_matchEnum {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {scrut : Place} {arms : ExpList} {st : State} {path : Path} {tag : Nat} {payload : Val}
-      {arm : Exp} {o : Core.Outcome},
+/-- Source-side evaluation evidence for a `matchEnum` dispatch. This is a mix of data and proof. -/
+private structure MatchStep (morph : FrameMorph) (scrut : Place) (arms : ExpList) (st : State)
+    (arm : Exp) (o : Core.Outcome) where
+  /-- resolved path of the scrutinee -/
+  path : Path
+  /-- enum discriminant tag -/
+  tag : Nat
+  /-- enum payload pushed onto the arm's frame -/
+  payload : Val
+  /-- scrutinee resolves to `path` -/
+  resolved : scrut.resolve morph.ctx.width st = some path
+  /-- reading `path` yields `.enum tag payload` -/
+  got : st.get path = some (.enum tag payload)
+  /-- `arms` selects `arm` at `tag` -/
+  hat : arms.armAt tag = some arm
+  /-- running `arm` with `payload` pushed produces `o` -/
+  evalArm : arm.eval morph.ctx (st.tick.push payload) = some o
+
+/-- Simulate a `matchEnum` expression. -/
+private theorem FrameMorph.sim_matchEnum {morph : FrameMorph} (laws : morph.Laws) {scrut : Place}
+    {arms : ExpList} {st : State} {arm : Exp} :
+    ∀ {o : Core.Outcome},
       (∀ {s out}, arm.eval morph.ctx s = some out → MorphIH morph arm s out) →
-        scrut.resolve morph.ctx.width st = some path →
-        st.get path = some (.enum tag payload) →
-        arms.armAt tag = some arm →
-        arm.eval morph.ctx (st.tick.push payload) = some o →
-        MorphIH morph (.matchEnum scrut arms) st o.pop := by
-  intro scrut arms st path tag payload arm o ihA resolved got hat evalA k big prem scope rel
-  obtain ⟨res', okP⟩ := laws.resolve rel (scL scope) resolved
-  obtain ⟨got', okPay⟩ := laws.getEnum rel okP got
+        MatchStep morph scrut arms st arm o → MorphIH morph (.matchEnum scrut arms) st o.pop := by
+  intro o ihA step k big prem scope rel
+  obtain ⟨res', okP⟩ := laws.resolve rel (scL scope) step.resolved
+  obtain ⟨got', okPay⟩ := laws.getEnum rel okP step.got
   obtain ⟨o', simA⟩ :=
-    ihA evalA (k + 1) (big.tick.push (morph.mapVal payload))
-      (prem.sub (fun _ m => ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) hat m)
-        (fun _ m => by simp [visits, resolved, got, visitArm_of_armAt hat, m]))
-      (fun h => ExpList.all_of_armAt (fs := inScopeArms (k + 1)) (fun _ _ => rfl) hat (scR scope h))
+    ihA step.evalArm (k + 1) (big.tick.push (morph.mapVal step.payload))
+      (prem.sub
+        (fun _ m => ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) step.hat m)
+        (fun _ m => by simp [visits, step.resolved, step.got, visitArm_of_armAt step.hat, m]))
+      (fun h =>
+        ExpList.all_of_armAt (fs := inScopeArms (k + 1)) (fun _ _ => rfl) step.hat (scR scope h))
       (laws.push (laws.tick rel) okPay)
-  have hat' := laws.map_armAt hat
+  have hat' := laws.map_armAt step.hat
   refine
     ⟨o'.pop, by
       simp [laws.map_matchEnum, Exp.eval, res', got', ExpList.evalArm_of_armAt hat', simA.eval],
-      laws.popOut (laws.tick rel) simA.rel (Exp.eval_length morph.ctx arm _ _ evalA), by
+      laws.popOut (laws.tick rel) simA.rel (Exp.eval_length morph.ctx arm _ _ step.evalArm), by
       rw [laws.map_matchEnum]
       simpa only [visits, res', got', visitArm_of_armAt hat'] using
         visitsReq_cons (e := .matchEnum scrut (morph.mapArms arms)) trivial simA.visits⟩
 
+/-- One popped loop-body evaluation step at loop counter `i`. -/
 private abbrev iterStep (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) :
     Option Core.Outcome :=
   (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
 
+/-- Invariants of a loop body fixed across all iterations of `FrameMorph.iterate_sim`. This is
+proof-only evidence. -/
+private structure LoopBodyInv (morph : FrameMorph) (k : Nat) (ty : Scalar) (body : Exp) : Prop where
+  /-- induction hypothesis for the loop body -/
+  ih : ∀ {s o}, body.eval morph.ctx s = some o → MorphIH morph body s o
+  /-- every callee of `body` satisfies `morph.onCallee` -/
+  callees : ∀ sym ∈ body.callees, morph.onCallee sym
+  /-- `body` is in scope at depth `k + 1` when scope checking is enabled -/
+  scope : morph.useScope = true → inScope (k + 1) body = true
+
 /-- Generic loop-iteration simulation for `FrameMorph` by direct induction on the iteration count. -/
-private theorem FrameMorph.iterate_sim {morph : FrameMorph} (laws : morph.Laws) {k : Nat}
-    {ty : Scalar} {body : Exp} :
-    (∀ {s o}, body.eval morph.ctx s = some o → MorphIH morph body s o) →
-      (∀ sym ∈ body.callees, morph.onCallee sym) →
-      (morph.useScope = true → inScope (k + 1) body = true) →
-      ∀ (count ctr : Nat) (s b : State) (out : Core.Outcome),
-        (∀
-            v ∈
-              visitIterate (fun i s => visits morph.ctx body (s.push (.scalar ty i)))
-                (iterStep morph.ctx ty body) count ctr s,
-            passesArgs morph.ctx.width v) →
-          morph.Rel k s b →
-          Exp.iterate (iterStep morph.ctx ty body) count ctr s = some out →
-          ∃ out',
-            IterOut morph (Exp.iterate (iterStep morph.ctx ty (morph.mapExp body)) count ctr b)
-              (visitIterate
-                (fun i s => visits morph.ctx (morph.mapExp body) (s.push (.scalar ty i)))
-                (iterStep morph.ctx ty (morph.mapExp body)) count ctr b)
-              out out'
-  | _, _, _, 0, _, _, _, _, _, rel, iter => by
+private theorem FrameMorph.iterate_sim {morph : FrameMorph} {k : Nat} {ty : Scalar} {body : Exp}
+    (laws : morph.Laws) (inv : LoopBodyInv morph k ty body) :
+    ∀ (count ctr : Nat) (s b : State) (out : Core.Outcome),
+      (∀
+          v ∈
+            visitIterate (fun i s => visits morph.ctx body (s.push (.scalar ty i)))
+              (iterStep morph.ctx ty body) count ctr s,
+          passesArgs morph.ctx.width v) →
+        morph.Rel k s b →
+        Exp.iterate (iterStep morph.ctx ty body) count ctr s = some out →
+        ∃ out',
+          IterOut morph (Exp.iterate (iterStep morph.ctx ty (morph.mapExp body)) count ctr b)
+            (visitIterate (fun i s => visits morph.ctx (morph.mapExp body) (s.push (.scalar ty i)))
+              (iterStep morph.ctx ty (morph.mapExp body)) count ctr b)
+            out out'
+  | 0, _, _s, _b, _out, _, rel, iter => by
     cases iter
     exact ⟨_, rfl, laws.unitOut rel, fun _ _ m => by cases m⟩
-  | ihB, cal, sc, n + 1, ctr, s, b, out, gAll, rel, iter => by
+  | n + 1, ctr, s, b, out, gAll, rel, iter => by
     simp only [Exp.iterate] at iter
     simp only [visitIterate, List.mem_append] at gAll
     cases ran : iterStep morph.ctx ty body ctr s <;> simp only [ran, reduceCtorEq] at iter
@@ -646,8 +692,8 @@ private theorem FrameMorph.iterate_sim {morph : FrameMorph} (laws : morph.Laws) 
     obtain ⟨sig, s1⟩ := o2
     have ⟨hScal, okScal⟩ := laws.scalarVal ty ctr
     obtain ⟨⟨sig', b1⟩, simB⟩ :=
-      ihB ran2 (k + 1) (b.push (.scalar ty ctr)) ⟨cal, fun _ m => gAll _ (.inl m)⟩ sc
-        (by simpa only [hScal] using laws.push rel okScal)
+      inv.ih ran2 (k + 1) (b.push (.scalar ty ctr)) ⟨inv.callees, fun _ m => gAll _ (.inl m)⟩
+        inv.scope (by simpa only [hScal] using laws.push rel okScal)
     have hLen := Exp.eval_length morph.ctx body _ _ ran2
     have popRel := laws.popOut rel simB.rel hLen
     have hSig : sig' = mapSignal morph.mapVal sig := laws.sig popRel
@@ -660,7 +706,7 @@ private theorem FrameMorph.iterate_sim {morph : FrameMorph} (laws : morph.Laws) 
     | normal _
     | cont =>
       obtain ⟨out', io⟩ :=
-        FrameMorph.iterate_sim laws ihB cal sc n (ctr + 1) s1.pop b1.pop out
+        FrameMorph.iterate_sim laws inv n (ctr + 1) s1.pop b1.pop out
           (fun _ m => gAll _ (.inr (by simpa [ran, Outcome.pop] using m)))
           (laws.afterEval rel popRel (by simp [Outcome.pop, State.pop, hLen, State.push])) iter
       exact
@@ -679,55 +725,89 @@ private theorem FrameMorph.iterate_sim {morph : FrameMorph} (laws : morph.Laws) 
         ⟨⟨.ret _, b1.pop⟩, by simp [Exp.iterate, evB, mapSignal], popRel, by
           simpa only [visitIterate, evB, mapSignal, List.append_nil] using simB.visits⟩
 
-private theorem FrameMorph.sim_loop {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {st : State} {l u : Nat}
-      {out : Core.Outcome},
+/-- Source-side evaluation evidence for a bounded `loop`. This is a mix of data and proof. -/
+private structure LoopStep (morph : FrameMorph) (ty : Scalar) (lo hi : Atom) (limit : Nat)
+    (body : Exp) (st : State) (out : Core.Outcome) where
+  /-- evaluated lower bound -/
+  l : Nat
+  /-- evaluated upper bound -/
+  u : Nat
+  /-- lower bound evaluates to `l` -/
+  lOk : lo.evalScalar morph.ctx.width st.cells ty = some l
+  /-- upper bound evaluates to `u` -/
+  uOk : hi.evalScalar morph.ctx.width st.cells ty = some u
+  /-- trip count lies within `limit` -/
+  bounded : u - l ≤ limit
+  /-- iterating the body `u - l` times from `l` produces `out` -/
+  iter : Exp.iterate (iterStep morph.ctx ty body) (u - l) l st.tick = some out
+
+/-- Simulate a bounded `loop` expression via `FrameMorph.iterate_sim`. -/
+private theorem FrameMorph.sim_loop {morph : FrameMorph} (laws : morph.Laws) {ty : Scalar}
+    {lo hi : Atom} {limit : Nat} {body : Exp} :
+    ∀ {st : State} {out : Core.Outcome},
       (∀ {s o}, body.eval morph.ctx s = some o → MorphIH morph body s o) →
-        lo.evalScalar morph.ctx.width st.cells ty = some l →
-        hi.evalScalar morph.ctx.width st.cells ty = some u →
-        u - l ≤ limit →
-        Exp.iterate (iterStep morph.ctx ty body) (u - l) l st.tick = some out →
+        LoopStep morph ty lo hi limit body st out →
         MorphIH morph (.loop ty lo hi limit body) st out := by
-  intro ty lo hi limit body st l u out ihB lOk uOk bounded iter k big prem scope rel
-  have lB := laws.evalScalar rel (scL (scL scope)) lOk
-  have uB := laws.evalScalar rel (scR (scL scope)) uOk
+  intro st out ihB step k big prem scope rel
+  have lB := laws.evalScalar rel (scL (scL scope)) step.lOk
+  have uB := laws.evalScalar rel (scR (scL scope)) step.uOk
   obtain ⟨out', io⟩ :=
-    FrameMorph.iterate_sim laws ihB (fun _ m => prem.callee _ (by simp [Exp.callees, m]))
-      (scR scope) (u - l) l st.tick big.tick out
-      (fun _ m => prem.args _ (by simp [visits, lOk, uOk, bounded, m])) (laws.tick rel) iter
+    FrameMorph.iterate_sim laws
+      ⟨ihB, fun _ m => prem.callee _ (by simp [Exp.callees, m]), scR scope⟩ (step.u - step.l) step.l
+      st.tick big.tick out
+      (fun _ m => prem.args _ (by simp [visits, step.lOk, step.uOk, step.bounded, m]))
+      (laws.tick rel) step.iter
   refine
-    ⟨out', by simp [laws.map_loop, Exp.eval, lB, uB, bounded, io.eval], io.rel, by
+    ⟨out', by simp [laws.map_loop, Exp.eval, lB, uB, step.bounded, io.eval], io.rel, by
       rw [laws.map_loop]
-      simpa only [visits, lB, uB, bounded, ↓reduceIte] using
+      simpa only [visits, lB, uB, step.bounded, ↓reduceIte] using
         visitsReq_cons (e := .loop ty lo hi limit (morph.mapExp body)) trivial io.visits⟩
 
+/-- Packaging of a single-branch dispatch (`ite` or `switch`) on both source and target sides.
+This is proof-only evidence. -/
+private structure BranchStep (morph : FrameMorph) (e branch : Exp) (st big : State) (k : Nat)
+    (out : Core.Outcome) : Prop where
+  /-- evaluating `branch` in `st.tick` produces `out` -/
+  evalBr : branch.eval morph.ctx st.tick = some out
+  /-- callees of `branch` are callees of `e` -/
+  callees : ∀ sym ∈ branch.callees, sym ∈ e.callees
+  /-- visits of `branch` are visits of `e` -/
+  subVisits : ∀ v ∈ visits morph.ctx branch st.tick, v ∈ visits morph.ctx e st
+  /-- `branch` is in scope at depth `k` when scope checking is enabled -/
+  scope : morph.useScope = true → inScope k branch = true
+  /-- target evaluation of `e` reduces to target evaluation of `branch` in `big.tick` -/
+  evalMap : (morph.mapExp e).eval morph.ctx big = (morph.mapExp branch).eval morph.ctx big.tick
+  /-- target visits of `e` prepend `⟨morph.mapExp e, big⟩` onto target visits of `branch` -/
+  visitsMap :
+    visits morph.ctx (morph.mapExp e) big =
+      ⟨morph.mapExp e, big⟩ :: visits morph.ctx (morph.mapExp branch) big.tick
+  /-- the root visit of `morph.mapExp e` satisfies `passesArgs` -/
+  noCall : passesArgs morph.ctx.width ⟨morph.mapExp e, big⟩
+
 /-- Simulate a single-branch dispatch (`ite` or `switch` arm/default) evaluated in `st.tick`. -/
-private theorem FrameMorph.sim_branch {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {e branch : Exp} {st : State} {out : Core.Outcome} {k : Nat} {big : State},
-      (∀ {s o}, branch.eval morph.ctx s = some o → MorphIH morph branch s o) →
-        branch.eval morph.ctx st.tick = some out →
-        RunPrem morph.ctx morph.onCallee e.callees (visits morph.ctx e st) →
-        morph.Rel k st big →
-        (∀ sym ∈ branch.callees, sym ∈ e.callees) →
-        (∀ v ∈ visits morph.ctx branch st.tick, v ∈ visits morph.ctx e st) →
-        (morph.useScope = true → inScope k branch = true) →
-        (morph.mapExp e).eval morph.ctx big = (morph.mapExp branch).eval morph.ctx big.tick →
-        visits morph.ctx (morph.mapExp e) big =
-          ⟨morph.mapExp e, big⟩ :: visits morph.ctx (morph.mapExp branch) big.tick →
-        passesArgs morph.ctx.width ⟨morph.mapExp e, big⟩ → ∃ o', morph.SimOut e big out o' := by
-  intro e branch st out k big ih evalBr prem rel hCal hVis hSc hEv hV hOk
-  obtain ⟨o', sim⟩ := ih evalBr k big.tick (prem.sub hCal hVis) hSc (laws.tick rel)
-  exact ⟨o', hEv.trans sim.eval, sim.rel, by simpa only [hV] using visitsReq_cons hOk sim.visits⟩
+private theorem FrameMorph.sim_branch {morph : FrameMorph} (laws : morph.Laws) {e branch : Exp}
+    {st big : State} {k : Nat} {out : Core.Outcome} :
+    (∀ {s o}, branch.eval morph.ctx s = some o → MorphIH morph branch s o) →
+      RunPrem morph.ctx morph.onCallee e.callees (visits morph.ctx e st) →
+      morph.Rel k st big →
+      BranchStep morph e branch st big k out → ∃ o', morph.SimOut e big out o' := by
+  intro ih prem rel step
+  obtain ⟨o', sim⟩ :=
+    ih step.evalBr k big.tick (prem.sub step.callees step.subVisits) step.scope (laws.tick rel)
+  exact
+    ⟨o', step.evalMap.trans sim.eval, sim.rel, by
+      simpa only [step.visitsMap] using visitsReq_cons step.noCall sim.visits⟩
 
 /-- Generic relational simulation over `Core.Exp.eval`: any `FrameMorph` satisfying `Laws`
 simulates every evaluating expression `e`, proved once via `Exp.eval_hoare` and `iterate_sim`. -/
-public theorem FrameMorph.eval {morph : FrameMorph} (laws : morph.Laws) :
-    ∀ {e : Exp} {k : Nat} {small big : State} {out : Core.Outcome},
+public theorem FrameMorph.eval {morph : FrameMorph} (laws : morph.Laws) {e : Exp} {k : Nat}
+    {small big : State} :
+    ∀ {out : Core.Outcome},
       RunPrem morph.ctx morph.onCallee e.callees (visits morph.ctx e small) →
         (morph.useScope = true → inScope k e = true) →
         morph.Rel k small big →
         e.eval morph.ctx small = some out → ∃ out', morph.SimOut e big out out' := by
-  intro e k small big out prem scope rel ran
+  intro out prem scope rel ran
   refine
     Exp.eval_hoare (ctx := morph.ctx) (P := MorphIH morph)
       ⟨fun isLeaf ran _ _ _ sc rel => laws.leaf isLeaf sc rel ran,
@@ -735,57 +815,63 @@ public theorem FrameMorph.eval {morph : FrameMorph} (laws : morph.Laws) :
         laws.call prem sc rel (by simp [Exp.eval, got, passedIs, called, written]),
         fun ihB ihBody evalB evalBody => FrameMorph.sim_letIn laws ihB ihBody evalB evalBody,
         fun ihB evalB hsig =>
-        FrameMorph.sim_early laws ihB evalB hsig scL (fun _ m => by simp [Exp.callees, m])
-          (fun _ m => by simp [visits, m]) fun hEv hNon => by
-          rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
-            simp [laws.map_letIn, Exp.eval, visits, hEv, passesArgs],
+        FrameMorph.sim_early laws ihB
+          ⟨evalB, hsig, scL, fun _ m => by simp [Exp.callees, m], fun _ m => by simp [visits, m],
+            fun hEv hNon => by
+            rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
+              simp [laws.map_letIn, Exp.eval, visits, hEv, passesArgs]⟩,
         fun ihR evalR resolved written => FrameMorph.sim_assign laws ihR evalR resolved written,
         fun ihR evalR hsig =>
-        FrameMorph.sim_early laws ihR evalR hsig scR (fun _ m => m) (fun _ m => by simp [visits, m])
-          fun hEv hNon => by
-          rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
-            simp [laws.map_assign, Exp.eval, visits, hEv, passesArgs],
+        FrameMorph.sim_early laws ihR
+          ⟨evalR, hsig, scR, fun _ m => m, fun _ m => by simp [visits, m], fun hEv hNon => by
+            rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
+              simp [laws.map_assign, Exp.eval, visits, hEv, passesArgs]⟩,
         fun ihF ihS evalF evalS => FrameMorph.sim_seq laws ihF ihS evalF evalS,
         fun ihF evalF hsig =>
-        FrameMorph.sim_early laws ihF evalF hsig scL (fun _ m => by simp [Exp.callees, m])
-          (fun _ m => by simp [visits, m]) fun hEv hNon => by
-          rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
-            simp [laws.map_seq, Exp.eval, visits, hEv, passesArgs],
+        FrameMorph.sim_early laws ihF
+          ⟨evalF, hsig, scL, fun _ m => by simp [Exp.callees, m], fun _ m => by simp [visits, m],
+            fun hEv hNon => by
+            rcases hNon with rfl | rfl | ⟨_, rfl⟩ <;>
+              simp [laws.map_seq, Exp.eval, visits, hEv, passesArgs]⟩,
         fun ihT isTrue evalA _ _ prem sc rel =>
         have hB := laws.evalScalar rel (scL (scL sc)) isTrue
-        FrameMorph.sim_branch laws ihT evalA prem rel (fun _ m => by simp [Exp.callees, m])
-          (fun _ m => by simp [visits, isTrue, m]) (scR (scL sc))
-          (by simp [laws.map_ite, Exp.eval, hB]) (by simp [laws.map_ite, visits, hB])
-          (by simp [laws.map_ite, passesArgs]),
+        FrameMorph.sim_branch laws ihT prem rel
+          ⟨evalA, fun _ m => by simp [Exp.callees, m], fun _ m => by simp [visits, isTrue, m],
+            scR (scL sc), by simp [laws.map_ite, Exp.eval, hB], by simp [laws.map_ite, visits, hB],
+            by simp [laws.map_ite, passesArgs]⟩,
         fun ihE isFalse evalB _ _ prem sc rel =>
         have hB := laws.evalScalar rel (scL (scL sc)) isFalse
-        FrameMorph.sim_branch laws ihE evalB prem rel (fun _ m => by simp [Exp.callees, m])
-          (fun _ m => by simp [visits, isFalse, m]) (scR sc) (by simp [laws.map_ite, Exp.eval, hB])
-          (by simp [laws.map_ite, visits, hB]) (by simp [laws.map_ite, passesArgs]),
-        fun ihA resolved got hat evalA => FrameMorph.sim_matchEnum laws ihA resolved got hat evalA,
+        FrameMorph.sim_branch laws ihE prem rel
+          ⟨evalB, fun _ m => by simp [Exp.callees, m], fun _ m => by simp [visits, isFalse, m],
+            scR sc, by simp [laws.map_ite, Exp.eval, hB], by simp [laws.map_ite, visits, hB], by
+            simp [laws.map_ite, passesArgs]⟩,
+        fun ihA resolved got hat evalA =>
+        FrameMorph.sim_matchEnum laws ihA ⟨_, _, _, resolved, got, hat, evalA⟩,
         fun ihA found picked hat evalA _ _ prem sc rel =>
         have hN := laws.evalNat rel (scL (scL sc)) found
         have hat' := laws.map_armAt hat
-        FrameMorph.sim_branch laws ihA evalA prem rel
-          (fun _ m => by
-            simp [Exp.callees, ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) hat m])
-          (fun _ m => by simp [visits, found, picked, visitArm_of_armAt hat, m])
-          (fun h =>
-            ExpList.all_of_armAt (fs := inScopeArms _) (fun _ _ => rfl) hat (scR (scL sc) h))
-          (by simp [laws.map_switch, Exp.eval, hN, picked, ExpList.evalArm_of_armAt hat'])
-          (by simp [laws.map_switch, visits, hN, picked, visitArm_of_armAt hat'])
-          (by simp [laws.map_switch, passesArgs]),
+        FrameMorph.sim_branch laws ihA prem rel
+          ⟨evalA, fun _ m => by
+            simp [Exp.callees, ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) hat m],
+            fun _ m => by simp [visits, found, picked, visitArm_of_armAt hat, m], fun h =>
+            ExpList.all_of_armAt (fs := inScopeArms _) (fun _ _ => rfl) hat (scR (scL sc) h), by
+            simp [laws.map_switch, Exp.eval, hN, picked, ExpList.evalArm_of_armAt hat'], by
+            simp [laws.map_switch, visits, hN, picked, visitArm_of_armAt hat'], by
+            simp [laws.map_switch, passesArgs]⟩,
         fun ihD found none' evalD _ _ prem sc rel =>
         have hN := laws.evalNat rel (scL (scL sc)) found
-        FrameMorph.sim_branch laws ihD evalD prem rel (fun _ m => by simp [Exp.callees, m])
-          (fun _ m => by simp [visits, found, none', m]) (scR sc)
-          (by simp [laws.map_switch, Exp.eval, hN, none'])
-          (by simp [laws.map_switch, visits, hN, none']) (by simp [laws.map_switch, passesArgs]),
-        fun ihB lOk uOk bounded iter => FrameMorph.sim_loop laws ihB lOk uOk bounded iter⟩
+        FrameMorph.sim_branch laws ihD prem rel
+          ⟨evalD, fun _ m => by simp [Exp.callees, m], fun _ m => by simp [visits, found, none', m],
+            scR sc, by simp [laws.map_switch, Exp.eval, hN, none'], by
+            simp [laws.map_switch, visits, hN, none'], by simp [laws.map_switch, passesArgs]⟩,
+        fun ihB lOk uOk bounded iter =>
+        FrameMorph.sim_loop laws ihB ⟨_, _, lOk, uOk, bounded, iter⟩⟩
       e small out ran k big prem scope rel
 
 /-! ## Runs of one inlining pass -/
 
+/-- Each substituted call to `sym` under `substituteWith step inlinable` evaluates to the same
+outcome as the original call. This is a `Prop`. -/
 private def CallSim (ctx : Ctx) (step : Exp → Exp) (inlinable : List Fn) (sym : String) : Prop :=
   ∀ (sig : Sig) (args : List Atom) (e : Exp),
     substituteWith step inlinable sym sig args = some e →
@@ -794,6 +880,7 @@ private def CallSim (ctx : Ctx) (step : Exp → Exp) (inlinable : List Fn) (sym 
           (Exp.call (.fn sym) sig args).eval ctx st = some out →
           ∃ out', e.eval ctx st = some out' ∧ out.Same out'
 
+/-- `inlineArmsStep` transforms each arm in place under `ExpList.armAt`. -/
 private theorem inlineArmsStep_armAt (step : Exp → Exp) (inlinable : List Fn) :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       arms.armAt k = some arm →
@@ -804,6 +891,7 @@ private theorem inlineArmsStep_armAt (step : Exp → Exp) (inlinable : List Fn) 
     rfl
   | .cons _ rest, k + 1, _, h => inlineArmsStep_armAt step inlinable (arms := rest) h
 
+/-- The `FrameMorph` instance for one inlining pass `inlineExpStep step inlinable`. -/
 private abbrev stepMorph (ctx : Ctx) (step : Exp → Exp) (inlinable : List Fn) : FrameMorph :=
   { ctx, mapExp := inlineExpStep step inlinable, mapArms := inlineArmsStep step inlinable,
     mapVal := id, mapPath := id, useScope := false, trackVisits := false,
@@ -901,11 +989,13 @@ public def Call.Statement : Prop :=
       (∀ sym ∈ g.name :: g.body.callees, RefFree (ctx.env sym)) →
       TransformSound ctx transform g → SubstitutesRunWith ctx transform g
 
+/-- The final values of a function's parameters depend only on the cells. -/
 private theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
     ∀ (tys : List Ty) (next : Nat), finalValues a tys next = finalValues b tys next
   | [], _ => rfl
   | _ :: tys, _ => by simp only [finalValues, State.cellAt, cells, finalValues_cells cells tys]
 
+/-- Reachability of callees is monotone in the starting symbol list. -/
 private theorem reachableSyms_mono {inlinable : List Fn} :
     ∀ (d : Nat) {s1 s2 : List String},
       (∀ sym ∈ s1, sym ∈ s2) →
@@ -920,12 +1010,15 @@ private theorem reachableSyms_mono {inlinable : List Fn} :
           ms.imp (sub s) fun ⟨g, ⟨⟨gm, gc, gs⟩, gcall⟩⟩ => ⟨g, ⟨⟨gm, gc, sub g.name gs⟩, gcall⟩⟩)
       sym m
 
+/-- Every starting symbol stays in `reachableSyms`. -/
 private theorem mem_reachableSyms_self {inlinable : List Fn} :
     ∀ (d : Nat) {syms : List String} {sym : String},
       sym ∈ syms → sym ∈ reachableSyms inlinable d syms
   | 0, _, _, m => m
   | d + 1, _, _, m => mem_reachableSyms_self d (List.mem_append_left _ m)
 
+/-- Soundness premises for transitive inlining up to fuel `depth` from starting callees `syms`.
+This is a `Prop`. -/
 private def FuelPremises (ctx : Ctx) (inlinable : List Fn) (depth : Nat) (syms : List String) :
     Prop :=
   let reach := reachableSyms inlinable (depth - 1) syms
@@ -938,6 +1031,8 @@ private def FuelPremises (ctx : Ctx) (inlinable : List Fn) (depth : Nat) (syms :
           (inlinable.filter fun g => canInline g && reach.contains g.name).flatMap (·.body.callees),
       RefFree (ctx.env sym)
 
+/-- Stepping from a caller at depth `d + 2` into a direct inlinable callee `callee` gives
+`FuelPremises` at depth `d + 1` for `callee.body.callees`. -/
 private theorem fuelPremises_step {ctx : Ctx} {inlinable : List Fn} {d : Nat} {syms : List String}
     {callee : Fn} (prem : FuelPremises ctx inlinable (d + 2) syms) :
     callee ∈ inlinable →
