@@ -352,11 +352,13 @@ public def Exp.check (env : AEnv) (inLoop : Bool) : Exp → Option AVal
 
 /-! ## Soundness of the abstract values -/
 
+/-- Described variables are as many as their abstract values. -/
 private theorem AEnv.Sound.length_eq {width : Width} :
     ∀ {env : AEnv} {cells : List Val}, AEnv.Sound width env cells → env.length = cells.length
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => by simp [AEnv.Sound.length_eq h.2]
 
+/-- The variable at an index has a value, which its abstract value describes. -/
 private theorem AEnv.Sound.get {width : Width} :
     ∀ {env : AEnv} {cells : List Val} {i : Nat} {a : AVal},
       AEnv.Sound width env cells → env[i]? = some a → ∃ v, cells[i]? = some v ∧ a.Holds width v
@@ -368,6 +370,8 @@ private theorem AEnv.Sound.get {width : Width} :
     exact AEnv.Sound.get h.2 ha
   | [], _, _, _, _, ha => by cases ha
 
+/-- Replacing a variable's value by one its abstract value describes keeps every variable
+described. -/
 private theorem AEnv.Sound.set {width : Width} :
     ∀ {env : AEnv} {cells : List Val} {i : Nat} {a : AVal} {v : Val},
       AEnv.Sound width env cells →
@@ -380,6 +384,7 @@ private theorem AEnv.Sound.set {width : Width} :
     exact ⟨h.1, AEnv.Sound.set h.2 ha hv⟩
   | [], _, _, _, _, _, ha, _ => by cases ha
 
+/-- What an abstract value describes, a larger one describes too. -/
 private theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a.le b = true)
     (h : a.Holds width v) : b.Holds width v := by
   cases a <;> cases b <;>
@@ -391,6 +396,7 @@ private theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a
   · obtain ⟨rfl, rfl⟩ := hle
     exact h
 
+/-- The join of two abstract values describes what either of them describes. -/
 private theorem AVal.holds_join {width : Width} {a b : AVal} {v : Val}
     (h : a.Holds width v ∨ b.Holds width v) : (a.join b).Holds width v := by
   cases a <;> cases b <;> simp only [AVal.join] <;> try exact trivial
@@ -402,10 +408,12 @@ private theorem AVal.holds_join {width : Width} {a b : AVal} {v : Val}
     obtain ⟨rfl, rfl⟩ := ‹_ ∧ _›
     exact h.elim id id
 
+/-- A number below the size of its type is described by the whole range of the type. -/
 private theorem AVal.holds_whole {width : Width} {ty : Scalar} {n : Nat} (h : n < ty.size width) :
     (AVal.range ty 0 ty.maxAll).Holds width (.scalar ty n) :=
   ⟨n, rfl, Nat.zero_le _, Scalar.lt_size_le_maxAll width ty n h, h⟩
 
+/-- Widening an abstract value keeps every value it describes. -/
 private theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Holds width v) :
     a.widen.Holds width v := by
   cases a with
@@ -415,6 +423,8 @@ private theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Hol
     obtain ⟨n, rfl, bounds⟩ := h
     exact AVal.holds_whole bounds.2.2
 
+/-- A value is described by the abstract value of an array's elements exactly when it is such an
+element. -/
 private theorem AVal.holds_ofElem {width : Width} {elem : Option Scalar} {v : Val} :
     (AVal.ofElem elem).Holds width v ↔ AVal.ElemHolds width elem v := by
   cases elem <;> simp only [AVal.ofElem, AVal.Holds, AVal.ElemHolds]
@@ -447,6 +457,7 @@ private structure Ranged (width : Width) (ty : Scalar) where
   /-- the number is below the size of its type -/
   fits : num < ty.size width
 
+/-- An atom that the analysis accepts has a value, which its abstract value describes. -/
 private theorem Atom.check_sound {width : Width} (vars : Described width) {a : Atom} {av : AVal}
     (h : a.check vars.env = some av) :
     ∃ v, a.eval width vars.state.cells = some v ∧ av.Holds width v := by
@@ -463,6 +474,8 @@ private theorem Atom.check_sound {width : Width} (vars : Described width) {a : A
     cases h
     exact ⟨.unit, rfl, trivial⟩
 
+/-- An atom that the analysis gives a range is a scalar of its type whose number lies in the
+range. -/
 private theorem Atom.checkRange_sound {width : Width} (vars : Described width) {a : Atom}
     {ty : Scalar} {range : Nat × Nat} (h : a.checkRange vars.env ty = some range) :
     ∃ arg : Ranged width ty,
@@ -474,22 +487,35 @@ private theorem Atom.checkRange_sound {width : Width} (vars : Described width) {
   obtain ⟨n, rfl, bounds⟩ := holds
   exact ⟨⟨(_, _), n, bounds.1, bounds.2.1, bounds.2.2⟩, rfl, by simp [Atom.evalScalar, hv]⟩
 
+/-- A result that is a number below its type's `natBound` is that number, which a range around it
+describes. -/
 private theorem Scalar.result_of_lt {width : Width} {ty : Scalar} {n lo hi : Nat}
     (hlt : n < ty.natBound) (hlo : lo ≤ n) (hhi : n ≤ hi) :
     ∃ v, ty.result true (ty.ofInt width n) = some v ∧ (AVal.range ty lo hi).Holds width v := by
   rw [(Scalar.fits_ofInt_of_lt width hlt).2]
   exact ⟨_, rfl, n, rfl, hlo, hhi, Scalar.lt_size_of_lt width hlt⟩
 
-private theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty) :
-    ∀ {op : BinOp} {av : AVal},
-      lhs.range.2 < ty.natBound ∧ rhs.range.2 < ty.natBound →
-        op.checkSigned ty lhs.range rhs.range = some av →
-        ∃ v, op.applySigned width ty lhs.num rhs.num = some v ∧ av.Holds width v := by
-  intro op av ⟨aBound, bBound⟩ h
-  have ha1 := lhs.lower
-  have ha2 := lhs.upper
-  have hb1 := rhs.lower
-  have hb2 := rhs.upper
+/-- A ranged scalar whose upper bound is strictly below `ty.natBound`. This is a mix: `val` is
+data and proof, and `inNat` is proof. -/
+private structure SignedRanged (width : Width) (ty : Scalar) where
+  /-- the ranged operand -/
+  val : Ranged width ty
+  /-- the operand's upper bound lies below `ty.natBound` -/
+  inNat : val.range.2 < ty.natBound
+
+/-- A signed operation that the analysis accepts on ranges of numbers below the type's
+`natBound` is defined on every two numbers in them, and its abstract value describes the
+result. -/
+private theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar}
+    (lhs rhs : SignedRanged width ty) {op : BinOp} {av : AVal}
+    (h : op.checkSigned ty lhs.val.range rhs.val.range = some av) :
+    ∃ v, op.applySigned width ty lhs.val.num rhs.val.num = some v ∧ av.Holds width v := by
+  have ha1 := lhs.val.lower
+  have ha2 := lhs.val.upper
+  have hb1 := rhs.val.lower
+  have hb2 := rhs.val.upper
+  have aBound := lhs.inNat
+  have bBound := rhs.inNat
   have x := Scalar.toInt_of_lt width (Nat.lt_of_le_of_lt ha2 aBound)
   have y := Scalar.toInt_of_lt width (Nat.lt_of_le_of_lt hb2 bBound)
   have res (n lo hi : Nat) (hn : n < ty.natBound) (hlo : lo ≤ n) (hhi : n ≤ hi) :
@@ -508,22 +534,23 @@ private theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar} (lhs rhs :
     have := Nat.mul_le_mul ha1 hb1
     rw [← Int.natCast_mul]
     exact res _ _ _ (by omega) (by omega) (by omega)
-  · have := Nat.div_le_self lhs.num rhs.num
-    rw [show (lhs.num : Int).tdiv rhs.num = ↑(lhs.num / rhs.num) by
+  · have := Nat.div_le_self lhs.val.num rhs.val.num
+    rw [show (lhs.val.num : Int).tdiv rhs.val.num = ↑(lhs.val.num / rhs.val.num) by
         simp [Int.tdiv_eq_ediv, Int.natCast_ediv],
       show
-        ((rhs.num : Int) != 0 && !((lhs.num : Int) == ty.minInt width && (rhs.num : Int) == -1)) =
+        ((rhs.val.num : Int) != 0 &&
+            !((lhs.val.num : Int) == ty.minInt width && (rhs.val.num : Int) == -1)) =
           true
         by
         simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true', Bool.and_eq_false_iff,
           beq_eq_false_iff_ne]
         exact ⟨by omega, .inr (by omega)⟩]
     exact Scalar.result_of_lt (ty := ty) (by omega) (Nat.zero_le _) (by omega)
-  · have := Nat.mod_le lhs.num rhs.num
-    rw [show ((rhs.num : Int) != 0) = true by grind]
+  · have := Nat.mod_le lhs.val.num rhs.val.num
+    rw [show ((rhs.val.num : Int) != 0) = true by grind]
     exact Scalar.result_of_lt (ty := ty) (by omega) (Nat.zero_le _) (by omega)
-  · have := Nat.shiftRight_le lhs.num rhs.num
-    rw [show decide (rhs.num < _) = true by grind]
+  · have := Nat.shiftRight_le lhs.val.num rhs.val.num
+    rw [show decide (rhs.val.num < _) = true by grind]
     exact Scalar.result_of_lt (ty := ty) (by omega) (Nat.zero_le _) (Nat.le_trans this ha2)
 
 private theorem Scalar.size_pow2 (width : Width) {ty : Scalar} (h : ty.hasBits = true) :
@@ -535,6 +562,7 @@ private theorem Scalar.size_pow2 (width : Width) {ty : Scalar} (h : ty.hasBits =
     | exact ⟨8, rfl⟩
     | exact ⟨1, rfl⟩
 
+/-- Every boolean value lies in the range `0 .. 1`. -/
 private theorem AVal.holds_bool (width : Width) (flag : Bool) :
     (AVal.range .bool 0 1).Holds width (.bool flag) := by
   cases flag <;>
@@ -543,6 +571,7 @@ private theorem AVal.holds_bool (width : Width) (flag : Bool) :
         simp only [Scalar.size]
         decide⟩
 
+/-- Bitwise and shift operations accepted by `BinOp.check` produce a value described by `av`. -/
 private theorem BinOp.checkNat_bits {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty) :
     ∀ {op : BinOp} {av : AVal},
       op.check ty lhs.range rhs.range = some av →
@@ -577,6 +606,8 @@ private theorem BinOp.checkNat_bits {width : Width} {ty : Scalar} (lhs rhs : Ran
   · exact
       ⟨_, ite_eq_left (by grind), AVal.holds_whole (Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) ha)⟩
 
+/-- An unsigned or bitwise binary operation accepted by `BinOp.check` succeeds and produces a
+value described by the resulting abstract value. -/
 private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty) :
     ∀ {op : BinOp} {av : AVal},
       op.check ty lhs.range rhs.range = some av →
@@ -623,6 +654,8 @@ private theorem BinOp.checkNat_sound {width : Width} {ty : Scalar} (lhs rhs : Ra
         (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 64)).2 (Nat.mul_lt_mul_of_lt_of_lt ha hb)⟩
   case band | bor | bxor | shl | shr => exact BinOp.checkNat_bits lhs rhs checked unsigned trivial
 
+/-- A binary operation that the analysis accepts on two ranges is defined on every two numbers
+in them, and its abstract value describes the result. -/
 private theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty)
     {op : BinOp} {av : AVal} (h : op.check ty lhs.range rhs.range = some av) :
     ∃ v, op.apply width ty lhs.num rhs.num = some v ∧ av.Holds width v := by
@@ -638,13 +671,16 @@ private theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Range
   | true =>
     simp only [BinOp.check, hsig, ↓reduceIte] at h
     split at h <;> try cases h
+    rename_i hbounds
     have hsig' : (ty.signed && op.isSigned) = true := by grind
     simp only [BinOp.apply, hsig', ↓reduceIte]
-    exact BinOp.checkSigned_sound lhs rhs ‹_› h
+    exact BinOp.checkSigned_sound ⟨lhs, hbounds.1⟩ ⟨rhs, hbounds.2⟩ h
   | false =>
     rw [BinOp.apply_of_nat (by grind)]
     exact BinOp.checkNat_sound lhs rhs h hsig
 
+/-- A unary operation that the analysis accepts on a range is defined on every number in it, and
+its abstract value describes the result. -/
 private theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {op : UnOp}
     {av : AVal} (h : op.check ty arg.range = some av) :
     ∃ v, op.apply width ty arg.num = some v ∧ av.Holds width v := by
@@ -678,6 +714,7 @@ private theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged wid
 
 /-! ## Reads, writes, and loop iteration -/
 
+/-- The cell at the level of variable `idx` is that variable's cell. -/
 private theorem State.cellAt_var {st : State} {idx : Nat} (h : idx < st.cells.length) :
     st.cellAt (st.cells.length - 1 - idx) = st.cells[idx]? := by
   simp only [State.cellAt]
@@ -706,29 +743,49 @@ private structure IndexedVar {width : Width} (vars : Described width) (idx : Nat
     (Place.index (.var idx) a).resolve width vars.state =
       some ⟨vars.state.cells.length - 1 - idx, [index]⟩
 
+/-- A verified array-indexing site where variable `idx` has abstract type `.arr elem len` and
+atom `atom` has static range `range` strictly below `len`. This is a mix: `idx`, `elem`, `len`,
+`atom`, and `range` are data, and `isArr`, `inRange`, and `ltLen` are proof. -/
+private structure IndexSite {width : Width} (vars : Described width) where
+  /-- variable index of the array -/
+  idx : Nat
+  /-- element scalar type, if homogeneous -/
+  elem : Option Scalar
+  /-- static length of the array -/
+  len : Nat
+  /-- index atom -/
+  atom : Atom
+  /-- static lower and upper bounds of the index -/
+  range : Nat × Nat
+  /-- variable `idx` has abstract type `.arr elem len` -/
+  isArr : vars.env[idx]? = some (.arr elem len)
+  /-- `atom` has static range `range` -/
+  inRange : atom.checkRange vars.env .usize = some range
+  /-- the upper bound lies strictly below `len` -/
+  ltLen : range.2 < len
+
 /-- Indexing an array variable whose static range lies below its length resolves in bounds. -/
-private theorem resolve_index_var {width : Width} (vars : Described width) :
-    ∀ {idx len lo hi : Nat} {elem : Option Scalar} {a : Atom},
-      vars.env[idx]? = some (.arr elem len) →
-        a.checkRange vars.env .usize = some (lo, hi) →
-        hi < len → Nonempty (IndexedVar vars idx elem len a) := by
-  intro idx len lo hi elem a hidx hrange hlt
-  obtain ⟨_, hcell, harr⟩ := vars.sound.get hidx
+private theorem resolve_index_var {width : Width} {vars : Described width} (site : IndexSite vars) :
+    Nonempty (IndexedVar vars site.idx site.elem site.len site.atom) := by
+  obtain ⟨_, hcell, harr⟩ := vars.sound.get site.isArr
   obtain ⟨elems, rfl, hElems⟩ := harr
   obtain ⟨hi', _⟩ := List.getElem?_eq_some_iff.mp hcell
-  obtain ⟨arg, argRange, hi''⟩ := Atom.checkRange_sound vars hrange
-  have hhi : arg.num ≤ hi := by
+  obtain ⟨arg, argRange, hi''⟩ := Atom.checkRange_sound vars site.inRange
+  have hhi : arg.num ≤ site.range.2 := by
     have := arg.upper
     rw [argRange] at this
     exact this
   have hk : arg.num < elems.length := by
     have := hElems.1
+    have := site.ltLen
     omega
   exact
     ⟨⟨elems, arg.num, hi', hcell, hElems.1, hk, hElems.2, by
         simp only [Place.resolve, hi', ↓reduceIte, hi'', State.get, State.cellAt_var hi', hcell,
           Val.get, hk, List.nil_append]⟩⟩
 
+/-- A read that the analysis accepts resolves to a path holding a value its abstract value
+describes. -/
 private theorem Place.checkRead_sound {width : Width} (vars : Described width) {p : Place}
     {av : AVal} (h : p.checkRead vars.env = some av) :
     ∃ v, (p.resolve width vars.state >>= vars.state.get) = some v ∧ av.Holds width v := by
@@ -744,13 +801,14 @@ private theorem Place.checkRead_sound {width : Width} (vars : Described width) {
   | .index (.var idx) a, h =>
     simp only [Place.checkRead] at h
     split at h <;> (try split at h) <;> cases h
-    obtain ⟨iv⟩ := resolve_index_var vars ‹_› ‹_› ‹_›
+    obtain ⟨iv⟩ := resolve_index_var ⟨idx, _, _, a, (_, _), ‹_›, ‹_›, ‹_›⟩
     exact
       ⟨iv.elems[iv.index]'iv.inBounds, by
         simp [iv.resolves, State.get, State.cellAt_var iv.inCells, iv.atCell, Val.get,
           List.getElem?_eq_getElem iv.inBounds],
         AVal.holds_ofElem.mpr (iv.elemsOk _ (List.getElem_mem iv.inBounds))⟩
 
+/-- Updating variable `idx` via `State.set` updates that cell in `st.cells`. -/
 private theorem State.set_at_var {st : State} {idx : Nat} {sel : List Nat} {cell v new : Val}
     (atCell : st.cells[idx]? = some cell) (hset : cell.set sel new = some v) :
     st.set ⟨st.cells.length - 1 - idx, sel⟩ new = some { st with cells := st.cells.set idx v } := by
@@ -758,6 +816,8 @@ private theorem State.set_at_var {st : State} {idx : Nat} {sel : List Nat} {cell
   simp only [State.set, State.cellAt_var hi, atCell, hset,
     Nat.sub_sub_self (by omega : idx ≤ st.cells.length - 1)]
 
+/-- A write that the analysis accepts resolves to a path that can be written, and the state after
+the write keeps every variable described by its abstract value. -/
 private theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Place} :
     ∀ {r : AVal} {v : Val},
       r.Holds width v →
@@ -782,7 +842,7 @@ private theorem Place.checkWrite_sound {width : Width} (vars : Described width) 
     split at h <;> try contradiction
     rename_i elem len lo hi hidx hrange
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨iv⟩ := resolve_index_var vars hidx hrange h.1
+    obtain ⟨iv⟩ := resolve_index_var ⟨idx, elem, len, a, (lo, hi), hidx, hrange, h.1⟩
     refine
       ⟨{ vars.state with cells := vars.state.cells.set idx (.agg (iv.elems.set iv.index v)) }, by
         simp [iv.resolves,
@@ -794,12 +854,15 @@ private theorem Place.checkWrite_sound {width : Width} (vars : Described width) 
     · exact iv.elemsOk x hmem
     · exact AVal.holds_ofElem.mp (AVal.holds_of_le h.2 hv)
 
+/-- Dropping the innermost variable keeps the others described. -/
 private theorem AEnv.Sound.tail {width : Width} {a : AVal} {env : AEnv} {cells : List Val}
     (h : AEnv.Sound width (a :: env) cells) : AEnv.Sound width env cells.tail := by
   cases cells with
   | nil => exact h.elim
   | cons _ _ => exact h.2
 
+/-- The atoms of an aggregate that the analysis accepts have values, each described by its
+abstract value. -/
 private theorem Atom.mapM_check_sound {width : Width} (vars : Described width) :
     ∀ {args : List Atom} {avs : List AVal},
       args.mapM (Atom.check vars.env) = some avs →
@@ -816,6 +879,8 @@ private theorem Atom.mapM_check_sound {width : Width} (vars : Described width) :
     obtain ⟨vs, hvs, hsound⟩ := Atom.mapM_check_sound vars hrest
     exact ⟨v :: vs, mapM_option_cons_inv.mpr ⟨hv, hvs⟩, hh, hsound⟩
 
+/-- Values described by the abstract values of their atoms form an aggregate described by
+`AVal.ofMk`. -/
 private theorem AVal.holds_ofMk {width : Width} (ty : Ty) {avs : List AVal} {vs : List Val}
     (h : AEnv.Sound width avs vs) : (AVal.ofMk ty avs).Holds width (.agg vs) := by
   have hlen := h.length_eq
@@ -849,6 +914,7 @@ public structure Exp.CheckedRun (width : Width) (env : AEnv) (inLoop : Bool) (av
   /-- outside a loop, no `break` or `continue` escapes -/
   noEscape : inLoop = false → out.signal ≠ .brk ∧ out.signal ≠ .cont
 
+/-- A normal finish with a described value in a sound state is a checked run. -/
 private theorem Exp.CheckedRun.ofValue {width : Width} (vars : Described width) {inLoop : Bool}
     {av : AVal} {v : Val} (hv : av.Holds width v) :
     Exp.CheckedRun width vars.env inLoop av (.value v vars.state) :=
@@ -1116,6 +1182,7 @@ private theorem scalar_admits {width : Width} {s : Scalar} {v : Val}
     simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.false_eq_true] at hv
   exact ⟨_, by rw [hv.1], hv.2⟩
 
+/-- An argument that fits its parameter's type is described by the parameter's abstract value. -/
 private theorem AVal.holds_ofParam {width : Width} {ty : Ty} {av : AVal} {v : Val}
     (h : AVal.ofParam ty = some av) (hv : ty.admitsPassed width v = true) : av.Holds width v := by
   cases ty with
@@ -1134,6 +1201,7 @@ private theorem AVal.holds_ofParam {width : Width} {ty : Ty} {av : AVal} {v : Va
     cases h
     trivial
 
+/-- Described variables appended to described variables are described. -/
 private theorem AEnv.Sound.append {width : Width} {env' : AEnv} {cells' : List Val}
     (h' : AEnv.Sound width env' cells') :
     ∀ {env : AEnv} {cells : List Val},
@@ -1141,6 +1209,7 @@ private theorem AEnv.Sound.append {width : Width} {env' : AEnv} {cells' : List V
   | [], [], _ => h'
   | _ :: _, _ :: _, h => ⟨h.1, AEnv.Sound.append h' h.2⟩
 
+/-- Reversing described variables keeps them described. -/
 private theorem AEnv.Sound.reverse {width : Width} :
     ∀ {env : AEnv} {cells : List Val},
       AEnv.Sound width env cells → AEnv.Sound width env.reverse cells.reverse

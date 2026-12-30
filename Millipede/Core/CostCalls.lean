@@ -169,6 +169,8 @@ public theorem SizeLin.eval_le_evalWithin {b : SizeLin} {bounds : List (Option N
 
 /-! ## The run passes values within its sites' bounds -/
 
+/-- Writing a part of a value that is no reference gives a value that is no reference, of the
+same size. -/
 private theorem passOk_set {sizes : List Nat} : PartsKeep (PassOk sizes) :=
   fun _ v _ _ p w changed ok => by
   refine ⟨?_, ?_⟩
@@ -178,10 +180,12 @@ private theorem passOk_set {sizes : List Nat} : PartsKeep (PassOk sizes) :=
   · rw [Val.set_cons_size changed]
     exact ok.2
 
+/-- `PassOk` facts are `SizeOk` facts. -/
 private theorem FactsHold.sizeOk {sizes : List Nat} {facts : Facts} {cells : List Val}
     (holds : FactsHold (PassOk sizes) facts cells) : FactsHold (SizeOk sizes) facts cells :=
   fun i b v known found => (holds i b v known found).2
 
+/-- An atom's value is no reference and no larger than what `atomFact` says of it. -/
 private theorem atomFact_passOk {width : Width} {sizes : List Nat} {facts : Facts}
     {cells : List Val} (holds : FactsHold (PassOk sizes) facts cells) :
     ∀ {a : Atom} {v : Val} {b : SizeLin},
@@ -196,18 +200,34 @@ private theorem atomFact_passOk {width : Width} {sizes : List Nat} {facts : Fact
     rfl
   | unit => cases known
 
-/-- A term with a `factOf` bound produces no reference. -/
-private theorem factOf_notRef {ctx : Ctx} {sizes : List Nat} :
-    ∀ {bound : Exp} {facts : Facts} {st st' : State} {v : Val} {k : SizeLin},
-      FactsHold (PassOk sizes) facts st.cells →
-        factOf facts bound = some k →
-        bound.eval ctx st = some ⟨.normal v, st'⟩ → v.isRef = false := by
-  intro bound facts st st' v k holds known ran
+/-- An evaluation context, argument sizes, leaf facts, and state satisfying `FactsHold (PassOk
+sizes)`. This is a mix: `ctx`, `sizes`, `facts`, and `state` are data, and `holds` is proof. -/
+private structure PassRun where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- argument sizes at function entry -/
+  sizes : List Nat
+  /-- leaf size facts for each variable cell, innermost first -/
+  facts : Facts
+  /-- runtime evaluation state -/
+  state : State
+  /-- every known fact holds under `PassOk` -/
+  holds : FactsHold (PassOk sizes) facts state.cells
+
+/-- Leaf cases of `factOf_notRef`: a non-compound term with a `factOf` bound produces no
+reference. -/
+private theorem factOf_notRef_leaf (run : PassRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
+    (known : factOf run.facts bound = some k)
+    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
+    match bound with
+    | .letIn .. | .seq .. | .ite .. => True
+    | _ => res.val.isRef = false := by
+  obtain ⟨val, after⟩ := res
   cases bound with
   | atom _ =>
     obtain ⟨_, found, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
-    exact (atomFact_passOk holds known found).1
+    exact (atomFact_passOk run.holds known found).1
   | len p =>
     cases p <;> try simp [factOf] at known
     simp only [Exp.eval] at ran
@@ -220,9 +240,21 @@ private theorem factOf_notRef {ctx : Ctx} {sizes : List Nat} :
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
     rfl
+  | letIn _ _ _
+  | seq _ _
+  | ite _ _ _ => trivial
+  | _ => simp [factOf] at known
+
+/-- A term with a `factOf` bound produces no reference. -/
+private theorem factOf_notRef (run : PassRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
+    (known : factOf run.facts bound = some k)
+    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
+    res.val.isRef = false := by
+  obtain ⟨val, after⟩ := res
+  cases bound with
   | letIn _ b body =>
     simp only [Exp.eval] at ran
-    cases hb : b.eval ctx st.tick with
+    cases hb : b.eval run.ctx run.state.tick with
     | none => simp [hb] at ran
     | some o =>
       obtain ⟨sig, st1⟩ := o
@@ -230,20 +262,26 @@ private theorem factOf_notRef {ctx : Ctx} {sizes : List Nat} :
         try cases ran.1
       rename_i v1
       obtain ⟨o2, hBody, hPop⟩ := Option.map_eq_some_iff.mp ran
-      cases o2
-      cases hPop
-      have hPush :=
-        (FactsHold.after_eval ⟨ctx, PassOk sizes, passOk_set, facts, st.tick, holds⟩ hb).push
-          (cell := ⟨letFact facts b body, v1⟩) fun _ hlf => by
-          unfold letFact at hlf
-          split at hlf <;> try contradiction
-          exact
-            ⟨factOf_notRef (st := st.tick) holds hlf hb,
-              factOf_sound ⟨ctx, sizes, facts, st.tick, holds.sizeOk⟩ (res := ⟨v1, st1⟩) hlf hb⟩
-      exact factOf_notRef hPush (by simpa [factOf, letFact] using known) hBody
+      cases o2 with
+      | mk sig2 st2 =>
+        cases hPop
+        have hPush :=
+          (FactsHold.after_eval
+                ⟨run.ctx, PassOk run.sizes, passOk_set, run.facts, run.state.tick, run.holds⟩
+                hb).push
+            (cell := ⟨letFact run.facts b body, v1⟩) fun _ hlf => by
+            unfold letFact at hlf
+            split at hlf <;> try contradiction
+            exact
+              ⟨factOf_notRef { run with state := run.state.tick } (res := ⟨v1, st1⟩) hlf hb,
+                factOf_sound ⟨run.ctx, run.sizes, run.facts, run.state.tick, run.holds.sizeOk⟩
+                  (res := ⟨v1, st1⟩) hlf hb⟩
+        exact
+          factOf_notRef ⟨run.ctx, run.sizes, _, st1.push v1, hPush⟩ (res := ⟨val, st2⟩)
+            (by simpa [factOf, letFact] using known) hBody
   | seq first second =>
     simp only [Exp.eval] at ran
-    cases h1 : first.eval ctx st.tick with
+    cases h1 : first.eval run.ctx run.state.tick with
     | none => simp [h1] at ran
     | some o =>
       obtain ⟨sig, st1⟩ := o
@@ -251,33 +289,36 @@ private theorem factOf_notRef {ctx : Ctx} {sizes : List Nat} :
         try cases ran.1
       exact
         factOf_notRef
-          (FactsHold.after_eval ⟨ctx, PassOk sizes, passOk_set, facts, st.tick, holds⟩ h1) known ran
+          ⟨run.ctx, run.sizes, _, st1,
+            FactsHold.after_eval
+              ⟨run.ctx, PassOk run.sizes, passOk_set, run.facts, run.state.tick, run.holds⟩ h1⟩
+          (res := ⟨val, after⟩) known ran
   | ite _ th el =>
     simp only [factOf] at known
-    cases hth : factOf facts th <;> cases hel : factOf facts el <;>
+    cases hth : factOf run.facts th <;> cases hel : factOf run.facts el <;>
       simp only [hth, hel, Option.some.injEq, reduceCtorEq] at known
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
-    · exact factOf_notRef (st := st.tick) holds hth ran
-    · exact factOf_notRef (st := st.tick) holds hel ran
-  | _ => simp [factOf] at known
+    · exact factOf_notRef { run with state := run.state.tick } (res := ⟨val, after⟩) hth ran
+    · exact factOf_notRef { run with state := run.state.tick } (res := ⟨val, after⟩) hel ran
+  | _ => exact factOf_notRef_leaf run known ran
 
 /-- Pushing the normal result of a `let`-bound expression preserves `PassOk` facts. -/
-private theorem FactsHold.push_letFact {ctx : Ctx} {sizes : List Nat} {facts : Facts} {st : State}
-    (holds : FactsHold (PassOk sizes) facts st.cells) :
-    ∀ {bound body : Exp} {v : Val} {st1 : State},
-      bound.eval ctx st.tick = some ⟨.normal v, st1⟩ →
-        FactsHold (PassOk sizes) (letFact facts bound body :: Facts.after facts bound)
-          (st1.push v).cells :=
-  fun {bound body v st1} hB =>
-  (FactsHold.after_eval ⟨ctx, PassOk sizes, passOk_set, facts, st.tick, holds⟩ hB).push (cell :=
-    ⟨letFact facts bound body, v⟩) fun _ hb => by
+private theorem PassRun.push_letFact (run : PassRun) {bound body : Exp} {res : NormalResult}
+    (hB : bound.eval run.ctx run.state.tick = some ⟨.normal res.val, res.after⟩) :
+    FactsHold (PassOk run.sizes) (letFact run.facts bound body :: Facts.after run.facts bound)
+      (res.after.push res.val).cells :=
+  (FactsHold.after_eval
+        ⟨run.ctx, PassOk run.sizes, passOk_set, run.facts, run.state.tick, run.holds⟩ hB).push
+    (cell := ⟨letFact run.facts bound body, res.val⟩) fun _ hb => by
     unfold letFact at hb
     split at hb <;> try contradiction
     exact
-      ⟨factOf_notRef (st := st.tick) holds hb hB,
-        factOf_sound ⟨ctx, sizes, facts, st.tick, holds.sizeOk⟩ (res := ⟨v, st1⟩) hb hB⟩
+      ⟨factOf_notRef { run with state := run.state.tick } hb hB,
+        factOf_sound ⟨run.ctx, run.sizes, run.facts, run.state.tick, run.holds.sizeOk⟩ hb hB⟩
 
+/-- The value a call passes for an argument that is no reference, of a parameter that is not a
+reference, is no larger than the argument. -/
 private theorem passArg_size {st : State} {ty : Ty} {v w : Val} (notRef : v.isRef = false)
     (h : st.passArg ty v = some w) : w.size ≤ v.size := by
   unfold State.passArg at h
@@ -289,6 +330,7 @@ private theorem passArg_size {st : State} {ty : Ty} {v w : Val} (notRef : v.isRe
   · cases h
     exact Nat.le_refl _
 
+/-- The values a call passes are within the static bounds its site knows. -/
 private theorem passArgs_within {width : Width} {sizes : List Nat} {facts : Facts} {st : State} :
     ∀ {tys : List Ty} {args : List Atom} {vals passed : List Val},
       FactsHold (PassOk sizes) facts st.cells →
@@ -339,6 +381,7 @@ private theorem SitesAgree.right {ctx : Ctx} {env' : Env} {a b : List (String ×
     (h : SitesAgree ctx env' (a ++ b)) : SitesAgree ctx env' b := fun s bs m =>
   h s bs (List.mem_append_right _ m)
 
+/-- `SitesAgree` over an `ExpList` restricts to any indexed arm. -/
 private theorem SitesAgree.atArm {ctx : Ctx} {env' : Env} {facts : Facts} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       SitesAgree ctx env' (arms.sites facts) →
@@ -346,46 +389,48 @@ private theorem SitesAgree.atArm {ctx : Ctx} {env' : Env} {facts : Facts} :
   fun agree hat s b m =>
   agree s b (ExpList.mem_of_armAt (fs := ExpList.sites facts) (fun _ _ => rfl) hat m)
 
-private theorem eval_early_step {out : Outcome} (notNorm : ∀ v, out.signal ≠ .normal v)
-    {k : Val → State → Option Outcome} :
-    (match some out with
-      | some ⟨.normal v, st'⟩ => k v st'
-      | some ⟨signal, st'⟩ => some ⟨signal, st'⟩
-      | none => none) =
-      some out := by
-  cases out with
-  | mk sig _ =>
-    cases sig with
-    | normal v => exact absurd rfl (notNorm v)
-    | _ => rfl
+/-- Loop iteration parameters and original-context run for `eval_restrict_loop`. This is a mix:
+the loop parameters and outcome are data, and `iter` is proof. -/
+private structure RestrictLoop (ctx : Ctx) (st : State) where
+  /-- scalar type of the loop counter -/
+  ty : Scalar
+  /-- loop body expression -/
+  body : Exp
+  /-- remaining iteration count -/
+  count : Nat
+  /-- current counter value -/
+  counter : Nat
+  /-- outcome produced by iterating the loop -/
+  out : Outcome
+  /-- iterating the body in `ctx` produces `out` -/
+  iter :
+    Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) count counter
+        st.tick =
+      some out
 
 /-- A loop iteration preserves agreement in a narrowed environment when its body does. -/
-private theorem eval_restrict_loop {ctx : Ctx} {env' : Env} {sizes : List Nat} {facts : Facts} :
-    ∀ {ty : Scalar} {body : Exp} {count counter : Nat} {st : State} {out : Outcome},
-      (∀ {s o},
-          body.eval ctx s = some o →
-            ∀ facts',
-              FactsHold (PassOk sizes) facts' s.cells →
-                SitesAgree ctx env' (body.sites facts') →
-                body.eval { ctx with env := env' } s = some o) →
-        FactsHold (PassOk sizes) facts st.cells →
-        SitesAgree ctx env' (body.sites (Facts.after (none :: facts) body)) →
-        Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) count
-            counter st.tick =
-          some out →
-        Exp.iterate
-            (fun i s =>
-              (body.eval { ctx with env := env' } (s.push (.scalar ty i))).map Outcome.pop)
-            count counter st.tick =
-          some out :=
-  fun {ty body count counter st out} ih holds agree =>
+private theorem eval_restrict_loop (run : PassRun) {env' : Env}
+    (lp : RestrictLoop run.ctx run.state)
+    (ih :
+      ∀ {s o},
+        lp.body.eval run.ctx s = some o →
+          ∀ facts',
+            FactsHold (PassOk run.sizes) facts' s.cells →
+              SitesAgree run.ctx env' (lp.body.sites facts') →
+              lp.body.eval { run.ctx with env := env' } s = some o)
+    (agree : SitesAgree run.ctx env' (lp.body.sites (Facts.after (none :: run.facts) lp.body))) :
+    Exp.iterate
+        (fun i s =>
+          (lp.body.eval { run.ctx with env := env' } (s.push (.scalar lp.ty i))).map Outcome.pop)
+        lp.count lp.counter run.state.tick =
+      some lp.out :=
   Exp.iterate_congr (P := fun s =>
-    body.keeps (none :: facts) = true → FactsHold (PassOk sizes) facts s.cells)
+    lp.body.keeps (none :: run.facts) = true → FactsHold (PassOk run.sizes) run.facts s.cells)
     (fun i s _ inv ranOnce => by
       obtain ⟨_, ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranOnce
       have bodyFacts :
-        FactsHold (PassOk sizes) (Facts.after (none :: facts) body)
-          (s.push (.scalar ty i)).cells := by
+        FactsHold (PassOk run.sizes) (Facts.after (none :: run.facts) lp.body)
+          (s.push (.scalar lp.ty i)).cells := by
         unfold Facts.after
         split
         · exact (inv ‹_›).push_none _
@@ -395,10 +440,10 @@ private theorem eval_restrict_loop {ctx : Ctx} {env' : Env} {sizes : List Nat} {
       obtain ⟨_, ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranOnce
       exact
         (Exp.eval_keeps_facts
-            ⟨ctx, PassOk sizes, passOk_set, none :: facts, s.push (.scalar ty i),
+            ⟨run.ctx, PassOk run.sizes, passOk_set, none :: run.facts, s.push (.scalar lp.ty i),
               (inv keeps).push_none _⟩
             keeps ranBody).tail)
-    (fun _ => holds)
+    (fun _ => run.holds) lp.iter
 
 /-- A run makes only calls within its sites' bounds, so in an environment that agrees with the
 context's on such calls a term runs as it does in the context. -/
@@ -429,25 +474,24 @@ private theorem Exp.eval_restrict {ctx : Ctx} {env' : Env} {sizes : List Nat} :
             | externC _
             | syscall _ => exact hc
           simp [Exp.eval, hv, hp, hc', hw]
-        letIn := fun ihB ihBody hB hBody facts holds agree => by
+        letIn := fun {ty bound body st' v st1 _} ihB ihBody hB hBody facts holds agree => by
           simp [Exp.eval, ihB hB facts holds agree.left,
-            ihBody hBody _ (holds.push_letFact hB) agree.right]
-        letInEarly := fun ihB hB notNorm facts holds agree => by
-          rw [Exp.eval, ihB hB facts holds agree.left]
-          exact eval_early_step notNorm
+            ihBody hBody _
+                (PassRun.push_letFact ⟨ctx, sizes, facts, st', holds⟩ (res := ⟨v, st1⟩) hB)
+                agree.right]
+        letInEarly := fun ihB hB _ facts holds agree => by
+          simp [Exp.eval, ihB hB facts holds agree.left]
         assign := fun ihR hR hRes hSet facts holds agree => by
           simp [Exp.eval, ihR hR facts holds agree, hRes, hSet]
-        assignEarly := fun ihR hR notNorm facts holds agree => by
-          rw [Exp.eval, ihR hR facts holds agree]
-          exact eval_early_step notNorm
+        assignEarly := fun ihR hR _ facts holds agree => by
+          simp [Exp.eval, ihR hR facts holds agree]
         seq := fun {first second st' _ _ _} ih1 ih2 h1 h2 facts holds agree => by
           simp [Exp.eval, ih1 h1 facts holds agree.left,
             ih2 h2 _
                 (FactsHold.after_eval ⟨ctx, PassOk sizes, passOk_set, facts, st'.tick, holds⟩ h1)
                 agree.right]
-        seqEarly := fun ih1 h1 notNorm facts holds agree => by
-          rw [Exp.eval, ih1 h1 facts holds agree.left]
-          exact eval_early_step notNorm
+        seqEarly := fun ih1 h1 _ facts holds agree => by
+          simp [Exp.eval, ih1 h1 facts holds agree.left]
         iteTrue := fun ih hC hA facts holds agree => by
           simp [Exp.eval, hC, ih hA facts holds agree.left]
         iteFalse := fun ih hC hB facts holds agree => by
@@ -460,9 +504,12 @@ private theorem Exp.eval_restrict {ctx : Ctx} {env' : Env} {sizes : List Nat} :
             ih hArm facts holds (agree.left.atArm hat)]
         switchDefault := fun ih hS hC hD facts holds agree => by
           simp [Exp.eval, hS, hC, ih hD facts holds agree.right]
-        loop := fun ih hLo hHi hFits hIter facts holds agree => by
+        loop := fun {ty _ _ _ body st' loVal hiVal out'} ih hLo hHi hFits hIter facts holds agree =>
+          by
           simp only [Exp.eval, hLo, hHi, hFits, ↓reduceIte]
-          exact eval_restrict_loop ih holds agree hIter }
+          exact
+            eval_restrict_loop ⟨ctx, sizes, facts, st', holds⟩
+              ⟨ty, body, hiVal - loVal, loVal, out', hIter⟩ ih agree }
       e st out ran facts holds agree
 
 /-! ## A function's meaning -/

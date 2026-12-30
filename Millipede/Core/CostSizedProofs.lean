@@ -12,7 +12,9 @@ normal-value field-fact soundness (`fieldFactOf`).
 
 - `Exp.eval_keeps_facts` projects leaf-fact preservation for `Exp.keeps` via the leaf embedding
   `Facts ↪ FieldFacts`.
-- `atomFact_sound` and `factOf_sound` project leaf-fact soundness from `Exp.eval_costHoare`.
+- `atomFact_sound` proves atom size soundness directly by case analysis, and `factOf_sound` proves
+  leaf-fact soundness recursively via `factOf_leaf_sound`, `fieldFactOf_sound_leaf`,
+  `fieldFactOf_sound_slice`, and `FactsHold.after_eval`.
 - `Fn.steps_le_sized` applies `Exp.eval_costHoare` to a function's body from its entry cells, whose
   facts `entryFacts_hold` and `entryRefInfos_hold` establish.
 -/
@@ -303,12 +305,20 @@ private def CanWrite (env : TrackEnv) (n : Nat) (path : Path) (v : Val) : Prop :
   (∃ anyVal, SafePath anyVal env n path ∧ (anyVal = false → ∃ elems, v = .agg elems)) ∨
     (path.sel ≠ [] ∧ env.ff.all (·.isLeaf) = true)
 
+/-- A runtime value held by a `.safeRef` cell: either a reference to a write-safe path or a slice
+whose backing array is a slice-safe path. This is proof-only evidence. -/
+private inductive SafeRefVal (env : TrackEnv) (n : Nat) : Val → Prop where
+  /-- a reference to a path safe for arbitrary writes -/
+  | ref {path : Path} (safe : SafePath true env n path) : SafeRefVal env n (.ref path)
+  /-- a slice whose backing array path is safe for aggregate writes -/
+  |
+  slice {array : Path} {start len : Nat} (safe : SafePath false env n array) :
+    SafeRefVal env n (.slice array start len)
+
 /-- What `RefInfo` asserts of a cell's value. -/
 private def RefInfoOk (env : TrackEnv) (n : Nat) : RefInfo → Val → Prop
   | .unknown, _ => True
-  | .safeRef, v =>
-    (∃ path, v = .ref path ∧ SafePath true env n path) ∨
-      (∃ array start len, v = .slice array start len ∧ SafePath false env n array)
+  | .safeRef, v => SafeRefVal env n v
   | .localArr, v => ∃ elems, v = .agg elems
 
 /-- Every cell satisfies its `RefInfo` assertion. -/
@@ -356,6 +366,7 @@ private theorem keepsAt_mono {ff' ff : FieldFacts} {i : Nat} {sel : List Nat}
     · simp [FieldFact.keepsAt]
     · simpa [List.getD_eq_getElem?_getD, h0] using hk
 
+/-- A safe path stays safe in any weaker tracking environment. -/
 private theorem SafePath.mono {anyVal : Bool} {env' env : TrackEnv} {n : Nat} {path : Path}
     (hle : env'.Le env) (h : SafePath anyVal env n path) : SafePath anyVal env' n path :=
   ⟨h.inRange, keepsAt_mono hle.facts h.keepsAt, fun ha hs =>
@@ -368,6 +379,7 @@ private theorem SafePath.mono {anyVal : Bool} {env' env : TrackEnv} {n : Nat} {p
         rw [heq]
         exact h.notSafeRef)⟩
 
+/-- Reference tags continue to hold in any weaker tracking environment. -/
 private theorem RefInfoHold.mono {env' env : TrackEnv} {cells : List Val} (hle : env'.Le env)
     (holds : RefInfoHold env cells) : RefInfoHold env' cells := fun j v hv => by
   rcases hle.refs j with hu | heq
@@ -377,23 +389,27 @@ private theorem RefInfoHold.mono {env' env : TrackEnv} {cells : List Val} (hle :
     have h := holds j v hv
     cases hget : env.info.getD j .unknown <;> rw [hget] at h
     · trivial
-    · rcases h with ⟨p, rfl, hp⟩ | ⟨a, s, l, rfl, ha⟩
-      · exact .inl ⟨p, rfl, hp.mono hle⟩
-      · exact .inr ⟨a, s, l, rfl, ha.mono hle⟩
+    · cases h with
+      | ref hp => exact .ref (hp.mono hle)
+      | slice ha => exact .slice (ha.mono hle)
     · exact h
 
+/-- The empty tracking environment holds of any cell list. -/
 private theorem EnvHolds.nil (ok : SizeLin → Val → Prop) (cells : List Val) :
     EnvHolds ok ⟨[], []⟩ cells :=
   ⟨FieldFactsHold.nil ok cells, fun _ _ _ => trivial⟩
 
+/-- Any tracking environment weaker than a holding environment still holds. -/
 private theorem EnvHolds.mono {ok : SizeLin → Val → Prop} {env' env : TrackEnv} {cells : List Val}
     (hle : env'.Le env) (h : EnvHolds ok env cells) : EnvHolds ok env' cells :=
   ⟨h.facts.mono hle.facts, h.refs.mono hle⟩
 
+/-- Appending a field selector to a safe path produces a safe path for arbitrary writes. -/
 private theorem SafePath.extend {anyVal : Bool} {env : TrackEnv} {n : Nat} {path : Path} (k : Nat)
     (h : SafePath anyVal env n path) : SafePath true env n { path with sel := path.sel ++ [k] } :=
   ⟨h.inRange, FieldFact.keepsAt_snoc k h.keepsAt, fun _ hs => by simp at hs, h.notSafeRef⟩
 
+/-- Pushing a fresh cell onto the store keeps every existing safe path safe. -/
 private theorem SafePath.push {anyVal : Bool} {env : TrackEnv} {n : Nat} {path : Path}
     (h : SafePath anyVal env n path) :
     ∀ (r : RefInfo) (f : FieldFact), SafePath anyVal (env.push r f) (n + 1) path := fun r f => by
@@ -404,17 +420,19 @@ private theorem SafePath.push {anyVal : Bool} {env : TrackEnv} {n : Nat} {path :
   · exact h.wholeUnknown
   · exact h.notSafeRef
 
+/-- Pushing a fresh cell onto the store preserves `RefInfoOk` for existing values. -/
 private theorem RefInfoOk.push {env : TrackEnv} {n : Nat} {r : RefInfo} {v : Val}
     (h : RefInfoOk env n r v) :
     ∀ (r₀ : RefInfo) (f₀ : FieldFact), RefInfoOk (env.push r₀ f₀) (n + 1) r v := fun r₀ f₀ => by
   cases r with
   | unknown => trivial
   | safeRef =>
-    rcases h with ⟨p, rfl, hp⟩ | ⟨a, s, l, rfl, ha⟩
-    · exact .inl ⟨p, rfl, hp.push r₀ f₀⟩
-    · exact .inr ⟨a, s, l, rfl, ha.push r₀ f₀⟩
+    cases h with
+    | ref hp => exact .ref (hp.push r₀ f₀)
+    | slice ha => exact .slice (ha.push r₀ f₀)
   | localArr => exact h
 
+/-- Pushing a cell that satisfies its field fact and reference tag preserves `EnvHolds`. -/
 private theorem EnvHolds.push {ok : SizeLin → Val → Prop} {env : TrackEnv} {cells : List Val}
     (h : EnvHolds ok env cells) :
     ∀ {r₀ : RefInfo} {f₀ : FieldFact} {v₀ : Val},
@@ -428,6 +446,7 @@ private theorem EnvHolds.push {ok : SizeLin → Val → Prop} {env : TrackEnv} {
       exact hr.push _ _
     | succ j => exact (h.refs j v hv).push _ _⟩
 
+/-- Pushing an unclassified cell preserves `EnvHolds`. -/
 private theorem EnvHolds.pushNone {ok : SizeLin → Val → Prop} {env : TrackEnv} {cells : List Val}
     (h : EnvHolds ok env cells) (v₀ : Val) : EnvHolds ok env.pushNone (v₀ :: cells) :=
   h.push (by simp) trivial
@@ -443,15 +462,18 @@ private structure StatePreserved (ok : SizeLin → Val → Prop) (env : TrackEnv
   /-- every `.safeRef` cell is unchanged -/
   safeEq : ∀ j, env.info.getD j .unknown = .safeRef → after.cells[j]? = before.cells[j]?
 
+/-- Any state satisfying `holds` and `rHolds` preserves the tracking environment to itself. -/
 private theorem StatePreserved.refl {ok : SizeLin → Val → Prop} {env : TrackEnv} {st : State}
     (h : EnvHolds ok env st.cells) : StatePreserved ok env st st :=
   ⟨h, rfl, fun _ _ => rfl⟩
 
+/-- `StatePreserved` composes across sequential state transitions. -/
 private theorem StatePreserved.trans {ok : SizeLin → Val → Prop} {env : TrackEnv}
     {st₁ st₂ st₃ : State} (p₁ : StatePreserved ok env st₁ st₂)
     (p₂ : StatePreserved ok env st₂ st₃) : StatePreserved ok env st₁ st₃ :=
   ⟨p₂.holds, p₂.len.trans p₁.len, fun j hj => (p₂.safeEq j hj).trans (p₁.safeEq j hj)⟩
 
+/-- Incrementing the step counter before an evaluation does not affect `StatePreserved`. -/
 private theorem StatePreserved.tick {ok : SizeLin → Val → Prop} {env : TrackEnv} {st₁ st₂ : State}
     (p : StatePreserved ok env st₁.tick st₂) : StatePreserved ok env st₁ st₂ :=
   ⟨p.holds, p.len, p.safeEq⟩
@@ -488,90 +510,106 @@ private theorem StatePreserved.pop {ok : SizeLin → Val → Prop} {env : TrackE
       rw [TrackEnv.push, List.getD_cons_succ, hri] at h'
       exact h'
 
+/-- A single in-bounds cell update permitted by `CanWrite`. This is a mix: `path`, `val`, `cell`,
+and `cell'` are data, and `atCell`, `changed`, and `allowed` are proof. -/
+private structure CellWrite (env : TrackEnv) (st : State) where
+  /-- target path being updated -/
+  path : Path
+  /-- value written at `path` -/
+  val : Val
+  /-- existing cell value at `path.root` -/
+  cell : Val
+  /-- updated cell value after writing `val` at `path.sel` -/
+  cell' : Val
+  /-- `cell` is the current cell at `path.root` -/
+  atCell : st.cells[st.cells.length - 1 - path.root]? = some cell
+  /-- updating `cell` at `path.sel` with `val` yields `cell'` -/
+  changed : cell.set path.sel val = some cell'
+  /-- the write is permitted by `env` -/
+  allowed : CanWrite env st.cells.length path val
+
 /-- An allowed cell update preserves `FieldFactsHold`. -/
 private theorem set_preserves_facts {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok)
-    {env : TrackEnv} {st : State} (holds : FieldFactsHold ok env.ff st.cells) :
-    ∀ {path : Path} {v cell cell' : Val},
-      st.cells[st.cells.length - 1 - path.root]? = some cell ∧ cell.set path.sel v = some cell' →
-        CanWrite env st.cells.length path v →
-        FieldFactsHold ok env.ff (st.cells.set (st.cells.length - 1 - path.root) cell') := by
-  intro path v cell cell' ⟨atCell, changed⟩ allowed i f w known at'
+    {env : TrackEnv} {st : State} (holds : FieldFactsHold ok env.ff st.cells)
+    (cw : CellWrite env st) :
+    FieldFactsHold ok env.ff (st.cells.set (st.cells.length - 1 - cw.path.root) cw.cell') := by
+  intro i f w known at'
   simp only [List.getElem?_set] at at'
   split at at'
   · subst ‹_ = i›
     split at at' <;> cases at'
-    rcases allowed with ⟨_, hp, _⟩ | ⟨hsel, hleaf⟩
+    rcases cw.allowed with ⟨_, hp, _⟩ | ⟨hsel, hleaf⟩
     · exact
-        FieldOk.set okSet (by simpa [List.getD_eq_getElem?_getD, known] using hp.keepsAt) changed
-          (holds _ f _ known atCell)
+        FieldOk.set okSet (by simpa [List.getD_eq_getElem?_getD, known] using hp.keepsAt) cw.changed
+          (holds _ f _ known cw.atCell)
     · obtain ⟨hilen, hfeq⟩ := List.getElem?_eq_some_iff.mp known
       have hfl := List.all_eq_true.mp hleaf f (by simpa [hfeq] using List.getElem_mem hilen)
       cases f with
       | fields _ => cases hfl
       | leaf b =>
         obtain ⟨_, _, hsel'⟩ := List.exists_cons_of_ne_nil hsel
-        rw [hsel'] at changed
-        exact FieldOk.set okSet (by cases b <;> rfl) changed (holds _ _ _ known atCell)
+        have hch := cw.changed
+        rw [hsel'] at hch
+        exact FieldOk.set okSet (by cases b <;> rfl) hch (holds _ _ _ known cw.atCell)
   · exact holds i f w known at'
 
 /-- An allowed cell update preserves `.safeRef` cells and `RefInfoHold`. -/
-private theorem set_preserves_refs {env : TrackEnv} {st : State}
-    (rHolds : RefInfoHold env st.cells) :
-    ∀ {path : Path} {v cell cell' : Val},
-      st.cells[st.cells.length - 1 - path.root]? = some cell ∧ cell.set path.sel v = some cell' →
-        CanWrite env st.cells.length path v →
-        RefInfoHold env (st.cells.set (st.cells.length - 1 - path.root) cell') ∧
-          ∀ j,
-            env.info.getD j .unknown = .safeRef →
-              (st.cells.set (st.cells.length - 1 - path.root) cell')[j]? = st.cells[j]? := by
-  intro path v cell cell' ⟨atCell, changed⟩ allowed
-  have hsafe :
-    ∀ j,
-      env.info.getD j .unknown = .safeRef →
-        (st.cells.set (st.cells.length - 1 - path.root) cell')[j]? = st.cells[j]? := by
-    intro j hj
-    simp only [List.getElem?_set]
-    split
-    · have hidx : st.cells.length - 1 - path.root = j := by omega
-      rcases allowed with ⟨_, hp, _⟩ | ⟨hne, _⟩
-      · exact absurd hj (by simpa [hidx] using hp.notSafeRef)
-      · obtain ⟨_, _, hsel'⟩ := List.exists_cons_of_ne_nil hne
-        have hrj := rHolds j _ (by rwa [hidx] at atCell)
-        rw [hj] at hrj
-        rcases hrj with ⟨_, hp, _⟩ | ⟨_, _, _, hp, _⟩ <;> simp [hsel', hp, Val.set] at changed
-    · rfl
-  refine ⟨fun j w hw => ?_, hsafe⟩
-  cases hri : env.info.getD j .unknown with
-  | unknown => trivial
-  | safeRef =>
-    rw [hsafe j hri] at hw
-    have hok := rHolds j w hw
-    rw [hri] at hok
-    simpa [List.length_set] using hok
-  | localArr =>
-    simp only [List.getElem?_set] at hw
-    split at hw
-    · split at hw <;> cases hw
-      have hidx : st.cells.length - 1 - path.root = j := by omega
-      have hloc := rHolds j _ (by rwa [hidx] at atCell)
-      rw [hri] at hloc
-      obtain ⟨_, heq⟩ := hloc
-      rw [heq] at changed
-      cases hsel : path.sel with
-      | cons _ _ => exact Val.set_cons_agg (by rwa [hsel] at changed)
-      | nil =>
-        rw [hsel] at changed
-        cases changed
-        rcases allowed with ⟨anyVal, hp, hagg⟩ | ⟨hne, _⟩
-        · cases anyVal
-          · exact hagg rfl
-          · have hnil := hp.wholeUnknown rfl hsel
-            rw [hidx, hri] at hnil
-            cases hnil
-        · exact absurd hsel hne
-    · have hok := rHolds j w hw
+private theorem set_preserves_refs {env : TrackEnv} {st : State} (rHolds : RefInfoHold env st.cells)
+    (cw : CellWrite env st) :
+    RefInfoHold env (st.cells.set (st.cells.length - 1 - cw.path.root) cw.cell') ∧
+      ∀ j,
+        env.info.getD j .unknown = .safeRef →
+          (st.cells.set (st.cells.length - 1 - cw.path.root) cw.cell')[j]? = st.cells[j]? := by
+  cases cw with
+  | mk path val cell cell' atCell changed
+    allowed =>
+    have hsafe :
+      ∀ j,
+        env.info.getD j .unknown = .safeRef →
+          (st.cells.set (st.cells.length - 1 - path.root) cell')[j]? = st.cells[j]? := by
+      intro j hj
+      simp only [List.getElem?_set]
+      split
+      · have hidx : st.cells.length - 1 - path.root = j := by omega
+        rcases allowed with ⟨_, hp, _⟩ | ⟨hne, _⟩
+        · exact absurd hj (by simpa [hidx] using hp.notSafeRef)
+        · obtain ⟨_, _, hsel'⟩ := List.exists_cons_of_ne_nil hne
+          have hrj := rHolds j _ (by simpa [hidx] using atCell)
+          rw [hj] at hrj
+          cases hrj <;> simp [hsel', Val.set] at changed
+      · rfl
+    refine ⟨fun j w hw => ?_, hsafe⟩
+    cases hri : env.info.getD j .unknown with
+    | unknown => trivial
+    | safeRef =>
+      rw [hsafe j hri] at hw
+      have hok := rHolds j w hw
       rw [hri] at hok
       simpa [List.length_set] using hok
+    | localArr =>
+      simp only [List.getElem?_set] at hw
+      split at hw
+      · split at hw <;> cases hw
+        have hidx : st.cells.length - 1 - path.root = j := by omega
+        have hloc := rHolds j _ (by simpa [hidx] using atCell)
+        rw [hri] at hloc
+        obtain ⟨_, heq⟩ := hloc
+        rw [heq] at changed
+        cases hsel : path.sel with
+        | cons _ _ => exact Val.set_cons_agg (by rwa [hsel] at changed)
+        | nil =>
+          rw [hsel] at changed
+          cases changed
+          rcases allowed with ⟨anyVal, hp, hagg⟩ | ⟨hne, _⟩
+          · cases anyVal
+            · exact hagg rfl
+            · have hnil := hp.wholeUnknown rfl hsel
+              rw [hidx, hri] at hnil
+              cases hnil
+          · exact absurd hsel hne
+      · have hok := rHolds j w hw
+        rw [hri] at hok
+        simpa [List.length_set] using hok
 
 /-- Writing a value allowed by `CanWrite` preserves `EnvHolds`, cell count, and every `.safeRef`
 cell. -/
@@ -588,13 +626,13 @@ private theorem EnvHolds.set {ok : SizeLin → Val → Prop} (okSet : PartsKeep 
   rename_i cell' changed
   cases written
   split at inBounds <;> try contradiction
-  have ⟨hrefs, hsafe⟩ := set_preserves_refs hEnv.refs ⟨inBounds, changed⟩ allowed
-  exact
-    ⟨⟨set_preserves_facts okSet hEnv.facts ⟨inBounds, changed⟩ allowed, hrefs⟩, List.length_set,
-      hsafe⟩
+  let cw : CellWrite env st := ⟨path, v, cell, cell', inBounds, changed, allowed⟩
+  have ⟨hrefs, hsafe⟩ := set_preserves_refs hEnv.refs cw
+  exact ⟨⟨set_preserves_facts okSet hEnv.facts cw, hrefs⟩, List.length_set, hsafe⟩
 
 /-! ## Place safety, `letRefInfo`, and call write-back -/
 
+/-- A `.safeRef` cell holding a `.ref` value points to a safe path. -/
 private theorem RefInfoHold.get_ref {env : TrackEnv} {cells : List Val}
     (rHolds : RefInfoHold env cells) :
     ∀ {i : Nat} {path : Path},
@@ -603,9 +641,10 @@ private theorem RefInfoHold.get_ref {env : TrackEnv} {cells : List Val}
   fun atCell isSafe => by
   have hok := rHolds _ _ atCell
   rw [isSafe] at hok
-  rcases hok with ⟨_, heq, hp⟩ | ⟨_, _, _, heq, _⟩ <;> cases heq
-  exact hp
+  cases hok
+  assumption
 
+/-- A `.safeRef` cell holding a `.slice` value points to a safe array path. -/
 private theorem RefInfoHold.get_slice {env : TrackEnv} {cells : List Val}
     (rHolds : RefInfoHold env cells) :
     ∀ {i start len : Nat} {arr : Path},
@@ -614,16 +653,18 @@ private theorem RefInfoHold.get_slice {env : TrackEnv} {cells : List Val}
   fun atCell isSafe => by
   have hok := rHolds _ _ atCell
   rw [isSafe] at hok
-  rcases hok with ⟨_, heq, _⟩ | ⟨_, _, _, heq, ha⟩ <;> cases heq
-  exact ha
+  cases hok
+  assumption
 
+/-- A cell holding an aggregate value is never tagged `.safeRef`. -/
 private theorem RefInfoHold.get_agg {env : TrackEnv} {cells : List Val} {i : Nat} {elems : List Val}
     (rHolds : RefInfoHold env cells) (hc : cells[i]? = some (.agg elems)) :
     env.info.getD i .unknown ≠ .safeRef := fun hri => by
   have h := rHolds i _ hc
   rw [hri] at h
-  rcases h with ⟨_, heq, _⟩ | ⟨_, _, _, heq, _⟩ <;> cases heq
+  cases h
 
+/-- A cell holding a slice value is never tagged `.localArr`. -/
 private theorem RefInfoHold.get_slice_not_local {env : TrackEnv} {cells : List Val}
     {i start len : Nat} {arr : Path} (rHolds : RefInfoHold env cells)
     (hc : cells[i]? = some (.slice arr start len)) : env.info.getD i .unknown ≠ .localArr :=
@@ -754,16 +795,41 @@ private theorem placeKeepsField_resolve {width : Width} {st : State} {env : Trac
     | var _
     | deref _ => cases he
 
+/-- Arguments of a slice expression `Exp.slice excl place lo hi`. This is data. -/
+private structure SliceArgs where
+  /-- whether the slice is exclusive -/
+  excl : Bool
+  /-- base place being sliced -/
+  place : Place
+  /-- lower bound atom -/
+  lo : Atom
+  /-- upper bound atom -/
+  hi : Atom
+
+/-- Evaluation context, tracking environment, and runtime state satisfying `RefInfoHold`. This is a
+mix: `ctx`, `env`, and `st` are data, and `rHolds` is proof. -/
+private structure RefState where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- static tracking environment -/
+  env : TrackEnv
+  /-- runtime evaluation state -/
+  st : State
+  /-- reference tags hold of `st.cells` -/
+  rHolds : RefInfoHold env st.cells
+
 /-- Slicing a place yields a value satisfying `letRefInfo`. -/
-private theorem letRefInfo_holds_slice {ctx : Ctx} {env : TrackEnv} {st : State}
-    (rHolds : RefInfoHold env st.cells) :
-    ∀ {st' : State} {excl : Bool} {p : Place} {lo hi : Atom} {v : Val},
-      st'.cells.length = st.cells.length →
-        (Exp.slice excl p lo hi).eval ctx st = some ⟨.normal v, st'⟩ →
-        RefInfoOk env st'.cells.length (letRefInfo env.info env.ff (.slice excl p lo hi)) v := by
-  intro st' excl p lo hi v hlen ran
-  cases p with
+private theorem letRefInfo_holds_slice (rs : RefState) {sl : SliceArgs} {res : NormalResult}
+    (hlen : res.after.cells.length = rs.st.cells.length)
+    (ran :
+      (Exp.slice sl.excl sl.place sl.lo sl.hi).eval rs.ctx rs.st =
+        some ⟨.normal res.val, res.after⟩) :
+    RefInfoOk rs.env res.after.cells.length
+      (letRefInfo rs.env.info rs.env.ff (.slice sl.excl sl.place sl.lo sl.hi)) res.val := by
+  obtain ⟨val, st'⟩ := res
+  cases hp : sl.place with
   | var varIdx =>
+    rw [hp] at ran
     simp only [letRefInfo]
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
@@ -773,24 +839,21 @@ private theorem letRefInfo_holds_slice {ctx : Ctx} {env : TrackEnv} {st : State}
       split at ran <;> try contradiction
       · split at ran <;> cases ran
         next hget _ =>
-          cases hri : env.info.getD varIdx .unknown
+          cases hri : rs.env.info.getD varIdx .unknown
           · exact trivial
-          · exact absurd hri (rHolds.get_agg (state_get_var ‹_› hget))
+          · exact absurd hri (rs.rHolds.get_agg (state_get_var ‹_› hget))
           · dsimp only
             split <;> try exact trivial
             rw [hlen]
             exact
-              .inr
-                ⟨_, _, _, rfl,
-                  SafePath.of_var ‹_› ‹_› (fun h => by cases h) (fun h => nomatch hri.symm.trans h)⟩
+              .slice
+                (SafePath.of_var ‹_› ‹_› (fun h => by cases h) (fun h => nomatch hri.symm.trans h))
       · split at ran <;> cases ran
         next hget _ =>
-          cases hri : env.info.getD varIdx .unknown
+          cases hri : rs.env.info.getD varIdx .unknown
           · exact trivial
-          · exact
-              .inr
-                ⟨_, _, _, rfl, by simpa [hlen] using rHolds.get_slice (state_get_var ‹_› hget) hri⟩
-          · exact absurd hri (rHolds.get_slice_not_local (state_get_var ‹_› hget))
+          · exact .slice (by simpa [hlen] using rs.rHolds.get_slice (state_get_var ‹_› hget) hri)
+          · exact absurd hri (rs.rHolds.get_slice_not_local (state_get_var ‹_› hget))
   | _ => trivial
 
 /-- A normally evaluating bound expression satisfies its computed `letRefInfo` tag. -/
@@ -817,9 +880,12 @@ private theorem letRefInfo_holds {ctx : Ctx} {env : TrackEnv} {st : State}
     simp only [letRefInfo]
     rw [hlen]
     split
-    · exact .inl ⟨path, rfl, placeCleanSafe_resolve rHolds ‹_› hres⟩
+    · exact .ref (placeCleanSafe_resolve rHolds ‹_› hres)
     · trivial
-  | slice excl p lo hi => exact letRefInfo_holds_slice rHolds hlen ran
+  | slice excl p lo hi =>
+    exact
+      letRefInfo_holds_slice ⟨ctx, env, st, rHolds⟩ (sl := ⟨excl, p, lo, hi⟩) (res := ⟨v, st'⟩) hlen
+        ran
   | mk ty _ =>
     cases ty with
     | arr _ _ =>
@@ -829,29 +895,56 @@ private theorem letRefInfo_holds {ctx : Ctx} {env : TrackEnv} {st : State}
     | _ => trivial
   | _ => trivial
 
+/-- Evaluated call arguments accepted by `callKeeps`. This is a mix: `tys`, `args`, and `vals` are
+data, and `keeps` and `evaluated` are proof. -/
+private structure KeptCallArgs (width : Width) (env : TrackEnv) (cells : List Val) where
+  /-- parameter types of the callee -/
+  tys : List Ty
+  /-- argument atoms at the call site -/
+  args : List Atom
+  /-- evaluated argument values -/
+  vals : List Val
+  /-- exclusive parameters receive `.safeRef` variables -/
+  keeps : callKeeps env.info tys args = true
+  /-- `args` evaluate to `vals` in `cells` -/
+  evaluated : args.mapM (Atom.eval width cells) = some vals
+
+/-- Every exclusive argument of a call accepted by `callKeeps` satisfies `RefInfoOk .safeRef`. -/
 private theorem safeArgs_of_callKeeps {width : Width} {env : TrackEnv} {cells : List Val}
-    (rHolds : RefInfoHold env cells) :
-    ∀ {tys : List Ty} {args : List Atom} {vals : List Val},
-      callKeeps env.info tys args = true ∧ args.mapM (Atom.eval width cells) = some vals →
-        ∀ {ty v},
-          (ty, v) ∈ tys.zip vals → ty.isExclusive = true → RefInfoOk env cells.length .safeRef v
-  | [], _, _, _, _, _, hmem, _ | _, _, [], _, _, _, hmem, _ => by simp at hmem
-  | _ :: _, [], _ :: _, ⟨_, hmap⟩, _, _, _, _ => by simp at hmap
-  | ty0 :: tys, a :: as, v0 :: vs, ⟨ck, hmap⟩, ty, v, hmem, hexcl => by
-    simp only [callKeeps, Bool.and_eq_true] at ck
-    obtain ⟨hv0, hvs⟩ := mapM_option_cons_inv.mp hmap
-    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hmem
-    rcases hmem with ⟨rfl, rfl⟩ | hrest
-    · have hck := ck.1
-      simp only [hexcl, Bool.not_true, Bool.false_or] at hck
-      cases a with
-      | var j =>
-        simp only [beq_iff_eq] at hck
-        have hr := rHolds j v hv0
-        rw [hck] at hr
-        exact hr
-      | _ => cases hck
-    · exact safeArgs_of_callKeeps rHolds ⟨ck.2, hvs⟩ hrest hexcl
+    (rHolds : RefInfoHold env cells) (ca : KeptCallArgs width env cells) :
+    ∀ {ty v},
+      (ty, v) ∈ ca.tys.zip ca.vals →
+        ty.isExclusive = true → RefInfoOk env cells.length .safeRef v := by
+  cases ca with
+  | mk tys args vals ck hmap =>
+    induction tys generalizing args vals with
+    | nil =>
+      intro _ _ hmem
+      simp at hmem
+    | cons ty0 tys ih =>
+      cases vals with
+      | nil =>
+        intro _ _ hmem
+        simp at hmem
+      | cons v0 vs =>
+        cases args with
+        | nil => simp at hmap
+        | cons a as =>
+          intro ty v hmem hexcl
+          simp only [callKeeps, Bool.and_eq_true] at ck
+          obtain ⟨hv0, hvs⟩ := mapM_option_cons_inv.mp hmap
+          simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hmem
+          rcases hmem with ⟨rfl, rfl⟩ | hrest
+          · have hck := ck.1
+            simp only [hexcl, Bool.not_true, Bool.false_or] at hck
+            cases a with
+            | var j =>
+              simp only [beq_iff_eq] at hck
+              have hr := rHolds j v hv0
+              rw [hck] at hr
+              exact hr
+            | _ => cases hck
+          · exact ih as vs ck.2 hvs hrest hexcl
 
 /-- Writing back the finals of a call whose exclusive arguments satisfy `RefInfoOk .safeRef`
 preserves `EnvHolds`, `cells.length`, and `.safeRef` cells. -/
@@ -869,9 +962,10 @@ private theorem State.writeBack_safe {ok : SizeLin → Val → Prop} (okSet : Pa
   intro s s' ty v final hexcl pres harg hwa
   have p1 : StatePreserved ok env s s' := by
     unfold State.writeArg at hwa
-    rcases harg hexcl with ⟨path, rfl, hp⟩ | ⟨array, start, len, rfl, ha⟩
-    · exact pres.holds.set okSet hwa (.inl ⟨true, hp, by simp⟩)
-    · cases final <;> simp only [reduceCtorEq] at hwa
+    cases harg hexcl with
+    | ref hp => exact pres.holds.set okSet hwa (.inl ⟨true, hp, by simp⟩)
+    | slice ha =>
+      cases final <;> simp only [reduceCtorEq] at hwa
       (repeat' split at hwa) <;> try contradiction
       exact pres.holds.set okSet hwa (.inl ⟨false, ha, fun _ => ⟨_, rfl⟩⟩)
   exact ⟨pres.trans p1, fun _ _ h hEx => by simpa [p1.len] using h hEx⟩
@@ -918,6 +1012,7 @@ private theorem afterPair_spec (env : TrackEnv) (e : Exp) : AfterPairSpec env e 
       · exact ⟨.inr rfl, hffLe, .inl rfl, .inl ‹_›⟩
       · exact ⟨.inr rfl, fun _ _ h => by simp at h, .inl rfl, .inr rfl⟩
 
+/-- The surviving environment `p` is at most as strong as `env`. -/
 private theorem AfterPairSpec.le {env p : TrackEnv} {e : Exp} (spec : AfterPairSpec env e p) :
     p.Le env :=
   ⟨spec.infoEq.elim (fun h _ => .inr (by rw [h]))
@@ -1225,88 +1320,103 @@ private theorem keepBoundFact_sound {ok : SizeLin → Val → Prop} {s1 : RefInf
           | simp
       | _ => simp
 
+/-- Evaluation context, argument sizes, tracking environment, and state satisfying
+`FieldFactsHold`. This is a mix: `ctx`, `sizes`, `env`, and `st` are data, and `holds` is
+proof. -/
+private structure FieldRun where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- argument sizes at function entry -/
+  sizes : List Nat
+  /-- static tracking environment -/
+  env : TrackEnv
+  /-- runtime evaluation state -/
+  st : State
+  /-- field facts hold of `st.cells` under `SizeOk sizes` -/
+  holds : FieldFactsHold (SizeOk sizes) env.ff st.cells
+
 /-- A slice expression evaluates to a slice satisfying its `fieldFactOf` fact. -/
-private theorem fieldFactOf_sound_slice {ctx : Ctx} {sizes : List Nat} {env : TrackEnv} {st : State}
-    (holds : FieldFactsHold (SizeOk sizes) env.ff st.cells) :
-    ∀ {st' : State} {excl : Bool} {p : Place} {lo hi : Atom} {v : Val},
-      (Exp.slice excl p lo hi).eval ctx st = some ⟨.normal v, st'⟩ →
-        FieldOk (SizeOk sizes) (fieldFactOf env.info env.ff (.slice excl p lo hi)) v := by
-  intro st' excl p lo hi v ran
+private theorem fieldFactOf_sound_slice (fr : FieldRun) {sl : SliceArgs} {res : NormalResult}
+    (ran :
+      (Exp.slice sl.excl sl.place sl.lo sl.hi).eval fr.ctx fr.st =
+        some ⟨.normal res.val, res.after⟩) :
+    FieldOk (SizeOk fr.sizes)
+      (fieldFactOf fr.env.info fr.env.ff (.slice sl.excl sl.place sl.lo sl.hi)) res.val := by
   simp only [Exp.eval] at ran
   split at ran <;> try contradiction
   rename_i path l h hres _ hiIs
-  cases hget : st.get path with
+  cases hget : fr.st.get path with
   | none => simp [hget] at ran
   | some
     cell =>
-    have ⟨hLeHi, hLeCell⟩ : v.size ≤ h ∧ v.size ≤ cell.size := by
+    have ⟨hLeHi, hLeCell⟩ : res.val.size ≤ h ∧ res.val.size ≤ cell.size := by
       rw [hget] at ran
       cases cell <;> simp only [reduceCtorEq] at ran <;> (split at ran <;> try contradiction) <;>
         ( simp only [Outcome.value, Option.some.injEq, Outcome.mk.injEq, Signal.normal.injEq] at ran
           rw [← ran.1]
           simp only [Val.size]
           omega)
-    have hPlace := placeFieldFact_sound holds hres hget
+    have hPlace := placeFieldFact_sound fr.holds hres hget
     simp only [fieldFactOf, sliceBoundOf]
-    cases ha : (atomFieldFact env.ff hi).bound? <;> cases hb : (placeFieldFact env.ff p).bound? <;>
+    cases ha : (atomFieldFact fr.env.ff sl.hi).bound? <;>
+      cases hb : (placeFieldFact fr.env.ff sl.place).bound? <;>
       simp only [FieldOk, SizeOk]
     · exact Nat.le_trans hLeCell (FieldOk.of_bound? hPlace hb)
-    · exact Nat.le_trans hLeHi (atomFieldFact_evalScalar holds ha hiIs)
+    · exact Nat.le_trans hLeHi (atomFieldFact_evalScalar fr.holds ha hiIs)
     · split
       · exact Nat.le_trans hLeCell (FieldOk.of_bound? hPlace hb)
-      · exact Nat.le_trans hLeHi (atomFieldFact_evalScalar holds ha hiIs)
+      · exact Nat.le_trans hLeHi (atomFieldFact_evalScalar fr.holds ha hiIs)
 
 /-- Leaf expressions producing a normal value satisfy their `fieldFactOf` fact. -/
-private theorem fieldFactOf_sound_leaf {ctx : Ctx} {sizes : List Nat} {env : TrackEnv} {st : State}
-    (holds : FieldFactsHold (SizeOk sizes) env.ff st.cells) :
-    ∀ {e : Exp} {out : Outcome} {v : Val},
-      (match e with
-        | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
-          .loop .. => False
-        | _ => True) →
-        e.eval ctx st = some out →
-        out.signal = .normal v → FieldOk (SizeOk sizes) (fieldFactOf env.info env.ff e) v := by
-  intro e out v hLeaf ran hNorm
-  obtain ⟨sig, st'⟩ := out
-  cases hNorm
+private theorem fieldFactOf_sound_leaf (fr : FieldRun) {e : Exp} {res : NormalResult}
+    (hLeaf :
+      match e with
+      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+        .loop .. => False
+      | _ => True)
+    (ran : e.eval fr.ctx fr.st = some ⟨.normal res.val, res.after⟩) :
+    FieldOk (SizeOk fr.sizes) (fieldFactOf fr.env.info fr.env.ff e) res.val := by
+  obtain ⟨v, st'⟩ := res
   cases e with
   | atom _ =>
     obtain ⟨_, found, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
-    exact atomFieldFact_sound holds found
+    exact atomFieldFact_sound fr.holds found
   | bin op ty lhs rhs =>
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
     obtain ⟨_, happ, heq⟩ := Option.map_eq_some_iff.mp ran
     cases heq
     exact
-      binFact_sound (fun _ hb => atomFieldFact_evalScalar holds hb ‹_›)
-        (fun _ hb => atomFieldFact_evalScalar holds hb ‹_›) happ
+      binFact_sound (fun _ hb => atomFieldFact_evalScalar fr.holds hb ‹_›)
+        (fun _ hb => atomFieldFact_evalScalar fr.holds hb ‹_›) happ
   | un op ty arg =>
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
     obtain ⟨_, happ, heq⟩ := Option.map_eq_some_iff.mp ran
     cases heq
-    exact unFact_sound (fun _ hb => atomFieldFact_evalScalar holds hb ‹_›) happ
+    exact unFact_sound (fun _ hb => atomFieldFact_evalScalar fr.holds hb ‹_›) happ
   | read _ =>
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
     obtain ⟨_, hget, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
-    exact placeFieldFact_sound holds ‹_› hget
+    exact placeFieldFact_sound fr.holds ‹_› hget
   | len p =>
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
     next path hres =>
-      cases hget : st.get path with
+      cases hget : fr.st.get path with
       | none => simp [hget] at ran
       | some cell =>
-        have hok := placeFieldFact_sound holds hres hget
+        have hok := placeFieldFact_sound fr.holds hres hget
         rw [hget] at ran
-        cases cell <;> simp at ran <;> cases ran <;> cases hb : (placeFieldFact env.ff p).bound? <;>
+        cases cell <;> simp at ran <;> cases ran <;>
+          cases hb : (placeFieldFact fr.env.ff p).bound? <;>
           simp only [fieldFactOf, hb, FieldOk, SizeOk, Val.size]
         all_goals exact FieldOk.of_bound? hok hb
-  | slice _ p lo hi => exact fieldFactOf_sound_slice holds ran
+  | slice excl p lo hi =>
+    exact fieldFactOf_sound_slice fr (sl := ⟨excl, p, lo, hi⟩) (res := ⟨v, st'⟩) ran
   | mk ty args =>
     obtain ⟨_, hmap, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
@@ -1319,7 +1429,7 @@ private theorem fieldFactOf_sound_leaf {ctx : Ctx} {sizes : List Nat} {env : Tra
       simp only [List.length_map] at hk
       simpa [List.getElem_map,
         (by simpa [List.getElem?_eq_getElem hk] using ha : args[k] = a)] using
-        atomFieldFact_sound holds hwa
+        atomFieldFact_sound fr.holds hwa
     | _ => simp [fieldFactOf]
   | _ =>
     first
@@ -1371,6 +1481,7 @@ private theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {
         dsimp only at hle ih
         omega
 
+/-- A variable is a scalar of a type exactly when its cell holds a scalar of that type. -/
 private theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i n : Nat} :
     Atom.evalScalar width cells ty (.var i) = some n ↔ cells[i]? = some (.scalar ty n) := by
   cases h : cells[i]? with
@@ -1762,6 +1873,108 @@ private theorem loop_steps_sizedField {lc : LoopCtx} (ih : lc.BodyIH) :
         | _ => simp [hhi] at known)
       (fun k guarded => loop_guarded_steps ih initP guarded ran)
 
+/-- Shared evaluation context, leaf predicate, tracking environment, and state satisfying
+`EnvHolds` for `CostPost` combinators. This is a mix: `ctx`, `ok`, `env`, and `st` are data, and
+`holds` is proof. -/
+private structure CostCtx where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- predicate interpreting each leaf size bound -/
+  ok : SizeLin → Val → Prop
+  /-- static tracking environment -/
+  env : TrackEnv
+  /-- runtime state before evaluation -/
+  st : State
+  /-- the tracking environment holds of `st.cells` -/
+  holds : EnvHolds ok env st.cells
+
+/-- Parameters and bound-expression evaluation for `CostPost.letIn`. This is a mix: `ty`,
+`bound`, `body`, and `res` are data, and `evalB` is proof. -/
+private structure LetStep (c : CostCtx) where
+  /-- declared type of the `let`-bound variable -/
+  ty : Ty
+  /-- bound expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+  /-- normal result of evaluating `bound` -/
+  res : NormalResult
+  /-- `bound` evaluates normally from `c.st.tick` to `res` -/
+  evalB : bound.eval c.ctx c.st.tick = some ⟨.normal res.val, res.after⟩
+
+/-- Loop parameters, runtime bounds, and iteration result for `CostPost.loop`. This is a mix:
+`lp`, `loVal`, `hiVal`, and `out` are data, and `hiEval`, `fits`, and `iter` are proof. -/
+private structure LoopStep (c : CostCtx) where
+  /-- static loop expression arguments -/
+  lp : LoopArgs
+  /-- runtime lower bound -/
+  loVal : Nat
+  /-- runtime upper bound -/
+  hiVal : Nat
+  /-- outcome produced by iterating the loop -/
+  out : Outcome
+  /-- the upper-bound atom evaluates to `hiVal` -/
+  hiEval : lp.hi.evalScalar c.ctx.width c.st.cells lp.ty = some hiVal
+  /-- the iteration count stays within `lp.limit` -/
+  fits : hiVal - loVal ≤ lp.limit
+  /-- iterating the body yields `out` -/
+  iter :
+    Exp.iterate (fun i s => (lp.body.eval c.ctx (s.push (.scalar lp.ty i))).map Outcome.pop)
+        (hiVal - loVal) loVal c.st.tick =
+      some out
+
+/-- Place resolution and write evidence for `CostPost.assign`. This is a mix: `place`, `rhs`,
+`res`, `path`, and `st2` are data, and `resolved` and `written` are proof. -/
+private structure AssignStep (c : CostCtx) where
+  /-- target place of the assignment -/
+  place : Place
+  /-- right-hand side expression -/
+  rhs : Exp
+  /-- normal result of evaluating `rhs` -/
+  res : NormalResult
+  /-- resolved path of `place` in `res.after` -/
+  path : Path
+  /-- state produced by writing `res.val` to `path` -/
+  st2 : State
+  /-- `place` resolves to `path` -/
+  resolved : place.resolve c.ctx.width res.after = some path
+  /-- writing `res.val` at `path` yields `st2` -/
+  written : res.after.set path res.val = some st2
+
+/-- Matched arm evidence for `CostPost.matchEnum`. This is a mix: `scrut`, `arms`, `tag`,
+`payload`, and `arm` are data, and `atArm` is proof. -/
+private structure MatchStep where
+  /-- scrutinee place -/
+  scrut : Place
+  /-- match arms -/
+  arms : ExpList
+  /-- matched variant tag -/
+  tag : Nat
+  /-- payload value extracted from the enum -/
+  payload : Val
+  /-- arm expression at index `tag` -/
+  arm : Exp
+  /-- `arm` is the `tag`-th arm of `arms` -/
+  atArm : arms.armAt tag = some arm
+
+/-- Matched case evidence for `CostPost.switchCase`. This is a mix: `scrut`, `cases`, `arms`,
+`dflt`, `k`, and `arm` are data, and `atArm` is proof. -/
+private structure SwitchStep where
+  /-- scrutinee atom -/
+  scrut : Atom
+  /-- case values -/
+  cases : List Nat
+  /-- case arm expressions -/
+  arms : ExpList
+  /-- default arm expression -/
+  dflt : Exp
+  /-- matched arm index -/
+  k : Nat
+  /-- arm expression at index `k` -/
+  arm : Exp
+  /-- `arm` is the `k`-th arm of `arms` -/
+  atArm : arms.armAt k = some arm
+
 /-- Combinator for early-exit or ticked sub-expressions in `Exp.eval_costHoare`. -/
 private theorem CostPost.ofTick {ok : SizeLin → Val → Prop} {env : TrackEnv} {sub e : Exp} :
     ∀ {st : State} {out : Outcome},
@@ -1784,149 +1997,159 @@ private theorem CostPost.ofTick {ok : SizeLin → Val → Prop} {env : TrackEnv}
   exact ⟨by omega, fun v hNorm => hFact hok hNorm (hf v hNorm)⟩
 
 /-- Combinator for normal `letIn` in `Exp.eval_costHoare`. -/
-private theorem CostPost.letIn {ctx : Ctx} {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {ty : Ty} {bound body : Exp} {st st1 : State} {v : Val} {o : Outcome},
-      (∀ env', EnvHolds ok env' st.tick.cells → CostPost ok env' bound st.tick ⟨.normal v, st1⟩) →
-        (∀ env', EnvHolds ok env' (st1.push v).cells → CostPost ok env' body (st1.push v) o) →
-        EnvHolds ok env st.cells →
-        bound.eval ctx st.tick = some ⟨.normal v, st1⟩ →
-        CostPost ok env (.letIn ty bound body) st o.pop := by
-  intro ty bound body st st1 v o ihB ihBody hEnv hB
+private theorem CostPost.letIn (c : CostCtx) (step : LetStep c) {o : Outcome}
+    (ihB :
+      ∀ env',
+        EnvHolds c.ok env' c.st.tick.cells →
+          CostPost c.ok env' step.bound c.st.tick ⟨.normal step.res.val, step.res.after⟩)
+    (ihBody :
+      ∀ env',
+        EnvHolds c.ok env' (step.res.after.push step.res.val).cells →
+          CostPost c.ok env' step.body (step.res.after.push step.res.val) o) :
+    CostPost c.ok c.env (.letIn step.ty step.bound step.body) c.st o.pop := by
   refine ⟨fun keeps => ?_, fun sizes hok => ?_⟩
   · have hk := Bool.and_eq_true _ _ |>.mp keeps
-    have p1 := ((ihB env hEnv).keeps hk.1).tick
-    have hR0 := letRefInfo_holds (st := st.tick) hEnv.refs p1.len hB
-    have p2 := (ihBody (env.push _ (.leaf none)) (p1.holds.push (by simp) hR0)).keeps hk.2
+    have p1 := ((ihB c.env c.holds).keeps hk.1).tick
+    have hR0 := letRefInfo_holds (st := c.st.tick) c.holds.refs p1.len step.evalB
+    have p2 := (ihBody (c.env.push _ (.leaf none)) (p1.holds.push (by simp) hR0)).keeps hk.2
     exact p1.trans (p2.pop p1.holds.refs)
-  · subst hok
-    have hPush := letIn_env_of_ih (body := body) ihB hEnv hB
-    have h1 := ((ihB env hEnv).sized sizes rfl).1
-    have ⟨h2, hFact⟩ := (ihBody (env.letEnv bound body) hPush).sized sizes rfl
-    simp only [Outcome.pop, State.pop, State.push, State.tick, Exp.sizedField, SizeLin.eval_plus,
-      SizeLin.eval_add] at h1 h2 ⊢
-    exact ⟨by omega, fun v' hNorm => by simpa [fieldFactOf, letFieldFact] using hFact v' hNorm⟩
+  · cases c with
+    | mk ctx ok env st hEnv =>
+      subst hok
+      have hPush := letIn_env_of_ih (body := step.body) ihB hEnv step.evalB
+      have h1 := ((ihB env hEnv).sized sizes rfl).1
+      have ⟨h2, hFact⟩ := (ihBody (env.letEnv step.bound step.body) hPush).sized sizes rfl
+      simp only [Outcome.pop, State.pop, State.push, State.tick, Exp.sizedField, SizeLin.eval_plus,
+        SizeLin.eval_add] at h1 h2 ⊢
+      exact ⟨by omega, fun v' hNorm => by simpa [fieldFactOf, letFieldFact] using hFact v' hNorm⟩
 
 /-- Combinator for normal `seq` in `Exp.eval_costHoare`. -/
-private theorem CostPost.seq {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {first second : Exp} {st st1 : State} {v : Val} {out : Outcome},
-      (∀ env', EnvHolds ok env' st.tick.cells → CostPost ok env' first st.tick ⟨.normal v, st1⟩) →
-        (∀ env', EnvHolds ok env' st1.cells → CostPost ok env' second st1 out) →
-        EnvHolds ok env st.cells → CostPost ok env (.seq first second) st out := by
-  intro first second st st1 v out ih1 ih2 hEnv
+private theorem CostPost.seq (c : CostCtx) {first second : Exp} {res : NormalResult} {out : Outcome}
+    (ih1 :
+      ∀ env',
+        EnvHolds c.ok env' c.st.tick.cells →
+          CostPost c.ok env' first c.st.tick ⟨.normal res.val, res.after⟩)
+    (ih2 : ∀ env', EnvHolds c.ok env' res.after.cells → CostPost c.ok env' second res.after out) :
+    CostPost c.ok c.env (.seq first second) c.st out := by
   refine ⟨fun keeps => ?_, fun sizes hok => ?_⟩
   · have hk := Bool.and_eq_true _ _ |>.mp keeps
-    have p1 := ((ih1 env hEnv).keeps hk.1).tick
-    exact p1.trans ((ih2 env p1.holds).keeps hk.2)
-  · subst hok
-    have hAfter := afterPair_of_ih ih1 hEnv
-    have h1 := ((ih1 env hEnv).sized sizes rfl).1
-    have ⟨h2, hFact⟩ := (ih2 (env.after first) hAfter).sized sizes rfl
-    simp only [State.tick, Exp.sizedField, SizeLin.eval_plus, SizeLin.eval_add] at h1 h2 ⊢
-    exact ⟨by omega, fun v' hNorm => by simpa [fieldFactOf] using hFact v' hNorm⟩
+    have p1 := ((ih1 c.env c.holds).keeps hk.1).tick
+    exact p1.trans ((ih2 c.env p1.holds).keeps hk.2)
+  · cases c with
+    | mk ctx ok env st hEnv =>
+      subst hok
+      have hAfter := afterPair_of_ih ih1 hEnv
+      have h1 := ((ih1 env hEnv).sized sizes rfl).1
+      have ⟨h2, hFact⟩ := (ih2 (env.after first) hAfter).sized sizes rfl
+      simp only [State.tick, Exp.sizedField, SizeLin.eval_plus, SizeLin.eval_add] at h1 h2 ⊢
+      exact ⟨by omega, fun v' hNorm => by simpa [fieldFactOf] using hFact v' hNorm⟩
 
 /-- Combinator for loops in `Exp.eval_costHoare`. -/
-private theorem CostPost.loop {ctx : Ctx} {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {ty : Scalar} {lo hi : Atom} {limit loVal hiVal : Nat} {body : Exp} {st : State}
-      {out : Outcome},
-      (∀ {s o},
-          body.eval ctx s = some o → ∀ env', EnvHolds ok env' s.cells → CostPost ok env' body s o) →
-        EnvHolds ok env st.cells →
-        hi.evalScalar ctx.width st.cells ty = some hiVal ∧ hiVal - loVal ≤ limit →
-        Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop)
-            (hiVal - loVal) loVal st.tick =
-          some out →
-        CostPost ok env (.loop ty lo hi limit body) st out := by
-  intro ty lo hi limit loVal hiVal body st out ih hEnv ⟨hHi, hFits⟩ hIter
+private theorem CostPost.loop (c : CostCtx) (step : LoopStep c)
+    (ih :
+      ∀ {s o},
+        step.lp.body.eval c.ctx s = some o →
+          ∀ env', EnvHolds c.ok env' s.cells → CostPost c.ok env' step.lp.body s o) :
+    CostPost c.ok c.env (.loop step.lp.ty step.lp.lo step.lp.hi step.lp.limit step.lp.body) c.st
+      step.out := by
   refine ⟨fun keeps => ?_, fun sizes hok => ?_⟩
   · refine
-      (Exp.iterate_inv (IterateSpec.ofState (P := fun s => StatePreserved ok env st.tick s) ?_)
-          (st := st.tick) (.refl hEnv) hIter).tick
+      (Exp.iterate_inv
+          (IterateSpec.ofState (P := fun s => StatePreserved c.ok c.env c.st.tick s) ?_) (st :=
+          c.st.tick) (.refl c.holds) step.iter).tick
     intro i s o inv ranIter
     obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranIter
     exact
-      inv.trans (((ih ranBody env.pushNone (inv.holds.pushNone _)).keeps keeps).pop inv.holds.refs)
-  · subst hok
-    exact
-      ⟨loop_steps_sizedField (lc :=
-          ⟨ctx, sizes, env, st, ty, hi, limit, body, loVal, hiVal, hEnv, hHi, hFits⟩) ih hIter,
-        fun _ _ => by simp [fieldFactOf]⟩
+      inv.trans
+        (((ih ranBody c.env.pushNone (inv.holds.pushNone _)).keeps keeps).pop inv.holds.refs)
+  · cases c with
+    | mk ctx ok env st hEnv =>
+      subst hok
+      exact
+        ⟨loop_steps_sizedField (lc :=
+            ⟨ctx, sizes, env, st, step.lp.ty, step.lp.hi, step.lp.limit, step.lp.body, step.loVal,
+              step.hiVal, hEnv, step.hiEval, step.fits⟩)
+            ih step.iter,
+          fun _ _ => by simp [fieldFactOf]⟩
 
 /-- Combinator for leaf expressions in `Exp.eval_costHoare`. -/
-private theorem CostPost.leaf {ctx : Ctx} {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {e : Exp} {st : State} {out : Outcome},
-      (match e with
-        | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
-          .loop .. => False
-        | _ => True) →
-        e.eval ctx st = some out → EnvHolds ok env st.cells → CostPost ok env e st out := by
-  intro e st out hLeaf h hEnv
+private theorem CostPost.leaf (c : CostCtx) {e : Exp} {out : Outcome}
+    (hLeaf :
+      match e with
+      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+        .loop .. => False
+      | _ => True)
+    (h : e.eval c.ctx c.st = some out) : CostPost c.ok c.env e c.st out := by
   have heq := (Exp.eval_leaf hLeaf h).1
   refine
-    ⟨fun _ => ⟨by simpa [heq] using hEnv, by rw [heq], fun _ _ => by rw [heq]⟩, fun sizes hok => ?_⟩
-  subst hok
-  refine ⟨?_, fun v hNorm => fieldFactOf_sound_leaf hEnv.facts hLeaf h hNorm⟩
-  cases e <;>
-    first
-    | exact False.elim hLeaf
-    | simpa [Exp.sizedField, SizeLin.eval_ofNat] using (Exp.eval_leaf hLeaf h).2.2
+    ⟨fun _ => ⟨by simpa [heq] using c.holds, by rw [heq], fun _ _ => by rw [heq]⟩, fun sizes hok =>
+      ?_⟩
+  cases c with
+  | mk ctx ok env st hEnv =>
+    subst hok
+    refine ⟨?_, fun v hNorm => ?_⟩
+    · cases e <;>
+        first
+        | exact False.elim hLeaf
+        | simpa [Exp.sizedField, SizeLin.eval_ofNat] using (Exp.eval_leaf hLeaf h).2.2
+    · obtain ⟨sig, st'⟩ := out
+      cases hNorm
+      exact fieldFactOf_sound_leaf ⟨ctx, sizes, env, st, hEnv.facts⟩ (res := ⟨v, st'⟩) hLeaf h
 
 /-- Combinator for normal assignments in `Exp.eval_costHoare`. -/
-private theorem CostPost.assign {ctx : Ctx} {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok)
-    {env : TrackEnv} :
-    ∀ {place : Place} {rhs : Exp} {st st1 st2 : State} {v : Val} {path : Path},
-      CostPost ok env rhs st.tick ⟨.normal v, st1⟩ →
-        place.resolve ctx.width st1 = some path →
-        st1.set path v = some st2 → CostPost ok env (.assign place rhs) st (.value .unit st2) := by
-  intro place rhs st st1 st2 v path hR hRes hSet
+private theorem CostPost.assign (c : CostCtx) (okSet : PartsKeep c.ok) (step : AssignStep c)
+    (hR : CostPost c.ok c.env step.rhs c.st.tick ⟨.normal step.res.val, step.res.after⟩) :
+    CostPost c.ok c.env (.assign step.place step.rhs) c.st (.value .unit step.st2) := by
   refine ⟨fun keeps => ?_, fun sizes hok => ?_⟩
   · have hk := Bool.and_eq_true _ _ |>.mp keeps
     have p1 := (hR.keeps hk.2).tick
-    exact p1.trans (p1.holds.set okSet hSet (placeKeepsField_resolve p1.holds.refs hk.1 hRes _))
-  · subst hok
-    have h1 := (hR.sized sizes rfl).1
-    simp only [State.tick, Exp.sizedField, SizeLin.eval_plus, Outcome.value,
-      State.set_steps hSet] at h1 ⊢
-    exact ⟨by omega, fun _ _ => by simp [fieldFactOf]⟩
+    exact
+      p1.trans
+        (p1.holds.set okSet step.written
+          (placeKeepsField_resolve p1.holds.refs hk.1 step.resolved _))
+  · cases c with
+    | mk ctx ok env st hEnv =>
+      subst hok
+      have h1 := (hR.sized sizes rfl).1
+      simp only [State.tick, Exp.sizedField, SizeLin.eval_plus, Outcome.value,
+        State.set_steps step.written] at h1 ⊢
+      exact ⟨by omega, fun _ _ => by simp [fieldFactOf]⟩
 
 /-- Combinator for enum matching in `Exp.eval_costHoare`. -/
-private theorem CostPost.matchEnum {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {scrut : Place} {arms : ExpList} {st : State} {tag : Nat} {payload : Val} {arm : Exp}
-      {o : Outcome},
-      CostPost ok env.pushNone arm (st.tick.push payload) o →
-        arms.armAt tag = some arm →
-        RefInfoHold env st.cells → CostPost ok env (.matchEnum scrut arms) st o.pop := by
-  intro scrut arms st tag payload arm o hArm hat rHolds
+private theorem CostPost.matchEnum (c : CostCtx) (step : MatchStep) {o : Outcome}
+    (hArm : CostPost c.ok c.env.pushNone step.arm (c.st.tick.push step.payload) o) :
+    CostPost c.ok c.env (.matchEnum step.scrut step.arms) c.st o.pop := by
   refine ⟨fun keeps => ?_, fun sizes hok => ?_⟩
-  · have hk := ExpList.all_of_armAt (fs := ExpList.keepsField _ _) (fun _ _ => rfl) hat keeps
-    exact ((hArm.keeps hk).pop (st := st.tick) rHolds).tick
-  · subst hok
-    have hs := (hArm.sized sizes rfl).1
-    have hle :=
-      ExpList.sizedField_le_of_armAt (info := .unknown :: env.info) (ff := .leaf none :: env.ff)
-        (sizes := sizes) hat
-    simp only [Outcome.pop, State.pop, State.push, State.tick, Exp.sizedField,
-      SizeLin.eval_plus] at hs ⊢
-    exact ⟨by omega, fun _ _ => by simp [fieldFactOf]⟩
+  · have hk := ExpList.all_of_armAt (fs := ExpList.keepsField _ _) (fun _ _ => rfl) step.atArm keeps
+    exact ((hArm.keeps hk).pop (st := c.st.tick) c.holds.refs).tick
+  · cases c with
+    | mk ctx ok env st hEnv =>
+      subst hok
+      have hs := (hArm.sized sizes rfl).1
+      have hle :=
+        ExpList.sizedField_le_of_armAt (info := .unknown :: env.info) (ff := .leaf none :: env.ff)
+          (sizes := sizes) step.atArm
+      simp only [Outcome.pop, State.pop, State.push, State.tick, Exp.sizedField,
+        SizeLin.eval_plus] at hs ⊢
+      exact ⟨by omega, fun _ _ => by simp [fieldFactOf]⟩
 
 /-- Combinator for a matched switch arm in `Exp.eval_costHoare`. -/
-private theorem CostPost.switchCase {ok : SizeLin → Val → Prop} {env : TrackEnv} :
-    ∀ {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt arm : Exp} {st : State} {k : Nat}
-      {out : Outcome},
-      CostPost ok env arm st.tick out →
-        arms.armAt k = some arm → CostPost ok env (.switch scrut cases arms dflt) st out := by
-  intro scrut cases arms dflt arm st k out hArm hat
-  refine
-    hArm.ofTick
-      (fun k' =>
-        ExpList.all_of_armAt (fs := ExpList.keepsField _ _) (fun _ _ => rfl) hat
-          (Bool.and_eq_true _ _ |>.mp k').1)
-      (fun s => by
-        have h1 := ExpList.sizedField_le_of_armAt (info := env.info) (ff := env.ff) (sizes := s) hat
-        have h2 :=
-          SizeLin.le_eval_join (arms.sizedField env.info env.ff) (dflt.sizedField env.info env.ff) s
-        simp only [Exp.sizedField, SizeLin.eval_plus]
-        omega)
-      (fun _ _ _ => by simp [fieldFactOf])
+private theorem CostPost.switchCase (c : CostCtx) (step : SwitchStep) {out : Outcome}
+    (hArm : CostPost c.ok c.env step.arm c.st.tick out) :
+    CostPost c.ok c.env (.switch step.scrut step.cases step.arms step.dflt) c.st out :=
+  hArm.ofTick
+    (fun k' =>
+      ExpList.all_of_armAt (fs := ExpList.keepsField _ _) (fun _ _ => rfl) step.atArm
+        (Bool.and_eq_true _ _ |>.mp k').1)
+    (fun s => by
+      have h1 :=
+        ExpList.sizedField_le_of_armAt (info := c.env.info) (ff := c.env.ff) (sizes := s) step.atArm
+      have h2 :=
+        SizeLin.le_eval_join (step.arms.sizedField c.env.info c.env.ff)
+          (step.dflt.sizedField c.env.info c.env.ff) s
+      simp only [Exp.sizedField, SizeLin.eval_plus]
+      omega)
+    (fun _ _ _ => by simp [fieldFactOf])
 
 attribute [local simp] Outcome.pop State.pop State.push State.tick Outcome.value Exp.sizedField
     SizeLin.eval_plus SizeLin.eval_add SizeLin.eval_ofNat in
@@ -1949,25 +2172,29 @@ private theorem Exp.eval_costHoare (ctx : Ctx) {ok : SizeLin → Val → Prop} (
   refine
     Exp.eval_hoare (ctx := ctx) (P := fun e st out =>
       ∀ env : TrackEnv, EnvHolds ok env st.cells → CostPost ok env e st out)
-      { leaf := fun hLeaf h env hEnv => CostPost.leaf hLeaf h hEnv
+      { leaf := fun hLeaf h env hEnv => CostPost.leaf ⟨ctx, ok, env, _, hEnv⟩ hLeaf h
         call := fun hv _ _ hw env hEnv =>
           ⟨fun keeps =>
               let p :=
               State.writeBack_safe okSet hEnv
-                (fun _ _ => safeArgs_of_callKeeps hEnv.refs ⟨keeps, hv⟩) hw
+                (fun _ _ => safeArgs_of_callKeeps hEnv.refs ⟨_, _, _, keeps, hv⟩) hw
               ⟨p.holds, p.len, p.safeEq⟩,
             fun _ _ => ⟨by simp, fun _ _ => by simp [fieldFactOf]⟩⟩
-        letIn := fun ihB ihBody hB hBody env hEnv =>
-          CostPost.letIn (fun e' h' => ihB hB e' h') (fun e' h' => ihBody hBody e' h') hEnv hB
+        letIn := fun {ty bound body st' v st1 _} ihB ihBody hB hBody env hEnv =>
+          CostPost.letIn ⟨ctx, ok, env, st', hEnv⟩ ⟨ty, bound, body, ⟨v, st1⟩, hB⟩
+            (fun e' h' => ihB hB e' h') (fun e' h' => ihBody hBody e' h')
         letInEarly := fun ihB hB notNorm env hEnv =>
           (ihB hB env hEnv).ofTick (fun k => (Bool.and_eq_true _ _ |>.mp k).1)
             (fun _ => by simpa using addLeft) (fun _ h _ => absurd h (notNorm _))
-        assign := fun ihR hR hRes hSet env hEnv => CostPost.assign okSet (ihR hR env hEnv) hRes hSet
+        assign := fun {place rhs st' v st1 path st2} ihR hR hRes hSet env hEnv =>
+          CostPost.assign ⟨ctx, ok, env, st', hEnv⟩ okSet
+            ⟨place, rhs, ⟨v, st1⟩, path, st2, hRes, hSet⟩ (ihR hR env hEnv)
         assignEarly := fun ihR hR notNorm env hEnv =>
           (ihR hR env hEnv).ofTick (fun k => (Bool.and_eq_true _ _ |>.mp k).2)
             (fun _ => by simp [Nat.add_comm]) (fun _ h _ => absurd h (notNorm _))
-        seq := fun ih1 ih2 h1 h2 env hEnv =>
-          CostPost.seq (fun e' h' => ih1 h1 e' h') (fun e' h' => ih2 h2 e' h') hEnv
+        seq := fun {first second st' v st1 _} ih1 ih2 h1 h2 env hEnv =>
+          CostPost.seq ⟨ctx, ok, env, st', hEnv⟩ (res := ⟨v, st1⟩) (fun e' h' => ih1 h1 e' h')
+            (fun e' h' => ih2 h2 e' h')
         seqEarly := fun ih1 h1 notNorm env hEnv =>
           (ih1 h1 env hEnv).ofTick (fun k => (Bool.and_eq_true _ _ |>.mp k).1)
             (fun _ => by simpa using addLeft) (fun _ h _ => absurd h (notNorm _))
@@ -1977,14 +2204,19 @@ private theorem Exp.eval_costHoare (ctx : Ctx) {ok : SizeLin → Val → Prop} (
         iteFalse := fun ih _ hB env hEnv =>
           (ih hB env hEnv).ofTick (fun k => (Bool.and_eq_true _ _ |>.mp k).2)
             (fun _ => by simpa using joinSide false) (fun _ _ hf => FieldOk.join_side false hf)
-        matchEnum := fun ih _ _ hat hArm env hEnv =>
-          CostPost.matchEnum (ih hArm env.pushNone (hEnv.pushNone _)) hat hEnv.refs
-        switchCase := fun ih _ _ hat hArm env hEnv => CostPost.switchCase (ih hArm env hEnv) hat
+        matchEnum := fun {scrut arms st' _ tag payload arm _} ih _ _ hat hArm env hEnv =>
+          CostPost.matchEnum ⟨ctx, ok, env, st', hEnv⟩ ⟨scrut, arms, tag, payload, arm, hat⟩
+            (ih hArm env.pushNone (hEnv.pushNone _))
+        switchCase := fun {scrut cases arms dflt st' _ k arm _} ih _ _ hat hArm env hEnv =>
+          CostPost.switchCase ⟨ctx, ok, env, st', hEnv⟩ ⟨scrut, cases, arms, dflt, k, arm, hat⟩
+            (ih hArm env hEnv)
         switchDefault := fun ih _ _ hD env hEnv =>
           (ih hD env hEnv).ofTick (fun k => (Bool.and_eq_true _ _ |>.mp k).2)
             (fun _ => by simpa using joinSide false) (fun _ _ _ => by simp [fieldFactOf])
-        loop := fun ih _ hHi hFits hIter env hEnv => CostPost.loop ih hEnv ⟨hHi, hFits⟩ hIter } e st
-      out ran
+        loop := fun {ty lo hi limit body st' loVal hiVal out'} ih _ hHi hFits hIter env hEnv =>
+          CostPost.loop ⟨ctx, ok, env, st', hEnv⟩
+            ⟨⟨ty, lo, hi, limit, body⟩, loVal, hiVal, out', hHi, hFits, hIter⟩ ih }
+      e st out ran
 
 /-! ## Leaf-fact projections and Galois bridge -/
 
@@ -2019,6 +2251,7 @@ public theorem atomFact_sound (sc : SizedCells) {a : Atom} {v : Val} {b : SizeLi
     simp [Val.size]
   | unit => cases known
 
+/-- Embedding flat `Facts` into `FieldFacts` preserves `placeFact` at the root bound. -/
 private theorem placeFieldFact_map_leaf (facts : Facts) :
     ∀ p : Place,
       (placeFieldFact (facts.map FieldFact.leaf) p).isLeaf = true ∧
@@ -2034,63 +2267,58 @@ private theorem placeFieldFact_map_leaf (facts : Facts) :
     | fields _ => simp [hb, FieldFact.isLeaf] at hleaf
   | .index _ _ | .deref _ => ⟨rfl, rfl⟩
 
-/-- Leaf cases of `factOf_sound`, projected from `fieldFactOf_sound_leaf`. -/
-private theorem factOf_leaf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {st : State}
-    (holds : FactsHold (SizeOk sizes) facts st.cells) :
-    ∀ {bound : Exp} {st' : State} {v : Val} {k : SizeLin},
-      (match bound with
-        | .letIn .. | .seq .. | .ite .. => False
-        | _ => True) →
-        factOf facts bound = some k →
-        bound.eval ctx st = some ⟨.normal v, st'⟩ → v.size ≤ k.eval sizes := by
-  intro bound st' v k hLeaf known ran
-  have hA (a : Atom) : (atomFieldFact (facts.map FieldFact.leaf) a).bound? = atomFact facts a := by
+/-- Leaf cases of `factOf_sound`, projected from `fieldFactOf_sound_leaf` and
+`fieldFactOf_sound_slice`. -/
+private theorem factOf_leaf_sound (run : SizedRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
+    (known : factOf run.facts bound = some k)
+    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
+    match bound with
+    | .letIn .. | .seq .. | .ite .. => True
+    | _ => res.val.size ≤ k.eval run.sizes := by
+  have hA (a : Atom) :
+    (atomFieldFact (run.facts.map FieldFact.leaf) a).bound? = atomFact run.facts a := by
     cases a with
     | var j =>
       simp only [atomFieldFact, atomFact, List.getD_eq_getElem?_getD, List.getElem?_map]
-      cases facts[j]? <;> rfl
+      cases run.facts[j]? <;> rfl
     | lit _ _
     | unit => rfl
+  let fr : FieldRun :=
+    ⟨run.ctx, run.sizes, ⟨[], run.facts.map FieldFact.leaf⟩, run.state, run.holds.toField⟩
   cases bound with
-  | atom
-    a =>
-    have hLeafOk :=
-      fieldFactOf_sound_leaf (env := ⟨[], facts.map FieldFact.leaf⟩) holds.toField trivial ran rfl
-    exact FieldOk.of_bound? hLeafOk (by simpa [fieldFactOf, hA, factOf] using known)
+  | atom a =>
+    have hLeafOk := fieldFactOf_sound_leaf fr trivial ran
+    exact FieldOk.of_bound? hLeafOk (by simpa [fr, fieldFactOf, hA, factOf] using known)
   | len p =>
     cases p <;> try simp [factOf] at known
-    have hLeafOk :=
-      fieldFactOf_sound_leaf (env := ⟨[], facts.map FieldFact.leaf⟩) holds.toField trivial ran rfl
-    simp only [fieldFactOf, (placeFieldFact_map_leaf facts _).2] at hLeafOk
+    have hLeafOk := fieldFactOf_sound_leaf fr trivial ran
+    simp only [fr, fieldFactOf, (placeFieldFact_map_leaf run.facts _).2] at hLeafOk
     exact FieldOk.of_bound? hLeafOk (by simpa [placeFact, FieldFact.bound?] using known)
-  | slice _ p _
+  | slice excl p lo
     hi =>
-    have hLeafOk :=
-      fieldFactOf_sound_slice (env := ⟨[], facts.map FieldFact.leaf⟩) holds.toField ran
-    simp only [fieldFactOf, hA, (placeFieldFact_map_leaf facts p).2] at hLeafOk
+    have hLeafOk := fieldFactOf_sound_slice fr (sl := ⟨excl, p, lo, hi⟩) ran
+    simp only [fr, fieldFactOf, hA, (placeFieldFact_map_leaf run.facts p).2] at hLeafOk
     exact FieldOk.of_bound? hLeafOk known
   | mk ty _ =>
     cases ty <;> try simp [factOf] at known
-    have hLeafOk :=
-      fieldFactOf_sound_leaf (env := ⟨[], facts.map FieldFact.leaf⟩) holds.toField trivial ran rfl
+    have hLeafOk := fieldFactOf_sound_leaf fr trivial ran
     cases known
     exact FieldOk.of_bound? hLeafOk rfl
-  | _ =>
-    first
-    | exact False.elim hLeaf
-    | simp [factOf] at known
+  | letIn _ _ _
+  | seq _ _
+  | ite _ _ _ => trivial
+  | _ => simp [factOf] at known
 
-/-- A term whose `factOf` is known evaluates to a value within that bound. -/
-private theorem factOf_sound_aux {ctx : Ctx} {sizes : List Nat} :
-    ∀ {bound : Exp} {facts : Facts} {st st' : State} {v : Val} {k : SizeLin},
-      FactsHold (SizeOk sizes) facts st.cells →
-        factOf facts bound = some k →
-        bound.eval ctx st = some ⟨.normal v, st'⟩ → v.size ≤ k.eval sizes := by
-  intro bound facts st st' v k holds known ran
+/-- The value a variable is bound to is no larger than what `factOf` says of it. -/
+public theorem factOf_sound (run : SizedRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
+    (known : factOf run.facts bound = some k)
+    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
+    res.val.size ≤ k.eval run.sizes := by
+  obtain ⟨val, after⟩ := res
   cases bound with
   | letIn _ b body =>
     simp only [Exp.eval] at ran
-    cases hb : b.eval ctx st.tick with
+    cases hb : b.eval run.ctx run.state.tick with
     | none => simp [hb] at ran
     | some o =>
       obtain ⟨sig, st1⟩ := o
@@ -2098,45 +2326,50 @@ private theorem factOf_sound_aux {ctx : Ctx} {sizes : List Nat} :
         try cases ran.1
       rename_i v1
       obtain ⟨o2, hBody, hPop⟩ := Option.map_eq_some_iff.mp ran
-      cases o2
-      cases hPop
-      have hPush :=
-        (FactsHold.after_eval ⟨ctx, SizeOk sizes, sizeOk_set, facts, st.tick, holds⟩ hb).push
-          (cell := ⟨letFact facts b body, v1⟩) fun _ hlf => by
-          unfold letFact at hlf
-          split at hlf <;> try contradiction
-          exact factOf_sound_aux (st := st.tick) holds hlf hb
-      exact factOf_sound_aux hPush (by simpa [factOf, letFact] using known) hBody
+      cases o2 with
+      | mk sig2 st2 =>
+        cases hPop
+        have hPush :=
+          (FactsHold.after_eval
+                ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩
+                hb).push
+            (cell := ⟨letFact run.facts b body, v1⟩) fun _ hlf => by
+            unfold letFact at hlf
+            split at hlf <;> try contradiction
+            exact factOf_sound { run with state := run.state.tick } (res := ⟨v1, st1⟩) hlf hb
+        exact
+          factOf_sound ⟨run.ctx, run.sizes, _, st1.push v1, hPush⟩ (res := ⟨val, st2⟩)
+            (by simpa [factOf, letFact] using known) hBody
   | seq first second =>
     simp only [Exp.eval] at ran
-    cases h1 : first.eval ctx st.tick with
+    cases h1 : first.eval run.ctx run.state.tick with
     | none => simp [h1] at ran
     | some o =>
       obtain ⟨sig, st1⟩ := o
       cases sig <;> simp only [h1, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq] at ran <;>
         try cases ran.1
       exact
-        factOf_sound_aux
-          (FactsHold.after_eval ⟨ctx, SizeOk sizes, sizeOk_set, facts, st.tick, holds⟩ h1) known ran
+        factOf_sound
+          ⟨run.ctx, run.sizes, _, st1,
+            FactsHold.after_eval
+              ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩ h1⟩
+          (res := ⟨val, after⟩) known ran
   | ite _ th el =>
     simp only [factOf] at known
-    cases hth : factOf facts th <;> cases hel : factOf facts el <;>
+    cases hth : factOf run.facts th <;> cases hel : factOf run.facts el <;>
       simp only [hth, hel, Option.some.injEq, reduceCtorEq] at known
     subst known
     simp only [Exp.eval] at ran
     split at ran <;> try contradiction
     · exact
-        Nat.le_trans (factOf_sound_aux (st := st.tick) holds hth ran) (SizeLin.le_eval_join ..).1
+        Nat.le_trans
+          (factOf_sound { run with state := run.state.tick } (res := ⟨val, after⟩) hth ran)
+          (SizeLin.le_eval_join ..).1
     · exact
-        Nat.le_trans (factOf_sound_aux (st := st.tick) holds hel ran) (SizeLin.le_eval_join ..).2
-  | _ => exact factOf_leaf_sound holds trivial known ran
-
-/-- The value a variable is bound to is no larger than what `factOf` says of it. -/
-public theorem factOf_sound (run : SizedRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
-    (known : factOf run.facts bound = some k)
-    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
-    res.val.size ≤ k.eval run.sizes :=
-  factOf_sound_aux run.holds known ran
+        Nat.le_trans
+          (factOf_sound { run with state := run.state.tick } (res := ⟨val, after⟩) hel ran)
+          (SizeLin.le_eval_join ..).2
+  | _ => exact factOf_leaf_sound run known ran
 
 /-! ## A function's body from its entry cells -/
 
@@ -2240,14 +2473,11 @@ private theorem entryRefInfos_hold {tys : List Ty} {vals : List Val} {en : Entry
     cases htk : tys[tys.length - 1 - j] with
     | ref _ _ =>
       obtain ⟨root, rfl, ht⟩ := spec.atRef (by simpa [htk] using hty) hvVal hv
-      exact .inl ⟨⟨root, []⟩, rfl, entryTarget_safePath hlen htlen true (by simpa using ht.ltEnd)⟩
+      exact .ref (entryTarget_safePath hlen htlen true (by simpa using ht.ltEnd))
     | slice _ _ =>
       obtain ⟨root, hs⟩ := spec.atSlice (by simpa [htk] using hty) hvVal hv
       obtain ⟨_, _, rfl⟩ := hs.shape
-      exact
-        .inr
-          ⟨⟨root, []⟩, 0, _, rfl,
-            entryTarget_safePath hlen htlen false (by simpa using hs.target.ltEnd)⟩
+      exact .slice (entryTarget_safePath hlen htlen false (by simpa using hs.target.ltEnd))
     | _ => simp [htk, Ty.isByRef] at *
 
 /-- A function call's context, function, arguments, entry cells, world, and body outcome. This is
