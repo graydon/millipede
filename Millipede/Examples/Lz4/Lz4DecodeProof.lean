@@ -658,7 +658,7 @@ theorem step_good {cap rest : Nat} {s s' : DState} {b : UInt8} (g : Good cap s)
 /-! ## The bytes read -/
 
 /-- A compressed block paired with its output capacity and 32-bit length bound. This is a mix of
-data (`cap`, `bytes`) and proof-only evidence (`small`). -/
+data and proof-only evidence. -/
 structure BlockInput where
   /-- maximum output capacity in bytes -/
   cap : Nat
@@ -756,10 +756,16 @@ theorem ByteAt.ofArray {n len i : Nat} (src : Vector UInt8 n) (hi : i < len) (hl
     omega
 
 /-- Evidence that one byte at `read` in `input` steps `s` to `s'` with status `ok`.
-This is proof-only evidence. -/
-structure StepObs (cap read : Nat) (input : List UInt8) (s s' : DState) (ok : Bool) : Prop where
-  /-- witness byte and remaining count matching `ByteAt` and `step` -/
-  stepped : ∃ b rest, ByteAt input read b rest ∧ step cap rest s b = if ok then some s' else none
+This is a mix of data and proof-only evidence. -/
+structure StepObs (cap read : Nat) (input : List UInt8) (s s' : DState) (ok : Bool) where
+  /-- the byte read at position `read` -/
+  byte : UInt8
+  /-- number of bytes remaining after `read` -/
+  rest : Nat
+  /-- proof that `byte` occurs at `read` with `rest` trailing bytes -/
+  atByte : ByteAt input read byte rest
+  /-- machine transition matches `ok` and `s'` -/
+  stepEq : step cap rest s byte = if ok then some s' else none
 
 /-- Before the first byte, the decoder's variables are the machine's first state. -/
 theorem tracks_zero {m : Nat} (input : List UInt8) (dst : Vector UInt8 m) :
@@ -789,9 +795,8 @@ does, keeps the invariant. -/
 theorem Tracks.next {cap read : Nat} {input : List UInt8} {s s' : DState}
     (h : Tracks cap input read none s) (obs : StepObs cap read input s s' true) :
     Tracks cap input (read + 1) none s' := by
-  obtain ⟨b, rest, hstep⟩ := obs.stepped
   simp only [Tracks] at h ⊢
-  rw [upto_succ h hstep.1.inBounds, hstep.1.isByte, ← hstep.1.restEq, hstep.2]
+  rw [upto_succ h obs.atByte.inBounds, obs.atByte.isByte, ← obs.atByte.restEq, obs.stepEq]
   rfl
 
 /-- A byte on which the code's step fails, as the machine does, means that the block does not
@@ -799,10 +804,9 @@ decompress. -/
 theorem Tracks.fail {blk : BlockInput} {read read' : Nat} {s s' s'' : DState}
     (h : Tracks blk.cap blk.bytes read none s) (obs : StepObs blk.cap read blk.bytes s s' false) :
     Tracks blk.cap blk.bytes read' (some (err ())) s'' := by
-  obtain ⟨b, rest, hstep⟩ := obs.stepped
-  have := upto_rest blk (read + 1) hstep.1.inBounds
+  have := upto_rest blk (read + 1) obs.atByte.inBounds
   simp only [Tracks] at h ⊢
-  rw [upto_succ h hstep.1.inBounds, hstep.1.isByte, ← hstep.1.restEq, hstep.2] at this
+  rw [upto_succ h obs.atByte.inBounds, obs.atByte.isByte, ← obs.atByte.restEq, obs.stepEq] at this
   simp_all
 
 /-- An error returned meets the decoder's postcondition. -/
@@ -871,7 +875,9 @@ theorem take_copy_succ {n pos off count : Nat} {base : List UInt8} {d : Vector U
     (hb : CopyBounds n pos off count base) :
     (d.set (pos + count)
             (d[pos + count - off]'(by
-                have := hb.room; have := hb.offLe; omega))
+                have := hb.room
+                have := hb.offLe
+                omega))
             hb.room).toList.take
         (pos + count + 1) =
       copyMatch off base (count + 1) := by

@@ -438,7 +438,8 @@ private theorem noAfterExit_append_left {a b : List Event} (ha : NoExit a)
         rw [haeq, hbeq.1]
         simp))
 
-/-- A flush followed by an exit syscall satisfies `ExitEvents` with empty I/O bytes. -/
+/-- A flush followed by an exit syscall satisfies `ExitEvents` with empty I/O bytes; proved by
+combining `noAfterExit_pair` with the `StdioEvent` projections of `mp_flush` and `exit`. -/
 public theorem exitEvents_finish {e₁ e₂ : Event}
     (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall sysExitNr) :
     ExitEvents [e₁, e₂] [] [] := by
@@ -446,14 +447,15 @@ public theorem exitEvents_finish {e₁ e₂ : Event}
   · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, StdioEvent.ofEvent, h₁, h₂]
   · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, StdioEvent.ofEvent, h₁, h₂]
 
-/-- Prepending a pure event prefix preserves `ExitEvents` and concatenates I/O bytes. -/
+/-- Prepending a pure event prefix preserves `ExitEvents` and concatenates I/O bytes; proved by
+`noAfterExit_append_left` and linearity of `outputBytes` and `inputBytes`. -/
 public theorem exitEvents_append_left {a b : List Event} {w₁ w₂ r₁ r₂ : List UInt8}
     (ha : PureEvents a w₁ r₁) (hb : ExitEvents b w₂ r₂) :
     ExitEvents (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
-  refine ⟨noAfterExit_append_left ha.1 hb.1, ?_, by simp [ha.2.1, hb.2.2.1],
-    by simp [ha.2.2, hb.2.2.2]⟩
-  obtain ⟨e, he, hex⟩ := hb.2.1
-  exact ⟨e, List.mem_append_right a he, hex⟩
+  obtain ⟨hno, hex, hio⟩ := hb
+  refine ⟨noAfterExit_append_left ha.1 hno, ?_, by simp [ha.2.1, hio.1], by simp [ha.2.2, hio.2]⟩
+  obtain ⟨e, he, hcall⟩ := hex
+  exact ⟨e, List.mem_append_right a he, hcall⟩
 
 /-- `events` ends with an `exit status` syscall, writes `w`, and reads `r`. -/
 @[expose]
@@ -463,14 +465,15 @@ public def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List 
   (∃ e ∈ events, e.call.name = .syscall sysExitNr ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
   StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
 
-/-- Forget the specific exit status of an `ExitEventsStatus` witness to obtain `ExitEvents`. -/
+/-- Forget the specific exit status of an `ExitEventsStatus` witness to obtain `ExitEvents`,
+keeping the no-after-exit witness and I/O byte equalities unchanged. -/
 public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r : List UInt8}
     (h : ExitEventsStatus status events w r) : ExitEvents events w r := by
   obtain ⟨e, he, hrest⟩ := h.2.1
   exact ⟨h.1, ⟨e, he, hrest.1⟩, h.2.2⟩
 
-/-- A flush followed by an `exit status` syscall satisfies `ExitEventsStatus` with empty I/O
-bytes. -/
+/-- A flush followed by an `exit status` syscall satisfies `ExitEventsStatus` with empty I/O bytes;
+proved from `noAfterExit_pair` and `StdioEvent.ofEvent_exit`. -/
 public theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
     (h₁ : e₁.call.name = .cfn "mp_flush")
     (h₂ : e₂.call.name = .syscall sysExitNr)
@@ -489,14 +492,15 @@ public theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
       List.nil_append, List.append_nil]
     simp [StdioEvent.readByteOf, he₂]
 
-/-- Prepending a pure event prefix preserves `ExitEventsStatus` and concatenates I/O bytes. -/
+/-- Prepending a pure event prefix preserves `ExitEventsStatus` and concatenates I/O bytes; proved
+by `noAfterExit_append_left` and `List.mem_append_right`. -/
 public theorem exitEventsStatus_append_left {status : UInt64} {a b : List Event}
     {w₁ w₂ r₁ r₂ : List UInt8}
     (ha : PureEvents a w₁ r₁) (hb : ExitEventsStatus status b w₂ r₂) :
     ExitEventsStatus status (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
-  refine ⟨noAfterExit_append_left ha.1 hb.1, ?_, by simp [ha.2.1, hb.2.2.1],
-    by simp [ha.2.2, hb.2.2.2]⟩
-  obtain ⟨e, he, hrest⟩ := hb.2.1
+  obtain ⟨hno, hex, hio⟩ := hb
+  refine ⟨noAfterExit_append_left ha.1 hno, ?_, by simp [ha.2.1, hio.1], by simp [ha.2.2, hio.2]⟩
+  obtain ⟨e, he, hrest⟩ := hex
   exact ⟨e, List.mem_append_right a he, hrest⟩
 
 /-- Eight little-endian bytes of a natural number below 256. -/
@@ -507,7 +511,7 @@ public theorem natBytes_8_small {n : Nat} (hn : n < 256) :
 
 /-- Specification of a scalar-`UInt64` extern call: callee, trace event name, signature, and
 `UInt64` argument list. This is data. -/
-public structure U64ExternCall where
+private structure U64ExternCall where
   /-- Core callee being invoked -/
   callee : Core.Callee
   /-- extern event name recorded in the trace -/
@@ -519,7 +523,7 @@ public structure U64ExternCall where
 
 /-- Validity conditions for a scalar-`UInt64` extern call with byte-bounded arguments. This is
 proof-only evidence. -/
-public structure U64ExternCall.Valid (call : U64ExternCall) : Prop where
+private structure U64ExternCall.Valid (call : U64ExternCall) : Prop where
   /-- the callee dispatches to `ctx.callExtern externName` for every context, arguments, and world -/
   nameEq : ∀ (ctx : Core.Ctx) (vs : List Core.Val) (w : World),
     ctx.call call.callee call.sig vs w = ctx.callExtern call.externName call.sig vs w
@@ -532,7 +536,7 @@ public structure U64ExternCall.Valid (call : U64ExternCall) : Prop where
 
 /-- Outcome of a scalar-`UInt64` extern call: the single trace event `e`, its world update, its
 name and word-encoded arguments, and the returned `UInt64` value. This is proof-only evidence. -/
-public structure U64ExternOutcome (call : U64ExternCall) (w : World) (v : UInt64 × World)
+private structure U64ExternOutcome (call : U64ExternCall) (w : World) (v : UInt64 × World)
     (e : Event) : Prop where
   /-- the call appends `e` to `w` -/
   worldEq : v.2 = w ++ [e]
@@ -560,10 +564,13 @@ private theorem externParams_u64_w32 (xs : List UInt64) (hsmall : ∀ x ∈ xs, 
   | cons x rest ih =>
     have hx : x.toNat < 256 := hsmall x (by simp)
     have hrest : ∀ y ∈ rest, y.toNat < 256 := fun y hy => hsmall y (by simp [hy])
-    simp only [List.map_cons, Core.externParams, ih hrest]
-    simp (disch := first | omega | decide) [Core.externParam_scalar, Core.scalarWords,
-      Core.Scalar.size, Core.Scalar.bytes, Core.Width.bytes, Data.toVal_u64, natBytes_8_small hx,
-      Core.Layout.bytesToNat, Nat.mod_eq_of_lt hx, Millipede.toNat_lt_u64]
+    have hlt : x.toNat < Core.Scalar.size ⟨32, Or.inl rfl⟩ .u64 := by
+      simp only [Core.Scalar.size]
+      exact Millipede.toNat_lt_u64 x
+    simp only [List.map_cons, Core.externParams, ih hrest, Data.toVal_u64]
+    rw [Core.externParam_scalar]
+    simp [hlt, Core.scalarWords, Core.Scalar.bytes, Core.Width.bytes, natBytes_8_small hx,
+      Core.Layout.bytesToNat, Nat.mod_eq_of_lt hx]
 
 private theorem externParams_u64_w64 (xs : List UInt64) :
     Core.externParams ⟨64, Or.inr rfl⟩ (xs.map fun _ => .scalar .u64) (xs.map Data.toVal) =
@@ -571,10 +578,13 @@ private theorem externParams_u64_w64 (xs : List UInt64) :
   induction xs with
   | nil => rfl
   | cons x rest ih =>
-    simp only [List.map_cons, Core.externParams, ih]
-    simp (disch := first | omega | decide) [Core.externParam_scalar, Core.scalarWords,
-      Core.Scalar.size, Core.Scalar.bytes, Core.Width.bytes, Data.toVal_u64,
-      Core.Layout.bytesToNat_natBytes, Millipede.toNat_lt_u64]
+    have hlt : x.toNat < Core.Scalar.size ⟨64, Or.inr rfl⟩ .u64 := by
+      simp only [Core.Scalar.size]
+      exact Millipede.toNat_lt_u64 x
+    simp only [List.map_cons, Core.externParams, ih, Data.toVal_u64]
+    rw [Core.externParam_scalar]
+    simp [hlt, Core.scalarWords, Core.Scalar.bytes, Core.Width.bytes,
+      Core.Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt (Millipede.toNat_lt_u64 x)]
 
 private theorem externFinals_u64_params {width : Core.Width} (xs : List UInt64)
     (words : UInt64 → List Nat) (out : List UInt8) :
@@ -611,7 +621,7 @@ open Std.WP in
 /-- Parametric Hoare triple for any scalar-`UInt64` extern call whose arguments fit in a byte.
 Factors the 32/64-bit `ctx.width` split and `Effect.extern_triple` unfolding shared by `putByte`,
 `getByte`, and `exit`. -/
-public theorem extern_u64_triple (ctx : Core.Ctx) (call : U64ExternCall) (w : World) :
+private theorem extern_u64_triple (ctx : Core.Ctx) (call : U64ExternCall) (w : World) :
     Std.WP.Triple
       (Effect.call ctx call.callee call.sig (call.args.map Data.toVal) w
         fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
@@ -651,7 +661,8 @@ public abbrev IsExitStatusEvent (status : UInt64) (e : Event) : Prop :=
     (e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0])
 
 open Std.WP in
-/-- Hoare triple for `mp_putbyte` on stdout (`fd = 1`) with a byte-valued `UInt64`. -/
+/-- Hoare triple for `mp_putbyte` on stdout with a byte-valued `UInt64`, proved by specializing
+`extern_u64_triple` and projecting the trace event via `pureEvents_putByte`. -/
 public theorem putByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
     (hpar : sig.params = [.scalar .u64, .scalar .u64])
     (hres : sig.result = .scalar .u64) :
@@ -678,7 +689,8 @@ public theorem putByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
   · exact Triple.intro fun h => absurd h hok
 
 open Std.WP in
-/-- Hoare triple for `mp_getbyte` on stdin (`fd = 0`), distinguishing a byte from EOF. -/
+/-- Hoare triple for `mp_getbyte` on stdin distinguishing a byte from EOF, proved by specializing
+`extern_u64_triple` and splitting on whether the returned word is below 256. -/
 public theorem getByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
     (hpar : sig.params = [.scalar .u64])
     (hres : sig.result = .scalar .u64) :
@@ -717,7 +729,8 @@ public theorem getByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
   · exact Triple.intro fun h => absurd h hfd
 
 open Std.WP in
-/-- Hoare triple for `syscall 60` (`exit`) with a byte-valued exit status. -/
+/-- Hoare triple for `syscall 60` with a byte-valued exit status, proved by specializing
+`extern_u64_triple` to the exit syscall. -/
 public theorem exit_triple_status {sig : Core.Sig} (ctx : Core.Ctx)
     (hpar : sig.params = [.scalar .u64])
     (hres : sig.result = .scalar .u64) :
@@ -742,13 +755,15 @@ public theorem exit_triple_status {sig : Core.Sig} (ctx : Core.Ctx)
 
 namespace StdioLoop
 
-/-- Combine a flush event and an exit-status event into an `ExitEventsStatus` trace suffix. -/
+/-- Combine a flush event and an exit-status event into an `ExitEventsStatus` trace suffix using
+`exitEventsStatus_finish`. -/
 public theorem finish_events {status : UInt64} {w : World} {e₁ e₂ : Event}
     (hflush : e₁.call.name = .cfn "mp_flush") (hexit : IsExitStatusEvent status e₂) :
     ∃ ev, w ++ [e₁] ++ [e₂] = w ++ ev ∧ ExitEventsStatus status ev [] [] :=
   ⟨[e₁, e₂], by simp, exitEventsStatus_finish hflush hexit.1 hexit.2⟩
 
-/-- Writing `b` at index `i` of a byte vector extends its `i`-byte prefix by `[b]`. -/
+/-- Writing `b` at index `i` of a byte vector extends its `i`-byte prefix by `[b]`, proved by list
+extensionality splitting on `j = i`. -/
 public theorem take_set_append {cap : Nat} (v : Vector UInt8 cap) {i : Nat} (hi : i < cap)
     (b : UInt8) :
     (v.set i b hi).toList.take (i + 1) = v.toList.take i ++ [b] := by
@@ -771,12 +786,14 @@ public theorem take_set_append {cap : Nat} (v : Vector UInt8 cap) {i : Nat} (hi 
       simp
       omega), List.getElem_take]
 
-/-- Taking one more byte from a list extends its `i`-byte prefix by `[xs[i]]`. -/
+/-- Taking one more byte from a list extends its `i`-byte prefix by `[xs[i]]`, rewriting via
+`List.take_add_one`. -/
 public theorem take_succ_eq {xs : List UInt8} {i : Nat} (hi : i < xs.length) :
     xs.take (i + 1) = xs.take i ++ [xs[i]] := by
   rw [List.take_add_one, List.getElem?_eq_getElem hi, Option.toList_some]
 
-/-- Prepending a pure event prefix preserves the no-event-after-exit property. -/
+/-- Prepending a pure event prefix preserves the no-event-after-exit property by
+`noAfterExit_append_left`. -/
 public theorem noAfterExit_append {a b : List Event} (ha : NoExit a)
     (hb : ∀ before e after, b = before ++ e :: after → e.call.name = .syscall sysExitNr →
       after = []) :
@@ -784,23 +801,34 @@ public theorem noAfterExit_append {a b : List Event} (ha : NoExit a)
       after = [] :=
   noAfterExit_append_left ha hb
 
-/-- Concatenating two `NoExit` traces preserves `NoExit`. -/
+/-- Concatenating two `NoExit` traces preserves `NoExit` via `noExit_append`. -/
 public theorem noExit_append2 {a b : List Event} (ha : NoExit a) (hb : NoExit b) :
     NoExit (a ++ b) :=
   noExit_append.mpr ⟨ha, hb⟩
 
-/-- Concatenating three `NoExit` traces preserves `NoExit`. -/
+/-- Concatenating three `NoExit` traces preserves `NoExit` by applying `noExit_append` twice. -/
 public theorem noExit_append3 {a b c : List Event} (ha : NoExit a) (hb : NoExit b)
     (hc : NoExit c) : NoExit (a ++ b ++ c) :=
   noExit_append.mpr ⟨noExit_append.mpr ⟨ha, hb⟩, hc⟩
 
+/-- Agreement between two `ExitEventsStatus` witnesses on the same exit-terminated trace. This is
+proof-only evidence. -/
+public structure ExitStatusMatch (trace : List Event) (status s : UInt64)
+    (w r : List UInt8) : Prop where
+  /-- the two exit statuses are equal -/
+  statusEq : s = status
+  /-- the reported output bytes match `outputBytes trace` -/
+  outputEq : w = StdioEvent.outputBytes trace
+  /-- the reported input bytes match `inputBytes trace` -/
+  inputEq : r = StdioEvent.inputBytes trace
+
 /-- When `pre` has no exit event and `evFin` ends with `ExitEventsStatus status`, any
-`ExitEventsStatus s` witness on `pre ++ evFin` must agree on `status` and the I/O bytes. -/
+`ExitEventsStatus s` witness on `pre ++ evFin` agrees on status and I/O bytes because both exit
+events must be the unique last event of `evFin`. -/
 public theorem exitEventsStatus_unique {pre evFin : List Event} {status s : UInt64}
     {w r : List UInt8} (hno : NoExit pre) (hfin : ExitEventsStatus status evFin [] [])
     (hex : ExitEventsStatus s (pre ++ evFin) w r) :
-    s = status ∧ w = StdioEvent.outputBytes (pre ++ evFin) ∧
-      r = StdioEvent.inputBytes (pre ++ evFin) := by
+    ExitStatusMatch (pre ++ evFin) status s w r := by
   obtain ⟨e0, he0_mem, he0_rest⟩ := hfin.2.1
   obtain ⟨e1, he1_mem, he1_rest⟩ := hex.2.1
   have he1_fin : e1 ∈ evFin := (List.mem_append.mp he1_mem).resolve_left (fun h =>
@@ -813,21 +841,25 @@ public theorem exitEventsStatus_unique {pre evFin : List Event} {status s : UInt
   have hlast : e0 = e1 := by simpa using congrArg List.getLast? (hsplit0.symm.trans hsplit1)
   subst hlast
   cases he1_rest.2.symm.trans he0_rest.2
-  exact ⟨rfl, hex.2.2.1.symm, hex.2.2.2.symm⟩
+  have hio := hex.2.2
+  exact ⟨rfl, hio.1.symm, hio.2.symm⟩
 
-/-- Loop-invariant step for a `putByte` loop that appends one byte `b` to `out`. -/
+/-- Loop-invariant step for a `putByte` loop that appends one byte `b` to `out`, proved by
+`pureEvents_append`. -/
 public theorem pureEvents_step_write {ev : List Event} {e : Event} {out : List UInt8} {b : UInt8}
     (hinv : PureEvents ev out []) (he : PureEvents [e] [b] []) :
     PureEvents (ev ++ [e]) (out ++ [b]) [] := by
   simpa using pureEvents_append hinv he
 
-/-- Loop-invariant step for a `getByte` loop that appends one read byte `b` to `inp`. -/
+/-- Loop-invariant step for a `getByte` loop that appends one read byte `b` to `inp`, proved by
+`pureEvents_append`. -/
 public theorem pureEvents_step_read {ev : List Event} {e : Event} {inp : List UInt8} {b : UInt8}
     (hinv : PureEvents ev [] inp) (he : PureEvents [e] [] [b]) :
     PureEvents (ev ++ [e]) [] (inp ++ [b]) := by
   simpa using pureEvents_append hinv he
 
-/-- Loop-invariant step for a `getByte` loop on EOF (no byte read). -/
+/-- Loop-invariant step for a `getByte` loop on EOF with no byte read, proved by
+`pureEvents_append`. -/
 public theorem pureEvents_step_eof {ev : List Event} {e : Event} {inp : List UInt8}
     (hinv : PureEvents ev [] inp) (he : PureEvents [e] [] []) :
     PureEvents (ev ++ [e]) [] inp := by
@@ -843,7 +875,7 @@ public structure ReadArrCtx (cap : Nat) where
   ctx : Core.Ctx
   /-- world before the loop started -/
   wStart : World
-  /-- maximum bytes to read (at most `cap`) -/
+  /-- maximum bytes to read, at most `cap` -/
   n : usize
   /-- `cap` fits in 32 bits -/
   hcap : cap < 2 ^ 32
@@ -886,26 +918,33 @@ public structure ReadArrStep (cap : Nat) where
   /-- loop invariant holds at entry -/
   hinv : ReadArrInv rc pref (idx :: suff) s
 
+/-- Monadic step body for reading one byte with `mp_getbyte` into a fixed-size array and stopping
+at EOF. -/
+public noncomputable abbrev readArrStepBody {cap : Nat} {ρ : Type} (rc : ReadArrCtx cap) (idx : Nat)
+    (s : World × Arr UInt8 cap × usize) : Option (Loop.Step ρ (World × Arr UInt8 cap × usize)) := do
+  let r_get ← Effect.call rc.ctx (.externC "mp_getbyte") rc.getSig
+    [Data.toVal (0 : UInt64)] s.1 fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))
+  if decide ((256 : UInt64) ≤ r_get.1) = true then
+    pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) (r_get.2, s.2.1, s.2.2))
+  else do
+    let u8 ← Op.wordToU8 r_get.1
+    let arr2 ← Op.set s.2.1 idx u8
+    let a2 ← Op.add (idx : usize) 1
+    pure (@Loop.Step.next ρ (World × Arr UInt8 cap × usize) (r_get.2, arr2, a2))
+
 open Std.WP in
 /-- Loop-body `Loop.Step.next` transition for reading one byte into a fixed-size array with
-`mp_getbyte` (stopping when `c ≥ 256`). -/
+`mp_getbyte` before EOF, proved by unpacking the monadic step and extending the prefix with
+`take_set_append` and `pureEvents_step_read`. -/
 public theorem readArr_step_next {cap : Nat} {ρ : Type} {out : World × Arr UInt8 cap × usize}
     (st : ReadArrStep cap) (hlt : ¬ st.rc.n ≤ st.idx)
-    (hite : (do
-        let r_get ← Effect.call st.rc.ctx (.externC "mp_getbyte") st.rc.getSig
-          [Data.toVal (0 : UInt64)] st.s.1 fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))
-        if decide ((256 : UInt64) ≤ r_get.1) = true then
-          pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) (r_get.2, st.s.2.1, st.s.2.2))
-        else do
-          let u8 ← Op.wordToU8 r_get.1
-          let arr2 ← Op.set st.s.2.1 st.idx u8
-          let a2 ← Op.add (st.idx : usize) 1
-          pure (@Loop.Step.next ρ (World × Arr UInt8 cap × usize) (r_get.2, arr2, a2))) =
+    (hite : readArrStepBody (ρ := ρ) st.rc st.idx st.s =
       some (@Loop.Step.next ρ (World × Arr UInt8 cap × usize) out)) :
     ReadArrInv st.rc (st.pref ++ [st.idx]) st.suff out := by
   have hcap := st.rc.hcap
   have hn := st.rc.hn
-  have hgot := st.hinv.2.1.1
+  have hcnt := st.hinv.2.1
+  have hgot := hcnt.1
   obtain ⟨ev, hw, hpe⟩ := st.hinv.2.2
   rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
   obtain ⟨e, hew, hres⟩ :=
@@ -940,26 +979,18 @@ public theorem readArr_step_next {cap : Nat} {ρ : Type} {out : World × Arr UIn
     · exact absurd (UInt64.le_iff_toNat_le.mp hge) h256
 
 open Std.WP in
-/-- Loop-body `Loop.Step.brk` transition for reading into a fixed-size array with `mp_getbyte`,
-either because the bound `n` is reached or because `mp_getbyte` returned EOF (`≥ 256`). -/
+/-- Loop-body `Loop.Step.brk` transition for reading into a fixed-size array with `mp_getbyte` on
+reaching the bound `n` or EOF, proved by case analysis on the guard and `pureEvents_step_eof`. -/
 public theorem readArr_step_brk {cap : Nat} {ρ : Type} {out : World × Arr UInt8 cap × usize}
     (st : ReadArrStep cap)
     (hite : (if decide (st.rc.n ≤ st.idx) = true then
         pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) st.s)
-      else do
-        let r_get ← Effect.call st.rc.ctx (.externC "mp_getbyte") st.rc.getSig
-          [Data.toVal (0 : UInt64)] st.s.1 fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))
-        if decide ((256 : UInt64) ≤ r_get.1) = true then
-          pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) (r_get.2, st.s.2.1, st.s.2.2))
-        else do
-          let u8 ← Op.wordToU8 r_get.1
-          let arr2 ← Op.set st.s.2.1 st.idx u8
-          let a2 ← Op.add (st.idx : usize) 1
-          pure (@Loop.Step.next ρ (World × Arr UInt8 cap × usize) (r_get.2, arr2, a2))) =
+      else readArrStepBody (ρ := ρ) st.rc st.idx st.s) =
       some (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) out)) :
     ReadArrInv st.rc (st.pref ++ st.idx :: st.suff) [] out := by
   have htracks := st.hinv.1
-  have hle := st.hinv.2.1.2
+  have hcnt := st.hinv.2.1
+  have hle := hcnt.2
   obtain ⟨ev, hw, hpe⟩ := st.hinv.2.2
   by_cases hc : st.rc.n ≤ st.idx
   · rw [ite_eq_left (by simp [hc])] at hite
@@ -1041,10 +1072,10 @@ public structure ReactorHeadline {R : Type} [Data R] {entry : ProgramEntry}
       machine sourceStart start stackPointer stackTop stackBound stepBound
   /-- source obligations for the reactor -/
   obligations : SourceObligations toolchain meaning entry specs
-  /-- init and step contracts registered in `specs` -/
-  contracts :
-    specs.contracts entry.init = (ref.init.spec entry.reactorSig).contract ∧
-      specs.contracts entry.step = (ref.step.spec entry.reactorSig).contract
+  /-- init contract registered in `specs` -/
+  initContract : specs.contracts entry.init = (ref.init.spec entry.reactorSig).contract
+  /-- step contract registered in `specs` -/
+  stepContract : specs.contracts entry.step = (ref.step.spec entry.reactorSig).contract
   /-- oracle satisfies the assumed extern event predicate -/
   meets : OracleMeets oracle ref.assumed
   /-- source reactor starts in `sourceStart` -/
@@ -1075,12 +1106,13 @@ public theorem Reactor.prefixInvariant {toolchain : Toolchain} {meaning : Oracle
     (TraceObligations.ofReactor traces gives contracts) meets starts
 
 open Link Sim in
-/-- Bundled version of `Reactor.prefixInvariant`: lift a `ReactorRefinement` through a
-`ReactorHeadline` to every prefix trace of the compiled machine. -/
+/-- Lift a `ReactorRefinement` through a `ReactorHeadline` to every prefix trace of the compiled
+machine by delegating to `Reactor.prefixInvariant`. -/
 public theorem Reactor.prefixInvariantOf {R : Type} [Data R] {entry : ProgramEntry}
     {P : List Event → Prop} {ref : ReactorRefinement R entry P} (h : ReactorHeadline ref) :
     ∀ trace, h.machine.PrefixTraces h.start trace → P trace :=
-  Reactor.prefixInvariant h.holds h.obligations h.contracts h.meets h.starts ref.traces ref.gives
+  Reactor.prefixInvariant h.holds h.obligations ⟨h.initContract, h.stepContract⟩ h.meets h.starts
+    ref.traces ref.gives
 
 end Millipede.Lib.Io
 

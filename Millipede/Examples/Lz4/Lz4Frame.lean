@@ -966,16 +966,18 @@ public def frameChunkCodec : Codec.WireCodec Lz4FrameChunk where
   canonical := Lz4FrameChunk.parse_canonical
   roundTrip := Lz4FrameChunk.parse_roundTrip
 
+/-- First `len` bytes of `packed` hold a valid length-prefixed LZ4 block encoding `rawSlice`. -/
+public abbrev FramedBlockAt (rawSlice packed : List UInt8) (len : Nat) : Prop :=
+  fieldSize < len ∧ len ≤ packedMax ∧
+    packed.take len = Spec.frameBlock ((packed.drop fieldSize).take (len - fieldSize)) ∧
+    Spec.Encodes rawSlice ((packed.drop fieldSize).take (len - fieldSize))
+
 set_option mp.autoProve false in
 public mp def tryPackBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
   (hashes : &mut (Arr UInt64 hashCount)) (packed : &mut (Arr UInt8 packedMax))
   (crc : &mut UInt64) requires len ≤ blockMax ensures
   crc' = (crcFold crc.toUInt64 (raw.toList.take len)).toNat ∧
-    fieldSize < result ∧
-    result ≤ packedMax ∧
-    packed'.toList.take result =
-      Spec.frameBlock ((packed'.toList.drop fieldSize).take (result - fieldSize)) ∧
-    Spec.Encodes (raw.toList.take len) ((packed'.toList.drop fieldSize).take (result - fieldSize)) :
+    FramedBlockAt (raw.toList.take len) packed'.toList result :
   usize := do
   match packBlock (&raw) len (&mut hashes) (&mut packed) (&mut crc) with
   | Result.err _ =>
@@ -986,13 +988,11 @@ public mp def tryPackBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
 mp prove tryPackBlock by
   mp_vcgen
   · exact h_pre
-  all_goals
-    first
-    | ( obtain ⟨hcrc, _, hok⟩ := h_packBlock
-        exact ⟨hcrc, hok _ h_packBlock_ok⟩)
-    | ( obtain ⟨_, ⟨_, hn⟩, _⟩ := h_packBlock
-        rw [h_packBlock_err] at hn
-        cases hn)
+  · obtain ⟨hcrc, _, hok⟩ := h_packBlock
+    exact ⟨hcrc, hok _ h_packBlock_ok⟩
+  · obtain ⟨_, ⟨_, hn⟩, _⟩ := h_packBlock
+    rw [h_packBlock_err] at hn
+    cases hn
 
 set_option mp.autoProve false in
 public mp def tryBlockLength (field : &(Arr UInt8 headerSize)) ensures

@@ -115,11 +115,19 @@ mp prove takeOffsetLow by
   mp_vcgen
   mp_case post => simp_all [takeOffsetLow.Post, Decoder.offsetLow]
 
+/-- Positive match offset reaching into the first `pos` bytes. -/
+private abbrev ValidOffset (pos off : Nat) : Prop :=
+  0 < off ∧ off ≤ pos
+
+/-- Match copy count fits after `pos` inside an output array of capacity `m`. -/
+private abbrev CopyFits (pos count m : Nat) : Prop :=
+  pos + count ≤ m ∧ count ≤ copyMax ∧ m ≤ sizeMax
+
 -- Copy `count` bytes of a match from `off` bytes before `pos`, one byte at a time, so that a
 -- match that overlaps the bytes it writes repeats them.
 set_option mp.autoProve false in
 mp def copyBack (dst : &mut (Arr UInt8 m)) (pos : usize) (off : usize) (count : usize) requires
-  0 < off ∧ off ≤ pos ∧ pos + count ≤ m ∧ count ≤ copyMax ∧ m ≤ sizeMax ensures
+  ValidOffset pos off ∧ CopyFits pos count m ensures
   dst'.toList.take (pos + count) = Spec.copyMatch off (dst.toList.take pos) count : Unit := do
   for j in 0...<min count copyMax
       invariant pref _ =>
@@ -133,13 +141,13 @@ mp prove copyBack by
   case loop_step.j.then =>
     -- the loop has copied all `count` bytes
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_then
+    simp only [copyBack.Pre, ValidOffset, CopyFits, copyMax, decide_eq_true_eq] at h_pre h_then
     rw [length_range_usize, show min 259 count = min pref.length count by omega]
     exact hinv
   case loop_step.j.else =>
     -- one more byte of the match
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_else
+    simp only [copyBack.Pre, ValidOffset, CopyFits, copyMax, decide_eq_true_eq] at h_pre h_else
     have prev : dst'.toList.take (pos + j) = Spec.copyMatch off (dst.toList.take pos) j := by
       rwa [show min pref.length count = j by omega] at hinv
     rw [List.length_append, List.length_singleton,
@@ -147,12 +155,13 @@ mp prove copyBack by
     exact
       take_copy_succ prev
         ⟨by omega, by omega, by omega, by
-          simp; omega⟩
+          simp
+          omega⟩
   mp_case obligation =>
     have := (Range.split_usize hsplit).1
-    mp_arith [copyBack.Pre]
+    mp_arith [copyBack.Pre, ValidOffset, CopyFits, copyMax]
   mp_case loop_exit =>
-    simp only [copyBack.Pre, copyBack.Post, length_range_usize] at *
+    simp only [copyBack.Pre, ValidOffset, CopyFits, copyMax, copyBack.Post, length_range_usize] at *
     rwa [show min 259 count = count by omega] at hinv
 
 -- The offset's high byte, after which the first `nibble + minMatch` bytes of the match are
@@ -187,7 +196,7 @@ mp prove takeOffsetHigh by
     have := b.toNat_lt
     have := v.offLo.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeOffsetHigh.Pre, copyBack.Pre, mp_scalar] <;> omega
+    simp_all [takeOffsetHigh.Pre, copyBack.Pre, ValidOffset, CopyFits, copyMax, mp_scalar] <;> omega
 
 -- An extension byte of the match length, which copies that many more bytes of the match.
 set_option mp.autoProve false in
@@ -215,7 +224,7 @@ mp prove takeMatchExt by
   mp_case obligation pre =>
     have := b.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeMatchExt.Pre, copyBack.Pre, mp_scalar] <;> omega
+    simp_all [takeMatchExt.Pre, copyBack.Pre, ValidOffset, CopyFits, copyMax, mp_scalar] <;> omega
 
 /-! ## The decoder -/
 
@@ -283,52 +292,53 @@ public mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize)
     return ok v.pos
   return err ()
 
+private theorem decodeBlock_take_len {n srcLen : Nat} (src : Arr UInt8 n)
+    (hle : srcLen ≤ n) (hlt : srcLen < 2 ^ 32) :
+    (src.toList.take srcLen).length = srcLen ∧ (src.toList.take srcLen).length < 2 ^ 32 := by
+  have h1 : (src.toList.take srcLen).length = srcLen := by
+    simp
+    omega
+  exact ⟨h1, by omega⟩
+
 -- The proof is a simulation: each iteration is one step of the machine, by `stepByte`'s contract
 -- and `Tracks.next`, and the end of the loop gives the postcondition by `post_end`. The block is
 -- `input`, the first `srcLen` bytes of `src`, and its length is `srcLen`.
 mp prove decodeBlock by
   mp_vcgen
   all_goals
-    have hinput : (src.toList.take srcLen).length = srcLen := by
-      simp [decodeBlock.Pre] at h_pre; simp; omega
-    have hlen : (src.toList.take srcLen).length < 2 ^ 32 := by
-      simp [decodeBlock.Pre] at h_pre; simp; omega
+    have hpre_le : srcLen ≤ n := h_pre.1
+    have hpre_tail := h_pre.2.2
+    have hpre_lt : srcLen < 2 ^ 32 := hpre_tail.2
+    have htl := decodeBlock_take_len src hpre_le hpre_lt
+    have hinput := htl.1
+    have hlen := htl.2
   mp_case loop_entry => exact ⟨fun _ => rfl, by simpa using tracks_zero _ dst⟩
-  -- the block ends before the loop's bound
   case loop_step.i.then =>
     obtain rfl := hinv.1 (by simp)
     have hi := (Range.split_usize hsplit).1
     simp only [decide_eq_true_eq] at h_then
-    rw [length_range_usize,
-      show min n srcLen = min pref.length srcLen by
-        simp [decodeBlock.Pre] at h_pre; omega]
+    rw [length_range_usize, show min n srcLen = min pref.length srcLen by omega]
     exact ⟨fun _ => rfl, hinv.2⟩
-  -- the byte at `i`, the machine's next, is the byte the step reads
   all_goals
     try
       obtain rfl := hinv.1 (by simp)
       have hi := (Range.split_usize hsplit).1
       simp only [decide_eq_true_eq, Nat.not_le] at h_else
-      have byte :=
-        ByteAt.ofArray src h_else
-          (by
-            simp [decodeBlock.Pre] at h_pre; omega)
+      have byte := ByteAt.ofArray src h_else hpre_le
       rw [show min pref.length srcLen = i by omega] at hinv
-  case
-    pre.Millipede.Examples.Lz4.stepByte.else =>
+  case pre.Millipede.Examples.Lz4.stepByte.else =>
     have :=
       hinv.2.fits (blk := ⟨m, src.toList.take srcLen, hlen⟩)
         (by
-          dsimp; omega)
+          dsimp
+          omega)
     simp_all [stepByte.Pre, decodeBlock.Pre] <;> omega
-  case
-    loop_step.i.else.then =>
+  case loop_step.i.else.then =>
     simp only [stepByte.Post, UInt8.ofNat_toNat, Nat.toUInt8_eq] at h_stepByte
     have hr : ‹Bool› = false := by cases ‹Bool› <;> simp_all
     rw [hr] at h_stepByte
     exact ⟨by simp, hinv.2.fail (blk := ⟨m, src.toList.take srcLen, hlen⟩) ⟨_, _, byte, h_stepByte⟩⟩
-  case
-    loop_step.i.else.else =>
+  case loop_step.i.else.else =>
     simp only [stepByte.Post, UInt8.ofNat_toNat, Nat.toUInt8_eq] at h_stepByte
     have hr : ‹Bool› = true := by cases ‹Bool› <;> simp_all
     rw [hr] at h_stepByte
@@ -336,16 +346,12 @@ mp prove decodeBlock by
       show min (pref.length + 1) srcLen = i + 1 by omega]
     exact ⟨fun _ => rfl, hinv.2.next ⟨_, _, byte, h_stepByte⟩⟩
   mp_case obligation => mp_arith [decodeBlock.Pre]
-  -- the loop has returned an error
   case loop_exit.i =>
     subst_vars
     exact post_err hinv.2
-  -- the whole block is read: its end is the machine's
   all_goals
     subst_vars
-    rw [length_range_usize,
-      show min n srcLen = (src.toList.take srcLen).length by
-        simp [decodeBlock.Pre] at h_pre; omega] at hinv
+    rw [length_range_usize, show min n srcLen = (src.toList.take srcLen).length by omega] at hinv
   case loop_exit.i.then =>
     exact post_end (blk := ⟨m, src.toList.take srcLen, hlen⟩) hinv.2 (by simpa using h_then)
   case loop_exit.i.else =>

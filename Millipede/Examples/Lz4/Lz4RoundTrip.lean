@@ -277,8 +277,7 @@ theorem pack_unpack_block (b : PackUnpackBlock) :
       b.decRaw'.toList.take b.len = b.raw.toList.take b.len ∧
       (b.decCrc = b.crc → b.decCrc' = b.crc') := by
   have hok := b.hpack.2.2 b.n rfl
-  have hgt := hok.1
-  have hn_le := hok.2.1
+  obtain ⟨hgt, hn_le, hbody⟩ := b.hpack.2.2 b.n rfl
   have hcomp_len :
     ((b.packed'.toList.drop fieldSize).take (b.n - fieldSize)).length = b.n - fieldSize := by
     simp only [List.length_take, List.length_drop, Vector.length_toList, packedMax, fieldSize] at *
@@ -291,7 +290,7 @@ theorem pack_unpack_block (b : PackUnpackBlock) :
           (by
             simp only [fieldSize] at *
             omega)]
-    rw [← htake_fb, hok.2.2.1, Spec.frameBlock, hcomp_len, List.take_left' (Spec.le32_length _)]
+    rw [← htake_fb, hbody.1, Spec.frameBlock, hcomp_len, List.take_left' (Spec.le32_length _)]
   rcases b.hlen with ⟨v, hv_eq, hv_dec, -⟩
   cases hv_eq
   have hsize_eq : b.size.toNat = b.n - fieldSize := by
@@ -308,7 +307,7 @@ theorem pack_unpack_block (b : PackUnpackBlock) :
       some (b.raw.toList.take b.len) := by
     rw [b.hcopy, hsize_eq]
     exact
-      Spec.decompress_of_encodes hok.2.2.2
+      Spec.decompress_of_encodes hbody.2
         (by
           rw [hraw_len]
           exact b.hle)
@@ -316,19 +315,19 @@ theorem pack_unpack_block (b : PackUnpackBlock) :
     simp only [packedMax, fieldSize] at *
     omega
   obtain ⟨k, hk_res⟩ := b.hunpack.1.mp ⟨hsize_le, b.raw.toList.take b.len, hdecomp⟩
-  have hdec_post := b.hunpack.2.1 k hk_res
-  have hdecomp_out := hdec_post.2.2.1
+  obtain ⟨-, hk_le, hdec_body⟩ := b.hunpack.2.1 k hk_res
+  have hdecomp_out := hdec_body.1
   rw [hdecomp] at hdecomp_out
   have heq : b.decRaw'.toList.take k = b.raw.toList.take b.len := (Option.some.inj hdecomp_out).symm
   have hk_len : k = b.len := by
     have h1 : (b.decRaw'.toList.take k).length = k := by
       rw [List.length_take, Vector.length_toList]
-      exact Nat.min_eq_left hdec_post.2.1
+      exact Nat.min_eq_left hk_le
     rw [← h1, heq, hraw_len]
   refine ⟨hgt, hn_le, hsize_eq, by simpa [hk_len] using hk_res, by simpa [hk_len] using heq, ?_⟩
   intro hcrc_match
   apply UInt64.toNat_inj.mp
-  rw [hdec_post.2.2.2, b.hpack.1]
+  rw [hdec_body.2, b.hpack.1]
   simp only [UInt64.ofNat_toNat, hcrc_match, heq]
 
 /-- Runtime trailer write, zero-length read, and checksum verification step. This is a mix of data
@@ -442,10 +441,8 @@ theorem FrameChain.validPairs {crc0 crcEnd : UInt64} {raws comps : List (List UI
   | @cons _ _ _ raw len _ _ _ packed' n _ _ hpos hle hpack _
     ih =>
     obtain ⟨pairs, hp⟩ := ih
-    have hok := hpack.2.2 n rfl
-    have hgt := hok.1
-    have hn_le := hok.2.1
-    have henc := hok.2.2.2
+    obtain ⟨hgt, hn_le, hbody⟩ := hpack.2.2 n rfl
+    have henc := hbody.2
     have hraw_len : (raw.toList.take len).length = len := by
       rw [List.length_take, Vector.length_toList]
       exact Nat.min_eq_left hle
@@ -501,10 +498,9 @@ structure FramePackRun where
   /-- `putTrailer` postcondition -/
   htrl : putTrailer.Post trlIn crcEnd tn trlOut
 
-/-- End-to-end whole-frame + CRC-32 round-trip: header bytes from `putHeader`, framed block bytes
-from any `FrameChain` of `packBlock` steps starting at `crcMask`, and trailer bytes from
-`putTrailer` on the final CRC accumulator satisfy `Spec.EncodesFrame` and decode back to the exact
-concatenated uncompressed blocks via `Spec.decodeFrame`. -/
+/-- Header bytes from `putHeader`, framed block bytes from a `FrameChain` starting at `crcMask`,
+and trailer bytes from `putTrailer` satisfy `Spec.EncodesFrame` and decode back via
+`Spec.decodeFrame` to the concatenated uncompressed blocks. -/
 theorem pack_unpack_frame (run : FramePackRun) :
     let stream :=
       run.hdrOut.toList.take run.hn ++ run.comps.flatMap Spec.frameBlock ++
@@ -556,9 +552,8 @@ theorem FrameChain.unpack {crc0 encCrcEnd decCrcEnd : UInt64}
     cases hdec with
     | @cons _ decCrc1 _ _ field size decBuf decRaw decRaw' k _ decRawsTail hfield hlen hcopy hunpack
       htailDec =>
-      have hok := hpack.2.2 n rfl
-      have hn_le := hok.2.1
-      have henc := hok.2.2.2
+      obtain ⟨-, hn_le, hbody⟩ := hpack.2.2 n rfl
+      have henc := hbody.2
       have hcomp_len :
         ((packed'.toList.drop fieldSize).take (n - fieldSize)).length = n - fieldSize := by
         rw [List.length_take, List.length_drop, Vector.length_toList]
@@ -586,9 +581,9 @@ theorem FrameChain.unpack {crc0 encCrcEnd decCrcEnd : UInt64}
           rw [hraw_len]
           exact hle
         exact Spec.decompress_of_encodes henc hraw_le
-      have hdec_post := hunpack.2.1 k rfl
-      have hdecomp_out := hdec_post.2.2.1
-      have hdec_crc := hdec_post.2.2.2
+      obtain ⟨-, -, hdec_body⟩ := hunpack.2.1 k rfl
+      have hdecomp_out := hdec_body.1
+      have hdec_crc := hdec_body.2
       rw [hdecomp] at hdecomp_out
       have hblock_eq : decRaw'.toList.take k = raw.toList.take len :=
         (Option.some.inj hdecomp_out).symm
