@@ -19,61 +19,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- The chunk and surrounding prefix and suffix of one element inside a flattened list. This is
-data. -/
-private structure ChunkWindow where
-  /-- the bytes of the selected element -/
-  chunk : List UInt8
-  /-- the flattened bytes before the element -/
-  pre : List UInt8
-  /-- the flattened bytes after the element -/
-  post : List UInt8
-
-/-- Proof that `win` locates element `x` at index `idx` inside `chunks.flatten` and supports
-in-place replacement. This is proof-only evidence. -/
-private structure ChunkSplit {α : Type} (f : α → Option (List UInt8)) (size : Nat) (xs : List α)
-    (chunks : List (List UInt8)) (idx : Nat) (elem : α) (win : ChunkWindow) : Prop where
-  /-- `f` encodes `elem` to `win.chunk` -/
-  enc : f elem = some win.chunk
-  /-- `chunks.flatten` splits into `pre ++ chunk ++ post` -/
-  flatEq : chunks.flatten = win.pre ++ win.chunk ++ win.post
-  /-- `pre` holds `idx` chunks of length `size` -/
-  preLen : win.pre.length = idx * size
-  /-- replacing `elem` at `idx` replaces only `win.chunk` -/
-  replace :
-    ∀ x' chunk',
-      f x' = some chunk' →
-        ((xs.set idx x').mapM f).map List.flatten = some (win.pre ++ chunk' ++ win.post)
-
-/-- Element `i`'s chunk follows `i` chunks, and replacing the element replaces just its chunk. -/
-private theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}
-    (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
-    ∀ (xs : List α) (chunks : List (List UInt8)),
-      xs.mapM f = some chunks →
-        ∀ i x, xs[i]? = some x → ∃ win : ChunkWindow, ChunkSplit f size xs chunks i x win
-  | [], _, _, i, x, hx => by simp at hx
-  | y :: ys, chunks, h, i, x, hx => by
-    rw [List.mapM_cons] at h
-    obtain ⟨c, hc, hMapTail⟩ := Option.bind_eq_some_iff.1 h
-    obtain ⟨rest, hrest, hEq⟩ := Option.bind_eq_some_iff.1 hMapTail
-    cases hEq
-    rcases i with _ | i
-    · cases hx
-      exact
-        ⟨⟨c, [], rest.flatten⟩,
-          ⟨hc, by simp, by simp, fun x' chunk' h' => by simp [List.mapM_cons, hrest, h']⟩⟩
-    obtain ⟨win, hWin⟩ := mapM_flatten_at each ys rest hrest i x (by simpa using hx)
-    refine
-      ⟨⟨win.chunk, c ++ win.pre, win.post⟩,
-        ⟨hWin.enc, by simp [hWin.flatEq], by
-          simp [hWin.preLen, each y c hc, Nat.succ_mul, Nat.add_comm], fun x' chunk' h' => ?_⟩⟩
-    obtain ⟨chunks', h'', flat⟩ := Option.map_eq_some_iff.1 (hWin.replace x' chunk' h')
-    simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
-
-section
-
-variable {width : Width} {homeOf : Path → Option PathHome}
-
 /-- A value part together with its encoded bytes and surrounding prefix and suffix bytes. This is
 data. -/
 public structure ByteSlice where
@@ -85,6 +30,52 @@ public structure ByteSlice where
   pre : List UInt8
   /-- the encoded bytes following the part -/
   post : List UInt8
+
+/-- Proof that `slice` locates element `slice.part` at index `idx` inside `chunks.flatten` and
+supports in-place replacement. This is proof-only evidence. -/
+private structure ChunkSplit (f : Val → Option (List UInt8)) (size : Nat) (xs : List Val)
+    (chunks : List (List UInt8)) (idx : Nat) (slice : ByteSlice) : Prop where
+  /-- `slice.part` is element `idx` of `xs` -/
+  elemAt : xs[idx]? = some slice.part
+  /-- `f` encodes `slice.part` to `slice.partBytes` -/
+  enc : f slice.part = some slice.partBytes
+  /-- `chunks.flatten` splits into `pre ++ partBytes ++ post` -/
+  flatEq : chunks.flatten = slice.pre ++ slice.partBytes ++ slice.post
+  /-- `pre` holds `idx` chunks of length `size` -/
+  preLen : slice.pre.length = idx * size
+  /-- replacing element `idx` replaces only `slice.partBytes` -/
+  replace :
+    ∀ x' chunk',
+      f x' = some chunk' →
+        ((xs.set idx x').mapM f).map List.flatten = some (slice.pre ++ chunk' ++ slice.post)
+
+/-- Element `i`'s chunk follows `i` chunks, and replacing the element replaces just its chunk. -/
+private theorem mapM_flatten_at {f : Val → Option (List UInt8)} {size : Nat}
+    (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
+    ∀ (xs : List Val) (chunks : List (List UInt8)),
+      xs.mapM f = some chunks →
+        ∀ i, i < xs.length → ∃ slice : ByteSlice, ChunkSplit f size xs chunks i slice
+  | [], _, _, _, lt => by simp at lt
+  | y :: ys, chunks, h, i, lt => by
+    rw [List.mapM_cons] at h
+    obtain ⟨c, hc, hMapTail⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨rest, hrest, hEq⟩ := Option.bind_eq_some_iff.1 hMapTail
+    cases hEq
+    rcases i with _ | i
+    · exact
+        ⟨⟨y, c, [], rest.flatten⟩,
+          ⟨rfl, hc, by simp, by simp, fun x' chunk' h' => by simp [List.mapM_cons, hrest, h']⟩⟩
+    obtain ⟨slice, hSlice⟩ := mapM_flatten_at each ys rest hrest i (Nat.lt_of_succ_lt_succ lt)
+    refine
+      ⟨⟨slice.part, slice.partBytes, c ++ slice.pre, slice.post⟩,
+        ⟨hSlice.elemAt, hSlice.enc, by simp [hSlice.flatEq], by
+          simp [hSlice.preLen, each y c hc, Nat.succ_mul, Nat.add_comm], fun x' chunk' h' => ?_⟩⟩
+    obtain ⟨chunks', h'', flat⟩ := Option.map_eq_some_iff.1 (hSlice.replace x' chunk' h')
+    simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
+
+section
+
+variable {width : Width} {homeOf : Path → Option PathHome}
 
 /-- Proof that `slice` locates field `k` of `fields` inside `bytes` starting at `offset` and
 supports in-place replacement. This is proof-only evidence. -/
@@ -143,63 +134,6 @@ private theorem encodeFieldsIn_at :
         simp [Ty.encodeIn_length width homeOf t v here hhere]
         omega
 
-/-- Proof that `slice` locates one field or array element selected by `partAt` inside an
-aggregate value `v` and supports in-place replacement. This is proof-only evidence. -/
-private structure PartSlice (width : Width) (homeOf : Path → Option PathHome) (ty fty : Ty)
-    (v : Val) (bytes : List UInt8) (k off : Nat) (elems : List Val) (slice : ByteSlice) : Prop where
-  /-- `v` is an aggregate with elements `elems` -/
-  aggEq : v = .agg elems
-  /-- `slice.part` is element `k` of `elems` -/
-  elemAt : elems[k]? = some slice.part
-  /-- `slice.partBytes` encodes `slice.part` at `fty` -/
-  enc : Ty.encodeIn width homeOf fty slice.part = some slice.partBytes
-  /-- `bytes` splits into `pre ++ partBytes ++ post` -/
-  bytesEq : bytes = slice.pre ++ slice.partBytes ++ slice.post
-  /-- `slice.pre` has length `off` -/
-  offEq : slice.pre.length = off
-  /-- replacing element `k` replaces only `slice.partBytes` -/
-  replace :
-    ∀ e' eb',
-      Ty.encodeIn width homeOf fty e' = some eb' →
-        Ty.encodeIn width homeOf ty (.agg (elems.set k e')) = some (slice.pre ++ eb' ++ slice.post)
-
-/-- The part of a value that `partAt` selects, a field or an element, lies at its offset in the
-value's bytes, and replacing it replaces just its bytes. -/
-private theorem encodeIn_part {ty fty : Ty} {v : Val} {bytes : List UInt8} {k off : Nat}
-    (enc : Ty.encodeIn width homeOf ty v = some bytes) (h : partAt width ty k = some (off, fty)) :
-    ∃ elems slice, PartSlice width homeOf ty fty v bytes k off elems slice := by
-  cases ty <;> simp only [partAt, reduceCtorEq] at h <;> cases v <;>
-    simp only [Ty.encodeIn, reduceCtorEq, Option.map_eq_some_iff] at enc
-  · -- an element lies at its index times its size
-    rename_i elem len elems
-    split at h <;> cases h
-    split at enc <;> try cases enc
-    next lt same =>
-      obtain ⟨chunks, hchunks, rfl⟩ := Option.map_eq_some_iff.1 enc
-      have he := List.getElem?_eq_getElem (l := elems) (i := k) (by omega)
-      obtain ⟨win, hWin⟩ :=
-        mapM_flatten_at (Ty.encodeIn_length width homeOf fty) elems chunks hchunks k _ he
-      exact
-        ⟨elems, ⟨elems[k], win.chunk, win.pre, win.post⟩,
-          ⟨rfl, he, hWin.enc, hWin.flatEq, hWin.preLen, fun e' eb' h' => by
-            simpa [Ty.encodeIn, same] using hWin.replace e' eb' h'⟩⟩
-  · -- a field lies at its offset
-    rename_i fields _ elems
-    split at h <;> cases h
-    rename_i hoff hk
-    obtain ⟨inner, hinner, rfl⟩ := enc
-    obtain ⟨slice, hSlice⟩ := encodeFieldsIn_at fields elems 0 inner hinner k fty off hk hoff
-    refine
-      ⟨elems,
-        ⟨slice.part, slice.partBytes, slice.pre,
-          slice.post ++
-            Layout.zeros ((Layout.structShape (fields.shapes width)).size - inner.length)⟩,
-        ⟨rfl, hSlice.elemAt, hSlice.enc, by simp [hSlice.bytesEq], by simpa using hSlice.offEq,
-          fun e' eb' h' => ?_⟩⟩
-    simp [Ty.encodeIn, hSlice.replace e' eb' h', hSlice.bytesEq,
-      Ty.encodeIn_length width homeOf fty _ _ h',
-      Ty.encodeIn_length width homeOf fty _ _ hSlice.enc]
-
 /-- Proof that `slice` locates the part of `v` selected by `sel` inside `bytes` at `addr` and
 supports in-place replacement. This is proof-only evidence. -/
 public structure PathSlice (width : Width) (homeOf : Path → Option PathHome) (sel : List Nat)
@@ -221,6 +155,59 @@ public structure PathSlice (width : Width) (homeOf : Path → Option PathHome) (
           v.set sel v' = some new ∧
             Ty.encodeIn width homeOf ty new = some (slice.pre ++ bytes' ++ slice.post)
 
+/-- Composes a one-step `Val.set` with a deeper `Val.set` on the selected child value. -/
+private theorem val_set_cons {v elem elem' v' new : Val} {k : Nat} {rest : List Nat}
+    (hGet : v.get [k] = some elem) (hInner : elem.set rest v' = some elem')
+    (hOuter : v.set [k] elem' = some new) : v.set (k :: rest) v' = some new := by
+  cases v with
+  | agg elems =>
+    simp only [Val.get, Val.set] at hGet hOuter ⊢
+    cases hk : elems[k]? with
+    | none => simp [hk] at hGet
+    | some e =>
+      simp only [hk] at hGet hOuter ⊢
+      cases hGet
+      simp only [hInner]
+      exact hOuter
+  | _ => simp [Val.get] at hGet
+
+/-- The part of a value that `partAt` selects, a field or an element, forms a one-step `PathSlice`
+starting at `addr`. -/
+private theorem encodeIn_part {ty fty : Ty} {v : Val} {bytes : List UInt8} {addr k off : Nat}
+    (enc : Ty.encodeIn width homeOf ty v = some bytes) (h : partAt width ty k = some (off, fty)) :
+    ∃ slice : ByteSlice, PathSlice width homeOf [k] ty v bytes addr (addr + off, fty) slice := by
+  cases ty <;> simp only [partAt, reduceCtorEq] at h <;> cases v <;>
+    simp only [Ty.encodeIn, reduceCtorEq, Option.map_eq_some_iff] at enc
+  · rename_i elem len elems
+    split at h <;> cases h
+    split at enc <;> try cases enc
+    next lt same =>
+      obtain ⟨chunks, hchunks, rfl⟩ := Option.map_eq_some_iff.1 enc
+      obtain ⟨slice, hSlice⟩ :=
+        mapM_flatten_at (Ty.encodeIn_length width homeOf fty) elems chunks hchunks k (by omega)
+      refine
+        ⟨slice,
+          ⟨by simp [Val.get, hSlice.elemAt], hSlice.enc, hSlice.flatEq, by simp [hSlice.preLen],
+            fun v' bytes' h' =>
+            ⟨.agg (elems.set k v'), by simp [Val.set, hSlice.elemAt], by
+              simpa [Ty.encodeIn, same] using hSlice.replace v' bytes' h'⟩⟩⟩
+  · rename_i fields _ elems
+    split at h <;> cases h
+    rename_i hoff hk
+    obtain ⟨inner, hinner, rfl⟩ := enc
+    obtain ⟨slice, hSlice⟩ := encodeFieldsIn_at fields elems 0 inner hinner k fty off hk hoff
+    refine
+      ⟨⟨slice.part, slice.partBytes, slice.pre,
+          slice.post ++
+            Layout.zeros ((Layout.structShape (fields.shapes width)).size - inner.length)⟩,
+        ⟨by simp [Val.get, hSlice.elemAt], hSlice.enc, by simp [hSlice.bytesEq], by
+          dsimp only
+          have := hSlice.offEq
+          omega, fun v' bytes' h' => ⟨.agg (elems.set k v'), by simp [Val.set, hSlice.elemAt], ?_⟩⟩⟩
+    simp [Ty.encodeIn, hSlice.replace v' bytes' h', hSlice.bytesEq,
+      Ty.encodeIn_length width homeOf fty _ _ h',
+      Ty.encodeIn_length width homeOf fty _ _ hSlice.enc]
+
 /-- A value's part at a path `selAddr` accepts lies at its address, and is replaced in place. -/
 public theorem Ty.encodeIn_set :
     (sel : List Nat) →
@@ -237,21 +224,22 @@ public theorem Ty.encodeIn_set :
     -- the first number picks a field or an element, at an offset, from which `rest` goes on
     rw [selAddr_cons] at h
     obtain ⟨part, hp, hrest⟩ := Option.bind_eq_some_iff.1 h
-    obtain ⟨elems, outer, hOuter⟩ := encodeIn_part enc (off := part.1) (fty := part.2) hp
+    obtain ⟨outer, hOuter⟩ := encodeIn_part (addr := addr) enc (off := part.1) (fty := part.2) hp
     obtain ⟨inner, hInner⟩ :=
       Ty.encodeIn_set rest part.2 outer.part outer.partBytes (addr + part.1) found hOuter.enc hrest
-    have hPreLen := hOuter.offEq
+    have hPreLen := hOuter.addrEq
     have hAddr := hInner.addrEq
     refine
       ⟨⟨inner.part, inner.partBytes, outer.pre ++ inner.pre, inner.post ++ outer.post⟩,
-        ⟨by simp [hOuter.aggEq, Val.get, hOuter.elemAt, hInner.getEq], hInner.enc, by
-          simp [hOuter.bytesEq, hInner.bytesEq], ?_, fun v' bytes' h' => ?_⟩⟩
-    · simp [← hAddr, hPreLen]
+        ⟨by
+          rw [show k :: rest = [k] ++ rest from rfl, Val.get_append, hOuter.getEq]
+          exact hInner.getEq, hInner.enc, by simp [hOuter.bytesEq, hInner.bytesEq], ?_,
+          fun v' bytes' h' => ?_⟩⟩
+    · simp only [List.length_append]
       omega
-    · obtain ⟨new, nset, nenc⟩ := hInner.replace v' bytes' h'
-      exact
-        ⟨.agg (elems.set k new), by simp [hOuter.aggEq, Val.set, hOuter.elemAt, nset], by
-          simpa using hOuter.replace new _ nenc⟩
+    · obtain ⟨elem', hSetInner, hEncInner⟩ := hInner.replace v' bytes' h'
+      obtain ⟨new, hSetOuter, hEncOuter⟩ := hOuter.replace elem' _ hEncInner
+      exact ⟨new, val_set_cons hOuter.getEq hSetInner hSetOuter, by simpa using hEncOuter⟩
 
 end
 
