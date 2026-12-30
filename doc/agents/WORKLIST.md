@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `da480444` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+At `5c87d852` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
 `test-meta-audit` across 612 modules, and bidirectional live `OpenSSH_10.0p2` interop in
 `test-examples` / `scripts/examples/ssh/run.sh`: all 16/16 checks passing, covering `/usr/bin/ssh`
 exec & `-tt` PTY, `/usr/bin/sftp` jail-confined batch/traversal/symlink-escape, AND
@@ -20,7 +20,7 @@ build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec` are green.
 lines — down **`-35,166` net LOC** from the 8/8 enforcement peak `210,139`, with `Compile` down
 below 70k to `69,720` `-20.2%`, `Target` down `-36.9%` to `23,934`, `Struct/Ifc` down `-32.1%`,
 and `Proofs` broken below 80k, down `-22,857` lines) against the temporary 220,000 rollout
-ceiling, 46,533 stdlib LOC, 65,091 examples LOC, and 18,777 test LOC. All six verified targets
+ceiling, 46,533 stdlib LOC, 67,130 examples LOC, and 18,777 test LOC. All six verified targets
 (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
 `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec`
 parametric link stack and have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
@@ -31,17 +31,20 @@ parametric link stack and have all 12/12 three-axiom headline and `CHeadline` th
 findings, `102` total `-- readability-allow` escapes (`0` `length`), and 100% `lean-fmt`
 compliance. All 4 original abstraction waves, all 10/10 Round 2 tracks, **9 of 10 Round 3
 tracks** (`R3-1`..`R3-4`, `R3-6`..`R3-10`), Wave L tracks `L1` (`Sha3.ShakeState` + `MlDsa`
-dedup), `L2` (verified constant-time streaming `Sha512.hash3` + `Ed25519` dedup), and `L4`
-(`Io.StdioLoop` + `ReactorHeadline` + `Lz4.emitSlice`, `215 -> 1` findings, `live-lz4` 60/60
-mutations), and **SSH Stages 1–5** (submodule split, bidirectional live `OpenSSH_10.0p2` `ssh` /
-`sftp` / `sshd` interop, `WireCodec.lean` codec compression, and non-vacuous whole-trace
+dedup), `L2` (verified constant-time streaming `Sha512.hash3` + `Ed25519` dedup), `L4`
+(`Io.StdioLoop` + `ReactorHeadline` + `Lz4.emitSlice`, `live-lz4` 60/60 mutations), and `L5`
+(`Examples/Gzip` bit-stream kit + `gunzipStep` `760L -> 39L`, `605 -> 0` findings, `gzipcorpus.py`
+40/40 mutations), and **SSH Stages 1–5** (submodule split, bidirectional live `OpenSSH_10.0p2`
+`ssh` / `sftp` / `sshd` interop, `WireCodec.lean` codec compression, and non-vacuous whole-trace
 `Headline.Holds` server confinement theorems) have landed.
 
 ## Active tracks
 
 The following tracks are in flight across disjoint CPU slices:
 
-- `merge-b40` (`Track L5-GzipBitStreamAndGunzipSplit`, `CLEAN`) gating on `--mem 32G --cpus 0-11`.
+- `Track Linter-Hardening` launching on `--mem 16G --cpus 0-11`, hardening
+  `scripts/lib/lean-readability.py` and `scripts/test-readability.sh` against cold-reader-caught
+  bypass patterns (including Rule 13 `requires`/`ensures` <= 4 conjuncts and `mp prove` checks).
 - `Track L6-WgNoiseStepAndPeerMon` (cold-reader polish) + `Track L9-LibContainersAndSys` run on
   `--mem 24G --cpus 12-23`.
 - `Track R3-5-LowerCtPairedFunctor` (Wave 3C capstone — final Round 3 track!) runs on
