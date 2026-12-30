@@ -306,7 +306,8 @@ public theorem Runs.result {site : target.PatSite} {plan : ResultPlan}
       ⟨ready.plain, ready.lastRan, resultNotSp⟩
   have spAfterPre : plan.middle.regs .sp = site.state.regs .sp :=
     ready.preRun.2.regs .sp fun m => spotNotSp .sp (by simpa using ready.preRegs .sp m) rfl
-  have bodyAfterLast := (ready.body.of_writes ready.preRun.2 spAfterPre).of_writes ran.2 ran.1.sp
+  have bodyAfterLast :=
+    (ready.body.of_writes ⟨_, _, ready.preRun.2, spAfterPre⟩).of_writes ⟨_, _, ran.2, ran.1.sp⟩
   obtain ⟨next, regs', mout⟩ :=
     moveTo_out
       ⟨⟨site.base, site.ctx.frame.stackBytes, _⟩, site.dst, .loc (.reg (resultReg site.dst)),
@@ -608,7 +609,7 @@ private theorem Runs.lhsIn {site : target.PatSite} {inputs : target.BinInputs}
     ⟨next,
       { run
         lhsHeld := lhsIn
-        body := body.of_writes run.2 run.1.sp
+        body := body.of_writes ⟨_, _, run.2, run.1.sp⟩
         rhsHeld :=
           (srcValue_kept run.2 run.1.sp (operand_apart ops.rhsOk (by simp [scratch0]))).trans
             ops.rhsHeld }⟩
@@ -838,8 +839,8 @@ private theorem bin_rol32_runs {site : target.PatSite} {inputs : target.BinInput
       ready.operands.rhsHeld
   have rhsIn :=
     Runs.moveToReg (b := ⟨site.base, site.ctx.frame.stackBytes, _⟩)
-      (ready.body.of_writes lhsIn.2 lhsIn.1.sp) (mv := ⟨scratch1, site.ctx.src inputs.rhs, y⟩)
-      (show scratch1 ≠ .sp by decide) rhsKept
+      (ready.body.of_writes ⟨_, _, lhsIn.2, lhsIn.1.sp⟩) (mv :=
+      ⟨scratch1, site.ctx.src inputs.rhs, y⟩) (show scratch1 ≠ .sp by decide) rhsKept
   have r1 := Runs.loadM32 (lhsIn.append rhsIn)
   have r2 :=
     Runs.then_regOp r1 (s := ⟨.and, scratch0, scratch0, .x30, x, m32⟩)
@@ -900,8 +901,8 @@ private theorem bin_rem_runs {site : target.PatSite} {inputs : target.BinInputs}
       ready.operands.rhsHeld
   have rhsIn :=
     Runs.moveToReg (b := ⟨site.base, site.ctx.frame.stackBytes, _⟩)
-      (ready.body.of_writes lhsIn.2 lhsIn.1.sp) (mv := ⟨scratch1, site.ctx.src inputs.rhs, y⟩)
-      (show scratch1 ≠ .sp by decide) rhsKept
+      (ready.body.of_writes ⟨_, _, lhsIn.2, lhsIn.1.sp⟩) (mv :=
+      ⟨scratch1, site.ctx.src inputs.rhs, y⟩) (show scratch1 ≠ .sp by decide) rhsKept
   have r1 :=
     Runs.then_regOp (lhsIn.append rhsIn) (s := ⟨divOfRem op, .x30, scratch0, scratch1, x, y⟩)
       ⟨show Reg.x30 ≠ .sp by decide, by simp [scratch0, scratch1], by simp [scratch1]⟩
@@ -1215,8 +1216,8 @@ public theorem store_runs {s : StorePatSpec} (ready : StorePatReady s) :
       ready.srcHeld
   obtain ⟨s3, run3, srcIn⟩ :=
     Runs.toReg (b := ⟨s.body.base, s.body.size, s2⟩)
-      (inBody.of_writes addrOut.ran.2 addrOut.ran.1.sp) (mv := ⟨scratch1, s.ctx.src s.src, s.val⟩)
-      (show scratch1 ≠ .sp by decide) srcKept
+      (inBody.of_writes ⟨_, _, addrOut.ran.2, addrOut.ran.1.sp⟩) (mv :=
+      ⟨scratch1, s.ctx.src s.src, s.val⟩) (show scratch1 ≠ .sp by decide) srcKept
   dsimp only at run3 srcIn
   have memEq3 : s3.mem = s.body.state.mem := (addrOut.ran.append run3).2.mem_eq
   have stored3 :

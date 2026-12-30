@@ -235,7 +235,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, callOut.entered, callOut.world, fun a above =>
       (callOut.memKept a above).trans rfl,
-      Backend.SelTarget.SpWithin.append movOut.within movOut.ran callOut.spWithin⟩
+      Backend.SelTarget.SpWithin.append movOut.within ⟨_, movOut.ran, callOut.spWithin⟩⟩
   refine (Backend.SelTarget.stepN_add windowsTarget (run.env windowsLink) first 1 s.state).trans ?_
   rw [movOut.ran, Option.bind_some]
   show
@@ -452,20 +452,21 @@ private theorem windows_initPrologue {run : Link.HeadlineRun}
         defined := fun _ => rfl }
   obtain ⟨steps1, run1⟩ :=
     stepWithin_of
-      (Backend.SelTarget.RunsIn.machine_le windows_laws windows_oneStep (env := run.env windowsLink)
-        (placement := code.placement) (instrs := .aluRI .sub .rsp 8 :: reactorInstrs run.stub)
-        (asm := code.asm) (lift_runsIn pro.ran) (start := 1)
-        (fun i hi => by
+      (Backend.SelTarget.RunsIn.machine_le windows_laws windows_oneStep (site :=
+        ⟨run.env windowsLink, code.placement, .aluRI .sub .rsp 8 :: reactorInstrs run.stub,
+          code.asm, run.config.stackTop - 8 - reactorStack run.rootBytes, run.config.stackTop - 8⟩)
+        (slice := ⟨prologue run.rootBytes, 1, initAfterSub run code, final⟩)
+        ⟨lift_runsIn pro.ran, fun i hi => by
           change
             (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[1 + i]? =
               some ((prologue run.rootBytes)[i]'hi)
           rw [Nat.add_comm 1 i, List.getElem?_cons_succ]
           have hp := reactorInstrs_pieceAt run.stub i hi
           rw [Nat.zero_add] at hp
-          exact hp)
-        (windows_reactor_placed code
-          (code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ hsub.ranSub)))
-        rfl)
+          exact hp,
+          windows_reactor_placed code
+            (code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ hsub.ranSub)),
+          rfl⟩)
   have ran1 := run1.ran
   rw [Nat.add_comm 1 _] at ran1
   exact
@@ -566,12 +567,12 @@ private theorem windows_initEnters {run : Link.HeadlineRun}
           exact pro.rootZero),
       Backend.SelTarget.SpWithin.append
         (Backend.SelTarget.SpWithin.append (hwithinSub.widen (Nat.sub_le _ _) (Nat.le_refl _))
-          pro.ranSub (hwithinPro.widen (Nat.sub_le _ _) (by omega)))
-        ran01
-        (ent.within.widen (Nat.le_refl _)
-          (by
-            rw [rootIs]
-            omega))⟩
+          ⟨_, pro.ranSub, hwithinPro.widen (Nat.sub_le _ _) (by omega)⟩)
+        ⟨_, ran01,
+          ent.within.widen (Nat.le_refl _)
+            (by
+              rw [rootIs]
+              omega)⟩⟩
 
 /-- Outcome of stepping the Windows reactor stub's loop-closing `jmp 0` after `step` returns. This
 is proof-only evidence. -/
@@ -1289,7 +1290,7 @@ private theorem windows_init_finish {run : Link.HeadlineRun} (ctx : WindowsAnswe
           (ready.initEnt.within.widen
             (Nat.le_trans initLow (Nat.sub_le_sub_left ready.initOk.reaches.room _))
             (Nat.le_refl _))
-          ready.initEnt.ran (ready.callOut.within.widen initLow rootBelow)⟩
+          ⟨_, ready.initEnt.ran, ready.callOut.within.widen initLow rootBelow⟩⟩
 
 /-- The Windows machine simulates the initial `beforeInit` reactor transition. -/
 private theorem windows_answers_init {run : Link.HeadlineRun} (ctx : WindowsAnswerCtx run)
@@ -1432,8 +1433,8 @@ private theorem windows_answers_running_ret {run : Link.HeadlineRun} (ctx : Wind
         Nat.le_trans
         (Nat.add_le_add (Nat.add_le_add ready.ent.fewer (ready.callOut.cost c costIs)) retOut.fewer)
         (Nat.le_trans (Nat.le_of_eq (Nat.add_right_comm 2 c 1)) hfits),
-      Backend.SelTarget.SpWithin.append ready.within12 ran12
-        (retOut.within.widen (Nat.le_trans stepLow (Nat.sub_le _ _)) rootBelow)⟩
+      Backend.SelTarget.SpWithin.append ready.within12
+        ⟨_, ran12, retOut.within.widen (Nat.le_trans stepLow (Nat.sub_le _ _)) rootBelow⟩⟩
 
 /-- Preconditions for completing an early-exit `running` reactor step. This is proof-only
 evidence. -/
@@ -1605,7 +1606,7 @@ private theorem windows_answers_running {run : Link.HeadlineRun} (ctx : WindowsA
     Backend.SelTarget.SpWithin.append
       (ent.within.widen (Nat.le_trans stepLow (Nat.sub_le_sub_left stepOk.reaches.room _))
         rootBelow)
-      ent.ran (callOut.within.widen stepLow rootBelow)
+      ⟨_, ent.ran, callOut.within.widen stepLow rootBelow⟩
   let m : WindowsRunningMid :=
     ⟨steps1, steps2, entry, final, rw0.root, bytes, rw0.world, root', world'⟩
   rcases callOut.outcome with ret | ended

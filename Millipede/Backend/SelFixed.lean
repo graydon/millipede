@@ -288,16 +288,25 @@ public theorem SetupFacts.runs {t : SelTarget} {argRegs : List t.Reg} {numReg : 
 
 /-! ## The prologue and the epilogue -/
 
+/-- Evidence that stack slot `offset` from stack pointer `base` in `state` is well-defined and
+does not wrap the address space. This is proof-only evidence. -/
+public structure SlotAt (t : SelTarget) (state : t.State) (base : BitVec t.wordBits)
+    (offset : Nat) : Prop where
+  /-- stack pointer holds `base` -/
+  sp : t.regs state t.sp = some base
+  /-- every byte in memory is defined -/
+  defined : ∀ a, t.undef state a = false
+  /-- adding `offset` to `base` stays below `2 ^ t.wordBits` -/
+  fits : base.toNat + offset < 2 ^ t.wordBits
+
 /-- A frame word through a stack pointer at `base` reads the eight bytes at `base` plus its offset,
 when they lie below the end of the address space and every byte is defined. -/
--- readability-allow: binders (migrated in Wave 1b)
 public theorem spotValue_slot_at {t : SelTarget} {state : t.State} {base : BitVec t.wordBits}
-    (held : t.regs state t.sp = some base) (defined : ∀ a, t.undef state a = false) {offset : Nat}
-    (fits : base.toNat + offset < 2 ^ t.wordBits) :
+    {offset : Nat} (slot : t.SlotAt state base offset) :
     t.spotValue state (.slot offset) =
       loadWord t.wordBits (t.mem state) t.wordBytes (base.toNat + offset) := by
-  simp only [spotValue, held, Option.bind_some, wordAt, wordAt_addr base fits]
-  simp [load8, anyUndef, defined]
+  simp only [spotValue, slot.sp, Option.bind_some, wordAt, wordAt_addr base slot.fits]
+  simp [load8, anyUndef, slot.defined]
 
 /-- The code of a target's frame record, of its moves of the stack pointer and of its saves and
 restores of registers, and the registers it uses. This is data. -/
@@ -458,7 +467,7 @@ public theorem saves {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
     obtain ⟨stored, store, at_⟩ :=
       facts.store base size state r (offset + t.wordBytes * k) value body (by omega)
         ((same r (List.mem_cons_self ..)).trans holds) (ok r (List.mem_cons_self ..)).1
-    have bodyStored := body.of_writes store.writes store.straight.sp
+    have bodyStored := body.of_writes ⟨_, _, store.writes, store.straight.sp⟩
     have hkl : t.wordBytes * (k + 1 + rest.length) = t.wordBytes * (k + (rest.length + 1)) := by
       rw [show k + 1 + rest.length = k + (rest.length + 1) by omega]
     obtain ⟨next, restOut⟩ :=
@@ -488,7 +497,7 @@ public theorem saves {t : SelTarget} {code : t.FrameCode} (facts : code.Facts)
           have hstep := Nat.mul_add_one t.wordBytes k
           simp only [Nat.add_zero] at *
           omega]
-      rw [spotValue_slot_at bodyStored.sp bodyStored.defined (by omega)] at at_
+      rw [spotValue_slot_at ⟨bodyStored.sp, bodyStored.defined, by omega⟩] at at_
       simpa [holds] using at_
     | succ j =>
       rw [show k + (j + 1) = k + 1 + j by omega]
@@ -514,9 +523,11 @@ public theorem restores {t : SelTarget} {code : t.FrameCode} (facts : code.Facts
       facts.load _ _ _ r (offset + t.wordBytes * k) value body ((holds 0 (by simp)).trans hvalue)
         callee
     obtain ⟨next, run, values⟩ :=
-      restores facts entry rest (k + 1) loaded (body.of_writes load.writes load.straight.sp)
+      restores facts entry rest (k + 1) loaded
+        (body.of_writes ⟨_, _, load.writes, load.straight.sp⟩)
         (fun r' h => ok r' (List.mem_cons_of_mem _ h)) fun j h => by
-        rw [load.writes.slot_apart (load.straight.sp.trans body.sp) body.sp body.defined (by simp),
+        rw [load.writes.slot_apart
+            ⟨_, load.straight.sp.trans body.sp, body.sp, body.defined, by simp⟩,
           show k + 1 + j = k + (j + 1) by omega]
         exact
           holds (j + 1)
@@ -963,10 +974,10 @@ private theorem leave_body {t : SelTarget} {code : t.FrameCode} (facts : code.Fa
       have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * c.frame.savedRegs.length := by
         rw [← Nat.mul_add_one]
         exact Nat.mul_le_mul_left t.wordBytes (by omega)
-      rw [spotValue_slot_at req.spState req.stateDefined
-          (by
+      rw [spotValue_slot_at
+          ⟨req.spState, req.stateDefined, by
             rw [low]
-            omega),
+            omega⟩,
         leave_word_eq req
           ⟨by
             rw [low]
@@ -1055,10 +1066,10 @@ private theorem leave_record {t : SelTarget} {code : t.FrameCode} (facts : code.
       have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * 2 := by
         rw [← Nat.mul_add_one]
         exact Nat.mul_le_mul_left t.wordBytes (by omega)
-      rw [spotValue_slot_at bodyOut.sp bodyMoved.defined
-          (by
+      rw [spotValue_slot_at
+          ⟨bodyOut.sp, bodyMoved.defined, by
             rw [record]
-            omega),
+            omega⟩,
         bodyOut.writes.mem_eq,
         leave_word_eq req
           ⟨by

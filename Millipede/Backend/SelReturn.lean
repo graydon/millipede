@@ -202,22 +202,33 @@ private theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
       let ⟨r, hr, c⟩ := h i hi
       ⟨r, List.mem_of_mem_erase hr, c⟩
 
+/-- A single machine step from `state` to `next` whose starting and ending stack pointers lie in
+`[low, high]`. This is a mix: `next` is data, and `start`, `step`, and `bound` are proof-only
+evidence. -/
+public structure SpStepIn (t : SelTarget) (env : t.Env) (state : t.State) (low high : Nat) where
+  /-- machine state after the single step -/
+  next : t.State
+  /-- the stack pointer lies in `[low, high]` before the step -/
+  start : t.SpIn low high state
+  /-- the machine takes one step from `state` to `next` -/
+  step : t.step env state = some next
+  /-- the stack pointer lies in `[low, high]` after the step -/
+  bound : t.SpIn low high next
+
 /-- A run of one step whose two states have the stack pointer in bounds keeps it in bounds. -/
--- readability-allow: binders (migrated in Wave 1b)
-public theorem SpWithin.one {t : SelTarget} {env : t.Env} {state next : t.State} {low high : Nat}
-    (start : t.SpIn low high state) (step : t.step env state = some next)
-    (bound : t.SpIn low high next) : t.SpWithin env state 1 low high := by
+public theorem SpWithin.one {t : SelTarget} {env : t.Env} {state : t.State} {low high : Nat}
+    (one : t.SpStepIn env state low high) : t.SpWithin env state 1 low high := by
   intro k reached hk hreached
   cases k with
   | zero =>
     simp only [stepN, Option.some.injEq] at hreached
     rw [← hreached]
-    exact start
+    exact one.start
   | succ k =>
     obtain rfl : k = 0 := by omega
-    simp only [stepN, step, Option.bind_some, Option.some.injEq] at hreached
+    simp only [stepN, one.step, Option.bind_some, Option.some.injEq] at hreached
     rw [← hreached]
-    exact bound
+    exact one.bound
 
 /-- A machine state at the start of the pattern of Lin's next instruction: the code is placed,
 the machine agrees with Lin, and the next address is the pattern's. This is proof-only
@@ -617,7 +628,7 @@ private theorem return_prefix_run {t : SelTarget} (laws : t.Laws) (patterns : t.
   have leftIn :=
     lo.runLeave.last.widen (low' := c.run.sp.toNat + t.retBytes - c.need) (by omega) (Nat.le_refl _)
   have codeRun :=
-    (movesOut.straight.codeSteps parts.1 agrees.spIn).trans
+    (movesOut.straight.codeSteps ⟨parts.1, agrees.spIn⟩).trans
       ((lo.runLeave.widen (low' := c.run.sp.toNat + t.retBytes - c.need) (by omega)
             (Nat.le_refl _)).codeSteps
         parts.2)
@@ -736,9 +747,11 @@ private theorem return_finish_step {t : SelTarget} (laws : t.Laws) (patterns : t
   · rw [stepN_add, req.prefixOut.ran, Option.bind_some]
     simp [stepN, stepRet]
   · refine
-      req.prefixOut.within.append req.prefixOut.ran
-        (SpWithin.one (req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
-          ⟨_, retOut.sp, ?_, ?_⟩)
+      req.prefixOut.within.append
+        ⟨_, req.prefixOut.ran,
+          SpWithin.one
+            ⟨final, req.prefixOut.leftIn.of_sp (by rw [laws.regs_withPc]), stepRet,
+              ⟨_, retOut.sp, ?_, ?_⟩⟩⟩
     · simp only [Nat.add_sub_cancel, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [spTopNat]
       omega

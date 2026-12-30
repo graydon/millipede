@@ -493,7 +493,7 @@ private theorem ccall_exitOk_mem {d : CCallAnswerData} (r : CCallAnswerReady d) 
         ((writeBuffers_bytes d.words a d.buffers.writes _ d.linMem _).2.1 fun buf hbuf inside => by
               have hv :=
                 SelTarget.MemView.visibleOfWritable r.view
-                  (SyscallBuffers.writes_writable r.access buf hbuf) inside.1 inside.2
+                  (SyscallBuffers.writes_writable r.access buf hbuf) ⟨inside.1, inside.2⟩
               simp [hh] at hv).trans
           kept
   · rw [Memory.readable, linRegions] at h

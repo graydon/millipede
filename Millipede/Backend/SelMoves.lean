@@ -113,15 +113,25 @@ public theorem Laws.moveLaws {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
   ⟨patterns.moveTo_runs, laws.temp_scratch, laws.moveScratch_scratch, laws.temp_ne_moveScratch,
     laws.wordBits_eq⟩
 
+/-- A write transition from `state` to `next` that preserves the stack pointer. This is a mix:
+`regs` and `words` are data, and `writes` and `sp` are proof-only evidence. -/
+public structure WritesKeepSp (t : SelTarget) (state next : t.State) where
+  /-- registers permitted to be written -/
+  regs : List t.Reg
+  /-- word addresses permitted to be written -/
+  words : List Nat
+  /-- proof that only `regs` and `words` are written -/
+  writes : t.Writes regs words state next
+  /-- the stack pointer is unchanged -/
+  sp : t.regs next t.sp = t.regs state t.sp
+
 /-- A state in the body of a frame stays so across code that keeps the stack pointer. -/
--- readability-allow: binders (migrated in Wave 1b)
 public theorem InBody.of_writes {t : SelTarget} {base : BitVec t.wordBits} {size : Nat}
-    {state next : t.State} {regs : List t.Reg} {words : List Nat} (body : t.InBody base size state)
-    (writes : t.Writes regs words state next) (sp : t.regs next t.sp = t.regs state t.sp) :
+    {state next : t.State} (body : t.InBody base size state) (kept : t.WritesKeepSp state next) :
     t.InBody base size next :=
-  ⟨sp.trans body.sp, body.aligned, by
-    rw [(access_of_regions writes.regions _ _).2]
-    exact body.writable, body.noWrap, writes.defined body.defined⟩
+  ⟨kept.sp.trans body.sp, body.aligned, by
+    rw [(access_of_regions kept.writes.regions _ _).2]
+    exact body.writable, body.noWrap, kept.writes.defined body.defined⟩
 
 /-- Inputs for executing one move inside a frame. This is data. -/
 private structure MoveStepCtx (t : SelTarget) where
@@ -182,7 +192,8 @@ private theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {c : MoveSte
     | slot
       o =>
       refine
-        writes.slot_apart (sp.trans start.body.sp) start.body.sp start.body.defined fun w hw => ?_
+        writes.slot_apart
+          ⟨_, sp.trans start.body.sp, start.body.sp, start.body.defined, fun w hw => ?_⟩
       cases hd : c.move.dst with
       | reg _ => simp [hd, spotWords] at hw
       | slot o' =>
@@ -255,7 +266,7 @@ private theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
           · have hs' : s ∈ place.known := by simpa [same] using hs
             rw [firstOut.kept s (start.knownIn s hs') same, start.holds s hs']
             simp [Move.exec, same]
-        body := start.body.of_writes writes firstOut.straight.sp }
+        body := start.body.of_writes ⟨_, _, writes, firstOut.straight.sp⟩ }
     obtain ⟨final, restOut⟩ :=
       movesCode_runs moveLaws { place with known := move.dst :: place.known } rest first
         (move.exec store) nextStart restKnown

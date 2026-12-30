@@ -178,7 +178,9 @@ private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (s
     have sp1 : afterOne.regs .rsp = some base :=
       (writes_kept writes1 List.not_mem_nil).trans ready.body.sp
     have restReady : SavesReady ctx base rest afterOne :=
-      { body := SelTarget.InBody.of_writes ready.body writes1 (writes_kept writes1 List.not_mem_nil)
+      { body :=
+          SelTarget.InBody.of_writes ready.body
+            ⟨_, _, writes1, writes_kept writes1 List.not_mem_nil⟩
         slots := ready.slots
         regs := fun r' hr' => by
           refine ⟨(ready.regs r' (by simp [hr'])).1, ?_⟩
@@ -202,7 +204,8 @@ private theorem run_saves {ctx : SelCtx} {base : BitVec 64} (kept : List Reg) (s
     · have spNext : next.regs .rsp = some base :=
         (writes_kept restOut.writes List.not_mem_nil).trans sp1
       have apart := save_slot_apart_rest ready
-      rw [Writes.slot_apart restOut.writes spNext sp1 (writes1.defined ready.body.defined) apart,
+      rw [Writes.slot_apart restOut.writes
+          ⟨_, spNext, sp1, writes1.defined ready.body.defined, apart⟩,
         value1, held]
     · rw [restOut.saved r' inRest, writes_kept writes1 (by simp)]
 
@@ -342,7 +345,8 @@ private theorem WideBracket.advance {site : PatSite} {mid next : MachState}
     { body := bracket.body
       writes := writes_mono (writes_trans bracket.writes stepWrites) (by simp [wideRegs]) (by simp)
       saved := fun r hr => ?_ }
-  exact (Writes.slot_apart stepWrites spNext spMid defMid (by simp)).trans (bracket.saved r hr)
+  exact
+    (Writes.slot_apart stepWrites ⟨_, spNext, spMid, defMid, by simp⟩).trans (bracket.saved r hr)
 
 /-- Updating only `flags` and `rip` preserves `WideBracket`. -/
 private theorem WideBracket.withFlags {site : PatSite} {mid : MachState}
@@ -412,7 +416,7 @@ private theorem wide_start_lhs_kept {site : PatSite} {inputs : BinInputs} {after
         have hlen : saveOrder.length = 7 := rfl
         simp only [Frame.spillOffset, hwb, hslots, hlen]
         omega
-      refine Writes.slot_apart writes12 sp2 ready.body.sp ready.body.defined ?_
+      refine Writes.slot_apart writes12 ⟨_, sp2, ready.body.sp, ready.body.defined, ?_⟩
       intro w hw
       obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa [wideWords] using hw)
       have hnoWrapT : site.base.toNat + site.ctx.frame.spillOffset n < 2 ^ target.wordBits := by
@@ -440,8 +444,8 @@ private theorem wide_start (site : PatSite) (inputs : BinInputs)
   -- Store live wide registers into their save slots
   have savesReady : SavesReady site.ctx site.base (wideKept site.ctx site.pc site.dst) afterRhs :=
     { body :=
-        SelTarget.InBody.of_writes ready.wide.body rhsMove.writes
-          (writes_kept rhsMove.writes (r := .rsp) (by decide))
+        SelTarget.InBody.of_writes ready.wide.body
+          ⟨_, _, rhsMove.writes, writes_kept rhsMove.writes (r := .rsp) (by decide)⟩
       slots := ready.wide.saveSlots
       regs := fun r hr => by
         refine ⟨(mem_wideKept hr).1, ?_⟩
@@ -483,8 +487,9 @@ private theorem wide_start (site : PatSite) (inputs : BinInputs)
     { body := ready.wide.body
       writes := fullWrites
       saved := fun r hr => by
-        rw [Writes.slot_apart lhsMove.writes sp3 sp2
-            (savesOut.writes.defined (rhsMove.writes.defined ready.wide.body.defined)) (by simp),
+        rw [Writes.slot_apart lhsMove.writes
+            ⟨_, sp3, sp2, savesOut.writes.defined (rhsMove.writes.defined ready.wide.body.defined),
+              by simp⟩,
           savesOut.saved r hr, writes_kept rhsMove.writes (by simpa using (wideKept_ne hr).1)] }
   have r11Held : afterStart.regs .r11 = some inputs.rhsVal :=
     (writes_kept lhsMove.writes (by decide)).trans

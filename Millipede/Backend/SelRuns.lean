@@ -28,18 +28,28 @@ public theorem stepN_add (t : SelTarget) (env : t.Env) (first second : Nat) (sta
     simp only [stepN]
     cases t.step env state <;> simp [ih]
 
+/-- A continuation run from `middle` after `first` steps from `state` reach `middle`, keeping the
+stack pointer in `[low, high]` for `second` additional steps. This is a mix: `middle` is data, and
+`ran` and `within` are proof-only evidence. -/
+public structure SpWithinTail (t : SelTarget) (env : t.Env) (state : t.State)
+    (first second low high : Nat) where
+  /-- intermediate machine state reached after `first` steps -/
+  middle : t.State
+  /-- the machine reaches `middle` in `first` steps from `state` -/
+  ran : t.stepN env first state = some middle
+  /-- the stack pointer stays in `[low, high]` for `second` steps from `middle` -/
+  within : t.SpWithin env middle second low high
+
 /-- Two runs that keep the stack pointer in bounds join into one. -/
--- readability-allow: binders (migrated in Wave 1b)
-public theorem SpWithin.append {t : SelTarget} {env : t.Env} {state middle : t.State}
+public theorem SpWithin.append {t : SelTarget} {env : t.Env} {state : t.State}
     {first second low high : Nat} (hfirst : t.SpWithin env state first low high)
-    (hmiddle : t.stepN env first state = some middle)
-    (hsecond : t.SpWithin env middle second low high) :
+    (tail : t.SpWithinTail env state first second low high) :
     t.SpWithin env state (first + second) low high := fun k reached hk hstep => by
   by_cases hle : k ≤ first
   · exact hfirst k reached hle hstep
   · obtain ⟨rest, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hle)
-    rw [stepN_add, hmiddle, Option.bind_some] at hstep
-    exact hsecond rest reached (by omega) hstep
+    rw [stepN_add, tail.ran, Option.bind_some] at hstep
+    exact tail.within rest reached (by omega) hstep
 
 /-- A run of no steps keeps the stack pointer in bounds when its state does. -/
 public theorem SpWithin.zero {t : SelTarget} {env : t.Env} {state : t.State} {low high : Nat}
@@ -135,7 +145,7 @@ public theorem SpWithin.append_keeps {t : SelTarget} (laws : t.Laws) {c : t.SpAp
         keeps := run.inner
         first := run.bound.of_sp (by rw [laws.regs_withPc])
         last := run.restWithin 0 c.middle (Nat.zero_le _) rfl })
-    run.firstRan run.restWithin
+    ⟨c.middle, run.firstRan, run.restWithin⟩
 
 /-! ## Code stays placed -/
 
@@ -176,12 +186,22 @@ public theorem CodeIn.of_kept {t : SelTarget} {env : t.Env} {code : List CodePie
     rw [(access_of_regions hkept.regions _ _).2]
     exact hp.readOnly i hi, hp.noWrap⟩
 
+/-- Target environment, placement, instruction list, and assembly output of a placed function. This
+is data. -/
+public structure PlacedSite (t : SelTarget) where
+  /-- target execution environment -/
+  env : t.Env
+  /-- placement of the assembled image -/
+  placement : Placement
+  /-- instruction list of the function -/
+  instrs : List t.Instr
+  /-- assembled output of `instrs` -/
+  asm : AsmOut
+
 /-- An assembled function stays placed when the memory keeps the code. -/
--- readability-allow: binders (migrated in Wave 1b)
-public theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
-    {instrs : List t.Instr} {asm : AsmOut} {mem mem' : Memory}
-    (placed : t.Placed env placement instrs asm mem) (hkept : MemKept mem mem') :
-    t.Placed env placement instrs asm mem' :=
+public theorem Placed.of_kept {t : SelTarget} {site : t.PlacedSite} {mem mem' : Memory}
+    (placed : t.Placed site.env site.placement site.instrs site.asm mem)
+    (hkept : MemKept mem mem') : t.Placed site.env site.placement site.instrs site.asm mem' :=
   { placed with codeIn := placed.codeIn.of_kept hkept }
 
 /-! ## Runs of instruction lists -/
@@ -293,13 +313,24 @@ public theorem PieceAt.append {I : Type} {code first second : List I} {start : N
       List.getElem_append_right (by omega)]
     simp⟩
 
+/-- Evidence that `code[pc]` holds a plain instruction that executes from `state` to `next`. This
+is a mix: `instr` is data, and `at_`, `plain`, and `ran` are proof-only evidence. -/
+public structure PlainStep (t : SelTarget) (code : List t.Instr) (pc : Nat)
+    (state next : t.State) where
+  /-- plain instruction at index `pc` -/
+  instr : t.Instr
+  /-- `code` holds `instr` at `pc` -/
+  at_ : code[pc]? = some instr
+  /-- `instr` has plain control flow -/
+  plain : t.ctl instr = .plain
+  /-- executing `instr` steps `state` to `next` -/
+  ran : t.exec state instr = some next
+
 /-- The instruction at `pc` of a run of plain instructions steps as `exec` gives it. -/
--- readability-allow: binders (migrated in Wave 1b)
-public theorem stepCode_plain {t : SelTarget} {code : List t.Instr} {pc : Nat} {instr : t.Instr}
-    {state next : t.State} (at_ : code[pc]? = some instr) (plain : t.ctl instr = .plain)
-    (ran : t.exec state instr = some next) :
+public theorem stepCode_plain {t : SelTarget} {code : List t.Instr} {pc : Nat}
+    {state next : t.State} (step : t.PlainStep code pc state next) :
     t.stepCode code pc state = some { pc := pc + 1, state := next } := by
-  simp [stepCode, at_, plain, ran]
+  simp [stepCode, step.at_, step.plain, step.ran]
 
 /-- **A run of a piece without jumps runs in `stepCode` from where it sits.** -/
 public theorem RunsIn.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low high : Nat}
@@ -311,7 +342,7 @@ public theorem RunsIn.codeSteps {t : SelTarget} {code piece : List t.Instr} {sta
   | cons instr rest curState middle endState bound plain ran _
     ih =>
     have parts := PieceAt.append (first := [instr]) at_
-    have stepped := stepCode_plain (by simpa using parts.1 0 (by simp)) plain ran
+    have stepped := stepCode_plain ⟨instr, by simpa using parts.1 0 (by simp), plain, ran⟩
     refine
       .step rest.length start curState { pc := start + 1, state := middle }
         (start + (instr :: rest).length) endState bound stepped ?_
@@ -342,14 +373,22 @@ public theorem Straight.runsIn {t : SelTarget} {piece : List t.Instr} {low high 
   | cons instr rest curState mid endState plain ran sp _ ih =>
     exact .cons instr rest curState mid endState bound plain ran (ih (bound.of_sp sp))
 
-/-- **Straight code runs in `stepCode` from where it sits**, with the stack pointer as at the
-start before every step. -/
--- readability-allow: binders (migrated in Wave 1b)
+/-- Evidence that `piece` sits in `code` starting at `start` and that `state` starts with its
+stack pointer in `[low, high]`. This is proof-only evidence. -/
+public structure StraightIn (t : SelTarget) (code piece : List t.Instr) (start low high : Nat)
+    (state : t.State) : Prop where
+  /-- `piece` sits in `code` at `start` -/
+  at_ : PieceAt code piece start
+  /-- the starting stack pointer lies in `[low, high]` -/
+  bound : t.SpIn low high state
+
+/-- Straight code runs in `stepCode` from where it sits, with the stack pointer as at the start
+before every step. -/
 public theorem Straight.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low high : Nat}
-    {state final : t.State} (run : t.Straight piece state final) (at_ : PieceAt code piece start)
-    (bound : t.SpIn low high state) :
+    {state final : t.State} (run : t.Straight piece state final)
+    (site : t.StraightIn code piece start low high state) :
     t.CodeStepsIn code low high piece.length start state (start + piece.length) final :=
-  (run.runsIn bound).codeSteps at_
+  (run.runsIn site.bound).codeSteps site.at_
 
 /-- Two straight pieces one after the other make one. -/
 public theorem Straight.append {t : SelTarget} {first second : List t.Instr}
@@ -534,7 +573,7 @@ public theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {site : t.Mac
       have hkept := MemKept.of_stepN laws first hfirst
       rw [laws.mem_withPc, laws.mem_withPc] at hkept
       obtain ⟨rest, restRun⟩ :=
-        ih (hplaced.of_kept hkept)
+        ih (hplaced.of_kept (site := ⟨site.env, site.placement, site.instrs, site.asm⟩) hkept)
           ((stepCode_exitStatus laws (cur := ⟨curPc, curState⟩) hstep).trans hrun) hend
       have hrestLe := restRun.stepsLe
       refine ⟨first + rest, by omega, ?_, ?_⟩
@@ -628,7 +667,7 @@ public structure BlockRuns (t : SelTarget) (low high : Nat) (code : List t.Instr
 public theorem BlockRuns.ofStraight {t : SelTarget} {low high : Nat} {code : List t.Instr}
     {state final : t.State} (run : t.Straight code state final) (bound : t.SpIn low high state) :
     t.BlockRuns low high code state final := by
-  have steps := run.codeSteps (PieceAt.self code) bound
+  have steps := run.codeSteps ⟨PieceAt.self code, bound⟩
   rw [Nat.zero_add] at steps
   exact
     { ran := ⟨code.length, Nat.le_refl _, steps⟩
@@ -643,7 +682,7 @@ public theorem BlockRuns.prependStraight {t : SelTarget} {low high : Nat} {pre b
   have bound : t.SpIn low high state := rest.spStart.of_sp first.sp.symm
   obtain ⟨atPre, atBody⟩ := PieceAt.append (PieceAt.self (pre ++ body))
   rw [Nat.zero_add] at atBody
-  have firstRun := first.codeSteps atPre bound
+  have firstRun := first.codeSteps ⟨atPre, bound⟩
   rw [Nat.zero_add] at firstRun
   have labels :
     ∀ label idx,
@@ -677,7 +716,7 @@ public theorem BlockRuns.appendStraight {t : SelTarget} {low high : Nat} {body t
     exact labelIndex_append_left hk
   have lifted := firstRun.lift ⟨atBody, labels⟩
   rw [Nat.zero_add, Nat.zero_add] at lifted
-  have secondRun := second.codeSteps atTail first.spEnd
+  have secondRun := second.codeSteps ⟨atTail, first.spEnd⟩
   have joined := lifted.trans secondRun
   rw [← List.length_append] at joined
   have stepBound : tail.length + firstSteps ≤ (body ++ tail).length := by

@@ -63,10 +63,10 @@ public theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts) (built : As
     {name : String} {asm : Backend.AsmOut} (member : (name, asm) ∈ built.assembled) :
     ∃ fn : PlacedFn, PlacedFnMatches L.textLayout built.obj name asm fn := by
   obtain ⟨fn, hFn⟩ :=
-    Backend.placeObject_fn built.placed proved.fnAlign_pos
-      (fun item itemMem reloc relocMem => by
+    Backend.placeObject_fn (ctx := ⟨L.textLayout, built.assembled, built.externs, built.obj⟩)
+      ⟨built.placed, proved.fnAlign_pos, fun item itemMem reloc relocMem => by
         obtain ⟨instrs, assembled⟩ := built.assembledOk item itemMem
-        exact (proved.relocs instrs _ assembled reloc relocMem).2)
+        exact (proved.relocs instrs _ assembled reloc relocMem).2⟩
       member
   exact ⟨fn, hFn.nameEq, hFn.asmEq, hFn.placed⟩
 

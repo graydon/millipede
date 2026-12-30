@@ -826,7 +826,7 @@ private theorem answers_beforeInit (ctx : AnswerCtx L run) {root : Core.Val} {wo
         SpWithin.append
           (initOut.within.widen (Nat.le_trans initLow (Nat.sub_le_sub_left initOk.reaches.room _))
             (Nat.le_refl _))
-          initOut.ran (callAns.within.widen initLow rootBelow)⟩⟩
+          ⟨_, initOut.ran, callAns.within.widen initLow rootBelow⟩⟩⟩
 
 /-- Context for the returning branch of `answers_running` after `step` returns to the reactor's
 return address. This is data and proof-only evidence bundled together. -/
@@ -920,7 +920,7 @@ private theorem answers_running_return (r : RunningReturnCtx L run) :
   exact
     ⟨r.steps1 + r.steps2 + steps3, ret.nextState,
       ⟨by omega, star, matched', fun _ hb => step_bound_le r.code.stepCode hb ⟨r.cost, by omega⟩,
-        SpWithin.append r.within12 r.ran12 (ret.within.widen (Nat.sub_le _ _) rootBelow)⟩⟩
+        SpWithin.append r.within12 ⟨_, r.ran12, ret.within.widen (Nat.sub_le _ _) rootBelow⟩⟩⟩
 
 /-- Answering a source reactor transition from `running` enters `step`, runs it, and returns to
 the loop or exits. -/
@@ -965,7 +965,7 @@ private theorem answers_running (ctx : AnswerCtx L run) {root : Core.Val} {world
     SpWithin.append
       (ent.within.widen (Nat.le_trans stepLow (Nat.sub_le_sub_left stepOk.reaches.room _))
         rootBelow)
-      ent.ran (callAns.within.widen stepLow rootBelow)
+      ⟨_, ent.ran, callAns.within.widen stepLow rootBelow⟩
   rcases callAns.ends with ⟨frame2, rip2, world2, finals2⟩ | ended
   · exact
       answers_running_return

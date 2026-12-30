@@ -121,15 +121,44 @@ public theorem MemView.loadWord_eq {wordBits count addr : Nat} {linMem machMem :
     simp [machReadable]
   · cases load
 
+/-- Evidence that byte address `addr` lies in the half-open range `[start, start + count)`. This
+is proof-only evidence. -/
+public structure InByteRange (start count addr : Nat) : Prop where
+  /-- `addr` is at or above `start` -/
+  low : start ≤ addr
+  /-- `addr` is below `start + count` -/
+  high : addr < start + count
+
+/-- Machine memory and hidden-byte predicate for projecting a `MemView`. This is data. -/
+public structure MemViewTarget where
+  /-- machine memory of which Lin's memory is a view -/
+  machMem : Memory
+  /-- predicate marking bytes hidden from Lin -/
+  hidden : Nat → Bool
+
+/-- Input parameters for a `SyscallSpec.perform` call. This is data. -/
+public structure PerformCtx (width : Nat) where
+  /-- target syscall specification -/
+  spec : SyscallSpec
+  /-- external syscall oracle -/
+  oracle : Oracle
+  /-- world before the syscall -/
+  world : World
+  /-- memory before the syscall -/
+  mem : Memory
+  /-- argument words passed to the syscall -/
+  args : List (Word width)
+
 /-- Every byte of a run Lin may write is visible to Lin. -/
--- readability-allow: binders (migrated in Wave 1b)
 public theorem MemView.visibleOfWritable {linMem machMem : Memory} {hidden : Nat → Bool}
-    (view : MemView linMem machMem hidden) {addr count : Nat}
-    (writable : linMem.writable addr count = true) {a : Nat} (low : addr ≤ a)
-    (high : a < addr + count) : hidden a = false := by
-  have := writable_iff.mp writable (a - addr) (by omega)
-  rw [show addr + (a - addr) = a by omega] at this
-  exact (view.readable a (by simpa using Memory.readable_of_writable this)).2
+    (view : MemView linMem machMem hidden) {start count addr : Nat}
+    (writable : linMem.writable start count = true) (inRange : InByteRange start count addr) :
+    hidden addr = false := by
+  have hlow := inRange.low
+  have hhigh := inRange.high
+  have hbyte := writable_iff.mp writable (addr - start) (by omega)
+  rw [show start + (addr - start) = addr by omega] at hbyte
+  exact (view.readable addr (by simpa using Memory.readable_of_writable hbyte)).2
 
 /-! ## What code writes -/
 
@@ -173,26 +202,38 @@ public theorem mem_eq {regs : List t.Reg} {state next : t.State}
   simp only at bytes regions
   congr
 
+/-- A stack slot `offset` addressed from stack pointer `base` whose bytes are defined before a
+write and disjoint from every word in `words`. This is a mix: `base` is data, and the remaining
+fields are proof-only evidence. -/
+public structure SlotApart (words : List Nat) (state next : t.State) (offset : Nat) where
+  /-- stack pointer value shared by `state` and `next` -/
+  base : BitVec t.wordBits
+  /-- stack pointer after the write still holds `base` -/
+  spNext : t.regs next t.sp = some base
+  /-- stack pointer before the write holds `base` -/
+  sp : t.regs state t.sp = some base
+  /-- every byte before the write is defined -/
+  defined : ∀ a, t.undef state a = false
+  /-- every written word is disjoint from the slot's bytes -/
+  apart :
+    ∀ w ∈ words,
+      (base + BitVec.ofNat t.wordBits offset).toNat + t.wordBytes ≤ w ∨
+        w + t.wordBytes ≤ (base + BitVec.ofNat t.wordBits offset).toNat
+
 /-- A frame word whose address is apart from every word written reads as it did, when the stack
 pointer is kept and every byte is defined. -/
--- readability-allow: binders (migrated in Wave 1b)
 public theorem slot_apart {regs : List t.Reg} {words : List Nat} {state next : t.State}
-    (writes : t.Writes regs words state next) {base : BitVec t.wordBits}
-    (spNext : t.regs next t.sp = some base) (sp : t.regs state t.sp = some base)
-    (defined : ∀ a, t.undef state a = false) {offset : Nat}
-    (apart :
-      ∀ w ∈ words,
-        (base + BitVec.ofNat t.wordBits offset).toNat + t.wordBytes ≤ w ∨
-          w + t.wordBytes ≤ (base + BitVec.ofNat t.wordBits offset).toNat) :
+    (writes : t.Writes regs words state next) {offset : Nat}
+    (slot : SlotApart words state next offset) :
     t.spotValue next (.slot offset) = t.spotValue state (.slot offset) := by
-  simp only [spotValue, spNext, sp, Option.bind_some, wordAt]
+  simp only [spotValue, slot.spNext, slot.sp, Option.bind_some, wordAt]
   exact
     load8_congr writes.regions
       (fun i lt =>
         writes.bytes _ fun w hw => by
-          have := apart w hw
+          have := slot.apart w hw
           omega)
-      (fun i _ => by rw [writes.defined defined, defined])
+      (fun i _ => by rw [writes.defined slot.defined, slot.defined])
 
 end Writes
 
@@ -454,7 +495,7 @@ private theorem store_keeps_hidden {linMem machMem : Memory} {hidden : Nat → B
   · exact .inl lo
   by_cases hi : addr + count ≤ a
   · exact .inr hi
-  have vis := MemView.visibleOfWritable view linWritable (Nat.not_lt.mp lo) (Nat.lt_of_not_ge hi)
+  have vis := MemView.visibleOfWritable view linWritable ⟨Nat.not_lt.mp lo, Nat.lt_of_not_ge hi⟩
   rw [vis] at h
   cases h
 

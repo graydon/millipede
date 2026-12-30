@@ -380,10 +380,10 @@ public theorem spotKept {t : SelTarget} (laws : t.Laws) {sc : t.StepCtx} (h : St
       rw [ctxOf_frame] at *
       omega
     exact
-      ev.writes.slot_apart (ev.sp.trans h.agrees.sp) h.agrees.sp h.agrees.defined
-        (by
+      ev.writes.slot_apart
+        ⟨_, ev.sp.trans h.agrees.sp, h.agrees.sp, h.agrees.defined, by
           rw [ctxOf_frame, wordAt_addr _ hfit]
-          exact ev.apart n hl)
+          exact ev.apart n hl⟩
 
 /-- Target state and step count for a control-flow pattern run. This is data. -/
 private structure FlowTarget (t : SelTarget) where
@@ -616,7 +616,7 @@ private theorem straightRun {t : SelTarget} {sc : t.StepCtx} (h : StepAt sc) {ne
     t.CodeStepsIn sc.instrs sc.frameAt.low sc.frameAt.top sc.pat.length
       (t.patternStart sc.fn sc.lin.pc) sc.mach (t.patternStart sc.fn (sc.lin.pc + 1)) next := by
   rw [h.next]
-  exact run.codeSteps h.at_ h.agrees.spIn
+  exact run.codeSteps ⟨h.at_, h.agrees.spIn⟩
 
 /-- **The pattern of `mov` simulates Lin's step.** -/
 private theorem step_mov {t : SelTarget} (tp : t.TargetProof) {b : StepBase t} {dst : Loc t.Reg}
@@ -1162,7 +1162,7 @@ private theorem cond {t : SelTarget} (tp : t.TargetProof) {sc : t.StepCtx} (h : 
           simp
           omega
         run :=
-          (pp.run.codeSteps parts.1 h.agrees.spIn).trans
+          (pp.run.codeSteps ⟨parts.1, h.agrees.spIn⟩).trans
             (CodeStepsIn.single (h.agrees.spIn.of_sp pp.run.sp) branchStep)
         writes := pp.writes
         sp := pp.run.sp }

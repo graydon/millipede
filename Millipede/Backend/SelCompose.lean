@@ -390,7 +390,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
         refine
           ⟨first + rest, final, by
             rw [stepN_add, stepDone.ran, Option.bind_some]
-            exact restOut.ran, restOut.outcome, stepDone.within.append stepDone.ran restOut.within,
+            exact restOut.ran, restOut.outcome,
+            stepDone.within.append ⟨_, stepDone.ran, restOut.within⟩,
             fun callCost potential perTick perStep le bounded => by
             have hstepLe := stepDone.stepsLe callCost le
             have hrestLe := restOut.stepsLe callCost potential perTick perStep le bounded
@@ -458,7 +459,8 @@ public theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns :
     obtain ⟨rest, final, compOut⟩ :=
       SelTarget.run_composes laws patterns (c := ⟨image, run, headed, last, out⟩)
         ⟨placed, hentry.stackRoom.1, hleave⟩ linSteps lin _
-        ⟨((placed.placedIn hcode).of_kept (SelTarget.MemKept.of_stepN laws first hfirst)).codeIn,
+        ⟨((placed.placedIn hcode).of_kept (site := ⟨env, placement, instrs, asm⟩)
+              (SelTarget.MemKept.of_stepN laws first hfirst)).codeIn,
           entOut.agrees.withPc laws (a := ⟨_, _, _, _⟩) _, by
           rw [laws.pc_withPc, pcIs]
           rfl⟩
@@ -466,7 +468,7 @@ public theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns :
     exact
       ⟨first + rest, final, by
         rw [SelTarget.stepN_add, hfirst, Option.bind_some]
-        exact compOut.ran, compOut.outcome, withinFirst.append hfirst compOut.within,
+        exact compOut.ran, compOut.outcome, withinFirst.append ⟨_, hfirst, compOut.within⟩,
         fun callCost potential perTick perStep le bounded => by
         have restBound := compOut.stepsLe callCost potential perTick perStep le bounded
         dsimp only [image] at restBound prologueLe

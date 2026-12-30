@@ -1858,7 +1858,11 @@ public theorem callServiceStub_realises {s : ServiceStubSite} (ready : ServiceSt
   have cReady : ServiceCallReady s c :=
     ⟨hnumSet, hbounds.imp_right serviceTransferArgs_of, harity, hcodeIn, hentry, hview, hundef,
       hcall⟩
-  obtain ⟨out', pv⟩ := SelTarget.perform_view hview hcall
+  obtain ⟨out', pv⟩ :=
+    SelTarget.perform_view (c :=
+      ⟨SyscallSpec.linux, s.env.oracle, entry.world, linMem, BitVec.ofNat 64 s.number :: args⟩)
+      (target := ⟨entry.mem, fun a => hidden a || inRange (sp.toNat + 8 - s.need) s.need a⟩) hview
+      hcall
   have ent := callServiceStub_entered ready cReady
   obtain ⟨res, hrunR, hr⟩ :=
     X64.runtimeCall_realises_c ⟨s.number, s.env, s.loaded, s.rtPlacement, entry⟩ ent.entered

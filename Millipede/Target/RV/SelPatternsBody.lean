@@ -303,7 +303,8 @@ private theorem moveTo_finish {spec : TargetSpec} {site : spec.target.PatSite}
     exact spotInfo.notScratch
   obtain ⟨next, run, rest⟩ :=
     moveTo_runs spec site.base _ task.computed site.dst (.loc (.reg (resultReg site.dst)))
-      task.value (ready.body.of_writes ready.compute.writes ready.compute.straight.sp) dstOk
+      task.value (ready.body.of_writes ⟨_, _, ready.compute.writes, ready.compute.straight.sp⟩)
+      dstOk
       (fun r e hs => by
         cases e
         cases hdst : site.dst with

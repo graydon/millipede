@@ -816,10 +816,10 @@ public theorem storeSlot_runs {spec : TargetSpec} {state : MachState spec.xlen}
   refine ⟨next, ?_, ?_⟩
   · rw [← addr]
     exact run
-  · rw [SelTarget.spotValue_slot_at (run.straight.sp.trans ready.body.sp) (fun _ => rfl)
-        (by
+  · rw [SelTarget.spotValue_slot_at
+        ⟨run.straight.sp.trans ready.body.sp, fun _ => rfl, by
           simpa [TargetSpec.target] using
-            show req.base.toNat + req.offset < 2 ^ spec.xlen by omega),
+            show req.base.toNat + req.offset < 2 ^ spec.xlen by omega⟩,
       TargetSpec.target_mem, mem, addr, TargetSpec.target_wordBytes, spec.wBytes_word]
     exact loadWord_writeNat_xlen spec writable req.value
 
@@ -1009,7 +1009,7 @@ private theorem moveTo_core {spec : TargetSpec} {state : MachState spec.xlen}
       storeSlot_runs
         ⟨req.base, req.size, o, (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 req.src).reg,
           req.value⟩
-        { body := body.of_writes load.writes load.straight.sp
+        { body := body.of_writes ⟨_, _, load.writes, load.straight.sp⟩
           srcNotT4 := hsrc.1
           srcHeld := value'
           fits := by simpa [SelTarget.DstOk, TargetSpec.target_wordBytes] using dstOk }
