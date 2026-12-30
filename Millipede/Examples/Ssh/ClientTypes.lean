@@ -76,9 +76,9 @@ public structure ClientConfig where
   execCmd : Arr UInt8 256
   /-- Length of `execCmd` (at most 255). -/
   execCmdLen : UInt64
-  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST` (default `"alice"`). -/
+  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST`, defaulting to `"alice"`. -/
   userName : Arr UInt8 64
-  /-- Length of `userName` (`1..64`). -/
+  /-- Byte length of `userName`, from 1 to 64. -/
   userNameLen : UInt64
   /-- Whether valid keys (`--key`/`--host-pub` or `--test-keys`) were loaded. -/
   keysLoaded : Bool
@@ -151,7 +151,7 @@ public structure ClientTranscript where
   icBuf : Arr UInt8 512
   /-- Length of `icBuf`. -/
   icLen : usize
-  /-- Server `KEXINIT` payload `I_S` (up to 2048 B for OpenSSH `sshd`). -/
+  /-- Server `KEXINIT` payload `I_S`, holding up to 2048 bytes for OpenSSH `sshd`. -/
   isBuf : Arr UInt8 2048
   /-- Length of `isBuf`. -/
   isLen : usize
@@ -215,7 +215,7 @@ public structure ClientPtyState where
   localEofSent : Bool
   /-- Outgoing shell/exec channel data buffer. -/
   shellOutBuf : Arr UInt8 sessionPayloadMax
-  /-- Incoming shell/exec channel data buffer (holds up to `sessionPayloadMax` bytes). -/
+  /-- Incoming shell/exec channel data buffer holding up to `sessionPayloadMax` bytes. -/
   shellInBuf : Arr UInt8 sessionPayloadMax
   deriving Data
 
@@ -359,7 +359,7 @@ public theorem ClientRoot.BufWf.iff (r : ClientRoot) :
   · intro h
     constructor <;> grind
 
-/-- Bounded client transcript lengths (`V_C`, `V_S`, `I_C`, `I_S`). -/
+/-- Bounded client transcript lengths for `V_C`, `V_S`, `I_C`, and `I_S`. -/
 @[expose, grind =]
 public def ClientTranscriptWf (tr : ClientTranscript) : Prop :=
   tr.vcLen ≤ 256 ∧ tr.vsLen ≤ 256 ∧ tr.icLen ≤ 512 ∧ tr.isLen ≤ 2048
@@ -538,8 +538,8 @@ public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 sessionChannelOpenLen)
   Codec.writeBE4 (&mut ow) sessionChannelMaxPkt.toUInt64
   return ow.pos
 
-/- Parse `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` (91) into `remoteIdOut`, `remoteWinOut`, and capped
-`effMaxPktOut` (`1 ≤ effMaxPktOut ≤ sessionChannelMaxPkt`). -/
+/- Parse `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` (91), verifying `recipient_channel == 0` and
+non-zero peer `maxPacket`, into `remoteIdOut`, `remoteWinOut`, and capped `effMaxPktOut`. -/
 private mp def parseChannelOpenConfirm (pkt : &[UInt8])
   (remoteIdOut remoteWinOut effMaxPktOut : &mut UInt32) ensures
   result = ok () → 1 ≤ effMaxPktOut' ∧ effMaxPktOut' ≤ sessionChannelMaxPkt.toNat :
@@ -548,16 +548,17 @@ private mp def parseChannelOpenConfirm (pkt : &[UInt8])
     return err ()
   let s := &pkt[1...<sessionChannelOpenConfLen]
   let mut r := s.reader
-  let _recip := try? Codec.readBE4 (&mut r)
+  let recip := try? Codec.readBE4 (&mut r)
   let senderChan := try? Codec.readBE4 (&mut r)
   let initWin := try? Codec.readBE4 (&mut r)
   let maxPkt := try? Codec.readBE4 (&mut r)
-  if senderChan ≥ 4294967296 || initWin ≥ 4294967296 || maxPkt ≥ 4294967296 then
+  if recip != 0 || senderChan > u32Mask || initWin > u32Mask || maxPkt > u32Mask then
     return err ()
   let rawMax := maxPkt.toUInt32
+  if rawMax == 0 then
+    return err ()
   let effMax : UInt32 :=
-    if rawMax == 0 then 1
-    else if rawMax > sessionChannelMaxPkt then sessionChannelMaxPkt else rawMax
+    if rawMax > sessionChannelMaxPkt then sessionChannelMaxPkt else rawMax
   remoteIdOut := senderChan.toUInt32
   remoteWinOut := initWin.toUInt32
   effMaxPktOut := effMax

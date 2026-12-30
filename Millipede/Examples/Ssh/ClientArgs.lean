@@ -40,9 +40,9 @@ public structure ClientCliArgs where
   execCmd : Arr UInt8 256
   /-- Length of `execCmd` (at most 255). -/
   execCmdLen : UInt64
-  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST` (default `"alice"`). -/
+  /-- SSH username bytes for `SSH_MSG_USERAUTH_REQUEST`, defaulting to `"alice"`. -/
   userName : Arr UInt8 64
-  /-- Length of `userName` (`1..64`). -/
+  /-- Byte length of `userName`, from 1 to 64. -/
   userNameLen : UInt64
   /-- Whether valid keys (`--key`/`--host-pub` or `--test-keys`) were loaded. -/
   keysLoaded : Bool
@@ -171,7 +171,7 @@ public mp def clientInitDefaultKeys (expectedHostPk : &mut Arr UInt8 32)
 
 /- Parse optional `--user <name>` from `cmdBuf` (`1..64` bytes), defaulting to `"alice"`. -/
 set_option maxRecDepth 2048 in
-public mp def clientInitUserName (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
+private mp def clientInitUserName (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (userName : &mut Arr UInt8 64)
   requires cmdLen ≤ 4096 ensures ∀ l, result = ok l → 1 ≤ l ∧ l ≤ 64 : Result Unit usize := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
@@ -186,11 +186,8 @@ public mp def clientInitUserName (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
         userName[i] := 0
     return ok ulen
   | err _ =>
-    userName[0] := 97
-    userName[1] := 108
-    userName[2] := 105
-    userName[3] := 99
-    userName[4] := 101
+    let mut w := userName.writer
+    Codec.writeBytes (&mut w) (&"alice")
     return ok 5
 
 /- Parse CLI args and load OpenSSH client key / host public key (or `--test-keys`) into `cli`,

@@ -189,7 +189,7 @@ public mp def clientStageKex (r : &mut ClientRoot) requires
   try? clientExchangeNewKeys (&mut r)
   return clientExchangeServiceReq (&mut r)
 
-/-- RFC 4252 §5.4 `SSH_MSG_USERAUTH_BANNER` (53). -/
+/-- RFC 4252 §5.4 `SSH_MSG_USERAUTH_BANNER` message code 53. -/
 private abbrev msgUserauthBanner : UInt8 :=
   53
 

@@ -25,7 +25,8 @@ open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
 /-- Encoded `"pty-req"` channel request fits inside the 1024-byte channel request buffer for any
-recipient channel ID. -/
+recipient channel ID.
+Establishes `ChannelReqPacket.WellFormed` and applies `length_encodeChannelRequest`. -/
 private theorem encodePtyReq_len (remoteId : UInt32) :
     (encodeChannelRequest
           ((ChannelReqData.mk remoteId reqKindPtyReq true clientPtyDefaultCols.toUInt32
@@ -64,7 +65,8 @@ mp prove encodePtyReq by
   all_goals try exact encodePtyReq_len remoteId
 
 /-- Encoded `"shell"` channel request fits inside the 1024-byte channel request buffer for any
-recipient channel ID. -/
+recipient channel ID.
+Establishes `ChannelReqPacket.WellFormed` and applies `length_encodeChannelRequest`. -/
 private theorem encodeShellReq_len (remoteId : UInt32) :
     (encodeChannelRequest
           ((ChannelReqData.mk remoteId reqKindShell true 0 0 0 0 0 0).toSpec [] [])).length ≤
@@ -104,10 +106,11 @@ Establishes `ChannelReqPacket.WellFormed` and invokes `length_encodeChannelReque
 private theorem encodeExecReq_len (remoteId : UInt32) (cmd : List UInt8) (h1 : 1 ≤ cmd.length)
     (h2 : cmd.length ≤ 255) :
     (encodeChannelRequest
-          ((ChannelReqData.mk remoteId 4 true 0 0 0 0 cmd.length 0).toSpec cmd [])).length ≤
-      1024 := by
+      ((ChannelReqData.mk remoteId reqKindExec true 0 0 0 0 cmd.length 0).toSpec
+        cmd [])).length ≤ 1024 := by
   have hwf :
-    ((ChannelReqData.mk remoteId 4 true 0 0 0 0 cmd.length 0).toSpec cmd []).WellFormed := by
+      ((ChannelReqData.mk remoteId reqKindExec true 0 0 0 0 cmd.length 0).toSpec
+        cmd []).WellFormed := by
     simp [ChannelReqData.toSpec, ChannelReqPacket.WellFormed, reqKindPtyReq, reqKindWindowChange,
       reqKindShell, reqKindExec, maxCmdLen]
     omega

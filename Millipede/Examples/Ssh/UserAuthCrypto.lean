@@ -179,15 +179,6 @@ mp prove signPubkeyAuthPayloadFor by
          simp only [Vector.length_toList, List.length_take, List.length_drop] at *
          try omega })
 
-/- Sign and encode an RFC 4252 §7 Ed25519 `"publickey"` `SSH_MSG_USERAUTH_REQUEST` for `"alice"`. -/
-public mp def signPubkeyAuthPayload (sessionId : &Arr UInt8 32)
-    (userSk : &Arr (Secret UInt8) 32) (userPk : &Arr UInt8 32)
-    (signData : &mut Arr UInt8 512) (sdSec : &mut Arr (Secret UInt8) 512)
-    (out : &mut Arr UInt8 512)
-    ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ 512 : Result Unit usize := do
-  return signPubkeyAuthPayloadFor (&"alice") (&sessionId) (&userSk) (&userPk)
-    (&mut signData) (&mut sdSec) (&mut out)
-
 set_option mp.autoProve false in
 mp def decodeAuthKeyAndSig (pkt : &[UInt8]) (blobOff blobLen sigOff sigLen : usize)
     (gotPk : &mut Arr UInt8 32) (sig64 : &mut Arr UInt8 64) requires

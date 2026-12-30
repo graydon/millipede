@@ -530,7 +530,7 @@ start = time.time()
 deadline = start + 15.0
 while time.time() < deadline:
     if not sent and (time.time() - start > 0.4 or len(out) > 0):
-        os.write(master_fd, b"echo hello_sshd_shell\nexit\n")
+        os.write(master_fd, b"printf 'hello_%s_sshd\\n' $((40+2))\nexit\n")
         sent = True
     r, _, _ = select.select([master_fd], [], [], 0.1)
     if r:
@@ -556,9 +556,18 @@ while time.time() < deadline:
         break
 
 os.close(master_fd)
-rc = proc.wait(timeout=5)
+try:
+    rc = proc.wait(timeout=5)
+except subprocess.TimeoutExpired:
+    proc.kill()
+    proc.wait()
+    text = out.decode("utf-8", errors="replace")
+    print("FAIL: sshClient -> stock sshd --shell timed out waiting for exit")
+    print("--- pty output ---", text)
+    print("--- sshd.log ---", open(sshd_log).read())
+    sys.exit(1)
 text = out.decode("utf-8", errors="replace")
-if rc != 0 or "hello_sshd_shell" not in text:
+if rc != 0 or "hello_42_sshd" not in text:
     print(f"FAIL: sshClient -> stock sshd --shell failed (rc={rc})")
     print("--- pty output ---", text)
     print("--- sshd.log ---", open(sshd_log).read())
@@ -587,19 +596,24 @@ echo "PASS: Live sshClient -> stock OpenSSH sshd internal-sftp v3 roundtrip"
 
 # (k) Negative host-key mismatch test against stock OpenSSH sshd
 ssh-keygen -q -t ed25519 -N "" -f "$work/wrong_host_key"
+sshd_log_lines_before=$(wc -l < "$work/sshd.log")
 set +e
 timeout 15s "$work/sshClient.run" --connect "$sshd_port" --user "$sshd_user" \
   --key "$work/client_key" --host-pub "$work/wrong_host_key.pub" \
   --exec "echo should_not_run" </dev/null >"$work/sshd_badhost.out" 2>"$work/sshd_badhost.err"
 cli_badhost_rc=$?
 set -e
-if [ "$cli_badhost_rc" -eq 0 ] || grep -q "should_not_run" "$work/sshd_badhost.out"; then
-  echo "FAIL: sshClient accepted wrong host key from stock sshd (rc=$cli_badhost_rc)"
+sleep 0.1
+accepted_count=$(grep -c 'Accepted publickey' "$work/sshd.log" || true)
+preauth_match=$(tail -n +"$((sshd_log_lines_before + 1))" "$work/sshd.log" | grep -c '\[preauth\]' || true)
+if [ "$cli_badhost_rc" -ne 1 ] || grep -q "should_not_run" "$work/sshd_badhost.out" || \
+   [ "$accepted_count" -ne 3 ] || [ "$preauth_match" -lt 1 ]; then
+  echo "FAIL: sshClient host-key mismatch assertion failed (rc=$cli_badhost_rc, accepted=$accepted_count, preauth=$preauth_match)"
   cat "$work/sshd_badhost.out"
   cat "$work/sshd.log"
   exit 1
 fi
-echo "PASS: Live sshClient -> stock OpenSSH sshd host-key mismatch rejected (rc=$cli_badhost_rc)"
+echo "PASS: Live sshClient -> stock OpenSSH sshd host-key mismatch rejected preauth (rc=$cli_badhost_rc, accepted=$accepted_count)"
 
 kill "$sshd_pid" 2>/dev/null || true
 wait "$sshd_pid" 2>/dev/null || true

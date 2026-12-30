@@ -26,7 +26,8 @@ open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
 /-- Encoded `"sftp"` subsystem channel request fits inside the 1024-byte channel request buffer
-for any recipient channel ID. -/
+for any recipient channel ID.
+Establishes `ChannelReqPacket.WellFormed` and applies `length_encodeChannelRequest`. -/
 private theorem encodeSftpSubsysReq_len (remoteId : UInt32) :
     (encodeChannelRequest
       ((ChannelReqData.mk remoteId reqKindSubsystem true 0 0 0 0 4 0).toSpec
@@ -128,17 +129,6 @@ public mp def clientEncodeSftpInitBuf (bufA : &mut Arr UInt8 sessionBannerMax) e
   Result Unit Unit := do
   let mut sw := bufA.stickyWriter
   return putSftpHdr (&mut sw) fxpInit sftpVersion.toUInt32 0
-
-/- SFTP `INIT` -> `VERSION`. -/
-public mp def clientSftpInit (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
-  try? clientEncodeSftpInitBuf (&mut bufA)
-  let pt := try? clientSftpRpc (&mut pipe) (&mut psec)
-    (&mut bufA) (&mut bufB) (&mut bufC) sftpHdrLen sftpHdrLen
-  if pt != fxpVersion then
-    return err ()
-  return ok ()
 
 /- Encode an SFTP v3 `OPEN` packet for `"/test.txt"` into `bufA`. -/
 public mp def encodeSftpOpen (bufA : &mut Arr UInt8 sessionBannerMax) ensures True :
@@ -246,7 +236,7 @@ public mp def clientSftpLargeRpc (remoteId : UInt32) (pipe : &mut PacketPipe)
 
 /- SFTP `INIT` -> `VERSION` using `sftpBuf` (1024 B) so OpenSSH `internal-sftp` extension
 advertisements in `FXP_VERSION` succeed cleanly. -/
-public mp def clientSftpInitLarge (remoteId : UInt32) (pipe : &mut PacketPipe)
+private mp def clientSftpInitLarge (remoteId : UInt32) (pipe : &mut PacketPipe)
   (psec : &mut PacketSec) (bufA : &mut Arr UInt8 sessionBannerMax)
   (sftpBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920) ensures
   PipeActiveFrame pipe pipe' psec psec' : Result Unit Unit := do
@@ -558,8 +548,7 @@ private mp def clientBuildSftpFilePath (cfg : &ClientConfig) (out : &mut Arr UIn
     if tlen < 1 || tlen > 245 then
       return err ()
     Codec.writeBytes (&mut w) (&cfg.testPath[0...<tlen])
-    Codec.writeU8 (&mut w) 47
-    Codec.writeBytes (&mut w) (&"hello.txt")
+    Codec.writeBytes (&mut w) (&"/hello.txt")
     let total := w.pos
     if total < 1 || total > 255 then
       return err ()
@@ -584,7 +573,7 @@ private mp def clientBuildSftpDirPath (cfg : &ClientConfig) (out : &mut Arr UInt
     if total < 1 || total > 255 then
       return err ()
     return ok total
-  Codec.writeU8 (&mut w) 46
+  Codec.writeBytes (&mut w) (&".")
   return ok 1
 
 /- TCP SFTP part 1a: `OPEN` (write|creat|trunc) → `WRITE` → `CLOSE`. -/
