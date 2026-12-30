@@ -53,3 +53,21 @@ private structures) while strengthening legibility and maintainability.
 | `Abs-4a-MemSpanAndRep` | Public `Bytes.overlay` / `WritesOnly` / `Inv.writeOnly` + parametric `CounterRep` (narrow/wide loop unification) & `CheckedPayloadRep` | `Compile/LowerSim{Bytes,Scope,Store,Build,Checked,Loop}.lean` | 3,200–4,300 |
 | `Abs-4b-FreshPhase` | Composable `FreshPhase` monadic simulation combinator + `unpack_m` tactic in `Meta/ProofTactics.lean` | `Compile/LowerSim{Fresh,Place,CallArgs,Call,FnEntry,Fn,Build,Let,Assign,Switch,Match}.lean`, `Meta/ProofTactics.lean` | 4,500–6,500 |
 | `Abs-4c-CtStepCalculus` | Export `*Parts` syntactic views from `LowerSim*` + relational `CtStep` Hoare calculus (`of_safeFlat`, `of_subExp`, `of_publicBranchList`, `withTick`) | `Compile/LowerCt{Base,Expr}.lean` | 3,900–5,100 |
+
+## Round 2: Cross-Layer Conceptual & Algebraic Abstractions (est. -13,700 to -20,500 additional LOC)
+
+A compiler-wide post-Wave-3 survey (at 201k LOC, 1,770 private structures) identified ten deeper
+second-order conceptual abstractions outside Waves 1–4:
+
+| Track | Abstraction | Primary Files | `MillipedeElab`? | Est. LOC Saved |
+|---|---|---|:---:|---:|
+| `R2-1-IFlowRelProduct` | Relational Hoare product calculus (`Rel ∩ LensInv`, `Rel ∧ traceEq`) + `Core/SemProofs` call-boundary unification + `PlaceView` optic | `Compile/LabelSound{State,Run,Lock,Fn}.lean`, `Compile/CtSound.lean` | Proof-only | 3,200–4,600 |
+| `R2-2-PipelineBlockAndRegion` | Straight-line `Opt.BlockDomain` + `FactMap` kill/lookup functor (6 forward passes) + 3-region `Opt.RegionSlice` CFG relocation (`Licm`/`Unroll`) | `Backend/Pipeline/{Opt,CodeSlice,Peephole,FrameMem,Rotate,ConstFold,CopyProp,IndexAddr,LicmSound,Unroll*}.lean` | Yes | 1,600–2,400 |
+| `R2-3-SelLoadStoreRisc` | Shared load-store RISC selection-pattern algebra (`toReg_two`, `finish_runs`, `bin`/`load`/`store`/`jnz`/`jcmp`) across AArch64 and RISC-V | `Backend/SelLoadStore.lean`, `Target/{A64,RV}/Sel*.lean` | Yes | 1,600–2,400 |
+| `R2-4-PathLensAndInlineMorph` | Lawful `Core/PathLens` value/store path optics + partial `FrameMorph` homomorphism & `Runs.bindList` combinators | `Core/PathLens.lean`, `Compile/Inline{Frame,Call,Proofs}.lean` | Proof-only | 1,400–2,000 |
+| `R2-5-ImportLinkAndWireReloc` | Format-agnostic `Link.ImportLoadedLink` (`linkImports` → `LoadedImage` across macOS+Windows) + `Wire.RelocRoundTrip` across ELF/Mach-O/COFF readers | `Link/Placed.lean`, `Target/{A64/MacosProofs,X64/Windows*}`, `Object/{WireProofs,*ReadProofs,*LoadProofs}.lean` | Proof-only | 1,400–2,200 |
+| `R2-6-BorrowGhostMorph` | 4-morphism `Ghost.Inv.of_morph` calculus + span/path-reachability algebra + `Core/SemProofs` control-flow lift | `Compile/BorrowSound*.lean` (16 files) | Mixed | 1,400–2,100 |
+| `R2-7-TranslateDenAlg` | Parametric CPS invariant algebra `DenAlg` unifying `Exp.sound` and `Exp.den_fits` | `Translate/Sound.lean`, `Translate/SoundScalar.lean` | Yes | 1,200–1,700 |
+| `R2-8-SelStepAndSpotTransfer` | 3-class `SelStep` effect combinators + unified `SpotTransfer` Hoare triple for `SelEntry`/`SelReturn`/`SelCall` | `Backend/Sel{Step,Moves,Entry,Return,Call,Fixed}.lean` | Yes | 1,100–1,700 |
+| `R2-9-CoreJointCostHoare` | Writer-monoid joint `(FieldFacts, RefInfos, Δsteps)` Hoare schema in `CostSizedProofs` + `SemProofs` lift in `Interval` | `Core/{CostSizedProofs,Interval,CostCalls}.lean` | Yes | 1,000–1,500 |
+| `R2-10-SpanOverlayAndTypeSound` | Unify `CCallProof` (`Laid`) and `Link/Determined` (`SpanWrite`) onto `MemSpan`/`Bytes.overlay` + single-pass `TypeSound` | `Compile/CCallProof.lean`, `Link/Determined.lean`, `Compile/TypeSound*.lean` | Proof-only | 700–1,100 |

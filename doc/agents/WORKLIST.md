@@ -8,54 +8,56 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `215711dc` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`),
+At `13a76a2a` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+`test-meta-audit`, and live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY interop in `test-examples`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh --breakdown` reports 206,411 compiler LOC (31,631 `Struct/Ifc`, 42,712
-`Defs/Code`, 31,766 `ThmStmts`, 100,168 `Proofs`, 48.6% proof lines) against the temporary 220,000
-rollout ceiling, 43,440 stdlib LOC, 61,344 examples LOC, and 18,775 test LOC. All six verified
-targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
-`x86_64-windows`) have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
-`Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
+are green. `scripts/loc.sh --breakdown` reports **199,895** compiler breakdown LOC (**200,030**
+total: 29,971 `Struct/Ifc`, 43,119 `Defs/Code`, 30,940 `ThmStmts`, **95,865** `Proofs`, 48.0%
+proof lines — down **`-10,109` net LOC** from the 8/8 enforcement peak `210,139`) against the
+temporary 220,000 rollout ceiling, 43,440 stdlib LOC, 63,563 examples LOC, and 18,777 test LOC.
+All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
+`arm64-macos`, `x86_64-windows`) have all 12/12 three-axiom headline and `CHeadline` theorems
+pinned in `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
 `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories** (`Millipede/Backend`,
 `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`,
-`Millipede/Target`, `Millipede/Translate` — 416 files) are ratcheted into `ENFORCED_DIRS` at 0
+`Millipede/Target`, `Millipede/Translate` — 421 files) are ratcheted into `ENFORCED_DIRS` at 0
 readability findings, 0 `-- readability-allow: length` escapes, and 100% `lean-fmt` compliance.
-Boundary-bundling Passes 1–5 eliminated **136** `-- readability-allow: binders` escapes and `-296`
-dead declarations (8-dir total `104`). Seven compiler abstraction tracks have landed (`SelOverlay`
-`-554`, `Object/WireProofs` `-55`, `Translate/Sound` `CpsWP`/`CpsLens` `-595`, `Backend/Pipeline`
-`Opt.CfgSim`/`CodeSlice` `-955`, `Backend/SelCall+SelSyscall` `EffectEnvelope` `-687`,
-`Compile/LabelCheck+LabelSound+CtSound` `-933`, `Core/SemProofs+CostSizedProofs` `-507` —
-**`-4,286` net compiler LOC across abstractions**).
+Fourteen abstraction/SSH tracks have landed (`SelOverlay`, `Object/WireProofs`, `Translate/Sound`
+`CpsWP`, `Opt.CfgSim`/`CodeSlice`, `SelCall`/`SelSyscall` `EffectEnvelope`, `LabelCheck`
+unification, `Core/SemProofs`+`CostSizedProofs`, `LowerSimLimb64`, `ParametricLink`+`MacosProofs`,
+`MachRun`+`WindowsProofs`, `FixedIsa`+`ReactorMem`, `CompileCoreConsumers`+`CCallProof`
+`ParamStepSpec`, `MemSpan`+`CounterRep`, `LowerSimHoare` `FlatSpec`, and `Ssh-Stage1+2` submodule
+split + verified OpenSSH `chacha20-poly1305@openssh.com` AEAD + live `OpenSSH_10.0p2` `ssh` exec
+and `-tt` PTY interop).
 
 ## Active tracks
 
-The following tracks are in flight.
+The following six strictly file-disjoint tracks are in flight across all 72 cores.
 
-- `Track Abs-2a-LowerSimLimb64` (`a2165f52`, `-1,286` `Compile` LOC, final follow-up spot-check).
-- `Track Abs-2e-CompileCoreConsumers` runs on `--mem 24G --cpus 60-71`, migrating `BorrowSound*`,
-  `TypeSound*`, `Inline*`, and `CCallProof` onto `Core/SemProofs`'s `Exp.eval_hoare` /
-  `Exp.iterate_inv` / `State.writeBack_*` / `entryCells_spec` + `CCallProof` `ParamStepSpec`.
-- `Track Abs-3c1-ParametricLinkAndMacos` runs on `--mem 28G --cpus 36-47`, generalizing
-  `Millipede/Link/` over format/OS and collapsing `Target/A64/MacosProofs.lean`.
-- `Track Abs-3d1-MachRunAndWindowsProofs` runs on `--mem 24G --cpus 48-59`, lifting
-  `Target/X64/WindowsProofs.lean` onto a frame-effect Hoare algebra.
-- `Track Abs-3d2-FixedIsaAndReactorRun` runs on `--mem 24G --cpus 24-35`, factoring shared
-  `FixedAsmRuns` (`A64`/`RV` `SelLaws`) and shared `ReactorRun` zero-store loops.
-- `Track Ssh-Stage2-OpenSshInterop` runs on `--mem 24G --cpus 0-11` (stacked on `CLEAN`
-  `Ssh-Stage1` `91eebd87`; live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY already passing; adding
-  full `AeadCipher` OpenSSH spec & contracts before Stage 3 `sftp`).
+- `Track Ssh-Stage3-OpenSshSftp` runs on `--mem 24G --cpus 0-11`, implementing live `OpenSSH_10.0p2`
+  `/usr/bin/sftp` batch interop (`FXP_REALPATH`, jail-relative path canonicalization, multi-entry
+  `getdents64` `READDIR`, SFTP byte-stream reassembly, `REMOVE`/`MKDIR`/`RMDIR`/`RENAME`).
+- `Track R2-1-IFlowRelProduct` runs on `--mem 24G --cpus 12-23`, unifying `LabelSound{State,Run,
+  Lock,Fn}` + `CtSound` (`11,077` LOC) via a relational information-flow & CT product calculus.
+- `Track Abs-3c2-WindowsOntoParametricLink` runs on `--mem 28G --cpus 24-35`, migrating Windows PE
+  (`Target/X64/Windows{PeLink,Flat,Program,Headline}.lean`) onto `LinkFormat` + `ServiceCallsSpec`.
+- `Track Abs-4b-FreshPhase` runs on `--mem 24G --cpus 36-47`, introducing composable `FreshPhase`
+  monadic simulation combinators across `LowerSim{Fresh,Place,CallArgs,Call,FnEntry,Fn,Build,Let,
+  Assign,Switch,Match,ControlProofs,Copy,Alloc}.lean`.
+- `Track Abs-3d3-X64SelOkMachRun` runs on `--mem 24G --cpus 48-59`, lifting `Target/X64/SelOk*`
+  (`6,961` raw lines) onto `Backend/MachRun.lean`.
+- `Track Abs-4c-CtStepCalculus` runs on `--mem 24G --cpus 60-71`, building a relational `CtStep`
+  Hoare calculus for `Compile/LowerCtExpr.lean` (`8,292` lines).
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Merge `Abs-2a` + `Abs-3c1` + `Abs-3d1` + `Abs-3d2` (`merge-b17`, pushing compiler LOC well
-   below 200,000!).
-2. Execute remaining tracks in `doc/plans/proof_abstraction_roadmap.md` (`Abs-2b-LowerSimHoare`,
-   `Abs-3c2-WindowsOntoParametricLink`, Wave 4 `MemSpanAndRep`/`FreshPhase`/`CtStepCalculus`) in
-   parallel with `doc/plans/ssh_abstraction_and_openssh.md` Stages 3–4 (OpenSSH `sftp` interop,
-   codec proof compression, and whole-trace `Headline.Holds` SSH/SFTP theorems).
-3. Round 2 deep architectural abstraction discovery once Waves 1–4 land.
+1. Land Waves 3–4 (`Abs-3c2`, `Abs-3d3`, `Abs-4b`, `Abs-4c`), `R2-1`, and `Ssh-Stage3` (`sftp`).
+2. Execute `Ssh-Stage4` (codec proof compression ~4–6.5k LOC + whole-trace `Headline.Holds` SSH/SFTP
+   theorems in `Millipede/Examples/Ssh/Theorems.lean`).
+3. Execute Round 2 tracks `R2-2` through `R2-10` in `doc/plans/proof_abstraction_roadmap.md`
+   (estimated additional `-10k to -16k` code LOC on top of `R2-1` and Waves 1–4).
 4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
