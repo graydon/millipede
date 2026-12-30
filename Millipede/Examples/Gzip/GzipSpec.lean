@@ -25,14 +25,17 @@ namespace Millipede.Examples.Deflate.Spec
 
 /-- One bit of the CRC of section 8: the register shifts right, and when the bit shifted out is
 set the reflected polynomial `0xEDB88320` is added. -/
-def crcBit (c : Nat) : Nat := if c % 2 = 1 then c / 2 ^^^ 0xEDB88320 else c / 2
+def crcBit (c : Nat) : Nat :=
+  if c % 2 = 1 then c / 2 ^^^ 0xEDB88320 else c / 2
 
 /-- The CRC register after the byte `b`: the byte is added into its low bits, then eight bits are
 shifted out. -/
-def crcByte (c : Nat) (b : UInt8) : Nat := Nat.repeat crcBit 8 (c ^^^ b.toNat)
+def crcByte (c : Nat) (b : UInt8) : Nat :=
+  Nat.repeat crcBit 8 (c ^^^ b.toNat)
 
 /-- The CRC-32 of a list of bytes: the register starts as all ones and ends complemented. -/
-def crc32 (bytes : List UInt8) : Nat := bytes.foldl crcByte 0xFFFFFFFF ^^^ 0xFFFFFFFF
+def crc32 (bytes : List UInt8) : Nat :=
+  bytes.foldl crcByte 0xFFFFFFFF ^^^ 0xFFFFFFFF
 
 /-- The check value of the CRC-32 used by gzip, the CRC of the ASCII digits `123456789`. -/
 theorem crc32_check : crc32 [49, 50, 51, 52, 53, 54, 55, 56, 57] = 0xCBF43926 := by decide +kernel
@@ -45,25 +48,36 @@ def readZeroEnded : Nat → List Bool → Option (Taken (List UInt8))
   | 0, _ => none
   | fuel + 1, bits => do
     let b ← readBits 8 bits
-    if b.value = 0 then some ⟨[0], b.rest⟩
-    else do
-      let more ← readZeroEnded fuel b.rest
-      some ⟨b.value.toUInt8 :: more.value, more.rest⟩
+    if b.value = 0 then
+      some ⟨[0], b.rest⟩
+    else
+      do
+        let more ← readZeroEnded fuel b.rest
+        some ⟨b.value.toUInt8 :: more.value, more.rest⟩
 
 /-- The flag `FEXTRA`: an extra field follows the fixed bytes. -/
-def flagExtra : Nat := 4
+def flagExtra : Nat :=
+  4
+
 /-- The flag `FNAME`: a file name ended by a zero byte follows. -/
-def flagName : Nat := 8
+def flagName : Nat :=
+  8
+
 /-- The flag `FCOMMENT`: a comment ended by a zero byte follows. -/
-def flagComment : Nat := 16
+def flagComment : Nat :=
+  16
+
 /-- The flag `FHCRC`: two bytes of the header's CRC follow. -/
-def flagHcrc : Nat := 2
+def flagHcrc : Nat :=
+  2
+
 /-- The reserved flags, which must be zero. -/
-def flagsReserved : Nat := 0xE0
+def flagsReserved : Nat :=
+  0xE0
 
 /-- An optional field: when `flg` has the flag `flag`, what `read` reads, and nothing otherwise. -/
-def optional (flg flag : Nat) (read : List Bool → Option (Taken (List UInt8)))
-    (bits : List Bool) : Option (Taken (List UInt8)) :=
+def optional (flg flag : Nat) (read : List Bool → Option (Taken (List UInt8))) (bits : List Bool) :
+    Option (Taken (List UInt8)) :=
   if flg &&& flag ≠ 0 then read bits else some ⟨[], bits⟩
 
 /-- The extra field: its length `XLEN` in two bytes, then that many bytes. -/
@@ -78,14 +92,17 @@ header. The magic must be `1f 8b`, the method 8 and the reserved flags zero. -/
 def header (bits : List Bool) : Option (Taken (List UInt8)) := do
   let fixed ← readBytes 10 bits
   let flg := (fixed.value.getD 3 0).toNat
-  if fixed.value.getD 0 0 = 31 ∧ fixed.value.getD 1 0 = 139 ∧ fixed.value.getD 2 0 = 8 ∧
-      flg &&& flagsReserved = 0 then do
-    let extra ← optional flg flagExtra readExtraField fixed.rest
-    let name ← optional flg flagName (fun b => readZeroEnded (b.length + 1) b) extra.rest
-    let comment ← optional flg flagComment (fun b => readZeroEnded (b.length + 1) b) name.rest
-    let hcrc ← optional flg flagHcrc (readBytes 2) comment.rest
-    some ⟨fixed.value ++ extra.value ++ name.value ++ comment.value, hcrc.rest⟩
-  else none
+  if
+      fixed.value.getD 0 0 = 31 ∧
+        fixed.value.getD 1 0 = 139 ∧ fixed.value.getD 2 0 = 8 ∧ flg &&& flagsReserved = 0 then
+    do
+      let extra ← optional flg flagExtra readExtraField fixed.rest
+      let name ← optional flg flagName (fun b => readZeroEnded (b.length + 1) b) extra.rest
+      let comment ← optional flg flagComment (fun b => readZeroEnded (b.length + 1) b) name.rest
+      let hcrc ← optional flg flagHcrc (readBytes 2) comment.rest
+      some ⟨fixed.value ++ extra.value ++ name.value ++ comment.value, hcrc.rest⟩
+  else
+    none
 
 /-- The number of four little-endian bytes. -/
 def le32 (b : List UInt8) : Nat :=
@@ -101,7 +118,8 @@ def member (bits : List Bool) : Option (Taken (List UInt8)) := do
   let trailer ← readBytes 8 (align d.rest)
   if le32 trailer.value = crc32 d.out ∧ le32 (trailer.value.drop 4) = d.out.length % 2 ^ 32 then
     some ⟨d.out, trailer.rest⟩
-  else none
+  else
+    none
 
 /-- The members of a file after `out`, in at most `fuel` members, until the input ends. -/
 def members : Nat → List Bool → List UInt8 → Option (List UInt8)
@@ -122,10 +140,11 @@ structure MemberWellFormed (bits : List Bool) : Prop where
   reads : (member bits).isSome
   /-- when the flag `FHCRC` is set, the two bytes after the optional fields are the low 16 bits
   of the CRC-32 of the header before them -/
-  headerCrc : ∀ h, header bits = some h →
-    (h.value.getD 3 0).toNat &&& flagHcrc ≠ 0 →
-      (readBytes 2 (bits.drop (8 * h.value.length))).map (fun t => le32 (t.value ++ [0, 0])) =
-        some (crc32 h.value % 2 ^ 16)
-
+  headerCrc :
+    ∀ h,
+      header bits = some h →
+        (h.value.getD 3 0).toNat &&& flagHcrc ≠ 0 →
+        (readBytes 2 (bits.drop (8 * h.value.length))).map (fun t => le32 (t.value ++ [0, 0])) =
+          some (crc32 h.value % 2 ^ 16)
 
 end Millipede.Examples.Deflate.Spec
