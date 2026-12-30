@@ -265,38 +265,43 @@ public theorem afterSlot_map (t : List Step) :
   | [] => rfl
   | k :: sel => by simp [afterSlot, afterSlot_map t sel]
 
+/-- A checker step paired with a runtime selector it may match. This is a mix of data and proof
+evidence. -/
+public structure StepEdge where
+  /-- the checker step -/
+  step : Step
+  /-- the runtime selector -/
+  sel : Nat
+  /-- `step` may select `sel` -/
+  may : stepMay step sel = true
+
 /-- A path reached through a reference by a dereference or an index lies inside the reference. -/
 public theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
-    (hnc : x.sel.length < steps.length) (run : Option (Nat × Nat)) :
-    ∀ a : Span, a.touches ⟨p, run⟩ = true → a.touches x.span = true := fun _ =>
-  touches_within
-    (by
-      obtain ⟨t, ht, hte⟩ := h.tail
-      obtain ⟨u, hu⟩ := h.below
-      cases hte with
-      | copy => exact absurd rfl (afterSlot_long ht hnc).1
-      | deref hrun _ =>
-        cases u with
-        | nil => exact .whole h.root (by simpa using hu.symm) (.inl hrun)
-        | cons j u => exact .below j u h.root hu.symm (by simp [Span.hasElem, hrun])
-      | index hrun _ hd _ _ =>
-        rw [← hu, List.drop_left] at hd
-        subst hd
-        exact .below _ _ h.root hu.symm (by grind [Span.hasElem]))
+    (hnc : x.sel.length < steps.length) (run : Option (Nat × Nat)) : Within ⟨p, run⟩ x.span := by
+  obtain ⟨t, ht, hte⟩ := h.tail
+  obtain ⟨u, hu⟩ := h.below
+  cases hte with
+  | copy => exact absurd rfl (afterSlot_long ht hnc).1
+  | deref hrun _ =>
+    cases u with
+    | nil => exact .whole h.root (by simpa using hu.symm) (.inl hrun)
+    | cons j u => exact .below j u h.root hu.symm (by simp [Span.hasElem, hrun])
+  | index hrun _ hd _ _ =>
+    rw [← hu, List.drop_left] at hd
+    subst hd
+    exact .below _ _ h.root hu.symm (by grind [Span.hasElem])
 
 /-- Appending one matching step and selector past a slot preserves `ExactVia`. -/
-public theorem ExactVia.snoc {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
-    (hnc : x.sel.length < steps.length) :
-    ∀ {step : Step} {sel : Nat},
-      stepMay step sel = true → ExactVia x (steps ++ [step]) ⟨p.root, p.sel ++ [sel]⟩ := by
-  intro step sel hs
+public theorem ExactVia.snoc {x : Held} {steps : List Step} {p : Path} {e : StepEdge}
+    (h : ExactVia x steps p) (hnc : x.sel.length < steps.length) :
+    ExactVia x (steps ++ [e.step]) ⟨p.root, p.sel ++ [e.sel]⟩ := by
   obtain ⟨t, ht, hte⟩ := h.tail
-  have hdrop := List.drop_append_of_le_length (l₂ := [sel]) h.below.length_le
+  have hdrop := List.drop_append_of_le_length (l₂ := [e.sel]) h.below.length_le
   refine ⟨h.root, h.below.trans (List.prefix_append _ _), _, (afterSlot_long ht hnc).2 _, ?_⟩
   cases hte with
   | copy => exact absurd rfl (afterSlot_long ht hnc).1
-  | deref hrun hex => exact .deref hrun (by simpa [hdrop] using hex.snoc hs)
-  | index hrun hlt hd hmay hex => exact .index hrun hlt (by simp [hdrop, hd]) hmay (hex.snoc hs)
+  | deref hrun hex => exact .deref hrun (by simpa [hdrop] using hex.snoc e.may)
+  | index hrun hlt hd hmay hex => exact .index hrun hlt (by simp [hdrop, hd]) hmay (hex.snoc e.may)
 
 /-- A loan that reaches a path through a reference reaches every path below it. -/
 public theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path}

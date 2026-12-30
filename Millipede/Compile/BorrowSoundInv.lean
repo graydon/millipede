@@ -552,21 +552,26 @@ public theorem Ghost.varTy_pushed_top (g : Ghost) (p : Pushed) :
 
 /-! ## Loan coverage, pair transport, and invariant morphisms -/
 
+/-- Proof-only evidence that loans covering `(h, x)` in `g` transport to `(h', x)` in `g'`. -/
+public structure CoverMap (g g' : Ghost) (h h' : Nat) (x : Held) : Prop where
+  /-- the target base offset is unchanged -/
+  base : g'.base = g.base
+  /-- slot exclusiveness of `(h', x)` in `g'` matches `(h, x)` in `g` -/
+  excl : g'.exclusiveAt h' x = g.exclusiveAt h x
+  /-- every loan of `h` rooted at `x` transports to a loan of `h'` in `g'` -/
+  loans :
+    ∀ l ∈ g.loans,
+      l.holder = h → g.base + l.target.root = x.span.path.root → (⟨h', l.target⟩ : Loan) ∈ g'.loans
+
 /-- A reference covered in `g` stays covered in `g'` when base and exclusiveness match and every
 covering loan of `h` transports to a loan of `h'` in `g'`. -/
 public theorem Ghost.covered_of_map {g g' : Ghost} {h h' : Nat} {x : Held}
-    (hc : g.covered h x = true) :
-    (g'.base = g.base ∧ g'.exclusiveAt h' x = g.exclusiveAt h x) →
-      (∀ l ∈ g.loans,
-        l.holder = h →
-          g.base + l.target.root = x.span.path.root → (⟨h', l.target⟩ : Loan) ∈ g'.loans) →
-      g'.covered h' x = true := by
-  intro ⟨hbase, hexcl⟩ hloans
+    (hc : g.covered h x = true) (m : CoverMap g g' h h' x) : g'.covered h' x = true := by
   rw [Ghost.covered_iff] at hc ⊢
   exact
-    hc.imp (by omega) fun ⟨l, hl, cover⟩ =>
-      ⟨⟨h', l.target⟩, hloans l hl cover.holder cover.root, rfl, by grind [cover.root], cover.steps,
-        by grind [cover.exclusive]⟩
+    hc.imp (by grind [m.base]) fun ⟨l, hl, cover⟩ =>
+      ⟨⟨h', l.target⟩, m.loans l hl cover.holder cover.root, rfl, by grind [m.base, cover.root],
+        cover.steps, by grind [m.excl, cover.exclusive]⟩
 
 /-- Pair compatibility is symmetric. -/
 private theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × Held) :
@@ -574,17 +579,56 @@ private theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × He
   simp only [Ghost.pairOk, Span.touches_comm b.2.span a.2.span, bne_comm (a := b.1)]
   grind
 
+/-- Proof-only evidence that a compatible pair `(a, b)` in `(g, live)` stays compatible in
+`(g', live')`. -/
+private structure PairLoanMap (g g' : Ghost) (live live' : List Nat) (a b : Nat × Held) : Prop where
+  /-- exclusiveness of `a` is unchanged -/
+  exclA : g'.exclusiveAt a.1 a.2 = g.exclusiveAt a.1 a.2
+  /-- exclusiveness of `b` is unchanged -/
+  exclB : g'.exclusiveAt b.1 b.2 = g.exclusiveAt b.1 b.2
+  /-- every loan of either holder survives into `g'` -/
+  loans : ∀ l ∈ g.loans, (l.holder = a.1 ∨ l.holder = b.1) → l ∈ g'.loans
+  /-- any pair live in `live'` was live in `live` -/
+  liveSub : a.1 ∈ live' → b.1 ∈ live' → a.1 ∈ live ∧ b.1 ∈ live
+
 /-- A fine pair stays fine when exclusiveness agrees, every loan of either holder survives, and
 any pair live in `live'` was live in `live`. -/
 private theorem Ghost.pairOk_of_loans {g g' : Ghost} {live live' : List Nat} {a b : Nat × Held}
-    (h : g.pairOk live a b = true) :
-    (g'.exclusiveAt a.1 a.2 = g.exclusiveAt a.1 a.2 ∧
-        g'.exclusiveAt b.1 b.2 = g.exclusiveAt b.1 b.2) →
-      (∀ l ∈ g.loans, (l.holder = a.1 ∨ l.holder = b.1) → l ∈ g'.loans) →
-      (a.1 ∈ live' → b.1 ∈ live' → a.1 ∈ live ∧ b.1 ∈ live) → g'.pairOk live' a b = true := by
-  intro ⟨hexA, hexB⟩ hloans hlive
+    (h : g.pairOk live a b = true) (m : PairLoanMap g g' live live' a b) :
+    g'.pairOk live' a b = true := by
+  have hexA := m.exclA
+  have hexB := m.exclB
+  have hloans := m.loans
+  have hlive := m.liveSub
   simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, hexA, hexB] at h ⊢
   grind
+
+/-- Proof-only evidence that a store update from `st` to `st'` keeps store length and preserves
+every cell or replaces a reference-free cell with another reference-free cell. -/
+public structure CellMorph (st st' : State) : Prop where
+  /-- the updated store has the same number of cells -/
+  len : st'.cells.length = st.cells.length
+  /-- every cell of `st'` matches `st` or stays reference-free -/
+  cell :
+    ∀ lvl w',
+      st'.cellAt lvl = some w' →
+        ∃ w, st.cellAt lvl = some w ∧ (w' = w ∨ refFree w = true ∧ refFree w' = true)
+
+/-- Proof-only evidence that two ghost states agree on variables, loans, and target base. -/
+public structure Ghost.SameState (g g' : Ghost) : Prop where
+  /-- the checker variable frames agree -/
+  vars : g'.ctx.vars = g.ctx.vars
+  /-- the active loan lists agree -/
+  loans : g'.loans = g.loans
+  /-- the target base offsets agree -/
+  base : g'.base = g.base
+
+/-- Proof-only evidence that `loans'` widens `g.loans` while staying in scope for `g`. -/
+public structure LoanWiden (g : Ghost) (loans' : List Loan) : Prop where
+  /-- every existing loan remains in `loans'` -/
+  sub : ∀ l ∈ g.loans, l ∈ loans'
+  /-- every loan in `loans'` is in scope and rooted no younger than its holder -/
+  scope : ∀ l ∈ loans', l.holder < g.ctx.vars.length ∧ l.target.root ≤ l.holder
 
 /-- Proof-only evidence that a transition from `(g, live, st)` to `(g', live', st')` keeps or
 shrinks the variable frame, preserves or replaces reference-free cells with reference-free cells,
@@ -638,14 +682,14 @@ private theorem Ghost.Inv.of_sub {g g' : Ghost} {live live' : List Nat} {st st' 
     ⟨m.len, ?_, fun lvl hl => hfreeAt lvl (h.targets lvl (by grind [m.base])), ?_, ?_, m.scope,
       fun a ha =>
       Ghost.covered_of_map (h.covered a (m.held_sub a ha))
-        ⟨m.base, hexcl a.1 (mem_heldAt_lt ha) a.2⟩ fun l hl hh _ => by
-        rw [← hh]
-        exact m.loansAt l hl (by grind [mem_heldAt_lt ha]),
+        ⟨m.base, hexcl a.1 (mem_heldAt_lt ha) a.2, fun l hl hh _ => by
+          rw [← hh]
+          exact m.loansAt l hl (by grind [mem_heldAt_lt ha])⟩,
       fun a ha b hb =>
       Ghost.pairOk_of_loans (h.pairs a (m.held_sub a ha) b (m.held_sub b hb))
-        ⟨hexcl a.1 (mem_heldAt_lt ha) a.2, hexcl b.1 (mem_heldAt_lt hb) b.2⟩
-        (fun l hl hlr => m.loansAt l hl (by grind [mem_heldAt_lt ha, mem_heldAt_lt hb]))
-        fun h1 h2 => ⟨m.liveSub _ h1 (mem_heldAt_lt ha), m.liveSub _ h2 (mem_heldAt_lt hb)⟩⟩
+        ⟨hexcl a.1 (mem_heldAt_lt ha) a.2, hexcl b.1 (mem_heldAt_lt hb) b.2, fun l hl hlr =>
+          m.loansAt l hl (by grind [mem_heldAt_lt ha, mem_heldAt_lt hb]), fun h1 h2 =>
+          ⟨m.liveSub _ h1 (mem_heldAt_lt ha), m.liveSub _ h2 (mem_heldAt_lt hb)⟩⟩⟩
   · have hd := h.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
     intro lvl hl
@@ -671,14 +715,13 @@ private theorem Ghost.Inv.of_sub {g g' : Ghost} {live live' : List Nat} {st st' 
           hfw'
 
 /-- The invariant depends on the checker's state only through its variables, loans, and base. -/
-public theorem Ghost.Inv.congr {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
-    ∀ {g' : Ghost},
-      g'.ctx.vars = g.ctx.vars → g'.loans = g.loans → g'.base = g.base → g'.Inv live st :=
-  fun hv hl hb =>
+public theorem Ghost.Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+    (same : Ghost.SameState g g') : g'.Inv live st :=
   h.of_sub
-    ⟨by grind [h.len], hb, by grind, fun _ _ => by simp [Ghost.varTy, hv], fun _ w' hw' =>
-      ⟨w', hw', .inl rfl⟩, fun l hlm => by simpa [hv] using h.scope l (by rwa [← hl]),
-      fun l hlm _ => by rwa [hl], fun _ hx _ => hx⟩
+    ⟨by grind [h.len, same.vars, same.base], same.base, by grind [same.vars], fun _ _ => by
+      simp [Ghost.varTy, same.vars], fun _ w' hw' => ⟨w', hw', .inl rfl⟩, fun l hlm => by
+      simpa [same.vars] using h.scope l (by rwa [← same.loans]), fun l hlm _ => by rwa [same.loans],
+      fun _ hx _ => hx⟩
 
 /-- The invariant depends on a state only through its cells. -/
 public theorem Ghost.Inv.ofCells {g : Ghost} {live : List Nat} {st st' : State} (h : g.Inv live st)
@@ -701,63 +744,44 @@ public theorem Ghost.Inv.tick {g : Ghost} {live : List Nat} {st : State} (h : g.
   h.ofCells rfl
 
 /-- Widening a ghost's loan list with in-scope loans preserves `Ghost.Inv`. -/
-public theorem Ghost.Inv.widenLoans {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
-    ∀ {loans' : List Loan},
-      (∀ l ∈ g.loans, l ∈ loans') →
-        (∀ l ∈ loans', l.holder < g.ctx.vars.length ∧ l.target.root ≤ l.holder) →
-        ({ g with loans := loans' } : Ghost).Inv live st :=
-  fun hsub hscope =>
+public theorem Ghost.Inv.widenLoans {g : Ghost} {live : List Nat} {st : State} {loans' : List Loan}
+    (h : g.Inv live st) (w : LoanWiden g loans') :
+    ({ g with loans := loans' } : Ghost).Inv live st :=
   h.of_sub
-    ⟨h.len, rfl, Nat.le_refl _, fun _ _ => rfl, fun _ w' hw' => ⟨w', hw', .inl rfl⟩, hscope,
-      fun l hl _ => hsub l hl, fun _ hx _ => hx⟩
+    ⟨h.len, rfl, Nat.le_refl _, fun _ _ => rfl, fun _ w' hw' => ⟨w', hw', .inl rfl⟩, w.scope,
+      fun l hl _ => w.sub l hl, fun _ hx _ => hx⟩
 
 /-- Replacing cells in place while keeping every modified cell reference-free preserves
 `Ghost.Inv`. -/
 public theorem Ghost.Inv.of_cellMorph {g : Ghost} {live : List Nat} {st st' : State}
-    (h : g.Inv live st) (hlen : st'.cells.length = st.cells.length)
-    (hcell :
-      ∀ lvl w',
-        st'.cellAt lvl = some w' →
-          ∃ w, st.cellAt lvl = some w ∧ (w' = w ∨ refFree w = true ∧ refFree w' = true)) :
-    g.Inv live st' :=
+    (h : g.Inv live st) (m : CellMorph st st') : g.Inv live st' :=
   h.of_sub
-    ⟨hlen.trans h.len, rfl, Nat.le_refl _, fun _ _ => rfl, hcell, h.scope, fun _ hl _ => hl,
+    ⟨m.len.trans h.len, rfl, Nat.le_refl _, fun _ _ => rfl, m.cell, h.scope, fun _ hl _ => hl,
       fun _ hx _ => hx⟩
 
 /-- The invariant after a variable is pushed, with loans added for it, gives the invariant before
 the push when the old loans' holders are old variables: no other cell points at the youngest. -/
-public theorem Ghost.inv_pop {g : Ghost} {live : List Nat} {st : State}
-    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length) :
-    ∀ {ty : Ty} {binder : Check.Binder} {extra : List Loan} {val : Val},
-      (∀ l ∈ extra, l.holder = g.ctx.vars.length) →
-        ({ g.pushVar ty binder with loans := extra ++ g.loans } : Ghost).Inv live (st.push val) →
-        g.Inv live st :=
-  fun hextra h =>
+public theorem Ghost.inv_pop {g : Ghost} {live : List Nat} {st : State} {p : Pushed}
+    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length)
+    (h : (g.pushed p).Inv live (st.push p.v)) : g.Inv live st :=
   h.of_sub
-    ⟨by grind [h.len, State.push, Ghost.pushVar, Check.Ctx.push], rfl, by
-      simp [Ghost.pushVar, Check.Ctx.push], fun _ hlt => (Ghost.varTy_pushVar g _ _ hlt).symm,
-      fun _ w' hw' => ⟨w', by grind [State.cellAt, cellAt_push], .inl rfl⟩, fun l hl =>
-      ⟨hscope l hl, (h.scope l (by simp [hl])).2⟩, fun l hl hh =>
-      (List.mem_append.mp hl).resolve_left fun he => by grind, fun _ hx _ => hx⟩
+    ⟨by grind [h.len, State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push], rfl, by
+      simp [Ghost.pushed, Ghost.pushVar, Check.Ctx.push], fun _ hlt =>
+      (Ghost.varTy_pushVar g _ _ hlt).symm, fun _ w' hw' =>
+      ⟨w', by grind [State.cellAt, cellAt_push], .inl rfl⟩, fun l hl =>
+      ⟨hscope l hl, (h.scope l (by simp [Ghost.pushed, hl])).2⟩, fun l hl hh =>
+      (List.mem_append.mp hl).resolve_left fun he => by grind [Ghost.pushed], fun _ hx _ => hx⟩
 
 /-- The invariant of a ghost with one more variable, its last, gives the invariant without it
 on the state with the youngest cell popped. -/
-public theorem Ghost.Inv.pop {g : Ghost} {live : List Nat} {st : State}
-    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length) :
-    ∀ {ty : Ty} {binder : Check.Binder}, (g.pushVar ty binder).Inv live st → g.Inv live st.pop := by
-  intro ty binder h
-  obtain ⟨_ | ⟨v, _⟩, _, _⟩ := st
+public theorem Ghost.Inv.pop {g : Ghost} {live : List Nat} {st : State} {v : Check.Var}
+    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length)
+    (h : (g.pushVar v.ty v.binder).Inv live st) : g.Inv live st.pop := by
+  obtain ⟨_ | ⟨val, _⟩, _, _⟩ := st
   · grind [h.len, Ghost.pushVar, Check.Ctx.push]
   · exact
-      Ghost.inv_pop hscope (extra := []) (val := v) (by simp)
-        (h.congr rfl (by simp [Ghost.pushVar]) rfl)
-
-/-- Popping the temporary value binding from `Ghost.value` restores the outer invariant. -/
-public theorem Ghost.Inv.popValue {g : Ghost} {live : List Nat} {st : State}
-    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length) :
-    ∀ {ty : Ty} {targets : List Target} {v : Val},
-      (g.value ty targets).Inv live (st.push v) → g.Inv live st :=
-  fun h => Ghost.inv_pop hscope (by simp) h
+      Ghost.inv_pop (p := ⟨v.ty, v.binder, [], val⟩) hscope
+        (h.congr ⟨rfl, by simp [Ghost.pushed, Ghost.pushVar], rfl⟩)
 
 /-- What pushing a value as a new variable needs. This is proof-only evidence. -/
 public structure PushOk (g : Ghost) (live : List Nat) (st : State) (p : Pushed) (live' : List Nat) :
@@ -828,8 +852,8 @@ public theorem Ghost.Inv.push {g : Ghost} {live live' : List Nat} {st : State} {
     rcases List.mem_append.mp (by rwa [hheld] at ha) with ha | hxm
     · exact
         Ghost.covered_of_map (h.old.covered a ha)
-          ⟨rfl, Ghost.exclusiveAt_pushed g p (mem_heldAt_lt ha) a.2⟩ fun l hl hh _ => by
-          cases l <;> simp_all [Ghost.pushed]
+          ⟨rfl, Ghost.exclusiveAt_pushed g p (mem_heldAt_lt ha) a.2, fun l hl hh _ => by
+            cases l <;> simp_all [Ghost.pushed]⟩
     · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hxm
       exact h.covered x hx
   · intro a ha b hb
@@ -838,28 +862,34 @@ public theorem Ghost.Inv.push {g : Ghost} {live live' : List Nat} {st : State} {
     · exact
         Ghost.pairOk_of_loans (h.old.pairs a ha b hb)
           ⟨Ghost.exclusiveAt_pushed g p (mem_heldAt_lt ha) a.2,
-            Ghost.exclusiveAt_pushed g p (mem_heldAt_lt hb) b.2⟩
-          (fun l hl _ => by simp [Ghost.pushed, hl]) fun h1 h2 =>
-          ⟨h.liveSub _ h1 (mem_heldAt_lt ha), h.liveSub _ h2 (mem_heldAt_lt hb)⟩
+            Ghost.exclusiveAt_pushed g p (mem_heldAt_lt hb) b.2, fun l hl _ => by
+            simp [Ghost.pushed, hl], fun h1 h2 =>
+            ⟨h.liveSub _ h1 (mem_heldAt_lt ha), h.liveSub _ h2 (mem_heldAt_lt hb)⟩⟩
     · simpa [Ghost.pairOk_comm] using h.pairs y hy a ha
     · exact h.pairs x hx b hb
     · simp [Ghost.pairOk]
 
+/-- Proof-only evidence that pushing `p` introduces a reference-free value of a reference-free type
+with every surviving live variable in `live'` already live in `live`. -/
+public structure RefFreeOk (g : Ghost) (live live' : List Nat) (p : Pushed) : Prop where
+  /-- the pushed value holds no reference -/
+  valFree : refFree p.v = true
+  /-- the pushed type holds no reference -/
+  tyFree : Lower.Ty.holdsRef p.ty = false
+  /-- every older variable live in `live'` was live in `live` -/
+  liveSub : ∀ x ∈ live', x < g.ctx.vars.length → x ∈ live
+
 /-- Pushing a value without references as a new variable of a type without references keeps
 the invariant, for any live variables among which the old ones are live before the push. -/
-public theorem Ghost.Inv.pushRefFree {g : Ghost} {live live' : List Nat} {st : State}
-    (h : g.Inv live st) :
-    ∀ {ty : Ty} {binder : Check.Binder} {val : Val},
-      refFree val = true →
-        Lower.Ty.holdsRef ty = false →
-        (∀ x ∈ live', x < g.ctx.vars.length → x ∈ live) →
-        (g.pushVar ty binder).Inv live' (st.push val) :=
-  fun hval hty hlive =>
-  have hh := held_of_refFree _ hval
-  (Ghost.Inv.push (p := ⟨_, _, [], _⟩) (live' := live')
-        ⟨h, hlive, pointsBelow_mono (Nat.zero_le _) _ hval, by simp [hh, heldApart], by simp [hh],
-          shapeOk_of_refFree hty hval, by simp, by simp [hh], by simp [hh]⟩).congr
-    rfl (by simp [Ghost.pushed, Ghost.pushVar]) rfl
+public theorem Ghost.Inv.pushRefFree {g : Ghost} {live live' : List Nat} {st : State} {p : Pushed}
+    (h : g.Inv live st) (ok : RefFreeOk g live live' p) :
+    (g.pushVar p.ty p.binder).Inv live' (st.push p.v) :=
+  have hh := held_of_refFree _ ok.valFree
+  (Ghost.Inv.push (p := ⟨p.ty, p.binder, [], p.v⟩) (live' := live')
+        ⟨h, ok.liveSub, pointsBelow_mono (Nat.zero_le _) _ ok.valFree, by simp [hh, heldApart], by
+          simp [hh], shapeOk_of_refFree ok.tyFree ok.valFree, by simp, by simp [hh], by
+          simp [hh]⟩).congr
+    ⟨rfl, by simp [Ghost.pushed, Ghost.pushVar], rfl⟩
 
 /-- Inputs of one function run for borrow soundness, holding the evaluation context, callable
 signatures, function, argument values, and initial world. This is data. -/

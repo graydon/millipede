@@ -76,53 +76,63 @@ public theorem start_cellAt {e : EntryCells} {world : World} (lvl : Nat) :
   simp only [State.cellAt, List.length_reverse]
   grind
 
+/-- The checker ghost state at entry for `run` and `entry`. -/
+private def entryGhost (run : FnRun) (entry : EntryCells) : Ghost :=
+  Ghost.entry run.ctx.width run.callable run.fn entry.targets.length
+
+/-- The runtime store state at entry for `run` and `entry`. -/
+private def entryState (run : FnRun) (entry : EntryCells) : State :=
+  { cells := entry.params.reverse ++ entry.targets.reverse, world := run.world, steps := 0 }
+
 /-- Every held reference at function entry comes from an in-bounds parameter cell and points
 below the parameter cells. -/
 private theorem entry_held_bounds (run : FnRun) {entry : EntryCells}
     (spec : EntrySpec run.fn.sig.params 0 entry) :
-    let g := Ghost.entry run.ctx.width run.callable run.fn entry.targets.length
-    let st : State :=
-      { cells := entry.params.reverse ++ entry.targets.reverse, world := run.world, steps := 0 }
-    ∀ a ∈ g.heldAt st,
+    ∀ a ∈ (entryGhost run entry).heldAt (entryState run entry),
       ∃ hlt : a.1 < entry.params.length,
         a.2 ∈ held entry.params[a.1] ∧ a.2.span.path.root < entry.targets.length := by
-  intro g st ⟨h, x⟩ ha
-  have hlt : h < entry.params.length := by simpa [g, Ghost.entry, spec.len] using mem_heldAt_lt ha
+  rintro ⟨h, x⟩ ha
+  have hlt : h < entry.params.length := by
+    simpa [entryGhost, Ghost.entry, spec.len] using mem_heldAt_lt ha
   have hx :=
     held_of_mem_heldAt ha (v := entry.params[h])
       (by
-        rw [start_cellAt, List.getElem?_append_right (by simp [g, Ghost.entry])]
-        simp [g, Ghost.entry, List.getElem?_eq_getElem hlt])
+        rw [entryState, start_cellAt,
+          List.getElem?_append_right (by simp [entryGhost, Ghost.entry])]
+        simp [entryGhost, Ghost.entry, List.getElem?_eq_getElem hlt])
   exact ⟨hlt, hx, by simpa using (spec.below _ (List.getElem_mem hlt) x hx).2⟩
 
 /-- The entry store built from `entrySpec` satisfies `Ghost.Inv` at `Ghost.entry`. -/
 private theorem entry_inv (run : FnRun) {entry : EntryCells}
     (spec : EntrySpec run.fn.sig.params 0 entry)
     (hparamOk : ∀ ty ∈ run.fn.sig.params, paramTyOk ty = true) :
-    let g := Ghost.entry run.ctx.width run.callable run.fn entry.targets.length
-    g.Inv (g.liveAfter ++ usedLevels g.ctx run.fn.body)
-      { cells := entry.params.reverse ++ entry.targets.reverse, world := run.world,
-        steps := 0 } := by
-  intro g
-  let st : State :=
-    { cells := entry.params.reverse ++ entry.targets.reverse, world := run.world, steps := 0 }
+    (entryGhost run entry).Inv
+      ((entryGhost run entry).liveAfter ++ usedLevels (entryGhost run entry).ctx run.fn.body)
+      (entryState run entry) := by
+  let g := entryGhost run entry
+  let st := entryState run entry
   have htarget : ∀ lvl < entry.targets.length, (st.cellAt lvl).all refFree = true := fun lvl hl =>
     by
-    rw [start_cellAt, List.getElem?_append_left hl]
+    rw [show st = entryState run entry from rfl, entryState, start_cellAt,
+      List.getElem?_append_left hl]
     rcases hv : entry.targets[lvl]? with _ | v <;>
       first
       | rfl
       | simpa using spec.targets v (List.mem_of_getElem? hv)
   have hparam : ∀ h, st.cellAt (g.base + h) = entry.params[h]? := fun h => by
-    rw [start_cellAt, List.getElem?_append_right (by simp [g, Ghost.entry])]
-    simp [g, Ghost.entry]
-  refine ⟨by grind [Ghost.entry, spec.len], ?_, htarget, ?_, ?_, by simp [g, Ghost.entry], ?_, ?_⟩
+    rw [show st = entryState run entry from rfl, entryState, start_cellAt,
+      List.getElem?_append_right (by simp [g, entryGhost, Ghost.entry])]
+    simp [g, entryGhost, Ghost.entry]
+  refine
+    ⟨by grind [entryGhost, entryState, Ghost.entry, spec.len], ?_, htarget, ?_, ?_, by
+      simp [entryGhost, Ghost.entry], ?_, ?_⟩
   · simp only [pointsDown, List.all_eq_true, List.mem_range]
     intro lvl _
     rcases hc : st.cellAt lvl with _ | w
     · rfl
     refine pointsBelow_of_held fun x hx => ?_
-    rw [start_cellAt, List.getElem?_append] at hc
+    rw [show st = entryState run entry from rfl, entryState, start_cellAt,
+      List.getElem?_append] at hc
     split at hc
     · simp [held_of_refFree _ (spec.targets w (List.mem_of_getElem? hc))] at hx
     · have := (spec.below w (List.mem_of_getElem? hc) x hx).2
@@ -135,7 +145,7 @@ private theorem entry_inv (run : FnRun) {entry : EntryCells}
   · intro h ty w hty hw
     have hty' : run.fn.sig.params[h]? = some ty := by
       have := spec.len
-      simp [Ghost.varTy, g, Ghost.entry] at hty
+      simp [Ghost.varTy, entryGhost, Ghost.entry] at hty
       grind
     exact
       spec.shapes (ty, w)
@@ -143,7 +153,7 @@ private theorem entry_inv (run : FnRun) {entry : EntryCells}
           ⟨h, List.getElem?_zip_eq_some.mpr ⟨hty', (hparam h).symm.trans hw⟩⟩)
         (hparamOk ty (List.mem_of_getElem? hty'))
   · intro a ha
-    simp [Ghost.covered, g, Ghost.entry, (entry_held_bounds run spec a ha).choose_spec.2]
+    simp [Ghost.covered, entryGhost, Ghost.entry, (entry_held_bounds run spec a ha).choose_spec.2]
   · intro ⟨h1, x⟩ ha ⟨h2, y⟩ hb
     obtain ⟨h1lt, hx, _⟩ := entry_held_bounds run spec _ ha
     obtain ⟨h2lt, hy, _⟩ := entry_held_bounds run spec _ hb

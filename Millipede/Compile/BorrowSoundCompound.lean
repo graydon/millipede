@@ -122,23 +122,34 @@ public theorem post_congr {g : Ghost} {e e' : Exp} (out : Outcome)
       borrowExp g.borrowCtx g.loans g.liveAfter e' = borrowExp g.borrowCtx g.loans g.liveAfter e) :
     g.post e' out = g.post e out := by simp only [Ghost.post, ht, hb]
 
+/-- Proof-only evidence that evaluating `e` in `st` to a reference-free value `val` of a
+reference-free type satisfies `Ghost.post` from a valid invariant covering `g.liveAfter`. -/
+public structure RefFreePost (g : Ghost) (live : List Nat) (st : State) (e : Exp) (val : Val) :
+    Prop where
+  /-- the ghost invariant holds on `live` in `st` -/
+  inv : g.Inv live st
+  /-- every variable live after `e` is covered by `live` -/
+  liveSub : ∀ x ∈ g.liveAfter, x ∈ live
+  /-- `e` has a reference-free type -/
+  typed : ∃ ty, Check.typeOf g.ctx e = .ok (some ty) ∧ Lower.Ty.holdsRef ty = false
+  /-- the borrow checker accepts `e` with no targets -/
+  borrowed : borrowExp g.borrowCtx g.loans g.liveAfter e = .ok []
+  /-- the result value holds no reference -/
+  valFree : refFree val = true
+
 /-- A reference-free value of a reference-free type satisfies `Ghost.post` from any valid
 invariant state covering `g.liveAfter`. -/
-public theorem Ghost.Inv.postRefFree {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
-    (hlive : ∀ x ∈ g.liveAfter, x ∈ live) :
-    ∀ {e : Exp} {ty : Ty} {val : Val},
-      (Check.typeOf g.ctx e = .ok (some ty) ∧
-          borrowExp g.borrowCtx g.loans g.liveAfter e = .ok []) →
-        (refFree val = true ∧ Lower.Ty.holdsRef ty = false) →
-        g.post e ⟨.normal val, st⟩ = true := by
-  intro e ty val ⟨ht, hb⟩ ⟨hval, hty⟩
+public theorem RefFreePost.post {g : Ghost} {live : List Nat} {st : State} {e : Exp} {val : Val}
+    (ok : RefFreePost g live st e val) : g.post e ⟨.normal val, st⟩ = true := by
+  obtain ⟨ty, ht, hty⟩ := ok.typed
   exact
     post_normal.mpr
-      ⟨ty, [], ht, hb,
-        (h.pushRefFree (ty := ty) (binder := .local) (live' := g.liveAfter ++ [g.ctx.vars.length])
-              hval hty fun x hx hlt =>
-              hlive x ((List.mem_append.mp hx).resolve_right (by grind))).congr
-          rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl⟩
+      ⟨ty, [], ht, ok.borrowed,
+        (ok.inv.pushRefFree (p := ⟨ty, .local, [], val⟩) (live' :=
+              g.liveAfter ++ [g.ctx.vars.length])
+              ⟨ok.valFree, hty, fun x hx hlt =>
+                ok.liveSub x ((List.mem_append.mp hx).resolve_right (by grind))⟩).congr
+          ⟨rfl, by simp [Ghost.value, Ghost.pushed, Ghost.pushVar], rfl⟩⟩
 
 /-- `CallsRefFree` transfers to any subterm whose callees are a subset of the outer term's. -/
 private theorem callsRefFree_of_sub {ctx : Ctx} {e e' : Exp}
@@ -195,7 +206,8 @@ public theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keep
   obtain ⟨hvisA, hpostA⟩ :=
     hka ga st.tick (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls)
       (good_iff.mpr
-        ⟨(hgood.inv.tick.mono fun _ hx => by grind [usedLevels]).congr rfl rfl rfl, ⟨ta, hta⟩, by
+        ⟨(hgood.inv.tick.mono fun _ hx => by grind [usedLevels]).congr ⟨rfl, rfl, rfl⟩, ⟨ta, hta⟩,
+          by
           simpa [ga, borrowExp, ← Ghost.usedLevels_borrowCtx, Ghost.borrowCtx] using
             (bind_eq_ok hb).imp fun _ h => h.1⟩)
   have hsecond :
@@ -204,13 +216,14 @@ public theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keep
         (∀ cv ∈ cvisits ctx g b st', cv.good = true) ∧
           ∀ out, b.eval ctx st' = some out → g.post (.seq a b) out = true := by
     intro v st' hev
-    obtain ⟨ty, _, postA⟩ := post_normal.mp (hpostA _ hev)
+    obtain ⟨ty, tgs, postA⟩ := post_normal.mp (hpostA _ hev)
     have hkb' :=
       hkb g st' (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls)
         (good_iff.mpr
-          ⟨((postA.inv.popValue (g := ga) (fun l hl => (hgood.inv.scope l hl).1)).mono fun _ =>
-                  List.mem_append_left _).congr
-              rfl rfl rfl,
+          ⟨((Ghost.inv_pop (g := ga) (p := ⟨ty, .local, tgs, v⟩)
+                      (fun l hl => (hgood.inv.scope l hl).1) postA.inv).mono
+                  fun _ => List.mem_append_left _).congr
+              ⟨rfl, rfl, rfl⟩,
             ⟨t, (hseqT ty postA.typed).symm.trans ht⟩, ⟨targets, hseqB.symm.trans hb⟩⟩)
     exact
       ⟨hkb'.1, fun out hout => by
@@ -391,39 +404,55 @@ end
 
 /-! ## Branches -/
 
+/-- Context, ghost state, runtime state, enclosing term, branch term, and targets for a branch
+check. This is data. -/
+private structure BranchSite where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- ghost state at the enclosing term -/
+  ghost : Ghost
+  /-- runtime state at the enclosing term -/
+  state : State
+  /-- enclosing branching term -/
+  exp : Exp
+  /-- branch subterm -/
+  branch : Exp
+  /-- borrow targets of the branch -/
+  branchTargets : List Target
+  /-- borrow targets of the enclosing term -/
+  expTargets : List Target
+
 /-- What a branch of a term shares with the term, as the checks see them. This is proof-only
 evidence. -/
-private structure Branch (g : Ghost) (e branch : Exp) (tb te : List Target) : Prop where
+private structure Branch (b : BranchSite) : Prop where
   /-- the types accept the branch, and a type it gives is the term's -/
   typed :
     ∃ t,
-      Check.typeOf g.ctx branch = .ok t ∧ ∀ ty, t = some ty → Check.typeOf g.ctx e = .ok (some ty)
-  /-- the borrow checker accepts the branch with `tb` -/
-  branchOk : borrowExp g.borrowCtx g.loans g.liveAfter branch = .ok tb
-  /-- the borrow checker accepts the enclosing term with `te` -/
-  expOk : borrowExp g.borrowCtx g.loans g.liveAfter e = .ok te
+      Check.typeOf b.ghost.ctx b.branch = .ok t ∧
+        ∀ ty, t = some ty → Check.typeOf b.ghost.ctx b.exp = .ok (some ty)
+  /-- the borrow checker accepts the branch with `branchTargets` -/
+  branchOk :
+    borrowExp b.ghost.borrowCtx b.ghost.loans b.ghost.liveAfter b.branch = .ok b.branchTargets
+  /-- the borrow checker accepts the enclosing term with `expTargets` -/
+  expOk : borrowExp b.ghost.borrowCtx b.ghost.loans b.ghost.liveAfter b.exp = .ok b.expTargets
   /-- every target of the branch belongs to the enclosing term's targets -/
-  sub : ∀ x ∈ tb, x ∈ te
+  sub : ∀ x ∈ b.branchTargets, x ∈ b.expTargets
   /-- the branch uses only variables that the term uses -/
-  used : ∀ x ∈ usedLevels g.ctx branch, x ∈ usedLevels g.ctx e
+  used : ∀ x ∈ usedLevels b.ghost.ctx b.branch, x ∈ usedLevels b.ghost.ctx b.exp
 
 /-- A branch that keeps the invariant, run from a good visit of the term, has good visits and an
 outcome that keeps it after the term, whose places are rooted in scope by `borrowExp_le`. -/
-private theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {tb te : List Target}
-    (spec : Branch g e branch tb te) (hkb : Keeps ctx branch) :
-    ∀ {st : State},
-      CallsRefFree ctx branch →
-        Good g e st →
-        (∀ cv ∈ cvisits ctx g branch st.tick, cv.good = true) ∧
-          ∀ out, branch.eval ctx st.tick = some out → g.post e out = true := by
-  intro st hcalls hgood
+private theorem Branch.keeps {b : BranchSite} (spec : Branch b) (hkb : Keeps b.ctx b.branch)
+    (hcalls : CallsRefFree b.ctx b.branch) (hgood : Good b.ghost b.exp b.state) :
+    (∀ cv ∈ cvisits b.ctx b.ghost b.branch b.state.tick, cv.good = true) ∧
+      ∀ out, b.branch.eval b.ctx b.state.tick = some out → b.ghost.post b.exp out = true := by
   obtain ⟨tB, htB, hsame⟩ := spec.typed
   obtain ⟨hvis, hpost⟩ :=
-    hkb g st.tick hcalls
+    hkb b.ghost b.state.tick hcalls
       (good_iff.mpr
         ⟨hgood.inv.tick.mono fun x hx =>
             List.mem_append.mpr ((List.mem_append.mp hx).imp_right (spec.used x)),
-          ⟨tB, htB⟩, ⟨tb, spec.branchOk⟩⟩)
+          ⟨tB, htB⟩, ⟨b.branchTargets, spec.branchOk⟩⟩)
   refine ⟨hvis, fun ⟨sig, st'⟩ hout => ?_⟩
   have h := hpost _ hout
   cases sig with
@@ -432,8 +461,9 @@ private theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {tb te : L
     cases post.typed.symm.trans htB
     cases post.borrowed.symm.trans spec.branchOk
     have hold := hgood.inv.scope
-    have hroots := borrowExp_le e (fun l hl => (hold l hl).2) spec.expOk
-    refine post_normal.mpr ⟨ty, te, hsame ty rfl, spec.expOk, post.inv.widenLoans ?_ ?_⟩
+    have hroots := borrowExp_le b.exp (fun l hl => (hold l hl).2) spec.expOk
+    refine
+      post_normal.mpr ⟨ty, b.expTargets, hsame ty rfl, spec.expOk, post.inv.widenLoans ⟨?_, ?_⟩⟩
     · simp only [Ghost.value, Ghost.pushed, List.mem_append, List.mem_map]
       exact fun _ hl => hl.imp_left fun ⟨x, hx, heq⟩ => ⟨x, spec.sub x hx, heq⟩
     · intro l hl
@@ -467,12 +497,12 @@ public theorem ite_keeps {ctx : Ctx} (cond : Atom) {a b : Exp} (hka : Keeps ctx 
   have hj := join_ok hj
   obtain ⟨xa, xb, sp⟩ := bind_append_ok hb
   have ka :=
-    Branch.keeps (e := .ite cond a b)
+    Branch.keeps (b := ⟨ctx, g, st, .ite cond a b, a, xa, targets⟩)
       ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩, sp.left, hb, fun _ hx => by
         simpa [sp.eq] using List.mem_append_left _ hx, fun _ hx => by simp [usedLevels, hx]⟩
       hka (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls) hgood
   have kb :=
-    Branch.keeps (e := .ite cond a b)
+    Branch.keeps (b := ⟨ctx, g, st, .ite cond a b, b, xb, targets⟩)
       ⟨⟨tb, htb, fun ty h => by rw [ht, hj.2 ty h]⟩, sp.right, hb, fun _ hx => by
         simpa [sp.eq] using List.mem_append_right _ hx, fun _ hx => by simp [usedLevels, hx]⟩
       hkb (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls) hgood
@@ -591,14 +621,21 @@ public theorem switch_keeps {ctx : Ctx} (hdr : SwitchHeader) {arms : ExpList} {d
   obtain ⟨dT, hdOk, hjoinD⟩ := hsw.2
   obtain ⟨xa, xd, sp⟩ := bind_append_ok hb
   have kd :=
-    Branch.keeps (e := .switch hdr.scrut hdr.cases arms dflt)
+    Branch.keeps (b := ⟨ctx, g, st, .switch hdr.scrut hdr.cases arms dflt, dflt, xd, targets⟩)
       ⟨⟨dT, hdOk, fun ty h => by rw [ht, hjoinD ty h]⟩, sp.right, hb, fun _ hx => by
         simpa [sp.eq] using List.mem_append_right _ hx, fun _ hx => by simp [usedLevels, hx]⟩
       hkd (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls) hgood
-  have karm := fun k arm (hat : armAt arms k = some arm) =>
+  have karm :
+    ∀ k arm,
+      armAt arms k = some arm →
+        (∀ cv ∈ cvisits ctx g arm st.tick, cv.good = true) ∧
+          ∀ out,
+            arm.eval ctx st.tick = some out →
+              g.post (.switch hdr.scrut hdr.cases arms dflt) out = true :=
+    fun k arm hat =>
     let ⟨tk, htk, hs⟩ := casesTy_at harmsOk hat
     let ⟨xk, hxk, hsub⟩ := borrowCases_at sp.left hat
-    Branch.keeps (e := .switch hdr.scrut hdr.cases arms dflt)
+    Branch.keeps (b := ⟨ctx, g, st, .switch hdr.scrut hdr.cases arms dflt, arm, xk, targets⟩)
       ⟨⟨tk, htk, fun ty h => by rw [ht, hjoinA ty (hs ty h)]⟩, hxk, hb, fun x hx => by
         simpa [sp.eq] using List.mem_append_left _ (hsub x hx), fun x hx => by
         simp [usedLevels, ExpList.mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat hx]⟩
@@ -652,48 +689,80 @@ private theorem typeOf_loop_ok {c : Check.Ctx} {hdr : LoopHeader} {body : Exp} {
       | exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
   · exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
 
+/-- Evaluation context, ghost state, header, and body of a `loop`. This is data. -/
+private structure LoopSite where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- ghost state at the loop -/
+  ghost : Ghost
+  /-- loop header -/
+  hdr : LoopHeader
+  /-- loop body -/
+  body : Exp
+
+/-- The Core loop expression for a `LoopSite`. -/
+private def LoopSite.exp (l : LoopSite) : Exp :=
+  .loop l.hdr.ty l.hdr.lo l.hdr.hi l.hdr.limit l.body
+
+/-- Live variable levels preserved across iterations of a loop. -/
+private def LoopSite.live (l : LoopSite) : List Nat :=
+  l.ghost.liveAfter ++ usedLevels l.ghost.ctx l.exp
+
+/-- Ghost state at the start of one loop body iteration. -/
+private def LoopSite.bodyGhost (l : LoopSite) : Ghost :=
+  { l.ghost with
+    ctx := { l.ghost.ctx.push (.scalar l.hdr.ty) .counter with inLoop := true },
+    liveAfter := l.live }
+
+/-- Proof-only evidence that a loop body keeps the invariant, calls only reference-free callees,
+and passes type and borrow checking in the loop context. -/
+private structure LoopStep (l : LoopSite) : Prop where
+  /-- the loop body keeps the invariant -/
+  keeps : Keeps l.ctx l.body
+  /-- every callee in the loop returns reference-free values -/
+  calls : CallsRefFree l.ctx l.exp
+  /-- the loop body type-checks in `bodyGhost` -/
+  typed : ∃ tb, Check.typeOf l.bodyGhost.ctx l.body = .ok tb
+  /-- the loop body borrow-checks in `bodyGhost` -/
+  borrowed : ∃ xb, borrowExp l.bodyGhost.borrowCtx l.ghost.loans l.live l.body = .ok xb
+
 /-- One iteration of a loop body pushes the scalar counter, runs the body from a good visit, and
 restores the loop invariant after popping the counter and any normal result. -/
-private theorem loop_step_keeps {ctx : Ctx} {g : Ghost} {hdr : LoopHeader} {body : Exp}
-    (hkb : Keeps ctx body) (hcalls : CallsRefFree ctx (.loop hdr.ty hdr.lo hdr.hi hdr.limit body)) :
-    let e : Exp := .loop hdr.ty hdr.lo hdr.hi hdr.limit body
-    let live := g.liveAfter ++ usedLevels g.ctx e
-    let bg : Ghost :=
-      { g with
-        ctx := { g.ctx.push (.scalar hdr.ty) .counter with inLoop := true }, liveAfter := live }
-    (∃ tb, Check.typeOf bg.ctx body = .ok tb) →
-      (∃ xb, borrowExp bg.borrowCtx g.loans live body = .ok xb) →
-      ∀ i s,
-        g.Inv live s →
-          (∀ cv ∈ cvisits ctx bg body (s.push (.scalar hdr.ty i)), cv.good = true) ∧
-            ∀ out,
-              (body.eval ctx (s.push (.scalar hdr.ty i))).map Outcome.pop = some out →
-                g.Inv live out.state := by
-  intro e live bg htb hxb i s hs
-  have hpush : bg.Inv (live ++ usedLevels bg.ctx body) (s.push (.scalar hdr.ty i)) :=
-    (hs.pushRefFree (ty := .scalar hdr.ty) (binder := .counter) rfl rfl fun x hx _ => by
-          rw [usedLevels_congr body (c := bg.ctx) (c' := g.ctx.push (.scalar hdr.ty) .counter)
-              rfl] at hx
-          grind [usedLevels]).congr
-      rfl rfl rfl
+private theorem loop_step_keeps {l : LoopSite} (step : LoopStep l) (i : Nat) (s : State)
+    (hs : l.ghost.Inv l.live s) :
+    (∀ cv ∈ cvisits l.ctx l.bodyGhost l.body (s.push (.scalar l.hdr.ty i)), cv.good = true) ∧
+      ∀ out,
+        (l.body.eval l.ctx (s.push (.scalar l.hdr.ty i))).map Outcome.pop = some out →
+          l.ghost.Inv l.live out.state := by
+  have hpush :
+    l.bodyGhost.Inv (l.live ++ usedLevels l.bodyGhost.ctx l.body) (s.push (.scalar l.hdr.ty i)) :=
+    (hs.pushRefFree (p := ⟨.scalar l.hdr.ty, .counter, [], .scalar l.hdr.ty i⟩)
+          ⟨rfl, rfl, fun x hx _ => by
+            rw [usedLevels_congr l.body (c := l.bodyGhost.ctx) (c' :=
+                l.ghost.ctx.push (.scalar l.hdr.ty) .counter) rfl] at hx
+            grind [LoopSite.live, LoopSite.exp, usedLevels]⟩).congr
+      ⟨rfl, rfl, rfl⟩
   obtain ⟨hvis, hpost⟩ :=
-    hkb bg _ (callsRefFree_of_sub (fun _ hs => by simp [Exp.callees, hs]) hcalls)
-      (good_iff.mpr ⟨hpush, htb, hxb⟩)
+    step.keeps l.bodyGhost _
+      (callsRefFree_of_sub (fun _ hs => by simp [LoopSite.exp, Exp.callees, hs]) step.calls)
+      (good_iff.mpr ⟨hpush, step.typed, step.borrowed⟩)
   refine ⟨hvis, fun out hev => ?_⟩
   obtain ⟨outB, hran, rfl⟩ := Option.map_eq_some_iff.mp hev
   have hp := hpost _ hran
-  have hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length := fun l hl => (hs.scope l hl).1
+  have hscope : ∀ loan ∈ l.ghost.loans, loan.holder < l.ghost.ctx.vars.length := fun loan hl =>
+    (hs.scope loan hl).1
   refine
-    Ghost.Inv.pop hscope (ty := .scalar hdr.ty) (binder := .counter)
-      (Ghost.Inv.congr (g := bg) ?_ rfl rfl rfl)
+    Ghost.Inv.pop (v := ⟨.scalar l.hdr.ty, .counter⟩) hscope
+      (Ghost.Inv.congr (g := l.bodyGhost) ?_ ⟨rfl, rfl, rfl⟩)
   cases outB with
   | mk sig st' =>
     cases sig with
-    | normal _ =>
-      obtain ⟨_, _, post⟩ := post_normal.mp hp
+    | normal v =>
+      obtain ⟨ty, tgs, post⟩ := post_normal.mp hp
       exact
-        (post.inv.popValue (g := bg) fun l hl => Nat.lt_succ_of_lt (hscope l hl)).mono fun _ =>
-          List.mem_append_left _
+        (Ghost.inv_pop (g := l.bodyGhost) (p := ⟨ty, .local, tgs, v⟩)
+              (fun loan hl => Nat.lt_succ_of_lt (hscope loan hl)) post.inv).mono
+          fun _ => List.mem_append_left _
     | brk
     | cont
     | ret _ =>
@@ -712,15 +781,15 @@ public theorem loop_keeps {ctx : Ctx} (hdr : LoopHeader) {body : Exp} (hkb : Kee
   obtain ⟨rfl, tb, htb⟩ := typeOf_loop_ok ht
   obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok hb))
   cases pure_eq_ok hb'
-  let e : Exp := .loop hdr.ty hdr.lo hdr.hi hdr.limit body
-  let live := g.liveAfter ++ usedLevels g.ctx e
+  let site : LoopSite := ⟨ctx, g, hdr, body⟩
   have hstep :=
-    loop_step_keeps hkb hcalls ⟨tb, htb⟩
-      ⟨xb, by
-        show borrowExp (g.borrowCtx.push (.scalar hdr.ty) .counter) g.loans live body = _
-        simpa only [live, ← Ghost.usedLevels_borrowCtx] using hxb⟩
-  have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := fun s hs =>
-    hs.postRefFree (fun _ => List.mem_append_left _) ⟨ht, hb⟩ ⟨rfl, rfl⟩
+    loop_step_keeps (l := site)
+      ⟨hkb, hcalls, ⟨tb, htb⟩,
+        ⟨xb, by
+          show borrowExp (g.borrowCtx.push (.scalar hdr.ty) .counter) g.loans site.live body = _
+          simpa only [site, LoopSite.live, LoopSite.exp, ← Ghost.usedLevels_borrowCtx] using hxb⟩⟩
+  have hdone : ∀ s, g.Inv site.live s → g.post site.exp ⟨.normal .unit, s⟩ = true := fun s hs =>
+    RefFreePost.post ⟨hs, fun _ => List.mem_append_left _, ⟨.unit, ht, rfl⟩, hb, rfl⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rcases List.mem_cons.mp (by simpa only [cvisits] using hcv) with rfl | hcv
     · exact good_iff.mpr hgood
@@ -733,7 +802,8 @@ public theorem loop_keeps {ctx : Ctx} (hdr : LoopHeader) {body : Exp} (hkb : Kee
       first
       |
         exact
-          Exp.iterate_inv (inv := fun _ _ s => g.Inv live s) (post := (g.post e · = true))
+          Exp.iterate_inv (inv := fun _ _ s => g.Inv site.live s) (post :=
+            (g.post site.exp · = true))
             ⟨hdone _, fun h ran _ => (hstep _ _ h).2 _ ran, fun h ran =>
               hdone _ ((hstep _ _ h).2 _ ran), fun h ran => by
               rw [post_exit (by simp)]

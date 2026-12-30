@@ -57,24 +57,23 @@ public theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
 /-! ## The places whose types hold references -/
 
 /-- A variable's cell exists and has the shape of the variable's type. -/
-public theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
-    ∀ {idx : Nat} {var : Check.Var},
-      g.ctx.vars[idx]? = some var →
-        ∃ v, st.cellAt (g.base + level g.ctx idx) = some v ∧ shapeOk var.ty v = true := by
-  intro idx var hvar
+public theorem LiveInv.varCell (s : LiveInv) {idx : Nat} {var : Check.Var}
+    (hvar : s.ghost.ctx.vars[idx]? = some var) :
+    ∃ v,
+      s.state.cellAt (s.ghost.base + level s.ghost.ctx idx) = some v ∧ shapeOk var.ty v = true := by
   have hidx := (List.getElem?_eq_some_iff.mp hvar).1
-  have hcell := cellAt_var h.len hidx
-  cases hv : st.cells[idx]? with
-  | none => grind [h.len, List.getElem?_eq_none_iff]
-  | some v => exact ⟨v, hcell.trans hv, h.shapes _ _ v (Ghost.varTy_level hvar) (hcell.trans hv)⟩
+  have hcell := cellAt_var s.inv.len hidx
+  cases hv : s.state.cells[idx]? with
+  | none => grind [s.inv.len, List.getElem?_eq_none_iff]
+  | some v =>
+    exact ⟨v, hcell.trans hv, s.inv.shapes _ _ v (Ghost.varTy_level hvar) (hcell.trans hv)⟩
 
 /-- A variable in scope resolves to the start of its cell. -/
-public theorem resolve_var {g : Ghost} {st : State}
-    (hlen : st.cells.length = g.base + g.ctx.vars.length) :
-    ∀ {width : Width} {idx : Nat} {path : Path},
-      idx < g.ctx.vars.length →
-        (Place.var idx).resolve width st = some path → path = ⟨g.base + level g.ctx idx, []⟩ := by
-  intro width idx path hidx hr
+public theorem resolve_var (s : InvState) {idx : Nat} {path : Path}
+    (hidx : idx < s.ghost.ctx.vars.length)
+    (hr : (Place.var idx).resolve s.width s.state = some path) :
+    path = ⟨s.ghost.base + level s.ghost.ctx idx, []⟩ := by
+  have hlen := s.inv.len
   simp only [Place.resolve] at hr
   split at hr <;> grind [level]
 
@@ -113,7 +112,7 @@ public theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g
             (∃ idx, p = .var idx) ∨ ∃ pf : PairField, PairFieldPlace g.ctx p t pf)
   | .var idx, _, ht => by
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht
-    obtain ⟨v, _, hv⟩ := h.varCell hvar
+    obtain ⟨v, _, hv⟩ := LiveInv.varCell ⟨g, live, st, h⟩ hvar
     exact ⟨⟨v, hv⟩, fun _ => .inl ⟨idx, rfl⟩⟩
   | .field base k, _, ht => by
     obtain ⟨_, _, hfld⟩ := placeTy_field ht

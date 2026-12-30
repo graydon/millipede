@@ -57,7 +57,7 @@ private theorem Scoped.post {g : Ghost} {exp body : Exp} {bound : Pushed} {targe
       rw [State.eq_push_pop hc] at hinv'
       exact
         Ghost.Inv.drop (d := ⟨st.pop, { bound with v := u }, ⟨tyw, .local, tW, w⟩, targets⟩)
-          ⟨hinv'.congr rfl rfl rfl, hscope, hs.escapes tW post.borrowed, fun x hx =>
+          ⟨hinv'.congr ⟨rfl, rfl, rfl⟩, hscope, hs.escapes tW post.borrowed, fun x hx =>
             Nat.le_trans (borrowExp_le exp (fun l hl => (hs.scope l hl).2) hs.borrowed x hx)
               (Nat.sub_le _ _)⟩
   | brk
@@ -72,7 +72,7 @@ private theorem Scoped.post {g : Ghost} {exp body : Exp} {bound : Pushed} {targe
       simp [hc, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at this
     | cons u _ =>
       rw [State.eq_push_pop hc] at hinv
-      exact Ghost.inv_iff.mpr (Ghost.inv_pop hscope (by simp) hinv)
+      exact Ghost.inv_iff.mpr (Ghost.inv_pop (p := { bound with v := u }) hscope hinv)
 
 /-! ## `let` -/
 
@@ -116,7 +116,7 @@ public theorem letIn_keeps {ctx : Ctx} (ty : Ty) {bound body : Exp} (hkb : Keeps
   obtain ⟨hvisB, hpostB⟩ :=
     hkb gb st.tick (fun _ hs => hcalls _ (by simp [Exp.callees, hs]))
       (good_iff.mpr
-        ⟨(hgood.inv.tick.mono fun _ hx => by grind [usedLevels]).congr rfl rfl rfl, ⟨tb, htb⟩,
+        ⟨(hgood.inv.tick.mono fun _ hx => by grind [usedLevels]).congr ⟨rfl, rfl, rfl⟩, ⟨tb, htb⟩,
           ⟨tB, hB⟩⟩)
   have hbodyK :
     ∀ {v st'},
@@ -134,7 +134,7 @@ public theorem letIn_keeps {ctx : Ctx} (ty : Ty) {bound body : Exp} (hkb : Keeps
     have hkd' :=
       hkd g1 (st'.push v) (fun _ hs => hcalls _ (by simp [Exp.callees, hs]))
         (good_iff.mpr
-          ⟨(postB.inv.mono fun _ => List.mem_append_left _).congr rfl rfl rfl, ⟨t, hbody'⟩,
+          ⟨(postB.inv.mono fun _ => List.mem_append_left _).congr ⟨rfl, rfl, rfl⟩, ⟨t, hbody'⟩,
             ⟨tV, hV'⟩⟩)
     exact
       ⟨hkd'.1, fun o hbev =>
@@ -239,75 +239,107 @@ private theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List N
         ⟨tk, tk',
           ⟨armOk.borrowed, armOk.escaped, fun _ hx => List.mem_append_right _ (armOk.subset _ hx)⟩⟩
 
-/-- Proof-only evidence extracted from a well-checked enum `match` expression at a good visit. -/
-private structure MatchChecked (g : Ghost) (st : State) (scrut : Place) (arms : ExpList)
-    (payloads : TyList) (t : Option Ty) (targets : List Target) : Prop where
-  /-- the match starts at a good visit and has type `t` -/
-  goodTy : Good g (.matchEnum scrut arms) st ∧ Check.typeOf g.ctx (.matchEnum scrut arms) = .ok t
-  /-- the scrutinee has enum type with payload list `payloads`, and the arms type-check to `t` -/
-  scrutArmsTy :
-    (∃ lin, Check.placeTy g.ctx scrut = .ok (.enum payloads lin)) ∧
-      Check.armsTy g.ctx payloads arms = .ok t
-  /-- the match and its arms borrow-check to `targets` -/
-  borrowed :
-    borrowExp g.borrowCtx g.loans g.liveAfter (.matchEnum scrut arms) = .ok targets ∧
-      borrowArms g.borrowCtx g.loans g.liveAfter payloads arms = .ok targets
+/-- Evaluation context, ghost state, runtime state, scrutinee, arms, payloads, result type, and
+borrow targets of an enum `match`. This is data. -/
+private structure MatchEnv where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- ghost state at the `match` -/
+  ghost : Ghost
+  /-- runtime state at the `match` -/
+  state : State
+  /-- scrutinee place -/
+  scrut : Place
+  /-- match arm expressions -/
+  arms : ExpList
+  /-- payload types of the scrutinee enum -/
+  payloads : TyList
+  /-- result type of the `match` -/
+  ty : Option Ty
+  /-- borrow targets of the `match` -/
+  targets : List Target
 
-/-- Proof-only evidence that evaluating an enum `match` scrutinee selects `arm` with `tag` and
-`payload`. -/
-private structure MatchPick (width : Width) (st : State) (scrut : Place) (arms : ExpList)
-    (tag : Nat) (payload : Val) (arm : Exp) : Prop where
-  /-- the scrutinee place resolves and holds `.enum tag payload` -/
-  scrutEval : ∃ path, scrut.resolve width st = some path ∧ st.get path = some (.enum tag payload)
-  /-- `arm` is the arm at index `tag` -/
-  armAt : armAt arms tag = some arm
+/-- Selected arm data for one runtime enum `match` step. This is data. -/
+private structure MatchArm where
+  /-- matched constructor tag -/
+  tag : Nat
+  /-- matched constructor payload value -/
+  payload : Val
+  /-- arm expression at `tag` -/
+  arm : Exp
+
+/-- Proof-only evidence extracted from a well-checked enum `match` expression at a good visit. -/
+private structure MatchChecked (m : MatchEnv) : Prop where
+  /-- the match starts at a good visit -/
+  good : Good m.ghost (.matchEnum m.scrut m.arms) m.state
+  /-- the match has type `m.ty` -/
+  typed : Check.typeOf m.ghost.ctx (.matchEnum m.scrut m.arms) = .ok m.ty
+  /-- the scrutinee has enum type with payload list `m.payloads` -/
+  scrutTy : ∃ lin, Check.placeTy m.ghost.ctx m.scrut = .ok (.enum m.payloads lin)
+  /-- the arms type-check to `m.ty` -/
+  armsTy : Check.armsTy m.ghost.ctx m.payloads m.arms = .ok m.ty
+  /-- the match borrow-checks to `m.targets` -/
+  borrowed :
+    borrowExp m.ghost.borrowCtx m.ghost.loans m.ghost.liveAfter (.matchEnum m.scrut m.arms) =
+      .ok m.targets
+  /-- the arms borrow-check to `m.targets` -/
+  armsBorrow :
+    borrowArms m.ghost.borrowCtx m.ghost.loans m.ghost.liveAfter m.payloads m.arms = .ok m.targets
+
+/-- Proof-only evidence that evaluating an enum `match` scrutinee selects arm `a`. -/
+private structure MatchPick (m : MatchEnv) (a : MatchArm) : Prop where
+  /-- the scrutinee place resolves and holds `.enum a.tag a.payload` -/
+  scrutEval :
+    ∃ path,
+      m.scrut.resolve m.ctx.width m.state = some path ∧
+        m.state.get path = some (.enum a.tag a.payload)
+  /-- `a.arm` is the arm at index `a.tag` -/
+  armAt : armAt m.arms a.tag = some a.arm
 
 /-- Evaluating any selected arm of a checked enum `match` produces good visits and a valid
 post-state after popping the payload variable. -/
-private theorem matchEnum_arm_keeps {ctx : Ctx} {g : Ghost} {scrut : Place} {arms : ExpList}
-    (hka : KeepsArms ctx arms) (hcalls : CallsRefFree ctx (.matchEnum scrut arms)) :
-    ∀ {st : State} {payloads : TyList} {t : Option Ty} {targets : List Target} {tag : Nat}
-      {payload : Val} {arm : Exp},
-      MatchChecked g st scrut arms payloads t targets →
-        MatchPick ctx.width st scrut arms tag payload arm →
-        (∀ cv ∈ cvisits ctx (g.arm payloads tag) arm (st.tick.push payload), cv.good = true) ∧
-          ∀ out,
-            arm.eval ctx (st.tick.push payload) = some out →
-              g.post (.matchEnum scrut arms) out.pop = true := by
-  intro st payloads t targets tag payload arm chk pick
+private theorem matchEnum_arm_keeps {m : MatchEnv} {a : MatchArm} (hka : KeepsArms m.ctx m.arms)
+    (hcalls : CallsRefFree m.ctx (.matchEnum m.scrut m.arms)) (chk : MatchChecked m)
+    (pick : MatchPick m a) :
+    (∀ cv ∈ cvisits m.ctx (m.ghost.arm m.payloads a.tag) a.arm (m.state.tick.push a.payload),
+        cv.good = true) ∧
+      ∀ out,
+        a.arm.eval m.ctx (m.state.tick.push a.payload) = some out →
+          m.ghost.post (.matchEnum m.scrut m.arms) out.pop = true := by
   obtain ⟨path, hres, hget⟩ := pick.scrutEval
-  obtain ⟨_, hpt⟩ := chk.scrutArmsTy.1
-  obtain ⟨pty, armTy⟩ := armsTy_at chk.scrutArmsTy.2 pick.armAt
-  obtain ⟨tk, tk', armBr⟩ := borrowArms_at chk.borrowed.2 pick.armAt armTy.payloadAt
-  have hplace := resolve_placeAt (width := ctx.width) chk.goodTy.1.inv hpt hres
+  obtain ⟨_, hpt⟩ := chk.scrutTy
+  obtain ⟨pty, armTy⟩ := armsTy_at chk.armsTy pick.armAt
+  obtain ⟨tk, tk', armBr⟩ := borrowArms_at chk.armsBorrow pick.armAt armTy.payloadAt
+  have hplace := resolve_placeAt ⟨m.ghost, _, m.state, m.ctx.width, chk.good.inv⟩ hpt hres
   have hfree := hplace.ty.enum
-  rw [show g.arm payloads tag = g.pushVar pty .payload by
+  rw [show m.ghost.arm m.payloads a.tag = m.ghost.pushVar pty .payload by
       simp [Ghost.arm, Ghost.pushVar, armTy.payloadAt]]
   have hpush :=
-    chk.goodTy.1.inv.tick.pushRefFree (ty := pty) (binder := .payload) (live' :=
-      (g.pushVar pty .payload).liveAfter ++ usedLevels (g.pushVar pty .payload).ctx arm)
-      (by simpa [refFree, pointsBelow] using refFree_of_shapeOk hfree (hplace.shape _ hget))
-      (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hfree) armTy.payloadAt) fun x hx _ =>
-      by
-      simp only [Ghost.pushVar, List.mem_append] at hx
-      rw [usedLevels_congr arm (c := g.ctx.push pty .payload) (c' := g.ctx.push .unit .payload)
-          rfl] at hx
-      exact
-        List.mem_append.mpr
-          (hx.imp_right fun hx => by
-            simp [usedLevels,
-              ExpList.mem_of_armAt (fs := usedArms g.ctx) (fun _ _ => rfl) pick.armAt hx])
+    chk.good.inv.tick.pushRefFree (p := ⟨pty, .payload, [], a.payload⟩) (live' :=
+      (m.ghost.pushVar pty .payload).liveAfter ++
+        usedLevels (m.ghost.pushVar pty .payload).ctx a.arm)
+      ⟨by simpa [refFree, pointsBelow] using refFree_of_shapeOk hfree (hplace.shape _ hget),
+        holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hfree) armTy.payloadAt, fun x hx _ =>
+        by
+        simp only [Ghost.pushVar, List.mem_append] at hx
+        rw [usedLevels_congr a.arm (c := m.ghost.ctx.push pty .payload) (c' :=
+            m.ghost.ctx.push .unit .payload) rfl] at hx
+        exact
+          List.mem_append.mpr
+            (hx.imp_right fun hx => by
+              simp [usedLevels,
+                ExpList.mem_of_armAt (fs := usedArms m.ghost.ctx) (fun _ _ => rfl) pick.armAt hx])⟩
   obtain ⟨hvis, hpost⟩ :=
     hka.at pick.armAt _ _ (fun s hs => hcalls s (by simp [Exp.callees, callees_at pick.armAt s hs]))
       (good_iff.mpr ⟨hpush, armTy.typed, ⟨tk, armBr.borrowed⟩⟩)
   refine
     ⟨hvis, fun out hout =>
-      Scoped.post (exp := .matchEnum scrut arms) (body := arm) (bound := ⟨pty, .payload, [], .unit⟩)
-        (targets := targets)
-        ⟨chk.goodTy.1.inv.scope, chk.borrowed.1, fun tW hW => by
+      Scoped.post (exp := .matchEnum m.scrut m.arms) (body := a.arm) (bound :=
+        ⟨pty, .payload, [], .unit⟩) (targets := m.targets)
+        ⟨chk.good.inv.scope, chk.borrowed, fun tW hW => by
           cases hW.symm.trans armBr.borrowed
           exact ⟨tk', ⟨⟨_, armBr.escaped⟩, armBr.subset⟩⟩, fun tyw htyw => by
-          rw [chk.goodTy.2, armTy.sameResult tyw htyw]⟩
+          rw [chk.typed, armTy.sameResult tyw htyw]⟩
         (hpost out hout)⟩
 
 /-- An enum `match` keeps the invariant when its arms do: the matched constructor's payload,
@@ -329,8 +361,14 @@ public theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList)
     rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl scrut, hpt] at hty
     cases hty
     exact hb
-  have chk : MatchChecked g st scrut arms payloads t targets :=
-    ⟨⟨hgood, ht⟩, ⟨⟨lin, hpt⟩, ht'⟩, ⟨hb, hbA⟩⟩
+  let env : MatchEnv := ⟨ctx, g, st, scrut, arms, payloads, t, targets⟩
+  have chk : MatchChecked env :=
+    { good := hgood
+      typed := ht
+      scrutTy := ⟨lin, hpt⟩
+      armsTy := ht'
+      borrowed := hb
+      armsBorrow := hbA }
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rw [cvisits] at hcv
     simp only [hpt, List.mem_cons, cvisitArm_eq] at hcv
@@ -339,12 +377,12 @@ public theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList)
     · split at hcv <;> (try split at hcv) <;> (try split at hcv)
       all_goals
         first
-        | exact (matchEnum_arm_keeps hka hcalls chk ⟨⟨_, ‹_›, ‹_›⟩, ‹_›⟩).1 cv hcv
+        | exact (matchEnum_arm_keeps (a := ⟨_, _, _⟩) hka hcalls chk ⟨⟨_, ‹_›, ‹_›⟩, ‹_›⟩).1 cv hcv
         | cases hcv
   · simp only [Exp.eval, ExpList.evalArm_eq] at hout
     split at hout <;> (try split at hout) <;> try cases hout
     obtain ⟨o, hbind, rfl⟩ := Option.map_eq_some_iff.mp hout
     obtain ⟨arm, hat, hev⟩ := Option.bind_eq_some_iff.mp hbind
-    exact (matchEnum_arm_keeps hka hcalls chk ⟨⟨_, ‹_›, ‹_›⟩, hat⟩).2 o hev
+    exact (matchEnum_arm_keeps (a := ⟨_, _, arm⟩) hka hcalls chk ⟨⟨_, ‹_›, ‹_›⟩, hat⟩).2 o hev
 
 end Millipede.Borrow.NoAlias

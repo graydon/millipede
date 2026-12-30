@@ -216,41 +216,66 @@ private theorem PlaceAt.field_step {st : State} {bp : Path} {fs : TyList} {l : B
       simp [shapeOk, rpt.firstNoRef, rpt.secondNoRef]
   · exact .of_cell (holdsRef_fieldTy hfree hk) (ih.cell hfree)
 
+/-- A ghost state, live variable set, and runtime state carrying `Ghost.Inv`. This is a mix of
+data and proof evidence. -/
+public structure LiveInv where
+  /-- borrow checker ghost state -/
+  ghost : Ghost
+  /-- live variable levels -/
+  live : List Nat
+  /-- runtime evaluation state -/
+  state : State
+  /-- the ghost invariant holds for `(ghost, live, state)` -/
+  inv : ghost.Inv live state
+
+/-- A ghost state, live variable set, runtime state, and target word width carrying `Ghost.Inv`.
+This is a mix of data and proof evidence. -/
+public structure InvState where
+  /-- borrow checker ghost state -/
+  ghost : Ghost
+  /-- live variable levels -/
+  live : List Nat
+  /-- runtime evaluation state -/
+  state : State
+  /-- target word width -/
+  width : Width
+  /-- the ghost invariant holds for `(ghost, live, state)` -/
+  inv : ghost.Inv live state
+
 /-- A variable place satisfies `PlaceAt` at its resolved path. -/
-private theorem resolve_placeAt_var {g : Ghost} {live : List Nat} {st : State} {width : Width}
-    (hinv : g.Inv live st) :
-    ∀ {idx : Nat} {t : Ty} {path : Path},
-      Check.placeTy g.ctx (.var idx) = .ok t →
-        (Place.var idx).resolve width st = some path → PlaceAt st t path := by
-  intro idx t path ht hp
+private theorem resolve_placeAt_var (s : InvState) {idx : Nat} {t : Ty} {path : Path}
+    (ht : Check.placeTy s.ghost.ctx (.var idx) = .ok t)
+    (hp : (Place.var idx).resolve s.width s.state = some path) : PlaceAt s.state t path := by
   simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at ht
-  rcases hvar : g.ctx.vars[idx]? with _ | var <;>
+  rcases hvar : s.ghost.ctx.vars[idx]? with _ | var <;>
     simp [hvar, bind, Except.bind, pure, Except.pure] at ht
   simp only [Place.resolve] at hp
   split at hp <;> cases hp
-  rw [← ht, show st.cells.length - 1 - idx = g.base + level g.ctx idx by grind [hinv.len, level]]
-  have hv : st.cellAt (g.base + level g.ctx idx) = some st.cells[idx] := by
-    rw [cellAt_var hinv.len (List.getElem?_eq_some_iff.mp hvar).1]
-    exact List.getElem?_eq_getElem (by grind [hinv.len])
-  have hs := hinv.shapes _ _ _ (Ghost.varTy_level hvar) hv
+  rw [← ht,
+    show s.state.cells.length - 1 - idx = s.ghost.base + level s.ghost.ctx idx by
+      grind [s.inv.len, level]]
+  have hv : s.state.cellAt (s.ghost.base + level s.ghost.ctx idx) = some s.state.cells[idx] := by
+    rw [cellAt_var s.inv.len (List.getElem?_eq_some_iff.mp hvar).1]
+    exact List.getElem?_eq_getElem (by grind [s.inv.len])
+  have hs := s.inv.shapes _ _ _ (Ghost.varTy_level hvar) hv
   exact
     ⟨⟨_, hs⟩, fun _ hw => by simp_all [State.get_eq, Val.get], fun hr => by
       simp [hv, refFree_of_shapeOk hr hs]⟩
 
 /-- The value at the path a place resolves to has the shape of the place's type, and lies in a
 cell without references when the type holds none. -/
-public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
-    (hinv : g.Inv live st) :
+public theorem resolve_placeAt (s : InvState) :
     ∀ {p : Place} {t : Ty} {path : Path},
-      Check.placeTy g.ctx p = .ok t → p.resolve width st = some path → PlaceAt st t path
-  | .var _, _, _, ht, hp => resolve_placeAt_var hinv ht hp
+      Check.placeTy s.ghost.ctx p = .ok t →
+        p.resolve s.width s.state = some path → PlaceAt s.state t path
+  | .var _, _, _, ht, hp => resolve_placeAt_var s ht hp
   | .field base k, _, _, ht, hp => by
     obtain ⟨_, htb, ht⟩ :=
       bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
-    cases hbp : base.resolve width st <;>
+    cases hbp : base.resolve s.width s.state <;>
       simp only [Place.resolve, hbp, reduceCtorEq, Option.some.injEq] at hp
     subst hp
-    have ih := resolve_placeAt hinv htb hbp
+    have ih := resolve_placeAt s htb hbp
     split at ht <;> (try split at ht) <;> try exact absurd ht throw_ne_ok
     rw [pure_eq_ok ht]
     exact ih.field_step ‹_›
@@ -261,7 +286,7 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
     simp only [Place.resolve] at hp
     split at hp <;> try cases hp
     next _ _ hbp _ =>
-      have ih := resolve_placeAt hinv htb hbp
+      have ih := resolve_placeAt s htb hbp
       split at ht <;> try exact absurd ht throw_ne_ok
       all_goals
         rw [pure_eq_ok ht]
@@ -275,18 +300,18 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
         rename_i array start len hsl _
         exact
           .of_cell (shapeOk_slice (ih.shape _ hsl)).1
-            (get_pointsAt hinv.cells hsl ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held]))
+            (get_pointsAt s.inv.cells hsl ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held]))
   | .deref base, _, _, ht, hp => by
     obtain ⟨_, htb, ht⟩ :=
       bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
     simp only [Place.resolve] at hp
     split at hp <;> try cases hp
-    have ih := resolve_placeAt hinv htb ‹_›
+    have ih := resolve_placeAt s htb ‹_›
     split at ht <;> try exact absurd ht throw_ne_ok
     rw [pure_eq_ok ht]
     split at hp <;> cases hp
     exact
       .of_cell (shapeOk_ref (ih.shape _ ‹_›)).1
-        (get_pointsAt hinv.cells ‹_› ⟨[], ⟨_, none⟩⟩ (by simp [held]))
+        (get_pointsAt s.inv.cells ‹_› ⟨[], ⟨_, none⟩⟩ (by simp [held]))
 
 end Millipede.Borrow.NoAlias

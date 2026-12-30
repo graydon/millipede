@@ -64,12 +64,13 @@ public structure DropOk (g : Ghost) (d : Drop) (live : List Nat) : Prop where
 /-- Popping both the pushed value and the dropped variable recovers the invariant on `d.st`. -/
 private theorem DropOk.popBelow {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
     g.Inv (live ++ [g.ctx.vars.length + 1]) d.st :=
-  Ghost.inv_pop h.scope (by simp)
+  Ghost.inv_pop h.scope
     (Ghost.inv_pop
       (fun l hl =>
-        (List.mem_append.mp hl).elim (fun hm => by grind [Ghost.pushVar, Check.Ctx.push]) fun hl =>
+        (List.mem_append.mp hl).elim
+          (fun hm => by grind [Ghost.pushed, Ghost.pushVar, Check.Ctx.push]) fun hl =>
           Nat.lt_succ_of_lt (h.scope l hl))
-      (by simp [Ghost.pushed]) h.inv)
+      h.inv)
 
 /-- Every loan of the top value in the pre-drop checker state comes from `d.value.targets`. -/
 private theorem DropOk.topLoan_mem {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
@@ -221,11 +222,11 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
             simp [State.push, hlen, Nat.add_assoc]),
         h.rooted, fun x hx =>
         Ghost.covered_of_map (h.inv.covered (g.ctx.vars.length + 1, x) (by simp [h.heldAt_two, hx]))
-          ⟨rfl, DropOk.exclusiveAt_top g d x⟩ fun l hl hh hr =>
-          h.topLoan_kept hl hh fun he => by
-            have := hroot x hx
-            change g.base + l.target.root = x.span.path.root at hr
-            omega,
+          ⟨rfl, DropOk.exclusiveAt_top g d x, fun l hl hh hr =>
+            h.topLoan_kept hl hh fun he => by
+              have := hroot x hx
+              change g.base + l.target.root = x.span.path.root at hr
+              omega⟩,
         h.drop_pairs⟩
 
 end Millipede.Borrow.NoAlias

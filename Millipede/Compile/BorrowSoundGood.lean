@@ -346,26 +346,35 @@ private theorem mem_atomLevels {ctx : Check.Ctx} {args : List Atom} {idx : Nat}
     (h : Atom.var idx ∈ args) : level ctx idx ∈ atomLevels ctx args :=
   List.mem_filterMap.mpr ⟨.var idx, h, rfl⟩
 
+/-- Proof-only evidence that argument variable `x` and by-reference argument variable `y` are
+distinct variables passed in `call`. -/
+private structure LinkedArgPair (call : CallCtx) (x y : Nat) (varY : Check.Var) : Prop where
+  /-- variable `x` appears among the call's arguments -/
+  xMem : Atom.var x ∈ call.args
+  /-- variable `y` is passed for a parameter of type `varY.ty` -/
+  yZip : (varY.ty, Atom.var y) ∈ call.sig.params.zip call.args
+  /-- variable `y` has binding `varY` in the checker context -/
+  varAt : call.ghost.ctx.vars[y]? = some varY
+  /-- parameter `y` is passed by reference -/
+  byRef : varY.ty.isByRef = true
+  /-- variables `x` and `y` have distinct levels -/
+  ne : level call.ghost.ctx x ≠ level call.ghost.ctx y
+
 /-- An argument variable has no loan on another argument variable passed for a reference or
 slice parameter, because the checker would have refused passing the second. -/
-private theorem GoodCall.not_linked {call : CallCtx} (hc : GoodCall call) :
-    ∀ {x y : Nat} {varY : Check.Var} {spanX spanY : Span},
-      (Atom.var x ∈ call.args ∧ (varY.ty, Atom.var y) ∈ call.sig.params.zip call.args) →
-        (call.ghost.ctx.vars[y]? = some varY ∧ varY.ty.isByRef = true) →
-        level call.ghost.ctx x ≠ level call.ghost.ctx y →
-        call.ghost.linked (level call.ghost.ctx x) (level call.ghost.ctx y) ⟨[], spanX⟩
-            ⟨[], spanY⟩ =
-          false := by
-  intro x y varY spanX spanY hmem hvar hne
-  have hacc := hc.access (Atom.var y, varY.ty) (mem_zip_swap hmem.2)
+private theorem GoodCall.not_linked {call : CallCtx} {x y : Nat} {varY : Check.Var}
+    {spanX spanY : Span} (hc : GoodCall call) (hp : LinkedArgPair call x y varY) :
+    call.ghost.linked (level call.ghost.ctx x) (level call.ghost.ctx y) ⟨[], spanX⟩ ⟨[], spanY⟩ =
+      false := by
+  have hacc := hc.access (Atom.var y, varY.ty) (mem_zip_swap hp.yZip)
   cases hl :
     call.ghost.linked (level call.ghost.ctx x) (level call.ghost.ctx y) ⟨[], spanX⟩ ⟨[], spanY⟩
   · rfl
   obtain ⟨loan, hloan, link⟩ := Ghost.linked_iff.mp hl
   have hfree :=
-    access_var_ok hacc loan hloan (by simp [link.holder, mem_atomLevels hmem.1])
-      (by grind [link.holder]) link.targetRoot
-  have hexcl := exclusiveAt_var hvar.1 hvar.2 (span := spanY)
+    access_var_ok hacc loan hloan (by simp [link.holder, mem_atomLevels hp.xMem])
+      (by grind [link.holder, hp.ne]) link.targetRoot
+  have hexcl := exclusiveAt_var hp.varAt hp.byRef (span := spanY)
   have := link.targetExcl
   simp_all
 
@@ -419,9 +428,9 @@ private theorem GoodCall.pair_ok {call : CallCtx} (hc : GoodCall call) (width : 
     have hne : level call.ghost.ctx x ≠ level call.ghost.ctx y := by grind [level]
     have hpair :=
       (Ghost.inv_iff.mp hc.inv).pairs _ (hc.varHeld hx hxV.hasSpan) _ (hc.varHeld hy hyV.hasSpan)
-    have hnlXY := hc.not_linked ⟨hxa, hmem'⟩ ⟨hvar', hyV.isByRef⟩ hne (spanX := b.1) (spanY := b'.1)
+    have hnlXY := hc.not_linked (spanX := b.1) (spanY := b'.1) ⟨hxa, hmem', hvar', hyV.isByRef, hne⟩
     have hnlYX :=
-      hc.not_linked ⟨hya, hmem⟩ ⟨hvar, hxV.isByRef⟩ hne.symm (spanX := b'.1) (spanY := b.1)
+      hc.not_linked (spanX := b'.1) (spanY := b.1) ⟨hya, hmem, hvar, hxV.isByRef, hne.symm⟩
     simp only [Ghost.pairOk, hnlXY, hnlYX, exclusiveAt_var hvar hxV.isByRef,
       exclusiveAt_var hvar' hyV.isByRef, Bool.or_false, Bool.not_and] at hpair
     cases hov : b.1.overlaps b'.1

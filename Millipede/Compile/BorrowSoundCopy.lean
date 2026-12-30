@@ -157,8 +157,8 @@ private theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targ
         (h.inv.cells v (State.cellAt_mem hcell)).1, (h.inv.cells v (State.cellAt_mem hcell)).2,
         h.inv.shapes lvl ty v h.varTy hcell, h.rooted, fun x hx =>
         Ghost.covered_of_map (h.inv.covered _ (mem_heldAt hlvl ⟨v, hcell, hx⟩))
-          ⟨rfl, by simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, h.varTy]⟩ fun l hl hh _ =>
-          by simp [Ghost.pushed, h.inherits l hl hh],
+          ⟨rfl, by simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, h.varTy], fun l hl hh _ =>
+            by simp [Ghost.pushed, h.inherits l hl hh]⟩,
         h.pairOk_push hcell⟩
 
 /-! ## Atoms -/
@@ -188,8 +188,9 @@ public theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) 
       Except.ok.injEq] at hb' <;>
     subst hb'
   · exact
-      hinv.postRefFree (fun _ => List.mem_append_left _) ⟨hty, hb⟩
-        ⟨refFree_of_shapeOk hr (hinv.shapes _ _ v (Ghost.varTy_level hvar) hcell), hr⟩
+      RefFreePost.post
+        ⟨hinv, fun _ => List.mem_append_left _, ⟨var.ty, hty, hr⟩, hb,
+          refFree_of_shapeOk hr (hinv.shapes _ _ v (Ghost.varTy_level hvar) hcell)⟩
   · refine
       post_normal.mpr
         ⟨var.ty, _, hty, hb,

@@ -40,9 +40,10 @@ public theorem keeps_of_refFree_value {ctx : Ctx} {e : Exp}
   cases hborrow g.borrowCtx g.loans g.liveAfter _ hbt
   obtain ⟨ty, rfl, hfree⟩ := htype _ _ ht
   have hpush :=
-    (Ghost.inv_iff.mp hgood.1.1 : g.Inv _ st.tick).pushRefFree (ty := ty) (binder := .local)
-      (live' := g.liveAfter ++ [g.ctx.vars.length]) hv hfree fun x hx hlt =>
-      List.mem_append_left _ ((List.mem_append.mp hx).resolve_right (by grind))
+    (Ghost.inv_iff.mp hgood.1.1 : g.Inv _ st.tick).pushRefFree (p := ⟨ty, .local, [], v⟩) (live' :=
+      g.liveAfter ++ [g.ctx.vars.length])
+      ⟨hv, hfree, fun x hx hlt =>
+        List.mem_append_left _ ((List.mem_append.mp hx).resolve_right (by grind))⟩
   simpa [Ghost.post, hsig, ht, hbt, hst, Ghost.pushVar] using Ghost.inv_iff.mpr hpush
 
 /-- A monadic bind ending in `pure []` succeeds only with the empty target list. -/
@@ -235,17 +236,24 @@ public theorem throw_ne_ok {α : Type} {msg : String} {a : α} :
     (throw msg : Except String α) ≠ .ok a :=
   nofun
 
+/-- Proof-only evidence extracted from a well-typed aggregate construction. -/
+private structure MkTyOk (ctx : Check.Ctx) (ty : Ty) (args : List Atom) (t : Option Ty) : Prop where
+  /-- the expression has type `some ty` -/
+  tyEq : t = some ty
+  /-- the aggregate type holds no reference -/
+  noRef : Lower.Ty.holdsRef ty = false
+  /-- the argument atoms match reference-free field types -/
+  argTys : ∃ tys, Check.checkArgs ctx tys args = .ok () ∧ ∀ t' ∈ tys, Lower.Ty.holdsRef t' = false
+
 /-- A construction the types accept has a type without references, built from such atoms. -/
 private theorem typeOf_mk_ok {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
-    (h : Check.typeOf ctx (.mk ty args) = .ok t) :
-    (t = some ty ∧ Lower.Ty.holdsRef ty = false) ∧
-      ∃ tys, Check.checkArgs ctx tys args = .ok () ∧ ∀ t' ∈ tys, Lower.Ty.holdsRef t' = false := by
+    (h : Check.typeOf ctx (.mk ty args) = .ok t) : MkTyOk ctx ty args t := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
   split at h
   · cases h
   cases ty <;> (repeat' split at h) <;> cases h <;> simp_all [Lower.Ty.holdsRef]
-  · exact ⟨_, ‹_›, fun _ ht' => by simp_all [List.eq_of_mem_replicate ht']⟩
-  · exact ⟨_, ‹_›, holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using ‹_›)⟩
+  · exact ⟨rfl, ‹_›, _, ‹_›, fun _ ht' => by simp_all [List.eq_of_mem_replicate ht']⟩
+  · exact ⟨rfl, ‹_›, _, ‹_›, holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using ‹_›)⟩
 
 /-- Aggregate constructions keep the invariant. -/
 public theorem keeps_mk (ctx : Ctx) (ty : Ty) (args : List Atom) : Keeps ctx (.mk ty args) :=
@@ -253,7 +261,7 @@ public theorem keeps_mk (ctx : Ctx) (ty : Ty) (args : List Atom) : Keeps ctx (.m
     (fun g st _out hg h => by
       simp only [CVisit.good, Bool.and_eq_true] at hg
       obtain ⟨_, ht⟩ := isSome_toOption hg.1.2
-      obtain ⟨tys, hargs, hfree⟩ := (typeOf_mk_ok ht).2
+      obtain ⟨tys, hargs, hfree⟩ := (typeOf_mk_ok ht).argTys
       obtain ⟨hlen, htys⟩ := checkArgs_ok hargs
       obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
       refine ⟨rfl, _, rfl, allPointBelow_of_forall fun v hv => ?_⟩
@@ -264,18 +272,27 @@ public theorem keeps_mk (ctx : Ctx) (ty : Ty) (args : List Atom) : Keeps ctx (.m
         refFree_of_shapeOk (hfree pair.1 (List.of_mem_zip hpair).1)
           (shapeOk_atom ⟨g, _, st, ctx.width, pair.2, pair.1, v⟩ (Ghost.inv_iff.mp hg.1.1)
             (htys _ hpair) hav))
-    (fun _c _loans _live _t => bind_nil) fun _c _t h => ⟨ty, (typeOf_mk_ok h).1⟩
+    (fun _c _loans _live _t => bind_nil) fun _c _t h =>
+    ⟨ty, (typeOf_mk_ok h).tyEq, (typeOf_mk_ok h).noRef⟩
+
+/-- Proof-only evidence extracted from a well-typed enum constructor. -/
+private structure CtorTyOk (ctx : Check.Ctx) (ty : Ty) (payload : Atom) (t : Option Ty) : Prop where
+  /-- the expression has type `some ty` -/
+  tyEq : t = some ty
+  /-- the enum type holds no reference -/
+  noRef : Lower.Ty.holdsRef ty = false
+  /-- the payload atom has a reference-free type -/
+  payloadTy : ∃ t', Check.atomTy ctx payload = .ok t' ∧ Lower.Ty.holdsRef t' = false
 
 /-- An enum constructor the types accept has a type and a payload without references. -/
 private theorem typeOf_ctor_ok {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom}
     {t : Option Ty} (h : Check.typeOf ctx (.ctor ty tag payload) = .ok t) :
-    (t = some ty ∧ Lower.Ty.holdsRef ty = false) ∧
-      ∃ t', Check.atomTy ctx payload = .ok t' ∧ Lower.Ty.holdsRef t' = false := by
+    CtorTyOk ctx ty payload t := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
   split at h
   · cases h
   cases ty <;> (repeat' split at h) <;> cases h <;> simp_all [Lower.Ty.holdsRef]
-  exact ⟨_, expectAtom_ok ‹_›, holdsRef_get_false ‹_› ‹_›⟩
+  exact ⟨rfl, ‹_›, _, expectAtom_ok ‹_›, holdsRef_get_false ‹_› ‹_›⟩
 
 /-- Enum constructors keep the invariant. -/
 public theorem keeps_ctor (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
@@ -284,12 +301,13 @@ public theorem keeps_ctor (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
     (fun g st _out hg h => by
       simp only [CVisit.good, Bool.and_eq_true] at hg
       obtain ⟨_, ht⟩ := isSome_toOption hg.1.2
-      obtain ⟨t', hty, hfree⟩ := (typeOf_ctor_ok ht).2
+      obtain ⟨t', hty, hfree⟩ := (typeOf_ctor_ok ht).payloadTy
       obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp h
       have hrf : refFree v = true :=
         refFree_of_shapeOk hfree
           (shapeOk_atom ⟨g, _, st, ctx.width, payload, t', v⟩ (Ghost.inv_iff.mp hg.1.1) hty hv)
       exact ⟨rfl, .enum tag v, rfl, hrf⟩)
-    (fun _c _loans _live _t => bind_nil) fun _c _t h => ⟨ty, (typeOf_ctor_ok h).1⟩
+    (fun _c _loans _live _t => bind_nil) fun _c _t h =>
+    ⟨ty, (typeOf_ctor_ok h).tyEq, (typeOf_ctor_ok h).noRef⟩
 
 end Millipede.Borrow.NoAlias
