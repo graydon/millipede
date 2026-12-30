@@ -12,10 +12,9 @@ and two-word `wordToBytes` composition shared across `LowerSimCallArgs`, `LowerS
 ## Theorem map
 
 - Width and scalar codec identities: `width_bytes_eq`, `abi_width_bits`, `abi_width_w32_of_wide`,
-  `natBytes_mod_pow`, `natBytes_split64`, `bytesToNat_readBytes_lt_width`,
-  `writeBytes_two_windows`, `resultWords_wide`, `wide_slots_of_natBytes`, `word_mod32`,
-  `sext32_word_mod`, `sext32_word_lt`, `isWord32_iff`, `isWord32_and_false`, `mod_add_le`,
-  `writeBytes_mod`.
+  `natBytes_mod_pow`, `natBytes_split64`, `bytesToNat_readBytes_lt_width`, `resultWords_wide`,
+  `wide_slots_of_natBytes`, `word_mod32`, `sext32_word_mod`, `sext32_word_lt`, `isWord32_iff`,
+  `isWord32_and_false`, `mod_add_le`, `writeBytes_mod`.
 - Parameter-class inversion and list decomposition: `ofTy_class`, `paramClasses_cons_view`.
 - Two-word memory writer: `wordToBytes_write_two`.
 -/
