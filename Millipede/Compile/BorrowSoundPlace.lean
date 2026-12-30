@@ -350,7 +350,7 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
   | .index base _, _, _, ht, hp => by
     obtain ⟨tb, htb, ht⟩ :=
       bind_eq_ok
-        (expectAtom_bind (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht))
+        (bind_unit_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht))
     simp only [Place.resolve] at hp
     split at hp <;> try cases hp
     next _ _ hbp _ =>

@@ -56,12 +56,12 @@ theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String
         · next h =>
             subst h
             obtain ⟨scope, chk, hScope⟩ := checked f (.head _)
-            exact
-              fn_within chk
-                ⟨hScope.1, fun s m c => by
-                  rw [hScope.2 s m]
-                  exact keeps s c⟩
-                cls called
+            let spec : BudgetSpec := ⟨classes, scope, budgets f.name⟩
+            have ok : FnBudgetOk spec ⟨width, env, oracle⟩ f :=
+              ⟨chk, hScope.1, fun s m c => by
+                rw [hScope.2 s m]
+                exact keeps s c⟩
+            exact fn_within ⟨⟨width, env, oracle⟩, f, args, world⟩ ok cls called
         · exact keeps sym cls args world r called)
       fun g m => checked g (.tail _ m)
 

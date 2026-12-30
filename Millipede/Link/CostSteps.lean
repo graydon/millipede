@@ -43,7 +43,8 @@ public theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat}
     {allocated : Lin.Fn R} {span : Nat} (checked : Lin.tickSpan allocated.code = some span) :
     TickBounded (wordBits := wordBits) allocated span :=
   let ⟨_, ranked⟩ := Lin.tickSpan_ranked checked
-  fun _setting _args _mem _world _out runs => Lin.Fn.runs_bounded ranked runs
+  fun setting args mem world _out runs =>
+  Lin.Fn.runs_bounded ⟨allocated, setting, args, mem, world⟩ ranked runs
 
 /-- The machine steps that a function whose Flat run charges at most `ticks` units of cost may
 take: twice the `length` instructions of the selected code for the prologue, plus `(ticks + 1) *

@@ -1433,7 +1433,9 @@ public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCal
       some d.outcome := by
     rw [hmeaningEq]
     exact req.meaningOk
-  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
+  obtain ⟨count, -⟩ :=
+    cCallMeaning_arity
+      ⟨d.site.fn.env.oracle, entry, spec.target.world d.site.state, d.args, d.linMem⟩ hmeaning
   obtain ⟨machOut, machine, -⟩ :=
     SelTarget.cCallMeaning_view (c :=
       ⟨d.site.fn.env.oracle, entry, spec.target.world d.site.state, d.args, d.linMem⟩) (target :=

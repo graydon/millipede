@@ -105,10 +105,11 @@ public theorem step_events_of (spec : TargetSpec) {env : MachEnv} {state next : 
       simp only [exec] at executed
       split at executed
       · rename_i entry _
-        obtain ⟨_, outcome, hres⟩ :=
+        obtain ⟨args, outcome, hres⟩ :=
           callC_outcome (spec := spec) (params :=
             ⟨env, entry, state.pc + BitVec.ofNat spec.xlen instrLength⟩) executed
-        obtain ⟨event, grown, named⟩ := cCallMeaning_event hres.1
+        obtain ⟨event, grown, named⟩ :=
+          cCallMeaning_event ⟨env.oracle, entry, state.world, args, state.mem⟩ hres.1
         rw [hres.2]
         exact
           ⟨[event], by split <;> exact grown, by
@@ -197,13 +198,13 @@ public theorem link_facts_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spe
         decide
       cCall_appends := fun env addr meaning isC world args mem out called => by
         obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
-        exact (cCallMeaning_outcome called).1
+        exact (cCallMeaning_outcome ⟨env.oracle, entry, world, args, mem⟩ called).1
       cHidden_made := fun env addr _ sig ⟨_, found, ofSig⟩ => by
         dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
         simp [found, CEntry.ofSig_hiddenResult ofSig]
       cCall_keepsRegions := fun env addr meaning isC world args mem out called => by
         obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
-        exact (cCallMeaning_outcome called).2
+        exact (cCallMeaning_outcome ⟨env.oracle, entry, world, args, mem⟩ called).2
       fnAlign_dvd_page := by
         dsimp only [LinkTargetSpec.linkTarget, linkTargetOf]
         rw [valid.fnAlign]

@@ -235,7 +235,7 @@ private theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
     (called : meaning world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
   obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
-  exact cCallMeaning_outcome called
+  exact cCallMeaning_outcome ⟨env.oracle, entry, world, args, mem⟩ called
 
 /-- x86-64 gives the composition what it needs. -/
 public theorem link_facts : link.Facts where

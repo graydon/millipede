@@ -42,7 +42,7 @@ public theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
     (∃ n, Check.placeTy c base = .ok (.arr t n)) ∨
       ∃ ex, Check.placeTy c base = .ok (.slice ex t) := by
   simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨_, htb, h⟩ := bind_eq_ok (expectAtom_bind h)
+  obtain ⟨_, htb, h⟩ := bind_eq_ok (bind_unit_ok h)
   split at h
   · cases pure_eq_ok h
     exact .inl ⟨_, htb⟩
