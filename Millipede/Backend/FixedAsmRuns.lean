@@ -18,8 +18,8 @@ linker writes. A target gives the facts of `FixedAsm.Sound` about its assembler.
 
 `FixedIsa` packages those fetching facts with instruction decoding and stepping to derive
 `placedFixed`, `step_sub`, `step_single`, `step_reloc`, `label_offset`, `offset_zero`, and
-`call_symbol` once for every fixed-width target. `FixedCCall` and `FixedTrap` factor the shared
-C-ABI call and Linux syscall machine steps across fixed-width targets.
+`call_symbol` once for every fixed-width target. `FixedCCall` factors the shared C-ABI call machine
+steps across fixed-width targets.
 
 `label_offset` finds a label's offset, and `offset_zero`, `offset_succ`, `codeAddr_succ_w`, and
 `offset_mod` lay out the offsets. `MemKept.of_storeWord` and `MemKept.of_perform` say that a store
@@ -275,8 +275,8 @@ private structure RelocSpec (asm : FixedAsm I M) (instr : I) (offset : Nat) (rel
   offsetEq : reloc.offset = offset
   /-- the relocation field is four bytes wide -/
   fieldWidth : Linker.fieldWidth reloc.kind = 4
-  /-- four bytes fit inside `asm.size instr` -/
-  sizeFits : 4 ≤ asm.size instr
+  /-- the relocated instruction is four bytes wide -/
+  sizeEq : asm.size instr = 4
   /-- the relocation kind is PC-relative rather than absolute -/
   notAbsolute : reloc.kind.isAbsolute = false
 
@@ -311,7 +311,7 @@ private theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
     · rcases List.mem_cons.mp member with rfl | member
       · have hSound := sound.reloc_spec hreloc
         have hOff := hSound.offsetEq
-        have hSize := hSound.sizeFits
+        have hSize := hSound.sizeEq
         exact ⟨hSound.fieldWidth, by omega, hSound.notAbsolute⟩
       · obtain ⟨hw, hfit, hrel⟩ := relocs_fit_aux sound rest (start + asm.size instr) reloc member
         exact ⟨hw, by omega, hrel⟩
@@ -619,7 +619,7 @@ private theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : 
       have hRelocSound := sound.reloc_spec hr
       have hoffset := hRelocSound.offsetEq
       have hwidth := hRelocSound.fieldWidth
-      have hSize := hRelocSound.sizeFits
+      have hSize := hRelocSound.sizeEq
       obtain ⟨field, hStep⟩ := patchStep_some hfirst hwidth (by omega)
       have hRestFit : start + asm.size instr + (instrs.map asm.size).sum ≤ middle.length := by
         rw [hStep.outLen]
@@ -1373,14 +1373,14 @@ private theorem placed_offset_lt (isa : FixedIsa t M) {site : SubSite t}
     rw [← isa.asm_eq]
     exact placed.assembled
   have hplen := (FixedAsm.patched_of_ok hsound ⟨_, _, hasm⟩ ⟨_, _, hpatch⟩).1
-  obtain ⟨hoff, -, htail⟩ := FixedAsm.assembled_of_ok hasm
-  have hlen := (htail.2 hsound).1
+  have hAsmSpec := FixedAsm.assembled_spec hasm
+  have hlen := (hAsmSpec.soundPart hsound).1
   obtain ⟨hlt, _⟩ := List.getElem?_eq_some_iff.mp hget
   have htake :
     site.code.asm.offsets.getD site.pc 0 + (isa.asmOf site.code.instrs).size site.instr ≤
       site.code.asm.bytes.length := by
-    rw [hoff, FixedAsm.offsets_getD _ site.code.instrs 0 site.pc (Nat.le_of_lt hlt), Nat.zero_add,
-      hlen]
+    rw [hAsmSpec.offsets, FixedAsm.offsets_getD _ site.code.instrs 0 site.pc (Nat.le_of_lt hlt),
+      Nat.zero_add, hlen]
     have hsplit := List.take_append_drop (site.pc + 1) site.code.instrs
     have hsum :
       ((site.code.instrs.take (site.pc + 1)).map (isa.asmOf site.code.instrs).size).sum ≤
@@ -1486,7 +1486,7 @@ public theorem step_reloc (isa : FixedIsa t M) {site : SubSite t} {reloc : AsmRe
   have hlt := isa.placed_offset_lt at_.placed at_.atPc
   have hltSite :
     site.code.placement.codeBase + site.code.asm.offsets.getD site.pc 0 < 2 ^ t.wordBits := by
-    have hSize := hrelSpec.sizeFits
+    have hSize := hrelSpec.sizeEq
     omega
   have hpc0 : t.pc site.state = site.code.addr site.pc := by
     simpa [Code.addrAt, Code.addr, SelTarget.codeAddr, hsub] using at_.pcAt
@@ -1494,8 +1494,7 @@ public theorem step_reloc (isa : FixedIsa t M) {site : SubSite t} {reloc : AsmRe
     (isa.machEnv site.code.env).fetchBytes (t.mem site.state) (t.pc site.state) = some field := by
     rw [hpc0, Code.addr, SelTarget.codeAddr, fetchBytes_ofNat_eq_64 isa.wordBits_eq hltSite]
     exact hfr.fetched
-  have hSizeEq : (isa.asmOf site.code.instrs).size site.instr = 4 :=
-    (hsound.reloc site.instr _ reloc relocAt).2.2.1
+  have hSizeEq : (isa.asmOf site.code.instrs).size site.instr = 4 := hrelSpec.sizeEq
   have hnext : t.pc site.state + BitVec.ofNat t.wordBits 4 = site.code.addr (site.pc + 1) := by
     rw [hpc0, Code.addr, Code.addr,
       FixedAsm.codeAddr_succ_w ⟨_, _, fixed.assembled⟩ ⟨site.pc, site.instr, at_.atPc⟩, hSizeEq]
@@ -1506,7 +1505,7 @@ public theorem step_reloc (isa : FixedIsa t M) {site : SubSite t} {reloc : AsmRe
 
 end FixedIsa
 
-/-! ## Shared C-call and trap step builders -/
+/-! ## Shared C-call step builder -/
 
 /-- Register list, register reader, and stack reader used by `callC` to fetch C-call arguments.
 This is data. -/
@@ -1627,10 +1626,6 @@ public structure FixedCCallStep {t : SelTarget} (cc : FixedCCall t) where
   hiddenEq : t.cHiddenAt env callee = isHidden
   /-- `sp` holds `sp` -/
   spAt : t.regs state t.sp = some sp
-  /-- `sp` is 16-byte aligned -/
-  aligned : sp.toNat % 16 = 0
-  /-- arguments sit according to `isHidden` -/
-  argsAt : t.ArgsAt isHidden state sp args
   /-- Lin's memory views the machine memory modulo hidden and return bytes -/
   view :
     MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a)

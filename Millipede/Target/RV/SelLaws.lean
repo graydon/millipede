@@ -1124,8 +1124,7 @@ public theorem ccall_step_aux {spec : TargetSpec} (ls : LawsSpec spec) {d : CCal
     (fixedCCall spec).step_of
       ⟨d.site.fn.env, d.site.state, d.callee, d.sp, d.site.fn.addr (d.site.pc + 1), d.isHidden,
         d.meaning, d.args, d.linMem, d.hidden, d.outcome, req.running, req.isC, req.hiddenFlag,
-        req.spAt, req.aligned, req.argsAt, req.view, req.meaningOk,
-        fun entry machOut hentry hiddenEq count machine => ?_⟩
+        req.spAt, req.view, req.meaningOk, fun entry machOut hentry hiddenEq count machine => ?_⟩
   have hstepCall := call_stepped ls ⟨req.placed, req.get, req.pcAt, req.running, req.symAddr⟩
   have hentry' : d.site.fn.env.cEntryAt d.callee (wordBits := spec.xlen) = some entry := hentry
   rw [hentry'] at hstepCall

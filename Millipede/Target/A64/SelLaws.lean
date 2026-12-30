@@ -698,8 +698,7 @@ public theorem ccall_step_for (isHidden : Bool) {c : CCallCtx} {site : CallSite 
       ⟨c.code.env, c.state, site.callee, c.sp,
         SelTarget.codeAddr c.code.placement c.code.asm (site.pc + 1), isHidden, c.meaning, c.args,
         c.linMem, c.hidden, c.outcome, ready.atSite.running, ready.isC, ready.hiddenEq, ready.spAt,
-        ready.aligned, ready.argsAt, ready.view, ready.meaningOk,
-        fun entry machOut hentry hiddenEq count machine => ?_⟩
+        ready.view, ready.meaningOk, fun entry machOut hentry hiddenEq count machine => ?_⟩
   change step c.code.env c.state = _
   rw [bl_step site ready.atSite]
   have hentry' : c.code.env.cEntryAt site.callee = some entry := hentry

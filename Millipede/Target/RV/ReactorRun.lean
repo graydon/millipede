@@ -3,7 +3,7 @@ module
 public import Millipede.Link.Reactor
 public import Millipede.Link.ReactorCall
 public import Millipede.Backend.SelCount
-public import Millipede.Backend.ReactorMem
+import Millipede.Backend.ReactorMem
 public import Millipede.Target.RV.LinkFacts
 public import Millipede.Target.RV.SelPatternsEnter
 
@@ -402,15 +402,19 @@ public theorem prologue_state_of (spec : TargetSpec) {start : MachState spec.xle
 
 /-! ## The reactor's code on the machine -/
 
+/-- Reactor prologue prefix instructions instantiated for `spec`. -/
 private abbrev pfx (spec : TargetSpec) : Nat → List (Instr spec.W) :=
   reactorPrefixWith spec.xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes
 
+/-- Full reactor stub instructions instantiated for `spec`. -/
 private abbrev rinstrs (spec : TargetSpec) : ReactorStub → List (Instr spec.W) :=
   reactorInstrsWith spec.xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes
 
+/-- Instruction index of the move-and-call sequence entering `init`. -/
 private abbrev initIndex (spec : TargetSpec) (rootBytes : Nat) : Nat :=
   (pfx spec rootBytes).length
 
+/-- Instruction index of the loop label `.label 0` following the `init` call. -/
 private abbrev loopIndex (spec : TargetSpec) (rootBytes : Nat) : Nat :=
   initIndex spec rootBytes + 2
 

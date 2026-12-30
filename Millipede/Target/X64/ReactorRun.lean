@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.ReactorCall
 public import Millipede.Link.Built
-public import Millipede.Backend.ReactorMem
+import Millipede.Backend.ReactorMem
 public import Millipede.Target.X64.LinkFacts
 public import Millipede.Target.X64.CallEntry
 
@@ -13,8 +13,8 @@ public import Millipede.Target.X64.CallEntry
 on the x86-64 machine model. The prologue sets `rbp` and the callee-saved registers to zero via
 `ReactorMem.ZeroRegsSpec`, pushes `rbp` as the null link, reserves the root and sets it to zero via
 `ReactorMem.ZeroLoop`, and is a run of plain instructions, `prologue_state`, whose steps
-`RunsIn.machine_le` counts in `reactor_initPrologue`. The call of `init` or `step` moves the root's
-address into `rdi`, which is one step, and then calls, which is `ReactorCode.call_enters` of
+`RunsIn.machine_le` counts via `StubCore.prologueMachine`. The call of `init` or `step` moves the
+root's address into `rdi`, which is one step, and then calls, which is `ReactorCode.call_enters` of
 `Link/ReactorCall.lean` for the target's `call_step`. The jump back to the loop is `Sel.codeStep`.
 `Compose.x64_headline` is the headline theorem of x86-64 Linux, `Compose.link_headline` for
 `X64.link` with the simulation `reactorSim` builds from `reactorRun`.
@@ -705,8 +705,9 @@ open Millipede.Backend (roundUp16)
 open Millipede.Backend.ReactorMem
 
 /-- x86-64 runs its own reactor via `StubCore`: the prologue is `prologue_state` lifted by
-`prologueMachine`, the move of the root's address and call of `init` or `step` use `moveAndCall`,
-and the jump back to the loop's label is `Sel.codeStep` through `stepReturns_of`. -/
+`prologueMachine`, the move of the root's address and call of `init` or `step` use `initEnters_move`
+and `stepEnters_move`, and the jump back to the loop's label is `Sel.codeStep` through
+`stepReturns_of`. -/
 public def X64.reactorRun : ReactorRun X64.link where
   loopAddr {run} code :=
     Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes)

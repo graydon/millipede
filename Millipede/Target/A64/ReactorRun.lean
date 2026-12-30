@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Link.Reactor
-public import Millipede.Link.ReactorCall
 public import Millipede.Link.Built
 public import Millipede.Backend.SelCount
 public import Millipede.Backend.ReactorMem
