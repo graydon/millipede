@@ -39,50 +39,58 @@ public def Keeps (ctx : Ctx) (e : Exp) : Prop :=
 public abbrev KeepsArms (ctx : Ctx) : ExpList → Prop :=
   ExpList.Forall (Keeps ctx)
 
-/-! ## `break`, `continue` and `return` -/
+/-! ## Loop visit invariant and early exits -/
 
-private theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
-    {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
-  simp only [Ghost.pairOk] at h ⊢
-  grind
+/-- Every visit emitted by `visitIterate` satisfies `Q` when a state invariant `P` holds initially
+and each iteration under `P` produces `Q`-satisfying visits and preserves `P`. -/
+public theorem visitIterate_inv {α : Type} {visitBody : Nat → State → List α}
+    {body : Nat → State → Option Outcome} {P : State → Prop} {Q : α → Prop}
+    (step : ∀ i s, P s → (∀ x ∈ visitBody i s, Q x) ∧ ∀ out, body i s = some out → P out.state) :
+    ∀ {count i : Nat} {s : State}, P s → ∀ x ∈ visitIterate visitBody body count i s, Q x
+  | 0, _, _, _, _, hx => by cases hx
+  | count + 1, i, s, hs, x, hx => by
+    simp only [visitIterate, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact (step i s hs).1 x hx
+    · split at hx <;>
+        first
+        | exact visitIterate_inv step ((step i s hs).2 _ ‹_›) x hx
+        | cases hx
 
 /-- The invariant with fewer live variables follows from the invariant with more. -/
 public theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}
-    (hsub : ∀ h ∈ live', h ∈ live) (h : g.inv live st = true) : g.inv live' st = true := by
-  simp only [Ghost.inv, Bool.and_eq_true, List.all_eq_true] at h ⊢
-  exact ⟨h.1, fun a ha b hb => Ghost.pairOk_mono hsub (h.2 a ha b hb)⟩
+    (hsub : ∀ h ∈ live', h ∈ live) (h : g.inv live st = true) : g.inv live' st = true :=
+  Ghost.inv_iff.mpr ((Ghost.inv_iff.mp h).mono hsub)
 
 /-- A term that leaves at once, with the state ticked, keeps the invariant when the variables
 it uses are only live at it. -/
 private theorem keeps_of_exit {ctx : Ctx} {e : Exp}
     (hvisits : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
     (heval :
-      ∀ st out,
-        e.eval ctx st = some out →
-          out.state = st.tick ∧ ∃ v, out.signal = .brk ∨ out.signal = .cont ∨ out.signal = .ret v) :
-    Keeps ctx e := by
-  intro g st _ hgood
-  refine ⟨by simp [hvisits, hgood], fun out hout => ?_⟩
-  obtain ⟨hst, v, hsig⟩ := heval st out hout
-  simp only [CVisit.good, Bool.and_eq_true] at hgood
-  have : g.inv g.liveAfter st.tick = true :=
-    Ghost.inv_mono (fun h hh => List.mem_append_left _ hh) hgood.1.1
-  rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, this]
+      ∀ st out, e.eval ctx st = some out → out.state = st.tick ∧ ∀ v, out.signal ≠ .normal v) :
+    Keeps ctx e := fun g st _ hgood =>
+  ⟨by simp [hvisits, hgood], fun out hout => by
+    obtain ⟨hst, hsig⟩ := heval st out hout
+    simp only [CVisit.good, Bool.and_eq_true] at hgood
+    have hinv : g.inv g.liveAfter st.tick = true :=
+      Ghost.inv_mono (fun _ => List.mem_append_left _) hgood.1.1
+    cases h : out.signal <;>
+      first
+      | exact absurd h (hsig _)
+      | simp [Ghost.post, h, hst, hinv]⟩
 
 /-- `break`, `continue`, and `return` all keep the invariant. -/
 public theorem exit_keeps (ctx : Ctx) :
     Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
   refine
-      ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_,
-        keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, fun a =>
-        keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩ <;>
+      ⟨keeps_of_exit (fun _ _ => rfl) ?_, keeps_of_exit (fun _ _ => rfl) ?_, fun a =>
+        keeps_of_exit (fun _ _ => rfl) ?_⟩ <;>
     intro st out h <;>
     simp only [Exp.eval, Option.map_eq_some_iff, Option.some.injEq] at h
   all_goals
     first
-    | ( subst h
+    | grind
+    | ( obtain ⟨_, _, rfl⟩ := h
         simp)
-    | ( obtain ⟨v, _, rfl⟩ := h
-        exact ⟨rfl, v, by simp⟩)
 
 end Millipede.Borrow.NoAlias

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.BorrowSoundInv
+public import Millipede.Core.SemProofs
 
 /-!
 # A good visit keeps the guarantee
@@ -91,22 +92,24 @@ private theorem forIn_ok {α : Type} {xs : List α} {f : α → PUnit → Except
     simp only [List.forIn_cons, List.mem_cons, forall_eq_or_imp] at h ⊢
     rcases hx : f x PUnit.unit with _ | _ | _ <;> simp_all [bind, Except.bind]
 
-/-- Proof-only evidence that a `forIn` loop succeeds without early exit and rejects every element
-satisfying a bad predicate `p`. -/
-private structure ForInGuard {α : Type} (xs : List α) (p : α → Bool)
-    (f : α → PUnit → Except String (ForInStep PUnit)) : Prop where
-  /-- the loop succeeds over all elements -/
-  ran : forIn xs PUnit.unit f = .ok PUnit.unit
-  /-- no iteration terminates early with `done` -/
-  noDone : ∀ x, f x PUnit.unit ≠ .ok (.done PUnit.unit)
-  /-- any element satisfying `p` fails to yield -/
-  rejects : ∀ x, p x = true → f x PUnit.unit ≠ .ok (.yield PUnit.unit)
-
-/-- When a `forIn` loop meets `ForInGuard`, the rejected predicate is false on every element. -/
-private theorem forIn_guard {α : Type} {xs : List α} {p : α → Bool}
-    {f : α → PUnit → Except String (ForInStep PUnit)} (guard : ForInGuard xs p f) :
+/-- A `forIn` guard loop that throws whenever `p x = true` ensures `p x = false` for every
+element of `xs`. -/
+private theorem forIn_rejects {α : Type} {xs : List α} {p : α → Bool} {msg : α → String} {u : PUnit}
+    (ran :
+      forIn xs PUnit.unit
+          (fun x _ =>
+            if p x = true then
+              match (throw (msg x) : Except String Unit) with
+              | .error err => .error err
+              | .ok _ => pure (ForInStep.yield PUnit.unit)
+            else pure (ForInStep.yield PUnit.unit)) =
+        Except.ok u) :
     ∀ x ∈ xs, p x = false := fun x hx =>
-  Bool.eq_false_iff.mpr fun hp => guard.rejects x hp (forIn_ok guard.ran guard.noDone x hx)
+  Bool.eq_false_iff.mpr fun hp => by
+    have hy :=
+      forIn_ok ran
+        (fun y => by split <;> simp [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]) x hx
+    simp [hp, throw, throwThe, MonadExceptOf.throw] at hy
 
 /-- An access that the checker accepts conflicts with no loan of a live holder other than the
 place's root on an overlapping place of the root, unless the loan is shared and the access is a
@@ -119,18 +122,10 @@ public theorem access_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat}
           overlap loan.target.path (rootPath ctx p).2 &&
           (loan.target.exclusive || write)) =
         false := by
-  unfold access at h
-  simp only [bind, Except.bind] at h
+  simp only [access, bind, Except.bind] at h
   split at h
   · cases h
-  exact
-    forIn_guard
-      { ran := ‹_›
-        noDone := fun _ => by
-          split <;> simp [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
-        rejects := fun _ hx => by
-          simp only [hx, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
-          exact nofun }
+  exact forIn_rejects ‹_›
 
 /-- An access to a variable that the checker accepts conflicts with no live loan on that
 variable of another holder, unless the loan is shared and the access is a read. -/
@@ -166,8 +161,7 @@ public theorem checkArgs_ok {ctx : Check.Ctx} :
   | _ :: _, _ :: _, h => by
     obtain ⟨_, hexp, h⟩ := bind_eq_ok h
     have hrest := checkArgs_ok h
-    simp only [List.length_cons, hrest.1, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp]
-    exact ⟨trivial, expectAtom_ok hexp, hrest.2⟩
+    exact ⟨by simp [hrest.1], List.forall_mem_cons.mpr ⟨expectAtom_ok hexp, hrest.2⟩⟩
   | [], _ :: _, h | _ :: _, [], h => by simp [Check.checkArgs] at h
 
 /-- A call the types accept passes arguments of its parameters' types. -/
@@ -189,19 +183,8 @@ private theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
   simp only [distinctExclusive, bind, Except.bind] at h
   split at h
   · cases h
-  have hguard :=
-    forIn_guard (p := fun idx =>
-      ((varTy ctx idx).map Ty.isExclusive).getD false &&
-        decide ((args.filterMap atomVar).count idx > 1))
-      { ran := ‹_›
-        noDone := fun _ => by
-          split <;> simp [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
-        rejects := fun _ hx => by
-          simp only [hx, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
-          exact nofun }
-      idx hidx
-  simp only [hex, Bool.true_and, decide_eq_false_iff_not, Nat.not_lt] at hguard
-  exact hguard
+  have hg := forIn_rejects ‹_› idx hidx
+  simp_all
 
 /-- A call the checker accepts passes no exclusive variable twice and no argument against a loan. -/
 private theorem borrowExp_call_ok {g : Ghost} {callee : Callee} {sig : Sig} {args : List Atom}
@@ -211,34 +194,21 @@ private theorem borrowExp_call_ok {g : Ghost} {callee : Callee} {sig : Sig} {arg
       ∀ p ∈ args.zip sig.params,
         accessArg g.borrowCtx g.loans (g.liveAfter ++ atomLevels g.borrowCtx args) p.2 p.1 =
           .ok () := by
-  simp only [borrowExp] at h
-  obtain ⟨⟨⟩, hd, h⟩ := bind_eq_ok h
+  obtain ⟨⟨⟩, hd, h⟩ := bind_eq_ok (by simpa only [borrowExp] using h)
   obtain ⟨⟨⟩, hfor, _⟩ := bind_eq_ok h
-  refine ⟨hd, fun p hp => ?_⟩
-  have hyield :=
-    forIn_ok hfor
-      (fun x hx => by
-        obtain ⟨_, _, hx⟩ := bind_eq_ok hx
-        simp [pure, Except.pure] at hx)
-      p hp
-  exact (bind_eq_ok hyield).choose_spec.1
+  refine ⟨hd, fun p hp => (bind_eq_ok (forIn_ok hfor (fun x hx => ?_) p hp)).choose_spec.1⟩
+  obtain ⟨_, _, hx⟩ := bind_eq_ok hx
+  simp [pure, Except.pure] at hx
 
 /-! ## No two arguments of a good call conflict -/
 
 /-- Meeting below a path implies touching below that path. -/
 private theorem touchBelow_of_meetBelow {a b : Span} (h : a.meetBelow b = true) :
     a.touchBelow b = true := by
-  simp only [Span.meetBelow, Span.meetAtPath] at h
-  simp only [Span.touchBelow, Span.touchAtPath]
-  cases heq : b.path.sel.drop a.path.sel.length with
-  | nil =>
-    rw [heq] at h
-    cases ha : a.run <;> cases hb : b.run <;>
-      simp only [ha, hb, Span.nonempty, Bool.and_eq_true, decide_eq_true_eq] at h ⊢ <;>
-      exact h
-  | cons _ _ =>
-    rw [heq] at h
-    exact (Bool.and_eq_true .. |>.mp h).1
+  simp only [Span.meetBelow, Span.meetAtPath, Span.touchBelow, Span.touchAtPath] at h ⊢
+  cases heq : b.path.sel.drop a.path.sel.length <;> rw [heq] at h
+  · cases ha : a.run <;> cases hb : b.run <;> simp_all [Span.nonempty]
+  · exact (Bool.and_eq_true .. |>.mp h).1
 
 /-- Two spans that overlap touch. -/
 private theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) :
@@ -246,32 +216,13 @@ private theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) 
   simp only [Span.overlaps, Span.touches, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
   exact
     ⟨h.1,
-      h.2.imp (fun ⟨hp, hm⟩ => ⟨hp, touchBelow_of_meetBelow hm⟩) fun ⟨hp, hm⟩ =>
-        ⟨hp, touchBelow_of_meetBelow hm⟩⟩
+      h.2.imp (fun p => ⟨p.1, touchBelow_of_meetBelow p.2⟩)
+        (fun p => ⟨p.1, touchBelow_of_meetBelow p.2⟩)⟩
 
 /-- `apart` says that a list is pairwise apart. -/
 private theorem apart_iff (spans : List (Span × Bool)) :
     apart spans = true ↔ spans.Pairwise fun a b => (!(a.2 || b.2) || !a.1.overlaps b.1) = true := by
   induction spans <;> simp_all [apart]
-
-/-- Proof-only evidence that mapping `f` over a non-empty list `a :: as` succeeded with head
-result `v` and tail results `vs`. -/
-public structure MapMCons {α β : Type} (f : α → Option β) (a : α) (as : List α) (out : List β)
-    (v : β) (vs : List β) : Prop where
-  /-- the head element maps to `v` -/
-  head : f a = some v
-  /-- the tail maps to `vs` -/
-  tail : as.mapM f = some vs
-  /-- the output list is `v :: vs` -/
-  eq : out = v :: vs
-
-/-- A `List.mapM` over a non-empty list succeeds only when both its head and tail succeed. -/
-public theorem mapM_cons_ok {α β : Type} {f : α → Option β} {a : α} {as : List α} {out : List β}
-    (h : (a :: as).mapM f = some out) : ∃ v vs, MapMCons f a as out v vs := by
-  simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
-  obtain ⟨v, hv, htail⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨vs, hvs, heq⟩ := Option.bind_eq_some_iff.mp htail
-  exact ⟨v, vs, ⟨hv, hvs, (Option.some.inj heq).symm⟩⟩
 
 /-- The span an argument passes and whether its parameter is exclusive, given that parameter. -/
 public def argSpan (width : Width) (cells : List Val) (p : Ty × Atom) : Option (Span × Bool) :=
@@ -284,15 +235,12 @@ private theorem argSpans_eq (width : Width) (cells : List Val) :
       args.mapM (Atom.eval width cells) = some vals →
         argSpans tys vals = (tys.zip args).filterMap (argSpan width cells)
   | [], _, _, _ => by cases ‹List Val› <;> simp [argSpans]
-  | _ :: _, [], _, h => by
-    simp at h
-    subst h
-    simp [argSpans]
-  | _ :: _, _ :: _, _, h => by
-    obtain ⟨v, vs, hcons⟩ := mapM_cons_ok h
-    rw [hcons.eq]
-    simp only [argSpans, List.zip_cons_cons, List.filterMap_cons, argSpan, hcons.head,
-      Option.bind_some, argSpans_eq width cells hcons.tail]
+  | _ :: _, [], _, h => by simp_all [argSpans]
+  | _ :: _, _ :: _, [], h => by grind [mapM_option_length h]
+  | _ :: _, _ :: _, v :: vs, h => by
+    obtain ⟨hv, hvs⟩ := mapM_option_cons_inv.mp h
+    simp only [argSpans, List.zip_cons_cons, List.filterMap_cons, argSpan, hv, Option.bind_some,
+      argSpans_eq width cells hvs]
     split <;> cases Span.ofVal v <;> simp_all
 
 /-- The references a reference or slice value holds are itself. -/
@@ -304,23 +252,15 @@ private theorem held_of_ofVal {v : Val} {span : Span} (h : Span.ofVal v = some s
 public theorem cellAt_var {g : Ghost} {st : State} {idx : Nat}
     (hlen : st.cells.length = g.base + g.ctx.vars.length) (hidx : idx < g.ctx.vars.length) :
     st.cellAt (g.base + level g.ctx idx) = st.cells[idx]? := by
-  simp only [State.cellAt, level, hlen,
-    show g.base + (g.ctx.vars.length - 1 - idx) < g.base + g.ctx.vars.length by omega, ↓reduceIte]
-  congr 1
-  omega
-
-/-- Proof-only evidence that variable `h` is in scope and its cell holds reference `x`. -/
-public structure VarHeld (g : Ghost) (st : State) (h : Nat) (x : Held) : Prop where
-  /-- the variable level lies in scope -/
-  inScope : h < g.ctx.vars.length
-  /-- the variable's cell exists and holds `x` -/
-  atCell : ∃ v, st.cellAt (g.base + h) = some v ∧ x ∈ held v
+  unfold State.cellAt level
+  grind
 
 /-- A reference held in an in-scope variable's cell appears in `Ghost.heldAt`. -/
-public theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} (ok : VarHeld g st h x) :
+public theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held}
+    (hlt : h < g.ctx.vars.length) (hcell : ∃ v, st.cellAt (g.base + h) = some v ∧ x ∈ held v) :
     (h, x) ∈ g.heldAt st := by
-  obtain ⟨v, hv, hx⟩ := ok.atCell
-  exact List.mem_flatMap.mpr ⟨h, List.mem_range.mpr ok.inScope, by simp [hv, hx]⟩
+  obtain ⟨v, hv, hx⟩ := hcell
+  exact List.mem_flatMap.mpr ⟨h, List.mem_range.mpr hlt, by simp [hv, hx]⟩
 
 /-- Typing a variable atom yields the corresponding variable entry in the context. -/
 public theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
@@ -366,36 +306,33 @@ private structure GoodCall (call : CallCtx) : Prop where
           (call.ghost.liveAfter ++ atomLevels call.ghost.ctx call.args) p.2 p.1 =
         .ok ()
 
-/-- Proof-only evidence that an argument passing span `b` evaluates variable `idx` to `v`. -/
-private structure ArgSpanVar (cells : List Val) (t : Ty) (a : Atom) (b : Span × Bool) (idx : Nat)
-    (v : Val) : Prop where
-  /-- the argument atom is variable `idx` -/
+/-- Proof-only witness for a span extracted from an argument atom. -/
+private structure ArgSpanVar (cells : List Val) (t : Ty) (a : Atom) (b : Span × Bool) (idx : Nat) :
+    Prop where
+  /-- the atom is the variable `idx` -/
   isVar : a = .var idx
-  /-- the cell of variable `idx` holds `v` -/
-  cell : cells[idx]? = some v
-  /-- the span of `v` is `b.1` -/
-  span : Span.ofVal v = some b.1
-  /-- the exclusiveness flag matches the parameter type -/
-  exclusive : b.2 = t.isExclusive
-  /-- the parameter is passed by reference -/
-  byRef : t.isByRef = true
+  /-- exclusivity matches the parameter type -/
+  isExcl : b.2 = t.isExclusive
+  /-- the parameter type is by-reference -/
+  isByRef : t.isByRef = true
+  /-- the cell at `idx` holds a value with span `b.1` -/
+  hasSpan : ∃ v, cells[idx]? = some v ∧ Span.ofVal v = some b.1
 
 /-- An argument that passes a span is a variable whose cell holds a reference or slice. -/
 private theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : Span × Bool}
-    (h : b ∈ argSpan width cells (t, a)) : ∃ idx v, ArgSpanVar cells t a b idx v := by
+    (h : b ∈ argSpan width cells (t, a)) : ∃ idx, ArgSpanVar cells t a b idx := by
   cases a <;> simp only [argSpan, Atom.eval] at h <;> split at h <;> (try split at h) <;>
     simp_all [Span.ofVal]
   obtain ⟨v, hv, hspan⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp hspan
-  exact ⟨_, v, ⟨rfl, hv, hs, rfl, ‹_›⟩⟩
+  exact ⟨_, rfl, rfl, ‹_›, v, hv, hs⟩
 
 /-- Looking up a variable's type by its level returns the type stored at its index. -/
 public theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
     (hvar : g.ctx.vars[idx]? = some var) : g.varTy (level g.ctx idx) = some var.ty := by
-  have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
-  simp only [Ghost.varTy, level, show g.ctx.vars.length - 1 - idx < g.ctx.vars.length by omega,
-    ↓reduceIte, show g.ctx.vars.length - 1 - (g.ctx.vars.length - 1 - idx) = idx by omega, hvar]
-  rfl
+  have hidx := (List.getElem?_eq_some_iff.mp hvar).1
+  unfold Ghost.varTy level
+  grind
 
 /-- For a by-reference variable, `exclusiveAt` at the root selector equals `Ty.isExclusive`. -/
 private theorem exclusiveAt_var {g : Ghost} {idx : Nat} {var : Check.Var} {span : Span}
@@ -409,74 +346,49 @@ private theorem mem_atomLevels {ctx : Check.Ctx} {args : List Atom} {idx : Nat}
     (h : Atom.var idx ∈ args) : level ctx idx ∈ atomLevels ctx args :=
   List.mem_filterMap.mpr ⟨.var idx, h, rfl⟩
 
-/-- Two argument variables of a call used to show no loan links the first to the second. This is
-data. -/
-private structure LinkedArgCase where
-  /-- index of the first argument variable -/
-  idxX : Nat
-  /-- index of the second argument variable -/
-  idxY : Nat
-  /-- context entry of the second argument variable -/
-  varY : Check.Var
-  /-- span held by the first variable -/
-  spanX : Span
-  /-- span held by the second variable -/
-  spanY : Span
-  /-- selector path inside the first variable -/
-  selX : List Nat
-
-/-- Proof-only evidence that two arguments in `LinkedArgCase` are distinct variables of `call`
-with the second passed by reference. -/
-private structure LinkedArgOk (call : CallCtx) (pair : LinkedArgCase) : Prop where
-  /-- the first variable appears in the argument list -/
-  memX : Atom.var pair.idxX ∈ call.args
-  /-- the second variable is zipped with its parameter type -/
-  memY : (pair.varY.ty, Atom.var pair.idxY) ∈ call.sig.params.zip call.args
-  /-- the second variable's entry in the context -/
-  varAtY : call.ghost.ctx.vars[pair.idxY]? = some pair.varY
-  /-- the second variable's type is passed by reference -/
-  byRefY : pair.varY.ty.isByRef = true
-  /-- the two variables occupy distinct levels -/
-  diffLevel : level call.ghost.ctx pair.idxX ≠ level call.ghost.ctx pair.idxY
+/-- Proof-only evidence that argument variable `x` and by-reference argument variable `y` are
+distinct variables passed in `call`. -/
+private structure LinkedArgPair (call : CallCtx) (x y : Nat) (varY : Check.Var) : Prop where
+  /-- variable `x` appears among the call's arguments -/
+  xMem : Atom.var x ∈ call.args
+  /-- variable `y` is passed for a parameter of type `varY.ty` -/
+  yZip : (varY.ty, Atom.var y) ∈ call.sig.params.zip call.args
+  /-- variable `y` has binding `varY` in the checker context -/
+  varAt : call.ghost.ctx.vars[y]? = some varY
+  /-- parameter `y` is passed by reference -/
+  byRef : varY.ty.isByRef = true
+  /-- variables `x` and `y` have distinct levels -/
+  ne : level call.ghost.ctx x ≠ level call.ghost.ctx y
 
 /-- An argument variable has no loan on another argument variable passed for a reference or
 slice parameter, because the checker would have refused passing the second. -/
-private theorem GoodCall.not_linked {call : CallCtx} (hc : GoodCall call) {pair : LinkedArgCase}
-    (ok : LinkedArgOk call pair) :
-    call.ghost.linked (level call.ghost.ctx pair.idxX) (level call.ghost.ctx pair.idxY)
-        ⟨pair.selX, pair.spanX⟩ ⟨[], pair.spanY⟩ =
+private theorem GoodCall.not_linked {call : CallCtx} {x y : Nat} {varY : Check.Var}
+    {spanX spanY : Span} (hc : GoodCall call) (hp : LinkedArgPair call x y varY) :
+    call.ghost.linked (level call.ghost.ctx x) (level call.ghost.ctx y) ⟨[], spanX⟩ ⟨[], spanY⟩ =
       false := by
-  have hacc := hc.access (Atom.var pair.idxY, pair.varY.ty) (mem_zip_swap ok.memY)
+  have hacc := hc.access (Atom.var y, varY.ty) (mem_zip_swap hp.yZip)
   cases hl :
-    call.ghost.linked (level call.ghost.ctx pair.idxX) (level call.ghost.ctx pair.idxY)
-      ⟨pair.selX, pair.spanX⟩ ⟨[], pair.spanY⟩
+    call.ghost.linked (level call.ghost.ctx x) (level call.ghost.ctx y) ⟨[], spanX⟩ ⟨[], spanY⟩
   · rfl
   obtain ⟨loan, hloan, link⟩ := Ghost.linked_iff.mp hl
-  have hne : loan.holder ≠ level call.ghost.ctx pair.idxY := by
-    rw [link.holder]
-    exact ok.diffLevel
   have hfree :=
-    access_var_ok hacc loan hloan (by simp [link.holder, mem_atomLevels ok.memX]) hne
-      link.targetRoot
-  have hexcl := exclusiveAt_var ok.varAtY ok.byRefY (span := pair.spanY)
-  have htarget := link.targetExcl
+    access_var_ok hacc loan hloan (by simp [link.holder, mem_atomLevels hp.xMem])
+      (by grind [link.holder, hp.ne]) link.targetRoot
+  have hexcl := exclusiveAt_var hp.varAt hp.byRef (span := spanY)
+  have := link.targetExcl
   simp_all
 
-/-- A by-reference argument variable in a good call satisfies `VarHeld`. -/
+/-- A by-reference argument variable in a good call appears in `Ghost.heldAt`. -/
 private theorem GoodCall.varHeld {call : CallCtx} (hc : GoodCall call) {idx : Nat} {s : Span}
     (hidx : idx < call.ghost.ctx.vars.length)
     (hs : ∃ v, call.state.cells[idx]? = some v ∧ Span.ofVal v = some s) :
-    VarHeld call.ghost call.state (level call.ghost.ctx idx) ⟨[], s⟩ := by
+    (level call.ghost.ctx idx, ⟨[], s⟩) ∈ call.ghost.heldAt call.state := by
   obtain ⟨v, hv, hspan⟩ := hs
-  have hinv := Ghost.inv_iff.mp hc.inv
-  refine
-    ⟨by
-      unfold level
-      omega, v, ?_, ?_⟩
-  · rw [cellAt_var hinv.len hidx]
-    exact hv
-  · rw [held_of_ofVal hspan]
-    exact .head _
+  exact
+    mem_heldAt (by grind [level])
+      ⟨v, by rwa [cellAt_var (Ghost.inv_iff.mp hc.inv).len hidx], by
+        rw [held_of_ofVal hspan]
+        exact .head _⟩
 
 /-- Two arguments of a good call that pass spans do not conflict: they are apart or both shared. -/
 private theorem GoodCall.pair_ok {call : CallCtx} (hc : GoodCall call) (width : Width) :
@@ -486,23 +398,20 @@ private theorem GoodCall.pair_ok {call : CallCtx} (hc : GoodCall call) (width : 
           ∀ b' ∈ argSpan width call.state.cells q,
             (!(b.2 || b'.2) || !b.1.overlaps b'.1) = true := by
   intro ⟨t, a⟩ ⟨t', a'⟩ hsub b hb b' hb'
-  obtain ⟨x, v, argX⟩ := argSpan_var hb
-  obtain ⟨y, v', argY⟩ := argSpan_var hb'
-  have haX := argX.isVar
-  have haY := argY.isVar
-  subst haX
-  subst haY
-  have hmem : (t, Atom.var x) ∈ call.sig.params.zip call.args := hsub.subset (by simp)
-  have hmem' : (t', Atom.var y) ∈ call.sig.params.zip call.args := hsub.subset (by simp)
+  obtain ⟨x, hxV⟩ := argSpan_var hb
+  obtain ⟨y, hyV⟩ := argSpan_var hb'
+  cases hxV.isVar
+  cases hyV.isVar
+  have hmem : (t, .var x) ∈ call.sig.params.zip call.args := hsub.subset (by simp)
+  have hmem' : (t', .var y) ∈ call.sig.params.zip call.args := hsub.subset (by simp)
   have hxa : Atom.var x ∈ call.args := (List.of_mem_zip hmem).2
   have hya : Atom.var y ∈ call.args := (List.of_mem_zip hmem').2
   obtain ⟨hlenTA, htys⟩ := checkArgs_ok hc.typed
   obtain ⟨var, hvar, rfl⟩ := atomTy_var (htys _ hmem)
   obtain ⟨var', hvar', rfl⟩ := atomTy_var (htys _ hmem')
-  rw [argX.exclusive, argY.exclusive]
+  rw [hxV.isExcl, hyV.isExcl]
   by_cases hxy : x = y
-  · -- Same variable passed twice: exclusive types are forbidden by `distinctExclusive`.
-    subst hxy
+  · subst hxy
     obtain rfl : var = var' := Option.some.inj (hvar.symm.trans hvar')
     cases hex : var.ty.isExclusive
     · simp
@@ -514,26 +423,19 @@ private theorem GoodCall.pair_ok {call : CallCtx} (hc : GoodCall call) (width : 
         (by simp [varTy, hvar, hex])
     simp [atomVar] at hcount
     omega
-  · -- Distinct variables: invariant pairs and absence of loans rule out overlap.
-    have hinv := Ghost.inv_iff.mp hc.inv
-    have hx := (List.getElem?_eq_some_iff.mp hvar).1
+  · have hx := (List.getElem?_eq_some_iff.mp hvar).1
     have hy := (List.getElem?_eq_some_iff.mp hvar').1
-    have hne : level call.ghost.ctx x ≠ level call.ghost.ctx y := by
-      unfold level
-      omega
-    have hmemX := mem_heldAt (hc.varHeld hx ⟨v, argX.cell, argX.span⟩)
-    have hmemY := mem_heldAt (hc.varHeld hy ⟨v', argY.cell, argY.span⟩)
-    have hpair := hinv.pairs _ hmemX _ hmemY
-    have hnlXY :=
-      hc.not_linked ⟨hxa, hmem', hvar', argY.byRef, hne⟩ (pair := ⟨x, y, var', b.1, b'.1, []⟩)
+    have hne : level call.ghost.ctx x ≠ level call.ghost.ctx y := by grind [level]
+    have hpair :=
+      (Ghost.inv_iff.mp hc.inv).pairs _ (hc.varHeld hx hxV.hasSpan) _ (hc.varHeld hy hyV.hasSpan)
+    have hnlXY := hc.not_linked (spanX := b.1) (spanY := b'.1) ⟨hxa, hmem', hvar', hyV.isByRef, hne⟩
     have hnlYX :=
-      hc.not_linked ⟨hya, hmem, hvar, argX.byRef, hne.symm⟩ (pair := ⟨y, x, var, b'.1, b.1, []⟩)
-    simp only [Ghost.pairOk, hnlXY, hnlYX, exclusiveAt_var hvar argX.byRef,
-      exclusiveAt_var hvar' argY.byRef, Bool.or_false, Bool.not_and] at hpair
-    by_cases hov : b.1.overlaps b'.1 = true
-    · have htouch := Span.touches_of_overlaps hov
-      simp_all [mem_atomLevels hxa, mem_atomLevels hya]
-    · simp [hov]
+      hc.not_linked (spanX := b'.1) (spanY := b.1) ⟨hya, hmem, hvar, hxV.isByRef, hne.symm⟩
+    simp only [Ghost.pairOk, hnlXY, hnlYX, exclusiveAt_var hvar hxV.isByRef,
+      exclusiveAt_var hvar' hyV.isByRef, Bool.or_false, Bool.not_and] at hpair
+    cases hov : b.1.overlaps b'.1
+    · simp
+    · simp_all [Span.touches_of_overlaps hov, mem_atomLevels hxa, mem_atomLevels hya]
 
 /-! ## The guarantee -/
 
@@ -561,10 +463,9 @@ private theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
       ⟨h.1.1, typeOf_call_ok htyped, hb.1, hb.2⟩ width hs
 
 /-- The borrow checker's guarantee holds when every visit of a run of a checked function is good. -/
-public theorem statement_of_preserved (h : Preserved) : Statement := by
-  intro ctx callable f args world hp v hv
-  obtain ⟨cv, hcv, hc⟩ := mem_fnCVisits ⟨ctx, callable, f, args, world⟩ hv
-  rw [← hc]
-  exact good_sound ctx.width cv (h ctx callable f args world hp cv hcv)
+public theorem statement_of_preserved (h : Preserved) : Statement :=
+  fun ctx callable f args world hp _ hv =>
+  let ⟨cv, hcv, hc⟩ := mem_fnCVisits ⟨ctx, callable, f, args, world⟩ hv
+  by simpa [← hc] using good_sound ctx.width cv (h ctx callable f args world hp cv hcv)
 
 end Millipede.Borrow.NoAlias
