@@ -205,7 +205,7 @@ private abbrev restores {t : SelTarget} (c : t.SyscallSite) : List t.Instr :=
 private abbrev resultMove {t : SelTarget} (c : t.SyscallSite) : List t.Instr :=
   t.kit.moveTo ((t.kit.ctxOf c.image.fn).spot c.dst) (.loc (.reg t.kit.resultScratch))
 
-/-- Project a `SyscallSite` and its selected pattern to a `StepCtx`. -/
+/-- `StepCtx` projection of a `SyscallSite` and its selected pattern. -/
 private abbrev stepCtx {t : SelTarget} (c : t.SyscallSite) (pat : List t.Instr) : t.StepCtx :=
   ⟨c.image.fn, c.image.instrs, c.frameAt, c.lin, c.mach, .syscall c.args c.dst, pat⟩
 
@@ -345,7 +345,7 @@ private theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
         · exact .inr h
       · exact (whichRest r' h).imp_left (List.mem_cons_of_mem _)
 
-/-! ## Phase 1 (saves + setup), Phase 2 (trap + `trapPost`), and Phase 3 (restores + result) -/
+/-! ## System call saves, trap execution, and post-trap restores -/
 
 /-- Every register saved across a system call maps to a word-aligned save slot below the first
 spill slot. -/

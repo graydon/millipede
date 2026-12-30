@@ -5,15 +5,15 @@ public import Millipede.Backend.SelReturn
 /-!
 # The pattern of a call and the shared external-step envelope
 
-`EffectEnvelope.run` proves a shared four-phase simulation envelope for external-effect patterns
-(direct calls, hidden-return calls, and system calls): pre-step moves writing below the spill area
-(`PreWrites`), an external call or trap keeping the frame (`FrameKept`) or exiting early, an
-optional post-step bridge, and trailing post-step moves restoring state and writing destinations.
+`EffectEnvelope.run` proves a shared four-phase simulation envelope for direct calls, hidden-return
+calls, and system calls. Phase 1 runs pre-step moves writing below the spill area as `PreWrites`
+specifies, Phase 2 executes the external call or trap keeping the frame via `FrameKept` or exiting
+early, and Phase 3 runs an optional post-step bridge followed by trailing post-step moves that
+restore state and write destinations.
 
 `call_pattern` instantiates `EffectEnvelope.run` once for both direct and hidden-return calls
-through `CallMode` (`.direct` or `.hidden`), placing stack and register arguments (`call_args_run`),
-running the callee or C-call step (`call_runs_mode`), and moving results when direct
-(`call_results_run`).
+through `CallMode`. It places stack and register arguments via `call_args_run`, runs the callee or
+C-call step via `call_runs_mode`, and moves results when direct via `call_results_run`.
 -/
 
 namespace Millipede.Backend
@@ -390,7 +390,7 @@ public structure EffectAround {t : SelTarget} (e : t.EffectEnvelope) (final afte
 namespace EffectAround
 
 /-- A callee-saved register that is no destination holds after the envelope what it held before. -/
-public theorem reg {t : SelTarget} {e : t.EffectEnvelope} {final after : t.State}
+private theorem reg {t : SelTarget} {e : t.EffectEnvelope} {final after : t.State}
     (around : EffectAround e final after) {r : t.Reg} (callee : r ∈ t.kit.conv.calleeSaved) :
     Loc.reg r ∉ e.dsts → t.regs after r = t.regs e.mach r := by
   intro notDst
@@ -953,11 +953,11 @@ private structure CallModeSpec (t : SelTarget) (c : t.CallSite) (resultCode : Li
 
 /-- Selected mode and code pieces unpacked from `SelKit.selectCallAt`. This is data. -/
 private structure CallDecomp (t : SelTarget) where
-  /-- calling-convention mode (`.direct` or `.hidden`) -/
+  /-- calling-convention mode of the call -/
   mode : CallMode
   /-- instructions emitted for register-argument moves -/
   argCode : List t.Instr
-  /-- instructions emitted for result moves (`[]` when hidden) -/
+  /-- instructions emitted for result moves, empty when hidden -/
   resultCode : List t.Instr
 
 /-- Four-phase external-step envelope instantiated for a Lin `call` site. -/
@@ -2296,10 +2296,9 @@ private theorem argsAt_withPc {t : SelTarget} (laws : t.Laws) {h : Bool} {state 
       simp only [wordAt, load8, anyUndef, laws.mem_withPc, laws.undef_withPc] at this ⊢
       exact this⟩
 
-/-- **The pattern of a call simulates Lin's step**: it places the arguments, calls, and moves the
-results when direct. A destination holds its result word, and every other location live after the
-call is a callee-saved register, which the callee gives back, or a spill slot, which the callee
-keeps. -/
+/-- The pattern of a call simulates Lin's step by placing arguments, calling the target, and moving
+results when direct. Each destination holds its result word, and every other location live after the
+call is a callee-saved register preserved by the callee or a spill slot kept by the frame. -/
 public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {c : t.CallSite}
     (at_ : t.CallStepAt c.image c.frameAt c.lin c.lin' c.mach)
     (hget : c.image.fn.code[c.lin.pc]? = some (.call c.sym c.args c.dsts c.cCall)) :
