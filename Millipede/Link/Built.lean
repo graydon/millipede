@@ -392,8 +392,7 @@ public theorem Compose.link_run_of {L : LinkTarget} (proved : L.Facts) (format :
 
 /-- The headline theorem for one run of a Linux ELF target. -/
 public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
-    (ready : RunLinked L run)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun} (ready : RunLinked L run)
     (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)

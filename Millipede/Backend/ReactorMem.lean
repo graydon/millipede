@@ -365,7 +365,8 @@ private theorem StubCore.callEntersEnv {L : LinkTarget} (core : StubCore L) {run
   have htop := info.topAligned
   have hmod := core.stubStack_mod16 (run.rootBytes L.width)
   have fits :=
-    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+    code.stackFits_of
+      (ReactorCode.StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
       assumptions
   have hroot := fits.root
   refine ⟨core.laws, core.patterns, fits, ?_, core.retBytes_le⟩
@@ -395,7 +396,8 @@ private theorem StubCore.rootSpIn {L : LinkTarget} (core : StubCore L) {run : He
         ∀ {low : Nat}, low ≤ run.rootAddr L → L.SpIn low (run.rootAddr L) state := by
   intro state frame low hlow
   have fits :=
-    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+    code.stackFits_of
+      (ReactorCode.StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
       assumptions
   have hbelow := fits.belowBits
   have hroot := fits.root
@@ -616,7 +618,8 @@ public theorem StubCore.initEnters_call {L : LinkTarget} (core : StubCore L) {ru
         InitEnters code (codeAddr code.placement code.asm (prefLen + 1) L.wordBits) := by
   intro prefLen steps1 mid pro reaches getCall hArg bound
   have fits :=
-    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+    code.stackFits_of
+      (ReactorCode.StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
       assumptions
   have hroot := fits.root
   obtain ⟨entry, callOut⟩ :=
@@ -644,7 +647,8 @@ public theorem StubCore.initEnters_move {L : LinkTarget} (core : StubCore L) {ru
   intro prefLen steps1 mid pro ready bound
   obtain ⟨steps2, entry, ent⟩ := core.moveAndCall ready
   have fits :=
-    code.stackFits_of (StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
+    code.stackFits_of
+      (ReactorCode.StackBoundsReady.linux core.facts core.frameHoldsRoot core.isElfLinux)
       assumptions
   have hroot := fits.root
   have hFewer1 := pro.fewer

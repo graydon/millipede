@@ -355,13 +355,12 @@ public theorem stackFits_of (ready : StackBoundsReady L) (assumptions : run.Assu
 /-- `LoadStackProp` for a Linux ELF target. -/
 public theorem LoadStackProp.linux {L : LinkTarget}
     (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
-    LoadStackProp L :=
-  fun config file loaded loads => by
-    have hRes : L.objectFormat.stackResidue = 0 := by
-      rw [elf.objectFormat_eq]
-      rfl
-    rw [hRes]
-    exact load_stack (L := L) loads elf
+    LoadStackProp L := fun config file loaded loads => by
+  have hRes : L.objectFormat.stackResidue = 0 := by
+    rw [elf.objectFormat_eq]
+    rfl
+  rw [hRes]
+  exact load_stack (L := L) loads elf
 
 /-- `StackBoundsReady` for a Linux ELF target whose reactor frame holds the root. -/
 public theorem StackBoundsReady.linux {L : LinkTarget} (proved : L.Facts)
@@ -1136,10 +1135,9 @@ public theorem reactorSim_of {L : LinkTarget} (proved : L.Facts)
           code.stackWithin_of_spIn hasBound (ans.withinStack k reached le (stepN_of_starN star))⟩
 
 /-- The machine simulates the source reactor for a Linux ELF target. -/
-public theorem reactorSim {L : LinkTarget} (proved : L.Facts)
-    (runs : ReactorRun L) (placed : ReactorCode.Holds L)
-    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) :
-    ReactorSim L :=
-  reactorSim_of proved (LoadStackProp.linux elf) runs placed
+public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)
+    (placed : ReactorCode.Holds L)
+    (elf : IsElfLinux L := by exact ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩) : ReactorSim L :=
+  reactorSim_of proved (ReactorCode.LoadStackProp.linux elf) runs placed
 
 end Millipede.Link

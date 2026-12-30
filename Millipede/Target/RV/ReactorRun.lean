@@ -584,7 +584,8 @@ public def reactorRun_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.ta
           simp [LinkTargetSpec.linkTarget, linkTargetOf, MachState.get, startState, info.pointer]⟩
     initEnters := fun {run} assumptions code reaches => by
       have fits :=
-        code.stackFits_of (StackBoundsReady.linux ready.facts core.frameHoldsRoot) assumptions
+        code.stackFits_of (ReactorCode.StackBoundsReady.linux ready.facts core.frameHoldsRoot)
+          assumptions
       have info := StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads)
       have hbelow : run.config.stackTop < 2 ^ spec.xlen := by
         simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits
