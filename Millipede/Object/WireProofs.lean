@@ -1,33 +1,25 @@
 module
 
 public import Millipede.Object.Bytes
-public import Millipede.Object.Obj
+public import Millipede.Object.Format
 
 /-!
-# Declarative wire records, aligned placement, multi-part file slicing, and relocatable round-trips
+# Declarative wire records, aligned placement, multi-part file slicing, and loader proof kit
 
 Shared proof abstractions for binary object and executable formats (`Millipede/Object/`).
 
 Theorem map:
 - `Record.bytes_length`, `Record.readLe_at_eq`, `Record.slice_at_eq`, `Record.take_head_prefix`,
-  and `Record.drop_end` prove byte lengths and field readback for declarative fixed-width
-  `Wire.Record` specifications.
-- `zeros_eq_of_all_zero`, `decodeSigned_mod`, `StringTable.readName_at`,
-  `StringTable.buildFrom_read_at`, and `StringTable.build_read_at` factor zero-filled section,
-  signed two's-complement, and string-table readback across formats.
-- `ok_bind`, `range_map_eq`, `range_mapM_ok`, `range_filterMapM_some_ok`,
-  `RecordTableView.Valid.drop_at`, `RecordTableView.Valid.map_eq`,
-  `RecordTableView.Valid.mapM_ok`, `RecordTableView.Valid.mapM_zip_ok`, and
-  `RecordTableView.Valid.groupedRelocs_section_ok` read back tables of fixed-size records at
-  `base + stride * index`.
-- `Placement.place_items`, `Placement.place_length`, `Placement.bodies_length`,
-  `Placement.bodies_split`, `Placement.bodies_split_at`, and `Placement.bodies_unpadded` cover
-  aligned and sequential section and segment placement.
-- `PartList.bytes_length`, `PartList.drop_at_eq`, `PartList.slice_at`, `slice_eq_after_prefix`,
-  and `readLe_eq_after_prefix` handle multi-part file slicing.
-- `groupedRelocs_split`, `groupedRelocs_flatten_map`, `groupedRelocs_filter_nonempty`, and
-  `RelocRoundTrip.ok` capture the format-agnostic relocatable object normalization round-trip
-  shared by ELF, Mach-O, and COFF.
+  and `Record.drop_end` prove byte lengths and field readback for fixed-width `Wire.Record`s.
+- `uint8_toNat_ofNat_lt`, `zeros_eq_of_all_zero`, `decodeSigned_mod`, `StringTable.readName_at`,
+  `StringTable.buildFrom_read_at`, and `StringTable.build_read_at` factor byte, zero-filled,
+  signed two's-complement, and string-table readback.
+- `ok_bind`, `filterMap_head?_none`, `link_guard_ok`, `range_map_eq`, `range_mapM_ok`,
+  `range_filterMapM_some_ok`, and `RecordTableView.Valid.*` handle loader guards and record tables.
+- `Placement.*` and `PartList.*` cover aligned placement and multi-part file slicing.
+- `placed_segment_mem`, `placed_segments_map_eq`, `segmentBodies_at_offset`, and
+  `LoaderMappingChecks.mappings_ok` factor `Loaded.ofImage` and loader mapping-bounds proofs.
+- `groupedRelocs_*` and `RelocRoundTrip.ok` factor relocatable object normalization round-trips.
 -/
 
 namespace Millipede.Wire
@@ -79,25 +71,18 @@ public def Record.offset : Record → Nat → Nat
   | _, 0 => 0
   | field :: rest, index + 1 => field.size + Record.offset rest index
 
-/-- One wire field encodes to `field.size` bytes. -/
 private theorem Field.bytes_length (field : Field) : field.bytes.length = field.size := by
-  cases field with
-  | le width value => exact length_le width value
-  | raw bytes => rfl
+  cases field <;> simp [Field.bytes, length_le]
 
 /-- A wire record encodes to `record.size` bytes. -/
 public theorem Record.bytes_length (record : Record) : record.bytes.length = record.size := by
-  induction record with
-  | nil => rfl
-  | cons field rest ih => simp [Record.bytes, Record.size, Field.bytes_length, ih]
+  induction record <;> simp_all [Record.bytes, Field.bytes_length]
 
 /-- Dropping `record.size` bytes from `record.bytes ++ rest` leaves `rest`. -/
 public theorem Record.drop_end (record : Record) (rest : List UInt8) :
     (Record.bytes record ++ rest).drop (Record.size record) = rest := by
   rw [← Record.bytes_length record, List.drop_left]
 
-/-- Dropping to the offset of field `index` exposes `record[index].bytes` followed by the rest of
-the record and `rest`. -/
 private theorem Record.drop_offset {record : Record} {index : Nat} (inRange : index < record.length)
     (rest : List UInt8) :
     (Record.bytes record ++ rest).drop (Record.offset record index) =
@@ -106,45 +91,29 @@ private theorem Record.drop_offset {record : Record} {index : Nat} (inRange : in
   | nil => cases inRange
   | cons field tail ih =>
     cases index with
-    | zero => simp [Record.bytes, Record.offset]
+    | zero => simp [Record.bytes]
     | succ
       next =>
       rw [Record.bytes, Record.offset, List.append_assoc, ← Field.bytes_length field,
         List.drop_length_add_append, ih (by simpa using inRange)]
       rfl
 
-private theorem getElem?_some_getElem {α : Type} {xs : List α} {i : Nat} {x : α}
-    (h : xs[i]? = some x) : ∃ hi : i < xs.length, xs[i] = x := by
-  have hi : i < xs.length :=
-    Nat.lt_of_not_ge fun ge => by
-      rw [List.getElem?_eq_none ge] at h
-      cases h
-  rw [List.getElem?_eq_getElem hi] at h
-  exact ⟨hi, Option.some.inj h⟩
-
-/-- Reading a little-endian integer field at its offset yields its value modulo `256 ^ width`. -/
-private theorem Record.readLe_at_mod {record : Record} {index off width value : Nat}
-    {rest : List UInt8} (atIdx : record[index]? = some (.le width value))
-    (hOff : off = Record.offset record index) :
-    readLe (Record.bytes record ++ rest) off width = value % 256 ^ width := by
-  obtain ⟨inRange, fieldEq⟩ := getElem?_some_getElem atIdx
-  rw [hOff, ← Nat.add_zero (Record.offset record index), ← readLe_drop, Record.drop_offset inRange,
-    fieldEq, Field.bytes, readLe_eq, List.drop_zero, take_le_append]
-  exact leValue_le width value
-
 /-- Reading a little-endian integer field at its offset recovers its exact value when it fits in
 `width` bytes. -/
 public theorem Record.readLe_at_eq {record : Record} {index off width value : Nat}
     {rest : List UInt8} (atIdx : record[index]? = some (.le width value))
     (hOff : off = Record.offset record index) (fits : value < 256 ^ width) :
-    readLe (Record.bytes record ++ rest) off width = value :=
-  (Record.readLe_at_mod atIdx hOff).trans (Nat.mod_eq_of_lt fits)
+    readLe (Record.bytes record ++ rest) off width = value := by
+  obtain ⟨inRange, fieldEq⟩ := List.getElem?_eq_some_iff.mp atIdx
+  rw [hOff, ← Nat.add_zero (Record.offset record index), ← readLe_drop, Record.drop_offset inRange,
+    fieldEq, Field.bytes, readLe_eq, List.drop_zero, take_le_append]
+  exact (leValue_le width value).trans (Nat.mod_eq_of_lt fits)
 
 /-- Taking `len` bytes at the offset of a raw field of length `len` recovers the raw bytes. -/
 public theorem Record.slice_at_eq {record : Record} {index off len : Nat} {bs rest : List UInt8}
     (atIdx : record[index]? = some (.raw bs)) (hOff : off = Record.offset record index)
     (hLen : bs.length = len) : ((Record.bytes record ++ rest).drop off).take len = bs := by
-  obtain ⟨inRange, fieldEq⟩ := getElem?_some_getElem atIdx
+  obtain ⟨inRange, fieldEq⟩ := List.getElem?_eq_some_iff.mp atIdx
   rw [hOff, Record.drop_offset inRange, fieldEq, Field.bytes, ← hLen, List.take_left]
 
 /-- Taking a prefix of length `len ≤ bs.length` from a record starting with raw bytes `bs` yields
@@ -154,12 +123,11 @@ public theorem Record.take_head_prefix {record : Record} {bs rest : List UInt8} 
     (Record.bytes record ++ rest).take len = bs.take len := by
   cases record with
   | nil => cases atZero
-  | cons field tail =>
+  | cons _ _ =>
     cases atZero
-    simp only [Record.bytes, Field.bytes, List.append_assoc]
-    exact List.take_append_of_le_length hLe
+    simpa [Record.bytes, Field.bytes, List.append_assoc] using List.take_append_of_le_length hLe
 
-/-! ## Fixed-size record tables -/
+/-! ## Fixed-size record tables and `Except` combinators -/
 
 /-- Reading `count` bytes little-endian from `file` at `off` equals reading from `tail` at `0`
 whenever `file.drop off = tail`. -/
@@ -194,7 +162,7 @@ public theorem RecordTableView.Valid.drop_at {α : Type} {view : RecordTableView
     (valid : view.Valid) {index : Nat} (inRange : index < view.items.length) :
     ∃ tail,
       view.file.drop (view.base + view.stride * index) = view.enc view.items[index] ++ tail := by
-  obtain ⟨rest, hDrop⟩ := valid.dropped
+  obtain ⟨_, hDrop⟩ := valid.dropped
   exact ⟨_, by rw [Nat.mul_comm, ← List.drop_drop, hDrop, drop_flatten_records valid.sized inRange]⟩
 
 /-- Binding a succeeding `Except` computation evaluates its continuation on the result. -/
@@ -203,6 +171,30 @@ public theorem ok_bind {ε α β : Type} {m : Except ε α} {x : α} {f : α →
   rw [hm]
   rfl
 
+/-- When `(xs.filterMap f).head? = none`, `f` returns `none` on every element of `xs`. -/
+public theorem filterMap_head?_none {α β : Type} {xs : List α} {f : α → Option β}
+    (h : (xs.filterMap f).head? = none) : ∀ x ∈ xs, f x = none := by
+  cases hFilt : xs.filterMap f with
+  | nil => exact List.filterMap_eq_nil_iff.mp hFilt
+  | cons _ _ => simp [hFilt] at h
+
+/-- When a linker step checks `fits` on its produced image and throws otherwise, succeeding yields
+both the inner link result and `fits x = true`. -/
+public theorem link_guard_ok {α : Type} {m : Except String α} {fits : α → Bool} {err : String}
+    {x : α}
+    (h :
+      (do
+          let y ← m
+          if !fits y then
+            throw err
+          return y) =
+        .ok x) :
+    m = .ok x ∧ fits x = true := by
+  simp only [bind_eq_ok] at h
+  obtain ⟨y, hy, rest⟩ := h
+  cases hFit : fits y <;>
+    simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure]
+
 /-- Mapping a pure function over `List.range items.length` produces `items.map g` when each
 index `i < items.length` evaluates to `g items[i]`. -/
 public theorem range_map_eq {α β : Type} {f : Nat → β} {g : α → β} {items : List α}
@@ -210,9 +202,7 @@ public theorem range_map_eq {α β : Type} {f : Nat → β} {g : α → β} {ite
     (List.range items.length).map f = items.map g := by
   apply List.ext_getElem (by simp)
   intro i hi _
-  simp only [List.length_map, List.length_range] at hi
-  simp only [List.getElem_map, List.getElem_range]
-  exact each i hi
+  simpa using each i (by simpa using hi)
 
 /-- Mapping a fallible function over `List.range items.length` produces `.ok (items.map g)`
 when each index `i < items.length` evaluates to `.ok (g items[i])`. -/
@@ -221,18 +211,16 @@ public theorem range_mapM_ok {α β ε : Type} {f : Nat → Except ε β} {g : �
     (List.range items.length).mapM f = .ok (items.map g) := by
   induction items generalizing f with
   | nil => rfl
-  | cons head tail
+  | cons _ _
     ih =>
     rw [List.length_cons, List.range_succ_eq_map, List.mapM_cons, each 0 (Nat.zero_lt_succ _),
-      List.mapM_map, ih (f := f ∘ Nat.succ) (fun i hi => each (i + 1) (Nat.succ_lt_succ hi))]
+      List.mapM_map, ih (f := f ∘ Nat.succ) fun i hi => each (i + 1) (Nat.succ_lt_succ hi)]
     rfl
 
 /-- Filtering and mapping over a mapped list composes the mapping into the predicate. -/
 public theorem filterMapM_map {α β γ ε : Type} (f : β → Except ε (Option γ)) (g : α → β)
     (xs : List α) : (xs.map g).filterMapM f = xs.filterMapM (f ∘ g) := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => simp [List.filterMapM_cons, ih]
+  induction xs <;> simp_all [List.filterMapM_cons]
 
 /-- Applying `filterMapM` over `List.range items.length` produces `.ok (items.map g)` when each
 index `i < items.length` evaluates to `.ok (some (g items[i]))`. -/
@@ -241,7 +229,7 @@ public theorem range_filterMapM_some_ok {α β ε : Type} {f : Nat → Except ε
     (List.range items.length).filterMapM f = .ok (items.map g) := by
   induction items generalizing f with
   | nil => rfl
-  | cons head tail
+  | cons _ _
     ih =>
     rw [List.length_cons, List.range_succ_eq_map, List.filterMapM_cons,
       ok_bind (each 0 (Nat.zero_lt_succ _)), filterMapM_map]
@@ -285,13 +273,12 @@ public theorem RecordTableView.Valid.mapM_zip_ok {α β ε : Type} {view : Recor
           view.file.drop (view.base + view.stride * i) = view.enc (i, xs[i]) ++ tail →
             read view.file (view.base + view.stride * i) = .ok (decode xs[i])) →
         (List.range xs.length).mapM (fun i => read view.file (view.base + view.stride * i)) =
-          .ok (xs.map decode) := by
-  intro xs hItems readAt
-  exact
-    range_mapM_ok fun i hi => by
-      obtain ⟨tail, hDrop⟩ := valid.drop_at (index := i) (by simpa [hItems] using hi)
-      simp only [hItems, List.getElem_zip, List.getElem_range] at hDrop
-      exact readAt i hi tail hDrop
+          .ok (xs.map decode) :=
+  fun hItems readAt =>
+  range_mapM_ok fun i hi => by
+    obtain ⟨tail, hDrop⟩ := valid.drop_at (index := i) (by simpa [hItems] using hi)
+    simp only [hItems, List.getElem_zip, List.getElem_range] at hDrop
+    exact readAt i hi tail hDrop
 
 /-! ## Generic aligned placement -/
 
@@ -342,11 +329,6 @@ public theorem Placement.place_items {α : Type} (rule : Placement α) (pos : Na
     (rule.place pos items).map Placed.item = items := by
   induction items generalizing pos <;> simp_all [Placement.place]
 
-/-- Placing items preserves their count. -/
-public theorem Placement.place_length {α : Type} (rule : Placement α) (pos : Nat) (items : List α) :
-    (rule.place pos items).length = items.length := by
-  rw [← List.length_map (f := Placed.item), rule.place_items]
-
 /-- The concatenated placed bodies end at `rule.endPos` whenever `rule` is monotone. -/
 public theorem Placement.bodies_length {α : Type} {rule : Placement α} (mono : rule.Monotone)
     (pos : Nat) (items : List α) :
@@ -355,9 +337,9 @@ public theorem Placement.bodies_length {α : Type} {rule : Placement α} (mono :
   induction items generalizing pos with
   | nil => simp [Placement.place, Placement.bodies, Placement.endPos]
   | cons item rest ih =>
-    have above := mono pos item
-    have step := ih (rule.nextOffset pos item + (rule.bodyOf item).length)
-    simp [Placement.place, Placement.bodies, Placement.endPos, zeros] at step ⊢
+    have := mono pos item
+    have := ih (rule.nextOffset pos item + (rule.bodyOf item).length)
+    simp [Placement.place, Placement.bodies, Placement.endPos, zeros] at this ⊢
     omega
 
 /-- Every placed item's body appears inside `rule.bodies` at its recorded offset. -/
@@ -371,55 +353,22 @@ public theorem Placement.bodies_split {α : Type} {rule : Placement α} {pos : N
   induction items generalizing pos with
   | nil =>
     intro _ mem
-    simp [Placement.place] at mem
+    cases mem
   | cons item rest ih =>
     intro placed mem
-    have above := mono pos item
+    have := mono pos item
     rcases List.mem_cons.mp (by simpa [Placement.place] using mem) with rfl | memRest
     · exact
         ⟨zeros (rule.nextOffset pos item - pos), _, rfl, by
           simp [zeros]
           omega⟩
     · obtain ⟨before, tail, hSplit⟩ := ih memRest
-      have hLen := hSplit.2
+      have := hSplit.2
       exact
         ⟨zeros (rule.nextOffset pos item - pos) ++ rule.bodyOf item ++ before, tail, by
-          simp only [Placement.place, Placement.bodies, hSplit.1, List.append_assoc], by
+          simp [Placement.place, Placement.bodies, hSplit.1, List.append_assoc], by
           simp [zeros]
           omega⟩
-
-/-- Index-based specialization of `Placement.bodies_split` exposing the `index`-th item's body at
-its placed offset. -/
-public theorem Placement.bodies_split_at {α : Type} {rule : Placement α} {pos index : Nat}
-    {items : List α} (mono : rule.Monotone) (inRange : index < items.length) :
-    let placed := rule.place pos items
-    let entry :=
-      placed[index]'(by
-          rw [rule.place_length]
-          exact inRange)
-    ∃ before tail : List UInt8,
-      rule.bodies pos placed = before ++ rule.bodyOf items[index] ++ tail ∧
-        pos + before.length = entry.offset := by
-  intro placed entry
-  have inPlaced : index < placed.length := by
-    rw [rule.place_length]
-    exact inRange
-  have itemEq : entry.item = items[index] := by
-    have h := congrArg (·[index]?) (rule.place_items pos items)
-    rw [List.getElem?_map, List.getElem?_eq_getElem inPlaced, List.getElem?_eq_getElem inRange] at h
-    exact Option.some.inj h
-  rw [← itemEq]
-  exact rule.bodies_split mono (List.getElem_mem inPlaced)
-
-/-- Sequential unpadded placement (`nextOffset := fun pos _ => pos`) emits the flattened item
-bodies directly. -/
-public theorem Placement.bodies_unpadded {α : Type} (bodyOf : α → List UInt8) (pos : Nat)
-    (items : List α) :
-    let rule : Placement α := ⟨fun p _ => p, bodyOf⟩
-    rule.bodies pos (rule.place pos items) = (items.map bodyOf).flatten := by
-  induction items generalizing pos with
-  | nil => rfl
-  | cons item rest ih => simp [Placement.place, Placement.bodies, zeros, ih]
 
 /-! ## Multi-part file slicing -/
 
@@ -443,17 +392,13 @@ public def PartList.offset : PartList → Nat → Nat
 /-- The total length of a `PartList` equals the offset past its last chunk. -/
 public theorem PartList.bytes_length (parts : PartList) :
     (PartList.bytes parts).length = PartList.offset parts parts.length := by
-  induction parts with
-  | nil => rfl
-  | cons part rest ih => simp [PartList.bytes, PartList.offset, ih]
+  induction parts <;> simp_all [PartList.bytes, PartList.offset]
 
-/-- Dropping `PartList.offset parts index` bytes from `PartList.bytes parts` leaves the
-concatenated tail from chunk `index` onward. -/
 private theorem PartList.drop_at (parts : PartList) (index : Nat) :
     (PartList.bytes parts).drop (PartList.offset parts index) =
       PartList.bytes (parts.drop index) := by
   induction parts generalizing index with
-  | nil => simp [PartList.bytes, PartList.offset]
+  | nil => simp [PartList.bytes]
   | cons part rest ih =>
     cases index with
     | zero => rfl
@@ -472,28 +417,11 @@ public theorem PartList.slice_at {parts : PartList} {index : Nat} (inRange : ind
       parts[index] := by
   rw [PartList.drop_at, List.drop_eq_getElem_cons inRange, PartList.bytes, List.take_left]
 
-/-- Two files with equal-length prefixes sharing `body` agree on every slice inside `body`. -/
-public theorem slice_eq_after_prefix {h1 h2 body trailer : List UInt8} {off len : Nat}
-    (sameLen : h1.length = h2.length) (ge : h2.length ≤ off)
-    (inside : off + len ≤ h2.length + body.length) :
-    ((h1 ++ body ++ trailer).drop off).take len = ((h2 ++ body).drop off).take len := by
-  rw [List.append_assoc, List.drop_append (l₁ := h1), List.drop_append (l₁ := h2),
-    List.drop_eq_nil_of_le (as := h1) (by omega), List.drop_eq_nil_of_le (as := h2) ge,
-    List.nil_append, List.nil_append, sameLen, List.drop_append_of_le_length (by omega),
-    List.take_append_of_le_length
-      (by
-        simp
-        omega)]
-
-/-- Two files with equal-length prefixes sharing `body` agree on every little-endian read inside
-`body`. -/
-public theorem readLe_eq_after_prefix {h1 h2 body trailer : List UInt8} {off count : Nat}
-    (sameLen : h1.length = h2.length) (ge : h2.length ≤ off)
-    (inside : off + count ≤ h2.length + body.length) :
-    readLe (h1 ++ body ++ trailer) off count = readLe (h2 ++ body) off count := by
-  rw [readLe_eq, readLe_eq, slice_eq_after_prefix sameLen ge inside]
-
 /-! ## Common byte, signed-integer, and string-table lemmas -/
+
+/-- Converting a natural number below 256 to `UInt8` and back returns the original number. -/
+public theorem uint8_toNat_ofNat_lt {b : Nat} (h : b < 256) : (UInt8.ofNat b).toNat = b := by
+  rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt h]
 
 /-- A byte list consisting entirely of zero bytes equals `zeros bytes.length`. -/
 public theorem zeros_eq_of_all_zero {bytes : List UInt8} (allZero : ∀ byte ∈ bytes, byte = 0) :
@@ -508,34 +436,28 @@ public theorem decodeSigned_mod {bits : Nat} (pos : 0 < bits) {x : Int}
     u < 2 ^ bits ∧ (if u < 2 ^ (bits - 1) then (u : Int) else (u : Int) - 2 ^ bits) = x := by
   cases bits with
   | zero => omega
-  | succ m =>
-    simp only [Nat.add_sub_cancel] at lo hi ⊢
-    have hPos : (0 : Int) < (2 ^ m : Nat) := Int.natCast_pos.mpr (Nat.two_pow_pos m)
-    have hHalf : ((2 ^ m : Nat) : Int) = (2 ^ m : Int) := by norm_cast
-    have hFull : ((2 ^ (m + 1) : Nat) : Int) = (2 ^ (m + 1) : Int) := by norm_cast
-    have hDouble : (2 ^ (m + 1) : Int) = 2 * (2 ^ m : Int) := by
+  | succ
+    m =>
+    have hPow : (2 ^ (m + 1) : Int) = 2 * (2 ^ m : Int) := by
       rw [Int.pow_succ]
       omega
-    have hNonneg : 0 ≤ x % (2 ^ (m + 1) : Int) := Int.emod_nonneg x (by omega)
-    have hLt : x % (2 ^ (m + 1) : Int) < 2 ^ (m + 1) := Int.emod_lt_of_pos x (by omega)
-    have hCast : ((x % (2 ^ (m + 1) : Int)).toNat : Int) = x % (2 ^ (m + 1) : Int) :=
-      Int.toNat_of_nonneg hNonneg
-    refine ⟨by omega, ?_⟩
-    by_cases hNeg : x < 0
-    · have : x % (2 ^ (m + 1) : Int) = x + 2 ^ (m + 1) := by
-        rw [← Int.add_emod_right x (2 ^ (m + 1)), Int.emod_eq_of_lt (by omega) (by omega)]
-      split <;> omega
-    · have : x % (2 ^ (m + 1) : Int) = x := Int.emod_eq_of_lt (by omega) (by omega)
-      split <;> omega
+    have hPos : (0 : Int) < (2 ^ m : Nat) := Int.natCast_pos.mpr (Nat.two_pow_pos m)
+    have hNonneg : 0 ≤ x % (2 ^ (m + 1) : Int) := Int.emod_nonneg x (by grind)
+    have hLt : x % (2 ^ (m + 1) : Int) < 2 ^ (m + 1) := Int.emod_lt_of_pos x (by grind)
+    have hMod : x % (2 ^ (m + 1) : Int) = if x < 0 then x + 2 ^ (m + 1) else x := by
+      split
+      · rw [← Int.add_emod_right x (2 ^ (m + 1)), Int.emod_eq_of_lt (by grind) (by grind)]
+      · exact Int.emod_eq_of_lt (by grind) (by grind)
+    grind
 
 private theorem StringTable.drop_padded {table : StringTable} {names : List String}
     (holds : table.Holds names) {index : Nat} (inRange : index < names.length) (pad : List UInt8) :
     ∃ tail, (table.bytes ++ pad).drop (table.offset index) = cString names[index] ++ tail := by
   obtain ⟨rest, found⟩ := holds.2 index inRange
-  have ltLen := StringTable.offset_lt holds index inRange
   exact
     ⟨rest ++ pad, by
-      rw [List.drop_append_of_le_length (Nat.le_of_lt ltLen), found, List.append_assoc]⟩
+      rw [List.drop_append_of_le_length (Nat.le_of_lt (StringTable.offset_lt holds index inRange)),
+        found, List.append_assoc]⟩
 
 /-- Reading the `index`-th name from a valid string table followed by optional padding recovers
 `names[index]` when it contains no zero byte. -/
@@ -580,10 +502,9 @@ public theorem groupedRelocs_split {obj : Obj.Object} {k : Nat} (own : k < obj.s
     ∃ rest,
       groupedRelocs obj =
         (List.range k).flatMap (sectionRelocs obj) ++ (sectionRelocs obj k ++ rest) := by
-  obtain ⟨more, count⟩ : ∃ more, obj.sections.length = k + 1 + more :=
-    ⟨_, (Nat.add_sub_cancel' own).symm⟩
-  refine ⟨((List.range more).map (k + 1 + ·)).flatMap (sectionRelocs obj), ?_⟩
-  rw [groupedRelocs, count, List.range_add, List.range_succ]
+  refine
+    ⟨((List.range (obj.sections.length - (k + 1))).map (k + 1 + ·)).flatMap (sectionRelocs obj), ?_⟩
+  rw [groupedRelocs, ← Nat.add_sub_cancel' own, List.range_add, List.range_succ]
   simp [List.flatMap_append]
 
 /-- Flattening per-section mapped relocation lists yields `(groupedRelocs obj).map renum`. -/
@@ -603,8 +524,7 @@ public theorem groupedRelocs_filter_nonempty (obj : Obj.Object) (renum : Obj.Rel
   generalize List.range obj.sections.length = is
   induction is with
   | nil => rfl
-  | cons idx rest
-    ih =>
+  | cons idx _ ih =>
     by_cases has : obj.relocs.any fun reloc => reloc.sectionIdx = idx
     · simp [has, ih]
     · have hNil : sectionRelocs obj idx = [] :=
@@ -628,8 +548,8 @@ public theorem RecordTableView.Valid.groupedRelocs_section_ok {obj : Obj.Object}
   obtain ⟨rest, hSplit⟩ := groupedRelocs_split own.2
   have secTable :
     RecordTableView.Valid
-      { file := view.file, base := secOff, stride := view.stride, enc := view.enc,
-        items := sectionRelocs obj k } :=
+      { view with
+        base := secOff, items := sectionRelocs obj k } :=
     ⟨valid.sized, (rest.map view.enc).flatten ++ tail, by
       rw [← List.drop_drop, hDrop, own.1, hSplit]
       simp only [List.map_append, List.flatten_append, List.append_assoc]
@@ -672,12 +592,78 @@ public structure RelocRoundTrip (norm : RelocNorm) (obj got : Obj.Object) : Prop
 /-- Any decoded object `got` satisfying `RelocRoundTrip` equals `norm.apply obj`. -/
 public theorem RelocRoundTrip.ok {norm : RelocNorm} {obj got : Obj.Object}
     (rt : RelocRoundTrip norm obj got) : got = norm.apply obj := by
-  have hSec := rt.sectionsEq
-  have hSym := rt.symbolsEq
-  have hRel := rt.relocsEq
-  have hMach := rt.machineEq
   cases got
-  simp only [RelocNorm.apply, Obj.Object.mk.injEq] at hSec hSym hRel hMach ⊢
-  exact ⟨hSec, hSym, hRel, hMach⟩
+  cases rt
+  simp_all [RelocNorm.apply]
+
+/-! ## Shared executable-loader proof kit -/
+
+/-- Every placed segment's underlying segment belongs to `segments`. -/
+public theorem placed_segment_mem {page start : Nat} {segments : List Obj.Segment}
+    {placed : Obj.PlacedSegment} (mem : placed ∈ Obj.placeSegments page start segments) :
+    placed.segment ∈ segments := by
+  rw [← Obj.placeSegments_segments page start segments]
+  exact List.mem_map_of_mem mem
+
+/-- Mapping `f` over `placeSegments page start image.segments` yields `imageMapping bias` over
+`image.segments` whenever each placed segment maps to `imageMapping bias placed.segment`. -/
+public theorem placed_segments_map_eq {page start bias : Nat} {image : Obj.Image}
+    {f : Obj.PlacedSegment → Loader.Mapping}
+    (each :
+      ∀ placed ∈ Obj.placeSegments page start image.segments,
+        f placed = Loader.imageMapping bias placed.segment) :
+    (Obj.placeSegments page start image.segments).map f =
+      image.segments.map (Loader.imageMapping bias) := by
+  conv =>
+    rhs
+    rw [← Obj.placeSegments_segments page start image.segments]
+  rw [List.map_map]
+  exact List.map_congr_left each
+
+/-- When a file begins with a `start`-byte prefix followed by `segmentBodies start placed` and a
+trailer, each placed segment's bytes appear at `placed.offset`. -/
+public theorem segmentBodies_at_offset {page start : Nat} {segments : List Obj.Segment}
+    {pfx trailer : List UInt8} (hPos : 0 < page ∧ pfx.length = start) {placed : Obj.PlacedSegment}
+    (mem : placed ∈ Obj.placeSegments page start segments) :
+    ∃ before tail : List UInt8,
+      pfx ++ Obj.segmentBodies start (Obj.placeSegments page start segments) ++ trailer =
+          before ++ placed.segment.bytes ++ tail ∧
+        before.length = placed.offset := by
+  obtain ⟨before, tail, hSplit⟩ := Obj.segmentBodies_split hPos.1 mem
+  exact ⟨pfx ++ before, tail ++ trailer, by simp [hSplit.1, List.append_assoc], by grind⟩
+
+/-- Proof-only evidence that a loaded executable has disjoint mapping regions, mappings equal to
+segment mappings followed by the stack, valid stack placement, and per-segment size and address
+bounds. This is proof-only evidence. -/
+public structure LoaderMappingChecks (config : Loader.LoadConfig) (loaded : Loader.Loaded)
+    (segs : List Loader.Mapping) (residue maxAddr : Nat) : Prop where
+  /-- the mapped regions are pairwise disjoint -/
+  disjoint : Loader.disjointRegions (loaded.mappings.map Loader.Mapping.region) = true
+  /-- the mappings consist of `segs` followed by the stack -/
+  mappingsEq : loaded.mappings = segs ++ [Loader.stackMapping config]
+  /-- the stack region is placed below `maxAddr` -/
+  stack : Loader.StackPlaced residue config loaded maxAddr
+  /-- every segment mapping's file bytes fit its region and end at or below `maxAddr` -/
+  segOk :
+    ∀ mapping ∈ segs,
+      mapping.bytes.length ≤ mapping.region.size ∧
+        mapping.region.base + mapping.region.size ≤ maxAddr
+
+/-- Combine `LoaderMappingChecks` into the standard loader mapping-bounds postcondition shared by
+ELF, Mach-O, and PE. -/
+public theorem LoaderMappingChecks.mappings_ok {config : Loader.LoadConfig} {loaded : Loader.Loaded}
+    {segs : List Loader.Mapping} {residue maxAddr : Nat}
+    (checks : LoaderMappingChecks config loaded segs residue maxAddr) :
+    Loader.disjointRegions (loaded.mappings.map Loader.Mapping.region) = true ∧
+      ∀ mapping ∈ loaded.mappings,
+        mapping.bytes.length ≤ mapping.region.size ∧
+          mapping.region.base + mapping.region.size ≤ maxAddr := by
+  refine ⟨checks.disjoint, fun mapping member => ?_⟩
+  rw [checks.mappingsEq, List.mem_append, List.mem_singleton] at member
+  rcases member with segMem | rfl
+  · exact checks.segOk mapping segMem
+  · have := checks.stack.2
+    simp only [Loader.stackMapping, List.length_nil]
+    omega
 
 end Millipede.Wire
