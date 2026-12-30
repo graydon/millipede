@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Codec
+import Millipede.Lib.Proof
 
 /-!
 # Verified ASCII decimal and hexadecimal formatting and parsing
@@ -39,67 +40,100 @@ open Millipede.Lib.Codec
 /-! ## ASCII and integer range constants -/
 
 /-- ASCII digit `'0'` (`0x30`). -/
-public abbrev asciiZero : UInt8 := 0x30
+public abbrev asciiZero : UInt8 :=
+  0x30
+
 /-- ASCII digit `'9'` (`0x39`). -/
-public abbrev asciiNine : UInt8 := 0x39
+public abbrev asciiNine : UInt8 :=
+  0x39
+
 /-- ASCII minus sign `'-'` (`0x2D`). -/
-public abbrev asciiMinus : UInt8 := 0x2D
+public abbrev asciiMinus : UInt8 :=
+  0x2D
+
 /-- ASCII lowercase `'a'` (`0x61`). -/
-public abbrev asciiLowerA : UInt8 := 0x61
+public abbrev asciiLowerA : UInt8 :=
+  0x61
+
 /-- ASCII lowercase `'f'` (`0x66`). -/
-public abbrev asciiLowerF : UInt8 := 0x66
+public abbrev asciiLowerF : UInt8 :=
+  0x66
+
 /-- ASCII line feed `'\n'` (`0x0A`), default delimiter for line-framed decimal and hex codecs. -/
-public abbrev newlineByte : UInt8 := 0x0A
+public abbrev newlineByte : UInt8 :=
+  0x0A
 
 /-- Decimal radix (`10`). -/
-public abbrev decBase : UInt64 := 10
+public abbrev decBase : UInt64 :=
+  10
+
 /-- Maximum byte length of a canonical unsigned 64-bit decimal (`18446744073709551615`). -/
-public abbrev maxDecU64Len : usize := 20
+public abbrev maxDecU64Len : usize :=
+  20
+
 /-- Maximum byte length of a canonical signed 64-bit decimal (`-9223372036854775808`). -/
-public abbrev maxDecI64Len : usize := 20
+public abbrev maxDecI64Len : usize :=
+  20
+
 /-- Quotient `(2^64 - 1) / 10`, used for overflow-free decimal accumulation. -/
-public abbrev u64MaxDiv10 : UInt64 := 1844674407370955161
+public abbrev u64MaxDiv10 : UInt64 :=
+  1844674407370955161
+
 /-- Remainder `(2^64 - 1) % 10`, used for overflow-free decimal accumulation. -/
-public abbrev u64MaxMod10 : UInt64 := 5
+public abbrev u64MaxMod10 : UInt64 :=
+  5
+
 /-- Maximum magnitude of a non-negative `Int64` (`2^63 - 1`). -/
-public abbrev i64MaxMag : UInt64 := 9223372036854775807
+public abbrev i64MaxMag : UInt64 :=
+  9223372036854775807
+
 /-- Magnitude of `INT64_MIN` (`2^63`). -/
-public abbrev i64MinMag : UInt64 := 9223372036854775808
+public abbrev i64MinMag : UInt64 :=
+  9223372036854775808
+
 /-- Bitmask extracting the low 4-bit nibble of a byte (`0x0F`). -/
-public abbrev hexNibbleMask : UInt8 := 0x0F
+public abbrev hexNibbleMask : UInt8 :=
+  0x0F
+
 /-- Fixed byte length of a 64-bit hexadecimal encoding (`16`). -/
-public abbrev hexU64Len : Nat := 16
+public abbrev hexU64Len : Nat :=
+  16
 
 /-! ## Pure decimal specifications -/
 
 /-- True when `b` is an ASCII decimal digit `'0'..'9'`. -/
-@[expose] public def isAsciiDigit (b : UInt8) : Bool :=
+@[expose]
+public def isAsciiDigit (b : UInt8) : Bool :=
   asciiZero ≤ b && b ≤ asciiNine
 
 /-- Convert a decimal digit `0..9` to its ASCII byte `'0'..'9'`. -/
-@[expose] public def decDigitByte (d : Nat) : UInt8 :=
+@[expose]
+public def decDigitByte (d : Nat) : UInt8 :=
   UInt8.ofNat (48 + d)
 
 /-- Parse a single ASCII decimal digit `'0'..'9'` into its numeric value `0..9`. -/
-@[expose] public def parseDecDigitSpec (b : UInt8) : Option Nat :=
+@[expose]
+public def parseDecDigitSpec (b : UInt8) : Option Nat :=
   if isAsciiDigit b then some (b.toNat - 48) else none
 
 /-- Fuel-bounded decimal digit extractor prepending canonical big-endian digits of `n` onto `acc`.
 Structurally recursive on `fuel` so kernel reduction and `decide` evaluate it directly. -/
-@[expose] public def formatDecNatAux : Nat → Nat → List UInt8 → List UInt8
+@[expose]
+public def formatDecNatAux : Nat → Nat → List UInt8 → List UInt8
   | 0, _, acc => acc
   | fuel + 1, n, acc =>
     let acc' := decDigitByte (n % 10) :: acc
-    if n < 10 then acc'
-    else formatDecNatAux fuel (n / 10) acc'
+    if n < 10 then acc' else formatDecNatAux fuel (n / 10) acc'
 
 /-- Format a `UInt64` as its canonical ASCII decimal byte list (no leading zeros except `"0"`). -/
-@[expose] public def formatDecU64Spec (x : UInt64) : List UInt8 :=
+@[expose]
+public def formatDecU64Spec (x : UInt64) : List UInt8 :=
   formatDecNatAux 20 x.toNat []
 
 /-- Accumulate ASCII decimal digits into `acc`, returning `none` on any non-digit or overflow
 beyond `2^64 - 1`. -/
-@[expose] public def parseDecDigitsAux (acc : Nat) : List UInt8 → Option UInt64
+@[expose]
+public def parseDecDigitsAux (acc : Nat) : List UInt8 → Option UInt64
   | [] => some (UInt64.ofNat acc)
   | b :: rest =>
     match parseDecDigitSpec b with
@@ -110,7 +144,8 @@ beyond `2^64 - 1`. -/
 
 /-- Parse a canonical ASCII unsigned 64-bit decimal byte list into a `UInt64`. Rejects empty input,
 leading zeros (`"00"`, `"01"`), non-digits, and values strictly greater than `2^64 - 1`. -/
-@[expose] public def parseDecU64Spec : List UInt8 → Option UInt64
+@[expose]
+public def parseDecU64Spec : List UInt8 → Option UInt64
   | [] => none
   | [b] =>
     match parseDecDigitSpec b with
@@ -118,77 +153,69 @@ leading zeros (`"00"`, `"01"`), non-digits, and values strictly greater than `2^
     | none => none
   | b :: rest =>
     match parseDecDigitSpec b with
-    | some d =>
-      if d == 0 then none
-      else parseDecDigitsAux d rest
+    | some d => if d == 0 then none else parseDecDigitsAux d rest
     | none => none
 
 /-- Format an `Int64` as its canonical ASCII signed decimal byte list (no leading zeros, no `'+'`,
 no `"-0"`, handling `INT64_MIN = -9223372036854775808` without overflow). -/
-@[expose] public def formatDecI64Spec (x : Int64) : List UInt8 :=
-  if x < 0 then
-    asciiMinus :: formatDecU64Spec (0 - x.toUInt64)
-  else
-    formatDecU64Spec x.toUInt64
+@[expose]
+public def formatDecI64Spec (x : Int64) : List UInt8 :=
+  if x < 0 then asciiMinus :: formatDecU64Spec (0 - x.toUInt64) else formatDecU64Spec x.toUInt64
 
 /-- Parse a canonical ASCII signed 64-bit decimal byte list into an `Int64`. Rejects empty input,
 `"-0"`, `'+'` prefixes, leading zeros, non-digits, and values outside `[-2^63, 2^63 - 1]`. -/
-@[expose] public def parseDecI64Spec : List UInt8 → Option Int64
+@[expose]
+public def parseDecI64Spec : List UInt8 → Option Int64
   | [] => none
   | b :: rest =>
     if b == asciiMinus then
       match parseDecU64Spec rest with
       | none => none
-      | some mag =>
-        if 0 < mag && mag ≤ i64MinMag then
-          some (0 - mag).toInt64
-        else
-          none
+      | some mag => if 0 < mag && mag ≤ i64MinMag then some (0 - mag).toInt64 else none
     else
       match parseDecU64Spec (b :: rest) with
       | none => none
-      | some mag =>
-        if mag ≤ i64MaxMag then
-          some mag.toInt64
-        else
-          none
+      | some mag => if mag ≤ i64MaxMag then some mag.toInt64 else none
 
 /-! ## Pure lowercase hexadecimal specifications -/
 
 /-- Convert a 4-bit nibble `0..15` to its lowercase ASCII hex digit `'0'..'9'` or `'a'..'f'`. -/
-@[expose] public def hexNibbleByte (n : UInt8) : UInt8 :=
+@[expose]
+public def hexNibbleByte (n : UInt8) : UInt8 :=
   if n < 10 then UInt8.ofNat (48 + n.toNat) else UInt8.ofNat (87 + n.toNat)
 
 /-- True when `b` is a lowercase ASCII hexadecimal digit (`'0'..'9'` or `'a'..'f'`). -/
-@[expose] public def isLowerHexDigit (b : UInt8) : Bool :=
+@[expose]
+public def isLowerHexDigit (b : UInt8) : Bool :=
   (asciiZero ≤ b && b ≤ asciiNine) || (asciiLowerA ≤ b && b ≤ asciiLowerF)
 
 /-- Parse a single lowercase ASCII hexadecimal digit (`'0'..'9'` or `'a'..'f'`) into `0..15`. -/
-@[expose] public def parseHexNibbleSpec (b : UInt8) : Option UInt8 :=
-  if asciiZero ≤ b && b ≤ asciiNine then
-    some (b - asciiZero)
-  else if asciiLowerA ≤ b && b ≤ asciiLowerF then
-    some (b - asciiLowerA + 10)
-  else
-    none
+@[expose]
+public def parseHexNibbleSpec (b : UInt8) : Option UInt8 :=
+  if asciiZero ≤ b && b ≤ asciiNine then some (b - asciiZero)
+  else if asciiLowerA ≤ b && b ≤ asciiLowerF then some (b - asciiLowerA + 10) else none
 
 /-- Format a single byte as two lowercase ASCII hexadecimal digits (high nibble first). -/
-@[expose] public def formatHexByteSpec (b : UInt8) : List UInt8 :=
+@[expose]
+public def formatHexByteSpec (b : UInt8) : List UInt8 :=
   [hexNibbleByte (b >>> 4), hexNibbleByte (b &&& hexNibbleMask)]
 
 /-- Parse two lowercase ASCII hexadecimal digits into one byte. -/
-@[expose] public def parseHexByteSpec (hi lo : UInt8) : Option UInt8 :=
+@[expose]
+public def parseHexByteSpec (hi lo : UInt8) : Option UInt8 :=
   match parseHexNibbleSpec hi, parseHexNibbleSpec lo with
   | some h, some l => some ((h <<< 4) ||| l)
   | _, _ => none
 
 /-- Format a byte list as a lowercase ASCII hexadecimal byte list of length `2 * bs.length`. -/
-@[expose] public def formatHexBytesSpec : List UInt8 → List UInt8
+@[expose]
+public def formatHexBytesSpec : List UInt8 → List UInt8
   | [] => []
   | b :: rest => formatHexByteSpec b ++ formatHexBytesSpec rest
 
 /-- Parse an even-length lowercase ASCII hexadecimal byte list into its decoded bytes. -/
-@[expose] public def parseHexBytesSpec : List UInt8 → Option (List UInt8)
+@[expose]
+public def parseHexBytesSpec : List UInt8 → Option (List UInt8)
   | [] => some []
   | [_] => none
   | hi :: lo :: rest =>
@@ -197,36 +224,68 @@ no `"-0"`, handling `INT64_MIN = -9223372036854775808` without overflow). -/
     | _, _ => none
 
 /-- Format a `UInt64` as 16 fixed-width lowercase big-endian ASCII hexadecimal digits. -/
-@[expose] public def formatHexU64Spec (x : UInt64) : List UInt8 :=
+@[expose]
+public def formatHexU64Spec (x : UInt64) : List UInt8 :=
   formatHexBytesSpec (encodeBE 8 x.toNat)
 
 /-- Parse 16 fixed-width lowercase big-endian ASCII hexadecimal digits into a `UInt64`. -/
-@[expose] public def parseHexU64Spec (bs : List UInt8) : Option UInt64 :=
+@[expose]
+public def parseHexU64Spec (bs : List UInt8) : Option UInt64 :=
   if bs.length == hexU64Len then
     match parseHexBytesSpec bs with
     | some bytes => some (UInt64.ofNat (decodeBE bytes))
     | none => none
-  else
-    none
+  else none
 
 /-! ## Constant reduction helpers -/
 
-@[local simp] private theorem asciiZero_toNat : asciiZero.toNat = 48 := rfl
-@[local simp] private theorem asciiNine_toNat : asciiNine.toNat = 57 := rfl
-@[local simp] private theorem asciiMinus_toNat : asciiMinus.toNat = 45 := rfl
-@[local simp] private theorem asciiLowerA_toNat : asciiLowerA.toNat = 97 := rfl
-@[local simp] private theorem asciiLowerF_toNat : asciiLowerF.toNat = 102 := rfl
-@[local simp] private theorem decBase_toNat : decBase.toNat = 10 := rfl
-@[local simp] private theorem u64MaxDiv10_toNat : u64MaxDiv10.toNat = 1844674407370955161 := rfl
-@[local simp] private theorem u64MaxMod10_toNat : u64MaxMod10.toNat = 5 := rfl
-@[local simp] private theorem i64MaxMag_toNat : i64MaxMag.toNat = 9223372036854775807 := rfl
-@[local simp] private theorem i64MinMag_toNat : i64MinMag.toNat = 9223372036854775808 := rfl
-@[local simp] private theorem hexNibbleMask_toNat : hexNibbleMask.toNat = 15 := rfl
+@[local simp]
+private theorem asciiZero_toNat : asciiZero.toNat = 48 :=
+  rfl
+
+@[local simp]
+private theorem asciiNine_toNat : asciiNine.toNat = 57 :=
+  rfl
+
+@[local simp]
+private theorem asciiMinus_toNat : asciiMinus.toNat = 45 :=
+  rfl
+
+@[local simp]
+private theorem asciiLowerA_toNat : asciiLowerA.toNat = 97 :=
+  rfl
+
+@[local simp]
+private theorem asciiLowerF_toNat : asciiLowerF.toNat = 102 :=
+  rfl
+
+@[local simp]
+private theorem decBase_toNat : decBase.toNat = 10 :=
+  rfl
+
+@[local simp]
+private theorem u64MaxDiv10_toNat : u64MaxDiv10.toNat = 1844674407370955161 :=
+  rfl
+
+@[local simp]
+private theorem u64MaxMod10_toNat : u64MaxMod10.toNat = 5 :=
+  rfl
+
+@[local simp]
+private theorem i64MaxMag_toNat : i64MaxMag.toNat = 9223372036854775807 :=
+  rfl
+
+@[local simp]
+private theorem i64MinMag_toNat : i64MinMag.toNat = 9223372036854775808 :=
+  rfl
+
+@[local simp]
+private theorem hexNibbleMask_toNat : hexNibbleMask.toNat = 15 :=
+  rfl
 
 /-! ## Pure decimal theorems -/
 
-private theorem decDigitByte_toNat {d : Nat} (hd : d < 10) :
-    (decDigitByte d).toNat = 48 + d := by
+private theorem decDigitByte_toNat {d : Nat} (hd : d < 10) : (decDigitByte d).toNat = 48 + d := by
   simp [decDigitByte, UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 48 + d < 256)]
 
 private theorem isAsciiDigit_decDigitByte {d : Nat} (hd : d < 10) :
@@ -246,8 +305,8 @@ private theorem decDigitByte_of_parseDecDigitSpec {b : UInt8} {d : Nat}
   · rename_i hd
     injection h with h
     subst h
-    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le,
-      asciiZero_toNat, asciiNine_toNat] at hd
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, asciiZero_toNat,
+      asciiNine_toNat] at hd
     refine ⟨by omega, UInt8.toNat_inj.mp ?_⟩
     rw [decDigitByte_toNat (by omega)]
     omega
@@ -268,13 +327,12 @@ private theorem formatDecNatAux_acc (fuel n : Nat) (acc : List UInt8) :
 private theorem formatDecNatAux_step (fuel n : Nat) (hge : 10 ≤ n) :
     formatDecNatAux (fuel + 1) n [] =
       formatDecNatAux fuel (n / 10) [] ++ [decDigitByte (n % 10)] := by
-  have hnot : ¬ (n < 10) := by omega
+  have hnot : ¬(n < 10) := by omega
   simp only [formatDecNatAux, hnot, ↓reduceIte]
   exact formatDecNatAux_acc fuel (n / 10) [decDigitByte (n % 10)]
 
-private theorem formatDecNatAux_fuel_eq (f1 f2 n : Nat)
-    (hf1 : 1 ≤ f1 ∧ n < 10 ^ f1) (hf2 : 1 ≤ f2 ∧ n < 10 ^ f2) :
-    formatDecNatAux f1 n [] = formatDecNatAux f2 n [] := by
+private theorem formatDecNatAux_fuel_eq (f1 f2 n : Nat) (hf1 : 1 ≤ f1 ∧ n < 10 ^ f1)
+    (hf2 : 1 ≤ f2 ∧ n < 10 ^ f2) : formatDecNatAux f1 n [] = formatDecNatAux f2 n [] := by
   induction f1 generalizing f2 n with
   | zero => omega
   | succ f1 ih =>
@@ -297,8 +355,7 @@ private theorem formatDecNatAux_fuel_eq (f1 f2 n : Nat)
           | zero =>
             simp at hp2
             omega
-          | succ f2' =>
-            exact ih (f2' + 1) (n / 10) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
+          | succ f2' => exact ih (f2' + 1) (n / 10) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
 
 private theorem formatDecNatAux_step20 {n : Nat} (hge : 10 ≤ n) (hlt : n < 10 ^ 20) :
     formatDecNatAux 20 n [] = formatDecNatAux 20 (n / 10) [] ++ [decDigitByte (n % 10)] := by
@@ -372,8 +429,7 @@ public theorem formatDecU64Spec_length_le_19 {x : UInt64} (hx : x ≤ i64MinMag)
     simp only [i64MinMag_toNat] at this
     omega
   have heq : formatDecU64Spec x = formatDecNatAux 19 x.toNat [] :=
-    formatDecNatAux_fuel_eq 20 19 x.toNat ⟨by omega, Nat.lt_trans hnat (by decide)⟩
-      ⟨by omega, hnat⟩
+    formatDecNatAux_fuel_eq 20 19 x.toNat ⟨by omega, Nat.lt_trans hnat (by decide)⟩ ⟨by omega, hnat⟩
   rw [heq]
   exact (formatDecNatAux_len_bounds 19 x.toNat (by omega) hnat).2
 
@@ -436,9 +492,8 @@ private theorem parseDecU64Spec_append_digit {b0 : UInt8} {rest0 : List UInt8} {
         rw [UInt64.toNat_ofNat_of_lt' hd064, UInt64.toNat_ofNat_of_lt' hq64] at hnat
         exact hnat
       have hd0b : (d0 == 0) = false := beq_false_of_ne hd0ne
-      simp only [List.singleton_append, parseDecU64Spec, hd0, hd0b, Bool.false_eq_true,
-        ↓reduceIte, parseDecDigitsAux,
-        parseDecDigitSpec_decDigitByte (Nat.mod_lt n (by omega))]
+      simp only [List.singleton_append, parseDecU64Spec, hd0, hd0b, Bool.false_eq_true, ↓reduceIte,
+        parseDecDigitsAux, parseDecDigitSpec_decDigitByte (Nat.mod_lt n (by omega))]
       have hrecomb : d0 * 10 + n % 10 = n := by omega
       simp [hrecomb, h64]
   | cons b1 rest1 =>
@@ -452,17 +507,16 @@ private theorem parseDecU64Spec_append_digit {b0 : UInt8} {rest0 : List UInt8} {
       · rename_i hd0ne
         have ⟨hd0lt, _⟩ := decDigitByte_of_parseDecDigitSpec hd0
         simp only [List.cons_append, parseDecU64Spec, hd0, hd0ne]
-        rw [show b1 :: (rest1 ++ [decDigitByte (n % 10)]) =
-              (b1 :: rest1) ++ [decDigitByte (n % 10)] from rfl,
+        rw [show b1 :: (rest1 ++ [decDigitByte (n % 10)]) = (b1 :: rest1) ++ [decDigitByte (n % 10)]
+            from rfl,
           parseDecDigitsAux_append_singleton d0 (b1 :: rest1) _ (by omega), hrec]
         simp only [parseDecDigitSpec_decDigitByte (Nat.mod_lt n (by omega)),
           UInt64.toNat_ofNat_of_lt' hq64]
         have hrecomb : n / 10 * 10 + n % 10 = n := by omega
         simp [hrecomb, h64]
 
-private theorem parseDecU64Spec_formatDecNatAux (fuel n : Nat) (h1 : 1 ≤ fuel)
-    (h10 : n < 10 ^ fuel) (h64 : n < 2 ^ 64) :
-    parseDecU64Spec (formatDecNatAux fuel n []) = some (UInt64.ofNat n) := by
+private theorem parseDecU64Spec_formatDecNatAux (fuel n : Nat) (h1 : 1 ≤ fuel) (h10 : n < 10 ^ fuel)
+    (h64 : n < 2 ^ 64) : parseDecU64Spec (formatDecNatAux fuel n []) = some (UInt64.ofNat n) := by
   induction fuel generalizing n with
   | zero => omega
   | succ fuel ih =>
@@ -478,8 +532,7 @@ private theorem parseDecU64Spec_formatDecNatAux (fuel n : Nat) (h1 : 1 ≤ fuel)
         omega
       | succ f' =>
         have hrec := ih (n / 10) (by omega) (by omega) (by omega)
-        obtain ⟨b0, rest0, h0⟩ :=
-          formatDecNatAux_head_nonzero (f' + 1) (n / 10) hpos (by omega)
+        obtain ⟨b0, rest0, h0⟩ := formatDecNatAux_head_nonzero (f' + 1) (n / 10) hpos (by omega)
         rw [formatDecNatAux_step (f' + 1) n hge, h0.1]
         rw [h0.1] at hrec
         exact parseDecU64Spec_append_digit h0.2 h64 hrec
@@ -492,8 +545,7 @@ public theorem parseDecU64Spec_formatDecU64Spec (x : UInt64) :
     parseDecU64Spec_formatDecNatAux 20 x.toNat (by omega) hx10 x.toNat_lt
 
 private theorem formatDecNatAux_parseDecDigitsAux {x : UInt64} (acc : Nat) (bs : List UInt8)
-    (hacc : 0 < acc ∧ acc < 2 ^ 64)
-    (h : parseDecDigitsAux acc bs = some x) :
+    (hacc : 0 < acc ∧ acc < 2 ^ 64) (h : parseDecDigitsAux acc bs = some x) :
     formatDecNatAux 20 x.toNat [] = formatDecNatAux 20 acc [] ++ bs := by
   induction bs generalizing acc with
   | nil =>
@@ -571,11 +623,13 @@ public theorem formatDecU64Spec_injective : Function.Injective formatDecU64Spec 
 
 /-! ## Pure signed decimal theorems -/
 
-private theorem i64_toInt_eq_toBitVec (x : Int64) : x.toInt = x.toBitVec.toInt := rfl
+private theorem i64_toInt_eq_toBitVec (x : Int64) : x.toInt = x.toBitVec.toInt :=
+  rfl
 
 private theorem i64_toInt_eq (x : Int64) :
-    x.toInt = if 2 ^ 63 ≤ x.toUInt64.toNat then (x.toUInt64.toNat : Int) - 2 ^ 64
-              else (x.toUInt64.toNat : Int) := by
+    x.toInt =
+      if 2 ^ 63 ≤ x.toUInt64.toNat then (x.toUInt64.toNat : Int) - 2 ^ 64
+      else (x.toUInt64.toNat : Int) := by
   change x.toBitVec.toInt = _
   rw [BitVec.toInt_eq_msb_cond, BitVec.msb_eq_decide]
   simp only [decide_eq_true_eq]
@@ -597,7 +651,7 @@ private theorem i64_toUInt64_neg_bounds {x : Int64} (hx : x < 0) :
   · rw [UInt64.le_iff_toNat_le, hsub, i64MinMag_toNat]
     omega
 
-private theorem i64_toUInt64_nonneg_bounds {x : Int64} (hx : ¬ (x < 0)) :
+private theorem i64_toUInt64_nonneg_bounds {x : Int64} (hx : ¬(x < 0)) :
     x.toUInt64 ≤ i64MaxMag := by
   have hge : 0 ≤ x.toInt := by
     have := mt Int64.lt_iff_toInt_lt.mpr hx
@@ -624,7 +678,7 @@ private theorem i64_of_neg_mag_lt_zero {mag : UInt64} (hpos : 0 < mag) (hle : ma
   split <;> omega
 
 private theorem i64_of_nonneg_mag_ge_zero {mag : UInt64} (hle : mag ≤ i64MaxMag) :
-    ¬ (mag.toInt64 < 0) := by
+    ¬(mag.toInt64 < 0) := by
   have hl : mag.toNat < 2 ^ 63 := by
     have := UInt64.le_iff_toNat_le.mp hle
     simp only [i64MaxMag_toNat] at this
@@ -696,12 +750,14 @@ public theorem formatDecI64Spec_all_chars (x : Int64) :
   unfold formatDecI64Spec
   split
   · simp only [List.all_cons, beq_self_eq_true, Bool.true_or, Bool.true_and]
-    exact List.all_eq_true.mpr fun b hb => by
-      have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits (0 - x.toUInt64)) b hb
-      simp [hd]
-  · exact List.all_eq_true.mpr fun b hb => by
-      have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits x.toUInt64) b hb
-      simp [hd]
+    exact
+      List.all_eq_true.mpr fun b hb => by
+        have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits (0 - x.toUInt64)) b hb
+        simp [hd]
+  · exact
+      List.all_eq_true.mpr fun b hb => by
+        have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits x.toUInt64) b hb
+        simp [hd]
 
 /-- Round-trip: parsing the canonical signed decimal encoding of `x` recovers `x`. -/
 public theorem parseDecI64Spec_formatDecI64Spec (x : Int64) :
@@ -710,9 +766,9 @@ public theorem parseDecI64Spec_formatDecI64Spec (x : Int64) :
   split
   · rename_i hneg
     have ⟨hpos, hle⟩ := i64_toUInt64_neg_bounds hneg
-    simp only [parseDecI64Spec, beq_self_eq_true, ↓reduceIte,
-      parseDecU64Spec_formatDecU64Spec, decide_eq_true hpos, decide_eq_true hle, Bool.and_self,
-      u64_sub_sub_zero, i64_toUInt64_toInt64]
+    simp only [parseDecI64Spec, beq_self_eq_true, ↓reduceIte, parseDecU64Spec_formatDecU64Spec,
+      decide_eq_true hpos, decide_eq_true hle, Bool.and_self, u64_sub_sub_zero,
+      i64_toUInt64_toInt64]
   · rename_i hnn
     have hle := i64_toUInt64_nonneg_bounds hnn
     obtain ⟨b, rest, hres⟩ := formatDecU64Spec_head_ne_minus x.toUInt64
@@ -783,7 +839,7 @@ private theorem hexNibbleByte_toNat {n : UInt8} (hn : n.toNat < 16) :
     have hlt' : n.toNat < 10 := hcmp.mp hlt
     simp [hlt', Nat.mod_eq_of_lt (by omega : 48 + n.toNat < 256)]
   · rename_i hge
-    have hge' : ¬ (n.toNat < 10) := fun h => hge (hcmp.mpr h)
+    have hge' : ¬(n.toNat < 10) := fun h => hge (hcmp.mpr h)
     simp [hge', Nat.mod_eq_of_lt (by omega : 87 + n.toNat < 256)]
 
 private theorem isLowerHexDigit_hexNibbleByte {n : UInt8} (hn : n.toNat < 16) :
@@ -810,26 +866,26 @@ private theorem parseHexNibbleSpec_hexNibbleByte {n : UInt8} (hn : n.toNat < 16)
   by_cases hlt : n.toNat < 10
   · simp only [hlt, ↓reduceIte] at ht
     have hc : (asciiZero ≤ hexNibbleByte n && hexNibbleByte n ≤ asciiNine) = true := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, ht,
-        asciiZero_toNat, asciiNine_toNat]
+      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, ht, asciiZero_toNat,
+        asciiNine_toNat]
       omega
     simp only [hc, ↓reduceIte, Option.some.injEq]
     apply UInt8.toNat_inj.mp
     rw [u8_sub_toNat (by simp [ht]), ht, asciiZero_toNat]
     omega
   · simp only [hlt, ↓reduceIte] at ht
-    have hc1 : ¬ ((asciiZero ≤ hexNibbleByte n && hexNibbleByte n ≤ asciiNine) = true) := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, ht,
+    have hc1 : (asciiZero ≤ hexNibbleByte n && hexNibbleByte n ≤ asciiNine) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, UInt8.le_iff_toNat_le, ht,
         asciiZero_toNat, asciiNine_toNat]
       omega
     have hc2 : (asciiLowerA ≤ hexNibbleByte n && hexNibbleByte n ≤ asciiLowerF) = true := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, ht,
-        asciiLowerA_toNat, asciiLowerF_toNat]
+      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, ht, asciiLowerA_toNat,
+        asciiLowerF_toNat]
       omega
     have hgeA : asciiLowerA.toNat ≤ (hexNibbleByte n).toNat := by
-      simp only [ht, asciiLowerA_toNat]
+      rw [ht, asciiLowerA_toNat]
       omega
-    simp only [Bool.eq_false_iff.mpr hc1, Bool.false_eq_true, ↓reduceIte, hc2, Option.some.injEq]
+    simp only [hc1, Bool.false_eq_true, ↓reduceIte, hc2, Option.some.injEq]
     apply UInt8.toNat_inj.mp
     rw [UInt8.toNat_add, u8_sub_toNat hgeA, ht, asciiLowerA_toNat]
     simp only [UInt8.reduceToNat]
@@ -842,13 +898,12 @@ private theorem hexNibbleByte_of_parseHexNibbleSpec {b n : UInt8}
   · rename_i hdig
     injection h with h
     subst h
-    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le,
-      asciiZero_toNat, asciiNine_toNat] at hdig
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, asciiZero_toNat,
+      asciiNine_toNat] at hdig
     have hge0 : asciiZero.toNat ≤ b.toNat := by
-      simp only [asciiZero_toNat]
+      rw [asciiZero_toNat]
       omega
-    have hsub : (b - asciiZero).toNat = b.toNat - 48 := by
-      rw [u8_sub_toNat hge0, asciiZero_toNat]
+    have hsub : (b - asciiZero).toNat = b.toNat - 48 := u8_sub_toNat hge0
     refine ⟨by omega, UInt8.toNat_inj.mp ?_⟩
     rw [hexNibbleByte_toNat (by omega), ite_eq_left (by omega), hsub]
     omega
@@ -856,10 +911,10 @@ private theorem hexNibbleByte_of_parseHexNibbleSpec {b n : UInt8}
     · rename_i hhex
       injection h with h
       subst h
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le,
-        asciiLowerA_toNat, asciiLowerF_toNat] at hhex
+      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le, asciiLowerA_toNat,
+        asciiLowerF_toNat] at hhex
       have hgeA : asciiLowerA.toNat ≤ b.toNat := by
-        simp only [asciiLowerA_toNat]
+        rw [asciiLowerA_toNat]
         omega
       have hval : (b - asciiLowerA + 10).toNat = b.toNat - 97 + 10 := by
         rw [UInt8.toNat_add, u8_sub_toNat hgeA, asciiLowerA_toNat]
@@ -962,7 +1017,8 @@ public theorem formatHexBytesSpec_all_hex (bs : List UInt8) :
     (formatHexBytesSpec bs).all isLowerHexDigit = true := by
   induction bs with
   | nil => rfl
-  | cons b rest ih =>
+  | cons b rest
+    ih =>
     have hh : (b >>> 4).toNat < 16 := by
       rw [u8_shr4_toNat]
       have := b.toNat_lt
@@ -1118,11 +1174,12 @@ private theorem splitByte_eq_some_append {delim : UInt8} {bs pref tail : List UI
 
 /-- Generic builder lifting a canonical whole-buffer `(fmt, parse)` codec to a delimiter-framed
 `Codec.WireCodec`, given that `delim` never appears in formatted outputs. -/
-@[expose] public def delimWireCodec {T : Type} (delim : UInt8) (fmt : T → List UInt8)
-    (parseFull : List UInt8 → Option T)
-    (hround : ∀ v, parseFull (fmt v) = some v)
+@[expose]
+public def delimWireCodec {T : Type} (delim : UInt8) (fmt : T → List UInt8)
+    (parseFull : List UInt8 → Option T) (hround : ∀ v, parseFull (fmt v) = some v)
     (hcan : ∀ bs v, parseFull bs = some v → fmt v = bs)
-    (hnodelim : ∀ v, (fmt v).all (· != delim) = true) : Codec.WireCodec T where
+    (hnodelim : ∀ v, (fmt v).all (· != delim) = true) : Codec.WireCodec T
+    where
   WellFormed _ := True
   encode v := fmt v ++ [delim]
   parse bs :=
@@ -1146,7 +1203,8 @@ private theorem splitByte_eq_some_append {delim : UInt8} {bs pref tail : List UI
         rcases h with ⟨rfl, rfl⟩
         have happ := splitByte_eq_some_append hs
         dsimp only
-        rw [happ, hcan pref v' hp, List.append_assoc]; rfl
+        rw [happ, hcan pref v' hp, List.append_assoc]
+        rfl
   roundTrip := by
     intro v tail _
     simp only [List.append_assoc, List.singleton_append,
@@ -1154,41 +1212,50 @@ private theorem splitByte_eq_some_append {delim : UInt8} {bs pref tail : List UI
 
 /-- Delimiter-framed `WireCodec` for canonical unsigned 64-bit decimal, parameterized by any
 non-digit delimiter byte `sep`. -/
-@[expose] public def decU64DelimCodec (sep : UInt8) (hsep : isAsciiDigit sep = false) :
+@[expose]
+public def decU64DelimCodec (sep : UInt8) (hsep : isAsciiDigit sep = false) :
     Codec.WireCodec UInt64 :=
-  delimWireCodec sep formatDecU64Spec parseDecU64Spec
-    parseDecU64Spec_formatDecU64Spec
+  delimWireCodec sep formatDecU64Spec parseDecU64Spec parseDecU64Spec_formatDecU64Spec
     (fun _ _ h => formatDecU64Spec_parseDecU64Spec h)
-    (fun x => List.all_eq_true.mpr fun b hb => by
-      have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits x) b hb
-      exact bne_iff_ne.mpr fun heq => by rw [heq, hsep] at hd; cases hd)
+    (fun x =>
+      List.all_eq_true.mpr fun b hb => by
+        have hd := List.all_eq_true.mp (formatDecU64Spec_all_digits x) b hb
+        exact
+          bne_iff_ne.mpr fun heq => by
+            rw [heq, hsep] at hd
+            cases hd)
 
 /-- LF-delimited (`'\n'`) `WireCodec` for canonical unsigned 64-bit decimal. -/
-@[expose] public def decU64Codec : Codec.WireCodec UInt64 :=
+@[expose]
+public def decU64Codec : Codec.WireCodec UInt64 :=
   decU64DelimCodec newlineByte (by decide)
 
 /-- Delimiter-framed `WireCodec` for canonical signed 64-bit decimal, parameterized by any
 delimiter byte `sep` that is neither an ASCII digit nor `'-'`. -/
-@[expose] public def decI64DelimCodec (sep : UInt8)
-    (hsep : isAsciiDigit sep = false ∧ sep ≠ asciiMinus) : Codec.WireCodec Int64 :=
-  delimWireCodec sep formatDecI64Spec parseDecI64Spec
-    parseDecI64Spec_formatDecI64Spec
+@[expose]
+public def decI64DelimCodec (sep : UInt8) (hsep : isAsciiDigit sep = false ∧ sep ≠ asciiMinus) :
+    Codec.WireCodec Int64 :=
+  delimWireCodec sep formatDecI64Spec parseDecI64Spec parseDecI64Spec_formatDecI64Spec
     (fun _ _ h => formatDecI64Spec_parseDecI64Spec h)
-    (fun x => List.all_eq_true.mpr fun b hb => by
-      have hc := List.all_eq_true.mp (formatDecI64Spec_all_chars x) b hb
-      exact bne_iff_ne.mpr fun heq => by
-        rw [heq] at hc
-        simp only [Bool.or_eq_true, beq_iff_eq, hsep.1] at hc
-        rcases hc with h1 | h2
-        · exact hsep.2 h1
-        · cases h2)
+    (fun x =>
+      List.all_eq_true.mpr fun b hb => by
+        have hc := List.all_eq_true.mp (formatDecI64Spec_all_chars x) b hb
+        exact
+          bne_iff_ne.mpr fun heq => by
+            rw [heq] at hc
+            simp only [Bool.or_eq_true, beq_iff_eq, hsep.1] at hc
+            rcases hc with h1 | h2
+            · exact hsep.2 h1
+            · cases h2)
 
 /-- LF-delimited (`'\n'`) `WireCodec` for canonical signed 64-bit decimal. -/
-@[expose] public def decI64Codec : Codec.WireCodec Int64 :=
+@[expose]
+public def decI64Codec : Codec.WireCodec Int64 :=
   decI64DelimCodec newlineByte (by decide)
 
 /-- Fixed-width 2-byte lowercase hexadecimal `WireCodec` for `UInt8`. -/
-@[expose] public def hexByteCodec : Codec.WireCodec UInt8 where
+@[expose]
+public def hexByteCodec : Codec.WireCodec UInt8 where
   WellFormed _ := True
   encode := formatHexByteSpec
   parse
@@ -1217,7 +1284,8 @@ delimiter byte `sep` that is neither an ASCII digit nor `'-'`. -/
     simp [formatHexByteSpec, parseHexByteSpec_formatHexByteSpec]
 
 /-- Fixed-width 16-byte big-endian lowercase hexadecimal `WireCodec` for `UInt64`. -/
-@[expose] public def hexU64Codec : Codec.WireCodec UInt64 where
+@[expose]
+public def hexU64Codec : Codec.WireCodec UInt64 where
   WellFormed _ := True
   encode := formatHexU64Spec
   parse bs :=
@@ -1248,26 +1316,28 @@ delimiter byte `sep` that is neither an ASCII digit nor `'-'`. -/
 
 /-- Delimiter-framed `WireCodec` for lowercase hexadecimal byte sequences, parameterized by any
 non-hex delimiter byte `sep`. -/
-@[expose] public def hexBytesDelimCodec (sep : UInt8) (hsep : isLowerHexDigit sep = false) :
+@[expose]
+public def hexBytesDelimCodec (sep : UInt8) (hsep : isLowerHexDigit sep = false) :
     Codec.WireCodec (List UInt8) :=
-  delimWireCodec sep formatHexBytesSpec parseHexBytesSpec
-    parseHexBytesSpec_formatHexBytesSpec
+  delimWireCodec sep formatHexBytesSpec parseHexBytesSpec parseHexBytesSpec_formatHexBytesSpec
     (fun _ _ h => formatHexBytesSpec_parseHexBytesSpec h)
-    (fun bs => List.all_eq_true.mpr fun b hb => by
-      have hh := List.all_eq_true.mp (formatHexBytesSpec_all_hex bs) b hb
-      exact bne_iff_ne.mpr fun heq => by rw [heq, hsep] at hh; cases hh)
+    (fun bs =>
+      List.all_eq_true.mpr fun b hb => by
+        have hh := List.all_eq_true.mp (formatHexBytesSpec_all_hex bs) b hb
+        exact
+          bne_iff_ne.mpr fun heq => by
+            rw [heq, hsep] at hh
+            cases hh)
 
 /-- LF-delimited (`'\n'`) `WireCodec` for lowercase hexadecimal byte sequences. -/
-@[expose] public def hexBytesCodec : Codec.WireCodec (List UInt8) :=
+@[expose]
+public def hexBytesCodec : Codec.WireCodec (List UInt8) :=
   hexBytesDelimCodec newlineByte (by decide)
 
 /-! ## Pure bridge helpers for executable proofs -/
 
-private theorem span_start_mk (a b : Nat) : ({ start := a, len := b } : Span).start = a := rfl
-
 private theorem slice_toVector_mem {α : Type} (s : Slice α) (k : Nat) (hk : k < s.toList.length) :
-    s.toVector[k]'hk ∈ s.toList := by
-  simp [Slice.toVector]
+    s.toVector[k]'hk ∈ s.toList := by simp [Slice.toVector]
 
 private theorem parseDecU64Spec_eq_tail {bs : List UInt8} (hpos : 0 < bs.length) {d : Nat}
     (hd : parseDecDigitSpec (bs[0]'hpos) = some d) (hne : d ≠ 0) :
@@ -1282,57 +1352,36 @@ private theorem parseDecU64Spec_eq_tail {bs : List UInt8} (hpos : 0 < bs.length)
       have hnz : (d == 0) = false := beq_false_of_ne hne
       simp [parseDecU64Spec, hd, hnz]
 
-private theorem slice_toVector_toList {α : Type} (s : Slice α) :
-    s.toVector.toList = s.toList := by
-  simp [Slice.toVector]
+private theorem dec_mod10_byte (v : UInt64) :
+    (v % 10).toUInt8 + asciiZero = decDigitByte (v.toNat % 10) := by
+  apply UInt8.toNat_inj.mp
+  have hm : (v % 10).toNat = v.toNat % 10 := by
+    rw [UInt64.toNat_mod]
+    rfl
+  rw [UInt8.toNat_add, UInt64.toNat_toUInt8, hm, decDigitByte_toNat (Nat.mod_lt _ (by omega)),
+    asciiZero_toNat]
+  change (v.toNat % 10 % 256 + 48) % 256 = 48 + v.toNat % 10
+  omega
 
-private theorem slice_reborrow_eq {s x : Slice UInt8}
-    (hx : if 0 = 0 ∧ s.toList.length = s.toList.length then x.toList = s.toVector.toList
-          else x.toList = (s.toVector.toList.drop 0).take s.toList.length) :
-    x.toList = s.toList := by
-  simpa [slice_toVector_toList] using hx
-
-private theorem slice_tail_reborrow_eq {s x : Slice UInt8} (_hpos : 1 ≤ s.toList.length)
-    (hx : if 0 + 1 = 0 ∧ s.toList.length - 1 = s.toList.length then x.toList = s.toVector.toList
-          else x.toList = (s.toVector.toList.drop (0 + 1)).take (s.toList.length - 1)) :
-    x.toList = s.toList.drop 1 := by
-  simp only [Nat.zero_add, show ¬ (1 = 0) by omega, false_and, ↓reduceIte,
-    slice_toVector_toList] at hx
-  rw [hx, List.take_of_length_le (by simp)]
-
-private theorem take_set_append {n : Nat} (v : Vector UInt8 n) (k : Nat) (b : UInt8) (hk : k < n) :
-    (v.set k b hk).toList.take (k + 1) = v.toList.take k ++ [b] := by
-  apply List.ext_getElem
-  · simp [Nat.min_eq_left (Nat.succ_le_of_lt hk), Nat.min_eq_left (Nat.le_of_lt hk)]
-  · intro i hi _
-    simp only [List.length_take, Vector.length_toList, Nat.min_eq_left (Nat.succ_le_of_lt hk)] at hi
-    by_cases hlt : i < k
-    · have hiTake : i < (v.toList.take k).length := by
-        simp only [List.length_take, Vector.length_toList]
-        omega
-      simp only [List.getElem_take, Vector.toList_set, List.getElem_set_ne (show k ≠ i by omega),
-        List.getElem_append_left hiTake]
-    · have heq : i = k := by omega
-      subst heq
-      simp only [List.getElem_take, Vector.toList_set, List.getElem_set_self,
-        List.getElem_append_right (show (v.toList.take i).length ≤ i by simp [Nat.min_le_left])]
-      simp [Nat.min_eq_left (Nat.le_of_lt hk)]
-
-private theorem eq_false_of_bang {b : Bool} (h : (!b) = true) : b = false := by
-  cases b <;> simp_all
-
-private theorem eq_true_of_not_bang {b : Bool} (h : ¬ (!b) = true) : b = true := by
-  cases b <;> simp_all
+private theorem u8_hi_nibble_eq (b : UInt8) : (b.toUInt64 >>> 4).toUInt8 = b >>> 4 := by
+  apply UInt8.toNat_inj.mp
+  rw [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, UInt8.toNat_toUInt64, u8_shr4_toNat]
+  simp only [UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.reducePow]
+  have := b.toNat_lt
+  exact Nat.mod_eq_of_lt (by omega)
 
 /-! ## Executable unsigned decimal `mp def`s -/
 
 /-- Loop invariant for `formatDecRev`, tracking reverse-order digit extraction into a 20-byte
 scratch array against `formatDecNatAux`. -/
-private def FormatDecRevInv (orig cur len : Nat) (isDone : Bool) (steps : Nat)
-    (buf : List UInt8) : Prop :=
-  len ≤ steps ∧ steps ≤ 20 ∧
+private def FormatDecRevInv (orig cur len : Nat) (isDone : Bool) (steps : Nat) (buf : List UInt8) :
+    Prop :=
+  len ≤ steps ∧
+    steps ≤ 20 ∧
     (isDone = false →
-      steps = len ∧ (0 < steps → 1 ≤ cur) ∧ cur < 10 ^ (20 - steps) ∧
+      steps = len ∧
+        (0 < steps → 1 ≤ cur) ∧
+        cur < 10 ^ (20 - steps) ∧
         formatDecNatAux 20 orig [] = formatDecNatAux (20 - steps) cur (buf.take len).reverse) ∧
     (isDone = true → 1 ≤ len ∧ formatDecNatAux 20 orig [] = (buf.take len).reverse)
 
@@ -1343,45 +1392,50 @@ private theorem formatDecRevInv_step_done {orig cur len steps : Nat} {buf : List
   exact ⟨by omega, by omega, (fun h => by cases h), hd⟩
 
 private theorem formatDecRevInv_step_last {orig cur len steps : Nat} {buf : Vector UInt8 20}
-    (hinv : FormatDecRevInv orig cur len false steps buf.toList)
-    (hlt : steps < 20) (hc : cur < 10) :
+    (hinv : FormatDecRevInv orig cur len false steps buf.toList) (hlt : steps < 20)
+    (hc : cur < 10) :
     FormatDecRevInv orig cur (len + 1) true (steps + 1)
-      (buf.set len (decDigitByte (cur % 10)) (by have := hinv.1; omega)).toList := by
+      (buf.set len (decDigitByte (cur % 10))
+          (by
+            have := hinv.1
+            omega)).toList := by
   rcases hinv with ⟨hle, _, hf, _⟩
   rcases hf rfl with ⟨hseq, _, _, hfmt⟩
   refine ⟨by omega, by omega, (fun h => by cases h), fun _ => ⟨by omega, ?_⟩⟩
-  rw [take_set_append buf len _ (by omega), List.reverse_append, List.reverse_singleton,
-    List.singleton_append]
+  rw [Proof.take_set_succ (pos := len) buf _ (by omega), List.reverse_append,
+    List.reverse_singleton, List.singleton_append]
   have hfuel : 20 - steps = (20 - (steps + 1)) + 1 := by omega
   rw [hfmt, hfuel, formatDecNatAux, ite_eq_left hc]
 
 private theorem formatDecRevInv_step_cont {orig cur len steps : Nat} {buf : Vector UInt8 20}
-    (hinv : FormatDecRevInv orig cur len false steps buf.toList)
-    (hlt : steps < 20) (hge : 10 ≤ cur) :
+    (hinv : FormatDecRevInv orig cur len false steps buf.toList) (hlt : steps < 20)
+    (hge : 10 ≤ cur) :
     FormatDecRevInv orig (cur / 10) (len + 1) false (steps + 1)
-      (buf.set len (decDigitByte (cur % 10)) (by have := hinv.1; omega)).toList := by
+      (buf.set len (decDigitByte (cur % 10))
+          (by
+            have := hinv.1
+            omega)).toList := by
   rcases hinv with ⟨hle, _, hf, _⟩
   rcases hf rfl with ⟨hseq, _, hpow, hfmt⟩
   refine ⟨by omega, by omega, fun _ => ⟨by omega, fun _ => by omega, ?_, ?_⟩, fun h => by cases h⟩
   · have hp : 10 ^ (20 - steps) = 10 ^ (20 - (steps + 1)) * 10 := by
       rw [show 20 - steps = (20 - (steps + 1)) + 1 by omega, Nat.pow_succ]
     omega
-  · rw [take_set_append buf len _ (by omega), List.reverse_append, List.reverse_singleton,
-      List.singleton_append]
+  · rw [Proof.take_set_succ (pos := len) buf _ (by omega), List.reverse_append,
+      List.reverse_singleton, List.singleton_append]
     have hfuel : 20 - steps = (20 - (steps + 1)) + 1 := by omega
-    rw [hfmt, hfuel, formatDecNatAux, ite_eq_right (by omega : ¬ (cur < 10))]
+    rw [hfmt, hfuel, formatDecNatAux, ite_eq_right (by omega : ¬(cur < 10))]
 
 -- Extract the canonical decimal digits of `x` in reverse order into `tmp[0..<result]`.
-private mp def formatDecRev (x : UInt64) (tmp : &mut Arr UInt8 20)
-    ensures
-      1 ≤ result ∧ result ≤ maxDecU64Len ∧
-        (tmp'.toList.take result).reverse = formatDecU64Spec (UInt64.ofNat x) : usize := do
+private mp def formatDecRev (x : UInt64) (tmp : &mut Arr UInt8 20) ensures
+  1 ≤ result ∧
+    result ≤ maxDecU64Len ∧ (tmp'.toList.take result).reverse = formatDecU64Spec (UInt64.ofNat x) :
+  usize := do
   let mut v : UInt64 := x
   let mut len : usize := 0
   let mut isDone : Bool := false
   for _ in 0...<maxDecU64Len
-      invariant pref _ =>
-        FormatDecRevInv x.toNat v'.toNat len' isDone' pref.length tmp'.toList do
+      invariant pref _ => FormatDecRevInv x.toNat v'.toNat len' isDone' pref.length tmp'.toList do
     if !isDone then
       let d : UInt8 := (v % decBase).toUInt8 + '0'
       tmp[len] := d
@@ -1393,73 +1447,51 @@ private mp def formatDecRev (x : UInt64) (tmp : &mut Arr UInt8 20)
   return len
 
 mp prove formatDecRev by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
+  mp_vc [formatDecRev.Post, range_usize_length]
   case loop_entry =>
     have hx10 : x.toNat < 10 ^ 20 := Nat.lt_trans x.toNat_lt (by decide)
-    exact ⟨Nat.le_refl 0, by decide, fun _ => ⟨rfl, fun h => by simp at h, hx10, rfl⟩,
-      fun h => by cases h⟩
-  case loop_step.then.then =>
-    have hlt : pref.length < 20 := by have := hsp.2; omega
+    exact
+      ⟨Nat.le_refl 0, by decide, fun _ => ⟨rfl, fun h => by simp at h, hx10, rfl⟩, fun h => by
+        cases h⟩
+  case
+    loop_step.then.then =>
     have hinvF : FormatDecRevInv x.toNat v'.toNat len' false pref.length tmp'.toList := by
-      simpa [eq_false_of_bang h_then] using hinv
-    have hc : v'.toNat < 10 := by
-      simpa [UInt64.lt_iff_toNat_lt, decBase_toNat] using of_decide_eq_true h_then_2
-    have hd : (v' % 10).toUInt8 + 48 = decDigitByte (v'.toNat % 10) := by
-      apply UInt8.toNat_inj.mp
-      have hm : (v' % 10).toNat = v'.toNat % 10 := by rw [UInt64.toNat_mod]; rfl
-      rw [UInt8.toNat_add, UInt64.toNat_toUInt8, hm, decDigitByte_toNat (Nat.mod_lt _ (by omega))]
-      change (v'.toNat % 10 % 256 + 48) % 256 = 48 + v'.toNat % 10; omega
-    have hstep := formatDecRevInv_step_last hinvF hlt hc
-    simp only [List.length_append, List.length_singleton, hd]
-    exact hstep
-  case loop_step.then.else =>
-    have hlt : pref.length < 20 := by have := hsp.2; omega
-    have hfd : isDone' = false := eq_false_of_bang h_then
+      simpa [‹isDone' = false›] using hinv
+    simp only [dec_mod10_byte v']
+    exact formatDecRevInv_step_last hinvF (by omega) (by omega)
+  case
+    loop_step.then.else =>
     have hinvF : FormatDecRevInv x.toNat v'.toNat len' false pref.length tmp'.toList := by
-      simpa [hfd] using hinv
-    have hge : 10 ≤ v'.toNat := by
-      have : ¬ (v' < 10) := fun h => h_else (decide_eq_true h)
-      rw [UInt64.lt_iff_toNat_lt] at this; simp only [UInt64.reduceToNat] at this; omega
-    have hd : (v' % 10).toUInt8 + 48 = decDigitByte (v'.toNat % 10) := by
-      apply UInt8.toNat_inj.mp
-      have hm : (v' % 10).toNat = v'.toNat % 10 := by rw [UInt64.toNat_mod]; rfl
-      rw [UInt8.toNat_add, UInt64.toNat_toUInt8, hm, decDigitByte_toNat (Nat.mod_lt _ (by omega))]
-      change (v'.toNat % 10 % 256 + 48) % 256 = 48 + v'.toNat % 10; omega
-    have hdiv : (v' / 10).toNat = v'.toNat / 10 := by rw [UInt64.toNat_div]; rfl
-    have hstep := formatDecRevInv_step_cont hinvF hlt hge
-    simp only [List.length_append, List.length_singleton, hfd, hd, hdiv]
-    exact hstep
+      simpa [‹isDone' = false›] using hinv
+    have hdiv : (v' / 10).toNat = v'.toNat / 10 := by
+      rw [UInt64.toNat_div]
+      rfl
+    simp only [‹isDone' = false›, dec_mod10_byte v', hdiv]
+    exact formatDecRevInv_step_cont hinvF (by omega) (by omega)
   case loop_step.else =>
-    have hlt : pref.length < 20 := by have := hsp.2; omega
-    have htd : isDone' = true := eq_true_of_not_bang h_else
+    have htd : isDone' = true := by cases isDone' <;> simp_all
     have hinvT : FormatDecRevInv x.toNat v'.toNat len' true pref.length tmp'.toList := by
       simpa [htd] using hinv
-    simp only [List.length_append, List.length_singleton, htd]
-    exact formatDecRevInv_step_done hinvT hlt
+    simp only [htd]
+    exact formatDecRevInv_step_done hinvT (by omega)
   case loop_exit =>
-    unfold formatDecRev.Post
-    rw [range_usize_length] at hinv
     rcases hinv with ⟨hle, _, hf, ht⟩
     cases isDone' with
     | false =>
       rcases hf rfl with ⟨_, hpos, hpow, _⟩
       have h1 := hpos (by omega)
-      simp at hpow; omega
+      simp at hpow
+      omega
     | true =>
       rcases ht rfl with ⟨h1, hfmt⟩
       exact ⟨h1, hle, by simpa [formatDecU64Spec, UInt64.ofNat_toNat] using hfmt.symm⟩
   all_goals
     try have _hlen := hinv.1
     try have _hsteps := hinv.2.1
-    try have _hlt : pref.length < 20 := by have := hsp.2; omega
-    try simp only [Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, UInt64.toNat_mod,
-      UInt64.toNat_toUInt8, UInt64.reduceToNat, UInt8.reduceToNat] at *
-    first | contradiction | (exfalso; omega) | omega
+    mp_arith [UInt64.toNat_mod, UInt64.toNat_toUInt8, UInt64.reduceToNat, UInt8.reduceToNat]
 
-private theorem reverse_take_append {α : Type} (l : List α) (n i : Nat)
-    (hn : n ≤ l.length) (hi : i < n) :
+private theorem reverse_take_append {α : Type} (l : List α) (n i : Nat) (hn : n ≤ l.length)
+    (hi : i < n) :
     ((l.take n).reverse).take (i + 1) =
       ((l.take n).reverse).take i ++ [l[n - 1 - i]'(by omega)] := by
   have hlen : ((l.take n).reverse).length = n := by
@@ -1484,7 +1516,7 @@ private theorem formatDecU64_loop_step {m n i plen : Nat} {dst' : Vector UInt8 m
   have hmin2 : min (plen + 1) n = plen + 1 := Nat.min_eq_left (by omega)
   rw [hmin1] at hinv
   simp only [hmin2, Nat.zero_add, hget]
-  have hset := take_set_append dst' i (tmp.toList[n - 1 - plen]'(by omega)) (by omega)
+  have hset := Proof.take_set_succ (pos := i) dst' (tmp.toList[n - 1 - plen]'(by omega)) (by omega)
   rw [show i + 1 = plen + 1 by omega] at hset
   rw [hset, congrArg (fun k => List.take k dst'.toList) hbd.1, hinv, hrev]
 
@@ -1499,23 +1531,23 @@ private theorem formatDecU64_loop_skip {m : Nat} {dst' : Vector UInt8 m} {tmp : 
 
 -- Format `x` as canonical ASCII unsigned decimal into `dst`, returning the number of bytes
 -- written (`1..20`), or `err ()` (leaving `dst` unchanged) if `dst` is too small.
-public mp def formatDecU64 (x : UInt64) (dst : &mut [UInt8])
-    ensures
-      (∀ n, result = ok n →
+public mp def formatDecU64 (x : UInt64) (dst : &mut [UInt8]) ensures
+  (∀ n,
+      result = ok n →
         n = (formatDecU64Spec (UInt64.ofNat x)).length ∧
-          1 ≤ n ∧ n ≤ maxDecU64Len ∧ n ≤ dst.len ∧
-          dst'.toList.take n = formatDecU64Spec (UInt64.ofNat x)) ∧
-      (result = err () →
-        dst.len < (formatDecU64Spec (UInt64.ofNat x)).length ∧ dst'.toList = dst.toList) :
-    Result Unit usize := do
+          1 ≤ n ∧
+          n ≤ maxDecU64Len ∧ n ≤ dst.len ∧ dst'.toList.take n = formatDecU64Spec (UInt64.ofNat x)) ∧
+    (result = err () →
+      dst.len < (formatDecU64Spec (UInt64.ofNat x)).length ∧ dst'.toList = dst.toList) :
+  Result Unit usize := do
   let mut tmp : Arr UInt8 20 := .replicate _ 0
   let n := formatDecRev x (&mut tmp)
   if dst.len < n then
     return err ()
   for i in 0...<maxDecU64Len
       invariant pref _ =>
-        dst'.toList.take (min pref.length n) =
-          ((tmp.toList.take n).reverse).take (min pref.length n) do
+      dst'.toList.take (min pref.length n) =
+        ((tmp.toList.take n).reverse).take (min pref.length n) do
     if i < n then
       dst[i] := tmp[n - 1 - i]
   return ok n
@@ -1528,23 +1560,23 @@ mp prove formatDecU64 by
     unfold formatDecU64.Post
     rcases h_formatDecRev with ⟨_, hle20, hrev⟩
     have hlen := congrArg List.length hrev
-    simp only [List.length_reverse, List.length_take, Vector.length_toList,
-      Nat.min_eq_left hle20] at hlen
-    have hlt := of_decide_eq_true h_then
-    simp only [UInt64.ofNat_toNat] at hlen
-    exact ⟨(fun _ h => by cases h), fun _ => ⟨by simp only [Slice.len, UInt64.ofNat_toNat]; omega,
-      slice_toVector_toList dst⟩⟩
+    simp only [List.length_reverse, List.length_take, Vector.length_toList, Nat.min_eq_left hle20,
+      UInt64.ofNat_toNat] at hlen
+    exact
+      Codec.reader_err_branch
+        ⟨by
+          simp only [Slice.len, UInt64.ofNat_toNat]
+          have := of_decide_eq_true h_then
+          omega, Slice.toList_toVector dst⟩
   case loop_entry.i.else => simp
   case loop_step.i.else.then =>
     rcases h_formatDecRev with ⟨_, hle20, _⟩
-    have hfit : ¬ (dst.toList.length < _) := fun h => h_else (decide_eq_true h)
-    have hi := of_decide_eq_true h_then
+    have := of_decide_eq_true h_then
     simp only [List.length_append, List.length_singleton]
-    exact formatDecU64_loop_step ⟨hsp.1, by omega, hle20, by omega⟩ hinv
+    exact formatDecU64_loop_step ⟨hsp.1, by omega, hle20, by mp_arith⟩ hinv
   case loop_step.i.else.else =>
-    have hge : ¬ (i < _) := fun h => h_else_2 (decide_eq_true h)
     simp only [List.length_append, List.length_singleton]
-    exact formatDecU64_loop_skip (by omega) hinv
+    exact formatDecU64_loop_skip (by mp_arith) hinv
   case loop_exit.i.else =>
     unfold formatDecU64.Post
     rw [range_usize_length] at hinv
@@ -1553,25 +1585,17 @@ mp prove formatDecU64 by
     simp only [List.length_reverse, List.length_take, Vector.length_toList,
       Nat.min_eq_left hle20] at hlen
     rw [Nat.min_eq_right hle20, hrev] at hinv
-    simp only [decide_eq_true_eq] at h_else
-    exact ⟨fun n hn => by
-      injection hn with hn; subst hn
-      exact ⟨hlen, h1, hle20, by simp only [Slice.len]; omega,
-        by rw [hinv, List.take_of_length_le (by omega)]⟩,
-      fun h => by cases h⟩
+    exact
+      Codec.reader_ok_branch
+        ⟨hlen, h1, hle20, by
+          simp only [Slice.len]
+          mp_arith, by rw [hinv, List.take_of_length_le (by omega)]⟩
   all_goals
-    have _hbd := dst.bounded
     rcases h_formatDecRev with ⟨_, _hle20, _⟩
-    simp only [Scalar.toNat, id_eq, sizeMax_eq, decide_eq_true_eq] at *
-    first
-      | (have _hi := of_decide_eq_true h_then; omega)
-      | contradiction
-      | (exfalso; omega)
-      | omega
+    mp_arith [Span.start]
 
 -- Check whether `b` is an ASCII decimal digit (`'0'..'9'`).
-private mp def checkDecDigit (b : UInt8)
-    ensures result = isAsciiDigit (UInt8.ofNat b) : Bool :=
+private mp def checkDecDigit (b : UInt8) ensures result = isAsciiDigit (UInt8.ofNat b) : Bool :=
   '0' ≤ b && b ≤ '9'
 
 mp prove checkDecDigit by
@@ -1585,49 +1609,39 @@ mp prove checkDecDigit by
     all_goals omega
 
 -- Check whether `acc * 10 + d < 2^64` without overflow for a decimal digit `d < 10`.
-private mp def canAppendDecDigit (acc d : UInt64) requires d < 10
-    ensures result = decide (acc * 10 + d < 2 ^ 64) : Bool := do
+private mp def canAppendDecDigit (acc d : UInt64) requires d < 10 ensures
+  result = decide (acc * 10 + d < 2 ^ 64) : Bool := do
   if acc > u64MaxDiv10 then
     return false
   if acc == u64MaxDiv10 then
     return d ≤ u64MaxMod10
   return true
 
-mp prove canAppendDecDigit by
-  mp_vcgen
-  all_goals try exact trivial
+mp prove
+  canAppendDecDigit by
+  mp_vc [canAppendDecDigit.Pre, canAppendDecDigit.Post, u64MaxDiv10_toNat, u64MaxMod10_toNat]
   case post.then =>
-    have _hd : d.toNat < 10 := h_pre
-    have hgt : 1844674407370955161 < acc.toNat := by
-      simpa [UInt64.lt_iff_toNat_lt, u64MaxDiv10_toNat] using of_decide_eq_true h_then
-    unfold canAppendDecDigit.Post
-    symm; rw [decide_eq_false_iff_not]; omega
-  case post.else.then =>
-    have _hd : d.toNat < 10 := h_pre
+    symm
+    rw [decide_eq_false_iff_not]
+    omega
+  case
+    post.else.then =>
     have heq : acc.toNat = 1844674407370955161 := by
-      have h := congrArg UInt64.toNat (beq_iff_eq.mp h_then)
-      simpa [u64MaxDiv10_toNat] using h
-    unfold canAppendDecDigit.Post
+      simpa [u64MaxDiv10_toNat] using congrArg UInt64.toNat h_then
     by_cases hle : d.toNat ≤ 5
-    · have hle' : d ≤ u64MaxMod10 := UInt64.le_iff_toNat_le.mpr (by simpa using hle)
-      simp [hle', decide_eq_true (by omega : acc.toNat * 10 + d.toNat < 2 ^ 64)]
-    · have hgt' : ¬ (d ≤ u64MaxMod10) := fun h => hle (by simpa [UInt64.le_iff_toNat_le] using h)
-      simp [hgt', decide_eq_false (by omega : ¬ (acc.toNat * 10 + d.toNat < 2 ^ 64))]
-  case post.else.else =>
-    have _hd : d.toNat < 10 := h_pre
-    have hle : acc.toNat ≤ 1844674407370955161 := by
-      have : ¬ (u64MaxDiv10 < acc) := fun h => h_else (decide_eq_true h)
-      rw [UInt64.lt_iff_toNat_lt, u64MaxDiv10_toNat] at this; omega
-    have hne : acc.toNat ≠ 1844674407370955161 := fun h =>
-      h_else_2 (beq_iff_eq.mpr (UInt64.toNat_inj.mp h))
-    unfold canAppendDecDigit.Post
-    symm; exact decide_eq_true (by omega)
+    · simp [hle, decide_eq_true (by omega : acc.toNat * 10 + d.toNat < 2 ^ 64)]
+    · simp [hle, decide_eq_false (by omega : ¬(acc.toNat * 10 + d.toNat < 2 ^ 64))]
+  case
+    post.else.else =>
+    have hne : acc.toNat ≠ 1844674407370955161 := fun h => h_else_2 (UInt64.toNat_inj.mp h)
+    symm
+    exact decide_eq_true (by omega)
 
 /-- Loop invariant for `parseDecTail`, linking accumulated state to `parseDecDigitsAux`. -/
-private def ParseDecTailInv (init : Nat) (bs : List UInt8) (k : Nat) (acc : UInt64)
-    (valid : Bool) : Prop :=
+private def ParseDecTailInv (init : Nat) (bs : List UInt8) (k : Nat) (acc : UInt64) (valid : Bool) :
+    Prop :=
   (valid = true → parseDecDigitsAux init (bs.take k) = some acc) ∧
-  (valid = false → parseDecDigitsAux init (bs.take k) = none)
+    (valid = false → parseDecDigitsAux init (bs.take k) = none)
 
 private theorem parseDecDigitsAux_none_append {acc : Nat} {bs : List UInt8} (b : UInt8)
     (hacc : acc < 2 ^ 64) (h : parseDecDigitsAux acc bs = none) :
@@ -1635,16 +1649,14 @@ private theorem parseDecDigitsAux_none_append {acc : Nat} {bs : List UInt8} (b :
   rw [parseDecDigitsAux_append_singleton acc bs b hacc, h]
 
 -- Parse the remaining decimal digits of a `UInt64` starting from initial accumulator `init`.
-private mp def parseDecTail (tail : &[UInt8]) (init : UInt64)
-    ensures
-      (∀ v, result = ok v → parseDecDigitsAux init tail.toList = some v) ∧
-      (result = err () → parseDecDigitsAux init tail.toList = none) :
-    Result Unit UInt64 := do
+private mp def parseDecTail (tail : &[UInt8]) (init : UInt64) ensures
+  (∀ v, result = ok v → parseDecDigitsAux init tail.toList = some v) ∧
+    (result = err () → parseDecDigitsAux init tail.toList = none) :
+  Result Unit UInt64 := do
   let mut acc : UInt64 := init
   let mut valid : Bool := true
   for b in tail
-      invariant pref _ =>
-        ParseDecTailInv init.toNat tail.toList pref.length acc' valid' do
+      invariant pref _ => ParseDecTailInv init.toNat tail.toList pref.length acc' valid' do
     if valid then
       if !checkDecDigit b then
         valid := false
@@ -1660,141 +1672,255 @@ private mp def parseDecTail (tail : &[UInt8]) (init : UInt64)
     return err ()
 
 private theorem dec_digit_facts {b : UInt8} (hdt : isAsciiDigit b = true) :
-    (48 ≤ b.toNat ∧ b.toNat ≤ 57) ∧
-      (b - 48).toNat = b.toNat - 48 ∧
-      parseDecDigitSpec b = some (b.toNat - 48) := by
-  have hdig : 48 ≤ b.toNat ∧ b.toNat ≤ 57 := by
+    (asciiZero.toNat ≤ b.toNat ∧ b.toNat ≤ asciiNine.toNat) ∧
+      (b - asciiZero).toNat = b.toNat - asciiZero.toNat ∧
+      parseDecDigitSpec b = some (b.toNat - asciiZero.toNat) := by
+  have hdig : asciiZero.toNat ≤ b.toNat ∧ b.toNat ≤ asciiNine.toNat := by
     simpa [isAsciiDigit, UInt8.le_iff_toNat_le] using hdt
-  have hge48 : (48 : UInt8).toNat ≤ b.toNat := by
-    simp only [UInt8.reduceToNat]
-    omega
-  refine ⟨hdig, u8_sub_toNat hge48, by simp [parseDecDigitSpec, hdt]⟩
+  refine ⟨hdig, u8_sub_toNat hdig.1, ?_⟩
+  simp [parseDecDigitSpec, hdt, asciiZero_toNat]
 
 private theorem parseDecTail_step_mul_add {acc : UInt64} {b : UInt8}
-    (hsub : (b - 48).toNat = b.toNat - 48)
-    (hfit : acc.toNat * 10 + (b.toNat - 48) < 2 ^ 64) :
-    UInt64.ofNat (acc.toNat * 10 + (b.toNat - 48)) = acc * 10 + (b - 48).toUInt64 := by
+    (hsub : (b - asciiZero).toNat = b.toNat - asciiZero.toNat)
+    (hfit : acc.toNat * 10 + (b.toNat - asciiZero.toNat) < 2 ^ 64) :
+    UInt64.ofNat (acc.toNat * 10 + (b.toNat - asciiZero.toNat)) =
+      acc * 10 + (b - asciiZero).toUInt64 := by
   apply UInt64.toNat_inj.mp
   rw [UInt64.toNat_ofNat_of_lt' hfit, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64]
   simp only [hsub, UInt64.reduceToNat]
   rw [Nat.mod_eq_of_lt (by omega : acc.toNat * 10 < 2 ^ 64), Nat.mod_eq_of_lt hfit]
 
+private theorem parseDecTail_step_none {init acc : UInt64} {bs : List UInt8} {k : Nat}
+    (hk : k < bs.length) (hprev : parseDecDigitsAux init.toNat (bs.take k) = some acc)
+    (hbad :
+      parseDecDigitSpec (bs[k]'hk) = none ∨
+        ∃ d, parseDecDigitSpec (bs[k]'hk) = some d ∧ ¬(acc.toNat * 10 + d < 2 ^ 64)) :
+    ParseDecTailInv init.toNat bs (k + 1) acc false := by
+  refine ⟨(fun h => by cases h), fun _ => ?_⟩
+  rw [List.take_add_one, List.getElem?_eq_getElem hk, Option.toList_some,
+    parseDecDigitsAux_append_singleton init.toNat _ _ init.toNat_lt, hprev]
+  rcases hbad with hnd | ⟨d, hd, hov⟩
+  · simp [hnd]
+  · simp [hd, hov]
+
+private theorem parseDecTail_step_some {init acc : UInt64} {bs : List UInt8} {k : Nat}
+    (hk : k < bs.length) (hprev : parseDecDigitsAux init.toNat (bs.take k) = some acc)
+    (hdig :
+      isAsciiDigit (bs[k]'hk) = true ∧
+        acc.toNat * 10 + ((bs[k]'hk).toNat - asciiZero.toNat) < 2 ^ 64) :
+    ParseDecTailInv init.toNat bs (k + 1) (acc * 10 + (bs[k]'hk - asciiZero).toUInt64) true := by
+  obtain ⟨_, hsub, hpd⟩ := dec_digit_facts hdig.1
+  refine ⟨fun _ => ?_, fun h => by cases h⟩
+  rw [List.take_add_one, List.getElem?_eq_getElem hk, Option.toList_some,
+    parseDecDigitsAux_append_singleton init.toNat _ _ init.toNat_lt, hprev, hpd]
+  simp only [hdig.2, ↓reduceIte, Option.some.injEq]
+  exact parseDecTail_step_mul_add hsub hdig.2
+
+private theorem checkDecDigit_false {b : UInt8} {r : Bool} (hp : checkDecDigit.Post b r)
+    (hb : (!r) = true) : isAsciiDigit b = false := by
+  simp only [checkDecDigit.Post, UInt8.ofNat_toNat] at hp
+  rw [← hp]
+  exact Codec.eq_false_of_bang hb
+
+private theorem checkDecDigit_true {b : UInt8} {r : Bool} (hp : checkDecDigit.Post b r)
+    (hb : ¬(!r) = true) : isAsciiDigit b = true := by
+  simp only [checkDecDigit.Post, UInt8.ofNat_toNat] at hp
+  rw [← hp]
+  exact Codec.eq_true_of_not_bang hb
+
+private theorem slice_len_pos {s : Slice UInt8} (h : ¬(s.len == 0) = true) :
+    0 < s.toList.length := by
+  have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h
+  omega
+
+private theorem slice_vec0 {s : Slice UInt8} (h : 0 < s.toList.length) :
+    s.toVector[0]'h = s.toList[0]'h := by simp [Slice.toVector]
+
+private theorem canAppend_of_post {acc : UInt64} {b : UInt8} {r : Bool}
+    (hdt : isAsciiDigit b = true) (hp : canAppendDecDigit.Post acc (b - asciiZero).toUInt64 r) :
+    r = decide (acc.toNat * 10 + (b.toNat - asciiZero.toNat) < 2 ^ 64) := by
+  obtain ⟨_, hsub, _⟩ := dec_digit_facts hdt
+  simpa only [canAppendDecDigit.Post, UInt8.toNat_toUInt64, hsub] using hp
+
+private theorem parseDecTail_mul_toNat {acc : UInt64} {b : UInt8}
+    (hfit : acc.toNat * 10 + (b.toNat - asciiZero.toNat) < 2 ^ 64) :
+    (acc * 10).toNat = acc.toNat * 10 := by
+  rw [UInt64.toNat_mul]
+  simp only [UInt64.reduceToNat]
+  exact Nat.mod_eq_of_lt (by omega)
+
+private theorem decide_eq_false_of_bang {p : Prop} [Decidable p] {r : Bool} (hr : r = decide p)
+    (hb : (!r) = true) : ¬p :=
+  of_decide_eq_false (hr.symm.trans (Codec.eq_false_of_bang hb))
+
+private theorem decide_eq_true_of_not_bang {p : Prop} [Decidable p] {r : Bool} (hr : r = decide p)
+    (hb : ¬(!r) = true) : p :=
+  of_decide_eq_true (hr.symm.trans (Codec.eq_true_of_not_bang hb))
+
+private theorem parseDecTail_step_false {init acc : UInt64} {bs : List UInt8} {k : Nat}
+    (hk : k < bs.length) (hprev : ParseDecTailInv init.toNat bs k acc false) :
+    ParseDecTailInv init.toNat bs (k + 1) acc false := by
+  refine ⟨(fun h => by cases h), fun _ => ?_⟩
+  simp only [List.take_add_one, List.getElem?_eq_getElem hk, Option.toList_some]
+  exact parseDecDigitsAux_none_append _ init.toNat_lt (hprev.2 rfl)
+
+/-- Evidence for a single digit-append check in `parseDecTail`. This is proof-only evidence. -/
+private structure ParseDecTailCall (init acc : UInt64) (bs : List UInt8) (k : Nat) (r : Bool) :
+    Prop where
+  /-- The step index lies within `bs`. -/
+  inRange : k < bs.length
+  /-- The prefix before `k` parsed to `acc`. -/
+  prevOk : parseDecDigitsAux init.toNat (bs.take k) = some acc
+  /-- The byte at `k` is an ASCII decimal digit. -/
+  isDigit : isAsciiDigit (bs[k]'inRange) = true
+  /-- `canAppendDecDigit` returned `r` for this byte. -/
+  canAppend : canAppendDecDigit.Post acc (bs[k]'inRange - asciiZero).toUInt64 r
+
+private theorem parseDecTail_step_overflow {init acc : UInt64} {bs : List UInt8} {k : Nat}
+    {r : Bool} (hc : ParseDecTailCall init acc bs k r) (hb : (!r) = true) :
+    ParseDecTailInv init.toNat bs (k + 1) acc false := by
+  obtain ⟨_, _, hpd⟩ := dec_digit_facts hc.isDigit
+  exact
+    parseDecTail_step_none hc.inRange hc.prevOk
+      (Or.inr ⟨_, hpd, decide_eq_false_of_bang (canAppend_of_post hc.isDigit hc.canAppend) hb⟩)
+
+private theorem parseDecTail_step_ok {init acc : UInt64} {bs : List UInt8} {k : Nat} {r : Bool}
+    (hc : ParseDecTailCall init acc bs k r) (hb : ¬(!r) = true) :
+    ParseDecTailInv init.toNat bs (k + 1) (acc * 10 + (bs[k]'hc.inRange - asciiZero).toUInt64)
+      true :=
+  parseDecTail_step_some hc.inRange hc.prevOk
+    ⟨hc.isDigit, decide_eq_true_of_not_bang (canAppend_of_post hc.isDigit hc.canAppend) hb⟩
+
+private theorem parseDecTail_step_non_digit {init acc : UInt64} {bs : List UInt8} {k : Nat}
+    (hk : k < bs.length) (hprev : parseDecDigitsAux init.toNat (bs.take k) = some acc)
+    (hnf : isAsciiDigit (bs[k]'hk) = false) : ParseDecTailInv init.toNat bs (k + 1) acc false :=
+  parseDecTail_step_none hk hprev (Or.inl (by simp [parseDecDigitSpec, hnf]))
+
+private theorem parseDecTail_digit_pre {acc : UInt64} {b : UInt8} (hdt : isAsciiDigit b = true) :
+    Scalar.toNat asciiZero ≤ Scalar.toNat b ∧
+      canAppendDecDigit.Pre acc (b - asciiZero).toUInt64 := by
+  obtain ⟨hbd, hsub, _⟩ := dec_digit_facts hdt
+  have h0 := asciiZero_toNat
+  have h9 := asciiNine_toNat
+  refine ⟨by simpa [Scalar.toNat] using hbd.1, ?_⟩
+  simp only [canAppendDecDigit.Pre, UInt8.toNat_toUInt64, hsub]
+  omega
+
+private theorem parseDecTail_mul_add_fit {acc : UInt64} {b : UInt8} {r : Bool}
+    (hdt : isAsciiDigit b = true) (hp : canAppendDecDigit.Post acc (b - asciiZero).toUInt64 r)
+    (hb : ¬(!r) = true) :
+    Scalar.toNat acc * Scalar.toNat (10 : UInt64) < 2 ^ 64 ∧
+      Scalar.toNat (acc * 10) + Scalar.toNat (b - asciiZero).toUInt64 < 2 ^ 64 := by
+  obtain ⟨_, hsub, _⟩ := dec_digit_facts hdt
+  have hfit := decide_eq_true_of_not_bang (canAppend_of_post hdt hp) hb
+  have hmul := parseDecTail_mul_toNat hfit
+  simp only [Scalar.toNat, UInt64.reduceToNat, hmul, UInt8.toNat_toUInt64, hsub]
+  omega
+
+private theorem parseDecTail_exit_ok {tail : Slice UInt8} {init acc : UInt64} {valid : Bool}
+    (hinv :
+      ParseDecTailInv init.toNat tail.toList
+        ({ lo := 0, hi := tail.toList.length } : Range usize).toList.length acc valid)
+    (ht : valid = true) : parseDecTail.Post tail init (ok acc) := by
+  unfold parseDecTail.Post
+  rw [range_usize_length] at hinv
+  exact Codec.reader_ok_branch (by simpa only [List.take_length] using hinv.1 ht)
+
+private theorem parseDecTail_exit_err {tail : Slice UInt8} {init acc : UInt64} {valid : Bool}
+    (hinv :
+      ParseDecTailInv init.toNat tail.toList
+        ({ lo := 0, hi := tail.toList.length } : Range usize).toList.length acc valid)
+    (hf : ¬valid = true) : parseDecTail.Post tail init (err ()) := by
+  unfold parseDecTail.Post
+  rw [range_usize_length] at hinv
+  exact
+    Codec.reader_err_branch
+      (by simpa only [List.take_length] using hinv.2 (Bool.eq_false_iff.mpr hf))
+
 mp prove parseDecTail by
   mp_vcgen
   all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
+  all_goals
+    try
+      obtain ⟨hbEq, hlen⟩ := Range.split_usize hsplit
+      have hlt : pref.length < tail.toList.length := by omega
+  all_goals
+    try
+      have hbi : tail.toVector[b]'(by omega) = tail.toList[pref.length]'hlt := by
+        simp [Slice.toVector, hbEq]
   case loop_entry.b =>
     exact ⟨fun _ => by simp [parseDecDigitsAux, UInt64.ofNat_toNat], fun h => by cases h⟩
-  case loop_step.b.then.then =>
-    have hlt : pref.length < tail.toList.length := by have := hsp.2; omega
-    have hbi : tail.toVector[b]'(by omega) = tail.toList[pref.length]'(by omega) := by
-      simp [Slice.toVector, hsp.1]
-    have hnf : isAsciiDigit (tail.toList[pref.length]'(by omega)) = false := by
-      have hp := h_checkDecDigit
-      simp only [checkDecDigit.Post, Nat.zero_add, hbi, UInt8.ofNat_toNat] at hp
-      rw [← hp]; exact eq_false_of_bang h_then_2
-    have hnd : parseDecDigitSpec (tail.toList[pref.length]'(by omega)) = none := by
-      simp [parseDecDigitSpec, hnf]
-    refine ⟨(fun h => by cases h), fun _ => ?_⟩
-    simp only [List.length_append, List.length_singleton, List.take_add_one,
-      List.getElem?_eq_getElem hlt, Option.toList_some]
-    rw [parseDecDigitsAux_append_singleton init.toNat _ _ init.toNat_lt, hinv.1 h_then, hnd]
-  case loop_step.b.then.else.then =>
-    have hlt : pref.length < tail.toList.length := by have := hsp.2; omega
-    have hbi : tail.toVector[b]'(by omega) = tail.toList[pref.length]'(by omega) := by
-      simp [Slice.toVector, hsp.1]
-    have hdt : isAsciiDigit (tail.toList[pref.length]'(by omega)) = true := by
-      have hp := h_checkDecDigit
-      simp only [checkDecDigit.Post, Nat.zero_add, hbi, UInt8.ofNat_toNat] at hp
-      rw [← hp]; exact eq_true_of_not_bang h_else
-    obtain ⟨_, hsub, hpd⟩ := dec_digit_facts hdt
-    have hov : ¬ (acc'.toNat * 10 +
-        ((tail.toList[pref.length]'(by omega)).toNat - 48) < 2 ^ 64) := by
-      have hp := h_canAppendDecDigit
-      simp only [canAppendDecDigit.Post, Nat.zero_add, hbi, UInt8.toNat_toUInt64, hsub] at hp
-      exact of_decide_eq_false (by rw [← hp]; exact eq_false_of_bang h_then_2)
-    refine ⟨(fun h => by cases h), fun _ => ?_⟩
-    simp only [List.length_append, List.length_singleton, List.take_add_one,
-      List.getElem?_eq_getElem hlt, Option.toList_some]
-    rw [parseDecDigitsAux_append_singleton init.toNat _ _ init.toNat_lt, hinv.1 h_then, hpd]
-    simp [hov]
-  case loop_step.b.then.else.else =>
-    have hlt : pref.length < tail.toList.length := by have := hsp.2; omega
-    have hbi : tail.toVector[b]'(by omega) = tail.toList[pref.length]'(by omega) := by
-      simp [Slice.toVector, hsp.1]
-    have hdt : isAsciiDigit (tail.toList[pref.length]'(by omega)) = true := by
-      have hp := h_checkDecDigit
-      simp only [checkDecDigit.Post, Nat.zero_add, hbi, UInt8.ofNat_toNat] at hp
-      rw [← hp]; exact eq_true_of_not_bang h_else
-    obtain ⟨_, hsub, hpd⟩ := dec_digit_facts hdt
-    have hfit : acc'.toNat * 10 +
-        ((tail.toList[pref.length]'(by omega)).toNat - 48) < 2 ^ 64 := by
-      have hp := h_canAppendDecDigit
-      simp only [canAppendDecDigit.Post, Nat.zero_add, hbi, UInt8.toNat_toUInt64, hsub] at hp
-      exact of_decide_eq_true (by rw [← hp]; exact eq_true_of_not_bang h_else_2)
+  case
+    loop_step.b.then.then =>
+    have hnf := checkDecDigit_false (by simpa [Nat.zero_add, hbi] using h_checkDecDigit) h_then_2
+    simp only [List.length_append, List.length_singleton]
+    exact parseDecTail_step_non_digit hlt (hinv.1 h_then) hnf
+  case
+    loop_step.b.then.else.then =>
+    have hdt := checkDecDigit_true (by simpa [Nat.zero_add, hbi] using h_checkDecDigit) h_else
+    simp only [List.length_append, List.length_singleton]
+    exact
+      parseDecTail_step_overflow
+        ⟨hlt, hinv.1 h_then, hdt, by simpa only [Nat.zero_add, hbi] using h_canAppendDecDigit⟩
+        h_then_2
+  case
+    loop_step.b.then.else.else =>
+    have hdt := checkDecDigit_true (by simpa [Nat.zero_add, hbi] using h_checkDecDigit) h_else
     rw [h_then]
-    refine ⟨fun _ => ?_, fun h => by cases h⟩
-    simp only [List.length_append, List.length_singleton, List.take_add_one,
-      List.getElem?_eq_getElem hlt, Option.toList_some]
-    rw [parseDecDigitsAux_append_singleton init.toNat _ _ init.toNat_lt, hinv.1 h_then, hpd]
-    simp only [hfit, ↓reduceIte, Option.some.injEq, Nat.zero_add, hbi]
-    exact parseDecTail_step_mul_add hsub hfit
+    simp only [List.length_append, List.length_singleton, Nat.zero_add, hbi]
+    exact
+      parseDecTail_step_ok
+        ⟨hlt, hinv.1 h_then, hdt, by simpa only [Nat.zero_add, hbi] using h_canAppendDecDigit⟩
+        h_else_2
   case loop_step.b.else =>
-    have hlt : pref.length < tail.toList.length := by have := hsp.2; omega
-    have hvf : valid' = false := Bool.eq_false_iff.mpr h_else
-    refine ⟨(fun h => by rw [hvf] at h; cases h), fun _ => ?_⟩
-    simp only [List.length_append, List.length_singleton, List.take_add_one,
-      List.getElem?_eq_getElem hlt, Option.toList_some]
-    exact parseDecDigitsAux_none_append _ init.toNat_lt (hinv.2 hvf)
-  case loop_exit.b.then =>
-    unfold parseDecTail.Post
-    rw [range_usize_length] at hinv
-    have hok := hinv.1 h_then
-    rw [List.take_length] at hok
-    exact ⟨fun v hv => by injection hv with hv; subst hv; exact hok, fun h => by cases h⟩
-  case loop_exit.b.else =>
-    unfold parseDecTail.Post
-    rw [range_usize_length] at hinv
-    have hno := hinv.2 (Bool.eq_false_iff.mpr h_else)
-    rw [List.take_length] at hno
-    exact ⟨(fun _ h => by cases h), fun _ => hno⟩
+    rw [Bool.eq_false_iff.mpr h_else] at hinv ⊢
+    simp only [List.length_append, List.length_singleton]
+    exact parseDecTail_step_false hlt hinv
+  case loop_exit.b.then => exact parseDecTail_exit_ok hinv h_then
+  case loop_exit.b.else => exact parseDecTail_exit_err hinv h_else
+  all_goals try mp_arith [Span.start]
   all_goals
-    have _hbd := tail.bounded
-    try have _hlt : pref.length < tail.toList.length := by have := hsp.2; omega
-    first
-      | (have _hbi : tail.toVector[b]'(by omega) = tail.toList[pref.length]'(by omega) := by
-           simp [Slice.toVector, hsp.1]
-         have _hdt : isAsciiDigit (tail.toList[pref.length]'(by omega)) = true := by
-           have hp := h_checkDecDigit
-           simp only [checkDecDigit.Post, Nat.zero_add, _hbi, UInt8.ofNat_toNat] at hp
-           rw [← hp]; exact eq_true_of_not_bang h_else
-         obtain ⟨_hdig, _hsub, _⟩ := dec_digit_facts _hdt
-         first
-           | (have _hfit : acc'.toNat * 10 +
-                ((tail.toList[pref.length]'(by omega)).toNat - 48) < 2 ^ 64 := by
-                have hp := h_canAppendDecDigit
-                simp only [canAppendDecDigit.Post, Nat.zero_add, _hbi,
-                  UInt8.toNat_toUInt64, _hsub] at hp
-                exact of_decide_eq_true (by rw [← hp]; exact eq_true_of_not_bang h_else_2)
-              have _hmul : (acc' * 10).toNat = acc'.toNat * 10 := by
-                rw [UInt64.toNat_mul]; simp only [UInt64.reduceToNat]
-                exact Nat.mod_eq_of_lt (by omega)
-              simp only [Scalar.toNat, Scalar.bound, _hmul, UInt8.toNat_toUInt64,
-                UInt64.reduceToNat, UInt8.reduceToNat, Nat.zero_add, _hbi, _hsub, sizeMax_eq] at *
-              exfalso; omega)
-           | (simp only [canAppendDecDigit.Pre, Scalar.toNat, UInt8.toNat_toUInt64,
-                UInt8.reduceToNat, Nat.zero_add, _hbi, _hsub, sizeMax_eq] at *
-              first | (exfalso; omega) | omega))
-      | (simp only [Scalar.toNat, id_eq, sizeMax_eq] at *
-         first | contradiction | (exfalso; omega) | omega)
+    try simp only [Span.start]
+    have hdt := checkDecDigit_true h_checkDecDigit h_else
+    have hpre := parseDecTail_digit_pre (acc := acc') hdt
+    dsimp only [asciiZero] at hpre
+  all_goals
+    try
+      obtain ⟨_h1, _h2⟩ := hpre
+      mp_arith [canAppendDecDigit.Pre, UInt8.reduceToNat]
+  all_goals
+    have hfit := parseDecTail_mul_add_fit hdt h_canAppendDecDigit h_else_2
+    dsimp only [asciiZero] at hfit
+    obtain ⟨_h1, _h2⟩ := hfit
+    mp_arith [UInt64.reduceToNat]
+
+private theorem parseDecU64Spec_of_bad_head {bs : List UInt8} (hpos : 0 < bs.length)
+    (hnf : isAsciiDigit (bs[0]'hpos) = false) : parseDecU64Spec bs = none := by
+  have hnd : parseDecDigitSpec (bs[0]'hpos) = none := by simp [parseDecDigitSpec, hnf]
+  cases bs with
+  | nil => simp at hpos
+  | cons b rest =>
+    simp only [List.getElem_cons_zero] at hnd
+    cases rest <;> simp [parseDecU64Spec, hnd]
+
+private theorem parseDecU64Spec_of_zero_head {bs : List UInt8} (hpos : 0 < bs.length)
+    (hb0 : bs[0]'hpos = asciiZero) :
+    parseDecU64Spec bs = if bs.length = 1 then some 0 else none := by
+  cases bs with
+  | nil => simp at hpos
+  | cons b rest =>
+    simp only [List.getElem_cons_zero] at hb0
+    subst hb0
+    cases rest with
+    | nil => decide
+    | cons _ _ => simp [parseDecU64Spec, parseDecDigitSpec, isAsciiDigit, asciiZero, asciiNine]
 
 -- Parse a canonical ASCII unsigned 64-bit decimal slice into a `UInt64`, rejecting empty input,
 -- leading zeros, non-digits, and values exceeding `2^64 - 1`.
-public mp def parseDecU64 (s : &[UInt8])
-    ensures
-      (∀ v, result = ok v → parseDecU64Spec s.toList = some v) ∧
-      (result = err () → parseDecU64Spec s.toList = none) :
-    Result Unit UInt64 := do
+public mp def parseDecU64 (s : &[UInt8]) ensures
+  (∀ v, result = ok v → parseDecU64Spec s.toList = some v) ∧
+    (result = err () → parseDecU64Spec s.toList = none) :
+  Result Unit UInt64 := do
   if s.len == 0 then
     return err ()
   let b0 := s[0]
@@ -1808,6 +1934,20 @@ public mp def parseDecU64 (s : &[UInt8])
   let d0 : UInt64 := (b0 - '0').toUInt64
   return parseDecTail (&s[1...<s.len]) d0
 
+private theorem parseDecU64_tail_eq {s x : Slice UInt8} (hpos : 0 < s.toList.length)
+    (hdt : isAsciiDigit (s.toList[0]'hpos) = true)
+    (hne0 : ¬(s.toVector[0]'hpos == asciiZero) = true) (hx : x.toList = s.toList.drop 1) :
+    parseDecU64Spec s.toList =
+      parseDecDigitsAux (s.toVector[0]'hpos - asciiZero).toUInt64.toNat x.toList := by
+  obtain ⟨_, hsub8, hpd⟩ := dec_digit_facts hdt
+  have hnz : (s.toList[0]'hpos).toNat ≠ asciiZero.toNat := fun heq =>
+    hne0
+      (by
+        rw [beq_iff_eq, slice_vec0 hpos]
+        exact UInt8.toNat_inj.mp heq)
+  rw [slice_vec0 hpos, UInt8.toNat_toUInt64, hsub8, hx]
+  exact parseDecU64Spec_eq_tail hpos hpd (by omega)
+
 mp prove parseDecU64 by
   mp_vcgen
   all_goals try exact trivial
@@ -1815,120 +1955,57 @@ mp prove parseDecU64 by
     unfold parseDecU64.Post
     have hnil : s.toList = [] :=
       List.eq_nil_of_length_eq_zero (by simpa [Slice.len, beq_iff_eq] using h_then)
-    exact ⟨(fun _ h => by cases h), fun _ => by simp [hnil, parseDecU64Spec]⟩
+    exact Codec.reader_err_branch (by simp [hnil, parseDecU64Spec])
   case post.else.then =>
     unfold parseDecU64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have h0 : s.toVector[0]'(by omega) = s.toList[0]'hpos := by simp [Slice.toVector]
+    have hpos := slice_len_pos h_else
     have hnf : isAsciiDigit (s.toList[0]'hpos) = false := by
-      have hp := h_checkDecDigit
-      simp only [checkDecDigit.Post, h0, UInt8.ofNat_toNat] at hp
-      rw [← hp]; exact eq_false_of_bang h_then
-    have hnd : parseDecDigitSpec (s.toList[0]'hpos) = none := by simp [parseDecDigitSpec, hnf]
-    cases hs : s.toList with
-    | nil => simp [hs] at hpos
-    | cons b rest =>
-      simp only [hs, List.getElem_cons_zero] at hnd
-      cases rest with
-      | nil => exact ⟨(fun _ h => by cases h), fun _ => by simp [parseDecU64Spec, hnd]⟩
-      | cons _ _ => exact ⟨(fun _ h => by cases h), fun _ => by simp [parseDecU64Spec, hnd]⟩
+      rw [← slice_vec0 hpos]
+      exact checkDecDigit_false (by simpa [Nat.zero_add] using h_checkDecDigit) h_then
+    exact Codec.reader_err_branch (parseDecU64Spec_of_bad_head hpos hnf)
   case post.else.else.then.then =>
     unfold parseDecU64.Post
     have hlen1 : s.toList.length = 1 := by simpa [Slice.len, beq_iff_eq] using h_then_2
     have hb0 : s.toList[0]'(by omega) = asciiZero := by
       simpa [Slice.toVector, beq_iff_eq] using h_then
-    cases hs : s.toList with
-    | nil => simp [hs] at hlen1
-    | cons b rest =>
-      cases rest with
-      | cons _ _ => simp [hs] at hlen1
-      | nil =>
-        simp only [hs, List.getElem_cons_zero] at hb0
-        subst hb0
-        exact ⟨fun v hv => by injection hv with hv; subst hv; decide, fun h => by cases h⟩
+    exact Codec.reader_ok_branch (by rw [parseDecU64Spec_of_zero_head (by omega) hb0, if_pos hlen1])
   case post.else.else.then.else =>
     unfold parseDecU64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
+    have hpos := slice_len_pos h_else
     have hne1 : s.toList.length ≠ 1 := by simpa [Slice.len, beq_iff_eq] using h_else_3
-    have hb0 : s.toList[0]'hpos = asciiZero := by
-      simpa [Slice.toVector, beq_iff_eq] using h_then
-    cases hs : s.toList with
-    | nil => simp [hs] at hpos
-    | cons b rest =>
-      cases rest with
-      | nil => simp [hs] at hne1
-      | cons _ _ =>
-        simp only [hs, List.getElem_cons_zero] at hb0
-        subst hb0
-        exact ⟨(fun _ h => by cases h), fun _ => rfl⟩
+    have hb0 : s.toList[0]'hpos = asciiZero := by simpa [Slice.toVector, beq_iff_eq] using h_then
+    exact Codec.reader_err_branch (by rw [parseDecU64Spec_of_zero_head hpos hb0, if_neg hne1])
   case post.else.else.else =>
-    have hbd := s.bounded
-    have _hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    exact ⟨by omega, hbd⟩
+    have hpos := slice_len_pos h_else
+    exact ⟨by omega, s.bounded⟩
   case post.else.else.else =>
     unfold parseDecU64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have h0 : s.toVector[0]'(by omega) = s.toList[0]'hpos := by simp [Slice.toVector]
+    have hpos := slice_len_pos h_else
     have hdt : isAsciiDigit (s.toList[0]'hpos) = true := by
-      have hp := h_checkDecDigit
-      simp only [checkDecDigit.Post, h0, UInt8.ofNat_toNat] at hp
-      rw [← hp]; exact eq_true_of_not_bang h_else_2
-    have hdig : 48 ≤ (s.toList[0]'hpos).toNat ∧ (s.toList[0]'hpos).toNat ≤ 57 := by
-      simpa [isAsciiDigit, UInt8.le_iff_toNat_le] using hdt
-    have hne0 : (s.toList[0]'hpos).toNat ≠ 48 := by
-      intro heq
-      apply h_else_3
-      rw [beq_iff_eq, h0]; exact UInt8.toNat_inj.mp heq
-    have hsub : (s.toList[0]'hpos - 48).toUInt64.toNat = (s.toList[0]'hpos).toNat - 48 := by
-      rw [UInt8.toNat_toUInt64]; exact u8_sub_toNat (by simp; omega)
-    have hx : x.toList = s.toList.drop 1 := slice_tail_reborrow_eq hpos (by assumption)
-    have hpd : parseDecDigitSpec (s.toList[0]'hpos) = some ((s.toList[0]'hpos).toNat - 48) := by
-      simp [parseDecDigitSpec, hdt]
-    have hspec : parseDecU64Spec s.toList =
-        parseDecDigitsAux (s.toVector[0]'(by omega) - 48).toUInt64.toNat x.toList := by
-      rw [h0, hsub, hx]
-      exact parseDecU64Spec_eq_tail hpos hpd (by omega)
-    rw [hspec]
+      rw [← slice_vec0 hpos]
+      exact checkDecDigit_true (by simpa [Nat.zero_add] using h_checkDecDigit) h_else_2
+    rw [parseDecU64_tail_eq hpos hdt h_else_3 (Codec.slice_tail_reborrow_eq ‹_›)]
     exact h_parseDecTail
   all_goals
-    have _hbd := s.bounded
-    try dsimp only at *
     first
-      | (have _hpos : 0 < s.toList.length := by
-           have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-           omega
-         have _h0 : s.toVector[0]'(by omega) = s.toList[0]'_hpos := by simp [Slice.toVector]
-         have _hdt : isAsciiDigit (s.toList[0]'_hpos) = true := by
-           have hp := h_checkDecDigit
-           simp only [checkDecDigit.Post, _h0, UInt8.ofNat_toNat] at hp
-           rw [← hp]; exact eq_true_of_not_bang h_else_2
-         have _hdig : 48 ≤ (s.toList[0]'_hpos).toNat ∧ (s.toList[0]'_hpos).toNat ≤ 57 := by
-           simpa [isAsciiDigit, UInt8.le_iff_toNat_le] using _hdt
-         simp only [Scalar.toNat, UInt8.reduceToNat, Nat.zero_add, _h0] at *
-         exfalso; omega)
-      | (simp only [sizeMax_eq, beq_iff_eq] at *
-         first | contradiction | (exfalso; omega) | omega |
-           (focus (repeat' apply And.intro); all_goals omega))
+    | ( have _hdt := checkDecDigit_true (by simpa [Nat.zero_add] using h_checkDecDigit) h_else_2
+        obtain ⟨_, _, _⟩ := dec_digit_facts _hdt
+        mp_arith [UInt8.reduceToNat, asciiZero_toNat, asciiNine_toNat])
+    | mp_arith [Span.start]
 
 /-! ## Executable signed decimal `mp def`s -/
 
-private theorem formatDecI64_neg_take {dst : Slice UInt8}
-    {v : Vector UInt8 dst.toList.length} {m n : Nat} {a : Vector UInt8 m}
-    (h1 : 1 ≤ dst.toList.length)
-    (hv : if 0 + 1 = 0 ∧ dst.toList.length - 1 = dst.toList.length then v.toList = a.toList
-          else v.toList = dst.toVector.toList.take (0 + 1) ++ a.toList ++
+private theorem formatDecI64_neg_take {dst : Slice UInt8} {v : Vector UInt8 dst.toList.length}
+    {m n : Nat} {a : Vector UInt8 m} (h1 : 1 ≤ dst.toList.length)
+    (hv :
+      if 0 + 1 = 0 ∧ dst.toList.length - 1 = dst.toList.length then v.toList = a.toList
+      else
+        v.toList =
+          dst.toVector.toList.take (0 + 1) ++ a.toList ++
             dst.toVector.toList.drop (0 + 1 + (dst.toList.length - 1))) :
     ((v.set 0 asciiMinus (by omega)).toList.take (n + 1)) = asciiMinus :: a.toList.take n := by
-  simp only [Nat.zero_add, show ¬ (1 = 0) by omega, false_and, ↓reduceIte,
-    slice_toVector_toList] at hv
+  simp only [Nat.zero_add, show ¬(1 = 0) by omega, false_and, ↓reduceIte,
+    Slice.toList_toVector] at hv
   have hdrop : dst.toList.drop (1 + (dst.toList.length - 1)) = [] :=
     List.drop_eq_nil_of_le (by omega)
   have htake1 : (dst.toList.take 1).length = 1 := by
@@ -1946,18 +2023,19 @@ private theorem formatDecI64_neg_take {dst : Slice UInt8}
 private theorem formatDecI64_neg_err_unchanged {dst x : Slice UInt8}
     {v : Vector UInt8 dst.toList.length} {a : Vector UInt8 x.toList.length}
     (h1 : 1 ≤ dst.toList.length)
-    (hre : (if 0 + 1 = 0 ∧ dst.toList.length - 1 = dst.toList.length then
-        x.toList = dst.toVector.toList
-          else x.toList = (dst.toVector.toList.drop (0 + 1)).take (dst.toList.length - 1)) ∧
+    (hre :
+      (if 0 + 1 = 0 ∧ dst.toList.length - 1 = dst.toList.length then x.toList = dst.toVector.toList
+        else x.toList = (dst.toVector.toList.drop (0 + 1)).take (dst.toList.length - 1)) ∧
         (if 0 + 1 = 0 ∧ dst.toList.length - 1 = dst.toList.length then v.toList = a.toList
-          else v.toList = dst.toVector.toList.take (0 + 1) ++ a.toList ++
-            dst.toVector.toList.drop (0 + 1 + (dst.toList.length - 1))))
-    (ha : a.toList = x.toList) :
-    v.toList = dst.toList := by
-  have hx' : x.toList = dst.toList.drop 1 := slice_tail_reborrow_eq h1 hre.1
+        else
+          v.toList =
+            dst.toVector.toList.take (0 + 1) ++ a.toList ++
+              dst.toVector.toList.drop (0 + 1 + (dst.toList.length - 1))))
+    (ha : a.toList = x.toList) : v.toList = dst.toList := by
+  have hx' : x.toList = dst.toList.drop 1 := Codec.slice_tail_reborrow_eq hre.1
   have hv := hre.2
-  simp only [Nat.zero_add, show ¬ (1 = 0) by omega, false_and, ↓reduceIte,
-    slice_toVector_toList] at hv
+  simp only [Nat.zero_add, show ¬(1 = 0) by omega, false_and, ↓reduceIte,
+    Slice.toList_toVector] at hv
   have hdrop : dst.toList.drop (1 + (dst.toList.length - 1)) = [] :=
     List.drop_eq_nil_of_le (by omega)
   rw [hv, ha, hx', hdrop, List.append_nil, List.take_append_drop]
@@ -1965,15 +2043,15 @@ private theorem formatDecI64_neg_err_unchanged {dst x : Slice UInt8}
 -- Format `x` as canonical ASCII signed decimal into `dst`, returning the number of bytes written
 -- (`1..20`, handling `INT64_MIN` without overflow), or `err ()` (leaving `dst` unchanged) if `dst`
 -- is too small.
-public mp def formatDecI64 (x : Int64) (dst : &mut [UInt8])
-    ensures
-      (∀ n, result = ok n →
+public mp def formatDecI64 (x : Int64) (dst : &mut [UInt8]) ensures
+  (∀ n,
+      result = ok n →
         n = (formatDecI64Spec (Int64.ofInt x)).length ∧
-          1 ≤ n ∧ n ≤ maxDecI64Len ∧ n ≤ dst.len ∧
-          dst'.toList.take n = formatDecI64Spec (Int64.ofInt x)) ∧
-      (result = err () →
-        dst.len < (formatDecI64Spec (Int64.ofInt x)).length ∧ dst'.toList = dst.toList) :
-    Result Unit usize := do
+          1 ≤ n ∧
+          n ≤ maxDecI64Len ∧ n ≤ dst.len ∧ dst'.toList.take n = formatDecI64Spec (Int64.ofInt x)) ∧
+    (result = err () →
+      dst.len < (formatDecI64Spec (Int64.ofInt x)).length ∧ dst'.toList = dst.toList) :
+  Result Unit usize := do
   if x ≥ 0 then
     return formatDecU64 (bitsToUInt64 x) (&mut dst)
   else
@@ -1981,127 +2059,156 @@ public mp def formatDecI64 (x : Int64) (dst : &mut [UInt8])
       return err ()
     let mag : UInt64 := 0 -% bitsToUInt64 x
     match formatDecU64 mag (&mut dst[1...<dst.len]) with
-    | err _ => return err ()
+    | err _ =>
+      return err ()
     | ok n =>
       dst[0] := '-'
       return ok (n + 1)
+
+private theorem i64_lt_zero_of_not_ge {x : Int64} (h : ¬decide (0 ≤ x) = true) : x < 0 := by
+  have : ¬(0 ≤ x) := fun hle => h (decide_eq_true hle)
+  rw [Int64.le_iff_toInt_le, Int64.toInt_zero] at this
+  rw [Int64.lt_iff_toInt_lt, Int64.toInt_zero]
+  omega
+
+private theorem formatDecI64Spec_of_neg {x : Int64} (h : x < 0) :
+    formatDecI64Spec (Int64.ofInt x.toInt) = asciiMinus :: formatDecU64Spec (0 - x.toUInt64) := by
+  rw [Int64.ofInt_toInt]
+  simp [formatDecI64Spec, h]
+
+private theorem formatDecI64Spec_of_ge {x : Int64} (h : decide (0 ≤ x) = true) :
+    formatDecI64Spec (Int64.ofInt x.toInt) = formatDecU64Spec x.toUInt64 := by
+  have hge : 0 ≤ x.toInt := by simpa [Int64.le_iff_toInt_le] using of_decide_eq_true h
+  have hnn : ¬(x < 0) := by
+    rw [Int64.lt_iff_toInt_lt, Int64.toInt_zero]
+    omega
+  rw [Int64.ofInt_toInt]
+  simp [formatDecI64Spec, hnn]
+
+/-- Evidence bridging a non-negative `formatDecU64` call to `formatDecI64.Post`. This is proof-only
+evidence. -/
+private structure FormatDecI64Nonneg (x : Int64) (dst : Slice UInt8) (res : Result Unit usize)
+    (v : Vector UInt8 dst.toList.length) : Prop where
+  /-- The input `x` is non-negative. -/
+  isNonneg : decide (0 ≤ x) = true
+  /-- A reborrowed slice `xd` and output vector `a` satisfy `formatDecU64.Post` and match `dst`/`v`. -/
+  callOk :
+    ∃ (xd : Slice UInt8) (a : Vector UInt8 xd.toList.length),
+      xd.toList = dst.toList ∧ v.toList = a.toList ∧ formatDecU64.Post x.toUInt64 xd res a
+
+private theorem formatDecI64_nonneg_post {x : Int64} {dst : Slice UInt8} {res : Result Unit usize}
+    {v : Vector UInt8 dst.toList.length} (h : FormatDecI64Nonneg x dst res v) :
+    formatDecI64.Post x dst res v := by
+  unfold formatDecI64.Post
+  obtain ⟨xd, a, hrest⟩ := h.callOk
+  obtain ⟨hx, hv, hu⟩ := hrest
+  rw [formatDecI64Spec_of_ge h.isNonneg]
+  refine ⟨fun n hn => ?_, fun herr => ?_⟩
+  · obtain ⟨hlen, h1, hrest⟩ := hu.1 n hn
+    obtain ⟨h20, hfit, htake⟩ := hrest
+    simp only [UInt64.ofNat_toNat, Slice.len, hx] at hlen hfit htake
+    exact ⟨hlen, h1, h20, hfit, by simpa [Slice.toList_ofVector, hv] using htake⟩
+  · obtain ⟨hlt, heq⟩ := hu.2 herr
+    simp only [UInt64.ofNat_toNat, Slice.len, hx] at hlt heq
+    exact ⟨hlt, by simpa [Slice.toList_ofVector, hv] using heq⟩
+
+/-- Evidence bridging a negative `formatDecU64` success call to `formatDecI64.Post`. This is
+proof-only evidence. -/
+private structure FormatDecI64NegOk (x : Int64) (dst : Slice UInt8) (n : usize)
+    (v : Vector UInt8 dst.toList.length) : Prop where
+  /-- The input `x` is strictly negative. -/
+  isNeg : x < 0
+  /-- The destination buffer has space for the leading `'-'`. -/
+  hasSignRoom : 1 ≤ dst.toList.length
+  /-- A tail reborrow `xd` and output `a` formatted `0 - x.toUInt64` and merged into `v`. -/
+  tailOk :
+    ∃ (xd : Slice UInt8) (a : Vector UInt8 xd.toList.length),
+      xd.toList = dst.toList.drop 1 ∧
+        ((v.set 0 asciiMinus (by omega)).toList.take (n + 1)) = asciiMinus :: a.toList.take n ∧
+        formatDecU64.Post (0 - x.toUInt64) xd (ok n) a
+
+private theorem formatDecI64_neg_ok_post {x : Int64} {dst : Slice UInt8} {n : usize}
+    {v : Vector UInt8 dst.toList.length} (h : FormatDecI64NegOk x dst n v) :
+    formatDecI64.Post x dst (ok (n + 1))
+      (v.set 0 asciiMinus (Nat.lt_of_lt_of_le Nat.zero_lt_one h.hasSignRoom)) := by
+  unfold formatDecI64.Post
+  have h1 := h.hasSignRoom
+  obtain ⟨xd, a, hrest⟩ := h.tailOk
+  obtain ⟨hx, htake, hu⟩ := hrest
+  obtain ⟨hlen, hge1, hrest2⟩ := hu.1 n rfl
+  obtain ⟨_, hfit, htk⟩ := hrest2
+  simp only [Slice.len, UInt64.ofNat_toNat, hx, List.length_drop] at hlen hfit htk
+  have hle19 := formatDecU64Spec_length_le_19 (i64_toUInt64_neg_bounds h.isNeg).2
+  have hspec := formatDecI64Spec_of_neg h.isNeg
+  refine Codec.reader_ok_branch ⟨?_, by omega, by omega, ?_, ?_⟩
+  · rw [hspec, List.length_cons]
+    omega
+  · simp only [Slice.len]
+    omega
+  · rw [hspec, htake, htk]
 
 mp prove formatDecI64 by
   mp_vcgen
   all_goals try exact trivial
   all_goals try exact ⟨by omega, dst.bounded⟩
   case post.then =>
-    have hx : x.toList = dst.toList := by
-      have h := ‹if _ then x.toList = _ else _›
-      simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, slice_toVector_toList] at h
-      exact h
+    have hx := ‹if _ then x.toList = _ else _›
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ite_true, Slice.toList_toVector] at hx
     simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]
     exact ⟨by omega, by omega⟩
   case post.then =>
-    unfold formatDecI64.Post
-    have hnn : ¬ (‹Int64› < 0) := by
-      have hge : 0 ≤ (‹Int64›).toInt := by
-        simpa [Int64.le_iff_toInt_le] using of_decide_eq_true h_then
-      rw [Int64.lt_iff_toInt_lt, Int64.toInt_zero]; omega
-    have hspec : formatDecI64Spec (Int64.ofInt (‹Int64›).toInt) =
-        formatDecU64Spec (‹Int64›).toUInt64 := by
-      rw [Int64.ofInt_toInt]; simp [formatDecI64Spec, hnn]
-    have hx : x.toList = dst.toList := by
-      have h := ‹if _ then x.toList = _ else _›
-      simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, slice_toVector_toList] at h
-      exact h
-    have hv := ‹if _ then a.toList = _ else _›
-    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, Slice.toList_ofVector] at hv
-    rw [hspec]
-    constructor
-    · intro n hn
-      obtain ⟨hlen, h1, h20, hfit, htake⟩ := h_formatDecU64.1 n hn
-      simp only [UInt64.ofNat_toNat, Slice.len, hx] at hlen hfit htake
-      exact ⟨hlen, h1, h20, hfit, by rw [hv]; exact htake⟩
-    · intro herr
-      obtain ⟨hlt, heq⟩ := h_formatDecU64.2 herr
-      simp only [UInt64.ofNat_toNat, Slice.len, hx] at hlt heq
-      exact ⟨hlt, by rw [hv]; exact heq⟩
+    have hx := ‹if _ then x.toList = _ else _›
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ite_true, Slice.toList_toVector] at hx
+    have hv := ‹if 0 + 0 = 0 ∧ dst.toList.length - 0 = dst.toList.length then a.toList = _ else _›
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ite_true, Slice.toList_ofVector] at hv
+    exact formatDecI64_nonneg_post ⟨h_then, _, _, hx, hv, h_formatDecU64⟩
   case post.else.then =>
     unfold formatDecI64.Post
     have h0 : dst.toList.length < 1 := of_decide_eq_true h_then
     have h1 := (formatDecI64Spec_length_bounds (Int64.ofInt x.toInt)).1
-    exact ⟨(fun _ h => by cases h), fun _ => ⟨by simp only [Slice.len]; omega,
-      slice_toVector_toList dst⟩⟩
+    refine Codec.reader_err_branch ⟨?_, Slice.toList_toVector dst⟩
+    simp only [Slice.len]
+    omega
   case post.else.else =>
-    have h1 : 1 ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length < 1) := fun h => h_else_2 (decide_eq_true h); omega
-    have hx' : x.toList = dst.toList.drop 1 := slice_tail_reborrow_eq h1 (by assumption)
-    simp only [Slice.toList_ofVector, Vector.length_toList]
-    simp only [Slice.len, hx', List.length_drop]
-    exact ⟨by omega, trivial⟩
+    have hx' := Codec.slice_tail_reborrow_eq ‹_›
+    simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx', List.length_drop]
+    exact ⟨by mp_arith, trivial⟩
   case post.else.else.err =>
     unfold formatDecI64.Post
-    have hneg : ‹Int64› < 0 := by
-      have : ¬ (0 ≤ ‹Int64›) := fun h => h_else (decide_eq_true h)
-      rw [Int64.le_iff_toInt_le, Int64.toInt_zero] at this
-      rw [Int64.lt_iff_toInt_lt, Int64.toInt_zero]; omega
-    have h1 : 1 ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length < 1) := fun h => h_else_2 (decide_eq_true h); omega
-    have hx' : x.toList = dst.toList.drop 1 := slice_tail_reborrow_eq h1 (by assumption)
-    obtain ⟨hlt, ha⟩ := h_formatDecU64.2 (by assumption)
-    have hspec : formatDecI64Spec (Int64.ofInt (‹Int64›).toInt) =
-        asciiMinus :: formatDecU64Spec (0 - (‹Int64›).toUInt64) := by
-      rw [Int64.ofInt_toInt]; simp [formatDecI64Spec, hneg]
+    have h1 : 1 ≤ dst.toList.length := by mp_arith
+    have hx' := Codec.slice_tail_reborrow_eq ‹_›
+    obtain ⟨hlt, ha⟩ := h_formatDecU64.2 ‹_›
     simp only [Slice.len, hx', List.length_drop, UInt64.ofNat_toNat] at hlt
-    exact ⟨(fun _ h => by cases h), fun _ =>
-      ⟨by rw [hspec, List.length_cons]; simp only [Slice.len]; omega,
-        formatDecI64_neg_err_unchanged h1 ⟨by assumption, by assumption⟩ ha⟩⟩
+    refine Codec.reader_err_branch ⟨?_, formatDecI64_neg_err_unchanged h1 ⟨‹_›, ‹_›⟩ ha⟩
+    rw [formatDecI64Spec_of_neg (i64_lt_zero_of_not_ge h_else), List.length_cons]
+    simp only [Slice.len]
+    omega
   case post.else.else.ok =>
-    unfold formatDecI64.Post
-    have hneg : ‹Int64› < 0 := by
-      have : ¬ (0 ≤ ‹Int64›) := fun h => h_else (decide_eq_true h)
-      rw [Int64.le_iff_toInt_le, Int64.toInt_zero] at this
-      rw [Int64.lt_iff_toInt_lt, Int64.toInt_zero]; omega
-    have h1 : 1 ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length < 1) := fun h => h_else_2 (decide_eq_true h); omega
-    have hx' : x.toList = dst.toList.drop 1 := slice_tail_reborrow_eq h1 (by assumption)
-    obtain ⟨hlen, hge1, _, hfit, htake⟩ := h_formatDecU64.1 _ (by assumption)
-    have hspec : formatDecI64Spec (Int64.ofInt (‹Int64›).toInt) =
-        asciiMinus :: formatDecU64Spec (0 - (‹Int64›).toUInt64) := by
-      rw [Int64.ofInt_toInt]; simp [formatDecI64Spec, hneg]
-    simp only [Slice.len, UInt64.ofNat_toNat] at hlen hfit htake
-    have hle19 := formatDecU64Spec_length_le_19 (i64_toUInt64_neg_bounds hneg).2
-    constructor
-    · intro n hn
-      injection hn with hn; subst hn
-      rw [hspec, List.length_cons]
-      have hxlen : x.toList.length = dst.toList.length - 1 := by simp [hx']
-      exact ⟨by omega, by omega, by omega, by simp only [Slice.len]; omega,
-        by rw [formatDecI64_neg_take h1 (by assumption), htake]⟩
-    · intro h; cases h
+    have h1 : 1 ≤ dst.toList.length := by mp_arith
+    exact
+      formatDecI64_neg_ok_post
+        ⟨i64_lt_zero_of_not_ge h_else, h1, _, _, Codec.slice_tail_reborrow_eq ‹_›,
+          formatDecI64_neg_take h1 ‹_›, by simpa only [‹_ = ok _›] using h_formatDecU64⟩
   all_goals
-    have _hbd := dst.bounded
-    try (
-      have _h1 : 1 ≤ dst.toList.length := by
-        have : ¬ (dst.toList.length < 1) := fun h => h_else_2 (decide_eq_true h); omega)
     first
-      | (obtain ⟨_, _, _, _hfit, _⟩ := h_formatDecU64.1 _ (by assumption)
-         have _hx' := slice_tail_reborrow_eq _h1 (by assumption)
-         try simp only [Slice.len, _hx', List.length_drop, Scalar.toNat, id_eq, Scalar.bound,
-           sizeMax_eq] at *
-         first | (exfalso; omega) | omega)
-      | (try simp only [sizeMax_eq] at *
-         first | contradiction | (exfalso; omega) | (simp_all; done) | omega |
-           (focus (repeat' apply And.intro); all_goals omega))
+    | ( obtain ⟨_, _, hrest⟩ := h_formatDecU64.1 _ ‹_›
+        obtain ⟨_, _hfit, _⟩ := hrest
+        have _hx' := Codec.slice_tail_reborrow_eq ‹_›
+        mp_arith [Slice.len, _hx', List.length_drop, Span.start])
+    | mp_arith [Span.start]
 
 -- Parse a canonical ASCII signed 64-bit decimal slice into an `Int64`, handling `INT64_MIN`
 -- without overflow and rejecting `"-0"`, `'+'`, leading zeros, non-digits, and out-of-range values.
-public mp def parseDecI64 (s : &[UInt8])
-    ensures
-      (∀ v, result = ok v → parseDecI64Spec s.toList = some v) ∧
-      (result = err () → parseDecI64Spec s.toList = none) :
-    Result Unit Int64 := do
+public mp def parseDecI64 (s : &[UInt8]) ensures
+  (∀ v, result = ok v → parseDecI64Spec s.toList = some v) ∧
+    (result = err () → parseDecI64Spec s.toList = none) :
+  Result Unit Int64 := do
   if s.len == 0 then
     return err ()
   if s[0] == '-' then
     match parseDecU64 (&s[1...<s.len]) with
-    | err _ => return err ()
+    | err _ =>
+      return err ()
     | ok mag =>
       if mag == 0 then
         return err ()
@@ -2110,7 +2217,8 @@ public mp def parseDecI64 (s : &[UInt8])
       return ok (bitsToInt64 (0 -% mag))
   else
     match parseDecU64 s with
-    | err _ => return err ()
+    | err _ =>
+      return err ()
     | ok mag =>
       if mag > i64MaxMag then
         return err ()
@@ -2121,8 +2229,7 @@ private theorem parseDecI64Spec_of_head_minus {bs : List UInt8} (hpos : 0 < bs.l
     parseDecI64Spec bs =
       match parseDecU64Spec (bs.drop 1) with
       | none => none
-      | some mag =>
-        if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none := by
+      | some mag => if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none := by
   cases bs with
   | nil => simp at hpos
   | cons b rest =>
@@ -2142,174 +2249,161 @@ private theorem parseDecI64Spec_of_head_ne_minus {bs : List UInt8} (hpos : 0 < b
     simp only [List.getElem_cons_zero] at h0
     simp [parseDecI64Spec, h0]
 
+private theorem parseDecI64_minus_spec {s x : Slice UInt8} {res : Option UInt64}
+    (hpos : 0 < s.toList.length) (hb : (s.toVector[0]'hpos == asciiMinus) = true)
+    (hx :
+      if 0 + 1 = 0 ∧ s.toList.length - 1 = s.toList.length then x.toList = s.toVector.toList
+      else x.toList = (s.toVector.toList.drop (0 + 1)).take (s.toList.length - 1))
+    (hp : parseDecU64Spec x.toList = res) :
+    parseDecI64Spec s.toList =
+      match res with
+      | none => none
+      | some mag => if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none := by
+  have hb0 : s.toList[0]'hpos = asciiMinus := by simpa [Slice.toVector, beq_iff_eq] using hb
+  rw [parseDecI64Spec_of_head_minus hpos hb0, ← Codec.slice_tail_reborrow_eq hx]
+  cases res <;> simp [hp]
+
+private theorem parseDecI64_pos_spec {s x : Slice UInt8} {res : Option UInt64}
+    (hpos : 0 < s.toList.length) (hb : ¬(s.toVector[0]'hpos == asciiMinus) = true)
+    (hx :
+      if 0 = 0 ∧ s.toList.length = s.toList.length then x.toList = s.toVector.toList
+      else x.toList = (s.toVector.toList.drop 0).take s.toList.length)
+    (hp : parseDecU64Spec x.toList = res) :
+    parseDecI64Spec s.toList =
+      match res with
+      | none => none
+      | some mag => if mag ≤ i64MaxMag then some mag.toInt64 else none := by
+  have hb0 : (s.toList[0]'hpos == asciiMinus) = false := by
+    rw [Bool.eq_false_iff]
+    simpa [Slice.toVector] using hb
+  rw [parseDecI64Spec_of_head_ne_minus hpos hb0, ← Codec.slice_reborrow_eq hx]
+  cases res <;> simp [hp]
+
+private theorem parseDecI64_neg_zero {bs : List UInt8} {mag : UInt64}
+    (hs : parseDecI64Spec bs = if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none)
+    (hz : (mag == 0) = true) : parseDecI64Spec bs = none := by
+  rw [hs]
+  simp [beq_iff_eq.mp hz]
+
+private theorem parseDecI64_neg_overflow {bs : List UInt8} {mag : UInt64}
+    (hs : parseDecI64Spec bs = if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none)
+    (hgt : ¬(mag ≤ i64MinMag)) : parseDecI64Spec bs = none := by
+  rw [hs]
+  simp [hgt]
+
+private theorem parseDecI64_neg_ok {bs : List UInt8} {mag : UInt64}
+    (hs : parseDecI64Spec bs = if 0 < mag ∧ mag ≤ i64MinMag then some (0 - mag).toInt64 else none)
+    (hne : ¬(mag == 0) = true) (hle : mag ≤ i64MinMag) :
+    parseDecI64Spec bs = some (0 - mag).toInt64 := by
+  have hpos : 0 < mag := by
+    have hnz : mag.toNat ≠ 0 := fun h => hne (beq_iff_eq.mpr (UInt64.toNat_inj.mp h))
+    rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_zero]
+    omega
+  rw [hs]
+  simp [hpos, hle]
+
 mp prove parseDecI64 by
   mp_vcgen
   all_goals try exact trivial
   all_goals try exact ⟨by omega, s.bounded⟩
-  case post.then =>
-    unfold parseDecI64.Post
-    have hnil : s.toList = [] :=
-      List.eq_nil_of_length_eq_zero (by simpa [Slice.len, beq_iff_eq] using h_then)
-    exact ⟨(fun _ h => by cases h), fun _ => by simp [hnil, parseDecI64Spec]⟩
-  case post.else.then.parseDecU64_err =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_tail_reborrow_eq hpos (by assumption)
-    have hnone := h_parseDecU64.2 (by assumption); rw [hx] at hnone
-    have hb0 : s.toList[0]'hpos = asciiMinus := by simpa [Slice.toVector, beq_iff_eq] using h_then
-    exact ⟨(fun _ h => by cases h), fun _ => by
-      rw [parseDecI64Spec_of_head_minus hpos hb0, hnone]⟩
-  case post.else.then.parseDecU64_ok.then =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_tail_reborrow_eq hpos (by assumption)
-    have hok := h_parseDecU64.1 _ (by assumption); rw [hx] at hok
-    have hb0 : s.toList[0]'hpos = asciiMinus := by simpa [Slice.toVector, beq_iff_eq] using h_then
-    have hmag0 : ‹UInt64› = 0 := beq_iff_eq.mp h_then_2
-    exact ⟨(fun _ h => by cases h), fun _ => by
-      rw [parseDecI64Spec_of_head_minus hpos hb0, hok]; simp [hmag0]⟩
-  case post.else.then.parseDecU64_ok.else.then =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_tail_reborrow_eq hpos (by assumption)
-    have hok := h_parseDecU64.1 _ (by assumption); rw [hx] at hok
-    have hb0 : s.toList[0]'hpos = asciiMinus := by simpa [Slice.toVector, beq_iff_eq] using h_then
-    have hgt : ¬ (‹UInt64› ≤ i64MinMag) := by
-      have h := of_decide_eq_true h_then_2
-      rw [UInt64.lt_iff_toNat_lt] at h; rw [UInt64.le_iff_toNat_le]
-      simp only [i64MinMag_toNat] at h ⊢; omega
-    exact ⟨(fun _ h => by cases h), fun _ => by
-      rw [parseDecI64Spec_of_head_minus hpos hb0, hok]; simp [hgt]⟩
-  case post.else.then.parseDecU64_ok.else.else =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_tail_reborrow_eq hpos (by assumption)
-    have hok := h_parseDecU64.1 _ (by assumption); rw [hx] at hok
-    have hb0 : s.toList[0]'hpos = asciiMinus := by simpa [Slice.toVector, beq_iff_eq] using h_then
-    have hposM : 0 < ‹UInt64› := by
-      have hne : (‹UInt64›).toNat ≠ 0 :=
-        fun h => h_else_2 (beq_iff_eq.mpr (UInt64.toNat_inj.mp h))
-      rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_zero]; omega
-    have hleM : ‹UInt64› ≤ i64MinMag := by
-      have : ¬ (i64MinMag < ‹UInt64›) := fun h => h_else_3 (decide_eq_true h)
-      rw [UInt64.lt_iff_toNat_lt] at this; rw [UInt64.le_iff_toNat_le]; omega
-    exact ⟨fun v hv => by
-      injection hv with hv; subst hv
-      rw [parseDecI64Spec_of_head_minus hpos hb0, hok]; simp [hposM, hleM],
-      fun h => by cases h⟩
-  case post.else.else.parseDecU64_err =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_reborrow_eq (by assumption)
-    have hnone := h_parseDecU64.2 (by assumption); rw [hx] at hnone
-    have hb0 : (s.toList[0]'hpos == asciiMinus) = false := by
-      rw [Bool.eq_false_iff]; simpa [Slice.toVector] using h_else_2
-    exact ⟨(fun _ h => by cases h), fun _ => by
-      rw [parseDecI64Spec_of_head_ne_minus hpos hb0, hnone]⟩
-  case post.else.else.parseDecU64_ok.then =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_reborrow_eq (by assumption)
-    have hok := h_parseDecU64.1 _ (by assumption); rw [hx] at hok
-    have hb0 : (s.toList[0]'hpos == asciiMinus) = false := by
-      rw [Bool.eq_false_iff]; simpa [Slice.toVector] using h_else_2
-    have hgt : ¬ (‹UInt64› ≤ i64MaxMag) := by
-      have h := of_decide_eq_true h_then
-      rw [UInt64.lt_iff_toNat_lt] at h; rw [UInt64.le_iff_toNat_le]
-      simp only [i64MaxMag_toNat] at h ⊢; omega
-    exact ⟨(fun _ h => by cases h), fun _ => by
-      rw [parseDecI64Spec_of_head_ne_minus hpos hb0, hok]; simp [hgt]⟩
-  case post.else.else.parseDecU64_ok.else =>
-    unfold parseDecI64.Post
-    have hpos : 0 < s.toList.length := by
-      have : s.toList.length ≠ 0 := by simpa [Slice.len, beq_iff_eq] using h_else
-      omega
-    have hx := slice_reborrow_eq (by assumption)
-    have hok := h_parseDecU64.1 _ (by assumption); rw [hx] at hok
-    have hb0 : (s.toList[0]'hpos == asciiMinus) = false := by
-      rw [Bool.eq_false_iff]; simpa [Slice.toVector] using h_else_2
-    have hle : ‹UInt64› ≤ i64MaxMag := by
-      have h : ¬ (i64MaxMag < ‹UInt64›) := fun h => h_else_3 (decide_eq_true h)
-      rw [UInt64.lt_iff_toNat_lt] at h; rw [UInt64.le_iff_toNat_le]; omega
-    exact ⟨fun v hv => by
-      injection hv with hv; subst hv
-      rw [parseDecI64Spec_of_head_ne_minus hpos hb0, hok]; simp [hle],
-      fun h => by cases h⟩
   all_goals
-    have _hbd := s.bounded
-    simp only [sizeMax_eq, beq_iff_eq] at *
-    first | contradiction | (exfalso; omega) | omega |
-      (focus (repeat' apply And.intro); all_goals omega)
+    try
+      fail_if_success unfold parseDecI64.Post
+      mp_arith [Span.start]
+  all_goals unfold parseDecI64.Post
+  case
+    post.then =>
+    have hnil := List.eq_nil_of_length_eq_zero (by simpa [Slice.len, beq_iff_eq] using h_then)
+    exact Codec.reader_err_branch (by simp [hnil, parseDecI64Spec])
+  case post.else.then.parseDecU64_err =>
+    exact
+      Codec.reader_err_branch
+        (parseDecI64_minus_spec (slice_len_pos h_else) h_then ‹_› (h_parseDecU64.2 ‹_›))
+  case
+    post.else.then.parseDecU64_ok.then =>
+    have hs := parseDecI64_minus_spec (slice_len_pos h_else) h_then ‹_› (h_parseDecU64.1 _ ‹_›)
+    exact Codec.reader_err_branch (parseDecI64_neg_zero hs h_then_2)
+  case
+    post.else.then.parseDecU64_ok.else.then =>
+    have hs := parseDecI64_minus_spec (slice_len_pos h_else) h_then ‹_› (h_parseDecU64.1 _ ‹_›)
+    exact Codec.reader_err_branch (parseDecI64_neg_overflow hs (by mp_arith [i64MinMag_toNat]))
+  case
+    post.else.then.parseDecU64_ok.else.else =>
+    have hs := parseDecI64_minus_spec (slice_len_pos h_else) h_then ‹_› (h_parseDecU64.1 _ ‹_›)
+    exact Codec.reader_ok_branch (parseDecI64_neg_ok hs h_else_2 (by mp_arith [i64MinMag_toNat]))
+  case post.else.else.parseDecU64_err =>
+    exact
+      Codec.reader_err_branch
+        (parseDecI64_pos_spec (slice_len_pos h_else) h_else_2 ‹_› (h_parseDecU64.2 ‹_›))
+  case
+    post.else.else.parseDecU64_ok.then =>
+    have hs := parseDecI64_pos_spec (slice_len_pos h_else) h_else_2 ‹_› (h_parseDecU64.1 _ ‹_›)
+    have hgt : ¬(‹UInt64› ≤ i64MaxMag) := by mp_arith [i64MaxMag_toNat]
+    refine Codec.reader_err_branch ?_
+    rw [hs]
+    simp [hgt]
+  case
+    post.else.else.parseDecU64_ok.else =>
+    have hs := parseDecI64_pos_spec (slice_len_pos h_else) h_else_2 ‹_› (h_parseDecU64.1 _ ‹_›)
+    have hle : ‹UInt64› ≤ i64MaxMag := by mp_arith [i64MaxMag_toNat]
+    refine Codec.reader_ok_branch ?_
+    rw [hs]
+    simp [hle]
 
 /-! ## Executable lowercase hexadecimal `mp def`s -/
 
 -- Encode a 4-bit nibble `0..15` to its lowercase ASCII hex digit.
-private mp def hexDigit (n : UInt8) requires n < 16
-    ensures result = (hexNibbleByte (UInt8.ofNat n)).toNat : UInt8 := do
+private mp def hexDigit (n : UInt8) requires n < 16 ensures
+  result = (hexNibbleByte (UInt8.ofNat n)).toNat : UInt8 := do
   if n < 10 then
     return n + '0'
   else
     return n - 10 + 'a'
 
 mp prove hexDigit by
-  mp_vcgen
-  all_goals try exact trivial
-  case post.then =>
-    have hpre : n.toNat < 16 := h_pre
-    have hlt : n.toNat < 10 := by simpa [UInt8.lt_iff_toNat_lt] using of_decide_eq_true h_then
-    unfold hexDigit.Post
-    rw [UInt8.ofNat_toNat, hexNibbleByte_toNat hpre, ite_eq_left hlt, UInt8.toNat_add]
-    change (n.toNat + 48) % 256 = 48 + n.toNat; omega
-  case post.else =>
-    have hpre : n.toNat < 16 := h_pre
-    have hge : ¬ (n.toNat < 10) := by
-      have : ¬ (n < 10) := fun h => h_else (decide_eq_true h)
-      simpa [UInt8.lt_iff_toNat_lt] using this
-    unfold hexDigit.Post
-    rw [UInt8.ofNat_toNat, hexNibbleByte_toNat hpre, ite_eq_right hge, UInt8.toNat_add,
-      u8_sub_toNat (by simp; omega)]
-    change (n.toNat - 10 + 97) % 256 = 87 + n.toNat; omega
+  mp_vc [hexDigit.Pre, hexDigit.Post]
+  case
+    post.then =>
+    rw [UInt8.ofNat_toNat, hexNibbleByte_toNat ‹_›, ite_eq_left ‹_›, UInt8.toNat_add]
+    have hz := asciiZero_toNat
+    change (n.toNat + asciiZero.toNat) % 256 = asciiZero.toNat + n.toNat
+    omega
+  case
+    post.else =>
+    have hsub : (n - 10).toNat = n.toNat - 10 :=
+      u8_sub_toNat
+        (by
+          simp only [UInt8.reduceToNat]
+          omega)
+    rw [UInt8.ofNat_toNat, hexNibbleByte_toNat ‹_›, ite_eq_right (by omega), UInt8.toNat_add, hsub]
+    have ha := asciiLowerA_toNat
+    change (n.toNat - 10 + asciiLowerA.toNat) % 256 = asciiLowerA.toNat - 10 + n.toNat
+    omega
   all_goals
-    have _hpre : n.toNat < 16 := h_pre
-    try (
-      have _hge : 10 ≤ n.toNat := by
-        have : ¬ (n < 10) := fun h => h_else (decide_eq_true h)
-        rw [UInt8.lt_iff_toNat_lt] at this; simp at this; omega)
-    simp only [Scalar.toNat, Scalar.bound, UInt8.reduceToNat, decide_eq_true_eq,
-      UInt8.lt_iff_toNat_lt] at *
-    first
-      | (have _hsub : (n - 10).toNat = n.toNat - 10 := u8_sub_toNat (by simp; omega)
-         exfalso; omega)
-      | (exfalso; omega)
+    try
+      have _hsub : (n - 10).toNat = n.toNat - 10 :=
+        u8_sub_toNat
+          (by
+            simp only [UInt8.reduceToNat]
+            omega)
+    mp_arith [UInt8.reduceToNat]
 
 -- Encode `src` as lowercase ASCII hexadecimal into `dst`, returning `2 * src.len` on success,
 -- or `err ()` (leaving `dst` unchanged) if `dst.len < 2 * src.len`.
-public mp def encodeHex (src : &[UInt8]) (dst : &mut [UInt8])
-    ensures
-      (∀ n, result = ok n →
-        n = (formatHexBytesSpec src.toList).length ∧ n ≤ dst.len ∧
-          dst'.toList.take n = formatHexBytesSpec src.toList) ∧
-      (result = err () →
-        dst.len < (formatHexBytesSpec src.toList).length ∧ dst'.toList = dst.toList) :
-    Result Unit usize := do
+public mp def encodeHex (src : &[UInt8]) (dst : &mut [UInt8]) ensures
+  (∀ n,
+      result = ok n →
+        n = (formatHexBytesSpec src.toList).length ∧
+          n ≤ dst.len ∧ dst'.toList.take n = formatHexBytesSpec src.toList) ∧
+    (result = err () →
+      dst.len < (formatHexBytesSpec src.toList).length ∧ dst'.toList = dst.toList) :
+  Result Unit usize := do
   if dst.len / 2 < src.len then
     return err ()
   let mut idx : usize := 0
   for b in src
       invariant pref _ =>
-        idx' = pref.length ∧
+      idx' = pref.length ∧
         dst'.toList.take (2 * pref.length) = formatHexBytesSpec (src.toList.take pref.length) do
     let hi : UInt8 := (b.toUInt64 >>> 4).toUInt8
     let lo : UInt8 := b &&& hexNibbleMask
@@ -2324,144 +2418,132 @@ mp prove encodeHex by
   all_goals try have hsp := Range.split_usize hsplit
   case post.then =>
     unfold encodeHex.Post
-    have hlt : dst.toList.length / 2 < src.toList.length := of_decide_eq_true h_then
-    exact ⟨(fun _ h => by cases h), fun _ =>
-      ⟨by rw [formatHexBytesSpec_length]; simp only [Slice.len]; omega,
-        slice_toVector_toList dst⟩⟩
+    have := of_decide_eq_true h_then
+    refine Codec.reader_err_branch ⟨?_, Slice.toList_toVector dst⟩
+    rw [formatHexBytesSpec_length]
+    simp only [Slice.len]
+    omega
   case loop_entry.b.else => exact ⟨rfl, by simp [formatHexBytesSpec]⟩
   case loop_step.b.else =>
-    have _hge : 2 * src.toList.length ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length / 2 < src.toList.length) := fun h => h_else (decide_eq_true h)
-      omega
-    have hlt : pref.length < src.toList.length := by have := hsp.2; omega
-    have hbi : src.toVector[b]'(by omega) = src.toList[pref.length]'(by omega) := by
+    have hlt : pref.length < src.toList.length := by omega
+    have hbi : src.toVector[b]'(by omega) = src.toList[pref.length]'hlt := by
       simp [Slice.toVector, hsp.1]
     rcases hinv with ⟨hidx, htake⟩
-    have hhi_eq : ((src.toList[pref.length]'(by omega)).toUInt64 >>> 4).toUInt8 =
-        (src.toList[pref.length]'(by omega)) >>> 4 := by
-      apply UInt8.toNat_inj.mp
-      rw [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, UInt8.toNat_toUInt64, u8_shr4_toNat]
-      simp only [UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.reducePow]
-      have := (src.toList[pref.length]'(by omega)).toNat_lt
-      exact Nat.mod_eq_of_lt (by omega)
-    simp only [hexDigit.Post, Nat.zero_add, hbi, hhi_eq, UInt8.ofNat_toNat] at h_hexDigit
-    simp only [hexDigit.Post, Nat.zero_add, hbi, UInt8.ofNat_toNat] at h_hexDigit_2
-    have hd1 : _ = hexNibbleByte ((src.toList[pref.length]'(by omega)) >>> 4) :=
-      UInt8.toNat_inj.mp h_hexDigit
-    have hd2 : _ = hexNibbleByte ((src.toList[pref.length]'(by omega)) &&& hexNibbleMask) :=
-      UInt8.toNat_inj.mp h_hexDigit_2
+    simp only [hexDigit.Post, Nat.zero_add, hbi, u8_hi_nibble_eq,
+      UInt8.ofNat_toNat] at h_hexDigit h_hexDigit_2
     refine ⟨by simp [hidx], ?_⟩
     simp only [List.length_append, List.length_singleton, List.take_add_one,
       List.getElem?_eq_getElem hlt, Option.toList_some, formatHexBytesSpec_append, Nat.zero_add,
-      hd1, hd2]
+      UInt8.toNat_inj.mp h_hexDigit, UInt8.toNat_inj.mp h_hexDigit_2]
     rw [show 2 * (pref.length + 1) = (2 * pref.length + 1) + 1 by omega]
-    let d1 := hexNibbleByte ((src.toList[pref.length]'(by omega)) >>> 4)
-    let d2 := hexNibbleByte ((src.toList[pref.length]'(by omega)) &&& hexNibbleMask)
-    have hst2 := take_set_append (dst'.set (2 * idx') d1 (by omega))
-      (2 * pref.length + 1) d2 (by omega)
-    have hst1 := take_set_append dst' (2 * pref.length) d1 (by omega)
+    let d1 := hexNibbleByte ((src.toList[pref.length]'hlt) >>> 4)
+    let d2 := hexNibbleByte ((src.toList[pref.length]'hlt) &&& hexNibbleMask)
+    have hst2 :=
+      Proof.take_set_succ (pos := 2 * pref.length + 1) (dst'.set (2 * idx') d1 (by mp_arith)) d2
+        (by mp_arith)
+    have hst1 := Proof.take_set_succ (pos := 2 * pref.length) dst' d1 (by mp_arith)
     simp only [hidx] at hst2 ⊢
     rw [hst2, hst1, htake, List.append_assoc]
     rfl
   case loop_exit.b.else =>
     unfold encodeHex.Post
     rw [range_usize_length, List.take_length] at hinv
-    have hge : 2 * src.toList.length ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length / 2 < src.toList.length) := fun h => h_else (decide_eq_true h)
-      omega
-    exact ⟨fun n hn => by
-      injection hn with hn; subst hn
-      exact ⟨by rw [formatHexBytesSpec_length], by simp only [Slice.len]; omega, hinv.2⟩,
-      fun h => by cases h⟩
+    refine Codec.reader_ok_branch ⟨by rw [formatHexBytesSpec_length], ?_, hinv.2⟩
+    simp only [Slice.len]
+    mp_arith
   all_goals
-    have _hs := src.bounded
-    have _hd := dst.bounded
     try have _hidx := hinv.1
-    try have _hlt : pref.length < src.toList.length := by have := hsp.2; omega
-    try (
-      have _hge : 2 * src.toList.length ≤ dst.toList.length := by
-        have : ¬ (dst.toList.length / 2 < src.toList.length) := fun h => h_else (decide_eq_true h)
-        omega)
-    try simp only [hexDigit.Pre, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-      UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, UInt8.toNat_toUInt64,
-      UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.reducePow,
-      u8_and0F_toNat, Nat.zero_add] at *
-    first
-      | (have := (src.toVector[b]'(by omega)).toNat_lt; omega)
-      | (have := (src.toVector[b]'(by omega)).toNat_lt; exfalso; omega)
-      | contradiction
-      | (exfalso; omega)
-      | omega
+    try
+      have :=
+        (src.toVector[b]'(by
+              have := hsp.2
+              omega)).toNat_lt
+    mp_arith [hexDigit.Pre, Span.start, UInt64.toNat_toUInt8, UInt64.toNat_shiftRight,
+      UInt8.toNat_toUInt64, UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow,
+      Nat.reducePow, u8_and0F_toNat]
 
 -- Decode a validated lowercase ASCII hex digit to its nibble value `0..15`.
-private mp def parseHexNibble (b : UInt8) requires isLowerHexDigit (UInt8.ofNat b) = true
-    ensures parseHexNibbleSpec (UInt8.ofNat b) = some (UInt8.ofNat result) ∧ result < 16 :
-    UInt8 := do
+private mp def parseHexNibble (b : UInt8) requires isLowerHexDigit (UInt8.ofNat b) = true ensures
+  parseHexNibbleSpec (UInt8.ofNat b) = some (UInt8.ofNat result) ∧ result < 16 : UInt8 := do
   if b ≤ '9' then
     return b - '0'
   else
     return b - 'a' + 10
 
+private theorem isLowerHexDigit_bounds {b : UInt8} (h : isLowerHexDigit b = true) :
+    (asciiZero.toNat ≤ b.toNat ∧ b.toNat ≤ asciiNine.toNat) ∨
+      (asciiLowerA.toNat ≤ b.toNat ∧ b.toNat ≤ asciiLowerF.toNat) := by
+  simpa [isLowerHexDigit, UInt8.le_iff_toNat_le] using h
+
+private theorem parseHexNibbleSpec_digit {b : UInt8}
+    (h : asciiZero.toNat ≤ b.toNat ∧ b.toNat ≤ asciiNine.toNat) :
+    parseHexNibbleSpec b = some (b - asciiZero) := by
+  unfold parseHexNibbleSpec
+  have h1 : (asciiZero ≤ b && b ≤ asciiNine) = true := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le]
+    exact h
+  simp [h1]
+
+private theorem parseHexNibbleSpec_lower {b : UInt8}
+    (h : asciiLowerA.toNat ≤ b.toNat ∧ b.toNat ≤ asciiLowerF.toNat) :
+    parseHexNibbleSpec b = some (b - asciiLowerA + 10) := by
+  unfold parseHexNibbleSpec
+  have h0 : (asciiZero ≤ b && b ≤ asciiNine) = false := by
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, UInt8.le_iff_toNat_le,
+      asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat, asciiLowerF_toNat] at *
+    omega
+  have h1 : (asciiLowerA ≤ b && b ≤ asciiLowerF) = true := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le]
+    exact h
+  simp [h0, h1]
+
 mp prove parseHexNibble by
   mp_vcgen
   all_goals try exact trivial
-  case post.then =>
-    have hpre : isLowerHexDigit b = true := by
-      simpa [parseHexNibble.Pre, UInt8.ofNat_toNat] using h_pre
-    simp only [isLowerHexDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
-      UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
-      asciiLowerF_toNat] at hpre
-    have hle : b.toNat ≤ 57 := by simpa [UInt8.le_iff_toNat_le] using of_decide_eq_true h_then
-    have h09 : (asciiZero ≤ b && b ≤ asciiNine) = true := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le,
-        asciiZero_toNat, asciiNine_toNat]; omega
-    have hsub : (b - 48).toNat = b.toNat - 48 := u8_sub_toNat (by simp; omega)
-    unfold parseHexNibble.Post parseHexNibbleSpec
-    simp only [UInt8.ofNat_toNat, h09, ↓reduceIte]
-    exact ⟨trivial, by omega⟩
-  case post.else =>
-    have hpre : isLowerHexDigit b = true := by
-      simpa [parseHexNibble.Pre, UInt8.ofNat_toNat] using h_pre
-    simp only [isLowerHexDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
-      UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
-      asciiLowerF_toNat] at hpre
-    have hgt : 57 < b.toNat := by
-      have : ¬ (b ≤ 57) := fun h => h_else (decide_eq_true h)
-      rw [UInt8.le_iff_toNat_le] at this; simp only [UInt8.reduceToNat] at this; omega
-    have hn09 : (asciiZero ≤ b && b ≤ asciiNine) = false := by
-      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, UInt8.le_iff_toNat_le,
-        asciiZero_toNat, asciiNine_toNat]; omega
-    have haf : (asciiLowerA ≤ b && b ≤ asciiLowerF) = true := by
-      simp only [Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le,
-        asciiLowerA_toNat, asciiLowerF_toNat]; omega
-    have hsub : (b - 97).toNat = b.toNat - 97 := u8_sub_toNat (by simp; omega)
-    have hadd : (b - 97 + 10).toNat = b.toNat - 97 + 10 := by
-      rw [UInt8.toNat_add, hsub]; simp only [UInt8.reduceToNat]; omega
-    unfold parseHexNibble.Post parseHexNibbleSpec
-    simp only [UInt8.ofNat_toNat, hn09, Bool.false_eq_true, ↓reduceIte, haf]
-    exact ⟨trivial, by omega⟩
   all_goals
-    have _hpre : isLowerHexDigit b = true := by
-      simpa [parseHexNibble.Pre, UInt8.ofNat_toNat] using h_pre
-    simp only [isLowerHexDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
-      UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
-      asciiLowerF_toNat] at _hpre
-    try (
-      have _hgt : ¬ (b.toNat ≤ 57) := by
-        have : ¬ (b ≤ 57) := fun h => h_else (decide_eq_true h)
-        simpa [UInt8.le_iff_toNat_le] using this)
-    simp only [Scalar.toNat, Scalar.bound, UInt8.le_iff_toNat_le, UInt8.reduceToNat,
-      decide_eq_true_eq] at *
-    first
-      | (have _hsub : (b - 97).toNat = b.toNat - 97 := u8_sub_toNat (by simp; omega)
-         exfalso; omega)
-      | (exfalso; omega)
+    have _hbd :=
+      isLowerHexDigit_bounds (by simpa [parseHexNibble.Pre, UInt8.ofNat_toNat] using h_pre)
+    simp only [asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat, asciiLowerF_toNat] at _hbd
+  case post.then =>
+    have hle : b.toNat ≤ asciiNine.toNat := by mp_arith [asciiNine_toNat]
+    have hsub : (b - asciiZero).toNat = b.toNat - asciiZero.toNat :=
+      u8_sub_toNat (by mp_arith [asciiZero_toNat, asciiNine_toNat])
+    mp_step [parseHexNibble.Post, UInt8.ofNat_toNat]
+    have hdig : asciiZero.toNat ≤ b.toNat ∧ b.toNat ≤ asciiNine.toNat := by
+      simp only [asciiZero_toNat, asciiNine_toNat] at *
+      omega
+    refine ⟨by simpa [asciiZero] using parseHexNibbleSpec_digit hdig, ?_⟩
+    simp only [asciiZero, asciiZero_toNat, asciiNine_toNat] at hsub hdig ⊢
+    omega
+  case post.else =>
+    have hgt : asciiNine.toNat < b.toNat := by mp_arith [asciiNine_toNat]
+    have hsub : (b - asciiLowerA).toNat = b.toNat - asciiLowerA.toNat :=
+      u8_sub_toNat (by mp_arith [asciiNine_toNat, asciiLowerA_toNat])
+    have hadd : (b - asciiLowerA + 10).toNat = b.toNat - asciiLowerA.toNat + 10 := by
+      rw [UInt8.toNat_add, hsub]
+      simp only [UInt8.reduceToNat, asciiLowerA_toNat, asciiLowerF_toNat] at *
+      omega
+    mp_step [parseHexNibble.Post, UInt8.ofNat_toNat]
+    have hhex : asciiLowerA.toNat ≤ b.toNat ∧ b.toNat ≤ asciiLowerF.toNat := by
+      simp only [asciiNine_toNat, asciiLowerA_toNat, asciiLowerF_toNat] at *
+      omega
+    refine ⟨by simpa [asciiLowerA] using parseHexNibbleSpec_lower hhex, ?_⟩
+    simp only [asciiLowerA, asciiLowerA_toNat, asciiLowerF_toNat] at hadd hhex ⊢
+    omega
+  all_goals
+    try
+      have _hsub : (b - asciiLowerA).toNat = b.toNat - asciiLowerA.toNat :=
+        u8_sub_toNat (by mp_arith [asciiNine_toNat, asciiLowerA_toNat])
+      simp only [asciiLowerA, asciiLowerA_toNat] at _hsub
+    mp_arith [UInt8.reduceToNat, asciiZero, asciiNine, asciiLowerA, asciiLowerF, asciiZero_toNat,
+      asciiNine_toNat, asciiLowerA_toNat, asciiLowerF_toNat]
 
 -- Check whether every byte in `src` is a lowercase ASCII hex digit.
-private mp def isAllLowerHex (src : &[UInt8])
-    ensures result = src.toList.all isLowerHexDigit : Bool := do
+private mp def isAllLowerHex (src : &[UInt8]) ensures result = src.toList.all isLowerHexDigit :
+  Bool := do
   let mut ok := true
-  for b in src invariant pref _ => ok' = (src.toList.take pref.length).all isLowerHexDigit do
+  for b in src
+      invariant pref _ => ok' = (src.toList.take pref.length).all isLowerHexDigit do
     if b < '0' then
       ok := false
     else if b ≤ '9' then
@@ -2473,42 +2555,30 @@ private mp def isAllLowerHex (src : &[UInt8])
   return ok
 
 mp prove isAllLowerHex by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
+  mp_vc [isAllLowerHex.Post, range_usize_length, Span.start]
   case loop_entry.b => simp
-  case loop_exit.b =>
-    unfold isAllLowerHex.Post
-    rw [range_usize_length, List.take_length] at hinv
-    exact hinv
+  case loop_exit.b => rwa [List.take_length] at hinv
   all_goals
-    have _hbd := src.bounded
     first
-      | (have hlt : pref.length < src.toList.length := by have := hsp.2; omega
-         have hbi : src.toVector[b]'(by omega) = src.toList[pref.length]'(by omega) := by
-           simp [Slice.toVector, hsp.1]
-         simp only [List.length_append, List.length_singleton, List.take_add_one,
-           List.getElem?_eq_getElem hlt, Option.toList_some, List.all_append, List.all_cons,
-           List.all_nil, Bool.and_true]
-         simp only [Nat.zero_add, hbi, UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le,
-           UInt8.reduceToNat, decide_eq_true_eq] at *
-         first
-           | (have hf : isLowerHexDigit (src.toList[pref.length]'(by omega)) = false := by
-                unfold isLowerHexDigit
-                simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not,
-                  UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
-                  asciiLowerF_toNat]
-                omega
-              simp only [hf, Bool.and_false])
-           | (have ht : isLowerHexDigit (src.toList[pref.length]'(by omega)) = true := by
-                unfold isLowerHexDigit
-                simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
-                  UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
-                  asciiLowerF_toNat]
-                omega
-              simp only [ht, Bool.and_true]
-              exact hinv))
-      | (simp only [Scalar.toNat, id_eq, sizeMax_eq] at *; omega)
+    | ( have hlt : pref.length < src.toList.length := by omega
+        simp only [List.take_add_one, List.getElem?_eq_getElem hlt, Option.toList_some,
+          List.all_append, List.all_cons, List.all_nil, Bool.and_true]
+        simp only [‹b = pref.length›] at *
+        first
+        | ( have hf : isLowerHexDigit (src.toList[pref.length]'hlt) = false := by
+              simp only [isLowerHexDigit, Bool.or_eq_false_iff, Bool.and_eq_false_iff,
+                decide_eq_false_iff_not, UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat,
+                asciiLowerA_toNat, asciiLowerF_toNat]
+              omega
+            simp only [hf, Bool.and_false])
+        | ( have ht : isLowerHexDigit (src.toList[pref.length]'hlt) = true := by
+              simp only [isLowerHexDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+                UInt8.le_iff_toNat_le, asciiZero_toNat, asciiNine_toNat, asciiLowerA_toNat,
+                asciiLowerF_toNat]
+              omega
+            simp only [ht, Bool.and_true]
+            exact hinv))
+    | mp_arith [Span.start]
 
 private theorem parseHexBytesSpec_append (a b : List UInt8) (ha : a.length % 2 = 0) :
     parseHexBytesSpec (a ++ b) =
@@ -2520,20 +2590,21 @@ private theorem parseHexBytesSpec_append (a b : List UInt8) (ha : a.length % 2 =
     simp only [List.nil_append, parseHexBytesSpec]
     cases parseHexBytesSpec b <;> rfl
   | [_] => simp at ha
-  | hi :: lo :: rest =>
+  |
+  hi :: lo :: rest =>
     have hrest : rest.length % 2 = 0 := by
       simp only [List.length_cons] at ha
       omega
     simp only [List.cons_append, parseHexBytesSpec]
     rw [parseHexBytesSpec_append rest b hrest]
-    cases parseHexByteSpec hi lo <;> cases parseHexBytesSpec rest <;>
-      cases parseHexBytesSpec b <;> rfl
+    cases parseHexByteSpec hi lo <;> cases parseHexBytesSpec rest <;> cases parseHexBytesSpec b <;>
+      rfl
 
 private theorem take_two_step (l : List UInt8) (i : Nat) (hi : 2 * i + 1 < l.length) :
     l.take (2 * (i + 1)) = l.take (2 * i) ++ [l[2 * i]'(by omega), l[2 * i + 1]'hi] := by
-  rw [show 2 * (i + 1) = (2 * i + 1) + 1 by omega, List.take_add_one,
-    List.getElem?_eq_getElem hi, Option.toList_some, List.take_add_one,
-    List.getElem?_eq_getElem (by omega), Option.toList_some, List.append_assoc]
+  rw [show 2 * (i + 1) = (2 * i + 1) + 1 by omega, List.take_add_one, List.getElem?_eq_getElem hi,
+    Option.toList_some, List.take_add_one, List.getElem?_eq_getElem (by omega), Option.toList_some,
+    List.append_assoc]
   rfl
 
 private theorem u8_mul16_add_eq {h l : UInt8} (hh : h.toNat < 16) (hl : l.toNat < 16) :
@@ -2544,14 +2615,14 @@ private theorem u8_mul16_add_eq {h l : UInt8} (hh : h.toNat < 16) (hl : l.toNat 
   rw [Nat.mod_eq_of_lt (by omega : h.toNat * 16 < 256), Nat.mod_eq_of_lt (by omega)]
 
 -- Decode a validated even-length lowercase hex slice `src` into `dst[0..<src.len / 2]`.
-private mp def decodeHexUnchecked (src : &[UInt8]) (dst : &mut [UInt8])
-    requires src.len % 2 = 0 ∧ src.len / 2 ≤ dst.len ∧ src.toList.all isLowerHexDigit = true
-    ensures parseHexBytesSpec src.toList = some (dst'.toList.take (src.len / 2)) : Unit := do
+private mp def decodeHexUnchecked (src : &[UInt8]) (dst : &mut [UInt8]) requires
+  src.len % 2 = 0 ∧ src.len / 2 ≤ dst.len ∧ src.toList.all isLowerHexDigit = true ensures
+  parseHexBytesSpec src.toList = some (dst'.toList.take (src.len / 2)) : Unit := do
   let outLen := src.len / 2
   for i in 0...<min outLen sizeMax
       invariant pref _ =>
-        parseHexBytesSpec (src.toList.take (2 * min pref.length (src.len / 2))) =
-          some (dst'.toList.take (min pref.length (src.len / 2))) do
+      parseHexBytesSpec (src.toList.take (2 * min pref.length (src.len / 2))) =
+        some (dst'.toList.take (min pref.length (src.len / 2))) do
     let hi := parseHexNibble src[2 * i]
     let lo := parseHexNibble src[2 * i + 1]
     dst[i] := hi * 16 + lo
@@ -2562,23 +2633,15 @@ mp prove decodeHexUnchecked by
   all_goals try have hsp := Range.split_usize hsplit
   case loop_entry.i => simp [parseHexBytesSpec]
   case loop_step.i.then =>
-    have hge : src.toList.length / 2 ≤ pref.length := by
-      have h := of_decide_eq_true h_then; rw [hsp.1] at h; exact h
+    have hge : src.toList.length / 2 ≤ pref.length := by mp_arith [hsp.1]
     have hbd := src.bounded
     simp only [sizeMax_eq] at hbd
-    have hmin1 : min pref.length (src.toList.length / 2) = src.toList.length / 2 :=
-      Nat.min_eq_right hge
-    have hmin2 : min 4294967295 (src.toList.length / 2) = src.toList.length / 2 :=
-      Nat.min_eq_right (by omega)
-    rw [range_usize_length, hmin2]
-    rw [hmin1] at hinv
-    exact hinv
+    rw [range_usize_length, Nat.min_eq_right (by omega)]
+    rwa [Nat.min_eq_right hge] at hinv
   case loop_step.i.else =>
     have hpre := h_pre
     simp only [decodeHexUnchecked.Pre, Slice.len] at hpre
-    have _hi : pref.length < src.toList.length / 2 := by
-      have : ¬ (src.toList.length / 2 ≤ i) := fun h => h_else (decide_eq_true h)
-      rw [hsp.1] at this; omega
+    have _hi : pref.length < src.toList.length / 2 := by mp_arith [hsp.1]
     have h2i : 2 * pref.length + 1 < src.toList.length := by omega
     have hbi0 : src.toVector[2 * i]'(by omega) = src.toList[2 * pref.length]'(by omega) := by
       simp [Slice.toVector, hsp.1]
@@ -2588,63 +2651,50 @@ mp prove decodeHexUnchecked by
     rcases h_parseHexNibble_2 with ⟨hp2, hlt2⟩
     simp only [UInt8.ofNat_toNat, Nat.zero_add, hbi0] at hp1
     simp only [UInt8.ofNat_toNat, Nat.zero_add, hbi1] at hp2
-    have hcomb := u8_mul16_add_eq hlt1 hlt2
-    have hmin1 : min pref.length (src.toList.length / 2) = pref.length := Nat.min_eq_left (by omega)
-    have hmin2 : min (pref.length + 1) (src.toList.length / 2) = pref.length + 1 :=
-      Nat.min_eq_left (by omega)
-    simp only [hmin1] at hinv
-    simp only [List.length_append, List.length_singleton, hmin2, Nat.zero_add]
+    simp only [Nat.min_eq_left (by omega : pref.length ≤ src.toList.length / 2)] at hinv
+    simp only [List.length_append, List.length_singleton,
+      Nat.min_eq_left (by omega : pref.length + 1 ≤ src.toList.length / 2), Nat.zero_add]
     have hlen2 : (src.toList.take (2 * pref.length)).length % 2 = 0 := by
       simp [Nat.min_eq_left (by omega : 2 * pref.length ≤ src.toList.length)]
-    rw [take_two_step src.toList pref.length h2i,
-      parseHexBytesSpec_append _ _ hlen2, hinv]
-    simp only [parseHexBytesSpec, parseHexByteSpec, hp1, hp2, ← hcomb]
+    rw [take_two_step src.toList pref.length h2i, parseHexBytesSpec_append _ _ hlen2, hinv]
+    simp only [parseHexBytesSpec, parseHexByteSpec, hp1, hp2, ← u8_mul16_add_eq hlt1 hlt2]
     congr 1
-    rw [← hsp.1, take_set_append]
+    rw [← hsp.1, Proof.take_set_succ]
   case loop_exit.i =>
     unfold decodeHexUnchecked.Post
     rw [range_usize_length] at hinv
     have hpre := h_pre
     have hbd := src.bounded
     simp only [decodeHexUnchecked.Pre, Slice.len, sizeMax_eq] at hpre hbd
-    have hmin : min 4294967295 (src.toList.length / 2) = src.toList.length / 2 :=
-      Nat.min_eq_right (by omega)
-    rw [hmin] at hinv
-    have hlen : 2 * (src.toList.length / 2) = src.toList.length := by omega
-    rw [hlen, List.take_length] at hinv
+    rw [Nat.min_eq_right (by omega), show 2 * (src.toList.length / 2) = src.toList.length by omega,
+      List.take_length] at hinv
     exact hinv
   all_goals
-    have _hs := src.bounded
-    have _hd := dst.bounded
     have _hpre := h_pre
     try simp only [decodeHexUnchecked.Pre, Slice.len] at _hpre
-    try (
-      have _hi : i < src.toList.length / 2 := by
-        have : ¬ (src.toList.length / 2 ≤ i) := fun h => h_else (decide_eq_true h)
-        omega)
     first
-      | (unfold parseHexNibble.Pre
-         rw [UInt8.ofNat_toNat]
-         exact List.all_eq_true.mp _hpre.2.2 _ (slice_toVector_mem src _ _))
-      | (rcases h_parseHexNibble with ⟨_, _⟩; rcases h_parseHexNibble_2 with ⟨_, _⟩
-         simp only [Scalar.toNat, Scalar.bound, UInt8.toNat_mul, UInt8.reduceToNat] at *
-         exfalso; omega)
-      | (simp only [Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
-         first | contradiction | (exfalso; omega) | omega)
+    | ( unfold parseHexNibble.Pre
+        rw [UInt8.ofNat_toNat]
+        exact List.all_eq_true.mp _hpre.2.2 _ (slice_toVector_mem src _ _))
+    | ( rcases h_parseHexNibble with ⟨_, _⟩
+        rcases h_parseHexNibble_2 with ⟨_, _⟩
+        mp_arith [UInt8.toNat_mul, UInt8.reduceToNat])
+    | mp_arith [Span.start]
 
 -- Decode lowercase ASCII hexadecimal bytes from `src` into `dst`, returning the number of decoded
 -- bytes on success, or `err ()` (leaving `dst` unchanged) if `src` has odd length, contains a
 -- non-hex byte, or `dst` is too small.
-public mp def decodeHex (src : &[UInt8]) (dst : &mut [UInt8])
-    ensures
-      (∀ n, result = ok n →
-        ∃ out, parseHexBytesSpec src.toList = some out ∧ n = out.length ∧ n ≤ dst.len ∧
-          dst'.toList.take n = out) ∧
-      (result = err () →
-        (parseHexBytesSpec src.toList = none ∨
+public mp def decodeHex (src : &[UInt8]) (dst : &mut [UInt8]) ensures
+  (∀ n,
+      result = ok n →
+        ∃ out,
+          parseHexBytesSpec src.toList = some out ∧
+            n = out.length ∧ n ≤ dst.len ∧ dst'.toList.take n = out) ∧
+    (result = err () →
+      (parseHexBytesSpec src.toList = none ∨
           ∃ out, parseHexBytesSpec src.toList = some out ∧ dst.len < out.length) ∧
         dst'.toList = dst.toList) :
-    Result Unit usize := do
+  Result Unit usize := do
   if src.len % 2 != 0 then
     return err ()
   let outLen := src.len / 2
@@ -2655,86 +2705,85 @@ public mp def decodeHex (src : &[UInt8]) (dst : &mut [UInt8])
   decodeHexUnchecked src (&mut dst)
   return ok outLen
 
+private theorem parseHexBytesSpec_none_of_bad {bs : List UInt8}
+    (h : bs.length % 2 ≠ 0 ∨ bs.all isLowerHexDigit = false) : parseHexBytesSpec bs = none := by
+  cases hp : parseHexBytesSpec bs with
+  | none => rfl
+  | some _ =>
+    have hok := (parseHexBytesSpec_isSome_iff bs).mp (by simp [hp])
+    rcases h with hodd | hbad
+    · omega
+    · rw [hbad] at hok
+      cases hok.2
+
+private theorem decodeHex_short_err {bs : List UInt8} {dstLen : Nat} (hmod : bs.length % 2 = 0)
+    (hlt : dstLen < bs.length / 2) :
+    parseHexBytesSpec bs = none ∨ ∃ out, parseHexBytesSpec bs = some out ∧ dstLen < out.length := by
+  cases hp : parseHexBytesSpec bs with
+  | none => exact Or.inl rfl
+  | some
+    out =>
+    have hlen : out.length = bs.length / 2 := by
+      have := formatHexBytesSpec_length out
+      rw [formatHexBytesSpec_parseHexBytesSpec hp] at this
+      omega
+    exact Or.inr ⟨out, rfl, by omega⟩
+
 mp prove decodeHex by
   mp_vcgen
   all_goals try exact trivial
   all_goals try exact ⟨by omega, src.bounded⟩
   all_goals try exact ⟨by omega, dst.bounded⟩
-  case pre.Millipede.Lib.Fmt.decodeHexUnchecked.else.else.else =>
-    have hmod : src.toList.length % 2 = 0 := by
-      have : ¬ (src.toList.length % 2 ≠ 0) := by simpa [Slice.len, bne_iff_ne] using h_else
-      omega
-    have hfit : src.toList.length / 2 ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length < src.toList.length / 2) := fun h => h_else_2 (decide_eq_true h)
-      omega
-    have hr := eq_true_of_not_bang h_else_3
-    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, slice_toVector_toList,
+  case
+    pre.Millipede.Lib.Fmt.decodeHexUnchecked.else.else.else =>
+    have hmod : src.toList.length % 2 = 0 := by mp_arith [Slice.len]
+    have hfit : src.toList.length / 2 ≤ dst.toList.length := by mp_arith [Slice.len]
+    have hr := Codec.eq_true_of_not_bang h_else_3
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, Slice.toList_toVector,
       isAllLowerHex.Post, decodeHexUnchecked.Pre, Slice.len] at *
     have hall : src.toList.all isLowerHexDigit = true := by simp_all
     simp_all
   case post.then =>
     unfold decodeHex.Post
-    have hodd : src.toList.length % 2 ≠ 0 := by simpa [Slice.len, bne_iff_ne] using h_then
-    have hnone : parseHexBytesSpec src.toList = none := by
-      cases hp : parseHexBytesSpec src.toList with
-      | none => rfl
-      | some _ =>
-        have h := (parseHexBytesSpec_isSome_iff src.toList).mp (by simp [hp])
-        omega
-    exact ⟨(fun _ h => by cases h), fun _ => ⟨Or.inl hnone, slice_toVector_toList dst⟩⟩
+    exact
+      Codec.reader_err_branch
+        ⟨Or.inl
+            (parseHexBytesSpec_none_of_bad
+              (Or.inl (by simpa [Slice.len, bne_iff_ne] using h_then))),
+          Slice.toList_toVector dst⟩
   case post.else.then =>
     unfold decodeHex.Post
-    have hmod : src.toList.length % 2 = 0 := by
-      have : ¬ (src.toList.length % 2 ≠ 0) := by simpa [Slice.len, bne_iff_ne] using h_else
-      omega
+    have hmod : src.toList.length % 2 = 0 := by mp_arith [Slice.len]
     have hlt : dst.toList.length < src.toList.length / 2 := of_decide_eq_true h_then
-    refine ⟨(fun _ h => by cases h), fun _ => ⟨?_, slice_toVector_toList dst⟩⟩
-    cases hp : parseHexBytesSpec src.toList with
-    | none => exact Or.inl rfl
-    | some out =>
-      have hfmt := formatHexBytesSpec_parseHexBytesSpec hp
-      have hlen : out.length = src.toList.length / 2 := by
-        have := formatHexBytesSpec_length out; rw [hfmt] at this; omega
-      exact Or.inr ⟨out, rfl, by simp only [Slice.len]; omega⟩
+    exact Codec.reader_err_branch ⟨decodeHex_short_err hmod hlt, Slice.toList_toVector dst⟩
   case post.else.else.then =>
     unfold decodeHex.Post
-    have hx := slice_reborrow_eq (by assumption)
+    have hx := Codec.slice_reborrow_eq ‹_›
     have hbad : src.toList.all isLowerHexDigit = false := by
       have hp : r = src.toList.all isLowerHexDigit := by
         simpa [isAllLowerHex.Post, hx] using h_isAllLowerHex
-      rw [← hp]; exact eq_false_of_bang h_then
-    have hnone : parseHexBytesSpec src.toList = none := by
-      cases hp : parseHexBytesSpec src.toList with
-      | none => rfl
-      | some _ =>
-        have h := (parseHexBytesSpec_isSome_iff src.toList).mp (by simp [hp])
-        rw [hbad] at h; cases h.2
-    exact ⟨(fun _ h => by cases h), fun _ => ⟨Or.inl hnone, slice_toVector_toList dst⟩⟩
-  case post.else.else.else =>
-    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, slice_toVector_toList,
+      rw [← hp]
+      exact Codec.eq_false_of_bang h_then
+    exact
+      Codec.reader_err_branch
+        ⟨Or.inl (parseHexBytesSpec_none_of_bad (Or.inr hbad)), Slice.toList_toVector dst⟩
+  case
+    post.else.else.else =>
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, Slice.toList_toVector,
       Slice.toList_ofVector, Vector.length_toList, Slice.len] at *
     have hlen : x.toList.length = dst.toList.length := by simp_all
     exact ⟨by omega, by omega⟩
   case post.else.else.else =>
     unfold decodeHex.Post
-    have hfit : src.toList.length / 2 ≤ dst.toList.length := by
-      have : ¬ (dst.toList.length < src.toList.length / 2) := fun h => h_else_2 (decide_eq_true h)
-      omega
-    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, slice_toVector_toList,
+    have hfit : src.toList.length / 2 ≤ dst.toList.length := by mp_arith [Slice.len]
+    simp only [Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, Slice.toList_toVector,
       Slice.toList_ofVector, Slice.len, decodeHexUnchecked.Post] at *
     have hp : parseHexBytesSpec src.toList = some (a.toList.take (src.toList.length / 2)) := by
       simp_all
-    exact ⟨fun n hn => by
-      injection hn with hn; subst hn
-      refine ⟨a.toList.take (src.toList.length / 2), hp, ?_, by omega, rfl⟩
-      simp [Nat.min_eq_left hfit],
-      fun h => by cases h⟩
-  all_goals
-    have _hs := src.bounded
-    have _hd := dst.bounded
-    try simp only [sizeMax_eq] at *
-    first | contradiction | (exfalso; omega) | (simp_all; done) | omega |
-      (focus (repeat' apply And.intro); all_goals omega)
+    exact
+      Codec.reader_ok_branch
+        ⟨a.toList.take (src.toList.length / 2), hp, by simp [Nat.min_eq_left hfit], by omega, rfl⟩
+  all_goals mp_arith [Span.start]
 
 end Millipede.Lib.Fmt
 
