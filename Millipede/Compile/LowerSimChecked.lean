@@ -706,6 +706,16 @@ private structure WideOpCtx where
   /-- base temporary slot -/
   baseSlot : Nat
 
+/-- Input operands evaluated as `lo32` and `hi32` limbs of the two 64-bit operands. -/
+private theorem ComputeReadyWide.limbs {fst : Flat.State 32} {alo ahi blo bhi : Flat.Operand}
+    {x y r : Nat} (ready : ComputeReadyWide fst alo ahi blo bhi x y r) :
+    alo.eval fst.frame = lo32 (BitVec.ofNat 64 x) ∧
+      ahi.eval fst.frame = hi32 (BitVec.ofNat 64 x) ∧
+      blo.eval fst.frame = lo32 (BitVec.ofNat 64 y) ∧
+      bhi.eval fst.frame = hi32 (BitVec.ofNat 64 y) :=
+  ⟨ready.halo.trans (lo32_ofNat _).symm, ready.hahi.trans (hi32_ofNat ready.lhsLt).symm,
+    ready.hblo.trans (lo32_ofNat _).symm, ready.hbhi.trans (hi32_ofNat ready.rhsLt).symm⟩
+
 /-- Evaluates checked 64-bit addition on a 32-bit target into slots `baseSlot`, `baseSlot + 1`,
 and `baseSlot + 2`. -/
 private theorem compute_add_wide {c : WideOpCtx} {res : Val}
@@ -724,8 +734,13 @@ private theorem compute_add_wide {c : WideOpCtx} {res : Val}
         ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
   have hx := ready.lhsLt
   have hy := ready.rhsLt
+  have hIn := ready.limbs
   obtain ⟨exact, hApp⟩ := checked_apply h (by simpa [Scalar.size] using hx)
   obtain rfl := hApp.onAdd rfl
+  let a := BitVec.ofNat 64 c.lhsVal
+  let b := BitVec.ofNat 64 c.rhsVal
+  have hOv := add_overflow_iff a b
+  simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at hOv
   refine
     ⟨_,
       Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst c.baseSlot .add c.alo c.blo)
@@ -742,52 +757,17 @@ private theorem compute_add_wide {c : WideOpCtx} {res : Val}
                     (.slot (c.baseSlot + 4)))
                   (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 2) .bor (.slot (c.baseSlot + 5))
                     (.slot (c.baseSlot + 6)))))))),
-      ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
-  simp (disch := omega) [Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
-    Operand.eval_set_above ready.bhiB, ready.halo, ready.hahi, ready.hblo, ready.hbhi,
-    Flat.BinOp.eval, BitVec.ofNat_add_ofNat]
-  have hlo :
-    BitVec.ofNat 32 (c.lhsVal % 2 ^ 32 + c.rhsVal % 2 ^ 32) =
-      BitVec.ofNat 32 ((c.lhsVal + c.rhsVal) % 2 ^ 32) := by
-    apply BitVec.eq_of_toNat_eq
-    simp [BitVec.toNat_ofNat]
-  have hhiEq :
-    BitVec.ofNat 32 (c.lhsVal / 2 ^ 32 + c.rhsVal / 2 ^ 32) +
-        (if (c.lhsVal + c.rhsVal) % 2 ^ 32 < c.lhsVal % 2 ^ 32 then (1#32 : BitVec 32) else 0#32) =
-      BitVec.ofNat 32 ((c.lhsVal + c.rhsVal) / 2 ^ 32) := by
-    apply BitVec.eq_of_toNat_eq
-    split <;> simp [BitVec.toNat_add, BitVec.toNat_ofNat] <;> omega
+      ⟨fun j lt => by simp (disch := omega) only [set_slots_ne], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
+  simp (disch := omega) only [eval_slot, set_slots_self, set_slots_ne,
+    Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
+    Operand.eval_set_above ready.bhiB, hIn.1, hIn.2.1, hIn.2.2.1, hIn.2.2.2]
   rcases hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
   · simp only [Scalar.size] at lt
-    refine .inl ⟨c.lhsVal + c.rhsVal, rfl, lt, ?_, hlo, hhiEq⟩
-    refine ⟨by omega, ?_⟩
-    split <;>
-      simp only [show (1#32 : BitVec 32).toNat = 1 by decide,
-        show (0#32 : BitVec 32).toNat = 0 by decide] <;>
-      omega
+    have hLimbs :=
+      limbs_of_pair64 (pair64_add_carry a b) (BitVec.ofNat_add_ofNat c.lhsVal c.rhsVal).symm lt
+    exact .inl ⟨c.lhsVal + c.rhsVal, rfl, lt, hOv.2 lt, hLimbs.1, hLimbs.2⟩
   · simp only [Scalar.size] at ge
-    refine .inr ⟨rfl, ?_⟩
-    intro hc1_0
-    by_cases h1 : (c.lhsVal / 2 ^ 32 + c.rhsVal / 2 ^ 32) % 2 ^ 32 < c.lhsVal / 2 ^ 32
-    · omega
-    · have hltSum : (c.lhsVal + c.rhsVal) % 2 ^ 32 < c.lhsVal % 2 ^ 32 := by omega
-      simp only [hltSum, ↓reduceIte, show (1#32 : BitVec 32).toNat = 1 by decide]
-      omega
-
-/-- High 32-bit limb of non-underflowing 64-bit subtraction matches `(x - y) / 2 ^ 32`. -/
-private theorem sub_wide_hi_bv {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) (hle : y ≤ x) :
-    BitVec.ofNat 32 (x / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32) -
-        (if x % 2 ^ 32 < y % 2 ^ 32 then (1 : BitVec 32) else 0) =
-      BitVec.ofNat 32 ((x - y) / 2 ^ 32) := by
-  apply BitVec.eq_of_toNat_eq
-  have h1 :
-    (BitVec.ofNat 32 (x / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32)).toNat =
-      (2 ^ 32 + x / 2 ^ 32 - y / 2 ^ 32) % 2 ^ 32 := by
-    simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show x / 2 ^ 32 < 2 ^ 32 by omega),
-      Nat.mod_eq_of_lt (show y / 2 ^ 32 < 2 ^ 32 by omega)]
-    omega
-  rw [BitVec.toNat_sub, h1]
-  by_cases hxb : x % 2 ^ 32 < y % 2 ^ 32 <;> simp [hxb, BitVec.toNat_ofNat] <;> omega
+    exact .inr ⟨rfl, mt hOv.1 (by omega)⟩
 
 /-- Evaluates checked 64-bit subtraction on a 32-bit target into slots `baseSlot`, `baseSlot + 1`,
 and `baseSlot + 2`. -/
@@ -807,7 +787,12 @@ private theorem compute_sub_wide {c : WideOpCtx} {res : Val}
         ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
   have hx := ready.lhsLt
   have hy := ready.rhsLt
+  have hIn := ready.limbs
   obtain ⟨exact, hApp⟩ := checked_apply h (by simpa [Scalar.size] using hx)
+  let a := BitVec.ofNat 64 c.lhsVal
+  let b := BitVec.ofNat 64 c.rhsVal
+  have hUn := sub_underflow_iff a b
+  simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at hUn
   refine
     ⟨_,
       Reaches.seqs_cons (Reaches.bin (ctx := c.ctx) c.fst (c.baseSlot + 3) .ult c.alo c.blo)
@@ -823,554 +808,205 @@ private theorem compute_sub_wide {c : WideOpCtx} {res : Val}
                       (.slot (c.baseSlot + 3)))
                     (Reaches.bin (ctx := c.ctx) _ (c.baseSlot + 2) .bor (.slot (c.baseSlot + 4))
                       (.slot (c.baseSlot + 6))))))))),
-      ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
-  simp (disch := omega) [Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
-    Operand.eval_set_above ready.bloB, Operand.eval_set_above ready.bhiB, ready.halo, ready.hahi,
-    ready.hblo, ready.hbhi, Flat.BinOp.eval,
-    Nat.mod_eq_of_lt (show c.lhsVal % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
-    Nat.mod_eq_of_lt (show c.rhsVal % 2 ^ 32 < 2 ^ 32 from Nat.mod_lt _ (by decide)),
-    Nat.mod_eq_of_lt (show c.lhsVal / 2 ^ 32 < 2 ^ 32 by omega),
-    Nat.mod_eq_of_lt (show c.rhsVal / 2 ^ 32 < 2 ^ 32 by omega),
-    ofNat_eq_iff _ _ (show c.lhsVal / 2 ^ 32 < 2 ^ 32 by omega)
-        (show c.rhsVal / 2 ^ 32 < 2 ^ 32 by omega)]
+      ⟨fun j lt => by simp (disch := omega) only [set_slots_ne], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
+  simp (disch := omega) only [eval_slot, set_slots_self, set_slots_ne,
+    Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
+    Operand.eval_set_above ready.bloB, Operand.eval_set_above ready.bhiB, hIn.1, hIn.2.1, hIn.2.2.1,
+    hIn.2.2.2]
   rcases hApp.onSub rfl with ⟨le, rfl⟩ | ⟨lt, rfl⟩
   · rcases hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-    · have hbad :
-        ((if c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32 then (1 : BitVec 32) else 0) &&&
-            (if c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32 then (1 : BitVec 32) else 0)) =
-          0 := by
-        by_cases heq : c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32
-        · simp [heq, show ¬(c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32) by omega]
-        · simp [heq]
-      refine .inl ⟨c.lhsVal - c.rhsVal, rfl, lt, ⟨by omega, hbad⟩, ?_, sub_wide_hi_bv hx hy le⟩
-      apply BitVec.eq_of_toNat_eq
-      simp [BitVec.toNat_sub, Nat.mod_eq_of_lt (show c.lhsVal % 2 ^ 32 < 2 ^ 32 by omega),
-        Nat.mod_eq_of_lt (show c.rhsVal % 2 ^ 32 < 2 ^ 32 by omega)]
-      omega
+    · simp only [Scalar.size] at lt
+      have hSubEq : BitVec.ofNat 64 (c.lhsVal - c.rhsVal) = a - b := by
+        apply BitVec.eq_of_toNat_eq
+        simp [a, b, BitVec.toNat_sub, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy, Nat.mod_eq_of_lt lt]
+        omega
+      have hLimbs := limbs_of_pair64 (pair64_sub_borrow a b) hSubEq lt
+      exact .inl ⟨c.lhsVal - c.rhsVal, rfl, lt, hUn.2 le, hLimbs.1, hLimbs.2⟩
     · simp only [Scalar.size] at ge
       omega
-  · refine .inr ⟨rfl, ?_⟩
-    by_cases hlt : c.lhsVal / 2 ^ 32 < c.rhsVal / 2 ^ 32
-    · intro h0
-      omega
-    · have hEq : c.lhsVal / 2 ^ 32 = c.rhsVal / 2 ^ 32 := by omega
-      have hBrw : c.lhsVal % 2 ^ 32 < c.rhsVal % 2 ^ 32 := by omega
-      simp [hEq, hBrw]
+  · exact .inr ⟨rfl, mt hUn.1 (by omega)⟩
 
-/-- Post-state of the arithmetic prefix of 64-bit checked multiplication on a 32-bit target. This is
+/-- Arithmetic prefix of 64-bit checked multiplication computing the low limbs and carries. -/
+private def mulWideArithCode (c : WideOpCtx) : Flat.Stmt :=
+  seqs
+    [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
+      .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
+      .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo,
+      .bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
+      .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
+      .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
+      .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))]
+
+/-- Overflow-flag suffix of 64-bit checked multiplication combining the five overflow conditions. -/
+private def mulWideFlagCode (c : WideOpCtx) : Flat.Stmt :=
+  seqs
+    [.bin (c.baseSlot + 11) .ne c.ahi (.imm 0), .bin (c.baseSlot + 12) .ne c.bhi (.imm 0),
+      .bin (c.baseSlot + 13) .band (.slot (c.baseSlot + 11)) (.slot (c.baseSlot + 12)),
+      .bin (c.baseSlot + 14) .ne (.slot (c.baseSlot + 5)) (.imm 0),
+      .bin (c.baseSlot + 15) .ne (.slot (c.baseSlot + 7)) (.imm 0),
+      .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 13)) (.slot (c.baseSlot + 14)),
+      .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 15)),
+      .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 9)),
+      .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))]
+
+/-- Post-state of `mulWideArithCode` expressed directly as `BitVec 32` limb terms. This is
 proof-only evidence. -/
-private structure MulWideArithOut (c : WideOpCtx) (st9 : Flat.State 32) : Prop where
-  /-- prefix statements reach `st9` -/
-  reach :
-    Reaches c.ctx
-      (seqs
-        [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
-          .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
-          .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo,
-          .bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
-          .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
-          .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
-          .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))])
-      c.fst st9
-  /-- slots below `c.baseSlot` are preserved -/
-  pre : ∀ j < c.baseSlot, st9.frame.slots j = c.fst.frame.slots j
-  /-- frame data address is preserved -/
-  dataAddr : st9.frame.dataAddr = c.fst.frame.dataAddr
-  /-- memory is preserved -/
-  mem : st9.mem = c.fst.mem
-  /-- world is preserved -/
-  world : st9.world = c.fst.world
-  /-- cost is preserved -/
-  cost : st9.cost = c.fst.cost
-  /-- low result slot holds `x0 * y0` -/
-  slotLo : st9.frame.slots c.baseSlot = BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32))
-  /-- high result slot holds `(p0h + p1l) % 2 ^ 32 + p2l` -/
+private structure MulWideStage1Out (c : WideOpCtx) (f9 : Flat.Frame 32) : Prop where
+  /-- prefix execution yields `f9` -/
+  exec : execPure c.fst.frame (mulWideArithCode c) = some f9
+  /-- low result limb -/
+  slotLo : f9.slots c.baseSlot = lo32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- high result limb -/
   slotHi :
-    st9.frame.slots (c.baseSlot + 1) =
-      BitVec.ofNat 32
-        (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-              (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
-            2 ^ 32 +
-          (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32)
-  /-- slot `baseSlot + 5` holds `x0 * y1 / 2 ^ 32` -/
+    f9.slots (c.baseSlot + 1) =
+      Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal)) +
+        lo32 (BitVec.ofNat 64 c.lhsVal) * hi32 (BitVec.ofNat 64 c.rhsVal) +
+        hi32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal)
+  /-- `mulhu (lo32 a) (hi32 b)` limb -/
   slot5 :
-    st9.frame.slots (c.baseSlot + 5) =
-      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32)
-  /-- slot `baseSlot + 7` holds `x1 * y0 / 2 ^ 32` -/
+    f9.slots (c.baseSlot + 5) =
+      Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (hi32 (BitVec.ofNat 64 c.rhsVal))
+  /-- `mulhu (hi32 a) (lo32 b)` limb -/
   slot7 :
-    st9.frame.slots (c.baseSlot + 7) =
-      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
-  /-- slot `baseSlot + 9` holds carry flag 1 -/
-  slot9 :
-    st9.frame.slots (c.baseSlot + 9) =
-      BitVec.ofNat 32
-        (if
-            (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-                (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32 ≥
-              2 ^ 32 then
-          1
-        else 0)
-  /-- slot `baseSlot + 10` holds carry flag 2 -/
-  slot10 :
-    st9.frame.slots (c.baseSlot + 10) =
-      BitVec.ofNat 32
-        (if
-            ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-                    (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
-                  2 ^ 32 +
-                (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32 ≥
-              2 ^ 32 then
-          1
-        else 0)
-
-/-- Frame after the first six multiply instructions of 64-bit checked multiplication. -/
-private def mulWidePartialFrame (c : WideOpCtx) : Flat.Frame 32 :=
-  let f0 :=
-    c.fst.frame.set c.baseSlot
-      (Flat.BinOp.mul.eval (c.alo.eval c.fst.frame) (c.blo.eval c.fst.frame))
-  let f1 := f0.set (c.baseSlot + 3) (Flat.BinOp.mulhu.eval (c.alo.eval f0) (c.blo.eval f0))
-  let f2 := f1.set (c.baseSlot + 4) (Flat.BinOp.mul.eval (c.alo.eval f1) (c.bhi.eval f1))
-  let f3 := f2.set (c.baseSlot + 5) (Flat.BinOp.mulhu.eval (c.alo.eval f2) (c.bhi.eval f2))
-  let f4 := f3.set (c.baseSlot + 6) (Flat.BinOp.mul.eval (c.ahi.eval f3) (c.blo.eval f3))
-  f4.set (c.baseSlot + 7) (Flat.BinOp.mulhu.eval (c.ahi.eval f4) (c.blo.eval f4))
-
-/-- Slot values produced by `mulWidePartialFrame`. This is proof-only evidence. -/
-private structure MulWidePartials (c : WideOpCtx) : Prop where
-  /-- slots below `c.baseSlot` are unchanged -/
-  pre : ∀ j < c.baseSlot, (mulWidePartialFrame c).slots j = c.fst.frame.slots j
-  /-- slot `baseSlot` holds `x0 * y0` -/
-  prodLo :
-    (mulWidePartialFrame c).slots c.baseSlot =
-      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32))
-  /-- slot `baseSlot + 3` holds `x0 * y0 / 2 ^ 32` -/
-  prodLoHi :
-    (mulWidePartialFrame c).slots (c.baseSlot + 3) =
-      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
-  /-- slot `baseSlot + 4` holds `x0 * y1` -/
-  cross1Lo :
-    (mulWidePartialFrame c).slots (c.baseSlot + 4) =
-      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32))
-  /-- slot `baseSlot + 5` holds `x0 * y1 / 2 ^ 32` -/
-  cross1Hi :
-    (mulWidePartialFrame c).slots (c.baseSlot + 5) =
-      BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32)
-  /-- slot `baseSlot + 6` holds `x1 * y0` -/
-  cross2Lo :
-    (mulWidePartialFrame c).slots (c.baseSlot + 6) =
-      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32))
-  /-- slot `baseSlot + 7` holds `x1 * y0 / 2 ^ 32` -/
-  cross2Hi :
-    (mulWidePartialFrame c).slots (c.baseSlot + 7) =
-      BitVec.ofNat 32 ((c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32)
-
-/-- Verifies the partial-product slots written by `mulWidePartialFrame`. -/
-private theorem mulWidePartials_ok {c : WideOpCtx}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
-    MulWidePartials c := by
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
-  have hx0 : c.lhsVal % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-  have hy0 : c.rhsVal % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-  have hx1 : c.lhsVal / 2 ^ 32 < 2 ^ 32 := by omega
-  have hy1 : c.rhsVal / 2 ^ 32 < 2 ^ 32 := by omega
-  refine ⟨fun j lt => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  all_goals
-    simp (disch := omega) [mulWidePartialFrame, Frame.set_slots, ite_eq_right,
-      Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
-      Operand.eval_set_above ready.bloB, Operand.eval_set_above ready.bhiB, ready.halo, ready.hahi,
-      ready.hblo, ready.hbhi, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt hx0, Nat.mod_eq_of_lt hy0, Nat.mod_eq_of_lt hx1, Nat.mod_eq_of_lt hy1]
-
-/-- Frame after the ten-instruction arithmetic prefix of 64-bit checked multiplication. -/
-private def mulWideArithFrame (c : WideOpCtx) : Flat.Frame 32 :=
-  let f5 := mulWidePartialFrame c
-  let f6 :=
-    f5.set (c.baseSlot + 8)
-      (Flat.BinOp.add.eval (f5.slots (c.baseSlot + 3)) (f5.slots (c.baseSlot + 4)))
-  let f7 :=
-    f6.set (c.baseSlot + 9)
-      (Flat.BinOp.ult.eval (f6.slots (c.baseSlot + 8)) (f6.slots (c.baseSlot + 3)))
-  let f8 :=
-    f7.set (c.baseSlot + 1)
-      (Flat.BinOp.add.eval (f7.slots (c.baseSlot + 8)) (f7.slots (c.baseSlot + 6)))
-  f8.set (c.baseSlot + 10)
-    (Flat.BinOp.ult.eval (f8.slots (c.baseSlot + 1)) (f8.slots (c.baseSlot + 8)))
-
-/-- High limb and carry slot values produced by `mulWideArithFrame`. -/
-private theorem mulWideArith_slots {c : WideOpCtx} (part : MulWidePartials c) :
-    (mulWideArithFrame c).slots (c.baseSlot + 1) =
-        BitVec.ofNat 32
-          (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-                (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
-              2 ^ 32 +
-            (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32) ∧
-      (mulWideArithFrame c).slots (c.baseSlot + 9) =
-        BitVec.ofNat 32
-          (if
-              (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-                  (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32 ≥
-                2 ^ 32 then
-            1
-          else 0) ∧
-      (mulWideArithFrame c).slots (c.baseSlot + 10) =
-        BitVec.ofNat 32
-          (if
-              ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-                      (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
-                    2 ^ 32 +
-                  (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32 ≥
-                2 ^ 32 then
-            1
-          else 0) := by
-  have hp0h : (c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
-    have :=
-      Nat.mul_le_mul (show c.lhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-        (show c.rhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-    omega
-  refine ⟨?_, ?_, ?_⟩
-  · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.prodLoHi, part.cross1Lo, part.cross2Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat]
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat, Nat.add_mod_mod, Nat.mod_add_mod]
-  · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.prodLoHi, part.cross1Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt hp0h]
-    split <;> split <;>
-      first
-      | rfl
-      | omega
-  · simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-      part.prodLoHi, part.cross1Lo, part.cross2Lo, Flat.BinOp.eval, BitVec.ofNat_add_ofNat,
-      BitVec.toNat_ofNat]
-    split <;> split <;>
-      first
-      | rfl
-      | omega
-
-/-- Evaluates the arithmetic prefix of 64-bit checked multiplication on a 32-bit target. -/
-private theorem compute_mul_wide_arith {c : WideOpCtx}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
-    ∃ st9, MulWideArithOut c st9 := by
-  have part := mulWidePartials_ok ready
-  obtain ⟨hSlotHi, hSlot9, hSlot10⟩ := mulWideArith_slots part
-  have hEx1 :
-    execPure c.fst.frame
-        (seqs
-          [.bin c.baseSlot .mul c.alo c.blo, .bin (c.baseSlot + 3) .mulhu c.alo c.blo,
-            .bin (c.baseSlot + 4) .mul c.alo c.bhi, .bin (c.baseSlot + 5) .mulhu c.alo c.bhi,
-            .bin (c.baseSlot + 6) .mul c.ahi c.blo, .bin (c.baseSlot + 7) .mulhu c.ahi c.blo]) =
-      some (mulWidePartialFrame c) := by
-    simp only [mulWidePartialFrame, execPure, seqs, Option.bind_some]
-  have hEx2 :
-    execPure (mulWidePartialFrame c)
-        (seqs
-          [.bin (c.baseSlot + 8) .add (.slot (c.baseSlot + 3)) (.slot (c.baseSlot + 4)),
-            .bin (c.baseSlot + 9) .ult (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 3)),
-            .bin (c.baseSlot + 1) .add (.slot (c.baseSlot + 8)) (.slot (c.baseSlot + 6)),
-            .bin (c.baseSlot + 10) .ult (.slot (c.baseSlot + 1)) (.slot (c.baseSlot + 8))]) =
-      some (mulWideArithFrame c) := by
-    simp only [mulWideArithFrame, execPure, seqs, Option.bind_some]
-    rfl
-  refine
-    ⟨{ c.fst with frame := mulWideArithFrame c },
-      Reaches.seqs_append (Reaches.of_execPure hEx1) (Reaches.of_execPure hEx2), fun j lt => by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.pre j lt],
-      rfl, rfl, rfl, rfl, by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.prodLo],
-      hSlotHi, by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.cross1Hi],
-      by
-      simp (disch := omega) only [mulWideArithFrame, Frame.set_slots, ite_eq_right, part.cross2Hi],
-      hSlot9, hSlot10⟩
-
-/-- Five 0/1 overflow flags produced by 64-bit checked multiplication. This is data. -/
-private structure MulFlag5 where
-  /-- both high limbs nonzero -/
-  bothHi : Nat
-  /-- high half of `x0 * y1` nonzero -/
-  hi1 : Nat
-  /-- high half of `x1 * y0` nonzero -/
-  hi2 : Nat
+    f9.slots (c.baseSlot + 7) =
+      Flat.BinOp.mulhu.eval (hi32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal))
   /-- first middle-limb carry -/
-  carry1 : Nat
+  slot9 :
+    f9.slots (c.baseSlot + 9) =
+      carry32
+        (Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal)))
+        (lo32 (BitVec.ofNat 64 c.lhsVal) * hi32 (BitVec.ofNat 64 c.rhsVal))
   /-- second middle-limb carry -/
-  carry2 : Nat
+  slot10 :
+    f9.slots (c.baseSlot + 10) =
+      carry32
+        (Flat.BinOp.mulhu.eval (lo32 (BitVec.ofNat 64 c.lhsVal)) (lo32 (BitVec.ofNat 64 c.rhsVal)) +
+          lo32 (BitVec.ofNat 64 c.lhsVal) * hi32 (BitVec.ofNat 64 c.rhsVal))
+        (hi32 (BitVec.ofNat 64 c.lhsVal) * lo32 (BitVec.ofNat 64 c.rhsVal))
 
-/-- Computes the five 0/1 overflow flags for 64-bit multiplication of `x` and `y`. -/
-private def mulWideFlags (x y : Nat) : MulFlag5 :=
-  let x0 := x % 2 ^ 32
-  let x1 := x / 2 ^ 32
-  let y0 := y % 2 ^ 32
-  let y1 := y / 2 ^ 32
-  let p0h := x0 * y0 / 2 ^ 32
-  let p1l := x0 * y1 % 2 ^ 32
-  let p1h := x0 * y1 / 2 ^ 32
-  let p2l := x1 * y0 % 2 ^ 32
-  let p2h := x1 * y0 / 2 ^ 32
-  { bothHi := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
-    hi1 := if p1h ≠ 0 then 1 else 0
-    hi2 := if p2h ≠ 0 then 1 else 0
-    carry1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
-    carry2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0 }
-
-/-- Bitwise OR of all five overflow flags in a `MulFlag5`. -/
-private def MulFlag5.orMask (f : MulFlag5) : Nat :=
-  f.bothHi ||| f.hi1 ||| f.hi2 ||| f.carry1 ||| f.carry2
-
-/-- Each flag in a `MulFlag5` is either `0` or `1`. This is proof-only evidence. -/
-private structure MulFlag5Bits (f : MulFlag5) : Prop where
-  /-- `bothHi` is 0 or 1 -/
-  hBoth : f.bothHi = 0 ∨ f.bothHi = 1
-  /-- `hi1` is 0 or 1 -/
-  hHi1 : f.hi1 = 0 ∨ f.hi1 = 1
-  /-- `hi2` is 0 or 1 -/
-  hHi2 : f.hi2 = 0 ∨ f.hi2 = 1
-  /-- `carry1` is 0 or 1 -/
-  hCarry1 : f.carry1 = 0 ∨ f.carry1 = 1
-  /-- `carry2` is 0 or 1 -/
-  hCarry2 : f.carry2 = 0 ∨ f.carry2 = 1
-
-/-- All five overflow flags in a `MulFlag5` are zero. This is proof-only evidence. -/
-private structure MulFlag5Zero (f : MulFlag5) : Prop where
-  /-- `bothHi` is zero -/
-  hBoth : f.bothHi = 0
-  /-- `hi1` is zero -/
-  hHi1 : f.hi1 = 0
-  /-- `hi2` is zero -/
-  hHi2 : f.hi2 = 0
-  /-- `carry1` is zero -/
-  hCarry1 : f.carry1 = 0
-  /-- `carry2` is zero -/
-  hCarry2 : f.carry2 = 0
-
-/-- Five 0/1 flags whose bitwise OR is zero in `BitVec 32` are all zero. -/
-private theorem bit_or5_eq_zero {f : MulFlag5} (bits : MulFlag5Bits f)
-    (h : BitVec.ofNat 32 f.orMask = 0) : MulFlag5Zero f := by
-  have hNat := congrArg BitVec.toNat h
-  simp only [MulFlag5.orMask, BitVec.toNat_ofNat] at hNat
-  rcases bits.hBoth with h1 | h1 <;> rcases bits.hHi1 with h2 | h2 <;>
-    rcases bits.hHi2 with h3 | h3 <;>
-    rcases bits.hCarry1 with h4 | h4 <;>
-    rcases bits.hCarry2 with h5 | h5 <;>
-    simp [h1, h2, h3, h4, h5] at hNat
-  exact ⟨h1, h2, h3, h4, h5⟩
-
-/-- Product decomposition of two 64-bit numbers into their 32-bit limbs. -/
-private theorem mul_limb_decomp (x y : Nat) :
-    x * y =
-      (x % 2 ^ 32) * (y % 2 ^ 32) +
-        2 ^ 32 * ((x % 2 ^ 32) * (y / 2 ^ 32) + (x / 2 ^ 32) * (y % 2 ^ 32)) +
-        2 ^ 64 * ((x / 2 ^ 32) * (y / 2 ^ 32)) := by
-  have hxEq : x = x % 2 ^ 32 + 2 ^ 32 * (x / 2 ^ 32) := by omega
-  have hyEq : y = y % 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) := by omega
-  have h64 : 2 ^ 32 * 2 ^ 32 = 2 ^ 64 := by decide
-  have ha : x % 2 ^ 32 * (2 ^ 32 * (y / 2 ^ 32)) = 2 ^ 32 * (x % 2 ^ 32 * (y / 2 ^ 32)) := by ac_rfl
-  have hb : 2 ^ 32 * (x / 2 ^ 32) * (y % 2 ^ 32) = 2 ^ 32 * (x / 2 ^ 32 * (y % 2 ^ 32)) := by ac_rfl
-  have hc :
-    2 ^ 32 * (x / 2 ^ 32) * (2 ^ 32 * (y / 2 ^ 32)) = 2 ^ 64 * (x / 2 ^ 32 * (y / 2 ^ 32)) := by
-    calc
-      2 ^ 32 * (x / 2 ^ 32) * (2 ^ 32 * (y / 2 ^ 32)) =
-          (2 ^ 32 * 2 ^ 32) * (x / 2 ^ 32 * (y / 2 ^ 32)) :=
-        by ac_rfl
-      _ = 2 ^ 64 * (x / 2 ^ 32 * (y / 2 ^ 32)) := by rw [h64]
-  calc
-    x * y = (x % 2 ^ 32 + 2 ^ 32 * (x / 2 ^ 32)) * (y % 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32)) := by
-      rw [← hxEq, ← hyEq]
-    _ =
-        (x % 2 ^ 32) * (y % 2 ^ 32) +
-          2 ^ 32 * ((x % 2 ^ 32) * (y / 2 ^ 32) + (x / 2 ^ 32) * (y % 2 ^ 32)) +
-          2 ^ 64 * ((x / 2 ^ 32) * (y / 2 ^ 32)) :=
-      by
-      simp only [Nat.mul_add, Nat.add_mul, ha, hb, hc]
-      omega
-
-/-- Postcondition for non-overflowing 64-bit checked multiplication limbs and flags. This is
-proof-only evidence. -/
-private structure MulWideFitOut (x y : Nat) : Prop where
-  /-- combined overflow flag mask is zero -/
-  flagZero : BitVec.ofNat 32 (mulWideFlags x y).orMask = 0
-  /-- low 32-bit limb matches `(x * y) % 2 ^ 32` -/
-  loEq : BitVec.ofNat 32 ((x % 2 ^ 32) * (y % 2 ^ 32)) = BitVec.ofNat 32 ((x * y) % 2 ^ 32)
-  /-- high 32-bit limb matches `(x * y) / 2 ^ 32` -/
-  hiEq :
-    BitVec.ofNat 32
-        (((x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 + (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32) % 2 ^ 32 +
-          (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32) =
-      BitVec.ofNat 32 ((x * y) / 2 ^ 32)
-
-/-- When `x * y < 2 ^ 64`, all five overflow flags vanish and the computed limbs equal `x * y`. -/
-private theorem compute_mul_wide_fit {x y : Nat} (lt : x * y < 2 ^ 64) : MulWideFitOut x y := by
-  have hDecomp := mul_limb_decomp x y
-  have hMulLo : (x % 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 = (x * y) % 2 ^ 32 := by
-    rw [hDecomp, show (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 by decide]
-    omega
-  have hMulHi :
-    (x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 + (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32 +
-        (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 +
-        2 ^ 32 *
-          ((x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32 + (x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 +
-            (x / 2 ^ 32) * (y / 2 ^ 32)) =
-      (x * y) / 2 ^ 32 := by
-    rw [hDecomp]
-    omega
-  have hx1y1 : (x / 2 ^ 32) * (y / 2 ^ 32) = 0 := by omega
-  have h1h : (x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32 = 0 := by omega
-  have h2h : (x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32 = 0 := by omega
-  have hBoth0 : (mulWideFlags x y).bothHi = 0 := by
-    rcases Nat.mul_eq_zero.1 hx1y1 with h0 | h0 <;> simp [mulWideFlags, h0]
-  have hC1 : (mulWideFlags x y).carry1 = 0 := by
-    dsimp only [mulWideFlags]
-    split <;> omega
-  have hC2 : (mulWideFlags x y).carry2 = 0 := by
-    dsimp only [mulWideFlags]
-    split <;> omega
-  refine ⟨?_, ?_, ?_⟩
-  · rw [MulFlag5.orMask, hBoth0, hC1, hC2]
-    simp [mulWideFlags, h1h, h2h]
-  · apply BitVec.eq_of_toNat_eq
-    simp [BitVec.toNat_ofNat, hMulLo]
-  · apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat]
-    rw [← hMulHi, h1h, h2h, hx1y1]
-    omega
-
-/-- When `2 ^ 64 ≤ x * y`, at least one of the five multiplication overflow flags is nonzero. -/
-private theorem compute_mul_wide_overflow {x y : Nat} (ge : 2 ^ 64 ≤ x * y) :
-    BitVec.ofNat 32 (mulWideFlags x y).orMask ≠ 0 := by
-  intro h0
-  have hBits : MulFlag5Bits (mulWideFlags x y) :=
-    ⟨by
-      dsimp only [mulWideFlags]
-      split <;> omega, by
-      dsimp only [mulWideFlags]
-      split <;> omega, by
-      dsimp only [mulWideFlags]
-      split <;> omega, by
-      dsimp only [mulWideFlags]
-      split <;> omega, by
-      dsimp only [mulWideFlags]
-      split <;> omega⟩
-  have hZ := bit_or5_eq_zero hBits h0
-  have hBoth := hZ.hBoth
-  have hHi1 := hZ.hHi1
-  have hHi2 := hZ.hHi2
-  have hC1 := hZ.hCarry1
-  have hC2 := hZ.hCarry2
-  simp only [mulWideFlags, ite_eq_right_iff, Nat.one_ne_zero, imp_false, Decidable.not_not, not_and,
-    ge_iff_le, Nat.not_le] at hBoth hHi1 hHi2 hC1 hC2
-  have hX1Y1 : (x / 2 ^ 32) * (y / 2 ^ 32) = 0 := by
-    by_cases hX : x / 2 ^ 32 = 0
-    · simp [hX]
-    · simp [hBoth hX]
-  have hDecomp := mul_limb_decomp x y
-  have hx0y1 :
-    (x % 2 ^ 32) * (y / 2 ^ 32) =
-      (x % 2 ^ 32) * (y / 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x % 2 ^ 32) * (y / 2 ^ 32) / 2 ^ 32) := by
-    omega
-  have hx1y0 :
-    (x / 2 ^ 32) * (y % 2 ^ 32) =
-      (x / 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x / 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32) := by
-    omega
-  have hx0y0 :
-    (x % 2 ^ 32) * (y % 2 ^ 32) =
-      (x % 2 ^ 32) * (y % 2 ^ 32) % 2 ^ 32 + 2 ^ 32 * ((x % 2 ^ 32) * (y % 2 ^ 32) / 2 ^ 32) := by
-    omega
-  rw [hDecomp, hx0y1, hx1y0, hx0y0, hHi1, hHi2, hX1Y1] at ge
-  omega
-
-/-- Evaluating `Flat.BinOp.ne` against `0#32` produces `1` for any nonzero 32-bit natural. -/
-private theorem bv32_ne_zero_eval {u : Nat} (hu : u < 2 ^ 32) :
-    Flat.BinOp.eval .ne (BitVec.ofNat 32 u) 0#32 = BitVec.ofNat 32 (if u ≠ 0 then 1 else 0) := by
-  simp only [Flat.BinOp.eval]
-  by_cases h : u = 0
-  · simp [h]
-  · simp only [h, ne_eq, not_false_eq_true, ↓reduceIte]
-    have hNeBv : BitVec.ofNat 32 u ≠ 0#32 := fun heq => by
-      have hN := congrArg BitVec.toNat heq
-      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu] at hN
-      exact h hN
-    simp [hNeBv]
-
-/-- Frame produced by the nine-instruction overflow-flag suffix of 64-bit checked multiplication. -/
-private def mulWideFlagFrame (c : WideOpCtx) (f9 : Flat.Frame 32) : Flat.Frame 32 :=
-  let f10 := f9.set (c.baseSlot + 11) (Flat.BinOp.ne.eval (c.ahi.eval f9) 0#32)
-  let f11 := f10.set (c.baseSlot + 12) (Flat.BinOp.ne.eval (c.bhi.eval f10) 0#32)
-  let f12 :=
-    f11.set (c.baseSlot + 13)
-      (Flat.BinOp.band.eval (f11.slots (c.baseSlot + 11)) (f11.slots (c.baseSlot + 12)))
-  let f13 := f12.set (c.baseSlot + 14) (Flat.BinOp.ne.eval (f12.slots (c.baseSlot + 5)) 0#32)
-  let f14 := f13.set (c.baseSlot + 15) (Flat.BinOp.ne.eval (f13.slots (c.baseSlot + 7)) 0#32)
-  let f15 :=
-    f14.set (c.baseSlot + 2)
-      (Flat.BinOp.bor.eval (f14.slots (c.baseSlot + 13)) (f14.slots (c.baseSlot + 14)))
-  let f16 :=
-    f15.set (c.baseSlot + 2)
-      (Flat.BinOp.bor.eval (f15.slots (c.baseSlot + 2)) (f15.slots (c.baseSlot + 15)))
-  let f17 :=
-    f16.set (c.baseSlot + 2)
-      (Flat.BinOp.bor.eval (f16.slots (c.baseSlot + 2)) (f16.slots (c.baseSlot + 9)))
-  f17.set (c.baseSlot + 2)
-    (Flat.BinOp.bor.eval (f17.slots (c.baseSlot + 2)) (f17.slots (c.baseSlot + 10)))
-
-/-- Evaluates the overflow-flag suffix of 64-bit checked multiplication on `st9`. -/
-private theorem compute_mul_wide_flags {c : WideOpCtx} {st9 : Flat.State 32}
-    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
-    (arith : MulWideArithOut c st9) :
-    execPure st9.frame
-          (seqs
-            [.bin (c.baseSlot + 11) .ne c.ahi (.imm 0), .bin (c.baseSlot + 12) .ne c.bhi (.imm 0),
-              .bin (c.baseSlot + 13) .band (.slot (c.baseSlot + 11)) (.slot (c.baseSlot + 12)),
-              .bin (c.baseSlot + 14) .ne (.slot (c.baseSlot + 5)) (.imm 0),
-              .bin (c.baseSlot + 15) .ne (.slot (c.baseSlot + 7)) (.imm 0),
-              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 13)) (.slot (c.baseSlot + 14)),
-              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 15)),
-              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 9)),
-              .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))]) =
-        some (mulWideFlagFrame c st9.frame) ∧
-      (mulWideFlagFrame c st9.frame).slots (c.baseSlot + 2) =
-        BitVec.ofNat 32 (mulWideFlags c.lhsVal c.rhsVal).orMask := by
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
-  have hx1 : c.lhsVal / 2 ^ 32 < 2 ^ 32 := by omega
-  have hy1 : c.rhsVal / 2 ^ 32 < 2 ^ 32 := by omega
-  have hp1h : (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
-    have :=
-      Nat.mul_le_mul (show c.lhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-        (show c.rhsVal / 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-    omega
-  have hp2h : (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 < 2 ^ 32 := by
-    have :=
-      Nat.mul_le_mul (show c.lhsVal / 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-        (show c.rhsVal % 2 ^ 32 ≤ 2 ^ 32 - 1 by omega)
-    omega
-  have hahi9 : c.ahi.eval st9.frame = BitVec.ofNat 32 (c.lhsVal / 2 ^ 32) := by
-    cases hA : c.ahi with
-    | imm _ => simpa [hA] using ready.hahi
-    | slot s =>
-      have hEval := ready.hahi
-      simp only [hA, Flat.Operand.eval] at hEval ⊢
-      rw [arith.pre s (ready.ahiB s hA), hEval]
-  have hbhi9 : c.bhi.eval st9.frame = BitVec.ofNat 32 (c.rhsVal / 2 ^ 32) := by
-    cases hB : c.bhi with
-    | imm _ => simpa [hB] using ready.hbhi
-    | slot s =>
-      have hEval := ready.hbhi
-      simp only [hB, Flat.Operand.eval] at hEval ⊢
-      rw [arith.pre s (ready.bhiB s hB), hEval]
-  have hBand :
-    Flat.BinOp.eval .band (BitVec.ofNat 32 (if c.lhsVal / 2 ^ 32 ≠ 0 then 1 else 0))
-        (BitVec.ofNat 32 (if c.rhsVal / 2 ^ 32 ≠ 0 then 1 else 0)) =
-      BitVec.ofNat 32 (mulWideFlags c.lhsVal c.rhsVal).bothHi := by
-    by_cases hx1z : c.lhsVal / 2 ^ 32 = 0 <;> by_cases hy1z : c.rhsVal / 2 ^ 32 = 0 <;>
-      simp [mulWideFlags, Flat.BinOp.eval, hx1z, hy1z]
-  refine ⟨?_, ?_⟩
-  · simp only [mulWideFlagFrame, execPure, seqs, Option.bind_some]
+/-- Evaluates the 10-instruction arithmetic prefix of 64-bit checked multiplication. -/
+private theorem mulWide_stage1 {c : WideOpCtx}
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot) :
+    ∃ f9, MulWideStage1Out c f9 := by
+  have hIn := ready.limbs
+  let r := c.baseSlot
+  let a := BitVec.ofNat 64 c.lhsVal
+  let b := BitVec.ofNat 64 c.rhsVal
+  let p00l := lo32 a * lo32 b
+  let p00h := Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)
+  let p01l := lo32 a * hi32 b
+  let p01h := Flat.BinOp.mulhu.eval (lo32 a) (hi32 b)
+  let p10l := hi32 a * lo32 b
+  let p10h := Flat.BinOp.mulhu.eval (hi32 a) (lo32 b)
+  let s1 := p00h + p01l
+  let c1 := carry32 p00h p01l
+  let s2 := s1 + p10l
+  let c2 := carry32 s1 p10l
+  let f9 :=
+    (((((((((c.fst.frame.set r p00l).set (r + 3) p00h).set (r + 4) p01l).set (r + 5) p01h).set
+                          (r + 6) p10l).set
+                      (r + 7) p10h).set
+                  (r + 8) s1).set
+              (r + 9) c1).set
+          (r + 1) s2).set
+      (r + 10) c2
+  have hex : execPure c.fst.frame (mulWideArithCode c) = some f9 := by
+    unfold mulWideArithCode
+    refine
+      execPure_seq (execPure_bin (v := p00l) ?_)
+        (execPure_seq (execPure_bin (v := p00h) ?_)
+          (execPure_seq (execPure_bin (v := p01l) ?_)
+            (execPure_seq (execPure_bin (v := p01h) ?_)
+              (execPure_seq (execPure_bin (v := p10l) ?_)
+                (execPure_seq (execPure_bin (v := p10h) ?_)
+                  (execPure_seq (execPure_bin (v := s1) ?_)
+                    (execPure_seq (execPure_bin (v := c1) ?_)
+                      (execPure_seq (execPure_bin (v := s2) ?_) (execPure_bin (v := c2) ?_)))))))))
+    all_goals
+      simp (disch := omega) only [eval_slot, set_slots_self, set_slots_ne,
+        Operand.eval_set_above ready.aloB, Operand.eval_set_above ready.ahiB,
+        Operand.eval_set_above ready.bloB, Operand.eval_set_above ready.bhiB, hIn.1, hIn.2.1,
+        hIn.2.2.1, hIn.2.2.2]
+      rfl
+  refine ⟨f9, hex, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals
+    simp (disch := omega) only [f9, r, set_slots_self, set_slots_ne]
     rfl
-  simp (disch := omega) only [mulWideFlagFrame, Frame.set_slots, ite_eq_right, ↓reduceIte,
-    Operand.eval_set_above ready.bhiB, hahi9, hbhi9, bv32_ne_zero_eval hx1, bv32_ne_zero_eval hy1,
-    hBand, arith.slot5, arith.slot7, arith.slot9, arith.slot10, bv32_ne_zero_eval hp1h,
-    bv32_ne_zero_eval hp2h]
-  simp only [Flat.BinOp.eval, BitVec.ofNat_or, MulFlag5.orMask, mulWideFlags]
+
+/-- Evaluates the 9-instruction overflow-flag suffix of 64-bit checked multiplication. -/
+private theorem mulWide_stage2 {c : WideOpCtx} {f9 : Flat.Frame 32}
+    (ready : ComputeReadyWide c.fst c.alo c.ahi c.blo c.bhi c.lhsVal c.rhsVal c.baseSlot)
+    (st1 : MulWideStage1Out c f9) :
+    let a := BitVec.ofNat 64 c.lhsVal
+    let b := BitVec.ofNat 64 c.rhsVal
+    ∃ f18,
+      execPure f9 (mulWideFlagCode c) = some f18 ∧
+        f18.slots (c.baseSlot + 2) =
+          ((Flat.BinOp.ne.eval (hi32 a) 0#32 &&& Flat.BinOp.ne.eval (hi32 b) 0#32) |||
+            Flat.BinOp.ne.eval (Flat.BinOp.mulhu.eval (lo32 a) (hi32 b)) 0#32 |||
+            Flat.BinOp.ne.eval (Flat.BinOp.mulhu.eval (hi32 a) (lo32 b)) 0#32 |||
+            carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)) (lo32 a * hi32 b) |||
+            carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b)
+              (hi32 a * lo32 b)) := by
+  have hIn := ready.limbs
+  have hPre : ∀ j < c.baseSlot, f9.slots j = c.fst.frame.slots j := fun j hj =>
+    execPure_slots st1.exec
+      (by
+        simp [mulWideArithCode, pureWrites, seqs]
+        omega)
+  have hAhi9 : c.ahi.eval f9 = hi32 (BitVec.ofNat 64 c.lhsVal) := by
+    rw [operand_eval_congr c.ahi fun j hj =>
+        hPre j
+          (by
+            cases hA : c.ahi <;> simp [hA, operandSlots] at hj
+            exact ready.ahiB j (by simpa [hj] using hA)),
+      hIn.2.1]
+  have hBhi9 : c.bhi.eval f9 = hi32 (BitVec.ofNat 64 c.rhsVal) := by
+    rw [operand_eval_congr c.bhi fun j hj =>
+        hPre j
+          (by
+            cases hB : c.bhi <;> simp [hB, operandSlots] at hj
+            exact ready.bhiB j (by simpa [hj] using hB)),
+      hIn.2.2.2]
+  let r := c.baseSlot
+  let a := BitVec.ofNat 64 c.lhsVal
+  let b := BitVec.ofNat 64 c.rhsVal
+  let v11 := Flat.BinOp.ne.eval (hi32 a) 0#32
+  let v12 := Flat.BinOp.ne.eval (hi32 b) 0#32
+  let v13 := v11 &&& v12
+  let v14 := Flat.BinOp.ne.eval (Flat.BinOp.mulhu.eval (lo32 a) (hi32 b)) 0#32
+  let v15 := Flat.BinOp.ne.eval (Flat.BinOp.mulhu.eval (hi32 a) (lo32 b)) 0#32
+  let b1 := v13 ||| v14
+  let b2 := b1 ||| v15
+  let b3 := b2 ||| carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b)) (lo32 a * hi32 b)
+  let b4 :=
+    b3 ||| carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b) (hi32 a * lo32 b)
+  let f18 :=
+    ((((((((f9.set (r + 11) v11).set (r + 12) v12).set (r + 13) v13).set (r + 14) v14).set (r + 15)
+                      v15).set
+                  (r + 2) b1).set
+              (r + 2) b2).set
+          (r + 2) b3).set
+      (r + 2) b4
+  have hex : execPure f9 (mulWideFlagCode c) = some f18 := by
+    unfold mulWideFlagCode
+    refine
+      execPure_seq (execPure_bin (v := v11) ?_)
+        (execPure_seq (execPure_bin (v := v12) ?_)
+          (execPure_seq (execPure_bin (v := v13) ?_)
+            (execPure_seq (execPure_bin (v := v14) ?_)
+              (execPure_seq (execPure_bin (v := v15) ?_)
+                (execPure_seq (execPure_bin (v := b1) ?_)
+                  (execPure_seq (execPure_bin (v := b2) ?_)
+                    (execPure_seq (execPure_bin (v := b3) ?_) (execPure_bin (v := b4) ?_))))))))
+    all_goals
+      simp (disch := omega) only [eval_slot, eval_imm, set_slots_self, set_slots_ne,
+        Operand.eval_set_above ready.bhiB, hAhi9, hBhi9, st1.slot5, st1.slot7, st1.slot9,
+        st1.slot10]
+      rfl
+  refine ⟨f18, hex, ?_⟩
+  simp only [f18, r, set_slots_self]
+  rfl
 
 /-- Evaluates checked 64-bit multiplication on a 32-bit target into slots `baseSlot`,
 `baseSlot + 1`, and `baseSlot + 2`. -/
@@ -1397,40 +1033,43 @@ private theorem compute_mul_wide {c : WideOpCtx} {res : Val}
               .bin (c.baseSlot + 2) .bor (.slot (c.baseSlot + 2)) (.slot (c.baseSlot + 10))])
           c.fst fst' ∧
         ComputedWide c.baseSlot (c.baseSlot + 1) (c.baseSlot + 2) c.fst fst' res := by
-  obtain ⟨exact, hApp⟩ :=
-    checked_apply h (by simpa [Scalar.size, Width.bits, Width.w32] using ready.lhsLt)
+  have hx := ready.lhsLt
+  have hy := ready.rhsLt
+  obtain ⟨exact, hApp⟩ := checked_apply h (by simpa [Scalar.size, Width.bits, Width.w32] using hx)
   obtain rfl := hApp.onMul rfl
-  obtain ⟨st9, arith⟩ := compute_mul_wide_arith ready
-  obtain ⟨hexTail, hf18⟩ := compute_mul_wide_flags ready arith
-  let st18 : Flat.State 32 := { st9 with frame := mulWideFlagFrame c st9.frame }
-  have hpre : ∀ j < c.baseSlot, st18.frame.slots j = c.fst.frame.slots j := fun j lt => by
-    refine (execPure_slots hexTail ?_).trans (arith.pre j lt)
-    simp [pureWrites, seqs]
-    omega
-  have hReach := Reaches.seqs_append arith.reach (Reaches.of_execPure hexTail)
+  obtain ⟨f9, st1⟩ := mulWide_stage1 ready
+  obtain ⟨f18, hex2, hBad18⟩ := mulWide_stage2 ready st1
+  let st18 : Flat.State 32 := { c.fst with frame := f18 }
+  have hReach :=
+    Reaches.seqs_append (Reaches.of_execPure (ctx := c.ctx) (st := c.fst) st1.exec)
+      (Reaches.of_execPure (ctx := c.ctx) (st := { c.fst with frame := f9 }) hex2)
+  have hPre : ∀ j < c.baseSlot, f18.slots j = c.fst.frame.slots j := fun j hj =>
+    (execPure_slots hex2
+          (by
+            simp [mulWideFlagCode, pureWrites, seqs]
+            omega)).trans
+      (execPure_slots st1.exec
+        (by
+          simp [mulWideArithCode, pureWrites, seqs]
+          omega))
+  have hLo18 : f18.slots c.baseSlot = f9.slots c.baseSlot :=
+    execPure_slots hex2 (by simp [mulWideFlagCode, pureWrites, seqs])
+  have hHi18 : f18.slots (c.baseSlot + 1) = f9.slots (c.baseSlot + 1) :=
+    execPure_slots hex2 (by simp [mulWideFlagCode, pureWrites, seqs])
   refine
-    ⟨st18, by simpa [seqs] using hReach,
-      ⟨hpre, (execPure_dataAddr hexTail).trans arith.dataAddr, ⟨arith.mem, arith.world, arith.cost⟩,
-        ?_⟩⟩
-  have hLo18 :
-    st18.frame.slots c.baseSlot = BitVec.ofNat 32 ((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32)) :=
-    (execPure_slots hexTail (by simp [pureWrites, seqs])).trans arith.slotLo
-  have hHi18 :
-    st18.frame.slots (c.baseSlot + 1) =
-      BitVec.ofNat 32
-        (((c.lhsVal % 2 ^ 32) * (c.rhsVal % 2 ^ 32) / 2 ^ 32 +
-              (c.lhsVal % 2 ^ 32) * (c.rhsVal / 2 ^ 32) % 2 ^ 32) %
-            2 ^ 32 +
-          (c.lhsVal / 2 ^ 32) * (c.rhsVal % 2 ^ 32) % 2 ^ 32) :=
-    (execPure_slots hexTail (by simp [pureWrites, seqs])).trans arith.slotHi
-  rw [hLo18, hHi18, show st18.frame.slots (c.baseSlot + 2) = _ from hf18]
+    ⟨st18, by simpa [mulWideArithCode, mulWideFlagCode, seqs] using hReach,
+      ⟨hPre, (execPure_dataAddr hex2).trans (execPure_dataAddr st1.exec), ⟨rfl, rfl, rfl⟩, ?_⟩⟩
+  let a := BitVec.ofNat 64 c.lhsVal
+  let b := BitVec.ofNat 64 c.rhsVal
+  have hOv := mul_overflow_iff a b
+  simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at hOv
+  dsimp only [st18]
+  rw [hLo18, hHi18, st1.slotLo, st1.slotHi, hBad18]
   rcases by simpa [Scalar.size] using hApp.outcome with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-  · have hFit := compute_mul_wide_fit lt
-    exact
-      .inl
-        ⟨c.lhsVal * c.rhsVal, rfl, by simpa [Scalar.size] using lt, hFit.flagZero, hFit.loEq,
-          hFit.hiEq⟩
-  · exact .inr ⟨rfl, compute_mul_wide_overflow ge⟩
+  · have hLimbs :=
+      limbs_of_pair64 (pair64_mul a b) (BitVec.ofNat_mul_ofNat c.lhsVal c.rhsVal).symm lt
+    exact .inl ⟨c.lhsVal * c.rhsVal, rfl, lt, hOv.2 lt, hLimbs.1, hLimbs.2⟩
+  · exact .inr ⟨rfl, mt hOv.1 (by omega)⟩
 
 /-- On a 32-bit target, `Result () u64` occupies 16 bytes. -/
 private theorem result_size_wide : Ty.size .w32 (.result .unit .u64) = 16 := by decide
@@ -1541,11 +1180,13 @@ private theorem checked_tail_wide_zero {c : WideTailCtx} (req : WideTailReq c) :
   simpa only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.zero_mod, Flat.Width.bytes, Nat.add_zero,
     Memory.writeNat, app1, app2, app3] using z
 
-/-- Splits `Memory.natBytes n 8` into its low and high 4-byte halves. -/
-private theorem natBytes_8_split (n : Nat) :
+/-- Splits `Memory.natBytes n 8` into its low and high 4-byte halves via `natBytes8_eq_lo_hi`. -/
+private theorem natBytes_8_split {n : Nat} (hn : n < 2 ^ 64) :
     Memory.natBytes n 8 = Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 := by
-  rw [show (8 : Nat) = 4 + 4 from rfl, natBytes_add,
-    natBytes_mod 32 (Or.inl rfl) n 4 (Nat.le_refl 4), show (256 : Nat) ^ 4 = 2 ^ 32 by decide]
+  simpa [lo32_ofNat, hi32_ofNat hn, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn,
+    Nat.mod_eq_of_lt (Nat.mod_lt n (by decide : 0 < 2 ^ 32)),
+    Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using
+    natBytes8_eq_lo_hi (BitVec.ofNat 64 n)
 
 /-- Non-overflow branch evidence for `checked_tail_wide_ok`. Proof-only evidence. -/
 private structure WideTailOk (c : WideTailCtx) (n : Nat) : Prop where
@@ -1632,7 +1273,7 @@ private theorem checked_tail_wide_ok {c : WideTailCtx} (req : WideTailReq c) {n 
       (Memory.natBytes (n / 2 ^ 32) 4) (by simp [z16, Memory.natBytes_length])
   simp only [Nat.add_zero, z16, List.append_assoc] at w0 w8 w12
   rw [w0, w8, w12] at t
-  rw [natBytes_8_split n]
+  rw [natBytes_8_split nlt]
   simpa [seqs, zero4, Layout.zeros, Memory.natBytes_length, List.drop_append, List.take_append,
     List.drop_of_length_le
         (by simp [Memory.natBytes_length] : 8 ≥ (Memory.natBytes (n % 2 ^ 32) 4).length),
