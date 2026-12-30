@@ -31,7 +31,12 @@ exactly when the step leaves the process ended. -/
 public def StepEvents (events : List Event) (ended : Bool) : Prop :=
   Reactor.cutAtExit linuxExits events = (events, ended)
 
-/-- What the composition needs of a Linux target: the selector's machine and the link's data.
+/-- Whether `[addr, addr + count)` lies inside the loaded executable regions. -/
+@[expose]
+public def defaultExecAt (loaded : Loader.Loaded) (addr count : Nat) : Bool :=
+  (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
+
+/-- What the composition needs of a target: the selector's machine and the link's data.
 This is data, one value per target. -/
 public structure LinkTarget extends SelTarget where
   [inhabited : Inhabited Reg]
@@ -62,6 +67,15 @@ public structure LinkTarget extends SelTarget where
   /-- whether the machine's environment marks `addr` as the entry of the C function `sym` of
   signature `sig`, as the trusted table of C entries makes it, from the signature alone -/
   cMade : Env → Nat → String → Core.Sig → Prop
+  /-- the object format, linker, and loader used to emit and load executables -/
+  objectFormat : ObjectFormat := .elf textLayout.machine
+  /-- the operating system, which names the entry symbol and any system-call service stubs -/
+  os : Os := Os.linux
+  /-- whether `[addr, addr + count)` is executable in `loaded` as the target machine fetches it -/
+  execAt : Loader.Loaded → Nat → Nat → Bool := defaultExecAt
+  /-- the machine-level call environment extending `calls` with the target's OS service symbols;
+  on Linux, where system calls trap directly, this leaves `calls` unchanged -/
+  serviceCalls : Oracle → CallEnv wordBits → CallEnv wordBits := fun _ calls => calls
 
 namespace LinkTarget
 
@@ -78,28 +92,40 @@ public def width (L : LinkTarget) : Core.Width :=
 public theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
   rcases h with h | h <;> simp [width, h] <;> rfl
 
-/-- The toolchain of a Linux target: the backend's passes against the selector's convention, the
-selector and the assembler, the ELF format of the object's machine, and the reactor's object, which
-holds the assembled reactor as `_start` and imports `init` and `step`. -/
+/-- The upper bound on stack addresses permitted by the loader for `L`'s machine word width. -/
+@[simp, expose]
+public def stackMaxTop (L : LinkTarget) : Nat :=
+  match L.textLayout.machine.width with
+  | .w32 => 2 ^ 32 - 1
+  | .w64 => 2 ^ 47
+
+/-- The toolchain of a target: the backend's passes against the selector's convention, any OS
+service-call lowering before register allocation, the selector and the assembler, the target's
+object format and operating system, and the reactor's object, which holds the assembled reactor at
+the entry symbol and imports `init` and `step`. -/
 public abbrev toolchain : Toolchain where
   name := L.name
   width := L.width
   syscalls := SyscallSpec.linux
   syscallAgrees := SyscallSpec.linuxAgrees L.width
   Reg := L.Reg
-  allocate := run L.kit.conv L.wordBits
+  allocate :=
+    match L.os.serviceCalls with
+    | none => run L.kit.conv L.wordBits
+    | some _ => fun mod => do
+      run L.kit.conv L.wordBits (← callServices L.os mod)
   optReport := optReport L.kit.conv L.wordBits
   emit :=
     emitModule L.textLayout fun fn => do
       L.assemble (← L.kit.select fn)
   frameBytes fn := (L.frameOf fn).stackBytes
-  objectFormat := .elf L.textLayout.machine
-  os := Os.linux
+  objectFormat := L.objectFormat
+  os := L.os
   entryStub stub := do
     if !L.rootFits stub then
       throw "the root is too large for the reactor's frame"
     let asm ← L.assemble (L.reactorInstrs stub)
-    placeObject L.textLayout [("_start", asm)] [stub.init, stub.step]
+    placeObject L.textLayout [(L.os.entrySymbol, asm)] [stub.init, stub.step]
   stubStack := L.stubStack
   stubSteps := L.stubSteps
   costModel := costModel
@@ -184,11 +210,10 @@ public structure Facts : Prop where
   /-- a loaded program's machine uses Linux system calls -/
   loadEnv_syscalls : ∀ oracle loaded, L.syscalls (L.loadEnv oracle loaded) = SyscallSpec.linux
   /-- a loaded program's machine fetches instructions from the executable regions of the loaded
-  state -/
+  state as `L.execAt` describes them -/
   loadEnv_executable :
     ∀ oracle loaded addr count,
-      L.executable (L.loadEnv oracle loaded) addr count =
-        (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
+      L.executable (L.loadEnv oracle loaded) addr count = L.execAt loaded addr count
   /-- a loaded program's machine has no entry of a C function before `withC` adds any -/
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
   /-- placing no entry of a C function in a loaded program's machine leaves it as it is -/
@@ -264,5 +289,17 @@ public theorem Facts.mappingBound_lt {L : LinkTarget} (proved : L.Facts) :
   exact proved.stackMaxTop_lt
 
 end LinkTarget
+
+/-- Proof-only evidence that a `LinkTarget` targets Linux ELF with direct system calls and standard
+executable-region checks. -/
+public class IsElfLinux (L : LinkTarget) : Prop where
+  /-- the object format is ELF for `L.textLayout.machine` -/
+  objectFormat_eq : L.objectFormat = .elf L.textLayout.machine
+  /-- the operating system is Linux -/
+  os_eq : L.os = Os.linux
+  /-- executable region checks match `defaultExecAt` -/
+  execAt_eq : ∀ loaded addr count, L.execAt loaded addr count = defaultExecAt loaded addr count
+  /-- no OS service-call overlay is installed -/
+  serviceCalls_eq : ∀ oracle calls, L.serviceCalls oracle calls = calls
 
 end Millipede.Link

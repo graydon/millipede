@@ -57,6 +57,13 @@ public structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : C
         program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
   /-- the machine's system calls are the toolchain's -/
   syscalls : L.syscalls program.env = L.toolchain.syscalls
+  /-- OS service-call realisation in `program` -/
+  services : ServiceProgramSpec program
+  /-- no concrete function of the module or non-generic known declaration shadows an OS service
+  symbol -/
+  declsNotService :
+    (∀ f ∈ step.module.fns, f.params.isEmpty = true → f.name ∉ serviceSymbols L.toolchain) ∧
+      ∀ decl ∈ step.known, decl.generic = none → decl.name ∉ serviceSymbols L.toolchain
 
 /-- What the theorem of one compile assumes: it is a compile of a program, of a module or of an
 instance, none of whose functions is generic, its functions have distinct names, the setting gives
@@ -226,15 +233,6 @@ public theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
   · exact .inl h
   · exact .inr (.inl (List.mem_map_of_mem m))
   · exact .inr (.inr (List.mem_map_of_mem m))
-
-/-- The code that passes `checkCodeCalls` for a target of Linux calls only the functions its term
-calls, of Millipede or of C. -/
-theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Instr (Lin.Loc L.Reg))}
-    (checked : checkCodeCalls L.toolchain core code = .ok ()) :
-    ∀ sym ∈ Backend.callSyms code,
-      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) :=
-  fun sym member => by
-  simpa [LinkTarget.toolchain, Os.linux] using checkCodeCalls_os checked sym member
 
 /-- Each function a body that an import publishes calls is declared by an import that is not
 generic, when the imports pass `checkPublishedCalls`. -/
@@ -685,25 +683,26 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
     rw [fnAt.core]
     rfl
   obtain ⟨flatModule, lowered, hLow⟩ := compiled.stepFacts.facts.lowered
-  obtain ⟨_, _, hRun⟩ := Backend.run_ok hLow.2
+  obtain ⟨hRunLen, hRunAt⟩ := serviceLower_allocate_ok hLow.2
   have allocatedMem := List.mem_of_find?_eq_some facts.allocated
   have allocatedName : fnAt.fn.allocated.name = fnAt.src.name := by
     simpa using List.find?_some facts.allocated
   obtain ⟨pos, allocatedAt⟩ := List.getElem?_of_mem allocatedMem
   have lt : pos < flatModule.fns.length := by
     have h := (List.getElem?_eq_some_iff.mp allocatedAt).1
-    simpa [hRun.1, linearize] using h
-  obtain ⟨allocated, allocatedAt', runOk⟩ :=
-    hRun.2 pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
+    simpa [hRunLen, linearize] using h
+  obtain ⟨allocated, allocatedAt', backendOk⟩ :=
+    hRunAt pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
   obtain rfl : fnAt.fn.allocated = allocated :=
     Option.some.inj (allocatedAt.symm.trans allocatedAt')
+  obtain ⟨servicedFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp backendOk
   obtain ⟨g, gMem, gLowered⟩ := Linker.mapM_ok_result (lower_fns lowered) _ (List.getElem_mem lt)
-  let runInput : RunFnInput L.Reg :=
-    ⟨L.kit.conv, Linearize.fn flatModule.fns[pos], fnAt.fn.allocated, L.wordBits⟩
+  let runInput : RunFnInput L.Reg := ⟨L.kit.conv, servicedFn, fnAt.fn.allocated, L.wordBits⟩
   obtain rfl : g = fnAt.fn.core :=
     eq_of_key (compiled.distinct setting) gMem coreMem
       (by
-        rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runInput runOk).1]
+        have hName := (runFn_keeps runInput hRun).1.trans (serviceLowerFn_name hServ)
+        rw [← lowerFn_name gLowered, coreName, ← allocatedName, hName]
         rfl)
   obtain ⟨pc⟩ :=
     unpack_placedCode (setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem)
@@ -717,11 +716,13 @@ private theorem fnCodeStage_of (setting : UnitSetting program step) {parts : Uni
         noCEntry := pc.noCEntry
         lowered := gLowered
         compiled :=
-          ⟨runOk, pc.instrs, pc.asm, pc.bytes, pc.selected, pc.assembled, pc.aligned, pc.patched,
-            pc.piece⟩
+          ⟨backendOk, pc.instrs, pc.asm, pc.bytes, pc.selected, pc.assembled, pc.aligned,
+            pc.patched, pc.piece⟩
         dataAligned := fun sp spAligned =>
           dataAddrAt_aligned _ spAligned (checkDataAlign_mem hLow.1 _ (List.getElem_mem lt))
-        dataFits := Nat.le_of_eq (runFn_keeps runInput runOk).2.symm }⟩
+        dataFits :=
+          Nat.le_of_eq
+            (((runFn_keeps runInput hRun).2.trans (serviceLowerFn_dataBytes hServ)).symm) }⟩
 
 /-- Every call site in `fnAt.fn.core.body` agrees with the program's signature table. -/
 private theorem fnBuild_callSigs (setting : UnitSetting program step)
@@ -760,6 +761,16 @@ private structure FnStackCtx (program : ProgramCode L) (step : CompileStep)
   /-- the program assigns the function its declared stack -/
   stackEq : program.symbolStack fnAt.src.name = fnAt.decl.stack
 
+/-- Pointwise inequality lifts across `List.foldr max 0`. -/
+private theorem foldr_max_le {α : Type} {f g : α → Nat} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x ≤ g x) → (xs.map f).foldr max 0 ≤ (xs.map g).foldr max 0
+  | [], _ => Nat.le_refl 0
+  | head :: _, hle =>
+    Nat.max_le.mpr
+      ⟨Nat.le_trans (hle head List.mem_cons_self) (Nat.le_max_left _ _),
+        Nat.le_trans (foldr_max_le fun x hx => hle x (List.mem_cons_of_mem _ hx))
+          (Nat.le_max_right _ _)⟩
+
 /-- The stack needed by `fnAt.fn.allocated` fits inside the symbol's declared stack. -/
 private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index : Nat}
     {fnAt : Compiled.At step parts index} (ctx : FnStackCtx program step parts index fnAt) :
@@ -768,23 +779,25 @@ private theorem fnBuild_stack {parts : UnitParts L.toolchain} {index : Nat}
   have facts := Driver.compiledFn_facts fnAt.compiled
   refine
     Nat.le_trans
-      (Nat.le_of_eq
-        ((stackNeed_callSyms L (program.placementAt ctx.addr) fnAt.fn.allocated).trans
-          (Eq.trans ?_ (declare_stack fnAt.declared).symm)))
-      (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq ctx.stackEq.symm))
-  refine congrArg (_ + ·) (congrArg (List.foldr max 0) (List.map_congr_left fun sym member => ?_))
-  rcases
-    (checkCodeCalls_linux facts.calls sym member).imp
-      (ctx.compiled.core_callees ctx.setting fnAt sym)
-      (fun h =>
-        Driver.cImports_externs ctx.compiled.stepFacts.cImports ⟨fnAt.fn.core, ctx.coreMem, h⟩) with
-    defined | extern
-  · obtain ⟨d, found⟩ := ctx.setting.known_of (defined.imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
-    rw [found]
-    exact (ctx.setting.known_decl found).2.1
-  · cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
-    | some d => simpa [found] using (ctx.setting.known_decl found).2.1
-    | none => simpa [found] using ctx.setting.cStack sym extern
+      (Nat.le_of_eq (stackNeed_callSyms L (program.placementAt ctx.addr) fnAt.fn.allocated))
+      (Nat.le_trans (Nat.add_le_add_left (foldr_max_le fun sym member => ?_) _)
+        (Nat.le_trans (Nat.le_of_eq (declare_stack fnAt.declared).symm)
+          (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq ctx.stackEq.symm))))
+  cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
+  | some d => simpa [found] using Nat.le_of_eq (ctx.setting.known_decl found).2.1
+  | none =>
+    simp only [Option.map_none, Option.getD_none]
+    rcases checkCodeCalls_os facts.calls sym member with called | extern | hSvc
+    · obtain ⟨d, dfound⟩ :=
+        ctx.setting.known_of
+          ((ctx.compiled.core_callees ctx.setting fnAt sym called).imp_right fun ⟨d, m, n, _⟩ =>
+            ⟨d, m, n⟩)
+      rw [dfound] at found
+      cases found
+    · have imp :=
+        Driver.cImports_externs ctx.compiled.stepFacts.cImports ⟨fnAt.fn.core, ctx.coreMem, extern⟩
+      exact Nat.le_of_eq (ctx.setting.cStack sym imp)
+    · exact ctx.setting.placed.services.stackLe sym hSvc
 
 /-- Every call in `sourceCalls` of a function in the module targets an earlier function or a
 non-generic known declaration. -/
@@ -835,6 +848,21 @@ private theorem fnBuild_envMeans (setting : UnitSetting program step) {index : N
   rcases visible_cases (List.mem_filter.mp h).1 with ⟨d, im, pub⟩ | ⟨_, _, f⟩
   · exact setting.means.published d im g pub
   · exact setting.means.own g (List.mem_of_getElem? f)
+
+/-- No Core callee of `fnAt.fn.core` is an OS service symbol. -/
+private theorem fnBuild_calleesNotService (setting : UnitSetting program step)
+    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat}
+    (fnAt : Compiled.At step parts index) :
+    ∀ sym ∈ fnAt.fn.core.body.callees, sym ∉ serviceSymbols L.toolchain := by
+  intro sym called
+  rcases compiled.core_callees setting fnAt sym called with early | ⟨d, dm, dn, dg⟩
+  · obtain ⟨f, fm, fnm⟩ := List.mem_map.mp early
+    rw [← fnm]
+    exact
+      setting.placed.declsNotService.1 f (List.mem_of_mem_take fm)
+        (setting.fnsConcrete f (List.mem_of_mem_take fm))
+  · rw [← dn]
+    exact setting.placed.declsNotService.2 d dm dg
 
 /-- The function at a position of a concrete module has a `FnBuild`, read off its compile: its
 stages are found by its position, its code is placed where the setting places its symbol, and its
@@ -897,7 +925,8 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
         knownCost := fun _ _ f => (setting.known_decl f).2.2.1
         sized := fun b h => fnAt.covers.sized b (declFacts.2.2.2.symm.trans h)
         knownSized := fun _ _ f => (setting.known_decl f).2.2.2
-        codeCalls := checkCodeCalls_linux facts.calls }, rfl,
+        codeCalls := checkCodeCalls_os facts.calls
+        calleesNotService := fnBuild_calleesNotService setting compiled fnAt }, rfl,
       ⟨fnAt.found, rfl, coreMem, fnBuild_sourceCalls setting compiled fnAt⟩⟩
 
 /-! ## The module -/

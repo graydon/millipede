@@ -105,17 +105,17 @@ public structure Callee where
 
 /-! ## What the loader gives -/
 
-/-- When the loader of a Linux target loads a file, the top of the stack is aligned to 16 bytes
+/-- When the loader of a Linux ELF target loads a file, the top of the stack is aligned to 16 bytes
 and above the stack's size, the stack lies above the first page and below `2^32` (for 32-bit) or
 `2^47` (for 64-bit), the stack pointer starts at its top, and the stack region may be written, as
 every verified object format's loader guarantees. -/
-public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
-    {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
-    Loader.StackPlaced 0 config loaded
-      (match L.textLayout.machine.width with
-      | .w32 => 2 ^ 32 - 1
-      | .w64 => 2 ^ 47) :=
-  (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
+public theorem load_stack {L : LinkTarget} [elf : IsElfLinux L] {config : Loader.LoadConfig}
+    {file : List UInt8} {loaded : Loader.Loaded}
+    (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
+    Loader.StackPlaced 0 config loaded L.stackMaxTop := by
+  have loads' : (ObjectFormat.elf L.textLayout.machine).load config file = .ok loaded := by
+    simpa [LinkTarget.toolchain, elf.objectFormat_eq] using loads
+  exact (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads'
 
 /-! ## What the link gives -/
 
@@ -279,16 +279,19 @@ public structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop
   oracle : L.oracle (run.env L) = run.oracle
   /-- and the system calls of Linux -/
   syscalls : L.syscalls (run.env L) = SyscallSpec.linux
-  /-- it fetches from the loaded executable regions -/
-  executable :
-    ∀ addr count,
-      L.executable (run.env L) addr count =
-        (List.range count).all fun i => run.loaded.executableRegions.any (·.contains (addr + i))
+  /-- it fetches from the loaded executable regions as `L.execAt` describes them -/
+  executable : ∀ addr count, L.executable (run.env L) addr count = L.execAt run.loaded addr count
   /-- a step adds at most one event -/
   stepEvents : L.StepsAddEvent (run.env L)
   /-- no symbol a unit declares is at a C entry -/
   apart :
     ∀ sym ∈ declaredSymbols (run.cUnits ++ run.units),
+      ∀ addr,
+        run.built.cAddress L.toolchain run.config sym = some addr →
+          addr < 2 ^ L.wordBits → L.cCall (run.env L) addr = none
+  /-- no OS service symbol is at a C entry -/
+  osApart :
+    ∀ sym ∈ serviceSymbols L.toolchain,
       ∀ addr,
         run.built.cAddress L.toolchain run.config sym = some addr →
           addr < 2 ^ L.wordBits → L.cCall (run.env L) addr = none

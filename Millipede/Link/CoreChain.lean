@@ -685,10 +685,11 @@ public theorem core_realises_of_flat {L : LinkTarget} {hbits : L.width.bits = L.
       runFacts.1
   have entryOk' :
     L.EntryOk ctx.placement.codeBase ctx.allocated.hiddenResult args retAddr need entry sp := by
-    let runInput : RunFnInput L.Reg :=
-      ⟨L.kit.conv, Linearize.fn ctx.flatFn, ctx.allocated, L.wordBits⟩
-    rw [(runFn_hidden runInput compiled.compiled.backend).1.trans
-        (lowerFn_hidden compiled.lowered).1]
+    obtain ⟨servicedFn, hServ, hRun⟩ := compiled.compiled.backend_split
+    let runInput : RunFnInput L.Reg := ⟨L.kit.conv, servicedFn, ctx.allocated, L.wordBits⟩
+    rw [(runFn_hidden runInput hRun).1, serviceLowerFn_hiddenResult hServ]
+    change L.EntryOk ctx.placement.codeBase ctx.flatFn.hiddenResult args retAddr need entry sp
+    rw [(lowerFn_hidden compiled.lowered).1]
     exact entryOk
   obtain ⟨steps, final, machRun⟩ :=
     machine vals entry sp retAddr args linMem hidden (castOutcome hbits out) fuel flatCost codeIn
@@ -724,6 +725,8 @@ public structure CoreCompileSite (L : LinkTarget) (proved : L.Facts) where
   /-- the function passes lowering, backend passes, and emission -/
   compiled :
     CoreCompiled (L.width_bits proved.wordBits_eq) core fn flatFn allocated env placement calls
+  /-- `calls` implements `L.os.serviceCalls` against `env`'s syscalls and oracle -/
+  impl : ImplementsServices L (L.syscalls env) (L.oracle env) calls
   /-- every called symbol in `allocated.code` realises its meaning -/
   callees :
     L.CalleesRealise env placement calls (Backend.callSyms allocated.code) allocated.hiddenCalls
@@ -745,7 +748,8 @@ public theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     fun _ entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined ran _ =>
     by
     obtain ⟨steps, final, hFlat⟩ :=
-      flat_realises ⟨L, site.flatFn, site.allocated, site.env, site.placement, site.calls⟩ proved
+      flat_realises
+        ⟨L, site.flatFn, site.allocated, site.env, site.placement, site.calls, site.impl⟩ proved
         site.compiled.compiled site.callees entry sp retAddr args linMem hidden out codeIn entryOk
         view defined ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
     exact ⟨steps, final, ⟨hFlat.1, hFlat.2.1, hFlat.2.2, fun _ none => by cases none⟩⟩
