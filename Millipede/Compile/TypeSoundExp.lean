@@ -657,33 +657,67 @@ private theorem unpack_switch {c : Check.Ctx} {hd : SwitchHead} {arms : ExpList}
     · exact absurd rest throw_ne_ok
   | _ => exact absurd rest throw_ne_ok
 
+/-- Inputs for entering the body of a `.letIn` after its bound expression finishes normally. This
+is data. -/
+private structure LetEnterSite where
+  /-- the enclosing scope -/
+  scope : Scope
+  /-- the bound variable's type -/
+  ty : Ty
+  /-- the bound expression -/
+  bound : Exp
+  /-- the body expression -/
+  body : Exp
+  /-- the store state at `.letIn` entry -/
+  st : State
+  /-- the checked type of `.letIn` -/
+  resTy : Option Ty
+  /-- the checked type of `bound` -/
+  boundTy : Option Ty
+  /-- the value produced by `bound` -/
+  val : Val
+  /-- the store state after `bound` -/
+  st' : State
+
+/-- Evidence for entering the body of a `.letIn`. This is proof-only evidence. -/
+private structure LetEnterPremises (ctx : Ctx) (s : LetEnterSite) : Prop where
+  /-- `Run` holds for `.letIn` at `s.st` -/
+  run : Run ctx s.scope (.letIn s.ty s.bound s.body) s.st
+  /-- `.letIn` checks to `s.resTy` -/
+  typed : Check.typeOf s.scope.check (.letIn s.ty s.bound s.body) = .ok s.resTy
+  /-- normal completion of `s.bound` constrains `s.ty` and checks `s.body` -/
+  someImp :
+    ∀ tv,
+      s.boundTy = some tv →
+        tv = s.ty ∧ Check.typeOf (s.scope.push ⟨s.ty, .local⟩).check s.body = .ok s.resTy
+  /-- `s.bound` evaluates normally to `(s.val, s.st')` -/
+  evalB : s.bound.eval ctx s.st.tick = some ⟨.normal s.val, s.st'⟩
+  /-- `Post` holds for `s.bound`'s outcome -/
+  postB : Post s.scope s.boundTy ⟨.normal s.val, s.st'⟩
+
+/-- Entering the body of a `.letIn` establishes its typing and `Run` in the extended scope. -/
+private theorem letIn_enter {ctx : Ctx} {s : LetEnterSite} (pre : LetEnterPremises ctx s) :
+    Check.typeOf (s.scope.push ⟨s.ty, .local⟩).check s.body = .ok s.resTy ∧
+      Run ctx (s.scope.push ⟨s.ty, .local⟩) s.body (s.st'.push s.val) := by
+  have holdsOk : Check.localTyOk s.ty = true := by
+    have ht := pre.typed
+    cases h : Check.localTyOk s.ty
+    · simp [Check.typeOf, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at ht
+    · rfl
+  obtain ⟨storeB, sigB⟩ := pre.postB
+  obtain ⟨tv, htv, okV⟩ := sigB
+  obtain ⟨eqTy, typedBody⟩ := pre.someImp tv htv
+  rw [eqTy] at okV
+  exact
+    ⟨typedBody,
+      pre.run.sub (parent := ⟨s.scope, .letIn s.ty s.bound s.body, s.st⟩) (child :=
+        ⟨s.scope.push ⟨s.ty, .local⟩, s.body, s.st'.push s.val⟩)
+        ⟨Scope.Ok.push ⟨pre.run.ok.vars, storeB⟩ (okV holdsOk), rfl, rfl, fun _ m => by
+          simp [visits, pre.evalB, m], fun _ m => by simp [callSites, m]⟩⟩
+
 /-- Single-pass soundness for `.letIn`. -/
 private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (sBound : ExpSound ctx bound)
     (sBody : ExpSound ctx body) : ExpSound ctx (.letIn ty bound body) := by
-  have enter :
-    ∀ {scope st t tb v st'},
-      Run ctx scope (.letIn ty bound body) st →
-        Check.typeOf scope.check (.letIn ty bound body) = .ok t →
-        (∀ tv, tb = some tv → tv = ty ∧ Check.typeOf (scope.push ⟨ty, .local⟩).check body = .ok t) →
-        bound.eval ctx st.tick = some ⟨.normal v, st'⟩ →
-        Post scope tb ⟨.normal v, st'⟩ →
-        Check.typeOf (scope.push ⟨ty, .local⟩).check body = .ok t ∧
-          Run ctx (scope.push ⟨ty, .local⟩) body (st'.push v) := by
-    intro scope st t tb v st' run typed someB evalB postB
-    have holdsOk : Check.localTyOk ty = true := by
-      cases h : Check.localTyOk ty
-      · simp [Check.typeOf, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at typed
-      · rfl
-    obtain ⟨storeB, sigB⟩ := postB
-    obtain ⟨tv, htv, okV⟩ := sigB
-    obtain ⟨eqTy, typedBody⟩ := someB tv htv
-    rw [eqTy] at okV
-    exact
-      ⟨typedBody,
-        run.sub (parent := ⟨scope, .letIn ty bound body, st⟩) (child :=
-          ⟨scope.push ⟨ty, .local⟩, body, st'.push v⟩)
-          ⟨Scope.Ok.push ⟨run.ok.vars, storeB⟩ (okV holdsOk), rfl, rfl, fun _ m => by
-            simp [visits, evalB, m], fun _ m => by simp [callSites, m]⟩⟩
   refine ⟨fun scope st t out run typed eval => ?_, fun scope st t run typed x member => ?_⟩
   · obtain ⟨tb, hLet⟩ := Lower.Sim.typed_let typed
     have runB :=
@@ -693,7 +727,8 @@ private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (sBound : E
     · rename_i v st' evalB
       obtain ⟨o, evalBody, rfl⟩ := Option.map_eq_some_iff.mp eval
       obtain ⟨typedBody, runBody⟩ :=
-        enter run typed hLet.someImp evalB (sBound.1 _ _ tb _ runB hLet.bound evalB)
+        letIn_enter (s := ⟨scope, ty, bound, body, st, t, tb, v, st'⟩)
+          ⟨run, typed, hLet.someImp, evalB, sBound.1 _ _ tb _ runB hLet.bound evalB⟩
       exact
         (sBody.1 _ _ t o runBody typedBody evalBody).pop
           (below_pop (target := ⟨scope, .letIn ty bound body, st⟩) run (by simp [visits])
@@ -715,7 +750,8 @@ private theorem letIn_sound {ctx : Ctx} {ty : Ty} {bound body : Exp} (sBound : E
       rcases outB with ⟨signal, st'⟩
       cases signal <;> simp only [evalB, List.not_mem_nil] at member
       obtain ⟨typedBody, runBody⟩ :=
-        enter run typed hLet.someImp evalB (sBound.1 _ _ tb _ runB hLet.bound evalB)
+        letIn_enter (s := ⟨scope, ty, bound, body, st, t, tb, _, st'⟩)
+          ⟨run, typed, hLet.someImp, evalB, sBound.1 _ _ tb _ runB hLet.bound evalB⟩
       exact sBody.2 _ _ t runBody typedBody x member
 
 /-- Single-pass soundness for `.assign`. -/
@@ -848,41 +884,69 @@ private structure MatchArmReady (ctx : Ctx) (scope : Scope) (st : State) (ty : O
   /-- any normal arm type equals `ty` -/
   joined : ∀ u, tk = some u → ty = some u
 
+/-- Inputs for entering a matched `.matchEnum` arm. This is data. -/
+private structure MatchEnumSite where
+  /-- the enclosing scope -/
+  scope : Scope
+  /-- the scrutinee place -/
+  scrut : Place
+  /-- the enum match arms -/
+  arms : ExpList
+  /-- the store state at `.matchEnum` entry -/
+  st : State
+  /-- the checked type of `.matchEnum` -/
+  ty : Option Ty
+  /-- the resolved scrutinee path -/
+  path : Path
+  /-- the matched enum variant tag -/
+  tag : Nat
+  /-- the matched enum variant payload -/
+  payload : Val
+  /-- the selected arm expression -/
+  arm : Exp
+
+/-- Evidence for entering a matched `.matchEnum` arm. This is proof-only evidence. -/
+private structure MatchEnumPremises (ctx : Ctx) (s : MatchEnumSite) : Prop where
+  /-- `Run` holds for `.matchEnum` at `s.st` -/
+  run : Run ctx s.scope (.matchEnum s.scrut s.arms) s.st
+  /-- `.matchEnum` checks to `s.ty` -/
+  typed : Check.typeOf s.scope.check (.matchEnum s.scrut s.arms) = .ok s.ty
+  /-- `s.scrut` resolves to `s.path` -/
+  resolved : s.scrut.resolve ctx.width s.st = some s.path
+  /-- `s.path` holds the enum variant `(s.tag, s.payload)` -/
+  got : s.st.get s.path = some (.enum s.tag s.payload)
+  /-- arm `s.tag` of `s.arms` is `s.arm` -/
+  found : armAt s.arms s.tag = some s.arm
+
 /-- Entering a matched arm of `.matchEnum` yields `MatchArmReady`. -/
-private theorem matchEnum_enter {ctx : Ctx} {scrut : Place} {arms : ExpList} :
-    ∀ {scope st ty path tag payload arm},
-      Run ctx scope (.matchEnum scrut arms) st →
-        Check.typeOf scope.check (.matchEnum scrut arms) = .ok ty →
-        scrut.resolve ctx.width st = some path →
-        st.get path = some (.enum tag payload) →
-        armAt arms tag = some arm → ∃ pty tk, MatchArmReady ctx scope st ty payload arm pty tk := by
-  intro scope st ty path tag payload arm run typed resolved got found
-  obtain ⟨t, typedP, typed'⟩ := bind_eq_ok typed
+private theorem matchEnum_enter {ctx : Ctx} {s : MatchEnumSite} (pre : MatchEnumPremises ctx s) :
+    ∃ pty tk, MatchArmReady ctx s.scope s.st s.ty s.payload s.arm pty tk := by
+  obtain ⟨t, typedP, typed'⟩ := bind_eq_ok pre.typed
   split at typed'
   rotate_left
   · exact absurd typed' throw_ne_ok
-  have at_ := armAt_some found
-  have resolved' : scrut.resolve scope.check.width st = some path := by
-    rw [← run.width]
-    exact resolved
-  obtain ⟨w, got', okW⟩ := run.ok.store.get (run.ok.place scrut typedP resolved')
-  rw [got] at got'
+  have at_ := armAt_some pre.found
+  have resolved' : s.scrut.resolve s.scope.check.width s.st = some s.path := by
+    rw [← pre.run.width]
+    exact pre.resolved
+  obtain ⟨w, got', okW⟩ := pre.run.ok.store.get (pre.run.ok.place s.scrut typedP resolved')
+  rw [pre.got] at got'
   cases got'
   obtain ⟨noRef, fits⟩ := okW.plain (fun _ => by simp [RefOk]) nofun
   obtain ⟨_, _, hEnum⟩ := fits_enum.mp fits
   obtain ⟨pty, ef⟩ := hEnum
   have same := ef.valEq
   cases same
-  obtain ⟨tk, typedArm, joined⟩ := Lower.Sim.armsTy_at typed' found ef.payloadAt
-  have okP : ValOk scope.top pty payload :=
+  obtain ⟨tk, typedArm, joined⟩ := Lower.Sim.armsTy_at typed' pre.found ef.payloadAt
+  have okP : ValOk s.scope.top pty s.payload :=
     .of_fits (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) ef.payloadAt)
       ef.payloadFits
   exact
     ⟨pty, tk,
-      ⟨run.sub (parent := ⟨scope, .matchEnum scrut arms, st⟩) (child :=
-          ⟨scope.push ⟨pty, .payload⟩, arm, st.tick.push payload⟩)
-          ⟨Scope.Ok.push (run.ok.cells (st' := st.tick) rfl) okP, rfl, rfl, fun _ m => by
-            simp [visits, resolved, got, at_.visit, m], fun _ m => by
+      ⟨pre.run.sub (parent := ⟨s.scope, .matchEnum s.scrut s.arms, s.st⟩) (child :=
+          ⟨s.scope.push ⟨pty, .payload⟩, s.arm, s.st.tick.push s.payload⟩)
+          ⟨Scope.Ok.push (pre.run.ok.cells (st' := s.st.tick) rfl) okP, rfl, rfl, fun _ m => by
+            simp [visits, pre.resolved, pre.got, at_.visit, m], fun _ m => by
             simp [callSites, at_.calls _ m]⟩,
         typedArm, joined⟩⟩
 
@@ -900,7 +964,9 @@ private theorem matchEnum_sound {ctx : Ctx} {scrut : Place} {arms : ExpList}
     obtain ⟨o, ranArm, rfl⟩ := Option.map_eq_some_iff.mp eval
     obtain ⟨arm, hat, evalA⟩ := ExpList.evalArm_eq_some_iff.mp ranArm
     have found : armAt arms tag = some arm := by rwa [armAt_eq]
-    obtain ⟨pty, tk, ready⟩ := matchEnum_enter run typed resolved got found
+    obtain ⟨pty, tk, ready⟩ :=
+      matchEnum_enter (s := ⟨scope, scrut, arms, st, ty, path, tag, payload, arm⟩)
+        ⟨run, typed, resolved, got, found⟩
     exact
       (((sArms.at found).1 _ _ tk o ready.armRun ready.armTyped evalA).pop
             (below_pop (target := ⟨scope, .matchEnum scrut arms, st⟩) run (by simp [visits])
@@ -917,7 +983,9 @@ private theorem matchEnum_sound {ctx : Ctx} {scrut : Place} {arms : ExpList}
     | none => simp [visitArm_none found] at member
     | some arm =>
       rw [visitArm_of_armAt found] at member
-      obtain ⟨pty, tk, ready⟩ := matchEnum_enter run typed resolved got found
+      obtain ⟨pty, tk, ready⟩ :=
+        matchEnum_enter (s := ⟨scope, scrut, arms, st, ty, path, tag, payload, arm⟩)
+          ⟨run, typed, resolved, got, found⟩
       exact (sArms.at found).2 _ _ tk ready.armRun ready.armTyped x member
 
 /-- Single-pass soundness for `.switch`. -/
@@ -977,52 +1045,74 @@ private theorem switch_sound {ctx : Ctx} {hd : SwitchHead} {arms : ExpList} {dfl
             ⟨fun _ m => by simp [visits, gotN, none', m], fun _ m => by simp [callSites, m]⟩)
           sw.dfltTyped x member
 
+/-- One iteration step of a `.loop` body with counter type `s`. -/
+private abbrev loopStep (ctx : Ctx) (s : Scalar) (body : Exp) : Nat → State → Option Outcome :=
+  fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop
+
+/-- Visits produced by iterating a `.loop` body with counter type `s`. -/
+private abbrev loopVisits (ctx : Ctx) (s : Scalar) (body : Exp) (count counter : Nat) (st : State) :
+    List Visit :=
+  visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i))) (loopStep ctx s body) count
+    counter st
+
+/-- Typing and `Run` obligations for entering a `.loop` body at any counter below `hi`. This is
+proof-only evidence. -/
+private structure LoopBodyOk (ctx : Ctx) (scope : Scope) (s : Scalar) (body : Exp) (hi : Nat) :
+    Prop where
+  /-- the loop body checks in the counter-extended loop scope -/
+  typed : ∃ tb, Check.typeOf ((scope.push ⟨.scalar s, .counter⟩).withLoop true).check body = .ok tb
+  /-- any counter `i < hi` with a well-typed store and value-below visits satisfies `Run` -/
+  runBody :
+    ∀ i st,
+      i < hi →
+        StoreOk scope.env st →
+        (∀ x ∈ visits ctx body (st.push (.scalar s i)), x.valueBelow ctx) →
+        Run ctx ((scope.push ⟨.scalar s, .counter⟩).withLoop true) body (st.push (.scalar s i))
+
+/-- Entry premises for one `iterate_sound` step. This is proof-only evidence. -/
+private structure LoopIterPremises (ctx : Ctx) (scope : Scope) (s : Scalar) (body : Exp)
+    (hi count counter : Nat) (st : State) : Prop where
+  /-- either no iterations remain or every counter stays below `hi` -/
+  within : count = 0 ∨ counter + count ≤ hi
+  /-- the store satisfies `StoreOk` -/
+  store : StoreOk scope.env st
+  /-- every visit produced by the remaining iterations has values below its cells -/
+  below : ∀ x ∈ loopVisits ctx s body count counter st, x.valueBelow ctx
+
+/-- Combined postcondition and visit typing for loop iteration. This is proof-only evidence. -/
+private structure LoopIterSound (ctx : Ctx) (scope : Scope) (s : Scalar) (body : Exp)
+    (count counter : Nat) (st : State) : Prop where
+  /-- any completed loop outcome satisfies `Post scope (some .unit)` -/
+  post :
+    ∀ out,
+      Exp.iterate (loopStep ctx s body) count counter st = some out → Post scope (some .unit) out
+  /-- every visit during the loop iterations is `Typed` -/
+  typed : ∀ x ∈ loopVisits ctx s body count counter st, Typed ctx x
+
 /-- Single-pass loop iteration soundness, proving `Post` and `Typed` for all visits in one
 induction on the remaining iteration count. -/
-private theorem iterate_sound {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp}
+private theorem iterate_sound {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {hi : Nat}
     (sBody : ExpSound ctx body) :
-    ∀ {hi : Nat},
-      ((∃ tb, Check.typeOf ((scope.push ⟨.scalar s, .counter⟩).withLoop true).check body = .ok tb) ∧
-          (∀ i st,
-            i < hi →
-              StoreOk scope.env st →
-              (∀ x ∈ visits ctx body (st.push (.scalar s i)), x.valueBelow ctx) →
-              Run ctx ((scope.push ⟨.scalar s, .counter⟩).withLoop true) body
-                (st.push (.scalar s i)))) →
-        ∀ count counter st,
-          (count = 0 ∨ counter + count ≤ hi) →
-            StoreOk scope.env st →
-            (∀
-              x ∈
-                visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i)))
-                  (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) count
-                  counter st,
-              x.valueBelow ctx) →
-            (∀ out,
-                Exp.iterate (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop)
-                      count counter st =
-                    some out →
-                  Post scope (some .unit) out) ∧
-              (∀
-                x ∈
-                  visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i)))
-                    (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) count
-                    counter st,
-                Typed ctx x)
-  | _, _, 0, _, _, _, store, _ =>
+    LoopBodyOk ctx scope s body hi →
+      ∀ count counter st,
+        LoopIterPremises ctx scope s body hi count counter st →
+          LoopIterSound ctx scope s body count counter st
+  | _, 0, _, _, pre =>
     ⟨fun out h => by
       cases h
-      exact ⟨store, _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩, fun _ m => by
-      simp [visitIterate] at m⟩
-  | hi, bodyOk, count + 1, counter, st, within, store, below => by
-    obtain ⟨⟨tb, typed⟩, runBody⟩ := bodyOk
+      exact ⟨pre.store, _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩, fun _ m => by
+      simp [loopVisits, visitIterate] at m⟩
+  | bodyOk, count + 1, counter, st, pre => by
+    obtain ⟨tb, typed⟩ := bodyOk.typed
     have below0 : ∀ x ∈ visits ctx body (st.push (.scalar s counter)), x.valueBelow ctx :=
-      fun x m => below x (by simp [visitIterate, m])
-    have run := runBody counter st (by omega) store below0
+      fun x m => pre.below x (by simp [loopVisits, visitIterate, m])
+    have run :=
+      bodyOk.runBody counter st (by rcases pre.within with h | h <;> omega) pre.store below0
     cases evalBody : body.eval ctx (st.push (.scalar s counter)) with
     | none =>
-      refine ⟨fun out h => by simp [Exp.iterate, evalBody] at h, fun x m => ?_⟩
-      simp only [visitIterate, evalBody, Option.map_none, List.append_nil] at m
+      refine ⟨fun out h => by simp [Exp.iterate, loopStep, evalBody] at h, fun x m => ?_⟩
+      simp only [loopVisits, visitIterate, loopStep, evalBody, Option.map_none,
+        List.append_nil] at m
       exact sBody.2 _ _ tb run typed x m
     | some outBody =>
       have postB := sBody.1 _ _ tb outBody run typed evalBody
@@ -1031,82 +1121,114 @@ private theorem iterate_sound {ctx : Ctx} {scope : Scope} {s : Scalar} {body : E
       | normal _
       | cont =>
         have belowRest :
-          ∀
-            x ∈
-              visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i)))
-                (fun i s' => (body.eval ctx (s'.push (.scalar s i))).map Outcome.pop) count
-                (counter + 1) st'.pop,
-            x.valueBelow ctx :=
-          fun x m => below x (by simp [visitIterate, evalBody, Outcome.pop, m])
+          ∀ x ∈ loopVisits ctx s body count (counter + 1) st'.pop, x.valueBelow ctx := fun x m =>
+          pre.below x (by simp [loopVisits, visitIterate, loopStep, evalBody, Outcome.pop, m])
         have ih :=
-          iterate_sound sBody (hi := hi) ⟨⟨tb, typed⟩, runBody⟩ count (counter + 1) st'.pop
-            (by omega) postB.1.pop belowRest
+          iterate_sound sBody bodyOk count (counter + 1) st'.pop
+            ⟨by rcases pre.within with h | h <;> omega, postB.1.pop, belowRest⟩
         refine
-          ⟨fun out h => ih.1 out (by simpa [Exp.iterate, evalBody, Outcome.pop] using h), fun x m =>
-            ?_⟩
-        simp only [visitIterate, evalBody, Option.map_some, Outcome.pop, List.mem_append] at m
-        exact m.elim (sBody.2 _ _ tb run typed x) (ih.2 x)
+          ⟨fun out h =>
+            ih.post out (by simpa [Exp.iterate, loopStep, evalBody, Outcome.pop] using h),
+            fun x m => ?_⟩
+        simp only [loopVisits, visitIterate, loopStep, evalBody, Option.map_some, Outcome.pop,
+          List.mem_append] at m
+        exact m.elim (sBody.2 _ _ tb run typed x) (ih.typed x)
       | brk =>
         refine ⟨fun out h => ?_, fun x m => ?_⟩
-        · simp only [Exp.iterate, evalBody, Option.map_some, Outcome.pop, Option.some.injEq] at h
+        · simp only [Exp.iterate, loopStep, evalBody, Option.map_some, Outcome.pop,
+            Option.some.injEq] at h
           subst h
           exact ⟨postB.1.pop, _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩
-        · simp only [visitIterate, evalBody, Option.map_some, Outcome.pop, List.append_nil] at m
+        · simp only [loopVisits, visitIterate, loopStep, evalBody, Option.map_some, Outcome.pop,
+            List.append_nil] at m
           exact sBody.2 _ _ tb run typed x m
       | ret v =>
         refine ⟨fun out h => ?_, fun x m => ?_⟩
-        · simp only [Exp.iterate, evalBody, Option.map_some, Outcome.pop, Option.some.injEq] at h
+        · simp only [Exp.iterate, loopStep, evalBody, Option.map_some, Outcome.pop,
+            Option.some.injEq] at h
           subst h
           exact ⟨postB.1.pop, postB.2⟩
-        · simp only [visitIterate, evalBody, Option.map_some, Outcome.pop, List.append_nil] at m
+        · simp only [loopVisits, visitIterate, loopStep, evalBody, Option.map_some, Outcome.pop,
+            List.append_nil] at m
           exact sBody.2 _ _ tb run typed x m
+
+/-- Inputs for entering a `.loop` expression. This is data. -/
+private structure LoopEnterSite where
+  /-- the enclosing scope -/
+  scope : Scope
+  /-- the loop counter scalar type -/
+  scalar : Scalar
+  /-- the lower bound atom -/
+  lo : Atom
+  /-- the upper bound atom -/
+  hi : Atom
+  /-- the iteration limit -/
+  limit : Nat
+  /-- the loop body expression -/
+  body : Exp
+  /-- the store state at `.loop` entry -/
+  st : State
+  /-- the checked type of `.loop` -/
+  ty : Option Ty
+  /-- the evaluated upper bound numeral -/
+  hVal : Nat
+
+/-- Evidence for entering a `.loop` expression. This is proof-only evidence. -/
+private structure LoopEnterPremises (ctx : Ctx) (e : LoopEnterSite) : Prop where
+  /-- `Run` holds for `.loop` at `e.st` -/
+  run : Run ctx e.scope (.loop e.scalar e.lo e.hi e.limit e.body) e.st
+  /-- `.loop` checks to `e.ty` -/
+  typed : Check.typeOf e.scope.check (.loop e.scalar e.lo e.hi e.limit e.body) = .ok e.ty
+  /-- `e.hi` evaluates to `e.hVal` -/
+  gotH : e.hi.evalScalar ctx.width e.st.cells e.scalar = some e.hVal
+
+/-- Result of entering a checked `.loop`: its type is `some .unit` and its body satisfies
+`LoopBodyOk`. This is proof-only evidence. -/
+private structure LoopEnterReady (ctx : Ctx) (e : LoopEnterSite) : Prop where
+  /-- the loop's checked type is `some .unit` -/
+  tyUnit : e.ty = some .unit
+  /-- the loop body satisfies `LoopBodyOk` below `e.hVal` -/
+  bodyOk : LoopBodyOk ctx e.scope e.scalar e.body e.hVal
+
+/-- Entering a checked `.loop` yields `LoopEnterReady`. -/
+private theorem loop_enter {ctx : Ctx} {e : LoopEnterSite} (pre : LoopEnterPremises ctx e) :
+    LoopEnterReady ctx e := by
+  obtain ⟨tyUnit, -, typedBody⟩ :=
+    Lower.Sim.typed_loop ⟨e.scalar, e.lo, e.hi, e.limit, e.body⟩ pre.typed
+  have typedHi : Check.atomTy e.scope.check e.hi = .ok (.scalar e.scalar) := by
+    obtain ⟨_, -, t1⟩ := bind_eq_ok pre.typed
+    obtain ⟨_, tHi, -⟩ := bind_eq_ok t1
+    exact expectAtom_ok tHi
+  have gotH' : e.hi.evalScalar e.scope.check.width e.st.cells e.scalar = some e.hVal := by
+    rw [← pre.run.width]
+    exact pre.gotH
+  have hLt := pre.run.ok.scalar ⟨e.hi, e.scalar, e.hVal⟩ typedHi gotH'
+  dsimp only at hLt
+  refine ⟨tyUnit, typedBody, fun i st' lt store below => ?_⟩
+  have iLt : i < e.scalar.size e.scope.top.width := by
+    dsimp only
+    omega
+  exact
+    ⟨pre.run.width,
+      (Scope.Ok.push ⟨pre.run.ok.vars, store⟩
+            (.of_fits rfl (fits_scalar.mpr ⟨i, rfl, iLt⟩))).withLoop
+        true,
+      pre.run.result, below, fun sym sig m => pre.run.calls sym sig (by simpa [callSites] using m)⟩
 
 /-- Single-pass soundness for `.loop`. -/
 private theorem loop_sound {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sBody : ExpSound ctx body) : ExpSound ctx (.loop s lo hi limit body) := by
-  have enter :
-    ∀ {scope st ty hVal},
-      Run ctx scope (.loop s lo hi limit body) st →
-        Check.typeOf scope.check (.loop s lo hi limit body) = .ok ty →
-        hi.evalScalar ctx.width st.cells s = some hVal →
-        ty = some .unit ∧
-          (∃ tb,
-            Check.typeOf ((scope.push ⟨.scalar s, .counter⟩).withLoop true).check body = .ok tb) ∧
-          (∀ i st',
-            i < hVal →
-              StoreOk scope.env st' →
-              (∀ x ∈ visits ctx body (st'.push (.scalar s i)), x.valueBelow ctx) →
-              Run ctx ((scope.push ⟨.scalar s, .counter⟩).withLoop true) body
-                (st'.push (.scalar s i))) := by
-    intro scope st ty hVal run typed gotH
-    obtain ⟨tyUnit, -, typedBody⟩ := Lower.Sim.typed_loop ⟨s, lo, hi, limit, body⟩ typed
-    have typedHi : Check.atomTy scope.check hi = .ok (.scalar s) := by
-      obtain ⟨_, -, t1⟩ := bind_eq_ok typed
-      obtain ⟨_, tHi, -⟩ := bind_eq_ok t1
-      exact expectAtom_ok tHi
-    have gotH' : hi.evalScalar scope.check.width st.cells s = some hVal := by
-      rw [← run.width]
-      exact gotH
-    have hLt := run.ok.scalar ⟨hi, s, hVal⟩ typedHi gotH'
-    dsimp only at hLt
-    refine ⟨tyUnit, typedBody, fun i st' lt store below => ?_⟩
-    have iLt : i < s.size scope.top.width := by
-      dsimp only
-      omega
-    exact
-      ⟨run.width,
-        (Scope.Ok.push ⟨run.ok.vars, store⟩ (.of_fits rfl (fits_scalar.mpr ⟨i, rfl, iLt⟩))).withLoop
-          true,
-        run.result, below, fun sym sig m => run.calls sym sig (by simpa [callSites] using m)⟩
   refine ⟨fun scope st ty out run typed eval => ?_, fun scope st ty run typed x member => ?_⟩
   · simp only [Exp.eval] at eval
     (repeat' split at eval) <;> try cases eval
     rename_i l h gotL gotH small
-    obtain ⟨rfl, bodyOk⟩ := enter run typed gotH
+    have ready := loop_enter (e := ⟨scope, s, lo, hi, limit, body, st, ty, h⟩) ⟨run, typed, gotH⟩
+    have hty : ty = some .unit := ready.tyUnit
+    rw [hty]
     exact
-      (iterate_sound sBody (hi := h) bodyOk (h - l) l st.tick (by omega)
-            (run.ok.cells (st' := st.tick) rfl).store
-            (fun x m => run.below x (by simp [visits, gotL, gotH, small, m]))).1
+      (iterate_sound sBody (hi := h) ready.bodyOk (h - l) l st.tick
+            ⟨by omega, (run.ok.cells (st' := st.tick) rfl).store, fun y m =>
+              run.below y (by simp [visits, gotL, gotH, small, m])⟩).post
         out eval
   · simp only [visits, List.mem_cons] at member
     rcases member with rfl | member
@@ -1114,11 +1236,11 @@ private theorem loop_sound {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat}
     split at member <;> try simp at member
     rename_i l h gotL gotH
     obtain ⟨small, member⟩ := member
-    obtain ⟨-, bodyOk⟩ := enter run typed gotH
+    have ready := loop_enter (e := ⟨scope, s, lo, hi, limit, body, st, ty, h⟩) ⟨run, typed, gotH⟩
     exact
-      (iterate_sound sBody (hi := h) bodyOk (h - l) l st.tick (by omega)
-            (run.ok.cells (st' := st.tick) rfl).store
-            (fun y m => run.below y (by simp [visits, gotL, gotH, small, m]))).2
+      (iterate_sound sBody (hi := h) ready.bodyOk (h - l) l st.tick
+            ⟨by omega, (run.ok.cells (st' := st.tick) rfl).store, fun y m =>
+              run.below y (by simp [visits, gotL, gotH, small, m])⟩).typed
         x member
 
 /-! ## Single-pass structural induction -/

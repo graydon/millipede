@@ -80,38 +80,72 @@ private theorem leaf_retFrom {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
     | ( simp only [Exp.eval] at ran
         (repeat' split at ran) <;> simp_all [Outcome.value])
 
+/-- Inputs for the loop case of `ret_from`. This is data. -/
+private structure LoopRetSite where
+  /-- the loop counter scalar type -/
+  ty : Scalar
+  /-- the lower bound atom -/
+  lo : Atom
+  /-- the upper bound atom -/
+  hi : Atom
+  /-- the loop iteration limit -/
+  limit : Nat
+  /-- the loop body expression -/
+  body : Exp
+  /-- the ghost borrow-checker state at loop entry -/
+  g : Ghost
+  /-- the store state at loop entry -/
+  st : State
+  /-- the evaluated lower bound numeral -/
+  loVal : Nat
+  /-- the evaluated upper bound numeral -/
+  hiVal : Nat
+  /-- the loop's evaluation outcome -/
+  out : Outcome
+
+/-- Evidence for the loop case of `ret_from`. This is proof-only evidence. -/
+private structure LoopRetPremises (ctx : Ctx) (s : LoopRetSite) : Prop where
+  /-- `s.lo` evaluates to `s.loVal` -/
+  gotL : s.lo.evalScalar ctx.width s.st.cells s.ty = some s.loVal
+  /-- `s.hi` evaluates to `s.hiVal` -/
+  gotH : s.hi.evalScalar ctx.width s.st.cells s.ty = some s.hiVal
+  /-- the iteration count lies within `s.limit` -/
+  small : s.hiVal - s.loVal ≤ s.limit
+  /-- iterating the loop body produces `s.out` -/
+  iter :
+    Exp.iterate (fun i s' => (s.body.eval ctx (s'.push (.scalar s.ty i))).map Outcome.pop)
+        (s.hiVal - s.loVal) s.loVal s.st.tick =
+      some s.out
+
 /-- Loop obligation of `Exp.eval_hoare` for `ret_from`, proved via `Exp.iterate_inv`. -/
-private theorem loop_retFrom {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+private theorem loop_retFrom {ctx : Ctx} {s : LoopRetSite}
     (ihBody :
-      ∀ {s o},
-        body.eval ctx s = some o →
-          ∀ g' v st',
-            o = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' body s, ∃ a, RetVisit ctx g' v cv a) :
-    ∀ {g : Ghost} {st : State} {loVal hiVal : Nat} {out : Outcome},
-      lo.evalScalar ctx.width st.cells ty = some loVal →
-        hi.evalScalar ctx.width st.cells ty = some hiVal →
-        hiVal - loVal ≤ limit →
-        Exp.iterate (fun i s' => (body.eval ctx (s'.push (.scalar ty i))).map Outcome.pop)
-            (hiVal - loVal) loVal st.tick =
-          some out →
-        ∀ v st',
-          out = ⟨.ret v, st'⟩ →
-            ∃ cv ∈ cvisits ctx g (.loop ty lo hi limit body) st, ∃ a, RetVisit ctx g v cv a := by
-  intro g st loVal hiVal out gotL gotH small iter
+      ∀ {st' o},
+        s.body.eval ctx st' = some o →
+          ∀ g' v st'',
+            o = ⟨.ret v, st''⟩ → ∃ cv ∈ cvisits ctx g' s.body st', ∃ a, RetVisit ctx g' v cv a)
+    (pre : LoopRetPremises ctx s) :
+    ∀ v st',
+      s.out = ⟨.ret v, st'⟩ →
+        ∃ cv ∈ cvisits ctx s.g (.loop s.ty s.lo s.hi s.limit s.body) s.st,
+          ∃ a, RetVisit ctx s.g v cv a := by
   let bodyGhost : Ghost :=
-    { g with
-      ctx := { g.ctx.push (.scalar ty) .counter with inLoop := true },
-      liveAfter := g.liveAfter ++ Borrow.usedLevels g.ctx (.loop ty lo hi limit body) }
-  let step := fun i (s' : State) => (body.eval ctx (s'.push (.scalar ty i))).map Outcome.pop
-  let visit := fun i (s' : State) => cvisits ctx bodyGhost body (s'.push (.scalar ty i))
+    { s.g with
+      ctx := { s.g.ctx.push (.scalar s.ty) .counter with inLoop := true },
+      liveAfter :=
+        s.g.liveAfter ++ Borrow.usedLevels s.g.ctx (.loop s.ty s.lo s.hi s.limit s.body) }
+  let step := fun i (s' : State) => (s.body.eval ctx (s'.push (.scalar s.ty i))).map Outcome.pop
+  let visit := fun i (s' : State) => cvisits ctx bodyGhost s.body (s'.push (.scalar s.ty i))
   let inv := fun rem counter s₀ =>
-    ∀ cv ∈ visitIterate visit step rem counter s₀, cv ∈ cvisits ctx g (.loop ty lo hi limit body) st
+    ∀ cv ∈ visitIterate visit step rem counter s₀,
+      cv ∈ cvisits ctx s.g (.loop s.ty s.lo s.hi s.limit s.body) s.st
   let post := fun o : Outcome =>
     ∀ v st',
       o = ⟨.ret v, st'⟩ →
-        ∃ cv ∈ cvisits ctx g (.loop ty lo hi limit body) st, ∃ a, RetVisit ctx g v cv a
-  refine Exp.iterate_inv (inv := inv) (post := post) ⟨?_, ?_, ?_, ?_⟩ ?_ iter
-  · intro ctr s hInv v st' eq
+        ∃ cv ∈ cvisits ctx s.g (.loop s.ty s.lo s.hi s.limit s.body) s.st,
+          ∃ a, RetVisit ctx s.g v cv a
+  refine Exp.iterate_inv (inv := inv) (post := post) ⟨?_, ?_, ?_, ?_⟩ ?_ pre.iter
+  · intro ctr st0 hInv v st' eq
     cases eq
   · intro rem counter s₀ out' sub ran hsig cv mem
     apply sub
@@ -121,70 +155,71 @@ private theorem loop_retFrom {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : N
     rcases hsig with rfl | ⟨_, rfl⟩
     · exact .inr mem
     · exact .inr mem
-  · intro rem ctr s st1 hInv ran v st' eq
+  · intro rem ctr st0 st1 hInv ran v st' eq
     cases eq
   · intro rem counter s₀ v st'' sub ran v' st' eq
     cases eq
     obtain ⟨outB, evalB, popEq⟩ := Option.map_eq_some_iff.mp ran
     exact
-      ret_lift (g := g) (ihBody evalB)
+      ret_lift (g := s.g) (ihBody evalB)
         ⟨bodyGhost, fun cv m => sub cv (by simp [visitIterate, visit, m]), rfl⟩ (Or.inr popEq)
   · intro cv m
-    simp [cvisits, gotL, gotH, small, bodyGhost, visit, step, m]
+    simp [cvisits, pre.gotL, pre.gotH, pre.small, bodyGhost, visit, step, m]
 
 /-- Every term returns as `RetFrom` says, by `Exp.eval_hoare`. -/
 private theorem ret_from (ctx : Ctx) (e : Exp) : RetFrom ctx e := by
   intro g st v st' returned
-  refine
-    Exp.eval_hoare (ctx := ctx) (P := fun e st out =>
-      ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a)
-      ⟨leaf_retFrom, fun hVals hPass hCall hWb g w st' eq => (by cases eq), ?_, ?_,
-        fun ihR evalR resolved written g w st' eq => (by cases eq), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-        ?_⟩
-      e st ⟨.ret v, st'⟩ returned g v st' rfl
-  · intro ty bound body st v st1 o _ ihBody evalB evalBody g w st' eq
-    refine ret_lift (g := g) (ihBody evalBody) ?_ (Or.inr eq)
-    simp only [cvisits, evalB]
-    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_right _ m), rfl⟩
-  · intro ty bound body st out ihBound evalB _ g w st' eq
-    refine ret_lift (g := g) (ihBound evalB) ?_ (Or.inl eq)
-    simp only [cvisits]
-    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩
-  · intro p rhs st out ihRhs evalR _ g w st' eq
-    refine ret_lift (g := g) (ihRhs evalR) ?_ (Or.inl eq)
-    simp only [cvisits]
-    exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩
-  · intro first second st v st1 out _ ihSecond evalF evalS g w st' eq
-    exact
-      ret_lift (g := g) (ihSecond evalS) ⟨g, fun _ m => by simp [cvisits, evalF, m], rfl⟩
-        (Or.inl eq)
-  · intro first second st out ihFirst evalF _ g w st' eq
-    refine ret_lift (g := g) (ihFirst evalF) ?_ (Or.inl eq)
-    simp only [cvisits]
-    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩
-  · intro cond a b st out ihThen isTrue evalA g w st' eq
-    exact
-      ret_lift (g := g) (ihThen evalA) ⟨g, fun _ m => by simp [cvisits, isTrue, m], rfl⟩ (Or.inl eq)
-  · intro cond a b st out ihElse isFalse evalB g w st' eq
-    exact
-      ret_lift (g := g) (ihElse evalB) ⟨g, fun _ m => by simp [cvisits, isFalse, m], rfl⟩
-        (Or.inl eq)
-  · intro scrut arms st path tag payload arm o ihArm resolved got found evalA g w st' eq
-    refine ret_lift (g := g) (ihArm evalA) ?_ (Or.inr eq)
-    simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, armAt, found]
-    exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩
-  · intro scrut cases arms dflt st n k arm out ihArm gotN first found evalA g w st' eq
-    exact
-      ret_lift (g := g) (ihArm evalA)
-        ⟨g, fun _ m => by simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, armAt, found, m],
-          rfl⟩
-        (Or.inl eq)
-  · intro scrut cases arms dflt st n out ihDflt gotN none' evalD g w st' eq
-    exact
-      ret_lift (g := g) (ihDflt evalD) ⟨g, fun _ m => by simp [cvisits, gotN, none', m], rfl⟩
-        (Or.inl eq)
-  · intro ty lo hi limit body st loVal hiVal out ihBody gotL gotH small iter g w st' eq
-    exact loop_retFrom ihBody gotL gotH small iter w st' eq
+  let P : Exp → State → Outcome → Prop := fun e st out =>
+    ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a
+  have rules : EvalRules ctx P :=
+    { leaf := leaf_retFrom, call := fun _hVals _hPass _hCall _hWb _ _ _ eq => (by cases eq),
+      letIn := fun _ ihBody evalB evalBody g _ _ eq =>
+        (by
+          refine ret_lift (g := g) (ihBody evalBody) ?_ (Or.inr eq)
+          simp only [cvisits, evalB]
+          exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_right _ m), rfl⟩),
+      letInEarly := fun ihBound evalB _ g _ _ eq =>
+        (by
+          refine ret_lift (g := g) (ihBound evalB) ?_ (Or.inl eq)
+          simp only [cvisits]
+          exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩),
+      assign := fun _ihR _evalR _resolved _written _ _ _ eq => (by cases eq),
+      assignEarly := fun ihRhs evalR _ g _ _ eq =>
+        (by
+          refine ret_lift (g := g) (ihRhs evalR) ?_ (Or.inl eq)
+          simp only [cvisits]
+          exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩),
+      seq := fun _ ihSecond evalF evalS g _ _ eq =>
+        ret_lift (g := g) (ihSecond evalS) ⟨g, fun _ m => by simp [cvisits, evalF, m], rfl⟩
+          (Or.inl eq),
+      seqEarly := fun ihFirst evalF _ g _ _ eq =>
+        (by
+          refine ret_lift (g := g) (ihFirst evalF) ?_ (Or.inl eq)
+          simp only [cvisits]
+          exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩),
+      iteTrue := fun ihThen isTrue evalA g _ _ eq =>
+        ret_lift (g := g) (ihThen evalA) ⟨g, fun _ m => by simp [cvisits, isTrue, m], rfl⟩
+          (Or.inl eq),
+      iteFalse := fun ihElse isFalse evalB g _ _ eq =>
+        ret_lift (g := g) (ihElse evalB) ⟨g, fun _ m => by simp [cvisits, isFalse, m], rfl⟩
+          (Or.inl eq),
+      matchEnum := fun ihArm resolved got found evalA g _ _ eq =>
+        (by
+          refine ret_lift (g := g) (ihArm evalA) ?_ (Or.inr eq)
+          simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, armAt, found]
+          exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩),
+      switchCase := fun ihArm gotN first found evalA g _ _ eq =>
+        ret_lift (g := g) (ihArm evalA)
+          ⟨g, fun _ m => by
+            simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, armAt, found, m], rfl⟩
+          (Or.inl eq),
+      switchDefault := fun ihDflt gotN none' evalD g _ _ eq =>
+        ret_lift (g := g) (ihDflt evalD) ⟨g, fun _ m => by simp [cvisits, gotN, none', m], rfl⟩
+          (Or.inl eq),
+      loop := fun {ty lo hi limit body st loVal hiVal out} ihBody gotL gotH small iter g w st' eq =>
+        loop_retFrom (s := ⟨ty, lo, hi, limit, body, g, st, loVal, hiVal, out⟩) ihBody
+          ⟨gotL, gotH, small, iter⟩ w st' eq }
+  exact Exp.eval_hoare rules e st ⟨.ret v, st'⟩ returned g v st' rfl
 
 /-! ## The function -/
 

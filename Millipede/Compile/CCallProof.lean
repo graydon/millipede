@@ -12,10 +12,10 @@ the same oracle.
 
 This module also provides the shared disjoint byte-span write algebra built on `LowerSimBytes`'s
 `Memory.WritesOnly` and `Bytes.overlay`:
-- `Memory.WritesOnlySpans`, `Memory.WritesOnly.of_le`, `applySpanWrites`,
-  `applySpanWrites_writesOnly`, and `applySpanWrites_readBytes` establish byte-level framing and
-  readback for any list of pairwise-disjoint span writes, reused by both `Memory.writeBuffers` here
-  and `Link.applyWrites` in `Millipede/Link/Determined.lean`.
+- `Memory.WritesOnlySpans`, `applySpanWrites`, `applySpanWrites_writesOnly`, and
+  `applySpanWrites_readBytes` establish byte-level framing and readback for any list of
+  pairwise-disjoint span writes, reused by both `Memory.writeBuffers` here and `Link.applyWrites`
+  in `Millipede/Link/Determined.lean`.
 - `cAgree` walks parameters in lockstep between `paramBuffers`, `argsView`, and `externParams`.
 - `result_words` and `cCallMeaning_realises` combine parameter agreement with the result-passing
   convention (direct words or hidden result pointer) in one unified proof.
@@ -37,7 +37,7 @@ public structure _root_.Millipede.Memory.WritesOnlySpans (spans : List Span)
   outside : ∀ a, (∀ span ∈ spans, span.contains a = false) → after.bytes a = before.bytes a
 
 /-- Writing `data` of length at most `span.len` at `span.addr` modifies only bytes inside `span`. -/
-public theorem _root_.Millipede.Memory.WritesOnly.of_le (mem : Memory) {span : Span}
+private theorem _root_.Millipede.Memory.WritesOnly.of_le (mem : Memory) {span : Span}
     {data : List UInt8} (le : data.length ≤ span.len) :
     Memory.WritesOnly span mem (mem.writeBytes span.addr data)
     where
@@ -48,7 +48,7 @@ public theorem _root_.Millipede.Memory.WritesOnly.of_le (mem : Memory) {span : S
     omega
 
 /-- Reading bytes inside a span disjoint from every span in `spans` returns the prior bytes. -/
-public theorem _root_.Millipede.Memory.WritesOnlySpans.readBytes_disjoint {spans : List Span}
+private theorem _root_.Millipede.Memory.WritesOnlySpans.readBytes_disjoint {spans : List Span}
     {m₀ m₁ : Memory} (writes : Memory.WritesOnlySpans spans m₀ m₁) {addr count : Nat}
     (apart : ∀ span ∈ spans, Span.disjoint ⟨addr, count, true⟩ span = true) :
     m₁.readBytes addr count = m₀.readBytes addr count := by
@@ -731,15 +731,25 @@ private structure CAgreeHeadOk (h : CAgreeHead) : Prop where
   /-- the remaining parameters satisfy `CAgree` -/
   ih : CAgree h.ctx h.tail
 
+/-- Word-class parameter facts derived from `ParamClass.ofTy`. This is proof-only evidence. -/
+private structure WordParamFacts (width : Width) (size : Nat) (ty : Ty) : Prop where
+  /-- the parameter type is not `.unit` -/
+  neUnit : ty ≠ .unit
+  /-- the parameter is passed by value, not by reference -/
+  notByRef : ty.isByRef = false
+  /-- the parameter's encoded size equals `size` -/
+  sizeEq : ty.size width = size
+  /-- the parameter's size fits within one machine word -/
+  fitsWord : size ≤ width.bytes
+
 /-- Word-class parameter facts derived from `ParamClass.ofTy`. -/
 private theorem ofTy_word_facts {width : Width} {k size : Nat} {ty : Ty}
-    (clsOk : ParamClass.ofTy width k ty = .ok (.word size)) :
-    (ty ≠ .unit ∧ ty.isByRef = false) ∧ (ty.size width = size ∧ size ≤ width.bytes) := by
+    (clsOk : ParamClass.ofTy width k ty = .ok (.word size)) : WordParamFacts width size ty := by
   rcases ofTy_class clsOk with ⟨c, _⟩ | ⟨_, c, -, sz, sm, byRef⟩ | ⟨c, _⟩ | ⟨_, _, c, _⟩ |
     ⟨_, _, c, _⟩
   · cases c
   · cases c
-    refine ⟨⟨?_, byRef⟩, sz, sm⟩
+    refine ⟨?_, byRef, sz, sm⟩
     intro eq
     rw [eq] at clsOk
     cases clsOk
@@ -760,18 +770,18 @@ private theorem cAgree_word {h : CAgreeHead} {size : Nat} (hCls : h.cls = .word 
         h.param = ⟨[Layout.bytesToNat bytes], none, [], false⟩ :=
     by
     have hereOk := ok.hereOk
-    have sized := wf.2.1
+    have sized := wf.sizeEq
     cases hty : h.ty with
-    | unit => exact absurd hty wf.1.1
+    | unit => exact absurd hty wf.neUnit
     | ref _ _
     | slice _ _ =>
-      have hnb := wf.1.2
+      have hnb := wf.notByRef
       simp [hty, Ty.isByRef] at hnb
     | scalar s =>
       rw [hty] at hereOk sized
       obtain ⟨bytes, enc, eq⟩ := Option.map_eq_some_iff.1 hereOk
       have len := (Layout.roundTrip h.ctx.width (.scalar s) h.val bytes enc).1.trans sized
-      exact ⟨bytes, enc, by simp [← eq, scalarWords, len, wf.2.2]⟩
+      exact ⟨bytes, enc, by simp [← eq, scalarWords, len, wf.fitsWord]⟩
     | _ =>
       rw [hty] at hereOk
       simp only [externParam] at hereOk
@@ -792,15 +802,15 @@ private theorem cAgree_word {h : CAgreeHead} {size : Nat} (hCls : h.cls = .word 
     cases hty : h.ty with
     | ref _ _
     | slice _ _ =>
-      have hnb := wf.1.2
+      have hnb := wf.notByRef
       simp [hty, Ty.isByRef] at hnb
     | _ => simp only [paramView, ← hty, enc]
   simp only [ParamClass.wordCount, hws, List.take_succ_cons, List.take_zero, pvWord,
     beq_iff_eq] at view
   exact
     cAgree_pure (s := ⟨h.ctx, h.index, h.ty, h.cls, h.val, h.param, [w], [size], h.tail⟩)
-      ⟨ok.tailIdx, wf.1.2, by simp [hws, tailIdx, hdrop], by simp [hCls, ParamClass.wordCount], by
-        simp [hCls, Convention.paramBytes], by simp [hCls, ParamClass.wordCount, hws, pvWord], by
+      ⟨ok.tailIdx, wf.notByRef, by simp [hws, tailIdx, hdrop], by simp [hCls, ParamClass.wordCount],
+        by simp [hCls, Convention.paramBytes], by simp [hCls, ParamClass.wordCount, hws, pvWord], by
         simp [hparam], fun dropped hd => by
         dsimp only at hd
         have f0 : h.index ∉ dropped := hd h.index (Nat.le_refl _) (by omega)
@@ -1374,7 +1384,10 @@ private theorem CCallSetup.view_parts (S : CCallSetup) : CCallViewParts S := by
     cases hr : S.conv.result <;> simp [paramWords, CCallSetup.startIdx, ResultClass.isHidden, hr]
   have hv := S.viewOk
   simp only [callView, Bool.and_eq_true, beq_iff_eq, hpw] at hv
-  exact ⟨hv.1.1.1, hv.1.1.2, hv.1.2, by simpa [callView, hpw] using hv.2⟩
+  obtain ⟨hLeft, hApart⟩ := hv
+  obtain ⟨hCore, hHidden⟩ := hLeft
+  obtain ⟨hLen, hArgs⟩ := hCore
+  exact ⟨hLen, hArgs, hHidden, by simpa [callView, hpw] using hApart⟩
 
 /-- Buffer accessibility, masked event words, and exclusive output-span alignment for `S`. This is
 proof-only evidence. -/
