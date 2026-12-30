@@ -24,8 +24,7 @@ public def _root_.Millipede.Check.Ctx.withLoop (ctx : Check.Ctx) (b : Bool)
   { ctx with
     inLoop := b, callable }
 
-/-- Context overrides ignored by the borrow checker: the loop flag and the list of callable
-signatures. This is data. -/
+/-- Loop flag and callable-signature list overrides ignored by the borrow checker. This is data. -/
 private structure LoopOverride where
   /-- whether the type checker treats the term as inside a loop -/
   inLoop : Bool

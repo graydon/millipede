@@ -195,8 +195,8 @@ private structure ArgCtx (width : Width) where
   /-- evaluated Core value of the argument -/
   val : Val
 
-/-- What the code of one argument starts from: the states are related, and the atom has the
-checked type and a value. Proof-only evidence. -/
+/-- Pre-state for lowering one call argument, relating Core and Flat states and giving the atom's
+checked type and evaluated value. Proof-only evidence. -/
 private structure ArgStart {width : Width} (ctx : ArgCtx width) : Prop where
   /-- the states are related -/
   inv : Inv ctx.invCtx.run ctx.invCtx.scope ctx.invCtx.alloc ctx.invCtx.state ctx.invCtx.flatState
@@ -304,19 +304,21 @@ private theorem atomOperand_mem_holds {width : Width} {m : AtomOpMemCtx width}
     (grows_copy m.arg.invCtx.scope.width m.arg.ty (.mem m.slot m.offset) (.slot m.mid.nextSlot)
         { m.mid with nextSlot := m.mid.nextSlot + 1 } load a₂ loadOk).slots
   rw [inp.start.inv.scopeWidth] at loadOk
-  have hCopy :=
-    copy_stored_flat (ctx := m.arg.invCtx.run.flat) (alloc :=
-      { m.mid with nextSlot := m.mid.nextSlot + 1 }) (fst := m.fstMid) (dest :=
-      .slot m.mid.nextSlot)
+  obtain ⟨fst₂, cOut⟩ :=
+    copy_stored_flat_view
+      ⟨m.arg.invCtx.run.flat, homeIn m.arg.invCtx.run m.arg.invCtx.scope,
+        { m.mid with nextSlot := m.mid.nextSlot + 1 }, a₂, m.arg.ty, m.arg.val,
+        .mem m.slot m.offset, .slot m.mid.nextSlot, load, m.fstMid⟩
+      (pre := { m.mid with nextSlot := m.mid.nextSlot + 1 })
       { grows := Nat.le_refl _, holds := inp.found.holds,
         srcBelow := fun n h => Nat.lt_succ_of_lt (inp.found.below n h),
         destBelow := by simp [destReads], fits := by simpa [destFits] using inp.isWord,
         room := nofun, pairApart := ⟨nofun, nofun, nofun⟩, memApart := nofun }
       loadOk (by simp)
-  obtain ⟨fst₂, reach, hStored⟩ := hCopy
-  obtain ⟨w, fresh, hHolds⟩ := hStored
-  obtain ⟨admits, hEx⟩ := hHolds
-  obtain ⟨w', word, slotEq⟩ := hEx
+  obtain ⟨w, fresh, hHolds⟩ := cOut.stored
+  obtain ⟨w', sv⟩ :=
+    srcAt_word_view (env := ⟨homeIn m.arg.invCtx.run m.arg.invCtx.scope, fst₂, m.arg.ty, m.arg.val⟩)
+      (op := .slot m.mid.nextSlot) hHolds
   have hGrows : m.arg.invCtx.alloc.nextSlot ≤ m.mid.nextSlot := inp.grows
   have hGrows₂ : m.mid.nextSlot + 1 ≤ a₂.nextSlot := grows₂
   refine
@@ -324,15 +326,15 @@ private theorem atomOperand_mem_holds {width : Width} {m : AtomOpMemCtx width}
       inp.found.fresh.trans
         ((OnlyFresh.set hGrows w).trans
           (fresh.mono (show m.arg.invCtx.alloc.nextSlot ≤ m.mid.nextSlot + 1 by omega))),
-      fun n h => ?_, admits, ⟨w', word, ?_⟩⟩
+      fun n h => ?_, sv.admits, ⟨w', sv.wordVal, ?_⟩⟩
   · rw [← hCode]
-    exact inp.found.reach.seq reach
+    exact inp.found.reach.seq cOut.reach
   · rw [← hOp] at h
     cases h
     rw [← hAfter]
     omega
   · rw [← hOp]
-    simpa using slotEq
+    exact sv.opWord
 
 /-- The operand `atomOperand` gives a word-held atom holds the atom's word after its code, which
 changes only temporaries, and a slot it names was allocated. -/
@@ -355,16 +357,17 @@ private theorem atomOperand_holds {width : Width} {ctx : ArgCtx width} {res : At
   | word op' =>
     obtain ⟨hPair, hAfter⟩ := M.pure_ok.1 rest
     obtain ⟨hCode, hOp⟩ := Prod.mk.inj hPair
-    obtain ⟨admits, hEx⟩ := found.holds
-    obtain ⟨w, word, opWord⟩ := hEx
-    refine ⟨fst₁, ?_, found.fresh, fun n h => ?_, admits, ⟨w, word, ?_⟩⟩
+    obtain ⟨w, sv⟩ :=
+      srcAt_word_view (env := ⟨homeIn ctx.invCtx.run ctx.invCtx.scope, fst₁, ctx.ty, ctx.val⟩)
+        (op := op') found.holds
+    refine ⟨fst₁, ?_, found.fresh, fun n h => ?_, sv.admits, ⟨w, sv.wordVal, ?_⟩⟩
     · rw [← hCode]
       exact found.reach
     · rw [← hOp] at h
       rw [← hAfter]
       exact found.below n (by simp [h, srcSlots])
     · rw [← hOp]
-      exact opWord
+      exact sv.opWord
   | mem t o =>
     exact
       atomOperand_mem_holds (m := ⟨ctx, srcCode, t, o, mid, fst₁, res⟩)
@@ -1061,8 +1064,14 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
   obtain ⟨read, a₂, hBind₂⟩ := simBind_ok hBind₁.2
   have readOk := hBind₂.1
   have rest₃ := hBind₂.2
-  obtain ⟨bytes, enc, hMemProps⟩ := inp.found.holds
-  obtain ⟨fits, readable, readM⟩ := hMemProps
+  obtain ⟨bytes, mv⟩ :=
+    srcAt_mem_view (env :=
+      ⟨homeIn c.arg.invCtx.run c.arg.invCtx.scope, c.fstMid, c.arg.ty, c.arg.val⟩) (slot := c.slot)
+      (off := 0) inp.found.holds
+  have enc := mv.encoded
+  have fits := mv.fits
+  have readable := mv.readable
+  have readM := mv.readMem
   have len : bytes.length = c.size := by
     rw [← inp.clsWord.sizeEq]
     exact Ty.encodeIn_length width _ c.arg.ty c.arg.val bytes enc
@@ -1140,9 +1149,15 @@ private theorem argWords_word {width : Width} {l : ArgLowerCtx width} {size : Na
   obtain ⟨fst₁, found⟩ := atomSrc_found inp.start.inv srcOk inp.start.value
   have grows := simGrows_atomSrc srcOk
   cases src with
-  | word op =>
-    obtain ⟨admits, hEx⟩ := found.holds
-    obtain ⟨w, word, opWord⟩ := hEx
+  | word
+    op =>
+    obtain ⟨w, sv⟩ :=
+      srcAt_word_view (env :=
+        ⟨homeIn l.arg.invCtx.run l.arg.invCtx.scope, fst₁, l.arg.ty, l.arg.val⟩) (op := op)
+        found.holds
+    have admits := sv.admits
+    have word := sv.wordVal
+    have opWord := sv.opWord
     cases hTyC : l.arg.ty with
     | scalar s =>
       rw [hTyC] at admits word found clsWord
@@ -1470,6 +1485,27 @@ public structure ArgWordsEnv where
   /-- argument words being inspected -/
   words : List Nat
 
+/-- Named projection of `ArgHolds` on a `.word` parameter. This is proof-only evidence. -/
+public structure ArgHoldsWordView (width : Width) (cCall : Bool) (size : Nat) (ty : Ty) (val : Val)
+    (words : List Nat) (bytes : List UInt8) : Prop where
+  /-- `bytes` encode `val` at `ty` -/
+  enc : ty.encode width val = some bytes
+  /-- `bytes` has length `size` -/
+  len : bytes.length = size
+  /-- `words` holds the single argument word of `bytes` -/
+  wordsEq :
+    words =
+      [if width.bits = 64 ∧ cCall ∧ (ty = .scalar .i32 ∨ ty = .scalar .u32) then
+          Scalar.word width .i32 (Layout.bytesToNat bytes)
+        else Layout.bytesToNat bytes]
+
+/-- `ArgHolds` on a `.word` parameter exposes its encoded bytes in an `ArgHoldsWordView`. -/
+public theorem argHolds_word_view {env : ArgWordsEnv} {size : Nat} {ty : Ty} {val : Val}
+    (h : ArgHolds env.width env.homeOf env.cCall (.word size) ty val env.words) :
+    ∃ bytes, ArgHoldsWordView env.width env.cCall size ty val env.words bytes := by
+  obtain ⟨bytes, hProps⟩ := h
+  exact ⟨bytes, by constructor <;> grind⟩
+
 /-- `ArgHolds` on a `.wide` parameter exposes its encoded bytes and `ArgHoldsWideView`. -/
 public theorem argHolds_wide_view {env : ArgWordsEnv} {ty : Ty} {val : Val}
     (h : ArgHolds env.width env.homeOf env.cCall .wide ty val env.words) :
@@ -1569,9 +1605,9 @@ private theorem argHolds_length {width : Width} {homeOf : Path → Option PathHo
     exact congrArg List.length h.2
   | word size =>
     rw [hCls] at h
-    obtain ⟨_, hProps⟩ := h
-    obtain ⟨_, _, hEq⟩ := hProps
-    rw [hEq]
+    obtain ⟨_, wv⟩ := argHolds_word_view (env := ⟨width, homeOf, cCall, query.words⟩) h
+    dsimp only at wv
+    rw [wv.wordsEq]
     rfl
   | wide =>
     rw [hCls] at h
@@ -1696,6 +1732,29 @@ private structure ArgsConsUnpacked {width : Width} (q : ArgsConsCtx width) (d : 
   /-- tail atoms evaluate to `d.tailVals` -/
   valuesRest : q.tailAtoms.mapM (Atom.eval width q.invCtx.state.cells) = some d.tailVals
 
+/-- Unpacked head and tail results of `List.mapM` on a cons list. This is proof-only evidence. -/
+private structure MapMConsView {α β : Type} (f : α → Option β) (x : α) (xs : List α) (ys : List β)
+    (y : β) (yt : List β) : Prop where
+  /-- head element maps to `y` -/
+  head : f x = some y
+  /-- tail list maps to `yt` -/
+  tail : xs.mapM f = some yt
+  /-- result list equals `y :: yt` -/
+  listEq : ys = y :: yt
+
+/-- `List.mapM` on a cons list decomposes into head and tail evaluations. -/
+private theorem mapM_cons_view {α β : Type} {f : α → Option β} {x : α} {xs : List α} {ys : List β}
+    (h : (x :: xs).mapM f = some ys) : ∃ y yt, MapMConsView f x xs ys y yt := by
+  simp only [List.mapM_cons, bind, pure] at h
+  cases hx : f x with
+  | none => simp [hx] at h
+  | some y =>
+    cases hxs : xs.mapM f with
+    | none => simp [hx, hxs] at h
+    | some yt =>
+      simp only [hx, hxs, Option.bind_some, Option.some.injEq] at h
+      exact ⟨y, yt, hx, hxs, h.symm⟩
+
 /-- `ArgsStart` on a cons argument list splits into head and tail obligations. -/
 private theorem argsStart_cons {width : Width} {q : ArgsConsCtx width}
     (start :
@@ -1720,13 +1779,10 @@ private theorem argsStart_cons {width : Width} {q : ArgsConsCtx width}
         simp only [hb, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, pure,
           Except.pure, reduceCtorEq] at same
       exact beq_iff_eq.1 hb
-    have hVals := start.values
-    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hVals
-    obtain ⟨v, value, hValsTail⟩ := hVals
-    obtain ⟨vs, valuesRest, hValsEq⟩ := hValsTail
+    obtain ⟨v, vs, hv⟩ := mapM_cons_view start.values
     exact
-      ⟨⟨t', ts, v, vs, ctx⟩, hTys, hValsEq.symm, agrees, typed, checkedRest,
-        ⟨i, pc.headOk, pc.tailOk⟩, value, valuesRest⟩
+      ⟨⟨t', ts, v, vs, ctx⟩, hTys, hv.listEq, agrees, typed, checkedRest, ⟨i, pc.headOk, pc.tailOk⟩,
+        hv.head, hv.tail⟩
 
 /-- The words `argsWords` gives show the arguments' values as `ArgsHold` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
@@ -1974,8 +2030,8 @@ private theorem Ty.encode_run {width : Width} {q : EncodeRunQuery width}
       omega] at
     hRep
 
-/-- The bytes a reference or a slice passes, from the home of its path, when it may pass them:
-its first byte, as a word holds it, its number of bytes, and whether it is exclusive. -/
+/-- Resolves a borrow-checker span through the path-home map to a word-wrapped Flat byte span
+with the requested exclusivity when permitted. -/
 public def spanIn (width : Width) (homeOf : Path → Option PathHome) (exclusive : Bool)
     (s : Borrow.NoAlias.Span) : Option Span :=
   (homeOf s.path).bind fun home =>
@@ -2019,6 +2075,19 @@ private structure RunCellLoc where
   /-- base memory address of the enclosing cell -/
   base : Nat
 
+/-- Proof that a run of bytes lies within an enclosing cell at `loc`. This is proof-only
+evidence. -/
+private structure RunCellIn {width : Width} (q : RunAccessQuery width) (loc : RunCellLoc) :
+    Prop where
+  /-- `cellsOf` holds the enclosing cell at `loc.index` -/
+  atIndex :
+    (cellsOf q.invCtx.run q.invCtx.scope)[loc.index]? =
+      some ⟨loc.cellTy, .mem loc.base, q.home.writable⟩
+  /-- the run starts at or after the cell's base -/
+  loLe : loc.base ≤ q.addr
+  /-- the run ends at or before the cell's end -/
+  hiLe : q.addr + q.len ≤ loc.base + loc.cellTy.size width
+
 /-- Memory-access and enclosing-cell properties of a path run. This is proof-only evidence. -/
 private structure RunAccessOut {width : Width} (q : RunAccessQuery width) : Prop where
   /-- the run ends within the target address space -/
@@ -2031,11 +2100,7 @@ private structure RunAccessOut {width : Width} (q : RunAccessQuery width) : Prop
       q.invCtx.flatState.mem.writable q.addr q.len = true ∧
         ∀ a, q.addr ≤ a → a < q.addr + q.len → q.invCtx.run.mayWrite a
   /-- an enclosing cell in `cellsOf` contains the run -/
-  inCell :
-    ∃ loc : RunCellLoc,
-      (cellsOf q.invCtx.run q.invCtx.scope)[loc.index]? =
-          some ⟨loc.cellTy, .mem loc.base, q.home.writable⟩ ∧
-        loc.base ≤ q.addr ∧ q.addr + q.len ≤ loc.base + loc.cellTy.size width
+  inCell : ∃ loc : RunCellLoc, RunCellIn q loc
 
 /-- A run of a place's bytes lies inside a cell, ends below `2 ^ bits` and is readable, and
 writable where the run may write when the place may be written. -/
@@ -2062,8 +2127,8 @@ private theorem runAccess {width : Width} {q : RunAccessQuery width}
           (by
             simp [Span.contains]
             omega)⟩,
-      ⟨_, ty₀, base⟩, cell, show base ≤ q.addr by omega,
-      show q.addr + q.len ≤ base + ty₀.size width by omega⟩
+      ⟨⟨_, ty₀, base⟩,
+        ⟨cell, show base ≤ q.addr by omega, show q.addr + q.len ≤ base + ty₀.size width by omega⟩⟩⟩
 
 /-- Query for `holdsRun`. This is data. -/
 private structure HoldsRunQuery (width : Width) where
@@ -2185,9 +2250,12 @@ private theorem paramView_word {width : Width} {q : ParamViewQuery width} {size 
         paramView width q.invCtx.flatState.mem q.cls q.ty p q.words =
           ⟨true, argSpan width (homeIn q.invCtx.run q.invCtx.scope) q.ty q.val⟩ := by
   rw [clsWord.clsEq] at h ⊢
-  obtain ⟨bytes, hWordProps⟩ := h
-  obtain ⟨enc, len, hWords⟩ := hWordProps
-  rw [hWords]
+  obtain ⟨bytes, wv⟩ :=
+    argHolds_word_view (env := ⟨width, homeIn q.invCtx.run q.invCtx.scope, q.cCall, q.words⟩) h
+  dsimp only at wv
+  have enc := wv.enc
+  have len := wv.len
+  rw [wv.wordsEq]
   refine ⟨q.val, by simp [State.passArg, clsWord.byVal], ?_⟩
   have lt := bytesToNat_lt bytes
   rw [len, show (256 : Nat) ^ size = 2 ^ (8 * size) by rw [Nat.pow_mul]] at lt
@@ -2673,20 +2741,19 @@ public theorem spanIn_cell {width : Width} {q : SpanInQuery width}
   obtain ⟨pair, hr, hFlat⟩ := Option.map_eq_some_iff.1 h
   obtain ⟨lo, len⟩ := pair
   have acc := runAccess (q := ⟨q.invCtx, q.coreSpan.path, home, q.coreSpan.run, lo, len⟩) inv hh hr
-  obtain ⟨loc, hCell⟩ := acc.inCell
-  obtain ⟨cell, lo₀, hi₀⟩ := hCell
+  obtain ⟨loc, cellIn⟩ := acc.inCell
   rw [← hFlat]
-  refine ⟨rfl, fun pos => ⟨_, _, List.mem_of_getElem? cell, rfl, ?_, ?_⟩⟩
+  refine ⟨rfl, fun pos => ⟨_, _, List.mem_of_getElem? cellIn.atIndex, rfl, ?_, ?_⟩⟩
   · have hFits : lo + len ≤ 2 ^ width.bits := acc.fits
     have hPos : 0 < len := pos
     show loc.base ≤ lo % 2 ^ width.bits
     rw [Nat.mod_eq_of_lt (by omega)]
-    exact lo₀
+    exact cellIn.loLe
   · have hFits : lo + len ≤ 2 ^ width.bits := acc.fits
     have hPos : 0 < len := pos
     show lo % 2 ^ width.bits + len ≤ loc.base + loc.cellTy.size width
     rw [Nat.mod_eq_of_lt (by omega)]
-    exact hi₀
+    exact cellIn.hiLe
 
 /-- A call's arguments' words take as many words as their classes. -/
 private theorem argsHold_length {width : Width} {homeOf : Path → Option PathHome} {cCall : Bool} :
@@ -2703,9 +2770,8 @@ private theorem argsHold_length {width : Width} {homeOf : Path → Option PathHo
   | [], _ :: _, _, _, h | [], [], _ :: _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h =>
     by simp [ArgsHold] at h
 
-/-- The words of a call's hidden result pointer: none when the result does not go through one,
-and else the address of a buffer of the result's bytes that ends below `2 ^ bits`, may be
-written and shares no byte with a cell. Proof-only evidence. -/
+/-- Invariant on a call's hidden result pointer words, empty when unused or else a single
+writable buffer address below `2 ^ bits` disjoint from all cells in scope. Proof-only evidence. -/
 @[expose]
 public def HiddenWords {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
     (cls : ResultClass) (hw : List Nat) : Prop :=
@@ -2884,11 +2950,13 @@ private theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List 
 
 /-- The parameters' types allow the call and the words show the arguments, for some classes.
 Proof-only evidence. -/
-@[expose]
-public def ArgsOk (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool) (tys : List Ty)
-    (vals : List Val) : Prop :=
-  ∃ classes ws i,
-    paramClasses width i tys = .ok classes ∧ ArgsHold width homeOf cCall classes tys vals ws
+public inductive ArgsOk (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool)
+    (tys : List Ty) (vals : List Val) : Prop where
+  /-- parameter classes from `paramClasses` and words satisfying `ArgsHold` -/
+  |
+  mk {classes : List ParamClass} {ws : List Nat} {i : Nat}
+    (classesOk : paramClasses width i tys = .ok classes)
+    (holds : ArgsHold width homeOf cCall classes tys vals ws) : ArgsOk width homeOf cCall tys vals
 
 /-- Query for one step of `copyBack` writing a span's bytes into memory. This is data. -/
 private structure CopyBackWriteQuery (width : Width) where
@@ -3382,16 +3450,14 @@ public theorem writeBack_inv {width : Width} {ctx : WriteBackCtx width} :
       subst back
       simpa only [argSpans, copyBack, List.foldl_nil] using inv
     | cons _ _ => simp only [State.writeBack, reduceCtorEq] at back
-  | ty :: tys, v :: vs, finals, st, st', F, inv, argsOk, reps, back => by
-    obtain ⟨classes_, ws, hByIdx⟩ := argsOk
-    obtain ⟨i, classesEq, holds⟩ := hByIdx
+  | ty :: tys, v :: vs, finals, st, st', F, inv, .mk (ws := ws) classesEq holds, reps, back => by
     obtain ⟨c, cs, pc⟩ := paramClasses_cons_view classesEq
     have hClsCons := pc.classesEq
     have classOk := pc.headOk
     have csOk := pc.tailOk
     subst hClsCons
     obtain ⟨here, rest⟩ := holds
-    have restOk : ArgsOk width (homeIn ctx.run ctx.scope) ctx.cCall tys vs := ⟨_, _, _, csOk, rest⟩
+    have restOk : ArgsOk width (homeIn ctx.run ctx.scope) ctx.cCall tys vs := .mk csOk rest
     by_cases byRef : ty.isByRef = false
     · have exF : ty.isExclusive = false := by
         cases ty <;>

@@ -133,10 +133,9 @@ public theorem ofBytes_encode {width : Width} {ty : Ty} {bytes : List UInt8} {v 
 
 /-! ## The parameters one at a time -/
 
-/-- What the parameters of a system call show, from the parameter numbered `index`: their
-classes, the argument words `ws` as the lowered code leaves them for the values `vals`, the same
-words with memory representing the passed values `passed`, each parameter a scalar or a byte
-slice, and Core's view `ps` of how they cross the call. Proof-only evidence. -/
+/-- Invariant on the suffix of system call parameters from `index`, relating parameter classes,
+lowered argument words `ws`, passed values `passed`, scalar or byte-slice shapes, and Core's
+extern parameter view `ps`. Proof-only evidence. -/
 private structure SysParams (width : Width) (homeOf : Path → Option PathHome) (mem : Memory)
     (index : Nat) (tys : List Ty) (classes : List ParamClass) (vals passed : List Val)
     (ws : List Nat) (ps : List ExternParam) : Prop where
@@ -323,8 +322,13 @@ private theorem params_agree_scalar_narrow {width : Width} {c : SysParamStepCtx 
   rw [hTy] at clsOk holdsHere viewHere hereOk ⊢
   simp only [ParamClass.ofTy, small, ↓reduceIte, Except.ok.injEq] at clsOk
   rw [← clsOk] at holdsHere viewHere tailAgree ⊢
-  obtain ⟨b, hArg⟩ := holdsHere
-  obtain ⟨_, blen, take1⟩ := hArg
+  obtain ⟨b, wv⟩ :=
+    argHolds_word_view (env :=
+      ⟨width, c.homeOf, false, c.words.take (ParamClass.word (s.bytes width)).wordCount⟩) holdsHere
+  dsimp only at wv
+  have blen := wv.len
+  have take1 := wv.wordsEq
+  simp only [Bool.false_eq_true, false_and, and_false, ↓reduceIte] at take1
   cases hw : c.words with
   | nil =>
     rw [hw] at take1
@@ -997,9 +1001,8 @@ private theorem params_agree_nil {width : Width} {n : SysNilCtx width}
           cases hFin
           rfl⟩
 
-/-- The parameters of a system call show what `SysAgree` says, by induction on the parameters:
-a scalar's word is its number, which the event records, and a slice's two words are its address,
-which the event drops, and its length, whose bytes in memory are the slice's. -/
+/-- System call parameters satisfy `SysAgree` by induction, mapping scalar words into the event
+and dropping slice addresses while preserving their byte spans in memory. -/
 private theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : Memory} :
     ∀ {index : Nat} {tys : List Ty} {classes : List ParamClass} {vals passed : List Val}
       {ws : List Nat} {ps : List ExternParam} (pre : List Nat),

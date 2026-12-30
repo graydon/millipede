@@ -20,9 +20,8 @@ private theorem natBytes_mod_pow (x count : Nat) :
   rw [← Layout.bytesToNat_natBytes]
   simpa using natBytes_bytesToNat (Memory.natBytes x count)
 
-/-- What the result words of a call leave in their slots: word `k`'s bytes that the result
-carries are the `k`-th word-sized chunk of the result's bytes. A C function leaves other bytes
-above them. -/
+/-- Specification that each result slot `k` holds the `k`-th word-sized chunk of the call
+result's encoded bytes, allowing arbitrary upper bytes for C calls. -/
 @[expose]
 public def ResultSlots {w : Nat} (fst : Flat.State w) (dsts : List Nat) (bytes : List UInt8) :
     Prop :=

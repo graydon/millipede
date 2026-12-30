@@ -81,8 +81,105 @@ public theorem copy_stored_view {w : Width} (req : CopyStoredReq w) {pre : Alloc
       CopyStoredOut req.ctx req.homeOf pre req.mid req.after req.ty req.val req.dest req.code
         req.fst₁ fst₂ charged := by
   obtain ⟨fst₂, charged, hRes⟩ := copy_stored (ctx := req.ctx) ready hCopy
-  obtain ⟨le, reach, stored⟩ := hRes
-  exact ⟨fst₂, charged, le, reach, stored⟩
+  exact ⟨fst₂, charged, by constructor <;> grind⟩
+
+/-- Outcome of `copy_stored_flat` bundled by name. This is proof-only evidence. -/
+public structure CopyStoredFlatOut {w : Width} (ctx : Flat.Ctx w.bits)
+    (homeOf : Path → Option PathHome) (pre : Alloc) (ty : Ty) (val : Val) (dest : Dest)
+    (code : Flat.Stmt) (fst₁ fst₂ : Flat.State w.bits) : Prop where
+  /-- the copy code reaches `fst₂` with no extra charge -/
+  reach : Reaches ctx code fst₁ fst₂
+  /-- the destination holds `val` -/
+  stored : Stored homeOf pre ty val fst₁ fst₂ dest
+
+/-- `copy_stored_flat` produces a named `CopyStoredFlatOut` bundle. -/
+public theorem copy_stored_flat_view {w : Width} (req : CopyStoredReq w) {pre : Alloc}
+    (ready : CopyReady req.homeOf pre req.mid req.fst₁ req.ty req.val req.src req.dest)
+    (hCopy : copy w req.ty req.src req.dest req.mid = .ok (req.code, req.after))
+    (flat : ∀ a o b p, req.src = .mem a o → req.dest = .mem b p → False) :
+    ∃ fst₂,
+      CopyStoredFlatOut req.ctx req.homeOf pre req.ty req.val req.dest req.code req.fst₁ fst₂ := by
+  obtain ⟨fst₂, hRes⟩ := copy_stored_flat (ctx := req.ctx) ready hCopy flat
+  exact ⟨fst₂, hRes.1, hRes.2⟩
+
+/-- Shared inputs for projecting `SrcAt` hypotheses. This is data. -/
+public structure SrcAtEnv (width : Width) where
+  /-- enclosing path-home map -/
+  homeOf : Path → Option PathHome
+  /-- Flat state holding the source -/
+  fst : Flat.State width.bits
+  /-- type of the value -/
+  ty : Ty
+  /-- Core value held by the source -/
+  val : Val
+
+/-- Named projection of `SrcAt` on a `.word` source. This is proof-only evidence. -/
+public structure SrcAtWordView {width : Width} (homeOf : Path → Option PathHome)
+    (fst : Flat.State width.bits) (ty : Ty) (val : Val) (op : Flat.Operand) (word : Nat) :
+    Prop where
+  /-- the type admits `val` -/
+  admits : ty.admits width val = true
+  /-- `wordOf` computes `word` for `val` -/
+  wordVal : wordOf width homeOf ty val = some word
+  /-- the Flat operand evaluates to `word` -/
+  opWord : op.eval fst.frame = BitVec.ofNat width.bits word
+
+/-- `SrcAt` on a `.word` source exposes its admitted word witness in a `SrcAtWordView`. -/
+public theorem srcAt_word_view {width : Width} {env : SrcAtEnv width} {op : Flat.Operand}
+    (h : SrcAt env.homeOf env.fst env.ty env.val (.word op)) :
+    ∃ word, SrcAtWordView env.homeOf env.fst env.ty env.val op word := by
+  obtain ⟨word, hWord⟩ := h.2
+  exact ⟨word, h.1, hWord.1, hWord.2⟩
+
+/-- Named projection of `SrcAt` on a `.mem` source. This is proof-only evidence. -/
+public structure SrcAtMemView {width : Width} (homeOf : Path → Option PathHome)
+    (fst : Flat.State width.bits) (ty : Ty) (val : Val) (slot off : Nat) (bytes : List UInt8) :
+    Prop where
+  /-- `bytes` encode `val` at `ty` -/
+  encoded : Ty.encodeIn width homeOf ty val = some bytes
+  /-- nonempty encodings fit below `2 ^ width.bits` -/
+  fits : 0 < bytes.length → (fst.frame.slots slot).toNat + off + bytes.length ≤ 2 ^ width.bits
+  /-- memory is readable across the encoded span -/
+  readable : fst.mem.readable ((fst.frame.slots slot).toNat + off) bytes.length = true
+  /-- memory holds `bytes` at the source address -/
+  readMem : fst.mem.readBytes ((fst.frame.slots slot).toNat + off) bytes.length = bytes
+
+/-- `SrcAt` on a `.mem` source exposes its encoded bytes and memory view in a `SrcAtMemView`. -/
+public theorem srcAt_mem_view {width : Width} {env : SrcAtEnv width} {slot off : Nat}
+    (h : SrcAt env.homeOf env.fst env.ty env.val (.mem slot off)) :
+    ∃ bytes, SrcAtMemView env.homeOf env.fst env.ty env.val slot off bytes := by
+  obtain ⟨bytes, hBytes⟩ := h
+  exact ⟨bytes, by constructor <;> grind⟩
+
+/-- Execution inputs for projecting a charged Flat step into a `ChargedStepView`. This is data. -/
+public structure ChargedStepReq (w : Nat) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx w
+  /-- Flat statement being executed -/
+  code : Flat.Stmt
+  /-- starting Flat state -/
+  fst : Flat.State w
+
+/-- Named projection of a charged Flat execution step. This is proof-only evidence. -/
+public structure ChargedStepView {w : Nat} (req : ChargedStepReq w) (fst' : Flat.State w)
+    (charged : Nat) (bound : Nat → Prop) (post : Flat.State w → Prop) : Prop where
+  /-- the charged work satisfies `bound` -/
+  workLe : bound charged
+  /-- `req.code` reaches `fst'` with `charged` extra cost -/
+  reach : Reaches req.ctx req.code req.fst { fst' with cost := fst'.cost + charged }
+  /-- the postcondition holds at `fst'` -/
+  postOk : post fst'
+
+/-- An existential charged-step witness yields a `ChargedStepView`. -/
+public theorem chargedStep_view {w : Nat} {req : ChargedStepReq w} {bound : Nat → Prop}
+    {post : Flat.State w → Prop}
+    (h :
+      ∃ fst' charged,
+        bound charged ∧
+          Reaches req.ctx req.code req.fst { fst' with cost := fst'.cost + charged } ∧ post fst') :
+    ∃ fst' charged, ChargedStepView req fst' charged bound post := by
+  obtain ⟨fst', charged, hStep⟩ := h
+  exact ⟨fst', charged, by constructor <;> grind⟩
 
 /-- Inputs for evaluating a lowered wide atom pair into a 32-bit Flat state. This is data. -/
 public structure AtomWideQuery where
@@ -320,20 +417,20 @@ public theorem Before.storesCharged {width : Width} {run : Run width} {st : Stat
   have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest :=
     ⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow grows.1), keep.1,
       Nat.le_trans grows.2.size start.fits⟩
-  obtain ⟨fst₂, charged, hStore⟩ := store ready
-  obtain ⟨le, reach, stored⟩ := hStore
+  obtain ⟨fst₂, charged, sOut⟩ :=
+    chargedStep_view (req := ⟨run.flat, rest, { fst with cost := fst.cost + 1 }⟩) (store ready)
   rw [typed]
   refine
     finish_after_tick
       ⟨run, low.scope, low.before, some ty, low.dest, fst,
         { fst₂ with cost := fst₂.cost + charged }, .value v st.tick, rest⟩
-      reach
-      (((stored_finish ready stored unit).after
+      sOut.reach
+      (((stored_finish ready sOut.postOk unit).after
             ⟨fresh.keeps, grows.1, start.inv.allocated, fun _ _ => keep.2⟩).charge
         ?_)
   -- the word loops are paid for by the term's step
-  simpa [stored.cost, fresh.cost, State.tick, Outcome.value] using
-    charge_le before.inv.cost (Nat.le_trans le before.workFits)
+  simpa [sOut.postOk.cost, fresh.cost, State.tick, Outcome.value] using
+    charge_le before.inv.cost (Nat.le_trans sOut.workLe before.workFits)
 
 /-- `Before.storesCharged` for code that charges nothing after the tick. -/
 -- readability-allow: binders (public LowerSimValueProofs API called by LowerSimChecked, LowerSimPlace)

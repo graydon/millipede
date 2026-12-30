@@ -233,9 +233,9 @@ private structure StmtAnswersOut {width : Width} (run : Run width) (sig : Sig) (
   /-- raw and cut outcomes answer Core's call -/
   answers : Answers run sig conv passed words fst.mem r raw out
 
-/-- The call statement `stmt` answers a call from `fst` as Core's call answers it with `r`: it
-sets the slots `dsts` to the result words of an outcome that `Answers` relates to Core's, and
-takes that outcome's memory and events. Proof-only evidence. -/
+/-- Spec that `stmt` answers a call from `fst` as Core's call answers it with `r`, writing the
+result words into `dsts` and adopting the matching outcome's memory and events. Proof-only
+evidence. -/
 private def StmtAnswers {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
     (passed : List Val) (words : List Nat) (stmt : Flat.Stmt) (dsts : List Nat)
     (fst : Flat.State width.bits) (r : CallResult) : Prop :=
@@ -276,10 +276,9 @@ private structure HiddenBufInfo {width : Width} (run : Run width) (scope : Scope
   /-- result type size equals `bytes` -/
   sizeEq : sig.result.size width = bytes
 
-/-- What the code of a call's hidden result pointer leaves for the code after the call: nothing
-when the result does not go through one, and else a fresh buffer of the data block above the
-term's storage, whose address its pointer word and a slot `t₀` hold, and the code that copies
-the result from it to the destination, lowered from `mid`. Proof-only evidence. -/
+/-- Post-state produced by a call's hidden result pointer code, either empty when unused or a
+fresh data-block buffer whose address is held in the pointer word and slot `t₀` together with the
+lowered copy code to `dest`. Proof-only evidence. -/
 private def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig : Sig)
     (a₁ a₂ : Alloc) (fst : Flat.State width.bits) (cls : ResultClass) (dest : Dest)
     (hidden : Hidden) : Prop :=
@@ -843,8 +842,8 @@ private theorem call_step {width : Width} {c : CallStepCtx width} (inp : CallSte
     writeBack_inv (ctx :=
       ⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, out.mem, c.cCall,
         (hiddenSpan c.conv (c.hiddenWords ++ c.argWords)).toList⟩)
-      c.sig.params c.vals c.result.finals inv
-      ⟨_, _, _, (ofSig_parts inp.start.convOk).1, inp.start.args⟩ rep.finals inp.core.back
+      c.sig.params c.vals c.result.finals inv (.mk (ofSig_parts inp.start.convOk).1 inp.start.args)
+      rep.finals inp.core.back
   have hCostLe : c.invCtx.flatState.cost ≤ (c.invCtx.run.work + 1) * c.steps := by
     rw [← inp.stepsEq]
     exact inv.cost
@@ -1577,10 +1576,12 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
       some h.encoded := by
     rw [Ty.encodeIn_eq width _ _ inp.noRef]
     exact inp.enc
-  have hStored :=
-    copy_stored (ctx := h.store.run.flat) (alloc := h.store.parts.allocArgs) (mid := h.loc.mid)
-      (homeOf := homeIn h.store.run h.store.scope) (fst := h.store.fstPost) (src :=
-      .mem h.loc.baseSlot 0) (v := h.store.result.result)
+  obtain ⟨fstFinal, charged, cOut⟩ :=
+    copy_stored_view
+      ⟨h.store.run.flat, homeIn h.store.run h.store.scope, h.loc.mid, h.store.parts.allocHid,
+        h.store.sig.result, h.store.result.result, .mem h.loc.baseSlot 0, h.store.dest,
+        h.store.parts.hidden.copyOut, h.store.fstPost⟩
+      (pre := h.store.parts.allocArgs)
       { grows := inp.bufInfo.midGe
         holds :=
           ⟨h.encoded, hEncIn, fun _ => by
@@ -1595,17 +1596,19 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
           Nat.lt_of_lt_of_le (inp.storeIn.ready.dest.reads n hMem) inp.bufInfo.midGe
         fits := inp.storeIn.ready.dest.fits,
         room := fun b p hEq pos => by
+          dsimp only at hEq pos ⊢
           have r := inp.storeIn.ready
           rw [hEq] at r
           exact DestOk.room r pos
         pairApart := ⟨nofun, nofun, fun a b c d h₂ _ => (hidden_copy_pair_impossible inp h₂).elim⟩
         memApart := fun a o b p hs hd => by
+          dsimp only at hs hd
           cases hs
           exact (hidden_copy_mem_apart inp t₀Same b p hd).imp_right Or.inl }
       copyOk
-  obtain ⟨fstFinal, charged, hRes⟩ := hStored
-  obtain ⟨costLe, reach, stored⟩ := hRes
-  exact ⟨fstFinal, charged, by omega, reach, stored⟩
+  have costLe := cOut.workLe
+  dsimp only at costLe
+  exact ⟨fstFinal, charged, by omega, cOut.reach, cOut.stored⟩
 
 /-- A call result returned through a hidden buffer is stored in `c.dest`. -/
 private theorem call_store_hidden {width : Width} {c : CallResultStoreCtx width} {bytes : Nat}

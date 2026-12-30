@@ -30,9 +30,8 @@ public def targetCells : List Ty → List Val → List Span → List Cell
   | _ :: tys, _ :: vals, spans => targetCells tys vals spans
   | _, _, _ => []
 
-/-- What a call shows of the target of one reference or slice parameter: its cell lies at the
-span the caller passed, which holds the encoding of the target's value, a value of a type that
-holds no reference, and ends below `2 ^ bits`. This is proof-only evidence. -/
+/-- Invariant on the target cell of a reference or slice parameter, placing it at the passed span
+below `2 ^ bits` with a reference-free encoded value. This is proof-only evidence. -/
 public structure TargetOk (width : Width) (mem : Memory) (cell : Cell) (span : Span) (val : Val) :
     Prop where
   /-- the cell lies at the span -/
@@ -893,9 +892,8 @@ private structure ParamsCursor (width : Width) where
   /-- current Flat state -/
   fst : Flat.State width.bits
 
-/-- Where the code of the parameters stands at cursor `cur`: the parameters before are bound,
-`Inv` holds with the slots from `cur.slot` not yet in use, and those slots hold `cur.words`.
-This is proof-only evidence. -/
+/-- Loop invariant of parameter-entry lowering at cursor `cur`, holding `Inv` with slots from
+`cur.slot` unused and initialized to `cur.words`. This is proof-only evidence. -/
 private structure ParamsAt {width : Width} (e : Entry width) (cur : ParamsCursor width) : Prop where
   /-- the states are related -/
   inv : Inv e.run cur.scope { cur.alloc with nextSlot := cur.slot } cur.st cur.fst
@@ -919,9 +917,9 @@ private structure ParamsAt {width : Width} (e : Entry width) (cur : ParamsCursor
           some c →
         cellAt (cellsOf e.run cur.scope) (cur.nextLevel + k) = some c
 
-/-- What binding one parameter of `wordCount` words leaves after its code: `Inv` before it is
-bound, a new home that holds its value, which points below its cell, and the slots of the words
-after it kept. This is proof-only evidence. -/
+/-- Post-state after binding one parameter of `wordCount` words, establishing `Inv` before binding
+alongside a fresh home holding the parameter value while preserving later word slots. This is
+proof-only evidence. -/
 private structure Bound {width : Width} (e : Entry width) (cur : ParamsCursor width)
     (wordCount : Nat) (nextAlloc : Alloc) (fstNext : Flat.State width.bits) (var : Var)
     (paramVal : Val) : Prop where

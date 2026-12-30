@@ -219,8 +219,8 @@ private theorem homeIn_within_view {width : Width} {run : Run width} {scope : Sc
   obtain ⟨lo, hi⟩ := selAddr_within width path.sel ty₀ base home.addr home.ty cellAndSel.2
   exact ⟨⟨_, ty₀, base⟩, (cellAt_index cellAndSel.1).2, lo, hi⟩
 
-/-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
-a cell that may be written and holds no reference. -/
+/-- Storing at a writable reference-free place's home satisfies the general term `Keeps`
+condition. -/
 private theorem Keeps.ofPlace {width : Width} {c : PlaceKeepsCtx width}
     (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
     (h :

@@ -24,9 +24,8 @@ public def armAt : ExpList → Nat → Option Exp
   | .cons arm _, 0 => some arm
   | .cons _ rest, k + 1 => armAt rest k
 
-/-- What the chain of tests of a `match` on numerals needs: the scrutinee's number `n` in its
-operand, whose slot was allocated before the chain, and numbers and cases below `2 ^ w`. This is
-proof-only evidence. -/
+/-- Preconditions for a numeral `match` test chain, holding the scrutinee `n` in an allocated
+operand with all values and cases below `2 ^ w`. This is proof-only evidence. -/
 public structure ChainReady {w : Nat} (alloc : Alloc) (fst : Flat.State w) (op : Flat.Operand)
     (cases : List Nat) (n : Nat) : Prop where
   /-- the word width is nonzero -/
@@ -269,9 +268,9 @@ private theorem cases_ends {w : Nat} (env : CasesEnv w) :
   | [], .cons _ _, _, _, _, _, lowered, _, _, _ => by simp [lowerCases_nil_cons] at lowered
   | _ :: _, .nil, _, _, _, _, lowered, _, _, _ => by simp [lowerCases_cons_nil] at lowered
 
-/-- What the wide chain of tests of a 32-bit `match` on 64-bit numerals needs: the scrutinee's
-low and high 32-bit words, whose slots were allocated before the chain, and numbers and cases below
-`2 ^ 64`. This is proof-only evidence. -/
+/-- Preconditions for a 32-bit numeral `match` test chain on 64-bit cases, holding the scrutinee's
+low and high 32-bit words in allocated operands with values below `2 ^ 64`. This is proof-only
+evidence. -/
 private structure ChainReadyWide (alloc : Alloc) (fst : Flat.State 32) (lo hi : Flat.Operand)
     (cases : List Nat) (n : Nat) : Prop where
   /-- the low operand holds the low 32 bits -/
@@ -560,8 +559,8 @@ private theorem casesWide_ends (env : CasesWideEnv) :
 
 /-! ## Arms -/
 
-/-- What arm `k` of a list is when it is `arm`: it runs, is visited and simulates as `arm`, and
-makes only the list's calls. This is proof-only evidence. -/
+/-- Relates arm `k` of `arms` to expression `arm` so evaluation, borrow-checker visits,
+simulation, and call targets agree. This is proof-only evidence. -/
 public structure ArmAt (arms : ExpList) (k : Nat) (arm : Exp) : Prop where
   /-- it runs as the arm -/
   eval : ∀ ctx st, arms.evalArm ctx k st = arm.eval ctx st
@@ -696,8 +695,8 @@ private theorem typed_switch_pack {ctx : Check.Ctx} {term : SwitchTerm} {ty : Op
       exact ⟨⟨_, armsTy, dfltTy⟩, typed, hcond.1, hcond.2, hArms, hDflt, hJoin⟩
   · cases rest
 
-/-- How the checker sees a `match` on numerals: a scalar scrutinee, cases that fit its type,
-and arms and a default whose types join into the `match`'s. -/
+/-- Type-checking a numeral `match` produces a `TypedSwitch` witness with a scalar scrutinee,
+in-range cases, and arms and default joining into `ty`. -/
 -- readability-allow: binders (public LowerSimSwitch API called by LabelSoundLock, LowerCtExpr, TypeSoundExp)
 public theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} {ty : Option Ty} (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :

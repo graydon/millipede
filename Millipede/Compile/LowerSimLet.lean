@@ -48,9 +48,9 @@ public theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Opt
 
 /-! ## The new variable's home -/
 
-/-- The homes `homeFor` and `homeDest` give a variable of type `ty`: nowhere for `Unit`, a new
-slot for a word, two new slots for a slice, or new bytes of the data block whose address the
-code puts in a new slot. This is proof-only evidence. -/
+/-- Classifies the home, setup code, and destination allocated by `homeFor` and `homeDest` for a
+variable of type `ty`, covering unit, word, slice, and data-block layouts. This is proof-only
+evidence. -/
 public inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
     Home → Flat.Stmt → Dest → Alloc → Prop where
   /-- a variable of `Unit` lives nowhere -/

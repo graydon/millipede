@@ -1022,8 +1022,8 @@ private theorem LoopRun.Ok.bodyAgrees {width : Width} {r : LoopRun width} (ok : 
   let h := ok.agrees.push (.scalar r.ty) r.code.home (binder := .counter) (writable := false) rfl
   { h with inLoop := rfl }
 
-/-- An iteration's prefix, from its head to the body's code: the test, the branch that does not
-leave, and the store of the counter. -/
+/-- Executing one iteration's prefix runs the bound test, skips the exit branch, and stores the
+counter before entering the body block. -/
 -- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr)
 public theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : State}
     {fst fstS : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper)

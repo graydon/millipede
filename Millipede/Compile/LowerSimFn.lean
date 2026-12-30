@@ -564,15 +564,17 @@ private theorem emitReturn_mem_hidden {width : Width} {inp : EmitReturnIn width}
       { bits := width.valid, srcBelow := info.tBelow, dstBelow := hiddenBelow,
         ok := ⟨info.fitsAddr pos, hb.fits, info.readable, hb.writable, hApart.imp_right Or.inl⟩,
         mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-  obtain ⟨fst2, charged, hStep⟩ := hCopy
-  obtain ⟨le, reach, fresh⟩ := hStep
+  obtain ⟨fst2, charged, cOut⟩ :=
+    chargedStep_view (req := ⟨inp.ctx.run.flat, copyCode, inp.ctx.fst⟩) hCopy
+  have le : inp.ctx.mid.work + charged ≤ a1.work := cOut.workLe
+  have fresh := cOut.postOk
   refine
     ⟨⟨_, fst2, charged⟩, by
       dsimp only
       rw [← hAfter]
       omega, fresh.cost, by
       rw [← hCode]
-      exact Ends.seq_normal reach (Ends.ret _ _), ?_,
+      exact Ends.seq_normal cOut.reach (Ends.ret _ _), ?_,
       (fresh.mono hReady.below).inv
         (hReady.inv.writeApart (by simpa [readBytes_length] using hb.apart) fun a lo hi =>
           .inr (hb.inside a lo (by simpa [readBytes_length] using hi)).2)⟩
@@ -1104,15 +1106,13 @@ public theorem emitReturn_ends {width : Width} {c : ReturnCtx width} {after : Al
   | mem t o =>
     have holds := ready.holds
     rw [hSrc] at holds
-    obtain ⟨bytes, hMem⟩ := holds
-    have enc : Ty.encodeIn width (homeIn c.run c.scope) c.scope.resultTy c.val = some bytes := by
-      grind
-    have fitsAddr :
-      0 < bytes.length → (c.fst.frame.slots t).toNat + o + bytes.length ≤ 2 ^ width.bits := by grind
-    have readable : c.fst.mem.readable ((c.fst.frame.slots t).toNat + o) bytes.length = true := by
-      grind
-    have read : c.fst.mem.readBytes ((c.fst.frame.slots t).toNat + o) bytes.length = bytes := by
-      grind
+    obtain ⟨bytes, mv⟩ :=
+      srcAt_mem_view (env := ⟨homeIn c.run c.scope, c.fst, c.scope.resultTy, c.val⟩) (slot := t)
+        (off := o) holds
+    have enc := mv.encoded
+    have fitsAddr := mv.fits
+    have readable := mv.readable
+    have read := mv.readMem
     have len := Ty.encodeIn_length width _ _ c.val bytes enc
     rw [Ty.encodeIn_eq width _ _ noRef, ← read, len] at enc
     rw [len] at fitsAddr readable
@@ -1220,8 +1220,8 @@ public theorem AtomFound.returnReady {width : Width} {a : AtomReturnCtx width}
   cls := inp.cls
   below := inp.below
 
-/-- The source `tempFor` gives a temporary's value: nothing, its slot or pair of slots, or its
-bytes at the address in its slot. -/
+/-- Relates a temporary destination allocated by `tempFor` to its corresponding source descriptor,
+whether none, a single slot, a slot pair, or a data-block address slot. -/
 @[expose]
 public def TempSrc (width : Width) (ty : Ty) (dest : Dest) (src : Src) : Prop :=
   dest = .none ∧ src = .none ∨
