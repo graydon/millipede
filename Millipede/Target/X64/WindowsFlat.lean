@@ -825,7 +825,9 @@ private theorem windows_core_realises_of_flat {c : WindowsCoreSite}
         rw [congrArg (·.represents) sameView]
         exact represents)
       ag.noRegion
-      (envOk.sub vals (windowsLink.world entry) result (Lower.callView_refFree represents)
+      (envOk.sub vals (windowsLink.world entry) result
+        (Lower.callView_refFree
+          ⟨windowsLink.width, c.fn.sig, conv, vals, args.map BitVec.toNat, linMem⟩ represents)
         coreReturns)
   obtain ⟨fuel, flatCost, hflatRun⟩ := hflatOut
   have ran := hflatRun.1

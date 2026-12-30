@@ -849,7 +849,8 @@ private theorem matchEnum_arm_body {width : Width} {c : MatchArmCtx width} {inp 
         ⟨c.base.chk.ctx.push c.pty .payload, tk, c.base.chk.loans, c.base.chk.liveAfter⟩, c.outArm⟩)
       ⟨matchEnum_arm_bound ok, at_.sim width ready.simArms, ready.soundArm, fun inv dest =>
         { lowered := ok.aOk.bodyOk, fits := fitsAll, workFits := workAll, typed := typedArm,
-          borrowed := ⟨_, borrowArm⟩, agrees := ready.before.agrees.push c.pty inp.armLow.vhome rfl,
+          borrowed := ⟨_, borrowArm⟩,
+          agrees := ready.before.agrees.push ⟨c.pty, inp.armLow.vhome, false⟩ rfl,
           callees :=
             ready.before.callees.mono
               ⟨fun x m => by simpa [callSites] using at_.calls x m, fun x m => by
@@ -905,7 +906,12 @@ private theorem matchEnum_arm_sim {width : Width} {c : MatchArmCtx width} {sel :
   have invT := ready.before.inv.tick
   have invA := (freshA.inv invT).realloc (invT.allocated.grow gM₀)
   obtain ⟨fstH, reachH, hHome⟩ :=
-    letHome invA (nv := nv) (homeShape aOk.homeOk aOk.destOk)
+    letHome (c := ⟨c.base.run, c.base.low.scope, sel.allocIn, c.base.state.tick, sel.fstTests⟩) invA
+      ⟨nv, a.homeCode, a.homeDest, a.aHome⟩
+      (homeShape
+        ⟨c.base.low.scope.width, c.pty, sel.allocIn, a.aHome0, a.aHome, a.vhome, a.homeCode,
+          a.homeDest⟩
+        aOk.homeOk aOk.destOk)
       (Nat.le_trans (growsBind.trans growsBody).size fitsAll)
   have readyH :
     StoreReady c.base.run c.base.low.scope a.aHome c.base.state.tick fstH c.pty a.homeDest :=
@@ -920,11 +926,7 @@ private theorem matchEnum_arm_sim {width : Width} {c : MatchArmCtx width} {sel :
   have unitImp : c.pty = .unit → c.payload = .unit := fun h => by
     have penc := ready.enumInfo.penc
     rw [h] at penc
-    cases hv : c.payload with
-    | unit => rfl
-    | _ =>
-      rw [hv] at penc
-      simp only [Ty.encodeIn, reduceCtorEq] at penc
+    cases hv : c.payload <;> simp_all [Ty.encodeIn]
   exact
     matchEnum_arm_body (inp := ⟨sel, a, fstH, fstB, charged⟩)
       ⟨selReady, aOk, growsHome, growsBind, reachH, hHome.fresh, hHome.home, copyOut,

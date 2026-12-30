@@ -122,33 +122,63 @@ public theorem exec_more {width fuel more : Nat} {input : ExecInput width}
     Flat.exec input.ctx more input.code input.state = out := by
   obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le le
   have hMono :=
-    Flat.exec_fuel_mono input.ctx fuel k input.code input.state
+    Flat.exec_fuel_mono fuel k
       (by
         rw [h]
         exact fueled)
   rw [hMono, h]
 
+/-- Execution parameters for sequencing a normal-ending statement with a second statement. This
+is data. -/
+public structure SeqNormal (width : Nat) where
+  /-- execution input for the first statement -/
+  input : ExecInput width
+  /-- second statement in the sequence -/
+  second : Flat.Stmt
+  /-- fuel used by the first statement -/
+  fuel₁ : Nat
+  /-- fuel used by the second statement -/
+  fuel₂ : Nat
+  /-- state reached after the first statement -/
+  mid : Flat.State width
+  /-- outcome produced by the second statement -/
+  out : Flat.Outcome width
+
 /-- A sequence whose first statement falls through runs its second from the state after it. -/
--- readability-allow: binders (public LowerSimFresh API called by LowerCtExpr and LowerSimControlProofs)
-public theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : Nat}
-    {first second : Flat.Stmt} {st mid : Flat.State width} {out : Flat.Outcome width}
-    (h₁ : Flat.exec ctx fuel₁ first st = .normal mid) (h₂ : Flat.exec ctx fuel₂ second mid = out)
-    (fueled : out ≠ .outOfFuel) :
-    Flat.exec ctx (max fuel₁ fuel₂ + 1) (.seq first second) st = out := by
-  have hFirst := exec_more (input := ⟨ctx, first, st⟩) h₁ (by simp) (Nat.le_max_left fuel₁ fuel₂)
-  have hSecond := exec_more (input := ⟨ctx, second, mid⟩) h₂ fueled (Nat.le_max_right fuel₁ fuel₂)
+public theorem exec_seq_normal {width : Nat} (seq : SeqNormal width)
+    (h₁ : Flat.exec seq.input.ctx seq.fuel₁ seq.input.code seq.input.state = .normal seq.mid)
+    (h₂ : Flat.exec seq.input.ctx seq.fuel₂ seq.second seq.mid = seq.out)
+    (fueled : seq.out ≠ .outOfFuel) :
+    Flat.exec seq.input.ctx (max seq.fuel₁ seq.fuel₂ + 1) (.seq seq.input.code seq.second)
+        seq.input.state =
+      seq.out := by
+  have hFirst := exec_more (input := seq.input) h₁ (by simp) (Nat.le_max_left seq.fuel₁ seq.fuel₂)
+  have hSecond :=
+    exec_more (input := ⟨seq.input.ctx, seq.second, seq.mid⟩) h₂ fueled
+      (Nat.le_max_right seq.fuel₁ seq.fuel₂)
   simp only [Flat.exec, hFirst, hSecond]
 
+/-- Execution parameters for sequencing a non-normal statement with a skipped second statement.
+This is data. -/
+public structure SeqStop (width : Nat) where
+  /-- execution input for the first statement -/
+  input : ExecInput width
+  /-- second statement in the sequence -/
+  second : Flat.Stmt
+  /-- fuel used by the first statement -/
+  fuel : Nat
+  /-- non-normal outcome of the first statement -/
+  out : Flat.Outcome width
+
 /-- A sequence whose first statement does not fall through ends as it does. -/
--- readability-allow: binders (public LowerSimFresh API called by LowerCtExpr and LowerSimControlProofs)
-public theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat}
-    {first second : Flat.Stmt} {st : Flat.State width} {out : Flat.Outcome width}
-    (h : Flat.exec ctx fuel first st = out) (stops : ∀ mid, out ≠ .normal mid) :
-    Flat.exec ctx (fuel + 1) (.seq first second) st = out := by
-  cases out <;>
-    first
-    | exact absurd rfl (stops _)
-    | simp only [Flat.exec, h]
+public theorem exec_seq_stop {width : Nat} (seq : SeqStop width)
+    (h : Flat.exec seq.input.ctx seq.fuel seq.input.code seq.input.state = seq.out)
+    (stops : ∀ mid, seq.out ≠ .normal mid) :
+    Flat.exec seq.input.ctx (seq.fuel + 1) (.seq seq.input.code seq.second) seq.input.state =
+      seq.out := by
+  cases ho : seq.out <;> rw [ho] at h stops
+  · exact absurd rfl (stops _)
+  all_goals simp only [Flat.exec, h]
 
 /-- A sequence that starts with `tick n` runs the rest from the state with `n` more cost. -/
 public theorem exec_tick {width : Nat} {ctx : Flat.Ctx width} {fuel n : Nat} {rest : Flat.Stmt}
@@ -246,41 +276,52 @@ public theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v 
   · rw [mem]
     exact h
 
+/-- Agreement between two Flat states on every component read by `Inv`. This is proof-only
+evidence. -/
+public structure InvFrameEq {width : Width} (run : Run width) (scope : Scope)
+    (fst fst' : Flat.State width.bits) : Prop where
+  /-- cell slots and hidden slots agree -/
+  slots :
+    ∀ n,
+      (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
+        fst'.frame.slots n = fst.frame.slots n
+  /-- memory agrees -/
+  mem : fst'.mem = fst.mem
+  /-- world agrees -/
+  world : fst'.world = fst.world
+  /-- frame data address agrees -/
+  dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr
+  /-- cost agrees -/
+  cost : fst'.cost = fst.cost
+
 /-- `Inv` reads only the slots of the cells and the hidden pointer, the memory, the world and the
 data block's address of the Flat state, so a state that agrees with it on those keeps it. -/
--- readability-allow: binders (public LowerSimFresh API called by LowerSimCall)
-public theorem Inv.frame (inv : Inv run scope alloc st fst)
-    (slots :
-      ∀ n,
-        (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
-          fst'.frame.slots n = fst.frame.slots n)
-    (mem : fst'.mem = fst.mem) (world : fst'.world = fst.world)
-    (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) (cost : fst'.cost = fst.cost) :
+public theorem Inv.frame (inv : Inv run scope alloc st fst) (eq : InvFrameEq run scope fst fst') :
     Inv run scope alloc st fst' :=
   { inv with
     cells :=
       ⟨inv.cells.1, fun i cell v hc hv =>
         (inv.cells.2 i cell v hc hv).congr
           (fun n memCell =>
-            slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, memCell⟩)))
-          mem⟩
-    hidden := fun n h => (slots n (.inr h)).trans (inv.hidden n h)
-    dataAddr := dataAddr.trans inv.dataAddr
+            eq.slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, memCell⟩)))
+          eq.mem⟩
+    hidden := fun n h => (eq.slots n (.inr h)).trans (inv.hidden n h)
+    dataAddr := eq.dataAddr.trans inv.dataAddr
     spans := by
-      rw [mem]
+      rw [eq.mem]
       exact inv.spans
     hiddenBuf := by
-      rw [mem]
+      rw [eq.mem]
       exact inv.hiddenBuf
     regions := by
-      rw [mem]
+      rw [eq.mem]
       exact inv.regions
-    world := world.trans inv.world
+    world := eq.world.trans inv.world
     cost := by
-      rw [cost]
+      rw [eq.cost]
       exact inv.cost
     untouched := by
-      rw [mem]
+      rw [eq.mem]
       exact inv.untouched }
 
 /-! ## What a part leaves alone -/
@@ -559,8 +600,8 @@ public theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width}
 public theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) :
     Inv run scope alloc st fst' :=
   inv.frame
-    (fun n mem => h.slots n (mem.elim (inv.allocated.slots n · |>.1) (inv.allocated.hidden n)))
-    h.mem h.world h.dataAddr h.cost
+    ⟨fun n mem => h.slots n (mem.elim (inv.allocated.slots n · |>.1) (inv.allocated.hidden n)),
+      h.mem, h.world, h.dataAddr, h.cost⟩
 
 /-- Code that changes only temporaries keeps what every term keeps. -/
 public theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') :
@@ -591,7 +632,7 @@ public abbrev AtomOperandRun {width : Width} (run : Run width) (alloc : Alloc) (
     OnlyFresh alloc fst fst' ∧ op.eval fst'.frame = BitVec.ofNat width.bits (s.word width n)
 
 /-- Inputs for proving `atomOperand_word` in one of its cases. This is data. -/
-private structure AtomWordCase (width : Width) where
+public structure AtomWordCase (width : Width) where
   /-- the run environment -/
   run : Run width
   /-- the current variable scope -/
@@ -792,7 +833,7 @@ private theorem atomOperand_frame_exec {width : Width} {caseData : AtomWordCase 
     simp only [seqs, Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
       req.inv.dataAddr, req.wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
       BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, req.readable, readNat]
-    rw [exec_canonOf_word (n := caseData.val) _ 0]
+    rw [exec_canonOf_word (run := ⟨_, 0, _⟩) (n := caseData.val)]
     · simp only [Flat.Frame.set, Flat.Outcome.normal.injEq, Flat.State.mk.injEq,
         Flat.Frame.mk.injEq, and_true]
       funext k
@@ -873,24 +914,29 @@ private theorem atomOperand_word_var_frame {width : Width} {caseData : AtomWordC
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code
 runs, and the code changes only temporaries. -/
--- readability-allow: binders (public LowerSimFresh API called by LowerCtAtoms, LowerSimControlProofs, LowerSimLoop, LowerSimSwitch, and LowerSimValueProofs)
-public theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : Flat.Stmt}
-    {op : Flat.Operand} {after : Alloc}
-    (lowered : atomOperand scope a alloc = .ok ((code, op), after)) {s : Scalar} {n : Nat}
-    (value : a.eval width st.cells = some (.scalar s n)) :
-    ∃ fuel fst', AtomOperandRun run alloc code op fst s n fuel fst' := by
-  let caseData : AtomWordCase width := ⟨run, scope, alloc, st, fst, code, op, after, s, n⟩
+public theorem atomOperand_word (caseData : AtomWordCase width)
+    (inv : Inv caseData.run caseData.scope caseData.alloc caseData.st caseData.fst) {a : Atom}
+    (lowered :
+      atomOperand caseData.scope a caseData.alloc =
+        .ok ((caseData.code, caseData.op), caseData.after))
+    (value : a.eval width caseData.st.cells = some (.scalar caseData.scalar caseData.val)) :
+    ∃ fuel fst',
+      AtomOperandRun caseData.run caseData.alloc caseData.code caseData.op caseData.fst
+        caseData.scalar caseData.val fuel fst' := by
   cases a with
   | unit => simp [Atom.eval] at value
   | lit ty' litVal => exact atomOperand_word_lit (caseData := caseData) ⟨inv, lowered, value⟩
   | var idx =>
     simp only [Atom.eval] at value
-    cases hv : scope.vars[idx]? with
+    cases hv : caseData.scope.vars[idx]? with
     | none => simp [atomOperand, atomSrc, varSrc, hv, M.bind_ok] at lowered
     | some
       v =>
-      have cell : (cellsOf run scope)[idx]? = some (varCell width run.dataAddr v) := by
-        have hlt : idx < (scope.vars.map (varCell width run.dataAddr)).length := by
+      have cell :
+        (cellsOf caseData.run caseData.scope)[idx]? =
+          some (varCell width caseData.run.dataAddr v) := by
+        have hlt :
+          idx < (caseData.scope.vars.map (varCell width caseData.run.dataAddr)).length := by
           simp [(List.getElem?_eq_some_iff.1 hv).1]
         simp [cellsOf, List.getElem?_append_left hlt, hv]
       have holds := inv.cells.2 idx _ _ cell value

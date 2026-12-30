@@ -25,7 +25,7 @@ public def _root_.Millipede.Check.Ctx.withLoop (ctx : Check.Ctx) (b : Bool)
     inLoop := b, callable }
 
 /-- Loop flag and callable-signature list overrides ignored by the borrow checker. This is data. -/
-private structure LoopOverride where
+public structure LoopOverride where
   /-- whether the type checker treats the term as inside a loop -/
   inLoop : Bool
   /-- the function signatures visible to the type checker -/
@@ -181,10 +181,9 @@ end
 
 /-- The borrow checker gives the same answer whether or not a term is inside a loop or which
 callable signatures are in scope. -/
--- readability-allow: binders (public LowerSimLoopCheck API called by LowerCt, LowerCtExpr)
-public theorem borrowExp_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (loans : List Loan) (live : List Nat) (e : Exp) :
-    borrowExp (ctx.withLoop b c) loans live e = borrowExp ctx loans live e :=
-  borrowExp_override (over := ⟨b, c⟩) e
+public theorem borrowExp_inLoop {ctx : Check.Ctx} (over : LoopOverride) {loans : List Loan}
+    {live : List Nat} (e : Exp) :
+    borrowExp (ctx.withLoop over.inLoop over.callable) loans live e = borrowExp ctx loans live e :=
+  borrowExp_override (over := over) e
 
 end Millipede.Borrow

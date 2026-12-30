@@ -288,7 +288,7 @@ public structure SpanAt (width : Width) (ty₀ : Ty) (base : Nat) (s : Borrow.No
         runIn width ty addr s.run = some (lo, len)
 
 /-- A borrow span paired with its resolved byte range. This is data. -/
-private structure LocatedSpan where
+public structure LocatedSpan where
   /-- the borrow span -/
   span : Borrow.NoAlias.Span
   /-- the first byte of the span -/
@@ -412,33 +412,41 @@ private theorem selAddr_split {width : Width} {ty₀ : Ty} {base head addr : Nat
   obtain ⟨step, hStep, hTail⟩ := Option.bind_eq_some_iff.1 hCons
   exact ⟨common, step, ⟨hCommon, hStep, hTail⟩⟩
 
+/-- Proof obligations for showing two located spans in one cell are disjoint. This is proof-only
+evidence. -/
+public structure SpanApartReq (width : Width) (ty₀ : Ty) (base : Nat) (first second : LocatedSpan) :
+    Prop where
+  /-- first span lies at `first.lo` with length `first.len` -/
+  firstAt : SpanAt width ty₀ base first.span first.lo first.len
+  /-- second span lies at `second.lo` with length `second.len` -/
+  secondAt : SpanAt width ty₀ base second.span second.lo second.len
+  /-- neither span meets the other below a prefix path -/
+  noOverlap :
+    (first.span.path.sel.isPrefixOf second.span.path.sel && first.span.meetBelow second.span ||
+        second.span.path.sel.isPrefixOf first.span.path.sel && second.span.meetBelow first.span) =
+      false
+
 /-- Two spans in one cell that do not overlap share no byte. -/
--- readability-allow: binders (public LowerSimLayout API called by LowerSimCallArgs)
-public theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base la na lb nb : Nat}
-    {a b : Borrow.NoAlias.Span} (ha : SpanAt width ty₀ base a la na)
-    (hb : SpanAt width ty₀ base b lb nb)
-    (no :
-      (a.path.sel.isPrefixOf b.path.sel && a.meetBelow b ||
-          b.path.sel.isPrefixOf a.path.sel && b.meetBelow a) =
-        false) :
-    na = 0 ∨ nb = 0 ∨ la + na ≤ lb ∨ lb + nb ≤ la := by
+public theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {locA locB : LocatedSpan}
+    (req : SpanApartReq width ty₀ base locA locB) :
+    locA.len = 0 ∨ locB.len = 0 ∨ locA.lo + locA.len ≤ locB.lo ∨ locB.lo + locB.len ≤ locA.lo := by
+  have no := req.noOverlap
   simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff] at no
   obtain ⟨no₁, no₂⟩ := no
-  let locA : LocatedSpan := ⟨a, la, na⟩
-  let locB : LocatedSpan := ⟨b, lb, nb⟩
-  by_cases p₁ : a.path.sel <+: b.path.sel
+  by_cases p₁ : locA.span.path.sel <+: locB.span.path.sel
   · exact
       SpanAt.apart_below (first := locA) (second := locB)
-        ⟨ha, hb, p₁, no₁.resolve_left (by simpa using p₁)⟩
-  by_cases p₂ : b.path.sel <+: a.path.sel
-  · have hApart : nb = 0 ∨ na = 0 ∨ lb + nb ≤ la ∨ la + na ≤ lb :=
+        ⟨req.firstAt, req.secondAt, p₁, no₁.resolve_left (by simpa using p₁)⟩
+  by_cases p₂ : locB.span.path.sel <+: locA.span.path.sel
+  · have hApart :
+      locB.len = 0 ∨ locA.len = 0 ∨ locB.lo + locB.len ≤ locA.lo ∨ locA.lo + locA.len ≤ locB.lo :=
       SpanAt.apart_below (first := locB) (second := locA)
-        ⟨hb, ha, p₂, no₂.resolve_left (by simpa using p₂)⟩
+        ⟨req.secondAt, req.firstAt, p₂, no₂.resolve_left (by simpa using p₂)⟩
     omega
   -- the paths part ways, at two different parts of one value
-  obtain ⟨split, hSplit⟩ := parting a.path.sel b.path.sel p₁ p₂
-  obtain ⟨addrA, tyA, placeA⟩ := SpanAt.witness (loc := locA) ha
-  obtain ⟨addrB, tyB, placeB⟩ := SpanAt.witness (loc := locB) hb
+  obtain ⟨split, hSplit⟩ := parting locA.span.path.sel locB.span.path.sel p₁ p₂
+  obtain ⟨addrA, tyA, placeA⟩ := SpanAt.witness (loc := locA) req.firstAt
+  obtain ⟨addrB, tyB, placeB⟩ := SpanAt.witness (loc := locB) req.secondAt
   have sa := placeA.sel
   have sb := placeB.sel
   rw [hSplit.leftEq] at sa
@@ -454,7 +462,6 @@ public theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base la na lb nb : Nat
     selAddr_within width split.rightTail stepB.2 (commonA.1 + stepB.1) addrB tyB splitB.tailSel
   have hRunA := runIn_within placeA.run
   have hRunB := runIn_within placeB.run
-  dsimp only [locA, locB] at hRunA hRunB
   omega
 
 end Millipede.Lower.Sim

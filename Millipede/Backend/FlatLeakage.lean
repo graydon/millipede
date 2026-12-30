@@ -150,7 +150,7 @@ private theorem Stmt.leak_fuel_succ {width : Nat} {lctx : LeakCtx width} (fuel :
       simp only [Stmt.leak] at h ⊢
       cases hex : exec lctx.ctx n first st <;> simp [hex] at h
       all_goals
-        rw [exec_fuel_mono lctx.ctx n 1 first st (by simp [hex]), hex]
+        rw [exec_fuel_mono n 1 (by simp [hex]), hex]
         cases hl : Stmt.leak lctx n first st <;> simp [hl] at h
         rw [ih first st (by simp [hl]), hl]
       · simp [ih second _ h]
@@ -166,7 +166,7 @@ private theorem Stmt.leak_fuel_succ {width : Nat} {lctx : LeakCtx width} (fuel :
       simp only [Stmt.leak] at h ⊢
       cases hex : exec lctx.ctx n body st <;> simp [hex] at h
       all_goals
-        rw [exec_fuel_mono lctx.ctx n 1 body st (by simp [hex]), hex]
+        rw [exec_fuel_mono n 1 (by simp [hex]), hex]
         cases hl : Stmt.leak lctx n body st <;> simp [hl] at h
         rw [ih body st (by simp [hl]), hl]
       · rename_i depth st' _
@@ -201,6 +201,6 @@ This follows from `exec_fuel_mono`. -/
 public theorem exec_fuel_le {width f₁ f₂ : Nat} {ctx : Ctx width} {stmt : Stmt} {st : State width}
     (hle : f₁ ≤ f₂) (hne : exec ctx f₁ stmt st ≠ .outOfFuel) :
     exec ctx f₂ stmt st = exec ctx f₁ stmt st := by
-  simpa [Nat.add_sub_of_le hle] using exec_fuel_mono ctx f₁ (f₂ - f₁) stmt st hne
+  simpa [Nat.add_sub_of_le hle] using exec_fuel_mono f₁ (f₂ - f₁) hne
 
 end Millipede.Flat

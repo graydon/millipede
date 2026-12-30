@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimWide
-import Millipede.Compile.LowerSimWideBinArith
+public import Millipede.Compile.LowerSimWideBinArith
 import Millipede.Core.Sem
 
 /-!
@@ -2457,63 +2457,28 @@ private theorem binWide_div_reaches {c : WideBinCtx} (req : WideBinReq c)
   · exact binWide_udiv_reaches req hop hTy hbNe0
   · exact binWide_sdiv_reaches req hop hTy hbNe0
 
-/-- Repackages a four-conjunct non-membership hypothesis into `NotInWideOps`. -/
-private theorem NotInWideOps.of_and {slot : Nat} {alo ahi blo bhi : Flat.Operand}
-    (h :
-      slot ∉ operandSlots alo ∧
-        slot ∉ operandSlots ahi ∧ slot ∉ operandSlots blo ∧ slot ∉ operandSlots bhi) :
-    NotInWideOps slot alo ahi blo bhi := by
-  obtain ⟨hAlo, hAhi, hRhs⟩ := h
-  exact ⟨hAlo, hAhi, hRhs.1, hRhs.2⟩
-
-/-- Running `binWideCode` computes the 64-bit wide binary operation into `(rlo, rhi)`. -/
--- readability-allow: binders (public LowerSimWideBin API called by LowerSimValueProofs)
-public theorem binWideCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {code : Flat.Stmt}
-    {op : Core.BinOp} {ty : Scalar} {rlo rhi : Nat} {alo ahi blo bhi : Flat.Operand}
-    {st : Flat.State 32} {a b : Nat} {v : Val} (hty : ty = .u64 ∨ ty = .i64)
-    (lowered : binWideCode op ty rlo rhi alo ahi blo bhi alloc = .ok (code, after))
-    (hrlo_lt : rlo < alloc.nextSlot) (hrhi_lt : rhi < alloc.nextSlot) (hrNe : rlo ≠ rhi)
-    (aloBelow : ∀ m ∈ operandSlots alo, m < alloc.nextSlot)
-    (ahiBelow : ∀ m ∈ operandSlots ahi, m < alloc.nextSlot)
-    (bloBelow : ∀ m ∈ operandSlots blo, m < alloc.nextSlot)
-    (bhiBelow : ∀ m ∈ operandSlots bhi, m < alloc.nextSlot)
-    (rloNot :
-      rlo ∉ operandSlots alo ∧
-        rlo ∉ operandSlots ahi ∧ rlo ∉ operandSlots blo ∧ rlo ∉ operandSlots bhi)
-    (rhiNot :
-      rhi ∉ operandSlots alo ∧
-        rhi ∉ operandSlots ahi ∧ rhi ∉ operandSlots blo ∧ rhi ∉ operandSlots bhi)
-    (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) (halo : alo.eval st.frame = BitVec.ofNat 32 (a % 2 ^ 32))
-    (hahi : ahi.eval st.frame = BitVec.ofNat 32 (a / 2 ^ 32))
-    (hblo : blo.eval st.frame = BitVec.ofNat 32 (b % 2 ^ 32))
-    (hbhi : bhi.eval st.frame = BitVec.ofNat 32 (b / 2 ^ 32))
-    (happly : Core.BinOp.apply .w32 op ty a b = some v)
-    (hne : op ≠ .eq ∧ op ≠ .ne ∧ op ≠ .lt ∧ op ≠ .le) :
-    WidePairPost ctx alloc after code rlo rhi st v := by
-  let args : WideBinArgs alloc rlo rhi alo ahi blo bhi st.frame a b :=
-    ⟨hrlo_lt, hrhi_lt, hrNe, aloBelow, ahiBelow, bloBelow, bhiBelow, NotInWideOps.of_and rloNot,
-      NotInWideOps.of_and rhiNot, ha, hb, halo, hahi, hblo, hbhi⟩
-  let req :
-    WideBinReq ⟨ctx, alloc, after, code, op, ty, rlo, rhi, alo, ahi, blo, bhi, st, a, b, v⟩ :=
-    ⟨hty, lowered, args, happly⟩
-  cases op with
+/-- Running `binWideCode` computes the 64-bit wide binary operation into `(c.dstLo, c.dstHi)`. -/
+public theorem binWideCode_reaches {c : WideBinCtx} (req : WideBinReq c)
+    (hne : c.op ≠ .eq ∧ c.op ≠ .ne ∧ c.op ≠ .lt ∧ c.op ≠ .le) :
+    WidePairPost c.flatCtx c.alloc c.after c.code c.dstLo c.dstHi c.startState c.resultVal := by
+  cases hop : c.op with
   | eq
   | ne
   | lt
-  | le => simp at hne
-  | add => exact binWide_add_reaches req (.inl rfl)
-  | addW => exact binWide_add_reaches req (.inr rfl)
-  | sub => exact binWide_sub_reaches req (.inl rfl)
-  | subW => exact binWide_sub_reaches req (.inr rfl)
-  | mul => exact binWide_mul_reaches req (.inl rfl)
-  | mulW => exact binWide_mul_reaches req (.inr rfl)
-  | mulHi => exact binWide_mulHi_reaches req rfl
-  | band => exact binWide_bits_reaches req (.inl rfl)
-  | bor => exact binWide_bits_reaches req (.inr (.inl rfl))
-  | bxor => exact binWide_bits_reaches req (.inr (.inr rfl))
-  | shl => exact binWide_shl_reaches req rfl
-  | shr => exact binWide_shr_reaches req rfl
-  | div => exact binWide_div_reaches req (.inl rfl)
-  | mod => exact binWide_div_reaches req (.inr rfl)
+  | le => simp [hop] at hne
+  | add => exact binWide_add_reaches req (.inl hop)
+  | addW => exact binWide_add_reaches req (.inr hop)
+  | sub => exact binWide_sub_reaches req (.inl hop)
+  | subW => exact binWide_sub_reaches req (.inr hop)
+  | mul => exact binWide_mul_reaches req (.inl hop)
+  | mulW => exact binWide_mul_reaches req (.inr hop)
+  | mulHi => exact binWide_mulHi_reaches req hop
+  | band => exact binWide_bits_reaches req (.inl hop)
+  | bor => exact binWide_bits_reaches req (.inr (.inl hop))
+  | bxor => exact binWide_bits_reaches req (.inr (.inr hop))
+  | shl => exact binWide_shl_reaches req hop
+  | shr => exact binWide_shr_reaches req hop
+  | div => exact binWide_div_reaches req (.inl hop)
+  | mod => exact binWide_div_reaches req (.inr hop)
 
 end Millipede.Lower.Sim

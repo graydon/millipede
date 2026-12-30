@@ -2386,21 +2386,6 @@ private theorem CCallSetup.realises_hidden (S : CCallSetup) {b : Nat}
   · rw [hw]
     exact finRep
 
-/-- Inputs of `callView` packed for decomposing `.represents = true`. This is data. -/
-private structure CallViewSite where
-  /-- the target word width -/
-  width : Width
-  /-- the Core signature -/
-  sig : Sig
-  /-- the ABI convention -/
-  conv : Convention
-  /-- the Core argument values -/
-  vals : List Val
-  /-- the machine argument words -/
-  words : List Nat
-  /-- the entry memory -/
-  mem : Memory
-
 /-- Decomposed parts of `callView ... .represents = true`. This is proof-only evidence. -/
 private structure CallViewOk (v : CallViewSite) : Prop where
   /-- the argument word count matches `v.conv.argWords` -/
@@ -2435,19 +2420,36 @@ private theorem callView_ok {v : CallViewSite}
   have ⟨lenOk, argsRep⟩ := hCore
   exact ⟨lenOk, argsRep, hiddenOk, apartOk⟩
 
+/-- Context, C entry metadata, and free-stack predicate for `cCallMeaning_realises`. This is
+data. -/
+public structure CCallSpec where
+  /-- Core evaluation context supplying width, environment, and oracle -/
+  ctx : Ctx
+  /-- target address of the C entry -/
+  addr : Nat
+  /-- external symbol name of the C function -/
+  sym : String
+  /-- Core signature of the C function -/
+  sig : Sig
+  /-- compiled C entry descriptor -/
+  entry : CEntry
+  /-- free-stack address predicate -/
+  free : Nat → Bool
+
 /-- A machine's call of the C entry that `CEntry.ofSig` makes from a signature realises Core's
 extern call of the function. Both answer from the oracle, and the machine's outcome, with its
 result words cut to the bytes of the result, represents Core's. -/
--- readability-allow: binders (public API called by Millipede/Link/Realise.lean and Millipede/Tests/Axioms.lean)
-public theorem cCallMeaning_realises {width : Width} (oracle : Oracle) {addr : Nat} {sym : String}
-    {sig : Sig} {entry : CEntry} (made : CEntry.ofSig addr sym sig width = .ok entry) (core : Env)
-    (free : Nat → Bool) :
-    RealisesC width free sig (({ width, env := core, oracle } : Ctx).callExtern (.cfn sym) sig)
+public theorem cCallMeaning_realises (spec : CCallSpec)
+    (made : CEntry.ofSig spec.addr spec.sym spec.sig spec.ctx.width = .ok spec.entry) :
+    RealisesC spec.ctx.width spec.free spec.sig (spec.ctx.callExtern (.cfn spec.sym) spec.sig)
       fun world words mem out =>
-      cCallMeaning oracle entry world (words.map (BitVec.ofNat width.bits)) mem = some out := by
+      cCallMeaning spec.ctx.oracle spec.entry world (words.map (BitVec.ofNat spec.ctx.width.bits))
+          mem =
+        some out := by
   intro conv convOk vals world r words mem bounded represents freeOk called
   simp only [CEntry.ofSig, convOk, except_bind_ok, pure, Except.pure, Except.ok.injEq] at made
-  obtain ⟨_, rfl, rfl⟩ := made
+  obtain ⟨_, rfl, hEntry⟩ := made
+  rw [← hEntry]
   obtain ⟨paramsOk, resultOk⟩ := ofSig_parts convOk
   simp only [Ctx.callExtern, Bool.true_or, ↓reduceIte, Bool.not_true, Bool.and_false,
     Bool.false_eq_true] at called
@@ -2455,32 +2457,35 @@ public theorem cCallMeaning_realises {width : Width} (oracle : Oracle) {addr : N
   next ps
     hps =>
     generalize hout :
-      World.callExtern oracle world ⟨.cfn sym, ps.flatMap (·.words), ps.flatMap (·.bytes)⟩ =
+      World.callExtern spec.ctx.oracle world
+        ⟨.cfn spec.sym, ps.flatMap (·.words), ps.flatMap (·.bytes)⟩ =
       outc at called
     split at called <;> try cases called
     next written hwr =>
       split at called <;> try cases called
       next result
         hres =>
-        have cv := callView_ok (v := ⟨width, sig, conv, vals, words, mem⟩) represents
-        have argNats : (words.map (BitVec.ofNat width.bits)).map (·.toNat) = words :=
+        have cv := callView_ok (v := ⟨spec.ctx.width, spec.sig, conv, vals, words, mem⟩) represents
+        have argNats : (words.map (BitVec.ofNat spec.ctx.width.bits)).map (·.toNat) = words :=
           List.ext_getElem (by simp) fun _ _ _ => by
             simp [Nat.mod_eq_of_lt (bounded _ (List.getElem_mem _))]
         let S : CCallSetup :=
-          ⟨width, oracle, addr, sym, sig, conv, world, words, mem, vals, ps, outc, written, result,
-            resultOk, argNats, cv.lenOk, cv.argsRep, cv.hiddenOk, cv.apartOk, paramsOk, hps,
-            bounded, hwr, hres, hout, free⟩
+          ⟨spec.ctx.width, spec.ctx.oracle, spec.addr, spec.sym, spec.sig, conv, world, words, mem,
+            vals, ps, outc, written, result, resultOk, argNats, cv.lenOk, cv.argsRep, cv.hiddenOk,
+            cv.apartOk, paramsOk, hps, bounded, hwr, hres, hout, spec.free⟩
         by_cases nh : ∀ b, conv.result ≠ .hidden b
         · obtain ⟨out, realised⟩ := S.realises_no_hidden nh
           exact
-            ⟨{ results := cutResults width sig out.results, mem := out.mem, world := out.world },
+            ⟨{ results := cutResults spec.ctx.width spec.sig out.results, mem := out.mem,
+               world := out.world },
               ⟨out, realised.called, rfl⟩, realised.world, realised.result, realised.finals,
               realised.regions, realised.untouched⟩
         · obtain ⟨b, hr⟩ : ∃ b, conv.result = .hidden b :=
             Classical.byContradiction fun h => nh fun b hb => h ⟨b, hb⟩
           obtain ⟨out, realised⟩ := S.realises_hidden hr
           exact
-            ⟨{ results := cutResults width sig out.results, mem := out.mem, world := out.world },
+            ⟨{ results := cutResults spec.ctx.width spec.sig out.results, mem := out.mem,
+               world := out.world },
               ⟨out, realised.called, rfl⟩, realised.world, realised.result, realised.finals,
               realised.regions, realised.untouched⟩
 

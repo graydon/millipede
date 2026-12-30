@@ -905,7 +905,8 @@ private theorem assign_sim_after_rhs {width : Width} (c : AssignAfterRhsCtx widt
       c.lowParts.afterRes _ _ ready.lOk.ccOk
   have invR' := ready.norm.inv.realloc (ready.before.inv.allocated.grow (g1.trans (g2.trans g3)))
   have hPlace :=
-    resolvePlace_found invR' ready.before.agrees c.place
+    resolvePlace_found (c := ⟨c.base.run, c.base.low.scope, c.lowParts.afterRhs, c.stRhs, c.fstRhs⟩)
+      invR' ready.before.agrees c.place
       ⟨ready.lOk.rOk, ready.typedP, by
         simpa [ready.before.inv.scopeWidth, ready.before.inv.runOk.coreWidth] using ready.resolved⟩
   obtain ⟨fstP, found⟩ := hPlace.found
@@ -968,7 +969,9 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
   have g3 := simGrows_lowerExp lOk.rhsOk
   have g4 := grows_resolvePlace low.scope p l.afterRhs l.res l.afterRes lOk.rOk
   have g5 := grows_copy low.scope.width l.res.ty l.tempSrc l.res.loc.dest l.afterRes _ _ lOk.ccOk
-  obtain ⟨home, shape, srcIs⟩ := tempFor_shape (by simpa [r0Ty] using lOk.tempOk)
+  obtain ⟨home, shape, srcIs⟩ :=
+    tempFor_shape ⟨l.tempCode, l.tempDest, l.tempSrc, l.afterTemp⟩
+      (by simpa [r0Ty] using lOk.tempOk)
   simp only [Exp.eval] at eval
   cases evalR : rhs.eval run.core st.tick with
   | none => simp [evalR] at eval

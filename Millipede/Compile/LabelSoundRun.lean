@@ -2093,7 +2093,8 @@ private theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabe
     | externC _
     | syscall _ =>
       rw [hcal] at hcall
-      exact callExtern_refFree (by simpa only [Ctx.call] using hcall)
+      exact
+        callExtern_refFree ⟨_, _, spec.head.sig, _, st.world⟩ (by simpa only [Ctx.call] using hcall)
   have written :=
     holds.writeBack (pc := ce.pc)
       (fun i ty v hty ex hv => by

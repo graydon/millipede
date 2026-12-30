@@ -403,7 +403,7 @@ private theorem copy_slot_mem_narrow {ctx : Flat.Ctx width.bits} {c : NarrowLoad
           c.fst.frame.set c.dstSlot
             (BitVec.ofNat width.bits (c.scalar.word width c.payload)) } := by
     refine ⟨2, ?_⟩
-    rw [exec_canonOf_word ctx 0 c.scalar c.dstSlot c.payload _
+    rw [exec_canonOf_word ⟨ctx, 0, _⟩ c.scalar c.dstSlot (n := c.payload)
         (by
           simp only [Frame.set_slots, ↓reduceIte, natBytes_word, Layout.bytesToNat_natBytes,
             BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le mLt pLe), Nat.pow_mul,
@@ -1561,24 +1561,35 @@ public theorem Stored.prefix {fst fst₁ fst₂ : Flat.State width.bits}
     cases lo <;> cases hi <;> (try exact False.elim h)
     exact stored_prefix_wide fresh h
 
--- readability-allow: binders (public LowerSimCopy API called by LowerSimValueProofs)
+/-- Proof obligations for `toDest_stored`. This is proof-only evidence. -/
+public structure ToDestOk {width : Width} (run : Run width) (scope : Scope) (mid after : Alloc)
+    (make : Nat → Flat.Stmt) (word : Nat) (v : Val) (fst : Flat.State width.bits) (ty : Ty)
+    (dest : Dest) (code : Flat.Stmt) : Prop where
+  /-- the value is admitted by its type -/
+  admits : ty.admits width v = true
+  /-- the value encodes as machine word `word` -/
+  isWord : wordOf width (homeIn run scope) ty v = some word
+  /-- `make t` computes `word` into slot `t` -/
+  makes :
+    ∀ t,
+      Reaches run.flat (make t) fst
+        { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) }
+  /-- `toDest` lowered to `(code, after)` -/
+  lowered : toDest width ty dest make mid = .ok (code, after)
+
 /-- `toDest` stores the word that `make` computes at the destination. -/
 public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {word : Nat}
-    (ready : StoreReady run scope mid st fst ty dest) (admits : ty.admits width v = true)
-    (isWord : wordOf width (homeIn run scope) ty v = some word)
-    (makes :
-      ∀ t,
-        Reaches run.flat (make t) fst
-          { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
-    (lowered : toDest width ty dest make mid = .ok (code, after)) :
+    (ready : StoreReady run scope mid st fst ty dest)
+    (ok : ToDestOk run scope mid after make word v fst ty dest code) :
     ∃ fst', Reaches run.flat code fst fst' ∧ Stored (homeIn run scope) mid ty v fst fst' dest := by
+  have lowered := ok.lowered
   cases dest with
   | none =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
   | slot n =>
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
-    exact ⟨_, makes n, _, OnlyFresh.refl _ _, admits, word, isWord, by simp⟩
+    exact ⟨_, ok.makes n, _, OnlyFresh.refl _ _, ok.admits, word, ok.isWord, by simp⟩
   | pair _
   | wide _ _ =>
     simp only [toDest] at lowered
@@ -1597,7 +1608,7 @@ public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {wor
       copy_stored_flat (ctx := run.flat) (alloc := mid) (fst := fst₁) (src :=
         .word (.slot mid.nextSlot))
         { grows := by simp
-          holds := ⟨admits, word, isWord, by simp [fst₁, Flat.Operand.eval]⟩
+          holds := ⟨ok.admits, word, ok.isWord, by simp [fst₁, Flat.Operand.eval]⟩
           srcBelow := by simp [srcSlots]
           destBelow := fun n h => by
             simp only [destReads, List.mem_singleton] at h
@@ -1611,7 +1622,7 @@ public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {wor
             exact DestOk.room ready pos
           pairApart := ⟨nofun, nofun, nofun⟩
           memApart := nofun } hStep.first nofun
-    exact ⟨fst₂, (makes _).seq reach, Stored.prefix fresh (by simp [destReads, bBelow]) stored⟩
+    exact ⟨fst₂, (ok.makes _).seq reach, Stored.prefix fresh (by simp [destReads, bBelow]) stored⟩
 
 /-- Any slots in `atomWide`'s result operands were allocated before it finished. -/
 public theorem atomWide_below {alloc after : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
@@ -1837,22 +1848,48 @@ private theorem atomWide_word_mem {c : AtomWideMemCtx width} (req : AtomWideMemR
   · simp [Flat.Operand.eval, Frame.set_slots, info.bits32]
   · simp [Flat.Operand.eval, Frame.set_slots, info.bits32, Nat.mod_eq_of_lt hMod2]
 
--- readability-allow: binders (public LowerSimCopy API called by LowerSimCallArgs, LowerSimLoop, LowerSimSwitch, LowerSimValueProofs)
+/-- Inputs and outputs of an `atomWide` lowering step. This is data. -/
+public structure AtomWideCall where
+  /-- wide scalar atom -/
+  atom : Atom
+  /-- scalar type of the atom -/
+  scalar : Scalar
+  /-- numeric value of the atom -/
+  val : Nat
+  /-- lowered Flat code -/
+  code : Flat.Stmt
+  /-- low-word operand -/
+  lo : Flat.Operand
+  /-- high-word operand -/
+  hi : Flat.Operand
+  /-- allocator after `atomWide` -/
+  after : Alloc
+
+/-- Proof obligations for `atomWide_word`. This is proof-only evidence. -/
+public structure AtomWideCallOk (width : Width) (scope : Scope) (alloc : Alloc) (st : State)
+    (call : AtomWideCall) : Prop where
+  /-- `atomWide` lowered to `(call.code, call.lo, call.hi)` and `call.after` -/
+  lowered : atomWide scope call.atom alloc = .ok ((call.code, call.lo, call.hi), call.after)
+  /-- atom evaluates to `(.scalar call.scalar call.val)` -/
+  value : call.atom.eval width st.cells = some (.scalar call.scalar call.val)
+  /-- scalar type is wider than one machine word -/
+  wide : width.bytes < call.scalar.bytes width
+
 /-- `atomWide` computes the low and high 32-bit words of a wide scalar atom. -/
-public theorem atomWide_word (inv : Inv run scope alloc st fst) {a : Atom} {s : Scalar} {n : Nat}
-    {code : Flat.Stmt} {lo hi : Flat.Operand} {after : Alloc}
-    (lowered : atomWide scope a alloc = .ok ((code, lo, hi), after))
-    (value : a.eval width st.cells = some (.scalar s n)) (wide : width.bytes < s.bytes width) :
-    ∃ fst', AtomWideRun run alloc code lo hi n fst fst' := by
+public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWideCall}
+    (ok : AtomWideCallOk width scope alloc st call) :
+    ∃ fst', AtomWideRun run alloc call.code call.lo call.hi call.val fst fst' := by
+  have lowered := ok.lowered
   simp only [atomWide] at lowered
   obtain ⟨rSrc, stepSrc⟩ := BindStep.of_bind lowered
-  obtain ⟨fst₁, found⟩ := atomSrc_found inv stepSrc.first value
+  obtain ⟨fst₁, found⟩ := atomSrc_found inv stepSrc.first ok.value
   cases hSrc : rSrc.val.2.1 with
   | wide lo' hi' =>
     have hNext := stepSrc.next
     simp only [hSrc] at hNext
     obtain ⟨hTriple, -⟩ := M.pure_ok.1 hNext
-    obtain ⟨rfl, rfl, rfl⟩ := hTriple
+    simp only [Prod.mk.injEq] at hTriple
+    rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2]
     have hHolds := found.holds
     rw [hSrc] at hHolds
     obtain ⟨w, info⟩ := WideSrcInfo.of_srcAt hHolds
@@ -1864,17 +1901,17 @@ public theorem atomWide_word (inv : Inv run scope alloc st fst) {a : Atom} {s : 
     have hNext := stepSrc.next
     simp only [hSrc] at hNext
     have hFound :
-      AtomFound run scope alloc rSrc.mid rSrc.val.1 fst fst₁ rSrc.val.2.2 (.scalar s n)
-        (.mem addr off) := by
+      AtomFound run scope alloc rSrc.mid rSrc.val.1 fst fst₁ rSrc.val.2.2
+        (.scalar call.scalar call.val) (.mem addr off) := by
       rw [← hSrc]
       exact found
     have grows₁ : alloc.nextSlot ≤ rSrc.mid.nextSlot :=
-      (grows_atomSrc scope a alloc rSrc.val rSrc.mid stepSrc.first).slots
+      (grows_atomSrc scope call.atom alloc rSrc.val rSrc.mid stepSrc.first).slots
     exact
       atomWide_word_mem (c :=
-        ⟨run, scope, alloc, rSrc.mid, after, st, fst, fst₁, rSrc.val.2.2, s, n, addr, off,
-          rSrc.val.1, code, lo, hi⟩)
-        ⟨inv, hFound, grows₁, wide, hNext⟩
+        ⟨run, scope, alloc, rSrc.mid, call.after, st, fst, fst₁, rSrc.val.2.2, call.scalar,
+          call.val, addr, off, rSrc.val.1, call.code, call.lo, call.hi⟩)
+        ⟨inv, hFound, grows₁, ok.wide, hNext⟩
   | none
   | word _
   | pair _ =>
@@ -2079,32 +2116,46 @@ private theorem toDestWide_split {mid after : Alloc} {make : Nat → Nat → M F
     rw [← hAfter]
     exact stepCopy.first
 
--- readability-allow: binders (public LowerSimCopy API called by LowerSimValueProofs)
+/-- Proof obligations for `toDestWide_stored`. This is proof-only evidence. -/
+public structure ToDestWideSpec {width : Width} (run : Run width) (mid after : Alloc)
+    (make : Nat → Nat → M Flat.Stmt) (s : Scalar) (n : Nat) (fst : Flat.State width.bits)
+    (dest : Dest) (code : Flat.Stmt) : Prop where
+  /-- the scalar is wider than one machine word -/
+  wide : width.bytes < s.bytes width
+  /-- the scalar value is admitted by its type -/
+  admits : Ty.admits width (.scalar s) (.scalar s n) = true
+  /-- `make` populates two fresh result slots with the low and high limbs of `n` -/
+  makes :
+    ∀ rlo rhi a₀ a₁ mc,
+      mid.nextSlot ≤ rlo →
+        mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot →
+        rhi < a₀.nextSlot →
+        rlo ≠ rhi →
+        make rlo rhi a₀ = .ok (mc, a₁) →
+        ∃ (fst' : Flat.State width.bits) (charged : Nat),
+          a₀.nextSlot ≤ a₁.nextSlot ∧
+            a₀.work + charged ≤ a₁.work ∧
+            Reaches run.flat mc fst { fst' with cost := fst'.cost + charged } ∧
+            (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst.frame.slots k) ∧
+            fst'.frame.dataAddr = fst.frame.dataAddr ∧
+            fst'.mem = fst.mem ∧
+            fst'.world = fst.world ∧
+            fst'.cost = fst.cost ∧
+            fst'.frame.slots rlo = BitVec.ofNat width.bits (n % 2 ^ width.bits) ∧
+            fst'.frame.slots rhi = BitVec.ofNat width.bits (n / 2 ^ width.bits)
+  /-- `toDestWide` lowered to `(code, after)` -/
+  lowered : toDestWide width (.scalar s) dest make mid = .ok (code, after)
+
 /-- `toDestWide` stores the two-word result that `make` computes at the destination. -/
 public theorem toDestWide_stored {mid after : Alloc} {make : Nat → Nat → M Flat.Stmt} {s : Scalar}
     {n : Nat} (ready : StoreReady run scope mid st fst (.scalar s) dest)
-    (wide : width.bytes < s.bytes width) (admits : Ty.admits width (.scalar s) (.scalar s n) = true)
-    (makes :
-      ∀ rlo rhi a₀ a₁ mc,
-        mid.nextSlot ≤ rlo →
-          mid.nextSlot ≤ rhi →
-          rlo < a₀.nextSlot →
-          rhi < a₀.nextSlot →
-          rlo ≠ rhi →
-          make rlo rhi a₀ = .ok (mc, a₁) →
-          ∃ (fst' : Flat.State width.bits) (charged : Nat),
-            a₀.nextSlot ≤ a₁.nextSlot ∧
-              a₀.work + charged ≤ a₁.work ∧
-              Reaches run.flat mc fst { fst' with cost := fst'.cost + charged } ∧
-              (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst.frame.slots k) ∧
-              fst'.frame.dataAddr = fst.frame.dataAddr ∧
-              fst'.mem = fst.mem ∧
-              fst'.world = fst.world ∧
-              fst'.cost = fst.cost ∧
-              fst'.frame.slots rlo = BitVec.ofNat width.bits (n % 2 ^ width.bits) ∧
-              fst'.frame.slots rhi = BitVec.ofNat width.bits (n / 2 ^ width.bits))
-    (lowered : toDestWide width (.scalar s) dest make mid = .ok (code, after)) :
+    (spec : ToDestWideSpec run mid after make s n fst dest code) :
     ∃ fst' charged, ToDestWideOutcome run scope mid after code s n fst fst' dest charged := by
+  have wide := spec.wide
+  have admits := spec.admits
+  have lowered := spec.lowered
+  have makes := spec.makes
   have hNoOv : ∀ g, dest = .pair g → mid.nextSlot + 1 ≠ g := fun g hEq => by
     have hReady := ready
     rw [hEq] at hReady
@@ -2251,41 +2302,64 @@ private theorem wordToBytes_step {w : Nat} {ctx : Flat.Ctx w} {d : WordWriteStep
   simp only [fresh.mem, Memory.writeNat, Operand.eval_slot, frame', Frame.set_slots, ↓reduceIte,
     wordSame, shifted, hAppend, ← natBytes_add]
 
--- readability-allow: binders (public LowerSimCopy API called by LowerSimFnEntry, LowerSimCallResult)
+/-- Parameters of a `wordToBytes` execution. This is data. -/
+public structure WordToBytesSite (w : Nat) where
+  /-- Flat execution context -/
+  ctx : Flat.Ctx w
+  /-- allocator state before `wordToBytes` -/
+  alloc : Alloc
+  /-- allocator state after `wordToBytes` -/
+  after : Alloc
+  /-- number of low bytes to write -/
+  size : Nat
+  /-- base address slot -/
+  dst : Nat
+  /-- byte offset from the base slot -/
+  offset : Nat
+  /-- source word operand -/
+  word : Flat.Operand
+  /-- lowered Flat code -/
+  code : Flat.Stmt
+  /-- starting Flat state -/
+  st : Flat.State w
+
 /-- `wordToBytes` writes the low `size` bytes of its word at its address, changing nothing else
 but temporaries. -/
-public theorem wordToBytes_reaches {w : Nat} {ctx : Flat.Ctx w} {alloc after : Alloc}
-    {size dst offset : Nat} {word : Flat.Operand}
-    (lowered : wordToBytes (w / 8) size word dst offset alloc = .ok (code, after))
-    {st : Flat.State w} (ok : WordWriteOk alloc st size word dst offset) :
+public theorem wordToBytes_reaches {w : Nat} (site : WordToBytesSite w)
+    (lowered :
+      wordToBytes (w / 8) site.size site.word site.dst site.offset site.alloc =
+        .ok (site.code, site.after))
+    (ok : WordWriteOk site.alloc site.st site.size site.word site.dst site.offset) :
     ∃ st',
-      Reaches ctx code st st' ∧
-        OnlyFresh alloc
-          { st with
+      Reaches site.ctx site.code site.st st' ∧
+        OnlyFresh site.alloc
+          { site.st with
             mem :=
-              st.mem.writeBytes ((st.frame.slots dst).toNat + offset)
-                (Memory.natBytes (word.eval st.frame).toNat size) }
+              site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
+                (Memory.natBytes (site.word.eval site.st.frame).toNat site.size) }
           st' := by
   have wb : w / 8 = 4 ∨ w / 8 = 8 := by rcases ok.bits with rfl | rfl <;> simp
   simp only [wordToBytes] at lowered
   have hAfterFresh := freshSlot_bind_ok lowered
-  obtain ⟨rfl, -⟩ := M.pure_ok.1 hAfterFresh
+  obtain ⟨hCode, -⟩ := M.pure_ok.1 hAfterFresh
+  rw [← hCode]
   exact
-    Reaches.pieces (ctx := ctx) (wordBytes := w / 8) (size := size) (loop :=
+    Reaches.pieces (ctx := site.ctx) (wordBytes := w / 8) (size := site.size) (loop :=
       { body := fun p =>
-          [.bin alloc.nextSlot .shr word (.imm (8 * p.1)),
-            .store p.2 (.slot dst) (offset + p.1) (.slot alloc.nextSlot)]
+          [.bin site.alloc.nextSlot .shr site.word (.imm (8 * p.1)),
+            .store p.2 (.slot site.dst) (site.offset + p.1) (.slot site.alloc.nextSlot)]
         inv := fun c st' =>
-          OnlyFresh alloc
-            { st with
+          OnlyFresh site.alloc
+            { site.st with
               mem :=
-                st.mem.writeBytes ((st.frame.slots dst).toNat + offset)
-                  (Memory.natBytes (word.eval st.frame).toNat c) }
+                site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
+                  (Memory.natBytes (site.word.eval site.st.frame).toNat c) }
             st' })
       wb
       (fun o pieceWidth mid _ inside fresh =>
-        wordToBytes_step (d := ⟨alloc, st, mid, size, word, dst, offset, o, pieceWidth⟩) ok inside
-          fresh)
+        wordToBytes_step (d :=
+          ⟨site.alloc, site.st, mid, site.size, site.word, site.dst, site.offset, o, pieceWidth⟩) ok
+          inside fresh)
       (by simpa [Memory.natBytes, writeBytes_nil] using OnlyFresh.refl _ _)
 
 end Millipede.Lower.Sim

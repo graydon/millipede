@@ -868,9 +868,11 @@ private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} (q : Preambl
       PreambleOut (c.entry₁ call) (c.entry₂ call) c.lctx₁ c.lctx₂ q.p q.en₁ q.en₂ fst₂₁ fst₂₂ := by
   let e₁ := c.entry₁ call
   let e₂ := c.entry₂ call
-  have hpi₁ := q.ok₁.paramsInv q.hen₁ q.pok.paramsOk q.fitsP
+  have hpi₁ :=
+    q.ok₁.paramsInv (spec := ⟨q.en₁, q.p.params, q.p.a₁⟩) ⟨q.hen₁, q.pok.paramsOk, q.fitsP⟩
   obtain ⟨fstP₁, reachP₁, invP₁⟩ := hpi₁.2.2
-  have hpi₂ := q.ok₂.paramsInv q.hen₂ q.pok.paramsOk q.fitsP
+  have hpi₂ :=
+    q.ok₂.paramsInv (spec := ⟨q.en₂, q.p.params, q.p.a₁⟩) ⟨q.hen₂, q.pok.paramsOk, q.fitsP⟩
   obtain ⟨fstP₂, reachP₂, invP₂⟩ := hpi₂.2.2
   dsimp only [Lower.Sim.Entry.scope] at invP₁ invP₂
   obtain ⟨sl_params, hagP⟩ :=
@@ -883,9 +885,18 @@ private theorem entry_preamble {c : LowerCtFn} {call : LowerCtCall} (q : Preambl
           c.fn.sig.params.length⟩)
         q.pok.paramsOk)
       ⟨⟨rfl, fun _ => False.elim⟩, reachP₁, reachP₂⟩
-  obtain ⟨home, shapeT, srcIs⟩ := tempFor_shape q.pok.tempOk
-  obtain ⟨fstQ₁, reachQ₁, hq₁⟩ := letHome invP₁ (nv := ⟨c.fn.sig.result, home, true⟩) shapeT q.fitsT
-  obtain ⟨fstQ₂, reachQ₂, hq₂⟩ := letHome invP₂ (nv := ⟨c.fn.sig.result, home, true⟩) shapeT q.fitsT
+  obtain ⟨home, shapeT, srcIs⟩ :=
+    tempFor_shape ⟨q.p.tempCode, q.p.dest, q.p.src, q.p.a₂⟩ q.pok.tempOk
+  obtain ⟨fstQ₁, reachQ₁, hq₁⟩ :=
+    letHome (c :=
+      ⟨e₁.run, { e₁.scope with vars := q.p.params.vars.reverse }, q.p.a₁,
+        ⟨q.en₁.params.reverse ++ q.en₁.targets.reverse, e₁.world, 0⟩, fstP₁⟩)
+      invP₁ ⟨⟨c.fn.sig.result, home, true⟩, q.p.tempCode, q.p.dest, q.p.a₂⟩ shapeT q.fitsT
+  obtain ⟨fstQ₂, reachQ₂, hq₂⟩ :=
+    letHome (c :=
+      ⟨e₂.run, { e₂.scope with vars := q.p.params.vars.reverse }, q.p.a₁,
+        ⟨q.en₂.params.reverse ++ q.en₂.targets.reverse, e₂.world, 0⟩, fstP₂⟩)
+      invP₂ ⟨⟨c.fn.sig.result, home, true⟩, q.p.tempCode, q.p.dest, q.p.a₂⟩ shapeT q.fitsT
   have sto := safe_tempFor (s := ⟨fun _ => False, q.p.a₁, q.p.a₂⟩) q.pok.tempOk
   obtain ⟨sl_temp, hagQ⟩ :=
     SafeFlatBr.reaches (r := ⟨c.lctx₁, c.lctx₂, fstP₁, fstP₂, fstQ₁, fstQ₂⟩) sto.safe
@@ -982,7 +993,8 @@ private theorem entry_before {e : Lower.Sim.Entry .w64} (q : EntryBeforeIn e) :
       exact List.map_congr_left fun v h => by simp [q.pw v h]⟩
   have fnP : Borrow.NoAlias.Premises e.core (callSites e.fn.body) e.fn e.vals :=
     ⟨by simpa [q.prem.sameWidth] using q.prem.checked.1, by
-      simpa [q.prem.sameWidth] using q.prem.checked.2, callView_refFree q.hv, q.prem.calleesRefFree⟩
+      simpa [q.prem.sameWidth] using q.prem.checked.2,
+      callView_refFree ⟨.w64, e.fn.sig, e.conv, e.vals, e.words, e.mem⟩ q.hv, q.prem.calleesRefFree⟩
   refine
     ⟨q.pok.bodyOk, q.fits, by
       show q.p.a₃.work ≤ e.flatFn.work
@@ -1073,7 +1085,7 @@ private theorem unpack_fn_checks (c : LowerCtFn) (hc : c.Ok) :
     repeat' split at h
     all_goals
       first
-      | exact ⟨_, (Borrow.borrowExp_inLoop _ false [] [] [] c.fn.body).symm.trans ‹_›⟩
+      | exact ⟨_, (Borrow.borrowExp_inLoop ⟨false, []⟩ c.fn.body).symm.trans ‹_›⟩
       | simp only [bind, Except.bind, reduceCtorEq] at h
 
 /-! ## Headline constant-time lowering soundness theorem -/

@@ -170,8 +170,7 @@ public theorem grows_toDest (w : Core.Width) (ty : Core.Ty) (d : Dest) (mk : Nat
   grows
 
 /-- Lowering a wide two-word computation into a destination grows the allocation state. -/
--- readability-allow: binders (public LowerSimAlloc API called by LowerSimValueProofs)
-public theorem grows_toDestWide (w : Core.Width) (ty : Core.Ty) (d : Dest)
+public theorem grows_toDestWide {w : Core.Width} (ty : Core.Ty) (d : Dest)
     (mk : Nat → Nat → M Flat.Stmt) (hmk : ∀ t1 t2, Grows (mk t1 t2)) :
     Grows (toDestWide w ty d mk) := by
   unfold toDestWide
@@ -272,8 +271,7 @@ public theorem grows_callStmtOf (sc : Scope) (ce : Core.Callee) (hw ws : List Fl
   grows
 
 /-- Lowering result-copying code after a call grows the allocation state. -/
--- readability-allow: binders (public LowerSimAlloc API called by LowerSimCall)
-public theorem grows_resultCodeOf (w : Core.Width) (ty : Core.Ty) (res : ResultClass)
+public theorem grows_resultCodeOf {w : Core.Width} (ty : Core.Ty) (res : ResultClass)
     (ds : List Nat) (d : Dest) : Grows (resultCodeOf w ty res ds d) := by
   unfold resultCodeOf
   grows
@@ -296,7 +294,7 @@ private theorem grows_lowerBin {scope : Scope} {dest : Dest} (op : Core.BinOp) (
     (lhs rhs : Core.Atom) : Grows (lowerBin scope op ty lhs rhs dest) := by
   unfold lowerBin
   have := grows_atomWide
-  have := grows_toDestWide
+  have := @grows_toDestWide
   have := grows_binWideCode
   have := grows_binWideCmpCode
   grows
@@ -306,7 +304,7 @@ private theorem grows_lowerChecked {scope : Scope} {dest : Dest} (op : Core.Chec
     (ty : Core.Scalar) (lhs rhs : Core.Atom) : Grows (lowerChecked scope op ty lhs rhs dest) := by
   unfold lowerChecked
   have := grows_atomWide
-  have := grows_toDestWide
+  have := @grows_toDestWide
   grows
 
 /-- Lowering a unary operation grows the allocation state. -/
@@ -314,7 +312,7 @@ private theorem grows_lowerUn {scope : Scope} {dest : Dest} (op : Core.UnOp) (ty
     (arg : Core.Atom) : Grows (lowerUn scope op ty arg dest) := by
   unfold lowerUn
   have := grows_atomWide
-  have := grows_toDestWide
+  have := @grows_toDestWide
   have := grows_neg64Code
   grows
 

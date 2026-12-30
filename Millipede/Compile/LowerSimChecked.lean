@@ -2034,7 +2034,10 @@ private theorem checked_sim_wide_atoms {c : CheckedSimCtx .w32}
   have ltx := start.inv.atom_lt (Atom.evalScalar_eval hHx)
   have lty := start.inv.atom_lt (Atom.evalScalar_eval hHy)
   have h4lt8 : Width.w32.bytes < Scalar.bytes Width.w32 .u64 := by decide
-  obtain ⟨fst₁, hW1Raw⟩ := atomWide_word start.inv low₁ (Atom.evalScalar_eval hHx) h4lt8
+  obtain ⟨fst₁, hW1Raw⟩ :=
+    atomWide_word start.inv (call :=
+      ⟨c.lhs, .u64, c.lhsVal, r1.val.1, r1.val.2.1, r1.val.2.2, r1.mid⟩)
+      ⟨low₁, Atom.evalScalar_eval hHx, h4lt8⟩
   have w1 :=
     WideAtomEval.of_run (a :=
       ⟨c.run, c.low.before, r1.val.1, r1.val.2.1, r1.val.2.2, c.lhsVal,
@@ -2042,7 +2045,9 @@ private theorem checked_sim_wide_atoms {c : CheckedSimCtx .w32}
       hW1Raw
   have g₁ := grows_atomWide c.low.scope c.lhs c.low.before r1.val r1.mid low₁
   have inv₁ := (w1.fresh.inv start.inv).realloc (start.inv.allocated.grow g₁)
-  obtain ⟨fst₂, hW2Raw⟩ := atomWide_word inv₁ low₂ (Atom.evalScalar_eval hHy) h4lt8
+  obtain ⟨fst₂, hW2Raw⟩ :=
+    atomWide_word inv₁ (call := ⟨c.rhs, .u64, c.rhsVal, r2.val.1, r2.val.2.1, r2.val.2.2, r2.mid⟩)
+      ⟨low₂, Atom.evalScalar_eval hHy, h4lt8⟩
   have w2 :=
     WideAtomEval.of_run (a :=
       ⟨c.run, r1.mid, r2.val.1, r2.val.2.1, r2.val.2.2, c.rhsVal, fst₁, fst₂⟩) hW2Raw
@@ -2283,13 +2288,19 @@ private theorem narrow_mem_computeReady {n : NarrowMemCtx width} (h : NarrowMemR
     ⟨by simpa [Scalar.word_of_ne width notI32] using h.ops.first, by
       simpa [Scalar.word_of_ne width notI32] using h.ops.second, fun j hEq =>
       Nat.lt_of_lt_of_le
-        (atomOperand_below start.inv
+        (atomOperand_below (c :=
+          ⟨n.base.run, n.base.low.scope, n.base.low.before, n.base.st.tick,
+            { n.base.fst with cost := n.base.fst.cost + 1 }⟩)
+          start.inv ⟨n.base.lhs, n.lhsCode, j, n.afterLhs⟩
           (by
             rw [← hEq]
             exact h.low₁))
         g₂.slots,
       fun j hEq =>
-      atomOperand_below (start.inv.realloc (start.inv.allocated.grow g₁))
+      atomOperand_below (c :=
+        ⟨n.base.run, n.base.low.scope, n.afterLhs, n.base.st.tick,
+          { n.base.fst with cost := n.base.fst.cost + 1 }⟩)
+        (start.inv.realloc (start.inv.allocated.grow g₁)) ⟨n.base.rhs, n.rhsCode, j, n.afterRhs⟩
         (by
           rw [← hEq]
           exact h.low₂),
@@ -2381,7 +2392,13 @@ private theorem checked_sim_narrow {c : CheckedSimCtx width} (req : CheckedSimRe
   simp only [lowerExp_checked, lowerChecked, hWideS, ↓reduceIte] at lowered
   obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
   obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
-  obtain ⟨fst₂, hOps⟩ := operands_reach start.inv step1.first step2.first req.lhsEval req.rhsEval
+  obtain ⟨fst₂, hOps⟩ :=
+    operands_reach (c :=
+      ⟨c.run, c.low.scope, c.low.before, c.st.tick, { c.fst with cost := c.fst.cost + 1 }⟩)
+      start.inv (q :=
+      ⟨r1.mid, r2.mid, c.ty, c.lhs, c.rhs, r1.val.1, r2.val.1, r1.val.2, r2.val.2, c.lhsVal,
+        c.rhsVal⟩)
+      ⟨step1.first, step2.first, req.lhsEval, req.rhsEval⟩
   have g₁ := grows_atomOperand c.low.scope c.lhs c.low.before r1.val r1.mid step1.first
   have g₂ := grows_atomOperand c.low.scope c.rhs r1.mid r2.val r2.mid step2.first
   have hRest := step2.next
@@ -2420,7 +2437,7 @@ public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs r
     split at eq <;>
       simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
-  obtain ⟨x, y, hScalar⟩ := evalScalar_both eval
+  obtain ⟨x, y, hScalar⟩ := evalScalar_both ⟨width, ty, st.cells, lhs, rhs⟩ eval
   obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 hScalar.applied
   have hc := CheckedOp.hasChecked_of_apply applied
   by_cases hWide : width.bytes < ty.bytes width

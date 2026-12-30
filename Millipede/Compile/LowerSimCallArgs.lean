@@ -225,7 +225,8 @@ private theorem ArgStart.srcTy {width : Width} {ctx : ArgCtx width} {res : AtomS
         .ok ((res.code, res.src, res.ty), res.after)) :
     res.ty = ctx.ty :=
   let ⟨_, agrees, typed⟩ := start.agrees
-  atomSrc_typed agrees typed lowered
+  atomSrc_typed agrees ⟨ctx.atom, ctx.ty, ctx.invCtx.alloc, res.after, res.code, res.src, res.ty⟩
+    typed lowered
 
 /-- Output code, operand, and allocator produced by `atomOperand`. This is data. -/
 private structure AtomOpRes where
@@ -523,7 +524,8 @@ private theorem argWords_sext32 {width : Width} {ctx : Sext32ArgCtx width} (inp 
     rfl
   subst hw64
   obtain ⟨fst', hStep⟩ :=
-    sext32_reaches (ctx := ctx.flatCtx) inp.bits (alloc := ctx.mid) (Nat.le_refl _) ctx.op
+    sext32_reaches inp.bits ⟨ctx.flatCtx, ctx.mid, ctx.fst, ctx.mid.nextSlot, ctx.op⟩
+      (Nat.le_refl _)
   obtain ⟨reach, fresh, slotEq⟩ := hStep
   exact
     ⟨fst', reach, fresh, ctx.bytes, inp.enc, inp.blen, by
@@ -1086,10 +1088,15 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
       .ok (read, a₂) := by
     simpa [inp.start.inv.scopeWidth, wb] using readOk
   obtain ⟨fst₂, hReadStep⟩ :=
-    bytesToWord_fresh (ctx := c.arg.invCtx.run.flat) readOk'
+    bytesToWord_fresh ⟨c.arg.invCtx.run.flat, c.mid, a₂, c.size, c.slot, 0, read, c.fstMid⟩ readOk'
       { bits := width.valid, srcBelow := Nat.lt_succ_of_lt tBelow,
-        dstBelow := Nat.lt_succ_self c.mid.nextSlot, apart := by omega, small := inp.clsWord.small,
+        dstBelow := Nat.lt_succ_self c.mid.nextSlot,
+        apart := by
+          dsimp only
+          omega
+        small := inp.clsWord.small,
         fits := by
+          dsimp only
           rcases Nat.eq_zero_or_pos c.size with zero | pos
           · have hLt := (c.fstMid.frame.slots c.slot).isLt
             omega
@@ -2687,7 +2694,10 @@ private theorem spanIn_apart {width : Width} {q : SpanApartQuery width} (inp : S
       obtain ⟨rfl, rfl, -⟩ := by
         simpa only [Option.some.injEq, Cell.mk.injEq, Place.mem.injEq] using ca
       simp only [Borrow.NoAlias.Span.overlaps, same, beq_self_eq_true, Bool.true_and] at no
-      have hDisj := SpanAt.apart ⟨⟨_, _, viewA.selAddr, ra⟩⟩ ⟨⟨_, _, viewB.selAddr, rb⟩⟩ no
+      have hDisj :=
+        SpanAt.apart (locA := ⟨q.spanA, la, na⟩) (locB := ⟨q.spanB, lb, nb⟩)
+          ⟨⟨⟨_, _, viewA.selAddr, ra⟩⟩, ⟨⟨_, _, viewB.selAddr, rb⟩⟩, no⟩
+      dsimp only at hDisj
       omega
     · have hDisj : la + na ≤ lb ∨ lb + nb ≤ la :=
         spanIn_apart_diff_cells (d := ⟨q, homeA, homeB, la, na, lb, nb⟩)
@@ -2839,48 +2849,73 @@ private theorem argSpan_disjoint_hidden {width : Width} {q : ArgHiddenQuery widt
   simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hDisj ⊢
   omega
 
+/-- Call signature, ABI convention, Core arguments, and lowered argument words for
+`callView_holds`. This is data. -/
+public structure CallViewArgs where
+  /-- whether the call uses the C calling convention -/
+  cCall : Bool
+  /-- Core call signature -/
+  sig : Sig
+  /-- ABI convention derived from `sig` -/
+  conv : Convention
+  /-- evaluated Core argument values -/
+  vals : List Val
+  /-- lowered parameter argument words -/
+  words : List Nat
+  /-- lowered hidden result buffer words -/
+  hiddenWords : List Nat
+
+/-- Proof obligations for `callView_holds`. This is proof-only evidence. -/
+public structure CallViewHoldsReq {width : Width} (c : InvStateCtx width) (call : CallViewArgs) :
+    Prop where
+  /-- `Convention.ofSig` succeeds with `call.conv` -/
+  convOk : Convention.ofSig width call.sig = .ok call.conv
+  /-- parameter words represent `call.vals` under `call.conv` -/
+  args :
+    ArgsHold width (homeIn c.run c.scope) call.cCall call.conv.params call.sig.params call.vals
+      call.words
+  /-- hidden result words describe the hidden result buffer -/
+  hidden : HiddenWords c.run c.scope c.flatState.mem call.conv.result call.hiddenWords
+  /-- borrow checker confirms argument spans are apart -/
+  sound : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans call.sig.params call.vals) = true
+
 /-- Words that show a call's arguments as `ArgsHold` says, after the words of a hidden result
 pointer, are a call's input that represents the values the call passes, when the borrow checker's
 guarantee holds at the call. -/
--- readability-allow: binders (public LowerSimCallArgs API called by LowerCtExpr)
-public theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {cCall : Bool}
-    {sig : Sig} {conv : Convention} {vals : List Val} {ws hw : List Nat}
-    (convOk : Convention.ofSig width sig = .ok conv)
-    (args : ArgsHold width (homeIn run scope) cCall conv.params sig.params vals ws)
-    (hidden : HiddenWords run scope fst.mem conv.result hw)
-    (sound : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans sig.params vals) = true) :
+public theorem callView_holds {width : Width} {c : InvStateCtx width}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState) {call : CallViewArgs}
+    (req : CallViewHoldsReq c call) :
     ∃ passed,
-      st.passArgs sig.params vals = some passed ∧
-        callView width sig conv passed (hw ++ ws) fst.mem =
+      c.state.passArgs call.sig.params call.vals = some passed ∧
+        callView width call.sig call.conv passed (call.hiddenWords ++ call.words) c.flatState.mem =
           ⟨true,
-            argSpans width (homeIn run scope) sig.params vals ++
-              (hiddenSpan conv (hw ++ ws)).toList⟩ := by
-  obtain ⟨paramsOk, -⟩ := ofSig_parts convOk
+            argSpans width (homeIn c.run c.scope) call.sig.params call.vals ++
+              (hiddenSpan call.conv (call.hiddenWords ++ call.words)).toList⟩ := by
+  obtain ⟨paramsOk, -⟩ := ofSig_parts req.convOk
   obtain ⟨passed, hp, view⟩ :=
-    argsView_holds (invCtx := ⟨run, scope, alloc, st, fst⟩) inv conv.params sig.params vals ws 0
-      paramsOk args
-  have len := argsHold_length args
+    argsView_holds (invCtx := c) inv call.conv.params call.sig.params call.vals call.words 0
+      paramsOk req.args
+  have len := argsHold_length req.args
   have pairs :
-    (argSpans width (homeIn run scope) sig.params vals).Pairwise fun s t =>
+    (argSpans width (homeIn c.run c.scope) call.sig.params call.vals).Pairwise fun s t =>
       (s.exclusive || t.exclusive) = true → s.disjoint t = true := by
     rw [argSpans_filterMap]
-    refine (apart_pairwise sound).filterMap _ fun p q no S hS T hT ex => ?_
-    have eS : S.exclusive = p.2 :=
-      (spanIn_cell (q := ⟨⟨run, scope, alloc, st, fst⟩, p.2, p.1, S⟩) inv hS).1
-    have eT : T.exclusive = q.2 :=
-      (spanIn_cell (q := ⟨⟨run, scope, alloc, st, fst⟩, q.2, q.1, T⟩) inv hT).1
+    refine (apart_pairwise req.sound).filterMap _ fun p q no S hS T hT ex => ?_
+    have eS : S.exclusive = p.2 := (spanIn_cell (q := ⟨c, p.2, p.1, S⟩) inv hS).1
+    have eT : T.exclusive = q.2 := (spanIn_cell (q := ⟨c, q.2, q.1, T⟩) inv hT).1
     exact
-      spanIn_apart (q := ⟨⟨run, scope, alloc, st, fst⟩, p.1, q.1, p.2, q.2, S, T⟩)
+      spanIn_apart (q := ⟨c, p.1, q.1, p.2, q.2, S, T⟩)
         ⟨inv, hS, hT, no, by simpa [eS, eT] using ex⟩
   refine ⟨passed, hp, ?_⟩
   simp only [callView, CallView.mk.injEq]
+  have hidden := req.hidden
   unfold HiddenWords at hidden
-  cases hRes : conv.result with
+  cases hRes : call.conv.result with
   | hidden bytes =>
     rw [hRes] at hidden
     obtain ⟨h, hBuf⟩ := hidden
-    have bv : HiddenBufferView run scope fst.mem bytes h hw := by constructor <;> grind
+    have bv : HiddenBufferView c.run c.scope c.flatState.mem bytes h call.hiddenWords := by
+      constructor <;> grind
     rw [bv.wordsEq]
     simp only [paramWords, hiddenSpan, hRes, List.singleton_append, List.drop_succ_cons,
       List.drop_zero, view, Option.toList_some, bv.writable, List.length_cons, Convention.argWords,
@@ -2893,11 +2928,11 @@ public theorem callView_holds {width : Width} {run : Run width} {scope : Scope} 
     simp only [List.mem_singleton] at hT
     subst hT
     exact
-      argSpan_disjoint_hidden (q := ⟨⟨run, scope, alloc, st, fst⟩, sig.params, vals, h, bytes, S⟩)
+      argSpan_disjoint_hidden (q := ⟨c, call.sig.params, call.vals, h, bytes, S⟩)
         ⟨inv, bv.apartCells, hS⟩
   | _ =>
     rw [hRes] at hidden
-    subst hidden
+    rw [hidden]
     simp [paramWords, hiddenSpan, hRes, view, Convention.argWords, len,
       exclusiveApart_of_pairwise pairs]
 
@@ -3089,9 +3124,11 @@ private theorem writeBack_ref_step {width : Width} {step : WriteBackRefStep widt
     have lenNew := (Layout.roundTrip width _ _ _ hEncF).1
     have lenOld := (Layout.roundTrip width _ _ _ oldEnc).1
     obtain ⟨st₂, set₂, inv₂⟩ :=
-      inp.inv.writePath hHomeEq hNoRef get (pre := []) (post := [])
-        (by simpa only [List.nil_append, List.append_nil] using oldEnc)
-        (by simpa only [List.nil_append, List.append_nil] using hEncF) (by omega)
+      inp.inv.writePath (w := ⟨addr, old, step.finalVal, [], oldBytes, step.bytes, []⟩)
+        ⟨hHomeEq, hNoRef, get, by simpa only [List.nil_append, List.append_nil] using oldEnc, by
+          simpa only [List.nil_append, List.append_nil] using hEncF, by
+          dsimp only
+          omega⟩
     rw [inp.setPath] at set₂
     cases set₂
     have hr : runIn width step.target addr none = some (addr, step.target.size width) := by
@@ -3200,12 +3237,10 @@ private theorem writeBack_slice_step {width : Width} {step : WriteBackSliceStep 
     obtain ⟨parts, runOut⟩ :=
       Ty.encode_run (q := ⟨step.elem, step.count, step.start, step.len, old, oldBytes⟩) oldEnc
         inp.fit
-    have hOldEq : old = .agg parts.elems := runOut.oldEq
-    have hBytesEq : oldBytes = parts.bLeft ++ parts.bMid ++ parts.bRight := runOut.bytesEq
     have hLenLeft : parts.bLeft.length = step.start * step.elem.size width := runOut.lenLeft
     have hLenMid : parts.bMid.length = step.len * step.elem.size width := runOut.lenMid
-    rw [hOldEq] at get oldEnc
-    rw [hBytesEq] at oldEnc
+    rw [show old = .agg parts.elems from runOut.oldEq] at get oldEnc
+    rw [show oldBytes = parts.bLeft ++ parts.bMid ++ parts.bRight from runOut.bytesEq] at oldEnc
     have set := inp.writeSlice
     simp only [State.writeArg, get] at set
     split at set <;> try cases set
@@ -3214,8 +3249,11 @@ private theorem writeBack_slice_step {width : Width} {step : WriteBackSliceStep 
       have lenNew : step.bytes.length = step.len * step.elem.size width := by
         simpa [Ty.size, Ty.shape, newLen] using (Layout.roundTrip width _ _ _ inp.encFinal).1
       obtain ⟨st₂, set₂, inv₂⟩ :=
-        inp.inv.writePath hHomeEq noRefArr get oldEnc
-          (runOut.replace step.newElems step.bytes newLen inp.encFinal) (by omega)
+        inp.inv.writePath (w :=
+          ⟨addr, .agg parts.elems, _, parts.bLeft, parts.bMid, step.bytes, parts.bRight⟩)
+          ⟨hHomeEq, noRefArr, get, oldEnc,
+            runOut.replace step.newElems step.bytes newLen inp.encFinal,
+            show step.bytes.length = parts.bMid.length by omega⟩
       rw [set] at set₂
       cases set₂
       have hr :

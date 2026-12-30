@@ -128,7 +128,10 @@ public theorem RealisesCoreAt.narrow {L : LinkTarget} {site : CoreSite L}
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called
   obtain ⟨larger, cheaper⟩ :=
-    narrower vals (L.world entry) result (Lower.callView_refFree represents) called
+    narrower vals (L.world entry) result
+      (Lower.callView_refFree ⟨L.width, site.sig, conv, vals, args.map BitVec.toNat, linMem⟩
+        represents)
+      called
   obtain ⟨outcome, steps, hRun⟩ :=
     realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
       represents larger
@@ -602,7 +605,9 @@ theorem Pending.CCall.of_ofSig {L : LinkTarget}
     Pending.CCall.Statement L := fun env addr sym sig meaning core free hbits made called => by
   obtain ⟨entry, ofSig, eq⟩ := means env addr sym sig meaning made called
   subst eq
-  have hreal := Lower.Sim.cCallMeaning_realises (L.oracle env) ofSig core free
+  have hreal :=
+    Lower.Sim.cCallMeaning_realises
+      ⟨{ width := L.width, env := core, oracle := L.oracle env }, addr, sym, sig, entry, free⟩ ofSig
   revert hreal
   generalize L.wordBits = wBits at hbits ⊢
   cases hbits

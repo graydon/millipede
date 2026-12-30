@@ -2159,7 +2159,10 @@ private theorem eval_embed_call {goal : EmbedGoal} {callee : Callee} {sig : Sig}
         prem.mov.refFree sym (by simp only [Exp.callees, List.mem_singleton]) passed
           goal.small.world r free called
     | externC _
-    | syscall _ => exact Borrow.NoAlias.callExtern_refFree (by simpa only [Ctx.call] using called)
+    | syscall _ =>
+      exact
+        Borrow.NoAlias.callExtern_refFree ⟨goal.env.ctx, _, sig, passed, goal.small.world⟩
+          (by simpa only [Ctx.call] using called)
   obtain ⟨st', written, hEq⟩ := Option.map_eq_some_iff.mp h
   have okArgs := fine_mapM prem.fits.fine found
   obtain ⟨big', written', hWb⟩ :=

@@ -1226,7 +1226,11 @@ private theorem ParamsAt.frame_store_write {width : Width} {w : FrameStoreWord w
   have wb : width.bits / 8 = width.bytes := by
     rcases width.valid with h | h <;> simp [Width.bytes, h]
   obtain ⟨fst', reach, fresh⟩ :=
-    wordToBytes_reaches (ctx := w.entry.flat) (by simpa [wb] using wr.writeSized)
+    wordToBytes_reaches
+      ⟨w.entry.flat, { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 },
+        w.spec.allocStoreOut, w.spec.ty.size width, w.spec.allocDataOut.nextSlot, 0,
+        .slot w.cur.slot, w.spec.storeStmt, fstQ⟩
+      (by simpa [wb] using wr.writeSized)
       { bits := width.valid, small := inp.ready.small, dstBelow := by simp,
         wordBelow := fun n h => by
           cases h
@@ -1280,7 +1284,10 @@ private theorem ParamsAt.frame_store {width : Width} {w : FrameStoreWord width}
           Nat.le_refl _⟩)
   have fitsQ := Nat.le_trans g2.size inp.ready.fits
   obtain ⟨fstQ, reachQ, hHome⟩ :=
-    letHome invA (nv := ⟨w.spec.ty, .frame w.spec.off, false⟩)
+    letHome (c := ⟨w.entry.run, w.cur.scope, w.cur.alloc, w.cur.st, w.cur.fst⟩) invA
+      ⟨⟨w.spec.ty, .frame w.spec.off, false⟩, .frameAddr w.spec.allocDataOut.nextSlot w.spec.off,
+        .mem w.spec.allocDataOut.nextSlot 0,
+        { w.spec.allocDataOut with nextSlot := w.spec.allocDataOut.nextSlot + 1 }⟩
       (.frame w.spec.off w.spec.allocDataOut
         (fun _ _ h => by
           dsimp only at h
@@ -1695,49 +1702,59 @@ private theorem frameWide_write_bytes {e : Entry .w32} {cur : ParamsCursor .w32}
     (grows_wordToBytes 4 4 (.slot cur.slot) spec.allocDataOut.nextSlot 0 _ spec.loStmt
         spec.allocLoOut ok.loStoreOk).slots
   dsimp only at g1s
-  have g0s := ok.growsData.slots
-  have slotLt := ok.slotBelow
-  have hFits := ok.roomFits
+  obtain ⟨g0s, slotLt, hFits⟩ := And.intro ok.growsData.slots (And.intro ok.slotBelow ok.roomFits)
   obtain ⟨fst1, reach1, fresh1⟩ :=
-    wordToBytes_reaches (ctx := e.flat) ok.loStoreOk
-      { bits := Or.inl rfl, small := by decide,
-        dstBelow := show spec.allocDataOut.nextSlot < spec.allocDataOut.nextSlot + 1 by omega,
+    wordToBytes_reaches
+      ⟨e.flat, { spec.allocDataOut with nextSlot := spec.allocDataOut.nextSlot + 1 },
+        spec.allocLoOut, 4, spec.allocDataOut.nextSlot, 0, .slot cur.slot, spec.loStmt, fstQ⟩
+      ok.loStoreOk
+      { bits := Or.inl rfl, small := Nat.le_refl 4,
+        dstBelow := Nat.lt_succ_self spec.allocDataOut.nextSlot,
         wordBelow := fun _ h => by
           cases h
           exact show cur.slot < spec.allocDataOut.nextSlot + 1 by omega
         fits := show (fstQ.frame.slots spec.allocDataOut.nextSlot).toNat + 0 + 4 ≤ 2 ^ 32 by omega,
-        writable := by
-          simpa [effectiveAddr] using writable_within ok.roomWr (start := 0) (len := 4) (by omega) }
-  have addr1 :
-    fst1.frame.slots spec.allocDataOut.nextSlot = fstQ.frame.slots spec.allocDataOut.nextSlot :=
-    fresh1.slots spec.allocDataOut.nextSlot
-      (show spec.allocDataOut.nextSlot < spec.allocDataOut.nextSlot + 1 by omega)
-  have slotHi1 : fst1.frame.slots (cur.slot + 1) = fstQ.frame.slots (cur.slot + 1) :=
+        writable :=
+          show fstQ.mem.writable _ 4 by
+            simpa [effectiveAddr] using
+              writable_within ok.roomWr (start := 0) (len := 4) (by omega) }
+  dsimp only at reach1 fresh1
+  have addr1 := fresh1.slots spec.allocDataOut.nextSlot (Nat.lt_succ_self _)
+  have slotHi1 :=
     fresh1.slots (cur.slot + 1) (show cur.slot + 1 < spec.allocDataOut.nextSlot + 1 by omega)
   obtain ⟨fst2, reach2, fresh2⟩ :=
-    wordToBytes_reaches (ctx := e.flat) ok.hiStoreOk
-      { bits := Or.inl rfl, small := by decide, dstBelow := by omega,
+    wordToBytes_reaches
+      ⟨e.flat, spec.allocLoOut, spec.allocHiOut, 4, spec.allocDataOut.nextSlot, 4,
+        .slot (cur.slot + 1), spec.hiStmt, fst1⟩
+      ok.hiStoreOk
+      { bits := Or.inl rfl, small := Nat.le_refl 4,
+        dstBelow := show spec.allocDataOut.nextSlot < spec.allocLoOut.nextSlot by omega,
         wordBelow := fun _ h => by
           cases h
-          omega
-        fits := by
-          rw [addr1]
-          exact show (fstQ.frame.slots spec.allocDataOut.nextSlot).toNat + 4 + 4 ≤ 2 ^ 32 by omega
-        writable := by
-          rw [addr1, fresh1.mem, writable_writeBytes]
-          simpa [effectiveAddr] using writable_within ok.roomWr (start := 4) (len := 4) (by omega) }
-  refine ⟨fst2, reach1.seqs_cons reach2, ?_⟩
+          exact show cur.slot + 1 < spec.allocLoOut.nextSlot by omega
+        fits :=
+          show (fst1.frame.slots spec.allocDataOut.nextSlot).toNat + 4 + 4 ≤ 2 ^ 32
+            by
+            rw [addr1]
+            omega
+        writable :=
+          show fst1.mem.writable _ 4
+            by
+            rw [addr1, fresh1.mem, writable_writeBytes]
+            simpa [effectiveAddr] using
+              writable_within ok.roomWr (start := 4) (len := 4) (by omega) }
+  dsimp only at reach2 fresh2
   exact
-    { slots := fun m hm => by
-        dsimp at hm
-        rw [fresh2.slots m (by omega),
-          fresh1.slots m (show m < spec.allocDataOut.nextSlot + 1 by omega)]
-      dataAddr := by rw [fresh2.dataAddr, fresh1.dataAddr]
-      mem :=
-        frameWide_write_mem (m := ⟨e, cur, spec, fstQ, fst1, fst2, n, wLo, wHi⟩)
-          ⟨ok, fresh1.mem, fresh2.mem, addr1, slotHi1⟩
-      world := by rw [fresh2.world, fresh1.world]
-      cost := by rw [fresh2.cost, fresh1.cost] }
+    ⟨fst2, reach1.seqs_cons reach2,
+      { slots := fun m hm => by
+          dsimp at hm
+          rw [fresh2.slots m (by omega),
+            fresh1.slots m (show m < spec.allocDataOut.nextSlot + 1 by omega)]
+        dataAddr := fresh2.dataAddr.trans fresh1.dataAddr
+        mem :=
+          frameWide_write_mem (m := ⟨e, cur, spec, fstQ, fst1, fst2, n, wLo, wHi⟩)
+            ⟨ok, fresh1.mem, fresh2.mem, addr1, slotHi1⟩
+        world := fresh2.world.trans fresh1.world, cost := fresh2.cost.trans fresh1.cost }⟩
 
 /-- Any wide scalar implies the target width is 32-bit and the scalar is 64-bit. -/
 private theorem width_w32_of_wide {width : Width} {s : Scalar}
@@ -1864,7 +1881,10 @@ private theorem ParamsAt.frameWide_store {c : FrameWideStoreCtx} (inp : FrameWid
           Nat.le_refl _, Nat.le_refl _⟩)
   have fitsQ := Nat.le_trans g12.size inp.ready.fits
   obtain ⟨fstQ, reachQ, hHome⟩ :=
-    letHome invA (nv := ⟨.scalar c.spec.scalar, .frame c.spec.off, false⟩)
+    letHome (c := ⟨c.entry.run, c.cur.scope, c.cur.alloc, c.cur.st, c.cur.fst⟩) invA
+      ⟨⟨.scalar c.spec.scalar, .frame c.spec.off, false⟩,
+        .frameAddr c.spec.allocDataOut.nextSlot c.spec.off, .mem c.spec.allocDataOut.nextSlot 0,
+        { c.spec.allocDataOut with nextSlot := c.spec.allocDataOut.nextSlot + 1 }⟩
       (.frame c.spec.off c.spec.allocDataOut (by simp) (by simp)
         (by simpa [inp.at_.inv.scopeWidth] using inp.ready.allocOk))
       fitsQ
@@ -2326,7 +2346,7 @@ private theorem ParamsAt.step_scalar_narrow_slot {d : NarrowSlotData} (ctx : Ste
       extra.paramsEq, by simpa [hCls, ParamClass.wordCount] using extra.restOk, ctx.wcLe, hTy.symm,
       rfl,
       ⟨2,
-        exec_canonOf_word _ 0 d.scalar d.head.cur.slot d.valNat d.head.cur.fst
+        exec_canonOf_word ⟨_, 0, d.head.cur.fst⟩ d.scalar d.head.cur.slot (n := d.valNat)
           (by rw [slotWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, extra.view.rep])⟩,
       extra.laterOk, by simp [extra.enEq, extra.view.valEq], by simpa [hCls] using hNext⟩
 
@@ -3077,23 +3097,43 @@ private theorem ParamsAt.entry {width : Width} {e : Entry width} :
             omega] at inv
         simpa [Scope.push, State.push, hParamsList] using inv
 
+/-- Entry cells, lowered parameter descriptors, and post-entry allocator for `Entry.Ok.paramsInv`.
+This is data. -/
+public structure ParamsInvSpec where
+  /-- entry cells allocated for the parameters and targets -/
+  cells : EntryCells
+  /-- lowered parameter binding descriptors -/
+  params : Params
+  /-- allocator state after `lowerParams` -/
+  after : Alloc
+
+/-- Proof obligations for `Entry.Ok.paramsInv`. This is proof-only evidence. -/
+public structure ParamsInvOk {width : Width} (e : Entry width) (spec : ParamsInvSpec) : Prop where
+  /-- Core entry cells match the function parameters and arguments -/
+  entry : entryCells e.fn.sig.params e.vals 0 = some spec.cells
+  /-- `lowerParams` succeeded with `(spec.params, spec.after)` -/
+  lowered :
+    lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount e.fn.sig.params.length
+        { nextSlot := e.conv.argWords } =
+      .ok (spec.params, spec.after)
+  /-- allocated data bytes fit within the function's data block -/
+  fits : spec.after.dataMax ≤ e.flatFn.dataBytes
+
 /-- At the end of the parameters' code, every parameter is bound and `Inv` holds of the scope
 of the function's body, with the parameters' types. -/
--- readability-allow: binders (public LowerSimFnEntry API called by LowerCt)
-public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : EntryCells}
-    (hen : entryCells e.fn.sig.params e.vals 0 = some en) {params : Params} {a' : Alloc}
-    (lowered :
-      lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount e.fn.sig.params.length
-          { nextSlot := e.conv.argWords } =
-        .ok (params, a'))
-    (fits : a'.dataMax ≤ e.flatFn.dataBytes) :
-    params.vars.map (·.ty) = e.fn.sig.params ∧
-      (∀ v ∈ params.vars, v.writable = false) ∧
+public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok)
+    {spec : ParamsInvSpec} (req : ParamsInvOk e spec) :
+    spec.params.vars.map (·.ty) = e.fn.sig.params ∧
+      (∀ v ∈ spec.params.vars, v.writable = false) ∧
       ∃ fst',
-        Reaches e.flat params.entry e.start fst' ∧
-          Inv e.run { e.scope with vars := params.vars.reverse } a'
-            { cells := en.params.reverse ++ en.targets.reverse, world := e.world, steps := 0 }
+        Reaches e.flat spec.params.entry e.start fst' ∧
+          Inv e.run { e.scope with vars := spec.params.vars.reverse } spec.after
+            { cells := spec.cells.params.reverse ++ spec.cells.targets.reverse, world := e.world,
+              steps := 0 }
             fst' := by
+  have hen := req.entry
+  have lowered := req.lowered
+  have fits := req.fits
   have len := ok.parts.1
   have rep := ok.argsRep
   have hw : paramWords e.conv e.words = e.words.drop e.hiddenCount := by
@@ -3109,7 +3149,7 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) 
     { tys := e.fn.sig.params, classes := e.conv.params, vals := e.vals,
       words := paramWords e.conv e.words, slot := e.hiddenCount, nextLevel := 0,
       alloc := { nextSlot := e.conv.argWords }, scope := e.scope,
-      st := { cells := en.targets.reverse, world := e.world, steps := 0 }, fst := e.start }
+      st := { cells := spec.cells.targets.reverse, world := e.world, steps := 0 }, fst := e.start }
   have at_ : ParamsAt e cur :=
     { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_parts ok.conv).1⟩, represents := rep
       held := fun j h => by
@@ -3133,14 +3173,14 @@ public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) 
   obtain ⟨fst', reach, inv⟩ := out.reachesInv
   have g :=
     (grows_lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount
-        e.fn.sig.params.length { nextSlot := e.conv.argWords } params a' lowered).slots
+        e.fn.sig.params.length { nextSlot := e.conv.argWords } spec.params spec.after lowered).slots
   rw [show e.scope.vars = [] from rfl, List.append_nil] at inv
-  have gSlots : e.conv.argWords ≤ a'.nextSlot := g
+  have gSlots : e.conv.argWords ≤ spec.after.nextSlot := g
   exact
     ⟨out.varTys, out.readOnly, fst', reach,
       inv.realloc
         (inv.allocated.grow
-          ⟨show e.hiddenCount + (paramWords e.conv e.words).length ≤ a'.nextSlot by omega,
+          ⟨show e.hiddenCount + (paramWords e.conv e.words).length ≤ spec.after.nextSlot by omega,
             Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩)⟩
 
 end Millipede.Lower.Sim

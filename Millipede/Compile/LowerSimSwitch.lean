@@ -697,11 +697,11 @@ private theorem typed_switch_pack {ctx : Check.Ctx} {term : SwitchTerm} {ty : Op
 
 /-- Type-checking a numeral `match` produces a `TypedSwitch` witness with a scalar scrutinee,
 in-range cases, and arms and default joining into `ty`. -/
--- readability-allow: binders (public LowerSimSwitch API called by LabelSoundLock, LowerCtExpr, TypeSoundExp)
-public theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
-    {dflt : Exp} {ty : Option Ty} (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :
-    ∃ s armsTy dfltTy, TypedSwitch ctx scrut cases arms dflt ty s armsTy dfltTy := by
-  obtain ⟨w, hTyped⟩ := typed_switch_pack (term := ⟨scrut, cases, arms, dflt⟩) h
+public theorem typed_switch {ctx : Check.Ctx} (term : SwitchTerm) {ty : Option Ty}
+    (h : Check.typeOf ctx (.switch term.scrut term.cases term.arms term.dflt) = .ok ty) :
+    ∃ s armsTy dfltTy,
+      TypedSwitch ctx term.scrut term.cases term.arms term.dflt ty s armsTy dfltTy := by
+  obtain ⟨w, hTyped⟩ := typed_switch_pack (term := term) h
   exact ⟨w.scalar, w.armsTy, w.dfltTy, hTyped⟩
 
 /-- Inductive simulation hypotheses for the arms and default branch of a switch. This is
@@ -971,12 +971,13 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
   simp only [seqs] at codeEq
   have g₁ := simGrows_atomOperand hOp.1
   have g₂ := simGrows_lowerExp hDflt.1
+  let midCtx : InvStateCtx width :=
+    ⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
+      { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩
   obtain ⟨fst₁, opAtom⟩ :=
     atomOperand_word_view (query :=
-      ⟨⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
-          { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
-        m₁, s.term.scrut, opRes.1, opRes.2, s.scalar, s.scrutVal⟩)
-      ok.invMid hOp.1 ok.scrutEval
+      ⟨midCtx, m₁, s.term.scrut, opRes.1, opRes.2, s.scalar, s.scrutVal⟩) ok.invMid hOp.1
+      ok.scrutEval
   have opWord := opAtom.word
   rw [Scalar.word_of_ne width ok.typed.notI32] at opWord
   have hle : s.scalar.size width ≤ 2 ^ width.bits := by
@@ -991,7 +992,9 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
       atomOperand s.base.low.scope s.term.scrut s.midSrc = .ok ((opRes.1, .slot j), m₁) := by
       rw [← hj]
       exact hOp.1
-    exact Nat.lt_of_lt_of_le (atomOperand_below ok.invMid hOpSlot) g₂.slots
+    exact
+      Nat.lt_of_lt_of_le
+        (atomOperand_below (c := midCtx) ok.invMid ⟨s.term.scrut, opRes.1, j, m₁⟩ hOpSlot) g₂.slots
   let env : CasesEnv width.bits :=
     ⟨s.base.run.flat, s.base.low.scope, dfltCode, opRes.2, s.base.low.dest,
       Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
@@ -1074,7 +1077,10 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
       inv₀.realloc (inv₀.allocated.grow g₀)
     have hScEq : scalar' = w.scalar := inv₀.atom_scalar before.agrees hTyped.scrutTy scrutEval
     rw [hScEq] at scrutEval
-    have scrutTyEq : srcTy = .scalar w.scalar := atomSrc_typed before.agrees hTyped.scrutTy hSrc.1
+    have scrutTyEq : srcTy = .scalar w.scalar :=
+      atomSrc_typed before.agrees
+        ⟨term.scrut, .scalar w.scalar, low.before, midSrc, srcCode, srcKind, srcTy⟩ hTyped.scrutTy
+        hSrc.1
     have hWideEq : Ty.isWide low.scope.width srcTy = Ty.isWide width (.scalar w.scalar) := by
       rw [scrutTyEq, before.inv.scopeWidth]
     let start : SwitchStart width :=

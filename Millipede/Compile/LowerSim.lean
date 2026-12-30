@@ -39,8 +39,8 @@ private theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
     rw [← before.inv.runOk.coreWidth]
     exact value
   obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk valueW
-  obtain rfl :=
-    atomSrc_typed (t := low.scope.resultTy) before.agrees
+  obtain rfl : ty = low.scope.resultTy :=
+    atomSrc_typed before.agrees ⟨a, low.scope.resultTy, low.before, mid, code, src, ty⟩
       (by
         rw [← before.agrees.result]
         exact typed_ret before.typed)

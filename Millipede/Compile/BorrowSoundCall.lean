@@ -105,17 +105,29 @@ private theorem externFinals_refFree {width : Width} :
       exact List.forall_mem_cons.mpr ⟨ofBytes_refFree ‹_›, externFinals_refFree ‹_›⟩
     · exact externFinals_refFree h
 
--- readability-allow: binders (public API called by CtSound, InlineFrame, LabelSoundLock, LabelSoundRun)
+/-- Inputs to an external call in Core. This is data. -/
+public structure ExternCall where
+  /-- evaluation context -/
+  ctx : Ctx
+  /-- external call target -/
+  name : ExternName
+  /-- call signature -/
+  sig : Sig
+  /-- argument values passed to the external call -/
+  passed : List Val
+  /-- world state at the call -/
+  world : World
+
 /-- An extern call returns a reference-free result and reference-free final values. -/
-public theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
-    {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
+public theorem callExtern_refFree (call : ExternCall) {r : CallResult}
+    (h : call.ctx.callExtern call.name call.sig call.passed call.world = some r) :
     refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
   unfold Ctx.callExtern at h
-  cases name <;> dsimp only at h <;> repeat' split at h
+  cases hname : call.name <;> rw [hname] at h <;> dsimp only at h <;> repeat' split at h
   all_goals try cases h
   all_goals
     refine ⟨?_, externFinals_refFree ‹_›⟩
-    have hr := ‹externResult ctx.width _ _ _ = some _›
+    have hr := ‹externResult call.ctx.width _ _ _ = some _›
     simp only [externResult] at hr
     split at hr <;> exact ofBytes_refFree hr
 
@@ -424,20 +436,43 @@ public theorem ofSig_ok {width : Width} {sig : Sig} {conv : Lower.Convention}
   unfold Lower.ResultClass.ofTy at hres
   split at hres <;> simp_all
 
--- readability-allow: binders (public API called by TypeSoundRefFree.lean)
+/-- Inputs for proving an evaluated atom has the shape of its static type. This is data. -/
+public structure AtomShapeSite where
+  /-- borrow checker ghost state -/
+  ghost : Ghost
+  /-- live variable levels -/
+  live : List Nat
+  /-- runtime evaluation state -/
+  state : State
+  /-- target word width -/
+  width : Width
+  /-- atom being evaluated -/
+  atom : Atom
+  /-- static type of the atom -/
+  ty : Ty
+  /-- evaluated value of the atom -/
+  val : Val
+
 /-- An atom's value has the shape of its type. -/
-public theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom}
-    {t : Ty} {v : Val} (hinv : g.Inv live st) (hty : Check.atomTy g.ctx a = .ok t)
-    (hv : a.eval width st.cells = some v) : shapeOk t v = true := by
-  cases a with
+public theorem shapeOk_atom (site : AtomShapeSite) (hinv : site.ghost.Inv site.live site.state)
+    (hty : Check.atomTy site.ghost.ctx site.atom = .ok site.ty)
+    (hv : site.atom.eval site.width site.state.cells = some site.val) :
+    shapeOk site.ty site.val = true := by
+  cases ha : site.atom with
   | var _ =>
-    obtain ⟨_, hvar, rfl⟩ := atomTy_var hty
+    rw [ha] at hty hv
+    obtain ⟨w, hvar, htyEq⟩ := atomTy_var hty
+    rw [← htyEq]
     exact
-      hinv.shapes _ _ v (Ghost.varTy_level hvar)
+      hinv.shapes _ _ site.val (Ghost.varTy_level hvar)
         (by rwa [cellAt_var hinv.len (List.getElem?_eq_some_iff.mp hvar).1])
   | _ =>
+    rw [ha] at hty hv
     simp only [Check.atomTy, Atom.eval] at hty hv
-    (try split at hty) <;> (try split at hv) <;> cases hty <;> cases hv <;> rfl
+    (try split at hty) <;> (try split at hv) <;>
+      simp only [Except.ok.injEq, Option.some.injEq, reduceCtorEq] at hty hv
+    rw [← hty, ← hv]
+    rfl
 
 /-- Looking up index `i` in the output of `args.mapM f` yields the corresponding atom in `args`. -/
 public theorem mapM_getElem? {f : Atom → Option Val} :
@@ -543,7 +578,10 @@ public theorem Good.callArgs {g : Ghost} {call : CallExp} {st : State} (h : Good
     intro i ty v hty hv
     obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
     exact
-      shapeOk_atom h.inv
+      shapeOk_atom
+        ⟨g, g.liveAfter ++ usedLevels g.ctx (.call call.callee call.sig call.args), st, width, a,
+          ty, v⟩
+        h.inv
         (htys (ty, a) (List.mem_iff_getElem?.mpr ⟨i, List.getElem?_zip_eq_some.mpr ⟨hty, ha⟩⟩)) hav
   refine
     ⟨fun _i _ex _target _v hty hv => (shapeOk_ref (hshape hty hv)).2,
@@ -602,7 +640,7 @@ public theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List
         hcalls _ (by simp [Exp.callees]) passed _ r
           ((Good.callArgs (call := ⟨_, sig, args⟩) hgood ctx.width vals hvals).2.2 passed hpassed)
           hr
-    all_goals exact callExtern_refFree hr
+    all_goals exact callExtern_refFree ⟨ctx, _, sig, passed, st.world⟩ hr
   have hinv :=
     WriteOk.writeBack (w :=
       ⟨g, g.liveAfter ++ usedLevels g.ctx (.call callee sig args), vals, r.finals⟩)
